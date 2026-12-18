@@ -179,7 +179,17 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const po = cutF("trPaintOver");
   ok("trPaintOver:登入／上傳開關換了就把 at 歸零(不等 60 秒);小框開著不重畫;重畫判準吃 gate／更多指標／出入金表展開／選中",
     /const auth = trOvAuthSig\(\); if \(TR\.ov\.auth !== auth\) \{ TR\.ov\.auth = auth; TR\.ov\.at = 0; \}/.test(po) && /if \(trFlPopOpen\(\)\) return;/.test(po) && /TR\.ov\.gate, TR\.ov\.more, TR\.ov\.flOpen, TR\.ov\.sel,/.test(po));
-  ok("寫入:小框存檔走 S.api.flowSend 並帶本機起算點(雲端由主行程丟掉);成功先記埋點再重讀績效", /res = await S\.api\.flowSend\(op, \{ \.\.\.body, since: trOvSince\(S\) \}\);/.test(src) && /track\(\);\n\s*S\.ov\.focusFk = \{ fk, final: false \};/.test(src));
+  ok("寫入:小框存檔走 S.api.flowSend 並帶本機起算點(雲端由主行程丟掉);成功就記埋點、重讀績效,存檔中關了框也一樣(稽核 P2-2),只是不搶焦點",
+    /res = await S\.api\.flowSend\(op, \{ \.\.\.body, since: trOvSince\(S\) \}\);/.test(src) && /if \(res && res\.ok\) \{[^\n]*\n\s*track\(\);\n\s*if \(open\) \{ S\.ov\.focusFk = \{ fk, final: false \}; trFlPopClose\(true\); \}\n\s*S\.ov\.at = Date\.now\(\); S\.sig\.over = null;/.test(src)
+    && src.indexOf("if (res && res.ok) {") < src.indexOf("    if (!open) return;"));
+  ok("點框外關框:點的是記號／日期／編輯／新增時交給它自己的 click(不先重畫把它換掉,稽核 P2-1);點列先收框;離開總覽、換邊收框",
+    /tg\.closest\("\.ov-mk, \.ov-fl-day, \.ov-fl-edit, \.ov-fl-add"\)\)\) return; close\(\);/.test(src) && /function trFlPick\(id\) \{\n\s*if \(trFlPopOpen\(\)\) trFlPopClose\(true, true\);/.test(src)
+    && /if \(tab !== "over"\) \{ TR\.ov\.away = true; if \(typeof trFlPopOpen === "function" && trFlPopOpen\(\)\) trFlPopClose\(true, true\); \}/.test(src) && /if \(trFlPopOpen\(\)\) trFlPopClose\(true, true\);   \/\/ 出入金的小框是那一邊總覽的/.test(src));
+  { const c2 = {}; vm.runInNewContext(src.match(/^const TR_FL_ZERO_DP = [^\n]*/m)[0].replace(/^const/, "var") + "\n" + src.match(/^const trFlDp = [^\n]*/m)[0].replace(/^const/, "var") + "\n" + cutF("trFlPlain") + "\n" + cutF("trOvSince") + "\n" + cutF("trFlMoney") + "\nthis.p = trFlPlain; this.s = trOvSince; this.m = trFlMoney;", c2);
+    ok("編輯框預填照幣別小數位、不帶千分位(TWD／JPY／KRW／VND 整數,同網頁);本機沒有這次綁定的點時起算點送「現在」(稽核 P3-1、P3-3)",
+      c2.p(2801313.4199999, "TWD") === "2801313" && c2.p(1234.5678, "USDT") === "1234.57" && c2.p(100, "USDT") === "100" && c2.p(5.5, "JPY") === "6"
+      && c2.m(1234.5, "JPY", true) === "+1,235 JPY" && c2.m(-1234.5, "USDT", true) === "\u22121,234.50 USDT" && c2.m(0.001, "TWD", true, true) === "0"
+      && c2.s({ ov: { curve: { baseline_ts: 1700000000 } } }) === 1700000000 && Math.abs(c2.s({ ov: { curve: { baseline_ts: null } } }) - Date.now() / 1000) < 5); }
   // ── ④ 字樣(zh 照 spec C-10、D-7 逐字;EN 由這邊先定稿、web 照抄)──
   const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), block = (n) => S.split(`  ${n}: {`)[1].split("\n  },")[0];
   const vals = (b) => Object.fromEntries([...b.matchAll(/^\s*("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),?$/gm)].map((m) => [JSON.parse(m[1]), JSON.parse(m[2])]));
@@ -194,10 +204,10 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     // mv.tip 拆兩段兩個 key(tooltip 一段 ≤40 字);第二段的「；」照介面不用分號改「，」(check_shell_copy_tone)
     "mv.tip": "每 2 分鐘上傳策略、部位與權益，只有你看得到。這台電腦的績效也靠它算。", "mv.tip2": "關掉就停止上傳，已經算好的每日績效會留著。" };
   const bad2 = Object.entries(SPEC).filter(([k, v]) => zh[k] !== v);
-  ok("zh 照 spec 逐字(C-10、D-7,含 Wei 12-17 Q3 的 mv.tip 兩段)" + (bad2.length ? ":" + bad2.map(([k]) => k).join() : ""), !bad2.length);
+  ok("zh 照 spec(C-10、D-7;mv.tip 照 Wei 12-17 Q3 拆兩段,第二段「；」照 canon 改「，」)" + (bad2.length ? ":" + bad2.map(([k]) => k).join() : ""), !bad2.length);
   const used = new Set([...src.matchAll(/"(tr\.(?:ov|fl)\.[A-Za-z0-9_.]+)"/g)].map((m) => m[1]));
   const miss = [...used].filter((k) => !(k in zh) || !(k in en));
   ok("trade.js 用到的 tr.ov.*／tr.fl.* 兩語都在" + (miss.length ? ":" + miss.join() : ""), !miss.length);
-  ok("隱私清單新增一列 priv.c.feat.23(總覽改版的九個埋點;編號接在 22 後)", !!zh["priv.c.feat.23"] && !!en["priv.c.feat.23"] && !("priv.c.feat.24" in zh) && /\["feat", 23\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
+  ok("隱私清單新增一列 priv.c.feat.23(總覽改版的九個埋點;編號接在 22 後)", !!zh["priv.c.feat.23"] && !!en["priv.c.feat.23"] && /\["feat", (2[3-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
   console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
 })();

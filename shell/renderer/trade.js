@@ -4738,8 +4738,9 @@ function trWaitStranded(r) {
 /* ── 分頁 ───────────────────────────────────────────── */
 function trSetTab(tab, focus) {
   TR.tab = tab; TR.landed = true;
-  trackFeature(TR_TAB_FEATURE[tab]);
-  if (tab !== "over") TR.ov.away = true;   // 離開總覽:回來那一次重畫把「更多指標」、出入金表的展開與選中收掉(只活在這一趟;spec C-14、D-3.1)   // 每次都記:進到這一頁的落點、人切分頁、切視角後同步都是「這個分頁在他眼前」;api 每日去重,多記無妨
+  trackFeature(TR_TAB_FEATURE[tab]);   // 每次都記:進到這一頁的落點、人切分頁、切視角後同步都是「這個分頁在他眼前」;api 每日去重,多記無妨
+  // 離開總覽:出入金的小框收掉(它掛在 body 上);回來那一次重畫把「更多指標」、出入金表的展開與選中收掉(只活在這一趟;spec C-14、D-3.1)
+  if (tab !== "over") { TR.ov.away = true; if (typeof trFlPopOpen === "function" && trFlPopOpen()) trFlPopClose(true, true); }
   if (tab !== "pos" && TR.netOpen) TR.netOpen.clear();   // 部位表的拆解展開只活在這一趟
   $("tr-tabs").querySelectorAll(".main-tab").forEach((b) => {
     const on = b.dataset.tab === tab;
@@ -7476,7 +7477,9 @@ async function trLoadCurve() {
   S.sig.over = null; if (TR === S && S.open && S.tab === "over") trPaintOver();
 }
 // 這台電腦的起算點(本機權益曲線第一點,秒):績效與手動調整出入金都送它;雲端沒有(主行程不送)
-function trOvSince(S) { const b = S.ov.curve && S.ov.curve.baseline_ts; return typeof b === "number" && isFinite(b) && b >= 0 ? b : undefined; }
+/* 本機曲線還沒有屬於這次綁定的點(daemon 回 baseline_ts null):送「現在」,平台那份就從現在算起(各格累積中),
+   不讀也不寫這台、這所換綁之前的歷史(稽核 P3-1) */
+function trOvSince(S) { const b = S.ov.curve && S.ov.curve.baseline_ts; return typeof b === "number" && isFinite(b) && b >= 0 ? b : Math.floor(Date.now() / 1000); }
 function trCurvePoints() {
   const raw = TR.ov.curve && Array.isArray(TR.ov.curve.curve) ? TR.ov.curve.curve : [];
   const pts = raw.filter((p) => p && typeof p.ts === "number" && isFinite(p.ts) && typeof p.equity === "number" && isFinite(p.equity))
@@ -7693,9 +7696,14 @@ function trFlMulti() {
 const trFlVenue = (v) => (v ? trVenueLabel(v, true) : "");
 // 金額字(原幣、千分位、兩位;負號 U+2212):TWD 整數(同總權益)
 // noUnit:表上幣別另外畫成一格小字,只借 ccy 決定小數位
+// 沒有小數位的幣別(同網頁 OV_FL_ZERO_DP)
+const TR_FL_ZERO_DP = ["TWD", "JPY", "KRW", "VND"];
+const trFlDp = (ccy) => (TR_FL_ZERO_DP.indexOf(ccy) >= 0 ? 0 : 2);
+// 輸入格的預填:照幣別小數位、不帶千分位
+function trFlPlain(v, ccy) { return String(Number(v.toFixed(trFlDp(ccy)))); }
 function trFlMoney(v, ccy, signed, noUnit) {
   if (typeof v !== "number" || !isFinite(v)) return null;
-  const a = Math.abs(v), s = ccy === "TWD" ? Math.round(a).toLocaleString("en-US") : a.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const dp = trFlDp(ccy), a = Math.abs(v), s = a.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
   const z = Number(s.replace(/,/g, "")) === 0;
   return (signed && !z ? (v > 0 ? "+" : "−") : "") + s + (ccy && !noUnit ? " " + ccy : "");
 }
@@ -7858,7 +7866,8 @@ function trOvPlaceMarks(box, marks, multi) {
     const r = m.row, b = trEl("button", "ov-mk" + (TR.ov.sel === m.id ? " is-sel" : ""), m.label); b.type = "button"; b.dataset.fk = "mk:" + m.id; b.dataset.id = m.id;
     b.style.left = x.left + "px"; b.style.top = (2 + x.row * 24) + "px";
     b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
-    b.setAttribute("aria-label", trFlFact(r, multi));
+    const stK = trFlowStateKey(r);   // 讀屏名帶完整內容:手動／等另一筆／沒生效(D-6)
+    b.setAttribute("aria-label", trFlFact(r, multi) + (stK ? " · " + t(stK) : r.adjusted !== "none" ? " · " + t("tr.fl.src.manual") : ""));
     b.addEventListener("click", () => trFlMarkClick(m.id, b));
     box.appendChild(b);
   });
@@ -8095,6 +8104,7 @@ function trFlSelect(id) {
 }
 // 點表上一列(或日期鈕):那一列選中、圖上那顆變選中;圖不在畫面裡才捲回來(上方留 72)。再點一次取消、不捲(D-3.1)
 function trFlPick(id) {
+  if (trFlPopOpen()) trFlPopClose(true, true);   // 框開著時點列:收框、照常選取(不重畫,按下去的這顆還在)
   if (TR.ov.sel === id) { trFlSelect(null); return; }
   trFlSelect(id); trackFeature("ov_flow_pick");
   const fr = $("tr-over") && $("tr-over").querySelector(".ov-frame"); if (!fr || !fr.getBoundingClientRect) return;
@@ -8178,17 +8188,17 @@ function trFlPop(row, anchor) {
     st.busy = true; el.setAttribute("aria-busy", "true"); execs.forEach((b) => { b.disabled = true; }); errEl.textContent = "";
     let res = null;
     try { res = await S.api.flowSend(op, { ...body, since: trOvSince(S) }); } catch (_) { res = null; }
-    if (trFlPopSt !== st) return;   // 等的期間框被關了
-    st.busy = false; el.removeAttribute("aria-busy");
-    if (res && res.ok) {
+    const open = trFlPopSt === st;   // 存檔中按了取消／Esc:寫入照樣可能成功
+    if (res && res.ok) {   // 成功就記、就重讀,不管框還在不在(稽核 P2-2);框已經關了就不搶焦點
       track();
-      S.ov.focusFk = { fk, final: false };
-      trFlPopClose(true);
+      if (open) { S.ov.focusFk = { fk, final: false }; trFlPopClose(true); }
       S.ov.at = Date.now(); S.sig.over = null;
       // 不用等重算:後端是現算的。記號鈕是重畫後下一格才放,等它放好再退回「新增」
-      trLoadCurve().then(() => requestAnimationFrame(() => requestAnimationFrame(() => { if (S.ov.focusFk) { S.ov.focusFk.final = true; trFlFocusBack($("tr-over")); } })));
+      trLoadCurve().then(() => requestAnimationFrame(() => requestAnimationFrame(() => { if (open && S.ov.focusFk) { S.ov.focusFk.final = true; trFlFocusBack($("tr-over")); } })));
       return;
     }
+    if (!open) return;
+    st.busy = false; el.removeAttribute("aria-busy");
     execs.forEach((b) => { b.disabled = b.dataset.need === "1" && !b.dataset.ok; });
     errEl.textContent = trFlErrText(res && res.code, isAdd, res && res.blocked_by);
   };
@@ -8197,7 +8207,7 @@ function trFlPop(row, anchor) {
     el.setAttribute("aria-label", t("tr.fl.jump", { d: trFlDayLabel(row, multi), amt: trFlMoney(row.amount, row.currency, true) }));
     fact(t("tr.fl.jump", { d: trFlDayLabel(row, multi), amt: trFlMoney(row.amount, row.currency, true) }));
     const f = trEl("label", "ov-pop-f"), lab = trEl("span", "ov-pop-l", label), w = trEl("span", "ov-pop-in"), inp = trEl("input", "mono");
-    inp.type = "text"; inp.inputMode = "decimal"; inp.autocomplete = "off"; inp.value = String(Math.abs(row.amount));
+    inp.type = "text"; inp.inputMode = "decimal"; inp.autocomplete = "off"; inp.value = trFlPlain(Math.abs(row.amount), row.currency);   // 照幣別小數位、不帶千分位(不出 2801313.4199999)
     w.append(inp, trEl("span", "u", row.currency || "")); f.append(lab, w); el.appendChild(f);
     const pv = trEl("p", "ov-pop-pv"), pvv = trEl("span", "mono"); pv.setAttribute("aria-live", "polite"); pv.append(trEl("span", "", t("tr.fl.pv")), pvv); el.appendChild(pv);
     el.appendChild(errEl);
@@ -8255,7 +8265,9 @@ function trFlPop(row, anchor) {
     fdate.append(dlab, di); el.appendChild(fdate);
     const fa = trEl("label", "ov-pop-f"), alab = trEl("span", "ov-pop-l"); alab.appendChild(trTipLabel("", t("tr.fl.amount"), t("tr.fl.amtTip")));
     const w = trEl("span", "ov-pop-in"), ai = trEl("input", "mono"); ai.type = "text"; ai.inputMode = "decimal"; ai.autocomplete = "off";
-    const ccyOf = (v) => { const r = (trFlRows() || []).find((x) => x.venue === v && x.currency); return r ? r.currency : (trWith(S, trUnit) || ""); };
+    // 單位寫那一所的原幣:清單裡有就用,沒有就用那一所回報的帳戶幣(不退回總權益的顯示幣別;稽核 P3-4)
+    const ccyOf = (v) => { const r = (trFlRows() || []).find((x) => x.venue === v && x.currency); if (r) return r.currency;
+      return trWith(S, () => { const e = trLiveEntry(trReport(), v); return (e && e.currency) || trVenueCcy(v) || ""; }); };
     const unit = trEl("span", "u", ccyOf(venue)); w.append(ai, unit); fa.append(alab, w); el.appendChild(fa);
     el.appendChild(errEl);
     const upd = () => { const ok = !!trFlNum(ai.value) && !!di.value; go.disabled = !ok || st.busy; if (ok) go.dataset.ok = "1"; else delete go.dataset.ok; unit.textContent = ccyOf(venue); };
@@ -8279,7 +8291,9 @@ function trFlPop(row, anchor) {
     if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
     else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
   });
-  st.outside = (e) => { if (!el.contains(e.target) && e.target !== anchor) close(); };
+  /* 點框外關框;點的是另一個開框／選取的控件(記號、日期、編輯、新增)時這裡不動,交給它自己的 click——
+     這裡先關框會整塊重畫,按下去的那顆鈕被換掉,click 就落空(稽核 P2-1) */
+  st.outside = (e) => { const tg = e.target; if (el.contains(tg) || tg === anchor || (tg.closest && tg.closest(".ov-mk, .ov-fl-day, .ov-fl-edit, .ov-fl-add"))) return; close(); };
   document.addEventListener("mousedown", st.outside, true);
   st.scroll = () => { if (trFlPopSt === st && anchor.isConnected) trFlPlace(el, anchor); };   // 頁面捲動時跟著觸發控件走(框是 position: fixed)
   document.addEventListener("scroll", st.scroll, true);
@@ -9860,6 +9874,7 @@ function envSwitch(env, via) {
   const head = () => { const h = !$("cv-empty").hidden ? $("cv-h") : !$("po").hidden ? $("po-h") : $("tr-h"); if (h && h.offsetParent) h.focus(); };
   if (env === ENV.cur) { if (via === "link") head(); return; }
   if (env === "cloud") trackFeature("view_cloud");
+  if (trFlPopOpen()) trFlPopClose(true, true);   // 出入金的小框是那一邊總覽的:換邊就收掉
   // 換了一邊 = 放棄「等著送上雲端」那個意圖(承重牆①:沒有 TTL,靠這條收斂)。
   // hoAsk 是切完才記 pending,所以它自己那一次切過去不會被這行洗掉
   if (typeof HO !== "undefined") HO.pending = null;

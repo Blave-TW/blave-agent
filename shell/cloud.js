@@ -260,8 +260,8 @@ function interpretVersionCompare(res) {
    是陣列才是 OK,空陣列就是真的還沒有點;其餘一律 UNREACH。
    形狀對齊這台電腦那一份(daemon.js equity()):{ curve: [{ ts, equity, basis }], currency, baseline_ts, today, unrealized },
    trade.js 換一個來源就能畫。api 的 `equity_usdt` 是舊欄名,值已折成回應頂層 `currency`;`today.pnl` 跨過資金異動時 api 回 null。
-   basis:這台電腦用它標「口徑換過」(曲線在那裡斷開);雲端沒有口徑,一律 "equity"。`anomalies` 照留給舊畫面,
-   新畫面的資金異動記號讀組合績效那一份(spec overview-perf-and-flows C-7.1)。
+   basis:這台電腦用它標「口徑換過」(曲線在那裡斷開);雲端沒有口徑,一律 "equity"。api 的 `anomalies` 不轉:
+   資金異動記號讀組合績效那一份(spec overview-perf-and-flows C-7.1)。
    `currency` = 畫面釘住的計價幣(帳戶回報的幣別):api 折不出那一幣(fx 表沒有)會退回別的幣、如實寫在回應裡,
    那份數字跟畫面上的單位對不起來 → 當讀不到,不畫錯單位的數字。 */
 function interpretOverview(res, currency) {
@@ -271,14 +271,12 @@ function interpretOverview(res, currency) {
   const ccy = typeof o.currency === "string" && o.currency ? o.currency.toUpperCase() : null;
   if (currency && ccy !== String(currency).toUpperCase()) return OVERVIEW_UNREACHABLE();
   const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
-  const anomalies = (Array.isArray(o.anomalies) ? o.anomalies : [])
-    .filter((a) => a && typeof a === "object" && num(a.ts) != null).map((a) => ({ ts: a.ts, note: typeof a.note === "string" ? a.note : "" })).sort((x, y) => x.ts - y.ts);
   // 權益畫整段(spec overview-perf-and-flows C-7.1):資金異動不再換 basis 切段,跳變照實畫、記號由組合績效那一份標
   const curve = o.curve.filter((p) => p && typeof p === "object" && num(p.ts) != null && num(p.equity_usdt) != null)
     .map((p) => ({ ts: p.ts, equity: p.equity_usdt, basis: "equity" }));
   const td = o.today && typeof o.today === "object" ? o.today : null;
   const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity } : null;
-  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null, anomalies } };
+  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null } };
 }
 
 /* 組合績效的回應 → { code, perf }(純函式;雲端與「這台電腦」兩側共用這一份白名單)。只有 200 + `performance.metrics` 物件
@@ -346,7 +344,8 @@ function interpretFlowWrite(res) {
 /* 寫入的 body 在主行程再驗一次(renderer 給的不可信):op = mark | unmark;local 另帶 since(本機權益的 baseline_ts,秒)。
    回送出去的那一份或 null(不送) */
 function flowBody(side, op, q) {
-  if (!FLOW_ENDPOINTS[side] || !FLOW_ENDPOINTS[side][op] || !q || typeof q !== "object") return null;
+  // side／op 只認白名單(hasOwnProperty):原型上的鍵(constructor、__proto__)不能拼出別的網址(稽核 S-P3-1)
+  if ((side !== "cloud" && side !== "local") || (op !== "mark" && op !== "unmark") || !q || typeof q !== "object") return null;
   if (typeof q.venue !== "string" || !VENUE_RE.test(q.venue) || typeof q.day !== "string" || !DAY_RE.test(q.day)) return null;
   const out = { venue: q.venue, day: q.day };
   if (op === "mark") {

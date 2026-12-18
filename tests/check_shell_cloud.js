@@ -292,9 +292,9 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
   { const r = interpretOverview({ status: 200, body: ovBody() }, "USDT");
     t("曲線:形狀對成這台電腦那一份(equity_usdt → equity、壞點濾掉、today 只留 pnl / start_equity、unrealized null、baseline_ts)",
       r.code === "OK" && r.curve.curve.length === 4 && r.curve.curve[0].equity === 1000 && r.curve.curve[0].ts === 100 && r.curve.currency === "USDT" && r.curve.baseline_ts === 100
-      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && r.curve.anomalies.length === 1 && r.curve.anomalies[0].ts === 7300);
+      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && !("anomalies" in r.curve));
     // spec overview-perf-and-flows C-7.1(Wei 裁權益畫整段):資金異動不再換 basis 切段,記號改由組合績效那一份標
-    t("曲線:權益畫整段,資金異動不換 basis(一律 equity;異動清單照留給舊畫面)", r.curve.curve.map((p) => p.basis).join() === "equity,equity,equity,equity" && r.curve.anomalies.length === 1);
+    t("曲線:權益畫整段,資金異動不換 basis(一律 equity;api 的異動清單不轉,記號讀組合績效那一份)", r.curve.curve.map((p) => p.basis).join() === "equity,equity,equity,equity");
     t("曲線:今天的損益跨過資金異動時 api 回 null → today null(畫「—」,不是 0)", interpretOverview({ status: 200, body: ovBody({ today: { start_ts: 100, start_equity: 1000, net_flows: 0, pnl: null } }) }, "USDT").curve.today === null
       && interpretOverview({ status: 200, body: ovBody({ today: null }) }, "USDT").curve.today === null);
     t("曲線:真的還沒有點 = OK + 空陣列(不是讀不到);沒有異動 = 全部同一段", (() => { const x = interpretOverview({ status: 200, body: ovBody({ curve: [], anomalies: [] }) }, "USDT"); return x.code === "OK" && x.curve.curve.length === 0; })()
@@ -402,7 +402,9 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     && [{ venue: "Pres", day: "2026-12-10", kind: "not_flow" }, { venue: "president", day: "12/10", kind: "not_flow" }, { venue: "president", day: "2026-12-10", kind: "other" },
       { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 0 }, { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 1e12 },
       { venue: "president", day: "2026-12-10", kind: "flow", direction: "x", amount: 5 }, { venue: "president", day: "2026-12-10", kind: "flow", direction: "in", amount: NaN }].every((q) => flowBody("cloud", "mark", q) === null)
-    && flowBody("local", "mark", { venue: "president", day: "2026-12-10", kind: "not_flow", since: -1 }) === null && flowBody("cloud", "delete", { venue: "president", day: "2026-12-10" }) === null && flowBody("team", "mark", {}) === null);
+    && flowBody("local", "mark", { venue: "president", day: "2026-12-10", kind: "not_flow", since: -1 }) === null && flowBody("cloud", "delete", { venue: "president", day: "2026-12-10" }) === null && flowBody("team", "mark", {}) === null
+    // 稽核 S-P3-1:原型上的鍵不能拼出別的網址
+    && [["constructor", "name"], ["__proto__", "mark"], ["cloud", "constructor"], ["local", "hasOwnProperty"]].every(([a, b]) => flowBody(a, b, { venue: "president", day: "2026-12-10", kind: "not_flow" }) === null));
   { const calls = []; let creds = { token: "acct-L", appSecret: "appsec-L" }, reply = { status: 200, body: pfNew() }, dev = "0123456789abcdef0123456789abcdef";
     const lt = (fn, ms) => { clock += ms; fn(); return 0; };
     const h = createCloudHost({ apiBase: "https://x", getCreds: () => creds, device: () => dev, post: async (u, b) => { calls.push({ u, b }); if (reply instanceof Error) throw reply; return reply; }, now: () => clock, setTimer: lt, clearTimer: () => {} });

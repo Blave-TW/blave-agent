@@ -894,10 +894,10 @@ async function mvToggle() {
 }
 function mvBlock(mk) {
   if (!mvShown()) return null;
-  const wrap = mk("div", "mv"), row = mk("div", "sw-row"), lbl = mk("label", "sw-l");   // 不掛 for:點字只開 tooltip,關掉會刪伺服器上的資料,誤觸不能切
+  const wrap = mk("div", "mv"), row = mk("div", "sw-row"), lbl = mk("label", "sw-l");   // 不掛 for:點字只開 tooltip,關掉會停止上傳、刪掉伺服器上這台的即時部位,誤觸不能切
   const tl = mk("span", "set-tipl", t("mv.switch")); tl.id = "mv-l";
-  const tip = mk("span", "tip", t("mv.tip")); tip.id = "mv-tip"; tip.setAttribute("role", "tooltip");
-  tip.append(mk("span", "tip-p2", t("mv.tip2")));   // 第二段:關掉只停止上傳、已算好的每日績效留著(Wei 12-17 Q3)   // 同 phBlock:上傳頻率與關掉會刪放 tooltip,開著時開關下不再有說明句
+  const tip = mk("span", "tip", t("mv.tip")); tip.id = "mv-tip"; tip.setAttribute("role", "tooltip");   // 同 phBlock:上傳頻率與關掉的後果放 tooltip,開著時開關下不再有說明句
+  tip.append(mk("span", "tip-p2", t("mv.tip2")));   // 第二段:關掉只停止上傳、已算好的每日績效留著(Wei 12-17 Q3)
   lbl.append(tl, tip); row.append(lbl);
   const out = !MV.signedIn, on = !out && MV.on === true;
   const sw = mk("button", "sw" + (on ? "" : " off")); sw.type = "button"; sw.id = "mv-sw";

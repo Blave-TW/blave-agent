@@ -3514,7 +3514,7 @@ msgid "tr.ov.perf.reason.insufficientSamples"
 msgstr "{d} Your account's equity has only been recorded a few times so far, with long gaps in between, so there aren't enough separate periods to work this out yet."
 
 msgid "tr.ov.perf.reason.flowMerged"
-msgstr "{d} Deposits and withdrawals are too frequent to leave enough measurable periods; it needs a stretch with fewer transfers."
+msgstr "{d} Deposits and withdrawals are too frequent to leave enough measurable periods. It needs a stretch with fewer transfers."
 
 msgid "tr.ov.perf.reason.zeroVolatility"
 msgstr "{d} Equity hasn't moved at all over this period, so there's no volatility to divide by yet."
@@ -3523,7 +3523,7 @@ msgid "tr.ov.perf.volEst.insufficientSamples"
 msgstr "How much returns swing — larger means choppier (annualized). Your equity is still being recorded too sparsely, so the number jumps around; it settles as the records fill in."
 
 msgid "tr.ov.perf.volEst.flowMerged"
-msgstr "How much returns swing; larger means choppier (annualized). Transfers are too frequent, so the number jumps; it settles after a stretch with fewer transfers."
+msgstr "How much returns swing. Larger means choppier (annualized). Transfers are too frequent, so the number jumps. It settles after a stretch with fewer transfers."
 
 msgid "tr.ov.perfUnreach"
 msgstr "Can’t read the cloud’s portfolio performance right now; this will retry shortly."
@@ -3593,10 +3593,10 @@ msgid "tr.ov.perf.dayUnitOne"
 msgstr "day"
 
 msgid "tr.ov.perf.need7"
-msgstr "{d} Needs about 7 days; still accumulating."
+msgstr "{d} Needs about 7 days. Still accumulating."
 
 msgid "tr.ov.perf.accum"
-msgstr "{d} Still accumulating data; it will show soon."
+msgstr "{d} Still accumulating data. It will show soon."
 
 msgid "tr.ov.perf.noPnlDay"
 msgstr "{d} No day with a gain or loss yet."
@@ -3620,7 +3620,7 @@ msgid "tr.ov.perf.uploadOff"
 msgstr "Upload is off, so this computer’s performance can’t be calculated."
 
 msgid "tr.ov.perfUnreachLocal"
-msgstr "Can’t read portfolio performance right now; this will retry shortly."
+msgstr "Can’t read portfolio performance right now. This will retry shortly."
 
 msgid "tr.ov.perf.since"
 msgstr "Since {d}"

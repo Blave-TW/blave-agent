@@ -149,6 +149,15 @@ ok("…這一輪不記點", rowsOf().length === 1);
 setup({ ok: true, equity: 9876.5, currency: "USDT" }, []);
 host2._eqTick();
 ok("模擬帳戶(沒有錢包分佈):照記,口徑 equity", rowsOf().length === 1 && rowsOf()[0].basis === "equity");
+// 換綁後還沒有這次綁定的點(.env 的 BINANCE_BOUND_TS 換了、檔裡只有舊綁定與沒帶 bound 的點):曲線照畫舊點,起算點給 null
+// (畫面送「現在」,組合績效不拿換綁前的歷史算;稽核 desktop-overview-024 P3-1)。有這次綁定的點時,起算點 = 它的第一點
+fs.writeFileSync(path.join(WS, ".env"), "BINANCE_BOUND_TS=1700000500\n");
+setup(BN, [{ ts: now - 7200, venue: "binance", equity: 50, basis: "wallets", currency: "USDT" }, { ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT", bound: 1700000000 }]);
+eq = host2.equity({ days: 1 });
+const nb = { n: eq.curve.length, b: eq.baseline_ts };
+setup(BN, [{ ts: now - 7200, venue: "binance", equity: 50, basis: "wallets", currency: "USDT", bound: 1700000500 }, { ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT", bound: 1700000500 }]);
+eq = host2.equity({ days: 1 });
+ok("換綁後還沒有這次綁定的點:曲線照畫沒帶 bound 的舊點、baseline_ts 給 null;有了之後 = 這次綁定的第一點", nb.n === 1 && nb.b === null && eq.baseline_ts === now - 7200, J([nb, eq.baseline_ts]));
 host2.stop();
 fs.rmSync(BASE, { recursive: true, force: true });
 
