@@ -500,6 +500,23 @@ for venue in ("capital", "president", "sinopac"):
     check(BOOK[venue]["TMF"] == 0 and len(OFFS) == 1 and not guard.halted(),
           f"R7 ({venue}) a short outside a roll: written off after {cr.ODD_READS} reads over {cr.ODD_MIN_S} s and the "
           f"two-read confirmation ({OFFS})")
+    # R12 a short counted, then the account back at the book: the pending short read ends (no instant write-off later)
+    setup(venue)
+    windows(False)
+    for t in (ROLL + 7200, ROLL + 7230, ROLL + 7270):
+        step(venue, [], t, lag=False)
+    pending = pf.account_short_pending("TMF")
+    step(venue, [(new, 1)], ROLL + 7290, lag=False)
+    check(pending and not pf.account_short_pending("TMF") and BOOK[venue]["TMF"] == 1,
+          f"R12 ({venue}) short counted ({pending}), then back at the book: the short read is cleared, nothing written off")
+    # R13 off the file just before a roll window: the P2's 60 s starts over after the window
+    setup(venue)
+    windows(True)
+    step(venue, [], ROLL - cr.ROLL_PRE_S - 30)
+    step(venue, [], ROLL + 2)
+    step(venue, [], ROLL + cr.ROLL_POST_S + 1)
+    lag = [r for r in errors() if r.get("kind") == "ctpro_lag"]
+    check(not lag, f"R13 ({venue}) a read off before the window does not carry over it: no P2 at the first read after ({lag})")
     # R8 the account beyond what was written: HALT once
     setup(venue)
     st = cr._load_state()
