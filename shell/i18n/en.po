@@ -2968,7 +2968,7 @@ msgstr "Blave then stops sending orders and writes lot files for CTPro. The file
 
 # 第 4 步:手動交易的代價(prods = 商品名)
 msgid "ctp.goCost"
-msgstr "Don’t trade {prods} by hand from now on. A manual add beyond the target pauses all trading until you close it at the broker."
+msgstr "Don’t trade {prods} by hand from now on. Lots you close get re-entered by the strategy, and a manual add pauses all trading."
 
 # 框腳主鈕
 msgid "ctp.goBtn"
@@ -3084,23 +3084,20 @@ msgstr "{prod} not filled after 10 minutes. Exits rely on the file, so none ran 
 
 # 事件列與本機通知標題:多出的口數暫停解除後還在(ctpro_lag why unexplained,P1,每小時一則;設計師 12-18 定字)
 msgid "ctp.evOver"
-msgstr "{prod} still doesn’t match the target"
+msgstr "{prod} holds more than the target"
 
 # 事件列附註:多出曝險還在(帳上、目標)
 msgid "ctp.evOverNote"
-msgstr "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra {n} lots at the broker."
+msgstr "Holds {held}, target {tgt}. Close the extra {n} at the broker."
 
 # 本機通知內文:多出曝險還在,每小時提醒
 msgid "ctp.notifOverNote"
-msgstr "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra {n} lots at the broker."
+msgstr "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra {n} at the broker."
 
 # 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;設計師 12-18 定字)
 msgid "ctp.evManual"
 msgstr "{prod} held fewer lots than the book"
 
-# 事件列附註:手動平倉後
-msgid "ctp.evManualNote"
-msgstr "Likely closed by hand, and the book now matches the account. Blave re-entered per the strategy, and Pause Trading stops it."
 
 # 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;設計師 12-18 定字)
 msgid "ctp.multiAcct"
@@ -3112,11 +3109,11 @@ msgstr "{prod} still doesn’t match the target"
 
 # 事件列附註:其他對不上(帳上、目標)
 msgid "ctp.evMismatchNote"
-msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, then check the position at the broker."
+msgstr "Holds {held}, target {tgt}. Pause “交易進行中” (trading on) in CTPro, check the position, then resume it."
 
 # 本機通知內文:其他對不上,每小時提醒
 msgid "ctp.notifMismatchNote"
-msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, then check the position at the broker."
+msgstr "Holds {held}, target {tgt}. Pause “交易進行中” (trading on) in CTPro, check the position, then resume it."
 
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"
@@ -3132,11 +3129,31 @@ msgstr "Likely closed by hand, and CTPro’s file now matches the account. The s
 
 # 舊的多出曝險提醒列沒存口數(n)時的附註:不帶口數那句(事件列、本機通知內文)
 msgid "ctp.evOverNoteNoN"
-msgstr "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker."
+msgstr "Holds {held}, target {tgt}. Close the extra at the broker."
 
 # 同上,本機通知內文
 msgid "ctp.notifOverNoteNoN"
-msgstr "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker."
+msgstr "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra at the broker."
+
+# 同 zh
+msgid "ctp.evMismatchNoteRoll"
+msgstr "Two months held, {held} in all, target {tgt}. CTPro may still be rolling."
+
+# 同 zh
+msgid "ctp.evOverOk"
+msgstr "{prod} now matches the target"
+
+# 同 zh
+msgid "ctp.evReentered"
+msgstr "{prod} re-entered per the strategy"
+
+# 同 zh(單複數:不寫 lots,UX 稽核 F5;設計師原句是 sent {tgt} lots)
+msgid "ctp.evReenteredNote"
+msgstr "After the account fell short of the book, the strategy set CTPro’s target to {tgt}. To stop, press Pause Trading."
+
+# 同 zh
+msgid "ctp.mismatchDoOver"
+msgstr "If the extra {n} are yours, close them at {venue}."
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
