@@ -922,7 +922,7 @@ windows(False)
 for t in (ROLL + 90000, ROLL + 90030, ROLL + 90070):
     step("capital", [(CODES["capital"][1], 3)], t, lag=False)
 reason = str((guard.halt_info() or {}).get("reason"))
-check(guard.halted() and "不能留自己的口數" in reason and "平掉多出的 2 口" in reason,
+check(guard.halted() and "不能留自己的口數" in reason and "平掉多的 2 口" in reason,
       f"Q38 book +1, account +3 by hand: the HALT says no lots of your own here, close the extra 2 ({reason})")
 guard.clear_halt("test")
 step("capital", [(CODES["capital"][1], 3)], ROLL + 90070 + 3600, lag=False)
@@ -962,6 +962,53 @@ check('"_ctpro_book_on"' not in src_ma, "Q25 check_multi_account_b no longer exe
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
 check(src.count("_ctpro_claim(_ctpro_acct(") == 2 and "positions = ctpro_route.read_positions(acct, _read_env())   # one snapshot" in src,
       "Q26 the claim gets the account id from every broker's read; the recovery check reads one snapshot (B6)")
+
+# ── D: the machine sentences, as the designer finalised them (12-18, second batch) ──────────────────────────────
+print("== D designer-final words")
+EXP = {
+    "un_added_zh": "群益 TMF 帳上 +3 口，Blave 帳本 +1 口。CTPro 模式不能留自己的口數。自動下單已全部暫停，平倉與停損也不會送。請到群益下單軟體平掉多的 2 口，再按「啟動下單」。",
+    "un_added_en": "Capital TMF: account +3, book +1. CTPro mode keeps no lots of your own. All trading paused, including exits and stops. Close the extra 2 at the broker, then press Start Trading.",
+    "un_two_zh": "帳上同時有兩個月份，可能是 CTPro 換倉還沒換完。",
+    "un_two_en": " Two months held, possibly mid-roll.",
+    "re_added_zh": "群益 TMF 帳上還是 +3 口，Blave 帳本 +1 口。CTPro 模式不能留自己的口數，請到券商平掉多的 2 口。對上之前每小時提醒一次。",
+    "re_added_en": "Capital TMF still holds +3, book +1. CTPro mode keeps no lots of your own. Close the extra 2 at the broker. Reminded hourly until it matches.",
+    "re_gen_zh": "群益 TMF 帳上還是 -1 口，Blave 帳本 +2 口、寫給 CTPro 的是 +2 口。請先在 CTPro 關掉「交易進行中」，核對 TMF 部位。對上之前每小時提醒一次。",
+    "re_gen_en": "Capital TMF still holds -1, book +2, CTPro asked +2 to +2. Turn off “交易進行中” (trading on) in CTPro and check TMF. Reminded hourly until it matches.",
+}
+check(cr.unexplained_words("capital", "TMF", 1, 3, 1, 1, 3, added=True) == EXP["un_added_zh"], "D1 HALT, lots added by hand (zh)")
+check(cr.unexplained_words("capital", "TMF", 1, 3, 1, 1, 3, en=True, added=True) == EXP["un_added_en"], "D2 …(en)")
+check(EXP["un_two_zh"] in cr.unexplained_words("capital", "TMF", 1, 2, 1, 1, 3, months=2)
+      and EXP["un_two_en"] in cr.unexplained_words("capital", "TMF", 1, 2, 1, 1, 3, en=True, months=2), "D3 the two-months sentence (zh / en)")
+check(cr.over_reminder_words("capital", "TMF", 1, 3, 1, 1, added=True) == EXP["re_added_zh"]
+      and cr.over_reminder_words("capital", "TMF", 1, 3, 1, 1, en=True, added=True) == EXP["re_added_en"], "D4 hourly, added (zh / en)")
+check(cr.over_reminder_words("capital", "TMF", 2, -1, 2, 2) == EXP["re_gen_zh"]
+      and cr.over_reminder_words("capital", "TMF", 2, -1, 2, 2, en=True) == EXP["re_gen_en"], "D5 hourly, the other mismatch (zh / en)")
+head = "群益 TMF 帳上 +0 口，比 Blave 帳本 +2 口少（多半是手動平掉的）。"
+MS = {"lowered": "帳本與 CTPro 的口數檔已改成 +0 口。",
+      "pending": "帳本已改成 +0 口。CTPro 的口數檔還沒改，Blave 能改時會先改成 +0 口。",
+      "reentered": "帳本已改成 +0 口。Blave 已照策略重新進場，寫給 CTPro +2 口。要停，請按「暫停下單」。",
+      "reentry_held": "帳本與 CTPro 的口數檔已改成 +0 口。策略要的 +2 口暫時被擋，Blave 之後會再寫。"}
+MSE = {"lowered": "Book and CTPro's file set to +0.",
+       "pending": "Book set to +0. CTPro's file isn't lowered yet, and Blave lowers it as soon as it can.",
+       "reentered": "Book set to +0. Blave re-entered per the strategy with +2 lots for CTPro. To stop, press Pause Trading.",
+       "reentry_held": "Book and CTPro's file set to +0. The strategy's +2 lots are held back for now, and Blave writes them later."}
+check(all(cr.manual_short_words("capital", "TMF", 2, 0, st, 2) == head + MS[st] for st in cr.MANUAL_STATES)
+      and all(cr.manual_short_words("capital", "TMF", 2, 0, st, 2, en=True).endswith(MSE[st]) for st in cr.MANUAL_STATES),
+      "D6 the manual-close row, four states (zh / en)")
+# the longest case of each (3-digit lots, the longest broker / app names, both months and a range) fits the api's 200
+longest = []
+for v in cr.VENUES:
+    for en in (False, True):
+        longest += [cr.unexplained_words(v, "TMF", -999, 999, -999, 999, 99, en=en, months=2),
+                    cr.unexplained_words(v, "TMF", 1, 999, 1, 1, 99, en=en, added=True),
+                    cr.over_reminder_words(v, "TMF", -999, 999, -999, 999, en=en),
+                    cr.over_reminder_words(v, "TMF", 1, 999, 1, 1, en=en, added=True),
+                    cr.over_reminder_words(v, "TMF", 1, 999, 1, 1, en=en, over=True)]
+        longest += [cr.manual_short_words(v, "TMF", -999, -998, st, -999, en=en) for st in cr.MANUAL_STATES]
+too = [(len(w), w[:40]) for w in longest if len(w) > 200]
+check(not too, f"D7 every machine sentence's longest case is at most 200 characters ({too})")
+check(not any("；" in w or ";" in w for w in longest), "D8 no semicolons")
+check(all("多出" not in w and "券商端" not in w for w in longest), "D9 the wording: 平掉多的, 券商 (not 多出 / 券商端)")
 
 # ── P: _ctpro_place and reconcile ───────────────────────────────────────────────────────────────────────────
 print("== P place")

@@ -1372,14 +1372,15 @@ def unexplained_words(venue, root, book, held, lo, hi, reads, en=False, added=Fa
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
         if added:
-            return (f"{en_name} {root}: account {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own here. All "
-                    f"trading paused. Close the extra {abs(held - book):d} at the broker, then press Start Trading.")
-        two = " Two contract months held: CTPro may still be rolling." if months > 1 else ""
+            return (f"{en_name} {root}: account {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own. All trading "
+                    f"paused, including exits and stops. Close the extra {abs(held - book):d} at the broker, then press "
+                    f"Start Trading.")
+        two = " Two months held, possibly mid-roll." if months > 1 else ""
         return (f"{en_name} {root}: account {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}.{two} All trading "
                 f"paused. Turn off “交易進行中” (trading on) in CTPro, check {root}, then press Start Trading.")
     if added:
-        return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式下這個商品不能留自己的口數。"
-                f"自動下單已全部暫停，平倉與停損也不會送。請到{app}平掉多出的 {abs(held - book):d} 口，再按「啟動下單」。")
+        return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式不能留自己的口數。"
+                f"自動下單已全部暫停，平倉與停損也不會送。請到{app}平掉多的 {abs(held - book):d} 口，再按「啟動下單」。")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
     two = "帳上同時有兩個月份，可能是 CTPro 換倉還沒換完。" if months > 1 else ""
     return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口，讀了 {reads} 次都對不上。{two}"
@@ -1410,17 +1411,17 @@ def over_reminder_words(venue, root, book, held, lo, hi, en=False, added=False, 
     if added:
         if en:
             en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-            return (f"{en_name} {root} still holds {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own here: close "
+            return (f"{en_name} {root} still holds {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own. Close "
                     f"the extra {abs(held - book):d} at the broker. Reminded hourly until it matches.")
-        return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式下這個商品不能留自己的口數，"
-                f"請在券商端平掉多出的 {abs(held - book):d} 口；對上之前每小時提醒一次。")
+        return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式不能留自己的口數，"
+                f"請到券商平掉多的 {abs(held - book):d} 口。對上之前每小時提醒一次。")
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-        return (f"{en_name} {root} still holds {held:+d}; book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. Turn off "
+        return (f"{en_name} {root} still holds {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. Turn off "
                 f"“交易進行中” (trading on) in CTPro and check {root}. Reminded hourly until it matches.")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
     return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口。"
-            f"請先在 CTPro 關掉「交易進行中」，核對 {root} 部位；帳上對上之前每小時提醒一次。")
+            f"請先在 CTPro 關掉「交易進行中」，核對 {root} 部位。對上之前每小時提醒一次。")
 
 
 MANUAL_STATES = ("lowered", "pending", "reentered", "reentry_held")
@@ -1438,16 +1439,18 @@ def manual_short_words(venue, root, book, held, state="lowered", target=None, en
         head = f"{en_name} {root} held {held:+d}, less than Blave's book {book:+d} (likely closed by hand). "
         return head + {
             "lowered": f"Book and CTPro's file set to {held:+d}.",
-            "pending": f"Book set to {held:+d}; CTPro's file isn't lowered yet (trading paused). Blave lowers it once it can.",
-            "reentered": f"Book set to {held:+d}; re-entering per the strategy: {tgt} lots written for CTPro. To stop, press Pause Trading.",
-            "reentry_held": f"Book and CTPro's file set to {held:+d}; the strategy's {tgt} lots are held back for now.",
+            "pending": f"Book set to {held:+d}. CTPro's file isn't lowered yet, and Blave lowers it as soon as it can.",
+            "reentered": f"Book set to {held:+d}. Blave re-entered per the strategy with {tgt} lots for CTPro. To stop, press "
+                         f"Pause Trading.",
+            "reentry_held": f"Book and CTPro's file set to {held:+d}. The strategy's {tgt} lots are held back for now, and "
+                            f"Blave writes them later.",
         }[state]
     head = f"{name} {root} 帳上 {held:+d} 口，比 Blave 帳本 {book:+d} 口少（多半是手動平掉的）。"
     return head + {
         "lowered": f"帳本與 CTPro 的口數檔已改成 {held:+d} 口。",
-        "pending": f"帳本已改成 {held:+d} 口；暫停中口數檔還沒改，Blave 能寫時會先改成 {held:+d} 口。",
-        "reentered": f"帳本已改成 {held:+d} 口，並已照策略重新進場：寫給 CTPro {tgt} 口。要停，請按「暫停下單」。",
-        "reentry_held": f"帳本與 CTPro 的口數檔已改成 {held:+d} 口；策略要的 {tgt} 口暫時沒寫進去。",
+        "pending": f"帳本已改成 {held:+d} 口。CTPro 的口數檔還沒改，Blave 能改時會先改成 {held:+d} 口。",
+        "reentered": f"帳本已改成 {held:+d} 口。Blave 已照策略重新進場，寫給 CTPro {tgt} 口。要停，請按「暫停下單」。",
+        "reentry_held": f"帳本與 CTPro 的口數檔已改成 {held:+d} 口。策略要的 {tgt} 口暫時被擋，Blave 之後會再寫。",
     }[state]
 
 
