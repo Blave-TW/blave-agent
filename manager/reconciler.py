@@ -962,7 +962,7 @@ def _ctpro_claim(acct, positions, read_began):
         settling = any(tw.settled_by_time(m) for m in months)
         verdict, fields = ctpro_route.claim_step(book, row, held, read_began,
                                                  rolling=ctpro_route.rolling(root, read_began), settling=settling)
-        if verdict in ('idle', 'settled', 'wait', 'adopt', 'extra', 'own_close'):
+        if verdict in ('idle', 'settled', 'wait', 'adopt', 'own_close'):
             pf.note_account_short(root, False)
         if verdict in ('idle', 'settled', 'wait', 'adopt'):
             _ctpro_over_end(venue, root, _CTPRO_BOOK_WHYS if held == row.get('target') else ('unexplained',))

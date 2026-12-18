@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **CTPro 設定拒絕同券商第二帳戶(Wei 12-18)**:`ctpro_local.LIB_CODES` 多一個 `MULTI_ACCOUNT`(lib `ctpro_route._setup_cli` 的 check／verify 在這台有同一家券商第二個帳戶、或從第二個帳戶的行程跑時回它),外殼設定框照代碼講原因(`ctp.multiAcct`)。舊 lib 不回這個代碼,行為不變。測試 `tests/check_ctpro_book.py` Q29–Q33。
 - **CTPro 模式的帳戶部位顯示合併月份(CTPro B 批,Wei 12-18)**:`account_reader.read_venue` 在 `lib/ctpro_route.book_on(venue)` 為真時以 `get_positions(env, merge_months=True)` 讀,CTPro 提早換倉到的月份不再被日曆當成手動倉、兩個月份並存也不再讀失敗;舊 lib 沒有 `book_on` 或開關關著照舊(不帶這個參數)。測試 `tests/check_ctpro_book.py` A 段。
 
 ## 1.1.196 — 2026-12-18

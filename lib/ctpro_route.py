@@ -1290,7 +1290,6 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
       roll                      a roll window: nothing judged, nothing counted (a short here is marked roll_short)
       roll_lag                  short since a roll, after its window: CTPro 沒跟上 times it, the settlement books it
       settling                  a book month past its settlement: lib/portfolio._settle_ctpro_months decides
-      extra                     more than the book, nothing in flight: the user's
       counting                  odd, not ODD_READS over ODD_MIN_S yet
       short                     short of the book, counted: the two-read write-off may run
       unexplained               odd with a segment open, counted: HALT (once per reading)
@@ -1321,11 +1320,10 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
         return "settling", clear
     if row.get("roll_short") and not open_ and short_of(book, held):
         return "roll_lag", clear
-    # the other side of 0 from the book is never a manual close to write off: unexplained, in flight or not (B2)
-    kind = "unexplained" if open_ or (book and held and (book > 0) != (held > 0)) else \
-        "short" if short_of(book, held) else "extra"
-    if kind == "extra":
-        return "extra", clear
+    # the other side of 0 from the book is never a manual close to write off: unexplained, in flight or not (B2); more
+    # than the book with nothing in flight is exposure nobody asked for: the same count and HALT (Wei 12-18)
+    kind = "short" if not open_ and short_of(book, held) and not (book and held and (book > 0) != (held > 0)) \
+        else "unexplained"
     odd = row.get("odd") if isinstance(row.get("odd"), dict) and row["odd"].get("kind") == kind else None
     reads = sorted(set((odd or {}).get("reads") or []) | {float(read_began)})[-(ODD_READS + 2):]
     since = float((odd or {}).get("since") or read_began)
@@ -1401,10 +1399,10 @@ def manual_short_words(venue, root, book, held, en=False):
     name = {VENUES[0]: "群益", VENUES[1]: "統一", VENUES[2]: "永豐"}.get(venue, venue)
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-        return (f"{en_name} {root} holds {held:+d}, less than Blave's book {book:+d} (likely closed by hand). Book and "
-                f"CTPro's file set to {held:+d}; the strategy's next target goes to CTPro as usual.")
+        return (f"{en_name} {root} held {held:+d}, less than Blave's book {book:+d} (likely closed by hand). Book and "
+                f"CTPro's file set to {held:+d}, then re-entered per the strategy. To stop, press Pause Trading.")
     return (f"{name} {root} 帳上 {held:+d} 口，比 Blave 帳本 {book:+d} 口少（多半是手動平掉的）。"
-            f"帳本與 CTPro 的口數檔都改成 {held:+d} 口；之後照策略的目標寫給 CTPro。")
+            f"帳本與 CTPro 的口數檔已改成 {held:+d} 口，並已照策略重新進場。要停，請按「暫停下單」。")
 
 
 # ── Roll windows (spec §5.4 rule 2) ────────────────────────────────────────────────────────────────────────
@@ -1764,12 +1762,28 @@ def _setup_paused():
         return False
 
 
+def other_accounts(venue):
+    """Another exchange account of `venue`'s broker on this machine (lib/accounts: .env), or this process running for
+    one: CTPro logs in to one broker account, so the route is not set up beside a second (Wei 12-18). Unreadable: True."""
+    try:
+        from lib import accounts
+        if accounts.current() not in (None, venue):
+            return True
+        ids = [a for a in accounts.env_accounts(accounts.parse_env(os.path.join(_WS, ".env")))
+               if venue_traits.venue_of(a) == venue]
+        return any(a != venue for a in ids)
+    except Exception:  # noqa: BLE001 — not knowing is no pass
+        return True
+
+
 def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
     One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED, the rows, the files."""
     op, venue = (argv + ["", ""])[:2]
     if op == "check" and not _setup_paused():
         return {"code": "NOT_HALTED"}   # the agent can run this too: the runtime's own gate, again here
+    if op in ("check", "verify") and other_accounts(venue):
+        return {"code": "MULTI_ACCOUNT"}   # a second account of this broker here: CTPro would trade one of them
     try:
         rows = lots_check(venue)
     except RuntimeError as e:

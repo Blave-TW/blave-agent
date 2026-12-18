@@ -3100,7 +3100,11 @@ msgstr "{prod} held less than the book; book set to it"
 
 # 事件列附註:手動平倉後
 msgid "ctp.evManualNote"
-msgstr "Likely closed by hand. No need to press “補” in CTPro."
+msgstr "Likely closed by hand; re-entered per the strategy. To stop, press Pause Trading."
+
+# 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;草稿待設計師定字)
+msgid "ctp.multiAcct"
+msgstr "This computer has more than one {venue} account. CTPro logs in to one, so it can’t take over. Remove the extra account first."
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"

@@ -256,7 +256,14 @@ for t in (100, 140, 180):
     seq.append(v)
     r = dict(r, **{k: x for k, x in f.items() if x is not None})
 check(seq == ["counting", "counting", "short"], f"S11 nothing in flight, account short: the write-off only after the count ({seq})")
-check(cs(1, row_(1), 2, 100)[0] == "extra", "S12 more than the book, nothing in flight: the user's")
+r = row_(1)
+seq = []
+for t in (100, 140, 180):
+    v, f = cs(1, r, 2, t)
+    seq.append(v)
+    r = dict(r, **{k: x for k, x in f.items() if x is not None})
+check(seq == ["counting", "counting", "unexplained"],
+      f"S12 more than the book, nothing in flight: counted like an overshoot, then HALT (Wei 12-18) ({seq})")
 check(cs(1, row_(2, [2, 2], halted_at=3, reminded_at=50.0), 1, 100)[1].get("reminded_at", "x") is None
       and cs(1, row_(1, halted_at=3, reminded_at=50.0), 1, 100)[1].get("reminded_at", "x") is None,
       "S12b the account back at the book: the HALT mark and the reminder clock end with the anomaly")
@@ -704,7 +711,7 @@ for t in (100, 140, 180):
     seq.append(v)
     r = dict(r, **{k: x for k, x in f.items() if x is not None})
 check(seq == ["counting", "counting", "unexplained"], f"Q8 claim_step: book +2, account −1, nothing in flight → unexplained ({seq})")
-check(cs(0, row_(0), -1, 100)[0] == "extra", "Q9 book 0, account −1, nothing in flight: the user's (no side to cross)")
+check(cs(0, row_(0), -1, 100)[0] == "counting", "Q9 book 0, account −1, nothing in flight: exposure nobody asked for, counted")
 # B3 broker names
 check(cr.broker_of("群益") == "capital" and cr.broker_of(" 統一期貨 ") == "president" and cr.broker_of("永豐金") == "sinopac"
       and cr.broker_of("PFCF") == "president" and cr.broker_of("某某期貨") is None and cr.broker_of("") is None,
@@ -788,6 +795,49 @@ del FILLS[:]
 step("capital", [(CODES["capital"][1], -2)], ROLL + 60000, lag=False)
 check([f[2] for f in FILLS] == [-1, -2] and BOOK["capital"]["TMF"] == -2 and len({f[3] for f in FILLS}) == 2,
       f"Q21 book +1, file −2 filled: booked as −1 (close) then −2 (open), two ids ({FILLS})")
+# Wei 12-18 ③ more than the book, nothing in flight: 3 reads over 60 s → HALT (P1), then the hourly reminder once resumed
+for venue in ("capital", "president", "sinopac"):
+    old, new = CODES[venue]
+    setup(venue)
+    windows(False)
+    for t in (ROLL + 70000, ROLL + 70030, ROLL + 70070):
+        step(venue, [(new, 2)], t, lag=False)
+    check(guard.halted() and BOOK[venue]["TMF"] == 1 and len(audits("ctpro_unexplained")) == 1,
+          f"Q27 ({venue}) book = file = +1, account +2: HALT after 3 reads over 60 s, the book unchanged")
+    guard.clear_halt("test")
+    step(venue, [(new, 2)], ROLL + 70070 + 3600, lag=False)
+    rows = [r for r in errors() if r.get("why") == "unexplained" and not r.get("released")]
+    check(len(rows) == 1 and rows[0].get("p1") is True and not guard.halted(),
+          f"Q28 ({venue}) resumed over it, an hour later still +2: the P1 reminder, no second HALT")
+# Wei 12-18 ② a second account of the broker: the setup refuses (MULTI_ACCOUNT), before any read or write
+ENV = os.path.join(cr._WS, ".env")
+had_env = open(ENV).read() if os.path.exists(ENV) else None
+_sp, _lc = cr._setup_paused, cr.lots_check
+cr._setup_paused = lambda: True
+cr.lots_check = lambda venue: (_ for _ in ()).throw(AssertionError("read before the account check"))
+from lib import accounts as _acc  # noqa: E402
+_ea0 = _acc.env_accounts
+_acc.env_accounts = lambda raw: {"capital": "k1", "capital__a2": "k2"}
+check(cr.other_accounts("capital") and cr._setup_cli(["check", "capital"]) == {"code": "MULTI_ACCOUNT"}
+      and cr._setup_cli(["verify", "capital"]) == {"code": "MULTI_ACCOUNT"},
+      "Q29 two 群益 accounts on this machine: check / verify refuse with MULTI_ACCOUNT, nothing read or written")
+_acc.env_accounts = lambda raw: {"capital": "k1", "president": "k2"}
+check(not cr.other_accounts("capital"), "Q30 one account per broker: no refusal")
+os.environ["BLAVE_ACCOUNT"] = "capital__a2"
+check(cr.other_accounts("capital"), "Q31 the setup run from a second account's process: refused")
+del os.environ["BLAVE_ACCOUNT"]
+_acc.env_accounts = lambda raw: (_ for _ in ()).throw(OSError("x"))
+check(cr.other_accounts("capital"), "Q32 the accounts cannot be read: refused (no pass on not knowing)")
+cr._setup_paused, cr.lots_check = _sp, _lc
+_acc.env_accounts = _ea0
+route("capital")
+src_rt = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8").read()
+src_tr = open(os.path.join(ROOT, "shell", "renderer", "trade.js"), encoding="utf-8").read()
+check('"MULTI_ACCOUNT")' in src_rt and '"FILE_STUCK", "MULTI_ACCOUNT"];' in src_tr and 'code === "MULTI_ACCOUNT") return t("ctp.multiAcct"' in src_tr,
+      "Q33 the code reaches the setup box: runtime LIB_CODES and the renderer's list and sentence")
+words = cr.manual_short_words("capital", "TMF", 2, 0)
+check("重新進場" in words and "暫停下單" in words and "補" not in words, f"Q34 the manual-close row says re-entered and how to stop ({words})")
+
 # multi-account P1: only the route's own account runs the book side; another account of the broker is refused
 os.environ["BLAVE_ACCOUNT"] = "capital__a2"
 check(not rc._ctpro_book("capital") and not pf._ctpro_book_on("capital"),

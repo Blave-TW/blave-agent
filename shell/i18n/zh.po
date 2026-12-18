@@ -3123,7 +3123,11 @@ msgstr "{prod}帳上比帳本少，帳本已改成帳上口數"
 
 # 事件列附註:手動平倉後
 msgid "ctp.evManualNote"
-msgstr "多半是手動平掉的。不用到 CTPro 按「補」。"
+msgstr "多半是手動平掉的，已照策略重新進場。要停，請按「暫停下單」。"
+
+# 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;草稿待設計師定字)
+msgid "ctp.multiAcct"
+msgstr "這台電腦接了不只一個{venue}帳戶。CTPro 只登入一個帳戶，所以不能交給 CTPro。先移除多的帳戶再設定。"
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
