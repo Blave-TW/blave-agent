@@ -3105,29 +3105,29 @@ msgstr "停損靠改檔，這段時間沒有出場。"
 msgid "ctp.notifLagNote"
 msgstr "{prod}過了 10 分鐘還沒到帳上。停損靠改檔，這段時間沒有出場。"
 
-# 事件列與本機通知標題:多出的口數暫停解除後還在(ctpro_lag why unexplained,P1,每小時一則;草稿待設計師定字)
+# 事件列與本機通知標題:多出的口數暫停解除後還在(ctpro_lag why unexplained,P1,每小時一則;設計師 12-18 定字)
 msgid "ctp.evOver"
-msgstr "{prod}帳上口數跟 CTPro 目標對不上"
+msgstr "{prod}帳上仍比目標多"
 
 # 事件列附註:多出曝險還在(帳上、目標)
 msgid "ctp.evOverNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」再核對。"
+msgstr "帳上 {held} 口，目標 {tgt} 口。先到 CTPro 關掉「交易進行中」再檢查。"
 
 # 本機通知內文:多出曝險還在,每小時提醒
 msgid "ctp.notifOverNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」再核對，對上之前每小時提醒。"
+msgstr "帳上 {held} 口，目標 {tgt} 口。先到 CTPro 關掉「交易進行中」再檢查。對上之前每小時提醒一次。"
 
-# 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;草稿待設計師定字)
+# 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;設計師 12-18 定字)
 msgid "ctp.evManual"
 msgstr "{prod}帳上比帳本少，帳本已改成帳上口數"
 
 # 事件列附註:手動平倉後
 msgid "ctp.evManualNote"
-msgstr "多半是手動平掉的，已照策略重新進場。要停，請按「暫停下單」。"
+msgstr "多半是在券商手動平倉，已照策略重新進場。要停，請按「暫停下單」。"
 
-# 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;草稿待設計師定字)
+# 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;設計師 12-18 定字)
 msgid "ctp.multiAcct"
-msgstr "這台電腦接了不只一個{venue}帳戶。CTPro 只登入一個帳戶，所以不能交給 CTPro。先移除多的帳戶再設定。"
+msgstr "這台電腦連接了不只一個{venue}帳戶，CTPro 只能接其中一個。只留一個帳戶，才能交給 CTPro。"
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
