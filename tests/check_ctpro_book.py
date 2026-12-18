@@ -896,6 +896,26 @@ for case in ("entry", "zero", "gate"):
         rows = [r for r in errors() if r.get("why") == "manual_short"]
         check(rows[-1].get("state") == "reentry_held" and cr._load_state()["TMF"]["target"] == 0,
               f"Q37 the re-entry refused by a gate: reentry_held, the file at the book ({rows[-1].get('state')})")
+# R3-2 a re-entry the throttle defers is not said yet; a reduce after the write-off is no re-entry
+setup("capital", held=2)
+windows(False)
+for t in (ROLL + 85000, ROLL + 85030, ROLL + 85070, ROLL + 85080):
+    step("capital", [], t, lag=False)
+_gap = cr.MIN_GAP_S
+cr.MIN_GAP_S = 1e6
+rc._ctpro_place("capital", "TMF", 2, False)
+cr.MIN_GAP_S = _gap
+rows = [r for r in errors() if r.get("why") == "manual_short"]
+check(rows[-1].get("state") == "lowered" and cr._load_state()["TMF"]["target"] == 0 and cr._load_state()["TMF"].get("deferred"),
+      f"Q37b the strategy's +2 deferred by the throttle: not in the file yet, so the row still says lowered ({rows[-1].get('state')})")
+setup("capital", held=2)
+windows(False)
+for t in (ROLL + 86000, ROLL + 86030, ROLL + 86070, ROLL + 86080):
+    step("capital", [(CODES["capital"][1], 1)], t, lag=False)
+rc._ctpro_place("capital", "TMF", -1, True)
+rows = [r for r in errors() if r.get("why") == "manual_short"]
+check(BOOK["capital"]["TMF"] == 1 and cr._load_state()["TMF"]["target"] == 0 and rows[-1].get("state") == "lowered",
+      f"Q37c written off to +1, then the strategy closes to 0: a reduce, never said re-entered ({rows[-1].get('state')})")
 # R3-1 lots added by hand: the HALT says CTPro mode keeps none of yours and how many to close; the reminder too
 setup("capital")
 windows(False)
