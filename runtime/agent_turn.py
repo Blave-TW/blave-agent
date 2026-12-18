@@ -308,19 +308,24 @@ def strip_hallucinated_turn(text):
 # 前端畫成輸入框上方的托盤;滑鼠或觸控點了原句直接送出,空輸入框按 → 只填不送(電腦版 0.1.39 起;web 跟進前仍是填入)。
 # TG 面沒有這條規則,但 TelegramSink 仍防禦性剝除,raw 標記絕不給用戶看到。
 _SUGGEST_BLOCK_RE = re.compile(r"[ \t]*<suggest>(.*?)</suggest>[ \t]*", re.S)
+# DeepSeek 偶發在外殼標記名前面加 antml: 命名空間(開、閉合標籤都會;29026 1.1.196 實測建議區塊),
+# 原標記的 regex 認不到:字面露在正文、鈕也沒出。只收這一個前綴、只收這幾個標記名,收斂回原標記再走同一條路;
+# 每個讀模型文字的入口先過 unprefix_markers(兩個 finalize、visible_text、旁白、段首 <nav>、收走段的回覆判定)。
+_MARKER_NS_RE = re.compile(r"<(/?)antml:(suggest|answers|await|form|handoff|export|nav|first-run-none)(?=[\s/>]|\Z)")
+_NS = "(?:antml:)?"  # 建議句寫成工具呼叫那一族(invoke／parameter／function_calls)不收斂:別的工具名的假呼叫字面保持原樣
 # 回覆被截斷(interrupt/max_turns)時可能只剩未閉合的開頭——也要剝乾淨。
 _SUGGEST_OPEN_TAIL_RE = re.compile(r"[ \t]*<suggest>(?:(?!</suggest>).)*$", re.S)
 # DeepSeek 偶發把建議句寫成工具呼叫的樣子(`<invoke name="suggest"><parameter>句子</parameter></invoke>`,
 # <parameter> 可能沒有 name=)。沒有這個工具:收斂成 <suggest> 區塊再走同一條路。
 _SUGGEST_INVOKE_RE = re.compile(
-    r"(?:<function_calls>\s*)?<invoke\s+name=[\"']?suggest[\"']?\s*>((?:(?!<invoke\b|</invoke>).)*)"
-    r"</invoke>(?:\s*</function_calls>)?", re.S)
+    rf"(?:<{_NS}function_calls>\s*)?<{_NS}invoke\s+name=[\"']?suggest[\"']?\s*>((?:(?!<{_NS}invoke\b|</{_NS}invoke>).)*)"
+    rf"</{_NS}invoke>(?:\s*</{_NS}function_calls>)?", re.S)
 # 沒閉合的只在真的是截斷尾段時剝:開頭之後到文末只有空白與 <parameter> 內容(單行、可截在半途)。
 # 後面還有正文就整段不動——寧可露標記,也不吞掉用戶該看到的字。
 _SUGGEST_INVOKE_TAIL_RE = re.compile(
-    r"(?:<function_calls>\s*)?<invoke\s+name=[\"']?suggest[\"']?\s*>"
-    r"(?:\s*<parameter\b[^>]*>[^<\n]*</parameter>)*\s*(?:<parameter\b[^>]*>[^<\n]*)?(?:</?\w*)?\s*\Z")
-_SUGGEST_PARAM_RE = re.compile(r"<parameter\b[^>]*>(.*?)</parameter>", re.S)
+    rf"(?:<{_NS}function_calls>\s*)?<{_NS}invoke\s+name=[\"']?suggest[\"']?\s*>"
+    rf"(?:\s*<{_NS}parameter\b[^>]*>[^<\n]*</{_NS}parameter>)*\s*(?:<{_NS}parameter\b[^>]*>[^<\n]*)?(?:</?{_NS}\w*)?\s*\Z")
+_SUGGEST_PARAM_RE = re.compile(rf"<{_NS}parameter\b[^>]*>(.*?)</{_NS}parameter>", re.S)
 _SUGGEST_MAX_ITEMS = 1
 _SUGGEST_MAX_CHARS = 60  # 同顯示端 SUG_MAX_CHARS(電腦版 suggest.js、web 工作頁):超過整句丟、不截
 # 導航句的固定起手:suggestions chunk 的 kind 照它判,其他語系一律算 step。舊 runtime 不帶 kind,客戶端用同一套自己判。
@@ -347,6 +352,13 @@ def _fullwidth_punct(line):
     return line.replace("\x00", ",")
 
 
+def unprefix_markers(text):
+    """`<suggest>`／`</await>` 這類寫法收斂回原標記;其他字一字不動。"""
+    if not text or "antml:" not in text:
+        return text
+    return _MARKER_NS_RE.sub(r"<\1\2", text)
+
+
 def suggest_kind(line):
     return "nav" if line.lstrip().lower().startswith(_SUGGEST_NAV_HEADS) else "step"
 
@@ -359,7 +371,7 @@ def _suggest_invoke_to_block(m):
 def extract_suggestions(text):
     """回傳 (清理後文字, 建議清單)。剝掉所有 <suggest> 區塊(含未閉合尾段),
     items 取最後一個完整區塊;格式不符的行直接丟——fail-silent,絕不影響正文。"""
-    if text and "<invoke" in text:
+    if text and "invoke" in text:
         text = _SUGGEST_INVOKE_RE.sub(_suggest_invoke_to_block, text)
         text = _SUGGEST_INVOKE_TAIL_RE.sub("<suggest>\n</suggest>", text)  # 半途的建議不可信,同 _SUGGEST_OPEN_TAIL_RE 只剝不給
     if not text or "<suggest>" not in text:
@@ -697,8 +709,8 @@ def nav_hold_more(held):
     一般回覆第一個 delta 就不是 '<' 開頭,立刻放行——不拖慢首字顯示。"""
     if len(held) >= _NAV_HOLD_MAX:
         return False
-    probe = held.lstrip()
-    return "<nav>".startswith(probe) or (probe.startswith("<nav>") and "</nav>" not in probe)
+    probe = unprefix_markers(held.lstrip())
+    return "<nav>".startswith(probe) or "<antml:nav>".startswith(probe) or (probe.startswith("<nav>") and "</nav>" not in probe)
 
 
 def _desktop_surface(sink):
@@ -717,6 +729,7 @@ def _formatting_rule_for(sink):
 def split_nav_head(text):
     """段首若是完整 <nav> 標記:回傳 (白名單內的目標或 None, 剝掉標記後的文字, True);
     不是標記則 (None, 原文, False)。目標不在白名單也剝、只是不觸發。"""
+    text = unprefix_markers(text)
     m = _NAV_HEAD_RE.match(text)
     if not m:
         return None, text, False
@@ -728,7 +741,7 @@ def visible_text(text):
     """剝掉所有給外殼看的標記(假對話、<suggest>、<answers>、<await/>、<form/>、<export/>、<nav>)之後,用戶真的看得到的字。
     只有標記的回覆不算回覆:e2e029 找點子追問那一輪,最後一則訊息只剩標記、正文全在帶工具的旁白裡,
     剝完是空字串,旁白補位又因為 full_text 非空沒觸發,用戶拿到空泡泡、逐字稿存了 ""。"""
-    text, _ = strip_hallucinated_turn(text or "")
+    text, _ = strip_hallucinated_turn(unprefix_markers(text or ""))
     text, _ = extract_suggestions(text)
     text, _, _ = extract_answers(text)
     text, _ = extract_await(text)
@@ -738,7 +751,7 @@ def visible_text(text):
 
 def _counts_as_reply(text):
     # 合法的 <export/> 本身就是交付物(轉出卡),只有它也算回了話:不能為它觸發空回合續跑、重轉一次
-    return bool(visible_text(text) or _EXPORT_TAG_RE.search(text or ""))
+    return bool(visible_text(text) or _EXPORT_TAG_RE.search(unprefix_markers(text or "")))
 
 
 # 回覆只剩一句「上面已列出」:內容寫在工具呼叫前(已被收去活動列)或只在思考裡。
@@ -778,7 +791,7 @@ _REPLY_MARKER_RE = re.compile(r"<(?:await|answers)\b")
 
 def _may_be_reply(seg):
     """被工具呼叫收走的一段,事後可能要當回覆接回:帶回覆標記(<await>／<answers>)而且有字。"""
-    return bool(_REPLY_MARKER_RE.search(seg) and visible_text(seg))
+    return bool(_REPLY_MARKER_RE.search(unprefix_markers(seg)) and visible_text(seg))
 
 
 def recall_withdrawn_reply(final, withdrawn, had_tools):
@@ -3372,6 +3385,7 @@ class TelegramSink:
         if back:
             cleaned = back + "\n\n" + cleaned
         # TG 面沒有建議列規則,但防禦性剝除(模型偶發混淆時 raw 標記不能露出)。
+        cleaned = unprefix_markers(cleaned)
         cleaned, _ = extract_suggestions(cleaned)
         cleaned, answers, ans_default = extract_answers(cleaned)
         cleaned, _ = extract_await(cleaned)
@@ -4593,7 +4607,7 @@ class WebSink:
         # 用戶看得到 agent 在做什麼,但對話裡只留最後的真回覆。
         if not text:
             return
-        text = _NAV_STRIP_RE.sub("", text)  # 旁白也不露標記(活動列/補位路徑都會顯示它)
+        text = _NAV_STRIP_RE.sub("", unprefix_markers(text))  # 旁白也不露標記(活動列/補位路徑都會顯示它)
         if not text.strip():
             return
         self._last_status = text
@@ -4750,6 +4764,7 @@ class WebSink:
             self._flush_text()
             seg = self.full_text[self._seg_start:]
             cleaned = back + "\n\n" + cleaned
+        cleaned = unprefix_markers(cleaned)
         cleaned, suggestions = extract_suggestions(cleaned)
         cleaned, awaiting = extract_await(cleaned)
         desktop = _desktop_surface(self)
