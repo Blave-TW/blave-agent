@@ -7858,7 +7858,7 @@ function trOvPlaceMarks(box, marks, multi) {
     const r = m.row, b = trEl("button", "ov-mk" + (TR.ov.sel === m.id ? " is-sel" : ""), m.label); b.type = "button"; b.dataset.fk = "mk:" + m.id; b.dataset.id = m.id;
     b.style.left = x.left + "px"; b.style.top = (2 + x.row * 24) + "px";
     b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
-    b.setAttribute("aria-label", t("tr.fl.fact", { d: trFlMD(r.day) + (multi ? " " + trFlVenue(r.venue) : ""), what: t(trFlowMarkKey(r)), amt: trFlMoney(trFlowAmt(r).v == null ? null : Math.abs(trFlowAmt(r).v), r.currency) || "" }).trim());
+    b.setAttribute("aria-label", trFlFact(r, multi));
     b.addEventListener("click", () => trFlMarkClick(m.id, b));
     box.appendChild(b);
   });
@@ -8025,8 +8025,10 @@ function trOvFlows() {
   const det = trEl("details", "ov-fl-det"), sum = trEl("summary", "");
   const totals = trFlowTotals(rows), money = totals.length === 1 ? trFlMoney(totals[0].v, totals[0].ccy, true) : null;
   sum.append(trEl("span", "ov-fl-t", t("tr.fl.title")), " ");
-  const meta = trEl("span", "ov-fl-sum"); const txt = money ? t("tr.fl.sum", { n: "\u0001", amt: "\u0002" }) : t("tr.fl.sumN", { n: "\u0001" });
-  txt.split(/([\u0001\u0002])/).forEach((p) => meta.append(p === "\u0001" ? trEl("span", "mono", String(rows.length)) : p === "\u0002" ? trEl("span", "mono", money) : p));
+  // 摘要 = 筆數(單複數兩句)+ 只有一種幣別時接「 · 淨入金」(同網頁 ovFlCount／ovFlCountOne／ovFlNet;多幣別只寫筆數)
+  const meta = trEl("span", "ov-fl-sum"), mono = (tpl, vals) => tpl.split(/([\u0001\u0002])/).forEach((p) => meta.append(p === "\u0001" || p === "\u0002" ? trEl("span", "mono", vals[p]) : p));
+  mono(t(rows.length === 1 ? "tr.fl.countOne" : "tr.fl.count", { n: "\u0001" }), { "\u0001": String(rows.length) });
+  if (money) { meta.append(" · "); mono(t("tr.fl.net", { amt: "\u0002" }), { "\u0002": money }); }
   sum.appendChild(meta); det.appendChild(sum); det.open = !!TR.ov.flOpen;
   det.addEventListener("toggle", () => {
     if (det.open === !!TR.ov.flOpen) return;   // 點記號替他展開的那一下(先記了 flOpen)、重畫帶 open 建出來的,都不算
@@ -8058,7 +8060,7 @@ function trOvFlows() {
       const ec = trEl("td", "ed");
       if (r.markable || r.undoable) {
         const eb = trEl("button", "ov-fl-edit", t("tr.fl.edit")); eb.type = "button"; eb.dataset.fk = "fe:" + r.id;
-        eb.setAttribute("aria-label", t("tr.fl.editAria", { what: trFlYMD(r.day) + " " + t(trFlowTypeKey(r)) + (ms ? " " + ms + (r.currency ? " " + r.currency : "") : "") }));
+        eb.setAttribute("aria-label", t("tr.fl.editAria", { d: trFlYMD(r.day), t: t(trFlowTypeKey(r)) }));
         eb.setAttribute("aria-haspopup", "dialog"); eb.setAttribute("aria-expanded", "false");
         eb.addEventListener("click", () => { trFlSelect(r.id); trFlPop(r, eb); });
         ec.appendChild(eb);
@@ -8148,9 +8150,16 @@ const trFlDayLabel = (r, multi) => trFlMD(r.day) + (multi ? " " + trFlVenue(r.ve
 // 唯讀與沒生效的原因句;other_venue 寫出擋住它的那一所
 function trFlWhy(r) {
   if (!trHas(TR_FLOW_WHY, r.unmarkable_reason)) return null;
-  return t(TR_FLOW_WHY[r.unmarkable_reason], { v: trFlVenue(r.blocked_by) });
+  return t(TR_FLOW_WHY[r.unmarkable_reason], { venue: trFlVenue(r.blocked_by) });
 }
-function trFlErrText(code, add, blockedBy) { return t(trFlowErrKey(code, add), { v: trFlVenue(blockedBy) }); }
+function trFlErrText(code, add, blockedBy) { return t(trFlowErrKey(code, add), { venue: trFlVenue(blockedBy) }); }
+// 事實句(記號鈕的讀屏名、唯讀框):入金／出金 + 金額;不是出入金照標的;連接或解除連接、算不出金額的寫「資金異動」(同網頁 ovFlFactIn／Out／Move)
+function trFlFact(r, multi) {
+  const d = trFlDayLabel(r, multi), a = trFlowAmt(r), k = trFlowMarkKey(r);
+  if (r.adjusted === "not_flow") return t("tr.fl.doneNot", { d });
+  if (k === "tr.fl.mk.jump" || a.v == null) return t("tr.fl.factJump", { d });
+  return t(k === TR_FLOW_TYPE.in ? "tr.fl.factIn" : "tr.fl.factOut", { d, amt: trFlMoney(Math.abs(a.v), r.currency) });
+}
 function trFlPop(row, anchor) {
   if (trFlPopSt && trFlPopSt.anchor === anchor) { trFlPopClose(false); return; }   // 開著時再點同一顆 = 關框
   if (trFlPopSt) trFlPopClose(true, true);
@@ -8218,7 +8227,7 @@ function trFlPop(row, anchor) {
   } else if (kind === "readonly") {   // 只能看:事實 + 一句原因 + 關閉(D-5.4)
     const d = trFlDayLabel(row, multi), a = trFlowAmt(row);
     const head = row.type === "venue_change" && a.v != null ? t("tr.fl.jump", { d, amt: trFlMoney(a.v, row.currency, true) })
-      : a.v == null || row.type === "unknown" ? t("tr.fl.factJump", { d }) : t("tr.fl.fact", { d, what: t(trFlowMarkKey(row)), amt: trFlMoney(Math.abs(a.v), row.currency) });
+      : trFlFact(row, multi);
     el.setAttribute("aria-label", head); fact(head); note(trFlWhy(row));
     const c = btn(t("tr.fl.close"), "ov-pop-ol", close), acts = trEl("div", "ov-pop-acts"); acts.appendChild(c); el.appendChild(acts);
     st.first = c;

@@ -3679,10 +3679,19 @@ msgstr "{y} 年全年 {v}"
 msgid "tr.fl.title"
 msgstr "出入金"
 
-msgid "tr.fl.sum"
-msgstr "{n} 筆 · 淨入金 {amt}"
+msgid "tr.fl.factOut"
+msgstr "{d} 出金 {amt}"
 
-msgid "tr.fl.sumN"
+msgid "tr.fl.factIn"
+msgstr "{d} 入金 {amt}"
+
+msgid "tr.fl.net"
+msgstr "淨入金 {amt}"
+
+msgid "tr.fl.countOne"
+msgstr "{n} 筆"
+
+msgid "tr.fl.count"
 msgstr "{n} 筆"
 
 msgid "tr.fl.add"
@@ -3710,7 +3719,7 @@ msgid "tr.fl.edit"
 msgstr "編輯"
 
 msgid "tr.fl.editAria"
-msgstr "編輯 {what}"
+msgstr "編輯 {d} {t}"
 
 msgid "tr.fl.dayTip"
 msgstr "台北時間早上 8 點換日。"
@@ -3799,9 +3808,6 @@ msgstr "同一時間還有一筆沒標，標完才生效。"
 msgid "tr.fl.changed"
 msgstr "這天後來又有異動，再確認一次。"
 
-msgid "tr.fl.fact"
-msgstr "{d} {what} {amt}"
-
 msgid "tr.fl.factJump"
 msgstr "{d} 資金異動"
 
@@ -3839,7 +3845,7 @@ msgid "tr.fl.why.noAmount"
 msgstr "帳戶幣別換過，這筆金額算不出來。"
 
 msgid "tr.fl.why.otherVenue"
-msgstr "同一段時間{v}有不能改的異動，這筆改不了。"
+msgstr "同一段時間{venue}有不能改的異動，這筆改不了。"
 
 msgid "tr.fl.err.big"
 msgstr "金額比當天跳變大太多，再確認一次。"
@@ -3872,10 +3878,10 @@ msgid "tr.fl.err.noAmount"
 msgstr "帳戶幣別換過，這筆金額算不出來。"
 
 msgid "tr.fl.err.otherVenue"
-msgstr "同一段時間{v}有不能改的異動，這筆改不了。"
+msgstr "同一段時間{venue}有不能改的異動，這筆改不了。"
 
 msgid "tr.fl.err.otherVenueAdd"
-msgstr "這天{v}有不能改的異動，這天標不了。"
+msgstr "這天{venue}有不能改的異動，這天標不了。"
 
 msgid "tr.fl.err.fail"
 msgstr "現在存不了，稍後再試。"

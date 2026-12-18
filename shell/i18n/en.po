@@ -3514,7 +3514,7 @@ msgid "tr.ov.perf.reason.insufficientSamples"
 msgstr "{d} Your account's equity has only been recorded a few times so far, with long gaps in between, so there aren't enough separate periods to work this out yet."
 
 msgid "tr.ov.perf.reason.flowMerged"
-msgstr "{d} Transfers are too frequent to leave enough periods to measure. It needs a stretch with fewer transfers."
+msgstr "{d} Deposits and withdrawals are too frequent to leave enough measurable periods; it needs a stretch with fewer transfers."
 
 msgid "tr.ov.perf.reason.zeroVolatility"
 msgstr "{d} Equity hasn't moved at all over this period, so there's no volatility to divide by yet."
@@ -3523,7 +3523,7 @@ msgid "tr.ov.perf.volEst.insufficientSamples"
 msgstr "How much returns swing — larger means choppier (annualized). Your equity is still being recorded too sparsely, so the number jumps around; it settles as the records fill in."
 
 msgid "tr.ov.perf.volEst.flowMerged"
-msgstr "How much returns swing (annualized); higher is choppier. Frequent transfers make it jumpy; it steadies after a quieter stretch."
+msgstr "How much returns swing; larger means choppier (annualized). Transfers are too frequent, so the number jumps; it settles after a stretch with fewer transfers."
 
 msgid "tr.ov.perfUnreach"
 msgstr "Can’t read the cloud’s portfolio performance right now; this will retry shortly."
@@ -3655,10 +3655,19 @@ msgstr "Full year {y}: {v}"
 msgid "tr.fl.title"
 msgstr "Transfers"
 
-msgid "tr.fl.sum"
-msgstr "{n} · Net deposits {amt}"
+msgid "tr.fl.factOut"
+msgstr "{d} withdrawal {amt}"
 
-msgid "tr.fl.sumN"
+msgid "tr.fl.factIn"
+msgstr "{d} deposit {amt}"
+
+msgid "tr.fl.net"
+msgstr "Net deposits {amt}"
+
+msgid "tr.fl.countOne"
+msgstr "{n} entry"
+
+msgid "tr.fl.count"
 msgstr "{n} entries"
 
 msgid "tr.fl.add"
@@ -3686,7 +3695,7 @@ msgid "tr.fl.edit"
 msgstr "Edit"
 
 msgid "tr.fl.editAria"
-msgstr "Edit {what}"
+msgstr "Edit {d} {t}"
 
 msgid "tr.fl.dayTip"
 msgstr "Days roll over at 8 AM Taipei time."
@@ -3775,9 +3784,6 @@ msgstr "Another movement at the same time isn’t marked yet. This applies once 
 msgid "tr.fl.changed"
 msgstr "Funds moved again later that day. Check this one again."
 
-msgid "tr.fl.fact"
-msgstr "{d} {what} {amt}"
-
 msgid "tr.fl.factJump"
 msgstr "{d} funds moved"
 
@@ -3815,7 +3821,7 @@ msgid "tr.fl.why.noAmount"
 msgstr "The account currency changed, so this amount can’t be worked out."
 
 msgid "tr.fl.why.otherVenue"
-msgstr "{v} has a movement that can’t be changed at the same time, so this one can’t be changed."
+msgstr "{venue} has a movement that can’t be changed at the same time, so this one can’t be changed."
 
 msgid "tr.fl.err.big"
 msgstr "That’s much larger than the day’s jump. Check the amount."
@@ -3848,10 +3854,10 @@ msgid "tr.fl.err.noAmount"
 msgstr "The account currency changed, so this amount can’t be worked out."
 
 msgid "tr.fl.err.otherVenue"
-msgstr "{v} has a movement that can’t be changed at the same time, so this one can’t be changed."
+msgstr "{venue} has a movement that can’t be changed at the same time, so this one can’t be changed."
 
 msgid "tr.fl.err.otherVenueAdd"
-msgstr "{v} has a movement that can’t be changed that day, so this day can’t be marked."
+msgstr "{venue} has a movement that can’t be changed that day, so this day can’t be marked."
 
 msgid "tr.fl.err.fail"
 msgstr "Can’t save right now. Try again later."

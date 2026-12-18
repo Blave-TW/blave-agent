@@ -145,7 +145,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     && cls(flat(trs[2]), "muted").length === 1 && cls(flat(trs[0]), "ov-fl-edit").length === 1 && cls(flat(trs[1]), "ov-fl-edit").length === 1 && cls(flat(trs[2]), "ov-fl-edit").length === 0, J(trs.map((r) => r.textContent)));
   ok("出入金表:合計列「起淨入金」只加入金出金(+5,000 − 2,801,313 TWD)、不算連接或解除連接;只有一所不出「帳戶」欄",
     flat(tbl).some((n) => n.tag === "tfoot" && /tr\.fl\.total/.test(n.textContent) && n.textContent.includes("−2,796,313")) && !flat(tbl).some((n) => n.textContent === "tr.fl.col.acct"));
-  ok("出入金表:「新增」在 details 前面(DOM 先到它)、收起時也在;摘要「3 筆 · 淨入金」", cls(all, "ov-fl")[0].kids[0].className.includes("ov-fl-add") && cls(all, "ov-fl-sum")[0].textContent.startsWith("tr.fl.sum"));
+  ok("出入金表:「新增」在 details 前面(DOM 先到它)、收起時也在;摘要「3 筆」+「 · 淨入金」(同網頁兩條)", cls(all, "ov-fl")[0].kids[0].className.includes("ov-fl-add") && /^tr\.fl\.count\|.* · tr\.fl\.net\|/.test(cls(all, "ov-fl-sum")[0].textContent));
   const det = cls(all, "ov-fl-det")[0]; tracked.length = 0; det.open = true; ctx.TR.ov.flOpen = false; det.on.toggle(); ctx.TR.ov.flOpen = true; det.open = true; det.on.toggle();
   ok("出入金表:用戶自己展開記 ov_flow_open;點記號替他展開(先記了 flOpen)不記", J(tracked) === J(["ov_flow_open"]));
   const none = paint(bag("cloud", { gate: "on", perf: { ...PERF, flows: [], markable_venues: [] } })), empty = paint(bag("cloud", { gate: "on", perf: { ...PERF, flows: [] } })), old = paint(bag("cloud", { gate: "on", perf: { ...PERF, flows: null } }));
@@ -189,8 +189,8 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     "tr.ov.mon": "月報酬", "tr.ov.monTip": "每個月的報酬，已扣掉出入金。當月算到今天。", "tr.fl.notFlowBtn": "不是出入金，算進損益", "tr.fl.pendingNote": "同一時間還有一筆沒標，標完才生效。",
     "tr.fl.changed": "這天後來又有異動，再確認一次。", "tr.fl.dayTip": "台北時間早上 8 點換日。", "tr.fl.dateTip": "早上 8 點前的出入金算前一天（台北時間）。", "tr.fl.amtTip": "同一天有入也有出，填相減後的淨額。",
     "tr.fl.why.auto": "交易所的出入金紀錄，不能改。", "tr.fl.why.venueChange": "連接或解除連接交易所造成的，不算損益。", "tr.fl.why.paper": "模擬帳戶不能標出入金。", "tr.fl.why.range": "超過 97 天，改不了。",
-    "tr.fl.why.noAmount": "帳戶幣別換過，這筆金額算不出來。", "tr.fl.why.otherVenue": "同一段時間{v}有不能改的異動，這筆改不了。", "tr.fl.err.big": "金額比當天跳變大太多，再確認一次。", "tr.fl.err.bigAdd": "金額太大，再確認日期與金額。",
-    "tr.fl.err.fail": "現在存不了，稍後再試。", "tr.fl.err.future": "還沒到的日子不能標。", "tr.fl.err.dup": "這天已經有一筆，改那一筆就好。", "tr.fl.err.otherVenueAdd": "這天{v}有不能改的異動，這天標不了。",
+    "tr.fl.why.noAmount": "帳戶幣別換過，這筆金額算不出來。", "tr.fl.why.otherVenue": "同一段時間{venue}有不能改的異動，這筆改不了。", "tr.fl.err.big": "金額比當天跳變大太多，再確認一次。", "tr.fl.err.bigAdd": "金額太大，再確認日期與金額。",
+    "tr.fl.err.fail": "現在存不了，稍後再試。", "tr.fl.err.future": "還沒到的日子不能標。", "tr.fl.err.dup": "這天已經有一筆，改那一筆就好。", "tr.fl.err.otherVenueAdd": "這天{venue}有不能改的異動，這天標不了。",
     // mv.tip 拆兩段兩個 key(tooltip 一段 ≤40 字);第二段的「；」照介面不用分號改「，」(check_shell_copy_tone)
     "mv.tip": "每 2 分鐘上傳策略、部位與權益，只有你看得到。這台電腦的績效也靠它算。", "mv.tip2": "關掉就停止上傳，已經算好的每日績效會留著。" };
   const bad2 = Object.entries(SPEC).filter(([k, v]) => zh[k] !== v);
