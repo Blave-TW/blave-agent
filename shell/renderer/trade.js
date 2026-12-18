@@ -1913,7 +1913,7 @@ function trDiedCut(full, lead) { return lead && full.startsWith(lead) ? lead.len
    雲端的寫入走主行程的 cloudSend(→ cloudcmd.js → api 的指令佇列),**永遠不碰 host.tradeSend**:那支是寫這台電腦的。
    白名單在這裡再擋一層(主行程也擋一次):`credentials` 不在裡面——金鑰不經過這條通用路,只走專用的連接 IPC。
    權益曲線走主行程的 cloudOverview(平台每小時的快照,/cloud/overview)、組合績效走 cloudPerformance(/cloud/performance);
-   讀不到就說讀不到,**不可以**退回去打本機的(那會把這台電腦的數字畫在雲端那一頁)。這台電腦沒有組合績效這一份(tradePerformance 回 null)。
+   讀不到就說讀不到,**不可以**退回去打本機的(那會把這台電腦的數字畫在雲端那一頁)。這台電腦的組合績效讀平台那一份(localPerformance)。
    事件清單走 cloudEvents(平台的事件流);單支策略的報告走 cloudStrategy(點一支打一次、不落地)。 */
 const ENV_API = ["tradeStatus", "listStrategies", "loadStrategy", "tradeEquity", "tradeEvents", "tradeSend"];
 /* 雲端送得出去的指令:**只開真的有 UI 在用的**(稽核 S-2)。`amounts` = 雲端填金額(S4);`delete_strategy` = 雲端側欄的刪除;
@@ -1928,7 +1928,12 @@ function envApi(env, host) {
     const raw = o.tradeEvents; o.tradeEvents = async (...a) => { const ev = await raw(...a); return { code: "OK", events: Array.isArray(ev) ? ev : [] }; };
     // 權益曲線同一個形狀 { code, curve, today, … }:這台電腦是宿主讀自己的檔,同樣永遠 OK(宿主拋出來的才是讀不到,原樣往上拋)
     const rawEq = o.tradeEquity; o.tradeEquity = async (...a) => { const cv = await rawEq(...a); return { code: "OK", ...(cv && typeof cv === "object" ? cv : { curve: [] }) }; };
-    o.tradePerformance = async () => null;   // 這台電腦沒有這一份(null = 沒有這個區塊,不是讀不到)
+    /* 這台電腦的組合績效讀平台那份(/local/performance,上傳到平台的那一台、那一所;spec overview-perf-and-flows A-4)。
+       要不要打由畫面判(未登入、平台旗標關、上傳關著都不打);q = { days, currency, venue, since } */
+    o.tradePerformance = async (q) => { const pf = await host.localPerformance(q);
+      return pf && pf.code === "OK" && pf.perf && pf.perf.metrics ? { code: "OK", ...pf.perf } : { code: "UNREACH" }; };
+    // 手動調整出入金(spec overview-perf-and-flows B-7):直接打 api,不走指令佇列;主行程再驗 body
+    o.flowSend = (op, q) => host.flowWrite("local", op, q);
     return o; }
   let last = null;
   /* 團隊主機的存檔版本(spec team-shared-host-mvp §6.1):amounts／execution 帶畫面這一份雲端狀態的 team_host.team_config_version
@@ -1949,11 +1954,14 @@ function envApi(env, host) {
     // 只有 { name, perf }(雲端沒有這一份 = null);讀不到就拋出——等更新績效的輪詢要分得出「讀不到」與「不在了」。不能拿去畫報告
     loadStrategyLite: async (name) => { const r = await host.cloudStrategyLite(name); if (r && r.code === "OK") return r.strategy || null; throw new Error("UNREACH"); },
     // 讀不到(同下)就說讀不到,**不可以**當成「還沒有權益紀錄」;主行程已把 api 的形狀對成這台電腦那一份
-    tradeEquity: async (q) => { const cv = await host.cloudOverview(q);
+    // 曲線端點不認 "all"(只有績效端點收):「全部」的主曲線最長 90 天,回撤圖裁到主圖範圍(spec overview-perf-and-flows C-7.2)
+    tradeEquity: async (q) => { const cv = await host.cloudOverview(q && q.days === "all" ? { ...q, days: 90 } : q);
       return cv && cv.code === "OK" && cv.curve && Array.isArray(cv.curve.curve) ? { code: "OK", ...cv.curve } : { code: "UNREACH", curve: [] }; },
     // 組合績效六格 + 平台算好的累積損益曲線;讀不到就說讀不到(perfErr),不退回本機推算的數字冒充
     tradePerformance: async (q) => { const pf = await host.cloudPerformance(q);
       return pf && pf.code === "OK" && pf.perf && pf.perf.metrics ? { code: "OK", ...pf.perf } : { code: "UNREACH" }; },
+    // 手動調整出入金:寫主機擁有者的標記(團隊成員也能寫,api 蓋操作者);不經 tradeSend(那是機器指令)
+    flowSend: (op, q) => host.flowWrite("cloud", op, q),
     // 讀不到(401 / 429 / 5xx / 連不上 / 壞回應 / 主行程拒絕)就說讀不到,**不可以**當成「這段期間沒有事件」
     tradeEvents: async (q) => { const ev = await host.cloudEvents(q);
       return ev && ev.code === "OK" && Array.isArray(ev.events) ? { code: "OK", events: ev.events } : { code: "UNREACH", events: [] }; },
