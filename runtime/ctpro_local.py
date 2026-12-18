@@ -93,9 +93,24 @@ def _cl():
 def _halted():
     """Paused, or no reconciler at all: a workspace never started has no state/HALT (nothing trips it on bind), and
     nothing sends orders there either — the first-time CTPro setup must not wait for a pause button it cannot see
-    (D2 review e2 必改 5). A running reconciler without HALT is trading: refused."""
+    (D2 review e2 必改 5). A running reconciler without HALT is trading: refused.
+    Desktop with several exchange accounts (spec desktop-multi-account §4.2): the account that owns the routed broker
+    — its own pause, or no reconciler of its own; no route yet (or unreadable): every 台指期 account, the same way."""
     if os.path.exists(os.path.join(WORKSPACE, "state", "HALT")):
         return True
+    import reconciler_presence
+    host = reconciler_presence.local_accounts_host()
+    if host is not None:
+        try:
+            venue = (read_route() or {}).get("venue")
+        except (OSError, ValueError):
+            venue = None
+        try:
+            accts = [host.owner_key(venue)] if venue in VENUES else (host.tw_accounts() or [])
+            return all(os.path.exists(os.path.join(WORKSPACE, "state", "accounts", a, "HALT"))
+                       or reconciler_presence.account_absent(host, a) for a in accts)
+        except Exception:
+            return False
     try:
         return _cl().reconciler_absent() is True
     except Exception:

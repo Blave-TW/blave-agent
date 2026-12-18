@@ -199,6 +199,43 @@ sup.tick()
 check(sup._proc.killed == 0, "7 desktop: a fresh update hold: not killed")
 os.remove(os.path.join(WS, "state", "execution", "hold"))
 
+# one reconciler per exchange account (spec desktop-multi-account-2026-12-17 §4.2): an added account's supervisor reads
+# that account's stamp and kill record, and its 3rd kill within the hour pauses that account only — never the machine
+A2 = "binance__a2"
+A2_STAMP = os.path.join(WS, hw.p(hw.PROGRESS, A2))
+os.makedirs(os.path.dirname(A2_STAMP), exist_ok=True)
+reset_records()
+for rel in (hw.p(hw.KILLS, A2), hw.p(hw.RECORD, A2), "state/accounts/" + A2 + "/HALT"):
+    try:
+        os.remove(os.path.join(WS, rel))
+    except OSError:
+        pass
+os.makedirs(os.path.dirname(os.path.join(WS, hw.p(hw.KILLS, A2))), exist_ok=True)
+with open(os.path.join(WS, hw.p(hw.KILLS, A2)), "w") as f:
+    json.dump({"at": [clock[0] - 600, clock[0] - 300]}, f)   # two kills within the hour already
+sup = ld.ReconcilerSupervisor(WS, lambda **kw: {}, lambda pid: "", lambda **kw: kw, account=A2)
+sup._note = lambda msg: None
+sup._proc, sup._wanted = FakeProc(5302), True
+with open(A2_STAMP, "w") as f:
+    json.dump({"pid": 5302, "v": 1}, f)
+os.utime(A2_STAMP, (clock[0] - 241, clock[0] - 241))
+sup._hang = hw.Watch(WS, clock=lambda: clock[0], account=A2)
+t_end = clock[0]
+clock[0] = t_end - 1000
+sup._hang.stall(5302, key=sup._proc)
+while clock[0] < t_end - 1:
+    clock[0] += 1
+    sup._hang.stall(5302, key=sup._proc)
+clock[0] = t_end
+sup.tick()
+a2_halt = os.path.join(WS, "state", "accounts", A2, "HALT")
+check(sup._proc.killed == 1 and os.path.exists(a2_halt) and not os.path.exists(os.path.join(WS, "state", "HALT"))
+      and json.load(open(a2_halt)).get("source") == hw.HALT_SOURCE
+      and json.load(open(os.path.join(WS, hw.p(hw.RECORD, A2)))).get("halt") is True
+      and not os.path.exists(os.path.join(WS, hw.RECORD)),
+      "account desktop: an added account's 3rd kill pauses that account (its own HALT and record), not the machine")
+shutil.rmtree(os.path.join(WS, "state", "accounts"))   # the checks below are a one-account machine's
+
 # Windows desktop: the daemon's child is the venv launcher; the reconciler is ITS child (stamp ppid).
 # Before the kill, the kernel's view of that pid must match: parent = our launcher, created after
 # the launcher, a python image, created just before the stamp's `at`. Anything else: no kill.
