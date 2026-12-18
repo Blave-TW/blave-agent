@@ -3610,11 +3610,11 @@ msgstr "最差單日"
 msgid "tr.ov.perf.dayTip"
 msgstr "單一天的報酬，已扣掉出入金。"
 
-msgid "tr.ov.perf.dayUnit"
-msgstr "天"
+msgid "tr.ov.perf.days"
+msgstr "{n} 天"
 
-msgid "tr.ov.perf.dayUnitOne"
-msgstr "天"
+msgid "tr.ov.perf.daysOne"
+msgstr "{n} 天"
 
 msgid "tr.ov.perf.need7"
 msgstr "{d}需約 7 天才顯示，目前累積中。"
@@ -3845,7 +3845,7 @@ msgid "tr.fl.why.noAmount"
 msgstr "帳戶幣別換過，這筆金額算不出來。"
 
 msgid "tr.fl.why.otherVenue"
-msgstr "同一段時間{venue}有不能改的異動，這筆改不了。"
+msgstr "同一段時間{venue}有不能改的異動。"
 
 msgid "tr.fl.err.big"
 msgstr "金額比當天跳變大太多，再確認一次。"
@@ -3878,10 +3878,10 @@ msgid "tr.fl.err.noAmount"
 msgstr "帳戶幣別換過，這筆金額算不出來。"
 
 msgid "tr.fl.err.otherVenue"
-msgstr "同一段時間{venue}有不能改的異動，這筆改不了。"
+msgstr "同一段時間{venue}有不能改的異動。"
 
 msgid "tr.fl.err.otherVenueAdd"
-msgstr "這天{venue}有不能改的異動，這天標不了。"
+msgstr "這天{venue}有不能改的異動，標不了。"
 
 msgid "tr.fl.err.fail"
 msgstr "現在存不了，稍後再試。"

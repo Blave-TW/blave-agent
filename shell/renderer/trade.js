@@ -1261,20 +1261,23 @@ function trFlowPopKind(row) {
   if (row.adjusted !== "none") return "marked";
   return row.markable && row.source === "detected" && typeof row.amount === "number" ? "edit" : "readonly";
 }
-/* 記號鈕排列(D-3):照 x 由左到右,先放線的右側 4px、超出右緣翻左;同一列跟前一顆間距不到 4 就排到第二列,兩列都放不下的
-   不畫(row −1);選中的那一顆一定畫(放第二列)。items = [{ id, x, w }] → [{ id, row, left }] */
+/* 記號鈕排列(D-3;設計稽核 overview-024 B1 補定優先序):選中的那一顆先排,其餘由新到舊(x 由右到左)——放不下時犧牲最舊的。
+   每一顆先試線的右側 4px(超出畫布右緣就先試左側),撞到同一列已排好的(間距不到 4)換另一側,兩側都撞才降到第二列;
+   兩列都放不下的不畫(row −1)。選中的一定畫(都撞就硬放第二列)。items = [{ id, x, w }] → [{ id, row, left }](照輸入順序) */
 function trOvMarkLayout(items, W, selId) {
-  const rows = [[], []], out = [];
-  items.slice().sort((a, b) => a.x - b.x).forEach((it) => {
-    let left = it.x + 4 + it.w <= W ? it.x + 4 : it.x - 4 - it.w;
-    if (left < 0) left = 0;
-    const free = (r) => rows[r].every((o) => left >= o.r + 4 || left + it.w + 4 <= o.l);
-    let row = free(0) ? 0 : free(1) ? 1 : -1;
+  const rows = [[], []], by = {};
+  const order = items.slice().sort((a, b) => (a.id === selId ? -1 : b.id === selId ? 1 : b.x - a.x));
+  order.forEach((it) => {
+    const right = Math.max(0, Math.min(it.x + 4, W - it.w)), left = Math.max(0, it.x - 4 - it.w);
+    const sides = it.x + 4 + it.w <= W ? [right, left] : [left, right];
+    const free = (r, l) => rows[r].every((o) => l >= o.r + 4 || l + it.w + 4 <= o.l);
+    let row = -1, at = sides[0];
+    for (const r of [0, 1]) { const hit = sides.find((l) => free(r, l)); if (hit !== undefined) { row = r; at = hit; break; } }
     if (row < 0 && it.id === selId) row = 1;
-    if (row >= 0) rows[row].push({ l: left, r: left + it.w });
-    out.push({ id: it.id, row, left });
+    if (row >= 0) rows[row].push({ l: at, r: at + it.w });
+    by[it.id] = { id: it.id, row, left: at };
   });
-  return out;
+  return items.map((it) => by[it.id]);
 }
 // 輸入的金額:正的十進位數字才算(千分位逗號照收;0、負數、0x10、1e3 這種都不算)→ 數字或 null
 function trFlNum(s) { const x = String(s == null ? "" : s).replace(/,/g, "").trim(); if (!/^\d+(\.\d+)?$/.test(x)) return null; const v = Number(x); return v > 0 ? v : null; }
@@ -7614,7 +7617,10 @@ function trPerfCell([name, met0, tipOk, tipGate, kind, tipEst, subOf]) {
   let sv;
   if (ok || estTip) {
     const r = trPerfFmt(kind, met.value); sv = trEl("div", "sv" + (r.cls ? " " + r.cls : "") + (estTip ? " est" : ""), r.text);
-    if (kind === "days") sv.appendChild(trEl("span", "dunit", " " + t(Math.round(met.value) === 1 ? "tr.ov.perf.dayUnitOne" : "tr.ov.perf.dayUnit")));   // 數字 mono、「天」sans(C-11)
+    if (kind === "days") {   // 「18 天」:數字 mono、「天」sans(C-11);整句跟網頁同一對 key(單複數兩句)
+      const parts = t(Math.round(met.value) === 1 ? "tr.ov.perf.daysOne" : "tr.ov.perf.days", { n: "\u0001" }).split("\u0001");
+      sv.textContent = ""; if (parts[0]) sv.appendChild(trEl("span", "dunit", parts[0])); sv.append(r.text); if (parts[1]) sv.appendChild(trEl("span", "dunit", parts[1]));
+    }
   } else sv = trEl("div", "sv gating", t("tr.ov.perf.gating"));   // gating:小一號 muted「資料累積中」,不是壞值
   return { sl, sv, sub: subOf ? subOf(met) : null };
 }
@@ -7700,12 +7706,12 @@ const trFlVenue = (v) => (v ? trVenueLabel(v, true) : "");
 const TR_FL_ZERO_DP = ["TWD", "JPY", "KRW", "VND"];
 const trFlDp = (ccy) => (TR_FL_ZERO_DP.indexOf(ccy) >= 0 ? 0 : 2);
 // 輸入格的預填:照幣別小數位、不帶千分位
-function trFlPlain(v, ccy) { return String(Number(v.toFixed(trFlDp(ccy)))); }
+function trFlPlain(v, ccy) { return Number(v.toFixed(trFlDp(ccy))).toLocaleString("en-US", { maximumFractionDigits: trFlDp(ccy) }); }   // 千分位(trFlNum 照收)
 function trFlMoney(v, ccy, signed, noUnit) {
   if (typeof v !== "number" || !isFinite(v)) return null;
   const dp = trFlDp(ccy), a = Math.abs(v), s = a.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
   const z = Number(s.replace(/,/g, "")) === 0;
-  return (signed && !z ? (v > 0 ? "+" : "−") : "") + s + (ccy && !noUnit ? " " + ccy : "");
+  return (signed && !z ? (v > 0 ? "+" : "−") : "") + s + (ccy && !noUnit ? "\u00a0" + ccy : "");   // 金額與幣別之間不換行(設計稽核 B5)
 }
 // 台北日(YYYY-MM-DD,api 已照日切算好)→ 畫面的字:框的事實句 MM/DD、表上 YYYY/MM/DD
 const trFlMD = (day) => (typeof day === "string" && day.length === 10 ? day.slice(5, 7) + "/" + day.slice(8, 10) : "—");
@@ -8000,7 +8006,7 @@ function trOvMonthly() {
     const row = trEl("div", "ov-mon-row"); row.setAttribute("role", "row");
     const yc = trEl("div", "ov-mon-y mono", String(yr.year)); yc.setAttribute("role", "rowheader"); row.appendChild(yc);
     yr.cells.forEach((c) => {
-      const cell = trEl("div", "ov-mon-c" + (c.kind === "val" ? (trOvMonCls(c.v) ? " " + trOvMonCls(c.v) : "") : " " + c.kind), c.kind === "val" ? trOvMonFmt(c.v) : c.kind === "gap" ? "—" : "");
+      const cell = trEl("div", "ov-mon-c" + (c.kind === "val" ? " v" + (trOvMonCls(c.v) ? " " + trOvMonCls(c.v) : "") : " " + c.kind), c.kind === "val" ? trOvMonFmt(c.v) : c.kind === "gap" ? "—" : "");
       cell.setAttribute("role", "cell");
       if (c.kind === "blank") cell.setAttribute("aria-hidden", "true");
       else cell.setAttribute("aria-label", t("tr.ov.monAria", { y: String(yr.year), m: String(c.m), v: c.kind === "val" ? trOvMonFmt(c.v) : "—" }));
@@ -8011,7 +8017,14 @@ function trOvMonthly() {
     row.appendChild(tot); tb.appendChild(row);
   });
   wrap.appendChild(tb); frag.appendChild(wrap);
-  requestAnimationFrame(() => { wrap.scrollLeft = wrap.scrollWidth; });
+  /* 捲動位置:最近一個有值的月份那一格右緣對到可視範圍右緣;捲到最右時它本來就看得到(不被釘住的年份欄蓋住)就照舊捲到最右
+     (設計稽核 overview-024 B2:一月時「捲到最右」會把當月那格捲到年份欄後面) */
+  requestAnimationFrame(() => {
+    const max = wrap.scrollWidth - wrap.clientWidth, last = [...wrap.querySelectorAll(".ov-mon-c.v")].pop(), yc = wrap.querySelector(".ov-mon-y");
+    if (!last) { wrap.scrollLeft = max; return; }
+    const pin = yc ? yc.offsetWidth : 0, target = last.offsetLeft + last.offsetWidth - wrap.clientWidth;
+    wrap.scrollLeft = last.offsetLeft - max >= pin ? max : Math.max(0, Math.min(max, target));
+  });
   return frag;
 }
 
@@ -8084,7 +8097,7 @@ function trOvFlows() {
     const tf = trEl("tfoot");
     totals.forEach((x, i) => {
       const tr = trEl("tr", i ? "" : "first"), span = (multi ? 3 : 2);
-      const lc = trEl("td", "", t("tr.fl.total", { d: trFlYMD(P.since) })); lc.colSpan = span; tr.appendChild(lc);
+      const lc = trEl("td", "", i ? "" : t("tr.fl.total", { d: trFlYMD(P.since) })); lc.colSpan = span; tr.appendChild(lc);   // 多幣別:起日只寫第一列(同網頁)
       const am = trEl("td", "num amt"); am.append(trFlMoney(x.v, x.ccy, true, true)); am.appendChild(trEl("span", "ccy", x.ccy)); tr.appendChild(am);
       const rest = trEl("td", ""); rest.colSpan = editable ? 2 : 1; tr.appendChild(rest);
       tf.appendChild(tr);
@@ -8155,8 +8168,13 @@ function trFlPlace(el, anchor) {
   let top = r.bottom + 10; if (top + h > vh - 8 && r.top - 10 - h >= 8) top = r.top - 10 - h;
   el.style.left = Math.round(left) + "px"; el.style.top = Math.round(top) + "px";
 }
-// 框裡的字:事實句前面的日期(多所時日期後面加所名;D-5.1)
-const trFlDayLabel = (r, multi) => trFlMD(r.day) + (multi ? " " + trFlVenue(r.venue) : "");
+/* 框裡與讀屏名的事實句:多所時帶所名(D-5.1)。zh 接在日期後面(「11/24 統一期貨 資金跳了 …」);
+   en 放句首接冒號(「Capital Futures: Funds jumped … on 10/19」,設計稽核 overview-024 §5)。build(d) = 用日期組出那一句 */
+function trFlSay(r, multi, build) {
+  const md = trFlMD(r.day);
+  if (!multi) return build(md);
+  return LANG === "zh" ? build(md + " " + trFlVenue(r.venue)) : trFlVenue(r.venue) + ": " + build(md);
+}
 // 唯讀與沒生效的原因句;other_venue 寫出擋住它的那一所
 function trFlWhy(r) {
   if (!trHas(TR_FLOW_WHY, r.unmarkable_reason)) return null;
@@ -8165,10 +8183,10 @@ function trFlWhy(r) {
 function trFlErrText(code, add, blockedBy) { return t(trFlowErrKey(code, add), { venue: trFlVenue(blockedBy) }); }
 // 事實句(記號鈕的讀屏名、唯讀框):入金／出金 + 金額;不是出入金照標的;連接或解除連接、算不出金額的寫「資金異動」(同網頁 ovFlFactIn／Out／Move)
 function trFlFact(r, multi) {
-  const d = trFlDayLabel(r, multi), a = trFlowAmt(r), k = trFlowMarkKey(r);
-  if (r.adjusted === "not_flow") return t("tr.fl.doneNot", { d });
-  if (k === "tr.fl.mk.jump" || a.v == null) return t("tr.fl.factJump", { d });
-  return t(k === TR_FLOW_TYPE.in ? "tr.fl.factIn" : "tr.fl.factOut", { d, amt: trFlMoney(Math.abs(a.v), r.currency) });
+  const a = trFlowAmt(r), k = trFlowMarkKey(r);
+  if (r.adjusted === "not_flow") return trFlSay(r, multi, (d) => d + " " + t(TR_FLOW_TYPE.not_flow));   // 同網頁讀屏名「11/28 不是出入金」
+  if (k === "tr.fl.mk.jump" || a.v == null) return trFlSay(r, multi, (d) => t("tr.fl.factJump", { d }));
+  return trFlSay(r, multi, (d) => t(k === TR_FLOW_TYPE.in ? "tr.fl.factIn" : "tr.fl.factOut", { d, amt: trFlMoney(Math.abs(a.v), r.currency) }));
 }
 function trFlPop(row, anchor) {
   if (trFlPopSt && trFlPopSt.anchor === anchor) { trFlPopClose(false); return; }   // 開著時再點同一顆 = 關框
@@ -8204,8 +8222,8 @@ function trFlPop(row, anchor) {
   };
   if (kind === "edit") {   // 偵測到、還沒標:事實 + 金額(預設＝整個跳變、全選)+ 當天損益即時算 + 標成出金／入金、取消 + 不是出入金
     const inn = row.amount > 0, label = t(inn ? "tr.fl.amtIn" : "tr.fl.amtOut");
-    el.setAttribute("aria-label", t("tr.fl.jump", { d: trFlDayLabel(row, multi), amt: trFlMoney(row.amount, row.currency, true) }));
-    fact(t("tr.fl.jump", { d: trFlDayLabel(row, multi), amt: trFlMoney(row.amount, row.currency, true) }));
+    const jumpS = trFlSay(row, multi, (d) => t("tr.fl.jump", { d, amt: trFlMoney(row.amount, row.currency, true) }));
+    el.setAttribute("aria-label", jumpS); fact(jumpS);
     const f = trEl("label", "ov-pop-f"), lab = trEl("span", "ov-pop-l", label), w = trEl("span", "ov-pop-in"), inp = trEl("input", "mono");
     inp.type = "text"; inp.inputMode = "decimal"; inp.autocomplete = "off"; inp.value = trFlPlain(Math.abs(row.amount), row.currency);   // 照幣別小數位、不帶千分位(不出 2801313.4199999)
     w.append(inp, trEl("span", "u", row.currency || "")); f.append(lab, w); el.appendChild(f);
@@ -8224,8 +8242,9 @@ function trFlPop(row, anchor) {
     el.appendChild(nf);
     st.first = inp;
   } else if (kind === "marked") {   // 已標過:已標成…;等另一筆／沒生效的原因;撤銷標記(照 undoable)、關閉
-    const d = trFlDayLabel(row, multi), a = trFlowAmt(row);
-    const head = row.adjusted === "not_flow" ? t("tr.fl.doneNot", { d }) : t(row.mark_direction === "in" ? "tr.fl.doneIn" : "tr.fl.doneOut", { d, amt: trFlMoney(a.v == null ? null : Math.abs(a.v), row.currency) || "" });
+    const a = trFlowAmt(row), off = !row.pending && !row.effective;   // 沒生效:事實句尾接「 · 沒生效」(設計稽核 §5)
+    const head = trFlSay(row, multi, (d) => (row.adjusted === "not_flow" ? t("tr.fl.doneNot", { d }) : t(row.mark_direction === "in" ? "tr.fl.doneIn" : "tr.fl.doneOut", { d, amt: trFlMoney(a.v == null ? null : Math.abs(a.v), row.currency) || "" })))
+      + (off ? " · " + t("tr.fl.noEffect") : "");
     el.setAttribute("aria-label", head); fact(head);
     if (row.pending) note(t("tr.fl.pendingNote"));
     else if (!row.effective) note(row.stale_reason === "changed" ? t("tr.fl.changed") : trFlWhy(row));
@@ -8235,8 +8254,8 @@ function trFlPop(row, anchor) {
     const c = btn(t("tr.fl.close"), "ov-pop-ol", close); acts.appendChild(c); el.appendChild(acts);
     st.first = c;
   } else if (kind === "readonly") {   // 只能看:事實 + 一句原因 + 關閉(D-5.4)
-    const d = trFlDayLabel(row, multi), a = trFlowAmt(row);
-    const head = row.type === "venue_change" && a.v != null ? t("tr.fl.jump", { d, amt: trFlMoney(a.v, row.currency, true) })
+    const a = trFlowAmt(row);
+    const head = row.type === "venue_change" && a.v != null ? trFlSay(row, multi, (d) => t("tr.fl.jump", { d, amt: trFlMoney(a.v, row.currency, true) }))
       : trFlFact(row, multi);
     el.setAttribute("aria-label", head); fact(head); note(trFlWhy(row));
     const c = btn(t("tr.fl.close"), "ov-pop-ol", close), acts = trEl("div", "ov-pop-acts"); acts.appendChild(c); el.appendChild(acts);

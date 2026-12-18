@@ -42,9 +42,13 @@ ok("框的種類:標過 → marked(不管能不能再標);偵測到、可標、�
   X.trFlowPopKind(ROW({ adjusted: "flow", markable: false })) === "marked" && X.trFlowPopKind(ROW()) === "edit" && X.trFlowPopKind(ROW({ markable: false, unmarkable_reason: "paper" })) === "readonly"
   && X.trFlowPopKind(ROW({ source: "exchange", markable: false })) === "readonly" && X.trFlowPopKind(ROW({ amount: null })) === "readonly");
 { const L = X.trOvMarkLayout([{ id: "a", x: 100, w: 40 }, { id: "b", x: 110, w: 40 }, { id: "c", x: 120, w: 40 }, { id: "d", x: 390, w: 40 }, { id: "e", x: 5, w: 40 }], 400, null), by = Object.fromEntries(L.map((x) => [x.id, x]));
-  ok("記號鈕排列:線右側 4;疊到排第二列;兩列都放不下 → 不畫;右緣放不下翻左;間距 4 以上同一列", by.e.row === 0 && by.e.left === 9 && by.a.row === 0 && by.a.left === 104 && by.b.row === 1 && by.c.row === -1 && by.d.row === 0 && by.d.left === 346, J(L));
-  const S = X.trOvMarkLayout([{ id: "a", x: 100, w: 40 }, { id: "b", x: 110, w: 40 }, { id: "c", x: 120, w: 40 }], 400, "c");
-  ok("記號鈕排列:選中的那一顆一定畫(放第二列)", S.find((x) => x.id === "c").row === 1, J(S)); }
+  // 設計稽核 overview-024 B1:由新到舊排(x 由右到左),先試右側、撞到換左側、兩側都撞才降第二列;放不下時犧牲最舊的
+  ok("記號鈕排列:新的先排;右緣放不下先試左側;撞到換另一側再降第二列;回傳照輸入順序", J(L.map((x) => x.id)) === '["a","b","c","d","e"]' && by.d.row === 0 && by.d.left === 346
+    && by.c.row === 0 && by.c.left === 124 && by.b.row === 0 && by.b.left === 66 && by.a.row === 1 && by.a.left === 104 && by.e.row === 0 && by.e.left === 9, J(L));
+  const crowd = X.trOvMarkLayout([0, 1, 2, 3, 4, 5, 6].map((i) => ({ id: "m" + i, x: 100 + i * 6, w: 40 })), 400, null), drawn = crowd.filter((x) => x.row >= 0).map((x) => x.id);
+  ok("記號鈕排列:擠在一起放不下時,沒有鈕的是最舊的幾筆(最新兩筆一定有鈕)", drawn.includes("m6") && drawn.includes("m5") && J(crowd.filter((x) => x.row < 0).map((x) => x.id)) === '["m0","m1","m2"]', J(crowd));
+  const S = X.trOvMarkLayout([0, 1, 2, 3, 4, 5, 6].map((i) => ({ id: "m" + i, x: 100 + i * 6, w: 40 })), 400, "m0");
+  ok("記號鈕排列:選中的那一顆先排(第一列),其餘再由新到舊", S[0].row === 0 && S[0].left === 104 && S[6].row >= 0, J(S)); }
 ok("月報酬分階:<0.5% 不上色;0.5／2／4／6 為界;正綠負紅",
   X.trOvMonCls(0.0049) === "" && X.trOvMonCls(0.005) === "pos1" && X.trOvMonCls(0.0199) === "pos1" && X.trOvMonCls(0.02) === "pos2" && X.trOvMonCls(-0.04) === "neg3" && X.trOvMonCls(-0.0599) === "neg3" && X.trOvMonCls(0.06) === "pos4" && X.trOvMonCls(0) === "");
 ok("月報酬格字:兩位小數帶號(U+2212);0 不帶號;|值| ≥100% 只寫一位", X.trOvMonFmt(0.1234) === "+12.34%" && X.trOvMonFmt(-0.0001) === "−0.01%" && X.trOvMonFmt(0.00004) === "0.00%" && X.trOvMonFmt(-0.00004) === "0.00%" && X.trOvMonFmt(1.2345) === "+123.5%");
@@ -127,7 +131,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     const st2 = cls(flat(cls(paint(bag("local", { gate: "on", perf: short })), "perf-stats")[0]), "stat");
     ok("tooltip 接句:歷史不比每小時視窗長(最大回撤 60 天)就不接「只算最近」;沒有跳過的異動不接「已排除」", tip(st2[3]) === "tr.ov.perf.annTipOk" && tip(st2[0]) === "tr.ov.perf.cumTip", tip(st2[3])); }
   ok("更多指標:這台電腦六個(沒有交易次數);最長回撤「18」+「天」sans;Sortino 帶原因碼、Calmar 時間不夠用 7 天那句、最差單日沒樣本那句",
-    more.length === 6 && !more.some((m) => m.textContent.includes("tr.ov.perf.trades")) && sv(more[3]).textContent === "18 tr.ov.perf.dayUnit" && cls(flat(more[3]), "dunit").length === 1
+    more.length === 6 && !more.some((m) => m.textContent.includes("tr.ov.perf.trades")) && /18/.test(sv(more[3]).textContent) && /tr\.ov\.perf\.days\|/.test(sv(more[3]).textContent)
     && tip(more[1]) === "tr.ov.perf.reason.zeroDownside" && tip(more[2]) === "tr.ov.perf.need7" && tip(more[5]) === "tr.ov.perf.noPnlDay" && sv(more[4]).textContent === "+4.00%", J(more.map((m) => m.textContent)));
   ok("「自 MM/DD 起算」:平台起算比本機曲線第一點晚超過 1 天才出,帶 tooltip", cls(all, "ov-since").length === 1 && /tr\.ov\.perf\.since/.test(cls(all, "ov-since")[0].textContent) && cls(all, "ov-since")[0].attrs["aria-describedby"]);
   const near = paint(bag("local", { gate: "on", perf: { ...PERF, baseline_ts: LOCAL.curve[0].ts + 3600 } }));
@@ -186,9 +190,9 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     /tg\.closest\("\.ov-mk, \.ov-fl-day, \.ov-fl-edit, \.ov-fl-add"\)\)\) return; close\(\);/.test(src) && /function trFlPick\(id\) \{\n\s*if \(trFlPopOpen\(\)\) trFlPopClose\(true, true\);/.test(src)
     && /if \(tab !== "over"\) \{ TR\.ov\.away = true; if \(typeof trFlPopOpen === "function" && trFlPopOpen\(\)\) trFlPopClose\(true, true\); \}/.test(src) && /if \(trFlPopOpen\(\)\) trFlPopClose\(true, true\);   \/\/ 出入金的小框是那一邊總覽的/.test(src));
   { const c2 = {}; vm.runInNewContext(src.match(/^const TR_FL_ZERO_DP = [^\n]*/m)[0].replace(/^const/, "var") + "\n" + src.match(/^const trFlDp = [^\n]*/m)[0].replace(/^const/, "var") + "\n" + cutF("trFlPlain") + "\n" + cutF("trOvSince") + "\n" + cutF("trFlMoney") + "\nthis.p = trFlPlain; this.s = trOvSince; this.m = trFlMoney;", c2);
-    ok("編輯框預填照幣別小數位、不帶千分位(TWD／JPY／KRW／VND 整數,同網頁);本機沒有這次綁定的點時起算點送「現在」(稽核 P3-1、P3-3)",
-      c2.p(2801313.4199999, "TWD") === "2801313" && c2.p(1234.5678, "USDT") === "1234.57" && c2.p(100, "USDT") === "100" && c2.p(5.5, "JPY") === "6"
-      && c2.m(1234.5, "JPY", true) === "+1,235 JPY" && c2.m(-1234.5, "USDT", true) === "\u22121,234.50 USDT" && c2.m(0.001, "TWD", true, true) === "0"
+    ok("編輯框預填照幣別小數位、帶千分位(TWD／JPY／KRW／VND 整數,同網頁);本機沒有這次綁定的點時起算點送「現在」(稽核 P3-1、P3-3)",
+      c2.p(2801313.4199999, "TWD") === "2,801,313" && c2.p(1234.5678, "USDT") === "1,234.57" && c2.p(100, "USDT") === "100" && c2.p(5.5, "JPY") === "6"
+      && c2.m(1234.5, "JPY", true) === "+1,235\u00a0JPY" && c2.m(-1234.5, "USDT", true) === "\u22121,234.50\u00a0USDT" && c2.m(0.001, "TWD", true, true) === "0"
       && c2.s({ ov: { curve: { baseline_ts: 1700000000 } } }) === 1700000000 && Math.abs(c2.s({ ov: { curve: { baseline_ts: null } } }) - Date.now() / 1000) < 5); }
   // ── ④ 字樣(zh 照 spec C-10、D-7 逐字;EN 由這邊先定稿、web 照抄)──
   const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), block = (n) => S.split(`  ${n}: {`)[1].split("\n  },")[0];
@@ -199,8 +203,8 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     "tr.ov.mon": "月報酬", "tr.ov.monTip": "每個月的報酬，已扣掉出入金。當月算到今天。", "tr.fl.notFlowBtn": "不是出入金，算進損益", "tr.fl.pendingNote": "同一時間還有一筆沒標，標完才生效。",
     "tr.fl.changed": "這天後來又有異動，再確認一次。", "tr.fl.dayTip": "台北時間早上 8 點換日。", "tr.fl.dateTip": "早上 8 點前的出入金算前一天（台北時間）。", "tr.fl.amtTip": "同一天有入也有出，填相減後的淨額。",
     "tr.fl.why.auto": "交易所的出入金紀錄，不能改。", "tr.fl.why.venueChange": "連接或解除連接交易所造成的，不算損益。", "tr.fl.why.paper": "模擬帳戶不能標出入金。", "tr.fl.why.range": "超過 97 天，改不了。",
-    "tr.fl.why.noAmount": "帳戶幣別換過，這筆金額算不出來。", "tr.fl.why.otherVenue": "同一段時間{venue}有不能改的異動，這筆改不了。", "tr.fl.err.big": "金額比當天跳變大太多，再確認一次。", "tr.fl.err.bigAdd": "金額太大，再確認日期與金額。",
-    "tr.fl.err.fail": "現在存不了，稍後再試。", "tr.fl.err.future": "還沒到的日子不能標。", "tr.fl.err.dup": "這天已經有一筆，改那一筆就好。", "tr.fl.err.otherVenueAdd": "這天{venue}有不能改的異動，這天標不了。",
+    "tr.fl.why.noAmount": "帳戶幣別換過，這筆金額算不出來。", "tr.fl.why.otherVenue": "同一段時間{venue}有不能改的異動。", "tr.fl.err.big": "金額比當天跳變大太多，再確認一次。", "tr.fl.err.bigAdd": "金額太大，再確認日期與金額。",
+    "tr.fl.err.fail": "現在存不了，稍後再試。", "tr.fl.err.future": "還沒到的日子不能標。", "tr.fl.err.dup": "這天已經有一筆，改那一筆就好。", "tr.fl.err.otherVenueAdd": "這天{venue}有不能改的異動，標不了。",
     // mv.tip 拆兩段兩個 key(tooltip 一段 ≤40 字);第二段的「；」照介面不用分號改「，」(check_shell_copy_tone)
     "mv.tip": "每 2 分鐘上傳策略、部位與權益，只有你看得到。這台電腦的績效也靠它算。", "mv.tip2": "關掉就停止上傳，已經算好的每日績效會留著。" };
   const bad2 = Object.entries(SPEC).filter(([k, v]) => zh[k] !== v);
@@ -209,5 +213,10 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const miss = [...used].filter((k) => !(k in zh) || !(k in en));
   ok("trade.js 用到的 tr.ov.*／tr.fl.* 兩語都在" + (miss.length ? ":" + miss.join() : ""), !miss.length);
   ok("隱私清單新增一列 priv.c.feat.23(總覽改版的九個埋點;編號接在 22 後)", !!zh["priv.c.feat.23"] && !!en["priv.c.feat.23"] && /\["feat", (2[3-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
+  { const c3 = { LANG: "en", trFlVenue: (v) => (v === "capital" ? "Capital Futures" : v), trFlMD: (d) => d.slice(5, 7) + "/" + d.slice(8, 10) }; vm.runInNewContext(cutF("trFlSay") + "\nthis.f = trFlSay;", c3);
+    const r = { day: "2026-10-19", venue: "capital" }, b = (d) => "Funds jumped +1 on " + d;
+    const en = c3.f(r, true, b); c3.LANG = "zh"; const zh = c3.f(r, true, (d) => d + " 資金跳了 +1"), one = c3.f(r, false, (d) => d + " 資金跳了 +1");
+    ok("多所事實句:en 所名放句首接冒號、zh 接在日期後面;只有一所不帶所名(設計稽核 §5)", en === "Capital Futures: Funds jumped +1 on 10/19" && zh === "10/19 Capital Futures 資金跳了 +1" && one === "10/19 資金跳了 +1", J([en, zh, one])); }
+  ok("沒生效的框:事實句尾接「 · 沒生效」;多幣別合計只在第一列寫起日(設計稽核 §5、D3)", /\+ \(off \? " · " \+ t\("tr\.fl\.noEffect"\) : ""\);/.test(src) && /trEl\("td", "", i \? "" : t\("tr\.fl\.total"/.test(src));
   console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
 })();

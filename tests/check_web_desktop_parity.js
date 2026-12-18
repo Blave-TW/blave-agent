@@ -1557,8 +1557,7 @@ for (const lang of ["zh", "en"]) {
     ok("出入金:type 四個(另有 api 的 unknown 畫成「資金異動」)、source 三個都在 api 的回應裡", !!typ && !!src && typ.every((x) => fm.includes('"' + x + '"')) && src.every((x) => fm.includes('"' + x + '"')) && /"unknown"/.test(fm)); } }
 /* 總覽改版兩邊同一份的字(spec overview-perf-and-flows C-10、D-7;P1-3):電腦版 trade.js 的 TR_FLOW_* 常數表 ↔ 網頁 workspace.html 的 OV_FL_*,
    逐鍵對到 zh／en 逐字相同(網頁的值是 I18N 鍵 → msgid → .po;電腦版是 strings 的 key → shell/i18n .po);A 部共用字(六格、更多指標、回撤、月報酬)
-   與出入金的其餘字樣照下面兩張配對表逐一比。不比的:版面、埋點名(canon cross-surface-parity 規則三),以及兩邊各自的組法——
-   電腦版「已 1 天」單數另一句(tr.ov.perf.ddSinceOne,網頁沒有)、「18 天」電腦版拆成數字＋單位(tr.ov.perf.dayUnit／dayUnitOne,網頁 ovPerfDays 一句) */
+   與出入金的其餘字樣照下面兩張配對表逐一比(單複數兩句都比:「已 N 天」「N 天」)。不比的:版面、埋點名(canon cross-surface-parity 規則三) */
 { const poAll = (file) => { const o = {}; if (!fs.existsSync(file)) return o; const src = fs.readFileSync(file, "utf8");
     for (const m of src.matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join("");
     return o; };
@@ -1586,7 +1585,7 @@ for (const lang of ["zh", "en"]) {
     const bad = !d || !w ? ["找不到"] : JSON.stringify(Object.keys(d).sort()) !== JSON.stringify(Object.keys(w).sort()) ? ["鍵不同 " + JSON.stringify([Object.keys(d), Object.keys(w)])] : Object.keys(d).flatMap((k) => same(d[k], w[k]));
     ok("組合績效:" + dn + " ↔ " + wn + " 逐鍵 zh／en 逐字相同(含 0.2.4 新的三個原因碼)", !bad.length, bad.join(" | ")); });
   const A = { "tr.ov.perf.label": "ovPerfLabel", "tr.ov.perf.gating": "ovPerfGating", "tr.ov.perf.cum": "ovPerfCum", "tr.ov.perf.cumTip": "ovPerfCumTip", "tr.ov.perf.excluded": "ovPerfCumExcl",
-    "tr.ov.perf.dd": "ovPerfDd", "tr.ov.perf.ddTipOk": "ovPerfDdTipOk", "tr.ov.perf.ddTipGating": "ovPerfDdTipGating", "tr.ov.perf.curDd": "ovPerfCurDd", "tr.ov.perf.curDdTip": "ovPerfCurDdTip", "tr.ov.perf.ddSince": "ovPerfDaysAgo",
+    "tr.ov.perf.dd": "ovPerfDd", "tr.ov.perf.ddTipOk": "ovPerfDdTipOk", "tr.ov.perf.ddTipGating": "ovPerfDdTipGating", "tr.ov.perf.curDd": "ovPerfCurDd", "tr.ov.perf.curDdTip": "ovPerfCurDdTip", "tr.ov.perf.ddSince": "ovPerfDaysAgo", "tr.ov.perf.ddSinceOne": "ovPerfDaysAgoOne", "tr.ov.perf.days": "ovPerfDays", "tr.ov.perf.daysOne": "ovPerfDaysOne",
     "tr.ov.perf.ann": "ovPerfAnn", "tr.ov.perf.annTipOk": "ovPerfAnnTipOk", "tr.ov.perf.annTipGating": "ovPerfAnnTipGating", "tr.ov.perf.window": "ovPerfWindow",
     "tr.ov.perf.vol": "ovPerfVol", "tr.ov.perf.volTipOk": "ovPerfVolTipOk", "tr.ov.perf.volTipGating": "ovPerfVolTipGating", "tr.ov.perf.volTipEstHours": "ovPerfVolTipEstHours", "tr.ov.perf.volTipEstDays": "ovPerfVolTipEstDays",
     "tr.ov.perf.sharpe": "ovPerfSharpe", "tr.ov.perf.sharpeTipOk": "ovPerfSharpeTipOk", "tr.ov.perf.sharpeTipGating": "ovPerfSharpeTipGating", "tr.ov.perf.trades": "ovPerfTrades", "tr.ov.perf.tradesTip": "ovPerfTradesTip",

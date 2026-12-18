@@ -517,10 +517,10 @@ html.ws-sc .side-gate { display: none; }
 .ov-stats .sv .dunit, .ov-mi .sv .dunit { font-family: var(--font-sans); font-weight: 400; }   /* 「18 天」:數字 mono、「天」sans */
 /* 〔登入看績效〕〔去設定〕〔新增〕:外觀照 .pf-act 現值(約 26 高、有邊框),熱區補到 44(::before 上下各溢出 10,有邊框多 1) */
 .pf-act.ov-hit { position: relative; }
-.pf-act.ov-hit::before { content: ""; position: absolute; inset: -10px -8px; }
+.pf-act.ov-hit::before { content: ""; position: absolute; inset: -11px -8px; }   /* 有邊框:上下各多溢出 1 才到 44(設計稽核 D1) */
 .pf-state.ov-off { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-8) var(--space-12); }
 .ov-since { font-size: 12px; color: var(--ink-3); position: relative; }
-.ov-since::before { content: ""; position: absolute; inset: -13px -4px; }
+.ov-since::before { content: ""; position: absolute; top: calc(50% - 22px); bottom: calc(50% - 22px); left: -4px; right: -4px; }   /* 熱區 44(設計稽核 B3) */
 .ov-since + .tip { left: auto; right: 0; width: max-content; max-width: 260px; }
 /* 「更多指標」:原生 details;summary 只到字與 chevron(不是整列),外觀 28、熱區 44;chevron 純 CSS,收起朝下、展開朝上 */
 details.ov-more { margin-top: var(--space-8); }
@@ -536,7 +536,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-mi { position: relative; min-width: 0; }
 .ov-mi .sl { font-weight: 600; font-size: 11px; color: var(--ink-3); }
 .ov-mi .sl .tr-tipb { font-size: 11px; font-weight: 600; position: relative; }
-.ov-mi .sl .tr-tipb::before { content: ""; position: absolute; inset: -14px -4px; }   /* 新加的這幾顆 tooltip 熱區補到 44(C-14) */
+.ov-mi .sl .tr-tipb::before { content: ""; position: absolute; top: calc(50% - 22px); bottom: calc(50% - 22px); left: -4px; right: -4px; }   /* 新加的這幾顆 tooltip 熱區 44,不看字高(C-14、設計稽核 B3) */
 .ov-mi .sl-tip .tip { width: max-content; max-width: 260px; }
 .ov-mi:nth-child(n+6) .tip { left: auto; right: 0; }
 .ov-mi .sv { margin-top: var(--space-4); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
@@ -586,6 +586,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-fl-tbl tbody tr:first-child td { border-top: 0; }
 .ov-fl-tbl tfoot td { font-weight: 600; color: var(--ink); }
 .ov-fl-tbl tfoot tr.first td { border-top: 1px solid var(--ink-3); }
+.ov-fl-tbl tfoot tr:not(.first) td { border-top: 0; }   /* 多幣別:只有第一列上方那條較重的線(設計稽核 D3) */
 .ov-fl-tbl td.amt { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
 .ov-fl-tbl td.amt .ccy { margin-left: var(--space-4); font: 12px var(--font-sans); color: var(--ink-3); }
 .ov-fl-tbl td.amt.muted { color: var(--ink-3); }
@@ -596,7 +597,9 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-fl-tbl tbody tr.is-sel td.src, .ov-fl-tbl tbody tr.is-sel td.amt.muted, .ov-fl-tbl tbody tr.is-sel .ccy { color: var(--ink-2); }
 .ov-fl-tbl tbody tr.is-sel td { color: var(--ink); }
 @media (hover: hover) { .ov-fl-tbl tbody tr:hover td { background: var(--surface-muted); } .ov-fl-tbl tbody tr:hover td.src, .ov-fl-tbl tbody tr:hover .ccy { color: var(--ink-2); } }
-.ov-fl-day { position: relative; font: 12px var(--font-mono); color: inherit; }
+.ov-fl-day { position: relative; padding: 0; font: 400 12px var(--font-mono); color: inherit; }   /* 不內縮:字對齊表頭與合計(設計稽核 B4) */
+.ov-fl-tbl th .tr-tipb { position: relative; }
+.ov-fl-tbl th .tr-tipb::before { content: ""; position: absolute; left: -4px; right: -4px; bottom: -2px; height: 36px; }   /* 表頭「日期」tooltip 熱區 36、往上溢出(canon Density;設計稽核 B3) */
 .ov-fl-day::before, .ov-fl-edit::before { content: ""; position: absolute; inset: -9px -4px; }   /* 桌機熱區＝整列高 36(canon interaction › Density) */
 .ov-fl-edit { position: relative; height: 24px; padding: 0 var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); font-size: 12px; color: var(--ink-2); }
 @media (hover: hover) { .ov-fl-edit:hover { color: var(--ink); border-color: var(--ink-3); } }
@@ -613,15 +616,17 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-pop-l .tip { top: auto; bottom: calc(100% + 6px); }   /* 框裡的說明往上開,不蓋住輸入格 */
 .ov-pop-in { position: relative; display: block; }
 .ov-pop input, .ov-pop select { width: 100%; height: 32px; padding: 0 var(--space-8); border: 1px solid var(--border-field); border-radius: var(--radius-xs); background: var(--surface-field); color: var(--ink); font-size: 13px; color-scheme: light dark; }   /* 原生日期選擇器的圖示跟主題(同 .mg-sel) */
-.ov-pop-in input { padding-right: 48px; text-align: right; }
+.ov-pop-in input { padding-right: 48px; text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .ov-pop input:focus, .ov-pop select:focus { outline: none; border-color: var(--focus-ring); }
-.ov-pop-in .u { position: absolute; right: var(--space-8); top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--ink-3); pointer-events: none; }
+.ov-pop-in .u { position: absolute; right: var(--space-8); top: 50%; transform: translateY(-50%); font: 12px var(--font-sans); color: var(--ink-3); pointer-events: none; }
 .ov-pop-pv { display: flex; justify-content: space-between; margin-top: var(--space-8) !important; font-size: 12px; color: var(--ink-2); }
+.ov-pop-pv .mono { font: 500 12px var(--font-mono); font-variant-numeric: tabular-nums; }
 .ov-pop-pv .pos { color: var(--color-greenText); }
 .ov-pop-pv .neg { color: var(--color-redText); }
 .ov-pop-err { margin-top: var(--space-8) !important; font-size: 12px; color: var(--color-redText); }
 .ov-pop-err:empty { display: none; }
 .ov-pop-acts { display: flex; gap: var(--space-8); margin-top: var(--space-12); }
+.ov-pop-acts > button { flex: 1; }   /* 兩顆平分(同每日損益頁的框;設計稽核 D2) */
 .ov-pop-go, .ov-pop-ol { position: relative; height: 32px; padding: 0 var(--space-12); border-radius: var(--radius-sm); font: 500 13px var(--font-sans); }
 .ov-pop-go { background: var(--control-fill); color: var(--control-fill-text); }
 .ov-pop-go::before { content: ""; position: absolute; inset: -6px 0; }
@@ -630,7 +635,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 @media (hover: hover) { .ov-pop-ol:hover:not(:disabled) { background: var(--surface-muted); } }
 .ov-pop-go:disabled, .ov-pop-ol:disabled { cursor: not-allowed; }
 .ov-pop-go:disabled { background: var(--surface-muted); color: var(--ink-disabled); }
-.ov-pop-wide { width: 100%; margin-top: var(--space-8); }
+.ov-pop-wide { width: 100%; margin-top: var(--space-16); }   /* 跟上一列隔 16:上一列無框往下溢出 6 + 這顆有框往上溢出 7,8 會疊(設計稽核 B3) */
 .ov-pop-seg { display: flex; }
 .ov-pop-seg > button { flex: 1; }
 /* 曲線 hover 小卡(設計師 spec-desktop-ov-curve-hover-2026-09-25,同網頁 .cv-tip):材質同 app .tip(canon › Tooltip;dark 靠比卡片亮一階的底分層),

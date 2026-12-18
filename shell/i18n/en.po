@@ -3586,11 +3586,11 @@ msgstr "Worst day"
 msgid "tr.ov.perf.dayTip"
 msgstr "One day’s return, net of deposits and withdrawals."
 
-msgid "tr.ov.perf.dayUnit"
-msgstr "days"
+msgid "tr.ov.perf.days"
+msgstr "{n} days"
 
-msgid "tr.ov.perf.dayUnitOne"
-msgstr "day"
+msgid "tr.ov.perf.daysOne"
+msgstr "{n} day"
 
 msgid "tr.ov.perf.need7"
 msgstr "{d} Needs about 7 days. Still accumulating."
@@ -3764,7 +3764,7 @@ msgid "tr.fl.close"
 msgstr "Close"
 
 msgid "tr.fl.notFlowBtn"
-msgstr "Not a Transfer, Count as PnL"
+msgstr "Not a Transfer, Count as P&L"
 
 msgid "tr.fl.doneIn"
 msgstr "{d} marked as a {amt} deposit"
@@ -3809,7 +3809,7 @@ msgid "tr.fl.why.auto"
 msgstr "This is the exchange’s transfer record, so it can’t be changed."
 
 msgid "tr.fl.why.venueChange"
-msgstr "Caused by connecting or disconnecting an exchange, so it isn’t PnL."
+msgstr "Caused by connecting or disconnecting an exchange, so it isn’t P&L."
 
 msgid "tr.fl.why.paper"
 msgstr "Paper accounts can’t mark transfers."
@@ -3821,7 +3821,7 @@ msgid "tr.fl.why.noAmount"
 msgstr "The account currency changed, so this amount can’t be worked out."
 
 msgid "tr.fl.why.otherVenue"
-msgstr "{venue} has a movement that can’t be changed at the same time, so this one can’t be changed."
+msgstr "{venue} has a movement in the same period that can’t be changed."
 
 msgid "tr.fl.err.big"
 msgstr "That’s much larger than the day’s jump. Check the amount."
@@ -3854,7 +3854,7 @@ msgid "tr.fl.err.noAmount"
 msgstr "The account currency changed, so this amount can’t be worked out."
 
 msgid "tr.fl.err.otherVenue"
-msgstr "{venue} has a movement that can’t be changed at the same time, so this one can’t be changed."
+msgstr "{venue} has a movement in the same period that can’t be changed."
 
 msgid "tr.fl.err.otherVenueAdd"
 msgstr "{venue} has a movement that can’t be changed that day, so this day can’t be marked."
