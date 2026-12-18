@@ -3143,15 +3143,15 @@ msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進�
 
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"
-msgstr "多半是手動平倉。CTPro 的口數檔也已改成帳上口數，不會補回。"
+msgstr "多半是手動平倉，CTPro 的口數檔也已改成帳上口數。"
 
 # 手動平倉改帳的附註:暫停中口數檔還沒降(state pending;設計師 12-18 定字)
 msgid "ctp.evManualNotePending"
-msgstr "多半是手動平倉。暫停中口數檔還沒改，Blave 會先改成帳上口數再下單。"
+msgstr "多半是手動平倉。CTPro 的口數檔還沒改，Blave 能改時會先改成帳上口數。"
 
 # 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;設計師 12-18 定字)
 msgid "ctp.evManualNoteHeld"
-msgstr "多半是手動平倉。策略要的 {tgt} 口暫時沒寫進 CTPro。"
+msgstr "多半是手動平倉。策略要的 {tgt} 口暫時被擋，Blave 之後會再寫進 CTPro。"
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"

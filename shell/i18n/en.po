@@ -3120,15 +3120,15 @@ msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading
 
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"
-msgstr "Likely closed by hand at the broker. CTPro’s file now matches the account, so it won’t reopen them."
+msgstr "Likely closed by hand at the broker. CTPro’s file now matches the account too."
 
 # 手動平倉改帳的附註:暫停中口數檔還沒降(state pending;設計師 12-18 定字)
 msgid "ctp.evManualNotePending"
-msgstr "Likely closed by hand at the broker. CTPro’s file stays unchanged while paused, and Blave lowers it before the next order."
+msgstr "Likely closed by hand at the broker. CTPro’s file isn’t lowered yet, and Blave lowers it as soon as it can."
 
 # 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;設計師 12-18 定字)
 msgid "ctp.evManualNoteHeld"
-msgstr "Likely closed by hand at the broker. The strategy’s {tgt} lots aren’t in CTPro’s file yet."
+msgstr "Likely closed by hand at the broker. The strategy’s {tgt} lots are held back for now, and Blave writes them to CTPro later."
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
