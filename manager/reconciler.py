@@ -414,6 +414,16 @@ def _ctpro_routed(venue):
     return ctpro_route.routed(venue)
 
 
+def _ctpro_book(venue):
+    """The CTPro book side runs for `venue` (lib/ctpro_route.book_on: B_READY and the route on)."""
+    try:
+        from lib import ctpro_route
+    except ImportError:  # half-updated workspace: no CTPro path
+        return False
+    book_on = getattr(ctpro_route, 'book_on', None)
+    return bool(book_on and book_on(venue))
+
+
 def _ctpro_tamper_round():
     """Every round on a machine routed to CTPro: a signal file changed outside Blave is put back
     and HALTs (lib/ctpro_route.check_tamper; spec §5.7 ③) before this round reads or writes."""
@@ -464,6 +474,10 @@ def _ctpro_tamper_poll():
         return
     if hit:
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT (put back when safe)")
+    # TODO(ctpro multi-account): one reconciler per machine reads the roll table into the shared record
+    note_rolls = getattr(ctpro_route, 'note_rolls', None)   # a half-updated workspace's lib lacks it
+    if note_rolls and route.get('on') is True and getattr(ctpro_route, 'B_READY', False):
+        note_rolls(venue)   # CTPro's roll table, while its rows are there (a row is gone once its roll ran)
     _ctpro_disabled_poll(ctpro_route, venue, route.get('on') is True)
 
 
@@ -560,7 +574,8 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
         if not isinstance(read_began, (int, float)):
             return   # no worker query start (an old 群益 worker): nothing judged, as the recovery check (S14)
         read_began = float(read_began)
-        positions = acct.get_positions(_read_env())
+        positions = ctpro_route.read_positions(acct, _read_env())
+        nets = {root: ctpro_route.account_net(positions, root) for root in ctpro_route.ROOTS}   # V1: raises here
         shut = ctpro_route.market_shut()
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro lag check: account read failed ({type(e).__name__}) — next poll")
@@ -577,7 +592,7 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
         if not isinstance(target, int) or not isinstance(at, (int, float)):
             _CTPRO_LAG.pop(root, None)
             continue
-        held = ctpro_route.account_net(positions, root)
+        held = nets[root]
         mine = [r for r in open_rows if r.get('symbol') == root]
         if any(r.get('target') != target for r in mine):
             retargeted.add(root)   # Blave wrote another target: that segment is over, a new one starts below
@@ -594,6 +609,15 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
                 released.add(root)
             _CTPRO_LAG.pop(root, None)
             continue
+        rolling = getattr(ctpro_route, 'rolling', None)
+        if rolling and rolling(root, read_began):
+            # CTPro's roll (spec §5.4): 先平後開 reads 1 → 0 → 1 for a moment — not behind, not counted
+            seg['tick'] = None
+            seg.pop('off', None)
+            continue
+        # the first read off the file in this stretch: a P2 waits until the account has read off it for ODD_MIN_S
+        # (a roll at a time no window knows reads off once, for one snapshot — spec §5.4 (e))
+        seg.setdefault('off', read_began)
         if root in skip:
             # 停用／恢復後對不上／寫不進檔 has its own row now: this one's P2 ends (audit round 9 S30)
             if mine:
@@ -622,6 +646,8 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
             continue   # behind since an earlier target: counted, but this target's P2 waits for its own grace
         has = {bool(r.get('p1')) for r in mine if r.get('target') == target}
         name = ctpro_route.signal_name(root)
+        if read_began - seg['off'] < getattr(ctpro_route, 'ODD_MIN_S', 0):
+            continue   # off the file for less than ODD_MIN_S: counted toward the P1, no P2 yet
         if not seg['p2'] and False not in has and True not in has:
             _record_order_error(root, venue, f"CTPro 沒跟上 {name}：檔案是 {target:+d} 口，帳上 {held:+d} 口。"
                                              f"請到 CTPro 確認{ctpro_route.CHECK_WORDS}。",
@@ -712,7 +738,8 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
             logging.warning("[reconciler] CTPro recovery check: the account snapshot has no query start — next poll")
             return
         read_began = float(read_began)
-        positions = acct.get_positions(_read_env())
+        nets = {root: ctpro_route.account_net(ctpro_route.read_positions(acct, _read_env()), root)
+                for root in ctpro_route.ROOTS}
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro recovery check: account read failed ({type(e).__name__}) — next poll")
         return
@@ -728,11 +755,12 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
         at = row.get('at')
         return isinstance(at, (int, float)) and at < read_began - ctpro_route.GRACE_S
     judged = set()
+    rolling = getattr(ctpro_route, 'rolling', lambda _root, _t: False)
     for root, at in due.items():
-        if read_began <= at or not settled(root):
+        if read_began <= at or not settled(root) or rolling(root, read_began):
             continue   # this snapshot's read began before the recovery, or the target is too new: wait for the next one
         judged.add(root)
-        target, held = written(root), ctpro_route.account_net(positions, root)
+        target, held = written(root), nets[root]
         if target is None or held == target or root in open_rows:
             continue
         # 目標不是 0 按「補」並核對「補單口數」;目標是 0 按帳戶區的「清」(清倉欄)(設計 補／清 12-14)
@@ -747,7 +775,7 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
         annotate_rows(lambda r: {'short_checked': True} if (is_off(r) and r.get('released') is True and not r.get('short_checked')
                                                              and r.get('exchange') == venue and r.get('symbol') in judged) else None)
     done = {root for root, r in open_rows.items() if written(root) is not None
-            and read_began > float(r.get('since') or 0) and ctpro_route.account_net(positions, root) == written(root)}
+            and read_began > float(r.get('since') or 0) and nets.get(root) == written(root)}
     if done:
         mark_rows_released(lambda r: True if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'recovered_short'
                                               and r.get('exchange') == venue and r.get('symbol') in done) else None)
@@ -823,18 +851,27 @@ def _ctpro_wake(now, fired):
 
 
 def _ctpro_place(venue, root, requested, reduce_only):
-    """A TW send while `venue` goes through CTPro (lib/ctpro_route): the target — the book plus this
-    leg — goes to the signal file instead of the broker; every hold above has already run. reconcile()
-    splits a flip into its close leg (book → 0) and an entry leg sized from 0, so an entry against
-    the book's side starts from 0. Nothing is booked here: a write is not a fill. Returns False."""
+    """A TW send while `venue` goes through CTPro (lib/ctpro_route): the target — what the file asks for now
+    (Blave's record; the book when there is none) plus this leg — goes to the signal file instead of the broker;
+    every hold above has already run. reconcile() diffs a CTPro root against that same file target
+    (lib/portfolio._ctpro_asked), so a strategy back at the book while CTPro has not filled is still written,
+    and splits a flip into its close leg (→ 0) and an entry leg sized from 0. Nothing is booked here: a write is
+    not a fill — _ctpro_claim books what the account reads. While the file is ahead of the book (CTPro has not
+    filled), a leg away from 0 waits (spec §5.2: the parked root takes no add); a leg toward 0 still lands.
+    Returns False."""
     from lib import ctpro_route
     from lib import portfolio as pf
     if not pf.own_positions_only(load_portfolio_config()):
         raise RuntimeError(f"{venue}: CTPro needs Blave's own book (self_ledger) to size its target — "
                            f"{root} not written")
-    held = ctpro_route.book_net((pf.ledger_positions(venue) or {}).get(root))
-    base = 0 if (not reduce_only and held and (requested > 0) != (held > 0)) else held
+    book = ctpro_route.book_net((pf.ledger_positions(venue) or {}).get(root))
+    asked = ctpro_route.recorded_targets(venue).get(root, book)
+    base = 0 if (not reduce_only and asked and (requested > 0) != (asked > 0)) else asked
     target = base + requested
+    if asked != book and 'entry' in ctpro_route.legs(asked, target):
+        logging.info(f"[reconciler/{venue}] {root}: target {target:+d} waits — CTPro has not filled the "
+                     f"{asked:+d} in the file yet (book {book:+d})")
+        return False
     try:
         ctpro_route.write_target(venue, root, target, base=base, source='reconciler')
     except ctpro_route.WriteFailed as e:
@@ -846,6 +883,69 @@ def _ctpro_place(venue, root, requested, reduce_only):
                             repeat=not e.first)
     return False
 
+
+def _ctpro_claim(venue, positions, read_began):
+    """CTPro's fills into the book (spec §5.3, §5.4): each root's account net (every month added) against the book
+    and what Blave wrote (lib/ctpro_route.claim_step). A reconcile round's read only (claim=True), before the
+    book is read for its diff — a fill booked here is in this round's diff. A failed book write HALTs and the
+    next read books it again (the verdict is recomputed from the book, so never twice).
+    TODO(ctpro multi-account): the record (credentials/ctpro_signal.json: span, odd counts, roll times) is one per
+    machine, the book one per account — with several accounts only the route's own account may run this (see the note
+    above _ctpro_disabled_poll)."""
+    from lib import ctpro_route
+    from lib import president_contracts as tw
+    from lib import portfolio as pf
+    if not pf.own_positions_only(load_portfolio_config()):
+        return
+    ledger = pf.ledger_positions(venue) or {}
+    state = ctpro_route._load_state()
+    for root in ctpro_route.ROOTS:
+        row = state.get(root)
+        if not isinstance(row, dict) or not isinstance(row.get('target'), int):
+            continue
+        book_row = ledger.get(root)
+        book = ctpro_route.book_net(book_row)
+        held = ctpro_route.account_net(positions, root)
+        months = (book_row or {}).get('months') or {}
+        settling = any(tw.settled_by_time(m) for m in months)
+        verdict, fields = ctpro_route.claim_step(book, row, held, read_began,
+                                                 rolling=ctpro_route.rolling(root, read_began), settling=settling)
+        if verdict in ('idle', 'settled', 'wait', 'adopt', 'extra', 'own_close'):
+            pf.note_account_short(root, False)
+        if verdict == 'adopt':
+            fill_id = f"ctpro:{venue}:{root}@{read_began:.3f}:{book:+d}>{held:+d}"
+            try:
+                took = pf.book_ctpro_fill(root, venue, held - book, fill_id)
+            except Exception as e:
+                logging.error(f"[reconciler/{venue}] {root}: CTPro fill {held - book:+d} not booked "
+                              f"({type(e).__name__}: {e}) — HALT; the next read books it")
+                guard.trip_halt(ctpro_route.unbooked_words(venue, root, held - book, en=_en()), 'reconciler')
+                continue
+            guard.audit('ctpro_fill_adopted', venue=venue, symbol=root, book=book, held=held,
+                        target=row.get('target'), lots=held - book, fill_id=fill_id, booked=took)
+            logging.warning(f"[reconciler/{venue}] {root}: the account reads {held:+d} — CTPro filled "
+                            f"{held - book:+d} of the {row.get('target'):+d} written; booked")
+        elif verdict == 'short' and pf.note_account_short(root, True):
+            reason = 'ctpro: the account held less than the book'
+            if held and (held > 0) == (book > 0):
+                pf._rebase_to_account(root, venue, book, abs(held), (positions or {}).get(root) or {}, reason)
+            else:
+                pf.apply_ledger_writeoff(root, reason, venue=venue, held=held)
+            fields = dict(fields, odd=None)
+        elif verdict == 'unexplained':
+            span = [book, row['target']] + (row.get('span') or [])
+            reads = len((fields.get('odd') or {}).get('reads') or [])
+            msg = ctpro_route.unexplained_words(venue, root, book, held, min(span), max(span), reads, en=_en())
+            guard.audit('ctpro_unexplained', venue=venue, symbol=root, book=book, held=held,
+                        target=row.get('target'), span=row.get('span'), reads=reads)
+            _park_unexplained(msg, root, venue, f"ctpro:{venue}:{root}@{(fields.get('odd') or {}).get('since')}")
+        elif verdict in ('roll', 'roll_lag', 'counting', 'settling'):
+            logging.info(f"[reconciler/{venue}] {root}: account {held:+d}, book {book:+d}, file "
+                         f"{row.get('target'):+d} — {verdict}")
+        try:
+            ctpro_route.patch_judged(root, row.get('target'), fields)
+        except OSError as e:
+            logging.warning(f"[reconciler/{venue}] {root}: CTPro record not updated ({type(e).__name__}) — next read")
 
 
 def _capital_get_positions(claim=False):
@@ -879,9 +979,11 @@ def _capital_get_positions(claim=False):
         _capital_claim_pending(get_query_started_at())
     # the contract months the bot's book holds per root: a month it does not hold
     # is the user's and stays out of the read (None = no book, a guessed month or
-    # an account lib without contract_month: every month counts, as before)
+    # an account lib without contract_month: every month counts, as before).
+    # CTPro rolls the months itself (_ctpro_book): every month is CTPro's, none the user's
+    ctpro = _ctpro_book(venue_traits.CAPITAL)
     contract_month = getattr(account_capital, 'contract_month', None)
-    owned_by_root = book_months(venue_traits.CAPITAL) if contract_month else None
+    owned_by_root = book_months(venue_traits.CAPITAL) if contract_month and not ctpro else None
     contract_month = contract_month or (lambda _code: None)
     net, months, by_month, manual, manual_by_root = {}, {}, {}, [], {}
     for resolved_sym, pos in raw.items():
@@ -941,15 +1043,32 @@ def _capital_get_positions(claim=False):
             # it becomes the near month.
             logging.warning(f"[reconciler/capital] {canon} held in several contract months "
                             f"{sorted(syms)} — reading net {net[canon]:+g} lots")
-    _note_manual_months(venue_traits.CAPITAL, manual, manual_by_root)
-    return {
+    out = {
         canon: {'side': 'long' if n > 0 else 'short', 'size': abs(n), 'exchange': venue_traits.CAPITAL,
                 'months': {m: q for m, q in by_month[canon].items() if m and q}}
         for canon, n in net.items() if n != 0
     }
+    if ctpro:
+        if claim:
+            _ctpro_claim(venue_traits.CAPITAL, out, get_query_started_at())
+        return out
+    _note_manual_months(venue_traits.CAPITAL, manual, manual_by_root)
+    return out
 
 
 _manual_noted = set()
+
+
+def _ctpro_merged(venue, acct, started, claim):
+    """統一 / 永豐 positions while CTPro sends for `venue`: every month of a root added (merge_months — CTPro rolls
+    the months, two at once is its roll in flight, none is the user's), no manual-month note; a round's read
+    (`claim`) books CTPro's fills first (_ctpro_claim)."""
+    raw = acct.get_positions({}, merge_months=True)
+    out = {sym: {'side': p['side'], 'size': p['size'], 'exchange': venue, 'months': dict(p.get('months') or {})}
+           for sym, p in raw.items()}
+    if claim:
+        _ctpro_claim(venue, out, started)
+    return out
 
 
 def _note_manual_months(venue, rows, by_root=None):
@@ -2332,6 +2451,8 @@ def _president_get_positions(claim=False):
                                      f"加寬限——本輪跳過,等下一輪快取更新")
     if claim:
         _president_claim_pending(started)  # before the book is read: a claimed fill is in this diff
+    if _ctpro_book(venue_traits.PRESIDENT):
+        return _ctpro_merged(venue_traits.PRESIDENT, account_president, started, claim)
     owned = book_months(venue_traits.PRESIDENT)
     raw = account_president.get_positions({}, book_months=owned)
     manual = ([] if owned is None
@@ -2751,6 +2872,11 @@ def _sinopac_get_positions(claim=False):
                                    f"加寬限——本輪跳過,等下一輪快取更新")
     if claim:
         _sinopac_claim_pending(started)
+    if _ctpro_book(venue_traits.SINOPAC):
+        try:
+            return _ctpro_merged(venue_traits.SINOPAC, acct, started, claim)
+        except acct.SnapshotLag as e:  # the worker replaced the file with a lagging read meanwhile
+            raise SinopacCacheLagError(str(e)) from e
     owned = book_months(venue_traits.SINOPAC)
     try:
         raw = acct.get_positions({}, book_months=owned)

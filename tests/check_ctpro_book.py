@@ -1,0 +1,705 @@
+"""CTPro book side (spec ctpro-desktop-2026-11-14 §5.3, §5.4; code-auditor ctpro-e-023 V1): Blave's book follows what
+CTPro filled, every contract month of a root counts as one, and a roll never reads as a short.
+
+  V  V1: 群益's short code (TM02) — the worker takes the full code from a later field of the same row (CTPro's 12-18
+     layout), never the national-ID field; a short code with no full code stays as is and every reader fails on it
+     (account_net raises, the reconciler's read raises) instead of reading 0
+  M  merge_months: 統一 / 永豐 add every held month of a root (the calendar's "manual" month and two months at once
+     included, settled residue still out); every CTPro reader goes through read_positions
+  S  claim_step, one verdict per case: adopt between the book and the farthest target written, wait while nothing
+     moved, ODD_READS reads over ODD_MIN_S before a write-off or a HALT, never inside a roll window, a roll-born short
+     left to the lag and the settlement, a user close's own 0
+  P  _ctpro_place / reconcile: the diff starts at the file, so a strategy back at the book before CTPro fills writes it
+     (signal → 0 writes 0); a leg away from 0 waits while the file is ahead of the book (§5.2); no account cap on a
+     CTPro reduce
+  W  roll windows from CTPro's UserSettlementNew (synthetic rows shaped like ctpro-test's 12-18 table): kept after the
+     row is consumed, by product code never the group name, another broker's rows left out, unparsable / DOCTYPE refused,
+     the default window only while the table was never read
+  R  replay, all three brokers: 12-18's roll (11:30 custom time: notice 11:30:00.8, 先平後開 about a second apart, CTPro's
+     own re-read 11:30:08) as account reads {M:+1} → {} → {M+1:+1}, plus two months at once, the open leg refused, 群益's
+     TM02 short code — no write-off, no HALT, no ctpro_lag P1 (nor P2), the book unchanged; the same roll at a time no
+     window knows: the time-independent count still keeps it from a write-off; then the fills it must book
+  T  settlement (§5.4 rule 4): CTPro rolled → the book takes the new month quietly; it did not → the book comes down to
+     the account (ledger_settled), never inside a roll window
+  B  book_ctpro_fill: one strict line, idempotent by its id
+  O  B_READY False: none of it runs (the reads and the diff are what they were)
+
+Fixtures are made here (no CTPro log line, no account number, no ID): the 12-18 log was read for times and code shapes
+only. 統一 / 永豐 rows follow lib/president_worker.position_row and lib/sinopac_worker.position_row (TMFA7 / TMFB7); how
+their real reads look in the seconds of a roll is unmeasured (spec T14). No network, no broker, no Windows.
+Run: cd blave-agent && python3 tests/check_ctpro_book.py
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from datetime import datetime
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+TMP = tempfile.mkdtemp(prefix="ctpro-book-", dir=os.environ.get("SCRATCHPAD") or None)
+os.chdir(TMP)
+for d in ("manager", "state", "credentials"):
+    os.makedirs(d, exist_ok=True)
+FOLDER = os.path.join(TMP, "Blave-CTPro")
+os.makedirs(FOLDER)
+SETTLE_DB = os.path.join(TMP, "UserSettlementNew")
+json.dump({"amounts": {"s1": 1}, "exchanges": {"s1": "capital"}, "self_ledger": True},
+          open("manager/portfolio_config.json", "w"))
+
+from lib import ctpro_route as cr  # noqa: E402
+from lib import guard  # noqa: E402
+from lib import president_contracts as tw  # noqa: E402
+
+cr.ROUTE_PATH = os.path.join(TMP, "credentials", "ctpro_route.json")
+cr.STATE_PATH = os.path.join(TMP, "credentials", "ctpro_signal.json")
+cr.LOCK_DIR = os.path.join(TMP, "credentials")
+cr.B_READY = True
+cr.market_shut = lambda: False
+red = 0
+
+
+def check(ok, name):
+    global red
+    print(("ok   " if ok else "FAIL ") + name)
+    if not ok:
+        red += 1
+
+
+def raises(fn, exc=Exception):
+    try:
+        fn()
+    except exc:
+        return True
+    return False
+
+
+def route(venue="capital", on=True, **extra):
+    with open(cr.ROUTE_PATH, "w") as f:
+        json.dump({"venue": venue, "on": on, "folder": FOLDER, "ctpro_user_settlement": SETTLE_DB, **extra}, f)
+
+
+def audits(event):
+    try:
+        return [r for r in map(json.loads, open(guard.AUDIT_PATH)) if r.get("event") == event]
+    except OSError:
+        return []
+
+
+def taipei(y, mo, d, h, mi, s=0.0):
+    return datetime(y, mo, d, h, mi, tzinfo=tw.TAIPEI).timestamp() + s
+
+
+# ── V: 群益's short code (V1) ─────────────────────────────────────────────────────────────────────────────────
+print("== V short code")
+from lib import capital_worker  # noqa: E402
+from manager import reconciler as rc  # noqa: E402
+
+LAYOUT_CTPRO = "TF,F0000000,{s},B,1,0,38687.00,,,LOGINID,{full}"     # CTPro's log, 12-18 (fields shape only)
+LAYOUT_BLAVE = "TF,acct,{s},B,1,0,46138.0000,10,,,LOGINID"          # this worker's 08-14 row
+
+
+def oi(row):
+    return capital_worker._oi_symbol([x.strip() for x in row.split(",")])
+
+
+check(oi(LAYOUT_CTPRO.format(s="TM01", full="TM2701")) == "TM2701", "V1 CTPro's layout: TM01 → the full code TM2701")
+check(oi(LAYOUT_CTPRO.format(s="TM02", full="TM2702")) == "TM2702", "V2 …TM02 after the roll → TM2702")
+check(oi(LAYOUT_BLAVE.format(s="TM2701")) == "TM2701", "V3 the worker's own layout (full code in 商品) unchanged")
+check(oi(LAYOUT_BLAVE.format(s="TM02")) == "TM02", "V4 a short code with no full code after it: kept as is (the readers fail on it)")
+check(oi("TF,acct,TM02,B,1,0,1.0,,,A123456789,TM2703") == "TM02",
+      "V5 a full code of another month is not taken (TM02 ≠ TM2703)")
+check(oi("TF,acct,TM02,B,1,0,1.0,,,A123456789,TX2702") == "TM02", "V6 …nor another root's")
+check(oi("TF,acct,MTX01,B,1,0,1.0,,,ID,MTX2701") == "MTX2701" and oi("TF,acct,TX01,S,1,0,1.0,,,ID,TX2701") == "TX2701",
+      "V7 MTX / TX short codes the same way")
+check(oi("TF,acct,TXO22000A7,B,1,0,1.0,,,ID") == "TXO22000A7", "V8 an option code untouched")
+check(capital_worker._OI_SHORT_RE.pattern.startswith("^(MTX|TX|TM)"), "V9 the short-code pattern covers the three roots only")
+check(cr._OPTION_RE.pattern == rc._CAPITAL_OPTION_RE.pattern, "V10 ctpro_route's option pattern == the reconciler's")
+check(cr.account_net([{"symbol": "TM2701", "side": "long", "size": 1}, {"symbol": "TM2702", "side": "long", "size": 1}],
+                     "TMF") == 2, "V11 account_net: every month of the root added")
+for code in ("TM02", "TM01", "TX10", "MTX2613", "TXFR1", "MXF01", "TMF"):
+    rows = [{"symbol": code, "side": "long", "size": 1}]
+    if code == "TMF":
+        check(cr.account_net(rows, "TMF") == 1, "V12 a root key (統一 / 永豐 merged) counts")
+        continue
+    check(raises(lambda: cr.account_net(rows, "TMF"), ValueError),
+          f"V13 account_net: {code!r} looks like an index future it cannot place — raises, never 0")
+check(cr.account_net([{"symbol": "TXO22000A7", "side": "long", "size": 3}, {"symbol": "TF2701", "side": "long", "size": 1}],
+                     "TXF") == 0, "V14 option and other product rows are not futures: skipped")
+check(cr.account_net({"TMFA7": {"side": "short", "size": 1}, "TMFB7": {"side": "long", "size": 2}}, "TMF") == 1,
+      "V15 統一 / 永豐 month codes added per root")
+# the reconciler's own read fails on the short code (not read as flat)
+from lib import account_capital as ac  # noqa: E402
+CAP_RAW, CAP_RB = [{}], [0.0]
+ac.get_positions = lambda env=None, merge_months=False: dict(CAP_RAW[0])
+ac.get_query_started_at = lambda: CAP_RB[0]
+ac._read_snapshot = lambda: {"query_started_at": CAP_RB[0], "positions": []}
+rc._capital_check_snapshot_caught_up = lambda started: None
+rc._capital_claim_pending = lambda started: None
+CAP_RAW[0] = {"TM02": {"side": "long", "size": 1.0}}
+check(raises(lambda: rc._capital_get_positions(), RuntimeError), "V16 _capital_get_positions: TM02 fails the read")
+
+# ── M: merge_months ──────────────────────────────────────────────────────────────────────────────────────────
+print("== M merged months")
+from lib import account_president as ap  # noqa: E402
+from lib import account_sinopac as asj  # noqa: E402
+NOW = datetime.now(tw.TAIPEI)
+near = tw.front_month("TMF")
+ny, nm = tw.month_of(near)
+far = tw.prod_id("TMF", ny + (nm == 12), nm % 12 + 1)
+far2 = tw.prod_id("TMF", ny + (nm >= 11), (nm + 1) % 12 + 1)
+SNAP = {}
+
+
+def snap(rows, rb=0.0):
+    SNAP.clear()
+    SNAP.update({"ok": True, "read_at": time.time(), "query_started_at": rb,
+                 "positions": [{"root": r[:3], "productid": r, "net": n} for r, n in rows],
+                 "listed": {"TMF": [near, far, far2], "TXF": [], "MXF": []}})
+    return SNAP
+
+
+_cls0 = tw.classify_row
+tw.classify_row = lambda row, listed=None, now=None: "bot" if row["productid"] == near else "manual"   # any test date
+ap._read_snapshot = lambda: SNAP
+asj._read_snapshot = lambda: SNAP
+asj._settled_snapshot = lambda: SNAP
+for name, mod in (("president", ap), ("sinopac", asj)):
+    snap([(near, 1), (far, 1)])
+    plain = mod.get_positions({})
+    check(plain.get("TMF", {}).get("size") == 1.0, f"M1 {name}: the plain read leaves the far month out as the user's ({plain})")
+    got = mod.get_positions({}, merge_months=True)
+    check(got.get("TMF", {}).get("size") == 2.0 and got["TMF"]["side"] == "long" and len(got["TMF"]["months"]) == 2,
+          f"M2 {name}: merge_months adds them ({got.get('TMF')})")
+    snap([(far2, -1)])
+    plain = mod.get_positions({})
+    got = mod.get_positions({}, merge_months=True)
+    check("TMF" not in plain and got.get("TMF", {}).get("side") == "short",
+          f"M3 {name}: a month the calendar calls the user's (CTPro rolled there) counts merged, not in the plain read")
+    snap([(near, 1), (far, -1)])
+    check("TMF" not in mod.get_positions({}, merge_months=True), f"M4 {name}: months adding to 0 read flat")
+CALLS = []
+for path in ("manager/flatten.py", "manager/close_symbol.py", "manager/reconciler.py", "lib/ctpro_route.py"):
+    src = open(os.path.join(ROOT, path), encoding="utf-8").read()
+    CALLS += [(path, m.group(0)) for m in re.finditer(r"account_net\(acct\.get_positions|wait_flat\(lambda: acct\.get_positions",
+                                                      src)]
+check(not CALLS, f"M5 no CTPro reader reads the account without merge_months ({CALLS})")
+src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
+check(src.count("ctpro_route.read_positions(acct, _read_env())") == 2,
+      "M6 the reconciler's lag and recovery checks read every month")
+
+# ── S: claim_step ───────────────────────────────────────────────────────────────────────────────────────────
+print("== S claim_step")
+cs = cr.claim_step
+
+
+def row_(target, span=None, **kw):
+    return dict({"target": target, "at": 0.0, "source": "reconciler"}, **({"span": span} if span else {}), **kw)
+
+
+check(cs(1, row_(1), 1, 100)[0] == "idle", "S1 book = account = file: idle")
+check(cs(0, row_(1, [1, 1]), 0, 100)[0] == "wait", "S2 file ahead, account at the book: wait (no clear, no resend)")
+v, f = cs(0, row_(2, [2, 2]), 1, 100)
+check(v == "adopt" and "span" not in f, "S3 0→2 written, account 1: adopt 1, the segment stays open (§13 B 分批 0→1→2)")
+v, f = cs(1, row_(2, [2, 2]), 2, 160)
+check(v == "adopt" and f.get("span", "x") is None, "S4 …account 2: adopt, the segment closes")
+check(cs(0, row_(0, [0, 1]), 1, 100)[0] == "adopt", "S5 1 written then back to 0, CTPro filled the 1: adopt (between)")
+check(cs(1, row_(-1, [-1, 0]), 0, 100)[0] == "adopt" and cs(1, row_(-1, [-1, 0]), -1, 100)[0] == "adopt",
+      "S6 a flip 1 → 0 → -1: 0 and -1 adopted")
+for held, why in ((3, "over the target"), (-1, "the other way")):
+    r = row_(2, [2, 2])
+    seq = []
+    for t in (100, 130, 170):
+        v, f = cs(1, r, held, t)
+        seq.append(v)
+        r = dict(r, **{k: x for k, x in f.items() if x is not None})
+    check(seq == ["counting", "counting", "unexplained"] and r.get("halted_at") == held,
+          f"S7 book 1, file 2, account {held} ({why}): 3 reads over ≥ {cr.ODD_MIN_S} s → unexplained ({seq})")
+    check(cs(1, r, held, 200)[0] == "halted", "S8 …the same reading again: no second HALT")
+r = row_(2, [2, 2])
+for t in (100, 101, 102, 103):
+    v, f = cs(1, r, 3, t)
+    r = dict(r, **{k: x for k, x in f.items() if x is not None})
+check(v == "counting", "S9 four reads inside 3 s (one snapshot read again, a roll): never past counting")
+r = row_(2, [2, 2])
+for t in (100, 200):
+    v, f = cs(1, r, 3, t)
+    r = dict(r, **{k: x for k, x in f.items() if x is not None})
+check(v == "counting", f"S9b two reads 100 s apart: still counting — {cr.ODD_READS} reads are needed, not only the time")
+r = row_(2, [2, 2])
+v, f = cs(1, r, 3, 100)
+r = dict(r, **f)
+v, f = cs(1, r, 2, 110)
+check(v == "adopt" and f.get("odd", "x") is None, "S10 a normal read in between clears the count (consecutive only)")
+r = row_(1)
+seq = []
+for t in (100, 140, 180):
+    v, f = cs(1, r, 0, t)
+    seq.append(v)
+    r = dict(r, **{k: x for k, x in f.items() if x is not None})
+check(seq == ["counting", "counting", "short"], f"S11 nothing in flight, account short: the write-off only after the count ({seq})")
+check(cs(1, row_(1), 2, 100)[0] == "extra", "S12 more than the book, nothing in flight: the user's")
+check(cs(1, row_(1), 0, 100, rolling=True) == ("roll", {"roll_short": 100.0}),
+      "S13 inside a roll window: nothing judged, the short marked roll-born")
+check(cs(1, row_(2, [2, 2]), 0, 100, rolling=True) == ("roll", {}), "S14 …with a segment open: nothing judged either")
+check(cs(1, row_(1, roll_short=100.0), 0, 900)[0] == "roll_lag",
+      "S15 after the window, still short since the roll: no count, no write-off (CTPro 沒跟上 times it; §5.4 rule 3)")
+check(cs(1, row_(1, roll_short=100.0), 1, 900)[1].get("roll_short", "x") is None, "S16 …back at the book: the mark ends")
+check(cs(1, row_(0, source="close_symbol", at=100.0), 0, 200)[0] == "own_close",
+      "S17 a user close's 0, the account at 0 inside CLOSE_OWN_S: the close books it (zero_ledger_symbols), not the claim")
+check(cs(1, row_(0, source="close_symbol", at=100.0), 0, 100 + cr.CLOSE_OWN_S + 1)[0] == "adopt",
+      "S18 …past CLOSE_OWN_S: the claim books it like any fill")
+check(cs(1, row_(1), 0, 100, settling=True)[0] == "settling",
+      "S19 a short past a book month's settlement: no count, no write-off — the settlement books it (rule 4)")
+check(cs(1, row_(2, [2, 2]), 0, 100, settling=True)[0] == "settling", "S20 a short past settlement with a segment open: left to the settlement")
+
+# ── W: roll windows ───────────────────────────────────────────────────────────────────────────────────────────
+print("== W roll windows")
+ROLL = taipei(2027, 1, 19, 11, 30)
+
+
+def table(rows):
+    body = "".join(
+        "  <UserSettlementNew>\n"
+        f"    <劵商>{b}</劵商>\n    <群組名稱>{g}</群組名稱>\n"
+        f"    <最後交易日>{last}T00:00:00+08:00</最後交易日>\n    <提前天數>1</提前天數>\n"
+        f"    <換倉日期>{day}T00:00:00+08:00</換倉日期>\n    <換倉時間>{hm}</換倉時間>\n"
+        f"    <合約月份>{ym}</合約月份>\n    <商品代碼>{prod}</商品代碼>\n    <交易代碼>{code}</交易代碼>\n"
+        "    <市價轉倉Boolean>true</市價轉倉Boolean>\n    <狀態Boolean>false</狀態Boolean>\n"
+        "    <寫入狀態>系統</寫入狀態>\n  </UserSettlementNew>\n"
+        for b, g, last, day, hm, ym, prod, code in rows)
+    return ('<?xml version="1.0" standalone="yes"?>\r\n<DocumentElement>\r\n' + body + "</DocumentElement>").encode("utf-8")
+
+
+ROWS = [("群益", "我的台指", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TM2701"),
+        ("群益", "Blave_TMF2", "2027-02-17", "2027-02-16", "13:25", "202702", "TMF", "TM2702"),
+        ("統一", "別家", "2027-01-20", "2027-01-19", "09:00", "202701", "TXF", "TXFA7")]
+got = cr.settlement_rolls(table(ROWS), "capital")
+check(sorted(got) == sorted([("TMF", ROLL), ("TMF", taipei(2027, 2, 16, 13, 25))]),
+      f"W1 群益's rows by product code (a group named anything), 統一's left out ({got})")
+check(cr.settlement_rolls(table(ROWS), "president") == [("TXF", taipei(2027, 1, 19, 9, 0))], "W2 統一's own row for 統一")
+check(cr.settlement_rolls(b'<!DOCTYPE x [<!ENTITY a "b">]><x/>', "capital") is None
+      and cr.settlement_rolls(b"<x", "capital") is None, "W3 DOCTYPE / not XML: refused (None)")
+check(cr.settlement_rolls(table([("群益", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "", "MTX2701")]), "capital")
+      == [("MXF", ROLL)], "W4 no 商品代碼: 交易代碼 MTX2701 → MXF")
+route("capital")
+open(SETTLE_DB, "wb").write(table(ROWS))
+cr._now = lambda: ROLL - 3600
+cr.note_rolls("capital")
+check(cr.rolling("TMF", ROLL + 2) and cr.rolling("TMF", ROLL - 60) and not cr.rolling("TMF", ROLL - 3600)
+      and not cr.rolling("TXF", ROLL + 2), "W5 the 11:30 roll read: a window around it for TMF only")
+open(SETTLE_DB, "wb").write(table(ROWS[1:]))   # CTPro consumed the 11:30 row once it ran
+os.utime(SETTLE_DB, (ROLL + 5, ROLL + 5))
+cr._now = lambda: ROLL + 5
+cr.note_rolls("capital")
+check(cr.rolling("TMF", ROLL + 30), "W6 the row consumed after the roll: the window kept in Blave's record")
+check(not cr.rolling("TMF", taipei(2027, 1, 19, 13, 25)), "W7 the table was read: the default 13:25 window does not stand in")
+st = cr._load_state()
+st.pop(cr._ROLLS, None)
+cr._save_state(st)
+check(cr.rolling("TMF", taipei(2027, 1, 19, 13, 26)) and not cr.rolling("TMF", ROLL + 2),
+      "W8 never read: the default window (the weekday before settlement, 13:25) only — 11:30 is not in it")
+os.remove(SETTLE_DB)
+cr.note_rolls("capital")
+check(not (cr._load_state().get(cr._ROLLS) or {}).get("read"), "W9 no table: nothing recorded, no error")
+check("def note_rolls" in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
+      and "note_rolls(venue)" in src, "W10 the reconciler's poll reads the table")
+
+# ── R: replay, three brokers ─────────────────────────────────────────────────────────────────────────────────
+print("== R replay")
+import lib.portfolio as pf  # noqa: E402
+BOOK, FILLS, OFFS = {}, [], []
+pf.own_positions_only = lambda cfg: True
+rc.load_portfolio_config = lambda: {"amounts": {"s1": 1}, "exchanges": {"s1": "capital"}, "self_ledger": True}
+
+
+def ledger(venue=None):
+    v = pf.venue_of(venue) if venue else "capital"
+    return {k: {"side": "long" if n > 0 else "short", "size": float(abs(n)), "qty": float(abs(n))}
+            for k, n in (BOOK.get(v) or {}).items() if n}
+
+
+def fill(symbol, venue, lots, fid):
+    FILLS.append((venue, symbol, lots, fid))
+    BOOK.setdefault(venue, {})[symbol] = BOOK.get(venue, {}).get(symbol, 0) + int(lots)
+    return True
+
+
+def rebase(symbol, venue, book_signed, held, row, reason):
+    OFFS.append((venue, symbol, book_signed, held, reason))
+    BOOK.setdefault(venue, {})[symbol] = int(held if book_signed > 0 else -held)
+
+
+def writeoff(symbol, reason, venue=None, **kw):
+    OFFS.append((venue, symbol, None, 0, reason))
+    BOOK.setdefault(venue, {})[symbol] = 0
+
+
+pf.ledger_positions = ledger
+pf.book_ctpro_fill = fill
+pf._rebase_to_account = rebase
+pf.apply_ledger_writeoff = writeoff
+from lib import order_president as op  # noqa: E402
+RB = [0.0]
+op.snapshot_caught_up = lambda: (True, RB[0], 0)
+asj.snapshot_caught_up = lambda snap=None: (True, RB[0], 0)
+rc._president_claim_pending = lambda started: None
+rc._sinopac_claim_pending = lambda started: None
+rc._read_env = lambda: {}
+CODES = {"capital": ("TM2701", "TM2702"), "president": ("TMFA7", "TMFB7"), "sinopac": ("TMFA7", "TMFB7")}
+READ = {"capital": rc._capital_get_positions, "president": rc._president_get_positions,
+        "sinopac": rc._sinopac_get_positions}
+_mn0 = tw.month_of
+
+
+def month_of(pid, now=None):   # the 202701 / 202702 codes resolve to 2027 whatever day the test runs
+    return _mn0(pid, now or datetime(2027, 1, 19, 11, 0, tzinfo=tw.TAIPEI))
+
+
+tw.month_of = month_of
+tw.classify_row = lambda row, listed=None, now=None: "bot"   # the calendar does not decide in merged reads anyway
+
+
+def account(venue, rows, rb):
+    RB[0] = CAP_RB[0] = rb
+    if venue == "capital":
+        CAP_RAW[0] = {c: {"side": "long" if n > 0 else "short", "size": float(abs(n))} for c, n in rows}
+    else:
+        snap([(c, n) for c, n in rows], rb)
+
+
+def errors():
+    try:
+        return json.load(open("manager/order_errors.json"))
+    except OSError:
+        return []
+
+
+def setup(venue, held=1):
+    """The machine before the roll: the book, the file and the account all at `held`."""
+    for p in (cr.STATE_PATH, guard.AUDIT_PATH, "manager/order_errors.json", "state/ledger_account_short.json"):
+        if os.path.exists(p):
+            os.remove(p)
+    if guard.halted():
+        guard.clear_halt("test")
+    for f in os.listdir(FOLDER):
+        os.remove(os.path.join(FOLDER, f))
+    BOOK.clear()
+    BOOK[venue] = {"TMF": held}
+    del FILLS[:], OFFS[:]
+    rc._CTPRO_LAG.clear()
+    rc._CTPRO_LAG_LAST[0] = 0.0
+    route(venue, on=False)
+    cr.write_initial(venue, [{"root": "TMF", "book": held, "held": held}])
+    route(venue)
+    st = cr._load_state()
+    st["TMF"]["at"] = ROLL - 7200
+    cr._save_state(st)
+
+
+def step(venue, rows, rb, lag=True):
+    """One reconcile round's read (the claim) and the lag check on the same snapshot."""
+    account(venue, rows, rb)
+    out = READ[venue](claim=True)
+    if lag:
+        rc._ctpro_lag_check(cr, venue, True, now=rb + 1000)
+        rc._CTPRO_LAG_LAST[0] = 0.0
+    return out
+
+
+def clean(venue, label, book=1):
+    bad = [r for r in errors() if r.get("kind") == "ctpro_lag"]   # released ones too: a P2 shown even for a moment
+    check(BOOK[venue].get("TMF") == book and not OFFS and not guard.halted() and not audits("ledger_writeoff")
+          and not audits("ctpro_unexplained") and not bad,
+          f"{label} ({venue}): book {BOOK[venue].get('TMF')}, write-offs {OFFS}, HALT {guard.halted()}, lag rows {bad}")
+
+
+def windows(on):
+    st = cr._load_state()
+    st[cr._ROLLS] = {"at": {"TMF": [ROLL]} if on else {}, "read": True, "seen": [0, 0]}
+    cr._save_state(st)
+
+
+rc_rolling0 = cr.rolling
+for venue in ("capital", "president", "sinopac"):
+    old, new = CODES[venue]
+    # R1 12-18's shape, the table read (the 11:30 window known)
+    setup(venue)
+    windows(True)
+    step(venue, [(old, 1)], ROLL - 90)
+    step(venue, [], ROLL + 2.0)              # the old leg closed, the new not yet filled
+    step(venue, [(new, 1)], ROLL + 8.2)      # CTPro's own re-read: TM02 / TMFB7 1 lot
+    for k in range(1, 6):
+        step(venue, [(new, 1)], ROLL + 60 * k)
+    clean(venue, "R1 roll 先平後開 at 11:30 (window from CTPro's table): nothing judged")
+    # R2 two months at once (先開後平), then the old one gone
+    setup(venue)
+    windows(True)
+    step(venue, [(old, 1), (new, 1)], ROLL + 1.5)
+    step(venue, [(new, 1)], ROLL + 3.0)
+    for k in range(1, 4):
+        step(venue, [(new, 1)], ROLL + 60 * k)
+    clean(venue, "R2 two months at once: read as one root (+2 is no failure, no 'manual' month)")
+    # R3 the roll at a time no window knows (the table never read, a custom 11:30): the time-free count holds
+    setup(venue)
+    windows(False)
+    st = cr._load_state()
+    st[cr._ROLLS] = {"at": {}, "read": True}
+    cr._save_state(st)
+    step(venue, [(old, 1)], ROLL - 90)
+    step(venue, [], ROLL + 2.0)
+    step(venue, [], ROLL + 2.0)              # the same snapshot read by the next round: one read, not two
+    step(venue, [(new, 1)], ROLL + 62)
+    for k in range(2, 5):
+        step(venue, [(new, 1)], ROLL + 60 * k)
+    clean(venue, "R3 a roll outside every window: one transient read — no write-off, no HALT, no P2/P1")
+    check(not (cr._load_state().get("TMF") or {}).get("odd"), f"R3b ({venue}) the count cleared by the next normal read")
+    # R10 a slow roll inside its window: the account reads 0 for minutes, CTPro's table known — no P2 either
+    setup(venue)
+    windows(True)
+    for t in (ROLL + 2, ROLL + 70, ROLL + 140, ROLL + 300):
+        step(venue, [], t)
+    step(venue, [(new, 1)], ROLL + 420)
+    clean(venue, "R10 the account at 0 for 5 minutes inside the roll window: not behind, not counted")
+    # R4 the open leg refused (only the close went): after the window a lag, never a write-off
+    setup(venue)
+    windows(True)
+    step(venue, [(old, 1)], ROLL - 90)
+    step(venue, [], ROLL + 2.0)
+    for k in range(11, 20):
+        step(venue, [], ROLL + 60 * k)
+    lag = [r for r in errors() if r.get("kind") == "ctpro_lag" and r.get("why") == "lag" and not r.get("released")]
+    check(BOOK[venue]["TMF"] == 1 and not OFFS and not guard.halted() and lag and not any(r.get("p1") for r in lag),
+          f"R4 ({venue}) only the close leg went: no write-off, no HALT; after the window CTPro 沒跟上 (P2) "
+          f"({BOOK[venue]}, {OFFS}, {[(r.get('target'), r.get('held'), r.get('p1')) for r in lag]})")
+    # R5 then CTPro fills (the user pressed 補): the book never moved, the lag ends
+    step(venue, [(new, 1)], ROLL + 60 * 21)
+    lag = [r for r in errors() if r.get("kind") == "ctpro_lag" and r.get("why") == "lag" and not r.get("released")]
+    check(BOOK[venue]["TMF"] == 1 and not lag, f"R5 ({venue}) …CTPro fills the new month: book 1, the row released")
+    # R6 a fill to book: 0 → 1 written, CTPro fills in the new month
+    setup(venue, held=0)
+    st = cr._load_state()
+    st["TMF"].update(target=1, span=[1, 1], at=ROLL + 600)
+    cr._save_state(st)
+    windows(True)
+    step(venue, [], ROLL + 900)
+    step(venue, [(new, 1)], ROLL + 960)
+    check(BOOK[venue]["TMF"] == 1 and len(FILLS) == 1 and FILLS[0][2] == 1 and audits("ctpro_fill_adopted")
+          and (cr._load_state()["TMF"].get("span") is None),
+          f"R6 ({venue}) 0 → 1 written, the account shows +1: booked once, the segment closed ({FILLS})")
+    step(venue, [(new, 1)], ROLL + 1020)
+    check(len(FILLS) == 1, f"R6b ({venue}) the next read books nothing more")
+    # R7 a real short outside any roll (the user closed it in the broker's app): written off after the count
+    setup(venue)
+    pf._ACCOUNT_SHORT_MIN_S = 0   # note_account_short's own 5 s runs on the wall clock
+    windows(False)
+    for t in (ROLL + 7200, ROLL + 7230, ROLL + 7270, ROLL + 7280):
+        step(venue, [], t, lag=False)
+    check(BOOK[venue]["TMF"] == 0 and len(OFFS) == 1 and not guard.halted(),
+          f"R7 ({venue}) a short outside a roll: written off after {cr.ODD_READS} reads over {cr.ODD_MIN_S} s and the "
+          f"two-read confirmation ({OFFS})")
+    # R8 the account beyond what was written: HALT once
+    setup(venue)
+    st = cr._load_state()
+    st["TMF"].update(target=2, span=[2, 2])
+    cr._save_state(st)
+    windows(False)
+    for t in (ROLL + 7200, ROLL + 7230, ROLL + 7270, ROLL + 7300):
+        step(venue, [(new, 3)], t, lag=False)
+    check(guard.halted() and len(audits("ctpro_unexplained")) == 1 and BOOK[venue]["TMF"] == 1
+          and "交易進行中" in str((guard.halt_info() or {}).get("reason")),
+          f"R8 ({venue}) book 1, file 2, account 3: one HALT, CTPro's switch named first, the book unchanged")
+    guard.clear_halt("test")
+# R11 the capital read while CTPro sends: a month the book does not hold is CTPro's roll, not the user's
+setup("capital")
+_lp = pf.ledger_positions
+pf.ledger_positions = lambda venue=None: {"TMF": {"side": "long", "size": 1.0, "qty": 1.0, "months": {"2027-01": 1.0}}}
+pf.book_ready = lambda cfg=None: True
+CAP_RAW[0] = {"TM2702": {"side": "long", "size": 1.0}}
+CAP_RB[0] = ROLL + 900
+got = rc._capital_get_positions()
+route("capital", on=False)
+plain = rc._capital_get_positions()
+route("capital")
+pf.ledger_positions = _lp
+check(got.get("TMF", {}).get("size") == 1.0 and "TMF" not in plain,
+      f"R11 群益 read: TM2702 counts while CTPro sends (book month 01), left out as the user's otherwise ({got}, {plain})")
+# R9 群益's short code through the whole read: the round fails (no claim, nothing booked), the full code passes
+setup("capital")
+windows(True)
+CAP_RB[0] = ROLL + 8
+CAP_RAW[0] = {"TM02": {"side": "long", "size": 1.0}}
+check(raises(lambda: rc._capital_get_positions(claim=True), RuntimeError) and BOOK["capital"]["TMF"] == 1 and not FILLS,
+      "R9 群益 TM02 with no full code: the round's read fails, nothing booked or written off")
+CAP_RAW[0] = {oi(LAYOUT_CTPRO.format(s="TM02", full="TM2702")): {"side": "long", "size": 1.0}}
+got = rc._capital_get_positions(claim=True)
+check(got.get("TMF", {}).get("size") == 1.0 and BOOK["capital"]["TMF"] == 1, "R9b …the CTPro layout's full code: read 1, idle")
+
+# ── K: the record's span and patch_judged ───────────────────────────────────────────────────────────────────
+print("== K span")
+setup("capital", held=0)
+cr._now = lambda: ROLL + 20000
+cr.CHURN_MAX, cr.MIN_GAP_S = 100, 0.0
+check(cr._load_state()["TMF"].get("span") is None, "K1 the setup's write opens no segment")
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+check(cr._load_state()["TMF"].get("span") == [1, 1], "K2 a write opens one: [1, 1]")
+cr.write_target("capital", "TMF", 3, base=0, source="reconciler")
+cr.write_target("capital", "TMF", -1, base=0, source="reconciler")
+check(cr._load_state()["TMF"].get("span") == [-1, 3], f"K3 every target since is in it ({cr._load_state()['TMF'].get('span')})")
+check(cr.patch_judged("TMF", 3, {"span": None}) is False and cr._load_state()["TMF"].get("span") == [-1, 3],
+      "K4 a verdict on a target the file no longer holds is not saved")
+check(cr.patch_judged("TMF", -1, {"span": None}) is True and cr._load_state()["TMF"].get("span") is None,
+      "K5 …on the target it holds, saved")
+check(cr.recorded_targets("capital") == {"TMF": -1} and cr.recorded_targets("president") == {},
+      "K6 recorded_targets: only for the venue the route is on")
+route("capital", on=False)
+check(cr.recorded_targets("capital") == {}, "K7 …and only while it is on")
+route("capital")
+
+# ── P: _ctpro_place and reconcile ───────────────────────────────────────────────────────────────────────────
+print("== P place")
+setup("capital", held=0)
+cr.rolling = lambda root, t: False
+cr.CHURN_MAX, cr.MIN_GAP_S = 100, 0.0
+real_now = time.time
+CLK = [ROLL + 9000]
+cr._now = lambda: CLK[0]
+
+
+def in_file():
+    return cr.file_target(open(cr.signal_path("TMF", FOLDER)).read())
+
+
+rc._ctpro_place("capital", "TMF", 1, False)
+check(in_file() == 1 and BOOK["capital"].get("TMF") == 0, "P1 entry 0 → 1 written, nothing booked (a write is not a fill)")
+CLK[0] += 10
+rc._ctpro_place("capital", "TMF", 1, False)
+check(in_file() == 1, "P2 the strategy wants 2 while CTPro has not filled the 1: the add waits (§5.2)")
+rc._ctpro_place("capital", "TMF", -1, True)
+check(in_file() == 0, "P3 the strategy back to 0 before CTPro filled (diff from the file, not the book): 0 written")
+setup("capital", held=1)
+st = cr._load_state()
+st["TMF"]["at"] = CLK[0] - 600
+cr._save_state(st)
+rc._ctpro_place("capital", "TMF", -1, True)
+check(in_file() == 0, "P4 the book booked at 1 (the claim): the signal to 0 writes 0 (the inventory's 不會平倉)")
+# reconcile: the diff starts at the file
+calls = []
+pf.aggregate_portfolio = lambda: {"TMF": {"side": "long", "size": 0.0, "exchange": "capital",
+                                          "asset_spec": {"type": "futures_contracts"}, "market": "swap",
+                                          "contributors": [{"strategy": "s1"}], "gated": False}}
+pf.load_portfolio_config = rc.load_portfolio_config
+pf.book_ready = lambda cfg=None: True
+pf.book_venue = lambda: "capital"
+pf.resolve_pending = lambda *a, **k: set()
+pf.claim_unvenued_rows = lambda: None
+real_settle = pf.settle_expired_months
+pf.settle_expired_months = lambda *a, **k: set()
+asked, roots, hold = pf._ctpro_asked({"TMF": {"side": "long", "size": 1.0, "qty": 1.0}})
+check("TMF" not in asked and roots == set(cr.ROOTS) and not hold,
+      "P5 _ctpro_asked: the file says 0, the book 1 → the diff starts at 0 (flat)")
+st = cr._load_state()
+st["TMF"].update(target=1, content=cr.line("TMF", 1, 2))
+cr._save_state(st)
+asked, _, _ = pf._ctpro_asked({})
+check(asked.get("TMF", {}).get("size") == 1.0 and asked["TMF"]["side"] == "long",
+      "P6 …the file says 1, the book 0 → the diff starts at 1 (a target back at 0 is written)")
+src_pf = open(os.path.join(ROOT, "lib", "portfolio.py"), encoding="utf-8").read()
+check("symbol not in ctpro_roots" in src_pf and src_pf.index("diff_actual, ctpro_roots, ctpro_hold = _ctpro_asked(diff_actual)")
+      < src_pf.index("removed = [k for k, a in diff_actual.items()"),
+      "P7 reconcile: the CTPro diff start set before any use of it; no account cap on a CTPro reduce")
+_ra = cr.recorded_targets
+cr.recorded_targets = lambda venue: (_ for _ in ()).throw(OSError("held"))
+asked, roots, hold = pf._ctpro_asked({"TMF": {"side": "long", "size": 1.0}})
+cr.recorded_targets = _ra
+check(hold == set(cr.ROOTS) and "TMF" not in asked, "P8 the record unreadable: TXF / MXF / TMF sit the round out")
+
+pf.settle_expired_months = real_settle
+# ── T: settlement ────────────────────────────────────────────────────────────────────────────────────────────
+print("== T settlement")
+tw.month_of = _mn0
+WALK = {}
+pf._ledger_walk = lambda venue=None: (WALK, {})
+REB = []
+pf._rebase_ledger_symbol = lambda symbol, venue, months, qty=None: REB.append((symbol, months, qty))
+pf._contract_month_fn = lambda venue: True
+route("capital")
+windows(False)
+cr.rolling = rc_rolling0
+after = datetime(2027, 1, 20, 14, 0, tzinfo=tw.TAIPEI)
+real_t = pf.time.time
+
+
+def settle(reads, t0, book_months=None):
+    """reads: [(seconds after t0, held, account months)] — settle_expired_months on each."""
+    del REB[:]
+    WALK.clear()
+    WALK["TMF"] = {"qty": 1.0, "cost": 1.0, "months": dict(book_months or {"2027-01": 1.0}), "guess": False}
+    out = set()
+    for dt, held, months_held in reads:
+        row = {} if not held else {"side": "long" if held > 0 else "short", "size": float(abs(held)), "months": months_held}
+        pf.time.time = lambda t=t0 + dt: t
+        out |= pf.settle_expired_months({"TMF": row} if row else {}, venue="capital", now=after)
+    pf.time.time = real_t
+    return out
+
+
+def fresh():
+    for p in ("state/ledger_account_short.json", guard.AUDIT_PATH):
+        os.path.exists(p) and os.remove(p)
+
+
+fresh()
+T = after.timestamp()
+out = settle([(0, 1, {"2027-02": 1}), (6, 1, {"2027-02": 1})], T)
+check(out == {"TMF"} and REB == [("TMF", {"2027-02": 1}, 1)] and audits("ctpro_book_rolled") and not audits("ledger_settled"),
+      f"T1 CTPro rolled to 02, 01 settled: the book takes 02, 1 lot, quietly ({REB})")
+fresh()
+out = settle([(0, 1, {"2027-01": 1}), (6, 1, {"2027-01": 1}), (12, 1, {"2027-01": 1})], T)
+check(not out and not REB, "T1b 01 still held past its settlement (postponed), the book in 01: nothing rebased, round after round")
+fresh()
+out = settle([(0, 0, {}), (6, 0, {})], T + 100)
+check(not out and not REB, "T2a CTPro did not roll, the account 0: two reads 6 s apart are not enough for a short (ODD_MIN_S)")
+fresh()
+out = settle([(0, 0, {}), (6, 0, {}), (70, 0, {})], T + 100)
+check(REB == [("TMF", {}, 0)] and audits("ledger_settled"),
+      f"T2 …the same 0 over {cr.ODD_MIN_S} s: the book comes down to the account, no notice (rule 4) ({REB})")
+fresh()
+out = settle([(0, 0, {}), (70, 1, {"2027-02": 1}), (140, 1, {"2027-02": 1})], T + 200)
+check(not audits("ledger_settled") and REB == [("TMF", {"2027-02": 1}, 1)],
+      f"T4 one transient 0 after 13:30, then the roll's +1: never booked as settled, the months taken ({REB})")
+fresh()
+out = settle([(0, 0, {}), (70, 2, {"2027-02": 2}), (140, 0, {})], T + 300)
+check(not REB, "T5 the reading changed in between: each reading counts from its own first read")
+st = cr._load_state()
+st[cr._ROLLS] = {"at": {"TMF": [after.timestamp()]}, "read": True}
+cr._save_state(st)
+fresh()
+out = settle([(0, 0, {}), (70, 0, {})], T)
+check(not out and not REB, "T3 inside a roll window: the settlement waits")
+
+# ── B: book_ctpro_fill ───────────────────────────────────────────────────────────────────────────────────────
+print("== B booking")
+import importlib  # noqa: E402
+importlib.reload(pf)
+pf._resolve_venue = lambda v: v
+pf.ledger_book = lambda venue=None: {}
+if os.path.exists(pf._ORDERS_LOG_PATH):
+    os.remove(pf._ORDERS_LOG_PATH)
+check(pf.book_ctpro_fill("TMF", "capital", 1, "ctpro:capital:TMF@1") is True, "B1 one line written")
+check(pf.book_ctpro_fill("TMF", "capital", 1, "ctpro:capital:TMF@1") is False, "B2 the same id again: not written twice")
+lines = [json.loads(x) for x in open(pf._ORDERS_LOG_PATH)]
+check(len(lines) == 1 and lines[0]["legs"][0]["signed_qty"] == 1 and lines[0].get("ctpro_fill") is True
+      and "resolved_symbol" not in lines[0]["legs"][0], "B3 the line: the signed lots, no contract (CTPro picks the month)")
+
+# ── O: B_READY False ─────────────────────────────────────────────────────────────────────────────────────────
+print("== O off")
+cr.B_READY = False
+check(not cr.book_on("capital") and not rc._ctpro_book("capital"), "O1 B_READY False: the book side is off")
+importlib.reload(cr)
+check(cr.B_READY is False, "O2 the shipped lib has B_READY False")
+
+print(f"\ncheck_ctpro_book: {red} FAILED" if red else "\ncheck_ctpro_book: all ok")
+sys.exit(1 if red else 0)

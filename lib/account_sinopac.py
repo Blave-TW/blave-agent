@@ -188,11 +188,14 @@ def bot_position_rows(now=None, book_months=None):
     return split_position_rows(now, book_months)[0]
 
 
-def get_positions(env: dict, book_months=None) -> dict:
+def get_positions(env: dict, book_months=None, merge_months=False) -> dict:
     """{TXF|MXF|TMF: {'side', 'size' (LOTS), 'productid', 'entry_price',
     'unrealized_pnl', 'margin', 'leverage'}} from bot_position_rows(book_months=…).
     A root open in two months fails the read — summed, a long and a short
-    month would read as flat."""
+    month would read as flat. merge_months: as lib/account_president.get_positions."""
+    if merge_months:
+        keep, _residue, manual = split_position_rows()
+        return _contracts.merged_positions(keep + manual)
     by_root = {}
     for r in bot_position_rows(book_months=book_months):
         by_root.setdefault(r["root"], []).append(r)

@@ -353,11 +353,19 @@ for venue, place in PLACE.items():
     place("TMF", -2, {"type": "futures_contracts"}, reduce_only=True)
     check(target_in_file() == 0 and not lib_sends, f"R3 {venue}: a close of the book's 2 writes 0")
     place("TMF", -1, {"type": "futures_contracts"})
+    check(target_in_file() == 0 and not lib_sends,
+          f"R4a {venue}: a flip's entry leg while CTPro has not filled the close (book still 2) waits (spec §5.2)")
+    book(venue, 0)   # the account showed the close; the claim booked it
+    place("TMF", -1, {"type": "futures_contracts"})
     check(target_in_file() == -1 and not lib_sends,
           f"R4 {venue}: a flip's entry leg (after its close leg) writes the new side's -1, not 1")
     book(venue, 2)
+    cr.write_target(venue, "TMF", 2, base=2, source="reconciler")
     place("TMF", 1, {"type": "futures_contracts"})
-    check(target_in_file() == 3, f"R5 {venue}: an add of 1 on a book of 2 writes 3")
+    check(target_in_file() == 3, f"R5 {venue}: an add of 1 on a book of 2 (the file at 2) writes 3")
+    book(venue, 2)
+    place("TMF", -2, {"type": "futures_contracts"}, reduce_only=True)
+    check(target_in_file() == 1, f"R5b {venue}: the diff starts at the file (3), not the book (2): a leg of -2 writes 1")
     unroute()
     clear_sig()
     del lib_sends[:]
@@ -661,7 +669,9 @@ for held in (True, False):
     if held:
         check(not calls, f"G11 woke from sleep, not recomputed: the entry never reaches place_order ({calls})")
     else:
-        check(calls and calls[0][:2] == ("TMF", 2.0), f"G12 …and once recomputed it does ({calls})")
+        asked = cr.recorded_targets("capital").get("TMF", 1)
+        check(calls and calls[0][0] == "TMF" and calls[0][1] + asked == 2.0,
+              f"G12 …and once recomputed it does, from what the file asks ({asked}) to 2 ({calls})")
 pf.aggregate_portfolio = real_agg
 
 # ── T: a signal file changed outside Blave ───────────────────────────────────
@@ -1376,7 +1386,7 @@ rows_seq = []
 
 class Acct:
     @staticmethod
-    def get_positions(env, book_months=None):
+    def get_positions(env, book_months=None, merge_months=False):
         return rows_seq.pop(0) if len(rows_seq) > 1 else rows_seq[0]
 
 
@@ -1413,7 +1423,7 @@ route("capital")
 clear_sig()
 cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
 _gp = Acct.get_positions
-Acct.get_positions = staticmethod(lambda env, book_months=None: (_ for _ in ()).throw(ConnectionError("down")))
+Acct.get_positions = staticmethod(lambda env, book_months=None, merge_months=False: (_ for _ in ()).throw(ConnectionError("down")))
 _g0, cr.GRACE_S = cr.GRACE_S, 0
 del errs[:]
 fl._RUN.pop("unread", None)
@@ -1547,7 +1557,7 @@ open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
 _g0, cr.GRACE_S = cr.GRACE_S, 600
 _reads = []
 _gp0 = ac.get_positions
-def _lift_then_hold(env, book_months=None):
+def _lift_then_hold(env, book_months=None, merge_months=False):
     _reads.append(1)
     if len(_reads) == 2:
         guard.clear_halt("test")   # 啟動下單 from the tray, mid-wait

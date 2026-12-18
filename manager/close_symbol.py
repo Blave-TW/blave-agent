@@ -837,7 +837,7 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
     acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
     env = read_env(".env")
     try:
-        held = ctpro_route.account_net(acct.get_positions(env), root)
+        held = ctpro_route.account_net(ctpro_route.read_positions(acct, env), root)
     except Exception as e:
         raise Refused(f"account read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
     book = ctpro_route.book_net((ledger_positions(venue) or {}).get(root))
@@ -868,7 +868,7 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
     # paused: the HALT is what keeps the reconciler from writing the members' target back over this 0 —
     # lifted mid-wait (啟動下單 from the tray, an agent removing state/HALT), the wait ends and says so (audit S23)
     lifted = (lambda: not guard.halted()) if paused else None
-    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), [root], refresh=refresh, stop=lifted,
+    left = ctpro_route.wait_flat(lambda: ctpro_route.read_positions(acct, env), [root], refresh=refresh, stop=lifted,
                                  grace_s=PAUSED_WAIT_S if paused else None)
     if root not in left:
         zero_ledger_symbols({root}, venue=venue)
