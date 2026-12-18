@@ -386,17 +386,32 @@ def _run_close(venue, root):
     return {"code": CLOSE_CODES.get(r.returncode, "FAILED")}
 
 
+_B_READY_RE = re.compile(r"^B_READY\s*=\s*(True|False)\s*$", re.M)
+
+
+def lib_ready():
+    """The workspace lib's lib/ctpro_route.B_READY, read off the file (no import: the daemon never loads money code). The
+    app shows the CTPro entry only when it is True — a route set up while the lib refuses every target would hand
+    nothing to CTPro (Wei 12-18: 0.2.4 ships the switch, the lib turns it on later). Missing / unreadable: False."""
+    try:
+        with open(os.path.join(WORKSPACE, "lib", "ctpro_route.py"), encoding="utf-8") as f:
+            m = _B_READY_RE.search(f.read(200000))
+    except OSError:
+        return False
+    return bool(m) and m.group(1) == "True"
+
+
 def local_info():
-    """The status doc's `ctpro_local`: the route as the app shows it and the last op results."""
+    """The status doc's `ctpro_local`: the route as the app shows it, the last op results, and lib_ready (lib_ready())."""
     try:
         route = read_route()
     except (OSError, ValueError):
         return {"route": "unreadable"}
     if not route:
         # can_route: this daemon's own gate (_halted) — the app shows the same answer instead of guessing from its state
-        return {"route": None, "last": dict(_LAST), "can_route": _can_route()}
+        return {"route": None, "last": dict(_LAST), "can_route": _can_route(), "lib_ready": lib_ready()}
     return {"route": {"venue": route.get("venue"), "on": route.get("on") is True, "folder": route.get("folder")},
-            "written": _written(), "last": dict(_LAST), "can_route": _can_route()}
+            "written": _written(), "last": dict(_LAST), "can_route": _can_route(), "lib_ready": lib_ready()}
 
 
 def _written():

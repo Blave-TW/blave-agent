@@ -144,12 +144,16 @@ function trPresLoginHeld(r, id) { const c = id === "president" && r && r.preside
 const TR_TW_NOTICE = { clock_skew_hold: "tr.ov.evClockHold", tw_entry_hold: "tr.ov.evTwHold", tw_clock_unchecked: "tr.ov.evClockUnchecked" };
 /* CTPro 送單(只在 Windows 電腦版;lib/ctpro_route)。= main.js CTPRO_BROKERS(tests/check_shell_ctpro.js 釘兩處相同);
    空 = 全關:CTPro 的頁首句、停用框、事件列一律不出,畫面跟沒有這段時一樣。過了實測的券商才列進來 */
-const CTPRO_BROKERS = [];
-const trCtproOn = (venue) => CTPRO_BROKERS.indexOf(venue) >= 0;
+const CTPRO_BROKERS = ["capital", "president", "sinopac"];
+/* 開關裡的券商,而且 workspace 的 lib 已經能寫目標(runtime ctpro_local.lib_ready = lib/ctpro_route.B_READY):B_READY 還關著時入口不出現,
+   用戶不會設定完才發現 lib 一口都不寫(Wei 12-18:0.2.4 帶開關出貨,之後隨 workspace VERSION 打開);舊 runtime 沒有這個欄位 = 沒好 */
+const trCtpLibReady = (r) => { const c = r && r.ctpro_local; return !!c && typeof c === "object" && c.lib_ready === true; };
+const trCtproOn = (venue, r) => CTPRO_BROKERS.indexOf(venue) >= 0 && trCtpLibReady(r === undefined ? trReport() : r);
+const trCtpAny = () => CTPRO_BROKERS.length > 0 && trCtpLibReady(trReport());   // 開關裡有券商、lib 也好了:CTPro 的新路徑這台可能用得到
 /* 這台已經走 CTPro 的券商(狀態檔 ctpro_local.route,= runtime 寫的路徑檔):開關清空之後,狀態、部位表、停用句與〔改回直接送單〕照舊;
    開關只擋新的人開路徑(Wei 12-14,稽核 ctpro-e-full 必改 6) */
 const trCtpRouted = (r, venue) => { const rt = r && r.ctpro_local && r.ctpro_local.route; return !!rt && typeof rt === "object" && rt.on === true && rt.venue === venue; };
-const trCtpVisible = (r, venue) => trCtproOn(venue) || trCtpRouted(r, venue);
+const trCtpVisible = (r, venue) => trCtproOn(venue, r) || trCtpRouted(r, venue);
 // 這台現在走 CTPro(路徑開著,不看開關——開關清空後已經走的人照舊,Wei 12-14):回那一家,不是就 null
 // 這台的送單照 CTPro 那套講(頁首原因行、主墨、帳戶對不上那一行):走 CTPro,或路徑檔讀不到而這一家是台灣期貨券商——讀不到時 lib 一張單都不送
 // (routed() fail-closed),直接送單那句「平倉與停損停利照常執行」是假話;CTPro 照最後的口數守著仍成立(設計 補／清 shots8 必改)
@@ -2992,6 +2996,7 @@ function trPushLabels() {
     ev_ctpro_short: t("ctp.evShort", { prod: "{prod}" }), ev_ctpro_short_n: t("ctp.notifShortNote", { held: "{held}", tgt: "{tgt}" }),
     ev_ctpro_over: t("ctp.evOver", { prod: "{prod}" }), ev_ctpro_over_n: t("ctp.notifOverNote", { held: "{held}", tgt: "{tgt}", n: "{n}" }),
     ev_ctpro_over_nonum_n: t("ctp.notifOverNoteNoN", { held: "{held}", tgt: "{tgt}" }),
+    ev_ctpro_reentered: t("ctp.evManual", { prod: "{prod}" }), ev_ctpro_reentered_n: t("ctp.evManualNote"),
     ev_ctpro_mismatch: t("ctp.evMismatch", { prod: "{prod}" }), ev_ctpro_mismatch_n: t("ctp.notifMismatchNote", { held: "{held}", tgt: "{tgt}" }),
     prod_TXF: trCtproProd("TXF"), prod_MXF: trCtproProd("MXF"), prod_TMF: trCtproProd("TMF"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
@@ -3804,7 +3809,7 @@ function trPaintHead() {
     else if (TR.alertSrc === "unreach") trAlert("");
   }
   // CTPro 停用了策略(本機視角):狀態句,每一輪從回報算;指令失敗那句(src cmd)在的時候讓它,清掉後回來(D1 v2 §2.7)
-  if (!ro && (CTPRO_BROKERS.length || trCtpRouted(trReport(), trVenueId()))) {
+  if (!ro && (trCtpAny() || trCtpRouted(trReport(), trVenueId()))) {
     const off = trCtproOffRows(trReport());
     if (off.length && TR.alertSrc !== "cmd") {
       trAlert(trCtproOffText(off), null, TR, "ctpro");
@@ -6891,7 +6896,7 @@ function trPaintSet() {
     || (id === "sinopac" && (typeof trSpHeldRun === "function" && trSpHeldRun(envHeadState(TR.st, Date.now()), r)));
   // 永豐(spec §1.3、§6.1):開通中 = 實心點＋「開通中」＋〔繼續〕;登入停了 = 紅記號＋「登入已停止」、下一行講原因;重試中 = 灰記號＋「重試登入中」、沒有鈕
   const spW = (typeof trSpWip === "function" && trSpWip(r, id)), spLogin = !spW && (typeof trSpLoginHeld === "function" && trSpLoginHeld(r, id)), spRetry = !spW && !spLogin && (typeof trSpRetryAt === "function" ? trSpRetryAt(r, id) : null) !== null;
-  if (!trShould("set", box, [headRelogin, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], CTPRO_BROKERS.length && [trCtpRoute(r), TR.ctpNote]])) return;
+  if (!trShould("set", box, [headRelogin, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], trCtpAny() && [trCtpRoute(r), TR.ctpNote]])) return;
   const hadFocus = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
   box.appendChild(trSec(trEl("span", "label", t("tr.account"))));

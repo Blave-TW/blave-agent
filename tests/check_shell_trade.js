@@ -52,7 +52,7 @@ ok("S5 讀帳失敗:仍算有帳戶(不回 onboard),另外列為串接失敗", t
       && !trPresStopped({ president_connect: { worker: { status: "failed", error: "LOGIN_FAILED:PASSWORD" } } }, "president") && trPresWip({ president_connect: { worker: { status: "failed" } } }, "president")
       && !trPresStopped({ president_connect: pcOk }, "president") && !trPresStopped({ president_connect: pcF }, "paper")
       && /const presIn = presW \|\| \(!ro && \(trPresStopped\(r, id\) \|\| trPresLoginHeld\(r, id\)\)\);/.test(src) && /if \(presIn && !headRelogin\) \{ const go = trEl\("button", "pf-act main-act", t\(presLogin \? "tr\.presRelogin" : "cap\.continue"\)\);[^\n]*"pres-continue"/.test(src)
-      && /!ro && id === "president" && \[presWip\(r\), trPresStopped\(r, id\), trPresLoginStopped\(r, id\), trPresLoginHeld\(r, id\)\], !ro && id === CAPITAL && \[trCapWip\(r, id\), trCaplStopped\(r, id\)\], CTPRO_BROKERS\.length && \[trCtpRoute\(r\), TR\.ctpNote\]\]\)\) return;/.test(src));
+      && /!ro && id === "president" && \[presWip\(r\), trPresStopped\(r, id\), trPresLoginStopped\(r, id\), trPresLoginHeld\(r, id\)\], !ro && id === CAPITAL && \[trCapWip\(r, id\), trCaplStopped\(r, id\)\], trCtpAny\(\) && \[trCtpRoute\(r\), TR\.ctpNote\]\]\)\) return;/.test(src));
     ok("設計稽核 v045:登入停了的頁首〔重新登入〕實心、〔暫停下單〕描邊;設定 › 帳戶那一列頁首有鈕時不畫〔繼續〕與那句、狀態詞「登入已停止」;選單列寫短詞",
       /go\.className = "btn-fill"; go\.dataset\.stop = "1"; go\.textContent = t\("tr\.presRelogin"\);/.test(src) && /b\.classList\.toggle\("btn-out", presHeld\); b\.classList\.toggle\("btn-fill", !presHeld\);/.test(src)
       && /presLogin \? t\("tr\.s\.presStopped"\)/.test(src) && /if \(presLogin\) \{ if \(!headRelogin\) box\.appendChild\(errLine\(t\("cx\.presStopped"\)\)\); \}/.test(src)

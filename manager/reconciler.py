@@ -904,7 +904,7 @@ def _ctpro_place(venue, root, requested, reduce_only):
     try:
         res = ctpro_route.write_target(venue, root, target, base=base, source='reconciler')
         if reentry and res.get('written'):
-            _ctpro_manual_set(venue, root, 'reentered', book, book, target)   # the re-entry is in the file now (R3-2)
+            _ctpro_reentered(venue, root, book, target)   # the re-entry is in the file now (R3-2): its own row, a notice
     except ctpro_route.WriteFailed as e:
         from lib.portfolio import _record_order_error
         _record_order_error(root, venue, f"{root} 的目標 {target:+d} 口沒寫進 CTPro 的訊號檔（檔案被別的程式佔用）。"
@@ -1098,6 +1098,22 @@ def _ctpro_manual_set(venue, root, state, book, held, target=None):
                 **({'target': target} if isinstance(target, int) else {})}
     annotate_rows(fields)
     guard.audit('ctpro_manual_short_state', venue=venue, symbol=root, state=state, book=book, held=held, target=target)
+
+
+def _ctpro_reentered(venue, root, book, target):
+    """The strategy's target landed in the file after a manual close was written off: Blave re-entered with real money, so
+    it is a new row (the desktop notifies on a new row — Wei 12-18: re-entry is pushed, P2 with a local notice), the
+    open manual_short row of `root` ending as superseded. Worded from the book and account that row recorded (R4-2)."""
+    from lib import ctpro_route
+    rows = _ctpro_manual_rows(venue, root)
+    old = rows[-1] if rows else {}
+    b = old.get('book') if isinstance(old.get('book'), int) else book
+    h = old.get('held') if isinstance(old.get('held'), int) else book
+    _ctpro_over_end(venue, root, ('manual_short',), ended='superseded')
+    _record_order_error_pf(root, venue, ctpro_route.manual_short_words(venue, root, b, h, 'reentered', target, en=_en()),
+                           {'kind': 'ctpro_lag', 'why': 'manual_short', 'p1': False, 'state': 'reentered', 'target': target,
+                            'held': h, 'book': b, 'written': True, 'since': time.time()})
+    guard.audit('ctpro_manual_short_state', venue=venue, symbol=root, state='reentered', book=b, held=h, target=target)
 
 
 def _ctpro_manual_short(venue, root, book, held, row):

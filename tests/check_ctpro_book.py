@@ -883,6 +883,8 @@ for case in ("entry", "zero", "gate"):
         rows = [r for r in errors() if r.get("why") == "manual_short"]
         check(rows[-1].get("state") == "reentered" and rows[-1].get("target") == 2 and "重新進場" in rows[-1]["error"]
               and cr._load_state()["TMF"]["target"] == 2, f"Q35 the strategy's +2 landed after the write-off: reentered ({rows[-1]})")
+        check(len(rows) == 2 and rows[0].get("released") and rows[0].get("ended") == "superseded" and not rows[-1].get("released"),
+              f"Q35c the re-entry is a new row (the desktop notifies on a new row, Wei 12-18), the lowered one ends superseded ({rows})")
         check("帳上 +0 口，比 Blave 帳本 +2 口少" in rows[-1]["error"],
               f"Q35b the rewritten sentence keeps the write-off's own book and account (not 0 against 0; R4-2) ({rows[-1]['error'][:40]})")
     elif case == "zero":
@@ -1237,6 +1239,27 @@ ar._ctpro_merged = lambda vid: False
 e2 = ar._norm_positions(FakeAcct.get_positions({}, merge_months=True) if ar._ctpro_merged("president") else FakeAcct.get_positions({}))
 ar._ctpro_merged = _cm
 check(CALLS == [True, False] and e1 == e2, f"A4 merged in CTPro mode, plain otherwise ({CALLS})")
+
+# runtime ctpro_local.lib_ready: the workspace lib's B_READY read off the file, so the app shows the entry only once it is on
+import ctpro_local as _cl  # noqa: E402
+_ws0 = _cl.WORKSPACE
+_cl.WORKSPACE = os.path.join(TMP, "libready-ws")
+os.makedirs(os.path.join(_cl.WORKSPACE, "lib"), exist_ok=True)
+_lf = os.path.join(_cl.WORKSPACE, "lib", "ctpro_route.py")
+check(_cl.lib_ready() is False, "A5 no workspace lib: lib_ready False")
+open(_lf, "w").write('"""doc"""\nB_READY = False\n')
+r_false = _cl.lib_ready()
+open(_lf, "w").write('"""doc B_READY = True in prose"""\nB_READY = True\n')
+r_true = _cl.lib_ready()
+open(_lf, "w").write('x = 1\n# B_READY = True\n')
+r_comment = _cl.lib_ready()
+check(r_false is False and r_true is True and r_comment is False, "A6 lib_ready follows the B_READY line only (a comment or prose is not it)")
+open(_lf, "w").write('B_READY = True\n')
+_li = _cl.local_info()
+check(_li.get("lib_ready") is True, f"A7 the status doc carries lib_ready (the app's CTPro entry reads it)")
+_cl.WORKSPACE = _ws0
+src_lib = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
+check(re.search(r"^B_READY = False$", src_lib, re.M) is not None, "A8 the shipped lib's B_READY line is the shape lib_ready reads")
 
 # ── O: B_READY False ─────────────────────────────────────────────────────────────────────────────────────────
 print("== O off")

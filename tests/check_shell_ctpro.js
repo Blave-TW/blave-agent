@@ -14,6 +14,17 @@ const J = JSON.stringify;
 // 0. 開關與判斷式
 const mf = /^const CTPRO_BROKERS = (\[[^\]\n]*\]);$/m.exec(mainSrc), tf = /^const CTPRO_BROKERS = (\[[^\]\n]*\]);$/m.exec(tradeSrc);
 ok("0 main.js 與 trade.js 都有 CTPRO_BROKERS,值相同", !!mf && !!tf && J(JSON.parse(mf[1])) === J(JSON.parse(tf[1])), [mf && mf[1], tf && tf[1]]);
+ok("0 開關填三家(群益、統一、永豐;Wei 12-18 隨 0.2.4 出)", !!mf && J(JSON.parse(mf[1])) === J(["capital", "president", "sinopac"]), mf && mf[1]);
+{ const c0 = { trReport: () => null }; vm.createContext(c0);
+  vm.runInContext(/const trCtpLibReady = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\nvar CTPRO_BROKERS = ['capital'];\n"
+    + /const trCtproOn = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + /const trCtpRouted = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n"
+    + /const trCtpVisible = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var "), c0);
+  const vis = (cl) => vm.runInContext("trCtpVisible(" + J({ ctpro_local: cl }) + ", 'capital')", c0);
+  ok("0b lib 的 B_READY 還關著(ctpro_local.lib_ready 不是 true、舊 runtime 沒這欄):入口不出;已經走 CTPro 的照舊看得到;lib 好了才出",
+    !vis({ route: null }) && !vis({ route: null, lib_ready: false }) && vis({ route: null, lib_ready: true })
+    && vis({ route: { venue: "capital", on: true }, lib_ready: false }) && !vm.runInContext("trCtpVisible(null, 'capital')", c0)); }
+ok("0b 主行程:開新路徑(folder／check／start)也要 lib 的 B_READY(讀 workspace/lib/ctpro_route.py,不載入)",
+  mainSrc.includes("const ctNew = (op, o) => ctproLibReady() && (op === \"folder\"") && /function ctproLibReady\(\) \{\n  try \{ return \/\^B_READY\\s\*=\\s\*True\\s\*\$\/m\.test\(fs\.readFileSync\(path\.join\(WS, "lib", "ctpro_route\.py"\), "utf8"\)/.test(mainSrc));
 const mp = /^const p1CtproOff = (\(e\) => .*);$/m.exec(mainSrc), tp = /^const trCtproOff = (\(e\) => .*);$/m.exec(tradeSrc);
 ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctpro_disabled)", !!mp && !!tp && mp[1] === tp[1], [mp && mp[1], tp && tp[1]]);
 { const f = eval(tp[1]);
@@ -49,7 +60,7 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   s = c.p1FromState(routedR, { halt: 0, err: 0 }, NOW).show;
   ok("1 開關清空、這台已經走 CTPro(路徑開著):停用照叫(Wei 12-14)", s.length === 1 && s[0].type === "ctpro_off", s);
   c.CTPRO_BROKERS = ["capital"];
-  ok("1 通知 60 秒節流照商品分:同一輪兩個商品停用兩則都叫", /\(e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch"\) && e\.payload && e\.payload\.root \? ":" \+ e\.payload\.root : ""\);/.test(mainSrc));
+  ok("1 通知 60 秒節流照商品分:同一輪兩個商品停用兩則都叫", /\(e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch" \|\| e\.type === "ctpro_reentered"\) && e\.payload && e\.payload\.root \? ":" \+ e\.payload\.root : ""\);/.test(mainSrc));
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "unexplained", p1: true, held: 3, target: 2 }]);
   ok("1 多出曝險每小時提醒(why unexplained):另一型 ctpro_over,帶帳上與目標,不落成「沒跟上」", s.length === 1 && s[0].type === "ctpro_over"
     && s[0].payload.root === "TMF" && s[0].payload.held === 3 && s[0].payload.target === 2, s);
@@ -65,6 +76,14 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   ok("1 多出曝險帶口數:payload 有 n,目標換成 far(內文「平掉多的 n 口」)", s.length === 1 && s[0].type === "ctpro_over" && s[0].payload.n === 2 && s[0].payload.target === 1, s);
   ok("1 舊列沒有 n:內文走 _nonum 那句;{n} 由 p1Fill 代入", /const overNoNum = e\.type === "ctpro_over" && !\(e\.payload && Number\.isInteger\(e\.payload\.n\)\);/.test(mainSrc)
     && mainSrc.includes('.replace(/\\{n\\}/g, () => (Number.isInteger(p.n) ? String(p.n) : ""))'));
+  s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, state: "reentered", held: 0, target: 2 }]);
+  ok("1 手動平倉後照策略重新進場(manual_short、state reentered;Wei 12-18 要推播):型別 ctpro_reentered、P2 推播不亮紅點,標題代入商品",
+    s.length === 1 && s[0].type === "ctpro_reentered" && s[0].payload.root === "TMF" && c.p2Notify(s[0]) && c.P1_TYPES.includes("ctpro_reentered"), s);
+  s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, state: "lowered", held: 0, target: 0 }]);
+  ok("1 …其他三種狀態(lowered 等)照舊不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
+  { const STR2 = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
+    ok("1 重新進場通知的英文預設字 = 定稿(ctp.evManual／ctp.evManualNote)", mainSrc.includes("ev_ctpro_reentered: " + JSON.stringify(STR2.en["ctp.evManual"]))
+      && mainSrc.includes("ev_ctpro_reentered_n: " + JSON.stringify(STR2.en["ctp.evManualNote"]))); }
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, held: 0, target: 0 }]);
   ok("1 手動平倉改帳(why manual_short,P2):不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);
@@ -83,7 +102,9 @@ const el = (tag, cls, text) => { const n = { tag, className: cls || "", kids: []
   addEventListener(ev, fn) { n.on = fn; } }; return n; };
 const flatText = (n) => (n.text || "") + (n.kids || []).map(flatText).join("");
 const cut = (start, endMark) => { const i = tradeSrc.indexOf(start); const j = tradeSrc.indexOf(endMark, i); return tradeSrc.slice(i, j); };
-const mkCtx = (brokers) => {
+// libReady:workspace lib 的 B_READY(狀態檔 ctpro_local.lib_ready)。這一段的案例都是「開關裡有券商、lib 也好了」;
+// 沒好時入口不出那一半在下面「0b」直接拿真的 trCtpLibReady 測
+const mkCtx = (brokers, libReady = true) => {
   const c = { t: (k, v) => k + (v ? J(v) : ""), trEl: el, document: { createDocumentFragment: () => el("frag") }, boxes: [], tracked: [], alerts: [],
     trMs: (x) => (typeof x === "number" ? x * 1000 : null), fmtDur: (sec) => Math.round(sec) + "s", LANG: "zh" };
   c.confirmBox = (o) => c.boxes.push(o); c.trackFeature = (n) => c.tracked.push(n);
@@ -98,6 +119,7 @@ const mkCtx = (brokers) => {
   vm.runInContext(pure.replace(/const CTPRO_BROKERS = \[[^\]]*\];/, "var CTPRO_BROKERS = " + J(brokers) + ";").replace(/^const /gm, "var ")
     + "\n" + cut("const TR_CTPRO_PROD = ", "let trCtproOffSeen").replace(/^const /gm, "var ") + "\nvar trCtproOffSeen = false;\n" + /const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n"
     + cut("function trCtproEvRow(", "function trOvEvents(") + "\nthis.lagRows = trCtproLagRows; this.lagText = trCtproLagText; this.checkBox = trCtproCheckBox; this.rows = trCtproOffRows; this.box = trCtproOffBox; this.text = trCtproOffText; this.ev = trCtproEvRow; this.short = trCtproShortRows; this.shortBox = trCtproShortBox; this.shortText = trCtproShortText;", c);
+  if (libReady) c.trCtpLibReady = () => true;
   return c;
 };
 { const off = (sym, ts, extra) => Object.assign({ ts, symbol: sym, exchange: "capital", kind: "ctpro_lag", why: "ctpro_disabled", p1: true, note: "連續下單" }, extra || {});
@@ -606,7 +628,7 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
 
 { const app = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8"), po = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8");
   ok("4 隱私清單第 22 條講 CTPro 送單;開關非空、或這台路徑還開著(開關清空後照樣會埋點)才列", /msgid "priv\.c\.feat\.22"\nmsgstr "CTPro 送單：/.test(po)
-    && app.includes('(k !== "priv.c.feat.22" || (typeof CTPRO_BROKERS !== "undefined" && (CTPRO_BROKERS.length > 0 || trCtpAnyRouted())))')
+    && app.includes('(k !== "priv.c.feat.22" || (typeof CTPRO_BROKERS !== "undefined" && (trCtpAny() || trCtpAnyRouted())))')
     && /function trCtpAnyRouted\(\) \{ const rt = trCtpRoute\(TR_BAGS\.local\.st && TR_BAGS\.local\.st\.report\); return !!rt && rt\.on === true; \}/.test(tradeSrc)); }
 
 // 6. 設定框與部位表(畫面這層;純函式切出來跑,DOM 換成假的)
@@ -728,10 +750,15 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
     const i = mainSrc.indexOf("const ctproRouteFile = "), j = mainSrc.indexOf("\n", mainSrc.indexOf("const ctproVenue = "));
     const blk = mainSrc.slice(mainSrc.indexOf("  {\n    const ctDenied = { code: \"NOT_ALLOWED\" };"), mainSrc.indexOf("    handle(\"ctp-open\""));
     const H = {}, steps = [];
-    const cm = { fs: fsx, path, BASE: base0, CTPRO_BROKERS: ["capital"], handle: (n, fn) => { H[n] = fn; },
+    const LIB = [true];   // workspace lib 的 B_READY(ctproLibReady 讀檔那一句另在 0b 釘)
+    const cm = { fs: fsx, path, BASE: base0, CTPRO_BROKERS: ["capital"], ctproLibReady: () => LIB[0], handle: (n, fn) => { H[n] = fn; },
       ctpro: () => ({ step: async (op, o) => { steps.push(op === "close" ? [op, o.root] : [op, o.venue]); return { code: "OK" }; } }),
       _tradeHost: { status: () => ({ report: { ctpro_local: { route: null } } }) } };   // 狀態檔還沒重建:route 還是 null
     vm.createContext(cm); vm.runInContext(mainSrc.slice(i, j).replace(/^const /gm, "var ") + "\n" + blk + "\n}", cm);
+    LIB[0] = false;
+    let g0 = await H["ctp-step"]({}, "folder", { venue: "capital" });
+    ok("5 lib 的 B_READY 還關著:開新路徑(folder)擋,開關裡的券商也一樣", g0.code === "NOT_ALLOWED" && steps.length === 0, g0);
+    LIB[0] = true;
     fsx.writeFileSync(path.join(base0, "credentials", "ctpro_route.json"), JSON.stringify({ venue: "capital", on: false, folder: "C:\\x" }));
     let g = await H["ctp-step"]({}, "check", {});
     ok("5 folder 剛回 OK、狀態檔還沒重建:check 照路徑檔的券商過閘(第一次設定不先失敗一次)", g.code === "OK" && J(steps.pop()) === J(["check", undefined]), g);
