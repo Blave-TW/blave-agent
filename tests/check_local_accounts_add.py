@@ -230,6 +230,8 @@ check(isinstance(r, dict) and r.get("account") == "okx__a2" and "OKX__A2_API_KEY
 gates = [o for o in ORDER if o[0] == "gates"]
 check(gates == [("gates", ["OKX"], sorted(OKX("o-key-1")))],
       "B the gates ran once, on the standard names (before the rename to OKX__A2_…)", ORDER)
+check(os.path.exists(P("state", "accounts", "okx__a2", "execution", "kick")),
+      "B the added account's own reconciler is kicked (its own kick file)")
 check([o[0] for o in ORDER][:3] == ["gates", "child", "pause"] and equity_reads("okx") == 1,
       "B …before the account-id child and the pause, with one signed account read", ORDER)
 
@@ -338,6 +340,14 @@ except Exception as e:
     r = e
 check(isinstance(r, ValueError) and str(r).startswith("UPDATE_APP") and open(P(".env")).read() == before_env,
       "D 群益 bind with no account on several accounts (an old app): UPDATE_APP, nothing written", r)
+class PlanHost(Host):
+    plans = 0
+
+    def kick_plan(self):
+        PlanHost.plans += 1
+
+
+cl._LOCAL_HOST = PlanHost(True, multi=True)
 ORDER.clear()
 try:
     r = capl._bind(B, None, "new")
@@ -355,6 +365,25 @@ check(isinstance(cid, str) and cid.startswith("capital__a") and r.get("bind") ==
 check([o for o in ORDER if o[0] == "gates"] == [("gates", ["CAPITAL"], sorted(capl._bound_env(B)))],
       "D …through the desktop's gate (local_bind_gate with the step's own bundle)", ORDER)
 check(capl._LOCAL["pending"] is None, "D the pending bundle is cleared after the bind")
+check(PlanHost.plans == 1, "D the add asks the daemon to plan now (a deferred step's ack came before the account)")
+cl._LOCAL_HOST = Host(True, multi=True)
+r = run("credentials", {"venue": "paper", "env": {"PAPER_API_KEY": "paper", "PAPER_SECRET_KEY": "paper"},
+                        "account": "new"})
+pre = None
+try:
+    cl.broker_add_precheck("paper")
+except ValueError as e:
+    pre = str(e)
+check((pre or "").startswith("ONE_PER_MACHINE"), "D a second of a one-per-machine venue: the precheck refuses", (r, pre))
+if isinstance(r, dict) and r.get("account"):
+    run("credentials_remove", {"account": r["account"]})
+cl.LOCAL_ACCOUNTS_READY = False
+try:
+    cl.broker_add_precheck("sinopac")
+except ValueError as e:
+    pre = str(e)
+cl.LOCAL_ACCOUNTS_READY = True
+check(pre.startswith("SINGLE_ONLY"), "D …and SINGLE_ONLY on a desktop that cannot add", pre)
 STOPS = []
 real_worker_stop = capl._LOCAL["worker"].stop
 capl._LOCAL["worker"].stop = lambda why=None: STOPS.append(why)
@@ -368,7 +397,6 @@ check(not isinstance(r, Exception) and had_secrets and STOPS == ["unbound"] and 
       and cid not in cl._account_rows() and not os.path.exists(P("state", "HALT")),
       "D 群益 removed as an account: its worker stopped and its bundle forgotten; Binance and OKX untouched, "
       "no machine HALT", (r, STOPS, env_text))
-acc.os_supported = real_os
 for bad in ("Bad!", 5, "okx__a2 "):
     try:
         capl.local_dispatch({"op": "bind", "sealed": "x", "account": bad}, object)
@@ -401,6 +429,7 @@ try:
 except Exception as e:
     GOT.append(str(e).split(":", 1)[0])
 pc._local_jobs = real_jobs
+acc.os_supported = real_os
 check(GOT == ["new", "BAD_ARGS"], "D president_local cert {account}: \"new\" reaches the step, a bad id is BAD_ARGS", GOT)
 SIN = []
 real_bind, real_vm = spl._bind, spl.venue_traits.verified_modes
@@ -414,7 +443,19 @@ for args in ({"op": "bind", "sealed": "x", "account": "new"}, {"op": "bind", "se
         spl.local_dispatch(args)
     except Exception as e:
         SIN.append(getattr(e, "code", None) or str(e).split(":", 1)[0])
+real_pre = cl.broker_add_precheck
+cl.broker_add_precheck = lambda v: (_ for _ in ()).throw(ValueError(f"ONE_PER_MACHINE: {v}"))
+try:
+    spl.local_dispatch({"op": "bind", "sealed": "x", "account": "new"})
+except Exception as e:
+    SIN.append(str(e).split(":", 1)[0])
+spl.local_dispatch({"op": "bind", "sealed": "x", "account": "sinopac__a4"})
+cl.broker_add_precheck = real_pre
 spl._bind, spl.venue_traits.verified_modes = real_bind, real_vm
+check(SIN[4:] == ["ONE_PER_MACHINE", "sinopac__a4"],
+      "D sinopac_local {account:\"new\"}: the add's refusal comes before the bind (the 永豐 here keeps its files); "
+      "a rekey by id is not prechecked", SIN)
+SIN = SIN[:4]
 check(SIN == ["new", None, "BAD_ARGS", "BAD_ARGS"],
       "D sinopac_local: bind carries its account (or none, as before); a bad id and an account on another op refused",
       SIN)
@@ -437,6 +478,10 @@ check(SC == ["new", None, "new"] and out.get("account") == "sinopac__a5" and "ac
       "D 永豐's store_cert: the account reaches the store and the added id comes back; none asked, none given",
       (SC, out, out_none))
 check(out_cloud == {"cert": {"not_after": None}}, "D …the cloud's sinopac_pfx result stays as it was", out_cloud)
+
+check(cl._flatten_account(["--account", "okx__a2"]) == "okx__a2" and cl._flatten_account([]) is None
+      and cl._flatten_account(["--account", "binance"]) is None and cl._flatten_account(["--account"]) is None,
+      "D an account's flatten kicks that account's reconciler too (--account <scoped id>)")
 
 # ── E. caps ──────────────────────────────────────────────────────────────────
 rp.LOCAL_HOST = Host(True)
@@ -617,6 +662,8 @@ cl._contracts_start_block = lambda account=None: ("CONTRACT_NEEDS_UPDATE: x" if 
 rh = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: k,
                            plan=lambda: ("accounts", ["binance", "capital__a9"], []), owner_of=lambda v: v)
 cl._LOCAL_HOST = rh
+REG = []
+cl._register_reconciler_deployment = lambda: REG.append(1)
 err = None
 try:
     cl._restart_reconciler({})
@@ -626,6 +673,7 @@ started = sorted(ld.cmdline_accounts(" ".join(c.argv))[0] for c in SPAWNED if c.
 check(started == ["binance"] and (err or "").startswith("CONTRACT_NEEDS_UPDATE"),
       "H the whole-machine start with a held 台指期 account (the real host): the crypto account starts, the held "
       f"one does not, and the start answers with its reason ({started}, {err})")
+check(REG == [1], "H …the started ones are registered for the health check all the same", REG)
 rh.stop_reconciler("test over")
 ld.subprocess.Popen = real_popen
 cl._contracts_start_block = real_block

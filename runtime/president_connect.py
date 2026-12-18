@@ -1553,6 +1553,8 @@ def local_dispatch(args, deferred_cls, push=None):
         _refuse("BAD_ARGS", "unknown president_local shape")
     if "account" in args and not _cl().broker_account_ok(args["account"]):
         _refuse("BAD_ARGS", "account is \"new\" or 統一's account id")
+    if args.get("account") == "new" and op == "cert" and IS_WINDOWS:
+        _cl().broker_add_precheck(_cl().venue_traits.PRESIDENT)   # before the certificate is replaced
     if op == "host" and not (("env" in args) != ("url" in args) and (args.get("env") in ("test", "live")
                                                                      or isinstance(args.get("url"), str))):
         _refuse("BAD_ARGS", "host takes {env: test|live} or {url}")

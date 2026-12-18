@@ -2002,6 +2002,22 @@ def broker_bind(venue, env, account=None):
     return _cmd_credentials(args)
 
 
+def broker_add_precheck(venue):
+    """A TW broker's desktop connect step with {account:"new"}: the add's own refusals (SINGLE_ONLY, ONE_PER_MACHINE,
+    OS_UNSUPPORTED, ACCOUNT_LIMIT) before the step stops a worker or replaces a certificate — refused at the bind
+    instead, a second 永豐 would cost the one already here its files. Nothing bound here: the first bind, no check."""
+    rows = _account_rows()
+    if not any(r.get("bound") for r in rows.values()):
+        return
+    if _local_mode() and not _local_accounts_open():
+        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
+    why = _new_account_refusal(venue, rows)
+    if why:
+        raise ValueError(why)
+    if sum(1 for r in rows.values() if r.get("bound")) >= MAX_ACCOUNTS:
+        raise ValueError(f"ACCOUNT_LIMIT: {MAX_ACCOUNTS} accounts is this machine's limit")
+
+
 def _new_account_refusal(venue, rows):
     """Why an account cannot be added on `venue` here, or None. SINGLE_ONLY: an exchange no account is
     added on (an agent-built one, a venue not shipped); then the workspace lib's own rule
@@ -2229,6 +2245,11 @@ def _cmd_account_credentials(args, env, channel):
     except Exception as e:
         _log(f"book account not recorded for {account} ({type(e).__name__})")
     _kick_reconciler()
+    if account != venue:
+        _kick_reconciler(account)   # its own reconciler watches its own kick file
+    plan = getattr(_LOCAL_HOST, "kick_plan", None) if _local_mode() else None
+    if callable(plan):
+        plan()   # a deferred connect step's add: the daemon planned at its dispatch, before the account existed
     return out
 
 
@@ -6848,7 +6869,15 @@ def _restart_reconciler(args):
     if _local_mode():
         if _LOCAL_HOST is None:
             raise RuntimeError("the local daemon is not running")
-        _LOCAL_HOST.restart_reconciler()
+        try:
+            _LOCAL_HOST.restart_reconciler()
+        except Exception:
+            # several accounts: one held (its 台指期 switch) while the others started — those are registered
+            # all the same; the error still answers the start
+            infos = getattr(_LOCAL_HOST, "infos", None)   # added accounts' ({} with one account)
+            if callable(infos) and any(i.get("running") for i in infos().values()):
+                _register_reconciler_deployment()
+            raise
         _register_reconciler_deployment()
         return "reconciler restarted"
     if platform.system() == "Windows":
@@ -7457,7 +7486,7 @@ def _close_all_launch(prefix, restart, claims_pass, flatten_path, argv=()):
 FLATTEN_EXIT_ALREADY_RUNNING = 3
 
 
-def _kick_when_flatten_exits(proc):
+def _kick_when_flatten_exits(proc, account=None):
     """The positions the page shows are the reconciler's snapshot, and a
     flatten sells without a round: the closes stayed invisible until the
     heartbeat (29026, 2026-09-24: five minutes). manager/flatten.py kicks on
@@ -7476,8 +7505,18 @@ def _kick_when_flatten_exits(proc):
             # account while the holder is still selling. The holder's exit kicks.
             if proc.returncode != FLATTEN_EXIT_ALREADY_RUNNING:
                 _kick_reconciler()
+                if account:
+                    _kick_reconciler(account)   # an account's flatten (--account): its own reconciler's kick too
 
     threading.Thread(target=_run, daemon=True).start()
+
+
+def _flatten_account(argv):
+    """The scoped account a flatten argv names (`--account <id>`), or None."""
+    argv = list(argv)
+    i = argv.index("--account") + 1 if "--account" in argv else 0
+    acct = argv[i] if 0 < i < len(argv) else None
+    return acct if isinstance(acct, str) and _SCOPED_ARG_RE.fullmatch(acct) else None
 
 
 def _launch_flatten(prefix, argv=()):
@@ -7508,7 +7547,7 @@ def _launch_flatten(prefix, argv=()):
                 proc.stdin.close()
             except OSError:
                 pass
-        _kick_when_flatten_exits(proc)
+        _kick_when_flatten_exits(proc, _flatten_account(argv))
         return prefix + "started"
     if platform.system() == "Windows" and _capital_admin_scope(argv):
         try:
@@ -7528,7 +7567,7 @@ def _launch_flatten(prefix, argv=()):
             cwd=WORKSPACE, env=child_env,
             stdout=logf, stderr=logf, start_new_session=True, **_child_kw()
         )
-    _kick_when_flatten_exits(proc)
+    _kick_when_flatten_exits(proc, _flatten_account(argv))
     return prefix + "started"
 
 

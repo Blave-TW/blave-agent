@@ -233,7 +233,7 @@ class _FlatProc:
 def _flatten_child():
     _flat.clear()
     real, kick = cl.subprocess.Popen, cl._kick_when_flatten_exits
-    cl.subprocess.Popen, cl._kick_when_flatten_exits = _FlatProc, lambda proc: None
+    cl.subprocess.Popen, cl._kick_when_flatten_exits = _FlatProc, lambda proc, account=None: None
     try:
         out = cl._launch_flatten("")
     finally:

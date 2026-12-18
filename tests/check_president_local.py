@@ -700,7 +700,7 @@ class FlatProc(FakeProc):
 
 
 cl.subprocess.Popen = FlatProc
-cl._kick_when_flatten_exits = lambda proc: None
+cl._kick_when_flatten_exits = lambda proc, account=None: None
 try:
     cl._launch_flatten("")
 finally:
