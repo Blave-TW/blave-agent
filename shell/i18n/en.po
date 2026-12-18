@@ -3096,11 +3096,11 @@ msgstr "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode
 
 # 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;設計師 12-18 定字)
 msgid "ctp.evManual"
-msgstr "{prod} held fewer lots than the book, which now matches the account"
+msgstr "{prod} held fewer lots than the book"
 
 # 事件列附註:手動平倉後
 msgid "ctp.evManualNote"
-msgstr "Likely closed by hand at the broker, and Blave re-entered per the strategy. To stop, press Pause Trading."
+msgstr "Likely closed by hand, and the book now matches the account. Blave re-entered per the strategy, and Pause Trading stops it."
 
 # 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;設計師 12-18 定字)
 msgid "ctp.multiAcct"
@@ -3120,15 +3120,15 @@ msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading
 
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"
-msgstr "Likely closed by hand at the broker. CTPro’s file now matches the account too."
+msgstr "Likely closed by hand at the broker. The book and CTPro’s file now match the account."
 
 # 手動平倉改帳的附註:暫停中口數檔還沒降(state pending;設計師 12-18 定字)
 msgid "ctp.evManualNotePending"
-msgstr "Likely closed by hand at the broker. CTPro’s file isn’t lowered yet, and Blave lowers it as soon as it can."
+msgstr "Likely closed by hand, and the book now matches the account. CTPro’s file isn’t lowered yet, and Blave lowers it as soon as it can."
 
 # 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;設計師 12-18 定字)
 msgid "ctp.evManualNoteHeld"
-msgstr "Likely closed by hand at the broker. The strategy’s {tgt} lots are held back for now, and Blave writes them to CTPro later."
+msgstr "Likely closed by hand, and CTPro’s file now matches the account. The strategy’s {tgt} lots go to CTPro once the pause or hold lifts."
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
