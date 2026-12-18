@@ -1,0 +1,191 @@
+/* 總覽改版(spec .claude/output/specs/overview-perf-and-flows-2026-12-16.md;電腦版 D1 + D 部):
+   ① 純邏輯(trade.js 純邏輯段):這台電腦側五態、出入金的錯誤碼／原因／類型／來源對照、金額與合計、框的種類、記號鈕排列、月報酬分階與格子;
+   ② 畫面(假 DOM 跑真的 trOvPerf／trOvCurve／trOvMonthly／trOvFlows):五態各自畫什麼、六格與更多指標、副字與 tooltip 接句、出入金表;
+   ③ trLoadCurve 這台電腦那一邊:先問開關狀態,能打才帶 venue 與本機起算點去問平台;
+   ④ 字樣:zh 照 spec C-10、D-7 逐字(web 前端那一半落地後,兩邊同一份的三張表另在 check_web_desktop_parity.js 比)。
+   跑法:node tests/check_shell_ov_perf.js */
+const fs = require("fs"), path = require("path"), vm = require("vm");
+let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d === undefined ? "" : "  ← " + String(d).slice(0, 2000))); if (!c) red++; };
+const J = JSON.stringify;
+const R = path.join(__dirname, "..", "shell", "renderer"), src = fs.readFileSync(path.join(R, "trade.js"), "utf8");
+const cutF = (n) => { const i = src.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return (src.slice(i - 6, i) === "async " ? "async " : "") + src.slice(i, k + 1); } throw new Error("no " + n); };
+const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^(const|let) /gm, "var ");
+const P = {}; vm.runInNewContext(pure + "\nthis.x = { trLocalPerfGate, trFlowErrKey, trFlowTypeKey, trFlowMarkKey, trFlowSrcKey, trFlowStateKey, trFlowAmt, trFlowTotals, trFlowPopKind, trOvMarkLayout, trOvMonCls, trOvMonFmt, trOvMonthGrid, TR_FLOW_ERR, TR_FLOW_ERR_ADD, TR_FLOW_ERR_LOCAL, TR_FLOW_ERR_FAIL, TR_FLOW_WHY, TR_FLOW_TYPE, TR_FLOW_SRC };", P);
+const X = P.x;
+const ROW = (o = {}) => ({ id: "president:2026-12-10:0", day: "2026-12-10", ts: 1765360800, venue: "president", currency: "TWD", type: "out", source: "detected", amount: -2801313,
+  mark_amount: null, mark_direction: null, adjusted: "none", pending: false, markable: true, unmarkable_reason: null, blocked_by: null, effective: false, undoable: false, stale_reason: null, ...o });
+
+// ── ① 純邏輯 ──
+ok("五態:讀不到開關狀態 → hidden;未登入優先(旗標關也一樣是 login);旗標關 → hidden;開關關 → off;都開但還沒連交易所 → hidden;其餘 on",
+  X.trLocalPerfGate(null, "president", "TWD") === "hidden" && X.trLocalPerfGate({ signedIn: false, visible: false, on: true }, "president", "TWD") === "login"
+  && X.trLocalPerfGate({ signedIn: true, visible: false, on: true }, "president", "TWD") === "hidden" && X.trLocalPerfGate({ signedIn: true, visible: true, on: false }, "president", "TWD") === "off"
+  && X.trLocalPerfGate({ signedIn: true, visible: true, on: true }, null, "TWD") === "hidden" && X.trLocalPerfGate({ signedIn: true, visible: true, on: true }, "president", null) === "hidden"
+  && X.trLocalPerfGate({ signedIn: true, visible: true, on: true }, "president", "TWD") === "on" && X.trLocalPerfGate({ signedIn: "yes", visible: true, on: true }, "p", "TWD") === "login");
+ok("錯誤碼:同一個碼從「新增」送的換句(AMOUNT_TOO_LARGE、OTHER_VENUE_LOCKED);認不得的碼、原型上的鍵、RATE_LIMITED／TRY_AGAIN 都是「現在存不了」",
+  X.trFlowErrKey("AMOUNT_TOO_LARGE", false) === "tr.fl.err.big" && X.trFlowErrKey("AMOUNT_TOO_LARGE", true) === "tr.fl.err.bigAdd" && X.trFlowErrKey("OTHER_VENUE_LOCKED", true) === "tr.fl.err.otherVenueAdd"
+  && X.trFlowErrKey("NO_RECORD", true) === "tr.fl.err.noRecord" && ["constructor", "RATE_LIMITED", "TRY_AGAIN", "PNL_UNAVAILABLE", "OFFLINE", undefined, null].every((c) => X.trFlowErrKey(c, false) === "tr.fl.err.fail"));
+ok("類型與記號字:標成不是出入金照標的;標成出入金照標的方向;連接或解除連接、算不出金額的記號寫「資金異動」;api 的 unknown 也是",
+  X.trFlowTypeKey(ROW({ adjusted: "not_flow" })) === "tr.fl.type.notFlow" && X.trFlowTypeKey(ROW({ type: "venue_change" })) === "tr.fl.type.venueChange" && X.trFlowTypeKey(ROW({ type: "unknown" })) === "tr.fl.mk.jump"
+  && X.trFlowMarkKey(ROW({ type: "venue_change", amount: -5 })) === "tr.fl.mk.jump" && X.trFlowMarkKey(ROW({ amount: null })) === "tr.fl.mk.jump"
+  && X.trFlowMarkKey(ROW({ adjusted: "flow", mark_direction: "in", type: "in" })) === "tr.fl.type.in" && X.trFlowMarkKey(ROW()) === "tr.fl.type.out" && X.trFlowMarkKey(ROW({ type: "in", amount: 5 })) === "tr.fl.type.in");
+ok("來源欄:標過的一律「手動」;接在後面的狀態詞:pending → 等另一筆、標了沒生效 → 沒生效、生效或沒標 → 無",
+  X.trFlowSrcKey(ROW()) === "tr.fl.src.detected" && X.trFlowSrcKey(ROW({ source: "exchange" })) === "tr.fl.src.auto" && X.trFlowSrcKey(ROW({ adjusted: "flow" })) === "tr.fl.src.manual"
+  && X.trFlowStateKey(ROW()) === null && X.trFlowStateKey(ROW({ adjusted: "flow", pending: true })) === "tr.fl.pending" && X.trFlowStateKey(ROW({ adjusted: "flow", effective: false })) === "tr.fl.noEffect"
+  && X.trFlowStateKey(ROW({ adjusted: "not_flow", effective: true })) === null);
+ok("金額:標成出入金寫標記金額(帶方向);不是出入金／連接或解除連接／方向不明照寫跳變、退一階;算不出 = null",
+  J(X.trFlowAmt(ROW({ adjusted: "flow", mark_amount: 3e6, mark_direction: "out" }))) === '{"v":-3000000,"muted":false}' && J(X.trFlowAmt(ROW({ adjusted: "not_flow" }))) === '{"v":-2801313,"muted":true}'
+  && X.trFlowAmt(ROW({ type: "venue_change" })).muted === true && X.trFlowAmt(ROW({ type: "unknown", amount: null })).v === null && J(X.trFlowAmt(ROW())) === '{"v":-2801313,"muted":false}');
+ok("合計:一種幣別一列(字母序)、不算出入金的與算不出的不加",
+  J(X.trFlowTotals([ROW(), ROW({ type: "in", amount: 1000 }), ROW({ adjusted: "not_flow", amount: -99 }), ROW({ type: "venue_change", amount: 5 }), ROW({ currency: "USDT", type: "in", amount: 10, source: "exchange" }), ROW({ amount: null, type: "unknown" })]))
+  === J([{ ccy: "TWD", v: -2800313 }, { ccy: "USDT", v: 10 }]) && J(X.trFlowTotals([])) === "[]");
+ok("框的種類:標過 → marked(不管能不能再標);偵測到、可標、有金額 → edit;其餘(四家、唯讀原因、算不出)→ readonly",
+  X.trFlowPopKind(ROW({ adjusted: "flow", markable: false })) === "marked" && X.trFlowPopKind(ROW()) === "edit" && X.trFlowPopKind(ROW({ markable: false, unmarkable_reason: "paper" })) === "readonly"
+  && X.trFlowPopKind(ROW({ source: "exchange", markable: false })) === "readonly" && X.trFlowPopKind(ROW({ amount: null })) === "readonly");
+{ const L = X.trOvMarkLayout([{ id: "a", x: 100, w: 40 }, { id: "b", x: 110, w: 40 }, { id: "c", x: 120, w: 40 }, { id: "d", x: 390, w: 40 }, { id: "e", x: 5, w: 40 }], 400, null), by = Object.fromEntries(L.map((x) => [x.id, x]));
+  ok("記號鈕排列:線右側 4;疊到排第二列;兩列都放不下 → 不畫;右緣放不下翻左;間距 4 以上同一列", by.e.row === 0 && by.e.left === 9 && by.a.row === 0 && by.a.left === 104 && by.b.row === 1 && by.c.row === -1 && by.d.row === 0 && by.d.left === 346, J(L));
+  const S = X.trOvMarkLayout([{ id: "a", x: 100, w: 40 }, { id: "b", x: 110, w: 40 }, { id: "c", x: 120, w: 40 }], 400, "c");
+  ok("記號鈕排列:選中的那一顆一定畫(放第二列)", S.find((x) => x.id === "c").row === 1, J(S)); }
+ok("月報酬分階:<0.5% 不上色;0.5／2／4／6 為界;正綠負紅",
+  X.trOvMonCls(0.0049) === "" && X.trOvMonCls(0.005) === "pos1" && X.trOvMonCls(0.0199) === "pos1" && X.trOvMonCls(0.02) === "pos2" && X.trOvMonCls(-0.04) === "neg3" && X.trOvMonCls(-0.0599) === "neg3" && X.trOvMonCls(0.06) === "pos4" && X.trOvMonCls(0) === "");
+ok("月報酬格字:兩位小數帶號(U+2212);0 不帶號;|值| ≥100% 只寫一位", X.trOvMonFmt(0.1234) === "+12.34%" && X.trOvMonFmt(-0.0001) === "−0.01%" && X.trOvMonFmt(0.00004) === "0.00%" && X.trOvMonFmt(-0.00004) === "0.00%" && X.trOvMonFmt(1.2345) === "+123.5%");
+{ const g = X.trOvMonthGrid([{ year: 2026, month: 10, value: 0.012 }, { year: 2026, month: 12, value: 0 }], [{ year: 2026, value: 0.012 }], { y: 2027, m: 2 });
+  ok("月報酬表:第一個有資料的月之前留白、期間內沒資料是「—」、今天之後留白;一年一列(舊的在上)、全年取 yearly_returns;整欄沒有數字的表頭退色",
+    g.years.length === 2 && g.years[0].cells.slice(0, 9).every((c) => c.kind === "blank") && g.years[0].cells[9].kind === "val" && g.years[0].cells[10].kind === "gap" && g.years[0].cells[11].v === 0
+    && g.years[1].cells[0].kind === "gap" && g.years[1].cells[1].kind === "gap" && g.years[1].cells[2].kind === "blank" && g.years[0].total === 0.012 && g.years[1].total === null
+    && g.dim.filter((d) => !d).length === 2 && g.dim[9] === false && g.dim[11] === false && X.trOvMonthGrid([], [], { y: 2026, m: 1 }) === null, J(g)); }
+ok("錯誤碼表(含新增換句、前端先擋兩句)、唯讀原因六句、類型四個、來源三個都在純邏輯段(兩邊同一份的常數表;parity 另比 api 有沒有漏碼)",
+  Object.keys(X.TR_FLOW_ERR).length === 10 && J(Object.keys(X.TR_FLOW_ERR_ADD)) === J(["AMOUNT_TOO_LARGE", "OTHER_VENUE_LOCKED"]) && J(Object.keys(X.TR_FLOW_ERR_LOCAL)) === J(["future", "dup"])
+  && J(Object.keys(X.TR_FLOW_WHY).sort()) === J(["auto_flows", "no_amount", "other_venue", "out_of_range", "paper", "venue_change"]) && J(Object.keys(X.TR_FLOW_TYPE)) === J(["in", "out", "not_flow", "venue_change"])
+  && J(Object.keys(X.TR_FLOW_SRC)) === J(["exchange", "detected", "manual"]));
+
+// ── ② 畫面(假 DOM)──
+const pureSec = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")), envb = src.slice(src.indexOf("/* ── 視角純邏輯("), src.indexOf("/* ── 視角純邏輯到此"));
+const ovRegion = src.slice(src.indexOf("/* ── 總覽:PnL 條"), src.indexOf("// 機器側事件 → 兩段字")).replace(/^(const|let) /gm, "var ");
+const consts = ["tr2", "trMD"].map((c) => src.match(new RegExp("^const " + c + " = [^\\n]*", "m"))[0].replace(/^const /, "var ")).join("\n");
+const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows"].map(cutF).join("\n");
+const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, attrs: {}, style: {}, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); },
+  setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(ev, fn) { (this.on = this.on || {})[ev] = fn; }, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
+const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
+const box = node("div"), tracked = [];
+const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set, Promise,
+  $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false,
+  trackFeature: (n) => tracked.push(n), trZCase: () => null });
+vm.runInContext(pureSec.replace(/^(const|let) /gm, "var ") + "\n" + envb.replace(/^(const|let) /gm, "var ") + "\n" + consts + "\n" + ovRegion + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trCvEscWire = () => {};", ctx);
+const H = 3600, now = Math.floor(Date.now() / 1000);
+const REPORT = { venues: { president: { credentials: true, pair: true, order: true, account: true } }, account: { venues: { president: { ok: true, equity: 12000000, currency: "TWD" } } }, config: { amounts: { s1: 1 } } };
+const LOCAL = { code: "OK", curve: [0, 1, 2, 3, 4].map((i) => ({ ts: now - (5 - i) * 86400, equity: 12000000 + i * 1000, basis: "wallets" })), currency: "TWD", baseline_ts: now - 5 * 86400, today: null, unrealized: null };
+const met = (o) => ({ value: null, status: "accumulating", ...o });
+const PERF = { code: "OK", currency: "TWD", baseline_ts: now - 2 * 86400, metrics: {
+    cumulative_return: met({ value: 0.05, status: "ok", excluded_anomalies: 2 }), max_drawdown: met({ value: 0.08, status: "ok", window_days: 140 }), current_drawdown: met({ value: 0.03, status: "ok", days: 4 }),
+    annual_return: met({ value: 0.4, status: "ok", window_days: 99.6 }), sharpe: met({ value: 1.2, status: "ok", window_days: 99.6 }), win_day_ratio: met({ value: 0.55, status: "ok", wins: 11, days: 20 }),
+    volatility: met({ value: 0.2, status: "ok", window_days: 99.6 }), trade_count: met({}), sortino: met({ reason: "zero_downside", window_days: 99.6 }), calmar: met({ reason: "insufficient_time" }),
+    longest_drawdown_days: met({ value: 18, status: "ok" }), best_day: met({ value: 0.04, status: "ok" }), worst_day: met({}) },
+  pnl_curve: [{ ts: now - 2 * 86400, pnl: 0 }, { ts: now - 86400, pnl: 500 }], drawdown_curve: [{ ts: now - 2 * 86400, drawdown: 0 }, { ts: now - 86400, drawdown: 0.02 }],
+  monthly_returns: [{ year: 2026, month: 11, value: 0.012 }], yearly_returns: [{ year: 2026, value: 0.012 }], anomalies: [],
+  flows: [ROW({ ts: now - 86400 }), ROW({ id: "president:2026-12-11:0", day: "2026-12-11", ts: now - 3600, source: "manual", type: "in", amount: null, adjusted: "flow", mark_amount: 5000, mark_direction: "in", pending: true, undoable: true, markable: true }),
+    ROW({ id: "president:2026-12-09:0", day: "2026-12-09", ts: now - 3 * 86400, type: "venue_change", amount: -100, markable: false, unmarkable_reason: "venue_change" })],
+  since: "2026-09-06", markable_from: "2026-09-12", markable_to: "2026-12-17", markable_venues: ["president"] };
+const bag = (env, ov) => ({ env, st: { report: REPORT }, sig: {}, open: false, tab: "over", api: { tradeEquity: () => new Promise(() => {}), tradeEvents: () => new Promise(() => {}) },
+  ov: { mode: "equity", days: 30, curve: LOCAL, curveErr: false, perf: null, perfErr: false, gate: null, ui: [], uiErr: false, geo: null, at: Date.now(), auth: "0-", ...ov } });
+const paint = (b) => { ctx.TR = b; box.textContent = ""; vm.runInContext("TR = this.TR; trPaintOver()", ctx); return flat(box); };
+const cls = (all, c) => all.filter((n) => (" " + n.className + " ").includes(" " + c + " "));
+const texts = (all, c) => cls(all, c).map((n) => n.textContent);
+{ const lg = paint(bag("local", { gate: "login" })), btns = lg.filter((n) => n.tag === "button");
+  ok("這台電腦未登入:區標題 + 〔登入看績效〕(不打端點);沒有六格、更多指標、回撤圖、月報酬、出入金;模式鈕不出(只有權益)",
+    texts(lg, "label").includes("tr.ov.perf.label") && btns.some((b) => b.textContent === "tr.ov.perf.login" && b.className.includes("pf-act")) && !cls(lg, "perf-stats").length && !cls(lg, "ov-more").length
+    && !cls(lg, "ov-dd").length && !cls(lg, "ov-mon").length && !cls(lg, "ov-fl").length && !cls(lg, "ov-modes").length && lg.some((n) => n.tag === "canvas"));
+  const b = btns.find((x) => x.textContent === "tr.ov.perf.login"); tracked.length = 0; ctx.planSignIn = () => tracked.push("signin"); b.on.click();
+  ok("〔登入看績效〕:記 ov_perf_login、走 planSignIn(不先開設定)", J(tracked) === J(["ov_perf_login", "signin"]));
+  const off = paint(bag("local", { gate: "off" })), ob = off.find((n) => n.tag === "button" && n.textContent === "tr.ov.perf.goSettings");
+  ok("這台電腦上傳關著:區標題下一句 +〔去設定〕;其餘同未登入", !!ob && texts(off, "ov-off").join().startsWith("tr.ov.perf.uploadOff") && !cls(off, "perf-stats").length && !cls(off, "ov-modes").length);
+  tracked.length = 0; let opened = null; ctx.setOpen = () => ({ then: (f) => { opened = "open"; f(); } }); ctx.setCat = (c) => { opened += ":" + c; }; ob.on.click();
+  ok("〔去設定〕:記 ov_perf_upload、開設定 › 連結(手機查看那個開關在那一類)", J(tracked) === J(["ov_perf_upload"]) && opened === "open:connect");
+  const hid = paint(bag("local", { gate: "hidden" })), none = paint(bag("local", { gate: null }));
+  ok("平台旗標關／還沒判出來:整塊不畫、連區標題都不出;不出〔去設定〕", [hid, none].every((a) => !texts(a, "label").includes("tr.ov.perf.label") && !a.some((n) => n.textContent === "tr.ov.perf.goSettings")));
+  const un = paint(bag("local", { gate: "on", perfErr: true })), uc = paint(bag("cloud", { gate: "on", perfErr: true }));
+  ok("讀不到:這台電腦那一句拿掉「雲端的」(perfUnreachLocal),雲端照舊 perfUnreach", texts(un, "pf-state").includes("tr.ov.perfUnreachLocal") && texts(uc, "pf-state").includes("tr.ov.perfUnreach") && !texts(uc, "pf-state").includes("tr.ov.perfUnreachLocal")); }
+{ const all = paint(bag("local", { gate: "on", perf: PERF })), grid = cls(all, "perf-stats")[0], stats = cls(flat(grid), "stat"), more = cls(all, "ov-mi");
+  const sv = (n) => cls(flat(n), "sv")[0], tip = (n) => cls(flat(n), "tip")[0].textContent, sub = (n) => cls(flat(n), "sub")[0].textContent;
+  ok("六格:目前回撤 −3.00%、副字「已 4 天」;獲利日比例 55%(整數、不上色)、副字 11／20;每格都有副字那一行(沒有的留空)",
+    stats.length === 6 && sv(stats[2]).textContent === "−3.00%" && sub(stats[2]) === 'tr.ov.perf.ddSince|{"n":"4"}' && sv(stats[5]).textContent === "55%" && sv(stats[5]).className === "sv"
+    && sub(stats[5]) === 'tr.ov.perf.winSub|{"w":"11","n":"20"}' && stats.every((s) => cls(flat(s), "sub").length === 1) && sub(stats[0]) === "");
+  ok("tooltip 接句:累積報酬接「已排除 2 次」;年化、Sharpe 比最大回撤短時接「只算最近 99 天」(往下取整);zh 不留空白",
+    tip(stats[0]) === 'tr.ov.perf.cumTiptr.ov.perf.excluded|{"n":"2"}' && tip(stats[3]) === 'tr.ov.perf.annTipOktr.ov.perf.window|{"n":"99"}' && tip(stats[4]) === 'tr.ov.perf.sharpeTipOktr.ov.perf.window|{"n":"99"}');
+  { const short = { ...PERF, metrics: { ...PERF.metrics, max_drawdown: met({ value: 0.08, status: "ok", window_days: 60 }), cumulative_return: met({ value: 0.05, status: "ok", excluded_anomalies: 0 }) } };
+    const st2 = cls(flat(cls(paint(bag("local", { gate: "on", perf: short })), "perf-stats")[0]), "stat");
+    ok("tooltip 接句:歷史不比每小時視窗長(最大回撤 60 天)就不接「只算最近」;沒有跳過的異動不接「已排除」", tip(st2[3]) === "tr.ov.perf.annTipOk" && tip(st2[0]) === "tr.ov.perf.cumTip", tip(st2[3])); }
+  ok("更多指標:這台電腦六個(沒有交易次數);最長回撤「18」+「天」sans;Sortino 帶原因碼、Calmar 時間不夠用 7 天那句、最差單日沒樣本那句",
+    more.length === 6 && !more.some((m) => m.textContent.includes("tr.ov.perf.trades")) && sv(more[3]).textContent === "18 tr.ov.perf.dayUnit" && cls(flat(more[3]), "dunit").length === 1
+    && tip(more[1]) === "tr.ov.perf.reason.zeroDownside" && tip(more[2]) === "tr.ov.perf.need7" && tip(more[5]) === "tr.ov.perf.noPnlDay" && sv(more[4]).textContent === "+4.00%", J(more.map((m) => m.textContent)));
+  ok("「自 MM/DD 起算」:平台起算比本機曲線第一點晚超過 1 天才出,帶 tooltip", cls(all, "ov-since").length === 1 && /tr\.ov\.perf\.since/.test(cls(all, "ov-since")[0].textContent) && cls(all, "ov-since")[0].attrs["aria-describedby"]);
+  const near = paint(bag("local", { gate: "on", perf: { ...PERF, baseline_ts: LOCAL.curve[0].ts + 3600 } }));
+  ok("「自 MM/DD 起算」:差不到 1 天不出;雲端側不出", !cls(near, "ov-since").length && !cls(paint(bag("cloud", { gate: "on", perf: PERF })), "ov-since").length);
+  const cm = cls(paint(bag("cloud", { gate: "on", perf: PERF })), "ov-mi");
+  ok("雲端側更多指標七個(交易次數在第 2 個)", cm.length === 7 && cm[1].textContent.includes("tr.ov.perf.trades"));
+  const det = cls(all, "ov-more")[0]; tracked.length = 0; det.open = true; ctx.TR.ov.more = false; det.on.toggle(); det.on.toggle(); ctx.TR.ov.more = false; det.on.toggle();
+  ok("更多指標:展開記 ov_more_open、每趟只記第一次;帶 open 重畫出來的那一下不算", J(tracked) === J(["ov_more_open"]));
+  ok("月報酬:一年一列、全年一格;11 月 +1.20% 上一階綠;留白格 aria-hidden", cls(all, "ov-mon").length === 1 && cls(all, "ov-mon-c").filter((c) => c.className.includes("pos1")).length === 2
+    && cls(all, "ov-mon-c").filter((c) => c.className.includes("blank")).every((c) => c.attrs["aria-hidden"] === "true") && all.some((n) => n.tag === "button" && n.textContent === "tr.ov.mon" && n.className.includes("label")), J(cls(all, "ov-mon-c").map((c) => c.className + "=" + c.textContent))); }
+{ const all = paint(bag("cloud", { gate: "on", perf: PERF })), tbl = cls(all, "ov-fl-tbl")[0], trs = flat(tbl).filter((n) => n.tag === "tr" && n.dataset.id);
+  const src = (i) => cls(flat(trs[i]), "src")[0].textContent;
+  ok("出入金表:新的在上;來源欄「手動 · 等另一筆」「偵測」;連接或解除連接那一列金額退一階;只有可改或可撤的列有「編輯」",
+    trs.map((r) => r.dataset.id).join() === "president:2026-12-11:0,president:2026-12-10:0,president:2026-12-09:0" && src(0) === "tr.fl.src.manual · tr.fl.pending" && src(1) === "tr.fl.src.detected"
+    && cls(flat(trs[2]), "muted").length === 1 && cls(flat(trs[0]), "ov-fl-edit").length === 1 && cls(flat(trs[1]), "ov-fl-edit").length === 1 && cls(flat(trs[2]), "ov-fl-edit").length === 0, J(trs.map((r) => r.textContent)));
+  ok("出入金表:合計列「起淨入金」只加入金出金(+5,000 − 2,801,313 TWD)、不算連接或解除連接;只有一所不出「帳戶」欄",
+    flat(tbl).some((n) => n.tag === "tfoot" && /tr\.fl\.total/.test(n.textContent) && n.textContent.includes("−2,796,313")) && !flat(tbl).some((n) => n.textContent === "tr.fl.col.acct"));
+  ok("出入金表:「新增」在 details 前面(DOM 先到它)、收起時也在;摘要「3 筆 · 淨入金」", cls(all, "ov-fl")[0].kids[0].className.includes("ov-fl-add") && cls(all, "ov-fl-sum")[0].textContent.startsWith("tr.fl.sum"));
+  const det = cls(all, "ov-fl-det")[0]; tracked.length = 0; det.open = true; ctx.TR.ov.flOpen = false; det.on.toggle(); ctx.TR.ov.flOpen = true; det.open = true; det.on.toggle();
+  ok("出入金表:用戶自己展開記 ov_flow_open;點記號替他展開(先記了 flOpen)不記", J(tracked) === J(["ov_flow_open"]));
+  const none = paint(bag("cloud", { gate: "on", perf: { ...PERF, flows: [], markable_venues: [] } })), empty = paint(bag("cloud", { gate: "on", perf: { ...PERF, flows: [] } })), old = paint(bag("cloud", { gate: "on", perf: { ...PERF, flows: null } }));
+  ok("出入金表:不能標又沒有任何一筆整塊不出;可以標但沒有任何一筆只有「出入金」三個字與「新增」;舊 api(flows null)不出",
+    !cls(none, "ov-fl").length && cls(empty, "ov-fl-empty").length === 1 && !cls(empty, "ov-fl-det").length && cls(empty, "ov-fl-add").length === 1 && !cls(old, "ov-fl").length);
+  const two = paint(bag("cloud", { gate: "on", perf: { ...PERF, markable_venues: ["president", "capital"] } }));
+  ok("帳號不只一所:表多一欄「帳戶」", flat(cls(two, "ov-fl-tbl")[0]).some((n) => n.textContent === "tr.fl.col.acct")); }
+{ const marks = (perf, series) => { ctx.TR = bag("cloud", { gate: "on", perf }); return vm.runInContext("trOvMarks(this.S)", Object.assign(ctx, { S: series })); };
+  const series = [0, 1, 2, 3].map((i) => ({ t: now - (4 - i) * 86400, v: 1 }));
+  const m = marks({ ...PERF, flows: [ROW({ ts: now - 86400 - 1200 }), ROW({ id: "president:2026-12-11:0", ts: now - 2 * 86400, adjusted: "not_flow" }), ROW({ id: "x:old", ts: now - 30 * 86400 })] }, series);
+  ok("記號:區間外的不畫;落點對到曲線上時間最近的一點;標過的是實線;字照類型、只有一所不加所名",
+    m.length === 2 && m[0].t === now - 86400 && m[0].solid === false && m[0].label === "tr.fl.type.out" && m[1].solid === true && m[1].label === "tr.fl.type.notFlow");
+  const m2 = marks({ ...PERF, markable_venues: ["president", "capital"], flows: [ROW({ ts: now - 86400 })] }, series);
+  ok("記號:帳號不只一所時前面加所名", /^\S+ tr\.fl\.type\.out$/.test(m2[0].label), m2[0] && m2[0].label); }
+
+// ── ③ trLoadCurve 這台電腦那一邊 ──
+(async () => {
+  const load = async (mv, perfReply) => { const seen = []; const b = bag("local", { curve: null, gate: null });
+    b.api = { env: "local", tradeEquity: async () => LOCAL, mobileViewState: async () => mv, tradePerformance: async (q) => { seen.push(q); return perfReply; }, tradeEvents: async () => ({ code: "OK", events: [] }) };
+    ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return { ov: b.ov, seen }; };
+  const on = await load({ signedIn: true, visible: true, on: true }, PERF);
+  ok("這台電腦、開關開著:帶 venue、計價幣與本機曲線的 baseline_ts(since)去問平台那一份", on.ov.gate === "on" && J(on.seen) === J([{ days: 30, currency: "TWD", venue: "president", since: LOCAL.baseline_ts }]) && on.ov.perf === PERF && on.ov.perfErr === false);
+  const offL = await load({ signedIn: true, visible: true, on: false }, PERF), lg = await load({ signedIn: false, visible: true, on: true }, PERF), err = await load(null, PERF);
+  ok("這台電腦、上傳關著／未登入／讀不到開關狀態:不打平台(perf null、perfErr false)", [offL, lg, err].every((x) => x.seen.length === 0 && x.ov.perf === null && x.ov.perfErr === false) && offL.ov.gate === "off" && lg.ov.gate === "login" && err.ov.gate === "hidden");
+  const bad = await load({ signedIn: true, visible: true, on: true }, { code: "UNREACH" });
+  ok("這台電腦、平台讀不到:perfErr true(畫面說讀不到,不本機推算)", bad.ov.perf === null && bad.ov.perfErr === true);
+  { const b = bag("cloud", { curve: null }); const seenE = []; b.api = { tradeEquity: async () => LOCAL, tradePerformance: async () => PERF, tradeEvents: async (q) => { seenE.push(q); return { code: "OK", events: [] }; } };
+    b.ov.days = "all"; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx);
+    ok("「全部」:曲線與績效送 all、事件列固定 90 天;雲端 gate 恆 on", J(seenE) === '[{"days":90}]' && b.ov.gate === "on" && b.ov.perf === PERF); }
+  // 原文:重畫判準、登入／開關換了就重讀、小框開著不重畫、寫入走 flowSend 帶 since
+  const po = cutF("trPaintOver");
+  ok("trPaintOver:登入／上傳開關換了就把 at 歸零(不等 60 秒);小框開著不重畫;重畫判準吃 gate／更多指標／出入金表展開／選中",
+    /const auth = trOvAuthSig\(\); if \(TR\.ov\.auth !== auth\) \{ TR\.ov\.auth = auth; TR\.ov\.at = 0; \}/.test(po) && /if \(trFlPopOpen\(\)\) return;/.test(po) && /TR\.ov\.gate, TR\.ov\.more, TR\.ov\.flOpen, TR\.ov\.sel,/.test(po));
+  ok("寫入:小框存檔走 S.api.flowSend 並帶本機起算點(雲端由主行程丟掉);成功先記埋點再重讀績效", /res = await S\.api\.flowSend\(op, \{ \.\.\.body, since: trOvSince\(S\) \}\);/.test(src) && /track\(\);\n\s*S\.ov\.focusFk = \{ fk, final: false \};/.test(src));
+  // ── ④ 字樣(zh 照 spec C-10、D-7 逐字;EN 由這邊先定稿、web 照抄)──
+  const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), block = (n) => S.split(`  ${n}: {`)[1].split("\n  },")[0];
+  const vals = (b) => Object.fromEntries([...b.matchAll(/^\s*("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),?$/gm)].map((m) => [JSON.parse(m[1]), JSON.parse(m[2])]));
+  const zh = vals(block("zh")), en = vals(block("en"));
+  const SPEC = { "tr.ov.perf.cum": "累積報酬", "tr.ov.perf.curDd": "目前回撤", "tr.ov.perf.win": "獲利日比例", "tr.ov.perf.more": "更多指標", "tr.ov.perf.login": "登入看績效", "tr.ov.perf.goSettings": "去設定",
+    "tr.ov.perf.uploadOff": "上傳關著，這台電腦的績效算不出來。", "tr.ov.perfUnreachLocal": "現在讀不到組合績效，稍後會再試。", "tr.ov.perf.sinceTip": "績效從這台電腦開始上傳那天算起。",
+    "tr.ov.mon": "月報酬", "tr.ov.monTip": "每個月的報酬，已扣掉出入金。當月算到今天。", "tr.fl.notFlowBtn": "不是出入金，算進損益", "tr.fl.pendingNote": "同一時間還有一筆沒標，標完才生效。",
+    "tr.fl.changed": "這天後來又有異動，再確認一次。", "tr.fl.dayTip": "台北時間早上 8 點換日。", "tr.fl.dateTip": "早上 8 點前的出入金算前一天（台北時間）。", "tr.fl.amtTip": "同一天有入也有出，填相減後的淨額。",
+    "tr.fl.why.auto": "交易所的出入金紀錄，不能改。", "tr.fl.why.venueChange": "連接或解除連接交易所造成的，不算損益。", "tr.fl.why.paper": "模擬帳戶不能標出入金。", "tr.fl.why.range": "超過 97 天，改不了。",
+    "tr.fl.why.noAmount": "帳戶幣別換過，這筆金額算不出來。", "tr.fl.why.otherVenue": "同一段時間{v}有不能改的異動，這筆改不了。", "tr.fl.err.big": "金額比當天跳變大太多，再確認一次。", "tr.fl.err.bigAdd": "金額太大，再確認日期與金額。",
+    "tr.fl.err.fail": "現在存不了，稍後再試。", "tr.fl.err.future": "還沒到的日子不能標。", "tr.fl.err.dup": "這天已經有一筆，改那一筆就好。", "tr.fl.err.otherVenueAdd": "這天{v}有不能改的異動，這天標不了。",
+    // mv.tip 拆兩段兩個 key(tooltip 一段 ≤40 字);第二段的「；」照介面不用分號改「，」(check_shell_copy_tone)
+    "mv.tip": "每 2 分鐘上傳策略、部位與權益，只有你看得到。這台電腦的績效也靠它算。", "mv.tip2": "關掉就停止上傳，已經算好的每日績效會留著。" };
+  const bad2 = Object.entries(SPEC).filter(([k, v]) => zh[k] !== v);
+  ok("zh 照 spec 逐字(C-10、D-7,含 Wei 12-17 Q3 的 mv.tip 兩段)" + (bad2.length ? ":" + bad2.map(([k]) => k).join() : ""), !bad2.length);
+  const used = new Set([...src.matchAll(/"(tr\.(?:ov|fl)\.[A-Za-z0-9_.]+)"/g)].map((m) => m[1]));
+  const miss = [...used].filter((k) => !(k in zh) || !(k in en));
+  ok("trade.js 用到的 tr.ov.*／tr.fl.* 兩語都在" + (miss.length ? ":" + miss.join() : ""), !miss.length);
+  ok("隱私清單新增一列 priv.c.feat.23(總覽改版的九個埋點;編號接在 22 後)", !!zh["priv.c.feat.23"] && !!en["priv.c.feat.23"] && !("priv.c.feat.24" in zh) && /\["feat", 23\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
+  console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
+})();

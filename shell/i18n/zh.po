@@ -3471,24 +3471,6 @@ msgstr "紀錄還不夠畫曲線，要兩筆。主機每整點記一次。"
 msgid "tr.ov.basisNote"
 msgstr "這之前的點只算下單錢包，之後是全帳戶合計。兩段不相連。"
 
-msgid "tr.ov.flowNote"
-msgstr "曲線從最近一次資金異動畫起。累積損益不含異動金額。"
-
-msgid "tr.ov.flowTip"
-msgstr "資金異動：出入金，或連接、解除連接一個交易所。"
-
-msgid "tr.ov.flowWait"
-msgstr "最近一次資金異動之後的紀錄還不夠畫曲線，要兩筆。"
-
-msgid "tr.ov.vsStart"
-msgstr "相對區間起點"
-
-msgid "tr.ov.vsSeg"
-msgstr "相對資金異動後起點"
-
-msgid "tr.ov.vsBasis"
-msgstr "相對這一段起點"
-
 msgid "tr.ov.curveUnreach"
 msgstr "現在讀不到雲端的權益紀錄，稍後會再試。這不代表沒有紀錄。"
 
@@ -3499,7 +3481,7 @@ msgid "tr.ov.perf.gating"
 msgstr "資料累積中"
 
 msgid "tr.ov.perf.cum"
-msgstr "累積報酬（扣入金）"
+msgstr "累積報酬"
 
 msgid "tr.ov.perf.cumTip"
 msgstr "已扣掉你的入金與出金，只算策略本身的賺賠。"
@@ -3570,8 +3552,339 @@ msgstr "報酬起伏的大小，越大越震盪（年化）。出入金太密，
 msgid "tr.ov.perfUnreach"
 msgstr "現在讀不到雲端的組合績效，稍後會再試。"
 
-msgid "tr.ov.pnlAnom"
-msgstr "偵測到資金異動，跳變已自損益排除"
+# 總覽改版(spec overview-perf-and-flows-2026-12-16 C-10、D-7;trade.js trOvPerf／trOvCurve／trOvMonthly／trOvFlows)
+msgid "tr.ov.perf.excluded"
+msgstr "已排除 {n} 次資金異動的跳變。"
+
+msgid "tr.ov.perf.window"
+msgstr "只算最近 {n} 天。"
+
+msgid "tr.ov.perf.curDd"
+msgstr "目前回撤"
+
+msgid "tr.ov.perf.curDdTip"
+msgstr "現在離前一個高點多遠。0 代表正在創新高。"
+
+msgid "tr.ov.perf.ddSince"
+msgstr "已 {n} 天"
+
+msgid "tr.ov.perf.ddSinceOne"
+msgstr "已 {n} 天"
+
+msgid "tr.ov.perf.win"
+msgstr "獲利日比例"
+
+msgid "tr.ov.perf.winTip"
+msgstr "有賺賠的日子裡，賺錢那幾天的占比。"
+
+msgid "tr.ov.perf.winSub"
+msgstr "{w}／{n} 天"
+
+msgid "tr.ov.perf.more"
+msgstr "更多指標"
+
+msgid "tr.ov.perf.sortino"
+msgstr "Sortino"
+
+msgid "tr.ov.perf.sortinoTip"
+msgstr "只把下跌算成波動的 Sharpe，越高越好。"
+
+msgid "tr.ov.perf.calmar"
+msgstr "Calmar"
+
+msgid "tr.ov.perf.calmarTip"
+msgstr "年化報酬除以最大回撤，越高越好。"
+
+msgid "tr.ov.perf.longest"
+msgstr "最長回撤"
+
+msgid "tr.ov.perf.longestTip"
+msgstr "從高點跌下來到再創新高，最久花了幾天。"
+
+msgid "tr.ov.perf.best"
+msgstr "最佳單日"
+
+msgid "tr.ov.perf.worst"
+msgstr "最差單日"
+
+msgid "tr.ov.perf.dayTip"
+msgstr "單一天的報酬，已扣掉出入金。"
+
+msgid "tr.ov.perf.dayUnit"
+msgstr "天"
+
+msgid "tr.ov.perf.dayUnitOne"
+msgstr "天"
+
+msgid "tr.ov.perf.need7"
+msgstr "{d}需約 7 天才顯示，目前累積中。"
+
+msgid "tr.ov.perf.accum"
+msgstr "{d}資料累積中，稍後即可顯示。"
+
+msgid "tr.ov.perf.noPnlDay"
+msgstr "{d}還沒有有賺賠的日子。"
+
+msgid "tr.ov.perf.reason.insufficientDays"
+msgstr "{d}要 5 個有賺賠的日子才顯示。"
+
+msgid "tr.ov.perf.reason.zeroDownside"
+msgstr "{d}這段期間沒有下跌，還沒有下跌波動可以拿來除。"
+
+msgid "tr.ov.perf.reason.zeroDrawdown"
+msgstr "{d}還沒有出現回撤，沒有東西可以拿來除。"
+
+msgid "tr.ov.perf.login"
+msgstr "登入看績效"
+
+msgid "tr.ov.perf.goSettings"
+msgstr "去設定"
+
+msgid "tr.ov.perf.uploadOff"
+msgstr "上傳關著，這台電腦的績效算不出來。"
+
+msgid "tr.ov.perfUnreachLocal"
+msgstr "現在讀不到組合績效，稍後會再試。"
+
+msgid "tr.ov.perf.since"
+msgstr "自 {d} 起算"
+
+msgid "tr.ov.perf.sinceTip"
+msgstr "績效從這台電腦開始上傳那天算起。"
+
+msgid "tr.ov.dd"
+msgstr "回撤"
+
+msgid "tr.ov.ddAria"
+msgstr "回撤曲線，最深 {a}，目前 {b}"
+
+msgid "tr.ov.ddRow"
+msgstr "回撤 {v}"
+
+msgid "tr.ov.mon"
+msgstr "月報酬"
+
+msgid "tr.ov.monTip"
+msgstr "每個月的報酬，已扣掉出入金。當月算到今天。"
+
+msgid "tr.ov.monYear"
+msgstr "全年"
+
+msgid "tr.ov.monAria"
+msgstr "{y} 年 {m} 月 {v}"
+
+msgid "tr.ov.monAriaYear"
+msgstr "{y} 年全年 {v}"
+
+msgid "tr.fl.title"
+msgstr "出入金"
+
+msgid "tr.fl.sum"
+msgstr "{n} 筆 · 淨入金 {amt}"
+
+msgid "tr.fl.sumN"
+msgstr "{n} 筆"
+
+msgid "tr.fl.add"
+msgstr "新增"
+
+msgid "tr.fl.addAria"
+msgstr "新增出入金"
+
+msgid "tr.fl.col.day"
+msgstr "日期"
+
+msgid "tr.fl.col.acct"
+msgstr "帳戶"
+
+msgid "tr.fl.col.type"
+msgstr "類型"
+
+msgid "tr.fl.col.amt"
+msgstr "金額"
+
+msgid "tr.fl.col.src"
+msgstr "來源"
+
+msgid "tr.fl.edit"
+msgstr "編輯"
+
+msgid "tr.fl.editAria"
+msgstr "編輯 {what}"
+
+msgid "tr.fl.dayTip"
+msgstr "台北時間早上 8 點換日。"
+
+msgid "tr.fl.dayPick"
+msgstr "{d}，在圖上標出"
+
+msgid "tr.fl.type.in"
+msgstr "入金"
+
+msgid "tr.fl.type.out"
+msgstr "出金"
+
+msgid "tr.fl.type.notFlow"
+msgstr "不是出入金"
+
+msgid "tr.fl.type.venueChange"
+msgstr "連接或解除連接"
+
+msgid "tr.fl.mk.jump"
+msgstr "資金異動"
+
+msgid "tr.fl.src.auto"
+msgstr "自動"
+
+msgid "tr.fl.src.detected"
+msgstr "偵測"
+
+msgid "tr.fl.src.manual"
+msgstr "手動"
+
+msgid "tr.fl.pending"
+msgstr "等另一筆"
+
+msgid "tr.fl.noEffect"
+msgstr "沒生效"
+
+msgid "tr.fl.total"
+msgstr "{d} 起淨入金"
+
+msgid "tr.fl.jump"
+msgstr "{d} 資金跳了 {amt}"
+
+msgid "tr.fl.hoverJump"
+msgstr "資金跳了 {amt}"
+
+msgid "tr.fl.amtIn"
+msgstr "入金金額"
+
+msgid "tr.fl.amtOut"
+msgstr "出金金額"
+
+msgid "tr.fl.pv"
+msgstr "當天損益"
+
+msgid "tr.fl.doIn"
+msgstr "標成入金"
+
+msgid "tr.fl.doOut"
+msgstr "標成出金"
+
+msgid "tr.fl.cancel"
+msgstr "取消"
+
+msgid "tr.fl.close"
+msgstr "關閉"
+
+msgid "tr.fl.notFlowBtn"
+msgstr "不是出入金，算進損益"
+
+msgid "tr.fl.doneIn"
+msgstr "{d} 已標成入金 {amt}"
+
+msgid "tr.fl.doneOut"
+msgstr "{d} 已標成出金 {amt}"
+
+msgid "tr.fl.doneNot"
+msgstr "{d} 已標成不是出入金"
+
+msgid "tr.fl.undo"
+msgstr "撤銷標記"
+
+msgid "tr.fl.pendingNote"
+msgstr "同一時間還有一筆沒標，標完才生效。"
+
+msgid "tr.fl.changed"
+msgstr "這天後來又有異動，再確認一次。"
+
+msgid "tr.fl.fact"
+msgstr "{d} {what} {amt}"
+
+msgid "tr.fl.factJump"
+msgstr "{d} 資金異動"
+
+msgid "tr.fl.acct"
+msgstr "帳戶"
+
+msgid "tr.fl.dir"
+msgstr "方向"
+
+msgid "tr.fl.date"
+msgstr "日期"
+
+msgid "tr.fl.amount"
+msgstr "金額"
+
+msgid "tr.fl.amtTip"
+msgstr "同一天有入也有出，填相減後的淨額。"
+
+msgid "tr.fl.dateTip"
+msgstr "早上 8 點前的出入金算前一天（台北時間）。"
+
+msgid "tr.fl.why.auto"
+msgstr "交易所的出入金紀錄，不能改。"
+
+msgid "tr.fl.why.venueChange"
+msgstr "連接或解除連接交易所造成的，不算損益。"
+
+msgid "tr.fl.why.paper"
+msgstr "模擬帳戶不能標出入金。"
+
+msgid "tr.fl.why.range"
+msgstr "超過 97 天，改不了。"
+
+msgid "tr.fl.why.noAmount"
+msgstr "帳戶幣別換過，這筆金額算不出來。"
+
+msgid "tr.fl.why.otherVenue"
+msgstr "同一段時間{v}有不能改的異動，這筆改不了。"
+
+msgid "tr.fl.err.big"
+msgstr "金額比當天跳變大太多，再確認一次。"
+
+msgid "tr.fl.err.bigAdd"
+msgstr "金額太大，再確認日期與金額。"
+
+msgid "tr.fl.err.range"
+msgstr "只能標最近 97 天內的日子。"
+
+msgid "tr.fl.err.noRecord"
+msgstr "這天沒有權益紀錄，標不了。"
+
+msgid "tr.fl.err.dir"
+msgstr "方向跟當天的資金變化相反，再確認一次。"
+
+msgid "tr.fl.err.auto"
+msgstr "這個帳戶的出入金是自動記的，不能改。"
+
+msgid "tr.fl.err.paper"
+msgstr "模擬帳戶不能標出入金。"
+
+msgid "tr.fl.err.notAnomaly"
+msgstr "只有系統偵測到的異動才能標成不是出入金。"
+
+msgid "tr.fl.err.venueChange"
+msgstr "連接或解除連接交易所造成的，不能標。"
+
+msgid "tr.fl.err.noAmount"
+msgstr "帳戶幣別換過，這筆金額算不出來。"
+
+msgid "tr.fl.err.otherVenue"
+msgstr "同一段時間{v}有不能改的異動，這筆改不了。"
+
+msgid "tr.fl.err.otherVenueAdd"
+msgstr "這天{v}有不能改的異動，這天標不了。"
+
+msgid "tr.fl.err.fail"
+msgstr "現在存不了，稍後再試。"
+
+msgid "tr.fl.err.future"
+msgstr "還沒到的日子不能標。"
+
+msgid "tr.fl.err.dup"
+msgstr "這天已經有一筆，改那一筆就好。"
 
 msgid "tr.ov.range"
 msgstr "區間"
@@ -4403,7 +4716,11 @@ msgstr "在手機 App 上查看這台電腦的部位"
 
 # 開關名稱的 tooltip(設定 › 連結精簡版):原本開著時開關下那一段搬進來,電腦名稱不留
 msgid "mv.tip"
-msgstr "每 2 分鐘上傳策略、部位與權益，只有你看得到。關掉就刪除伺服器上這台的資料。"
+msgstr "每 2 分鐘上傳策略、部位與權益，只有你看得到。這台電腦的績效也靠它算。"
+
+# 第二段(spec overview-perf-and-flows C-10,Wei 12-17 Q3;介面不用分號,原句的「；」改「，」)
+msgid "mv.tip2"
+msgstr "關掉就停止上傳，已經算好的每日績效會留著。"
 
 msgid "mv.appIos"
 msgstr "App Store"
@@ -14609,6 +14926,9 @@ msgstr "選擇策略：自動更新回測被擋的原因類別、按了再跑一
 # 隱私 › 用了哪些功能:CTPro 送單(feature_used ctpro_off_shown 等;值與送出點見 api openclaw/desktop_telemetry_registry.json);CTPRO_BROKERS 空時不列
 msgid "priv.c.feat.22"
 msgstr "CTPro 送單：提示有沒有出現、設定到哪一步，不含資料夾與口數"
+
+msgid "priv.c.feat.23"
+msgstr "自動下單總覽：展開更多指標、登入與去設定、調整出入金的動作類別，不含金額與日期"
 
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"

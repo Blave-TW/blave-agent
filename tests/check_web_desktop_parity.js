@@ -1541,4 +1541,19 @@ for (const lang of ["zh", "en"]) {
   const dm = /^const RP_WAIT_DELAY_MS = (\d+), RP_WAIT_MIN_MS = (\d+);$/m.exec(appSrc), wd = /^var BLAVE_WAIT_DELAY = (\d+);/m.exec(wSrc), wm = /^var BLAVE_WAIT_MIN_HOLD = (\d+);/m.exec(wSrc);
   ok("等待時機兩邊同一份:200ms 才出、出了留 300ms(電腦版 RP_WAIT_* ＝ 網頁 BLAVE_WAIT_DELAY／BLAVE_WAIT_MIN_HOLD)", !!dm && !!wd && !!wm && dm[1] === wd[1] && dm[2] === wm[1] && dm[1] === "200" && dm[2] === "300",
     JSON.stringify([dm && dm.slice(1), wd && wd[1], wm && wm[1]])); }
+// 總覽手動調整出入金(spec overview-perf-and-flows-2026-12-16 D-7 末段、B-10;P1-3):兩邊同一份的三張表——錯誤碼對句、unmarkable_reason 對句、
+// flows[].type／source 對字——電腦版先寫在 trade.js 純邏輯段(TR_FLOW_ERR／TR_FLOW_ERR_ADD／TR_FLOW_ERR_LOCAL／TR_FLOW_WHY／TR_FLOW_TYPE／TR_FLOW_SRC)。
+// 這裡先比 api openclaw/flow_marks.py 有沒有漏碼:寫入端會回的每個 422 碼都要有句子、會給的每個 unmarkable_reason 都要有原因句(api 還沒上就紅,出貨順序 api 先)。
+// web 工作頁那一半落地後,在這一段補「兩邊逐列相同」的比對
+{ const apiFm = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "flow_marks.py");
+  if (!fs.existsSync(apiFm)) ok("出入金:找得到 api openclaw/flow_marks.py(" + apiFm + ";設 BLAVE_API_DIR)", false);
+  else {
+    const fm = fs.readFileSync(apiFm, "utf8"), table = (name) => { const m = new RegExp("^const " + name + " = \\{([^}]*)\\};", "m").exec(desk); return m ? [...m[1].matchAll(/(\w+): "([^"]+)"/g)].map((x) => x[1]) : null; };
+    const st = /^STATUS = \{([\s\S]*?)\n\}/m.exec(fm), codes422 = st ? [...st[1].matchAll(/"([A-Z_]+)": 422/g)].map((x) => x[1]) : [];
+    const rc = /^_REASON_CODE = \{([\s\S]*?)\}/m.exec(fm), reasons = rc ? [...rc[1].matchAll(/"([a-z_]+)":/g)].map((x) => x[1]).concat(/"other_venue"/.test(fm) ? ["other_venue"] : []) : [];
+    const err = table("TR_FLOW_ERR"), why = table("TR_FLOW_WHY"), typ = table("TR_FLOW_TYPE"), src = table("TR_FLOW_SRC");
+    ok("出入金:api 寫入端會回的每個 422 碼,電腦版錯誤碼表都有句子(" + codes422.length + " 個)", codes422.length >= 10 && !!err && codes422.every((c) => err.includes(c)), JSON.stringify([codes422, err]));
+    ok("出入金:api 會給的每個 unmarkable_reason(六種),電腦版原因表都有、沒有多的", reasons.length === 6 && !!why && JSON.stringify(reasons.slice().sort()) === JSON.stringify(why.slice().sort()), JSON.stringify([reasons, why]));
+    ok("出入金:type 四個(另有 api 的 unknown 畫成「資金異動」)、source 三個都在 api 的回應裡", !!typ && !!src && typ.every((x) => fm.includes('"' + x + '"')) && src.every((x) => fm.includes('"' + x + '"')) && /"unknown"/.test(fm)); } }
+
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

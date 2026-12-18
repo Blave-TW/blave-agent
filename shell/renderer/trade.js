@@ -1193,6 +1193,120 @@ function trPnlSegments(pts) {
   }
   return out;
 }
+/* ── 總覽組合績效與手動調整出入金的純邏輯(spec overview-perf-and-flows-2026-12-16;tests/check_shell_ov_perf.js 切出來跑)── */
+/* 「這台電腦」側的績效區是哪一態(C-8.1 由上往下第一個成立的):login 未登入(不打端點、出〔登入看績效〕)、
+   hidden 平台旗標關著或讀不到開關狀態(整塊不畫,不出〔去設定〕——設定頁沒有那個開關)、off 上傳開關關著(一句 +〔去設定〕)、
+   on 打平台那一份。mv = 主行程 mobile-view-state 的 { visible, on, signedIn };還沒連交易所(沒有 venue／幣別)不打,同 hidden */
+function trLocalPerfGate(mv, venue, ccy) {
+  if (!mv || typeof mv !== "object") return "hidden";
+  if (mv.signedIn !== true) return "login";
+  if (mv.visible !== true) return "hidden";
+  if (mv.on !== true) return "off";
+  return venue && ccy ? "on" : "hidden";
+}
+/* 錯誤碼 → 句子 key(D-7;web 工作頁同一張,tests/check_web_desktop_parity.js 對 api flow_marks.STATUS 比漏碼)。
+   ADD 是從「新增」送的那幾種換句;LOCAL 是前端自己先擋、不送出的兩種。認不得的碼(含 TRY_AGAIN、PNL_UNAVAILABLE、
+   RATE_LIMITED、OFFLINE)一律 TR_FLOW_ERR_FAIL */
+const TR_FLOW_ERR = { AMOUNT_TOO_LARGE: "tr.fl.err.big", DAY_OUT_OF_RANGE: "tr.fl.err.range", NO_RECORD: "tr.fl.err.noRecord", DIRECTION_MISMATCH: "tr.fl.err.dir",
+  VENUE_HAS_FLOWS: "tr.fl.err.auto", PAPER_VENUE: "tr.fl.err.paper", NOT_ANOMALY: "tr.fl.err.notAnomaly", VENUE_CHANGE: "tr.fl.err.venueChange",
+  NO_AMOUNT: "tr.fl.err.noAmount", OTHER_VENUE_LOCKED: "tr.fl.err.otherVenue" };
+const TR_FLOW_ERR_ADD = { AMOUNT_TOO_LARGE: "tr.fl.err.bigAdd", OTHER_VENUE_LOCKED: "tr.fl.err.otherVenueAdd" };
+const TR_FLOW_ERR_LOCAL = { future: "tr.fl.err.future", dup: "tr.fl.err.dup" };
+const TR_FLOW_ERR_FAIL = "tr.fl.err.fail";
+// unmarkable_reason → 唯讀那一句(D-5.4 六句);認不得的不出原因句
+const TR_FLOW_WHY = { auto_flows: "tr.fl.why.auto", venue_change: "tr.fl.why.venueChange", paper: "tr.fl.why.paper", out_of_range: "tr.fl.why.range",
+  no_amount: "tr.fl.why.noAmount", other_venue: "tr.fl.why.otherVenue" };
+// flows[].type／source → 表上那個字(D-11);unknown(api:原幣換了、方向不知道)不在表上,畫成「資金異動」
+const TR_FLOW_TYPE = { in: "tr.fl.type.in", out: "tr.fl.type.out", not_flow: "tr.fl.type.notFlow", venue_change: "tr.fl.type.venueChange" };
+const TR_FLOW_SRC = { exchange: "tr.fl.src.auto", detected: "tr.fl.src.detected", manual: "tr.fl.src.manual" };
+const trHas = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
+function trFlowErrKey(code, add) {
+  if (add && trHas(TR_FLOW_ERR_ADD, code)) return TR_FLOW_ERR_ADD[code];
+  return trHas(TR_FLOW_ERR, code) ? TR_FLOW_ERR[code] : TR_FLOW_ERR_FAIL;
+}
+// 這一列現在要畫哪個字(類型欄與記號鈕):手動標成不是出入金的照標的;連接或解除連接、算不出金額的另外處理
+function trFlowTypeKey(row) {
+  if (row.adjusted === "not_flow") return TR_FLOW_TYPE.not_flow;
+  return trHas(TR_FLOW_TYPE, row.type) ? TR_FLOW_TYPE[row.type] : "tr.fl.mk.jump";
+}
+// 記號鈕的字:沒標過的照跳變正負;連接或解除連接、金額是 null 的寫「資金異動」(D-3)
+function trFlowMarkKey(row) {
+  if (row.adjusted === "not_flow") return TR_FLOW_TYPE.not_flow;
+  if (row.adjusted === "flow") return row.mark_direction === "in" ? TR_FLOW_TYPE.in : TR_FLOW_TYPE.out;
+  if (row.type === "venue_change" || row.amount == null) return "tr.fl.mk.jump";
+  return row.type === "in" ? TR_FLOW_TYPE.in : row.type === "out" ? TR_FLOW_TYPE.out : "tr.fl.mk.jump";
+}
+// 來源欄:標過的(改金額或新增)一律「手動」(D-6);接在後面的狀態詞 pending →「等另一筆」、標了沒生效 →「沒生效」(D-6.1)
+function trFlowSrcKey(row) { return row.adjusted !== "none" ? TR_FLOW_SRC.manual : trHas(TR_FLOW_SRC, row.source) ? TR_FLOW_SRC[row.source] : TR_FLOW_SRC.detected; }
+function trFlowStateKey(row) {
+  if (row.adjusted === "none") return null;
+  if (row.pending) return "tr.fl.pending";
+  return row.effective ? null : "tr.fl.noEffect";
+}
+/* 這一列畫面上的金額(原幣、帶號)與要不要退一階:標成出入金的寫標記金額,標成不是出入金／連接或解除連接／方向不明的
+   照寫那一下跳了多少、退一階(--ink-3)、不進合計。v = null 是算不出來 */
+function trFlowAmt(row) {
+  if (row.adjusted === "flow" && typeof row.mark_amount === "number") return { v: (row.mark_direction === "in" ? 1 : -1) * row.mark_amount, muted: false };
+  const muted = row.adjusted === "not_flow" || row.type === "venue_change" || row.type === "unknown" || row.type === "not_flow";
+  return { v: typeof row.amount === "number" && isFinite(row.amount) ? row.amount : null, muted };
+}
+// 合計(淨入金):一種幣別一列;不算出入金的兩種與算不出的不加。回 [{ ccy, v }](照幣別字母序)
+function trFlowTotals(rows) {
+  const by = {};
+  rows.forEach((r) => { const a = trFlowAmt(r); if (a.muted || a.v == null || !r.currency) return; by[r.currency] = (by[r.currency] || 0) + a.v; });
+  return Object.keys(by).sort().map((ccy) => ({ ccy, v: by[ccy] }));
+}
+/* 點開的框是哪一種(D-5):marked 已標過(撤銷看 undoable)、edit 偵測到可改、readonly 只能看。新增另外開 */
+function trFlowPopKind(row) {
+  if (row.adjusted !== "none") return "marked";
+  return row.markable && row.source === "detected" && typeof row.amount === "number" ? "edit" : "readonly";
+}
+/* 記號鈕排列(D-3):照 x 由左到右,先放線的右側 4px、超出右緣翻左;同一列跟前一顆間距不到 4 就排到第二列,兩列都放不下的
+   不畫(row −1);選中的那一顆一定畫(放第二列)。items = [{ id, x, w }] → [{ id, row, left }] */
+function trOvMarkLayout(items, W, selId) {
+  const rows = [[], []], out = [];
+  items.slice().sort((a, b) => a.x - b.x).forEach((it) => {
+    let left = it.x + 4 + it.w <= W ? it.x + 4 : it.x - 4 - it.w;
+    if (left < 0) left = 0;
+    const free = (r) => rows[r].every((o) => left >= o.r + 4 || left + it.w + 4 <= o.l);
+    let row = free(0) ? 0 : free(1) ? 1 : -1;
+    if (row < 0 && it.id === selId) row = 1;
+    if (row >= 0) rows[row].push({ l: left, r: left + it.w });
+    out.push({ id: it.id, row, left });
+  });
+  return out;
+}
+/* 月報酬的色階(C-6):|月報酬| <0.5% 不上色;0.5–2、2–4、4–6、≥6 各一階。回 "" 或 "pos1".."neg4" */
+function trOvMonCls(v) {
+  const a = Math.abs(v * 100);
+  if (!(a >= 0.5)) return "";
+  return (v > 0 ? "pos" : "neg") + (a < 2 ? 1 : a < 4 ? 2 : a < 6 ? 3 : 4);
+}
+// 月報酬格的字:兩位小數帶號(U+2212);|值| ≥100% 放不下七個字,那一格只寫一位(C-6)
+function trOvMonFmt(v) {
+  const r = Math.round(v * 10000) / 100, a = Math.abs(r), dp = a >= 100 ? 1 : 2;
+  const s = a.toFixed(dp) + "%";
+  return Number(a.toFixed(dp)) === 0 ? (0).toFixed(2) + "%" : (r > 0 ? "+" : "−") + s;
+}
+/* 月報酬表(C-6):列＝年(舊的在上、新的在下)、欄＝1–12 月。kind:val 有數字、gap 期間內沒資料(「—」)、blank 還沒開始或還沒到(留白)。
+   dim[m] = 這一欄沒有任何一年有數字(表頭退成停用字)。monthly 空 → null(整塊不出)。now = { y, m } 今天所在的月(UTC 日切) */
+function trOvMonthGrid(monthly, yearly, now) {
+  const vals = (Array.isArray(monthly) ? monthly : []).filter((x) => x && typeof x.value === "number" && isFinite(x.value));
+  if (!vals.length) return null;
+  const key = (y, m) => y * 12 + (m - 1), have = new Map(vals.map((x) => [key(x.year, x.month), x.value]));
+  const first = Math.min(...have.keys()), last = Math.max(key(now.y, now.m), ...have.keys());
+  const yv = new Map((Array.isArray(yearly) ? yearly : []).filter((x) => x && typeof x.value === "number" && isFinite(x.value)).map((x) => [x.year, x.value]));
+  const years = [], dim = Array.from({ length: 12 }, (_, i) => !vals.some((x) => x.month === i + 1));
+  for (let y = Math.floor(first / 12); y <= Math.floor(last / 12); y++) {
+    const cells = [];
+    for (let m = 1; m <= 12; m++) {
+      const k = key(y, m);
+      cells.push(have.has(k) ? { m, kind: "val", v: have.get(k) } : k > first && k <= last ? { m, kind: "gap" } : { m, kind: "blank" });
+    }
+    years.push({ year: y, cells, total: yv.has(y) ? yv.get(y) : null });
+  }
+  return { years, dim };
+}
 /* 換合約的口數換算:曝險不變——基準(口數 × 每點價值)÷ 新合約每點價值,half-up;不足一口就是 0(不自動補成 1 口——
    微台 1 口 → 大台補 1 口 → 再換回微台變 20 口,曝險放大 20 倍;Windows e2e 10-14)。畫面講「0 口(不足一口)」、讓用戶自己決定 */
 function trCtConv(basis, cv) { return basis > 0 ? Math.floor(basis / cv + 0.5) : 0; }
@@ -1934,6 +2048,7 @@ function envApi(env, host) {
       return pf && pf.code === "OK" && pf.perf && pf.perf.metrics ? { code: "OK", ...pf.perf } : { code: "UNREACH" }; };
     // 手動調整出入金(spec overview-perf-and-flows B-7):直接打 api,不走指令佇列;主行程再驗 body
     o.flowSend = (op, q) => host.flowWrite("local", op, q);
+    o.mobileViewState = () => host.mobileViewState();   // 上傳開關與平台旗標(設定 › 連結那一個):績效區要不要打、畫哪一態
     return o; }
   let last = null;
   /* 團隊主機的存檔版本(spec team-shared-host-mvp §6.1):amounts／execution 帶畫面這一份雲端狀態的 team_host.team_config_version
@@ -2185,7 +2300,7 @@ function trNewBag(env) {
     sig: {},                       // 各面板上次畫的資料指紋:沒變就不重畫(輸入框的焦點、捲動位置都留著)
     cx: { busy: false, err: null, retest: false }, unbinding: false,
     exec: { edit: null, err: null, raw: null },   // 下單方式:送出、報告還沒對上的那個值 / 一行錯誤 / TWAP 時長格裡看不懂的原字
-    ov: { mode: "equity", days: 30, curve: null, curveErr: false, perf: null, perfErr: false, ui: [], uiErr: false, geo: null, at: 0 },   // curve null = 還沒讀過;curveErr = 這一輪讀不到(不是「沒有紀錄」);perf null = 沒有這一份(這台電腦)或讀不到(看 perfErr)
+    ov: { mode: "equity", days: 30, curve: null, curveErr: false, perf: null, perfErr: false, gate: null, more: false, flOpen: false, sel: null, ui: [], uiErr: false, geo: null, at: 0 },   // curve null = 還沒讀過;curveErr = 這一輪讀不到(不是「沒有紀錄」);perf null = 沒有這一份(這台電腦)或讀不到(看 perfErr)
     bad: {},                       // 金額輸入框裡看不懂的字(name → true):有任何一格就不給儲存
     raw: {},                       // 輸入框裡打到一半 / 打錯的原字(name → 字):報告重畫時放回去,不換回上一個看得懂的值(設計稽核 B7)
     alertText: "", alertWant: null, alertSrc: null, lastSaid: null, scroll: {},
@@ -4605,7 +4720,8 @@ function trWaitStranded(r) {
 /* ── 分頁 ───────────────────────────────────────────── */
 function trSetTab(tab, focus) {
   TR.tab = tab; TR.landed = true;
-  trackFeature(TR_TAB_FEATURE[tab]);   // 每次都記:進到這一頁的落點、人切分頁、切視角後同步都是「這個分頁在他眼前」;api 每日去重,多記無妨
+  trackFeature(TR_TAB_FEATURE[tab]);
+  if (tab !== "over") TR.ov.away = true;   // 離開總覽:回來那一次重畫把「更多指標」、出入金表的展開與選中收掉(只活在這一趟;spec C-14、D-3.1)   // 每次都記:進到這一頁的落點、人切分頁、切視角後同步都是「這個分頁在他眼前」;api 每日去重,多記無妨
   if (tab !== "pos" && TR.netOpen) TR.netOpen.clear();   // 部位表的拆解展開只活在這一趟
   $("tr-tabs").querySelectorAll(".main-tab").forEach((b) => {
     const on = b.dataset.tab === tab;
@@ -7303,49 +7419,81 @@ async function trCtpUbDirectRun(S, u, rows) {
    (主行程 cloudOverview → /cloud/overview,同網頁工作頁 GET /openclaw/agent/overview 那一份);
    tradeEvents:這台電腦 = 宿主記的暫停/恢復/連接/解除,雲端 = 平台的事件流(主行程 cloudEvents → /cloud/events)。
    兩邊都沒有「未實現損益」這個數字,所以 PnL 條只有兩格(設計師裁定 8:MVP 只少不改;數字有了再放回第三格)。
-   tradePerformance:雲端 = 組合績效六格 + 平台算好的累積損益曲線(cloudPerformance → /cloud/performance,同網頁 GET /openclaw/agent/performance);
-   這台電腦沒有這一份(null,不畫那一條)。累積損益優先用平台那條(異動點的跳變已剔除),沒有才用本機推算(最後一段減首點)。 */
-const TR_RANGES = [["1D", 1], ["1W", 7], ["1M", 30], [null, 90]];
+   tradePerformance:組合績效 + 回撤圖 + 月報酬 + 出入金表 + 平台算好的累積損益曲線(雲端 cloudPerformance → /cloud/performance,同網頁
+   GET /openclaw/agent/performance;這台電腦 localPerformance → /local/performance,上傳到平台的那一台、那一所)。累積損益只讀平台那條
+   (跳變跳過、接著算),讀不到就說讀不到,不本機推算(spec overview-perf-and-flows-2026-12-16 A-6)。 */
+const TR_RANGES = [["1D", 1], ["1W", 7], ["1M", 30], [null, "all"]];   // 「全部」送 "all" = 全歷史(spec overview-perf-and-flows A-3.4)
+const TR_EV_DAYS = 90;   // 事件列固定拿 90 天,跟「全部」拆開(同上)
+// 所選區間的下限(秒);「全部」沒有下限
+function trOvFrom() { return TR.ov.days === "all" ? -Infinity : Date.now() / 1000 - TR.ov.days * 86400; }
+// 「這台電腦」那一邊(本機權益檔＋平台那份績效):只決定讀不到那一句、交易次數那一格、「自 MM/DD 起算」,畫法同一條路
+function trOvLocal() { return TR.env !== "cloud"; }
 async function trLoadCurve() {
-  const S = TR, days = S.ov.days;
+  const S = TR, days = S.ov.days, cloud = S.env === "cloud";
+  if (cloud) S.ov.gate = "on";
   // 計價幣釘住帳戶回報的那一個(雲端 api 會折成用戶在網頁選的幣;不釘的話曲線跟上面的總權益單位對不起來)
   // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種
   try { const cv = await S.api.tradeEquity({ days, currency: trWith(S, trUnit) }); if (S.ov.days !== days) return;   // 等的期間切了區間:這份是舊區間的
     S.ov.curve = cv && cv.code === "OK" ? cv : { curve: [] }; S.ov.curveErr = !cv || cv.code !== "OK"; }
   catch (_) { if (S.ov.days !== days) return; S.ov.curve = { curve: [] }; S.ov.curveErr = true; }
-  // perf null + perfErr false = 這一邊沒有這一份(這台電腦);perfErr = 這一輪讀不到
-  try { const pf = await S.api.tradePerformance({ days, currency: trWith(S, trUnit) }); if (S.ov.days !== days) return;
-    S.ov.perf = pf && pf.code === "OK" ? pf : null; S.ov.perfErr = !!pf && pf.code !== "OK"; }
+  /* 組合績效:雲端照打。這台電腦先看能不能打(未登入、平台旗標關、上傳關著都不打,spec C-8.1),能打才帶 venue 與本機權益的
+     起算點(since = 本機曲線的 baseline_ts,daemon 在裁區間之前算,切區間不變;標記也送同一個值)去問平台那一份 */
+  let q = { days, currency: trWith(S, trUnit) };
+  if (!cloud) {
+    let mv = null; try { mv = await S.api.mobileViewState(); } catch (_) { mv = null; }
+    if (S.ov.days !== days) return;
+    const venue = trWith(S, trVenueId);
+    S.ov.gate = trLocalPerfGate(mv, venue, q.currency);
+    q = { ...q, venue, since: trOvSince(S) };
+  }
+  // perfErr = 這一輪讀不到;gate 不是 on 時這一邊沒有這一份(perf null、perfErr false)
+  if (S.ov.gate !== "on") { S.ov.perf = null; S.ov.perfErr = false; }
+  else try { const pf = await S.api.tradePerformance(q); if (S.ov.days !== days) return;
+    S.ov.perf = pf && pf.code === "OK" ? pf : null; S.ov.perfErr = !pf || pf.code !== "OK"; }
   catch (_) { if (S.ov.days !== days) return; S.ov.perf = null; S.ov.perfErr = true; }
   // uiErr = 這一輪讀不到(不是「沒有事件」):畫面要說得出是哪一種
   // 事件一律拿最長那一段:「恢復／啟動」看前一筆暫停,只拿圖表範圍的話同一筆在 1D、1M 會叫不同名字(QA 0159 R4-3);畫面照樣只列範圍內的
-  try { const ev = await S.api.tradeEvents({ days: TR_RANGES[TR_RANGES.length - 1][1] }); if (S.ov.days !== days) return; S.ov.ui = ev && Array.isArray(ev.events) ? ev.events : []; S.ov.uiErr = !ev || ev.code !== "OK"; }
+  try { const ev = await S.api.tradeEvents({ days: TR_EV_DAYS }); if (S.ov.days !== days) return; S.ov.ui = ev && Array.isArray(ev.events) ? ev.events : []; S.ov.uiErr = !ev || ev.code !== "OK"; }
   catch (_) { if (S.ov.days !== days) return; S.ov.ui = []; S.ov.uiErr = true; }
   S.sig.over = null; if (TR === S && S.open && S.tab === "over") trPaintOver();
 }
+// 這台電腦的起算點(本機權益曲線第一點,秒):績效與手動調整出入金都送它;雲端沒有(主行程不送)
+function trOvSince(S) { const b = S.ov.curve && S.ov.curve.baseline_ts; return typeof b === "number" && isFinite(b) && b >= 0 ? b : undefined; }
 function trCurvePoints() {
   const raw = TR.ov.curve && Array.isArray(TR.ov.curve.curve) ? TR.ov.curve.curve : [];
   const pts = raw.filter((p) => p && typeof p.ts === "number" && isFinite(p.ts) && typeof p.equity === "number" && isFinite(p.equity))
     .map((p) => ({ t: p.ts, v: p.equity, b: p.basis || "equity" })).sort((a, b) => a.t - b.t);
-  const from = Date.now() / 1000 - TR.ov.days * 86400;
+  const from = trOvFrom();
   return pts.filter((p) => p.t >= from);
 }
 // 權益空狀態誰在記:本機要 Blave 開著,雲端是主機自己記(兩句不同的事實,不是兩種版面)
 function trOvEmptyKey() { return TR.env === "cloud" ? "tr.ov.emptyCloud" : "tr.ov.empty"; }
 function trOvBaselineKey() { return TR.env === "cloud" ? "tr.ov.emptyBaselineCloud" : "tr.ov.emptyBaseline"; }
+// 登入、上傳開關換了:不等 60 秒那一輪,下一次重畫就重讀(spec A-9:登入或打開開關後不重開就換態)。hasToken／MV 是 app.js 的
+function trOvAuthSig() {
+  const tok = typeof hasToken !== "undefined" && hasToken ? "1" : "0", mv = typeof MV !== "undefined" && MV ? [MV.signedIn, MV.visible, MV.on].map((x) => (x ? "1" : "0")).join("") : "-";
+  return tok + mv;
+}
 function trPaintOver() {
   const box = $("tr-over"), r = trReport() || {};
+  const auth = trOvAuthSig(); if (TR.ov.auth !== auth) { TR.ov.auth = auth; TR.ov.at = 0; }
+  if (TR.ov.away) { TR.ov.away = false; TR.ov.more = false; TR.ov.moreSent = false; TR.ov.flOpen = false; TR.ov.sel = null; }
   if (!TR.ov.curve || (TR.ov.at || 0) < Date.now() - 60000) { TR.ov.at = Date.now(); trLoadCurve(); }
+  // 出入金的小框開著:不重畫(框貼著的記號／列會被換掉);關框時會補畫一次
+  if (trFlPopOpen()) return;
   // 還沒選策略／金額全 0(spec-autotrade-empty §3):權益曲線、事件沒有資料時整區不畫,不印空狀態句——頁首那一句是這一頁唯一的導引
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
-  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states];
+  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states];
   if (!trShould("over", box, data)) return;
   box.textContent = "";
   box.appendChild(trOvStats());
-  box.appendChild(trOvPerf());   // 績效條:PnL 條與曲線之間(同網頁 mockup 序);沒有這一份就是空的
+  box.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
   box.appendChild(trOvCurve(z));
+  box.appendChild(trOvMonthly());   // 月報酬、出入金表:曲線之下、事件之上(spec C-3、D-3.2)
+  box.appendChild(trOvFlows());
   box.appendChild(trOvEvents(r, z));
   trEvListFocus(box);
+  trFlFocusBack(box);
 }
 function trStatCell(label, value, cls, sub, tip) {
   const c = trEl("div", "stat" + (cls.hero ? " hero" : " wide"));
@@ -7375,74 +7523,215 @@ function trOvStats() {
   grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true }, pct == null ? null : trPct(pct)));
   return grid;
 }
-/* 組合績效(照網頁 buildOvPerf):六格、表面只有指標名 + 數字,定義 / 口徑 / gating 全在 label 的 tooltip。
-   status 由平台判(ok = 顯示數字;estimate = 有數字但樣本不足,印真數字、muted;accumulating = 「資料累積中」),這裡不自算樣本門檻。
-   accumulating 帶 reason 時改口講「為什麼還沒有數字」({d} 代入該指標的定義句);estimate 的 reason 另一張表(同一個碼兩種意思)。
-   reason 是平台給的字串:只認表上有的(hasOwnProperty,"constructor" 這種撈到原型的不算),不認得就退回概括那句。 */
-const TR_PERF_REASON = { insufficient_samples: "tr.ov.perf.reason.insufficientSamples", flow_merged: "tr.ov.perf.reason.flowMerged", zero_volatility: "tr.ov.perf.reason.zeroVolatility" };
+/* 組合績效(照網頁 buildOvPerf;spec overview-perf-and-flows C 部):六格 + 「更多指標」、表面只有指標名 + 數字 + 一行副字,
+   定義 / 口徑 / gating 全在 label 的 tooltip。status 由平台判(ok = 顯示數字;estimate = 有數字但樣本不足,印真數字、muted;
+   accumulating = 「資料累積中」),這裡不自算樣本門檻。accumulating 帶 reason 時改口講「為什麼還沒有數字」({d} 代入該指標的定義句);
+   estimate 的 reason 另一張表(同一個碼兩種意思)。reason 是平台給的字串:只認表上有的(hasOwnProperty),不認得就退回概括那句。 */
+const TR_PERF_REASON = { insufficient_samples: "tr.ov.perf.reason.insufficientSamples", flow_merged: "tr.ov.perf.reason.flowMerged", zero_volatility: "tr.ov.perf.reason.zeroVolatility",
+  zero_downside: "tr.ov.perf.reason.zeroDownside", zero_drawdown: "tr.ov.perf.reason.zeroDrawdown", insufficient_days: "tr.ov.perf.reason.insufficientDays" };
 const TR_PERF_VOL_EST = { insufficient_samples: "tr.ov.perf.volEst.insufficientSamples", flow_merged: "tr.ov.perf.volEst.flowMerged" };
 const trPerfReason = (table, r) => (typeof r === "string" && Object.prototype.hasOwnProperty.call(table, r) ? t(table[r]) : null);
-// 值格式器(同網頁:正號 +、負號 U+2212、兩位小數);回 { text, cls }
+// 值格式器(同網頁:正號 +、負號 U+2212、兩位小數);回 { text, cls }。ratio = 比例(整數 %、不帶號不上色;C-11)
 function trPerfFmt(kind, v) {
   const pct = (x) => Math.abs(x * 100).toFixed(2) + "%";
-  if (kind === "pctSigned") return { text: (v > 0 ? "+" : v < 0 ? "−" : "") + pct(v), cls: v > 0 ? "pos" : v < 0 ? "neg" : "" };
+  if (kind === "pctSigned") { const z = Math.round(v * 10000) === 0; return { text: (z ? "" : v > 0 ? "+" : "−") + pct(z ? 0 : v), cls: z ? "" : v > 0 ? "pos" : "neg" }; }
   if (kind === "pct") return { text: pct(v), cls: "" };
-  if (kind === "drawdown") return v > 0 ? { text: "−" + pct(v), cls: "neg" } : { text: pct(v), cls: "" };   // 回撤是正比例,顯示為負;0 = 沒回撤(中性)
-  if (kind === "count") return { text: Math.round(v).toLocaleString("en-US"), cls: "" };
+  if (kind === "drawdown") return Math.round(v * 10000) > 0 ? { text: "−" + pct(v), cls: "neg" } : { text: pct(0), cls: "" };   // 回撤是正比例,顯示為負;0 = 沒回撤(中性)
+  if (kind === "ratio") return { text: Math.round(v * 100) + "%", cls: "" };
+  if (kind === "count" || kind === "days") return { text: Math.round(v).toLocaleString("en-US"), cls: "" };
   return { text: (v < 0 ? "−" : "") + Math.abs(v).toFixed(2), cls: "" };
 }
-function trOvPerf() {
-  const frag = document.createDocumentFragment();
-  if (!TR.ov.perf && !TR.ov.perfErr) return frag;   // 這一邊沒有這一份(這台電腦)
-  frag.appendChild(trSec(trEl("span", "label", t("tr.ov.perf.label"))));
-  if (!TR.ov.perf) { frag.appendChild(trEl("div", "pf-state", t("tr.ov.perfUnreach"))); return frag; }
-  const m = TR.ov.perf.metrics || {}, grid = trEl("div", "bt-stats ov-stats perf-stats");
-  // [名稱, metric, tipOk(met), tipGating | null, 格式, tipEstimate(met) | null]
+const trSp = () => (LANG === "zh" ? "" : " ");   // 兩句接起來:zh 不留空白、en 一個空白
+/* 一格的內容:[名稱, metric, 定義句(met), 累積中那句 | null, 格式, 估計值句(met) | null, 副字(met) | null]。
+   定義句後面接的兩句(累積報酬的「已排除 N 次」、年化那五格的「只算最近 N 天」)只在 ok 時接 */
+function trPerfCellsOf(m) {
+  const ddDays = m.max_drawdown && typeof m.max_drawdown.window_days === "number" ? m.max_drawdown.window_days : null;
+  // 年化、波動、Sharpe、Sortino、Calmar 只涵蓋每小時視窗:比最大回撤那格的天數短才講(C-10)
+  const win = (key) => (met) => { const w = met.window_days; return t(key) + (met.status === "ok" && typeof w === "number" && ddDays != null && Math.floor(w) < Math.floor(ddDays) ? trSp() + t("tr.ov.perf.window", { n: String(Math.floor(w)) }) : ""); };
+  const def = (key) => () => t(key);
+  const tmpl = (key, defKey) => t(key).split("{d}").join(t(defKey));
   const volEst = (met) => {
     const byReason = trPerfReason(TR_PERF_VOL_EST, met.reason); if (byReason) return byReason;
     const h = met.sample_hours; if (typeof h !== "number" || !isFinite(h) || h < 1) return null;   // 講不出樣本量就退回累積中:數字旁標「0 小時」是錯的標注
     return h < 48 ? t("tr.ov.perf.volTipEstHours", { n: String(Math.round(h)) }) : t("tr.ov.perf.volTipEstDays", { n: String(Math.floor(h / 24)) });   // 天數往下取整(168h 才升 ok,round 會講成「只有 7 天」)
   };
-  const cells = [
-    [t("tr.ov.perf.cum"), m.cumulative_return, () => t("tr.ov.perf.cumTip"), null, "pctSigned", null],
-    [t("tr.ov.perf.dd"), m.max_drawdown, (met) => t("tr.ov.perf.ddTipOk", { n: String(typeof met.window_days === "number" ? met.window_days : 0) }), t("tr.ov.perf.ddTipGating"), "drawdown", null],
-    [t("tr.ov.perf.ann"), m.annual_return, () => t("tr.ov.perf.annTipOk"), t("tr.ov.perf.annTipGating"), "pctSigned", null],
-    [t("tr.ov.perf.vol"), m.volatility, () => t("tr.ov.perf.volTipOk"), t("tr.ov.perf.volTipGating"), "pct", volEst],
-    [t("tr.ov.perf.sharpe"), m.sharpe, () => t("tr.ov.perf.sharpeTipOk"), t("tr.ov.perf.sharpeTipGating"), "fixed", null],
-    [t("tr.ov.perf.trades"), m.trade_count, () => t("tr.ov.perf.tradesTip"), null, "count", null],
+  const cum = (met) => t("tr.ov.perf.cumTip") + (met.status === "ok" && met.excluded_anomalies > 0 ? trSp() + t("tr.ov.perf.excluded", { n: String(met.excluded_anomalies) }) : "");
+  const ddSub = (met) => (met.status === "ok" && Math.round(met.value * 10000) > 0 && met.days >= 1 ? t(met.days === 1 ? "tr.ov.perf.ddSinceOne" : "tr.ov.perf.ddSince", { n: String(met.days) }) : null);
+  const winSub = (met) => (met.status === "ok" && met.days > 0 ? t("tr.ov.perf.winSub", { w: String(met.wins || 0), n: String(met.days) }) : null);
+  const six = [
+    [t("tr.ov.perf.cum"), m.cumulative_return, cum, null, "pctSigned", null, null],
+    [t("tr.ov.perf.dd"), m.max_drawdown, (met) => t("tr.ov.perf.ddTipOk", { n: String(typeof met.window_days === "number" ? met.window_days : 0) }), t("tr.ov.perf.ddTipGating"), "drawdown", null, null],
+    [t("tr.ov.perf.curDd"), m.current_drawdown, def("tr.ov.perf.curDdTip"), tmpl("tr.ov.perf.accum", "tr.ov.perf.curDdTip"), "drawdown", null, ddSub],
+    [t("tr.ov.perf.ann"), m.annual_return, win("tr.ov.perf.annTipOk"), t("tr.ov.perf.annTipGating"), "pctSigned", null, null],
+    [t("tr.ov.perf.sharpe"), m.sharpe, win("tr.ov.perf.sharpeTipOk"), t("tr.ov.perf.sharpeTipGating"), "fixed", null, null],
+    [t("tr.ov.perf.win"), m.win_day_ratio, def("tr.ov.perf.winTip"), tmpl("tr.ov.perf.reason.insufficientDays", "tr.ov.perf.winTip"), "ratio", null, winSub],
   ];
-  cells.forEach(([name, met0, tipOk, tipGate, kind, tipEst]) => {
-    const met = met0 && typeof met0 === "object" ? met0 : {};
-    const num = typeof met.value === "number" && isFinite(met.value), ok = met.status === "ok" && num;
-    // estimate:有數字但樣本不足;講不出「樣本多少」的指標退回累積中(寧可不顯示,不讓數字配到錯的標注)
-    const estTip = !ok && met.status === "estimate" && num && tipEst ? tipEst(met) : null;
-    const reason = trPerfReason(TR_PERF_REASON, met.reason);
-    const tip = ok ? tipOk(met) : estTip ? estTip : reason ? reason.split("{d}").join(tipOk(met)) : tipGate || tipOk(met);
-    const cell = trEl("div", "stat"), sl = trEl("div", "sl sl-tip");
-    sl.appendChild(trTipLabel("", name, tip)); cell.appendChild(sl);
-    if (ok || estTip) { const r = trPerfFmt(kind, met.value); cell.appendChild(trEl("div", "sv" + (r.cls ? " " + r.cls : "") + (estTip ? " est" : ""), r.text)); }
-    else cell.appendChild(trEl("div", "sv gating", t("tr.ov.perf.gating")));   // gating:小一號 muted「資料累積中」,不是壞值
-    grid.appendChild(cell);
-  });
+  const more = [
+    [t("tr.ov.perf.vol"), m.volatility, win("tr.ov.perf.volTipOk"), t("tr.ov.perf.volTipGating"), "pct", volEst, null],
+    [t("tr.ov.perf.trades"), m.trade_count, def("tr.ov.perf.tradesTip"), null, "count", null, null],
+    [t("tr.ov.perf.sortino"), m.sortino, win("tr.ov.perf.sortinoTip"), tmpl("tr.ov.perf.need7", "tr.ov.perf.sortinoTip"), "fixed", null, null],
+    [t("tr.ov.perf.calmar"), m.calmar, win("tr.ov.perf.calmarTip"), tmpl("tr.ov.perf.need7", "tr.ov.perf.calmarTip"), "fixed", null, null],
+    [t("tr.ov.perf.longest"), m.longest_drawdown_days, def("tr.ov.perf.longestTip"), tmpl("tr.ov.perf.accum", "tr.ov.perf.longestTip"), "days", null, null],
+    [t("tr.ov.perf.best"), m.best_day, def("tr.ov.perf.dayTip"), tmpl("tr.ov.perf.noPnlDay", "tr.ov.perf.dayTip"), "pctSigned", null, null],
+    [t("tr.ov.perf.worst"), m.worst_day, def("tr.ov.perf.dayTip"), tmpl("tr.ov.perf.noPnlDay", "tr.ov.perf.dayTip"), "pctSigned", null, null],
+  ];
+  return { six, more };
+}
+// 一格 → { label(名稱鈕 + 氣泡), sv(數字或「資料累積中」), sub(副字或 null) }
+function trPerfCell([name, met0, tipOk, tipGate, kind, tipEst, subOf]) {
+  const met = met0 && typeof met0 === "object" ? met0 : {};
+  const num = typeof met.value === "number" && isFinite(met.value), ok = met.status === "ok" && num;
+  // estimate:有數字但樣本不足;講不出「樣本多少」的指標退回累積中(寧可不顯示,不讓數字配到錯的標注)
+  const estTip = !ok && met.status === "estimate" && num && tipEst ? tipEst(met) : null;
+  const reason = trPerfReason(TR_PERF_REASON, met.reason);
+  const tip = ok ? tipOk(met) : estTip ? estTip : reason ? reason.split("{d}").join(tipOk(met)) : tipGate || tipOk(met);
+  const sl = trEl("div", "sl sl-tip"); sl.appendChild(trTipLabel("", name, tip));
+  let sv;
+  if (ok || estTip) {
+    const r = trPerfFmt(kind, met.value); sv = trEl("div", "sv" + (r.cls ? " " + r.cls : "") + (estTip ? " est" : ""), r.text);
+    if (kind === "days") sv.appendChild(trEl("span", "dunit", " " + t(Math.round(met.value) === 1 ? "tr.ov.perf.dayUnitOne" : "tr.ov.perf.dayUnit")));   // 數字 mono、「天」sans(C-11)
+  } else sv = trEl("div", "sv gating", t("tr.ov.perf.gating"));   // gating:小一號 muted「資料累積中」,不是壞值
+  return { sl, sv, sub: subOf ? subOf(met) : null };
+}
+function trOvPerf() {
+  const frag = document.createDocumentFragment(), gate = TR.ov.gate, local = trOvLocal();
+  if (gate !== "on" && gate !== "login" && gate !== "off") return frag;   // 平台旗標關著／還沒判出來:整塊不畫(連區標題)
+  const label = trEl("span", "label", t("tr.ov.perf.label"));
+  if (gate === "login") {   // 未登入:區標題旁一顆〔登入看績效〕,不打端點(C-8.1)
+    const acts = trEl("span", "pf-acts"), b = trEl("button", "pf-act ov-hit", t("tr.ov.perf.login")); b.type = "button"; b.dataset.fk = "ov-login";
+    b.addEventListener("click", () => { trackFeature("ov_perf_login"); if (typeof planSignIn === "function") planSignIn(b); });
+    acts.appendChild(b); frag.appendChild(trSec(label, acts)); return frag;
+  }
+  const P = TR.ov.perf;
+  frag.appendChild(trSec(label, P && local ? trOvSinceEl(P) : null));
+  if (gate === "off") {   // 上傳關著:一句 +〔去設定〕(開 設定 › 連結,停在那個開關)
+    const row = trEl("div", "pf-state ov-off"), b = trEl("button", "pf-act ov-hit", t("tr.ov.perf.goSettings")); b.type = "button"; b.dataset.fk = "ov-upload";
+    b.addEventListener("click", () => { trackFeature("ov_perf_upload"); trOvGoUpload(); });
+    row.append(trEl("span", "", t("tr.ov.perf.uploadOff")), b); frag.appendChild(row); return frag;
+  }
+  if (!P) { frag.appendChild(trEl("div", "pf-state", t(TR.ov.perfErr ? (local ? "tr.ov.perfUnreachLocal" : "tr.ov.perfUnreach") : "tr.loading"))); return frag; }
+  const m = P.metrics || {}, cells = trPerfCellsOf(m), grid = trEl("div", "bt-stats ov-stats perf-stats");
+  cells.six.forEach((c) => { const x = trPerfCell(c), cell = trEl("div", "stat"); cell.append(x.sl, x.sv, trEl("div", "sub", x.sub || "")); grid.appendChild(cell); });   // 每格都留一行副字的高度,六格才等高
   frag.appendChild(grid);
+  // 更多指標:原生 details(canon overlays › Accordion);展開狀態只活在這一趟(進頁收起),每趟第一次展開記一次
+  const det = trEl("details", "ov-more"), sum = trEl("summary", "", t("tr.ov.perf.more"));
+  det.open = !!TR.ov.more; det.appendChild(sum);
+  const mg = trEl("div", "ov-more-grid");
+  cells.more.filter((c) => !(local && c[1] === m.trade_count)).forEach((c) => { const x = trPerfCell(c), it = trEl("div", "ov-mi"); it.append(x.sl, x.sv); mg.appendChild(it); });   // 這台電腦沒有交易次數(Wei 裁)
+  det.appendChild(mg);
+  det.addEventListener("toggle", () => {
+    if (det.open === !!TR.ov.more) return;   // 重畫時帶著 open 建出來的那一下不算
+    TR.ov.more = det.open; TR.sig.over = null;
+    if (det.open && !TR.ov.moreSent) { TR.ov.moreSent = true; trackFeature("ov_more_open"); }
+  });
+  frag.appendChild(det);
   return frag;
 }
-/* 平台算好的累積損益(異動點的跳變已剔除、從 0 起算):{ pts: [{ t, v }], anom } 或 null(這一邊沒有 / 讀不到 → 本機推算)。
-   pnl 為 null 的點是資金異動:不畫、只用來出圖下那一句 */
+// 「自 MM/DD 起算」:平台這份的起算點比本機曲線第一點晚超過 1 天才出(C-8.1);不同年寫 YYYY/MM/DD
+function trOvSinceEl(P) {
+  const b0 = P.baseline_ts, c = TR.ov.curve && Array.isArray(TR.ov.curve.curve) ? TR.ov.curve.curve : [];
+  const first = c.reduce((a, p) => (p && typeof p.ts === "number" && p.ts < a ? p.ts : a), Infinity);
+  if (typeof b0 !== "number" || !isFinite(first) || b0 - first <= 86400) return null;
+  const d = new Date(b0 * 1000), ds = (d.getFullYear() !== new Date().getFullYear() ? d.getFullYear() + "/" : "") + trMD(d);
+  const acts = trEl("span", "pf-acts"), btn = trEl("button", "tr-tipb ov-since"); btn.type = "button"; btn.dataset.fk = "tip:ov-since";
+  const parts = t("tr.ov.perf.since", { d: "\u0001" }).split("\u0001");
+  btn.append(parts[0], trEl("span", "mono", ds), parts[1] || "");
+  const tip = trEl("span", "tip", t("tr.ov.perf.sinceTip")); tip.setAttribute("role", "tooltip"); tip.id = "tr-tip-" + (++trTipSeq);
+  btn.setAttribute("aria-describedby", tip.id); acts.append(btn, tip); return acts;
+}
+// 〔去設定〕:開 設定 › 連結(手機查看那個開關在那一類;spec 寫隱私,開關實際不在那裡),焦點停在開關上
+function trOvGoUpload() {
+  if (typeof setOpen !== "function") return;
+  setOpen().then(() => { if (typeof setCat === "function") setCat("connect"); const sw = $("mv-sw"); if (sw) sw.focus(); });
+}
+/* 平台算好的累積損益(異動點的跳變跳過、水位接續,從 0 起算):{ pts: [{ t, v }] } 或 null(這一邊沒有 / 還沒讀到 / 讀不到)。
+   不再從本機曲線推算(spec A-6) */
 function trPnlServerPoints() {
   const pc = TR.ov.perf && Array.isArray(TR.ov.perf.pnl_curve) ? TR.ov.perf.pnl_curve : null;
   if (!pc) return null;
-  const from = Date.now() / 1000 - TR.ov.days * 86400, win = pc.filter((p) => p && typeof p.ts === "number" && isFinite(p.ts) && p.ts >= from);
-  return { pts: win.filter((p) => typeof p.pnl === "number" && isFinite(p.pnl)).map((p) => ({ t: p.ts, v: p.pnl })).sort((a, b) => a.t - b.t), anom: win.some((p) => p.pnl == null) };
+  const from = trOvFrom();
+  return { pts: pc.filter((p) => p && typeof p.ts === "number" && isFinite(p.ts) && p.ts >= from && typeof p.pnl === "number" && isFinite(p.pnl)).map((p) => ({ t: p.ts, v: p.pnl })).sort((a, b) => a.t - b.t) };
+}
+/* 圖上記號與出入金表的那一份(spec B-5.1):api 有 flows 就用它;舊 api 只有 anomalies → 偵測到的異動畫成唯讀記號(沒有表) */
+function trFlRows() {
+  const P = TR.ov.perf; if (!P) return null;
+  if (Array.isArray(P.flows)) return P.flows;
+  return (Array.isArray(P.anomalies) ? P.anomalies : []).map((a, i) => ({ id: "a:" + i, day: a.day, ts: a.ts, venue: a.venue, currency: a.currency,
+    type: a.detected_as === "venue_change" ? "venue_change" : a.amount == null ? "unknown" : a.amount > 0 ? "in" : "out", source: "detected", amount: a.amount,
+    mark_amount: null, mark_direction: null, adjusted: "none", pending: false, markable: false, unmarkable_reason: null, blocked_by: null, effective: false, undoable: false, stale_reason: null }));
+}
+// 帳號接了不只一所:記號、框、hover 帶所名,表多一欄「帳戶」(D-6.1)
+function trFlMulti() {
+  const P = TR.ov.perf, rows = trFlRows() || [], vs = new Set(rows.map((r) => r.venue).filter(Boolean));
+  ((P && P.markable_venues) || []).forEach((v) => vs.add(v));
+  return vs.size > 1;
+}
+const trFlVenue = (v) => (v ? trVenueLabel(v, true) : "");
+// 金額字(原幣、千分位、兩位;負號 U+2212):TWD 整數(同總權益)
+function trFlMoney(v, ccy, signed) {
+  if (typeof v !== "number" || !isFinite(v)) return null;
+  const a = Math.abs(v), s = ccy === "TWD" ? Math.round(a).toLocaleString("en-US") : a.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const z = Number(s.replace(/,/g, "")) === 0;
+  return (signed && !z ? (v > 0 ? "+" : "−") : "") + s + (ccy ? " " + ccy : "");
+}
+// 台北日(YYYY-MM-DD,api 已照日切算好)→ 畫面的字:框的事實句 MM/DD、表上 YYYY/MM/DD
+const trFlMD = (day) => (typeof day === "string" && day.length === 10 ? day.slice(5, 7) + "/" + day.slice(8, 10) : "—");
+const trFlYMD = (day) => (typeof day === "string" && day.length === 10 ? day.replace(/-/g, "/") : "—");
+// 量字寬(記號鈕要先知道多寬才排得出列):一支離屏 canvas,sans 12px
+let trTextCtx = null;
+function trTextW(s) {
+  if (!trTextCtx) { const c = document.createElement("canvas"); trTextCtx = c.getContext ? c.getContext("2d") : null; }
+  if (!trTextCtx) return s.length * 12;
+  trTextCtx.font = "12px " + trToken("--font-sans");
+  return trTextCtx.measureText(s).width;
+}
+// 圖上的記號:區間內的每一列對到曲線上時間最近的那一點(這台電腦的曲線是本機檔的秒級時戳,平台是整點;C-7.1)
+function trOvMarks(series) {
+  const rows = trFlRows(); if (!rows || series.length < 2) return [];
+  const t0 = series[0].t, t1 = series[series.length - 1].t, multi = trFlMulti();
+  return rows.filter((r) => r.ts >= t0 - 3600 && r.ts <= t1 + 3600).map((r) => {
+    let best = t0, bd = Infinity; series.forEach((p) => { const d = Math.abs(p.t - r.ts); if (d < bd) { bd = d; best = p.t; } });
+    const label = (multi ? trFlVenue(r.venue) + " " : "") + t(trFlowMarkKey(r));
+    return { id: r.id, t: best, row: r, label, solid: r.adjusted !== "none", w: Math.ceil(trTextW(label)) + 14 };   // 左右內距各 6 + 邊 1
+  });
+}
+// hover 小卡那一列(D-6):出金 3,000,000 TWD · 手動;不是出入金 · 手動;資金跳了 …;等另一筆／沒生效接在最後
+function trFlHoverLine(r, multi) {
+  const pre = multi ? trFlVenue(r.venue) + " " : "", a = trFlowAmt(r), money = trFlMoney(a.v == null ? null : a.muted ? a.v : Math.abs(a.v), r.currency, a.muted);
+  let s;
+  if (r.adjusted === "not_flow") s = t("tr.fl.type.notFlow");
+  else if (r.type === "venue_change" || r.type === "unknown" || a.v == null) s = money ? t("tr.fl.hoverJump", { amt: money }) : t("tr.fl.mk.jump");
+  else s = t(trFlowMarkKey(r)) + " " + money;
+  const st = trFlowStateKey(r);
+  if (st) s += " · " + t(st); else if (r.adjusted !== "none") s += " · " + t("tr.fl.src.manual");
+  return pre + s;
+}
+// 回撤圖要的點:平台算好的全歷史回撤裁到主圖的時間範圍(C-7.2 暫定:兩張圖共用主圖的範圍)。<2 點 → null(不畫)
+function trOvDdPoints(series) {
+  const dc = TR.ov.perf && Array.isArray(TR.ov.perf.drawdown_curve) ? TR.ov.perf.drawdown_curve : [];
+  const t0 = series[0].t, t1 = series[series.length - 1].t;
+  const pts = dc.filter((p) => p.ts >= t0 && p.ts <= t1).map((p) => ({ t: p.ts, v: p.drawdown }));
+  return pts.length >= 2 ? pts : null;
+}
+// 圖下日期與 hover 的日期:視窗起訖不在同一年時日期部分帶年(C-7.2)
+function trOvStamp(ts, yr) {
+  if (!yr) return trStamp(ts);
+  const ms = trMs(ts); if (ms == null) return "—"; const d = new Date(ms);
+  return d.getFullYear() + "/" + trMD(d) + " " + tr2(d.getHours()) + ":" + tr2(d.getMinutes());
 }
 function trOvCurve(z) {
-  const frag = document.createDocumentFragment(), sec = trEl("div", "pf-sec");
-  const modes = trEl("span", "ov-modes"); modes.setAttribute("role", "group"); modes.setAttribute("aria-label", t("tr.ov.curve"));
-  [["equity", t("tr.ov.modeEquity")], ["pnl", t("tr.ov.modePnl")]].forEach((m) => {
-    const b = trEl("button", "rng", m[1]); b.type = "button"; b.setAttribute("aria-pressed", TR.ov.mode === m[0] ? "true" : "false");
-    b.addEventListener("click", () => { TR.ov.mode = m[0]; TR.sig.over = null; trPaintOver(); trRefocus("ov-modes", m[1]); });
-    modes.appendChild(b);
-  });
+  const frag = document.createDocumentFragment(), sec = trEl("div", "pf-sec"), perfOn = TR.ov.gate === "on";
+  // 累積損益讀平台那條;這台電腦沒有平台那份(未登入／上傳關著／平台旗標關)時只有權益(spec A-6、C-8.1),模式鈕不出
+  const isPnl = perfOn && TR.ov.mode === "pnl";
+  if (perfOn) {
+    const modes = trEl("span", "ov-modes"); modes.setAttribute("role", "group"); modes.setAttribute("aria-label", t("tr.ov.curve"));
+    [["equity", t("tr.ov.modeEquity")], ["pnl", t("tr.ov.modePnl")]].forEach((m) => {
+      const b = trEl("button", "rng", m[1]); b.type = "button"; b.setAttribute("aria-pressed", TR.ov.mode === m[0] ? "true" : "false");
+      b.addEventListener("click", () => { TR.ov.mode = m[0]; TR.sig.over = null; trPaintOver(); trRefocus("ov-modes", m[1]); });
+      modes.appendChild(b);
+    });
+    sec.appendChild(modes);
+  }
   const acts = trEl("span", "pf-acts ov-ranges"); acts.setAttribute("role", "group"); acts.setAttribute("aria-label", t("tr.ov.range"));
   TR_RANGES.forEach((x) => {
     const label = x[0] || t("tr.ov.rangeAll");
@@ -7450,68 +7739,78 @@ function trOvCurve(z) {
     b.addEventListener("click", () => { TR.ov.days = x[1]; TR.ov.at = 0; TR.sig.over = null; trPaintOver(); trRefocus("ov-ranges", label); });
     acts.appendChild(b);
   });
-  sec.append(modes, acts); frag.appendChild(sec);
+  sec.appendChild(acts); frag.appendChild(sec);
   // 還沒讀過(第一次開這一頁)/ 這一輪讀不到:各說各的,都不是「還沒有紀錄」
   if (!TR.ov.curve) { frag.appendChild(trEl("div", "pf-state", t("tr.loading"))); return frag; }
   if (TR.ov.curveErr) { frag.appendChild(trEl("div", "pf-state", t("tr.ov.curveUnreach"))); return frag; }
   const all = trCurvePoints();
-  /* basis 換了就斷:這台電腦 = 口徑換過(0.0.4 只記下單錢包,之後記全帳戶);雲端 = 平台標的資金異動(出入金 / 綁解綁一個所,
-     主行程把每個異動之後的點換一個 basis)。線在那裡斷開;累積損益只從最後一段起算,不拿兩段相減(入金不是獲利) */
+  // 這台電腦的口徑換過(0.0.4 只記下單錢包,之後記全帳戶):線在那裡斷開、圖下 basisNote。資金異動不再切段(權益畫整段,C-7.1)
   let cut = 0;
   all.forEach((p, i) => { if (i && p.b !== all[i - 1].b) cut = i; });
-  const isPnl = TR.ov.mode === "pnl", srv = isPnl ? trPnlServerPoints() : null;   // 平台那條優先;沒有才本機推算
-  /* 資金異動(換綁一個所)前後常差好幾個數量級,擠同一個 Y 軸後段會被壓成平線(Wei 0.1.28):雲端權益也只畫最後一段。
-     這台電腦的口徑換過照舊兩段並畫(basisNote 講的就是前後兩段) */
-  const flow = Array.isArray(TR.ov.curve.anomalies) && cut > 0;
-  const pts = srv ? srv.pts : isPnl || flow ? all.slice(cut) : all;
+  const srv = isPnl ? trPnlServerPoints() : null;
+  if (isPnl && !srv) { frag.appendChild(trEl("div", "pf-state", t(TR.ov.perfErr ? (trOvLocal() ? "tr.ov.perfUnreachLocal" : "tr.ov.perfUnreach") : "tr.loading"))); return frag; }   // 平台那條讀不到就說讀不到,不本機推算
+  const pts = isPnl ? srv.pts : all;
   if (z && pts.length < 2 && all.length < 2 && ((trPnlServerPoints() || {}).pts || []).length < 2) return document.createDocumentFragment();   // 另一個模式畫得出來就照舊(切換鈕要留著)
-  if (pts.length < 2) {
-    // 剛換綁、新段只有一筆:一行講清楚前面的線為什麼不見了(不疊 emptyBaseline + flowNote 兩行)
-    if (flow && !isPnl) { const st = trEl("div", "pf-state"); st.appendChild(trTipLabel("", t("tr.ov.flowWait"), t("tr.ov.flowTip"))); frag.appendChild(st); return frag; }
-    frag.appendChild(trEl("div", "pf-state", pts.length ? t(trOvBaselineKey()) : t(trOvEmptyKey())));
-    return frag;
-  }
-  const series = srv ? pts : isPnl ? pts.map((p) => ({ t: p.t, v: p.v - pts[0].v })) : pts;
-  const frame = trEl("div", "ov-frame"), canvas = trEl("canvas", "ov-canvas"), tip = trEl("div", "cv-tip");
-  const tipD = trEl("span", "d"), tipV = trEl("span", "v"), tipS = trEl("span", "d"); tip.append(tipD, tipV, tipS); tip.hidden = true;
+  if (pts.length < 2) { frag.appendChild(trEl("div", "pf-state", pts.length ? t(trOvBaselineKey()) : t(trOvEmptyKey()))); return frag; }
+  const series = pts, marks = perfOn ? trOvMarks(series) : [], dd = perfOn && TR.ov.perf ? trOvDdPoints(series) : null, multi = trFlMulti();
+  const yr = new Date(trMs(series[0].t)).getFullYear() !== new Date(trMs(series[series.length - 1].t)).getFullYear();
+  const frame = trEl("div", "ov-frame"), canvas = trEl("canvas", "ov-canvas"), tip = trEl("div", "cv-tip"), mk = trEl("div", "ov-marks");
+  const tipD = trEl("span", "d"), tipV = trEl("span", "v"); tip.append(tipD, tipV); tip.hidden = true;
   // 圖本身沒有可讀的數字:起訖值與筆數放進 label
   const first = series[0], last = series[series.length - 1];
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", t(isPnl ? "tr.ov.curveAriaPnl" : "tr.ov.curveAria", { a: trWithUnit(trFmt2(first.v, isPnl)), b: trWithUnit(trFmt2(last.v, isPnl)), n: series.length }));
-  frame.append(canvas, tip); frag.appendChild(frame);
-  // 斷在哪一種:資料自己帶 anomalies 的是平台標的資金異動,否則是這台電腦的口徑換過
-  if (flow && !isPnl) { const ft = trEl("div", "pf-foot"); ft.appendChild(trTipLabel("", t("tr.ov.flowNote"), t("tr.ov.flowTip"))); frag.appendChild(ft); }
-  else if (cut > 0 && !isPnl) frag.appendChild(trEl("div", "pf-foot", t("tr.ov.basisNote")));
-  if (srv && srv.anom) frag.appendChild(trEl("div", "pf-foot", t("tr.ov.pnlAnom")));   // 平台那條:異動點的跳變已剔除,講一句
-  requestAnimationFrame(() => trDrawCurve(canvas, series, isPnl));
-  const onTheme = () => { if (!canvas.isConnected) { window.removeEventListener("blave:theme", onTheme); return; } trDrawCurve(canvas, series, isPnl); };
+  frame.append(canvas, mk);
+  let ddc = null;
+  if (dd) {   // 回撤圖:緊貼主圖、同一個外框、同一組時間範圍與左右內距(C-7)
+    ddc = trEl("canvas", "ov-dd"); ddc.setAttribute("role", "img");
+    const cd = TR.ov.perf.metrics && TR.ov.perf.metrics.current_drawdown, deep = dd.reduce((a, p) => Math.max(a, p.v), 0);
+    ddc.setAttribute("aria-label", t("tr.ov.ddAria", { a: trPerfFmt("drawdown", deep).text, b: cd && typeof cd.value === "number" ? trPerfFmt("drawdown", cd.value).text : "—" }));
+    frame.appendChild(ddc);
+  }
+  frame.appendChild(tip); frag.appendChild(frame);
+  if (cut > 0 && !isPnl) frag.appendChild(trEl("div", "pf-foot", t("tr.ov.basisNote")));
+  const opts = { marks, sel: TR.ov.sel, noDates: !!dd, yr };
+  const draw = () => { trDrawCurve(canvas, series, isPnl, opts); if (ddc) trDrawDd(ddc, dd, TR.ov.geo, yr); };
+  const full = () => { if (!canvas.isConnected) return; opts.sel = TR.ov.sel; draw(); trOvPlaceMarks(mk, marks, multi); };
+  TR.ov.remark = full;
+  requestAnimationFrame(full);
+  const onTheme = () => { if (!canvas.isConnected) { window.removeEventListener("blave:theme", onTheme); return; } full(); };
   if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("blave:theme", onTheme);
-  /* hover(設計師 spec-desktop-ov-curve-hover-2026-09-25,照網頁 ovHover):重畫底圖再疊垂直指示線 + 線上圓點;小卡跟著點水平走、
-     垂直釘在圖框頂(不跟 y 走才不抖),只落在繪圖區 [padL, W−padR](不進右軸欄、chips 在框外碰不到),右邊放不下翻左、都放不下貼 padL */
+  /* hover(設計師 spec-desktop-ov-curve-hover-2026-09-25,照網頁 ovHover;C-7):兩張圖同一條垂直線、各一顆圓點,滑鼠在任一張上都觸發。
+     小卡:日期、數值、回撤、(資金異動那一點)出入金;垂直釘在圖框頂,只落在繪圖區,右邊放不下翻左。小框開著時不出(D-3.1) */
   trCvEscWire();
   // Esc 收掉之後游標還在圖上也不再出現,離開 canvas 才恢復(同 tipEsc 的 data-tip-off):不然手一抖下一個 mousemove 就把卡叫回來
   let quiet = false;
   const hide = () => {
     if (!canvas.isConnected || tip.hidden) return false;   // 圖被換掉:舊閉包不吃這一下 Esc
-    tip.hidden = true; trDrawCurve(canvas, series, isPnl); quiet = true;
+    tip.hidden = true; draw(); quiet = true;
     return true;
   };
-  canvas.addEventListener("mousemove", (e) => {
-    if (quiet || !TR.ov.geo) return;   // 還沒畫過(requestAnimationFrame 之前)
-    trDrawCurve(canvas, series, isPnl);   // 先重畫(清掉上一條線、幾何跟著目前尺寸)再讀 geo:canvas 剛被拉寬時第一個 mousemove 才不會畫錯位
+  const onMove = (e) => {
+    if (quiet || !TR.ov.geo || trFlPopOpen()) return;   // 還沒畫過(requestAnimationFrame 之前)/ 小框開著
+    draw();   // 先重畫(清掉上一條線、幾何跟著目前尺寸)再讀 geo:canvas 剛被拉寬時第一個 mousemove 才不會畫錯位
     const g = TR.ov.geo, x = e.offsetX; let bi = -1, bd = Infinity;
     series.forEach((p, i) => { const d = Math.abs(g.xAt(p.t) - x); if (d < bd) { bd = d; bi = i; } });
     if (bi < 0) return;
-    const p = series[bi], px = g.xAt(p.t), py = g.yAt(p.v);
+    const p = series[bi], px = g.xAt(p.t), py = g.yAt(p.v), ink = trToken("--ink-3");
     const ctx = canvas.getContext("2d");
-    ctx.strokeStyle = trToken("--border-frame"); ctx.lineWidth = 1;
+    ctx.strokeStyle = ink; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(Math.round(px) + 0.5, g.padT); ctx.lineTo(Math.round(px) + 0.5, g.padT + g.ih); ctx.stroke();
     ctx.fillStyle = trToken(isPnl ? (p.v >= 0 ? "--color-greenText" : "--color-redText") : "--color-data-1");   // 點色跟線段同色
     ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fill();
-    tipD.textContent = trStamp(p.t); tipV.textContent = trWithUnit(trFmt2(p.v, isPnl));
-    // 權益模式第三行:相對「同一個 basis 段」的起點(跨過斷點相減等於把入金算成獲利;沒有斷點時就是區間起點)
-    let s = bi; while (s > 0 && series[s - 1].b === p.b) s--;
-    tipS.hidden = isPnl; tipS.textContent = isPnl ? "" : trWithUnit(trFmt2(p.v - series[s].v, true)) + " " + t(flow ? "tr.ov.vsSeg" : s > 0 ? "tr.ov.vsBasis" : "tr.ov.vsStart");   // 資金異動 / 這台電腦口徑換過 / 沒斷點
+    // 回撤那一列:這個時間點落在回撤圖的範圍裡才出(這台電腦起算日之前留白、不出這一列)
+    let ddv = null;
+    if (ddc && TR.ov.ddGeo && p.t >= dd[0].t - 3600) {
+      let di = 0, dbest = Infinity; dd.forEach((q, i) => { const d = Math.abs(q.t - p.t); if (d < dbest) { dbest = d; di = i; } });
+      ddv = dd[di].v; const dg = TR.ov.ddGeo, dctx = ddc.getContext("2d");
+      dctx.strokeStyle = ink; dctx.lineWidth = 1; dctx.beginPath(); dctx.moveTo(Math.round(px) + 0.5, dg.padT); dctx.lineTo(Math.round(px) + 0.5, dg.padT + dg.ih); dctx.stroke();
+      dctx.fillStyle = trToken("--color-red"); dctx.beginPath(); dctx.arc(px, dg.yAt(ddv), 3, 0, Math.PI * 2); dctx.fill();
+    }
+    tipD.textContent = trOvStamp(p.t, yr); tipV.textContent = trWithUnit(trFmt2(p.v, isPnl));
+    while (tip.children.length > 2) tip.removeChild(tip.lastChild);
+    if (ddv != null) tip.appendChild(trEl("span", "d", t("tr.ov.ddRow", { v: trPerfFmt("drawdown", ddv).text })));
+    marks.filter((m) => m.t === p.t).forEach((m) => tip.appendChild(trEl("span", "d", trFlHoverLine(m.row, multi))));
     const right = g.W - g.padR;
     tip.style.maxWidth = (right - g.padL) + "px";   // 卡不得比繪圖區寬(288 欄:貼 padL 後右緣仍會探進右軸欄)
     tip.hidden = false;   // 先顯示才量得到寬
@@ -7519,9 +7818,26 @@ function trOvCurve(z) {
     let left = px + 16; if (left + tw > right) left = px - 16 - tw; if (left < g.padL) left = g.padL;
     tip.style.left = left + "px";
     trCvHide = hide;
-  });
-  canvas.addEventListener("mouseleave", () => { tip.hidden = true; trDrawCurve(canvas, series, isPnl); quiet = false; if (trCvHide === hide) trCvHide = null; });
+  };
+  const onLeave = () => { tip.hidden = true; draw(); quiet = false; if (trCvHide === hide) trCvHide = null; };
+  [canvas, ddc].filter(Boolean).forEach((c) => { c.addEventListener("mousemove", onMove); c.addEventListener("mouseleave", onLeave); });
   return frag;
+}
+/* 記號鈕(D-3):線的右側 4px、貼圖頂;疊到排第二列,兩列都放不下的只畫線不畫鈕(選中的那一顆一定畫)。真的 <button>,點了開小框。
+   幾何每次整張重畫時重排(尺寸、主題變了跟著走);hover 只重畫 canvas、不動這些鈕 */
+function trOvPlaceMarks(box, marks, multi) {
+  const g = TR.ov.geo; box.textContent = ""; if (!g || !g.layout) return;
+  const byId = new Map(marks.map((m) => [m.id, m]));
+  g.layout.filter((x) => x.row >= 0).forEach((x) => {
+    const m = byId.get(x.id); if (!m) return;
+    const r = m.row, b = trEl("button", "ov-mk" + (TR.ov.sel === m.id ? " is-sel" : ""), m.label); b.type = "button"; b.dataset.fk = "mk:" + m.id; b.dataset.id = m.id;
+    b.style.left = x.left + "px"; b.style.top = (2 + x.row * 24) + "px";
+    b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
+    b.setAttribute("aria-label", t("tr.fl.fact", { d: trFlMD(r.day) + (multi ? " " + trFlVenue(r.venue) : ""), what: t(trFlowMarkKey(r)), amt: trFlMoney(trFlowAmt(r).v == null ? null : Math.abs(trFlowAmt(r).v), r.currency) || "" }).trim());
+    b.addEventListener("click", () => trFlMarkClick(m.id, b));
+    box.appendChild(b);
+  });
+  if (TR.ov.focusFk) trFlFocusBack($("tr-over"));
 }
 // 曲線讀數卡的 Esc:模組層只掛一支(曲線每次重畫都重建,掛在 trOvCurve 裡會一次漏一支)。trCvHide = 目前顯示中那張圖的收法
 let trCvHide = null, trCvEscN = 0;
@@ -7547,7 +7863,10 @@ function trCurveRange(vs, isPnl) {
   if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
   return [lo, hi];
 }
-function trDrawCurve(canvas, pts, isPnl) {
+/* o = { marks: [{ id, t, w, solid }], sel, noDates, yr }:資金異動記號(垂直 1px --chart-cutoff;虛線 3／3 = 系統猜的、實線 = 你標的;C-7.1、D-6)
+   與記號鈕排列(trOvMarkLayout);有記號時繪圖區上緣讓出鈕列(列數 × 24 + 4,D-3)。有回撤圖時日期寫在回撤圖底下、主圖下緣收到 8(C-7) */
+function trDrawCurve(canvas, pts, isPnl, o) {
+  o = o || {};
   const W = canvas.clientWidth, H = canvas.clientHeight; if (!W || !H) return;
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
@@ -7558,19 +7877,29 @@ function trDrawCurve(canvas, pts, isPnl) {
   const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3), labels = ticks.map((v) => trFmt2(v, isPnl) || "");
   // 右軸欄寬 = 最寬刻度字 + 8,下限 72、上限四成寬(同 report-wf.js 量字的做法)
   const labelW = labels.reduce((m, s) => Math.max(m, ctx.measureText(s).width), 0);
-  const padL = 8, padR = Math.min(Math.max(72, Math.ceil(labelW) + 8), Math.floor(W * 0.4)), padT = 12, padB = 22;
+  const padL = 8, padR = Math.min(Math.max(72, Math.ceil(labelW) + 8), Math.floor(W * 0.4)), padB = o.noDates ? 8 : 22;
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
   const xAt = (tt) => padL + ((tt - t0) / Math.max(1, t1 - t0)) * (W - padL - padR);
+  const marks = o.marks || [], layout = trOvMarkLayout(marks.map((m) => ({ id: m.id, x: xAt(m.t), w: m.w })), W, o.sel);
+  const rowsUsed = layout.reduce((a, x) => Math.max(a, x.row + 1), 0), padT = marks.length ? Math.max(1, rowsUsed) * 24 + 4 : 12;
   const yAt = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
-  TR.ov.geo = { xAt, yAt, padL, padR, padT, ih: H - padT - padB, W };   // hover 疊圖與小卡定位用
+  TR.ov.geo = { xAt, yAt, padL, padR, padT, ih: H - padT - padB, W, t0, t1, layout };   // hover 疊圖、小卡定位、回撤圖對齊、記號鈕用
   ctx.fillStyle = trToken("--ink-3"); ctx.strokeStyle = trToken("--border-hairline"); ctx.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
     const y = Math.round(yAt(ticks[i])) + 0.5;
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
     ctx.fillText(labels[i], W - padR + 6, y + 4);   // +4 ≈ 12px 數字字高的一半:字的中線對格線
   }
-  ctx.fillText(trStamp(t0), padL, H - 6);
-  const endLabel = trStamp(t1); ctx.fillText(endLabel, W - padR - ctx.measureText(endLabel).width, H - 6);
+  if (!o.noDates) {
+    ctx.fillText(trOvStamp(t0, o.yr), padL, H - 6);
+    const endLabel = trOvStamp(t1, o.yr); ctx.fillText(endLabel, W - padR - ctx.measureText(endLabel).width, H - 6);
+  }
+  const cutC = trToken("--chart-cutoff");
+  marks.forEach((m) => {
+    const x = Math.round(xAt(m.t)) + 0.5;
+    ctx.save(); ctx.strokeStyle = cutC; ctx.lineWidth = 1; ctx.setLineDash(m.solid ? [] : [3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, padT + (H - padT - padB)); ctx.stroke(); ctx.restore();
+  });
   ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.lineCap = "round";
   // Blave 沒開著的時段直接連起來(Wei 09-22):不斷線、沒有孤立點;圖下也不另外講(Wei 0.1.8:這不用寫)
   if (!isPnl) {
@@ -7589,6 +7918,342 @@ function trDrawCurve(canvas, pts, isPnl) {
     ctx.strokeStyle = sg.pos ? G : Rd; ctx.beginPath();
     ctx.moveTo(xAt(sg.t0), sg.v0 === 0 && sg.cut0 ? zy : yAt(sg.v0)); ctx.lineTo(xAt(sg.t1), sg.v1 === 0 && sg.cut1 ? zy : yAt(sg.v1)); ctx.stroke();
   });
+}
+/* 回撤圖(C-7):外觀 96 = 名稱列 22 + 繪圖區 52 + 日期列 22;時間範圍與左右內距照主圖(g = 主圖的 geo)。Y:0 在上、往下是跌幅,
+   格線兩條(0 與範圍內最深處),右側標 0.00% 與 −x.xx%;線 1.5px --color-red,線到 0 之間填紅 12%(＝熱圖第一階,疊在所在面上)。
+   日期標籤只寫在這裡(主圖不寫) */
+function trDrawDd(canvas, dd, g, yr) {
+  const W = canvas.clientWidth, H = canvas.clientHeight; if (!W || !H || !g) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
+  const padT = 22, ih = H - padT - 22, deep = dd.reduce((a, p) => Math.max(a, p.v), 0);
+  const yAt = (v) => padT + (deep > 0 ? (v / deep) * ih : 0);
+  TR.ov.ddGeo = { yAt, padT, ih };
+  ctx.font = "12px " + trToken("--font-mono");
+  ctx.fillStyle = trToken("--ink-3"); ctx.strokeStyle = trToken("--border-hairline"); ctx.lineWidth = 1;
+  [[0, "0.00%"], [deep, deep > 0 ? trPerfFmt("drawdown", deep).text : null]].forEach(([v, s], i) => {
+    const y = Math.round(i ? padT + ih : padT) + 0.5;
+    ctx.beginPath(); ctx.moveTo(g.padL, y); ctx.lineTo(W - g.padR, y); ctx.stroke();
+    if (s) ctx.fillText(s, W - g.padR + 6, y + 4);
+  });
+  const e0 = trOvStamp(g.t0, yr), e1 = trOvStamp(g.t1, yr);
+  ctx.fillText(e0, g.padL, H - 6); ctx.fillText(e1, W - g.padR - ctx.measureText(e1).width, H - 6);
+  ctx.font = "12px " + trToken("--font-sans");   // 「回撤」是漢字:不進 mono
+  ctx.fillText(t("tr.ov.dd"), g.padL, padT - 6);
+  const red = trToken("--color-red");
+  ctx.beginPath(); ctx.moveTo(g.xAt(dd[0].t), padT); dd.forEach((p) => ctx.lineTo(g.xAt(p.t), yAt(p.v))); ctx.lineTo(g.xAt(dd[dd.length - 1].t), padT); ctx.closePath();
+  ctx.save(); ctx.globalAlpha = 0.12; ctx.fillStyle = red; ctx.fill(); ctx.restore();
+  ctx.strokeStyle = red; ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.beginPath(); dd.forEach((p, i) => (i ? ctx.lineTo(g.xAt(p.t), yAt(p.v)) : ctx.moveTo(g.xAt(p.t), yAt(p.v)))); ctx.stroke();
+}
+/* 月報酬(C-6):列＝年(新的在下)、欄＝1–12 月 + 全年;色階照報告熱圖 8 階,字一律 --ink。三種空格:還沒開始／還沒到 = 留白(該欄表頭退色)、
+   期間內沒資料 = 「—」、四捨五入後是 0 = 0.00% 不上色。一個月都沒有就整塊不出(連區標題)。載入後捲到最右(先露出最近的月份) */
+function trOvMonthly() {
+  const frag = document.createDocumentFragment(), P = TR.ov.perf;
+  if (TR.ov.gate !== "on" || !P) return frag;
+  const now = new Date(), grid = trOvMonthGrid(P.monthly_returns, P.yearly_returns, { y: now.getUTCFullYear(), m: now.getUTCMonth() + 1 });
+  if (!grid) return frag;
+  frag.appendChild(trSec(trTipLabel("label", t("tr.ov.mon"), t("tr.ov.monTip"))));
+  const wrap = trEl("div", "ov-mon-wrap"), tb = trEl("div", "ov-mon"); tb.setAttribute("role", "table"); tb.setAttribute("aria-label", t("tr.ov.mon"));
+  const head = trEl("div", "ov-mon-row"); head.setAttribute("role", "row");
+  const corner = trEl("div", "ov-mon-y"); corner.setAttribute("role", "columnheader"); head.appendChild(corner);
+  grid.dim.forEach((d, i) => { const h = trEl("div", "ov-mon-h mono" + (d ? " dim" : ""), String(i + 1)); h.setAttribute("role", "columnheader"); head.appendChild(h); });
+  const hy = trEl("div", "ov-mon-h", t("tr.ov.monYear")); hy.setAttribute("role", "columnheader"); head.appendChild(hy);
+  tb.appendChild(head);
+  grid.years.forEach((yr) => {
+    const row = trEl("div", "ov-mon-row"); row.setAttribute("role", "row");
+    const yc = trEl("div", "ov-mon-y mono", String(yr.year)); yc.setAttribute("role", "rowheader"); row.appendChild(yc);
+    yr.cells.forEach((c) => {
+      const cell = trEl("div", "ov-mon-c" + (c.kind === "val" ? (trOvMonCls(c.v) ? " " + trOvMonCls(c.v) : "") : " " + c.kind), c.kind === "val" ? trOvMonFmt(c.v) : c.kind === "gap" ? "—" : "");
+      cell.setAttribute("role", "cell");
+      if (c.kind === "blank") cell.setAttribute("aria-hidden", "true");
+      else cell.setAttribute("aria-label", t("tr.ov.monAria", { y: String(yr.year), m: String(c.m), v: c.kind === "val" ? trOvMonFmt(c.v) : "—" }));
+      row.appendChild(cell);
+    });
+    const tot = trEl("div", "ov-mon-c ov-mon-t" + (yr.total != null && trOvMonCls(yr.total) ? " " + trOvMonCls(yr.total) : yr.total == null ? " gap" : ""), yr.total != null ? trOvMonFmt(yr.total) : "—");
+    tot.setAttribute("role", "cell"); tot.setAttribute("aria-label", t("tr.ov.monAriaYear", { y: String(yr.year), v: yr.total != null ? trOvMonFmt(yr.total) : "—" }));
+    row.appendChild(tot); tb.appendChild(row);
+  });
+  wrap.appendChild(tb); frag.appendChild(wrap);
+  requestAnimationFrame(() => { wrap.scrollLeft = wrap.scrollWidth; });
+  return frag;
+}
+
+/* ── 出入金表與手動調整(spec overview-perf-and-flows B、D 部)─────────────────────────
+   一張表(預設收起成一行,原生 details)+ 圖上可點的記號 + 一個貼著觸發點的小框(canon overlays › 貼著控件的小確認框,帶一個輸入格的變體;
+   同每日損益頁「標記出入金」)。圖與表用 flows[].id 對應;寫入走 envApi flowSend(主行程直打 api,不經指令佇列)。
+   未登入、上傳關著、平台旗標關著的這台電腦沒有這個功能(那三態沒有績效區)。 */
+function trOvFlows() {
+  const frag = document.createDocumentFragment(), P = TR.ov.perf;
+  if (TR.ov.gate !== "on" || !P || !Array.isArray(P.flows)) return frag;   // 讀不到、載入中、舊 api:整塊不出(D-3.1)
+  const rows = P.flows.slice().sort((a, b) => b.ts - a.ts || (a.id < b.id ? -1 : 1)), venues = Array.isArray(P.markable_venues) ? P.markable_venues : [];
+  if (!rows.length && !venues.length) return frag;   // 不能標又沒有任何一筆:整塊不出
+  const multi = trFlMulti(), box = trEl("div", "ov-fl");
+  if (venues.length) {   // 「新增」在 details 前面(DOM 先到它)、排版放右邊;收起時也按得到
+    const add = trEl("button", "pf-act ov-fl-add ov-hit", t("tr.fl.add")); add.type = "button"; add.dataset.fk = "fl-add";
+    add.setAttribute("aria-label", t("tr.fl.addAria")); add.setAttribute("aria-haspopup", "dialog"); add.setAttribute("aria-expanded", "false");
+    add.addEventListener("click", () => trFlPop(null, add)); box.appendChild(add);
+  }
+  if (!rows.length) { box.appendChild(trEl("span", "ov-fl-empty", t("tr.fl.title"))); frag.appendChild(box); return frag; }
+  const det = trEl("details", "ov-fl-det"), sum = trEl("summary", "");
+  const totals = trFlowTotals(rows), money = totals.length === 1 ? trFlMoney(totals[0].v, totals[0].ccy, true) : null;
+  sum.append(trEl("span", "ov-fl-t", t("tr.fl.title")), " ");
+  const meta = trEl("span", "ov-fl-sum"); const txt = money ? t("tr.fl.sum", { n: "\u0001", amt: "\u0002" }) : t("tr.fl.sumN", { n: "\u0001" });
+  txt.split(/([\u0001\u0002])/).forEach((p) => meta.append(p === "\u0001" ? trEl("span", "mono", String(rows.length)) : p === "\u0002" ? trEl("span", "mono", money) : p));
+  sum.appendChild(meta); det.appendChild(sum); det.open = !!TR.ov.flOpen;
+  det.addEventListener("toggle", () => {
+    if (det.open === !!TR.ov.flOpen) return;   // 點記號替他展開的那一下(先記了 flOpen)、重畫帶 open 建出來的,都不算
+    TR.ov.flOpen = det.open; TR.sig.over = null;
+    if (det.open) trackFeature("ov_flow_open");
+  });
+  const editable = rows.some((r) => r.markable || r.undoable);
+  const tbl = trEl("table", "ov-fl-tbl"), thead = trEl("thead"), hr = trEl("tr");
+  const th = (node, cls) => { const c = trEl("th", cls || ""); c.scope = "col"; if (typeof node === "string") c.textContent = node; else c.appendChild(node); hr.appendChild(c); };
+  th(trTipLabel("", t("tr.fl.col.day"), t("tr.fl.dayTip")));
+  if (multi) th(t("tr.fl.col.acct"));
+  th(t("tr.fl.col.type")); th(t("tr.fl.col.amt"), "num"); th(t("tr.fl.col.src"));
+  if (editable) th(trEl("span", "sr-only", t("tr.fl.edit")));
+  thead.appendChild(hr); tbl.appendChild(thead);
+  const tbody = trEl("tbody");
+  rows.forEach((r) => {
+    const tr = trEl("tr", TR.ov.sel === r.id ? "is-sel" : ""); tr.dataset.id = r.id;
+    const a = trFlowAmt(r), st = trFlowStateKey(r);
+    const dc = trEl("td", "day"), db = trEl("button", "ov-fl-day mono", trFlYMD(r.day)); db.type = "button"; db.dataset.fk = "fd:" + r.id;
+    db.setAttribute("aria-pressed", TR.ov.sel === r.id ? "true" : "false"); db.setAttribute("aria-label", t("tr.fl.dayPick", { d: trFlYMD(r.day) }));
+    db.addEventListener("click", () => trFlPick(r.id)); dc.appendChild(db); tr.appendChild(dc);
+    if (multi) tr.appendChild(trEl("td", "acct", trFlVenue(r.venue)));
+    tr.appendChild(trEl("td", "type", t(trFlowTypeKey(r))));
+    const am = trEl("td", "num amt" + (a.muted ? " muted" : ""));
+    const ms = trFlMoney(a.v, null, true); am.append(ms == null ? "—" : ms); if (ms != null && r.currency) am.appendChild(trEl("span", "ccy", r.currency));
+    tr.appendChild(am);
+    tr.appendChild(trEl("td", "src", t(trFlowSrcKey(r)) + (st ? " · " + t(st) : "")));
+    if (editable) {
+      const ec = trEl("td", "ed");
+      if (r.markable || r.undoable) {
+        const eb = trEl("button", "ov-fl-edit", t("tr.fl.edit")); eb.type = "button"; eb.dataset.fk = "fe:" + r.id;
+        eb.setAttribute("aria-label", t("tr.fl.editAria", { what: trFlYMD(r.day) + " " + t(trFlowTypeKey(r)) + (ms ? " " + ms + (r.currency ? " " + r.currency : "") : "") }));
+        eb.setAttribute("aria-haspopup", "dialog"); eb.setAttribute("aria-expanded", "false");
+        eb.addEventListener("click", () => { trFlSelect(r.id); trFlPop(r, eb); });
+        ec.appendChild(eb);
+      }
+      tr.appendChild(ec);
+    }
+    tr.addEventListener("click", (e) => { if (!e.target.closest("button")) trFlPick(r.id); });   // 整列的滑鼠點擊是加值,鍵盤走日期鈕
+    tbody.appendChild(tr);
+  });
+  tbl.appendChild(tbody);
+  if (totals.length) {
+    const tf = trEl("tfoot");
+    totals.forEach((x, i) => {
+      const tr = trEl("tr", i ? "" : "first"), span = (multi ? 3 : 2);
+      const lc = trEl("td", "", t("tr.fl.total", { d: trFlYMD(P.since) })); lc.colSpan = span; tr.appendChild(lc);
+      const am = trEl("td", "num amt"); am.append(trFlMoney(x.v, null, true)); am.appendChild(trEl("span", "ccy", x.ccy)); tr.appendChild(am);
+      const rest = trEl("td", ""); rest.colSpan = editable ? 2 : 1; tr.appendChild(rest);
+      tf.appendChild(tr);
+    });
+    tbl.appendChild(tf);
+  }
+  det.appendChild(tbl); box.appendChild(det); frag.appendChild(box);
+  return frag;
+}
+// 選中一筆(圖與表同時標出;同一時間只選一筆)。只動 DOM 的 class,不重畫(小框可能正要開)
+function trFlSelect(id) {
+  TR.ov.sel = id;
+  const box = $("tr-over"); if (!box) return;
+  box.querySelectorAll(".ov-fl-tbl tbody tr").forEach((tr) => { const on = tr.dataset.id === id; tr.classList.toggle("is-sel", on); const d = tr.querySelector(".ov-fl-day"); if (d) d.setAttribute("aria-pressed", on ? "true" : "false"); });
+  box.querySelectorAll(".ov-mk").forEach((b) => b.classList.toggle("is-sel", b.dataset.id === id));
+  if (id && !box.querySelector('.ov-mk[data-id="' + id + '"]') && TR.ov.remark) TR.ov.remark();   // 放不下沒畫的那一顆:選中了一定畫
+}
+// 點表上一列(或日期鈕):那一列選中、圖上那顆變選中;圖不在畫面裡才捲回來(上方留 72)。再點一次取消、不捲(D-3.1)
+function trFlPick(id) {
+  if (TR.ov.sel === id) { trFlSelect(null); return; }
+  trFlSelect(id); trackFeature("ov_flow_pick");
+  const fr = $("tr-over") && $("tr-over").querySelector(".ov-frame"); if (!fr || !fr.getBoundingClientRect) return;
+  const rc = fr.getBoundingClientRect(), vh = window.innerHeight || 0;
+  if (rc.top < 0 || rc.bottom > vh) {
+    const sc = fr.closest(".pf") || document.scrollingElement, red = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (sc && sc.scrollBy) sc.scrollBy({ top: rc.top - 72, behavior: red ? "auto" : "smooth" });
+  }
+}
+// 點圖上的記號:只開小框、畫面不捲;表在下面自己展開、那一列標好(這次展開不記 ov_flow_open)
+function trFlMarkClick(id, btn) {
+  const row = (trFlRows() || []).find((r) => r.id === id); if (!row) return;
+  trFlSelect(id);
+  if (!TR.ov.flOpen) { TR.ov.flOpen = true; const det = $("tr-over").querySelector(".ov-fl-det"); if (det) det.open = true; }
+  trFlPop(row, btn);
+}
+// 存完或關框後把焦點放回開框的那個控件(重畫後找 data-fk;那一筆不見了就回「新增」)。markers 是 rAF 才放,放好時會再叫一次
+function trFlFocusBack(box) {
+  const f = TR.ov.focusFk; if (!f || !box) return;
+  const el = box.querySelector('[data-fk="' + f.fk + '"]') || (f.final ? box.querySelector('[data-fk="fl-add"]') || box.querySelector(".ov-fl-det summary") : null);
+  if (el) { el.focus(); TR.ov.focusFk = null; }
+}
+
+/* 小框(D-4、D-5):一次只開一個;position: fixed,開在觸發控件下方 10、左緣對齊,右邊放不下往左收到內容欄右緣 12,下方放不下翻上方。
+   Tab 困在框內、Esc 或點框外關閉(框裡的 tooltip 開著時 app.js 的 tipEsc 先收它)、焦點回觸發控件 */
+let trFlPopSt = null;
+// 存成功才記(名字寫字面:check_shell_telemetry 逐一認送出點);不帶金額、日期、帳戶
+const TR_FL_TRACK = {
+  mark: () => { trackFeature("ov_flow_mark"); },
+  none: () => { trackFeature("ov_flow_none"); },
+  add: () => { trackFeature("ov_flow_add"); },
+  undo: () => { trackFeature("ov_flow_undo"); },
+};
+function trFlPopOpen() { return !!(trFlPopSt && trFlPopSt.el.isConnected); }
+// keepFocus:焦點由呼叫端處理(存成功後等重讀、換開另一個框);noPaint:換開另一個框時不重畫(新的觸發控件會被換掉)
+function trFlPopClose(keepFocus, noPaint) {
+  const st = trFlPopSt; if (!st) return;
+  trFlPopSt = null; st.el.remove(); document.removeEventListener("mousedown", st.outside, true);
+  if (st.anchor && st.anchor.setAttribute) st.anchor.setAttribute("aria-expanded", "false");
+  if (!keepFocus) st.S.ov.focusFk = { fk: st.fk, final: true };
+  if (!noPaint && TR === st.S) trPaintOver();
+  if (!keepFocus && st.S.ov.focusFk && st.anchor && st.anchor.isConnected) { st.anchor.focus(); st.S.ov.focusFk = null; }
+}
+function trFlPlace(el, anchor) {
+  const r = anchor.getBoundingClientRect(), over = $("tr-over"), col = over ? over.getBoundingClientRect() : { right: window.innerWidth };
+  const w = el.offsetWidth, h = el.offsetHeight, vv = window.visualViewport, vh = vv ? vv.height : window.innerHeight;
+  let left = r.left; if (left + w > col.right - 12) left = Math.max(12, col.right - 12 - w);
+  let top = r.bottom + 10; if (top + h > vh - 8 && r.top - 10 - h >= 8) top = r.top - 10 - h;
+  el.style.left = Math.round(left) + "px"; el.style.top = Math.round(top) + "px";
+}
+// 框裡的字:事實句前面的日期(多所時日期後面加所名;D-5.1)
+const trFlDayLabel = (r, multi) => trFlMD(r.day) + (multi ? " " + trFlVenue(r.venue) : "");
+// 唯讀與沒生效的原因句;other_venue 寫出擋住它的那一所
+function trFlWhy(r) {
+  if (!trHas(TR_FLOW_WHY, r.unmarkable_reason)) return null;
+  return t(TR_FLOW_WHY[r.unmarkable_reason], { v: trFlVenue(r.blocked_by) });
+}
+function trFlErrText(code, add, blockedBy) { return t(trFlowErrKey(code, add), { v: trFlVenue(blockedBy) }); }
+// 輸入的金額:正數才算(千分位逗號照收);其餘 null
+function trFlNum(s) { const v = Number(String(s || "").replace(/,/g, "").trim()); return isFinite(v) && v > 0 ? v : null; }
+function trFlPop(row, anchor) {
+  if (trFlPopSt && trFlPopSt.anchor === anchor) { trFlPopClose(false); return; }   // 開著時再點同一顆 = 關框
+  if (trFlPopSt) trFlPopClose(true, true);
+  const S = TR, P = S.ov.perf || {}, multi = trFlMulti(), kind = row ? trFlowPopKind(row) : "add";
+  const el = trEl("div", "ov-pop"); el.setAttribute("role", "dialog");
+  const fk = anchor.dataset.fk || "";
+  const st = trFlPopSt = { el, anchor, fk, S, busy: false, outside: null };
+  const errEl = trEl("p", "ov-pop-err"); errEl.setAttribute("role", "alert");
+  const btn = (txt, cls, on) => { const b = trEl("button", cls, txt); b.type = "button"; b.addEventListener("click", on); return b; };
+  const close = () => trFlPopClose(false);
+  const fact = (txt) => el.appendChild(trEl("p", "ov-pop-fact", txt));
+  const note = (txt) => { if (txt) el.appendChild(trEl("p", "ov-pop-note", txt)); };
+  const execs = [];
+  const save = async (op, body, track, isAdd) => {
+    if (st.busy) return;
+    st.busy = true; el.setAttribute("aria-busy", "true"); execs.forEach((b) => { b.disabled = true; }); errEl.textContent = "";
+    let res = null;
+    try { res = await S.api.flowSend(op, { ...body, since: trOvSince(S) }); } catch (_) { res = null; }
+    if (trFlPopSt !== st) return;   // 等的期間框被關了
+    st.busy = false; el.removeAttribute("aria-busy");
+    if (res && res.ok) {
+      track();
+      S.ov.focusFk = { fk, final: false };
+      trFlPopClose(true);
+      S.ov.at = Date.now(); S.sig.over = null;
+      trLoadCurve().then(() => { if (S.ov.focusFk) { S.ov.focusFk.final = true; trFlFocusBack($("tr-over")); } });   // 不用等重算:後端是現算的
+      return;
+    }
+    execs.forEach((b) => { b.disabled = b.dataset.need === "1" && !b.dataset.ok; });
+    errEl.textContent = trFlErrText(res && res.code, isAdd, res && res.blocked_by);
+  };
+  if (kind === "edit") {   // 偵測到、還沒標:事實 + 金額(預設＝整個跳變、全選)+ 當天損益即時算 + 標成出金／入金、取消 + 不是出入金
+    const inn = row.amount > 0, label = t(inn ? "tr.fl.amtIn" : "tr.fl.amtOut");
+    el.setAttribute("aria-label", t("tr.fl.jump", { d: trFlDayLabel(row, multi), amt: trFlMoney(row.amount, row.currency, true) }));
+    fact(t("tr.fl.jump", { d: trFlDayLabel(row, multi), amt: trFlMoney(row.amount, row.currency, true) }));
+    const f = trEl("label", "ov-pop-f"), lab = trEl("span", "ov-pop-l", label), w = trEl("span", "ov-pop-in"), inp = trEl("input", "mono");
+    inp.type = "text"; inp.inputMode = "decimal"; inp.autocomplete = "off"; inp.value = String(Math.abs(row.amount));
+    w.append(inp, trEl("span", "u", row.currency || "")); f.append(lab, w); el.appendChild(f);
+    const pv = trEl("p", "ov-pop-pv"), pvv = trEl("span", "mono"); pv.setAttribute("aria-live", "polite"); pv.append(trEl("span", "", t("tr.fl.pv")), pvv); el.appendChild(pv);
+    el.appendChild(errEl);
+    const go = btn(t(inn ? "tr.fl.doIn" : "tr.fl.doOut"), "ov-pop-go", () => { const v = trFlNum(inp.value); if (v) save("mark", { venue: row.venue, day: row.day, kind: "flow", direction: inn ? "in" : "out", amount: v }, TR_FL_TRACK.mark, false); });
+    go.dataset.need = "1"; execs.push(go);
+    const upd = () => { const v = trFlNum(inp.value); go.disabled = !v || st.busy; if (v) go.dataset.ok = "1"; else delete go.dataset.ok;
+      const day = v ? row.amount - (inn ? v : -v) : null, s = day == null ? null : trFlMoney(day, row.currency, true);
+      const zero = day == null || Math.abs(day) < (row.currency === "TWD" ? 0.5 : 0.005);   // 0 不上色(同 trFlMoney 的取整)
+      pvv.textContent = s == null ? "—" : s; pvv.className = "mono" + (zero ? "" : day > 0 ? " pos" : " neg"); };
+    inp.addEventListener("input", upd); inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } });
+    upd();
+    const acts = trEl("div", "ov-pop-acts"); acts.append(go, btn(t("tr.fl.cancel"), "ov-pop-ol", close)); el.appendChild(acts);
+    const nf = btn(t("tr.fl.notFlowBtn"), "ov-pop-ol ov-pop-wide", () => save("mark", { venue: row.venue, day: row.day, kind: "not_flow" }, TR_FL_TRACK.none, false)); execs.push(nf);
+    el.appendChild(nf);
+    st.first = inp;
+  } else if (kind === "marked") {   // 已標過:已標成…;等另一筆／沒生效的原因;撤銷標記(照 undoable)、關閉
+    const d = trFlDayLabel(row, multi), a = trFlowAmt(row);
+    const head = row.adjusted === "not_flow" ? t("tr.fl.doneNot", { d }) : t(row.mark_direction === "in" ? "tr.fl.doneIn" : "tr.fl.doneOut", { d, amt: trFlMoney(a.v == null ? null : Math.abs(a.v), row.currency) || "" });
+    el.setAttribute("aria-label", head); fact(head);
+    if (row.pending) note(t("tr.fl.pendingNote"));
+    else if (!row.effective) note(row.stale_reason === "changed" ? t("tr.fl.changed") : trFlWhy(row));
+    el.appendChild(errEl);
+    const acts = trEl("div", "ov-pop-acts");
+    if (row.undoable) { const u = btn(t("tr.fl.undo"), "ov-pop-ol", () => save("unmark", { venue: row.venue, day: row.day }, TR_FL_TRACK.undo, false)); execs.push(u); acts.appendChild(u); }
+    const c = btn(t("tr.fl.close"), "ov-pop-ol", close); acts.appendChild(c); el.appendChild(acts);
+    st.first = c;
+  } else if (kind === "readonly") {   // 只能看:事實 + 一句原因 + 關閉(D-5.4)
+    const d = trFlDayLabel(row, multi), a = trFlowAmt(row);
+    const head = row.type === "venue_change" && a.v != null ? t("tr.fl.jump", { d, amt: trFlMoney(a.v, row.currency, true) })
+      : a.v == null || row.type === "unknown" ? t("tr.fl.factJump", { d }) : t("tr.fl.fact", { d, what: t(trFlowMarkKey(row)), amt: trFlMoney(Math.abs(a.v), row.currency) });
+    el.setAttribute("aria-label", head); fact(head); note(trFlWhy(row));
+    const c = btn(t("tr.fl.close"), "ov-pop-ol", close), acts = trEl("div", "ov-pop-acts"); acts.appendChild(c); el.appendChild(acts);
+    st.first = c;
+  } else {   // 新增(D-5.3):帳戶(多所才出)→ 方向 → 日期 → 金額;一天一所一筆、填淨額
+    el.setAttribute("aria-label", t("tr.fl.addAria"));
+    const vs = Array.isArray(P.markable_venues) ? P.markable_venues : [];
+    let venue = vs[0], dir = "in";
+    const seg = (items, cur, on) => { const g = trEl("div", "set-seg ov-pop-seg"); g.setAttribute("role", "group");
+      items.forEach(([v, txt]) => { const b = trEl("button", "", txt); b.type = "button"; b.setAttribute("aria-pressed", v === cur ? "true" : "false");
+        b.addEventListener("click", () => { g.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false")); on(v); }); g.appendChild(b); });
+      return g; };
+    if (vs.length > 1) {
+      const f = trEl("div", "ov-pop-f"), lab = trEl("span", "ov-pop-l", t("tr.fl.acct")); lab.id = "ov-pop-acct"; f.appendChild(lab);
+      if (vs.length <= 3) { const g = seg(vs.map((v) => [v, trFlVenue(v)]), venue, (v) => { venue = v; }); g.setAttribute("aria-labelledby", lab.id); f.appendChild(g); st.first = g.querySelector("button"); }
+      else { const sel = trEl("select", ""); vs.forEach((v) => { const o = trEl("option", "", trFlVenue(v)); o.value = v; sel.appendChild(o); }); sel.setAttribute("aria-labelledby", lab.id);
+        sel.addEventListener("change", () => { venue = sel.value; }); f.appendChild(sel); st.first = sel; }
+      el.appendChild(f);
+    }
+    const go = btn(t("tr.fl.doIn"), "ov-pop-go", () => submit()); go.dataset.need = "1"; execs.push(go);
+    const fd = trEl("div", "ov-pop-f"), dl = trEl("span", "ov-pop-l", t("tr.fl.dir")); dl.id = "ov-pop-dir"; fd.appendChild(dl);
+    const dg = seg([["in", t("tr.fl.type.in")], ["out", t("tr.fl.type.out")]], dir, (v) => { dir = v; go.textContent = t(v === "in" ? "tr.fl.doIn" : "tr.fl.doOut"); }); dg.setAttribute("aria-labelledby", dl.id);
+    fd.appendChild(dg); el.appendChild(fd);
+    const fdate = trEl("label", "ov-pop-f"), dlab = trEl("span", "ov-pop-l"); dlab.appendChild(trTipLabel("", t("tr.fl.date"), t("tr.fl.dateTip")));
+    const di = trEl("input", "mono"); di.type = "date"; if (P.markable_from) di.min = P.markable_from; if (P.markable_to) { di.max = P.markable_to; di.value = P.markable_to; }
+    fdate.append(dlab, di); el.appendChild(fdate);
+    const fa = trEl("label", "ov-pop-f"), alab = trEl("span", "ov-pop-l"); alab.appendChild(trTipLabel("", t("tr.fl.amount"), t("tr.fl.amtTip")));
+    const w = trEl("span", "ov-pop-in"), ai = trEl("input", "mono"); ai.type = "text"; ai.inputMode = "decimal"; ai.autocomplete = "off";
+    const ccyOf = (v) => { const r = (trFlRows() || []).find((x) => x.venue === v && x.currency); return r ? r.currency : (trWith(S, trUnit) || ""); };
+    const unit = trEl("span", "u", ccyOf(venue)); w.append(ai, unit); fa.append(alab, w); el.appendChild(fa);
+    el.appendChild(errEl);
+    const upd = () => { const ok = !!trFlNum(ai.value) && !!di.value; go.disabled = !ok || st.busy; if (ok) go.dataset.ok = "1"; else delete go.dataset.ok; unit.textContent = ccyOf(venue); };
+    [ai, di].forEach((x) => x.addEventListener("input", upd)); el.addEventListener("click", upd);
+    ai.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } });
+    const submit = () => {
+      const v = trFlNum(ai.value), day = di.value; if (!v || !day) return;
+      if (P.markable_to && day > P.markable_to) { errEl.textContent = t(TR_FLOW_ERR_LOCAL.future); return; }
+      if (P.markable_from && day < P.markable_from) { errEl.textContent = t("tr.fl.err.range"); return; }
+      if ((trFlRows() || []).some((r) => r.venue === venue && r.day === day)) { errEl.textContent = t(TR_FLOW_ERR_LOCAL.dup); return; }
+      save("mark", { venue, day, kind: "flow", direction: dir, amount: v }, TR_FL_TRACK.add, true);
+    };
+    upd();
+    const acts = trEl("div", "ov-pop-acts"); acts.append(go, btn(t("tr.fl.cancel"), "ov-pop-ol", close)); el.appendChild(acts);
+    if (!st.first) st.first = ai;
+  }
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.key !== "Tab") return;
+    const f = [...el.querySelectorAll("button, input, select")].filter((x) => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    const a = f[0], z = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+    else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+  });
+  st.outside = (e) => { if (!el.contains(e.target) && e.target !== anchor) close(); };
+  document.addEventListener("mousedown", st.outside, true);
+  document.body.appendChild(el);
+  anchor.setAttribute("aria-expanded", "true");
+  trFlPlace(el, anchor);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", () => { if (trFlPopSt === st) trFlPlace(el, anchor); }, { once: true });
+  const f0 = st.first; if (f0) { f0.focus(); if (f0.tagName === "INPUT" && f0.type === "text") f0.select(); }
 }
 // 機器側事件 → 兩段字(標題、後果註解)。白名單:不認得的型別不畫
 // 拒單原文 → 在地化的那一句;比不到就照舊 tr.orderFailed(原文是不可信輸入:截長、走 textContent)
@@ -8034,7 +8699,7 @@ function trCtproEvRow(body, e, back) {
 }
 function trOvEvents(r, z) {
   const frag = document.createDocumentFragment(), label = trEl("span", "label", t("tr.ov.events")); label.id = "tr-ev-label";
-  const from = Date.now() - TR.ov.days * 86400000, rows = [];
+  const from = trOvFrom() * 1000, rows = [];
   frag.appendChild(trSec(label, trOvFills(r)));
   const push = (ms, build, data) => { if (ms != null && ms >= from) rows.push({ ms, build, data }); };   // data:事件的 payload(團隊主機的操作者欄讀 actor_name)
   /* 這台電腦:從這個 app 的畫面做的動作(宿主在指令 ack 成功時記的;聊天裡做的不會有)。
