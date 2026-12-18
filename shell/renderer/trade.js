@@ -1276,6 +1276,24 @@ function trOvMarkLayout(items, W, selId) {
   });
   return out;
 }
+// 輸入的金額:正的十進位數字才算(千分位逗號照收;0、負數、0x10、1e3 這種都不算)→ 數字或 null
+function trFlNum(s) { const x = String(s == null ? "" : s).replace(/,/g, "").trim(); if (!/^\d+(\.\d+)?$/.test(x)) return null; const v = Number(x); return v > 0 ? v : null; }
+/* 改一筆偵測到的異動要送的 body(D-5.1):方向由跳變正負決定、不給選;不是出入金不帶方向與金額。金額不合 → null(不送) */
+function trFlMarkBody(row, kind, raw) {
+  if (kind === "not_flow") return { venue: row.venue, day: row.day, kind: "not_flow" };
+  const v = trFlNum(raw);
+  if (!v || typeof row.amount !== "number" || !row.amount) return null;
+  return { venue: row.venue, day: row.day, kind: "flow", direction: row.amount > 0 ? "in" : "out", amount: v };
+}
+/* 新增(D-5.3):前端先擋三種(日子還沒到、超過可調範圍、那一所那天已經有一筆)→ { err: future | range | dup } 或 { body };欄位沒填齊 → null */
+function trFlAddBody(rows, P, venue, day, dir, raw) {
+  const v = trFlNum(raw);
+  if (!v || !day || !venue) return null;
+  if (P.markable_to && day > P.markable_to) return { err: "future" };
+  if (P.markable_from && day < P.markable_from) return { err: "range" };
+  if ((rows || []).some((r) => r.venue === venue && r.day === day)) return { err: "dup" };
+  return { body: { venue, day, kind: "flow", direction: dir === "out" ? "out" : "in", amount: v } };
+}
 /* 月報酬的色階(C-6):|月報酬| <0.5% 不上色;0.5–2、2–4、4–6、≥6 各一階。回 "" 或 "pos1".."neg4" */
 function trOvMonCls(v) {
   const a = Math.abs(v * 100);
@@ -7485,6 +7503,9 @@ function trPaintOver() {
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states];
   if (!trShould("over", box, data)) return;
+  // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
+  const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
+  if (keep && !TR.ov.focusFk) TR.ov.focusFk = { fk: keep, final: false, keep: true };
   box.textContent = "";
   box.appendChild(trOvStats());
   box.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
@@ -7494,6 +7515,7 @@ function trPaintOver() {
   box.appendChild(trOvEvents(r, z));
   trEvListFocus(box);
   trFlFocusBack(box);
+  if (TR.ov.focusFk && TR.ov.focusFk.keep && !TR.ov.focusFk.fk.startsWith("mk:")) TR.ov.focusFk = null;   // 那一顆不在了:不留著等,免得之後搶焦點
 }
 function trStatCell(label, value, cls, sub, tip) {
   const c = trEl("div", "stat" + (cls.hero ? " hero" : " wide"));
@@ -7598,8 +7620,10 @@ function trOvPerf() {
   if (gate !== "on" && gate !== "login" && gate !== "off") return frag;   // 平台旗標關著／還沒判出來:整塊不畫(連區標題)
   const label = trEl("span", "label", t("tr.ov.perf.label"));
   if (gate === "login") {   // 未登入:區標題旁一顆〔登入看績效〕,不打端點(C-8.1)
-    const acts = trEl("span", "pf-acts"), b = trEl("button", "pf-act ov-hit", t("tr.ov.perf.login")); b.type = "button"; b.dataset.fk = "ov-login";
-    b.addEventListener("click", () => { trackFeature("ov_perf_login"); if (typeof planSignIn === "function") planSignIn(b); });
+    const acts = trEl("span", "pf-acts"), b = trEl("button", "pf-act ov-hit"); b.type = "button"; b.dataset.fk = "ov-login";
+    // 同設定外面其他「登入 Blave」:等待中被重畫也畫成「取消等待」、按了取消同一次(signInLabel);等待中再按是取消,不記
+    if (typeof signInLabel === "function") signInLabel(b, t("tr.ov.perf.login")); else b.textContent = t("tr.ov.perf.login");
+    b.addEventListener("click", () => { if (typeof planLoginBusy === "undefined" || !planLoginBusy) trackFeature("ov_perf_login"); if (typeof planSignIn === "function") planSignIn(b); });
     acts.appendChild(b); frag.appendChild(trSec(label, acts)); return frag;
   }
   const P = TR.ov.perf;
@@ -7839,6 +7863,7 @@ function trOvPlaceMarks(box, marks, multi) {
     box.appendChild(b);
   });
   if (TR.ov.focusFk) trFlFocusBack($("tr-over"));
+  if (TR.ov.focusFk && TR.ov.focusFk.keep) TR.ov.focusFk = null;
 }
 // 曲線讀數卡的 Esc:模組層只掛一支(曲線每次重畫都重建,掛在 trOvCurve 裡會一次漏一支)。trCvHide = 目前顯示中那張圖的收法
 let trCvHide = null, trCvEscN = 0;
@@ -8105,7 +8130,7 @@ function trFlPopOpen() { return !!(trFlPopSt && trFlPopSt.el.isConnected); }
 // keepFocus:焦點由呼叫端處理(存成功後等重讀、換開另一個框);noPaint:換開另一個框時不重畫(新的觸發控件會被換掉)
 function trFlPopClose(keepFocus, noPaint) {
   const st = trFlPopSt; if (!st) return;
-  trFlPopSt = null; st.el.remove(); document.removeEventListener("mousedown", st.outside, true);
+  trFlPopSt = null; st.el.remove(); document.removeEventListener("mousedown", st.outside, true); document.removeEventListener("scroll", st.scroll, true);
   if (st.anchor && st.anchor.setAttribute) st.anchor.setAttribute("aria-expanded", "false");
   if (!keepFocus) st.S.ov.focusFk = { fk: st.fk, final: true };
   if (!noPaint && TR === st.S) trPaintOver();
@@ -8126,8 +8151,6 @@ function trFlWhy(r) {
   return t(TR_FLOW_WHY[r.unmarkable_reason], { v: trFlVenue(r.blocked_by) });
 }
 function trFlErrText(code, add, blockedBy) { return t(trFlowErrKey(code, add), { v: trFlVenue(blockedBy) }); }
-// 輸入的金額:正數才算(千分位逗號照收);其餘 null
-function trFlNum(s) { const v = Number(String(s || "").replace(/,/g, "").trim()); return isFinite(v) && v > 0 ? v : null; }
 function trFlPop(row, anchor) {
   if (trFlPopSt && trFlPopSt.anchor === anchor) { trFlPopClose(false); return; }   // 開著時再點同一顆 = 關框
   if (trFlPopSt) trFlPopClose(true, true);
@@ -8169,7 +8192,7 @@ function trFlPop(row, anchor) {
     w.append(inp, trEl("span", "u", row.currency || "")); f.append(lab, w); el.appendChild(f);
     const pv = trEl("p", "ov-pop-pv"), pvv = trEl("span", "mono"); pv.setAttribute("aria-live", "polite"); pv.append(trEl("span", "", t("tr.fl.pv")), pvv); el.appendChild(pv);
     el.appendChild(errEl);
-    const go = btn(t(inn ? "tr.fl.doIn" : "tr.fl.doOut"), "ov-pop-go", () => { const v = trFlNum(inp.value); if (v) save("mark", { venue: row.venue, day: row.day, kind: "flow", direction: inn ? "in" : "out", amount: v }, TR_FL_TRACK.mark, false); });
+    const go = btn(t(inn ? "tr.fl.doIn" : "tr.fl.doOut"), "ov-pop-go", () => { const b = trFlMarkBody(row, "flow", inp.value); if (b) save("mark", b, TR_FL_TRACK.mark, false); });
     go.dataset.need = "1"; execs.push(go);
     const upd = () => { const v = trFlNum(inp.value); go.disabled = !v || st.busy; if (v) go.dataset.ok = "1"; else delete go.dataset.ok;
       const day = v ? row.amount - (inn ? v : -v) : null, s = day == null ? null : trFlMoney(day, row.currency, true);
@@ -8178,7 +8201,7 @@ function trFlPop(row, anchor) {
     inp.addEventListener("input", upd); inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } });
     upd();
     const acts = trEl("div", "ov-pop-acts"); acts.append(go, btn(t("tr.fl.cancel"), "ov-pop-ol", close)); el.appendChild(acts);
-    const nf = btn(t("tr.fl.notFlowBtn"), "ov-pop-ol ov-pop-wide", () => save("mark", { venue: row.venue, day: row.day, kind: "not_flow" }, TR_FL_TRACK.none, false)); execs.push(nf);
+    const nf = btn(t("tr.fl.notFlowBtn"), "ov-pop-ol ov-pop-wide", () => save("mark", trFlMarkBody(row, "not_flow"), TR_FL_TRACK.none, false)); execs.push(nf);
     el.appendChild(nf);
     st.first = inp;
   } else if (kind === "marked") {   // 已標過:已標成…;等另一筆／沒生效的原因;撤銷標記(照 undoable)、關閉
@@ -8230,11 +8253,9 @@ function trFlPop(row, anchor) {
     [ai, di].forEach((x) => x.addEventListener("input", upd)); el.addEventListener("click", upd);
     ai.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } });
     const submit = () => {
-      const v = trFlNum(ai.value), day = di.value; if (!v || !day) return;
-      if (P.markable_to && day > P.markable_to) { errEl.textContent = t(TR_FLOW_ERR_LOCAL.future); return; }
-      if (P.markable_from && day < P.markable_from) { errEl.textContent = t("tr.fl.err.range"); return; }
-      if ((trFlRows() || []).some((r) => r.venue === venue && r.day === day)) { errEl.textContent = t(TR_FLOW_ERR_LOCAL.dup); return; }
-      save("mark", { venue, day, kind: "flow", direction: dir, amount: v }, TR_FL_TRACK.add, true);
+      const r = trFlAddBody(trFlRows(), P, venue, di.value, dir, ai.value); if (!r) return;
+      if (r.err) { errEl.textContent = t(r.err === "range" ? TR_FLOW_ERR.DAY_OUT_OF_RANGE : TR_FLOW_ERR_LOCAL[r.err]); return; }
+      save("mark", r.body, TR_FL_TRACK.add, true);
     };
     upd();
     const acts = trEl("div", "ov-pop-acts"); acts.append(go, btn(t("tr.fl.cancel"), "ov-pop-ol", close)); el.appendChild(acts);
@@ -8251,6 +8272,8 @@ function trFlPop(row, anchor) {
   });
   st.outside = (e) => { if (!el.contains(e.target) && e.target !== anchor) close(); };
   document.addEventListener("mousedown", st.outside, true);
+  st.scroll = () => { if (trFlPopSt === st && anchor.isConnected) trFlPlace(el, anchor); };   // 頁面捲動時跟著觸發控件走(框是 position: fixed)
+  document.addEventListener("scroll", st.scroll, true);
   document.body.appendChild(el);
   anchor.setAttribute("aria-expanded", "true");
   trFlPlace(el, anchor);

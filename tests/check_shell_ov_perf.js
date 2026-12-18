@@ -10,7 +10,7 @@ const J = JSON.stringify;
 const R = path.join(__dirname, "..", "shell", "renderer"), src = fs.readFileSync(path.join(R, "trade.js"), "utf8");
 const cutF = (n) => { const i = src.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return (src.slice(i - 6, i) === "async " ? "async " : "") + src.slice(i, k + 1); } throw new Error("no " + n); };
 const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^(const|let) /gm, "var ");
-const P = {}; vm.runInNewContext(pure + "\nthis.x = { trLocalPerfGate, trFlowErrKey, trFlowTypeKey, trFlowMarkKey, trFlowSrcKey, trFlowStateKey, trFlowAmt, trFlowTotals, trFlowPopKind, trOvMarkLayout, trOvMonCls, trOvMonFmt, trOvMonthGrid, TR_FLOW_ERR, TR_FLOW_ERR_ADD, TR_FLOW_ERR_LOCAL, TR_FLOW_ERR_FAIL, TR_FLOW_WHY, TR_FLOW_TYPE, TR_FLOW_SRC };", P);
+const P = {}; vm.runInNewContext(pure + "\nthis.x = { trLocalPerfGate, trFlowErrKey, trFlowTypeKey, trFlowMarkKey, trFlowSrcKey, trFlowStateKey, trFlowAmt, trFlowTotals, trFlowPopKind, trOvMarkLayout, trOvMonCls, trOvMonFmt, trOvMonthGrid, trFlNum, trFlMarkBody, trFlAddBody, TR_FLOW_ERR, TR_FLOW_ERR_ADD, TR_FLOW_ERR_LOCAL, TR_FLOW_ERR_FAIL, TR_FLOW_WHY, TR_FLOW_TYPE, TR_FLOW_SRC };", P);
 const X = P.x;
 const ROW = (o = {}) => ({ id: "president:2026-12-10:0", day: "2026-12-10", ts: 1765360800, venue: "president", currency: "TWD", type: "out", source: "detected", amount: -2801313,
   mark_amount: null, mark_direction: null, adjusted: "none", pending: false, markable: true, unmarkable_reason: null, blocked_by: null, effective: false, undoable: false, stale_reason: null, ...o });
@@ -53,6 +53,18 @@ ok("月報酬格字:兩位小數帶號(U+2212);0 不帶號;|值| ≥100% 只寫�
     g.years.length === 2 && g.years[0].cells.slice(0, 9).every((c) => c.kind === "blank") && g.years[0].cells[9].kind === "val" && g.years[0].cells[10].kind === "gap" && g.years[0].cells[11].v === 0
     && g.years[1].cells[0].kind === "gap" && g.years[1].cells[1].kind === "gap" && g.years[1].cells[2].kind === "blank" && g.years[0].total === 0.012 && g.years[1].total === null
     && g.dim.filter((d) => !d).length === 2 && g.dim[9] === false && g.dim[11] === false && X.trOvMonthGrid([], [], { y: 2026, m: 1 }) === null, J(g)); }
+ok("金額輸入:正的十進位才算(千分位照收);0、負數、0x10、1e3、空白、文字都不算",
+  X.trFlNum("1,000") === 1000 && X.trFlNum(" 2801313 ") === 2801313 && X.trFlNum("12.5") === 12.5 && ["0", "-5", "0x10", "1e3", "", "abc", null, "1,0.0.1"].every((v) => X.trFlNum(v) === null));
+ok("改偵測到的那筆:方向照跳變正負(不給選)、金額照輸入;不是出入金不帶方向與金額;金額不合不送",
+  J(X.trFlMarkBody(ROW(), "flow", "3,000,000")) === J({ venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 3000000 })
+  && X.trFlMarkBody(ROW({ amount: 500 }), "flow", "500").direction === "in" && J(X.trFlMarkBody(ROW(), "not_flow")) === J({ venue: "president", day: "2026-12-10", kind: "not_flow" })
+  && X.trFlMarkBody(ROW(), "flow", "0") === null && X.trFlMarkBody(ROW({ amount: null }), "flow", "5") === null);
+{ const PP = { markable_from: "2026-09-12", markable_to: "2026-12-17" }, rows = [ROW()];
+  ok("新增:前端先擋日子還沒到、超過範圍、那天那一所已經有一筆;沒填齊不送;方向只收 in／out",
+    J(X.trFlAddBody(rows, PP, "president", "2026-12-18", "in", "5")) === '{"err":"future"}' && J(X.trFlAddBody(rows, PP, "president", "2026-09-11", "in", "5")) === '{"err":"range"}'
+    && J(X.trFlAddBody(rows, PP, "president", "2026-12-10", "in", "5")) === '{"err":"dup"}' && X.trFlAddBody(rows, PP, "president", "", "in", "5") === null && X.trFlAddBody(rows, PP, "president", "2026-12-11", "in", "x") === null
+    && J(X.trFlAddBody(rows, PP, "capital", "2026-12-10", "out", "1,200")) === J({ body: { venue: "capital", day: "2026-12-10", kind: "flow", direction: "out", amount: 1200 } })
+    && X.trFlAddBody(rows, PP, "president", "2026-12-11", "evil", "5").body.direction === "in"); }
 ok("錯誤碼表(含新增換句、前端先擋兩句)、唯讀原因六句、類型四個、來源三個都在純邏輯段(兩邊同一份的常數表;parity 另比 api 有沒有漏碼)",
   Object.keys(X.TR_FLOW_ERR).length === 10 && J(Object.keys(X.TR_FLOW_ERR_ADD)) === J(["AMOUNT_TOO_LARGE", "OTHER_VENUE_LOCKED"]) && J(Object.keys(X.TR_FLOW_ERR_LOCAL)) === J(["future", "dup"])
   && J(Object.keys(X.TR_FLOW_WHY).sort()) === J(["auto_flows", "no_amount", "other_venue", "out_of_range", "paper", "venue_change"]) && J(Object.keys(X.TR_FLOW_TYPE)) === J(["in", "out", "not_flow", "venue_change"])
