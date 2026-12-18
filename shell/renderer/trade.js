@@ -182,6 +182,9 @@ function trCtproShortRows(r) {
 }
 // 有自己句子的 ctpro_lag(不是「沒跟上」,不出五項檢查):恢復後對不上、檔案寫不進去、帳本那半的多出曝險提醒(unexplained)與手動平倉改帳(manual_short)
 const TR_CTPRO_OWN_WHY = ["recovered_short", "write_failed", "unexplained", "manual_short"];
+// 手動平倉改帳那列的附註,照機器端 lib/ctpro_route.MANUAL_STATES:重新進場只在目標真的寫進檔後才講(稽核 ctpro-b R3-2)
+const TR_CTPRO_MANUAL_NOTE = { lowered: "ctp.evManualNoteLowered", pending: "ctp.evManualNotePending", reentered: "ctp.evManualNote",
+  reentry_held: "ctp.evManualNoteHeld" };
 // CTPro 沒跟上(ctpro_lag,不是停用、不是 TR_CTPRO_OWN_WHY 那幾種——那列自己的句子講):每個商品最新那列;停用中、恢復後對不上的商品不算(優先序 停用 > recovered_short > 沒跟上)
 function trCtproLagRows(r) {
   const by = new Map(), bound = trVenueIds(r), skip = new Set(trCtproOffRows(r).concat(trCtproShortRows(r)).map((e) => e.symbol));
@@ -2988,6 +2991,7 @@ function trPushLabels() {
     ev_ctpro_lag: t("ctp.evLag1"), ev_ctpro_lag_n: t("ctp.notifLagNote", { prod: "{prod}" }),
     ev_ctpro_short: t("ctp.evShort", { prod: "{prod}" }), ev_ctpro_short_n: t("ctp.notifShortNote", { held: "{held}", tgt: "{tgt}" }),
     ev_ctpro_over: t("ctp.evOver", { prod: "{prod}" }), ev_ctpro_over_n: t("ctp.notifOverNote", { held: "{held}", tgt: "{tgt}" }),
+    ev_ctpro_mismatch: t("ctp.evMismatch", { prod: "{prod}" }), ev_ctpro_mismatch_n: t("ctp.notifMismatchNote", { held: "{held}", tgt: "{tgt}" }),
     prod_TXF: trCtproProd("TXF"), prod_MXF: trCtproProd("MXF"), prod_TMF: trCtproProd("TMF"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),
@@ -8769,12 +8773,14 @@ function trCtproEvRow(body, e, back) {
   }
   if (back) { body.append(trEl("span", "", t("ctp.evLagOk")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod)); return; }
   const sg = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
-  if (e.why === "unexplained") {   // 暫停解除後帳上仍多出曝險(每小時一則):先關「交易進行中」再核對,不叫用戶按補
-    body.append(trEl("span", "err", t("ctp.evOver", { prod })), " ", trEl("span", "dim", "— " + t("ctp.evOverNote", { held: sg(e.held), tgt: sg(e.target) })));
+  if (e.why === "unexplained") {   // 暫停解除後帳上仍對不上(每小時一則):比目標多 evOver(不能留自己的口數),其他對不上 evMismatch;不叫按補
+    const over = e.over !== false;
+    body.append(trEl("span", "err", t(over ? "ctp.evOver" : "ctp.evMismatch", { prod })), " ",
+      trEl("span", "dim", "— " + t(over ? "ctp.evOverNote" : "ctp.evMismatchNote", { held: sg(e.held), tgt: sg(e.target) })));
     return;
   }
-  if (e.why === "manual_short") {   // 帳上比帳本少、帳本與口數檔已改成帳上(多半手動平倉):P2,不是沒跟上
-    body.append(trEl("span", "hl", t("ctp.evManual", { prod })), " ", trEl("span", "dim", "— " + t("ctp.evManualNote")));
+  if (e.why === "manual_short") {   // 帳上比帳本少、帳本已改成帳上(多半手動平倉):P2,不是沒跟上;附註照機器的 state(稽核 R3-2)
+    body.append(trEl("span", "hl", t("ctp.evManual", { prod })), " ", trEl("span", "dim", "— " + t(TR_CTPRO_MANUAL_NOTE[e.state] || "ctp.evManualNoteLowered", { tgt: sg(e.target) })));
     return;
   }
   if (e.why === "recovered_short") {   // 恢復後帳上跟目標不同:接在「CTPro 恢復跟…」後面,不寫成「沒跟上」(記的是寫入當下的數字)
@@ -8854,8 +8860,9 @@ function trOvEvents(r, z) {
     t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(u) }), 1, typeof u.reason === "string" && u.reason ? u.reason : null, null, trUnxSym(u) || null, null, null)));
   trUnconfirmedRows(r.order_errors).forEach(({ e, ms, back }) => {
     if ((trCtproOff(e) || e.kind === "ctpro_lag") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) {
-      // 手動平倉改帳(manual_short)的列結束時不畫「CTPro 已跟上」;路由關掉(route_off)結束的帳本列也不畫
-      if (back && (e.why === "manual_short" || (e.why === "unexplained" && e.ended === "route_off"))) return;
+      // 手動平倉改帳(manual_short)的列結束時不畫「CTPro 已跟上」;多出曝險提醒只有真的對上(沒帶 ended)才畫,
+      // 每小時換列(ended superseded)、路由關掉(route_off)結束的不畫(稽核 ctpro-b R2-3)
+      if (back && (e.why === "manual_short" || (e.why === "unexplained" && e.ended))) return;
       push(ms, (body) => trCtproEvRow(body, e, !!back)); return;
     }
     if (back) return;

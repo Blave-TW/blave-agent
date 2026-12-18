@@ -29,7 +29,7 @@ t("讀不到 ≥30 分(每一家)交給重複提醒;29 分、模擬、永豐 25 
 o = p1Pick([ev(40, "exchange_recovered", { venue: "okx", gated: true }), ev(41, "exchange_recovered", { venue: "okx" }), ev(42, "exchange_recovered", { venue: "okx", gated: true }, 3600)], 39, NOW);
 t("接回:只收 gated 的(過了帳戶守門);沒帶 gated 的舊版與超過 15 分鐘的不收", o.rem.map((e) => e.id).join() === "40" && o.show.length === 0);
 t("p1Event 不再含讀不到(走重複提醒,不跟事件 2 小時一則的節奏重發)", !p1Event({ type: "exchange_unreachable", payload: { venue: "okx", minutes: 600 } }));
-t("CTPro 那四種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over)的標題代入 payload(p1Fill),其他照 head", /const title = e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \? p1Fill\(head, e\.payload\) : head;/.test(src)
+t("CTPro 那五種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over／ctpro_mismatch)的標題代入 payload(p1Fill),其他照 head", /const title = e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch" \? p1Fill\(head, e\.payload\) : head;/.test(src)
   && /notifTitle\(tmLabels\.notifPrefixLocal, title \+/.test(src));
 { // 門檻:main.js、trade.js、api 三份同一個數字(UNREACHABLE_P1_MIN)
   const num = (s, re) => { const m = re.exec(s); return m ? Number(m[1]) : null; };

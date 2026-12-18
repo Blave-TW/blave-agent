@@ -49,10 +49,17 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   s = c.p1FromState(routedR, { halt: 0, err: 0 }, NOW).show;
   ok("1 開關清空、這台已經走 CTPro(路徑開著):停用照叫(Wei 12-14)", s.length === 1 && s[0].type === "ctpro_off", s);
   c.CTPRO_BROKERS = ["capital"];
-  ok("1 通知 60 秒節流照商品分:同一輪兩個商品停用兩則都叫", /\(e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over"\) && e\.payload && e\.payload\.root \? ":" \+ e\.payload\.root : ""\);/.test(mainSrc));
+  ok("1 通知 60 秒節流照商品分:同一輪兩個商品停用兩則都叫", /\(e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch"\) && e\.payload && e\.payload\.root \? ":" \+ e\.payload\.root : ""\);/.test(mainSrc));
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "unexplained", p1: true, held: 3, target: 2 }]);
   ok("1 多出曝險每小時提醒(why unexplained):另一型 ctpro_over,帶帳上與目標,不落成「沒跟上」", s.length === 1 && s[0].type === "ctpro_over"
     && s[0].payload.root === "TMF" && s[0].payload.held === 3 && s[0].payload.target === 2, s);
+  s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "unexplained", p1: true, over: false, held: -1, target: 2 }]);
+  ok("1 對不上但不是比目標多(over false):另一型 ctpro_mismatch,帶帳上與目標", s.length === 1 && s[0].type === "ctpro_mismatch"
+    && s[0].payload.held === -1 && s[0].payload.target === 2, s);
+  { const STR = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")(), en = (k) => STR.en[k];
+    ok("1 主行程英文預設字 = 定稿(ev_ctpro_over 標題與內文、mismatch 內文)", mainSrc.includes('ev_ctpro_over: ' + JSON.stringify(en("ctp.evOver")))
+      && mainSrc.includes('ev_ctpro_over_n: ' + JSON.stringify(en("ctp.notifOverNote")))
+      && mainSrc.includes('ev_ctpro_mismatch_n: ' + JSON.stringify(en("ctp.notifMismatchNote").replace(/ Reminded hourly until it matches\.$/, "")))); }
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, held: 0, target: 0 }]);
   ok("1 手動平倉改帳(why manual_short,P2):不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);
@@ -552,8 +559,15 @@ const mkCtx = (brokers) => {
   { const ov = { ts: 1, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: true, why: "unexplained", held: 3, target: 2 };
     ok("3 多出曝險提醒(why unexplained):紅字自己的標題與附註(先關交易進行中),不是「沒跟上」",
       J(evRow(ov, false)) === J(['err:ctp.evOver{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evOverNote{"held":"+3","tgt":"+2"}']), evRow(ov, false));
-    const ms = { ts: 1, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: false, why: "manual_short", held: 0, target: 0 };
-    ok("3 手動平倉改帳(why manual_short):橘字標題,附註不叫按補", J(evRow(ms, false)) === J(['hl:ctp.evManual{"prod":"tr.txfProd.tmf"}', " ", "dim:— ctp.evManualNote"]), evRow(ms, false)); }
+    const mm = Object.assign({}, ov, { over: false, held: -1 });
+    ok("3 對不上但不是比目標多(over false):evMismatch 那組", J(evRow(mm, false)) === J(['err:ctp.evMismatch{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evMismatchNote{"held":"-1","tgt":"+2"}']), evRow(mm, false));
+    const ms = (state, target) => ({ ts: 1, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: false, why: "manual_short", held: 0, target, state });
+    const note = (e) => evRow(e, false)[2];
+    ok("3 手動平倉改帳:附註照機器 state——只有 reentered 講重新進場,沒帶 state 的舊列當 lowered(稽核 R3-2)",
+      evRow(ms("lowered", 0), false)[0] === 'hl:ctp.evManual{"prod":"tr.txfProd.tmf"}' && note(ms("lowered", 0)) === 'dim:— ctp.evManualNoteLowered{"tgt":"0"}'
+      && note(ms("pending", 0)) === 'dim:— ctp.evManualNotePending{"tgt":"0"}' && note(ms("reentered", 2)) === 'dim:— ctp.evManualNote{"tgt":"+2"}'
+      && note(ms("reentry_held", 2)) === 'dim:— ctp.evManualNoteHeld{"tgt":"+2"}' && note(ms(undefined, 0)) === 'dim:— ctp.evManualNoteLowered{"tgt":"0"}',
+      [note(ms("lowered", 0)), note(ms("reentered", 2))]); }
   ok("3 頁首「沒跟上」不收有自己句子的 ctpro_lag(恢復後對不上、寫不進去、unexplained、manual_short)",
     /const TR_CTPRO_OWN_WHY = \["recovered_short", "write_failed", "unexplained", "manual_short"\];/.test(tradeSrc)
     && tradeSrc.includes("trCtproOff(e) || TR_CTPRO_OWN_WHY.indexOf(e.why) >= 0 || e.released === true"));
@@ -571,7 +585,7 @@ const mkCtx = (brokers) => {
   ok("3 事件列:CTPro 那兩型只在開關裡、或這台已經走 CTPro 的券商才走自己的列;解除那列(back)別家照舊不畫",
     tradeSrc.includes("if ((trCtproOff(e) || e.kind === \"ctpro_lag\") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) {\n")
     && tradeSrc.includes("      push(ms, (body) => trCtproEvRow(body, e, !!back)); return;\n    }\n    if (back) return;")
-    && tradeSrc.includes("if (back && (e.why === \"manual_short\" || (e.why === \"unexplained\" && e.ended === \"route_off\"))) return;")); }
+    && tradeSrc.includes("if (back && (e.why === \"manual_short\" || (e.why === \"unexplained\" && e.ended))) return;")); }
 
 // 4. 埋點與字串
 const tel = fs.readFileSync(path.join(SHELL, "telemetry.js"), "utf8");

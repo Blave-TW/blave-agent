@@ -565,12 +565,16 @@ for venue in ("capital", "president", "sinopac"):
     step(venue, [(new, 3)], ROLL + 7300 + 3600, lag=False)
     rows = over_rows()
     check(len(rows) == 1 and rows[0].get("p1") is True and rows[0].get("reminder") is True and not guard.halted()
-          and "每小時" in rows[0].get("error", ""), f"R8c ({venue}) an hour after the HALT, still off: one P1 reminder row")
+          and rows[0].get("over") is True and "不能留自己的口數" in rows[0].get("error", ""),
+          f"R8c ({venue}) an hour after the HALT, still off: one P1 reminder row (more than the target: over, own lots can't stay)")
     step(venue, [(new, 3)], ROLL + 7300 + 3600 + 1200, lag=False)
     check(len(over_rows()) == 1, f"R8d ({venue}) …not again inside the next hour")
     step(venue, [(new, 3)], ROLL + 7300 + 7200, lag=False)
     check(len(over_rows()) == 1 and len(over_rows(False)) == 2 and over_rows()[0].get("count") == 2,
           f"R8e ({venue}) …and again the hour after: a new row (count 2), the hour before's released — one open row (B5)")
+    old_rows = [r for r in over_rows(False) if r.get("released")]
+    check(old_rows and all(r.get("ended") == "superseded" for r in old_rows),
+          f"R8e2 ({venue}) the hour before's row ends as superseded, not 已跟上 (R2-3)")
     step(venue, [(new, 2)], ROLL + 7300 + 7300, lag=False)
     check(not over_rows() and len(over_rows(False)) == 2,
           f"R8f ({venue}) the account at the file's target (CTPro filled): booked, the reminder rows released")
@@ -663,7 +667,28 @@ for venue in ("capital", "president", "sinopac"):
     check(BOOK[venue]["TMF"] == 0 and cr._load_state()["TMF"]["target"] == 2 and rows and rows[0].get("written") is False
           and not [r for r in errors() if r.get("why") == "lag"],
           f"Q3 ({venue}) under HALT: book 0, the file left at 2, the row says not written, no 沒跟上 beside it")
+    check(rows[0].get("state") == "pending" and "重新進場" not in rows[0]["error"],
+          f"Q3b ({venue}) …the row is pending and does not say re-entered (R3-2)")
     guard.clear_halt("test")
+    step(venue, [], ROLL + 31100)
+    rows = [r for r in errors() if r.get("why") == "manual_short"]
+    check(cr._load_state()["TMF"]["target"] == 0 and rows and rows[-1].get("state") == "lowered" and rows[-1].get("written") is True,
+          f"Q3c ({venue}) HALT lifted: the next read lowers the file to the book, the row says lowered (R2-4)")
+    # the file still cannot come down after the HALT: 沒跟上 judges it, never muted for good
+    setup(venue, held=2)
+    windows(False)
+    guard.trip_halt("test", "user")
+    for t in (ROLL + 30000, ROLL + 30030, ROLL + 30070, ROLL + 30080):
+        step(venue, [], t, lag=False)
+    guard.clear_halt("test")
+    _wt = cr.write_target
+    cr.write_target = lambda *a, **k: (_ for _ in ()).throw(cr.WriteFailed("held", time.time()))
+    for t in (ROLL + 30200, ROLL + 30300, ROLL + 30400):
+        step(venue, [], t)
+    cr.write_target = _wt
+    lag = [r for r in errors() if r.get("why") == "lag"]
+    check(lag and cr._load_state()["TMF"]["target"] == 2,
+          f"Q3d ({venue}) resumed but the file still not lowered: 沒跟上 judges it, not muted by the pending row (R2-4)")
     # B2 the other side of 0 with nothing in flight: HALT after the count, never a write-off first
     setup(venue, held=2)
     windows(False)
@@ -673,6 +698,10 @@ for venue in ("capital", "president", "sinopac"):
           and "+2" in str((guard.halt_info() or {}).get("reason")),
           f"Q4 ({venue}) book +2, account −1, nothing in flight: one HALT naming book +2, nothing written off ({OFFS})")
     guard.clear_halt("test")
+    step(venue, [(new, -1)], ROLL + 30080 + 3600, lag=False)
+    rows = [r for r in errors() if r.get("why") == "unexplained" and not r.get("released")]
+    check(rows and rows[0].get("over") is False and "不能留" not in rows[0]["error"] and "核對" in rows[0]["error"],
+          f"Q4b ({venue}) the other side of 0: the reminder is the other mismatch (over false, check the position), not 'close the extra'")
     # B5 the claim's rows end when the route goes off (unbound / switched back)
     setup(venue)
     from lib.portfolio import _record_order_error as _roe2
@@ -835,8 +864,69 @@ src_rt = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8")
 src_tr = open(os.path.join(ROOT, "shell", "renderer", "trade.js"), encoding="utf-8").read()
 check('"MULTI_ACCOUNT")' in src_rt and '"FILE_STUCK", "MULTI_ACCOUNT"];' in src_tr and 'code === "MULTI_ACCOUNT") return t("ctp.multiAcct"' in src_tr,
       "Q33 the code reaches the setup box: runtime LIB_CODES and the renderer's list and sentence")
-words = cr.manual_short_words("capital", "TMF", 2, 0)
-check("重新進場" in words and "暫停下單" in words and "補" not in words, f"Q34 the manual-close row says re-entered and how to stop ({words})")
+words = {st: cr.manual_short_words("capital", "TMF", 2, 0, st, 2) for st in cr.MANUAL_STATES}
+check("重新進場" in words["reentered"] and "暫停下單" in words["reentered"] and "+2" in words["reentered"]
+      and all("重新進場" not in words[st] for st in ("lowered", "pending", "reentry_held"))
+      and not any("補" in w for w in words.values()),
+      f"Q34 only the re-entered row says re-entered (and how to stop); none says 補 ({words})")
+
+# R3-2 re-entered only once the strategy's target landed in the file; target 0 stays lowered; a gate refusal says held
+cr.CHURN_MAX, cr.MIN_GAP_S = 100, 0.0
+for case in ("entry", "zero", "gate"):
+    setup("capital", held=2)
+    windows(False)
+    for t in (ROLL + 80000, ROLL + 80030, ROLL + 80070, ROLL + 80080):
+        step("capital", [], t, lag=False)
+    if case == "entry":
+        rc._ctpro_place("capital", "TMF", 2, False)
+        rows = [r for r in errors() if r.get("why") == "manual_short"]
+        check(rows[-1].get("state") == "reentered" and rows[-1].get("target") == 2 and "重新進場" in rows[-1]["error"]
+              and cr._load_state()["TMF"]["target"] == 2, f"Q35 the strategy's +2 landed after the write-off: reentered ({rows[-1]})")
+    elif case == "zero":
+        rows = [r for r in errors() if r.get("why") == "manual_short"]
+        check(rows[-1].get("state") == "lowered" and "重新進場" not in rows[-1]["error"],
+              "Q36 the strategy at 0: nothing re-entered, the row stays lowered")
+    else:
+        guard.trip_halt("test", "user")
+        try:
+            rc._ctpro_place("capital", "TMF", 2, False)
+        except Exception:  # noqa: BLE001 — the HALT gate refuses the entry, as the reconcile loop would see
+            pass
+        guard.clear_halt("test")
+        rows = [r for r in errors() if r.get("why") == "manual_short"]
+        check(rows[-1].get("state") == "reentry_held" and cr._load_state()["TMF"]["target"] == 0,
+              f"Q37 the re-entry refused by a gate: reentry_held, the file at the book ({rows[-1].get('state')})")
+# R3-1 lots added by hand: the HALT says CTPro mode keeps none of yours and how many to close; the reminder too
+setup("capital")
+windows(False)
+for t in (ROLL + 90000, ROLL + 90030, ROLL + 90070):
+    step("capital", [(CODES["capital"][1], 3)], t, lag=False)
+reason = str((guard.halt_info() or {}).get("reason"))
+check(guard.halted() and "不能留自己的口數" in reason and "平掉多出的 2 口" in reason,
+      f"Q38 book +1, account +3 by hand: the HALT says no lots of your own here, close the extra 2 ({reason})")
+guard.clear_halt("test")
+step("capital", [(CODES["capital"][1], 3)], ROLL + 90070 + 3600, lag=False)
+rows = [r for r in errors() if r.get("why") == "unexplained" and not r.get("released")]
+check(rows and rows[0].get("added") == 2 and "不能留自己的口數" in rows[0]["error"], "Q39 …and the hourly reminder the same")
+check("核對" in cr.unexplained_words("capital", "TMF", 1, 3, 2, 2, 3) and "不能留" not in cr.unexplained_words("capital", "TMF", 1, 3, 2, 2, 3),
+      "Q40 an overshoot with a target in flight keeps the check-CTPro sentence")
+check(not cr.manual_add(1, 3, True) and cr.manual_add(1, 3, False) and cr.manual_add(0, -2, False)
+      and not cr.manual_add(1, -1, False) and not cr.manual_add(2, 1, False), "Q41 manual_add: same side, more, nothing in flight")
+# R3-4 two months at once outside any window: the HALT says CTPro may still be rolling
+setup("capital")
+windows(False)
+for t in (ROLL + 95000, ROLL + 95030, ROLL + 95070):
+    step("capital", [(CODES["capital"][0], 1), (CODES["capital"][1], 1)], t, lag=False)
+reason = str((guard.halt_info() or {}).get("reason"))
+check(guard.halted() and "兩個月份" in reason, f"Q42 two contract months held past every window: the HALT names a roll still running ({reason})")
+guard.clear_halt("test")
+# R2-2 (merge check with L1): the route's own account under a suffixed id stays on once L1's owner check is here
+if hasattr(cr, "polls_here"):
+    os.environ["BLAVE_ACCOUNT"] = "capital__a1"
+    check(cr.book_on("capital__a1") is True, "Q43 L1: the owner under a suffixed id (owner_of capital__aN): book_on stays True")
+    del os.environ["BLAVE_ACCOUNT"]
+else:
+    print("SKIP Q43 until L1 (feat/025-ma-l1 polls_here): the owner under a suffixed id must keep book_on True after the merge")
 
 # multi-account P1: only the route's own account runs the book side; another account of the broker is refused
 os.environ["BLAVE_ACCOUNT"] = "capital__a2"

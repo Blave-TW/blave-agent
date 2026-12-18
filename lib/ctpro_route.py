@@ -1357,20 +1357,34 @@ def patch_judged(root, judged_target, fields):
     return True
 
 
-def unexplained_words(venue, root, book, held, lo, hi, reads, en=False):
+def manual_add(book, held, open_):
+    """Nothing in flight and more of the book's side than the book: lots the user added by hand (or CTPro over-sent) —
+    CTPro mode keeps no lots of the user's on a product it sends for (code-auditor ctpro-b R3-1)."""
+    return not open_ and held != 0 and (book == 0 or (book > 0) == (held > 0)) and abs(held) > abs(book)
+
+
+def unexplained_words(venue, root, book, held, lo, hi, reads, en=False, added=False, months=1):
     """The HALT reason of an unexplained reading (§5.3, §5.8: CTPro's 交易進行中 first). The api keeps 200
-    characters of a halt reason."""
+    characters of a halt reason. `added`: manual_add — what to close and why; `months` > 1: the account shows two
+    contract months (a roll at a time no window knew, most likely)."""
     name, app = {VENUES[0]: ("群益", "群益下單軟體"), VENUES[1]: ("統一", "統一 app "),
                  VENUES[2]: ("永豐", "永豐 app ")}.get(venue, (venue, venue))
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-        return (f"{en_name} {root}: account {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. All trading "
-                f"paused. Turn off CTPro's trading switch, check {root}, then press Start Trading.")
+        if added:
+            return (f"{en_name} {root}: account {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own here. All "
+                    f"trading paused. Close the extra {abs(held - book):d} at the broker, then press Start Trading.")
+        two = " Two contract months held: CTPro may still be rolling." if months > 1 else ""
+        return (f"{en_name} {root}: account {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}.{two} All trading "
+                f"paused. Turn off “交易進行中” (trading on) in CTPro, check {root}, then press Start Trading.")
+    if added:
+        return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式下這個商品不能留自己的口數。"
+                f"自動下單已全部暫停，平倉與停損也不會送。請到{app}平掉多出的 {abs(held - book):d} 口，再按「啟動下單」。")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
-    return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口，讀了 {reads} 次都對不上。"
+    two = "帳上同時有兩個月份，可能是 CTPro 換倉還沒換完。" if months > 1 else ""
+    return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口，讀了 {reads} 次都對不上。{two}"
             f"自動下單已全部暫停，平倉與停損也不會送。請先在 CTPro 關掉「交易進行中」，到{app}核對 {root} 部位，"
             f"再按「啟動下單」。")
-
 
 def unbooked_words(venue, root, lots, en=False):
     """The HALT reason when a fill CTPro made could not be written into the book (the next read books it)."""
@@ -1381,28 +1395,60 @@ def unbooked_words(venue, root, lots, en=False):
             f"核對 {root} 部位後按「啟動下單」，Blave 下一輪會再記一次。")
 
 
-def over_reminder_words(venue, root, book, held, lo, hi, en=False):
-    """The hourly P1 row while an unexplained reading stays after the user resumed (Wei 12-18)."""
+def over_reminder_words(venue, root, book, held, lo, hi, en=False, added=False, over=False):
+    """The hourly P1 row while an unexplained reading stays after the user resumed (Wei 12-18); `added` as
+    unexplained_words; `over` (more than every target on its side): the designer's 12-18 sentence — own lots cannot stay
+    in CTPro mode, close the extra at the broker."""
     name = {VENUES[0]: "群益", VENUES[1]: "統一", VENUES[2]: "永豐"}.get(venue, venue)
+    if over and not added:
+        if en:
+            en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
+            return (f"{en_name} {root} holds {held:+d} lots, target {hi if held > 0 else lo:+d}, and own lots can’t stay in "
+                    f"CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker.")
+        return (f"{name} {root} 帳上 {held:+d} 口，目標 {hi if held > 0 else lo:+d} 口，CTPro 模式不能留自己的口數。"
+                f"先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。")
+    if added:
+        if en:
+            en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
+            return (f"{en_name} {root} still holds {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own here: close "
+                    f"the extra {abs(held - book):d} at the broker. Reminded hourly until it matches.")
+        return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式下這個商品不能留自己的口數，"
+                f"請在券商端平掉多出的 {abs(held - book):d} 口；對上之前每小時提醒一次。")
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
         return (f"{en_name} {root} still holds {held:+d}; book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. Turn off "
-                f"CTPro's trading switch and check {root}. Reminded hourly until it matches.")
+                f"“交易進行中” (trading on) in CTPro and check {root}. Reminded hourly until it matches.")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
     return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口。"
             f"請先在 CTPro 關掉「交易進行中」，核對 {root} 部位；帳上對上之前每小時提醒一次。")
 
 
-def manual_short_words(venue, root, book, held, en=False):
-    """The P2 row when the account held less than the book with nothing in flight (most often closed by hand) and the
-    book and CTPro's file came down to it (code-auditor ctpro-b B1): no 補, no five checks."""
+MANUAL_STATES = ("lowered", "pending", "reentered", "reentry_held")
+
+
+def manual_short_words(venue, root, book, held, state="lowered", target=None, en=False):
+    """The P2 row when the account held less than the book with nothing in flight (most often closed by hand; code-auditor
+    ctpro-b B1, R3-2) — no 補, no five checks. `state`: lowered (book and CTPro's file at the account), pending (the file
+    could not come down yet — HALT, a held file — Blave retries every read), reentered (the strategy's target landed in
+    the file after it: re-entering), reentry_held (that target was refused by a gate)."""
     name = {VENUES[0]: "群益", VENUES[1]: "統一", VENUES[2]: "永豐"}.get(venue, venue)
+    tgt = f"{int(target):+d}" if isinstance(target, int) else "?"
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-        return (f"{en_name} {root} held {held:+d}, less than Blave's book {book:+d} (likely closed by hand). Book and "
-                f"CTPro's file set to {held:+d}, then re-entered per the strategy. To stop, press Pause Trading.")
-    return (f"{name} {root} 帳上 {held:+d} 口，比 Blave 帳本 {book:+d} 口少（多半是手動平掉的）。"
-            f"帳本與 CTPro 的口數檔已改成 {held:+d} 口，並已照策略重新進場。要停，請按「暫停下單」。")
+        head = f"{en_name} {root} held {held:+d}, less than Blave's book {book:+d} (likely closed by hand). "
+        return head + {
+            "lowered": f"Book and CTPro's file set to {held:+d}.",
+            "pending": f"Book set to {held:+d}; CTPro's file isn't lowered yet (trading paused). Blave lowers it once it can.",
+            "reentered": f"Book set to {held:+d}; re-entering per the strategy: {tgt} lots written for CTPro. To stop, press Pause Trading.",
+            "reentry_held": f"Book and CTPro's file set to {held:+d}; the strategy's {tgt} lots are held back for now.",
+        }[state]
+    head = f"{name} {root} 帳上 {held:+d} 口，比 Blave 帳本 {book:+d} 口少（多半是手動平掉的）。"
+    return head + {
+        "lowered": f"帳本與 CTPro 的口數檔已改成 {held:+d} 口。",
+        "pending": f"帳本已改成 {held:+d} 口；暫停中口數檔還沒改，Blave 能寫時會先改成 {held:+d} 口。",
+        "reentered": f"帳本已改成 {held:+d} 口，並已照策略重新進場：寫給 CTPro {tgt} 口。要停，請按「暫停下單」。",
+        "reentry_held": f"帳本與 CTPro 的口數檔已改成 {held:+d} 口；策略要的 {tgt} 口暫時沒寫進去。",
+    }[state]
 
 
 # ── Roll windows (spec §5.4 rule 2) ────────────────────────────────────────────────────────────────────────
@@ -1494,6 +1540,8 @@ def note_rolls(venue, now=None):
             got, unknown = None, set()
             if keep.get("seen") != seen and st.st_size <= DB_MAX_BYTES:
                 got = settlement_rolls(read_retry(_read_bytes, path), venue, unknown)
+                if unknown and "unknown" not in _ROLL_NOTED:
+                    guard.audit("ctpro_roll_broker_unknown", venue=venue, names=sorted(unknown)[:5])
                 if unknown:
                     _note_once("unknown", f"ctpro: CTPro's roll table names brokers Blave does not know: {sorted(unknown)}")
             times = {r: [float(t) for t in v if isinstance(t, (int, float)) and now - t < ROLL_KEEP_S]

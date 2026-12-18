@@ -3106,6 +3106,30 @@ msgstr "Likely closed by hand at the broker, and Blave re-entered per the strate
 msgid "ctp.multiAcct"
 msgstr "This computer has more than one {venue} account connected, and CTPro takes only one. Disconnect the extra account first."
 
+# 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;草稿待設計師定字)
+msgid "ctp.evMismatch"
+msgstr "{prod} still doesn’t match the target"
+
+# 事件列附註:其他對不上(帳上、目標)
+msgid "ctp.evMismatchNote"
+msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, then check the position at the broker."
+
+# 本機通知內文:其他對不上,每小時提醒
+msgid "ctp.notifMismatchNote"
+msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, then check the position at the broker. Reminded hourly until it matches."
+
+# 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;草稿待設計師定字)
+msgid "ctp.evManualNoteLowered"
+msgstr "Likely closed by hand at the broker. CTPro’s file now matches the account too."
+
+# 手動平倉改帳的附註:暫停中口數檔還沒降(state pending;草稿待設計師定字)
+msgid "ctp.evManualNotePending"
+msgstr "Likely closed by hand. Trading is paused, so CTPro’s file isn’t lowered yet. Blave lowers it first once it can."
+
+# 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;草稿待設計師定字)
+msgid "ctp.evManualNoteHeld"
+msgstr "Likely closed by hand. The strategy’s {tgt} lots aren’t in CTPro’s file yet."
+
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
 msgstr "CTPro caught up"
