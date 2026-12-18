@@ -74,7 +74,8 @@ check("time.sleep(" not in main and main.count("_poll_sleep()") >= 5,
 import importlib  # noqa: E402
 oc = importlib.import_module("lib.order_capital")
 oc._RELOGIN_PATH = os.path.join(TMP, "capital_relogin.json")   # never the repo's state/
-oc.guard = types.SimpleNamespace(check_restart_stop=lambda *a: None, audit=lambda *a, **k: None)
+oc.guard = types.SimpleNamespace(check_restart_stop=lambda *a: None, check_hand_wired_account=lambda *a: None,
+                                 audit=lambda *a, **k: None)
 oc._request_snapshot_refresh = lambda: None
 sess = types.SimpleNamespace(center=types.SimpleNamespace(SKCenterLib_GetReturnCodeMessage=lambda c: "msg"))
 
@@ -141,7 +142,8 @@ check(gaps == [30, 60, 120, 120, 120, 120, 120] and len(logins) == 7,
       f"lost login → re-login waits 30 s, doubling to 120 s, one attempt each ({gaps}, {len(logins)} logins)")
 # a stop / close inside the backoff gets no shortcut (each attempt is a full Login; 9997 = five
 # failed logins and the process can send nothing until it restarts)
-oc.guard = types.SimpleNamespace(check_restart_stop=lambda *a: None, audit=lambda *a, **k: None)
+oc.guard = types.SimpleNamespace(check_restart_stop=lambda *a: None, check_hand_wired_account=lambda *a: None,
+                                 audit=lambda *a, **k: None)
 oc._check_halt = lambda fields: None
 clock[0] = oc._relogin["until"] - 10
 n0 = len(logins)

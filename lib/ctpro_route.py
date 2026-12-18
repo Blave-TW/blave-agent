@@ -131,6 +131,7 @@ def load_route():
 
 def routed(venue):
     # lib/sinopac_worker._ctpro_routed is this function's twin for 永豐 (it does not import this module): change both
+    venue = venue_traits.venue_of(venue)   # an account id (`capital__a2`) is its broker's route
     try:
         route = load_route()
     except (OSError, ValueError) as e:
@@ -140,6 +141,7 @@ def routed(venue):
 
 
 def refuse(venue, symbol, **fields):
+    venue = venue_traits.venue_of(venue)
     if not routed(venue):
         return
     guard.audit("order_denied_ctpro", venue=venue, symbol=symbol, **fields)
@@ -192,6 +194,7 @@ def max_lots(venue, root):
     """Column 8: twice the lots every strategy routed to `venue` on `root` can hold, at least 1. It
     moves only when the portfolio does — never with the target (a close to 0 must not cap at 0).
     A strategy whose contract cannot be read counts toward every root."""
+    venue = venue_traits.venue_of(venue)
     from lib import portfolio
     cfg = portfolio.load_portfolio_config()
     exchanges = cfg.get("exchanges") or {}
@@ -551,6 +554,27 @@ def _unchecked(venue, root, err):
     return {"kind": "unchecked", "name": signal_name(root), "tag": root}
 
 
+def polls_here(venue):
+    """Whether this process runs the reconciler's CTPro polls (tamper, switch-off, lag, recovery): one process
+    watches CTPro (spec desktop-multi-account §6.2). A process started for no account (a machine with one) does; on
+    a machine with several, the reconciler of the account that owns `venue`, the route's broker — with no route
+    (None), of the first TW broker account bound here, so the no-route sweep runs once too."""
+    try:
+        from lib import accounts
+    except ImportError:
+        return True
+    me = accounts.current()
+    if me is None:
+        return True
+    if venue is not None:
+        return me == accounts.owner_of(venue_traits.venue_of(venue))
+    try:
+        owners = sorted(a for a, r in accounts.accounts().items() if r.get("bound") and r.get("venue") in VENUES)
+    except Exception:
+        return False
+    return bool(owners) and me == owners[0]
+
+
 def check_tamper(venue, act=True):
     """Every product file that is not what this module wrote (changed, removed, not a Blave line, or one
     it never wrote that holds a position) and every other Blave_*.txt in the folder: HALT (restored or
@@ -560,6 +584,7 @@ def check_tamper(venue, act=True):
     back when _restore_ok (its gates refuse it during the restart stop or after a HALT) and a stray file
     is still set aside, except during the restart stop — the poll runs first, so a safe put-back skipped
     here would never happen."""
+    venue = venue_traits.venue_of(venue)
     try:
         route = load_route()
     except (OSError, ValueError):
@@ -726,6 +751,7 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
     but a 0 from the user's close — the way out of a tamper that could not be put back), WriteFailed
     when the file did not land or cannot be read now (audited; the root's first failure time is kept
     for the lag clock)."""
+    venue = venue_traits.venue_of(venue)
     if not B_READY:
         raise RuntimeError("ctpro: writing CTPro targets is off until the book side ships (B_READY) — "
                            "nothing written")
@@ -1062,6 +1088,7 @@ def check_disabled(venue):
     log counts only for a name UserStrategy does not show (missing, unreadable). One report per time off:
     a name stays reported until UserStrategy shows it on again and today's log shows CTPro reading its file since. Paths from the route (`ctpro_user_strategy`,
     `ctpro_log_dir`), read only. Returns the newly off: [{root, name, note, by, since, target}]."""
+    venue = venue_traits.venue_of(venue)
     if not B_READY:
         return []
     try:
@@ -1361,17 +1388,23 @@ def files_at_book(rows):
     return True
 
 
-def _setup_paused():
-    """state/HALT, or no sign of a reconciler (its heartbeat and progress stamp both older than 300 s, or older than the
-    runtime's stop mark). Weaker than the runtime's own gate (ctpro_local._halted asks the daemon's supervisor, which
-    knows a process just spawned): this one only reads files, so a reconciler that started and has not beaten yet passes.
-    It guards the agent running `check` itself, which writes only the account's own lots with the route off."""
-    if guard.halted():
+def _setup_paused(venue):
+    """state/HALT or the broker account's own, or no sign of that account's reconciler (its heartbeat and progress
+    stamp both older than 300 s, or older than the runtime's stop mark). On a machine with several accounts the
+    account is the one that owns `venue` (guard.hand_wired_owner), else the machine's. Weaker than the runtime's own
+    gate (ctpro_local._halted asks the daemon's supervisor, which knows a process just spawned): this one only reads
+    files, so a reconciler that started and has not beaten yet passes. It guards the agent running `check` itself,
+    which writes only the account's own lots with the route off."""
+    owner = guard.hand_wired_owner(venue_traits.venue_of(venue))
+    if guard.halted() or guard.account_halted(owner):
         return True
+
+    def path(rel):
+        return os.path.join(_WS, guard.p(rel, owner))
     beats = []
     for name in ("reconciler", "reconciler_progress"):   # = runtime reconciler_presence.last_sign_of_life
         try:
-            beats.append(os.path.getmtime(os.path.join(_WS, "state", "heartbeat", name)))
+            beats.append(os.path.getmtime(path(f"state/heartbeat/{name}")))
         except OSError:
             pass
     if not beats:
@@ -1380,7 +1413,7 @@ def _setup_paused():
     if time.time() - beat > 300:
         return True
     try:
-        return os.path.getmtime(os.path.join(_WS, "state", "reconciler_stop_mark")) >= beat
+        return os.path.getmtime(path("state/reconciler_stop_mark")) >= beat
     except OSError:
         return False
 
@@ -1389,7 +1422,7 @@ def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
     One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED, the rows, the files."""
     op, venue = (argv + ["", ""])[:2]
-    if op == "check" and not _setup_paused():
+    if op == "check" and not _setup_paused(venue):
         return {"code": "NOT_HALTED"}   # the agent can run this too: the runtime's own gate, again here
     try:
         rows = lots_check(venue)
