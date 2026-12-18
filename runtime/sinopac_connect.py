@@ -213,8 +213,8 @@ def store_cert(pfx, b, local, push=None, account=None):
     _update("cert", reset=True, status="ok", error=None, not_after=meta["not_after"],
             ca_password_asked=bool(b["ca_password"]))
     out = {"cert": {"not_after": meta["not_after"]}}
-    if account is not None and isinstance(bound, dict) and bound.get("account"):
-        out["account"] = bound["account"]   # the id the bind gave it ("new": the added 永豐's)
+    if local and account is not None and isinstance(bound, dict) and bound.get("account"):
+        out["account"] = bound["account"]   # the desktop's ack: the id the bind gave it ("new": the added 永豐's)
     return out
 
 

@@ -355,6 +355,19 @@ check(isinstance(cid, str) and cid.startswith("capital__a") and r.get("bind") ==
 check([o for o in ORDER if o[0] == "gates"] == [("gates", ["CAPITAL"], sorted(capl._bound_env(B)))],
       "D …through the desktop's gate (local_bind_gate with the step's own bundle)", ORDER)
 check(capl._LOCAL["pending"] is None, "D the pending bundle is cleared after the bind")
+STOPS = []
+real_worker_stop = capl._LOCAL["worker"].stop
+capl._LOCAL["worker"].stop = lambda why=None: STOPS.append(why)
+capl._LOCAL["on_secrets"] = None
+had_secrets = capl._LOCAL["secrets"] is not None
+r = run("credentials_remove", {"account": cid}) if cid else None
+capl._LOCAL["worker"].stop = real_worker_stop
+env_text = open(P(".env")).read()
+check(not isinstance(r, Exception) and had_secrets and STOPS == ["unbound"] and capl._LOCAL["secrets"] is None
+      and "capital_" not in env_text and "BINANCE_API_KEY=b-key" in env_text and "OKX__A2_API_KEY=o-key-2" in env_text
+      and cid not in cl._account_rows() and not os.path.exists(P("state", "HALT")),
+      "D 群益 removed as an account: its worker stopped and its bundle forgotten; Binance and OKX untouched, "
+      "no machine HALT", (r, STOPS, env_text))
 acc.os_supported = real_os
 for bad in ("Bad!", 5, "okx__a2 "):
     try:
@@ -418,10 +431,12 @@ real_open = sinopac_connect.open_pfx
 sinopac_connect.open_pfx = lambda pfx, b: ({"not_after": None}, "pw")
 out = sinopac_connect.store_cert(b"P", {"ca_password": "c"}, local=True, account="new")
 out_none = sinopac_connect.store_cert(b"P", {"ca_password": "c"}, local=True)
+out_cloud = sinopac_connect.store_cert(b"P", {"ca_password": "c"}, local=False, account="new")
 sinopac_connect.sinopac_service.store, sinopac_connect.open_pfx = real_store, real_open
-check(SC == ["new", None] and out.get("account") == "sinopac__a5" and "account" not in out_none,
+check(SC == ["new", None, "new"] and out.get("account") == "sinopac__a5" and "account" not in out_none,
       "D 永豐's store_cert: the account reaches the store and the added id comes back; none asked, none given",
       (SC, out, out_none))
+check(out_cloud == {"cert": {"not_after": None}}, "D …the cloud's sinopac_pfx result stays as it was", out_cloud)
 
 # ── E. caps ──────────────────────────────────────────────────────────────────
 rp.LOCAL_HOST = Host(True)
@@ -566,6 +581,54 @@ for a in (None, "binance", "capital__a9"):
         pass
 cl._contracts_start_block = real_block
 check(ASKED == [None, "binance", "capital__a9"], "H a spawn asks the contract gate for its own account", ASKED)
+
+
+class FakeChild:
+    pid = 7000
+
+    def __init__(self, argv):
+        FakeChild.pid += 1
+        self.pid, self.returncode, self.argv = FakeChild.pid, None, argv
+        self.stdin = type("In", (), {"write": lambda s, b: None, "flush": lambda s: None, "close": lambda s: None,
+                                     "closed": False})()
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.returncode = -15
+
+    def kill(self):
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            raise ld.subprocess.TimeoutExpired("x", timeout)
+        return self.returncode
+
+
+SPAWNED = []
+real_popen = ld.subprocess.Popen
+ld.subprocess.Popen = lambda argv, **kw: SPAWNED.append(FakeChild(argv)) or SPAWNED[-1]
+RW = os.path.realpath(os.path.join(BASE, "rw"))
+for d in ("state", "manager"):
+    os.makedirs(os.path.join(RW, d))
+cl._contracts_start_block = lambda account=None: ("CONTRACT_NEEDS_UPDATE: x" if account == "capital__a9" else None)
+rh = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: k,
+                           plan=lambda: ("accounts", ["binance", "capital__a9"], []), owner_of=lambda v: v)
+cl._LOCAL_HOST = rh
+err = None
+try:
+    cl._restart_reconciler({})
+except RuntimeError as e:
+    err = str(e)
+started = sorted(ld.cmdline_accounts(" ".join(c.argv))[0] for c in SPAWNED if c.returncode is None)
+check(started == ["binance"] and (err or "").startswith("CONTRACT_NEEDS_UPDATE"),
+      "H the whole-machine start with a held 台指期 account (the real host): the crypto account starts, the held "
+      f"one does not, and the start answers with its reason ({started}, {err})")
+rh.stop_reconciler("test over")
+ld.subprocess.Popen = real_popen
+cl._contracts_start_block = real_block
 
 # N1: commands every 30 s; the timed plan still runs every 60 s, so a lost handshake is counted
 NOW = [1_000_000.0]
