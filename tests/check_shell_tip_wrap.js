@@ -38,8 +38,11 @@ const STUB = `window.blave = new Proxy({}, { get: (_, k) => typeof k !== "string
       listStrategies: [], listSessions: [], loadSession: [], loadSessionImages: [], updateState: { phase: "idle", current: "0.0.0" } })[k] });`;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 setTimeout(() => { console.log("FAIL  ② 逾時(120 秒)"); process.exit(1); }, 120000).unref();
-const PERF = (st) => ({ code: "OK", pnl_curve: [], metrics: { cumulative_return: { status: st, value: 0.1234 }, max_drawdown: { status: st, value: 0.05, window_days: 30 }, annual_return: { status: st, value: 0.5 },
-  volatility: { status: st, value: 0.3 }, sharpe: { status: st, value: 1.2 }, trade_count: { status: st, value: 42 } } });
+// 0.2.4 起六格換兩格、其餘收進「更多指標」(spec overview-perf-and-flows C-10):十三格都給,更多指標展開著量(收起時裡面的泡泡不排版)
+const PERF = (st) => ({ code: "OK", pnl_curve: [], drawdown_curve: [], monthly_returns: [], yearly_returns: [], anomalies: [], flows: null, metrics: { cumulative_return: { status: st, value: 0.1234, excluded_anomalies: 2 },
+  max_drawdown: { status: st, value: 0.05, window_days: 140 }, current_drawdown: { status: st, value: 0.03, days: 4 }, annual_return: { status: st, value: 0.5, window_days: 99 },
+  sharpe: { status: st, value: 1.2, window_days: 99 }, win_day_ratio: { status: st, value: 0.55, wins: 11, days: 20 }, volatility: { status: st, value: 0.3, window_days: 99 }, trade_count: { status: st, value: 42 },
+  sortino: { status: st, value: 1.5, window_days: 99 }, calmar: { status: st, value: 2.1, window_days: 99 }, longest_drawdown_days: { status: st, value: 18 }, best_day: { status: st, value: 0.04 }, worst_day: { status: st, value: -0.03 } } });
 const days = Array.from({ length: 30 }, (_, i) => "2026-08-" + String(i + 1).padStart(2, "0"));
 const BT = { strategy: "x", symbol: "BTCUSDT", interval: "1h", start: "2024-10-21", end: "2026-09-22", fee: 0.0005, "Total Return [%]": 12.3, "Sharpe Ratio": 0.9, "Sortino Ratio": 1.1, "Omega Ratio": 1.2,
   "Max Drawdown [%]": -20.1, "Total Fees Paid [%]": 2.85, "Win Rate [%]": 55, "Profit Factor": 1.3, Trades: 40, daily_dates: days, daily_returns: days.map((_, i) => (i % 3 - 1) * 0.004) };
@@ -66,10 +69,11 @@ app.whenReady().then(async () => {
     for (const lang of ["zh", "en"]) {
       for (const st of ["ok", "accumulating"]) {
         const res = await js(`(() => { setLang("${lang}"); $("main-empty").hidden = true; $("rp").hidden = true; $("tr").hidden = false;
-          const box = $("tr-over"); box.hidden = false; box.textContent = ""; TR.ov.perf = ${JSON.stringify(PERF(st))}; TR.ov.perfErr = false; TR.ov.curve = { curve: [] };
+          const box = $("tr-over"); box.hidden = false; box.textContent = ""; TR.env = "cloud"; TR.ov.gate = "on"; TR.ov.more = true; TR.ov.perf = ${JSON.stringify(PERF(st))}; TR.ov.perfErr = false; TR.ov.curve = { curve: [] };
           box.append(trOvStats(), trOvPerf(), trSec(trTipLabel("label", t("tr.strategies"), t("tr.zeroMeansOff"))), trSec(trTipLabel("label", t("tr.exchPositions"), t("tr.threshold"))));
-          return { cols: getComputedStyle(box.querySelector(".perf-stats")).gridTemplateColumns.split(" ").length, m: ${MEASURE}("#tr-over .tip") }; })()`);
-        judge(`${W} ${lang} 總覽(組合績效 ${res.cols} 欄、${st})`, res.m);
+          return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done({ cols: getComputedStyle(box.querySelector(".perf-stats")).gridTemplateColumns.split(" ").length, more: box.querySelectorAll(".ov-mi").length, m: ${MEASURE}("#tr-over .tip") })))); })()`);   // 等兩格:更多指標的泡泡方向排好之後才量
+        ok(`② ${W} ${lang} 總覽(${st}):六格加更多指標七格都畫出來、泡泡 ≥ 15 顆(兩個區段標籤另算)`, res.more === 7 && res.m.length >= 15, JSON.stringify({ more: res.more, n: res.m.length }));
+        judge(`${W} ${lang} 總覽(組合績效 ${res.cols} 欄、更多指標展開、${st})`, res.m);
       }
       judge(`${W} ${lang} 策略頁回測指標`, await js(`(() => { $("tr").hidden = true; $("rp").hidden = false; const b = $("rp-bt"); b.hidden = false; b.textContent = "";
         window.BlaveReport.renderBacktest(b, ${JSON.stringify(BT)}); return ${MEASURE}("#rp-bt .tip"); })()`));

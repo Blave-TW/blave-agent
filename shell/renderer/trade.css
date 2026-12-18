@@ -538,7 +538,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-mi .sl .tr-tipb { font-size: 11px; font-weight: 600; position: relative; }
 .ov-mi .sl .tr-tipb::before { content: ""; position: absolute; top: calc(50% - 22px); bottom: calc(50% - 22px); left: -4px; right: -4px; }   /* 新加的這幾顆 tooltip 熱區 44,不看字高(C-14、設計稽核 B3) */
 .ov-mi .sl-tip .tip { width: max-content; max-width: 260px; }
-.ov-mi:nth-child(n+6) .tip { left: auto; right: 0; }
+.ov-mi.tip-l .tip { left: auto; right: 0; }   /* 往左長:格子左緣往右放不下泡泡的那幾格(trade.js trOvMoreSide 量了才掛) */
 .ov-mi .sv { margin-top: var(--space-4); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
 .ov-mi .sv.pos { color: var(--color-greenText); }
 .ov-mi .sv.neg { color: var(--color-redText); }
