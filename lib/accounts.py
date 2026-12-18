@@ -38,8 +38,9 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
         with open(path, **open_kw) as f:
             return json.load(f)
 
-# lib that knows accounts; runtime/start_reconciler.sh start one reconciler per account only when it is here
-ACCOUNTS_VERSION = 1
+# lib that knows accounts: the cloud's start_reconciler.sh starts one reconciler per account from 1, the desktop
+# daemon from 2 (TW brokers bound by their name pair, their order gates, CTPro watched by one process)
+ACCOUNTS_VERSION = 2
 ENV_ACCOUNT = "BLAVE_ACCOUNT"
 ACCOUNT_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")
 _SCOPED_RE = re.compile(r"^([a-z0-9]{2,20})__a([0-9]{1,3})$")

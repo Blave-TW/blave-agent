@@ -20,6 +20,8 @@ case runs in its own process with BLAVE_ACCOUNT set before any lib import, as th
      view counts that account's lots; _setup_paused reads the owner's HALT and heartbeat; polls_here and the
      reconciler's polls run in the owner's process only (and in a process for no account, as before); with no
      route every reconciler sweeps the old switch-off rows
+  E  ACCOUNTS_VERSION is 2, read by the desktop daemon's probe as 2 and by the cloud's (start_reconciler.sh's
+     `>= 1`, the reporter's min(caps, lib)) as before
 
 Run: cd blave-agent && .venv/bin/python tests/check_desktop_ma_lib.py
 """
@@ -397,6 +399,30 @@ ws1 = workspace("D_paused_single", CAPITAL)
 beat(ws1, "state/heartbeat/reconciler")
 got = run(ws1, None, PAUSED)
 check(got.get("paused") is False, "D _setup_paused, 群益 alone: its (legacy) heartbeat as before", got)
+
+# ── E. the version ──
+LIBSRC = open(os.path.join(ROOT, "lib", "accounts.py"), encoding="utf-8").read()
+m = re.search(r"^ACCOUNTS_VERSION = ([0-9]+)", LIBSRC, re.M)
+check(m is not None and int(m.group(1)) == 2, "E lib/accounts.ACCOUNTS_VERSION = 2, in the form the probes read",
+      m and m.group(0))
+import local_daemon  # noqa: E402
+
+wv = os.path.join(BASE, "E")
+os.makedirs(wv)
+os.symlink(os.path.join(ROOT, "lib"), os.path.join(wv, "lib"))
+check(local_daemon._lib_accounts_version(wv) == 2 and local_daemon.LOCAL_ACCOUNTS_LIB == 2,
+      "E the desktop daemon reads 2 — its handshake (LOCAL_ACCOUNTS_LIB 2) holds")
+sh = open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8").read()
+check("getattr(accounts, 'ACCOUNTS_VERSION', 0) >= 1" in sh,
+      "E the cloud watchdog's handshake stays `>= 1` (a lib 2 runs there as lib 1 did)")
+import portfolio_reporter as pr  # noqa: E402
+
+pr.WORKSPACE = wv
+pr.RUNTIME_VERSION = "9.9.9"
+pr._accounts_platform = lambda: True
+pr._read_json = lambda path: {"accounts": 1, "runtime": "9.9.9"}
+check(pr.runtime_caps() == {"accounts": 1}, "E the cloud report still says caps.accounts 1 with lib 2 (min of the two)",
+      pr.runtime_caps())
 
 print(f"\n{'PASS' if not fails else 'FAIL'}: {fails} failure(s)")
 sys.exit(1 if fails else 0)
