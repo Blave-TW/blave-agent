@@ -845,6 +845,10 @@ check(started == ["binance"] and res == "reconciler restarted; held: capital__a9
       "H the whole-machine start with a held 台指期 account (the real host): accepted, the crypto account starts, the "
       f"result names the held one and why ({started}, {res})")
 check(REG == [1], "H …the started ones are registered for the health check", REG)
+INF = {k: (v["wanted"], v["running"]) for k, v in rh.infos().items()}
+check(INF == {"binance": (True, True), "capital__a9": (False, False)},
+      "H …daemon.reconcilers (infos) is keyed by account id; the held one is wanted False / running False beside "
+      "a running one — the shape the app's account list reads (shell trAcctStateHere)", INF)
 first = [c for c in SPAWNED if c.returncode is None]
 try:
     res2 = cl._restart_reconciler({})

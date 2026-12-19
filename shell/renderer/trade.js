@@ -550,7 +550,8 @@ function trHaltReasonBase(r, done) {
    頁首一行與事件列那句「平倉與停損停利照常執行」共用(稽核 M-3、B6) */
 /* 對帳器真的在跑:心跳新鮮,而且 supervisor 沒說它停了(剛死、心跳還沒過 300 秒那段;稽核 M-3、B6) */
 function trRecAlive(r) {
-  const sup = r && r.daemon && r.daemon.reconciler;
+  const sup = r && r.daemon && r.daemon.reconciler, infos = trRecInfos(r);
+  if (infos) return infos.some((i) => i.running === true);   // 多帳戶:任一支在跑(同 trExecState)
   return !!(r && r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
 }
 function trExitsRun(r) {
@@ -746,6 +747,9 @@ function trExecState(st) {
   // 電腦版那一種要常駐程式在跑才信(監督者的欄位是它寫的)
   const rk = trRestartKind(r);
   if (rk === "machine" || (rk === "app" && st.alive)) return "halted";
+  // 多帳戶(daemon.reconcilers,每個帳戶一支):任一支在跑就是在下單——原本那個帳戶被 hold、別的帳戶照常下單時不能講成停了(稽核 desktop-ma-r2 R-P3-b)
+  const infos = trRecInfos(r);
+  if (infos) return st.alive && infos.some((i) => i.running === true) ? "running" : "dead";
   if (!st.alive || !(r.reconciler && r.reconciler.alive)) return "dead";
   // 心跳檔新鮮期 300 秒:app 重開後那 5 分鐘,上一次的心跳還算「活著」但對帳器沒起來——以常駐程式監督者為準(同 main.js tradeLive)
   if (r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false) return "dead";
@@ -2165,13 +2169,16 @@ function trCtpMulti(r, venue) {
   if (!Array.isArray(ta) || !ta.length) return "unread";
   return ta.filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || "")) && trAcctVenue(a.id) === venue).length > 1 ? "multi" : null;
 }
-/* 設定 › 帳戶清單在這台電腦多看一件事(跟網頁不同,網頁沒有每個帳戶的對帳器狀態):daemon.reconcilers 說這個帳戶的對帳器該跑(wanted)卻沒在跑
-   (整機啟動時被 hold 的 CONTRACT_NEEDS_UPDATE、START_FAILED),而 trAcctState 判成運作中 → "down"(沒有在下單,紅點)。沒有 reconcilers(雲端、單帳戶、舊 daemon)照 trAcctState */
+/* 設定 › 帳戶清單在這台電腦多看一件事(跟網頁不同,網頁沒有每個帳戶的對帳器狀態):daemon.reconcilers 裡這個帳戶的對帳器沒在跑、同一台卻有別的帳戶在跑
+   (整機啟動時被 hold 的 CONTRACT_NEEDS_UPDATE、START_FAILED;被擋下的那支 wanted 是 false,不能拿 wanted 判,tests/check_local_accounts_add.py H 段量形狀),
+   而 trAcctState 判成運作中 → "down"(沒有在下單,紅點)。整台都沒在跑由頁首講;沒有 reconcilers(雲端、單帳戶、舊 daemon)照 trAcctState */
 function trAcctStateHere(r, a) {
   const s = trAcctState(r, a);
   if (s !== "run" || !a) return s;
-  const m = r && r.daemon && r.daemon.reconcilers, i = m && typeof m === "object" && !Array.isArray(m) ? m[a.id] : null;
-  return i && typeof i === "object" && i.wanted === true && i.running === false ? "down" : s;
+  const m = r && r.daemon && r.daemon.reconcilers;
+  if (!m || typeof m !== "object" || Array.isArray(m)) return s;
+  const i = m[a.id], other = Object.keys(m).some((k) => k !== a.id && m[k] && m[k].running === true);
+  return i && typeof i === "object" && i.running === false && other ? "down" : s;
 }
 /* ── 純邏輯到此 ─────────────────────────────────────────────── */
 

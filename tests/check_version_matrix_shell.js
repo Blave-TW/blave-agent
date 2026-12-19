@@ -84,7 +84,7 @@ const lineOf = (src, re) => { const m = re.exec(src); return m ? src.slice(0, m.
 /* ── V5-03 雲端舊 runtime(1.1.89)不在「啟動下單」時起對帳器 ── */
 {
   // 0.1.75 頁首簡化起啟動走 trSaveStart(框裡等 ack):雲端那步只送所選指令,restart_reconciler 只在 !cloud 那一行
-  const m = /res = cloud \? await trSend\(S, o\.cmd, \{\}\) : await trSend\(S, o\.cmd, \{\}, o\.how\);\n\s*if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && S\.pending === mine && !trRecRunning\(S\.st\)\) res = await trSend\(S, "restart_reconciler", \{\}\);/.exec(trade);
+  const m = /res = cloud \? await trSend\(S, o\.cmd, \{\}\) : await trSend\(S, o\.cmd, \{\}, o\.how\);\n\s*if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && S\.pending === mine && !trRecAll\(S\.st\)\) res = await trSend\(S, "restart_reconciler", \{\}\);/.exec(trade);
   const ss = trade.slice(trade.indexOf("async function trSaveStart("), trade.indexOf("\n}\n", trade.indexOf("async function trSaveStart(")));
   ok("V5-03", "電腦版的雲端啟動只送 resume / resume_wait 一個指令(trade.js:" + lineOf(trade, /res = cloud \? await trSend\(S, o\.cmd/) + ");restart_reconciler 在 trSaveStart 只出現在 !cloud 那一行",
     !!m && (ss.match(/"restart_reconciler"/g) || []).length === 1 && /go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); return trSaveStart\(TR,/.test(trade));

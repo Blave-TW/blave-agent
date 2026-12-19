@@ -53,11 +53,14 @@ ok("狀態詞每一態都有 key、紅點只在 auto／agent／fail／unreach",
   ["run", "paused", "confirm", "auto", "agent", "idle", "fail", "unreach", "setup"].every((s) => typeof TR_ACCT_STATE_KEY[s] === "string")
   && J(["run", "paused", "confirm", "auto", "agent", "idle", "fail", "unreach", "setup"].filter(trAcctAlert)) === J(["auto", "agent", "fail", "unreach"]));
 
-{ const R0 = (inf) => ({ daemon: { reconcilers: { okx__a2: inf } } }), A2 = { id: "okx__a2", venue: "okx", bound: true, halt: {} };
-  ok("trAcctStateHere(只有這台電腦):對帳器該跑卻沒在跑、trAcctState 判運作中 → down(沒有在下單、紅點);沒有 reconcilers、沒有這個帳戶那一格、不該跑、別的狀態都照 trAcctState",
-    trAcctStateHere(R0({ wanted: true, running: false }), A2) === "down" && trAcctStateHere(R0({ wanted: true, running: true }), A2) === "run"
-    && trAcctStateHere(R0({ wanted: false, running: false }), A2) === "run" && trAcctStateHere({}, A2) === "run" && trAcctStateHere({ daemon: { reconcilers: {} } }, A2) === "run"
-    && trAcctStateHere(R0({ wanted: true, running: false }), Object.assign({}, A2, { halt: { halted: true, source: "web" } })) === "paused"
+// 形狀照 runtime 量到的(tests/check_local_accounts_add.py H 段):被 hold 的那支 wanted false、running false,旁邊起來的那支 true／true
+{ const R0 = (inf, bn) => ({ daemon: { reconcilers: { binance: bn || { wanted: true, running: true }, okx__a2: inf } } }), A2 = { id: "okx__a2", venue: "okx", bound: true, halt: {} };
+  ok("trAcctStateHere(只有這台電腦):這支沒在跑、同台有別支在跑、trAcctState 判運作中 → down(沒有在下單、紅點);整台都沒在跑、沒有 reconcilers、沒有這格、別的狀態都照 trAcctState",
+    trAcctStateHere(R0({ wanted: false, running: false }), A2) === "down" && trAcctStateHere(R0({ wanted: true, running: false }), A2) === "down"
+    && trAcctStateHere(R0({ wanted: true, running: true }), A2) === "run"
+    && trAcctStateHere(R0({ wanted: false, running: false }, { wanted: false, running: false }), A2) === "run" && trAcctStateHere({}, A2) === "run"
+    && trAcctStateHere({ daemon: { reconcilers: { binance: { running: true } } } }, A2) === "run"
+    && trAcctStateHere(R0({ wanted: false, running: false }), Object.assign({}, A2, { halt: { halted: true, source: "web" } })) === "paused"
     && trAcctAlert("down") && TR_ACCT_STATE_KEY_HERE.down === "tr.s.notTrading" && TR_ACCT_STATE_KEY_HERE.run === "macct.st.run" && !("down" in TR_ACCT_STATE_KEY)); }
 
 // ── §5.1 本機〔新增帳戶〕三個條件 ──
@@ -101,6 +104,16 @@ ok("trRecRunning:有 daemon.reconcilers 時是「任一支在跑」;trRecAll 是
   && !trRecRunning(S({ reconcilers: { binance: { running: true } } }, false)) && !trRecAll(S({ reconcilers: { binance: { running: true } } }, false))
   && trRecRunning(S({ reconciler: { running: true }, reconcilers: {} })));
 
+{ const V = { binance: { credentials: true, pair: true, order: true, account: true } };
+  const rep = (a2, legacyAlive) => ({ venues: V, halt: {}, reconciler: { alive: !!legacyAlive }, trade_accounts: [{ id: "binance" }, { id: "okx__a2" }],
+    daemon: { reconciler: { running: !!legacyAlive }, reconcilers: { binance: { wanted: !!legacyAlive, running: !!legacyAlive }, okx__a2: { wanted: a2, running: a2 } } } });
+  ok("頁首(trExecState／trRecAlive)多帳戶時看任一支:原本那個帳戶被 hold、加開帳戶在跑 = running(不講成停了);全部沒在跑 = dead;daemon 不在 = dead;單帳戶照舊看頂層",
+    trExecState({ alive: true, report: rep(true, false) }) === "running" && trRecAlive(rep(true, false)) === true
+    && trExecState({ alive: true, report: rep(false, false) }) === "dead" && trRecAlive(rep(false, false)) === false
+    && trExecState({ alive: false, report: rep(true, false) }) === "dead"
+    && trExecState({ alive: true, report: { venues: V, halt: {}, reconciler: { alive: true }, daemon: { reconciler: { running: false } } } }) === "dead"
+    && trExecState({ alive: true, report: { venues: V, halt: {}, reconciler: { alive: true }, daemon: { reconciler: { running: true } } } }) === "running"); }
+
 // ── F11 CTPro ──
 ok("trCtpMulti:同券商兩個帳戶 = multi;多帳戶但沒帶清單 = unread;單帳戶、別家第二個帳戶 = null",
   trCtpMulti({ trade_accounts: [{ id: "capital" }, { id: "capital__a2" }] }, "capital") === "multi"
@@ -128,7 +141,7 @@ ok("設定 › 帳戶:多帳戶時在原本那一列下面畫帳戶清單(單帳
     trAcctList, trAcctStateHere, trAcctAlert, TR_ACCT_STATE_KEY_HERE, trMulti, trCtpMulti };
   const R = new Function(...Object.keys(ctx), cutF(src, "trEl") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(ctx));
   const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
-    { id: "okx__a3", name: "W".repeat(30), bound: true, halt: { halted: true, source: "reconciler" } }], daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: true, running: false }, okx__a3: { wanted: true, running: false } } } };
+    { id: "okx__a3", name: "W".repeat(30), bound: true, halt: { halted: true, source: "reconciler" } }], daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: false, running: false }, okx__a3: { wanted: false, running: false } } } };
   const ul = R(rep), lis = ul ? ul.kids : [];
   const nm = (li) => li.kids[0], stOf = (li) => li.kids.find((k) => /cn-st/.test(k.className));
   ok("trAcctRows 真的畫:三列照順序;名字是文字(<script> 原樣、30 個 W 截 20)、title 全名;名字就是交易所名時不重複寫交易所",
