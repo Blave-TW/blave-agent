@@ -1016,9 +1016,9 @@ finally:
 check(a == {"code": "OK"} and CLOSES[0][1].get("BLAVE_ACCOUNT") == "capital__a3" and "--ctpro-paused-close" in CLOSES[0][0],
       "H ctpro paused close on a desktop with several: close_symbol runs as the routed broker's owner", CLOSES[:1])
 check(b == {"code": "OK"} and "BLAVE_ACCOUNT" not in CLOSES[1][1], "H …one account: no BLAVE_ACCOUNT, as before")
-check(c == {"code": "READ_FAILED"} and len(CLOSES) == n, "H …owner unreadable: READ_FAILED, nothing run on the wrong book")
-check(all(o == {"code": "READ_FAILED"} for o in others) and len(CLOSES) == n,
-      "H …owner None, empty or not an account id: READ_FAILED, nothing run", others)
+check(c == {"code": "REFUSED"} and len(CLOSES) == n, "H …owner unreadable: REFUSED (a code the close box words), nothing run on the wrong book")
+check(all(o == {"code": "REFUSED"} for o in others) and len(CLOSES) == n,
+      "H …owner None, empty or not an account id: REFUSED, nothing run", others)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("all ok" if not fails else f"{fails} FAILED")

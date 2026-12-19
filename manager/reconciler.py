@@ -423,7 +423,15 @@ def _ctpro_book(venue):
     except ImportError:  # half-updated workspace: no CTPro path
         return False
     book_on = getattr(ctpro_route, 'book_on', None)
-    return bool(book_on and book_on(_ctpro_acct(venue)))
+    try:
+        return bool(book_on and book_on(_ctpro_acct(venue)))
+    except Exception as e:
+        unreadable = getattr(sys.modules.get('lib.accounts'), 'AccountsUnreadable', None)
+        if unreadable and isinstance(e, unreadable):
+            # who owns the broker is unknown this round (code-auditor int025 P3-2): the read is skipped like a lagging
+            # snapshot — no outage clock, no account-guard re-arm, retried next poll — never read month-filtered
+            raise CTProOwnerUnknown(str(e)) from None
+        raise
 
 
 def _ctpro_acct(venue):
@@ -436,7 +444,24 @@ def _ctpro_polls_here(ctpro_route, venue):
     """lib/ctpro_route.polls_here: one reconciler watches CTPro on a machine with several accounts (a half-updated
     lib without it has one account per machine)."""
     polls = getattr(ctpro_route, 'polls_here', None)
-    return polls is None or polls(venue)
+    if polls is None:
+        return True
+    try:
+        here = polls(venue)
+    except Exception as e:
+        unreadable = getattr(sys.modules.get('lib.accounts'), 'AccountsUnreadable', None)
+        if not (unreadable and isinstance(e, unreadable)):
+            raise
+        # who owns the broker is unknown (accounts.json unreadable): no poll this time, said once until it reads again
+        if not _CTPRO_OWNER_UNKNOWN[0]:
+            _CTPRO_OWNER_UNKNOWN[0] = True
+            logging.error(f"[reconciler] CTPro polls wait: {e}")
+        return False
+    _CTPRO_OWNER_UNKNOWN[0] = False
+    return here
+
+
+_CTPRO_OWNER_UNKNOWN = [False]
 
 
 def _ctpro_tamper_round():
@@ -1975,6 +2000,10 @@ def _capital_release_orphan_rows_once(held):
 # opencloseflag "1" while an entry goes to the computed near month
 # (lib/order_president), so a flip is two orders: the close, then — only once
 # the close is confirmed filled — the entry.
+
+class CTProOwnerUnknown(CapitalCacheLagError):
+    """manager/accounts.json there but unreadable on a CTPro-routed broker (_ctpro_book): the round's read is skipped."""
+
 
 class PresidentCacheLagError(CapitalCacheLagError):
     """state/president_account.json predates this machine's last 統一 order

@@ -403,7 +403,8 @@ def _close_dispatch(root, route, deferred_cls, push):
 def _run_close(venue, root):
     """`python manager/close_symbol.py … --ctpro-paused-close` → its exit code as a word (nothing else is passed on).
     Desktop with several exchange accounts: run as the account that owns `venue`, as _run_lib does — its own HALT is the
-    pause the close checks, its book is the one zeroed (code-auditor int025 P2-1); owner unreadable → READ_FAILED."""
+    pause the close checks, its book is the one zeroed (code-auditor int025 P2-1); owner unreadable → REFUSED, nothing run
+    (a close code the app's close box already words: trade.js TR_CTP_CLOSE_ERR)."""
     cl = _cl()
     env = cl._local_child_env()
     import reconciler_presence
@@ -414,7 +415,7 @@ def _run_close(venue, root):
         except Exception:
             owner = None
         if not isinstance(owner, str) or not cl._ACCOUNT_ARG_RE.fullmatch(owner):
-            return {"code": "READ_FAILED"}   # none, empty or not an account id: never another account's book
+            return {"code": "REFUSED"}   # none, empty or not an account id: never another account's book
         env["BLAVE_ACCOUNT"] = owner
     try:
         r = subprocess.run([cl._workspace_python(), os.path.join("manager", "close_symbol.py"), "--venue", venue,

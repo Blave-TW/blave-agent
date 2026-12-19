@@ -1051,6 +1051,19 @@ _got = pf._ctpro_asked(_book)
 pf.book_venue = _pv0
 check(_got[0] == {"BTC": _book["BTC"]} and _got[1] == set(cr.ROOTS) and _got[2] == set(cr.ROOTS),
       f"Q51 …and the diff: TXF/MXF/TMF sit out the round ({_got})")
+_ok_read = True
+try:
+    rc._capital_get_positions(claim=False)
+except rc.CapitalCacheLagError as e:
+    _ok_read = type(e).__name__
+check(_ok_read == "CTProOwnerUnknown",
+      f"Q51b …the broker read skips the round as a lagging snapshot (no outage, no month-filtered read) ({_ok_read})")
+_warn.clear()
+_lg.getLogger().addHandler(_h)
+_p1, _p2 = rc._ctpro_polls_here(cr, "capital"), rc._ctpro_polls_here(cr, "capital")
+_lg.getLogger().removeHandler(_h)
+check(_p1 is False and _p2 is False and sum("CTPro polls wait" in w for w in _warn) == 1,
+      f"Q51c …the CTPro polls wait, said once ({_warn})")
 del os.environ["BLAVE_ACCOUNT"]
 open("manager/accounts.json", "w").write("[]")
 check(raises(lambda: _acc.check_listed(), _acc.AccountsUnreadable), "Q52 accounts.json not an object: unreadable too")
