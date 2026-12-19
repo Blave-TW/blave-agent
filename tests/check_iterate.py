@@ -215,7 +215,7 @@ cur7 = strategy.load_index(NAME)["current"]
 SRC.write_text("# stop 2, edited, never run\nMCPT = False\n", encoding="utf-8")
 reruns.clear()
 out, printed = closed(T7, "user")
-check(out == [{"tier": "full", "stop": "user", "rounds": 1}] and printed == out and state()["open"] is None and reruns == []
+check(out == [{"tier": "full", "stop": "user", "rounds": 1, "pinned": 0}] and printed == out and state()["open"] is None and reruns == []
       and strategy.load_index(NAME)["current"] == cur7 and SRC.read_text().startswith("# stop 2"),
       "close_turn after Stop: closed as it stands — no revert, no quiet rerun, the file untouched (audit 0.1.59 M1)",
       (out, reruns, strategy.load_index(NAME)["current"], cur7))
@@ -243,7 +243,7 @@ st_json["exec_test"] = {"code_hash": strategy.code_hash(SRC.read_bytes()), "lags
 stats_path.write_text(json.dumps(st_json))
 reruns.clear()
 out, _ = closed(T8, "done")
-check(out == [{"tier": "full", "stop": "done", "rounds": 0}] and reruns == [],
+check(out == [{"tier": "full", "stop": "done", "rounds": 0, "pinned": 0}] and reruns == [],
       "close-out (finish): stats.json already has the 成交測試 block for this code → no rerun (audit 0.1.59 B-4)", (out, reruns))
 
 # ── B-3: finish puts an edit nobody backtested back to the current version ──
@@ -791,7 +791,7 @@ ev = (events() or [{}])[-1]
 check(cur_of(P4) == r0 and code_of(P4).startswith(f"# {P4} r0") and reruns == [] and not (WS / "strategies" / P4 / "stats.json").exists(),
       "pinned + Stop: round 0's code back and current = round 0, no rerun (stats.json moved aside until one)",
       (cur_of(P4), r0, reruns))
-check(printed == [{"tier": "full", "stop": "user", "rounds": 2, "name": P4, "restored": r0}] and printed == out,
+check(printed == [{"tier": "full", "stop": "user", "rounds": 2, "pinned": 1, "name": P4, "restored": r0}] and printed == out,
       "close-turn's line is still a list; the restored session adds name and restored", printed)
 check(set(ev) == {"at", "name", "n", "prev", "backed_up"} and ev["name"] == P4 and ev["n"] == r0 and ev["prev"] == r2
       and ev["backed_up"] is True and ev["at"] >= t_before,
@@ -817,7 +817,7 @@ import re as _re
 cl_keep = _re.search(r"^VERSION_EVENTS_KEEP = (\d+)", Path(ROOT, "runtime", "command_listener.py").read_text(encoding="utf-8"), _re.M)
 check(cl_keep and int(cl_keep.group(1)) == it.VERSION_EVENTS_KEEP, "VERSION_EVENTS_KEEP = command_listener's (two writers, one file)")
 for i in range(it.VERSION_EVENTS_KEEP + 5):
-    it._record_restore_event("pad", 1, None, False)
+    it._record_version_event("pad", 1, None, False)
 check(len(events()) == it.VERSION_EVENTS_KEEP, "the events file keeps the newest VERSION_EVENTS_KEEP lines")
 
 # Stop while round 0 is already current and untouched: nothing moved, no event, no `restored`
@@ -828,10 +828,9 @@ pin_out(P4b)
 pa_backtest(P4b, f"# {P4b} r0\nMCPT = False\n", period=40)
 r0b = cur_of(P4b)
 it.note_params(P4b, 4)   # a scan: the flow is running, no round minted
-n_ev = len(events())
 out, printed = closed(T_P4b, "user")
-check(cur_of(P4b) == r0b and (WS / "strategies" / P4b / "stats.json").exists() and len(events()) == n_ev
-      and printed == [{"tier": "full", "stop": "user", "rounds": 0}],
+check(cur_of(P4b) == r0b and (WS / "strategies" / P4b / "stats.json").exists() and not any(e["name"] == P4b for e in events())
+      and printed == [{"tier": "full", "stop": "user", "rounds": 0, "pinned": 1}],
       "pinned Stop with round 0 still current and the file unchanged: stats.json stays, no event, no restored", printed)
 
 # fault: finish raises → round 0 restored anyway; restore failing as well → pin_missed
@@ -858,6 +857,11 @@ try:
 finally:
     it.finish, strategy.restore = _real_finish, _real_restore
 last = pst(P5b)["last"]
+ev = events()[-1]
+check(ev.get("kind") == "iterate_pin_missed" and ev["name"] == P5b and ev["n"] == r0 and ev["prev"] == r2,
+      "fault + restore failing writes an iterate_pin_missed event (round 0's number, current as prev)", ev)
+check(_at.version_restore_note(ev["at"] - 1e-6) is None,
+      "the current runtime skips the iterate_pin_missed kind (says nothing rather than something wrong)")
 check(cur_of(P5b) == r2 and last["stop"] == "fault" and last["pin_missed"] is True and "restored" not in printed[0],
       "pinned + fault + restore failing: recorded as pin_missed, nothing claimed restored", (last, printed))
 P5c = "pin_stop_fail"
@@ -869,21 +873,23 @@ try:
 finally:
     strategy.restore = _real_restore
 last = pst(P5c)["last"]
-check(last["stop"] == "user" and last["pin_missed"] is True and "restored" not in printed[0],
-      "pinned + Stop + restore failing: still stop=user, pin_missed recorded", (last, printed))
+check(last["stop"] == "user" and last["pin_missed"] is True and "restored" not in printed[0]
+      and events()[-1].get("kind") == "iterate_pin_missed" and events()[-1]["name"] == P5c,
+      "pinned + Stop + restore failing: still stop=user, pin_missed recorded, iterate_pin_missed event", (last, printed))
 
 P5d = "pin_stop_notinplace"
 T_P5d = "f4" * 8
 r0, r1, r2, _ = three_rounds(P5d, T_P5d)
 strategy.restore = lambda name, v: {"path": "", "version": v, "inplace": False, "backed_up": False, "stuck": []}
-n_ev = len(events())
+t5d = time.time()
 try:
     out, printed = closed(T_P5d, "user")
 finally:
     strategy.restore = _real_restore
 last = pst(P5d)["last"]
-check(last["pin_missed"] is True and "restored" not in printed[0] and len(events()) == n_ev,
-      "restore that did not land in place (current unmoved): pin_missed, no event, nothing claimed restored", (last, printed))
+new5d = [e for e in events() if e["at"] >= t5d]
+check(last["pin_missed"] is True and "restored" not in printed[0] and [e.get("kind") for e in new5d] == ["iterate_pin_missed"],
+      "restore that did not land in place (current unmoved): pin_missed, only the pin_missed event, nothing claimed restored", (last, printed))
 
 # a dead session found by another turn: the file is left alone, pin_missed recorded
 P6 = "pin_stale"
@@ -894,6 +900,9 @@ st["open"]["started"] = time.time() - it.STALE_S - 5
 ledger("ed" * 8, "full", 10, deadline=time.time() + 600)
 pa_backtest(P6, f"# {P6} new turn's code\nMCPT = False\n", period=50)
 last = pst(P6)["last"]
+ev6 = events()[-1]
+check(ev6.get("kind") == "iterate_pin_missed" and ev6["name"] == P6 and ev6["n"] == r0,
+      "dead pinned session off round 0: iterate_pin_missed event", ev6)
 check(code_of(P6).startswith(f"# {P6} new turn's code") and last["turn"] == "ec" * 8 and last["pin_missed"] is True
       and last["stop"] == "fault" and pst(P6)["open"]["turn"] == "ed" * 8 and pst(P6)["open"]["pinned"] is False,
       "pinned session found dead by another turn: the file untouched (it holds the new turn's code), pin_missed", last)
@@ -907,7 +916,8 @@ st["open"]["started"] = time.time() - it.STALE_S - 5
 (WS / "strategies" / P6b / "iterate.json").write_text(json.dumps(st))
 ledger("f3" * 8, "full", 10, deadline=time.time() + 600)
 pa_backtest(P6b, f"# {P6b} next turn\nMCPT = False\n", period=50)
-check(pst(P6b)["last"]["pinned"] is True and pst(P6b)["last"]["pin_missed"] is False,
+check(pst(P6b)["last"]["pinned"] is True and pst(P6b)["last"]["pin_missed"] is False
+      and not any(e.get("name") == P6b for e in events()),
       "dead pinned session whose current was still round 0: not a missed pin", pst(P6b)["last"])
 
 # an existing strategy: round 0 is the version the session starts from (v4 here), not v1
@@ -938,6 +948,50 @@ finish_out(P9)
 r, o = pin_out(P9)
 check(r is False and "already finished this turn" in o, "pin after this turn's finish: refused", o)
 
+# restore landed but the event write failed: still restored, not a missed pin (audit P3-1)
+P10 = "pin_evfail"
+T_P10 = "f5" * 8
+r0, r1, r2, _ = three_rounds(P10, T_P10)
+_real_append = it._append_event
+it._append_event = lambda *a, **k: (_ for _ in ()).throw(OSError("disk"))
+try:
+    out, printed = closed(T_P10, "user")
+finally:
+    it._append_event = _real_append
+last = pst(P10)["last"]
+check(cur_of(P10) == r0 and last["stop"] == "user" and last["pin_missed"] is False and printed[0].get("restored") == r0,
+      "Stop: round 0 restored but the event write failed → still restored, not pin_missed", (last, printed))
+
+# finish put round 0 back but its rerun failed: the fault path still reports it for a rerun (audit P3-2)
+P11 = "pin_rerunfail"
+T_P11 = "f6" * 8
+r0, r1, r2, _ = three_rounds(P11, T_P11)
+set_best(P11, r2)
+it._quiet_rerun = lambda name, chart=False: (_ for _ in ()).throw(RuntimeError("rerun failed"))
+try:
+    out, printed = closed(T_P11, "done")
+finally:
+    it._quiet_rerun = lambda name, chart=False: reruns.append(name)
+last = pst(P11)["last"]
+check(cur_of(P11) == r0 and last["stop"] == "fault" and last["pin_missed"] is False and printed[0].get("restored") == r0
+      and not (WS / "strategies" / P11 / "stats.json").exists(),
+      "finish reverted to round 0, rerun failed: stop=fault, restored = round 0 so the runtime reruns it", (last, printed))
+
+# pinned finish whose revert did not land in place (audit P3-3)
+P12 = "pin_finish_notinplace"
+r0, r1, r2, _ = three_rounds(P12, "f7" * 8)
+set_best(P12, r2)
+_real_revert = it.revert_to
+it.revert_to = lambda name, n, chart=True: {"path": "", "version": n, "inplace": False, "backed_up": False, "stuck": []}
+try:
+    o = finish_out(P12)
+finally:
+    it.revert_to = _real_revert
+last = pst(P12)["last"]
+check(last["pin_missed"] is True and "could not be put back" in o and "kept the user's rules" not in o
+      and events()[-1].get("kind") == "iterate_pin_missed" and events()[-1]["name"] == P12,
+      "pinned finish, revert not in place: no 'kept' claim, pin_missed and its event", (last, o))
+
 # the stop rule printed with this run's numbers (2-C)
 g = it._gap({"Sharpe Ratio": 0.67, "Benchmark Sharpe Ratio": 0.66, "MCPT p-value": 0.13})
 check(g == "good enough needs MCPT p < 0.05 and Sharpe above buy-and-hold (now p=0.13, Sharpe 0.67 vs 0.66)", "2-C Type A", g)
@@ -946,6 +1000,8 @@ check(g == "good enough needs Sharpe and return above the benchmark's (now Sharp
 g = it._gap({"Sharpe Ratio": 0.8, "benchmark_strategy_sharpe_pct": 72.0, "benchmark_strategy_ret_pct": 85.4})
 check(g == "good enough needs ≥ 80% of random portfolios on Sharpe and on return (now 72%, 85%)", "2-C mixed Type C", g)
 check(it._left({"max_rounds": 1}, 1) == "0 round(s) left", "basic (no deadline): rounds only, no minutes")
+g = it._gap({"Sharpe Ratio": 0.8, "Total Return [%]": 30.0, "benchmark_bh": None})
+check("benchmark" in g and "unavailable" in g and "MCPT" not in g, "2-C Type C with benchmark_bh null: the benchmark is the reason, not MCPT", g)
 
 print()
 print("ALL PASS" if not fails else f"{fails} FAILED")
