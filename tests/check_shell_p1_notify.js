@@ -258,6 +258,9 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
       && (py.includes('re.sub(r"\\d[\\d.,]*", "#", v)')
         || (/def _error_reason\(error\):\n    return hashlib\.sha256\(re\.sub\(r"\\d\[\\d\.,\]\*", "#", str\(error\)\)/.test(py) && (/if f == "error":\n\s+v = _error_reason\(v\)/.test(py) || /parts = \[_error_reason\(v\) if f == "error" else v for f, v in zip\(fields, _cause_parts\(fields, data\)\)\]/.test(py))))
       && /if event_type == "order_error" and \(data or \{\}\)\.get\("exchange"\) == "paper":\n\s+return P2/.test(py)); } }
+{ // 多帳戶只剩原本那個帳戶在下單(spec desktop-multi-account §4.3):本機狀態檔的事件照發 P1、亮紅點
+  o = p1Pick([ev(950, "accounts_runtime_missing", { reason: "venue", accounts: ["capital__a2"] })], 949, NOW);
+  t("accounts_runtime_missing:事件進來就發、算 P1(亮紅點)", types(o) === "accounts_runtime_missing:950" && o.mark === 950 && !p2Notify({ type: "accounts_runtime_missing", payload: {} })); }
 { // 0.1.58:反覆卡住已暫停(P1)發本機通知;睡醒(P2)也發但不亮紅點(Wei 11-17);卡住已重啟(P2)不發
   o = p1Pick([ev(900, "reconciler_hang_halted", {}), ev(901, "machine_woke", { minutes: 120, held: true }), ev(902, "reconciler_hang_restarted", {})], 899, NOW);
   t("0.1.58 反覆卡住、睡醒發,卡住已重啟不發", types(o) === "reconciler_hang_halted:900,machine_woke:901" && o.mark === 902);

@@ -2131,7 +2131,8 @@ function trAcctState(r, a) {
 // 狀態詞的字串 key(字同網頁 pfAcctStateText;unknown 寫「—」)
 const TR_ACCT_STATE_KEY = { run: "macct.st.run", paused: "tr.halted", confirm: "tr.halted", auto: "macct.st.auto", agent: "tr.ov.evHalt",
   idle: "tr.s.off", fail: "cx.failShort", unreach: "tr.s.notTrading", setup: "cap.pending" };
-function trAcctAlert(s) { return s === "auto" || s === "agent" || s === "fail" || s === "unreach"; }
+const TR_ACCT_STATE_KEY_HERE = Object.assign({ down: "tr.s.notTrading" }, TR_ACCT_STATE_KEY);   // 加上只有這台電腦有的 down(trAcctStateHere)
+function trAcctAlert(s) { return s === "auto" || s === "agent" || s === "fail" || s === "unreach" || s === "down"; }
 /* 本機〔新增帳戶〕出現的三個條件(spec §5.1):api 給這台電腦版 can_add_local === true、回報 caps.accounts >= 1(daemon 握手成立)、
    帳戶數 < TR_ACCT_MAX。apiOk 不是 true(沒欄位、請求失敗)一律不出 */
 function trAcctCanAddLocal(r, apiOk) {
@@ -2163,6 +2164,14 @@ function trCtpMulti(r, venue) {
   const ta = r.trade_accounts;
   if (!Array.isArray(ta) || !ta.length) return "unread";
   return ta.filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || "")) && trAcctVenue(a.id) === venue).length > 1 ? "multi" : null;
+}
+/* 設定 › 帳戶清單在這台電腦多看一件事(跟網頁不同,網頁沒有每個帳戶的對帳器狀態):daemon.reconcilers 說這個帳戶的對帳器該跑(wanted)卻沒在跑
+   (整機啟動時被 hold 的 CONTRACT_NEEDS_UPDATE、START_FAILED),而 trAcctState 判成運作中 → "down"(沒有在下單,紅點)。沒有 reconcilers(雲端、單帳戶、舊 daemon)照 trAcctState */
+function trAcctStateHere(r, a) {
+  const s = trAcctState(r, a);
+  if (s !== "run" || !a) return s;
+  const m = r && r.daemon && r.daemon.reconcilers, i = m && typeof m === "object" && !Array.isArray(m) ? m[a.id] : null;
+  return i && typeof i === "object" && i.wanted === true && i.running === false ? "down" : s;
 }
 /* ── 純邏輯到此 ─────────────────────────────────────────────── */
 
@@ -3576,6 +3585,7 @@ function trFailStopped(state, r) { return (trFailedIds(r).length > 0 || trKeyBad
    沒有這個標記的話,送完指令那一步的 trPaint() 會把剛寫上去的錯誤當場洗掉,畫面上等於一句話都沒出現過。 */
 function trAlert(text, want, bag, src) {
   const S = bag || TR, was = S.alertText, wasCmd = S.alertSrc === "cmd";
+  S.heldPart = false;   // 部分成功那句(trSaveStart)換字就不再歸它清
   S.alertText = text || ""; S.alertWant = text ? want || null : null; S.alertSrc = text ? src || "cmd" : null; S.alertCode = null;
   if (S !== TR_BAGS[ENV.cur]) return;              // 另一邊的事:記著,切過去才出現
   trAlertShow();
@@ -3675,6 +3685,7 @@ function trTeamReload() {
 function trPendingCheck() {
   const state = trExecState(TR.st), cloud = TR.env === "cloud";
   if (TR.alertWant && state === TR.alertWant) trAlert("");
+  if (TR.heldPart && trRecAll(TR.st)) trAlert("");   // 部分成功時沒起來的帳戶後來也起來了:那句收掉
   // 原因不在了就清(spec trade-header-simplify §5 ②):缺路由被拒,路由補上之後那句就是假話
   if (TR.alertText && TR.alertCode === "NEEDS_ROUTING" && !trUnrouted(trReport() || {}).length) trAlert("");
   if (TR.rerouted && TR.st && TR.st.report && !trUnrouted(TR.st.report).length) TR.rerouted = null;   // 路由補上了:下一次解除再接回要重新存
@@ -4747,7 +4758,7 @@ async function trSaveStart(S, o) {
   /* 多帳戶整機啟動只起來一部分(「reconciler restarted; held: <id> <CODE>」,稽核 desktop-ma-r2 R-P3-b):照成功收(其他帳戶已經在下單),
      沒起來的帳戶各一句寫在頁首原因那一段;不寫的話框收掉就像全部都啟動了 */
   const part = !fail && trHeldPartial(res);
-  if (part) trAlert(trHeldPartialText(trReport(), part), null, S);
+  if (part) { trAlert(trHeldPartialText(S.st && S.st.report, part), null, S); S.heldPart = true; }
   trPaint(); trPollSoon(800);
   if (held && S.pending === null) srSay(t("tr.acct.reason", { v: trVenueLabel(held, true) }));
 }
@@ -7019,20 +7030,20 @@ function trPaintHist() {
 /* 設定 › 帳戶的帳戶清單(多帳戶;spec desktop-multi-account §3「設定 › 帳戶：清單」、參照面網頁 pfAcctListSection):每個帳戶一列,
    名稱｜交易所(名稱就是交易所名時不重複寫)｜狀態詞。狀態詞與紅點照 trAcctState(= 網頁 pfAcctState)。
    這一刀只讀:改名、換金鑰、逐帳戶解除、〔新增帳戶〕跟著指令通道那一刀(argsOk 帶帳戶、主行程 trusted 新增)一起出。單帳戶回 null,畫面不變 */
-function trAcctRowsSig(r) { return trMulti(r) ? LANG + "|" + JSON.stringify(trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => [a.id, a.name, trAcctState(r, a)])) : ""; }
+function trAcctRowsSig(r) { return trMulti(r) ? LANG + "|" + JSON.stringify(trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => [a.id, a.name, trAcctStateHere(r, a)])) : ""; }
 function trAcctRows(r) {
   const list = trAcctList(r, (v) => trVenueLabel(v, true));
   if (!list.length) return null;
   const ul = trEl("ul", "macct-list"); ul.setAttribute("aria-label", t("macct.listLabel"));
   list.forEach((a) => {
-    const li = trEl("li", "cx-row macct-row"), s = trAcctState(r, a), ven = trVenueLabel(a.venue, true);
+    const li = trEl("li", "cx-row macct-row"), s = trAcctStateHere(r, a), ven = trVenueLabel(a.venue, true);
     li.dataset.acct = a.id;
     const nm = trEl("span", "n", a.name); nm.title = a.name; li.appendChild(nm);
     if (ven && ven !== a.name) { const v = trEl("span", "macct-ven", ven); v.title = ven; li.appendChild(v); }
     const st = trEl("span", "cn-st" + (s === "run" ? " on" : ""));
     if (s === "run") st.appendChild(trEl("i", "dot"));
     else if (trAcctAlert(s)) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
-    st.appendChild(trEl("span", "", s === "unknown" ? "—" : t(TR_ACCT_STATE_KEY[s])));
+    st.appendChild(trEl("span", "", s === "unknown" ? "—" : t(TR_ACCT_STATE_KEY_HERE[s])));
     li.appendChild(st); ul.appendChild(li);
   });
   return ul;

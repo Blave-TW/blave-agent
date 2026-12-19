@@ -53,6 +53,13 @@ ok("狀態詞每一態都有 key、紅點只在 auto／agent／fail／unreach",
   ["run", "paused", "confirm", "auto", "agent", "idle", "fail", "unreach", "setup"].every((s) => typeof TR_ACCT_STATE_KEY[s] === "string")
   && J(["run", "paused", "confirm", "auto", "agent", "idle", "fail", "unreach", "setup"].filter(trAcctAlert)) === J(["auto", "agent", "fail", "unreach"]));
 
+{ const R0 = (inf) => ({ daemon: { reconcilers: { okx__a2: inf } } }), A2 = { id: "okx__a2", venue: "okx", bound: true, halt: {} };
+  ok("trAcctStateHere(只有這台電腦):對帳器該跑卻沒在跑、trAcctState 判運作中 → down(沒有在下單、紅點);沒有 reconcilers、沒有這個帳戶那一格、不該跑、別的狀態都照 trAcctState",
+    trAcctStateHere(R0({ wanted: true, running: false }), A2) === "down" && trAcctStateHere(R0({ wanted: true, running: true }), A2) === "run"
+    && trAcctStateHere(R0({ wanted: false, running: false }), A2) === "run" && trAcctStateHere({}, A2) === "run" && trAcctStateHere({ daemon: { reconcilers: {} } }, A2) === "run"
+    && trAcctStateHere(R0({ wanted: true, running: false }), Object.assign({}, A2, { halt: { halted: true, source: "web" } })) === "paused"
+    && trAcctAlert("down") && TR_ACCT_STATE_KEY_HERE.down === "tr.s.notTrading" && TR_ACCT_STATE_KEY_HERE.run === "macct.st.run" && !("down" in TR_ACCT_STATE_KEY)); }
+
 // ── §5.1 本機〔新增帳戶〕三個條件 ──
 const one = { venues: { binance: { credentials: true, pair: true, order: true, account: true } }, caps: { accounts: 1 } };
 const five = { trade_accounts: ["binance", "okx__a2", "okx__a3", "bybit__a4", "gateio__a5"].map((id) => ({ id })), caps: { accounts: 1 } };
@@ -75,7 +82,7 @@ ok("trHeldCodeKey:換合約要更新一句(含 CONTRACT_SWITCH_UNSUPPORTED),其�
   trHeldCodeKey("CONTRACT_NEEDS_UPDATE") === "macct.heldUpdate" && trHeldCodeKey("CONTRACT_SWITCH_UNSUPPORTED") === "macct.heldUpdate" && trHeldCodeKey("START_FAILED") === "macct.heldOther" && trHeldCodeKey("X") === "macct.heldOther");
 const saveStart = cutF(src, "trSaveStart");
 ok("啟動流程:部分成功照成功收(不走 trHeldVenue 那條)、沒起來的帳戶寫進頁首原因那一段;補 restart_reconciler 看「每一支都在跑」",
-  /const part = !fail && trHeldPartial\(res\);\n  if \(part\) trAlert\(trHeldPartialText\(trReport\(\), part\), null, S\);/.test(saveStart)
+  /const part = !fail && trHeldPartial\(res\);\n  if \(part\) \{ trAlert\(trHeldPartialText\(S\.st && S\.st\.report, part\), null, S\); S\.heldPart = true; \}/.test(saveStart)
   && /!trHeldVenue\(res\) && S\.pending === mine && !trRecAll\(S\.st\)\) res = await trSend\(S, "restart_reconciler", \{\}\);/.test(saveStart));
 { const f = new Function("t", "trHeldCodeKey", "trAcctName", "trVenueLabel", "LANG", cutF(src, "trHeldPartialText") + "; return trHeldPartialText;")(globalThis.t, trHeldCodeKey, trAcctName, (v) => v.toUpperCase(), "zh");
   const r = { trade_accounts: [{ id: "binance", name: "主帳" }, { id: "capital__a9", name: "期貨" }] };
@@ -108,7 +115,40 @@ ok("CTPro 送單選單:還沒設定時同券商兩個帳戶(或讀不到清單)�
 const set = cutF(src, "trPaintSet"), rows = cutF(src, "trAcctRows");
 ok("設定 › 帳戶:多帳戶時在原本那一列下面畫帳戶清單(單帳戶 trAcctRows 回 null、畫面不變);重畫條件含清單",
   /const accts = trAcctRows\(r\); if \(accts\) box\.appendChild\(accts\);/.test(set) && /!!TR\.sending\.execution, trAcctRowsSig\(r\), trCtpAny\(\) && trCtpMulti\(r, id\),/.test(set)
-  && /if \(!list\.length\) return null;/.test(rows) && /trAcctState\(r, a\)/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
+  && /if \(!list\.length\) return null;/.test(rows) && /s = trAcctStateHere\(r, a\)/.test(rows) && /TR_ACCT_STATE_KEY_HERE\[s\]/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
+
+// 真的跑一次 trAcctRows 與 trCtproSection(假 DOM):名字只進 textContent、塞 <script> 與 30 個 W 都照字畫(截 20)、狀態點對、CTPro 選項真的停用
+{ const node = (tag) => ({ tag, className: "", kids: [], text: "", title: "", id: "", dataset: {}, attrs: {}, disabled: false, value: "",
+    appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {},
+    querySelector(q) { const m = /^option\[value="(\w+)"\]$/.exec(q); const walk = (n) => (n.tag === "option" && m && n.value === m[1] ? n : (n.kids || []).map(walk).find(Boolean) || null); return walk(this); },
+    get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = String(v); this.kids = []; } });
+  const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
+  const document = { createElement: node };
+  const ctx = { document, t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
+    trAcctList, trAcctStateHere, trAcctAlert, TR_ACCT_STATE_KEY_HERE, trMulti, trCtpMulti };
+  const R = new Function(...Object.keys(ctx), cutF(src, "trEl") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(ctx));
+  const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
+    { id: "okx__a3", name: "W".repeat(30), bound: true, halt: { halted: true, source: "reconciler" } }], daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: true, running: false }, okx__a3: { wanted: true, running: false } } } };
+  const ul = R(rep), lis = ul ? ul.kids : [];
+  const nm = (li) => li.kids[0], stOf = (li) => li.kids.find((k) => /cn-st/.test(k.className));
+  ok("trAcctRows 真的畫:三列照順序;名字是文字(<script> 原樣、30 個 W 截 20)、title 全名;名字就是交易所名時不重複寫交易所",
+    lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && nm(lis[0]).textContent === "Binance" && lis[0].kids.length === 2
+    && nm(lis[1]).textContent === "<script>x</script>" && nm(lis[1]).title === "<script>x</script>" && lis[1].kids[1].textContent === "OKX" && nm(lis[2]).textContent === "W".repeat(20)
+    && flat(ul).every((n) => !("innerHTML" in n)), lis.map((li) => li.textContent));
+  ok("trAcctRows 狀態:運作中綠點、對帳器沒在跑 → 沒有在下單＋紅記號、自動暫停 → 已自動暫停＋紅記號",
+    /\bon\b/.test(stOf(lis[0]).className) && stOf(lis[0]).kids[0].tag === "i" && stOf(lis[0]).textContent === "macct.st.run"
+    && stOf(lis[1]).kids[0].className === "fault-mark" && stOf(lis[1]).textContent === "tr.s.notTrading" && stOf(lis[2]).textContent === "macct.st.auto" && stOf(lis[2]).kids[0].className === "fault-mark");
+  ok("trAcctRows:單帳戶回 null(畫面不變)", R({ venues: {} }) === null);
+  const sec = (r, onRoute) => { const box = node("div");
+    const c2 = Object.assign({}, ctx, { TR: { ctpNote: null }, trCtpShown: () => true, trCtpOn: () => onRoute, trCtpRoute: () => null, trCtpPaused: () => true, trSec: (x) => x, srSay() {}, trPaintSet() {}, trackFeature() {}, trRun() {}, trSend() {}, trCtpOpen() {}, trCtpBack() {}, trCtpWhyNot: () => null, window: { blave: {} } });
+    new Function(...Object.keys(c2), cutF(src, "trEl") + cutF(src, "trCtproSection") + "; return trCtproSection;")(...Object.values(c2))(box, r, "capital"); return box; };
+  const two = { trade_accounts: [{ id: "capital" }, { id: "capital__a2" }] }, b1 = sec(two, false), opt = b1.querySelector('option[value="c"]'), selN = flat(b1).find((n) => n.tag === "select"), note = flat(b1).find((n) => n.id === "tr-ctp-ma");
+  const b2 = sec({ config: { allocations: { s: { capital: 1 } } } }, false), b3 = sec(two, true), b4 = sec({ venues: {} }, false);
+  ok("CTPro 送單選單真的畫:同券商兩個帳戶 → 「交給 CTPro…」停用、aria-describedby 指原因句;讀不到清單換另一句;已經設定好、單帳戶都不擋",
+    !!opt && opt.disabled === true && selN.attrs["aria-describedby"] === "tr-ctp-ma" && !!note && note.textContent === 'ctp.multiAcct{"venue":"群益"}'
+    && flat(b2).find((n) => n.id === "tr-ctp-ma").textContent === 'ctp.multiAcctUnread{"venue":"群益"}'
+    && b3.querySelector('option[value="c"]').disabled === false && !flat(b3).some((n) => n.id === "tr-ctp-ma")
+    && b4.querySelector('option[value="c"]').disabled === false && !flat(b4).some((n) => n.id === "tr-ctp-ma")); }
 
 // ── accounts_runtime_missing P1 ──
 const p1a = main.indexOf("const P1_TYPES"), P1 = (0, eval)("(" + /const P1_TYPES = (\[[\s\S]*?\]);/.exec(main.slice(p1a))[1] + ")");

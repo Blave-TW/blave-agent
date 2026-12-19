@@ -175,7 +175,15 @@ ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照�
   ok("讀不到雲端那一則照舊自己一行(#tr-alert)", alert.hidden === false && alert.textContent === "tr.cloud.unreach"); fns.trAlert("", null, TRb);
   fns.trAlert("tr.cmdFailed", "running", TRb); fns.trAlertCode(TRb, { ok: false, error: "TIMEOUT" });
   clear(rep({ config: { amounts: { trend: 500 }, exchanges: { trend: "binance" } } }));
-  ok("…別的失敗不歸這條清(沒有碼)", TRb.alertText === "tr.cmdFailed" && TRb.alertCode === null); }
+  ok("…別的失敗不歸這條清(沒有碼)", TRb.alertText === "tr.cmdFailed" && TRb.alertCode === null);
+  // 多帳戶整機啟動部分成功那句(稽核 desktop-ma-r2 R-P3-b):沒起來的帳戶後來也起來(trRecAll)才清;別的指令換了字就不歸它清
+  const hl = pc.split("\n").find((l) => /TR\.heldPart && trRecAll\(TR\.st\)/.test(l)) || "";
+  const clearH = (all) => new Function("TR", "trAlert", "trRecAll", hl)(TRb, (x) => fns.trAlert(x, null, TRb), () => all);
+  fns.trAlert("macct.heldOther", null, TRb); TRb.heldPart = true;
+  clearH(false); const keptH = TRb.alertText; clearH(true);
+  const goneH = TRb.alertText === "" && TRb.heldPart === false;
+  fns.trAlert("macct.heldOther", null, TRb); TRb.heldPart = true; fns.trAlert("tr.cmdFailed", "running", TRb); clearH(true);
+  ok("R-P3-b 部分成功那句:還有帳戶沒起來就留著、全部起來就清;被別句換掉後不歸它清", !!hl && keptH === "macct.heldOther" && goneH && TRb.alertText === "tr.cmdFailed"); fns.trAlert("", null, TRb); }
 // 字串:兩語都在、zh 照 spec §7 逐字
 { const zh = S.slice(S.indexOf("\n  zh: {")), en = S.slice(S.indexOf("\n  en: {"), S.indexOf("\n  zh: {"));
   const g = (blk, k) => (blk.match(new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"')) || [])[1];
