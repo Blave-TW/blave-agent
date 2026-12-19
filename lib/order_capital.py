@@ -493,6 +493,7 @@ SESSION_LOST_CODES = frozenset({1000, 1041, 1108, 1109})
 def _send(sess, send_fn, fields):
     """Common send path: ncode check, audit, return the 13-digit seq_no."""
     guard.check_restart_stop(fields["intent"], fields)  # backstop; the place_* check first
+    guard.check_hand_wired_account("capital", fields["intent"], fields)
     msg, ncode = send_fn()
     if ncode != 0:
         err = sess.center.SKCenterLib_GetReturnCodeMessage(ncode)
@@ -654,6 +655,7 @@ def place_futures_market_order(env, symbol, action, lots, intent, confirm_timeou
               "action": action, "qty": lots, "unit": "lots", "intent": intent,
               "new_close": _new_close_code(intent)}
     guard.check_restart_stop(fields["intent"], fields)  # before the SKCOM login
+    guard.check_hand_wired_account("capital", fields["intent"], fields)
     _check_halt(fields)
 
     sess = _get_session(env)
@@ -713,6 +715,7 @@ def place_stock_order(env, symbol, action, lots, price=None, confirm_timeout=15)
               "price": price if price is not None else "market",
               "intent": "entry" if action == "buy" else "reduce"}
     guard.check_restart_stop(fields["intent"], fields)  # before the SKCOM login
+    guard.check_hand_wired_account("capital", fields["intent"], fields)
     _check_halt(fields)
 
     sess = _get_session(env)
@@ -761,6 +764,7 @@ def place_odd_lot_order(env, symbol, action, shares, price, confirm_timeout=15):
               "action": action, "qty": shares, "unit": "shares", "price": price,
               "intent": "entry" if action == "buy" else "reduce"}
     guard.check_restart_stop(fields["intent"], fields)  # before the SKCOM login
+    guard.check_hand_wired_account("capital", fields["intent"], fields)
     _check_halt(fields)
 
     sess = _get_session(env)

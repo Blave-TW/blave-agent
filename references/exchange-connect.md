@@ -28,7 +28,9 @@ do not assume casing or invent names.
 1. **Never echo a key.** Read credentials with `dotenv_values()` inside code only. Key
    values must never appear in chat, logs, Telegram, error messages, or committed files.
    Recommend a key with read + trade permission only: withdrawal permission is not
-   needed for anything Blave does, so suggest the user leaves it off.
+   needed for anything Blave does, so suggest the user leaves it off. A key that has it
+   is not refused — the same holds for an account added later, which passes the same
+   checks as the first bind (the desktop app's included).
 
 2. **Check what already ships before writing anything.** BingX
    (`lib/account_bingx.py` + `lib/order_bingx.py`), Binance

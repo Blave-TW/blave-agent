@@ -38,8 +38,9 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
         with open(path, **open_kw) as f:
             return json.load(f)
 
-# lib that knows accounts; runtime/start_reconciler.sh start one reconciler per account only when it is here
-ACCOUNTS_VERSION = 1
+# lib that knows accounts: the cloud's start_reconciler.sh starts one reconciler per account from 1, the desktop
+# daemon from 2 (TW brokers bound by their name pair, their order gates, CTPro watched by one process)
+ACCOUNTS_VERSION = 2
 ENV_ACCOUNT = "BLAVE_ACCOUNT"
 ACCOUNT_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")
 _SCOPED_RE = re.compile(r"^([a-z0-9]{2,20})__a([0-9]{1,3})$")
@@ -248,16 +249,48 @@ def _account_keys(raw):
     return out
 
 
+_PAIR_RE = re.compile(r"^([A-Za-z0-9_]+)_(API_KEY|SECRET_KEY|PASSWORD|PASSPHRASE)$", re.IGNORECASE)
+
+
+def _broker_pairs(raw):
+    """{TW broker: the value of its API_KEY-role row} for each one bound in `raw` by the runtime's rule
+    (save_routing._venue_cred_ids): an API_KEY-role name and a SECRET_KEY / PASSWORD / PASSPHRASE one, the
+    venue's own cred_env names read first, whatever the values — 群益 binds `capital_api_key` empty, 統一's
+    key is `president_account`."""
+    try:
+        from lib import venue_traits
+    except ImportError:
+        return {}
+    roles, keys = {}, {}
+    for k, v in raw.items():
+        own = venue_traits.cred_env(k)
+        m = None if own else _PAIR_RE.match(str(k))
+        if not own and not m:
+            continue
+        vid, role = (own[0].lower(), own[1]) if own else (m.group(1).lower(), m.group(2).upper())
+        if not is_scoped(vid) and _fixed_names(vid):
+            roles.setdefault(vid, set()).add(role)
+            if role == "API_KEY":
+                keys.setdefault(vid, v or "")
+    known = _known_venues()
+    return {v: keys[v] for v, r in roles.items()
+            if v in known and "API_KEY" in r and r & {"SECRET_KEY", "PASSWORD", "PASSPHRASE"}}
+
+
 def env_accounts(raw):
     """{account id: its API key value} for every account with a key in `raw` (the standard name
-    before an alias, as the order libs read them)."""
+    before an alias, as the order libs read them). A TW broker counts by its name pair, under the account
+    that owns it, its value possibly empty (群益's)."""
     out = {}
     for acct, value in _account_keys(raw):
-        out.setdefault(acct, value)
+        if not _fixed_names(acct):
+            out.setdefault(acct, value)
     for acct in list(out):
         std = raw.get(_api_key_names(venue_of(acct))[0]) if not is_scoped(acct) else None
         if std:
             out[acct] = std
+    for venue, value in _broker_pairs(raw).items():
+        out[owner_of(venue)] = value
     return out
 
 
@@ -570,7 +603,8 @@ def unrunnable(ids):
 
 def accounts():
     """{id: {venue, name, kind, paths, bound}} — accounts.json's rows, plus any account with a key in
-    .env the file does not list (default name, `normal`); `bound` = its key is in .env."""
+    .env the file does not list (default name, `normal`); `bound` = its key is in .env (a TW broker:
+    its name pair, as the runtime's _account_rows reads it — env_accounts)."""
     keyed = env_accounts(parse_env())
     out = {}
     for acct, row in _listed().items():

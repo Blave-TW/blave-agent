@@ -676,6 +676,7 @@ def _check_halt(fields):
 def _send(api, obj, reports, fields):
     """The one path an order leaves this machine through."""
     guard.check_restart_stop(fields["intent"], fields)
+    guard.check_hand_wired_account("president", fields["intent"], fields)
     api.dtrade.on_reply = reports.on_reply
     api.dtrade.on_match = reports.on_match
     # again, right before the send: the marker taken before the login holds the
@@ -824,6 +825,7 @@ def place_futures_market_order(env, symbol, action, lots, intent, client_tag=Non
     fields = {"venue": "president", "market": "futures", "symbol": sym, "action": action,
               "qty": lots, "unit": "lots", "intent": intent}
     guard.check_restart_stop(intent, fields)  # before the login
+    guard.check_hand_wired_account("president", intent, fields)
     _check_halt(fields)
     off_hours = False
     if user_close and intent == "reduce":

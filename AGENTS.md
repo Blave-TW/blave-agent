@@ -233,7 +233,7 @@ Another weighting method is **always a new `allocators/<name>/allocator.py`** (`
 - **Capital Futures (群益期貨):** `references/capital-broker.md` (Windows only: on a cloud machine you walk the setup; on the Windows desktop app (0.1.50+) the app's own connect flow does it, not you — an older app build: update it first; from the desktop's cloud view, send the user to the blave.org cloud workspace; not on a Mac — its Step 0)
 - **Paper trading (模擬交易):** pre-built — **never hand-write a paper lib**; `references/lib.md` › *Paper venue — web handoff*.
 
-**Accounts.** Keys enter `.env` only through the platform writer (web bind, `lib.venue.bind` — evicts the old pair) — never write or delete those lines yourself; stale keys → ask the user to rebind. Several accounts: `references/lib.md` › `lib/accounts.py`.
+**Accounts.** Keys enter `.env` only through the platform writer (web bind, `lib.venue.bind` — evicts the old pair) — never write or delete those lines yourself; stale keys → ask the user to rebind. Several accounts (or `state/accounts_runtime_missing`): `references/lib.md` › `lib/accounts.py`.
 
 ## Model Switching
 

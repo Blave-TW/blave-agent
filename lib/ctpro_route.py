@@ -133,6 +133,7 @@ def load_route():
 
 def routed(venue):
     # lib/sinopac_worker._ctpro_routed is this function's twin for 永豐 (it does not import this module): change both
+    venue = venue_traits.venue_of(venue)   # an account id (`capital__a2`) is its broker's route
     try:
         route = load_route()
     except (OSError, ValueError) as e:
@@ -142,14 +143,26 @@ def routed(venue):
 
 
 def book_on(venue):
-    """The book side runs for `venue`: B_READY and the route is on for it (routed; unreadable counts). `venue` is the
-    process's own book key (lib/portfolio._book_key: an exchange account id in an account's process): the route names a
-    bare broker id, so another account of the same broker (`capital__a2`) is never the route's — its book, account
-    read and diff are its own, and a CTPro send from it is refused (manager/reconciler._ctpro_place, fail-closed)."""
-    return B_READY and routed(venue)
+    """The book side runs for `venue`: B_READY, the route is on for its broker (routed; unreadable counts) and `venue`
+    is the account CTPro trades. `venue` is the process's own book key (lib/portfolio._book_key: an exchange account id
+    in an account's process). The route names a bare broker id and routed() strips the suffix, so the account is
+    decided here: the owner (polls_here, accounts.owner_of), under its bare or its own suffixed id. Another account of
+    the same broker (`capital__a2`) is not — its book, account read and diff are its own, and a CTPro send from it is
+    refused (manager/reconciler._ctpro_place, fail-closed)."""
+    broker = venue_traits.venue_of(venue)
+    if not (B_READY and routed(broker) and polls_here(broker)):
+        return False
+    if venue == broker:
+        return True
+    try:
+        from lib import accounts
+    except ImportError:   # a suffixed id with no accounts module to name the owner: fail-closed
+        return False
+    return venue == accounts.owner_of(broker)
 
 
 def refuse(venue, symbol, **fields):
+    venue = venue_traits.venue_of(venue)
     if not routed(venue):
         return
     guard.audit("order_denied_ctpro", venue=venue, symbol=symbol, **fields)
@@ -202,6 +215,7 @@ def max_lots(venue, root):
     """Column 8: twice the lots every strategy routed to `venue` on `root` can hold, at least 1. It
     moves only when the portfolio does — never with the target (a close to 0 must not cap at 0).
     A strategy whose contract cannot be read counts toward every root."""
+    venue = venue_traits.venue_of(venue)
     from lib import portfolio
     cfg = portfolio.load_portfolio_config()
     exchanges = cfg.get("exchanges") or {}
@@ -571,6 +585,18 @@ def _unchecked(venue, root, err):
     return {"kind": "unchecked", "name": signal_name(root), "tag": root}
 
 
+def polls_here(venue):
+    """Whether this process runs the reconciler's CTPro polls on the route to `venue` (tamper, switch-off, lag,
+    recovery): one process watches CTPro (spec desktop-multi-account §6.2). A process started for no account (a
+    machine with one) does; on a machine with several, the reconciler of the account that owns `venue`."""
+    try:
+        from lib import accounts
+    except ImportError:
+        return True
+    me = accounts.current()
+    return me is None or me == accounts.owner_of(venue_traits.venue_of(venue))
+
+
 def check_tamper(venue, act=True):
     """Every product file that is not what this module wrote (changed, removed, not a Blave line, or one
     it never wrote that holds a position) and every other Blave_*.txt in the folder: HALT (restored or
@@ -580,6 +606,7 @@ def check_tamper(venue, act=True):
     back when _restore_ok (its gates refuse it during the restart stop or after a HALT) and a stray file
     is still set aside, except during the restart stop — the poll runs first, so a safe put-back skipped
     here would never happen."""
+    venue = venue_traits.venue_of(venue)
     try:
         route = load_route()
     except (OSError, ValueError):
@@ -753,6 +780,7 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
     but a 0 from the user's close — the way out of a tamper that could not be put back), WriteFailed
     when the file did not land or cannot be read now (audited; the root's first failure time is kept
     for the lag clock)."""
+    venue = venue_traits.venue_of(venue)
     if not B_READY:
         raise RuntimeError("ctpro: writing CTPro targets is off until the book side ships (B_READY) — "
                            "nothing written")
@@ -1102,6 +1130,7 @@ def check_disabled(venue):
     log counts only for a name UserStrategy does not show (missing, unreadable). One report per time off:
     a name stays reported until UserStrategy shows it on again and today's log shows CTPro reading its file since. Paths from the route (`ctpro_user_strategy`,
     `ctpro_log_dir`), read only. Returns the newly off: [{root, name, note, by, since, target}]."""
+    venue = venue_traits.venue_of(venue)
     if not B_READY:
         return []
     try:
@@ -1791,17 +1820,23 @@ def files_at_book(rows):
     return True
 
 
-def _setup_paused():
-    """state/HALT, or no sign of a reconciler (its heartbeat and progress stamp both older than 300 s, or older than the
-    runtime's stop mark). Weaker than the runtime's own gate (ctpro_local._halted asks the daemon's supervisor, which
-    knows a process just spawned): this one only reads files, so a reconciler that started and has not beaten yet passes.
-    It guards the agent running `check` itself, which writes only the account's own lots with the route off."""
-    if guard.halted():
+def _setup_paused(venue):
+    """state/HALT or the broker account's own, or no sign of that account's reconciler (its heartbeat and progress
+    stamp both older than 300 s, or older than a stop mark, the machine's or the account's). On a machine with several
+    accounts the account is the one that owns `venue` (guard.hand_wired_owner), else the machine's. Weaker than the runtime's own
+    gate (ctpro_local._halted asks the daemon's supervisor, which knows a process just spawned): this one only reads
+    files, so a reconciler that started and has not beaten yet passes. It guards the agent running `check` itself,
+    which writes only the account's own lots with the route off."""
+    owner = guard.hand_wired_owner(venue_traits.venue_of(venue))
+    if guard.halted() or guard.account_halted(owner):
         return True
+
+    def path(rel):
+        return os.path.join(_WS, guard.p(rel, owner))
     beats = []
     for name in ("reconciler", "reconciler_progress"):   # = runtime reconciler_presence.last_sign_of_life
         try:
-            beats.append(os.path.getmtime(os.path.join(_WS, "state", "heartbeat", name)))
+            beats.append(os.path.getmtime(path(f"state/heartbeat/{name}")))
         except OSError:
             pass
     if not beats:
@@ -1809,10 +1844,13 @@ def _setup_paused():
     beat = max(beats)
     if time.time() - beat > 300:
         return True
-    try:
-        return os.path.getmtime(os.path.join(_WS, "state", "reconciler_stop_mark")) >= beat
-    except OSError:
-        return False
+    marks = []
+    for rel in {"state/reconciler_stop_mark", guard.p("state/reconciler_stop_mark", owner)}:   # the runtime writes the first
+        try:
+            marks.append(os.path.getmtime(os.path.join(_WS, rel)))
+        except OSError:
+            pass
+    return bool(marks) and max(marks) >= beat
 
 
 def other_accounts(venue):
@@ -1833,7 +1871,7 @@ def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
     One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED, the rows, the files."""
     op, venue = (argv + ["", ""])[:2]
-    if op == "check" and not _setup_paused():
+    if op == "check" and not _setup_paused(venue):
         return {"code": "NOT_HALTED"}   # the agent can run this too: the runtime's own gate, again here
     if op in ("check", "verify") and other_accounts(venue):
         return {"code": "MULTI_ACCOUNT"}   # a second account of this broker here: CTPro would trade one of them

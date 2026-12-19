@@ -850,7 +850,7 @@ for venue in ("capital", "president", "sinopac"):
 ENV = os.path.join(cr._WS, ".env")
 had_env = open(ENV).read() if os.path.exists(ENV) else None
 _sp, _lc = cr._setup_paused, cr.lots_check
-cr._setup_paused = lambda: True
+cr._setup_paused = lambda venue: True
 cr.lots_check = lambda venue: (_ for _ in ()).throw(AssertionError("read before the account check"))
 from lib import accounts as _acc  # noqa: E402
 _ea0 = _acc.env_accounts
@@ -986,13 +986,13 @@ step("capital", [], ROLL + 96000, lag=False)
 rows = [r for r in errors() if r.get("why") == "unexplained"]
 check(rows and rows[0].get("released") and rows[0].get("ended") == "at_book",
       f"Q42d account = book, file still ahead: the unexplained row ends at_book, not as 已跟上 (R4-5) ({rows})")
-# R2-2 (merge check with L1): the route's own account under a suffixed id stays on once L1's owner check is here
-if hasattr(cr, "polls_here"):
-    os.environ["BLAVE_ACCOUNT"] = "capital__a1"
-    check(cr.book_on("capital__a1") is True, "Q43 L1: the owner under a suffixed id (owner_of capital__aN): book_on stays True")
-    del os.environ["BLAVE_ACCOUNT"]
-else:
-    print("SKIP Q43 until L1 (feat/025-ma-l1 polls_here): the owner under a suffixed id must keep book_on True after the merge")
+# R2-2 (merge check with L1): the route's own account under a suffixed id stays on (accounts.json names it the owner)
+json.dump({"v": 1, "accounts": {"capital__a1": {"venue": "capital", "name": "capital__a1"}}, "next_seq": 2},
+          open("manager/accounts.json", "w"))
+os.environ["BLAVE_ACCOUNT"] = "capital__a1"
+check(cr.book_on("capital__a1") is True, "Q43 L1: the owner under a suffixed id (owner_of capital__aN): book_on stays True")
+del os.environ["BLAVE_ACCOUNT"]
+os.remove("manager/accounts.json")
 
 # multi-account P1: only the route's own account runs the book side; another account of the broker is refused
 os.environ["BLAVE_ACCOUNT"] = "capital__a2"

@@ -416,7 +416,8 @@ def _ctpro_routed(venue):
 
 def _ctpro_book(venue):
     """The CTPro book side runs for this process's account of `venue` (lib/ctpro_route.book_on of its book key,
-    lib/portfolio._book_key: B_READY, the route on and naming this account — another account of the broker is not)."""
+    lib/portfolio._book_key: B_READY, the route on for the broker and this account its owner — another account of the
+    broker is not)."""
     try:
         from lib import ctpro_route
     except ImportError:  # half-updated workspace: no CTPro path
@@ -431,6 +432,13 @@ def _ctpro_acct(venue):
     return pf._book_key(venue)
 
 
+def _ctpro_polls_here(ctpro_route, venue):
+    """lib/ctpro_route.polls_here: one reconciler watches CTPro on a machine with several accounts (a half-updated
+    lib without it has one account per machine)."""
+    polls = getattr(ctpro_route, 'polls_here', None)
+    return polls is None or polls(venue)
+
+
 def _ctpro_tamper_round():
     """Every round on a machine routed to CTPro: a signal file changed outside Blave is put back
     and HALTs (lib/ctpro_route.check_tamper; spec §5.7 ③) before this round reads or writes."""
@@ -439,6 +447,8 @@ def _ctpro_tamper_round():
         if not venue or not _ctpro_routed(venue):
             return
         from lib import ctpro_route
+        if not _ctpro_polls_here(ctpro_route, venue):
+            return
         hit = ctpro_route.check_tamper(venue)
     except Exception as e:  # never the round's reason to fail
         logging.error(f"[reconciler] CTPro signal-file check failed ({type(e).__name__}: {e})")
@@ -464,7 +474,8 @@ def _ctpro_tamper_poll():
         if not os.path.exists(ctpro_route.ROUTE_PATH):
             # no route (unbound: the runtime deleted it): a CTPro switch-off row left from before ends here, so a
             # later bind does not show it (code-auditor ctpro-e-part1 A3). Once per reconciler process and once after a
-            # route disappears, not every poll: a machine that never used CTPro reads nothing more (C8, S11)
+            # route disappears, not every poll: a machine that never used CTPro reads nothing more (C8, S11). Every
+            # account's reconciler sweeps — it only releases rows, and the account that owned the route may be gone
             if _CTPRO_SWEEP[0]:
                 _CTPRO_SWEEP[0] = False
                 _ctpro_end_off_rows(ctpro_route, None, False, set())
@@ -474,7 +485,7 @@ def _ctpro_tamper_poll():
         _CTPRO_SWEEP[0] = True
         route = ctpro_route.load_route()
         venue = route.get("venue") if route else None
-        if not isinstance(venue, str):
+        if not isinstance(venue, str) or not _ctpro_polls_here(ctpro_route, venue):
             return
         hit = ctpro_route.check_tamper(venue, act=False)
     except Exception as e:  # never the loop's reason to fail
@@ -489,10 +500,6 @@ def _ctpro_tamper_poll():
     _ctpro_disabled_poll(ctpro_route, venue, route.get('on') is True)
 
 
-# TODO(ctpro multi-account): CTPro may be watched by ONE process only. The desktop with several accounts would start a
-# reconciler per account (multi-account lib, 75dafeac), each running these CTPro polls (disabled / tamper / recovery) on
-# the same signal folder and state file — duplicate order_errors rows at best. Before the desktop turns several accounts on,
-# keep these polls in one reconciler (the account the route belongs to) — audit ctpro-e-full round 7.
 def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     """CTPro switched off one of Blave's strategies (lib/ctpro_route.check_disabled): its file is followed
     no more — a ctpro_lag row, P1 at once (spec §5.5; T5 measured CTPro's own notice gone on one click)."""
@@ -555,9 +562,8 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
     retarget) and its P2 waits its own grace; the route off ends them (route_off). Shut market: nothing counts, nothing is
     written (CTPro sends after the open). Order: a product CTPro switched off, or with a recovered_short or write_failed row
     open, is not judged here and its P2 ends (superseded; 停用 > 恢復後對不上 > 沒跟上); a 0 written by a close
-    (〔關閉部位〕, 全部平倉, 解除連接) is not judged either — the close reports its own result.
-    TODO(ctpro multi-account): one process only — see the note above _ctpro_disabled_poll; two reconcilers would each
-    count and write their own rows."""
+    (〔關閉部位〕, 全部平倉, 解除連接) is not judged either — the close reports its own result. Only the reconciler
+    that polls CTPro runs it (lib/ctpro_route.polls_here), so one process counts and writes these rows."""
     from lib.portfolio import _record_order_error, mark_rows_released
     now = time.time() if now is None else now
     try:
