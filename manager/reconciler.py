@@ -3671,9 +3671,9 @@ def _ctpro_owner_unknown_note(venue, now):
         return
     st['row'] = True
     try:
-        msg = ("The account settings file cannot be read: Blave has stopped managing TW futures, and CTPro holds its last "
-               "lots. Please send a problem report." if _en() else
-               '帳戶設定檔讀不到，台指期暫停管理，CTPro 照最後一次的口數持倉。請送出問題。')
+        msg = ("Blave can't read the account settings file and stopped changing Taiwan index futures lots. CTPro holds the "
+               "last lots, and no stop will exit." if _en() else
+               '帳戶設定檔讀不到，Blave 停止改台指期口數。CTPro 照最後的口數守著，沒有停損出場。')
         _record_order_error_pf('TXF,MXF,TMF', venue, msg, {'kind': KIND_CTPRO_OWNER_UNKNOWN})
     except Exception as e:  # noqa: BLE001 — never the read's reason to fail
         st['row'] = False

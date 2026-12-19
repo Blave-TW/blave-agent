@@ -87,6 +87,25 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, state: "reentered", held: 0, target: 2 }]);
   ok("1 手動平倉後照策略重新進場(manual_short、state reentered;Wei 12-18 要推播):型別 ctpro_reentered、P2 推播不亮紅點,標題代入商品",
     s.length === 1 && s[0].type === "ctpro_reentered" && s[0].payload.root === "TMF" && c.p2Notify(s[0]) && c.P1_TYPES.includes("ctpro_reentered"), s);
+  // 帳戶設定檔讀不到滿 10 分鐘(manager/reconciler kind ctpro_owner_unknown,稽核 int025 P3-B):自己一型、P1 亮紅點,不是「下單失敗」;解除的不叫
+  s = pick([{ ts: NOW - 20, symbol: "TXF,MXF,TMF", exchange: "capital", kind: "ctpro_owner_unknown", error: "帳戶設定檔讀不到，Blave 停止改台指期口數。" }]);
+  ok("1 帳戶設定檔讀不到:型別 ctpro_owner_unknown(在 P1_TYPES、P1_ERR_KINDS),P1 不是 P2,不是 order_error",
+    s.length === 1 && s[0].type === "ctpro_owner_unknown" && !c.p2Notify(s[0]) && c.P1_TYPES.includes("ctpro_owner_unknown")
+    && c.P1_ERR_KINDS.includes("ctpro_owner_unknown") && !s[0].payload.root, s);
+  s = pick([{ ts: NOW - 20, symbol: "TXF,MXF,TMF", exchange: "capital", kind: "ctpro_owner_unknown", released: true }]);
+  ok("1 …讀回來解除的那列不叫", !s.length, s);
+  s = pick([{ ts: NOW - 20, symbol: "TXF,MXF,TMF", exchange: "binance", kind: "ctpro_owner_unknown" }]);
+  ok("1 …不是 CTPro 券商、這台也沒走 CTPro 的不叫", !s.length, s);
+  { const STR3 = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
+    ok("1 …通知英文預設字 = .po 定稿(ctp.evOwner／ctp.notifOwnerNote),renderer 給同兩個 key,標題不接商品字串",
+      mainSrc.includes("ev_ctpro_owner_unknown: " + JSON.stringify(STR3.en["ctp.evOwner"]))
+      && mainSrc.includes("ev_ctpro_owner_unknown_n: " + JSON.stringify(STR3.en["ctp.notifOwnerNote"]))
+      && STR3.en["ctp.evOwner"] === "Can't read account settings: Taiwan index futures lots on hold"
+      && STR3.zh["ctp.evOwner"] === "讀不到帳戶設定檔，台指期停止改口數"
+      && STR3.zh["ctp.notifOwnerNote"] === "CTPro 照最後的口數守著，沒有停損出場。要平倉，先在 CTPro 關掉「交易進行中」，再到期貨商平。"
+      && STR3.zh["ctp.evOwnerNote"] === STR3.zh["ctp.notifOwnerNote"] && STR3.en["ctp.evOwnerNote"] === STR3.en["ctp.notifOwnerNote"]
+      && tradeSrc.includes('ev_ctpro_owner_unknown: t("ctp.evOwner"), ev_ctpro_owner_unknown_n: t("ctp.notifOwnerNote"),')
+      && mainSrc.includes('e.type !== "ctpro_off" && e.type !== "ctpro_owner_unknown" ? " · " + sym : ""')); }
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, state: "lowered", held: 0, target: 0 }]);
   ok("1 …其他三種狀態(lowered 等)照舊不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
   { const STR2 = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
@@ -109,7 +128,7 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   ok("1 通知字:{file} 換成訊號檔名、{prod} 換成商品名;root 認不得兩格留空",
     c.p1Fill("CTPro 停用了 {file}", { root: "TMF" }) === "CTPro 停用了 Blave_TMF" && c.p1Fill("{prod}不會再跟口數，平倉也一樣。", { root: "TMF" }) === "微台不會再跟口數，平倉也一樣。"
     && c.p1Fill("CTPro 停用了 {file}", {}) === "CTPro 停用了 ");
-  ok("1 停用那則標題已帶檔名,不再接「· 標的」", /title \+ \(sym && e\.type !== "ctpro_off" \? " · " \+ sym : ""\)/.test(mainSrc));
+  ok("1 停用那則標題已帶檔名、帳戶設定檔那則講三個商品,都不再接「· 標的」", /title \+ \(sym && e\.type !== "ctpro_off" && e\.type !== "ctpro_owner_unknown" \? " · " \+ sym : ""\)/.test(mainSrc));
   ok("1 主行程的英文預設字與畫面交的字都有兩型的標題、內文與三個商品名",
     ["ev_ctpro_off:", "ev_ctpro_off_n:", "ev_ctpro_lag:", "ev_ctpro_lag_n:", "prod_TXF:", "prod_MXF:", "prod_TMF:"].every((k) => mainSrc.includes(k) && tradeSrc.includes(k))); }
 
@@ -750,7 +769,10 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("6 設定框第 3 步:寫初始檔時移走的檔名講一句(唯一看得到有人寫過這個資料夾的地方)",
     /CTP\.moved = Array\.isArray\(l\.moved\)/.test(tradeSrc) && /const movedP = CTP\.moved && CTP\.moved\.length \? capDo\(t\("ctp\.moved", \{ files: CTP\.moved\.join\(t\("ctp\.listSep"\)\) \}\)\) : null;/.test(tradeSrc)
     && /x3 = capFrag\(smallP, movedP, caplTodo\(/.test(tradeSrc));
-  ok("6 CTPro 那兩型不掛在列下當「上次下單失敗」", tradeSrc.includes('if (e.kind === "ctpro_lag" || e.kind === "ctpro_off") return;   // CTPro 沒跟上'));
+  ok("6 事件列:帳戶設定檔讀不到畫紅字標題 ctp.evOwner 加附註 ctp.evOwnerNote,不帶機器原文、不走一般拒單列",
+    /if \(e\.kind === "ctpro_owner_unknown"\) \{[^\n]*\n\s+push\(ms, \(body\) => \{ body\.appendChild\(trEl\("span", "err", t\("ctp\.evOwner"\)\)\); body\.append\(" ", trEl\("span", "dim", "— " \+ t\("ctp\.evOwnerNote"\)\)\); \}\);\n\s+return;/.test(tradeSrc)
+    && tradeSrc.indexOf('if (e.kind === "ctpro_owner_unknown") {') < tradeSrc.indexOf('const sym = String(e.symbol || "").replace(/@spot$/, ""), raw'));
+  ok("6 CTPro 那三型(含帳戶設定檔讀不到)不掛在列下當「上次下單失敗」", tradeSrc.includes('if (e.kind === "ctpro_lag" || e.kind === "ctpro_off" || e.kind === "ctpro_owner_unknown") return;   // CTPro 沒跟上'));
 }
 
 // 5. 主行程這一側(shell/ctpro_local.js、daemon.js 的形狀、main.js 的 IPC 只在開關有券商時註冊)

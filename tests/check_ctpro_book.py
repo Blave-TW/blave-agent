@@ -1084,6 +1084,13 @@ check(len(_rel) == 1 and _rel[0].get("released") and rc._ctpro_owner_unknown["si
 rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + 2000)
 rc._on_read_success(_t0 + 2001)
 check(len(_owner_rows()) == 1, "Q51f a short spell after that writes nothing")
+rc._on_read_failure("capital__a3", rc.CTProOwnerUnknown("x"), "transient", _t0 + 3000)
+rc._on_read_failure("capital__a3", rc.CTProOwnerUnknown("x"), "transient", _t0 + 3000 + rc.CTPRO_OWNER_ROW_AFTER_S + 1)
+_r = [r for r in _owner_rows() if not r.get("released")]
+rc._on_read_success(_t0 + 4000)
+check(len(_r) == 1 and _r[0].get("exchange") == "capital" and _r[0]["error"].startswith("帳戶設定檔讀不到，Blave 停止改台指期口數。")
+      and "沒有停損出場" in _r[0]["error"],
+      f"Q51g a suffixed owner's row names the bare broker (lib/portfolio stamps the account; the app's P1 matches CTPro brokers by it), designer's wording ({_r})")
 del os.environ["BLAVE_ACCOUNT"]
 open("manager/accounts.json", "w").write("[]")
 check(raises(lambda: _acc.check_listed(), _acc.AccountsUnreadable), "Q52 accounts.json not an object: unreadable too")
