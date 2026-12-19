@@ -586,6 +586,8 @@ def _pin_restore(name, op):
     if cur == r0 and S.hash_matches(_source(name), cur_hash):
         return None   # already the user's version: restore would only move stats.json aside
     out = _restore_keep_scan(name, r0)
+    if out.get("inplace") is not True:   # the file is not round 0's bytes and current did not move: not restored
+        raise RuntimeError(f"{name}: round 0 (v{r0}) did not restore in place")
     _record_restore_event(name, r0, cur, out.get("backed_up"))
     return r0
 

@@ -806,7 +806,11 @@ import agent_turn as _at   # noqa: E402
 _at.VERSION_EVENTS_PATH = str(EV)
 note = _at.version_restore_note(t_before - 1) or ""
 check(f"「{P4}」還原到 v{r0}(原本 v{r2})" in note and "先重讀檔案" in note,
-      "the current runtime's version_restore_note reads that event as a restore (reread the file first)", note[:200])
+      "the event's shape is one the runtime's version_restore_note reads as a restore (reread the file first)", note[:200])
+# KNOWN GAP (runtime 1.1.198): the stopped turn's assistant row is stored after close-turn (agent_turn
+# iterate_turn_end, then ss.append_turn), so the next turn's `since` is later than the event and the note drops it
+check(_at.version_restore_note(time.time()) is None,
+      "known gap, not fixed here: with `since` = the stopped turn's assistant row (stored after close-turn) the note is dropped")
 check(_at._VERSION_EVENT_NAME_RE.pattern == it._NAME_RE.pattern,
       "pin's name check = the runtime's version-event name check (an event the note drops would be no reminder)")
 import re as _re
@@ -867,6 +871,19 @@ finally:
 last = pst(P5c)["last"]
 check(last["stop"] == "user" and last["pin_missed"] is True and "restored" not in printed[0],
       "pinned + Stop + restore failing: still stop=user, pin_missed recorded", (last, printed))
+
+P5d = "pin_stop_notinplace"
+T_P5d = "f4" * 8
+r0, r1, r2, _ = three_rounds(P5d, T_P5d)
+strategy.restore = lambda name, v: {"path": "", "version": v, "inplace": False, "backed_up": False, "stuck": []}
+n_ev = len(events())
+try:
+    out, printed = closed(T_P5d, "user")
+finally:
+    strategy.restore = _real_restore
+last = pst(P5d)["last"]
+check(last["pin_missed"] is True and "restored" not in printed[0] and len(events()) == n_ev,
+      "restore that did not land in place (current unmoved): pin_missed, no event, nothing claimed restored", (last, printed))
 
 # a dead session found by another turn: the file is left alone, pin_missed recorded
 P6 = "pin_stale"
