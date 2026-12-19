@@ -1639,6 +1639,13 @@ check(run_body.index("_ctpro_routed(workspace)") < run_body.index("pv.login("),
 ub = tempfile.mkdtemp(prefix="ctpro-unbind-", dir=TMP)
 os.makedirs(os.path.join(ub, "workspace"))
 os.makedirs(os.path.join(ub, "credentials"))
+# a crontab on PATH ahead of the real one: any call from the child is recorded here and never reaches the user's crontab
+fakebin = os.path.join(ub, "fakebin")
+os.makedirs(fakebin)
+cron_log = os.path.join(ub, "crontab_calls.log")
+with open(os.path.join(fakebin, "crontab"), "w") as f:
+    f.write(f"#!/bin/sh\necho \"$@\" >> {cron_log!r}\ncat > /dev/null\nexit 0\n")
+os.chmod(os.path.join(fakebin, "crontab"), 0o755)
 child = subprocess.run([sys.executable, "-c", f"""
 import json, os, sys
 sys.path.insert(0, {os.path.join(ROOT, "runtime")!r})
@@ -1647,6 +1654,9 @@ from lib import guard as _cg
 _cg.MONEY_PID_DIR = os.path.join({ub!r}, "state", "execution", "money_pids")   # not the checkout's state/ (R18)
 _cg.TURN_MONEY_LOCK = os.path.join({ub!r}, "state", "execution", "turn_money.lock")
 import command_listener as cl
+# the unbind of the last venue drops Type B cron lines (_sync_strategy_crons → crontab -l / crontab -): on a Mac that is the
+# user's real crontab and macOS asks to administer the computer — never from a test (docs desktop-dev: stub the schedule sync)
+cl._sync_strategy_crons = lambda names: None
 assert cl.CTPRO_ROUTE_PATH == {os.path.join(ub, "credentials", "ctpro_route.json")!r}, cl.CTPRO_ROUTE_PATH
 out = []
 for venue, dropped in (("capital", {{"capital"}}), ("president", {{"capital"}}), ("capital", {{"bingx"}})):
@@ -1679,7 +1689,10 @@ out.append([res, "CAPITAL" in env_left, os.path.exists(cl.CTPRO_ROUTE_PATH),
 print(out)
 """], capture_output=True, text=True, cwd=ub,
                        env={**os.environ, "BLAVE_AGENT_WORKSPACE": os.path.join(ub, "workspace"),
-                            "BLAVE_AGENT_BASE": ub, "BLAVE_AGENT_HOME": ub, "BLAVECLAW_HOME": ub})
+                            "BLAVE_AGENT_BASE": ub, "BLAVE_AGENT_HOME": ub, "BLAVECLAW_HOME": ub,
+                            "PATH": fakebin + os.pathsep + os.environ.get("PATH", "")})
+check(not os.path.exists(cron_log), "C13a the unbind child never runs crontab (on a Mac the real one asks to administer the "
+                                    "computer): the schedule sync is stubbed")
 check("[False, True, True, False, True, False, True, 'ctpro_refused'," in child.stdout,
       f"C13 unbinding the routed broker drops the route and Blave's record of the folder; another venue's unbind leaves "
       f"it; a broken route is set "
