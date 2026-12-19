@@ -125,6 +125,8 @@ EXEMPT = [
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('lib/capital_vault.py', 'resolve', 'VAULT',
      'vault', 'credential / cert: PermissionError means ACL and must surface at once'),
+    ('runtime/ctpro_local.py', '_read_head', 'path', 'helper',
+     "the open read_retry wraps (lib_ready: the workspace lib/ctpro_route.py, replaced whole by a workspace update)"),
     ('lib/capital_worker.py', '_fail_and_exit', 'BACKOFF_PATH',
      'own', "the worker's own backoff counter, one worker"),
     ('lib/capital_worker.py', '_parse_env', 'os.path.join(WORKSPACE, ".env")',

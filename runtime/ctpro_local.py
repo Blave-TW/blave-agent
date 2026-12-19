@@ -396,11 +396,17 @@ def lib_ready():
     app shows the CTPro entry only when it is True — a route set up while the lib refuses every target would hand
     nothing to CTPro (Wei 12-18: 0.2.4 ships the switch, the lib turns it on later). Missing / unreadable: False."""
     try:
-        with open(os.path.join(WORKSPACE, "lib", "ctpro_route.py"), encoding="utf-8") as f:
-            found = _B_READY_RE.findall(f.read(200000))
+        # through the retry helper: a workspace update replaces lib files whole (Windows: a reader may meet the swap)
+        found = _B_READY_RE.findall(atomic_file.read_retry(_read_head, os.path.join(WORKSPACE, "lib", "ctpro_route.py")))
     except OSError:
         return False
     return found == ["True"]
+
+
+def _read_head(path):
+    """The first 200 000 characters of a text file — the open lib_ready's read_retry wraps."""
+    with open(path, encoding="utf-8") as f:
+        return f.read(200000)
 
 
 def local_info():

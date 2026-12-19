@@ -78,11 +78,12 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
     ok("1 主行程英文預設字 = 定稿(ev_ctpro_over 標題與內文、mismatch 內文)", mainSrc.includes('ev_ctpro_over: ' + JSON.stringify(en("ctp.evOver")))
       && mainSrc.includes('ev_ctpro_over_n: ' + JSON.stringify(en("ctp.notifOverNote")))
       && mainSrc.includes('ev_ctpro_mismatch_n: ' + JSON.stringify(en("ctp.notifMismatchNote").replace(/ Reminded hourly until it matches\.$/, "")))
-      && mainSrc.includes('ev_ctpro_over_nonum_n: ' + JSON.stringify(en("ctp.notifOverNoteNoN")))); }
+      && !/ev_ctpro_over_nonum_n|ev_ctpro_mismatch_roll_n/.test(mainSrc)); }
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "unexplained", p1: true, over: true, held: 3, target: 2, far: 1, n: 2 }]);
   ok("1 多出曝險帶口數:payload 有 n,目標換成 far(內文「平掉多的 n 口」)", s.length === 1 && s[0].type === "ctpro_over" && s[0].payload.n === 2 && s[0].payload.target === 1, s);
-  ok("1 舊列沒有 n:內文走 _nonum 那句;{n} 由 p1Fill 代入", /const overNoNum = e\.type === "ctpro_over" && !\(e\.payload && Number\.isInteger\(e\.payload\.n\)\);/.test(mainSrc)
-    && mainSrc.includes('.replace(/\\{n\\}/g, () => (Number.isInteger(p.n) ? String(p.n) : ""))'));
+  s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "unexplained", p1: true, over: true, held: 3, target: 2 }]);
+  ok("1 舊列沒有 n(只在 ctpro-test 出現過):通知內文照帳上減檔案目標算口數,{n} 由 p1Fill 代入", !!s[0] && s[0].payload.n === 1 && s[0].payload.target === 2
+    && mainSrc.includes('.replace(/\\{n\\}/g, () => (Number.isInteger(p.n) ? String(p.n) : ""))'), s);
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, state: "reentered", held: 0, target: 2 }]);
   ok("1 手動平倉後照策略重新進場(manual_short、state reentered;Wei 12-18 要推播):型別 ctpro_reentered、P2 推播不亮紅點,標題代入商品",
     s.length === 1 && s[0].type === "ctpro_reentered" && s[0].payload.root === "TMF" && c.p2Notify(s[0]) && c.P1_TYPES.includes("ctpro_reentered"), s);
@@ -92,16 +93,14 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
     ok("1 重新進場通知的英文預設字 = .po(ctp.evReentered／ctp.evReenteredNote;UX 稽核 F6)、兩個月份那句 = ctp.evMismatchNoteRoll",
       mainSrc.includes("ev_ctpro_reentered: " + JSON.stringify(STR2.en["ctp.evReentered"]))
       && mainSrc.includes("ev_ctpro_reentered_n: " + JSON.stringify(STR2.en["ctp.evReenteredNote"]))
-      && mainSrc.includes("ev_ctpro_mismatch_roll_n: " + JSON.stringify(STR2.en["ctp.evMismatchNoteRoll"]))
       && mainSrc.includes("ev_ctpro_mismatch: " + JSON.stringify(STR2.en["ctp.evMismatch"]))
       && mainSrc.includes("ev_ctpro_mismatch_n: " + JSON.stringify(STR2.en["ctp.notifMismatchNote"]))
       && mainSrc.includes("ev_ctpro_over: " + JSON.stringify(STR2.en["ctp.evOver"]))
       && !STR2.en["ctp.evManualNote"] && !STR2.zh["ctp.evManualNote"]);
     s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, state: "reentered", held: 0, target: 2 }]);
     ok("1 重新進場通知帶寫給 CTPro 的口數(payload target,{tgt})", s[0] && s[0].payload.target === 2, s);
-    s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "unexplained", p1: true, over: false, months: 2, held: 2, target: 1 }]);
-    ok("1 對不上而帳上兩個月份(F9):payload 帶 months,內文走 _roll 那句", s[0] && s[0].type === "ctpro_mismatch" && s[0].payload.months === 2
-      && /const mismatchRoll = e\.type === "ctpro_mismatch" && !!e\.payload && e\.payload\.months > 1;/.test(mainSrc), s); }
+    ok("1 通知的 variant 那一行與內文查表維持原樣(CTPro 不另加 variant;兩個月份那句只在事件列)",
+      /const variant = hang \? "_hang" :[^\n]*\n[^\n]*clock \? "_" \+ clock : "";/.test(mainSrc) && mainSrc.includes('tmLabels["ev_" + e.type + (variant || protect) + "_n"]')); }
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, held: 0, target: 0 }]);
   ok("1 手動平倉改帳(why manual_short,P2):不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);

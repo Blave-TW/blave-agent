@@ -5413,9 +5413,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_ctpro_lag: "CTPro behind for 10 minutes", ev_ctpro_lag_n: "{prod} not filled after 10 minutes. Exits rely on the file, so none ran meanwhile.",
   ev_ctpro_short: "{prod} doesn’t match the target after CTPro restore", ev_ctpro_short_n: "Holds {held} lots, target {tgt}.",
   ev_ctpro_over: "{prod} holds more than the target", ev_ctpro_over_n: "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra {n} at the broker.",
-  ev_ctpro_over_nonum_n: "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra at the broker.",
   ev_ctpro_reentered: "{prod} re-entered per the strategy", ev_ctpro_reentered_n: "After the account fell short of the book, the strategy set CTPro’s target to {tgt}. To stop, press Pause Trading.",
-  ev_ctpro_mismatch_roll_n: "Two months held, {held} in all, target {tgt}. CTPro may still be rolling.",
   ev_ctpro_mismatch: "{prod} still doesn’t match the target", ev_ctpro_mismatch_n: "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on.",
   prod_TXF: "Full-size", prod_MXF: "Mini", prod_TMF: "Micro",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
@@ -6290,9 +6288,9 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
           ...(ct && CTPRO_ROOT_RE.test(String(e.symbol)) ? { root: e.symbol } : {}),
           ...((ct === "ctpro_short" || ct === "ctpro_over" || ct === "ctpro_mismatch") && Number.isInteger(e.held) && Number.isInteger(e.target) ? { held: e.held, target: e.target } : {}),
           ...(ct === "ctpro_reentered" && Number.isInteger(e.target) ? { target: e.target } : {}),   // 重新進場寫給 CTPro 的口數(UX 稽核 F6)
-          ...(ct === "ctpro_mismatch" && Number.isInteger(e.months) && e.months > 1 ? { months: e.months } : {}),   // 兩個月份並存那句(F9)
-          // 比目標多:要平幾口(n)與算它的那個目標(far,機器端 _ctpro_claim);舊列沒有就走不帶口數那句(_nonum)
-          ...(ct === "ctpro_over" && Number.isInteger(e.n) && Number.isInteger(e.held) ? { n: e.n, ...(Number.isInteger(e.far) ? { target: e.far } : {}) } : {}) } });
+          // 比目標多:要平幾口(n)與算它的那個目標(far,機器端 _ctpro_claim);舊列沒存 n 時照帳上減檔案目標算(只在 ctpro-test 出現過)
+          ...(ct === "ctpro_over" && Number.isInteger(e.held) && (Number.isInteger(e.n) || Number.isInteger(e.target))
+            ? (Number.isInteger(e.n) ? { n: e.n, ...(Number.isInteger(e.far) ? { target: e.far } : {}) } : { n: Math.abs(e.held - e.target) }) : {}) } });
     }
   }
   out.err = top < 0 ? 0 : top;
@@ -6460,9 +6458,7 @@ function p1Sync() {
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
     // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
     const protect = e.type === "protect_not_resized" && e.payload ? protectVariant(e.payload) : "";
-    const overNoNum = e.type === "ctpro_over" && !(e.payload && Number.isInteger(e.payload.n));   // 舊列沒存口數:不帶 {n} 那句
-    const mismatchRoll = e.type === "ctpro_mismatch" && !!e.payload && e.payload.months > 1;   // 帳上兩個月份並存(F9):只換內文
-    const variant = overNoNum ? "_nonum" : mismatchRoll ? "_roll" : hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
+    const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];

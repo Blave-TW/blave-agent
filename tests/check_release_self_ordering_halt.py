@@ -676,6 +676,10 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("manager/reconciler.py", "'reconciler'", "_unverified_words(venue, 'TXF/MXF/TMF' if what == '?' else what)", ()):
         (TEXT, [EN_UNVERIFIED, "永豐 TXF 有一筆沒回報成交，Blave 確認不了它記帳了沒。"]),
     ("manager/reconciler.py", "'reconciler'", "_unverified_words(venue, pid)", ()): (TEXT, [EN_UNVERIFIED]),
+    # CTPro's fill could not be written into the book (manager/reconciler._ctpro_claim): like a late fill not booked — refused
+    ("manager/reconciler.py", "'reconciler'", "ctpro_route.unbooked_words(venue, root, held - book, en=_en())", ()):
+        (TEXT, ["CTPro 成交的 TMF 1 口記不進帳本。自動下單已全部暫停，平倉與停損也不會送。核對 TMF 部位後按「啟動下單」，Blave 下一輪會再記一次。",
+                "TMF: a 1-lot fill by CTPro wasn't recorded. All trading paused. Check TMF, then press Start Trading; Blave records it next round."]),
     ("runtime/command_listener.py", "'web'", "args.get('reason') or 'user request'", ()): (LIFT, ["user request", "phone"]),
     ("runtime/command_listener.py", "'reconciler'", "hold.get('reason') or f\"{hold['venue']}: account unconfirmed\"", ()):
         (STATE, ["state/venue_account.json book_hold"]),

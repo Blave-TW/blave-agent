@@ -49,6 +49,9 @@ ALLOWED = {
                                            "account's and stay in every account view",
     ("lib/ctpro_route.py", "lots_check"): "the TW broker's rows through read_env (the entry, the account view applied: "
                                           "another account's process gets none of them), " + _ONE,
+    ("lib/ctpro_route.py", "other_accounts"): "the CTPro setup's second-account check: account ids only (names, never values) "
+                                              "through the entry's own parser (lib/accounts.parse_env / env_accounts) — it must "
+                                              "see every account's rows, which an account view (read_env) hides by design",
     ("manager/close_symbol.py", "<module>"): "file extensions its key scan reads (_SCAN_EXT), not a read",
     ("manager/close_symbol.py", "_read_text"): "a file-name test (startswith), not a read",
 }

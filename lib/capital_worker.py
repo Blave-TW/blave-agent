@@ -97,8 +97,8 @@ def _ctpro_on():
     reads; this bare script cannot import it). Only then is a short code resolved (Wei 12-18: off the CTPro route the
     read stays as it was until a real position confirms the layout)."""
     try:
-        with open(_CTPRO_ROUTE, encoding="utf-8") as fh:
-            route = json.load(fh)
+        # the retry helper (capital_vault's: lib/winreplace.load_json): the runtime replaces the route file whole
+        route = capital_vault.load_json(_CTPRO_ROUTE, encoding="utf-8")
     except (OSError, ValueError):
         return False
     return isinstance(route, dict) and route.get("on") is True and route.get("venue") == "capital"

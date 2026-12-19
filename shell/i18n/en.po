@@ -3131,9 +3131,6 @@ msgstr "Likely closed by hand, and CTPro’s file now matches the account. The s
 msgid "ctp.evOverNoteNoN"
 msgstr "Holds {held}, target {tgt}. Close the extra at the broker."
 
-# 同上,本機通知內文
-msgid "ctp.notifOverNoteNoN"
-msgstr "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra at the broker."
 
 # 同 zh
 msgid "ctp.evMismatchNoteRoll"

@@ -3154,9 +3154,6 @@ msgstr "多半是手動平倉，口數檔已改成帳上口數。策略要的 {t
 msgid "ctp.evOverNoteNoN"
 msgstr "帳上 {held} 口，目標 {tgt} 口，多的口數要到券商平掉。"
 
-# 同上,本機通知內文
-msgid "ctp.notifOverNoteNoN"
-msgstr "帳上 {held} 口，目標 {tgt} 口。CTPro 模式不能留自己的口數，多的口數要到券商平掉。"
 
 # 事件列與本機通知內文:帳上同時有兩個月份(why unexplained、over false、months>1;UX 稽核 F9;草稿待設計師確認)
 msgid "ctp.evMismatchNoteRoll"
