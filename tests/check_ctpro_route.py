@@ -1460,6 +1460,19 @@ except Exception as e:  # noqa: BLE001
 check(crashed is None and n == 1 and unclosed == {"TMF"} and errs and errs[-1][3].get("reason") == "ctpro_route_unreadable"
       and errs[-1][3].get("exits") == ["direct"],
       f"C4b a broken route file: close-all does not crash; the product stays open with one row and the way out ({crashed}, {errs[-1:]})")
+# C4d write_target refuses this process as not the broker's owner (code-auditor int025 P2-2): one row says so, left open
+route("capital")
+_wt0 = cr.write_target
+def _not_owner(venue, root, *a, **k):
+    raise cr.RoutedToCTPro(venue, root)
+cr.write_target = _not_owner
+del errs[:]
+closed, unclosed = set(), set()
+n = fl._ctpro_flatten("capital", {}, Acct, {"TMF": {"side": "long", "size": 1.0}}, closed, unclosed)
+cr.write_target = _wt0
+check(n == 1 and unclosed == {"TMF"} and not closed and errs and "不是 CTPro 送單的帳戶" in errs[-1][2]
+      and errs[-1][3].get("reason") == "ctpro_write",
+      f"C4d close-all from an account that is not CTPro's: nothing written, one row saying so, the box reads it as not written ({errs[-1:]})")
 route("capital")
 clear_sig()
 cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
@@ -1603,6 +1616,39 @@ got_w2 = _try()
 cs.find_conflicts = lambda sd, sch, ps, members, *a, **k: ((["member"] if members else []) + (["proc"] if ps else []), [])
 cr.write_target = _wt0
 check(got_w == cs.NOT_WRITTEN and got_w2 == cs.FAILED, f"C8k 0 not written: paused close → NOT_WRITTEN, the plain close FAILED as before ({got_w}, {got_w2})")
+# C8l–m two 群益 accounts, the owner capital__a3 (code-auditor int025 P2-1 / P2-2): the paused close run as the owner
+# (runtime ctpro_local._run_close sets BLAVE_ACCOUNT) passes on the owner's own HALT and books on the owner's key; run
+# from the other account it writes nothing and says why in one row
+guard.clear_halt("test")
+json.dump({"v": 1, "accounts": {"capital__a2": {"venue": "capital", "name": "b"}, "capital__a3": {"venue": "capital", "name": "a"}},
+           "next_seq": 4}, open("manager/accounts.json", "w"))
+os.environ["BLAVE_ACCOUNT"] = "capital__a3"
+os.makedirs("state/accounts/capital__a3", exist_ok=True)
+open("state/accounts/capital__a3/HALT", "w").write("{}")
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}], []]
+got_o = _try(ctpro_paused=True)
+check(got_o == cs.OK and target_in_file() == 0 and not os.path.exists(guard.HALT_PATH) and pf._resolve_venue("capital") == "capital__a3",
+      f"C8l the owner's paused close with only its own HALT: not refused, 0 written, its own book key ({got_o})")
+os.environ["BLAVE_ACCOUNT"] = "capital__a2"
+os.makedirs("state/accounts/capital__a2", exist_ok=True)
+open("state/accounts/capital__a2/HALT", "w").write("{}")
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
+before = open(cr.signal_path("TMF", FOLDER), "rb").read()
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}], []]
+del errs[:]
+got_p = _try(ctpro_paused=True)
+cs.find_conflicts = lambda *a, **k: ([], [])
+got_n = _try()
+cs.find_conflicts = lambda sd, sch, ps, members, *a, **k: ((["member"] if members else []) + (["proc"] if ps else []), [])
+check(got_p == cs.NOT_WRITTEN and got_n == cs.FAILED and open(cr.signal_path("TMF", FOLDER), "rb").read() == before
+      and errs and "不是 CTPro 送單的帳戶" in errs[-1][2],
+      f"C8m another 群益 account's close: nothing written (not the owner's 0), one row saying it is not CTPro's account "
+      f"({got_p}, {got_n}, {errs[-1:]})")
+del os.environ["BLAVE_ACCOUNT"]
+os.remove("manager/accounts.json")
+shutil.rmtree("state/accounts", ignore_errors=True)
+guard.trip_halt("user pause", "user")
 cs.read_processes = lambda: "python strategies/x.py"
 got = _try(ctpro_paused=True)
 check(str(got).startswith("REFUSED:live strategies"), f"C8f a running strategy process still refuses the paused close ({got})")

@@ -3138,6 +3138,18 @@ msgstr "帳上 {held} 口，目標 {tgt} 口。先關 CTPro「交易進行中」
 msgid "ctp.notifMismatchNote"
 msgstr "帳上 {held} 口，目標 {tgt} 口。先關 CTPro「交易進行中」，核對完部位再打開。"
 
+# 事件列與本機通知標題:帳戶設定檔讀不到滿 10 分鐘(manager/reconciler kind ctpro_owner_unknown,P1;設計師 12-19 定字)
+msgid "ctp.evOwner"
+msgstr "讀不到帳戶設定檔，台指期停止改口數"
+
+# 事件列附註:帳戶設定檔讀不到
+msgid "ctp.evOwnerNote"
+msgstr "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。"
+
+# 本機通知內文:帳戶設定檔讀不到
+msgid "ctp.notifOwnerNote"
+msgstr "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。"
+
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"
 msgstr "多半是手動平倉，帳本與 CTPro 的口數檔都已改成帳上口數。"

@@ -5418,6 +5418,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_ctpro_short: "{prod} doesn’t match the target after CTPro restore", ev_ctpro_short_n: "Holds {held} lots, target {tgt}.",
   ev_ctpro_over: "{prod} holds more than the target", ev_ctpro_over_n: "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra {n} at the broker.",
   ev_ctpro_reentered: "{prod} re-entered per the strategy", ev_ctpro_reentered_n: "After the account fell short of the book, the strategy set CTPro’s target to {tgt}. To stop, press Pause Trading.",
+  ev_ctpro_owner_unknown: "Can't read account settings: Taiwan index futures lots on hold", ev_ctpro_owner_unknown_n: "CTPro holds the last lots, and no stop will exit. To close, press “Pause Trading”, turn off “交易進行中” (trading on) in CTPro, then close at the broker.",
   ev_ctpro_mismatch: "{prod} still doesn’t match the target", ev_ctpro_mismatch_n: "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on.",
   prod_TXF: "Full-size", prod_MXF: "Mini", prod_TMF: "Micro",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
@@ -6132,9 +6133,9 @@ function traySync() {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "ctpro_lag", "ctpro_off", "ctpro_short", "ctpro_over", "ctpro_mismatch", "ctpro_reentered", "accounts_runtime_missing"];   // 全部二十一型(標籤用)
+  "ctpro_lag", "ctpro_off", "ctpro_short", "ctpro_over", "ctpro_mismatch", "ctpro_reentered", "ctpro_owner_unknown", "accounts_runtime_missing"];   // 全部二十二型(標籤用)
 // order_unconfirmed、台指期那三種(manager/reconciler KIND_*)與 CTPro 那兩型跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
-const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "ctpro_lag", "ctpro_off"];
+const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "ctpro_lag", "ctpro_off", "ctpro_owner_unknown"];
 /* CTPro 停用了策略(lib/ctpro_route.check_disabled):機器端寫 kind ctpro_lag + why ctpro_disabled,將來改名 ctpro_off 也認(D1 v2 §4)。
    = renderer/trade.js trCtproOff(tests/check_shell_ctpro.js 釘兩處相同)。偵測到就 P1;其他 ctpro_lag 只有 p1 那列叫(過寬限那列 P2,只進事件列) */
 const p1CtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
@@ -6145,7 +6146,9 @@ const p1CtproType = (e, r) => {
   // why recovered_short:CTPro 恢復後帳上跟寫進檔案的口數不同(Wei 12-14,P1),標題與內文另一組
   // why unexplained:暫停解除後帳上仍對不上、每小時一則(manager/reconciler _ctpro_claim,Wei 12-18):比每個目標都多(over,舊列沒帶當多)
   // 是 ctpro_over(講不能留自己的口數),在 0 的另一邊或送單中比目標少是 ctpro_mismatch(設計師 12-18 分 key)
-  const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_lag" && e.why === "manual_short" && e.state === "reentered" ? "ctpro_reentered"
+  // kind ctpro_owner_unknown:帳戶設定檔讀不到滿 10 分鐘、台指期停止改口數(manager/reconciler,稽核 int025 P3-B;不是一筆拒單)
+  const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_owner_unknown" ? "ctpro_owner_unknown"
+    : e && e.kind === "ctpro_lag" && e.why === "manual_short" && e.state === "reentered" ? "ctpro_reentered"
     : e && e.kind === "ctpro_lag" ? (e.p1 !== true ? "quiet" : e.why === "recovered_short" ? "ctpro_short"
     : e.why === "unexplained" ? (e.over === false ? "ctpro_mismatch" : "ctpro_over") : "ctpro_lag") : null;
   return k && ((CTPRO_BROKERS.indexOf(e.exchange) < 0 && !p1CtproRouted(r, e.exchange)) || e.again === true) ? "quiet" : k;
@@ -6483,7 +6486,7 @@ function p1Sync() {
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
       : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
-    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym && e.type !== "ctpro_off" ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
+    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym && e.type !== "ctpro_off" && e.type !== "ctpro_owner_unknown" ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type);
     if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);

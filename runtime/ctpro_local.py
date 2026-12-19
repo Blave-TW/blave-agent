@@ -401,13 +401,27 @@ def _close_dispatch(root, route, deferred_cls, push):
 
 
 def _run_close(venue, root):
-    """`python manager/close_symbol.py … --ctpro-paused-close` → its exit code as a word (nothing else is passed on)."""
+    """`python manager/close_symbol.py … --ctpro-paused-close` → its exit code as a word (nothing else is passed on).
+    Desktop with several exchange accounts: run as the account that owns `venue`, as _run_lib does — its own HALT is the
+    pause the close checks, its book is the one zeroed (code-auditor int025 P2-1); owner unreadable → REFUSED, nothing run
+    (a close code the app's close box already words: trade.js TR_CTP_CLOSE_ERR)."""
     cl = _cl()
+    env = cl._local_child_env()
+    import reconciler_presence
+    host = reconciler_presence.local_accounts_host()
+    if host is not None:
+        try:
+            owner = host.owner_key(venue)
+        except Exception:
+            owner = None
+        if not isinstance(owner, str) or not cl._ACCOUNT_ARG_RE.fullmatch(owner):
+            return {"code": "REFUSED"}   # none, empty or not an account id: never another account's book
+        env["BLAVE_ACCOUNT"] = owner
     try:
         r = subprocess.run([cl._workspace_python(), os.path.join("manager", "close_symbol.py"), "--venue", venue,
                             "--symbol", root, "--side", "long", "--ctpro-paused-close"], cwd=WORKSPACE,
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=CLOSE_TIMEOUT_S, env=cl._local_child_env(), **cl._child_kw())
+                           timeout=CLOSE_TIMEOUT_S, env=env, **cl._child_kw())
     except subprocess.TimeoutExpired:
         return {"code": "UNCONFIRMED"}   # it may have written the 0: the app says not known, never "not closed"
     except OSError:

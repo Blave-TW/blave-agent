@@ -1421,7 +1421,8 @@ def local_plan(cl, ws):
                                     minus lib's unrunnable (a hand edit of .env past the listener)
       ("legacy", [bare], [added])   no handshake: the original account only, with its own --account
     Raises when lib/accounts cannot answer (the caller keeps its last plan) — .env unreadable included:
-    lib reads that as "no keys", which would stop every account's reconciler."""
+    lib reads that as "no keys", which would stop every account's reconciler — and manager/accounts.json there but
+    unreadable (lib/accounts.check_listed; a lib without it reads that file as "no accounts listed", as before)."""
     try:
         atomic_file.read_bytes(os.path.join(ws, ".env"))
     except FileNotFoundError:
@@ -1429,6 +1430,9 @@ def local_plan(cl, ws):
     except OSError as e:
         raise RuntimeError(f".env unreadable ({type(e).__name__})") from None
     acc = cl._accounts_lib()
+    check = getattr(acc, "check_listed", None)
+    if check is not None:
+        cl._in_workspace(check)   # raises on an unreadable accounts.json: the caller keeps its last plan
     if acc is None or not cl._in_workspace(acc.multi_account):
         return ("single", [None], [])
 
@@ -1518,6 +1522,7 @@ class AccountSupervisors:
         self._forced_legacy = False
         self._legacy_misses = 0
         self._plan_fail_noted = None
+        self._planned = False   # local_plan has answered once since the daemon started
 
     def _make(self, account):
         if account is None:
@@ -1584,7 +1589,13 @@ class AccountSupervisors:
             if msg != self._plan_fail_noted:
                 self._plan_fail_noted = msg
                 _log(f"could not tell this machine's exchange accounts ({msg}) — keeping the last plan")
+            if not self._planned:
+                # no last plan yet (the daemon just started): the default one-reconciler plan would be a guess — a
+                # reconciler for no account on a machine whose accounts.json is broken (code-auditor int025 P3-A).
+                # Nothing runs until a plan is read (restart_reconciler says why)
+                return ("single", [], [])
             return self.plan
+        self._planned = True
         self._plan_fail_noted = None
         if got[0] == "legacy" and self.plan[0] == "accounts":
             # no handshake where it held: counted on ROLLBACK_MISSES timed plans in a row (ACCOUNT_REPLAN_S

@@ -1008,6 +1008,102 @@ check(cr.book_on("capital") and not cr.book_on("capital__a2"),
 os.environ["BLAVE_ACCOUNT"] = "binance__a2"
 check(not cr.book_on("capital"), "Q45 another venue's account process: not the owner's, the book side off (polls_here)")
 del os.environ["BLAVE_ACCOUNT"]
+# code-auditor int025 P3-1: accounts.json names a suffixed owner and the process runs for no account (runtime
+# account_reader reads the owner by its bare id): the bare id is the route's broker, on (the merged-month read)
+json.dump({"v": 1, "accounts": {"capital__a1": {"venue": "capital", "name": "a"}}, "next_seq": 2},
+          open("manager/accounts.json", "w"))
+check("BLAVE_ACCOUNT" not in os.environ and cr.book_on("capital") is True,
+      "Q46 suffixed owner listed, a process for no account: book_on(bare id) True (P3-1)")
+# P2-2: write_target from another account of the broker (BLAVE_ACCOUNT set, not owner_of) raises, nothing written
+setup("capital", held=2)
+json.dump({"v": 1, "accounts": {"capital__a2": {"venue": "capital", "name": "b"}, "capital__a3": {"venue": "capital", "name": "a"}},
+           "next_seq": 4}, open("manager/accounts.json", "w"))
+sig_before, st_before = open(cr.signal_path("TMF", FOLDER), "rb").read(), open(cr.STATE_PATH, "rb").read()
+os.environ["BLAVE_ACCOUNT"] = "capital__a2"
+check(raises(lambda: cr.write_target("capital", "TMF", 0, base=2, source="close_symbol"), cr.RoutedToCTPro)
+      and open(cr.signal_path("TMF", FOLDER), "rb").read() == sig_before and open(cr.STATE_PATH, "rb").read() == st_before,
+      "Q47 a non-owner account's write_target (a close's 0): RoutedToCTPro, the signal file and the record byte-identical (P2-2)")
+os.environ["BLAVE_ACCOUNT"] = "capital__a3"
+check(cr.write_target("capital", "TMF", 0, base=2, source="close_symbol")["written"] is True,
+      "Q48 …the owner's process (capital__a3, owner_of: the newest listed) writes it")
+del os.environ["BLAVE_ACCOUNT"]
+# P3-2: accounts.json there but unreadable — who owns the broker is not guessed (missing: the bare id, as before)
+from lib import accounts as _acc  # noqa: E402
+open("manager/accounts.json", "w").write("{not json")
+os.environ["BLAVE_ACCOUNT"] = "capital__a1"
+check(raises(lambda: cr.book_on("capital__a1"), _acc.AccountsUnreadable) and raises(lambda: cr.polls_here("capital"), _acc.AccountsUnreadable)
+      and raises(lambda: _acc.check_listed(), _acc.AccountsUnreadable) and _acc._listed() == {} and _acc.owner_of("capital") == "capital",
+      "Q49 accounts.json unreadable: book_on / polls_here / check_listed raise; the non-strict readers answer as before (P3-2)")
+del os.environ["BLAVE_ACCOUNT"]
+check(raises(lambda: cr.book_on("capital__a1"), _acc.AccountsUnreadable),
+      "Q49b …a process for no account asking for a suffixed id: raises too, not 'not the owner'")
+os.environ["BLAVE_ACCOUNT"] = "capital__a1"
+_walk0, _walked = pf._ledger_walk, []
+pf._ledger_walk = lambda v, *a, **k: (_walked.append(v), _walk0(v, *a, **k))[1]
+_settled = pf.settle_expired_months({}, "capital", now=ROLL + 96000)
+pf._ledger_walk = _walk0
+check(_settled == set() and not _walked,
+      f"Q50 …the round's settlement does nothing: neither CTPro's nor the calendar's (no book walked on a guessed owner) ({_walked})")
+_book = {"TMF": {"side": "long", "size": 2.0}, "BTC": {"side": "long", "size": 1.0}}
+_pv0 = pf.book_venue
+pf.book_venue = lambda: "capital__a1"
+_got = pf._ctpro_asked(_book)
+pf.book_venue = _pv0
+check(_got[0] == {"BTC": _book["BTC"]} and _got[1] == set(cr.ROOTS) and _got[2] == set(cr.ROOTS),
+      f"Q51 …and the diff: TXF/MXF/TMF sit out the round ({_got})")
+_ok_read = True
+try:
+    rc._capital_get_positions(claim=False)
+except rc.CapitalCacheLagError as e:
+    _ok_read = type(e).__name__
+check(_ok_read == "CTProOwnerUnknown",
+      f"Q51b …the broker read skips the round as a lagging snapshot (no outage, no month-filtered read) ({_ok_read})")
+_warn.clear()
+_lg.getLogger().addHandler(_h)
+_p1, _p2 = rc._ctpro_polls_here(cr, "capital"), rc._ctpro_polls_here(cr, "capital")
+_lg.getLogger().removeHandler(_h)
+check(_p1 is False and _p2 is False and sum("CTPro polls wait" in w for w in _warn) == 1,
+      f"Q51c …the CTPro polls wait, said once ({_warn})")
+# P3-B: the owner unknown past CTPRO_OWNER_ROW_AFTER_S — one P1 row; a good read releases it
+def _owner_rows():
+    return [r for r in errors() if r.get("kind") == rc.KIND_CTPRO_OWNER_UNKNOWN]
+_t0 = 1_900_000_000
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0)
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + rc.CTPRO_OWNER_ROW_AFTER_S - 1)
+_before = _owner_rows()
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + rc.CTPRO_OWNER_ROW_AFTER_S + 1)
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + rc.CTPRO_OWNER_ROW_AFTER_S + 300)
+_after = _owner_rows()
+check(not _before and len(_after) == 1 and not _after[0].get("released") and "帳戶設定檔讀不到" in _after[0]["error"]
+      and rc.CTPRO_OWNER_ROW_AFTER_S == 600 and rc._outage["since"] is None,
+      f"Q51d the owner unknown 10 min in a row: one P1 row (not before, not twice), no outage clock ({_after})")
+rc._on_read_success(_t0 + 1000)
+_rel = _owner_rows()
+check(len(_rel) == 1 and _rel[0].get("released") and rc._ctpro_owner_unknown["since"] is None,
+      f"Q51e …a good read releases it and resets the clock ({_rel})")
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + 2000)
+rc._on_read_success(_t0 + 2001)
+check(len(_owner_rows()) == 1, "Q51f a short spell after that writes nothing")
+rc._on_read_failure("capital__a3", rc.CTProOwnerUnknown("x"), "transient", _t0 + 3000)
+rc._on_read_failure("capital__a3", rc.CTProOwnerUnknown("x"), "transient", _t0 + 3000 + rc.CTPRO_OWNER_ROW_AFTER_S + 1)
+_r = [r for r in _owner_rows() if not r.get("released")]
+rc._on_read_success(_t0 + 4000)
+check(len(_r) == 1 and _r[0].get("exchange") == "capital" and _r[0]["error"].startswith("帳戶設定檔讀不到，Blave 停止改台指期口數。")
+      and "沒有停損出場" in _r[0]["error"],
+      f"Q51g a suffixed owner's row names the bare broker (lib/portfolio stamps the account; the app's P1 matches CTPro brokers by it), designer's wording ({_r})")
+del os.environ["BLAVE_ACCOUNT"]
+open("manager/accounts.json", "w").write("[]")
+check(raises(lambda: _acc.check_listed(), _acc.AccountsUnreadable), "Q52 accounts.json not an object: unreadable too")
+open("manager/accounts.json", "w").write("{not json")
+_sig = open(cr.signal_path("TMF", FOLDER), "rb").read()
+check("BLAVE_ACCOUNT" not in os.environ and raises(lambda: cr.polls_here("capital"), _acc.AccountsUnreadable)
+      and raises(lambda: cr.book_on("capital"), _acc.AccountsUnreadable)
+      and raises(lambda: cr.write_target("capital", "TMF", 0, base=2, source="close_symbol"), _acc.AccountsUnreadable)
+      and open(cr.signal_path("TMF", FOLDER), "rb").read() == _sig,
+      "Q52b a process for no account on a broken accounts.json (the daemon's default plan): polls_here / book_on raise, "
+      "write_target writes nothing (code-auditor int025 P3-A)")
+os.remove("manager/accounts.json")
+check(_acc.check_listed() is True and cr.book_on("capital") is True, "Q53 accounts.json missing: fine — the bare id owns it")
 src_ma = open(os.path.join(ROOT, "tests", "check_multi_account_b.py"), encoding="utf-8").read()
 check('"_ctpro_book_on"' not in src_ma, "Q25 check_multi_account_b no longer exempts _ctpro_book_on")
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()

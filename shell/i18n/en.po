@@ -3115,6 +3115,18 @@ msgstr "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) 
 msgid "ctp.notifMismatchNote"
 msgstr "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on."
 
+# 事件列與本機通知標題:帳戶設定檔讀不到滿 10 分鐘(manager/reconciler kind ctpro_owner_unknown,P1;設計師 12-19 定字)
+msgid "ctp.evOwner"
+msgstr "Can't read account settings: Taiwan index futures lots on hold"
+
+# 事件列附註:帳戶設定檔讀不到
+msgid "ctp.evOwnerNote"
+msgstr "CTPro holds the last lots, and no stop will exit. To close, press “Pause Trading”, turn off “交易進行中” (trading on) in CTPro, then close at the broker."
+
+# 本機通知內文:帳戶設定檔讀不到
+msgid "ctp.notifOwnerNote"
+msgstr "CTPro holds the last lots, and no stop will exit. To close, press “Pause Trading”, turn off “交易進行中” (trading on) in CTPro, then close at the broker."
+
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"
 msgstr "Likely closed by hand at the broker. The book and CTPro’s file now match the account."

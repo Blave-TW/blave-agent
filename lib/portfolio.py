@@ -2815,7 +2815,12 @@ def settle_expired_months(actual, venue=_CURRENT, now=None):
     venue = _resolve_venue(venue)
     if not _contract_month_fn(venue):
         return set()
-    if _ctpro_book_on(venue):
+    try:
+        ctpro = _ctpro_book_on(venue)
+    except Exception as e:  # noqa: BLE001 — who owns the TW broker is unknown (accounts.json unreadable): no settlement
+        logging.error(f"[ledger] CTPro owner unknown ({type(e).__name__}) — no settlement this round")
+        return set()
+    if ctpro:
         return _settle_ctpro_months(actual, venue, now)
     import importlib
     from lib import president_contracts as tw
@@ -5461,7 +5466,14 @@ def _ctpro_asked(book):
     while CTPro has not filled must still be written (spec §5.3). The record unreadable: those roots sit out the round
     (nothing written off the book alone). Anything else: (book, set(), set())."""
     venue = book_venue()
-    if not _ctpro_book_on(venue):
+    try:
+        on = _ctpro_book_on(venue)
+    except Exception as e:  # noqa: BLE001 — the TW broker's owner unknown (accounts.json unreadable): its roots sit out
+        from lib import ctpro_route
+        logging.error(f"[reconcile] CTPro owner unknown ({type(e).__name__}) — TXF/MXF/TMF wait this round")
+        roots = set(ctpro_route.ROOTS)
+        return {k: v for k, v in book.items() if k not in roots}, roots, roots
+    if not on:
         return book, set(), set()
     from lib import ctpro_route
     roots = set(ctpro_route.ROOTS)

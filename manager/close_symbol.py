@@ -856,6 +856,12 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
     guard.grant_halt_closes("close_symbol")
     try:
         ctpro_route.write_target(venue, root, 0, base=book or held, source="close_symbol")
+    except ctpro_route.RoutedToCTPro:
+        # this process is another account of the broker, not the one CTPro sends for (lib/ctpro_route.write_target)
+        print(f"CTPro target 0 not written: this account is not the one CTPro sends for — {root} not closed")
+        _record_order_error(root, venue, f"close_symbol: 這個帳戶不是 CTPro 送單的帳戶，{root} 沒有平。"
+                                         f"要平的話，從 CTPro 送單的那個帳戶平。")
+        return NOT_WRITTEN if paused else FAILED
     except Exception as e:
         print(f"CTPro target 0 not written: {type(e).__name__}: {e}")
         _record_order_error(root, venue, f"close_symbol: {root} 沒寫進 CTPro 的訊號檔，沒有平。")

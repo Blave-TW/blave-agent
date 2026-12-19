@@ -1873,7 +1873,7 @@ function trLiveOrderErrs(errs, pending, ctx) {
   });
   errs.forEach((e) => {
     if (!e || typeof e !== "object" || e.released === true) return;   // 已解除的停車單(lib/portfolio.mark_park_released)不是現況
-    if (e.kind === "ctpro_lag" || e.kind === "ctpro_off") return;   // CTPro 沒跟上／停用:差額格與頁首講,不掛「上次下單失敗」(不是一筆單)
+    if (e.kind === "ctpro_lag" || e.kind === "ctpro_off" || e.kind === "ctpro_owner_unknown") return;   // CTPro 沒跟上／停用／帳戶設定檔讀不到:差額格與頁首講,不掛「上次下單失敗」(不是一筆單)
     const closeAll = trIsCloseAll(e.error), tw = trTwFutVenue(e.exchange);
     const k = tw && (closeAll || e.exchange !== "capital") ? trTwFutCanon(e.symbol) : trCanonKey(e.symbol);
     if (closeAll) {
@@ -3136,6 +3136,7 @@ function trPushLabels() {
     ev_ctpro_short: t("ctp.evShort", { prod: "{prod}" }), ev_ctpro_short_n: t("ctp.notifShortNote", { held: "{held}", tgt: "{tgt}" }),
     ev_ctpro_over: t("ctp.evOver", { prod: "{prod}" }), ev_ctpro_over_n: t("ctp.notifOverNote", { held: "{held}", tgt: "{tgt}", n: "{n}" }),
     ev_ctpro_reentered: t("ctp.evReentered", { prod: "{prod}" }), ev_ctpro_reentered_n: t("ctp.evReenteredNote", { tgt: "{tgt}" }),
+    ev_ctpro_owner_unknown: t("ctp.evOwner"), ev_ctpro_owner_unknown_n: t("ctp.notifOwnerNote"),
     ev_ctpro_mismatch: t("ctp.evMismatch", { prod: "{prod}" }), ev_ctpro_mismatch_n: t("ctp.notifMismatchNote", { held: "{held}", tgt: "{tgt}" }),
     prod_TXF: trCtproProd("TXF"), prod_MXF: trCtproProd("MXF"), prod_TMF: trCtproProd("TMF"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
@@ -9055,6 +9056,10 @@ function trOvEvents(r, z) {
       push(ms, (body) => trCtproEvRow(body, e, !!back)); return;
     }
     if (back) return;
+    if (e.kind === "ctpro_owner_unknown") {   // 帳戶設定檔讀不到滿 10 分鐘(manager/reconciler,稽核 int025 P3-B):不是一筆拒單,不帶機器原文
+      push(ms, (body) => { body.appendChild(trEl("span", "err", t("ctp.evOwner"))); body.append(" ", trEl("span", "dim", "— " + t("ctp.evOwnerNote"))); });
+      return;
+    }
     push(ms, (body) => {
       const sym = String(e.symbol || "").replace(/@spot$/, ""), raw = String(e.error || e.message || ""), twn = trTwName(sym), tw = trTwNameEl(sym);
       const strat = trStratEl(e.strategies);

@@ -423,7 +423,15 @@ def _ctpro_book(venue):
     except ImportError:  # half-updated workspace: no CTPro path
         return False
     book_on = getattr(ctpro_route, 'book_on', None)
-    return bool(book_on and book_on(_ctpro_acct(venue)))
+    try:
+        return bool(book_on and book_on(_ctpro_acct(venue)))
+    except Exception as e:
+        unreadable = getattr(sys.modules.get('lib.accounts'), 'AccountsUnreadable', None)
+        if unreadable and isinstance(e, unreadable):
+            # who owns the broker is unknown this round (code-auditor int025 P3-2): the read is skipped like a lagging
+            # snapshot — no outage clock, no account-guard re-arm, retried next poll — never read month-filtered
+            raise CTProOwnerUnknown(str(e)) from None
+        raise
 
 
 def _ctpro_acct(venue):
@@ -436,7 +444,24 @@ def _ctpro_polls_here(ctpro_route, venue):
     """lib/ctpro_route.polls_here: one reconciler watches CTPro on a machine with several accounts (a half-updated
     lib without it has one account per machine)."""
     polls = getattr(ctpro_route, 'polls_here', None)
-    return polls is None or polls(venue)
+    if polls is None:
+        return True
+    try:
+        here = polls(venue)
+    except Exception as e:
+        unreadable = getattr(sys.modules.get('lib.accounts'), 'AccountsUnreadable', None)
+        if not (unreadable and isinstance(e, unreadable)):
+            raise
+        # who owns the broker is unknown (accounts.json unreadable): no poll this time, said once until it reads again
+        if not _CTPRO_OWNER_UNKNOWN[0]:
+            _CTPRO_OWNER_UNKNOWN[0] = True
+            logging.error(f"[reconciler] CTPro polls wait: {e}")
+        return False
+    _CTPRO_OWNER_UNKNOWN[0] = False
+    return here
+
+
+_CTPRO_OWNER_UNKNOWN = [False]
 
 
 def _ctpro_tamper_round():
@@ -1975,6 +2000,10 @@ def _capital_release_orphan_rows_once(held):
 # opencloseflag "1" while an entry goes to the computed near month
 # (lib/order_president), so a flip is two orders: the close, then — only once
 # the close is confirmed filled — the entry.
+
+class CTProOwnerUnknown(CapitalCacheLagError):
+    """manager/accounts.json there but unreadable on a CTPro-routed broker (_ctpro_book): the round's read is skipped."""
+
 
 class PresidentCacheLagError(CapitalCacheLagError):
     """state/president_account.json predates this machine's last 統一 order
@@ -3626,8 +3655,49 @@ def _reset_outage():
 _BITGET_COPY_KEY = "[bitget_copy_trading_key]"  # lib/account_bitget.COPY_KEY_TAG (40731)
 
 
+# CTProOwnerUnknown past this long (a lagging snapshot heals in 60 s, a broken accounts.json does not): one P1 row
+CTPRO_OWNER_ROW_AFTER_S = 600
+KIND_CTPRO_OWNER_UNKNOWN = 'ctpro_owner_unknown'
+_ctpro_owner_unknown = {'since': None, 'row': False}
+
+
+def _ctpro_owner_unknown_note(venue, now):
+    """A read skipped as CTProOwnerUnknown: after CTPRO_OWNER_ROW_AFTER_S in a row, one P1 order_error row (code-auditor
+    int025 P3-B) — CTPro keeps holding its last target while Blave neither claims nor closes."""
+    st = _ctpro_owner_unknown
+    if st['since'] is None:
+        st['since'] = now
+    if st['row'] or now - st['since'] < CTPRO_OWNER_ROW_AFTER_S:
+        return
+    st['row'] = True
+    try:
+        msg = ("Blave can't read the account settings file and stopped changing Taiwan index futures lots. CTPro holds the "
+               "last lots, and no stop will exit." if _en() else
+               '帳戶設定檔讀不到，Blave 停止改台指期口數。CTPro 照最後的口數守著，沒有停損出場。')
+        _record_order_error_pf('TXF,MXF,TMF', venue, msg, {'kind': KIND_CTPRO_OWNER_UNKNOWN})
+    except Exception as e:  # noqa: BLE001 — never the read's reason to fail
+        st['row'] = False
+        logging.warning(f"[reconciler/{venue}] CTPro owner-unknown row not written ({type(e).__name__})")
+
+
+def _ctpro_owner_unknown_end():
+    """The owner reads again (a good read): the clock resets and the row is released."""
+    st = _ctpro_owner_unknown
+    had = st['row']
+    st['since'], st['row'] = None, False
+    if not had:
+        return
+    from lib.portfolio import mark_rows_released
+    try:
+        mark_rows_released(lambda r: True if r.get('kind') == KIND_CTPRO_OWNER_UNKNOWN and not r.get('released') else None)
+    except Exception as e:  # noqa: BLE001
+        logging.warning(f"[reconciler] CTPro owner-unknown row not released ({type(e).__name__})")
+
+
 def _on_read_failure(venue, exc, kind, now):
     global _consecutive_failures, _guard_due
+    if isinstance(exc, CTProOwnerUnknown):
+        _ctpro_owner_unknown_note(venue, now)
     if isinstance(exc, CapitalCacheLagError):
         # our own snapshot lagging our own order (≤60s) — not a link failure,
         # so it neither opens an outage nor re-arms the account guard
@@ -3698,6 +3768,7 @@ def _on_read_success(now):
     account guard has passed this read (the desktop's N4 and the platform's, same rule: Wei 12-15) — a
     guard that trips sends its HALT instead, never 'trading resumed' first."""
     global _consecutive_failures, _recovered_pending
+    _ctpro_owner_unknown_end()
     if _outage['announced']:
         _recovered_pending = {"venue": _outage['venue'], "minutes": int((now - _outage['since']) // 60)}
     _consecutive_failures = 0

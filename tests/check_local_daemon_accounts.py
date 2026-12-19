@@ -447,6 +447,24 @@ PLAN["v"] = RuntimeError("broken lib")
 host.replan()
 check(host.plan == ("accounts", ["binance"], ["paper__a2"]), "[plan] a plan that cannot be read keeps the last one")
 host.stop_reconciler()
+# code-auditor int025 P3-A: the first plan since the daemon started cannot be read — no default one-reconciler plan
+fresh = make_host(WS4)
+n_spawn = len(spawned)
+try:
+    fresh.restart_reconciler()
+    got = "started"
+except RuntimeError as e:
+    got = str(e)
+check(got.startswith("no exchange account here can be started") and fresh.plan == ("single", [], []) and not fresh._sups
+      and len(spawned) == n_spawn,
+      f"[plan] the first plan unreadable (a start on a broken accounts.json): no reconciler, the start says why ({got})")
+PLAN["v"] = ("single", [None], [])
+fresh.restart_reconciler()
+check(list(fresh._sups) == [None] and len(spawned) == n_spawn + 1, "[plan] …the plan read later: today's one reconciler")
+PLAN["v"] = RuntimeError("broken lib")
+fresh.replan()
+check(fresh.plan == ("single", [None], []), "[plan] …after that a plan that cannot be read keeps the last one again")
+fresh.stop_reconciler()
 
 # orphans: the legacy pid file and every pid file under local_reconcilers/, nothing else
 os.makedirs(J(WS4, "state", "local_reconcilers"), exist_ok=True)
@@ -703,6 +721,24 @@ check(ld.local_plan(fcl, WS5)[0] == "legacy", "[local_plan] no ACCOUNTS_CAPS: no
 fcl.ACCOUNTS_CAPS = 1
 acc.multi_account = lambda: False
 check(ld.local_plan(fcl, WS5) == ("single", [None], []), "[local_plan] one account: single")
+class _Unreadable(RuntimeError):
+    pass
+
+
+def _bad_listed():
+    raise _Unreadable("manager/accounts.json unreadable")
+
+
+acc.check_listed = _bad_listed
+try:
+    ld.local_plan(fcl, WS5)
+    got = "answered"
+except _Unreadable:
+    got = "raised"
+del acc.check_listed
+check(got == "raised" and ld.local_plan(fcl, WS5) == ("single", [None], []),
+      "[local_plan] accounts.json there but unreadable (lib check_listed raises): raises, the caller keeps its last plan "
+      "(code-auditor int025 P3-2); a lib without check_listed plans as before")
 fcl._accounts_lib = lambda: None
 check(ld.local_plan(fcl, WS5) == ("single", [None], []), "[local_plan] a lib before accounts: single")
 os.mkdir(J(WS5, ".env"))   # unreadable as a file
