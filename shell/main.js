@@ -5414,7 +5414,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_ctpro_short: "{prod} doesn’t match the target after CTPro restore", ev_ctpro_short_n: "Holds {held} lots, target {tgt}.",
   ev_ctpro_over: "{prod} holds more than the target", ev_ctpro_over_n: "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra {n} at the broker.",
   ev_ctpro_reentered: "{prod} re-entered per the strategy", ev_ctpro_reentered_n: "After the account fell short of the book, the strategy set CTPro’s target to {tgt}. To stop, press Pause Trading.",
-  ev_ctpro_owner_unknown: "Can't read account settings: Taiwan index futures lots on hold", ev_ctpro_owner_unknown_n: "CTPro holds the last lots, and no stop will exit. To close, turn off “交易進行中” (trading on) in CTPro, then close at the broker.",
+  ev_ctpro_owner_unknown: "Can't read account settings: Taiwan index futures lots on hold", ev_ctpro_owner_unknown_n: "CTPro holds the last lots, and no stop will exit. To close, press “Pause Trading”, turn off “交易進行中” (trading on) in CTPro, then close at the broker.",
   ev_ctpro_mismatch: "{prod} still doesn’t match the target", ev_ctpro_mismatch_n: "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on.",
   prod_TXF: "Full-size", prod_MXF: "Mini", prod_TMF: "Micro",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",

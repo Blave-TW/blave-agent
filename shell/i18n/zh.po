@@ -3144,11 +3144,11 @@ msgstr "讀不到帳戶設定檔，台指期停止改口數"
 
 # 事件列附註:帳戶設定檔讀不到
 msgid "ctp.evOwnerNote"
-msgstr "CTPro 照最後的口數守著，沒有停損出場。要平倉，先在 CTPro 關掉「交易進行中」，再到期貨商平。"
+msgstr "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。"
 
 # 本機通知內文:帳戶設定檔讀不到
 msgid "ctp.notifOwnerNote"
-msgstr "CTPro 照最後的口數守著，沒有停損出場。要平倉，先在 CTPro 關掉「交易進行中」，再到期貨商平。"
+msgstr "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。"
 
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"

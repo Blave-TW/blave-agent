@@ -102,7 +102,8 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
       && mainSrc.includes("ev_ctpro_owner_unknown_n: " + JSON.stringify(STR3.en["ctp.notifOwnerNote"]))
       && STR3.en["ctp.evOwner"] === "Can't read account settings: Taiwan index futures lots on hold"
       && STR3.zh["ctp.evOwner"] === "讀不到帳戶設定檔，台指期停止改口數"
-      && STR3.zh["ctp.notifOwnerNote"] === "CTPro 照最後的口數守著，沒有停損出場。要平倉，先在 CTPro 關掉「交易進行中」，再到期貨商平。"
+      && STR3.zh["ctp.notifOwnerNote"] === "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。"
+      && STR3.en["ctp.notifOwnerNote"] === "CTPro holds the last lots, and no stop will exit. To close, press “Pause Trading”, turn off “交易進行中” (trading on) in CTPro, then close at the broker."
       && STR3.zh["ctp.evOwnerNote"] === STR3.zh["ctp.notifOwnerNote"] && STR3.en["ctp.evOwnerNote"] === STR3.en["ctp.notifOwnerNote"]
       && tradeSrc.includes('ev_ctpro_owner_unknown: t("ctp.evOwner"), ev_ctpro_owner_unknown_n: t("ctp.notifOwnerNote"),')
       && mainSrc.includes('e.type !== "ctpro_off" && e.type !== "ctpro_owner_unknown" ? " · " + sym : ""')); }
