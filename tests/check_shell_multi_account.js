@@ -16,6 +16,7 @@ eval(src.slice(a, b).replace(/^const /gm, "var "));
 const cutF = (s, n) => { const i = s.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = s.indexOf("{", s.indexOf(")", i)); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("no " + n); };
 let red = 0; const ok = (name, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + name + (c || info === undefined ? "" : "\n      " + JSON.stringify(info))); if (!c) red++; };
 const J = JSON.stringify;
+const PENDING = [];
 
 // ── trMulti(= 網頁 pfMultiRaw)──
 ok("trMulti:trade_accounts 非空陣列、或設定有 allocations 才算;空陣列、沒有、壞的都不算",
@@ -136,22 +137,36 @@ ok("設定 › 帳戶:多帳戶時在原本那一列下面畫帳戶清單(單帳
     querySelector(q) { const m = /^option\[value="(\w+)"\]$/.exec(q); const walk = (n) => (n.tag === "option" && m && n.value === m[1] ? n : (n.kids || []).map(walk).find(Boolean) || null); return walk(this); },
     get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = String(v); this.kids = []; } });
   const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
-  const document = { createElement: node };
+  const document = { createElement: node, createDocumentFragment: () => node("#frag") };
   const ctx = { document, t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
-    trAcctList, trAcctStateHere, trAcctAlert, TR_ACCT_STATE_KEY_HERE, trMulti, trCtpMulti };
-  const R = new Function(...Object.keys(ctx), cutF(src, "trEl") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(ctx));
+    trAcctList, trAcctStateHere, trAcctAlert, TR_ACCT_STATE_KEY_HERE, trMulti, trCtpMulti, CX_LOCAL_REAL: ["binance", "okx"], cxVenueOpen: () => true,
+    TR: { env: "cloud" }, trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {} };
+  const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
+  const R = mkR(ctx);
   const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
     { id: "okx__a3", name: "W".repeat(30), bound: true, halt: { halted: true, source: "reconciler" } }], daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: false, running: false }, okx__a3: { wanted: false, running: false } } } };
-  const ul = R(rep), lis = ul ? ul.kids : [];
+  const ul = R(rep).kids[0], lis = ul ? ul.kids : [];
   const nm = (li) => li.kids[0], stOf = (li) => li.kids.find((k) => /cn-st/.test(k.className));
-  ok("trAcctRows 真的畫:三列照順序;名字是文字(<script> 原樣、30 個 W 截 20)、title 全名;名字就是交易所名時不重複寫交易所",
+  ok("trAcctRows 雲端視角(唯讀):三列照順序;名字是文字(<script> 原樣、30 個 W 截 20)、title 全名;名字就是交易所名時不重複寫交易所;沒有動作鈕",
     lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && nm(lis[0]).textContent === "Binance" && lis[0].kids.length === 2
     && nm(lis[1]).textContent === "<script>x</script>" && nm(lis[1]).title === "<script>x</script>" && lis[1].kids[1].textContent === "OKX" && nm(lis[2]).textContent === "W".repeat(20)
-    && flat(ul).every((n) => !("innerHTML" in n)), lis.map((li) => li.textContent));
+    && flat(ul).every((n) => !("innerHTML" in n) && n.tag !== "button"), lis.map((li) => li.textContent));
   ok("trAcctRows 狀態:運作中綠點、對帳器沒在跑 → 沒有在下單＋紅記號、自動暫停 → 已自動暫停＋紅記號",
     /\bon\b/.test(stOf(lis[0]).className) && stOf(lis[0]).kids[0].tag === "i" && stOf(lis[0]).textContent === "macct.st.run"
     && stOf(lis[1]).kids[0].className === "fault-mark" && stOf(lis[1]).textContent === "tr.s.notTrading" && stOf(lis[2]).textContent === "macct.st.auto" && stOf(lis[2]).kids[0].className === "fault-mark");
   ok("trAcctRows:單帳戶回 null(畫面不變)", R({ venues: {} }) === null);
+  { const calls = [], c3 = Object.assign({}, ctx, { TR: { env: "local", acctErr: { id: "okx__a3", text: "ERR" } }, trAcctCanAdd: () => true });
+    const fr = mkR(c3)(rep), L = fr.kids[0].kids, ids = (li) => flat(li).filter((n) => n.tag === "button").map((b) => b.id.replace(/-[a-z0-9_]+$/, "-"));
+    const inp = L[1].kids[0], add = fr.kids.find((n) => n.id === "macct-add");
+    ok("trAcctRows 這台電腦:名字是輸入格(maxLength 20、aria-label 帶交易所);運作中給〔換金鑰〕〔暫停〕〔解除〕;自動暫停給〔啟動〕;錯誤句只掛在那一列(role alert);〔新增帳戶〕在清單下",
+      inp.tag === "input" && inp.maxLength === 20 && inp.value === "<script>x</script>" && inp.attrs["aria-label"] === "macct.name · OKX"
+      && J(ids(L[0])) === J(["macct-rk-", "macct-stop-", "macct-ub-"]) && J(ids(L[2])) === J(["macct-rk-", "macct-go-", "macct-ub-"])
+      && L[2].kids.some((n) => /macct-err/.test(n.className) && n.textContent === "ERR" && n.attrs.role === "alert") && !L[0].kids.some((n) => /macct-err/.test(n.className))
+      && !!add && add.textContent === "macct.add");
+    const c4 = Object.assign({}, ctx, { TR: { env: "local", acctBusy: "okx__a2" }, trAcctCanAdd: () => false }), fr4 = mkR(c4)(rep);
+    ok("trAcctRows:送指令中整組停用;不能新增時沒有〔新增帳戶〕;交易所不在本機開放清單(群益)沒有〔換金鑰〕",
+      flat(fr4).filter((n) => n.tag === "button" || n.tag === "input").every((n) => n.disabled) && !fr4.kids.some((n) => n.id === "macct-add")
+      && J(ids(mkR(c3)({ trade_accounts: [{ id: "capital", name: "", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }] }).kids[0].kids[0])) === J(["macct-stop-", "macct-ub-"])); }
   const sec = (r, onRoute) => { const box = node("div");
     const c2 = Object.assign({}, ctx, { TR: { ctpNote: null }, trCtpShown: () => true, trCtpOn: () => onRoute, trCtpRoute: () => null, trCtpPaused: () => true, trSec: (x) => x, srSay() {}, trPaintSet() {}, trackFeature() {}, trRun() {}, trSend() {}, trCtpOpen() {}, trCtpBack() {}, trCtpWhyNot: () => null, window: { blave: {} } });
     new Function(...Object.keys(c2), cutF(src, "trEl") + cutF(src, "trCtproSection") + "; return trCtproSection;")(...Object.values(c2))(box, r, "capital"); return box; };
@@ -163,13 +178,141 @@ ok("設定 › 帳戶:多帳戶時在原本那一列下面畫帳戶清單(單帳
     && b3.querySelector('option[value="c"]').disabled === false && !flat(b3).some((n) => n.id === "tr-ctp-ma")
     && b4.querySelector('option[value="c"]').disabled === false && !flat(b4).some((n) => n.id === "tr-ctp-ma")); }
 
+// ── F 第二刀:策略組合一次一個帳戶(allocations)──
+{ const cfg = { amounts: { trend: 500, grid: 0, tw: 3 }, allocations: { trend: { binance: 500, okx__a2: 200 }, grid: { okx__a2: 100 } } };
+  ok("trAllocCol:那一欄照 allocations;沒那一格時原本那個帳戶照 amounts、加開帳戶 0",
+    J(trAllocCol(cfg, "okx__a2", "binance")) === J({ trend: 200, grid: 100, tw: 0 }) && J(trAllocCol(cfg, "binance", "binance")) === J({ trend: 500, grid: 0, tw: 3 })
+    && J(trAllocCol({ amounts: { a: 7 } }, "binance", "binance")) === J({ a: 7 }));
+  const w = trAllocWith(cfg, "okx__a2", "binance", { trend: 300, newb: 50 });
+  ok("trAllocWith:只換這一欄;沒列到的策略這一欄寫 0(留在組合);新策略帶進來;沒有 allocations 那一格的策略補上原本那個帳戶的份",
+    J(w) === J({ trend: { binance: 500, okx__a2: 300 }, grid: { okx__a2: 0 }, tw: { binance: 3, okx__a2: 0 }, newb: { okx__a2: 50 } }), w);
+  ok("trAllocMulti:兩個以上帳戶有金額才算", trAllocMulti(w) && !trAllocMulti({ a: { binance: 5, okx__a2: 0 } }) && !trAllocMulti({}));
+  const sv = cutF(src, "trCfOpen");
+  ok("存檔:多帳戶這台電腦送 {allocations}(那一欄換進去),有待換合約先擋;存完兩個以上帳戶有金額送 macct_alloc;雲端與單帳戶照舊",
+    /const poA = !cloud && typeof trPoAcct === "function" \? trWith\(S, \(\) => trPoAcct\(trReport\(\)\)\) : null;/.test(sv) && /if \(poA && ctPending\) \{ S\.save = "failed"; S\.saveErr = t\("macct\.ctNo"\);/.test(sv)
+    && /res = await S\.api\.tradeSend\("amounts", \{ allocations: sentAl \}\); \}\n\s+else res = cloud \? await trSend\(S, "amounts", step\) : await S\.api\.tradeSend\("amounts", step\);/.test(sv)
+    && /if \(poA && res && res\.ok && trAllocMulti\(sentAl\)\) trackEvent\("macct_alloc", \{ env: "l" \}\);/.test(sv));
+  const T = { env: "local", poAcct: "okx__a2" }, r = { trade_accounts: [{ id: "binance" }, { id: "okx__a2" }], config: cfg };
+  const f = new Function("TR", "trReport", "trMulti", "trAcctList", "trAllocCol", "trAcctLegacy", cutF(src, "trStored") + cutF(src, "trPoAcct") + "; return { trStored, trPoAcct };")(T, () => r, trMulti, trAcctList, trAllocCol, trAcctLegacy);
+  const one = f.trStored(); T.poAcct = "gone"; const back = f.trPoAcct(r); T.poAcct = "okx__a2"; T.env = "cloud"; const cl = f.trStored(), clA = f.trPoAcct(r);
+  ok("trStored／trPoAcct:這台電腦多帳戶看選的那個帳戶的那一欄;選的不在清單退回原本那個帳戶;雲端視角照舊整機 amounts",
+    J(one) === J({ trend: 200, grid: 100, tw: 0 }) && back === "binance" && J(cl) === J(cfg.amounts) && clA === null); }
+
+// ── 帳戶類拒收與縮碼 ──
+ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的三個碼也認;認不得 null",
+  J(trAcctRefuse("ValueError: SAME_ACCOUNT: okx__a2 already")) === J({ code: "SAME_ACCOUNT", other: "okx__a2" }) && trAcctRefuse("ValueError: ACCOUNT_LIMIT: 5").code === "ACCOUNT_LIMIT"
+  && trAcctRefuse("ValueError: REJECTED: (x) — not saved").code === "REJECTED" && trAcctRefuse("boom") === null
+  && Object.keys(TR_ACCT_REFUSE_KEY).every((c) => trAcctRefuse(c).code === c));
+{ const T = require("../shell/telemetry.js");
+  ok("trMacctShort = shell/telemetry.js(macct_refused 的值同一份):縮碼表與列舉逐項相同、表外 UNKNOWN",
+    J(TR_MACCT_SHORT) === J(T.MACCT_REFUSED_SHORT) && J(TR_MACCT_CODES) === J(T.EVENTS.macct_refused.code)
+    && trMacctShort("ACCOUNT_ID_UNREADABLE") === "ID_UNREADABLE" && trMacctShort("SAME_ACCOUNT") === "SAME_ACCOUNT" && trMacctShort("WHAT") === "UNKNOWN");
+  const api = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
+  if (fs.existsSync(api)) { const py = fs.readFileSync(api, "utf8"), m = /MACCT_REFUSED_SHORT = (\{[^}]*\})/.exec(py);
+    const pyMap = m ? (0, eval)("(" + m[1].replace(/\s+/g, " ") + ")") : null, ev = (n) => { const x = new RegExp('"' + n + '": \\{"props": \\{"(\\w+)": \\(([^)]*)\\)\\}').exec(py); return x ? [x[1], [...x[2].matchAll(/"(\w+)"/g)].map((y) => y[1])] : null; };
+    const six = ["macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc"];
+    ok("六個 macct_* 與縮碼表 = api desktop_telemetry.py(屬性名、值、順序)", J(pyMap) === J(T.MACCT_REFUSED_SHORT)
+      && six.every((n) => { const e = ev(n), k = Object.keys(T.EVENTS[n])[0]; return e && e[0] === k && J(e[1]) === J(T.EVENTS[n][k]); }), six.map(ev)); }
+  else console.log("SKIP  api 不在旁邊,略過 macct_* 兩端比對"); }
+
+// ── 帳戶動作的送出(真的跑 trAcctDo 與各框的 onOk)──
+{ const sent = [], tracked = [], boxes = [];
+  const T = { env: "local", sig: {}, open: true, view: "tr" }, res = { v: { ok: true } };
+  const env = { TR: T, trSend: async (S, cmd, args) => { sent.push([cmd, args]); return res.v; }, trackEvent: (e, p) => tracked.push([e, p]), confirmBox: (o) => boxes.push(o),
+    trPaintSet() {}, trPaint() {}, trPollSoon() {}, trReport: () => ({ trade_accounts: [{ id: "binance", name: "主" }, { id: "okx__a2", name: "副" }] }), t: globalThis.t,
+    trAcctRefuse, TR_ACCT_REFUSE_KEY, TR_ACCT_MAX, trAcctName, trAcctVenue, trVenueLabel: (v) => v, trSendError: () => "GENERIC", trAcctNameClean };
+  const F = new Function(...Object.keys(env), ["trAcctRefuseText", "trAcctDo", "trAcctRename", "trAcctPause", "trAcctStart", "trAcctUnbind"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
+    + "; return { trAcctDo, trAcctRename, trAcctPause, trAcctStart, trAcctUnbind };")(...Object.values(env));
+  const A = { id: "okx__a2", name: "副", venue: "okx" };
+  PENDING.push((async () => {
+    const inp = { value: "  新\u0007名 " }; F.trAcctRename(A, inp); await new Promise((r) => setTimeout(r, 0));
+    const inp2 = { value: " 副 " }; F.trAcctRename(A, inp2);
+    F.trAcctPause(null, A); await boxes[0].choices[1].onOk(); F.trAcctUnbind(null, A); await boxes[1].choices[0].onOk(); F.trAcctStart(null, A); await boxes[2].onOk();
+    ok("改名送 account_rename(名字清過);沒變不送、輸入格還原", J(sent[0]) === J(["account_rename", { account: "okx__a2", name: "新名" }]) && inp.value === "新名" && inp2.value === "副" && sent.filter((x) => x[0] === "account_rename").length === 1);
+    ok("暫停框:平倉那一項送 close_all {account}、記 macct_pause l_y;解除框留部位那一項送 credentials_remove {account}、記 macct_removed l_n;啟動送 resume {accounts}",
+      J(sent[1]) === J(["close_all", { account: "okx__a2" }]) && J(sent[2]) === J(["credentials_remove", { account: "okx__a2" }]) && J(sent[3]) === J(["resume", { accounts: ["okx__a2"] }])
+      && J(tracked) === J([["macct_pause", { close: "l_y" }], ["macct_removed", { close: "l_n" }]]) && boxes[0].okDisabled === true && boxes[1].choices.length === 2);
+    await boxes[0].choices[0].onOk(); await boxes[1].choices[1].onOk();
+    ok("暫停留部位送 halt {account, reason};先平倉再解除送 close_then_unbind {account, request_id}", J(sent[4]) === J(["halt", { account: "okx__a2", reason: "desktop ui" }])
+      && sent[5][0] === "close_then_unbind" && sent[5][1].account === "okx__a2" && /^[A-Za-z0-9_-]{1,64}$/.test(sent[5][1].request_id));
+    res.v = { ok: false, kind: "rejected", error: "ValueError: UNBIND_BUSY: binance is disconnecting" }; tracked.length = 0;
+    await F.trAcctDo(A, "credentials_remove", { account: "okx__a2" }, () => tracked.push("after"));
+    ok("被拒:錯誤句掛在那一列(點名的帳戶用清單上的名字),不記成功事件", J(T.acctErr) === J({ id: "okx__a2", text: 'macct.rej.unbindBusy{"name":"主","n":5,"venue":"binance","btn":"tr.start"}' }) && tracked.length === 0 && T.acctBusy === null);
+    res.v = { ok: false, error: "TIMEOUT" }; await F.trAcctDo(A, "halt", { account: "okx__a2" });
+    ok("沒送到:照一般失敗句(停單那一組)", T.acctErr.text === "GENERIC");
+  })().catch((e) => ok("帳戶動作測試沒丟例外 " + e.message, false)));
+}
+
+// ── 新增框／換金鑰框(真的跑 trAcctKeyOpen 的 onOk)與策略組合頁的帳戶選單 ──
+{ const mk = (tag) => ({ tag, className: "", kids: [], value: "", hidden: false, attrs: {}, parentNode: null, textContent: "", appendChild(c) { c.parentNode = this; this.kids.push(c); return c; },
+    append(...c) { c.forEach((x) => { if (x && typeof x === "object") x.parentNode = this; this.kids.push(x); }); }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {} });
+  const calls = [], tracked = [], boxes = [], T = { env: "local", sig: {}, acctBusy: null, view: "tr", edits: { x: 1 }, raw: {}, picked: null }, reply = { v: null };
+  const env = { TR: T, document: { createElement: mk }, trEl: (tag, cls, text) => { const n = mk(tag); n.className = cls || ""; if (text != null) n.textContent = text; return n; },
+    CX_LOCAL_REAL: ["binance", "okx"], CX_VENUES: { binance: { label: "Binance" }, okx: { label: "OKX", pass: true } }, cxVenueOpen: () => true, t: globalThis.t,
+    confirmBox: (o) => boxes.push(o), delOkBusy() {}, delClose: () => calls.push("close"), srSay() {}, trPollSoon() {}, trPaint() {}, trackEvent: (e, p) => tracked.push([e, p]),
+    poOpen: () => { calls.push("poOpen"); T.view = "po"; }, psOpen: () => calls.push("psOpen"), $: () => ({ hidden: true }), trAcctNameClean, TR_ACCT_ID_RE,
+    trAcctRefuseText: (r) => "REFUSE:" + (r && r.detail && r.detail.error), trAcctRefuseTrack: (r) => tracked.push(["refused", r && r.detail && r.detail.error]),
+    window: { blave: { acctAdd: async (a) => { calls.push(["acctAdd", a]); return reply.v; } } }, setTimeout: (f) => f() };
+  const K = new Function(...Object.keys(env), cutF(src, "trAcctKeyOpen") + "; return trAcctKeyOpen;")(...Object.values(env));
+  PENDING.push((async () => {
+    K(null, null); const bx = boxes[0], form = bx.extra, inputs = form.kids.map((l) => l.kids[1]);
+    const [sel, key, sec, pass, name] = inputs; sel.value = "okx"; key.value = "k-1"; sec.value = "s-1"; pass.value = "p"; name.value = " 主力\t2 ";
+    reply.v = { ok: false, code: "SEND_FAILED", detail: { error: "ValueError: SAME_ACCOUNT: okx__a2" } }; await bx.onOk();
+    const err = form.kids[form.kids.length - 1];
+    ok("新增框:框不關、錯誤句寫框底、記 macct_refused;送出的是 account new＋清過的名字(金鑰只交給主行程)", bx.stay === true && !calls.includes("close") && err.hidden === false && err.textContent === "REFUSE:ValueError: SAME_ACCOUNT: okx__a2"
+      && J(calls[0]) === J(["acctAdd", { venue: "okx", apiKey: "k-1", secret: "s-1", passphrase: "p", account: "new", name: "主力2" }]) && tracked[0][0] === "refused");   // 跟 api clean_name 一樣:tab 是控制字元,拿掉不換空白
+    reply.v = { ok: true, account: "okx__a3" }; await bx.onOk();
+    ok("新增成功:清掉輸入的金鑰、關框、記 macct_added l_crypto、策略組合範圍切到新帳戶、跳策略組合並自動開〔選擇策略〕(裁 7B)",
+      key.value === "" && sec.value === "" && calls.includes("close") && J(tracked[1]) === J(["macct_added", { kind: "l_crypto" }]) && T.poAcct === "okx__a3" && J(T.edits) === "{}"
+      && calls.indexOf("poOpen") >= 0 && calls.indexOf("psOpen") > calls.indexOf("poOpen"));
+    boxes.length = 0; calls.length = 0; tracked.length = 0; K(null, { id: "okx__a2", name: "副", venue: "okx" });
+    const rk = boxes[0], ri = rk.extra.kids.filter((l) => l.tag === "label").map((l) => l.kids[1]); ri[0].value = "k"; ri[1].value = "s"; ri[2].value = "p"; reply.v = { ok: true, account: "okx__a2" }; await rk.onOk();
+    ok("換金鑰框:沒有交易所選單與名稱欄;送 account＝那個帳戶 id、不帶名字;成功不記 macct_added、不跳頁", ri.length === 3 && J(calls[0]) === J(["acctAdd", { venue: "okx", apiKey: "k", secret: "s", passphrase: "p", account: "okx__a2", name: undefined }])
+      && tracked.length === 0 && !calls.includes("poOpen"));
+  })().catch((e) => ok("新增框測試沒丟例外 " + e.stack, false)));
+  const SW = { env: "local", poAcct: "binance", edits: {}, raw: {}, picked: null, ct: { edits: {} }, sig: {} }, tr2 = [], bx2 = [];
+  const F2 = new Function("TR", "trReport", "trPoAcct", "trUnsaved", "trackEvent", "poPaintCfg", "confirmBox", "t", cutF(src, "poAcctSwitch") + "; return poAcctSwitch;")(
+    SW, () => ({}), () => SW.poAcct, () => SW.dirty === true, (e, p) => tr2.push([e, p]), () => {}, (o) => bx2.push(o), globalThis.t);
+  const sel = { value: "okx__a2" }; F2(sel);
+  const first = SW.poAcct; SW.dirty = true; sel.value = "binance"; F2(sel); const held = [SW.poAcct, sel.value]; bx2[0].onOk();
+  ok("策略組合帳戶選單:沒草稿直接換、記 macct_scope l_one;有草稿先問、選單彈回,按〔丟掉並換帳戶〕才換",
+    first === "okx__a2" && J(held) === J(["okx__a2", "okx__a2"]) && SW.poAcct === "binance" && sel.value === "binance" && J(tr2) === J([["macct_scope", { to: "l_one" }], ["macct_scope", { to: "l_one" }]]));
+  ok("〔新增帳戶〕只在這台電腦:trAcctCanAdd 包 trAcctCanAddLocal＋api 名單", /function trAcctCanAdd\(r\) \{ return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\); \}/.test(src)
+    && /TR_ACCT_API\.ok = !!b && b\.can_add_local === true;/.test(src));
+  ok("多帳戶版型開關(待設計師定):both 照畫原本那一列;list 時多帳戶只畫清單", /const MACCT_SET_LAYOUT = "both";/.test(src) && /if \(!\(MACCT_SET_LAYOUT === "list" && trMulti\(r\)\)\) box\.appendChild\(row\);/.test(src)); }
+
+// ── 主行程 acct-add 與 binance_link 的 extra ──
+{ const main2 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), pre = fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8");
+  const h = /handle\("acct-add", async \(_e, a\) => \{([\s\S]*?)\n  \}, \{ ok: false, code: "NOT_ALLOWED", detail: \{\} \}\);/.exec(main2);
+  ok("main.js acct-add:擋 paper 與壞 account;new 才帶 name;Binance 走 binance_link.connect(extra),其他家走 connectSecrets → sendTrustedCreds(extra);回帳戶 id",
+    !!h && /a\.venue === "paper"\) return \{ ok: false, code: "BAD_ARGS"/.test(h[1]) && /account === "new" && typeof a\.name === "string" && a\.name \? \{ name: a\.name \} : \{\}/.test(h[1])
+    && /binanceLink\(\)\.connect\([^\n]*, extra\)/.test(h[1]) && /sendTrustedCreds\(built\.secrets, extra\)/.test(h[1]) && /out\.account = /.test(h[1])
+    && /acctAdd: \(a\) => ipcRenderer\.invoke\("acct-add",/.test(pre)); }
+PENDING.push((async () => {
+  const sent = [], states = [];
+  const L = require("../shell/binance_link.js").createBinanceLink({ http: async () => ({ status: 200, body: {} }), myIp: async () => ({ status: 200, body: { ip: "1.2.3.4" } }),
+    send: async (env, extra) => { sent.push([Object.keys(env), extra]); return { ok: true, result: { account: "binance__a2" } }; }, readEnv: () => null,
+    loadState: () => { throw new Error("none"); }, saveState: (o) => states.push(o), notify() {}, onChange() {} });
+  const BC = require("../shell/binance_check.js"), realCheck = BC.check; BC.check = async () => ({ ok: true, code: "OK", detail: { spot: true, futures: true } });
+  try {
+    const r = await L.connect("A".repeat(64), "B".repeat(64), { venue: "binance", account: "new", name: "副" });
+    ok("binance_link.connect(extra):照樣先查權限、送 trusted 時帶 extra、回帳戶 id;不動原本那個帳戶的重查基準(不寫 state)",
+      r.ok === true && r.account === "binance__a2" && J(sent[0]) === J([["BINANCE_API_KEY", "BINANCE_SECRET_KEY"], { venue: "binance", account: "new", name: "副" }]) && states.length === 0, [r, sent, states]);
+  } finally { BC.check = realCheck; }
+})().catch((e) => ok("binance_link extra 測試沒丟例外 " + e.message, false)));
+
 // ── accounts_runtime_missing P1 ──
 const p1a = main.indexOf("const P1_TYPES"), P1 = (0, eval)("(" + /const P1_TYPES = (\[[\s\S]*?\]);/.exec(main.slice(p1a))[1] + ")");
 ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js 英文預設與畫面交過來的兩份都有),認不得的照 unset",
   P1.indexOf("accounts_runtime_missing") >= 0 && ["runtime", "unset", "venue"].every((x) => main.includes("ev_accounts_runtime_missing_" + x + "_n:") && src.includes("ev_accounts_runtime_missing_" + x + "_n: t(\"macct.amr." + x + "\")"))
   && /const amr = e\.type === "accounts_runtime_missing" \? \(e\.payload && P1_AMR_REASONS\.indexOf\(e\.payload\.reason\) >= 0 \? e\.payload\.reason : "unset"\) : null;/.test(main)
   && /: amr && tmLabels\["ev_accounts_runtime_missing_" \+ amr \+ "_n"\] \? tmLabels\["ev_accounts_runtime_missing_" \+ amr \+ "_n"\]\n/.test(main) && /const P1_AMR_REASONS = \["runtime", "unset", "venue"\];/.test(main));
-ok("事件列不畫 accounts_runtime_missing(網頁 ovEventRow 也沒有;兩邊一起補,事件型別集合由 parity 釘著)", !/type === "accounts_runtime_missing"/.test(src));
+{ const TR_AMR_NOTE = (0, eval)("(" + /const TR_AMR_NOTE = (\{[^}]*\});/.exec(src)[1] + ")");
+  const f = new Function("t", "out", "d", "type", "TR_AMR_NOTE", /\n  if \(type === "accounts_runtime_missing"\) return out\([^\n]*\n/.exec(cutF(src, "trEventText"))[0]);
+  ok("事件列:accounts_runtime_missing 標題同通知、說明照 reason(認不得照 unset);列為 P1",
+    f(globalThis.t, (h, n) => h + "|" + n, { reason: "venue" }, "accounts_runtime_missing", TR_AMR_NOTE) === "macct.amr.title|macct.amr.venue"
+    && f(globalThis.t, (h, n) => h + "|" + n, { reason: "zzz" }, "accounts_runtime_missing", TR_AMR_NOTE) === "macct.amr.title|macct.amr.unset"
+    && /"reconciler_hang_halted", "accounts_runtime_missing"\];\nconst TR_AMR_NOTE = /.test(src)); }
 
 // ── 字串兩語都有 ──
 { const S2 = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8") + "\nreturn STRINGS;")();
@@ -179,4 +322,4 @@ ok("事件列不畫 accounts_runtime_missing(網頁 ovEventRow 也沒有;兩邊�
   ok("新字 zh／en 都有(strings.js 由 .po 產生)", miss.length === 0, miss);
   ok("占位符兩語一致", ["macct.heldUpdate", "macct.heldOther", "macct.heldMore", "ctp.multiAcct", "ctp.multiAcctUnread"].every((k) => J((S2.zh[k].match(/\{\w+\}/g) || []).sort()) === J((S2.en[k].match(/\{\w+\}/g) || []).sort()))); }
 
-console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
+Promise.all(PENDING).then(() => { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); });

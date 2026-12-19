@@ -588,7 +588,7 @@ for (const lang of ["zh", "en"]) {
   const API_EVENT_KINDS = ["clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"], twm = /const TR_TW_NOTICE = \{([^}]*)\}/.exec(desk);
   for (const m of (twm ? twm[1] : "").matchAll(/([a-z_]+):/g)) if (API_EVENT_KINDS.includes(m[1]) && /TR_TW_NOTICE\[e\.kind\]/.test(rows)) dSet.add(m[1]);
   const wSet = types(seg(web, "function ovEventRow(", "\n        function "));
-  const DESK_ONLY = new Set(["halt_close", "resume_wait", "downtime_paused"]);
+  const DESK_ONLY = new Set(["halt_close", "resume_wait", "downtime_paused", "accounts_runtime_missing"]);   // accounts_runtime_missing:電腦版 F 第二刀先畫,網頁 ovEventRow 由主 session 另案補(補上後這一項拿掉)
   const onlyD = [...dSet].filter((x) => !wSet.has(x) && !DESK_ONLY.has(x)), onlyW = [...wSet].filter((x) => !dSet.has(x));
   ok(`事件型別集合兩邊一致(電腦版 ${dSet.size}、網頁 ${wSet.size})`, wSet.size > 20 && !onlyD.length && !onlyW.length,
     "只在電腦版:" + onlyD.join(",") + " 只在網頁:" + onlyW.join(",")); }

@@ -555,7 +555,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     if (focusRetest) { const was = node("button"); was.id = "cx-retest"; box.kids.push(was); ctx.document.activeElement = was; }
     ctx.$ = (id) => els[id] || flat(box).find((n) => n.id === id) || null;
     ctx.trShould = () => true; ctx.trSec = (x) => x; ctx.trVenueLabel = (id) => id; ctx.cxRetest = () => {}; ctx.cxIpChip = () => node("span");
-    ctx.trCtproSection = () => {};   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗
+    ctx.trCtproSection = () => {}; ctx.MACCT_SET_LAYOUT = "both";   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗
     ctx.planWebUrl = () => ""; ctx.window = { blave: { openExternal() {} } }; ctx.CXF = { bn };
     ctx.envHeadState = () => head;   // 頁首狀態預設不在這組測資裡:頁首〔重新登入〕那條另由原文斷言
     ctx.TR = { env, cx: { retest: false, err: null }, unbinding: false, cxPend: null, exec: { edit: null, err: null, raw: null }, sending: {},
@@ -723,7 +723,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     && /const wip = !cloud && picked \? cxSetupWip\(\) : null, cancels = !!wip && venue !== wip;/.test(src)
     && /cancels \? trUbSay\("cx\.cancelSetup", \{ venue: trPadLatin\(trVenueLabel\(wip, true\)\) \}\)/.test(src));
   ok("綁定(credentials)一律不帶 clear_book:換綁擠掉的那家畫面沒講,帳本不動(Wei 11-06)",
-      /send\("credentials", \{ env \}, \{ trusted: true \}\)/.test(mainSrc) && /cloudCmd\(\)\.send\("credentials", \{\}, built\.secrets/.test(mainSrc)
+      /send\("credentials", Object\.assign\(\{ env \}, extra \|\| \{\}\), \{ trusted: true \}\)/.test(mainSrc) && /cloudCmd\(\)\.send\("credentials", \{\}, built\.secrets/.test(mainSrc)
       && /cmd === "credentials_remove" \? \{ \.\.\.args, \.\.\.clearBookArg\(cloudHost\(\)\) \} : args/.test(mainSrc)
       && !/"credentials", \{ env: \{ PAPER_API_KEY[^\n]*clear_book/.test(src)); }
   ok("平倉失敗那一態也講接回同一帳戶的後果(keepRejoin),只在機器解除就清帳本時",

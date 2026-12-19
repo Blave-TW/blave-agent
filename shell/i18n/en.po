@@ -15806,3 +15806,223 @@ msgstr "This computer can’t run some of your accounts. They won’t place orde
 # 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
 msgid "ctp.multiAcctUnread"
 msgstr "Can’t read this computer’s account list yet, so CTPro can’t be set up. Check again in a few seconds."
+
+# 多帳戶 F 第二刀:帳戶名稱欄的標籤(清單就地改名、新增框);草稿待設計師定稿
+msgid "macct.name"
+msgstr "Name"
+
+# 多帳戶 F 第二刀:設定 › 帳戶清單下的〔新增帳戶〕(§5.1 三條件成立才出;同網頁 workspace_acct_add);草稿待設計師定稿
+msgid "macct.add"
+msgstr "Add Account"
+
+# 多帳戶 F 第二刀:帳戶列的〔啟動這個帳戶〕與確認框主鈕;草稿待設計師定稿
+msgid "macct.start"
+msgstr "Start This Account"
+
+# 多帳戶 F 第二刀:帳戶列的〔暫停這個帳戶〕與確認框主鈕;草稿待設計師定稿
+msgid "macct.pause"
+msgstr "Pause This Account"
+
+# 多帳戶 F 第二刀:暫停這個帳戶的框標題;草稿待設計師定稿
+msgid "macct.pauseTitle"
+msgstr "Pause “{name}”?"
+
+# 多帳戶 F 第二刀:同上,內文;草稿待設計師定稿
+msgid "macct.pauseBody"
+msgstr "Your other accounts keep trading."
+
+# 多帳戶 F 第二刀:同上,選項一;草稿待設計師定稿
+msgid "macct.pauseKeep"
+msgstr "Keep positions"
+
+# 多帳戶 F 第二刀:同上,選項一說明;草稿待設計師定稿
+msgid "macct.pauseKeepD"
+msgstr "Positions stay on the exchange. This account stops following its strategies."
+
+# 多帳戶 F 第二刀:同上,選項二;草稿待設計師定稿
+msgid "macct.pauseClose"
+msgstr "Close this account’s positions"
+
+# 多帳戶 F 第二刀:同上,選項二說明;草稿待設計師定稿
+msgid "macct.pauseCloseD"
+msgstr "Closes at market, then pauses."
+
+# 多帳戶 F 第二刀:同上,選項二的主鈕;草稿待設計師定稿
+msgid "macct.pauseCloseOk"
+msgstr "Close and Pause"
+
+# 多帳戶 F 第二刀:啟動這個帳戶的框標題;草稿待設計師定稿
+msgid "macct.startTitle"
+msgstr "Start “{name}”?"
+
+# 多帳戶 F 第二刀:同上,內文(送 resume {accounts}:照目標補齊);草稿待設計師定稿
+msgid "macct.startBody"
+msgstr "This account will trade up to its portfolio targets."
+
+# 多帳戶 F 第二刀:解除這個帳戶的框標題;草稿待設計師定稿
+msgid "macct.ubTitle"
+msgstr "Disconnect “{name}”?"
+
+# 多帳戶 F 第二刀:同上,內文;草稿待設計師定稿
+msgid "macct.ubBody"
+msgstr "The key is removed from this computer. Your other accounts aren’t affected."
+
+# 多帳戶 F 第二刀:同上,選項一;草稿待設計師定稿
+msgid "macct.ubKeep"
+msgstr "Keep positions"
+
+# 多帳戶 F 第二刀:同上,選項一說明;草稿待設計師定稿
+msgid "macct.ubKeepD"
+msgstr "Positions stay on the exchange and count as manual from then on."
+
+# 多帳戶 F 第二刀:同上,選項二;草稿待設計師定稿
+msgid "macct.ubClose"
+msgstr "Close positions first"
+
+# 多帳戶 F 第二刀:同上,選項二說明;草稿待設計師定稿
+msgid "macct.ubCloseD"
+msgstr "Closes this account’s positions, then removes the key."
+
+# 多帳戶 F 第二刀:同上,選項二的主鈕;草稿待設計師定稿
+msgid "macct.ubCloseOk"
+msgstr "Close and Disconnect"
+
+# 多帳戶 F 第二刀:新增框的交易所選單標籤;草稿待設計師定稿
+msgid "macct.venue"
+msgstr "Exchange"
+
+# 多帳戶 F 第二刀:新增框名稱欄的提示;草稿待設計師定稿
+msgid "macct.namePh"
+msgstr "Optional, up to 20 characters"
+
+# 多帳戶 F 第二刀:新增框標題;草稿待設計師定稿
+msgid "macct.addTitle"
+msgstr "Add Account"
+
+# 多帳戶 F 第二刀:新增框主鈕;草稿待設計師定稿
+msgid "macct.addOk"
+msgstr "Connect Account"
+
+# 多帳戶 F 第二刀:換金鑰框標題;草稿待設計師定稿
+msgid "macct.rekeyTitle"
+msgstr "Replace the key for “{name}”"
+
+# 多帳戶 F 第二刀:換金鑰框主鈕;草稿待設計師定稿
+msgid "macct.rekeyOk"
+msgstr "Replace Key"
+
+# 多帳戶 F 第二刀:換金鑰成功(讀屏);草稿待設計師定稿
+msgid "macct.rekeyed"
+msgstr "The key for “{name}” is replaced."
+
+# 多帳戶 F 第二刀:新增框與換金鑰框的提示(提領權限不擋,Wei 10-15);草稿待設計師定稿
+msgid "macct.keyNote"
+msgstr "We suggest read and trade only, with withdrawals off."
+
+# 多帳戶 F 第二刀:新增收下但 ack 沒帶帳戶 id(同網頁 workspace_acct_adding,「主機」改成清單);草稿待設計師定稿
+msgid "macct.adding"
+msgstr "Adding the account. It will show up in the list when ready."
+
+# 多帳戶 F 第二刀:策略組合頁頭帳戶選單的 aria-label;草稿待設計師定稿
+msgid "macct.scopeLabel"
+msgstr "Portfolio account"
+
+# 多帳戶 F 第二刀:換帳戶時有沒存的草稿;草稿待設計師定稿
+msgid "macct.switchTitle"
+msgstr "Discard unsaved changes?"
+
+# 多帳戶 F 第二刀:同上,內文;草稿待設計師定稿
+msgid "macct.switchBody"
+msgstr "This account’s amounts have unsaved changes."
+
+# 多帳戶 F 第二刀:同上,主鈕(同網頁〔丟掉並換帳戶〕);草稿待設計師定稿
+msgid "macct.switchOk"
+msgstr "Discard and Switch"
+
+# 多帳戶 F 第二刀:多帳戶存金額時有待換的台指期合約:這一刀 allocations 不帶 contracts;草稿待設計師定稿
+msgid "macct.ctNo"
+msgstr "Switching TAIEX futures contracts isn’t available here with multiple accounts yet."
+
+# 多帳戶 F 第二刀:帳戶類拒收 SAME_ACCOUNT(同網頁 workspace_acct_same);草稿待設計師定稿
+msgid "macct.rej.same"
+msgstr "This exchange account is already connected as “{name}”, so the key wasn’t saved."
+
+# 多帳戶 F 第二刀:同上,認不出是哪一個;草稿待設計師定稿
+msgid "macct.rej.sameNoName"
+msgstr "This exchange account is already connected, so the key wasn’t saved."
+
+# 多帳戶 F 第二刀:ACCOUNT_ID_UNREADABLE;草稿待設計師定稿
+msgid "macct.rej.idUnreadable"
+msgstr "Couldn’t tell which account this key belongs to, so it wasn’t saved. Try again later."
+
+# 多帳戶 F 第二刀:SINGLE_ONLY／MULTI_ACCOUNT_UNAVAILABLE(「主機」改「電腦」);草稿待設計師定稿
+msgid "macct.rej.unavailable"
+msgstr "This computer can’t add accounts right now."
+
+# 多帳戶 F 第二刀:ACCOUNT_LIMIT;草稿待設計師定稿
+msgid "macct.rej.limit"
+msgstr "This computer holds at most {n} accounts."
+
+# 多帳戶 F 第二刀:NO_ACCOUNT;草稿待設計師定稿
+msgid "macct.rej.gone"
+msgstr "This account is no longer on this computer."
+
+# 多帳戶 F 第二刀:NOT_MULTI_ACCOUNT;草稿待設計師定稿
+msgid "macct.rej.notMulti"
+msgstr "This computer has only one account now."
+
+# 多帳戶 F 第二刀:MACHINE_HALTED;草稿待設計師定稿
+msgid "macct.rej.halted"
+msgstr "Trading is paused for the whole computer. Press “{btn}” first."
+
+# 多帳戶 F 第二刀:RESTART_STOPPED;草稿待設計師定稿
+msgid "macct.rej.restart"
+msgstr "Blave restarted and hasn’t resumed. Press “{btn}” first."
+
+# 多帳戶 F 第二刀:ONE_PER_MACHINE;草稿待設計師定稿
+msgid "macct.rej.one"
+msgstr "This computer already has a {venue} account, and it can hold only one."
+
+# 多帳戶 F 第二刀:OS_UNSUPPORTED;草稿待設計師定稿
+msgid "macct.rej.os"
+msgstr "{venue} can’t run on this computer’s operating system."
+
+# 多帳戶 F 第二刀:UNBIND_BUSY;草稿待設計師定稿
+msgid "macct.rej.unbindBusy"
+msgstr "“{name}” is still disconnecting. Try again when it’s done."
+
+# 多帳戶 F 第二刀:UNBIND_BUSY,認不出是哪一個;草稿待設計師定稿
+msgid "macct.rej.unbindBusyAny"
+msgstr "Another account is still disconnecting. Try again when it’s done."
+
+# 多帳戶 F 第二刀:ACCOUNT_MISMATCH;草稿待設計師定稿
+msgid "macct.rej.mismatch"
+msgstr "The account didn’t match, so nothing was saved. Try again in a few seconds."
+
+# 多帳戶 F 第二刀:UPDATE_APP／UPDATE_WORKSPACE;草稿待設計師定稿
+msgid "macct.rej.updateApp"
+msgstr "This version of Blave is out of date. Update and try again."
+
+# 多帳戶 F 第二刀:BAD_NAME;草稿待設計師定稿
+msgid "macct.rej.badName"
+msgstr "This name can’t be used. Try another one."
+
+# 多帳戶 F 第二刀:INCOMPLETE_PAIR(本機金鑰閘);草稿待設計師定稿
+msgid "macct.rej.pair"
+msgstr "Paste the key and secret together. Nothing was saved."
+
+# 多帳戶 F 第二刀:主行程先驗的金鑰格式不對;草稿待設計師定稿
+msgid "macct.rej.keyFormat"
+msgstr "The key format looks wrong. Check that you pasted all of it."
+
+# 多帳戶 F 第二刀:LIB_BROKEN(本機金鑰閘);草稿待設計師定稿
+msgid "macct.rej.lib"
+msgstr "This computer’s trading module is broken. Update Blave and try again."
+
+# 多帳戶 F 第二刀:REJECTED(本機金鑰閘讀不到這把金鑰的帳戶);草稿待設計師定稿
+msgid "macct.rej.rejected"
+msgstr "The exchange didn’t accept this key, so it wasn’t saved. Check its permissions and try again."
+
+# 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
+msgid "priv.c.feat.24"
+msgstr "Multiple accounts: adding, removing, pausing, switching, splitting amounts, and refusal categories, never account names or amounts"

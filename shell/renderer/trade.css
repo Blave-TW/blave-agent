@@ -1231,3 +1231,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .macct-list { list-style: none; margin: var(--space-12) 0 0; padding: 0; }
 .macct-row { margin-top: var(--space-8); }
 .macct-ven { flex: 0 1 auto; min-width: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 多帳戶 F 第二刀:清單列的名稱輸入格、新增框、策略組合頁頭的帳戶選單(版面待設計師稽核) */
+.macct-nm { flex: 0 1 12em; min-width: 6em; }
+.macct-err { flex-basis: 100%; margin: 0; }
+.macct-form .fld { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-12); }
+.macct-scope { margin-left: var(--space-12); max-width: 14em; }

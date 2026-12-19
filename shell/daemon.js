@@ -14,7 +14,7 @@ const wsfile = require("./wsfile");
 // 在電腦版走別條路或還沒做);多開一個就是多一個 renderer 被攻破時能碰到的面。
 const UI_COMMANDS = new Set(["halt", "resume", "resume_wait", "amounts", "execution", "credentials", "credentials_remove", "close_then_unbind",
   "restart_reconciler", "retest_accounts", "close_all", "book_account_confirm", "version_restore", "stats_refresh",
-  "manage_optimize", "manage_backtest", "manage_cancel", "rename_strategy"]);
+  "manage_optimize", "manage_backtest", "manage_cancel", "rename_strategy", "account_rename"]);
 // manage_optimize 是 Deferred(腳本最長 120 秒才 ack),等 ack 的時間另給;雲端那條(main.js cloud-send)也用這一份
 // rename_strategy:runtime 給改名子行程 60 秒(_RENAME_TIMEOUT_S;剛開 app 冷啟動 import numpy/pandas 可能好幾秒),再加排隊,等 90 秒
 const CMD_TIMEOUT_MS = { manage_optimize: 150000, rename_strategy: 90000 };
@@ -81,6 +81,12 @@ const CAPITAL_ENV = ["CAPITAL_API_KEY", "CAPITAL_PASSWORD"];
 // 永豐的五行(runtime sinopac_service.bound_env 寫的哨兵與憑證路徑;機器端用小寫名)。只有 sinopac_local 的 bind 寫得進去,renderer 可以拿掉
 const SINOPAC_ENV = ["SINOPAC_API_KEY", "SINOPAC_SECRET_KEY", "SINOPAC_CA_PASSWD", "SINOPAC_PERSON_ID", "SINOPAC_CA_PATH"];
 const REMOVABLE = new Set([...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV]);
+// 帳戶 id、名稱、種類(= api accounts.valid_id／clean_name／KINDS;spec desktop-multi-account §4.3)
+const ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/, ACCT_KINDS = ["normal", "lead"], ACCT_MAX_PER = 32;   // = api TRADE_ACCOUNTS_MAX
+const acctVenue = (id) => String(id).replace(/__a[0-9]{1,3}$/, "");
+// 名稱要已經是清過的樣子(= api clean_name(name) === name):1–20 個字、沒有控制／格式／代理／私用／分隔字元、沒有連續空白、頭尾不空白
+const acctNameOk = (n) => typeof n === "string" && n.length > 0 && Array.from(n).length <= 20 && n === n.trim() && !/\s{2}|[^\S ]/.test(n)
+  && !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u.test(n);
 const sameKeys = (o, set) => { const a = Object.keys(o), b = Object.keys(set); return a.length === b.length && a.every((k) => Object.prototype.hasOwnProperty.call(set, k)); };
 const NAME_RE = /^[A-Za-z0-9_\-.]{1,128}$/;
 const CONTRACT_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/, CONTRACT_ROOTS = ["TXF", "MXF", "TMF"];
@@ -100,11 +106,24 @@ function argsOk(cmd, a, trusted) {
   const keys = Object.keys(a);
   if (cmd === "credentials") {
     const env = a.env;
-    if (!(keys.length === 1 && env && typeof env === "object" && !Array.isArray(env) && Object.keys(env).length > 0)) return false;
+    if (!(env && typeof env === "object" && !Array.isArray(env) && Object.keys(env).length > 0)) return false;
     // trusted 的那包必須剛好是某一家的一整組:只送一半會在 .env 留下半把金鑰
     const allow = trusted === true ? TRUSTED_SETS.find((s) => sameKeys(env, s)) : CRED_KEYS;
-    return !!allow && Object.keys(env).every((k) => Object.prototype.hasOwnProperty.call(allow, k) && typeof env[k] === "string" && allow[k].test(env[k]));
+    if (!(!!allow && Object.keys(env).every((k) => Object.prototype.hasOwnProperty.call(allow, k) && typeof env[k] === "string" && allow[k].test(env[k])))) return false;
+    if (keys.length === 1) return true;
+    /* 多帳戶(spec desktop-multi-account §4.3,形狀 = api agent_command._account_args_error):新增帳戶與換加開帳戶的金鑰只走主行程(trusted)。
+       venue 必帶、要是 env 那一組的交易所;"new" 才收 name／kind;換金鑰的 account 要是那一家的帳戶 id */
+    if (trusted !== true || !keys.every((k) => ["env", "venue", "account", "name", "kind"].indexOf(k) >= 0) || keys.indexOf("account") < 0) return false;
+    const venue = a.venue, isNew = a.account === "new", setVenue = Object.keys(env)[0].split("_")[0].toLowerCase();
+    if (typeof venue !== "string" || venue !== setVenue || !(isNew || (ACCT_ID_RE.test(String(a.account)) && acctVenue(a.account) === venue))) return false;
+    if (!isNew && (a.name !== undefined || a.kind !== undefined)) return false;
+    return (a.name === undefined || acctNameOk(a.name)) && (a.kind === undefined || ACCT_KINDS.indexOf(a.kind) >= 0);
   }
+  if (cmd === "account_rename") return keys.length === 2 && ACCT_ID_RE.test(String(a.account)) && acctNameOk(a.name);
+  // 照帳戶解除(多帳戶):account 取代 env,兩者互斥;其餘鍵同單帳戶那條
+  if ((cmd === "credentials_remove" || cmd === "close_then_unbind") && keys.indexOf("account") >= 0)
+    return ACCT_ID_RE.test(String(a.account)) && keys.every((k) => k === "account" || (k === "clear_book" && a.clear_book === true) || (cmd === "close_then_unbind" && k === "request_id"))
+      && (a.request_id === undefined || (typeof a.request_id === "string" && ID_RE.test(a.request_id)));
   // 解除綁定只准拿掉這一版認得的憑證 key(handler 自己也永遠不刪 blave_*)
   // clear_book:只收 true(畫面說了解除後帳本清掉才帶,runtime _cmd_credentials_remove)
   if (cmd === "credentials_remove") return keys.every((k) => k === "env" || (k === "clear_book" && a.clear_book === true)) && Array.isArray(a.env) && a.env.length > 0 && a.env.length <= 16
@@ -112,6 +131,13 @@ function argsOk(cmd, a, trusted) {
   // 平倉後解除:同一份名字,多一個選填的 request_id(機器端靠它認重送)
   if (cmd === "close_then_unbind") return keys.every((k) => k === "env" || k === "request_id" || (k === "clear_book" && a.clear_book === true)) && Array.isArray(a.env) && a.env.length > 0 && a.env.length <= 16
     && a.env.every((n) => typeof n === "string" && REMOVABLE.has(n.toUpperCase())) && (a.request_id === undefined || (typeof a.request_id === "string" && ID_RE.test(a.request_id)));
+  // 多帳戶存金額:只帶 allocations {策略: {帳戶 id: 金額}}(機器自己推 amounts／exchanges;= api _allocations_error,金額上限照這一層的 1e9)
+  if (cmd === "amounts" && keys.indexOf("allocations") >= 0) {
+    const al = a.allocations;
+    return keys.length === 1 && !!al && typeof al === "object" && !Array.isArray(al) && Object.keys(al).length >= 1 && Object.keys(al).length <= 200
+      && Object.keys(al).every((n) => CONTRACT_NAME_RE.test(n) && al[n] && typeof al[n] === "object" && !Array.isArray(al[n]) && Object.keys(al[n]).length <= ACCT_MAX_PER
+        && Object.keys(al[n]).every((id) => ACCT_ID_RE.test(id) && typeof al[n][id] === "number" && isFinite(al[n][id]) && al[n][id] >= 0 && al[n][id] <= 1e9));
+  }
   if (cmd === "amounts") {
     const m = a.amounts, c = a.contracts;
     // if_idle:只收 true(配置頁連接後自動儲存才帶,runtime _cmd_amounts 對帳器活著就回 RECONCILER_ALIVE、什麼都不寫;spec connect-autosave R1)
@@ -131,11 +157,17 @@ function argsOk(cmd, a, trusted) {
     return m === undefined || (!!m && typeof m === "object" && !Array.isArray(m) && Object.keys(m).length <= 200
       && Object.keys(m).every((k) => CONTRACT_NAME_RE.test(k) && JSON.stringify(m[k]) === JSON.stringify(a.execution_default)));
   }
-  if (cmd === "resume" || cmd === "resume_wait") return keys.every((k) => k === "strategies") && (a.strategies === undefined
-    || (Array.isArray(a.strategies) && a.strategies.length > 0 && a.strategies.length <= 200 && a.strategies.every((n) => typeof n === "string" && NAME_RE.test(n))));
-  // 換金鑰後「還是同一個帳戶嗎」的回答:剛好 venue + same 兩個欄位,不帶任何祕密(同機器端 _cmd_book_account_confirm 的規則)
-  if (cmd === "book_account_confirm") return keys.length === 2 && typeof a.venue === "string" && /^[a-z0-9]{2,20}$/.test(a.venue) && typeof a.same === "boolean";
-  if (cmd === "halt") return keys.every((k) => k === "reason") && (a.reason === undefined || (typeof a.reason === "string" && a.reason.length <= 200));
+  // accounts(多帳戶):只啟動這幾個帳戶,1–ACCT_MAX_PER 個、不重複(= api _id_list_error)
+  if (cmd === "resume" || cmd === "resume_wait") return keys.every((k) => k === "strategies" || k === "accounts") && (a.strategies === undefined
+    || (Array.isArray(a.strategies) && a.strategies.length > 0 && a.strategies.length <= 200 && a.strategies.every((n) => typeof n === "string" && NAME_RE.test(n))))
+    && (a.accounts === undefined || (Array.isArray(a.accounts) && a.accounts.length >= 1 && a.accounts.length <= ACCT_MAX_PER && new Set(a.accounts).size === a.accounts.length
+      && a.accounts.every((x) => typeof x === "string" && ACCT_ID_RE.test(x))));
+  // 換金鑰後「還是同一個帳戶嗎」的回答:剛好 venue(或多帳戶的 account)+ same 兩個欄位,不帶任何祕密(同機器端 _cmd_book_account_confirm 的規則)
+  if (cmd === "book_account_confirm") return keys.length === 2 && typeof a.same === "boolean"
+    && ((typeof a.venue === "string" && /^[a-z0-9]{2,20}$/.test(a.venue)) || (typeof a.account === "string" && ACCT_ID_RE.test(a.account)));
+  if (cmd === "halt") return keys.every((k) => k === "reason" || k === "account") && (a.reason === undefined || (typeof a.reason === "string" && a.reason.length <= 200))
+    && (a.account === undefined || (typeof a.account === "string" && ACCT_ID_RE.test(a.account)));
+  if (cmd === "close_all") return keys.length === 0 || (keys.length === 1 && typeof a.account === "string" && ACCT_ID_RE.test(a.account));   // 只平這個帳戶
   // 整份覆寫 state/preferences.md。上限是傳輸天花板(= api agent_command.PREFS_RULES_CEILING / _CHARS_CEILING),
   // 不是介面的 10 × 150:agent 自己寫超過之後,送出「刪掉一條」的那份陣列也要過得了這道。
   // 擋的斷行字元 = Python splitlines 會切開的那組:讀出來的規則裡不可能有,寫進去卻會在機器上多出一行
@@ -214,7 +246,7 @@ function argsOk(cmd, a, trusted) {
     return !!p && typeof p === "object" && !Array.isArray(p) && Object.keys(p).length <= 32 && Object.keys(p).every((k) => k.length >= 1 && k.length <= 64
       && (typeof p[k] === "boolean" || (typeof p[k] === "number" && isFinite(p[k])) || (typeof p[k] === "string" && p[k].length <= 200)));
   }
-  return keys.length === 0;   // restart_reconciler / retest_accounts / close_all / manage_cancel:不收參數
+  return keys.length === 0;   // restart_reconciler / retest_accounts / manage_cancel:不收參數
 }
 function createDaemonHost({ python, script, base, workspace, env, extraEnv = {}, log = () => {}, spawnFn = spawn, lockRetryMs = LOCK_RETRY_MS, lockSettleMs = LOCK_SETTLE_MS,
   platform = process.platform, stopKillMs = STOP_KILL_MS, stopGiveUpMs = STOP_GIVE_UP_MS }) {

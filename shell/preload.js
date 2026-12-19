@@ -245,6 +245,8 @@ contextBridge.exposeInMainWorld("blave", {
   binanceRecheck: () => ipcRenderer.invoke("binance-recheck"),
   binanceConnect: (apiKey, secret) => ipcRenderer.invoke("binance-connect", { apiKey, secret }),
   // OKX / BingX / Gate.io / Bybit 綁在這台電腦:金鑰只經過這一次(主行程驗形狀、送 daemon),回應只有代號
+  // 新增帳戶／換加開帳戶的金鑰(多帳戶;main.js acct-add):金鑰只經過這一次
+  acctAdd: (a) => ipcRenderer.invoke("acct-add", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, account: a && a.account, name: a && a.name }),
   venueConnect: (a) => ipcRenderer.invoke("venue-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase }),
   onBinanceState: (fn) => ipcRenderer.on("binance-state", (_e, st) => fn(st)),
   onOpenSession: (fn) => ipcRenderer.on("open-session", (_e, id) => fn(typeof id === "string" ? id : "")),   // 點了回合結束的系統通知

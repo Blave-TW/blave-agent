@@ -280,6 +280,26 @@ process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完�
     await mv.tick(); const p = m.posts().filter(isReport);
     ok("9 讀名稱出錯時照常上傳(body 沒有 strategy_names)", p.length === 1 && !("strategy_names" in p[0][2].report), m.calls); }
 
+  // ---- 多帳戶 trade_accounts(spec desktop-multi-account §4.3;api desktop_portfolio._trade_row／_TRADE_ROW_MIN 同做法)
+  { const big = { id: "okx__a2", venue: "okx", name: "主力", identity_hash: "abc", bound: 1, alive: 0, halt: { halted: true, source: "web", reason: "x", extra: { a: 1 }, at: 5 },
+      account: { ok: true, equity: 123456, accounts: { spot: 9 } }, account_guard: { book_hold: { venue: "okx" } }, outage: { long: true, minutes: 40, since: 1 }, heartbeat_at: 7,
+      unbind_after_close: { at: 1 }, last_reconcile: { ts: 1 }, last_flatten: { a: 1 } };
+    const r = MV.cleanReport({ trade_accounts: [big, { id: "binance", venue: "binance", name: "B", last_reconcile: { ts: 2 } }, { id: "../x" }, null] }, "/Users/u");
+    const a0 = r.trade_accounts[0], a1 = r.trade_accounts[1];
+    ok("trade_accounts 每列收斂:不帶讀帳細節(金額)、halt 只留純值欄、book_hold 只剩 true、outage 兩欄;原本那個帳戶不帶 last_reconcile;壞列丟掉",
+      r.trade_accounts.length === 2 && !("account" in a0) && !("last_flatten" in a0) && JSON.stringify(a0.halt) === JSON.stringify({ halted: true, at: 5, source: "web", reason: "x" })
+      && a0.account_guard.book_hold === true && JSON.stringify(a0.outage) === JSON.stringify({ long: true, minutes: 40 }) && a0.bound === true && a0.alive === false
+      && a0.unbind_after_close === true && a0.last_reconcile.ts === 1 && !("last_reconcile" in a1), r.trade_accounts);
+    ok("trade_accounts 不是陣列:整鍵丟", !("trade_accounts" in MV.cleanReport({ trade_accounts: "x" }, "/Users/u")));
+    const sh = MV.shrinkTradeRows({ config: {}, trade_accounts: [a0, a1] });
+    ok("超過上限縮欄:每列只剩 id／name／venue／identity_hash(= api _TRADE_ROW_MIN)", JSON.stringify(Object.keys(sh.trade_accounts[0])) === JSON.stringify(["id", "name", "venue", "identity_hash"]) && "config" in sh);
+    const apiPy2 = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_portfolio.py");
+    if (fs.existsSync(apiPy2)) { const py = fs.readFileSync(apiPy2, "utf8"), mn = /_TRADE_ROW_MIN = \(([^)]*)\)/.exec(py), hk = /_ACCOUNT_HALT_KEYS = \(([^)]*)\)/.exec(py);
+      const src = fs.readFileSync(path.join(__dirname, "..", "shell", "mobileview.js"), "utf8"), shk = /const ACCOUNT_HALT_KEYS = \[([^\]]*)\]/.exec(src);
+      const L = (m) => (m ? [...m[1].matchAll(/"(\w+)"/g)].map((x) => x[1]) : null);
+      ok("縮欄與 halt 欄兩端同一份(api _TRADE_ROW_MIN／_ACCOUNT_HALT_KEYS)", JSON.stringify(L(mn)) === JSON.stringify(MV.TRADE_ROW_MIN) && JSON.stringify(L(hk)) === JSON.stringify(L(shk)), [L(mn), L(hk), L(shk)]); }
+    ok("upload:清過超過 64 KB 先縮欄再判", /if \(report && Buffer\.byteLength\(JSON\.stringify\(report\)\) > REPORT_MAX_BYTES\) report = shrinkTradeRows\(report\);\n    if \(report && Buffer\.byteLength\(JSON\.stringify\(report\)\) > REPORT_MAX_BYTES\) \{ log/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "mobileview.js"), "utf8"))); }
+
   // ---- 8. 兩端允許清單
   const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_portfolio.py");
   if (!fs.existsSync(apiPy)) console.log("SKIP  api 允許清單比對(需要 monorepo 版面:../api/openclaw/desktop_portfolio.py)");

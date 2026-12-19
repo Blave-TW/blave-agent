@@ -3992,7 +3992,8 @@ const binanceStatePath = () => path.join(app.getPath("userData"), "binance-link.
    clear_book,解除框講「接回算手動部位」也看同一個值。綁定(credentials)一律不帶:換綁擠掉的那家畫面沒講,帳本不動 */
 const clearBookArg = (host) => { let r = null; try { r = host.status().report; } catch (_) { /* 沒有回報:不帶 */ }
   return r && r.unbind_clears_book === true ? { clear_book: true } : {}; };
-const sendTrustedCreds = (env) => tradeHost().send("credentials", { env }, { trusted: true });
+// extra = 多帳戶的 { venue, account, name? }(acct-add;daemon.argsOk 的 trusted 那條驗形狀)
+const sendTrustedCreds = (env, extra) => tradeHost().send("credentials", Object.assign({ env }, extra || {}), { trusted: true });
 function binanceLink() {
   if (!_binanceLink) {
     _binanceLink = require("./binance_link").createBinanceLink({
@@ -4945,6 +4946,23 @@ app.whenReady().then(() => {
     if (built.error) return { ok: false, code: built.error, detail: {} };
     let r = null; try { r = await sendTrustedCreds(built.secrets); } catch (_) { /* 當沒送到 */ }
     return CC.interpretVenueBind(r, built.secrets);
+  }, { ok: false, code: "NOT_ALLOWED", detail: {} });
+  /* 新增帳戶、換加開帳戶的金鑰(多帳戶 spec §4.3;畫面 trade.js trAcctAddOpen／換金鑰)。金鑰只在這裡經過一次、不回傳、不 log;
+     Binance 先過 binance_link 的權限查。account:"new" 才帶 name(畫面先清過,daemon.argsOk 再驗一次)。
+     回 { ok, account }(機器配的帳戶 id)或 { ok:false, code, detail }(畫面照 detail.error 的拒收碼出字) */
+  handle("acct-add", async (_e, a) => {
+    const CC = require("./cloudcmd");
+    if (!a || typeof a !== "object" || typeof a.venue !== "string" || a.venue === "paper") return { ok: false, code: "BAD_ARGS", detail: {} };
+    const account = a.account === "new" || (typeof a.account === "string" && /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/.test(a.account)) ? a.account : null;
+    if (!account) return { ok: false, code: "BAD_ARGS", detail: {} };
+    const extra = Object.assign({ venue: a.venue, account }, account === "new" && typeof a.name === "string" && a.name ? { name: a.name } : {});
+    if (a.venue === "binance") return binanceLink().connect(typeof a.apiKey === "string" ? a.apiKey.trim() : "", typeof a.secret === "string" ? a.secret.trim() : "", extra);
+    const built = CC.connectSecrets(a, () => false, Date.now() / 1000);
+    if (built.error) return { ok: false, code: built.error, detail: {} };
+    let r = null; try { r = await sendTrustedCreds(built.secrets, extra); } catch (_) { /* 當沒送到 */ }
+    const out = CC.interpretVenueBind(r, built.secrets);
+    if (out.ok) out.account = r && r.result && typeof r.result === "object" && typeof r.result.account === "string" ? r.result.account : null;
+    return out;
   }, { ok: false, code: "NOT_ALLOWED", detail: {} });
   /* 雲端主機的群益開通(cloud_capital.js;畫面 renderer/capital.js)。pfx 與匯出密碼只在這個行程裡封裝,renderer 只拿得到檔名與代號;
      指令只收固定那幾步。送完不管結果都要一份新狀態:長步驟的結果在主機回報的 capital_connect 裡,不在回條裡 */
