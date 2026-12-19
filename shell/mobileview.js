@@ -44,7 +44,24 @@ function tradeRow(r) {
   if (r.outage && typeof r.outage === "object") out.outage = { long: !!r.outage.long, minutes: typeof r.outage.minutes === "number" ? r.outage.minutes : null };
   else if (r.outage === null) out.outage = null;
   out.unbind_after_close = !!r.unbind_after_close;
-  if (/__a[0-9]{1,3}$/.test(r.id) && "last_reconcile" in r) out.last_reconcile = r.last_reconcile;
+  if (/__a[0-9]{1,3}$/.test(r.id) && "last_reconcile" in r) { const lr = cleanReconcile(r.last_reconcile); if (lr) out.last_reconcile = lr; }
+  return out;
+}
+/* = api desktop_portfolio._clean_reconcile(程式稽核 P3;外殼是第一道):needs_baseline 的 error 與 left_to_user 的值是例外原文(可能來自交易所),
+   只留拒單 token、沒有清成空字串;不是物件的不帶 */
+const REJECT_TOKEN_RE = /\[order_reject:[a-z_]+\]/;
+const errText = (v) => { if (v == null) return null; const m = typeof v === "string" ? REJECT_TOKEN_RE.exec(v) : null; return m ? m[0] : ""; };
+function cleanReconcile(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out = Object.assign({}, v), nb = out.needs_baseline;
+  if (nb && typeof nb === "object" && !Array.isArray(nb)) {
+    const n = Object.assign({}, nb);
+    if ("error" in n) n.error = errText(n.error);
+    const left = n.left_to_user;
+    if (left && typeof left === "object" && !Array.isArray(left)) { const l = {}; for (const k of Object.keys(left)) l[k] = errText(left[k]); n.left_to_user = l; }
+    else if (left != null) delete n.left_to_user;
+    out.needs_baseline = n;
+  } else if (nb != null) delete out.needs_baseline;
   return out;
 }
 // 形狀不對整鍵丟(App 退回單帳戶畫法);壞列丟掉
@@ -278,5 +295,5 @@ function createMobileView(opts) {
   return { start, stop, tick, kick, setOn, signOut, closing, wantsClosing, state, refreshFlag, isVisible: () => flag };
 }
 
-module.exports = { createMobileView, cleanReport, shrinkTradeRows, TRADE_ROW_MIN, HOME_RE, URL_QUERY_RE, PATH_QUERY_RE, LONG_TOKEN_RE, strategyNames, withStrategyNames, NAME_STRIP_RE, deviceOf, signature, ALLOWED_KEYS, NAME_MAX_CHARS, MAX_BYTES, REPORT_MAX_BYTES, TICK_MS, EARLY_MIN_GAP_MS,
+module.exports = { createMobileView, cleanReport, cleanReconcile, shrinkTradeRows, TRADE_ROW_MIN, HOME_RE, URL_QUERY_RE, PATH_QUERY_RE, LONG_TOKEN_RE, strategyNames, withStrategyNames, NAME_STRIP_RE, deviceOf, signature, ALLOWED_KEYS, NAME_MAX_CHARS, MAX_BYTES, REPORT_MAX_BYTES, TICK_MS, EARLY_MIN_GAP_MS,
   FLAG_ENDPOINT, REPORT_ENDPOINT, DELETE_ENDPOINT, CLOSING_TIMEOUT_MS, CLOSING_SETTLE_MS, DELETE_TIMEOUT_MS, FREE_TEXT_KEYS };

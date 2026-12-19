@@ -3757,11 +3757,12 @@ function awakeWanted(o) {
   if (!r) return false;
   if (r.error) return o.prev === true && !!st.alive;   // 這一輪狀態檔 build 失敗:常駐程式還在就可能還在下單,沿用上一輪
   if (!r.venues || typeof r.venues !== "object") return false;
-  if (!Object.keys(r.venues).some((k) => venueReady(r.venues[k]))) return false;
+  if (!Object.keys(r.venues).some((k) => venueReady(r.venues[k])) && !TT.addedBound(r).length) return false;   // 只剩加開帳戶也要醒著(程式稽核 P1-3)
   // 同 renderer trHaltStopsAll:holds_all 不是 true 的暫停(舊語意／留在舊 lib)仍會平倉停損,要醒著
   if (r.halt && r.halt.halted && r.halt.holds_all === true) return false;
   const x = r.reconciler && r.reconciler.stopped;
   if (x && typeof x === "object" && x.reason === "machine_restart") return x.gated === false;
+  const any = TT.recAny(r); if (any !== null) return !!st.alive && any;   // 多帳戶:任一支在跑就醒著(程式稽核 P1-2)
   if (!st.alive || !(r.reconciler && r.reconciler.alive)) return false;
   return !(r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false);
 }
@@ -5543,6 +5544,9 @@ const venueReady = (v) => !!(v && v.credentials && v.pair && v.order && v.accoun
 function tradeLive(st = _tradeHost ? _tradeHost.status() : null) {
   if (!st) return null;
   const r = st.report;
+  // 多帳戶:任一支在跑就算在下單,不看原本那個帳戶的頂層心跳(程式稽核 P1-2);只剩加開帳戶時名字取它的交易所(P1-3)
+  const any = TT.recAny(r);
+  if (any !== null) { if (!st.alive || !r || r.error || !r.venues || (r.halt && r.halt.halted) || !any) return null; const v = Object.keys(r.venues).filter((k) => venueReady(r.venues[k])).sort()[0] || TT.addedBound(r)[0]; return v ? { venue: v } : null; }
   if (!st.alive || !r || r.error || !r.venues || (r.halt && r.halt.halted) || !(r.reconciler && r.reconciler.alive)) return null;
   // 心跳檔的新鮮期是 300 秒:app 重開後那 5 分鐘,上一次的心跳還「新鮮」但對帳器根本沒起來。監督者說沒在跑就是沒在跑。
   if (r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false) return null;
@@ -5563,7 +5567,7 @@ function tradeMaybeLive(st = _tradeHost ? _tradeHost.status() : null) {
   // 對帳器有沒有在跑,問 daemon 的監督者(daemon 區塊在 build 失敗那一輪也照寫、不看心跳新不新)。只有它明說沒在跑、也沒被要求才算沒在下單:
   // wanted = 崩潰重生的空窗(可以持續數分鐘),裝更新重開之後不會自己起來;讀不到(沒報告、沒這個區塊)= 不知道,同樣不算沒在下單
   const rc = r && r.daemon && r.daemon.reconciler;
-  if (rc && rc.running === false && rc.wanted !== true) return null;
+  if (TT.recAny(r) !== true && rc && rc.running === false && rc.wanted !== true) return null;   // 多帳戶任一支在跑:原本那支停著也不算沒在下單
   return { venue: lastVenue };
 }
 // 結束確認框的 {venue};選單列那一行已經寫交易所名,不再另列一行。id 長得不像 id 時退回首字大寫的原字,不能讓那句變成「部位留在。」

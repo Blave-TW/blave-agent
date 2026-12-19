@@ -8,7 +8,7 @@ const main = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "ut
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d))); if (!c) red++; };
 const fn = (src, name) => { const i = src.indexOf("function " + name + "("); if (i < 0) throw new Error("找不到 " + name); let d = 0; for (let k = src.indexOf("{", src.indexOf(")", i)); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error("切不出 " + name); };
 const line = (re) => { const m = main.match(re); if (!m) throw new Error("找不到 " + re); return m[0]; };
-const M = new Function(`${line(/const AWAKE_START_MS = \d+;/)}\n${line(/const venueReady = .*;/)}\n${fn(main, "awakeWanted")}\n${fn(main, "awakeApply")}\nreturn { awakeWanted, awakeApply, AWAKE_START_MS };`)();
+const M = new Function("TT", `${line(/const AWAKE_START_MS = \d+;/)}\n${line(/const venueReady = .*;/)}\n${fn(main, "awakeWanted")}\n${fn(main, "awakeApply")}\nreturn { awakeWanted, awakeApply, AWAKE_START_MS };`)(require("../shell/traytext.js"));
 
 const NOW = 1_800_000_000_000;
 const venue = { credentials: true, pair: true, order: true, account: true };

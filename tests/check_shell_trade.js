@@ -555,7 +555,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     if (focusRetest) { const was = node("button"); was.id = "cx-retest"; box.kids.push(was); ctx.document.activeElement = was; }
     ctx.$ = (id) => els[id] || flat(box).find((n) => n.id === id) || null;
     ctx.trShould = () => true; ctx.trSec = (x) => x; ctx.trVenueLabel = (id) => id; ctx.cxRetest = () => {}; ctx.cxIpChip = () => node("span");
-    ctx.trCtproSection = () => {}; ctx.MACCT_SET_LAYOUT = "both";   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗
+    ctx.trCtproSection = () => {}; ctx.trSetList = () => false; ctx.trAcctCanAdd = () => false;   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗
     ctx.planWebUrl = () => ""; ctx.window = { blave: { openExternal() {} } }; ctx.CXF = { bn };
     ctx.envHeadState = () => head;   // 頁首狀態預設不在這組測資裡:頁首〔重新登入〕那條另由原文斷言
     ctx.TR = { env, cx: { retest: false, err: null }, unbinding: false, cxPend: null, exec: { edit: null, err: null, raw: null }, sending: {},
@@ -706,7 +706,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     /if \(ubRun\) b\.disabled = true;/.test(src) && /b\.title = zv\.off \? "" : ubRun \? t\("tr\.ub\.runLine"\)/.test(cut("trPaintHead"))
     && !/tr-go-rel|trPaintGoRel/.test(src));
   ok("每一態都帶帳戶記號(真錢／模擬)、標題換行不截;① 也走它",
-    /o\.mark = t\(paper \? "tr\.mode\.paper" : "tr\.mode\.real"\)/.test(mk) && /o\.wrapTitle = true/.test(mk) && /confirmBox\(trUbMark\(\{ title: t\("tr\.unbind"\)/.test(unb));
+    /o\.mark = t\(paper \? "tr\.mode\.paper" : "tr\.mode\.real"\)/.test(mk) && /o\.wrapTitle = true/.test(mk) && /confirmBox\(trUbMark\(\{ title: named\(t\("tr\.unbind"\)\)/.test(unb));
   ok("送出去夠久了機器沒有這一筆、金鑰還在 → 不一直轉圈,當平倉失敗;雲端回報慢,等得比本機久",
     st(S("local", 60000, 30000), bound) === "fail" && st(S("cloud", 60000, 30000), bound) === "run" && st(S("cloud", 200000, 120000), bound) === "fail");
   const sh = cut("trUbShow");
@@ -2379,7 +2379,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && ((x) => x.market === "台股" && x.crypto === true)(trRejectCode("ValueError: MARKET_VENUE: 「tw」是台股策略,binance 是加密貨幣交易所、下不了"))
       && trRejectCode("ValueError: amounts must be numbers") === null && trRejectCode("SOME_CODE: 「a b」x") === null && trRejectText("ValueError: SOME_CODE: 「x」y") === "「x」y" && trRejectText("ValueError: bad strategy name") === "bad strategy name");
     // 0.1.29 埋點:啟動還沒生效時按暫停、框打開就記(同網頁 GA4 trade_stop_while_starting);一般暫停不記
-    ok("trAskStop:啟動待生效才送 feature_used trade_stop_start", /function trAskStop\(opener\) \{\n  const r = trReport\(\) \|\| \{\}[^\n]*;\n  const ct = [^\n]*;\n  if \(trStartPending\(TR\.pending\)\) trackFeature\("trade_stop_start"\);/.test(src) && (src.match(/"trade_stop_start"/g) || []).length === 1);
+    ok("trAskStop:啟動待生效才送 feature_used trade_stop_start", /function trAskStop\(opener, acct\) \{\n  const r = trReport\(\) \|\| \{\}[^\n]*;\n  if \(acct\) \{[\s\S]*?\n    return;\n  \}\n  const ct = [^\n]*;\n  if \(trStartPending\(TR\.pending\)\) trackFeature\("trade_stop_start"\);/.test(src) && (src.match(/"trade_stop_start"/g) || []).length === 1);
     { const sctx = vm.createContext({ LANG: "zh", TR: { list: L, env: "local" }, t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), String, JSON, Object, Array, trKindOf, trErrorKind, trRejectCode, trRejectText });
       vm.runInContext(["trDisplay", "trTwVenueName", "trRejectSentence", "trSendError"].map(cutF).join("\n"), sctx);
       ok("trTwVenueName:永豐寫永豐、群益寫群益、統一寫統一(永豐不落到統一)", vm.runInContext('trTwVenueName("sinopac")', sctx) === "sp.venue" && vm.runInContext('trTwVenueName("capital")', sctx) === "cap.venue" && vm.runInContext('trTwVenueName("president")', sctx) === "pres.venue");

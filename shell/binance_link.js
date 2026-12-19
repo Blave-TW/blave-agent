@@ -96,10 +96,12 @@ function createBinanceLink(opts) {
       const ipNow = await ip();
       const sent = await opts.send({ BINANCE_API_KEY: apiKey, BINANCE_SECRET_KEY: secret }, extra);
       if (!sent || !sent.ok) return { ok: false, code: "SEND_FAILED", detail: { error: String(sent && sent.error || "").slice(0, 200) } };
-      if (extra) { const acct = sent.result && typeof sent.result === "object" ? sent.result.account : null; return Object.assign(pub(r), { account: typeof acct === "string" ? acct : null }); }
+      const acct = extra && sent.result && typeof sent.result === "object" && typeof sent.result.account === "string" ? sent.result.account : null;
+      // 加開帳戶:不動重查基準(那份是原本那個帳戶的);從清單換原本那個 Binance 帳戶(id binance)的金鑰照一般連接更新基準(程式稽核 P2-6)
+      if (extra && extra.account !== "binance") return Object.assign(pub(r), { account: acct });
       load(); st.prev = { ok: true, code: r.code }; st.ipThen = ipNow; st.last = pub(r); st.verdict = null; st.pending = null; st.checkedAt = now(); save();
       schedule(BC.RECHECK_MS);
-      return pub(r);
+      return extra ? Object.assign(pub(r), { account: acct }) : pub(r);
     } finally { busy = false; }
   }
 

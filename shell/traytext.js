@@ -17,7 +17,17 @@ function clean(s, max) {
 }
 const fmt = (tpl, vars) => String(tpl || "").replace(/\{(\w+)\}/g, (_m, k) => (vars && vars[k] != null ? String(vars[k]) : ""));
 const venueReady = (v) => !!(v && typeof v === "object" && v.credentials && v.pair && v.order && v.account);
-const VENUE_ID = /^[a-z][a-z0-9_]{0,31}$/;   // 回報裡的場所 id 是小寫的 env 前綴;長得不像的不拿來顯示
+const VENUE_ID = /^[a-z][a-z0-9_]{0,31}$/;
+/* 多帳戶(spec desktop-multi-account;程式稽核 P1-2、P1-3):daemon.reconcilers(每個帳戶一支,只在多帳戶時有)任一支在跑 → true、
+   全都沒在跑 → false、沒有這一塊(單帳戶、舊 daemon)→ null(照舊看頂層)。= renderer trade.js trRecInfos／trRecRunning */
+function recAny(r) {
+  const m = r && r.daemon && r.daemon.reconcilers;
+  if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+  const v = Object.keys(m).map((k) => m[k]).filter((i) => i && typeof i === "object");
+  return v.length ? v.some((i) => i.running === true) : null;
+}
+// 加開帳戶裡綁著的那幾家(venues 裡它們沒有 order 那一格,四格判斷認不到;只剩加開帳戶時靠這個)。= renderer trHasAccount 的 trade_accounts 那半
+function addedBound(r) { return (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && a.bound === true && typeof a.id === "string" && /^[a-z0-9]{2,20}__a[0-9]{1,3}$/.test(a.id)).map((a) => a.id.replace(/__a[0-9]{1,3}$/, "")).sort(); }   // 回報裡的場所 id 是小寫的 env 前綴;長得不像的不拿來顯示
 /* 給人看的交易所名(同 renderer trade.js CX_VENUES 的 label:首字大寫會把 OKX / Gate.io / BingX 寫錯)。
    選單列與結束確認框從 0.0.7 起寫交易所名、不寫「真錢」(Wei 0.0.6 實測);不在表上的 id 首字大寫 */
 const VENUE_LABELS = { binance: "Binance", okx: "OKX", bingx: "BingX", gateio: "Gate.io", bybit: "Bybit", stockcoin: "StockCoin", bitunix: "Bitunix" };
@@ -75,11 +85,14 @@ function localLine(st, lastVenue) {
     const v = typeof lastVenue === "string" && VENUE_ID.test(lastVenue) ? lastVenue : null;
     return v ? { money: v === "paper" ? "paper" : "real", venue: v, state: "unknown" } : { state: "unknown" };
   }
-  const ids = Object.keys(r.venues).filter((k) => VENUE_ID.test(k) && venueReady(r.venues[k])).sort();
+  const ready = Object.keys(r.venues).filter((k) => VENUE_ID.test(k) && venueReady(r.venues[k])).sort(), ids = ready.length ? ready : addedBound(r);
   if (!ids.length) return { state: "none" };
   const money = ids.every((k) => k === "paper") ? "paper" : "real";
   const venue = money === "paper" ? "paper" : ids.filter((k) => k !== "paper")[0];
   const line = (state) => ({ money, venue, state });
+  // 多帳戶:任一支在跑就是在下單(原本那個帳戶被擋下、心跳檔還在時不能講已暫停)
+  const any = recAny(r);
+  if (any === true && st.alive && !(r.halt && r.halt.halted)) return line(presLoginStopped(r) ? "loginStopped" : readFailing(r) ? "readFailing" : "on");
   const rec = r.reconciler || {}, sup = r.daemon && r.daemon.reconciler;
   // 統一／群益在這台電腦開通中(只綁了開通中的券商、worker 從來沒 ok 過(ok_at)、對帳器沒在跑、機器沒重開過;同 trade.js trSetupOnly):不是已暫停,講「尚未啟動下單」
   const recRun = sup && typeof sup.running === "boolean" ? sup.running : !!rec.alive;
@@ -183,4 +196,4 @@ function stayGo(platform, stay, go) {
   return { buttons: win ? [go, stay] : [stay, go], defaultId: win ? 1 : 0, cancelId: win ? 1 : 0, goIndex: win ? 0 : 1 };
 }
 
-module.exports = { clean, fmt, cloudLine, localLine, readFailing, localAlert, autoHalt, venueTpl, venueFill, haltRead, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };
+module.exports = { recAny, addedBound, clean, fmt, cloudLine, localLine, readFailing, localAlert, autoHalt, venueTpl, venueFill, haltRead, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };

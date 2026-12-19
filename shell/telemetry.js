@@ -597,8 +597,6 @@ const EVENTS = {
 };
 // macct_refused 的縮碼(= api desktop_telemetry.MACCT_REFUSED_SHORT;拒收碼超過 16 字的);表外的碼送 UNKNOWN(api 同一格也是本機金鑰閘讀不到淨值的碼)
 const MACCT_REFUSED_SHORT = { ACCOUNT_ID_UNREADABLE: "ID_UNREADABLE", MULTI_ACCOUNT_UNAVAILABLE: "MULTI_UNAVAIL", NOT_MULTI_ACCOUNT: "NOT_MULTI" };
-const macctRefusedCode = (code) => { const c = Object.prototype.hasOwnProperty.call(MACCT_REFUSED_SHORT, code) ? MACCT_REFUSED_SHORT[code] : code;
-  return EVENTS.macct_refused.code.indexOf(c) >= 0 ? c : "UNKNOWN"; };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other
 const CLI_AUTH_HOW = { "claude.ai": "claude_ai", api_key: "api_key", api_key_helper: "api_key_helper", oauth_token: "oauth_token", third_party: "third_party", none: "none" };
@@ -1023,5 +1021,5 @@ function sessionOpen(file) {
 }
 const sessionClose = (file) => sessionMark(file, true);
 
-module.exports = { createTelemetry, EVENTS, EXTRA, MACCT_REFUSED_SHORT, macctRefusedCode, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
+module.exports = { createTelemetry, EVENTS, EXTRA, MACCT_REFUSED_SHORT, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
   liveVenues, runState, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

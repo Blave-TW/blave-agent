@@ -3124,7 +3124,7 @@ msgstr "{prod}帳上比帳本少"
 
 # 設定框錯誤與送單選單停用原因:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;字照 CTPro UX 稽核 F11 建議改,待設計師定稿)
 msgid "ctp.multiAcct"
-msgstr "這台連接了兩個{venue}帳戶，CTPro 只能接一個。先解除連接不給 CTPro 用的那個。"
+msgstr "這台電腦連接了不只一個{venue}帳戶，CTPro 只能接一個。先解除連接不給 CTPro 用的帳戶。"
 
 # 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;設計師 12-18 定字)
 msgid "ctp.evMismatch"
@@ -15868,7 +15868,7 @@ msgstr "選了先看一支官方策略。"
 
 # 帳戶清單：每個帳戶一列(trAcctRows 的 aria-label;多帳戶才出)
 msgid "macct.listLabel"
-msgstr "所有帳戶"
+msgstr "帳戶"
 
 # 帳戶狀態詞:運作中(同網頁 workspace_acct_st_run,parity 比對)
 msgid "macct.st.run"
@@ -15880,11 +15880,11 @@ msgstr "已自動暫停"
 
 # 多帳戶整機啟動只起來一部分(稽核 desktop-ma-r2 R-P3-b):這個帳戶設了台指期換合約,下單程式要先更新(CONTRACT_NEEDS_UPDATE)。頁首原因那一段;草稿待設計師定稿
 msgid "macct.heldUpdate"
-msgstr "「{name}」沒有啟動：它的台指期換合約要先更新 Blave。"
+msgstr "「{name}」沒有啟動，先更新 Blave 才能換台指期合約。"
 
 # 同上,其他原因(START_FAILED 等):別的帳戶已經在下單;草稿待設計師定稿
 msgid "macct.heldOther"
-msgstr "「{name}」沒有啟動，再按一次啟動下單。"
+msgstr "「{name}」沒有啟動，按「啟動這個帳戶」再試一次。"
 
 # 同上,超過三個帳戶沒起來時接在後面;草稿待設計師定稿
 msgid "macct.heldMore"
@@ -15892,23 +15892,23 @@ msgstr "還有 {n} 個帳戶沒有啟動。"
 
 # 多帳戶只剩原本那個帳戶在下單(accounts_runtime_missing,P1;canon notifications):本機通知與事件列的標題;草稿待設計師定稿
 msgid "macct.amr.title"
-msgstr "只有原本的帳戶在下單"
+msgstr "只剩原本那個帳戶在下單"
 
 # 同上,reason runtime:工作區的 lib 不夠新、或下單程式握手不成立,只起原本那個帳戶。出口是更新 Blave;草稿待設計師定稿
 msgid "macct.amr.runtime"
-msgstr "其他帳戶的下單、平倉與停損都停了。更新 Blave 後就會接回。"
+msgstr "其他帳戶不下單，平倉與停損也不執行。更新 Blave，還是一樣就聯絡我們。"
 
 # 同上,reason unset:對帳器沒帶帳戶啟動、退出碼 78(canon 寫「可能」)。認不得的 reason 也用這句;草稿待設計師定稿
 msgid "macct.amr.unset"
-msgstr "其他帳戶可能不會下單、平倉與停損。更新 Blave，還是一樣請聯絡我們。"
+msgstr "其他帳戶可能不下單，平倉與停損也可能不執行。更新 Blave，還是一樣就聯絡我們。"
 
 # 同上,reason venue:這台電腦跑不了的交易所帳戶(例:Mac 上的群益、統一);草稿待設計師定稿
 msgid "macct.amr.venue"
-msgstr "這台電腦跑不了部分帳戶，那些帳戶不下單、不平倉、不停損。"
+msgstr "有些帳戶這台電腦跑不了，它們不下單，平倉與停損也不執行。到設定解除連接它們。"
 
 # 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
 msgid "ctp.multiAcctUnread"
-msgstr "讀不到這台的帳戶清單，還不能交給 CTPro。過幾秒再看一次。"
+msgstr "帳戶清單還沒讀到，先不能交給 CTPro。"
 
 # 多帳戶 F 第二刀:帳戶名稱欄的標籤(清單就地改名、新增框);草稿待設計師定稿
 msgid "macct.name"
@@ -15928,67 +15928,25 @@ msgstr "暫停這個帳戶"
 
 # 多帳戶 F 第二刀:暫停這個帳戶的框標題;草稿待設計師定稿
 msgid "macct.pauseTitle"
-msgstr "暫停「{name}」？"
+msgstr "暫停「{name}」"
 
-# 多帳戶 F 第二刀:同上,內文;草稿待設計師定稿
-msgid "macct.pauseBody"
-msgstr "其他帳戶照常下單。"
 
-# 多帳戶 F 第二刀:同上,選項一;草稿待設計師定稿
-msgid "macct.pauseKeep"
-msgstr "留著部位"
 
-# 多帳戶 F 第二刀:同上,選項一說明;草稿待設計師定稿
-msgid "macct.pauseKeepD"
-msgstr "部位留在交易所，這個帳戶不再照策略下單。"
 
-# 多帳戶 F 第二刀:同上,選項二;草稿待設計師定稿
-msgid "macct.pauseClose"
-msgstr "平掉這個帳戶的部位"
 
-# 多帳戶 F 第二刀:同上,選項二說明;草稿待設計師定稿
-msgid "macct.pauseCloseD"
-msgstr "照市價平倉，再暫停。"
 
-# 多帳戶 F 第二刀:同上,選項二的主鈕;草稿待設計師定稿
-msgid "macct.pauseCloseOk"
-msgstr "平倉並暫停"
 
 # 多帳戶 F 第二刀:啟動這個帳戶的框標題;草稿待設計師定稿
 msgid "macct.startTitle"
-msgstr "啟動「{name}」？"
+msgstr "啟動「{name}」"
 
-# 多帳戶 F 第二刀:同上,內文(送 resume {accounts}:照目標補齊);草稿待設計師定稿
-msgid "macct.startBody"
-msgstr "這個帳戶會照策略組合的目標補齊部位。"
 
-# 多帳戶 F 第二刀:解除這個帳戶的框標題;草稿待設計師定稿
-msgid "macct.ubTitle"
-msgstr "解除連接「{name}」？"
 
-# 多帳戶 F 第二刀:同上,內文;草稿待設計師定稿
-msgid "macct.ubBody"
-msgstr "金鑰從這台電腦刪掉，其他帳戶不受影響。"
 
-# 多帳戶 F 第二刀:同上,選項一;草稿待設計師定稿
-msgid "macct.ubKeep"
-msgstr "留著部位"
 
-# 多帳戶 F 第二刀:同上,選項一說明;草稿待設計師定稿
-msgid "macct.ubKeepD"
-msgstr "部位留在交易所，之後算手動部位。"
 
-# 多帳戶 F 第二刀:同上,選項二;草稿待設計師定稿
-msgid "macct.ubClose"
-msgstr "先平倉再解除"
 
-# 多帳戶 F 第二刀:同上,選項二說明;草稿待設計師定稿
-msgid "macct.ubCloseD"
-msgstr "平掉這個帳戶的部位，完成後刪掉金鑰。"
 
-# 多帳戶 F 第二刀:同上,選項二的主鈕;草稿待設計師定稿
-msgid "macct.ubCloseOk"
-msgstr "平倉並解除"
 
 # 多帳戶 F 第二刀:新增框的交易所選單標籤;草稿待設計師定稿
 msgid "macct.venue"
@@ -15996,7 +15954,7 @@ msgstr "交易所"
 
 # 多帳戶 F 第二刀:新增框名稱欄的提示;草稿待設計師定稿
 msgid "macct.namePh"
-msgstr "選填，最多 20 字"
+msgstr "選填"
 
 # 多帳戶 F 第二刀:新增框標題;草稿待設計師定稿
 msgid "macct.addTitle"
@@ -16010,17 +15968,11 @@ msgstr "連接帳戶"
 msgid "macct.rekeyTitle"
 msgstr "換「{name}」的金鑰"
 
-# 多帳戶 F 第二刀:換金鑰框主鈕;草稿待設計師定稿
-msgid "macct.rekeyOk"
-msgstr "換金鑰"
 
 # 多帳戶 F 第二刀:換金鑰成功(讀屏);草稿待設計師定稿
 msgid "macct.rekeyed"
 msgstr "「{name}」的金鑰換好了。"
 
-# 多帳戶 F 第二刀:新增框與換金鑰框的提示(提領權限不擋,Wei 10-15);草稿待設計師定稿
-msgid "macct.keyNote"
-msgstr "建議只開讀取和交易，不開提領。"
 
 # 多帳戶 F 第二刀:新增收下但 ack 沒帶帳戶 id(同網頁 workspace_acct_adding,「主機」改成清單);草稿待設計師定稿
 msgid "macct.adding"
@@ -16028,15 +15980,12 @@ msgstr "正在新增帳戶，好了會出現在清單裡。"
 
 # 多帳戶 F 第二刀:策略組合頁頭帳戶選單的 aria-label;草稿待設計師定稿
 msgid "macct.scopeLabel"
-msgstr "策略組合的帳戶"
+msgstr "帳戶"
 
 # 多帳戶 F 第二刀:換帳戶時有沒存的草稿;草稿待設計師定稿
 msgid "macct.switchTitle"
-msgstr "要丟掉還沒存的改動嗎？"
+msgstr "「{name}」有沒存的改動"
 
-# 多帳戶 F 第二刀:同上,內文;草稿待設計師定稿
-msgid "macct.switchBody"
-msgstr "這個帳戶的金額改了還沒存。"
 
 # 多帳戶 F 第二刀:同上,主鈕(同網頁〔丟掉並換帳戶〕);草稿待設計師定稿
 msgid "macct.switchOk"
@@ -16044,7 +15993,7 @@ msgstr "丟掉並換帳戶"
 
 # 多帳戶 F 第二刀:多帳戶存金額時有待換的台指期合約:這一刀 allocations 不帶 contracts;草稿待設計師定稿
 msgid "macct.ctNo"
-msgstr "多帳戶時這一版還不能在這裡換台指期合約。"
+msgstr "有多個帳戶時，這裡還不能換台指期合約。"
 
 # 多帳戶 F 第二刀:帳戶類拒收 SAME_ACCOUNT(同網頁 workspace_acct_same);草稿待設計師定稿
 msgid "macct.rej.same"
@@ -16076,7 +16025,7 @@ msgstr "這台電腦現在只剩一個帳戶。"
 
 # 多帳戶 F 第二刀:MACHINE_HALTED;草稿待設計師定稿
 msgid "macct.rej.halted"
-msgstr "整台已暫停，先按「{btn}」。"
+msgstr "整台電腦已暫停，先按「{btn}」。"
 
 # 多帳戶 F 第二刀:RESTART_STOPPED;草稿待設計師定稿
 msgid "macct.rej.restart"
@@ -16112,7 +16061,7 @@ msgstr "這個名稱不能用，換一個再試。"
 
 # 多帳戶 F 第二刀:INCOMPLETE_PAIR(本機金鑰閘);草稿待設計師定稿
 msgid "macct.rej.pair"
-msgstr "金鑰和密鑰要一起貼，這次沒有存進去。"
+msgstr "API Key 和 Secret Key 要一起貼，這次沒有存進去。"
 
 # 多帳戶 F 第二刀:主行程先驗的金鑰格式不對;草稿待設計師定稿
 msgid "macct.rej.keyFormat"
@@ -16120,12 +16069,52 @@ msgstr "金鑰格式不對，檢查有沒有貼完整。"
 
 # 多帳戶 F 第二刀:LIB_BROKEN(本機金鑰閘);草稿待設計師定稿
 msgid "macct.rej.lib"
-msgstr "這台電腦的交易模組壞了，更新 Blave 後再試。"
+msgstr "下單程式有問題，更新 Blave 後再試。"
 
 # 多帳戶 F 第二刀:REJECTED(本機金鑰閘讀不到這把金鑰的帳戶);草稿待設計師定稿
 msgid "macct.rej.rejected"
-msgstr "交易所沒有接受這把金鑰，沒有存進去。檢查權限後再試。"
+msgstr "交易所沒有接受這把金鑰，沒有存進去。檢查金鑰設定後再試。"
 
 # 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
 msgid "priv.c.feat.24"
 msgstr "多帳戶：新增、移除、暫停、切換、分配與被拒類別，不含帳戶與金額"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
+msgid "macct.stopLead"
+msgstr "平倉與停損停利照常執行。"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上第二段(zh 同網頁 workspace_acct_stop_choice_named)
+msgid "macct.stopNamed"
+msgstr "「暫停並關閉部位」會市價平掉「{name}」的所有部位。你手動開的單也會平。"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框標題(沿用 trUnbind;= workspace_acct_ub_ask_title)
+msgid "macct.ubAsk"
+msgstr "解除連接「{name}」前，要平掉這 {n} 個部位嗎？"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上,1 個部位
+msgid "macct.ubAsk1"
+msgstr "解除連接「{name}」前，要平掉這 1 個部位嗎？"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上,部位數讀不到
+msgid "macct.ubAskN"
+msgstr "解除連接「{name}」前，要先平倉嗎？"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框其他態的標題(= workspace_acct_named_title)
+msgid "macct.namedTitle"
+msgstr "{title}（{name}）"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框沒有部位(= workspace_acct_ub_x0,主機改這台電腦)
+msgid "macct.ubX0"
+msgstr "「{name}」的金鑰會從這台電腦移除，其他帳戶照常下單。"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):改名同名(= workspace_acct_dup_name)
+msgid "macct.dupName"
+msgstr "這台電腦已有同名的帳戶。"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):清單底的 App 註(網頁同一輪改)
+msgid "macct.appNote"
+msgstr "手機 App 只看得到「{legacy}」。"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上第二句(= workspace_acct_app_note_2)
+msgid "macct.appNote2"
+msgstr "其他帳戶的策略在那裡顯示金額 0，實際照常下單。"
