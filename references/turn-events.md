@@ -238,7 +238,10 @@ own copy off the code; `message` stays the redacted engine text.
   after the runtime closed any session still open (`python -m lib.iterate close-turn`). A session with only its
   baseline backtest and no parameter scan is closed without a line. Not on scheduled turns, not on Telegram.
 - A stopped turn (`user`) is closed as it stands — no revert, no quiet rerun — and the runtime sends `ping`
-  every second while the close runs (the desktop shell kills a runtime silent for 5 s after Stop).
+  every second while the close runs (the desktop shell kills a runtime silent for 5 s after Stop). A pinned
+  session (`lib.iterate pin`) is the exception: round 0's code and `current` come back without a rerun, one
+  restore-shaped line goes into `state/version_events.jsonl`, and that session's entry on close-turn's JSON line
+  (still a list) adds `"name"` and `"restored": <n>`; a runtime that does not read them sends the chunk as before.
 - `done` = `<tier>.<stop>`: tier `basic` | `full`; stop `good` | `cap` | `time` | `steps` | `credit` | `user` |
   `fault` | `done`. `rounds` = logic rounds after round 0, bucketed `0` | `1` | `2_3` | `4_6` | `7_10`.
 - Desktop: the shell's main process records `auto_iter_done {r}` and `auto_iter_rounds {n}` and does not pass it

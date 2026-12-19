@@ -6,6 +6,8 @@ NOTE: This guide covers **Type A (Signal Strategy)** and **Type C (Portfolio Str
 
 This file is ~80 KB: read one section by its line range (`Read` with `offset` / `limit`, or `sed -n 'a,bp'`) — never the whole file piped to `head` (a result over the output limit is cut to a preview, and the read is wasted). Every rule below still applies; this only says what to read first.
 
+**A new strategy whose folder name already exists:** `test -e strategies/<name>/stats.json || test -d strategies/<name>/versions` succeeds → it has a backtest: pick another name, never write over it; only a `strategy.py` that was never backtested → carry on in it and say so in one clause of the reply.
+
 **Only a market, symbol, style, investor or paper from the user — no rule, indicator or data series?** Look the method up first: `references/strategy-ideas.md` › *Looking up a method before building*.
 
 **Taiwan stock picking / rotation (Type C, 台股選股)** — read exactly these, then write:
