@@ -241,6 +241,26 @@ def heartbeat_live(state_dir, now=None):
         return True
 
 
+def local_accounts_host():
+    """The desktop daemon's supervisor when it runs several exchange accounts (local_daemon.AccountSupervisors with
+    more than one planned), else None — every caller then keeps the one-account view, the cloud always."""
+    host = LOCAL_HOST
+    multi = getattr(host, "multi", None)
+    return host if os.environ.get("BLAVE_AGENT_LOCAL") == "1" and callable(multi) and multi() else None
+
+
+def account_absent(host, account):
+    """absent() for one account's reconciler on the desktop (spec desktop-multi-account §4.2 call-site table): its
+    own hold and heartbeat, and its own supervisor under that supervisor's lock — and the machine's update hold too
+    (a workspace update swapping lib/ is every account's; audit desktop-ma-r1 N2)."""
+    _hb, _last, state = host.account_files(account)
+    ws = getattr(host, "ws", None)
+    if update_hold_fresh(os.path.join(ws, "state") if ws else None) or update_hold_fresh(state) \
+            or heartbeat_live(state):
+        return False
+    return bool(host.idle_for_sure(account=account))
+
+
 def absent(local, host, pids, workspace=None):
     """True only when it is CERTAIN no reconciler process exists for this
     workspace — so the next one to start loads the lib on disk. Stale heartbeat
