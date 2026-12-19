@@ -1064,9 +1064,37 @@ _p1, _p2 = rc._ctpro_polls_here(cr, "capital"), rc._ctpro_polls_here(cr, "capita
 _lg.getLogger().removeHandler(_h)
 check(_p1 is False and _p2 is False and sum("CTPro polls wait" in w for w in _warn) == 1,
       f"Q51c …the CTPro polls wait, said once ({_warn})")
+# P3-B: the owner unknown past CTPRO_OWNER_ROW_AFTER_S — one P1 row; a good read releases it
+def _owner_rows():
+    return [r for r in errors() if r.get("kind") == rc.KIND_CTPRO_OWNER_UNKNOWN]
+_t0 = 1_900_000_000
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0)
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + rc.CTPRO_OWNER_ROW_AFTER_S - 1)
+_before = _owner_rows()
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + rc.CTPRO_OWNER_ROW_AFTER_S + 1)
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + rc.CTPRO_OWNER_ROW_AFTER_S + 300)
+_after = _owner_rows()
+check(not _before and len(_after) == 1 and not _after[0].get("released") and "帳戶設定檔讀不到" in _after[0]["error"]
+      and rc.CTPRO_OWNER_ROW_AFTER_S == 600 and rc._outage["since"] is None,
+      f"Q51d the owner unknown 10 min in a row: one P1 row (not before, not twice), no outage clock ({_after})")
+rc._on_read_success(_t0 + 1000)
+_rel = _owner_rows()
+check(len(_rel) == 1 and _rel[0].get("released") and rc._ctpro_owner_unknown["since"] is None,
+      f"Q51e …a good read releases it and resets the clock ({_rel})")
+rc._on_read_failure("capital", rc.CTProOwnerUnknown("x"), "transient", _t0 + 2000)
+rc._on_read_success(_t0 + 2001)
+check(len(_owner_rows()) == 1, "Q51f a short spell after that writes nothing")
 del os.environ["BLAVE_ACCOUNT"]
 open("manager/accounts.json", "w").write("[]")
 check(raises(lambda: _acc.check_listed(), _acc.AccountsUnreadable), "Q52 accounts.json not an object: unreadable too")
+open("manager/accounts.json", "w").write("{not json")
+_sig = open(cr.signal_path("TMF", FOLDER), "rb").read()
+check("BLAVE_ACCOUNT" not in os.environ and raises(lambda: cr.polls_here("capital"), _acc.AccountsUnreadable)
+      and raises(lambda: cr.book_on("capital"), _acc.AccountsUnreadable)
+      and raises(lambda: cr.write_target("capital", "TMF", 0, base=2, source="close_symbol"), _acc.AccountsUnreadable)
+      and open(cr.signal_path("TMF", FOLDER), "rb").read() == _sig,
+      "Q52b a process for no account on a broken accounts.json (the daemon's default plan): polls_here / book_on raise, "
+      "write_target writes nothing (code-auditor int025 P3-A)")
 os.remove("manager/accounts.json")
 check(_acc.check_listed() is True and cr.book_on("capital") is True, "Q53 accounts.json missing: fine — the bare id owns it")
 src_ma = open(os.path.join(ROOT, "tests", "check_multi_account_b.py"), encoding="utf-8").read()

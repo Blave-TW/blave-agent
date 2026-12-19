@@ -593,10 +593,12 @@ def polls_here(venue):
         from lib import accounts
     except ImportError:
         return True
+    # strict, and read first: accounts.json there but unreadable raises (who owns the broker is not guessed — the
+    # caller's round sits out: the reconciler's read fails, the polls skip, a write refuses; code-auditor int025 P3-2),
+    # in a process for no account too (P3-A: the daemon's default plan at a start on a broken file)
+    owner = accounts.owner_of(venue_traits.venue_of(venue), strict=True)
     me = accounts.current()
-    # strict: accounts.json there but unreadable raises (who owns the broker is not guessed — the caller's round sits
-    # out: the reconciler's read fails, the polls skip, a write refuses; code-auditor int025 P3-2)
-    return me is None or me == accounts.owner_of(venue_traits.venue_of(venue), strict=True)
+    return me is None or me == owner
 
 
 def check_tamper(venue, act=True):

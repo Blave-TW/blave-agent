@@ -447,6 +447,24 @@ PLAN["v"] = RuntimeError("broken lib")
 host.replan()
 check(host.plan == ("accounts", ["binance"], ["paper__a2"]), "[plan] a plan that cannot be read keeps the last one")
 host.stop_reconciler()
+# code-auditor int025 P3-A: the first plan since the daemon started cannot be read — no default one-reconciler plan
+fresh = make_host(WS4)
+n_spawn = len(spawned)
+try:
+    fresh.restart_reconciler()
+    got = "started"
+except RuntimeError as e:
+    got = str(e)
+check(got.startswith("no exchange account here can be started") and fresh.plan == ("single", [], []) and not fresh._sups
+      and len(spawned) == n_spawn,
+      f"[plan] the first plan unreadable (a start on a broken accounts.json): no reconciler, the start says why ({got})")
+PLAN["v"] = ("single", [None], [])
+fresh.restart_reconciler()
+check(list(fresh._sups) == [None] and len(spawned) == n_spawn + 1, "[plan] …the plan read later: today's one reconciler")
+PLAN["v"] = RuntimeError("broken lib")
+fresh.replan()
+check(fresh.plan == ("single", [None], []), "[plan] …after that a plan that cannot be read keeps the last one again")
+fresh.stop_reconciler()
 
 # orphans: the legacy pid file and every pid file under local_reconcilers/, nothing else
 os.makedirs(J(WS4, "state", "local_reconcilers"), exist_ok=True)

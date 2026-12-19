@@ -1509,6 +1509,7 @@ class AccountSupervisors:
         self._forced_legacy = False
         self._legacy_misses = 0
         self._plan_fail_noted = None
+        self._planned = False   # local_plan has answered once since the daemon started
 
     def _make(self, account):
         if account is None:
@@ -1575,7 +1576,13 @@ class AccountSupervisors:
             if msg != self._plan_fail_noted:
                 self._plan_fail_noted = msg
                 _log(f"could not tell this machine's exchange accounts ({msg}) — keeping the last plan")
+            if not self._planned:
+                # no last plan yet (the daemon just started): the default one-reconciler plan would be a guess — a
+                # reconciler for no account on a machine whose accounts.json is broken (code-auditor int025 P3-A).
+                # Nothing runs until a plan is read (restart_reconciler says why)
+                return ("single", [], [])
             return self.plan
+        self._planned = True
         self._plan_fail_noted = None
         if got[0] == "legacy" and self.plan[0] == "accounts":
             # no handshake where it held: counted on ROLLBACK_MISSES timed plans in a row (ACCOUNT_REPLAN_S
