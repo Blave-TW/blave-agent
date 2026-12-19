@@ -866,6 +866,47 @@ except RuntimeError as e:
     err = str(e)
 check((err or "").startswith("CONTRACT_NEEDS_UPDATE"), "H …every account held: the start is refused with the reason", err)
 rh2.stop_reconciler("test over")
+# R-P3-a: the CODE after `held: <id>` is a code or START_FAILED — a spawn / stop failure is an English sentence
+LOGGED = []
+real_log = ld._log
+ld._log = LOGGED.append
+try:
+    codes = [ld._held_code("okx__a7", RuntimeError(m)) for m in (
+        "CONTRACT_NEEDS_UPDATE: x", "another reconciler holds the lock — not starting a second one",
+        "a reconciler is still running and could not be stopped", "", "Lower: case", "X: one letter")]
+finally:
+    ld._log = real_log
+check(codes == ["CONTRACT_NEEDS_UPDATE", "START_FAILED", "START_FAILED", "START_FAILED", "START_FAILED", "START_FAILED"],
+      "R-P3-a a code passes as it is; a sentence, an empty error, a lower-case or one-letter head are START_FAILED", codes)
+check(len(LOGGED) == 5 and "another reconciler holds the lock" in LOGGED[0] and "okx__a7" in LOGGED[0],
+      "R-P3-a …the sentence goes to the log with the account", LOGGED)
+rh3 = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: k,
+                            plan=lambda: ("accounts", ["binance", "okx__a7"], []), owner_of=lambda v: v)
+cl._contracts_start_block = lambda account=None: None
+cl._LOCAL_HOST = rh3
+rh3.replan()
+SPAWNED.clear()
+real_spawn = ld.ReconcilerSupervisor.restart_reconciler
+
+
+def _spawn_fails(self, why=None):
+    if self.account == "okx__a7":
+        raise RuntimeError("another reconciler holds the lock — not starting a second one")
+    return real_spawn(self, why)
+
+
+ld.ReconcilerSupervisor.restart_reconciler = _spawn_fails
+ld._log = LOGGED.append
+try:
+    res3 = cl._restart_reconciler({})
+except RuntimeError as e:
+    res3 = e
+finally:
+    ld.ReconcilerSupervisor.restart_reconciler = real_spawn
+    ld._log = real_log
+check(res3 == "reconciler restarted; held: okx__a7 START_FAILED",
+      "R-P3-a the real host: a spawn failing with a sentence is held as START_FAILED", res3)
+rh3.stop_reconciler("test over")
 ld.subprocess.Popen = real_popen
 cl._contracts_start_block = real_block
 
