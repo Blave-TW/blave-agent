@@ -1069,6 +1069,16 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
             ctpro_route.write_target(vid, root, 0, base=ctpro_route.book_net((ledger or {}).get(root)),
                                      source="flatten")
             written.append(root)
+        except ctpro_route.RoutedToCTPro:
+            # not the account CTPro sends for (lib/ctpro_route.write_target): the row says so; the app's box reads it as
+            # the 0 not written (why ctpro_write), which it is
+            logging.error(f"[{vid}] {root}: CTPro target 0 not written — this account is not the one CTPro sends for")
+            _record_order_error(root, vid, f"close-all: 這個帳戶不是 CTPro 送單的帳戶，{root} 沒有平。"
+                                           f"要平的話，從 CTPro 送單的那個帳戶平。",
+                                {"kind": "manual_close_required", "symbols": root, "reason": "ctpro_write"})
+            unclosed.add(root)
+            _note(vid, root, "ctpro_write")
+            errors += 1
         except Exception as e:
             logging.error(f"[{vid}] {root}: CTPro target 0 not written ({type(e).__name__}: {e})")
             _record_order_error(root, vid, f"close-all: {root} 沒寫進 CTPro 的訊號檔，這次沒有平。"

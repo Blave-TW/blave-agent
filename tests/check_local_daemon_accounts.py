@@ -703,6 +703,24 @@ check(ld.local_plan(fcl, WS5)[0] == "legacy", "[local_plan] no ACCOUNTS_CAPS: no
 fcl.ACCOUNTS_CAPS = 1
 acc.multi_account = lambda: False
 check(ld.local_plan(fcl, WS5) == ("single", [None], []), "[local_plan] one account: single")
+class _Unreadable(RuntimeError):
+    pass
+
+
+def _bad_listed():
+    raise _Unreadable("manager/accounts.json unreadable")
+
+
+acc.check_listed = _bad_listed
+try:
+    ld.local_plan(fcl, WS5)
+    got = "answered"
+except _Unreadable:
+    got = "raised"
+del acc.check_listed
+check(got == "raised" and ld.local_plan(fcl, WS5) == ("single", [None], []),
+      "[local_plan] accounts.json there but unreadable (lib check_listed raises): raises, the caller keeps its last plan "
+      "(code-auditor int025 P3-2); a lib without check_listed plans as before")
 fcl._accounts_lib = lambda: None
 check(ld.local_plan(fcl, WS5) == ("single", [None], []), "[local_plan] a lib before accounts: single")
 os.mkdir(J(WS5, ".env"))   # unreadable as a file

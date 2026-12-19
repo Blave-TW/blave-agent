@@ -1008,6 +1008,54 @@ check(cr.book_on("capital") and not cr.book_on("capital__a2"),
 os.environ["BLAVE_ACCOUNT"] = "binance__a2"
 check(not cr.book_on("capital"), "Q45 another venue's account process: not the owner's, the book side off (polls_here)")
 del os.environ["BLAVE_ACCOUNT"]
+# code-auditor int025 P3-1: accounts.json names a suffixed owner and the process runs for no account (runtime
+# account_reader reads the owner by its bare id): the bare id is the route's broker, on (the merged-month read)
+json.dump({"v": 1, "accounts": {"capital__a1": {"venue": "capital", "name": "a"}}, "next_seq": 2},
+          open("manager/accounts.json", "w"))
+check("BLAVE_ACCOUNT" not in os.environ and cr.book_on("capital") is True,
+      "Q46 suffixed owner listed, a process for no account: book_on(bare id) True (P3-1)")
+# P2-2: write_target from another account of the broker (BLAVE_ACCOUNT set, not owner_of) raises, nothing written
+setup("capital", held=2)
+json.dump({"v": 1, "accounts": {"capital__a2": {"venue": "capital", "name": "b"}, "capital__a3": {"venue": "capital", "name": "a"}},
+           "next_seq": 4}, open("manager/accounts.json", "w"))
+sig_before, st_before = open(cr.signal_path("TMF", FOLDER), "rb").read(), open(cr.STATE_PATH, "rb").read()
+os.environ["BLAVE_ACCOUNT"] = "capital__a2"
+check(raises(lambda: cr.write_target("capital", "TMF", 0, base=2, source="close_symbol"), cr.RoutedToCTPro)
+      and open(cr.signal_path("TMF", FOLDER), "rb").read() == sig_before and open(cr.STATE_PATH, "rb").read() == st_before,
+      "Q47 a non-owner account's write_target (a close's 0): RoutedToCTPro, the signal file and the record byte-identical (P2-2)")
+os.environ["BLAVE_ACCOUNT"] = "capital__a3"
+check(cr.write_target("capital", "TMF", 0, base=2, source="close_symbol")["written"] is True,
+      "Q48 …the owner's process (capital__a3, owner_of: the newest listed) writes it")
+del os.environ["BLAVE_ACCOUNT"]
+# P3-2: accounts.json there but unreadable — who owns the broker is not guessed (missing: the bare id, as before)
+from lib import accounts as _acc  # noqa: E402
+open("manager/accounts.json", "w").write("{not json")
+os.environ["BLAVE_ACCOUNT"] = "capital__a1"
+check(raises(lambda: cr.book_on("capital__a1"), _acc.AccountsUnreadable) and raises(lambda: cr.polls_here("capital"), _acc.AccountsUnreadable)
+      and raises(lambda: _acc.check_listed(), _acc.AccountsUnreadable) and _acc._listed() == {} and _acc.owner_of("capital") == "capital",
+      "Q49 accounts.json unreadable: book_on / polls_here / check_listed raise; the non-strict readers answer as before (P3-2)")
+del os.environ["BLAVE_ACCOUNT"]
+check(raises(lambda: cr.book_on("capital__a1"), _acc.AccountsUnreadable),
+      "Q49b …a process for no account asking for a suffixed id: raises too, not 'not the owner'")
+os.environ["BLAVE_ACCOUNT"] = "capital__a1"
+_walk0, _walked = pf._ledger_walk, []
+pf._ledger_walk = lambda v, *a, **k: (_walked.append(v), _walk0(v, *a, **k))[1]
+_settled = pf.settle_expired_months({}, "capital", now=ROLL + 96000)
+pf._ledger_walk = _walk0
+check(_settled == set() and not _walked,
+      f"Q50 …the round's settlement does nothing: neither CTPro's nor the calendar's (no book walked on a guessed owner) ({_walked})")
+_book = {"TMF": {"side": "long", "size": 2.0}, "BTC": {"side": "long", "size": 1.0}}
+_pv0 = pf.book_venue
+pf.book_venue = lambda: "capital__a1"
+_got = pf._ctpro_asked(_book)
+pf.book_venue = _pv0
+check(_got[0] == {"BTC": _book["BTC"]} and _got[1] == set(cr.ROOTS) and _got[2] == set(cr.ROOTS),
+      f"Q51 …and the diff: TXF/MXF/TMF sit out the round ({_got})")
+del os.environ["BLAVE_ACCOUNT"]
+open("manager/accounts.json", "w").write("[]")
+check(raises(lambda: _acc.check_listed(), _acc.AccountsUnreadable), "Q52 accounts.json not an object: unreadable too")
+os.remove("manager/accounts.json")
+check(_acc.check_listed() is True and cr.book_on("capital") is True, "Q53 accounts.json missing: fine — the bare id owns it")
 src_ma = open(os.path.join(ROOT, "tests", "check_multi_account_b.py"), encoding="utf-8").read()
 check('"_ctpro_book_on"' not in src_ma, "Q25 check_multi_account_b no longer exempts _ctpro_book_on")
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()

@@ -458,14 +458,30 @@ NAME_MAX = 20
 KINDS = ("normal", "lead")
 
 
-def _listed():
-    """{id: row} from accounts.json; {} when it is missing or not readable."""
+class AccountsUnreadable(RuntimeError):
+    """manager/accounts.json is there but cannot be read or parsed (_listed(strict=True))."""
+
+
+def _listed(strict=False):
+    """{id: row} from accounts.json; {} when it is missing. There but unreadable (an OSError past the read retry, not
+    JSON, not an object): {} by default — the callers that must not guess (who owns a TW broker: owner_of(strict=True),
+    the desktop daemon's plan: check_listed) pass strict and get AccountsUnreadable (code-auditor int025 P3-2)."""
     try:
         doc = load_json(ACCOUNTS_PATH, encoding="utf-8")
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
-    rows = doc.get("accounts") if isinstance(doc, dict) else None
+    except (OSError, ValueError) as e:
+        if strict:
+            raise AccountsUnreadable(f"manager/accounts.json unreadable ({type(e).__name__})") from None
+        return {}
+    if not isinstance(doc, dict):
+        if strict:
+            raise AccountsUnreadable("manager/accounts.json is not an object")
+        return {}
+    rows = doc.get("accounts")
     if not isinstance(rows, dict):
+        if strict and rows is not None:
+            raise AccountsUnreadable("manager/accounts.json `accounts` is not an object")
         return {}
     return {a: r for a, r in rows.items() if ACCOUNT_RE.match(str(a)) and isinstance(r, dict)}
 
@@ -504,12 +520,20 @@ def _seq(account_id):
     return int(m.group(2)) if m else 1
 
 
-def owner_of(venue):
+def owner_of(venue, strict=False):
     """The account a TW broker's fixed-name rows (and its worker, vault and state files) belong to:
     the one accounts.json lists for `venue`, the newest when an unbound one lingers; none listed =
-    the bare id."""
-    ids = [a for a in _listed() if venue_of(a) == venue]
+    the bare id. strict: accounts.json there but unreadable raises AccountsUnreadable instead of answering the bare id
+    (lib/ctpro_route: the round's TW futures are neither settled nor claimed then)."""
+    ids = [a for a in _listed(strict) if venue_of(a) == venue]
     return max(ids, key=_seq) if ids else venue
+
+
+def check_listed():
+    """Raises AccountsUnreadable when manager/accounts.json is there but cannot be read (missing is fine): the desktop
+    daemon's plan (runtime local_daemon.local_plan) keeps its last plan then rather than re-plan from a guess."""
+    _listed(strict=True)
+    return True
 
 
 def one_per_machine(venue):

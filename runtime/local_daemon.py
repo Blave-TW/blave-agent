@@ -1408,7 +1408,8 @@ def local_plan(cl, ws):
                                     minus lib's unrunnable (a hand edit of .env past the listener)
       ("legacy", [bare], [added])   no handshake: the original account only, with its own --account
     Raises when lib/accounts cannot answer (the caller keeps its last plan) — .env unreadable included:
-    lib reads that as "no keys", which would stop every account's reconciler."""
+    lib reads that as "no keys", which would stop every account's reconciler — and manager/accounts.json there but
+    unreadable (lib/accounts.check_listed; a lib without it reads that file as "no accounts listed", as before)."""
     try:
         atomic_file.read_bytes(os.path.join(ws, ".env"))
     except FileNotFoundError:
@@ -1416,6 +1417,9 @@ def local_plan(cl, ws):
     except OSError as e:
         raise RuntimeError(f".env unreadable ({type(e).__name__})") from None
     acc = cl._accounts_lib()
+    check = getattr(acc, "check_listed", None)
+    if check is not None:
+        cl._in_workspace(check)   # raises on an unreadable accounts.json: the caller keeps its last plan
     if acc is None or not cl._in_workspace(acc.multi_account):
         return ("single", [None], [])
 

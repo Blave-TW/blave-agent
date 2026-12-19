@@ -158,7 +158,7 @@ def book_on(venue):
         from lib import accounts
     except ImportError:   # a suffixed id with no accounts module to name the owner: fail-closed
         return False
-    return venue == accounts.owner_of(broker)
+    return venue == accounts.owner_of(broker, strict=True)
 
 
 def refuse(venue, symbol, **fields):
@@ -594,7 +594,9 @@ def polls_here(venue):
     except ImportError:
         return True
     me = accounts.current()
-    return me is None or me == accounts.owner_of(venue_traits.venue_of(venue))
+    # strict: accounts.json there but unreadable raises (who owns the broker is not guessed — the caller's round sits
+    # out: the reconciler's read fails, the polls skip, a write refuses; code-auditor int025 P3-2)
+    return me is None or me == accounts.owner_of(venue_traits.venue_of(venue), strict=True)
 
 
 def check_tamper(venue, act=True):
@@ -794,6 +796,12 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
     route = load_route()
     if not route or route.get("on") is not True or route.get("venue") != venue:
         raise RuntimeError(f"ctpro: {venue} is not routed to CTPro — nothing written")
+    if not polls_here(venue):
+        # the one write point checks the account: a process started for another account of this broker (BLAVE_ACCOUNT
+        # set, not accounts.owner_of) would set the owner's target — a close from it would flatten the owner's product
+        # (code-auditor int025 P2-2). Nothing written
+        guard.audit("order_denied_ctpro_not_owner", venue=venue, symbol=root, target=target, source=source)
+        raise RoutedToCTPro(venue, root)
     folder = _folder(route)
     deadline = _now() + CHURN_WINDOW_S + MIN_GAP_S + 5
     while True:
