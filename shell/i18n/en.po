@@ -15793,7 +15793,7 @@ msgstr "Only your original account is trading"
 
 # 同上,reason runtime:工作區的 lib 不夠新、或下單程式握手不成立,只起原本那個帳戶。出口是更新 Blave;草稿待設計師定稿
 msgid "macct.amr.runtime"
-msgstr "Your other accounts aren’t trading, and their exits and stops won’t run. Update Blave, and contact us if it keeps happening."
+msgstr "Your other accounts aren’t trading, and their exits and stops won’t run. Update Blave to bring them back."
 
 # 同上,reason unset:對帳器沒帶帳戶啟動、退出碼 78(canon 寫「可能」)。認不得的 reason 也用這句;草稿待設計師定稿
 msgid "macct.amr.unset"

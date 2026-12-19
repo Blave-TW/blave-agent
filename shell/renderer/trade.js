@@ -7262,7 +7262,8 @@ function trAcctKeyOpen(opener, a) {
   const field = (label, el) => { const w = trEl("label", "fld"); w.append(trEl("span", "fld-l", label), el); f.appendChild(w); return el; };
   const inp = (id, type) => { const x = trEl("input", "f-input"); x.id = id; x.type = type || "text"; x.autocomplete = "off"; x.spellcheck = false; return x; };
   let sel = null;
-  if (isNew) { sel = trEl("select", "f-input"); sel.id = "macct-venue"; venues.forEach((id) => { const o = trEl("option", "", CX_VENUES[id].label); o.value = id; sel.appendChild(o); }); field(t("macct.venue"), sel); }
+  if (isNew) { sel = trEl("select", "f-input"); sel.id = "macct-venue"; venues.forEach((id) => { const o = trEl("option", "", CX_VENUES[id].label); o.value = id; sel.appendChild(o); });
+    const w = trEl("span", "f-selw"); w.appendChild(sel); field(t("macct.venue"), w); }   // .f-selw 補下拉箭頭(設計稽核 M7)
   const venueOf = () => (isNew ? sel.value : a.venue);
   const k = field(t("cx.apiKey"), inp("macct-key")), sc = field(t("cx.secretKey"), inp("macct-secret", "password")), ps = field(t("cx.passphrase"), inp("macct-pass", "password"));
   const nm = isNew ? field(t("macct.name"), inp("macct-name")) : null; if (nm) { nm.maxLength = 20; nm.placeholder = t("macct.namePh"); }
@@ -7291,8 +7292,8 @@ function trAcctKeyOpen(opener, a) {
 function poAcctPick(r) {
   const head = $("po-h") && $("po-h").parentNode; if (!head) return;
   let sel = $("po-acct"); const list = trAcctList(r, (v) => trVenueLabel(v, true)), acct = trPoAcct(r);
-  if (!acct) { if (sel) sel.remove(); return; }
-  if (!sel) { sel = trEl("select", "f-input macct-scope"); sel.id = "po-acct"; sel.setAttribute("aria-label", t("macct.scopeLabel")); head.appendChild(sel);
+  if (!acct) { if (sel) (sel.parentNode && /f-selw/.test(sel.parentNode.className) ? sel.parentNode : sel).remove(); return; }
+  if (!sel) { sel = trEl("select", "f-input macct-scope"); sel.id = "po-acct"; sel.setAttribute("aria-label", t("macct.scopeLabel")); const w = trEl("span", "f-selw macct-selw"); w.appendChild(sel); head.appendChild(w);
     sel.addEventListener("change", () => poAcctSwitch(sel)); }
   const sig = JSON.stringify([LANG, list.map((a) => [a.id, a.name]), acct]);
   if (sel.dataset.sig === sig) return;

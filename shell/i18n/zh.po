@@ -15895,8 +15895,9 @@ msgid "macct.amr.title"
 msgstr "只剩原本那個帳戶在下單"
 
 # 同上,reason runtime:工作區的 lib 不夠新、或下單程式握手不成立,只起原本那個帳戶。出口是更新 Blave;草稿待設計師定稿
+# 事實(F 第四刀查過):打包版更新後 main.js syncOfficialOnUpdate 會把隨包的 lib/ 等官方檔拷進 workspace(版號較新才拷、先備份),所以更新 Blave 就會換上新 lib
 msgid "macct.amr.runtime"
-msgstr "其他帳戶不下單，平倉與停損也不執行。更新 Blave，還是一樣就聯絡我們。"
+msgstr "其他帳戶不下單，平倉與停損也不執行。更新 Blave 後就會接回。"
 
 # 同上,reason unset:對帳器沒帶帳戶啟動、退出碼 78(canon 寫「可能」)。認不得的 reason 也用這句;草稿待設計師定稿
 msgid "macct.amr.unset"

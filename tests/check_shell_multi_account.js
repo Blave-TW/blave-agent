@@ -282,7 +282,8 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     window: { blave: { acctAdd: async (a) => { calls.push(["acctAdd", a]); return reply.v; } } }, setTimeout: (f) => f() };
   const K = new Function(...Object.keys(env), cutF(src, "trAcctKeyOpen") + "; return trAcctKeyOpen;")(...Object.values(env));
   PENDING.push((async () => {
-    K(null, null); const bx = boxes[0], form = bx.extra, inputs = form.kids.map((l) => l.kids[1]);
+    K(null, null); const bx = boxes[0], form = bx.extra, inputs = form.kids.map((l) => (l.kids[1] && l.kids[1].tag === "span" ? l.kids[1].kids[0] : l.kids[1]));
+    ok("新增框的交易所選單包 .f-selw(補下拉箭頭,設計稽核 M7)", form.kids[0].kids[1].className === "f-selw" && form.kids[0].kids[1].kids[0].id === "macct-venue");
     const [sel, key, sec, pass, name] = inputs; sel.value = "okx"; key.value = "k-1"; sec.value = "s-1"; pass.value = "p"; name.value = " 主力\t2 ";
     reply.v = { ok: false, code: "SEND_FAILED", detail: { error: "ValueError: SAME_ACCOUNT: okx__a2" } }; await bx.onOk();
     const err = form.kids[form.kids.length - 1];
@@ -386,6 +387,11 @@ PENDING.push((async () => {
     ok("從清單換原本那個 Binance 帳戶(id binance)的金鑰:照一般連接更新重查基準(程式稽核 P2-6、突變 #14)", r.ok && r.account === "binance" && states.length === 1 && !!states[0].prev && states[0].prev.ok === true, [r, states]); }
   finally { BC.check = realCheck; }
 })().catch((e) => ok("主行程 acct-add／binance_link 測試沒丟例外 " + e.stack, false)));
+
+{ const css = fs.readFileSync(path.join(R, "trade.css"), "utf8"), str = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8") + "\nreturn STRINGS;")();
+  ok("熱區 44:設定 › 帳戶列上的鈕(單帳戶那列同 class)與〔新增帳戶〕::before 外擴到 44(設計稽核 M6)", /\.cx-row \.pf-act::before, \.macct-add::before \{ content: ""; position: absolute; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px;/.test(css));
+  ok("macct.amr.runtime 的出口照事實(打包版更新會換上隨包的 lib:main.js syncOfficialOnUpdate)", str.zh["macct.amr.runtime"].endsWith("更新 Blave 後就會接回。")
+    && /function syncOfficialOnUpdate\(\)[\s\S]*?copyOfficial\(\);/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) && /const OFFICIAL_DIRS = \["lib",/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"))); }
 
 // ── accounts_runtime_missing P1 ──
 const p1a = main.indexOf("const P1_TYPES"), P1 = (0, eval)("(" + /const P1_TYPES = (\[[\s\S]*?\]);/.exec(main.slice(p1a))[1] + ")");

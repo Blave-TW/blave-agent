@@ -1236,3 +1236,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .macct-err { flex-basis: 100%; margin: 0; }
 .macct-form .fld { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-12); }
 .macct-scope { margin-left: var(--space-12); max-width: 14em; }
+/* 設定 › 帳戶列上的鈕與〔新增帳戶〕熱區 44(設計稽核 M6;單帳戶那一列同 class 一起):外觀不變,::before 置中外擴,同 app.css .hit44sq 的算法 */
+.cx-row .pf-act, .macct-add { position: relative; }
+.cx-row .pf-act::before, .macct-add::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
+.macct-selw { display: inline-block; margin-left: var(--space-12); }
+.macct-selw .macct-scope { margin-left: 0; }
