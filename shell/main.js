@@ -5369,6 +5369,10 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
   ev_reconciler_hang_halted: "Trading auto-paused", ev_reconciler_hang_halted_n: "The order program hung 3 times in an hour. Exits and stops won't run.",
+  ev_accounts_runtime_missing: "Only your original account is trading", ev_accounts_runtime_missing_n: "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening.",
+  ev_accounts_runtime_missing_runtime_n: "Your other accounts aren't placing orders, exits, or stops. Update Blave to bring them back.",
+  ev_accounts_runtime_missing_unset_n: "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening.",
+  ev_accounts_runtime_missing_venue_n: "This computer can't run some of your accounts. They won't place orders, exits, or stops.",
   ev_machine_woke: "Computer woke; trading resumed", ev_machine_woke_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals.",
   ev_machine_woke_held_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals. New entries and adds wait for strategies to recompute, up to 3 minutes.",
   dur_min: "{m} min", dur_hour: "{h} h", dur_hour_min: "{h} h {m} min",
@@ -6128,7 +6132,7 @@ function traySync() {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "ctpro_lag", "ctpro_off", "ctpro_short", "ctpro_over", "ctpro_mismatch", "ctpro_reentered"];   // 全部二十型(標籤用)
+  "ctpro_lag", "ctpro_off", "ctpro_short", "ctpro_over", "ctpro_mismatch", "ctpro_reentered", "accounts_runtime_missing"];   // 全部二十一型(標籤用)
 // order_unconfirmed、台指期那三種(manager/reconciler KIND_*)與 CTPro 那兩型跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
 const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "ctpro_lag", "ctpro_off"];
 /* CTPro 停用了策略(lib/ctpro_route.check_disabled):機器端寫 kind ctpro_lag + why ctpro_disabled,將來改名 ctpro_off 也認(D1 v2 §4)。
@@ -6147,6 +6151,8 @@ const p1CtproType = (e, r) => {
   return k && ((CTPRO_BROKERS.indexOf(e.exchange) < 0 && !p1CtproRouted(r, e.exchange)) || e.again === true) ? "quiet" : k;
 };
 const CTPRO_ROOT_RE = /^(TXF|MXF|TMF)$/;
+// accounts_runtime_missing 的 reason(runtime/portfolio_reporter):runtime = lib 不夠新或握手不成立、unset = 對帳器沒帶帳戶退 78、venue = 這台跑不了那家
+const P1_AMR_REASONS = ["runtime", "unset", "venue"];
 // 時鐘量不到那型的情境(列上的 clock,manager/reconciler):內文照它選三句之一(far 才講新倉暫停),同 api _CLOCK_UNCHECKED_EN
 const P1_CLOCK_CASES = ["unmeasured", "far", "far_halt"];
 // 收盤後按的全部平倉延到開盤(kind market_closed_deferred)、開盤前按啟動下單取消延後(沒帶 kind,認整句開頭):
@@ -6458,6 +6464,8 @@ function p1Sync() {
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
     // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
     const protect = e.type === "protect_not_resized" && e.payload ? protectVariant(e.payload) : "";
+    // 多帳戶只剩原本那個帳戶在下單(spec desktop-multi-account §4.3,canon notifications):內文照 reason 選三句之一,認不得的照「可能」那句(unset)
+    const amr = e.type === "accounts_runtime_missing" ? (e.payload && P1_AMR_REASONS.indexOf(e.payload.reason) >= 0 ? e.payload.reason : "unset") : null;
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
@@ -6473,6 +6481,7 @@ function p1Sync() {
         : tmLabels.ev_manual_close_required_queued_soon_n)
       // 模擬帳戶重開停住:沒有交易所,不講「交易所上的停損單照常有效」(spec retention-p1 §6.1)
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
+      : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
     const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym && e.type !== "ctpro_off" ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);

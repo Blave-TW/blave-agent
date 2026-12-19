@@ -227,7 +227,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     const IDLE = { amounts_if_idle: true };
     const draft = btns(bag({}, IDLE), "noaccount"), bad = btns(bag({}, IDLE), "noaccount", (b) => { b.bad = { btc: "x" }; b.raw = { btc: "12abc" }; }), bound = btns(bag({ binance: V }, IDLE), "dead"),
       clean = btns(bag({}, IDLE), "noaccount", (b) => { b.edits = {}; }), cloud = btns(bag({}, IDLE), "noaccount", (b) => { b.env = "cloud"; }),
-      multi = btns(bag({}, { trade_accounts: [], amounts_if_idle: true }), "noaccount"), oldRt = btns(bag({}), "noaccount");
+      multi = btns(bag({}, { trade_accounts: [{ id: "binance", venue: "binance" }], amounts_if_idle: true }), "noaccount"), oldRt = btns(bag({}), "noaccount");
     ok("連接後自動儲存:沒連帳戶＋草稿 → 〔還原〕〔連接帳戶〕、沒有〔儲存〕;壞格停用;已連帳戶 →〔儲存〕;沒草稿 → go-connect;雲端、多帳戶、舊 runtime(沒有 amounts_if_idle,§11-1)照舊〔儲存〕",
       J(draft) === J(["revert", "cx-draft"]) && J(bad) === J(["revert", "cx-draft:off"]) && J(bound) === J(["revert", "save"]) && J(clean) === J(["go-connect"]) && J(cloud) === J(["revert", "save"]) && J(multi) === J(["revert", "save"]) && J(oldRt) === J(["revert", "save"]),
       J({ draft, bad, bound, clean, cloud, multi, oldRt }));
@@ -247,7 +247,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       first.act === "save" && alive.act === "drop" && alive.ev === "cfg_as_skip" && old.act === "drop" && old.ev === "cfg_as_skip" && other.act === "wait", J({ first, alive, old, other }));
     { // 稽核 connect-autosave-desktop 測試缺口:其餘欄位逐一真的跑(每一列只動那一欄)
       const RU = { stopped: { reason: "machine_restart", gated: false } };
-      const unconf = facts({ reconciler: Object.assign({ alive: false }, RU) }), multi = facts({ trade_accounts: [] }), typing = facts({}, "dead", { typing: true });
+      const unconf = facts({ reconciler: Object.assign({ alive: false }, RU) }), multi = facts({ trade_accounts: [{ id: "binance", venue: "binance" }] }), typing = facts({}, "dead", { typing: true });
       const newB = facts({}, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
       const newUnk = facts({ strategy_kinds: { btc: { type: "A" }, tw: { type: "A" } } }, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
       const newTB = facts({ strategy_kinds: { btc: { type: "A" }, tw: { type: "A" }, new1: { type: "B" } } }, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });

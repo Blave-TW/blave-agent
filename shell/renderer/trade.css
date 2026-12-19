@@ -1227,3 +1227,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 [data-theme="dark"] #del-body .cf-err { color: var(--color-redBlack); }
 /* 自動下單頁的標題只是程式移焦的落點(tabindex=-1:停用的鈕放掉焦點時交給它),不是可操作的元件:不畫焦點框(設計複看必改 1) */
 .main-head-name[tabindex="-1"]:focus-visible { outline: none; }
+/* 設定 › 帳戶的帳戶清單(多帳戶,trAcctRows):每列沿用 .cx-row 的名稱與狀態;交易所名是次要資訊 */
+.macct-list { list-style: none; margin: var(--space-12) 0 0; padding: 0; }
+.macct-row { margin-top: var(--space-8); }
+.macct-ven { flex: 0 1 auto; min-width: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

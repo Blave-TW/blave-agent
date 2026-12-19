@@ -26,7 +26,7 @@ ok("解除連接後又連回來、路由空著、有金額 → trReroute;不是 
 ok("金額全是 0 → 不是 reroute、照舊 Z(停用);路由好了 → 不是 reroute;多帳戶主機(trade_accounts)不算;沒連交易所不算",
   trReroute(rep({ config: { amounts: { trend: 0 }, exchanges: { trend: "" } } })) === false && trNoAmounts(rep({ config: { amounts: { trend: 0 }, exchanges: { trend: "" } } })) === true
   && trReroute(rep({ config: { amounts: { trend: 500 }, exchanges: { trend: "binance" } } })) === false
-  && trReroute(rep({ trade_accounts: [] })) === false && trReroute(rep({ venues: {} })) === false);
+  && trReroute(rep({ trade_accounts: [{ id: "binance", venue: "binance" }] })) === false && trReroute(rep({ trade_accounts: [], config: { amounts: { trend: 500, grid: 0 }, exchanges: { trend: "", grid: "" }, allocations: { trend: { binance: 500 } } } })) === false && trReroute(rep({ venues: {} })) === false);
 ok("這家下不了的金額不算能沿用(統一綁加密策略):不是 reroute",
   trReroute(rep({ venues: { president: V.binance }, config: { amounts: { c: 500 }, exchanges: { c: "" } }, states: { c: { symbol: "BTCUSDT" } } })) === false);
 ok("trSetupZ:選了策略、金額全是 0(含路由空著的)→ true;有金額、一支都沒選、設定讀不到 → false",
@@ -51,7 +51,7 @@ ok("trExitsRun(稽核 M-3):對帳器活著、沒凍結、不是全停(holds_all)
   && trExitsRun(rep({ halt: { halted: true, source: "desktop" } })) === false
   && hs(Object.assign({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web", holds_all: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedAll");
 ok("舊 lib(沒有等新訊號)不算補路由:照舊停用、到策略組合存一次;多帳戶主機不算清過帳本(trBookReset)",
-  trReroute(rep({ can_wait_start: false })) === false && trBookReset(rep({ unbind_clears_book: true, trade_accounts: [] })) === false);
+  trReroute(rep({ can_wait_start: false })) === false && trBookReset(rep({ unbind_clears_book: true, trade_accounts: [{ id: "binance", venue: "binance" }] })) === false);
 ok("重新連接後、金額全是 0:「已暫停，停損也不執行 · 要先設定金額」(Wei 12-15 簡化稽核 #1);還沒連回來(沒有交易所)照舊那句(null)",
   hs({ config: { amounts: { trend: 0 }, exchanges: { trend: "" } } }).text === "tr.head.pausedAll · tr.head.needAmt" && hs({ venues: {} }) === null);
 ok("換金鑰後要確認帳戶:「…認不出是不是原來的帳戶」優先(重新連接也一樣)",
@@ -91,7 +91,7 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
   const f = new Function(...Object.keys(ctx), cutF("trRecTip") + "; return trRecTip;")(...Object.values(ctx));
   ok("執行中:頂列 tooltip「上次對帳 {t}」;不是執行中、沒有快照不出", f("running", { last_reconcile: { ts: 1700000000 } }) === 'tr.head.recTip{"t":"T1700000000"}'
     && f("halted", { last_reconcile: { ts: 1700000000 } }) === "" && f("running", {}) === ""); }
-{ let R0 = null; const ctx = { trReport: () => R0, trSetupZ, trUnrouted, trReroute };
+{ let R0 = null; const ctx = { trReport: () => R0, trSetupZ, trUnrouted, trReroute, trMulti };
   const g = new Function(...Object.keys(ctx), cutF("trRefillGo") + "; return trRefillGo;")(...Object.values(ctx));
   const zv = { off: true };
   const at = (r, z0, p) => { R0 = r; return g("halted", z0 || zv, p || null); };
@@ -99,7 +99,7 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
   ok("Wei 12-14 裁示 7:〔到策略組合設定〕出在金額全是 0(舊 lib 也一樣,只是跳頁)、換交易所／缺路由要重新設定金額;重新連接後金額還在(trReroute)不出;啟動沒停用不出",
     at(zero) === true && at(Object.assign({}, zero, { can_wait_start: false })) === true && at(rebind) === true && at(rep()) === false
     && at(zero, { off: false }) === false && !/zv\.close|zv\.release/.test(cutF("trRefillGo"))
-    && at(zero, zv, "tr.cloud.startPendAmounts") === false && (R0 = zero, g("dead", zv, null)) === false && at(Object.assign({}, zero, { trade_accounts: [] })) === false);
+    && at(zero, zv, "tr.cloud.startPendAmounts") === false && (R0 = zero, g("dead", zv, null)) === false && at(Object.assign({}, zero, { trade_accounts: [{ id: "binance", venue: "binance" }] })) === false);
   ok("換交易所／缺路由要重新設定金額:狀態句「已暫停，停損也不執行 · 換了帳戶，金額要重新設定」;其他缺路由講還沒有對應的交易所",
     hs({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" } }).text === "tr.head.pausedAll · tr.head.needAmt"
     && hs({ halt: { halted: true, source: "desktop", freeze: true } }).text === "tr.head.pausedAll · tr.head.needAmt"
@@ -110,7 +110,7 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
   if (typeof globalThis.LANG === "undefined") globalThis.LANG = "zh";   // trHaltReasonText 的句間接法與券商名(純邏輯區外的兩個)
   if (typeof globalThis.trVenueLabel === "undefined") globalThis.trVenueLabel = (v) => v;
   const ctx = { trReport: () => R0, TR, trFailStopped: () => false, trAmountsEdited: () => false, trPendKey: () => null, trZRows: () => rows, trZDraft: () => false, trPickOff: () => false,
-    trZCase, trZGuide, TR_ZCASE_BTN, trZView, trAcctAsk, trStopSide, trStopSideNow, trRestartUnconfirmed, trHaltInFlight, trBtnLocked, trStartPending, trFirstReadPending: () => false, trDeadKind, trSetupZ, trUnrouted, trReroute };
+    trZCase, trZGuide, TR_ZCASE_BTN, trZView, trAcctAsk, trStopSide, trStopSideNow, trRestartUnconfirmed, trHaltInFlight, trBtnLocked, trStartPending, trFirstReadPending: () => false, trDeadKind, trSetupZ, trUnrouted, trReroute, trMulti };
   const H = new Function(...Object.keys(ctx), [cutF("trGoView"), cutF("trZNow"), cutF("trRefillGo"), cutF("trHeadBtn")].join("\n") + "; return trHeadBtn;")(...Object.values(ctx));
   const UX = { halted: true, at: 1, source: "web", reason: "close all positions", unexplained: [{ park_id: "capital:TMF@1", venue: "capital", symbol: "TMF", at: 2, reason: "x" }] };
   const hr = (o) => rep(Object.assign({ halt: UX, config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }, o));

@@ -54,7 +54,7 @@ function world(o) {
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
     trPlanLine: (m) => { const v = typeof o.plan === "function" ? o.plan(m, env.asSaved) : o.plan; return Array.isArray(v) ? v : v ? [v] : []; },   // 計畫句回要放進框的幾行(spec display-ccy §4.6;真的那支在 check_shell_display_ccy_amounts.js 驗)
     asSaved: false, trAsSaved: (f) => { const was = env.asSaved; env.asSaved = true; try { return f(); } finally { env.asSaved = was; } }, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
-    trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
+    trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, trRecAll: () => !!o.recRunning, trHeldPartial: new Function("TR_ACCT_ID_RE", fn(trade, "trHeldPartial") + "\nreturn trHeldPartial;")(/^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/), trHeldPartialText: (r, part) => "held:" + part.map((x) => x.id + " " + x.code).join(","), trMulti: new Function(fn(trade, "trMulti") + "\nreturn trMulti;")(), lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
     trSend: (S, cmd, args, how) => { sent.push(cmd); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
     // 真的 trRun 依序跑每一步、前一步沒成功就停;這裡只留這一條(過場態、紅字不在這支測試的範圍)
     trRun: async (want, steps) => { for (const st of steps) { const r = await st(env.TR); if (!r || !r.ok || env.trHeldVenue(r)) break; } },
@@ -110,6 +110,15 @@ const NONE = { text: null, n: 0, key: "", items: [] };
     ok("改選:以最後選的那個為準", w.sent[0] === "resume" && w.sent.indexOf("resume_wait") < 0, w.sent); }
   { const w = world({ money: "paper", reply: () => ({ ok: false }), catch: NONE }); await w.pick("catch"); await w.press();
     ok("啟動指令沒送成:不補 restart_reconciler", w.sent.join() === "resume", w.sent); }
+  // 多帳戶整機啟動只起來一部分(稽核 desktop-ma-r2 R-P3-b):照成功收框,沒起來的帳戶寫進頁首原因那一段(trAlert,不綁 pending)
+  { const w = world({ money: "paper", catch: NONE, reply: (cmd) => (cmd === "restart_reconciler" ? { ok: true, result: "reconciler restarted; held: okx__a2 START_FAILED; held: capital__a9 CONTRACT_NEEDS_UPDATE" } : { ok: true }) });
+    await w.pick("catch"); await w.press();
+    const last = w.env.alerts[w.env.alerts.length - 1];
+    ok("R-P3-b 部分成功:框關、沒起來的兩個帳戶寫進頁首(want null)、不當成失敗", !w.open() && w.sent.join() === "resume,restart_reconciler"
+      && !!last && last[0] === "held:okx__a2 START_FAILED,capital__a9 CONTRACT_NEEDS_UPDATE" && last[1] === null && !w.env.alerts.some((x) => /^err:/.test(x[0])), w.env.alerts); }
+  { const w = world({ money: "paper", catch: NONE, reply: (cmd) => (cmd === "restart_reconciler" ? { ok: true, result: "reconciler restarted" } : { ok: true }) });
+    await w.pick("catch"); await w.press();
+    ok("R-P3-b 全部起來:不寫帳戶句", !w.open() && !w.env.alerts.some((x) => /^held:/.test(x[0] || "")), w.env.alerts); }
   // ---- 3
   { const w = world({ money: "paper", recomputing: true }), c = w.opts[0];
     ok("重算中:「補齊部位」停用、說明換成原因句、aria-describedby 指它;「等新訊號」照常可選", c.input.disabled === true && c.row.cls.has("off") && c.d.textContent === "tr.cloud.recomputing"

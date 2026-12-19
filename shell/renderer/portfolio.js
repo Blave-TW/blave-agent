@@ -412,7 +412,7 @@ function cfgAutoFacts(S, w) {
   const sup = r.daemon && r.daemon.reconciler, hb = r.daemon && r.daemon.heartbeat_at;
   return {
     here: ENV.cur === "local" && S === TR_BAGS.local && S.open && S.view === "po" && S.poTab === "cfg",
-    multi: Array.isArray(r.trade_accounts),
+    multi: trMulti(r),
     bound: !!sr && (w && w.venue ? sr.bound.indexOf(w.venue) >= 0 : sr.bound.length > 0),   // 收下的是哪一家,就等列出那一家的回報
     draft: trUnsaved(),
     modal: !!document.querySelector('[id$="-scrim"]:not([hidden])'),

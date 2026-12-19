@@ -1578,4 +1578,43 @@ for (const lang of ["zh", "en"]) {
     const bad = Object.entries(map).flatMap(([dk, wk]) => (wI18N[wk] ? same(dk, wI18N[wk]) : ["網頁 I18N 沒有 " + wk]));
     ok(name + " " + Object.keys(map).length + " 對 zh／en 逐字相同", !bad.length, bad.join(" | ")); }); }
 
+/* 多帳戶 F 批(spec desktop-multi-account-2026-12-17 §2.1、§9 MACCT_PAIRS):參照面是網頁工作頁。
+   函式輸入對照:trMulti ↔ pfMultiRaw、trAcctState ↔ pfAcctState、trAcctWholeLifts ↔ pfAcctWholeLifts,兩邊各餵同一組回報比結果(比照 annualReturn)。
+   永豐兩條(開通中、登入停了)各用自己表面的開通狀態,電腦版的永豐驗證過才開(spec §1),不進對照輸入。
+   狀態詞:TR_ACCT_STATE_KEY 每一態 ↔ 網頁 pfAcctStateText 那一態的 I18N 鍵,zh／en 逐字相同 */
+{ const cutD = (n) => { const i = desk.indexOf("function " + n + "("); if (i < 0) return ""; let d = 0; for (let k = desk.indexOf("{", desk.indexOf(")", i)); k < desk.length; k++) { if (desk[k] === "{") d++; else if (desk[k] === "}" && --d === 0) return desk.slice(i, k + 1); } return ""; };
+  const cutW = (n) => { const i = web.indexOf("        function " + n + "("); return i < 0 ? "" : web.slice(i, web.indexOf("\n        }\n", i) + 10); };
+  const constD = (n) => (new RegExp("^const " + n + " = [^\\n]*;", "m").exec(desk) || [""])[0], constW = (n) => ((new RegExp("const " + n + " = [^\\n]*;").exec(web) || [""])[0]).replace(/\s*\/\/.*$/, "");
+  let D = null, W = null, err = "";
+  try { D = new Function(constD("TR_ACCT_KEPT_SRC") + cutD("trMulti") + cutD("trAcctWholeLifts") + cutD("trAcctState") + "\nreturn { multi: trMulti, lifts: trAcctWholeLifts, state: (r, a) => trAcctState(r, a) };")(); } catch (e) { err += " 電腦版:" + e.message; }
+  try { W = new Function("blaveSinopac", "pfRaw0", "let pfRaw = pfRaw0;\n" + constW("PF_ACCT_KEPT_SRC") + "\nconst PF_SINO_FAIL_RE = /x/;\n" + cutW("pfMultiRaw") + cutW("pfAcctWholeLifts") + cutW("pfAcctState")
+    + "\nreturn { multi: pfMultiRaw, lifts: pfAcctWholeLifts, state: (r, a) => { pfRaw = r; return pfAcctState(a); } };")({ inFlow: () => false, view: () => "" }, {}); } catch (e) { err += " 網頁:" + e.message; }
+  const R = [{}, { trade_accounts: [] }, { trade_accounts: [{ id: "binance" }] }, { config: { allocations: { s: { okx__a2: 1 } } } }, { config: { allocations: {} } }, { trade_accounts: "x" }, null];
+  const A = (o) => Object.assign({ id: "okx__a2", venue: "okx", bound: true, halt: {} }, o);
+  const ACC = [A({}), A({ derived: true }), A({ account_guard: { book_hold: { venue: "okx" } } }), A({ halt: { halted: true, source: "account_added" } }), A({ halt: { halted: true, source: "web" } }),
+    A({ halt: { halted: true, source: "reconciler" } }), A({ halt: { halted: true, source: "reconciler", user: true } }), A({ halt: { halted: true, source: "reconciler", user_paused: true } }),
+    A({ halt: { halted: true } }), A({ halt: { halted: true, at: 5 } }), A({ halt: { halted: true, source: "agent" } }), A({ halt: { halted: true, source: "desktop-agent" } }),
+    A({ halt: { halted: true, source: "hang_watch" }, unbind_after_close: { at: 1 } }), A({ halt: { halted: true, source: "reconciler" }, account_guard: { book_hold: null } }),
+    A({ bound: false }), A({ outage: { long: true } }), A({ outage: { long: false }, account: { ok: false } }), A({ account: { ok: true } }), A({ outage: { long: true }, account: { ok: false } }),
+    A({ id: "binance", venue: "binance", halt: { halted: true, source: "reconciler" } }), undefined];
+  const offM = D && W ? R.filter((r) => D.multi(r) !== W.multi(r)) : R;
+  const offS = D && W ? ACC.filter((a) => D.state({}, a) !== W.state({}, a) || (a && D.lifts(a) !== W.lifts(a))) : ACC;
+  ok("多帳戶:trMulti ↔ pfMultiRaw 同一組回報同結果(" + R.length + " 案)", !!D && !!W && offM.length === 0 && D.multi(R[2]) === true && D.multi(R[1]) === false, err + offM.map((r) => JSON.stringify(r)).join(";"));
+  ok("多帳戶:trAcctState ↔ pfAcctState、trAcctWholeLifts ↔ pfAcctWholeLifts 同一組帳戶同結果(" + ACC.length + " 案,永豐除外)", !!D && !!W && offS.length === 0 && D.state({}, ACC[5]) === "auto",
+    err + offS.map((a) => JSON.stringify(a) + " 電腦版=" + (D && D.state({}, a)) + " 網頁=" + (W && W.state({}, a))).join(";"));
+  ok("多帳戶:帳戶 id 規則與保留暫停來源兩邊同一份(TR_ACCT_* ↔ PF_ACCT_*)",
+    ["SCOPED_RE", "ID_RE", "KEPT_SRC"].every((x) => constD("TR_ACCT_" + x).replace(/^const TR_ACCT_\w+ = /, "").replace(/\s*\/\/.*$/, "") === constW("PF_ACCT_" + x).replace(/^const PF_ACCT_\w+ = /, "")));
+  // 狀態詞:網頁 pfAcctStateText 的對法照原文拆出來(s === "x" ? I18N.key);unknown 兩邊都寫「—」
+  const wt = cutW("pfAcctStateText"), wMap = {}; for (const m of wt.matchAll(/s === "(\w+)"(?: \|\| s === "(\w+)")? \? I18N\.(\w+)/g)) { wMap[m[1]] = m[3]; if (m[2]) wMap[m[2]] = m[3]; }
+  const wRun = /: I18N\.(\w+);\s*\}$/.exec(wt.trim()); if (wRun) wMap.run = wRun[1];
+  const dMap = (0, eval)("(" + (/const TR_ACCT_STATE_KEY = (\{[\s\S]*?\});/.exec(desk) || [, "{}"])[1] + ")");
+  const poAll2 = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
+  const DP2 = { zh: poAll2(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poAll2(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
+  const WP2 = { zh: poAll2(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poAll2(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
+  const wI = {}; for (const m of web.matchAll(/^\s+(\w+): (?:"\{\{ _\('([^']+)'\) \}\}"|\{\{ _\('([^']+)'\) \| tojson \}\}),?$/gm)) if (!(m[1] in wI)) wI[m[1]] = m[2] || m[3];
+  const states = Object.keys(dMap), bad = [];
+  if (JSON.stringify(states.slice().sort()) !== JSON.stringify(Object.keys(wMap).sort())) bad.push("態不同 " + JSON.stringify([states, Object.keys(wMap)]));
+  for (const s of states) for (const l of ["zh", "en"]) { const d = DP2[l][dMap[s]], w = wI[wMap[s]] && WP2[l][wI[wMap[s]]]; if (!d || d !== w) bad.push(l + " " + s + " " + dMap[s] + "=" + JSON.stringify(d) + " vs " + wMap[s] + "=" + JSON.stringify(w)); }
+  ok("多帳戶:帳戶狀態詞每一態 zh／en 逐字同網頁(" + states.length + " 態;unknown 兩邊都「—」)", states.length === 9 && !bad.length && /s === "unknown"\) return "—"/.test(wt) && /s === "unknown" \? "—"/.test(desk), bad.join(" | ")); }
+
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

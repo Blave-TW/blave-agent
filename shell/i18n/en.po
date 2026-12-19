@@ -3099,9 +3099,9 @@ msgid "ctp.evManual"
 msgstr "{prod} held fewer lots than the book"
 
 
-# 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;設計師 12-18 定字)
+# 設定框錯誤與送單選單停用原因:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;字照 CTPro UX 稽核 F11 建議改,待設計師定稿)
 msgid "ctp.multiAcct"
-msgstr "This computer has more than one {venue} account connected, and CTPro takes only one. Disconnect the extra account first."
+msgstr "This computer has two {venue} accounts connected, and CTPro takes only one. Disconnect the one CTPro won’t use."
 
 # 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;設計師 12-18 定字)
 msgid "ctp.evMismatch"
@@ -15751,3 +15751,46 @@ msgstr "Turn On"
 msgid "fr.foot"
 msgstr "You'll see one official strategy first."
 
+# 帳戶清單：每個帳戶一列(trAcctRows 的 aria-label;多帳戶才出)
+msgid "macct.listLabel"
+msgstr "All accounts"
+
+# 帳戶狀態詞:運作中(同網頁 workspace_acct_st_run,parity 比對)
+msgid "macct.st.run"
+msgstr "Running"
+
+# 帳戶狀態詞:會被整機啟動解掉的自動暫停,配紅點(同網頁 workspace_acct_st_auto)
+msgid "macct.st.auto"
+msgstr "Auto-paused"
+
+# 多帳戶整機啟動只起來一部分(稽核 desktop-ma-r2 R-P3-b):這個帳戶設了台指期換合約,下單程式要先更新(CONTRACT_NEEDS_UPDATE)。頁首原因那一段;草稿待設計師定稿
+msgid "macct.heldUpdate"
+msgstr "“{name}” didn’t start: update Blave before its TAIEX contract switch can trade."
+
+# 同上,其他原因(START_FAILED 等):別的帳戶已經在下單;草稿待設計師定稿
+msgid "macct.heldOther"
+msgstr "“{name}” didn’t start. Press Start Trading again."
+
+# 同上,超過三個帳戶沒起來時接在後面;草稿待設計師定稿
+msgid "macct.heldMore"
+msgstr "{n} more accounts didn’t start."
+
+# 多帳戶只剩原本那個帳戶在下單(accounts_runtime_missing,P1;canon notifications):本機通知與事件列的標題;草稿待設計師定稿
+msgid "macct.amr.title"
+msgstr "Only your original account is trading"
+
+# 同上,reason runtime:工作區的 lib 不夠新、或下單程式握手不成立,只起原本那個帳戶。出口是更新 Blave;草稿待設計師定稿
+msgid "macct.amr.runtime"
+msgstr "Your other accounts aren’t placing orders, exits, or stops. Update Blave to bring them back."
+
+# 同上,reason unset:對帳器沒帶帳戶啟動、退出碼 78(canon 寫「可能」)。認不得的 reason 也用這句;草稿待設計師定稿
+msgid "macct.amr.unset"
+msgstr "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening."
+
+# 同上,reason venue:這台電腦跑不了的交易所帳戶(例:Mac 上的群益、統一);草稿待設計師定稿
+msgid "macct.amr.venue"
+msgstr "This computer can’t run some of your accounts. They won’t place orders, exits, or stops."
+
+# 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
+msgid "ctp.multiAcctUnread"
+msgstr "Can’t read this computer’s account list yet, so CTPro can’t be set up. Check again in a few seconds."

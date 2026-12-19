@@ -102,7 +102,7 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
 { const bar = (tr.match(/const paintBar = \(\) => \{[\s\S]*?\n  \};\n/) || [""])[0];
   ok("③ 〔連接帳戶〕取代〔儲存〕:有草稿、沒在失敗、trCfgCxDraft(這台電腦、單帳戶、noaccount、一家都沒連);只剩〔還原〕＋〔連接帳戶〕",
     /const cxDraft = dirty && TR\.save !== "failed" && trCfgCxDraft\(\);/.test(bar) && /if \(cxDraft\) \{[\s\S]*?bar\.append\(rv, cb\); return;\n    \}/.test(bar)
-    && /function trCfgCxDraft\(\) \{\n  const r = trReport\(\);\n  return TR\.env === "local" && !!r && r\.amounts_if_idle === true && !Array\.isArray\(r\.trade_accounts\) && envHeadState\(TR\.st, Date\.now\(\)\) === "noaccount" && trNoVenueYet\(r\);/.test(tr));
+    && /function trCfgCxDraft\(\) \{\n  const r = trReport\(\);\n  return TR\.env === "local" && !!r && r\.amounts_if_idle === true && !trMulti\(r\) && envHeadState\(TR\.st, Date\.now\(\)\) === "noaccount" && trNoVenueYet\(r\);/.test(tr));
   ok("③ 〔連接帳戶〕停用條件同〔儲存〕(saveOff:壞格、讀不到、只有留空新列),按下先跑驗證、還是不行就不開框",
     /cb\.disabled = saveOff\(\); svBtn = cb;/.test(bar) && /cb\.addEventListener\("click", \(\) => \{ settles\.forEach\(\(f\) => f\(\)\); if \(anyBad\(\) \|\| saveOff\(\)\) return; trackFeature\("cfg_cx_draft"\); cxModalOpen\(cb, undefined, \(\) => cfgAutoArm\(TR_BAGS\.local, CXF\.venue\)\); \}\);/.test(bar)
     && /const saveOff = \(\) => anyBad\(\) \|\| stale \|\| cfgBad \|\| onlyBlank\(\);/.test(tr));
