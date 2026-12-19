@@ -1003,6 +1003,11 @@ check(raises(lambda: rc._ctpro_place("capital", "TMF", 1, False), cr.RoutedToCTP
 os.environ["BLAVE_ACCOUNT"] = "capital"
 check(rc._ctpro_book("capital") and pf._ctpro_book_on("capital"), "Q24 the route's own account (its bare id): on")
 del os.environ["BLAVE_ACCOUNT"]
+check(cr.book_on("capital") and not cr.book_on("capital__a2"),
+      "Q44 a process started for no account (the runtime's account_reader): a second account's id is off, the bare id on")
+os.environ["BLAVE_ACCOUNT"] = "binance__a2"
+check(not cr.book_on("capital"), "Q45 another venue's account process: not the owner's, the book side off (polls_here)")
+del os.environ["BLAVE_ACCOUNT"]
 src_ma = open(os.path.join(ROOT, "tests", "check_multi_account_b.py"), encoding="utf-8").read()
 check('"_ctpro_book_on"' not in src_ma, "Q25 check_multi_account_b no longer exempts _ctpro_book_on")
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
