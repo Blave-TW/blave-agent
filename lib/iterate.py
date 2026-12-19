@@ -14,6 +14,11 @@ writes at turn start (state/iterate/<turn>.json):
   full   card bound, a plan, own engine, cloud: up to 10 rounds, new rounds refused after
          30 minutes into the turn
 
+Pinned (spec canary-1196-agent-issues-2026-12-18 §1-A): `pin(name)` before the first backtest marks the session's
+round 0 as the user's own rules; however the session ends (finish, a stopped turn, a fault) current goes back to
+round 0 and changed rounds stay in the version list only. A pin that could not be kept is recorded as `pin_missed`
+(last, and a version event of kind iterate_pin_missed that runtime 1.1.198 tells the next turn; older runtimes skip it).
+
 Type C (spec typec-iterate-return-floor-2026-11-27): good enough needs the return AND the Sharpe above the
 benchmark, and a round is kept only when its return is not below the best round's or still beats the benchmark
 (the return floor); finish puts a file whose round failed the floor back to the best round on either tier.
@@ -37,7 +42,7 @@ import time
 from pathlib import Path
 
 import lib.strategy as S
-from lib.winreplace import atomic_replace, load_json
+from lib.winreplace import atomic_replace, load_json, read_retry
 
 MAX_ROUNDS = {"basic": 1, "full": 10}
 BASIC_ASKED_ROUNDS = 3          # 用戶自己說「幫我優化」:照現行 3 次 (Wei 11-18)
@@ -51,6 +56,8 @@ STALE_S = 40 * 60               # an open session from another turn older than t
 QUIET_RERUN_TIMEOUT_S = 15 * 60
 STOPS = ("good", "cap", "time", "steps", "credit", "user", "fault", "done")
 _TURN_RE = re.compile(r"[0-9a-f]{16}")
+_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")   # = runtime agent_turn._VERSION_EVENT_NAME_RE
+VERSION_EVENTS_KEEP = 50                          # = runtime command_listener.VERSION_EVENTS_KEEP
 # Sizing and the MCPT switch are fixed inside a session (ruling on audit S1): beating the benchmark by
 # raising exposure moves return, not the edge, and MCPT = False removes the p-value the stop rule needs.
 _LOCKED_RE = re.compile(r"^(MCPT|MCPT_N|SIZE|LEVERAGE\w*|\w+_LEVERAGE|POSITION_SIZE\w*|\w+_SIZE|VOL_TARGET|"
@@ -148,19 +155,28 @@ def _alive(op):
     return now is None or not stamp or now == stamp
 
 
-def _close_as_is(name, st, stop="fault"):
+def _close_as_is(name, st, stop="fault", pin_missed=False):
     """Closed as it stands, no revert and no rerun: a session whose turn ended without the runtime's close (killed
     by the bridge; this runs inside a backtest that holds the strategy's lock), or a turn the user stopped."""
     op = st["open"]
-    st["last"] = _summary(op, stop, st)
+    st["last"] = _summary(op, stop, st, pin_missed)
     st["open"] = None
     _write(_state_path(name), st)
 
 
-def _summary(op, stop, st):
+def _round0(op):
+    rounds = (op or {}).get("rounds") or []
+    return rounds[0].get("n") if rounds and isinstance(rounds[0], dict) else None
+
+
+def _summary(op, stop, st, pin_missed=False):
+    pinned = bool(op.get("pinned"))
+    best = op.get("best")
     return {"turn": op.get("turn"), "tier": op.get("tier"), "rounds": max(len(op.get("rounds") or []) - 1, 0),
-            "best": op.get("best"), "stop": stop if stop in STOPS else "done",
-            "params_evaluated": st.get("params_evaluated", 0), "closed": int(time.time())}
+            "best": best, "stop": stop if stop in STOPS else "done",
+            "params_evaluated": st.get("params_evaluated", 0), "closed": int(time.time()), "pinned": pinned,
+            "best_changed": best if pinned and best is not None and best != _round0(op) else None,
+            "pin_missed": bool(pinned and pin_missed)}
 
 
 def _refuse(msg):
@@ -184,7 +200,11 @@ def before_backtest(name, src):
             if _alive(op):
                 _refuse(f"Another conversation is iterating {name} right now. Nothing was run. Wait for it to "
                         "finish, then run this again.")
-            _close_as_is(name, st)
+            # the file may hold this turn's code already: never restored here, only recorded when current moved off round 0
+            missed = bool(op.get("pinned")) and _current_version(name)[0] != _round0(op)
+            _close_as_is(name, st, pin_missed=missed)
+            if missed:
+                _record_pin_missed(name, op)
             op = None
         if op is None:
             last = st.get("last") or {}
@@ -314,14 +334,15 @@ def after_backtest(name, src, stats, version, weights=None):
         if op is None or op.get("turn") != t["turn"]:
             op = {"turn": t["turn"], "tier": t["tier"], "max_rounds": t.get("max_rounds", MAX_ROUNDS["basic"]),
                   "deadline": t.get("deadline"), "started": time.time(), "pid": os.environ.get("BLAVE_TURN_PID"),
-                  "locked": _locked(src), "exposure0": exposure, "best": None, "rounds": []}
+                  "locked": _locked(src), "exposure0": exposure, "best": None, "rounds": [],
+                  "pinned": name in (t.get("pinned") or [])}
             st["sessions"] += 1
         trades = stats.get("Trades") if isinstance(stats.get("Trades"), int) else 0
         e0 = op.get("exposure0")
         eligible = trades >= MIN_TRADES and (not _finite(exposure) or not _finite(e0) or exposure <= e0 * (1 + 1e-6) + 1e-12)
         ret = stats.get("Total Return [%]")
         rnd = {"n": version, "trades": trades, "sharpe": stats.get("Sharpe Ratio"), "ret": ret if _finite(ret) else None,
-               "good": good_enough(stats), "eligible": eligible, "kept": False}
+               "good": good_enough(stats), "eligible": eligible, "kept": False, "gap": _gap(stats)}
         if eligible and version is not None:
             if op.get("best") is None:
                 rnd["kept"] = True
@@ -350,9 +371,41 @@ def after_backtest(name, src, stats, version, weights=None):
                  "not better than the best round beyond noise" if eligible else
                  f"not eligible ({'fewer than ' + str(MIN_TRADES) + ' position changes' if trades < MIN_TRADES else 'exposure went up'})")
               + f"; best so far v{op.get('best')}, good enough: {'yes' if best and best['good'] else 'no'}; "
-              f"parameter sets evaluated on this strategy: {st['params_evaluated']}")
+              f"parameter sets evaluated on this strategy: {st['params_evaluated']}"
+              + ("" if best and best["good"] else f"; {(best or {}).get('gap') or rnd['gap']}")
+              + f"; {_left(op, k)}"
+              + (f"; pinned: the user's v{_round0(op)} stays current" if op.get("pinned") and k else "")
+              + ("; if the flow runs, the parameter scan is next" if not k else ""))
     except Exception as e:
         logging.warning("iterate: after_backtest skipped: %s", e)
+
+
+def _gap(stats):
+    """good_enough's rule with this run's numbers, for the Iteration line (spec canary-1196 §2-C)."""
+    def f(x, d=2):
+        return f"{x:.{d}f}" if _finite(x) else "n/a"
+    sh = stats.get("Sharpe Ratio")
+    if "benchmark_strategy_sharpe_pct" in stats:
+        return (f"good enough needs ≥ {MIXED_GOOD_PCT}% of random portfolios on Sharpe and on return (now "
+                f"{f(stats.get('benchmark_strategy_sharpe_pct'), 0)}%, {f(stats.get('benchmark_strategy_ret_pct'), 0)}%)")
+    bh = stats.get("benchmark_bh")
+    if "benchmark_bh" in stats and not isinstance(bh, dict):
+        return "good enough needs the buy-and-hold benchmark and it is unavailable this run, so it cannot be reached"
+    if isinstance(bh, dict):
+        return (f"good enough needs Sharpe and return above the benchmark's (now Sharpe {f(sh)} vs "
+                f"{f(bh.get('sharpe_ratio'))}, return {f(stats.get('Total Return [%]'), 1)}% vs {f(bh.get('ret_pct'), 1)}%)")
+    p = stats.get("MCPT p-value")
+    if not _finite(p):
+        return "good enough needs an MCPT p-value and MCPT is off, so this session cannot reach it"
+    return (f"good enough needs MCPT p < {GOOD_P} and Sharpe above buy-and-hold "
+            f"(now p={f(p)}, Sharpe {f(sh)} vs {f(stats.get('Benchmark Sharpe Ratio'))})")
+
+
+def _left(op, k):
+    left = f"{max(op.get('max_rounds', MAX_ROUNDS['basic']) - k, 0)} round(s)"
+    if op.get("deadline"):
+        left += f" or {max(math.ceil((op['deadline'] - time.time()) / 60), 0)} min"
+    return left + " left"
 
 
 LEDGER_LOCK_WAIT_S = 5
@@ -494,14 +547,76 @@ def revert_to(name, n, chart=True):
     v<n>'s. Not a round, mints nothing. scan.json is kept: it was scanned on this session's code.
     `chart`: the rerun pushes v<n>'s chart into the chat — the chat's last chart is the round put aside,
     the reply reports v<n>. close_turn passes False: by then the reply is already written."""
-    vdir = S.versions_dir(name)
-    out = S.restore(name, n)
-    stashed = vdir / "pre-restore" / "scan.json"
-    target = _root() / "strategies" / str(name) / "scan.json"
-    if stashed.is_file() and not target.exists():
-        os.replace(stashed, target)
+    out = _restore_keep_scan(name, n)
     _quiet_rerun(name, chart=chart)
     return out
+
+
+def _restore_keep_scan(name, n):
+    out = S.restore(name, n)
+    stashed = S.versions_dir(name) / "pre-restore" / "scan.json"
+    target = _root() / "strategies" / str(name) / "scan.json"
+    if stashed.is_file() and not target.exists():
+        try:
+            os.replace(stashed, target)
+        except OSError as e:   # the restore itself landed; scan.json stays in pre-restore/
+            logging.warning("iterate: scan.json of %s not moved back: %s", name, e)
+    return out
+
+
+def _events_text(path):
+    return path.read_text(encoding="utf-8")
+
+
+def _record_version_event(name, n, prev, backed_up, kind=None):
+    """state/version_events.jsonl in command_listener._record_version_event's shape: no kind = a restore (the next
+    turn is told v<n> is back and to reread the file), kind iterate_pin_missed = round 0 could not be kept (told from
+    runtime 1.1.198; older runtimes skip unknown kinds). Newest VERSION_EVENTS_KEEP lines, atomic replace. Not under
+    a lock shared with command_listener (it takes none): two writes in the same instant can lose one line, which
+    costs one reminder, never the file. A failed write is logged only — the files are already what it describes."""
+    path = _root() / "state" / "version_events.jsonl"
+    doc = {"at": time.time(), "name": name, "n": n,
+           "prev": prev if isinstance(prev, int) and not isinstance(prev, bool) else None, "backed_up": bool(backed_up)}
+    if kind:
+        doc["kind"] = kind
+    try:
+        _append_event(path, doc)
+    except Exception as e:
+        logging.warning("iterate: version event for %s not written: %s", name, e)
+
+
+def _record_pin_missed(name, op):
+    r0 = _round0(op)
+    if isinstance(r0, int):
+        _record_version_event(name, r0, _current_version(name)[0], False, kind="iterate_pin_missed")
+
+
+def _append_event(path, doc):
+    try:
+        lines = [x for x in read_retry(_events_text, path).splitlines() if x.strip()]
+    except FileNotFoundError:
+        lines = []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join((lines + [json.dumps(doc)])[-VERSION_EVENTS_KEEP:]) + "\n")
+    atomic_replace(tmp, path)
+
+
+def _pin_restore(name, op):
+    """A pinned session ending without finish: round 0's code back into the file and current → round 0, no rerun
+    (a stopped turn must stay quick: audit 0.1.59 M1). Returns round 0's number when files moved, else None."""
+    r0 = _round0(op)
+    if r0 is None:
+        raise RuntimeError(f"{name}: the pinned session has no round 0 version")
+    cur, cur_hash = _current_version(name)
+    if cur == r0 and S.hash_matches(_source(name), cur_hash):
+        return None   # already the user's version: restore would only move stats.json aside
+    out = _restore_keep_scan(name, r0)
+    if out.get("inplace") is not True:   # the file is not round 0's bytes and current did not move: not restored
+        raise RuntimeError(f"{name}: round 0 (v{r0}) did not restore in place")
+    _record_version_event(name, r0, cur, out.get("backed_up"))
+    return r0
 
 
 def _source(name):
@@ -534,12 +649,19 @@ def finish(name, stop=None, chart=True):
         stop = ("good" if best_r and best_r.get("good") else
                 "cap" if op and len(rounds) - 1 >= op.get("max_rounds", 1) else "done")
     cur, cur_hash = _current_version(name)
-    cur_r = next((r for r in reversed((op or {}).get("rounds") or []) if r.get("n") == cur), None) if cur is not None else None
-    swap = bool(op) and best is not None and best != cur
-    floor_back = swap and cur_r is not None and cur_r.get("floor") is False
-    put_back = swap and (op.get("tier") == "full" or floor_back)
+    pinned, r0 = bool(op and op.get("pinned")), _round0(op)
+    if pinned and r0 is not None:   # the user's rules stay current on either tier
+        target, floor_back = r0, False
+        put_back = r0 != cur
+    else:
+        cur_r = next((r for r in reversed((op or {}).get("rounds") or []) if r.get("n") == cur), None) if cur is not None else None
+        swap = bool(op) and best is not None and best != cur
+        target, floor_back = best, swap and cur_r is not None and cur_r.get("floor") is False
+        put_back = swap and (op.get("tier") == "full" or floor_back)
+    missed = pinned and r0 is None
     if put_back:
-        revert_to(name, best, chart=chart)
+        out = revert_to(name, target, chart=chart)
+        missed = missed or (pinned and out.get("inplace") is not True)   # not in place: the rerun minted another version
     else:
         if cur is not None and not S.hash_matches(_source(name), cur_hash):
             S.restore(name, cur)   # an edit nobody backtested is not the final version (audit 0.1.59 B-3); restore keeps a copy
@@ -547,17 +669,67 @@ def finish(name, stop=None, chart=True):
             _quiet_rerun(name, chart=chart)   # the closing chart, 「留下第 n 版」; skipped with the rerun
     if op:
         st = _load(name)
-        st["last"] = _summary(op, stop, st)
+        st["last"] = _summary(op, stop, st, pin_missed=missed)
         st["open"] = None
         _write(_state_path(name), st)
     last = st.get("last") or {}
-    final = best if put_back or cur is None else cur
-    print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s), final version v{final}, "
-          f"stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}. "
-          "Out-of-sample validation may run now, once.")
+    final = target if put_back or cur is None else cur
+    if op and missed:
+        _record_pin_missed(name, op)
+    if pinned and missed:
+        print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s); the user's rules v{r0} could not be put "
+              f"back as current (current v{_current_version(name)[0]}) — tell the user the current version is not their rules.")
+        print(f"  stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}. "
+              "Out-of-sample validation may run now, once.")
+    elif pinned:
+        changed = last.get("best_changed")
+        note = next((i.get("note") for i in (S.load_index(name) or {}).get("items") or []
+                     if isinstance(i, dict) and i.get("n") == changed), None) if changed is not None else None
+        print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s), kept the user's rules v{r0} as current; "
+              + (f"best changed round v{changed} ({note or 'no note'}) saved as a version." if changed is not None
+                 else "no changed round beat it."))
+        print(f"  stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}. "
+              "Out-of-sample validation may run now, once.")
+    else:
+        print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s), final version v{final}, "
+              f"stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}. "
+              "Out-of-sample validation may run now, once.")
     if floor_back:
         print(f"  v{cur} put back: its return fell below the best round's (v{best}) and trails the benchmark")
     return last
+
+
+def pin(name):
+    """The user gave the rules: this turn's session keeps round 0 — the turn's first changed-code backtest, the
+    version that writes the user's rules — as current however it ends. Called before that backtest (kept in the turn
+    ledger until the session opens); on an open session only while round 0 is still current. Outside a turn, or on a
+    ledger that cannot be read, nothing is counted, so nothing is pinned."""
+    if not _NAME_RE.fullmatch(str(name or "")):
+        _refuse(f"{name!r} is not a strategy folder name. Nothing was pinned.")
+    t = turn()
+    if t is None or t.get("unread"):
+        print(f"  Not pinned: lib counts nothing here, so keep the user's version of {name} current yourself.")
+        return False
+    st = _load(name)
+    op = st["open"]
+    if op and op.get("turn") == t["turn"]:
+        cur, r0 = _current_version(name)[0], _round0(op)
+        if r0 is None or cur != r0:
+            _refuse(f"{name} already moved past round 0 this session (current v{cur}, round 0 v{r0}), so the user's "
+                    "version can no longer be pinned. Nothing was pinned.")
+        op["pinned"] = True
+        _write(_state_path(name), st)
+    elif (st.get("last") or {}).get("turn") == t["turn"]:
+        _refuse(f"{name} was already finished this turn. Nothing was pinned.")
+    path = _ledger_path(t["turn"])
+    with _ledger_lock(path):
+        led = _read(path)
+        if led is not None and name not in (led.get("pinned") or []):
+            led["pinned"] = (led.get("pinned") if isinstance(led.get("pinned"), list) else []) + [name]
+            _write(path, led)
+    print(f"  Pinned {name}: round 0 (this turn's first changed-code backtest, the user's rules) stays current "
+          "however the session ends; changed rounds are saved as versions.")
+    return True
 
 
 def plan(name):
@@ -596,32 +768,59 @@ def plan(name):
 def close_turn(tid, stop):
     """runtime/agent_turn calls this (as `python -m lib.iterate close-turn`) when a turn ends however it ends
     (audit M2): every session that turn left open is finished with `stop` — a stopped turn's closed as it
-    stands, a baseline-only one dropped (_running). Prints one JSON line: this turn's sessions as
-    [{"tier", "stop", "rounds"}] for the auto_iter_* telemetry."""
+    stands (pinned: round 0 restored, no rerun), a baseline-only one dropped (_running). Prints one JSON line,
+    still a list (the runtime reads it so): this turn's sessions as [{"tier", "stop", "rounds"}] for the
+    auto_iter_* telemetry, each with "pinned" 0/1; a session whose round 0 came back without a fresh stats.json adds
+    "name" and "restored": n (runtime 1.1.198 reruns it; older runtimes read only the first three keys)."""
     os.environ["BLAVE_TURN_ID"] = tid
     led = _read(_ledger_path(tid)) or {}
     out = []
     for name in led.get("strategies") or []:
         st = _load(name)
         op = st["open"]
+        restored = None
         try:
             if op and op.get("turn") == tid and not _running(op):
                 st["open"] = None
                 _write(_state_path(name), st)
             elif op and op.get("turn") == tid and stop == "user":
-                _close_as_is(name, st, "user")   # audit 0.1.59 M1: Stop means stop — no revert, no rerun (the shell kills a silent runtime)
+                missed = False   # audit 0.1.59 M1: Stop means stop — no revert rerun (the shell kills a silent runtime)
+                if op.get("pinned"):
+                    try:
+                        restored = _pin_restore(name, op)
+                    except Exception as e:
+                        logging.warning("iterate: pinned restore of %s failed: %s", name, e)
+                        missed = True
+                        _record_pin_missed(name, op)
+                _close_as_is(name, st, "user", pin_missed=missed)
             elif op and op.get("turn") == tid:
                 finish(name, stop, chart=False)
         except Exception as e:   # the close must not stop the others; the session closes either way
             logging.warning("iterate: close of %s failed: %s", name, e)
             st = _load(name)
             if st["open"] and st["open"].get("turn") == tid:
-                st["last"] = _summary(st["open"], "fault", st)
+                missed = False
+                if st["open"].get("pinned"):
+                    try:
+                        restored = _pin_restore(name, st["open"])
+                        r0 = _round0(st["open"])
+                        if restored is None and not (_root() / "strategies" / str(name) / "stats.json").exists():
+                            restored = r0   # finish put round 0 back but its rerun failed: it still needs one
+                    except Exception as e2:
+                        logging.warning("iterate: pinned restore of %s failed: %s", name, e2)
+                        missed = True
+                        _record_pin_missed(name, st["open"])
+                st = _load(name)
+                st["last"] = _summary(st["open"], "fault", st, pin_missed=missed)
                 st["open"] = None
                 _write(_state_path(name), st)
         last = _load(name).get("last") or {}
         if last.get("turn") == tid:
-            out.append({"tier": last.get("tier"), "stop": last.get("stop"), "rounds": last.get("rounds", 0)})
+            item = {"tier": last.get("tier"), "stop": last.get("stop"), "rounds": last.get("rounds", 0),
+                    "pinned": 1 if last.get("pinned") else 0}
+            if restored is not None:
+                item.update({"name": name, "restored": restored})
+            out.append(item)
     print(json.dumps(out))
     return out
 
@@ -629,6 +828,8 @@ def close_turn(tid, stop):
 def _main(argv):
     if len(argv) >= 2 and argv[0] == "plan":
         print(json.dumps(plan(argv[1])))
+    elif len(argv) == 2 and argv[0] == "pin":
+        pin(argv[1])
     elif len(argv) >= 2 and argv[0] == "finish":
         finish(argv[1], argv[2] if len(argv) > 2 else None)
     elif len(argv) == 3 and argv[0] == "revert":
@@ -636,7 +837,7 @@ def _main(argv):
     elif len(argv) == 3 and argv[0] == "close-turn" and _TURN_RE.fullmatch(argv[1]):
         close_turn(argv[1], argv[2])
     else:
-        print("usage: python -m lib.iterate plan NAME | finish NAME [stop] | revert NAME N | close-turn TURN STOP",
+        print("usage: python -m lib.iterate plan NAME | pin NAME | finish NAME [stop] | revert NAME N | close-turn TURN STOP",
               file=sys.stderr)
         return 2
     return 0

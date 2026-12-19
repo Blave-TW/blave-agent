@@ -103,8 +103,9 @@ def _close():
 
     class R:
         returncode, stderr = 0, ""
-        stdout = "  Iteration finished …\n" + json.dumps([{"tier": "full", "stop": "good", "rounds": 4},
-                                                         {"tier": "basic", "stop": "done", "rounds": 1},
+        stdout = "  Iteration finished …\n" + json.dumps([{"tier": "full", "stop": "good", "rounds": 4, "pinned": 1,
+                                                          "name": "btc_ma", "restored": 3},
+                                                         {"tier": "basic", "stop": "done", "rounds": 1, "pinned": 0},
                                                          {"tier": "evil", "stop": "done", "rounds": 1}])
 
     real = at.subprocess.run

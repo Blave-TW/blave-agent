@@ -58,6 +58,17 @@ ok("runtime 內建瀏覽器那段:用途列含 no rules, indicator or data serie
    "a page the user named, a strategy asked for with no rules, indicator or data series given)" in on, on[:400])
 ok("runtime 沒掛瀏覽器(關著)那段不帶這句", "indicator or data series" not in off)
 
+# spec canary-1196 §1-B:pin 那句與「先查」的例外用同一份清單,兩處不再各自漂
+GAVE, PLAIN = "the user gave rules, an indicator or a data series", "plain prices or candles do not"
+pin_line = next((l for l in agents.splitlines() if "lib.iterate pin <name>" in l), "")
+ok("AGENTS.md pin 那句:清單與「先查」例外逐字相同,含 plain prices or candles", GAVE in pin_line.lower() and PLAIN in pin_line
+   and "No lookup when " + GAVE in agents, pin_line[:200])
+ok("AGENTS.md pin 那句:用戶同時說要優化就不 pin(Wei 12-19 裁 W-1)",
+   "not when they also ask to tune it" in pin_line and "幫我優化" in pin_line, pin_line[:300])
+ok("strategy-ideas.md Not for 帶同一句 plain prices or candles", PLAIN in next((l for l in ideas.splitlines() if l.startswith("- **Not for:**")), ""))
+ok("strategy-ideas.md Where:雲端每個引擎都上網查(spec canary-1196 §5,5-1 裁要查)",
+   "cloud: WebSearch and WebFetch on every engine, DeepSeek included" in ideas and "no search tool" not in ideas)
+
 ok("strategy-ideas.md Not for:看不懂的指標照舊先查、點名的指標或資料算講了",
    "a named indicator or data series counts" in ideas and "naming an indicator or term you do not recognise → still look up" in ideas)
 ok("strategy-ideas.md 那一節:「再做一支」也算,沿用前一支的市場與標的、查不同的做法(spec 表最後一列)",
