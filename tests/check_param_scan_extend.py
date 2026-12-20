@@ -199,4 +199,40 @@ check(extend_axis([20, 30, 40], 'lo', floor=1) == [10, 20, 30, 40], "extend_axis
 check(extend_axis(list(range(38)), 'hi') == list(range(40)), "extend_axis 夾在 40")
 check(extend_axis(list(range(40)), 'lo') == list(range(40)), "extend_axis 已 40 → 原樣")
 
+# ── (e) 延伸輪撞到不合法的值 → 補一句延伸了什麼與該給的界(spec desktop-error-reports-fixes-2026-12-18 §3) ──
+def _bars(r, c):
+    if r < 1:
+        raise ValueError(f"max_bars must be a whole number of bars >= 1, got {r}")
+    return 1.0 - r / 100.0 - ((c - 30) / 20.0) ** 2
+def _err_of(surface, rows, cols, **kw):
+    try:
+        run(surface, rows, cols, **kw)
+    except ValueError as e:
+        return str(e)
+    return None
+_lo_rows, _cols = [6, 12, 18, 24, 30, 36], nice_grid(10, 50, current=10, integer=True, step=5)
+_m = _err_of(_bars, _lo_rows, _cols, row_param="max_bars", col_param="slow")
+check(_m is not None and _m.startswith("max_bars must be a whole number of bars >= 1, got ")
+      and "row_floor" in _m and "max_bars down to -24" in _m and "row_ceil" not in _m,
+      "往下延伸到 0 以下撞例外 → 原訊息在前、補 row_floor 與新端點", _m)
+def _cap(r, c):
+    if r > 60:
+        raise ValueError(f"window {r} is longer than the data allows")
+    return r / 100.0 - ((c - 30) / 20.0) ** 2
+_m = _err_of(_cap, [10, 20, 30, 40, 50], _cols, row_param="window", col_param="slow")
+check(_m is not None and _m.startswith("window ") and "row_ceil" in _m and "window up to 100" in _m
+      and "floor" not in _m, "往上延伸撞例外 → 補 row_ceil、不提 floor", _m)
+def _cap_col(r, c):
+    if c > 60:
+        raise ValueError(f"slow {c} is longer than the data allows")
+    return c / 100.0 - ((r - 30) / 20.0) ** 2
+_m = _err_of(_cap_col, nice_grid(10, 50, current=10, integer=True, step=5), [10, 20, 30, 40, 50],
+             row_param="fast", col_param="slow")
+check(_m is not None and "col_ceil" in _m and "slow up to 100" in _m and "row_" not in _m,
+      "欄軸往上延伸 → 補 col_ceil", _m)
+_m = _err_of(_bars, [0, 6, 12, 18], _cols, row_param="max_bars", col_param="slow")
+check(_m == "max_bars must be a whole number of bars >= 1, got 0", "第一輪(自己給的軸)就丟 → 訊息原樣", _m)
+_m = _err_of(_bars, _lo_rows, _cols, row_param="max_bars", col_param="slow", row_floor=1)
+check(_m is None, "給了 row_floor=1 → 延伸停在 1、不丟", _m)
+
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)

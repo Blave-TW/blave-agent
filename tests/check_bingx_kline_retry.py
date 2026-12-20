@@ -70,5 +70,39 @@ got, calls, waits = run([{'code': 109400, 'msg': 'invalid symbol'}])
 t("③ another code → RuntimeError at once, not BingXBusy",
   type(got) is RuntimeError and 'code=109400' in str(got) and len(calls) == 1 and waits == [], got)
 
+# ④ desktop error report da3b2e54: a dashless SYMBOL went to BingX and came back 109400. The public
+#    entry now refuses it before any GET (and before the cache), naming the dashed form and where a
+#    stock / commodity's API symbol is read; a dashed symbol is sent as given.
+real_cache = data._extend_cache_monthly
+sent = []
+
+
+def fake_get_ok(url, **kw):
+    sent.append(kw.get('params', {}).get('symbol'))
+    return resp({'code': 0, 'data': [BAR]} if len(sent) == 1 else {'code': 0, 'data': []})
+
+
+data.requests.get, data.time.sleep = fake_get_ok, lambda s: None
+data._extend_cache_monthly = lambda kind, key, fetch, start, end: fetch(start, end)
+try:
+    try:
+        data.fetch_bingx_kline('BTCUSDT', '4h', '2025-01-01', '2025-01-02')
+        got = None
+    except ValueError as e:
+        got = str(e)
+    t("④ 'BTCUSDT' → ValueError naming 'BTC-USDT' and the contract list, 0 GETs",
+      got is not None and "'BTC-USDT'" in got and '/openApi/swap/v3/quote/contracts' in got
+      and 'NVDA' in got and not sent, (got, sent))
+    for sym in ('BTC-USDT', 'NCCOGOLD2USD-USDT'):
+        sent.clear()
+        try:
+            data.fetch_bingx_kline(sym, '1h', '2025-01-01', '2025-01-02')
+            err = None
+        except Exception as e:  # noqa: BLE001
+            err = e
+        t(f"④ {sym!r} → sent to BingX as given", err is None and sent and set(sent) == {sym}, (err, sent))
+finally:
+    data.requests.get, data.time.sleep, data._extend_cache_monthly = real_get, real_sleep, real_cache
+
 print("ALL PASS" if not fails else f"{len(fails)} FAILED")
 sys.exit(1 if fails else 0)

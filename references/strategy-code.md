@@ -269,7 +269,9 @@ Rules:
   against the whole version, not this item's effect.
 - **`lines`**: `[[start, end], …]` in this file, 1-based, the lines that hold the change —
   take a change's `lines` (and `old_lines`) from `version_changes` as they are; a single line n
-  is `[[n, n]]`, never `[n]`. A removed line goes with the item that covers all the added
+  is `[[n, n]]`, never `[n]`. At most 20 ranges: merge neighbours into one wider range
+  (unchanged lines inside it are fine, but a changed line belongs to the first item that lists
+  it — a later item left with none of its own is refused), or leave the rest in `unexplained`. A removed line goes with the item that covers all the added
   lines of the same change; a removal with nothing added in its place needs `old_lines` (old-file
   numbers from `del`).
 - Every item must cover a changed line (`write_guide` refuses one that does not). A line two
