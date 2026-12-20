@@ -489,8 +489,12 @@ ledger(T_C6, "basic", 1)
 tc_backtest("tcf6", "# c0\n")
 tc_backtest("tcf6", "# c1\n", scale=0.5)
 base6 = tc_state("tcf6")["open"]["rounds"][0]["n"]
+open6 = [{k: r[k] for k in ("n", "kept", "eligible", "floor") if k in r} for r in tc_state("tcf6")["open"]["rounds"]]
 with contextlib.redirect_stdout(io.StringIO()):
     it.close_turn(T_C6, "time")
+check(tc_state("tcf6")["last"].get("round_log") == open6 and "floor" in open6[1] and "floor" not in open6[0],
+      "last.round_log of a close_turn-closed Type C session = open.rounds' verdict fields, floor kept where it was set",
+      (tc_state("tcf6")["last"].get("round_log"), open6))
 check(strategy.load_index("tcf6")["current"] == base6, "a turn that ends without finish: close_turn puts the floor-failing round back too")
 
 ledger("b4" * 8, "full", 10, deadline=time.time() + 600)
@@ -743,6 +747,11 @@ check(f"kept the user's rules v{r0} as current; best changed round v{r2} (faster
       "pinned finish prints the user's version and the best changed one with its note", o)
 check(last["pinned"] is True and last["best_changed"] == r2 and last["pin_missed"] is False and last["best"] == r2,
       "last records pinned / best_changed / pin_missed", last)
+_rl = last.get("round_log")
+check(isinstance(_rl, list) and [x["n"] for x in _rl] == [r0, r1, r2, r2 + 1]
+      and _rl[0]["n"] == r0 and all(set(x) <= {"n", "kept", "eligible", "floor"} and {"n", "kept", "eligible"} <= set(x) for x in _rl)
+      and _rl[0]["kept"] is True,
+      "last.round_log: every round in order, {n, kept, eligible[, floor]} only (the runtime's iter_round source once closed)", _rl)
 check(any(i.get("n") == r2 for i in strategy.load_index(P1)["items"]), "the best changed round stays in the version list")
 try:
     it.before_walk_forward(P1)
@@ -804,8 +813,13 @@ sys.path.insert(0, os.path.join(ROOT, "runtime"))
 os.environ.setdefault("BLAVE_AGENT_WORKSPACE", str(WS))
 import agent_turn as _at   # noqa: E402
 _at.VERSION_EVENTS_PATH = str(EV)
-check(_at.version_restore_note(t_before - 1) is None,
-      "this tree's runtime skips the iterate_pin_restore kind (no 「版本選單還原」 sentence for a pin close)")
+_restore_note_p4 = _at.version_restore_note(t_before - 1)
+if "iterate_pin_restore" in getattr(_at, "VERSION_EVENT_KINDS", ()):   # runtime 1.1.198+: told in its own line
+    check(_restore_note_p4 and f"「{P4}」放回用戶給的規則 v{r0}" in _restore_note_p4 and "版本選單把" not in _restore_note_p4,
+          "this tree's runtime tells the iterate_pin_restore kind in its own line (not the version-menu restore)", _restore_note_p4)
+else:
+    check(_restore_note_p4 is None,
+          "this tree's runtime skips the iterate_pin_restore kind (no 「版本選單還原」 sentence for a pin close)")
 
 
 def rt1198_dir():
@@ -912,8 +926,13 @@ last = pst(P5b)["last"]
 ev = events()[-1]
 check(ev.get("kind") == "iterate_pin_missed" and ev["name"] == P5b and ev["n"] == r0 and ev["prev"] == r2,
       "fault + restore failing writes an iterate_pin_missed event (round 0's number, current as prev)", ev)
-check(_at.version_restore_note(ev["at"] - 1e-6) is None,
-      "the current runtime skips the iterate_pin_missed kind (says nothing rather than something wrong)")
+_missed_note = _at.version_restore_note(ev["at"] - 1e-6)
+if "iterate_pin_missed" in getattr(_at, "VERSION_EVENT_KINDS", ()):   # runtime 1.1.198+: told in its own line
+    check(_missed_note and f"「{P5b}」放回用戶給的規則 v{r0}" in _missed_note and "版本選單把" not in _missed_note,
+          "this tree's runtime tells the iterate_pin_missed kind in its own line (not the version-menu restore)", _missed_note)
+else:
+    check(_missed_note is None,
+          "the current runtime skips the iterate_pin_missed kind (says nothing rather than something wrong)")
 check(cur_of(P5b) == r2 and last["stop"] == "fault" and last["pin_missed"] is True and "restored" not in printed[0],
       "pinned + fault + restore failing: recorded as pin_missed, nothing claimed restored", (last, printed))
 P5c = "pin_stop_fail"

@@ -176,7 +176,10 @@ def _summary(op, stop, st, pin_missed=False):
             "best": best, "stop": stop if stop in STOPS else "done",
             "params_evaluated": st.get("params_evaluated", 0), "closed": int(time.time()), "pinned": pinned,
             "best_changed": best if pinned and best is not None and best != _round0(op) else None,
-            "pin_missed": bool(pinned and pin_missed)}
+            "pin_missed": bool(pinned and pin_missed),
+            # open.rounds trimmed to the verdict fields: the runtime sends a closed session's unsent iter_round from it
+            "round_log": [{k: r[k] for k in ("n", "kept", "eligible", "floor") if k in r}
+                          for r in op.get("rounds") or [] if isinstance(r, dict)]}
 
 
 def _refuse(msg):
