@@ -240,7 +240,7 @@ own copy off the code; `message` stays the redacted engine text.
 - A stopped turn (`user`) is closed as it stands — no revert, no quiet rerun — and the runtime sends `ping`
   every second while the close runs (the desktop shell kills a runtime silent for 5 s after Stop). A pinned
   session (`lib.iterate pin`) is the exception: round 0's code and `current` come back without a rerun, one
-  restore-shaped line goes into `state/version_events.jsonl` (a pin that could not be kept writes kind
+  line of kind `iterate_pin_restore` goes into `state/version_events.jsonl` (a pin that could not be kept writes kind
   `iterate_pin_missed` instead), and every entry on close-turn's JSON line (still a list) carries `"pinned": 0|1`,
   a restored one also `"name"` and `"restored": <n>`. Only runtime 1.1.198 on reruns those and tells the next turn:
   before it the stopped turn's assistant row is stored after the close, so the next turn's `since` drops the line,

@@ -569,9 +569,10 @@ def _events_text(path):
 
 
 def _record_version_event(name, n, prev, backed_up, kind=None):
-    """state/version_events.jsonl in command_listener._record_version_event's shape: no kind = a restore (the next
-    turn is told v<n> is back and to reread the file), kind iterate_pin_missed = round 0 could not be kept (told from
-    runtime 1.1.198; older runtimes skip unknown kinds). Newest VERSION_EVENTS_KEEP lines, atomic replace. Not under
+    """state/version_events.jsonl in command_listener._record_version_event's shape. lib writes two kinds, both told to
+    the next turn from runtime 1.1.198 (older runtimes skip unknown kinds, saying nothing rather than something wrong):
+    iterate_pin_restore = round 0 put back at the close (rerun in the background, reread the file first),
+    iterate_pin_missed = round 0 could not be kept. No kind is command_listener's version-menu restore, never lib's. Newest VERSION_EVENTS_KEEP lines, atomic replace. Not under
     a lock shared with command_listener (it takes none): two writes in the same instant can lose one line, which
     costs one reminder, never the file. A failed write is logged only — the files are already what it describes."""
     path = _root() / "state" / "version_events.jsonl"
@@ -615,7 +616,7 @@ def _pin_restore(name, op):
     out = _restore_keep_scan(name, r0)
     if out.get("inplace") is not True:   # the file is not round 0's bytes and current did not move: not restored
         raise RuntimeError(f"{name}: round 0 (v{r0}) did not restore in place")
-    _record_version_event(name, r0, cur, out.get("backed_up"))
+    _record_version_event(name, r0, cur, out.get("backed_up"), kind="iterate_pin_restore")
     return r0
 
 

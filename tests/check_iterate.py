@@ -10,7 +10,7 @@ audit M1, M2, S1–S6, S11, S12). Real runner backtests in a temp workspace; the
   - another live turn's session refuses; a dead one is closed as it stands
   - paired bootstrap > 1 SE; the good-enough rule per type; params_evaluated accumulates
   - close_turn reports the sessions for telemetry; a baseline-only session is dropped, a stopped one closed as it stands
-  - pinned (spec canary-1196 §1-A): round 0 stays current on finish (both tiers), Stop (restore, no rerun, a restore-shaped
+  - pinned (spec canary-1196 §1-A): round 0 stays current on finish (both tiers), Stop (restore, no rerun, an iterate_pin_restore
     version event, `restored` on the close-turn line), a fault (restore, else pin_missed); a dead session: file untouched
   - the Iteration line carries the stop rule with the numbers, the rounds / minutes left and, on round 0, the scan hint
   - finish restores an untested edit and skips the rerun when the exec test is there; no second session after finish
@@ -779,7 +779,7 @@ o = finish_out(P3n)
 check(cur_of(P3n) == r1n and f"final version v{r1n}" in o and "user's rules" not in o,
       "not pinned, full: finish keeps the best round as before", o)
 
-# Stop: round 0 back without a rerun, a restore-shaped event, `restored` in the close-turn line
+# Stop: round 0 back without a rerun, an iterate_pin_restore event, `restored` in the close-turn line
 P4 = "pin_stop"
 T_P4 = "e7" * 8
 r0, r1, r2, _ = three_rounds(P4, T_P4)
@@ -793,9 +793,9 @@ check(cur_of(P4) == r0 and code_of(P4).startswith(f"# {P4} r0") and reruns == []
       (cur_of(P4), r0, reruns))
 check(printed == [{"tier": "full", "stop": "user", "rounds": 2, "pinned": 1, "name": P4, "restored": r0}] and printed == out,
       "close-turn's line is still a list; the restored session adds name and restored", printed)
-check(set(ev) == {"at", "name", "n", "prev", "backed_up"} and ev["name"] == P4 and ev["n"] == r0 and ev["prev"] == r2
-      and ev["backed_up"] is True and ev["at"] >= t_before,
-      "the stop writes one restore-shaped event (no kind; the untested edit counted as backed up)", ev)
+check(set(ev) == {"at", "name", "n", "prev", "backed_up", "kind"} and ev["kind"] == "iterate_pin_restore"
+      and ev["name"] == P4 and ev["n"] == r0 and ev["prev"] == r2 and ev["backed_up"] is True and ev["at"] >= t_before,
+      "the stop writes one iterate_pin_restore event (n = round 0, prev = current, the untested edit backed up)", ev)
 last = pst(P4)["last"]
 check(last["stop"] == "user" and last["pinned"] is True and last["pin_missed"] is False and pst(P4)["open"] is None,
       "…closed with stop=user", last)
@@ -804,13 +804,61 @@ sys.path.insert(0, os.path.join(ROOT, "runtime"))
 os.environ.setdefault("BLAVE_AGENT_WORKSPACE", str(WS))
 import agent_turn as _at   # noqa: E402
 _at.VERSION_EVENTS_PATH = str(EV)
-note = _at.version_restore_note(t_before - 1) or ""
-check(f"「{P4}」還原到 v{r0}(原本 v{r2})" in note and "先重讀檔案" in note,
-      "the event's shape is one the runtime's version_restore_note reads as a restore (reread the file first)", note[:200])
-# KNOWN GAP (runtime 1.1.198): the stopped turn's assistant row is stored after close-turn (agent_turn
-# iterate_turn_end, then ss.append_turn), so the next turn's `since` is later than the event and the note drops it
-check(_at.version_restore_note(time.time()) is None,
-      "known gap, not fixed here: with `since` = the stopped turn's assistant row (stored after close-turn) the note is dropped")
+check(_at.version_restore_note(t_before - 1) is None,
+      "this tree's runtime skips the iterate_pin_restore kind (no 「版本選單還原」 sentence for a pin close)")
+
+
+def rt1198_dir():
+    """A runtime whose version_restore_note knows the pin kinds: this tree's, else BLAVE_RT1198_RUNTIME, else the
+    feat/rt-1198 worktree beside this one. None when none is readable."""
+    for d in (os.path.join(ROOT, "runtime"), os.environ.get("BLAVE_RT1198_RUNTIME"),
+              os.path.expanduser("~/blave-wt/ba-rt-1198/runtime")):
+        try:
+            if d and "iterate_pin_restore" in Path(d, "agent_turn.py").read_text(encoding="utf-8"):
+                return d
+        except OSError:
+            pass
+    return None
+
+
+_RT_PROBE = r"""
+import json, os, sqlite3, sys, types
+rt, events, db, sid, t_user, t_asst = sys.argv[1:7]
+os.environ["BLAVE_AGENT_DB"] = db
+sys.modules.setdefault("claude_agent_sdk", types.ModuleType("claude_agent_sdk"))
+sys.path.insert(0, rt)
+import session_store as ss
+import agent_turn as at
+at.VERSION_EVENTS_PATH = events
+conn = ss._conn()
+conn.execute("INSERT INTO turns (session_id, role, content, created_at) VALUES (?, 'user', 'u', ?)", (sid, float(t_user)))
+conn.execute("INSERT INTO turns (session_id, role, content, created_at) VALUES (?, 'assistant', 'a', ?)", (sid, float(t_asst)))
+conn.commit()
+conn.close()
+print(json.dumps({"user": at.version_restore_note(ss.last_turn_at(sid, role="user")),
+                  "any": at.version_restore_note(ss.last_turn_at(sid))}))
+"""
+RT = rt1198_dir()
+if RT is None:
+    print("  SKIP  runtime 1.1.198's version_restore_note: no runtime with the pin kinds found (this tree, "
+          "BLAVE_RT1198_RUNTIME, ~/blave-wt/ba-rt-1198/runtime)")
+else:
+    import subprocess as _sp
+    _db = WS / "probe-session.db"
+    r = _sp.run([sys.executable, "-c", _RT_PROBE, RT, str(EV), str(_db), "s1", str(t_before - 0.5), str(time.time())],
+                cwd=str(WS), env={**os.environ, "BLAVE_AGENT_WORKSPACE": str(WS)}, capture_output=True, text=True, timeout=120)
+    try:
+        notes = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        notes = {}
+    nu = notes.get("user") or ""
+    check(f"「{P4}」放回用戶給的規則 v{r0}(收場前停在 v{r2})" in nu and "先重讀檔案" in nu and "pre-restore.py" in nu
+          and "版本選單" not in nu,
+          f"runtime 1.1.198 ({RT}), real order (user row → close-turn event → assistant row), since = the user row: "
+          "the pin-restore sentence reaches the next turn", (nu[:300], r.stderr[-300:]))
+    check(notes.get("any") is None or P4 not in (notes.get("any") or ""),
+          "…and with since = the assistant row (the old query) it would have been dropped: the user-row since is what fixes it",
+          notes.get("any"))
 check(_at._VERSION_EVENT_NAME_RE.pattern == it._NAME_RE.pattern,
       "pin's name check = the runtime's version-event name check (an event the note drops would be no reminder)")
 import re as _re
@@ -819,6 +867,10 @@ check(cl_keep and int(cl_keep.group(1)) == it.VERSION_EVENTS_KEEP, "VERSION_EVEN
 for i in range(it.VERSION_EVENTS_KEEP + 5):
     it._record_version_event("pad", 1, None, False)
 check(len(events()) == it.VERSION_EVENTS_KEEP, "the events file keeps the newest VERSION_EVENTS_KEEP lines")
+_before = EV.read_text()
+it._record_pin_missed("pin_none", {"rounds": [{"n": None}]})
+it._record_pin_missed("pin_none", {"rounds": []})
+check(EV.read_text() == _before, "iterate_pin_missed is written only with an int round 0 (n None → no line)")
 
 # Stop while round 0 is already current and untouched: nothing moved, no event, no `restored`
 P4b = "pin_stop_noop"
