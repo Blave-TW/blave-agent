@@ -427,6 +427,13 @@ except ValueError as e:
     _err = str(e)
 check(_err is not None and "Either set row_param / col_param" in _err and "_none=0" not in _err,
       f"佔位之外還缺真參數名 → 走原訊息 → {_err!r}")
+try:
+    scan_grid(_df, _one, [0], [0], row_param="_", col_param="_none", fee=0.0005, valid_fn=lambda r, c: True)
+    _err = None
+except Exception as e:  # noqa: BLE001
+    _err = e
+check(type(_err) is ValueError and "Either set row_param / col_param" in str(_err) and "_none=0" not in str(_err),
+      f"兩軸都是佔位名(沒有真參數軸)→ 走原訊息、型別 ValueError → {_err!r}")
 from lib.walk_forward import run_walk_forward
 with tempfile.TemporaryDirectory() as _wd:
     try:
