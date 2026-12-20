@@ -9,7 +9,7 @@ contourpy==1.4.0
 cycler==0.12.1
 fonttools==4.68.0
 h11==0.16.0
-httpcore2==2.16.0
+httpcore2==2.18.1
 httpx2==2.16.0
 idna==3.20
 jsonschema==4.26.0
