@@ -554,10 +554,16 @@ def _guide_ranges(value, top, what):
     """[[start, end], …] — 1-based, inclusive, inside a file of `top` lines."""
     if value is None or value == []:
         return []
-    if not isinstance(value, list) or len(value) > GUIDE_MAX_RANGES:
+    if not isinstance(value, list):
         one = f" (line {value} alone is [[{value}, {value}]])" if _line_no(value) else ""
-        raise ValueError(f"{what}: a list of [start, end] line ranges, at most {GUIDE_MAX_RANGES}{one} "
-                         f"— copy a change's `lines` / `old_lines` from version_changes()")
+        raise ValueError(f"{what}: a list of [start, end] line ranges, at most {GUIDE_MAX_RANGES}, got a "
+                         f"{type(value).__name__}{one} — copy a change's `lines` / `old_lines` from "
+                         f"version_changes()")
+    if len(value) > GUIDE_MAX_RANGES:
+        raise ValueError(f"{what}: {len(value)} ranges, at most {GUIDE_MAX_RANGES} — merge neighbours into "
+                         f"one wider [start, end] (unchanged lines inside it are fine, but a changed line "
+                         f"belongs to the first item listing it, and a later item left with none of its "
+                         f"own is refused), or leave the rest uncovered: they show in `unexplained`")
     for r in value:
         if not (isinstance(r, list) and len(r) == 2 and all(map(_line_no, r))
                 and 1 <= r[0] <= r[1] <= top):

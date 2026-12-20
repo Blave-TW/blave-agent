@@ -392,4 +392,57 @@ _g3 = scan_grid(_df, len, [3], [10], row_param="fast", col_param="slow", fee=0.0
                 valid_fn=lambda r, c: False)
 check(np.isnan(_g3).all(), "沒有要跑的格子 → 不檢查(len 這種內建函式也不會被叫到)")
 
+_OLD_REAL = ("scan_grid: compute_signals_fn(df, f, s) has no argument 'fast', 'slow' — each cell is called as "
+             "compute_signals_fn(data, fast=<row value>, slow=<col value>), the names coming from row_param / "
+             "col_param. Either set row_param / col_param to the function's own argument names, or wrap it so "
+             "those names reach the strategy, e.g. lambda df, fast, slow: s.compute_signals(df, <its name>=fast, "
+             "<its name>=slow)")
+check(_err == _OLD_REAL, f"缺的是真參數名 → 訊息逐字照舊 → {_err!r}")
+
+# ── 單參數掃描漏了吞佔位的 lambda(spec desktop-error-reports-fixes-2026-12-18 §2) ──
+def _one(df, timeout):
+    _calls.append(1)
+    return (df["Close"].rolling(timeout).mean() < df["Close"]).astype(float)
+for _ph in ("_none", "_"):
+    _calls.clear()
+    try:
+        scan_grid(_df, _one, [3, 5], [0], row_param="timeout", col_param=_ph, fee=0.0005,
+                  valid_fn=lambda r, c: True)
+        _err = None
+    except ValueError as e:
+        _err = str(e)
+    check(_err is not None and f"lambda df, timeout, {_ph}=0: s.compute_signals(df, <its name>=timeout)" in _err
+          and "valid_fn=lambda r, c: True" in _err and f"<its name>={_ph}" not in _err and not _calls,
+          f"col_param={_ph!r} 策略不收 → 教吞佔位的 lambda 與 valid_fn、不教把佔位傳進策略 → {_err!r}")
+try:
+    scan_grid(_df, _one, [0], [3, 5], row_param="_none", col_param="timeout", fee=0.0005, valid_fn=lambda r, c: True)
+    _err = None
+except ValueError as e:
+    _err = str(e)
+check(_err is not None and "lambda df, timeout, _none=0:" in _err, f"佔位在列軸也一樣 → {_err!r}")
+try:
+    scan_grid(_df, _one, [3, 5], [0], row_param="window", col_param="_none", fee=0.0005, valid_fn=lambda r, c: True)
+    _err = None
+except ValueError as e:
+    _err = str(e)
+check(_err is not None and "Either set row_param / col_param" in _err and "_none=0" not in _err,
+      f"佔位之外還缺真參數名 → 走原訊息 → {_err!r}")
+try:
+    scan_grid(_df, _one, [0], [0], row_param="_", col_param="_none", fee=0.0005, valid_fn=lambda r, c: True)
+    _err = None
+except Exception as e:  # noqa: BLE001
+    _err = e
+check(type(_err) is ValueError and "Either set row_param / col_param" in str(_err) and "_none=0" not in str(_err),
+      f"兩軸都是佔位名(沒有真參數軸)→ 走原訊息、型別 ValueError → {_err!r}")
+from lib.walk_forward import run_walk_forward
+with tempfile.TemporaryDirectory() as _wd:
+    try:
+        run_walk_forward(_df, _one, [3, 5], [0], _wd, "TIMEOUT", "_", fee=0.0005,
+                         row_kw="timeout", col_kw="_none", valid_fn=lambda r, c: True)
+        _err = None
+    except ValueError as e:
+        _err = str(e)
+check(_err is not None and _err.startswith("run_walk_forward:") and "_none=0" in _err,
+      f"run_walk_forward 共用同一個檢查 → {_err!r}")
+
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)

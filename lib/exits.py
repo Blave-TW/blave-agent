@@ -189,7 +189,8 @@ def apply_exits(signal, df, stop_pct=None, tp_pct=None, trail_pct=None, max_bars
     bars_max = _sides("max_bars", max_bars)
     for v in bars_max:
         if v is not None and not (isinstance(v, (int, np.integer)) and v >= 1):
-            raise ValueError(f"max_bars must be a whole number of bars >= 1, got {v!r}")
+            raise ValueError(f"max_bars must be a whole number of bars >= 1, got {v!r} "
+                             f"(no time exit: max_bars=None)")
     # 0 would re-enter on the exit bar itself — the 2026-09-23 no-op stop
     if cooldown_bars is not None and not (isinstance(cooldown_bars, (int, np.integer))
                                           and not isinstance(cooldown_bars, bool) and cooldown_bars >= 1):

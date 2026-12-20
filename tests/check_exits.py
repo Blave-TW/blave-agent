@@ -103,6 +103,12 @@ for kw in ({}, {"stop_pct": 0}, {"stop_pct": -0.03}, {"tp_pct": 3}, {"max_bars":
     except ValueError:
         ok = kw != {"tp_pct": 3}
     check(ok, f"argument validation: {kw}")
+try:
+    apply_exits(pd.Series([1.0]), pd.DataFrame({"Open": [1.0], "Close": [1.0]}), max_bars=0)
+    _m = None
+except ValueError as e:
+    _m = str(e)
+check(_m is not None and "max_bars=None" in _m, f"max_bars=0 → the message says None means no time exit ({_m!r})")
 
 
 # ── 1b. trigger="intrabar": touches on High / Low, exit still at the next Open,
