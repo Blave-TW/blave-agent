@@ -2610,6 +2610,14 @@ msgstr "{file} has a strategy group, multiplier 1"
 msgid "ctp.chk5"
 msgstr "The “策略” page folder is {dir}"
 
+# 檢查框第 6 項(CTPro 庫存讀錯時前五項都會是對的;稽核 ctpro-check-words-2026-12-19,Wei 裁 A)
+msgid "ctp.chk6"
+msgstr "The account area’s “庫存” (position) matches your account"
+
+# 第 6 項的副行:對不上時的出口(同 ctp.rec6sub)
+msgid "ctp.chk6sub"
+msgstr "If not, don’t press “補” (fill) or “清”; switch back to Blave Direct in Settings › Order Routing"
+
 # 檢查框最後一行(.cf-note;設計 12-14:檢查框裡照留)
 msgid "ctp.chkManual"
 msgstr "Before closing it yourself, turn off “交易進行中” (trading on), or CTPro may reopen it."

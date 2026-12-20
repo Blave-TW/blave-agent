@@ -184,7 +184,7 @@ function trCtproShortRows(r) {
   });
   return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
 }
-// 有自己句子的 ctpro_lag(不是「沒跟上」,不出五項檢查):恢復後對不上、檔案寫不進去、帳本那半的多出曝險提醒(unexplained)與手動平倉改帳(manual_short)
+// 有自己句子的 ctpro_lag(不是「沒跟上」,不出六項檢查):恢復後對不上、檔案寫不進去、帳本那半的多出曝險提醒(unexplained)與手動平倉改帳(manual_short)
 const TR_CTPRO_OWN_WHY = ["recovered_short", "write_failed", "unexplained", "manual_short"];
 // 手動平倉改帳那列的附註,照機器端 lib/ctpro_route.MANUAL_STATES:重新進場只在目標真的寫進檔後才講(稽核 ctpro-b R3-2)
 const TR_CTPRO_MANUAL_NOTE = { lowered: "ctp.evManualNoteLowered", pending: "ctp.evManualNotePending", reentry_held: "ctp.evManualNoteHeld" };   // reentered 另走 evReentered
@@ -522,7 +522,7 @@ function trHaltReasonBase(r, done) {
     const sup = r.daemon && r.daemon.reconciler, alive = !!(r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
     return t(alive ? (trHaltFreeze(r) ? "tr.haltRebindFreeze" : "tr.haltRebind") : "tr.haltRebindOff");
   }
-  /* CTPro 模式(12-07 §2.6):暫停只讓 Blave 不改口數,CTPro 照最後的口數守著、到期前也轉倉;重開那兩句同理。
+  /* CTPro 模式(12-07 §2.6):暫停只讓 Blave 不改口數,CTPro 照最後的口數守著、到期前也換倉;重開那兩句同理。
      口數檔被別的程式改過的 HALT(lib/ctpro_route._trip_tamper,source reconciler):zh 照機器端那五種原句(各自的出口不同),en 一句通用的(待設計) */
   if (trCtpHaltMode(r)) {
     const why = String((r.halt && r.halt.reason) || "");
@@ -2499,15 +2499,15 @@ function trCtproLagList(rep, rows, key) {
 }
 // 不講時長(review-e3 必改 4,Wei 12-14):這句只要讓人去按〔檢查 CTPro〕;一個或好幾個商品都是同一句
 function trCtproLagText(rows) { return t("ctp.lagLine", { list: trCtproLagList(trReport(), rows, "ctp.lagItem") }); }
-// 檢查框(D1 v2 §2.5:五項;12-07 §2.4):開頭講哪幾口還沒到帳上,五項 .pres-todo,最後手動平倉提醒;只有〔關閉〕
+// 檢查框(D1 v2 §2.5;12-07 §2.4;第 6 項 CTPro 庫存 12-20):開頭講哪幾口還沒到帳上,六項 .pres-todo,最後手動平倉提醒;只有〔關閉〕
 function trCtproCheckBox(opener) {
   const rep = TR_BAGS.local.st && TR_BAGS.local.st.report, rows = trCtproLagRows(rep);
   if (!rows.length) return;
   const rt = trCtpRoute(rep) || {}, dir = typeof rt.folder === "string" ? rt.folder : "";
-  const lines = [t("ctp.chkLead", { list: trCtproLagList(rep, rows, "ctp.chkItem") })];   // 好幾個商品也只講一次「看這五項」(review-e3 必改 7)
+  const lines = [t("ctp.chkLead", { list: trCtproLagList(rep, rows, "ctp.chkItem") })];   // 好幾個商品也只講一次「看這六項」(review-e3 必改 7)
   const files = trCtproList(rows.map((e) => "Blave_" + e.symbol));
   const extra = document.createDocumentFragment();
-  extra.appendChild(caplTodo([[t("ctp.chk1")], [t("ctp.chk2")], [t("ctp.chk3")], [t("ctp.chk4", { file: files })], [t("ctp.chk5", { dir })]]));
+  extra.appendChild(caplTodo([[t("ctp.chk1")], [t("ctp.chk2")], [t("ctp.chk3")], [t("ctp.chk4", { file: files })], [t("ctp.chk5", { dir })], [t("ctp.chk6"), t("ctp.chk6sub")]]));
   extra.appendChild(trEl("p", "cf-note", t("ctp.chkManual")));
   confirmBox({ title: t("ctp.checkBtn"), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
 }

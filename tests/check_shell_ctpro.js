@@ -292,10 +292,20 @@ const mkCtx = (brokers, libReady = true) => {
     ok("2 沒跟上那句:好幾個商品同一句,每個商品帶口數(讀不到寫「—」),最後一項前接 listAnd", lt2 === 'ctp.lagLine{"list":"ctp.lagItem{\\"prod\\":\\"tr.txfProd.mxf\\",\\"n\\":\\"—\\"}ctp.listAndctp.lagItem{\\"prod\\":\\"tr.txfProd.tmf\\",\\"n\\":\\"2\\"}"}'
       && !/lagMin|lagLineN/.test(tradeSrc), lt2);
     on.checkBox("opener"); const cb = on.boxes.pop();
-    ok("2 〔檢查 CTPro〕的框:開頭講哪幾口沒到帳、五項(檔名、資料夾照路徑檔)、最後手動平倉提醒、一顆〔關閉〕",
+    ok("2 〔檢查 CTPro〕的框:開頭講哪幾口沒到帳、六項(檔名、資料夾照路徑檔;第 6 項 CTPro 庫存帶對不上的出口)、最後手動平倉提醒、一顆〔關閉〕",
       cb.title === "ctp.checkBtn" && J(cb.lines) === J(['ctp.chkLead{"list":"ctp.chkItem{\\"prod\\":\\"tr.txfProd.tmf\\",\\"n\\":\\"2\\"}"}']) && cb.single === true
-      && J(cb.extra.kids[0].items) === J([["ctp.chk1", null], ["ctp.chk2", null], ["ctp.chk3", null], ['ctp.chk4{"file":"Blave_TMF"}', null], ['ctp.chk5{"dir":"C:\\\\CT"}', null]])
+      && J(cb.extra.kids[0].items) === J([["ctp.chk1", null], ["ctp.chk2", null], ["ctp.chk3", null], ['ctp.chk4{"file":"Blave_TMF"}', null], ['ctp.chk5{"dir":"C:\\\\CT"}', null], ["ctp.chk6", "ctp.chk6sub"]])
       && cb.extra.kids[1].className === "cf-note" && cb.extra.kids[1].text === "ctp.chkManual", cb);
+    { const S6 = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
+      const zhPo = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8"), nums = { 5: "五", 6: "六", 7: "七" };
+      ok("2 …開頭講的項數 = 框裡的項數;第 6 項看 CTPro 的「庫存」,副行叫人別按補／清、改回直接送(同 ctp.rec6sub 的去處)",
+        S6.zh["ctp.chkLead"].includes("看這" + nums[cb.extra.kids[0].items.length] + "項")
+        && S6.zh["ctp.chk6"].includes("「庫存」") && S6.en["ctp.chk6"].includes("“庫存”")
+        && /別按「補」或「清」/.test(S6.zh["ctp.chk6sub"]) && S6.zh["ctp.chk6sub"].endsWith("到設定 › 送單改回 Blave 直接送")
+        && S6.en["ctp.chk6sub"].endsWith("switch back to Blave Direct in Settings › Order Routing"), [S6.zh["ctp.chkLead"], S6.zh["ctp.chk6"], S6.zh["ctp.chk6sub"]]);
+      ok("2 …外殼用「換倉」不用「轉倉」(暫停那三句;跟換倉中、換倉表同一個詞)",
+        !Object.values(S6.zh).some((v) => String(v).includes("轉倉")) && !zhPo.includes("轉倉")
+        && ["ctp.halt", "ctp.stop1", "ctp.haltShort"].every((k) => S6.zh[k].includes("到期前也會換倉"))); }
     let hl = runHead(["capital"], "local", null, R);
     ok("2 頁首:有停用就只講停用(停用 > 沒跟上)", hl.alerts.length === 1 && hl.alerts[0][1] === "ctpro", hl.alerts);
     const R2 = Object.assign({}, R, { order_errors: [lg("TMF", 12)] });

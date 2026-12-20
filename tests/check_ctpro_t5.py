@@ -1078,6 +1078,13 @@ msg, extra = cr.close_row("TMF", 2, "close-all")
 check(extra.get("reason") == "ctpro_lag" and cr.CHECK_WORDS in msg and "停用" in cr.CHECK_WORDS
       and extra.get("exits") == ["recheck", "direct"],
       f"X1 not known off: the lag row, its checks now include the strategy not switched off ({msg})")
+check(cr.CHECK_WORDS.endswith("、帳戶區的「庫存」跟帳上口數一樣（對不上就別按「補」或「清」）"),
+      "X1b the sixth check (Wei: A): CTPro's own 庫存 against the account — when CTPro misreads it the other five look "
+      "fine — and not to press 補 or 清 on a wrong 庫存")
+for src, lots in (("close_symbol", -100), ("close-all", None)):
+    msg, _ = cr.close_row("TMF", lots, src)
+    check(len(msg) <= 200 and cr.CHECK_WORDS in msg and msg.endswith("再按「改由 Blave 直接平」。"),
+          f"X1c ({src}, {lots}) the close row with six checks still fits the 200-character cut, its way out kept ({len(msg)})")
 write_db(REAL_DB)
 cr.check_disabled("capital")
 msg, extra = cr.close_row("TMF", 2, "close-all")
@@ -1155,6 +1162,9 @@ lagpoll(1, T0 + 60 * 22 + 30)
 lr = lag_rows()
 check(sum(1 for r in lr if r.get("p1")) == 1 and sum(1 for r in lr if not r.get("p1")) == 1,
       f"L6 ten open-market minutes behind in the same segment: one P1 row, the P2 kept ({lr})")
+p1e = next((r.get("error", "") for r in lr if r.get("p1")), "")
+check(cr.CHECK_WORDS in p1e and p1e.endswith("，或改回 Blave 直接送單。"),
+      f"L6b the P1 sentence keeps all six checks and its way out under the 200-character cut ({p1e})")
 lagpoll(1, T0 + 60 * 24)
 check(sum(1 for r in lag_rows() if r.get("p1")) == 1, "L7 …and no second P1")
 rc._CTPRO_LAG.clear()               # a restarted reconciler: its rows found on disk, not written again
