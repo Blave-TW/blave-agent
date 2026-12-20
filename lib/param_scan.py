@@ -553,7 +553,8 @@ def scan_until_interior(data, compute_signals_fn, row_vals, col_vals, current=No
     cache, seen = {}, set()
     cache_warmup = None
     scan_s, cells_run = 0.0, 0
-    extensions, path = 0, []
+    extensions, path, grown = 0, [], []
+    names = (scan_kw.get('row_param', 'entry_th'), scan_kw.get('col_param', 'exit_th'))
     while True:
         w = _warmup_bars(warmup, rows, cols)
         if w != cache_warmup:
@@ -561,7 +562,13 @@ def scan_until_interior(data, compute_signals_fn, row_vals, col_vals, current=No
         todo = [(r, c) for r in rows for c in cols
                 if _cell_key(r, c) not in cache and (valid_fn is None or valid_fn(r, c))]
         t1 = time.time()
-        part = scan_grid(data, compute_signals_fn, rows, cols, warmup=w, skip=set(cache), **scan_kw)
+        try:
+            part = scan_grid(data, compute_signals_fn, rows, cols, warmup=w, skip=set(cache), **scan_kw)
+        except ValueError as e:
+            # same object re-raised: its type and traceback (the error report's fingerprint) stay
+            if extensions and type(e) is ValueError and len(e.args) == 1 and isinstance(e.args[0], str):
+                e.args = (f"{e.args[0]} — {_grown_hint(grown, names)}",)
+            raise
         scan_s += time.time() - t1
         cells_run += len(todo)
         grid = np.full((len(rows), len(cols)), np.nan)
@@ -596,19 +603,35 @@ def scan_until_interior(data, compute_signals_fn, row_vals, col_vals, current=No
         if time.time() - started + scan_s / max(cells_run, 1) * pending > budget:
             stop = 'time'
             break
+        old = {0: rows, 1: cols}
+        grown = [(axis, side, new[axis][0] if side == 'lo' else new[axis][-1]) for axis, side in edges
+                 if (new[axis][0] < old[axis][0] if side == 'lo' else new[axis][-1] > old[axis][-1])]
         rows, cols = new[0], new[1]
         extensions += 1
     out = {'grid': grid, 'row_vals': rows, 'col_vals': cols, 'nbr_mean': nbr_mean, 'best_idx': best_idx,
            'best_row': best_row, 'best_col': best_col, 'best_sharpe': best_sharpe, 'edges': edges,
            'interior': not edges, 'stop': stop, 'extensions': extensions, 'evaluated': len(seen),
            'seconds': round(time.time() - started, 1), 'path': path}
-    names = (scan_kw.get('row_param', 'entry_th'), scan_kw.get('col_param', 'exit_th'))
     where = "interior" if not edges else "still on the " + ", ".join(
         f"{names[a]} {s} border" for a, s in edges) + f" (stop: {stop})"
     print(f"Scan: {extensions} extension(s), plateau {names[0]}={best_row}, {names[1]}={best_col} "
           f"nbr Sharpe={best_sharpe:.2f}, {where}; grid {len(rows)}×{len(cols)}; "
           f"parameter sets evaluated in this scan: {len(seen)}; {out['seconds']}s")
     return out
+
+
+def _grown_hint(grown, names):
+    """What the failing extension pass added, per side, and the bound that keeps it out."""
+    out = []
+    for axis, side, end in grown:
+        name, which = names[axis], ('row', 'col')[axis]
+        if side == 'lo':
+            out.append(f"this extension pass grew {name} down to {end}; if {name} cannot go that low, "
+                       f"pass {which}_floor= its lowest valid value (a bar count: {which}_floor=1)")
+        else:
+            out.append(f"this extension pass grew {name} up to {end}; if {name} cannot go that high, "
+                       f"pass {which}_ceil= its highest valid value (a percentile: {which}_ceil=100)")
+    return "; ".join(out) or "this extension pass added cells beyond the axes you gave"
 
 
 def _grid_json(a):
@@ -652,10 +675,17 @@ def _check_kwargs(fn, row_kw, col_kw, names, who):
     missing = [k for k in (row_kw, col_kw) if k not in takes]
     if not missing:
         return
+    head = (f"{who}: compute_signals_fn{sig} has no argument {', '.join(map(repr, missing))} — each cell is "
+            f"called as compute_signals_fn(data, {row_kw}=<row value>, {col_kw}=<col value>), the names "
+            f"coming from {names[0]} / {names[1]}. ")
+    real = [k for k in (row_kw, col_kw) if k not in missing]
+    if real and all(k in ('_none', '_') for k in missing):
+        raise ValueError(
+            head + f"{missing[0]!r} is the one-cell placeholder axis of a single-parameter scan: wrap the "
+            f"strategy in a lambda that swallows it, lambda df, {real[0]}, {missing[0]}=0: "
+            f"s.compute_signals(df, <its name>={real[0]}), and pass valid_fn=lambda r, c: True")
     raise ValueError(
-        f"{who}: compute_signals_fn{sig} has no argument {', '.join(map(repr, missing))} — each cell is "
-        f"called as compute_signals_fn(data, {row_kw}=<row value>, {col_kw}=<col value>), the names "
-        f"coming from {names[0]} / {names[1]}. Either set {names[0]} / {names[1]} to the function's own "
+        head + f"Either set {names[0]} / {names[1]} to the function's own "
         f"argument names, or wrap it so those names reach the strategy, e.g. "
         f"lambda df, {row_kw}, {col_kw}: s.compute_signals(df, <its name>={row_kw}, <its name>={col_kw})")
 

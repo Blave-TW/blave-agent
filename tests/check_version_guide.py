@@ -109,6 +109,12 @@ _msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": [
 check(_msg is not None and "[2, 2]" in _msg, f"lines=[2] → the message shows [2, 2] (got {_msg!r})")
 _msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": 2}])
 check(_msg is not None and "[[2, 2]]" in _msg, f"lines=2 → the message shows [[2, 2]] (got {_msg!r})")
+_msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": (2, 2)}])
+check(_msg is not None and "got a tuple" in _msg and "21 ranges" not in _msg,
+      f"lines=(2, 2) → the message names the type it got (got {_msg!r})")
+_msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": [[2, 2]] * 21}])
+check(_msg is not None and "21 ranges" in _msg and "wider" in _msg and "unexplained" in _msg and "tuple" not in _msg,
+      f"21 ranges → the message gives the count and both ways out (got {_msg!r})")
 # V1 → V2 opcodes: line 2 replaced; lines 4 (STOP_PCT) → 4–5 (VOL_MA, STOP_ATR) replaced
 ATR = {"title": "ATR 週期 10 改 14", "body": "看更長的波動，轉向變少。", "lines": [[2, 2]]}
 VOL = {"title": "加上成交量濾網", "body": "量縮不進場。", "lines": [[4, 4]]}

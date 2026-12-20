@@ -1530,11 +1530,19 @@ def _fetch_bingx_kline_raw(symbol, interval, start, end):
 def fetch_bingx_kline(symbol, interval, start, end):
     """OHLCV for a BingX perpetual, straight from BingX's public API — no key needed.
 
-    `symbol` is the BingX API symbol, NOT the display name shown on the chart:
-    GOLD(XAU)-USDT is `NCCOGOLD2USD-USDT`. Look it up in
+    `symbol` is the BingX API symbol (always with a dash), NOT the dashless SYMBOL the
+    strategy orders with and NOT the display name shown on the chart: BTCUSDT is
+    `BTC-USDT`, GOLD(XAU)-USDT is `NCCOGOLD2USD-USDT`. Look a stock or commodity up in
     `GET /openApi/swap/v3/quote/contracts` (the `symbol` / `displayName` pair).
-    Whatever you pass here must be the same symbol the orders use.
+    Whatever you pass here must be the contract the orders go to.
     """
+    if '-' not in str(symbol):
+        raise ValueError(
+            f"fetch_bingx_kline: got {symbol!r}, but BingX API symbols carry a dash — a coin is "
+            f"BTCUSDT → 'BTC-USDT'. A stock or commodity is not just a dash added (NVDAUSDT is not "
+            f"'NVDA-USDT'): read its `symbol` from GET https://open-api.bingx.com/openApi/swap/v3/quote/"
+            f"contracts (match `displayName`; references/lib.md › fetch_bingx_kline). Keep the "
+            f"strategy's SYMBOL dashless; pass the dashed name here only")
     df = _extend_cache_monthly(
         'bingx_kline', {'symbol': symbol, 'period': interval},
         lambda s, e: _fetch_bingx_kline_raw(symbol, interval, s, e),
