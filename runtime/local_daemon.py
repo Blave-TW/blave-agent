@@ -1688,8 +1688,16 @@ class AccountSupervisors:
                 if sup is None:
                     raise RuntimeError(f"{account}: no reconciler is planned for this account")
                 self._held.discard(account)
-                sup.restart_reconciler(why)
-                return
+                if self.multi() and sup.child_alive():   # already trading: not cut mid-round
+                    sup._wanted = True
+                    return []
+                try:
+                    sup.restart_reconciler(why)
+                except Exception as e:   # the app's 啟動這個帳戶 reads `held: <id> <CODE>` (command_listener)
+                    if not self.multi():
+                        raise
+                    return [(account, _held_code(account, e))]
+                return []
             self._wanted = True
             self._held.clear()
             self._replan.clear()
@@ -2069,6 +2077,7 @@ class Daemon:
             }
             if self.sup.multi():   # one per account; "reconciler" above stays the legacy account's
                 doc["daemon"]["reconcilers"] = self.sup.infos()
+                doc["daemon"]["restart_account"] = True   # restart_reconciler {account} starts that one only (the app sends it then)
             try:
                 doc["daemon"]["reports"] = self.cl.report_activity()
             except Exception as e:   # absent = the app's scheduled update treats it as a report due

@@ -61,7 +61,12 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
       && !argsOk("resume", { account: "okx__a2" }) && argsOk("halt", { account: "okx__a2", reason: "desktop ui" }) && !argsOk("halt", { account: "x y" })
       && argsOk("close_all", {}) && argsOk("close_all", { account: "okx__a2" }) && !argsOk("close_all", { accounts: ["okx__a2"] })
       && argsOk("book_account_confirm", { account: "okx__a2", same: true }) && argsOk("book_account_confirm", { venue: "okx", same: false })
-      && !argsOk("book_account_confirm", { account: "okx__a2", venue: "okx", same: true })); }
+      && !argsOk("book_account_confirm", { account: "okx__a2", venue: "okx", same: true }));
+    t("restart_reconciler 收 {} 或剛好一個合法 account(只起那一支);壞 id、多欄、accounts 陣列都拒",
+      argsOk("restart_reconciler", {}) && argsOk("restart_reconciler", { account: "okx__a2" }) && argsOk("restart_reconciler", { account: "binance" })
+      && !argsOk("restart_reconciler", { account: "../x" }) && !argsOk("restart_reconciler", { account: "OKX" }) && !argsOk("restart_reconciler", { account: 5 })
+      && !argsOk("restart_reconciler", { account: "okx__a2", reason: "x" }) && !argsOk("restart_reconciler", { accounts: ["okx__a2"] })
+      && !argsOk("retest_accounts", { account: "okx__a2" })); }
   t("credentials 只收這一版認得的 key 與值", argsOk("credentials", { env: { PAPER_API_KEY: "paper", PAPER_SECRET_KEY: "paper", PAPER_BOUND_TS: "1789920000" } })
     && !argsOk("credentials", { env: { BINANCE_API_KEY: "x" } }) && !argsOk("credentials", { env: { PAPER_API_KEY: "paper", PATH: "/tmp" } })
     && !argsOk("credentials", { env: {} }) && !argsOk("credentials", { env: { PAPER_API_KEY: "paper" }, extra: 1 }));

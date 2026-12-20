@@ -16123,3 +16123,7 @@ msgstr "其他帳戶的策略在那裡顯示金額 0，實際照常下單。"
 # 多帳戶 F 第四刀:整機啟動框「也會恢復」group label(= workspace_acct_also)
 msgid "macct.also"
 msgstr "也會恢復"
+
+# 多帳戶 F 第六刀:整機暫停框「暫停並關閉部位」講所有帳戶(canon confirm-modal › 暫停框(多帳戶主機);= 網頁 workspace_acct_stop_all_self_freeze_2)
+msgid "macct.stopAllSelf2"
+msgstr "「暫停並關閉部位」只平所有帳戶裡自動下單建立的部位，你手動開的單不動。"

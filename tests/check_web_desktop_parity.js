@@ -1657,4 +1657,15 @@ for (const lang of ["zh", "en"]) {
   ok("多帳戶(設計稽核 M9):帳戶類拒收句一碼一句同網頁 pfAcctRefuse(zh／en;主機→這台電腦、拿掉重新整理頁面;整句換的 " + Object.keys(ACCT_REFUSE_DIFF).length + " 句已登記;電腦版獨有 " + ACCT_REFUSE_DESK_ONLY.length + " 碼)",
     codes.length === 19 && !bad.length && Object.keys(ACCT_REFUSE_PAIRS).every((c) => codes.includes(c)), bad.join(" | ")); }
 
+/* 多帳戶暫停框的字(canon confirm-modal › 暫停框(多帳戶主機)):帳戶範圍拆兩段＋整機「所有帳戶的部位」那句,zh 逐字同網頁。
+   en:macct.stopNamed、macct.stopAllSelf2 照電腦版 tr.stopChoice／tr.stopChoiceSelf 的句型(電腦版整機那組的 en 本來就跟網頁不同),登記成 en 偏離 */
+{ const poP = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
+  const D = { zh: poP(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poP(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
+  const W = { zh: poP(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poP(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
+  const PAIRS = [["macct.stopLead", "workspace_acct_stop_all_self", true], ["macct.stopNamed", "workspace_acct_stop_choice_named", false], ["macct.stopAllSelf2", "workspace_acct_stop_all_self_freeze_2", false]];
+  const bad = [];
+  PAIRS.forEach(([d, w, en]) => (en ? ["zh", "en"] : ["zh"]).forEach((l) => { const dv = l === "zh" ? D.zh[d] : D.en[d], wv = W[l][w]; if (!dv || !wv || dv.replace(/[’]/g, "'") !== wv.replace(/[’]/g, "'")) bad.push(l + " " + d + "=" + JSON.stringify(dv) + " vs " + w + "=" + JSON.stringify(wv)); }));
+  PAIRS.filter((x) => !x[2]).forEach(([d]) => { if (!D.en[d]) bad.push("en 缺 " + d); });
+  ok("多帳戶暫停框:帳戶範圍兩段與整機「所有帳戶」那句 zh 逐字同網頁(en 偏離 2 句已登記)", !bad.length, bad.join(" | ")); }
+
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

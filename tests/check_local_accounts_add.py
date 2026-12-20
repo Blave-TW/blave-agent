@@ -911,6 +911,53 @@ finally:
 check(res3 == "reconciler restarted; held: okx__a7 START_FAILED",
       "R-P3-a the real host: a spawn failing with a sentence is held as START_FAILED", res3)
 rh3.stop_reconciler("test over")
+# restart_reconciler {account} (啟動這個帳戶 whose reconciler is not running): that account only — a held or stopped
+# account beside it stays as it is (the whole-machine start would bring it up too)
+cl._contracts_start_block = lambda account=None: ("CONTRACT_NEEDS_UPDATE: x" if account == "capital__a9" else None)
+rh4 = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: k,
+                            plan=lambda: ("accounts", ["binance", "capital__a9", "okx__a7"], []), owner_of=lambda v: v)
+cl._LOCAL_HOST = rh4
+rh4.replan()
+real_known = cl._known_account
+KNOWN = {"binance", "capital__a9", "okx__a7"}
+
+
+def _known(acct, bound=True):
+    if acct not in KNOWN:
+        raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
+    return {"bound": True}
+
+
+cl._known_account = _known
+SPAWNED.clear()
+REG.clear()
+try:
+    first4 = cl._restart_reconciler({})
+    rh4.stop_reconciler("user", account="okx__a7")
+    n0 = len(SPAWNED)
+    one = cl._restart_reconciler({"account": "okx__a7"})
+    new = SPAWNED[n0:]
+    alive_again = cl._restart_reconciler({"account": "okx__a7"})
+    n1 = len(SPAWNED)
+    held_one = cl._restart_reconciler({"account": "capital__a9"})
+    bad = []
+    for a in ("../x", "OKX", 5, "bybit__a2"):
+        try:
+            cl._restart_reconciler({"account": a})
+            bad.append(("accepted", a))
+        except ValueError:
+            pass
+finally:
+    cl._known_account = real_known
+check(first4 == "reconciler restarted; held: capital__a9 CONTRACT_NEEDS_UPDATE"
+      and [ld.cmdline_accounts(" ".join(c.argv)) for c in new] == [["okx__a7"]] and one == "reconciler restarted",
+      f"RA restart_reconciler {{account}}: only that account's reconciler starts, the held 台指期 one is not tried ({one})")
+check(alive_again == "reconciler restarted" and len(SPAWNED) == n1 and all(c.returncode is None for c in new),
+      "RA …its reconciler already running: not restarted (no terminate, no second spawn)")
+check(held_one == "reconciler restarted; held: capital__a9 CONTRACT_NEEDS_UPDATE" and len(SPAWNED) == n1,
+      f"RA …the account itself cannot start: accepted, `held: <id> <CODE>` as the whole-machine start says it ({held_one})")
+check(bad == [] and REG, f"RA …a bad or unknown id is refused before anything starts {bad}")
+rh4.stop_reconciler("test over")
 ld.subprocess.Popen = real_popen
 cl._contracts_start_block = real_block
 

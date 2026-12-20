@@ -3814,8 +3814,8 @@ function trPendingCheck() {
      暫停時間是機器時鐘;雲端換成伺服器時鐘再比(同 repAfterAck,不加那 20 秒——方向相反,加了就收不到一秒後的暫停) */
   const cs0 = (TR.st && TR.st.cloud) || {}, skew = cloud && cs0.server_time > 0 && cs0.fetched_at > 0 ? cs0.server_time * 1000 - cs0.fetched_at : 0;
   const haltAt = pr.halt && pr.halt.halted && !trHaltByUser(pr.halt) ? trMs(pr.halt.at) : null;
-  const autoHalted = p.want === "running" && typeof p.at === "number" && haltAt != null && haltAt > p.at + skew;
-  if (state === p.want || acctDone || autoHalted) { TR.pending = null; trClearRunIds(TR.reqIds); trAlert(""); }
+  const pst = trPendState(TR.st, p), autoHalted = p.want === "running" && (p.acct ? pst === "auto" : typeof p.at === "number" && haltAt != null && haltAt > p.at + skew);
+  if (pst === p.want || acctDone || autoHalted) { TR.pending = null; trClearRunIds(TR.reqIds); trAlert(""); }
   /* 等到逾時還沒對上。本機:ack 代表指令檔已經落地,沒收斂就是真的失敗,照原本那兩句。
      雲端:ack 只代表機器收下了,沒收斂多半是那份回報還沒送出來——**不可以因為沒收斂就說「沒送到」**
      (規格 §1.3);說了就是叫一個暫停其實已經生效的人去交易所撤 key。一律走「結果不明」。
@@ -4463,12 +4463,18 @@ function trAskStop(opener, acct) {
     // 重開沒停住(C):沒有啟動鈕,「之後按啟動下單」要先更新(audit S1)
     // 凍結時選句只講暫停期間不送單,「暫停並關閉部位」那句另起一行(<選句>2)
     // CTPro 模式(12-07 §2.6):暫停只停改檔、CTPro 照最後的口數守著,怎麼完全停,「暫停並關閉部位」會平掉的口數(照帳上那一欄)
-    lines: (ct ? [t("ctp.stop1"), t("ctp.stop2")].concat(ctRows ? [t("ctp.stop3", { rows: ctRows })] : []) : [t(choice), ...(freeze ? [t(choice + "2")] : [])])
+    lines: (ct ? [t("ctp.stop1"), t("ctp.stop2")].concat(ctRows ? [t("ctp.stop3", { rows: ctRows })] : []) : trStopAllLines(r, choice, freeze))
       .concat([trRestartUnconfirmed(r) ? t("tr.cloud.closeAllWarn2Unconfirmed") : t(trNoAmounts(r) ? "tr.closeAllWarn2Z" : "tr.closeAllWarn2")]),
     ok: t("tr.stopKeep"), onOk: () => trRun("halted", [(S) => trSend(S, "halt", { reason: "desktop ui" })], "halt"),
     // 沒有平倉層的 workspace 不給「看起來成功但沒平」的鈕(同雲端 can_flatten)
     alt: r.can_flatten === true ? { label: t("tr.stopFlat"), danger: true, onOk: () => trRun("halted", [(S) => trSend(S, "close_all", {})], "close_all") } : null,
   }));
+}
+/* 整機暫停框的選句。多帳戶(只平自己那組的機器,真錢):「暫停並關閉部位」講所有帳戶(canon confirm-modal › 暫停框(多帳戶主機);
+   同網頁 allSelf:pfAcctStopAllSelf＋pfAcctStopAllSelfFreeze2,凍結時第二句只在平得了倉時出) */
+function trStopAllLines(r, choice, freeze) {
+  if (trMulti(r) && choice.indexOf("tr.stopChoiceSelf") === 0) return [freeze ? t(choice) : t("macct.stopLead")].concat(!freeze || r.can_flatten === true ? [t("macct.stopAllSelf2")] : []);
+  return [t(choice), ...(freeze ? [t(choice + "2")] : [])];
 }
 // 中文句子裡夾英文名(Binance)前後要空一格;英文句子本來就有空格
 function trPadLatin(name) { return LANG === "zh" && /^[\x20-\x7e]+$/.test(name) ? " " + name + " " : name; }
@@ -4852,7 +4858,7 @@ async function trSaveStart(S, o) {
   S.saveStartOn = true;
   const ctx = delCtx, open = () => !!ctx && delCtx === ctx && !$("del-scrim").hidden, cloud = S.env === "cloud";
   if (ctx) ctx.acted = true;   // 等待中按〔關閉〕不算取消(不叫 spStartClosed):啟動已經在路上
-  S.pending = { want: "running", cmd: o.cmd, at: Date.now(), until: Date.now() + (cloud ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS) };
+  S.pending = { want: "running", cmd: o.cmd, acct: o.acct || null, at: Date.now(), until: Date.now() + (cloud ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS) };
   if (open() && S.pending) { $("del-body").querySelectorAll("input, button, select").forEach((x) => { x.disabled = true; }); $("del-cancel").textContent = t("set.close"); $("del-ok").textContent = t("tr.starting"); delOkBusy(true); }
   const mine = S.pending; trAlert("", null, S); trPaint();
   const run = (async () => {
@@ -4867,7 +4873,7 @@ async function trSaveStart(S, o) {
         // 帳戶範圍(M2):resume／resume_wait {accounts:[id]};機器只清這個帳戶的暫停、踢一輪,起不了沒在跑的那支——它沒在跑才補整機 restart_reconciler(只起沒在跑的,在跑的不動)
         const args = o.acct ? { accounts: [o.acct] } : {};
         res = cloud ? await trSend(S, o.cmd, args) : await trSend(S, o.cmd, args, o.how);
-        if (!cloud && res && res.ok && !trHeldVenue(res) && !trHeldAccts(res) && S.pending === mine && !(o.acct ? trRecRunningAcct(S.st, o.acct) : trRecAll(S.st))) res = await trSend(S, "restart_reconciler", {});   // 多帳戶:有一支沒在跑就補(trRecAll)
+        if (!cloud && res && res.ok && !trHeldVenue(res) && !trHeldAccts(res) && S.pending === mine && !(o.acct ? trRecRunningAcct(S.st, o.acct) : trRecAll(S.st))) res = await trSend(S, "restart_reconciler", trRestartArgs(S.st, o.acct));   // 多帳戶:有一支沒在跑就補(trRecAll);帳戶範圍只起那一支
       }
     } finally { S.saveStartOn = false; }
     return { res, fail, half };
@@ -4880,7 +4886,7 @@ async function trSaveStart(S, o) {
      交給頁首照「啟動中…」繼續等(pending 留著,收斂或逾時由 trPendingCheck 收),原因那一段寫還不確定 */
   const unsure = () => {
     mine.unknown = true; if (open()) delClose(false);
-    if (trExecState(S.st) !== "running") trAlert(t("tr.startUnsure"), "running", S);
+    if (trPendState(S.st, mine) !== "running") trAlert(t("tr.startUnsure"), "running", S);
   };
   if (out === LATE) { if (S.pending === mine) unsure(); else if (open()) delClose(false); trPaint(); return; }   // pending 已被逾時清掉:框也收掉,不停在轉圈
   const { res, half } = out; let fail = out.fail;
@@ -4907,6 +4913,16 @@ async function trSaveStart(S, o) {
   if (part) { trAlert(trHeldPartialText(S.st && S.st.report, part), null, S); S.heldPart = true; }
   trPaint(); trPollSoon(800);
   if (held && S.pending === null) srSay(t("tr.acct.reason", { v: trVenueLabel(trAcctVenue(held), true) }));
+}
+/* 補起對帳器的參數:帳戶範圍、而且 daemon 說它收 {account}(daemon.restart_account)→ 只起那一支,其他沒在跑的帳戶不動;
+   舊 daemon 沒這欄照整機 {}(它只起沒在跑的,在跑的不動) */
+function trRestartArgs(st, acct) { const d = st && st.report && st.report.daemon; return acct && d && d.restart_account === true ? { account: acct } : {}; }
+/* pending 收斂看的狀態:整機看 trExecState;帳戶範圍(啟動這個帳戶)看那個帳戶——整台本來就有別的帳戶在跑,看整機會立刻當成已啟動。
+   那個帳戶在運作中 = "running"、已自動暫停 = "auto",其他照帳戶狀態詞 */
+function trPendState(st, p) {
+  if (!p || !p.acct) return trExecState(st);
+  const r = st && st.report, a = r ? trAcctList(r).find((x) => x.id === p.acct) : null, s = a ? trAcctStateHere(r, a) : null;
+  return s === "run" ? "running" : s;
 }
 /* 帳戶範圍的啟動被帳本確認擋下(機器 _resume_accounts:「held: <id>[,<id>] await book_account_confirm」;整機那種是 trHeldVenue 的 awaits):回 [id] 或 null */
 function trHeldAccts(res) {

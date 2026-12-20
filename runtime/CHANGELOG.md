@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **電腦版多帳戶「啟動這個帳戶」補起對帳器只起那一支(F 第六刀)**:`restart_reconciler {account}`——多帳戶的電腦版只起這個帳戶的對帳器,別的被擋下或沒在跑的帳戶不動(原本外殼補送整機 `{}`,會把沒列在框裡的帳戶一起拉起)。這個帳戶已經在跑不重起;起不來照整機那條回 `reconciler restarted; held: <id> <CODE>`。id 先驗形狀與這台有沒有這個帳戶;單帳戶(或雲端)只收這台唯一那個帳戶、照整機起。daemon 狀態多帶 `daemon.restart_account: true`,外殼看到才送帶帳戶的形狀(舊 runtime 照整機)。測試 `tests/check_local_accounts_add.py` RA 四條。
 - **電腦版多帳戶整機啟動部分成功的 `held: <id> <CODE>`(稽核 desktop-ma-r2 R-P3-a)**:CODE 只收 `^[A-Z][A-Z0-9_]+$`(如 `CONTRACT_NEEDS_UPDATE`);起不來或停不掉那種沒有代碼的英文句一律回 `START_FAILED`,原句寫進 daemon log(帶帳戶 id)。外殼照代碼講句子,不再拿到一段英文。Linux 雲端不經這條。測試 `tests/check_local_accounts_add.py` R-P3-a 三條。
 - **CTPro 暫停中的〔關閉部位〕用擁有者帳戶跑、帳戶規劃不猜 accounts.json(稽核 int025 P2-1／P3-2)**:`ctpro_local._run_close` 照 `_run_lib`,電腦版多帳戶時帶 `BLAVE_ACCOUNT=` 路由那家的 owner 起 `close_symbol`(認它自己的暫停、歸零它自己的帳本);owner 讀不出或不是帳戶 id 回 `REFUSED`(外殼關閉框已有的字樣)、不起;單帳戶照舊不帶。`local_daemon.local_plan` 先問 lib `accounts.check_listed`,`manager/accounts.json` 在但讀不到就 raise、沿用上一份規劃(檔案不存在照舊);舊 lib 沒這支照舊。daemon 起來後第一次規劃就讀不到時不再拿預設的單一對帳器計畫來跑:一支都不起,整機啟動回「no exchange account here can be started」,讀得到之後照常規劃(稽核 int025 P3-A)。測試 `tests/check_local_accounts_add.py`(_run_close 四條)、`tests/check_local_daemon_accounts.py`(local_plan 一條、第一次規劃讀不到三條)。
 - **`ctpro_local.lib_ready` 判法收緊(稽核 ctpro-b R6-2)**:只認行首原樣 `B_READY = True`／`B_READY = False`,全檔只能一行、那一行是 True 才算;多行、docstring 裡一行、別的寫法都當沒好。外殼 `ctproLibReady` 同一判法。測試 `tests/check_ctpro_book.py` A6b、A7c,`tests/check_shell_ctpro.js` 0b。

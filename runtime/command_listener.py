@@ -6872,7 +6872,9 @@ def _restart_reconciler(args):
     Not with no venue bound: there is nothing to reconcile against, and an idle
     daemon's fresh heartbeat would freeze the signals (_signals_frozen).
     An unreadable .env raises: on resume HALT is already lifted, and a success
-    ack with nothing running would leave the page claiming trading is on."""
+    ack with nothing running would leave the page claiming trading is on.
+    args.account: that account's reconciler only (a desktop with several); `held: <id> <CODE>` when it does not start."""
+    acct = _account_arg(args["account"]) if isinstance(args, dict) and "account" in args else None
     if not _bound_venue():
         try:
             open(os.path.join(WORKSPACE, ".env")).close()
@@ -6889,6 +6891,16 @@ def _restart_reconciler(args):
     block = (None if multi_host else _contracts_start_block()) or _routing_block()
     if block:
         raise RuntimeError(block)
+    if acct is not None:
+        if not multi_host:   # one account (or the cloud): the machine's only, as `halt {account}` (_only_account)
+            _only_account(acct)
+        else:
+            # 啟動這個帳戶 whose reconciler is not running: that one only — the other accounts held or not running stay
+            # as they are (a whole-machine start here would bring them up too)
+            _known_account(acct)
+            held = _LOCAL_HOST.restart_reconciler(account=acct) or []
+            _register_reconciler_deployment()
+            return "reconciler restarted" + "".join(f"; held: {a} {code}" for a, code in held)
     if _local_mode():
         if _LOCAL_HOST is None:
             raise RuntimeError("the local daemon is not running")

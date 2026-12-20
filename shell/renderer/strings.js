@@ -5022,6 +5022,7 @@ const STRINGS = {
     "macct.appNote": "The app only shows “{legacy}”.",
     "macct.appNote2": "Strategies on other accounts show 0 there but still trade.",
     "macct.also": "Also resumes",
+    "macct.stopAllSelf2": "“Pause and Close Positions” closes only auto-trading’s positions, on every account; manual ones stay.",
   },
   zh: {
     "cn.h": "連接你的 Agent",
@@ -10040,5 +10041,6 @@ const STRINGS = {
     "macct.appNote": "手機 App 只看得到「{legacy}」。",
     "macct.appNote2": "其他帳戶的策略在那裡顯示金額 0，實際照常下單。",
     "macct.also": "也會恢復",
+    "macct.stopAllSelf2": "「暫停並關閉部位」只平所有帳戶裡自動下單建立的部位，你手動開的單不動。",
   },
 };

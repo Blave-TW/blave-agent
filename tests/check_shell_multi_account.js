@@ -87,7 +87,16 @@ ok("trHeldCodeKey:換合約要更新一句(含 CONTRACT_SWITCH_UNSUPPORTED),其�
 const saveStart = cutF(src, "trSaveStart");
 ok("啟動流程:部分成功照成功收(不走 trHeldVenue 那條)、沒起來的帳戶寫進頁首原因那一段;補 restart_reconciler 看「每一支都在跑」",
   /const part = !fail && trHeldPartial\(res\);\n  if \(part\) \{ trAlert\(trHeldPartialText\(S\.st && S\.st\.report, part\), null, S\); S\.heldPart = true; \}/.test(saveStart)
-  && /!trHeldVenue\(res\) && !trHeldAccts\(res\) && S\.pending === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", \{\}\);/.test(saveStart));
+  && /!trHeldVenue\(res\) && !trHeldAccts\(res\) && S\.pending === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(saveStart));
+{ const P = new Function("trExecState", "trAcctList", "trAcctStateHere", cutF(src, "trPendState") + "; return trPendState;")(() => "running", trAcctList, trAcctStateHere);
+  const RA = new Function(cutF(src, "trRestartArgs") + "; return trRestartArgs;")();
+  const mk = (h2, run2) => ({ alive: true, report: { trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: h2 }], daemon: { restart_account: true, reconcilers: { binance: { running: true }, okx__a2: { running: run2 } } } } });
+  ok("帳戶範圍的啟動等回報(trPendState):看那個帳戶,不看整機——整台在跑、這個帳戶還暫停著／對帳器沒起來就還沒收斂;整機範圍照 trExecState",
+    P(mk({ halted: true, source: "web" }, true), { want: "running" }) === "running" && P(mk({ halted: true, source: "web" }, true), { acct: "okx__a2" }) === "paused"
+    && P(mk({}, false), { acct: "okx__a2" }) === "down" && P(mk({}, true), { acct: "okx__a2" }) === "running" && P(mk({ halted: true, source: "reconciler" }, true), { acct: "okx__a2" }) === "auto"
+    && P(mk({}, true), { acct: "okx__a9" }) === null);
+  ok("補起對帳器的參數(trRestartArgs):帳戶範圍而且 daemon 說收 {account} 才帶;舊 daemon、整機範圍都是 {}",
+    J(RA(mk({}, false), "okx__a2")) === J({ account: "okx__a2" }) && J(RA(mk({}, false), null)) === "{}" && J(RA({ report: { daemon: {} } }, "okx__a2")) === "{}" && J(RA(null, "okx__a2")) === "{}"); }
 { const f = new Function("t", "trHeldCodeKey", "trAcctName", "trVenueLabel", "LANG", cutF(src, "trHeldPartialText") + "; return trHeldPartialText;")(globalThis.t, trHeldCodeKey, trAcctName, (v) => v.toUpperCase(), "zh");
   const r = { trade_accounts: [{ id: "binance", name: "主帳" }, { id: "capital__a9", name: "期貨" }] };
   const x = f(r, [{ id: "capital__a9", code: "CONTRACT_NEEDS_UPDATE" }, { id: "okx__a2", code: "START_FAILED" }, { id: "bybit__a3", code: "START_FAILED" }, { id: "gateio__a4", code: "START_FAILED" }, { id: "bitget__a5", code: "START_FAILED" }]);
@@ -232,8 +241,8 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     trPaintSet() {}, trPaint() {}, trPollSoon() {}, trReport: () => REP.v, t: globalThis.t, trAcctRefuse, TR_ACCT_REFUSE_KEY, TR_ACCT_MAX, trAcctName, trAcctVenue, trAcctList,
     trVenueLabel: (v) => v, trSendError: () => "GENERIC", trAcctNameClean, trTidyZh: (x) => x, trPadLatin: (x) => x, CX_VENUES: { okx: {} },
     trHaltFreeze: () => false, trIsPaper: () => false, trCtpLive: () => null, trCtpHeldText: () => "", trStartPending: () => false, trackFeature() {}, trCloudBox: (o) => o, trNoAmounts: () => false,
-    trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun() {}, trAcctStateHere, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; } };
-  const F = new Function(...Object.keys(env), ["trAcctRefuseText", "trAcctDo", "trAcctRename", "trAskStop", "trAcctStart"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
+    trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun: (...a) => { env.ran = a; }, trAcctStateHere, trMulti, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; } };
+  const F = new Function(...Object.keys(env), ["trAcctRefuseText", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
     + "; return { trAcctDo, trAcctRename, trAskStop, trAcctStart };")(...Object.values(env));
   const A = { id: "okx__a2", name: "副", venue: "okx" };
   PENDING.push((async () => {
@@ -248,6 +257,16 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     b.onOk(); await new Promise((r) => setTimeout(r, 0)); b.alt.onOk(); await new Promise((r) => setTimeout(r, 0));
     ok("…主鈕送 halt {account, reason}、alt 送 close_all {account};按下那一刻就記 macct_pause l_n／l_y", J(sent.slice(1, 3)) === J([["halt", { account: "okx__a2", reason: "desktop ui" }], ["close_all", { account: "okx__a2" }]])
       && J(tracked) === J([["macct_pause", { close: "l_n" }], ["macct_pause", { close: "l_y" }]]));
+    { const n0 = boxes.length, self = Object.assign({}, REP.v, { self_ledger: true });
+      REP.v = self; F.trAskStop(null); const w1 = boxes[n0];
+      REP.v = Object.assign({}, self, { trade_accounts: undefined }); F.trAskStop(null); const w0 = boxes[n0 + 1];
+      REP.v = Object.assign({}, self, { can_flatten: false }); env.trHaltFreeze = () => true;
+      const F2 = new Function(...Object.keys(env), ["trAskStop", "trStopAllLines"].map((n) => cutF(src, n)).join("\n") + "; return { trAskStop };")(...Object.values(env));
+      F2.trAskStop(null); const wf = boxes[n0 + 2]; env.trHaltFreeze = () => false; REP.v = self;
+      ok("整機暫停框(多帳戶、只平自己那組):「暫停並關閉部位」講所有帳戶(canon confirm-modal;= 網頁 allSelf);單帳戶照舊一句;凍結又平不了倉時不出第二句",
+        J(w1.lines) === J(["macct.stopLead", "macct.stopAllSelf2", "tr.closeAllWarn2"]) && w1.title === "tr.stop" && w1.ok === "tr.stopKeep"
+        && J(w0.lines) === J(["tr.stopChoiceSelf", "tr.closeAllWarn2"]) && J(wf.lines) === J(["tr.stopChoiceSelfFreeze", "tr.closeAllWarn2"]), [w1.lines, w0.lines, wf.lines]);
+      boxes.length = n0; }
     F.trAcctStart("OPENER", A);
     // 框本身(計畫句、補齊單、按下時重算、送 resume／resume_wait {accounts}、被 hold 補 restart_reconciler)在 check_shell_start_box.js 跑真的 trAskStart
     ok("啟動這個帳戶沿用整機啟動框(設計稽核 M2):trAskStart 帶帳戶範圍 { id, name },不另開簡化框", J(env.askStart) === J(["OPENER", false, false, null, false, null, null, { id: "okx__a2", name: "副" }]) && boxes.length === 1);

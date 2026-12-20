@@ -168,6 +168,7 @@ function argsOk(cmd, a, trusted) {
   if (cmd === "halt") return keys.every((k) => k === "reason" || k === "account") && (a.reason === undefined || (typeof a.reason === "string" && a.reason.length <= 200))
     && (a.account === undefined || (typeof a.account === "string" && ACCT_ID_RE.test(a.account)));
   if (cmd === "close_all") return keys.length === 0 || (keys.length === 1 && typeof a.account === "string" && ACCT_ID_RE.test(a.account));   // 只平這個帳戶
+  if (cmd === "restart_reconciler") return keys.length === 0 || (keys.length === 1 && typeof a.account === "string" && ACCT_ID_RE.test(a.account));   // 只起這個帳戶那一支(runtime _restart_reconciler)
   // 整份覆寫 state/preferences.md。上限是傳輸天花板(= api agent_command.PREFS_RULES_CEILING / _CHARS_CEILING),
   // 不是介面的 10 × 150:agent 自己寫超過之後,送出「刪掉一條」的那份陣列也要過得了這道。
   // 擋的斷行字元 = Python splitlines 會切開的那組:讀出來的規則裡不可能有,寫進去卻會在機器上多出一行
@@ -246,7 +247,7 @@ function argsOk(cmd, a, trusted) {
     return !!p && typeof p === "object" && !Array.isArray(p) && Object.keys(p).length <= 32 && Object.keys(p).every((k) => k.length >= 1 && k.length <= 64
       && (typeof p[k] === "boolean" || (typeof p[k] === "number" && isFinite(p[k])) || (typeof p[k] === "string" && p[k].length <= 200)));
   }
-  return keys.length === 0;   // restart_reconciler / retest_accounts / manage_cancel:不收參數
+  return keys.length === 0;   // retest_accounts / manage_cancel:不收參數
 }
 function createDaemonHost({ python, script, base, workspace, env, extraEnv = {}, log = () => {}, spawnFn = spawn, lockRetryMs = LOCK_RETRY_MS, lockSettleMs = LOCK_SETTLE_MS,
   platform = process.platform, stopKillMs = STOP_KILL_MS, stopGiveUpMs = STOP_GIVE_UP_MS }) {
