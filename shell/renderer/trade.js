@@ -859,6 +859,8 @@ function trBadStored(m) { return Object.keys(m || {}).filter((k) => { const v = 
 function trCloudListOk(ok, list, stored) { return !!ok && !(Array.isArray(list) && list.length === 0 && Object.keys(stored || {}).length > 0); }
 // request_id 綁內容(S4 §4):同一份內容重送沿用同一顆;內容一變就是新的意圖。key 與順序無關
 function trAmountsKey(m) { return JSON.stringify(Object.keys(m || {}).sort().map((k) => [k, Math.round((Number(m[k]) || 0) * 100)])); }
+// 多帳戶存金額(allocations)的沿用鍵:哪個帳戶＋整份 allocations(別的帳戶那一欄變了也是新內容;api 對重複 id 回 duplicate、不排)
+function trAllocKey(acct, al) { return JSON.stringify([String(acct), Object.keys(al || {}).sort().map((n) => [n, JSON.parse(trAmountsKey(al[n]))])]); }
 // 收斂 / 逾時 / 停機時換掉的 request_id:只限啟動 / 暫停那一組。金額、更新、重啟對帳器各有各的生命週期,不跟著過場走(稽核 #2)
 const TR_RUN_CMDS = ["halt", "close_all", "resume", "resume_wait"];
 function trClearRunIds(ids) { TR_RUN_CMDS.forEach((c) => { delete ids[c]; }); }
@@ -3365,7 +3367,7 @@ function trPollSoon(ms) { clearTimeout(TRP.timer); TRP.timer = setTimeout(trPoll
 function trCloudOwnerCheck(C) {
   const ep = C.st && C.st.cloud ? C.st.cloud.epoch : null;
   if (envCloudKind(C.st) === "signedOut" || (C.epoch != null && ep !== C.epoch)) {
-    C.sent = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.save = null; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
+    C.sent = null; C.sentAcct = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.notAppliedAcct = null; C.save = null; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
     // 上一個人的過場與在途那一趟也不是這個人的:不清的話,B 按的暫停會併進 A 那一趟(trSend 單飛)而根本沒送出(稽核 M2)
     C.pending = null; C.sending = {}; C.cxSaved = null; C.cxPend = null; C.spCx = null; C.spGo = null; C.spErr = null; C.spAdded = null; trAlert("", null, C);
     C.just = { picked: {}, removed: {} };   // 呼吸點 5 分鐘樂觀標記也是上一個人的
@@ -3392,28 +3394,35 @@ function trCtReported(rep, n, list) {
   return trTxfSpec(sym) ? sym : null;
 }
 // 存檔那一刻主機回報的金額(「存之前的值」);讀不到 = null(放行規則退回只看相符與 30 秒)
-function trSentBeforeOf(S) { const a = S && S.st && S.st.report && S.st.report.config && S.st.report.config.amounts; return a && typeof a === "object" ? Object.assign({}, a) : null; }
+// 多帳戶(acct = 存的那個帳戶):比的是那個帳戶那一欄,不是整機 amounts(機器從 allocations 推的加總)
+function trSentBeforeOf(S, acct) {
+  const r = S && S.st && S.st.report, c = r && r.config;
+  if (acct && c && typeof c === "object") return trAllocCol(c, acct, trAcctLegacy(r));
+  const a = c && c.amounts; return a && typeof a === "object" ? Object.assign({}, a) : null;
+}
+// 報告裡跟送出那份同一個口徑的金額:整機 amounts;多帳戶存的那個帳戶那一欄
+function trSentRepOf(rep, acct) { const c = (rep || {}).config; return acct && c && typeof c === "object" ? trAllocCol(c, acct, trAcctLegacy(rep)) : (c || {}).amounts; }
 function trSentCheck(C, now) {
   if (C.saveUnknownAt && now - C.saveUnknownAt > TR_CONFIRM_CLOUD_MS) { delete C.reqIds.amounts; C.saveUnknownAt = 0; }
   // 「主機還沒套用」那一句:金額對上、而且(只換合約那種)合約也真的換過來了才收(稽核:只比金額會在下一輪就被收掉)
   if (C.notApplied) { const rep0 = (C.st || {}).report || {}, nc = C.notAppliedCt;
     const ctOk0 = !nc || Object.keys(nc).every((n) => trCtReported(rep0, n, C.list) === nc[n]);
-    if (trSentSettled(C.notApplied, (rep0.config || {}).amounts, 0, null, ctOk0) === "same") { C.notApplied = null; C.notAppliedCt = null; C.sig.cfg = null; srSay(t("tr.cloud.pendDone")); } }
+    if (trSentSettled(C.notApplied, trSentRepOf(rep0, C.notAppliedAcct), 0, null, ctOk0) === "same") { C.notApplied = null; C.notAppliedCt = null; C.notAppliedAcct = null; C.sig.cfg = null; srSay(t("tr.cloud.pendDone")); } }
   if (!C.sent) return;
-  const amts = (((C.st || {}).report || {}).config || {}).amounts;
+  const amts = trSentRepOf((C.st || {}).report, C.sentAcct);   // 多帳戶:送出的是那個帳戶那一欄,報告也取那一欄比
   /* 報告又是真相:picker 的草稿交回 stored。比的是送出的那一份(不是報告):那一份就是存的時候的草稿,
      主機沒套用(timeout / 別處改了)時也要放掉,表才會照主機上的值畫;存完之後又勾了別的才留著 */
-  const done = () => { const sent = C.sent; C.sent = null; if (C.ct) C.ct.sent = null; if (C.save === "sent") C.save = null; C.sig.cfg = null; if (!trPickDirty(C.picked, sent, trPickKeep("cloud", C.picked, sent, (C.list || []).map((x) => x.name)))) C.picked = null; };
+  const done = () => { const sent = C.sent; C.sent = null; C.sentAcct = null; if (C.ct) C.ct.sent = null; if (C.save === "sent") C.save = null; C.sig.cfg = null; if (!trPickDirty(C.picked, sent, trPickKeep("cloud", C.picked, sent, (C.list || []).map((x) => x.name)))) C.picked = null; };
   if (envCloudKind(C.st) !== "running") { done(); return; }
   const rep = (C.st || {}).report || {}, ctSent = C.ct && C.ct.sent;
   const ctOk = !ctSent || Object.keys(ctSent).every((n) => trCtReported(rep, n, C.list) === ctSent[n]);
   const v = trSentSettled(C.sent, amts, now - (C.sentAt || now), C.sentBefore, ctOk);
   if (v === "wait") return;
   // 30 秒到了還不符:改顯示主機上的值,儲存列那一格講「主機還沒套用」;之後報告對上剛存的那份就收掉那一句
-  const pinned = C.sent, pinnedCt = ctSent ? Object.assign({}, ctSent) : null;
+  const pinned = C.sent, pinnedCt = ctSent ? Object.assign({}, ctSent) : null, pinnedAcct = C.sentAcct || null;
   done();
   if (v === "same") { srSay(t("tr.cloud.pendDone")); return; }
-  if (v === "timeout") { C.notApplied = pinned; C.notAppliedCt = pinnedCt; }   // "changed":別處改了,照主機上的值畫,不講主機還沒套用
+  if (v === "timeout") { C.notApplied = pinned; C.notAppliedCt = pinnedCt; C.notAppliedAcct = pinnedAcct; }   // "changed":別處改了,照主機上的值畫,不講主機還沒套用
   // 兩種都不算存成功:ack 那一刻點的燈收回,側欄改照主機回報畫
   if (C.just) { envJustUndo(C.just, C.sentBefore, pinned); ENV.sig.side = null; }
 }
@@ -3452,9 +3461,9 @@ function trStored() {
   if (acct) return trAllocCol(c, acct, trAcctLegacy(r));
   return c.amounts && typeof c.amounts === "object" ? c.amounts : {};
 }
-/* 策略組合看的帳戶(多帳戶時一次一個;這台電腦這一刀才做,雲端視角照舊看整機):沒選、或選的不在清單 → 原本那個帳戶(清單第一個) */
+/* 策略組合看的帳戶(多帳戶時一次一個;這台電腦與雲端視角同一套,雲端存 allocations 走 trSend):沒選、或選的不在清單 → 原本那個帳戶(清單第一個) */
 function trPoAcct(r) {
-  if (TR.env !== "local" || !trMulti(r)) return null;
+  if (!trMulti(r)) return null;
   const list = trAcctList(r); if (!list.length) return null;
   // 剛新增、回報還沒帶到的那個帳戶照舊選著(不退回原本那個帳戶,程式稽核 P2-2):那一欄全 0,存檔送進新帳戶的 id
   return list.some((a) => a.id === TR.poAcct) || (TR.poAcct && TR.poAcct === TR.poNew) ? TR.poAcct : list[0].id;
@@ -3483,7 +3492,11 @@ function trAmountsEdited() {
   return base ? trDirty(trNames(), base, TR.edits) || Object.keys(TR.bad).length > 0 || trPickDirty(TR.picked, base, trPickKeep(TR.env, TR.picked, base, trListNames())) : false;
 }
 /* 金額表的底稿。雲端存完、報告還沒對上時是送出的那一份(S.sent):報告還是舊的,拿它當底會把剛存的那幾格送回舊值 */
-function trBase() { return TR.env === "cloud" && TR.sent ? TR.sent : trStored(); }
+function trBase() { return TR.env === "cloud" && trSentHere() ? TR.sent : trStored(); }
+/* 雲端存完等回報的那一份是不是現在看的這一欄:多帳戶時記著存的是哪個帳戶(S.sentAcct),等的時候換了帳戶,
+   別的帳戶那一欄不拿它當底、不畫灰、不講「主機還沒套用」(那是另一個帳戶的事) */
+function trSentHere() { return !!TR.sent && (TR.sentAcct || null) === ((typeof trPoAcct === "function" ? trPoAcct(trReport()) : null) || null); }
+function trNotAppliedHere() { return !!TR.notApplied && (TR.notAppliedAcct || null) === ((typeof trPoAcct === "function" ? trPoAcct(trReport()) : null) || null); }
 /* 結束 / 關窗前主行程來問(main.js draftGate,executeJavaScript):兩個視角裡有沒有還沒儲存的策略組合變更——勾選草稿、金額、換合約。
    草稿只在記憶體裡,不另外存(Wei 0.1.26):有就先問一聲再走 */
 function trUnsavedAny() { return Object.keys(TR_BAGS).some((k) => trWith(TR_BAGS[k], trUnsaved)); }
@@ -5296,7 +5309,7 @@ function poPaintCfg() {
   const names = trNames(), stored = trBase(), states = poCfgStates(r);
   // 灰字的時間戳滿 24 小時才帶日期:dead 時快照凍住、app 一直開著,沒有別的資料會變——每一筆失敗的時間戳本身進簽章,跨過那一刻才會重畫
   const now = Date.now(), stamps = (Array.isArray(r.order_errors) ? r.order_errors : []).map((e) => e && typeof e === "object" ? trErrStamp(e.last_at || e.ts, now) : null);
-  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trEquity(), trUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), !!TR.sent, !!TR.notApplied, !!(TR.st && TR.st.alive),
+  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trEquity(), trUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
     trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trVenueId(), r.config, trCfgCxDraft(), trPoAcct(r), TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
@@ -5644,7 +5657,7 @@ function trAmountTable(names, stored, states) {
      拿舊報告當底會蓋掉別處剛改的)、存完要等主機回報才對得上(.pend 記號)、送出走 trSend(單飛 + request_id 沿用)。 */
   // 讀不到金額設定:兩個視角都擋(本機的回報也是 build_report(),amounts 一樣是整份覆蓋)
   const cfgBad = trCfgUnread(trReport());
-  const stale = cloud && (!(TR.st && TR.st.alive) || cfgBad), sentOn = cloud && !!TR.sent;
+  const stale = cloud && (!(TR.st && TR.st.alive) || cfgBad), sentOn = cloud && trSentHere();
   const hidden = cloud ? trHidden(names, stored, trListNames()) : [];
   const gates = ((trReport() || {}).last_reconcile || {}).gates || {};
   const grpCells = {};   // 區標題列的小計格(打字時跟著合計重畫)
@@ -5690,7 +5703,7 @@ function trAmountTable(names, stored, states) {
     // 雲端存完、還沒對上、而且沒再改:只有一句等回報的話,沒有鈕(不出「已儲存 ✓」:這台電腦沒有套用任何東西)
     if (sentOn && !dirty && TR.save !== "failed") { bar.appendChild(trEl("span", "txt", t("tr.cloud.pendAmounts"))); return; }
     // 等了 30 秒主機還沒套用剛存的那份:畫面已改顯示主機上的值,這一格講清楚(套用後自動收掉)
-    if (cloud && TR.notApplied && !dirty && TR.save !== "failed") { bar.appendChild(trEl("span", "txt", t("tr.cloud.notApplied"))); return; }
+    if (cloud && trNotAppliedHere() && !dirty && TR.save !== "failed") { bar.appendChild(trEl("span", "txt", t("tr.cloud.notApplied"))); return; }
     // 存好了、還沒在下單(post-connect-flow 第 4 列):儲存列的位置換成「還沒開始下單／下單已暫停 ·〔到自動下單啟動〕」
     // 過場中(剛按了啟動／暫停)、要確認帳戶、金鑰被拒:自動下單頁的出口不是「啟動下單」,不畫(稽核 audit-post-connect-b)
     const goKey = !dirty && !routeDirty ? trCfgGoKey(cfgBad) : null;
@@ -6558,17 +6571,21 @@ function trCfOpen(o) {
       // 自動儲存沒有框:送出到 ack 之間用戶還能打字。記下送出那一刻的草稿,回來時變了就不清(spec connect-autosave §2-6「存後改表」)
       const draftAt = () => JSON.stringify([S.edits, S.raw || null, S.picked ? [...S.picked].sort() : null, S.ct.edits]), sentDraft = opt.auto ? draftAt() : null;
       // 「存之前的值」在送出前記(ack 回來時手上的回報可能已經是第一步的中間值);分兩步時第一步的值也算「還沒套用完」(同網頁稽核 r5 P1-A)
-      const before = [trSentBeforeOf(S)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
-      let res = null, done = 0;
-      // 多帳戶(這台電腦):送那個帳戶的那一欄,機器自己推 amounts／exchanges;換合約這一刀不跟 allocations 一起送,有待換的先擋
-      const poA = !cloud && S.view === "po" && typeof trPoAcct === "function" ? trWith(S, () => trPoAcct(trReport())) : null;
+      /* 多帳戶(這台電腦與雲端視角):送那個帳戶的那一欄,機器自己推 amounts／exchanges。參數只有 {allocations}(api 電腦版通道 keys 要剛好是它):
+         換合約不跟 allocations 一起送,有待換的先擋;自動儲存的 if_idle 也帶不上,多帳戶不自動存(機器什麼都沒寫,草稿留著,同 RECONCILER_ALIVE 那條) */
+      const poA = S.view === "po" && typeof trPoAcct === "function" ? trWith(S, () => trPoAcct(trReport())) : null;
       if (poA && ctPending) { S.save = "failed"; S.saveErr = t("macct.ctNo"); repaint(); failOut(); return; }
+      if (poA && opt.auto) { S.save = null; S.saveErr = null; repaint(); if (typeof opt.onBusy === "function") opt.onBusy(); return; }
+      const before = [trSentBeforeOf(S, poA)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
+      let res = null, done = 0;
       let sentAl = null;
       for (const step of steps) {
-        if (cloud) { const key = trAmountsKey(step.amounts) + JSON.stringify(step.contracts || null); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
-        if (poA) { sentAl = trWith(S, () => { const rr = trReport(); return trAllocWith((rr || {}).config || {}, poA, trAcctLegacy(rr), step.amounts); }); res = await S.api.tradeSend("amounts", { allocations: sentAl }); }
+        if (poA) sentAl = trWith(S, () => { const rr = trReport(); return trAllocWith((rr || {}).config || {}, poA, trAcctLegacy(rr), step.amounts); });
+        // 雲端 request_id 沿用鍵:多帳戶是帳戶＋整份 allocations,單帳戶是金額＋合約
+        if (cloud) { const key = poA ? trAllocKey(poA, sentAl) : trAmountsKey(step.amounts) + JSON.stringify(step.contracts || null); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
+        if (poA) res = cloud ? await trSend(S, "amounts", { allocations: sentAl }) : await S.api.tradeSend("amounts", { allocations: sentAl });
         else res = cloud ? await trSend(S, "amounts", step) : await S.api.tradeSend("amounts", step);
-        if (poA && res && res.ok && trAllocMulti(sentAl)) trackEvent("macct_alloc", { env: "l" });
+        if (poA && res && res.ok && trAllocMulti(sentAl)) trackEvent("macct_alloc", { env: cloud ? "c" : "l" });
         if (!(res && res.ok)) break;
         done++;
         if (done < steps.length && cloud) delete S.reqIds.amounts;   // 第二步是新內容:不沿用第一步那顆 request_id
@@ -6591,7 +6608,8 @@ function trCfOpen(o) {
       if (res && res.ok && cloud) {
         // ack ok = 主機已經寫進設定檔,不是「已套用」:格子畫送出的值 + .pend,等報告對上(trPoll 裡的 trSentSettled)
         const rc = S.st && S.st.cloud;
-        S.notApplied = null; S.sentBefore = before; S.save = "sent"; S.sent = sending; S.sentAt = Date.now(); S.sentRep = rc && typeof rc.reported_at === "number" ? rc.reported_at : null; clearDrafts(false); S.saveUnknownAt = 0;
+        // 多帳戶:等的是那個帳戶那一欄(含 trAllocWith 補的 0 格,報告那一欄也會有),記著是哪個帳戶(trSentHere、trSentCheck)
+        S.notApplied = null; S.notAppliedAcct = null; S.sentBefore = before; S.save = "sent"; S.sent = poA ? trAllocCol({ allocations: sentAl }, poA, null) : sending; S.sentAcct = poA || null; S.sentAt = Date.now(); S.sentRep = rc && typeof rc.reported_at === "number" ? rc.reported_at : null; clearDrafts(false); S.saveUnknownAt = 0;
         S.ct.sent = ctAll;   // 換算基準(ct.basis)留著:之後再切回來照原本的名目換,不拿取整後的口數
         srSay(t("tr.cloud.pendAmounts"));
       } else if (res && res.ok) {
@@ -7428,7 +7446,7 @@ function trAcctMenuClose(refocus) {
 }
 // 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同 poAcctSwitch);全部只換頁首
 function trSetScope(id) {
-  const S = TR, go = () => { S.scope = id; S.sig.pos = S.sig.assets = S.sig.hist = null; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: id ? "l_one" : "l_all" }); trPaint(); };
+  const S = TR, go = () => { S.scope = id; S.sig.pos = S.sig.assets = S.sig.hist = null; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: S.env === "cloud" ? (id ? "c_one" : "c_all") : (id ? "l_one" : "l_all") }); trPaint(); };
   if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trAcctName(trReport(), trPoAcct(trReport()), (v) => trVenueLabel(v, true)) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
   go();
 }
@@ -7444,12 +7462,9 @@ function trAcctApiOk() {
 }
 // 〔新增帳戶〕出不出:這台電腦照 §5.1;雲端視角照 api 的 multi_account(= 網頁 pfAcctCanAdd,accounts.gate(new=True)),主機要在跑、帳戶數未到上限
 function trAcctCanAdd(r) {
-  if (TR.env === "cloud") return MACCT_CLOUD_ADD && trAcctCanAddCloud(r, TR.st && TR.st.cloud, envCloudKind(TR.st));
+  if (TR.env === "cloud") return trAcctCanAddCloud(r, TR.st && TR.st.cloud, envCloudKind(TR.st));
   return TR.env === "local" && trAcctCanAddLocal(r, trAcctApiOk());
 }
-/* 雲端〔新增帳戶〕先關著:新增成功會跳策略組合存那個帳戶的金額,雲端存 allocations(trPoAcct 雲端分支、trSentSettled 比那一欄、沿用鍵含帳戶)接好才打開,
-   打開時拿掉這個常數(第七刀交回時未接) */
-const MACCT_CLOUD_ADD = false;
 function trAcctCanAddCloud(r, c, kind) {
   const m = c && c.multi_account;
   if (!m || m.can_add !== true || kind !== "running" || !r) return false;
@@ -7583,7 +7598,7 @@ function trAcctConfirm(opener, a) {
 function trAcctKeyOpen(opener, a) {
   cxModalOpen(opener, a ? a.venue : undefined, undefined, a ? { kind: "rekey", a } : { kind: "add" });
 }
-/* 策略組合頁頂的帳戶選單(多帳戶、這台電腦):一次看一個帳戶;有草稿時先問(同網頁 pfPoSwitch)。送 macct_scope */
+/* 策略組合頁頂的帳戶選單(多帳戶,兩個視角):一次看一個帳戶;有草稿時先問(同網頁 pfPoSwitch)。送 macct_scope */
 function poAcctPick(r) {
   const head = $("po-h") && $("po-h").parentNode; if (!head) return;
   let sel = $("po-acct"); const list = trAcctList(r, (v) => trVenueLabel(v, true)), acct = trPoAcct(r);
@@ -7599,7 +7614,7 @@ function poAcctPick(r) {
 function poAcctSwitch(sel) {
   const S = TR, to = sel.value, was = trPoAcct(trReport());
   if (to === was) return;
-  const go = () => { S.poAcct = to; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; trackEvent("macct_scope", { to: "l_one" }); poPaintCfg(); };
+  const go = () => { S.poAcct = to; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; trackEvent("macct_scope", { to: S.env === "cloud" ? "c_one" : "l_one" }); poPaintCfg(); };
   if (!trUnsaved()) { go(); return; }
   sel.value = was;
   const nm = trAcctName(trReport(), was, (v) => trVenueLabel(v, true));

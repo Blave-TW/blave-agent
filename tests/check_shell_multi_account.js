@@ -219,17 +219,53 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只
     J(w) === J({ trend: { binance: 500, okx__a2: 300 }, grid: { okx__a2: 0 }, tw: { binance: 3, okx__a2: 0 }, newb: { okx__a2: 50 } }), w);
   ok("trAllocMulti:兩個以上帳戶有金額才算", trAllocMulti(w) && !trAllocMulti({ a: { binance: 5, okx__a2: 0 } }) && !trAllocMulti({}));
   const sv = cutF(src, "trCfOpen");
-  ok("存檔:多帳戶這台電腦送 {allocations}(那一欄換進去),有待換合約先擋;存完兩個以上帳戶有金額送 macct_alloc;雲端與單帳戶照舊",
-    /const poA = !cloud && S\.view === "po" && typeof trPoAcct === "function" \? trWith\(S, \(\) => trPoAcct\(trReport\(\)\)\) : null;/.test(sv) && /if \(poA && ctPending\) \{ S\.save = "failed"; S\.saveErr = t\("macct\.ctNo"\);/.test(sv)
-    && /res = await S\.api\.tradeSend\("amounts", \{ allocations: sentAl \}\); \}\n\s+else res = cloud \? await trSend\(S, "amounts", step\) : await S\.api\.tradeSend\("amounts", step\);/.test(sv)
-    && /if \(poA && res && res\.ok && trAllocMulti\(sentAl\)\) trackEvent\("macct_alloc", \{ env: "l" \}\);/.test(sv));
+  ok("存檔:多帳戶(這台電腦與雲端視角)送 {allocations}(那一欄換進去),有待換合約先擋、自動儲存不送;雲端走 trSend、沿用鍵是帳戶＋整份 allocations;存完兩個以上帳戶有金額送 macct_alloc l／c;單帳戶照舊",
+    /const poA = S\.view === "po" && typeof trPoAcct === "function" \? trWith\(S, \(\) => trPoAcct\(trReport\(\)\)\) : null;/.test(sv) && /if \(poA && ctPending\) \{ S\.save = "failed"; S\.saveErr = t\("macct\.ctNo"\);/.test(sv)
+    && /if \(poA && opt\.auto\) \{ S\.save = null;[^\n]*opt\.onBusy\(\); return; \}/.test(sv)
+    && sv.indexOf("if (poA && ctPending)") < sv.indexOf("const before = [trSentBeforeOf(S, poA)]") && sv.indexOf("if (poA && opt.auto)") < sv.indexOf("for (const step of steps)")
+    && /const key = poA \? trAllocKey\(poA, sentAl\) : trAmountsKey\(step\.amounts\)/.test(sv) && sv.indexOf("if (poA) sentAl = ") < sv.indexOf("const key = poA ?")
+    && /if \(poA\) res = cloud \? await trSend\(S, "amounts", \{ allocations: sentAl \}\) : await S\.api\.tradeSend\("amounts", \{ allocations: sentAl \}\);\n\s+else res = cloud \? await trSend\(S, "amounts", step\) : await S\.api\.tradeSend\("amounts", step\);/.test(sv)
+    && /if \(poA && res && res\.ok && trAllocMulti\(sentAl\)\) trackEvent\("macct_alloc", \{ env: cloud \? "c" : "l" \}\);/.test(sv)
+    && /S\.sent = poA \? trAllocCol\(\{ allocations: sentAl \}, poA, null\) : sending; S\.sentAcct = poA \|\| null;/.test(sv));
   const T = { env: "local", poAcct: "okx__a2", view: "po" }, r = { trade_accounts: [{ id: "binance" }, { id: "okx__a2" }], config: cfg };
   const f = new Function("TR", "trReport", "trMulti", "trAcctList", "trAllocCol", "trAcctLegacy", cutF(src, "trStored") + cutF(src, "trPoAcct") + "; return { trStored, trPoAcct };")(T, () => r, trMulti, trAcctList, trAllocCol, trAcctLegacy);
   const one = f.trStored(); T.view = "tr"; const whole = f.trStored(); T.view = "po"; T.poAcct = "gone"; const back = f.trPoAcct(r); T.poAcct = T.poNew = "okx__a9"; const fresh = f.trPoAcct(r), freshCol = f.trStored();
-  T.poAcct = "okx__a2"; T.env = "cloud"; const cl = f.trStored(), clA = f.trPoAcct(r);
-  ok("trStored／trPoAcct:只有策略組合頁看選的那個帳戶的那一欄,別頁照舊整機(程式稽核 P2-1);選的不在清單退回原本那個帳戶,剛新增、回報還沒帶到的那個照舊選著、那一欄全 0(P2-2);雲端視角照舊整機",
+  T.poAcct = "okx__a2"; T.env = "cloud"; const cl = f.trStored(), clA = f.trPoAcct(r), clOne = f.trPoAcct({ venues: { binance: {} }, config: { amounts: { a: 1 } } });
+  ok("trStored／trPoAcct:只有策略組合頁看選的那個帳戶的那一欄,別頁照舊整機(程式稽核 P2-1);選的不在清單退回原本那個帳戶,剛新增、回報還沒帶到的那個照舊選著、那一欄全 0(P2-2);雲端視角同一套(F 第八刀:雲端存 allocations 接好),單帳戶 null",
     J(one) === J({ trend: 200, grid: 100, tw: 0 }) && J(whole) === J(cfg.amounts) && back === "binance" && fresh === "okx__a9" && J(freshCol) === J({ trend: 0, grid: 0, tw: 0 })
-    && J(cl) === J(cfg.amounts) && clA === null); }
+    && J(cl) === J({ trend: 200, grid: 100, tw: 0 }) && clA === "okx__a2" && clOne === null); }
+
+// ── F 第八刀:雲端存 allocations 的沿用鍵與收斂(比那個帳戶那一欄)──
+{ const al = { trend: { binance: 500, okx__a2: 300 }, grid: { okx__a2: 0 } };
+  ok("trAllocKey:帳戶＋整份 allocations;順序不同同一把,別的帳戶那一欄變了、存的帳戶不同都是新的一把",
+    trAllocKey("okx__a2", al) === trAllocKey("okx__a2", { grid: { okx__a2: 0 }, trend: { okx__a2: 300, binance: 500 } })
+    && trAllocKey("okx__a2", al) !== trAllocKey("okx__a2", { trend: { binance: 600, okx__a2: 300 }, grid: { okx__a2: 0 } })
+    && trAllocKey("okx__a2", al) !== trAllocKey("binance", al));
+  const cfg0 = { amounts: { trend: 700, grid: 100 }, allocations: { trend: { binance: 500, okx__a2: 200 }, grid: { okx__a2: 100 } } };
+  const sentAl = trAllocWith(cfg0, "okx__a2", "binance", { trend: 300 }), sentCol = trAllocCol({ allocations: sentAl }, "okx__a2", null);
+  const TA2 = [{ id: "binance" }, { id: "okx__a2" }], rep0 = { trade_accounts: TA2, config: cfg0 }, rep1 = { trade_accounts: TA2, config: { amounts: { trend: 800, grid: 0 }, allocations: sentAl } };
+  const F = new Function("trAllocCol", "trAcctLegacy", "TR_CONFIRM_CLOUD_MS", "trCtReported", "trSentSettled", "srSay", "t", "trPickDirty", "trPickKeep", "envCloudKind", "envJustUndo", "ENV",
+    cutF(src, "trSentRepOf") + cutF(src, "trSentBeforeOf") + cutF(src, "trSentCheck") + "; return { trSentRepOf, trSentBeforeOf, trSentCheck };")(
+    trAllocCol, trAcctLegacy, 60000, () => null, trSentSettled, () => {}, globalThis.t, () => false, () => null, () => "running", () => {}, { sig: {} });
+  ok("trSentBeforeOf／trSentRepOf:帶帳戶取那個帳戶那一欄,不帶照整機 amounts",
+    J(F.trSentBeforeOf({ st: { report: rep0 } }, "okx__a2")) === J({ trend: 200, grid: 100 }) && J(F.trSentBeforeOf({ st: { report: rep0 } }, null)) === J(cfg0.amounts)
+    && J(F.trSentRepOf(rep1, "okx__a2")) === J({ trend: 300, grid: 0 }) && J(F.trSentRepOf(rep1, null)) === J(rep1.config.amounts));
+  const bag = (rep, at) => ({ st: { report: rep }, sent: sentCol, sentAcct: "okx__a2", sentAt: at, sentBefore: [F.trSentBeforeOf({ st: { report: rep0 } }, "okx__a2")], save: "sent", reqIds: {}, sig: {}, ct: { sent: null }, list: [] });
+  const w = bag(rep0, 1000); F.trSentCheck(w, 2000);
+  const s1 = bag(rep1, 1000); F.trSentCheck(s1, 2000);
+  const to = bag(rep0, 1000); F.trSentCheck(to, 40000); const toAcct = to.notAppliedAcct, toKept = !!to.notApplied; to.st = { report: rep1 }; F.trSentCheck(to, 41000);
+  ok("雲端存完等回報(trSentCheck,多帳戶):送出的那一欄含 trAllocWith 補的 0 格;報告還是存之前那一欄 = 等;那一欄對上 = 收(整機 amounts 加總是 800 也照收);30 秒沒對上記「主機還沒套用」連同帳戶,之後那一欄對上才收掉",
+    J(sentCol) === J({ trend: 300, grid: 0 }) && w.sent === sentCol && w.save === "sent" && s1.sent === null && s1.sentAcct === null && s1.save === null
+    && toKept && toAcct === "okx__a2" && to.notApplied === null && to.notAppliedAcct === null, [w.sent, s1.sent, toKept, toAcct, to.notApplied]);
+  const T3 = { env: "cloud", sent: sentCol, sentAcct: "okx__a2", notApplied: sentCol, notAppliedAcct: "okx__a2" }; let cur = "okx__a2";
+  const H = new Function("TR", "trPoAcct", "trReport", "trStored", cutF(src, "trSentHere") + cutF(src, "trNotAppliedHere") + cutF(src, "trBase") + "; return { trSentHere, trNotAppliedHere, trBase };")(T3, () => cur, () => ({}), () => "STORED");
+  const here = [H.trSentHere(), H.trNotAppliedHere(), H.trBase()]; cur = "binance"; const away = [H.trSentHere(), H.trNotAppliedHere(), H.trBase()];
+  T3.sentAcct = null; T3.notAppliedAcct = null; cur = null; const single = [H.trSentHere(), H.trNotAppliedHere(), H.trBase()];
+  ok("等回報那一份只管存的那個帳戶(trSentHere／trNotAppliedHere／trBase):看那個帳戶時當底、畫灰、講主機還沒套用;換到別的帳戶照那一欄已存的值,不講;單帳戶照舊",
+    J(here) === J([true, true, sentCol]) && J(away) === J([false, false, "STORED"]) && J(single) === J([true, true, sentCol]), [here, away, single]);
+  const pc = cutF(src, "trAmountTable"), oc = cutF(src, "trCloudOwnerCheck");
+  ok("…儲存列與表格接的是 trSentHere／trNotAppliedHere;換人時連帳戶一起清",
+    /sentOn = cloud && trSentHere\(\);/.test(pc) && /if \(cloud && trNotAppliedHere\(\) && !dirty/.test(pc) && /C\.sentAcct = null;/.test(oc) && /C\.notAppliedAcct = null;/.test(oc)); }
 
 // ── 帳戶類拒收與縮碼 ──
 ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的三個碼也認;認不得 null",
@@ -449,9 +485,12 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   const first = SW.poAcct; SW.dirty = true; sel.value = "binance"; F2(sel); const held = [SW.poAcct, sel.value]; bx2[0].onOk();
   ok("策略組合帳戶選單:沒草稿直接換、記 macct_scope l_one;有草稿先問、選單彈回,按〔丟掉並換帳戶〕才換",
     first === "okx__a2" && J(held) === J(["okx__a2", "okx__a2"]) && bx2[0].title === 'macct.switchTitle{"name":"N:okx__a2"}'  && SW.poAcct === "binance" && sel.value === "binance" && J(tr2) === J([["macct_scope", { to: "l_one" }], ["macct_scope", { to: "l_one" }]]));
+  SW.env = "cloud"; SW.dirty = false; sel.value = "okx__a2"; F2(sel);
+  ok("…雲端視角送 macct_scope c_one(值照 api desktop_telemetry 的 c_*);頂列換範圍同樣分 c_／l_", J(tr2[2]) === J(["macct_scope", { to: "c_one" }])
+    && /trackEvent\("macct_scope", \{ to: S\.env === "cloud" \? \(id \? "c_one" : "c_all"\) : \(id \? "l_one" : "l_all"\) \}\)/.test(cutF(src, "trSetScope")));
   ok("〔新增帳戶〕:這台電腦 trAcctCanAddLocal＋api 名單,雲端視角照 multi_account(trAcctCanAddCloud)", /return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\);/.test(cutF(src, "trAcctCanAdd"))
-    && /if \(TR\.env === "cloud"\) return MACCT_CLOUD_ADD && trAcctCanAddCloud\(r, TR\.st && TR\.st\.cloud, envCloudKind\(TR\.st\)\);/.test(cutF(src, "trAcctCanAdd"))
-    && /const MACCT_CLOUD_ADD = false;/.test(src)   // 雲端存 allocations 接好前不出雲端〔新增帳戶〕(新增成功會跳去存那個帳戶的金額)
+    && /if \(TR\.env === "cloud"\) return trAcctCanAddCloud\(r, TR\.st && TR\.st\.cloud, envCloudKind\(TR\.st\)\);/.test(cutF(src, "trAcctCanAdd"))
+    && !/MACCT_CLOUD_ADD/.test(src)   // 雲端存 allocations 接好(F 第八刀)才拿掉這道
     && /TR_ACCT_API\.ok = !!b && b\.can_add_local === true;/.test(src));
   ok("版型選 list(設計稽核 12-19 §3),只限這台電腦", /const MACCT_SET_LAYOUT = "list";/.test(src)); }
 

@@ -851,7 +851,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       trSentSettled({ a: 1500 }, { a: 1500.004 }, 1000, BF) === "same" && trSentSettled({ a: 1500 }, { a: 900.001 }, 1000, BF) === "wait" && trSentSettled({ a: 1500 }, { a: 900 }, 30000, BF) === "timeout"
       && trSentSettled({ a: 1500 }, { a: 1200 }, 1000, BF) === "changed" && trSentSettled({ a: 1500 }, { a: 900, b: 0 }, 1000, BF) === "changed" && trSentSettled({ a: 1500 }, { a: 1200 }, 1000, null) === "wait");
     ok("changed 不記 notApplied(只有 timeout 才講主機還沒套用);存檔時記下存之前的值(0.1.26 起只剩儲存一條存檔路徑,送出前記)",
-      /if \(v === "timeout"\) \{ C\.notApplied = pinned; C\.notAppliedCt = pinnedCt; \}/.test(src) && (src.match(/S\.sentBefore = before;/g) || []).length === 1 && /trSentSettled\(C\.sent, amts, now - \(C\.sentAt \|\| now\), C\.sentBefore, ctOk\)/.test(src));
+      /if \(v === "timeout"\) \{ C\.notApplied = pinned; C\.notAppliedCt = pinnedCt; C\.notAppliedAcct = pinnedAcct; \}/.test(src) && (src.match(/S\.sentBefore = before;/g) || []).length === 1 && /trSentSettled\(C\.sent, amts, now - \(C\.sentAt \|\| now\), C\.sentBefore, ctOk\)/.test(src));
     // 稽核 P1(同網頁 987321f9):只換合約、口數不變時,金額第一份就相同——回報的合約還是舊的就繼續等,不算套用
     ok("只換合約、口數不變:金額對上但回報合約還是舊的(ctOk false)→ wait,30 秒到了 timeout;合約也對上 → same",
       trSentSettled({ a: 1 }, { a: 1 }, 1000, { a: 1 }, false) === "wait" && trSentSettled({ a: 1 }, { a: 1 }, 30000, { a: 1 }, false) === "timeout" && trSentSettled({ a: 1 }, { a: 1 }, 1000, { a: 1 }, true) === "same"
@@ -859,9 +859,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("S4 §3.2 key 集合不同就不是 same(amounts 整份覆蓋,少一個 key = 移出組合)",
       trSentSettled({ a: 1500 }, { a: 1500, b: 0 }, 1000) === "wait" && trSentSettled({ a: 1500, b: 0 }, { a: 1500 }, 1000) === "wait");
     ok("trSentCheck:timeout 時記 notApplied、儲存列講 tr.cloud.notApplied;之後報告對上剛存的那份就收掉;新的一次儲存清掉",
-      /if \(v === "timeout"\) \{ C\.notApplied = pinned; C\.notAppliedCt = pinnedCt; \}/.test(src) && /if \(cloud && TR\.notApplied && !dirty && TR\.save !== "failed"\) \{ bar\.appendChild\(trEl\("span", "txt", t\("tr\.cloud\.notApplied"\)\)\); return; \}/.test(src)
-      && /if \(trSentSettled\(C\.notApplied, \(rep0\.config \|\| \{\}\)\.amounts, 0, null, ctOk0\) === "same"\)/.test(src) && (src.match(/S\.notApplied = null; S\.sentBefore = before; S\.save = "sent";/g) || []).length === 1
-      && /const before = \[trSentBeforeOf\(S\)\]\.concat\(steps\.slice\(0, -1\)\.map\(\(x\) => Object\.assign\(\{\}, x\.amounts\)\)\);/.test(src));
+      /if \(v === "timeout"\) \{ C\.notApplied = pinned; C\.notAppliedCt = pinnedCt; C\.notAppliedAcct = pinnedAcct; \}/.test(src) && /if \(cloud && trNotAppliedHere\(\) && !dirty && TR\.save !== "failed"\) \{ bar\.appendChild\(trEl\("span", "txt", t\("tr\.cloud\.notApplied"\)\)\); return; \}/.test(src)
+      && /if \(trSentSettled\(C\.notApplied, trSentRepOf\(rep0, C\.notAppliedAcct\), 0, null, ctOk0\) === "same"\)/.test(src) && (src.match(/S\.notApplied = null; S\.notAppliedAcct = null; S\.sentBefore = before; S\.save = "sent";/g) || []).length === 1
+      && /const before = \[trSentBeforeOf\(S, poA\)\]\.concat\(steps\.slice\(0, -1\)\.map\(\(x\) => Object\.assign\(\{\}, x\.amounts\)\)\);/.test(src));
     // 網頁稽核 r5 P1-A:換合約又改口數分兩步送(第一步 a: 4 換算口數＋新合約,第二步 a: 6),回報等於第一步的中間值 → 還在等,不是「別處改過」
     ok("分兩步存:回報 = 第一步的中間值 → wait(不誤判成別處改過);= 存之前的值 → wait;= 最終值 → same;都不是 → changed",
       trSentSettled({ a: 6 }, { a: 4 }, 1000, [{ a: 1 }, { a: 4 }]) === "wait" && trSentSettled({ a: 6 }, { a: 1 }, 1000, [{ a: 1 }, { a: 4 }]) === "wait"
@@ -974,7 +974,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("#2 trPendingCheck 不再整包清 reqIds", !/reqIds = \{\}/.test(fnOf("trPendingCheck")) && (fnOf("trPendingCheck").match(/trClearRunIds\(TR\.reqIds\)/g) || []).length === 3);
     // trSentCheck 的行為:收斂清記號並播一次讀屏、主機停了清掉、逾時不清記號但清 request_id
     let said = []; var srSay = (x) => said.push(x); var envCloudKind = (st) => st.kind; var t = (k) => k;
-    eval(tsrc.match(/const TR_CONFIRM_CLOUD_MS = \d+;/)[0].replace("const", "var")); eval(fnOf("trSentCheck"));
+    eval(tsrc.match(/const TR_CONFIRM_CLOUD_MS = \d+;/)[0].replace("const", "var")); eval(fnOf("trSentRepOf")); eval(fnOf("trSentCheck"));
     const bag = (o) => Object.assign({ sent: { a: 1500 }, sentRep: 1e9, save: "sent", saveUnknownAt: 0, reqIds: { amounts: "R" }, sig: {},
       st: { kind: "running", cloud: { reported_at: null }, report: { config: { amounts: { a: 900 } } } } }, o);
     let C = bag(); trSentCheck(C, 1e12 + 1e9);
@@ -1772,7 +1772,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       vm.createContext(ctx2);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var "), ctx2);
       // fnS 切到下一個 function 為止,所以 trAmountsPending 那一段本身就帶著 TR_PEND_SLOW_MS(不另外宣告)
-      vm.runInContext([fnS("trReport"), fnS("trStored"), fnS("trBase"), fnS("trNamesOf"), fnS("trNames"), fnS("trListNames"), fnS("trAmountsPending"), fnS("trPendKey"), fnS("trAmountsEdited")].join("\n"), ctx2);
+      vm.runInContext([fnS("trReport"), fnS("trStored"), fnS("trBase"), fnS("trSentHere"), fnS("trNotAppliedHere"), fnS("trNamesOf"), fnS("trNames"), fnS("trListNames"), fnS("trAmountsPending"), fnS("trPendKey"), fnS("trAmountsEdited")].join("\n"), ctx2);
       const ZV = "var ask = false; var r = trReport(); " + (src.match(/^ {2}const zv = ask \? .+$/m) || [""])[0].trim().replace(/^const /, "var ");
       const PEND = (src.match(/^ {2}const pend = .+$/m) || [""])[0].trim().replace(/^const /, "var ");
       const rp = (amounts, o2) => ({ venues: V, halt: {}, reconciler: { alive: false, heartbeat_at: 100 },
@@ -1821,7 +1821,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("§2 門檻不得低於常態(約 5 秒)的三倍", TR_PEND_SLOW_MS >= 3 * 5000);
       ok("§2 沒在等的時候兩句都不出(本機、失敗、沒送過)", trPendKey({ env: "local", sent: { a: 1 }, sentAt: T1 }, T1 + 9e6) === null
         && trPendKey({ env: "cloud", sent: { a: 1 }, save: "failed", sentAt: T1 }, T1 + 9e6) === null && trPendKey({ env: "cloud", sent: null }, T1) === null);
-      ok("§2 送出時間有記下來(沒有它就永遠升不了級)", /S\.sent = sending; S\.sentAt = Date\.now\(\);/.test(src) && /sent: null, sentAt: 0,/.test(src)); }
+      ok("§2 送出時間有記下來(沒有它就永遠升不了級)", /S\.sent = poA \? trAllocCol\(\{ allocations: sentAl \}, poA, null\) : sending; S\.sentAcct = poA \|\| null; S\.sentAt = Date\.now\(\);/.test(src) && /sent: null, sentAt: 0,/.test(src)); }
     // 送出中那一態怎麼算:只有雲端、而且存檔沒失敗
     // trAmountsPending 讀袋子(不在純邏輯區):從原文切出來跑
     eval(fnS("trAmountsPending").replace(/^function /, "var trAmountsPending = function "));
@@ -2298,7 +2298,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
     const ctx = vm.createContext({ document: { createElement: node, createElementNS: (_ns, tag) => node(tag), createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console, $: () => null, t: (k) => k, LANG: "zh", envHeadState: () => "running", trKeyBad: () => false });
     const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
-    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0; var trCtpCells = () => {};   // CTPro 送單的格子另由 check_shell_ctpro.js 驗\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trReport", "trContracts", "trStored", "trBase", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map(cutF).join("\n"), ctx);
+    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0; var trCtpCells = () => {};   // CTPro 送單的格子另由 check_shell_ctpro.js 驗\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trReport", "trContracts", "trStored", "trBase", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map(cutF).join("\n"), ctx);
     const bag = (env, o) => ({ env, list: L, listLoaded: true, picked: null, sent: null, save: null, edits: {}, bad: {}, st: { alive: true, report: { config: { amounts: { a_old: 100, gone: 50, z0: 0 } } } }, ...o });
     const names = (b) => { ctx.TR = b; return vm.runInContext("TR = this.TR; trNames()", ctx); };
     ok("trNames(這台電腦):picked null = 已存的 key(含清單找不到的 gone,不含只回測過的 b_new);勾了就是勾的那一份", J(names(bag("local"))) === J(["a_old", "gone", "z0"])
@@ -2520,7 +2520,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), LANG: "zh", PAPER: "paper", CX_VENUES: { okx: { label: "OKX" }, binance: { label: "Binance" } }, srSay() {}, trIsPaper: () => false, trUnit: () => "USDT", trEquity: () => null, trMoneyInto() {}, envHeadState: () => "running", trKeyBad: () => false });
       const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
       vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0; var trCtpCells = () => {};   // CTPro 送單的格子另由 check_shell_ctpro.js 驗\n"
-        + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trReport", "trContracts", "trStored", "trBase", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums", "trVenueKind"].map(cutF).join("\n"), ctx);
+        + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trReport", "trContracts", "trStored", "trBase", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums", "trVenueKind"].map(cutF).join("\n"), ctx);
       const venuesOf = (id) => ({ [id]: { credentials: true, pair: true, order: true, account: true } });
       const bag = (venue, amounts, o) => ({ env: "local", list: L, listLoaded: true, picked: null, sent: null, save: null, edits: {}, bad: {}, st: { alive: true, report: Object.assign({ venues: venuesOf(venue), config: { amounts } }, STALE) }, ...o });
       const paint = (b, states) => { ctx.TR = b; const all = flat(vm.runInContext("TR = this.TR; trAmountTable(trNames(), trBase(), this.STATES)", Object.assign(ctx, { STATES: states || {} })));
