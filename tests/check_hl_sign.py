@@ -501,6 +501,26 @@ t("⑥ sign_action reads the key once: the verified key is the one that signs",
 hl_sign._post_info, hl_sign.ecdsa_raw_sign = orig_post, orig_sign
 hl_sign._verified.clear()
 
+# signer_address (spec §3.7, for the order lib): the marker's address, lowercased, with no key and no request;
+# a plain key gives its own address; anything else is a format refusal
+_calls = []
+hl_sign._post_info = lambda *a, **k: _calls.append(a) or {}
+t("signer_address: vault marker → its address lowercased, no request",
+  hl_sign.signer_address({"HYPERLIQUID_SECRET_KEY": "vault:" + AGENT.upper().replace("0X", "0x")}) == AGENT.lower()
+  and not _calls)
+t("signer_address: plain key → the key's own address", hl_sign.signer_address(env()) == AGENT.lower() and not _calls)
+for bad in (None, "", "vault:", "vault:0x" + "1" * 39, "vault:0x" + "1" * 41, " vault:" + AGENT, "VAULT:" + AGENT,
+            "0x" + "0" * 64, "0x" + "f" * 64, "0x" + "1" * 63, AGENT):
+    t(f"signer_address refuses {str(bad)[:20]!r}…",
+      isinstance(raises(lambda b=bad: hl_sign.signer_address({"HYPERLIQUID_SECRET_KEY": b}), hl_sign.HlKeyRefused),
+                 hl_sign.HlKeyRefused))
+try:
+    hl_sign.signer_address({"HYPERLIQUID_SECRET_KEY": "0x" + "f" * 64})
+except hl_sign.HlKeyRefused as e:
+    t("signer_address's refusal carries no key text", "f" * 16 not in str(e))
+t("signer_address never asked the network", not _calls)
+hl_sign._post_info = orig_post
+
 # ---------- ⑦ standard library only, no user-signed code, copies unchanged ----------
 STDLIB_OK = {"__future__", "decimal", "hashlib", "hmac", "json", "re", "urllib", "collections", "typing"}
 tree = ast.parse(SRC)

@@ -742,6 +742,27 @@ def _read_env(env):
     return main.lower(), key_bytes
 
 
+VAULT_PREFIX = "vault:"
+_VAULT_MARK_RE = re.compile(r"vault:(0x[0-9a-fA-F]{40})")
+
+
+def signer_address(env):
+    """The lowercase API wallet address that signs for this env, without touching the private key (spec §3.7):
+    HYPERLIQUID_SECRET_KEY is the credential-store marker vault:0x<40 hex> → that address. A plain 0x + 64 hex key
+    (hand-written .env, an old bind) → the address derived from it; signing it is still refused. Anything else →
+    HlKeyRefused (format). The order lib keys its nonce lock and parked-order checks on this, never on the key."""
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if m:
+        return m.group(1).lower()
+    if not (isinstance(key, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", key)):
+        raise HlKeyRefused(FORMAT_MSG)
+    key_bytes = bytes.fromhex(key[2:])
+    if not 0 < int.from_bytes(key_bytes, "big") < N:
+        raise HlKeyRefused(FORMAT_MSG)
+    return _agent_address(key_bytes)
+
+
 def _post_info(url, payload, timeout):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
