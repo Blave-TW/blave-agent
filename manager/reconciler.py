@@ -1153,7 +1153,7 @@ def _ctpro_reentered(venue, root, book, target):
 
 def _ctpro_manual_short(venue, root, book, held, row):
     """After the write-off of a short with nothing in flight (most often closed by hand): CTPro's file comes down with
-    the book, and one P2 row says what happened — no 補, no five checks (code-auditor ctpro-b B1). Its sentence follows
+    the book, and one P2 row says what happened — no 補, no six checks (code-auditor ctpro-b B1). Its sentence follows
     what really happened (R3-2): lowered; pending while the file cannot come down (HALT, a held file — every read
     retries, R2-4); reentered only once the strategy's target landed in the file (_ctpro_place, Wei 12-18: re-entry
     as the direct path does); reentry_held when a gate refused that target."""

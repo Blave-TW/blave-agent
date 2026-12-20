@@ -1470,7 +1470,7 @@ MANUAL_STATES = ("lowered", "pending", "reentered", "reentry_held")
 
 def manual_short_words(venue, root, book, held, state="lowered", target=None, en=False):
     """The P2 row when the account held less than the book with nothing in flight (most often closed by hand; code-auditor
-    ctpro-b B1, R3-2) — no 補, no five checks. `state`: lowered (book and CTPro's file at the account), pending (the file
+    ctpro-b B1, R3-2) — no 補, no six checks. `state`: lowered (book and CTPro's file at the account), pending (the file
     could not come down yet — HALT, a held file — Blave retries every read), reentered (the strategy's target landed in
     the file after it: re-entering), reentry_held (that target was refused by a gate)."""
     name = {VENUES[0]: "群益", VENUES[1]: "統一", VENUES[2]: "永豐"}.get(venue, venue)
@@ -1700,7 +1700,7 @@ def close_row(root, still, source):
     off = (watch.get("off") if isinstance(watch, dict) else None) or {}
     name = signal_name(root)
     if isinstance(off, dict) and name in off:
-        # CTPro switched the strategy off (check_disabled): the five checks would all look fine on its screen
+        # CTPro switched the strategy off (check_disabled): the six checks would all look fine on its screen
         note = (off.get(name) or {}).get("note") if isinstance(off.get(name), dict) else ""
         msg = f"{source}: 已請 CTPro 把 {root} 平掉，{held}。" + DISABLED_CLOSE_WORDS.format(
             name=name, why=f"（{note}）" if note else "")
