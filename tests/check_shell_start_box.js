@@ -35,6 +35,10 @@ Object.defineProperty(El.prototype, "id", { get() { return this._id; }, set(v) {
 // 可控的時鐘:armAt(重畫後 600ms 內不算)要能往前撥
 let CLOCK = 1_800_000_000_000; class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [CLOCK])); } static now() { return CLOCK; } }
 
+// 整機多帳戶那幾支真的(改名 REAL_*,不蓋掉 world 給的假的;trCatchPlan、trLensRun、trReport 照 world 的)
+const REAL_NAMES = ["trCatchWhole", "trWholeEach", "trWholeAmounts", "trAlsoResumes", "trCatchRowsNode", "trAcctLens", "trAcctList", "trWholeStartIn", "trAcctWholeLifts", "trAllocCol", "trAllocNames", "trAcctLegacy", "trAcctNameClean", "trAcctVenue", "trAcctSeq", "trAcctName"];
+const REAL_SRC = (REAL_NAMES.map((n) => fn(trade, n)).join("\n") + "\n" + ["TR_ACCT_SCOPED_RE", "TR_ACCT_KEPT_SRC", "TR_ACCT_AUTO_SRC"].map((c) => (new RegExp("^const " + c + " = [^\\n]*", "m").exec(trade) || [""])[0]).join("\n"))
+  .replace(new RegExp("\\b(" + REAL_NAMES.join("|") + ")\\b", "g"), "REAL_$1").replace(/\b(TR_ACCT_SCOPED_RE|TR_ACCT_KEPT_SRC|TR_ACCT_AUTO_SRC)\b/g, "REAL_$1");
 function world(o) {
   const sent = [], store = Object.assign({}, o.store);
   const report = Object.assign({ can_wait_start: true, self_ledger: true }, o.report);
@@ -53,9 +57,11 @@ function world(o) {
     trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.money === "paper" ? "paper" : o.money ? "binance" : null), trVenueLabel: (id) => id || "", 
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
     trPlanLine: (m) => { const v = typeof o.plan === "function" ? o.plan(m, env.asSaved) : o.plan; return Array.isArray(v) ? v : v ? [v] : []; },   // 計畫句回要放進框的幾行(spec display-ccy §4.6;真的那支在 check_shell_display_ccy_amounts.js 驗)
-    asSaved: false, trAsSaved: (f) => { const was = env.asSaved; env.asSaved = true; try { return f(); } finally { env.asSaved = was; } }, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : typeof env.catchPlan === "function" ? env.catchPlan(r) : env.catchPlan), trCatchWhole: (r) => env.trCatchPlan(r), trAlsoResumes: () => null, trCatchRowsNode: () => null, trWholeEach: () => null /* 單帳戶 = 整機照舊;逐帳戶那支在 check_shell_portfolio.js 跑真的 */, trWholeAmounts: () => env.trStored(),
+    asSaved: false, trAsSaved: (f) => { const was = env.asSaved; env.asSaved = true; try { return f(); } finally { env.asSaved = was; } }, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : typeof env.catchPlan === "function" ? env.catchPlan(r) : env.catchPlan), // 整機多帳戶(o.whole):這五支換成真的(REAL_*,下面從原文切出來改名;單帳戶照舊)
+    trCatchWhole: (r) => (o.whole ? env.M.REAL_trCatchWhole(r) : env.trCatchPlan(r)), trAlsoResumes: (r) => (o.whole ? env.M.REAL_trAlsoResumes(r) : null), trCatchRowsNode: (w) => (o.whole ? env.M.REAL_trCatchRowsNode(w) : null),
+    trWholeEach: (r, f) => (o.whole ? env.M.REAL_trWholeEach(r, f) : null), trWholeAmounts: (r) => (o.whole ? env.M.REAL_trWholeAmounts(r) : env.trStored()),
     // 帳戶範圍(M2):真的 trLensRun 換 TR.st.report;視圖由 o.lens(r, id) 給(真的 trAcctLens 在 check_shell_multi_account.js 驗)
-    trAcctLens: (r, id) => (o.lens ? o.lens(r, id) : r) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
+    trAcctLens: (r, id) => (o.lens ? o.lens(r, id) : r) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: (r) => (typeof o.fresh === "function" ? o.fresh(r) : o.fresh !== false), trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
     trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, trRecAll: () => !!o.recRunning, trHeldPartial: new Function("TR_ACCT_ID_RE", fn(trade, "trHeldPartial") + "\nreturn trHeldPartial;")(/^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/), trHeldPartialText: (r, part) => "held:" + part.map((x) => x.id + " " + x.code).join(","), trMulti: new Function(fn(trade, "trMulti") + "\nreturn trMulti;")(), lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
     trSend: (S, cmd, args, how) => { sent.push(cmd); env.args.push(args === undefined ? null : args); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
     // 真的 trRun 依序跑每一步、前一步沒成功就停;這裡只留這一條(過場態、紅字不在這支測試的範圍)
@@ -73,9 +79,9 @@ function world(o) {
   };
   const names = Object.keys(env);
   const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "btnBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trBookReset")}\n${fn(trade, "trStartKeepToDetails")}\n${fn(trade, "trReuseTotals")}\n${fn(trade, "trLotsKey")}\n${(trade.match(/^const TR_ZONE_LOTS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
-${fn(trade, "trLensRun")}\n${fn(trade, "trHeldAccts")}\n${fn(trade, "trRecRunningAcct")}\nconst TR_ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/;\n
-    const click = ${okClick};\n return { trAskSaveStart, trAskStart, trStartNotes, trStartReadRefresh, trStartWaitOn, trPosUnread, trPosUnknown, delClose, click, ctx: () => delCtx };`;
-  const M = new Function(...names, body)(...names.map((k) => env[k]));
+${fn(trade, "trLensRun")}\n${REAL_SRC}\n${fn(trade, "trHeldAccts")}\n${fn(trade, "trRecRunningAcct")}\nconst TR_ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/;\n
+    const click = ${okClick};\n return { ${REAL_NAMES.map((n) => "REAL_" + n).join(", ")}, trAskSaveStart, trAskStart, trStartNotes, trStartReadRefresh, trStartWaitOn, trPosUnread, trPosUnknown, delClose, click, ctx: () => delCtx };`;
+  const M = new Function(...names, body)(...names.map((k) => env[k])); env.M = M;
   env.unread = M.trPosUnknown;
   Object.keys(ids).forEach((k) => delete ids[k]);
   $("del-scrim").hidden = true;
@@ -785,6 +791,30 @@ async function snapRun() {
         w.open() && $("del-title").textContent === 'macct.startTitle {"name":"副"}' && w.okb.disabled === true && w.body.kids.some((k) => k.textContent === "tr.startOffNoAmt") && !w.body.all().some((n) => n.cls.has("cf-tail")) && w.sent.length === 0); }
     { const w = world({ money: "real", zoff: true });
       ok("…整機框沒金額照舊:第一次不開框(頁首鈕停用擋著)", !w.open()); }
+    /* P1-4 整機框(多帳戶):trCatchWhole／trWholeEach／trWholeAmounts／trAlsoResumes／trCatchRowsNode 用真的、跑在真的 trAskStart 裡 */
+    { const P1 = { text: "t1", bare: "b1", n: 1, key: "k1", items: [{ k: "+BTCUSDT", q: 100, exact: false }], rows: [{ side: "買進", sym: " BTC", n: "100" }] };
+      const p2 = (q) => ({ text: "t2", bare: "b2", n: 1, key: "k2", items: [{ k: "-ETHUSDT", q, exact: false }], rows: [{ side: "賣出", sym: " ETH", n: String(q) }] });
+      const cur = { a2: p2(4) }, M0 = {};
+      const mkw = (x) => world(Object.assign({ money: "real", t: (k, v) => (k === "tr.opt.catchWillMore" ? v.side + v.sym + " " + v.n : k + (v ? " " + JSON.stringify(v) : "")), fresh: true, whole: true, recRunning: true,
+        lens: (r, id) => M0.M.REAL_trAcctLens(r, id), plan: (m) => "PLAN:" + JSON.stringify(m),
+        catch: (r) => (r.__acct === "binance" ? P1 : r.__acct === "okx__a2" ? cur.a2 : r.__acct ? null : { text: "WHOLE", bare: "WHOLE", n: 1, key: "", items: [{ k: "x", q: 1, exact: false }] }),
+        report: { config: { amounts: { btc: 500 }, allocations: { btc: { binance: 500, okx__a2: 300 } } }, trade_accounts: [{ id: "binance", name: "主", bound: true, halt: {} },
+          { id: "okx__a2", name: "副", bound: true, halt: { halted: true, source: "reconciler", at: 3 } }] } }, x || {}));
+      // lens 要用同一個 world 的 REAL_trAcctLens:先建一個拿 M,再建正式那個(兩個 world 的原文相同)
+      M0.M = world({ money: "real" }).M;
+      const w = mkw(), o = w.opts, l = o[0] && o[0].l, also = w.body.all().find((n) => n.cls.has("acct-also"));
+      ok("P1-4 整機框(多帳戶,真的逐帳戶那幾支):補齊單一筆一列帶帳戶名(主／副)、說明那句不重複;選項下面「也會恢復」列出自動暫停的副;計畫句金額兩欄加總",
+        !!l && l.cls.has("cf-ords") && /主/.test(l.textContent) && /副/.test(l.textContent) && /買進 BTC 100/.test(l.textContent) && /賣出 ETH 4/.test(l.textContent) && !o[0].d.textContent
+        && !!also && /macct\.also/.test(also.textContent) && /副/.test(also.textContent) && w.body.kids.some((k) => k.textContent === 'PLAN:{"btc":800}'),
+        [l && l.textContent, also && also.textContent, w.body.kids.map((k) => k.textContent).slice(0, 2)]);
+      await w.press(); await new Promise((r) => setTimeout(r, 5));
+      ok("…按下補齊:送整機 resume {}(不帶 accounts)", J(w.sent) === J(["resume"]) && J(w.env.args) === J([{}]), [w.sent, w.env.args]);
+      const w2 = mkw(); cur.a2 = p2(9); await w2.press(); await new Promise((r) => setTimeout(r, 5));
+      cur.a2 = p2(4); const w3 = mkw({ fresh: (r) => r.__acct !== "okx__a2", stranded: 1 });
+      ok("…資料夠新要每個帳戶都夠新(副的舊了 → 預選等新訊號);等新訊號會留著的部位逐帳戶加總(各 1 → 2)",
+        w3.opts[1].input.checked === true && w3.opts[0].input.checked === false && !!w3.opts[1].w && w3.opts[1].w.textContent === 'tr.opt.waitStranded {"n":2}', [w3.opts.map((x) => x.input.checked), w3.opts[1].w && w3.opts[1].w.textContent]);
+      ok("…第二個帳戶的單在按下那一刻變了:不送、框留著重畫", w2.sent.length === 0 && w2.open() && /賣出 ETH 9/.test((w2.body.all().find((n) => n.cls.has("cf-ords")) || { textContent: "" }).textContent), w2.sent);
+    }
     { const w = mw({ acct: { id: "okx__a9", name: "沒了" } });
       ok("…帳戶已經不在清單(視圖給不出):不開框、不退成整機框,清單講帳戶不在了", !w.open() && w.sent.length === 0 && w.env.TR.acctErr && w.env.TR.acctErr.text === "macct.rej.gone", w.env.TR.acctErr); }
   }
