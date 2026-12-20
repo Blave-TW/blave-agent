@@ -16015,3 +16015,7 @@ msgstr "The app only shows “{legacy}”."
 # 多帳戶 F 第三刀(設計師 12-19 定稿):同上第二句(= workspace_acct_app_note_2)
 msgid "macct.appNote2"
 msgstr "Strategies on other accounts show 0 there but still trade."
+
+# 多帳戶 F 第四刀:整機啟動框「也會恢復」group label(= workspace_acct_also)
+msgid "macct.also"
+msgstr "Also resumes"

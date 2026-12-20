@@ -87,7 +87,7 @@ ok("trHeldCodeKey:換合約要更新一句(含 CONTRACT_SWITCH_UNSUPPORTED),其�
 const saveStart = cutF(src, "trSaveStart");
 ok("啟動流程:部分成功照成功收(不走 trHeldVenue 那條)、沒起來的帳戶寫進頁首原因那一段;補 restart_reconciler 看「每一支都在跑」",
   /const part = !fail && trHeldPartial\(res\);\n  if \(part\) \{ trAlert\(trHeldPartialText\(S\.st && S\.st\.report, part\), null, S\); S\.heldPart = true; \}/.test(saveStart)
-  && /!trHeldVenue\(res\) && S\.pending === mine && !trRecAll\(S\.st\)\) res = await trSend\(S, "restart_reconciler", \{\}\);/.test(saveStart));
+  && /!trHeldVenue\(res\) && !trHeldAccts\(res\) && S\.pending === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", \{\}\);/.test(saveStart));
 { const f = new Function("t", "trHeldCodeKey", "trAcctName", "trVenueLabel", "LANG", cutF(src, "trHeldPartialText") + "; return trHeldPartialText;")(globalThis.t, trHeldCodeKey, trAcctName, (v) => v.toUpperCase(), "zh");
   const r = { trade_accounts: [{ id: "binance", name: "主帳" }, { id: "capital__a9", name: "期貨" }] };
   const x = f(r, [{ id: "capital__a9", code: "CONTRACT_NEEDS_UPDATE" }, { id: "okx__a2", code: "START_FAILED" }, { id: "bybit__a3", code: "START_FAILED" }, { id: "gateio__a4", code: "START_FAILED" }, { id: "bitget__a5", code: "START_FAILED" }]);
@@ -232,7 +232,7 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     trPaintSet() {}, trPaint() {}, trPollSoon() {}, trReport: () => REP.v, t: globalThis.t, trAcctRefuse, TR_ACCT_REFUSE_KEY, TR_ACCT_MAX, trAcctName, trAcctVenue, trAcctList,
     trVenueLabel: (v) => v, trSendError: () => "GENERIC", trAcctNameClean, trTidyZh: (x) => x, trPadLatin: (x) => x, CX_VENUES: { okx: {} },
     trHaltFreeze: () => false, trIsPaper: () => false, trCtpLive: () => null, trCtpHeldText: () => "", trStartPending: () => false, trackFeature() {}, trCloudBox: (o) => o, trNoAmounts: () => false,
-    trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun() {}, trAcctStateHere, trHeldPartial, trHeldPartialText: () => "HELD" };
+    trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun() {}, trAcctStateHere, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; } };
   const F = new Function(...Object.keys(env), ["trAcctRefuseText", "trAcctDo", "trAcctRename", "trAskStop", "trAcctStart"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
     + "; return { trAcctDo, trAcctRename, trAskStop, trAcctStart };")(...Object.values(env));
   const A = { id: "okx__a2", name: "副", venue: "okx" };
@@ -248,11 +248,9 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     b.onOk(); await new Promise((r) => setTimeout(r, 0)); b.alt.onOk(); await new Promise((r) => setTimeout(r, 0));
     ok("…主鈕送 halt {account, reason}、alt 送 close_all {account};按下那一刻就記 macct_pause l_n／l_y", J(sent.slice(1, 3)) === J([["halt", { account: "okx__a2", reason: "desktop ui" }], ["close_all", { account: "okx__a2" }]])
       && J(tracked) === J([["macct_pause", { close: "l_n" }], ["macct_pause", { close: "l_y" }]]));
-    REP.v.daemon = { reconcilers: { binance: { running: true }, okx__a2: { wanted: false, running: false } } }; res.v = { ok: true, result: "reconciler restarted; held: okx__a2 START_FAILED" };
-    F.trAcctStart(null, A); await boxes[1].onOk(); await new Promise((r) => setTimeout(r, 0)); const heldErr = T.acctErr;
-    delete REP.v.daemon; REP.v.trade_accounts[1].halt = { halted: true, source: "web" }; res.v = { ok: true }; F.trAcctStart(null, A); await boxes[2].onOk();
-    ok("啟動這個帳戶:被 hold(沒在跑、沒暫停)送整機 restart_reconciler、還是沒起來時那一列寫原因(設計稽核 M14);暫停中的送 resume {accounts}",
-      J(sent[3]) === J(["restart_reconciler", {}]) && heldErr && heldErr.text === "HELD" && J(sent[4]) === J(["resume", { accounts: ["okx__a2"] }]));
+    F.trAcctStart("OPENER", A);
+    // 框本身(計畫句、補齊單、按下時重算、送 resume／resume_wait {accounts}、被 hold 補 restart_reconciler)在 check_shell_start_box.js 跑真的 trAskStart
+    ok("啟動這個帳戶沿用整機啟動框(設計稽核 M2):trAskStart 帶帳戶範圍 { id, name },不另開簡化框", J(env.askStart) === J(["OPENER", false, false, null, false, null, null, { id: "okx__a2", name: "副" }]) && boxes.length === 1);
     res.v = { ok: false, kind: "rejected", error: "ValueError: UNBIND_BUSY: binance is disconnecting" }; tracked.length = 0;
     await F.trAcctDo(A, "credentials_remove", { account: "okx__a2" }, () => tracked.push("after"));
     ok("被拒:錯誤句掛在那一列(點名的帳戶用清單上的名字),不記成功事件", J(T.acctErr) === J({ id: "okx__a2", text: 'macct.rej.unbindBusy{"name":"主","n":5,"venue":"binance","btn":"tr.start"}' }) && tracked.length === 0 && T.acctBusy === null);
@@ -408,10 +406,60 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
 
 // ── 字串兩語都有 ──
 { const S2 = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8") + "\nreturn STRINGS;")();
-  const keys = ["macct.listLabel", "macct.st.run", "macct.st.auto", "macct.heldUpdate", "macct.heldOther", "macct.heldMore", "macct.amr.title", "macct.amr.runtime", "macct.amr.unset", "macct.amr.venue", "ctp.multiAcct", "ctp.multiAcctUnread"]
+  const keys = ["macct.also", "macct.listLabel", "macct.st.run", "macct.st.auto", "macct.heldUpdate", "macct.heldOther", "macct.heldMore", "macct.amr.title", "macct.amr.runtime", "macct.amr.unset", "macct.amr.venue", "ctp.multiAcct", "ctp.multiAcctUnread"]
     .concat(Object.values(TR_ACCT_STATE_KEY));
   const miss = keys.filter((k) => !S2.zh[k] || !S2.en[k]);
   ok("新字 zh／en 都有(strings.js 由 .po 產生)", miss.length === 0, miss);
   ok("占位符兩語一致", ["macct.heldUpdate", "macct.heldOther", "macct.heldMore", "ctp.multiAcct", "ctp.multiAcctUnread"].every((k) => J((S2.zh[k].match(/\{\w+\}/g) || []).sort()) === J((S2.en[k].match(/\{\w+\}/g) || []).sort()))); }
+
+// ── 帳戶視圖(trAcctLens = 網頁 pfLens)、整機框的逐帳戶補齊單與「也會恢復」(設計稽核 M2、程式稽核 P1-4)──
+{ const R0 = { venues: { binance: { credentials: true, pair: true, order: true, account: true }, okx__a2: { credentials: true, pair: true, order: false, account: false } },
+    account: { read_at: 9, venues: { binance: { ok: true, positions: { BTCUSDT: 1 } } } }, last_reconcile: { ts: 1, actual: { BTCUSDT: 1 } }, halt: { halted: false },
+    config: { amounts: { a: 100, b: 50 }, allocations: { a: { binance: 100, okx__a2: 30 } } }, reconciler: { alive: true, heartbeat_at: 5 },
+    daemon: { reconciler: { running: true }, reconcilers: { binance: { running: true }, okx__a2: { running: false } } },
+    orders: [{ exchange: "binance", id: 1 }, { account: "okx__a2", exchange: "okx__a2", id: 2 }],
+    trade_accounts: [{ id: "binance", name: "主", bound: true, halt: {} }, { id: "okx__a2", name: "副", bound: true, halt: { halted: true, source: "web" }, heartbeat_at: 7,
+      account: { ok: true, read_at: 8, positions: { ETHUSDT: 2 } }, last_reconcile: { ts: 2, actual: { ETHUSDT: 2 } }, account_guard: null }] };
+  const L = trAcctLens(R0, "okx__a2"), L0 = trAcctLens(R0, "binance");
+  ok("trAcctLens 加開帳戶:對帳快照、讀帳、暫停、心跳、對帳器、下單紀錄都換成這個帳戶的;金額是這一欄(沒列到的策略 0)、路由一律這家;venues 補 order／account(程式稽核 P1-3)",
+    L.__acct === "okx__a2" && L.last_reconcile.ts === 2 && J(L.account.venues) === J({ okx: { ok: true, equity: undefined, currency: undefined, positions: { ETHUSDT: 2 }, holdings: undefined, error: undefined } })
+    && L.halt.halted === true && L.halt.source === "web" && L.reconciler.heartbeat_at === 7 && L.daemon.reconciler.running === false && J(L.orders) === J([{ account: "okx__a2", exchange: "okx", id: 2 }])
+    && J(L.config.amounts) === J({ a: 30, b: 0 }) && J(L.config.exchanges) === J({ a: "okx", b: "okx" }) && !("allocations" in L.config) && L.venues.okx.order === true && L.venues.okx.account === true, L);
+  ok("trAcctLens 原本那個帳戶:金額照它那一欄(有 allocations 用那格、沒有那格照 amounts)、帳本照頂層;整台暫停時留整台的暫停;不在清單 → null;單帳戶回原報告",
+    J(L0.config.amounts) === J({ a: 100, b: 50 }) && L0.last_reconcile.ts === 1 && L0.venues.binance.order === true
+    && trAcctLens(Object.assign({}, R0, { halt: { halted: true, source: "desktop" } }), "okx__a2").halt.source === "desktop"
+    && trAcctLens(R0, "okx__a9") === null && trAcctLens({ venues: {} }, "binance").venues !== undefined && !trAcctLens({ venues: {} }, "x").__acct);
+  ok("trAcctLens 加開帳戶沒帶 last_reconcile(舊機器):當讀不到,不拿原本那個帳戶的帳本講它",
+    trAcctLens(Object.assign({}, R0, { trade_accounts: [R0.trade_accounts[0], Object.assign({}, R0.trade_accounts[1], { last_reconcile: undefined })].map((x) => { const y = Object.assign({}, x); if (y.last_reconcile === undefined) delete y.last_reconcile; return y; }) }), "okx__a2").last_reconcile === null);
+  ok("trWholeStartIn:連著的、沒暫停或暫停會被整機啟動解掉(= 網頁 pfWholeStartIn);用戶按的暫停、沒連著的不算",
+    trWholeStartIn({ bound: true, halt: {} }) && trWholeStartIn({ bound: true, halt: { halted: true, source: "reconciler", at: 1 } }) && !trWholeStartIn({ bound: true, halt: { halted: true, source: "web", at: 1 } }) && !trWholeStartIn({ bound: false, halt: {} }));
+  // 整機框:真的 trLensRun、trCatchWhole、trAlsoResumes;trCatchPlan 換成「讀視圖」的假的,證明每個帳戶各算一份
+  const T = { st: { report: null } }, seen = [];
+  const plans = { binance: { n: 1, items: [{ k: "+BTCUSDT", q: 9, exact: false }], rows: [{ side: "買進", sym: " BTC", n: "9" }] }, okx__a2: { n: 1, items: [{ k: "-ETHUSDT", q: 4, exact: false }], rows: [{ side: "賣出", sym: " ETH", n: "4" }] } };
+  const mkEl = (tag, cls, text) => ({ tag, cls, text: text == null ? "" : text, kids: [], title: "", appendChild(k) { this.kids.push(k); return k; }, append(...k) { this.kids.push(...k); } });
+  const envW = { TR: T, trReport: () => T.st.report, trAcctLens, trMulti, trAcctList, trWholeStartIn, trAcctWholeLifts, trVenueLabel: (v) => v.toUpperCase(), LANG: "zh", t: (k, v) => (k === "tr.opt.catchWillMore" ? v.side + v.sym + " " + v.n : k + (v ? J(v) : "")),
+    trCatchPlan: (r) => { seen.push(r.__acct || "-"); return r.__acct ? plans[r.__acct] || null : { n: 7, items: [], rows: [] }; }, trEl: mkEl };
+  const W = new Function(...Object.keys(envW), ["trLensRun", "trCatchWhole", "trAlsoResumes"].map((n) => cutF(src, n)).join("\n") + "\nconst TR_ACCT_AUTO_SRC = [\"reconciler\", \"portfolio\", \"hang_watch\"];\nreturn { trLensRun, trCatchWhole, trAlsoResumes };")(...Object.values(envW));
+  const RW = Object.assign({}, R0, { trade_accounts: [R0.trade_accounts[0], Object.assign({}, R0.trade_accounts[1], { halt: { halted: true, source: "reconciler", at: 3 } })] });
+  T.st.report = RW; const cw = W.trCatchWhole(RW);
+  ok("整機框補齊單(多帳戶;= 網頁 pfCatchAllAccts):整機啟動會起來的每個帳戶各在自己的視圖算一份,每筆帶帳戶名、items 的 k 前面接帳戶 id;算完視圖換回原報告",
+    J(seen) === J(["binance", "okx__a2"]) && cw.who === true && cw.n === 2 && J(cw.rows) === J([{ who: "主", text: "買進 BTC 9" }, { who: "副", text: "賣出 ETH 4" }])
+    && J(cw.items.map((x) => x.k)) === J(["binance:+BTCUSDT", "okx__a2:-ETHUSDT"]) && T.st.report === RW, cw);
+  seen.length = 0; T.st.report = R0; const cw2 = W.trCatchWhole(R0);
+  ok("…用戶自己暫停的帳戶(整機啟動不會起來)不算進去", J(seen) === J(["binance"]) && cw2.n === 1, [seen, cw2]);
+  plans.okx__a2 = null; seen.length = 0; T.st.report = RW;
+  ok("…有一個帳戶列不出(讀不到帳、訊號還沒算出來):整份不知道(null),不悄悄少列一個帳戶", W.trCatchWhole(RW) === null);
+  seen.length = 0; const single = { venues: {} }; T.st.report = single;
+  ok("…單帳戶:trCatchPlan 原樣(不套視圖)", W.trCatchWhole(single).n === 7 && J(seen) === J(["-"]));
+  T.st.report = RW; const al = W.trAlsoResumes(RW), al0 = W.trAlsoResumes(R0);
+  ok("整機框「也會恢復」(canon confirm-modal 多帳戶;= 網頁 pfAlsoResumes):會被整機啟動解掉的自動暫停帳戶一列(名字＋已自動暫停);用戶按的暫停不列、沒有就不出",
+    !!al && al.kids[0].text === "macct.also" && al.kids[1].kids.length === 1 && al.kids[1].kids[0].kids[0].text === "副" && al.kids[1].kids[0].kids[1].text === "macct.st.auto" && al0 === null, al);
+  let gone = null; const ran = W.trLensRun({ id: "okx__a9", name: "x" }, () => "ran", () => { gone = "gone"; return 1; });
+  ok("trLensRun:帳戶不在清單 → 叫 gone、不跑、不換報告;acct 是 null 照原樣跑", ran === 1 && gone === "gone" && T.st.report === RW && W.trLensRun(null, () => T.st.report) === RW);
+}
+{ const f = new Function("TR_ACCT_ID_RE", cutF(src, "trHeldAccts") + "; return trHeldAccts;")(TR_ACCT_ID_RE);
+  ok("trHeldAccts:帳戶範圍的啟動被帳本確認擋下(機器 _resume_accounts「held: <id>[,<id>] await book_account_confirm」)→ [id];整機那種(awaits)、部分成功、壞 id 都 null",
+    J(f({ ok: true, result: "held: okx__a2 await book_account_confirm" })) === J(["okx__a2"]) && J(f({ ok: true, result: "held: okx__a2,binance await book_account_confirm" })) === J(["okx__a2", "binance"])
+    && f({ ok: true, result: "held: binance awaits book_account_confirm" }) === null && f({ ok: true, result: "reconciler restarted; held: okx__a2 START_FAILED" }) === null && f({ ok: true, result: "held: ../x await book_account_confirm" }) === null && f({ ok: false }) === null); }
 
 Promise.all(PENDING).then(() => { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); });

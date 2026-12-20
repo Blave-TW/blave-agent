@@ -147,7 +147,7 @@ ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列執行中掛�
   /if \(hp\.tip && !TR\.pending\) \{ const hw = t\("tr\.halted"\), f0 = tx\.firstChild;\n\s*if \(f0 && f0\.nodeType === 3 && f0\.nodeValue\.indexOf\(hw\) === 0\) \{ const s0 = trEl\("span", "has-tip", hw\); s0\.title = hp\.tip; s0\.tabIndex = 0;/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
   && /const hs = trHeadSimple\(r, TR\.acctDone\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
 ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,或清過帳本還沒重新啟動(trBookReset)→ 開先存再啟動的框;一般的框也在框裡等 ack(trSaveStart)",
-  /if \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\) \{ trAskSaveStart\(opener\); return; \}/.test(cutF("trAskStart"))
+  /if \(!acct && \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\)\) \{ trAskSaveStart\(opener\); return; \}/.test(cutF("trAskStart"))
   && /return trSaveStart\(TR, \{ sending: null, cmd, how,/.test(cutF("trAskStart")) && !/trRun\(/.test(cutF("trAskStart")));
 ok("trBookReset:HALT 還是解除連接那一筆、機器解除就清帳本 → true;舊 lib、別的暫停、沒暫停 → false",
   trBookReset(rep({ unbind_clears_book: true })) === true && trBookReset(rep({ unbind_clears_book: false })) === false && trBookReset(rep({ halt: { halted: true, source: "desktop" }, unbind_clears_book: true })) === false && trBookReset(rep({ halt: {}, unbind_clears_book: true })) === false);

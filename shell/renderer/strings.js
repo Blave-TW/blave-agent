@@ -5021,6 +5021,7 @@ const STRINGS = {
     "macct.dupName": "Another account here has this name.",
     "macct.appNote": "The app only shows “{legacy}”.",
     "macct.appNote2": "Strategies on other accounts show 0 there but still trade.",
+    "macct.also": "Also resumes",
   },
   zh: {
     "cn.h": "連接你的 Agent",
@@ -10027,7 +10028,7 @@ const STRINGS = {
     "macct.rej.keyFormat": "金鑰格式不對，檢查有沒有貼完整。",
     "macct.rej.lib": "下單程式有問題，更新 Blave 後再試。",
     "macct.rej.rejected": "交易所沒有接受這把金鑰，沒有存進去。檢查金鑰設定後再試。",
-    "priv.c.feat.24": "多帳戶：新增、移除、暫停、切換、分配與被拒類別，不含帳戶與金額",
+    "priv.c.feat.24": "多帳戶：新增、移除、暫停、切換、存金額、被拒類別，不含名稱與金額",
     "macct.stopLead": "平倉與停損停利照常執行。",
     "macct.stopNamed": "「暫停並關閉部位」會市價平掉「{name}」的所有部位。你手動開的單也會平。",
     "macct.ubAsk": "解除連接「{name}」前，要平掉這 {n} 個部位嗎？",
@@ -10038,5 +10039,6 @@ const STRINGS = {
     "macct.dupName": "這台電腦已有同名的帳戶。",
     "macct.appNote": "手機 App 只看得到「{legacy}」。",
     "macct.appNote2": "其他帳戶的策略在那裡顯示金額 0，實際照常下單。",
+    "macct.also": "也會恢復",
   },
 };

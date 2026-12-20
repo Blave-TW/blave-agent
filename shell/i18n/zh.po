@@ -16076,9 +16076,9 @@ msgstr "下單程式有問題，更新 Blave 後再試。"
 msgid "macct.rej.rejected"
 msgstr "交易所沒有接受這把金鑰，沒有存進去。檢查金鑰設定後再試。"
 
-# 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
+# 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;設計師 12-19 定稿,隱私權政策同步由主 session 安排)
 msgid "priv.c.feat.24"
-msgstr "多帳戶：新增、移除、暫停、切換、分配與被拒類別，不含帳戶與金額"
+msgstr "多帳戶：新增、移除、暫停、切換、存金額、被拒類別，不含名稱與金額"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
 msgid "macct.stopLead"
@@ -16119,3 +16119,7 @@ msgstr "手機 App 只看得到「{legacy}」。"
 # 多帳戶 F 第三刀(設計師 12-19 定稿):同上第二句(= workspace_acct_app_note_2)
 msgid "macct.appNote2"
 msgstr "其他帳戶的策略在那裡顯示金額 0，實際照常下單。"
+
+# 多帳戶 F 第四刀:整機啟動框「也會恢復」group label(= workspace_acct_also)
+msgid "macct.also"
+msgstr "也會恢復"

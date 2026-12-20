@@ -3372,7 +3372,7 @@ function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra
       if (dv && typeof dv !== "string") d.appendChild(dv);
       if (c.disabled && c.why) { d.id = "cf-why-" + c.id; r.setAttribute("aria-describedby", d.id); }
       row.append(r, mk("span", "cf-opt-t", c.title), d);
-      if (c.list && !c.disabled) row.appendChild(mk("span", "cf-opt-l", c.list));   // 這一條會下的單:另起一行、主墨,按下前唯一要核對的東西(啟動下單框的補齊)
+      if (c.list && !c.disabled) row.appendChild(typeof c.list === "string" ? mk("span", "cf-opt-l", c.list) : c.list);   // 這一條會下的單:另起一行、主墨,按下前唯一要核對的東西(啟動下單框的補齊;多帳戶整機是帶帳戶名的節點)
       if (c.warn && !c.disabled) row.appendChild(mk("span", "cf-opt-w", c.warn));
       r.addEventListener("change", () => { if (!r.checked || !delCtx) return; delCtx.onOk = c.onOk; $("del-ok").textContent = c.ok; $("del-ok").disabled = false; });
       fs.appendChild(row);

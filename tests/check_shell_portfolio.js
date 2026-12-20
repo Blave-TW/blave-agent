@@ -718,7 +718,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     // 0.1.58(spec 0158-catchup-intro §1.2):會下的單從說明句後面搬到選項的 list(另起一行),資料夠新才出;行為在 check_shell_start_box.js 跑
     // 稽核 0158 M2:資料舊也照列(同網頁),手動選補齊送出的就是畫面上那幾筆;新鮮度只管預選
     // Wei 12-15 簡化稽核 #3:要下的單寫進補齊選項底下那一句(「現在買進 …」),不另起一行;舊 lib 單一鈕那條照舊接在 lines 最後
-    ok("補齊的單寫在 catch 選項底下那一句(tr.opt.catchNow,plan0.bare);舊 lib 單一鈕那條接在 lines 最後", /desc: plan0 && plan0\.n > 0 \? t\("tr\.opt\.catchNow", \{ orders: plan0\.bare \}\) : t\("tr\.opt\.catchNoneNow"\),\n\s*list: null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
+    ok("補齊的單寫在 catch 選項底下那一句(tr.opt.catchNow,plan0.bare);舊 lib 單一鈕那條接在 lines 最後", /desc: plan0 && plan0\.n > 0 \? \(plan0\.who \? null : t\("tr\.opt\.catchNow", \{ orders: plan0\.bare \}\)\) : t\("tr\.opt\.catchNoneNow"\),\n\s*list: plan0 && plan0\.n > 0 && plan0\.who \? trCatchRowsNode\(plan0\) : null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
   // runtime 10-14:解除綁定保留成員與金額、只清路由。解除 → 重新綁定 → 頁面是 Z(路由空的)→ 存一次 → 可以啟動
   { const rep = (venues, ex) => ({ venues, can_wait_start: true, halt: { halted: true, reason: "exchange unbound (paper)", source: "web" }, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
     const P = { paper: V };
