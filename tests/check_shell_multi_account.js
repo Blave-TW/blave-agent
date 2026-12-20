@@ -150,9 +150,9 @@ ok("清單版型:原本那一列的原因句(Binance 重查紅／灰句、IP 晶
   && /calm = \(text\) => \{ const p = errLine\(text\); p\.classList\.add\("is-calm"\); sub\.appendChild\(p\); \}/.test(set) && !/box\.appendChild\(errLine/.test(set)
   && /const ubAcct = listed \? TR\.ub\.id : null;/.test(set) && /trUnbind\(a, ubAcct \|\| undefined\)\); p\.appendChild\(a\); rowSub\(ubAcct\)\.appendChild\(p\);/.test(set)
   && /const li = listed && acct \? \[\.\.\.box\.querySelectorAll\("\.macct-row"\)\]\.find\(\(x\) => x\.dataset\.acct === acct\) : null; if \(!li\) return box;/.test(set));
-ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只畫清單(trSetList);重畫條件含清單",
+ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(trSetList,兩個視角);重畫條件含清單",
   /const accts = trAcctRows\(r\); if \(accts\) box\.appendChild\(accts\);/.test(set) && /!!TR\.sending\.execution, trAcctRowsSig\(r\), trCtpAny\(\) && trCtpMulti\(r, id\),/.test(set)
-  && /const listed = trSetList\(r\);\n\s*if \(!listed\) box\.appendChild\(row\);/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && TR\.env === "local" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /TR_ACCT_STATE_KEY_HERE\[s\]/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
+  && /const listed = trSetList\(r\);\n\s*if \(!listed\) box\.appendChild\(row\);/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /TR_ACCT_STATE_KEY_HERE\[s\]/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
 
 // 真的跑一次 trAcctRows 與 trCtproSection(假 DOM):名字只進 textContent、塞 <script> 與 30 個 W 都照字畫(截 20)、狀態點對、CTPro 選項真的停用
 { const node = (tag) => ({ tag, className: "", kids: [], text: "", title: "", id: "", dataset: {}, attrs: {}, disabled: false, value: "",
@@ -171,9 +171,9 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只
   const ids = (li) => flat(li).filter((n) => n.tag === "button").map((b) => b.id.replace(/-[a-z0-9_]+$/, "-"));
   const stOf = (li) => flat(li).find((k) => /cn-st/.test(k.className)), metaOf = (li) => flat(li).find((k) => k.className === "macct-meta");
   { const fr = R(rep), lis = fr.kids[0].kids;
-    ok("trAcctRows 雲端視角(Wei 裁 1A):三列照順序;名字是輸入格、值原樣(<script>);交易所與狀態併成名字下一格(macct-meta);有暫停／啟動／解除;〔換金鑰〕走連接框的帳戶模式(M8,雲端帶 account)",
+    ok("trAcctRows 雲端視角(Wei 裁 1A):三列照順序;名字是輸入格、值原樣(<script>);交易所與狀態併成名字下一格(macct-meta);列上只有〔換金鑰〕〔解除〕(暫停／啟動在頁首,同本機);〔換金鑰〕走連接框的帳戶模式(M8,雲端帶 account)",
       lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && lis[1].kids[0].value === "<script>x</script>" && metaOf(lis[0]).kids.length === 2 && metaOf(lis[0]).kids[0].textContent === "" && /macct-st/.test(metaOf(lis[0]).kids[1].className)
-      && metaOf(lis[1]).kids[0].textContent === "OKX" && J(ids(lis[0])) === J(["macct-rk-", "macct-stop-", "macct-ub-"]) && J(ids(lis[1])) === J(["macct-rk-", "macct-go-", "macct-ub-"])
+      && metaOf(lis[1]).kids[0].textContent === "OKX" && [0, 1, 2].every((i) => J(ids(lis[i])) === J(["macct-rk-", "macct-ub-"]))
       && flat(fr).every((n) => !("innerHTML" in n)), lis.map((li) => li.textContent));
     ok("trAcctRows 狀態:運作中綠點、對帳器沒在跑 → 沒有在下單＋紅記號、自動暫停 → 已自動暫停＋紅記號",
       /\bon\b/.test(stOf(lis[0]).className) && stOf(lis[0]).kids[0].tag === "i" && stOf(lis[0]).textContent === "macct.st.run"
@@ -198,6 +198,13 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只
       J(ids(rf.kids[0].kids[0])) === J(["macct-rt-", "macct-ub-"]) && J(ids(rf.kids[0].kids[1])) === J(["macct-rk-", "macct-cf-", "macct-ub-"]));
     const tw = mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {} }, trVenueId: () => "capital" }))({ trade_accounts: [{ id: "capital", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {} }] });
     ok("trAcctRows:原本那個帳戶是券商、連接失敗給〔重新登入〕(走同一個開通框)", J(ids(tw.kids[0].kids[0])) === J(["macct-cont-", "macct-ub-"])); }
+  { const cf = mkR(ctx)({ trade_accounts: [{ id: "binance", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {}, account_guard: { book_hold: { venue: "okx" } } }] });
+    const sp = mkR(Object.assign({}, ctx, { trVenueId: () => "sinopac" }))({ sinopac_connect: { login_stop: { reason: "KEY" } }, trade_accounts: [{ id: "sinopac", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }] });
+    const behind = mkR(Object.assign({}, ctx, { cxCloudBehind: (v) => v === "okx" }))(rep);
+    ok("trAcctRows 雲端視角(版型 list,F 第八刀):原本那個帳戶連接失敗給〔重新測試〕(retest_accounts)、永豐登入停了給〔重新登入〕,取代〔換金鑰〕;確認帳本給〔確認帳戶〕;雲端主機的程式太舊開不了那一家就不給〔換金鑰〕",
+      J(ids(cf.kids[0].kids[0])) === J(["macct-rt-", "macct-ub-"]) && J(ids(cf.kids[0].kids[1])) === J(["macct-rk-", "macct-cf-", "macct-ub-"])
+      && J(ids(sp.kids[0].kids[0])) === J(["macct-cont-", "macct-ub-"]) && J(ids(behind.kids[0].kids[1])) === J(["macct-ub-"]) && J(ids(behind.kids[0].kids[0])) === J(["macct-rk-", "macct-ub-"])); }
+  ok("頂列帳戶觸發器兩個視角都畫(多帳戶就出,不看 TR.env)", /const r = trReport\(\) \|\| \{\}, on = trMulti\(r\) && trAcctList\(r\)\.length > 0,/.test(cutF(src, "trPaintAcctTrig")));
   const sec = (r, onRoute) => { const box = node("div");
     const c2 = Object.assign({}, ctx, { TR: { ctpNote: null }, trCtpShown: () => true, trCtpOn: () => onRoute, trCtpRoute: () => null, trCtpPaused: () => true, trSec: (x) => x, srSay() {}, trPaintSet() {}, trackFeature() {}, trRun() {}, trSend() {}, trCtpOpen() {}, trCtpBack() {}, trCtpWhyNot: () => null, window: { blave: {} } });
     new Function(...Object.keys(c2), cutF(src, "trEl") + cutF(src, "trCtproSection") + "; return trCtproSection;")(...Object.values(c2))(box, r, "capital"); return box; };
@@ -288,7 +295,7 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
 { const mkB = () => { const b = { dataset: {}, attrs: {}, classList: { on: new Set(), toggle(c, v) { v ? this.on.add(c) : this.on.delete(c); } }, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; }, removeAttribute(k) { delete this.attrs[k]; } }; return b; };
   const T = { env: "local", scope: "okx__a2", pending: null }, REP = { v: null }, calls = [];
   const env = { TR: T, trReport: () => REP.v, trMulti, trAcctList, trAcctStateHere, trVenueLabel: (v) => v, t: globalThis.t, trPaintGoStop() {}, trPaintCtpClose() {}, trPaintNoAmt() {}, trPaintGoCfg() {},
-    trAcctStart: (b, a) => calls.push(["start", a.id]), trAcctPause: (b, a) => calls.push(["pause", a.id]), trAcctConfirm: (b, a) => calls.push(["confirm", a.id]), trStartPending: () => false, trHaltInFlight: () => false, envHeadState: () => "running", trAcctAsk: () => false, trAllAcctsPaused, trRestartKind: () => null };
+    trAcctStart: (b, a) => calls.push(["start", a.id]), trAcctPause: (b, a) => calls.push(["pause", a.id]), trAcctConfirm: (b, a) => calls.push(["confirm", a.id]), trStartPending: () => false, trHaltInFlight: () => false, envHeadState: () => "running", trAcctAsk: () => false, trAllAcctsPaused, trRestartKind: () => null, envCloudKind: (st) => (st && st.kind) || null };
   const F = new Function(...Object.keys(env), ["trScopeAcct", "trScopeLayer", "trPaintScopeBtn"].map((n) => cutF(src, n)).join("\n") + "; const trGoClick0 = " + cutF(src, "trGoClick").replace(/^function trGoClick/, "function") + "; return { trScopeAcct, trPaintScopeBtn, trGoClick: trGoClick0 };")(...Object.values(env));
   const rep = (h2, run2, extra) => ({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, Object.assign({ id: "okx__a2", bound: true, halt: h2 }, extra || {})], daemon: { reconcilers: { binance: { running: true }, okx__a2: { running: run2 } } } });
   const paint = (r, state) => { REP.v = r; const b = mkB(); const on = F.trPaintScopeBtn(b, state || "running"); return { on, b }; };
@@ -305,10 +312,11 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   REP.v = rep({}, true); const b2 = mkB(); F.trPaintScopeBtn(b2, "running"); F.trGoClick(b2);
   ok("…按下開帳戶範圍的框:啟動 → trAcctStart、暫停 → trAcctPause(帶清單上的帳戶)", J(calls) === J([["start", "okx__a2"], ["pause", "okx__a2"]]), calls);
   T.scope = "okx__a9"; REP.v = rep({}, true); const gone = F.trScopeAcct(REP.v), s0 = T.scope, b3 = mkB(), on3 = F.trPaintScopeBtn(b3, "running");
-  T.scope = "okx__a2"; T.env = "cloud"; const cl = F.trScopeAcct(rep({}, true)); T.env = "local";
+  T.scope = "okx__a2"; T.env = "cloud"; T.st = { kind: "running" }; const cl = F.trScopeAcct(rep({}, true)), clOn = paint(rep({ halted: true, source: "web" }, true));
+  T.st = { kind: "stopped" }; const clOff = paint(rep({ halted: true, source: "web" }, true)); T.env = "local"; T.st = null;
   T.pending = { want: "running", acct: "okx__a2" }; REP.v = rep({ halted: true, source: "web" }, true); const b4 = mkB(); F.trPaintScopeBtn(b4, "running"); T.pending = null;
-  ok("…選的帳戶不在清單了:退回全部(TR.scope 清掉、不退 list[0]),主鈕照整機;雲端視角沒有範圍;這個帳戶的啟動在途時主鈕 aria-disabled＋is-busy",
-    gone === null && s0 === null && on3 === false && cl === null && b4.attrs["aria-disabled"] === "true" && b4.classList.on.has("is-busy"));
+  ok("…選的帳戶不在清單了:退回全部(TR.scope 清掉、不退 list[0]),主鈕照整機;雲端視角同一套(F 第八刀),雲端主機沒在跑照整機鈕;這個帳戶的啟動在途時主鈕 aria-disabled＋is-busy",
+    gone === null && s0 === null && on3 === false && !!cl && cl.id === "okx__a2" && clOn.on && clOn.b.dataset.act === "start" && clOff.on === false && b4.attrs["aria-disabled"] === "true" && b4.classList.on.has("is-busy"));
   T.scope = "okx__a2"; }
 { const tr = [], boxes = [], T = { env: "local", scope: null, poAcct: "binance", edits: { x: 1 }, raw: {}, picked: null, ct: { edits: {} }, sig: {} }, dirty = { v: false };
   const F = new Function("TR", "trackEvent", "trPaint", "trPoAcct", "trReport", "trUnsaved", "confirmBox", "t", "trAcctName", "trVenueLabel", "$", cutF(src, "trSetScope") + "; return trSetScope;")(
@@ -327,6 +335,16 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   T.pending = { want: "running", acct: "okx__a2", at, until: at + 1e12 }; T.st = st({ halted: true, source: "reconciler", at: at / 1000 - 60 }); F(); const kept = !!T.pending;
   T.st = st({ halted: true, source: "reconciler", at: at / 1000 + 5 }); F(); const cleared = T.pending === null;
   ok("帳戶範圍等回報:按之前就自動暫停著(回報還沒更新)不算收斂;那個帳戶在按下之後才又自動暫停才收(同整機那條比時間)", kept && cleared, [kept, cleared]); }
+// ── F 第八刀:看被 hold 的 down 帳戶時的頁首句(帳戶視圖)──
+{ const r = { venues: { binance: { credentials: true, pair: true, order: true, account: true } }, halt: {}, reconciler: { alive: true, heartbeat_at: 1000 }, config: { amounts: {} },
+    trade_accounts: [{ id: "binance", bound: true, halt: {}, heartbeat_at: 1000 }, { id: "okx__a2", bound: true, halt: {}, heartbeat_at: 900 }],
+    daemon: { reconciler: { wanted: true, running: true }, reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: false, running: false } } } };
+  const lens = trAcctLens(r, "okx__a2"), whole = trExecState({ report: r, alive: true }), one = trExecState({ report: lens, alive: true });
+  const sp = cutF(src, "trStateParts"), hb = cutF(src, "trHeadBtn");
+  ok("看 down 帳戶(別支在跑、它的對帳器沒起來;心跳檔還在):整機 running;帳戶視圖是 dead＋died(真的沒在下單,不是 Blave 重開過、不是已暫停)",
+    whole === "running" && one === "dead" && trDeadKind(lens) === "died" && trRestartKind(lens) === null, [whole, one, trDeadKind(lens)]);
+  ok("…帳戶視圖的句子叫人按〔啟動這個帳戶〕(macct.died),不是整機的「啟動下單」;原因句的 {btn}(trHeadBtn)在帳戶視圖一律是 macct.start",
+    /t\(r\.__acct \? "macct\.died" : zS \? "tr\.diedZ" : "tr\.died", \{ t:/.test(sp) && /if \(r\.__acct\) return \{ zg, key: "macct\.start" \};/.test(hb) && hb.indexOf("if (r.__acct)") < hb.indexOf('"tr.start" };')); }
 // ── 帳戶動作的送出(真的跑 trAcctDo、帳戶範圍的暫停框、啟動框、改名)──
 { const sent = [], tracked = [], boxes = [];
   const T = { env: "local", sig: {}, open: true, view: "tr", cx: {} }, res = { v: { ok: true } }, REP = { v: { trade_accounts: [{ id: "binance", name: "主", bound: true, halt: {} }, { id: "okx__a2", name: "副", bound: true, halt: {} }], can_flatten: true } };
@@ -370,6 +388,16 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     ok("拒收句的 other 只認清單裡真的有的 id(SAME_ACCOUNT: this… 不點名「this」,程式稽核 P3)", T.acctErr.text === "macct.rej.sameNoName");
     res.v = { ok: false, error: "TIMEOUT" }; await F.trAcctDo(A, "halt", { account: "okx__a2" });
     ok("沒送到:照一般失敗句(停單那一組)", T.acctErr.text === "GENERIC");
+    // 雲端帶帳戶的指令被 api accounts.gate 擋下:用真的 cloudcmd(createCloudCmd.send ← 400 {error_code: BAD_COMMAND, error: <碼>})產出的回應
+    const CCM = require(path.join(__dirname, "..", "shell", "cloudcmd.js"));
+    const gated = async (code, cmd, args, secrets) => CCM.createCloudCmd({ apiBase: "https://x", now: () => 1e12, getCreds: () => ({ token: "t".repeat(40), appSecret: "s".repeat(40) }), setTimer: (fn) => { fn(); return 0; },
+      post: async (u) => (u.indexOf("/ack") >= 0 ? { status: 200, body: { status: "pending" } } : { status: 400, body: { error_code: "BAD_COMMAND", error: code } }) }).send(cmd, args, secrets || null);
+    res.v = await gated("MULTI_ACCOUNT_UNAVAILABLE", "halt", { account: "okx__a2" }); await F.trAcctDo(A, "halt", { account: "okx__a2" });
+    const unav = T.acctErr.text, cx = CCM.interpretConnect(await gated("ACCOUNT_LIMIT", "credentials", { venue: "okx", account: "okx__a2" }, { OKX_API_KEY: "k".repeat(20) }), {});
+    const other = await gated("bad account", "halt", { account: "okx__a2" });
+    ok("雲端被 api accounts.gate 擋下(真的 cloudcmd 串):帶 refused,列上講帳戶那句(macct.rej.unavailable),不講「沒送到、再按一次」;連接框那條 detail.refused 照帶;別的 400 原因不帶",
+      res.v.refused === "MULTI_ACCOUNT_UNAVAILABLE" && unav.indexOf("macct.rej.unavailable") === 0 && cx.code === "UNDELIVERED" && cx.detail.refused === "ACCOUNT_LIMIT" && trAcctRefuse(cx.detail.refused).code === "ACCOUNT_LIMIT"
+      && !("refused" in other) && /const acctWhy = CXF\.res\.detail \? CXF\.res\.detail\.refused \|\| CXF\.res\.detail\.error : "";/.test(cutF(src, "cxConnectCloud")), [res.v, unav, cx]);
   })().catch((e) => ok("帳戶動作測試沒丟例外 " + e.stack, false)));
 }
 { const ub = cutF(src, "trUbKeep"), uc = cutF(src, "trUbClose"), un = cutF(src, "trUnbind");
@@ -676,11 +704,11 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     && out[7] === 'macct.headPaused{"name":"副"}' && scoped === null, out.concat([scoped]));
   T.st = { report: r1 }; T.scope = "okx__a2";
   const h1 = F.trScopeHeadAcct(); ST.v = "halted"; const h2 = F.trScopeHeadAcct(); T.tab = "pos"; const t2 = F.trScopeTabAcct(); ST.v = "running";
-  T.view = "po"; const h3 = F.trScopeHeadAcct(), t3 = F.trScopeTabAcct(); T.view = "tr"; T.tab = "over"; const t4 = F.trScopeTabAcct(); T.tab = "hist"; const t5 = F.trScopeTabAcct(); T.tab = "pos";
+  T.view = "po"; const h3 = F.trScopeHeadAcct(), t3 = F.trScopeTabAcct(); T.view = "tr"; T.tab = "over"; const t4 = F.trScopeTabAcct(); T.tab = "hist"; const t5 = F.trScopeTabAcct(); T.tab = "set"; const tSet = F.trScopeTabAcct(); T.tab = "pos";
   T.scope = null; const h4 = F.trScopeHeadAcct(), t6 = F.trScopeTabAcct(); T.scope = "okx__a2";
   ok("頁首跑在帳戶視圖上(trScopeHeadAcct):選了帳戶而且不在整機層;整機層(halted 且不是每個帳戶各自暫停)、策略組合頁、全部帳戶不換。"
-    + "分頁(trScopeTabAcct):部位／資產／交易歷史選了帳戶就換(整機層也換),總覽與策略組合頁不換",
-    !!h1 && h1.id === "okx__a2" && h2 === null && !!t2 && t2.id === "okx__a2" && h3 === null && t3 === null && t4 === null && !!t5 && h4 === null && t6 === null, [h1, h2, t2, h3, t3, t4, t5, h4, t6]);
+    + "分頁(trScopeTabAcct):總覽／部位／資產／交易歷史選了帳戶就換(整機層也換;= 網頁每個分頁都吃 pfLens),策略組合頁與設定不換",
+    !!h1 && h1.id === "okx__a2" && h2 === null && !!t2 && t2.id === "okx__a2" && h3 === null && t3 === null && !!t4 && t4.id === "okx__a2" && !!t5 && tSet === null && h4 === null && t6 === null, [h1, h2, t2, h3, t3, t4, t5, h4, t6]);
   const v = F.trLensRun(t5, () => { const r = T.st.report; return { ven: Object.keys(r.account.venues), orders: r.orders.map((o) => o.symbol), amt: r.config.amounts, acct: r.__acct }; });
   ok("…分頁在視圖上看到的只有那個帳戶:資產一家、交易歷史只剩它的單、部位的金額是它那一欄;跑完報告換回整機",
     J(v.ven) === J(["okx"]) && J(v.orders) === J(["ETH"]) && J(v.amt) === J({ s1: 2 }) && v.acct === "okx__a2" && T.st.report === r1, v);
