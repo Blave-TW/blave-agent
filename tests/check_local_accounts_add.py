@@ -958,6 +958,11 @@ check(held_one == "reconciler restarted; held: capital__a9 CONTRACT_NEEDS_UPDATE
       f"RA …the account itself cannot start: accepted, `held: <id> <CODE>` as the whole-machine start says it ({held_one})")
 check(bad == [] and REG, f"RA …a bad or unknown id is refused before anything starts {bad}")
 rh4.stop_reconciler("test over")
+_ld_src = open(os.path.join(os.path.dirname(os.path.abspath(ld.__file__)), "local_daemon.py"), encoding="utf-8").read()
+_ws = _ld_src[_ld_src.index("    def write_status(self):"):_ld_src.index("    def _status_loop(self):")]
+_multi_blk = _ws[_ws.index("if self.sup.multi():"):_ws.index('doc["daemon"]["reports"]')]
+check('doc["daemon"]["restart_account"] = True' in _multi_blk and 'doc["daemon"]["reconcilers"] = self.sup.infos()' in _multi_blk,
+      "RA …the status says so (daemon.restart_account, only with several accounts): the app sends {account} only then")
 ld.subprocess.Popen = real_popen
 cl._contracts_start_block = real_block
 
