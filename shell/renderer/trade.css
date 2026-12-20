@@ -1260,7 +1260,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
   .macct-sep { display: inline; flex: none; margin: 0 var(--space-4); font-size: 12px; color: var(--ink-3); }
   .macct-row .macct-st { flex: none; padding-left: 0; }
   .macct-row .macct-acts { grid-row: 1; grid-column: 2; margin-left: 0; }
-  .macct-row .macct-err, .macct-sub { grid-row: 3; }
+  .macct-row .macct-err { grid-row: 3; }
+  .macct-sub { grid-row: 4; }
   .macct-nm { width: 120px; }
 }
 /* 頂列帳戶觸發器(設計稽核 M7;同網頁 .acct-trig:canon Dropdown menu › 安靜觸發器,外觀 32 高、熱區上下撐到 44、最寬 220 截斷,全名在 title)。

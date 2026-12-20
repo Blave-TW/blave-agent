@@ -3814,7 +3814,9 @@ function trPendingCheck() {
      暫停時間是機器時鐘;雲端換成伺服器時鐘再比(同 repAfterAck,不加那 20 秒——方向相反,加了就收不到一秒後的暫停) */
   const cs0 = (TR.st && TR.st.cloud) || {}, skew = cloud && cs0.server_time > 0 && cs0.fetched_at > 0 ? cs0.server_time * 1000 - cs0.fetched_at : 0;
   const haltAt = pr.halt && pr.halt.halted && !trHaltByUser(pr.halt) ? trMs(pr.halt.at) : null;
-  const pst = trPendState(TR.st, p), autoHalted = p.want === "running" && (p.acct ? pst === "auto" : typeof p.at === "number" && haltAt != null && haltAt > p.at + skew);
+  // 帳戶範圍:那個帳戶的暫停時間晚於按下的那一刻才算「啟動後又自動暫停」(按之前就自動暫停著的,回報還沒更新時不能當成已收斂)
+  const pa = p.acct ? trAcctList(pr).find((x) => x.id === p.acct) : null, paAt = pa && pa.halt && pa.halt.halted ? trMs(pa.halt.at) : null;
+  const pst = trPendState(TR.st, p), autoHalted = p.want === "running" && typeof p.at === "number" && (p.acct ? pst === "auto" && paAt != null && paAt > p.at + skew : haltAt != null && haltAt > p.at + skew);
   if (pst === p.want || acctDone || autoHalted) { TR.pending = null; trClearRunIds(TR.reqIds); trAlert(""); }
   /* 等到逾時還沒對上。本機:ack 代表指令檔已經落地,沒收斂就是真的失敗,照原本那兩句。
      雲端:ack 只代表機器收下了,沒收斂多半是那份回報還沒送出來——**不可以因為沒收斂就說「沒送到」**
@@ -7311,17 +7313,20 @@ function trScopeAcct(r) {
 /* 選了帳戶、而且不在整機層(整機在跑;整機暫停、重開停住、對帳器沒在跑、指令通道掛了都照整機句與整機鈕,同網頁 pfMachineLayer):
    主鈕換成這個帳戶的〔啟動這個帳戶〕或〔暫停這個帳戶〕(設計稽核 M5、M14:沒有在下單的 down、暫停中、自動暫停、剛新增都給啟動;確認帳戶給〔確認帳戶〕)。回 true = 主鈕已畫好 */
 function trPaintScopeBtn(b, state) {
-  const r = trReport() || {}, a = state === "running" ? trScopeAcct(r) : null;
+  const r = trReport() || {}, a = trScopeLayer(state, r) ? trScopeAcct(r) : null;
   if (!a) { delete b.dataset.scope; delete b.dataset.act; return false; }
-  const s = trAcctStateHere(r, a), act = s === "confirm" ? "confirm" : s === "paused" || s === "auto" || s === "agent" || s === "idle" || s === "down" ? "start" : s === "run" ? "pause" : null;
+  const s = trAcctStateHere(r, a), act = s === "confirm" ? "confirm" : s === "paused" || s === "auto" || s === "agent" || s === "idle" || s === "down" ? "start" : s === "unknown" ? null : "pause";
   if (!act) { delete b.dataset.scope; delete b.dataset.act; return false; }   // 讀不到、連接失敗、開通中:照整機那顆(暫停是安全方向)
   const mine = !!TR.pending && TR.pending.acct === a.id;
   b.dataset.scope = a.id; b.dataset.act = act; b.textContent = t(act === "start" ? "macct.start" : act === "pause" ? "macct.pause" : "tr.acct.btn");
   b.className = "btn-fill"; b.hidden = false; b.title = ""; b.disabled = false; b.removeAttribute("aria-describedby");
-  b.setAttribute("aria-disabled", mine || !!TR.acctBusy ? "true" : "false"); b.classList.toggle("is-busy", mine);
+  b.setAttribute("aria-disabled", mine || !!TR.acctBusy || (act === "start" && !!(TR.ub && TR.ub.state === "run")) ? "true" : "false"); b.classList.toggle("is-busy", mine);
   trPaintGoStop(false); trPaintCtpClose(false); trPaintNoAmt(null); trPaintGoCfg(null);
   return true;
 }
+/* 帳戶範圍的主鈕能不能出:整機在跑;或每個帳戶都各自暫停(trExecState 判 halted,但整機沒有 state/HALT、沒有重開停住)——
+   那時整機〔啟動下單〕不解用戶自己的暫停,帳戶的〔啟動這個帳戶〕是唯一出口(同網頁 pfMachineLayer 只看整機那幾條) */
+function trScopeLayer(state, r) { return state === "running" || (state === "halted" && trAllAcctsPaused(r) && !(r.halt && r.halt.halted) && !trRestartKind(r)); }
 let trAcctMenuEl = null, trAcctMenuOn = false;
 function trPaintAcctTrig() {
   const r = trReport() || {}, on = TR.env === "local" && trMulti(r) && trAcctList(r).length > 0, tb = $("tr-tb");
@@ -7382,7 +7387,7 @@ function trAcctMenuClose(refocus) {
 }
 // 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同 poAcctSwitch);全部只換頁首
 function trSetScope(id) {
-  const S = TR, go = () => { S.scope = id; if (id) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: id ? "l_one" : "l_all" }); trPaint(); };
+  const S = TR, go = () => { S.scope = id; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: id ? "l_one" : "l_all" }); trPaint(); };
   if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trAcctName(trReport(), trPoAcct(trReport()), (v) => trVenueLabel(v, true)) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
   go();
 }
