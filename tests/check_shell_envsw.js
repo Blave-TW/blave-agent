@@ -244,7 +244,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     const segs = trDescSegs("已暫停，停損也不執行 · 原因", trHeadAlert(TR));
     ok("B-1 送完指令寫的那一則錯誤,下一次重畫還在、畫在狀態句的原因那一段(紅字),狀態詞與後果照留",
       TR.alertText === "tr.cloud.tooSoonStop" && JSON.stringify(segs) === JSON.stringify([{ t: "已暫停，停損也不執行" }, { t: " · " }, { t: "tr.cloud.tooSoonStop", c: "danger" }])
-      && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test(fn("trPaintHead")) && /trDescSegs\(vis, alc\)\.forEach/.test(fn("trPaintHead")));
+      && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /trDescSegs\(vis, alc\)\.forEach/.test((fn("trPaintHeadText") + fn("trPaintHead"))));
     ok("指令的失敗不另開 #tr-alert 那一行", node.hidden === true);
     repaint(lost);
     ok("B-1 讀不到雲端時照樣寫自己那一則、自己一行(#tr-alert;不畫進狀態句)", TR.alertText === "tr.cloud.unreach" && TR.alertSrc === "unreach" && node.hidden === false && trHeadAlert(TR) === "");
@@ -343,17 +343,17 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // 三個入口(鈕的可按性、click、真的送出去那一層)只認同一條規則:哪一個漏掉,停止鈕就會在某條路上被鎖住
   ok("鈕 / click / trRun 三處都走 trBtnLocked(鈕與 click 的那一側由 trStopSideNow 判),沒有人再直接用 TR.pending 或 S.pending 擋",
     /const locked = ask \? pendingAcct : trBtnLocked\(pending, trStopSideNow\(state, pending\) \|\| trRestartUnconfirmed\(r\)\) \|\| trStartPending\(pending\) \|\| flying;/.test(fn("trGoView"))
-    && /const gv = trGoView\(state, trReport\(\), TR\.pending, Date\.now\(\)\)/.test(fn("trPaintHead")) && /flying = gv\.flying, locked = gv\.locked;/.test(fn("trPaintHead"))
-    && /aria-disabled", locked \? "true" : "false"/.test(fn("trPaintHead")) && /b\.addEventListener\("click", \(\) => trGoClick\(b\)\);/.test(fn("trPaintHead"))
+    && /const gv = trGoView\(state, trReport\(\), TR\.pending, Date\.now\(\)\)/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /flying = gv\.flying, locked = gv\.locked;/.test((fn("trPaintHeadText") + fn("trPaintHead")))
+    && /aria-disabled", locked \? "true" : "false"/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /b\.addEventListener\("click", \(\) => trGoClick\(b\)\);/.test((fn("trPaintHeadText") + fn("trPaintHead")))
     && /const stopSide = trStopSideNow\(envHeadState\(TR\.st, Date\.now\(\)\), TR\.pending\) \|\| trRestartUnconfirmed\(trReport\(\)\);[^\n]*\n\s*if \(trBtnLocked\(TR\.pending, stopSide\)\) return null;/.test(fn("trGoClick"))
     && /if \(trStartPending\(TR\.pending\) \|\| trHaltInFlight\(TR\.pending, Date\.now\(\)\)\) return null;/.test(fn("trGoClick"))
     && /for \(const step of steps\) \{ if \(S\.pending !== mine\) break;/.test(fn("trRun"))
     && /if \(trBtnLocked\(S\.pending, want === "halted"\)\) return;/.test(fn("trRun"))
-    && !/if \(TR\.pending\) return;|if \(S\.pending\) return;/.test(fn("trPaintHead") + fn("trRun")));
+    && !/if \(TR\.pending\) return;|if \(S\.pending\) return;/.test((fn("trPaintHeadText") + fn("trPaintHead")) + fn("trRun")));
   // 主鈕:雲端不再是唯讀的擺設(停機那一態仍然是「加值」);整頁級的「只能看」退場
   ok("trPaintHead:雲端的主鈕可按(只有停機那一態換成加值鈕),整頁唯讀說明不再畫",
-    /if \(ro && stopped\) \{/.test(fn("trPaintHead")) && /trPaintRoNote\(null\);/.test(code) && !/"tr\.ro\.note"/.test(code)
-    && /const up = ro \? envCloudKind\(TR\.st\) === "running" : trChannelUp\(TR\.st\);/.test(fn("trPaintHead")));
+    /if \(ro && stopped\) \{/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /trPaintRoNote\(null\);/.test(code) && !/"tr\.ro\.note"/.test(code)
+    && /const up = ro \? envCloudKind\(TR\.st\) === "running" : trChannelUp\(TR\.st\);/.test((fn("trPaintHeadText") + fn("trPaintHead"))));
   // 寫進雲端的確認框要標明目的地(規格 §5:刻意講三次);本機不給那兩個參數,框逐位元組不變
   { const app2 = fs.readFileSync(path.join(R, "app.js"), "utf8"), html2 = fs.readFileSync(path.join(R, "index.html"), "utf8");
     ok("confirmBox 有 env / footWhere / lead 三個選用參數,DOM 兩個槽在,關框時一起收掉",
@@ -419,7 +419,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   const W = (x) => { const w = envCellWords(x); return w.money + "|" + w.state; };
   ok("A 另一邊的詞進得了 title / aria-label:真錢 + 已暫停(env.st.autoPaused,看過之後詞還在);下單中;未登入;平常什麼都沒有", W(halted) === "tr.mode.real|env.st.autoPaused" && W(envCell("cloud", cloudSt(okc("running")))) === "tr.mode.real|tr.autoOn"
     && W(envCell("cloud", cloudSt({ code: "NO_LOGIN" }, null))) === "null|env.st.signedOut" && W(envCell("local", { alive: true, report: rep({ venues: P, account: null, halt: { halted: true, source: "web" } }) })) === "tr.mode.paper|null");
-  ok("trPaintHead 裡沒有未宣告的 st(踩過:雲端正常讀得到時整頁丟 ReferenceError、標題停在上一邊的字)", !/(^|[^.\w])st\b/.test(fn("trPaintHead")));
+  ok("trPaintHead 裡沒有未宣告的 st(踩過:雲端正常讀得到時整頁丟 ReferenceError、標題停在上一邊的字)", !/(^|[^.\w])st\b/.test((fn("trPaintHeadText") + fn("trPaintHead"))));
   // 設計師 R2-1:同一份狀態下,切換器那一格的詞(tooltip)= 標題描述 = 頂列右邊那一句(後兩者都出自 trStateParts)
   const same = (st) => envCell(st.cloud ? "cloud" : "local", st, false).word === envHeadWord(envHeadState(st, 1e12), st);
   const autoH = { halt: { halted: true, source: "reconciler", at: "t1" } }, userH = { halt: { halted: true, source: "web", at: "t1" } };
@@ -498,7 +498,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     && envHeadState(repAged(0.5, { last_ok_at: NOW + 3 * 3600e3 - 1000, fetched_at: NOW + 3 * 3600e3 - 1000 }), NOW + 3 * 3600e3) === "running");
   ok("R3 拿到之後又擱了很久也算進去(50 分鐘前的回報 + 擱了 20 分鐘);沒有 server_time 就只看連線那一條", envHeadState(repAged(50 / 60, { last_ok_at: NOW - 20 * MIN, fetched_at: NOW - 20 * MIN, server_time: (NOW - 20 * MIN) / 1000, reported_at: (NOW - 70 * MIN) / 1000 }), NOW) === "unknown"
     && envHeadState(repAged(2, { server_time: null }), NOW) === "running");
-  ok("雲端不知道現況:不放主鈕(鈕字不替它下結論)、標題用中性那句", /\(ro && state === "unknown"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintCtpClose\(false\); trPaintNoAmt\(pend\); return; \}/.test(fn("trPaintHead")) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
+  ok("雲端不知道現況:不放主鈕(鈕字不替它下結論)、標題用中性那句", /\(ro && state === "unknown"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintCtpClose\(false\); trPaintNoAmt\(pend\); return; \}/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
   // ── 稽核 N2:紅字看「多久沒成功」,不是畫面讀了幾次 ──
   const T = 1e12, snap = { transient: "OFFLINE", last_ok_at: T };
   ok("N2 同一份 snapshot 讀三次(一次網路抖動)不出紅字;超過三個週期才出;讀得到就收", [0, 16000, 32000].every((d) => envUnreachAlert(snap, T + d) === false) && envUnreachAlert(snap, T + ENV_UNREACH_MS + 1) === true

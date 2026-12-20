@@ -128,12 +128,12 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
   ok("部位分頁上了霧(沒選策略):頁首不出導引鈕,{btn} 是霧上那顆〔選擇策略〕,不是停用的啟動下單", key(noPick) === "tr.pick" && (R0 = noPick, H("halted").zg.btn === null && H("halted").zg.fogOn === true));
   TR.tab = "set";
   ok("接線:頁首畫鈕與兩處原因句都走 trHeadBtn(不另判)",
-    /const zg = trHeadBtn\(state, gv, pend\)\.zg;/.test(cutF("trPaintHead")) && (src.match(/trHaltReasonText\(\w+, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\)/g) || []).length === 2
+    /const zg = trHeadBtn\(state, gv, pend\)\.zg;/.test((cutF("trPaintHeadText") + cutF("trPaintHead"))) && (src.match(/trHaltReasonText\(\w+, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\)/g) || []).length === 2
     && !/trZView|goCfgSet/.test(cutF("trHaltReasonText"))); }
 
 // ── 頁首接線(原文) ──
 const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + "; return trHeadAlert;")();
-const head = cutF("trPaintHead");
+const head = (cutF("trPaintHeadText") + cutF("trPaintHead"));
 ok("最多一顆主鈕:啟動停用、旁邊有導引鈕時,停用的啟動下單藏起來;焦點先交給標題;頁首沒有〔解除暫停〕(Wei 12-15 裁示 8,r2 稽核建議 3 刪死碼)",
   /const lone = zv\.off && !!zg\.btn;\n  if \(lone && document\.activeElement === b\) \$\("tr-h"\)\.focus\(\);\n  b\.hidden = lone;/.test(head)
   && !/trPaintGoRel|tr-go-rel|trAskRelease|trReleaseKind|trReleaseLive|"released"|zv\.release|zv\.close/.test(src) && /b\.disabled = false; b\.hidden = false;/.test(head)

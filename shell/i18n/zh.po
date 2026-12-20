@@ -16139,3 +16139,28 @@ msgstr "帳戶：{label}"
 # 多帳戶 F 第六刀:= 網頁 workspace_acct_aria_n;有帳戶出事(紅點)時
 msgid "macct.ariaN"
 msgstr "帳戶：{label}，{n} 個沒在下單"
+
+# 多帳戶 F 第七刀:全部帳戶時頁首句尾(= 網頁 workspace_acct_head_*,逐字同;trAcctHeadTail)
+msgid "macct.headAuto"
+msgstr "「{name}」已自動暫停"
+
+msgid "macct.headAgent"
+msgstr "「{name}」已暫停下單"
+
+msgid "macct.headFail"
+msgstr "「{name}」連接失敗"
+
+msgid "macct.headPaused"
+msgstr "「{name}」已暫停"
+
+msgid "macct.headUnreach"
+msgstr "「{name}」沒有在下單"
+
+msgid "macct.headIdle"
+msgstr "「{name}」尚未啟動"
+
+msgid "macct.headSetup"
+msgstr "「{name}」開通中"
+
+msgid "macct.headN"
+msgstr "{n} 個帳戶沒有在下單"

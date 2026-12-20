@@ -16035,3 +16035,28 @@ msgstr "Accounts: {label}"
 # 多帳戶 F 第六刀:= 網頁 workspace_acct_aria_n;有帳戶出事(紅點)時
 msgid "macct.ariaN"
 msgstr "Accounts: {label}, {n} not trading"
+
+# 多帳戶 F 第七刀:全部帳戶時頁首句尾(= 網頁 workspace_acct_head_*,逐字同;trAcctHeadTail)
+msgid "macct.headAuto"
+msgstr "“{name}” auto-paused"
+
+msgid "macct.headAgent"
+msgstr "Trading paused on “{name}”"
+
+msgid "macct.headFail"
+msgstr "“{name}” connection failed"
+
+msgid "macct.headPaused"
+msgstr "“{name}” paused"
+
+msgid "macct.headUnreach"
+msgstr "“{name}” not trading"
+
+msgid "macct.headIdle"
+msgstr "“{name}” not started"
+
+msgid "macct.headSetup"
+msgstr "“{name}” setting up"
+
+msgid "macct.headN"
+msgstr "{n} accounts not trading"

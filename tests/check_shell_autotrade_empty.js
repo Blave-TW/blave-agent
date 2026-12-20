@@ -231,7 +231,7 @@ ok("新增的句子不提哪個市場不能自動下單(Wei 10-16 更正:不擋�
   ok("connect 那張照舊:實心〔連接帳戶〕#tr-connect、沒有文字連結", cn2.btn.id === "tr-connect" && cn2.btn.className === "btn-fill" && cn2.f.kids[1].kids.length === 2); }
 
 // 接線
-const head = cutF(src, "trPaintHead"), pos = cutF(src, "trPaintPos"), over = cutF(src, "trPaintOver"), go = cutF(src, "trZGo"), now = cutF(src, "trZNow");
+const head = (cutF(src, "trPaintHeadText") + cutF(src, "trPaintHead")), pos = cutF(src, "trPaintPos"), over = cutF(src, "trPaintOver"), go = cutF(src, "trZGo"), now = cutF(src, "trZNow");
 ok("頁首:狀態行走 trHeadParts(trZNow);原因行、導引鈕、停用鈕的說明都出自同一份 trZNow(經 trHeadBtn,原因句的 {btn} 也用它)", /hp = trHeadParts\(state, trZNow\(state\)\), text = trStateJoin\(hp\)/.test(head) && /const zg = trHeadBtn\(state, gv, pend\)\.zg;/.test(head)
   && /const zg = trZNow\(state, zv, pend\);/.test(cutF(src, "trHeadBtn"))
   && /trPaintGoCfg\(zg\.btn, zg\.fill, zg\.zc\);/.test(head) && /b\.setAttribute\("aria-describedby", zg\.desc\)/.test(head));

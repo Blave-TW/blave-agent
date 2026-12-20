@@ -1668,4 +1668,22 @@ for (const lang of ["zh", "en"]) {
   PAIRS.filter((x) => !x[2]).forEach(([d]) => { if (!D.en[d]) bad.push("en 缺 " + d); });
   ok("多帳戶暫停框:帳戶範圍兩段與整機「所有帳戶」那句 zh 逐字同網頁(en 偏離 2 句已登記)", !bad.length, bad.join(" | ")); }
 
+/* 多帳戶 F 第七刀:全部帳戶時頁首句尾(trAcctHeadTail = 網頁 pfAcctHeadTail)八句 zh／en 逐字同網頁;每一態對到網頁同一個 I18N 鍵(down 是電腦版獨有,用 unreach 那句) */
+{ const poH = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
+  const D = { zh: poH(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poH(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
+  const W = { zh: poH(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poH(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
+  const PAIRS = { "macct.headAuto": "workspace_acct_head_auto", "macct.headAgent": "workspace_acct_head_agent", "macct.headFail": "workspace_acct_head_fail", "macct.headPaused": "workspace_acct_head_paused",
+    "macct.headUnreach": "workspace_acct_head_unreach", "macct.headIdle": "workspace_acct_head_idle", "macct.headSetup": "workspace_acct_head_setup", "macct.headN": "workspace_acct_head_n" };
+  const wt = (() => { const i = web.indexOf("function pfAcctHeadTail("); return i < 0 ? "" : web.slice(i, web.indexOf("\n        }\n", i)); })();
+  const wMap = {}; for (const m of wt.matchAll(/s === "(\w+)" \? I18N\.(\w+)/g)) wMap[m[1]] = m[2];
+  const wDef = /: I18N\.(\w+),\s*\{ name/.exec(wt);
+  const dMap = (0, eval)("(" + ((/const TR_ACCT_HEAD_KEY = (\{[^\n]*\});/.exec(desk) || [, "{}"])[1]) + ")");
+  const wI = {}; for (const m of web.matchAll(/^\s+(\w+): (?:"\{\{ _\('([^']+)'\) \}\}"|\{\{ _\('([^']+)'\) \| tojson \}\}),?$/gm)) if (!(m[1] in wI)) wI[m[1]] = m[2] || m[3];
+  const bad = [];
+  Object.keys(PAIRS).forEach((d) => ["zh", "en"].forEach((l) => { const dv = D[l][d], wv = W[l][PAIRS[d]]; if (!dv || dv !== wv) bad.push(l + " " + d + "=" + JSON.stringify(dv) + " vs " + JSON.stringify(wv)); }));
+  Object.keys(wMap).forEach((s) => { if (wI[wMap[s]] !== PAIRS[dMap[s]]) bad.push("態 " + s + " 網頁 " + wMap[s] + " ↔ 電腦版 " + dMap[s]); });
+  if (!wDef || wI[wDef[1]] !== "workspace_acct_head_paused" || !/macct\.headPaused/.test((/function trAcctHeadTail\([\s\S]*?\n\}/.exec(desk) || [""])[0])) bad.push("預設那句(已暫停)兩邊不同");
+  if (dMap.down !== "macct.headUnreach" || Object.keys(dMap).filter((k) => k !== "down").sort().join() !== Object.keys(wMap).sort().join()) bad.push("態不同 " + JSON.stringify([Object.keys(dMap), Object.keys(wMap)]));
+  ok("多帳戶頁首句尾:八句 zh／en 逐字同網頁 workspace_acct_head_*,每一態對到同一句(down 電腦版獨有 → 沒有在下單)", Object.keys(wMap).length === 6 && !bad.length, bad.join(" | ")); }
+
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

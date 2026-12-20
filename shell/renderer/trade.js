@@ -3995,7 +3995,7 @@ function trSeenTick() {
     if (y && JSON.stringify(y) === k) { trSeenSent = k; window.blave.p1Seen(y); } else trSeenKey = null;   // 2 秒內離開了:下一次重畫重新起算
   }, TR_SEEN_MS);
 }
-function trPaintHead() {
+function trPaintHeadText() {
   // state = 文字與鈕字用的(雲端讀不到新狀態時 = 上一份回報自己說的,見 envHeadState);綠點另外看保守的 trExecState
   const state = envHeadState(TR.st, Date.now()), hp = trHeadParts(state, trZNow(state)), text = trStateJoin(hp), ro = TR.env === "cloud";
   const kind = ro ? envCloudKind(TR.st) : null, stopped = kind === "stopped";
@@ -4036,6 +4036,9 @@ function trPaintHead() {
   if (failStop) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); desc.appendChild(m); }
   desc.classList.toggle("fail", failStop);
   desc.appendChild(tx); desc.title = full;   // 單行截斷,全文放 title
+  // 全部帳戶、整機在跑:句尾接沒在下單的帳戶(= 網頁 pfAcctHeadTail;純文字,入口是頂列觸發器)
+  const tail = trAcctHeadTail(hr, state);
+  if (tail) { tx.append(trEl("span", "macct-sep", " · "), trEl("span", "macct-head-note", tail)); desc.title = full + " · " + tail; desc.hidden = false; }
   // 不改決定的說明掛在狀態句上(spec trade-header-simplify §2-4:title＋可聚焦);會停下的保護(停損不執行)照舊寫在句子裡
   // 虛線只畫在句首的狀態詞「已暫停」上(設計複看必改 2);句首不是它就只掛 title
   if (hp.tip && !TR.pending) { const hw = t("tr.halted"), f0 = tx.firstChild;
@@ -4051,6 +4054,32 @@ function trPaintHead() {
   // 狀態變了講一次(輪詢每幾秒重畫,不能每次都講)
   if (TR.lastSaid !== null && TR.lastSaid !== text && text && TR.open && TR.view !== "po" && state !== "loading") srSay(text);
   TR.lastSaid = text;
+  // 切換器右邊那一句(tbState,上面跟標題下同一份 hp 算):這一邊的狀態
+  const txt = $("tr-tb-txt");
+  // 出事(這一格有紅短劃那種事)時,狀態詞加重;其餘灰字
+  // 團隊主機(設計 team-mvp-d0 v2 §四):開頭「團隊主機（建立者）」字重 600,別人拿著部署鎖時尾巴多「X正在修改」;單人主機兩個都是 null
+  const tmLead = ro && typeof teamTbLead === "function" ? teamTbLead(TR.st) : null, tmEdit = ro && typeof teamTbEditing === "function" ? teamTbEditing(TR.st) : null;
+  const tbUp = !!tbState && envCell(TR.env, TR.st, !!TR.pending).dot === "bad", tbTip = trRecTip(state, hr), tsig = LANG + "|" + tbState + "|" + tbUp + "|" + tmLead + "|" + tmEdit + "|" + tbTip;
+  if (ENV.sig.tb !== tsig) {
+    ENV.sig.tb = tsig; txt.textContent = ""; txt.title = tbTip ? tbState + " · " + tbTip : tbState;
+    if (tbTip) txt.tabIndex = 0; else txt.removeAttribute("tabindex");
+    txt.classList.toggle("has-tip", !!tbTip);
+    if (tmLead || tmEdit) txt.title = [tmLead, tbState, tmEdit].filter(Boolean).join(" · ");
+    if (tmLead) { txt.append(trEl("b", "tm-lead", tmLead)); if (tbState || tmEdit) txt.append(" · "); }
+    if (tbUp) txt.append(trEl("span", "up", tbState));
+    else if (tbState) txt.append(tbState);
+    if (tmEdit) txt.append((tbState ? " · " : "") + tmEdit);
+  }
+  // 記號排在這一句的最前面(切換器格內不放):看得見的這一邊連的是模擬還是哪一家交易所
+  const mny = has ? envMoney(TR.st) : null, tm = $("tr-tb-mode");
+  tm.hidden = !mny; tm.className = "mode " + (mny || "paper"); tm.textContent = envVenueText(mny, id);
+  return { state, ro, stopped, failStop };
+}
+/* 頁首(trPaintHeadText 跑在頂列選的帳戶的視圖上;= 網頁 pfLensSync 後的 renderPfHead):狀態句與頂列短詞換成那個帳戶的,
+   主鈕、P1 已讀、雲端與 CTPro 那格紅字照整機回報(視圖會拿掉 daemon.reconcilers,down 與整機層要看原回報;點擊時 trReport() 也是整機的) */
+function trPaintHead() {
+  const sc = trScopeHeadAcct(), h = sc ? (trLensRun(sc, trPaintHeadText, trPaintHeadText), trHeadRaw()) : trPaintHeadText();
+  const state = h.state, ro = h.ro, stopped = h.stopped, failStop = h.failStop, c = (ro && TR.st && TR.st.cloud) || null;
   trSeenTick();
   /* 雲端連續讀不到:同樣寫在全頁唯一的紅字槽(讀得到了就自己收掉)。
      **這一格現在也裝指令的失敗**(§1.4 那五種話),所以這裡只准動自己那一則:
@@ -4078,25 +4107,6 @@ function trPaintHead() {
     } else if (!lag.length && TR.alertSrc === "ctpro_lag") trAlert("");
   }
   trAlertShow();
-  // 切換器右邊那一句(tbState,上面跟標題下同一份 hp 算):這一邊的狀態
-  const txt = $("tr-tb-txt");
-  // 出事(這一格有紅短劃那種事)時,狀態詞加重;其餘灰字
-  // 團隊主機(設計 team-mvp-d0 v2 §四):開頭「團隊主機（建立者）」字重 600,別人拿著部署鎖時尾巴多「X正在修改」;單人主機兩個都是 null
-  const tmLead = ro && typeof teamTbLead === "function" ? teamTbLead(TR.st) : null, tmEdit = ro && typeof teamTbEditing === "function" ? teamTbEditing(TR.st) : null;
-  const tbUp = !!tbState && envCell(TR.env, TR.st, !!TR.pending).dot === "bad", tbTip = trRecTip(state, hr), tsig = LANG + "|" + tbState + "|" + tbUp + "|" + tmLead + "|" + tmEdit + "|" + tbTip;
-  if (ENV.sig.tb !== tsig) {
-    ENV.sig.tb = tsig; txt.textContent = ""; txt.title = tbTip ? tbState + " · " + tbTip : tbState;
-    if (tbTip) txt.tabIndex = 0; else txt.removeAttribute("tabindex");
-    txt.classList.toggle("has-tip", !!tbTip);
-    if (tmLead || tmEdit) txt.title = [tmLead, tbState, tmEdit].filter(Boolean).join(" · ");
-    if (tmLead) { txt.append(trEl("b", "tm-lead", tmLead)); if (tbState || tmEdit) txt.append(" · "); }
-    if (tbUp) txt.append(trEl("span", "up", tbState));
-    else if (tbState) txt.append(tbState);
-    if (tmEdit) txt.append((tbState ? " · " : "") + tmEdit);
-  }
-  // 記號排在這一句的最前面(切換器格內不放):看得見的這一邊連的是模擬還是哪一家交易所
-  const mny = has ? envMoney(TR.st) : null, tm = $("tr-tb-mode");
-  tm.hidden = !mny; tm.className = "mode " + (mny || "paper"); tm.textContent = envVenueText(mny, id);
   trPaintAcctTrig();
   // 全頁級的「只能看」退場(規格 §6):啟動 / 暫停在雲端按得動之後,那一句就是假話。
   // 金額與連接交易所這一批還沒開,各自在自己的位置講(S4 / S5),不在這裡出一句整頁級的
@@ -5192,7 +5202,8 @@ function trPaint() {
   // 落點一律總覽(同網頁):金額在策略組合頁設,部位分頁只列帳戶持倉;手動選過就不再蓋台
   if (!TR.landed || !TR.tab) { trSetTab("over"); return; }
   TR_TABS.forEach((k) => { $("tr-" + k).hidden = k !== TR.tab; });
-  trPaintTab();
+  const sc = trScopeTabAcct();
+  if (sc) trLensRun(sc, trPaintTab, trPaintTab); else trPaintTab();
 }
 /* 「等主機」那兩行(spec v2 §5 定稿、waiting-states §3 沿用):第 1 行是已經完成的事,
    第 2 行是 16/2 圓環 spinner + 在等誰 / 多久 / 會自己好 / 不用做事。done = 第 1 行那句的 key */
@@ -7327,6 +7338,36 @@ function trPaintScopeBtn(b, state) {
 /* 帳戶範圍的主鈕能不能出:整機在跑;或每個帳戶都各自暫停(trExecState 判 halted,但整機沒有 state/HALT、沒有重開停住)——
    那時整機〔啟動下單〕不解用戶自己的暫停,帳戶的〔啟動這個帳戶〕是唯一出口(同網頁 pfMachineLayer 只看整機那幾條) */
 function trScopeLayer(state, r) { return state === "running" || (state === "halted" && trAllAcctsPaused(r) && !(r.halt && r.halt.halted) && !trRestartKind(r)); }
+/* 頁首狀態句跑在哪個帳戶的視圖上(= 網頁 pfLensId 的自動下單那半):選了帳戶、而且不在整機層(trScopeLayer 用原回報算);策略組合頁不換 */
+function trScopeHeadAcct() {
+  const r = trReport();
+  if (TR.view === "po" || !r || r.__acct) return null;
+  const a = trScopeAcct(r);
+  return a && trScopeLayer(trExecState(TR.st), r) ? { id: a.id, name: a.name } : null;
+}
+// 部位、資產、交易歷史跟著選的帳戶(整機層也換:看的是那個帳戶的帳,不是狀態;= 網頁 pfLens 不分整機層)
+function trScopeTabAcct() {
+  const r = trReport();
+  if (TR.view === "po" || ["pos", "assets", "hist"].indexOf(TR.tab) < 0 || !r || r.__acct) return null;
+  const a = trScopeAcct(r);
+  return a ? { id: a.id, name: a.name } : null;
+}
+// 主鈕那一半要的整機值(頁首文字跑在帳戶視圖上時另外算一次;= trPaintHeadText 回的那四個)
+function trHeadRaw() {
+  const state = envHeadState(TR.st, Date.now()), ro = TR.env === "cloud", stopped = ro && envCloudKind(TR.st) === "stopped";
+  return { state, ro, stopped, failStop: trFailStopped(state, trReport() || {}) && !trHeadParts(state, trZNow(state)).read };
+}
+/* 全部帳戶、不在整機層時頁首句尾(= 網頁 pfAcctHeadTail):沒在下單的帳戶一個寫名字＋狀態、兩個以上寫數。
+   這台電腦多一個 down(別的帳戶在跑、它的對帳器沒起來)用「沒有在下單」那句;確認帳戶算已暫停(同網頁落到 paused)。
+   網頁的 pfAllOutage(全部讀不到時狀態句已講、句尾不再列)電腦版沒有對應:頂層讀不到只講原本那個帳戶,句尾照列 */
+const TR_ACCT_HEAD_KEY = { auto: "macct.headAuto", agent: "macct.headAgent", fail: "macct.headFail", unreach: "macct.headUnreach", down: "macct.headUnreach", idle: "macct.headIdle", setup: "macct.headSetup" };
+function trAcctHeadTail(r, state) {
+  if (!r || r.__acct || !trMulti(r) || trScopeAcct(r) || !trScopeLayer(state, r)) return null;
+  const off = trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => ({ a, s: trAcctStateHere(r, a) })).filter((x) => x.s !== "run" && x.s !== "unknown");
+  if (!off.length) return null;
+  if (off.length > 1) return t("macct.headN", { n: off.length });
+  return t(TR_ACCT_HEAD_KEY[off[0].s] || "macct.headPaused", { name: off[0].a.name });
+}
 let trAcctMenuEl = null, trAcctMenuOn = false;
 function trPaintAcctTrig() {
   const r = trReport() || {}, on = TR.env === "local" && trMulti(r) && trAcctList(r).length > 0, tb = $("tr-tb");
@@ -7387,7 +7428,7 @@ function trAcctMenuClose(refocus) {
 }
 // 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同 poAcctSwitch);全部只換頁首
 function trSetScope(id) {
-  const S = TR, go = () => { S.scope = id; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: id ? "l_one" : "l_all" }); trPaint(); };
+  const S = TR, go = () => { S.scope = id; S.sig.pos = S.sig.assets = S.sig.hist = null; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: id ? "l_one" : "l_all" }); trPaint(); };
   if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trAcctName(trReport(), trPoAcct(trReport()), (v) => trVenueLabel(v, true)) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
   go();
 }

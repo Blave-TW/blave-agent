@@ -703,7 +703,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   ok("④ 焦點在「平倉中…」;④⑤ 關框後焦點回頁面上的〔解除綁定〕(關框那一刻才找那顆鈕)",
     /focus: "del-ok"/.test(ubSrc) && (ubSrc.match(/opener: TR_UB_OPENER/g) || []).length === 2 && /const b = \$\("tr-unbind"\) \|\| \$\("tr-tab-set"\)/.test(src));
   ok("④ 平倉中:〔啟動下單〕停用、title 講原因(機器端也拒整機 resume;稽核 closeout3 S2);頁首沒有〔解除暫停〕(Wei 12-15 裁示 8)",
-    /if \(ubRun\) b\.disabled = true;/.test(src) && /b\.title = zv\.off \? "" : ubRun \? t\("tr\.ub\.runLine"\)/.test(cut("trPaintHead"))
+    /if \(ubRun\) b\.disabled = true;/.test(src) && /b\.title = zv\.off \? "" : ubRun \? t\("tr\.ub\.runLine"\)/.test((cut("trPaintHeadText") + cut("trPaintHead")))
     && !/tr-go-rel|trPaintGoRel/.test(src));
   ok("每一態都帶帳戶記號(真錢／模擬)、標題換行不截;① 也走它",
     /o\.mark = t\(paper \? "tr\.mode\.paper" : "tr\.mode\.real"\)/.test(mk) && /o\.wrapTitle = true/.test(mk) && /confirmBox\(trUbMark\(\{ title: named\(t\("tr\.unbind"\)\)/.test(unb));
@@ -1183,7 +1183,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("#7 狀態句:失敗 + 停著(halted 而對帳器不在、或 dead)= cx.failStopped;HALT 中對帳器活著 = 「串接失敗 · 已暫停 · …」;讀帳沒失敗照舊;頂列短詞不變",
         stopped === "cx.failStopped" && dead === "cx.failStopped" && running.indexOf("cx.failShort · tr.halted") === 0 && okAcct.indexOf("cx.failShort") < 0 && stoppedShort === "cx.failShort · tr.halted"
         && trFailStopped("halted", F({ alive: false }).report) === true && trFailStopped("running", F({ alive: true }).report) === false, J([stopped, running, dead, okAcct]));
-      const head7 = fn3("trPaintHead");
+      const head7 = (fn3("trPaintHeadText") + fn3("trPaintHead"));
       ok("#7 標題下那一行:失敗停著時前面掛設定分頁同一個紅記號(.fault-mark + .fail)、可換行;原因行(先到部位設定金額)壓掉、鈕照樣停用",
         /const failStop = trFailStopped\(state, hr\) && !hp\.read;[^\n]*\n\s*if \(failStop\) \{ const m = trEl\("span", "fault-mark"\); m\.setAttribute\("aria-hidden", "true"\); desc\.appendChild\(m\); \}\n\s*desc\.classList\.toggle\("fail", failStop\);/.test(head7)
         && /if \(failStop\) zv\.reason = null;/.test(head7) && /\|\| died \|\| failStop \|\| state === "halted"/.test(head7)
@@ -1230,7 +1230,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const Cf = C0({ gated: false }); Cf.report.account = { venues: { paper: { ok: false, error: "x" } } }; TR.st = Cf;   // 讀帳失敗 = trFailedIds 有東西
       ok("B3 unconfirmed + 讀帳失敗:狀態行也有「串接失敗 · 」前綴(同頂列短詞)", trStateText("unconfirmed") === "cx.failShort · tr.cloud.mayTrade · tr.cloud.restartUnconfirmed");
       TR.st = C0({ gated: false }); }
-    const head = fn3("trPaintHead");
+    const head = (fn3("trPaintHeadText") + fn3("trPaintHead"));
     ok("B4 紅字那一段用原因句本身定位(不要求 full === text):回報過舊接了「最後更新」、前面有「串接失敗」都還是紅",
       /const ucReason = state === "unconfirmed" \? t\("tr\.cloud\.restartUnconfirmed"\) : "", ucAt = ucReason \? vis\.indexOf\(ucReason\) : -1;/.test(head)
       && /else if \(ucAt >= 0\) tx\.append\(vis\.slice\(0, ucAt\), trEl\("span", "danger", ucReason\), vis\.slice\(ucAt \+ ucReason\.length\)\);/.test(head) && !/ucCut/.test(head));
@@ -1451,7 +1451,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && fz.portfolio === "tr.halted · tr.haltReasonAll" && fB === "tr.halted · tr.cloud.restartStopped", JSON.stringify(fz));
     ok("0.1.27 凍結:trMayFire 為 false(暫停中存金額不會立刻下單);舊 lib 的單純 HALT 照舊 true",
       trMayFire(F("web"), null) === false && trMayFire(H("web"), null) === true);
-    const head = fnS("trPaintHead");
+    const head = (fnS("trPaintHeadText") + fnS("trPaintHead"));
     ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = state === "halted" && \(\(trCtpHaltMode\(hr\) && hr\.halt && hr\.halt\.halted\) \|\| trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\) : "";/.test(head)   // B0 不再有那句(設計簡化複看 §1:改寫「已暫停 · 還沒連接交易所」)
       && /const inkAt = inkReason \? vis\.indexOf\(inkReason\) : -1;/.test(head) && !/full === text && !trFailedIds/.test(head.slice(head.indexOf("const inkReason"))));
     ok("事件列(0.1.62):halt 列與 UI 補的 HALT 列,什麼單都不送的暫停只留標題(不帶「什麼單都不送」);平倉照常的舊 lib 暫停照帶 evHaltNote",
@@ -1467,7 +1467,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     TR.st = B0({}); const b0t = trStateText("noaccount"); TR.st = { alive: true, report: { venues: {}, halt: {}, reconciler: {} } }; const n0 = trStateText("noaccount");
     // 設計簡化複看 §1(Wei 12-15 裁示 8):B0 不出〔解除暫停〕,跟沒連接交易所同一個樣子
     ok("B0 狀態行:「已暫停 · 還沒連接交易所」(tr.head.noVenue);一般 noaccount 照舊", b0t === "tr.head.noVenue" && n0 === "tr.noAccount");
-    const head = fnS("trPaintHead"), start = fnS("trAskStart"), pc = fnS("trPendingCheck");
+    const head = (fnS("trPaintHeadText") + fnS("trPaintHead")), start = fnS("trAskStart"), pc = fnS("trPendingCheck");
     // 設計簡化複看 §1:B0 也不出〔解除暫停〕,跟沒連接交易所同一個樣子——onboard 的〔連接交易所〕就是主鈕(實心)
     ok("B0:不出「啟動下單」也不出「解除暫停」;沒有原因行;onboard 的〔連接交易所〕實心", /const b0 = state === "noaccount" && trNoAccountStopped\(trReport\(\)\);\n\s*if \(!stopped && \(b0 \|\| state === "noaccount"[^\n]*\{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintCtpClose\(false\); trPaintNoAmt\(pend\); return; \}/.test(head)
       && /trEl\("button", "btn-fill", t\("cx\.title"\)\)/.test(src) && !/trPaintGoRel|tr-go-rel/.test(src));
@@ -1616,7 +1616,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
     ok("2-4 A′ 不再叫人去事件列找原因(事件列從來不印 halt.reason);改成請 agent 查", ["tr.haltReasonAll", "tr.cloud.haltReasonUnconfirmed"].every((k) => !/事件列/.test(get("zh", k)) && !/Events/.test(get("en", k)) && /agent/.test(get("zh", k)) && /agent/.test(get("en", k))));
     ok("§3-5 累積損益圖讀屏唸「累積損益曲線」,權益照舊", /t\(isPnl \? "tr\.ov\.curveAriaPnl" : "tr\.ov\.curveAria", \{/.test(src) && /^累積損益曲線/.test(get("zh", "tr.ov.curveAriaPnl")) && /^Cumulative PnL curve/.test(get("en", "tr.ov.curveAriaPnl")));
-    const head = fnS("trPaintHead");
+    const head = (fnS("trPaintHeadText") + fnS("trPaintHead"));
     ok("§3-8 暫停收斂放開後焦點還回主鈕(停在標題或掉到 body 都不行);只在先前停過焦點時才動", /if \(!flying && TR\.focusParked\) \{ TR\.focusParked = false; const ae = document\.activeElement; if \(!b\.disabled && \(!ae \|\| ae === document\.body \|\| ae === \$\("tr-h"\)\)\) b\.focus\(\); \}/.test(head));
     const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8");
     ok("2-3 停用的主鈕 aria-describedby 指到為什麼按不了那一句;關框收掉", /if \(okDisabled && okWhy && x === okWhy\) p\.id = "del-ok-why";/.test(appSrc)
@@ -1688,7 +1688,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // 解除暫停的確認框與頁首那顆鈕整段退場(Wei 12-15 裁示 8);trReleaseRows 留給解除綁定框(trUbPositions)
     ok("稽核 S8:清單的口數看部位的 unit(contracts)或台指期代號,不只看代號", J(trReleaseRows({ "2330": { side: "long", size: 3, unit: "contracts" }, TX2610: { side: "short", size: 1 }, BTCUSDT: { side: "long", size: 5 } }).map((x) => x.lots)) === J([true, true, false])
       && J(trReleaseRows({ BTCUSDT: { side: "short", size: 120 }, "ETH-USDT": { side: "long", size: 80 }, "SOLUSDT@spot": { side: "long", size: 5 } })) === J([{ sym: "BTCUSDT", v: -120, lots: false }, { sym: "ETHUSDT", v: 80, lots: false }]));
-    const head = fnS("trPaintHead"), noamt = fnS("trPaintNoAmt"), pend = fnS("trPendingCheck");
+    const head = (fnS("trPaintHeadText") + fnS("trPaintHead")), noamt = fnS("trPaintNoAmt"), pend = fnS("trPendingCheck");
     ok("§8 接線:主鈕 disabled 帶 zv.off、aria-describedby 指原因行、title 不讓「連不上」蓋掉原因;原因行與導引鈕每次畫", /b\.disabled = flying \|\| zv\.off \|\| \(!busy && !usable\);/.test(head)
       && /if \(zv\.off \|\| zv\.book\) b\.setAttribute\("aria-describedby", zg\.desc\);/.test(head) && /b\.title = zv\.off \? "" :/.test(head) && /else trPaintNoAmt\(pend \|\| zv\.reason, zv\.book \? \{ n: trBookQty\(zv\.book\) \} : null\);\n\s*trPaintGoCfg\(zg\.btn, zg\.fill, zg\.zc\);/.test(head)
       && /const zv0 = trZView\(envHeadState\(TR\.st, Date\.now\(\)\), r\);\n\s*if \(zv0\.off\) \{/.test(fnS("trAskStart")) && /\n    return;\n  \}/.test(fnS("trAskStart")));
@@ -1829,7 +1829,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("§2 判定:雲端 + 有 sent + 沒失敗;本機不算、失敗不算(失敗時原因行要講失敗)",
       AP({ env: "cloud", sent: { a: 1 }, save: "sent" }) === true && AP({ env: "cloud", sent: { a: 1 }, save: "failed" }) === false
       && AP({ env: "local", sent: { a: 1 } }) === false && AP({ env: "cloud", sent: null }) === false);
-    ok("§2 aria-describedby 指到畫面上那一句(trZGuide.desc:原因行;純 Z 還沒啟動時是狀態行、部位霧開著時是卡上那句,spec-autotrade-empty §6-1)", /if \(zv\.off \|\| zv\.book\) b\.setAttribute\("aria-describedby", zg\.desc\);/.test(fnS("trPaintHead")));
+    ok("§2 aria-describedby 指到畫面上那一句(trZGuide.desc:原因行;純 Z 還沒啟動時是狀態行、部位霧開著時是卡上那句,spec-autotrade-empty §6-1)", /if \(zv\.off \|\| zv\.book\) b\.setAttribute\("aria-describedby", zg\.desc\);/.test((fnS("trPaintHeadText") + fnS("trPaintHead"))));
     const po2 = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
     const zhOf = (k) => (po2("zh").match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\nmsgstr "([^\n]*)"')) || [])[1] || "";
     ok("§2 常態那一句:講在等誰、會自己好,**不講秒數**,也不叫人再去設定金額",
@@ -1853,7 +1853,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     /* §1 規則 6:控件只有在「用戶按了這顆控件、動作還在路上」時才可以用進行式標籤冒充狀態。
        這一段用戶按的是儲存,不是啟動下單——所以那顆鈕從頭到尾就是「啟動下單」,只是停用。
        列舉打包版裡每一個「…中…」的控件標籤,確認它們都只出現在自己那顆控件的在途分支裡。 */
-    const head6 = fnS("trPaintHead");
+    const head6 = (fnS("trPaintHeadText") + fnS("trPaintHead"));
     ok("§1 規則 6:等回報期間主鈕的字沒變(沒有 tr.starting / 沒有另造進行式),spinner 也不在鈕裡",
       !/spin16/.test(head6)
       && /b\.textContent = t\(gv\.key\);/.test(head6) && /const key = ask \? \(pendingAcct \? "tr\.acct\.confirming" : "tr\.acct\.btn"\)\n\s*: pending \? \(pending\.want === "halted" \? "tr\.stopping" : "tr\.starting"\) : trStopSide\(state\)/.test(src));
@@ -3556,7 +3556,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("§3 Blave 重開過(來源是對帳器、envHeadWord 會說自動暫停):頂列跟標題下同是「已暫停」", S3.rk[3].lead === Z("tr.halted") && S3.rk[0] === Z("tr.halted"), J(S3.rk.slice(0, 3)));
     const all = Object.values(T).concat(Object.values(S3));
     ok("頂列詞與標題下開頭那段在每一態都是同一件事(lead → top 只有固定幾種對法)", all.every(pair), J(all.filter((x) => !pair(x)).map((x) => x.slice(0, 3))));
-    const headP = fnC("trPaintHead");
+    const headP = (fnC("trPaintHeadText") + fnC("trPaintHead"));
     ok("trPaintHead:看得到的那一段 = fail + tail + 最後更新(頂列講了那個詞才去);去完沒字才 hidden(本來就空的照舊);title 與讀屏用整句;頂列與切換器那格同一支 trTbText",
       /const vis = tbState && hp\.top && !\(trTbUnsure\(\) && state !== "unconfirmed"\) \? \[hp\.fail, hp\.tail, stale\]\.filter\(Boolean\)\.join\(" · "\) : full;/.test(headP) && /tbState = trTbText\(state, hp\);/.test(headP)
       && /const tb = on \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && !!full && !alc;/.test(headP)

@@ -541,4 +541,43 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     J(f({ ok: true, result: "held: okx__a2 await book_account_confirm" })) === J(["okx__a2"]) && J(f({ ok: true, result: "held: okx__a2,binance await book_account_confirm" })) === J(["okx__a2", "binance"])
     && f({ ok: true, result: "held: binance awaits book_account_confirm" }) === null && f({ ok: true, result: "reconciler restarted; held: okx__a2 START_FAILED" }) === null && f({ ok: true, result: "held: ../x await book_account_confirm" }) === null && f({ ok: false }) === null); }
 
+// ── 頁首與分頁跟著帳戶換(第七刀;= 網頁 pfLensId／pfLensSync／pfAcctHeadTail)──
+{ const T = { env: "local", scope: null, view: "tr", tab: "pos", st: null }, ST = { v: "running" };
+  const env = { TR: T, trReport: () => T.st && T.st.report, trMulti, trAcctList, trAcctStateHere, trVenueLabel: (v) => v, t: globalThis.t, trAllAcctsPaused, trRestartKind: () => null,
+    trExecState: () => ST.v, trAcctLens, TR_ACCT_HEAD_KEY: null };
+  const F = new Function(...Object.keys(env), "TR_ACCT_HEAD_KEY = " + (/const TR_ACCT_HEAD_KEY = (\{[^\n]*\});/.exec(src) || [, "null"])[1] + ";\n"
+    + ["trScopeAcct", "trScopeLayer", "trScopeHeadAcct", "trScopeTabAcct", "trAcctHeadTail", "trLensRun"].map((n) => cutF(src, n)).join("\n")
+    + "; return { trScopeHeadAcct, trScopeTabAcct, trAcctHeadTail, trLensRun };")(...Object.values(env));
+  const acc = (id, h, x) => Object.assign({ id, name: id === "binance" ? "主" : id === "okx__a2" ? "副" : "三", bound: true, halt: h || {} }, x || {});
+  const rep = (list, recs) => ({ venues: { binance: { credentials: true, pair: true, order: true, account: true } }, trade_accounts: list, daemon: { reconcilers: recs || {} },
+    account: { venues: { binance: { ok: true, equity: 100 }, okx__a2: { ok: true, equity: 7 } } }, config: { amounts: { s1: 5 }, allocations: { s1: { binance: 5, okx__a2: 2 } } },
+    orders: [{ account: "binance", symbol: "BTC" }, { account: "okx__a2", symbol: "ETH" }] });
+  const r1 = rep([acc("binance"), acc("okx__a2", { halted: true, source: "reconciler" })]);
+  const tail = (r, st) => { T.st = { report: r }; return F.trAcctHeadTail(r, st || "running"); };
+  const two = rep([acc("binance"), acc("okx__a2", { halted: true, source: "web" }), acc("bybit__a3", { halted: true, source: "account_added" })]);
+  const down = rep([acc("binance"), acc("okx__a2")], { binance: { running: true }, okx__a2: { running: false, wanted: false } });
+  const out = [tail(r1), tail(two), tail(down), tail(rep([acc("binance"), acc("okx__a2")])), tail(r1, "dead"), tail(Object.assign({}, r1, { __acct: "binance" })), tail({ venues: {} }),
+    tail(rep([acc("binance"), acc("okx__a2", {}, { account_guard: { book_hold: { venue: "okx" } } })]))];
+  T.scope = "okx__a2"; const scoped = tail(r1); T.scope = null;
+  ok("頁首句尾(trAcctHeadTail = 網頁 pfAcctHeadTail):全部帳戶、整機在跑,一個沒在下單寫名字＋狀態(自動暫停)、兩個以上寫數;down 用「沒有在下單」、確認帳戶算已暫停;"
+    + "都在跑、整機層(dead)、帳戶視圖裡、單帳戶、選了帳戶都不出",
+    out[0] === 'macct.headAuto{"name":"副"}' && out[1] === 'macct.headN{"n":2}' && out[2] === 'macct.headUnreach{"name":"副"}' && out[3] === null && out[4] === null && out[5] === null && out[6] === null
+    && out[7] === 'macct.headPaused{"name":"副"}' && scoped === null, out.concat([scoped]));
+  T.st = { report: r1 }; T.scope = "okx__a2";
+  const h1 = F.trScopeHeadAcct(); ST.v = "halted"; const h2 = F.trScopeHeadAcct(); T.tab = "pos"; const t2 = F.trScopeTabAcct(); ST.v = "running";
+  T.view = "po"; const h3 = F.trScopeHeadAcct(), t3 = F.trScopeTabAcct(); T.view = "tr"; T.tab = "over"; const t4 = F.trScopeTabAcct(); T.tab = "hist"; const t5 = F.trScopeTabAcct(); T.tab = "pos";
+  T.scope = null; const h4 = F.trScopeHeadAcct(), t6 = F.trScopeTabAcct(); T.scope = "okx__a2";
+  ok("頁首跑在帳戶視圖上(trScopeHeadAcct):選了帳戶而且不在整機層;整機層(halted 且不是每個帳戶各自暫停)、策略組合頁、全部帳戶不換。"
+    + "分頁(trScopeTabAcct):部位／資產／交易歷史選了帳戶就換(整機層也換),總覽與策略組合頁不換",
+    !!h1 && h1.id === "okx__a2" && h2 === null && !!t2 && t2.id === "okx__a2" && h3 === null && t3 === null && t4 === null && !!t5 && h4 === null && t6 === null, [h1, h2, t2, h3, t3, t4, t5, h4, t6]);
+  const v = F.trLensRun(t5, () => { const r = T.st.report; return { ven: Object.keys(r.account.venues), orders: r.orders.map((o) => o.symbol), amt: r.config.amounts, acct: r.__acct }; });
+  ok("…分頁在視圖上看到的只有那個帳戶:資產一家、交易歷史只剩它的單、部位的金額是它那一欄;跑完報告換回整機",
+    J(v.ven) === J(["okx"]) && J(v.orders) === J(["ETH"]) && J(v.amt) === J({ s1: 2 }) && v.acct === "okx__a2" && T.st.report === r1, v);
+  const head = cutF(src, "trPaintHead"), text = cutF(src, "trPaintHeadText"), paint = cutF(src, "trPaint"), setS = cutF(src, "trSetScope");
+  ok("…接線:trPaintHead 文字那半(trPaintHeadText)才進視圖,主鈕(trPaintScopeBtn)、P1 已讀(trSeenTick)、觸發器、雲端與 CTPro 紅字照整機;trPaint 只把分頁包進視圖;換範圍清三個分頁的指紋",
+    /trLensRun\(sc, trPaintHeadText, trPaintHeadText\), trHeadRaw\(\)/.test(head) && /trPaintScopeBtn\(b, state\)/.test(head) && /trSeenTick\(\)/.test(head) && /trPaintAcctTrig\(\)/.test(head)
+    && !/trPaintScopeBtn|trSeenTick|trPaintAcctTrig|trCtproOffRows|envUnreachAlert/.test(text) && /trAcctHeadTail\(hr, state\)/.test(text)
+    && /if \(sc\) trLensRun\(sc, trPaintTab, trPaintTab\); else trPaintTab\(\);/.test(paint) && /S\.sig\.pos = S\.sig\.assets = S\.sig\.hist = null/.test(setS));
+}
+
 Promise.all(PENDING).then(() => { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); });
