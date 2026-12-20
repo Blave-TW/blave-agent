@@ -565,9 +565,10 @@ def scan_until_interior(data, compute_signals_fn, row_vals, col_vals, current=No
         try:
             part = scan_grid(data, compute_signals_fn, rows, cols, warmup=w, skip=set(cache), **scan_kw)
         except ValueError as e:
-            if not extensions:
-                raise
-            raise ValueError(f"{e} — {_grown_hint(grown, names)}") from e
+            # same object re-raised: its type and traceback (the error report's fingerprint) stay
+            if extensions and type(e) is ValueError and len(e.args) == 1 and isinstance(e.args[0], str):
+                e.args = (f"{e.args[0]} — {_grown_hint(grown, names)}",)
+            raise
         scan_s += time.time() - t1
         cells_run += len(todo)
         grid = np.full((len(rows), len(cols)), np.nan)

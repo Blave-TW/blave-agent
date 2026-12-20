@@ -230,6 +230,30 @@ _m = _err_of(_cap_col, nice_grid(10, 50, current=10, integer=True, step=5), [10,
              row_param="fast", col_param="slow")
 check(_m is not None and "col_ceil" in _m and "slow up to 100" in _m and "row_" not in _m,
       "欄軸往上延伸 → 補 col_ceil", _m)
+class _Sub(ValueError):
+    pass
+def _sub(r, c):
+    if r < 1:
+        raise _Sub(f"bad {r}")
+    return _bars(r, c)
+try:
+    run(_sub, _lo_rows, _cols, row_param="max_bars", col_param="slow")
+    _e = None
+except ValueError as e:
+    _e = e
+check(type(_e) is _Sub and str(_e) == "bad -24", "延伸輪丟 ValueError 子類別 → 型別與訊息原樣", repr(_e))
+def _tb_frames(fn, *a, **kw):
+    try:
+        fn(*a, **kw)
+    except ValueError as e:
+        tb, names = e.__traceback__, []
+        while tb is not None:
+            names.append(tb.tb_frame.f_code.co_name)
+            tb = tb.tb_next
+        return names
+_frames = _tb_frames(run, _bars, _lo_rows, _cols, row_param="max_bars", col_param="slow")
+check(_frames is not None and _frames[-1] == "_bars" and "scan_until_interior" in _frames,
+      "補了提示的例外仍帶原本的 traceback(回報指紋不變)", _frames)
 _m = _err_of(_bars, [0, 6, 12, 18], _cols, row_param="max_bars", col_param="slow")
 check(_m == "max_bars must be a whole number of bars >= 1, got 0", "第一輪(自己給的軸)就丟 → 訊息原樣", _m)
 _m = _err_of(_bars, _lo_rows, _cols, row_param="max_bars", col_param="slow", row_floor=1)
