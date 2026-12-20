@@ -3942,6 +3942,9 @@ function trGoView(state, r, pending, nowMs) {
 }
 /* 按下 #tr-go／策略頁〔啟動下單〕:五道守門照順序,一道都不能少。回實際走的那一步("start" | "acct" | "stop" | "web" | null) */
 function trGoClick(b) {
+  // 頂列選了一個帳戶(M5):頁首主鈕是〔啟動這個帳戶〕／〔暫停這個帳戶〕,開帳戶範圍的框(trAcctStart／trAcctPause)
+  if (b && b.dataset && b.dataset.scope) { const a = trAcctList(trReport() || {}, (v) => trVenueLabel(v, true)).find((x) => x.id === b.dataset.scope); if (!a || b.getAttribute("aria-disabled") === "true") return null;
+    if (b.dataset.act === "start") trAcctStart(b, a); else if (b.dataset.act === "confirm") trAcctConfirm(b, a); else trAcctPause(b, a); return "scope"; }
   // 雲端停機時這顆是「加值」(外開瀏覽器):主機不在,送什麼都是 409
   // 停機原因(planStopKind):扣款失敗 → 重新付款;切換前低餘額 → 加值;取消到期、自己停的 → 雲端主機頁〔繼續主機〕
   if (TR.env === "cloud" && envCloudKind(TR.st) === "stopped") { const k = planStopKind(); if (k === "fail") planRepay(); else if (k === "hourly") bindGo("topup_cloud"); else planHostGo(); return "web"; }
@@ -4092,6 +4095,7 @@ function trPaintHead() {
   // 記號排在這一句的最前面(切換器格內不放):看得見的這一邊連的是模擬還是哪一家交易所
   const mny = has ? envMoney(TR.st) : null, tm = $("tr-tb-mode");
   tm.hidden = !mny; tm.className = "mode " + (mny || "paper"); tm.textContent = envVenueText(mny, id);
+  trPaintAcctTrig();
   // 全頁級的「只能看」退場(規格 §6):啟動 / 暫停在雲端按得動之後,那一句就是假話。
   // 金額與連接交易所這一批還沒開,各自在自己的位置講(S4 / S5),不在這裡出一句整頁級的
   trPaintRoNote(null);
@@ -4144,6 +4148,7 @@ function trPaintHead() {
     b.addEventListener("click", () => trGoClick(b));
     act.appendChild(b);
   }
+  if (trPaintScopeBtn(b, state)) return;
   if (ro && stopped) {
     b.textContent = t({ fail: "plan.repay", ended: "plan.resumeWeb", self: "plan.resumeHostWeb" }[planStopKind()] || "plan.addCredit");
     b.disabled = false; b.hidden = false; b.title = ""; b.classList.remove("is-busy", "is-ro");
@@ -7293,6 +7298,94 @@ function trAcctRowsSig(r) { return trMulti(r) ? LANG + "|" + TR.env + "|" + JSON
 const MACCT_SET_LAYOUT = "list";   // 設計稽核 12-19 §3 選 list;只在這台電腦(trSetList),雲端視角帶帳戶的鈕接好前照 both
 // 設定 › 帳戶 只畫清單(不畫原本那一列):這台電腦、多帳戶。原本那一列的〔重新測試〕〔繼續／重新登入〕搬進清單列(trAcctRows)
 function trSetList(r) { return MACCT_SET_LAYOUT === "list" && TR.env === "local" && trMulti(r); }
+/* 頂列帳戶觸發器(設計稽核 M7;spec §3「帳戶選單：觸發器＋清單」、canon strategy-report › 帳戶記號:電腦版在中欄頂列;參照面網頁 pfAcctTrigger):
+   這台電腦、多帳戶才有,取代頂列的錢記號。選單第一列「全部帳戶」、其下每個帳戶一列(名稱｜交易所 · 狀態,紅點同清單)。
+   TR.scope = 選的帳戶 id(null = 全部);跟策略組合的 TR.poAcct 分開記(程式稽核 P2-1),選了帳戶才把策略組合也帶到同一個帳戶(同網頁 pfSetScopeNow)。
+   選的帳戶不在清單了退回全部(不退 list[0])。送 macct_scope l_all／l_one */
+function trScopeAcct(r) {
+  if (TR.env !== "local" || !trMulti(r) || !TR.scope) return null;
+  const a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === TR.scope);
+  if (!a && trAcctList(r).length) TR.scope = null;
+  return a || null;
+}
+/* 選了帳戶、而且不在整機層(整機在跑;整機暫停、重開停住、對帳器沒在跑、指令通道掛了都照整機句與整機鈕,同網頁 pfMachineLayer):
+   主鈕換成這個帳戶的〔啟動這個帳戶〕或〔暫停這個帳戶〕(設計稽核 M5、M14:沒有在下單的 down、暫停中、自動暫停、剛新增都給啟動;確認帳戶給〔確認帳戶〕)。回 true = 主鈕已畫好 */
+function trPaintScopeBtn(b, state) {
+  const r = trReport() || {}, a = state === "running" ? trScopeAcct(r) : null;
+  if (!a) { delete b.dataset.scope; delete b.dataset.act; return false; }
+  const s = trAcctStateHere(r, a), act = s === "confirm" ? "confirm" : s === "paused" || s === "auto" || s === "agent" || s === "idle" || s === "down" ? "start" : s === "run" ? "pause" : null;
+  if (!act) { delete b.dataset.scope; delete b.dataset.act; return false; }   // 讀不到、連接失敗、開通中:照整機那顆(暫停是安全方向)
+  const mine = !!TR.pending && TR.pending.acct === a.id;
+  b.dataset.scope = a.id; b.dataset.act = act; b.textContent = t(act === "start" ? "macct.start" : act === "pause" ? "macct.pause" : "tr.acct.btn");
+  b.className = "btn-fill"; b.hidden = false; b.title = ""; b.disabled = false; b.removeAttribute("aria-describedby");
+  b.setAttribute("aria-disabled", mine || !!TR.acctBusy ? "true" : "false"); b.classList.toggle("is-busy", mine);
+  trPaintGoStop(false); trPaintCtpClose(false); trPaintNoAmt(null); trPaintGoCfg(null);
+  return true;
+}
+let trAcctMenuEl = null, trAcctMenuOn = false;
+function trPaintAcctTrig() {
+  const r = trReport() || {}, on = TR.env === "local" && trMulti(r) && trAcctList(r).length > 0, tb = $("tr-tb");
+  let b = $("tr-acct-trig");
+  $("tr-tb-mode").hidden = $("tr-tb-mode").hidden || on;
+  if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } if (trAcctMenuOn) trAcctMenuClose(false); return; }
+  if (!b) { b = trEl("button", "acct-trig"); b.type = "button"; b.id = "tr-acct-trig"; b.setAttribute("aria-haspopup", "menu"); b.addEventListener("click", () => (trAcctMenuOn ? trAcctMenuClose(true) : trAcctMenuShow(b))); tb.insertBefore(b, $("tr-tb-mode")); }
+  const list = trAcctList(r, (v) => trVenueLabel(v, true)), a = trScopeAcct(r), label = a ? a.name : t("macct.all");
+  const alerts = list.filter((x) => trAcctAlert(trAcctStateHere(r, x))).length, n = list.filter((x) => { const s = trAcctStateHere(r, x); return s !== "run" && s !== "unknown"; }).length;
+  const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn]);
+  if (b.dataset.sig === sig) return;
+  b.dataset.sig = sig; b.textContent = "";
+  b.setAttribute("aria-expanded", trAcctMenuOn ? "true" : "false");
+  b.setAttribute("aria-label", t(alerts ? "macct.ariaN" : "macct.aria", { label, n }));
+  if (alerts) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); b.appendChild(d); }
+  b.appendChild(trEl("span", "tx", label)); b.title = a ? a.name + " · " + trVenueLabel(a.venue, true) : label;
+  const cv = trEl("span", "ct-cv"); cv.setAttribute("aria-hidden", "true"); b.appendChild(cv);
+}
+function trAcctMenuShow(trig) {
+  if (!trAcctMenuEl) {
+    trAcctMenuEl = trEl("div", "ct-menu acct-menu"); trAcctMenuEl.id = "tr-acct-menu"; trAcctMenuEl.setAttribute("role", "menu"); trAcctMenuEl.hidden = true;
+    trAcctMenuEl.addEventListener("keydown", (e) => {
+      const items = [...trAcctMenuEl.querySelectorAll(".ct-mi")], i = items.indexOf(document.activeElement);
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); trAcctMenuClose(true); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+      else if (e.key === "Home" || e.key === "End") { e.preventDefault(); items[e.key === "Home" ? 0 : items.length - 1].focus(); }
+      else if (e.key === "Tab") trAcctMenuClose(false);
+    });
+    document.addEventListener("pointerdown", (e) => { if (trAcctMenuOn && !trAcctMenuEl.contains(e.target) && !($("tr-acct-trig") && $("tr-acct-trig").contains(e.target))) trAcctMenuClose(false); }, true);
+    window.addEventListener("resize", () => { if (trAcctMenuOn) trAcctMenuClose(false); });
+    document.body.appendChild(trAcctMenuEl);
+  }
+  const r = trReport() || {}, cur = trScopeAcct(r), m = trAcctMenuEl;
+  trAcctMenuOn = true; m.textContent = ""; m.setAttribute("aria-label", t("macct.scopeLabel"));
+  const item = (label, tail, checked, alert, pick) => {
+    const it = trEl("button", "ct-mi acct-mi"); it.type = "button"; it.tabIndex = -1; it.setAttribute("role", "menuitemradio"); it.setAttribute("aria-checked", checked ? "true" : "false");
+    it.appendChild(trEl("span", "nm", label));
+    if (tail) { const v = trEl("span", "acct-tv"); if (alert) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); v.appendChild(d); } v.appendChild(document.createTextNode(tail)); it.appendChild(v); }
+    it.addEventListener("click", () => { trAcctMenuClose(false); pick(); const tg = $("tr-acct-trig"); if (tg) tg.focus(); });
+    m.appendChild(it);
+  };
+  item(t("macct.all"), null, !cur, false, () => trSetScope(null));
+  const dv = trEl("div", "acct-dv"); dv.setAttribute("role", "separator"); m.appendChild(dv);
+  trAcctList(r, (v) => trVenueLabel(v, true)).forEach((a) => {
+    const s = trAcctStateHere(r, a), ven = trVenueLabel(a.venue, true), word = s === "unknown" ? "—" : t(TR_ACCT_STATE_KEY_HERE[s]);
+    item(a.name, (ven && ven.toLowerCase() !== a.name.toLowerCase() ? ven + " · " : "") + word, !!cur && cur.id === a.id, trAcctAlert(s), () => trSetScope(a.id));
+  });
+  m.hidden = false; trig.setAttribute("aria-expanded", "true"); trig.dataset.sig = "";
+  const rc = trig.getBoundingClientRect(), gap = 8, pw = m.offsetWidth, ph = m.offsetHeight;
+  m.style.left = Math.round(Math.max(gap, Math.min(rc.left, window.innerWidth - gap - pw))) + "px";
+  m.style.top = Math.round(rc.bottom + gap + ph > window.innerHeight - gap && rc.top - gap - ph > gap ? rc.top - gap - ph : rc.bottom + gap) + "px";
+  const on = m.querySelector('[aria-checked="true"]') || m.querySelector(".ct-mi"); if (on) on.focus();
+}
+function trAcctMenuClose(refocus) {
+  if (!trAcctMenuOn) return;
+  trAcctMenuOn = false; if (trAcctMenuEl) trAcctMenuEl.hidden = true;
+  const tg = $("tr-acct-trig"); if (tg) { tg.setAttribute("aria-expanded", "false"); tg.dataset.sig = ""; if (refocus) tg.focus(); }
+}
+// 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同 poAcctSwitch);全部只換頁首
+function trSetScope(id) {
+  const S = TR, go = () => { S.scope = id; if (id) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: id ? "l_one" : "l_all" }); trPaint(); };
+  if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trAcctName(trReport(), trPoAcct(trReport()), (v) => trVenueLabel(v, true)) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
+  go();
+}
 /* api 的電腦版名單(account_status.can_add_local,B0):一分鐘問一次;問不到、沒欄位都當不能新增 */
 const TR_ACCT_API = { at: 0, ok: null, busy: false };
 function trAcctApiOk() {
@@ -7347,7 +7440,10 @@ function trAcctRows(r) {
       else if (legacyRow && s === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
       else if (tw && (s === "setup" || s === "fail")) btn(s === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
       else if (CX_LOCAL_REAL.indexOf(a.venue) >= 0 && cxVenueOpen(a.venue)) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
+      /* 逐帳戶的暫停／啟動在頂列選了帳戶後的頁首主鈕(設計稽核 M5,trPaintScopeBtn);這台電腦的清單列只留〔確認帳戶〕〔換金鑰〕〔解除連接〕與搬來的〔重新測試〕〔繼續〕。
+         雲端視角還沒有頂列觸發器:列上照舊給暫停／啟動,不然暫停中、沒有在下單的帳戶沒有出口 */
       if (s === "confirm") btn("tr.acct.btn", "macct-cf-", (b) => trAcctConfirm(b, a));
+      else if (local) { /* head */ }
       else if (s === "paused" || s === "auto" || s === "agent" || s === "idle" || s === "down") btn("macct.start", "macct-go-", (b) => trAcctStart(b, a));
       else btn("macct.pause", "macct-stop-", (b) => trAcctPause(b, a));
       btn("tr.unbind", "macct-ub-", (b) => trAcctUnbind(b, a));

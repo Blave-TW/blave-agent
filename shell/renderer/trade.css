@@ -1263,6 +1263,23 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
   .macct-row .macct-err, .macct-sub { grid-row: 3; }
   .macct-nm { width: 120px; }
 }
+/* 頂列帳戶觸發器(設計稽核 M7;同網頁 .acct-trig:canon Dropdown menu › 安靜觸發器,外觀 32 高、熱區上下撐到 44、最寬 220 截斷,全名在 title)。
+   頂列是拖曳區,觸發器 no-drag。選單借換合約那組 .ct-menu／.ct-mi;列尾「交易所 · 狀態」次要字,紅點同清單 */
+.acct-trig {
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-6); height: 32px; max-width: 220px; margin-left: var(--space-4); padding: 0 var(--space-8);
+  border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--ink-2); font: 400 13px var(--font-sans); line-height: 1; cursor: pointer; -webkit-app-region: no-drag;
+  transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.acct-trig::before { content: ""; position: absolute; inset: calc(-1 * var(--space-6)) 0; }
+.acct-trig .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-trig[aria-expanded="true"] { background: var(--surface-muted); color: var(--ink); }
+@media (hover: hover) { .acct-trig:hover { background: var(--surface-muted); color: var(--ink); } }
+.acct-trig[aria-expanded="true"] .ct-cv { transform: translateY(2.5px) rotate(-135deg); }
+.acct-dot { flex: none; display: inline-block; width: 6px; height: 6px; margin-right: var(--space-6); border-radius: var(--radius-pill); background: var(--color-red); }
+.acct-menu { min-width: 220px; max-width: 320px; }
+.acct-menu .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-tv { flex: none; display: inline-flex; align-items: center; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.acct-dv { height: 1px; margin: var(--space-4) 0; background: var(--border-hairline); }
 /* 多帳戶 F 第二刀:新增框、策略組合頁頭的帳戶選單 */
 .macct-form .fld { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-12); }
 .macct-scope { margin-left: var(--space-12); max-width: 14em; }

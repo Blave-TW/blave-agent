@@ -16127,3 +16127,15 @@ msgstr "也會恢復"
 # 多帳戶 F 第六刀:整機暫停框「暫停並關閉部位」講所有帳戶(canon confirm-modal › 暫停框(多帳戶主機);= 網頁 workspace_acct_stop_all_self_freeze_2)
 msgid "macct.stopAllSelf2"
 msgstr "「暫停並關閉部位」只平所有帳戶裡自動下單建立的部位，你手動開的單不動。"
+
+# 多帳戶 F 第六刀:= 網頁 workspace_acct_all;頂列帳戶觸發器與選單第一列(設計稽核 M7)
+msgid "macct.all"
+msgstr "全部帳戶"
+
+# 多帳戶 F 第六刀:= 網頁 workspace_acct_aria;頂列帳戶觸發器的讀屏名
+msgid "macct.aria"
+msgstr "帳戶：{label}"
+
+# 多帳戶 F 第六刀:= 網頁 workspace_acct_aria_n;有帳戶出事(紅點)時
+msgid "macct.ariaN"
+msgstr "帳戶：{label}，{n} 個沒在下單"
