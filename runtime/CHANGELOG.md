@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **金額格非有限值當 0**:`local_daemon._lib_float`(電腦版 `_funded_names`)把 inf、-inf、nan 當 0,跟 lib `accounts._float` 同規則(1.1.198 切分閘門 `check_local_strategy_kinds`「non-finite amounts are not funded」);`check_local_accounts_add` H 補一組非有限值兩邊都不算。
 - **CTPro 暫停中的〔關閉部位〕用擁有者帳戶跑、帳戶規劃不猜 accounts.json(稽核 int025 P2-1／P3-2)**:`ctpro_local._run_close` 照 `_run_lib`,電腦版多帳戶時帶 `BLAVE_ACCOUNT=` 路由那家的 owner 起 `close_symbol`(認它自己的暫停、歸零它自己的帳本);owner 讀不出或不是帳戶 id 回 `REFUSED`(外殼關閉框已有的字樣)、不起;單帳戶照舊不帶。`local_daemon.local_plan` 先問 lib `accounts.check_listed`,`manager/accounts.json` 在但讀不到就 raise、沿用上一份規劃(檔案不存在照舊);舊 lib 沒這支照舊。daemon 起來後第一次規劃就讀不到時不再拿預設的單一對帳器計畫來跑:一支都不起,整機啟動回「no exchange account here can be started」,讀得到之後照常規劃(稽核 int025 P3-A)。測試 `tests/check_local_accounts_add.py`(_run_close 四條)、`tests/check_local_daemon_accounts.py`(local_plan 一條、第一次規劃讀不到三條)。
 - **`ctpro_local.lib_ready` 判法收緊(稽核 ctpro-b R6-2)**:只認行首原樣 `B_READY = True`／`B_READY = False`,全檔只能一行、那一行是 True 才算;多行、docstring 裡一行、別的寫法都當沒好。外殼 `ctproLibReady` 同一判法。測試 `tests/check_ctpro_book.py` A6b、A7c,`tests/check_shell_ctpro.js` 0b。
 - **CTPro 入口看 lib 的 `B_READY`(Wei 12-18,電腦版 0.2.4 帶三家開關出貨)**:`ctpro_local.local_info` 多帶 `lib_ready`,讀 workspace `lib/ctpro_route.py` 的 `B_READY = True/False` 那一行(不載入 lib);外殼只在它是 true 時出 CTPro 入口、主行程才收開新路徑。舊 runtime 沒這欄 = 外殼不出入口。測試 `tests/check_ctpro_book.py` A5–A8、`tests/check_shell_ctpro.js` 0b。
