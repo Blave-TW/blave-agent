@@ -1228,12 +1228,42 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 自動下單頁的標題只是程式移焦的落點(tabindex=-1:停用的鈕放掉焦點時交給它),不是可操作的元件:不畫焦點框(設計複看必改 1) */
 .main-head-name[tabindex="-1"]:focus-visible { outline: none; }
 /* 設定 › 帳戶的帳戶清單(多帳戶,trAcctRows):每列沿用 .cx-row 的名稱與狀態;交易所名是次要資訊 */
-.macct-list { list-style: none; margin: var(--space-12) 0 0; padding: 0; }
-.macct-row { margin-top: var(--space-8); }
-.macct-ven { flex: 0 1 auto; min-width: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* 多帳戶 F 第二刀:清單列的名稱輸入格、新增框、策略組合頁頭的帳戶選單(版面待設計師稽核) */
-.macct-nm { flex: 0 1 12em; min-width: 6em; }
-.macct-err { flex-basis: 100%; margin: 0; }
+/* 照網頁 12-14 .pfs-acct(設計稽核 M4):名稱｜交易所｜狀態｜鈕,列最小高 56(控件 32＋上下 12)、列間一條 hairline;
+   subgrid 讓各列的狀態與鈕落在同一欄,狀態欄至少 96。#tr-set 窄(1024 寬視窗時約 480)時交易所與狀態併成名稱下一行 */
+#tr-set { container: tr-set / inline-size; }
+.macct-list { list-style: none; margin: var(--space-12) 0 0; padding: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(96px, max-content) auto; column-gap: var(--space-8); }
+.macct-list > .macct-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 56px; margin: 0; padding: var(--space-12) 0; }
+.macct-list > .macct-row + .macct-row { border-top: 1px solid var(--border-hairline); }
+.macct-row > .n { font-size: 13px; font-weight: 600; }
+/* 名稱格:平時透明框,hover／focus 才出 --border-field(同網頁 input.acct-nm);字往左退 8 跟沒有框的名字對齊 */
+.macct-nm {
+  position: relative; width: 160px; max-width: 100%; height: 32px; margin-left: calc(-1 * var(--space-8)); padding: 0 var(--space-8);
+  border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--ink);
+  font-family: var(--font-sans); font-size: 13px; font-weight: 600; transition: border-color var(--motion-fast) var(--ease-standard);
+}
+@media (hover: hover) { .macct-nm:hover:not(:disabled) { border-color: var(--border-field); } }
+.macct-nm:focus { outline: none; border-color: var(--border-field); background: var(--surface-field); }
+.macct-nm:disabled { color: var(--ink-disabled); }
+.macct-meta { display: contents; }
+.macct-ven { min-width: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.macct-sep { display: none; }
+.macct-row .macct-st { grid-column: -3 / -2; padding-left: var(--space-8); font-size: 12px; white-space: nowrap; }
+.macct-row .macct-acts { grid-column: -2 / -1; justify-self: end; align-items: center; gap: var(--space-8); margin-left: var(--space-8); }
+.macct-row .macct-err, .macct-sub { grid-column: 1 / -1; margin: var(--space-4) 0 0; }
+.macct-sub .plan-err { margin-top: var(--space-4); }
+@container tr-set (max-width: 560px) {
+  .macct-list { display: block; }
+  /* 第一行名稱、鈕在右;第二行「交易所 · 狀態」對齊名稱、往右伸到鈕下面(同網頁窄欄) */
+  .macct-list > .macct-row { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-12); row-gap: var(--space-2); }
+  .macct-meta { grid-row: 2; grid-column: 1 / -1; display: flex; align-items: center; min-width: 0; }
+  .macct-ven { flex: 0 1 auto; }
+  .macct-sep { display: inline; flex: none; margin: 0 var(--space-4); font-size: 12px; color: var(--ink-3); }
+  .macct-row .macct-st { flex: none; padding-left: 0; }
+  .macct-row .macct-acts { grid-row: 1; grid-column: 2; margin-left: 0; }
+  .macct-row .macct-err, .macct-sub { grid-row: 3; }
+  .macct-nm { width: 120px; }
+}
+/* 多帳戶 F 第二刀:新增框、策略組合頁頭的帳戶選單 */
 .macct-form .fld { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-12); }
 .macct-scope { margin-left: var(--space-12); max-width: 14em; }
 /* 設定 › 帳戶列上的鈕與〔新增帳戶〕熱區 44(設計稽核 M6;單帳戶那一列同 class 一起):外觀不變,::before 置中外擴,同 app.css .hit44sq 的算法 */

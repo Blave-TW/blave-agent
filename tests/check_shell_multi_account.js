@@ -136,9 +136,23 @@ ok("CTPro 送單選單:還沒設定時同券商兩個帳戶(或讀不到清單)�
 
 // ── 設定 › 帳戶清單 ──
 const set = cutF(src, "trPaintSet"), rows = cutF(src, "trAcctRows");
+{ const css = fs.readFileSync(path.join(R, "trade.css"), "utf8"), rule = (sel) => { const m = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&") + " \\{([^}]*)\\}").exec(css); return m ? m[1] : ""; };
+  const narrow = (css.split("@container tr-set (max-width: 560px) {")[1] || "").split("\n}\n")[0];
+  ok("清單列照網頁 .pfs-acct(設計稽核 M4):列最小高 56、上下 12、列間 hairline;名稱格平時透明框、hover／focus 才 --border-field、13px 600;窄欄(#tr-set ≤560)交易所與狀態併名稱下一行",
+    /container: tr-set \/ inline-size/.test(rule("#tr-set")) && /grid-template-columns: subgrid/.test(rule(".macct-list > .macct-row")) && /min-height: 56px/.test(rule(".macct-list > .macct-row"))
+    && /padding: var\(--space-12\) 0/.test(rule(".macct-list > .macct-row")) && /border-top: 1px solid var\(--border-hairline\)/.test(rule(".macct-list > .macct-row + .macct-row"))
+    && /border: 1px solid transparent/.test(rule(".macct-nm")) && /font-size: 13px; font-weight: 600/.test(rule(".macct-nm")) && /border-color: var\(--border-field\)/.test(rule(".macct-nm:focus"))
+    && /\.macct-nm:hover:not\(:disabled\) \{ border-color: var\(--border-field\); \}/.test(css) && /display: contents/.test(rule(".macct-meta")) && /display: none/.test(rule(".macct-sep"))
+    && /\.macct-meta \{ grid-row: 2; grid-column: 1 \/ -1; display: flex/.test(narrow) && /\.macct-sep \{ display: inline/.test(narrow) && /\.macct-row \.macct-acts \{ grid-row: 1; grid-column: 2/.test(narrow)
+    && /\.cx-row \.pf-act::before/.test(css) && !/"f-input macct-nm"/.test(src)); }
+ok("清單版型:原本那一列的原因句(Binance 重查紅／灰句、IP 晶片、讀帳失敗)掛到那個帳戶的清單列下(.macct-sub);平倉沒有完成那一行掛在解除的那個帳戶列下、重開帶同一個帳戶",
+  /const sub = rowSub\(id\);/.test(set) && /if \(v\.reason === "IP_CHANGED" && v\.ip\) \{ const w = trEl\("div", "cx-re-ip"\); w\.appendChild\(cxIpChip\(v\.ip\)\); sub\.appendChild\(w\); \}/.test(set)
+  && /calm = \(text\) => \{ const p = errLine\(text\); p\.classList\.add\("is-calm"\); sub\.appendChild\(p\); \}/.test(set) && !/box\.appendChild\(errLine/.test(set)
+  && /const ubAcct = listed \? TR\.ub\.id : null;/.test(set) && /trUnbind\(a, ubAcct \|\| undefined\)\); p\.appendChild\(a\); rowSub\(ubAcct\)\.appendChild\(p\);/.test(set)
+  && /const li = listed && acct \? \[\.\.\.box\.querySelectorAll\("\.macct-row"\)\]\.find\(\(x\) => x\.dataset\.acct === acct\) : null; if \(!li\) return box;/.test(set));
 ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只畫清單(trSetList);重畫條件含清單",
   /const accts = trAcctRows\(r\); if \(accts\) box\.appendChild\(accts\);/.test(set) && /!!TR\.sending\.execution, trAcctRowsSig\(r\), trCtpAny\(\) && trCtpMulti\(r, id\),/.test(set)
-  && /if \(!trSetList\(r\)\) box\.appendChild\(row\);/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && TR\.env === "local" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /TR_ACCT_STATE_KEY_HERE\[s\]/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
+  && /const listed = trSetList\(r\);\n\s*if \(!listed\) box\.appendChild\(row\);/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && TR\.env === "local" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /TR_ACCT_STATE_KEY_HERE\[s\]/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
 
 // 真的跑一次 trAcctRows 與 trCtproSection(假 DOM):名字只進 textContent、塞 <script> 與 30 個 W 都照字畫(截 20)、狀態點對、CTPro 選項真的停用
 { const node = (tag) => ({ tag, className: "", kids: [], text: "", title: "", id: "", dataset: {}, attrs: {}, disabled: false, value: "",
@@ -158,7 +172,7 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只
   const stOf = (li) => flat(li).find((k) => /cn-st/.test(k.className)), metaOf = (li) => flat(li).find((k) => k.className === "macct-meta");
   { const fr = R(rep), lis = fr.kids[0].kids;
     ok("trAcctRows 雲端視角(Wei 裁 1A):三列照順序;名字是輸入格、值原樣(<script>);交易所與狀態併成名字下一格(macct-meta);有暫停／啟動／解除,沒有〔換金鑰〕",
-      lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && lis[1].kids[0].value === "<script>x</script>" && metaOf(lis[0]).kids.length === 1
+      lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && lis[1].kids[0].value === "<script>x</script>" && metaOf(lis[0]).kids.length === 2 && metaOf(lis[0]).kids[0].textContent === "" && /macct-st/.test(metaOf(lis[0]).kids[1].className)
       && metaOf(lis[1]).kids[0].textContent === "OKX" && J(ids(lis[0])) === J(["macct-stop-", "macct-ub-"]) && J(ids(lis[1])) === J(["macct-go-", "macct-ub-"])
       && flat(fr).every((n) => !("innerHTML" in n)), lis.map((li) => li.textContent));
     ok("trAcctRows 狀態:運作中綠點、對帳器沒在跑 → 沒有在下單＋紅記號、自動暫停 → 已自動暫停＋紅記號",

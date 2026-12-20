@@ -7324,21 +7324,22 @@ function trAcctRows(r) {
     const li = trEl("li", "cx-row macct-row"), s = trAcctStateHere(r, a), ven = trVenueLabel(a.venue, true), busy = !!TR.acctBusy;
     li.dataset.acct = a.id;
     if (acts0) {
-      const inp = trEl("input", "f-input macct-nm"); inp.type = "text"; inp.id = "macct-nm-" + a.id; inp.maxLength = 20; inp.value = a.name; inp.disabled = busy;
+      const inp = trEl("input", "macct-nm"); inp.type = "text"; inp.id = "macct-nm-" + a.id; inp.maxLength = 20; inp.value = a.name; inp.disabled = busy;
       inp.setAttribute("aria-label", t("macct.name") + " · " + ven);
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); else if (e.key === "Escape") { inp.value = a.name; inp.blur(); } });
       inp.addEventListener("change", () => trAcctRename(a, inp));
       li.appendChild(inp);
     } else { const nm = trEl("span", "n", a.name); nm.title = a.name; li.appendChild(nm); }
-    const meta = trEl("span", "macct-meta");
-    if (ven && ven !== a.name) { const v = trEl("span", "macct-ven", ven); v.title = ven; meta.appendChild(v); }
-    const st = trEl("span", "cn-st" + (s === "run" ? " on" : ""));
+    /* 交易所｜狀態(網頁 .pfs-meta):寬欄各佔一欄、窄欄併成名稱下一行「交易所 · 狀態」。名稱就是交易所名時交易所格留空(欄位照樣對齊) */
+    const meta = trEl("span", "macct-meta"), v = trEl("span", "macct-ven", ven && ven !== a.name ? ven : ""); v.title = v.textContent; meta.appendChild(v);
+    if (v.textContent) { const sep = trEl("span", "macct-sep", "·"); sep.setAttribute("aria-hidden", "true"); meta.appendChild(sep); }
+    const st = trEl("span", "cn-st macct-st" + (s === "run" ? " on" : ""));
     if (s === "run") st.appendChild(trEl("i", "dot"));
     else if (trAcctAlert(s)) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
     st.appendChild(trEl("span", "", s === "unknown" ? "—" : t(TR_ACCT_STATE_KEY_HERE[s])));
     meta.appendChild(st); li.appendChild(meta);
     if (acts0 && s !== "unknown") {
-      const acts = trEl("span", "pf-acts"), btn = (key, idp, fn) => { const b = trEl("button", "pf-act", t(key)); b.type = "button"; b.id = idp + a.id; b.disabled = busy; b.addEventListener("click", () => fn(b)); acts.appendChild(b); return b; };
+      const acts = trEl("span", "pf-acts macct-acts"), btn = (key, idp, fn) => { const b = trEl("button", "pf-act", t(key)); b.type = "button"; b.id = idp + a.id; b.disabled = busy; b.addEventListener("click", () => fn(b)); acts.appendChild(b); return b; };
       /* 原本那一列的出口搬進來(設計稽核 §3 版型 list):原本那個帳戶連接失敗給〔重新測試〕、券商開通中或登入停了給〔繼續〕／〔重新登入〕,取代〔換金鑰〕 */
       const legacyRow = a.id === legacy && a.id === id0, tw = a.id === legacy && (id0 === "president" || id0 === CAPITAL || id0 === "sinopac");
       // 雲端:換金鑰、重新測試、券商開通照原本那一列(雲端維持 both 版型)
@@ -7550,13 +7551,19 @@ function trPaintSet() {
   if (unbindingClose) ub.setAttribute("aria-disabled", "true");
   ub.addEventListener("click", () => { if (ub.getAttribute("aria-disabled") !== "true") trUnbind(ub); });
   acts.appendChild(ub); row.appendChild(acts);
-  if (!trSetList(r)) box.appendChild(row);   // 這台電腦多帳戶只畫清單(設計稽核 12-19 §3)
+  const listed = trSetList(r);
+  if (!listed) box.appendChild(row);   // 這台電腦多帳戶只畫清單(設計稽核 12-19 §3)
   const accts = trAcctRows(r); if (accts) box.appendChild(accts);
+  /* 清單版型:原本那一列下方的原因句(Binance 重查的紅／灰句與 IP 晶片、讀帳失敗)搬到那個帳戶的清單列下(設計稽核 §3 搬遷表);
+     平倉沒有完成那一行掛在解除的那個帳戶列下(canon unbind-positions)。列不在(清單還沒帶到)就照舊接在清單後面 */
+  const rowSub = (acct) => { const li = listed && acct ? [...box.querySelectorAll(".macct-row")].find((x) => x.dataset.acct === acct) : null; if (!li) return box; let w = li.querySelector(".macct-sub"); if (!w) { w = trEl("div", "macct-sub"); li.appendChild(w); } return w; };
+  const sub = rowSub(id);
   if (pend) box.appendChild(trEl("p", "pf-note", t("tr.cloud.pendRow")));
   // 關掉框之後才停住:頁面要講,不然鈕從「平倉中…」變回〔解除綁定〕像什麼都沒發生(設計稽核 S3;web 同一句、同一個位置)
   if (!TR.unbinding && TR.ub && TR.ub.state === "fail") {
+    const ubAcct = listed ? TR.ub.id : null;   // 清單版型:框是帳戶範圍開的(trAcctUnbind),重開也帶同一個帳戶
     const p = trEl("p", "pf-note ub-held"), a = trEl("button", "btn-quiet", t("tr.ub.failTitleN")); a.type = "button"; a.id = "tr-ub-held";
-    a.addEventListener("click", () => trUnbind(a)); p.appendChild(a); box.appendChild(p);
+    a.addEventListener("click", () => trUnbind(a, ubAcct || undefined)); p.appendChild(a); rowSub(ubAcct).appendChild(p);
   }
   // 失敗原因放在這一列下面(紅記號 + 次要字),不佔用標題區那個唯一的紅字槽
   const errLine = (text) => { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); p.append(m, trEl("span", "", text)); return p; };
@@ -7566,32 +7573,32 @@ function trPaintSet() {
     const text = v.reason === "IP_CHANGED" ? t("cx.re.ipChanged")
       : v.reason === "TRADING_LOST" ? t("cx.re.tradingOff")
       : code === "BAD_SECRET" || code === "BAD_KEY_FORMAT" ? t("cx.re.badKey") : t("cx.re.rejected");
-    box.appendChild(errLine(text));
-    if (v.reason === "IP_CHANGED" && v.ip) { const w = trEl("div", "cx-re-ip"); w.appendChild(cxIpChip(v.ip)); box.appendChild(w); }   // IP 放句子下面(句子不再夾 {ip}):拿不到 IP 就只有句子
+    sub.appendChild(errLine(text));
+    if (v.reason === "IP_CHANGED" && v.ip) { const w = trEl("div", "cx-re-ip"); w.appendChild(cxIpChip(v.ip)); sub.appendChild(w); }   // IP 放句子下面(句子不再夾 {ip}):拿不到 IP 就只有句子
   } else if (bn && bn.last && bn.last.ok) {   // 連得上:沒設白名單、現貨或合約其中一個沒開,如實講(灰記號,不是錯)
-    const calm = (text) => { const p = errLine(text); p.classList.add("is-calm"); box.appendChild(p); }, d = bn.last.detail || {};
+    const calm = (text) => { const p = errLine(text); p.classList.add("is-calm"); sub.appendChild(p); }, d = bn.last.detail || {};
     if (bn.last.code === "NO_IP_RESTRICT") calm(t("cx.chk.noWhitelist"));
     if (d.futures === false) calm(t("cx.note.noFutures")); else if (d.spot === false) calm(t("cx.note.noSpot"));
   }
   // 統一登入失敗停掉:出口是〔重新登入〕→ 開通框的「確認登入」,講這個就好,讀帳原文(worker error 的轉述)不出
-  if (presLogin) { if (!headRelogin) box.appendChild(errLine(t("cx.presStopped"))); }
-  else if (spLogin) box.appendChild(errLine(spReasonText(r)));   // 原因句同 §4 那一類(不帶券商原文)
+  if (presLogin) { if (!headRelogin) sub.appendChild(errLine(t("cx.presStopped"))); }
+  else if (spLogin) sub.appendChild(errLine(spReasonText(r)));   // 原因句同 §4 那一類(不帶券商原文)
   // 重試中不重講原因:頁首那句已帶下一次重試的時間
   else if (spRetry) { /* noop */ }
   else if (e && !e.ok && !capWip && !trPosPending(e)) {
     const ae = trAcctErr(e.error);
     // 帳戶模式擋下(Bitget 統一帳戶還沒開放;OKX 不支援合約):讀帳戶就會擋,講怎麼改,不出原文
-    if (trErrToken(ae.msg) === "bitget_uta_unsupported") box.appendChild(errLine(t("cx.err.bitgetUtaBound")));
-    else if (trErrToken(ae.msg) === "bitget_copy_trading_key") box.appendChild(errLine(t("cx.err.bitgetCopyKeyBound")));
-    else if (trErrToken(ae.msg) === "okx_account_mode") box.appendChild(errLine(t("cx.err.okxMode")));
+    if (trErrToken(ae.msg) === "bitget_uta_unsupported") sub.appendChild(errLine(t("cx.err.bitgetUtaBound")));
+    else if (trErrToken(ae.msg) === "bitget_copy_trading_key") sub.appendChild(errLine(t("cx.err.bitgetCopyKeyBound")));
+    else if (trErrToken(ae.msg) === "okx_account_mode") sub.appendChild(errLine(t("cx.err.okxMode")));
     // 永豐:原文是 lib 的工程英文(快照過舊、get_equity 這類),換成白話一句
-    else if (id === "sinopac") box.appendChild(errLine(t(spAcctErrKey(ae.msg, ro))));
+    else if (id === "sinopac") sub.appendChild(errLine(t(spAcctErrKey(ae.msg, ro))));
     // 停掉的(status failed)重開不會起來,出口是這一列的〔繼續〕
-    else if ((id === "president" || id === CAPITAL) && TR_TW_DOWN_RE.test(ae.msg)) box.appendChild(errLine(t(ro ? "tr.acct.twDownCloud" : caplStop || trPresStopped(r, id) ? "tr.acct.twStopped" : "tr.acct.twDown", { name: trVenueLabel(id, true) })));
+    else if ((id === "president" || id === CAPITAL) && TR_TW_DOWN_RE.test(ae.msg)) sub.appendChild(errLine(t(ro ? "tr.acct.twDownCloud" : caplStop || trPresStopped(r, id) ? "tr.acct.twStopped" : "tr.acct.twDown", { name: trVenueLabel(id, true) })));
     // 列上已有「串接失敗」記號與交易所名:這一行只留原因,有階段代碼才帶括號(設計稽核 desktop-10-08 #5)
-    else box.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
+    else sub.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
   }
-  if (TR.cx.err) box.appendChild(errLine(TR.cx.err));
+  if (TR.cx.err) sub.appendChild(errLine(TR.cx.err));
   trExecSection(box, r, id);
   trCtproSection(box, r, id);
   const back = hadFocus && $(hadFocus); if (back && !back.disabled) back.focus(); else if (hadFocus) $("tr-tab-set").focus();
