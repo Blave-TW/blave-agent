@@ -55,7 +55,7 @@ function world(o) {
     trPlanLine: (m) => { const v = typeof o.plan === "function" ? o.plan(m, env.asSaved) : o.plan; return Array.isArray(v) ? v : v ? [v] : []; },   // 計畫句回要放進框的幾行(spec display-ccy §4.6;真的那支在 check_shell_display_ccy_amounts.js 驗)
     asSaved: false, trAsSaved: (f) => { const was = env.asSaved; env.asSaved = true; try { return f(); } finally { env.asSaved = was; } }, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
     trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, trRecAll: () => !!o.recRunning, trHeldPartial: new Function("TR_ACCT_ID_RE", fn(trade, "trHeldPartial") + "\nreturn trHeldPartial;")(/^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/), trHeldPartialText: (r, part) => "held:" + part.map((x) => x.id + " " + x.code).join(","), trMulti: new Function(fn(trade, "trMulti") + "\nreturn trMulti;")(), lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
-    trSend: (S, cmd, args, how) => { sent.push(cmd); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
+    trSend: (S, cmd, args, how) => { sent.push(cmd); env.args.push(args === undefined ? null : args); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
     // 真的 trRun 依序跑每一步、前一步沒成功就停;這裡只留這一條(過場態、紅字不在這支測試的範圍)
     trRun: async (want, steps) => { for (const st of steps) { const r = await st(env.TR); if (!r || !r.ok || env.trHeldVenue(r)) break; } },
     window: { blave: { platform: o.platform || "darwin" } },
@@ -67,7 +67,7 @@ function world(o) {
     // 真的 trPosUnread／trPosPending 跑在這份報告上(稽核 release-0160-e 必修 1:永豐 SnapshotLag 期間當還沒讀到帳)
     trVenueIds: (r) => Object.keys((r.account && r.account.venues) || {}), trLiveEntry: (r, id) => ((r.account && r.account.venues) || {})[id] || null,
     trCtpLive: () => null,   // CTPro 版的句子另由 tests/check_shell_ctpro.js 驗
-    AWAKE: o.awake, account: o.account, firstRead: o.firstRead, catchPlan: o.catch === undefined ? null : o.catch, recomputing: !!o.recomputing, hows: [], tracked: [], switched: [], trackFeature: (n) => env.tracked.push(n), laiOn: () => false, envSwitchGuarded: (e) => { env.switched.push(e); return true; },
+    AWAKE: o.awake, account: o.account, firstRead: o.firstRead, catchPlan: o.catch === undefined ? null : o.catch, recomputing: !!o.recomputing, hows: [], args: [], tracked: [], switched: [], trackFeature: (n) => env.tracked.push(n), laiOn: () => false, envSwitchGuarded: (e) => { env.switched.push(e); return true; },
   };
   const names = Object.keys(env);
   const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "btnBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trBookReset")}\n${fn(trade, "trStartKeepToDetails")}\n${fn(trade, "trReuseTotals")}\n${fn(trade, "trLotsKey")}\n${(trade.match(/^const TR_ZONE_LOTS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
@@ -85,7 +85,28 @@ function world(o) {
 
 // 讀過帳、沒有要補的單:補齊可選、不預選(下面這幾條測的是指令路由,不是預選;列不出單時補齊停用,見 R1／訊號那幾條)
 const NONE = { text: null, n: 0, key: "", items: [] };
+/* 整機框快照(多帳戶 F:帳戶框沿用 trAskStart 之前先釘住):單帳戶報告上整機框的字、主鈕、送出的指令與參數。
+   SNAP 是改動前(a911d46b)跑出來的;整機框行為一變就紅 */
+const SNAP_CASES = [
+  { money: "paper" }, { money: "real" }, { money: "real", env: "cloud" }, { money: "paper", recRunning: true },
+  { money: "real", restart: "app", fresh: true, catch: { text: "會買進 SOL 3.6", bare: "買進 SOL 3.6", n: 1, key: "+SOL", items: [{ k: "+SOLUSDT", q: 4, exact: false }] } },
+  { money: "real", stranded: 2, catch: NONE, report: { deferred_close: ["2330@spot"] } }, { money: "paper", report: { can_wait_start: false }, catch: NONE }, { money: "paper", recomputing: true },
+];
+const SNAP = "[[\"PLANtr.opt.legendtr.opt.catchtr.opt.catchComputingtr.opt.waittr.opt.waitNowtr.stopLinecf.moretr.opt.catchDesctr.opt.waitDescOldtr.means.1atr.means.2patr.means.3tr.means.cloudtr.means.cloudGo\",\"tr.startWait\",false,[[\"catch\",false,true],[\"wait\",true,false]],[\"resume_wait\",\"restart_reconciler\"],[{},{}],[\"start:wait:wait\"],false],[\"PLANtr.opt.legendtr.opt.catchtr.opt.catchComputingtr.opt.waittr.opt.waitNowtr.stopLinecf.moretr.keep.owntr.opt.catchDesctr.opt.waitDescOldtr.means.1atr.means.2atr.means.3tr.means.4tr.means.cloudtr.means.cloudGo\",\"tr.startWait\",false,[[\"catch\",false,true],[\"wait\",true,false]],[\"resume_wait\",\"restart_reconciler\"],[{},{}],[\"start:wait:wait\"],false],[\"PLANtr.opt.legendtr.opt.catchtr.opt.catchComputingtr.opt.waittr.opt.waitNowcf.moretr.det.cloudtr.keep.owntr.cloud.means.3tr.opt.catchDesctr.opt.waitDescOldtr.cloud.means.1tr.cloud.means.4\",\"tr.startWait\",false,[[\"catch\",false,true],[\"wait\",true,false]],[\"resume_wait\"],[{}],[],false],[\"PLANtr.opt.legendtr.opt.catchtr.opt.catchComputingtr.opt.waittr.opt.waitNowtr.stopLinecf.moretr.opt.catchDesctr.opt.waitDescOldtr.means.1atr.means.2patr.means.3tr.means.cloudtr.means.cloudGo\",\"tr.startWait\",false,[[\"catch\",false,true],[\"wait\",true,false]],[\"resume_wait\"],[{}],[\"start:wait:wait\"],false],[\"PLANtr.restartStartLineLocaltr.opt.legendtr.opt.catchtr.opt.catchNowtr.opt.catchStaletr.opt.waittr.opt.waitNowtr.stopLinecf.moretr.keep.owntr.opt.catchDesctr.opt.waitDescOldtr.means.1atr.means.2atr.means.3tr.means.4tr.means.cloudtr.means.cloudGo\",\"tr.startWait\",false,[[\"catch\",false,false],[\"wait\",true,false]],[\"resume\",\"restart_reconciler\"],[{},{}],[\"start:catch:wait\"],false],[\"PLANtr.deferredClosetr.opt.legendtr.opt.catchtr.opt.catchNoneNowtr.opt.waittr.opt.waitNowtr.opt.waitStrandedtr.stopLinecf.moretr.keep.owntr.opt.catchDesctr.opt.waitDescOldtr.means.1atr.means.2atr.means.3tr.means.4tr.means.cloudtr.means.cloudGo\",\"tr.startWait\",false,[[\"catch\",false,false],[\"wait\",true,false]],[\"resume\",\"restart_reconciler\"],[{},{}],[\"start:catch:wait\"],false],[\"PLANtr.startWarn1tr.stopLinecf.moretr.means.1atr.means.2patr.means.3tr.means.cloudtr.means.cloudGo\",\"tr.startCatchUp\",false,[],[\"resume\",\"restart_reconciler\"],[{},{}],[\"start:single:catch\"],false],[\"PLANtr.opt.legendtr.opt.catchtr.cloud.recomputingtr.opt.waittr.opt.waitNowtr.stopLinecf.moretr.opt.catchDesctr.opt.waitDescOldtr.means.1atr.means.2patr.means.3tr.means.cloudtr.means.cloudGo\",\"tr.startWait\",false,[[\"catch\",false,true],[\"wait\",true,false]],[\"resume_wait\",\"restart_reconciler\"],[{},{}],[\"start:wait:wait\"],false]]";
+async function snapRun() {
+  const out = [];
+  for (const c of SNAP_CASES) {
+    const w = world(Object.assign({ plan: "PLAN" }, c));
+    const row = [w.body.textContent, w.okb.textContent, w.okb.disabled, w.opts.map((x) => [x.input.value, x.input.checked, x.input.disabled])];
+    if (w.opts.length) await w.pick(w.opts[0].input.disabled ? "wait" : "catch");
+    await w.press(); await new Promise((r) => setTimeout(r, 5));
+    row.push(w.sent, w.env.args, w.env.hows, w.open()); out.push(row);
+  }
+  return J(out);
+}
 (async () => {
+  { const got = await snapRun();
+    ok("整機框快照不變(單帳戶報告:字、主鈕、選項、送出的指令與參數;多帳戶 F 之前的行為)", got === SNAP, got.slice(0, 300)); }
   // display-ccy §4.6:計畫句跨幣兩行——trPlanLine 回幾行就放幾個 <p>,第二行(「合計」＋並列)緊接第一行、在重開提醒之前
   { const amt = new El("span"); amt.className = "plan-amt"; amt.textContent = "AMT";
     const w = world({ money: "paper", plan: ["L1", amt], restart: "app" });
