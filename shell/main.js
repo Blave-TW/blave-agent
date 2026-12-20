@@ -4842,12 +4842,15 @@ app.whenReady().then(() => {
   const cxDenied = { ok: false, code: "NOT_ALLOWED", detail: {} };
   handle("cloud-connect", async (_e, a) => {
     const CC = require("./cloudcmd");
+    const args = cloudConnectArgs(a);
+    if (!args) return { ok: false, code: "BAD_ARGS", detail: {} };
     const built = CC.connectSecrets(a, require("./binance_link").keyShapeOk, Date.now() / 1000);
     if (built.error) return { ok: false, code: built.error, detail: {} };
     // 改金鑰驗證碼(api key_change_gate):帶碼重送也走這裡,不沿用上一趟的 request_id(send 自己鑄新的)
     const code = a && typeof a.keyChangeCode === "string" && CC.KEY_CHANGE_CODE_RE.test(a.keyChangeCode) ? a.keyChangeCode : null;
-    const r = await cloudCmd().send("credentials", {}, built.secrets, { keyChangeCode: code, lang: a && a.lang });
+    const r = await cloudCmd().send("credentials", args, built.secrets, { keyChangeCode: code, lang: a && a.lang });
     const out = CC.interpretConnect(r, built.secrets);
+    if (out.ok && args.account) out.account = r && r.result && typeof r.result === "object" && typeof r.result.account === "string" && require("./daemon").ACCT_ID_RE.test(r.result.account) ? r.result.account : null;
     if (out.ok) { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); }
     return out;
   }, cxDenied);
@@ -4954,7 +4957,7 @@ app.whenReady().then(() => {
   handle("acct-add", async (_e, a) => {
     const CC = require("./cloudcmd");
     if (!a || typeof a !== "object" || typeof a.venue !== "string" || a.venue === "paper") return { ok: false, code: "BAD_ARGS", detail: {} };
-    const account = a.account === "new" || (typeof a.account === "string" && /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/.test(a.account)) ? a.account : null;
+    const account = a.account === "new" || (typeof a.account === "string" && require("./daemon").ACCT_ID_RE.test(a.account)) ? a.account : null;
     if (!account) return { ok: false, code: "BAD_ARGS", detail: {} };
     const extra = Object.assign({ venue: a.venue, account }, account === "new" && typeof a.name === "string" && a.name ? { name: a.name } : {});
     if (a.venue === "binance") return binanceLink().connect(typeof a.apiKey === "string" ? a.apiKey.trim() : "", typeof a.secret === "string" ? a.secret.trim() : "", extra);
@@ -6152,6 +6155,18 @@ function traySync() {
    - 水位線存 userData:同一則不發第二次;第一次跑(沒有水位線)只記不發,不把舊事件倒出來。
    - 超過 15 分鐘的舊事件只推水位線不發;同型別 60 秒內只發一則(拒單會每輪每筆一則),其餘靠 Dock 紅點數字。
    - 點通知 = 把視窗叫出來;視窗回前景就清紅點。 */
+/* 雲端連接的帶帳戶參數(多帳戶 spec B0;= api agent_command._account_args_error、desktop_auth._cloud_command_args):
+   沒帶 account = 單帳戶那一包(args {},同以前);"new" 新增、可帶清過的 name;帳戶 id 換金鑰,venue 要是那個帳戶那一家、不收 name。
+   模擬不走帶帳戶那條。形狀不對回 null(主行程這一層擋,不靠 renderer) */
+function cloudConnectArgs(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+  if (a.account === undefined || a.account === null) return a.name === undefined || a.name === null ? {} : null;
+  const D = require("./daemon"), isNew = a.account === "new", venue = a.venue;
+  if (typeof venue !== "string" || !/^[a-z0-9]{2,20}$/.test(venue) || venue === "paper") return null;
+  if (!isNew && !(typeof a.account === "string" && D.ACCT_ID_RE.test(a.account) && D.acctVenue(a.account) === venue)) return null;
+  if (a.name !== undefined && a.name !== null && (!isNew || !D.acctNameOk(a.name))) return null;
+  return Object.assign({ venue, account: a.account }, isNew && typeof a.name === "string" ? { name: a.name } : {});
+}
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",

@@ -15845,10 +15845,6 @@ msgstr "Start “{name}”"
 
 
 
-# 多帳戶 F 第二刀:新增框的交易所選單標籤;草稿待設計師定稿
-msgid "macct.venue"
-msgstr "Exchange"
-
 # 多帳戶 F 第二刀:新增框名稱欄的提示;草稿待設計師定稿
 msgid "macct.namePh"
 msgstr "Optional"

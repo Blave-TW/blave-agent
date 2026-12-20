@@ -7442,8 +7442,16 @@ function trAcctApiOk() {
   }
   return TR_ACCT_API.ok;
 }
-// 〔新增帳戶〕出不出(§5.1):只在這台電腦;雲端視角的新增要 cloudcmd 那條收帳戶參數,這一刀不做
-function trAcctCanAdd(r) { return TR.env === "local" && trAcctCanAddLocal(r, trAcctApiOk()); }
+// 〔新增帳戶〕出不出:這台電腦照 §5.1;雲端視角照 api 的 multi_account(= 網頁 pfAcctCanAdd,accounts.gate(new=True)),主機要在跑、帳戶數未到上限
+function trAcctCanAdd(r) {
+  if (TR.env === "cloud") return trAcctCanAddCloud(r, TR.st && TR.st.cloud, envCloudKind(TR.st));
+  return TR.env === "local" && trAcctCanAddLocal(r, trAcctApiOk());
+}
+function trAcctCanAddCloud(r, c, kind) {
+  const m = c && c.multi_account;
+  if (!m || m.can_add !== true || kind !== "running" || !r) return false;
+  return (trMulti(r) ? trAcctList(r).length : trVenueIds(r).length) < (m.max || TR_ACCT_MAX);
+}
 /* 設定 › 帳戶的帳戶清單(多帳戶;spec §3「設定 › 帳戶：清單、就地改名、〔新增帳戶〕、〔解除連接〕」,參照面網頁 pfAcctListSection):
    每列 名稱(這台電腦就地改名)｜交易所｜狀態｜〔換金鑰〕〔暫停〕或〔啟動〕〔解除連接〕。雲端視角唯讀(雲端那條帶帳戶的指令這一刀沒接)。單帳戶回 null */
 function trAcctRows(r) {
@@ -7481,8 +7489,8 @@ function trAcctRows(r) {
       const acts = trEl("span", "pf-acts macct-acts"), btn = (key, idp, fn) => { const b = trEl("button", "pf-act", t(key)); b.type = "button"; b.id = idp + a.id; b.disabled = busy; b.addEventListener("click", () => fn(b)); acts.appendChild(b); return b; };
       /* 原本那一列的出口搬進來(設計稽核 §3 版型 list):原本那個帳戶連接失敗給〔重新測試〕、券商開通中或登入停了給〔繼續〕／〔重新登入〕,取代〔換金鑰〕 */
       const legacyRow = a.id === legacy && a.id === id0, tw = a.id === legacy && (id0 === "president" || id0 === CAPITAL || id0 === "sinopac");
-      // 雲端:換金鑰、重新測試、券商開通照原本那一列(雲端維持 both 版型)
-      if (!local) { /* cloud: none */ }
+      // 雲端:換金鑰走連接框的帳戶模式(M8,帶 account 經 cloud-connect);重新測試、券商開通照原本那一列(雲端維持 both 版型)
+      if (!local) { if (Object.prototype.hasOwnProperty.call(CX_VENUES, a.venue) && cxVenueOpen(a.venue) && !cxCloudBehind(a.venue)) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a)); }
       else if (legacyRow && s === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
       else if (tw && (s === "setup" || s === "fail")) btn(s === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
       else if (CX_LOCAL_REAL.indexOf(a.venue) >= 0 && cxVenueOpen(a.venue)) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
@@ -7567,38 +7575,10 @@ function trAcctConfirm(opener, a) {
     alt: { label: t("tr.acct.diff"), onOk: () => trAcctDo(a, "book_account_confirm", { account: a.id, same: false }) },
     onOk: () => trAcctDo(a, "book_account_confirm", { account: a.id, same: true }) });
 }
-/* 新增帳戶(a = null)或換這個帳戶的金鑰:框裡選交易所(新增才有)、貼金鑰、取名(新增才有)。真錢金鑰走主行程(window.blave.acctAdd → main.js acct-add,
-   trusted;Binance 先過權限查)。新增成功:跳策略組合、範圍切到新帳戶、自動開〔選擇策略〕(Wei 12-17 裁 7B) */
+/* 新增帳戶(a = null)或換這個帳戶的金鑰:開連接框的帳戶模式(設計稽核 M8;cxModalOpen 的 acct)——新增是交易所磚＋名稱欄,換金鑰停在那一家。
+   送出在 cxConnectAcct(本機 acctAdd)／cxConnectCloud(雲端帶 account),成功接 cxAcctDone */
 function trAcctKeyOpen(opener, a) {
-  const S = TR, isNew = !a, venues = CX_LOCAL_REAL.filter((id) => cxVenueOpen(id)), f = document.createElement("div"); f.className = "macct-form";
-  const field = (label, el) => { const w = trEl("label", "fld"); w.append(trEl("span", "fld-l", label), el); f.appendChild(w); return el; };
-  const inp = (id, type) => { const x = trEl("input", "f-input"); x.id = id; x.type = type || "text"; x.autocomplete = "off"; x.spellcheck = false; return x; };
-  let sel = null;
-  if (isNew) { sel = trEl("select", "f-input"); sel.id = "macct-venue"; venues.forEach((id) => { const o = trEl("option", "", CX_VENUES[id].label); o.value = id; sel.appendChild(o); });
-    const w = trEl("span", "f-selw"); w.appendChild(sel); field(t("macct.venue"), w); }   // .f-selw 補下拉箭頭(設計稽核 M7)
-  const venueOf = () => (isNew ? sel.value : a.venue);
-  const k = field(t("cx.apiKey"), inp("macct-key")), sc = field(t("cx.secretKey"), inp("macct-secret", "password")), ps = field(t("cx.passphrase"), inp("macct-pass", "password"));
-  const nm = isNew ? field(t("macct.name"), inp("macct-name")) : null; if (nm) { nm.maxLength = 20; nm.placeholder = t("macct.namePh"); }
-  const err = trEl("p", "pf-note err"); err.setAttribute("role", "alert"); err.hidden = true; f.appendChild(err);
-  const passRow = () => { ps.parentNode.hidden = !(CX_VENUES[venueOf()] && CX_VENUES[venueOf()].pass); };
-  if (sel) sel.addEventListener("change", passRow); passRow();
-  confirmBox({ title: isNew ? t("macct.addTitle") : t("macct.rekeyTitle", { name: a.name }), lines: [t(venueOf() === BINANCE ? "cx.perm.futures" : "cx.perm")], extra: f, ok: isNew ? t("macct.addOk") : t("cx.changeKey"), opener, stay: true, focus: isNew ? "macct-venue" : "macct-key",
-    onOk: async () => {
-      if (S.acctBusy) return;
-      const venue = venueOf(), name = nm ? trAcctNameClean(nm.value) : "";
-      S.acctBusy = isNew ? "add" : a.id; err.hidden = true; delOkBusy(true);
-      let res = null; try { res = await window.blave.acctAdd({ venue, apiKey: k.value, secret: sc.value, passphrase: ps.value, account: isNew ? "new" : a.id, name: name || undefined }); } catch (_) { res = null; }
-      S.acctBusy = null; delOkBusy(false);
-      if (!(res && res.ok)) { if (isNew) trAcctRefuseTrack(res); err.textContent = trAcctKeyFail(res, venue); err.hidden = false; return; }
-      k.value = ""; sc.value = ""; ps.value = "";
-      delClose(false); S.sig.set = null; trPollSoon(800);
-      if (!isNew) { srSay(t("macct.rekeyed", { name: a.name })); return; }
-      trackEvent("macct_added", { kind: "l_crypto" });
-      const id = typeof res.account === "string" && TR_ACCT_ID_RE.test(res.account) ? res.account : null;
-      if (!id) { S.acctErr = { id: null, text: t("macct.adding") }; trPaint(); return; }
-      S.poAcct = id; S.poNew = id; S.edits = {}; S.raw = {}; S.picked = null;
-      poOpen(); setTimeout(() => { if (TR === S && S.view === "po" && $("ps-scrim").hidden) psOpen($("po-h")); }, 0);
-    } });
+  cxModalOpen(opener, a ? a.venue : undefined, undefined, a ? { kind: "rekey", a } : { kind: "add" });
 }
 /* 策略組合頁頂的帳戶選單(多帳戶、這台電腦):一次看一個帳戶;有草稿時先問(同網頁 pfPoSwitch)。送 macct_scope */
 function poAcctPick(r) {
@@ -9737,7 +9717,7 @@ let cxOpener = null;
    bn = 主行程 binance_link 的 state(重查結果),設定分頁的帳戶那一列用。 */
 /* venue:null = 還沒選(交易所磚);PAPER 只在框腳「先用模擬交易」送出那一下。bound = 綁著真實帳戶(停在那一家、主鈕換金鑰);
    paperBound = 綁著模擬(磚照出,連上真實帳戶直接取代) */
-const CXF = { env: "local", venue: null, apiKey: "", secret: "", passphrase: "", ip: undefined, ipBusy: false, res: null, lockUntil: 0, lockTimer: null, bn: null, bound: false, paperBound: false, kc: null };
+const CXF = { env: "local", venue: null, apiKey: "", secret: "", passphrase: "", ip: undefined, ipBusy: false, res: null, lockUntil: 0, lockTimer: null, bn: null, bound: false, paperBound: false, kc: null, acct: null, acctName: "" };
 const cxBag = () => TR_BAGS[CXF.env === "cloud" ? "cloud" : "local"];
 // 雲端主機現在的對外 IP(cloud.js 只在 running 時交出來;停機的主機沒有固定 IP)
 function cxCloudIp() { const c = TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud; const ip = c && c.machine && c.machine.public_ip; return typeof ip === "string" && ip ? ip : null; }
@@ -9748,7 +9728,18 @@ function cxForget() { CXF.apiKey = ""; CXF.secret = ""; CXF.passphrase = ""; CXF
 /* onConnected:策略頁的〔自動下單〕／〔連接帳戶〕接連接框時帶(spec strategy-page-autotrade §5)。過了上面兩道早退才記,
    框沒開成就不留;cxModalClose(true)(四條完成路都經過它)叫一次,關掉沒接(false)就丟掉 */
 const CXW = { cb: null };
-function cxModalOpen(opener, venue, onConnected) {
+// 帳戶模式只收兩種形狀;換金鑰的帳戶 id 要合規、那一家要是這個框連得了的加密交易所(台灣期貨組下一版)
+function cxAcctMode(acct) {
+  if (!acct || typeof acct !== "object") return null;
+  if (acct.kind === "add") return { kind: "add" };
+  const a = acct.a, ven = a && trAcctVenue(a.id);
+  return acct.kind === "rekey" && a && TR_ACCT_ID_RE.test(String(a.id)) && Object.prototype.hasOwnProperty.call(CX_VENUES, ven) && cxVenueOpen(ven) ? { kind: "rekey", a: { id: a.id, name: a.name } } : null;
+}
+// macct_added 的 kind(api desktop_telemetry):l／c 視角 × crypto／txf(台灣期貨三家)
+function cxAcctKind(env, venue) { return (env === "cloud" ? "c_" : "l_") + (venue === CAPITAL || venue === "president" || venue === "sinopac" ? "txf" : "crypto"); }
+/* acct:多帳戶的帳戶模式(設計稽核 M8;同網頁 cxOpen 的 cxAcct)。{ kind: "add" } = 〔新增帳戶〕(磚只列加密組、框腳沒有模擬、帶名稱欄);
+   { kind: "rekey", a } = 換那個帳戶的金鑰(停在那一家)。每次開框都重設、關框清掉:殘留會把金鑰送進別的帳戶。送出一律帶 account(本機 acctAdd、雲端 cloudConnect) */
+function cxModalOpen(opener, venue, onConnected, acct) {
   const env = ENV.cur;
   if (TR.env !== env || !$("cx-scrim").hidden) return;
   if (env === "cloud" && envCloudKind(TR_BAGS.cloud.st) !== "running") return;
@@ -9764,6 +9755,8 @@ function cxModalOpen(opener, venue, onConnected) {
   CXF.venue = CXF.bound ? real : venue === CAPITAL ? CAPITAL : venue === "president" && env === "local" ? venue : null;   // 群益:雲端 capital.js / 這台電腦 capital_local.js
   if (bound && venue === "president" && env === "local" && trPresLoginHeld(st && st.report, "president")) CXF.venue = venue;   // 跟別家同綁時第一家不是統一:〔繼續〕要開統一
   if (venue === "sinopac" && SINOPAC_LOCAL_ON && (!bound || real === "sinopac")) CXF.venue = venue;   // 〔繼續〕〔重新登入〕回永豐那一條(兩個視角)
+  CXF.acct = cxAcctMode(acct); CXF.acctName = "";
+  if (CXF.acct) { CXF.bound = CXF.acct.kind === "rekey"; CXF.paperBound = false; CXF.venue = CXF.bound ? trAcctVenue(CXF.acct.a.id) : null; }
   trackFeature("cx_open");
   if (CXF.venue === CAPITAL && env === "cloud" && typeof capResume === "function") capResume();
   if (CXF.venue && CX_VENUES[CXF.venue] && env === "local" && CXF.ip === undefined) cxIpLookup();
@@ -9786,6 +9779,7 @@ function cxModalClose(connected) {
   sc.classList.remove("open"); sc.hidden = true; $("view-ws").inert = false;
   if (typeof capFootLock === "function") capFootLock(false);   // 程式關框(完成、換頁)不留著鎖
   cxForget(); $("cx-body").textContent = ""; cxBag().sig.cxm = null;   // 欄位連同 DOM 一起丟:關掉的框裡不留金鑰
+  CXF.acct = null; CXF.acctName = "";
   $("cx-go").classList.remove("is-lock");   // 驗證碼那一步的灰鈕不帶到下一次開框(群益本機、統一那兩條不管這個 class)
   const o = cxOpener; cxOpener = null;
   const cb = CXW.cb; CXW.cb = null;
@@ -10014,7 +10008,7 @@ function cxTiles(L) {
     });
     w.appendChild(g);
   };
-  const tw = cxTwTiles(CXF.env, window.blave.platform);
+  const tw = CXF.acct ? [] : cxTwTiles(CXF.env, window.blave.platform);   // 新增帳戶:台灣期貨組下一版(runtime 對券商新增一律拒收)
   /* Mac 的台灣期貨段:一句講要 Windows,後面接〔改用雲端主機〕開加購框、預選 Windows(QA 0158 P3-10;spec p3-0160 §11)。
      統一的憑證要在自己的 Windows 申請是開通流程的事,這裡不寫 */
   const macTw = () => { const p = trEl("p", "cx-macnote", t("cx.macTw"));
@@ -10118,13 +10112,13 @@ function cxModalPaint() {
   const blank = !kc && !L.cx.busy && picked && (behind || cxKeysBlank(venue));
   const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || (!!kc && !kcReady(kc));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, venue, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
-  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : CXF.bound ? t("cx.changeKey") : t("cx.connect");
+  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : CXF.bound ? t("cx.changeKey") : CXF.acct ? t("macct.addOk") : t("cx.connect");
   go.hidden = !kc && !picked;
-  $("cx-title").textContent = kc ? t("cx.kc.title") : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
+  $("cx-title").textContent = kc ? t("cx.kc.title") : CXF.acct ? (CXF.acct.kind === "add" ? t("macct.addTitle") : t("macct.rekeyTitle", { name: CXF.acct.a.name })) : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
   if (go.textContent.trim() !== goLabel || !!go.querySelector(".spin16") !== !!L.cx.busy) {
     go.textContent = "";
     if (L.cx.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
@@ -10137,7 +10131,7 @@ function cxModalPaint() {
     if (refocus) { const e = [["cx-api", "apiKey"], ["cx-secret", "secret"], ["cx-pass", "passphrase"]].find(([id, k]) => $(id) && !CXF[k].trim()); if (e) $(e[0]).focus(); }
   }
   // 框腳的模擬(格 1、4):綁著任何一種都不出(綁著模擬時框頂一句講會被取代);驗證碼那一步不出;送出中停用(格 5)
-  const pb = $("cx-paper"); pb.hidden = !!kc || CXF.bound || CXF.paperBound; pb.disabled = !!L.cx.busy || down;
+  const pb = $("cx-paper"); pb.hidden = !!kc || CXF.bound || CXF.paperBound || !!CXF.acct; pb.disabled = !!L.cx.busy || down;
   box.setAttribute("aria-busy", L.cx.busy ? "true" : "false");
   // 雲端的五處差異之 1、4:標題列灰底 +「雲端」記號;鈕正上方講目的地(選了一家才有目的地)
   $("cx-modal").querySelector(".modal-head").classList.toggle("cloud", cloud);
@@ -10195,6 +10189,14 @@ function cxModalPaint() {
     if (CX_VENUES[venue].pass) fld("cx-pass", t("cx.passphrase"), "passphrase", venue === "okx" ? t("cx.passHint") : t("cx.passHintV", { venue: trVenueLabel(venue, true) }));
     // StockCoin 目前只讀得到合約帳戶,這句只對它講(同網頁 cx_note_stockcoin)
     if (venue === "stockcoin") b2.appendChild(trEl("p", "cx-hint", t("cx.note.stockcoin")));
+    // 新增帳戶:選填的名稱(機器配 id;名字照 api clean_name 清過才送,同網頁 cxAcctName)
+    if (CXF.acct && CXF.acct.kind === "add") {
+      const l = trEl("label", "fld"), i = trEl("input", "f-input"); l.appendChild(trEl("span", "fld-l", t("macct.name")));
+      i.id = "cx-acct-name"; i.type = "text"; i.maxLength = 20; i.autocomplete = "off"; i.spellcheck = false; i.placeholder = t("macct.namePh"); i.value = CXF.acctName; i.readOnly = !!L.cx.busy;
+      i.addEventListener("input", () => { CXF.acctName = i.value; });
+      i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); cxConnect(); } });
+      l.appendChild(i); b2.appendChild(l);
+    }
     // Bitget 只開了一種帳戶類型:送出前先講另一種會被拒(兩種都開就不講)
     if (venue === "bitget" && BITGET_VERIFIED_MODES.length === 1) b2.appendChild(trEl("p", "cx-hint", BITGET_VERIFIED_MODES[0] === "classic" ? t("cx.note.bitgetClassicOnly") : t("cx.note.bitgetUtaOnly")));
     // 金鑰去向:整句是提示泡的觸發點(canon › Tooltip:hover 與鍵盤 focus 都出、Esc 收,app.js tipEsc 靠 aria-describedby 認)。雲端的五處差異之 3
@@ -10286,9 +10288,12 @@ async function cxConnectCloud() {
   const kc0 = CXF.kc;
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):主鈕停用,Enter 也不能用空欄位重送金鑰
   C.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
-  const venue = CXF.venue;
+  const venue = CXF.venue, acct = CXF.acct;
+  if (acct && venue === PAPER) return;
+  // 帳戶模式(M8):驗證碼前後兩趟都帶同一個 account(與新增的名稱);開框那一刻定,不在途中換
+  const acctArgs = acct ? Object.assign({ account: acct.kind === "add" ? "new" : acct.a.id }, acct.kind === "add" && trAcctNameClean(CXF.acctName) ? { name: trAcctNameClean(CXF.acctName) } : {}) : {};
   // 每一趟主行程都鑄新的 request_id(關卡擋下時 api 沒佔那顆);碼過期 = 不帶碼再送一次,讓 api 寄新的一組
-  const go = (code) => window.blave.cloudConnect(Object.assign(venue === PAPER ? { venue: "paper" } : { venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase }, { keyChangeCode: code || undefined, lang: LANG }));
+  const go = (code) => window.blave.cloudConnect(Object.assign(venue === PAPER ? { venue: "paper" } : { venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase }, acctArgs, { keyChangeCode: code || undefined, lang: LANG }));
   let r = null, expired = false;
   try {
     r = await go(kc0 && kc0.code);
@@ -10298,6 +10303,7 @@ async function cxConnectCloud() {
   if ($("cx-scrim").hidden || CXF.env !== "cloud") { cxForget(); return; }   // 等的時候用戶關了框:結果不上畫面(寫進去的話下一份報告會帶出已連接)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(金鑰已經存了)
   if (kc0 && CXF.kc !== kc0 && !(r && r.ok)) { C.sig.cxm = null; cxModalPaint(); return; }
+  if (r && r.ok && acct) { kcNext(kc0, { code: "OK" }); cxForget(); trackFeature("cx_real_ok"); ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); return cxAcctDone(C, acct, venue, r, "cloud"); }
   if (r && r.ok) {
     kcNext(kc0, { code: "OK" });
     cxForget();
@@ -10311,6 +10317,11 @@ async function cxConnectCloud() {
   }
   CXF.res = r && typeof r.code === "string" ? Object.assign({}, r, { expired }) : { code: "UNKNOWN", detail: {} };
   if (CXF.res.code === "BAD_SECRET") CXF.secret = "";
+  // 帳戶類拒收(名單、上限、ACCOUNT_MISMATCH…;機器回的原句):照帳戶那組句子講,新增被拒記 macct_refused
+  if (acct && trAcctRefuse(String((CXF.res.detail && CXF.res.detail.error) || ""))) {
+    if (acct.kind === "add") trAcctRefuseTrack(Object.assign({}, CXF.res, { error: CXF.res.detail.error }));
+    C.cx.err = trAcctRefuseText(Object.assign({}, CXF.res, { error: CXF.res.detail.error }), "save"); CXF.res = null; srSay(C.cx.err); C.sig.cxm = null; cxModalPaint(); const g = $("cx-go"); if (g) g.focus(); return;
+  }
   CXF.kc = kcNext(kc0, CXF.res);
   if (CXF.kc) { CXF.res = null; srSay(kcSay(CXF.kc.view)); C.sig.cxm = null; cxModalPaint(); kcFocus(CXF.kc); return; }
   srSay(cxChkText(CXF.res));
@@ -10331,14 +10342,41 @@ async function cxConnect() {
   if (CXF.env === "cloud") { if (!TR_BAGS.cloud.cx.busy && !$("cx-scrim").hidden && ENV.cur === "cloud" && (CXF.kc || !cxCloudBehind(CXF.venue))) return cxConnectCloud(); return; }
   const L = TR_BAGS.local;
   if (L.cx.busy || ENV.cur !== "local" || $("cx-scrim").hidden) return;
+  if (CXF.acct) return CXF.venue === PAPER ? undefined : cxConnectAcct();   // 帳戶模式一律走 acctAdd(帶 account),不走舊形狀的 credentials
   if (CXF.venue === BINANCE) return cxConnectBinance();
   if (CXF.venue !== PAPER) return cxConnectVenue();
   return cxConnectPaper();
 }
+/* 帳戶模式、這台電腦(M8):金鑰交給主行程 acct-add(trusted;Binance 先過權限查),回 { ok, account }。拒收照帳戶那組句子(trAcctKeyFail),框留著 */
+async function cxConnectAcct() {
+  const L = TR_BAGS.local, venue = CXF.venue, acct = CXF.acct, isNew = acct.kind === "add";
+  if (venue === BINANCE && Date.now() < CXF.lockUntil) return;
+  const name = isNew ? trAcctNameClean(CXF.acctName) : "";
+  L.cx = { busy: true, err: null, retest: false }; CXF.res = null; L.acctBusy = isNew ? "add" : acct.a.id; cxModalPaint();
+  let r = null; try { r = await window.blave.acctAdd({ venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase, account: isNew ? "new" : acct.a.id, name: name || undefined }); } catch (_) { }
+  L.cx.busy = false; L.acctBusy = null;
+  if ($("cx-scrim").hidden || CXF.env !== "local" || CXF.venue !== venue || CXF.acct !== acct) { cxForget(); return; }   // 等的時候關了框／換了一家:結果不上畫面
+  if (r && r.ok) { cxForget(); return cxAcctDone(L, acct, venue, r, "local"); }
+  if (isNew) trAcctRefuseTrack(r);
+  if (r && r.code === "BAD_SECRET") CXF.secret = "";
+  L.cx.err = trAcctKeyFail(r, venue); srSay(L.cx.err); L.sig.cxm = null; cxModalPaint();
+  const f = $("cx-go"); if (f) f.focus();
+}
+/* 帳戶模式成功:換金鑰講一句;新增記 macct_added(kind 照實際交易所類別)、跳策略組合、範圍切到新帳戶、自動開〔選擇策略〕(Wei 12-17 裁 7B)。
+   機器沒回帳戶 id(雲端的 ack 不帶、舊 lib)→ 清單底講「正在新增帳戶」,等回報帶出來 */
+function cxAcctDone(S, acct, venue, r, env) {
+  cxModalClose(true); S.sig.set = null; trPollSoon(800);
+  if (acct.kind !== "add") { srSay(t("macct.rekeyed", { name: acct.a.name })); return; }
+  trackEvent("macct_added", { kind: cxAcctKind(env, venue) });
+  const id = r && typeof r.account === "string" && TR_ACCT_ID_RE.test(r.account) ? r.account : null;
+  if (!id || TR !== S) { S.acctErr = { id: null, text: t("macct.adding") }; if (TR === S) trPaint(); return; }
+  S.poAcct = id; S.poNew = id; S.edits = {}; S.raw = {}; S.picked = null;
+  poOpen(); setTimeout(() => { if (TR === S && S.view === "po" && $("ps-scrim").hidden) psOpen($("po-h")); }, 0);
+}
 // 框腳「先用模擬交易」:綁模擬、關框(spec §2「先用模擬交易」)。綁著任何一種都不出這顆;雲端走 cxConnectCloud 的模擬那條
 function cxPaperGo() {
   const L = cxBag();
-  if (L.cx.busy || CXF.bound || CXF.paperBound || CXF.kc) return;
+  if (L.cx.busy || CXF.bound || CXF.paperBound || CXF.kc || CXF.acct) return;
   CXF.venue = PAPER; cxForget(); L.cx.err = null; L.sig.cxm = null;
   return cxConnect();
 }

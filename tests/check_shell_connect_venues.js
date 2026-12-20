@@ -19,7 +19,7 @@ if (!process.versions.electron) (async () => {
     && tradeSrc.includes('function cxTwTiles(env, platform) {\n  const sp = SINOPAC_LOCAL_ON ? ["sinopac", "sp.venue"] : null;\n  if (env !== "local") return [[CAPITAL, "cap.venue"], sp].filter(Boolean);'
       + '   // 雲端:Linux 與為群益／統一開的 Windows 主機都開永豐(Wei 11-17)\n  if (platform !== "win32") return sp ? [sp] : null;\n'
       + '  return [cxCaplListed() ? [CAPITAL, "cap.venue"] : null, cxPresListed() ? ["president", "pres.venue"] : null, sp].filter(Boolean);')
-    && /const tw = cxTwTiles\(CXF\.env, window\.blave\.platform\);/.test(tradeSrc));
+    && /const tw = CXF\.acct \? \[\] : cxTwTiles\(CXF\.env, window\.blave\.platform\);/.test(tradeSrc));   // 帳戶模式(新增帳戶)不列台灣期貨組(設計稽核 M8,下一版)
   // ── ① daemon 白名單 ──
   const { argsOk } = require(path.join(SHELL, "daemon.js"));
   const CC = require(path.join(SHELL, "cloudcmd.js"));

@@ -163,7 +163,7 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只
   const document = { createElement: node, createDocumentFragment: () => node("#frag") };
   const ctx = { document, t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
     trAcctList, trAcctStateHere, trAcctAlert, TR_ACCT_STATE_KEY_HERE, trMulti, trCtpMulti, trAcctLegacy, TR_ACCT_MAX, CX_LOCAL_REAL: ["binance", "okx"], cxVenueOpen: () => true, CAPITAL: "capital",
-    TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {} };
+    TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {}, CX_VENUES: { binance: {}, okx: {} }, cxCloudBehind: () => false };
   const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
   const R = mkR(ctx);
   const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
@@ -171,9 +171,9 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;這台電腦多帳戶只
   const ids = (li) => flat(li).filter((n) => n.tag === "button").map((b) => b.id.replace(/-[a-z0-9_]+$/, "-"));
   const stOf = (li) => flat(li).find((k) => /cn-st/.test(k.className)), metaOf = (li) => flat(li).find((k) => k.className === "macct-meta");
   { const fr = R(rep), lis = fr.kids[0].kids;
-    ok("trAcctRows 雲端視角(Wei 裁 1A):三列照順序;名字是輸入格、值原樣(<script>);交易所與狀態併成名字下一格(macct-meta);有暫停／啟動／解除,沒有〔換金鑰〕",
+    ok("trAcctRows 雲端視角(Wei 裁 1A):三列照順序;名字是輸入格、值原樣(<script>);交易所與狀態併成名字下一格(macct-meta);有暫停／啟動／解除;〔換金鑰〕走連接框的帳戶模式(M8,雲端帶 account)",
       lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && lis[1].kids[0].value === "<script>x</script>" && metaOf(lis[0]).kids.length === 2 && metaOf(lis[0]).kids[0].textContent === "" && /macct-st/.test(metaOf(lis[0]).kids[1].className)
-      && metaOf(lis[1]).kids[0].textContent === "OKX" && J(ids(lis[0])) === J(["macct-stop-", "macct-ub-"]) && J(ids(lis[1])) === J(["macct-go-", "macct-ub-"])
+      && metaOf(lis[1]).kids[0].textContent === "OKX" && J(ids(lis[0])) === J(["macct-rk-", "macct-stop-", "macct-ub-"]) && J(ids(lis[1])) === J(["macct-rk-", "macct-go-", "macct-ub-"])
       && flat(fr).every((n) => !("innerHTML" in n)), lis.map((li) => li.textContent));
     ok("trAcctRows 狀態:運作中綠點、對帳器沒在跑 → 沒有在下單＋紅記號、自動暫停 → 已自動暫停＋紅記號",
       /\bon\b/.test(stOf(lis[0]).className) && stOf(lis[0]).kids[0].tag === "i" && stOf(lis[0]).textContent === "macct.st.run"
@@ -354,24 +354,89 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     poOpen: () => { calls.push("poOpen"); T.view = "po"; }, psOpen: () => calls.push("psOpen"), $: () => ({ hidden: true }), trAcctNameClean, TR_ACCT_ID_RE,
     trAcctRefuseText: (r) => "REFUSE:" + (r && r.detail && r.detail.error), trAcctRefuseTrack: (r) => tracked.push(["refused", r && r.detail && r.detail.error]),
     window: { blave: { acctAdd: async (a) => { calls.push(["acctAdd", a]); return reply.v; } } }, setTimeout: (f) => f() };
-  const K = new Function(...Object.keys(env), cutF(src, "trAcctKeyOpen") + "; return trAcctKeyOpen;")(...Object.values(env));
+  // 設計稽核 M8:新增／換金鑰改開連接框的帳戶模式(cxModalOpen 的 acct);送出在 cxConnectAcct(本機)／cxConnectCloud(雲端),成功接 cxAcctDone
+  const opened = [], K = new Function("cxModalOpen", cutF(src, "trAcctKeyOpen") + "; return trAcctKeyOpen;")((...a) => opened.push(a));
+  K("OP", null); K("OP2", { id: "okx__a2", name: "副", venue: "okx" });
+  ok("trAcctKeyOpen 開連接框的帳戶模式:新增不預選交易所({kind:add});換金鑰帶那一家與那個帳戶({kind:rekey,a})",
+    J(opened[0]) === J(["OP", null, null, { kind: "add" }]) && opened[1][0] === "OP2" && opened[1][1] === "okx" && opened[1][3].kind === "rekey" && opened[1][3].a.id === "okx__a2", opened);
+  const AM = new Function("TR_ACCT_ID_RE", "trAcctVenue", "CX_VENUES", "cxVenueOpen", cutF(src, "cxAcctMode") + "; return cxAcctMode;")(TR_ACCT_ID_RE, trAcctVenue, { okx: {}, binance: {} }, () => true);
+  ok("cxAcctMode:只收 add 與合規的 rekey(id 合規、那一家是連接框連得了的加密交易所);其餘 null(不開帳戶模式)",
+    J(AM({ kind: "add", junk: 1 })) === J({ kind: "add" }) && J(AM({ kind: "rekey", a: { id: "okx__a2", name: "副", x: 1 } })) === J({ kind: "rekey", a: { id: "okx__a2", name: "副" } })
+    && AM({ kind: "rekey", a: { id: "BAD id" } }) === null && AM({ kind: "rekey", a: { id: "sinopac" } }) === null && AM({ kind: "rekey" }) === null && AM(null) === null && AM({ kind: "x" }) === null);
+  const KD = new Function("CAPITAL", cutF(src, "cxAcctKind") + "; return cxAcctKind;")("capital");
+  ok("macct_added 的 kind 照視角與交易所類別(= api desktop_telemetry l_crypto／l_txf／c_crypto／c_txf),不寫死",
+    KD("local", "okx") === "l_crypto" && KD("cloud", "binance") === "c_crypto" && KD("local", "sinopac") === "l_txf" && KD("cloud", "capital") === "c_txf" && !/kind: "l_crypto"/.test(src));
+  const cxSrc = "async " + cutF(src, "cxConnectAcct") + "\n" + cutF(src, "cxAcctDone") + "\nasync " + cutF(src, "cxConnectCloud");
+  const mkEnv = (cloud) => {
+    const E = { calls: [], tracked: [], said: [], CXF: { env: "local", venue: "okx", apiKey: "k-1", secret: "s-1", passphrase: "p", acct: { kind: "add" }, acctName: " 主力\t2 ", lockUntil: 0, kc: null, res: null }, scrim: { hidden: false } };
+    E.L = { cx: {}, sig: {}, acctBusy: null, view: "tr", edits: { x: 1 }, raw: {}, picked: null }; E.C = { cx: {}, sig: {}, acctBusy: null, view: "tr", edits: {}, raw: {}, picked: null, st: {} };
+    E.TRB = { local: E.L, cloud: E.C }; E.reply = []; E.TRref = { v: cloud ? E.C : E.L }; if (cloud) E.CXF.env = "cloud";
+    const g = { CXF: E.CXF, TR_BAGS: E.TRB, BINANCE: "binance", PAPER: "paper", LANG: "zh", $: (id) => (id === "cx-scrim" ? E.scrim : { focus() {}, hidden: true }), cxModalPaint() {}, cxForget: () => { E.CXF.apiKey = E.CXF.secret = E.CXF.passphrase = ""; },
+      trAcctNameClean, TR_ACCT_ID_RE, srSay: (x) => E.said.push(x), trAcctKeyFail: (r) => "FAIL:" + ((r && r.detail && r.detail.error) || (r && r.code)), trAcctRefuseTrack: (r) => E.tracked.push(["refused", (r && r.detail && r.detail.error) || (r && r.error)]),
+      trAcctRefuse: (x) => /^ValueError: [A-Z_]+:/.test(x), trAcctRefuseText: (r) => "REFUSE:" + (r.error || (r.detail && r.detail.error)),
+      cxModalClose: (c) => { E.calls.push(["close", c]); E.CXF.acct = null; }, trPollSoon() {}, trPaint() {}, trackEvent: (e, p) => E.tracked.push([e, p]), trackFeature() {}, t: globalThis.t,
+      poOpen: () => { E.calls.push("poOpen"); E.TRref.v.view = "po"; }, psOpen: () => E.calls.push("psOpen"), setTimeout: (f) => f(), cxAcctKind: KD,
+      envCloudKind: () => "running", kcReady: (kc) => !!kc && /^\d{6}$/.test(kc.code || ""), kcNext: () => null, kcSay: () => "", kcFocus() {}, cxChkText: (r) => "CHK:" + r.code, CX_BAD_FIELD: {},
+      ENV: { burst: 0 }, trBurstBump: () => 0, TR_BURST_MS: 1, TR_BURST_MAX_MS: 1, trVenueLabel: (v) => v,
+      window: { blave: { acctAdd: async (a) => { E.calls.push(["acctAdd", a]); return E.reply.shift(); }, cloudConnect: async (a) => { E.calls.push(["cloudConnect", a]); return E.reply.shift(); } } } };
+    Object.defineProperty(g, "TR", { get: () => E.TRref.v, enumerable: true });
+    const names = Object.keys(g); E.F = new Function(...names, cxSrc + "; return { cxConnectAcct, cxAcctDone, cxConnectCloud };")(...names.map((k) => g[k]));
+    return E;
+  };
   PENDING.push((async () => {
-    K(null, null); const bx = boxes[0], form = bx.extra, inputs = form.kids.map((l) => (l.kids[1] && l.kids[1].tag === "span" ? l.kids[1].kids[0] : l.kids[1]));
-    ok("新增框的交易所選單包 .f-selw(補下拉箭頭,設計稽核 M7)", form.kids[0].kids[1].className === "f-selw" && form.kids[0].kids[1].kids[0].id === "macct-venue");
-    const [sel, key, sec, pass, name] = inputs; sel.value = "okx"; key.value = "k-1"; sec.value = "s-1"; pass.value = "p"; name.value = " 主力\t2 ";
-    reply.v = { ok: false, code: "SEND_FAILED", detail: { error: "ValueError: SAME_ACCOUNT: okx__a2" } }; await bx.onOk();
-    const err = form.kids[form.kids.length - 1];
-    ok("新增框:框不關、錯誤句寫框底、記 macct_refused;送出的是 account new＋清過的名字(金鑰只交給主行程)", bx.stay === true && !calls.includes("close") && err.hidden === false && err.textContent === "REFUSE:ValueError: SAME_ACCOUNT: okx__a2"
-      && J(calls[0]) === J(["acctAdd", { venue: "okx", apiKey: "k-1", secret: "s-1", passphrase: "p", account: "new", name: "主力2" }]) && tracked[0][0] === "refused");   // 跟 api clean_name 一樣:tab 是控制字元,拿掉不換空白
-    reply.v = { ok: true, account: "okx__a3" }; await bx.onOk();
-    ok("新增成功:清掉輸入的金鑰、關框、記 macct_added l_crypto、策略組合範圍切到新帳戶、跳策略組合並自動開〔選擇策略〕(裁 7B)",
-      key.value === "" && sec.value === "" && calls.includes("close") && J(tracked[1]) === J(["macct_added", { kind: "l_crypto" }]) && T.poAcct === "okx__a3" && J(T.edits) === "{}"
-      && calls.indexOf("poOpen") >= 0 && calls.indexOf("psOpen") > calls.indexOf("poOpen"));
-    boxes.length = 0; calls.length = 0; tracked.length = 0; K(null, { id: "okx__a2", name: "副", venue: "okx" });
-    const rk = boxes[0], ri = rk.extra.kids.filter((l) => l.tag === "label").map((l) => l.kids[1]); ri[0].value = "k"; ri[1].value = "s"; ri[2].value = "p"; reply.v = { ok: true, account: "okx__a2" }; await rk.onOk();
-    ok("換金鑰框:沒有交易所選單與名稱欄;送 account＝那個帳戶 id、不帶名字;成功不記 macct_added、不跳頁", ri.length === 3 && J(calls[0]) === J(["acctAdd", { venue: "okx", apiKey: "k", secret: "s", passphrase: "p", account: "okx__a2", name: undefined }])
-      && tracked.length === 0 && !calls.includes("poOpen"));
-  })().catch((e) => ok("新增框測試沒丟例外 " + e.stack, false)));
+    let E = mkEnv();
+    E.reply.push({ ok: false, code: "SEND_FAILED", detail: { error: "ValueError: SAME_ACCOUNT: okx__a2" } }); await E.F.cxConnectAcct();
+    ok("帳戶模式、這台電腦(cxConnectAcct):送 acctAdd 帶 account new＋清過的名字;被拒框不關、錯誤句寫框底(帳戶那組句子)、記 macct_refused,金鑰留著可改",
+      J(E.calls[0]) === J(["acctAdd", { venue: "okx", apiKey: "k-1", secret: "s-1", passphrase: "p", account: "new", name: "主力2" }]) && !E.calls.some((c) => c[0] === "close")
+      && E.L.cx.err === "FAIL:ValueError: SAME_ACCOUNT: okx__a2" && E.tracked[0][0] === "refused" && E.CXF.apiKey === "k-1" && E.L.cx.busy === false && E.L.acctBusy === null, [E.calls, E.L.cx, E.tracked]);
+    E.reply.push({ ok: true, account: "okx__a3" }); await E.F.cxConnectAcct();
+    ok("…新增成功:清金鑰、關框、記 macct_added l_crypto、策略組合範圍切到新帳戶、跳策略組合並自動開〔選擇策略〕(裁 7B)",
+      E.CXF.apiKey === "" && E.calls.some((c) => c[0] === "close" && c[1] === true) && J(E.tracked[1]) === J(["macct_added", { kind: "l_crypto" }]) && E.L.poAcct === "okx__a3" && E.L.poNew === "okx__a3"
+      && J(E.L.edits) === "{}" && E.calls.indexOf("psOpen") > E.calls.indexOf("poOpen"), [E.calls, E.tracked]);
+    E = mkEnv(); E.CXF.acct = { kind: "rekey", a: { id: "okx__a2", name: "副" } }; E.reply.push({ ok: true, account: "okx__a2" }); await E.F.cxConnectAcct();
+    ok("…換金鑰:送 account＝那個帳戶 id、不帶名字;成功講一句,不記 macct_added、不跳頁",
+      J(E.calls[0]) === J(["acctAdd", { venue: "okx", apiKey: "k-1", secret: "s-1", passphrase: "p", account: "okx__a2", name: undefined }]) && !E.tracked.length && !E.calls.includes("poOpen") && /macct\.rekeyed/.test(E.said[0]), [E.calls, E.said]);
+    E = mkEnv(); E.reply.push({ ok: true, account: "okx__a3" }); const p0 = E.F.cxConnectAcct(); E.CXF.acct = { kind: "rekey", a: { id: "okx__a2" } }; await p0;
+    ok("…等主行程的時候帳戶模式換了(關框又開成別的帳戶):結果不上畫面、不記、不跳頁", !E.tracked.length && !E.calls.includes("poOpen") && !E.calls.some((c) => c[0] === "close"));
+    E = mkEnv(); E.reply.push({ ok: true }); await E.F.cxConnectAcct();
+    ok("…機器沒回帳戶 id(舊 lib):清單底講「正在新增帳戶」,不猜 id、不跳頁", E.L.acctErr && E.L.acctErr.text === "macct.adding" && E.L.acctErr.id === null && !E.calls.includes("poOpen"));
+    // 雲端:驗證碼前後兩趟都帶同一個 account 與名字;成功接 cxAcctDone(c_crypto)
+    E = mkEnv(true); E.CXF.venue = "binance"; E.CXF.kc = { code: "123456" };
+    E.reply.push({ ok: false, code: "KEY_CHANGE_CODE_EXPIRED", detail: {} }, { ok: true, code: "OK", account: "binance__a2" }); await E.F.cxConnectCloud();
+    const cc = E.calls.filter((c) => c[0] === "cloudConnect").map((c) => c[1]);
+    ok("帳戶模式、雲端(cxConnectCloud):驗證碼那一趟與碼過期重送那一趟都帶 account new＋名字(第二趟不帶碼);成功記 macct_added c_crypto、跳策略組合",
+      cc.length === 2 && cc.every((a) => a.account === "new" && a.name === "主力2" && a.venue === "binance") && cc[0].keyChangeCode === "123456" && cc[1].keyChangeCode === undefined
+      && J(E.tracked[0]) === J(["macct_added", { kind: "c_crypto" }]) && E.C.poAcct === "binance__a2" && E.calls.includes("psOpen"), [cc, E.tracked, E.C.poAcct, E.calls.filter((c) => typeof c === "string")]);
+    E = mkEnv(true); E.CXF.acct = { kind: "rekey", a: { id: "okx__a2", name: "副" } };
+    E.reply.push({ ok: false, code: "REJECTED", detail: { error: "ValueError: ACCOUNT_LIMIT: 5" } }); await E.F.cxConnectCloud();
+    const c2 = E.calls.filter((c) => c[0] === "cloudConnect").map((c) => c[1]);
+    ok("…雲端換金鑰:帶 account＝那個帳戶 id、不帶名字;帳戶類拒收照帳戶那組句子寫框底、框不關",
+      c2.length === 1 && c2[0].account === "okx__a2" && !("name" in c2[0]) && E.C.cx.err === "REFUSE:ValueError: ACCOUNT_LIMIT: 5" && !E.calls.some((c) => c[0] === "close") && E.CXF.res === null, [c2, E.C.cx]);
+    E = mkEnv(true); E.CXF.acct = null; E.reply.push({ ok: false, code: "REJECTED", detail: { error: "x" } }); await E.F.cxConnectCloud();
+    const c3 = E.calls.filter((c) => c[0] === "cloudConnect").map((c) => c[1]);
+    ok("…一般連接(沒有帳戶模式):不帶 account／name(單帳戶的封包跟以前一樣)", c3.length === 1 && !("account" in c3[0]) && !("name" in c3[0]), c3);
+  })().catch((e) => ok("帳戶模式測試沒丟例外 " + e.stack, false)));
+  { const open = cutF(src, "cxModalOpen"), close = cutF(src, "cxModalClose"), tiles = cutF(src, "cxTiles"), paint = cutF(src, "cxModalPaint"), conn = cutF(src, "cxConnect"), paper = cutF(src, "cxPaperGo");
+    ok("連接框的帳戶模式接線:每次開框都重設(CXF.acct = cxAcctMode(acct))、換金鑰鎖在那一家;關框清掉;新增不列台灣期貨組、框腳沒有模擬;本機帳戶模式一律走 cxConnectAcct(不走舊形狀 credentials)",
+      /CXF\.acct = cxAcctMode\(acct\); CXF\.acctName = "";/.test(open) && /if \(CXF\.acct\) \{ CXF\.bound = CXF\.acct\.kind === "rekey"; CXF\.paperBound = false;/.test(open)
+      && /CXF\.acct = null; CXF\.acctName = "";/.test(close) && /const tw = CXF\.acct \? \[\] :/.test(tiles) && /pb\.hidden = [^;]*\|\| !!CXF\.acct;/.test(paint)
+      && /if \(CXF\.acct\) return CXF\.venue === PAPER \? undefined : cxConnectAcct\(\);/.test(conn) && conn.indexOf("cxConnectAcct()") < conn.indexOf("cxConnectBinance()") && /CXF\.kc \|\| CXF\.acct\) return;/.test(paper)); }
+  { const CA = new Function("trMulti", "trAcctList", "trVenueIds", "TR_ACCT_MAX", cutF(src, "trAcctCanAddCloud") + "; return trAcctCanAddCloud;")(trMulti, trAcctList, (r) => Object.keys(r.venues || {}), 5);
+    const one = { venues: { binance: {} } }, five = { trade_accounts: ["binance", "okx__a2", "okx__a3", "bybit__a4", "gateio__a5"].map((id) => ({ id })) };
+    ok("雲端〔新增帳戶〕(trAcctCanAddCloud = 網頁 pfAcctCanAdd):api multi_account.can_add 為 true、主機在跑、帳戶數未到上限才出",
+      CA(one, { multi_account: { can_add: true, max: 5 } }, "running") === true && CA(one, { multi_account: { can_add: false, max: 5 } }, "running") === false
+      && CA(one, { multi_account: { can_add: true } }, "stopped") === false && CA(five, { multi_account: { can_add: true, max: 5 } }, "running") === false && CA(one, {}, "running") === false && CA(one, null, "running") === false); }
+  { const cfa = cutF(main, "cloudConnectArgs"), D = require(path.join(__dirname, "..", "shell", "daemon.js"));
+    const A = new Function("require", cfa + "; return cloudConnectArgs;")((m) => (m === "./daemon" ? D : require(m)));
+    const cases = [[{ venue: "okx" }, {}], [{ venue: "okx", name: "x" }, null], [{ venue: "okx", account: "new", name: "主力" }, { venue: "okx", account: "new", name: "主力" }], [{ venue: "okx", account: "new" }, { venue: "okx", account: "new" }],
+      [{ venue: "okx", account: "new", name: "a  b" }, null], [{ venue: "okx", account: "new", name: " a" }, null], [{ venue: "okx", account: "okx__a2" }, { venue: "okx", account: "okx__a2" }], [{ venue: "binance", account: "okx__a2" }, null],
+      [{ venue: "okx", account: "okx__a2", name: "x" }, null], [{ venue: "paper", account: "new" }, null], [{ venue: "okx", account: "OKX" }, null], [{ venue: "okx", account: "../x" }, null], [null, null], [[], null]];
+    const bad = cases.filter(([a, want]) => J(A(a)) !== J(want));
+    const h = (() => { const i = main.indexOf('handle("cloud-connect"'); return main.slice(i, main.indexOf("}, cxDenied);", i)); })();
+    ok("主行程 cloud-connect 自己驗帳戶參數(cloudConnectArgs = api _account_args_error):沒帶 = {}(舊呼叫照過);new 才帶名字、名字要已清過;換金鑰要同一家;模擬、壞 id 擋;id 與名字規則用 daemon.js 那份",
+      !bad.length && h.indexOf("cloudConnectArgs(a)") >= 0 && h.indexOf("cloudConnectArgs(a)") < h.indexOf("connectSecrets") && /send\("credentials", args, built\.secrets/.test(h)
+      && /D\.ACCT_ID_RE\.test\(a\.account\) && D\.acctVenue\(a\.account\) === venue/.test(cfa) && /D\.acctNameOk\(a\.name\)/.test(cfa) && !/\[a-z0-9\]\{2,20\}\(\?:__a/.test(main)
+      && /account: a && a\.account, name: a && a\.name \}\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")), bad); }
   const SW = { env: "local", poAcct: "binance", edits: {}, raw: {}, picked: null, ct: { edits: {} }, sig: {} }, tr2 = [], bx2 = [];
   const F2 = new Function("TR", "trReport", "trPoAcct", "trUnsaved", "trackEvent", "poPaintCfg", "confirmBox", "t", "trAcctName", "trVenueLabel", cutF(src, "poAcctSwitch") + "; return poAcctSwitch;")(
     SW, () => ({}), () => SW.poAcct, () => SW.dirty === true, (e, p) => tr2.push([e, p]), () => {}, (o) => bx2.push(o), globalThis.t, (r, id) => "N:" + id, (v) => v);
@@ -379,7 +444,8 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   const first = SW.poAcct; SW.dirty = true; sel.value = "binance"; F2(sel); const held = [SW.poAcct, sel.value]; bx2[0].onOk();
   ok("策略組合帳戶選單:沒草稿直接換、記 macct_scope l_one;有草稿先問、選單彈回,按〔丟掉並換帳戶〕才換",
     first === "okx__a2" && J(held) === J(["okx__a2", "okx__a2"]) && bx2[0].title === 'macct.switchTitle{"name":"N:okx__a2"}'  && SW.poAcct === "binance" && sel.value === "binance" && J(tr2) === J([["macct_scope", { to: "l_one" }], ["macct_scope", { to: "l_one" }]]));
-  ok("〔新增帳戶〕只在這台電腦:trAcctCanAdd 包 trAcctCanAddLocal＋api 名單", /function trAcctCanAdd\(r\) \{ return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\); \}/.test(src)
+  ok("〔新增帳戶〕:這台電腦 trAcctCanAddLocal＋api 名單,雲端視角照 multi_account(trAcctCanAddCloud)", /return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\);/.test(cutF(src, "trAcctCanAdd"))
+    && /if \(TR\.env === "cloud"\) return trAcctCanAddCloud\(r, TR\.st && TR\.st\.cloud, envCloudKind\(TR\.st\)\);/.test(cutF(src, "trAcctCanAdd"))
     && /TR_ACCT_API\.ok = !!b && b\.can_add_local === true;/.test(src));
   ok("版型選 list(設計稽核 12-19 §3),只限這台電腦", /const MACCT_SET_LAYOUT = "list";/.test(src)); }
 
@@ -446,7 +512,7 @@ ok("新增被拒的 macct_refused 碼(程式稽核 P2-3):帳戶類照原句;連�
 PENDING.push((async () => {
   const M = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), body = /handle\("acct-add", async \(_e, a\) => \{([\s\S]*?)\n  \}, \{ ok: false, code: "NOT_ALLOWED", detail: \{\} \}\);/.exec(M)[1];
   const sentArgs = [], CC = require("../shell/cloudcmd.js");
-  const run = new Function("require", "binanceLink", "sendTrustedCreds", "return async (_e, a) => {" + body + "\n};")((m) => (m === "./cloudcmd" ? CC : require(m)), () => ({ connect: async (k, s2, extra) => ({ ok: true, account: "binance__a3", extra }) }),
+  const run = new Function("require", "binanceLink", "sendTrustedCreds", "return async (_e, a) => {" + body + "\n};")((m) => (m === "./cloudcmd" ? CC : m === "./daemon" ? require("../shell/daemon.js") : require(m)), () => ({ connect: async (k, s2, extra) => ({ ok: true, account: "binance__a3", extra }) }),
     async (env, extra) => { sentArgs.push([Object.keys(env), extra]); return { ok: true, result: { account: "okx__a4" } }; });
   const r1 = await run(null, { venue: "okx", apiKey: "k-123456", secret: "s-123456", passphrase: "p", account: "new", name: "副" });
   const r2 = await run(null, { venue: "okx", apiKey: "k-123456", secret: "s-123456", passphrase: "p", account: "okx__a2", name: "x" });
