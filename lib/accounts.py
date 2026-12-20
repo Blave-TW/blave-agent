@@ -20,6 +20,7 @@ Amounts: `amounts` keeps every member, valued at the legacy account's share; `al
 """
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -387,10 +388,12 @@ def multi_account():
 # ── amounts ──────────────────────────────────────────────────────────────────
 
 def _float(v):
+    """A cell as a number; a bad or non-finite one (inf, -inf, nan) is 0 — never "money on it"."""
     try:
-        return float(v or 0)
+        f = float(v or 0)
     except (TypeError, ValueError):
         return 0.0
+    return f if math.isfinite(f) else 0.0
 
 
 def _scoped_cells(allocations, name):

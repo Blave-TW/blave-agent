@@ -439,11 +439,12 @@ def _write_json_atomic(path, doc):
 
 
 def _lib_float(v):
-    """= lib/accounts._float: a bad cell is 0."""
+    """= lib/accounts._float: a bad or non-finite cell (inf, -inf, nan) is 0."""
     try:
-        return float(v or 0)
+        f = float(v or 0)
     except (TypeError, ValueError):
         return 0.0
+    return f if math.isfinite(f) else 0.0
 
 
 def _funded_names(cfg):

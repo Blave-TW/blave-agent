@@ -944,6 +944,12 @@ MATRIX = [({"a": 0}, {"a": {"binance__a2": 100}}), ({"a": None}, {"a": {"binance
           ({"a": "12.5", "b": [1]}, {"b": {"okx__a2": None}}), ({"a": float("nan")}, {})]
 diff = [(am, al) for am, al in MATRIX if F({"amounts": am, "allocations": al}) != set(LIBACC.funded(am, al))]
 check(not diff, "H _funded_names = lib/accounts.funded case for case, bad cells included", diff)
+NONFINITE = [({"a": "inf"}, {}), ({"a": "-inf"}, {}), ({"a": float("nan")}, {}), ({"a": float("inf")}, {}),
+             ({"a": 0}, {"a": {"binance__a2": "inf"}}), ({"a": 0}, {"a": {"binance__a2": float("nan")}}),
+             ({"a": "inf"}, {"a": {"binance__a2": "-inf"}})]
+both = [(am, al, F({"amounts": am, "allocations": al}), set(LIBACC.funded(am, al))) for am, al in NONFINITE]
+check(all(f == set() and lib == set() for _, _, f, lib in both),
+      "H a non-finite amount or cell (inf, -inf, nan) funds nothing, on both sides", both)
 
 check("account_rename" in ld.ALLOWED and "account_rename" not in ld.CLOUD_ONLY,
       "H account_rename is a desktop command now")
