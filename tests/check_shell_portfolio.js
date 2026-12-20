@@ -152,7 +152,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trNamesOf", "trNames",
     "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTwLotsText", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
     "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trLensRun", "trCatchWhole", "trWholeEach", "trWholeAmounts", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
   // 部位頁合計列的槓桿提示與倍數泡(leverage-hint SPEC §3.3／§3.5):曝光、泡的狀態與接線那一段整塊切(不在純邏輯段;IntersectionObserver 在 vm 裡沒有 = 不送)
   vm.runInContext(src.slice(src.indexOf("/* 提醒曝光(feature_used"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), ctx);
   const V = { credentials: true, pair: true, order: true, account: true };
@@ -584,6 +584,25 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       // spec 0158-catchup-intro §1.3:預選補齊要分得出「沒有單」和「不知道」
       ok("trCatchPlan:讀過帳沒有單 → { text: null, n: 0, key: \"\" };有一筆 → n = 1、key 是「方向標的 數量」(不含股名,同網頁);沒連交易所(不知道)→ null",
         none === '{"text":null,"n":0,"key":"","items":[]}' && JSON.stringify(one.items) === '[{"k":"+BTCUSDT","q":100,"exact":false}]' && !!one && one.n === 1 && /tr\.opt\.catchWill/.test(one.text) && one.key === "+BTCUSDT 100 USDT" && unknown === null, [none, one, unknown]); }
+    /* 多帳戶 F M2／P1-4:真的 trAcctLens＋trCatchPlan＋trBook。兩個 Binance 帳戶,帳本與金額不同:帳戶框的單是那個帳戶的差額(不是原本那個帳戶的帳本),
+       整機框兩個帳戶各一列、計畫句的金額是兩欄加總 */
+    { const keep = ctx.TR; ctx.TR = bag({ binance: V, binance__a2: { credentials: true, pair: true, order: false, account: false } }); const rp = ctx.TR.st.report, now = Math.floor(Date.now() / 1000);
+      rp.config.allocations = { btc: { binance: 500, binance__a2: 300 } }; rp.config.amounts = { btc: 500, tw: 0 };
+      rp.last_reconcile = { ts: now, actual: { BTCUSDT: { side: "long", size: 400 } } }; rp.account.read_at = now - 100;
+      rp.trade_accounts = [{ id: "binance", name: "主", bound: true, halt: {} },
+        { id: "binance__a2", name: "副", bound: true, halt: {}, account: { ok: true, equity: 5000, currency: "USDT", positions: { BTCUSDT: { side: "long", size: 100 } }, read_at: now - 100 },
+          last_reconcile: { ts: now, actual: { BTCUSDT: { side: "long", size: 100 } } } }];
+      const a2 = vm.runInContext("TR = this.TR; trLensRun({ id: 'binance__a2', name: '副' }, () => trCatchPlan(trReport()))", ctx);
+      const a1 = vm.runInContext("trLensRun({ id: 'binance', name: '主' }, () => trCatchPlan(trReport()))", ctx);
+      const whole = vm.runInContext("trCatchWhole(TR.st.report)", ctx), amts = vm.runInContext("JSON.stringify(trWholeAmounts(TR.st.report))", ctx), back = vm.runInContext("TR.st.report === this.TR.st.report && !TR.st.report.__acct", ctx);
+      ok("M2 帳戶框(真的 trAcctLens＋trCatchPlan):加開帳戶目標 300、它自己的帳本 100 → 買進 BTCUSDT 200 USDT;原本那個帳戶 500 − 400 → 100(各用各的帳本與那一欄)",
+        !!a2 && /"sym":" BTCUSDT","n":"200 USDT"/.test(a2.text) && a2.n === 1 && !!a1 && /"sym":" BTCUSDT","n":"100 USDT"/.test(a1.text), [a2 && a2.text, a1 && a1.text]);
+      ok("P1-4 整機框:兩個帳戶各一列(帳戶名在前)、計畫句金額是兩欄加總、跑完報告換回原本那份",
+        !!whole && whole.who === true && whole.n === 2 && J(whole.rows.map((x) => x.who)) === J(["主", "副"]) && /100 USDT/.test(whole.rows[0].text) && /200 USDT/.test(whole.rows[1].text)
+        && amts === J({ btc: 800, tw: 0 }) && back === true, [whole, amts]);
+      delete rp.trade_accounts;
+      ok("…多帳戶但清單還沒帶(只從 allocations 看得出):整機補齊單不知道(null),不只列原本那個帳戶", vm.runInContext("trCatchWhole(TR.st.report)", ctx) === null);
+      ctx.TR = keep; vm.runInContext("TR = this.TR;", ctx); }
     // 開發版截圖 12-16(同綁 Binance＋群益):補齊那一行只看排第一的那家,路由到群益的台指期那一腿不列;每一腿都寫帳戶幣 USDT(SOLUSDC 應是 USDC)。
     // 改成照每檔貢獻策略的路由判這家交不交易、幣別照標的自己的計價(spec display-ccy §4.1、§4.2)
     { const keep = ctx.TR; ctx.TR = bag({ binance: V, capital: V }); const rp = ctx.TR.st.report;
@@ -714,7 +733,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     ok("trCatchPlan:訊號還沒算出來(states 沒有這支)而且沒有別的單 → null(不講沒有要補的單)", (() => { ctx.TR = bag({ binance: V }); const r = ctx.TR.st.report; delete r.states.btc; delete r.states.tw;
       return vm.runInContext("TR = this.TR; trCatchPlan(TR.st.report)", ctx); })() === null);
     ok("等新訊號提醒:還沒算出訊號(states 沒有這支)→ 不算", (() => { ctx.TR = bag({ binance: V }); const r = ctx.TR.st.report; delete r.states.btc; return vm.runInContext("TR = this.TR; trWaitStranded(TR.st.report)", ctx); })() === 0);
-    ok("等新訊號提醒掛在 wait 選項的 warn,只在 > 0 時", /warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null/.test(src) && /const stranded = trWaitStranded\(r\);/.test(src));
+    ok("等新訊號提醒掛在 wait 選項的 warn,只在 > 0 時", /warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null/.test(src) && /stranded = sw \? sw\.reduce\(\(a, b\) => a \+ \(b \|\| 0\), 0\) : trWaitStranded\(r\);/.test(src));
     // 0.1.58(spec 0158-catchup-intro §1.2):會下的單從說明句後面搬到選項的 list(另起一行),資料夠新才出;行為在 check_shell_start_box.js 跑
     // 稽核 0158 M2:資料舊也照列(同網頁),手動選補齊送出的就是畫面上那幾筆;新鮮度只管預選
     // Wei 12-15 簡化稽核 #3:要下的單寫進補齊選項底下那一句(「現在買進 …」),不另起一行;舊 lib 單一鈕那條照舊接在 lines 最後

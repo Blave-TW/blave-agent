@@ -2241,7 +2241,12 @@ function trAcctLens(r, id) {
   if (r.reconciler) v.reconciler = Object.assign({}, r.reconciler, { heartbeat_at: a.heartbeat_at != null ? a.heartbeat_at : r.reconciler.heartbeat_at,
     alive: r.reconciler.alive && a.alive !== false, outage: "outage" in a ? a.outage : id === ven ? r.reconciler.outage : null });
   const recs = r.daemon && r.daemon.reconcilers;
-  if (recs && typeof recs === "object" && recs[id] && typeof recs[id] === "object") v.daemon = Object.assign({}, r.daemon, { reconciler: recs[id] });
+  /* 這個帳戶的對帳器;它沒在跑、同台卻有別支在跑(被 hold 的 down)不是 Blave 重開過:照 wanted 記,trRestartKind 才不判成 app(同程式稽核 P1-2) */
+  if (recs && typeof recs === "object" && recs[id] && typeof recs[id] === "object") {
+    const other = Object.keys(recs).some((k) => k !== id && recs[k] && recs[k].running === true);
+    v.daemon = Object.assign({}, r.daemon, { reconciler: recs[id].running === false && other ? Object.assign({}, recs[id], { wanted: true }) : recs[id] });
+    delete v.daemon.reconcilers;
+  }
   if ("last_flatten" in a) v.last_flatten = a.last_flatten;
   ["last_reconcile", "unbind_after_close", "order_unconfirmed", "deferred_close", "signals_frozen"].forEach((f) => { if (f in a) v[f] = a[f]; });
   if (id !== ven && !("last_reconcile" in a)) v.last_reconcile = null;
@@ -3442,7 +3447,8 @@ async function trLoadStrategies(S) {
 function trStored() {
   const r = trReport(); if (r && r.config === null) return null;
   // 多帳戶:只有策略組合頁看那一個帳戶的那一欄;整機的呼叫點(啟動框計畫句、補齊單、部位分頁…)照舊整機(程式稽核 P2-1)
-  const c = (r || {}).config || {}, acct = TR.view === "po" && typeof trPoAcct === "function" ? trPoAcct(r) : null;
+  // 帳戶視圖(trAcctLens)的 amounts 已經是那個帳戶那一欄:不再套一次(會把非原本帳戶算成全 0)
+  const c = (r || {}).config || {}, acct = TR.view === "po" && !(r && r.__acct) && typeof trPoAcct === "function" ? trPoAcct(r) : null;
   if (acct) return trAllocCol(c, acct, trAcctLegacy(r));
   return c.amounts && typeof c.amounts === "object" ? c.amounts : {};
 }
@@ -4634,9 +4640,10 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   // 不無聲收框(稽核 0158 B4;canon confirm-modal ❌「沒講為什麼」)
   const zv0 = trZView(envHeadState(TR.st, Date.now()), r);
   if (zv0.off) {
-    if (changed) { const why = t(zv0.reason || "tr.startOffNoAmt");
+    // 帳戶範圍:列上的〔啟動這個帳戶〕沒有頁首那層停用,第一次開框也要講原因(不無聲)
+    if (changed || acct) { const why = t(zv0.reason || "tr.startOffNoAmt");
       if (delCtx && delCtx.startBox) delCtx.acted = true;
-      confirmBox(trCloudBox({ title: title0, lines: [why], ok: acct ? t("macct.start") : t("tr.start"), okDisabled: true, okWhy: why, opener, stay: true, tail: t("tr.opt.catchChanged"), dblGuard: true, onOk: () => {},
+      confirmBox(trCloudBox({ title: title0, lines: [why], ok: acct ? t("macct.start") : t("tr.start"), okDisabled: true, okWhy: why, opener, stay: true, tail: changed ? t("tr.opt.catchChanged") : null, dblGuard: true, onOk: () => {},
         onCancel: () => { if (typeof spStartClosed === "function") spStartClosed(); } }));
       delCtx.startBox = true; }
     return;
@@ -4670,7 +4677,9 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   const plan0 = trUnrouted(r).length ? null : acct ? trCatchPlan(r) : trCatchWhole(r), will = plan0 ? plan0.text : null;
   /* 預選補齊(spec 0158-catchup-intro §1.3):補齊可選、讀過帳而且部位資料不超過 10 分鐘、算得出至少一筆單、訊號不是 Blave 關著時的舊訊號。
      少一條就預選等新訊號。保護靠單攤在選項裡、主鈕寫明補齊、焦點停在取消(confirmBox 預設) */
-  const kind = trStartKind(r), read = trHasAccount(r) && !trPosUnknown(r), known = read && trBookFresh(r);
+  // 整機多帳戶:資料夠新要每個會起來的帳戶都夠新
+  const fr = acct ? null : trWholeEach(r, (x) => !!x && trBookFresh(x));
+  const kind = trStartKind(r), read = trHasAccount(r) && !trPosUnknown(r), known = read && (fr ? fr.length > 0 && fr.every(Boolean) : trBookFresh(r));
   // changed(按下時單變了,§1.5):預選不動錢的「等新訊號」,補齊照樣可選、選了要重新按一次(canon confirm-modal ❌「兩個都不選＋主鈕停用」;
   // 雙擊的第二下由 armMs／dblGuard 擋,稽核 0158 M1,同網頁)。pre 記的是第一次開框時的預選(埋點 trade_started.pre),重畫不改
   const preCatch = !changed && !refresh && !recomputing && known && !!plan0 && plan0.n > 0 && rkS !== "app";
@@ -4704,9 +4713,9 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   // 開框時補齊因為部位未知停用(spec 0162 §6;feature_used 沒有 prop,拆兩個名字)。重畫不算
   if (!changed && !refresh && (kind === "lag" || kind === "err")) trackFeature(kind === "lag" ? "start_pos_lag" : "start_pos_err");
   const pre = pre0 || (preCatch ? "catch" : "wait");
-  const stranded = trWaitStranded(r);
+  const sw = acct ? null : trWholeEach(r, (x) => (x ? trWaitStranded(x) : 0)), stranded = sw ? sw.reduce((a, b) => a + (b || 0), 0) : trWaitStranded(r);
   // 照什麼、多少錢下單(設計 A6):跟自動下單 › 部位表底合計同一個格式(trPlanTotal),讀已存配置
-  const plan = trPlanLine(trStored()), dc = trDeferredCloseLine(r), dcl = dc ? [dc] : [];
+  const plan = trPlanLine(acct ? trStored() : trWholeAmounts(r)), dc = trDeferredCloseLine(r), dcl = dc ? [dc] : [];
   // 原地重畫(單變了、讀到帳、等訊號逾時、重新整理)不算取消:不讓 cfSupersede 叫舊框的 onCancel
   const redraw = () => { if ((changed || refresh) && delCtx && delCtx.startBox) delCtx.acted = true; };
   const onCancel = () => { if (typeof spStartClosed === "function") spStartClosed(); };
@@ -5018,7 +5027,8 @@ function trLensRun(acct, fn, gone) {
    who 的 rows 給 trCatchRowsNode 畫。單帳戶、清單還沒帶 → trCatchPlan 原樣 */
 function trCatchWhole(r) {
   const ta = r && r.trade_accounts;
-  if (!trMulti(r) || !Array.isArray(ta) || !ta.length) return trCatchPlan(r);
+  if (!trMulti(r)) return trCatchPlan(r);
+  if (!Array.isArray(ta) || !ta.length) return null;   // 多帳戶但清單還沒帶:列不出每個帳戶的單 = 不知道(只列原本那個帳戶會少列,resume 卻是整機)
   const lab = (v) => trVenueLabel(v, true);
   let rows = [], items = [], unread = false, shut = false;
   trAcctList(r, lab).filter(trWholeStartIn).forEach((a) => {
@@ -5035,6 +5045,19 @@ function trCatchWhole(r) {
   const text = rows.slice(0, 3).map((o) => o.who + " " + line(o)).join(LANG === "zh" ? "、" : "; ") + (more ? sp + more : "");
   return { key: items.map((x) => x.k + " " + x.q).sort().join("|"), items, n: rows.length, who: true, rows: rows.slice(0, 3).map((o) => ({ who: o.who, text: line(o) })), more, closed,
     bare: text + (closed ? sp + closed : ""), text: text + (LANG === "zh" ? "。" : ".") + (closed ? sp + closed : "") };
+}
+/* 整機啟動框(多帳戶)逐帳戶跑同一支(在各自的視圖上;= 網頁 pfWholeStartAccts):回每個會起來的帳戶的結果陣列;單帳戶、清單還沒帶回 null(呼叫端照整機) */
+function trWholeEach(r, fn) {
+  const ta = r && r.trade_accounts;
+  if (!trMulti(r) || !Array.isArray(ta) || !ta.length) return null;
+  return trAcctList(r, (v) => trVenueLabel(v, true)).filter(trWholeStartIn).map((a) => trLensRun({ id: a.id, name: a.name }, () => fn(trReport()), () => null));
+}
+// 整機計畫句的金額(多帳戶:會起來的帳戶各自那一欄加總,= 網頁 pfAcctAmountsOf(pfWholeStartAccts()));單帳戶照 trStored
+function trWholeAmounts(r) {
+  const cols = trWholeEach(r, (x) => Object.assign({}, ((x || {}).config || {}).amounts || {}));
+  if (!cols) return trStored();
+  const out = {}; cols.forEach((c) => Object.keys(c || {}).forEach((n) => { out[n] = (out[n] || 0) + (Number(c[n]) || 0); }));
+  return out;
 }
 // 補齊單一筆一列、前面帳戶名固定寬(canon confirm-modal › 多帳戶主機;= 網頁 pfCatchRowsNode)
 function trCatchRowsNode(w) {

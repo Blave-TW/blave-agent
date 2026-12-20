@@ -431,6 +431,9 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     && trAcctLens(R0, "okx__a9") === null && trAcctLens({ venues: {} }, "binance").venues !== undefined && !trAcctLens({ venues: {} }, "x").__acct);
   ok("trAcctLens 加開帳戶沒帶 last_reconcile(舊機器):當讀不到,不拿原本那個帳戶的帳本講它",
     trAcctLens(Object.assign({}, R0, { trade_accounts: [R0.trade_accounts[0], Object.assign({}, R0.trade_accounts[1], { last_reconcile: undefined })].map((x) => { const y = Object.assign({}, x); if (y.last_reconcile === undefined) delete y.last_reconcile; return y; }) }), "okx__a2").last_reconcile === null);
+  { const Ld = trAcctLens(R0, "okx__a2"), Lr = trAcctLens(Object.assign({}, R0, { daemon: { reconcilers: { binance: { running: false }, okx__a2: { running: false, wanted: false } } } }), "okx__a2");
+    ok("trAcctLens:這個帳戶的對帳器沒在跑、同台有別支在跑(被 hold 的 down)→ 記成 wanted,不讓 trRestartKind 判成 Blave 重開過;整台都沒在跑照原樣;視圖裡不留 reconcilers",
+      Ld.daemon.reconciler.running === false && Ld.daemon.reconciler.wanted === true && !("reconcilers" in Ld.daemon) && Lr.daemon.reconciler.wanted === false); }
   ok("trWholeStartIn:連著的、沒暫停或暫停會被整機啟動解掉(= 網頁 pfWholeStartIn);用戶按的暫停、沒連著的不算",
     trWholeStartIn({ bound: true, halt: {} }) && trWholeStartIn({ bound: true, halt: { halted: true, source: "reconciler", at: 1 } }) && !trWholeStartIn({ bound: true, halt: { halted: true, source: "web", at: 1 } }) && !trWholeStartIn({ bound: false, halt: {} }));
   // 整機框:真的 trLensRun、trCatchWhole、trAlsoResumes;trCatchPlan 換成「讀視圖」的假的,證明每個帳戶各算一份

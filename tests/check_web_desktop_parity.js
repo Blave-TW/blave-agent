@@ -1617,4 +1617,44 @@ for (const lang of ["zh", "en"]) {
   for (const s of states) for (const l of ["zh", "en"]) { const d = DP2[l][dMap[s]], w = wI[wMap[s]] && WP2[l][wI[wMap[s]]]; if (!d || d !== w) bad.push(l + " " + s + " " + dMap[s] + "=" + JSON.stringify(d) + " vs " + wMap[s] + "=" + JSON.stringify(w)); }
   ok("多帳戶:帳戶狀態詞每一態 zh／en 逐字同網頁(" + states.length + " 態;unknown 兩邊都「—」)", states.length === 9 && !bad.length && /s === "unknown"\) return "—"/.test(wt) && /s === "unknown" \? "—"/.test(desk), bad.join(" | ")); }
 
+/* 多帳戶 F(設計稽核 M9):帳戶類拒收句一碼一句進 parity。TR_ACCT_REFUSE_KEY 每一碼 ↔ 網頁 pfAcctRefuse 那一碼的 I18N 鍵,zh／en 逐字同,
+   只放過登記過的差異:「主機／machine」寫「這台電腦／this computer」(電腦版就是那台電腦)、拿掉「重新整理頁面」(電腦版自己輪詢,沒有頁面可重新整理)、
+   en 撇號 ’ 與 '。整句換掉的登記在 ACCT_REFUSE_DIFF(理由寫在旁邊);只有電腦版的碼(本機金鑰閘)登記在 ACCT_REFUSE_DESK_ONLY */
+{ const ACCT_REFUSE_PAIRS = { SAME_ACCOUNT: ["macct.rej.same", "pfAcctSame"], ACCOUNT_ID_UNREADABLE: ["macct.rej.idUnreadable", "pfAcctIdUnreadable"], SINGLE_ONLY: ["macct.rej.unavailable", "pfAcctUnavailable"],
+    MULTI_ACCOUNT_UNAVAILABLE: ["macct.rej.unavailable", "pfAcctUnavailable"], ACCOUNT_LIMIT: ["macct.rej.limit", "pfAcctLimit"], NO_ACCOUNT: ["macct.rej.gone", "pfAcctRejGone"], NOT_MULTI_ACCOUNT: ["macct.rej.notMulti", "pfAcctRejNotMulti"],
+    MACHINE_HALTED: ["macct.rej.halted", "pfAcctRejHalted"], RESTART_STOPPED: ["macct.rej.restart", "pfAcctRejRestart"], ONE_PER_MACHINE: ["macct.rej.one", "pfAcctRejOne"], OS_UNSUPPORTED: ["macct.rej.os", "pfAcctRejOs"],
+    UNBIND_BUSY: ["macct.rej.unbindBusy", "pfAcctUnbindBusy"], ACCOUNT_MISMATCH: ["macct.rej.mismatch", "pfAcctRejMismatch"], UPDATE_APP: ["macct.rej.updateApp", "pfAcctRejUpdateApp"], BAD_NAME: ["macct.rej.badName", "pfAcctRejBadName"] };
+  const ACCT_REFUSE_EXTRA = [["macct.rej.sameNoName", "pfAcctSameNoName"], ["macct.rej.unbindBusyAny", "pfAcctUnbindBusyAny"]];   // 沒點名帳戶的那一句
+  const ACCT_REFUSE_DESK_ONLY = ["UPDATE_WORKSPACE", "INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED"];   // 本機金鑰閘與舊 workspace lib(網頁的新增走雲端連接框,不經這張表)
+  const ACCT_REFUSE_DIFF = {
+    "zh:macct.rej.limit": "zh 網頁寫「這台最多」,電腦版補「電腦」(en 照規則對得上)",
+    "macct.rej.mismatch": "出口:網頁「重新整理頁面再試」,電腦版自己輪詢 →「過幾秒再試」",
+    "macct.rej.restart": "重開的是 Blave(電腦版),網頁是主機",
+    "macct.rej.updateApp": "要更新的是 Blave app,網頁是重新整理頁面",
+  };
+  const deskSrc = desk, dKeyMap = (0, eval)("(" + ((/const TR_ACCT_REFUSE_KEY = (\{[\s\S]*?\});/.exec(deskSrc) || [, "{}"])[1]) + ")");
+  const poAll3 = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
+  const DP = { zh: poAll3(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poAll3(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
+  const WP = { zh: poAll3(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poAll3(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
+  const wI = {}; for (const m of web.matchAll(/^\s+(\w+): (?:"\{\{ _\('([^']+)'\) \}\}"|\{\{ _\('([^']+)'\) \| tojson \}\}),?$/gm)) if (!(m[1] in wI)) wI[m[1]] = m[2] || m[3];
+  const norm = (l, x) => String(x || "").replace(/[’]/g, "'").replace(l === "zh" ? /主機/g : /\bmachine\b/g, l === "zh" ? "電腦" : "computer").replace(/^The whole computer/, "This whole computer")
+    .replace(l === "zh" ? /，重新整理頁面。$/ : / Refresh the page\.$/, l === "zh" ? "。" : "");
+  const wRef = (() => { const i = web.indexOf("        function pfAcctRefuse("); return i < 0 ? "" : web.slice(i, web.indexOf("\n        }\n", i)); })();
+  const bad = [], codes = Object.keys(dKeyMap);
+  codes.forEach((c) => {
+    if (ACCT_REFUSE_DESK_ONLY.includes(c)) return;
+    const pr = ACCT_REFUSE_PAIRS[c];
+    if (!pr) { bad.push("沒配對 " + c); return; }
+    if (dKeyMap[c] !== pr[0]) bad.push(c + " 電腦版鍵 " + dKeyMap[c] + " ≠ 表上 " + pr[0]);
+    if (wRef.indexOf(pr[1]) < 0) bad.push(c + " 網頁 pfAcctRefuse 沒用 " + pr[1]);
+  });
+  Object.values(ACCT_REFUSE_PAIRS).concat(ACCT_REFUSE_EXTRA).forEach(([d, w]) => ["zh", "en"].forEach((l) => {
+    const dv = DP[l][d], wv = wI[w] && WP[l][wI[w]];
+    if (!dv || !wv) { bad.push(l + " 缺字 " + d + "/" + w); return; }
+    if (ACCT_REFUSE_DIFF[d] || ACCT_REFUSE_DIFF[l + ":" + d]) { if (norm(l, dv) === norm(l, wv)) bad.push(l + " " + d + " 已經一樣了,從 ACCT_REFUSE_DIFF 拿掉"); return; }
+    if (norm(l, dv) !== norm(l, wv)) bad.push(l + " " + d + "=" + JSON.stringify(dv) + " vs " + w + "=" + JSON.stringify(wv));
+  }));
+  ok("多帳戶(設計稽核 M9):帳戶類拒收句一碼一句同網頁 pfAcctRefuse(zh／en;主機→這台電腦、拿掉重新整理頁面;整句換的 " + Object.keys(ACCT_REFUSE_DIFF).length + " 句已登記;電腦版獨有 " + ACCT_REFUSE_DESK_ONLY.length + " 碼)",
+    codes.length === 19 && !bad.length && Object.keys(ACCT_REFUSE_PAIRS).every((c) => codes.includes(c)), bad.join(" | ")); }
+
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
