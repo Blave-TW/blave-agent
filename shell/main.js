@@ -6170,7 +6170,7 @@ const p1CtproType = (e, r) => {
   // 是 ctpro_over(講不能留自己的口數),在 0 的另一邊或送單中比目標少是 ctpro_mismatch(設計師 12-18 分 key)
   // kind ctpro_owner_unknown:帳戶設定檔讀不到滿 10 分鐘、台指期停止改口數(manager/reconciler,稽核 int025 P3-B;不是一筆拒單)
   const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_owner_unknown" ? "ctpro_owner_unknown"
-    : e && e.kind === "ctpro_lag" && e.why === "manual_short" && e.state === "reentered" ? "ctpro_reentered"
+    : e && e.kind === "ctpro_lag" && e.why === "manual_short" ? (e.state === "reentered" ? "ctpro_reentered" : "quiet")   // 其餘 state 只進事件列、不叫(= api ctpro_manual_short P3)
     : e && e.kind === "ctpro_lag" ? (e.p1 !== true ? "quiet" : e.why === "recovered_short" ? "ctpro_short"
     : e.why === "unexplained" ? (e.over === false ? "ctpro_mismatch" : "ctpro_over") : "ctpro_lag") : null;
   return k && ((CTPRO_BROKERS.indexOf(e.exchange) < 0 && !p1CtproRouted(r, e.exchange)) || e.again === true) ? "quiet" : k;

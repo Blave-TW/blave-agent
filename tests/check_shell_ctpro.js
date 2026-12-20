@@ -123,6 +123,10 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
       /const variant = hang \? "_hang" :[^\n]*\n[^\n]*clock \? "_" \+ clock : "";/.test(mainSrc) && mainSrc.includes('tmLabels["ev_" + e.type + (variant || protect) + "_n"]')); }
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, held: 0, target: 0 }]);
   ok("1 手動平倉改帳(why manual_short,P2):不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
+  // api 稽核:manual_short 不是 reentered 一律 quiet,列上帶了 p1 也不叫成「沒跟上」(= api ctpro_manual_short P3)
+  s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: true, state: "lowered", held: 0, target: 0 },
+    { ts: NOW - 19, symbol: "MXF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: true, held: 0, target: 0 }]);
+  ok("1 …manual_short 帶 p1 true、state 不是 reentered(或沒帶):照樣不叫,不落成 ctpro_lag", !s.some((x) => x.type.startsWith("ctpro")), s);
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);
   ok("1 對照:一般拒單照舊 order_error", s.length === 1 && s[0].type === "order_error", s);
   ok("1 兩型是 P1 型別、但不從 events 來", ["ctpro_lag", "ctpro_off"].every((ty) => c.P1_TYPES.includes(ty) && !c.P1_EVENT_TYPES.includes(ty)));
