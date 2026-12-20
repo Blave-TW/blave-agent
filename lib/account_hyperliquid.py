@@ -1,0 +1,276 @@
+"""
+Hyperliquid account reads + the bind check (spec hyperliquid-trading v9 §3.2, §3.5, §4.3, §4.4) — read only.
+
+Reads need only the main account address (HYPERLIQUID_API_KEY): POST /info takes an address, no signature, and
+it must be the MAIN address (an API wallet's address reads as empty). Nothing here signs; lib/hl_sign is used only
+to derive the API wallet's address from its key and to ask userRole about it.
+
+- Main-database USDC perps only (dex ""). HIP-3 dexes, vaults, staking, HyperEVM are not read.
+- Account modes (userAbstraction): "disabled" is standard, "unifiedAccount" is unified. "default",
+  "portfolioMargin", "dexAbstraction" are not mapped (spec §4.3, T3 decides "default"). VERIFIED_MODES (lib/venue_traits'
+  hyperliquid row) is THE gate: a mode not in it refuses the bind and every read. Empty = nothing is read.
+- Equity: standard = the main dex's marginSummary.accountValue. Unified equity is not implemented (spec §4.3
+  【待 T3】): a read in unified mode raises, loudly, instead of guessing.
+- No get_flows: which ledger delta types are external deposits / withdrawals is T12's (spec §4.4); the account
+  reader treats a lib without get_flows as "no flows sent".
+- get_account_id is the main address in lower case (spec §3.2 S3): the multi-account SAME_ACCOUNT comparison and the
+  account guard read it.
+
+bind_check(env) is what runtime/command_listener._hyperliquid_bind_check runs in a child process (the workspace
+interpreter: the listener's own venv has no lib on its path). It returns None (bind) or "<CODE>: <text>" (refuse);
+no key value is ever in the text.
+"""
+
+import re
+
+from lib import hl_sign
+
+try:
+    from lib import venue_traits
+except ImportError:  # half-updated workspace: no table → nothing verified → nothing read
+    venue_traits = None
+try:
+    from lib import venue_errors
+except ImportError:
+    venue_errors = None
+
+VENUE = "hyperliquid"
+IS_MAINNET = True
+INFO_URL = hl_sign.MAINNET_API_URL + "/info"
+CURRENCY = "USDC"
+VERIFIED_MODES = frozenset(venue_traits.verified_modes(VENUE)) if venue_traits else frozenset()
+MODE_WORDS = {"disabled": "standard", "unifiedAccount": "unified"}
+_ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+_KEY_NAMES = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")
+
+UNVERIFIED = "unverified"
+_TRANSIENT = {"info_failed"}
+_UNKNOWN = {UNVERIFIED, "unreadable", "not_implemented"}
+
+
+class HyperliquidError(Exception):
+    """code: info_failed (network / HTTP), unreadable (a reply we cannot read), unverified (the account mode is not
+    in VERIFIED_MODES), not_implemented (unified equity) — classify() reads it."""
+
+    def __init__(self, msg, code):
+        super().__init__(msg)
+        self.code = code
+
+
+def _info(payload):
+    try:
+        return hl_sign._post_info(INFO_URL, payload, hl_sign.INFO_TIMEOUT_S)
+    except Exception as e:
+        raise HyperliquidError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",
+                               "info_failed") from None
+
+
+def _address(env):
+    main = (env or {}).get("HYPERLIQUID_API_KEY")
+    if not (isinstance(main, str) and _ADDR_RE.fullmatch(main)):
+        raise HyperliquidError("HYPERLIQUID_API_KEY is not a 0x + 40 hex address", "unreadable")
+    return main.lower()
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        raise HyperliquidError(f"Hyperliquid returned a number we cannot read ({str(v)[:20]!r})", "unreadable") from None
+
+
+def _opt(v):
+    try:
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def get_account_id(env: dict) -> str:
+    """The main account address, lower case (spec §3.2 S3)."""
+    return _address(env)
+
+
+def account_mode(env):
+    """'standard' / 'unified', or the raw userAbstraction value when it maps to neither."""
+    raw = _info({"type": "userAbstraction", "user": _address(env)})
+    if not isinstance(raw, str):
+        raise HyperliquidError("Hyperliquid's userAbstraction reply could not be read", "unreadable")
+    return MODE_WORDS.get(raw, raw)
+
+
+def _require_mode(env):
+    mode = account_mode(env)
+    if mode not in VERIFIED_MODES:
+        raise HyperliquidError(f"Hyperliquid account mode {str(mode)[:30]!r} is not verified for Blave yet", UNVERIFIED)
+    return mode
+
+
+def _state(env):
+    st = _info({"type": "clearinghouseState", "user": _address(env)})
+    if not isinstance(st, dict) or not isinstance(st.get("marginSummary"), dict) \
+            or not isinstance(st.get("assetPositions"), list):
+        raise HyperliquidError("Hyperliquid's clearinghouseState reply could not be read", "unreadable")
+    return st
+
+
+def _spot_balances(env):
+    st = _info({"type": "spotClearinghouseState", "user": _address(env)})
+    rows = st.get("balances") if isinstance(st, dict) else None
+    if not isinstance(rows, list):
+        raise HyperliquidError("Hyperliquid's spotClearinghouseState reply could not be read", "unreadable")
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("coin"), str)]
+
+
+def get_equity(env: dict) -> dict:
+    """{'equity': the main perp dex's accountValue, 'currency': 'USDC', 'accounts': {'perp', 'spot'}} (standard mode).
+    accounts.spot is the spot wallet's USDC only; other spot coins are in get_holdings."""
+    if _require_mode(env) != "standard":
+        raise HyperliquidError("Hyperliquid unified-account equity is not implemented yet (spec §4.3, T3)",
+                               "not_implemented")
+    equity = _num(_state(env)["marginSummary"].get("accountValue"))
+    spot = sum(_num(r.get("total")) for r in _spot_balances(env) if r["coin"] == CURRENCY)
+    return {"equity": equity, "currency": "USDC", "accounts": {"perp": equity, "spot": spot}}
+
+
+def canonical_symbol(coin):
+    """A main-dex coin → the canonical symbol: BTC → BTCUSDT; a k-prefixed 1000× coin → 1000…USDT (kPEPE →
+    1000PEPEUSDT, spec §4.2). The other direction is lib/data's (K batch); both are folded into one when the
+    multi-account branch meets main."""
+    if len(coin) > 1 and coin[0] == "k" and coin[1].isupper():
+        return "1000" + coin[1:] + "USDT"
+    return coin.upper() + "USDT"
+
+
+def get_positions(env: dict) -> list:
+    _require_mode(env)
+    out = []
+    for row in _state(env)["assetPositions"]:
+        p = row.get("position") if isinstance(row, dict) else None
+        if not isinstance(p, dict) or not isinstance(p.get("coin"), str):
+            raise HyperliquidError("a Hyperliquid position row could not be read", "unreadable")
+        szi = _num(p.get("szi"))
+        if szi == 0:
+            continue
+        value = _opt(p.get("positionValue"))
+        lev = p.get("leverage") if isinstance(p.get("leverage"), dict) else {}
+        estimated = not value
+        out.append({
+            "symbol": canonical_symbol(p["coin"]), "side": "long" if szi > 0 else "short", "size": abs(szi),
+            "mark_price": abs(value / szi) if value else _num(p.get("entryPx")), "mark_estimated": estimated,
+            "entry_price": _opt(p.get("entryPx")), "unrealized_pnl": _opt(p.get("unrealizedPnl")),
+            "margin": _opt(p.get("marginUsed")), "leverage": _opt(lev.get("value")),
+        })
+    return out
+
+
+def get_holdings(env: dict) -> list:
+    """Spot wallet coins, display only. USDC at face value; other coins carry usdt_value None (no price read here)."""
+    _require_mode(env)
+    out = []
+    for r in _spot_balances(env):
+        amount = _opt(r.get("total"))
+        if not amount:
+            continue
+        out.append({"asset": r["coin"], "amount": amount, "wallet": "spot",
+                    "usdt_value": amount if r["coin"] == CURRENCY else None})
+    return sorted(out, key=lambda h: -(h["usdt_value"] or 0))
+
+
+def api_wallet_status(env: dict) -> dict:
+    """The API wallet seen from Hyperliquid (spec §3.5, read every 30 minutes): {'agent_check': 'ok' | 'main_key' |
+    'foreign' | 'gone' | 'unknown', 'valid_until': ms | None}. A lookup that fails is 'unknown' — never a refusal."""
+    out = {"agent_check": "unknown", "valid_until": None}
+    try:
+        hl_sign.verify_agent(env, IS_MAINNET, cached=False)
+        out["agent_check"] = "ok"
+    except hl_sign.HlKeyRefused as e:
+        out["agent_check"] = {hl_sign.MAIN_KEY_TAG: "main_key", hl_sign.AGENT_FOREIGN_TAG: "foreign",
+                              hl_sign.AGENT_GONE_TAG: "gone"}.get(getattr(e, "tag", None), "unknown")
+        return out
+    except Exception:
+        return out
+    try:
+        agent = hl_sign.address_from_private_key(bytes.fromhex(env["HYPERLIQUID_SECRET_KEY"][2:])).lower()
+        rows = _info({"type": "extraAgents", "user": _address(env)})
+        for r in rows if isinstance(rows, list) else []:
+            if isinstance(r, dict) and str(r.get("address", "")).lower() == agent and isinstance(r.get("validUntil"), int):
+                out["valid_until"] = r["validUntil"]
+    except Exception:
+        pass
+    return out
+
+
+def classify(exc) -> str:
+    """lib.venue_errors TRANSIENT / CREDENTIAL / UNKNOWN for a failed read."""
+    if venue_errors is None:
+        return None
+    if isinstance(exc, hl_sign.HlKeyRefused):
+        return venue_errors.CREDENTIAL
+    return venue_errors.classify(exc, getattr(exc, "code", None), None, _TRANSIENT, (), _UNKNOWN)
+
+
+# ── the bind check (spec §3.2) ─────────────────────────────────────────────────────────────────────────────────
+_MSG = {
+    "INCOMPLETE_PAIR": "綁定 Hyperliquid 要主錢包地址與 API 錢包私鑰一起給,沒有儲存 "
+                       "(a Hyperliquid bind needs the main wallet address and the API wallet key together — not saved)",
+    "BAD_FORMAT": "Hyperliquid 金鑰格式不對:主錢包地址是 0x 加 40 個十六進位字元,API 錢包私鑰是 0x 加 64 個,沒有儲存 "
+                  "(the address is 0x + 40 hex, the API wallet key 0x + 64 hex — not saved)",
+    "MAIN_KEY": "這是主錢包私鑰,Blave 不收,也不會存。請到 Hyperliquid 的 API 頁產生 API 錢包,貼那把私鑰。"
+                "如果這把主錢包私鑰曾經貼到別的地方,請當作已經外洩 "
+                "(this is a main wallet's private key: Blave does not take it and has not saved it — create an API "
+                "wallet on Hyperliquid's API page and paste that key; treat this key as leaked if it was pasted anywhere)",
+    "AGENT_MISSING": "這把 API 錢包還沒授權,或已經過期,沒有儲存 "
+                     "(this API wallet is not approved, or it has expired — not saved)",
+    "AGENT_FOREIGN": "這把 API 錢包不是這個地址授權的,沒有儲存 "
+                     "(this API wallet was not approved by this address — not saved)",
+    "NOT_MAIN_ACCOUNT": "這個地址不是 Hyperliquid 主帳戶(子帳戶與 vault 這一版不收),沒有儲存 "
+                        "(this address is not a Hyperliquid main account; sub-accounts and vaults are not taken — not saved)",
+    "MODE_UNSUPPORTED": "這個 Hyperliquid 帳戶模式 Blave 還沒開放,沒有儲存 "
+                        "(Blave does not trade this Hyperliquid account mode yet — not saved)",
+    "UNKNOWN": "連不上 Hyperliquid 或讀不懂它的回應,沒有儲存,請稍後再試 "
+               "(could not reach Hyperliquid or read its answer — not saved, try again later)",
+}
+BIND_CODES = frozenset(_MSG)
+_TAG_CODES = {hl_sign.MAIN_KEY_TAG: "MAIN_KEY", hl_sign.AGENT_FOREIGN_TAG: "AGENT_FOREIGN",
+              hl_sign.AGENT_GONE_TAG: "AGENT_MISSING"}
+
+
+def _refuse(code):
+    return f"{code}: {_MSG[code]}"
+
+
+def bind_check(env):
+    """None = the pair may be written; else "<CODE>: <text>". Exactly HYPERLIQUID_API_KEY + HYPERLIQUID_SECRET_KEY
+    (any case) and nothing else Hyperliquid's. In order: format; the key is not the main wallet's (offline, then
+    userRole of its address: an agent of this main address, spec §3.2 item 2–3); the main address is a main account
+    (item 4); its mode is verified (item 5). Every failure to ask or to read refuses (fail-closed)."""
+    raw = [k for k in (env or {}) if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")]
+    got = {k.upper(): env[k] for k in raw}
+    # exactly two names as sent: the same name in two cases would check one value and write both (audit M1)
+    if len(raw) != len(_KEY_NAMES) or set(got) != set(_KEY_NAMES):
+        return _refuse("INCOMPLETE_PAIR")
+    pair = {k: got[k] for k in _KEY_NAMES}
+    try:
+        main, _ = hl_sign._read_env(pair)
+    except hl_sign.HlKeyRefused:
+        return _refuse("BAD_FORMAT")
+    try:
+        hl_sign.verify_agent(pair, IS_MAINNET, cached=False)
+    except hl_sign.HlKeyRefused as e:
+        return _refuse(_TAG_CODES.get(getattr(e, "tag", None), "BAD_FORMAT"))
+    except Exception:
+        return _refuse("UNKNOWN")
+    try:
+        role = _info({"type": "userRole", "user": main})
+        raw = _info({"type": "userAbstraction", "user": main})
+    except Exception:
+        return _refuse("UNKNOWN")
+    role = role.get("role") if isinstance(role, dict) else None
+    if role in ("subAccount", "vault", "agent", "missing"):
+        return _refuse("NOT_MAIN_ACCOUNT")
+    if role != "user" or not isinstance(raw, str):
+        return _refuse("UNKNOWN")
+    if MODE_WORDS.get(raw) not in VERIFIED_MODES:
+        return _refuse("MODE_UNSUPPORTED")
+    return None

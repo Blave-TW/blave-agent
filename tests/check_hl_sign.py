@@ -16,7 +16,7 @@
   ⑤ the exit self-check: a flip of any one bit of r or s, of v's low 8 bits, r = 0, the high-s twin and a signature
      made with another key are all refused (HlSignSelfCheckFailed) — nothing comes back to send
   ⑥ the gate before signing: the main wallet's key is refused offline (no request, nothing signed, [hl_main_key]);
-     userRole agent of another account / user / vault / subAccount → [hl_agent_foreign]; missing → [hl_agent_gone];
+     userRole user → [hl_main_key]; agent of another account / vault / subAccount → [hl_agent_foreign]; missing → [hl_agent_gone];
      a failed or unreadable lookup → HlSignUnverified, not cached; a pass is cached per (key, account, network) and
      only a pass; the request is userRole of the derived address to the right network; only the 6 action types sign;
      expiresAfter is required; is_mainnet is a real bool with no default; malformed keys are refused; no message
@@ -345,7 +345,7 @@ t("⑥ … offline: no request, nothing signed (also with the address in upper c
   (f.calls, len(called)))
 
 for role, tag in ((AGENT_OK | {"data": {"user": "0x" + "1" * 40}}, "[hl_agent_foreign]"),
-                  ({"role": "user"}, "[hl_agent_foreign]"), ({"role": "vault"}, "[hl_agent_foreign]"),
+                  ({"role": "user"}, "[hl_main_key]"), ({"role": "vault"}, "[hl_agent_foreign]"),
                   ({"role": "subAccount", "data": {"master": MAIN}}, "[hl_agent_foreign]"),
                   ({"role": "missing"}, "[hl_agent_gone]")):
     f = fresh(role)
@@ -392,6 +392,26 @@ fresh()
 t("⑥ verify_agent(cached=False) asks even after a pass",
   hl_sign.verify_agent(env(), True) is None and hl_sign.verify_agent(env(), True, cached=False) is None
   and len(hl_sign._post_info.calls) == 2, len(hl_sign._post_info.calls))
+# S2 (spec §3.5): a refusal after a pass takes the pass back — the next sign asks again and is refused too
+for reply, tag in (({"role": "missing"}, "[hl_agent_gone]"), ({"role": "user"}, "[hl_main_key]"),
+                   ({"role": "agent", "data": {"user": "0x" + "4" * 40}}, "[hl_agent_foreign]"),
+                   ({"role": "vault"}, "[hl_agent_foreign]")):
+    f = fresh()
+    hl_sign.sign_action(env(), NOOP, 1, EXP, True)
+    f.reply = reply
+    e1 = raises(lambda: hl_sign.verify_agent(env(), True, cached=False), hl_sign.HlKeyRefused)
+    e2 = raises(lambda: hl_sign.sign_action(env(), NOOP, 2, EXP, True), hl_sign.HlKeyRefused)
+    t(f"⑥ S2 pass → refused {tag} → the next sign asks again and is refused (not signed from the old pass)",
+      isinstance(e1, hl_sign.HlKeyRefused) and isinstance(e2, hl_sign.HlKeyRefused) and e2.tag == tag
+      and len(f.calls) == 3, (e1, e2, len(f.calls)))
+f = fresh()
+hl_sign.sign_action(env(), NOOP, 1, EXP, True)
+f.reply = TimeoutError("timed out")
+raises(lambda: hl_sign.verify_agent(env(), True, cached=False), hl_sign.HlSignUnverified)
+f.reply = AGENT_OK
+hl_sign.sign_action(env(), NOOP, 2, EXP, True)
+t("⑥ S2 … a failed lookup is not a refusal: the pass stays (no extra request on the next sign)",
+  len(f.calls) == 2, len(f.calls))
 
 t("⑥ ALLOWED_ACTIONS is exactly the six", hl_sign.ALLOWED_ACTIONS ==
   ("order", "cancel", "cancelByCloid", "batchModify", "updateLeverage", "noop"), hl_sign.ALLOWED_ACTIONS)

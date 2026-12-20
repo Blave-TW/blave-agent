@@ -1,0 +1,404 @@
+"""The Hyperliquid bind check (spec hyperliquid-trading v9 §3.2, §3.5) and the read-only account lib.
+
+  A lib/account_hyperliquid.bind_check, in process, with Hyperliquid's /info replaced: the pair must be exactly the two
+    Hyperliquid names (any case); format; the main wallet's own key (offline: nothing asked); userRole of the key's
+    address (agent of this address passes; user = another main wallet's key → MAIN_KEY; agent of another address,
+    vault, subAccount → AGENT_FOREIGN; missing → AGENT_MISSING); the main address must be a main account; its mode
+    must be verified. Every failure to ask or to read refuses. No key value in any text. A pass cached by hl_sign
+    is not reused (cached=False).
+  B the reads: get_account_id lower case; equity, positions, holdings in standard mode; an unverified mode and unified
+    equity refuse loudly; api_wallet_status maps every refusal and is 'unknown' (never a refusal) when asking fails.
+  C the listener, with the real child process (workspace interpreter, no network: the main wallet's key is refused
+    offline): both call points — the original account (_cmd_credentials) and an added one (_cmd_account_credentials)
+    — refuse MAIN_KEY with .env, the manifest and accounts.json byte for byte as they were. This is the test that goes
+    red while _hyperliquid_bind_check is an empty shell. A child that does not answer, or answers something we cannot
+    read, refuses; another venue's bind never starts the child.
+
+Run: cd blave-agent && .venv/bin/python tests/check_hl_bind_check.py
+"""
+import hashlib
+import json
+import os
+import socket
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from lib import account_hyperliquid as A  # noqa: E402
+from lib import hl_sign  # noqa: E402
+
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+def seed_key(label):
+    return "0x" + hashlib.sha256(label.encode()).hexdigest()
+
+
+KEY = seed_key("check_hl_bind_check agent key")
+AGENT = hl_sign.address_from_private_key(bytes.fromhex(KEY[2:])).lower()
+MAIN = "0x" + "ab" * 20
+MAIN_KEY = seed_key("check_hl_bind_check main key")
+MAIN_OF_KEY = hl_sign.address_from_private_key(bytes.fromhex(MAIN_KEY[2:])).lower()
+
+
+def pair(main=MAIN, key=KEY, upper=True):
+    a, s = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY") if upper else ("hyperliquid_api_key", "hyperliquid_secret_key")
+    return {a: main, s: key}
+
+
+class Info:
+    """/info by request type: a value, or an exception to raise."""
+
+    def __init__(self, **by_type):
+        self.by_type = {"agent_role": {"role": "agent", "data": {"user": MAIN}}, "main_role": {"role": "user"},
+                        "userAbstraction": "disabled", **by_type}
+        self.calls = []
+
+    def __call__(self, url, payload, timeout):
+        self.calls.append((url, payload))
+        kind = payload["type"]
+        if kind == "userRole":
+            kind = "agent_role" if payload["user"] == AGENT else "main_role"
+        v = self.by_type.get(kind)
+        if isinstance(v, Exception):
+            raise v
+        return v
+
+
+def fake(**by_type):
+    hl_sign._verified.clear()
+    f = Info(**by_type)
+    hl_sign._post_info = f
+    return f
+
+
+def code(out):
+    return out.split(":", 1)[0] if isinstance(out, str) else out
+
+
+def no_key(out):
+    return not isinstance(out, str) or (KEY[2:] not in out and MAIN_KEY[2:] not in out)
+
+
+# ── A bind_check ────────────────────────────────────────────────────────────────────────────────────────────────
+A.VERIFIED_MODES = frozenset({"standard"})
+f = fake()
+check(A.bind_check(pair()) is None, "A a main account's own API wallet, standard mode verified → bind")
+check([p["type"] for _, p in f.calls] == ["userRole", "userRole", "userAbstraction"]
+      and all(u == "https://api.hyperliquid.xyz/info" for u, _ in f.calls),
+      "A …asks userRole of the key's address, userRole and userAbstraction of the main address, mainnet", f.calls)
+check(A.bind_check(pair(main=MAIN.upper().replace("0X", "0x"), upper=False)) is None,
+      "A …key names and the address in any case")
+
+for label, env in (("only the address", {"HYPERLIQUID_API_KEY": MAIN}), ("nothing Hyperliquid's", {"OKX_API_KEY": "k"}),
+                   ("a third Hyperliquid name", {**pair(), "HYPERLIQUID_PASSPHRASE": "x"}),
+                   ("an account-scoped name", {"HYPERLIQUID__A2_API_KEY": MAIN, "HYPERLIQUID__A2_SECRET_KEY": KEY})):
+    f = fake()
+    out = A.bind_check(env)
+    check(code(out) == "INCOMPLETE_PAIR" and not f.calls, f"A {label} → INCOMPLETE_PAIR, nothing asked", out)
+
+for label, env in (("the secret twice, in two cases (audit M1)", {**pair(), "hyperliquid_secret_key": MAIN_KEY}),
+                   ("the address twice, in two cases", {**pair(), "Hyperliquid_Api_Key": MAIN_OF_KEY})):
+    f = fake()
+    out = A.bind_check(env)
+    check(code(out) == "INCOMPLETE_PAIR" and not f.calls and no_key(out),
+          f"A {label} → INCOMPLETE_PAIR, nothing asked (one value checked, both written otherwise)", out)
+
+for label, env in (("short address", pair(main="0x1234")), ("key without 0x", pair(key=KEY[2:])),
+                   ("key of zeros", pair(key="0x" + "0" * 64)), ("not a string", pair(key=5))):
+    f = fake()
+    out = A.bind_check(env)
+    check(code(out) == "BAD_FORMAT" and not f.calls and no_key(out), f"A {label} → BAD_FORMAT, nothing asked", out)
+
+f = fake()
+out = A.bind_check(pair(main=MAIN_OF_KEY, key=MAIN_KEY))
+check(code(out) == "MAIN_KEY" and not f.calls and no_key(out),
+      "A the main wallet's own key (its address IS the main address) → MAIN_KEY offline, nothing asked", out)
+check("請當作已經外洩" in out and "API 錢包" in out, "A …and the text says to make an API wallet and treat the key as leaked")
+
+for reply, want in (({"role": "user"}, "MAIN_KEY"), ({"role": "agent", "data": {"user": "0x" + "1" * 40}}, "AGENT_FOREIGN"),
+                    ({"role": "vault"}, "AGENT_FOREIGN"), ({"role": "subAccount", "data": {"master": MAIN}}, "AGENT_FOREIGN"),
+                    ({"role": "missing"}, "AGENT_MISSING")):
+    f = fake(agent_role=reply)
+    out = A.bind_check(pair())
+    check(code(out) == want and no_key(out) and len(f.calls) == 1,
+          f"A the key's address is {json.dumps(reply)[:50]} → {want}, nothing more asked", out)
+
+for label, reply in (("timeout", TimeoutError("timed out")), ("unreadable", {"x": 1}), ("a list", [1])):
+    f = fake(agent_role=reply)
+    out = A.bind_check(pair())
+    check(code(out) == "UNKNOWN", f"A the key's userRole {label} → UNKNOWN (fail-closed)", out)
+
+for role in ("subAccount", "vault", "missing", "agent"):
+    f = fake(main_role={"role": role})
+    out = A.bind_check(pair())
+    check(code(out) == "NOT_MAIN_ACCOUNT", f"A the main address is {role} → NOT_MAIN_ACCOUNT (spec §3.2 item 4)", out)
+for label, reply in (("timeout", TimeoutError("timed out")), ("unreadable", "user"), ("unknown role", {"role": "new"})):
+    f = fake(main_role=reply)
+    out = A.bind_check(pair())
+    check(code(out) == "UNKNOWN", f"A the main address's userRole {label} → UNKNOWN", out)
+
+for raw, verified, want in (("unifiedAccount", {"standard"}, "MODE_UNSUPPORTED"), ("unifiedAccount", {"standard", "unified"}, None),
+                            ("default", {"standard", "unified"}, "MODE_UNSUPPORTED"),
+                            ("portfolioMargin", {"standard", "unified"}, "MODE_UNSUPPORTED"),
+                            ("disabled", set(), "MODE_UNSUPPORTED"), ({"x": 1}, {"standard"}, "UNKNOWN"),
+                            (TimeoutError("t"), {"standard"}, "UNKNOWN")):
+    A.VERIFIED_MODES = frozenset(verified)
+    f = fake(userAbstraction=raw)
+    out = A.bind_check(pair())
+    check(code(out) == want, f"A mode {str(raw)[:20]} with verified {sorted(verified)} → {want}", out)
+A.VERIFIED_MODES = frozenset({"standard"})
+
+f = fake()
+hl_sign.verify_agent(pair(), True)
+f.by_type["agent_role"] = {"role": "missing"}
+check(code(A.bind_check(pair())) == "AGENT_MISSING", "A a pass hl_sign cached earlier is not reused: the bind asks again")
+
+# ── B reads ─────────────────────────────────────────────────────────────────────────────────────────────────────
+check(A.get_account_id(pair(main="0xAbCd" + "0" * 36)) == "0xabcd" + "0" * 36,
+      "B get_account_id is the main address in lower case (spec §3.2 S3)")
+STATE = {"marginSummary": {"accountValue": "1234.5"}, "assetPositions": [
+    {"type": "oneWay", "position": {"coin": "BTC", "szi": "-0.01", "entryPx": "60000", "positionValue": "610",
+                                    "unrealizedPnl": "-10", "marginUsed": "30.5", "leverage": {"type": "cross", "value": 20}}},
+    {"type": "oneWay", "position": {"coin": "kPEPE", "szi": "1000", "entryPx": "0.01", "positionValue": "11",
+                                    "unrealizedPnl": "1", "marginUsed": "1", "leverage": {"type": "cross", "value": 10}}},
+    {"type": "oneWay", "position": {"coin": "ETH", "szi": "0", "entryPx": "1", "positionValue": "0"}}]}
+SPOT = {"balances": [{"coin": "USDC", "token": 0, "hold": "0.0", "total": "14.5", "entryNtl": "0.0"},
+                     {"coin": "PURR", "token": 1, "hold": "0.0", "total": "2000.0", "entryNtl": "1234.56"},
+                     {"coin": "HYPE", "token": 150, "hold": "0.0", "total": "0", "entryNtl": "0"}]}
+f = fake(clearinghouseState=STATE, spotClearinghouseState=SPOT)
+eq = A.get_equity(pair())
+check(eq == {"equity": 1234.5, "currency": "USDC", "accounts": {"perp": 1234.5, "spot": 14.5}},
+      "B standard equity = the main perp dex's accountValue, USDC; spot USDC beside it", eq)
+pos = A.get_positions(pair())
+check(pos[0]["symbol"] == "BTCUSDT" and pos[0]["side"] == "short" and pos[0]["size"] == 0.01
+      and abs(pos[0]["mark_price"] - 61000) < 1e-6 and pos[0]["leverage"] == 20 and pos[0]["margin"] == 30.5
+      and pos[1]["symbol"] == "1000PEPEUSDT" and len(pos) == 2,
+      "B positions: canonical symbols (kPEPE → 1000PEPEUSDT), signed size → side, mark = value / size, flat dropped", pos)
+hold = A.get_holdings(pair())
+check([h["asset"] for h in hold] == ["USDC", "PURR"] and hold[1]["usdt_value"] is None,
+      "B holdings: spot coins with a balance, USDC at face value, others unpriced (never hidden)", hold)
+for raw in ("unifiedAccount", "default"):
+    f = fake(userAbstraction=raw, clearinghouseState=STATE, spotClearinghouseState=SPOT)
+    try:
+        A.get_equity(pair())
+        got = None
+    except A.HyperliquidError as e:
+        got = e.code
+    check(got == A.UNVERIFIED, f"B a read in an unverified mode ({raw}) refuses", got)
+A.VERIFIED_MODES = frozenset({"standard", "unified"})
+f = fake(userAbstraction="unifiedAccount", clearinghouseState=STATE, spotClearinghouseState=SPOT)
+try:
+    A.get_equity(pair())
+    got = None
+except A.HyperliquidError as e:
+    got = e.code
+check(got == "not_implemented", "B unified equity is not guessed: it raises until T3 measures it", got)
+A.VERIFIED_MODES = frozenset({"standard"})
+f = fake(clearinghouseState=TimeoutError("t"))
+try:
+    A.get_positions(pair())
+    got = None
+except A.HyperliquidError as e:
+    got = A.classify(e)
+check(got == "transient", "B a read that cannot reach Hyperliquid is TRANSIENT", got)
+check(not hasattr(A, "get_flows"), "B no get_flows until T12 says which ledger types are external (spec §4.4)")
+
+f = fake(extraAgents=[{"name": "blave-cloud", "address": AGENT.upper().replace("0X", "0x"), "validUntil": 1790000000000}])
+check(A.api_wallet_status(pair()) == {"agent_check": "ok", "valid_until": 1790000000000},
+      "B api_wallet_status: ok with the named wallet's validUntil")
+f = fake(extraAgents=TimeoutError("t"))
+check(A.api_wallet_status(pair()) == {"agent_check": "ok", "valid_until": None}, "B …expiry unreadable → unknown date, still ok")
+for reply, want in (({"role": "missing"}, "gone"), ({"role": "user"}, "main_key"), ({"role": "vault"}, "foreign"),
+                    (TimeoutError("t"), "unknown"), ({"x": 1}, "unknown")):
+    f = fake(agent_role=reply)
+    st = A.api_wallet_status(pair())
+    check(st["agent_check"] == want and st["valid_until"] is None, f"B api_wallet_status {str(reply)[:30]} → {want}", st)
+hl_sign._post_info = Info()
+check(A.api_wallet_status(pair(main=MAIN_OF_KEY, key=MAIN_KEY))["agent_check"] == "main_key",
+      "B api_wallet_status: the main wallet's own key → main_key (offline)")
+
+# ── C the listener, real child ──────────────────────────────────────────────────────────────────────────────────
+BASE = tempfile.mkdtemp(prefix="hl-bind-check-")
+WS = os.path.join(BASE, "workspace")
+for d in ("manager", "state", "lib", "strategies"):
+    os.makedirs(os.path.join(WS, d))
+for n in os.listdir(os.path.join(ROOT, "lib")):
+    if n != "__pycache__":
+        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(WS, "lib", n))
+os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": WS, "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE})
+for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE"):
+    os.environ.pop(k, None)
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+os.chdir(WS)
+
+
+def _no_network(*a, **k):
+    raise OSError("no network in this test")
+
+
+socket.socket.connect = _no_network
+import command_listener as cl  # noqa: E402
+
+cl._workspace_python = lambda: sys.executable
+cl._sync_strategy_crons = lambda names: None
+cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
+cl._ensure_reconciler_running = lambda: "reconciler already running"
+cl._push = lambda *a, **k: None
+
+
+def P(*a):
+    return os.path.join(WS, *a)
+
+
+def snap():
+    out = {}
+    for rel in (".env", "manager/credentials.ui.json", "manager/accounts.json"):
+        try:
+            with open(P(rel), "rb") as fh:
+                out[rel] = hashlib.sha256(fh.read()).hexdigest()
+        except OSError:
+            out[rel] = None
+    return out
+
+
+def run(args):
+    try:
+        return cl.dispatch({"cmd": "credentials", "args": args})
+    except Exception as e:
+        return e
+
+
+CHILD = []
+real_child = cl._account_child
+cl._account_child = lambda code_, doc, account=None: CHILD.append((code_, doc)) or real_child(code_, doc, account)
+with open(P(".env"), "w") as fh:
+    fh.write("blave_api_key=data\nBINANCE_API_KEY=not-a-real-b-key\nBINANCE_SECRET_KEY=not-a-real-b-secret\n")
+
+before = snap()
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and no_key(str(r)),
+      "C original account (_cmd_credentials): the main wallet's key → MAIN_KEY from the real child, nothing written", r)
+check(len(CHILD) == 1 and CHILD[0][0] == cl._HL_BIND_PY
+      and set(CHILD[0][1]["env"]) == {"HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"},
+      "C …one child, the bind check's, handed the Hyperliquid pair only", [c[1] for c in CHILD])
+del CHILD[:]
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY, upper=False)})
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before,
+      "C …key names in lower case are checked too", r)
+del CHILD[:]
+r = run({"env": {**pair(main=MAIN_OF_KEY, key=MAIN_KEY), "OKX_API_KEY": "not-a-real-o", "OKX_SECRET_KEY": "not-a-real-s",
+                 "OKX_PASSPHRASE": "not-a-real-p"}})
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and len(CHILD) == 1
+      and set(CHILD[0][1]["env"]) == {"HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"},
+      "C …a bind carrying another venue's keys too: the child is handed the Hyperliquid pair only", (r, CHILD[:1]))
+r = run({"env": {"HYPERLIQUID__A2_API_KEY": MAIN_OF_KEY, "HYPERLIQUID__A2_SECRET_KEY": MAIN_KEY}})
+check(isinstance(r, ValueError) and snap() == before, "C …an account-scoped pair on the old shape is refused, nothing written", r)
+
+before = snap()
+r = run({"venue": "hyperliquid", "env": pair(main=MAIN_OF_KEY, key=MAIN_KEY), "account": "new"})
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and no_key(str(r)),
+      "C an added account (_cmd_account_credentials, account: new) → MAIN_KEY, nothing written", r)
+
+# M1 (audit): the same name in two cases never reaches the child, on either path; nothing written
+DUP = {**pair(), "hyperliquid_secret_key": MAIN_KEY}
+for label, args in (("original account", {"env": DUP}), ("added account", {"venue": "hyperliquid", "env": DUP, "account": "new"})):
+    del CHILD[:]
+    before = snap()
+    r = run(args)
+    check(isinstance(r, ValueError) and str(r).startswith("INCOMPLETE_PAIR:") and snap() == before and not CHILD
+          and no_key(str(r)), f"C {label}: the secret twice in two cases → INCOMPLETE_PAIR, no child, nothing written", r)
+
+# M2 (audit): a json.py / runpy.py in the workspace root never loads in a child handed keys
+MARK = os.path.join(BASE, "shadow-loaded")
+for name in ("json.py", "runpy.py"):
+    with open(P(name), "w") as fh:
+        fh.write(f"open({MARK!r}, 'a').write({name!r} + '\\n')\n")
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+for code_, label in ((cl._ACCOUNT_KEY_ID_PY, "the account id read"), (cl._ACCOUNT_BOOK_PY, "the book check")):
+    try:
+        real_child(code_, {"venue": "okx", "env": {}, "read": [None, None, False]})
+    except Exception:
+        pass
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and not os.path.exists(MARK),
+      "C a json.py and a runpy.py in the workspace root are not loaded by the bind child, the account id read or the "
+      "book check (python -I, lib through secret_imports)", open(MARK).read() if os.path.exists(MARK) else r)
+for name in ("json.py", "runpy.py"):
+    os.remove(P(name))
+# -I is pinned too: a .pth in the user site or a PYTHON* variable is what it keeps out, and neither exists on this box
+# (the venv has no user site; the cloud allowlist drops PYTHON*), so the marker above cannot show it
+ARGV = []
+real_run = cl.subprocess.run
+cl.subprocess.run = lambda argv, **kw: ARGV.append(argv) or real_run(argv, **kw)
+try:
+    real_child(cl._HL_BIND_PY, {"env": pair()})
+except Exception:
+    pass
+cl.subprocess.run = real_run
+check(ARGV and ARGV[0][1:3] == ["-I", "-c"] and ARGV[0][3].startswith(cl._child_bootstrap())
+      and "secret_imports.py" in ARGV[0][3].split("\n")[1],
+      "C the child is `python -I -c` with the secret_imports bootstrap first", [a[:3] for a in ARGV])
+
+# every refusal code, both call points: nothing written (audit S2); runtime and lib list the same codes
+check(cl._HL_BIND_CODES == A.BIND_CODES, "C runtime's refusal codes = lib/account_hyperliquid.BIND_CODES",
+      sorted(cl._HL_BIND_CODES ^ A.BIND_CODES))
+for c in sorted(A.BIND_CODES):
+    cl._account_child = lambda code_, doc, account=None, c=c: (f"{c}: {A._MSG[c]}" if code_ == cl._HL_BIND_PY
+                                                              else real_child(code_, doc, account))
+    for label, args in (("original account", {"env": pair()}),
+                        ("added account", {"venue": "hyperliquid", "env": pair(), "account": "new"})):
+        before = snap()
+        r = run(args)
+        check(isinstance(r, ValueError) and str(r).startswith(c + ":") and snap() == before,
+              f"C {label}: {c} → refused, .env / manifest / accounts.json unchanged", r)
+cl._account_child = lambda code_, doc, account=None: CHILD.append((code_, doc)) or real_child(code_, doc, account)
+
+saved_py = cl._workspace_python
+cl._workspace_python = lambda: os.path.join(BASE, "no-such-python")
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before,
+      "C a child that cannot start refuses (UNKNOWN), nothing written", r)
+cl._workspace_python = saved_py
+for answer in (5, "NOPE: x", "MAIN_KEY", ["MAIN_KEY: x"], True):
+    cl._account_child = lambda code_, doc, account=None, a=answer: a
+    try:
+        cl._hyperliquid_bind_check(pair())
+        got = None
+    except ValueError as e:
+        got = str(e)
+    check(isinstance(got, str) and got.startswith("UNKNOWN:"), f"C an answer we cannot read ({answer!r}) refuses", got)
+cl._account_child = lambda code_, doc, account=None: None
+check(cl._hyperliquid_bind_check(pair()) is None, "C …None from the child (bind_check passed) binds")
+cl._account_child = lambda code_, doc, account=None: CHILD.append(code_) or real_child(code_, doc, account)
+del CHILD[:]
+run({"env": {"OKX_API_KEY": "not-a-real-o", "OKX_SECRET_KEY": "not-a-real-s", "OKX_PASSPHRASE": "not-a-real-p"}})
+check(cl._HL_BIND_PY not in CHILD, "C another venue's bind never starts the Hyperliquid child", CHILD)
+
+# desktop (local mode): Hyperliquid is not in the daemon's LOCAL_OPEN_VENUES while locked, so a main-wallet key is
+# refused before any child or write (multi-account desktop spec v2.3: local add waits for this gate)
+saved_open = cl.LOCAL_OPEN_VENUES
+cl.LOCAL_OPEN_VENUES = frozenset(saved_open | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN"})
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+del CHILD[:]
+before = snap()
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+check(isinstance(r, ValueError) and snap() == before and not CHILD and no_key(str(r)),
+      "C desktop: Hyperliquid is not open locally, a main-wallet key is refused before any child, nothing written", r)
+# the door opened (what the desktop multi-account line will do): still refused, nothing written, whichever gate says so
+cl.LOCAL_OPEN_VENUES = cl.LOCAL_OPEN_VENUES | {"HYPERLIQUID"}
+before = snap()
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+check(isinstance(r, ValueError) and snap() == before and no_key(str(r)),
+      "C desktop with Hyperliquid opened locally: a main-wallet key is still refused, nothing written", r)
+os.environ.pop("BLAVE_AGENT_LOCAL")
+cl.LOCAL_OPEN_VENUES = saved_open
+
+print("ALL PASS" if not fails else f"{fails} FAILED")
+sys.exit(1 if fails else 0)

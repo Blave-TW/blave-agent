@@ -1744,6 +1744,8 @@ def _cmd_credentials(args, _channel=False):
     # exactly as it was — no half-written .env, no eviction of the venue the
     # user is currently trading on, no manifest, no rebind halt.
     binance = _binance_bind_check(env) if "BINANCE" in writing else None
+    if any(i.startswith(HL.upper()) for i in writing):
+        _hyperliquid_bind_check(env)   # every mode, before the write (spec hyperliquid §3.2)
     # 群益 on a cloud Windows box: real values → a separate Administrator-only
     # file for the 群益 order code, sentinels → .env (spec §6-B)
     env = capital_connect.divert_credentials(env, local=_local_mode())
@@ -1924,13 +1926,24 @@ _ACCOUNT_BOOK_PY = (
 )
 
 
+def _child_bootstrap():
+    """The first lines of every _account_child: the child is started with -I (no cwd, no PYTHON* variables, no user
+    site on sys.path), then lib/secret_imports is run by its absolute path and its finder answers `lib` from
+    <workspace>/lib only — a json.py or a lib-shadowing package in the workspace root never loads where a key is
+    on stdin (Hyperliquid C audit M2; workers and the reconciler start the same way)."""
+    return (f"import runpy\n_si = runpy.run_path({os.path.join(WORKSPACE, 'lib', 'secret_imports.py')!r})\n"
+            f"_si['install']({WORKSPACE!r})\ndel runpy, _si\n")
+
+
 def _account_child(code, stdin_doc, account=None):
-    """Run `code` under the workspace interpreter (cwd = workspace) with `stdin_doc` as one JSON line;
-    its marked result, or RuntimeError. `account` = BLAVE_ACCOUNT for it (that account's .env view)."""
+    """Run `code` under the workspace interpreter (cwd = workspace, `python -I`, lib through secret_imports' finder)
+    with `stdin_doc` as one JSON line; its marked result, or RuntimeError. `account` = BLAVE_ACCOUNT for it (that
+    account's .env view)."""
     env = _strategy_subprocess_env()
     if account:
         env["BLAVE_ACCOUNT"] = account
-    r = subprocess.run([_workspace_python(), "-c", code], cwd=WORKSPACE, env=env, capture_output=True,
+    r = subprocess.run([_workspace_python(), "-I", "-c", _child_bootstrap() + code], cwd=WORKSPACE, env=env,
+                       capture_output=True,
                        encoding="utf-8", errors="replace", timeout=_ACCOUNT_ID_TIMEOUT_S,
                        **_child_kw(input=json.dumps(stdin_doc) + "\n"))
     line = next((x for x in reversed((r.stdout or "").splitlines()) if x.startswith(_ACCOUNT_ID_MARK)), None)
@@ -1992,11 +2005,43 @@ def _new_account_refusal(venue, rows):
 HL = "hyperliquid"
 
 
+# The Hyperliquid bind check, run by the workspace interpreter: lib/account_hyperliquid.bind_check needs lib/hl_sign
+# (the key's address, userRole) and a process handed a key never keeps the workspace on its own path
+# (lib/secret_imports). The pair comes on stdin, never argv.
+_HL_BIND_PY = (
+    "import json, sys\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "try:\n"
+    "    from lib.account_hyperliquid import bind_check\n"
+    "    out = bind_check(req['env'])\n"
+    "except Exception as e:\n"
+    "    out = 'UNKNOWN: the Hyperliquid bind check could not run (' + type(e).__name__ + ') — not saved'\n"
+    f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
+)
+_HL_BIND_CODES = frozenset(("INCOMPLETE_PAIR", "BAD_FORMAT", "MAIN_KEY", "AGENT_MISSING", "AGENT_FOREIGN",
+                            "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "UNKNOWN"))
+
+
 def _hyperliquid_bind_check(env):
-    """Hyperliquid's bind gate (spec hyperliquid v8 §3.2: a main-wallet private key is refused, MAIN_KEY).
-    TODO(hyperliquid C batch): the gate itself lands with that batch; this is its call point for an added
-    account, beside the original account's in _cmd_credentials. Raises ValueError to refuse."""
-    return None
+    """Hyperliquid's bind gate (spec hyperliquid v9 §3.2), every mode, before anything is read or written. Two call
+    points: _cmd_credentials (the original account) and _cmd_account_credentials (an added one). Only the
+    Hyperliquid names go to the child; it answers None (bind) or "<CODE>: <text>" (lib/account_hyperliquid.bind_check:
+    the main wallet's own key, an API wallet not approved by this address, not a main account, a mode not
+    verified). No answer, or one we cannot read, refuses: there is no way to skip it. Raises ValueError to refuse."""
+    pair = {k: v for k, v in env.items() if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")}
+    if len(pair) != 2 or len({k.upper() for k in pair}) != 2:
+        # the same name in two cases: the child would check one value and both lines would be written (audit M1)
+        raise ValueError("INCOMPLETE_PAIR: 綁定 Hyperliquid 只收主錢包地址與 API 錢包私鑰各一格,沒有儲存 "
+                         "(a Hyperliquid bind takes the address and the API wallet key once each — not saved)")
+    try:
+        out = _account_child(_HL_BIND_PY, {"env": pair})
+    except Exception as e:
+        raise ValueError(f"UNKNOWN: the Hyperliquid bind check did not answer ({type(e).__name__}) — not saved") from None
+    if out is None:
+        return None
+    if isinstance(out, str) and out.split(":", 1)[0] in _HL_BIND_CODES and ": " in out:
+        raise ValueError(out[:400])
+    raise ValueError("UNKNOWN: the Hyperliquid bind check's answer could not be read — not saved")
 
 
 def _same_account_peer(venue, kind, uid, key, others, self_id):
