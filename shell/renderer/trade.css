@@ -1247,6 +1247,9 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .macct-meta { display: contents; }
 .macct-ven { min-width: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .macct-sep { display: none; }
+/* 全部帳戶時頁首句尾(= 網頁 .main-head-desc .acct-sep／.acct-head-note):純文字,入口是頂列觸發器 */
+#tr-desc .macct-hsep { margin: 0 var(--space-4); color: var(--ink-disabled); }
+#tr-desc .macct-head-note { color: var(--ink-2); display: inline-block; white-space: nowrap; }   /* 帳戶名不拆開:放不下整段換到下一行 */
 .macct-row .macct-st { grid-column: -3 / -2; padding-left: var(--space-8); font-size: 12px; white-space: nowrap; }
 .macct-row .macct-acts { grid-column: -2 / -1; justify-self: end; align-items: center; gap: var(--space-8); margin-left: var(--space-8); }
 .macct-row .macct-err, .macct-sub { grid-column: 1 / -1; margin: var(--space-4) 0 0; }

@@ -4038,7 +4038,7 @@ function trPaintHeadText() {
   desc.appendChild(tx); desc.title = full;   // 單行截斷,全文放 title
   // 全部帳戶、整機在跑:句尾接沒在下單的帳戶(= 網頁 pfAcctHeadTail;純文字,入口是頂列觸發器)
   const tail = trAcctHeadTail(hr, state);
-  if (tail) { tx.append(trEl("span", "macct-sep", " · "), trEl("span", "macct-head-note", tail)); desc.title = full + " · " + tail; desc.hidden = false; }
+  if (tail) { const sp = trEl("span", "macct-hsep", "·"); sp.setAttribute("aria-hidden", "true"); if (vis) tx.append(sp); tx.append(trEl("span", "macct-head-note", tail)); desc.title = full + " · " + tail; desc.hidden = false; }
   // 不改決定的說明掛在狀態句上(spec trade-header-simplify §2-4:title＋可聚焦);會停下的保護(停損不執行)照舊寫在句子裡
   // 虛線只畫在句首的狀態詞「已暫停」上(設計複看必改 2);句首不是它就只掛 title
   if (hp.tip && !TR.pending) { const hw = t("tr.halted"), f0 = tx.firstChild;
@@ -4049,7 +4049,7 @@ function trPaintHeadText() {
   /* 狀態句換行。**Z 一律換行**:標頭改成三列之後這一行跨滿寬,沒有 .wrap 的狀態會被截成一行、而且看起來很正常——
      被藏掉的正是「部位現在沒有人在管」那半句(設計師在 V2b 點名的陷阱)。running + Z 與「尚未啟動下單 · 最後執行」
      這兩種以前沒有 .wrap,現在靠 trNoAmounts 一起接住 */
-  desc.classList.toggle("wrap", !!alc || !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport()))
+  desc.classList.toggle("wrap", !!tail || !!alc || !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport()))
     || trReadFailRun(state, trReport()));   // 重試中那句帶後果(停損也不執行),不能被省略號吃掉   // 帶出口 / 原因行的句子不截(已暫停的原因行常駐,不可以被省略號吃掉)
   // 狀態變了講一次(輪詢每幾秒重畫,不能每次都講)
   if (TR.lastSaid !== null && TR.lastSaid !== text && text && TR.open && TR.view !== "po" && state !== "loading") srSay(text);
@@ -7444,9 +7444,12 @@ function trAcctApiOk() {
 }
 // 〔新增帳戶〕出不出:這台電腦照 §5.1;雲端視角照 api 的 multi_account(= 網頁 pfAcctCanAdd,accounts.gate(new=True)),主機要在跑、帳戶數未到上限
 function trAcctCanAdd(r) {
-  if (TR.env === "cloud") return trAcctCanAddCloud(r, TR.st && TR.st.cloud, envCloudKind(TR.st));
+  if (TR.env === "cloud") return MACCT_CLOUD_ADD && trAcctCanAddCloud(r, TR.st && TR.st.cloud, envCloudKind(TR.st));
   return TR.env === "local" && trAcctCanAddLocal(r, trAcctApiOk());
 }
+/* 雲端〔新增帳戶〕先關著:新增成功會跳策略組合存那個帳戶的金額,雲端存 allocations(trPoAcct 雲端分支、trSentSettled 比那一欄、沿用鍵含帳戶)接好才打開,
+   打開時拿掉這個常數(第七刀交回時未接) */
+const MACCT_CLOUD_ADD = false;
 function trAcctCanAddCloud(r, c, kind) {
   const m = c && c.multi_account;
   if (!m || m.can_add !== true || kind !== "running" || !r) return false;
@@ -9742,6 +9745,7 @@ function cxAcctKind(env, venue) { return (env === "cloud" ? "c_" : "l_") + (venu
 function cxModalOpen(opener, venue, onConnected, acct) {
   const env = ENV.cur;
   if (TR.env !== env || !$("cx-scrim").hidden) return;
+  if (acct != null && !cxAcctMode(acct)) return;   // 帶了帳戶模式卻不合規:不開(落回一般模式會鎖在第一家、送不帶帳戶的金鑰)
   if (env === "cloud" && envCloudKind(TR_BAGS.cloud.st) !== "running") return;
   CXW.cb = typeof onConnected === "function" ? onConnected : null;
   CXF.env = env;
@@ -10287,9 +10291,9 @@ async function cxConnectCloud() {
   if (envCloudKind(C.st) !== "running") { cxModalPaint(); return; }
   const kc0 = CXF.kc;
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):主鈕停用,Enter 也不能用空欄位重送金鑰
-  C.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
   const venue = CXF.venue, acct = CXF.acct;
   if (acct && venue === PAPER) return;
+  C.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
   // 帳戶模式(M8):驗證碼前後兩趟都帶同一個 account(與新增的名稱);開框那一刻定,不在途中換
   const acctArgs = acct ? Object.assign({ account: acct.kind === "add" ? "new" : acct.a.id }, acct.kind === "add" && trAcctNameClean(CXF.acctName) ? { name: trAcctNameClean(CXF.acctName) } : {}) : {};
   // 每一趟主行程都鑄新的 request_id(關卡擋下時 api 沒佔那顆);碼過期 = 不帶碼再送一次,讓 api 寄新的一組
@@ -10300,7 +10304,7 @@ async function cxConnectCloud() {
     if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await go(null); }
   } catch (_) { }
   C.cx.busy = false;
-  if ($("cx-scrim").hidden || CXF.env !== "cloud") { cxForget(); return; }   // 等的時候用戶關了框:結果不上畫面(寫進去的話下一份報告會帶出已連接)
+  if ($("cx-scrim").hidden || CXF.env !== "cloud" || CXF.acct !== acct) { cxForget(); return; }   // 等的時候用戶關了框(或關了又開成別的帳戶模式):結果不上畫面(寫進去的話下一份報告會帶出已連接)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(金鑰已經存了)
   if (kc0 && CXF.kc !== kc0 && !(r && r.ok)) { C.sig.cxm = null; cxModalPaint(); return; }
   if (r && r.ok && acct) { kcNext(kc0, { code: "OK" }); cxForget(); trackFeature("cx_real_ok"); ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); return cxAcctDone(C, acct, venue, r, "cloud"); }

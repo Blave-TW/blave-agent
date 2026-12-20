@@ -415,8 +415,13 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     E = mkEnv(true); E.CXF.acct = null; E.reply.push({ ok: false, code: "REJECTED", detail: { error: "x" } }); await E.F.cxConnectCloud();
     const c3 = E.calls.filter((c) => c[0] === "cloudConnect").map((c) => c[1]);
     ok("…一般連接(沒有帳戶模式):不帶 account／name(單帳戶的封包跟以前一樣)", c3.length === 1 && !("account" in c3[0]) && !("name" in c3[0]), c3);
+    E = mkEnv(true); E.reply.push({ ok: true, account: "binance__a2" }); const p1 = E.F.cxConnectCloud(); E.CXF.acct = { kind: "rekey", a: { id: "okx__a2" } }; await p1;
+    ok("…雲端等回條的時候帳戶模式換了:結果不上畫面、不記、不跳頁", !E.tracked.length && !E.calls.includes("poOpen") && !E.calls.some((c) => c[0] === "close"));
+    E = mkEnv(true); E.CXF.venue = "paper"; await E.F.cxConnectCloud();
+    ok("…帳戶模式選到模擬:不送、也不留在送出中(早退排在 busy 之前)", !E.calls.length && E.C.cx.busy !== true);
   })().catch((e) => ok("帳戶模式測試沒丟例外 " + e.stack, false)));
   { const open = cutF(src, "cxModalOpen"), close = cutF(src, "cxModalClose"), tiles = cutF(src, "cxTiles"), paint = cutF(src, "cxModalPaint"), conn = cutF(src, "cxConnect"), paper = cutF(src, "cxPaperGo");
+    ok("帳戶模式帶了卻不合規(cxAcctMode 回 null):框不開,不落回一般模式", /if \(acct != null && !cxAcctMode\(acct\)\) return;/.test(open) && open.indexOf("cxAcctMode(acct)) return;") < open.indexOf("CXW.cb ="));
     ok("連接框的帳戶模式接線:每次開框都重設(CXF.acct = cxAcctMode(acct))、換金鑰鎖在那一家;關框清掉;新增不列台灣期貨組、框腳沒有模擬;本機帳戶模式一律走 cxConnectAcct(不走舊形狀 credentials)",
       /CXF\.acct = cxAcctMode\(acct\); CXF\.acctName = "";/.test(open) && /if \(CXF\.acct\) \{ CXF\.bound = CXF\.acct\.kind === "rekey"; CXF\.paperBound = false;/.test(open)
       && /CXF\.acct = null; CXF\.acctName = "";/.test(close) && /const tw = CXF\.acct \? \[\] :/.test(tiles) && /pb\.hidden = [^;]*\|\| !!CXF\.acct;/.test(paint)
@@ -445,7 +450,8 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   ok("策略組合帳戶選單:沒草稿直接換、記 macct_scope l_one;有草稿先問、選單彈回,按〔丟掉並換帳戶〕才換",
     first === "okx__a2" && J(held) === J(["okx__a2", "okx__a2"]) && bx2[0].title === 'macct.switchTitle{"name":"N:okx__a2"}'  && SW.poAcct === "binance" && sel.value === "binance" && J(tr2) === J([["macct_scope", { to: "l_one" }], ["macct_scope", { to: "l_one" }]]));
   ok("〔新增帳戶〕:這台電腦 trAcctCanAddLocal＋api 名單,雲端視角照 multi_account(trAcctCanAddCloud)", /return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\);/.test(cutF(src, "trAcctCanAdd"))
-    && /if \(TR\.env === "cloud"\) return trAcctCanAddCloud\(r, TR\.st && TR\.st\.cloud, envCloudKind\(TR\.st\)\);/.test(cutF(src, "trAcctCanAdd"))
+    && /if \(TR\.env === "cloud"\) return MACCT_CLOUD_ADD && trAcctCanAddCloud\(r, TR\.st && TR\.st\.cloud, envCloudKind\(TR\.st\)\);/.test(cutF(src, "trAcctCanAdd"))
+    && /const MACCT_CLOUD_ADD = false;/.test(src)   // 雲端存 allocations 接好前不出雲端〔新增帳戶〕(新增成功會跳去存那個帳戶的金額)
     && /TR_ACCT_API\.ok = !!b && b\.can_add_local === true;/.test(src));
   ok("版型選 list(設計稽核 12-19 §3),只限這台電腦", /const MACCT_SET_LAYOUT = "list";/.test(src)); }
 
