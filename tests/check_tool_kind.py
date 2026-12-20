@@ -147,6 +147,31 @@ case("Bash", {"command": "cp tmp/research/out.md reports/btc.md"}, "report", not
 case("Bash", {"command": "cat tmp/out.md > reports/btc.md"}, "report", note="redirect into reports/: not a pure read")
 case("Bash", {"command": "python3 -c 'from lib.param_scan import scan_grid; scan_grid(x)'"}, "scan")
 case("Bash", {"command": "python3 -c 'from lib.validation import mcpt; mcpt(x)'"}, "validate")
+# spec canary-1196 §3-C: the iterate close is validate; the version guide is strategy_write (existing kinds only)
+case("Bash", {"command": "python3 -m lib.iterate finish txf_ma_cross_1d"}, "validate", "txf_ma_cross_1d")
+case("Bash", {"command": "cd /opt/blave-agent/workspace && python3 -c \"from lib.iterate import finish; finish('txf_ma')\" 2>&1 | tail -5"},
+     "validate", "txf_ma", note="inline finish (the call, from lib.iterate)")
+case("Bash", {"command": "python3 -c \"import lib.iterate; lib.iterate.finish('txf_ma')\""}, "validate", "txf_ma", note="lib.iterate.finish(")
+case("Bash", {"command": "python3 -c \"from lib import iterate; iterate.finish('txf_ma')\""}, "validate", "txf_ma", note="iterate.finish(")
+case("Bash", {"command": "python3 -m lib.iterate pin txf_ma"}, "unknown", note="pin is not the close")
+case("Bash", {"command": "python3 -m lib.iterate plan txf_ma"}, "unknown", note="plan is not the close")
+case("Bash", {"command": "python3 -c \"from lib.iterate import finish; help(finish)\""}, "docs", note="reading finish's help is docs")
+case("Bash", {"command": "python3 -c \"from tmp.mine import finish; finish('x')\""}, "unknown", note="a finish( not from lib.iterate")
+case("Bash", {"command": "python3 -c \"from lib.strategy import version_changes; print(version_changes('txf_ma'))\""},
+     "strategy_write", "txf_ma", note="version_changes → strategy_write")
+case("Bash", {"command": "python3 - <<'EOF'\nfrom lib.strategy import write_guide\nwrite_guide(\"sol_st\", [{\"title\": \"a\"}])\nEOF"},
+     "strategy_write", "sol_st", note="write_guide heredoc → strategy_write")
+case("Bash", {"command": "python3 -c \"import inspect; from lib.strategy import write_guide; print(inspect.signature(write_guide))\""},
+     "docs", note="inspecting write_guide is docs")
+case("Bash", {"command": "python3 -c \"from tmp.g import write_guide; write_guide('x', [])\""}, "unknown",
+     note="a write_guide not from lib.strategy")
+case("Bash", {"command": "python3 strategies/btc_rsi/strategy.py && python3 -c \"from lib.strategy import version_changes; version_changes('btc_rsi')\""},
+     "backtest", "btc_rsi", note="a backtest in the same command wins")
+case("Bash", {"command": "python3 - <<'EOF'\nimport subprocess, sys\nsubprocess.run([sys.executable, 'strategies/btc_rsi/strategy.py'])\n"
+                        "from lib.iterate import finish\nfinish('btc_rsi')\nEOF"},
+     "backtest", "btc_rsi", note="heredoc: backtest then finish stays a backtest (audit runtime-1198 P3-4)")
+case("Bash", {"command": "python3 - <<'EOF'\nfrom lib import iterate\niterate.finish('btc_rsi')\nEOF"},
+     "validate", "btc_rsi", note="heredoc finish alone: validate with its strategy")
 case("Bash", {"command": "crontab -l"}, "schedule")
 case("Bash", {"command": "python3 -c \"from lib.data import fetch_kline; fetch_kline('ETHUSDT', '1h')\""}, "data", "ETHUSDT")
 case("Bash", {"command": "python3 -c 'import lib.account_okx as a; a.balances()'"}, "account")

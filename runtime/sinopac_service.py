@@ -128,7 +128,8 @@ def store(bundle, pfx, local=False, workspace=None, account=None):
     """Bind 永豐 from a checked bundle {api_key, secret_key, person_id, ca_password, live} and the
     certificate bytes (opened with the CA password by the caller, before this). Certificate (and on
     a cloud box the vault) first, then .env through _cmd_credentials; a failure there drops the
-    files again, leaving the machine unbound."""
+    files again, leaving the machine unbound. The credentials ack's result (its `account`: the id
+    an added 永豐 got)."""
     p = paths(workspace)
     # a rebind starts the connect flow over: no worker until its login passed again, and the old
     # account's snapshot (= lib/sinopac_worker.OUT_PATH) is not read as the new key's (audit M1)
@@ -151,14 +152,15 @@ def store(bundle, pfx, local=False, workspace=None, account=None):
             # several accounts: added as an account of its own (or its own one rekeyed), never evicting
             args = command_listener.broker_store_args("sinopac", env, account)
             if "account" in args:
-                command_listener._in_workspace(command_listener._cmd_credentials, args, _channel=True)
+                out = command_listener._in_workspace(command_listener._cmd_credentials, args, _channel=True)
             else:
-                command_listener._cmd_credentials(args)
+                out = command_listener._cmd_credentials(args)
         finally:
             _PENDING["env"] = None
     except BaseException:
         _drop_files(p)
         raise
+    return out
 
 
 def _drop_files(p):

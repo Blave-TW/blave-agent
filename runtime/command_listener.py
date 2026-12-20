@@ -128,6 +128,9 @@ def _beat():
 # interpreter is always the one running us (the app's venv has the strategy
 # deps — the opposite of /opt/blave-agent/venv, see _tick_one).
 _LOCAL_HOST = None  # local_daemon registers its reconciler supervisor here
+# local_daemon sets it: its supervisor runs one reconciler per exchange account (AccountSupervisors, spec
+# desktop-multi-account-2026-12-17 §4.3) — the desktop's add-account gate opens only on a daemon that does
+LOCAL_ACCOUNTS_READY = False
 
 _LOCAL_ENV_PASS = ("PATH", "HOME", "LANG", "USER", "SHELL", "TMPDIR",
                    "BLAVE_AGENT_BASE", "BLAVE_AGENT_WORKSPACE", "BLAVE_AGENT_HOME",
@@ -1575,6 +1578,8 @@ def _kick_reconciler(account=None):
     """Touch state/execution/kick (a mtime the reconciler watches): a round
     follows within one poll instead of at the 5-minute heartbeat. Best-effort.
     `account`: that account's reconciler's (an added one's under state/accounts/<id>/)."""
+    if account and _SCOPED_ARG_RE.fullmatch(account) and not os.path.isdir(os.path.join(WORKSPACE_STATE, "accounts", account)):
+        return   # an added account already removed (its folder gone): never made again for a kick
     try:
         kick = os.path.join(WORKSPACE, hang_watch.p("state/execution/kick", account))
         os.makedirs(os.path.dirname(kick), exist_ok=True)
@@ -1631,6 +1636,33 @@ def _clear_evicted_in_ui_mirror(evicted_ids):
     if cleared != mirror["exchanges"]:
         _write_ui_amounts_mirror(mirror.get("amounts"), cleared,
                                  contracts=mirror.get("contracts"))
+
+
+def _local_key_gates(writing, env):
+    """The desktop's gates before an exchange key is written (spec desktop-multi-account-2026-12-17
+    §4.3): one set for binding the machine's account and for adding one, so a venue not yet verified
+    on the desktop cannot come in by either. `writing` = the venue ids (upper case, standard key names
+    — an added account's keys are checked before they are renamed to <VENUE>__A<n>_…). Raises = nothing
+    written. Binance's own check (_binance_bind_check), 永豐's (sinopac_service.bind_gate) and
+    divert_credentials run in every mode and stay with the callers. Hyperliquid is not in
+    LOCAL_OPEN_VENUES: refused here until its bind check lands (spec: 前置條件). Once it is in, its gate is
+    the callers' every-mode _hyperliquid_bind_check alone, never _local_real_key_gate: a main-wallet key must
+    not reach an in-process account read before that check refuses it (hl-c-025 audit N2).
+    Withdrawal permission is not gated (Wei 2026-10-15)."""
+    if writing - LOCAL_OPEN_VENUES:
+        raise ValueError("這一版電腦版只開放模擬交易(paper),真實交易所的綁定尚未開放")
+    for vid in sorted(writing - {"PAPER", "BINANCE", HL.upper()}):
+        if vid == "PRESIDENT":
+            # no account read to gate on: for 統一 that read IS a login (three
+            # wrong ones lock the account) — the certificate opening locally is
+            president_connect.local_bind_gate(env)
+        elif vid == "CAPITAL":
+            # same reason as 統一: an account read is a login; only the app's bind step writes it
+            capital_local.local_bind_gate(env)
+        elif vid == "SINOPAC":
+            pass  # sinopac_service.bind_gate: an account read is a login there too
+        else:
+            _local_real_key_gate(vid, env)  # raises = nothing written
 
 
 def _cmd_credentials(args, _channel=False):
@@ -1722,21 +1754,8 @@ def _cmd_credentials(args, _channel=False):
             "交易所名稱不能以「DATA_」開頭——這個前綴保留給資料來源金鑰,請換一個名稱再綁定 "
             "(exchange names starting with DATA_ are reserved for data-source keys — "
             "use a different name)")
-    if _local_mode() and writing - LOCAL_OPEN_VENUES:
-        raise ValueError("這一版電腦版只開放模擬交易(paper),真實交易所的綁定尚未開放")
     if _local_mode():
-        for vid in sorted(writing - {"PAPER", "BINANCE"}):
-            if vid == "PRESIDENT":
-                # no account read to gate on: for 統一 that read IS a login (three
-                # wrong ones lock the account) — the certificate opening locally is
-                president_connect.local_bind_gate(env)
-            elif vid == "CAPITAL":
-                # same reason as 統一: an account read is a login; only the app's bind step writes it
-                capital_local.local_bind_gate(env)
-            elif vid == "SINOPAC":
-                pass  # sinopac_service.bind_gate above: an account read is a login there too
-            else:
-                _local_real_key_gate(vid, env)  # raises = nothing written
+        _local_key_gates(writing, env)
     # cloud box (and so the web connect flow): no venue call before the write —
     # withdrawal permission is not gated (Wei 2026-10-15)
     # Binance permission gate, every mode. Last thing before the write and
@@ -1744,6 +1763,8 @@ def _cmd_credentials(args, _channel=False):
     # exactly as it was — no half-written .env, no eviction of the venue the
     # user is currently trading on, no manifest, no rebind halt.
     binance = _binance_bind_check(env) if "BINANCE" in writing else None
+    if any(i.startswith(HL.upper()) for i in writing):
+        _hyperliquid_bind_check(env)   # every mode, before the write (spec hyperliquid §3.2)
     # 群益 on a cloud Windows box: real values → a separate Administrator-only
     # file for the 群益 order code, sentinels → .env (spec §6-B)
     env = capital_connect.divert_credentials(env, local=_local_mode())
@@ -1963,10 +1984,50 @@ def broker_store_args(venue, env, account=None):
         return {"env": env}
     if account == "new":
         return {"env": env, "venue": venue, "account": "new"}
+    broker_account_check(venue, account, bound)
+    return {"env": env, "venue": venue, "account": account}
+
+
+def broker_account_check(venue, account, bound=None):
+    """ACCOUNT_MISMATCH unless `account` is this machine's `venue` account — run by the desktop's connect steps
+    before they stop a worker or replace a certificate (audit desktop-ma-r2 P3-2), and by broker_store_args."""
+    if bound is None:
+        bound = [a for a, r in _account_rows().items() if r.get("bound") and venue_traits.venue_of(a) == venue]
     if bound != [account]:
         raise ValueError(f"ACCOUNT_MISMATCH: {account} is not this machine's {venue} account"
                          f" ({bound[0] if bound else 'none bound'})")
-    return {"env": env, "venue": venue, "account": account}
+
+
+def broker_account_ok(value):
+    """A TW broker connect step's `account` (desktop: capital_local bind, president_local cert, sinopac_local bind):
+    "new" from 〔新增帳戶〕, or the broker's own account id when its keys are replaced."""
+    return value == "new" or (isinstance(value, str) and bool(_ACCOUNT_ARG_RE.fullmatch(value)))
+
+
+def broker_bind(venue, env, account=None):
+    """Where the desktop's 群益 and 統一 connect steps bind (= sinopac_service.store's own):
+    broker_store_args, then — when it names an account — the account path, as the command channel would
+    (the step itself is the app's: only its main process sends it). The credentials ack's result."""
+    args = broker_store_args(venue, env, account)
+    if "account" in args:
+        return _in_workspace(_cmd_credentials, args, _channel=True)
+    return _cmd_credentials(args)
+
+
+def broker_add_precheck(venue):
+    """A TW broker's desktop connect step with {account:"new"}: the add's own refusals (SINGLE_ONLY, ONE_PER_MACHINE,
+    OS_UNSUPPORTED, ACCOUNT_LIMIT) before the step stops a worker or replaces a certificate — refused at the bind
+    instead, a second 永豐 would cost the one already here its files. Nothing bound here: the first bind, no check."""
+    rows = _account_rows()
+    if not any(r.get("bound") for r in rows.values()):
+        return
+    if _local_mode() and not _local_accounts_open():
+        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
+    why = _new_account_refusal(venue, rows)
+    if why:
+        raise ValueError(why)
+    if sum(1 for r in rows.values() if r.get("bound")) >= MAX_ACCOUNTS:
+        raise ValueError(f"ACCOUNT_LIMIT: {MAX_ACCOUNTS} accounts is this machine's limit")
 
 
 def _new_account_refusal(venue, rows):
@@ -1986,6 +2047,11 @@ def _new_account_refusal(venue, rows):
     if venue not in _ACCOUNT_VENUES | tw | {"paper"}:
         return f"SINGLE_ONLY: {venue} stays the only account on its machine in this version"
     code = _in_workspace(acc.add_refusal, venue)
+    if not code and _one_per_machine(venue) and any(
+            r.get("bound") and venue_traits.venue_of(a) == venue for a, r in rows.items()):
+        # the runtime's own count: lib's accounts() does not see 群益's empty-key sentinel nor 統一's
+        # president_account (spec §6.1) — a second one would overwrite the first one's fixed-name keys
+        code = "ONE_PER_MACHINE"
     return f"{code}: {venue}" if code else None
 
 
@@ -2045,6 +2111,22 @@ def _write_account_env(lines_in):
     return kept
 
 
+def _accounts_platform_open():
+    """One reconciler per account here: the Linux cloud, and the desktop whose daemon runs one per account with the
+    handshake holding (spec desktop-multi-account §4.3); a Windows cloud machine keeps one (NSSM, §1)."""
+    if _local_mode():
+        return _local_accounts_open()
+    return platform.system() != "Windows"
+
+
+def _local_accounts_open():
+    """The desktop may add an account: its daemon runs one reconciler per account (LOCAL_ACCOUNTS_READY) and the
+    handshake holds now (the host's takes_accounts: ACCOUNTS_CAPS and a workspace lib at the desktop's level) —
+    one added without it would only sit paused under the legacy plan (spec §5.2)."""
+    takes = getattr(_LOCAL_HOST, "takes_accounts", None)
+    return bool(LOCAL_ACCOUNTS_READY and callable(takes) and takes())
+
+
 def _cmd_account_credentials(args, env, channel):
     """credentials {venue, env (standard names), account: "new" | <id>, name?, kind?} (spec §3.6, §3.7).
 
@@ -2052,10 +2134,12 @@ def _cmd_account_credentials(args, env, channel):
     pause (source account_added) on before they land — nothing trades it until the user starts it; no
     other account is touched, no machine HALT. A machine with no account at all binds as before (the
     original account). <id>: only that account's keys are replaced, nothing evicted.
-    Refused, with .env, the manifest and accounts.json untouched: SINGLE_ONLY (_new_account_refusal),
+    Refused, with .env, the manifest and accounts.json untouched: SINGLE_ONLY (_new_account_refusal; a Windows
+    cloud machine; the desktop without _local_accounts_open),
     ACCOUNT_LIMIT, SAME_ACCOUNT: <id> (its key, or a normal account's uid, is that account's),
     ACCOUNT_ID_UNREADABLE (a normal account whose uid did not read), NO_ACCOUNT (no such id here — an id
-    is never made from this command), and the bind's own (Binance's permission check). An added account
+    is never made from this command), and the bind's own (Binance's permission check; on the desktop
+    _local_key_gates, the same as its own bind — a venue not open there, a key the venue refused). An added account
     and an added one's keys come only through the command channel (dispatch); lib.venue.bind reaches
     the original account only.
     Ack: {"credentials": n, "binance", "account": <id>, "book_account"?: {<id>: verdict}}."""
@@ -2074,9 +2158,6 @@ def _cmd_account_credentials(args, env, channel):
     if (account == "new" or _SCOPED_ARG_RE.fullmatch(account)) and not channel:
         raise ValueError("an exchange account is added (or an added one's keys replaced) only on the "
                          "自動下單 page — not from chat or a script")
-    if _local_mode() or platform.system() == "Windows":
-        # one reconciler per account is Linux cloud only (spec §4.2): the desktop and Windows keep one
-        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
     acc = _accounts_lib()
     if acc is None:
         raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no exchange accounts — update blave agent first")
@@ -2096,11 +2177,13 @@ def _cmd_account_credentials(args, env, channel):
     if kind not in ("normal", "lead"):
         raise ValueError("bad kind")
     rows = _account_rows()
+    if account == "new" and not any(r.get("bound") for r in rows.values()):
+        # nothing bound here: the first bind is the original account, as before (spec §3.1), every platform
+        out = _cmd_credentials({"env": env})
+        return {**out, "account": venue} if isinstance(out, dict) else out
+    if not _accounts_platform_open():
+        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
     if account == "new":
-        if not any(r.get("bound") for r in rows.values()):
-            # nothing bound here: the first bind is the original account, as before (spec §3.1)
-            out = _cmd_credentials({"env": env})
-            return {**out, "account": venue} if isinstance(out, dict) else out
         why = _new_account_refusal(venue, rows)
         if why:
             raise ValueError(why)
@@ -2115,6 +2198,10 @@ def _cmd_account_credentials(args, env, channel):
         kind = rows[account].get("kind") or "normal"
     if not _venue_cred_ids([k + "=" for k in env]) & {up}:
         raise ValueError(f"INCOMPLETE_PAIR: {venue} needs its key and secret together — not saved")
+    if _local_mode():
+        # the desktop's bind gates, on the standard names before they become <VENUE>__A<n>_… (spec §4.3): a new
+        # account and an added one's new key pass the same ones as the machine's own bind
+        _local_key_gates({up}, env)
     binance = _binance_bind_check(env) if venue == "binance" else None
     if venue == HL:
         _hyperliquid_bind_check(env)   # before any read or write: an added account refuses a main-wallet key too
@@ -2136,6 +2223,9 @@ def _cmd_account_credentials(args, env, channel):
                          else "SAME_ACCOUNT: this exchange account is bound here already")
     if code:
         raise ValueError(f"{code}: the exchange account id did not read ({read[1] or 'no id'}) — not saved")
+    if _local_mode():   # = _cmd_credentials: on the desktop both hand the env back as it is (no vault there)
+        env = capital_connect.divert_credentials(env, local=True)
+        env = president_connect.divert_credentials(env, local=True)
     new = account == "new"
     if new:
         try:
@@ -2178,6 +2268,11 @@ def _cmd_account_credentials(args, env, channel):
     except Exception as e:
         _log(f"book account not recorded for {account} ({type(e).__name__})")
     _kick_reconciler()
+    if account != venue:
+        _kick_reconciler(account)   # its own reconciler watches its own kick file
+    plan = getattr(_LOCAL_HOST, "kick_plan", None) if _local_mode() else None
+    if callable(plan):
+        plan()   # a deferred connect step's add: the daemon planned at its dispatch, before the account existed
     return out
 
 
@@ -3325,12 +3420,17 @@ def reconciler_absent():
         pids=lambda: _unsupervised_reconciler_pids(all_=True), workspace=WORKSPACE)
 
 
-def _contracts_start_block():
+def _contracts_start_block(account=None):
     """Why a reconciler must not start, or None: a contract switch with lots on
     it is in force and the lib on disk would ignore it (a rolled-back lib/):
     that reconciler would trade 20 TMF as 20 TXF. Runs before every start the
     runtime makes (resume / restart / boot, the desktop daemon's spawn and
-    crash respawn)."""
+    crash respawn). `account`: one account's reconciler on a desktop with several
+    (spec desktop-multi-account §4.3) — only one trading 台指期 (a TW broker or
+    paper) is held, on its own amounts and its own pause; None = the machine's."""
+    if account is not None and venue_traits.venue_of(account) not in (
+            venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC, "paper"):
+        return None
     path = os.path.join(WORKSPACE, "manager", "portfolio_config.json")
     try:
         cfg = atomic_file.load_json(path)
@@ -3338,7 +3438,8 @@ def _contracts_start_block():
         cfg = {}
     if not isinstance(cfg, dict):
         cfg = {}
-    if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
+    if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")) or (
+            account is not None and os.path.exists(_account_halt_path(account))):
         # a start that keeps HALT (restart_reconciler, boot) with a rollover open:
         # code without the freeze would close the old contract and open nothing
         recs = _read_state_json(ROLLOVER_PATH_NAME)
@@ -3354,11 +3455,18 @@ def _contracts_start_block():
     if not contracts:
         return None
     try:
-        amounts = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "amounts.ui.json")).get("amounts")
+        mirror = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "amounts.ui.json"))
+        amounts = mirror.get("amounts")
     except (OSError, ValueError, AttributeError):
-        amounts = None
+        mirror = amounts = None
+    src = mirror
     if not isinstance(amounts, dict):
+        src = cfg
         amounts = cfg.get("amounts") if isinstance(cfg.get("amounts"), dict) else {}
+    if account is not None and _SCOPED_ARG_RE.fullmatch(account):
+        # an added account's dollars are its `allocations` cells (the legacy account's are `amounts`)
+        rows = src.get("allocations") if isinstance(src.get("allocations"), dict) else {}
+        amounts = {n: (rows[n].get(account, 0) if isinstance(rows.get(n), dict) else 0) for n in contracts}
     funded = []
     for n in contracts:
         try:
@@ -4016,6 +4124,7 @@ def _scheduler_loop(restart=False):
             _log(f"downtime startup check failed: {type(e).__name__}: {e}")
         threading.Thread(target=_downtime_watch_loop, daemon=True, name="downtime-watch").start()
         threading.Thread(target=_auto_bt_loop, daemon=True, name="auto-rebacktest").start()
+        threading.Thread(target=_queued_rerun_loop, daemon=True, name="queued-rerun").start()
         # The desktop's watch is its daemon's supervisor tick: never two. Cloud Windows stays off until
         # the uid=1 canary shows LocalSystem can terminate the NSSM reconciler (spec §2.3, audit 0.1.57)
         if not _local_mode() and platform.system() != "Windows":
@@ -6775,14 +6884,21 @@ def _restart_reconciler(args):
                                f"not started; try again") from None
         _log("reconciler start skipped — no venue bound")
         return "no venue bound — reconciler not started"
-    block = _contracts_start_block() or _routing_block()
+    multi_host = _local_mode() and callable(getattr(_LOCAL_HOST, "multi", None)) and _LOCAL_HOST.multi()
+    # a desktop running several accounts: each account's spawn asks for its own (local_daemon), so a 台指期
+    # problem holds that account's reconciler and not the others'
+    block = (None if multi_host else _contracts_start_block()) or _routing_block()
     if block:
         raise RuntimeError(block)
     if _local_mode():
         if _LOCAL_HOST is None:
             raise RuntimeError("the local daemon is not running")
-        _LOCAL_HOST.restart_reconciler()
+        held = _LOCAL_HOST.restart_reconciler()
         _register_reconciler_deployment()
+        if held:
+            # several accounts, some started and some held (a 台指期 switch the lib ignores): accepted, and which
+            # account did not start and why — `held: <id> <CODE>` (audit desktop-ma-r2 P2-1)
+            return "reconciler restarted; " + "; ".join(f"held: {a} {code}" for a, code in held)
         return "reconciler restarted"
     if platform.system() == "Windows":
         try:
@@ -7390,7 +7506,7 @@ def _close_all_launch(prefix, restart, claims_pass, flatten_path, argv=()):
 FLATTEN_EXIT_ALREADY_RUNNING = 3
 
 
-def _kick_when_flatten_exits(proc):
+def _kick_when_flatten_exits(proc, account=None):
     """The positions the page shows are the reconciler's snapshot, and a
     flatten sells without a round: the closes stayed invisible until the
     heartbeat (29026, 2026-09-24: five minutes). manager/flatten.py kicks on
@@ -7409,8 +7525,18 @@ def _kick_when_flatten_exits(proc):
             # account while the holder is still selling. The holder's exit kicks.
             if proc.returncode != FLATTEN_EXIT_ALREADY_RUNNING:
                 _kick_reconciler()
+                if account:
+                    _kick_reconciler(account)   # an account's flatten (--account): its own reconciler's kick too
 
     threading.Thread(target=_run, daemon=True).start()
+
+
+def _flatten_account(argv):
+    """The scoped account a flatten argv names (`--account <id>`), or None."""
+    argv = list(argv)
+    i = argv.index("--account") + 1 if "--account" in argv else 0
+    acct = argv[i] if 0 < i < len(argv) else None
+    return acct if isinstance(acct, str) and _SCOPED_ARG_RE.fullmatch(acct) else None
 
 
 def _launch_flatten(prefix, argv=()):
@@ -7441,7 +7567,7 @@ def _launch_flatten(prefix, argv=()):
                 proc.stdin.close()
             except OSError:
                 pass
-        _kick_when_flatten_exits(proc)
+        _kick_when_flatten_exits(proc, _flatten_account(argv))
         return prefix + "started"
     if platform.system() == "Windows" and _capital_admin_scope(argv):
         try:
@@ -7461,7 +7587,7 @@ def _launch_flatten(prefix, argv=()):
             cwd=WORKSPACE, env=child_env,
             stdout=logf, stderr=logf, start_new_session=True, **_child_kw()
         )
-    _kick_when_flatten_exits(proc)
+    _kick_when_flatten_exits(proc, _flatten_account(argv))
     return prefix + "started"
 
 
@@ -7850,7 +7976,14 @@ def _remove_account(acct, clear_book):
     acc = _accounts_lib()
     if acc is None or not hasattr(acc, "remove_account"):
         raise ValueError("UPDATE_WORKSPACE: this workspace lib cannot delete an exchange account — update blave agent first")
+    # the desktop daemon runs one reconciler per account: stopped before its keys and folder go (spec
+    # desktop-multi-account §4.2). Not the daemon's process (no host to ask): refused before anything is written
+    if _local_mode() and _LOCAL_HOST is None:
+        raise RuntimeError(f"{acct}: its reconciler could not be stopped (not the app's daemon) — nothing deleted")
     _trip_account_halt(acct, "account removed", "web", keep=True)
+    if _local_mode() and not _LOCAL_HOST.stop_reconciler(account=acct):
+        # one that would not stop keeps everything, paused
+        raise RuntimeError(f"{acct}: its reconciler could not be stopped — nothing deleted; try again")
     rest = [a for a, r in _account_rows().items() if r.get("bound") and a != acct]
     if not any(_SCOPED_ARG_RE.fullmatch(a) for a in rest):
         # back to one account: its reconciler runs for no account and reads state/HALT only — its own
@@ -9252,8 +9385,8 @@ def _resume_restore_watch():
         if not _VERSION_RESTORE_NAME_RE.fullmatch(name):
             continue
         doc = _read_rerun_doc(name)
-        if not doc or doc.get("status") != "running":
-            continue
+        if not doc or doc.get("status") != "running" or _rerun_queued(doc):
+            continue   # a queued one has no run yet: _start_queued_reruns starts it
         pid = doc.get("pid")
         if _rerun_pid_alive(name, pid):
             _log(f"adopting restore rerun of {name} (pid {pid})")
@@ -9319,6 +9452,80 @@ def _start_rerun(name, n, path, expect_hash=None):
     _RERUN_PROCS[name] = proc
     threading.Thread(target=_watch_rerun, args=(name, proc), daemon=True,
                      name="restore-rerun-watch").start()
+
+
+# A pinned auto-iterate session the user stopped (or whose close failed) puts round 0 back without a rerun: the turn
+# must end quickly (audit 0.1.59 M1). agent_turn.queue_pin_rerun then writes rerun.json as {n, at, status: "running",
+# queued: PIN_RERUN_QUEUED} with no pid, so the page shows 重跑中 at once (canon strategy-versions §5); this process
+# owns the run. The file is in the agent's reach: n, the index's current and the file's hash are checked again here,
+# the script path is this side's own, and only a rerun is started — never a restore.
+PIN_RERUN_QUEUED = "iterate_pin"   # = agent_turn.PIN_RERUN_QUEUED
+RERUN_QUEUE_POLL_S = 5
+
+
+def _rerun_queued(doc):
+    return doc.get("queued") == PIN_RERUN_QUEUED and "pid" not in doc
+
+
+def _rerun_running():
+    return any(p.poll() is None for p in list(_RERUN_PROCS.values()))
+
+
+def _start_queued_reruns():
+    """One queued rerun.json → its rerun (pinned to v<n>'s hash) per scan, and none while a rerun this process started
+    is still going (the queue is in the agent's reach: fifty queued records must not become fifty backtests next to the
+    live ticks). A record whose file is no longer v<n> (the next turn already edited it), or whose strategy.py
+    resolves outside strategies/, is dropped. Returns the names started."""
+    try:
+        names = sorted(os.listdir(os.path.join(WORKSPACE, "strategies")))
+    except OSError:
+        return []
+    started, dropped = [], []
+    for name in names:
+        if started or _rerun_running():
+            break
+        if not _VERSION_RESTORE_NAME_RE.fullmatch(name):
+            continue
+        doc = _read_rerun_doc(name)
+        if not doc or doc.get("status") != "running" or not _rerun_queued(doc):
+            continue
+        with _RESTORE_LOCK:
+            doc = _read_rerun_doc(name)
+            if not doc or doc.get("status") != "running" or not _rerun_queued(doc):
+                continue   # a restore from the page took it over meanwhile
+            n = doc.get("n")
+            script = f"strategies/{name}/strategy.py"
+            try:
+                cur = atomic_file.load_json(_versions_path(name, "index.json"), encoding="utf-8").get("current")
+            except (OSError, ValueError, AttributeError):
+                cur = None
+            h = _version_code_hash(name, n) if isinstance(n, int) and not isinstance(n, bool) else None
+            root = os.path.realpath(os.path.join(WORKSPACE, "strategies"))
+            inside = os.path.realpath(os.path.join(WORKSPACE, script)).startswith(root + os.sep)
+            if not h or cur != n or not inside or not _file_is_version({"script": script}, name, n):
+                _remove_retry(_versions_path(name, "rerun.json"), "queued re-run record")
+                _log(f"queued rerun of {name} v{n} dropped: the file is no longer that version or not in strategies/")
+                dropped.append(name)
+                continue
+            try:
+                _start_rerun(name, n, os.path.join(WORKSPACE, script), h)
+            except ValueError as e:   # its record could not be written: not retried every poll
+                _log(f"queued rerun of {name} v{n} not started: {e}")
+                _remove_retry(_versions_path(name, "rerun.json"), "queued re-run record")
+                continue
+            started.append(name)
+    if started or dropped:   # a dropped record also changes the page (重跑中 → the strategy as it now is)
+        _push(_ON_APPLIED, "pin rerun")
+    return started
+
+
+def _queued_rerun_loop():
+    while True:
+        try:
+            _start_queued_reruns()
+        except Exception as e:
+            _log(f"queued rerun scan failed: {type(e).__name__}: {e}")
+        time.sleep(RERUN_QUEUE_POLL_S)
 
 
 def _record_version_event(name, n, prev, backed_up, kind=None):
@@ -10592,7 +10799,8 @@ def _auto_bt_busy(name):
         return True
     doc = _read_rerun_doc(name)
     if doc and doc.get("status") == "running":
-        return True
+        import strategy_reporter   # a queued record no listener started (an older listener): not a run
+        return not strategy_reporter.rerun_queue_stale(doc)
     with _PERF_PENDING_LOCK:
         return name in _PERF_PENDING
 

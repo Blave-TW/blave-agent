@@ -180,5 +180,6 @@ def pack_call(jd):
 
 
 def fetch_only(model):
-    """The scheduled turn's news channel: DeepSeek (also the default when None) has no web search, only WebFetch."""
+    """The scheduled turn's news channel: DeepSeek (also the default when None) is given WebFetch only. A choice for
+    scheduled turns, not a gap: chat turns on DeepSeek have WebSearch and it works (canary 1.1.196)."""
     return model is None or "deepseek" in str(model).lower()
