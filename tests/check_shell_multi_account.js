@@ -250,7 +250,7 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
     && trAllocKey("okx__a2", al) !== trAllocKey("binance", al));
   const cfg0 = { amounts: { trend: 700, grid: 100 }, allocations: { trend: { binance: 500, okx__a2: 200 }, grid: { okx__a2: 100 } } };
   const sentAl = trAllocWith(cfg0, "okx__a2", "binance", { trend: 300 }), sentCol = trAllocCol({ allocations: sentAl }, "okx__a2", null);
-  const TA2 = [{ id: "binance" }, { id: "okx__a2" }], rep0 = { trade_accounts: TA2, config: cfg0 }, rep1 = { trade_accounts: TA2, config: { amounts: { trend: 800, grid: 0 }, allocations: sentAl } };
+  const TA2 = [{ id: "binance" }, { id: "okx__a2" }], rep0 = { trade_accounts: TA2, config: cfg0 }, rep1 = { trade_accounts: TA2, config: { amounts: { trend: 500, grid: 0 }, allocations: sentAl } };   // = runtime _allocations_save:amounts 是原本那個帳戶的份,每一格(含全 0 的策略)照留
   const F = new Function("trAllocCol", "trAcctLegacy", "TR_CONFIRM_CLOUD_MS", "trCtReported", "trSentSettled", "srSay", "t", "trPickDirty", "trPickKeep", "envCloudKind", "envJustUndo", "ENV",
     cutF(src, "trSentRepOf") + cutF(src, "trSentBeforeOf") + cutF(src, "trSentCheck") + "; return { trSentRepOf, trSentBeforeOf, trSentCheck };")(
     trAllocCol, trAcctLegacy, 60000, () => null, trSentSettled, () => {}, globalThis.t, () => false, () => null, () => "running", () => {}, { sig: {} });
@@ -264,12 +264,20 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
   ok("雲端存完等回報(trSentCheck,多帳戶):送出的那一欄含 trAllocWith 補的 0 格;報告還是存之前那一欄 = 等;那一欄對上 = 收(整機 amounts 加總是 800 也照收);30 秒沒對上記「主機還沒套用」連同帳戶,之後那一欄對上才收掉",
     J(sentCol) === J({ trend: 300, grid: 0 }) && w.sent === sentCol && w.save === "sent" && s1.sent === null && s1.sentAcct === null && s1.save === null
     && toKept && toAcct === "okx__a2" && to.notApplied === null && to.notAppliedAcct === null, [w.sent, s1.sent, toKept, toAcct, to.notApplied]);
-  const T3 = { env: "cloud", sent: sentCol, sentAcct: "okx__a2", notApplied: sentCol, notAppliedAcct: "okx__a2" }; let cur = "okx__a2";
-  const H = new Function("TR", "trPoAcct", "trReport", "trStored", cutF(src, "trSentHere") + cutF(src, "trNotAppliedHere") + cutF(src, "trBase") + "; return { trSentHere, trNotAppliedHere, trBase };")(T3, () => cur, () => ({}), () => "STORED");
-  const here = [H.trSentHere(), H.trNotAppliedHere(), H.trBase()]; cur = "binance"; const away = [H.trSentHere(), H.trNotAppliedHere(), H.trBase()];
-  T3.sentAcct = null; T3.notAppliedAcct = null; cur = null; const single = [H.trSentHere(), H.trNotAppliedHere(), H.trBase()];
-  ok("等回報那一份只管存的那個帳戶(trSentHere／trNotAppliedHere／trBase):看那個帳戶時當底、畫灰、講主機還沒套用;換到別的帳戶照那一欄已存的值,不講;單帳戶照舊",
-    J(here) === J([true, true, sentCol]) && J(away) === J([false, false, "STORED"]) && J(single) === J([true, true, sentCol]), [here, away, single]);
+  const T3 = { env: "cloud", view: "po", sent: sentCol, sentAcct: "okx__a2", notApplied: sentCol, notAppliedAcct: "okx__a2" }; let cur = "okx__a2"; const REP3 = { v: {} };
+  const H = new Function("TR", "trPoAcct", "trReport", "trStored", cutF(src, "trColHere") + cutF(src, "trSentHere") + cutF(src, "trNotAppliedHere") + cutF(src, "trBase") + "; return { trSentHere, trNotAppliedHere, trBase };")(T3, () => cur, () => REP3.v, () => "STORED");
+  const three = () => [H.trSentHere(), H.trNotAppliedHere(), H.trBase()];
+  const here = three(); cur = "binance"; const away = three(); cur = "okx__a2"; T3.view = "tr"; const tr = three(); T3.view = "po"; REP3.v = { __acct: "okx__a2" }; const lens = three(); REP3.v = {};
+  T3.sentAcct = null; T3.notAppliedAcct = null; cur = null; const single = three(); cur = "okx__a2"; const wholeInPo = three();
+  ok("等回報那一份只管存的那個帳戶(trSentHere／trNotAppliedHere／trBase):策略組合頁看那個帳戶時當底、畫灰、講主機還沒套用;換到別的帳戶、自動下單頁、帳戶視圖(trStored 是整機或別的口徑)都不拿那一欄;單帳戶照舊;多帳戶在策略組合頁不拿整機那份當一欄",
+    J(here) === J([true, true, sentCol]) && J(away) === J([false, false, "STORED"]) && J(tr) === J([false, false, "STORED"]) && J(lens) === J([false, false, "STORED"])
+    && J(single) === J([true, true, sentCol]) && J(wholeInPo) === J([false, false, "STORED"]), [here, away, tr, lens, single, wholeInPo]);
+  const B0 = { sent: sentCol, sentAcct: "okx__a2", sentAt: 1000 };
+  ok("trAllocBusy(= 網頁 pfAllocLanded):別的帳戶那一欄還在等回報 → 擋(回它的 id);同一個帳戶不擋;「主機還沒套用」6 分鐘內擋、過了放;沒有在等不擋",
+    trAllocBusy(B0, "binance", 2000) === "okx__a2" && trAllocBusy(B0, "okx__a2", 2000) === null
+    && trAllocBusy({ notApplied: sentCol, notAppliedAcct: "okx__a2", sentAt: 1000 }, "binance", 1000 + 5 * 60000) === "okx__a2" && trAllocBusy({ notApplied: sentCol, notAppliedAcct: "okx__a2", sentAt: 1000 }, "binance", 1000 + 7 * 60000) === null
+    && trAllocBusy({}, "binance", 1) === null);
+  ok("…存檔接 trAllocBusy(只在雲端;擋下講 macct.allocPending 帶卡住那個帳戶的名字)", /const allocBusy = poA && cloud \? trAllocBusy\(S, poA, Date\.now\(\)\) : null;\n\s*if \(allocBusy\) \{ S\.save = "failed"; S\.saveErr = t\("macct\.allocPending",/.test(cutF(src, "trCfOpen")));
   const pc = cutF(src, "trAmountTable"), oc = cutF(src, "trCloudOwnerCheck");
   ok("…儲存列與表格接的是 trSentHere／trNotAppliedHere;換人時連帳戶一起清",
     /sentOn = cloud && trSentHere\(\);/.test(pc) && /if \(cloud && trNotAppliedHere\(\) && !dirty/.test(pc) && /C\.sentAcct = null;/.test(oc) && /C\.notAppliedAcct = null;/.test(oc)); }
@@ -335,6 +343,18 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   T.pending = { want: "running", acct: "okx__a2", at, until: at + 1e12 }; T.st = st({ halted: true, source: "reconciler", at: at / 1000 - 60 }); F(); const kept = !!T.pending;
   T.st = st({ halted: true, source: "reconciler", at: at / 1000 + 5 }); F(); const cleared = T.pending === null;
   ok("帳戶範圍等回報:按之前就自動暫停著(回報還沒更新)不算收斂;那個帳戶在按下之後才又自動暫停才收(同整機那條比時間)", kept && cleared, [kept, cleared]); }
+// ── F 第八刀:雲端新增的 ack 帶回帳戶 id(裁 7B 自動開框要它)──
+{ const CCM = require(path.join(__dirname, "..", "shell", "cloudcmd.js"));
+  const ackRes = { status: 200, body: { status: "done", cmd: "credentials", ok: true, result: { credentials: 3, binance: null, account: "okx__a2" }, ts: 1 } };
+  const run = () => CCM.createCloudCmd({ apiBase: "https://x", now: () => 1e12, getCreds: () => ({ token: "t".repeat(40), appSecret: "s".repeat(40) }), setTimer: (fn) => { fn(); return 0; },
+    post: async (u) => (u.indexOf("/ack") >= 0 ? ackRes : { status: 200, body: { status: "queued", id: "a".repeat(32) } }) }).send("credentials", { venue: "okx", account: "new" }, { OKX_API_KEY: "k".repeat(20) });
+  PENDING.push(run().then((r) => {
+    const h = (() => { const i = main.indexOf('handle("cloud-connect"'); return main.slice(i, main.indexOf("}, cxDenied);", i)); })();
+    ok("雲端新增:ack 的 result.account(runtime _cmd_account_credentials 回、api ack_view 原樣存)經真的 cloudcmd 到得了主行程;cloud-connect 把它交給畫面(cxAcctDone 自動開框)",
+      r.ok === true && r.result.account === "okx__a2" && CCM.interpretConnect(r, {}).ok === true
+      && /if \(out\.ok && args\.account\) out\.account = r && r\.result && typeof r\.result === "object" && typeof r\.result\.account === "string" && require\("\.\/daemon"\)\.ACCT_ID_RE\.test\(r\.result\.account\) \? r\.result\.account : null;/.test(h)
+      && /const id = r && typeof r\.account === "string" && TR_ACCT_ID_RE\.test\(r\.account\) \? r\.account : null;/.test(cutF(src, "cxAcctDone")), r);
+  })); }
 // ── F 第八刀:看被 hold 的 down 帳戶時的頁首句(帳戶視圖)──
 { const r = { venues: { binance: { credentials: true, pair: true, order: true, account: true } }, halt: {}, reconciler: { alive: true, heartbeat_at: 1000 }, config: { amounts: {} },
     trade_accounts: [{ id: "binance", bound: true, halt: {}, heartbeat_at: 1000 }, { id: "okx__a2", bound: true, halt: {}, heartbeat_at: 900 }],
@@ -707,8 +727,8 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
   T.view = "po"; const h3 = F.trScopeHeadAcct(), t3 = F.trScopeTabAcct(); T.view = "tr"; T.tab = "over"; const t4 = F.trScopeTabAcct(); T.tab = "hist"; const t5 = F.trScopeTabAcct(); T.tab = "set"; const tSet = F.trScopeTabAcct(); T.tab = "pos";
   T.scope = null; const h4 = F.trScopeHeadAcct(), t6 = F.trScopeTabAcct(); T.scope = "okx__a2";
   ok("頁首跑在帳戶視圖上(trScopeHeadAcct):選了帳戶而且不在整機層;整機層(halted 且不是每個帳戶各自暫停)、策略組合頁、全部帳戶不換。"
-    + "分頁(trScopeTabAcct):總覽／部位／資產／交易歷史選了帳戶就換(整機層也換;= 網頁每個分頁都吃 pfLens),策略組合頁與設定不換",
-    !!h1 && h1.id === "okx__a2" && h2 === null && !!t2 && t2.id === "okx__a2" && h3 === null && t3 === null && !!t4 && t4.id === "okx__a2" && !!t5 && tSet === null && h4 === null && t6 === null, [h1, h2, t2, h3, t3, t4, t5, h4, t6]);
+    + "分頁(trScopeTabAcct):部位／資產／交易歷史選了帳戶就換(整機層也換),總覽、策略組合頁與設定不換",
+    !!h1 && h1.id === "okx__a2" && h2 === null && !!t2 && t2.id === "okx__a2" && h3 === null && t3 === null && t4 === null && !!t5 && tSet === null && h4 === null && t6 === null, [h1, h2, t2, h3, t3, t4, t5, h4, t6]);
   const v = F.trLensRun(t5, () => { const r = T.st.report; return { ven: Object.keys(r.account.venues), orders: r.orders.map((o) => o.symbol), amt: r.config.amounts, acct: r.__acct }; });
   ok("…分頁在視圖上看到的只有那個帳戶:資產一家、交易歷史只剩它的單、部位的金額是它那一欄;跑完報告換回整機",
     J(v.ven) === J(["okx"]) && J(v.orders) === J(["ETH"]) && J(v.amt) === J({ s1: 2 }) && v.acct === "okx__a2" && T.st.report === r1, v);

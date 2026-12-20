@@ -13,7 +13,7 @@ const pureOf = (s) => s.slice(s.indexOf("/* ── 純邏輯("), s.indexOf("/* �
 const node = (tag) => { const n = { tag, className: "", kids: [], text: "", attrs: {}, title: "", classList: { toggle() {}, add() {} },
   appendChild(c) { n.kids.push(c); return c; }, append(...c) { c.forEach((x) => n.kids.push(x)); }, setAttribute(k, v) { n.attrs[k] = v; },
   get textContent() { return n.text + n.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { n.text = v; n.kids = []; } }; return n; };
-const OUTSIDE = ["trReport", "trContracts", "trVenueId", "trVenueKind", "trVenueLabel", "trVenueCcy", "trCcy", "trUnit", "trEquity", "trEl", "trFmt", "trStored", "trBase", "trSentHere", "trNotAppliedHere", "trCtPend", "trCtStored", "trRowTxf",
+const OUTSIDE = ["trReport", "trContracts", "trVenueId", "trVenueKind", "trVenueLabel", "trVenueCcy", "trCcy", "trUnit", "trEquity", "trEl", "trFmt", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trCtPend", "trCtStored", "trRowTxf",
   "trRowMoneyStored", "trRowMoney", "trRowTxfNew", "trQuoteMap", "trZoneOf", "trFxView", "trZoneSum", "trPaintSegs", "trTotalText", "trPaperTwOk", "trPlanTotal", "trPlanLine"];
 const V = { credentials: true, pair: true, order: true, account: true };
 function world(source) {

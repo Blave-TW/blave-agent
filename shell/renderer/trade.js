@@ -2260,6 +2260,14 @@ function trAcctLens(r, id) {
 // 整機〔啟動下單〕會起來的帳戶(= 網頁 pfWholeStartIn):連著的,而且沒暫停、或暫停會被整機啟動一起解掉
 function trWholeStartIn(a) { return !!a && a.bound !== false && (!(a.halt && a.halt.halted) || trAcctWholeLifts(a)); }
 // 存完有沒有兩個以上的帳戶分到金額(macct_alloc 的送出條件,同網頁 workspace_alloc_saved)
+/* 雲端:上一筆存的帳戶那一欄還沒落地(等回報中;或「主機還沒套用」6 分鐘內)時,不准存另一個帳戶——底稿是回報,別的帳戶那幾欄取自回報,
+   這時存 B 會把 A 寫回舊值(= 網頁 pfAllocLanded／workspace_acct_alloc_pending,6 分鐘同 PF 那條)。回卡住的帳戶 id 或 null */
+const TR_ALLOC_PIN_MS = 6 * 60 * 1000;
+function trAllocBusy(S, acct, now) {
+  if (S.sent && S.sentAcct && S.sentAcct !== acct) return S.sentAcct;
+  if (S.notApplied && S.notAppliedAcct && S.notAppliedAcct !== acct && now - (S.sentAt || 0) < TR_ALLOC_PIN_MS) return S.notAppliedAcct;
+  return null;
+}
 function trAllocMulti(al) { const ids = {}; Object.keys(al || {}).forEach((n) => Object.keys(al[n] || {}).forEach((id) => { if (Number(al[n][id]) > 0) ids[id] = 1; })); return Object.keys(ids).length >= 2; }
 /* 帳戶類拒收(機器的 ValueError 原句,= 網頁 PF_ACCT_REFUSE_RE;另收本機金鑰閘的 INCOMPLETE_PAIR、LIB_BROKEN、REJECTED)→ { code, other }。認不得回 null */
 const TR_ACCT_REFUSE_RE = /\b(SAME_ACCOUNT|ACCOUNT_ID_UNREADABLE|SINGLE_ONLY|ACCOUNT_LIMIT|MULTI_ACCOUNT_UNAVAILABLE|NO_ACCOUNT|NOT_MULTI_ACCOUNT|MACHINE_HALTED|RESTART_STOPPED|ONE_PER_MACHINE|OS_UNSUPPORTED|UNBIND_BUSY|ACCOUNT_MISMATCH|UPDATE_APP|UPDATE_WORKSPACE|BAD_NAME|INCOMPLETE_PAIR|LIB_BROKEN|REJECTED)\b(?:[:\s]+([a-z0-9_]+))?/;
@@ -3495,8 +3503,10 @@ function trAmountsEdited() {
 function trBase() { return TR.env === "cloud" && trSentHere() ? TR.sent : trStored(); }
 /* 雲端存完等回報的那一份是不是現在看的這一欄:多帳戶時記著存的是哪個帳戶(S.sentAcct),等的時候換了帳戶,
    別的帳戶那一欄不拿它當底、不畫灰、不講「主機還沒套用」(那是另一個帳戶的事) */
-function trSentHere() { return !!TR.sent && (TR.sentAcct || null) === ((typeof trPoAcct === "function" ? trPoAcct(trReport()) : null) || null); }
-function trNotAppliedHere() { return !!TR.notApplied && (TR.notAppliedAcct || null) === ((typeof trPoAcct === "function" ? trPoAcct(trReport()) : null) || null); }
+// 多帳戶那一份只在 trStored 也回那一欄的地方算數(策略組合頁、不在帳戶視圖、看的就是那個帳戶);別處 trStored 是整機,拿一欄當底會錯
+function trColHere(acct) { if (!acct) return true; const r = trReport(); return TR.view === "po" && !(r && r.__acct) && typeof trPoAcct === "function" && trPoAcct(r) === acct; }
+function trSentHere() { return !!TR.sent && (TR.sentAcct ? trColHere(TR.sentAcct) : !(typeof trPoAcct === "function" && TR.view === "po" && trPoAcct(trReport()))); }
+function trNotAppliedHere() { return !!TR.notApplied && (TR.notAppliedAcct ? trColHere(TR.notAppliedAcct) : !(typeof trPoAcct === "function" && TR.view === "po" && trPoAcct(trReport()))); }
 /* 結束 / 關窗前主行程來問(main.js draftGate,executeJavaScript):兩個視角裡有沒有還沒儲存的策略組合變更——勾選草稿、金額、換合約。
    草稿只在記憶體裡,不另外存(Wei 0.1.26):有就先問一聲再走 */
 function trUnsavedAny() { return Object.keys(TR_BAGS).some((k) => trWith(TR_BAGS[k], trUnsaved)); }
@@ -6579,6 +6589,8 @@ function trCfOpen(o) {
       const poA = S.view === "po" && typeof trPoAcct === "function" ? trWith(S, () => trPoAcct(trReport())) : null;
       if (poA && ctPending) { S.save = "failed"; S.saveErr = t("macct.ctNo"); repaint(); failOut(); return; }
       if (poA && opt.auto) { S.save = null; S.saveErr = null; repaint(); if (typeof opt.onBusy === "function") opt.onBusy(); return; }
+      const allocBusy = poA && cloud ? trAllocBusy(S, poA, Date.now()) : null;
+      if (allocBusy) { S.save = "failed"; S.saveErr = t("macct.allocPending", { name: trWith(S, () => trAcctName(trReport(), allocBusy, (v) => trVenueLabel(v, true))) }); repaint(); failOut(); return; }
       const before = [trSentBeforeOf(S, poA)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
       let res = null, done = 0;
       let sentAl = null;
@@ -7368,11 +7380,11 @@ function trScopeHeadAcct() {
   const a = trScopeAcct(r);
   return a && trScopeLayer(trExecState(TR.st), r) ? { id: a.id, name: a.name } : null;
 }
-// 總覽、部位、資產、交易歷史跟著選的帳戶(整機層也換:看的是那個帳戶的帳,不是狀態;= 網頁 pfData = pfLens(pfRaw, pfLensId()) 每個分頁都吃、不分整機層)。
-// 總覽的權益曲線與績效是平台那一份(整台),不在回報裡,照舊整台
+// 部位、資產、交易歷史跟著選的帳戶(整機層也換:看的是那個帳戶的帳,不是狀態;= 網頁 pfLens 不分整機層)。
+// 總覽不換:曲線、績效、月報酬、出入金、事件都是平台那一份(整台),只換統計格會同頁兩種口徑;網頁總覽怎麼分帳戶待對照
 function trScopeTabAcct() {
   const r = trReport();
-  if (TR.view === "po" || ["over", "pos", "assets", "hist"].indexOf(TR.tab) < 0 || !r || r.__acct) return null;
+  if (TR.view === "po" || ["pos", "assets", "hist"].indexOf(TR.tab) < 0 || !r || r.__acct) return null;
   const a = trScopeAcct(r);
   return a ? { id: a.id, name: a.name } : null;
 }
@@ -10386,7 +10398,8 @@ async function cxConnectAcct() {
   const f = $("cx-go"); if (f) f.focus();
 }
 /* 帳戶模式成功:換金鑰講一句;新增記 macct_added(kind 照實際交易所類別)、跳策略組合、範圍切到新帳戶、自動開〔選擇策略〕(Wei 12-17 裁 7B)。
-   機器沒回帳戶 id(雲端的 ack 不帶、舊 lib)→ 清單底講「正在新增帳戶」,等回報帶出來 */
+   帳戶 id:本機 acct-add、雲端 cloud-connect 都從 ack 的 result.account 取(runtime _cmd_account_credentials 回它,api ack 原樣存 result);
+   沒帶(舊 lib)→ 清單底講「正在新增帳戶」,等回報帶出來 */
 function cxAcctDone(S, acct, venue, r, env) {
   cxModalClose(true); S.sig.set = null; trPollSoon(800);
   if (acct.kind !== "add") { srSay(t("macct.rekeyed", { name: acct.a.name })); return; }

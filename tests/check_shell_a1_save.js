@@ -34,7 +34,7 @@ const ctx = vm.createContext({ document: { createElement: node, createElementNS:
 vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; } function trSendError(res) { return 'rejected:' + (res && res.error); } function trKindOf() { return 'rejected'; }", ctx);
 const pure = block("/* ── 純邏輯(", "/* ── 純邏輯到此") + block("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此");
 const consts = (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var ");
-vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
+vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
   "trListNames", "trDisplay", "trPickOff", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trTwNamesWant", "trTwName", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty",
   "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
   "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trLivePositions", "trBook", "poPartStates", "trTxfPrice", "trGateSide", "trTradesSym", "trSentBeforeOf", "trWith", "trIsPaper", "trCfPaperOnly",
@@ -188,6 +188,23 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     await f.box.onOk(); await tick();
     const am = sends.filter((x) => x.cmd === "amounts");
     ok("② …按儲存:照 trCtSteps 送(contracts 帶著新合約)", am.length >= 1 && J(am[am.length - 1].args.contracts || {}).indexOf("MXF") >= 0, J(am)); }
+  // ── 多帳戶 F 第八刀:雲端視角存那個帳戶那一欄(真的跑 trCfOpen 的 onOk;trSend、trPoAcct 用原文)
+  { vm.runInContext(cutF("trPoAcct") + "\n" + cutF("trSend") + "\nvar TR_BURST_MS = 30000, TR_BURST_MAX_MS = 90000;\n" + cutF("trBurstBump") + "\nvar MACCT_EV = []; function trackEvent(e, p) { MACCT_EV.push([e, p]); }", ctx);
+    const D = require(path.join(__dirname, "..", "shell", "daemon.js"));
+    const multi = () => ({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }],
+      config: { amounts: { btc: 500, tw: 100000 }, allocations: { btc: { binance: 500, okx__a2: 200 }, tw: { binance: 100000 } } } });
+    const S = bag({ env: "cloud", edits: { btc: 700 }, rep: multi() }); S.poAcct = "okx__a2"; S.sending = {};
+    const f = open(); await f.box.onOk(); await tick();
+    const am = sends.filter((x) => x.cmd === "amounts"), want = { btc: { binance: 500, okx__a2: 700 }, tw: { binance: 100000, okx__a2: 0 } };
+    ok("多帳戶雲端存檔(真的跑):只送 {allocations}(別的帳戶那幾欄照回報、這一欄換成框裡的、沒列到的寫 0),過得了 daemon.argsOk;記著等的是哪個帳戶那一欄、沿用鍵是帳戶＋整份 allocations;送 macct_alloc c",
+      am.length === 1 && J(Object.keys(am[0].args)) === J(["allocations"]) && J(am[0].args.allocations) === J(want) && D.argsOk("amounts", am[0].args)
+      && J(S.sent) === J({ btc: 700, tw: 0 }) && S.sentAcct === "okx__a2" && S.save === "sent" && S.reqFor.amounts === vm.runInContext("trAllocKey", ctx)("okx__a2", want)
+      && J(vm.runInContext("MACCT_EV", ctx)) === J([["macct_alloc", { env: "c" }]]), J({ am, sent: S.sent, acct: S.sentAcct, save: S.save, err: S.saveErr }));
+    // 等回報中換到原本那個帳戶再存:底稿(回報)的 okx__a2 還是 200,送出去會把剛存的 700 蓋回去 → 擋下講 macct.allocPending,什麼都不送
+    S.poAcct = "binance"; S.edits = { btc: 900 }; S.save = "sent"; sends.length = 0; S.st.report = Object.assign({}, S.st.report, multi());
+    const f2 = open(); await f2.box.onOk(); await tick();
+    ok("…A 那一欄還在等回報時存 B:擋下(macct.allocPending 帶 A 的名字),一筆都不送",
+      sends.filter((x) => x.cmd === "amounts").length === 0 && S.save === "failed" && /^macct\.allocPending /.test(S.saveErr || ""), J({ sends, save: S.save, err: S.saveErr })); }
   { const S = bag({ edits: { btc: 600 }, list: [{ name: "fut", displayName: "FUT", hasBacktest: true, symbol: "TXF" }], amounts: { fut: 0 }, states: { fut: { symbol: "TXF", position: 1 } } });
     S.raw.fut = "";
     const f = open();
