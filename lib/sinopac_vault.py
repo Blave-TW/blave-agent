@@ -29,10 +29,9 @@ except ImportError:  # half-updated workspace (lib/winreplace.py not landed): on
 # TMF market IOC. The 2026-11-23 live run (one TMF buy, one close, MKT IOC, each sent once) saw the
 # position, then the flat book, in the snapshot within ~20 s of each fill — that snapshot is held
 # until this window after the send, so it bounds the lag, it does not time it. 20 s stays (Wei
-# 11-23; the runbook's "20 → 30" is void). After an entry the worker reads the position every
-# LAG_PROBE_S from the send up to LAG_PROBE_MAX_S and records when it shows
-# (state/sinopac_settle_lag.json; closes are not timed); ORDER_SETTLE_MEASURED_S is the largest
-# non-simulation sample (one so far: 3.2 s, send → position, 2026-11-23 night session) and this
+# 11-23; the runbook's "20 → 30" is void). ORDER_SETTLE_MEASURED_S is the largest non-simulation
+# sample of the worker's former lag probe (one: 3.2 s, send → position, 2026-11-23 night session;
+# the probe was removed 12-21 — up to 30 reads per entry against 永豐's daily query budget) and this
 # stays at least twice it. Too short and a lagging [] read past the window is taken as flat and
 # the position is opened again. tests/check_sinopac_futures.py refuses an open gate without it (M3).
 ORDER_SETTLE_S = 20

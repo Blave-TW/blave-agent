@@ -38,7 +38,11 @@ except ImportError:
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _SNAPSHOT = os.path.join(_WS, "state", "sinopac_account.json")
 _ENV = os.path.join(_WS, ".env")
-_STALE_S = 300  # worker cadence is 60 s; 5 misses = stale
+_STALE_S = 300  # the worker restamps read_at every 60 s whatever its read cadence; 5 misses = stale
+# a snapshot carrying the worker's positions cadence (`poll_s`, in session) whose last positions read is
+# older than twice that plus this: the worker stamps without reading — stale too (`maintenance` set:
+# outside the session or past the day's query budget, no read is due)
+_QUERY_GRACE_S = 120
 WORKER_DOWN = "[sinopac_worker_down]"
 ROOTS = _contracts.ROOTS
 VERIFIED = "futures" in _traits.verified_modes("sinopac")
@@ -59,6 +63,12 @@ def _read_snapshot():
         raise RuntimeError(f"{WORKER_DOWN} sinopac snapshot stale ({int(age)}s old) — 永豐 worker down?")
     if not snap.get("ok"):
         raise RuntimeError(f"sinopac worker error: {snap.get('error')}")
+    poll = snap.get("poll_s")
+    if poll and not snap.get("maintenance"):
+        q_age = time.time() - float(snap.get("query_started_at") or 0)
+        if q_age > 2 * float(poll) + _QUERY_GRACE_S:
+            raise RuntimeError(f"{WORKER_DOWN} sinopac positions not read for {int(q_age)}s "
+                               f"(due every {int(poll)}s) — 永豐 worker stuck?")
     # a rekey (sinopac_vault.fingerprint changes) leaves the old account's snapshot fresh for up to
     # _STALE_S: read under the new key it would pass the account identity check (audit M1)
     if not snap.get("key_fp") or snap.get("key_fp") != _bound_key():
@@ -84,9 +94,10 @@ def _bound_key():
 
 
 def waiting():
-    """'login_retry' while the worker waits to retry a login that never got an answer (its snapshot
-    fresh), else None — as lib/account_president.waiting: not a failed read, the reconciler skips
-    the round. Reads nothing while futures are unverified."""
+    """The worker's planned gap while its snapshot is fresh — 'login_retry' (a login that never got an
+    answer, waiting to retry), 'login' / 'session', or 'closed' (logged out outside a trading window with
+    no read to carry) — else None, as lib/account_president.waiting: not a failed read, the reconciler
+    skips the round. Reads nothing while futures are unverified."""
     if not VERIFIED:
         return None
     try:

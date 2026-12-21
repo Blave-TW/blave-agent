@@ -99,7 +99,7 @@ UNVERIFIED = "unverified"
 FUT_ROOTS = ("TXF", "MXF", "TMF")
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORDERS_DIR = os.path.join(_WS, "state", "sinopac_orders")
-# lib/sinopac_worker.py early-ticks on this (same path derivation there)
+# lib/sinopac_worker.py reads early on this, at most every REFRESH_MIN_GAP_S (same path derivation there)
 REFRESH_FLAG = os.path.join(_WS, "state", "sinopac_refresh")
 WORKER_HEARTBEAT = os.path.join(_WS, "state", "heartbeat", "sinopac_worker")
 WORKER_STALE_S = 30
@@ -139,8 +139,7 @@ def _write_request(req):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(req, f)
     atomic_replace(tmp, path)  # the worker only lists *.req.json: never sees a half-written file
-    _request_snapshot_refresh()
-    return path
+    return path  # no refresh flag: the worker re-reads after a send itself, and a refused request reads nothing
 
 
 def _request_snapshot_refresh():
