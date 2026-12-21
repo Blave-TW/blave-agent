@@ -164,6 +164,12 @@ finally:
         os.environ.pop(FLAG, None)
     else:
         os.environ[FLAG] = saved
+import ast  # noqa: E402
+_at_tree = ast.parse(open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").read())
+_pass = next((ast.literal_eval(n.value) for n in _at_tree.body if isinstance(n, ast.Assign)
+              and any(getattr(t, "id", "") == "_SCHED_TOOL_ENV_PASS" for t in n.targets)), ())
+check(FLAG in _pass, "② the report tools' allowlist (agent_turn._SCHED_TOOL_ENV_PASS) carries the switch "
+      "(the behaviour: tests/check_sched_report_tools.py)", _pass)
 src = open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read()
 flat = src[src.index("def _launch_flatten(prefix"):]
 check('not k.startswith("BLAVE_") or k == HL_TESTNET_ENV' in flat[:flat.index("def _launch_flatten_windows")],

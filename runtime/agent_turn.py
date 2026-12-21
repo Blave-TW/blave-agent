@@ -5351,7 +5351,8 @@ _SCHED_TOOL_ENV_PASS = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "USER", "L
                         "BLAVE_AGENT_BASE", "BLAVE_AGENT_WORKSPACE", "BLAVE_AGENT_HOME", "BLAVE_AGENT_STATE",
                         "BLAVE_DATA_ACCESS", "BLAVE_DATA_ACCESS_WHY", "BLAVE_AGENT_LOCAL", "BLAVE_KLINE_SOURCE",
                         "BLAVE_SCHEDULED_RUN", "BLAVE_API_BASE", "BLAVE_TWSTOCK_CDN_BASE",
-                        "BLAVE_TWSTOCK_DAILY_SOURCE", "BLAVE_REPORT_URL", "BLAVE_REPORT_PACKS")
+                        "BLAVE_TWSTOCK_DAILY_SOURCE", "BLAVE_REPORT_URL", "BLAVE_REPORT_PACKS",
+                        "BLAVE_HL_TESTNET")   # Hyperliquid's network switch (lib/hl_sign.IS_MAINNET; = report_runner)
 # Windows 上 Python 與 lib 要的系統變數(名字不分大小寫)
 _SCHED_TOOL_ENV_PASS_WIN = ("PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE",
                             "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",

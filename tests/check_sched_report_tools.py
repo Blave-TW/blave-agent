@@ -601,6 +601,15 @@ t("classify: -I -B from its own directory writes nothing there and imports no pl
   sorted(os.listdir(TOOLD)) == ["ast.py", "json.py", "sched_job_classify.py", "sched_pack.py"] and not os.path.exists(MARK),
   os.listdir(TOOLD))
 
+# Hyperliquid's network switch reaches the report tools (= report_runner; lib/hl_sign.check_network would refuse a
+# report subprocess on a testnet machine without it)
+for _sys in ("Linux", "Windows"):
+    _st = {"turn_id": "t", "job": "j", "pythonpath": "/x"}
+    _on = at.sched_tool_env(_st, "build", base={"PATH": "/bin", "BLAVE_HL_TESTNET": "1"}, system=_sys)
+    _off = at.sched_tool_env(_st, "publish", base={"PATH": "/bin"}, system=_sys)
+    t(f"⑨ {_sys}: BLAVE_HL_TESTNET passes to the report tools when set, nothing when not",
+      _on.get("BLAVE_HL_TESTNET") == "1" and "BLAVE_HL_TESTNET" not in _off, (_on.get("BLAVE_HL_TESTNET"), sorted(_off)))
+
 if fails:
     sys.exit(f"{len(fails)} failed: {fails}")
 print("all passed")
