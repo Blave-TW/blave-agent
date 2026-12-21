@@ -918,8 +918,9 @@ check(len(short) == 1 and short[0].get("kind") == "ctpro_lag" and short[0].get("
 check("按「補」，按確定前看「補單口數」對不對" in (short[0].get("error") or short[0].get("msg") or json.dumps(short[0], ensure_ascii=False)),
       f"D45b target not 0: the row tells to press 「補」 and check 「補單口數」 (補／清 12-14) ({short[0]})")
 _rsrc = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
-check(re.search(r'way = \("到 CTPro 帳戶區那一列按「清」（清倉欄），或改回 Blave 直接送單。" if target == 0 else', _rsrc) is not None,
-      "D45c target 0: the row tells to press the account area's 「清」 (清倉欄) instead of 「補」")
+check(re.search(r'way = \("CTPro 帳戶區的「庫存」跟帳上一樣，才在那一列按「清」（清倉欄），不一樣就改回 Blave 直接送單。" if target == 0 else', _rsrc) is not None,
+      "D45c target 0: the row tells to press the account area's 「清」 (清倉欄) instead of 「補」, only when CTPro's 庫存 matches the "
+      "account, else switch back (ctpro-check6 12-20)")
 rc._ctpro_tamper_poll()
 check(len(shorts()) == 1, "D46 …once")
 rows = json.load(open("manager/order_errors.json"))
@@ -1078,6 +1079,13 @@ msg, extra = cr.close_row("TMF", 2, "close-all")
 check(extra.get("reason") == "ctpro_lag" and cr.CHECK_WORDS in msg and "停用" in cr.CHECK_WORDS
       and extra.get("exits") == ["recheck", "direct"],
       f"X1 not known off: the lag row, its checks now include the strategy not switched off ({msg})")
+check(cr.CHECK_WORDS.endswith("、帳戶區的「庫存」跟帳上一樣（對不上就別按「補」或「清」）") and "口數一樣" not in cr.CHECK_WORDS,
+      "X1b the sixth check (Wei: A): CTPro's own 庫存 against the account — when CTPro misreads it the other five look "
+      "fine — and not to press 補 or 清 on a wrong 庫存")
+for src, lots in (("close_symbol", -100), ("close-all", None)):
+    msg, _ = cr.close_row("TMF", lots, src)
+    check(len(msg) <= 200 and cr.CHECK_WORDS in msg and msg.endswith("再按「改由 Blave 直接平」。"),
+          f"X1c ({src}, {lots}) the close row with six checks still fits the 200-character cut, its way out kept ({len(msg)})")
 write_db(REAL_DB)
 cr.check_disabled("capital")
 msg, extra = cr.close_row("TMF", 2, "close-all")
@@ -1155,6 +1163,9 @@ lagpoll(1, T0 + 60 * 22 + 30)
 lr = lag_rows()
 check(sum(1 for r in lr if r.get("p1")) == 1 and sum(1 for r in lr if not r.get("p1")) == 1,
       f"L6 ten open-market minutes behind in the same segment: one P1 row, the P2 kept ({lr})")
+p1e = next((r.get("error", "") for r in lr if r.get("p1")), "")
+check(cr.CHECK_WORDS in p1e and p1e.endswith("，或改回 Blave 直接送單。"),
+      f"L6b the P1 sentence keeps all six checks and its way out under the 200-character cut ({p1e})")
 lagpoll(1, T0 + 60 * 24)
 check(sum(1 for r in lag_rows() if r.get("p1")) == 1, "L7 …and no second P1")
 rc._CTPRO_LAG.clear()               # a restarted reconciler: its rows found on disk, not written again

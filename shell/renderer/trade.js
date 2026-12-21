@@ -184,7 +184,7 @@ function trCtproShortRows(r) {
   });
   return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
 }
-// 有自己句子的 ctpro_lag(不是「沒跟上」,不出五項檢查):恢復後對不上、檔案寫不進去、帳本那半的多出曝險提醒(unexplained)與手動平倉改帳(manual_short)
+// 有自己句子的 ctpro_lag(不是「沒跟上」,不出六項檢查):恢復後對不上、檔案寫不進去、帳本那半的多出曝險提醒(unexplained)與手動平倉改帳(manual_short)
 const TR_CTPRO_OWN_WHY = ["recovered_short", "write_failed", "unexplained", "manual_short"];
 // 手動平倉改帳那列的附註,照機器端 lib/ctpro_route.MANUAL_STATES:重新進場只在目標真的寫進檔後才講(稽核 ctpro-b R3-2)
 const TR_CTPRO_MANUAL_NOTE = { lowered: "ctp.evManualNoteLowered", pending: "ctp.evManualNotePending", reentry_held: "ctp.evManualNoteHeld" };   // reentered 另走 evReentered
@@ -522,7 +522,7 @@ function trHaltReasonBase(r, done) {
     const sup = r.daemon && r.daemon.reconciler, alive = !!(r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
     return t(alive ? (trHaltFreeze(r) ? "tr.haltRebindFreeze" : "tr.haltRebind") : "tr.haltRebindOff");
   }
-  /* CTPro 模式(12-07 §2.6):暫停只讓 Blave 不改口數,CTPro 照最後的口數守著、到期前也轉倉;重開那兩句同理。
+  /* CTPro 模式(12-07 §2.6):暫停只讓 Blave 不改口數,CTPro 照最後的口數守著、到期前也換倉;重開那兩句同理。
      口數檔被別的程式改過的 HALT(lib/ctpro_route._trip_tamper,source reconciler):zh 照機器端那五種原句(各自的出口不同),en 一句通用的(待設計) */
   if (trCtpHaltMode(r)) {
     const why = String((r.halt && r.halt.reason) || "");
@@ -2476,7 +2476,7 @@ function trCtpRec6(rep, rows) {
   const xs = rows.map((e) => trCtpHeldTgt(rep, e)).filter((x) => x && x.held !== x.tgt);
   const fill = xs.filter((x) => x.tgt !== 0), zero = xs.some((x) => x.tgt === 0), sp = LANG === "zh" ? "" : " ", out = [];
   if (fill.length) out.push([t("ctp.rec6Lead") + sp + (fill.length > 1 ? t("ctp.rec6N") : t("ctp.rec6", { diff: trCtpSign(fill[0].tgt - fill[0].held) })), t("ctp.rec6sub")]);
-  if (zero) out.push([t("ctp.rec6Zero"), t("ctp.rec6sub")]);
+  if (zero) out.push([t("ctp.rec6Zero"), t("ctp.invSub")]);   // 第 5 步已開回交易,自己去券商平 CTPro 可能再開回來:出口是改回直接送(ctpro-check6 12-20 §1-2)
   return out;
 }
 // 恢復後帳上跟目標不同(why recovered_short):頁首那句,數字每輪從帳上與寫入的口數重算(設計 12-14「恢復第 4–6 步」)
@@ -2499,15 +2499,15 @@ function trCtproLagList(rep, rows, key) {
 }
 // 不講時長(review-e3 必改 4,Wei 12-14):這句只要讓人去按〔檢查 CTPro〕;一個或好幾個商品都是同一句
 function trCtproLagText(rows) { return t("ctp.lagLine", { list: trCtproLagList(trReport(), rows, "ctp.lagItem") }); }
-// 檢查框(D1 v2 §2.5:五項;12-07 §2.4):開頭講哪幾口還沒到帳上,五項 .pres-todo,最後手動平倉提醒;只有〔關閉〕
+// 檢查框(D1 v2 §2.5;12-07 §2.4;第 6 項 CTPro 庫存 12-20):開頭講哪幾口還沒到帳上,六項 .pres-todo,最後手動平倉提醒;只有〔關閉〕
 function trCtproCheckBox(opener) {
   const rep = TR_BAGS.local.st && TR_BAGS.local.st.report, rows = trCtproLagRows(rep);
   if (!rows.length) return;
   const rt = trCtpRoute(rep) || {}, dir = typeof rt.folder === "string" ? rt.folder : "";
-  const lines = [t("ctp.chkLead", { list: trCtproLagList(rep, rows, "ctp.chkItem") })];   // 好幾個商品也只講一次「看這五項」(review-e3 必改 7)
+  const lines = [t("ctp.chkLead", { list: trCtproLagList(rep, rows, "ctp.chkItem") })];   // 好幾個商品也只講一次「看這六項」(review-e3 必改 7)
   const files = trCtproList(rows.map((e) => "Blave_" + e.symbol));
   const extra = document.createDocumentFragment();
-  extra.appendChild(caplTodo([[t("ctp.chk1")], [t("ctp.chk2")], [t("ctp.chk3")], [t("ctp.chk4", { file: files })], [t("ctp.chk5", { dir })]]));
+  extra.appendChild(caplTodo([[t("ctp.chk1")], [t("ctp.chk2")], [t("ctp.chk3")], [t("ctp.chk4", { file: files })], [t("ctp.chk5", { dir })], [t("ctp.chk6"), t("ctp.chk6sub")]]));
   extra.appendChild(trEl("p", "cf-note", t("ctp.chkManual")));
   confirmBox({ title: t("ctp.checkBtn"), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
@@ -2766,7 +2766,7 @@ function trCtpCells(sym, d, tc, dc, waitMarked) {
 }
 // ── 改回 Blave 直接送單(m-back／m-back-block):runtime 先核對帳本等於帳上才關路徑 ──
 function trCtpBack(opener, code, rows) {
-  const venue = trVenueLabel(trVenueId(), true);
+  const venue = trVenueLabel(trCtpLive(trReport()), true);   // CTPro 路徑那家;trVenueId() 是排序第一家,同綁模擬或加密交易所時會寫錯家(稽核 ctpro-check6 B1)
   const bad = code === "MISMATCH" && Array.isArray(rows) ? rows.filter((x) => x.book !== x.held) : [];
   const lines = code === "MISMATCH" ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).concat([t("ctp.backBlockDo", { venue })])
     : code ? [trCtpErrText(code)] : [t("ctp.back1"), t("ctp.back2")];
@@ -4083,16 +4083,17 @@ function trPaintCtpClose(on) {
   c.textContent = t("ctp.closeTitle");
 }
 // 確認框:真錢、〔取消〕＋ danger〔關閉部位〕(主鈕藏起來,.ctp-dir),焦點停在〔取消〕;①口數照部位表帳上那欄 ②CTPro 要在交易進行中才會平(第 0 關)
+// 叫人按「清」的句子(close2,回報的沒平 closeLag、收盤 closeShut)後面接 invSubClose:CTPro 的「庫存」不對就別按、自己到券商平(ctpro-check6 12-20 §1-2;closeShut Wei 12-21)
 function trCtpCloseAsk(opener, err, resumed, done) {
   const r = trReport() || {}, venue = trCtpLive(r), roots = trCtpCloseRoots(r);
   // 等的時候下單恢復了(RESUMED):再按只會被擋(要暫停),框裡只留那句與〔關閉〕;出口是暫停框的〔暫停並關閉部位〕(設計 closeResumed 12-14)
   if (resumed) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: [t("ctp.closeResumed")], ok: t("set.close"), single: true, onOk: () => {} }); return; }
   if (!venue || !roots.length) return;
-  const held = trCtpHeldText(r, venue, roots);
+  const held = trCtpHeldText(r, venue, roots), inv = t("ctp.invSubClose", { venue: trVenueLabel(venue, true) });
   // 回報是沒平(closeLag)或收盤(closeShut):檔案已經是 0,再按不會有事——只留 ① 與回報句、鈕只剩〔關閉〕(R11 最終 必改 2);
   // 沒收到結果(closeAck)與被擋的那幾種照舊留〔關閉部位〕(再寫一次 0、擋下的解了能再按)
-  if (done) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: (held ? [t("ctp.close1", { rows: held })] : []).concat([err]), ok: t("set.close"), single: true, onOk: () => {} }); return; }
-  const lines = (held ? [t("ctp.close1", { rows: held })] : []).concat([t("ctp.close2")]).concat(err ? [err] : []);
+  if (done) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: (held ? [t("ctp.close1", { rows: held })] : []).concat([err, inv]), ok: t("set.close"), single: true, onOk: () => {} }); return; }
+  const lines = (held ? [t("ctp.close1", { rows: held })] : []).concat([t("ctp.close2"), inv]).concat(err ? [err] : []);
   confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines, extra: trEl("span", "ctp-dir"),
     ok: t("ctp.closeTitle"), onOk: () => {}, stay: true,
     alt: { label: t("ctp.closeTitle"), danger: true, stay: true, onOk: () => trCtpCloseRun(opener, roots) } });

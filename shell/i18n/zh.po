@@ -2477,6 +2477,14 @@ msgstr "群組那一列是 0 不代表平掉了，以帳上為準。到 CTPro �
 msgid "ctp.rec6sub"
 msgstr "沒對上，就到設定 › 送單改回 Blave 直接送"
 
+# 叫人按「清」的平倉句副行:CTPro 的「庫存」不對就別按,自己到券商平(ctp.close2、ctp.closeLag、ctp.closeShut 之後;設計 ctpro-check6 12-20 §1-2,closeShut Wei 12-21)
+msgid "ctp.invSubClose"
+msgstr "「庫存」跟帳上不一樣就別按，到{venue}自己平掉。"
+
+# 恢復步驟目標 0(ctp.rec6Zero)的副行:「庫存」不對就別按,改回直接送(設計 ctpro-check6 12-20 §1-2)
+msgid "ctp.invSub"
+msgstr "「庫存」跟帳上不一樣就別按，到設定 › 送單改回 Blave 直接送"
+
 # ctp.rec6／rec6N 的第一句(補／清 12-14 定稿)
 msgid "ctp.rec6Lead"
 msgstr "群組那一列等於目標不代表成交，以帳上為準。"
@@ -2497,13 +2505,13 @@ msgstr "帳上跟目標不一樣"
 msgid "ctp.evShort"
 msgstr "CTPro 恢復後{prod}帳上跟目標不同"
 
-# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿)
+# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口。到 CTPro 帳戶區那一列按「補」。"
+msgstr "帳上 {held} 口，目標 {tgt} 口。CTPro 帳戶區的「庫存」跟帳上一樣，才在那一列按「補」。"
 
-# 事件列附註:目標是 0(補／清 12-14 定稿)
+# 事件列附註:目標是 0(補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNoteZero"
-msgstr "帳上 {held} 口，目標 0 口。到 CTPro 帳戶區那一列按「清」（清倉欄）。"
+msgstr "帳上 {held} 口，目標 0 口。CTPro 帳戶區的「庫存」跟帳上一樣，才在那一列按「清」（清倉欄）。"
 
 # 總覽事件列:CTPro 模式下暫停的附註(12-07 事件表;取代 tr.ov.evHaltNote 的「平倉與停損停利照常執行」)
 msgid "ctp.evHaltNote"
@@ -2575,7 +2583,7 @@ msgstr "{venue}沒有券商端停損單，Blave 停著時沒有出場。"
 
 # 頁首原因行:CTPro 模式暫停中(12-07 tr.haltCtpro)
 msgid "ctp.halt"
-msgstr "Blave 不再改口數，CTPro 會守住最後的口數，到期前也會轉倉。要完全停，請在 CTPro 關掉「交易進行中」。"
+msgstr "Blave 不再改口數，CTPro 會守住最後的口數，到期前也會換倉。要完全停，請在 CTPro 關掉「交易進行中」。"
 
 # 頁首原因行:CTPro 模式 Blave 重開過(12-07 tr.restartCtpro)
 msgid "ctp.restart"
@@ -2591,7 +2599,7 @@ msgstr "口數檔被別的程式改過，Blave 已暫停。先到 CTPro 關掉�
 
 # 暫停框 ①(CTPro 模式;12-07 tr.stopCt1)
 msgid "ctp.stop1"
-msgstr "暫停後 Blave 不再改口數，CTPro 會守住最後的口數，到期前也會轉倉。"
+msgstr "暫停後 Blave 不再改口數，CTPro 會守住最後的口數，到期前也會換倉。"
 
 # 暫停框 ②(CTPro 模式;12-07 tr.stopCt2)
 msgid "ctp.stop2"
@@ -2611,7 +2619,7 @@ msgstr "檢查 CTPro"
 
 # 檢查框開頭;list = ctp.chkItem 用 trCtproList 串(review-e3 D 定稿)
 msgid "ctp.chkLead"
-msgstr "{list}還沒到帳上。到 CTPro 看這五項："
+msgstr "{list}還沒到帳上。到 CTPro 看這六項："
 
 # 檢查框第 1 項(D1 v2 ct.chk.1)
 msgid "ctp.chk1"
@@ -2632,6 +2640,14 @@ msgstr "{file} 有策略群組，倍數 1"
 # 檢查框第 5 項(12-07 ct.chk.4)
 msgid "ctp.chk5"
 msgstr "「策略」頁的資料夾是 {dir}"
+
+# 檢查框第 6 項(CTPro 庫存讀錯時前五項都會是對的;稽核 ctpro-check-words-2026-12-19,Wei 裁 A)
+msgid "ctp.chk6"
+msgstr "帳戶區的「庫存」跟帳上一樣"
+
+# 第 6 項的副行:對不上時的出口(同 ctp.rec6sub)
+msgid "ctp.chk6sub"
+msgstr "對不上就別按「補」或「清」，到設定 › 送單改回 Blave 直接送"
 
 # 檢查框最後一行(.cf-note;設計 12-14:檢查框裡照留)
 msgid "ctp.chkManual"
@@ -2711,7 +2727,7 @@ msgstr "{prod} {n} 口"
 
 # 帳戶對不上那一行:先關 CTPro 那句之後的短版底句(review-e3〈可以〉)
 msgid "ctp.haltShort"
-msgstr "Blave 不再改口數，CTPro 會守住最後的口數，到期前也會轉倉。"
+msgstr "Blave 不再改口數，CTPro 會守住最後的口數，到期前也會換倉。"
 
 # 頁首原因行:CTPro 模式 Blave 重開過、沒有策略設金額(review-e3 E)
 msgid "ctp.restartZ"
@@ -3045,9 +3061,9 @@ msgstr "改回直接送單"
 msgid "ctp.backBlock"
 msgstr "{prod} Blave 記 {a} 口，帳上 {b} 口，對上才能改回。"
 
-# 切回被擋:出路
+# 切回被擋:出路(「送到帳上」不寫「補上」,免得跟別按的「補」同字;ctpro-check6 12-20)
 msgid "ctp.backBlockDo"
-msgstr "等 CTPro 補上，或到{venue}處理後再檢查。"
+msgstr "等 CTPro 送到帳上，或到{venue}處理後再檢查。"
 
 # 部位表目標格的 tooltip(CTPro 模式)
 msgid "ctp.tgtTip"
