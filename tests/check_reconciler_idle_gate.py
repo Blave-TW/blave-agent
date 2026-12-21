@@ -19,6 +19,13 @@ broker's login still cached) must idle even when the manifest is missing or
 corrupt — .env alone decides then, and the keys are gone. The "stale manifest
 lists sinopac, keys wiped" row is that survivor.
 
+An account's process (BLAVE_ACCOUNT, one reconciler per exchange account) sees its own keys
+under the venue's standard names (lib.accounts.account_env: binance__a3 → BINANCE_*), while the
+manifest lists the account id. Its own id must be listed and then binds its venue — the same
+rule as venue_wiring.official_venues; the legacy account's entry does not bind it. Before
+2026-12-21 the gate intersected {binance} with {binance__a3}: a scoped account idled forever
+unless the legacy account sat on the same venue.
+
 Run: cd blave-agent && python3 tests/check_reconciler_idle_gate.py
 """
 import json, os, sys, tempfile
@@ -40,6 +47,11 @@ ENV = {
     "lone":      "SINOPAC_API_KEY=x\n",
 }
 ENV["capital+bybit"] = ENV["capital"] + ENV["bybit"]
+ENV["binance+a3"] = ENV["binance"] + "BINANCE__A3_API_KEY=x3\nBINANCE__A3_SECRET_KEY=y3\n"
+ENV["binance+a4"] = ENV["binance+a3"] + "BINANCE__A4_API_KEY=x4\nBINANCE__A4_SECRET_KEY=y4\n"
+ENV["binance+bybit_a2"] = ENV["binance"] + "BYBIT__A2_API_KEY=x2\nBYBIT__A2_SECRET_KEY=y2\n"
+ENV["sinopac+binance_a3"] = ENV["sinopac"] + "BINANCE__A3_API_KEY=x3\nBINANCE__A3_SECRET_KEY=y3\n"
+ENV["sinopac+binance_a2"] = ENV["sinopac"] + "BINANCE__A2_API_KEY=x2\nBINANCE__A2_SECRET_KEY=y2\n"
 
 CASES = [
     # (manifest, .env, expected, why)
@@ -61,6 +73,21 @@ CASES = [
     ({"ids": "bybit"},              "bybit",         True,  "non-list ids, keys"),
     (None,                          None,            False, "no .env at all"),
 ]
+_MA = {"ids": ["binance", "binance__a3"]}
+CASES = [(None,) + c for c in CASES] + [
+    # (BLAVE_ACCOUNT, manifest, .env, expected, why)
+    ("binance__a3", {"ids": ["sinopac", "binance__a3"]}, "sinopac+binance_a3", True,
+     "scoped account beside a sinopac legacy account MUST NOT idle"),
+    ("binance__a3", _MA,                                "binance+a3",         True,  "scoped account, legacy on the same venue"),
+    ("binance",     _MA,                                "binance+a3",         True,  "legacy account of a multi-account machine"),
+    ("binance__a4", _MA,                                "binance+a4",         False, "scoped account not in the manifest"),
+    ("binance__a3", {"ids": ["binance"]},               "binance+a3",         False,
+     "only the legacy account listed: its entry does not bind binance__a3"),
+    ("binance__a3", _MA,                                "binance",            False, "scoped account listed, its keys gone"),
+    ("bybit__a2",   {"ids": ["binance", "bybit__a2"]},  "binance+bybit_a2",   True,  "scoped account on another venue"),
+    ("sinopac",     {"ids": ["sinopac", "binance__a2"]}, "sinopac+binance_a2", True,  "sinopac legacy account beside a scoped one"),
+    ("binance__a3", None,                               "binance+a3",         True,  "scoped account, no manifest: .env alone"),
+]
 
 fails = 0
 cwd = os.getcwd()
@@ -68,7 +95,11 @@ with tempfile.TemporaryDirectory() as tmp:
     os.makedirs(os.path.join(tmp, "manager"))
     os.chdir(tmp)  # manifest and .env both resolve relative to cwd (the workspace)
     try:
-        for doc, env, expected, why in CASES:
+        for account, doc, env, expected, why in CASES:
+            if account:
+                os.environ["BLAVE_ACCOUNT"] = account
+            else:
+                os.environ.pop("BLAVE_ACCOUNT", None)
             path = "manager/credentials.ui.json"
             for p in (path, ".env"):
                 if os.path.exists(p):
@@ -82,8 +113,9 @@ with tempfile.TemporaryDirectory() as tmp:
             got = rec._venue_bound()
             ok = got is expected
             fails += not ok
-            print(f"{'ok  ' if ok else 'FAIL'} {'reconcile' if expected else 'idle     '}  {why}"
-                  + ("" if ok else f"  → got {got}"))
+            print(f"{'ok  ' if ok else 'FAIL'} {'reconcile' if expected else 'idle     '}  "
+                  + (f"[{account}] " if account else "") + why + ("" if ok else f"  → got {got}"))
+        os.environ.pop("BLAVE_ACCOUNT", None)
         real = rec._env_venue_ids
         rec._env_venue_ids = lambda: 1 / 0
         with open(".env", "w") as f:

@@ -272,6 +272,10 @@ def _venue_bound():
     try:
         from lib.venue_wiring import _ui_bound_ids
         ids = _ui_bound_ids()
+        account = os.environ.get("BLAVE_ACCOUNT")
+        if ids is not None and account:
+            # an account's .env view names its keys by the venue (binance__a3 → BINANCE_*): same rule as official_venues
+            ids = {venue_of(account)} if account in ids else set()
         env = _env_venue_ids()
         return bool(env if ids is None else env & ids)
     except Exception as e:
