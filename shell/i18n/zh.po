@@ -15938,9 +15938,9 @@ msgstr "有些帳戶在雲端主機上跑不了，它們不下單，平倉與停
 msgid "ctp.multiAcctUnread"
 msgstr "帳戶清單還沒讀到，先不能交給 CTPro。"
 
-# 送單選單:還沒開 CTPro 的券商(lib/ctpro_route.OPEN 以外;Wei 12-21 永豐等 T3、T5–T8、T13 測完),「交給 CTPro…」停用、接這句;草稿待設計師定稿
+# 送單選單:還沒開 CTPro 的券商(lib/ctpro_route.OPEN 以外;Wei 12-21 永豐等 T3、T5–T8、T13 測完),「交給 CTPro…」停用、接這句;設計師 12-21 定稿
 msgid "ctp.notOpen"
-msgstr "{venue}的 CTPro 送單還在測試，先由 Blave 直接送。"
+msgstr "{venue}的 CTPro 送單還在測試，還沒開放。"
 
 # 多帳戶 F 第二刀:帳戶名稱欄的標籤(清單就地改名、新增框);草稿待設計師定稿
 msgid "macct.name"

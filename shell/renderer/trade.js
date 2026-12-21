@@ -145,7 +145,7 @@ const TR_TW_NOTICE = { clock_skew_hold: "tr.ov.evClockHold", tw_entry_hold: "tr.
 /* CTPro 送單(只在 Windows 電腦版;lib/ctpro_route)。= main.js CTPRO_BROKERS(tests/check_shell_ctpro.js 釘兩處相同);
    空 = 全關:CTPro 的頁首句、停用框、事件列一律不出,畫面跟沒有這段時一樣。過了實測的券商才列進來 */
 const CTPRO_BROKERS = ["capital", "president"];
-/* 畫在設定 › 送單、還沒開的券商:「交給 CTPro…」停用、接 ctp.notOpen(Wei 12-21:永豐等 T3、T5–T8、T13 測完;= lib/ctpro_route.OPEN 以外那家)。
+/* 畫在設定 › 送單、還沒開的券商:「交給 CTPro…」停用、接 ctp.notOpen(設計師定稿;Wei 12-21:永豐等 T3、T5–T8、T13 測完;= lib/ctpro_route.OPEN 以外那家)。
    已經走 CTPro 的(ctpro-test)照 trCtpVisible 畫,能改回直接送 */
 const CTPRO_LATER = ["sinopac"];
 const trCtpLater = (r, venue) => CTPRO_LATER.indexOf(venue) >= 0 && !trCtpVisible(r, venue) && trCtpLibReady(r);
@@ -2861,7 +2861,8 @@ function trCtproSection(box, r, id) {
   [["d", t("ctp.routeDirect")], ["c", t(on ? "ctp.routeCt" : "ctp.routeCtPick")]].forEach(([v, s]) => { const o = trEl("option", "", s); o.value = v; sel.appendChild(o); });
   sel.value = on ? "c" : "d";
   // 同券商兩個帳戶(或讀不到清單):「交給 CTPro…」停用、原因句接在選單下(還沒設定時才擋;已經設定好的照舊能切回 Blave 直接送)
-  const ma = !on ? trCtpMulti(r, id) : null;
+  // 券商還沒開放(later)時只講那一句,不再疊多帳戶那句
+  const ma = !on && !later ? trCtpMulti(r, id) : null;
   if (ma) { sel.querySelector('option[value="c"]').disabled = true; sel.setAttribute("aria-describedby", "tr-ctp-ma"); }
   w.appendChild(sel); row.appendChild(w); box.appendChild(row);
   if (ma) { const p = trEl("p", "pf-note", t(ma === "multi" ? "ctp.multiAcct" : "ctp.multiAcctUnread", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-ma"; box.appendChild(p); }

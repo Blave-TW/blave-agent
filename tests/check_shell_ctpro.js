@@ -807,11 +807,12 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
         n.querySelector = (q) => n.kids.find((k) => k.tag === "option" && q === 'option[value="' + k.value + '"]') || null; if (tag === "select") sels.push(n); return n; };
       vm.runInContext(/const trCtpPaused = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("const trCtpWhyNot = () => {").replace(/^const /, "var ")
         + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(")
-        + "\n" + /const TR_ACCT_ID_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("function trMulti(") + "\n" + /function trAcctVenue\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtpMulti(")
+        + "\n" + /const TR_ACCT_SCOPED_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + /const TR_ACCT_ID_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("function trMulti(") + "\n" + /function trAcctVenue\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtpMulti(")
         + "\nthis.sec = trCtproSection;", c);
       c.sec(box, rep, venue);
       const sel = sels[0], opt = sel ? sel.querySelector('option[value="c"]') : null, note = box.kids.find((k) => k.id === "tr-ctp-later");
-      return { shown: !!sel, off: !!(opt && opt.disabled), desc: sel ? sel.attrs["aria-describedby"] || null : null, note: note ? note.text : null };
+      return { shown: !!sel, off: !!(opt && opt.disabled), desc: sel ? sel.attrs["aria-describedby"] || null : null, note: note ? note.text : null,
+        notes: box.kids.filter((k) => k.tag === "p").map((k) => k.id) };
     };
     const brk = ["capital", "president"], sp = (cl) => ({ venues: { sinopac: {} }, halt: { halted: true }, ctpro_local: Object.assign({ lib_ready: true, route: null, can_route: true }, cl || {}) });
     let d = draw(sp(), "sinopac", brk);
@@ -825,6 +826,11 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
     ok("6 永豐沒開、不是 Windows:不出", !d.shown, d);
     d = draw(sp({ route: { venue: "sinopac", on: true, folder: "C:\\x" } }), "sinopac", brk);
     ok("6 永豐已經走 CTPro(ctpro-test):照常畫、不停用、沒有 notOpen(能改回直接送)", d.shown && !d.off && d.note === null, d);
+    d = draw(Object.assign(sp(), { trade_accounts: [{ id: "sinopac" }, { id: "sinopac__a2" }] }), "sinopac", brk);
+    ok("6 永豐沒開又有兩個永豐帳戶:只出 notOpen 一句(不疊 multiAcct),aria-describedby 指它",
+      d.shown && d.off && d.desc === "tr-ctp-later" && J(d.notes) === J(["tr-ctp-later"]), d);
+    d = draw(Object.assign(sp(), { venues: { president: {} }, trade_accounts: [{ id: "president" }, { id: "president__a2" }] }), "president", brk);
+    ok("6 統一兩個帳戶(開放的券商):照舊只出 multiAcct", d.shown && d.off && d.desc === "tr-ctp-ma" && J(d.notes) === J(["tr-ctp-ma"]), d);
     d = draw(Object.assign(sp(), { venues: { president: {} } }), "president", brk);
     ok("6 統一在開關裡:不停用、沒有 notOpen", d.shown && !d.off && d.note === null, d); }
   ok("6 設定框:第 4 步才能按〔開始交給 CTPro〕(aria-disabled + title 先完成前三步);第 5 步換〔關閉〕〔啟動下單〕",

@@ -131,7 +131,7 @@ ok("trCtpMulti:同券商兩個帳戶 = multi;多帳戶但沒帶清單 = unread;�
   && trCtpMulti({ config: { allocations: { s: { capital: 1 } } } }, "capital") === "unread" && trCtpMulti({ venues: {} }, "capital") === null);
 const ctp = cutF(src, "trCtproSection");
 ok("CTPro 送單選單:還沒設定時同券商兩個帳戶(或讀不到清單)「交給 CTPro…」停用、原因句掛 aria-describedby;已經設定好的不擋",
-  /const ma = !on \? trCtpMulti\(r, id\) : null;/.test(ctp) && /sel\.querySelector\('option\[value="c"\]'\)\.disabled = true; sel\.setAttribute\("aria-describedby", "tr-ctp-ma"\);/.test(ctp)
+  /const ma = !on && !later \? trCtpMulti\(r, id\) : null;/.test(ctp) && /sel\.querySelector\('option\[value="c"\]'\)\.disabled = true; sel\.setAttribute\("aria-describedby", "tr-ctp-ma"\);/.test(ctp)
   && /t\(ma === "multi" \? "ctp\.multiAcct" : "ctp\.multiAcctUnread", \{ venue: trVenueLabel\(id, true\) \}\)\); p\.id = "tr-ctp-ma";/.test(ctp));
 
 // ── 設定 › 帳戶清單 ──

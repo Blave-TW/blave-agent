@@ -15834,9 +15834,9 @@ msgstr "Some accounts can’t run on the cloud machine. They aren’t trading, a
 msgid "ctp.multiAcctUnread"
 msgstr "The account list hasn’t loaded yet, so CTPro can’t be chosen."
 
-# 送單選單:還沒開 CTPro 的券商(lib/ctpro_route.OPEN 以外;Wei 12-21 永豐等 T3、T5–T8、T13 測完),「交給 CTPro…」停用、接這句;草稿待設計師定稿
+# 送單選單:還沒開 CTPro 的券商(lib/ctpro_route.OPEN 以外;Wei 12-21 永豐等 T3、T5–T8、T13 測完),「交給 CTPro…」停用、接這句;設計師 12-21 定稿
 msgid "ctp.notOpen"
-msgstr "CTPro for {venue} is still being tested. Blave sends its orders for now."
+msgstr "CTPro for {venue} is still in testing and not open yet."
 
 # 多帳戶 F 第二刀:帳戶名稱欄的標籤(清單就地改名、新增框);草稿待設計師定稿
 msgid "macct.name"
