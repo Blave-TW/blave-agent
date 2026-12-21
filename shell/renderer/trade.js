@@ -2965,8 +2965,8 @@ function trCtpErrText(code) {
   if (code === "NOT_WRITTEN") return t("ctp.notWritten");
   if (code === "LIB_OUTDATED") return t("ctp.libOld");
   if (code === "NO_BOOK") return t("ctp.noBook");
-  if (code === "MULTI_ACCOUNT") return t("ctp.multiAcct", { venue });
-  if (code === "NOT_OPEN") return t("ctp.notOpen", { venue });   // 還沒開 CTPro 的券商(lib／runtime OPEN;Wei 12-21 永豐後開)   // 這台有同券商第二個帳戶:CTPro 只登入一個(Wei 12-18)
+  if (code === "MULTI_ACCOUNT") return t("ctp.multiAcct", { venue });   // 這台有同券商第二個帳戶:CTPro 只登入一個(Wei 12-18)
+  if (code === "NOT_OPEN") return t("ctp.notOpen", { venue });   // 還沒開 CTPro 的券商(lib／runtime OPEN;Wei 12-21 永豐後開)
   if (code === "FILE_STUCK") return t("ctp.stuck", { files: (CTP.stuck || []).join(t("ctp.listSep")) || "Blave_*.txt" });
   return t("ctp.stepFail");
 }
