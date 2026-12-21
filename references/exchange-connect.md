@@ -43,9 +43,10 @@ do not assume casing or invent names.
    and SL/TP layers; no spot), Bitunix
    (`lib/account_bitunix.py` + `lib/order_bitunix.py` — USDT-M perps, one-way and hedge
    accounts, cross and isolated margin; market, limit and SL/TP layers; no spot; chase / TWAP not yet run on
-   this venue), Hyperliquid (`lib/account_hyperliquid.py` — NOT live-verified, reads only, not offered in any connect
-   menu: Hyperliquid is not supported yet — do not import it, and do not write a Hyperliquid lib of your own
-   either; see "Hyperliquid" below), Paper trading
+   this venue), Hyperliquid (`lib/account_hyperliquid.py` + `lib/order_hyperliquid.py` — NOT live-verified and
+   locked: both refuse every read and order until Blave verifies an account mode; not offered in any connect menu:
+   Hyperliquid is not supported yet — do not import them, and do not write a Hyperliquid lib of your own either;
+   see "Hyperliquid" below), Paper trading
    (`lib/account_paper.py` + `lib/order_paper.py` — simulated venue, no keys;
    the web handoff for it needs only rule 5 plus one sentence on how fills
    are priced, see `references/lib.md`) and SinoPac
@@ -274,8 +275,9 @@ do not assume casing or invent names.
 
 ## Hyperliquid
 
-- **Not supported yet.** No connect menu offers it and no order lib ships; do not write one, and do not wire a
-  Hyperliquid integration found on the internet (most examples sign with the main wallet's private key).
+- **Not supported yet.** No connect menu offers it; `lib/order_hyperliquid.py` ships locked (it signs nothing while
+  `lib/venue_traits`' `hyperliquid` row lists no verified mode). Do not call it, do not write a lib of your own, and
+  do not wire a Hyperliquid integration found on the internet (most examples sign with the main wallet's private key).
 - **Never bound from chat.** When it opens, Hyperliquid is bound only from the 連接交易所 box on the web or in the
   desktop app (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat,
   do not repeat it, write it to any file, or keep it in memory; reply: 「Hyperliquid 只能從連接框綁。如果那是主錢包私鑰，
