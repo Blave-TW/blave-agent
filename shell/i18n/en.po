@@ -15803,7 +15803,7 @@ msgstr "Your other accounts may not trade, and their exits and stops may not run
 msgid "macct.amr.venue"
 msgstr "Some accounts can’t run on this computer. They aren’t trading, and their exits and stops won’t run. Disconnect them in Settings."
 
-# 雲端視角的 accounts_runtime_missing 說明(程式稽核 r3 P3;出口照 canon notifications 與 api notify:runtime／venue 只能找我們,unset 先更新雲端主機)
+# 雲端視角的 accounts_runtime_missing 說明(程式稽核 r3 P3;出口:runtime 只能找我們、unset 先更新雲端主機、venue 到設定解除連接(設計稽核 r4))
 msgid "macct.amr.runtimeC"
 msgstr "Your other accounts aren’t trading, and their exits and stops won’t run. Contact us to fix it."
 
@@ -15811,7 +15811,7 @@ msgid "macct.amr.unsetC"
 msgstr "Your other accounts may not trade, and their exits and stops may not run. Update the cloud machine, and contact us if it keeps happening."
 
 msgid "macct.amr.venueC"
-msgstr "Some accounts can’t run on the cloud machine. They aren’t trading, and their exits and stops won’t run. Contact us to fix it."
+msgstr "Some accounts can’t run on the cloud machine. They aren’t trading, and their exits and stops won’t run. Disconnect them in Settings."
 
 # 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
 msgid "ctp.multiAcctUnread"

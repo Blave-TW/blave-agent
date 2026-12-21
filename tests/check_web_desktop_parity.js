@@ -1638,8 +1638,7 @@ for (const lang of ["zh", "en"]) {
     ["macct.dupName", "pfAcctDupName"], ["macct.dupNameC", "pfAcctDupName"], ["macct.ubX0", "pfAcctUbX0"]];                   // 改名撞名(兩個視角各一句)、解除框(兩個視角共用一句)
   const ACCT_REFUSE_DESK_ONLY = ["UPDATE_WORKSPACE", "INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED"];   // 本機金鑰閘與舊 workspace lib(網頁的新增走雲端連接框,不經這張表)
   const ACCT_REFUSE_DESK_ONLY_C = ["UPDATE_WORKSPACE"];   // 雲端主機的程式太舊 → 更新雲端主機(網頁的 _rej_update_app 講頁面太舊,沒有對應句)
-  const PC = "本機視角:機器就是這台電腦", CL = "雲端視角 A 案:電腦版的「這台」會被讀成這台電腦,寫「雲端主機」", POLL = "電腦版自己輪詢,沒有頁面可重新整理",
-    X0 = "確認框內文不帶 {where},兩個視角同一句(copy #4 雙視角)";
+  const PC = "本機視角:機器就是這台電腦", CL = "雲端視角 A 案:電腦版的「這台」會被讀成這台電腦,寫「雲端主機」", POLL = "電腦版自己輪詢,沒有頁面可重新整理";   // ubX0 兩邊已同一句(網頁 025 輪),不登記
   const ACCT_REFUSE_SUB = {
     "zh:macct.rej.unavailable": [["這台主機", "這台電腦", PC]],
     "zh:macct.rej.limit": [["這台", "這台電腦", PC]],
@@ -1679,8 +1678,6 @@ for (const lang of ["zh", "en"]) {
     "en:macct.rej.restartC": [["The machine", "The cloud machine", CL]],
     "en:macct.rej.oneC": [["This machine already has a {venue} account", "The cloud machine already has an account on {venue}", CL + ";en 冠詞(設計稽核 r3 R3)"]],
     "en:macct.rej.osC": [["this machine's", "the cloud machine's", CL]],
-    "zh:macct.ubX0": [["會從主機移除", "會被移除", X0]],
-    "en:macct.ubX0": [["is removed from the machine", "will be removed", X0]],
   };
   const deskSrc = desk, keyMapOf = (name) => (0, eval)("(" + ((new RegExp("const " + name + " = (\\{[\\s\\S]*?\\});").exec(deskSrc) || [, "{}"])[1]) + ")");
   const dKeyMap = keyMapOf("TR_ACCT_REFUSE_KEY"), dKeyMapC = keyMapOf("TR_ACCT_REFUSE_KEY_C");
@@ -1731,6 +1728,15 @@ for (const lang of ["zh", "en"]) {
   ok("多帳戶(設計稽核 M9／程式稽核 r2 N5):帳戶類拒收句兩個視角一碼一句同網頁 pfAcctRefuse(zh／en;只放過撇號,其餘 " + Object.keys(ACCT_REFUSE_SUB).length + " 句逐句登記;雲端句不講這台電腦;電腦版獨有本機 "
     + ACCT_REFUSE_DESK_ONLY.length + "／雲端 " + ACCT_REFUSE_DESK_ONLY_C.length + " 碼)",
     codes.length === 19 && Object.keys(dKeyMapC).length === 10 && !bad.length && Object.keys(ACCT_REFUSE_PAIRS).every((c) => codes.includes(c)) && Object.keys(ACCT_REFUSE_PAIRS_C).every((c) => c in dKeyMapC), bad.join(" | ")); }
+
+/* 設計稽核 r3 R1:整機暫停、部分帳戶 holds_all 時頁首那句——電腦版 macct.head.pausedSome／N 是一整句,網頁拆成狀態詞 workspace_pf_halted ＋「 · 」＋後半句,zh／en 逐字同 */
+{ const poR = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
+  const bad = [];
+  ["zh", "en"].forEach((l) => { const D = poR(path.join(__dirname, "..", "shell", "i18n", l + ".po")), W = poR(path.join(webDir, "app", "translations", l, "LC_MESSAGES", "messages.po"));
+    [["macct.head.pausedSome", "workspace_acct_head_paused_some"], ["macct.head.pausedSomeN", "workspace_acct_head_paused_some_n"]].forEach(([d, w]) => {
+      const want = W.workspace_pf_halted && W[w] ? W.workspace_pf_halted + " · " + W[w] : null;
+      if (!D[d] || D[d] !== want) bad.push(l + " " + d + "=" + JSON.stringify(D[d]) + " vs " + JSON.stringify(want)); }); });
+  ok("整機暫停、部分帳戶連平倉停損也停:電腦版 pausedSome／N = 網頁 workspace_pf_halted · workspace_acct_head_paused_some／_n(zh／en)", !bad.length, bad.join(" | ")); }
 
 /* 多帳戶暫停框的字(canon confirm-modal › 暫停框(多帳戶主機)):帳戶範圍拆兩段＋整機「所有帳戶的部位」那句,zh 逐字同網頁。
    en:macct.stopNamed、macct.stopAllSelf2 照電腦版 tr.stopChoice／tr.stopChoiceSelf 的句型(電腦版整機那組的 en 本來就跟網頁不同),登記成 en 偏離 */

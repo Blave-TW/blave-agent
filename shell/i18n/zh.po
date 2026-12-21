@@ -15907,7 +15907,7 @@ msgstr "其他帳戶可能不下單，平倉與停損也可能不執行。更新
 msgid "macct.amr.venue"
 msgstr "有些帳戶這台電腦跑不了，它們不下單，平倉與停損也不執行。到設定解除連接它們。"
 
-# 雲端視角的 accounts_runtime_missing 說明(程式稽核 r3 P3;出口照 canon notifications 與 api notify:runtime／venue 只能找我們,unset 先更新雲端主機)
+# 雲端視角的 accounts_runtime_missing 說明(程式稽核 r3 P3;出口:runtime 只能找我們、unset 先更新雲端主機、venue 到設定解除連接(設計稽核 r4))
 msgid "macct.amr.runtimeC"
 msgstr "其他帳戶不下單，平倉與停損也不執行。聯絡我們處理。"
 
@@ -15915,7 +15915,7 @@ msgid "macct.amr.unsetC"
 msgstr "其他帳戶可能不下單，平倉與停損也可能不執行。更新雲端主機，還是一樣就聯絡我們。"
 
 msgid "macct.amr.venueC"
-msgstr "有些帳戶雲端主機跑不了，它們不下單，平倉與停損也不執行。聯絡我們處理。"
+msgstr "有些帳戶在雲端主機上跑不了，它們不下單，平倉與停損也不執行。到設定解除連接它們。"
 
 # 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
 msgid "ctp.multiAcctUnread"

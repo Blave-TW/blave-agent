@@ -433,7 +433,13 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   ok("設計稽核 r3 R1:整機暫停＋一個帳戶 holds_all → 點名它(pausedSome)、兩個寫數(pausedSomeN),不講「平倉停損照常」;trExitsRun false;頂列選了那個帳戶 → 已暫停，停損也不執行;選別的照點名;都沒有 holds_all 照舊 pausedKeep",
     trExitsRun(one) === false && trHeadSimple(one, null).text === 'macct.head.pausedSome{"name":"幣安"}' && trHeadSimple(two, null).text === 'macct.head.pausedSomeN{"n":2}'
     && trHeadSimple(one, null, scopeHeld).text === "tr.head.pausedAll" && trHeadSimple(one, null, scopeOk).text === 'macct.head.pausedSome{"name":"幣安"}'
-    && trHeadSimple(base, null).text === "tr.head.pausedKeep" && trExitsRun(base) === true, [trHeadSimple(one, null), trHeadSimple(two, null), trHeadSimple(base, null)]); }
+    && trHeadSimple(base, null).text === "tr.head.pausedKeep" && trExitsRun(base) === true, [trHeadSimple(one, null), trHeadSimple(two, null), trHeadSimple(base, null)]);
+  // 設計稽核 r4 S1:剛新增、從沒啟動過的帳戶(account_added)不算「連平倉停損也停」——沒有部位要平
+  const idle = (o) => { o.trade_accounts[2].halt = { halted: true, source: "account_added" }; return o; };
+  const oneIdle = idle(hm(["binance__a3"])), onlyIdle = idle(mk("sinopac", { halted: true, source: "web" }));
+  ok("設計稽核 r4 S1:holds_all 一個＋剛新增一個 → 點名那一個(不是「2 個帳戶」);只有剛新增的 → 照舊平倉停損照常、trExitsRun true",
+    trHeadSimple(oneIdle, null).text === 'macct.head.pausedSome{"name":"幣安"}' && trHeadSimple(onlyIdle, null).text === "tr.head.pausedKeep" && trExitsRun(onlyIdle) === true && trAcctStopsAll(onlyIdle) === false,
+    [trHeadSimple(oneIdle, null), trHeadSimple(onlyIdle, null)]); }
 // 純邏輯區的函式與常數交給 new Function 切出來的那幾支用(那些在模組作用域,new Function 看不到)
 const PURE = (() => { const blk = src.slice(a, b), o = {}; for (const m of blk.matchAll(/^(?:async )?function (\w+)\(|^const (\w+) =/gm)) { const n = m[1] || m[2]; try { o[n] = eval(n); } catch (_) { } } return o; })();
 const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.indexOf(n) < 0 && ["PAPER", "SINOPAC_LOCAL_ON", "CX_VENUES", "TR_VENUE_CCY_OTHER", "trVenueCcy", "trPaperTwOk", "trIsTwdStrat", "trSrcMarket"].indexOf(n) < 0).join(", ") + " } = G;\n";

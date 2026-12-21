@@ -398,8 +398,10 @@ function trAgentHalt(h) { return !!h && (h.source === "agent" || h.source === "d
 /* 多帳戶整機暫停時,有帳戶自己的 HALT 連平倉停損都停(holds_all):整機那句不能講「平倉停損照常」(設計稽核 r2 S7)——寧可講全停(停損敘述只能往保守說) */
 function trAcctStopsAll(r) {
   if (!r || r.__acct || !(r.halt && r.halt.halted) || typeof trMulti !== "function" || !trMulti(r)) return false;
-  return (r.trade_accounts || []).some((a) => a && a.bound !== false && a.halt && a.halt.halted === true && trHaltStopsAll(a.halt));
+  return (r.trade_accounts || []).some(trAcctHoldsAll);
 }
+// 這個帳戶自己的 HALT 連平倉停損都停:剛新增、從沒啟動過的(account_added)不算——沒有部位要平(設計稽核 r4 S1)
+function trAcctHoldsAll(a) { return !!a && a.bound !== false && !!a.halt && a.halt.halted === true && a.halt.source !== "account_added" && trHaltStopsAll(a.halt); }
 function trHaltStopsAll(h) {
   if (h && typeof h.holds_all === "boolean") return h.holds_all;
   const src = h && h.source; return !!(h && typeof src === "string" && src && TR_HALT_KEEP_EXITS.indexOf(src) < 0);
@@ -570,7 +572,7 @@ function trExitsRun(r) {
 /* 整機暫停、只有部分帳戶 holds_all 時取代「平倉停損照常」的那句(設計稽核 r3 R1):點名一個、兩個以上寫數。不是這種情況回 null */
 function trPausedSomeText(r) {
   if (!trAcctStopsAll(r) || !trRecAlive(r) || trHaltFreeze(r) || trHaltStopsAll(r.halt)) return null;
-  const held = trAcctList(r, typeof trVenueLabel === "function" ? (v) => trVenueLabel(v, true) : undefined).filter((a) => a.bound !== false && a.halt && a.halt.halted === true && trHaltStopsAll(a.halt));
+  const held = trAcctList(r, typeof trVenueLabel === "function" ? (v) => trVenueLabel(v, true) : undefined).filter(trAcctHoldsAll);
   return held.length === 1 ? t("macct.head.pausedSome", { name: held[0].name }) : t("macct.head.pausedSomeN", { n: held.length });
 }
 function trHeadSimple(r, done, scope) {
@@ -9238,7 +9240,7 @@ function trOrderErrText(sym, err, row) {
 const TR_EV_P1 = ["order_error", "order_unconfirmed", "manual_close_required", "execution_interrupted", "execution_fallback_market", "execution_stuck",
   "market_hold", "settings_unsafe", "machine_restart_stop_failed", "downtime_paused", "venue_stops_missing", "venue_login_blocked", "data_gap_exposed", "reconciler_hang_halted", "accounts_runtime_missing"];
 const TR_AMR_NOTE = { runtime: "macct.amr.runtime", unset: "macct.amr.unset", venue: "macct.amr.venue" };   // accounts_runtime_missing 的說明照 reason
-// 雲端視角那一組(程式稽核 r3 P3;出口照 canon notifications:runtime／venue 聯絡我們,unset 更新雲端主機)
+// 雲端視角那一組(程式稽核 r3 P3;出口:runtime 聯絡我們、unset 更新雲端主機、venue 到設定解除連接;設計稽核 r4)
 const TR_AMR_NOTE_C = { runtime: "macct.amr.runtimeC", unset: "macct.amr.unsetC", venue: "macct.amr.venueC" };
 const TR_EV_P2 = ["reconciler_dead", "reconciler_hang_restarted", "machine_woke", "venue_disconnected", "strategy_failed", "bar_stale", "target_stale", "dead_members", "scheduler_error",
   "venue_unbound", "market_check_off", "ui_override", "settings_rollback_failed", "report_degraded", "exchange_unreachable",
