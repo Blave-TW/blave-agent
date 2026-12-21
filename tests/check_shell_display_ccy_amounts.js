@@ -14,7 +14,7 @@ const node = (tag) => { const n = { tag, className: "", kids: [], text: "", attr
   appendChild(c) { n.kids.push(c); return c; }, append(...c) { c.forEach((x) => n.kids.push(x)); }, setAttribute(k, v) { n.attrs[k] = v; },
   get textContent() { return n.text + n.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { n.text = v; n.kids = []; } }; return n; };
 const OUTSIDE = ["trReport", "trContracts", "trVenueId", "trVenueKind", "trVenueLabel", "trVenueCcy", "trCcy", "trUnit", "trEquity", "trEl", "trFmt", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trCtPend", "trCtStored", "trRowTxf",
-  "trRowMoneyStored", "trRowMoney", "trRowTxfNew", "trQuoteMap", "trZoneOf", "trFxView", "trZoneSum", "trPaintSegs", "trTotalText", "trPaperTwOk", "trPlanTotal", "trPlanLine"];
+  "trRowMoneyStored", "trRowMoney", "trRowTxfNew", "trQuoteMap", "trZoneOf", "trFxView", "trZoneSum", "trPaintSegs", "trTotalText", "trPaperTwOk", "trPlanTotal", "trPlanLine", "trWholeEach"];
 const V = { credentials: true, pair: true, order: true, account: true };
 function world(source) {
   const ctx = vm.createContext({ console, JSON, Object, Array, String, Number, Math, Date, isFinite, Set, Map,
@@ -137,7 +137,7 @@ const plan = (venues, ex, am, extra, fx) => { C.TR_BAGS.cloud.st.cloud = fx ? { 
   ok("一段時 ≈ 才補 .approx(口數列有,純金額沒有)", /plan-tot approx/.test(cls({ txf: 2 })) && /"plan-tot"/.test(cls({ btc: 500 })), [cls({ txf: 2 }), cls({ btc: 500 })]); }
 ok("三處同一個來源:部位表底與啟動框都走 trPlanTotal(stored);配置表底走 trZoneSum 的同一支 trZoneTotals",
   /const pt = fundedN \? trPlanTotal\(stored\) : null;/.test(src) && /function trPlanLine\(stored\) \{\n  const p = trPlanTotal\(stored\);/.test(src) && /total: go \? trZoneTotals\(go, trZoneOf, mf, sort\)\.total : zt\.total/.test(src));
-ok("§7-6 換合約待對上:trPlanTotal 照送出的那一份算(check_shell_portfolio.js P1-2 實跑)", /if \(trCtPend\(\)\) stored = trBase\(\) \|\| stored;\n  const am = stored \|\| \{\}, go = trOrderAmounts\(am\)/.test(src));
+ok("§7-6 換合約待對上:trPlanTotal 照送出的那一份算(check_shell_portfolio.js P1-2 實跑)", /if \(trCtPend\(\)\) stored = trBase\(\) \|\| stored;\n(?:  [^\n]*\n){3}  const am = stored \|\| \{\}, eq = trEquity\(\);\n  const go = each \? [^\n]* : trOrderAmounts\(am\);/.test(src));
 ok("部位表底兩處「·」拿掉:左半兩欄各自一個 .f、右半合計與倍數之間沒有「·」", !/join\(" · "\)/.test(cutF(src, "poSigTable")) && !/trEl\("span", "", "·"\), trMultEl/.test(src));
 
 /* ── §5.4 優化表底:加回投入資金的幣、同幣不查匯率 ── */

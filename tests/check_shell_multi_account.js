@@ -477,6 +477,15 @@ const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.in
     ok("N6 ① 整機層沒有能下的金額:點名有金額卻下不了的那個帳戶(BTC 只分給永豐 → 還沒有永豐能下的),不落成「讀不到設定」;單帳戶照舊",
       run(onTw) === 'tr.startOffNoVenueAmt{"venue":"sp.venue"}' && run(single) === 'tr.startOffNoVenueAmt{"venue":"sp.venue"}' && run(R29({ config: { amounts: {}, allocations: { btc: { binance__a3: 0 } } } })) === "tr.cfgNull",
       [run(onTw), run(single)]); }
+  // ① 整機框的計畫句(trPlanTotal,真的跑;trZoneSum 收 go):會不會下單逐帳戶判。runtime 1.1.198 把 BTC 路由寫成永豐(原本帳戶),整機回報上判不下單、計畫句整句不見
+  { const NM = ["trPlanTotal", "trWholeEach", "trLensRun", "trReport", "trContracts", "trVenueKind", "trTwBroker", "trVenueLabel", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trCfSymsOf"];
+    const plan = (rep) => { let got = null; const TR = { st: { report: rep }, list: LIST };
+      const p = new Function("G", "TR", "trCtPend", "trEquity", "trRowMoneyStored", "trZoneSum", "SINOPAC_LOCAL_ON", "CX_VENUES", "PAPER", "trUsNoAuto", "trFxOnly", "TR_AS_SAVED", PURE_DECL(NM.concat(["trUsNoAuto", "trFxOnly"])) + NM.map((n) => cutF(src, n)).join("\n") + "\nreturn trPlanTotal;")(
+        PURE, TR, () => false, () => 300000, null, (am, eq, m, go) => { got = go; return { total: { segs: [], missing: false }, multText: "", mult: null }; }, true, { binance: { label: "Binance" }, bingx: { label: "BingX" } }, "paper", () => false, () => false, false)({ btc: 500, txf: 0 });
+      return [p.n, J(got)]; };
+    const legacy = plan(R29()), routed = plan(R29({ config: Object.assign({}, R29().config, { exchanges: { btc: "binance", txf: "sinopac" } }) }));
+    ok("N6 ① 整機框計畫句:BTC 只分給 binance__a3 → 會下 1 支、500(runtime 路由寫永豐或寫 binance 都一樣;原本整機回報上判成 0 支)",
+      legacy[0] === 1 && legacy[1] === J({ btc: 500, txf: 0 }) && routed[0] === 1 && routed[1] === J({ btc: 500, txf: 0 }), [legacy, routed]); }
   // 呼叫點接線:策略組合那一串改看 trPoVenue／trPoUnit／trPoEquity,不再直接讀 trVenueId／trUnit／trEquity
   const psrc = fs.readFileSync(path.join(R, "portfolio.js"), "utf8");
   const PO_FNS = [[src, "psAmountRows"], [src, "psRow"], [src, "trPaperTw"], [src, "trAmountTable"], [psrc, "spOffNote"], [psrc, "poAdd"], [psrc, "mgTableCcys"], [psrc, "mgFundDefault"], [psrc, "mgSuggestTable"]];

@@ -7117,7 +7117,12 @@ function trPlanTotal(stored) {
   /* 雲端換合約後待對上:trRowMoneyStored 的每點價值讀 ct.sent(新合約),口數就要配同一份(S.sent = trBase()),不能拿回報裡的舊口數——
      1 大台 → 20 微台那幾秒會把合計講成 1/20(稽核 P1-2)。ack 在機器寫檔之後才回,機器手上已經是那一份 */
   if (trCtPend()) stored = trBase() || stored;
-  const am = stored || {}, go = trOrderAmounts(am), eq = trEquity(), zt = trZoneSum(am, eq, trRowMoneyStored, go);
+  /* 整機層(多帳戶;程式稽核 r2 N6 分類表 C):會不會下單逐帳戶在視圖上判再加總——整機回報只看得到原本那個帳戶,永豐當原本帳戶、
+     BTC 只分給 binance__a3 時會被判成不下單,整機框的計畫句整句不見。淨值倍數的分母照舊是原本那個帳戶(見分類表「留著的」) */
+  const r0 = trReport(), each = r0 && !r0.__acct && trMulti(r0) ? trWholeEach(r0, (x) => trOrderAmounts(((x || {}).config || {}).amounts || {})) : null;
+  const am = stored || {}, eq = trEquity();
+  const go = each ? Object.keys(am).reduce((o, n) => { o[n] = each.reduce((v, g) => v + ((g && Number(g[n])) || 0), 0); return o; }, {}) : trOrderAmounts(am);
+  const zt = trZoneSum(am, eq, trRowMoneyStored, go);
   return { ok: !zt.total.missing, total: zt.total, mult: zt.multText, x: zt.mult, eq, n: Object.keys(go).filter((k) => go[k] > 0).length };
 }
 /* 提醒曝光(feature_used;api 名字上限 16 字,網頁 GA4 叫 trade_lev_hint_pos_shown／trade_lev_hint_cfg_shown):
