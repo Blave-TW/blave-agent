@@ -575,26 +575,33 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         && bare.textContent === "p3.topup" && [line, lead, bare].every(noTip)
         && !("p3.topupTip" in STR.zh) && !("p3.topupTip" in STR.en) && STR.zh["p3.topupLine"] === "綁卡後自動儲值：錢包低於 {lo} TWD 時刷卡 {a} TWD。" && /\{fx\}/.test(STR.en["p3.topupLine"]),
         line.textContent + " ‖ " + bare.textContent); }
-    { // E6:done 後 P3_LATE_MS 補讀一次、畫回原本那條;下一輪開始就取消;重複掛只留最後一個
-      const st = C.setTimeout, ct = C.clearTimeout, draw = C.p3TurnDraw, bal = C.window.blave.balance, timers = [], drawn = [], where = [];
+    { // E6(稽核 auto-topup-impl):每條對話各一個補讀計時器,別條對話不取消;畫回觸發的那條;停止、失敗的回合也掛;切了引擎照樣畫
+      const st = C.setTimeout, ct = C.clearTimeout, draw = C.p3TurnDraw, bal = C.window.blave.balance, cs0 = C.CS, tb0 = C.tabBound, cur0 = C.cur, timers = [], drawn = [];
       C.setTimeout = (f, ms) => { timers.push({ f, ms, on: true }); return timers.length; }; C.clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].on = false; };
-      C.p3TurnDraw = (b) => drawn.push(b); C.window.blave.balance = async () => ({ topup: { at: "Z" } });
-      const here = (tag) => (fn) => { where.push(tag); fn(); };
+      C.p3TurnDraw = (b) => drawn.push(C.CS.drawTo); C.window.blave.balance = async () => ({ topup: { at: "Z" } });
+      const A = { name: "A" }, B = { name: "B" };
+      C.CS = { loaded: null, drawTo: null };
+      C.tabBound = (fn) => { const T = C.CS.loaded; return (...a) => { const keep = C.CS.drawTo; C.CS.drawTo = T.name; try { return fn(...a); } finally { C.CS.drawTo = keep; } }; };
       try {
-        C.p3LateArm(here("A"));
-        const t0 = timers[0]; await t0.f();
-        const fired = t0.ms === 35000 && C.P3_LATE_MS === 35000 && C.P3_LATE_MS > require(path.join(SHELL, "balance.js")).HOLD_MS && drawn.length === 1 && drawn[0].topup.at === "Z" && J(where) === '["A"]' && C.P3.late === null;
-        C.p3LateArm(here("B")); C.p3LateArm(here("C"));
-        const rearm = timers[1].on === false && timers[2].on === true;
-        C.p3LateCancel(); const cancelled = timers[2].on === false && C.P3.late === null;
-        await timers[2].f();   // 計時器已經觸發、正在讀的時候下一輪開始:讀回來也不畫
-        C.p3LateArm(here("D")); const t4 = timers[3], pend = t4.f(); C.p3LateCancel(); await pend;
-        ok("④ E6 補讀:35 秒後讀 /balance(長於主行程餘額快取 HOLD_MS,讀得到新值)、畫回 done 當下那條(here);再掛一次會清掉前一個;p3LateCancel 清計時器,讀到一半被取消也不畫",
-          fired && rearm && cancelled && drawn.length === 1 && J(where) === '["A"]', J({ fired, rearm, cancelled, drawn: drawn.length, where }));
-      } finally { C.setTimeout = st; C.clearTimeout = ct; C.p3TurnDraw = draw; C.window.blave.balance = bal; C.P3.late = null; }
-      ok("④ E6 接線:p3TurnEnd 用同一個 here 掛補讀;submitMessage 開跑那一行之後取消上一輪的補讀",
-        /const here = typeof tabBound === "function" \? tabBound\(\(fn\) => fn\(\)\) : \(fn\) => fn\(\);[^\n]*\n  p3LateArm\(here\);/.test(src)
-        && /running = true; turnSeqMine = turnSeq; turnUiSync\(\); csLock\(true\);[^\n]*\n  if \(typeof p3LateCancel === "function"\) p3LateCancel\(\);/.test(app)); }
+        C.P3.late.clear();
+        C.CS.loaded = A; C.p3LateArm();
+        C.CS.loaded = B; C.p3LateArm();
+        const both = timers.length === 2 && timers[0].on && timers[1].on && timers[0].ms === 35000 && C.P3_LATE_MS > require(path.join(SHELL, "balance.js")).HOLD_MS;
+        C.cur = "claude";   // A 結束後切了引擎、眼前看著 B
+        await timers[0].f();
+        const toA = J(drawn) === '["A"]';
+        C.CS.loaded = A; C.p3LateArm(); C.p3LateArm();   // 同一條又結束一輪:換新的計時器,舊的清掉;B 的不動
+        const same = timers[2].on === false && timers[3].on === true && timers[1].on === true;
+        await timers[1].f(); await timers[3].f();
+        const each = J(drawn) === '["A","B","A"]' && C.P3.late.size === 0;
+        const n0 = timers.length; C.CS.loaded = B; C.p3TurnEndLate();
+        const lateOnly = timers.length === n0 + 1 && timers[n0].on;
+        ok("④ E6 補讀:每條對話各一個 35 秒計時器(長於 HOLD_MS),另一條掛補讀不取消;畫回觸發那條、不是眼前那條;切了引擎照畫;同一條再結束一輪換新的;停止或失敗的回合(p3TurnEndLate)也掛",
+          both && toA && same && each && lateOnly, J({ both, toA, same, each, lateOnly, drawn }));
+      } finally { C.setTimeout = st; C.clearTimeout = ct; C.p3TurnDraw = draw; C.window.blave.balance = bal; C.CS = cs0; C.tabBound = tb0; C.cur = cur0; C.P3.late.clear(); }
+      ok("④ E6 接線:p3TurnEnd 從 p3LateArm 拿 here;不再有全域取消(submitMessage 不碰補讀);回合沒成功的 Blave AI 回合叫 p3TurnEndLate",
+        /const here = p3LateArm\(\);/.test(src) && !/p3LateCancel/.test(src + app)
+        && /if \(!loggedOut && r\.code === 0\) dataTurnEnd\(\);\n  else if \(cur === "blave" && typeof p3TurnEndLate === "function"\) p3TurnEndLate\(\);/.test(app)); }
     { // M3 〔重新打開付款頁〕:一個框、兩下;框的主鈕帶金額,按了就開新單
       reset(); const wc5 = C.faultCard(); C.P3.wait = { kind: "trial", tier: "agent", cycle: "monthly", confirm: 888, pay: 10, at: Date.now(), card: wc5 };
       C.p3Reopen(wc5.b1);

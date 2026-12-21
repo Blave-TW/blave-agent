@@ -4475,7 +4475,6 @@ async function submitMessage(msg, opts) {
   turnViewCloud = !!(viewing && viewing.env === "cloud") || !!(opts && opts.handoff);   // 送上雲端／拉回從本機視角送,一開跑就動那台
   UPD.turnCloud = false; turnSeq++;   // 這一回合碰過雲端沒有,從零開始記(tool chunk 的 where);回合序號 +1(參數掃描的「已送出」只認這一輪)
   running = true; turnSeqMine = turnSeq; turnUiSync(); csLock(true);   // 回合在跑:更新入口是鎖(更新會重開 app)
-  if (typeof p3LateCancel === "function") p3LateCancel();   // 上一輪 done 後的補讀交給這一輪的回合結束讀(renderer/planv3.js)
   chatStick = true;   // 送出新訊息:往上捲著也恢復跟著捲
   // 泡泡留住節點:沒送出去的路(busy / 版本閘 / 暖機中停止 / 引擎起不來)要收回泡泡+還原到輸入框,
   // 不然那句話看起來送了兩次——留著的 ghost 泡泡跟之後真的送出的那則長一模一樣(Wei 實測截圖)
@@ -6364,6 +6363,7 @@ function turnEndPost(r, pre, d) {
   else if (reason === "auth" && turnFailSrc) authFailProbe(cur, turnFailSrc);
   turnFail = null; turnFailSrc = null;
   if (!loggedOut && r.code === 0) dataTurnEnd();
+  else if (cur === "blave" && typeof p3TurnEndLate === "function") p3TurnEndLate();   // 停止、失敗的回合照樣計費:補讀一次已自動儲值(renderer/planv3.js)
   if (planDonePending && planDonePending === sessionId) planSayDone();
   if (loggedOut) addFault(localAuthFault(cur));
   // 上限到了但引擎那句錯誤沒以回覆的形式出來(走 error chunk 或直接結束):照樣講「這一輪用量到上限」

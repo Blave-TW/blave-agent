@@ -11,7 +11,7 @@
    用到 app.js 的 $ / t / LANG / acct / pub / pubLoad / hasToken / cur / RP / confirmBox / delClose / delOkBusy / delCtx / faultCard / sysLz /
    trackFeature / trackEvent / srSay / planDate / planOpen / planSignIn / acctCheck / planPaint / sidePaint / laiOpen / stratSelect /
    planPayUrl / planCryptoUrl / planWebUrl / planHostGo / acctUrl / creditCards,library.js 的 libPlanPaid——都在呼叫時才取。 */
-const P3 = { from: "set", addonFrom: "cloud", qAt: 0, qBusy: false, focusBack: null, tipSeq: 0, resume: null, pollT: null, polling: false, okLabel: null, busy: false, q: null, sel: null, wait: null, cu: null, cuBox: null, unlSaid: false, topSeen: undefined, late: null, bal: null, cycle: "annual", addonCycle: "annual" };
+const P3 = { from: "set", addonFrom: "cloud", qAt: 0, qBusy: false, focusBack: null, tipSeq: 0, resume: null, pollT: null, polling: false, okLabel: null, busy: false, q: null, sel: null, wait: null, cu: null, cuBox: null, unlSaid: false, topSeen: undefined, late: new Map(), bal: null, cycle: "annual", addonCycle: "annual" };
 const P3_SAID_KEY = "p3.said";          // 「只講一次」的那幾行:每一格(slot_start)各一次,登入送的 30 一次
 const P3_POLL_MS = 5000;                // bind_result 每分鐘 30 次上限,這裡 12 次
 const P3_WAIT_MS = 30 * 60 * 1000;      // 付款頁效期(BIND_PLAN_OPEN_TTL);過了還沒結果就收掉那一行
@@ -835,25 +835,30 @@ async function p3FreeCardPaint(card, where, s) {
 const P3_LATE_MS = 35000;
 async function p3TurnEnd() {
   if (!p3Live() || !hasToken || cur !== "blave") return;
-  const here = typeof tabBound === "function" ? tabBound((fn) => fn()) : (fn) => fn();   // 讀完餘額再畫:畫進回合結束的那一條,不是當下看著的那條
-  p3LateArm(here);
+  const here = p3LateArm();   // 讀完餘額再畫:畫進回合結束的那一條,不是當下看著的那條
   let b = null; try { b = await window.blave.balance(); } catch (_) { b = null; }
   if (!b) return;
   here(() => p3TurnDraw(b));
 }
-/* done 後 P3_LATE_MS 再讀一次,畫回同一條(here)。任一分頁開了下一輪就取消(p3LateCancel,submitMessage 叫):交給那一輪的回合結束讀。
-   同一筆不會講兩次(P3.topSeen)、快用完那行不會出兩次(said) */
-function p3LateArm(here) {
-  p3LateCancel();
-  const tok = P3.late = { t: null };
+// 停止、失敗的 Blave AI 回合不跑 p3TurnEnd(app.js 只在成功時叫),但那一輪的呼叫照樣計費:只掛補讀
+function p3TurnEndLate() { if (p3Live() && hasToken) p3LateArm(); }
+/* done 後 P3_LATE_MS 再讀一次,畫回這一輪那條對話。每條對話各一個計時器,別條對話開跑或結束都不取消(稽核 auto-topup-impl E6);
+   同一條再結束一輪就換新的(新那輪自己的回合結束讀會接住)。之後切引擎、下一輪失敗都不影響。同一筆不會講兩次(P3.topSeen)、快用完那行不會出兩次(said)。
+   回傳這條對話的 here,給回合結束當下那次讀用 */
+function p3LateArm() {
+  const key = typeof CS !== "undefined" && CS.loaded ? CS.loaded : P3_LATE;
+  const here = typeof tabBound === "function" ? tabBound((fn) => fn()) : (fn) => fn();
+  const old = P3.late.get(key); if (old) clearTimeout(old.t);
+  const tok = { t: null };
+  P3.late.set(key, tok);
   tok.t = setTimeout(async () => {
+    if (P3.late.get(key) === tok) P3.late.delete(key);
     let b = null; try { b = await window.blave.balance(); } catch (_) { b = null; }
-    if (P3.late !== tok) return;
-    P3.late = null;
     if (b) here(() => p3TurnDraw(b));
   }, P3_LATE_MS);
+  return here;
 }
-function p3LateCancel() { if (P3.late) clearTimeout(P3.late.t); P3.late = null; }
+const P3_LATE = {};   // 還沒有分頁(開機那一瞬)時的那一格
 function p3TurnDraw(b) {
   const seen = P3.topSeen, top = b.topup;
   // 第一次讀(還不知道這一輪之前是哪一筆):只記下來不講;之後 at 變了、而且是最近 30 分鐘內的,才是這一輪剛發生的
