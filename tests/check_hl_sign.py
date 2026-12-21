@@ -282,6 +282,9 @@ class FakeInfo:
 
 VAULT_DIR = tempfile.mkdtemp(prefix="hl-sign-vault-")
 hl_sign.VAULT = os.path.join(VAULT_DIR, "hyperliquid_vault.json")
+hl_sign.PUBLIC = os.path.join(VAULT_DIR, "hyperliquid_public.json")
+hl_sign.MISSING_PATH = os.path.join(VAULT_DIR, "state", "hl_key_missing.json")
+hl_sign.ENV_PATH = os.path.join(VAULT_DIR, ".env")
 
 
 def plain_env(key=KEY, main=MAIN):
@@ -300,6 +303,14 @@ def env(key=KEY, main=MAIN):
     doc["keys"][agent] = {"secret": key, "main": main.lower()}
     with open(hl_sign.VAULT, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
+    try:   # the connect flow's public record of the same key (runtime/hyperliquid_connect)
+        with open(hl_sign.PUBLIC, encoding="utf-8") as fh:
+            pub = json.load(fh)
+    except OSError:
+        pub = {"v": 1, "keys": {}}
+    pub["keys"][agent] = {"account": "hyperliquid", "main": main.lower()}
+    with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
+        json.dump(pub, fh)
     return {"HYPERLIQUID_API_KEY": main, "HYPERLIQUID_SECRET_KEY": "vault:" + agent}
 
 
@@ -601,9 +612,43 @@ json.dump(doc, open(hl_sign.VAULT, "w", encoding="utf-8"))
 e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 6, EXP, True), hl_sign.HlSignError)
 t("⑧ a stored key that does not give the marker's address is not signed (HlKeyMissing)",
   type(e) is hl_sign.HlKeyMissing and not called, e)
-t("⑧ key_present: the store has a key giving the marker's address / not / plain is None",
-  hl_sign.key_present(env()) is True and hl_sign.key_present(marker_only) is False
+t("⑧ key_present: the store has a key under the marker's address that the public record lists / one the record "
+  "does not list / plain is None", hl_sign.key_present(env()) is True and hl_sign.key_present(marker_only) is False
   and hl_sign.key_present(plain_env()) is None)
+# SC-5 (Wei 2026-12-21, strictest reading): the reader never uses the key — no address derivation, no signature
+_derive = (hl_sign._agent_address, hl_sign.address_from_private_key, hl_sign.private_key_to_public_key,
+           hl_sign.ecdsa_raw_sign)
+_used = []
+
+
+def _no_use(*a, **k):
+    _used.append(1)
+    raise AssertionError("the reader used the key")
+
+
+hl_sign._agent_address = hl_sign.address_from_private_key = hl_sign.private_key_to_public_key = \
+    hl_sign.ecdsa_raw_sign = _no_use
+try:
+    _kp = (hl_sign.key_present(env_of_agent := {"HYPERLIQUID_API_KEY": MAIN,
+                                                 "HYPERLIQUID_SECRET_KEY": "vault:" + AGENT.lower()}),
+           hl_sign.key_present(marker_only))
+except AssertionError:
+    _kp = None
+(hl_sign._agent_address, hl_sign.address_from_private_key, hl_sign.private_key_to_public_key,
+ hl_sign.ecdsa_raw_sign) = _derive
+t("⑧ SC-5: key_present answers without ever deriving an address from the key or signing", _kp == (True, False)
+  and not _used, (_kp, _used))
+_pub_saved = open(hl_sign.PUBLIC, encoding="utf-8").read()
+_vault_doc = json.load(open(hl_sign.VAULT, encoding="utf-8"))
+_bad = dict(_vault_doc, keys=dict(_vault_doc["keys"], **{AGENT.lower(): {"secret": "0x12", "main": MAIN}}))
+json.dump(_bad, open(hl_sign.VAULT, "w", encoding="utf-8"))
+t("⑧ key_present: an entry whose secret is not the shape of a key → False", hl_sign.key_present(env_of_agent) is False)
+json.dump(_vault_doc, open(hl_sign.VAULT, "w", encoding="utf-8"))
+with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
+    fh.write("{")
+t("⑧ key_present: the public record does not read → None (no pause on it)", hl_sign.key_present(env_of_agent) is None)
+with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
+    fh.write(_pub_saved)
 env()   # the store has KEY again
 hl_sign._missing_write({AGENT.lower(): clock[0] - 3600})
 t("⑧ key_present seeing the key clears an old stamp (a later one-off miss gets a fresh 120 s, not instant gone)",

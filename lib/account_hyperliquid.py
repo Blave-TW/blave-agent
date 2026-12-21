@@ -38,7 +38,10 @@ VENUE = "hyperliquid"
 IS_MAINNET = hl_sign.IS_MAINNET   # spec v13 §26.2 a: one switch; a testnet account must never read mainnet
 INFO_URL = (hl_sign.MAINNET_API_URL if IS_MAINNET else hl_sign.TESTNET_API_URL) + "/info"
 CURRENCY = "USDC"
-VERIFIED_MODES = frozenset(venue_traits.verified_modes(VENUE)) if venue_traits else frozenset()
+# testnet modes only for a process whose own switch says testnet (audit hl-v-vk V2-1): on mainnet the row's cell alone
+VERIFIED_MODES = (frozenset() if venue_traits is None
+                  else frozenset(venue_traits.verified_modes(VENUE)) if not IS_MAINNET
+                  else frozenset(venue_traits.TRAITS.get(VENUE, {}).get("verified_modes") or ()))
 MODE_WORDS = {"disabled": "standard", "unifiedAccount": "unified"}
 _ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 _KEY_NAMES = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")
