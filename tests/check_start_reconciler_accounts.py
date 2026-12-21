@@ -21,6 +21,8 @@ logs its account and keeps a round marker open 2 s out of every 4.
  10  odd-lot-era 永豐 keys (dormant) beside two Binance accounts: no reconciler for them and no marker
  11  no handshake (legacy mode), two bare ids from a hand edit: only the one the bind manifest names runs; with
      nothing recorded neither does (audit S2)
+ 12  an account added while every account runs: state/accounts_replan (the runtime's, on an add) makes the watchdog
+     plan at once — the new account's reconciler starts in seconds, the file is removed, the others run on
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
 """
@@ -241,6 +243,27 @@ write_caps(ws, "1.1.191")
 ok = wait_for(lambda: all(running(ws, a) for a in ALL))
 check(ok and nothing_paused(ws) and starts(ws, "binance") == 1,
       "7 …the caps land: the added accounts start, nothing was paused, the legacy one never restarted")
+stop(p, ws, ALL)
+
+# 12. an account added while one reconciler per account runs: the runtime's state/accounts_replan makes the watchdog
+#     plan at once (audit multi-account-manage B-4), not at its next check
+ws = make(THREE.split("OKX__A3")[0], "replan")
+set_version(ws, "1.1.200")
+write_caps(ws, "1.1.200")
+p = start(ws, recheck="120")
+ok = wait_for(lambda: running(ws, "binance") and running(ws, "binance__a2"))
+with open(os.path.join(ws, ".env"), "a") as f:
+    f.write("OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\n")
+time.sleep(6)
+before = running(ws, "okx__a3")
+t0 = time.time()
+open(os.path.join(ws, "state", "accounts_replan"), "w").close()
+started = wait_for(lambda: running(ws, "okx__a3"), 15)
+took = time.time() - t0
+check(ok and not before and started and took < 8 and not os.path.exists(os.path.join(ws, "state", "accounts_replan"))
+      and starts(ws, "binance") == 1 and starts(ws, "binance__a2") == 1,
+      "12 an account added: no start before the replan file (the check is 120 s out), then its reconciler in seconds, "
+      "the file gone, the others not restarted", (ok, before, started, round(took, 1)))
 stop(p, ws, ALL)
 
 # 2–5. three accounts
