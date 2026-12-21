@@ -167,7 +167,8 @@ def _drop_files(p):
     for path in (p["vault"], p["pfx"], os.path.join(os.path.dirname(p["state"]), WANTED),
                  os.path.join(p["state"], "sinopac_login_stopped.json"),
                  os.path.join(p["state"], "sinopac_login_retry.json"),
-                 os.path.join(p["state"], "sinopac_probe.json")):
+                 os.path.join(p["state"], "sinopac_probe.json"),
+                 os.path.join(p["state"], "sinopac_bars_TXF_1m.json")):  # = lib/sinopac_quote.snapshot_path
         try:
             os.remove(path)
         except FileNotFoundError:

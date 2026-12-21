@@ -23,7 +23,7 @@ SECRET_CODE_FILES = (
     "lib/order_president.py", "lib/order_sinopac.py", "lib/order_stockcoin.py", "lib/paper_data.py",
     "lib/portfolio.py", "lib/president_contracts.py", "lib/president_quote.py", "lib/president_vault.py",
     "lib/president_worker.py", "lib/progress.py", "lib/reject_token.py", "lib/secret_imports.py",
-    "lib/sinopac_vault.py", "lib/sinopac_worker.py", "lib/stock_perps.py", "lib/tw_clock.py", "lib/twf_feed.py",
+    "lib/sinopac_quote.py", "lib/sinopac_vault.py", "lib/sinopac_worker.py", "lib/stock_perps.py", "lib/tw_clock.py", "lib/twf_feed.py",
     "lib/unconfirmed.py", "lib/userdata.py", "lib/venue_errors.py", "lib/venue_traits.py", "lib/venue_wiring.py", "lib/winreplace.py",
     "manager/flatten.py", "manager/reconciler.py",
 )
