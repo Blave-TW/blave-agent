@@ -1,0 +1,604 @@
+"""
+Hyperliquid connect, the host's half (spec hyperliquid-trading v13 §3.8, §3.9, §26.2 b–c, e). The machine makes the
+API wallet; the user approves it with the main wallet on Blave's signing page; the machine confirms on Hyperliquid
+and binds through the same write path as any other bind.
+
+hyperliquid_keygen {account, pending_id, purpose, issued_at} — queued only by the api's connect entry (never in its
+WEB_ALLOWED / CLOUD_COMMANDS), cloud only (the desktop's app uses hyperliquid_local):
+  - refused before a key exists, so nothing is in the store and nothing is on chain: EXPIRED (issued_at more than
+    ISSUED_MAX_AGE_MS from this clock, or not newer than this account's pending one), SINGLE_ONLY / ACCOUNT_LIMIT /
+    the add's other refusals, NO_ACCOUNT, UPDATE_WORKSPACE (the workspace lib cannot sign from the store), UNKNOWN;
+    DEPLOY_LOCKED is team_host's.
+  - bind: a `python -I` child of the workspace interpreter draws the key, writes it into the store's pending area
+    itself under .env.lock and prints only the address; the ack is {"phase": "pending", …}.
+  - revoke (§3.9 E): the same child, the key thrown away; the address goes to `retired`, nothing is pending.
+hyperliquid_confirm_now {pending_id, wallet?} — wakes the confirm thread; nothing else.
+The confirm thread (start(), from command_listener.run): at start, every CONFIRM_EVERY_S and on confirm_now, each
+pending key: userRole(agent) is an agent → commit; still missing → wait until PENDING_TTL_S; past LAST_LOOK_S nothing
+is committed even if approved. A key is dropped only after one last look (settle). The final result goes back as a
+second ack on the keygen's own command id: {"phase": "bound" | "refused" | "expired", "pending_id", "account",
+"agent_address", "code"?}.
+commit(agent) never takes a main address from its caller: data.user of userRole(agent) is the main address, the env is
+built here, and command_listener._cmd_credentials(…, _hl_commit=agent) runs every gate a bind runs; the move from
+pending to keys (promote) is its last step before .env is written, under the same lock.
+
+Files (both in <base>/credentials, every write under <workspace>/.env.lock, replaced whole):
+  hyperliquid_vault.json (lib/hl_sign.VAULT, 0600 / SYSTEM + Administrators): {"v": 1, "keys": {agent: {"secret",
+    "main"}}, "pending": {agent: {"secret", "name", "valid_until", "account", "created_at"}}}; lib/hl_sign signs with
+    "keys" only.
+  hyperliquid_public.json (no secret): {"v": 1, "short", "retired": [agent, …], "keys": {agent: {"account", "main",
+    "name", "valid_until"}}, "pending": {agent: {"account", "name", "valid_until", "created_at", "issued_at",
+    "pending_id", "cmd_id", "renew_main"?, "wallet"?}}} — what this module and portfolio_reporter (hl_addresses) read.
+"""
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.request
+
+import atomic_file
+
+HL = "hyperliquid"
+TESTNET_ENV = "BLAVE_HL_TESTNET"   # = lib/hl_sign.TESTNET_ENV
+MAINNET_INFO = "https://api.hyperliquid.xyz/info"
+TESTNET_INFO = "https://api.hyperliquid-testnet.xyz/info"
+INFO_TIMEOUT_S = 10
+ISSUED_MAX_AGE_MS = 90_000
+PENDING_TTL_S = 30 * 60      # > the api's 25-minute pending row (§3.9 C)
+LAST_LOOK_S = 35 * 60        # past this an approved key is still dropped (N5)
+CONFIRM_EVERY_S = 60
+VALID_MS = 180 * 86_400_000  # §18 item 12
+REVOKE_VALID_MS = 15 * 60_000  # 【待 P6 ④】the shortest validUntil Hyperliquid takes is not measured yet
+REFUSED_CODES = ("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
+USE_CONNECT_FLOW = ("USE_CONNECT_FLOW: Hyperliquid 只能從連接框的〔用錢包連接〕綁定,沒有儲存 "
+                    "(Hyperliquid binds through its connect flow only — not saved)")
+_ADDR_RE = re.compile(r"0x[0-9a-f]{40}")
+_ACCOUNT_RE = re.compile(r"hyperliquid(?:__a[0-9]{1,3})?")
+_now = time.time
+_wake = threading.Event()
+_tick_lock = threading.Lock()
+
+
+def _cl():
+    import command_listener
+    return command_listener
+
+
+def _paths():
+    """Read from the environment each time (= command_listener.WORKSPACE); no listener import, so portfolio_reporter
+    can read hl_addresses."""
+    ws = os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace")
+    cred = os.path.join(os.path.dirname(ws), "credentials")
+    return {"cred": cred, "vault": os.path.join(cred, "hyperliquid_vault.json"),
+            "public": os.path.join(cred, "hyperliquid_public.json"), "lock": os.path.join(ws, ".env.lock")}
+
+
+def is_mainnet():
+    return os.environ.get(TESTNET_ENV) != "1"
+
+
+def network():
+    return "mainnet" if is_mainnet() else "testnet"
+
+
+# ── the two files ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def _load(path):
+    """The document, {} when the file is not there; anything unreadable raises (nothing is written over it)."""
+    try:
+        doc = atomic_file.load_json(path)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(doc, dict):
+        raise ValueError(f"{os.path.basename(path)} is not an object")
+    return doc
+
+
+def read_public():
+    doc = _load(_paths()["public"])
+    for k in ("keys", "pending"):
+        doc[k] = doc.get(k) if isinstance(doc.get(k), dict) else {}
+    doc["retired"] = [a for a in doc.get("retired") or [] if isinstance(a, str) and _ADDR_RE.fullmatch(a)]
+    doc["v"] = 1
+    return doc
+
+
+def _read_vault():
+    doc = _load(_paths()["vault"])
+    for k in ("keys", "pending"):
+        doc[k] = doc.get(k) if isinstance(doc.get(k), dict) else {}
+    doc["v"] = 1
+    return doc
+
+
+def _write(path, doc, secret):
+    cl = _cl()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with atomic_file.replacing(path, perm=0o600 if secret else None,
+                               prepare=cl._env_acl if secret else None, encoding="utf-8") as f:
+        json.dump(doc, f)
+
+
+def _short(pub):
+    """This machine's short code in API wallet names (not a secret): made once, kept in the public file."""
+    s = pub.get("short")
+    if isinstance(s, str) and re.fullmatch(r"[0-9a-f]{6}", s):
+        return s
+    pub["short"] = secrets.token_hex(3)
+    return pub["short"]
+
+
+def agent_name(short, current=None):
+    """blave-<short>-a | -b: a renewal takes the other letter, so the new approval does not replace the old wallet
+    before the new one is bound (§3.8 limit 4). One name space per main address, and one main address is on one
+    account here (SAME_ACCOUNT), so no account number. 【待 P6】agentName length / character limits."""
+    base = f"blave-{short}-"
+    return base + ("b" if current == base + "a" else "a")
+
+
+# ── Hyperliquid ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _user_role(address):
+    """(role, data user lowercased or None); raises on a failed or unreadable lookup."""
+    req = urllib.request.Request(MAINNET_INFO if is_mainnet() else TESTNET_INFO,
+                                 data=json.dumps({"type": "userRole", "user": address}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=INFO_TIMEOUT_S) as resp:
+        reply = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(reply, dict):
+        raise ValueError("userRole reply not understood")
+    data = reply.get("data")
+    user = data.get("user") if isinstance(data, dict) else None
+    return reply.get("role"), (user.lower() if isinstance(user, str) and re.fullmatch(r"0x[0-9a-fA-F]{40}", user)
+                               else None)
+
+
+# ── keygen ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+# The child: the workspace interpreter (`python -I` + lib/secret_imports, command_listener._account_child), so the
+# key is drawn and stored without ever being in the listener. It holds .env.lock itself (flock / msvcrt byte 0, the
+# same as command_listener._env_lock) and prints only the address.
+_KEYGEN_PY = (
+    "import json, os, secrets, sys, time\n"
+    "from lib import hl_sign\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "while True:\n"
+    "    kb = secrets.token_bytes(32)\n"
+    "    if 0 < int.from_bytes(kb, 'big') < hl_sign.N:\n"
+    "        break\n"
+    "agent = hl_sign.address_from_private_key(kb)\n"
+    "def _write(path, doc, secret):\n"
+    "    os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+    "    tmp = os.path.join(os.path.dirname(path), '.' + os.path.basename(path) + '.' + secrets.token_hex(6) + '.tmp')\n"
+    "    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600 if secret else 0o644)\n"
+    "    try:\n"
+    "        with os.fdopen(fd, 'w', encoding='utf-8') as f:\n"
+    "            json.dump(doc, f)\n"
+    "        if secret and os.name == 'nt' and not req['local']:\n"
+    "            import subprocess\n"
+    "            subprocess.run(['icacls', tmp, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F'],\n"
+    "                           capture_output=True, timeout=30, check=True, creationflags=0x08000000)\n"
+    "        for delay in (0, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6):\n"
+    "            time.sleep(delay)\n"
+    "            try:\n"
+    "                os.replace(tmp, path)\n"
+    "                return\n"
+    "            except PermissionError:\n"
+    "                continue\n"
+    "        raise PermissionError('replace')\n"
+    "    except BaseException:\n"
+    "        try:\n"
+    "            os.remove(tmp)\n"
+    "        except OSError:\n"
+    "            pass\n"
+    "        raise\n"
+    "def _load(path):\n"
+    "    try:\n"
+    "        with open(path, encoding='utf-8') as f:\n"
+    "            doc = json.load(f)\n"
+    "    except FileNotFoundError:\n"
+    "        doc = {}\n"
+    "    if not isinstance(doc, dict):\n"
+    "        raise ValueError(path)\n"
+    "    for k in ('keys', 'pending'):\n"
+    "        doc[k] = doc.get(k) if isinstance(doc.get(k), dict) else {}\n"
+    "    doc['v'] = 1\n"
+    "    return doc\n"
+    "fd = os.open(req['lock'], os.O_CREAT | os.O_RDWR, 0o600)\n"
+    "try:\n"
+    "    if os.name == 'nt':\n"
+    "        import msvcrt\n"
+    "        while True:\n"
+    "            try:\n"
+    "                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)\n"
+    "                break\n"
+    "            except OSError:\n"
+    "                continue\n"
+    "    else:\n"
+    "        import fcntl\n"
+    "        fcntl.flock(fd, fcntl.LOCK_EX)\n"
+    "    pub = _load(req['public'])\n"
+    "    meta = req['meta']\n"
+    "    if req['keep']:\n"
+    "        vault = _load(req['vault'])\n"
+    "        vault['pending'][agent] = {'secret': '0x' + kb.hex(), 'name': meta['name'],\n"
+    "                                   'valid_until': meta['valid_until'], 'account': meta['account'],\n"
+    "                                   'created_at': meta['created_at']}\n"
+    "        _write(req['vault'], vault, True)\n"
+    "        pub['pending'][agent] = meta\n"
+    "    else:\n"
+    "        pub['retired'] = [a for a in pub.get('retired') or [] if a != agent] + [agent]\n"
+    "    pub['short'] = req['short']\n"
+    "    _write(req['public'], pub, False)\n"
+    "finally:\n"
+    "    if os.name == 'nt':\n"
+    "        try:\n"
+    "            os.lseek(fd, 0, 0)\n"
+    "            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)\n"
+    "        except OSError:\n"
+    "            pass\n"
+    "    os.close(fd)\n"
+)   # + the print of command_listener._ACCOUNT_ID_MARK and the address (keygen)
+
+
+def lib_ready(workspace=None):
+    """The workspace lib signs from the store and confirms by marker (≈ capital_connect.lib_supports_vault): an older
+    lib would read a bound marker as a plain-key refusal and halt."""
+    lib = os.path.join(workspace or _cl().WORKSPACE, "lib")
+    try:
+        with open(os.path.join(lib, "hl_sign.py"), encoding="utf-8") as f:
+            sign = f.read()
+        with open(os.path.join(lib, "account_hyperliquid.py"), encoding="utf-8") as f:
+            acct = f.read()
+    except OSError:
+        return False
+    return "def key_present(" in sign and "def address_from_private_key(" in sign and "def confirm_check(" in acct
+
+
+def _keygen_args(args):
+    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at"}:
+        raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at")
+    account, pid, purpose, issued = (args.get(k) for k in ("account", "pending_id", "purpose", "issued_at"))
+    if not (account == "new" or isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)):
+        raise ValueError("UNKNOWN: bad account")
+    if not (isinstance(pid, str) and re.fullmatch(r"[0-9a-f]{32}", pid)):
+        raise ValueError("UNKNOWN: bad pending_id")
+    if purpose not in ("bind", "revoke") or (purpose == "revoke" and account == "new"):
+        raise ValueError("UNKNOWN: bad purpose")
+    if type(issued) is not int or issued <= 0:
+        raise ValueError("UNKNOWN: bad issued_at")
+    return account, pid, purpose, issued
+
+
+def _bound_main(account):
+    """The main address .env holds for this Hyperliquid account now, lower case, or None."""
+    cl = _cl()
+    prefix = account.upper()
+    try:
+        lines = atomic_file.read_bytes(os.path.join(cl.WORKSPACE, ".env")).decode("utf-8", "replace").splitlines()
+    except OSError:
+        # fail-closed: without the bound address a renewal could not refuse another main address (MAIN_CHANGED)
+        raise ValueError("UNKNOWN: .env unreadable — nothing was made, try again") from None
+    for line in lines:
+        k, _, v = line.partition("=")
+        if k.strip().upper() == f"{prefix}_API_KEY":
+            v = v.strip().strip("'\"").lower()
+            return v if _ADDR_RE.fullmatch(v) else None
+    return None
+
+
+def _precheck(account):
+    """The bind's refusals a machine can tell before a key exists (§3.9 B), so nothing is left on chain. Returns the
+    main address a renewal must keep (None for a new account)."""
+    cl = _cl()
+    rows = cl._account_rows()
+    bound = {a for a, r in rows.items() if r.get("bound")}
+    if account == "new":
+        if bound:
+            if not cl._accounts_platform_open():
+                raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
+            why = cl._new_account_refusal(HL, rows)
+            if why:
+                raise ValueError(why)
+            if len(bound) >= cl.MAX_ACCOUNTS:
+                raise ValueError(f"ACCOUNT_LIMIT: {cl.MAX_ACCOUNTS} accounts is this machine's limit")
+            if cl._accounts_lib() is None:
+                raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no exchange accounts — update blave "
+                                 "agent first")
+        return None
+    if account not in bound:
+        raise ValueError(f"NO_ACCOUNT: {account} is not an account on this machine — add it as a new one")
+    return _bound_main(account)
+
+
+def keygen(args, cmd_id):
+    """The hyperliquid_keygen handler; the ack's result, or ValueError("<CODE>: …")."""
+    cl = _cl()
+    account, pid, purpose, issued = _keygen_args(args)
+    if not isinstance(cmd_id, str) or not cmd_id:
+        raise ValueError("UNKNOWN: hyperliquid_keygen needs its command id (the final result goes back on it)")
+    if cl._local_mode():
+        raise ValueError("UNKNOWN: on the desktop the Blave app makes the key (hyperliquid_local)")
+    now_ms = int(_now() * 1000)
+    if abs(now_ms - issued) > ISSUED_MAX_AGE_MS:
+        raise ValueError("EXPIRED: this connect is older than 90 seconds (or the clocks disagree) — press connect again")
+    if not lib_ready():
+        raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the credential store yet — update blave "
+                         "agent first")
+    renew_main = _precheck(account) if purpose == "bind" else None
+    pub = read_public()
+    if purpose == "revoke":
+        current = [k for k, v in pub["keys"].items() if v.get("account") == account]
+        if not current:
+            raise ValueError(f"NO_ACCOUNT: {account} has no API wallet made on this machine")
+        name = pub["keys"][current[0]].get("name")
+    else:
+        mine = [(a, p) for a, p in pub["pending"].items() if p.get("account") == account]
+        if any(not isinstance(p.get("issued_at"), int) or issued <= p["issued_at"] for _, p in mine):
+            raise ValueError("EXPIRED: a newer connect for this account is already waiting")
+        with _tick_lock:   # not settled twice at once by the confirm thread
+            for a, p in mine:   # one pending key per account; the one replaced gets its last look (N7)
+                if settle(a, p, replaced=True) == "bound":
+                    raise ValueError("EXPIRED: the earlier connect for this account was just confirmed")
+        pub = read_public()
+        current = next((v.get("name") for v in pub["keys"].values() if v.get("account") == account), None)
+        name = agent_name(_short(pub), current)
+    short = _short(pub)
+    valid_until = now_ms + (VALID_MS if purpose == "bind" else REVOKE_VALID_MS)
+    meta = {"account": account, "name": name, "valid_until": valid_until, "created_at": _now(),
+            "issued_at": issued, "pending_id": pid, "cmd_id": cmd_id}
+    if renew_main:
+        meta["renew_main"] = renew_main
+    p = _paths()
+    try:
+        agent = cl._account_child(_KEYGEN_PY + f"print({cl._ACCOUNT_ID_MARK!r} + json.dumps(agent))\n",
+                                  {"vault": p["vault"], "public": p["public"], "lock": p["lock"], "meta": meta,
+                                   "keep": purpose == "bind", "short": short, "local": False})
+    except Exception as e:
+        raise ValueError(f"UNKNOWN: the API wallet could not be made ({type(e).__name__}) — nothing was stored") from None
+    if not (isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):
+        raise ValueError("UNKNOWN: the API wallet could not be made — nothing was stored")
+    _wake.set()
+    return {"phase": "pending", "pending_id": pid, "account": account, "agent_address": agent, "agent_name": name,
+            "valid_until": valid_until, "expires_in": PENDING_TTL_S if purpose == "bind" else 0,
+            "network": network(), "short": short}
+
+
+# ── confirm, commit ────────────────────────────────────────────────────────────────────────────────────────────
+
+def confirm_now(args):
+    """hyperliquid_confirm_now {pending_id, wallet?}: the page says it sent approveAgent; `wallet` (when the api
+    passes it, §3.9 C) is the address that signed — the commit then requires data.user to be it."""
+    if not isinstance(args, dict) or set(args) - {"pending_id", "wallet"}:
+        raise ValueError("hyperliquid_confirm_now takes pending_id (and wallet)")
+    pid, wallet = args.get("pending_id"), args.get("wallet")
+    if not (isinstance(pid, str) and re.fullmatch(r"[0-9a-f]{32}", pid)):
+        raise ValueError("bad pending_id")
+    if wallet is not None and not (isinstance(wallet, str) and _ADDR_RE.fullmatch(wallet.lower())):
+        raise ValueError("bad wallet")
+    if wallet is not None:
+        cl = _cl()
+        with cl._env_lock():
+            pub = read_public()
+            hit = [a for a, p in pub["pending"].items() if p.get("pending_id") == pid]
+            for a in hit:
+                pub["pending"][a]["wallet"] = wallet.lower()
+            if hit:
+                _write(_paths()["public"], pub, False)
+    _wake.set()
+    return "confirming"
+
+
+def _drop_pending(agents):
+    """Takes these keys out of the pending area of both files (caller does NOT hold .env.lock)."""
+    if not agents:
+        return
+    cl = _cl()
+    p = _paths()
+    with cl._env_lock():
+        vault, pub = _read_vault(), read_public()
+        if any(a in vault["pending"] for a in agents):
+            for a in agents:
+                vault["pending"].pop(a, None)
+            _write(p["vault"], vault, True)
+        if any(a in pub["pending"] for a in agents):
+            for a in agents:
+                pub["pending"].pop(a, None)
+            _write(p["public"], pub, False)
+
+
+def _final(meta, agent, phase, code=None, account=None):
+    out = {"phase": phase, "pending_id": meta.get("pending_id"), "account": account or meta.get("account"),
+           "agent_address": agent}
+    if code:
+        out["code"] = code
+    try:
+        _cl()._send_ack(meta.get("cmd_id"), "hyperliquid_keygen", True, out, None)
+    except Exception as e:
+        _cl()._log(f"hyperliquid connect final ack failed: {type(e).__name__}")
+
+
+def _refused_code(err):
+    code = str(err).split(":", 1)[0].strip()
+    return code if code in REFUSED_CODES else "UNKNOWN"
+
+
+def settle(agent, meta, replaced=False):
+    """One look at one pending key: "bound", "refused", "expired", or None (still waiting). `replaced` = this is its
+    last look (a newer keygen for the account): not approved yet → dropped."""
+    age = _now() - (meta.get("created_at") or 0)
+    if age > LAST_LOOK_S:
+        _drop_pending([agent])
+        _final(meta, agent, "expired")
+        return "expired"
+    try:
+        role, user = _user_role(agent)
+    except Exception:
+        role, user = None, None
+        if not (replaced or age >= PENDING_TTL_S):
+            return None
+    if role == "agent" and user:
+        if meta.get("wallet") and meta["wallet"] != user:
+            code = "WALLET_MISMATCH"
+        elif meta.get("renew_main") and meta["renew_main"] != user:
+            code = "MAIN_CHANGED"
+        else:
+            try:
+                out = commit(agent)
+            except Exception as e:
+                code = _refused_code(e)
+            else:
+                acct = out.get("account") if isinstance(out, dict) else None
+                _final(meta, agent, "bound", account=acct or (HL if meta.get("account") == "new" else None))
+                return "bound"
+        _drop_pending([agent])
+        _final(meta, agent, "refused", code)
+        return "refused"
+    if replaced or age >= PENDING_TTL_S:
+        _drop_pending([agent])
+        _final(meta, agent, "expired")
+        return "expired"
+    return None
+
+
+def confirm_tick():
+    """Every pending key once, oldest first (listener start = picking up after a restart, §3.9 C)."""
+    with _tick_lock:
+        try:
+            pending = read_public()["pending"]
+        except (OSError, ValueError) as e:
+            _cl()._log(f"hyperliquid connect: public file unreadable ({type(e).__name__})")
+            return
+        for agent, meta in sorted(pending.items(), key=lambda kv: kv[1].get("created_at") or 0):
+            if isinstance(meta, dict) and _ADDR_RE.fullmatch(agent):
+                try:
+                    settle(agent, meta)
+                except Exception as e:
+                    _cl()._log(f"hyperliquid connect: settle failed ({type(e).__name__})")
+
+
+def _loop():
+    while True:
+        confirm_tick()
+        _wake.wait(CONFIRM_EVERY_S)
+        _wake.clear()
+
+
+def start():
+    """The confirm thread (cloud). Started by command_listener.run."""
+    threading.Thread(target=_loop, daemon=True, name="hl-connect").start()
+
+
+def commit(agent):
+    """Bind a pending key (§3.9 B). The main address is data.user of userRole(agent), never a caller's; the env is
+    built here; command_listener runs every gate a bind runs, then promote() right before .env is written."""
+    cl = _cl()
+    agent = agent.lower() if isinstance(agent, str) else agent
+    meta = read_public()["pending"].get(agent)
+    if not isinstance(meta, dict):
+        raise ValueError(USE_CONNECT_FLOW)
+    role, user = _user_role(agent)
+    if role != "agent" or not user:
+        raise ValueError("UNKNOWN: this API wallet is not approved on Hyperliquid — not saved")
+    env = {"HYPERLIQUID_API_KEY": user, "HYPERLIQUID_SECRET_KEY": "vault:" + agent}
+    return cl._in_workspace(cl._cmd_credentials, {"env": env, "venue": HL, "account": meta.get("account")},
+                            _channel=True, _hl_commit=agent)
+
+
+def check_commit_env(env, agent):
+    """command_listener's flagged path takes exactly the two standard names, the marker of a pending key and nothing
+    else (§3.9 B N4): a plain key with the flag, or a marker not pending here, is refused."""
+    if not (isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):
+        raise ValueError(USE_CONNECT_FLOW)
+    if set(env) != {"HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"} or env["HYPERLIQUID_SECRET_KEY"] != "vault:" + agent:
+        raise ValueError(USE_CONNECT_FLOW)
+    if agent not in read_public()["pending"] or agent not in _read_vault()["pending"]:
+        raise ValueError(USE_CONNECT_FLOW)
+
+
+def promote(agent, account, main):
+    """Pending → keys (§3.7 order ①), the caller holding .env.lock right before it writes .env (②). Raises = nothing
+    moved, .env not written."""
+    p = _paths()
+    vault, pub = _read_vault(), read_public()
+    entry, meta = vault["pending"].get(agent), pub["pending"].get(agent)
+    if not isinstance(entry, dict) or not isinstance(meta, dict) or not isinstance(entry.get("secret"), str):
+        raise ValueError(USE_CONNECT_FLOW)
+    vault["pending"].pop(agent)
+    vault["keys"][agent] = {"secret": entry["secret"], "main": main}
+    _write(p["vault"], vault, True)
+    pub["pending"].pop(agent)
+    pub["keys"][agent] = {"account": account, "main": main, "name": meta.get("name"),
+                          "valid_until": meta.get("valid_until")}
+    _write(p["public"], pub, False)
+
+
+def retire_old(agent, account, main):
+    """§3.7 order ③, after .env names the new key: this account's and this main address's other keys go (their
+    addresses stay in `retired`: a later approval under the same name is this machine's own). Best effort."""
+    cl = _cl()
+    p = _paths()
+    try:
+        with cl._env_lock():
+            vault, pub = _read_vault(), read_public()
+            old = [a for a, v in pub["keys"].items() if a != agent and (v.get("account") == account or v.get("main") == main)]
+            old += [a for a, v in vault["keys"].items() if a != agent and isinstance(v, dict) and v.get("main") == main]
+            old = sorted(set(old))
+            if not old:
+                return
+            for a in old:
+                vault["keys"].pop(a, None)
+                pub["keys"].pop(a, None)
+            pub["retired"] = [a for a in pub["retired"] if a not in old] + old
+            _write(p["vault"], vault, True)
+            _write(p["public"], pub, False)
+    except Exception as e:
+        cl._log(f"hyperliquid old key not dropped ({type(e).__name__}) — the next bind clears it")
+
+
+def drop_account(account, keys=True, pending=True):
+    """An unbind or an eviction of this Hyperliquid account (`keys`): its key leaves the store, its address goes to
+    `retired`. `pending`: its pending keys are dropped and answered expired — also what a public credentials write on
+    the account does (§3.9 C N5)."""
+    cl = _cl()
+    p = _paths()
+    try:
+        pub = read_public()
+    except (OSError, ValueError):
+        return
+    gone = [a for a, v in pub["keys"].items() if keys and v.get("account") == account]
+    waiting = [(a, m) for a, m in pub["pending"].items() if pending and m.get("account") == account]
+    if gone:
+        try:
+            with cl._env_lock():
+                vault, pub = _read_vault(), read_public()
+                for a in gone:
+                    vault["keys"].pop(a, None)
+                    pub["keys"].pop(a, None)
+                pub["retired"] = [a for a in pub["retired"] if a not in gone] + gone
+                _write(p["vault"], vault, True)
+                _write(p["public"], pub, False)
+        except Exception as e:
+            cl._log(f"hyperliquid key not dropped ({type(e).__name__})")
+    if waiting:
+        _drop_pending([a for a, _ in waiting])
+        for a, m in waiting:
+            _final(m, a, "expired")
+
+
+def hl_addresses():
+    """portfolio `hl_addresses` (§26.2 e), or None when this machine has no Hyperliquid key, pending or retired."""
+    try:
+        pub = read_public()
+    except (OSError, ValueError):
+        return None
+    if not (pub["keys"] or pub["pending"] or pub["retired"]):
+        return None
+    accounts = {}
+    for agent, v in sorted(pub["keys"].items()):
+        if isinstance(v, dict) and isinstance(v.get("account"), str):
+            accounts[v["account"]] = {"main": v.get("main"), "agent": agent, "valid_until": v.get("valid_until")}
+    local = sorted(set(pub["keys"]) | set(pub["pending"]) | set(pub["retired"]))
+    return {"network": network(), "short": pub.get("short"), "accounts": accounts, "local": local}

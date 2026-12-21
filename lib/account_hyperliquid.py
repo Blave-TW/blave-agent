@@ -265,6 +265,11 @@ def bind_check(env):
         return _refuse(_TAG_CODES.get(getattr(e, "tag", None), "BAD_FORMAT"))
     except Exception:
         return _refuse("UNKNOWN")
+    return _main_refusal(main)
+
+
+def _main_refusal(main):
+    """§3.2 items 4–5: the main address is a main account (userRole user) in a verified mode; None or the refusal."""
     try:
         role = _info({"type": "userRole", "user": main})
         raw = _info({"type": "userAbstraction", "user": main})
@@ -278,3 +283,30 @@ def bind_check(env):
     if MODE_WORDS.get(raw) not in VERIFIED_MODES:
         return _refuse("MODE_UNSUPPORTED")
     return None
+
+
+def confirm_check(env):
+    """The connect flow's confirmation (spec v13 §3.8 step 9, §3.9 B N4): what runtime/hyperliquid_connect commits
+    with — HYPERLIQUID_API_KEY = data.user of userRole(agent), HYPERLIQUID_SECRET_KEY = vault:<agent>, the key itself
+    never here. None = it may be written; else "<CODE>: <text>". Exactly the two names; only the credential-store
+    marker (a plain key → BAD_FORMAT); the marker's address is an API wallet of this main address (item 3, asked
+    afresh, nothing cached); the main address is a main account in a verified mode (items 4–5). SAME_ACCOUNT (item 7)
+    is the listener's (lib/accounts.bind_refusal on the add path). Every failure to ask refuses."""
+    raw = [k for k in (env or {}) if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")]
+    got = {k.upper(): env[k] for k in raw}
+    if len(raw) != len(_KEY_NAMES) or set(got) != set(_KEY_NAMES):
+        return _refuse("INCOMPLETE_PAIR")
+    main, key = got["HYPERLIQUID_API_KEY"], got["HYPERLIQUID_SECRET_KEY"]
+    m = hl_sign._VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if not (isinstance(main, str) and _ADDR_RE.fullmatch(main) and m):
+        return _refuse("BAD_FORMAT")
+    main, agent = main.lower(), m.group(1).lower()
+    if agent == main:
+        return _refuse("MAIN_KEY")
+    try:
+        hl_sign._check_role(main, agent, IS_MAINNET, (agent, main, IS_MAINNET))
+    except hl_sign.HlKeyRefused as e:
+        return _refuse(_TAG_CODES.get(getattr(e, "tag", None), "UNKNOWN"))
+    except Exception:
+        return _refuse("UNKNOWN")
+    return _main_refusal(main)

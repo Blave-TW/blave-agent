@@ -8,11 +8,13 @@
     is not reused (cached=False).
   B the reads: get_account_id lower case; equity, positions, holdings in standard mode; an unverified mode and unified
     equity refuse loudly; api_wallet_status maps every refusal and is 'unknown' (never a refusal) when asking fails.
-  C the listener, with the real child process (workspace interpreter, no network: the main wallet's key is refused
-    offline): both call points — the original account (_cmd_credentials) and an added one (_cmd_account_credentials)
-    — refuse MAIN_KEY with .env, the manifest and accounts.json byte for byte as they were. This is the test that goes
-    red while _hyperliquid_bind_check is an empty shell. A child that does not answer, or answers something we cannot
-    read, refuses; another venue's bind never starts the child.
+  A2 confirm_check, the connect flow's confirmation by marker (v13 §3.9 B N4): only the marker (a plain key →
+    BAD_FORMAT), the marker's address an API wallet of this main address, asked afresh, then items 4–5.
+  C the listener (v13 §3.8 舊路徑, §3.9 B): both public call points refuse any HYPERLIQUID_* name with USE_CONNECT_FLOW
+    before any child or write, desktop too; the keyword-only commit flag takes exactly the marker of a key pending in
+    the store; a pending marker reaches the real confirmation child (`python -I`, secret_imports; no network here),
+    and every refusal leaves .env, the manifest, accounts.json and the store byte for byte as they were. A child that
+    does not answer, or answers something we cannot read, refuses; another venue's bind never starts the child.
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_bind_check.py
 """
@@ -166,6 +168,38 @@ hl_sign._verify(MAIN, bytes.fromhex(KEY[2:]), True, True)   # a pass cached by a
 f.by_type["agent_role"] = {"role": "missing"}
 check(code(A.bind_check(pair())) == "AGENT_MISSING", "A a pass hl_sign cached earlier is not reused: the bind asks again")
 
+# ── A2 confirm_check: the connect flow's confirmation, by marker (spec v13 §3.8 step 9, §3.9 B N4) ─────────────────
+f = fake()
+check(A.confirm_check(marked()) is None, "A2 confirm_check: the marker's address is this main's API wallet, standard → pass")
+check([p for _, p in f.calls] == [{"type": "userRole", "user": AGENT}, {"type": "userRole", "user": MAIN},
+                                  {"type": "userAbstraction", "user": MAIN}],
+      "A2 …asks userRole of the marker's address, then the main address — no key anywhere", f.calls)
+check(A.confirm_check(marked()) is None and len(f.calls) == 6, "A2 …asks afresh every time (nothing cached)", len(f.calls))
+for label, env in (("a plain key (the flag never takes one)", pair()), ("a marker without an address", pair(key="vault:")),
+                   ("a short main address", marked(main="0x12"))):
+    f = fake()
+    out = A.confirm_check(env)
+    check(code(out) == "BAD_FORMAT" and not f.calls and no_key(out), f"A2 {label} → BAD_FORMAT, nothing asked", out)
+for label, env in (("only the address", {"HYPERLIQUID_API_KEY": MAIN}),
+                   ("the marker twice, in two cases", {**marked(), "hyperliquid_secret_key": "vault:" + AGENT})):
+    f = fake()
+    check(code(A.confirm_check(env)) == "INCOMPLETE_PAIR" and not f.calls, f"A2 {label} → INCOMPLETE_PAIR")
+check(code(A.confirm_check(marked(agent=MAIN))) == "MAIN_KEY", "A2 a marker naming the main address itself → MAIN_KEY")
+for reply, want in (({"role": "missing"}, "AGENT_MISSING"), ({"role": "agent", "data": {"user": "0x" + "1" * 40}}, "AGENT_FOREIGN"),
+                    ({"role": "user"}, "MAIN_KEY"), ({"role": "vault"}, "AGENT_FOREIGN"), (TimeoutError("t"), "UNKNOWN"),
+                    ({"x": 1}, "UNKNOWN")):
+    f = fake(agent_role=reply)
+    out = A.confirm_check(marked())
+    check(code(out) == want and len(f.calls) == 1, f"A2 the marker's userRole {json.dumps(reply, default=str)[:40]} → {want}", out)
+f = fake(main_role={"role": "subAccount"})
+check(code(A.confirm_check(marked())) == "NOT_MAIN_ACCOUNT", "A2 the main address is a sub-account → NOT_MAIN_ACCOUNT")
+f = fake(userAbstraction="unifiedAccount")
+check(code(A.confirm_check(marked())) == "MODE_UNSUPPORTED", "A2 a mode not verified → MODE_UNSUPPORTED")
+A.VERIFIED_MODES = frozenset()
+f = fake()
+check(code(A.confirm_check(marked())) == "MODE_UNSUPPORTED", "A2 locked (verified_modes empty) → MODE_UNSUPPORTED")
+A.VERIFIED_MODES = frozenset({"standard"})
+
 # ── B reads ─────────────────────────────────────────────────────────────────────────────────────────────────────
 check(A.get_account_id(pair(main="0xAbCd" + "0" * 36)) == "0xabcd" + "0" * 36,
       "B get_account_id is the main address in lower case (spec §3.2 S3)")
@@ -267,7 +301,7 @@ for n in os.listdir(os.path.join(ROOT, "lib")):
     if n != "__pycache__":
         os.symlink(os.path.join(ROOT, "lib", n), os.path.join(WS, "lib", n))
 os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": WS, "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE})
-for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE"):
+for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE", "BLAVE_HL_TESTNET"):
     os.environ.pop(k, None)
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
 os.chdir(WS)
@@ -279,12 +313,17 @@ def _no_network(*a, **k):
 
 socket.socket.connect = _no_network
 import command_listener as cl  # noqa: E402
+import hyperliquid_connect as hc  # noqa: E402
 
 cl._workspace_python = lambda: sys.executable
 cl._sync_strategy_crons = lambda names: None
 cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
 cl._ensure_reconciler_running = lambda: "reconciler already running"
 cl._push = lambda *a, **k: None
+# the children are real processes: their HTTPS goes to a closed local port, so nothing here reaches Hyperliquid
+_real_sub_env = cl._strategy_subprocess_env
+cl._strategy_subprocess_env = lambda *a, **k: {**_real_sub_env(*a, **k), "https_proxy": "http://127.0.0.1:9",
+                                               "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
 
 
 def P(*a):
@@ -293,7 +332,8 @@ def P(*a):
 
 def snap():
     out = {}
-    for rel in (".env", "manager/credentials.ui.json", "manager/accounts.json"):
+    for rel in (".env", "manager/credentials.ui.json", "manager/accounts.json", "../credentials/hyperliquid_vault.json",
+                "../credentials/hyperliquid_public.json"):
         try:
             with open(P(rel), "rb") as fh:
                 out[rel] = hashlib.sha256(fh.read()).hexdigest()
@@ -309,69 +349,103 @@ def run(args):
         return e
 
 
+def flagged(args, agent=AGENT):
+    try:
+        return cl._in_workspace(cl._cmd_credentials, args, _channel=True, _hl_commit=agent)
+    except Exception as e:
+        return e
+
+
 CHILD = []
 real_child = cl._account_child
 cl._account_child = lambda code_, doc, account=None: CHILD.append((code_, doc)) or real_child(code_, doc, account)
 with open(P(".env"), "w") as fh:
     fh.write("blave_api_key=data\nBINANCE_API_KEY=not-a-real-b-key\nBINANCE_SECRET_KEY=not-a-real-b-secret\n")
 
-before = snap()
-r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
-check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and no_key(str(r)),
-      "C original account (_cmd_credentials): the main wallet's key → MAIN_KEY from the real child, nothing written", r)
-check(len(CHILD) == 1 and CHILD[0][0] == cl._HL_BIND_PY
-      and set(CHILD[0][1]["env"]) == {"HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"},
-      "C …one child, the bind check's, handed the Hyperliquid pair only", [c[1] for c in CHILD])
-del CHILD[:]
-r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY, upper=False)})
-check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before,
-      "C …key names in lower case are checked too", r)
-del CHILD[:]
-r = run({"env": {**pair(main=MAIN_OF_KEY, key=MAIN_KEY), "OKX_API_KEY": "not-a-real-o", "OKX_SECRET_KEY": "not-a-real-s",
-                 "OKX_PASSPHRASE": "not-a-real-p"}})
-check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and len(CHILD) == 1
-      and set(CHILD[0][1]["env"]) == {"HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"},
-      "C …a bind carrying another venue's keys too: the child is handed the Hyperliquid pair only", (r, CHILD[:1]))
-r = run({"env": {"HYPERLIQUID__A2_API_KEY": MAIN_OF_KEY, "HYPERLIQUID__A2_SECRET_KEY": MAIN_KEY}})
-check(isinstance(r, ValueError) and snap() == before, "C …an account-scoped pair on the old shape is refused, nothing written", r)
-
-before = snap()
-r = run({"venue": "hyperliquid", "env": pair(main=MAIN_OF_KEY, key=MAIN_KEY), "account": "new"})
-check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and no_key(str(r)),
-      "C an added account (_cmd_account_credentials, account: new) → MAIN_KEY, nothing written", r)
-
-# M1 (audit): the same name in two cases never reaches the child, on either path; nothing written
-DUP = {**pair(), "hyperliquid_secret_key": MAIN_KEY}
-for label, args in (("original account", {"env": DUP}), ("added account", {"venue": "hyperliquid", "env": DUP, "account": "new"})):
+# 1. the public paths refuse any Hyperliquid name before anything runs (spec v13 §3.8 舊路徑, §3.9 B)
+for label, args in (("original account", {"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)}),
+                    ("names in lower case", {"env": pair(upper=False)}),
+                    ("the marker itself", {"env": marked()}),
+                    ("beside another venue's keys", {"env": {**pair(), "OKX_API_KEY": "not-a-real-o",
+                                                             "OKX_SECRET_KEY": "not-a-real-s", "OKX_PASSPHRASE": "p"}}),
+                    ("an account-scoped pair on the old shape", {"env": {"HYPERLIQUID__A2_API_KEY": MAIN,
+                                                                         "HYPERLIQUID__A2_SECRET_KEY": KEY}}),
+                    ("an added account (account: new)", {"venue": "hyperliquid", "env": pair(), "account": "new"}),
+                    ("an added account, the secret twice in two cases",
+                     {"venue": "hyperliquid", "env": {**pair(), "hyperliquid_secret_key": MAIN_KEY}, "account": "new"})):
     del CHILD[:]
     before = snap()
     r = run(args)
-    check(isinstance(r, ValueError) and str(r).startswith("INCOMPLETE_PAIR:") and snap() == before and not CHILD
-          and no_key(str(r)), f"C {label}: the secret twice in two cases → INCOMPLETE_PAIR, no child, nothing written", r)
+    check(isinstance(r, ValueError) and str(r).startswith("USE_CONNECT_FLOW:") and snap() == before and not CHILD
+          and no_key(str(r)), f"C public credentials, {label} → USE_CONNECT_FLOW, no child, nothing written", r)
+try:
+    cl._in_workspace(cl._cmd_account_credentials, {"venue": "hyperliquid", "account": "new"}, pair(), True)
+    r = None
+except Exception as e:
+    r = e
+check(isinstance(r, ValueError) and str(r).startswith("USE_CONNECT_FLOW:") and snap() == before,
+      "C _cmd_account_credentials called directly (an agent importing the listener) → USE_CONNECT_FLOW too", r)
+check(cl._cmd_credentials.__kwdefaults__ == {"_hl_commit": None}
+      and cl._cmd_account_credentials.__kwdefaults__ == {"_hl_commit": None},
+      "C the commit flag is keyword-only on both call points (dispatch passes no payload into kwargs)")
 
-# M2 (audit): a json.py / runpy.py in the workspace root never loads in a child handed keys
+# 2. the flag alone is not enough: exactly the marker of a key pending in the store (§3.9 B N4)
+before = snap()
+for label, env in (("a plain key", pair()), ("a marker not pending here", marked()),
+                   ("the marker of another address", marked(agent="0x" + "2" * 40))):
+    del CHILD[:]
+    r = flagged({"env": env})
+    check(isinstance(r, ValueError) and str(r).startswith("USE_CONNECT_FLOW:") and snap() == before and not CHILD,
+          f"C flagged commit with {label} → USE_CONNECT_FLOW, nothing written", r)
+CRED = os.path.join(BASE, "credentials")
+os.makedirs(CRED)
+with open(os.path.join(CRED, "hyperliquid_vault.json"), "w") as fh:
+    json.dump({"v": 1, "keys": {}, "pending": {AGENT: {"secret": KEY, "name": "blave-abcdef-a", "valid_until": 1,
+                                                        "account": "new", "created_at": 1}}}, fh)
+with open(os.path.join(CRED, "hyperliquid_public.json"), "w") as fh:
+    json.dump({"v": 1, "short": "abcdef", "retired": [], "keys": {},
+               "pending": {AGENT: {"account": "new", "name": "blave-abcdef-a", "valid_until": 1, "created_at": 1,
+                                   "issued_at": 1, "pending_id": "0" * 32, "cmd_id": "c1"}}}, fh)
+del CHILD[:]
+before = snap()
+r = flagged({"env": {**marked(), "OKX_API_KEY": "x"}})
+check(isinstance(r, ValueError) and str(r).startswith("USE_CONNECT_FLOW:") and snap() == before and not CHILD,
+      "C flagged commit carrying another name beside the pair → USE_CONNECT_FLOW, nothing written", r)
+
+# 3. a pending marker reaches the confirmation child (the real one; no network here → UNKNOWN), nothing written
+del CHILD[:]
+before = snap()
+r = flagged({"env": marked()})
+check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before
+      and len(CHILD) == 1 and CHILD[0][0] == cl._HL_BIND_PY and CHILD[0][1] == {"env": marked()},
+      "C flagged commit, original account: the confirmation child gets the address and the marker only; refused "
+      "(UNKNOWN, Hyperliquid unreachable) → nothing written, the key still pending", (r, CHILD))
+del CHILD[:]
+r = flagged({"venue": "hyperliquid", "env": marked(), "account": "new"})
+check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before and CHILD
+      and CHILD[0][0] == cl._HL_BIND_PY, "C flagged commit, account new → the same child, refused, nothing written", r)
+
+# M2 (audit): a json.py / runpy.py in the workspace root never loads in a child
 MARK = os.path.join(BASE, "shadow-loaded")
 for name in ("json.py", "runpy.py"):
     with open(P(name), "w") as fh:
         fh.write(f"open({MARK!r}, 'a').write({name!r} + '\\n')\n")
-r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+r = flagged({"env": marked()})
 for code_, label in ((cl._ACCOUNT_KEY_ID_PY, "the account id read"), (cl._ACCOUNT_BOOK_PY, "the book check")):
     try:
         real_child(code_, {"venue": "okx", "env": {}, "read": [None, None, False]})
     except Exception:
         pass
-check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and not os.path.exists(MARK),
-      "C a json.py and a runpy.py in the workspace root are not loaded by the bind child, the account id read or the "
-      "book check (python -I, lib through secret_imports)", open(MARK).read() if os.path.exists(MARK) else r)
+check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and not os.path.exists(MARK),
+      "C a json.py and a runpy.py in the workspace root are not loaded by the confirmation child, the account id read "
+      "or the book check (python -I, lib through secret_imports)", open(MARK).read() if os.path.exists(MARK) else r)
 for name in ("json.py", "runpy.py"):
     os.remove(P(name))
-# -I is pinned too: a .pth in the user site or a PYTHON* variable is what it keeps out, and neither exists on this box
-# (the venv has no user site; the cloud allowlist drops PYTHON*), so the marker above cannot show it
 ARGV = []
 real_run = cl.subprocess.run
 cl.subprocess.run = lambda argv, **kw: ARGV.append(argv) or real_run(argv, **kw)
 try:
-    real_child(cl._HL_BIND_PY, {"env": pair()})
+    real_child(cl._HL_BIND_PY, {"env": marked()})
 except Exception:
     pass
 cl.subprocess.run = real_run
@@ -379,59 +453,50 @@ check(ARGV and ARGV[0][1:3] == ["-I", "-c"] and ARGV[0][3].startswith(cl._child_
       and "secret_imports.py" in ARGV[0][3].split("\n")[1],
       "C the child is `python -I -c` with the secret_imports bootstrap first", [a[:3] for a in ARGV])
 
-# every refusal code, both call points: nothing written (audit S2); runtime and lib list the same codes
+# every refusal code, both call points: nothing written, the key still pending; runtime and lib list the same codes
 check(cl._HL_BIND_CODES == A.BIND_CODES, "C runtime's refusal codes = lib/account_hyperliquid.BIND_CODES",
       sorted(cl._HL_BIND_CODES ^ A.BIND_CODES))
 for c in sorted(A.BIND_CODES):
     cl._account_child = lambda code_, doc, account=None, c=c: (f"{c}: {A._MSG[c]}" if code_ == cl._HL_BIND_PY
                                                               else real_child(code_, doc, account))
-    for label, args in (("original account", {"env": pair()}),
-                        ("added account", {"venue": "hyperliquid", "env": pair(), "account": "new"})):
+    for label, args in (("original account", {"env": marked()}),
+                        ("added account", {"venue": "hyperliquid", "env": marked(), "account": "new"})):
         before = snap()
-        r = run(args)
+        r = flagged(args)
         check(isinstance(r, ValueError) and str(r).startswith(c + ":") and snap() == before,
-              f"C {label}: {c} → refused, .env / manifest / accounts.json unchanged", r)
+              f"C {label}: {c} → refused, .env / manifest / accounts.json / the store unchanged", r)
 cl._account_child = lambda code_, doc, account=None: CHILD.append((code_, doc)) or real_child(code_, doc, account)
 
 saved_py = cl._workspace_python
 cl._workspace_python = lambda: os.path.join(BASE, "no-such-python")
-r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+before = snap()
+r = flagged({"env": marked()})
 check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before,
       "C a child that cannot start refuses (UNKNOWN), nothing written", r)
 cl._workspace_python = saved_py
 for answer in (5, "NOPE: x", "MAIN_KEY", ["MAIN_KEY: x"], True):
     cl._account_child = lambda code_, doc, account=None, a=answer: a
     try:
-        cl._hyperliquid_bind_check(pair())
+        cl._hyperliquid_bind_check(marked())
         got = None
     except ValueError as e:
         got = str(e)
     check(isinstance(got, str) and got.startswith("UNKNOWN:"), f"C an answer we cannot read ({answer!r}) refuses", got)
 cl._account_child = lambda code_, doc, account=None: None
-check(cl._hyperliquid_bind_check(pair()) is None, "C …None from the child (bind_check passed) binds")
+check(cl._hyperliquid_bind_check(marked()) is None, "C …None from the child (confirm_check passed) binds")
 cl._account_child = lambda code_, doc, account=None: CHILD.append(code_) or real_child(code_, doc, account)
 del CHILD[:]
 run({"env": {"OKX_API_KEY": "not-a-real-o", "OKX_SECRET_KEY": "not-a-real-s", "OKX_PASSPHRASE": "not-a-real-p"}})
 check(cl._HL_BIND_PY not in CHILD, "C another venue's bind never starts the Hyperliquid child", CHILD)
 
-# desktop (local mode): Hyperliquid is not in the daemon's LOCAL_OPEN_VENUES while locked, so a main-wallet key is
-# refused before any child or write (multi-account desktop spec v2.3: local add waits for this gate)
-saved_open = cl.LOCAL_OPEN_VENUES
-cl.LOCAL_OPEN_VENUES = frozenset(saved_open | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN"})
+# desktop (local mode): a pasted pair is refused there too, before any child or write
 os.environ["BLAVE_AGENT_LOCAL"] = "1"
 del CHILD[:]
 before = snap()
 r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
-check(isinstance(r, ValueError) and snap() == before and not CHILD and no_key(str(r)),
-      "C desktop: Hyperliquid is not open locally, a main-wallet key is refused before any child, nothing written", r)
-# the door opened (what the desktop multi-account line will do): still refused, nothing written, whichever gate says so
-cl.LOCAL_OPEN_VENUES = cl.LOCAL_OPEN_VENUES | {"HYPERLIQUID"}
-before = snap()
-r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
-check(isinstance(r, ValueError) and snap() == before and no_key(str(r)),
-      "C desktop with Hyperliquid opened locally: a main-wallet key is still refused, nothing written", r)
+check(isinstance(r, ValueError) and str(r).startswith("USE_CONNECT_FLOW:") and snap() == before and not CHILD
+      and no_key(str(r)), "C desktop: a pasted pair → USE_CONNECT_FLOW before any child, nothing written", r)
 os.environ.pop("BLAVE_AGENT_LOCAL")
-cl.LOCAL_OPEN_VENUES = saved_open
 
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
