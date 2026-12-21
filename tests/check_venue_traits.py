@@ -203,5 +203,20 @@ check("bitget" in chat_venue.VENUES and "bitget" not in chat_venue._ELSEWHERE, "
 for t in (venue_traits, rt_traits):
     t.TRAITS.pop("zzgate")
 
+# Hyperliquid opening tripwires (spec hyperliquid-trading v13 §16 V, audit hyperliquid-v12 V-2): while verified_modes is
+# empty neither path below can be reached; the day it is filled, each of these must already hold or this goes red.
+#  1. the machine refuses pasted HYPERLIQUID_* on both public bind paths (USE_CONNECT_FLOW), not bind_check's plain pair
+#  2. the desktop daemon's secret line carries the "hyperliquid" slot, or a local flatten cannot sign its closes
+if venue_traits.TRAITS["hyperliquid"]["verified_modes"]:
+    _cl = open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read()
+    _ld = ast.parse(open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read())
+    _sla = next((f for f in _ld.body if isinstance(f, ast.FunctionDef) and f.name == "secret_line_all"), None)
+    check("USE_CONNECT_FLOW" in _cl,
+          "Hyperliquid open: _cmd_credentials / _cmd_account_credentials refuse HYPERLIQUID_* with USE_CONNECT_FLOW")
+    check(_sla is not None and "hyperliquid" in ast.dump(_sla),
+          "Hyperliquid open: local_daemon.secret_line_all carries the hyperliquid slot")
+else:
+    check(True, "Hyperliquid locked (verified_modes empty): the two opening tripwires wait for it")
+
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)
