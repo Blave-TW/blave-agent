@@ -188,16 +188,16 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
     ok("② 同一格只講一次用完", P.p3TurnLines(Object.assign({}, base, { said: new Set(["up:S1"]), ai: { state: "used_up", kind: "period", slot_start: "S1" }, topNew: null })).length === 0);
     ok("② 用完講過了、之後又自動儲值:只講已自動儲值;沒有末四碼用沒卡號那句", (() => { const l = P.p3TurnLines(Object.assign({}, base, { said: new Set(["up:S1"]), last4: null, ai: { state: "used_up", kind: "period", slot_start: "S1" }, topNew: { amount: 300 } })); return l.length === 1 && l[0].keys[0][0] === "p3.toppedNoCard"; })());
     const low = P.p3TurnLines(Object.assign({}, base, { ai: { state: "low", kind: "period", slot_start: "S1" }, topNew: null }));
-    ok("② 快用完(門檻讀 api 20):有卡講低於 50 自動儲值 300;方案戶的下一格日期併進第一句(只寫日期、不寫第二個 300、整段兩句,設計稽核 M5);沒卡只講從錢包扣;沒有關閉鈕", low[0].keys[0][0] === "p3.low" && low[0].keys[0][1] == null && ["p3.low", "p3.lowReset"].every((k) => !/\d|TWD|\{n\}/.test(STR.zh[k].replace("{at}", "")) && !/\d|TWD|\{n\}/.test(STR.en[k].replace("{at}", "")))
+    ok("② 快用完(門檻讀 api 20):只講用完從錢包扣、不寫門檻與金額(spec auto-topup-reminder E3);方案戶的下一格日期併進第一句(只寫日期、不寫第二個 300、整段兩句,設計稽核 M5);沒卡只講從錢包扣;沒有關閉鈕", low[0].keys[0][0] === "p3.low" && low[0].keys[0][1] == null && ["p3.low", "p3.lowReset"].every((k) => !/\d|TWD|\{n\}/.test(STR.zh[k].replace("{at}", "")) && !/\d|TWD|\{n\}/.test(STR.en[k].replace("{at}", "")))
       && P.p3TurnLines(Object.assign({}, base, { low: null, ai: { state: "low", kind: "period", slot_start: "S9" }, topNew: null })).length === 0   // 門檻照舊由 api 給的 low 判:沒有門檻不講
-      && low[0].keys[1][0] === "p3.low.then" && !low[0].local && !low[0].cta
+      && low[0].keys[1][0] === "p3.low.thenNoCard" && low[0].keys[1][1] == null && !low[0].local && !low[0].cta
       && (() => { const k = P.p3TurnLines(Object.assign({}, base, { ai: { state: "low", kind: "period", slot_start: "S2", next_grant_at: "2026-12-04T00:00:00Z" }, topNew: null }))[0].keys; return k.length === 2 && k[0][0] === "p3.lowReset" && !("n" in (k[1][1] || {})) && !/300/.test(STR.zh["p3.lowReset"]); })()
       && P.p3TurnLines(Object.assign({}, base, { ai: { state: "low", kind: "trial", slot_start: "T2", next_grant_at: null }, topNew: null }))[0].keys.length === 2
       && P.p3TurnLines(Object.assign({}, base, { hasCard: false, ai: { state: "low", kind: "trial", slot_start: "T" }, topNew: null }))[0].keys[1][0] === "p3.low.thenNoCard");
-    { const lowK = (o) => P.p3TurnLines(Object.assign({}, base, { ai: { state: "low", kind: "trial", slot_start: "T3" }, topNew: null }, o))[0].keys[1][0];
-      ok("② 快用完、account_status.auto_topup:true → 低於 50 自動儲值 300;false → 只講從錢包扣(有卡也一樣);null 與缺 → 照有沒有卡",
-        lowK({ autoTopup: true }) === "p3.low.then" && lowK({ autoTopup: false }) === "p3.low.thenNoCard" && lowK({ autoTopup: null }) === "p3.low.then" && lowK({}) === "p3.low.then"
-        && lowK({ autoTopup: null, hasCard: false }) === "p3.low.thenNoCard" && lowK({ autoTopup: true, hasCard: false }) === "p3.low.then"); }
+    { const lowK = (o) => P.p3TurnLines(Object.assign({}, base, { ai: { state: "low", kind: "trial", slot_start: "T3" }, topNew: null }, o))[0].keys[1];
+      ok("② 快用完、開著自動儲值、有卡沒卡、auto_topup 缺或 null:一律只講「用完從錢包扣」,不帶門檻與金額;p3.low.then 已刪",
+        [{ autoTopup: true }, { autoTopup: false }, { autoTopup: null }, {}, { hasCard: false }, { autoTopup: true, hasCard: true }].every((o) => J(lowK(o)) === '["p3.low.thenNoCard",null]')
+        && !("p3.low.then" in STR.zh) && !("p3.low.then" in STR.en) && !/\d|TWD|USD|\{/.test(STR.zh["p3.low.thenNoCard"] + STR.en["p3.low.thenNoCard"])); }
     ok("② 登入送的 30 剩不到 10:一行＋安靜的文字鈕,只講一次;0 與 ≥10 不講", P.p3TurnLines(Object.assign({}, base, { ai: null, free: 6.2, topNew: null }))[0].cta === true
       && P.p3TurnLines(Object.assign({}, base, { ai: null, free: 6.2, said: new Set(["free"]), topNew: null })).length === 0 && P.p3TurnLines(Object.assign({}, base, { ai: null, free: 0 })).length === 0 && P.p3TurnLines(Object.assign({}, base, { ai: null, free: 10 })).length === 0);
     ok("② 這一輪被 402 擋了:不疊額度那幾行(那張卡已經講了)", P.p3TurnLines(Object.assign({}, base, { blocked: true, ai: { state: "used_up", slot_start: "S9" }, topNew: { amount: 300 } })).length === 0); }
@@ -278,9 +278,10 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
     && /function cloudWebGo\(\) \{ trackFeature\("cloud_open_web"\); if \(typeof p3Live === "function" && p3Live\(\)\) \{ p3OpenAddon\(null, undefined, undefined, "cloud"\); return; \}/.test(app));
   ok("③ 30 TWD 卡:只有 v3 開著才換 C 版,關著照舊那張卡", (app.match(/else if \(free && typeof p3Live === "function" && p3Live\(\)\) p3FreeCardPaint\(/g) || []).length === 2);
   ok("③ 30 TWD 卡的鈕記既有的綁卡漏斗(acct_card_click),〔看我的策略〕只導頁不代填不代啟動", /on: \(\) => \{ acctClicked\(where, s\); p3OpenAgent\(null, null, "free"\); \}/.test(src) && /on: \(\) => \{ trackEvent\("acct_card_alt_click", \{ card: where === "pre" \? "pre_free" : "turn_free" \}\); stratSelect\(bt\.name\); \}/.test(src));
-  ok("③ 設定頁自動儲值(收進「Blave 餘額」的 tooltip,spec host-card-relayout D1):auto_topup 是 false 才不出,缺或 null 照有卡判;p3PlanRows 不再另出一行;回合結束把 acct.auto_topup 傳進去",
+  ok("③ 設定頁自動儲值(收進「Blave 餘額」的 tooltip,spec host-card-relayout D1):auto_topup 是 false 才不出,缺或 null 照有卡判;p3PlanRows 不再另出一行;回合結束不再傳自動儲值的開關、門檻與金額(E3)",
     /if \(!acctNoCard\(acct\) && !\(acct && acct\.auto_topup === false\) && ac\.auto_topup_min && ac\.auto_topup_amount\) txt \+=/.test((src.match(/function p3BalLabel[\s\S]*?\n\}/) || [""])[0])
-    && !/p3TopupLine|auto_topup/.test((src.match(/function p3PlanRows[\s\S]*?\n\}/) || [""])[0]) && /autoTopup: acct \? acct\.auto_topup : undefined/.test(src));
+    && !/p3TopupLine|auto_topup/.test((src.match(/function p3PlanRows[\s\S]*?\n\}/) || [""])[0])
+    && !/autoTopup|auto_topup|hasCard/.test((src.match(/function p3TurnDraw[\s\S]*?\n\}/) || [""])[0] + (src.match(/function p3TurnLines[\s\S]*?\n\}/) || [""])[0]));
   ok("③ 自動儲值告知:第一次讀只記基準,at 變了、30 分鐘內才講", /const topNew = seen !== undefined && top && top\.at !== seen && Date\.now\(\) - Date\.parse\(top\.at\) < 30 \* 60 \* 1000 \? top : null;/.test(src));
   ok("③ 一鍵扣款時框鎖住(不能關框重按)、送出的來源是那一格的", /sc\.dataset\.lock = "1"/.test(src) && /plan3Addon\(\{ tier: m\.tier, cycle: m\.cycle, confirm: m\.total, source: m\.src \}\)/.test(src));
   ok("③ 扣了錢主機沒開成:不講付款失敗,講已扣與這期重開不另收費", /if \(b\.charged_twd > 0\) \{[^\n]*p3Unlaunched\(null, b\.charged_twd, prorated\)/.test(src));
@@ -565,11 +566,42 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
     ok("④ 每一處〔用加密貨幣轉帳〕(p3.crypto)都開 planCryptoUrl;planPayUrl 不再配加密的字",
       (src.match(/t\("p3\.crypto"\)[^\n]*openExternal\((\w+)\(/g) || []).length === 2 && (src.match(/t\("p3\.crypto"\)[^\n]*openExternal\((\w+)\(/g) || []).every((x) => /planCryptoUrl/.test(x))
       && !/t\("p3\.crypto"\)[^\n]*planPayUrl/.test(src) && /pay=crypto/.test((app.match(/^const planCryptoUrl = [^\n]*/m) || [""])[0]));
-    { // M2 自動儲值那句看得見:觸發字是 .mp-tip 鈕,泡泡是相鄰的 .tip(只有泡泡本體叫 tip)
-      const line = C.p3TopupLine(), w = line.children[0], trig = w && w.children[0], tip = w && w.children[1];
-      ok("④ M2 自動儲值那句:句子在 .mp-tip 鈕上(不在 .tip 裡,.tip 是預設隱藏的泡泡本體),泡泡帶門檻、aria-describedby 綁住、不掛 aria-label",
-        w.className === "p3-tipw" && trig.className === "mp-tip" && trig.textContent === "p3.topup" && tip.className === "tip" && /^p3\.topupTip/.test(tip.textContent)
-        && trig.attrs["aria-describedby"] === tip.id && !!tip.id && !("aria-label" in trig.attrs) && walk(line, (n) => n.className === "tip" && n.textContent === "p3.topup").length === 0); }
+    { // E5(Wei 12-20):自動儲值那句直接看得到、帶門檻與金額,不放泡泡;數字讀不到退回「AI 超額時自動儲值。」,也沒有泡泡
+      const line = C.p3TopupLine(), lead = C.p3TopupLine("LEAD");
+      const ac0 = PV.ai_credit; PV.ai_credit = { low_threshold_twd: 20 }; const bare = C.p3TopupLine(); PV.ai_credit = ac0;
+      const noTip = (n) => walk(n, (x) => x !== n).length === 0;
+      ok("④ E5 方案框自動儲值那句:看得到的 p3.topupLine 帶 api 的門檻 50、金額 300(p3T 補 {fx},zh 空字串);lead 接在同一段前面;讀不到數字退回 p3.topup;三種都沒有泡泡、沒有子元素",
+        line.className === "p3-t" && line.textContent === 'p3.topupLine{"lo":"50","a":"300","fx":""}' && lead.textContent === 'LEADp3.topupLine{"lo":"50","a":"300","fx":""}'
+        && bare.textContent === "p3.topup" && [line, lead, bare].every(noTip)
+        && !("p3.topupTip" in STR.zh) && !("p3.topupTip" in STR.en) && STR.zh["p3.topupLine"] === "綁卡後自動儲值：錢包低於 {lo} TWD 時刷卡 {a} TWD。" && /\{fx\}/.test(STR.en["p3.topupLine"]),
+        line.textContent + " ‖ " + bare.textContent); }
+    { // E6(稽核 auto-topup-impl):每條對話各一個補讀計時器,別條對話不取消;畫回觸發的那條;停止、失敗的回合也掛;切了引擎照樣畫
+      const st = C.setTimeout, ct = C.clearTimeout, draw = C.p3TurnDraw, bal = C.window.blave.balance, cs0 = C.CS, tb0 = C.tabBound, cur0 = C.cur, timers = [], drawn = [];
+      C.setTimeout = (f, ms) => { timers.push({ f, ms, on: true }); return timers.length; }; C.clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].on = false; };
+      C.p3TurnDraw = (b) => drawn.push(C.CS.drawTo); C.window.blave.balance = async () => ({ topup: { at: "Z" } });
+      const A = { name: "A" }, B = { name: "B" };
+      C.CS = { loaded: null, drawTo: null };
+      C.tabBound = (fn) => { const T = C.CS.loaded; return (...a) => { const keep = C.CS.drawTo; C.CS.drawTo = T.name; try { return fn(...a); } finally { C.CS.drawTo = keep; } }; };
+      try {
+        C.P3.late.clear();
+        C.CS.loaded = A; C.p3LateArm();
+        C.CS.loaded = B; C.p3LateArm();
+        const both = timers.length === 2 && timers[0].on && timers[1].on && timers[0].ms === 35000 && C.P3_LATE_MS > require(path.join(SHELL, "balance.js")).HOLD_MS;
+        C.cur = "claude";   // A 結束後切了引擎、眼前看著 B
+        await timers[0].f();
+        const toA = J(drawn) === '["A"]';
+        C.CS.loaded = A; C.p3LateArm(); C.p3LateArm();   // 同一條又結束一輪:換新的計時器,舊的清掉;B 的不動
+        const same = timers[2].on === false && timers[3].on === true && timers[1].on === true;
+        await timers[1].f(); await timers[3].f();
+        const each = J(drawn) === '["A","B","A"]' && C.P3.late.size === 0;
+        const n0 = timers.length; C.CS.loaded = B; C.p3TurnEndLate();
+        const lateOnly = timers.length === n0 + 1 && timers[n0].on;
+        ok("④ E6 補讀:每條對話各一個 35 秒計時器(長於 HOLD_MS),另一條掛補讀不取消;畫回觸發那條、不是眼前那條;切了引擎照畫;同一條再結束一輪換新的;停止或失敗的回合(p3TurnEndLate)也掛",
+          both && toA && same && each && lateOnly, J({ both, toA, same, each, lateOnly, drawn }));
+      } finally { C.setTimeout = st; C.clearTimeout = ct; C.p3TurnDraw = draw; C.window.blave.balance = bal; C.CS = cs0; C.tabBound = tb0; C.cur = cur0; C.P3.late.clear(); }
+      ok("④ E6 接線:p3TurnEnd 從 p3LateArm 拿 here;不再有全域取消(submitMessage 不碰補讀);回合沒成功的 Blave AI 回合叫 p3TurnEndLate",
+        /const here = p3LateArm\(\);/.test(src) && !/p3LateCancel/.test(src + app)
+        && /if \(!loggedOut && r\.code === 0\) dataTurnEnd\(\);\n  else if \(cur === "blave" && typeof p3TurnEndLate === "function"\) p3TurnEndLate\(\);/.test(app)); }
     { // M3 〔重新打開付款頁〕:一個框、兩下;框的主鈕帶金額,按了就開新單
       reset(); const wc5 = C.faultCard(); C.P3.wait = { kind: "trial", tier: "agent", cycle: "monthly", confirm: 888, pay: 10, at: Date.now(), card: wc5 };
       C.p3Reopen(wc5.b1);
@@ -989,7 +1021,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       resultReply = { mark: { kind: "plan", tier: "agent", at: Date.now() }, res: { kind: "plan", status: "wallet", amount_twd: 15504, refund_review: true } }; await C.p3Poll();
       C.resendLast = () => Promise.resolve(true); C.canResend = () => true; C.creditCards = [{}]; C.lastUserText = "x"; C.turnSeqMine = 9; C.acct = { v3_active: true, can_run: true };
       C.P3.resume = C.p3ResumeToken(); await C.p3Resume(); C.creditCards = [];
-      const tl = C.p3TurnLines({ ai: { state: "low", kind: "trial", slot_start: "Z" }, free: null, topNew: { amount: 300 }, said: new Set(), hasCard: true, last4: "4242", low: 20, lo: 50, amt: 300 });
+      const tl = C.p3TurnLines({ ai: { state: "low", kind: "trial", slot_start: "Z" }, free: null, topNew: { amount: 300 }, said: new Set(), last4: "4242", low: 20 });
       tl.forEach((l) => C.p3TurnEvents(l, { kind: "trial" }).forEach(([e, pr]) => C.trackEvent(e, pr)));
       C.p3TurnEvents({ id: "free", keys: [["p3.low", {}]] }, null).forEach(([e, pr]) => C.trackEvent(e, pr));
       const must = ['plan_box:{"from":"data"}', 'plan_box_res:{"step":"paid_card","cycle":"monthly"}', 'plan_box_res:{"step":"src_changed","cycle":"monthly"}', 'plan_box:{"from":"cloud"}', 'addon_pick:{"tier":"linux_max"}', 'addon_res:{"step":"ok_full","cycle":"monthly"}',
@@ -1060,8 +1092,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       rel(); await go; for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r)); startWait = null;
       ok("④ R2 按框腳〔用錢包付〕(link stay)付款中:那顆停用、焦點在主鈕;錯誤回來、解鎖後焦點回到〔用錢包付〕;錢包付送 pay_from wallet", during && C.document.activeElement === walletBtn && bx.link.stay === true
         && calls.includes('start:{"cycle":"monthly","confirm":888,"source":"wallet","wallet":true}')); }
-    ok("④ R1 en 快用完／用完那一輪各兩句以內、不寫成「重置之後改從餘額扣」", [["p3.lowReset", "p3.low.then"], ["p3.up", "p3.topped"]].every((ks) => ks.map((k) => STR.en[k]).join(" ").split(/[.!?](?:\s|$)/).filter((x) => x.trim()).length <= 2)
-      && !/After that/.test(STR.en["p3.low.then"]) && /^Once it runs out/.test(STR.en["p3.low.then"]));
+    ok("④ R1 en 快用完／用完那一輪各兩句以內、不寫成「重置之後改從餘額扣」", [["p3.lowReset", "p3.low.thenNoCard"], ["p3.up", "p3.topped"]].every((ks) => ks.map((k) => STR.en[k]).join(" ").split(/[.!?](?:\s|$)/).filter((x) => x.trim()).length <= 2)
+      && !/After that/.test(STR.en["p3.low.thenNoCard"]) && /^Once it runs out/.test(STR.en["p3.low.thenNoCard"]));
     ok("④ R3 zh 中英之間留空格(「付過 Linux」「X 與 Y 的差額」),只有「{tier}主機」黏著", ["p3.unl", "p3.s.diff", "p3.s.diffRest"].every((k) => !/[一-鿿]\{(tier|paid)\}|\{(tier|paid)\}[與的]/.test(STR.zh[k])));
     ok("④ 日期 MM/DD;R7 單列合計不畫上緣線", C.p3Md("2026-11-30T14:00:00+08:00") === "11/30" && /"cf-row total" \+ \(one \? " solo" : ""\)/.test(src));
     { const en = Object.keys(STR.en).filter((k) => /^p3\./.test(k)).map((k) => [k, STR.en[k]]);

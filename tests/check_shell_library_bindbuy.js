@@ -45,7 +45,7 @@ ok("① 欠費那句:plan_due_twd 是正數才出(四捨五入成整數);0、nul
     && P.libTrialWas(30, 14) === 14 && P.libTrialWas(14, 14) === null && P.libTrialWas(10, 14) === null && P.libTrialWas(30, null) === null && P.libTrialWas(30, 0) === null && P.libTrialWas("30", 14) === null, J([k, std, old])); }
 { // 框裡真的有出那句:框 1 / 2 都看 q.due
   const body = cutFn(src, "libBindBuyBox");
-  ok("① 續期那句只看 q.renew、排在腳注前;字面照 Wei 11-07", /if \(q\.renew\) extra\.appendChild\(libEl\("p", "", t\("lib\.bb\.renew"\)\)\);/.test(body) && body.indexOf("lib.bb.renew") < body.indexOf("lib.bb.topup")
+  ok("① 續期那句只看 q.renew、是框 1／2 的最後一句(自動儲值句已刪,E1);字面照 Wei 11-07", /if \(q\.renew\) extra\.appendChild\(libEl\("p", "", t\("lib\.bb\.renew"\)\)\);\n    confirmBox\(\{ title, lines: \[\], extra, ok: t\("lib\.bb\.ok"\)/.test(body)
     && STR.zh["lib.bb.renew"] === "之後方案續期，錢包不夠會從這張卡扣。");
   ok("① 上一張付款頁還開著那句照 api 實際行為(restart 不作廢舊頁,兩頁都付多的那筆進錢包;不再寫「不會重複扣」)", STR.zh["lib.bb.open"] === "上一筆付款頁還開著，仍能付款。再試一次會開新頁，兩頁都付的話，多的那筆存入錢包。"
     && !/不會重複扣/.test(STR.zh["lib.bb.open"]) && !/won't pay twice/.test(STR.en["lib.bb.open"]));
@@ -60,11 +60,31 @@ ok("① 欠費那句:plan_due_twd 是正數才出(四捨五入成整數);0、nul
     // 重開 app 後接著等的方案單(記號沒有合計):重報價、重出框 ③,按 OK 才帶 restart
     && /const requote = w\.q\.plan === true && !w\.q\.total;/.test(ask) && /requote \? \(\) => \{ LIB\.bbRestart\.add\(s\.id\); libPlanBuy\(s, libCtaMain\(\)\); \}/.test(ask)); }
 
-ok("① 自動儲值那句:數字讀 public_tiers 的 trial(同網頁)、兩個都是正數才講,讀不到就退回舊框;字面同網頁 bc_risk_note", J(P.libBbTopup({ auto_topup_min: 50, auto_topup_amount: 300 })) === '{"lo":"50","a":"300","fx":""}'
-  && P.libBbTopup(null) === null && P.libBbTopup({ auto_topup_min: 50 }) === null && P.libBbTopup({ auto_topup_min: 0, auto_topup_amount: 300 }) === null
-  && STR.zh["lib.bb.topup"] === "綁卡後自動儲值是開著的：餘額低於 {lo} TWD 會自動儲值 {a} TWD。" && !/關閉|turn it off/.test(STR.zh["lib.bb.topup"] + STR.en["lib.bb.topup"]) && /tu = libBbTopup\(typeof pub !== "undefined" && pub \? pub\.trial : null\)/.test(cutFn(src, "libBindBuyBox"))
-  && /\(q\.kind === "trial" \|\| q\.kind === "plain"\) && !tu\) \{ libBuyBox\(s, "noCard", opener, \{\}\); return;/.test(cutFn(src, "libBindBuyBox"))
-  && cutFn(src, "libBindBuyBox").indexOf("lib.bb.topup") > cutFn(src, "libBindBuyBox").indexOf("lib.bb.renew"));
+ok("① 策略庫不提自動儲值(spec auto-topup-reminder E1、E2,Wei 12-21):lib.bb.topup 連鍵刪掉、libBbTopup 拿掉、library.js 不再讀自動儲值的數字或印 plan.topupShort",
+  !("lib.bb.topup" in STR.zh) && !("lib.bb.topup" in STR.en) && !/libBbTopup|lib\.bb\.topup|plan\.topupShort|lib-cta-topup|auto_topup_amount/.test(src) && !("libBbTopup" in P));
+{ // 數字讀不到(pub 是 null)也照常出框:框 1／2 不再退回舊框、框 ③ 不再退回方案頁;框裡沒有任何自動儲值字
+  const run = (fn, q, lang) => {
+    const mk = (tag, cls, txt) => ({ tag, className: cls || "", _t: txt == null ? "" : String(txt), kids: [], get textContent() { return this._t + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); },
+      append(...k) { this.kids.push(...k); }, appendChild(k) { this.kids.push(k); return k; }, setAttribute() {} });
+    const K = { STR, LANG: lang || "zh", calls: [], pub: null, LIB: { bbRestart: new Set() }, $: () => ({ textContent: "", title: "" }), document: { createElement: (tag) => mk(tag), createDocumentFragment: () => mk("#frag") } };
+    vm.createContext(K);
+    vm.runInContext(`var t = (k, v) => String(STR[LANG][k] === undefined ? "?" + k : STR[LANG][k]).replace(/\\{(\\w+)\\}/g, (m, n) => (v && v[n] != null ? v[n] : m));
+      var libEl = (tag, cls, txt) => { const e = document.createElement(tag); e.className = cls || ""; if (txt != null) e._t = String(txt); return e; };
+      var libRich = (k, v) => t(k, { p: v && v.p, fx: "" }), libMono = (x) => x, libTwd = (n) => n + " TWD", libFxPlan = () => "", libFxRate = () => "", libByRate = () => null, libFxUnder = () => {};
+      var libTrialRow = (q) => t("lib.bb.trialRow", { d: String(q.trialDays) }), libPbSrc = () => null, libJoin = (a, b) => (b ? a + b : a);
+      var confirmBox = (o) => calls.push({ box: o }), libBuyBox = (s, st) => calls.push("buybox:" + st), planOpen = () => calls.push("planOpen"), libTrack = (n) => calls.push("t:" + n);
+      var libPlanNext = () => calls.push("next"), libBbNote = () => calls.push("note"), libBindBuyGo = () => {}, libCardGo = () => {};
+      ${cutFn(src, fn)}`, K);
+    K[fn]({ id: 7, title: "x" }, q, null);
+    const box = K.calls.find((c) => c && c.box);
+    return { box: !!box, other: K.calls.filter((c) => typeof c === "string").join(), text: box ? box.box.extra.textContent : "" };
+  };
+  const tr = run("libBindBuyBox", { kind: "trial", price: 600, trialDays: 14, planMonthly: 1440, due: null, renew: true });
+  const pl = run("libBindBuyBox", { kind: "plain", price: 600, due: null, renew: false });
+  const pp = run("libPlanBox", { kind: "planpay", price: 600, plan: 1440, total: 2040, renewsOn: null });
+  const ppEn = run("libPlanBox", { kind: "planpay", price: 600, plan: 1440, total: 2040, renewsOn: null }, "en");
+  ok("① 數字讀不到也照常出框(框 1、框 2、框 ③),不退回舊框或方案頁;框裡沒有自動儲值字(zh、en)",
+    [tr, pl, pp, ppEn].every((r) => r.box && r.other === "" && !/自動儲值|top-up|top up/i.test(r.text)) && /之後方案續期/.test(tr.text), J([tr, pl, pp, ppEn])); }
 { const cta = cutFn(src, "libPaintCta");
   ok("① 「買了不會自動下單。」鈕下、框裡都拿掉(Wei 11-09):字串連鍵刪掉、library.js 不再引用;購買框導語也不講;有結果句(含一鍵購買付完那句)時結果句與鈕下續扣句並存(spec guest-paid §3.3 E1,實畫見 ⑥)",
     !("lib.bb.noAuto" in STR.zh) && !("lib.bb.noAuto" in STR.en) && !/lib\.bb\.noAuto|不會自動下單/.test(src) && !/不會自動下單/.test(STR.zh["lib.buy.lead"]) && !/No orders/.test(STR.en["lib.buy.lead"])
@@ -248,17 +268,17 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       && (body.match(/libBuyBox\(/g) || []).length === (body.match(/libBuyBox\(s, "confirm", m, \{\}\)/g) || []).length && (body.match(/bindGo\(/g) || []).length === (body.match(/bindGo\("bind_lib"\)/g) || []).length,
       "多出:" + stray.join(",")); }
   const box = cutFn(src, "libPlanBox");
-  ok("⑥ 框:框 ③ 最後一行固定自動儲值句、數字讀不到不開框;框 ② 不加;OK 鈕框 ③ 走付款頁(確認合計)、框 ② 走 card_checkout",
-    /if \(pay && !tu\) \{[^\n]*planOpen\(\); return; \}/.test(box) && /if \(pay\) extra\.appendChild\(libEl\("p", "", t\("lib\.bb\.topup", tu\)\)\);/.test(box)
+  ok("⑥ 框:框 ③、框 ② 都不加自動儲值句、不因數字讀不到退回方案頁(E1);OK 鈕框 ③ 走付款頁(確認合計)、框 ② 走 card_checkout",
+    !/topup|planOpen/.test(box)
     && /onOk: pay \? \(\) => libBindBuyGo\(s, q, LIB\.bbRestart\.has\(s\.id\)\) : \(\) => libCardGo\(s, q\)/.test(box)
     && /acceptPlan: true, confirmTotal: q\.total/.test(cutFn(src, "libBindBuyGo")));
-  ok("⑥ 鈕下短句字面(mockup-23-like-others):續扣／試用後續扣／只講可取消,zh 照拍板、en 都有;詳情頁的自動儲值短句已刪;框裡的長版 lib.bb.topup 不動(配 web bc_risk_note)",
+  ok("⑥ 鈕下短句字面(mockup-23-like-others):續扣／試用後續扣／只講可取消,zh 照拍板、en 都有;詳情頁的自動儲值短句已刪;框裡的長版 lib.bb.topup 也刪了(E1)",
     STR.zh["lib.bb.renewNote"] === "之後每 30 天 {p}，可隨時取消。" && STR.zh["lib.bb.trialRenewNote"] === "試用 {t} 天後每 30 天 {p}，可隨時取消。" && STR.zh["lib.bb.cancelNote"] === "可隨時取消。"
     && ["renewNote", "trialRenewNote", "cancelNote"].every((k) => typeof STR.en["lib.bb." + k] === "string" && STR.en["lib.bb." + k].length > 0)
     && !("lib.bb.topupShort" in STR.zh) && !("lib.bb.topupShort" in STR.en) && !/libTopupShort|lib\.bb\.topupShort/.test(src)
-    && STR.zh["lib.bb.topup"] === "綁卡後自動儲值是開著的：餘額低於 {lo} TWD 會自動儲值 {a} TWD。" && !/關閉|turn it off/.test(STR.zh["lib.bb.topup"] + STR.en["lib.bb.topup"]));
+    && !("lib.bb.topup" in STR.zh) && !("lib.bb.topup" in STR.en));
   /* 詳情主鈕實畫(假 DOM):鈕字、鈕與訊息槽之間的每一行(含 noAuto 槽)、按下去走哪支、帶什麼。鈕下最多一行;續扣那幾種不放「買了不會自動下單」、也不放自動儲值;
-     付款頁回來(bound)才講自動儲值(設定頁同一句 plan.topupShort) */
+     付款頁回來也不講自動儲值(E2,Wei 12-21):top 收任何帶自動儲值字的 p,一律要是空的 */
   var paintRun = (o) => {
     class E { constructor(tag, cls, text) { this.tag = tag; this.className = cls || ""; this.kids = []; this._t = text == null ? "" : String(text); this.hidden = false; this.id = ""; this.on = {};
         this.classList = { add: (c) => { this.className += " " + c; } }; }
@@ -294,10 +314,11 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
     const kids = K.box.kids, row = kids.find((k) => k.className === "row"), b = row ? row.kids[0] : null;
     if (b && b.on.click && !o.noClick) b.on.click(b);
     // 鈕下:row 之後、結果框(.err)之前的 p(隱藏的訊息槽不算);付款頁回來那一句另列
-    const lines = kids.filter((k) => k !== row && k.tag === "p" && !k.hidden && k.id !== "lib-cta-topup" && !/err/.test(k.className)).map((k) => k.textContent);
-    const top = kids.filter((k) => k.id === "lib-cta-topup").map((k) => k.textContent);
+    const topup = (k) => /自動儲值|top-up|top up|tops up/i.test(k.textContent);
+    const lines = kids.filter((k) => k !== row && k.tag === "p" && !k.hidden && !topup(k) && !/err/.test(k.className)).map((k) => k.textContent);
+    const top = kids.filter((k) => k.tag === "p" && topup(k)).map((k) => k.textContent);
     const paidP = kids.find((k) => k.tag === "p" && k.className === "note up lib-res" && k.role === "status") || null;
-    const notes = kids.filter((k) => k !== row && k.tag === "p" && !k.hidden && k.id !== "lib-cta-topup" && !/err/.test(k.className));
+    const notes = kids.filter((k) => k !== row && k.tag === "p" && !k.hidden && !topup(k) && !/err/.test(k.className));
     return { notes, btn: b ? b.textContent : null, lines, top, click: K.calls.join(), errs: kids.filter((k) => /err/.test(k.className)).length,
       dis: b ? !!b.disabled : null, spin: !!(b && b.kids[0] && b.kids[0].className === "spin16"), paid: paidP ? paidP.textContent : null, kept: K.LIB.bbRes.has(7) };
   };
@@ -325,7 +346,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       guestC: { btn: "登入並購買 600 TWD", lines: [], top: [], click: "signin:600" },
       // 換算幣(en)訪客 C 不帶 direct:登入後照舊出框(同網頁、同已登入那條)
       guestCen: { btn: "Sign In & Buy · 20 USD", lines: [], top: [], click: "signin:undefined" },
-      paidBound: { btn: "安裝並回測", lines: [], top: ["低於 50 TWD 時從卡自動儲值 300 TWD。"], click: "ask" },
+      paidBound: { btn: "安裝並回測", lines: [], top: [], click: "ask" },
       paidBoundNoPub: { btn: "安裝並回測", lines: [], top: [], click: "ask" }, paidNotBound: { btn: "安裝並回測", lines: [], top: [], click: "ask" },
       // 刷卡失敗:結果句在結果格、續扣那一行留在鈕下,兩句並存(spec guest-paid §3.3 E1;同網頁 §1.3)
       Dfailed: { btn: "開通並購買 2,040 TWD", lines: ["之後每 30 天 1,440 TWD，可隨時取消。"], top: [], click: 'plan:{"direct":2040}', errs: 1 },

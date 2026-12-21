@@ -7065,9 +7065,6 @@ msgstr "你的方案欠費 {p}，綁卡後會一起補扣。"
 msgid "lib.bb.renew"
 msgstr "之後方案續期，錢包不夠會從這張卡扣。"
 
-msgid "lib.bb.topup"
-msgstr "綁卡後自動儲值是開著的：餘額低於 {lo} TWD 會自動儲值 {a} TWD。"
-
 msgid "lib.bb.waiting"
 msgstr "等待付款…"
 
@@ -13118,8 +13115,9 @@ msgstr "資料工作室 Pro"
 msgid "p3.topup"
 msgstr "AI 超額時自動儲值。"
 
-msgid "p3.topupTip"
-msgstr "錢包低於 {lo} TWD 時，刷這張卡補 {a} TWD。"
+# 方案框綁卡前看得到的那一句(spec auto-topup-reminder-2026-12-19 E5):數字讀得到才出,讀不到退回 p3.topup;與網頁 bc_risk_note 逐字相同(tests/check_web_desktop_parity.js)
+msgid "p3.topupLine"
+msgstr "綁卡後自動儲值：錢包低於 {lo} TWD 時刷卡 {a} TWD。"
 
 
 
@@ -13381,9 +13379,6 @@ msgstr "策略照常在跑。"
 
 msgid "p3.low"
 msgstr "AI 額度快用完了。"
-
-msgid "p3.low.then"
-msgstr "用完從錢包扣，低於 {lo} TWD 自動儲值 {a} TWD。"
 
 msgid "p3.low.thenNoCard"
 msgstr "用完從錢包扣。"
@@ -13913,6 +13908,10 @@ msgstr "錢包用來付 Blave AI，也用來付方案費。"
 # 第二句:有卡、沒關自動儲值、門檻讀得到才接在後面;{lo} {a} 讀公開價目 ai_credit
 msgid "p3.set.topupTip"
 msgstr "錢包低於 {lo} TWD 時，刷綁定的卡補 {a} TWD。"
+
+# 「Blave 餘額」列尾端的文字鈕(spec auto-topup-reminder E4):開網站 帳戶 › 方案與付款 卡號那一格;有卡、不是團隊成員才出
+msgid "p3.set.topupWeb"
+msgstr "管理自動儲值"
 
 # v3 試用格〔開雲端主機〕上方唯一一行(Wei 11-23 Q1):金額與續扣交給加購框講(p3.h.next／p3.h.trialEnd),卡上不重複
 msgid "p3.f.trialEnds"

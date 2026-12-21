@@ -5551,7 +5551,11 @@ function planPaint() {
     if (hasToken && !teamPay) {
       const n = balNow(), row = el("div", "plan-bal"), val = el("span", "v" + (n ? "" : " na"), n ? n + " " + (typeof fxOn === "function" && fxOn() ? t("lib.currency") : "TWD") : "—");
       if (!n) { val.title = t("plan.balNa"); val.setAttribute("aria-label", t("plan.balNa")); }
-      row.append(typeof p3Live === "function" && p3Live() ? p3BalLabel() : el("span", "l", t("plan.bal")), val); id.append(row);
+      const v3 = typeof p3Live === "function" && p3Live();
+      row.append(v3 ? p3BalLabel() : el("span", "l", t("plan.bal")), val);
+      // 自動儲值的開關只在網站:有卡就給出口(關著的人也要回得去打開;spec auto-topup-reminder E4)
+      if (v3 && acct && !acctNoCard(acct)) { const go = btn("btn-quiet hit44dn", t("p3.set.topupWeb"), () => { trackFeature("acct_topup_web"); window.blave.openExternal(billWebUrl("#agent-card")); }); go.dataset.k = "acct-topup-web"; row.append(go); }
+      id.append(row);
     }
     // 餘額列正下方:自動儲值短句(錢包的事,餘額列是它最近的家;account_status 沒有自動儲值開關旗標,金額有就出)。沒卡的人不出:沒有卡可刷,綁卡那格的底列會講
     // 改價 v3:本期 AI 額度與超額;自動儲值收進餘額標籤的 tooltip(p3BalLabel)
@@ -6359,6 +6363,7 @@ function turnEndPost(r, pre, d) {
   else if (reason === "auth" && turnFailSrc) authFailProbe(cur, turnFailSrc);
   turnFail = null; turnFailSrc = null;
   if (!loggedOut && r.code === 0) dataTurnEnd();
+  else if (cur === "blave" && typeof p3TurnEndLate === "function") p3TurnEndLate();   // 停止、失敗的回合照樣計費:補讀一次已自動儲值(renderer/planv3.js)
   if (planDonePending && planDonePending === sessionId) planSayDone();
   if (loggedOut) addFault(localAuthFault(cur));
   // 上限到了但引擎那句錯誤沒以回覆的形式出來(走 error chunk 或直接結束):照樣講「這一輪用量到上限」

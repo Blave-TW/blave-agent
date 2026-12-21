@@ -104,7 +104,7 @@
 .lib-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6) var(--space-12); }
 .lib-cta .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
 .lib-cta .note { flex: none; max-width: 100%; margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-3); }
-.lib-cta > .err, .lib-cta > .lib-res, #lib-cta-topup { flex-basis: 100%; }
+.lib-cta > .err, .lib-cta > .lib-res { flex-basis: 100%; }
 .lib-cta .note.up { color: var(--ink-2); }
 .lib-cta .note .btn-quiet { font-size: inherit; }
 .lib-cta .err { margin: 0; display: flex; gap: var(--space-8); font-size: 12px; line-height: 1.6; color: var(--ink-2); }
