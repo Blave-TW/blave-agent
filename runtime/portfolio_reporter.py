@@ -76,7 +76,7 @@ API_URL = os.environ.get(
 PROXY_TOKEN = os.environ.get("BLAVE_PROXY_TOKEN", "")
 
 ORDERS_TAIL = 20  # 最近下單只給一屏的量,orders.jsonl 會一直長
-from reconciler_presence import HEARTBEAT_STALE_S, last_sign_of_life  # noqa: E402  one threshold for both (stdlib-only module)
+from reconciler_presence import HEARTBEAT_STALE_S, last_sign_of_life, lock_file_free  # noqa: E402  one threshold for both (stdlib-only module)
 
 
 def _read_json(path, default=None):
@@ -2087,9 +2087,41 @@ def _account_read(account_id, acct_json):
             "error": err if isinstance(err, dict) else None}
 
 
-def trade_accounts(vens, freeze=True, cfg=None):
-    """[{id, venue, name, kind, bound, halt, heartbeat_at, alive, account, account_guard, identity_hash,
-    last_flatten}] on a machine with several exchange accounts; None on a machine with one."""
+def _missing_accounts():
+    """The ids state/accounts_runtime_missing names: the watchdog starts no reconciler for them."""
+    doc = _read_json(ACCOUNTS_MISSING_PATH)
+    ids = doc.get("accounts") if isinstance(doc, dict) else None
+    return {a for a in ids if isinstance(a, str)} if isinstance(ids, list) else set()
+
+
+def _reconciler_up(a):
+    """A reconciler process holds this account's singleton lock (manager/reconciler SINGLETON_PATH, taken before
+    its first beat): it is running."""
+    return not lock_file_free(os.path.join(_account_state(a), "reconciler.pid"))
+
+
+def _starting(a, bound, row, life, halt, lives, missing, machine_halted, stopped, up=None):
+    """An account whose reconciler has never beaten (heartbeat_at null), bound, not paused (nor the machine), the
+    machine not stopped, not one the watchdog skips (accounts_runtime_missing), and either its reconciler process
+    already runs (its first beat not yet written) or it was added less than HEARTBEAT_STALE_S ago with another
+    account's reconciler beating (the watchdog runs and starts it). `up`: _reconciler_up, asked only here."""
+    if life is not None or not bound or halt.get("halted") or machine_halted or stopped is not None or a in missing:
+        return False
+    if (up or _reconciler_up)(a):
+        return True
+    if not any(_fresh(t) for b, t in lives.items() if b != a):
+        return False
+    try:
+        added = datetime.fromisoformat(str(row.get("created_at"))).timestamp()
+    except (TypeError, ValueError):
+        return False
+    return 0 <= time.time() - added < HEARTBEAT_STALE_S
+
+
+def trade_accounts(vens, freeze=True, cfg=None, machine_halted=False, stopped=None):
+    """[{id, venue, name, kind, bound, halt, heartbeat_at, alive, starting, account, account_guard, identity_hash,
+    last_flatten}] on a machine with several exchange accounts; None on a machine with one.
+    machine_halted / stopped: the report's halt.halted and reconciler.stopped (both only feed `starting`)."""
     ids = account_ids(vens)
     if ids is None:
         return None
@@ -2106,21 +2138,29 @@ def trade_accounts(vens, freeze=True, cfg=None):
             print(f"[portfolio_reporter] identity key not made ({type(e).__name__}) — no identity_hash this time",
                   file=sys.stderr)
     out = []
+    lives = {a: last_sign_of_life(_account_state(a)) for a in ids}
+    missing = _missing_accounts()
     for a, bound in ids.items():
         row = listed.get(a) or {}
         venue = venue_traits.venue_of(a)
         name = row.get("name") if isinstance(row.get("name"), str) and row.get("name") else None
         st = _account_state(a)
-        life = last_sign_of_life(st)
+        life = lives[a]
         book = books.get(a) if isinstance(books.get(a), dict) else {}
+        halt = _account_halt(a, freeze)
         out.append({
             "id": a, "venue": venue,
             "name": (name or venue_traits.get(venue_traits.venue_of(a), "label") or venue)[:20],
             "kind": row.get("kind") if row.get("kind") in ("normal", "lead") else "normal",
             "bound": bound,
-            "halt": _account_halt(a, freeze),
+            "halt": halt,
+            # null until its reconciler's first beat
             "heartbeat_at": life,
             "alive": _fresh(life),
+            # never beaten yet (heartbeat_at null) and coming up: its process runs before its first beat, or it was
+            # just added and the watchdog starts it in seconds. False past HEARTBEAT_STALE_S from the add with no
+            # process — then a null heartbeat_at is a beat that never came
+            "starting": _starting(a, bound, row, life, halt, lives, missing, machine_halted, stopped),
             "account": _account_read(a, acct_json),
             "account_guard": account_guard(st),
             "outage": read_outage(st),
@@ -3059,6 +3099,9 @@ def build_report(reporter=None):
         # desktop's 更新雲端主機 sends it instead of opening a local agent turn; absent =
         # older runtime, the app falls back to the turn (spec cloud-workspace-update-command-0160 §2.9)
         "can_ws_update": True,
+        # an added exchange account is not paused (Wei 12-21): it trades once given an amount, and its
+        # trade_accounts row says `starting` until its reconciler's first beat. Absent = older runtime
+        "can_add_unpaused": True,
         "downtime_pause": downtime_pause_view(cfg, last),
         # 策略管理 subtab: member figures, allocators, the last proposal and
         # the walk-forward job/result (see manager_view). can_manage keys the
@@ -3125,7 +3168,8 @@ def build_report(reporter=None):
     caps = runtime_caps()
     if caps:
         report["caps"] = caps
-    accts = trade_accounts(vens, report["halt"].get("freeze", True), cfg)
+    accts = trade_accounts(vens, report["halt"].get("freeze", True), cfg,
+                           machine_halted=report["halt"].get("halted") is True, stopped=stopped)
     if accts is not None:
         report["trade_accounts"] = accts
         report["orders"] = _stamp_accounts(report["orders"])

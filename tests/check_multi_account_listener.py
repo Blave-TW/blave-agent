@@ -148,6 +148,11 @@ check(not os.path.exists(P("state", "accounts", "okx__a2", "HALT")) and not os.p
       "A1 no pause of its own (Wei 12-21), no machine HALT", halt)
 check(set(listed) == {"binance", "okx__a2"} and listed["okx__a2"]["name"] == "帶單 A",
       "A1 listed with its name", listed)
+check(os.path.exists(P("state", "accounts", "okx__a2", "execution", "kick")),
+      "A1 its own reconciler is kicked (its state folder made for the kick: no pause makes it any more)")
+check(os.path.exists(P("state", "accounts_replan")),
+      "A1 the cloud watchdog is asked to plan now (state/accounts_replan): its reconciler starts in seconds")
+os.remove(P("state", "accounts_replan"))
 check(set((read("manager", "credentials.ui.json") or {}).get("ids") or ()) == {"binance", "okx__a2"},
       "A1 the manifest lists account ids", read("manager", "credentials.ui.json"))
 check(((read("manager", "ledger_seed.json") or {}).get("venue_account") or {}).get("okx__a2", {}).get("id") == "O1",
@@ -495,6 +500,65 @@ check([o.get("account") for o in rep.get("orders") or []] == ["binance", "okx__a
       and [o.get("account") for o in rep.get("order_errors") or []] == ["binance"],
       "H2 orders / order_errors carry account (a row without one is the original account's)",
       (rep.get("orders"), rep.get("order_errors")))
+
+# H3 an added account before its reconciler's first beat (audit multi-account-manage B-4): heartbeat_at present and
+# null, alive false, starting true while the watchdog will start it; the report says it adds unpaused
+check(rep.get("can_add_unpaused") is True, "H3 the report carries can_add_unpaused: True", rep.get("can_add_unpaused"))
+check("heartbeat_at" in a4 and a4["heartbeat_at"] is None and a4.get("alive") is False and a4.get("starting") is False,
+      "H3 no reconciler beating anywhere (no watchdog): heartbeat_at null (the key there), alive false, not starting",
+      {k: a4.get(k) for k in ("heartbeat_at", "alive", "starting")})
+write("state/heartbeat/reconciler", "")   # the original account's reconciler beats: the watchdog runs
+
+
+def starting4():
+    return ({e["id"]: e for e in pr.build_report().get("trade_accounts") or []}.get("okx__a4") or {}).get("starting")
+
+
+check(starting4() is True, "H3 added a moment ago, not paused, another account beating: starting")
+write("state/accounts/okx__a4/HALT", {"reason": "mine", "source": "web"})
+s_halt = starting4()
+os.remove(P("state", "accounts", "okx__a4", "HALT"))
+write("state/HALT", {"reason": "user request", "source": "web"})
+s_mhalt = starting4()
+os.remove(P("state", "HALT"))
+write("state/accounts_runtime_missing", {"reason": "venue", "accounts": ["okx__a4"]})
+s_missing = starting4()
+os.remove(P("state", "accounts_runtime_missing"))
+check((s_halt, s_mhalt, s_missing) == (False, False, False),
+      "H3 …not starting when it is paused, the machine is paused, or the watchdog skips it (accounts_runtime_missing)",
+      (s_halt, s_mhalt, s_missing))
+write("state/accounts/okx__a4/heartbeat/reconciler", "")
+a4b = {e["id"]: e for e in pr.build_report().get("trade_accounts") or []}.get("okx__a4") or {}
+os.remove(P("state", "accounts", "okx__a4", "heartbeat", "reconciler"))
+check(a4b.get("starting") is False and a4b.get("alive") is True and isinstance(a4b.get("heartbeat_at"), float),
+      "H3 …its first beat: heartbeat_at set, alive, starting gone", a4b)
+row4 = ((read("manager", "accounts.json") or {}).get("accounts") or {}).get("okx__a4") or {}
+lives = {"binance": time.time(), "okx__a4": None}
+old = dict(row4, created_at="2026-01-01T00:00:00+00:00")
+check(pr._starting("okx__a4", True, row4, None, {"halted": False}, lives, set(), False, None) is True
+      and pr._starting("okx__a4", True, old, None, {"halted": False}, lives, set(), False, None) is False
+      and pr._starting("okx__a4", True, dict(row4, created_at=None), None, {"halted": False}, lives, set(), False, None) is False
+      and pr._starting("okx__a4", True, row4, None, {"halted": False}, lives, set(), False, {"reason": "x"}) is False
+      and pr._starting("okx__a4", False, row4, None, {"halted": False}, lives, set(), False, None) is False
+      and pr._starting("okx__a4", True, row4, None, {"halted": False}, {"binance": time.time() - 900, "okx__a4": None},
+                       set(), False, None) is False,
+      "H3 …not starting past HEARTBEAT_STALE_S from the add (a beat that never came), with no add time, the machine "
+      "stopped, not bound, or no other reconciler beating", row4)
+import fcntl  # noqa: E402
+os.makedirs(P("state", "accounts", "okx__a4"), exist_ok=True)
+_lk = os.open(P("state", "accounts", "okx__a4", "reconciler.pid"), os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(_lk, fcntl.LOCK_EX | fcntl.LOCK_NB)   # = manager/reconciler._hold_singleton, before its first beat
+up_old = pr._starting("okx__a4", True, old, None, {"halted": False}, {"binance": time.time() - 900, "okx__a4": None},
+                      set(), False, None)
+up_halt = pr._starting("okx__a4", True, old, None, {"halted": True}, lives, set(), False, None)
+os.close(_lk)
+free_old = pr._starting("okx__a4", True, old, None, {"halted": False}, lives, set(), False, None)
+os.remove(P("state", "accounts", "okx__a4", "reconciler.pid"))
+check(up_old is True and up_halt is False and free_old is False,
+      "H3 …its reconciler process runs (holds its singleton lock) with no beat yet: starting, however long ago it was "
+      "added and with nothing else beating; paused still not; the lock released (the process gone): not",
+      (up_old, up_halt, free_old))
+os.remove(P("state", "heartbeat", "reconciler"))
 
 write("state/paper_tw_close.json", {"keys": ["2330@spot"]})
 write("state/signals_frozen.json", {"since": 7})
