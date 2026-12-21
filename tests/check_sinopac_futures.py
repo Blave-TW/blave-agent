@@ -759,7 +759,7 @@ check(e2 is not None, "the settle check judges the snapshot it returns, not a se
 check(raises(account_sinopac.SnapshotLag, lambda: account_sinopac.bot_position_rows()) is not None
       and raises(account_sinopac.SnapshotLag, lambda: account_sinopac.position_rows()) is not None,
       "every position read refuses the unsettled snapshot")
-check(w._settle_at() >= vault.last_order_at() + vault.ORDER_SETTLE_S - 0.05,
+check(w._settle_at() >= vault.last_order_at() + vault.ORDER_SETTLE_S - 1e-6,
       "the daemon's re-read after a send starts ORDER_SETTLE_S after it")
 
 # 12-21 (永豐's daily account-query budget): the lag probe is gone, and the pre-send read is positions

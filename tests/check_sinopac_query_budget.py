@@ -676,6 +676,26 @@ skipped = [m for m in logged if m.startswith("read skipped")]
 check(len(skipped) == 1 and not api.calls("positions") and snaps and snaps[-1].get("waiting") == "budget",
       "past QUERY_CEIL at a login: the confirm read is skipped once and backed off, and a `budget` snapshot keeps "
       "the worker fresh (never read as down)", (len(skipped), snaps[-1:] if snaps else None))
+# past QUERY_HARD the user closes the position in the app: the close the reconciler still sends is read live and
+# refused, and that read goes into the snapshot — the reconciler then sees flat and stops resending (each resend
+# would cost a query, up to 1,000)
+reset_day()
+set_count(w.QUERY_HARD - 4)
+api = Api(positions=[(near(), 1)])
+
+
+def user_closed_in_app():
+    api.positions = []
+    return True
+
+
+rc, snaps = run_with(api, 0.6, [(user_closed_in_app, "j1", req("reduce", "sell"))])
+final = json.load(open(w.OUT_PATH))
+check(answers["j1"][0]["status"] == "rejected" and not api.calls("place") and final.get("ok")
+      and final.get("positions") == [] and len(api.calls("positions")) == 3
+      and w.queries_today()["total"] == w.QUERY_HARD + 1,
+      "past QUERY_HARD: a close refused on a live read (the user closed it in the app) updates the snapshot to flat",
+      (answers["j1"][0], final.get("positions"), len(api.calls("positions"))))
 # a close refused once (nothing held yet) is read live the next time — never answered from the last snapshot,
 # even past QUERY_HARD where the scheduled reads (and so that snapshot) stop
 reset_day()
@@ -723,6 +743,8 @@ check(len(oks) >= 4 and len({s["query_started_at"] for s in oks}) == 1 and len({
       and len(api.calls("positions")) == 2 and all(s.get("poll_s") == 30.0 and not s.get("maintenance") for s in oks),
       "restamps: read_at every POLL_S, query_started_at only from a positions read, poll_s on each",
       [(round(s["read_at"] % 100, 2), s.get("poll_s")) for s in oks[:4]])
+check(any(s.get("restamped") for s in oks) and not oks[0].get("restamped"),
+      "a restamp is marked `restamped` (one read, however often it is restamped); the read itself is not")
 check(all(s.get("queries", {}).get("total") == 4 for s in oks), "every snapshot carries today's count",
       oks[-1].get("queries") if oks else None)
 # the held cadence in the loop: with something held, scheduled positions reads at POS_HOLD_S (flat would be 30 s)

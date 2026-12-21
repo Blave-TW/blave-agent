@@ -847,7 +847,9 @@ def _list_positions(api, acct, close=False):
     return api.list_positions(acct)
 
 
-_LAST_ROWS = {}  # the newest positions read (any path): the repeated-refusal check reads it
+# the newest positions read (any path, the pre-send read included): the repeated-refusal check reads it, and the
+# loop folds a pre-send read newer than the snapshot into it
+_LAST_ROWS = {}
 
 
 def read_margin(api, acct):
@@ -873,7 +875,7 @@ def read_positions(api, acct, started=None, close=False):
         f"sinopac-account-v1\0{getattr(acct, 'account_id', '')}".encode()).hexdigest()[:16]
     out["account_masked"] = mask_account(getattr(acct, "account_id", ""))
     _LAST_ROWS.clear()
-    _LAST_ROWS.update(positions=out["positions"], listed=out["listed"])
+    _LAST_ROWS.update(out)
     return out
 
 
@@ -1117,13 +1119,13 @@ def execute(api, acct, req, simulation, timeout=None):
     # (an IOC the market did not take) or an unknown outcome — either may already be a position.
     for price_type in ("MKT", "MKP"):
         try:
-            sent_at = time.time()
             sinopac_vault.mark_order_sent()
-            _SENT.update(at=sent_at, reduce=fields["intent"] == "reduce")
         except OSError as e:
             err = f"last-order marker not written ({type(e).__name__}) — not sent"
             guard.audit("order_error", error=err, contract=code, price_type=price_type, **fields)
             return {"status": "rejected", "error": err, "symbol": code, "price_type": price_type}
+        # the marker's own value, so the settle read never starts before the reconciler's "marker + settle"
+        _SENT.update(at=sinopac_vault._last_order_mem or time.time(), reduce=fields["intent"] == "reduce")
         guard.audit("order_sent", contract=code, price_type=price_type, **fields)
         try:
             trade = api.place_order(contract, order_of(price_type))
@@ -2064,6 +2066,18 @@ def _serve(c=None):
                         _log(f"snapshot not written ({type(e).__name__})")
             before = _SENT["at"]
             served = serve_requests(api, acct, simulation)
+            newer = float(_LAST_ROWS.get("query_started_at") or 0)
+            if served and confirm == "done" and cur and newer > float(cur.get("query_started_at") or 0):
+                # a pre-send read is a real positions read: it goes into the snapshot. Past QUERY_HARD it is the only
+                # one, so a position the user closed in the app stops showing and the reconciler stops resending its
+                # close (each resend would cost a query, up to 1,000)
+                cur = dict(cur, **{k: _LAST_ROWS[k] for k in ("positions", "listed", "query_started_at",
+                                                              "account_fp", "account_masked")})
+                # pos_every kept: the settle read that may follow comes later than the held cadence would say
+                try:
+                    _publish(cur, kind, cur)
+                except OSError as e:
+                    _log(f"snapshot not written ({type(e).__name__})")
             if served and _SENT["at"] > before:
                 # a send: one positions read once it has settled (the reconciler waits for it) — it replaces an
                 # earlier send's, which it covers; a refused request reads nothing more
