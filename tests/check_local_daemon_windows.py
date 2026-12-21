@@ -13,7 +13,9 @@ guarantees of the module docstring, each on its Windows equivalent:
      stopped without touching signal.SIGKILL.
 Plus: <base>/current is a junction, an orphan is recognised by this install's
 script path (no cwd on Windows), and main() refuses only when BOTH lock
-modules are missing.
+modules are missing. And one reconciler per exchange account (section 6): each
+account's own lock (wrapper and daemon), the orphan's 4th mark (--account on
+its command line), and every account stopped on EOF at the same time.
 Run: cd blave-agent && .venv/bin/python tests/check_local_daemon_windows.py
 """
 import os
@@ -631,6 +633,157 @@ check("os.O_NOFOLLOW" not in src and "os.O_NONBLOCK" not in src and 'getattr(os,
       "[src] O_NONBLOCK / O_NOFOLLOW via getattr (absent on Windows)")
 check(src.count("signal.SIGKILL") == 1 and 'if hasattr(signal, "SIGKILL"):' in src,
       "[src] signal.SIGKILL used once, behind hasattr")
+
+# ── 6. one reconciler per exchange account (spec desktop-multi-account-2026-12-17 §4.2, §4.4) ──
+nt_mode(True)
+WS6 = os.path.realpath(os.path.join(BASE, "ws6"))
+os.makedirs(os.path.join(WS6, "state"))
+
+
+def held_path(fd):
+    st = os.fstat(fd)
+    for rel in (ld.RECONCILER_LOCK, os.path.join(ld.RECONCILERS_DIR, "binance__a2.lock")):
+        try:
+            p = os.stat(os.path.join(WS6, rel))
+        except OSError:
+            continue
+        if (p.st_dev, p.st_ino) == (st.st_dev, st.st_ino):
+            return rel
+    return None
+
+
+got = {}
+for acct in (None, "binance", "binance__a2"):
+    fd = ld._take_reconciler_lock(WS6, acct)
+    got[acct] = held_path(fd)
+    ld.msvcrt.drop(fd)
+    os.close(fd)
+    ld._RECONCILER_LOCK_FD = None
+check(got == {None: ld.RECONCILER_LOCK, "binance": ld.RECONCILER_LOCK,
+              "binance__a2": os.path.join("state", "local_reconcilers", "binance__a2.lock")},
+      f"[accounts nt] the wrapper's own lock: legacy with or without --account = state/local_reconciler.lock; "
+      f"an added account = local_reconcilers/<id>.lock ({got})")
+
+# orphan, 4th mark: the --account on the command line is the one the pid file is for
+me = os.path.abspath(ld.__file__)
+base_cmd = f'"C:\\Blave\\venv\\Scripts\\python.exe" "{me}" --run-reconciler manager\\reconciler.py'
+legacy = ld.ReconcilerSupervisor(WS6, lambda **kw: {}, lambda pid: "", lambda **kw: kw)
+with open(os.path.join(WS6, "state", "local_reconciler.pid"), "w") as f:
+    f.write("777")
+seen = {}
+for tail in ("", " --account binance", " --account binance__a2", " --president-stdin --account okx"):
+    legacy._pid_cmdline = lambda pid, t=tail: base_cmd + t
+    seen[tail] = legacy._orphan_pid()
+check(seen == {"": 777, " --account binance": 777, " --account binance__a2": None, " --president-stdin --account okx": 777},
+      f"[orphan nt] legacy pid file: no --account or a legacy id is ours; an added account's is not ({seen})")
+added = ld.ReconcilerSupervisor(WS6, lambda **kw: {}, lambda pid: "", lambda **kw: kw, account="binance__a2")
+os.makedirs(os.path.join(WS6, "state", "local_reconcilers"), exist_ok=True)
+with open(os.path.join(WS6, "state", "local_reconcilers", "binance__a2.pid"), "w") as f:
+    f.write("778")
+seen = {}
+for tail in (" --account binance__a2", "", " --account binance__a21", " --account binance__a3", " --account binance"):
+    added._pid_cmdline = lambda pid, t=tail: base_cmd + t
+    seen[tail] = added._orphan_pid()
+check(seen == {" --account binance__a2": 778, "": None, " --account binance__a21": None, " --account binance__a3": None,
+               " --account binance": None},
+      f"[orphan nt] an added account's pid file: exactly its id (not binance__a21, not none) ({seen})")
+# its pid now belongs to another account's live reconciler: never killed
+holder = os.open(os.path.join(WS6, "state", "local_reconcilers", "binance__a2.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+ld.msvcrt.locking(holder, 2, 1)
+added._pid_cmdline = lambda pid: base_cmd + " --account binance__a3"
+kills = []
+real_kill = os.kill
+os.kill = lambda pid, sig: kills.append((pid, sig))
+fd = added._free_lock()
+os.kill = real_kill
+check(fd is None and kills == [], f"[orphan nt] a pid handed to another account's reconciler is not killed: {kills}")
+ld.msvcrt.drop(holder)
+os.close(holder)
+
+# several accounts stop at once on EOF: stdin closed first on every one, no terminate, in parallel
+class AcctChild(FakeChild):
+    """FakeChild on its own account's lock; leaves `leave_s` after its stdin closes."""
+
+    def __init__(self, account, leave_s=2.5):
+        super().__init__()
+        self.path = os.path.join(WS6, ld.reconciler_lock_rel(account))
+        self.leave_s = leave_s
+        self.stdin = types.SimpleNamespace(closed=False, close=self._eof, write=lambda b: None, flush=lambda: None)
+
+    def _eof(self):
+        if not self.stdin.closed:
+            self.stdin.closed = True
+            threading.Timer(self.leave_s, self.die, args=(0,)).start()
+
+    def _take(self):
+        end = time.time() + 30
+        while time.time() < end and self.returncode is None:
+            fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                ld.msvcrt.locking(fd, 2, 1)
+                self.fd = fd
+                return
+            except OSError:
+                os.close(fd)
+                time.sleep(0.02)
+
+
+acct_children = []
+
+
+def acct_popen(argv, **kw):
+    c = AcctChild(argv[argv.index("--account") + 1])
+    acct_children.append(c)
+    c.spawned()
+    return c
+
+
+ld.subprocess.Popen = acct_popen
+ids3 = ["binance", "binance__a2", "okx__a3"]
+host = ld.AccountSupervisors(WS6, lambda **kw: {}, lambda pid: "", lambda **kw: kw,
+                             plan=lambda: ("accounts", list(ids3), []), owner_of=lambda v: v)
+host.restart_reconciler()
+check(len(acct_children) == 3 and all(c.fd is not None for c in acct_children)
+      and sorted(host.infos()) == ids3
+      and all(i["running"] for i in host.infos().values()),
+      "[accounts nt] three reconcilers, each holding its own account's lock")
+grace, ld.STOP_GRACE_S = ld.STOP_GRACE_S, 5   # the real grace: each child leaves on EOF well inside it
+t0 = time.time()
+ok = host.stop_reconciler("the daemon is shutting down")
+took = time.time() - t0
+ld.STOP_GRACE_S = grace
+check(ok and all(c.stdin.closed and "terminate" not in c.log and "kill" not in c.log for c in acct_children)
+      and took < 2.5 * 2,   # one after another: 7.5 s
+      f"[accounts nt] stop: every stdin closed (EOF), none terminated, together in {took:.1f}s")
+ld.subprocess.Popen = real_popen
+
+# the wrapper with --account in nt mode takes that account's lock, not the legacy one
+WS7 = os.path.join(BASE, "ws7")
+os.makedirs(os.path.join(WS7, "lib"))
+os.makedirs(os.path.join(WS7, "state"))
+open(os.path.join(WS7, "lib", "__init__.py"), "w").write("")
+open(os.path.join(WS7, "lib", "venue_wiring.py"), "w").write("def sweep_orphan_orders():\n    return 0\n")
+open(os.path.join(WS7, "fake_reconciler.py"), "w").write(
+    "import local_daemon, os, time\n"
+    "open('state/lock_taken', 'w').write(str(local_daemon._RECONCILER_LOCK_FD is not None) + '|' + os.environ.get('BLAVE_ACCOUNT', '-'))\n"
+    "time.sleep(60)\n")
+boot7 = BOOT.replace("ld.run_reconciler('fake_reconciler.py')",
+                     "sys.exit(ld.main(['--run-reconciler', 'fake_reconciler.py', '--account', 'binance__a2']))")
+p = subprocess.Popen([sys.executable, "-c", boot7], cwd=WS7, env=dict(env, BLAVE_AGENT_WORKSPACE=WS7),
+                     stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+for _ in range(100):   # until written, not only created
+    if os.path.exists(os.path.join(WS7, "state", "lock_taken")) and open(os.path.join(WS7, "state", "lock_taken")).read():
+        break
+    time.sleep(0.1)
+taken = open(os.path.join(WS7, "state", "lock_taken")).read() if os.path.exists(os.path.join(WS7, "state", "lock_taken")) else None
+p.stdin.close()
+try:
+    p.wait(ld.SWEEP_BUDGET_S + 5)
+except subprocess.TimeoutExpired:
+    p.kill()
+check(taken == "True|binance__a2" and os.path.exists(os.path.join(WS7, "state", "local_reconcilers", "binance__a2.lock"))
+      and not os.path.exists(os.path.join(WS7, ld.RECONCILER_LOCK)),
+      f"[reconciler nt] --account: BLAVE_ACCOUNT set, the account's own lock taken, the legacy lock untouched ({taken})")
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("FAILED" if fails else "all ok")
