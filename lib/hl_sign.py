@@ -121,7 +121,7 @@ class HlSignUnverified(HlSignError):
 
 class HlKeyMissing(HlSignUnverified):
     """The marker's key is not in the credential store (or does not give its address) this time: not signed, retry
-    (the caller re-reads .env); the same address again on a later call is HlKeyRefused [hl_agent_gone]."""
+    (the caller re-reads .env); missing MISSING_GRACE_S with the marker still in .env is HlKeyRefused [hl_agent_gone]."""
 
 
 class HlKeyNotHandedOver(HlSignUnverified):
