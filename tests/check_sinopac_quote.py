@@ -683,6 +683,16 @@ for _ in range(3):
 twf_feed.atomic_write(sq.CALLS_PATH, {"day": "2026-12-22", "kbars": 0, "subscribe": 0})
 check(b5.counts(at(2026, 12, 22, 9, 0))["kbars"] == 3, "a file that went back to 0 does not lower this process's count")
 
+# B6: an error that only says unauthorized / forbidden is not taken as "no quote right" (the regex is narrow)
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(sub_raises=RuntimeError("403 Forbidden: Unauthorized"))
+f = feed_for(api, clk)
+f.step()
+s = write_now(f, clk)
+check(str(s.get("error")).startswith("QUOTE_SUBSCRIBE:"), "unauthorized / forbidden: a subscribe error, retried "
+      "on the spacing — never QUOTE_NOT_ENABLED", s.get("error"))
+
 # B6: a key without quote right: QUOTE_NOT_ENABLED, never retried, lib/data reads not_enabled (not an outage)
 fresh()
 clk = Clock(at(2026, 12, 22, 9, 0, 10))
@@ -951,7 +961,21 @@ for sec in (-5, 0, 25, 29, 31):
 check(held == [False, True, True, True, False], "closing(): from the bell until CLOSE_GRACE_S + 10 s", held)
 clk.go(at(2026, 12, 22, 5, 0, 31))
 s = f.close()
-check(s.get("paused"), "close(): the last snapshot is stamped paused (no session, never an outage)", s.get("paused"))
+check(s.get("paused") == sq.LOGGED_OUT and snap().get("paused") == sq.LOGGED_OUT,
+      "close(): the last snapshot is stamped paused: logged_out", s.get("paused"))
+clk = Clock(at(2026, 12, 22, 13, 50, 5))         # the day logout: outside the feed windows, still logged_out
+f = feed_for(QApi(kbars=kb_day), clk)
+f.step()
+check(f.close().get("paused") == sq.LOGGED_OUT, "close() at the day logout (13:50) is logged_out too, not closed")
+twf_feed.atomic_write(os.path.join(TMP, "state", "sinopac_bars_TXF_1m.json"),
+                      {"root": "TXF", "ok": True, "error": None, "paused": sq.LOGGED_OUT,
+                       "written_at": int(at(2026, 12, 22, 5, 0, 31).timestamp()), "rows": [[1, 1, 1, 1, 1, 1]]})
+_in = data._read_broker_bars("sinopac", "TXF", at(2026, 12, 22, 9, 30).timestamp())[1]
+_out = data._read_broker_bars("sinopac", "TXF", at(2026, 12, 22, 6, 30).timestamp())[1]
+_eve = data._read_broker_bars("sinopac", "TXF", at(2026, 12, 22, 14, 0).timestamp())[1]
+check(_in == "not_ok:QUOTE_LOGGED_OUT" and _out == "paused" and _eve == "paused",
+      "logged_out read in a trading minute (the next window's login failed) is not ok — counted, the fallback "
+      "notice goes; outside the trading minutes it is no session", (_in, _out, _eve))
 
 # ── R. runtime ───────────────────────────────────────────────────────────────
 sys.path.insert(0, os.path.join(ROOT, "runtime"))

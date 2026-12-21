@@ -69,9 +69,10 @@ BACKFILL = "QUOTE_BACKFILL"
 SILENT = "QUOTE_SILENT"
 SESSION = "QUOTE_SESSION"
 IDLE = "QUOTE_IDLE"
+LOGGED_OUT = "logged_out"     # = lib/data._FEED_LOGGED_OUT
 NOT_ENABLED = "QUOTE_NOT_ENABLED"   # = lib/data._PRESIDENT_NOT_ENABLED: setup, not an outage
 # how a refused subscribe reads when the API key has no quote right [待驗: the SDK's real answer, test machine]
-_NOT_ENABLED_RE = re.compile(r"permission|not\s*enabled|unauthori[sz]ed|forbidden|權限|未開通|未申請", re.I)
+_NOT_ENABLED_RE = re.compile(r"permission|not\s*enabled|權限|未開通|未申請", re.I)
 
 
 def snapshot_path(root=ROOT):
@@ -247,17 +248,16 @@ class QuoteFeed:
         return False
 
     def close(self):
-        """The login ends: one last step, then the snapshot is stamped `paused` (lib/data reads a paused feed as
-        no session, never as an outage) until the next login's feed writes."""
+        """The login ends: one last step, then the snapshot is stamped `paused: logged_out` until the next login's
+        feed writes. lib/data reads it as no session outside the trading minutes and as not ok inside them (a next
+        window whose login fails is an outage, never "market closed")."""
         self.step()
-        now = self.now()
-        snap = self.write(now)
-        if not snap.get("paused"):
-            snap["paused"] = "logged_out"
-            try:
-                twf_feed.atomic_write(snapshot_path(), snap)
-            except OSError as e:
-                self.log(f"[sinopac_quote] snapshot write failed: {type(e).__name__}")
+        snap = self.write(self.now())
+        snap["paused"] = LOGGED_OUT
+        try:
+            twf_feed.atomic_write(snapshot_path(), snap)
+        except OSError as e:
+            self.log(f"[sinopac_quote] snapshot write failed: {type(e).__name__}")
         return snap
 
     def _open_gap(self):

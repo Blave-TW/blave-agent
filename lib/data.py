@@ -6807,6 +6807,7 @@ _PRESIDENT_BARS_MAX_AGE_S = 90
 # due — up to an hour after the last label (the 60m 05:00 bin is due at 06:00)
 _PRESIDENT_CLOSE_TAIL_S = 65 * 60
 _PRESIDENT_NOT_ENABLED = 'QUOTE_NOT_ENABLED'
+_FEED_LOGGED_OUT = 'logged_out'   # = lib/sinopac_quote.LOGGED_OUT
 _TW_FEED_SCALE_TOL = 0.05
 _TOUCHANCE = 'touchance'
 _ON_WINDOWS = os.name == 'nt'   # 達錢 is Windows only (a module flag: tests cannot flip os.name under pathlib)
@@ -6878,6 +6879,13 @@ def _read_broker_bars(broker, root, now):
         return None, 'no_file', None
     written_at = float(snap.get('written_at') or 0)
     rows = [r for r in (snap.get('rows') or []) if isinstance(r, list) and len(r) == 6]
+    if snap.get('paused') == _FEED_LOGGED_OUT:
+        # the worker logged out of its window (lib/sinopac_quote.QuoteFeed.close): no session outside the
+        # trading minutes; inside them the next window's login has not written yet — an outage, not a close
+        from lib import twf_feed
+        if twf_feed.trading(datetime.fromtimestamp(now, _TPE)):
+            return None, 'not_ok:QUOTE_LOGGED_OUT', written_at
+        return None, 'paused', written_at
     if snap.get('paused'):
         # no session / broker maintenance: nothing to be stale about — except right after the
         # close, when the worker is still re-stamping `paused` (fresh written_at), its last poll
