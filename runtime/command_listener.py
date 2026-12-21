@@ -546,6 +546,8 @@ def _in_workspace(fn, *a, **kw):
 # reconciler per account, and account_reader reads every account (its ACCOUNTS_READ is this, as a bool).
 ACCOUNTS_CAPS = 1
 MAX_ACCOUNTS = 5   # = api openclaw/accounts.MAX_ACCOUNTS: the fuse until spec §4.5 is measured
+# touched after an account is added: manager/start_reconciler.sh plans at once and removes it (_request_replan)
+ACCOUNTS_REPLAN_PATH = os.path.join(WORKSPACE_STATE, "accounts_replan")
 # the pause an account got when it was added, before 1.1.200 (Wei 12-21: an added account is no longer
 # paused). One still on goes with the whole-machine start, as an automatic pause does
 ACCOUNT_ADDED = "account_added"
@@ -2266,6 +2268,12 @@ def _cmd_account_credentials(args, env, channel):
             # no keys landed: the listed row goes too — a retry starts clean (same name)
             _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
         raise
+    added = new and account != venue
+    if added:
+        try:   # its state folder: _kick_reconciler skips an account without one (taken for a removed account)
+            os.makedirs(os.path.join(WORKSPACE_STATE, "accounts", account), exist_ok=True)
+        except OSError as e:
+            _log(f"state folder not made for {account} ({type(e).__name__})")
     _write_ui_cred_manifest(kept)
     out = {"credentials": len(env), "binance": binance, "account": account}
     try:   # as its reconciler would (BLAVE_ACCOUNT): its own book and seed record, the legacy one's too
@@ -2282,7 +2290,18 @@ def _cmd_account_credentials(args, env, channel):
     plan = getattr(_LOCAL_HOST, "kick_plan", None) if _local_mode() else None
     if callable(plan):
         plan()   # a deferred connect step's add: the daemon planned at its dispatch, before the account existed
+    elif added and not _local_mode():   # the desktop daemon plans on kick_plan alone
+        _request_replan()
     return out
+
+
+def _request_replan():
+    """The Linux cloud's watchdog (manager/start_reconciler.sh) plans at once when this file is there, not at its
+    next minute: an added account's reconciler starts within seconds. Best-effort: the minute's plan still comes."""
+    try:
+        atomic_file.touch(ACCOUNTS_REPLAN_PATH)
+    except OSError as e:
+        _log(f"replan not requested ({type(e).__name__})")
 
 
 # ── strategy signal-refresh scheduling(選到就跑,2026-08-03 拍板)────────────
