@@ -4,13 +4,13 @@ no real order, no reconciler: lib/account_<venue> are fakes, the local host is a
   A  platform gate: SINGLE_ONLY on a Windows cloud machine, and on the desktop until its daemon runs one
      reconciler per account (LOCAL_ACCOUNTS_READY) with the handshake holding (host.takes_accounts)
   B  the desktop's bind gates (_local_key_gates) on an added account and on an added one's new key: run on
-     the standard names, before Binance's check, the account-id child, the list and the pause; each refusal
+     the standard names, before Binance's check, the account-id child and the list (no pause: Wei 12-21); each refusal
      (venue not open, the venue refused the key, an answer that is no equity, 群益／統一 outside their
      connect step, Hyperliquid locked) leaves .env, the manifest, accounts.json and state/accounts/ as they were;
      a key that can withdraw is not refused (Wei 2026-10-15); the cloud never runs them
   C  Hyperliquid opened on the desktop: a key never reaches an in-process get_equity (hl-c-025 audit N2)
   D  群益 from 〔新增帳戶〕 (capital_local bind {account:"new"}): beside Binance, nothing evicted, no machine
-     HALT, its own pause; the connect steps' `account` shape (capital, 統一, 永豐)
+     HALT, no pause of its own (Wei 12-21); the connect steps' `account` shape (capital, 統一, 永豐)
   E  caps: the report's accounts capability on the desktop is the host's handshake; runtime_caps.json
   F  account_rename on the desktop; the account read still runs with only added accounts bound
   G  _contracts_start_block per account: a crypto account never held, a 台指期 account on its own cells and
@@ -273,16 +273,21 @@ r = run("credentials", {"venue": "okx", "env": OKX("o-key-1"), "account": "new",
 env_text = open(P(".env")).read()
 check(isinstance(r, dict) and r.get("account") == "okx__a2" and "OKX__A2_API_KEY=o-key-1" in env_text
       and "BINANCE_API_KEY=b-key" in env_text and not os.path.exists(P("state", "HALT"))
-      and (read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added",
-      "B an OKX account added on the desktop: its keys under its id, Binance kept, its own pause, no machine HALT",
+      and not os.path.exists(P("state", "accounts", "okx__a2", "HALT"))
+      and not os.path.exists(P("state", "accounts", "okx__a2", "USER_PAUSE")),
+      "B an OKX account added on the desktop: its keys under its id, Binance kept, no pause of its own (Wei 12-21), "
+      "no machine HALT",
       (r, env_text))
 gates = [o for o in ORDER if o[0] == "gates"]
 check(gates == [("gates", ["OKX"], sorted(OKX("o-key-1")))],
       "B the gates ran once, on the standard names (before the rename to OKX__A2_…)", ORDER)
 check(os.path.exists(P("state", "accounts", "okx__a2", "execution", "kick")),
       "B the added account's own reconciler is kicked (its own kick file)")
-check([o[0] for o in ORDER][:3] == ["gates", "child", "pause"] and equity_reads("okx") == 1,
-      "B …before the account-id child and the pause, with one signed account read", ORDER)
+check([o[0] for o in ORDER][:2] == ["gates", "child"] and not [o for o in ORDER if o[0] == "pause"]
+      and equity_reads("okx") == 1,
+      "B …before the account-id child, no pause tripped (Wei 12-21), with one signed account read", ORDER)
+check(not os.path.exists(P("state", "accounts_replan")),
+      "B …the desktop asks its daemon to plan (kick_plan), never the cloud watchdog's state/accounts_replan")
 
 for label, args, code in [
         ("Bitget not verified on the desktop", {"venue": "bitget", "env": {"BITGET_API_KEY": "k", "BITGET_SECRET_KEY": "s",
@@ -415,8 +420,9 @@ check(isinstance(cid, str) and cid.startswith("capital__a") and r.get("bind") ==
       and "BINANCE_API_KEY=b-key" in env_text and "OKX__A2_API_KEY=o-key-2" in env_text
       and "capital_password=vault:" in env_text and "CAPITAL__A" not in env_text
       and not os.path.exists(P("state", "HALT"))
-      and (read("state", "accounts", cid, "HALT") or {}).get("source") == "account_added",
-      "D 群益 added beside Binance and OKX: fixed names, nothing evicted, no machine HALT, its own pause; the ack "
+      and not os.path.exists(P("state", "accounts", cid, "HALT"))
+      and not os.path.exists(P("state", "accounts", cid, "USER_PAUSE")),
+      "D 群益 added beside Binance and OKX: fixed names, nothing evicted, no machine HALT, no pause of its own; the ack "
       "carries its id", (r, env_text))
 check([o for o in ORDER if o[0] == "gates"] == [("gates", ["CAPITAL"], sorted(capl._bound_env(B)))],
       "D …through the desktop's gate (local_bind_gate with the step's own bundle)", ORDER)
@@ -521,8 +527,9 @@ env_text = open(P(".env")).read()
 check(isinstance(pid_, str) and pid_.startswith("president__a") and "president_account=98000012345" in env_text
       and "BINANCE_API_KEY=b-key" in env_text and "OKX__A2_API_KEY=o-key-2" in env_text and "PRESIDENT__A" not in env_text
       and not os.path.exists(P("state", "HALT"))
-      and (read("state", "accounts", pid_, "HALT") or {}).get("source") == "account_added",
-      "D 統一 added beside Binance and OKX: fixed names, nothing evicted, no machine HALT, its own pause; the ack "
+      and not os.path.exists(P("state", "accounts", pid_, "HALT"))
+      and not os.path.exists(P("state", "accounts", pid_, "USER_PAUSE")),
+      "D 統一 added beside Binance and OKX: fixed names, nothing evicted, no machine HALT, no pause of its own; the ack "
       "carries its id", (r, env_text))
 pfx_path = pc._paths()["pfx"]
 pfx_before, env_before = open(pfx_path, "rb").read(), open(P(".env"), "rb").read()
