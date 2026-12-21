@@ -94,6 +94,15 @@ def no_key(out):
     return not isinstance(out, str) or (KEY[2:] not in out and MAIN_KEY[2:] not in out)
 
 
+# the store's paths in a temporary folder (nothing in the tree); the public record lists AGENT (a connect-flow key)
+_HL_TMP = tempfile.mkdtemp(prefix="hl-bind-paths-")
+hl_sign.PUBLIC = os.path.join(_HL_TMP, "hyperliquid_public.json")
+hl_sign.MISSING_PATH = os.path.join(_HL_TMP, "state", "hl_key_missing.json")
+hl_sign.ENV_PATH = os.path.join(_HL_TMP, ".env")
+hl_sign.VAULT = os.path.join(_HL_TMP, "hyperliquid_vault.json")
+with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
+    json.dump({"v": 1, "keys": {AGENT: {"account": "hyperliquid", "main": MAIN}}}, fh)
+
 # ── A bind_check ────────────────────────────────────────────────────────────────────────────────────────────────
 A.VERIFIED_MODES = frozenset({"standard"})
 f = fake()
@@ -312,6 +321,11 @@ with open(hl_sign.VAULT, "w", encoding="utf-8") as fh:
 SIGNED = []
 hl_sign.ecdsa_raw_sign = lambda *a, **k: SIGNED.append("ecdsa") or _saved_sign(*a, **k)
 hl_sign._l1_signature = lambda *a, **k: SIGNED.append("l1") or _saved_l1(*a, **k)
+# the strictest reading of "never uses the key": not even an address is derived from it on this path
+_saved_derive = (hl_sign._agent_address, hl_sign.address_from_private_key, hl_sign.private_key_to_public_key)
+hl_sign._agent_address = lambda *a, **k: SIGNED.append("derive") or _saved_derive[0](*a, **k)
+hl_sign.address_from_private_key = lambda *a, **k: SIGNED.append("derive") or _saved_derive[1](*a, **k)
+hl_sign.private_key_to_public_key = lambda *a, **k: SIGNED.append("derive") or _saved_derive[2](*a, **k)
 _log_buf = io.StringIO()
 _handler = logging.StreamHandler(_log_buf)
 logging.getLogger().addHandler(_handler)
@@ -323,13 +337,14 @@ with contextlib.redirect_stdout(_out), contextlib.redirect_stderr(_err):
     _present = hl_sign.key_present(marked())
 logging.getLogger().removeHandler(_handler)
 hl_sign.VAULT, hl_sign.ecdsa_raw_sign, hl_sign._l1_signature = _saved_vault, _saved_sign, _saved_l1
+hl_sign._agent_address, hl_sign.address_from_private_key, hl_sign.private_key_to_public_key = _saved_derive
 check(_st == {"agent_check": "ok", "valid_until": 1790000000000} and _present is True,
       "B SC-5: the reader opened the real store (key present) and answered ok", (_st, _present))
 check(KEY[2:] not in repr(_st) and KEY[2:].upper() not in repr(_st).upper() and _present is True,
       "B SC-5: …the key it read is in no return value (api_wallet_status's dict, key_present's bool)")
 check(not any(KEY[2:] in t.lower() for t in (_out.getvalue(), _err.getvalue(), _log_buf.getvalue())),
       "B SC-5: …nor in anything printed or logged on that path")
-check(not SIGNED, "B SC-5: …and nothing was signed with it on that path", SIGNED)
+check(not SIGNED, "B SC-5: …nothing was signed with it, and no address was even derived from it on that path", SIGNED)
 check(not [p for _, p in f.calls if KEY[2:] in json.dumps(p).lower()], "B SC-5: …nor sent to Hyperliquid in any request",
       f.calls)
 

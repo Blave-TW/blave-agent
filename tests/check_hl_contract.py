@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTNET = "https://api.hyperliquid-testnet.xyz"
@@ -34,9 +35,11 @@ def check(cond, msg, detail=""):
 
 # ① — each case in a fresh interpreter: IS_MAINNET is read once, at import
 PROBE = r"""
-import json, sys
+import json, os, sys
 sys.path.insert(0, sys.argv[1])
 from lib import hl_sign, account_hyperliquid as A
+for _n in ("VAULT", "PUBLIC", "MISSING_PATH", "ENV_PATH"):   # nothing lands in the tree
+    setattr(hl_sign, _n, os.path.join(sys.argv[2], os.path.basename(getattr(hl_sign, _n))))
 urls = []
 def fake(url, payload, timeout):
     urls.append(url)
@@ -73,7 +76,8 @@ def probe(value):
         env["BLAVE_HL_TESTNET"] = value
     # the probe's lookups are faked; its HTTPS still goes to a closed port, so nothing here reaches Hyperliquid
     env.update({"https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""})
-    r = subprocess.run([sys.executable, "-c", PROBE, ROOT], env=env, capture_output=True, text=True, timeout=120)
+    r = subprocess.run([sys.executable, "-c", PROBE, ROOT, tempfile.mkdtemp(prefix="hl-probe-")], env=env,
+                       capture_output=True, text=True, timeout=120)
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -99,9 +103,31 @@ for value in (None, "0", "true", ""):
 check(all((probe(v).get("modes") or {}).get("other") == (probe(None).get("modes") or {}).get("other") for v in ("1",)),
       "④ the testnet switch touches Hyperliquid only (another venue's modes unchanged)")
 
+# ④b the switch is read once, at import (audit hl-v-vk V2-1): set later in a process it opens nothing — not
+# account_hyperliquid's modes after hl_sign was imported without it, not venue_traits' after it was imported
+ORDER = r"""
+import json, os, sys
+sys.path.insert(0, sys.argv[1]); sys.path.insert(0, os.path.join(sys.argv[1], "runtime"))
+from lib import hl_sign
+import venue_traits as RVT
+os.environ["BLAVE_HL_TESTNET"] = "1"
+from lib import account_hyperliquid as A
+print(json.dumps({"hl": hl_sign.IS_MAINNET, "acct": A.IS_MAINNET, "modes": sorted(A.VERIFIED_MODES),
+                  "rvt": list(RVT.verified_modes("hyperliquid"))}))
+"""
+_env = {k: v for k, v in os.environ.items() if k != "BLAVE_HL_TESTNET"}
+_r = subprocess.run([sys.executable, "-c", ORDER, ROOT], env=_env, capture_output=True, text=True, timeout=120)
+try:
+    _o = json.loads(_r.stdout.strip().splitlines()[-1])
+except (ValueError, IndexError):
+    _o = {"error": _r.stderr[-300:]}
+check(_o.get("hl") is True and _o.get("acct") is True and _o.get("modes") == [] and _o.get("rvt") == [],
+      "④b the switch set after hl_sign / venue_traits were imported: still mainnet, Hyperliquid still locked", _o)
+
 # ② the children
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
-os.environ.setdefault("BLAVE_AGENT_WORKSPACE", ROOT)
+os.environ["BLAVE_AGENT_WORKSPACE"] = os.path.join(tempfile.mkdtemp(prefix="hl-contract-ws-"), "workspace")
+os.makedirs(os.environ["BLAVE_AGENT_WORKSPACE"])
 import command_listener as cl  # noqa: E402
 import report_runner as rr  # noqa: E402
 
@@ -144,7 +170,7 @@ check('not k.startswith("BLAVE_") or k == HL_TESTNET_ENV' in flat[:flat.index("d
       "② the cloud flatten's denylist keeps the switch")
 
 # ⑤ the network record: a process on the other network asks and signs nothing (one service's settings missed)
-import tempfile  # noqa: E402
+sys.path.insert(0, ROOT)
 from lib import account_hyperliquid as A5, hl_sign as H5  # noqa: E402
 
 pub_dir = tempfile.mkdtemp(prefix="hl-net-")

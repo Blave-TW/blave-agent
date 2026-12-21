@@ -16,7 +16,8 @@ THE KEY (spec hyperliquid-trading v12 §3.7) is resolved here and nowhere else (
     miss of an address is stamped in <workspace>/state/hl_key_missing.json (shared across processes); only when it
     has been missing MISSING_GRACE_S and the marker is still in .env is it HlKeyRefused [hl_agent_gone] — and it
     stays gone until the key is back. Desktop with nothing handed over → HlKeyNotHandedOver (retry, never a halt).
-  key_present(env): is the marker's key in the store (no key returned) — the 30-minute reader asks it.
+  key_present(env): is the marker's key in the store — by address and shape only, the key is never used —
+  the 30-minute reader asks it.
   - a plain 0x + 64 hex key (hand-written .env, a script passing env, an old bind) or any other shape → never
     signed: the main wallet's own key (offline, or its address is userRole user) → [hl_main_key]; otherwise
     HlKeyRefused [hl_key_plain]. Both halt.
@@ -953,9 +954,12 @@ def _resolve(env, is_mainnet):
 
 
 def key_present(env):
-    """True / False: is the marker's key in this machine's credential store (it gives the marker's address)?
-    None: cannot tell here (no marker; the desktop, where the key lives in the daemon; or the store did not read this
-    time — the reader halts on False, so a passing read failure must not be one). Never returns the key."""
+    """True / False: does this machine's credential store hold a key for the marker's address? None: cannot tell here
+    (no marker; the desktop, where the key lives in the daemon; the store or its public record did not read this
+    time — the reader halts on False, so a passing read failure must not be one). The reader's check: it never USES
+    the key (Wei 2026-12-21, SC-5) — no point multiplication, no signature: the store has an entry under that address
+    whose secret has the shape of a key (0x + 64 hex), and the connect flow's public record (PUBLIC, written when the
+    key was made) lists that address. Whether the key really gives the address is the signer's check (_resolve)."""
     key = env.get("HYPERLIQUID_SECRET_KEY")
     m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
     if not m or _local_mode():
@@ -964,8 +968,16 @@ def key_present(env):
     secret, read = _vault_entry(agent)
     if not read:
         return None
-    kb = _key_bytes(secret)
-    present = kb is not None and _agent_address(kb) == agent
+    try:
+        with open(PUBLIC, encoding="utf-8") as f:
+            pub = json.load(f)
+    except FileNotFoundError:
+        pub = {}
+    except (OSError, ValueError):
+        return None
+    keys = pub.get("keys") if isinstance(pub, dict) else None
+    present = (isinstance(secret, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", secret) is not None
+               and isinstance(keys, dict) and agent in keys)
     if present:
         _missing_clear(agent)   # seen back: a later one-off miss starts a fresh grace, not an old stamp's
     return present
