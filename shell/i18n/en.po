@@ -4778,7 +4778,6 @@ msgid "mv.tip"
 msgstr "Uploads strategies, positions and equity every 2 minutes, only for you. This computer’s performance is calculated from it."
 
 # 第二段(spec overview-perf-and-flows C-10,Wei 12-17 Q3;介面不用分號,原句的「；」改「，」)
-# 0.2.5 關掉的後果併進自動暫停通知(halt-silent C,Wei 12-21;設計師 halt-c-shell-copy-2026-12-21)
 msgid "mv.tip2"
 msgstr "Turning it off stops uploading, and you won’t be notified when trading pauses automatically. Daily performance already calculated is kept."
 

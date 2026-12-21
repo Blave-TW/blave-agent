@@ -651,6 +651,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
         HL(halted("reconciler"), null, false) === "halt" && HL(halted("web"), null, true) === "halt" && HL({ running: false, report: { halt: { halted: true } } }, { venue: "x" }, true) === "halt");
       t("heartbeatLive:沒 HALT 照舊 off / retry / on;halted 不是 true(字串、缺)不算", HL(null, null, false) === "off" && HL({ report: { halt: { halted: false } } }, null, true) === "off"
         && HL({ report: { halt: { halted: "true" } } }, { venue: "x" }, true) === "retry" && HL({ report: {} }, { venue: "x" }, false) === "on" && HL({ report: null }, { venue: "x" }, false) === "on");
+      t("heartbeatLive:只有單一帳戶暫停(trade_accounts[].halt)不算 halt,只看整台的 state/HALT",
+        HL({ running: true, report: { halt: { halted: false }, trade_accounts: [{ id: "binance__a2", halt: { halted: true } }] } }, { venue: "x" }, false) === "on");
       t("heartbeatLive 回的值都在 EVENTS.heartbeat.live 裡", [HL(halted("x"), null, false), HL(null, null, false), HL(null, 1, true), HL(null, 1, false)].every((v) => EVENTS.heartbeat.live.includes(v))); }
     // ── 0.1.28 device_type:筆電／桌機,主行程送、每日一列;跨日不重開的人在心跳那一輪用記憶體裡的值補 ──
     t("device_type:一個屬性 kind: laptop / desktop / unknown、名字 ≤16 字、DAILY、畫面送不了",

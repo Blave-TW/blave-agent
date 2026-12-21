@@ -623,7 +623,7 @@ function runState(st, live) {
   if (st && (st.running === false || (rc && rc.running === false))) return "off:proc";
   return "unknown";
 }
-// heartbeat 的 live:HALT 掛著先講(以前算在 off,分不出暫停與沒在下單);maybeLive = main.js tradeMaybeLive 的真假,readFailing = TT.localLine 是 readFailing
+// heartbeat 的 live:HALT 掛著先講;maybeLive = main.js tradeMaybeLive 的真假,readFailing = TT.localLine 是 readFailing
 function heartbeatLive(st, maybeLive, readFailing) {
   const r = st && st.report && typeof st.report === "object" ? st.report : null;
   if (r && r.halt && r.halt.halted === true) return "halt";
