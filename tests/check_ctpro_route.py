@@ -91,8 +91,9 @@ def clear_sig():
 
 # ── B: the interlock until the book side ships ───────────────────────────────
 print("== B interlock")
-check("\nB_READY = False\n" in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
-      and cr.B_READY is False, "B0 lib/ctpro_route ships with B_READY = False")
+check("\nB_READY = True\n" in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
+      and cr.B_READY is True, "B0 lib/ctpro_route ships with B_READY = True (the switch is on)")
+cr.B_READY = False   # the interlock itself, for a lib that has it off
 route("capital")
 try:
     cr.write_target("capital", "TMF", 1, base=0, source="reconciler")

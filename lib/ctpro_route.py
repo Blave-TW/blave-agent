@@ -41,7 +41,7 @@ A write is not a fill: CTPro sends it and the account read says when it is there
 
 B_READY: the book side (spec §13 B: every write a send of unknown fill, the widened claim, merged contract months,
 the roll window — claim_step / note_rolls / rolling below, manager/reconciler._ctpro_claim, lib/portfolio._ctpro_asked)
-is here, off until the Windows tests pass (spec §12). While False, write_target refuses — a route turned on early still
+is here, turned on by this flag once the Windows tests pass (spec §12). While False, write_target refuses — a route turned on early still
 keeps every order away from the broker (routed() and refuse() work), but no target reaches CTPro — and book_on() is
 False, so the book and the diff are what they were. The CTPro readers themselves (read_positions: every contract month)
 run whenever a route is on, which only a machine that had the switch on has.
@@ -64,7 +64,7 @@ except ImportError:  # half-updated workspace (lib/winreplace.py not landed, or 
         with open(path, **open_kw) as f:
             return json.load(f)
 
-B_READY = False
+B_READY = True
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUTE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_route.json")
 # what this module last wrote per product — beside the route, out of the agent's reach (its name is in

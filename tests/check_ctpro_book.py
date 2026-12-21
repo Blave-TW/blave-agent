@@ -1424,14 +1424,18 @@ _li = _cl.local_info()
 check(_li.get("route") is None and _li.get("lib_ready") is False, f"A7c no route and the lib off: lib_ready False (R6-1) ({_li})")
 _cl.WORKSPACE = _ws0
 src_lib = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
-check(re.search(r"^B_READY = False$", src_lib, re.M) is not None, "A8 the shipped lib's B_READY line is the shape lib_ready reads")
+check(re.search(r"^B_READY = True$", src_lib, re.M) is not None and len(re.findall(r"^\s*B_READY\s*=", src_lib, re.M)) == 1,
+      "A8 the shipped lib's B_READY line is the one True line lib_ready reads (the switch is on)")
+_cl.WORKSPACE = ROOT
+check(_cl.lib_ready() is True, "A8b runtime ctpro_local.lib_ready on the shipped lib: True (the app shows the entry)")
+_cl.WORKSPACE = _ws0
 
 # ── O: B_READY False ─────────────────────────────────────────────────────────────────────────────────────────
 print("== O off")
 cr.B_READY = False
 check(not cr.book_on("capital") and not rc._ctpro_book("capital"), "O1 B_READY False: the book side is off")
 importlib.reload(cr)
-check(cr.B_READY is False, "O2 the shipped lib has B_READY False")
+check(cr.B_READY is True, "O2 the shipped lib has B_READY True (the switch is on)")
 
 print(f"\ncheck_ctpro_book: {red} FAILED" if red else "\ncheck_ctpro_book: all ok")
 sys.exit(1 if red else 0)
