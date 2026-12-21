@@ -14,7 +14,7 @@ gates an order would pass.
   G  each gate a write passes (HALT, the restart stop, the turn order lock, the account hold, the
      clock holds, a parked send, the wake hold): refused → file content and mtime unchanged; the
      intents run from the file's current target, not the book
-  B  B_READY: shipped False, and while False no target is written (the entry points still refuse)
+  B  B_READY: shipped True; the interlock itself (set False here) writes no target (the entry points still refuse)
   T  a signal file changed outside Blave (any way the agent's shell guard misses): put back + HALT
 
 No network, no broker, no Windows. Run: cd blave-agent && python3 tests/check_ctpro_route.py

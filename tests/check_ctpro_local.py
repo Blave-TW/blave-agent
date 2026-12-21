@@ -1,7 +1,7 @@
 """CTPro 送單 setup on the desktop (spec ctpro-desktop-2026-11-14 §4 steps 2–10, §5.7 ①, §13 E; design D1 v2 §2.1):
 runtime/ctpro_local.py (the route file) and the lib side it runs (lib/ctpro_route lots_check / write_initial /
 files_at_book / the CLI). No Windows, no CTPro, no broker: a fake CTPro reads the signal files and moves a fake
-account to them; IS_WINDOWS is seamed, B_READY is set True here only (the lib ships it False).
+account to them; IS_WINDOWS is seamed, B_READY is set True here (the lib ships it True; a lib turned back off refuses the writes).
 
   1. dispatch: off the desktop / off Windows / wrong shape refused; only while paused; local-only, main-process-only
   2. folder: refused inside the workspace, above it, the home folder, TEMP, a sync client's folder, a network share,
