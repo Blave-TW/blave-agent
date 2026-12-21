@@ -21,10 +21,11 @@ lists sinopac, keys wiped" row is that survivor.
 
 An account's process (BLAVE_ACCOUNT, one reconciler per exchange account) sees its own keys
 under the venue's standard names (lib.accounts.account_env: binance__a3 → BINANCE_*), while the
-manifest lists the account id. Its own id must be listed and then binds its venue — the same
-rule as venue_wiring.official_venues; the legacy account's entry does not bind it. Before
-2026-12-21 the gate intersected {binance} with {binance__a3}: a scoped account idled forever
-unless the legacy account sat on the same venue.
+manifest lists the account id. Its own id must be listed and then binds its venue; the legacy
+account's entry does not bind it. A TW broker's rows keep their fixed names, so the manifest names
+it by its bare id (capital, not capital__a2): for a hand-wired venue the bare id binds too, as in
+venue_wiring.hand_wired_venue. Those rows reach the account's view only through accounts.json
+(lib.accounts.owner_of), so its cases write that file.
 
 Run: cd blave-agent && python3 tests/check_reconciler_idle_gate.py
 """
@@ -52,6 +53,7 @@ ENV["binance+a4"] = ENV["binance+a3"] + "BINANCE__A4_API_KEY=x4\nBINANCE__A4_SEC
 ENV["binance+bybit_a2"] = ENV["binance"] + "BYBIT__A2_API_KEY=x2\nBYBIT__A2_SECRET_KEY=y2\n"
 ENV["sinopac+binance_a3"] = ENV["sinopac"] + "BINANCE__A3_API_KEY=x3\nBINANCE__A3_SECRET_KEY=y3\n"
 ENV["sinopac+binance_a2"] = ENV["sinopac"] + "BINANCE__A2_API_KEY=x2\nBINANCE__A2_SECRET_KEY=y2\n"
+ENV["binance+capital"] = ENV["binance"] + ENV["capital"]
 
 CASES = [
     # (manifest, .env, expected, why)
@@ -87,7 +89,13 @@ CASES = [(None,) + c for c in CASES] + [
     ("bybit__a2",   {"ids": ["binance", "bybit__a2"]},  "binance+bybit_a2",   True,  "scoped account on another venue"),
     ("sinopac",     {"ids": ["sinopac", "binance__a2"]}, "sinopac+binance_a2", True,  "sinopac legacy account beside a scoped one"),
     ("binance__a3", None,                               "binance+a3",         True,  "scoped account, no manifest: .env alone"),
+    ("capital__a2", {"ids": ["binance", "capital"]},    "binance+capital",    True,
+     "capital added beside a binance legacy account: the manifest names it by its bare id",
+     ["binance", "capital__a2"]),
+    ("capital__a2", {"ids": ["binance"]},               "binance+capital",    False,
+     "capital added, the manifest does not list capital", ["binance", "capital__a2"]),
 ]
+CASES = [c if len(c) == 6 else c + (None,) for c in CASES]
 
 fails = 0
 cwd = os.getcwd()
@@ -95,15 +103,19 @@ with tempfile.TemporaryDirectory() as tmp:
     os.makedirs(os.path.join(tmp, "manager"))
     os.chdir(tmp)  # manifest and .env both resolve relative to cwd (the workspace)
     try:
-        for account, doc, env, expected, why in CASES:
+        for account, doc, env, expected, why, accts in CASES:
             if account:
                 os.environ["BLAVE_ACCOUNT"] = account
             else:
                 os.environ.pop("BLAVE_ACCOUNT", None)
-            path = "manager/credentials.ui.json"
-            for p in (path, ".env"):
+            path, accounts_path = "manager/credentials.ui.json", "manager/accounts.json"
+            for p in (path, accounts_path, ".env"):
                 if os.path.exists(p):
                     os.remove(p)
+            if accts:
+                with open(accounts_path, "w") as f:
+                    json.dump({"v": 1, "accounts": {a: {"venue": a.split("__")[0], "name": a} for a in accts},
+                               "next_seq": 9}, f)
             if doc is not None:
                 with open(path, "w") as f:
                     f.write(doc if isinstance(doc, str) else json.dumps(doc))
