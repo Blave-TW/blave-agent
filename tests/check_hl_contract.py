@@ -110,10 +110,12 @@ import json, os, sys
 sys.path.insert(0, sys.argv[1]); sys.path.insert(0, os.path.join(sys.argv[1], "runtime"))
 from lib import hl_sign
 import venue_traits as RVT
+from lib import venue_traits as LVT
 os.environ["BLAVE_HL_TESTNET"] = "1"
 from lib import account_hyperliquid as A
 print(json.dumps({"hl": hl_sign.IS_MAINNET, "acct": A.IS_MAINNET, "modes": sorted(A.VERIFIED_MODES),
-                  "rvt": list(RVT.verified_modes("hyperliquid"))}))
+                  "rvt": list(RVT.verified_modes("hyperliquid")), "lvt": list(LVT.verified_modes("hyperliquid")),
+                  "lvt_unverified": "hyperliquid" in LVT.unverified()}))
 """
 _env = {k: v for k, v in os.environ.items() if k != "BLAVE_HL_TESTNET"}
 _r = subprocess.run([sys.executable, "-c", ORDER, ROOT], env=_env, capture_output=True, text=True, timeout=120)
@@ -121,7 +123,8 @@ try:
     _o = json.loads(_r.stdout.strip().splitlines()[-1])
 except (ValueError, IndexError):
     _o = {"error": _r.stderr[-300:]}
-check(_o.get("hl") is True and _o.get("acct") is True and _o.get("modes") == [] and _o.get("rvt") == [],
+check(_o.get("hl") is True and _o.get("acct") is True and _o.get("modes") == [] and _o.get("rvt") == []
+      and _o.get("lvt") == [] and _o.get("lvt_unverified") is True,
       "④b the switch set after hl_sign / venue_traits were imported: still mainnet, Hyperliquid still locked", _o)
 
 # ② the children

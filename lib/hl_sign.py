@@ -971,9 +971,7 @@ def key_present(env):
     try:
         with open(PUBLIC, encoding="utf-8") as f:
             pub = json.load(f)
-    except FileNotFoundError:
-        pub = {}
-    except (OSError, ValueError):
+    except (OSError, ValueError):   # absent too: the connect flow always writes it, so "cannot tell", not gone (R-2)
         return None
     keys = pub.get("keys") if isinstance(pub, dict) else None
     present = (isinstance(secret, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", secret) is not None

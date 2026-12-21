@@ -240,6 +240,8 @@ _MSG = {
                      "(this API wallet was not approved by this address — not saved)",
     "NOT_MAIN_ACCOUNT": "這個地址不是 Hyperliquid 主帳戶(子帳戶與 vault 這一版不收),沒有儲存 "
                         "(this address is not a Hyperliquid main account; sub-accounts and vaults are not taken — not saved)",
+    "NO_ACCOUNT": "這個地址在 Hyperliquid 上還沒有帳戶(沒有入金過),沒有儲存 "
+                  "(this address has no Hyperliquid account yet — not saved)",
     "MODE_UNSUPPORTED": "這個 Hyperliquid 帳戶模式 Blave 還沒開放,沒有儲存 "
                         "(Blave does not trade this Hyperliquid account mode yet — not saved)",
     "UNKNOWN": "連不上 Hyperliquid 或讀不懂它的回應,沒有儲存,請稍後再試 "
@@ -281,7 +283,9 @@ def bind_check(env):
     except Exception:
         return _refuse("UNKNOWN")
     role = role.get("role") if isinstance(role, dict) else None
-    if role in ("subAccount", "vault", "agent", "missing"):
+    if role == "missing":   # no account on Hyperliquid at this address (§26.2 c NO_ACCOUNT)
+        return _refuse("NO_ACCOUNT")
+    if role in ("subAccount", "vault", "agent"):
         return _refuse("NOT_MAIN_ACCOUNT")
     if role != "user" or not isinstance(raw, str):
         return _refuse("UNKNOWN")

@@ -150,10 +150,11 @@ for label, reply in (("timeout", TimeoutError("timed out")), ("unreadable", {"x"
     out = A.bind_check(pair())
     check(code(out) == "UNKNOWN", f"A the key's userRole {label} → UNKNOWN (fail-closed)", out)
 
-for role in ("subAccount", "vault", "missing", "agent"):
+for role, want in (("subAccount", "NOT_MAIN_ACCOUNT"), ("vault", "NOT_MAIN_ACCOUNT"), ("agent", "NOT_MAIN_ACCOUNT"),
+                   ("missing", "NO_ACCOUNT")):
     f = fake(main_role={"role": role})
     out = A.bind_check(pair())
-    check(code(out) == "NOT_MAIN_ACCOUNT", f"A the main address is {role} → NOT_MAIN_ACCOUNT (spec §3.2 item 4)", out)
+    check(code(out) == want, f"A the main address is {role} → {want} (spec §3.2 item 4; §26.2 c)", out)
 for label, reply in (("timeout", TimeoutError("timed out")), ("unreadable", "user"), ("unknown role", {"role": "new"})):
     f = fake(main_role=reply)
     out = A.bind_check(pair())

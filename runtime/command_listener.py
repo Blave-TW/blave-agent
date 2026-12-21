@@ -2086,7 +2086,7 @@ _HL_BIND_PY = (
     f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
 )
 _HL_BIND_CODES = frozenset(("INCOMPLETE_PAIR", "BAD_FORMAT", "MAIN_KEY", "AGENT_MISSING", "AGENT_FOREIGN",
-                            "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "UNKNOWN"))
+                            "NOT_MAIN_ACCOUNT", "NO_ACCOUNT", "MODE_UNSUPPORTED", "UNKNOWN"))
 
 
 def _hyperliquid_bind_check(env):
