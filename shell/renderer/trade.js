@@ -2313,8 +2313,9 @@ function trAcctLens(r, id) {
   v.account = r.account || ac ? Object.assign({}, r.account || { read_at: ac && ac.read_at }, { venues: live ? { [ven]: live } : {} }) : r.account;
   const vs = r.venues || {}, cred = vs[id] || (a.bound !== false ? { credentials: true, pair: true } : null);
   /* 讀帳還沒回來(回報有 account.venues、卻沒有這個帳戶那一格,帳戶列也沒 account):照網頁 pfHasAccount 當還沒連上(noaccount);
-     只有 runtime 明說在起(a.starting === true,而且 trAcctStartKind 也判開通中:本機整台停著那種不放)才當連著、會下單(主 session 12-21 裁示;= 網頁 __startingRt) */
-  const unread = !live && !!(r.account && r.account.venues), rt = a.starting === true && trAcctStartKind(r, a) === "starting";
+     runtime 明說在起(a.starting === true,而且 trAcctStartKind 也判開通中:本機整台停著那種不放),或這個帳戶的對帳器已經有心跳(a.alive === true)才當連著、會下單;
+     nobeat 照 noaccount(主 session 12-21 兩次裁示,稽核 ma-hotfix-web-shell P2-1;= 網頁 __startingRt) */
+  const unread = !live && !!(r.account && r.account.venues), rt = (a.starting === true && trAcctStartKind(r, a) === "starting") || a.alive === true;
   // 加開的帳戶在回報裡是 <交易所>__aN、下單與讀帳模組是同一家的(機器收得下金鑰才有這個帳戶;程式稽核 P1-3)
   v.venues = cred && (!unread || rt) ? { [ven]: id === ven ? cred : Object.assign({}, cred, { order: true, account: true }) } : {};
   const cfg = r.config;
@@ -7578,7 +7579,7 @@ function trPaintAcctTrig() {
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig; b.textContent = "";
   b.setAttribute("aria-expanded", trAcctMenuOn ? "true" : "false");
-  b.setAttribute("aria-label", t(alerts ? "macct.ariaN" : "macct.aria", { label, n }));
+  b.setAttribute("aria-label", t(alerts && n ? "macct.ariaN" : "macct.aria", { label, n }));   // 只有 nobeat 紅點時 n 是 0:不念「0 個沒在下單」(= 網頁)
   if (alerts) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); b.appendChild(d); }
   b.appendChild(trEl("span", "tx", label)); b.title = a ? a.name + " · " + trVenueLabel(a.venue, true) : label;
   const cv = trEl("span", "ct-cv"); cv.setAttribute("aria-hidden", "true"); b.appendChild(cv);

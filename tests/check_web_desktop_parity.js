@@ -1612,7 +1612,7 @@ for (const lang of ["zh", "en"]) {
   try { D = new Function("t", "LANG", desk.slice(pa, pb) + "\nfunction trNoVenueYet() { return false; }\n" + cutD("trGoStartKey") + "\nreturn { multi: trMulti, lifts: trAcctWholeLifts, state: (r, a) => trAcctState(r, a), here: trAcctStateHere, lens: trAcctLens, exec: trExecState, mayFire: trMayFire, go: trGoStartKey };")((k) => k, "zh"); } catch (e) { err += " 電腦版:" + e.message; }
   try { const w = webWorld(["pfMultiRaw", "pfAcctWholeLifts", "pfAcctState", "pfLens", "pfExecState", "pfMayFire", "pfGoStartKey"]);
     W = { multi: w.pfMultiRaw, lifts: w.pfAcctWholeLifts, state: (r, a) => { w.set("pfRaw", r); return w.pfAcctState(a); },
-      view: (r, id) => { w.set("pfRaw", r); w.set("pfPending", null); const v = w.pfLens(r, id); w.set("pfData", v); const ex = w.pfExecState(); return { ex, fire: w.pfMayFire(), go: w.pfGoStartKey() }; } }; } catch (e) { err += " 網頁:" + e.message; }
+      view: (r, id) => { w.set("pfRaw", r); w.set("pfPending", null); const v = w.pfLens(r, id); w.set("pfData", v); const ex = w.pfExecState(); return { ex, fire: w.pfMayFire(), go: w.pfGoStartKey(), recAlive: v.reconciler && v.reconciler.alive }; } }; } catch (e) { err += " 網頁:" + e.message; }
   const R = [{}, { trade_accounts: [] }, { trade_accounts: [{ id: "binance" }] }, { config: { allocations: { s: { okx__a2: 1 } } } }, { config: { allocations: {} } }, { trade_accounts: "x" }, null];
   const A = (o) => Object.assign({ id: "okx__a2", venue: "okx", bound: true, halt: {} }, o);
   const ACC = [A({}), A({ derived: true }), A({ account_guard: { book_hold: { venue: "okx" } } }), A({ halt: { halted: true, source: "account_added" } }), A({ halt: { halted: true, source: "web" } }),
@@ -1677,6 +1677,8 @@ for (const lang of ["zh", "en"]) {
     ["S-b", (() => { const a = NEW({ account: null }); delete a.starting; return a; })(), UNREAD, { view: "noaccount", fire: false }],
     ["S-c", NEW({ account: null, starting: false }), UNREAD, { view: "noaccount", fire: false }],
     ["S-d", NEW({ account: { ok: true, equity: 5 } }), UNREAD, { state: "starting", view: "running", fire: true, go: null }],
+    // 對帳器已經有心跳(starting 因此是 false)、讀帳還沒回來:照會下單(稽核 ma-hotfix-web-shell P2-1,主 session 12-21 裁示)
+    ["S-e", ADD({ account: null, alive: true, heartbeat_at: now - 20, starting: false }), UNREAD, { state: "run", view: "running", fire: true, go: null }],
     // 本機整台停著:running 的判斷排在 S-a 放行前面,照現行 noaccount
     ["S-a 整台停著", NEW({ account: null }), Object.assign({ daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, UNREAD), { view: "noaccount", fire: false, desk: true }],
     // G:去啟動那一格。帳戶心跳過期又沒暫停 → 頁首沒有啟動鈕,不導過去;帳戶有暫停照導;全部帳戶、整台對帳器沒在跑照導
@@ -1684,13 +1686,14 @@ for (const lang of ["zh", "en"]) {
     ["G-b", ADD({ alive: false, heartbeat_at: now - 3600, halt: { halted: true, source: "web" } }), null, { view: "halted", go: { web: "pfGoHalt", desk: "po.goHalt" } }],
     ["G-c", ADD(), { reconciler: { alive: false, heartbeat_at: now - 3600 } }, { view: "dead", go: { web: "pfGoIdle", desk: "po.goIdle" }, whole: true }],
     ["H4-a", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900 } }, { view: "running", fire: true }],
-    ["H4-b", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900, stopped: STOP } }, { notView: "running" }],
+    ["H4-b", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900, stopped: STOP } }, { notView: "running", recAlive: false }],   // 視圖的 reconciler.alive 也要是 false(稽核存活突變 1:exec 那條會被重開停單蓋過)
   ];
   const side = (S, nm, row) => { const [, a, o, x] = row, r = REP(a, o), out = {}, bad = [];
     if ("lifts" in x) { out.lifts = S.lifts(a); if (out.lifts !== x.lifts) bad.push("lifts=" + out.lifts); }
     if ("state" in x) { out.state = nm === "desk" ? S.here(r, a) : S.state(r, a); if (out.state !== x.state) bad.push("state=" + out.state); }
-    if ("view" in x || "notView" in x || "fire" in x || "go" in x) {
-      let v; if (nm === "desk") { const st = { alive: x.deskAlive !== false, report: x.whole ? r : S.lens(r, a.id) }, ex = S.exec(st); v = { ex, fire: S.mayFire(st, null), go: S.go(ex, st.report) }; } else v = S.view(r, x.whole ? null : a.id);
+    if ("view" in x || "notView" in x || "fire" in x || "go" in x || "recAlive" in x) {
+      let v; if (nm === "desk") { const st = { alive: x.deskAlive !== false, report: x.whole ? r : S.lens(r, a.id) }, ex = S.exec(st); v = { ex, fire: S.mayFire(st, null), go: S.go(ex, st.report), recAlive: st.report.reconciler && st.report.reconciler.alive }; } else v = S.view(r, x.whole ? null : a.id);
+      if ("recAlive" in x && v.recAlive !== x.recAlive) bad.push("reconciler.alive=" + v.recAlive);
       const want = x.view && typeof x.view === "object" ? x.view[nm] : x.view;
       if ("view" in x && v.ex !== want) bad.push("view=" + v.ex); if ("notView" in x && v.ex === x.notView) bad.push("view=" + v.ex);
       if ("fire" in x && v.fire !== x.fire) bad.push("fire=" + v.fire); if ("go" in x && v.go !== (x.go && typeof x.go === "object" ? x.go[nm] : x.go)) bad.push("go=" + v.go); }
