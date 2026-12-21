@@ -132,9 +132,12 @@ _LOCAL_HOST = None  # local_daemon registers its reconciler supervisor here
 # desktop-multi-account-2026-12-17 §4.3) — the desktop's add-account gate opens only on a daemon that does
 LOCAL_ACCOUNTS_READY = False
 
+# Hyperliquid's network switch (lib/hl_sign.IS_MAINNET, spec hyperliquid v13 §26.2 a): set only in a test machine's
+# service settings and carried to every workspace child, or a child there would read and sign for mainnet
+HL_TESTNET_ENV = "BLAVE_HL_TESTNET"
 _LOCAL_ENV_PASS = ("PATH", "HOME", "LANG", "USER", "SHELL", "TMPDIR",
                    "BLAVE_AGENT_BASE", "BLAVE_AGENT_WORKSPACE", "BLAVE_AGENT_HOME",
-                   "BLAVE_AGENT_STATE", "BLAVE_KLINE_SOURCE", "PYTHONPYCACHEPREFIX")
+                   "BLAVE_AGENT_STATE", "BLAVE_KLINE_SOURCE", "PYTHONPYCACHEPREFIX", "BLAVE_HL_TESTNET")
 # Windows only (see _local_child_env): prefixes stripped from the pass-through
 # environment; the _LOCAL_ENV_PASS names survive even when they match.
 _LOCAL_ENV_DROP = ("BLAVE_", "ANTHROPIC_", "OPENAI_")
@@ -2831,12 +2834,12 @@ def _strategy_subprocess_env(mode="live", **extra):
         if mode == "live":  # a cloud 群益 machine's tick reads the worker's quote feed too (lib/data)
             extra = {**_tw_broker_flag(), **extra}
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("BLAVE_") and k != "TZ"}
+               if (not k.startswith("BLAVE_") or k == HL_TESTNET_ENV) and k != "TZ"}
         env["BLAVE_MODE"] = mode
         env.update(extra)
         return env
     return {k: v for k, v in os.environ.items()
-            if k in ("PATH", "HOME", "LANG", "USER", "SHELL")} | {"BLAVE_MODE": mode} | extra
+            if k in ("PATH", "HOME", "LANG", "USER", "SHELL", HL_TESTNET_ENV)} | {"BLAVE_MODE": mode} | extra
 
 
 # ── downtime watch ───────────────────────────────────────────────────────────
@@ -7589,7 +7592,7 @@ def _launch_flatten(prefix, argv=()):
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     # 環境走 denylist 不走 allowlist:Windows 的 python 少了 SystemRoot 等
     # 系統變數會直接起不來;要擋的只有 bridge 的 BLAVE_* 秘密
-    child_env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+    child_env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_") or k == HL_TESTNET_ENV}
     child_env["BLAVE_AGENT_WORKSPACE"] = WORKSPACE
     if _local_mode():
         # own session: the flatten must outlive a daemon that is shutting down

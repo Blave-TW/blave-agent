@@ -35,8 +35,8 @@ except ImportError:
     venue_errors = None
 
 VENUE = "hyperliquid"
-IS_MAINNET = True
-INFO_URL = hl_sign.MAINNET_API_URL + "/info"
+IS_MAINNET = hl_sign.IS_MAINNET   # spec v13 §26.2 a: one switch; a testnet account must never read mainnet
+INFO_URL = (hl_sign.MAINNET_API_URL if IS_MAINNET else hl_sign.TESTNET_API_URL) + "/info"
 CURRENCY = "USDC"
 VERIFIED_MODES = frozenset(venue_traits.verified_modes(VENUE)) if venue_traits else frozenset()
 MODE_WORDS = {"disabled": "standard", "unifiedAccount": "unified"}

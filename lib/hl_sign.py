@@ -6,7 +6,7 @@ user's API wallet ("agent") key. The other scheme, user-signed actions (withdraw
 approveBuilderFee), is signed by the user's own wallet in their browser and has no code here on purpose.
 
 ENTRY: sign_action(env, action, nonce, expires_after, is_mainnet) → {"r", "s", "v"}; is_mainnet is True or False,
-never defaulted. env carries HYPERLIQUID_API_KEY (the main account address) and HYPERLIQUID_SECRET_KEY, read once.
+never defaulted; callers pass IS_MAINNET (BLAVE_HL_TESTNET=1 in the process environment → False). env carries HYPERLIQUID_API_KEY (the main account address) and HYPERLIQUID_SECRET_KEY, read once.
 THE KEY (spec hyperliquid-trading v12 §3.7) is resolved here and nowhere else (_resolve):
   - HYPERLIQUID_SECRET_KEY = vault:0x<40 hex> (the credential-store marker) → the key for that API wallet address:
     cloud from <base>/credentials/hyperliquid_vault.json {"v": 1, "keys": {"0x<agent>": {"secret", "main"}}};
@@ -86,6 +86,10 @@ from typing import (
 
 MAINNET_API_URL = "https://api.hyperliquid.xyz"
 TESTNET_API_URL = "https://api.hyperliquid-testnet.xyz"
+# the one network switch (spec v13 §26.2 a): the process environment, never .env; set only in the service settings
+# of Wei's test machines. Every Hyperliquid lib passes this, none hard-codes its own.
+TESTNET_ENV = "BLAVE_HL_TESTNET"
+IS_MAINNET = os.environ.get(TESTNET_ENV) != "1"
 ALLOWED_ACTIONS = ("order", "cancel", "cancelByCloid", "batchModify", "updateLeverage", "noop")
 INFO_TIMEOUT_S = 10
 
