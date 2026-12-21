@@ -95,10 +95,18 @@ app.whenReady().then(async () => {
   const tracked = [];
   const reportsDir = path.join(tmp, "reports"), sent = [];
   const realSend = win.webContents.send.bind(win.webContents);
-  win.webContents.send = (ch, ev) => { if (ch === "browser-event") sent.push(ev); return realSend(ch, ev); };
+  const T0 = Date.now(), rwAt = [];
+  win.webContents.send = (ch, ev) => { if (ch === "browser-event") { sent.push(ev); if (ev && ev.type === "report_write") rwAt.push(Date.now() - T0); } return realSend(ch, ev); };
   let REDUCED = false;
   const B = require(path.join(SHELL, "browser")).createBrowser({ electron, stateDir: path.join(tmp, "snaps"), reportsDir, getWin: () => win, uiLang: () => "en", track: (n) => tracked.push(n), version: "test", reducedMotion: () => REDUCED });
   const m = await BT.begin(B, win, "desktop-e2etest1");
+  // report_write 靠 fs.watch(macOS FSEvents)。fseventsd 滿載時事件晚幾秒到十幾秒才到,固定等幾秒會間歇紅。
+  // 測試自己也盯同一個目錄:等到自己收到某個檔的事件,才判斷產品有沒有發。這時產品的 watcher 也收到了,因為同一個行程的 fs.watch 共用一條 FSEvents stream。
+  // 要在這裡就開:之後新開 watcher 會重建 stream,重建當下寫的檔可能收不到。
+  const fsSeen = [];
+  fs.watch(reportsDir, (ev, name) => fsSeen.push((Date.now() - T0) + "ms " + ev + ":" + name)).on("error", (e) => fsSeen.push((Date.now() - T0) + "ms error " + e.code));
+  const fsEventFor = async (name) => { for (let i = 0; i < 600 && !fsSeen.some((x) => x.endsWith(":" + name)); i++) await new Promise((res) => setTimeout(res, 100)); return fsSeen.some((x) => x.endsWith(":" + name)); };
+  const rwDiag = (before, extra) => (last = { report_write: rwAt.length - before, report_write_at_ms: rwAt, fs_events: fsSeen, ...extra });
   t("beginTurn → 本機 MCP 網址 + token", /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(m.url) && /^[0-9a-f]{48}$/.test(m.token));
   const ctx = { live: () => true };
   const call = (n, a) => { if (process.env.E2E_TRACE) console.log("TRACE", n, JSON.stringify(a || {}).slice(0, 80)); return B._call(n, a || {}, ctx); };
@@ -261,12 +269,11 @@ app.whenReady().then(async () => {
   t("B2 主視窗縮放 1.5 倍 → 原生 view 的 bounds 也乘 1.5", vb && vb.x === 15 && vb.y === 30 && vb.width === 450 && vb.height === 300);
   B.collapse(); win.webContents.setZoomFactor(1);
   const before = sent.filter((e) => e.type === "report_write").length;
-  // fs.watch(macOS FSEvents)在機器忙時晚 1 秒以上才送到:等到第一筆再寫第二份,固定睡 600ms 會間歇紅
-  const reportN = () => sent.filter((e) => e.type === "report_write").length;
-  fs.writeFileSync(path.join(reportsDir, "morning.json"), "{}");
-  for (let i = 0; i < 100 && reportN() === before; i++) await new Promise((res) => setTimeout(res, 100));
-  fs.writeFileSync(path.join(reportsDir, "second.json"), "{}"); await new Promise((res) => setTimeout(res, 600));
-  t("匯整成報告:這一輪真的有報告寫進 reports/ 才發 report_write,一輪只發一次", sent.filter((e) => e.type === "report_write").length === before + 1);
+  fs.writeFileSync(path.join(reportsDir, "morning.json"), "{}"); const sawMorning = await fsEventFor("morning.json");
+  fs.writeFileSync(path.join(reportsDir, "second.json"), "{}"); const sawSecond = await fsEventFor("second.json");
+  await new Promise((res) => setTimeout(res, 300));
+  rwDiag(before, { wrote: ["morning.json", "second.json"] });
+  t("匯整成報告:這一輪真的有報告寫進 reports/ 才發 report_write,一輪只發一次", sawMorning && sawSecond && sent.filter((e) => e.type === "report_write").length === before + 1);
   // ── A 版可視化(定案「跟著走」)──
   const prog = sent.filter((e) => e.type === "page_progress").pop();
   t("讀取計數是區塊數(不是字元數),而且帶讀取帶的真實位置", prog && prog.total > 0 && prog.total < 60 && prog.n <= prog.total && typeof prog.pos === "number" && prog.pos >= 0 && prog.pos <= 1);
@@ -290,7 +297,6 @@ app.whenReady().then(async () => {
   for (const q of [1, 2, 3]) { await call("browser_open", { url: "http://fa2.test/bigfav?again=" + q, tab: bigAlias }); await call("browser_wait", { tab: bigAlias }); await new Promise((res) => setTimeout(res, 600)); }
   t("favicon 抓不到的網站最多試兩個網址,換頁也不再重試", hits.filter((h) => /fa2\.test\/(big\.ico|favicon\.ico)/.test(h)).length <= 2 && hits.filter((h) => /fa2\.test\/(big\.ico|favicon\.ico)/.test(h)).length >= 1);
   t("favicon 超過 64KB、或 content-type 不是 image/* → 不收(畫字母格)", !sent.some((e) => e.type === "page_favicon" && (e.id === bigId || e.id === htmlId)));
-  fs.writeFileSync(path.join(reportsDir, "notes.txt"), "x");
   BT.end(B);
   await BT.begin(B, win, "desktop-e2etest2");   // 新回合:每回合的開頁上限歸零(速率另有每分鐘 20 頁)
   // ── 縮圖:分頁停在視窗外(capturePage 回空圖)也拍得到;讀完之後多拍兩輪才停 ──
@@ -342,7 +348,10 @@ app.whenReady().then(async () => {
   const favDir = path.join(tmp, "snaps", "desktop-e2etest3", "favicons");
   t("favicon 存在快照目錄、檔案 0600", fs.existsSync(favDir) && fs.readdirSync(favDir).every((n) => process.platform === "win32" || (fs.statSync(path.join(favDir, n)).mode & 0o777) === 0o600));
   t("縮圖、來源快照、工具截圖拍之前都把頁面裡的 agent 標記藏起來(縮圖上的標記只由 app 那一層畫)", /const data = await withoutMarks\(v, async \(\) => \{/.test(idxSrc) && /return await withoutMarks\(v, fn, force\);/.test(idxSrc));
-  t("匯整成報告:沒寫報告的回合不發(非 .json 也不算)", sent.filter((e) => e.type === "report_write").length === before + 1);
+  fs.writeFileSync(path.join(reportsDir, "notes.txt"), "x"); const sawNotes = await fsEventFor("notes.txt");
+  await new Promise((res) => setTimeout(res, 300));
+  rwDiag(before, { wrote_this_turn: ["notes.txt"] });
+  t("匯整成報告:沒寫報告的回合不發(非 .json 也不算)", sawNotes && sent.filter((e) => e.type === "report_write").length === before + 1);
   const urls = Array.from({ length: 8 }, (_, i) => "http://fx" + i + ".test/p");   // 各自不同的網域:同網域每分鐘 6 頁的上限不在這裡測
   r = J(await call("browser_open_many", { urls }));
   const r9 = J(await call("browser_open", { url: "http://fx9.test/p" }));
