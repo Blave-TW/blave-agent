@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.201 — 2026-12-22
+
 - **`portfolio_reporter` 回報永豐每日查帳次數**:`sinopac_connect.queries` 帶 `state/sinopac_query_count.json` 最近兩個台北日的 `{margin, positions}`(worker 隨根 VERSION 2026-12-21-x 開始計數;營業員規定一天超過 1,000 次關 API)。api 原樣存進 `agent:portfolio`,不需改 api;檔案不在就不帶。
 - **永豐實盤 K 棒改吃用戶自己永豐帳號的行情(spec sinopac-reduce-phase2 §2;配合 blave-agent `lib/sinopac_quote`)**:Linux 雲端的 live tick 子行程在永豐 worker 該跑時(`sinopac_service.wanted`)也帶 `BLAVE_TW_BROKER=sinopac`(新 `_sinopac_tw_flag`,只限 live;Linux 的台灣券商只有永豐;不 import workspace 的 `lib/venue_wiring`,沒綁的機器 runtime 照舊不載入任何下單模組),`lib/data` 才讀得到 worker 寫的 `state/sinopac_bars_TXF_1m.json`;舊 lib 的 `_tw_feed_file` 不認永豐、雲端閘門只放群益,所以 runtime 先發無害。凍結清單 `secret_code.SECRET_CODE_FILES` 加 `lib/sinopac_quote.py`。解綁永豐時連行情快照一起刪(`sinopac_service._drop_files`,電腦版與雲端共用);每日呼叫計數 `state/sinopac_quote_calls.json` 留著(帳號當天的次數,重綁不歸零)。測試 `tests/check_sinopac_quote.py` R 段。
 - **CTPro 新路徑只給群益、統一(Wei 12-21:永豐等 T3、T5–T8、T13 測完)**:`ctpro_local.OPEN`(= lib `ctpro_route.OPEN`);`folder` 對永豐回 `NOT_OPEN`、不寫路徑檔;`LIB_CODES` 多 `NOT_OPEN`(lib 的 check／verify 也回它),外殼照代碼講 `ctp.notOpen`。已經開著的永豐路徑照舊能 back、close。測試 `tests/check_ctpro_local.py` 2、`tests/check_ctpro_book.py` Q33b。
