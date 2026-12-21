@@ -583,13 +583,13 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       try {
         C.p3LateArm(here("A"));
         const t0 = timers[0]; await t0.f();
-        const fired = t0.ms === 35000 && C.P3_LATE_MS === 35000 && drawn.length === 1 && drawn[0].topup.at === "Z" && J(where) === '["A"]' && C.P3.late === null;
+        const fired = t0.ms === 35000 && C.P3_LATE_MS === 35000 && C.P3_LATE_MS > require(path.join(SHELL, "balance.js")).HOLD_MS && drawn.length === 1 && drawn[0].topup.at === "Z" && J(where) === '["A"]' && C.P3.late === null;
         C.p3LateArm(here("B")); C.p3LateArm(here("C"));
         const rearm = timers[1].on === false && timers[2].on === true;
         C.p3LateCancel(); const cancelled = timers[2].on === false && C.P3.late === null;
         await timers[2].f();   // 計時器已經觸發、正在讀的時候下一輪開始:讀回來也不畫
         C.p3LateArm(here("D")); const t4 = timers[3], pend = t4.f(); C.p3LateCancel(); await pend;
-        ok("④ E6 補讀:35 秒後讀 /balance、畫回 done 當下那條(here);再掛一次會清掉前一個;p3LateCancel 清計時器,讀到一半被取消也不畫",
+        ok("④ E6 補讀:35 秒後讀 /balance(長於主行程餘額快取 HOLD_MS,讀得到新值)、畫回 done 當下那條(here);再掛一次會清掉前一個;p3LateCancel 清計時器,讀到一半被取消也不畫",
           fired && rearm && cancelled && drawn.length === 1 && J(where) === '["A"]', J({ fired, rearm, cancelled, drawn: drawn.length, where }));
       } finally { C.setTimeout = st; C.clearTimeout = ct; C.p3TurnDraw = draw; C.window.blave.balance = bal; C.P3.late = null; }
       ok("④ E6 接線:p3TurnEnd 用同一個 here 掛補讀;submitMessage 開跑那一行之後取消上一輪的補讀",
