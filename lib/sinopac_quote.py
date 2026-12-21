@@ -10,10 +10,12 @@ tick callback only puts the tick's fields on a bounded queue (no I/O, no print �
 pipes); step() drains it.
 
 Calls on the user's account (spec sinopac-reduce-phase2 §2: never a poll): one subscribe per login, one more
-at the month roll; one kbars after each subscribe to fill the rolling window, both capped per Taipei day in
-state/sinopac_quote_calls.json (the worker restarts on every re-login, so a count in memory would reset).
-A subscription that brought trades and then went quiet in a trading minute is re-subscribed on a growing
-spacing; one that never brought a trade (a holiday) is left alone.
+at the month roll; one kbars after each subscribe or gap to fill it; each kind capped per Taipei day in
+state/sinopac_quote_calls.json (the worker restarts on every re-login, so a count in memory would reset), the
+unsubscribe before a re-subscribe counted too. kbars waits for a pending order request and has a 5 s timeout.
+A subscription that brought trades and then went quiet in a trading minute is re-subscribed at once, then on
+a growing spacing (6, 15, 30, 60 minutes; a trade resets it); one that never brought a trade (a holiday) is
+left alone.
 
 Conversion — lib/twf_feed's convention, and the api's own tw/sinopac/stream_bars.py (same SDK, the source of the
 Blave series): a bar is labelled by its END minute; a trade stamped in a session's closing minute (13:45:xx,
@@ -22,11 +24,13 @@ already label by the END minute (Taipei wall clock, naive ns). The minute in pro
 starts is not seen from its first trade: it is never built from ticks, the kbars call (made once that minute
 has closed) supplies it and everything before it.
 
-The snapshot is `ok` only when its rows have no hole: before the window is filled, in a trading minute with no
-trade for SILENT_S, after a tick was dropped (queue full) and while a re-subscribe's gap is unfilled it is
-not ok, and a gap that cannot be filled (the day's kbars used up, or kbars failing) drops every row before
-it. lib/data reads only a fresh `ok` snapshot; anything else is the Blave series alone, and a bar Blave does
-not have yet is waited for (manager/wait_for_bar), never stood in for by an older one.
+The snapshot is `ok` only when its rows have no hole. Not ok: before the window is filled; in a trading minute
+with no trade for SILENT_S; while account reads fail or the SDK reports the session down; after a tick was
+dropped (queue full). Every such gap — a silence that ends by itself included — closes on the minute trades
+are trusted again, and everything from the last minute seen (maybe cut short) up to it comes from kbars; an
+answer missing any minute a trade was seen in (an empty answer once the day's traffic is used up) is not a
+fill. A gap that cannot be filled (kbars failing or its cap reached) drops every row before it. lib/data
+reads only a fresh `ok` snapshot; anything else is the Blave series alone.
 
 Unmeasured on a real account [待驗, test machine first]: whether subscribe / kbars take the contracts v2 base,
 the tick's `code` for a month contract, how soon kbars returns a minute that just closed.
@@ -51,7 +55,7 @@ HEARTBEAT_S = 15
 SILENT_S = 180                # = lib/capital_quote.SILENT_S
 KBARS_AFTER_S = 20            # past the end of the subscribe minute before the one kbars call
 KBARS_RETRY_S = 120
-KBARS_TIMEOUT_MS = 10000      # under lib/order_sinopac.WORKER_STALE_S: the caller beats around it
+KBARS_TIMEOUT_MS = 5000       # = the worker's UPDATE_STATUS_TIMEOUT_S: an order waiting behind it keeps its time
 KBARS_MAX_PER_DAY = 10
 SUBSCRIBE_MAX_PER_DAY = 12
 RESUB_SPACING_S = (360, 900, 1800, 3600)
@@ -60,7 +64,7 @@ GAP_SCAN_MAX_MIN = 4 * 24 * 60
 
 BACKFILL = "QUOTE_BACKFILL"
 SILENT = "QUOTE_SILENT"
-OVERFLOW = "QUOTE_OVERFLOW"
+SESSION = "QUOTE_SESSION"
 IDLE = "QUOTE_IDLE"
 
 
@@ -127,7 +131,7 @@ class Budget:
     """Per-Taipei-day counts of the account calls this module makes, on disk before each call. A count that
     cannot be written is a call not made."""
 
-    LIMITS = {"kbars": KBARS_MAX_PER_DAY, "subscribe": SUBSCRIBE_MAX_PER_DAY}
+    LIMITS = {"kbars": KBARS_MAX_PER_DAY, "subscribe": SUBSCRIBE_MAX_PER_DAY, "unsubscribe": SUBSCRIBE_MAX_PER_DAY}
 
     def __init__(self, path=None):
         self.path = path or CALLS_PATH
@@ -152,34 +156,39 @@ class Budget:
 class QuoteFeed:
     """The subscription and its bars (module doc). `api`: the worker's logged-in Shioaji; `contract(code)`: the
     order-side resolver (lib/sinopac_worker.contract_for); `sj`: the shioaji module; `beat`: the worker's
-    heartbeat, called around the blocking kbars call. Never raises out of step()."""
+    heartbeat, called around the blocking kbars call; `busy()`: an order request is waiting (kbars waits for it).
+    Never raises out of step()."""
 
-    def __init__(self, api, contract, sj, log=print, sanitize=str, beat=lambda: None,
+    def __init__(self, api, contract, sj, log=print, sanitize=str, beat=lambda: None, busy=lambda: False,
                  clock=time.time, now=lambda: datetime.now(TAIPEI), budget=None):
         self.api, self.contract, self.sj = api, contract, sj
-        self.log, self.sanitize, self.beat = log, sanitize, beat
+        self.log, self.sanitize, self.beat, self.busy = log, sanitize, beat, busy
         self.clock, self.now = clock, now
         self.budget = budget or Budget()
         self.q = queue.Queue(QUEUE_MAX)
         self.books = {}           # productid → {start minute: [o, h, l, c, v]} (kbars and ticks)
         self.code = None          # the month contract subscribed
         self.target = None        # its contract object
-        self.first_whole = None   # first minute built from ticks under this subscription
-        self.newest = None        # latest minute any trade has been seen in
+        self.first_whole = None   # first minute built from ticks; a trade before it is never folded in
+        self.newest = None        # latest minute a trade was folded into
         self.valid_from = None    # rows before this are not served (unfilled gap); None = nothing served yet
+        self.gap_from = None      # coverage broken from this minute on (silence, session down), not yet closed
         self.repair_from = None   # a gap [repair_from, first_whole) the next kbars call fills
+        self.need = set()         # minutes in that gap a trade was seen in: kbars must return every one
         self.kbars_at = None      # clock time of the next kbars try; None = none wanted
         self.last_tick_at = None  # clock time of the last trade taken from the queue
         self.alive = False        # this subscription has brought a trade
         self.subscribed_at = None
         self.resub_n, self.resub_next = 0, 0.0
         self.overflow = None      # wall time a tick was dropped (set by the callback)
+        self.down_flag = False    # the SDK said the session went down (set by its callback)
+        self.down = False         # account reads failing or the session down: not ok until a good read
         self.unknown_codes = 0
         self.error = None
         self.written_at = 0.0
-        self.callback_set = False
+        self.callbacks_set = False
 
-    # ── the SDK's thread ──────────────────────────────────────────────────
+    # ── the SDK's threads ─────────────────────────────────────────────────
     def on_tick(self, *args):
         """Tick callback: copy the fields, queue them, nothing else."""
         try:
@@ -193,36 +202,80 @@ class QuoteFeed:
         except Exception:  # noqa: BLE001 — never out of the feed thread
             pass
 
+    def on_down(self, *args):
+        """Session-down callback: a flag, nothing else."""
+        self.down_flag = True
+
     # ── the worker's thread ───────────────────────────────────────────────
+    def session_down(self):
+        """Account reads failing, or the SDK's session down: ticks since the last one may be lost."""
+        self.down = True
+        self._open_gap()
+
+    def session_up(self, now=None):
+        """A good account read after session_down: the gap closes here and goes to kbars."""
+        if not self.down:
+            return
+        self.down = False
+        now = now or self.now()
+        if self.gap_from is not None and self.code is not None:
+            self._break(self.gap_from, _minute(now) + timedelta(minutes=1), now, self.clock())
+
+    def _open_gap(self):
+        if self.gap_from is None and self.code is not None:
+            self.gap_from = self.newest if self.newest is not None else self.first_whole
+
+    def _break(self, broke, fw, now, t, settle_day=None):
+        """Ticks are trusted again from minute `fw`; every minute from `broke` on (the last one seen whole or
+        not) is dropped from the book and must come from kbars — or, failing that, is not served."""
+        self.gap_from = None
+        self.first_whole = max(self.first_whole or fw, fw)
+        book = self.books.get(self.code, {})
+        for s in [s for s in book if s >= broke]:
+            del book[s]
+            self.need.add(s)
+        self.newest = max(book) if book else None
+        if self.valid_from is None or trading_between(broke, self.first_whole, settle_day):
+            self.repair_from = min(self.repair_from or broke, broke)
+            self.kbars_at = self._clock_at(self.first_whole, now, t) + KBARS_AFTER_S
+
     def _subscribe(self, code, now, t):
-        """(Re)subscribe to `code` (the same month after a silence, the next one at the roll). The gap since
-        the last whole minute is filled by kbars when it held a trading minute; otherwise coverage goes on."""
+        """(Re)subscribe to `code`: the same month after a silence (its gap goes to kbars), the next one at the
+        roll (no series minute between them: coverage goes on), the first one (the whole window from kbars)."""
         target = self.contract(code)   # before the count: a contract list not loaded yet costs no call
         if not self.budget.take("subscribe", now):
-            self.error = "QUOTE_BUDGET:subscribe"
+            if self.code is None:
+                self.error = "QUOTE_BUDGET:subscribe"
             return False
-        if not self.callback_set:
+        if not self.callbacks_set:
             self.api.set_on_tick_fop_v1_callback(self.on_tick)
-            self.callback_set = True
-        if self.target is not None:
+            down_cb = getattr(self.api, "set_session_down_callback", None)
+            if down_cb is not None:
+                down_cb(self.on_down)
+            self.callbacks_set = True
+        if self.target is not None and self.budget.take("unsubscribe", now):
             try:
                 self.api.unsubscribe(self.target, quote_type=self.sj.QuoteType.Tick, version=self.sj.QuoteVersion.v1)
             except Exception as e:  # noqa: BLE001 — re-subscribing either way
                 self.log(f"[sinopac_quote] unsubscribe {self.code}: {self.sanitize(e)}")
         self.api.subscribe(target, quote_type=self.sj.QuoteType.Tick, version=self.sj.QuoteVersion.v1)
-        broke = self.newest + timedelta(minutes=1) if self.newest is not None else self.first_whole
-        old_settle = pc.settlement_at(*pc.month_of(self.code)).date() if self.code else None
-        self.code, self.target = code, target
-        self.first_whole = _minute(now) + timedelta(minutes=1)
-        self.subscribed_at, self.alive, self.error = t, False, None
+        same, old_settle = code == self.code, pc.settlement_at(*pc.month_of(self.code)).date() if self.code else None
+        fw = _minute(now) + timedelta(minutes=1)
         self._drain(now, keep=False)
-        if self.valid_from is None:
-            self.repair_from = min(self.repair_from or self.first_whole,
-                                   self.first_whole - timedelta(days=twf_feed.KEEP_DAYS))
-        elif broke is not None and trading_between(broke, self.first_whole, old_settle):
-            self.repair_from = min(self.repair_from or broke, broke)
-        if self.repair_from is not None:
-            self.kbars_at = self._clock_at(self.first_whole, now, t) + KBARS_AFTER_S
+        if self.valid_from is None and self.code is None:
+            self.code, self.target, self.first_whole = code, target, fw
+            self._break(fw - timedelta(days=twf_feed.KEEP_DAYS), fw, now, t)
+        elif same:
+            broke = self.gap_from if self.gap_from is not None else (self.newest or self.first_whole)
+            self.target = target
+            self._break(broke, fw, now, t)
+        else:
+            last = self.newest + timedelta(minutes=1) if self.newest is not None else fw
+            self.code, self.target, self.first_whole, self.newest, self.gap_from = code, target, fw, None, None
+            if trading_between(last, fw, old_settle):
+                self.repair_from = min(self.repair_from or last, last)
+                self.kbars_at = self._clock_at(fw, now, t) + KBARS_AFTER_S
+        self.subscribed_at, self.alive, self.error = t, False, None
         self.log(f"[sinopac_quote] subscribed {code}")
         return True
 
@@ -234,6 +287,9 @@ class QuoteFeed:
         if self.repair_from is None:
             self.kbars_at = None
             return
+        if self.busy():
+            self.kbars_at = t + 5
+            return
         if not self.budget.take("kbars", now):
             self._give_up("kbars budget used")
             return
@@ -243,6 +299,14 @@ class QuoteFeed:
         self.beat()
         try:
             kb = self.api.kbars(self.target, start=start, end=end, timeout=KBARS_TIMEOUT_MS)
+            got = {}
+            for start_m, o, h, l, c, v in kbars_items(kb):
+                if self.repair_from <= start_m < self.first_whole:
+                    got[start_m] = [float(o), float(h), float(l), float(c), int(v or 0)]
+            missing = sorted(m for m in self.need if self.repair_from <= m < self.first_whole and m not in got)
+            if missing:
+                # an empty or short answer (流量 used up returns empty) is not a filled gap
+                raise RuntimeError(f"kbars lacks {len(missing)} traded minute(s) from {missing[0]:%m-%d %H:%M}")
         except Exception as e:  # noqa: BLE001
             self.beat()
             self.error = f"QUOTE_KBARS:{self.sanitize(e)}"[:120]
@@ -252,21 +316,17 @@ class QuoteFeed:
                 self.kbars_at = t + KBARS_RETRY_S
             return
         self.beat()
-        book = self.books.setdefault(self.code, {})
-        for start_m, o, h, l, c, v in kbars_items(kb):
-            if self.repair_from <= start_m < self.first_whole:
-                try:
-                    book[start_m] = [float(o), float(h), float(l), float(c), int(v or 0)]
-                except (TypeError, ValueError):
-                    continue
+        self.books.setdefault(self.code, {}).update(got)
         if self.valid_from is None:
             self.valid_from = self.repair_from
+        self.need = set()
         self.repair_from, self.kbars_at, self.error = None, None, None
 
     def _give_up(self, why):
         """A gap that will not be filled: nothing before the subscription's first whole minute is served."""
         self.log(f"[sinopac_quote] {why}: rows before {self.first_whole:%m-%d %H:%M} dropped")
         self.valid_from = self.first_whole
+        self.need = set()
         self.repair_from, self.kbars_at, self.error = None, None, None
 
     def _drain(self, now, keep=True):
@@ -291,8 +351,14 @@ class QuoteFeed:
             if self.code not in settle:
                 settle[self.code] = pc.settlement_at(*pc.month_of(self.code)).date()
             s = tick_start(wall, settle[self.code])
-            self.last_tick_at, self.alive = self.clock(), True
+            self.last_tick_at = self.clock()
+            if not self.alive:
+                self.alive, self.resub_n = True, 0
+            if self.gap_from is not None and not self.down:
+                # trades again on the same subscription after a silence: whatever the quiet hid goes to kbars
+                self._break(self.gap_from, s + timedelta(minutes=1), now, self.clock())
             if s < self.first_whole:
+                self.need.add(s)
                 continue
             b = self.books.setdefault(self.code, {}).get(s)
             if b is None:
@@ -301,18 +367,6 @@ class QuoteFeed:
                 b[1], b[2], b[3], b[4] = max(b[1], px), min(b[2], px), px, b[4] + q
             if self.newest is None or s > self.newest:
                 self.newest = s
-
-    def _overflowed(self, now, t):
-        """A tick was dropped: the minute before it arrived onwards is refilled from kbars, or not served."""
-        at, self.overflow = self.overflow, None
-        broke = _minute(at) - timedelta(minutes=1)
-        self.first_whole = max(self.first_whole, broke + timedelta(minutes=2))
-        book = self.books.get(self.code, {})
-        for s in [s for s in book if s >= broke]:
-            del book[s]
-        self.newest = None
-        self.repair_from = min(self.repair_from or broke, broke)
-        self.kbars_at = self._clock_at(self.first_whole, now, t) + KBARS_AFTER_S
 
     def step(self):
         now, t = self.now(), self.clock()
@@ -323,23 +377,31 @@ class QuoteFeed:
                     self._subscribe(wanted, now, t)
                 except Exception as e:  # noqa: BLE001
                     self.error = f"QUOTE_SUBSCRIBE:{self.sanitize(e)}"[:120]
-                    self.resub_next = t + RESUB_SPACING_S[min(self.resub_n, len(RESUB_SPACING_S) - 1)]
-                    self.resub_n += 1
+                    self._space(t)
             if self.code is not None:
+                if self.down_flag:
+                    self.down_flag = False
+                    self.session_down()
                 self._drain(now)
                 if self.overflow is not None:
-                    self._overflowed(now, t)
+                    at, self.overflow = self.overflow, None
+                    self._break(_minute(at) - timedelta(minutes=1), _minute(now) + timedelta(minutes=1), now, t)
                 if self.kbars_at is not None and t >= self.kbars_at:
                     self._kbars(now, t)
-                if self._silent(now, t) and self.alive and t >= self.resub_next:
-                    self.resub_next = t + RESUB_SPACING_S[min(self.resub_n, len(RESUB_SPACING_S) - 1)]
-                    self.resub_n += 1
-                    self._subscribe(self.code, now, t)
+                if self._silent(now, t):
+                    self._open_gap()
+                    if self.alive and t >= self.resub_next:
+                        self._space(t)
+                        self._subscribe(self.code, now, t)
         except Exception as e:  # noqa: BLE001 — the account worker this shares a process with must not notice
             self.error = f"QUOTE_ERROR:{self.sanitize(f'{type(e).__name__}: {e}')}"[:120]
         if t - self.written_at >= HEARTBEAT_S:
             self.written_at = t
             self.write(now, t)
+
+    def _space(self, t):
+        self.resub_next = t + RESUB_SPACING_S[min(self.resub_n, len(RESUB_SPACING_S) - 1)]
+        self.resub_n += 1
 
     def _silent(self, now, t):
         if not twf_feed.trading(now) or self.subscribed_at is None:
@@ -377,6 +439,8 @@ class QuoteFeed:
             return self.error
         if self.code is None:
             return IDLE
+        if self.down:
+            return SESSION
         if self.repair_from is not None:
             return BACKFILL
         if self._silent(now, t):

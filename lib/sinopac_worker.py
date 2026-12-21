@@ -51,7 +51,7 @@ worker that stamps without reading.
 
 The same login feeds the live tick on a live account (lib/sinopac_quote): one Tick subscription to the TXF
 series month, one kbars call per subscription, both capped per day on disk; the main loop drives it between
-requests (_quote_step) and nothing it raises reaches the account reads or the orders.
+requests (_quote_call) and nothing it raises reaches the account reads or the orders.
 
 A login that never reached an answer (timeout, connection, network down, 503 maintenance, 451 too
 many connections) is tried again for good — spaced (LOGIN_RETRY_S, then LOGIN_RETRY_LONG_S),
@@ -144,7 +144,7 @@ WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and WORKSPACE not in sys.path:  # imported by a test; a run has the finder
     sys.path.append(WORKSPACE)
 
-from lib import events, guard, president_contracts as contracts, sinopac_quote, sinopac_vault, tw_clock, venue_traits  # noqa: E402
+from lib import events, guard, president_contracts as contracts, sinopac_vault, tw_clock, venue_traits  # noqa: E402
 from lib.winreplace import atomic_replace, load_json, read_retry  # noqa: E402
 
 STATE = os.path.join(WORKSPACE, "state")
@@ -916,7 +916,18 @@ def _drop_snapshot():
         pass
     except OSError as e:
         _log(f"old snapshot not removed ({type(e).__name__})")
-    sinopac_quote.drop()
+    try:  # imported here: a half-updated workspace without lib/sinopac_quote.py still logs in and trades
+        from lib import sinopac_quote
+        sinopac_quote.drop()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _requests_pending():
+    try:
+        return any(n.endswith(".req.json") for n in os.listdir(ORDERS_DIR))
+    except OSError:
+        return False
 
 
 def _quote_start(api, c):
@@ -925,23 +936,28 @@ def _quote_start(api, c):
     if not c.get("live"):
         return None
     try:
+        from lib import sinopac_quote
+    except Exception as e:  # noqa: BLE001 — a half-updated workspace: no feed, the worker as before
+        _log(f"quote feed not started: {type(e).__name__}")
+        return None
+    try:
         import shioaji as sj
         return sinopac_quote.QuoteFeed(api, lambda code: contract_for(api, code), sj, log=_log,
-                                       sanitize=_sanitize, beat=_beat)
+                                       sanitize=_sanitize, beat=_beat, busy=_requests_pending)
     except Exception as e:  # noqa: BLE001
         _log(f"quote feed not started: {_sanitize(e)}")
         sinopac_quote.failed(f"QUOTE_START:{_sanitize(e)}")
         return None
 
 
-def _quote_step(feed):
-    """After the requests: a quote failure is the feed's snapshot, never the session's end."""
+def _quote_call(feed, name):
+    """feed.step / session_down / session_up: a quote failure is the feed's snapshot, never the session's end."""
     if feed is None:
         return
     try:
-        feed.step()
+        getattr(feed, name)()
     except Exception as e:  # noqa: BLE001
-        _log(f"quote step failed: {_sanitize(e)}")
+        _log(f"quote {name} failed: {_sanitize(e)}")
 
 
 # ── orders ───────────────────────────────────────────────────────────────────
