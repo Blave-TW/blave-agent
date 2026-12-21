@@ -176,6 +176,10 @@ def _post(path, payload, timeout=HTTP_TIMEOUT_S):
 
 def _info(payload):
     try:
+        hl_sign.check_network(is_mainnet())  # keys made on the other network: nothing asked (spec §26.2 a)
+    except hl_sign.HlSignUnverified as e:
+        raise HyperliquidOrderError(f"Hyperliquid {payload.get('type')} not asked ({e})", retry=True) from None
+    try:
         return _post("/info", payload)
     except Exception as e:
         raise HyperliquidOrderError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",
@@ -496,14 +500,16 @@ def _halt_refused(e, env=None):
     (source portfolio, the tag at the end), so lib/halt_release words it. A key-shape refusal (no tag) carries
     [hl_key_plain]: the remedy is the same, reconnect in the connect box. A pause already on is left as it is."""
     tag = getattr(e, "tag", None) or hl_sign.KEY_PLAIN_TAG
-    reason = f"Hyperliquid: {e}" + ("" if str(e).rstrip().endswith(tag) else f" {tag}")
+    text = str(e).rstrip()
+    text = text[:-len(tag)].rstrip() if text.endswith(tag) else text
+    reason = f"Hyperliquid: {text}"[:299 - len(tag)] + f" {tag}"  # cut the words, never the tag halt_release reads
     owner = _key_owner(env)
     saved, flag = os.environ.get("BLAVE_ACCOUNT"), getattr(guard, "_halt_flag", False)
     try:
         if owner:
             os.environ["BLAVE_ACCOUNT"] = owner
         if not os.path.exists(guard.halt_file()):
-            guard.trip_halt(reason[:300], "portfolio")
+            guard.trip_halt(reason, "portfolio")
     except Exception as err:
         logging.error(f"hyperliquid: HALT not written ({err})")
     finally:
@@ -822,8 +828,9 @@ FILLS_PAGES = 10
 
 def _fills(env, start_ms, end_ms=None):
     """Fill rows from start_ms to end_ms (now when None), paged on time: one answer holds at most FILLS_PAGE rows.
-    More than FILLS_PAGES pages raises rather than return a cut list."""
-    out, start = [], int(start_ms)
+    The next page starts AT the last row's time (rows of one millisecond can straddle the cut), each row kept once by
+    its tid. More than FILLS_PAGES pages raises rather than return a cut list."""
+    out, seen, start = [], set(), int(start_ms)
     for _ in range(FILLS_PAGES):
         q = {"type": "userFillsByTime", "user": _main(env), "startTime": start}
         if end_ms is not None:
@@ -832,10 +839,14 @@ def _fills(env, start_ms, end_ms=None):
         if not isinstance(rows, list):
             raise HyperliquidOrderError("Hyperliquid userFillsByTime reply could not be read")
         rows = [r for r in rows if isinstance(r, dict)]
-        out.extend(rows)
+        for r in rows:
+            key = r.get("tid") if r.get("tid") is not None else json.dumps(r, sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                out.append(r)
         if len(rows) < FILLS_PAGE:
             return out
-        start = max(int(r.get("time") or 0) for r in rows) + 1
+        start = max(int(r.get("time") or 0) for r in rows)
     raise HyperliquidOrderError("Hyperliquid userFillsByTime: too many fill rows in the window")
 
 

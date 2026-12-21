@@ -89,6 +89,7 @@ class Fake:
         self.max_builder_fee = 0
         self.positions = []
         self.mode = "disabled"
+        self.fill_cap = None   # userFillsByTime's most rows per answer, oldest first (None = all)
 
     def post(self, path, payload, timeout=None):
         if len(self.calls) > 400:
@@ -185,7 +186,9 @@ class Fake:
                 return {"status": "unknownOid"}
             return {"status": "order", "order": {"order": o["order"], "status": o["status"]}}
         if t == "userFillsByTime":
-            return [f for f in self.fills if f["time"] >= q["startTime"] and f["time"] <= q.get("endTime", 1 << 62)]
+            rows = sorted((f for f in self.fills if f["time"] >= q["startTime"] and f["time"] <= q.get("endTime", 1 << 62)),
+                          key=lambda f: f["time"])
+            return rows[:self.fill_cap] if self.fill_cap else rows
         if t == "frontendOpenOrders":
             return [o["order"] for o in self.orders.values() if o["status"] == "open"]
         raise AssertionError(f"unmocked info {t}")
@@ -725,6 +728,105 @@ def s_ledger_and_symbols(m):
     check(got == cases, "normalize_symbol: Hyperliquid k = 1000, other forms unchanged", got)
 
 
+def s_fills_paging(m):
+    reset(m)
+    t0 = hl_block_ms()
+    FAKE.fills = [{"oid": 9, "tid": i, "sz": "0.001", "px": "1", "time": t} for i, t in
+                  enumerate((t0, t0, t0 + 1, t0 + 1, t0 + 2))]
+    FAKE.fill_cap = 3
+    keep = m.FILLS_PAGE, m.FILLS_PAGES
+    m.FILLS_PAGE = 3
+    try:
+        rows = m._fills(ENV, t0 - 1)
+        check(sorted(r["tid"] for r in rows) == [0, 1, 2, 3, 4],
+              "fills paged: a full page continues at its last time, each tid once (one ms split across the cut)",
+              [r["tid"] for r in rows])
+        m.FILLS_PAGES = 2
+        try:
+            m._fills(ENV, t0 - 1)
+            check(False, "more pages than allowed raises")
+        except m.HyperliquidOrderError:
+            check(True, "more pages than allowed raises, never a cut list")
+    finally:
+        m.FILLS_PAGE, m.FILLS_PAGES = keep
+
+
+def s_network_record(m):
+    reset(m)
+    path = os.path.join(os.getcwd(), "hl_public.json")
+    keep, hl_sign.PUBLIC = hl_sign.PUBLIC, path
+    try:
+        with open(path, "w") as f:
+            json.dump({"network": "testnet" if hl_sign.IS_MAINNET else "mainnet"}, f)
+        try:
+            m.get_mark_price(ENV, "BTCUSDT")
+            check(False, "keys of the other network: nothing asked")
+        except m.HyperliquidOrderError as e:
+            check(e.retry and not [c for c in FAKE.calls if c[0] == "/info"],
+                  "keys made on the other network: /info is not asked (retry, no halt)", str(e)[:80])
+    finally:
+        hl_sign.PUBLIC = keep
+        os.remove(path)
+
+
+def s_long_refusal_keeps_tag(m):
+    reset(m)
+    REFUSE_SIGN.append(hl_sign.HlKeyRefused("x" * 500, hl_sign.AGENT_GONE_TAG))
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    except Exception:
+        pass
+    reason = str(guard.halt_info().get("reason", ""))
+    check(reason.endswith(hl_sign.AGENT_GONE_TAG) and len(reason) <= 300,
+          "a long refusal is cut before the tag, never the tag", (len(reason), reason[-20:]))
+
+
+def s_resolve_locked(m):
+    reset(m)
+    cid = "rc261221000000000016"
+    park(m, cid)
+    advance(500)
+    keep, acct.VERIFIED_MODES = acct.VERIFIED_MODES, frozenset()
+    try:
+        got = m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid)
+        check(got is None and not FAKE.calls and not SIGNED, "locked: resolve_unknown_order asks and signs nothing",
+              (got, FAKE.calls[:2]))
+    finally:
+        acct.VERIFIED_MODES = keep
+
+
+def s_instrument_gate(m):
+    reset(m)
+    from lib import venue_wiring as vw
+    saved = (vw.read_env, vw.detect_venue, vw._binance_class, vw._binance_lists_none_of, vw._binance_mark,
+             vw.kline_venue)
+    vw.read_env = lambda path=".env": ENV
+    vw.detect_venue = lambda env: "hyperliquid"
+    vw._binance_class = lambda sym: "COIN"
+    vw._binance_lists_none_of = lambda sym: False
+    vw._binance_mark = lambda sym: 55100.0   # the fake's mark is 50000: 10% off
+    try:
+        try:
+            vw.instrument_gate("BTCUSDT")
+            check(False, "instrument_gate: an entry 10% off Binance is refused")
+        except RuntimeError as e:
+            check("Binance" in str(e), "instrument_gate: an entry 10% off Binance is refused", str(e)[:60])
+        try:
+            vw.instrument_gate("BTCUSDT", reduce_only=True)
+            check(True, "instrument_gate: a reduce-only order passes whatever the price")
+        except RuntimeError as e:
+            check(False, "instrument_gate: a reduce-only order passes whatever the price", str(e)[:60])
+        vw.kline_venue = lambda contributors: "hyperliquid"
+        try:
+            vw.instrument_gate("BTCUSDT", contributors=[{"strategy": "x"}])
+            check(True, "instrument_gate: a strategy on Hyperliquid's own bars is not compared with Binance")
+        except RuntimeError as e:
+            check(False, "instrument_gate: a strategy on Hyperliquid's own bars is not compared", str(e)[:60])
+    finally:
+        (vw.read_env, vw.detect_venue, vw._binance_class, vw._binance_lists_none_of, vw._binance_mark,
+         vw.kline_venue) = saved
+
+
 def s_unverified(m):
     reset(m)
     FAKE.mode = "unifiedAccount"
@@ -906,7 +1008,8 @@ SCENARIOS = [s_market_fill, s_sent_before_post, s_lost_noop_accepted, s_lost_lan
              s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
              s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths,
              s_reduce_only, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
-             s_halt_owner_and_shape, s_locked_first, s_price_gate, s_network_switch, s_ledger_and_symbols]
+             s_halt_owner_and_shape, s_locked_first, s_price_gate, s_network_switch, s_ledger_and_symbols,
+             s_fills_paging, s_network_record, s_long_refusal_keeps_tag, s_resolve_locked, s_instrument_gate]
 
 
 def run_all(m):
@@ -939,6 +1042,14 @@ check(posts == {"_noop", "_send_order", "cancel_order"}, "/exchange is posted on
 check("time.time()" not in re.sub(r"_new_cid\(\):.*?\n\n", "", src, flags=re.S),
       "no wall clock outside the client id stamp")
 
+# agent turns: the SDK runs the turn's tools under {**os.environ, **options.env} (agent_turn's own note), so a testnet
+# machine's BLAVE_HL_TESTNET reaches every script the agent runs as long as the turn's env never sets or drops it
+at = open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").read()
+check("env=turn_env," in at and "{**os.environ, **options.env}" in at
+      and not re.search(r"turn_env(\.pop\(|\[)\s*[\"']BLAVE_HL_TESTNET", at)
+      and "BLAVE_HL_TESTNET" not in re.findall(r"turn_env = \{[^}]*\}", at, re.S)[0],
+      "agent turn: BLAVE_HL_TESTNET is inherited by the turn's subprocesses, never set or dropped by turn_env")
+
 # ── mutants: each must turn at least one check red ────────────────────────────────────────────────────────────
 MUTANTS = [
     ("duplicate compared by prefix", 'if err == DUPLICATE_NONCE + str(nonce):', 'if err.startswith(DUPLICATE_NONCE):'),
@@ -965,7 +1076,13 @@ MUTANTS = [
     ("unknown status guessed", 'raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")',
      'fam = "canceled"'),
     ("sent row after the POST", '    _sent_write(cloid, {', '    _late = ({'),
-    ("HALT not tripped on refusal", '            guard.trip_halt(reason[:300], "portfolio")', '            pass'),
+    ("HALT not tripped on refusal", '            guard.trip_halt(reason, "portfolio")', '            pass'),
+    ("tag cut off a long refusal", 'reason = f"Hyperliquid: {text}"[:299 - len(tag)] + f" {tag}"', 'reason = (f"Hyperliquid: {text} {tag}")[:300]'),
+    ("fills not paged", '        if len(rows) < FILLS_PAGE:\n            return out', '        return out'),
+    ("too many pages returns a cut list", 'raise HyperliquidOrderError("Hyperliquid userFillsByTime: too many fill rows in the window")', 'return out'),
+    ("next page skips the last millisecond", 'start = max(int(r.get("time") or 0) for r in rows)\n', 'start = max(int(r.get("time") or 0) for r in rows) + 1\n'),
+    ("other network asked", 'hl_sign.check_network(is_mainnet())  # keys', 'pass  # keys'),
+    ("resolve not locked first", '    try:\n        _locked()\n        coin = venue_symbol(symbol)', '    try:\n        coin = venue_symbol(symbol)'),
     ("no regate before a resend", '        regate(why)\n', '\n'),
     ("builder kept on resend", 'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder, builder_dropped = None, True',
      'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder_dropped = True'),

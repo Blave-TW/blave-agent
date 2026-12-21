@@ -671,7 +671,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("runtime/account_reader.py", "'portfolio'", "f'Hyperliquid ({acct}): {msg} {tag}'", ()):
         (TEXT, ["Hyperliquid (hyperliquid__a2): API wallet gone [hl_agent_gone]"]),
     # the same pause tripped by lib/order_hyperliquid when hl_sign refuses the key at signing time (spec v13 §26.2 a)
-    ("lib/order_hyperliquid.py", "'portfolio'", "reason[:300]", ()):
+    ("lib/order_hyperliquid.py", "'portfolio'", "reason", ()):
         (TEXT, ["Hyperliquid: API wallet gone [hl_agent_gone]", "Hyperliquid: main key [hl_main_key]"]),
     ("manager/close_symbol.py", "'close_symbol'", "f\"{tag} {sym}: a close's outcome is unknown and Blave cannot track it — "
      "check the position, tell the agent what filled\"[:200]", ("unconfirmed",)): (TEXT, ["x"]),
