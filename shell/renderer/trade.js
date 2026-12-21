@@ -2766,7 +2766,7 @@ function trCtpCells(sym, d, tc, dc, waitMarked) {
 }
 // ── 改回 Blave 直接送單(m-back／m-back-block):runtime 先核對帳本等於帳上才關路徑 ──
 function trCtpBack(opener, code, rows) {
-  const venue = trVenueLabel(trVenueId(), true);
+  const venue = trVenueLabel(trCtpLive(trReport()), true);   // CTPro 路徑那家;trVenueId() 是排序第一家,同綁模擬或加密交易所時會寫錯家(稽核 ctpro-check6 B1)
   const bad = code === "MISMATCH" && Array.isArray(rows) ? rows.filter((x) => x.book !== x.held) : [];
   const lines = code === "MISMATCH" ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).concat([t("ctp.backBlockDo", { venue })])
     : code ? [trCtpErrText(code)] : [t("ctp.back1"), t("ctp.back2")];
@@ -4083,8 +4083,8 @@ function trPaintCtpClose(on) {
   c.textContent = t("ctp.closeTitle");
 }
 // 確認框:真錢、〔取消〕＋ danger〔關閉部位〕(主鈕藏起來,.ctp-dir),焦點停在〔取消〕;①口數照部位表帳上那欄 ②CTPro 要在交易進行中才會平(第 0 關)
-// 叫人按「清」的兩句(close2、沒平 closeLag)後面接 invSubClose:CTPro 的「庫存」不對就別按、自己到券商平(ctpro-check6 12-20 §1-2)
-function trCtpCloseAsk(opener, err, resumed, done, lag) {
+// 叫人按「清」的句子(close2,回報的沒平 closeLag、收盤 closeShut)後面接 invSubClose:CTPro 的「庫存」不對就別按、自己到券商平(ctpro-check6 12-20 §1-2;closeShut Wei 12-21)
+function trCtpCloseAsk(opener, err, resumed, done) {
   const r = trReport() || {}, venue = trCtpLive(r), roots = trCtpCloseRoots(r);
   // 等的時候下單恢復了(RESUMED):再按只會被擋(要暫停),框裡只留那句與〔關閉〕;出口是暫停框的〔暫停並關閉部位〕(設計 closeResumed 12-14)
   if (resumed) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: [t("ctp.closeResumed")], ok: t("set.close"), single: true, onOk: () => {} }); return; }
@@ -4092,7 +4092,7 @@ function trCtpCloseAsk(opener, err, resumed, done, lag) {
   const held = trCtpHeldText(r, venue, roots), inv = t("ctp.invSubClose", { venue: trVenueLabel(venue, true) });
   // 回報是沒平(closeLag)或收盤(closeShut):檔案已經是 0,再按不會有事——只留 ① 與回報句、鈕只剩〔關閉〕(R11 最終 必改 2);
   // 沒收到結果(closeAck)與被擋的那幾種照舊留〔關閉部位〕(再寫一次 0、擋下的解了能再按)
-  if (done) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: (held ? [t("ctp.close1", { rows: held })] : []).concat([err], lag ? [inv] : []), ok: t("set.close"), single: true, onOk: () => {} }); return; }
+  if (done) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: (held ? [t("ctp.close1", { rows: held })] : []).concat([err, inv]), ok: t("set.close"), single: true, onOk: () => {} }); return; }
   const lines = (held ? [t("ctp.close1", { rows: held })] : []).concat([t("ctp.close2"), inv]).concat(err ? [err] : []);
   confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines, extra: trEl("span", "ctp-dir"),
     ok: t("ctp.closeTitle"), onOk: () => {}, stay: true,
@@ -4127,7 +4127,7 @@ async function trCtpCloseRun(opener, roots) {
     delete sc.dataset.lock; $("del-cancel").disabled = false; $("del-close").disabled = false; alt.removeAttribute("aria-disabled");
   }
   if (!bad) { delClose(false); trPollSoon(300); return; }
-  trCtpCloseAsk(opener, t(TR_CTP_CLOSE_ERR[bad] || "tr.cmdFailed"), bad === "RESUMED", bad === "FAILED" || bad === "QUEUED", bad === "FAILED");
+  trCtpCloseAsk(opener, t(TR_CTP_CLOSE_ERR[bad] || "tr.cmdFailed"), bad === "RESUMED", bad === "FAILED" || bad === "QUEUED");
 }
 function trPaintGoStop(on) {
   let s = $("tr-go-stop"), hint = $("tr-go-hint");

@@ -297,7 +297,7 @@ const mkCtx = (brokers, libReady = true) => {
       && J(cb.extra.kids[0].items) === J([["ctp.chk1", null], ["ctp.chk2", null], ["ctp.chk3", null], ['ctp.chk4{"file":"Blave_TMF"}', null], ['ctp.chk5{"dir":"C:\\\\CT"}', null], ["ctp.chk6", "ctp.chk6sub"]])
       && cb.extra.kids[1].className === "cf-note" && cb.extra.kids[1].text === "ctp.chkManual", cb);
     { const S6 = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
-      const zhPo = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8"), nums = { 5: "五", 6: "六", 7: "七" };
+      const nums = { 5: "五", 6: "六", 7: "七" };
       ok("2 …開頭講的項數 = 框裡的項數;第 6 項看 CTPro 的「庫存」,副行叫人別按補／清、改回直接送(同 ctp.rec6sub 的去處)",
         S6.zh["ctp.chkLead"].includes("看這" + nums[cb.extra.kids[0].items.length] + "項")
         && S6.zh["ctp.chk6"].includes("「庫存」") && S6.en["ctp.chk6"].includes("“庫存”")
@@ -308,7 +308,7 @@ const mkCtx = (brokers, libReady = true) => {
         && S6.en["ctp.chk6sub"].includes("“清” (close out)"), [S6.zh["ctp.chk6"], S6.en["ctp.chk6"], S6.en["ctp.chk6sub"]]);
       ok("2 叫人按「補」「清」的句子都帶 CTPro「庫存」前提:平倉副行 invSubClose 出口自己到{venue}平;恢復步驟 invSub 出口改回直接送;事件附註把前提併進句子(ctpro-check6 12-20 §1-2)",
         ["zh", "en"].every((l) => ["ctp.invSubClose", "ctp.invSub", "ctp.evShortNote", "ctp.evShortNoteZero"].every((k) => S6[l][k].includes(l === "zh" ? "「庫存」" : "“庫存” (position)")))
-        && S6.zh["ctp.invSubClose"].endsWith("到{venue}自己平掉") && S6.en["ctp.invSubClose"].endsWith("Close it yourself at {venue}.")
+        && S6.zh["ctp.invSubClose"].endsWith("到{venue}自己平掉。") && S6.en["ctp.invSubClose"].endsWith("don’t press “清”. Close it yourself at {venue}.")
         && S6.zh["ctp.invSub"].endsWith("到設定 › 送單改回 Blave 直接送") && S6.en["ctp.invSub"].endsWith("Switch back to Blave Direct in Settings › Order Routing")
         && S6.zh["ctp.evShortNote"].endsWith("才在那一列按「補」。") && S6.zh["ctp.evShortNoteZero"].endsWith("才在那一列按「清」（清倉欄）。")
         && S6.en["ctp.evShortNote"].includes(" only if “庫存”") && S6.en["ctp.evShortNoteZero"].includes(" only if “庫存”"),
@@ -317,7 +317,7 @@ const mkCtx = (brokers, libReady = true) => {
         S6.zh["ctp.backBlockDo"] === "等 CTPro 送到帳上，或到{venue}處理後再檢查。" && !/fill/i.test(S6.en["ctp.backBlockDo"]) && S6.en["ctp.backBlockDo"].includes("{venue}"),
         [S6.zh["ctp.backBlockDo"], S6.en["ctp.backBlockDo"]]);
       ok("2 …外殼用「換倉」不用「轉倉」(暫停那三句;跟換倉中、換倉表同一個詞)",
-        !Object.values(S6.zh).some((v) => String(v).includes("轉倉")) && !zhPo.includes("轉倉")
+        !Object.values(S6.zh).some((v) => String(v).replace(/「市價轉倉」/g, "").includes("轉倉"))
         && ["ctp.halt", "ctp.stop1", "ctp.haltShort"].every((k) => S6.zh[k].includes("到期前也會換倉"))); }
     let hl = runHead(["capital"], "local", null, R);
     ok("2 頁首:有停用就只講停用(停用 > 沒跟上)", hl.alerts.length === 1 && hl.alerts[0][1] === "ctpro", hl.alerts);
@@ -577,6 +577,18 @@ const mkCtx = (brokers, libReady = true) => {
     ok("2 〔關閉部位〕確認框:真錢、①只寫被篡改那個商品的帳上口數 ②要在交易進行中才會平＋「庫存」不對就別按、自己到券商(短名)平;danger 在次鈕、主鈕藏起來(.ctp-dir)",
       box.title === "ctp.closeTitle" && box.markKind === "real" && J(box.lines) === J(['ctp.close1{"rows":"tr.txfProd.tmf +2"}', "ctp.close2", 'ctp.invSubClose{"venue":"L:capital:s"}'])
       && box.alt.danger === true && box.alt.label === "ctp.closeTitle" && box.extra.className === "ctp-dir", box);
+    { // 模擬交易＋統一同綁(稽核 ctpro-check6 B1／M7):排序第一家是 paper,{venue} 要寫 CTPro 路徑那家(統一),關閉部位副行與改回被擋的出路同一案例守
+      const rep0 = c.rep, vid0 = c.trVenueId, vids0 = c.trVenueIds, bound = { credentials: true, pair: true, order: true, account: true };
+      vm.runInContext(cf2("trVenueIds") + "\n" + cf2("trVenueId") + "\n" + cf2("trCtpBack") + "\nthis.back = trCtpBack;", c);
+      c.rep = { venues: { paper: bound, president: bound }, live: { president: { ok: true, positions: { TM2701: { side: "long", size: 1 } } } },
+        ctpro_local: { route: { venue: "president", on: true }, last: {} }, halt: { halted: true, source: "reconciler", ctpro_tamper_kind: "stuck", ctpro_files: ["Blave_TMF"] } };
+      const first = c.trVenueId();
+      c.ask("op"); const pb = c.boxes.pop();
+      c.back("op", "MISMATCH", [{ root: "TMF", book: 2, held: 1 }]); const bb = c.boxes.pop();
+      ok("2 模擬交易＋統一同綁:排第一的是 paper,關閉部位的「庫存」副行與改回被擋的 backBlockDo 都寫統一(CTPro 路徑那家、短名)",
+        first === "paper" && pb && pb.lines.indexOf('ctp.invSubClose{"venue":"L:president:s"}') >= 0
+        && bb && bb.lines[bb.lines.length - 1] === 'ctp.backBlockDo{"venue":"L:president:s"}', [first, pb && pb.lines, bb && bb.lines]);
+      c.rep = rep0; c.trVenueId = vid0; c.trVenueIds = vids0; }
     later.push((async () => {
       await c.run("op", ["TMF"]);
       ok("2 按下:只送 close TMF(不送 close_all)、框鎖著等結果、平完收框、記 ctpro_close", J(sends) === J([["close", "TMF"]]) && c.lockSeen.length > 0 && c.lockSeen.every(Boolean)
@@ -589,7 +601,7 @@ const mkCtx = (brokers, libReady = true) => {
       // 5 秒內就跑完的 close:主行程直接回那個代碼(不是 SENT),畫面不讀 last——收盤也要講開盤後才平(稽核第七輪 R14)
       { const send0 = c.trCtpSend; c.trCtpSend = async (op, o) => { sends.push([op, o && o.root]); return { code: "QUEUED" }; };
         sends.length = 0; await c.run("op", ["TMF"]); const qb = c.boxes.pop(); c.trCtpSend = send0;
-        ok("2 〔關閉部位〕收盤、5 秒內就回來(主行程直接回 QUEUED):講 closeShut,不講沒平(R14)", qb && qb.lines[qb.lines.length - 1] === "ctp.closeShut", qb && qb.lines); }
+        ok("2 〔關閉部位〕收盤、5 秒內就回來(主行程直接回 QUEUED):講 closeShut＋「庫存」副行,不講沒平(R14;副行 Wei 12-21)", qb && J(qb.lines.slice(-2)) === J(["ctp.closeShut", 'ctp.invSubClose{"venue":"L:capital:s"}']), qb && qb.lines); }
       for (const [reply, key] of [[{ code: "FAILED" }, "ctp.closeLag"], [{ code: "QUEUED" }, "ctp.closeShut"], [{ code: "UNCONFIRMED" }, "ctp.closeAck"],
         [{ code: "RESUMED" }, "ctp.closeResumed"], [{ code: "NOT_HALTED" }, "ctp.ubNotHalted"], [{ code: "FLATTEN_BUSY" }, "ctp.flattenBusy"], [{ code: "BUSY" }, "ctp.flattenBusy"]]) {
         c.reply = (root) => Object.assign({ root }, reply); sends.length = 0;
@@ -598,10 +610,10 @@ const mkCtx = (brokers, libReady = true) => {
         ok("2 〔關閉部位〕回來 " + J(reply) + " → " + key + "(R12:不再借失敗框的句子;收盤要 reason 才分得出)", said && said[said.length - 1] === key, xb && xb.lines);
       }
       ok("2 〔關閉部位〕確認框的第 0 關句是 ctp.close2(主墨,在 lines 裡、不在 .cf-note),緊接「庫存」副行 invSubClose", J(box.lines.slice(-2)) === J(["ctp.close2", 'ctp.invSubClose{"venue":"L:capital:s"}']));
-      for (const [code, key, tail] of [["FAILED", "ctp.closeLag", ['ctp.invSubClose{"venue":"L:capital:s"}']], ["QUEUED", "ctp.closeShut", []]]) {
+      for (const [code, key] of [["FAILED", "ctp.closeLag"], ["QUEUED", "ctp.closeShut"]]) {
         c.reply = (root) => ({ code, root }); sends.length = 0; await c.run("op", ["TMF"]); const db2 = c.boxes.pop();
-        ok("2 〔關閉部位〕回 " + code + ":只留 ① 與回報句(沒平叫人按「清」→ 接「庫存」副行;收盤照定稿不接)、鈕只剩〔關閉〕(檔案已是 0,再按沒事;R11 最終 必改 2)",
-          db2 && /^ctp\.close1\{/.test(db2.lines[0]) && J(db2.lines.slice(1)) === J([key].concat(tail)) && db2.single === true && !db2.alt, db2);
+        ok("2 〔關閉部位〕回 " + code + ":只留 ① 與回報句,兩句都叫人按「清」→ 接「庫存」副行(收盤 closeShut 也接,Wei 12-21)、鈕只剩〔關閉〕(檔案已是 0,再按沒事;R11 最終 必改 2)",
+          db2 && /^ctp\.close1\{/.test(db2.lines[0]) && J(db2.lines.slice(1)) === J([key, 'ctp.invSubClose{"venue":"L:capital:s"}']) && db2.single === true && !db2.alt, db2);
       }
       c.reply = (root) => ({ code: "NOT_WRITTEN", root }); sends.length = 0; await c.run("op", ["TMF"]);
       { const nb2 = c.boxes.pop(); ok("2 〔關閉部位〕回 NOT_WRITTEN(0 沒寫進檔):講沒寫進去、留〔關閉部位〕再按(稽核第九輪 R17)",

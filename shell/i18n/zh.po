@@ -2477,9 +2477,9 @@ msgstr "群組那一列是 0 不代表平掉了，以帳上為準。到 CTPro �
 msgid "ctp.rec6sub"
 msgstr "沒對上，就到設定 › 送單改回 Blave 直接送"
 
-# 叫人按「清」的平倉句副行:CTPro 的「庫存」不對就別按,自己到券商平(ctp.close2、ctp.closeLag 之後;設計 ctpro-check6 12-20 §1-2)
+# 叫人按「清」的平倉句副行:CTPro 的「庫存」不對就別按,自己到券商平(ctp.close2、ctp.closeLag、ctp.closeShut 之後;設計 ctpro-check6 12-20 §1-2,closeShut Wei 12-21)
 msgid "ctp.invSubClose"
-msgstr "「庫存」跟帳上不一樣就別按，到{venue}自己平掉"
+msgstr "「庫存」跟帳上不一樣就別按，到{venue}自己平掉。"
 
 # 恢復步驟目標 0(ctp.rec6Zero)的副行:「庫存」不對就別按,改回直接送(設計 ctpro-check6 12-20 §1-2)
 msgid "ctp.invSub"

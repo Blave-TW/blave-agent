@@ -2454,9 +2454,9 @@ msgstr "The group row showing 0 doesn’t mean it closed. Go by the account. Pre
 msgid "ctp.rec6sub"
 msgstr "If it still doesn’t match, switch back to Blave Direct in Settings › Order Routing"
 
-# 叫人按「清」的平倉句副行:CTPro 的「庫存」不對就別按,自己到券商平(ctp.close2、ctp.closeLag 之後;設計 ctpro-check6 12-20 §1-2)
+# 叫人按「清」的平倉句副行:CTPro 的「庫存」不對就別按,自己到券商平(ctp.close2、ctp.closeLag、ctp.closeShut 之後;設計 ctpro-check6 12-20 §1-2,closeShut Wei 12-21)
 msgid "ctp.invSubClose"
-msgstr "If “庫存” (position) doesn’t match the account, don’t press it. Close it yourself at {venue}."
+msgstr "If “庫存” (position) doesn’t match the account, don’t press “清”. Close it yourself at {venue}."
 
 # 恢復步驟目標 0(ctp.rec6Zero)的副行:「庫存」不對就別按,改回直接送(設計 ctpro-check6 12-20 §1-2)
 msgid "ctp.invSub"
