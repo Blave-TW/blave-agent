@@ -209,6 +209,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     "mv.tip": "每 2 分鐘上傳策略、部位與權益，只有你看得到。這台電腦的績效也靠它算。", "mv.tip2": "自動暫停下單時也會寄信、推播到手機。關掉就停止上傳，已經算好的每日績效會留著。" };   // 0.2.5 開頭補自動暫停那句(halt-silent C,Wei 12-21)
   const bad2 = Object.entries(SPEC).filter(([k, v]) => zh[k] !== v);
   ok("zh 照 spec(C-10、D-7;mv.tip 照 Wei 12-17 Q3 拆兩段,第二段「；」照 canon 改「，」)" + (bad2.length ? ":" + bad2.map(([k]) => k).join() : ""), !bad2.length);
+  ok("en mv.tip2 開頭也有自動暫停那句(halt-silent C,Wei 12-21)", en["mv.tip2"] === "If trading pauses automatically, you also get an email and a phone notification. Turning it off stops uploading. Daily performance already calculated is kept.");
   const used = new Set([...src.matchAll(/"(tr\.(?:ov|fl)\.[A-Za-z0-9_.]+)"/g)].map((m) => m[1]));
   const miss = [...used].filter((k) => !(k in zh) || !(k in en));
   ok("trade.js 用到的 tr.ov.*／tr.fl.* 兩語都在" + (miss.length ? ":" + miss.join() : ""), !miss.length);
