@@ -152,7 +152,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
     "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTwLotsText", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
     "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trLensRun", "trCatchWhole", "trWholeEach", "trWholeAmounts", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+    "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trLensRun", "trCatchWhole", "trWholeEach", "trWholeAmounts", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
   // 部位頁合計列的槓桿提示與倍數泡(leverage-hint SPEC §3.3／§3.5):曝光、泡的狀態與接線那一段整塊切(不在純邏輯段;IntersectionObserver 在 vm 裡沒有 = 不送)
   vm.runInContext(src.slice(src.indexOf("/* 提醒曝光(feature_used"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), ctx);
   const V = { credentials: true, pair: true, order: true, account: true };
@@ -872,7 +872,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     TR_ZONE_LOTS: "lots", trVenueId: () => null, trUnit: () => null, trMultZone: () => null, trZoneOrder: (ks) => ["USDT", "USDC", "TWD", "lots", "?"].filter((z) => ks.indexOf(z) >= 0), mpsConv: (v, a, b) => (a === b ? v : fx[a] && fx[b] ? (v / fx[a]) * fx[b] : null),
     trZoneOf: (n) => zone[n], TR_ZONE_UNKNOWN: "?", TR_TXF_CCY: "TWD", trCtStored: () => null, trStored: () => stored, trBase: () => stored, trNames: () => Object.keys(prop.weights), trTxfPrice: () => null, trRoundLots: (x) => Math.round(x),
     mgSpec: () => null, mgCt: () => null, mgProposal: () => prop, mgSameAsAmounts: () => true, trCfgUnread: () => false, trReport: () => ({}), trackFeature: () => {}, trCfOpen: (o) => cfOpens.push(o), mgMethod: () => null, poSetTab: () => {}, mgPaint: () => {} });
-  vm.runInContext(pp.replace(/^const /gm, "var ") + "\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgSave", "mpsMembers", "mpsWeight", "mpsFundOf", "mpsLev", "mpsRows", "mpsAmountsPayload", "mgApply", "mgSizeNum", "mgFundCcyFreeze", "mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mgFundText", "mgFundFormat"].map((n) => cutF(psrc, n)).join("\n"), ctx);
+  vm.runInContext(pp.replace(/^const /gm, "var ") + "\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgSave", "mpsMembers", "mpsWeight", "mpsFundOf", "mpsLev", "mpsRows", "mpsAmountsPayload", "mgApply", "mgSizeNum", "mgFundCcyFreeze", "mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mgFundText", "mgFundFormat"].map((n) => cutF(psrc, n)).join("\n") + "\n" + ["trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity"].map((n) => cutF(src, n)).join("\n"), ctx);
   ctx.TR = { env: "local", sig: {}, edits: {}, ct: { edits: {}, basis: {} } };
   const call = (s) => vm.runInContext(s, ctx), P1 = { members: ["a", "b"], weights: { a: 0.75, b: 0.25 }, ann_vol_pct: 20, port_returns: { r: [0.01, -0.02, 0.015, -0.01] } };
   // 頁面上投入資金那一格顯示的字(spec portfolio-optimize-lite §2:部位大小攤在頁面上,沒有設定鈕與框)
@@ -1055,8 +1055,8 @@ const mgOptTest = (async () => {
   fs.rmSync(TMP, { recursive: true, force: true }); }
 // 第三台實測(cs-0124-w3)+ 設計稽核電腦版必改
 { const ctx = vm.createContext({ t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), TR: { list: [{ name: "txf", symbol: "TXF", twd: true }, { name: "tsmc", symbol: "2330", twd: true }, { name: "btc", symbol: "BTCUSDT" }] }, PAPER: "paper", TR_TWD_RE: /^(?:TXF|MXF|TMF|\d{4,6}[A-Z]?(?:\.TWO?)?)$/, CX_VENUES: { binance: {} } });
-  vm.runInContext(["trCanonSym", "trTxfSpec", "trCapitalCanon", "trTwBroker", "trVenueKind", "trTradesSym", "trPaperTwOk", "trPaperTw"].map((n) => { try { return cutF(src, n); } catch (_) { return ""; } }).join("\n") + "\nvar TR_TXF_SPECS = " + J({ TXF: { cv: 200, prod: "x" }, MXF: { cv: 50, prod: "y" }, TMF: { cv: 10, prod: "z" } }) + ";", ctx);
-  let vid = "paper"; ctx.trVenueId = () => vid;
+  vm.runInContext(["trCanonSym", "trTxfSpec", "trCapitalCanon", "trTwBroker", "trVenueKind", "trTradesSym", "trPaperTwOk", "trPaperTw", "trPoAcctHere", "trPoVenue"].map((n) => { try { return cutF(src, n); } catch (_) { return ""; } }).join("\n") + "\nvar TR_TXF_SPECS = " + J({ TXF: { cv: 200, prod: "x" }, MXF: { cv: 50, prod: "y" }, TMF: { cv: 10, prod: "z" } }) + ";", ctx);
+  let vid = "paper"; ctx.trVenueId = () => vid; if (typeof ctx.trReport !== "function") ctx.trReport = () => null;   // trPaperTw 經 trPoVenue → trPoAcctHere 讀報告(單帳戶 = trVenueId)
   const run = (x) => vm.runInContext(x, ctx);
   ok("模擬交易照機器(lib/order_paper):台指期以口數成交 → 部位表對得上帳(不是「—」)、picker 不鎖;台股仍不支援;加密交易所不交易台指期",
     run('trVenueKind("paper")') === "paper" && run('trTradesSym("paper", "TXF")') && run('trTradesSym("paper", "TMF")') && !run('trTradesSym("paper", "2330")') && run('trTradesSym("paper", "BTCUSDT")')
@@ -1093,7 +1093,7 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
     && /trPaintGoCfg\(zg\.btn, zg\.fill, zg\.zc\);/.test(src) && /if \(kind !== "pick" && kind !== "amt" && kind !== "draft"\) \{ poOpen\("cfg", true\); return; \}/.test(src) && !/tr-noamt-go/.test(src)
     && S.includes('"po.goCfg": "到策略組合"') && !/"tr\.startOffNoAmtShort"/.test(S));
   ok("Z 時(設計稽核必改 2):有金額、但這家都下不了 → 「還沒有{venue}能下的策略金額。」;完全沒有金額由 trZGuide 換成缺哪一步(spec-autotrade-empty),剩下的只有設定讀不到",
-    /line\.append\(trUnrouted\(rr\)\.length \? t\("tr\.startOffNoRoute"\) : any \? t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(trVenueId\(\), true\) \}\) : t\("tr\.cfgNull"\)\);/.test(src)
+    /line\.append\(trUnrouted\(rr\)\.length \? t\("tr\.startOffNoRoute"\) : any \? t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(vid, true\) \}\) : t\("tr\.cfgNull"\)\);/.test(src)
     && S.includes('"tr.startOffNoVenueAmt": "還沒有{venue}能下的策略金額。"') && S.includes('"tr.startOffNoVenueAmt": "No strategy has an amount {venue} can trade yet."'));
   ok("pres.s.worker* 改名:連上統一／連線中…／沒有讀到統一帳戶…(跟頁首的「下單程式」分開)", S.includes('"pres.s.worker": "連上統一"') && S.includes('"pres.s.workerRun": "連線中…"') && S.includes('"pres.s.workerFail": "沒有讀到統一帳戶。再試一次，還是不行就看設定 › 帳戶的狀態。"'));
   ok("選擇策略框:每一列都被「只下台指期」鎖住 → 清單底下 tr.pick.noTxf + 到策略庫(關框、開策略庫)", /if \(!mg && rows\.length && rows\.every\(\(r\) => r\.note === "txf"\)\) \{/.test(src) && /psClose\(\); if \(typeof libOpen === "function"\) libOpen\(\);/.test(src) && S.includes('"tr.pick.noTxf": "還沒有台指期策略。"'));
@@ -1102,7 +1102,7 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
   ok("「還沒有{venue}能下的策略金額」的 venue 走 trVenueLabel → pres.venue(zh 統一期貨、en President Futures,不是中英並列的選單標籤);tr.startOnBook 的 {n} 後面沒有空白",
     S.includes('"pres.venue": "統一期貨"') && S.includes('"pres.venue": "President Futures"') && /if \(id === "president"\) return t\("pres\.venue"\);/.test(src)
-    && /t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(trVenueId\(\), true\) \}\)/.test(src) && S.includes('"tr.startOnBook": "帳本上還有 {n}的部位。')); }
+    && /t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(vid, true\) \}\)/.test(src) && S.includes('"tr.startOnBook": "帳本上還有 {n}的部位。')); }
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), gone = ["tr.unsaved", "tr.exchPositions", "tr.noPositions", "tr.net.foot", "tr.unmanaged", "tr.threshold", "tr.cloud.saveIdle", "tr.cloud.saveLag",
     "tr.cloud.saveIdleUnconfirmed", "tr.cloud.saveLive.h", "tr.cloud.saveLive.b", "tr.amountFoot", "tr.pick.hint", "tr.orderFailedLast", "tr.orderFailedLastWhy", "tr.strategies", "tr.onboard"];
   // tr.onboard(「再按上方解除暫停」)跟著 B0 的〔解除暫停〕一起退場(設計簡化複看 §1:B0 走沒連接交易所的霧)
@@ -1523,7 +1523,7 @@ ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不�
     trStratName: () => E(), trDisplay: (n) => n, mgWeightPct: () => "100", trFmt: String, mpsFootTotal: () => null, mpsAmountsPayload: () => ({}),
     TR: { save: null, listLoaded: true, env: "local", st: {} }, trCfgUnread: () => false, trReport: () => ({}), mgSameAsAmounts: () => true,
     mgApplyWhy: () => "mg.applyWhySame", MG_WHY_FIX: {}, mgWhyFill: (w, txt) => whys.push(txt), mgWhyHost: () => ({}), trFxView: () => ({}), mpsConvAny: () => false, mgUnitReread: () => null });
-  vm.runInContext(cutF(psrc, "mgSuggestTable"), ctx);
+  vm.runInContext(cutF(psrc, "mgSuggestTable") + "\n" + ["trPoAcctHere", "trPoVenue", "trPoUnit"].map((n) => cutF(src, n)).join("\n"), ctx);
   const run = (waiting) => { G.optWaiting = waiting; whys.length = 0; const ap = E(); vm.runInContext("mgSuggestTable", ctx)(E(), ap, E()); return { off: ap.disabled, why: whys.length }; };
   const on = run(false), wait = run(true);
   ok("等更新績效時〔套用金額〕停用、鈕下不寫原因;同一份資料不在等時可按(對照組)", on.off === false && wait.off === true && wait.why === 0, J({ on, wait })); }
@@ -1653,7 +1653,7 @@ let psPromise = null;
     const c = vm.createContext({ TR: TR0, TR_BAGS: { local: TR0 }, ENV: { cur: "local" }, $: E, t: (k) => k, trEl: (g, cl, x) => mkEl(g, cl, x), psLoading: false, psMode: null, psOpener: null, psFromWhy: false, psToAmt: false, requestAnimationFrame: () => {},
       trLoadStrategies: async () => {}, trPickOff: () => false, mgMembers: () => ["a"], trNames: () => ["kept", "tx"], trackFeature: () => {}, trPickPrefs: () => ({ flags: {}, order: [] }), trReport: () => ({ can_trade_portfolio: true }), trVenueId: () => "okx", PAPER: "paper", trPaperTwOk: () => true, trTwBroker: () => false, trTwdVenueLock: () => (n) => n === "b" || n === "tx", trTwStockSelf: () => null,
       envDotsUp: () => false, envRunDot: () => false, psRow: (r) => { rowsSeen.push(r); return mkEl("label"); }, trTxfSpec: () => null, trTwNameEl: () => null });
-    vm.runInContext(cutF(src, "trPickRows") + "\n" + cutF(src, "trStaleBacktest") + "\n" + cutF(src, "psAmountRows") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutF(src, "psOpen") + "\nthis.run = psOpen;", c);
+    vm.runInContext(cutF(src, "trPickRows") + "\n" + cutF(src, "trStaleBacktest") + "\n" + cutF(src, "psAmountRows") + "\n" + ["trPoAcctHere", "trPoVenue"].map((n) => cutF(src, n)).join("\n") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutF(src, "psOpen") + "\nthis.run = psOpen;", c);
     const mem = (ns) => { c.mgMembers = () => ns; }; mem(["a", "b"]);
     psPromise = c.run(mkEl("button"), "amounts", true, { check: ["a", "b"] }).then(() => {
       const by = {}; rowsSeen.forEach((r) => { by[r.name] = r; });

@@ -136,7 +136,7 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
       trWith: (b, f) => f(), trSetEq: (a, b) => a.size === b.size && [...a].every((x) => b.has(x)), trNamesOf: () => [], trPvOf: () => null, trPvHost: () => false, poPaintCfg() {}, trackA1: null };
     els["po-cfg"] = el("po-cfg"); els["po-h"] = el("po-h");
     vm.createContext(C);
-    vm.runInContext(cutFn(trade, "trPickRows") + "\n" + cutFn(trade, "trStaleBacktest") + "\n" + cutFn(trade, "psAmountRows") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutFn(trade, "trLoadStrategies") + "\nvar psLoading = false, psOpener = null, psMode = '';\nvar psOpen = async " + cutFn(trade, "psOpen").replace(/^function psOpen/, "function")
+    vm.runInContext(cutFn(trade, "trPickRows") + "\n" + cutFn(trade, "trStaleBacktest") + "\n" + cutFn(trade, "psAmountRows") + "\n" + ["trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity"].map((n) => cutFn(trade, n)).join("\n") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutFn(trade, "trLoadStrategies") + "\nvar psLoading = false, psOpener = null, psMode = '';\nvar psOpen = async " + cutFn(trade, "psOpen").replace(/^function psOpen/, "function")
       + "\nvar poPick = async " + cutFn(portfolio, "poPick").replace(/^function poPick/, "function")
       + "\nvar poAdd = async " + cutFn(portfolio, "poAdd").replace(/^function poAdd/, "function"), C);
     L.save = null; L.raw = {}; L.edits = {}; L.sig = {};

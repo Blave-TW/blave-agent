@@ -568,7 +568,9 @@ function trExitsRun(r) {
 }
 function trHeadSimple(r, done) {
   const h = r && r.halt; if (!h || !h.halted || trRestartUnconfirmed(r) || trHaltUnexplained(h).length) return null;
-  const vid = trVenueIds(r)[0], tip = vid === "paper" || trTwFutVenue(vid) ? null : t("tr.head.stopTip"),   // 模擬、台灣期貨券商沒有交易所端停損單
+  // 模擬、台灣期貨券商沒有交易所端停損單。整機層(多帳戶)看每個連著的帳戶,有一家有就出(程式稽核 r2 N6 分類表 C;原本只看原本那個帳戶,永豐當原本帳戶時加密帳戶的停損提示不見)
+  const vids = trMulti(r) && !r.__acct && trAcctList(r).length ? trAcctList(r).filter((a) => a.bound !== false).map((a) => a.venue) : [trVenueIds(r)[0]];
+  const tip = vids.some((v) => v !== "paper" && !trTwFutVenue(v)) ? t("tr.head.stopTip") : null,
         reason = String(h.reason || ""), z = trNoAmounts(r), sz = trSetupZ(r), rk = trRestartKind(r);
   const bh = trBookHold(r);
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
@@ -634,6 +636,9 @@ function trWholeLenses(r) {
   const ta = (r.trade_accounts || []).filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || "")) && trWholeStartIn(a));
   return (r.trade_accounts || []).length ? ta.map((a) => trAcctLens(r, a.id)).filter(Boolean) : null;
 }
+// 整機層會起來的帳戶的交易所(去重,照清單順序)與給人看的那一串(框腳、啟動框的「{venue}上的部位」)
+function trWholeVenues(r) { const ls = trWholeLenses(r) || []; return ls.map((x) => trAcctVenue(x.__acct)).filter((v, i, a) => v && a.indexOf(v) === i); }
+function trWholeVenueText(r) { return trWholeVenues(r).map((v) => trVenueLabel(v, true)).join(typeof LANG !== "undefined" && LANG === "en" ? ", " : "、"); }
 function trUnrouted(r) {
   const ls = trWholeLenses(r); if (ls) return [].concat(...ls.map(trUnrouted));
   const c = r && r.config, a = c && c.amounts, ex = c && c.exchanges;
@@ -1528,9 +1533,9 @@ function trIsTwdStrat(n) {
   return !!x && x.twdAll === true;
 }
 // trPickRows 的 twdVenue:綁的是加密所才回判斷函式
-function trTwdVenueLock() { return trVenueKind(trVenueId()) === "crypto" ? trIsTwdStrat : null; }
+function trTwdVenueLock(vid = trVenueId()) { return trVenueKind(vid) === "crypto" ? trIsTwdStrat : null; }
 // trPickRows 的 twStock:綁的是真帳戶(加密所、台灣期貨券商)才回判斷函式;市場讀不到不算(照舊那句)
-function trTwStockSelf() { const k = trVenueKind(trVenueId()); return k === "crypto" || k === "tw" ? (n) => trSrcMarket(trReport(), n) === "tw_stock" : null; }
+function trTwStockSelf(vid = trVenueId()) { const k = trVenueKind(vid); return k === "crypto" || k === "tw" ? (n) => trSrcMarket(trReport(), n) === "tw_stock" : null; }
 // picker 的側欄偏好:雲端 = api 回的 strat_order / strat_flags 疊上剛改、還沒同步回來的(同 envPaintSide 的 sfCloudPrefs);這台電腦 = stratflags.js 的 SF(還沒載入就沒有:原序、無旗標)
 function trPickPrefs(S, sf) {
   const c = S && S.env === "cloud" ? (S.st && S.st.cloud) || {} : null;
@@ -1623,7 +1628,7 @@ function trAsSaved(fn, on = true) { const was = TR_AS_SAVED; TR_AS_SAVED = on; t
    沒有策略(只在帳上的標的)或都沒路由:退回畫面第一家 */
 function trSavedKinds(names, r) {
   const ks = (Array.isArray(names) ? names : []).map((n) => trSavedRoute(n, r)).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).map(trVenueKind);
-  return ks.length ? ks : [trVenueKind(trVenueId())];
+  return ks.length ? ks : [trVenueKind(typeof trPoVenue === "function" ? trPoVenue() : trVenueId())];   // 退路 = 策略組合看的那個帳戶(多帳戶;分類表 B)
 }
 function trTwCash(sym, paper) { return !!paper && TR_TWSTOCK_RE.test(trCanonSym(sym)); }
 // 目標部位 = 已存金額 × 訊號,按標的加總(同機器端 aggregate;現貨不能做空,負的壓 0)
@@ -2407,7 +2412,12 @@ function envCloudKind(st) {
 function envCloudGated() { const k = envCloudKind(TR_BAGS.cloud.st); return k !== "running" && k !== "stopped"; }
 function envInputGate() { return ENV.cur === "cloud" && envCloudGated(); }
 // 錢的記號:連了模擬帳戶 = paper,連了真的交易所 = real,沒連 = null
-function envMoney(st) { const id = trVenueIds(st && st.report)[0] || null; return !id ? null : id === "paper" ? "paper" : "real"; }
+function envMoney(st) {
+  const r = st && st.report, id = trVenueIds(r)[0] || null;
+  // 多帳戶(分類表 C):有一個連著的帳戶不是模擬就是真錢(模擬只會是原本那個帳戶;只看它會把加開的真錢帳戶標成模擬、或原本帳戶沒連時標成沒連)
+  if (trMulti(r) && !r.__acct) { const vs = trAcctList(r).filter((a) => a.bound !== false).map((a) => a.venue); if (vs.length) return vs.some((v) => v !== "paper") ? "real" : "paper"; }
+  return !id ? null : id === "paper" ? "paper" : "real";
+}
 // 不是人按的暫停(對帳器 / 健檢 / 停機保護自己踩的):切換器上要出紅記號叫人
 function envAutoHalt(st) {
   const h = st && st.report && st.report.halt;
@@ -3081,7 +3091,7 @@ function trVenueLabel(id, short) {
   if (Object.prototype.hasOwnProperty.call(CX_VENUES, id)) return CX_VENUES[id].label;   // Gate.io、OKX:首字大寫會寫錯
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
-function trIsPaper() { return trVenueId() === PAPER; }
+function trIsPaper() { return envMoney(TR.st) === "paper"; }   // 多帳戶整機層每個帳戶都是模擬才算(分類表 C);單帳戶、帳戶視圖 = 那一家是模擬
 /* 存金額框的〔模擬〕／〔實盤〕(同網頁 pfIsPaper):只綁模擬交易才寫模擬;綁了任何一家真的交易所就是實盤——
    只看排第一的那家(trIsPaper)時,統一＋模擬同綁會把送到統一的真錢單標成模擬(設計稽核 r2 M2) */
 function trCfPaperOnly() { const ids = trVenueIds(trReport() || {}); return ids.length > 0 && ids.every((id) => id === PAPER); }
@@ -3505,6 +3515,14 @@ function trPoAcct(r) {
   // 剛新增、回報還沒帶到的那個帳戶照舊選著(不退回原本那個帳戶,程式稽核 P2-2):那一欄全 0,存檔送進新帳戶的 id
   return list.some((a) => a.id === TR.poAcct) || (TR.poAcct && TR.poAcct === TR.poNew) ? TR.poAcct : list[0].id;
 }
+/* 策略組合(含選擇策略框、策略頁加進策略組合、優化)看的那個帳戶的交易所／幣別／淨值(程式稽核 r2 N6 分類表 B「看範圍帳戶」):多帳戶時是 trPoAcct,
+   不是原本那個帳戶——trVenueId 在整機回報上只會是原本那個(加開帳戶 order:false 進不了 trVenueIds),永豐當原本帳戶時替 binance__a3 選策略
+   會把加密策略全鎖成「只能下台指期」、幣別寫 TWD。單帳戶、已經在帳戶視圖裡(trPoAcct 在視圖上不准用)→ 照 trVenueId／trUnit／trEquity。
+   剛新增、回報還沒帶到的帳戶:交易所照 id,幣別照那一家的固定幣別,淨值不知道 */
+function trPoAcctHere() { const r = trReport(); return r && !r.__acct && typeof trPoAcct === "function" ? trPoAcct(r) : null; }   // typeof:同 trStored(只切了部分函式的測試沒有 trPoAcct = 單帳戶)
+function trPoVenue() { const a = trPoAcctHere(); return a ? trAcctVenue(a) : trVenueId(); }
+function trPoUnit() { const a = trPoAcctHere(); return a ? trLensRun({ id: a }, trUnit, () => trVenueCcy(trAcctVenue(a))) : trUnit(); }
+function trPoEquity() { const a = trPoAcctHere(); return a ? trLensRun({ id: a }, trEquity, () => null) : trEquity(); }
 /* 金額已經送到主機、報告還沒把它帶回來(雲端才有這一態:S.sent 只在雲端寫)。
    存檔失敗那一次不算——那時原因行要講失敗,不是講等待(spec-desktop-waiting-states §6)。 */
 function trAmountsPending(bag) { const S = bag || TR; return S.env === "cloud" && !!S.sent && S.save !== "failed"; }
@@ -3614,7 +3632,12 @@ function trLoadingText() {
 /* 空狀態導引這一刻的判斷(trZGuide 的輸入在這裡湊齊):頁首、部位、總覽三處同一份。zv / pend 沒給就照 trPaintHead 同一條算 */
 // 選擇策略框有沒存的勾選(Z-draft 的輸入):底稿與 keep 同金額表的 dirty(trAmountsEdited)
 function trZDraft() { const base = trBase(); return !!base && trPickDirty(TR.picked, base, trPickKeep(TR.env, TR.picked, base, trListNames())); }
-function trZRows(r) { return TR.listLoaded ? trPickRows(TR.list, [], (r || {}).can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), {}, trTwdVenueLock(), trTwStockSelf()) : null; }
+// 整機層(多帳戶)不照原本那個帳戶鎖:任一帳戶下得了就不算鎖(分類表 C);帳戶視圖、單帳戶照那一家
+function trZRows(r) {
+  if (!TR.listLoaded) return null;
+  const any = trMulti(r) && !r.__acct, vid = trVenueId();
+  return trPickRows(TR.list, [], (r || {}).can_trade_portfolio === true, !any && vid === PAPER && !trPaperTwOk(), !any && trTwBroker(vid), {}, any ? null : trTwdVenueLock(vid), any ? null : trTwStockSelf(vid));
+}
 function trZNow(state, zv, pend) {
   const r = trReport() || {};
   if (!zv) { zv = trZView(state, r); pend = trAmountsEdited() ? null : trPendKey(TR, Date.now(), zv.off && !zv.noStart); }
@@ -3731,7 +3754,7 @@ function trLeadCut(s) { const i = s.indexOf(" · "); return i < 0 ? [null, s] : 
 // 整句:讀屏、title、TR.lastSaid 與沒有頂列詞時看得到的那一行
 function trStateJoin(p) { return [p.fail, p.lead, p.tail].filter(Boolean).join(" · "); }
 // 頂列那一句:不帶時間、不帶出口。沒連交易所、讀取中、讀不到不出(trTbHas)
-function trTbHas(state) { return state !== "noaccount" && state !== "loading" && state !== "unknown" && !!trVenueId(); }
+function trTbHas(state) { return state !== "noaccount" && state !== "loading" && state !== "unknown" && (!!trVenueId() || trHasAccount(trReport())); }   // 多帳戶:原本那個帳戶沒連、加開的連著也算(分類表 C)
 // 雲端主機在跑、但這一刻連不上或回報過舊:envHeadState 沿用上一份回報,頂列與切換器那格不能因此講「執行中」——同系統匣「讀不到狀態」(稽核 B1)
 function trTbUnsure() { const c = TR.env === "cloud" && TR.st && TR.st.cloud; return !!c && envCloudKind(TR.st) === "running" && (!TR.st.alive || !!c.transient || !!c.stale); }
 // 例外:上一份回報說「可能仍在下單」就照講(危險詞不降級,稽核 B3)
@@ -4332,8 +4355,11 @@ function trPaintNoAmt(key, vars) {
   const text = t(key, vars), word = t("po.nav"), at = text.toLowerCase().indexOf(word.toLowerCase());   // 句子裡的「策略組合」是連結(兩頁之間唯一的一條);不分大小寫才兩語都接
   // 備案 B:Z 時出口是動作列的「到策略組合」(trPaintGoCfg),原因行只留一句話。有金額、但這家都下不了(加密策略、改綁統一)講成「還沒有{venue}能下的策略金額」
   if (key === "tr.startOffNoAmt") {
-    const rr = trReport() || {}, a = (rr.config || {}).amounts || {}, any = Object.keys(a).some((k) => Number(a[k]) > 0);
-    line.append(trUnrouted(rr).length ? t("tr.startOffNoRoute") : any ? t("tr.startOffNoVenueAmt", { venue: trVenueLabel(trVenueId(), true) }) : t("tr.cfgNull"));   // 沒有金額、讀得到設定的那幾格由 trZGuide 換成缺哪一步;剩下的是設定讀不到
+    const rr = trReport() || {}, a = (rr.config || {}).amounts || {};
+    // 整機層(多帳戶,分類表 C):逐帳戶看,點名有金額卻下不了的那個帳戶的交易所(原本只看原本那個帳戶的那一欄與交易所)
+    const ls = trWholeLenses(rr), hit = ls ? ls.find((x) => Object.values((x.config || {}).amounts || {}).some((v) => Number(v) > 0)) : null;
+    const any = ls ? !!hit : Object.keys(a).some((k) => Number(a[k]) > 0), vid = hit ? trVenueIds(hit)[0] : trVenueId();
+    line.append(trUnrouted(rr).length ? t("tr.startOffNoRoute") : any ? t("tr.startOffNoVenueAmt", { venue: trVenueLabel(vid, true) }) : t("tr.cfgNull"));   // 沒有金額、讀得到設定的那幾格由 trZGuide 換成缺哪一步;剩下的是設定讀不到
   } else if (at < 0) line.append(text);
   else {
     const a = trEl("button", "btn-quiet tr-noamt-link", text.slice(at, at + word.length)); a.type = "button"; a.addEventListener("click", () => poOpen("cfg", true));
@@ -4505,9 +4531,11 @@ function trPaintVerdict(on) {
    花真錢的動作,人要在按下去的前一秒知道他在動哪一台)。本機不給這兩個參數,框逐位元組不變。 */
 function trCloudBox(o) {
   if (TR.env !== "cloud") return o;
-  const id = trVenueId(), money = envMoney(TR.st);
+  const id = trVenueId(), money = envMoney(TR.st), r = trReport();
+  // 整機層(多帳戶,分類表 C):框腳列每個會起來的帳戶的交易所,不只原本那個(trWhereTidy 收掉空段)
+  const ven = trMulti(r) && !r.__acct && trAcctList(r).length ? trWholeVenueText(r) : trVenueLabel(id, true);
   o.env = "cloud"; o.mark = envMoneyText(money) || null; o.markKind = money || null;
-  o.footWhere = trWhereTidy(t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText(money), venue: trVenueLabel(id, true) }));
+  o.footWhere = trWhereTidy(t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText(money), venue: ven }));
   return o;
 }
 /* 啟動還沒生效時按暫停:框最上面講清楚「排在啟動後面、最後停在暫停、中間若已下單部位會留著」。不寫「取消」——做不到。
@@ -4709,7 +4737,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     return trLensRun(acct, () => trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct), () => {
       // 帳戶已經不在這台電腦上:框收掉,清單那一列講(不退成整機框)
       if (typeof delCtx !== "undefined" && delCtx && delCtx.startBox) { delCtx.acted = true; delClose(false); }
-      TR.startUnread = null; TR.acctErr = { id: null, text: t("macct.rej.gone") }; if (TR.sig) TR.sig.set = null; trPaint();
+      TR.startUnread = null; TR.acctErr = { id: null, text: t(TR.env === "cloud" ? "macct.rej.goneC" : "macct.rej.gone") }; if (TR.sig) TR.sig.set = null; trPaint();   // 雲端視角不講這台電腦(程式稽核 r2 N5)
     });
   }
   // 第一次用真錢啟動統一策略(這台電腦):先多一道口數＋權益數的確認(renderer/president.js presFirstGate)
@@ -4744,8 +4772,10 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   const go = (cmd, how) => { TR.startAt = Date.now(); return trSaveStart(TR, { sending: null, cmd, how, acct: acct ? acct.id : null, redraw: (x) => { if (delCtx) delCtx.acted = true; trAskStart(opener, true, false, pre, true, null, x.err, acct); } }); };
   // real = 連的是真的交易所;沒連交易所(主機重開後停著、只有啟動鈕清得掉)兩個都不是:不掛記號、句子用不講「真實委託」的那一組
   const paper = trIsPaper(), real = envMoney(TR.st) === "real";
+  // 整機框(多帳戶,分類表 C):「{venue}上的部位」列每個會起來的帳戶的交易所;券商端沒有停損單那句只在每一家都是台灣期貨券商時講
+  const whole = !acct && trMulti(r) && !r.__acct && trWholeVenues(r).length > 0;
   const recomputing = trRecomputing(r), rkS = trRestartKind(r);
-  const notes = trStartNotes({ ctpro: !cloud && !!trCtpLive(r), awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
+  const notes = trStartNotes({ ctpro: !cloud && !!trCtpLive(r), awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : whole ? trPadLatin(trWholeVenueText(r)) : trPadLatin(trVenueLabel(trVenueId(), true)), tw: whole ? trWholeVenues(r).every(trTwBroker) : trTwBroker(trVenueId()), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
   // 兩個選項的機制說明收進〔細節〕,選項底下只講「現在會怎樣」(Wei 12-15 簡化稽核 #3);兩條提醒也收進去(#2)
   // CTPro 模式整句換(12-07 tr.opt.catchHow.ctpro:en 套不進「with {how}」;口數檔不是送到券商的單)
@@ -5354,10 +5384,10 @@ function poPaintCfg() {
   const names = trNames(), stored = trBase(), states = poCfgStates(r);
   // 灰字的時間戳滿 24 小時才帶日期:dead 時快照凍住、app 一直開著,沒有別的資料會變——每一筆失敗的時間戳本身進簽章,跨過那一刻才會重畫
   const now = Date.now(), stamps = (Array.isArray(r.order_errors) ? r.order_errors : []).map((e) => e && typeof e === "object" ? trErrStamp(e.last_at || e.ts, now) : null);
-  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trEquity(), trUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
+  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trPoEquity(), trPoUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
-    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trVenueId(), r.config, trCfgCxDraft(), trPoAcct(r), TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
+    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trPoVenue(), r.config, trCfgCxDraft(), trPoAcct(r), TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
   if (!trShould("cfg", box, data)) return;
   const refocus = trPosFocusOf(box);
   box.textContent = "";
@@ -5529,8 +5559,8 @@ function trFxView() {
 }
 /* 金額表、部位表底與啟動框共用的分區合計與淨值倍數(分母是畫面上那一份淨值);acctZone 只給區的排序用。
    go(選填)= trOrderAmounts 的結果:合計的段只加會下單的列;小計(zones)與淨值倍數照舊吃 amounts 全部列 */
-function trZoneSum(amounts, eq, money, go) {
-  const fv = trFxView(), vid = trVenueId(), acct = trUnit(), mf = money || trRowMoney, mo = {};
+function trZoneSum(amounts, eq, money, go, at) {   // at = { vid, unit }:金額表給策略組合看的那個帳戶(分類表 B);沒給 = 這一刻的帳戶(啟動框在帳戶視圖裡、部位表底)
+  const fv = trFxView(), vid = at ? at.vid : trVenueId(), acct = at ? at.unit : trUnit(), mf = money || trRowMoney, mo = {};
   const mult = trEquityMult(amounts, trZoneOf, mf, vid, acct, eq, fv.fx, trPaperTwOk(), mo);
   /* 倍數那一段的字:綁了交易所但淨值還沒讀到、或分子要換匯而匯率缺,寫「淨值 —」(不寫 0.00×);
      沒綁、或這個帳戶不交易這些列,整段不出 */
@@ -5708,10 +5738,10 @@ function trAmountTable(names, stored, states) {
   const paintTotal = () => {
     // 雲端:合計跟確認框同一個口徑——表上沒列出、但照原樣帶著送的那幾支也算進去(稽核 L3)
     // 淨值快照:確認框用這裡顯示的那一個(不再自己讀一次),同一組金額兩處的倍數才會一樣(0.0.3 實機 989.95x / 988.37x)
-    const eq = trEquity();
+    const eq = trPoEquity();
     const am = cloud ? trSendAmounts("cloud", names, stored, TR.edits, trListNames()) : trCurrentAmounts(names, stored, TR.edits);
     // 合計只加會下單的列(spec display-ccy §4.4):打字時從輸入事件進來、不在 trAmountTable 的包裝裡,自己照存檔後的路由算
-    const zt = trZoneSum(am, eq, null, trAsSaved(() => trOrderAmounts(am)));
+    const zt = trZoneSum(am, eq, null, trAsSaved(() => trOrderAmounts(am)), { vid: trPoVenue(), unit: trPoUnit() });
     // 區標題(§9.4):小計只在錢的區有兩列以上時出(一列就等於那一列);口數區不加口數、未定區沒有幣別,都不出
     // 模擬帳戶台股的可用額度(spec paper-tw-cash-short §2):多區時在 TWD 區標題列,只有 TWD 一區時在合計列
     const pc = trPaperCapOf(am);
@@ -5802,7 +5832,7 @@ function trAmountTable(names, stored, states) {
   const scroll = trEl("div", "pf-scroll"), tbl = trEl("table", "pf-tbl zoned");
   /* 依計價分區(units spec §9):一區一個 tbody,區標題寫單位;只有一區時不畫區標題,單位回欄頭 */
   const zoneOf = {}; names.forEach((n) => { zoneOf[n] = trZoneOf(n); });
-  const zoneKeys = Object.keys(zoneOf).map((n) => zoneOf[n]), zones = trZoneOrder(zoneKeys, trVenueId(), trMultZone(trVenueId(), trUnit(), zoneKeys));
+  const zoneKeys = Object.keys(zoneOf).map((n) => zoneOf[n]), zones = trZoneOrder(zoneKeys, trPoVenue(), trMultZone(trPoVenue(), trPoUnit(), zoneKeys));
   // 整表都是未定區:欄頭寫「幣別未定」、停上去講原因(單位回欄頭的規則照舊,只是未定區也要有字)
   const oneUnknown = zones.length === 1 && zones[0] === TR_ZONE_UNKNOWN;
   const oneUnit = oneUnknown ? t("tr.grpUnknown") : zones.length === 1 ? trZoneUnit(zones[0]) : null;
@@ -5911,7 +5941,7 @@ function trAmountTable(names, stored, states) {
       if (gate != null && !txf) {   // 口數列不掛(同網頁:門檻是錢,這一格是口)
         gateRow = document.createElement("tr");
         const ntd = trEl("td", "note"); ntd.colSpan = 4;
-        ntd.appendChild(trEl("span", "pf-note", t("tr.gateHint", { m: trFmt(gate), c: trUnit() || "" }).replace(/ {2,}/g, " ").replace(/ (?=，)/g, "")));
+        ntd.appendChild(trEl("span", "pf-note", t("tr.gateHint", { m: trFmt(gate), c: trPoUnit() || "" }).replace(/ {2,}/g, " ").replace(/ (?=，)/g, "")));
         gateRow.appendChild(ntd);
       }
       const repaint = () => {
@@ -6060,7 +6090,7 @@ function trPaperAvailEl() {
   } };
 }
 /* 模擬交易下不了的台幣標的(台股,機器的 lib 太舊時;台指期照機器支援):金額不能往上加——配置分頁的輸入格與套用金額走同一道(trCfOpen) */
-function trPaperTw(n) { const x = TR.list.find((y) => y.name === n); return trVenueId() === PAPER && !!x && x.twd === true && !trTxfSpec(x.symbol) && !trPaperTwOk(); }
+function trPaperTw(n) { const x = TR.list.find((y) => y.name === n); return trPoVenue() === PAPER && !!x && x.twd === true && !trTxfSpec(x.symbol) && !trPaperTwOk(); }
 /* 「{舊合約}平倉」:這支換了合約、舊合約上別的策略加起來取整是 0(沒人撐了)、而且帳上那個合約真的還有部位才標;其他策略還撐著就只是減倉,不標 */
 function trCtCloseTag(n, sending, stored) {
   const from = trCtStored(n), r = trReport() || {};
@@ -6857,7 +6887,8 @@ function poSigTable(r, stored, states, mode) {
   const namesOf = {};
   Object.keys(stored).forEach((n) => { const s = st2[n]; if (!s || !s.symbol || s.weights) return; const sym = trCanonSym(trEffSym(n, s.symbol, trContracts())), k = sym + (s.market === "spot" || trTwCash(sym, trPaperOf(n)) ? "@spot" : ""); (namesOf[k] = namesOf[k] || []).push(n); });
   const usNo = (sym) => trUsNoAuto(r, sym, (contribs[sym] || []).map((c) => c.name));
-  const vid = trVenueId(), vk = trVenueKind(vid), covered = (sym) => recon && trTradesSym(vk, sym) && !usNo(sym);
+  // 交易所與幣別(分類表):cfg = 策略組合看的那個帳戶(B,trPoVenue);trade = 自動下單 › 部位,選了帳戶時已經跑在帳戶視圖上(A／視圖)
+  const po = mode === "cfg", vid = po ? trPoVenue() : trVenueId(), unitHere = po ? trPoUnit() : trUnit(), vk = trVenueKind(vid), covered = (sym) => recon && trTradesSym(vk, sym) && !usNo(sym);
   const hs = envHeadState(TR.st, Date.now()), running = hs === "running" || hs === "unconfirmed";
   const det = recon ? trPosDetail(r) : {}, detRows = [];   // 持倉細節(均價、未實現、保證金、槓桿):帳上不是 0 的列底下一行小字
   if (trade) {
@@ -6870,7 +6901,7 @@ function poSigTable(r, stored, states, mode) {
   const zoneOfSym = {}; syms.concat(outside).forEach((sym) => { const cs = contribs[sym] || []; zoneOfSym[sym] = trSymZone(sym, cs.map((c) => qmap[c.name]), cs.map((c) => trSrcMarket(r, c.name))); });
   const items = (showPlan ? syms.map((sym) => ({ sym, z: zoneOfSym[sym] })).concat(waiting.map((n) => ({ wait: n, z: trZoneOf(n) }))) : extra.map((sym) => ({ sym, z: zoneOfSym[sym] })))
     .concat(outside.map((sym) => ({ out: sym, z: zoneOfSym[sym] })));
-  const zoneKeys = items.map((it) => it.z), zones = trZoneOrder(zoneKeys, vid, trMultZone(vid, trUnit(), zoneKeys));
+  const zoneKeys = items.map((it) => it.z), zones = trZoneOrder(zoneKeys, vid, trMultZone(vid, unitHere, zoneKeys));
   // 配置表的台股列寫整張數、單位在格子裡(「N 張」＋小字 TWD):整表只有台股那一區時,欄頭不再掛「（TWD）」
   const twLots = {};
   if (!trade) syms.forEach((sym) => { if (zoneOfSym[sym] === TR_TXF_CCY) { const x = trTwLots(sym, stored, st2); if (x) twLots[sym] = x; } });
@@ -6986,7 +7017,7 @@ function poSigTable(r, stored, states, mode) {
   /* acct = 帳戶比帳本少時帳戶實際的量(trManualPart 的 out):那一口不是手動開的、是帳本多記,改寫「帳戶實際 N」、不註「含手動」 */
   function detRow(sym, tb, lot, as, manual, acct) {
     const hasManual = Math.abs(manual) > 1e-9, x = as ? det[sym] || {} : null, has = !!x && Object.keys(x).length > 0;
-    const unit = trUnit(), rowCcy = lot || zoneOfSym[sym] === TR_TXF_CCY ? TR_TXF_CCY : unit, ccy = rowCcy !== unit ? rowCcy : null, money = (v) => (ccy ? v + " " + ccy : v);
+    const unit = unitHere, rowCcy = lot || zoneOfSym[sym] === TR_TXF_CCY ? TR_TXF_CCY : unit, ccy = rowCcy !== unit ? rowCcy : null, money = (v) => (ccy ? v + " " + ccy : v);
     if (x) detRows.push(Object.assign({ ccy: rowCcy || "" }, hasManual ? {} : x));
     if (!has && !hasManual) return;
     const td = trEl("td", "note po-det"), seg = (node) => { if (segN++) td.append(" · "); td.append(node); }; let segN = 0;
@@ -10532,9 +10563,9 @@ function psRow(r, cloud, i) {
   if (r.gone) nm.appendChild(trEl("span", "ps-gone", t("tr.pick.gone")));
   let note = null;
   if (r.note === "twd" || r.note === "twdKeep") note = nm.appendChild(trEl("span", "ps-note", r.note === "twd" ? t("tr.pick.twd") : t("tr.pick.twdKeep")));
-  else if (r.note === "txf" || r.note === "txfKeep") note = nm.appendChild(trEl("span", "ps-note", t(r.note === "txf" ? "tr.pick.txf" : "tr.pick.txfKeep", { venue: trTwVenueName(trVenueId()) })));
+  else if (r.note === "txf" || r.note === "txfKeep") note = nm.appendChild(trEl("span", "ps-note", t(r.note === "txf" ? "tr.pick.txf" : "tr.pick.txfKeep", { venue: trTwVenueName(trPoVenue()) })));
   else if (r.note === "twStockSelf") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twStockSelf")));
-  else if (r.note === "twdVenue") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twdVenue", { venue: trVenueLabel(trVenueId(), true) })));
+  else if (r.note === "twdVenue") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twdVenue", { venue: trVenueLabel(trPoVenue(), true) })));
   else if (r.note === "stale" || r.note === "staleKeep") note = nm.appendChild(trEl("span", "ps-note", t(r.note === "stale" ? "tr.pick.stale" : "tr.pick.staleKeep")));
   else if (r.locked && r.note !== "auto") note = nm.appendChild(trEl("span", "ps-note", cloud ? t("tr.typeCHost") : t("tr.typeC")));
   if (note) { note.id = "ps-why-" + i; note.setAttribute("aria-hidden", "true"); cb.setAttribute("aria-describedby", note.id); }
@@ -10630,7 +10661,7 @@ function psAutoTrack(rows) {
 }
 // 配置用途的列(psOpen 開框、psLive 框開著時重算同一份)
 function psAmountRows(S, names, prefs) {
-  return trPickRows(typeof sfApplyOrder === "function" ? sfApplyOrder(S.list, prefs.order) : S.list, names, (trReport() || {}).can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), prefs.flags, trTwdVenueLock(), trTwStockSelf(), trStaleBacktest(trReport()), trAutoFor(S, Date.now()));   // 台灣期貨券商(統一、群益)只下台指期:非台指期的列鎖住,已勾的可以取消
+  return trPickRows(typeof sfApplyOrder === "function" ? sfApplyOrder(S.list, prefs.order) : S.list, names, (trReport() || {}).can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), prefs.flags, trTwdVenueLock(trPoVenue()), trTwStockSelf(trPoVenue()), trStaleBacktest(trReport()), trAutoFor(S, Date.now()));   // 台灣期貨券商(統一、群益)只下台指期:非台指期的列鎖住,已勾的可以取消
 }
 // 這一袋的自動重跑判斷函式;剛按〔再跑一次〕的那支,報告還沒跟上(兩分鐘內)照「更新績效中」畫,不閃回原樣
 const PS_RETRY_HOLD_MS = 120000;

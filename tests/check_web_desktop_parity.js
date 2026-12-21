@@ -1714,6 +1714,8 @@ for (const lang of ["zh", "en"]) {
   cloudFallback.forEach((c) => ["zh", "en"].forEach((l) => { const v = DP[l][dKeyMap[c]] || ""; if (/電腦|computer|Blave 重開|Blave restarted/i.test(v)) bad.push("雲端落回本機句 " + c + " " + l + " 講這台電腦:" + v); }));
   ["zh", "en"].forEach((l) => Object.values(dKeyMapC).concat(["macct.dupNameC", "macct.ubX0"]).forEach((d) => { if (/電腦|computer/i.test(DP[l][d] || "")) bad.push("雲端句 " + l + " " + d + " 講這台電腦"); }));
   if (!/TR\.env === "cloud" \? "macct\.dupNameC" : "macct\.dupName"/.test(deskSrc)) bad.push("改名撞名沒照視角挑 dupNameC／dupName");
+  // 繞過兩張表、直接寫本機句的地方(雲端視角也會走到):一律照視角挑(例:帳戶不在了那句 macct.rej.gone／goneC)
+  const direct = deskSrc.match(/t\("macct\.rej\.(?:unavailable|gone|notMulti|halted|restart|one|os)"/g); if (direct) bad.push("直接寫本機句、沒照視角挑:" + direct.join(","));
   if (!/TR\.env === "cloud" && Object\.prototype\.hasOwnProperty\.call\(TR_ACCT_REFUSE_KEY_C, rf\.code\) \? TR_ACCT_REFUSE_KEY_C\[rf\.code\] : TR_ACCT_REFUSE_KEY\[rf\.code\]/.test(deskSrc)) bad.push("拒收句沒照視角挑 TR_ACCT_REFUSE_KEY_C");
   const codes = Object.keys(dKeyMap);
   ok("多帳戶(設計稽核 M9／程式稽核 r2 N5):帳戶類拒收句兩個視角一碼一句同網頁 pfAcctRefuse(zh／en;只放過撇號,其餘 " + Object.keys(ACCT_REFUSE_SUB).length + " 句逐句登記;雲端句不講這台電腦;電腦版獨有本機 "

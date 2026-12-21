@@ -9,7 +9,7 @@ const psrc = fs.readFileSync(path.join(R, "portfolio.js"), "utf8"), tsrc = fs.re
 let red = 0; const ok = (name, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + name + (c || info === undefined ? "" : "  " + (typeof info === "string" ? info : JSON.stringify(info)))); if (!c) red++; };
 const J = JSON.stringify;
 const cutF = (s, n) => { const i = s.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("no " + n); };
-const TRADE = ["trZoneOrder", "trMultZone", "trTwFutVenue", "trFxRate", "trRoundLots", "trTxfRefMoney"];
+const TRADE = ["trPoAcctHere", "trPoVenue", "trPoUnit", "trZoneOrder", "trMultZone", "trTwFutVenue", "trFxRate", "trRoundLots", "trTxfRefMoney"];
 const MG = ["mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mpsConv", "mpsRows", "mpsAmountsPayload", "mpsFundOf", "mpsMembers", "mpsWeight", "mgFundCcyFreeze", "mpsFootTotal", "mgApplyWhy", "mgApply", "mgFocusBack"];
 // world:Z = 策略 → 區;prop = 提案;st = 機器狀態(綁哪家、帳戶幣、信封的 currency、匯率、台指期報價)
 function world(src, o) {

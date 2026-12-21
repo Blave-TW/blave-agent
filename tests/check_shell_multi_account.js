@@ -412,6 +412,79 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   const paused = mk("sinopac"); paused.trade_accounts[1].halt = { halted: true, source: "web" };
   ok("…真的沒有帳戶有金額 → 照舊 Z;有金額的帳戶是用戶自己暫停的(整機啟動不解)→ 不算進整機能下的金額;單帳戶照舊",
     trNoAmounts(none) === true && trTradableFunded(paused) === 0 && trTradableFunded({ venues: { binance: V }, config: { amounts: { btc: 5 }, exchanges: { btc: "binance" } }, states: {} }) === 1); }
+// 純邏輯區的函式與常數交給 new Function 切出來的那幾支用(那些在模組作用域,new Function 看不到)
+const PURE = (() => { const blk = src.slice(a, b), o = {}; for (const m of blk.matchAll(/^(?:async )?function (\w+)\(|^const (\w+) =/gm)) { const n = m[1] || m[2]; try { o[n] = eval(n); } catch (_) { } } return o; })();
+const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.indexOf(n) < 0 && ["PAPER", "SINOPAC_LOCAL_ON", "CX_VENUES", "TR_VENUE_CCY_OTHER", "trVenueCcy", "trPaperTwOk", "trIsTwdStrat", "trSrcMarket"].indexOf(n) < 0).join(", ") + " } = G;\n";
+// ── 程式稽核 r2 N6 其餘(分類表 docs/desktop-multi-account-venue-sites.md):29026 帳戶形狀,照 runtime portfolio_reporter 的回報——
+//    永豐是原本那個帳戶(venues 四格全有),加開的 binance__a3、bingx__a4 在 venues 是 order:false(lib/order_<id>.py 不存在),只有 binance__a3 有金額。
+//    三個視角各驗一次:全部帳戶(整機層)、頂列選 binance__a3(帳戶視圖)、策略組合看 binance__a3 ──
+{ const V = { credentials: true, pair: true, order: true, account: true }, VA = { credentials: true, pair: true, order: false, account: false };
+  const R29 = (o) => Object.assign({ venues: { sinopac: V, binance__a3: VA, bingx__a4: VA }, halt: {}, reconciler: { alive: true },
+    account: { read_at: 1, venues: { sinopac: { ok: true, equity: 300000, currency: "TWD", positions: {} }, binance__a3: { ok: true, equity: 1200, currency: "USDT", positions: { BTCUSDT: 0.01 } }, bingx__a4: { ok: true, equity: 0, currency: "USDT", positions: {} } } },
+    states: { btc: { symbol: "BTCUSDT", position: 1 }, txf: { symbol: "TXF", position: 1 } },
+    trade_accounts: [{ id: "sinopac", venue: "sinopac", bound: true, halt: {} }, { id: "binance__a3", venue: "binance", bound: true, halt: {} }, { id: "bingx__a4", venue: "bingx", bound: true, halt: {} }],
+    config: { amounts: { btc: 0, txf: 0 }, exchanges: { btc: "sinopac", txf: "sinopac" }, allocations: { btc: { binance__a3: 500 }, txf: { sinopac: 0 } } } }, o || {});
+  const SINGLE_TW = { venues: { sinopac: V }, halt: {}, account: { venues: { sinopac: { ok: true, equity: 300000, currency: "TWD" } } }, config: { amounts: { txf: 1 }, exchanges: { txf: "sinopac" } } };
+  // 不在純邏輯區的那幾支(原文切出來,TR 由這裡給)
+  const NAMES = ["trReport", "trVenueId", "trTwBroker", "trVenueLabel", "trCcy", "trUnit", "trEquity", "trPoAcct", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trLensRun", "trIsPaper", "trTbHas", "trVenueKind", "trTwdVenueLock", "trTwStockSelf", "trZRows", "envMoney"];
+  const world = (TR) => new Function("G", "TR", "PAPER", "SINOPAC_LOCAL_ON", "CX_VENUES", "TR_VENUE_CCY_OTHER", "trVenueCcy", "trPaperTwOk", "trIsTwdStrat", "trSrcMarket",
+    PURE_DECL(NAMES) + NAMES.map((n) => cutF(src, n)).join("\n") + "\nreturn {" + NAMES.join(",") + "};")(PURE, TR, "paper", true, { binance: { label: "Binance", ccy: "USDT" }, bingx: { label: "BingX", ccy: "USDT" } }, { paper: "USDT", sinopac: "TWD" },
+    (id) => ({ paper: "USDT", sinopac: "TWD", binance: "USDT", bingx: "USDT" })[id] || null, () => false, (n) => n === "txf", () => null);
+  const LIST = [{ name: "btc", symbol: "BTCUSDT", hasBacktest: true }, { name: "txf", symbol: "TXF", hasBacktest: true, twd: true }];
+  const TRof = (rep, view, poAcct) => ({ st: { report: rep }, view, poAcct, poNew: null, listLoaded: true, list: LIST, env: "local" });
+  const locked = (rows) => J(rows.filter((x) => x.locked).map((x) => x.name + ":" + x.note));
+  // ① 全部帳戶(整機層)
+  { const W = world(TRof(R29(), "tr", null)), halted = R29({ halt: { halted: true, source: "web" }, account_guard: { book_hold: { venue: "sinopac", ask: true } } });
+    const hs = trHeadSimple(halted, null), hsTw = trHeadSimple(Object.assign({}, SINGLE_TW, { halt: { halted: true, source: "web" }, account_guard: { book_hold: { venue: "sinopac", ask: true } } }), null);
+    const rows = W.trZRows(R29());
+    ok("N6 ① 全部帳戶:停損提示看每個帳戶(永豐原本、binance__a3 加開 → 出;單帳戶永豐照舊不出);envMoney 真錢;trIsPaper false;頂列有帳戶;Z 的候選清單不照永豐鎖加密策略",
+      !!hs && hs.tip === "tr.head.stopTip" && !!hsTw && hsTw.tip === null && W.envMoney({ report: R29() }) === "real" && W.trIsPaper() === false && W.trTbHas("running") === true
+      && locked(rows) === "[]", [hs, hsTw, locked(rows)]);
+    const paperOnly = { venues: { paper: V }, trade_accounts: [{ id: "paper", bound: true }], config: {} }, origGone = R29({ venues: { binance__a3: VA, bingx__a4: VA } });
+    const paperPlus = R29({ venues: { paper: V, binance__a3: VA }, trade_accounts: [{ id: "paper", bound: true, halt: {} }, { id: "binance__a3", bound: true, halt: {} }] });   // 原本是模擬、加開真錢
+    ok("N6 ① envMoney／trTbHas／trIsPaper:多帳戶只有模擬 → paper;原本模擬＋加開真錢 → 不是模擬;原本那個帳戶沒連、加開的連著 → 還是真錢、頂列照講(原本只看原本那個帳戶 → 沒連)",
+      W.envMoney({ report: paperOnly }) === "paper" && W.envMoney({ report: origGone }) === "real" && world(TRof(origGone, "tr", null)).trTbHas("running") === true
+      && world(TRof(paperPlus, "tr", null)).trIsPaper() === false && world(TRof({ venues: { paper: V } }, "tr", null)).trIsPaper() === true
+      && W.envMoney({ report: SINGLE_TW }) === "real" && W.envMoney({ report: { venues: { paper: V } } }) === "paper" && W.envMoney({ report: {} }) === null);
+    ok("N6 ① 整機框與雲端框腳的交易所:列每個會起來的帳戶(永豐、Binance、BingX),券商端停損那句只在全是台灣期貨券商時講;暫停著的帳戶不列",
+      J(trWholeVenues(R29())) === J(["sinopac", "binance", "bingx"]) && !trWholeVenues(R29()).every((v) => v === "sinopac")
+      && J(trWholeVenues(R29({ trade_accounts: [{ id: "sinopac", bound: true, halt: {} }, { id: "binance__a3", bound: true, halt: { halted: true, source: "web" } }] }))) === J(["sinopac"])); }
+  // ② 頂列選 binance__a3(帳戶視圖:TR.st.report 換成視圖)
+  { const lens = trAcctLens(R29(), "binance__a3"), W = world(TRof(lens, "tr", null));
+    ok("N6 ② 帳戶視圖 binance__a3:trVenueId = binance、幣別 USDT、淨值 1200(不是永豐的 TWD／300000);停損提示照這家出;照 Binance 鎖(台指期下不了加密所),不照永豐",
+      W.trVenueId() === "binance" && W.trUnit() === "USDT" && W.trEquity() === 1200 && W.trPoVenue() === "binance" && W.trPoUnit() === "USDT"
+      && trHeadSimple(Object.assign({}, lens, { halt: { halted: true, source: "web" }, account_guard: { book_hold: { venue: "binance", ask: true } } }), null).tip === "tr.head.stopTip"
+      && locked(W.trZRows(lens)) === J(["txf:twdVenue"]), [W.trVenueId(), W.trUnit(), W.trEquity(), locked(W.trZRows(lens))]);
+    const tw = trAcctLens(R29(), "sinopac"), WT = world(TRof(tw, "tr", null));
+    ok("N6 ② 帳戶視圖 sinopac(原本那個):照永豐——只下台指期、幣別 TWD", WT.trVenueId() === "sinopac" && WT.trUnit() === "TWD" && locked(WT.trZRows(tw)) === J(["btc:txf"]), locked(WT.trZRows(tw))); }
+  // ③ 策略組合看 binance__a3(不換視圖;選擇策略框、金額表、優化同一套)
+  { const W = world(TRof(R29(), "po", "binance__a3"));
+    const rows = trPickRows(LIST, [], true, W.trPoVenue() === "paper", W.trTwBroker(W.trPoVenue()), {}, W.trTwdVenueLock(W.trPoVenue()), W.trTwStockSelf(W.trPoVenue()));
+    const rowsOld = trPickRows(LIST, [], true, W.trVenueId() === "paper", W.trTwBroker(W.trVenueId()), {}, W.trTwdVenueLock(), W.trTwStockSelf());
+    ok("N6 ③ 策略組合看 binance__a3:交易所 binance、幣別 USDT、淨值 1200;選擇策略框 BTC 能勾(照原本帳戶永豐會被鎖成只下台指期)、台指期鎖成台幣標的下不了加密所",
+      W.trPoVenue() === "binance" && W.trPoUnit() === "USDT" && W.trPoEquity() === 1200 && locked(rows) === J(["txf:twdVenue"]) && locked(rowsOld) === J(["btc:txf"]), [W.trPoVenue(), W.trPoUnit(), locked(rows), locked(rowsOld)]);
+    const W4 = world(TRof(R29(), "po", "bingx__a4")), Wn = world(Object.assign(TRof(R29(), "po", "okx__a5"), { poNew: "okx__a5" })), Ws = world(TRof(SINGLE_TW, "po", null));
+    ok("N6 ③ 策略組合看沒金額的 bingx__a4:BingX／USDT／淨值 0;剛新增、回報還沒帶到的 okx__a5:交易所照 id、幣別照那一家、淨值不知道;單帳戶照原本那一家",
+      W4.trPoVenue() === "bingx" && W4.trPoUnit() === "USDT" && W4.trPoEquity() === 0 && Wn.trPoVenue() === "okx" && Wn.trPoEquity() === null
+      && Ws.trPoVenue() === "sinopac" && Ws.trPoUnit() === "TWD" && Ws.trPoEquity() === 300000, [W4.trPoUnit(), W4.trPoEquity(), Wn.trPoVenue(), Wn.trPoUnit()]); }
+  // ① 整機層「還沒有{venue}能下的策略金額」(trPaintNoAmt,真的跑;DOM 用假的節點收字)
+  { const el = () => ({ dataset: {}, classList: { toggle() {}, remove() {} }, textContent: "", parts: [], append(...x) { this.parts.push(...x); }, appendChild(x) { this.parts.push(x); }, contains: () => false, after() {}, setAttribute() {} });
+    const NM = ["trPaintNoAmt", "trReport", "trVenueId", "trVenueLabel", "trTwBroker"];
+    const run = (rep) => { const p = el(); new Function("G", "TR", "$", "document", "LANG", "trEl", "poOpen", "SINOPAC_LOCAL_ON", "CX_VENUES", "PAPER", PURE_DECL(NM) + NM.map((n) => cutF(src, n)).join("\n") + "\nreturn trPaintNoAmt;")(
+      PURE, { st: { report: rep } }, (id) => (id === "tr-noamt" ? p : el()), { activeElement: null }, "zh", () => el(), () => {}, true, { binance: { label: "Binance" }, bingx: { label: "BingX" } }, "paper")("tr.startOffNoAmt"); return p.parts.join(""); };
+    const onTw = R29(); onTw.config.allocations = { btc: { sinopac: 500 }, txf: { sinopac: 0 } };
+    const single = { venues: { sinopac: V }, config: { amounts: { btc: 500 }, exchanges: { btc: "sinopac" } } };
+    ok("N6 ① 整機層沒有能下的金額:點名有金額卻下不了的那個帳戶(BTC 只分給永豐 → 還沒有永豐能下的),不落成「讀不到設定」;單帳戶照舊",
+      run(onTw) === 'tr.startOffNoVenueAmt{"venue":"sp.venue"}' && run(single) === 'tr.startOffNoVenueAmt{"venue":"sp.venue"}' && run(R29({ config: { amounts: {}, allocations: { btc: { binance__a3: 0 } } } })) === "tr.cfgNull",
+      [run(onTw), run(single)]); }
+  // 呼叫點接線:策略組合那一串改看 trPoVenue／trPoUnit／trPoEquity,不再直接讀 trVenueId／trUnit／trEquity
+  const psrc = fs.readFileSync(path.join(R, "portfolio.js"), "utf8");
+  const PO_FNS = [[src, "psAmountRows"], [src, "psRow"], [src, "trPaperTw"], [src, "trAmountTable"], [psrc, "spOffNote"], [psrc, "poAdd"], [psrc, "mgTableCcys"], [psrc, "mgFundDefault"], [psrc, "mgSuggestTable"]];
+  const leak = PO_FNS.filter(([s, n]) => /trVenueId\(\)|trUnit\(\)|trEquity\(\)|trTwdVenueLock\(\)|trTwStockSelf\(\)/.test(cutF(s, n)) || !/trPo(Venue|Unit|Equity)\(\)/.test(cutF(s, n))).map((x) => x[1]);
+  ok("N6 ③ 策略組合那一串(選擇策略框、金額表、策略頁加進策略組合、優化)都看策略組合的帳戶;訊號表 cfg 看策略組合、trade(自動下單 › 部位)照這一刻的帳戶;金額表合計帶 { vid: trPoVenue(), unit: trPoUnit() }",
+    leak.length === 0 && /const po = mode === "cfg", vid = po \? trPoVenue\(\) : trVenueId\(\), unitHere = po \? trPoUnit\(\) : trUnit\(\)/.test(cutF(src, "poSigTable")) && !/trVenueId\(\)|trUnit\(\)|trPoUnit\(\)/.test(cutF(src, "poSigTable").replace(/const po = mode === "cfg"[^\n]*/, ""))
+    && /trZoneSum\(am, eq, null, trAsSaved\(\(\) => trOrderAmounts\(am\)\), \{ vid: trPoVenue\(\), unit: trPoUnit\(\) \}\)/.test(cutF(src, "trAmountTable")), leak); }
+
 // ── 程式稽核 r2 N2:trSend 的單飛與 request_id 分帳戶(真的跑 trSend)──
 PENDING.push((async () => {
   const mkSend = () => new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "async " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey);
