@@ -15907,6 +15907,16 @@ msgstr "其他帳戶可能不下單，平倉與停損也可能不執行。更新
 msgid "macct.amr.venue"
 msgstr "有些帳戶這台電腦跑不了，它們不下單，平倉與停損也不執行。到設定解除連接它們。"
 
+# 雲端視角的 accounts_runtime_missing 說明(程式稽核 r3 P3;出口照 canon notifications 與 api notify:runtime／venue 只能找我們,unset 先更新雲端主機)
+msgid "macct.amr.runtimeC"
+msgstr "其他帳戶不下單，平倉與停損也不執行。聯絡我們處理。"
+
+msgid "macct.amr.unsetC"
+msgstr "其他帳戶可能不下單，平倉與停損也可能不執行。更新雲端主機，還是一樣就聯絡我們。"
+
+msgid "macct.amr.venueC"
+msgstr "有些帳戶雲端主機跑不了，它們不下單，平倉與停損也不執行。聯絡我們處理。"
+
 # 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
 msgid "ctp.multiAcctUnread"
 msgstr "帳戶清單還沒讀到，先不能交給 CTPro。"
@@ -15929,6 +15939,17 @@ msgstr "下單停了，不是你按的，停在 {t}。按「啟動這個帳戶�
 
 msgid "macct.diedNoT"
 msgstr "下單停了，不是你按的。按「啟動這個帳戶」重新開始。"
+
+# 整機暫停、只有部分帳戶的 HALT 連平倉停損都停(holds_all)時取代 tr.head.pausedKeep(設計稽核 r3 R1)
+msgid "macct.head.pausedSome"
+msgstr "已暫停 · 不開新倉，「{name}」連平倉停損也停"
+
+msgid "macct.head.pausedSomeN"
+msgstr "已暫停 · 不開新倉，{n} 個帳戶連平倉停損也停"
+
+# 整機啟動框「怎麼下」:混了台灣期貨券商、下單方式又不是市價時分開講(設計稽核 r3 §3;{how} 是 tr.opt.catchHow.*)
+msgid "macct.catchDescMix"
+msgstr "現在補到目前訊號：{tw}用市價，其他帳戶{how}。可能中途上車。"
 
 msgid "macct.allocPending"
 msgstr "「{name}」的金額還在套用，套用完再存。"

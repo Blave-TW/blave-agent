@@ -14,7 +14,7 @@ const node = (tag) => { const n = { tag, className: "", kids: [], text: "", attr
   appendChild(c) { n.kids.push(c); return c; }, append(...c) { c.forEach((x) => n.kids.push(x)); }, setAttribute(k, v) { n.attrs[k] = v; },
   get textContent() { return n.text + n.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { n.text = v; n.kids = []; } }; return n; };
 const OUTSIDE = ["trReport", "trContracts", "trVenueId", "trVenueKind", "trVenueLabel", "trVenueCcy", "trCcy", "trUnit", "trEquity", "trEl", "trFmt", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trCtPend", "trCtStored", "trRowTxf",
-  "trRowMoneyStored", "trRowMoney", "trRowTxfNew", "trQuoteMap", "trZoneOf", "trFxView", "trZoneSum", "trPaintSegs", "trTotalText", "trPaperTwOk", "trPlanTotal", "trPlanLine", "trWholeEach"];
+  "trRowMoneyStored", "trRowMoney", "trRowTxfNew", "trQuoteMap", "trZoneOf", "trFxView", "trZoneSum", "trPaintSegs", "trTotalText", "trPaperTwOk", "trPlanTotal", "trPlanLine", "trWholeEach", "trWholeAmounts", "trLensRun"];
 const V = { credentials: true, pair: true, order: true, account: true };
 function world(source) {
   const ctx = vm.createContext({ console, JSON, Object, Array, String, Number, Math, Date, isFinite, Set, Map,
@@ -77,6 +77,20 @@ const PIN_GRID = {
     ok("多帳戶主機:合計與支數只算原本那個帳戶的份(500 USDT、1 支),不會因為 allocations 掉成 0", p.n === 1 && J(p.segs) === J([{ ccy: "USDT", v: 500, approx: false }]), p); }
   ok("沿用金額那一框(trReuseGoes)= 同一個判斷照存檔後的路由", run(bag(rep(["binance"], { tw: "" }), L), "JSON.stringify([trReuseGoes('btc', trReport()), trReuseGoes('tw', trReport())])") === J([true, false])); }
 
+/* ── 設計稽核 r3(真錢):29026 真回報形狀的整機啟動框計畫句——永豐(原本帳戶,台指期 2 口)＋ binance__a3(BTC 300 USDT)、bingx__a4(沒金額);
+   加開帳戶在 venues 是 order:false、runtime 1.1.198 把路由都寫成原本帳戶。合計要分幣並列,不准把 TWD 和 USDT 加在一起、不准整句消失;整機多帳戶不出淨值倍數 ── */
+{ const W = world(src);
+  vm.runInContext("SINOPAC_LOCAL_ON = true; TR_VENUE_CCY_OTHER.sinopac = 'TWD'; trTwBroker = function (id) { return id === 'capital' || id === 'president' || id === 'sinopac'; };", W);
+  const VA = { credentials: true, pair: true, order: false, account: false }, acc = (c, e) => ({ ok: true, equity: e, total: e, currency: c, positions: {} });
+  const R = (ex) => ({ venues: { sinopac: V, binance__a3: VA, bingx__a4: VA }, states: ST, quote_ccy: QC, halt: {}, reconciler: { alive: true },
+    trade_accounts: [{ id: "sinopac", venue: "sinopac", bound: true, halt: {} }, { id: "binance__a3", venue: "binance", bound: true, halt: {} }, { id: "bingx__a4", venue: "bingx", bound: true, halt: {} }],
+    account: { venues: { sinopac: acc("TWD", 3000000), binance__a3: acc("USDT", 1200), bingx__a4: acc("USDT", 0) } },
+    config: { amounts: { txf: 2, btc: 0 }, exchanges: ex, allocations: { txf: { sinopac: 2 }, btc: { binance__a3: 300 } } } });
+  const go = (ex) => { W.TR = bag(R(ex), L); return vm.runInContext("(function () { const am = trWholeAmounts(trReport()), p = trPlanTotal(am), ln = trPlanLine(am); return { am, segs: p.total.segs, n: p.n, ok: p.ok, mult: p.mult, x: p.x, lines: ln.length, text: ln.map((x) => (typeof x === 'string' ? x : x.textContent)).join(' | ') }; })()", W); };
+  const want = J([{ ccy: "TWD", v: 8000000, approx: true }, { ccy: "USDT", v: 300, approx: false }]);
+  const a = go({ txf: "sinopac", btc: "sinopac" }), b = go({ txf: "sinopac", btc: "binance" });
+  ok("29026 整機框計畫句:台指期 2 口(≈ 8,000,000 TWD)與 BTC 300 USDT 分幣並列、不加總、整句不消失、支數 2、不出淨值倍數(runtime 路由寫永豐或寫 binance 都一樣)",
+    [a, b].every((p) => J(p.segs) === want && p.n === 2 && p.ok && p.mult === "" && p.x === null && p.lines === 2 && /^tr\.startPlanN \{"n":"2"\} \| tr\.total/.test(p.text) && /8,000,000\s*TWD/.test(p.text) && /300\s*USDT/.test(p.text) && !/8,000,300/.test(p.text)), [a, b]); }
 /* ── §4.2 合計、§4.5 倍數:trPlanTotal(部位表底與啟動框同一支)── */
 const plan = (venues, ex, am, extra, fx) => { C.TR_BAGS.cloud.st.cloud = fx ? { fx_rates: fx } : null; const T = bag(rep(venues, ex, extra), L); T.st.report.config.amounts = am;
   T.st.report.account = { venues: Object.fromEntries(venues.map((v) => [v, { ok: true, equity: 10000, total: 10000, currency: v === "capital" ? "TWD" : "USDT" }])) };

@@ -34,7 +34,7 @@
 | `trTwStockSelf` | 能不能下台股 | 看呼叫端 | 改 | 同上 |
 | `trSavedKinds` | 存金額框「這家下不下得了」的退路 | B（策略組合） | 改 | 退路改 `trPoVenue()` |
 | `envMoney` | 真錢／模擬記號（切換器、框的錢記號、`trIsPaper`） | C（任一） | 改 | 多帳戶：有一個連著的帳戶不是模擬就是真錢 |
-| `envCell` | 切換器格、視窗標題的交易所名 | A | — | 多帳戶時只寫原本那個帳戶，見「留著的」 |
+| `envCell` | 切換器格、視窗標題的交易所名 | 整機 C | 改 | 設計稽核 r3：多帳戶不寫交易所（「Blave · 這台電腦／雲端」），全部模擬才寫「模擬」 |
 | `trCtpCells` | 部位表 CTPro 欄 | A／視圖 | — | CTPro 只在台灣券商；部位分頁選了帳戶時跑在視圖上 |
 | `trCtpBack` | 改回 Blave 直接送單框的券商名 | A | — | 同上 |
 | `trVenueId` | 定義 | — | — | 語意不改 |
@@ -59,10 +59,10 @@
 | `trAmountTable` | 金額表的淨值、分區、幣別 | B（策略組合） | 改 | 同上 |
 | `trPaperTw` | 模擬交易台股鎖 | B（策略組合） | 改 | `trPoVenue()` |
 | `poSigTable` | 訊號表：cfg 是策略組合、trade 是自動下單 › 部位 | cfg B／trade A／視圖 | 改 | cfg 看 `trPoVenue`／`trPoUnit`；trade 照 `trVenueId`／`trUnit`（選了帳戶時部位分頁已在視圖上） |
-| `trPlanTotal`（經 `trOrderAmounts`） | 啟動框計畫句、部位表底合計的「會不會下單」 | 整機 C（加總）／視圖 B | 改 | 整機多帳戶逐帳戶在視圖上判再加總；淨值倍數分母照舊，見「留著的」 |
+| `trPlanTotal`（經 `trOrderAmounts`） | 啟動框計畫句、部位表底合計的「會不會下單」 | 整機 C（加總）／視圖 B | 改 | 整機多帳戶逐帳戶在視圖上判再加總、分幣並列；設計稽核 r3：整機多帳戶不出淨值倍數 |
 | `trAcctRows` | 設定清單原本那一列的鈕 | A | — | 講的就是原本那個帳戶 |
 | `trPaintSet` | 單帳戶設定卡 | A | — | 多帳戶走清單版型 |
-| `trCatchHow` | 啟動框「怎麼下」 | A／視圖 | — | 帳戶框照那一家；整機框照原本帳戶，見「留著的」 |
+| `trCatchHow` | 啟動框「怎麼下」 | 帳戶框視圖 B／整機 C | 改 | 帳戶框照那一家；整機框照非台灣券商那一家的設定，混了台灣券商又不是市價時用 `macct.catchDescMix` 分開講（設計稽核 r3） |
 | `trUnbind` | 解除框預設帳戶 | A | — | 多帳戶一律帶 `acctId` |
 | `trUbTick` | 單帳戶解除標記接回 | A | — | 多帳戶的解除標記在 `trade_accounts[].unbind_after_close` |
 | `trLoadCurve` | 總覽曲線的手機檢視閘 | A | — | 總覽照舊整台 |
@@ -87,10 +87,6 @@
 
 ## 留著的（不在這次範圍）
 
-- `trPlanTotal` 的淨值倍數：整機多帳戶時分子是全部帳戶的金額，分母 `trEquity()`／單位 `trUnit()` 仍是原本那個帳戶（29026 是永豐的 TWD 淨值）。跨幣淨值怎麼合、要不要整機不出倍數，交設計師定。
-
-- `envCell` 的視窗標題、切換器格：多帳戶時只寫原本那個帳戶的交易所名。要不要改成帳戶數或帳戶名，交設計師定。
-- `trCatchHow` 的整機框：台灣期貨券商一律市價，其他照設定。整機框混了永豐和加密帳戶時，只照原本帳戶寫一種下法。交設計師定字。
 - `trVenueIds(r)` 整張表在整機層的用法也只看得到原本帳戶。例如 `trFailedIds`、`trPosUnread`、`trFirstReadPending`、`trSetupOnly`。這些不是取第一個，不在這張表，但整機層的讀帳失敗、還沒讀到都只看原本帳戶。要另開一輪逐處看。
 
 ## 測試

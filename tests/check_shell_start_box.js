@@ -54,19 +54,19 @@ function world(o) {
     trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: (n) => ((o.zones || {})[n] !== undefined ? o.zones[n] : "USDT"), trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
     trCanonSym: (x) => x, trTwFutCanon: (x) => x, trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
     alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => { env.painted = (env.painted || 0) + 1; }, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
-    trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.money === "paper" ? "paper" : o.money ? "binance" : null), trVenueLabel: (id) => id || "", 
+    trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.vid || (o.money === "paper" ? "paper" : o.money ? "binance" : null)), trVenueLabel: (id) => id || "", 
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
     trPlanLine: (m) => { const v = typeof o.plan === "function" ? o.plan(m, env.asSaved) : o.plan; return Array.isArray(v) ? v : v ? [v] : []; },   // 計畫句回要放進框的幾行(spec display-ccy §4.6;真的那支在 check_shell_display_ccy_amounts.js 驗)
     asSaved: false, trAsSaved: (f) => { const was = env.asSaved; env.asSaved = true; try { return f(); } finally { env.asSaved = was; } }, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : typeof env.catchPlan === "function" ? env.catchPlan(r) : env.catchPlan), // 整機多帳戶(o.whole):這五支換成真的(REAL_*,下面從原文切出來改名;單帳戶照舊)
     trCatchWhole: (r) => (o.whole ? env.M.REAL_trCatchWhole(r) : env.trCatchPlan(r)), trAlsoResumes: (r) => (o.whole ? env.M.REAL_trAlsoResumes(r) : null), trCatchRowsNode: (w) => (o.whole ? env.M.REAL_trCatchRowsNode(w) : null),
-    trWholeEach: (r, f) => (o.whole ? env.M.REAL_trWholeEach(r, f) : null), trWholeVenues: (r) => env.M.REAL_trWholeVenues(r), trWholeVenueText: (r) => env.M.REAL_trWholeVenueText(r), trWholeAmounts: (r) => (o.whole ? env.M.REAL_trWholeAmounts(r) : env.trStored()),
+    trWholeEach: (r, f) => (o.whole ? env.M.REAL_trWholeEach(r, f) : null), trWholeVenues: (r) => env.M.REAL_trWholeVenues(r), trWholeVenueText: (...x) => env.M.REAL_trWholeVenueText(...x), trWholeAmounts: (r) => (o.whole ? env.M.REAL_trWholeAmounts(r) : env.trStored()),
     // 帳戶範圍(M2):真的 trLensRun 換 TR.st.report;視圖由 o.lens(r, id) 給(真的 trAcctLens 在 check_shell_multi_account.js 驗)
     trAcctLens: (r, id) => (o.lens ? o.lens(r, id) : r) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: (r) => (typeof o.fresh === "function" ? o.fresh(r) : o.fresh !== false), trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
     trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, trRecAll: () => !!o.recRunning, trHeldPartial: new Function("TR_ACCT_ID_RE", fn(trade, "trHeldPartial") + "\nreturn trHeldPartial;")(/^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/), trHeldPartialText: (r, part) => "held:" + part.map((x) => x.id + " " + x.code).join(","), trMulti: new Function(fn(trade, "trMulti") + "\nreturn trMulti;")(), lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
     trSend: (S, cmd, args, how) => { sent.push(cmd); env.args.push(args === undefined ? null : args); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
     // 真的 trRun 依序跑每一步、前一步沒成功就停;這裡只留這一條(過場態、紅字不在這支測試的範圍)
     trRun: async (want, steps) => { for (const st of steps) { const r = await st(env.TR); if (!r || !r.ok || env.trHeldVenue(r)) break; } },
-    window: { blave: { platform: o.platform || "darwin" } },
+    window: { blave: { platform: o.platform || "darwin" } }, SINOPAC_LOCAL_ON: true,
     LANG: "zh", trTwName: (s) => ({ "2330": "台積電" })[s] || "",
     // 0.1.60 等訊號:2 秒一讀(trPollSoon)、雲端開爆發窗(ENV.burst);啟動框關掉叫 spStartClosed(策略頁說明行當場重畫)
     trEl: (tag, cls, text) => { const e = new El(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; },
@@ -812,7 +812,18 @@ async function snapRun() {
         [l && l.textContent, also && also.textContent, w.body.kids.map((k) => k.textContent).slice(0, 2)]);
       { const tx = $("del-body").all().map((n) => n.textContent || "").join("\n");
         ok("程式稽核 r2 N6:整機框(多帳戶)的「{venue}上的部位」列每個會起來的帳戶(binance、okx,不只原本那個);有加密所 → 交易所停損那句、不講券商沒有停損單",
-          /tr\.means\.2a? \{"venue":"binance、okx"\}/.test(tx) && /tr\.means\.4/.test(tx) && !/tr\.means\.twStop/.test(tx), tx.split("\n").filter((x) => /tr\.means/.test(x))); }
+          /tr\.means\.2a? \{"venue":" binance、okx "\}/.test(tx) && /tr\.means\.4/.test(tx) && !/tr\.means\.twStop/.test(tx), tx.split("\n").filter((x) => /tr\.means/.test(x))); }
+      // 程式稽核 r3 P3 #20、設計稽核 r3 R2:29026 形狀(永豐是原本帳戶＋加密帳戶)的整機框——交易所停損那句照留、另加「永豐沒有券商端停損單」只點名台灣期貨券商;
+      // 名單前後是英文字才墊空格;下單方式不是市價時「怎麼下」分開講(macct.catchDescMix)
+      { const mk29 = (exec) => mkw({ vid: "sinopac", report: Object.assign({ config: { amounts: { btc: 500 }, allocations: { btc: { binance__a2: 500 } }, execution_default: exec },
+          trade_accounts: [{ id: "sinopac", name: "永豐", bound: true, halt: {} }, { id: "binance__a2", name: "幣", bound: true, halt: {} }] }) });
+        const txOf = () => $("del-body").all().map((n) => n.textContent || "").join("\n");
+        mk29({ type: "twap", duration_min: 5 }); const tx = txOf();
+        mk29(null); const txM = txOf();
+        ok("29026 整機框:有加密所 → 交易所停損那句;混了台灣期貨券商 → 另加 twStop 只點名永豐;{venue} 列兩家(墊空格的頭尾規則在 check_shell_multi_account.js 驗);TWAP 時「怎麼下」用 catchDescMix、市價時照原句",
+          /tr\.means\.2a? \{"venue":" sinopac、binance "\}/.test(tx) && /tr\.means\.4/.test(tx) && /tr\.means\.twStop \{"venue":" sinopac "\}/.test(tx)
+          && /macct\.catchDescMix \{"tw":" sinopac ","how":"tr\.opt\.catchHow\.twap/.test(tx) && !/macct\.catchDescMix/.test(txM) && /tr\.opt\.catchDesc \{"how":"tr\.opt\.catchHow\.market"\}/.test(txM),
+          tx.split("\n").filter((x) => /tr\.means|catchDesc/.test(x))); }
       await w.press(); await new Promise((r) => setTimeout(r, 5));
       ok("…按下補齊:送整機 resume {}(不帶 accounts)", J(w.sent) === J(["resume"]) && J(w.env.args) === J([{}]), [w.sent, w.env.args]);
       const w2 = mkw(); cur.a2 = p2(9); await w2.press(); await new Promise((r) => setTimeout(r, 5));

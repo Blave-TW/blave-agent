@@ -309,7 +309,7 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   const env = { TR: T, trReport: () => REP.v, trMulti, trAcctList, trAcctStateHere, trVenueLabel: (v) => v, t: globalThis.t, trPaintGoStop() {}, trPaintCtpClose() {}, trPaintNoAmt() {}, trPaintGoCfg() {},
     trAcctStart: (b, a) => calls.push(["start", a.id]), trAcctPause: (b, a) => calls.push(["pause", a.id]), trAcctConfirm: (b, a) => calls.push(["confirm", a.id]), trStartPending: () => false, trHaltInFlight: () => false, envHeadState: () => "running", trAcctAsk: () => false, trAllAcctsPaused, trRestartKind: () => null, envCloudKind: (st) => (st && st.kind) || null,
     trLensRun: (a, fn) => fn(), trNoAmounts: () => !!REP.noAmt, trZGo: (go, b) => calls.push(["zgo", go]) };
-  const F = new Function(...Object.keys(env), ["trScopeAcct", "trScopeLayer", "trPaintScopeBtn"].map((n) => cutF(src, n)).join("\n") + "; const trGoClick0 = " + cutF(src, "trGoClick").replace(/^function trGoClick/, "function") + "; return { trScopeAcct, trPaintScopeBtn, trGoClick: trGoClick0 };")(...Object.values(env));
+  const F = new Function(...Object.keys(env), ["trScopeAcct", "trScopeLayer", "trPaintScopeBtn", "trUbGateAcct"].map((n) => cutF(src, n)).join("\n") + "; const trGoClick0 = " + cutF(src, "trGoClick").replace(/^function trGoClick/, "function") + "; return { trScopeAcct, trPaintScopeBtn, trUbGateAcct, trGoClick: trGoClick0 };")(...Object.values(env));
   const rep = (h2, run2, extra) => ({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, Object.assign({ id: "okx__a2", bound: true, halt: h2 }, extra || {})], daemon: { reconcilers: { binance: { running: true }, okx__a2: { running: run2 } } } });
   const paint = (r, state) => { REP.v = r; const b = mkB(); const on = F.trPaintScopeBtn(b, state || "running"); return { on, b }; };
   const c = [paint(rep({}, true)), paint(rep({ halted: true, source: "web" }, true)), paint(rep({}, false)), paint(rep({ halted: true, source: "reconciler" }, true)), paint(rep({ halted: true, source: "account_added" }, true)),
@@ -321,6 +321,12 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   ok("頁首主鈕(選了帳戶、整機在跑):運作中 →〔暫停這個帳戶〕;暫停中、沒有在下單(down)、自動暫停、剛新增 →〔啟動這個帳戶〕;問帳本 →〔確認帳戶〕;整機不在跑(整機層)照整機鈕",
     c[0].on && c[0].b.textContent === "macct.pause" && c[0].b.dataset.act === "pause" && [1, 2, 3, 4].every((i) => c[i].on && c[i].b.textContent === "macct.start" && c[i].b.dataset.act === "start")
     && c[5].on && c[5].b.dataset.act === "confirm" && c[5].b.textContent === "tr.acct.btn" && c[6].on === false && !("scope" in c[6].b.dataset), c.map((x) => [x.on, x.b.textContent]));
+  // 程式稽核 r3 R1(= 網頁 pfUbGateNow):別的帳戶在平倉後解除,選了的這個帳戶〔啟動這個帳戶〕不擋;解除的就是它(這邊送的,或它自己回報 unbind_after_close 沒停住)才擋
+  { const ubPaint = (ub, extra) => { T.ub = ub; const x = paint(rep({ halted: true, source: "web" }, true, extra)); T.ub = null; return x.b.attrs["aria-disabled"]; };
+    ok("程式稽核 r3 R1:別的帳戶在解除 → 這個帳戶的〔啟動這個帳戶〕不擋;解除的是它(TR.ub.id)或它自己的 unbind_after_close 在跑 → 擋;停住了(held)不擋",
+      ubPaint({ id: "binance", state: "run" }) === "false" && ubPaint({ id: "okx__a2", state: "run" }) === "true" && ubPaint(null, { unbind_after_close: { at: 1 } }) === "true"
+      && ubPaint(null, { unbind_after_close: { at: 1, held: true } }) === "false" && ubPaint({ id: "okx__a2", state: "fail" }) === "false",
+      [ubPaint({ id: "binance", state: "run" }), ubPaint({ id: "okx__a2", state: "run" })]); }
   REP.v = rep({ halted: true, source: "web" }, true); const b1 = mkB(); F.trPaintScopeBtn(b1, "running"); F.trGoClick(b1);
   REP.v = rep({}, true); const b2 = mkB(); F.trPaintScopeBtn(b2, "running"); F.trGoClick(b2);
   ok("…按下開帳戶範圍的框:啟動 → trAcctStart、暫停 → trAcctPause(帶清單上的帳戶)", J(calls) === J([["start", "okx__a2"], ["pause", "okx__a2"]]), calls);
@@ -411,7 +417,23 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   const none = mk("sinopac"); none.config.allocations.btc = { binance__a3: 0 };
   const paused = mk("sinopac"); paused.trade_accounts[1].halt = { halted: true, source: "web" };
   ok("…真的沒有帳戶有金額 → 照舊 Z;有金額的帳戶是用戶自己暫停的(整機啟動不解)→ 不算進整機能下的金額;單帳戶照舊",
-    trNoAmounts(none) === true && trTradableFunded(paused) === 0 && trTradableFunded({ venues: { binance: V }, config: { amounts: { btc: 5 }, exchanges: { btc: "binance" } }, states: {} }) === 1); }
+    trNoAmounts(none) === true && trTradableFunded(paused) === 0 && trTradableFunded({ venues: { binance: V }, config: { amounts: { btc: 5 }, exchanges: { btc: "binance" } }, states: {} }) === 1);
+  // 程式稽核 r3 R2:「有沒有金額」看所有連著的帳戶——有金額的帳戶自己暫停,整機不是 Z(暫停框不講「沒有策略設金額、之後不會重建部位」);全部都自己暫停也一樣
+  const allPaused = mk("sinopac"); allPaused.trade_accounts.forEach((x) => { x.halt = { halted: true, source: "web" }; });
+  const pausedNone = mk("sinopac"); pausedNone.trade_accounts[1].halt = { halted: true, source: "web" }; pausedNone.config.allocations.btc = { binance__a3: 0 };
+  ok("程式稽核 r3 R2:有金額的帳戶自己暫停 → 不是「沒有金額」(trNoAmounts false、trTradableFunded(…, all) 1);全部自己暫停一樣;真的沒金額照舊 true",
+    trNoAmounts(paused) === false && trTradableFunded(paused, false, true) === 1 && trNoAmounts(allPaused) === false && trNoAmounts(pausedNone) === true, [trNoAmounts(paused), trNoAmounts(allPaused)]);
+  // 程式稽核 r3 P3 #7:沒有原本帳戶能接時 runtime 把路由寫成 ""(command_listener)——逐帳戶算,不判成要路由、不進 Z
+  const blank = mk("");
+  ok("程式稽核 r3 P3 #7:29026 形狀、BTC 路由是 \"\" → 不算缺路由、能下的金額 1、不是 Z", trUnrouted(blank).length === 0 && trTradableFunded(blank) === 1 && trNoAmounts(blank) === false, [trUnrouted(blank), trNoAmounts(blank)]);
+  // 設計稽核 r3 R1:整機暫停(用戶按的、對帳器活著、沒凍結),只有部分帳戶自己的 HALT 連平倉停損都停
+  const hm = (ids) => { const x = mk("sinopac", { halted: true, source: "web" }); x.trade_accounts.forEach((a) => { if (ids.indexOf(a.id) >= 0) a.halt = { halted: true, source: "reconciler", holds_all: true }; }); x.trade_accounts[1].name = "幣安"; return x; };
+  const one = hm(["binance__a3"]), two = hm(["binance__a3", "bingx__a4"]), base = mk("sinopac", { halted: true, source: "web" });
+  const scopeHeld = one.trade_accounts.find((a) => a.id === "binance__a3"), scopeOk = one.trade_accounts.find((a) => a.id === "bingx__a4");
+  ok("設計稽核 r3 R1:整機暫停＋一個帳戶 holds_all → 點名它(pausedSome)、兩個寫數(pausedSomeN),不講「平倉停損照常」;trExitsRun false;頂列選了那個帳戶 → 已暫停，停損也不執行;選別的照點名;都沒有 holds_all 照舊 pausedKeep",
+    trExitsRun(one) === false && trHeadSimple(one, null).text === 'macct.head.pausedSome{"name":"幣安"}' && trHeadSimple(two, null).text === 'macct.head.pausedSomeN{"n":2}'
+    && trHeadSimple(one, null, scopeHeld).text === "tr.head.pausedAll" && trHeadSimple(one, null, scopeOk).text === 'macct.head.pausedSome{"name":"幣安"}'
+    && trHeadSimple(base, null).text === "tr.head.pausedKeep" && trExitsRun(base) === true, [trHeadSimple(one, null), trHeadSimple(two, null), trHeadSimple(base, null)]); }
 // 純邏輯區的函式與常數交給 new Function 切出來的那幾支用(那些在模組作用域,new Function 看不到)
 const PURE = (() => { const blk = src.slice(a, b), o = {}; for (const m of blk.matchAll(/^(?:async )?function (\w+)\(|^const (\w+) =/gm)) { const n = m[1] || m[2]; try { o[n] = eval(n); } catch (_) { } } return o; })();
 const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.indexOf(n) < 0 && ["PAPER", "SINOPAC_LOCAL_ON", "CX_VENUES", "TR_VENUE_CCY_OTHER", "trVenueCcy", "trPaperTwOk", "trIsTwdStrat", "trSrcMarket"].indexOf(n) < 0).join(", ") + " } = G;\n";
@@ -486,6 +508,29 @@ const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.in
     const legacy = plan(R29()), routed = plan(R29({ config: Object.assign({}, R29().config, { exchanges: { btc: "binance", txf: "sinopac" } }) }));
     ok("N6 ① 整機框計畫句:BTC 只分給 binance__a3 → 會下 1 支、500(runtime 路由寫永豐或寫 binance 都一樣;原本整機回報上判成 0 支)",
       legacy[0] === 1 && legacy[1] === J({ btc: 500, txf: 0 }) && routed[0] === 1 && routed[1] === J({ btc: 500, txf: 0 }), [legacy, routed]); }
+  // 設計稽核 r3 R2:墊空格看頭尾;en 句子裡兩家用 and、三家逗號＋and,框腳照逗號;只列台灣期貨券商那幾家
+  { const pad = (lang) => new Function("LANG", cutF(src, "trPadLatin") + "; return trPadLatin;")(lang);
+    const txt = (lang) => new Function("G", "LANG", "trVenueLabel", PURE_DECL(["trWholeVenueText"]) + cutF(src, "trWholeVenueText") + "; return trWholeVenueText;")(PURE, lang, (v) => ({ sinopac: "永豐期貨", binance: "Binance", bingx: "BingX" })[v] || v);
+    const z = pad("zh"), r3 = R29(), r2 = R29({ trade_accounts: R29().trade_accounts.slice(0, 2) }), tw = (v) => v === "sinopac";
+    ok("設計稽核 r3 R2:trPadLatin 頭尾各自看(「永豐期貨、Binance」只墊後面、「Binance、永豐期貨」只墊前面、全英文兩邊、全中文不墊、en 不墊);trWholeVenueText en 句子兩家 and、三家逗號＋and、框腳逗號;只列台灣期貨券商",
+      z("永豐期貨、Binance") === "永豐期貨、Binance " && z("Binance、永豐期貨") === " Binance、永豐期貨" && z("Binance") === " Binance " && z("永豐期貨") === "永豐期貨" && pad("en")("Binance") === "Binance"
+      && txt("en")(r2, true) === "SinoPac Futures and Binance".replace("SinoPac Futures", "永豐期貨") && txt("en")(r3, true) === "永豐期貨, Binance, and BingX" && txt("en")(r3) === "永豐期貨, Binance, BingX"
+      && txt("zh")(r3, true) === "永豐期貨、Binance、BingX" && txt("zh")(r3, true, tw) === "永豐期貨", [txt("en")(r2, true), txt("en")(r3, true)]); }
+  // 設計稽核 r3 §3:視窗標題多帳戶不寫交易所(envCell 的 venue 空 → env.winTitle0);全部模擬才寫「模擬」
+  { const W = world(TRof(R29(), "tr", null));
+    const STUB = { trExecState: () => "running", envCloudKind: () => "running", envHeadState: () => "running", trRestartKind: () => null, envAutoHalt: () => false, envAutoWord: () => "x", trDeadKind: () => null,
+      trPresHeldRun: () => false, trSpHeldRun: () => false, trKeyBad: () => false, trReadFailRun: () => false, trFailedIds: () => [], envMoney: W.envMoney };
+    const cell = (rep) => new Function("G", ...Object.keys(STUB), PURE_DECL(Object.keys(STUB)) + cutF(src, "envCell") + "; return envCell;")(PURE, ...Object.values(STUB))("local", { alive: true, report: rep }, false);
+    const paperOnly = { venues: { paper: V }, trade_accounts: [{ id: "paper", bound: true }], config: {} };
+    ok("設計稽核 r3 §3:多帳戶視窗標題不寫交易所(venue null、money real);全部模擬 money paper(標題寫模擬);單帳戶照舊寫那一家",
+      cell(R29()).venue === null && cell(R29()).money === "real" && cell(paperOnly).money === "paper" && cell(paperOnly).venue === null && cell(SINGLE_TW).venue === "sinopac", [cell(R29()), cell(SINGLE_TW)]); }
+  // 設計稽核 r3 R4:策略組合頁頂列狀態詞照觸發器選的帳戶;自動下單頁、單帳戶照整機("")
+  { const NM = ["trPoTbWord", "trReport", "trPoAcct", "trVenueLabel", "trTwBroker"];
+    const word = (rep, view, po) => new Function("G", "TR", "SINOPAC_LOCAL_ON", "CX_VENUES", "PAPER", PURE_DECL(NM) + NM.map((n) => cutF(src, n)).join("\n") + "; return trPoTbWord;")(PURE, TRof(rep, view, po), true, { binance: { label: "Binance" } }, "paper")(true);
+    const r = R29(); r.trade_accounts[1].halt = { halted: true, source: "reconciler" };
+    ok("設計稽核 r3 R4:策略組合看自動暫停的 binance__a3 → 頂列寫它的狀態詞(跟選單列尾同字),不是整機的執行中;看運作中的 bingx__a4 → 運作中;自動下單頁、單帳戶 → 空(照整機)",
+      word(r, "po", "binance__a3") === TR_ACCT_STATE_KEY_HERE.auto && word(r, "po", "bingx__a4") === TR_ACCT_STATE_KEY_HERE.run && word(r, "tr", "binance__a3") === "" && word(SINGLE_TW, "po", null) === "",
+      [word(r, "po", "binance__a3"), word(r, "po", "bingx__a4")]); }
   // 呼叫點接線:策略組合那一串改看 trPoVenue／trPoUnit／trPoEquity,不再直接讀 trVenueId／trUnit／trEquity
   const psrc = fs.readFileSync(path.join(R, "portfolio.js"), "utf8");
   const PO_FNS = [[src, "psAmountRows"], [src, "psRow"], [src, "trPaperTw"], [src, "trAmountTable"], [psrc, "spOffNote"], [psrc, "poAdd"], [psrc, "mgTableCcys"], [psrc, "mgFundDefault"], [psrc, "mgSuggestTable"]];
@@ -825,10 +870,14 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
   && /const amr = e\.type === "accounts_runtime_missing" \? \(e\.payload && P1_AMR_REASONS\.indexOf\(e\.payload\.reason\) >= 0 \? e\.payload\.reason : "unset"\) : null;/.test(main)
   && /: amr && tmLabels\["ev_accounts_runtime_missing_" \+ amr \+ "_n"\] \? tmLabels\["ev_accounts_runtime_missing_" \+ amr \+ "_n"\]\n/.test(main) && /const P1_AMR_REASONS = \["runtime", "unset", "venue"\];/.test(main));
 { const TR_AMR_NOTE = (0, eval)("(" + /const TR_AMR_NOTE = (\{[^}]*\});/.exec(src)[1] + ")");
-  const f = new Function("t", "out", "d", "type", "TR_AMR_NOTE", /\n  if \(type === "accounts_runtime_missing"\) return out\([^\n]*\n/.exec(cutF(src, "trEventText"))[0]);
-  ok("事件列:accounts_runtime_missing 標題同通知、說明照 reason(認不得照 unset);列為 P1",
+  const TR_AMR_NOTE_C = (0, eval)("(" + /const TR_AMR_NOTE_C = (\{[^}]*\});/.exec(src)[1] + ")");
+  const f0 = new Function("t", "out", "d", "type", "TR_AMR_NOTE", "TR_AMR_NOTE_C", "TR", /\n  if \(type === "accounts_runtime_missing"\) \{[^\n]*\n/.exec(cutF(src, "trEventText"))[0]);
+  const f = (tt, out, d, type, N, env) => f0(tt, out, d, type, N, TR_AMR_NOTE_C, { env: env || "local" });
+  ok("事件列:accounts_runtime_missing 標題同通知、說明照 reason(認不得照 unset);列為 P1;雲端視角用雲端那一組(程式稽核 r3 P3)",
     f(globalThis.t, (h, n) => h + "|" + n, { reason: "venue" }, "accounts_runtime_missing", TR_AMR_NOTE) === "macct.amr.title|macct.amr.venue"
     && f(globalThis.t, (h, n) => h + "|" + n, { reason: "zzz" }, "accounts_runtime_missing", TR_AMR_NOTE) === "macct.amr.title|macct.amr.unset"
+    && f(globalThis.t, (h, n) => h + "|" + n, { reason: "venue" }, "accounts_runtime_missing", TR_AMR_NOTE, "cloud") === "macct.amr.title|macct.amr.venueC"
+    && f(globalThis.t, (h, n) => h + "|" + n, { reason: "zzz" }, "accounts_runtime_missing", TR_AMR_NOTE, "cloud") === "macct.amr.title|macct.amr.unsetC"
     && /"reconciler_hang_halted", "accounts_runtime_missing"\];\nconst TR_AMR_NOTE = /.test(src)); }
 
 // ── 字串兩語都有 ──

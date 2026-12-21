@@ -15803,6 +15803,16 @@ msgstr "Your other accounts may not trade, and their exits and stops may not run
 msgid "macct.amr.venue"
 msgstr "Some accounts can’t run on this computer. They aren’t trading, and their exits and stops won’t run. Disconnect them in Settings."
 
+# 雲端視角的 accounts_runtime_missing 說明(程式稽核 r3 P3;出口照 canon notifications 與 api notify:runtime／venue 只能找我們,unset 先更新雲端主機)
+msgid "macct.amr.runtimeC"
+msgstr "Your other accounts aren’t trading, and their exits and stops won’t run. Contact us to fix it."
+
+msgid "macct.amr.unsetC"
+msgstr "Your other accounts may not trade, and their exits and stops may not run. Update the cloud machine, and contact us if it keeps happening."
+
+msgid "macct.amr.venueC"
+msgstr "Some accounts can’t run on the cloud machine. They aren’t trading, and their exits and stops won’t run. Contact us to fix it."
+
 # 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
 msgid "ctp.multiAcctUnread"
 msgstr "The account list hasn’t loaded yet, so CTPro can’t be chosen."
@@ -15825,6 +15835,17 @@ msgstr "Trading stopped, and not because you paused it · last ran {t}. Press St
 
 msgid "macct.diedNoT"
 msgstr "Trading stopped, and not because you paused it. Press Start This Account to resume."
+
+# 整機暫停、只有部分帳戶的 HALT 連平倉停損都停(holds_all)時取代 tr.head.pausedKeep(設計稽核 r3 R1)
+msgid "macct.head.pausedSome"
+msgstr "Paused · No new positions; “{name}” isn’t running exits or stops either"
+
+msgid "macct.head.pausedSomeN"
+msgstr "Paused · No new positions; {n} accounts aren’t running exits or stops either"
+
+# 整機啟動框「怎麼下」:混了台灣期貨券商、下單方式又不是市價時分開講(設計稽核 r3 §3;{how} 是 tr.opt.catchHow.*)
+msgid "macct.catchDescMix"
+msgstr "Catches up to the current signal now: {tw} with market orders, other accounts with {how}. You may join mid-trade."
 
 msgid "macct.allocPending"
 msgstr "“{name}” is still applying its amounts. Save once that’s done."
@@ -15854,7 +15875,7 @@ msgid "macct.rej.restartC"
 msgstr "The cloud machine restarted and hasn’t resumed. Press “{btn}” first."
 
 msgid "macct.rej.oneC"
-msgstr "The cloud machine already has a {venue} account, and it can hold only one."
+msgstr "The cloud machine already has an account on {venue}, and it can hold only one."
 
 msgid "macct.rej.osC"
 msgstr "{venue} can’t run on the cloud machine’s operating system."
@@ -15972,7 +15993,7 @@ msgstr "Blave restarted and hasn’t resumed. Press “{btn}” first."
 
 # 多帳戶 F 第二刀:ONE_PER_MACHINE;草稿待設計師定稿
 msgid "macct.rej.one"
-msgstr "This computer already has a {venue} account, and it can hold only one."
+msgstr "This computer already has an account on {venue}, and it can hold only one."
 
 # 多帳戶 F 第二刀:OS_UNSUPPORTED;草稿待設計師定稿
 msgid "macct.rej.os"

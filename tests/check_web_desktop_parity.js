@@ -224,6 +224,7 @@ for (const lang of ["zh", "en"]) {
 // 電腦版那一行說明(tr.stopLine)與小卡五條是本機環境的話(電腦睡眠就停…),網頁在雲端講的是主機停機,內容依環境、不比
 const START_PAIRS = { "tr.start": "workspace_pf_start", "tr.opt.legend": "workspace_pf_start_group", "tr.opt.catch": "workspace_pf_opt_catch", "tr.opt.wait": "workspace_pf_opt_wait",
   "tr.opt.catchDesc": "workspace_pf_opt_catch_paper", "tr.opt.waitDesc": "workspace_pf_opt_wait_paper",
+  "macct.catchDescMix": "workspace_acct_catch_desc_mix",   // 設計稽核 r3 §3:整機框混了台灣期貨券商、下單方式不是市價(網頁同輪加同一句,msgid 照這個)
   "tr.opt.catchHow.market": "workspace_pf_catch_how_market", "tr.opt.catchHow.twap": "workspace_pf_catch_how_twap", "tr.opt.catchHow.chase": "workspace_pf_catch_how_chase", "tr.opt.catchHow.custom": "workspace_pf_catch_how_custom",
   "tr.keep.own": "workspace_pf_keep_own", "tr.keep.ownFirst": "workspace_pf_keep_own_first", "tr.keep.ownBuilt": "workspace_pf_keep_own_built", "tr.startWait": "workspace_pf_start_wait", "tr.startCatchUp": "workspace_pf_start_catch_up", "cf.more": "workspace_pf_more",
   "tr.deferTxfCancel": "workspace_pf_defer_txf_cancel",   // 稽核 0153 Y2:延後的台指期平倉會被啟動取消(zh 是 Wei 核准原文)
@@ -1202,8 +1203,13 @@ for (const lang of ["zh", "en"]) {
   const dGate = /if \(ubRun\) b\.disabled = true;/.test(tradeSrc) && /b\.title = zv\.off \? "" : ubRun \? t\("tr\.ub\.runLine"\)/.test(tradeSrc);
   const dNoRel = !/tr-go-rel|trPaintGoRel|trAskRelease/.test(tradeSrc) && !/"tr\.release"/.test(tradeSrc);
   const wFn = /function pfUbGateExec\(node\) \{[\s\S]*?\n        \}/.exec(web);
-  const wGate = !!wFn && /const gated = \[I18N\.pfStart\];/.test(wFn[0]) && /b\.disabled = true;\s*b\.title = I18N\.ubRunLine;/.test(wFn[0]) &&
-    /if \(ctrl && pfUbClosing\(\)\) pfUbGateExec\(ctrl\);/.test(web);
+  const wFnNow = /function pfUbGateNow\(\) \{[\s\S]*?\n        \}/.exec(web);
+  const wGate = !!wFn && /const gated = \[I18N\.pfStart, I18N\.pfAcctStart\];/.test(wFn[0]) && /b\.disabled = true;\s*b\.title = I18N\.ubRunLine;/.test(wFn[0]) &&
+    /if \(ctrl && pfUbGateNow\(\)\) pfUbGateExec\(ctrl\);/.test(web);
+  // 多帳戶看著一個帳戶(程式稽核 r3 R1;網頁 G3):只擋正在解除的那一個——這邊送的、或它自己的 unbind_after_close 沒停住;全部帳戶與單帳戶照整機
+  const wAcct = !!wFnNow && /if \(!id\) return pfUbClosing\(\);/.test(wFnNow[0]) && /return \(!!ubReq && pfUbAcctId === id\) \|\| \(!!u && u\.held !== true\);/.test(wFnNow[0]);
+  const dAcct = /TR\.ub\.state === "run" && TR\.ub\.id === a\.id\) \|\| \(!!u && typeof u === "object" && u\.held !== true\)/.test(tradeSrc) && /act === "start" && trUbGateAcct\(a\)/.test(tradeSrc);
+  ok("平倉後解除進行中、看著一個帳戶:兩邊都只擋正在解除的那一個帳戶的〔啟動這個帳戶〕(網頁 pfUbGateNow ↔ 電腦版 trUbGateAcct)", wAcct && dAcct, "網頁 " + wAcct + " / 電腦版 " + dAcct);
   const wNoRel = !/I18N\.pfRelease\b/.test(web);
   ok("平倉後解除進行中:兩邊頁首〔啟動下單〕都停用、原因 runLine;兩邊都沒有〔解除暫停〕", dGate && wGate && dNoRel && wNoRel,
     "電腦版停用 " + dGate + "、沒有解除暫停 " + dNoRel + " / 網頁停用 " + wGate + "、沒有解除暫停 " + wNoRel);
@@ -1652,7 +1658,7 @@ for (const lang of ["zh", "en"]) {
     "en:macct.rej.notMulti": [["This machine", "This computer", PC], [" Refresh the page.", "", POLL]],
     "en:macct.rej.halted": [["The whole machine", "This whole computer", PC]],
     "en:macct.rej.restart": [["The machine", "Blave", "本機視角:重開的是 Blave(電腦版)"]],
-    "en:macct.rej.one": [["This machine", "This computer", PC]],
+    "en:macct.rej.one": [["This machine already has a {venue} account", "This computer already has an account on {venue}", PC + ";en 冠詞(設計稽核 r3 R3,「a OKX」;網頁同句是舊帳)"]],
     "en:macct.rej.os": [["this machine's", "this computer's", PC]],
     "en:macct.rej.mismatch": [["Refresh the page and try again", "Try again in a few seconds", POLL]],
     "en:macct.rej.updateApp": [["This page is out of date. Refresh and try again.", "This version of Blave is out of date. Update and try again.", "要更新的是 Blave app,網頁是重新整理頁面"]],
@@ -1671,7 +1677,7 @@ for (const lang of ["zh", "en"]) {
     "en:macct.rej.notMultiC": [["This machine", "The cloud machine", CL], [" Refresh the page.", "", POLL]],
     "en:macct.rej.haltedC": [["The whole machine", "The whole cloud machine", CL]],
     "en:macct.rej.restartC": [["The machine", "The cloud machine", CL]],
-    "en:macct.rej.oneC": [["This machine", "The cloud machine", CL]],
+    "en:macct.rej.oneC": [["This machine already has a {venue} account", "The cloud machine already has an account on {venue}", CL + ";en 冠詞(設計稽核 r3 R3)"]],
     "en:macct.rej.osC": [["this machine's", "the cloud machine's", CL]],
     "zh:macct.ubX0": [["會從主機移除", "會被移除", X0]],
     "en:macct.ubX0": [["is removed from the machine", "will be removed", X0]],
@@ -1712,8 +1718,12 @@ for (const lang of ["zh", "en"]) {
   // 雲端視角走得到、又沒換成雲端句的碼(落回本機那張表):句子裡不准有這台電腦／Blave 重開(N5)
   const cloudFallback = Object.keys(dKeyMap).filter((c) => !Object.prototype.hasOwnProperty.call(dKeyMapC, c) && !["INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED"].includes(c));
   cloudFallback.forEach((c) => ["zh", "en"].forEach((l) => { const v = DP[l][dKeyMap[c]] || ""; if (/電腦|computer|Blave 重開|Blave restarted/i.test(v)) bad.push("雲端落回本機句 " + c + " " + l + " 講這台電腦:" + v); }));
-  ["zh", "en"].forEach((l) => Object.values(dKeyMapC).concat(["macct.dupNameC", "macct.ubX0"]).forEach((d) => { if (/電腦|computer/i.test(DP[l][d] || "")) bad.push("雲端句 " + l + " " + d + " 講這台電腦"); }));
+  ["zh", "en"].forEach((l) => Object.values(dKeyMapC).concat(["macct.dupNameC", "macct.ubX0"], Object.values(keyMapOf("TR_AMR_NOTE_C"))).forEach((d) => { if (/電腦|computer/i.test(DP[l][d] || "")) bad.push("雲端句 " + l + " " + d + " 講這台電腦"); }));
   if (!/TR\.env === "cloud" \? "macct\.dupNameC" : "macct\.dupName"/.test(deskSrc)) bad.push("改名撞名沒照視角挑 dupNameC／dupName");
+  // 帳戶事件說明句(accounts_runtime_missing;程式稽核 r3 P3):雲端那一組每個 reason 都有、照視角挑
+  const amr = keyMapOf("TR_AMR_NOTE"), amrC = keyMapOf("TR_AMR_NOTE_C");
+  if (JSON.stringify(Object.keys(amr).sort()) !== JSON.stringify(Object.keys(amrC).sort()) || !Object.keys(amrC).length) bad.push("TR_AMR_NOTE_C 跟 TR_AMR_NOTE 的 reason 不同:" + JSON.stringify([Object.keys(amr), Object.keys(amrC)]));
+  if (!/const M = TR\.env === "cloud" \? TR_AMR_NOTE_C : TR_AMR_NOTE;/.test(deskSrc)) bad.push("帳戶事件說明句沒照視角挑 TR_AMR_NOTE_C");
   // 繞過兩張表、直接寫本機句的地方(雲端視角也會走到):一律照視角挑(例:帳戶不在了那句 macct.rej.gone／goneC)
   const direct = deskSrc.match(/t\("macct\.rej\.(?:unavailable|gone|notMulti|halted|restart|one|os)"/g); if (direct) bad.push("直接寫本機句、沒照視角挑:" + direct.join(","));
   if (!/TR\.env === "cloud" && Object\.prototype\.hasOwnProperty\.call\(TR_ACCT_REFUSE_KEY_C, rf\.code\) \? TR_ACCT_REFUSE_KEY_C\[rf\.code\] : TR_ACCT_REFUSE_KEY\[rf\.code\]/.test(deskSrc)) bad.push("拒收句沒照視角挑 TR_ACCT_REFUSE_KEY_C");
