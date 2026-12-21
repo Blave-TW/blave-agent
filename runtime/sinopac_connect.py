@@ -203,7 +203,7 @@ def store_cert(pfx, b, local, push=None, account=None):
         push()
     try:
         meta, pw = open_pfx(pfx, b)
-        sinopac_service.store(dict(b, ca_password=pw), pfx, local=local, workspace=WORKSPACE, account=account)
+        bound = sinopac_service.store(dict(b, ca_password=pw), pfx, local=local, workspace=WORKSPACE, account=account)
     except Exception as e:
         _update("cert", status="failed", error=cc._code(e, "IMPORT_FAILED"),
                 not_after=getattr(e, "not_after", None))
@@ -212,7 +212,10 @@ def store_cert(pfx, b, local, push=None, account=None):
         _update(sec, reset=True, status="idle")
     _update("cert", reset=True, status="ok", error=None, not_after=meta["not_after"],
             ca_password_asked=bool(b["ca_password"]))
-    return {"cert": {"not_after": meta["not_after"]}}
+    out = {"cert": {"not_after": meta["not_after"]}}
+    if local and account is not None and isinstance(bound, dict) and bound.get("account"):
+        out["account"] = bound["account"]   # the desktop's ack: the id the bind gave it ("new": the added 永豐's)
+    return out
 
 
 # ── children that log in ─────────────────────────────────────────────────────

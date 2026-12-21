@@ -113,13 +113,20 @@ RUNTIME_VERSION = atomic_file.read_version(os.path.join(os.path.dirname(os.path.
 
 # The runtime half of the accounts handshake (spec multi-account-per-host v3 §4.2, §13): the web bridge
 # writes it at start, naming this runtime's version; manager/start_reconciler.sh runs one reconciler per
-# account only while it names the runtime in <base>/current. Linux cloud only: the desktop and Windows
-# keep one reconciler (§4.2 M9).
+# account only while it names the runtime in <base>/current. The Linux cloud, and the desktop whose daemon
+# runs one reconciler per account with its handshake holding (local_daemon writes it, spec
+# desktop-multi-account §4.3); a Windows cloud machine keeps one reconciler (§4.2 M9).
 RUNTIME_CAPS_PATH = os.path.join(WORKSPACE_STATE, "runtime_caps.json")
 
 
 def _accounts_platform():
-    return sys.platform.startswith("linux") and os.environ.get("BLAVE_AGENT_LOCAL") != "1"
+    if os.environ.get("BLAVE_AGENT_LOCAL") == "1":
+        # the daemon's own answer (local_daemon.AccountSupervisors.takes_accounts), read through the host it
+        # registered — this module never imports command_listener
+        import reconciler_presence
+        takes = getattr(reconciler_presence.LOCAL_HOST, "takes_accounts", None)
+        return bool(callable(takes) and takes())
+    return sys.platform.startswith("linux")
 
 
 def write_runtime_caps(accounts):
@@ -1526,6 +1533,34 @@ def _reconciler_absent():
         pids=lambda: reconciler_presence.unsupervised_reconciler_pids(all_=True))
 
 
+def _tw_accounts_view():
+    """(host, [account]) on a desktop running several exchange accounts with any 台指期 account among them: those
+    accounts' own reconcilers answer the contract questions below (spec desktop-multi-account §4.2), not the legacy
+    one's. None otherwise — the cloud and a one-account machine keep the legacy view, unchanged."""
+    import reconciler_presence
+    host = reconciler_presence.local_accounts_host()
+    accts = host.tw_accounts() if host is not None else None
+    return (host, accts) if accts else None
+
+
+def _account_caps(host, account, cap, on_disk, unknown):
+    """One account's answer, by the rule the three questions share: its running reconciler's caps (fresh heartbeat,
+    no newer stop mark), else — provably no process for it — the lib on disk; anything else `unknown`."""
+    import reconciler_presence
+    hb_path, last_path, _state = host.account_files(account)
+    hb = _mtime(hb_path)
+    stopped = (_mtime(os.path.join(WORKSPACE_STATE, reconciler_presence_stop_mark())) or 0) >= (hb or 0) > 0
+    if _fresh(hb) and not stopped:
+        last = _read_json(last_path)
+        caps = last.get("caps") if isinstance(last, dict) else None
+        return isinstance(caps, list) and cap in caps
+    try:
+        absent = reconciler_presence.account_absent(host, account)
+    except Exception:
+        return unknown
+    return on_disk() if absent else unknown
+
+
 def can_switch_contract(hb=None, last=None):
     """Whether a contract switch may be saved now. An old reconciler ignores
     portfolio_config["contracts"] and trades the saved lots on the strategy's
@@ -1536,7 +1571,11 @@ def can_switch_contract(hb=None, last=None):
     start loads it, and that start is gated on it again
     (command_listener._contracts_start_block). A stale heartbeat with a process
     that may still be there (stuck in a broker call, back from sleep, an old one
-    waiting on a deferred restart) is fail-closed."""
+    waiting on a deferred restart) is fail-closed.
+    Desktop with several accounts: every 台指期 account's own reconciler must say yes."""
+    tw = _tw_accounts_view()
+    if tw is not None:
+        return all(_account_caps(tw[0], a, "contract_override", _ws_lib_contract_override, False) for a in tw[1])
     fresh, caps = _reconciler_view(hb, last)
     if fresh:
         return caps
@@ -1592,7 +1631,11 @@ def can_hold_rollover_in_halt(hb=None, last=None):
     rollover while halted — older code would send the old contract's close
     (reduces pass HALT) and deny the new one's entry. Same evidence rule as
     can_switch_contract: a running reconciler's caps, else (provably no
-    process) the lib on disk."""
+    process) the lib on disk. Desktop with several accounts: every 台指期 account's own reconciler."""
+    tw = _tw_accounts_view()
+    if tw is not None:
+        return all(_account_caps(tw[0], a, "rollover_halt_freeze", _ws_lib_rollover_halt_freeze, False)
+                   for a in tw[1])
     fresh, _ = _reconciler_view(hb, last)
     if last is None:
         last = _read_json(os.path.join(WORKSPACE, "manager", "last_reconcile.json"))
@@ -2005,7 +2048,13 @@ def identity_hash(uid, key):
 
 def _account_halt(account_id, freeze):
     """One account's own pause (state/accounts/<id>/HALT). `freeze` = the machine's halt_freezes(): one
-    lib runs every account."""
+    lib runs every account. On a desktop running several, that account's own reconciler answers (spec
+    desktop-multi-account §4.2: per account; the top level stays the legacy one's)."""
+    import reconciler_presence
+    host = reconciler_presence.local_accounts_host()
+    if host is not None:
+        freeze = _account_caps(host, account_id, "halt_freeze", lambda: _ws_lib_halt_freeze(), None)
+        freeze = True if freeze is None else freeze   # unknown = True, as halt_freezes()
     path = os.path.join(WORKSPACE_STATE, "accounts", account_id, "HALT")
     if not os.path.exists(path):
         return {"halted": False, "freeze": freeze}

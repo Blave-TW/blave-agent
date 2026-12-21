@@ -233,7 +233,7 @@ class _FlatProc:
 def _flatten_child():
     _flat.clear()
     real, kick = cl.subprocess.Popen, cl._kick_when_flatten_exits
-    cl.subprocess.Popen, cl._kick_when_flatten_exits = _FlatProc, lambda proc: None
+    cl.subprocess.Popen, cl._kick_when_flatten_exits = _FlatProc, lambda proc, account=None: None
     try:
         out = cl._launch_flatten("")
     finally:
@@ -452,7 +452,8 @@ capl.IS_WINDOWS = False
 check("9 不是 Windows → NOT_WINDOWS", code_of(lambda: capl.local_dispatch({"op": "setup"}, None)) == "NOT_WINDOWS")
 capl.IS_WINDOWS = True
 check("9 command_listener 有 capital_local handler、本機群益綁定走 bind gate", "capital_local" in cl.HANDLERS
-      and 'elif vid == "CAPITAL":\n                # same reason as 統一' in open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read())
+      and 'elif vid == "CAPITAL":\n            # same reason as 統一' in open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read()
+      and "    if _local_mode():\n        _local_key_gates(writing, env)\n" in open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read())
 
 # 10. setup: SKCOM per-user, only the pinned files, every one compared with its pin
 import hashlib  # noqa: E402

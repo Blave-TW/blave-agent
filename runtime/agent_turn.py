@@ -2375,18 +2375,29 @@ VERSION_NOTE_MAX_EVENTS = 3
 _VERSION_EVENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
-def version_restore_note(since):
-    """逐輪注入:這條對話上一輪之後,用戶在版本選單還原過哪幾支、背景自動回測替哪幾支鑄了新版。agent 的脈絡裡還是舊碼,
-    下一輪若憑記憶整檔寫回,就把還原無聲蓋掉——所以要它先重讀檔案。`since` = 這條對話最後一筆
-    turn 的時間;沒有(新對話)就不注入:它的脈絡裡本來就沒有任何一版的碼。
+# kind:沒有 = 還原(command_listener 的版本選單);"auto_backtest" = 背景自動回測鑄了新版(_auto_bt_settle);
+# 另兩個由 lib/iterate 在 pin 住的場收場時寫:放回用戶規則那版(停止或收場出錯)、放不回去。其他 kind 不講
+VERSION_EVENT_KINDS = (None, "auto_backtest", "iterate_pin_restore", "iterate_pin_missed")
+
+
+def _version_event_lines():
+    try:
+        with open(VERSION_EVENTS_PATH, encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def version_restore_note(since, menu=True):
+    """逐輪注入:這條對話上一輪開始之後,用戶在版本選單還原過哪幾支、背景自動回測替哪幾支鑄了新版、
+    自動迭代收場時把哪幾支放回(或沒能放回)用戶給的規則那版。agent 的脈絡裡還是舊碼,下一輪若憑記憶整檔寫回,
+    就把還原無聲蓋掉——所以要它先重讀檔案。`since` = 這條對話上一輪 user 列的時間(收場寫的事件晚於它、
+    早於 assistant 列);沒有(新對話)就不注入:它的脈絡裡本來就沒有任何一版的碼。
+    先依 kind 過濾再取最後 VERSION_NOTE_MAX_EVENTS 筆。`menu`:這個表面有版本選單(Telegram 沒有)。
     只給約束、不給成品句(見下面「逐輪規則」那條硬規矩)。"""
     if since is None:
         return None
-    try:
-        with open(VERSION_EVENTS_PATH, encoding="utf-8") as f:
-            raw = f.read().splitlines()
-    except OSError:
-        return None
+    raw = _version_event_lines()
     events = []
     for line in raw:
         try:
@@ -2395,22 +2406,46 @@ def version_restore_note(since):
             continue
         if (isinstance(e, dict) and isinstance(e.get("at"), (int, float)) and e["at"] > since
                 and isinstance(e.get("name"), str) and _VERSION_EVENT_NAME_RE.fullmatch(e["name"])
-                and isinstance(e.get("n"), int) and not isinstance(e.get("n"), bool)):
+                and isinstance(e.get("n"), int) and not isinstance(e.get("n"), bool)
+                and e.get("kind") in VERSION_EVENT_KINDS):
             events.append(e)
     if not events:
         return None
     events = events[-VERSION_NOTE_MAX_EVENTS:]
-    # kind "auto_backtest"(command_listener._auto_bt_settle):背景自動回測把改過、沒回測的碼跑完、鑄了 vN;沒有 kind 的是還原
+    restores = [e for e in events if e.get("kind") is None]
     autos = [e for e in events if e.get("kind") == "auto_backtest"]
-    events = [e for e in events if e.get("kind") is None]
+    pinned = [e for e in events if e.get("kind") == "iterate_pin_restore"]
+    missed = [e for e in events if e.get("kind") == "iterate_pin_missed"]
     notes = []
-    if events:
-        notes.append(_restore_note(events))
+    if restores:
+        notes.append(_restore_note(restores))
     if autos:
         notes.append("[系統訊息,不是使用者說的:"
                      + ";".join(f"「{e['name']}」改過、沒回測的程式在背景自動回測通過,成了 v{e['n']}" for e in autos)
                      + "。那一版就是 strategy.py 現在的碼,績效已經更新;不必再為它重跑回測。用戶問起才提是背景自動跑的。]")
+    if pinned:
+        notes.append("[系統訊息,不是使用者說的:一場自動迭代沒有正常收場(按了停止或出錯),收場時把"
+                     + ";".join(_pin_item(e) for e in pinned)
+                     + "。那幾支的 strategy.py 現在就是用戶規則那一版的碼,背景正在用最新資料重跑回測,不會多出新版本;"
+                     "迭代改過的那幾輪都留在版本清單。對這幾支動手前先重讀檔案,不要憑記憶整檔覆寫;不必重跑回測。]")
+    if missed:
+        notes.append("[系統訊息,不是使用者說的:一場自動迭代沒能把"
+                     + ";".join(f"「{e['name']}」放回用戶給的規則 v{e['n']}" for e in missed)
+                     + ",目前版本不是用戶原本規則的那一版。這一輪先跟用戶講一句目前不是他原本規則那版、"
+                     + ("版本選單可以切回那一版" if menu else "他要切回就幫他還原到那一版")
+                     + ",再做他這一輪要的事;對這幾支動手前先重讀檔案。]")
     return "\n".join(notes) or None
+
+
+def _pin_item(e):
+    prev = e.get("prev")
+    item = f"「{e['name']}」放回用戶給的規則 v{e['n']}"
+    if isinstance(prev, int) and not isinstance(prev, bool) and prev != e["n"]:
+        item += f"(收場前停在 v{prev})"
+    if e.get("backed_up") is True:
+        item += (f",放回前沒有回測過的修改另存在 strategies/{e['name']}/versions/pre-restore.py"
+                 "(用戶問起才提)")
+    return item
 
 
 def _restore_note(events):
@@ -2502,12 +2537,30 @@ def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S, 
     return led
 
 
+_ITER_PIN_RE = re.compile(rb"^def pin\(", re.M)
+# 判準 = AGENTS.md › Iteration Brakes 的 pin 那條(括號裡逐條對應;tests/check_iterate_runtime.py 拿兩邊比)。
+# 表單答案:ma、ch 算指標,other(「其他」)不算;Wei 裁 W-1:同時要調就不 pin
+_ITER_PIN_RULE = ("用戶給了規則、指標或資料序列(單純價格或 K 線不算;表單的策略類型答「其他」以外的都算;"
+                  "他同時要你調,「幫我優化」「調好一點」,就不 pin)→ 第一次回測前先 `python3 -m lib.iterate pin <name>`,"
+                  "那一版不論怎麼收場都留作目前版本。")
+
+
+def _iterate_pin_on():
+    """workspace 的 lib/iterate.py 有 pin 才叫模型用(1.1.198 可能比 workspace 先出:舊 lib 收到 pin 只印 usage)。"""
+    try:
+        with open(os.path.join(WORKSPACE, "lib", "iterate.py"), "rb") as f:
+            return bool(_ITER_PIN_RE.search(f.read()))
+    except OSError:
+        return False
+
+
 def _iterate_rule(tier, max_rounds):
+    pin = _ITER_PIN_RULE if _iterate_pin_on() else ""
     if tier == "basic":
         return ("[自動檢查:這一輪是基本額度。新策略或改邏輯的回測跑完後,同一回合照 AGENTS.md › Iteration Brakes 接著跑檢查、"
-                f"採用穩健參數一次;不自己多輪改邏輯。每支策略這一輪最多 {max_rounds} 次改碼回測(lib 會擋)。]")
+                f"採用穩健參數一次;不自己多輪改邏輯。每支策略這一輪最多 {max_rounds} 次改碼回測(lib 會擋)。{pin}]")
     return ("[自動迭代:這一輪是完整額度。新策略或改邏輯的回測跑完後,照 AGENTS.md › Iteration Brakes 自己迭代:"
-            f"連採用參數最多 {max_rounds} 輪、30 分鐘內,每輪看 lib 印的 Iteration 那行決定留或丟,夠好或到上限就收場。]")
+            f"連採用參數最多 {max_rounds} 輪、30 分鐘內,每輪看 lib 印的 Iteration 那行決定留或丟,夠好或到上限就收場。{pin}]")
 
 
 # ── 電腦版首開(spec first-run-one-answer-2026-12-16 §7)────────────────────────────────────────────────
@@ -2584,6 +2637,142 @@ def bt_flag_chunks(turn_id):
             if w in _BT_FLAGS]
 
 
+# 迭代進度(spec canary-1196 §3-A):讀 lib 寫的帳(strategies/<name>/iterate.json 的 open.rounds),不解析 Bash 輸出——
+# 模型常把 Iteration 那行用 tail／grep 濾掉,Codex 的輸出格式也不同。round 是 rounds 的索引(0 = 基準),不帶分母。
+# note 是模型寫的 VERSION_NOTE:api 重組前、電腦版不經 api,這裡先淨化一次
+ITER_ROUND_MAX = 10
+ITER_NOTE_MAX = 60
+ITER_VERDICTS = ("baseline", "kept", "not_better", "not_eligible", "below_floor")
+
+
+def _iter_verdict(k, r):
+    """跟 lib/iterate.after_backtest 印的那行同一個順序。"""
+    if not k:
+        return "baseline"
+    if r.get("kept") is True:
+        return "kept"
+    if r.get("floor") is False:
+        return "below_floor"
+    return "not_better" if r.get("eligible") is True else "not_eligible"
+
+
+def _iter_note(text):
+    if not isinstance(text, str):
+        return ""
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cf")).strip()
+    return text[:ITER_NOTE_MAX]
+
+
+def _iter_load(*parts):
+    try:
+        v = atomic_file.load_json(os.path.join(WORKSPACE, *parts), encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def _iter_names(turn_id):
+    led = _iter_load("state", "iterate", turn_id + ".json")
+    names = led.get("strategies") if led else None
+    return [n for n in names if isinstance(n, str) and _VERSION_EVENT_NAME_RE.fullmatch(n)] if isinstance(names, list) else []
+
+
+def _iter_rounds(st, turn_id):
+    """這一輪那一場的輪:還開著讀 open.rounds;已收(finish 與回測在同一個 Bash、或 close-turn 收掉)讀 last.round_log
+    (lib 收場時留的精簡版;舊 lib 沒有就沒有)。"""
+    op = st.get("open")
+    if isinstance(op, dict) and op.get("turn") == turn_id:
+        return op.get("rounds") if isinstance(op.get("rounds"), list) else None
+    last = st.get("last")
+    if isinstance(last, dict) and last.get("turn") == turn_id and isinstance(last.get("round_log"), list):
+        return last["round_log"]
+    return None
+
+
+def iter_round_chunks(turn_id, seen):
+    """這一輪帳上每支策略的場裡,`seen`(name, round) 沒送過的輪,各一則 iter_round(帶策略名:一輪兩支才分得出)。"""
+    out = []
+    for name in _iter_names(turn_id):
+        rounds = _iter_rounds(_iter_load("strategies", name, "iterate.json") or {}, turn_id)
+        if rounds is None:
+            continue
+        items = None
+        for k, r in enumerate(rounds[:ITER_ROUND_MAX + 1]):
+            if (name, k) in seen or not isinstance(r, dict):
+                continue
+            seen.add((name, k))
+            chunk = {"type": "iter_round", "strategy": name, "round": k, "verdict": _iter_verdict(k, r)}
+            if items is None:
+                items = (_iter_load("strategies", name, "versions", "index.json") or {}).get("items")
+                items = items if isinstance(items, list) else []
+            n = r.get("n")
+            note = next((i.get("note") for i in items if isinstance(i, dict) and i.get("n") == n), None) \
+                if isinstance(n, int) and not isinstance(n, bool) else None
+            note = _iter_note(note)
+            if note:
+                chunk["note"] = note
+            out.append(chunk)
+    return out
+
+
+def iter_done_chunks(turn_id):
+    """close-turn 之後:這一輪收掉的每一場一則 iter_done(留下的版號、停止原因、有帶才送 pinned)。"""
+    out = []
+    for name in _iter_names(turn_id):
+        last = (_iter_load("strategies", name, "iterate.json") or {}).get("last")
+        if not isinstance(last, dict) or last.get("turn") != turn_id or last.get("stop") not in _ITER_STOPS:
+            continue
+        chunk = {"type": "iter_done", "strategy": name, "stop": last["stop"]}
+        cur = (_iter_load("strategies", name, "versions", "index.json") or {}).get("current")
+        if isinstance(cur, int) and not isinstance(cur, bool) and cur > 0:
+            chunk["version"] = cur
+        if isinstance(last.get("pinned"), bool):
+            chunk["pinned"] = int(last["pinned"])
+        out.append(chunk)
+    return out
+
+
+PIN_RERUN_QUEUED = "iterate_pin"   # = command_listener.PIN_RERUN_QUEUED
+
+
+def queue_pin_reruns_from_events(turn_id, started):
+    """close-turn 逾時、失敗或印不出 JSON 時 `restored` 拿不到:lib 放回 round 0 時寫的 iterate_pin_restore 事件
+    (這一輪開始之後、帳上的策略)照樣排重跑。stats.json 還在 = 已經有結果,不排。回傳排進去的名字。"""
+    if not isinstance(started, (int, float)):
+        return []
+    names = set(_iter_names(turn_id))
+    out = []
+    for line in _version_event_lines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(e, dict) and e.get("kind") == "iterate_pin_restore" and e.get("name") in names
+                and isinstance(e.get("at"), (int, float)) and e["at"] >= started
+                and not os.path.exists(os.path.join(WORKSPACE, "strategies", e["name"], "stats.json"))
+                and queue_pin_rerun(e["name"], e.get("n"))):
+            out.append(e["name"])
+    return out
+
+
+def queue_pin_rerun(name, n):
+    """close-turn 說 `name` 的 round 0(v<n>)已放回、沒重跑(停止或收場出錯):寫一份排隊中的 versions/rerun.json,
+    頁面照 canon strategy-versions §5 畫「重跑中」;command_listener(電腦版是 daemon 裡同一份)接手重驗、起背景重跑。
+    只重跑、不再 restore。已有一份在跑或排隊就不動。"""
+    if (not isinstance(name, str) or not _VERSION_EVENT_NAME_RE.fullmatch(name)
+            or isinstance(n, bool) or not isinstance(n, int) or n <= 0):
+        return False
+    vdir = os.path.join(WORKSPACE, "strategies", name, "versions")
+    if not os.path.isdir(vdir):
+        return False
+    doc = _iter_load("strategies", name, "versions", "rerun.json") or {}
+    if doc.get("status") == "running" and not strategy_reporter.rerun_queue_stale(doc):
+        return False
+    with atomic_file.replacing(os.path.join(vdir, "rerun.json"), encoding="utf-8") as f:
+        json.dump({"n": n, "at": int(time.time()), "status": "running", "queued": PIN_RERUN_QUEUED}, f)
+    return True
+
+
 def iterate_turn_end(sink, turn_id, stop, env):
     """回合不論怎麼結束都收場(稽核 M2):這一輪留著沒收的場由 lib 收(放回最好那輪、靜默重跑補成交測試;按了停止照原樣關、不重跑),
     每一場送一則 auto_iter chunk(done 之前):電腦版外殼記 auto_iter_done／auto_iter_rounds,雲端 api 記 metric。
@@ -2595,6 +2784,7 @@ def iterate_turn_end(sink, turn_id, stop, env):
     if isinstance(sink, WebSink):
         for chunk in flagged:
             sink._send(dict(chunk))
+        flagged += sink.iter_progress()   # before close-turn: closing a session drops its rounds
     # 這一輪沒開過任何場(只聊天):close-turn 只會印 [],不起它。它 import pandas,剛裝好的電腦版第一次載入
     # 原生庫卡在 dyld(實測 27–53 秒、CPU 不到 1 秒,推測是 macOS 逐檔掃描),回覆存檔與 done 都排在它後面。帳讀不到照舊交給 lib 收
     try:
@@ -2631,9 +2821,22 @@ def iterate_turn_end(sink, turn_id, stop, env):
         sessions = json.loads(lines[-1]) if lines else []
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         print(f"[agent_turn] iterate close failed: {type(e).__name__}", file=sys.stderr)
+        sessions = None
+    try:   # whatever close-turn printed: a round 0 lib put back is queued from its event too (no-op when already queued)
+        queue_pin_reruns_from_events(turn_id, led.get("started") if isinstance(led, dict) else None)
+    except Exception as e:
+        print(f"[agent_turn] pin rerun from events skipped: {type(e).__name__}", file=sys.stderr)
+    if sessions is None:
         return flagged
     out = list(flagged)
     for x in sessions if isinstance(sessions, list) else []:
+        if not isinstance(x, dict):
+            continue
+        if "restored" in x:   # a pinned session's round 0 put back without a rerun: the rerun is queued here
+            try:
+                queue_pin_rerun(x.get("name"), x.get("restored"))
+            except Exception as e:
+                print(f"[agent_turn] pin rerun not queued: {type(e).__name__}", file=sys.stderr)
         tier, st, n = x.get("tier"), x.get("stop"), x.get("rounds")
         if tier not in ITER_TIERS or st not in _ITER_STOPS or not isinstance(n, int):
             continue
@@ -2642,6 +2845,14 @@ def iterate_turn_end(sink, turn_id, stop, env):
         out.append(chunk)
         if isinstance(sink, WebSink):
             sink._send(dict(chunk))   # _send stamps session_id in place
+    if isinstance(sink, WebSink):
+        out += sink.iter_progress()   # rounds of a session closed with them still unsent (from last.round_log)
+        try:
+            for chunk in iter_done_chunks(turn_id):
+                out.append(chunk)
+                sink._send(dict(chunk))
+        except Exception as e:
+            print(f"[agent_turn] iter_done skipped: {type(e).__name__}", file=sys.stderr)
     return out
 
 # 搬策略動作卡規則(build_prompt 逐輪掛,只在 --handoff-card:外殼畫得出卡、而且會自己搬)。
@@ -3821,6 +4032,8 @@ _STRATEGY_DIR_RE = re.compile(r"(?:^|[\s/'\"=])strategies/([^/\s'\"]+)(?:/|(?=[\
 _TICKER_RE = re.compile(r"^[A-Z0-9._-]{2,20}$")
 # 內容掃描(依優先序)。下單只認**呼叫**:lib/order_*.py 裡也有 get_order／confirm_order／
 # get_contract_rules 這些查詢,光看路徑會謊報「正在下單」。
+_FINISH_CALL_RE = re.compile(r"\b(?:(?:lib\.)?iterate\.)?finish\(\s*['\"]([A-Za-z0-9_-]{1,128})['\"]")
+_FINISH_FROM_RE = re.compile(r"\blib\.iterate\b|\bfrom\s+lib\s+import\b[^\n]*\biterate\b")
 _KIND_SCAN = (
     # 寧可多報「正在下單」,不能漏報:開倉、改槓桿、派單、對帳(會下單並寫帳)都算
     ("order", re.compile(r"\bplace_\w*order\w*\(|\bcancel_\w*order\w*\(|\brun_twap\(|\bclose_position\w*\("
@@ -3834,6 +4047,8 @@ _KIND_SCAN = (
     # 包一層的回測(`python3 tmp/bt.py` 裡 subprocess 跑 strategies/x/strategy.py、python -c／heredoc 同理):
     # 只在 python 在執行東西時才算(_bash_kind 的 pyrun),`cp a/strategy.py b/` 這類檔案操作不是回測
     ("backtest", re.compile(r"strategies/([^/\s'\"]+)/strategy\.py")),
+    # lib.iterate finish(收場):排在 backtest 後,同一段裡先回測再收場時照舊是回測;kind_rank 取 validate 第一次出現的位置,不變
+    ("validate", _FINISH_CALL_RE),
     ("schedule", re.compile(r"register_schedule\(|remove_schedule\(|\bcrontab\b|\bschtasks\b")),
     ("data", re.compile(r"\bfetch_\w+\(|from lib\.data import|\bfrom\s+lib\s+import\b[^\n;]*\bdata\b[\s\S]*?\bdata\.\w+\(")),
     ("account", re.compile(r"lib\.order_|lib/order_|lib\.account_")),
@@ -3843,6 +4058,8 @@ _FIRST_STR_ARG = {
                         r"\(\s*[^'\")]*?['\"]([^'\"]+)['\"]"),
     "data": re.compile(r"\bfetch_\w+\(\s*['\"]([^'\"]+)['\"]"),
 }
+_GUIDE_CALL_RE = re.compile(r"\b(?:write_guide|version_changes)\(\s*['\"]([A-Za-z0-9_-]{1,128})['\"]")
+_STRATEGY_NAME_ARG = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _SSH_OPT_VALUE = set("bcDEeFIiJLlmOopQRSWw")
 _SCRIPT_READ_MAX = 64 * 1024
 _WIN_PATH_RE = re.compile(r"(?:^|[\s'\"])(?:[A-Za-z]:)?[\w.-]+\\[\w.-]")
@@ -4298,6 +4515,8 @@ def _bash_kind(cmd, workspace, trading, remote=False):
             return "scan", obj
         if path in ("lib/walk_forward.py", "lib/validation.py"):
             return "validate", obj
+        if path == "lib/iterate.py" and sargs[:1] == ["finish"]:   # 收場:放回、靜默重跑補成交測試
+            return "validate", _kind_obj(sargs[1]) if len(sargs) > 1 and _STRATEGY_NAME_ARG.fullmatch(sargs[1]) else ""
         if path in ("lib/quality_check.py", "lib/security_check.py", "lib/lint_export.py"):
             return "check", ""
         if ((path in ("lib/capital_worker.py", "lib/president_worker.py") and "--once" in sargs)
@@ -4345,6 +4564,11 @@ def _bash_kind(cmd, workspace, trading, remote=False):
                 mode = env_all.get("BLAVE_MODE") or _mode_in_text(text)
                 return _strategy_run_kind(hit.group(1), mode, trading, remote)
             continue
+        if rx is _FINISH_CALL_RE:
+            hit = rx.search(text) if _FINISH_FROM_RE.search(text) else None
+            if hit:
+                return "validate", _kind_obj(hit.group(1))
+            continue
         if rx.search(text):
             if kind == "data" and inspect_only:
                 return "docs", ""
@@ -4356,6 +4580,10 @@ def _bash_kind(cmd, workspace, trading, remote=False):
             return kind, _kind_obj(obj)
     if inspect_only:
         return "docs", ""
+    # 版本導讀(lib.strategy version_changes／write_guide):改策略的一部分;不放進 _KIND_SCAN,串流時的 kind_rank 不變
+    hit = _GUIDE_CALL_RE.search(text) if pyrun and "lib.strategy" in text else None
+    if hit:
+        return "strategy_write", _kind_obj(hit.group(1))
     # 指令頭:第一個不是 cd／export 這類前置的段落
     # 指令頭是讀(cat／ls／grep／find／awk…),後面卻有寫:重導、`; mv`、`&& cp`、`| xargs sed -i`、`-exec sed -i`。
     # 只看第一段會把寫檔報成「找檔案」,web 結果卡與並行時的電腦版結果卡也跟著不認(_touched_strategies)
@@ -4538,6 +4766,8 @@ class WebSink:
         # (monotonic 的原點沒有定義,不能假設它從 0 開始)。
         self._last_flush = float("-inf")
         self._data_card = None  # 這一輪工具輸出認到的資料權限問題(data_access_hit),回合結束送一張 card
+        self.iter_turn = None   # 這一輪迭代帳的 turn_id(有帳才設):iter_progress 讀它
+        self._iter_seen = set()  # 送過 iter_round 的 (策略名, 輪)
 
     def _send(self, chunk):
         chunk.setdefault("session_id", self.session_id)
@@ -4669,6 +4899,19 @@ class WebSink:
             self._tool_t0[block_id] = (time.monotonic(), name, where, kind)
         self._send(chunk)
 
+    def iter_progress(self):
+        """帳上多出來的輪各送一則 iter_round(Bash、TaskOutput 結果回來後與收尾各查一次)。壞了只記 log。"""
+        if not self.iter_turn:
+            return []
+        try:
+            chunks = iter_round_chunks(self.iter_turn, self._iter_seen)
+        except Exception as e:
+            print(f"[agent_turn] iter_round skipped: {type(e).__name__}", file=sys.stderr)
+            return []
+        for chunk in chunks:
+            self._send(dict(chunk))
+        return chunks
+
     def on_tool_prep(self, name, kind=None, kind_obj=None):
         """模型正在生一個工具呼叫的參數(組報告的 heredoc、大的 Write 要 10–30 秒):狀態列不再停在「正在思考」。
         只送工具名與分類(ToolPrep 邊生邊判);參數本身不外送。"""
@@ -4702,6 +4945,8 @@ class WebSink:
             "ms": max(0, int((time.monotonic() - t0) * 1000)),
             "error": bool(getattr(block, "is_error", False)),
         })
+        if name in SHELL_TOOLS or name == "TaskOutput":   # a Bash moved to the background ends at TaskOutput
+            self.iter_progress()
 
     def on_thinking(self, block):
         # The model's reasoning (SDK ThinkingBlock) — feeds the workspace's
@@ -6318,8 +6563,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         cloud_mcp = "blave" in mounted
         browser_mounted = "blave_browser" in mounted
     web = desktop_web(sink, browser_mounted)
-    try:  # 讀在這一輪的 user 列寫進去之前:「上一輪」是這條對話在這之前的最後一筆
-        version_note = version_restore_note(ss.last_turn_at(session_id))
+    try:  # 讀在這一輪的 user 列寫進去之前:「上一輪」是這條對話在這之前最後一筆 user 列(收場寫的事件落在它與 assistant 列之間)
+        version_note = version_restore_note(ss.last_turn_at(session_id, role="user"), menu=not isinstance(sink, TelegramSink))
     except Exception as e:
         print(f"[agent_turn] version note skipped: {type(e).__name__}", file=sys.stderr)
         version_note = None
@@ -6341,6 +6586,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         try:
             iter_led = write_iterate_ledger(turn_id, iter_tier_now, message, iterate_session_s(sink),
                                             max_rounds=0 if fr else None)
+            if isinstance(sink, WebSink):
+                sink.iter_turn = turn_id
         except OSError as e:   # no ledger = the lib treats the turn as basic (fail-closed)
             print(f"[agent_turn] iterate ledger not written: {type(e).__name__}", file=sys.stderr)
     prompt = build_prompt(summary, recent, message,
