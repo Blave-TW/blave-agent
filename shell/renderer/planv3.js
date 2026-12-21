@@ -11,7 +11,7 @@
    用到 app.js 的 $ / t / LANG / acct / pub / pubLoad / hasToken / cur / RP / confirmBox / delClose / delOkBusy / delCtx / faultCard / sysLz /
    trackFeature / trackEvent / srSay / planDate / planOpen / planSignIn / acctCheck / planPaint / sidePaint / laiOpen / stratSelect /
    planPayUrl / planCryptoUrl / planWebUrl / planHostGo / acctUrl / creditCards,library.js 的 libPlanPaid——都在呼叫時才取。 */
-const P3 = { from: "set", addonFrom: "cloud", qAt: 0, qBusy: false, focusBack: null, tipSeq: 0, resume: null, pollT: null, polling: false, okLabel: null, busy: false, q: null, sel: null, wait: null, cu: null, cuBox: null, unlSaid: false, topSeen: undefined, bal: null, cycle: "annual", addonCycle: "annual" };
+const P3 = { from: "set", addonFrom: "cloud", qAt: 0, qBusy: false, focusBack: null, tipSeq: 0, resume: null, pollT: null, polling: false, okLabel: null, busy: false, q: null, sel: null, wait: null, cu: null, cuBox: null, unlSaid: false, topSeen: undefined, late: null, bal: null, cycle: "annual", addonCycle: "annual" };
 const P3_SAID_KEY = "p3.said";          // 「只講一次」的那幾行:每一格(slot_start)各一次,登入送的 30 一次
 const P3_POLL_MS = 5000;                // bind_result 每分鐘 30 次上限,這裡 12 次
 const P3_WAIT_MS = 30 * 60 * 1000;      // 付款頁效期(BIND_PLAN_OPEN_TTL);過了還沒結果就收掉那一行
@@ -168,7 +168,7 @@ function p3FreeCard(o) {
   return { paper: false, head: o.eligible ? "trial" : "plan", main: o.eligible ? "trial" : "plan", second: o.hasBt ? null : "local" };
 }
 /* 回合結束要講的額度那幾行(第 3、9 步)。s = { ai: account_status.ai_credit, free: 登入送的 30 剩多少, topNew: 這一輪真的自動儲值了 {amount}|null,
-   said: Set, hasCard, blocked: 這一輪被 402 擋了 }。回 [{ id, keys: [[key, vars]], cta?, local? }],id 記進 said */
+   said: Set, blocked: 這一輪被 402 擋了 }。回 [{ id, keys: [[key, vars]], cta?, local? }],id 記進 said */
 function p3TurnLines(s) {
   const out = [], ai = s.ai, said = s.said;
   if (s.blocked) return out;   // 402 那張卡已經講了,不疊
@@ -184,9 +184,8 @@ function p3TurnLines(s) {
     /* 方案戶另寫下一格哪天發(notifications P2):只寫日期、併進第一句(設計稽核 M5——一段最多兩句、不跟「自動儲值 300」並列第二個 300);試用格沒有下一格 */
     // 門檻照 s.low 判,字不寫數字(Wei 11-20)
     const first = ai.kind === "period" && ai.next_grant_at ? ["p3.lowReset", { at: ai.next_grant_at }] : ["p3.low", null];
-    // 自動儲值開著才講門檻與金額:account_status.auto_topup 為 true／false 照它;缺或 null(舊 api、時閘前)退回「有卡就當開著」
-    const auto = s.autoTopup === true || s.autoTopup === false ? s.autoTopup : s.hasCard;
-    out.push({ id: "low:" + ai.slot_start, keys: [first, auto && s.lo && s.amt ? ["p3.low.then", { lo: s.lo, a: s.amt }] : ["p3.low.thenNoCard", null]] });
+    // 自動儲值的門檻與金額只在綁卡前的方案框講(spec auto-topup-reminder E3):開著自動儲值的人也只講從錢包扣
+    out.push({ id: "low:" + ai.slot_start, keys: [first, ["p3.low.thenNoCard", null]] });
   } else if (!ai && typeof s.free === "number" && s.free > 0 && s.free < P3_FREE_LOW_TWD && !said.has("free")) {
     out.push({ id: "free", keys: [["p3.low", null]], cta: true });
   }
@@ -286,7 +285,7 @@ function p3T(key, vars) {
   if (v.at) v.at = p3Md(v.at);   // 日期一律 MM/DD(canon Numbers;設計複稽 N2),zh／en 同一個寫法
   if (v.aty) v.aty = p3Ymd(v.aty);   // 跨年的日期(年繳下次扣款)帶年份
   // 自動儲值那一筆({a} 是刷卡的儲值額):這裡補 {fx},呼叫端(含純邏輯 p3TurnLines 回的 [key, vars])不必帶
-  if (["p3.topupTip", "p3.set.topupTip", "p3.low.then", "p3.topped", "p3.toppedNoCard"].includes(key) && v.fx === undefined) v.fx = fxParen(fxByRate(v.a));
+  if (["p3.topupLine", "p3.set.topupTip", "p3.topped", "p3.toppedNoCard"].includes(key) && v.fx === undefined) v.fx = fxParen(fxByRate(v.a));
   ["lo", "o"].forEach((k) => { if (typeof v[k] === "number") v[k] = fxWallet(v[k]); });
   ["p", "n", "a", "lo", "q", "v", "d", "o", "g"].forEach((k) => { if (typeof v[k] === "number") v[k] = p3Num(v[k]); });
   return t(key, v);
@@ -330,16 +329,14 @@ function p3Price(p, days, year) {
   const hand = p3Hand(p), d = p3El("div", "p3-price");
   d.append(p3El("span", "big num", p3Num(hand || p)), p3El("span", "u", p3T(year ? "p3.a.unitY" : days ? "p3.a.unit" : "p3.a.unitNoNum", { d: days, ccy: hand ? t("lib.currency") : "TWD" }))); return d;
 }
-/* 「AI 超額時自動儲值。」那一句(凡會綁卡的框講一次)。門檻放泡泡:用外殼的 tooltip 配方(.mp-tip 觸發鈕＋相鄰 .tip,hover 與鍵盤 focus 都出、
-   Esc 收,app.js tipEsc)。觸發點自己不能叫 .tip——那是泡泡本體,預設 display:none(設計稽核 M2:整句在每個框都看不見)。數字讀不到就只有那句、沒有泡泡 */
+/* 自動儲值那一句(凡會綁卡的框講一次;spec auto-topup-reminder E5,Wei 12-20):數字讀得到就直接寫門檻與金額、看得到,不放泡泡;
+   讀不到退回「AI 超額時自動儲值。」 */
 // lead = 同一句前面先講的事(試用框的「今天刷 10 TWD 驗證，存進錢包。」),兩句併在同一段(spec A §5-3)
 function p3TopupLine(lead) {
   const ac = (p3Pv() || {}).ai_credit || {}, p = p3El("p", "p3-t");
   if (lead) p.append(lead + (LANG === "zh" ? "" : " "));
-  if (!(ac.auto_topup_min && ac.auto_topup_amount)) { p.append(t("p3.topup")); return p; }
-  const w = p3El("span", "p3-tipw"), b = p3El("button", "mp-tip", t("p3.topup")), tip = p3El("span", "tip", p3T("p3.topupTip", { lo: ac.auto_topup_min, a: ac.auto_topup_amount }));
-  b.type = "button"; tip.id = "p3-tip-" + (++P3.tipSeq); tip.setAttribute("role", "tooltip"); b.setAttribute("aria-describedby", tip.id);
-  w.append(b, tip); p.appendChild(w); return p;
+  p.append(ac.auto_topup_min && ac.auto_topup_amount ? p3T("p3.topupLine", { lo: ac.auto_topup_min, a: ac.auto_topup_amount }) : t("p3.topup"));
+  return p;
 }
 
 /* ── Agent 方案框(資料牆、30 TWD 卡、側欄膠囊、歡迎頁、設定 › 帳號與方案)── */
@@ -834,22 +831,37 @@ async function p3FreeCardPaint(card, where, s) {
 }
 
 /* ── 回合結束:額度快用完、用完改從錢包扣、已自動儲值(第 3、9 步)── */
+// 補讀:計費在回應關閉後才跑、加藍新往返最長約 30 秒,一輪最後那支呼叫觸發的儲值常在 done 之後才記下(spec auto-topup-reminder E6)
+const P3_LATE_MS = 35000;
 async function p3TurnEnd() {
   if (!p3Live() || !hasToken || cur !== "blave") return;
   const here = typeof tabBound === "function" ? tabBound((fn) => fn()) : (fn) => fn();   // 讀完餘額再畫:畫進回合結束的那一條,不是當下看著的那條
+  p3LateArm(here);
   let b = null; try { b = await window.blave.balance(); } catch (_) { b = null; }
   if (!b) return;
   here(() => p3TurnDraw(b));
 }
+/* done 後 P3_LATE_MS 再讀一次,畫回同一條(here)。任一分頁開了下一輪就取消(p3LateCancel,submitMessage 叫):交給那一輪的回合結束讀。
+   同一筆不會講兩次(P3.topSeen)、快用完那行不會出兩次(said) */
+function p3LateArm(here) {
+  p3LateCancel();
+  const tok = P3.late = { t: null };
+  tok.t = setTimeout(async () => {
+    let b = null; try { b = await window.blave.balance(); } catch (_) { b = null; }
+    if (P3.late !== tok) return;
+    P3.late = null;
+    if (b) here(() => p3TurnDraw(b));
+  }, P3_LATE_MS);
+}
+function p3LateCancel() { if (P3.late) clearTimeout(P3.late.t); P3.late = null; }
 function p3TurnDraw(b) {
   const seen = P3.topSeen, top = b.topup;
   // 第一次讀(還不知道這一輪之前是哪一筆):只記下來不講;之後 at 變了、而且是最近 30 分鐘內的,才是這一輪剛發生的
   const topNew = seen !== undefined && top && top.at !== seen && Date.now() - Date.parse(top.at) < 30 * 60 * 1000 ? top : null;
   P3.topSeen = top ? top.at : null; P3.bal = b;
   const ac = (p3Pv() || {}).ai_credit || {};
-  const lines = p3TurnLines({ ai: acct && acct.ai_credit, free: b.free, topNew, said: p3SaidGet(), hasCard: !acctNoCard(acct), autoTopup: acct ? acct.auto_topup : undefined, last4: b.last4,
-    blocked: typeof creditCards !== "undefined" && creditCards.length > 0,
-    low: ac.low_threshold_twd, lo: ac.auto_topup_min || (acct && acct.auto_topup_min), amt: ac.auto_topup_amount || (acct && acct.auto_topup_amount) });
+  const lines = p3TurnLines({ ai: acct && acct.ai_credit, free: b.free, topNew, said: p3SaidGet(), last4: b.last4,
+    blocked: typeof creditCards !== "undefined" && creditCards.length > 0, low: ac.low_threshold_twd });
   lines.forEach((l) => {
     if (l.id) p3SaidAdd(l.id);
     // 埋點(api 登記 JSON 的十個 v3 事件;主行程每安裝 × 值 × UTC 日去重)

@@ -7035,9 +7035,6 @@ msgstr "Your plan is {p}{fx} overdue. Binding the card charges that too."
 msgid "lib.bb.renew"
 msgstr "When your plan renews, this card is charged if your balance is short."
 
-msgid "lib.bb.topup"
-msgstr "Auto top-up turns on when you add a card. Below {lo} USD, your card adds {a} TWD{fx}."
-
 msgid "lib.bb.waiting"
 msgstr "Waiting for Payment…"
 
@@ -13045,8 +13042,9 @@ msgstr "Data Studio Pro"
 msgid "p3.topup"
 msgstr "Auto top-up covers AI use beyond your credit."
 
-msgid "p3.topupTip"
-msgstr "Below {lo} USD, this card adds {a} TWD{fx}."
+# 方案框綁卡前看得到的那一句(spec auto-topup-reminder-2026-12-19 E5):數字讀得到才出,讀不到退回 p3.topup;與網頁 bc_risk_note 逐字相同(tests/check_web_desktop_parity.js)
+msgid "p3.topupLine"
+msgstr "Auto top-up after you add a card: below {lo} USD, your card adds {a} TWD{fx}."
 
 
 
@@ -13308,9 +13306,6 @@ msgstr "Your strategies keep running."
 
 msgid "p3.low"
 msgstr "AI credit is running low."
-
-msgid "p3.low.then"
-msgstr "Once it runs out, your balance pays, and below {lo} USD your card adds {a} TWD{fx}."
 
 msgid "p3.low.thenNoCard"
 msgstr "Once it runs out, your balance pays."
@@ -13833,6 +13828,10 @@ msgstr "Your balance pays for Blave AI and for your plan."
 
 msgid "p3.set.topupTip"
 msgstr "Below {lo} USD, your card on file adds {a} TWD{fx}."
+
+# 「Blave 餘額」列尾端的文字鈕(spec auto-topup-reminder E4):開網站 帳戶 › 方案與付款 卡號那一格;有卡、不是團隊成員才出
+msgid "p3.set.topupWeb"
+msgstr "Manage Auto Top-Up"
 
 msgid "p3.f.trialEnds"
 msgstr "Starting a cloud machine ends the trial."

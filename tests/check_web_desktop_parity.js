@@ -1256,7 +1256,7 @@ for (const lang of ["zh", "en"]) {
 // 網頁 {p} 後面自帶「 TWD」,電腦版 {p} 已含 TWD,比之前把網頁的「{p} TWD」收成「{p}」。列舉:兩邊任一個新鍵沒進配對表或豁免表就紅。
 // 「上一筆付款頁還開著」網頁有自己的 bc_bindbuy_open 就比它,還沒有就比共用的 bc_bind_plan_pending(兩條流程講同一個事實)
 { const BB_PAIRS = { ok: "ok", planBtn: "plan_btn", today: "today", trialRow: "trial", after: "after", trialNote: "trial_note", plain: "plain",
-    needPlan: "need_plan", due: "due", renew: "renew", gone: "gone", owned: "owned", wallet: "wallet", walletNoAmt: "wallet_noamt", trialOn: "trial_on", failed: "failed", open: "open", rate: "rate", topup: "-bc_risk_note",   // topup:網頁重用一般綁卡頁那句(bc_risk_note)
+    needPlan: "need_plan", due: "due", renew: "renew", gone: "gone", owned: "owned", wallet: "wallet", walletNoAmt: "wallet_noamt", trialOn: "trial_on", failed: "failed", open: "open", rate: "rate",   // 自動儲值那句兩邊都刪了(spec auto-topup-reminder F7、E1,Wei 12-21:策略庫不提自動儲值),配對跟著拿掉
     // 0.1.50 一步開通(spec library-free-data-one-step;設計稽核 review-web-one-step-0150):框 ③-D 的列與末句、結果句、名下有主機;訪客鈕;恢復方案;方案扣款還在確認
     planToday: "plan_today", planRenew: "plan_renew", planTail: "plan_tail", planOk: "plan_ok", planPart: "plan_part", planPartNoAmt: "plan_part_noamt", planFail: "plan_fail",
     planFailNoAmt: "plan_fail_noamt", planActive: "plan_active", hasServer: "has_server", loginBuy: "-bc_mp_login_buy", loginUse: "-bc_mp_login_use",
@@ -1408,6 +1408,11 @@ for (const lang of ["zh", "en"]) {
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   ok(`餘額 tooltip p3.set.balTip ${lang} 跟網頁 bc_plan_wallet_fact 逐字一致`, typeof dp["p3.set.balTip"] === "string" && dp["p3.set.balTip"] === wp["bc_plan_wallet_fact"], dp["p3.set.balTip"] + " vs " + wp["bc_plan_wallet_fact"]);
+}
+// 綁卡前的自動儲值句(spec auto-topup-reminder-2026-12-19 F11、E5;parity 規則三):電腦版方案框 p3.topupLine 跟網頁綁卡主鈕上方 bc_risk_note 逐字同(zh／en),任一邊找不到也算紅
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  ok(`綁卡前自動儲值句 p3.topupLine ${lang} 跟網頁 bc_risk_note 逐字一致`, typeof dp["p3.topupLine"] === "string" && dp["p3.topupLine"] === wp["bc_risk_note"], dp["p3.topupLine"] + " vs " + wp["bc_risk_note"]);
 }
 // 0.1.60(稽核 web-0160 列的逐字對照):更新雲端主機直接指令、美股訊號列、現金列、轉出句泡泡、美股狀態詞原因句、已配置徽章、重掃句。
 // mg.applyDiffSet、mg.why.alloc、mg.why.pickTitle 上面的設定與合句段已比過。兩處不是逐字:美股拒絕句電腦版多一個 {more}(網頁一次只拒一支),

@@ -539,7 +539,9 @@ const EVENTS = {
     "wf_po_add",
     // 總覽改版(spec overview-perf-and-flows-2026-12-16 A-7、D-13;renderer/trade.js,api 白名單先上):展開「更多指標」(每趟第一次)、這台電腦未登入按〔登入看績效〕、
     // 上傳關著按〔去設定〕;手動調整出入金存成功的四種(標成出入金、不是出入金、新增、撤銷)、自己展開出入金表、在表上點一列去標出圖上的記號。只帶名字
-    "ov_more_open", "ov_perf_login", "ov_perf_upload", "ov_flow_mark", "ov_flow_none", "ov_flow_add", "ov_flow_undo", "ov_flow_open", "ov_flow_pick"] },
+    "ov_more_open", "ov_perf_login", "ov_perf_upload", "ov_flow_mark", "ov_flow_none", "ov_flow_add", "ov_flow_undo", "ov_flow_open", "ov_flow_pick",
+    // 設定 › 帳號與方案「Blave 餘額」列〔管理自動儲值〕(spec auto-topup-reminder-2026-12-19 E4;renderer/app.js,api 白名單先上):開網站付款方式那一格。只帶名字
+    "acct_topup_web"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

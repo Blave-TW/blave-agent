@@ -320,13 +320,6 @@ function libBbLines(r) {
   if (d) out.push({ key: "lib.bb.trialOn", d });
   return out;
 }
-// 自動儲值那句的兩個數字:取法同網頁,讀 public_tiers 的 trial.auto_topup_min / auto_topup_amount(pub.trial);都是正數才講
-function libBbTopup(tr) {
-  const lo = tr ? tr.auto_topup_min : null, amt = tr ? tr.auto_topup_amount : null, ok = (v) => typeof v === "number" && isFinite(v) && v > 0;
-  // 外語面:門檻是錢包類(÷ 匯率)、儲值額是刷卡那一筆(TWD＋換算括號 {fx});zh 照舊兩個整數
-  const fx = typeof fxOn === "function" && fxOn();
-  return ok(lo) && ok(amt) ? { lo: fx ? fxWallet(lo) : Math.round(lo).toLocaleString("en-US"), a: Math.round(amt).toLocaleString("en-US"), fx: fx ? fxParen(fxByRate(amt)) : "" } : null;
-}
 // api 給台北時間的 ISO:照字面取 MM/DD,不經這台電腦的時區
 function libBbDate(iso) { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(typeof iso === "string" ? iso : ""); return m ? m[1] + "/" + m[2] : null; }
 // 曲線的時間軸:spark 均勻分布在 equity_from–equity_to;同一天只留最後一點(lightweight-charts 要嚴格遞增)
@@ -1375,10 +1368,6 @@ function libPaintCta(s) {
     // 試用沒開成:結果句下一顆〔開通方案〕重開同一個框(同網頁 detail_bb_plan);主鈕已經是開方案框的〔看方案〕就不重複放
     if (bb.kind === "ok" && bb.trialMiss && !(c.state === "noData" && c.why === "no_plan")) box.appendChild(btn("btn-out", t("p3.w.cuPlan"), (b) => libTrialMiss(s, bb, b)));
   }
-  /* 付款頁回來、這次同時綁了卡:自動儲值預設開著,在這裡講一次(詳情頁鈕下不講)。電腦版沒有讀／改自動儲值的端點,
-     用設定頁同一句(plan.topupShort,「可在網頁關閉」);數字讀不到就不出 */
-  const tb = bb && bb.bound ? libBbTopup(typeof pub !== "undefined" && pub ? pub.trial : null) : null;
-  if (tb) { const p = libEl("p", "note", t("plan.topupShort", { a: tb.lo, b: tb.a, fx: tb.fx })); p.id = "lib-cta-topup"; box.appendChild(p); }
   if (c.err) { const e = libEl("p", "err"), m = libEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); e.append(m, libEl("span", "", t("lib.err.noNew"))); box.appendChild(e); }
   // key 被撤(signin):鈕字〔重新登入 Blave〕已經講了,不另寫一句(中欄 480 會把標題區擠壞;設計稽核 v045)
   if (LIB.dlFail && LIB.dlFail.id === s.id && c.state !== "pending" && LIB.dlFail.kind !== "signin") {
@@ -1684,7 +1673,7 @@ async function libBindBuy(s, opener, o) {
   LIB.quoting = s.id; waitBegin("lib", libSync);
   let r = null;
   try { r = await window.blave.libraryBindBuy(s.id, { lang: LANG }); } catch (_) { r = null; }   // 不帶 confirm = 報價,錢不動
-  if (typeof pubLoad === "function") { try { await pubLoad(); } catch (_) { } }   // 自動儲值那句的數字(一小時快取)
+  if (typeof pubLoad === "function") { try { await pubLoad(); } catch (_) { } }   // 方案價的手訂外幣(p3FxHand 讀 pub;一小時快取)
   const q = libBbBox(r ? r.status : 0, r ? r.body : null);
   const tr = o && o.trial, same = !!(o && o.direct) && q.price === o.direct && !q.due && !q.renew;
   // 直接開付款頁:鈕內等待不收,接給 libBindBuyGo(環不斷,字換成「前往付款頁…」;spec guest-paid §3.3 E3)
@@ -1699,11 +1688,10 @@ function libBindBuyBox(s, q, opener) {
   if (q.kind === "owned") { s.purchased = true; LIB.stale = true; libSync(); libRefresh(); return; }
   if (q.kind === "rate" || q.kind === "open") { libBbNote(s.id, q.kind === "rate" ? "lib.bb.rate" : "lib.bb.open"); return; }
   const lede = (key, n, fx) => { const p = libEl("p", "cf-lede"); p.appendChild(libRich(key, { p: libMono(libTwd(n)), fx })); return p; };
-  const extra = document.createDocumentFragment(), tu = libBbTopup(typeof pub !== "undefined" && pub ? pub.trial : null);
+  const extra = document.createDocumentFragment();
   if (q.kind === "plan") {   // 決定 2:沒試用資格又沒方案、這支要資料:不給買,開方案頁
     extra.appendChild(lede("lib.bb.needPlan", q.planMonthly, libFxPlan(q.planMonthly)));
     confirmBox({ title, lines: [], extra, ok: t("lib.bb.planBtn"), opener, onOk: () => { libTrack("plan_lib"); planOpen(); } });
-  } else if ((q.kind === "trial" || q.kind === "plain") && !tu) { libBuyBox(s, "noCard", opener, {}); return;   // 自動儲值的數字讀不到:不在沒講清楚的情況下讓人綁卡,退回舊框(同網頁)
   } else if (q.kind === "trial" || q.kind === "plain") {
     if (q.kind === "trial") {   // 決定 1:這支要資料、現在沒資料權限、有試用資格 → 順便開試用
       const dl = libEl("dl", "cf-rows bb"), row = (k, v, cls, ddCls) => { const r = libEl("div", "cf-row" + (cls ? " " + cls : "")), dt = libEl("dt"), dd = libEl("dd", ddCls || "", v); dt.append(k); r.append(dt, dd); dl.appendChild(r); return dd; };
@@ -1717,8 +1705,6 @@ function libBindBuyBox(s, q, opener) {
     if (q.kind === "trial") extra.appendChild(libEl("p", "", t("lib.bb.trialNote")));
     // 有方案、沒綁卡的人(api 報價的 plan_renews_card):這張卡之後也會被方案續期用到(Wei 11-07)
     if (q.renew) extra.appendChild(libEl("p", "", t("lib.bb.renew")));
-    // 這張卡綁上時自動儲值預設開著:一般綁卡那句(網頁 bc_risk_note,逐字同)。tu 在上面已確定讀得到
-    extra.appendChild(libEl("p", "", t("lib.bb.topup", tu)));
     confirmBox({ title, lines: [], extra, ok: t("lib.bb.ok"), opener, onOk: () => libBindBuyGo(s, q, LIB.bbRestart.has(s.id)) });
   } else { libBuyBox(s, "noCard", opener, {}); return; }   // 報價拿不到(舊 api、網路):照舊叫他去綁卡
   $("del-title").title = $("del-title").textContent;
@@ -1876,7 +1862,7 @@ async function libPlanBuy(s, opener, o) {
   LIB.quoting = s.id; LIB.bbRes.delete(s.id); libSync(); waitBegin("lib", libSync);   // 上一次的結果句 0ms 收掉;鈕本身 200ms 才變
   let r = null;
   try { r = await window.blave.libraryCheckoutQuote(s.id); } catch (_) { r = null; }
-  if (typeof pubLoad === "function") { try { await pubLoad(); } catch (_) { } }   // 框 ③ 自動儲值那句的數字
+  if (typeof pubLoad === "function") { try { await pubLoad(); } catch (_) { } }   // 框 ②／③ 方案那一期的手訂外幣(p3Hand 讀 pub)
   const q = libPqOf(r ? r.status : 0, r ? r.body : null);
   if (o && o.changed && q.kind === "cardplan") q.changed = true;
   if (o && o.direct && q.kind === "planpay" && q.total === o.direct) { LIB.quoting = null; libBindBuyGo(s, q, LIB.bbRestart.has(s.id)); return; }   // 同 libBindBuy:等待接給開付款頁那段
@@ -1891,11 +1877,10 @@ function libPlanNext(s, q, opener) {
   libBbNote(s.id, q.kind === "rate" ? "lib.bb.rate" : "lib.buy.failed");
   const m = libCtaMain(); if (m && libFocusFree()) m.focus();
 }
-/* 框 ③(planpay;A 案之後只剩合計跟鈕上不同、或沒帶 direct 的路徑才出)／框 ②(cardplan)同一個形狀(spec §4):兩列金額＋一句。框 ② 那句前面接「今天從哪扣」;框 ③ 不寫來源(鈕〔綁卡並付〕講了),
-   最後固定加自動儲值那句(設計稽核 web-one-step #1:凡綁卡的框都有,不計入三行)。付費策略標題同購買框,免費的是「開通 Blave Agent 方案」 */
+/* 框 ③(planpay;A 案之後只剩合計跟鈕上不同、或沒帶 direct 的路徑才出)／框 ②(cardplan)同一個形狀(spec §4):兩列金額＋一句。框 ② 那句前面接「今天從哪扣」;框 ③ 不寫來源(鈕〔綁卡並付〕講了)。
+   策略庫不提自動儲值(spec auto-topup-reminder E1,Wei 12-21)。付費策略標題同購買框,免費的是「開通 Blave Agent 方案」 */
 function libPlanBox(s, q, opener) {
-  const pay = q.kind === "planpay", paid = q.price > 0, tu = libBbTopup(typeof pub !== "undefined" && pub ? pub.trial : null);
-  if (pay && !tu) { libTrack("plan_lib"); planOpen(); return; }   // 自動儲值的數字讀不到:不在沒講清楚的情況下讓人綁卡,退回方案頁(同 0.1.49 框 1／2 的退法)
+  const pay = q.kind === "planpay", paid = q.price > 0;
   const n0 = (v) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(v);
   const extra = document.createDocumentFragment(), dl = libEl("dl", "cf-rows bb");
   const row = (k, v, cls) => { const r = libEl("div", "cf-row" + (cls ? " " + cls : "")), dd = libEl("dd", "", v); r.append(libEl("dt", "", k), dd); dl.appendChild(r); return dd; };
@@ -1907,7 +1892,6 @@ function libPlanBox(s, q, opener) {
   extra.appendChild(dl);
   const src = pay ? null : libPbSrc(q);
   extra.appendChild(libEl("p", "", src ? libJoin(t(src.key, { l: src.l || "" }), t("lib.bb.planTail")) :t("lib.bb.planTail")));
-  if (pay) extra.appendChild(libEl("p", "", t("lib.bb.topup", tu)));
   confirmBox({ title: paid ? t("lib.buy.title", { title: s.title }) : t("lib.bb.planTitle"), lines: [], extra, opener,
     ok: t(pay ? "lib.bb.planOk" : "lib.bb.pay", { p: libTwd(q.total) }),
     onOk: pay ? () => libBindBuyGo(s, q, LIB.bbRestart.has(s.id)) : () => libCardGo(s, q) });

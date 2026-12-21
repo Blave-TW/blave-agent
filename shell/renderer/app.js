@@ -4475,6 +4475,7 @@ async function submitMessage(msg, opts) {
   turnViewCloud = !!(viewing && viewing.env === "cloud") || !!(opts && opts.handoff);   // 送上雲端／拉回從本機視角送,一開跑就動那台
   UPD.turnCloud = false; turnSeq++;   // 這一回合碰過雲端沒有,從零開始記(tool chunk 的 where);回合序號 +1(參數掃描的「已送出」只認這一輪)
   running = true; turnSeqMine = turnSeq; turnUiSync(); csLock(true);   // 回合在跑:更新入口是鎖(更新會重開 app)
+  if (typeof p3LateCancel === "function") p3LateCancel();   // 上一輪 done 後的補讀交給這一輪的回合結束讀(renderer/planv3.js)
   chatStick = true;   // 送出新訊息:往上捲著也恢復跟著捲
   // 泡泡留住節點:沒送出去的路(busy / 版本閘 / 暖機中停止 / 引擎起不來)要收回泡泡+還原到輸入框,
   // 不然那句話看起來送了兩次——留著的 ghost 泡泡跟之後真的送出的那則長一模一樣(Wei 實測截圖)
@@ -5551,7 +5552,11 @@ function planPaint() {
     if (hasToken && !teamPay) {
       const n = balNow(), row = el("div", "plan-bal"), val = el("span", "v" + (n ? "" : " na"), n ? n + " " + (typeof fxOn === "function" && fxOn() ? t("lib.currency") : "TWD") : "—");
       if (!n) { val.title = t("plan.balNa"); val.setAttribute("aria-label", t("plan.balNa")); }
-      row.append(typeof p3Live === "function" && p3Live() ? p3BalLabel() : el("span", "l", t("plan.bal")), val); id.append(row);
+      const v3 = typeof p3Live === "function" && p3Live();
+      row.append(v3 ? p3BalLabel() : el("span", "l", t("plan.bal")), val);
+      // 自動儲值的開關只在網站:有卡就給出口(關著的人也要回得去打開;spec auto-topup-reminder E4)
+      if (v3 && acct && !acctNoCard(acct)) { const go = btn("btn-quiet", t("p3.set.topupWeb"), () => { trackFeature("acct_topup_web"); window.blave.openExternal(billWebUrl("#agent-card")); }); go.dataset.k = "acct-topup-web"; row.append(go); }
+      id.append(row);
     }
     // 餘額列正下方:自動儲值短句(錢包的事,餘額列是它最近的家;account_status 沒有自動儲值開關旗標,金額有就出)。沒卡的人不出:沒有卡可刷,綁卡那格的底列會講
     // 改價 v3:本期 AI 額度與超額;自動儲值收進餘額標籤的 tooltip(p3BalLabel)

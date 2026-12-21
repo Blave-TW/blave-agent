@@ -17,7 +17,7 @@ const S = eval(fs.readFileSync(path.join(R, "strings.js"), "utf8") + ";STRINGS")
 
 const W = ["mp.billBal", "p3.set.over"];
 // 門檻在前(錢包類)、刷的那筆在後(刷卡類):不得有「{lo} TWD」「{a} TWD 時」這種門檻寫 TWD
-const WC = ["plan.topupShort", "lib.bb.topup", "p3.topupTip", "p3.set.topupTip", "p3.low.then"];
+const WC = ["plan.topupShort", "p3.topupLine", "p3.set.topupTip"];
 const C = ["env.open.trial", "pv.d.trial.m", "pv.d.trial.mNoNum", "pv.f.out.m", "pv.e.sub.m", "pv.f.running.m", "pv.f.running.trial", "pv.f.running.trialDue",
   "pv.f.running.due", "pv.f.offer.v3", "pv.f.offer.v3NoNum", "pv.f.noTrial.v3", "pv.f.noTrial.v3NoNum", "p3.h.next", "p3.h.nextY", "p3.h.nextNoNum", "p3.w.wallet",
   "p3.err.paidNoServer", "p3.topped", "p3.toppedNoCard", "p3.a.trialSub", "p3.a.verifyLine", "p3.w.trialCardUsed", "p3.w.trialNoElig", "p3.f.trialConvert", "p3.set.firstV",
@@ -87,7 +87,7 @@ ok("換算括號接在 TWD 金額後(週期是片語時不放在週期後面)", 
 ok("zh 不帶 {fx*}／{ccy}／{ph}(zh 畫面不變)", zhLeak.length === 0, zhLeak.join(", "));
 ok("lib.fxNote 拿掉了(錢包付時不刷卡,那句不對)", !("lib.fxNote" in en) && !("lib.fxNote" in zh));
 
-// 帶 {fx*} 的 key:寫死 key 的每一行都要傳 fx(planVars 那包 v／tv 已帶 fx、fxx、fxv;libBbTopup 那包 tu 帶 fx;p3T 自己補自動儲值那幾句;libBbText 一律帶)。
+// 帶 {fx*} 的 key:寫死 key 的每一行都要傳 fx(planVars 那包 v／tv 已帶 fx、fxx、fxv;p3T 自己補自動儲值那幾句;libBbText 一律帶)。
 // planv3.js 純邏輯段只回 [key, vars],換算在畫面那段補(where／付款回程那兩處各有斷言)
 const files = fs.readdirSync(R).filter((f) => /\.js$/.test(f) && f !== "strings.js").map((f) => [f, fs.readFileSync(path.join(R, f), "utf8")]);
 const p3src = fs.readFileSync(path.join(R, "planv3.js"), "utf8"), libsrc = fs.readFileSync(path.join(R, "library.js"), "utf8");
@@ -140,7 +140,9 @@ for (const k of all.filter((x) => x in zh && x in en)) {
 ok("planv3 畫面段替純邏輯回的那幾句補換算:框腳 where、付款回程結果句、方案框鈕上方那句",
   /m\.where\.map\(\(w\) => p3T\(w\.key, Object\.assign\(\{ fx:/.test(p3src) && /const text = \(\) => p3T\(v\.key, Object\.assign\(\{ fx \}, v\.vars\)\)/.test(p3src)
   && /p3T\(ps\[0\], Object\.assign\(\{ p: m\.price, fx: p3FxHand\(m\.price\) \}, ps\[1\]\)\)/.test(p3src));
-ok("libBbTopup 回的那包帶 fx(lib.bb.topup、plan.topupShort 用)", /fx: fx \? fxParen\(fxByRate\(amt\)\) : ""/.test(libsrc) && /t\("plan\.topupShort", \{ a: tb\.lo, b: tb\.a, fx: tb\.fx \}\)/.test(libsrc));
+ok("策略庫不講自動儲值(libBbTopup、lib.bb.topup、plan.topupShort 都不在 library.js);方案框那句 p3.topupLine 由 p3T 補 {fx}、門檻與金額讀 ai_credit",
+  !/libBbTopup|lib\.bb\.topup|plan\.topupShort/.test(libsrc) && autoP3.includes('"p3.topupLine"') && !/"p3\.topupTip"|"p3\.low\.then"/.test(autoP3)
+  && /p3T\("p3\.topupLine", \{ lo: ac\.auto_topup_min, a: ac\.auto_topup_amount \}\)/.test(p3src));
 ok("zh 字串多出來的佔位(en 改寫後沒有的),呼叫行照樣傳", zhMiss.length === 0, zhMiss.join("\n      "));
 console.log(bad ? `\n${bad} 項沒過` : "\nALL PASS");
 process.exit(bad ? 1 : 0);
