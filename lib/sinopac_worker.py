@@ -49,6 +49,10 @@ before it is made, per Taipei calendar day, in state/sinopac_query_count.json an
 `query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
 worker that stamps without reading.
 
+The same login feeds the live tick on a live account (lib/sinopac_quote): one Tick subscription to the TXF
+series month, one kbars call per subscription, both capped per day on disk; the main loop drives it between
+requests (_quote_step) and nothing it raises reaches the account reads or the orders.
+
 A login that never reached an answer (timeout, connection, network down, 503 maintenance, 451 too
 many connections) is tried again for good — spaced (LOGIN_RETRY_S, then LOGIN_RETRY_LONG_S),
 persisted across restarts, 451 waits LOGIN_451_WAIT_S — with a `waiting` snapshot the reconciler
@@ -140,7 +144,7 @@ WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and WORKSPACE not in sys.path:  # imported by a test; a run has the finder
     sys.path.append(WORKSPACE)
 
-from lib import events, guard, president_contracts as contracts, sinopac_vault, tw_clock, venue_traits  # noqa: E402
+from lib import events, guard, president_contracts as contracts, sinopac_quote, sinopac_vault, tw_clock, venue_traits  # noqa: E402
 from lib.winreplace import atomic_replace, load_json, read_retry  # noqa: E402
 
 STATE = os.path.join(WORKSPACE, "state")
@@ -912,6 +916,32 @@ def _drop_snapshot():
         pass
     except OSError as e:
         _log(f"old snapshot not removed ({type(e).__name__})")
+    sinopac_quote.drop()
+
+
+def _quote_start(api, c):
+    """lib/sinopac_quote on this login, live accounts only (a simulation login reads Blave as before). None
+    when it cannot start: the account reads and orders go on, the tick reads Blave."""
+    if not c.get("live"):
+        return None
+    try:
+        import shioaji as sj
+        return sinopac_quote.QuoteFeed(api, lambda code: contract_for(api, code), sj, log=_log,
+                                       sanitize=_sanitize, beat=_beat)
+    except Exception as e:  # noqa: BLE001
+        _log(f"quote feed not started: {_sanitize(e)}")
+        sinopac_quote.failed(f"QUOTE_START:{_sanitize(e)}")
+        return None
+
+
+def _quote_step(feed):
+    """After the requests: a quote failure is the feed's snapshot, never the session's end."""
+    if feed is None:
+        return
+    try:
+        feed.step()
+    except Exception as e:  # noqa: BLE001
+        _log(f"quote step failed: {_sanitize(e)}")
 
 
 # ── orders ───────────────────────────────────────────────────────────────────

@@ -1,0 +1,583 @@
+"""永豐 own-account quote feed (lib/sinopac_quote) without a broker — Shioaji is faked, nothing logs in.
+
+A. Conversion: a trade in a closing minute (13:45, 05:00, 13:30 on the contract's settlement day) folds into
+   the bar ending at the bell, any other minute stays; kbars' END label → START; the same trades read as kbars
+   and as ticks give the same cache rows.
+B. One subscription to the series MONTH contract (never R1), the callback set once; the minute in progress at
+   the subscribe is never built from ticks; one kbars call once that minute has closed (timeout under
+   WORKER_STALE_S); not ok until then, ok after with the kbars rows and the tick rows joined.
+C. Daily caps on disk: kbars and subscribe counts survive a restart (a new feed), stop at the cap, reset on a new
+   Taipei day; a cap reached at the start serves no row before the subscription's first whole minute.
+D. Holes: a trading minute with no trade for SILENT_S is not ok; a subscription that brought trades is
+   re-subscribed (gap refilled by kbars, not ok until then), on a growing spacing; one that never did (a
+   holiday) is not; a dropped tick (queue full) is not ok until kbars refills it; a kbars failure retries
+   inside the cap and past it drops the rows before the gap.
+E. The roll: the next month at 14:30 on settlement day, the old one unsubscribed, no kbars for a gap with no
+   series minute; both months' rows in the snapshot. The closing minute waits CLOSE_GRACE_S. Outside the
+   sessions the snapshot is `paused`. step() never raises (a subscribe that raises is the snapshot's error).
+F. lib/data: 永豐's snapshot file; the cloud gate lets 永豐 and 群益 through and still not 統一; an ok snapshot
+   extends Blave, a not-ok / stale one leaves the Blave series exactly as it was (the tick then waits for its
+   bar), a closed session with a bad feed reads not_ok; a feed starting after Blave's last bar is no_overlap
+   (measured: Blave stopped for three days → no tail).
+G. Worker: the feed starts only on a live login inside _serve (never login(), --once or simulation); a feed
+   whose SDK calls all raise leaves the account snapshots and the loop as they were; an unbind drops the bars.
+R. Runtime: unbinding 永豐 removes the bars snapshot; the Linux cloud live tick env carries BLAVE_TW_BROKER;
+   the frozen list carries lib/sinopac_quote.py.
+
+Mutations (each turns at least one check red): tick_start without the fold; the R1 contract instead of the
+month; kbars right at the subscribe (no KBARS_AFTER_S); ticks of the subscribe minute kept; ok before the
+kbars call; Budget.take never refusing; Budget day ignored; _silent always False; re-subscribe without
+`alive`; overflow ignored; ROLL_LEAD 0; CLOSE_GRACE_S = TICK_GRACE_S; data._tw_feed_broker cloud gate
+without SINOPAC; _quote_start without the live check.
+
+Run: cd blave-agent && .venv/bin/python tests/check_sinopac_quote.py
+"""
+import ast, json, os, sys, tempfile, threading, time, types
+from datetime import datetime, timedelta
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+TMP = tempfile.mkdtemp(prefix="sinopac-quote-")
+os.chdir(TMP)
+os.makedirs("state", exist_ok=True)
+os.environ["BLAVE_AGENT_HOME"] = os.environ["BLAVECLAW_HOME"] = TMP
+
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond or detail is None else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+class _E:
+    def __init__(self, v):
+        self.value = v
+
+
+sj = types.ModuleType("shioaji")
+sj.__version__ = "1.7.11"
+sj.QuoteType = types.SimpleNamespace(Tick=_E("tick"), BidAsk=_E("bidask"))
+sj.QuoteVersion = types.SimpleNamespace(v1=_E("v1"))
+sys.modules["shioaji"] = sj
+
+from lib import sinopac_quote as sq, twf_feed, president_contracts as pc  # noqa: E402
+
+sq.STATE = os.path.join(TMP, "state")
+sq.CALLS_PATH = os.path.join(TMP, "state", "sinopac_quote_calls.json")
+TPE = sq.TAIPEI
+
+
+def at(y, mo, d, h, mi, s=0):
+    return datetime(y, mo, d, h, mi, s, tzinfo=TPE)
+
+
+class Clock:
+    def __init__(self, when):
+        self.t = when.timestamp()
+
+    def now(self):
+        return datetime.fromtimestamp(self.t, TPE)
+
+    def clock(self):
+        return self.t
+
+    def go(self, when):
+        self.t = when.timestamp()
+
+
+class Base:
+    def __init__(self, code):
+        self.code, self.target_code = code, None
+
+
+def kb_of(bars):
+    """[(END label aware, o, h, l, c, v)] → a KBars-shaped object (ts = ns of Taipei wall clock, no tz)."""
+    epoch = datetime(1970, 1, 1)
+    ts = [int((e.replace(tzinfo=None) - epoch).total_seconds() * 1e9) for e, *_ in bars]
+    cols = list(zip(*[b[1:] for b in bars])) if bars else [(), (), (), (), ()]
+    return types.SimpleNamespace(ts=ts, Open=list(cols[0]), High=list(cols[1]), Low=list(cols[2]),
+                                 Close=list(cols[3]), Volume=list(cols[4]))
+
+
+class QApi:
+    def __init__(self, kbars=lambda code, start, end: [], sub_raises=None, kbars_raises=None):
+        self.calls, self.cb, self.kbars_fn = [], None, kbars
+        self.sub_raises, self.kbars_raises = sub_raises, kbars_raises
+
+    def set_on_tick_fop_v1_callback(self, cb, bind=False):
+        self.calls.append("cb")
+        self.cb = cb
+
+    def subscribe(self, c, quote_type=None, version=None):
+        self.calls.append(("sub", c.code, getattr(quote_type, "value", None), getattr(version, "value", None)))
+        if self.sub_raises:
+            raise self.sub_raises
+
+    def unsubscribe(self, c, quote_type=None, version=None):
+        self.calls.append(("unsub", c.code))
+
+    def kbars(self, c, start=None, end=None, timeout=None):
+        self.calls.append(("kbars", c.code, start, end, timeout))
+        if self.kbars_raises:
+            raise self.kbars_raises
+        return kb_of(self.kbars_fn(c.code, start, end))
+
+    def n(self, kind):
+        return sum(1 for x in self.calls if isinstance(x, tuple) and x[0] == kind)
+
+
+def tick(code, wall, px, qty=1, sim=False):
+    return types.SimpleNamespace(code=code, datetime=wall.replace(tzinfo=None), close=str(px), volume=qty,
+                                 simtrade=sim)
+
+
+def fresh():
+    for p in (sq.CALLS_PATH, sq.snapshot_path()):
+        if os.path.exists(p):
+            os.remove(p)
+
+
+def feed_for(api, clk, **kw):
+    return sq.QuoteFeed(api, Base, sj, log=lambda m: None, clock=clk.clock, now=clk.now, **kw)
+
+
+def snap():
+    return twf_feed.read_json(sq.snapshot_path()) or {}
+
+
+def labels(s):
+    return [datetime.fromtimestamp(r[0], TPE).strftime("%m-%d %H:%M") for r in s.get("rows", [])]
+
+
+def row_at(s, label):
+    for r in s.get("rows", []):
+        if datetime.fromtimestamp(r[0], TPE).strftime("%m-%d %H:%M") == label:
+            return r
+    return None
+
+
+def write_now(feed, clk):
+    feed.written_at = 0.0
+    feed.step()
+    return snap()
+
+
+# ── A. conversion ────────────────────────────────────────────────────────────
+SETTLE = pc.settlement_at(2027, 1).date()   # 2027-01-20, TXFA7's own
+check(sq.tick_start(at(2026, 12, 22, 13, 45, 0), SETTLE) == at(2026, 12, 22, 13, 44)
+      and sq.tick_start(at(2026, 12, 23, 5, 0, 30), SETTLE) == at(2026, 12, 23, 4, 59)
+      and sq.tick_start(at(2027, 1, 20, 13, 30, 0), SETTLE) == at(2027, 1, 20, 13, 29)
+      and sq.tick_start(at(2027, 1, 21, 13, 30, 0), SETTLE) == at(2027, 1, 21, 13, 30)
+      and sq.tick_start(at(2026, 12, 22, 10, 7, 59), SETTLE) == at(2026, 12, 22, 10, 7),
+      "closing-minute trades (13:45, 05:00, 13:30 on the contract's settlement day) fold into the bar ending "
+      "at the bell; any other minute stays")
+items = sq.kbars_items(kb_of([(at(2026, 12, 22, 8, 46), 1, 2, 0.5, 1.5, 7)]))
+check(items and items[0][0] == at(2026, 12, 22, 8, 45) and items[0][5] == 7,
+      "kbars ts (END label, Taipei wall clock ns) → the START minute 08:45 of the 08:46 bar", items)
+
+# the same trades as kbars (END labels, the closing print in the 13:45 bar) and as ticks → the same rows
+trades = [(at(2026, 12, 22, 13, 43, 10), 100, 2), (at(2026, 12, 22, 13, 43, 50), 103, 1),
+          (at(2026, 12, 22, 13, 44, 20), 101, 3), (at(2026, 12, 22, 13, 45, 0), 99, 5)]
+book = {}
+for wall, px, q in trades:
+    s0 = sq.tick_start(wall, SETTLE)
+    b = book.get(s0)
+    book[s0] = [px, px, px, px, q] if b is None else [b[0], max(b[1], px), min(b[2], px), px, b[4] + q]
+tick_rows = twf_feed.cache_rows([(k,) + tuple(v) for k, v in book.items()], "TXFA7", at(2026, 12, 22, 14, 0), 1)
+kb_rows = twf_feed.cache_rows(sq.kbars_items(kb_of([(at(2026, 12, 22, 13, 44), 100, 103, 100, 103, 3),
+                                                    (at(2026, 12, 22, 13, 45), 101, 101, 99, 99, 8)])),
+                              "TXFA7", at(2026, 12, 22, 14, 0), 1)
+check(tick_rows == kb_rows and len(tick_rows) == 2 and tick_rows[-1][5] == 8,
+      "ticks folded here = Shioaji kbars (Blave's own source) bar for bar, 13:45 closing print included",
+      (tick_rows, kb_rows))
+
+# ── B. start: subscribe, partial minute, one kbars ───────────────────────────
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))   # Tuesday, day session
+
+
+def kb_day(code, start, end):
+    """Every bar since yesterday's open up to the current clock's minute — the forming one too: must never be taken."""
+    out, t = [], at(2026, 12, 21, 8, 46)
+    while t <= clk.now().replace(second=0) + timedelta(minutes=1):
+        if twf_feed.trading(t - timedelta(minutes=1)) or (t.hour, t.minute) in ((13, 45), (5, 0)):
+            out.append((t, 200, 201, 199, 200, 10))
+        t += timedelta(minutes=1)
+    return out
+
+
+api = QApi(kbars=kb_day)
+f = feed_for(api, clk)
+s = write_now(f, clk)
+check(api.calls[:2] == ["cb", ("sub", "TXFA7", "tick", "v1")] and api.n("sub") == 1,
+      "one Tick v1 subscription to the series MONTH contract (TXFA7), never TXFR1; callback set first", api.calls)
+check(s.get("ok") is False and s.get("error") == sq.BACKFILL and not s.get("rows"),
+      "before the window is filled: not ok (QUOTE_BACKFILL), no rows", s.get("error"))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 0, 30), 111))      # the subscribe minute: half seen
+clk.go(at(2026, 12, 22, 9, 1, 5))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 5), 300, 2))
+s = write_now(f, clk)
+check(api.n("kbars") == 0 and s.get("ok") is False, "no kbars before the subscribe minute has closed + "
+      f"{sq.KBARS_AFTER_S}s (it would miss that minute)", api.calls)
+clk.go(at(2026, 12, 22, 9, 1, 25))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 40), 305, 1))
+s = write_now(f, clk)
+kb = [c for c in api.calls if isinstance(c, tuple) and c[0] == "kbars"]
+check(len(kb) == 1 and kb[0][4] == sq.KBARS_TIMEOUT_MS and sq.KBARS_TIMEOUT_MS < 30000,
+      "one kbars call, with a timeout under the worker's 30 s staleness", kb)
+check(s.get("ok") is True and row_at(s, "12-22 09:01") is not None and row_at(s, "12-22 09:01")[4] == 200.0
+      and row_at(s, "12-21 13:45") is not None,
+      "ok after: the subscribe minute's bar (09:01) is kbars' (200), never the half-seen tick (111); the window "
+      "reaches back to yesterday", (s.get("error"), labels(s)[-3:]))
+check(row_at(s, "12-22 09:02") is None, "the minute still trading (09:02, kbars' forming bar too) is not served")
+clk.go(at(2026, 12, 22, 9, 2, 1))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 2, 0), 306, 1))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 2, 0), 999, 9, sim=True))
+api.cb(tick("TXFR1", at(2026, 12, 22, 9, 2, 0), 999, 9))
+s = write_now(f, clk)
+r = row_at(s, "12-22 09:02")
+check(r == [r[0], 300.0, 305.0, 300.0, 305.0, 3] and s.get("ok") is True,
+      "09:02 bar from the ticks once a later minute traded: o/h/l/c/v 300/305/300/305/3; trial match and "
+      "another code dropped", r)
+check(s.get("unknown_codes") == 1, "a tick of another code is counted, not used", s.get("unknown_codes"))
+
+# ── C. caps on disk ──────────────────────────────────────────────────────────
+c = sq.Budget().counts(clk.now())
+check(c == {"kbars": 1, "subscribe": 1}, "the day's counts are on disk", c)
+twf_feed.atomic_write(sq.CALLS_PATH, {"day": "2026-12-22", "kbars": sq.KBARS_MAX_PER_DAY, "subscribe": 1})
+clk2 = Clock(at(2026, 12, 22, 10, 0, 10))
+api2 = QApi(kbars=kb_day)
+f2 = feed_for(api2, clk2)          # a restart: the worker re-logged in
+f2.step()
+api2.cb(tick("TXFA7", at(2026, 12, 22, 10, 0, 40), 50))
+clk2.go(at(2026, 12, 22, 10, 1, 25))
+api2.cb(tick("TXFA7", at(2026, 12, 22, 10, 1, 30), 51))
+clk2.go(at(2026, 12, 22, 10, 2, 5))
+api2.cb(tick("TXFA7", at(2026, 12, 22, 10, 2, 1), 52))
+s = write_now(f2, clk2)
+check(api2.n("kbars") == 0 and api2.n("sub") == 1 and sq.Budget().counts(clk2.now())["subscribe"] == 2,
+      "after a restart the day's kbars count holds: at the cap no kbars call; the subscribe is counted", api2.calls)
+check(s.get("ok") is True and labels(s) == ["12-22 10:02"],
+      "kbars cap reached at the start: nothing before the first whole minute is served (no hole, just shorter)",
+      labels(s))
+twf_feed.atomic_write(sq.CALLS_PATH, {"day": "2026-12-22", "kbars": 1, "subscribe": sq.SUBSCRIBE_MAX_PER_DAY})
+api3 = QApi()
+f3 = feed_for(api3, Clock(at(2026, 12, 22, 11, 0, 0)))
+f3.step()
+s = write_now(f3, Clock(at(2026, 12, 22, 11, 0, 0)))
+check(api3.n("sub") == 0 and s.get("ok") is False and "BUDGET" in str(s.get("error")),
+      "subscribe cap reached: no call, not ok", (api3.calls, s.get("error")))
+check(sq.Budget().counts(at(2026, 12, 23, 9, 0)) == {"kbars": 0, "subscribe": 0},
+      "a new Taipei day starts from zero")
+os.chmod(os.path.join(TMP, "state"), 0o500)
+try:
+    fresh_ok = not sq.Budget(os.path.join(TMP, "state", "nope.json")).take("kbars", at(2026, 12, 22, 9, 0))
+finally:
+    os.chmod(os.path.join(TMP, "state"), 0o700)
+check(fresh_ok, "a count that cannot be written is a call not made")
+
+# ── D. holes ─────────────────────────────────────────────────────────────────
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(kbars=kb_day)
+f = feed_for(api, clk)
+f.step()
+clk.go(at(2026, 12, 22, 9, 1, 25))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 2), 300))
+f.step()
+clk.go(at(2026, 12, 22, 9, 3, 0))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 2, 59), 301))
+s = write_now(f, clk)
+check(s.get("ok") is True and api.n("kbars") == 1, "steady state ok", s.get("error"))
+clk.go(at(2026, 12, 22, 9, 6, 30))        # 3.5 min without a trade in the day session
+s = write_now(f, clk)
+check(s.get("ok") is False and api.n("sub") == 2 and ("unsub", "TXFA7") in api.calls,
+      "silent past SILENT_S in a trading minute after trades came: not ok, re-subscribed (unsubscribe first)",
+      (s.get("error"), api.calls[-3:]))
+clk.go(at(2026, 12, 22, 9, 7, 25))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 7, 10), 310))
+s = write_now(f, clk)
+check(api.n("kbars") == 2 and s.get("ok") is True and row_at(s, "12-22 09:05") is not None,
+      "the gap the silence left is refilled by one kbars call, then ok", (api.calls[-2:], labels(s)[-4:]))
+clk.go(at(2026, 12, 22, 9, 11, 0))
+s = write_now(f, clk)
+check(api.n("sub") == 2 and s.get("ok") is False and s.get("error") == sq.SILENT,
+      f"silent again inside the spacing ({sq.RESUB_SPACING_S[1]} s now): not ok, no re-subscribe yet",
+      (api.n("sub"), s.get("error")))
+clk.go(at(2026, 12, 22, 9, 22, 0))
+f.step()
+check(api.n("sub") == 3, "re-subscribed once the spacing passed", api.n("sub"))
+
+# a holiday: subscribed, never a trade → silent, never re-subscribed
+fresh()
+clk = Clock(at(2026, 12, 25, 8, 50, 0))   # Friday, treated by the weekday table as a session
+api = QApi(kbars=lambda *a: [])
+f = feed_for(api, clk)
+f.step()
+for m in (9, 10, 11, 12):
+    clk.go(at(2026, 12, 25, m, 0, 0))
+    f.step()
+s = write_now(f, clk)
+check(api.n("sub") == 1 and s.get("ok") is False and s.get("error") == sq.SILENT,
+      "a subscription that never brought a trade (a holiday) is not re-subscribed; the snapshot stays not ok",
+      (api.n("sub"), s.get("error")))
+
+# a dropped tick: not ok until kbars refills the minute
+fresh()
+saved = sq.QUEUE_MAX
+sq.QUEUE_MAX = 3
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(kbars=kb_day)
+f = feed_for(api, clk)
+sq.QUEUE_MAX = saved
+f.step()
+clk.go(at(2026, 12, 22, 9, 1, 25))
+f.step()
+clk.go(at(2026, 12, 22, 9, 3, 10))
+for sec in range(5):
+    api.cb(tick("TXFA7", at(2026, 12, 22, 9, 3, sec), 400 + sec))
+s = write_now(f, clk)
+check(s.get("ok") is False and s.get("error") == sq.BACKFILL,
+      "a tick dropped (queue full): not ok until refilled", s.get("error"))
+clk.go(at(2026, 12, 22, 9, 5, 25))
+s = write_now(f, clk)
+check(api.n("kbars") == 2 and s.get("ok") is True and row_at(s, "12-22 09:04")[4] == 200.0,
+      "the dropped minute comes from kbars (200), never from the ticks that made it through (400–402)",
+      row_at(s, "12-22 09:04"))
+
+# kbars failing: retried inside the cap, past it the rows before the gap are dropped
+fresh()
+twf_feed.atomic_write(sq.CALLS_PATH, {"day": "2026-12-22", "kbars": sq.KBARS_MAX_PER_DAY - 2, "subscribe": 0})
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(kbars_raises=TimeoutError("timed out"))
+f = feed_for(api, clk)
+f.step()
+clk.go(at(2026, 12, 22, 9, 1, 25))
+s = write_now(f, clk)
+check(api.n("kbars") == 1 and s.get("ok") is False and "KBARS" in str(s.get("error")),
+      "kbars raising: not ok with the error", s.get("error"))
+clk.go(at(2026, 12, 22, 9, 3, 30))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 3, 1), 500))
+clk.go(at(2026, 12, 22, 9, 4, 1))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 4, 0), 501))
+s = write_now(f, clk)
+check(api.n("kbars") == 2 and s.get("ok") is True and labels(s) == ["12-22 09:04"],
+      "kbars failing up to the cap: the rows before the subscription's first whole minute are dropped, then ok "
+      "(no hole)", (api.n("kbars"), labels(s)))
+
+# ── E. roll, closing grace, outside the sessions, raising SDK ────────────────
+fresh()
+clk = Clock(at(2027, 1, 20, 13, 0, 10))   # settlement day of TXFA7
+api = QApi(kbars=lambda code, s0, e0: [(at(2027, 1, 20, 13, 1), 7, 7, 7, 7, 1)])
+f = feed_for(api, clk)
+f.step()
+check(("sub", "TXFA7", "tick", "v1") in api.calls, "settlement day before 13:30: the expiring month", api.calls)
+clk.go(at(2027, 1, 20, 13, 1, 25))
+f.step()
+clk.go(at(2027, 1, 20, 13, 29, 30))
+api.cb(tick("TXFA7", at(2027, 1, 20, 13, 29, 30), 600))
+api.cb(tick("TXFA7", at(2027, 1, 20, 13, 30, 0), 601, 4))      # the expiring month's closing match
+clk.go(at(2027, 1, 20, 13, 30, 10))
+s = write_now(f, clk)
+check(row_at(s, "01-20 13:30") is None, "settlement-day closing bar waits CLOSE_GRACE_S (not served at +10 s)")
+clk.go(at(2027, 1, 20, 13, 30, 25))
+s = write_now(f, clk)
+r = row_at(s, "01-20 13:30")
+check(r is not None and r[4] == 601.0 and r[5] == 5, "…and then holds the closing match (close 601, volume 5)", r)
+clk.go(at(2027, 1, 20, 14, 31, 0))
+nk = api.n("kbars")
+f.step()
+check(("unsub", "TXFA7") in api.calls and ("sub", "TXFB7", "tick", "v1") in api.calls and api.n("kbars") == nk,
+      "14:30 on settlement day: TXFA7 unsubscribed, TXFB7 subscribed, no kbars (no series minute in the gap)",
+      api.calls[-3:])
+clk.go(at(2027, 1, 20, 15, 1, 2))
+api.cb(tick("TXFB7", at(2027, 1, 20, 15, 0, 1), 700))
+api.cb(tick("TXFB7", at(2027, 1, 20, 15, 1, 1), 701))
+s = write_now(f, clk)
+check(row_at(s, "01-20 13:30") is not None and row_at(s, "01-20 15:01") is not None and s.get("ok") is True
+      and s.get("productid") == "TXFB7",
+      "both months in the snapshot: TXFA7 to 13:30, TXFB7 from 15:01 (the series' own roll)", labels(s)[-3:])
+clk.go(at(2026, 12, 26, 10, 0, 0))     # Saturday
+s = write_now(f, clk)
+check(s.get("paused") == "closed", "outside the sessions the snapshot says paused")
+
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(sub_raises=RuntimeError("Token is expired person_id=A123456789"))
+f = feed_for(api, clk, sanitize=lambda e: str(e).replace("A123456789", "<id>"))
+raised = None
+try:
+    f.step()
+    s = write_now(f, clk)
+except Exception as e:  # noqa: BLE001
+    raised = e
+check(raised is None and s.get("ok") is False and "QUOTE_SUBSCRIBE" in s.get("error", "")
+      and "A123456789" not in json.dumps(s),
+      "a subscribe that raises is the snapshot's error (sanitized), never out of step()", (raised, s.get("error")))
+n0 = api.n("sub")
+clk.go(at(2026, 12, 22, 9, 3, 0))
+f.step()
+check(api.n("sub") == n0, "…and is not retried every step (spacing)", api.n("sub"))
+
+# ── F. lib/data ──────────────────────────────────────────────────────────────
+import pandas as pd  # noqa: E402
+from lib import data, venue_traits  # noqa: E402
+
+data._STATE_DIR = __import__("pathlib").Path(TMP) / "state"
+data.is_tw_trading_day = lambda *a, **k: True
+check(data._tw_feed_file(venue_traits.SINOPAC, "TXF") == "sinopac_bars_TXF_1m.json",
+      "lib/data reads 永豐's own snapshot file")
+for k in ("BLAVE_AGENT_LOCAL", "BLAVE_SCHEDULED_RUN"):
+    os.environ.pop(k, None)
+os.environ["BLAVE_MODE"] = "live"
+got = {}
+for b in ("sinopac", "capital", "president"):
+    os.environ["BLAVE_TW_BROKER"] = b
+    got[b] = data._tw_feed_broker()
+check(got == {"sinopac": "sinopac", "capital": "capital", "president": None},
+      "cloud live tick: 永豐 and 群益 read their feed, 統一 still does not (spec §3 not in this round)", got)
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+check(data._tw_feed_broker() == "president", "desktop: 統一 as before")
+os.environ.pop("BLAVE_AGENT_LOCAL")
+os.environ["BLAVE_TW_BROKER"] = "sinopac"
+
+now = time.time()
+end = pd.Timestamp(int(now // 60 * 60) - 120, unit="s")     # Blave: last bar two minutes ago
+hist = pd.DataFrame({"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+                    index=pd.date_range(end=end, periods=30, freq="1min"))
+hist.index.name = "time"
+
+
+def feed_snap(ok=True, age=0, extra=2, error=None, paused=None, start_after=None):
+    first = int(hist.index[-5].timestamp()) if start_after is None else start_after
+    rows = [[t, 1.0, 1.0, 1.0, 1.0, 1] for t in range(first, int(hist.index[-1].timestamp()) + 60 * extra + 1, 60)]
+    s0 = {"root": "TXF", "broker": "sinopac", "ok": ok, "error": error, "written_at": int(now - age), "rows": rows}
+    if paused:
+        s0["paused"] = paused
+    twf_feed.atomic_write(os.path.join(TMP, "state", "sinopac_bars_TXF_1m.json"), s0)
+
+
+def live_source():
+    return json.load(open(os.path.join(TMP, "state", "twfutures_live_source.json")))
+
+
+feed_snap()
+out = data._with_broker_tail(hist, "TXF", "1m", ["sinopac"])
+check(len(out) == len(hist) + 2 and live_source()["source"] == "sinopac",
+      "an ok, fresh 永豐 snapshot adds the minutes Blave does not have yet", (len(out), live_source()))
+for kw, why in (({"ok": False, "error": sq.SILENT}, "not_ok:QUOTE_SILENT"), ({"age": 120}, "stale"),
+                ({"ok": False, "error": sq.BACKFILL}, "not_ok:QUOTE_BACKFILL")):
+    feed_snap(**kw)
+    out = data._with_broker_tail(hist, "TXF", "1m", ["sinopac"])
+    check(out.equals(hist) and live_source()["source"] == "blave" and live_source()["reason"] == why,
+          f"{why}: the Blave series exactly as it was — its last bar stays the last, so the tick waits for the "
+          "next one (manager/wait_for_bar), never computes on an older bar", live_source())
+feed_snap(ok=False, error=sq.SILENT, paused="closed")
+data._with_broker_tail(hist, "TXF", "1m", ["sinopac"])
+check(live_source()["reason"].startswith("not_ok:"),
+      "closed with a feed that was bad at the close: not_ok (the app must not say 永豐's quotes are in use)",
+      live_source())
+feed_snap(start_after=int(hist.index[-1].timestamp()) + 60, extra=3)
+out = data._with_broker_tail(hist, "TXF", "1m", ["sinopac"])
+check(live_source()["reason"] == "no_overlap",
+      "a feed whose first bar is after Blave's last (Blave stopped longer than the 2-day window: Monday after a "
+      "Friday stop) is no_overlap → Blave alone, no tail", live_source())
+
+# ── G. worker ────────────────────────────────────────────────────────────────
+from lib import sinopac_worker as w  # noqa: E402
+
+src = open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read()
+tree = ast.parse(src)
+callers = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+           and any(isinstance(c, ast.Call) and getattr(c.func, "id", None) == "_quote_start" for c in ast.walk(n))}
+check(callers == {"_serve"}, "the feed starts in _serve only (never login(), run_once / --once, --sim-test)", callers)
+check(w._quote_start(object(), {"live": False}) is None, "a simulation login starts no feed")
+
+for name in ("OUT_PATH", "HEARTBEAT_PATH", "RETRY_PATH", "RECOVERED_PATH", "ENABLED_PATH", "WANTED_PATH",
+             "STOP_PATH", "TAGS_PATH", "LAG_PATH"):
+    setattr(w, name, os.path.join(TMP, "state", os.path.basename(getattr(w, name))))
+w.ORDERS_DIR = os.path.join(TMP, "state", "sinopac_orders")
+w.REFRESH_FLAG = os.path.join(TMP, "state", "sinopac_refresh")
+w.POLL_S, w.REQUEST_CHECK_S, w.LOGIN_CONFIRM_S = 0.05, 0.01, 0.0
+w.sinopac_vault.bound_env = lambda k, s0: {"sinopac_api_key": "fp"}
+w._bound_key = lambda: "fp"
+
+
+class WApi(QApi):
+    """Account reads that work; every quote call raises."""
+
+    def __init__(self):
+        super().__init__(sub_raises=RuntimeError("quote down"), kbars_raises=RuntimeError("quote down"))
+        self.reads, self.logged_out = 0, False
+
+    def set_on_tick_fop_v1_callback(self, cb, bind=False):
+        raise AttributeError("no quote in this SDK")
+
+    def logout(self):
+        self.logged_out = True
+
+
+wapi, snaps = WApi(), []
+w._login_with_retry = lambda c, k=None, o=None: (wapi, types.SimpleNamespace(account_id="F1"))
+
+
+def fake_read(api, acct):
+    api.reads += 1
+    if api.reads >= 6:
+        w._STOP.set()
+    return {"ok": True, "error": None, "positions": [], "query_started_at": time.time()}
+
+
+w.read_account = fake_read
+_real_ws = w._write_snapshot
+w._write_snapshot = lambda s0: snaps.append(dict(s0))
+w.contract_for = lambda api, code: Base(code)
+sq.HEARTBEAT_S = 0
+fresh()
+try:
+    rc = w._serve({"sinopac_api_key": "k", "sinopac_secret_key": "s", "live": True})
+finally:
+    w._STOP.clear()
+qs = snap()
+check(rc == 0 and wapi.reads >= 6 and any(s0.get("ok") is True for s0 in snaps) and wapi.logged_out,
+      "every quote call raising: the account reads and snapshots go on, the worker leaves normally",
+      (rc, wapi.reads, len(snaps)))
+check(qs.get("ok") is False and qs.get("error"), "…and the quote snapshot says why (not ok)", qs.get("error"))
+twf_feed.atomic_write(sq.snapshot_path(), {"ok": True})
+w._drop_snapshot()
+check(not os.path.exists(sq.snapshot_path()), "an unbind / rebind seen by the worker drops the bars snapshot")
+w._write_snapshot = _real_ws
+
+# ── R. runtime ───────────────────────────────────────────────────────────────
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+import sinopac_service  # noqa: E402
+
+ws = os.path.join(TMP, "ws")
+os.makedirs(os.path.join(ws, "state"), exist_ok=True)
+bars = os.path.join(ws, "state", "sinopac_bars_TXF_1m.json")
+open(bars, "w").write("{}")
+sinopac_service.drop(workspace=ws)
+check(not os.path.exists(bars), "unbinding 永豐 (runtime sinopac_service.drop) removes the bars snapshot")
+cl = open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read()
+fn = next(n for n in ast.walk(ast.parse(cl)) if isinstance(n, ast.FunctionDef) and n.name == "_strategy_subprocess_env")
+last_if = [n for n in fn.body if isinstance(n, ast.If)][-1]
+check(ast.unparse(last_if.test) == "mode == 'live'" and "_sinopac_tw_flag()" in ast.unparse(last_if)
+      and isinstance(fn.body[-1], ast.Return) and fn.body.index(last_if) == len(fn.body) - 2,
+      "Linux cloud: the live tick env carries _sinopac_tw_flag() (the last branch, live only)", ast.unparse(last_if))
+flag = next(n for n in ast.walk(ast.parse(cl)) if isinstance(n, ast.FunctionDef) and n.name == "_sinopac_tw_flag")
+ns = {"sinopac_service": sinopac_service, "WORKSPACE": ws}
+exec(compile(ast.Module(body=[flag], type_ignores=[]), "flag", "exec"), ns)
+wanted_now = sinopac_service.wanted(ws)[0]
+open(os.path.join(ws, ".env"), "w").write("".join(f"{k}=vault:x\n" for k in sinopac_service.SECRETS))
+open(os.path.join(ws, sinopac_service.WANTED), "w").write("{}")
+check(ns["_sinopac_tw_flag"]() == ({"BLAVE_TW_BROKER": "sinopac"} if sinopac_service.wanted(ws)[0] else {})
+      and sinopac_service.wanted(ws)[0] is True and not wanted_now,
+      "_sinopac_tw_flag: BLAVE_TW_BROKER=sinopac exactly while the 永豐 worker is wanted (none on an unbound machine)",
+      (sinopac_service.wanted(ws), ns["_sinopac_tw_flag"]()))
+import secret_code  # noqa: E402
+check("lib/sinopac_quote.py" in secret_code.SECRET_CODE_FILES, "the frozen list carries lib/sinopac_quote.py")
+
+print(f"\n{'ALL OK' if not fails else f'{fails} FAILED'}")
+sys.exit(1 if fails else 0)

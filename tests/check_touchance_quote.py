@@ -1410,7 +1410,8 @@ LIVE = dict(BLAVE_MODE="live", BLAVE_AGENT_LOCAL="1", BLAVE_TW_QUOTE="touchance"
 env(**LIVE, BLAVE_TW_BROKER="president")
 check(d._tw_feed_sources() == ["touchance", "president"], "A2 Windows desktop live tick, 達錢 connected, 統一 bound → [touchance, president]")
 env(**LIVE, BLAVE_TW_BROKER="sinopac")
-check(d._tw_feed_sources() == ["touchance"], "A2 永豐 bound + 達錢 → 達錢 or Blave (永豐 has no feed)")
+check(d._tw_feed_sources() == ["touchance", "sinopac"],
+      "A2 永豐 bound + 達錢 → [touchance, sinopac] (永豐's own feed, lib/sinopac_quote, spec sinopac-reduce-phase2 §2)")
 env(**LIVE)
 check(d._tw_feed_sources() == ["touchance"], "A2 no broker bound, only 達錢 → [touchance]")
 env(**LIVE, BLAVE_TW_BROKER="touchance")

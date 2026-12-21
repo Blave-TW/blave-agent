@@ -6790,9 +6790,9 @@ def _fetch_twfutures_raw_smart(symbol, schema, start, end, headers):
     return _fetch_twfutures_raw(symbol, schema, start, end, headers)
 
 
-# ── TW live quote feed (達錢 / 統一 / 群益) ─────────────────────────────────────
+# ── TW live quote feed (達錢 / 統一 / 群益 / 永豐) ──────────────────────────────
 # A feed's worker writes state/<feed>_bars_TXF_1m.json (lib/touchance_quote, lib/president_quote,
-# lib/capital_quote) in the cache's own convention (END labels, naive UTC epoch,
+# lib/capital_quote, lib/sinopac_quote) in the cache's own convention (END labels, naive UTC epoch,
 # closing-match bars dropped); a live tick extends the Blave series past its last bar from
 # it. Blave stays first: the delta fetch runs as always, the feed only adds the minutes
 # Blave does not have yet (an overlap is Blave's; a snapshot that starts after Blave's last
@@ -6825,16 +6825,17 @@ def _tw_feed_file(broker, root):
     from lib import venue_traits
     return {venue_traits.PRESIDENT: f'president_bars_{root}_1m.json',
             venue_traits.CAPITAL: f'capital_bars_{root}_1m.json',
+            venue_traits.SINOPAC: f'sinopac_bars_{root}_1m.json',
             _TOUCHANCE: f'touchance_bars_{root}_1m.json'}.get(broker)
 
 
 def _tw_feed_broker():
     """The bound TW broker whose quote feed this tick may read, or None: a live tick
-    (BLAVE_MODE=live, not a scheduled report) of a machine bound to 統一 / 群益 — the
+    (BLAVE_MODE=live, not a scheduled report) of a machine bound to 統一 / 群益 / 永豐 — the
     daemon passes the bound broker as BLAVE_TW_BROKER (runtime/command_listener.
     _tw_broker_flag); this module never asks lib/venue_wiring itself (it would drag every
     strategy's data import into the money-module closure the scheduled-run guard blocks).
-    On the desktop (BLAVE_AGENT_LOCAL=1) either broker; a cloud machine 群益 only — the cloud
+    On the desktop (BLAVE_AGENT_LOCAL=1) any of them; a cloud machine 群益 and 永豐 only — the cloud
     統一 tick stays Blave-only until that is decided on its own."""
     from lib import venue_traits
     if os.environ.get('BLAVE_MODE') != 'live' or os.environ.get('BLAVE_SCHEDULED_RUN') == '1':
@@ -6842,7 +6843,7 @@ def _tw_feed_broker():
     broker = os.environ.get('BLAVE_TW_BROKER') or None
     if broker is None or _tw_feed_file(broker, 'TXF') is None:
         return None
-    if os.environ.get('BLAVE_AGENT_LOCAL') != '1' and broker != venue_traits.CAPITAL:
+    if os.environ.get('BLAVE_AGENT_LOCAL') != '1' and broker not in (venue_traits.CAPITAL, venue_traits.SINOPAC):
         return None
     if broker == _TOUCHANCE:
         return None
@@ -6886,10 +6887,10 @@ def _read_broker_bars(broker, root, now):
         if not (snap.get('ok') and rows and now - written_at <= _PRESIDENT_BARS_MAX_AGE_S
                 and now - float(rows[-1][0]) <= _PRESIDENT_CLOSE_TAIL_S):
             from lib import venue_traits
-            if snap.get('ok') or broker != venue_traits.CAPITAL:
+            if snap.get('ok') or broker not in (venue_traits.CAPITAL, venue_traits.SINOPAC):
                 return None, 'paused', written_at
-            # 群益 closed with a feed that was not good when the session ended: the app must not
-            # say 群益's quotes are in use (`paused` reads as the normal line there). 統一's pause
+            # 群益 / 永豐 closed with a feed that was not good when the session ended: the app must not
+            # say their quotes are in use (`paused` reads as the normal line there). 統一's pause
             # also covers its maintenance windows and keeps its shipped wording.
             return None, f"not_ok:{snap.get('error') or ''}"[:120], written_at
     if not snap.get('ok'):
@@ -7175,10 +7176,10 @@ def fetch_twfutures_ohlcv(symbol, schema, start, end, headers):
     (2011-01-03) gets the TAIFEX bars in front of it (attrs['source'] = 'TAIFEX/Blave'). A
     cloud machine, and every intraday schema, is the Blave series alone as before.
 
-    Intraday on a live tick of a 統一 / 群益-bound machine, or a Windows desktop that connected 達錢: the
+    Intraday on a live tick of a 統一 / 群益 / 永豐-bound machine, or a Windows desktop that connected 達錢: the
     Blave series (cache + delta, as always) is extended past its last bar from the first usable 1m feed —
     達錢 first, then the bound broker (state/<feed>_bars_TXF_1m.json, lib/touchance_quote / president_quote /
-    capital_quote); every feed must pass the overlap check against Blave — see _with_broker_tail; the outcome
+    capital_quote / sinopac_quote); every feed must pass the overlap check against Blave — see _with_broker_tail; the outcome
     goes to state/twfutures_live_source.json. Backtests never read it.
     """
     symbol = symbol.upper()
