@@ -436,8 +436,8 @@ function tm() {
     dir: app.getPath("userData"), endpoint: `${API_BASE}/oauth/desktop/telemetry`,
     appVersion: app.getVersion(), osVersion: process.getSystemVersion(), lang: app.getLocale(),   // 契約:系統語系原值;不吃 BLAVE_LANG(任意字串會原樣離開電腦)
     getToken: () => loadToken(),
-    // 每日在線心跳;live 同 updater 的 isTrading 判準。讀不到帳戶滿 30 分、重試中(沒有在下單)另記 retry(spec halt-silent-b §8)
-    heartbeat: () => { const st = _tradeHost ? _tradeHost.status() : null, l = st ? TT.localLine(st, lastVenue) : null; return { live: !tradeMaybeLive() ? "off" : l && l.state === "readFailing" ? "retry" : "on" }; },
+    // 每日在線心跳;live 同 updater 的 isTrading 判準。讀不到帳戶滿 30 分、重試中(沒有在下單)另記 retry(spec halt-silent-b §8);掛著 HALT 記 halt(halt-silent C §10)
+    heartbeat: () => { const st = _tradeHost ? _tradeHost.status() : null, l = st ? TT.localLine(st, lastVenue) : null; return { live: require("./telemetry").heartbeatLive(st, tradeMaybeLive(), !!l && l.state === "readFailing") }; },
     deviceType: () => _deviceKind,
     // 策略三步(strat_*):daemon 寫在狀態檔的 strategy_kinds(runtime/local_daemon.strategy_kinds);daemon 還沒起 / 舊版狀態檔沒有 → 這輪跳過
     strategies: () => (_tradeHost ? ((_tradeHost.status().report || {}).strategy_kinds || null) : null),
