@@ -133,7 +133,8 @@ CLOUD_ONLY = frozenset({
 LOCAL_ONLY = frozenset({"president_local", "capital_local",   # 群益: runtime/capital_local.py, same shape
                         "sinopac_local",                      # 永豐: runtime/sinopac_local.py (credentials)
                         "touchance_local",                    # 達錢: runtime/touchance_local.py (quotes only)
-                        "ctpro_local"})                       # CTPro 送單: runtime/ctpro_local.py (the route file)
+                        "ctpro_local",                        # CTPro 送單: runtime/ctpro_local.py (the route file)
+                        "hyperliquid_local"})                 # Hyperliquid: runtime/hyperliquid_connect.py (keygen, handover)
 UNSIGNED_OK = frozenset({"halt"})
 
 MAX_BYTES = 16 * 1024      # = the api's MAX_BYTES on the way in
@@ -623,12 +624,13 @@ def _pid_cwd(pid):
 
 
 def secret_line_all():
-    """The reconciler's one stdin line: 統一's keys and 群益's in one JSON object
-    (each lib vault picks only its own); "" when neither has been handed over."""
+    """The reconciler's one stdin line: 統一's keys, 群益's and Hyperliquid's ("hyperliquid" slot) in one JSON
+    object (each lib vault picks only its own); "" when none has been handed over."""
     import capital_local
+    import hyperliquid_connect
     import president_connect
     d = {}
-    for line in (president_connect.secret_line(), capital_local.secret_line()):
+    for line in (president_connect.secret_line(), capital_local.secret_line(), hyperliquid_connect.secret_line()):
         if line:
             d.update(json.loads(line))
     return json.dumps(d) if d else ""
@@ -1450,6 +1452,7 @@ def owner_secret_line(account, owner_of):
     not handed over; None when it owns neither — then no line and no --president-stdin at all, its
     stdin is only the daemon-alive pipe. A one-account machine keeps secret_line_all."""
     import capital_local
+    import hyperliquid_connect
     import president_connect
     d, owner = {}, False
     import venue_traits
@@ -1458,6 +1461,11 @@ def owner_secret_line(account, owner_of):
             continue
         owner = True
         line = mod.secret_line()
+        if line:
+            d.update(json.loads(line))
+    if _venue_of(account) == "hyperliquid":   # each Hyperliquid account gets its own API wallet key only
+        owner = True
+        line = hyperliquid_connect.secret_line(account)
         if line:
             d.update(json.loads(line))
     if not owner:
@@ -1749,14 +1757,20 @@ class AccountSupervisors:
             t.join()
         return all(done)
 
-    def respawn_when_idle(self, why, venue=None):
-        """New 統一 / 群益 credentials: only the reconciler of the account that owns `venue` takes them."""
+    def respawn_when_idle(self, why, venue=None, account=None):
+        """New 統一 / 群益 credentials: only the reconciler of the account that owns `venue` takes them. A Hyperliquid
+        key: `account`'s own reconciler; account None with no venue = every one (a restart's handover)."""
         with self._lock:
             if not self.multi():
                 return self._sups[None].respawn_when_idle(why) if None in self._sups else None
-            owner = self._owner_of(venue) if (venue and self._owner_of) else None
-            sup = self._sups.get(owner)
-        return sup.respawn_when_idle(why) if sup is not None else None
+            if venue is None and account is None:
+                sups = list(self._sups.values())
+            else:
+                owner = account or (self._owner_of(venue) if (venue and self._owner_of) else None)
+                sups = [self._sups[owner]] if owner in self._sups else []
+        for sup in sups:
+            sup.respawn_when_idle(why)
+        return None
 
     def reap_orphan(self):
         """Daemon start: the legacy pid file and every one under RECONCILERS_DIR — not only accounts still
@@ -2236,6 +2250,7 @@ class Daemon:
                                          | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN", "PRESIDENT", "CAPITAL"}
                                          | ({"BITGET"} if cl.venue_traits.verified_modes("bitget") else set())
                                          | ({"BITUNIX"} if cl.venue_traits.verified_modes("bitunix") else set())
+                                         | ({"HYPERLIQUID"} if cl.venue_traits.verified_modes("hyperliquid") else set())
                                          | ({"SINOPAC"} if "futures" in cl.venue_traits.verified_modes(cl.venue_traits.SINOPAC)
                                             else set()))
         self.pc.set_seal_key(self.secret)
@@ -2253,6 +2268,12 @@ class Daemon:
         # supervise loop; its credentials reach only the worker (sinopac_local)
         self.spl.set_seal_key(self.secret)
         self.spl.reap_orphan(cl._pid_cmdline)
+        # Hyperliquid: keys made here and handed to the app sealed (hyperliquid_local); a new key respawns the
+        # reconciler of the account it belongs to (all of them after a restart's handover)
+        import hyperliquid_connect
+        hyperliquid_connect.set_seal_key(self.secret)
+        hyperliquid_connect._LOCAL["on_secrets"] = lambda account: self.sup.respawn_when_idle(
+            "Hyperliquid key handed over", account=account)
         # 達錢: quotes only, no credentials; a connected computer gets its worker back at every start
         self.tcl.reap_orphan(cl._pid_cmdline)
         try:

@@ -7628,9 +7628,10 @@ def _launch_flatten(prefix, argv=()):
         # own session: the flatten must outlive a daemon that is shutting down
         # 統一's and 群益's closes log in. Each flagged vault reads exactly one line off stdin and
         # keeps only its own keys: the merged line once per vault that has secrets
-        held = [json.loads(x) for x in (president_connect.secret_line(), capital_local.secret_line()) if x]
+        held = [json.loads(x) for x in (president_connect.secret_line(), capital_local.secret_line(),
+                                        hyperliquid_connect.secret_line()) if x]
         line = "".join(json.dumps({k: v for d in held for k, v in d.items()}) + "\n" for _ in held)
-        flags = {**president_connect.child_flags(), **capital_local.child_flags()}
+        flags = {**president_connect.child_flags(), **capital_local.child_flags(), **hyperliquid_connect.child_flags()}
         with atomic_file.open_append(log_path) as logf:
             proc = subprocess.Popen([sys.executable, "manager/flatten.py", *argv], cwd=WORKSPACE,
                                     env=_local_child_env(**flags),
@@ -11486,6 +11487,8 @@ HANDLERS = {
     # Hyperliquid connect (runtime/hyperliquid_connect.py): queued only by the api's connect entry
     "hyperliquid_keygen": lambda args: hyperliquid_connect.keygen(args, None),
     "hyperliquid_confirm_now": hyperliquid_connect.confirm_now,
+    # the desktop's own (local_daemon.LOCAL_ONLY, shell MAIN_ONLY_COMMANDS): keygen, status, stored, secrets
+    "hyperliquid_local": hyperliquid_connect.local_dispatch,
 }
 # 群益 cloud connect (runtime/capital_connect.py): long steps come back as Deferred
 HANDLERS.update({

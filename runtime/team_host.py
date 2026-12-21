@@ -58,7 +58,7 @@ LOCK_POLICY = {
     "president_local": "lock", "capital_local": "lock", "touchance_local": "lock", "sinopac_local": "lock",
     "ctpro_local": "lock",
     # Hyperliquid connect: keygen writes the credential store; confirm_now only wakes the confirm thread
-    "hyperliquid_keygen": "lock", "hyperliquid_confirm_now": "free",
+    "hyperliquid_keygen": "lock", "hyperliquid_confirm_now": "free", "hyperliquid_local": "lock",
 }
 
 _ack_extra = {}
