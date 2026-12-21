@@ -127,12 +127,10 @@ pause-and-close):
     the `MKP` fallback was not exercised. The position showed in the snapshot ≤ about 20 s after the
     buy's exchange time, and the flat book ≤ about 20 s after the close's — that includes the
     worker's own wait (the snapshot is held until `ORDER_SETTLE_S`, 20 s, after the send), so the
-    real lag is not measured. `ORDER_SETTLE_S` stays 20 s (the runbook's 30 s is void). Since then
-    the worker reads the position every 2 s after an entry's fill, counting from the send, up to
-    60 s, and writes when it showed to `state/sinopac_settle_lag.json` (and one log line); closes
-    are not timed (an early empty read looks like flat). The second live entry (desktop on macOS,
-    night session) timed it: 3.2 s from the send to the position showing (n = 1;
-    `ORDER_SETTLE_MEASURED_S`). `ORDER_SETTLE_S` (20 s) stays at least twice the largest sample.
+    real lag is not measured. `ORDER_SETTLE_S` stays 20 s (the runbook's 30 s is void). The second
+    live entry (desktop on macOS, night session) timed it with a probe since removed: 3.2 s from the
+    send to the position showing (n = 1; `ORDER_SETTLE_MEASURED_S`). `ORDER_SETTLE_S` (20 s) stays
+    at least twice the largest sample.
 23. **`update_status(account, trade=…)` is refused.** Every fill logged `ShioajiValueError: Cannot
     specify both account and trade`: 1.7.11 takes one or the other. The worker refreshes one order
     with `update_status(trade=trade)`.
@@ -315,6 +313,16 @@ broker's listed months. There is **no `get_flows`**: Shioaji has no deposit / wi
 query (`margin()` carries only the day's total), so the platform flags an equity jump as 資金異動,
 as for 群益 and 統一. Position reads raise `SnapshotLag` while the snapshot's read started less than
 `ORDER_SETTLE_S` after this machine's last send (lesson 16): the position is unknown, not flat.
+
+The worker reads on a schedule, not every minute: 永豐 closes the API of an account with more than
+1,000 account queries (`margin`, `list_positions`) in a day (the broker's rule, 12-19; not in the
+published limits below). In session it reads positions every 5 minutes while anything is held,
+parked or just sent (15 minutes otherwise) and margin every 15 (30) minutes; one read 20 s after
+every send; one before each session (its login) and one after the day close and at 06:30 after the
+night close. Outside trading windows it is logged out and the snapshot carries the last read
+(`maintenance: closed`). Every call is counted per Taipei day (`state/sinopac_query_count.json`, the
+snapshot's `queries`): at 700 the reads slow to every 15 minutes, at 900 they stop and new entries
+are refused (closes still go), at 990 nothing is called.
 
 ---
 

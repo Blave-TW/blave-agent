@@ -3156,6 +3156,12 @@ def build_report(reporter=None):
         if isinstance(rt, dict) and rt.get("since") and not isinstance(stop, dict):
             spc = dict(spc, login_retry={"retry_at": rt.get("retry_at"), "since": rt.get("since"),
                                          "failures": rt.get("failures")})
+        # the worker's account queries per Taipei day (lib/sinopac_worker COUNT_PATH; 永豐 closes the API past
+        # 1,000 a day): yesterday's final count and today's so far
+        qc = _read_json(os.path.join(WORKSPACE_STATE, "sinopac_query_count.json"))
+        days = qc.get("days") if isinstance(qc, dict) else None
+        if isinstance(days, dict) and days:
+            spc = dict(spc, queries={d: days[d] for d in sorted(days)[-2:] if isinstance(days[d], dict)})
         report["sinopac_connect"] = spc
     caps = runtime_caps()
     if caps:

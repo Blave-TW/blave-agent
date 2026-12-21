@@ -22,10 +22,31 @@ M0-b, 1.7.11:
 Why one process holds the login: every Shioaji client of one national id
 counts against the same 5-connection cap, and a 451 Too Many Connections can
 lock out the person's other sessions. So this worker is the only login on the
-machine — it reads margin + positions every POLL_S into
-state/sinopac_account.json (lib/account_sinopac.py only reads that file) and
-places the futures orders lib/order_sinopac.py hands it as request files in
-state/sinopac_orders/.
+machine — it reads margin + positions into state/sinopac_account.json
+(lib/account_sinopac.py only reads that file) and places the futures orders
+lib/order_sinopac.py hands it as request files in state/sinopac_orders/.
+
+Account-query budget (永豐's 營業員, 12-19: more than 1,000 帳務 calls — margin, list_positions — in a
+day closes the API; not in Shioaji's published limits). Every margin / list_positions call is counted
+before it is made, per Taipei calendar day, in state/sinopac_query_count.json and on every snapshot
+(`queries`). Reads are scheduled, not polled:
+- logged in only inside a trading window (window()): PRE_LOGIN_LEAD_S before each pre-open to 13:50
+  for the day session, to 05:00 for the night one, and a post-night read window 06:30–06:45 (past
+  永豐's 05:00–06:00 maintenance). Outside them the worker is logged out, still beats, answers every
+  request as refused (nothing read, nothing sent) and restamps the last good snapshot with
+  `maintenance` = 'closed' (lib/president_worker's rule); none yet (a fresh bind): one login and read.
+- in session (lib/tw_clock.in_session): positions every POS_HOLD_S while anything is held, parked or
+  sent in the last RECENT_SEND_S, else POS_FLAT_S; margin MARGIN_HOLD_S / MARGIN_FLAT_S. The login's
+  two confirm reads are the pre-open read; the day window's closing read runs past 13:45.
+- a send is followed by one positions read ORDER_SETTLE_S after it (the reconciler waits for it); a
+  refresh request (flatten, CTPro's wait) at most every REFRESH_MIN_GAP_S. A refused request reads
+  nothing more, and the same refusal again is answered from the last snapshot (no pre-send read).
+- the pre-send read is positions only. At QUERY_SOFT the cadence drops to POS_SOFT_S; at QUERY_HARD
+  scheduled reads stop and entries are refused before any call (closes, their settle read and the
+  login confirm still go); at QUERY_CEIL nothing is called at all.
+`read_at` is restamped every POLL_S whatever the cadence (lib/account_sinopac's liveness check);
+`query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
+worker that stamps without reading.
 
 A login that never reached an answer (timeout, connection, network down, 503 maintenance, 451 too
 many connections) is tried again for good — spaced (LOGIN_RETRY_S, then LOGIN_RETRY_LONG_S),
@@ -112,6 +133,7 @@ import socket
 import ssl
 import threading
 import time
+from datetime import datetime, timedelta
 
 WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and WORKSPACE not in sys.path:  # imported by a test; a run has the finder
@@ -140,7 +162,30 @@ ENABLED_PATH = os.path.join(STATE, "sinopac_futures_enabled.json")
 # = runtime/sinopac_service.WANTED: written by the connect flow's last step, removed on rebind / unbind
 WANTED_PATH = os.path.join(STATE, "sinopac_worker_wanted.json")
 
-POLL_S = 60
+POLL_S = 60  # the snapshot's restamp, and the retry after a failed read
+# the read schedule (module docstring › Account-query budget)
+POS_HOLD_S = 300
+POS_FLAT_S = 900
+MARGIN_HOLD_S = 900
+MARGIN_FLAT_S = 1800
+RECENT_SEND_S = 600  # a send this recent counts as held: its fill or park is still being settled
+REFRESH_MIN_GAP_S = 15
+QUERY_SOFT = 700
+QUERY_HARD = 900
+QUERY_CEIL = 990
+POS_SOFT_S = 900
+MARGIN_SOFT_S = 1800
+COUNT_PATH = os.path.join(STATE, "sinopac_query_count.json")
+COUNT_KEEP_DAYS = 14
+PENDING_PATH = os.path.join(STATE, "sinopac_pending_sent.json")  # = manager/reconciler.SINOPAC_PENDING_PATH
+# trading windows, Taipei, on lib/tw_clock's corrected clock: logged in from PRE_LOGIN_LEAD_S before each
+# pre-open (login + confirm done before tw_clock lets a pre-open close go), to DAY_LOGOUT / the night close
+PRE_LOGIN_LEAD_S = 300
+DAY_LOGOUT = (13, 50)
+CLOSE_READ_AFTER_S = 60  # the day window's closing read: this long past 13:45
+POST_READ = ((6, 30), (6, 45))  # after the night close, half an hour past MAINTENANCE_TW (measured, unpublished)
+BOOTSTRAP_S = 900  # no snapshot to carry outside a window: one login + read, given up after this
+CARRY_MAX_S = 4 * 86400  # a last good read older than this is not carried as the account
 # waits after the 1st..5th unanswered login in a row, then LOGIN_RETRY_LONG_S for good (Wei 11-17:
 # retry like 群益, never a STOP). Each failed login logs out, so no connection is held meanwhile.
 # The streak's notice is exchange_unreachable UNREACHABLE_AFTER_S in (the 6th failure, 25 min, P2), again at
@@ -167,17 +212,6 @@ SEND_MARGIN_S = 5.0  # a request waits out the settle window only when this much
 # beats only between calls: one call hanging that long reads as a dead worker to the next requester.
 # 5 s keeps the heartbeat under ~6 s old and lets the confirm loop see its own deadline.
 UPDATE_STATUS_TIMEOUT_S = 5.0
-# After an entry's fill the position is read every LAG_PROBE_S, only to time when it shows, counted
-# from the send as ORDER_SETTLE_S is (state/sinopac_settle_lag.json, for
-# sinopac_vault.ORDER_SETTLE_MEASURED_S): those reads never replace the snapshot, so nothing trades
-# on them. They go on past the window up to LAG_PROBE_MAX_S = 3 × ORDER_SETTLE_S: the 11-23 bound
-# was ~21 s, so a lag just past 20 s is timed rather than recorded as "not seen", and a measured
-# value can still be checked against M3's "window ≥ twice the lag" (≤ 30 reads per fill).
-# Closes are not timed: an empty read is what M0-b's lag looked like, so "flat" would be seen early.
-LAG_PROBE_S = 2.0
-LAG_PROBE_MAX_S = 60.0
-LAG_PATH = os.path.join(STATE, "sinopac_settle_lag.json")
-LAG_KEEP = 20
 # after a good login, how long reads may fail in a row before the session counts as gone: the
 # Solace session not established READ_RELOGIN_NOT_READY_S — room for the SDK's own reconnect (its
 # docs: 50 automatic tries; how long they take is unmeasured), about three reads — anything else
@@ -708,23 +742,115 @@ def position_row(api, p):
             "floating_pnl": float(getattr(p, "pnl", 0) or 0)}
 
 
-def read_account(api, acct):
-    snap = {"ok": True, "error": None, "currency": "TWD", "positions": [],
-            "query_started_at": time.time()}
-    m = api.margin(acct)
-    snap["equity"] = float(m.equity)                                  # 權益數 (unverified vs app)
-    snap["available"] = float(getattr(m, "available_margin", 0) or 0)  # 可用保證金
-    snap["initial_margin"] = float(getattr(m, "initial_margin", 0) or 0)
-    snap["maintenance_margin"] = float(getattr(m, "maintenance_margin", 0) or 0)
-    snap["day_flow"] = float(getattr(m, "deposit_withdrawal", 0) or 0)  # not a flow source
-    for p in api.list_positions(acct) or []:
+def _taipei_day(now):
+    return time.strftime("%Y-%m-%d", time.gmtime(now + 8 * 3600))
+
+
+_COUNT = {}  # {date: {kind: n}}: what this process counted, kept when the file cannot be read
+
+
+def _count_book():
+    try:
+        book = load_json(COUNT_PATH, encoding="utf-8")
+        days = book.get("days") if isinstance(book, dict) else None
+        return days if isinstance(days, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _day_counts(days, day):
+    """{kind: n} for `day`: the file's and this process's, the larger of each (never undercounted)."""
+    got = days.get(day) if isinstance(days.get(day), dict) else {}
+    mem = _COUNT.get(day, {})
+    out = {}
+    for k in ("margin", "positions"):
+        try:
+            out[k] = max(int(got.get(k) or 0), int(mem.get(k) or 0))
+        except (TypeError, ValueError):
+            out[k] = int(mem.get(k) or 0)
+    return out
+
+
+def queries_today(now=None):
+    """{date, margin, positions, total} — today's (Taipei) count of margin and list_positions calls."""
+    now = time.time() if now is None else now
+    day = _taipei_day(now)
+    c = _day_counts(_count_book(), day)
+    return dict(c, date=day, total=c["margin"] + c["positions"])
+
+
+def _note_query(kind, now=None):
+    """Count one call of `kind` before it is made. Raises QueryBudget at QUERY_CEIL (not counted)."""
+    now = time.time() if now is None else now
+    day = _taipei_day(now)
+    days = _count_book()
+    c = _day_counts(days, day)
+    total = c["margin"] + c["positions"]
+    if total >= QUERY_CEIL:
+        raise QueryBudget(f"今天已查永豐帳戶 {total} 次，到了 {QUERY_CEIL} 次的上限，明天才再查"
+                          f"（永豐規定一天不能超過 1,000 次）")
+    c[kind] += 1
+    _COUNT.clear()
+    _COUNT[day] = dict(c)
+    days[day] = dict(c)
+    for old in sorted(days)[:-COUNT_KEEP_DAYS]:
+        days.pop(old, None)
+    try:
+        _atomic_write(COUNT_PATH, {"days": days})
+    except OSError as e:
+        _log(f"query count not written ({type(e).__name__}) — counted in memory")
+    if total + 1 in (QUERY_SOFT, QUERY_HARD):
+        _log(f"永豐 account queries today: {total + 1} — "
+             + ("reads slowed to every 15 minutes" if total + 1 == QUERY_SOFT
+                else "scheduled reads stopped, new entries refused until tomorrow"))
+
+
+def _margin(api, acct):
+    _note_query("margin")
+    return api.margin(acct)
+
+
+def _list_positions(api, acct):
+    _note_query("positions")
+    return api.list_positions(acct)
+
+
+_LAST_ROWS = {}  # the newest positions read (any path): the repeated-refusal check reads it
+
+
+def read_margin(api, acct):
+    m = _margin(api, acct)
+    return {"equity": float(m.equity),                                    # 權益數 (unverified vs app)
+            "available": float(getattr(m, "available_margin", 0) or 0),  # 可用保證金
+            "initial_margin": float(getattr(m, "initial_margin", 0) or 0),
+            "maintenance_margin": float(getattr(m, "maintenance_margin", 0) or 0),
+            "day_flow": float(getattr(m, "deposit_withdrawal", 0) or 0),  # not a flow source
+            "margin_read_at": time.time()}
+
+
+def read_positions(api, acct, started=None):
+    """The positions part of a snapshot. query_started_at: when the read began (`started`, else now) —
+    a send is compared with it, so only a positions read ever sets it."""
+    out = {"positions": [], "query_started_at": time.time() if started is None else started}
+    for p in _list_positions(api, acct) or []:
         r = position_row(api, p)
         if r and r["net"]:
-            snap["positions"].append(r)
-    snap["listed"] = listed_contracts(api)
-    snap["account_fp"] = hashlib.sha256(
+            out["positions"].append(r)
+    out["listed"] = listed_contracts(api)
+    out["account_fp"] = hashlib.sha256(
         f"sinopac-account-v1\0{getattr(acct, 'account_id', '')}".encode()).hexdigest()[:16]
-    snap["account_masked"] = mask_account(getattr(acct, "account_id", ""))
+    out["account_masked"] = mask_account(getattr(acct, "account_id", ""))
+    _LAST_ROWS.clear()
+    _LAST_ROWS.update(positions=out["positions"], listed=out["listed"])
+    return out
+
+
+def read_account(api, acct):
+    """Margin + positions: the login's confirm reads, --once and a read due for both."""
+    snap = {"ok": True, "error": None, "currency": "TWD"}
+    started = time.time()
+    snap.update(read_margin(api, acct))
+    snap.update(read_positions(api, acct, started))
     return snap
 
 
@@ -769,6 +895,10 @@ def _tags_today():
 
 class UserRefusal(ValueError):
     """A refusal worded for the user's order-failure card: answered without the exception name."""
+
+
+class QueryBudget(UserRefusal):
+    """Today's count reached QUERY_CEIL: no margin / list_positions call is made (nothing failed)."""
 
 
 def pick_contract(rows, root, intent, action, lots, listed, now=None, book_months=None):
@@ -912,13 +1042,26 @@ def execute(api, acct, req, simulation, timeout=None):
         today, tags = _tags_today()
         if tag and tag in tags:
             raise ValueError(f"client_tag {tag!r} was already sent today")
-        snap = read_account(api, acct)
         months = req.get("book_months")
         if months is not None and not (isinstance(months, list) and all(isinstance(m, str) for m in months)):
             raise ValueError("the request's book_months is not a list of months")
-        code, octype = pick_contract(snap["positions"], fields["symbol"], fields["intent"],
-                                     fields["action"], int(fields["qty"]), snap["listed"],
-                                     book_months=months)
+        leg = (fields["symbol"], fields["intent"], fields["action"], fields["qty"],
+               None if months is None else tuple(months))
+        if fields["intent"] == "entry":
+            _refused_again(leg, months)  # a close is always read live
+        if fields["intent"] == "entry" and queries_today()["total"] >= QUERY_HARD:
+            raise UserRefusal(f"今天查永豐帳戶的次數已到 {QUERY_HARD} 次，新倉先暫停到明天，平倉照常"
+                              f"（永豐規定一天不能超過 1,000 次）")
+        snap = read_positions(api, acct)
+        try:
+            code, octype = pick_contract(snap["positions"], fields["symbol"], fields["intent"],
+                                         fields["action"], int(fields["qty"]), snap["listed"],
+                                         book_months=months)
+        except ValueError as e:
+            if fields["intent"] == "entry":
+                _REFUSED[leg] = str(e)
+            raise
+        _REFUSED.pop(leg, None)
         contract = contract_for(api, code)
 
         def order_of(price_type):
@@ -979,11 +1122,26 @@ def execute(api, acct, req, simulation, timeout=None):
     if qty:
         guard.audit("order_filled", contract=code, fill_qty=qty, avg_fill_price=avg,
                     price_type=price_type, **fields)
-        before = sum(int(r["net"]) for r in snap["positions"] if r["productid"] == code)
-        want = before + (qty if fields["action"] == "buy" else -qty)
-        if fields["intent"] == "entry" and want:
-            _arm_lag_probe(code, want, sinopac_vault.last_order_at() or time.time(), simulation)
     return dict(base, status="filled" if qty else "sent", fill_qty=float(qty), avg_fill_price=avg)
+
+
+_REFUSED = {}  # {entry leg: pick_contract's refusal on a live read}: cleared at every login
+
+
+def _refused_again(leg, months):
+    """The same entry refused before on a live read, and the newest positions read still refuses it the
+    same way: the refusal again, with no pre-send read (the reconciler resends a refused leg every
+    heartbeat). Anything that might now pass is read live; a close is never answered from here."""
+    was = _REFUSED.get(leg)
+    if was is None or not _LAST_ROWS:
+        return
+    try:
+        pick_contract(_LAST_ROWS["positions"], leg[0], leg[1], leg[2], int(leg[3]), _LAST_ROWS["listed"],
+                      book_months=months)
+    except ValueError as e:
+        if str(e) == was:
+            raise type(e)(was) from None
+    _REFUSED.pop(leg, None)
 
 
 def _confirm(api, acct, trade, deadline):
@@ -1011,64 +1169,6 @@ def _check_entry_hold(fields):
     if hold["why"] == "clock":
         raise ValueError(f"entry held: this machine's clock is {hold['skew']:+.0f} s off the api's")
     raise ValueError("entry held: outside the TAIFEX regular session (it would queue to the open)")
-
-
-_LAG_PROBE = {}
-
-
-def _arm_lag_probe(code, want_net, sent_at, simulation, now=None):
-    """Time the next reads against this entry, from its send (a later one replaces an unfinished one)."""
-    now = time.time() if now is None else now
-    _LAG_PROBE.clear()
-    _LAG_PROBE.update(contract=code, want_net=int(want_net), sent_at=float(sent_at),
-                      simulation=bool(simulation), next_at=now + LAG_PROBE_S)
-
-
-def _record_lag(lag_s, p, now):
-    try:
-        book = load_json(LAG_PATH, encoding="utf-8")
-        samples = book.get("samples") if isinstance(book, dict) else None
-    except (OSError, ValueError):
-        samples = None
-    samples = (samples if isinstance(samples, list) else [])[-(LAG_KEEP - 1):]
-    samples.append({"at": now, "lag_s": lag_s, "from": "send", "contract": p["contract"],
-                    "want_net": p["want_net"], "simulation": p["simulation"],
-                    "window_s": sinopac_vault.ORDER_SETTLE_S, "probe_every_s": LAG_PROBE_S,
-                    "probe_max_s": LAG_PROBE_MAX_S})
-    try:
-        _atomic_write(LAG_PATH, {"samples": samples})
-    except OSError as e:
-        _log(f"settle lag not written ({type(e).__name__})")
-    _log(f"position lag after an entry: {p['contract']} "
-         + (f"seen {lag_s:.1f}s after the send" if lag_s is not None
-            else f"not seen within {LAG_PROBE_MAX_S:.0f}s of the send"))
-
-
-def _probe_lag(api, acct):
-    """One due read of the armed entry's position: records the lag from the send the first time it
-    shows, or that it did not show inside LAG_PROBE_MAX_S. A failed read is skipped, never retried in
-    a loop."""
-    if not _LAG_PROBE:
-        return
-    now = time.time()
-    if now < _LAG_PROBE["next_at"]:
-        return
-    p = dict(_LAG_PROBE)
-    if now - p["sent_at"] > LAG_PROBE_MAX_S:
-        _LAG_PROBE.clear()
-        _record_lag(None, p, now)
-        return
-    _LAG_PROBE["next_at"] = now + LAG_PROBE_S
-    try:
-        # capped like update_status: these reads run between requests, a hang must not age the heartbeat
-        rows = [position_row(api, x) for x in
-                api.list_positions(acct, timeout=int(UPDATE_STATUS_TIMEOUT_S * 1000)) or []]
-    except Exception as e:
-        _log(f"lag read failed: {_sanitize(e)}")
-        return
-    if sum(int(r["net"]) for r in rows if r and r["productid"] == p["contract"]) == p["want_net"]:
-        _LAG_PROBE.clear()
-        _record_lag(round(now - p["sent_at"], 1), p, now)
 
 
 def serve_requests(api, acct, simulation):
@@ -1200,14 +1300,15 @@ def _last_positions():
         return []
 
 
-def _wait_retry(retry_at, failures, err, positions, st=None):
+def _wait_retry(retry_at, failures, err, positions, st=None, until=None):
     """Logged out until retry_at, the snapshot restamped every POLL_S (lib/account_sinopac
     reads it as `waiting`: the reconciler skips the round instead of counting a failed read). It
     carries the last read's rows, never read as positions (ok false), for a later stop's P1. No
     heartbeat meanwhile: lib/order_sinopac refuses an order before writing its request.
     `st` = the streak: a notice that falls due inside the wait goes out then, not at the next
     login — a 451's 10-minute spacing would otherwise push the 25-minute one to 30."""
-    while time.time() < retry_at and not _STOP.is_set():
+    end = retry_at if until is None else min(retry_at, until)
+    while time.time() < end and not _STOP.is_set():
         if st is not None:
             _announce_if_due(st, time.time())
         at = time.strftime("%H:%M", time.gmtime(retry_at + 8 * 3600))
@@ -1219,12 +1320,12 @@ def _wait_retry(retry_at, failures, err, positions, st=None):
                              "positions": positions, "error": text})
         except OSError as e:
             _log(f"waiting snapshot not written ({type(e).__name__})")
-        until = retry_at
+        wake = end
         if st is not None:
             due = next_announce_at(st["since"], st["announced_at"])
             if due is not None and due > time.time():
-                until = min(until, due)
-        _STOP.wait(max(0.0, min(POLL_S, until - time.time())))
+                wake = min(wake, due)
+        _STOP.wait(max(0.0, min(POLL_S, wake - time.time())))
 
 
 def next_announce_at(since, announced_at):
@@ -1319,14 +1420,15 @@ def _note_logout():
         _log(f"logout record not written ({type(e).__name__})")
 
 
-def _login_with_retry(c, bound_key=None, streak=None):
+def _login_with_retry(c, bound_key=None, streak=None, until=None):
     """login(c). An unanswered login (retryable) is tried again for good, spaced by retry_wait_s;
     the streak survives a restart (RETRY_PATH). Its notice is exchange_unreachable (announce_due:
     25, 30, then every 2 h; one retry is moved onto the 30-min P1 mark), never while HALT is set (as the
     reconciler's: that event says trading resumes by itself). Any other failure stops
     (_login_stopped). The record of the good login stays: _serve drops it after LOGIN_STABLE_S.
     `streak` (a dict) gets the ended streak's since / announced_at: _serve runs that outage clock on
-    while its reads stay unanswered."""
+    while its reads stay unanswered. `until`: the trading window's end — None once it passes with no
+    login (the window is given up, never retried all weekend)."""
     st = _retry_state()
     positions = _last_positions()
     # the reconciler reads a missing or stale snapshot as a failed read (no HALT, the outage clock runs): a
@@ -1336,9 +1438,12 @@ def _login_with_retry(c, bound_key=None, streak=None):
     except OSError as e:
         _log(f"logging-in snapshot not written ({type(e).__name__})")
     while True:
-        _wait_retry(st["retry_at"], st["failures"], st["error"], positions, st)
+        _wait_retry(st["retry_at"], st["failures"], st["error"], positions, st, until)
         if _STOP.is_set():
             sys.exit(0)  # nothing held: no session yet
+        if until is not None and time.time() >= until:
+            _log("trading window over before a login got in — logged out until the next one")
+            return None
         if bound_key is not None and _bound_key() not in (None, bound_key):
             _log("永豐 unbound or rebound while waiting to log in — not logging in")
             _drop_snapshot()
@@ -1547,6 +1652,195 @@ def _watch_stdin():
     threading.Thread(target=watch, daemon=True, name="stdin-eof").start()
 
 
+# ── schedule ─────────────────────────────────────────────────────────────────
+
+def _at(day, hm):
+    return datetime(day.year, day.month, day.day, hm[0], hm[1], tzinfo=contracts.TAIPEI).timestamp()
+
+
+def window(now=None):
+    """(kind, key, end) of the trading window `now` falls in — kind 'day' / 'night' / 'post', key one
+    per window (a fresh login each), end its machine epoch — or (None, None, None). On lib/tw_clock's
+    corrected clock; holidays are not known (a holiday window logs in and reads)."""
+    now = time.time() if now is None else now
+    real = tw_clock.corrected(now)
+    off = now - real
+    t = datetime.fromtimestamp(real, contracts.TAIPEI)
+    d, wd = t.date(), t.weekday()
+    day_pre, night_pre = tw_clock.PRE_OPEN
+    if wd <= 4 and _at(d, day_pre) - PRE_LOGIN_LEAD_S <= real < _at(d, DAY_LOGOUT):
+        return "day", f"day:{d}", _at(d, DAY_LOGOUT) + off
+    if wd <= 4 and real >= _at(d, night_pre) - PRE_LOGIN_LEAD_S:
+        return "night", f"night:{d}", _at(d + timedelta(days=1), tw_clock.NIGHT[1]) + off
+    if 1 <= wd <= 5 and real < _at(d, tw_clock.NIGHT[1]):
+        return "night", f"night:{d - timedelta(days=1)}", _at(d, tw_clock.NIGHT[1]) + off
+    if 1 <= wd <= 5 and _at(d, POST_READ[0]) <= real < _at(d, POST_READ[1]):
+        return "post", f"post:{d}", _at(d, POST_READ[1]) + off
+    return None, None, None
+
+
+def in_session(now=None):
+    return tw_clock.in_session(tw_clock.corrected(time.time() if now is None else now))
+
+
+def cadence(holding, used):
+    """(positions, margin) seconds between scheduled reads; (None, None) at QUERY_HARD."""
+    if used >= QUERY_HARD:
+        return None, None
+    if used >= QUERY_SOFT:
+        return POS_SOFT_S, MARGIN_SOFT_S
+    return (POS_HOLD_S, MARGIN_HOLD_S) if holding else (POS_FLAT_S, MARGIN_FLAT_S)
+
+
+def _closing_read_due(kind, now, pos_q):
+    """The day window past 13:45 with no positions read since: its one closing read."""
+    if kind != "day" or in_session(now):
+        return False
+    real = tw_clock.corrected(now)
+    after = _at(datetime.fromtimestamp(real, contracts.TAIPEI).date(), tw_clock.DAY[1]) + CLOSE_READ_AFTER_S
+    return real >= after and tw_clock.corrected(pos_q) < after
+
+
+def due(kind, now, pos_q, margin_q, holding, used):
+    """{'positions', 'margin'}: the scheduled reads due now inside a logged-in window."""
+    if _closing_read_due(kind, now, pos_q):
+        return {"positions", "margin"} if used < QUERY_CEIL else set()
+    if not in_session(now):
+        return set()
+    pos_s, margin_s = cadence(holding, used)
+    if pos_s is None:
+        return set()
+    out = set()
+    if now - pos_q >= pos_s:
+        out.add("positions")
+    if now - margin_q >= margin_s:
+        out.add("margin")
+    return out
+
+
+def _holding(cur, now):
+    """Anything held (the bot's or the user's), a parked send, or a send in the last RECENT_SEND_S."""
+    if cur and cur.get("positions"):
+        return True
+    try:
+        last = sinopac_vault.last_order_at()
+    except Exception:
+        return True
+    if last and now - last < RECENT_SEND_S:
+        return True
+    try:
+        pend = load_json(PENDING_PATH, encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    if not isinstance(pend, dict):
+        return True
+    return any(isinstance(r, dict) and float(r.get("lots") or 0) for r in pend.values())
+
+
+def _lagging(pos_q):
+    """A send this machine made is not in the newest positions read yet (reconciler's snapshot_caught_up)."""
+    try:
+        last = sinopac_vault.last_order_at()
+    except Exception:
+        return True
+    return bool(last) and pos_q < last + sinopac_vault.ORDER_SETTLE_S
+
+
+def _marker():
+    try:
+        return sinopac_vault.last_order_at() or 0.0
+    except Exception:
+        return 0.0
+
+
+def refuse_requests(why):
+    """Logged out (outside a window): every pending request answered refused — nothing read or sent."""
+    try:
+        names = sorted(n for n in os.listdir(ORDERS_DIR) if n.endswith(".req.json"))
+    except OSError:
+        return 0
+    for n in names:
+        base = os.path.join(ORDERS_DIR, n[:-len(".req.json")])
+        try:
+            os.rename(base + ".req.json", base + ".taken")
+        except OSError:
+            continue
+        try:
+            req = load_json(base + ".taken", encoding="utf-8")
+            fields = {k: req.get(k) for k in ("venue", "market", "symbol", "action", "qty", "unit", "intent")}
+        except (OSError, ValueError, AttributeError):
+            fields = {}
+        guard.audit("order_error", error=why, **fields)
+        try:
+            _atomic_write(base + ".resp.json", {"status": "rejected", "error": why, "symbol": fields.get("symbol")})
+        except OSError as e:
+            _log(f"answer not written ({type(e).__name__})")
+    return len(names)
+
+
+def _carried(bound_key, now):
+    """The last good snapshot to restamp while logged out: this key's, read within CARRY_MAX_S."""
+    try:
+        snap = load_json(OUT_PATH, encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    if not (isinstance(snap, dict) and snap.get("ok") and snap.get("key_fp") == bound_key):
+        return None
+    if now - float(snap.get("query_started_at") or 0) > CARRY_MAX_S:
+        return None
+    return {k: v for k, v in snap.items() if k not in ("read_at", "key_fp", "maintenance", "poll_s", "queries")}
+
+
+_PUB = {"snap": None, "at": 0.0}  # the last snapshot written (before its volatile fields), for restamps
+
+
+def _publish(snap, kind=None, cur=None, now=None):
+    """Write `snap` with the fields that say how fresh it is: `maintenance` ('closed' outside the session,
+    'budget' past QUERY_HARD) or `poll_s` (the positions cadence now: lib/account_sinopac's stuck-worker
+    check), and today's `queries`."""
+    now = time.time() if now is None else now
+    q = queries_today(now)
+    out = dict(snap, queries=q, maintenance=None, poll_s=None)
+    if kind is None or not in_session(now):
+        out["maintenance"] = "closed"
+    else:
+        pos_s, _ = cadence(_holding(cur, now), q["total"])
+        if pos_s is None:
+            out["maintenance"] = "budget"
+        else:
+            out["poll_s"] = max(pos_s, float((cur or {}).get("pos_every") or 0))
+    _PUB.update(snap=dict(snap), at=now)
+    _write_snapshot(out)
+
+
+def _closed_snapshot(cur):
+    if cur:
+        return dict(cur, ok=True, error=None)
+    return {"ok": False, "waiting": "closed", "positions": [],
+            "error": "永豐盤外不連線，下一個交易時段開始前會登入"}
+
+
+def _settle_before_logout(api, acct, cur):
+    """A send not in the newest positions read yet: wait it out and read once before logging out — or the
+    reconciler skips every round until the next window (snapshot_caught_up). Returns the updated cur."""
+    if not cur or not _lagging(float(cur.get("query_started_at") or 0)):
+        return cur
+    try:
+        ready = sinopac_vault.settled_at()
+    except Exception:
+        ready = time.time() + sinopac_vault.ORDER_SETTLE_S
+    while time.time() < ready and not _STOP.is_set():
+        _beat()
+        time.sleep(min(REQUEST_CHECK_S, max(0.0, ready - time.time())))
+    try:
+        cur = dict(cur, **read_positions(api, acct))
+    except Exception as e:
+        _log(f"settle read before the logout failed: {_sanitize(e)}")
+    return cur
+
+
 def _serve(c=None):
     _sweep_orders()
     try:
@@ -1565,13 +1859,14 @@ def _serve(c=None):
     # the account unreadable since (and its last exchange_unreachable): carried over a re-login,
     # cleared by a good read
     outage = {"since": None, "announced_at": None}
-    api, acct = _login_with_retry(c, bound_key, outage)
-    login_at = time.time()
+    cur = _carried(bound_key, time.time())  # the last good read: what a waiting or closed snapshot carries
+    _PUB.update(snap=None, at=0.0)
+    api = acct = held = None
+    done = set()  # window keys over: the post read taken, a login given up, the bootstrap tried
     on_request = lost = False
-    rows = _last_positions()  # the last good read's, for the waiting snapshot of a lost session
-    fail_since = None
+    login_at = fail_since = early_at = boot_until = None
+    fail_retry_at = confirm_at = 0.0
     confirm = None  # (positions, read time) of the read the next one must match; "done" once published
-    _beat()
     simulation = not c["live"]
     try:
         while True:
@@ -1585,91 +1880,184 @@ def _serve(c=None):
                 _log("永豐 unbound or rebound — logging out")
                 _drop_snapshot()
                 return NOT_BOUND_EXIT  # no logout record: drop() just removed the retry file
+            now = time.time()
+            kind, key, until = window(now)
+            if kind is None and (cur is None or held == "bootstrap") and "bootstrap" not in done:
+                # nothing to carry (a fresh bind — the connect flow waits for an ok snapshot): one read now
+                boot_until = boot_until or now + BOOTSTRAP_S
+                kind, key, until = "post", "bootstrap", boot_until
+                if now >= boot_until:
+                    done.add(key)
+            if api is not None and (key != held or key in done):
+                cur = _settle_before_logout(api, acct, cur)
+                if cur and confirm == "done":
+                    _publish(cur, None, cur)
+                _log("trading window over — logged out until the next one")
+                try:
+                    api.logout()
+                except Exception:
+                    pass
+                api = held = None
+                _note_logout()
+            if key is None or key in done:
+                _beat()  # the order lib's liveness check and the healthcheck: up, only logged out
+                refuse_requests("永豐在交易時段外不連線，這筆單沒有送出")
+                try:
+                    os.remove(REFRESH_FLAG)
+                except OSError:
+                    pass
+                if now - _PUB["at"] >= POLL_S:
+                    try:
+                        _publish(_closed_snapshot(cur), None, cur, now)
+                    except OSError as e:
+                        _log(f"closed snapshot not written ({type(e).__name__})")
+                _STOP.wait(REQUEST_CHECK_S)
+                continue
+            if api is None:
+                out = _login_with_retry(c, bound_key, outage, until)
+                if out is None:
+                    done.add(key)
+                    continue
+                api, acct = out
+                held, login_at = key, time.time()
+                confirm, confirm_at, fail_since, fail_retry_at, early_at = None, 0.0, None, 0.0, None
+                _REFUSED.clear()
+                _beat()
             if login_at is not None and time.time() - login_at >= LOGIN_STABLE_S:
                 _clear_retry()
                 login_at = None
             _beat()
-            next_gap = POLL_S
-            try:
-                snap = read_account(api, acct)
-            except Exception as e:
-                now = time.time()
-                fail_since = fail_since or now
-                kind = session_lost(e)
-                outage["since"] = outage["since"] or now
-                if relogin_due(kind, fail_since, now):
-                    _log(f"read failed {now - fail_since:.0f}s in a row ({_sanitize(e)}) — the session is "
-                         f"gone: logging out, the restart logs in again")
-                    lost = True
-                    try:
-                        # not a failed read: the reconciler skips the round, as while the login is retried
-                        _write_snapshot({"ok": False, "waiting": "login", "positions": rows,
-                                         "error": "永豐連線中斷，重新登入中"})
-                    except OSError as e2:
-                        _log(f"waiting snapshot not written ({type(e2).__name__})")
-                    _carry_outage(outage, now)
-                    return SESSION_LOST_EXIT
-                # keep the session meanwhile: a re-login per failed read is how a machine walks into 451
-                _log(f"read failed: {_sanitize(e)}")
-                if read_waits(e, kind, now):
-                    # one that clears by itself (maintenance, Solace reconnecting): a `waiting` snapshot,
-                    # the reconciler skips the round and never halts on it; this worker tells the user
-                    # (exchange_unreachable 25, 30, then every 120 min of the outage, as for a login)
-                    _announce_outage(outage, now)
-                    failed = {"ok": False, "waiting": "session", "positions": rows,
-                              "error": f"永豐暫時讀不到帳戶，自動重試中（{_sanitize(e)}）"}
-                else:
-                    failed = {"ok": False, "error": _sanitize(e)}  # counted by the reconciler
-                try:
-                    _write_snapshot(failed)
-                except OSError as e2:
-                    _log(f"failed-read snapshot not written ({type(e2).__name__})")
+            now = time.time()
+            used = queries_today(now)["total"]
+            pos_q = float((cur or {}).get("query_started_at") or 0)
+            margin_q = float((cur or {}).get("margin_read_at") or pos_q)
+            want = set()
+            if confirm != "done":
+                if now >= confirm_at:
+                    want = {"positions", "margin"}
+            elif fail_since is not None:
+                if now >= fail_retry_at:
+                    want = {"positions", "margin"}
             else:
-                rows, fail_since = snap["positions"], None
-                _note_recovered(outage, time.time())
-                outage.update(since=None, announced_at=None)
-                held = sorted((r["productid"], r["net"]) for r in rows)
-                if confirm != "done":
-                    if confirm is not None and confirm[0] == held and time.time() - confirm[1] >= LOGIN_CONFIRM_S:
-                        confirm = "done"
+                want = due(kind, now, pos_q, margin_q, _holding(cur, now), used)
+                if early_at is not None:
+                    # the settle (or refresh) read is due at early_at: no positions read before it, which
+                    # would start inside the settle window and still lag the send
+                    want.discard("positions")
+                    if now >= early_at:
+                        want.add("positions")
+            if want:
+                try:
+                    if want == {"positions", "margin"}:
+                        part = read_account(api, acct)
+                    elif "positions" in want:
+                        part = read_positions(api, acct)
                     else:
-                        if confirm is None or confirm[0] != held:
-                            confirm = (held, snap["query_started_at"])
-                        snap = {"ok": False, "waiting": "login", "positions": rows,
-                                "error": "永豐登入後確認部位中"}
-                        next_gap = LOGIN_CONFIRM_S
-                try:
-                    _write_snapshot(snap)
-                except OSError as e:
-                    _log(f"snapshot not written ({type(e).__name__})")
-            next_read = time.time() + next_gap
-            while time.time() < next_read and not _STOP.is_set():
-                time.sleep(REQUEST_CHECK_S)
-                _beat()
-                if serve_requests(api, acct, simulation):
-                    next_read = _settled_read_at()  # the next caller sees the fill, not M0-b's []
-                try:
-                    _probe_lag(api, acct)
-                except Exception as e:  # measurement only: never the session's end
-                    _LAG_PROBE.clear()
-                    _log(f"lag probe dropped: {_sanitize(e)}")
-                if os.path.exists(REFRESH_FLAG):
+                        part = read_margin(api, acct)
+                except QueryBudget as e:
+                    _log(f"read skipped: {e}")
+                    confirm_at = fail_retry_at = time.time() + POS_SOFT_S
+                    early_at = None
+                except Exception as e:
+                    now = time.time()
+                    fail_since = fail_since or now
+                    fail_retry_at = now + (POLL_S if used < QUERY_SOFT else POS_SOFT_S)
+                    confirm_at = fail_retry_at
+                    err_kind = session_lost(e)
+                    outage["since"] = outage["since"] or now
+                    rows = (cur or {}).get("positions") or _last_positions()
+                    if relogin_due(err_kind, fail_since, now):
+                        _log(f"read failed {now - fail_since:.0f}s in a row ({_sanitize(e)}) — the session is "
+                             f"gone: logging out, the restart logs in again")
+                        lost = True
+                        try:
+                            # not a failed read: the reconciler skips the round, as while the login is retried
+                            _write_snapshot({"ok": False, "waiting": "login", "positions": rows,
+                                             "error": "永豐連線中斷，重新登入中"})
+                        except OSError as e2:
+                            _log(f"waiting snapshot not written ({type(e2).__name__})")
+                        _carry_outage(outage, now)
+                        return SESSION_LOST_EXIT
+                    # keep the session meanwhile: a re-login per failed read is how a machine walks into 451
+                    _log(f"read failed: {_sanitize(e)}")
+                    if read_waits(e, err_kind, now):
+                        # one that clears by itself (maintenance, Solace reconnecting): a `waiting` snapshot,
+                        # the reconciler skips the round and never halts on it; this worker tells the user
+                        # (exchange_unreachable 25, 30, then every 120 min of the outage, as for a login)
+                        _announce_outage(outage, now)
+                        failed = {"ok": False, "waiting": "session", "positions": rows,
+                                  "error": f"永豐暫時讀不到帳戶，自動重試中（{_sanitize(e)}）"}
+                    else:
+                        failed = {"ok": False, "error": _sanitize(e)}  # counted by the reconciler
                     try:
-                        os.remove(REFRESH_FLAG)
-                    except OSError:
-                        pass
-                    next_read = min(next_read, _settled_read_at())
+                        _publish(failed, kind, cur)
+                    except OSError as e2:
+                        _log(f"failed-read snapshot not written ({type(e2).__name__})")
+                else:
+                    fail_since = None
+                    _note_recovered(outage, time.time())
+                    outage.update(since=None, announced_at=None)
+                    fresh = dict(cur or {}, **part)
+                    fresh.update(ok=True, error=None, currency="TWD")
+                    if "positions" in part:
+                        # the cadence this read was taken on: the account lib's stuck check never judges it on a
+                        # tighter one it was not due under (a send turning flat into held)
+                        fresh["pos_every"] = cadence(_holding(fresh, time.time()), used)[0]
+                        early_at = _settled_read_at() if _lagging(fresh["query_started_at"]) else None
+                    snap = fresh
+                    if confirm != "done":
+                        rows = sorted((r["productid"], r["net"]) for r in fresh["positions"])
+                        if confirm is not None and confirm[0] == rows and time.time() - confirm[1] >= LOGIN_CONFIRM_S:
+                            confirm = "done"
+                        else:
+                            if confirm is None or confirm[0] != rows:
+                                confirm = (rows, fresh["query_started_at"])
+                            snap = {"ok": False, "waiting": "login", "positions": fresh["positions"],
+                                    "error": "永豐登入後確認部位中"}
+                            confirm_at = time.time() + LOGIN_CONFIRM_S
+                    if snap is fresh:
+                        cur = fresh  # only a published read is carried (never an unconfirmed one)
+                    try:
+                        _publish(snap, kind, cur)
+                    except OSError as e:
+                        _log(f"snapshot not written ({type(e).__name__})")
+            before = _marker()
+            served = serve_requests(api, acct, simulation)
+            if served and _marker() > before:
+                # a send: one positions read once it has settled (the reconciler waits for it); a refused
+                # request reads nothing more
+                early_at = min(early_at or float("inf"), _settled_read_at())
+            if os.path.exists(REFRESH_FLAG):
+                try:
+                    os.remove(REFRESH_FLAG)
+                except OSError:
+                    pass
+                pos_q = float((cur or {}).get("query_started_at") or 0)
+                if _lagging(pos_q):
+                    early_at = min(early_at or float("inf"), _settled_read_at())
+                elif queries_today()["total"] < QUERY_HARD:
+                    early_at = min(early_at or float("inf"), max(time.time(), pos_q + REFRESH_MIN_GAP_S))
+            if kind == "post" and confirm == "done":
+                done.add(key)  # its read is the snapshot: logged out at the next pass
+            if time.time() - _PUB["at"] >= POLL_S and _PUB["snap"] is not None:
+                try:
+                    _publish(_PUB["snap"], kind, cur)  # read_at only: the liveness lib/account_sinopac checks
+                except OSError as e:
+                    _log(f"snapshot not restamped ({type(e).__name__})")
+            if not want:
+                time.sleep(REQUEST_CHECK_S)
     except (SystemExit, KeyboardInterrupt):
         on_request = True
         raise
     finally:
-        if lost:
-            _logout_within(api, LOGOUT_WAIT_S)
-        else:
-            try:
-                api.logout()
-            except Exception:
-                pass
+        if api is not None:
+            if lost:
+                _logout_within(api, LOGOUT_WAIT_S)
+            else:
+                try:
+                    api.logout()
+                except Exception:
+                    pass
         if on_request:
             _note_logout()
 

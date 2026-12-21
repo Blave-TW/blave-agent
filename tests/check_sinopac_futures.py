@@ -229,7 +229,12 @@ class FakeApi:
         self.logged_out = False
         # M0-b: list_positions right after a fill still reads the old book for this long
         self.lag_s, self.filled_at, self.before_fill = lag_s, 0.0, None
+        self.margin_calls = 0
         fresh_marker()  # every FakeApi is an independent case: no earlier send on "this machine"
+        _wk = sys.modules.get("lib.sinopac_worker")
+        if _wk is not None:  # …and no earlier refusal or positions read either
+            _wk._REFUSED.clear()
+            _wk._LAST_ROWS.clear()
 
     def login(self, **kw):
         self.calls.append("login")
@@ -251,6 +256,7 @@ class FakeApi:
         self.calls.append("logout")
 
     def margin(self, acct):
+        self.margin_calls = getattr(self, "margin_calls", 0) + 1
         return types.SimpleNamespace(equity=500000.0, available_margin=400000.0,
                                      initial_margin=80000.0, maintenance_margin=60000.0,
                                      deposit_withdrawal=0.0)
@@ -404,6 +410,15 @@ os.remove(w.HEARTBEAT_PATH)
 osj.FUTURES_VERIFIED = w.VERIFIED = account_sinopac.VERIFIED = True
 # the session / clock gate is tested on its own (3b, 4b); everything else runs as in session
 tw_clock.entry_hold = lambda now=None: None
+# the worker's read schedule (trading windows, the session, its cadence, the query budget) has its own
+# file, tests/check_sinopac_query_budget.py: here the daemon is always in session, reading every POLL_S
+real_window, real_in_session, real_cadence = w.window, w.in_session, w.cadence
+w.window = lambda now=None: ("night", "night:test", None)
+w.in_session = lambda now=None: True
+w.cadence = lambda holding, used: (w.POLL_S, w.POLL_S)
+w.COUNT_PATH = os.path.join(TMP, "state", "sinopac_query_count.json")
+w.PENDING_PATH = os.path.join(TMP, "state", "sinopac_pending_sent.json")
+w.QUERY_SOFT = w.QUERY_HARD = w.QUERY_CEIL = 10 ** 9  # this file's thousands of fake reads are not a day's
 
 # ── 1. contract pick ─────────────────────────────────────────────────────────
 listed = {"TXF": ["TXFK6", "TXFL6"], "MXF": ["MXFK6"], "TMF": ["TMFK6"]}
@@ -747,68 +762,15 @@ check(raises(account_sinopac.SnapshotLag, lambda: account_sinopac.bot_position_r
 check(w._settled_read_at() >= vault.last_order_at() + vault.ORDER_SETTLE_S - 1e-6,
       "the daemon's re-read after a send starts ORDER_SETTLE_S after it")
 
-# Wei 11-23 + audit B2: time the real lag — after an entry's fill the worker reads every LAG_PROBE_S,
-# counted from the send (as ORDER_SETTLE_S is), past the window up to LAG_PROBE_MAX_S; closes not timed
-w.LAG_PATH = os.path.join(TMP, "state", "sinopac_settle_lag.json")
+# 12-21 (永豐's daily account-query budget): the lag probe is gone, and the pre-send read is positions
+# only (audit M2, M6) — an entry's fill costs one list_positions and no margin call
+fresh_marker()
 api = FakeApi(lag_s=6.0)
 res = w.execute(api, acct, req(ttl=30), simulation=True)
-armed = dict(w._LAG_PROBE)
-check(res["status"] == "filled" and armed.get("contract") == res["symbol"] and armed.get("want_net") == 1
-      and abs(armed.get("sent_at", 0) - vault.last_order_at()) < 1e-6 and armed.get("simulation") is True,
-      "an entry's fill arms the lag probe: its contract, the net it should read, the send time, simulation", armed)
-
-
-def _run_probe(api, sent_at, appear_at, steps):
-    """Fake clock: the broker shows the fill at appear_at; returns (read times rel. to send, samples, log)."""
-    reads, logged, real_lp, real_time, real_log = [], [], api.list_positions, time.time, w._log
-    api.position_timeouts.clear()  # only this probe's reads
-    api.list_positions = lambda a, **kw: reads.append(time.time()) or real_lp(a, **kw)
-    api.filled_at, api.lag_s = appear_at - 0.5, 0.5  # shown from appear_at on
-    api.before_fill = [] if api.before_fill is None else api.before_fill
-    clock = [sent_at]
-    time.time = lambda: clock[0]
-    w._log = logged.append
-    try:
-        w._arm_lag_probe(armed["contract"], armed["want_net"], sent_at, False, now=sent_at)
-        for dt in steps:
-            clock[0] = sent_at + dt
-            w._probe_lag(api, acct)
-    finally:
-        time.time, w._log = real_time, real_log
-        api.list_positions = real_lp
-    return [round(x - sent_at, 1) for x in reads], json.load(open(w.LAG_PATH))["samples"], logged
-
-
-# the broker shows it 6 s after the send: read at 2, 4, 6 → 6 s, nothing after
-_r, _lag, _lg = _run_probe(api, 1000.0, 1006.0, (0.5, 1.9, 2.0, 3.0, 4.0, 5.9, 6.0, 8.0, 10.0))
-check(_r == [2.0, 4.0, 6.0] and _lag[-1]["lag_s"] == 6.0 and _lag[-1]["from"] == "send"
-      and _lag[-1]["want_net"] == 1 and not w._LAG_PROBE,
-      "6 s after the send is recorded as 6 s at the 6 s read — every 2 s, no wait for the window", (_r, _lag[-1]))
-check(api.position_timeouts and all(x == int(w.UPDATE_STATUS_TIMEOUT_S * 1000) for x in api.position_timeouts),
-      "the lag reads are capped like update_status (a hang must not age the heartbeat)", api.position_timeouts)
-check(len(_lg) == 1 and "6.0s" in _lg[0] and "F000" not in _lg[0] + json.dumps(_lag),
-      "one log line, no account in it or in the state file", _lg)
-# measured from the send, not from the confirm: a fill confirmed 3 s after the send that shows 6 s later = 9 s
-api = FakeApi(lag_s=6.0)
-w.execute(api, acct, req(ttl=30), simulation=True)
-_r, _lag, _ = _run_probe(api, 2000.0, 2009.0, [x * 0.5 for x in range(1, 30)])
-check(_lag[-1]["lag_s"] == 10.0 and _r[-1] == 10.0,
-      "the lag counts from the send (9 s after it, seen at the 10 s read), not from the confirm", (_r, _lag[-1]))
-# past the 20 s window it keeps reading: a 25 s lag is timed, not "not seen"
-_r, _lag, _ = _run_probe(api, 3000.0, 3025.0, [float(x) for x in range(1, 40)])
-check(_lag[-1]["lag_s"] == 26.0 and max(_r) == 26.0 and w.LAG_PROBE_MAX_S >= 2 * vault.ORDER_SETTLE_S,
-      "a lag past ORDER_SETTLE_S (25 s) is still timed; the probe reads up to LAG_PROBE_MAX_S", (_r[-3:], _lag[-1]))
-api = FakeApi(lag_s=3600)
-w._arm_lag_probe(computed_near("TXF"), 1, _real_t := time.time() - w.LAG_PROBE_MAX_S - 1, False)
-w._LAG_PROBE["next_at"] = 0
-w._probe_lag(api, acct)
-check(json.load(open(w.LAG_PATH))["samples"][-1]["lag_s"] is None and not w._LAG_PROBE,
-      "not seen inside LAG_PROBE_MAX_S: recorded as not seen (lag_s null), the probe stops")
-# closes are not timed (an early [] would read as an instant flat)
-api = FakeApi(positions=[(computed_near("TXF"), 1)])
-fresh_marker()
-w.execute(api, acct, req("reduce", "sell", ttl=30), simulation=True)
-check(not w._LAG_PROBE, "a close's fill arms no lag probe", dict(w._LAG_PROBE))
+check(res["status"] == "filled" and len(api.position_timeouts) == 1 and api.margin_calls == 0
+      and not hasattr(w, "_probe_lag") and not hasattr(w, "_arm_lag_probe"),
+      "an entry: one positions read before the send, no margin read, no lag probe after the fill",
+      (len(api.position_timeouts), api.margin_calls))
 fresh_marker()
 
 # the wait path, scaled: settle 0.4 s, broker lag 0.25 s, a request with time to spare
@@ -818,10 +780,10 @@ api = FakeApi(lag_s=0.25)
 res_in = w.execute(api, acct, req(ttl=5), simulation=True)
 sent_at = vault.last_order_at()
 reads = []
-real_read = w.read_account
-w.read_account = lambda a, ac: reads.append(time.time()) or real_read(a, ac)
+real_read = w.read_positions
+w.read_positions = lambda a, ac, started=None: reads.append(time.time()) or real_read(a, ac, started)
 res_out = w.execute(api, acct, req("reduce", "sell", ttl=5), simulation=True)
-w.read_account = real_read
+w.read_positions = real_read
 po = [c for c in api.calls if isinstance(c, tuple)]
 check(res_in["status"] == "filled" and res_out["status"] == "filled" and len(po) == 2
       and po[1][2].octype.value == "Cover" and reads and reads[0] >= sent_at + vault.ORDER_SETTLE_S,
@@ -1539,7 +1501,8 @@ try:
     check(_rn.get("venue") == "sinopac" and _rn.get("minutes") == 55, "recovered note: venue and the outage's minutes", _rn)
     _drop(w.RECOVERED_PATH)
     _src = open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read()
-    check("_note_recovered(outage, time.time())\n                outage.update(since=None, announced_at=None)" in _src,
+    check(re.search(r"_note_recovered\(outage, time\.time\(\)\)\n\s+outage\.update\(since=None, announced_at=None\)",
+                    _src) is not None,
           "the good-read branch writes it before the outage clock is cleared")
     # a credential-class failure in the middle of a retry streak stops at once
     holder["api"] = _FlakyApi([TimeoutError("t"), _sdk_err("CaPasswordError", CaError)])
@@ -2057,8 +2020,13 @@ try:
     # api.list_positions, each at shioaji's default timeout=5000 ms
     READ_CALL_S, READ_CALLS = 5, 2
     _read_s = READ_CALLS * READ_CALL_S
-    check(inspect.getsource(w.read_account).count("api.") == READ_CALLS,
-          f"read_account makes {READ_CALLS} SDK calls (margin, list_positions) — the bound below counts that many")
+    _ra = inspect.getsource(w.read_account)
+    check(inspect.getsource(w.read_margin).count(" _margin(api") + inspect.getsource(w.read_positions).count(
+              " _list_positions(api") == READ_CALLS and "read_margin(" in _ra and "read_positions(" in _ra
+          and inspect.getsource(w.read_margin).count("api.") == 0
+          and inspect.getsource(w.read_positions).count("api.") == 0,
+          f"read_account makes {READ_CALLS} SDK calls (margin, list_positions), each through the counted "
+          f"wrapper — the bound below counts that many")
     _boot = re.search(r"const TR_SP_BOOT_MS = (\d+),", open(os.path.join(ROOT, "shell", "renderer", "trade.js"),
                                                             encoding="utf-8").read())
     _reader = re.search(r"^ACCOUNT_EVERY_S = (\d+)", open(os.path.join(ROOT, "runtime", "local_daemon.py"),
@@ -2079,7 +2047,11 @@ try:
           f"inside the connect flow's FINISH_WAIT_S ({_fin and _fin.group(1)} s)")
     _drop(w.RETRY_PATH)
     # orders while the session is gone: refused with the error, never sent and never silent
-    _o = _LostApi([_TOKEN])
+    class _TokenApi(_LostApi):
+        def list_positions(self, acct, unit=None, timeout=None):
+            raise _TOKEN  # the pre-send read is positions only
+
+    _o = _TokenApi([_TOKEN])
     resp = w.execute(_o, _o.futopt_account, req("reduce", action="sell"), simulation=True)
     check(resp["status"] == "rejected" and "Token is expired" in resp["error"]
           and not any(isinstance(x, tuple) and x[0] == "place_order" for x in _o.calls),
@@ -2239,6 +2211,7 @@ check(raises(NotImplementedError, lambda: osj.place_stop_order({}, "TXF", "long"
 check(not hasattr(osj, "place_limit_order"),
       "no limit layer at all: lib/execute's chase degrades to market instead of calling a stub")
 tw_clock.entry_hold = real_entry_hold
+w.window, w.in_session, w.cadence = real_window, real_in_session, real_cadence
 
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)
