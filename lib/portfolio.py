@@ -4023,6 +4023,14 @@ def _first_signal_window_s(name):
 # design: a single failure while the next bar has not landed, on a target already past the age
 # limit (after a long holiday), holds until that strategy's next good run. Type B (no INTERVAL,
 # no bar_wait contract) is not judged.
+# A target a wait_for_bar PRIME wrote (computed_behind: the expected bar not in, the data moved —
+# Blave's TAIFEX minutes landing at FinMind's 17:00 with the night session open) is dated by its
+# newest bar's close, not by state.json's mtime (_computed_data_at); while that bar is still pending
+# the age check runs as if it had just failed. For an intraday TAIFEX index-futures strategy the
+# limit is then TARGET_STALE_FLOOR_S of session time whatever the INTERVAL: a 13:45 signal computed
+# at 17:05 is over two session hours old and is held at once, a 2h / 4h one included. A ready run
+# (computed_behind False) keeps the old rule: an ordinary run while the next bar is pending (a
+# weekend, the open's first bar a few seconds late) is not a failure.
 # What it holds: only the stale member's own share of the key, and only from growing — see
 # _stale_share_targets. The other members on the key trade normally.
 TARGET_STALE_BARS = 2
@@ -4203,9 +4211,15 @@ def _stale_target_age(name, now=None):
     except (OSError, ValueError, AttributeError):
         return None
     now = time.time() if now is None else now
+    data_at = _computed_data_at(wait, written, bar) if wait.get('computed_behind') is True else None
+    if data_at is not None:
+        written = data_at
+        if wait.get('pending_since'):
+            failed = now
     if not _finite(failed) or failed < written:
         return None  # the strategy computed after its last failure (a good run clears it too)
-    age = _tw_fut_open_s(written, now) if bar < 86400 and _tw_index_futures(name) else now - written
+    tw_intraday = bar < 86400 and _tw_index_futures(name)
+    age = _tw_fut_open_s(written, now) if tw_intraday else now - written
     if now - failed > TARGET_STALE_RECENT_S:
         # Only a hold already in place outlives the failure's recency: the failure aging out
         # is not a new signal, so releasing here would trade the old target back (11-04: a
@@ -4213,7 +4227,23 @@ def _stale_target_age(name, now=None):
         return age if name in _stale_held_names() else None
     limit = (max(TARGET_STALE_BARS * bar, TARGET_STALE_FLOOR_S)
              + (TARGET_STALE_WEEKEND_S if bar >= 86400 and not _crypto_only(name) else 0))
+    if data_at is not None and tw_intraday:
+        limit = TARGET_STALE_FLOOR_S
     return age if age > limit else None
+
+
+def _computed_data_at(wait, written, bar):
+    """Epoch close of the newest bar the prime that wrote state.json computed on, when that is before
+    the write; None when state.json is not that run's (written after computed_at: an agent's hand
+    run) or wait_for_bar recorded no computed_at (an older manager). The caller asks only for a prime
+    (computed_behind)."""
+    done, newest = wait.get('computed_at'), _naive_utc(wait.get('computed_bar'))
+    if not _finite(done) or newest is None or written > done + 5:
+        return None
+    # computed_end: the fetched TXF bars' own END (a 4h strategy on 60m bars: 13:00 + 1h, not + 4h)
+    end = wait.get('computed_end') if bar < 86400 else None   # intraday only: a daily bar keeps its label's day
+    close = end if _finite(end) else (newest - datetime(1970, 1, 1)).total_seconds() + bar
+    return close if close < written else None
 
 
 _STALE_SHARE_PATH = p('state/stale_share.json')
@@ -4871,8 +4901,8 @@ def aggregate_portfolio():
         guard.audit('wake_hold', strategy=name, keys=keys)
     for name in set(stale) - _stale_targets_logged:
         keys = sorted(k for k, row in result.items() if name in row.get('stale_target', ()))
-        logging.warning(f"[portfolio] {name}: target not refreshed for {round(stale[name])}s while "
-                        f"its scheduled run keeps failing — its share of {keys} can only shrink")
+        logging.warning(f"[portfolio] {name}: target {round(stale[name])}s old while its scheduled run "
+                        f"keeps failing or computed on data already behind — its share of {keys} can only shrink")
         guard.audit('target_stale', strategy=name, keys=keys, age_s=round(stale[name]))
         try:
             from lib.events import emit_target_stale

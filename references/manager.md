@@ -382,7 +382,12 @@ run keeps failing: `state/bar_wait/<name>.json` `last_attempt_failed_at` is newe
 `state.json` and at most `TARGET_STALE_RECENT_S` (45 min) old, and that `state.json` is older than
 `TARGET_STALE_BARS` bars of its `INTERVAL` (at least `TARGET_STALE_FLOOR_S`, plus
 `TARGET_STALE_WEEKEND_S` for daily and longer bars unless every fetcher it names is a crypto
-kline). One error at the start of a closed market or a late bar stops counting after the recency
+kline). It is also stale when its last `state.json` came from a prime on data already behind
+(`computed_behind` in that file — the expected bar not in, e.g. Blave's 台指期 minutes landing at
+17:00 with the night session open; for 台指期 also a bar across the session break whose data stops
+over 30 session minutes before its close, e.g. a 4h bar labelled 12:00 at 17:05 with data to 13:45): that target is dated by its newest bar's close and, while the
+expected bar is still missing, counts as just failed; an intraday 台指期 strategy is then stale
+past `TARGET_STALE_FLOOR_S` of session time whatever its `INTERVAL`. One error at the start of a closed market or a late bar stops counting after the recency
 window; the one case left by design is a single error while the next bar is still missing on a
 target already past the age limit (after a long holiday), held for at most that window. Type B is
 not judged. In the round a key's member goes stale, its share is fixed at what the book holds
@@ -403,8 +408,10 @@ computed, so nobody is locked into a position. The record is cleared once no mem
 contract rollover in progress is left as computed (holding the share on the new contract would
 close it). The snapshot row carries `stale_target: [strategy]` and `stale_held` (the share kept);
 audit lines `target_stale` / `target_fresh` / `stale_share_held` (when the share is fixed or
-shrinks); a `target_stale` event (P2) goes to the platform once when a member goes stale. It lifts by itself on the first successful run. Fix the failing run (its
-`strategy_failed` alert carries the error) — never hand-write a `state.json` to make it trade.
+shrinks); a `target_stale` event (P2) goes to the platform once when a member goes stale. It lifts by itself on the first successful run on the expected bar (a prime on old data does not
+lift it). Fix the failing run (its `strategy_failed` alert carries the error), or — for a prime on
+old data — wait for the bars to come in (`bar_stale` / `data_gap_exposed` say they are late) — never
+hand-write a `state.json` to make it trade.
 
 **A spot row without a quantity** (a seed from before quantities, a fill with
 no `executed_qty`) is written off the first time the reconciler builds the
