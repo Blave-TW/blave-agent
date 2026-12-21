@@ -136,7 +136,7 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
       trWith: (b, f) => f(), trSetEq: (a, b) => a.size === b.size && [...a].every((x) => b.has(x)), trNamesOf: () => [], trPvOf: () => null, trPvHost: () => false, poPaintCfg() {}, trackA1: null };
     els["po-cfg"] = el("po-cfg"); els["po-h"] = el("po-h");
     vm.createContext(C);
-    vm.runInContext(cutFn(trade, "trPickRows") + "\n" + cutFn(trade, "trStaleBacktest") + "\n" + cutFn(trade, "psAmountRows") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutFn(trade, "trLoadStrategies") + "\nvar psLoading = false, psOpener = null, psMode = '';\nvar psOpen = async " + cutFn(trade, "psOpen").replace(/^function psOpen/, "function")
+    vm.runInContext(cutFn(trade, "trPickRows") + "\n" + cutFn(trade, "trStaleBacktest") + "\n" + cutFn(trade, "psAmountRows") + "\n" + ["trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity"].map((n) => cutFn(trade, n)).join("\n") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutFn(trade, "trLoadStrategies") + "\nvar psLoading = false, psOpener = null, psMode = '';\nvar psOpen = async " + cutFn(trade, "psOpen").replace(/^function psOpen/, "function")
       + "\nvar poPick = async " + cutFn(portfolio, "poPick").replace(/^function poPick/, "function")
       + "\nvar poAdd = async " + cutFn(portfolio, "poAdd").replace(/^function poAdd/, "function"), C);
     L.save = null; L.raw = {}; L.edits = {}; L.sig = {};
@@ -171,7 +171,7 @@ function rest() {
     const els = { "cx-scrim": el(), "view-ws": el(), "cx-body": el(), "cx-close": el() };
     const C = { ENV: { cur: "local" }, TR: { env: "local" }, TR_BAGS: { local: { sig: {} }, cloud: {} }, PAPER: "paper", CAPITAL: "capital", CX_VENUES: { binance: {}, okx: {} },
       CXF: { env: "local", venue: null, ip: "1.2.3.4" }, cxForget() {}, cxBag: () => C.TR_BAGS.local, trVenueIds: () => (Array.isArray(bound) ? bound : bound ? [bound] : []), trSetupOnly: () => false, envCloudKind: () => "running",
-      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trPresLoginHeld: () => false };
+      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trPresLoginHeld: () => false, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id };
     vm.createContext(C); vm.runInContext(cutFn(trade, "cxModalOpen").replace("function cxModalOpen", "var cxModalOpen = function"), C);
     C.cxModalOpen(null, venue); return { venue: C.CXF.venue, bound: C.CXF.bound, paperBound: C.CXF.paperBound, log: log.join() }; };
   const a = open(), d = open("president"), e = open(null, "okx"), f = open(null, "paper");
@@ -183,11 +183,11 @@ function rest() {
   { const g = open(null, ["paper", "president"]);
     ok("③ 模擬跟統一同綁(paper 排第一):算綁著真實帳戶、停在統一,不出「取代模擬」那一態(連上別家會把統一一起擠掉)", g.bound === true && g.paperBound === false && g.venue === "president", JSON.stringify(g)); }
   { const paint = cutFn(trade, "cxModalPaint"), conn = cutFn(trade, "cxConnect"), pg = cutFn(trade, "cxPaperGo"), vf = cutFn(trade, "cxVenueField");
-    ok("③ 磚那一態沒有主鈕、Enter 不送;框腳模擬綁著任何一種都不出、驗證碼那一步不出、送出中停用;綁著真實帳戶主鈕寫「換金鑰」、沒有「換一家」",
+    ok("③ 磚那一態沒有主鈕、Enter 不送;框腳模擬綁著任何一種都不出、驗證碼那一步不出、送出中停用;綁著真實帳戶主鈕寫「換金鑰」、沒有「換一家」;帳戶模式(新增帳戶)框腳沒有模擬、主鈕寫「連接帳戶」",
       /go\.hidden = !kc && !picked;/.test(paint) && /^function cxConnect\(\) \{\n  if \(!CXF\.venue\) return;/.test(conn)
-      && /pb\.hidden = !!kc \|\| CXF\.bound \|\| CXF\.paperBound; pb\.disabled = !!L\.cx\.busy \|\| down;/.test(paint)
-      && /CXF\.bound \? t\("cx\.changeKey"\) : t\("cx\.connect"\)/.test(paint) && /if \(!CXF\.bound\) \{ const b = trEl\("button", "btn-quiet", t\("cx\.change"\)\)/.test(vf)
-      && /if \(L\.cx\.busy \|\| CXF\.bound \|\| CXF\.paperBound \|\| CXF\.kc\) return;\n  CXF\.venue = PAPER;/.test(pg)); }
+      && /pb\.hidden = !!kc \|\| CXF\.bound \|\| CXF\.paperBound \|\| !!CXF\.acct; pb\.disabled = !!L\.cx\.busy \|\| down;/.test(paint)
+      && /CXF\.bound \? t\("cx\.changeKey"\) : CXF\.acct \? t\("macct\.addOk"\) : t\("cx\.connect"\)/.test(paint) && /if \(!CXF\.bound\) \{ const b = trEl\("button", "btn-quiet", t\("cx\.change"\)\)/.test(vf)
+      && /if \(L\.cx\.busy \|\| CXF\.bound \|\| CXF\.paperBound \|\| CXF\.kc \|\| CXF\.acct\) return;\n  CXF\.venue = PAPER;/.test(pg)); }
   // 純邏輯:期貨磚、建金鑰網址、權限句、被拒時帶 IP
   { const C = { CAPITAL: "capital", BINANCE: "binance", PRES_LOCAL_ON: true, CAPL_LOCAL_ON: true, SINOPAC_LOCAL_ON: false, CXF: { venue: null } };   // 永豐旗標關(0.1.58 隨附、旗標關著)
     vm.createContext(C);

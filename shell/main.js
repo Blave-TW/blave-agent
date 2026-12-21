@@ -3757,11 +3757,12 @@ function awakeWanted(o) {
   if (!r) return false;
   if (r.error) return o.prev === true && !!st.alive;   // 這一輪狀態檔 build 失敗:常駐程式還在就可能還在下單,沿用上一輪
   if (!r.venues || typeof r.venues !== "object") return false;
-  if (!Object.keys(r.venues).some((k) => venueReady(r.venues[k]))) return false;
+  if (!Object.keys(r.venues).some((k) => venueReady(r.venues[k])) && !TT.addedBound(r).length) return false;   // 只剩加開帳戶也要醒著(程式稽核 P1-3)
   // 同 renderer trHaltStopsAll:holds_all 不是 true 的暫停(舊語意／留在舊 lib)仍會平倉停損,要醒著
   if (r.halt && r.halt.halted && r.halt.holds_all === true) return false;
   const x = r.reconciler && r.reconciler.stopped;
   if (x && typeof x === "object" && x.reason === "machine_restart") return x.gated === false;
+  const any = TT.recAny(r); if (any !== null) return !!st.alive && any;   // 多帳戶:任一支在跑就醒著(程式稽核 P1-2)
   if (!st.alive || !(r.reconciler && r.reconciler.alive)) return false;
   return !(r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false);
 }
@@ -3992,7 +3993,8 @@ const binanceStatePath = () => path.join(app.getPath("userData"), "binance-link.
    clear_book,解除框講「接回算手動部位」也看同一個值。綁定(credentials)一律不帶:換綁擠掉的那家畫面沒講,帳本不動 */
 const clearBookArg = (host) => { let r = null; try { r = host.status().report; } catch (_) { /* 沒有回報:不帶 */ }
   return r && r.unbind_clears_book === true ? { clear_book: true } : {}; };
-const sendTrustedCreds = (env) => tradeHost().send("credentials", { env }, { trusted: true });
+// extra = 多帳戶的 { venue, account, name? }(acct-add;daemon.argsOk 的 trusted 那條驗形狀)
+const sendTrustedCreds = (env, extra) => tradeHost().send("credentials", Object.assign({ env }, extra || {}), { trusted: true });
 function binanceLink() {
   if (!_binanceLink) {
     _binanceLink = require("./binance_link").createBinanceLink({
@@ -4840,12 +4842,15 @@ app.whenReady().then(() => {
   const cxDenied = { ok: false, code: "NOT_ALLOWED", detail: {} };
   handle("cloud-connect", async (_e, a) => {
     const CC = require("./cloudcmd");
+    const args = cloudConnectArgs(a);
+    if (!args) return { ok: false, code: "BAD_ARGS", detail: {} };
     const built = CC.connectSecrets(a, require("./binance_link").keyShapeOk, Date.now() / 1000);
     if (built.error) return { ok: false, code: built.error, detail: {} };
     // 改金鑰驗證碼(api key_change_gate):帶碼重送也走這裡,不沿用上一趟的 request_id(send 自己鑄新的)
     const code = a && typeof a.keyChangeCode === "string" && CC.KEY_CHANGE_CODE_RE.test(a.keyChangeCode) ? a.keyChangeCode : null;
-    const r = await cloudCmd().send("credentials", {}, built.secrets, { keyChangeCode: code, lang: a && a.lang });
+    const r = await cloudCmd().send("credentials", args, built.secrets, { keyChangeCode: code, lang: a && a.lang });
     const out = CC.interpretConnect(r, built.secrets);
+    if (out.ok && args.account) out.account = r && r.result && typeof r.result === "object" && typeof r.result.account === "string" && require("./daemon").ACCT_ID_RE.test(r.result.account) ? r.result.account : null;
     if (out.ok) { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); }
     return out;
   }, cxDenied);
@@ -4945,6 +4950,23 @@ app.whenReady().then(() => {
     if (built.error) return { ok: false, code: built.error, detail: {} };
     let r = null; try { r = await sendTrustedCreds(built.secrets); } catch (_) { /* 當沒送到 */ }
     return CC.interpretVenueBind(r, built.secrets);
+  }, { ok: false, code: "NOT_ALLOWED", detail: {} });
+  /* 新增帳戶、換加開帳戶的金鑰(多帳戶 spec §4.3;畫面 trade.js trAcctAddOpen／換金鑰)。金鑰只在這裡經過一次、不回傳、不 log;
+     Binance 先過 binance_link 的權限查。account:"new" 才帶 name(畫面先清過,daemon.argsOk 再驗一次)。
+     回 { ok, account }(機器配的帳戶 id)或 { ok:false, code, detail }(畫面照 detail.error 的拒收碼出字) */
+  handle("acct-add", async (_e, a) => {
+    const CC = require("./cloudcmd");
+    if (!a || typeof a !== "object" || typeof a.venue !== "string" || a.venue === "paper") return { ok: false, code: "BAD_ARGS", detail: {} };
+    const account = a.account === "new" || (typeof a.account === "string" && require("./daemon").ACCT_ID_RE.test(a.account)) ? a.account : null;
+    if (!account) return { ok: false, code: "BAD_ARGS", detail: {} };
+    const extra = Object.assign({ venue: a.venue, account }, account === "new" && typeof a.name === "string" && a.name ? { name: a.name } : {});
+    if (a.venue === "binance") return binanceLink().connect(typeof a.apiKey === "string" ? a.apiKey.trim() : "", typeof a.secret === "string" ? a.secret.trim() : "", extra);
+    const built = CC.connectSecrets(a, () => false, Date.now() / 1000);
+    if (built.error) return { ok: false, code: built.error, detail: {} };
+    let r = null; try { r = await sendTrustedCreds(built.secrets, extra); } catch (_) { /* 當沒送到 */ }
+    const out = CC.interpretVenueBind(r, built.secrets);
+    if (out.ok) out.account = r && r.result && typeof r.result === "object" && typeof r.result.account === "string" ? r.result.account : null;
+    return out;
   }, { ok: false, code: "NOT_ALLOWED", detail: {} });
   /* 雲端主機的群益開通(cloud_capital.js;畫面 renderer/capital.js)。pfx 與匯出密碼只在這個行程裡封裝,renderer 只拿得到檔名與代號;
      指令只收固定那幾步。送完不管結果都要一份新狀態:長步驟的結果在主機回報的 capital_connect 裡,不在回條裡 */
@@ -5369,6 +5391,10 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
   ev_reconciler_hang_halted: "Trading auto-paused", ev_reconciler_hang_halted_n: "The order program hung 3 times in an hour. Exits and stops won't run.",
+  ev_accounts_runtime_missing: "Only your original account is trading", ev_accounts_runtime_missing_n: "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening.",
+  ev_accounts_runtime_missing_runtime_n: "Your other accounts aren't placing orders, exits, or stops. Update Blave to bring them back.",
+  ev_accounts_runtime_missing_unset_n: "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening.",
+  ev_accounts_runtime_missing_venue_n: "This computer can't run some of your accounts. They won't place orders, exits, or stops.",
   ev_machine_woke: "Computer woke; trading resumed", ev_machine_woke_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals.",
   ev_machine_woke_held_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals. New entries and adds wait for strategies to recompute, up to 3 minutes.",
   dur_min: "{m} min", dur_hour: "{h} h", dur_hour_min: "{h} h {m} min",
@@ -5521,6 +5547,9 @@ const venueReady = (v) => !!(v && v.credentials && v.pair && v.order && v.accoun
 function tradeLive(st = _tradeHost ? _tradeHost.status() : null) {
   if (!st) return null;
   const r = st.report;
+  // 多帳戶:任一支在跑就算在下單,不看原本那個帳戶的頂層心跳(程式稽核 P1-2);只剩加開帳戶時名字取它的交易所(P1-3)
+  const any = TT.recAny(r);
+  if (any !== null) { if (!st.alive || !r || r.error || !r.venues || (r.halt && r.halt.halted) || !any) return null; const v = Object.keys(r.venues).filter((k) => venueReady(r.venues[k])).sort()[0] || TT.addedBound(r)[0]; return v ? { venue: v } : null; }
   if (!st.alive || !r || r.error || !r.venues || (r.halt && r.halt.halted) || !(r.reconciler && r.reconciler.alive)) return null;
   // 心跳檔的新鮮期是 300 秒:app 重開後那 5 分鐘,上一次的心跳還「新鮮」但對帳器根本沒起來。監督者說沒在跑就是沒在跑。
   if (r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false) return null;
@@ -5541,7 +5570,7 @@ function tradeMaybeLive(st = _tradeHost ? _tradeHost.status() : null) {
   // 對帳器有沒有在跑,問 daemon 的監督者(daemon 區塊在 build 失敗那一輪也照寫、不看心跳新不新)。只有它明說沒在跑、也沒被要求才算沒在下單:
   // wanted = 崩潰重生的空窗(可以持續數分鐘),裝更新重開之後不會自己起來;讀不到(沒報告、沒這個區塊)= 不知道,同樣不算沒在下單
   const rc = r && r.daemon && r.daemon.reconciler;
-  if (rc && rc.running === false && rc.wanted !== true) return null;
+  if (TT.recAny(r) !== true && rc && rc.running === false && rc.wanted !== true) return null;   // 多帳戶任一支在跑:原本那支停著也不算沒在下單
   return { venue: lastVenue };
 }
 // 結束確認框的 {venue};選單列那一行已經寫交易所名,不再另列一行。id 長得不像 id 時退回首字大寫的原字,不能讓那句變成「部位留在。」
@@ -6126,10 +6155,22 @@ function traySync() {
    - 水位線存 userData:同一則不發第二次;第一次跑(沒有水位線)只記不發,不把舊事件倒出來。
    - 超過 15 分鐘的舊事件只推水位線不發;同型別 60 秒內只發一則(拒單會每輪每筆一則),其餘靠 Dock 紅點數字。
    - 點通知 = 把視窗叫出來;視窗回前景就清紅點。 */
+/* 雲端連接的帶帳戶參數(多帳戶 spec B0;= api agent_command._account_args_error、desktop_auth._cloud_command_args):
+   沒帶 account = 單帳戶那一包(args {},同以前);"new" 新增、可帶清過的 name;帳戶 id 換金鑰,venue 要是那個帳戶那一家、不收 name。
+   模擬不走帶帳戶那條。形狀不對回 null(主行程這一層擋,不靠 renderer) */
+function cloudConnectArgs(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+  if (a.account === undefined || a.account === null) return a.name === undefined || a.name === null ? {} : null;
+  const D = require("./daemon"), isNew = a.account === "new", venue = a.venue;
+  if (typeof venue !== "string" || !/^[a-z0-9]{2,20}$/.test(venue) || venue === "paper") return null;
+  if (!isNew && !(typeof a.account === "string" && D.ACCT_ID_RE.test(a.account) && D.acctVenue(a.account) === venue)) return null;
+  if (a.name !== undefined && a.name !== null && (!isNew || !D.acctNameOk(a.name))) return null;
+  return Object.assign({ venue, account: a.account }, isNew && typeof a.name === "string" ? { name: a.name } : {});
+}
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "ctpro_lag", "ctpro_off", "ctpro_short", "ctpro_over", "ctpro_mismatch", "ctpro_reentered", "ctpro_owner_unknown"];   // 全部二十一型(標籤用)
+  "ctpro_lag", "ctpro_off", "ctpro_short", "ctpro_over", "ctpro_mismatch", "ctpro_reentered", "ctpro_owner_unknown", "accounts_runtime_missing"];   // 全部二十二型(標籤用)
 // order_unconfirmed、台指期那三種(manager/reconciler KIND_*)與 CTPro 那兩型跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
 const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "ctpro_lag", "ctpro_off", "ctpro_owner_unknown"];
 /* CTPro 停用了策略(lib/ctpro_route.check_disabled):機器端寫 kind ctpro_lag + why ctpro_disabled,將來改名 ctpro_off 也認(D1 v2 §4)。
@@ -6144,12 +6185,14 @@ const p1CtproType = (e, r) => {
   // 是 ctpro_over(講不能留自己的口數),在 0 的另一邊或送單中比目標少是 ctpro_mismatch(設計師 12-18 分 key)
   // kind ctpro_owner_unknown:帳戶設定檔讀不到滿 10 分鐘、台指期停止改口數(manager/reconciler,稽核 int025 P3-B;不是一筆拒單)
   const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_owner_unknown" ? "ctpro_owner_unknown"
-    : e && e.kind === "ctpro_lag" && e.why === "manual_short" && e.state === "reentered" ? "ctpro_reentered"
+    : e && e.kind === "ctpro_lag" && e.why === "manual_short" ? (e.state === "reentered" ? "ctpro_reentered" : "quiet")   // 其餘 state 只進事件列、不叫(= api ctpro_manual_short P3)
     : e && e.kind === "ctpro_lag" ? (e.p1 !== true ? "quiet" : e.why === "recovered_short" ? "ctpro_short"
     : e.why === "unexplained" ? (e.over === false ? "ctpro_mismatch" : "ctpro_over") : "ctpro_lag") : null;
   return k && ((CTPRO_BROKERS.indexOf(e.exchange) < 0 && !p1CtproRouted(r, e.exchange)) || e.again === true) ? "quiet" : k;
 };
 const CTPRO_ROOT_RE = /^(TXF|MXF|TMF)$/;
+// accounts_runtime_missing 的 reason(runtime/portfolio_reporter):runtime = lib 不夠新或握手不成立、unset = 對帳器沒帶帳戶退 78、venue = 這台跑不了那家
+const P1_AMR_REASONS = ["runtime", "unset", "venue"];
 // 時鐘量不到那型的情境(列上的 clock,manager/reconciler):內文照它選三句之一(far 才講新倉暫停),同 api _CLOCK_UNCHECKED_EN
 const P1_CLOCK_CASES = ["unmeasured", "far", "far_halt"];
 // 收盤後按的全部平倉延到開盤(kind market_closed_deferred)、開盤前按啟動下單取消延後(沒帶 kind,認整句開頭):
@@ -6461,6 +6504,8 @@ function p1Sync() {
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
     // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
     const protect = e.type === "protect_not_resized" && e.payload ? protectVariant(e.payload) : "";
+    // 多帳戶只剩原本那個帳戶在下單(spec desktop-multi-account §4.3,canon notifications):內文照 reason 選三句之一,認不得的照「可能」那句(unset)
+    const amr = e.type === "accounts_runtime_missing" ? (e.payload && P1_AMR_REASONS.indexOf(e.payload.reason) >= 0 ? e.payload.reason : "unset") : null;
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
@@ -6476,6 +6521,7 @@ function p1Sync() {
         : tmLabels.ev_manual_close_required_queued_soon_n)
       // 模擬帳戶重開停住:沒有交易所,不講「交易所上的停損單照常有效」(spec retention-p1 §6.1)
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
+      : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
     const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym && e.type !== "ctpro_off" && e.type !== "ctpro_owner_unknown" ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);

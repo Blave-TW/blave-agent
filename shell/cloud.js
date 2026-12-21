@@ -108,6 +108,9 @@ function interpret(res) {
       public_ip: state === "running" && typeof b.machine.public_ip === "string" && /^[0-9a-fA-F.:]{3,45}$/.test(b.machine.public_ip) ? b.machine.public_ip : null },   // 停機的主機沒有固定 IP,舊 IP 可能已屬於別人:只在運行中才往上交
     alive: state === "running" && !stale && !!report,
     stale, report,
+    // 雲端視角的〔新增帳戶〕(= 網頁 GET /portfolio 的 multi_account,api accounts.gate(new=True)):沒帶或形狀不對 = 不出
+    multi_account: b.multi_account && typeof b.multi_account === "object" && !Array.isArray(b.multi_account)
+      ? { can_add: b.multi_account.can_add === true, max: Number.isInteger(b.multi_account.max) && b.multi_account.max > 0 ? b.multi_account.max : null } : null,
     reported_at: typeof b.portfolio_reported_at === "number" ? b.portfolio_reported_at : null,
     server_time: typeof b.server_time === "number" ? b.server_time : null,
     fx_rates: b.fx_rates && typeof b.fx_rates === "object" ? b.fx_rates : null,

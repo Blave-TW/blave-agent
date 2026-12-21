@@ -845,6 +845,10 @@ check(started == ["binance"] and res == "reconciler restarted; held: capital__a9
       "H the whole-machine start with a held 台指期 account (the real host): accepted, the crypto account starts, the "
       f"result names the held one and why ({started}, {res})")
 check(REG == [1], "H …the started ones are registered for the health check", REG)
+INF = {k: (v["wanted"], v["running"]) for k, v in rh.infos().items()}
+check(INF == {"binance": (True, True), "capital__a9": (False, False)},
+      "H …daemon.reconcilers (infos) is keyed by account id; the held one is wanted False / running False beside "
+      "a running one — the shape the app's account list reads (shell trAcctStateHere)", INF)
 first = [c for c in SPAWNED if c.returncode is None]
 try:
     res2 = cl._restart_reconciler({})
@@ -866,6 +870,99 @@ except RuntimeError as e:
     err = str(e)
 check((err or "").startswith("CONTRACT_NEEDS_UPDATE"), "H …every account held: the start is refused with the reason", err)
 rh2.stop_reconciler("test over")
+# R-P3-a: the CODE after `held: <id>` is a code or START_FAILED — a spawn / stop failure is an English sentence
+LOGGED = []
+real_log = ld._log
+ld._log = LOGGED.append
+try:
+    codes = [ld._held_code("okx__a7", RuntimeError(m)) for m in (
+        "CONTRACT_NEEDS_UPDATE: x", "another reconciler holds the lock — not starting a second one",
+        "a reconciler is still running and could not be stopped", "", "Lower: case", "X: one letter")]
+finally:
+    ld._log = real_log
+check(codes == ["CONTRACT_NEEDS_UPDATE", "START_FAILED", "START_FAILED", "START_FAILED", "START_FAILED", "START_FAILED"],
+      "R-P3-a a code passes as it is; a sentence, an empty error, a lower-case or one-letter head are START_FAILED", codes)
+check(len(LOGGED) == 5 and "another reconciler holds the lock" in LOGGED[0] and "okx__a7" in LOGGED[0],
+      "R-P3-a …the sentence goes to the log with the account", LOGGED)
+rh3 = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: k,
+                            plan=lambda: ("accounts", ["binance", "okx__a7"], []), owner_of=lambda v: v)
+cl._contracts_start_block = lambda account=None: None
+cl._LOCAL_HOST = rh3
+rh3.replan()
+SPAWNED.clear()
+real_spawn = ld.ReconcilerSupervisor.restart_reconciler
+
+
+def _spawn_fails(self, why=None):
+    if self.account == "okx__a7":
+        raise RuntimeError("another reconciler holds the lock — not starting a second one")
+    return real_spawn(self, why)
+
+
+ld.ReconcilerSupervisor.restart_reconciler = _spawn_fails
+ld._log = LOGGED.append
+try:
+    res3 = cl._restart_reconciler({})
+except RuntimeError as e:
+    res3 = e
+finally:
+    ld.ReconcilerSupervisor.restart_reconciler = real_spawn
+    ld._log = real_log
+check(res3 == "reconciler restarted; held: okx__a7 START_FAILED",
+      "R-P3-a the real host: a spawn failing with a sentence is held as START_FAILED", res3)
+rh3.stop_reconciler("test over")
+# restart_reconciler {account} (啟動這個帳戶 whose reconciler is not running): that account only — a held or stopped
+# account beside it stays as it is (the whole-machine start would bring it up too)
+cl._contracts_start_block = lambda account=None: ("CONTRACT_NEEDS_UPDATE: x" if account == "capital__a9" else None)
+rh4 = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: k,
+                            plan=lambda: ("accounts", ["binance", "capital__a9", "okx__a7"], []), owner_of=lambda v: v)
+cl._LOCAL_HOST = rh4
+rh4.replan()
+real_known = cl._known_account
+KNOWN = {"binance", "capital__a9", "okx__a7"}
+
+
+def _known(acct, bound=True):
+    if acct not in KNOWN:
+        raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
+    return {"bound": True}
+
+
+cl._known_account = _known
+SPAWNED.clear()
+REG.clear()
+try:
+    first4 = cl._restart_reconciler({})
+    rh4.stop_reconciler("user", account="okx__a7")
+    n0 = len(SPAWNED)
+    one = cl._restart_reconciler({"account": "okx__a7"})
+    new = SPAWNED[n0:]
+    alive_again = cl._restart_reconciler({"account": "okx__a7"})
+    n1 = len(SPAWNED)
+    held_one = cl._restart_reconciler({"account": "capital__a9"})
+    bad = []
+    for a in ("../x", "OKX", 5, "bybit__a2"):
+        try:
+            cl._restart_reconciler({"account": a})
+            bad.append(("accepted", a))
+        except ValueError:
+            pass
+finally:
+    cl._known_account = real_known
+check(first4 == "reconciler restarted; held: capital__a9 CONTRACT_NEEDS_UPDATE"
+      and [ld.cmdline_accounts(" ".join(c.argv)) for c in new] == [["okx__a7"]] and one == "reconciler restarted",
+      f"RA restart_reconciler {{account}}: only that account's reconciler starts, the held 台指期 one is not tried ({one})")
+check(alive_again == "reconciler restarted" and len(SPAWNED) == n1 and all(c.returncode is None for c in new),
+      "RA …its reconciler already running: not restarted (no terminate, no second spawn)")
+check(held_one == "reconciler restarted; held: capital__a9 CONTRACT_NEEDS_UPDATE" and len(SPAWNED) == n1,
+      f"RA …the account itself cannot start: accepted, `held: <id> <CODE>` as the whole-machine start says it ({held_one})")
+check(bad == [] and REG, f"RA …a bad or unknown id is refused before anything starts {bad}")
+rh4.stop_reconciler("test over")
+_ld_src = open(os.path.join(os.path.dirname(os.path.abspath(ld.__file__)), "local_daemon.py"), encoding="utf-8").read()
+_ws = _ld_src[_ld_src.index("    def write_status(self):"):_ld_src.index("    def _status_loop(self):")]
+_multi_blk = _ws[_ws.index("if self.sup.multi():"):_ws.index('doc["daemon"]["reports"]')]
+check('doc["daemon"]["restart_account"] = True' in _multi_blk and 'doc["daemon"]["reconcilers"] = self.sup.infos()' in _multi_blk,
+      "RA …the status says so (daemon.restart_account, only with several accounts): the app sends {account} only then")
 ld.subprocess.Popen = real_popen
 cl._contracts_start_block = real_block
 

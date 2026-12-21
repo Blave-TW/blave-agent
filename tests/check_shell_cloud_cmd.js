@@ -282,8 +282,8 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
   { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
     const h = (mainSrc.match(/\n  handle\("cloud-connect"[\s\S]*?\n  \}, cxDenied\);/) || [""])[0];
     t("main.js:cloud-connect 走 handle()(只收自家頁面)、送的是 credentials + connectSecrets 的 secrets、每次新的 request_id(不帶第四個參數)、不跑本機 Binance 檢查",
-      h.length > 100 && /cloudCmd\(\)\.send\("credentials", \{\}, built\.secrets, \{ keyChangeCode: code, lang: a && a\.lang \}\);/.test(h) && !/binanceLink|binance_check|requestId/.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""))
-      && /cloudConnect: \(a\) => ipcRenderer\.invoke\("cloud-connect", \{ venue: a && a\.venue, apiKey: a && a\.apiKey, secret: a && a\.secret, passphrase: a && a\.passphrase, keyChangeCode: a && a\.keyChangeCode, lang: a && a\.lang \}\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))); }
+      h.length > 100 && /const args = cloudConnectArgs\(a\);\n    if \(!args\) return \{ ok: false, code: "BAD_ARGS", detail: \{\} \};/.test(h) && /cloudCmd\(\)\.send\("credentials", args, built\.secrets, \{ keyChangeCode: code, lang: a && a\.lang \}\);/.test(h) && !/binanceLink|binance_check|requestId/.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""))
+      && /cloudConnect: \(a\) => ipcRenderer\.invoke\("cloud-connect", \{ venue: a && a\.venue, apiKey: a && a\.apiKey, secret: a && a\.secret, passphrase: a && a\.passphrase, keyChangeCode: a && a\.keyChangeCode, lang: a && a\.lang, account: a && a\.account, name: a && a\.name \}\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))); }
 
   // ── 改金鑰驗證碼關卡(api app_auth.key_change_gate):403 / 429 的代號與明細、帶碼重送換一顆 request_id ──
   { const UNTIL = "2026-10-31T08:00:00+00:00";

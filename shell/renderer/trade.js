@@ -353,7 +353,11 @@ function trFailedIds(r) { return trVenueIds(r).filter((id) => { const e = trLive
 function trSetupOnly(st) { const r = st && st.report, ids = trVenueIds(r); return ids.length > 0 && !(st && st.cloud) && ids.every((id) => trPresWip(r, id) || trCaplWip(r, id) || (typeof trSpWip === "function" && trSpWip(r, id))) && !trRecRunning(st) && !trRestartStopped(r) && !trRestartUnconfirmed(r); }
 // 有沒有帳戶 = 有沒有綁定,不看這一輪讀帳成不成功(稽核 S5):交易所讀帳 API 暫時失敗時對帳器可能還在下單,
 // 這時把整頁換成 onboard、把「暫停下單」拿掉,等於在最需要出口的時候拿走出口。讀帳失敗另外標在狀態行上。
-function trHasAccount(r) { return trVenueIds(r).length > 0; }
+/* 只剩加開帳戶(原本那個帳戶解除了)時 venues 裡沒有四格都在的(加開帳戶沒有 lib/order_<id>.py):照 trade_accounts 的 bound 算,
+   不落 noaccount(程式稽核 P1-3) */
+function trHasAccount(r) { return trVenueIds(r).length > 0 || (trMulti(r) && Array.isArray(r.trade_accounts) && r.trade_accounts.some((a) => a && a.bound === true)); }
+// 多帳戶每個綁著的帳戶都各自暫停了(程式稽核 P2-7;同網頁頁首):對帳器照跑,但沒有一個帳戶在下單
+function trAllAcctsPaused(r) { const ta = trMulti(r) && Array.isArray(r.trade_accounts) ? r.trade_accounts.filter((a) => a && a.bound !== false) : []; return ta.length > 0 && ta.every((a) => a.halt && a.halt.halted === true); }
 
 /* 狀態字判定(雲端 pfExecState 的移植)。順序有意義:沒帳戶最先——對帳器本來就不該在跑,說它「死了」是假話。
    電腦版多三件事:狀態檔還沒寫出來 = loading;狀態檔這一輪 build 失敗(只有 error、沒有 venues)= unknown——
@@ -391,6 +395,13 @@ function trHaltByUser(h) { const src = h && h.source; return !src || TR_HALT_USE
 function trHaltByPhone(h) { return !!h && h.source === "web" && h.reason === "phone"; }
 // agent 自己按的急停:機器上的 agent(agent)與電腦版 agent 經 MCP 在雲端主機按的(desktop-agent;references/lib.md)
 function trAgentHalt(h) { return !!h && (h.source === "agent" || h.source === "desktop-agent"); }
+/* 多帳戶整機暫停時,有帳戶自己的 HALT 連平倉停損都停(holds_all):整機那句不能講「平倉停損照常」(設計稽核 r2 S7)——寧可講全停(停損敘述只能往保守說) */
+function trAcctStopsAll(r) {
+  if (!r || r.__acct || !(r.halt && r.halt.halted) || typeof trMulti !== "function" || !trMulti(r)) return false;
+  return (r.trade_accounts || []).some(trAcctHoldsAll);
+}
+// 這個帳戶自己的 HALT 連平倉停損都停:剛新增、從沒啟動過的(account_added)不算——沒有部位要平(設計稽核 r4 S1)
+function trAcctHoldsAll(a) { return !!a && a.bound !== false && !!a.halt && a.halt.halted === true && a.halt.source !== "account_added" && trHaltStopsAll(a.halt); }
 function trHaltStopsAll(h) {
   if (h && typeof h.holds_all === "boolean") return h.holds_all;
   const src = h && h.source; return !!(h && typeof src === "string" && src && TR_HALT_KEEP_EXITS.indexOf(src) < 0);
@@ -511,14 +522,14 @@ function trHaltReasonBase(r, done) {
   // 舊規則留下的讀帳暫停(spec halt-silent-b §3):現在讀得到講「一度讀不到，現在正常」,還讀不到講「讀不到」;出口是旁邊的〔啟動下單〕
   const hr = H ? trHaltRead(r) : null;
   if (hr) return trHaltReadText(hr);
-  if (H && rk !== "machine" && /^exchange unbound/.test(String((r.halt && r.halt.reason) || ""))) {
+  if (H && !trAcctStopsAll(r) && rk !== "machine" && /^exchange unbound/.test(String((r.halt && r.halt.reason) || ""))) {
     const sup = r.daemon && r.daemon.reconciler, alive = !!(r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
     // 解除連接之後又連回來了(報告裡有連好的交易所):講過去式,不然讀起來像現在還斷著(spec retention-p1 §6.2;鈕就在頁首,不寫動作)
     const back = trHasAccount(r) ? "Back" : "";
     return t(alive ? (trHaltFreeze(r) ? "tr.haltUnbound" + back + "Freeze" : "tr.haltUnbound" + back) : "tr.haltUnbound" + back + "Off");
   }
   // 換帳戶(綁新的一家把舊的擠掉,command_listener 寫 venue rebind)也是機器自己掛的:落到通用句會像用戶自己按了暫停(designer replace-paper A 案)
-  if (H && rk !== "machine" && /^venue rebind/.test(String((r.halt && r.halt.reason) || ""))) {
+  if (H && !trAcctStopsAll(r) && rk !== "machine" && /^venue rebind/.test(String((r.halt && r.halt.reason) || ""))) {
     const sup = r.daemon && r.daemon.reconciler, alive = !!(r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
     return t(alive ? (trHaltFreeze(r) ? "tr.haltRebindFreeze" : "tr.haltRebind") : "tr.haltRebindOff");
   }
@@ -538,7 +549,7 @@ function trHaltReasonBase(r, done) {
   return rk === "machine" ? t(z ? "tr.cloud.restartStoppedZ" : "tr.cloud.restartStopped")
     : rk === "app" ? t(z ? "tr.restartStoppedLocalZ" : "tr.restartStoppedLocal")
     : trHaltFreeze(r) && trHaltByUser(r.halt) && !trRestartUnconfirmed(r) ? t("tr.haltReasonFreeze")
-    : trHaltStopsAll(r && r.halt) ? (trRestartUnconfirmed(r) ? t("tr.cloud.haltReasonUnconfirmed") : t(z ? "tr.haltReasonAllZ" : "tr.haltReasonAll"))
+    : trHaltStopsAll(r && r.halt) || trAcctStopsAll(r) ? (trRestartUnconfirmed(r) ? t("tr.cloud.haltReasonUnconfirmed") : t(z ? "tr.haltReasonAllZ" : r && r.__acct ? "macct.haltReasonAll" : "tr.haltReasonAll"))
     // 對帳器沒在跑(報告有 reconciler 欄、trRecAlive 不成立)時平倉停損也不走,不講「照常執行」(int-023 r2 P3-6):人按的寫「什麼單都不送」,
     // 其他寫全停那句不叫人按啟動的版本(對帳器停著時出口不一定是啟動下單:雲端重開要先更新主機,B1)
     : r && r.reconciler && !trRecAlive(r) ? t(trHaltByUser(r.halt) ? "tr.haltReasonFreeze" : "tr.haltReasonAllZ") : t("tr.haltReason");
@@ -550,38 +561,54 @@ function trHaltReasonBase(r, done) {
    頁首一行與事件列那句「平倉與停損停利照常執行」共用(稽核 M-3、B6) */
 /* 對帳器真的在跑:心跳新鮮,而且 supervisor 沒說它停了(剛死、心跳還沒過 300 秒那段;稽核 M-3、B6) */
 function trRecAlive(r) {
-  const sup = r && r.daemon && r.daemon.reconciler;
+  const sup = r && r.daemon && r.daemon.reconciler, infos = trRecInfos(r);
+  if (infos) return infos.some((i) => i.running === true);   // 多帳戶:任一支在跑(同 trExecState)
   return !!(r && r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
 }
+// 多帳戶整機暫停時有帳戶自己 holds_all(trAcctStopsAll):不算照常(設計稽核 r3 R1;頁首由 trHeadSimple 點名那幾個帳戶,事件列不講照常)
 function trExitsRun(r) {
-  return trRecAlive(r) && !trHaltFreeze(r) && !trHaltStopsAll(r && r.halt);
+  return trRecAlive(r) && !trHaltFreeze(r) && !trHaltStopsAll(r && r.halt) && !trAcctStopsAll(r);
 }
-function trHeadSimple(r, done) {
+/* 整機暫停、有帳戶 holds_all 時取代「平倉停損照常」的那句(設計稽核 r3 R1):點名一個、兩個以上寫數,全部都是就寫全停那句。不是這種情況回 null */
+function trPausedSomeText(r) {
+  if (!trAcctStopsAll(r) || !trRecAlive(r) || trHaltFreeze(r) || trHaltStopsAll(r.halt)) return null;
+  const list = trAcctList(r, typeof trVenueLabel === "function" ? (v) => trVenueLabel(v, true) : undefined), held = list.filter(trAcctHoldsAll);
+  // 每個連著的帳戶都連平倉停損也停:不點名、不寫數,整句就是「已暫停，停損也不執行」(第四輪稽核 P3;網頁同判斷)
+  if (held.length === list.filter((a) => a.bound !== false).length) return t("tr.head.pausedAll");
+  return held.length === 1 ? t("macct.head.pausedSome", { name: held[0].name }) : t("macct.head.pausedSomeN", { n: held.length });
+}
+function trHeadSimple(r, done, scope) {
   const h = r && r.halt; if (!h || !h.halted || trRestartUnconfirmed(r) || trHaltUnexplained(h).length) return null;
-  const vid = trVenueIds(r)[0], tip = vid === "paper" || trTwFutVenue(vid) ? null : t("tr.head.stopTip"),   // 模擬、台灣期貨券商沒有交易所端停損單
+  // 模擬、台灣期貨券商沒有交易所端停損單。整機層(多帳戶)看每個連著的帳戶,有一家有就出(程式稽核 r2 N6 分類表 C;原本只看原本那個帳戶,永豐當原本帳戶時加密帳戶的停損提示不見)
+  const vids = trMulti(r) && !r.__acct && trAcctList(r).length ? trAcctList(r).filter((a) => a.bound !== false).map((a) => a.venue) : [trVenueIds(r)[0]];
+  const tip = vids.some((v) => v !== "paper" && !trTwFutVenue(v)) ? t("tr.head.stopTip") : null,
         reason = String(h.reason || ""), z = trNoAmounts(r), sz = trSetupZ(r), rk = trRestartKind(r);
   const bh = trBookHold(r);
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
   if (!bh && done && (done.outcome === "kept" || done.outcome === "reset")) return null;
   if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason)) return null;
-  const all = !trExitsRun(r);   // 停損也不執行:凍結、全停的暫停、或下單程式沒在跑
+  /* 整機暫停中頂列選了一個帳戶(scope = 清單那一列;頁首仍是整機層):這個帳戶自己 holds_all → 對它講停損也不執行(設計稽核 r3 R1) */
+  if (scope && !r.__acct && scope.halt && scope.halt.halted === true && trHaltStopsAll(scope.halt)) return { text: t("tr.head.pausedAll"), tip };
+  // some = 部分帳戶 holds_all:原本寫「平倉停損照常」的地方改點名那幾個帳戶;all 照整機那一份(其他帳戶照常)
+  const some = trPausedSomeText(r), all = some ? false : !trExitsRun(r);   // 停損也不執行:凍結、全停的暫停、或下單程式沒在跑
+  const keep = () => (some === t("tr.head.pausedAll") ? { text: some, tip } : { text: some || t("tr.head.pausedKeep"), tip: null });   // 全部帳戶都全停:同全停那句,帶停損提示
   /* 要先設定金額(Wei 12-15 簡化稽核 #1):選了策略金額全是 0,或缺路由又不是「解除連接後金額還在」(換帳戶、模擬被擠掉、其他)——
      三種原因出路都是同一顆〔到策略組合設定〕,併成一句。多帳戶主機不在這裡判 */
-  const needAmt = !Array.isArray(r.trade_accounts) && trHasAccount(r) && (sz || (trUnrouted(r).length > 0 && !trReroute(r)));
+  const needAmt = !trMulti(r) && trHasAccount(r) && (sz || (trUnrouted(r).length > 0 && !trReroute(r)));
   if (needAmt) return { text: t(all ? "tr.head.pausedAll" : "tr.halted") + " · " + t("tr.head.needAmt"), tip: all ? tip : null };
   // 換帳戶(綁新的一家把舊的擠掉)同重新連接那一態(設計實作審查對照表 #1);下單程式還在跑、沒凍結時停損照走,不講「停損也不執行」
-  if (/^venue rebind/.test(reason)) return all ? { text: t("tr.head.pausedAll"), tip } : { text: t("tr.head.pausedKeep"), tip: null };
+  if (/^venue rebind/.test(reason)) return all ? { text: t("tr.head.pausedAll"), tip } : keep();
   // 解除連接那一種跟 trHaltReasonBase 一樣排在 Blave 重開(app)之前:解除時對帳器被停掉,報告看起來就像重開過
   if (/^exchange unbound/.test(reason)) {
     if (!trHasAccount(r)) return null;
-    return trReroute(r) ? (all ? { text: t("tr.head.pausedAll"), tip } : { text: t("tr.head.pausedKeep"), tip: null }) : null;
+    return trReroute(r) ? (all ? { text: t("tr.head.pausedAll"), tip } : keep()) : null;
   }
   if (rk) return null;   // Blave 重開過:照舊那組句子(重開的事要講)
   if (!z && (/^positions read back empty/.test(reason) || h.source === "hang_watch")) return null;
   // 讀帳類暫停(kind read)有新鮮讀數(trHaltRead)就講原因句、不落 pausedKeep(spec halt-silent-b 檔尾補註,int/023 稽核 P2-1);讀數過期或沒帳戶照一般那套,同網頁 pfHaltRead(r2 P3-1)。排在要先設定金額與重開之後
   if (h.kind === "read" && trHaltRead(r)) return null;
   if (trHaltFreeze(r) && trHaltByUser(h)) return z ? null : { text: t("tr.head.pausedAll"), tip };
-  if (trExitsRun(r) && !z) return { text: t("tr.head.pausedKeep"), tip: null };
+  if ((some || trExitsRun(r)) && !z) return keep();
   return null;
 }
 /* ── 沒有策略設金額(spec-desktop-update-experience-v2 §8,Wei 09-23)──
@@ -589,7 +616,7 @@ function trHeadSimple(r, done) {
    Z 時「啟動下單」停用(沒有東西可以啟動) */
 function trNoAmounts(r) {
   if (!r || typeof r !== "object" || r.config === null || trReroute(r)) return false;
-  return trTradableFunded(r) === 0 || trUnrouted(r).length > 0;   // 沒路由、又沒有能沿用的金額:runtime 啟動時拒絕(NEEDS_ROUTING)
+  return trTradableFunded(r, false, true) === 0 || trUnrouted(r).length > 0;   // 多帳戶看所有連著的帳戶(自己暫停的有金額也不是「沒有金額」);沒路由、又沒有能沿用的金額:runtime 啟動時拒絕(NEEDS_ROUTING)
 }
 /* 解除連接後又連回來、路由空著、金額還在(spec trade-header-simplify §3.1):〔啟動下單〕照樣能按,啟動框先照原金額送一次 amounts
    (runtime 存檔時繼承唯一連著的那家,路由就補上),成功再送 resume。多帳戶主機(路由在 allocations)不算 */
@@ -599,30 +626,50 @@ function trReroute(r) {
   const live = !!(r && r.reconciler && r.reconciler.alive);
   // 沿用金額只在解除連接後又連回來(Wei 12-14 裁示 5、7):換交易所、模擬被擠掉、其他缺路由一律到策略組合重新設定
   const unbound = /^exchange unbound/.test(String((r && r.halt && r.halt.reason) || ""));
-  return !!r && unbound && !live && r.can_wait_start === true && !Array.isArray(r.trade_accounts) && trUnrouted(r).length > 0 && trTradableFunded(r, true) > 0;
+  return !!r && unbound && !live && r.can_wait_start === true && !trMulti(r) && trUnrouted(r).length > 0 && trTradableFunded(r, true) > 0;
 }
 /* 解除連接時清過帳本、還沒重新啟動(HALT 還是解除連接那一筆):runtime 那本帳已經空了,對帳快照的 ledger 還是解除前那份(credentials_remove 不動
    last_reconcile.json),拿它算的補齊會少列。這段期間補齊停用、講存好金額後再列(§3.1、§9)。舊 lib(沒有 reset_venue_book)不清帳本,不算 */
 function trBookReset(r) {
   const h = r && r.halt;
-  return !!h && !!h.halted && /^exchange unbound/.test(String(h.reason || "")) && r.unbind_clears_book === true && !Array.isArray(r.trade_accounts);
+  return !!h && !!h.halted && /^exchange unbound/.test(String(h.reason || "")) && r.unbind_clears_book === true && !trMulti(r);
 }
 /* 選了策略、金額全是 0(含路由空著的):頁首〔設定金額〕在本頁開框,存了直接啟動(§3.2)。讀不到設定、一支都沒選不算 */
 function trSetupZ(r) {
   const a = r && r.config && r.config.amounts;
-  if (!a || typeof a !== "object" || Array.isArray(r.trade_accounts) || trCfgUnread(r)) return false;
+  if (!a || typeof a !== "object" || trMulti(r) || trCfgUnread(r)) return false;
   const ns = Object.keys(a); return ns.length > 0 && !ns.some((n) => Number(a[n]) > 0);
 }
 /* 解除綁定後重新綁定(runtime 10-14 起解綁保留成員與金額、只清路由):有交易所綁著、金額 > 0 的成員路由是空的 → 還沒有對應的交易所,
    要先到策略組合存一次下單設定(runtime 存的時候繼承唯一綁著的那家)。舊 runtime 沒有 config.exchanges = 不判。回那幾支的名字。
    金額 0 的成員也算(runtime 的 NEEDS_ROUTING 閘門任何沒路由的成員都擋) */
+/* 多帳戶的整機層(程式稽核 r2 N6):「綁哪家」不能只看原本那個帳戶(加開帳戶 order:false 進不了 trVenueIds,原本帳戶是永豐、
+   金額只在 binance__a3 時整機被判成沒金額、〔啟動下單〕停用)。整機啟動會起來的帳戶(trWholeStartIn)各自在帳戶視圖上算再合併,
+   同 trWholeAmounts／網頁 pfWholeStartAccts。不是多帳戶、已經是帳戶視圖 → null(照單帳戶算) */
+// all = 所有連著的帳戶(「有沒有金額」:Z、暫停框的後果句;程式稽核 r3 R2,= 網頁 pfNoAmounts 看整份);不給 = 整機啟動會起來的那幾個(計畫句、補齊)
+function trWholeLenses(r, all) {
+  if (!r || r.__acct || !trMulti(r)) return null;
+  const ta = (r.trade_accounts || []).filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || "")) && (all ? a.bound !== false : trWholeStartIn(a)));
+  return (r.trade_accounts || []).length ? ta.map((a) => trAcctLens(r, a.id)).filter(Boolean) : null;
+}
+// 整機層會起來的帳戶的交易所(去重,照清單順序)與給人看的那一串(框腳、啟動框的「{venue}上的部位」)
+function trWholeVenues(r) { const ls = trWholeLenses(r) || []; return ls.map((x) => trAcctVenue(x.__acct)).filter((v, i, a) => v && a.indexOf(v) === i); }
+// prose = 句子裡(en 兩家用 and、三家以上逗號＋and;設計稽核 r3 R2);不給 = 框腳那種「·」標籤列,逗號。only = 只列這幾家(例:台灣期貨券商)
+function trWholeVenueText(r, prose, only) {
+  const ns = trWholeVenues(r).filter((v) => !only || only(v)).map((v) => trVenueLabel(v, true)), en = typeof LANG !== "undefined" && LANG === "en";
+  if (!en) return ns.join("、");
+  if (!prose || ns.length < 2) return ns.join(", ");
+  return ns.length === 2 ? ns.join(" and ") : ns.slice(0, -1).join(", ") + ", and " + ns[ns.length - 1];
+}
 function trUnrouted(r) {
+  const ls = trWholeLenses(r); if (ls) return [].concat(...ls.map(trUnrouted));
   const c = r && r.config, a = c && c.amounts, ex = c && c.exchanges;
   if (!a || typeof a !== "object" || !ex || typeof ex !== "object" || !trVenueIds(r).length) return [];
   return Object.keys(a).filter((n) => !ex[n]);
 }
 // 配置的路由跟現在綁的那家不同(含空的):存檔鈕要能按,存一次讓 runtime 改走現在這家(它存的時候自己繼承,不必另帶)
 function trRouteDirty(r) {
+  if (trWholeLenses(r)) return false;   // 多帳戶:路由由 allocations 推(機器 _allocations_save),用戶沒有路由要存
   const c = r && r.config, a = c && c.amounts, ex = c && c.exchanges, vid = trVenueIds(r || {})[0] || null;
   if (!vid || !a || typeof a !== "object" || !ex || typeof ex !== "object") return false;
   return Object.keys(a).some((n) => ex[n] !== vid);
@@ -633,7 +680,8 @@ function trRouteDirty(r) {
 // 台灣期貨券商(群益、統一、永豐;同網頁 TW_FUT_VENUES):純邏輯區用這條,不看 SINOPAC_LOCAL_ON——永豐沒開時不會有 sinopac 的帳戶與下單紀錄
 function trTwFutVenue(id) { return id === "capital" || id === "president" || id === "sinopac"; }
 // anyRoute = 不看路由(trReroute:存一次就會路由到現在這家,只問這家下不下得了)
-function trTradableFunded(r, anyRoute) {
+function trTradableFunded(r, anyRoute, all) {
+  const ls = trWholeLenses(r, all); if (ls) return ls.reduce((n, x) => n + trTradableFunded(x, anyRoute), 0);
   const a = r && r.config && r.config.amounts; if (!a || typeof a !== "object") return 0;
   const vid = trVenueIds(r)[0] || null, list = typeof TR !== "undefined" && TR && Array.isArray(TR.list) ? TR.list : [], st = r.states || {};
   return Object.keys(a).filter((n) => {
@@ -742,10 +790,16 @@ function trExecState(st) {
   if (r.halt && r.halt.halted) return "halted";   // 含「重開沒停住、已按暫停」:舊對帳器認 HALT,已暫停 + A 是真話
   // 重開沒停住、還沒按暫停:可能仍在下單(不是 dead、不是 halted、也不借 running——不能亮綠點)。stopped 期間 alive 一律 false,不看它
   if (trRestartUnconfirmed(r)) return "unconfirmed";
+  // 多帳戶:任一支在跑就是在下單——要排在 trRestartKind 前面:原本那個帳戶被擋下沒起來時,它的心跳檔還在,會被判成 Blave 重開過(程式稽核 P1-2)
+  const infos0 = trRecInfos(r);
+  if (infos0 && st.alive && infos0.some((i) => i.running === true)) return trAllAcctsPaused(r) ? "halted" : "running";
   // 重開過、對帳器整個停著、等人按「啟動下單」(Wei 09-22:已暫停 / 已停止是同一件事,一律「已暫停」):不是「死了」。
   // 電腦版那一種要常駐程式在跑才信(監督者的欄位是它寫的)
   const rk = trRestartKind(r);
   if (rk === "machine" || (rk === "app" && st.alive)) return "halted";
+  // 多帳戶(daemon.reconcilers,每個帳戶一支):任一支在跑就是在下單——原本那個帳戶被 hold、別的帳戶照常下單時不能講成停了(稽核 desktop-ma-r2 R-P3-b)
+  const infos = trRecInfos(r);
+  if (infos) return st.alive && infos.some((i) => i.running === true) ? "running" : "dead";
   if (!st.alive || !(r.reconciler && r.reconciler.alive)) return "dead";
   // 心跳檔新鮮期 300 秒:app 重開後那 5 分鐘,上一次的心跳還算「活著」但對帳器沒起來——以常駐程式監督者為準(同 main.js tradeLive)
   if (r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false) return "dead";
@@ -759,11 +813,25 @@ function trMayFire(st, pending) {
 }
 /* 對帳器現在真的在跑嗎(啟動下單要不要補一個 restart 靠它)。不能單獨信心跳:心跳檔新鮮期 300 秒,app 重開後那 5 分鐘
    舊心跳還算 alive,略過 restart 的話對帳器永遠起不來(稽核 M2)。監督者有講就聽監督者的,沒講(舊狀態檔)才退回心跳。 */
+/* 多帳戶(daemon.reconcilers:每個帳戶一支,只在多帳戶時有):這裡是「任一支在跑」;要「每一支都在跑」用 trRecAll */
 function trRecRunning(st) {
   const r = st && st.report;
   if (!st || !st.alive || !r) return false;
-  const sup = r.daemon && r.daemon.reconciler;
+  const sup = r.daemon && r.daemon.reconciler, all = trRecInfos(r);
+  if (all) return all.some((i) => i.running === true);
   return sup && typeof sup.running === "boolean" ? sup.running : !!(r.reconciler && r.reconciler.alive);
+}
+function trRecInfos(r) {
+  const m = r && r.daemon && r.daemon.reconcilers;
+  if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+  const v = Object.keys(m).map((k) => m[k]).filter((i) => i && typeof i === "object");
+  return v.length ? v : null;
+}
+/* 啟動下單要不要補一個 restart_reconciler:多帳戶時有任何一支沒在跑就補(機器重起時留著活的不動,稽核 desktop-ma-r2 P2-1);單帳戶同 trRecRunning */
+function trRecAll(st) {
+  const r = st && st.report, all = trRecInfos(r);
+  if (!all || !st || !st.alive) return trRecRunning(st);
+  return all.every((i) => i.running === true);
 }
 /* 常駐程式不在跑(稽核 S1):宿主會退避重啟、最多 5 次;exit 2/3(環境不對 / 別的行程握著鎖)與 spawn 失敗不重啟。
    回 null(在跑,或從來沒起過=引擎還沒裝)/ "lock"(等上一個下單機放鎖,宿主自動重試中)/ "retry"(剛死,宿主還在試)/ "down"(試完了還是沒起來,只剩重開 Blave)。 */
@@ -834,9 +902,18 @@ function trBadStored(m) { return Object.keys(m || {}).filter((k) => { const v = 
 function trCloudListOk(ok, list, stored) { return !!ok && !(Array.isArray(list) && list.length === 0 && Object.keys(stored || {}).length > 0); }
 // request_id 綁內容(S4 §4):同一份內容重送沿用同一顆;內容一變就是新的意圖。key 與順序無關
 function trAmountsKey(m) { return JSON.stringify(Object.keys(m || {}).sort().map((k) => [k, Math.round((Number(m[k]) || 0) * 100)])); }
+// 多帳戶存金額(allocations)的沿用鍵:哪個帳戶＋整份 allocations(別的帳戶那一欄變了也是新內容;api 對重複 id 回 duplicate、不排)
+function trAllocKey(acct, al) { return JSON.stringify([String(acct), Object.keys(al || {}).sort().map((n) => [n, JSON.parse(trAmountsKey(al[n]))])]); }
 // 收斂 / 逾時 / 停機時換掉的 request_id:只限啟動 / 暫停那一組。金額、更新、重啟對帳器各有各的生命週期,不跟著過場走(稽核 #2)
 const TR_RUN_CMDS = ["halt", "close_all", "resume", "resume_wait"];
-function trClearRunIds(ids) { TR_RUN_CMDS.forEach((c) => { delete ids[c]; }); }
+function trClearRunIds(ids) { TR_RUN_CMDS.forEach((c) => { delete ids[c]; Object.keys(ids).forEach((k) => { if (k.indexOf(c + "|") === 0) delete ids[k]; }); }); }
+/* trSend 的單飛與 request_id 鍵(程式稽核 r2 N2):帶帳戶的指令分帳戶——帳戶 A 的暫停在途時按整機暫停要真的送出,A 結果不明後暫停 B 不能沿用 A 的 id
+   (api 對重複 id 只回 duplicate、不排,B 沒停畫面卻說成功)。不帶帳戶的照舊只用指令名(存金額另有 reqFor 管內容) */
+const TR_ACCT_SCOPED_CMDS = ["halt", "close_all", "resume", "resume_wait", "book_account_confirm", "credentials_remove", "close_then_unbind", "account_rename", "restart_reconciler"];
+function trSendKey(cmd, args) {
+  const a = args && typeof args === "object" ? args : {}, id = typeof a.account === "string" ? a.account : Array.isArray(a.accounts) ? a.accounts.slice().sort().join(",") : "";
+  return id && TR_ACCT_SCOPED_CMDS.indexOf(cmd) >= 0 ? cmd + "|" + id : cmd;
+}
 /* 雲端存完金額(ack ok = 已寫進主機的設定檔)之後,報告的 config.amounts 對上了沒(spec-desktop-cloud-s4 §3.2)。
    sent = 送出的整份;report = 報告裡的 config.amounts;ageMs = 從 ack 到現在多久。
    回 "same"(對上了:收斂)| "timeout"(30 秒(同網頁 PF_SAVE_PIN_MS)到了還不符:改顯示報告值、提示「主機還沒套用」)| "wait"。
@@ -1478,9 +1555,9 @@ function trIsTwdStrat(n) {
   return !!x && x.twdAll === true;
 }
 // trPickRows 的 twdVenue:綁的是加密所才回判斷函式
-function trTwdVenueLock() { return trVenueKind(trVenueId()) === "crypto" ? trIsTwdStrat : null; }
+function trTwdVenueLock(vid = trVenueId()) { return trVenueKind(vid) === "crypto" ? trIsTwdStrat : null; }
 // trPickRows 的 twStock:綁的是真帳戶(加密所、台灣期貨券商)才回判斷函式;市場讀不到不算(照舊那句)
-function trTwStockSelf() { const k = trVenueKind(trVenueId()); return k === "crypto" || k === "tw" ? (n) => trSrcMarket(trReport(), n) === "tw_stock" : null; }
+function trTwStockSelf(vid = trVenueId()) { const k = trVenueKind(vid); return k === "crypto" || k === "tw" ? (n) => trSrcMarket(trReport(), n) === "tw_stock" : null; }
 // picker 的側欄偏好:雲端 = api 回的 strat_order / strat_flags 疊上剛改、還沒同步回來的(同 envPaintSide 的 sfCloudPrefs);這台電腦 = stratflags.js 的 SF(還沒載入就沒有:原序、無旗標)
 function trPickPrefs(S, sf) {
   const c = S && S.env === "cloud" ? (S.st && S.st.cloud) || {} : null;
@@ -1573,7 +1650,7 @@ function trAsSaved(fn, on = true) { const was = TR_AS_SAVED; TR_AS_SAVED = on; t
    沒有策略(只在帳上的標的)或都沒路由:退回畫面第一家 */
 function trSavedKinds(names, r) {
   const ks = (Array.isArray(names) ? names : []).map((n) => trSavedRoute(n, r)).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).map(trVenueKind);
-  return ks.length ? ks : [trVenueKind(trVenueId())];
+  return ks.length ? ks : [trVenueKind(typeof trPoVenue === "function" ? trPoVenue() : trVenueId())];   // 退路 = 策略組合看的那個帳戶(多帳戶;分類表 B)
 }
 function trTwCash(sym, paper) { return !!paper && TR_TWSTOCK_RE.test(trCanonSym(sym)); }
 // 目標部位 = 已存金額 × 訊號,按標的加總(同機器端 aggregate;現貨不能做空,負的壓 0)
@@ -2049,6 +2126,219 @@ function trQtyFmt(v) {
 }
 // 異常停止那一句要加重的那一段:用 tr.diedLead 本身定位,不靠分隔字(句子改標點時分隔字會不見)
 function trDiedCut(full, lead) { return lead && full.startsWith(lead) ? lead.length : -1; }
+/* ── 一台多個交易所帳戶(spec desktop-multi-account-2026-12-17 F 批;參照面 = 網頁工作頁)──
+   id 規則、清單、狀態詞照網頁 PF_ACCT_*／pfAcctListOf／pfAcctState 逐條搬;tests/check_web_desktop_parity.js 兩邊餵同一組回報比結果 */
+const TR_ACCT_SCOPED_RE = /^([a-z0-9]{2,20})__a([0-9]{1,3})$/;
+const TR_ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/;
+const TR_ACCT_KEPT_SRC = ["web", "account_added"];   // = 機器 _ACCOUNT_PAUSE_KEPT:整機啟動留著的帳戶暫停
+const TR_ACCT_MAX = 5;                                // = runtime MAX_ACCOUNTS(機器自己再擋 ACCOUNT_LIMIT)
+// 多帳戶 = 回報的 trade_accounts 是非空陣列,或設定有 allocations(回報晚到時不閃回單帳戶)。= 網頁 pfMultiRaw
+function trMulti(r) {
+  if (!r) return false;
+  if (Array.isArray(r.trade_accounts) && r.trade_accounts.length) return true;
+  const al = (r.config || {}).allocations;
+  return !!al && typeof al === "object" && Object.keys(al).length > 0;
+}
+function trAcctVenue(id) { const m = TR_ACCT_SCOPED_RE.exec(String(id || "")); return m ? m[1] : id; }
+function trAcctSeq(id) { const m = TR_ACCT_SCOPED_RE.exec(String(id || "")); return m ? Number(m[2]) : 0; }
+// 名稱照 api accounts.clean_name:去控制、格式、代理、私用、行與段分隔字元,空白摺成一格,截 20 字,去頭尾(= 網頁 pfAcctNameClean)
+function trAcctNameClean(raw) {
+  if (typeof raw !== "string") return "";
+  const kept = Array.from(raw).filter((c) => !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u.test(c)).join("");
+  return Array.from(kept.split(/\s+/).filter(Boolean).join(" ")).slice(0, 20).join("").trim();
+}
+/* 清單:回報的 trade_accounts;還沒帶(晚到)時從 allocations 的帳戶 id 推(derived,狀態不知道)。原本那個帳戶第一,其餘照序號。
+   label(id) = 沒取名時的顯示名(交易所名);沒給就用 id。單帳戶回 [] */
+function trAcctList(r, label) {
+  if (!trMulti(r)) return [];
+  const lab = typeof label === "function" ? label : (v) => v, ta = Array.isArray(r.trade_accounts) ? r.trade_accounts : null;
+  let list;
+  if (ta) list = ta.filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || ""))).map((a) => Object.assign({}, a, { venue: trAcctVenue(a.id), name: trAcctNameClean(a.name) || lab(trAcctVenue(a.id)) }));
+  else {
+    const al = (r.config || {}).allocations, ids = {};
+    if (al && typeof al === "object") Object.keys(al).forEach((s) => Object.keys(al[s] || {}).forEach((id) => { if (TR_ACCT_ID_RE.test(id)) ids[id] = 1; }));
+    list = Object.keys(ids).map((id) => ({ id, venue: trAcctVenue(id), name: lab(trAcctVenue(id)), derived: true }));
+  }
+  return list.sort((a, b) => trAcctSeq(a.id) - trAcctSeq(b.id) || (a.id < b.id ? -1 : 1));
+}
+// 帳戶的顯示名(句子裡的「{name}」):清單裡有就用它的,沒有用 label(交易所名)
+function trAcctName(r, id, label) { const a = trAcctList(r, label).find((x) => x.id === id); return a ? a.name : (typeof label === "function" ? label(trAcctVenue(id)) : String(id)); }
+/* 整機〔啟動下單〕會一起解掉的帳戶暫停(= 機器 _auto_paused;= 網頁 pfAcctWholeLifts):不是用戶按的、不是剛新增、沒在問帳本、
+   不是解除標記上的帳戶。暫停檔讀不到內容(source、at、reason 全空)機器不解,這裡也不算 */
+function trAcctWholeLifts(a) {
+  const h = (a && a.halt) || {};
+  if (!h.halted || a.derived || (typeof h.source !== "string" && h.at == null && h.reason == null)) return false;
+  if (h.user === true || h.user_paused === true || TR_ACCT_KEPT_SRC.indexOf(h.source) !== -1) return false;
+  if (a.unbind_after_close) return false;
+  return !(a.account_guard && a.account_guard.book_hold);
+}
+/* 帳戶狀態(由上往下第一條成立就停;= 網頁 pfAcctState):unknown(回報還沒帶)/ confirm(問帳本)/ fail / setup(永豐開通中)/
+   idle(剛新增、尚未啟動)/ paused / auto / agent(會被整機啟動解掉的自動暫停,紅點)/ unreach(讀持倉滿 30 分讀不到)/ run。
+   永豐兩條用這台電腦自己的開通狀態(sinopac.js;網頁是 blaveSinopac),電腦版的永豐在驗證過才開(spec §1),所以不進 parity 對照 */
+function trAcctState(r, a, own) {
+  if (!a) return "run";
+  if (a.derived) return "unknown";
+  const g = a.account_guard;
+  if (g && g.book_hold) return "confirm";
+  const h = a.halt || {};
+  const sc = a.venue === "sinopac" ? (r || {}).sinopac_connect : null;
+  if (sc && sc.login_stop && typeof sc.login_stop === "object") return "fail";
+  if (a.venue === "sinopac" && typeof trSpWip === "function" && trSpWip(r, "sinopac")) return "setup";
+  if (h.halted && h.source === "account_added") return "idle";
+  /* 整機暫停(state/HALT,例如解除連接時掛的):每個帳戶都沒在下單,不能照帳戶自己的暫停寫運作中(= 網頁 pfAcctState 1ba998fdc;Wei 29026 撞到)。
+     own = 只看帳戶自己的(讀帳失敗要不要給〔重新測試〕這類,= 網頁 pfAcctReadBad)。帳戶視圖(trAcctLens)的 halt 已換成帳戶的,整機那一格看 __mhalt */
+  if (!own && r && (r.__acct ? r.__mhalt === true : !!(r.halt && r.halt.halted))) return "paused";
+  if (h.halted) return !trAcctWholeLifts(a) ? "paused" : h.source === "agent" || h.source === "desktop-agent" ? "agent" : "auto";
+  if (a.bound === false) return "fail";
+  if (a.outage && a.outage.long === true) return "unreach";
+  if (a.account && a.account.ok === false) return "fail";
+  return "run";
+}
+// 狀態詞的字串 key(字同網頁 pfAcctStateText;unknown 寫「—」)
+const TR_ACCT_STATE_KEY = { run: "macct.st.run", paused: "tr.halted", confirm: "tr.halted", auto: "macct.st.auto", agent: "tr.ov.evHalt",
+  idle: "tr.s.off", fail: "cx.failShort", unreach: "tr.s.notTrading", setup: "cap.pending" };
+const TR_ACCT_STATE_KEY_HERE = Object.assign({ down: "tr.s.notTrading" }, TR_ACCT_STATE_KEY);   // 加上只有這台電腦有的 down(trAcctStateHere)
+function trAcctAlert(s) { return s === "auto" || s === "agent" || s === "fail" || s === "unreach" || s === "down"; }
+/* 本機〔新增帳戶〕出現的三個條件(spec §5.1):api 給這台電腦版 can_add_local === true、回報 caps.accounts >= 1(daemon 握手成立)、
+   帳戶數 < TR_ACCT_MAX。apiOk 不是 true(沒欄位、請求失敗)一律不出 */
+function trAcctCanAddLocal(r, apiOk) {
+  if (apiOk !== true || !r) return false;
+  const c = r.caps, n = c && typeof c === "object" && !Array.isArray(c) ? c.accounts : null;
+  if (!(typeof n === "number" && Number.isInteger(n) && n >= 1)) return false;
+  const count = trMulti(r) ? trAcctList(r).length : trVenueIds(r).length;
+  return count < TR_ACCT_MAX;
+}
+/* 多帳戶整機啟動部分成功(runtime _restart_reconciler):「reconciler restarted; held: <id> <CODE>[; held: <id> <CODE>…]」。
+   回 [{ id, code }];不是這一種回 null。CODE 機器只給大寫代碼或 START_FAILED(稽核 desktop-ma-r2 R-P3-a),這裡再篩一次 */
+function trHeldPartial(res) {
+  const s = res && res.ok && typeof res.result === "string" ? res.result : "";
+  if (s.indexOf("reconciler restarted; held: ") !== 0) return null;
+  const out = [];
+  for (const part of s.slice("reconciler restarted; ".length).split("; ")) {
+    const m = /^held: ([a-z0-9_]{2,26}) ([A-Z][A-Z0-9_]+)$/.exec(part);
+    if (!m || !TR_ACCT_ID_RE.test(m[1])) return null;
+    out.push({ id: m[1], code: m[2] });
+  }
+  return out.length ? out : null;
+}
+// 沒起來那個帳戶的句子 key:換合約要先更新(CONTRACT_NEEDS_UPDATE)一句,其他一律「沒有啟動、再按一次」
+function trHeldCodeKey(code) { return code === "CONTRACT_NEEDS_UPDATE" || code === "CONTRACT_SWITCH_UNSUPPORTED" ? "macct.heldUpdate" : "macct.heldOther"; }
+/* CTPro 只接一個券商帳戶(Wei 12-18;CTPro UX 稽核 F11):選「交給 CTPro…」之前就照帳戶清單判。這台有兩個 venue 帳戶 → "multi";
+   多帳戶但回報還沒帶清單(只從 allocations 推得出,讀不到)→ "unread";其他 null。lib 的 MULTI_ACCOUNT 那道擋照留 */
+function trCtpMulti(r, venue) {
+  if (!trMulti(r)) return null;
+  const ta = r.trade_accounts;
+  if (!Array.isArray(ta) || !ta.length) return "unread";
+  return ta.filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || "")) && trAcctVenue(a.id) === venue).length > 1 ? "multi" : null;
+}
+/* 設定 › 帳戶清單在這台電腦多看一件事(跟網頁不同,網頁沒有每個帳戶的對帳器狀態):daemon.reconcilers 裡這個帳戶的對帳器沒在跑、同一台卻有別的帳戶在跑
+   (整機啟動時被 hold 的 CONTRACT_NEEDS_UPDATE、START_FAILED;被擋下的那支 wanted 是 false,不能拿 wanted 判,tests/check_local_accounts_add.py H 段量形狀),
+   而 trAcctState 判成運作中 → "down"(沒有在下單,紅點)。整台都沒在跑由頁首講;沒有 reconcilers(雲端、單帳戶、舊 daemon)照 trAcctState */
+function trAcctStateHere(r, a, own) {
+  const s = trAcctState(r, a, own);
+  if (s !== "run" || !a) return s;
+  const m = r && r.daemon && r.daemon.reconcilers;
+  if (!m || typeof m !== "object" || Array.isArray(m)) return s;
+  const i = m[a.id], other = Object.keys(m).some((k) => k !== a.id && m[k] && m[k].running === true);
+  return i && typeof i === "object" && i.running === false && other ? "down" : s;
+}
+/* 策略組合一次一個帳戶(spec §3「策略組合一次一個帳戶」;同網頁 pfAllocCol／存檔送 allocations):
+   這個帳戶那一欄 = allocations[策略][帳戶];沒有那一格時,原本那個帳戶照 amounts(機器存的就是它的份),其他帳戶 0 */
+function trAcctLegacy(r) { const l = trAcctList(r).find((a) => !TR_ACCT_SCOPED_RE.test(a.id)); return l ? l.id : null; }
+function trAllocNames(cfg) {
+  const a = cfg && cfg.amounts && typeof cfg.amounts === "object" ? cfg.amounts : {}, al = cfg && cfg.allocations && typeof cfg.allocations === "object" ? cfg.allocations : {};
+  return Object.keys(a).concat(Object.keys(al).filter((n) => !(n in a)));
+}
+function trAllocCol(cfg, acct, legacy) {
+  const a = (cfg && cfg.amounts) || {}, al = (cfg && cfg.allocations) || {}, out = {};
+  trAllocNames(cfg).forEach((n) => {
+    const per = al[n] && typeof al[n] === "object" ? al[n] : null;
+    out[n] = per && acct in per ? Number(per[acct]) || 0 : acct === legacy && per === null ? Number(a[n]) || 0 : 0;
+  });
+  return out;
+}
+/* 存這個帳戶的那一欄:其他帳戶的格子照舊;這一欄沒列到的策略寫 0(留在組合裡、這個帳戶收斂到空手,同機器 _cmd_amounts) */
+function trAllocWith(cfg, acct, legacy, col) {
+  const a = (cfg && cfg.amounts) || {}, al = (cfg && cfg.allocations) || {}, out = {};
+  trAllocNames(cfg).concat(Object.keys(col || {}).filter((n) => trAllocNames(cfg).indexOf(n) < 0)).forEach((n) => {
+    const per = Object.assign({}, al[n] && typeof al[n] === "object" ? al[n] : {});
+    if (!(al[n] && typeof al[n] === "object") && legacy && legacy !== acct && n in a) per[legacy] = Number(a[n]) || 0;
+    per[acct] = col && n in col ? Number(col[n]) || 0 : 0;
+    out[n] = per;
+  });
+  return out;
+}
+/* 帳戶視圖(= 網頁 pfLens):多帳戶回報換成「只有這個帳戶」的一份,單帳戶那套(trCatchPlan、trPlanLine、trStartKind、trWaitStranded…)照原樣跑在上面。
+   帳戶自己的暫停、帳本確認、讀帳、對帳快照、對帳器、解除、未確認單、休市延後;金額 = 這個帳戶那一欄(trAllocCol),路由一律這家。
+   整台暫停(頂層 halt)時照留整台的。加開帳戶沒帶 last_reconcile(舊機器)當讀不到,不拿原本那個帳戶的帳本講它。不是多帳戶回原報告;清單裡沒有這個帳戶回 null */
+function trAcctLens(r, id) {
+  if (!r || !trMulti(r)) return r;
+  const ta = r.trade_accounts, a = (Array.isArray(ta) ? ta : []).find((x) => x && x.id === id);
+  if (!a) return null;
+  const ven = trAcctVenue(id), v = Object.assign({}, r), mh = r.halt || {};
+  v.__acct = id; v.__mhalt = !!mh.halted;
+  if (ven !== "sinopac") v.sinopac_connect = null;
+  if (!mh.halted) v.halt = Object.assign({ freeze: mh.freeze }, a.halt || { halted: false });
+  if (a.account_guard !== undefined) v.account_guard = a.account_guard;
+  const accVen = (r.account && r.account.venues) || {}, ac = a.account;
+  const live = accVen[id] || (ac ? { ok: ac.ok, equity: ac.equity, currency: ac.currency, positions: ac.positions, holdings: ac.holdings, error: ac.error } : null);
+  v.account = r.account || ac ? Object.assign({}, r.account || { read_at: ac && ac.read_at }, { venues: live ? { [ven]: live } : {} }) : r.account;
+  const vs = r.venues || {}, cred = vs[id] || (a.bound !== false ? { credentials: true, pair: true } : null);
+  // 加開的帳戶在回報裡是 <交易所>__aN、下單與讀帳模組是同一家的(機器收得下金鑰才有這個帳戶;程式稽核 P1-3)
+  v.venues = cred ? { [ven]: id === ven ? cred : Object.assign({}, cred, { order: true, account: true }) } : {};
+  const cfg = r.config;
+  if (cfg && typeof cfg === "object") {
+    const col = trAllocCol(cfg, id, trAcctLegacy(r)), ex = {};
+    Object.keys(col).forEach((n) => { ex[n] = ven; });
+    v.config = Object.assign({}, cfg, { amounts: col, exchanges: ex });
+    delete v.config.allocations;
+  }
+  // 心跳:runtime 每個帳戶都帶 heartbeat_at(從沒跑過是 null,portfolio_reporter trade_accounts);帶了就照它,不退回整機的(設計稽核 r2 S6)。舊回報沒這個鍵才退回
+  if (r.reconciler) v.reconciler = Object.assign({}, r.reconciler, { heartbeat_at: "heartbeat_at" in a ? a.heartbeat_at : r.reconciler.heartbeat_at,
+    alive: r.reconciler.alive && a.alive !== false, outage: "outage" in a ? a.outage : id === ven ? r.reconciler.outage : null });
+  const recs = r.daemon && r.daemon.reconcilers;
+  /* 這個帳戶的對帳器;它沒在跑、同台卻有別支在跑(被 hold 的 down)不是 Blave 重開過:照 wanted 記,trRestartKind 才不判成 app(同程式稽核 P1-2) */
+  if (recs && typeof recs === "object" && recs[id] && typeof recs[id] === "object") {
+    const other = Object.keys(recs).some((k) => k !== id && recs[k] && recs[k].running === true);
+    v.daemon = Object.assign({}, r.daemon, { reconciler: recs[id].running === false && other ? Object.assign({}, recs[id], { wanted: true }) : recs[id] });
+    delete v.daemon.reconcilers;
+  }
+  if ("last_flatten" in a) v.last_flatten = a.last_flatten;
+  ["last_reconcile", "unbind_after_close", "order_unconfirmed", "deferred_close", "signals_frozen"].forEach((f) => { if (f in a) v[f] = a[f]; });
+  if (id !== ven && !("last_reconcile" in a)) v.last_reconcile = null;
+  const mine = (o) => !!o && (o.account || o.exchange || o.venue) === id, strip = (o) => Object.assign({}, o, o.exchange === id ? { exchange: ven } : {});
+  if (Array.isArray(r.orders)) v.orders = r.orders.filter(mine).map(strip);
+  if (Array.isArray(r.order_errors)) v.order_errors = r.order_errors.filter(mine).map(strip);
+  return v;
+}
+// 整機〔啟動下單〕會起來的帳戶(= 網頁 pfWholeStartIn):連著的,而且沒暫停、或暫停會被整機啟動一起解掉
+function trWholeStartIn(a) { return !!a && a.bound !== false && (!(a.halt && a.halt.halted) || trAcctWholeLifts(a)); }
+// 存完有沒有兩個以上的帳戶分到金額(macct_alloc 的送出條件,同網頁 workspace_alloc_saved)
+/* 雲端:上一筆存的帳戶那一欄還沒落地(等回報中;或「主機還沒套用」6 分鐘內)時,不准存另一個帳戶——底稿是回報,別的帳戶那幾欄取自回報,
+   這時存 B 會把 A 寫回舊值(= 網頁 pfAllocLanded／workspace_acct_alloc_pending,6 分鐘同 PF 那條)。回卡住的帳戶 id 或 null */
+const TR_ALLOC_PIN_MS = 6 * 60 * 1000;
+function trAllocBusy(S, acct, now) {
+  // 送出到 ack 之間、或結果不明(主機可能已經寫了)那一筆也算,6 分鐘內(程式稽核 r2 N3;= 網頁送出前就記的 pfAllocInflight)
+  if (S.allocInflight && S.allocInflight.acct !== acct && now - (S.allocInflight.at || 0) < TR_ALLOC_PIN_MS) return S.allocInflight.acct;
+  if (S.sent && S.sentAcct && S.sentAcct !== acct) return S.sentAcct;
+  if (S.notApplied && S.notAppliedAcct && S.notAppliedAcct !== acct && now - (S.sentAt || 0) < TR_ALLOC_PIN_MS) return S.notAppliedAcct;
+  return null;
+}
+function trAllocMulti(al) { const ids = {}; Object.keys(al || {}).forEach((n) => Object.keys(al[n] || {}).forEach((id) => { if (Number(al[n][id]) > 0) ids[id] = 1; })); return Object.keys(ids).length >= 2; }
+/* 帳戶類拒收(機器的 ValueError 原句,= 網頁 PF_ACCT_REFUSE_RE;另收本機金鑰閘的 INCOMPLETE_PAIR、LIB_BROKEN、REJECTED)→ { code, other }。認不得回 null */
+const TR_ACCT_REFUSE_RE = /\b(SAME_ACCOUNT|ACCOUNT_ID_UNREADABLE|SINGLE_ONLY|ACCOUNT_LIMIT|MULTI_ACCOUNT_UNAVAILABLE|NO_ACCOUNT|NOT_MULTI_ACCOUNT|MACHINE_HALTED|RESTART_STOPPED|ONE_PER_MACHINE|OS_UNSUPPORTED|UNBIND_BUSY|ACCOUNT_MISMATCH|UPDATE_APP|UPDATE_WORKSPACE|BAD_NAME|INCOMPLETE_PAIR|LIB_BROKEN|REJECTED)\b(?:[:\s]+([a-z0-9_]+))?/;
+function trAcctRefuse(text) { const m = TR_ACCT_REFUSE_RE.exec(String(text || "")); return m ? { code: m[1], other: m[2] && TR_ACCT_ID_RE.test(m[2]) ? m[2] : null } : null; }
+// 拒收碼 → 句子 key(字照網頁 pfAcctRefuse,「主機」換成「這台電腦」;草稿待設計師定稿)
+const TR_ACCT_REFUSE_KEY = { SAME_ACCOUNT: "macct.rej.same", ACCOUNT_ID_UNREADABLE: "macct.rej.idUnreadable", SINGLE_ONLY: "macct.rej.unavailable",
+  MULTI_ACCOUNT_UNAVAILABLE: "macct.rej.unavailable", ACCOUNT_LIMIT: "macct.rej.limit", NO_ACCOUNT: "macct.rej.gone", NOT_MULTI_ACCOUNT: "macct.rej.notMulti",
+  MACHINE_HALTED: "macct.rej.halted", RESTART_STOPPED: "macct.rej.restart", ONE_PER_MACHINE: "macct.rej.one", OS_UNSUPPORTED: "macct.rej.os",
+  UNBIND_BUSY: "macct.rej.unbindBusy", ACCOUNT_MISMATCH: "macct.rej.mismatch", UPDATE_APP: "macct.rej.updateApp", UPDATE_WORKSPACE: "macct.rej.updateApp",
+  BAD_NAME: "macct.rej.badName", INCOMPLETE_PAIR: "macct.rej.pair", LIB_BROKEN: "macct.rej.lib", REJECTED: "macct.rej.rejected" };
+// macct_refused 的值:超過 16 字的拒收碼縮短(= shell/telemetry.js MACCT_REFUSED_SHORT = api desktop_telemetry.MACCT_REFUSED_SHORT),表外送 UNKNOWN(= api)
+const TR_MACCT_SHORT = { ACCOUNT_ID_UNREADABLE: "ID_UNREADABLE", MULTI_ACCOUNT_UNAVAILABLE: "MULTI_UNAVAIL", NOT_MULTI_ACCOUNT: "NOT_MULTI" };
+const TR_MACCT_CODES = ["SAME_ACCOUNT", "ID_UNREADABLE", "SINGLE_ONLY", "ACCOUNT_LIMIT", "MULTI_UNAVAIL", "NO_ACCOUNT", "NOT_MULTI", "MACHINE_HALTED", "RESTART_STOPPED", "ONE_PER_MACHINE",
+  "OS_UNSUPPORTED", "UNBIND_BUSY", "ACCOUNT_MISMATCH", "UPDATE_APP", "UPDATE_WORKSPACE", "BAD_NAME", "INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED", "UNKNOWN"];
+function trMacctShort(code) { const c = Object.prototype.hasOwnProperty.call(TR_MACCT_SHORT, code) ? TR_MACCT_SHORT[code] : code; return TR_MACCT_CODES.indexOf(c) >= 0 ? c : "UNKNOWN"; }
 /* ── 純邏輯到此 ─────────────────────────────────────────────── */
 
 /* ── 視角純邏輯(「這台電腦｜雲端」;tests/check_shell_envsw.js 從原文切出來跑,這一段不准碰 DOM / window)──────
@@ -2144,7 +2434,12 @@ function envCloudKind(st) {
 function envCloudGated() { const k = envCloudKind(TR_BAGS.cloud.st); return k !== "running" && k !== "stopped"; }
 function envInputGate() { return ENV.cur === "cloud" && envCloudGated(); }
 // 錢的記號:連了模擬帳戶 = paper,連了真的交易所 = real,沒連 = null
-function envMoney(st) { const id = trVenueIds(st && st.report)[0] || null; return !id ? null : id === "paper" ? "paper" : "real"; }
+function envMoney(st) {
+  const r = st && st.report, id = trVenueIds(r)[0] || null;
+  // 多帳戶(分類表 C):有一個連著的帳戶不是模擬就是真錢(模擬只會是原本那個帳戶;只看它會把加開的真錢帳戶標成模擬、或原本帳戶沒連時標成沒連)
+  if (trMulti(r) && !r.__acct) { const vs = trAcctList(r).filter((a) => a.bound !== false).map((a) => a.venue); if (vs.length) return vs.some((v) => v !== "paper") ? "real" : "paper"; }
+  return !id ? null : id === "paper" ? "paper" : "real";
+}
 // 不是人按的暫停(對帳器 / 健檢 / 停機保護自己踩的):切換器上要出紅記號叫人
 function envAutoHalt(st) {
   const h = st && st.report && st.report.halt;
@@ -2168,6 +2463,7 @@ function envCell(env, st, pending) {
   if (kind === "none") { out.word = "env.st.none"; return out; }
   if (kind === "starting") { out.dot = "busy"; out.word = "side.starting"; return out; }
   out.money = envMoney(st); out.venue = trVenueIds(st && st.report)[0] || null;   // venue:視窗標題寫交易所名(Wei 0.0.6:不寫「真錢」)
+  if (trMulti(st && st.report)) out.venue = null;   // 多帳戶:標題不寫交易所(「Blave · 這台電腦」;全部模擬才寫「模擬」,設計稽核 r3 §3)
   if (kind === "stopped") { out.dot = "bad"; out.word = "side.stopped"; out.sig = "stopped"; return out; }
   const state = trExecState(st);
   if (state === "setup") { out.word = "cap.pending"; return out; }   // 統一開通中:不是出事、不是在跑
@@ -2559,7 +2855,11 @@ function trCtproSection(box, r, id) {
   sel.setAttribute("aria-label", t("ctp.route"));
   [["d", t("ctp.routeDirect")], ["c", t(on ? "ctp.routeCt" : "ctp.routeCtPick")]].forEach(([v, s]) => { const o = trEl("option", "", s); o.value = v; sel.appendChild(o); });
   sel.value = on ? "c" : "d";
+  // 同券商兩個帳戶(或讀不到清單):「交給 CTPro…」停用、原因句接在選單下(還沒設定時才擋;已經設定好的照舊能切回 Blave 直接送)
+  const ma = !on ? trCtpMulti(r, id) : null;
+  if (ma) { sel.querySelector('option[value="c"]').disabled = true; sel.setAttribute("aria-describedby", "tr-ctp-ma"); }
   w.appendChild(sel); row.appendChild(w); box.appendChild(row);
+  if (ma) { const p = trEl("p", "pf-note", t(ma === "multi" ? "ctp.multiAcct" : "ctp.multiAcctUnread", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-ma"; box.appendChild(p); }
   if (TR.ctpNote && trCtpPaused(r)) TR.ctpNote = false;   // 暫停了:那句的條件不在了
   if (TR.ctpNote) {
     const p = trEl("p", "pf-note", t(TR.ctpNote)); p.setAttribute("role", "status");
@@ -2814,7 +3114,7 @@ function trVenueLabel(id, short) {
   if (Object.prototype.hasOwnProperty.call(CX_VENUES, id)) return CX_VENUES[id].label;   // Gate.io、OKX:首字大寫會寫錯
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
-function trIsPaper() { return trVenueId() === PAPER; }
+function trIsPaper() { return envMoney(TR.st) === "paper"; }   // 多帳戶整機層每個帳戶都是模擬才算(分類表 C);單帳戶、帳戶視圖 = 那一家是模擬
 /* 存金額框的〔模擬〕／〔實盤〕(同網頁 pfIsPaper):只綁模擬交易才寫模擬;綁了任何一家真的交易所就是實盤——
    只看排第一的那家(trIsPaper)時,統一＋模擬同綁會把送到統一的真錢單標成模擬(設計稽核 r2 M2) */
 function trCfPaperOnly() { const ids = trVenueIds(trReport() || {}); return ids.length > 0 && ids.every((id) => id === PAPER); }
@@ -2964,6 +3264,8 @@ function trPushLabels() {
     ev_execution_interrupted: t("tr.ov.evExecInterrupted"), ev_execution_interrupted_n: t("tr.ov.evExecInterruptedNote"),
     ev_execution_interrupted_hang: t("tr.ov.evHaltAuto"), ev_execution_interrupted_hang_n: t("tm.evExecHangNote", { keys: "{keys}" }),
     ev_reconciler_hang_halted: t("tr.ov.evHaltAuto"), ev_reconciler_hang_halted_n: t("tm.evHangHaltedNote"),
+    ev_accounts_runtime_missing: t("macct.amr.title"), ev_accounts_runtime_missing_n: t("macct.amr.unset"),
+    ev_accounts_runtime_missing_runtime_n: t("macct.amr.runtime"), ev_accounts_runtime_missing_unset_n: t("macct.amr.unset"), ev_accounts_runtime_missing_venue_n: t("macct.amr.venue"),
     ev_machine_woke: t("tr.ov.evWoke"), ev_machine_woke_n: t("tm.evWokeNote", { d: "{d}" }), ev_machine_woke_held_n: t("tm.evWokeNoteHeld", { d: "{d}" }),
     ev_protect_not_resized: t("tr.ov.evProtectNotResized"), side_long: t("tm.sideLong"), side_short: t("tm.sideShort"),
     ev_protect_not_resized_up_n: pn([t("tm.evProtectLead", PN), t("tm.evProtectGapUp"), t("tm.evProtectRetry", PN)]),
@@ -3135,7 +3437,7 @@ function trPollSoon(ms) { clearTimeout(TRP.timer); TRP.timer = setTimeout(trPoll
 function trCloudOwnerCheck(C) {
   const ep = C.st && C.st.cloud ? C.st.cloud.epoch : null;
   if (envCloudKind(C.st) === "signedOut" || (C.epoch != null && ep !== C.epoch)) {
-    C.sent = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.save = null; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
+    C.sent = null; C.sentAcct = null; C.allocInflight = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.notAppliedAcct = null; C.save = null; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
     // 上一個人的過場與在途那一趟也不是這個人的:不清的話,B 按的暫停會併進 A 那一趟(trSend 單飛)而根本沒送出(稽核 M2)
     C.pending = null; C.sending = {}; C.cxSaved = null; C.cxPend = null; C.spCx = null; C.spGo = null; C.spErr = null; C.spAdded = null; trAlert("", null, C);
     C.just = { picked: {}, removed: {} };   // 呼吸點 5 分鐘樂觀標記也是上一個人的
@@ -3162,28 +3464,35 @@ function trCtReported(rep, n, list) {
   return trTxfSpec(sym) ? sym : null;
 }
 // 存檔那一刻主機回報的金額(「存之前的值」);讀不到 = null(放行規則退回只看相符與 30 秒)
-function trSentBeforeOf(S) { const a = S && S.st && S.st.report && S.st.report.config && S.st.report.config.amounts; return a && typeof a === "object" ? Object.assign({}, a) : null; }
+// 多帳戶(acct = 存的那個帳戶):比的是那個帳戶那一欄,不是整機 amounts(機器從 allocations 推的加總)
+function trSentBeforeOf(S, acct) {
+  const r = S && S.st && S.st.report, c = r && r.config;
+  if (acct && c && typeof c === "object") return trAllocCol(c, acct, trAcctLegacy(r));
+  const a = c && c.amounts; return a && typeof a === "object" ? Object.assign({}, a) : null;
+}
+// 報告裡跟送出那份同一個口徑的金額:整機 amounts;多帳戶存的那個帳戶那一欄
+function trSentRepOf(rep, acct) { const c = (rep || {}).config; return acct && c && typeof c === "object" ? trAllocCol(c, acct, trAcctLegacy(rep)) : (c || {}).amounts; }
 function trSentCheck(C, now) {
   if (C.saveUnknownAt && now - C.saveUnknownAt > TR_CONFIRM_CLOUD_MS) { delete C.reqIds.amounts; C.saveUnknownAt = 0; }
   // 「主機還沒套用」那一句:金額對上、而且(只換合約那種)合約也真的換過來了才收(稽核:只比金額會在下一輪就被收掉)
   if (C.notApplied) { const rep0 = (C.st || {}).report || {}, nc = C.notAppliedCt;
     const ctOk0 = !nc || Object.keys(nc).every((n) => trCtReported(rep0, n, C.list) === nc[n]);
-    if (trSentSettled(C.notApplied, (rep0.config || {}).amounts, 0, null, ctOk0) === "same") { C.notApplied = null; C.notAppliedCt = null; C.sig.cfg = null; srSay(t("tr.cloud.pendDone")); } }
+    if (trSentSettled(C.notApplied, trSentRepOf(rep0, C.notAppliedAcct), 0, null, ctOk0) === "same") { C.notApplied = null; C.notAppliedCt = null; C.notAppliedAcct = null; C.sig.cfg = null; srSay(t("tr.cloud.pendDone")); } }
   if (!C.sent) return;
-  const amts = (((C.st || {}).report || {}).config || {}).amounts;
+  const amts = trSentRepOf((C.st || {}).report, C.sentAcct);   // 多帳戶:送出的是那個帳戶那一欄,報告也取那一欄比
   /* 報告又是真相:picker 的草稿交回 stored。比的是送出的那一份(不是報告):那一份就是存的時候的草稿,
      主機沒套用(timeout / 別處改了)時也要放掉,表才會照主機上的值畫;存完之後又勾了別的才留著 */
-  const done = () => { const sent = C.sent; C.sent = null; if (C.ct) C.ct.sent = null; if (C.save === "sent") C.save = null; C.sig.cfg = null; if (!trPickDirty(C.picked, sent, trPickKeep("cloud", C.picked, sent, (C.list || []).map((x) => x.name)))) C.picked = null; };
+  const done = () => { const sent = C.sent; C.sent = null; C.sentAcct = null; if (C.ct) C.ct.sent = null; if (C.save === "sent") C.save = null; C.sig.cfg = null; if (!trPickDirty(C.picked, sent, trPickKeep("cloud", C.picked, sent, (C.list || []).map((x) => x.name)))) C.picked = null; };
   if (envCloudKind(C.st) !== "running") { done(); return; }
   const rep = (C.st || {}).report || {}, ctSent = C.ct && C.ct.sent;
   const ctOk = !ctSent || Object.keys(ctSent).every((n) => trCtReported(rep, n, C.list) === ctSent[n]);
   const v = trSentSettled(C.sent, amts, now - (C.sentAt || now), C.sentBefore, ctOk);
   if (v === "wait") return;
   // 30 秒到了還不符:改顯示主機上的值,儲存列那一格講「主機還沒套用」;之後報告對上剛存的那份就收掉那一句
-  const pinned = C.sent, pinnedCt = ctSent ? Object.assign({}, ctSent) : null;
+  const pinned = C.sent, pinnedCt = ctSent ? Object.assign({}, ctSent) : null, pinnedAcct = C.sentAcct || null;
   done();
   if (v === "same") { srSay(t("tr.cloud.pendDone")); return; }
-  if (v === "timeout") { C.notApplied = pinned; C.notAppliedCt = pinnedCt; }   // "changed":別處改了,照主機上的值畫,不講主機還沒套用
+  if (v === "timeout") { C.notApplied = pinned; C.notAppliedCt = pinnedCt; C.notAppliedAcct = pinnedAcct; }   // "changed":別處改了,照主機上的值畫,不講主機還沒套用
   // 兩種都不算存成功:ack 那一刻點的燈收回,側欄改照主機回報畫
   if (C.just) { envJustUndo(C.just, C.sentBefore, pinned); ENV.sig.side = null; }
 }
@@ -3216,8 +3525,27 @@ async function trLoadStrategies(S) {
    拿 {} 當底去存,會把主機上的整份組合覆蓋掉。config 是 {}(新機)照常回 {},第一次存要過 */
 function trStored() {
   const r = trReport(); if (r && r.config === null) return null;
-  const c = (r || {}).config || {}; return c.amounts && typeof c.amounts === "object" ? c.amounts : {};
+  // 多帳戶:只有策略組合頁看那一個帳戶的那一欄;整機的呼叫點(啟動框計畫句、補齊單、部位分頁…)照舊整機(程式稽核 P2-1)
+  // 帳戶視圖(trAcctLens)的 amounts 已經是那個帳戶那一欄:不再套一次(會把非原本帳戶算成全 0)
+  const c = (r || {}).config || {}, acct = TR.view === "po" && !(r && r.__acct) && typeof trPoAcct === "function" ? trPoAcct(r) : null;
+  if (acct) return trAllocCol(c, acct, trAcctLegacy(r));
+  return c.amounts && typeof c.amounts === "object" ? c.amounts : {};
 }
+/* 策略組合看的帳戶(多帳戶時一次一個;這台電腦與雲端視角同一套,雲端存 allocations 走 trSend):沒選、或選的不在清單 → 原本那個帳戶(清單第一個) */
+function trPoAcct(r) {
+  if (!trMulti(r)) return null;
+  const list = trAcctList(r); if (!list.length) return null;
+  // 剛新增、回報還沒帶到的那個帳戶照舊選著(不退回原本那個帳戶,程式稽核 P2-2):那一欄全 0,存檔送進新帳戶的 id
+  return list.some((a) => a.id === TR.poAcct) || (TR.poAcct && TR.poAcct === TR.poNew) ? TR.poAcct : list[0].id;
+}
+/* 策略組合(含選擇策略框、策略頁加進策略組合、優化)看的那個帳戶的交易所／幣別／淨值(程式稽核 r2 N6 分類表 B「看範圍帳戶」):多帳戶時是 trPoAcct,
+   不是原本那個帳戶——trVenueId 在整機回報上只會是原本那個(加開帳戶 order:false 進不了 trVenueIds),永豐當原本帳戶時替 binance__a3 選策略
+   會把加密策略全鎖成「只能下台指期」、幣別寫 TWD。單帳戶、已經在帳戶視圖裡(trPoAcct 在視圖上不准用)→ 照 trVenueId／trUnit／trEquity。
+   剛新增、回報還沒帶到的帳戶:交易所照 id,幣別照那一家的固定幣別,淨值不知道 */
+function trPoAcctHere() { const r = trReport(); return r && !r.__acct && typeof trPoAcct === "function" ? trPoAcct(r) : null; }   // typeof:同 trStored(只切了部分函式的測試沒有 trPoAcct = 單帳戶)
+function trPoVenue() { const a = trPoAcctHere(); return a ? trAcctVenue(a) : trVenueId(); }
+function trPoUnit() { const a = trPoAcctHere(); return a ? trLensRun({ id: a }, trUnit, () => trVenueCcy(trAcctVenue(a))) : trUnit(); }
+function trPoEquity() { const a = trPoAcctHere(); return a ? trLensRun({ id: a }, trEquity, () => null) : trEquity(); }
 /* 金額已經送到主機、報告還沒把它帶回來(雲端才有這一態:S.sent 只在雲端寫)。
    存檔失敗那一次不算——那時原因行要講失敗,不是講等待(spec-desktop-waiting-states §6)。 */
 function trAmountsPending(bag) { const S = bag || TR; return S.env === "cloud" && !!S.sent && S.save !== "failed"; }
@@ -3242,7 +3570,13 @@ function trAmountsEdited() {
   return base ? trDirty(trNames(), base, TR.edits) || Object.keys(TR.bad).length > 0 || trPickDirty(TR.picked, base, trPickKeep(TR.env, TR.picked, base, trListNames())) : false;
 }
 /* 金額表的底稿。雲端存完、報告還沒對上時是送出的那一份(S.sent):報告還是舊的,拿它當底會把剛存的那幾格送回舊值 */
-function trBase() { return TR.env === "cloud" && TR.sent ? TR.sent : trStored(); }
+function trBase() { return TR.env === "cloud" && trSentHere() ? TR.sent : trStored(); }
+/* 雲端存完等回報的那一份是不是現在看的這一欄:多帳戶時記著存的是哪個帳戶(S.sentAcct),等的時候換了帳戶,
+   別的帳戶那一欄不拿它當底、不畫灰、不講「主機還沒套用」(那是另一個帳戶的事) */
+// 多帳戶那一份只在 trStored 也回那一欄的地方算數(策略組合頁、不在帳戶視圖、看的就是那個帳戶);別處 trStored 是整機,拿一欄當底會錯
+function trColHere(acct) { if (!acct) return true; const r = trReport(); return TR.view === "po" && !(r && r.__acct) && typeof trPoAcct === "function" && trPoAcct(r) === acct; }
+function trSentHere() { return !!TR.sent && (TR.sentAcct ? trColHere(TR.sentAcct) : !(typeof trPoAcct === "function" && TR.view === "po" && trPoAcct(trReport()))); }
+function trNotAppliedHere() { return !!TR.notApplied && (TR.notAppliedAcct ? trColHere(TR.notAppliedAcct) : !(typeof trPoAcct === "function" && TR.view === "po" && trPoAcct(trReport()))); }
 /* 結束 / 關窗前主行程來問(main.js draftGate,executeJavaScript):兩個視角裡有沒有還沒儲存的策略組合變更——勾選草稿、金額、換合約。
    草稿只在記憶體裡,不另外存(Wei 0.1.26):有就先問一聲再走 */
 function trUnsavedAny() { return Object.keys(TR_BAGS).some((k) => trWith(TR_BAGS[k], trUnsaved)); }
@@ -3321,7 +3655,12 @@ function trLoadingText() {
 /* 空狀態導引這一刻的判斷(trZGuide 的輸入在這裡湊齊):頁首、部位、總覽三處同一份。zv / pend 沒給就照 trPaintHead 同一條算 */
 // 選擇策略框有沒存的勾選(Z-draft 的輸入):底稿與 keep 同金額表的 dirty(trAmountsEdited)
 function trZDraft() { const base = trBase(); return !!base && trPickDirty(TR.picked, base, trPickKeep(TR.env, TR.picked, base, trListNames())); }
-function trZRows(r) { return TR.listLoaded ? trPickRows(TR.list, [], (r || {}).can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), {}, trTwdVenueLock(), trTwStockSelf()) : null; }
+// 整機層(多帳戶)不照原本那個帳戶鎖:任一帳戶下得了就不算鎖(分類表 C);帳戶視圖、單帳戶照那一家
+function trZRows(r) {
+  if (!TR.listLoaded) return null;
+  const any = trMulti(r) && !r.__acct, vid = trVenueId();
+  return trPickRows(TR.list, [], (r || {}).can_trade_portfolio === true, !any && vid === PAPER && !trPaperTwOk(), !any && trTwBroker(vid), {}, any ? null : trTwdVenueLock(vid), any ? null : trTwStockSelf(vid));
+}
 function trZNow(state, zv, pend) {
   const r = trReport() || {};
   if (!zv) { zv = trZView(state, r); pend = trAmountsEdited() ? null : trPendKey(TR, Date.now(), zv.off && !zv.noStart); }
@@ -3336,7 +3675,7 @@ function trRecTip(state, r) { const ms = state === "running" && r && r.last_reco
    按下去跳到策略組合、焦點在第一個金額格,不在本頁開框;策略幾支都一樣 */
 function trRefillGo(state, zv, pend) {
   const r = trReport() || {};
-  return state === "halted" && zv.off && !pend && !Array.isArray(r.trade_accounts) && (trSetupZ(r) || (trUnrouted(r).length > 0 && !trReroute(r)));
+  return state === "halted" && zv.off && !pend && !trMulti(r) && (trSetupZ(r) || (trUnrouted(r).length > 0 && !trReroute(r)));
 }
 /* 頁首那顆該按的鈕:trPaintHead 畫的、原因句「先核對再按「{btn}」」講的,同一份判斷(r2 稽核 M7;同網頁 pfHaltUnxBtn)。
    gv / pend 沒給就照 trPaintHead 同一條算。回 { zg, key }:zg = 導引(trZNow,〔到策略組合設定〕蓋上去);key = 畫面上那顆的字——
@@ -3349,6 +3688,8 @@ function trHeadBtn(state, gv, pend) {
   if (pend === undefined) pend = trAmountsEdited() ? null : trPendKey(TR, Date.now(), zv.off && !zv.noStart);
   const zg = trZNow(state, zv, pend);
   if (trRefillGo(state, zv, pend)) { zg.btn = "tr.goCfgSet"; zg.fill = true; zg.zc = "amt"; zg.reason = null; }   // 到策略組合、焦點在第一個金額格(trZGo "amt");原因已在狀態句
+  // 帳戶視圖(選了帳戶的頁首句):主鈕是 trPaintScopeBtn 畫的〔啟動這個帳戶〕,原因句「先核對再按「{btn}」」跟著它
+  if (r.__acct) return { zg, key: "macct.start" };
   return { zg, key: zv.off && zg.btn ? zg.btn : zv.off && zg.fogOn ? TR_ZCASE_BTN[zg.fog] : "tr.start" };
 }
 function trZVars(key) { return key === "tr.startOffNoVenueStrat" ? { venue: trVenueLabel(trVenueId(), true) } : null; }
@@ -3400,6 +3741,8 @@ function trStateParts(state) {
   /* 已暫停一律帶原因行(常駐、不截斷):重開過 = 什麼單都不下(B,優先);HALT = 不開新倉、平倉停損照走(A)。
      兩者同時成立(先按暫停、之後又重開)講 B——那時「平倉照常」已經不成立 */
   // 暫停中又遇到統一登入停了:平倉與停損也送不出去,不接 HALT 那句「平倉照常」(設計複查 v045 R3)
+  // 帳戶視圖、剛新增還沒啟動過的帳戶:跟清單同一個詞「尚未啟動」,不講成出了事的已暫停(設計稽核 r2 N5;= 網頁 workspace_acct_idle_line)
+  else if (state === "halted" && r.__acct && !r.__mhalt && r.halt && r.halt.source === "account_added") p = P(t("tr.s.off"), t("tr.notStarted"), trNoAmounts(r) ? t("tr.head.needAmt") : "");
   else if (state === "halted" && trVenueIds(r).indexOf("president") >= 0 && trPresLoginHeld(r, "president")) p = P(t("tr.halted"), t("tr.halted"), t(TR.env === "cloud" ? "tr.presStoppedCloud" : "tr.presStoppedHalted"));
   else if (state === "halted" && trVenueIds(r).indexOf("sinopac") >= 0 && typeof trSpLoginHeld === "function" && trSpLoginHeld(r, "sinopac")) p = P(t("tr.halted"), t("tr.halted"), t("sp.head.stoppedHalted"));   // 永豐登入停了:平倉也送不出去,不接 HALT 那句「平倉照常」
   else if (state === "halted") { const rk = trRestartKind(r), ask = trAcctAsk(r), done = !trBookHold(r) && TR.acctDone && (TR.acctDone.outcome === "kept" || TR.acctDone.outcome === "reset");
@@ -3407,14 +3750,15 @@ function trStateParts(state) {
     if (!ask && !done && trAppRestartQuiet(r) && !(trHeadSimple(r, TR.acctDone) && /^(?:exchange unbound|venue rebind)/.test(String((r.halt && r.halt.reason) || "")))) p = P(t("tr.s.off"), t("tr.notStarted"));
     else { const hw = envHeadWord(state, TR.st), w = ask ? t("env.st.autoPaused") : done || rk || (hw !== "env.st.autoPaused" && hw !== "env.st.agentPaused") ? t("tr.halted") : t(hw);
       // 一行的那幾態(trHeadSimple):整句放 tail,狀態詞「已暫停」照寫在句首(同網頁,設計複看必改 3),後果黏在它後面不拆
-      const hs = trHeadSimple(r, TR.acctDone), why = hs ? "" : trHaltReasonText(r, TR.acctDone, () => trHeadBtn(state).key);
+      const hs = trHeadSimple(r, TR.acctDone, r.__acct ? null : trScopeAcct(r)), why = hs ? "" : trHaltReasonText(r, TR.acctDone, () => trHeadBtn(state).key);
       // 讀帳類暫停整句放 tail(spec halt-silent-b §3 與檔尾補註):開頭一律「已暫停，停損也不執行」(tr.head.pausedAll),只有舊 lib(沒凍結、holds_all 不是 true、
       // 對帳器活著)又讀得到時平倉停損照走,只寫「已暫停」(同網頁 9c4865fea oldUp);原因句接「一度讀不到，現在正常」或「讀不到{V}帳戶」
       const hr = !hs && !ask ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "", rd = !!rt && why.slice(-rt.length) === rt;
       const oldUp = rd && hr.up && !trHaltFreeze(r) && r.halt.holds_all !== true && trRecAlive(r);
       p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
-  else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
+  // 帳戶視圖(trAcctLens)的 dead 只有被 hold 的 down 那一種(別支在跑、它的對帳器沒起來):出口是頁首的〔啟動這個帳戶〕,不叫人按整機〔啟動下單〕
+  else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(r.__acct ? (rec.heartbeat_at ? "macct.died" : "macct.diedNoT") : zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
     : P(t("tr.s.off"), t("tr.notStarted"), rec.heartbeat_at ? t("tr.lastRun", { t: trStamp(rec.heartbeat_at) }) : "");
   // 在跑、統一有口在倉(只在這台電腦、Windows):同一句尾接「電腦保持清醒」——設計師裁定 A,不另立橫幅、不講「不會平倉」
   else if (!trNoAmounts(r) && TR.env === "local" && window.blave.platform === "win32") { const lots = presHeldLots(r); if (lots > 0) p.tail = t("tr.presAwake", { n: lots }); }
@@ -3433,7 +3777,13 @@ function trLeadCut(s) { const i = s.indexOf(" · "); return i < 0 ? [null, s] : 
 // 整句:讀屏、title、TR.lastSaid 與沒有頂列詞時看得到的那一行
 function trStateJoin(p) { return [p.fail, p.lead, p.tail].filter(Boolean).join(" · "); }
 // 頂列那一句:不帶時間、不帶出口。沒連交易所、讀取中、讀不到不出(trTbHas)
-function trTbHas(state) { return state !== "noaccount" && state !== "loading" && state !== "unknown" && !!trVenueId(); }
+// 策略組合頁(多帳戶)頂列那一格的狀態詞:觸發器選的帳戶(trPoAcct)那一個,跟選單列尾同字(設計稽核 r3 R4)。不是這一頁、單帳戶、讀不到這個帳戶的狀態 → ""(照整機)
+function trPoTbWord(has) {
+  const r = trReport(); if (!has || TR.view !== "po" || !r || r.__acct || !trMulti(r)) return "";
+  const id = trPoAcct(r), a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id), s = a ? trAcctStateHere(r, a) : "unknown";
+  return s === "unknown" || !TR_ACCT_STATE_KEY_HERE[s] ? "" : t(TR_ACCT_STATE_KEY_HERE[s]);
+}
+function trTbHas(state) { return state !== "noaccount" && state !== "loading" && state !== "unknown" && (!!trVenueId() || trHasAccount(trReport())); }   // 多帳戶:原本那個帳戶沒連、加開的連著也算(分類表 C)
 // 雲端主機在跑、但這一刻連不上或回報過舊:envHeadState 沿用上一份回報,頂列與切換器那格不能因此講「執行中」——同系統匣「讀不到狀態」(稽核 B1)
 function trTbUnsure() { const c = TR.env === "cloud" && TR.st && TR.st.cloud; return !!c && envCloudKind(TR.st) === "running" && (!TR.st.alive || !!c.transient || !!c.stale); }
 // 例外:上一份回報說「可能仍在下單」就照講(危險詞不降級,稽核 B3)
@@ -3456,6 +3806,7 @@ function trFailStopped(state, r) { return (trFailedIds(r).length > 0 || trKeyBad
    沒有這個標記的話,送完指令那一步的 trPaint() 會把剛寫上去的錯誤當場洗掉,畫面上等於一句話都沒出現過。 */
 function trAlert(text, want, bag, src) {
   const S = bag || TR, was = S.alertText, wasCmd = S.alertSrc === "cmd";
+  S.heldPart = false;   // 部分成功那句(trSaveStart)換字就不再歸它清
   S.alertText = text || ""; S.alertWant = text ? want || null : null; S.alertSrc = text ? src || "cmd" : null; S.alertCode = null;
   if (S !== TR_BAGS[ENV.cur]) return;              // 另一邊的事:記著,切過去才出現
   trAlertShow();
@@ -3555,6 +3906,7 @@ function trTeamReload() {
 function trPendingCheck() {
   const state = trExecState(TR.st), cloud = TR.env === "cloud";
   if (TR.alertWant && state === TR.alertWant) trAlert("");
+  if (TR.heldPart && trRecAll(TR.st)) trAlert("");   // 部分成功時沒起來的帳戶後來也起來了:那句收掉
   // 原因不在了就清(spec trade-header-simplify §5 ②):缺路由被拒,路由補上之後那句就是假話
   if (TR.alertText && TR.alertCode === "NEEDS_ROUTING" && !trUnrouted(trReport() || {}).length) trAlert("");
   if (TR.rerouted && TR.st && TR.st.report && !trUnrouted(TR.st.report).length) TR.rerouted = null;   // 路由補上了:下一次解除再接回要重新存
@@ -3571,8 +3923,10 @@ function trPendingCheck() {
      暫停時間是機器時鐘;雲端換成伺服器時鐘再比(同 repAfterAck,不加那 20 秒——方向相反,加了就收不到一秒後的暫停) */
   const cs0 = (TR.st && TR.st.cloud) || {}, skew = cloud && cs0.server_time > 0 && cs0.fetched_at > 0 ? cs0.server_time * 1000 - cs0.fetched_at : 0;
   const haltAt = pr.halt && pr.halt.halted && !trHaltByUser(pr.halt) ? trMs(pr.halt.at) : null;
-  const autoHalted = p.want === "running" && typeof p.at === "number" && haltAt != null && haltAt > p.at + skew;
-  if (state === p.want || acctDone || autoHalted) { TR.pending = null; trClearRunIds(TR.reqIds); trAlert(""); }
+  // 帳戶範圍:那個帳戶的暫停時間晚於按下的那一刻才算「啟動後又自動暫停」(按之前就自動暫停著的,回報還沒更新時不能當成已收斂)
+  const pa = p.acct ? trAcctList(pr).find((x) => x.id === p.acct) : null, paAt = pa && pa.halt && pa.halt.halted ? trMs(pa.halt.at) : null;
+  const pst = trPendState(TR.st, p), autoHalted = p.want === "running" && typeof p.at === "number" && (p.acct ? pst === "auto" && paAt != null && paAt > p.at + skew : haltAt != null && haltAt > p.at + skew);
+  if (pst === p.want || acctDone || autoHalted) { TR.pending = null; trClearRunIds(TR.reqIds); trAlert(""); }
   /* 等到逾時還沒對上。本機:ack 代表指令檔已經落地,沒收斂就是真的失敗,照原本那兩句。
      雲端:ack 只代表機器收下了,沒收斂多半是那份回報還沒送出來——**不可以因為沒收斂就說「沒送到」**
      (規格 §1.3);說了就是叫一個暫停其實已經生效的人去交易所撤 key。一律走「結果不明」。
@@ -3597,9 +3951,10 @@ function trPendingCheck() {
       都要沿用,否則「其實前一次已經進去了」會變成同一個動作執行兩次。被接受 / 被主機拒絕 = 這一顆用完了。
    本機那條路沒有 requestId 這個欄位,②等於原樣轉呼。 */
 async function trSend(S, cmd, args, intent) {
-  if (S.sending[cmd]) return S.sending[cmd];
+  const key = trSendKey(cmd, args);
+  if (S.sending[key]) return S.sending[key];
   const flight = (async () => {
-    const res = await S.api.tradeSend(cmd, args, S.reqIds[cmd] || null, intent || null);
+    const res = await S.api.tradeSend(cmd, args, S.reqIds[key] || null, intent || null);
     /* 每一個雲端寫入都開窗,不只存金額:halt / resume / close_all 的結果一樣只出現在下一份報告裡,
        而 C.pending 那條路只是叫畫面每 2.5 秒問主行程手上那一份,主行程照舊 15 秒才去抓一次——同一個病。
        trSend 是雲端寫入的唯一出口(envApi 的 tradeSend),掛在這裡一處就全收 */
@@ -3607,12 +3962,12 @@ async function trSend(S, cmd, args, intent) {
     /* 指令成功 = 事件流多了一筆(暫停 / 恢復 / 連接…):總覽那份 60 秒快取作廢,下一次畫總覽就重讀。
        不作廢的話剛按完「啟動,等新訊號才進場」,事件清單最新一筆還停在上一次(e2e 0.1.8 #76) */
     if (res && res.ok && S.ov) S.ov.at = 0;
-    if ((res && res.ok) || trKindOf(res) === "rejected") delete S.reqIds[cmd];
-    else if (res && typeof res.requestId === "string") S.reqIds[cmd] = res.requestId;
+    if ((res && res.ok) || trKindOf(res) === "rejected") delete S.reqIds[key];
+    else if (res && typeof res.requestId === "string") S.reqIds[key] = res.requestId;
     return res;
   })();
-  S.sending[cmd] = flight;
-  try { return await flight; } finally { delete S.sending[cmd]; }
+  S.sending[key] = flight;
+  try { return await flight; } finally { delete S.sending[key]; }
 }
 /* 送「會改變執行狀態」的指令(稽核 S3):一進來就掛 pending——確認框一關、ack 還沒回來的那段時間鈕就已經是過場態,
    不會再開第二個確認框、送第二個 close_all / restart_reconciler。失敗才把 pending 拿掉。 */
@@ -3699,6 +4054,9 @@ function trGoView(state, r, pending, nowMs) {
 }
 /* 按下 #tr-go／策略頁〔啟動下單〕:五道守門照順序,一道都不能少。回實際走的那一步("start" | "acct" | "stop" | "web" | null) */
 function trGoClick(b) {
+  // 頂列選了一個帳戶(M5):頁首主鈕是〔啟動這個帳戶〕／〔暫停這個帳戶〕,開帳戶範圍的框(trAcctStart／trAcctPause)
+  if (b && b.dataset && b.dataset.scope) { const a = trAcctList(trReport() || {}, (v) => trVenueLabel(v, true)).find((x) => x.id === b.dataset.scope); if (!a || b.getAttribute("aria-disabled") === "true") return null;
+    if (b.dataset.act === "cfg") trZGo("amt", b); else if (b.dataset.act === "start") trAcctStart(b, a); else if (b.dataset.act === "confirm") trAcctConfirm(b, a); else trAcctPause(b, a); return "scope"; }
   // 雲端停機時這顆是「加值」(外開瀏覽器):主機不在,送什麼都是 409
   // 停機原因(planStopKind):扣款失敗 → 重新付款;切換前低餘額 → 加值;取消到期、自己停的 → 雲端主機頁〔繼續主機〕
   if (TR.env === "cloud" && envCloudKind(TR.st) === "stopped") { const k = planStopKind(); if (k === "fail") planRepay(); else if (k === "hourly") bindGo("topup_cloud"); else planHostGo(); return "web"; }
@@ -3747,7 +4105,7 @@ function trSeenTick() {
     if (y && JSON.stringify(y) === k) { trSeenSent = k; window.blave.p1Seen(y); } else trSeenKey = null;   // 2 秒內離開了:下一次重畫重新起算
   }, TR_SEEN_MS);
 }
-function trPaintHead() {
+function trPaintHeadText() {
   // state = 文字與鈕字用的(雲端讀不到新狀態時 = 上一份回報自己說的,見 envHeadState);綠點另外看保守的 trExecState
   const state = envHeadState(TR.st, Date.now()), hp = trHeadParts(state, trZNow(state)), text = trStateJoin(hp), ro = TR.env === "cloud";
   const kind = ro ? envCloudKind(TR.st) : null, stopped = kind === "stopped";
@@ -3758,6 +4116,7 @@ function trPaintHead() {
   const stale = staleAt ? t("tr.cloud.stale", { t: trStamp(staleAt / 1000) }) : "", full = stale ? text + " · " + stale : text;
   // 頂列(spec-paused §2.1):每一頁都出短狀態詞,含自動下單頁與雲端視角;沒連交易所、讀取中、讀不到不出。交易所名已在前面的記號裡,句尾不重複
   const id = trVenueId(), has = trTbHas(state), tbState = trTbText(state, hp);
+  const tbBar = trPoTbWord(has) || tbState;   // 策略組合頁(多帳戶):頂列狀態詞照觸發器選的帳戶(設計稽核 r3 R4)
   // 標題下那一行(§2.2):頂列有詞時去掉開頭那段狀態詞(lead),只講原因、時間與出口;去完沒字整行不出。讀屏與 title 照用整句(full)
   const vis = tbState && hp.top && !(trTbUnsure() && state !== "unconfirmed") ? [hp.fail, hp.tail, stale].filter(Boolean).join(" · ") : full;   // 頂列退成「讀不到狀態」時狀態詞沒講過,不去;「可能仍在下單」頂列照講(trTbText),照去
   // 頁首送出的指令失敗(讀不到雲端那一則除外,它另起一行):只換「· 原因」那一段,狀態詞與後果照留(設計實作審查必改 1、對照表 #6)
@@ -3788,6 +4147,9 @@ function trPaintHead() {
   if (failStop) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); desc.appendChild(m); }
   desc.classList.toggle("fail", failStop);
   desc.appendChild(tx); desc.title = full;   // 單行截斷,全文放 title
+  // 全部帳戶、整機在跑:句尾接沒在下單的帳戶(= 網頁 pfAcctHeadTail;純文字,入口是頂列觸發器)
+  const tail = trAcctHeadTail(hr, state);
+  if (tail) { const sp = trEl("span", "macct-hsep", "·"); sp.setAttribute("aria-hidden", "true"); if (vis) tx.append(sp); tx.append(trEl("span", "macct-head-note", tail)); desc.title = full + " · " + tail; desc.hidden = false; }
   // 不改決定的說明掛在狀態句上(spec trade-header-simplify §2-4:title＋可聚焦);會停下的保護(停損不執行)照舊寫在句子裡
   // 虛線只畫在句首的狀態詞「已暫停」上(設計複看必改 2);句首不是它就只掛 title
   if (hp.tip && !TR.pending) { const hw = t("tr.halted"), f0 = tx.firstChild;
@@ -3798,11 +4160,37 @@ function trPaintHead() {
   /* 狀態句換行。**Z 一律換行**:標頭改成三列之後這一行跨滿寬,沒有 .wrap 的狀態會被截成一行、而且看起來很正常——
      被藏掉的正是「部位現在沒有人在管」那半句(設計師在 V2b 點名的陷阱)。running + Z 與「尚未啟動下單 · 最後執行」
      這兩種以前沒有 .wrap,現在靠 trNoAmounts 一起接住 */
-  desc.classList.toggle("wrap", !!alc || !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport()))
+  desc.classList.toggle("wrap", !!tail || !!alc || !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport()))
     || trReadFailRun(state, trReport()));   // 重試中那句帶後果(停損也不執行),不能被省略號吃掉   // 帶出口 / 原因行的句子不截(已暫停的原因行常駐,不可以被省略號吃掉)
   // 狀態變了講一次(輪詢每幾秒重畫,不能每次都講)
   if (TR.lastSaid !== null && TR.lastSaid !== text && text && TR.open && TR.view !== "po" && state !== "loading") srSay(text);
   TR.lastSaid = text;
+  // 切換器右邊那一句(tbState,上面跟標題下同一份 hp 算):這一邊的狀態
+  const txt = $("tr-tb-txt");
+  // 出事(這一格有紅短劃那種事)時,狀態詞加重;其餘灰字
+  // 團隊主機(設計 team-mvp-d0 v2 §四):開頭「團隊主機（建立者）」字重 600,別人拿著部署鎖時尾巴多「X正在修改」;單人主機兩個都是 null
+  const tmLead = ro && typeof teamTbLead === "function" ? teamTbLead(TR.st) : null, tmEdit = ro && typeof teamTbEditing === "function" ? teamTbEditing(TR.st) : null;
+  const tbUp = !!tbBar && envCell(TR.env, TR.st, !!TR.pending).dot === "bad", tbTip = trRecTip(state, hr), tsig = LANG + "|" + tbBar + "|" + tbUp + "|" + tmLead + "|" + tmEdit + "|" + tbTip;
+  if (ENV.sig.tb !== tsig) {
+    ENV.sig.tb = tsig; txt.textContent = ""; txt.title = tbTip ? tbBar + " · " + tbTip : tbBar;
+    if (tbTip) txt.tabIndex = 0; else txt.removeAttribute("tabindex");
+    txt.classList.toggle("has-tip", !!tbTip);
+    if (tmLead || tmEdit) txt.title = [tmLead, tbBar, tmEdit].filter(Boolean).join(" · ");
+    if (tmLead) { txt.append(trEl("b", "tm-lead", tmLead)); if (tbBar || tmEdit) txt.append(" · "); }
+    if (tbUp) txt.append(trEl("span", "up", tbBar));
+    else if (tbBar) txt.append(tbBar);
+    if (tmEdit) txt.append((tbBar ? " · " : "") + tmEdit);
+  }
+  // 記號排在這一句的最前面(切換器格內不放):看得見的這一邊連的是模擬還是哪一家交易所
+  const mny = has ? envMoney(TR.st) : null, tm = $("tr-tb-mode");
+  tm.hidden = !mny; tm.className = "mode " + (mny || "paper"); tm.textContent = envVenueText(mny, id);
+  return { state, ro, stopped, failStop };
+}
+/* 頁首(trPaintHeadText 跑在頂列選的帳戶的視圖上;= 網頁 pfLensSync 後的 renderPfHead):狀態句與頂列短詞換成那個帳戶的,
+   主鈕、P1 已讀、雲端與 CTPro 那格紅字照整機回報(視圖會拿掉 daemon.reconcilers,down 與整機層要看原回報;點擊時 trReport() 也是整機的) */
+function trPaintHead() {
+  const sc = trScopeHeadAcct(), h = sc ? (trLensRun(sc, trPaintHeadText, trPaintHeadText), trHeadRaw()) : trPaintHeadText();
+  const state = h.state, ro = h.ro, stopped = h.stopped, failStop = h.failStop, c = (ro && TR.st && TR.st.cloud) || null;
   trSeenTick();
   /* 雲端連續讀不到:同樣寫在全頁唯一的紅字槽(讀得到了就自己收掉)。
      **這一格現在也裝指令的失敗**(§1.4 那五種話),所以這裡只准動自己那一則:
@@ -3830,25 +4218,7 @@ function trPaintHead() {
     } else if (!lag.length && TR.alertSrc === "ctpro_lag") trAlert("");
   }
   trAlertShow();
-  // 切換器右邊那一句(tbState,上面跟標題下同一份 hp 算):這一邊的狀態
-  const txt = $("tr-tb-txt");
-  // 出事(這一格有紅短劃那種事)時,狀態詞加重;其餘灰字
-  // 團隊主機(設計 team-mvp-d0 v2 §四):開頭「團隊主機（建立者）」字重 600,別人拿著部署鎖時尾巴多「X正在修改」;單人主機兩個都是 null
-  const tmLead = ro && typeof teamTbLead === "function" ? teamTbLead(TR.st) : null, tmEdit = ro && typeof teamTbEditing === "function" ? teamTbEditing(TR.st) : null;
-  const tbUp = !!tbState && envCell(TR.env, TR.st, !!TR.pending).dot === "bad", tbTip = trRecTip(state, hr), tsig = LANG + "|" + tbState + "|" + tbUp + "|" + tmLead + "|" + tmEdit + "|" + tbTip;
-  if (ENV.sig.tb !== tsig) {
-    ENV.sig.tb = tsig; txt.textContent = ""; txt.title = tbTip ? tbState + " · " + tbTip : tbState;
-    if (tbTip) txt.tabIndex = 0; else txt.removeAttribute("tabindex");
-    txt.classList.toggle("has-tip", !!tbTip);
-    if (tmLead || tmEdit) txt.title = [tmLead, tbState, tmEdit].filter(Boolean).join(" · ");
-    if (tmLead) { txt.append(trEl("b", "tm-lead", tmLead)); if (tbState || tmEdit) txt.append(" · "); }
-    if (tbUp) txt.append(trEl("span", "up", tbState));
-    else if (tbState) txt.append(tbState);
-    if (tmEdit) txt.append((tbState ? " · " : "") + tmEdit);
-  }
-  // 記號排在這一句的最前面(切換器格內不放):看得見的這一邊連的是模擬還是哪一家交易所
-  const mny = has ? envMoney(TR.st) : null, tm = $("tr-tb-mode");
-  tm.hidden = !mny; tm.className = "mode " + (mny || "paper"); tm.textContent = envVenueText(mny, id);
+  trPaintAcctTrig();
   // 全頁級的「只能看」退場(規格 §6):啟動 / 暫停在雲端按得動之後,那一句就是假話。
   // 金額與連接交易所這一批還沒開,各自在自己的位置講(S4 / S5),不在這裡出一句整頁級的
   trPaintRoNote(null);
@@ -3901,6 +4271,7 @@ function trPaintHead() {
     b.addEventListener("click", () => trGoClick(b));
     act.appendChild(b);
   }
+  if (trPaintScopeBtn(b, state)) return;
   if (ro && stopped) {
     b.textContent = t({ fail: "plan.repay", ended: "plan.resumeWeb", self: "plan.resumeHostWeb" }[planStopKind()] || "plan.addCredit");
     b.disabled = false; b.hidden = false; b.title = ""; b.classList.remove("is-busy", "is-ro");
@@ -4014,8 +4385,11 @@ function trPaintNoAmt(key, vars) {
   const text = t(key, vars), word = t("po.nav"), at = text.toLowerCase().indexOf(word.toLowerCase());   // 句子裡的「策略組合」是連結(兩頁之間唯一的一條);不分大小寫才兩語都接
   // 備案 B:Z 時出口是動作列的「到策略組合」(trPaintGoCfg),原因行只留一句話。有金額、但這家都下不了(加密策略、改綁統一)講成「還沒有{venue}能下的策略金額」
   if (key === "tr.startOffNoAmt") {
-    const rr = trReport() || {}, a = (rr.config || {}).amounts || {}, any = Object.keys(a).some((k) => Number(a[k]) > 0);
-    line.append(trUnrouted(rr).length ? t("tr.startOffNoRoute") : any ? t("tr.startOffNoVenueAmt", { venue: trVenueLabel(trVenueId(), true) }) : t("tr.cfgNull"));   // 沒有金額、讀得到設定的那幾格由 trZGuide 換成缺哪一步;剩下的是設定讀不到
+    const rr = trReport() || {}, a = (rr.config || {}).amounts || {};
+    // 整機層(多帳戶,分類表 C):逐帳戶看,點名有金額卻下不了的那個帳戶的交易所(原本只看原本那個帳戶的那一欄與交易所)
+    const ls = trWholeLenses(rr, true), hit = ls ? ls.find((x) => Object.values((x.config || {}).amounts || {}).some((v) => Number(v) > 0)) : null;
+    const any = ls ? !!hit : Object.keys(a).some((k) => Number(a[k]) > 0), vid = hit ? trVenueIds(hit)[0] : trVenueId();
+    line.append(trUnrouted(rr).length ? t("tr.startOffNoRoute") : any ? t("tr.startOffNoVenueAmt", { venue: trVenueLabel(vid, true) }) : t("tr.cfgNull"));   // 沒有金額、讀得到設定的那幾格由 trZGuide 換成缺哪一步;剩下的是設定讀不到
   } else if (at < 0) line.append(text);
   else {
     const a = trEl("button", "btn-quiet tr-noamt-link", text.slice(at, at + word.length)); a.type = "button"; a.addEventListener("click", () => poOpen("cfg", true));
@@ -4048,7 +4422,7 @@ function trCfgGoKey(cfgBad) {
    雲端不做(連接框在雲端是兩段式、amounts 的 if_idle 要 api 放行,A1 未上) */
 function trCfgCxDraft() {
   const r = trReport();
-  return TR.env === "local" && !!r && r.amounts_if_idle === true && !Array.isArray(r.trade_accounts) && envHeadState(TR.st, Date.now()) === "noaccount" && trNoVenueYet(r);
+  return TR.env === "local" && !!r && r.amounts_if_idle === true && !trMulti(r) && envHeadState(TR.st, Date.now()) === "noaccount" && trNoVenueYet(r);
 }
 /* 「確認帳戶」的確認框(spec-account-confirm §2.2):主鈕「同一個帳戶」、次鈕「不同帳戶」(不用紅色:兩個都是正當答案、都不下單);
    預設焦點與 Esc 在取消(confirmBox 本來的行為)。送的是 book_account_confirm {venue, same},沒有任何祕密;
@@ -4188,9 +4562,11 @@ function trPaintVerdict(on) {
    花真錢的動作,人要在按下去的前一秒知道他在動哪一台)。本機不給這兩個參數,框逐位元組不變。 */
 function trCloudBox(o) {
   if (TR.env !== "cloud") return o;
-  const id = trVenueId(), money = envMoney(TR.st);
+  const id = trVenueId(), money = envMoney(TR.st), r = trReport();
+  // 整機層(多帳戶,分類表 C):框腳列每個會起來的帳戶的交易所,不只原本那個(trWhereTidy 收掉空段)
+  const ven = trMulti(r) && !r.__acct && trAcctList(r).length ? trWholeVenueText(r) : trVenueLabel(id, true);
   o.env = "cloud"; o.mark = envMoneyText(money) || null; o.markKind = money || null;
-  o.footWhere = trWhereTidy(t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText(money), venue: trVenueLabel(id, true) }));
+  o.footWhere = trWhereTidy(t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText(money), venue: ven }));
   return o;
 }
 /* 啟動還沒生效時按暫停:框最上面講清楚「排在啟動後面、最後停在暫停、中間若已下單部位會留著」。不寫「取消」——做不到。
@@ -4201,8 +4577,18 @@ function trStopAfterStartLead() {
   return row;
 }
 // 模擬帳戶沒有交易所、也沒有你手動開的單:暫停框用模擬那組(不講「交易所上的停損單」;spec retention-p1 §6.1)
-function trAskStop(opener) {
+/* acct(多帳戶,設計稽核 M1):帳戶範圍的暫停框——同一個框,標題「暫停「{name}」」、主鈕〔暫停這個帳戶〕、送帶 account 的 halt／close_all;
+   一般那句拆兩段(macct.stopLead＋macct.stopNamed,同網頁);模擬、self_ledger、凍結三種變體照現行。不寫「其他帳戶照常下單」(canon confirm-modal) */
+function trAskStop(opener, acct) {
   const r = trReport() || {}, freeze = trHaltFreeze(r), choice = (trIsPaper() ? "tr.stopChoicePaper" : r.self_ledger === true ? "tr.stopChoiceSelf" : "tr.stopChoice") + (freeze ? "Freeze" : "");
+  if (acct) {
+    const named = choice === "tr.stopChoice" ? [t("macct.stopLead"), t("macct.stopNamed", { name: acct.name })] : [t(choice), ...(freeze ? [t(choice + "2")] : [])];
+    const cl = TR.env === "cloud", go = (close) => { trackEvent("macct_pause", { close: close ? (cl ? "c_y" : "l_y") : (cl ? "c_n" : "l_n") }); trAcctDo(acct, close ? "close_all" : "halt", close ? { account: acct.id } : { account: acct.id, reason: "desktop ui" }); };
+    confirmBox(trCloudBox({ title: t("macct.pauseTitle", { name: acct.name }), mark: trIsPaper() ? t("tr.mode.paper") : null, opener,
+      lines: named.concat([t(trNoAmounts(r) ? "tr.closeAllWarn2Z" : "tr.closeAllWarn2")]), ok: t("macct.pause"), onOk: () => go(false),
+      alt: r.can_flatten === true ? { label: t("tr.stopFlat"), danger: true, onOk: () => go(true) } : null }));
+    return;
+  }
   const ct = TR.env === "local" && trCtpLive(r), ctRows = ct ? trCtpHeldText(r, ct) : "";
   if (trStartPending(TR.pending)) trackFeature("trade_stop_start");
   confirmBox(trCloudBox({
@@ -4211,15 +4597,22 @@ function trAskStop(opener) {
     // 重開沒停住(C):沒有啟動鈕,「之後按啟動下單」要先更新(audit S1)
     // 凍結時選句只講暫停期間不送單,「暫停並關閉部位」那句另起一行(<選句>2)
     // CTPro 模式(12-07 §2.6):暫停只停改檔、CTPro 照最後的口數守著,怎麼完全停,「暫停並關閉部位」會平掉的口數(照帳上那一欄)
-    lines: (ct ? [t("ctp.stop1"), t("ctp.stop2")].concat(ctRows ? [t("ctp.stop3", { rows: ctRows })] : []) : [t(choice), ...(freeze ? [t(choice + "2")] : [])])
+    lines: (ct ? [t("ctp.stop1"), t("ctp.stop2")].concat(ctRows ? [t("ctp.stop3", { rows: ctRows })] : []) : trStopAllLines(r, choice, freeze))
       .concat([trRestartUnconfirmed(r) ? t("tr.cloud.closeAllWarn2Unconfirmed") : t(trNoAmounts(r) ? "tr.closeAllWarn2Z" : "tr.closeAllWarn2")]),
     ok: t("tr.stopKeep"), onOk: () => trRun("halted", [(S) => trSend(S, "halt", { reason: "desktop ui" })], "halt"),
     // 沒有平倉層的 workspace 不給「看起來成功但沒平」的鈕(同雲端 can_flatten)
     alt: r.can_flatten === true ? { label: t("tr.stopFlat"), danger: true, onOk: () => trRun("halted", [(S) => trSend(S, "close_all", {})], "close_all") } : null,
   }));
 }
+/* 整機暫停框的選句。多帳戶(只平自己那組的機器,真錢):「暫停並關閉部位」講所有帳戶(canon confirm-modal › 暫停框(多帳戶主機);
+   同網頁 allSelf:pfAcctStopAllSelf＋pfAcctStopAllSelfFreeze2,凍結時第二句只在平得了倉時出) */
+function trStopAllLines(r, choice, freeze) {
+  if (trMulti(r) && choice.indexOf("tr.stopChoiceSelf") === 0) return [freeze ? t(choice) : t("macct.stopLead")].concat(!freeze || r.can_flatten === true ? [t("macct.stopAllSelf2")] : []);
+  return [t(choice), ...(freeze ? [t(choice + "2")] : [])];
+}
 // 中文句子裡夾英文名(Binance)前後要空一格;英文句子本來就有空格
-function trPadLatin(name) { return LANG === "zh" && /^[\x20-\x7e]+$/.test(name) ? " " + name + " " : name; }
+// 頭尾各自看:開頭是英文字就前面墊、結尾是英文字就後面墊(「永豐期貨、Binance」只墊後面;copy 第 13 條,設計稽核 r3 R2)
+function trPadLatin(name) { if (LANG !== "zh" || !name) return name; const s = String(name); return (/^[\x21-\x7e]/.test(s) ? " " : "") + s + (/[\x21-\x7e]$/.test(s) ? " " : ""); }
 // 英文名兩邊都墊了空格,但句子裡緊鄰全形標點那一側不該有(「，Binance 上」不是「， Binance 上」)
 function trTidyZh(s) { return LANG === "zh" ? s.replace(/([，。、：；「」（）]) | ([，。、：；「」（）])/g, "$1$2") : s; }
 /* Blave 的帳本基準寫了沒(回報裡的對帳快照 last_reconcile,lib/portfolio._write_reconcile_snapshot):
@@ -4269,6 +4662,7 @@ function trStartNotes(o) {
     items.push(t(o.awake && o.win ? "tr.means.1aWin" : "tr.means.1" + a), o.paper ? t("tr.means.2p" + a) : trTidyZh(t("tr.means.2" + a, { venue: o.venue })), t("tr.means.3"));
     // 台灣期貨券商(群益／統一)沒有券商端停損單型(lib/order_president place_stop_order 是 NotImplementedError):「建議掛上」那句在那裡是假的
     if (o.real) items.push(o.tw ? trTidyZh(t("tr.means.twStop", { venue: o.venue })) : t("tr.means.4"));
+    if (o.real && !o.tw && o.twMix) items.push(trTidyZh(t("tr.means.twStop", { venue: o.twMix })));   // 整機框混了台灣期貨券商:只點名那幾家沒有券商端停損單(設計稽核 r3 R2)
     if (o.pres) items.push(t("tr.means.presNight"));   // 台指期夜盤也會下單、電腦要一直開著
   }
   return { keep, note: o.cloud ? null : t("tr.stopLine"), details: details.concat([o.cloud ? { label: t("tr.det.cloud"), items } : { items }]) };
@@ -4298,15 +4692,21 @@ function trStartWaitOn(nowMs) { const w = TR.startUnread; return !!w && !!w.unti
 function trStartReadRefresh() {
   const w = TR.startUnread; if (!w) return;
   if (typeof delCtx === "undefined" || delCtx !== w.ctx) { TR.startUnread = null; return; }
-  const r = trReport() || {};
-  if (!trCatchPlan(r)) {
-    if (trStartKind(r) !== w.kind) { TR.startUnread = null; trAskStart(w.opener, true, false, w.pre, true); return; }   // 例如永豐回報到了、訊號還在算:換成那一態、重新計時
-    // 等訊號那一態:策略報錯進來(或恢復了)就原地換,沿用同一個 1 分鐘
-    if (w.kind === "sig" && trStartFailKey(trStartFail(r)) !== (w.fail || "")) { trAskStart(w.opener, true, false, w.pre, true, w.until ? { until: w.until, late: w.late } : null); return; }
-    if (w.until && !w.late && Date.now() >= w.until) trAskStart(w.opener, true, false, w.pre, true, { until: w.until, late: true });
-    return;
-  }
-  TR.startUnread = null; trAskStart(w.opener, true, false, w.pre, true);
+  const ac = w.acct || null;
+  // 帳戶範圍(M2):這一輪也在那個帳戶的視圖上判;帳戶不見了交給 trAskStart 收框
+  const next = trLensRun(ac, () => {
+    const r = trReport() || {};
+    if (!(ac ? trCatchPlan(r) : trCatchWhole(r))) {
+      if (trStartKind(r) !== w.kind) return [null];   // 例如永豐回報到了、訊號還在算:換成那一態、重新計時
+      // 等訊號那一態:策略報錯進來(或恢復了)就原地換,沿用同一個 1 分鐘
+      if (w.kind === "sig" && trStartFailKey(trStartFail(r)) !== (w.fail || "")) return [w.until ? { until: w.until, late: w.late } : null];
+      if (w.until && !w.late && Date.now() >= w.until) return [{ until: w.until, late: true }];
+      return null;
+    }
+    return [null];
+  }, () => [null]);
+  if (!next) return;
+  TR.startUnread = null; trAskStart(w.opener, true, false, w.pre, true, next[0], null, ac);
 }
 /* 啟動框「補齊部位」等訊號那一格:組合裡有金額的策略,最近一次執行是失敗(spec retention-p1-2026-12-04 §1)。
    失敗 = 最新那筆 strategy_failed 晚於 report.states[名].updated_at(live tick 成功才寫,事件列判已恢復同一欄);讀不到 updated_at 就只算開框之後的。
@@ -4364,24 +4764,35 @@ function trStartFailWhy(f) {
   return sp;
 }
 // wait = 等訊號那一輪的 { until, late }(重畫時沿用同一個 1 分鐘;不給 = 這一刻還在等就從頭算)
-function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
+// acct = { id, name }:帳戶範圍的啟動框(設計稽核 M2;canon confirm-modal › 多帳戶主機),整段跑在那個帳戶的視圖上(trLensRun),送 resume／resume_wait {accounts}
+function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
+  if (acct && !(trReport() && trReport().__acct === acct.id)) {
+    return trLensRun(acct, () => trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct), () => {
+      // 帳戶已經不在這台電腦上:框收掉,清單那一列講(不退成整機框)
+      if (typeof delCtx !== "undefined" && delCtx && delCtx.startBox) { delCtx.acted = true; delClose(false); }
+      TR.startUnread = null; TR.acctErr = { id: null, text: t(TR.env === "cloud" ? "macct.rej.goneC" : "macct.rej.gone") }; if (TR.sig) TR.sig.set = null; trPaint();   // 雲端視角不講這台電腦(程式稽核 r2 N5)
+    });
+  }
   // 第一次用真錢啟動統一策略(這台電腦):先多一道口數＋權益數的確認(renderer/president.js presFirstGate)
-  if (!presOk && typeof presFirstGate === "function") return presFirstGate(() => trAskStart(opener, true), opener);
+  if (!presOk && typeof presFirstGate === "function") return presFirstGate(() => trAskStart(opener, true, false, null, false, null, null, acct), opener);
   const r = trReport() || {}, canWait = r.can_wait_start === true, cloud = TR.env === "cloud";
+  const title0 = acct ? t("macct.startTitle", { name: acct.name }) : t("tr.start");
   if (!changed && !refresh) TR.startOpenAt = Date.now();   // 讀不到 updated_at 時,只算這之後的 strategy_failed(trStartFail)
   // 第二道:沒有策略設金額時啟動下單不送(鈕本來就停用)。按下時重算走到這裡(changed):舊的單不能留著,框換成原因句、主鈕停用,
   // 不無聲收框(稽核 0158 B4;canon confirm-modal ❌「沒講為什麼」)
   const zv0 = trZView(envHeadState(TR.st, Date.now()), r);
   if (zv0.off) {
-    if (changed) { const why = t(zv0.reason || "tr.startOffNoAmt");
+    // 帳戶範圍:列上的〔啟動這個帳戶〕沒有頁首那層停用,第一次開框也要講原因(不無聲)
+    if (changed || acct) { const why = t(zv0.reason || "tr.startOffNoAmt");
       if (delCtx && delCtx.startBox) delCtx.acted = true;
-      confirmBox(trCloudBox({ title: t("tr.start"), lines: [why], ok: t("tr.start"), okDisabled: true, okWhy: why, opener, stay: true, tail: t("tr.opt.catchChanged"), dblGuard: true, onOk: () => {},
+      confirmBox(trCloudBox({ title: title0, lines: [why], ok: acct ? t("macct.start") : t("tr.start"), okDisabled: true, okWhy: why, opener, stay: true, tail: changed ? t("tr.opt.catchChanged") : null, dblGuard: true, onOk: () => {},
         onCancel: () => { if (typeof spStartClosed === "function") spStartClosed(); } }));
       delCtx.startBox = true; }
     return;
   }
   // 解除連接後又連回來:先存金額再啟動(spec trade-header-simplify §3.1)。清過帳本、還沒啟動過也走那個框:對帳快照的帳本是解除前那份,補齊的單列不準
-  if ((trReroute(r) && !trRerouted(TR)) || trBookReset(r)) { trAskSaveStart(opener); return; }
+  // 帳戶範圍不走這條(它送整份舊形狀的 amounts):視圖的路由一律這家、整機的清帳本只在單帳戶(trBookReset)
+  if (!acct && ((trReroute(r) && !trRerouted(TR)) || trBookReset(r))) { trAskSaveStart(opener); return; }
   /* 順序照雲端:先送所選指令(resume_wait 的 gate 要先落地),對帳器沒在跑再叫它起來。
      **雲端不順帶送 restart_reconciler**:那份報告可能是一分鐘前的,照它判等於瞎猜;而主機重開後對帳器停著的情況,
      機器端的 resume / resume_wait 自己會把它起來(command_listener._start_after_restart_stop)。
@@ -4391,24 +4802,33 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
   /* 跟 feat/ctpro-e 合併的相容:那一側還有「shut(); go(…)」的呼叫點。框改成在 trSaveStart 裡等 ack、成功才收(§3.4),
      按下時不再先關框——shut 留成空函式,合併後那幾個呼叫點照新行為走,不 ReferenceError */
   const shut = () => {};
-  const go = (cmd, how) => { TR.startAt = Date.now(); return trSaveStart(TR, { sending: null, cmd, how, redraw: (x) => { if (delCtx) delCtx.acted = true; trAskStart(opener, true, false, pre, true, null, x.err); } }); };
+  const go = (cmd, how) => { TR.startAt = Date.now(); return trSaveStart(TR, { sending: null, cmd, how, acct: acct ? acct.id : null, redraw: (x) => { if (delCtx) delCtx.acted = true; trAskStart(opener, true, false, pre, true, null, x.err, acct); } }); };
   // real = 連的是真的交易所;沒連交易所(主機重開後停著、只有啟動鈕清得掉)兩個都不是:不掛記號、句子用不講「真實委託」的那一組
   const paper = trIsPaper(), real = envMoney(TR.st) === "real";
+  // 整機框(多帳戶,分類表 C):「{venue}上的部位」列每個會起來的帳戶的交易所;券商端沒有停損單那句只在每一家都是台灣期貨券商時講
+  const whole = !acct && trMulti(r) && !r.__acct && trWholeVenues(r).length > 0;
   const recomputing = trRecomputing(r), rkS = trRestartKind(r);
-  const notes = trStartNotes({ ctpro: !cloud && !!trCtpLive(r), awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
+  const notes = trStartNotes({ ctpro: !cloud && !!trCtpLive(r), awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : whole ? trPadLatin(trWholeVenueText(r, true)) : trPadLatin(trVenueLabel(trVenueId(), true)), tw: whole ? trWholeVenues(r).every(trTwBroker) : trTwBroker(trVenueId()),
+    twMix: whole && !trWholeVenues(r).every(trTwBroker) && trWholeVenues(r).some(trTwBroker) ? trPadLatin(trWholeVenueText(r, true, trTwBroker)) : "", pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
   // 兩個選項的機制說明收進〔細節〕,選項底下只講「現在會怎樣」(Wei 12-15 簡化稽核 #3);兩條提醒也收進去(#2)
   // CTPro 模式整句換(12-07 tr.opt.catchHow.ctpro:en 套不進「with {how}」;口數檔不是送到券商的單)
   const ctpS = !!trCtpLive(r) && TR.env === "local";
-  if (canWait) notes.details[notes.details.length - 1].items.unshift(ctpS ? t("ctp.catchDesc") : t("tr.opt.catchDesc", { how: trCatchHow(r) }),
+  /* 整機框(多帳戶)混了台灣期貨券商、其他帳戶的下單方式又不是市價:兩種下法分開講(設計稽核 r3 §3,macct.catchDescMix);每家結果相同照原句 */
+  const wv = whole ? trWholeVenues(r) : [], other = wv.find((v) => !trTwBroker(v)), mix = !!other && wv.some(trTwBroker) && trExecCurrent(r, other) !== "market";
+  const catchDesc = ctpS ? t("ctp.catchDesc") : mix ? trTidyZh(t("macct.catchDescMix", { tw: trPadLatin(trWholeVenueText(r, true, trTwBroker)), how: trCatchHow(r, other) }))
+    : t("tr.opt.catchDesc", { how: trCatchHow(r, whole && other ? other : trVenueId()) });
+  if (canWait) notes.details[notes.details.length - 1].items.unshift(catchDesc,
     t((ctpS ? "ctp." : "tr.opt.") + (r.can_wait_reduce === true ? "waitDesc" : "waitDescOld")));
   trStartKeepToDetails(notes);
   // 補齊會送出的單(post-connect-flow 第 8 列):口數或金額取自部位表的差額,最多三檔,其餘「等 N 檔」
   // 路由還空著(只成功一半之後、回報還沒帶回路由):trCatchPlan 把沒路由的成員當 0 算、列出平倉單——不列(頁首簡化複稽)
-  const plan0 = trUnrouted(r).length ? null : trCatchPlan(r), will = plan0 ? plan0.text : null;
+  const plan0 = trUnrouted(r).length ? null : acct ? trCatchPlan(r) : trCatchWhole(r), will = plan0 ? plan0.text : null;
   /* 預選補齊(spec 0158-catchup-intro §1.3):補齊可選、讀過帳而且部位資料不超過 10 分鐘、算得出至少一筆單、訊號不是 Blave 關著時的舊訊號。
      少一條就預選等新訊號。保護靠單攤在選項裡、主鈕寫明補齊、焦點停在取消(confirmBox 預設) */
-  const kind = trStartKind(r), read = trHasAccount(r) && !trPosUnknown(r), known = read && trBookFresh(r);
+  // 整機多帳戶:資料夠新要每個會起來的帳戶都夠新
+  const fr = acct ? null : trWholeEach(r, (x) => !!x && trBookFresh(x));
+  const kind = trStartKind(r), read = trHasAccount(r) && !trPosUnknown(r), known = read && (fr ? fr.length > 0 && fr.every(Boolean) : trBookFresh(r));
   // changed(按下時單變了,§1.5):預選不動錢的「等新訊號」,補齊照樣可選、選了要重新按一次(canon confirm-modal ❌「兩個都不選＋主鈕停用」;
   // 雙擊的第二下由 armMs／dblGuard 擋,稽核 0158 M1,同網頁)。pre 記的是第一次開框時的預選(埋點 trade_started.pre),重畫不改
   const preCatch = !changed && !refresh && !recomputing && known && !!plan0 && plan0.n > 0 && rkS !== "app";
@@ -4426,7 +4846,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
     const sp = trEl("span", "cf-wait");
     if (wt.late) {
       const rb = trEl("button", "btn-quiet", t("tr.opt.catchRetry")); rb.type = "button";
-      rb.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); trAskStart(opener, true, false, pre, true); });
+      rb.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); trAskStart(opener, true, false, pre, true, null, null, acct); });
       sp.append(late + (LANG === "zh" ? "" : " "), rb);
     } else { const sn = trEl("span", "spin16"); sn.setAttribute("aria-hidden", "true"); sp.append(sn, busy); }
     return sp;
@@ -4442,23 +4862,25 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
   // 開框時補齊因為部位未知停用(spec 0162 §6;feature_used 沒有 prop,拆兩個名字)。重畫不算
   if (!changed && !refresh && (kind === "lag" || kind === "err")) trackFeature(kind === "lag" ? "start_pos_lag" : "start_pos_err");
   const pre = pre0 || (preCatch ? "catch" : "wait");
-  const stranded = trWaitStranded(r);
+  const sw = acct ? null : trWholeEach(r, (x) => (x ? trWaitStranded(x) : 0)), stranded = sw ? sw.reduce((a, b) => a + (b || 0), 0) : trWaitStranded(r);
   // 照什麼、多少錢下單(設計 A6):跟自動下單 › 部位表底合計同一個格式(trPlanTotal),讀已存配置
-  const plan = trPlanLine(trStored()), dc = trDeferredCloseLine(r), dcl = dc ? [dc] : [];
+  const plan = trPlanLine(acct ? trStored() : trWholeAmounts(r)), dc = trDeferredCloseLine(r), dcl = dc ? [dc] : [];
   // 原地重畫(單變了、讀到帳、等訊號逾時、重新整理)不算取消:不讓 cfSupersede 叫舊框的 onCancel
   const redraw = () => { if ((changed || refresh) && delCtx && delCtx.startBox) delCtx.acted = true; };
   const onCancel = () => { if (typeof spStartClosed === "function") spStartClosed(); };
   /* 按下補齊那一刻用最新的回報再算一次(§1.5):變成重算中,或單跟框裡寫的不一樣,就不送、框留著換成新的單並講一句;
      比的是每筆的方向＋標的＋數量(trCatchSame),不比整句:台股股名晚到時同一份單的字會不同,比字會誤擋(同網頁)。修掉舊版「框開著時進入重算,按了框關掉、什麼都沒送」 */
+  // 帳戶範圍:重算也在那個帳戶的視圖上(帳戶不見了算變了,交給 trAskStart 收框);送出在視圖外面
   const catchUp = (mode) => {
-    const r2 = trReport() || {}, p2 = trCatchPlan(r2);
-    if (trRecomputing(r2) || !p2 || !trCatchSame(p2, plan0)) { trackFeature("start_catch_chg"); trAskStart(opener, true, true, pre); return; }
+    const moved = trLensRun(acct, () => { const r2 = trReport() || {}, p2 = acct ? trCatchPlan(r2) : trCatchWhole(r2); return trRecomputing(r2) || !p2 || !trCatchSame(p2, plan0); }, () => true);
+    if (moved) { trackFeature("start_catch_chg"); trAskStart(opener, true, true, pre, undefined, undefined, undefined, acct); return; }
     go("resume", "start:" + mode + ":" + (mode === "single" ? "catch" : pre));   // 舊機只有一顆鈕:它的預設就是補齊
   };
   redraw();
+  const also = acct ? null : trAlsoResumes(r);   // 整機框「也會恢復」:選項下面那一塊(帳戶範圍不出)
   // 每支策略都空手、沒有要補的單也照出兩個選項,補齊那項寫「現在沒有要補的單」(Wei 12-16 裁示,頁首 spec 第 14 條)
   confirmBox(trCloudBox(Object.assign({
-    title: t("tr.start"), mark: paper ? t("tr.mode.paper") : real ? t("tr.mode.real") : null, markKind: real ? "real" : "paper", opener, onCancel,
+    title: title0, mark: paper ? t("tr.mode.paper") : real ? t("tr.mode.real") : null, markKind: real ? "real" : "paper", opener, onCancel, extra: also,
     lead: trBothReal(), stay: true, tail: changed ? t("tr.opt.catchChanged") : null, armMs: changed || refresh ? TR_CHANGED_ARM_MS : 0, dblGuard: true,
     keep: notes.keep, details: notes.details, note: notes.note,   // 本機:一行＋點開的小卡;雲端:細節一律收合(展開時整框在 1366 寬就出捲軸,設計稽核 desktop-10-08 #3)
   }, canWait ? {
@@ -4471,14 +4893,15 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
       { id: "catch", title: t("tr.opt.catch"), checked: preCatch,
         // 讀過帳就照列單(資料舊也列,同網頁):手動選補齊時送出的就是畫面上這幾筆(稽核 0158 M2);資料新不新只管預選
         // 選項底下一句「現在會怎樣」:要下的單照列(最多三筆,其餘「和另外 N 檔」;真錢底線),沒有要補的單講沒有
-        desc: plan0 && plan0.n > 0 ? t("tr.opt.catchNow", { orders: plan0.bare }) : t("tr.opt.catchNoneNow"),
-        list: null, warn: rkS === "app" ? t("tr.opt.catchStale") : null,
+        // 整機多帳戶:每筆帶帳戶名一列一筆(trCatchRowsNode),說明那句不再重複
+        desc: plan0 && plan0.n > 0 ? (plan0.who ? null : t("tr.opt.catchNow", { orders: plan0.bare })) : t("tr.opt.catchNoneNow"),
+        list: plan0 && plan0.n > 0 && plan0.who ? trCatchRowsNode(plan0) : null, warn: rkS === "app" ? t("tr.opt.catchStale") : null,
         disabled: catchOff, why: catchWhy, ok: t("tr.startCatchUp"), onOk: () => catchUp("catch") },
       // 機器的 lib 等新訊號時放行減倉(報告 can_wait_reduce)才講「只減不加」;沒有這個旗標的機器照舊句(spec retention-p1 §2.2)
       { id: "wait", title: t("tr.opt.wait"), checked: !preCatch, desc: t("tr.opt.waitNow"), warn: stranded ? t("tr.opt.waitStranded", { n: stranded }) : null,
         ok: t("tr.startWait"), onOk: () => { go("resume_wait", "start:wait:" + pre); } },
     ],
-    ok: t("tr.start"),
+    ok: acct ? t("macct.start") : t("tr.start"),
   } : {
     // 機器端只有一種啟動方式(舊 lib,沒有 can_wait_start):沒有東西可選,照舊一顆主鈕;按下時一樣重算
     lines: plan.concat(rkS === "machine" ? [t("tr.cloud.restartStartLine")] : rkS === "app" ? [t("tr.restartStartLineLocal")] : []).concat(dcl)
@@ -4487,7 +4910,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
   })));
   delCtx.startBox = true;
   if (err) { const p = trEl("p", "cf-block cf-err", err); p.setAttribute("role", "alert"); $("del-body").appendChild(p); }   // 框裡送出的指令失敗:寫在框底,框留著
-  TR.startUnread = !plan0 ? { ctx: delCtx, opener, pre, kind, until: wt ? wt.until : 0, late: !!(wt && wt.late), fail: trStartFailKey(sigFail) } : null;
+  TR.startUnread = !plan0 ? { ctx: delCtx, opener, pre, kind, until: wt ? wt.until : 0, late: !!(wt && wt.late), fail: trStartFailKey(sigFail), acct: acct || null } : null;
   // 等訊號:這一輪起 2 秒讀一次;雲端另開爆發窗,主行程才會真的去重抓(它自己有 5 秒地板)
   if (wt && !wt.late) { if (cloud) ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_START_WAIT_MS, TR_START_WAIT_MS); trPollSoon(TR_START_POLL_MS); }
 }
@@ -4578,7 +5001,7 @@ async function trSaveStart(S, o) {
   S.saveStartOn = true;
   const ctx = delCtx, open = () => !!ctx && delCtx === ctx && !$("del-scrim").hidden, cloud = S.env === "cloud";
   if (ctx) ctx.acted = true;   // 等待中按〔關閉〕不算取消(不叫 spStartClosed):啟動已經在路上
-  S.pending = { want: "running", cmd: o.cmd, at: Date.now(), until: Date.now() + (cloud ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS) };
+  S.pending = { want: "running", cmd: o.cmd, acct: o.acct || null, at: Date.now(), until: Date.now() + (cloud ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS) };
   if (open() && S.pending) { $("del-body").querySelectorAll("input, button, select").forEach((x) => { x.disabled = true; }); $("del-cancel").textContent = t("set.close"); $("del-ok").textContent = t("tr.starting"); delOkBusy(true); }
   const mine = S.pending; trAlert("", null, S); trPaint();
   const run = (async () => {
@@ -4590,8 +5013,10 @@ async function trSaveStart(S, o) {
         if (res && res.ok) { S.rerouted = { at: Date.now() }; if (S.sig) S.sig.cfg = null; half = true; } else fail = trSendError(res, "save", S.env);
       }
       if (!fail && S.pending === mine) {
-        res = cloud ? await trSend(S, o.cmd, {}) : await trSend(S, o.cmd, {}, o.how);
-        if (!cloud && res && res.ok && !trHeldVenue(res) && S.pending === mine && !trRecRunning(S.st)) res = await trSend(S, "restart_reconciler", {});
+        // 帳戶範圍(M2):resume／resume_wait {accounts:[id]};機器只清這個帳戶的暫停、踢一輪,起不了沒在跑的那支——它沒在跑才補整機 restart_reconciler(只起沒在跑的,在跑的不動)
+        const args = o.acct ? { accounts: [o.acct] } : {};
+        res = cloud ? await trSend(S, o.cmd, args) : await trSend(S, o.cmd, args, o.how);
+        if (!cloud && res && res.ok && !trHeldVenue(res) && !trHeldAccts(res) && S.pending === mine && !(o.acct ? trRecRunningAcct(S.st, o.acct) : trRecAll(S.st))) res = await trSend(S, "restart_reconciler", trRestartArgs(S.st, o.acct));   // 多帳戶:有一支沒在跑就補(trRecAll);帳戶範圍只起那一支
       }
     } finally { S.saveStartOn = false; }
     return { res, fail, half };
@@ -4604,12 +5029,12 @@ async function trSaveStart(S, o) {
      交給頁首照「啟動中…」繼續等(pending 留著,收斂或逾時由 trPendingCheck 收),原因那一段寫還不確定 */
   const unsure = () => {
     mine.unknown = true; if (open()) delClose(false);
-    if (trExecState(S.st) !== "running") trAlert(t("tr.startUnsure"), "running", S);
+    if (trPendState(S.st, mine) !== "running") trAlert(t("tr.startUnsure"), "running", S);
   };
   if (out === LATE) { if (S.pending === mine) unsure(); else if (open()) delClose(false); trPaint(); return; }   // pending 已被逾時清掉:框也收掉,不停在轉圈
   const { res, half } = out; let fail = out.fail;
   if (S.pending !== mine) { if (open()) delClose(false); trPaint(); return; }   // 被暫停蓋掉了:結果不歸這裡講
-  const held = !fail && trHeldVenue(res);
+  const held = !fail && (trHeldVenue(res) || (trHeldAccts(res) || [])[0]);
   if (held) { S.pending = null; delete S.reqIds[o.cmd]; }
   else if (!fail && res && res.ok) {
     mine.acked = true; mine.ackedAt = Date.now();
@@ -4625,8 +5050,40 @@ async function trSaveStart(S, o) {
   if (fail && open()) o.redraw({ err: fail });
   else if (fail) { trAlert(fail, "running", S); trAlertCode(S, res); }
   else if (open()) delClose(false);
+  /* 多帳戶整機啟動只起來一部分(「reconciler restarted; held: <id> <CODE>」,稽核 desktop-ma-r2 R-P3-b):照成功收(其他帳戶已經在下單),
+     沒起來的帳戶各一句寫在頁首原因那一段;不寫的話框收掉就像全部都啟動了 */
+  const part = !fail && trHeldPartial(res);
+  if (part) { trAlert(trHeldPartialText(S.st && S.st.report, part), null, S); S.heldPart = true; }
   trPaint(); trPollSoon(800);
-  if (held && S.pending === null) srSay(t("tr.acct.reason", { v: trVenueLabel(held, true) }));
+  if (held && S.pending === null) srSay(t("tr.acct.reason", { v: trVenueLabel(trAcctVenue(held), true) }));
+}
+/* 補起對帳器的參數:帳戶範圍、而且 daemon 說它收 {account}(daemon.restart_account)→ 只起那一支,其他沒在跑的帳戶不動;
+   舊 daemon 沒這欄照整機 {}(它只起沒在跑的,在跑的不動) */
+function trRestartArgs(st, acct) { const d = st && st.report && st.report.daemon; return acct && d && d.restart_account === true ? { account: acct } : {}; }
+/* pending 收斂看的狀態:整機看 trExecState;帳戶範圍(啟動這個帳戶)看那個帳戶——整台本來就有別的帳戶在跑,看整機會立刻當成已啟動。
+   那個帳戶在運作中 = "running"、已自動暫停 = "auto",其他照帳戶狀態詞 */
+function trPendState(st, p) {
+  if (!p || !p.acct) return trExecState(st);
+  const r = st && st.report, a = r ? trAcctList(r).find((x) => x.id === p.acct) : null, s = a ? trAcctStateHere(r, a) : null;
+  return s === "run" ? "running" : s;
+}
+/* 帳戶範圍的啟動被帳本確認擋下(機器 _resume_accounts:「held: <id>[,<id>] await book_account_confirm」;整機那種是 trHeldVenue 的 awaits):回 [id] 或 null */
+function trHeldAccts(res) {
+  const m = res && res.ok && typeof res.result === "string" ? /^held: ([a-z0-9_,]{2,200}) await book_account_confirm$/.exec(res.result) : null;
+  const ids = m ? m[1].split(",") : [];
+  return ids.length && ids.every((x) => TR_ACCT_ID_RE.test(x)) ? ids : null;
+}
+// 這個帳戶的對帳器在跑(daemon.reconcilers[id].running);沒有 reconcilers(舊 daemon)照整機
+function trRecRunningAcct(st, id) {
+  const m = st && st.report && st.report.daemon && st.report.daemon.reconcilers;
+  if (!m || typeof m !== "object" || Array.isArray(m)) return trRecAll(st);
+  return !!st.alive && !!m[id] && m[id].running === true;
+}
+// 沒起來的帳戶各一句(最多三個帳戶,其餘併成「還有 n 個」);名字用清單上的(沒有就交易所名)
+function trHeldPartialText(r, part) {
+  const lines = part.slice(0, 3).map((x) => t(trHeldCodeKey(x.code), { name: trAcctName(r, x.id, (v) => trVenueLabel(v, true)) }));
+  if (part.length > 3) lines.push(t("macct.heldMore", { n: part.length - 3 }));
+  return lines.join(LANG === "zh" ? "" : " ");
 }
 
 /* 休市時按的全部平倉延到開盤、還沒執行(回報 deferred_close,lib/portfolio.defer_paper_tw_close):啟動下單(補齊、等新訊號都是)
@@ -4700,6 +5157,7 @@ function trCatchPlan(r) {
   });
   out.push(...later);
   if (!out.length) return notYet ? null : { text: null, n: 0, key: "", items: [] };
+  const rows = out.map((o) => Object.assign({}, o)), shut = anyTw && twShut;
   // bare = 不帶「會」的那一串(啟動框選項底下「現在買進 …」那一句用,簡化稽核 #3)
   // en 每筆句首大寫、逗號串(「Now: Buy SOL 500 USDT, Sell ETH 300 USDT」,設計複看 §4)
   const bareArr = out.map((o) => { const x = t("tr.opt.catchWillMore", o); return LANG === "zh" ? x : x.charAt(0).toUpperCase() + x.slice(1); }), more = out.length > 3 ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchMore", { n: out.length - 3 }) : "";
@@ -4709,7 +5167,82 @@ function trCatchPlan(r) {
   out.forEach((o, i) => { out[i] = t(i ? "tr.opt.catchWillMore" : ct ? "ctp.catchWill" : "tr.opt.catchWill", o); });
   // 模擬盤休市不收台股的單(lib/order_paper._check_session),對帳器留到開盤:「現在就下單」對台股那幾筆不成立。zh 句號後不墊空格(設計稽核 0158 S2)
   const closed = anyTw && twShut ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchTwClosed") : "";
-  return { key: keys.sort().join("|"), items, bare: bare + closed, text: out.slice(0, 3).join(LANG === "zh" ? "、" : "; ") + (out.length > 3 ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchMore", { n: out.length - 3 }) : "") + (LANG === "zh" ? "。" : ".") + closed, n: out.length };
+  return { key: keys.sort().join("|"), items, rows, shut, bare: bare + closed, text: out.slice(0, 3).join(LANG === "zh" ? "、" : "; ") + (out.length > 3 ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchMore", { n: out.length - 3 }) : "") + (LANG === "zh" ? "。" : ".") + closed, n: out.length };
+}
+/* 帳戶範圍的啟動框(設計稽核 M2):整個 trAskStart 跑在那個帳戶的視圖上(trAcctLens)——計畫句、補齊單、按下時重算、等新訊號都只算這個帳戶。
+   同步那一段把 TR.st.report 換成視圖、跑完換回(重畫、〔重新整理〕、按下時重算都再進來一次);送出不在這裡面。
+   acct = { id, name } | null(null = 整機,照原樣跑)。帳戶不在清單了 → gone() */
+function trLensRun(acct, fn, gone) {
+  if (!acct) return fn();
+  const st0 = TR.st, r0 = st0 && st0.report;
+  if (r0 && r0.__acct === acct.id) return fn();
+  const lens = r0 ? trAcctLens(r0, acct.id) : null;
+  if (!lens || lens === r0) return gone ? gone() : undefined;
+  TR.st = Object.assign({}, st0, { report: lens });
+  try { return fn(); } finally { if (TR.st && TR.st.report === lens) TR.st = st0; }
+}
+/* 整機啟動框的補齊單(多帳戶;= 網頁 pfCatchAllAccts):整機啟動會起來的每個帳戶(trWholeStartIn)各算一份,每筆帶帳戶名;
+   有一個帳戶列不出(讀不到帳、訊號還沒算出來)整份就是不知道(null),不悄悄少列一個帳戶。items 的 k 前面接帳戶 id(按下時重算逐帳戶比)。
+   who 的 rows 給 trCatchRowsNode 畫。單帳戶、清單還沒帶 → trCatchPlan 原樣 */
+function trCatchWhole(r) {
+  const ta = r && r.trade_accounts;
+  if (!trMulti(r)) return trCatchPlan(r);
+  if (!Array.isArray(ta) || !ta.length) return null;   // 多帳戶但清單還沒帶:列不出每個帳戶的單 = 不知道(只列原本那個帳戶會少列,resume 卻是整機)
+  const lab = (v) => trVenueLabel(v, true);
+  let rows = [], items = [], unread = false, shut = false;
+  trAcctList(r, lab).filter(trWholeStartIn).forEach((a) => {
+    const p = trLensRun({ id: a.id, name: a.name }, () => trCatchPlan(trReport()), () => null);
+    if (!p) { unread = true; return; }
+    rows = rows.concat((p.rows || []).map((o) => Object.assign({ who: a.name }, o)));
+    p.items.forEach((it) => items.push(Object.assign({}, it, { k: a.id + ":" + it.k })));
+    shut = shut || !!p.shut;
+  });
+  if (unread) return null;
+  if (!rows.length) return { text: null, n: 0, key: "", items: [], rows: [] };
+  const line = (o) => { const x = t("tr.opt.catchWillMore", o); return LANG === "zh" ? x : x.charAt(0).toUpperCase() + x.slice(1); };
+  const more = rows.length > 3 ? t("tr.opt.catchMore", { n: rows.length - 3 }) : null, closed = shut ? t("tr.opt.catchTwClosed") : null, sp = LANG === "zh" ? "" : " ";
+  const text = rows.slice(0, 3).map((o) => o.who + " " + line(o)).join(LANG === "zh" ? "、" : "; ") + (more ? sp + more : "");
+  return { key: items.map((x) => x.k + " " + x.q).sort().join("|"), items, n: rows.length, who: true, rows: rows.slice(0, 3).map((o) => ({ who: o.who, text: line(o) })), more, closed,
+    bare: text + (closed ? sp + closed : ""), text: text + (LANG === "zh" ? "。" : ".") + (closed ? sp + closed : "") };
+}
+/* 整機啟動框(多帳戶)逐帳戶跑同一支(在各自的視圖上;= 網頁 pfWholeStartAccts):回每個會起來的帳戶的結果陣列;單帳戶、清單還沒帶回 null(呼叫端照整機) */
+function trWholeEach(r, fn) {
+  const ta = r && r.trade_accounts;
+  if (!trMulti(r) || !Array.isArray(ta) || !ta.length) return null;
+  return trAcctList(r, (v) => trVenueLabel(v, true)).filter(trWholeStartIn).map((a) => trLensRun({ id: a.id, name: a.name }, () => fn(trReport()), () => null));
+}
+// 整機計畫句的金額(多帳戶:會起來的帳戶各自那一欄加總,= 網頁 pfAcctAmountsOf(pfWholeStartAccts()));單帳戶照 trStored
+function trWholeAmounts(r) {
+  const cols = trWholeEach(r, (x) => Object.assign({}, ((x || {}).config || {}).amounts || {}));
+  if (!cols) return trStored();
+  const out = {}; cols.forEach((c) => Object.keys(c || {}).forEach((n) => { out[n] = (out[n] || 0) + (Number(c[n]) || 0); }));
+  return out;
+}
+// 補齊單一筆一列、前面帳戶名固定寬(canon confirm-modal › 多帳戶主機;= 網頁 pfCatchRowsNode)
+function trCatchRowsNode(w) {
+  const box = trEl("span", "cf-opt-l cf-ords");
+  w.rows.forEach((x) => { const line = trEl("span", "cf-ord"), who = trEl("span", "who", x.who); who.title = x.who; line.append(who, trEl("span", "t", x.text)); box.appendChild(line); });
+  if (w.more) box.appendChild(trEl("span", "cf-ord more", w.more));
+  if (w.closed) box.appendChild(trEl("span", "cf-ord", w.closed));
+  return box;
+}
+/* 整機啟動框「也會恢復」(canon confirm-modal › 多帳戶主機;= 網頁 pfAlsoResumes):會被整機啟動一起解掉的自動暫停帳戶(trAcctWholeLifts)一列一個,
+   帳戶名＋原因短句(下單程式反覆卡住用事件列那句,其他自動暫停寫「已自動暫停」)。沒有就 null */
+const TR_ACCT_AUTO_SRC = ["reconciler", "portfolio", "hang_watch"];   // = 網頁 PF_ACCT_AUTO_SRC
+function trAlsoResumes(r) {
+  if (!trMulti(r)) return null;
+  const rows = trAcctList(r, (v) => trVenueLabel(v, true)).filter(trAcctWholeLifts);
+  if (!rows.length) return null;
+  const box = trEl("div", "acct-also"), ul = trEl("ul", "acct-also-rows");
+  box.appendChild(trEl("span", "gl", t("macct.also")));
+  rows.forEach((a) => {
+    const li = trEl("li", ""), nm = trEl("span", "nm", a.name), src = (a.halt || {}).source; nm.title = a.name; li.appendChild(nm);
+    const why = src === "hang_watch" ? t("tr.ov.evHaltHangNote") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "";
+    if (why) li.appendChild(trEl("span", "why", why));
+    ul.appendChild(li);
+  });
+  box.appendChild(ul);
+  return box;
 }
 /* 按下時的單跟框裡寫的算不算同一份(spec §1.5;稽核 0158 B3):同一組「方向＋標的」,而且每筆的數量照畫面上的精度(口數、股數、金額取整)完全相同。
    只放過捨入雜訊(1,200.3 與 1,199.8 都寫 1,200);畫面上的數字只要不同就算變了——真錢的確認不能讓用戶同意 X、送出 X×1.04。
@@ -4795,7 +5328,8 @@ function trPaint() {
   // 落點一律總覽(同網頁):金額在策略組合頁設,部位分頁只列帳戶持倉;手動選過就不再蓋台
   if (!TR.landed || !TR.tab) { trSetTab("over"); return; }
   TR_TABS.forEach((k) => { $("tr-" + k).hidden = k !== TR.tab; });
-  trPaintTab();
+  const sc = trScopeTabAcct();
+  if (sc) trLensRun(sc, trPaintTab, trPaintTab); else trPaintTab();
 }
 /* 「等主機」那兩行(spec v2 §5 定稿、waiting-states §3 沿用):第 1 行是已經完成的事,
    第 2 行是 16/2 圓環 spinner + 在等誰 / 多久 / 會自己好 / 不用做事。done = 第 1 行那句的 key */
@@ -4888,10 +5422,10 @@ function poPaintCfg() {
   const names = trNames(), stored = trBase(), states = poCfgStates(r);
   // 灰字的時間戳滿 24 小時才帶日期:dead 時快照凍住、app 一直開著,沒有別的資料會變——每一筆失敗的時間戳本身進簽章,跨過那一刻才會重畫
   const now = Date.now(), stamps = (Array.isArray(r.order_errors) ? r.order_errors : []).map((e) => e && typeof e === "object" ? trErrStamp(e.last_at || e.ts, now) : null);
-  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trEquity(), trUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), !!TR.sent, !!TR.notApplied, !!(TR.st && TR.st.alive),
+  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trPoEquity(), trPoUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
-    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trVenueId(), r.config, trCfgCxDraft(), TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
+    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trPoVenue(), r.config, trCfgCxDraft(), trPoAcct(r), TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
   if (!trShould("cfg", box, data)) return;
   const refocus = trPosFocusOf(box);
   box.textContent = "";
@@ -5063,8 +5597,8 @@ function trFxView() {
 }
 /* 金額表、部位表底與啟動框共用的分區合計與淨值倍數(分母是畫面上那一份淨值);acctZone 只給區的排序用。
    go(選填)= trOrderAmounts 的結果:合計的段只加會下單的列;小計(zones)與淨值倍數照舊吃 amounts 全部列 */
-function trZoneSum(amounts, eq, money, go) {
-  const fv = trFxView(), vid = trVenueId(), acct = trUnit(), mf = money || trRowMoney, mo = {};
+function trZoneSum(amounts, eq, money, go, at) {   // at = { vid, unit }:金額表給策略組合看的那個帳戶(分類表 B);沒給 = 這一刻的帳戶(啟動框在帳戶視圖裡、部位表底)
+  const fv = trFxView(), vid = at ? at.vid : trVenueId(), acct = at ? at.unit : trUnit(), mf = money || trRowMoney, mo = {};
   const mult = trEquityMult(amounts, trZoneOf, mf, vid, acct, eq, fv.fx, trPaperTwOk(), mo);
   /* 倍數那一段的字:綁了交易所但淨值還沒讀到、或分子要換匯而匯率缺,寫「淨值 —」(不寫 0.00×);
      沒綁、或這個帳戶不交易這些列,整段不出 */
@@ -5235,17 +5769,17 @@ function trAmountTable(names, stored, states) {
      拿舊報告當底會蓋掉別處剛改的)、存完要等主機回報才對得上(.pend 記號)、送出走 trSend(單飛 + request_id 沿用)。 */
   // 讀不到金額設定:兩個視角都擋(本機的回報也是 build_report(),amounts 一樣是整份覆蓋)
   const cfgBad = trCfgUnread(trReport());
-  const stale = cloud && (!(TR.st && TR.st.alive) || cfgBad), sentOn = cloud && !!TR.sent;
+  const stale = cloud && (!(TR.st && TR.st.alive) || cfgBad), sentOn = cloud && trSentHere();
   const hidden = cloud ? trHidden(names, stored, trListNames()) : [];
   const gates = ((trReport() || {}).last_reconcile || {}).gates || {};
   const grpCells = {};   // 區標題列的小計格(打字時跟著合計重畫)
   const paintTotal = () => {
     // 雲端:合計跟確認框同一個口徑——表上沒列出、但照原樣帶著送的那幾支也算進去(稽核 L3)
     // 淨值快照:確認框用這裡顯示的那一個(不再自己讀一次),同一組金額兩處的倍數才會一樣(0.0.3 實機 989.95x / 988.37x)
-    const eq = trEquity();
+    const eq = trPoEquity();
     const am = cloud ? trSendAmounts("cloud", names, stored, TR.edits, trListNames()) : trCurrentAmounts(names, stored, TR.edits);
     // 合計只加會下單的列(spec display-ccy §4.4):打字時從輸入事件進來、不在 trAmountTable 的包裝裡,自己照存檔後的路由算
-    const zt = trZoneSum(am, eq, null, trAsSaved(() => trOrderAmounts(am)));
+    const zt = trZoneSum(am, eq, null, trAsSaved(() => trOrderAmounts(am)), { vid: trPoVenue(), unit: trPoUnit() });
     // 區標題(§9.4):小計只在錢的區有兩列以上時出(一列就等於那一列);口數區不加口數、未定區沒有幣別,都不出
     // 模擬帳戶台股的可用額度(spec paper-tw-cash-short §2):多區時在 TWD 區標題列,只有 TWD 一區時在合計列
     const pc = trPaperCapOf(am);
@@ -5281,7 +5815,7 @@ function trAmountTable(names, stored, states) {
     // 雲端存完、還沒對上、而且沒再改:只有一句等回報的話,沒有鈕(不出「已儲存 ✓」:這台電腦沒有套用任何東西)
     if (sentOn && !dirty && TR.save !== "failed") { bar.appendChild(trEl("span", "txt", t("tr.cloud.pendAmounts"))); return; }
     // 等了 30 秒主機還沒套用剛存的那份:畫面已改顯示主機上的值,這一格講清楚(套用後自動收掉)
-    if (cloud && TR.notApplied && !dirty && TR.save !== "failed") { bar.appendChild(trEl("span", "txt", t("tr.cloud.notApplied"))); return; }
+    if (cloud && trNotAppliedHere() && !dirty && TR.save !== "failed") { bar.appendChild(trEl("span", "txt", t("tr.cloud.notApplied"))); return; }
     // 存好了、還沒在下單(post-connect-flow 第 4 列):儲存列的位置換成「還沒開始下單／下單已暫停 ·〔到自動下單啟動〕」
     // 過場中(剛按了啟動／暫停)、要確認帳戶、金鑰被拒:自動下單頁的出口不是「啟動下單」,不畫(稽核 audit-post-connect-b)
     const goKey = !dirty && !routeDirty ? trCfgGoKey(cfgBad) : null;
@@ -5336,7 +5870,7 @@ function trAmountTable(names, stored, states) {
   const scroll = trEl("div", "pf-scroll"), tbl = trEl("table", "pf-tbl zoned");
   /* 依計價分區(units spec §9):一區一個 tbody,區標題寫單位;只有一區時不畫區標題,單位回欄頭 */
   const zoneOf = {}; names.forEach((n) => { zoneOf[n] = trZoneOf(n); });
-  const zoneKeys = Object.keys(zoneOf).map((n) => zoneOf[n]), zones = trZoneOrder(zoneKeys, trVenueId(), trMultZone(trVenueId(), trUnit(), zoneKeys));
+  const zoneKeys = Object.keys(zoneOf).map((n) => zoneOf[n]), zones = trZoneOrder(zoneKeys, trPoVenue(), trMultZone(trPoVenue(), trPoUnit(), zoneKeys));
   // 整表都是未定區:欄頭寫「幣別未定」、停上去講原因(單位回欄頭的規則照舊,只是未定區也要有字)
   const oneUnknown = zones.length === 1 && zones[0] === TR_ZONE_UNKNOWN;
   const oneUnit = oneUnknown ? t("tr.grpUnknown") : zones.length === 1 ? trZoneUnit(zones[0]) : null;
@@ -5445,7 +5979,7 @@ function trAmountTable(names, stored, states) {
       if (gate != null && !txf) {   // 口數列不掛(同網頁:門檻是錢,這一格是口)
         gateRow = document.createElement("tr");
         const ntd = trEl("td", "note"); ntd.colSpan = 4;
-        ntd.appendChild(trEl("span", "pf-note", t("tr.gateHint", { m: trFmt(gate), c: trUnit() || "" }).replace(/ {2,}/g, " ").replace(/ (?=，)/g, "")));
+        ntd.appendChild(trEl("span", "pf-note", t("tr.gateHint", { m: trFmt(gate), c: trPoUnit() || "" }).replace(/ {2,}/g, " ").replace(/ (?=，)/g, "")));
         gateRow.appendChild(ntd);
       }
       const repaint = () => {
@@ -5594,7 +6128,7 @@ function trPaperAvailEl() {
   } };
 }
 /* 模擬交易下不了的台幣標的(台股,機器的 lib 太舊時;台指期照機器支援):金額不能往上加——配置分頁的輸入格與套用金額走同一道(trCfOpen) */
-function trPaperTw(n) { const x = TR.list.find((y) => y.name === n); return trVenueId() === PAPER && !!x && x.twd === true && !trTxfSpec(x.symbol) && !trPaperTwOk(); }
+function trPaperTw(n) { const x = TR.list.find((y) => y.name === n); return trPoVenue() === PAPER && !!x && x.twd === true && !trTxfSpec(x.symbol) && !trPaperTwOk(); }
 /* 「{舊合約}平倉」:這支換了合約、舊合約上別的策略加起來取整是 0(沒人撐了)、而且帳上那個合約真的還有部位才標;其他策略還撐著就只是減倉,不標 */
 function trCtCloseTag(n, sending, stored) {
   const from = trCtStored(n), r = trReport() || {};
@@ -6149,11 +6683,28 @@ function trCfOpen(o) {
       // 自動儲存沒有框:送出到 ack 之間用戶還能打字。記下送出那一刻的草稿,回來時變了就不清(spec connect-autosave §2-6「存後改表」)
       const draftAt = () => JSON.stringify([S.edits, S.raw || null, S.picked ? [...S.picked].sort() : null, S.ct.edits]), sentDraft = opt.auto ? draftAt() : null;
       // 「存之前的值」在送出前記(ack 回來時手上的回報可能已經是第一步的中間值);分兩步時第一步的值也算「還沒套用完」(同網頁稽核 r5 P1-A)
-      const before = [trSentBeforeOf(S)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
+      /* 多帳戶(這台電腦與雲端視角):送那個帳戶的那一欄,機器自己推 amounts／exchanges。參數只有 {allocations}(api 電腦版通道 keys 要剛好是它):
+         換合約不跟 allocations 一起送,有待換的先擋;自動儲存的 if_idle 也帶不上,多帳戶不自動存(機器什麼都沒寫,草稿留著,同 RECONCILER_ALIVE 那條) */
+      const poA = S.view === "po" && typeof trPoAcct === "function" ? trWith(S, () => trPoAcct(trReport())) : null;
+      // 多帳戶卻不知道存哪個帳戶(策略頁那兩條本該先帶去策略組合,spAmt／spRoute;漏進來的走這裡):舊形狀 amounts 一律不送(= 網頁 pfAcctArgs)
+      if (!poA && trWith(S, () => trMulti(trReport()))) { S.save = opt.auto ? null : "failed"; S.saveErr = opt.auto ? null : t("macct.spMulti"); repaint(); if (opt.auto) { if (typeof opt.onSkip === "function") opt.onSkip(); } else failOut(); return; }
+      if (poA && ctPending) { S.save = "failed"; S.saveErr = t("macct.ctNo"); repaint(); failOut(); return; }
+      if (poA && opt.auto) { S.save = null; S.saveErr = null; repaint(); if (typeof opt.onBusy === "function") opt.onBusy(); return; }
+      const allocBusy = poA && cloud ? trAllocBusy(S, poA, Date.now()) : null;
+      if (allocBusy) { S.save = "failed"; S.saveErr = t("macct.allocPending", { name: trWith(S, () => trAcctName(trReport(), allocBusy, (v) => trVenueLabel(v, true))) }); repaint(); failOut(); return; }
+      const before = [trSentBeforeOf(S, poA)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
       let res = null, done = 0;
+      let sentAl = null;
       for (const step of steps) {
-        if (cloud) { const key = trAmountsKey(step.amounts) + JSON.stringify(step.contracts || null); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
-        res = cloud ? await trSend(S, "amounts", step) : await S.api.tradeSend("amounts", step);
+        if (poA) sentAl = trWith(S, () => { const rr = trReport(); return trAllocWith((rr || {}).config || {}, poA, trAcctLegacy(rr), step.amounts); });
+        // 雲端 request_id 沿用鍵:多帳戶是帳戶＋整份 allocations,單帳戶是金額＋合約
+        if (cloud) { const key = poA ? trAllocKey(poA, sentAl) : trAmountsKey(step.amounts) + JSON.stringify(step.contracts || null); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
+        if (poA && cloud) S.allocInflight = { acct: poA, at: Date.now() };
+        if (poA) res = cloud ? await trSend(S, "amounts", { allocations: sentAl }) : await S.api.tradeSend("amounts", { allocations: sentAl });
+        else res = cloud ? await trSend(S, "amounts", step) : await S.api.tradeSend("amounts", step);
+        // 在途記號:成功交給 S.sent(等回報)、確定沒寫(被拒／沒送到)就放;結果不明留著,擋存別的帳戶
+        if (poA && cloud && S.allocInflight && S.allocInflight.acct === poA && trKindOf(res) !== "unknown") S.allocInflight = null;
+        if (poA && res && res.ok && trAllocMulti(sentAl)) trackEvent("macct_alloc", { env: cloud ? "c" : "l" });
         if (!(res && res.ok)) break;
         done++;
         if (done < steps.length && cloud) delete S.reqIds.amounts;   // 第二步是新內容:不沿用第一步那顆 request_id
@@ -6176,7 +6727,8 @@ function trCfOpen(o) {
       if (res && res.ok && cloud) {
         // ack ok = 主機已經寫進設定檔,不是「已套用」:格子畫送出的值 + .pend,等報告對上(trPoll 裡的 trSentSettled)
         const rc = S.st && S.st.cloud;
-        S.notApplied = null; S.sentBefore = before; S.save = "sent"; S.sent = sending; S.sentAt = Date.now(); S.sentRep = rc && typeof rc.reported_at === "number" ? rc.reported_at : null; clearDrafts(false); S.saveUnknownAt = 0;
+        // 多帳戶:等的是那個帳戶那一欄(含 trAllocWith 補的 0 格,報告那一欄也會有),記著是哪個帳戶(trSentHere、trSentCheck)
+        S.notApplied = null; S.notAppliedAcct = null; S.sentBefore = before; S.save = "sent"; S.sent = poA ? trAllocCol({ allocations: sentAl }, poA, null) : sending; S.sentAcct = poA || null; S.sentAt = Date.now(); S.sentRep = rc && typeof rc.reported_at === "number" ? rc.reported_at : null; clearDrafts(false); S.saveUnknownAt = 0;
         S.ct.sent = ctAll;   // 換算基準(ct.basis)留著:之後再切回來照原本的名目換,不拿取整後的口數
         srSay(t("tr.cloud.pendAmounts"));
       } else if (res && res.ok) {
@@ -6373,7 +6925,8 @@ function poSigTable(r, stored, states, mode) {
   const namesOf = {};
   Object.keys(stored).forEach((n) => { const s = st2[n]; if (!s || !s.symbol || s.weights) return; const sym = trCanonSym(trEffSym(n, s.symbol, trContracts())), k = sym + (s.market === "spot" || trTwCash(sym, trPaperOf(n)) ? "@spot" : ""); (namesOf[k] = namesOf[k] || []).push(n); });
   const usNo = (sym) => trUsNoAuto(r, sym, (contribs[sym] || []).map((c) => c.name));
-  const vid = trVenueId(), vk = trVenueKind(vid), covered = (sym) => recon && trTradesSym(vk, sym) && !usNo(sym);
+  // 交易所與幣別(分類表):cfg = 策略組合看的那個帳戶(B,trPoVenue);trade = 自動下單 › 部位,選了帳戶時已經跑在帳戶視圖上(A／視圖)
+  const po = mode === "cfg", vid = po ? trPoVenue() : trVenueId(), unitHere = po ? trPoUnit() : trUnit(), vk = trVenueKind(vid), covered = (sym) => recon && trTradesSym(vk, sym) && !usNo(sym);
   const hs = envHeadState(TR.st, Date.now()), running = hs === "running" || hs === "unconfirmed";
   const det = recon ? trPosDetail(r) : {}, detRows = [];   // 持倉細節(均價、未實現、保證金、槓桿):帳上不是 0 的列底下一行小字
   if (trade) {
@@ -6386,7 +6939,7 @@ function poSigTable(r, stored, states, mode) {
   const zoneOfSym = {}; syms.concat(outside).forEach((sym) => { const cs = contribs[sym] || []; zoneOfSym[sym] = trSymZone(sym, cs.map((c) => qmap[c.name]), cs.map((c) => trSrcMarket(r, c.name))); });
   const items = (showPlan ? syms.map((sym) => ({ sym, z: zoneOfSym[sym] })).concat(waiting.map((n) => ({ wait: n, z: trZoneOf(n) }))) : extra.map((sym) => ({ sym, z: zoneOfSym[sym] })))
     .concat(outside.map((sym) => ({ out: sym, z: zoneOfSym[sym] })));
-  const zoneKeys = items.map((it) => it.z), zones = trZoneOrder(zoneKeys, vid, trMultZone(vid, trUnit(), zoneKeys));
+  const zoneKeys = items.map((it) => it.z), zones = trZoneOrder(zoneKeys, vid, trMultZone(vid, unitHere, zoneKeys));
   // 配置表的台股列寫整張數、單位在格子裡(「N 張」＋小字 TWD):整表只有台股那一區時,欄頭不再掛「（TWD）」
   const twLots = {};
   if (!trade) syms.forEach((sym) => { if (zoneOfSym[sym] === TR_TXF_CCY) { const x = trTwLots(sym, stored, st2); if (x) twLots[sym] = x; } });
@@ -6502,7 +7055,7 @@ function poSigTable(r, stored, states, mode) {
   /* acct = 帳戶比帳本少時帳戶實際的量(trManualPart 的 out):那一口不是手動開的、是帳本多記,改寫「帳戶實際 N」、不註「含手動」 */
   function detRow(sym, tb, lot, as, manual, acct) {
     const hasManual = Math.abs(manual) > 1e-9, x = as ? det[sym] || {} : null, has = !!x && Object.keys(x).length > 0;
-    const unit = trUnit(), rowCcy = lot || zoneOfSym[sym] === TR_TXF_CCY ? TR_TXF_CCY : unit, ccy = rowCcy !== unit ? rowCcy : null, money = (v) => (ccy ? v + " " + ccy : v);
+    const unit = unitHere, rowCcy = lot || zoneOfSym[sym] === TR_TXF_CCY ? TR_TXF_CCY : unit, ccy = rowCcy !== unit ? rowCcy : null, money = (v) => (ccy ? v + " " + ccy : v);
     if (x) detRows.push(Object.assign({ ccy: rowCcy || "" }, hasManual ? {} : x));
     if (!has && !hasManual) return;
     const td = trEl("td", "note po-det"), seg = (node) => { if (segN++) td.append(" · "); td.append(node); }; let segN = 0;
@@ -6602,8 +7155,14 @@ function trPlanTotal(stored) {
   /* 雲端換合約後待對上:trRowMoneyStored 的每點價值讀 ct.sent(新合約),口數就要配同一份(S.sent = trBase()),不能拿回報裡的舊口數——
      1 大台 → 20 微台那幾秒會把合計講成 1/20(稽核 P1-2)。ack 在機器寫檔之後才回,機器手上已經是那一份 */
   if (trCtPend()) stored = trBase() || stored;
-  const am = stored || {}, go = trOrderAmounts(am), eq = trEquity(), zt = trZoneSum(am, eq, trRowMoneyStored, go);
-  return { ok: !zt.total.missing, total: zt.total, mult: zt.multText, x: zt.mult, eq, n: Object.keys(go).filter((k) => go[k] > 0).length };
+  /* 整機層(多帳戶;程式稽核 r2 N6 分類表 C):會不會下單逐帳戶在視圖上判再加總——整機回報只看得到原本那個帳戶,永豐當原本帳戶、
+     BTC 只分給 binance__a3 時會被判成不下單,整機框的計畫句整句不見。整機多帳戶不出淨值倍數 */
+  const r0 = trReport(), each = r0 && !r0.__acct && trMulti(r0) ? trWholeEach(r0, (x) => trOrderAmounts(((x || {}).config || {}).amounts || {})) : null;
+  const am = stored || {}, eq = trEquity();
+  const go = each ? Object.keys(am).reduce((o, n) => { o[n] = each.reduce((v, g) => v + ((g && Number(g[n])) || 0), 0); return o; }, {}) : trOrderAmounts(am);
+  const zt = trZoneSum(am, eq, trRowMoneyStored, go);
+  // 整機多帳戶不出淨值倍數(設計稽核 r3 §3):分母只有原本那個帳戶的淨值、跨幣也加不起來;要看倍數選進那個帳戶
+  return { ok: !zt.total.missing, total: zt.total, mult: each ? "" : zt.multText, x: each ? null : zt.mult, eq: each ? null : eq, n: Object.keys(go).filter((k) => go[k] > 0).length };
 }
 /* 提醒曝光(feature_used;api 名字上限 16 字,網頁 GA4 叫 trade_lev_hint_pos_shown／trade_lev_hint_cfg_shown):
    節點真的進到視窗才送(隱藏分頁裡先畫好的不算)、本機記當天日期一天一次(同 upd_move_shown)。今天送過就不再 observe */
@@ -6887,6 +7446,303 @@ function trPaintHist() {
   // 焦點還回去會再觸發 focus:重畫前氣泡是收著的(例如剛按 Esc)就別讓它自己打開
   if (refocus) { const b = [...box.querySelectorAll("[data-fk]")].find((x) => trPosKey(x) === refocus); if (b) { trHistTipQuiet = !tipWasOn; b.focus(); trHistTipQuiet = false; } }
 }
+/* 設定 › 帳戶的帳戶清單(多帳戶;spec desktop-multi-account §3「設定 › 帳戶：清單」、參照面網頁 pfAcctListSection):每個帳戶一列,
+   名稱｜交易所(名稱就是交易所名時不重複寫)｜狀態詞。狀態詞與紅點照 trAcctState(= 網頁 pfAcctState)。
+   這一刀只讀:改名、換金鑰、逐帳戶解除、〔新增帳戶〕跟著指令通道那一刀(argsOk 帶帳戶、主行程 trusted 新增)一起出。單帳戶回 null,畫面不變 */
+function trAcctRowsSig(r) { return trMulti(r) ? LANG + "|" + TR.env + "|" + JSON.stringify([trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => [a.id, a.name, trAcctStateHere(r, a)]), TR.acctErr || null, TR.acctBusy || null, trAcctCanAdd(r)]) : ""; }
+/* 設定 › 帳戶 的多帳戶版型(待設計師定):"both" = 原本那一列＋帳戶清單(這一刀的預設,原本那一列的重新測試、券商〔繼續〕都還在);
+   "list" = 多帳戶時只畫清單(同網頁 pfAcctListSection) */
+const MACCT_SET_LAYOUT = "list";   // 設計稽核 12-19 §3 選 list;兩個視角都是(雲端帶帳戶的指令與頂列觸發器 F 第八刀接好)
+// 設定 › 帳戶 只畫清單(不畫原本那一列):多帳戶。原本那一列的〔重新測試〕〔繼續／重新登入〕搬進清單列(trAcctRows)
+function trSetList(r) { return MACCT_SET_LAYOUT === "list" && trMulti(r); }
+/* 頂列帳戶觸發器(設計稽核 M7;spec §3「帳戶選單：觸發器＋清單」、canon strategy-report › 帳戶記號:電腦版在中欄頂列;參照面網頁 pfAcctTrigger):
+   多帳戶才有(兩個視角),取代頂列的錢記號。選單第一列「全部帳戶」、其下每個帳戶一列(名稱｜交易所 · 狀態,紅點同清單)。
+   TR.scope = 選的帳戶 id(null = 全部);跟策略組合的 TR.poAcct 分開記(程式稽核 P2-1),選了帳戶才把策略組合也帶到同一個帳戶(同網頁 pfSetScopeNow)。
+   選的帳戶不在清單了退回全部(不退 list[0])。送 macct_scope l_all／l_one */
+function trScopeAcct(r) {
+  if (!trMulti(r) || !TR.scope) return null;
+  const a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === TR.scope);
+  if (!a && trAcctList(r).length) TR.scope = null;
+  return a || null;
+}
+/* 選了帳戶、而且不在整機層(整機在跑;整機暫停、重開停住、對帳器沒在跑、指令通道掛了都照整機句與整機鈕,同網頁 pfMachineLayer):
+   主鈕換成這個帳戶的〔啟動這個帳戶〕或〔暫停這個帳戶〕(設計稽核 M5、M14:沒有在下單的 down、暫停中、自動暫停、剛新增都給啟動;確認帳戶給〔確認帳戶〕)。回 true = 主鈕已畫好 */
+/* 帳戶範圍的〔啟動這個帳戶〕要不要擋(程式稽核 r3 R1;= 網頁 pfUbGateNow 看著一個帳戶那半):只擋正在平倉後解除的就是這個帳戶——
+   這邊送的(TR.ub.id)、或回報說它自己的 unbind_after_close 還在跑(沒停住)。別的帳戶在解不擋(canon unbind-positions:其他帳戶全程照跑) */
+function trUbGateAcct(a) {
+  const u = a && a.unbind_after_close;
+  return !!a && ((!!TR.ub && TR.ub.state === "run" && TR.ub.id === a.id) || (!!u && typeof u === "object" && u.held !== true));
+}
+function trPaintScopeBtn(b, state) {
+  const r = trReport() || {}, a = trScopeLayer(state, r) ? trScopeAcct(r) : null;
+  if (!a) { delete b.dataset.scope; delete b.dataset.act; return false; }
+  const s = trAcctStateHere(r, a);
+  let act = s === "confirm" ? "confirm" : s === "paused" || s === "auto" || s === "agent" || s === "idle" || s === "down" ? "start" : s === "unknown" ? null : "pause";
+  if (!act) { delete b.dataset.scope; delete b.dataset.act; return false; }   // 讀不到、連接失敗、開通中:照整機那顆(暫停是安全方向)
+  // 這個帳戶那一欄沒有能下的金額:啟動框只會是主鈕停用、沒有出口的死路 → 主鈕換〔到策略組合設定〕(設計稽核 r2 N2;同單帳戶 trRefillGo,策略組合已帶在這個帳戶上)
+  if (act === "start" && trLensRun(a, () => trNoAmounts(trReport()), () => false)) act = "cfg";
+  const mine = !!TR.pending && TR.pending.acct === a.id;
+  b.dataset.scope = a.id; b.dataset.act = act; b.textContent = t(act === "cfg" ? "tr.goCfgSet" : act === "start" ? "macct.start" : act === "pause" ? "macct.pause" : "tr.acct.btn");
+  b.className = "btn-fill"; b.hidden = false; b.title = ""; b.disabled = false; b.removeAttribute("aria-describedby");
+  b.setAttribute("aria-disabled", mine || !!TR.acctBusy || (act === "start" && trUbGateAcct(a)) ? "true" : "false"); b.classList.toggle("is-busy", mine);
+  trPaintGoStop(false); trPaintCtpClose(false); trPaintNoAmt(null); trPaintGoCfg(null);
+  return true;
+}
+/* 帳戶範圍的主鈕能不能出:整機在跑;或每個帳戶都各自暫停(trExecState 判 halted,但整機沒有 state/HALT、沒有重開停住)——
+   那時整機〔啟動下單〕不解用戶自己的暫停,帳戶的〔啟動這個帳戶〕是唯一出口(同網頁 pfMachineLayer 只看整機那幾條) */
+function trScopeLayer(state, r) {
+  if (TR.env === "cloud" && envCloudKind(TR.st) !== "running") return false;   // 雲端主機沒在跑:那份回報是停機前的,照整機句與整機鈕
+  return state === "running" || (state === "halted" && trAllAcctsPaused(r) && !(r.halt && r.halt.halted) && !trRestartKind(r)); }
+/* 頁首狀態句跑在哪個帳戶的視圖上(= 網頁 pfLensId 的自動下單那半):選了帳戶、而且不在整機層(trScopeLayer 用原回報算);策略組合頁不換 */
+function trScopeHeadAcct() {
+  const r = trReport();
+  if (TR.view === "po" || !r || r.__acct) return null;
+  const a = trScopeAcct(r);
+  return a && trScopeLayer(trExecState(TR.st), r) ? { id: a.id, name: a.name } : null;
+}
+// 部位、資產、交易歷史跟著選的帳戶(整機層也換:看的是那個帳戶的帳,不是狀態;= 網頁 pfLens 不分整機層)。
+// 總覽不換:曲線、績效、月報酬、出入金、事件都是平台那一份(整台),只換統計格會同頁兩種口徑;網頁總覽怎麼分帳戶待對照
+function trScopeTabAcct() {
+  const r = trReport();
+  if (TR.view === "po" || ["pos", "assets", "hist"].indexOf(TR.tab) < 0 || !r || r.__acct) return null;
+  const a = trScopeAcct(r);
+  return a ? { id: a.id, name: a.name } : null;
+}
+// 主鈕那一半要的整機值(頁首文字跑在帳戶視圖上時另外算一次;= trPaintHeadText 回的那四個)
+function trHeadRaw() {
+  const state = envHeadState(TR.st, Date.now()), ro = TR.env === "cloud", stopped = ro && envCloudKind(TR.st) === "stopped";
+  return { state, ro, stopped, failStop: trFailStopped(state, trReport() || {}) && !trHeadParts(state, trZNow(state)).read };
+}
+/* 全部帳戶、不在整機層時頁首句尾(= 網頁 pfAcctHeadTail):沒在下單的帳戶一個寫名字＋狀態、兩個以上寫數。
+   這台電腦多一個 down(別的帳戶在跑、它的對帳器沒起來)用「沒有在下單」那句;確認帳戶算已暫停(同網頁落到 paused)。
+   網頁的 pfAllOutage(全部讀不到時狀態句已講、句尾不再列)電腦版沒有對應:頂層讀不到只講原本那個帳戶,句尾照列 */
+const TR_ACCT_HEAD_KEY = { auto: "macct.headAuto", agent: "macct.headAgent", fail: "macct.headFail", unreach: "macct.headUnreach", down: "macct.headUnreach", idle: "macct.headIdle", setup: "macct.headSetup" };
+function trAcctHeadTail(r, state) {
+  if (!r || r.__acct || !trMulti(r) || trScopeAcct(r) || !trScopeLayer(state, r)) return null;
+  const off = trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => ({ a, s: trAcctStateHere(r, a) })).filter((x) => x.s !== "run" && x.s !== "unknown");
+  if (!off.length) return null;
+  if (off.length > 1) return t("macct.headN", { n: off.length });
+  return t(TR_ACCT_HEAD_KEY[off[0].s] || "macct.headPaused", { name: off[0].a.name });
+}
+let trAcctMenuEl = null, trAcctMenuOn = false;
+function trPaintAcctTrig() {
+  const r = trReport() || {}, on = trMulti(r) && trAcctList(r).length > 0, tb = $("tr-tb");
+  let b = $("tr-acct-trig");
+  $("tr-tb-mode").hidden = $("tr-tb-mode").hidden || on;
+  if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } if (trAcctMenuOn) trAcctMenuClose(false); return; }
+  if (!b) { b = trEl("button", "acct-trig"); b.type = "button"; b.id = "tr-acct-trig"; b.setAttribute("aria-haspopup", "menu"); b.addEventListener("click", () => (trAcctMenuOn ? trAcctMenuClose(true) : trAcctMenuShow(b))); tb.insertBefore(b, $("tr-tb-mode")); }
+  // 策略組合頁:觸發器就是那一頁的帳戶選單(設計稽核 r2 N4,= 網頁 pfAcctTrigger(false)):寫看著的那個帳戶,選單不列「全部帳戶」
+  const po = TR.view === "po", list = trAcctList(r, (v) => trVenueLabel(v, true)), a = po ? list.find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), label = a ? a.name : t("macct.all");
+  const alerts = list.filter((x) => trAcctAlert(trAcctStateHere(r, x))).length, n = list.filter((x) => { const s = trAcctStateHere(r, x); return s !== "run" && s !== "unknown"; }).length;
+  const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn, po]);
+  if (b.dataset.sig === sig) return;
+  b.dataset.sig = sig; b.textContent = "";
+  b.setAttribute("aria-expanded", trAcctMenuOn ? "true" : "false");
+  b.setAttribute("aria-label", t(alerts ? "macct.ariaN" : "macct.aria", { label, n }));
+  if (alerts) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); b.appendChild(d); }
+  b.appendChild(trEl("span", "tx", label)); b.title = a ? a.name + " · " + trVenueLabel(a.venue, true) : label;
+  const cv = trEl("span", "ct-cv"); cv.setAttribute("aria-hidden", "true"); b.appendChild(cv);
+}
+function trAcctMenuShow(trig) {
+  if (!trAcctMenuEl) {
+    trAcctMenuEl = trEl("div", "ct-menu acct-menu"); trAcctMenuEl.id = "tr-acct-menu"; trAcctMenuEl.setAttribute("role", "menu"); trAcctMenuEl.hidden = true;
+    trAcctMenuEl.addEventListener("keydown", (e) => {
+      const items = [...trAcctMenuEl.querySelectorAll(".ct-mi")], i = items.indexOf(document.activeElement);
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); trAcctMenuClose(true); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+      else if (e.key === "Home" || e.key === "End") { e.preventDefault(); items[e.key === "Home" ? 0 : items.length - 1].focus(); }
+      else if (e.key === "Tab") trAcctMenuClose(false);
+    });
+    document.addEventListener("pointerdown", (e) => { if (trAcctMenuOn && !trAcctMenuEl.contains(e.target) && !($("tr-acct-trig") && $("tr-acct-trig").contains(e.target))) trAcctMenuClose(false); }, true);
+    window.addEventListener("resize", () => { if (trAcctMenuOn) trAcctMenuClose(false); });
+    document.body.appendChild(trAcctMenuEl);
+  }
+  const r = trReport() || {}, po = TR.view === "po", cur = po ? trAcctList(r).find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), m = trAcctMenuEl;
+  trAcctMenuOn = true; m.textContent = ""; m.setAttribute("aria-label", t("macct.scopeLabel"));
+  const item = (label, tail, checked, alert, pick) => {
+    const it = trEl("button", "ct-mi acct-mi"); it.type = "button"; it.tabIndex = -1; it.setAttribute("role", "menuitemradio"); it.setAttribute("aria-checked", checked ? "true" : "false");
+    it.appendChild(trEl("span", "nm", label));
+    if (tail) { const v = trEl("span", "acct-tv"); if (alert) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); v.appendChild(d); } v.appendChild(document.createTextNode(tail)); it.appendChild(v); }
+    it.addEventListener("click", () => { trAcctMenuClose(false); pick(); const tg = $("tr-acct-trig"); if (tg) tg.focus(); });
+    m.appendChild(it);
+  };
+  if (!po) { item(t("macct.all"), null, !cur, false, () => trSetScope(null)); const dv = trEl("div", "acct-dv"); dv.setAttribute("role", "separator"); m.appendChild(dv); }
+  trAcctList(r, (v) => trVenueLabel(v, true)).forEach((a) => {
+    const s = trAcctStateHere(r, a), ven = trVenueLabel(a.venue, true), word = s === "unknown" ? "—" : t(TR_ACCT_STATE_KEY_HERE[s]);
+    item(a.name, (ven && ven.toLowerCase() !== a.name.toLowerCase() ? ven + " · " : "") + word, !!cur && cur.id === a.id, trAcctAlert(s), () => trSetScope(a.id));
+  });
+  m.hidden = false; trig.setAttribute("aria-expanded", "true"); trig.dataset.sig = "";
+  const rc = trig.getBoundingClientRect(), gap = 8, pw = m.offsetWidth, ph = m.offsetHeight;
+  m.style.left = Math.round(Math.max(gap, Math.min(rc.left, window.innerWidth - gap - pw))) + "px";
+  m.style.top = Math.round(rc.bottom + gap + ph > window.innerHeight - gap && rc.top - gap - ph > gap ? rc.top - gap - ph : rc.bottom + gap) + "px";
+  const on = m.querySelector('[aria-checked="true"]') || m.querySelector(".ct-mi"); if (on) on.focus();
+}
+function trAcctMenuClose(refocus) {
+  if (!trAcctMenuOn) return;
+  trAcctMenuOn = false; if (trAcctMenuEl) trAcctMenuEl.hidden = true;
+  const tg = $("tr-acct-trig"); if (tg) { tg.setAttribute("aria-expanded", "false"); tg.dataset.sig = ""; if (refocus) tg.focus(); }
+}
+// 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同網頁 pfPoSwitch);全部只換頁首。策略組合頁的觸發器也走這裡
+function trSetScope(id) {
+  const S = TR, go = () => { S.scope = id; S.sig.pos = S.sig.assets = S.sig.hist = null; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: S.env === "cloud" ? (id ? "c_one" : "c_all") : (id ? "l_one" : "l_all") }); trPaint(); };
+  if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trAcctName(trReport(), trPoAcct(trReport()), (v) => trVenueLabel(v, true)) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
+  go();
+}
+/* api 的電腦版名單(account_status.can_add_local,B0):一分鐘問一次;問不到、沒欄位都當不能新增 */
+const TR_ACCT_API = { at: 0, ok: null, busy: false };
+function trAcctApiOk() {
+  if (!TR_ACCT_API.busy && Date.now() - TR_ACCT_API.at > 60000 && window.blave && typeof window.blave.accountStatus === "function") {
+    TR_ACCT_API.busy = true;
+    Promise.resolve().then(() => window.blave.accountStatus()).then((b) => { TR_ACCT_API.ok = !!b && b.can_add_local === true; }, () => { TR_ACCT_API.ok = null; })
+      .finally(() => { TR_ACCT_API.busy = false; TR_ACCT_API.at = Date.now(); if (TR.open && TR.view === "tr") trPaintSet(); });
+  }
+  return TR_ACCT_API.ok;
+}
+// 〔新增帳戶〕出不出:這台電腦照 §5.1;雲端視角照 api 的 multi_account(= 網頁 pfAcctCanAdd,accounts.gate(new=True)),主機要在跑、帳戶數未到上限
+function trAcctCanAdd(r) {
+  if (TR.env === "cloud") return trAcctCanAddCloud(r, TR.st && TR.st.cloud, envCloudKind(TR.st));
+  return TR.env === "local" && trAcctCanAddLocal(r, trAcctApiOk());
+}
+// 雲端主機能新增但帳戶數已到上限(〔新增帳戶〕因此不出,要講上限;= 網頁清單下那一行)
+function trAcctCloudFull(r, c) { const m = c && c.multi_account; return !!m && m.can_add === true && !!r && trMulti(r) && trAcctList(r).length >= (m.max || TR_ACCT_MAX); }
+function trAcctCanAddCloud(r, c, kind) {
+  const m = c && c.multi_account;
+  if (!m || m.can_add !== true || kind !== "running" || !r) return false;
+  return (trMulti(r) ? trAcctList(r).length : trVenueIds(r).length) < (m.max || TR_ACCT_MAX);
+}
+/* 設定 › 帳戶的帳戶清單(多帳戶;spec §3「設定 › 帳戶：清單、就地改名、〔新增帳戶〕、〔解除連接〕」,參照面網頁 pfAcctListSection):
+   每列 名稱(就地改名)｜交易所｜狀態｜〔換金鑰〕或搬來的〔重新測試〕〔繼續〕｜〔確認帳戶〕｜〔解除連接〕;暫停／啟動在頁首(兩個視角同一套)。單帳戶只有〔新增帳戶〕或 null */
+function trAcctRows(r) {
+  const list = trAcctList(r, (v) => trVenueLabel(v, true)), canAdd = trAcctCanAdd(r);
+  /* 單帳戶:沒有清單,但名單與能力到齊時照樣出〔新增帳戶〕(程式稽核 P1-1;主線第 2 下就在這裡) */
+  if (!list.length) {
+    if (!canAdd) return null;
+    const frag = document.createDocumentFragment(), add = trEl("button", "pf-act macct-add", t("macct.add")); add.type = "button"; add.id = "macct-add"; add.disabled = !!TR.acctBusy;
+    add.addEventListener("click", () => trAcctKeyOpen(add, null)); frag.appendChild(add);
+    if (TR.acctErr && TR.acctErr.id === null) { const er = trEl("p", "pf-note err macct-err", TR.acctErr.text); er.setAttribute("role", "alert"); frag.appendChild(er); }
+    return frag;
+  }
+  // 雲端視角(Wei 裁 1A):改名、暫停、啟動、解除、確認帳戶走雲端那條帶帳戶的指令(api B0 收同網頁形狀);換金鑰與新增這一刀只在這台電腦
+  const local = TR.env === "local", acts0 = local || TR.env === "cloud", frag = document.createDocumentFragment(), legacy = trAcctLegacy(r), id0 = trVenueId();
+  const ul = trEl("ul", "macct-list"); ul.setAttribute("aria-label", t("macct.listLabel"));
+  list.forEach((a) => {
+    const li = trEl("li", "cx-row macct-row"), s = trAcctStateHere(r, a), ven = trVenueLabel(a.venue, true), busy = !!TR.acctBusy;
+    li.dataset.acct = a.id;
+    if (acts0) {
+      const inp = trEl("input", "macct-nm"); inp.type = "text"; inp.id = "macct-nm-" + a.id; inp.maxLength = 20; inp.value = a.name; inp.title = a.name; inp.disabled = busy;
+      inp.setAttribute("aria-label", t("macct.name") + " · " + ven);
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); else if (e.key === "Escape") { inp.value = a.name; inp.blur(); } });
+      inp.addEventListener("change", () => trAcctRename(a, inp));
+      li.appendChild(inp);
+    } else { const nm = trEl("span", "n", a.name); nm.title = a.name; li.appendChild(nm); }
+    /* 交易所｜狀態(網頁 .pfs-meta):寬欄各佔一欄、窄欄併成名稱下一行「交易所 · 狀態」。名稱就是交易所名時交易所格留空(欄位照樣對齊) */
+    const meta = trEl("span", "macct-meta"), v = trEl("span", "macct-ven", ven && ven !== a.name ? ven : ""); v.title = v.textContent; meta.appendChild(v);
+    if (v.textContent) { const sep = trEl("span", "macct-sep", "·"); sep.setAttribute("aria-hidden", "true"); meta.appendChild(sep); }
+    const st = trEl("span", "cn-st macct-st" + (s === "run" ? " on" : ""));
+    if (s === "run") st.appendChild(trEl("i", "dot"));
+    else if (trAcctAlert(s)) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
+    st.appendChild(trEl("span", "", s === "unknown" ? "—" : t(TR_ACCT_STATE_KEY_HERE[s])));
+    meta.appendChild(st); li.appendChild(meta);
+    if (acts0 && s !== "unknown") {
+      const acts = trEl("span", "pf-acts macct-acts"), btn = (key, idp, fn) => { const b = trEl("button", "pf-act", t(key)); b.type = "button"; b.id = idp + a.id; b.disabled = busy; b.addEventListener("click", () => fn(b)); acts.appendChild(b); return b; };
+      /* 原本那一列的出口搬進來(設計稽核 §3 版型 list):原本那個帳戶連接失敗給〔重新測試〕、券商開通中或登入停了給〔繼續〕／〔重新登入〕,取代〔換金鑰〕 */
+      const legacyRow = a.id === legacy && a.id === id0, tw = a.id === legacy && (id0 === "president" || id0 === CAPITAL || id0 === "sinopac");
+      // 換金鑰走連接框的帳戶模式(M8):這台電腦照本機開放的交易所,雲端照雲端連接框那一份(帶 account 經 cloud-connect)
+      const rekey = local ? CX_LOCAL_REAL.indexOf(a.venue) >= 0 && cxVenueOpen(a.venue) : Object.prototype.hasOwnProperty.call(CX_VENUES, a.venue) && cxVenueOpen(a.venue) && !cxCloudBehind(a.venue);
+      // 出口照帳戶自己的狀態挑(整機暫停時狀態詞寫已暫停,但讀帳失敗、登入停了的出口照給;= 網頁 pfAcctReadBad 帶 own)
+      const so = trAcctStateHere(r, a, true);
+      if (legacyRow && so === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
+      else if (tw && (so === "setup" || so === "fail")) btn(so === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
+      else if (rekey) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
+      // 逐帳戶的暫停／啟動在頂列選了帳戶後的頁首主鈕(設計稽核 M5,trPaintScopeBtn;兩個視角同一套):清單列只留〔確認帳戶〕〔換金鑰〕〔解除連接〕與搬來的〔重新測試〕〔繼續〕
+      if (s === "confirm") btn("tr.acct.btn", "macct-cf-", (b) => trAcctConfirm(b, a));
+      btn("tr.unbind", "macct-ub-", (b) => trAcctUnbind(b, a));
+      li.appendChild(acts);
+    }
+    if (TR.acctErr && TR.acctErr.id === a.id) { const er = trEl("p", "pf-note err macct-err", TR.acctErr.text); er.setAttribute("role", "alert"); li.appendChild(er); }
+    ul.appendChild(li);
+  });
+  frag.appendChild(ul);
+  if (canAdd) {
+    const add = trEl("button", "pf-act macct-add", t("macct.add")); add.type = "button"; add.id = "macct-add"; add.disabled = !!TR.acctBusy;
+    add.addEventListener("click", () => trAcctKeyOpen(add, null)); frag.appendChild(add);
+  } else if (local && TR_ACCT_API.ok === true && list.length >= TR_ACCT_MAX) frag.appendChild(trEl("p", "pf-note macct-note", t("macct.rej.limit", { n: TR_ACCT_MAX })));   // 到上限要講(設計稽核 M13)
+  else if (!local && trAcctCloudFull(r, TR.st && TR.st.cloud)) frag.appendChild(trEl("p", "pf-note macct-note", t("macct.rej.limitC", { n: TR.st.cloud.multi_account.max || TR_ACCT_MAX })));   // 雲端到上限也講(設計稽核 r2 M13)
+  // App 註(spec §3 偏離段;設計稽核 M12):手機 App 在 App 多帳戶 spec 上線前只看得到原本那個帳戶
+  const lg = list.find((a) => a.id === legacy);
+  if (lg) frag.appendChild(trEl("p", "pf-note macct-note", t("macct.appNote", { legacy: lg.name }) + (LANG === "zh" ? "" : " ") + t("macct.appNote2")));
+  if (TR.acctErr && TR.acctErr.id === null) { const er = trEl("p", "pf-note err macct-err", TR.acctErr.text); er.setAttribute("role", "alert"); frag.appendChild(er); }
+  return frag;
+}
+// 拒收原句 → 句子(帳戶類的碼照 TR_ACCT_REFUSE_KEY;其他照一般失敗句)。other = 拒收點名的另一個帳戶,有名字就帶
+function trAcctRefuseText(res, kind) {
+  const err = String((res && (res.refused || (res.detail && res.detail.refused) || res.error || (res.detail && (res.detail.error || res.detail.reason)))) || ""), rf = trAcctRefuse(err), r = trReport();
+  if (!rf) return res && res.code === "INCOMPLETE_PAIR" ? t("macct.rej.pair") : res && res.code === "BAD_KEY_FORMAT" ? t("macct.rej.keyFormat") : trSendError(res, kind || "save", TR.env);
+  // 點名的帳戶只認清單裡真的有的 id(原句的 other 可能是普通英文字:SAME_ACCOUNT: this…,程式稽核 P3)
+  const known = !!rf.other && trAcctList(r).some((a) => a.id === rf.other), name = known ? trAcctName(r, rf.other, (v) => trVenueLabel(v, true)) : null;
+  if (rf.other && !known && ["capital", "president", "sinopac", "paper"].concat(Object.keys(CX_VENUES)).indexOf(trAcctVenue(rf.other)) < 0) rf.other = null;
+  if (rf.code === "SAME_ACCOUNT" && !name) return t("macct.rej.sameNoName");
+  if (rf.code === "UNBIND_BUSY" && !name) return t("macct.rej.unbindBusyAny");
+  if ((rf.code === "ONE_PER_MACHINE" || rf.code === "OS_UNSUPPORTED") && !rf.other) return trSendError(res, kind || "save", TR.env);   // 沒點名哪一家:退回通用句,不印空的 {venue}(設計稽核 M10,同網頁)
+  const key = TR.env === "cloud" && Object.prototype.hasOwnProperty.call(TR_ACCT_REFUSE_KEY_C, rf.code) ? TR_ACCT_REFUSE_KEY_C[rf.code] : TR_ACCT_REFUSE_KEY[rf.code];
+  return trTidyZh(t(key, { name: name || "", n: TR_ACCT_MAX, venue: rf.other ? trPadLatin(trVenueLabel(trAcctVenue(rf.other), true)) : "", btn: t("tr.start") }));
+}
+/* 雲端視角講雲端主機(設計稽核 r2 N8 A 案:照網頁 workspace_acct_*,「這台主機」換「雲端主機」);句子裡沒有機器名的碼兩個視角共用。
+   UPDATE_WORKSPACE 在雲端是主機的程式舊,出口是更新雲端主機,不是更新 Blave */
+const TR_ACCT_REFUSE_KEY_C = { SINGLE_ONLY: "macct.rej.unavailableC", MULTI_ACCOUNT_UNAVAILABLE: "macct.rej.unavailableC", ACCOUNT_LIMIT: "macct.rej.limitC",
+  NO_ACCOUNT: "macct.rej.goneC", NOT_MULTI_ACCOUNT: "macct.rej.notMultiC", MACHINE_HALTED: "macct.rej.haltedC", RESTART_STOPPED: "macct.rej.restartC",
+  ONE_PER_MACHINE: "macct.rej.oneC", OS_UNSUPPORTED: "macct.rej.osC", UPDATE_WORKSPACE: "macct.rej.updateCloud" };
+// 新增被拒一律送 macct_refused(程式稽核 P2-3):帳戶類的碼照原句;主行程連接檢查的碼(金鑰被拒、讀不到淨值、權限)照碼歸類
+const TR_ACCT_KEY_CODE = { REJECTED: "REJECTED", TRADING_DISABLED: "REJECTED", IP_OR_KEY: "REJECTED", BAD_SECRET: "REJECTED", MODE_UNVERIFIED: "REJECTED",
+  INCOMPLETE_PAIR: "INCOMPLETE_PAIR", BAD_KEY_FORMAT: "INCOMPLETE_PAIR", LIB_BROKEN: "LIB_BROKEN", NO_CHECK: "UPDATE_APP" };
+function trAcctRefuseCode(res) {
+  const rf = trAcctRefuse(String((res && (res.refused || (res.detail && res.detail.refused) || res.error || (res.detail && (res.detail.error || res.detail.reason)))) || ""));
+  return rf ? trMacctShort(rf.code) : res && Object.prototype.hasOwnProperty.call(TR_ACCT_KEY_CODE, res.code) ? TR_ACCT_KEY_CODE[res.code] : "UNKNOWN";
+}
+function trAcctRefuseTrack(res) { trackEvent("macct_refused", { code: trAcctRefuseCode(res) }); }
+/* 新增／換金鑰框的失敗句:帳戶類拒收照 TR_ACCT_REFUSE_KEY;其他照單帳戶連接框那一套(cxChkText,同一組碼與字),不落「指令沒有送到」 */
+function trAcctKeyFail(res, venue) {
+  if (trAcctRefuse(String((res && (res.refused || (res.detail && res.detail.refused) || res.error || (res.detail && (res.detail.error || res.detail.reason)))) || ""))) return trAcctRefuseText(res, "save");
+  const was = { venue: CXF.venue, env: CXF.env }; CXF.venue = venue; CXF.env = "local";
+  try { return cxChkText(res || { code: "SEND_FAILED", detail: {} }); } finally { CXF.venue = was.venue; CXF.env = was.env; }
+}
+async function trAcctDo(a, cmd, args, after) {
+  const S = TR; S.acctBusy = a ? a.id : "add"; S.acctErr = null; S.sig.set = null; trPaintSet();
+  let res = null; try { res = await trSend(S, cmd, args); } catch (_) { res = null; }
+  S.acctBusy = null;
+  if (res && res.ok) { if (after) after(res); }
+  else S.acctErr = { id: a ? a.id : null, text: trAcctRefuseText(res, cmd === "halt" || cmd === "close_all" ? "stop" : "save") };
+  S.sig.set = null; if (TR === S) trPaint(); trPollSoon(800);
+  return res;
+}
+// 就地改名(account_rename;名字照 api clean_name 清過才送,沒變不送)
+function trAcctRename(a, inp) {
+  const v = trAcctNameClean(inp.value);
+  if (!v || v === a.name) { inp.value = a.name; return; }
+  // 同名擋下(設計稽核 M11;同網頁,不分大小寫)
+  if (trAcctList(trReport(), (x) => trVenueLabel(x, true)).some((x) => x.id !== a.id && x.name.toLowerCase() === v.toLowerCase())) { inp.value = a.name; TR.acctErr = { id: a.id, text: t(TR.env === "cloud" ? "macct.dupNameC" : "macct.dupName") }; TR.sig.set = null; trPaintSet(); return; }
+  inp.value = v; trAcctDo(a, "account_rename", { account: a.id, name: v });
+}
+// 暫停這個帳戶:沿用整機暫停框,帶帳戶範圍(設計稽核 M1)
+function trAcctPause(opener, a) { trAskStop(opener, a); }
+/* 啟動這個帳戶:沿用整機啟動框,帶帳戶範圍(設計稽核 M2;canon confirm-modal › 多帳戶主機):計畫句、補齊單、按下時重算都只算這個帳戶(trAcctLens),
+   可選等新訊號,送 resume／resume_wait {accounts:[id]}。被 hold、沒暫停也沒在跑的那支(M14)同一個框:機器只清暫停、踢一輪,
+   它的對帳器沒在跑由 trSaveStart 補整機 restart_reconciler(只起沒在跑的),還是沒起來照部分成功那條寫頁首 */
+function trAcctStart(opener, a) { trAskStart(opener, false, false, null, false, null, null, { id: a.id, name: a.name }); }
+// 解除這個帳戶:沿用整機解除框,帶帳戶範圍(設計稽核 M3、程式稽核 P1-4)
+function trAcctUnbind(opener, a) { trUnbind(opener, a.id); }
+// 確認帳本帳戶(加開帳戶的 book_hold;程式稽核 P2-5):送 book_account_confirm {account, same}
+function trAcctConfirm(opener, a) {
+  const v = trVenueLabel(a.venue, true);
+  confirmBox({ title: t("macct.namedTitle", { title: t("tr.acct.title", { v }), name: a.name }), lines: [t("tr.acct.body"), t("tr.acct.ifSame", { v }), t("tr.acct.ifDiff")], ok: t("tr.acct.same"), opener,
+    alt: { label: t("tr.acct.diff"), onOk: () => trAcctDo(a, "book_account_confirm", { account: a.id, same: false }) },
+    onOk: () => trAcctDo(a, "book_account_confirm", { account: a.id, same: true }) });
+}
+/* 新增帳戶(a = null)或換這個帳戶的金鑰:開連接框的帳戶模式(設計稽核 M8;cxModalOpen 的 acct)——新增是交易所磚＋名稱欄,換金鑰停在那一家。
+   送出在 cxConnectAcct(本機 acctAdd)／cxConnectCloud(雲端帶 account),成功接 cxAcctDone */
+function trAcctKeyOpen(opener, a) {
+  cxModalOpen(opener, a ? a.venue : undefined, undefined, a ? { kind: "rekey", a } : { kind: "add" });
+}
 function trPaintSet() {
   const box = $("tr-set"), r = trReport(), id = trVenueId(), ro = TR.env === "cloud";
   // 統一下單程式剛起來那幾秒:上一輪的舊失敗當「還沒讀過」畫(圓環 + 串接中…),同標題下那一行不講失敗
@@ -6900,7 +7756,7 @@ function trPaintSet() {
     || (id === "sinopac" && (typeof trSpHeldRun === "function" && trSpHeldRun(envHeadState(TR.st, Date.now()), r)));
   // 永豐(spec §1.3、§6.1):開通中 = 實心點＋「開通中」＋〔繼續〕;登入停了 = 紅記號＋「登入已停止」、下一行講原因;重試中 = 灰記號＋「重試登入中」、沒有鈕
   const spW = (typeof trSpWip === "function" && trSpWip(r, id)), spLogin = !spW && (typeof trSpLoginHeld === "function" && trSpLoginHeld(r, id)), spRetry = !spW && !spLogin && (typeof trSpRetryAt === "function" ? trSpRetryAt(r, id) : null) !== null;
-  if (!trShould("set", box, [headRelogin, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], trCtpAny() && [trCtpRoute(r), TR.ctpNote]])) return;
+  if (!trShould("set", box, [headRelogin, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, trAcctRowsSig(r), trCtpAny() && trCtpMulti(r, id), !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], trCtpAny() && [trCtpRoute(r), TR.ctpNote]])) return;
   const hadFocus = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
   box.appendChild(trSec(trEl("span", "label", t("tr.account"))));
@@ -6957,12 +7813,20 @@ function trPaintSet() {
   ub.disabled = !!TR.unbinding || !id || !trEnvNames(id).length;
   if (unbindingClose) ub.setAttribute("aria-disabled", "true");
   ub.addEventListener("click", () => { if (ub.getAttribute("aria-disabled") !== "true") trUnbind(ub); });
-  acts.appendChild(ub); row.appendChild(acts); box.appendChild(row);
+  acts.appendChild(ub); row.appendChild(acts);
+  const listed = trSetList(r);
+  if (!listed) box.appendChild(row);   // 這台電腦多帳戶只畫清單(設計稽核 12-19 §3)
+  const accts = trAcctRows(r); if (accts) box.appendChild(accts);
+  /* 清單版型:原本那一列下方的原因句(Binance 重查的紅／灰句與 IP 晶片、讀帳失敗)搬到那個帳戶的清單列下(設計稽核 §3 搬遷表);
+     平倉沒有完成那一行掛在解除的那個帳戶列下(canon unbind-positions)。列不在(清單還沒帶到)就照舊接在清單後面 */
+  const rowSub = (acct) => { const li = listed && acct ? [...box.querySelectorAll(".macct-row")].find((x) => x.dataset.acct === acct) : null; if (!li) return box; let w = li.querySelector(".macct-sub"); if (!w) { w = trEl("div", "macct-sub"); li.appendChild(w); } return w; };
+  const sub = rowSub(id);
   if (pend) box.appendChild(trEl("p", "pf-note", t("tr.cloud.pendRow")));
   // 關掉框之後才停住:頁面要講,不然鈕從「平倉中…」變回〔解除綁定〕像什麼都沒發生(設計稽核 S3;web 同一句、同一個位置)
   if (!TR.unbinding && TR.ub && TR.ub.state === "fail") {
+    const ubAcct = listed ? TR.ub.id : null;   // 清單版型:框是帳戶範圍開的(trAcctUnbind),重開也帶同一個帳戶
     const p = trEl("p", "pf-note ub-held"), a = trEl("button", "btn-quiet", t("tr.ub.failTitleN")); a.type = "button"; a.id = "tr-ub-held";
-    a.addEventListener("click", () => trUnbind(a)); p.appendChild(a); box.appendChild(p);
+    a.addEventListener("click", () => trUnbind(a, ubAcct || undefined)); p.appendChild(a); rowSub(ubAcct).appendChild(p);
   }
   // 失敗原因放在這一列下面(紅記號 + 次要字),不佔用標題區那個唯一的紅字槽
   const errLine = (text) => { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); p.append(m, trEl("span", "", text)); return p; };
@@ -6972,32 +7836,32 @@ function trPaintSet() {
     const text = v.reason === "IP_CHANGED" ? t("cx.re.ipChanged")
       : v.reason === "TRADING_LOST" ? t("cx.re.tradingOff")
       : code === "BAD_SECRET" || code === "BAD_KEY_FORMAT" ? t("cx.re.badKey") : t("cx.re.rejected");
-    box.appendChild(errLine(text));
-    if (v.reason === "IP_CHANGED" && v.ip) { const w = trEl("div", "cx-re-ip"); w.appendChild(cxIpChip(v.ip)); box.appendChild(w); }   // IP 放句子下面(句子不再夾 {ip}):拿不到 IP 就只有句子
+    sub.appendChild(errLine(text));
+    if (v.reason === "IP_CHANGED" && v.ip) { const w = trEl("div", "cx-re-ip"); w.appendChild(cxIpChip(v.ip)); sub.appendChild(w); }   // IP 放句子下面(句子不再夾 {ip}):拿不到 IP 就只有句子
   } else if (bn && bn.last && bn.last.ok) {   // 連得上:沒設白名單、現貨或合約其中一個沒開,如實講(灰記號,不是錯)
-    const calm = (text) => { const p = errLine(text); p.classList.add("is-calm"); box.appendChild(p); }, d = bn.last.detail || {};
+    const calm = (text) => { const p = errLine(text); p.classList.add("is-calm"); sub.appendChild(p); }, d = bn.last.detail || {};
     if (bn.last.code === "NO_IP_RESTRICT") calm(t("cx.chk.noWhitelist"));
     if (d.futures === false) calm(t("cx.note.noFutures")); else if (d.spot === false) calm(t("cx.note.noSpot"));
   }
   // 統一登入失敗停掉:出口是〔重新登入〕→ 開通框的「確認登入」,講這個就好,讀帳原文(worker error 的轉述)不出
-  if (presLogin) { if (!headRelogin) box.appendChild(errLine(t("cx.presStopped"))); }
-  else if (spLogin) box.appendChild(errLine(spReasonText(r)));   // 原因句同 §4 那一類(不帶券商原文)
+  if (presLogin) { if (!headRelogin) sub.appendChild(errLine(t("cx.presStopped"))); }
+  else if (spLogin) sub.appendChild(errLine(spReasonText(r)));   // 原因句同 §4 那一類(不帶券商原文)
   // 重試中不重講原因:頁首那句已帶下一次重試的時間
   else if (spRetry) { /* noop */ }
   else if (e && !e.ok && !capWip && !trPosPending(e)) {
     const ae = trAcctErr(e.error);
     // 帳戶模式擋下(Bitget 統一帳戶還沒開放;OKX 不支援合約):讀帳戶就會擋,講怎麼改,不出原文
-    if (trErrToken(ae.msg) === "bitget_uta_unsupported") box.appendChild(errLine(t("cx.err.bitgetUtaBound")));
-    else if (trErrToken(ae.msg) === "bitget_copy_trading_key") box.appendChild(errLine(t("cx.err.bitgetCopyKeyBound")));
-    else if (trErrToken(ae.msg) === "okx_account_mode") box.appendChild(errLine(t("cx.err.okxMode")));
+    if (trErrToken(ae.msg) === "bitget_uta_unsupported") sub.appendChild(errLine(t("cx.err.bitgetUtaBound")));
+    else if (trErrToken(ae.msg) === "bitget_copy_trading_key") sub.appendChild(errLine(t("cx.err.bitgetCopyKeyBound")));
+    else if (trErrToken(ae.msg) === "okx_account_mode") sub.appendChild(errLine(t("cx.err.okxMode")));
     // 永豐:原文是 lib 的工程英文(快照過舊、get_equity 這類),換成白話一句
-    else if (id === "sinopac") box.appendChild(errLine(t(spAcctErrKey(ae.msg, ro))));
+    else if (id === "sinopac") sub.appendChild(errLine(t(spAcctErrKey(ae.msg, ro))));
     // 停掉的(status failed)重開不會起來,出口是這一列的〔繼續〕
-    else if ((id === "president" || id === CAPITAL) && TR_TW_DOWN_RE.test(ae.msg)) box.appendChild(errLine(t(ro ? "tr.acct.twDownCloud" : caplStop || trPresStopped(r, id) ? "tr.acct.twStopped" : "tr.acct.twDown", { name: trVenueLabel(id, true) })));
+    else if ((id === "president" || id === CAPITAL) && TR_TW_DOWN_RE.test(ae.msg)) sub.appendChild(errLine(t(ro ? "tr.acct.twDownCloud" : caplStop || trPresStopped(r, id) ? "tr.acct.twStopped" : "tr.acct.twDown", { name: trVenueLabel(id, true) })));
     // 列上已有「串接失敗」記號與交易所名:這一行只留原因,有階段代碼才帶括號(設計稽核 desktop-10-08 #5)
-    else box.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
+    else sub.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
   }
-  if (TR.cx.err) box.appendChild(errLine(TR.cx.err));
+  if (TR.cx.err) sub.appendChild(errLine(TR.cx.err));
   trExecSection(box, r, id);
   trCtproSection(box, r, id);
   const back = hadFocus && $(hadFocus); if (back && !back.disabled) back.focus(); else if (hadFocus) $("tr-tab-set").focus();
@@ -7042,8 +7906,8 @@ function trExecStored(r) {
 // 現在生效的下單方式:台灣期貨券商一律市價;其餘是送出中的那個 → 報告的(讀不到設定時當市價,同網頁 execCurrent)
 function trExecCurrent(r, id) { return trTwBroker(id) ? "market" : TR.exec.edit != null ? TR.exec.edit : trExecStored(r) || "market"; }
 // 啟動框「補齊部位」說明的「怎麼下」(spec portfolio-help-icon §4):跟設定分頁同一個值
-function trCatchHow(r) {
-  const k = trExecCurrent(r, trVenueId());
+function trCatchHow(r, id = trVenueId()) {
+  const k = trExecCurrent(r, id);
   if (k.indexOf("twap:") === 0) return t("tr.opt.catchHow.twap", { min: k.slice(5) });
   if (k === "chase") return t("tr.opt.catchHow.chase");
   if (k.indexOf("custom:") === 0) return t("tr.opt.catchHow.custom", { module: k.slice(7) });
@@ -7191,14 +8055,20 @@ function trUbMark(o) { const paper = trIsPaper(); o.mark = t(paper ? "tr.mode.pa
 const TR_UB_OPENER = { isConnected: true, focus() { const b = $("tr-unbind") || $("tr-tab-set"); if (b) b.focus(); } };
 // 回報裡這一家的等待紀錄。不比 request_id:重開 app 前、或另一個表面發起的也是這一家正在平倉／已停住(設計稽核 M1,同 web pfUbView)
 function trUbMarker(r, id) { const m = r && r.unbind_after_close; return m && typeof m === "object" && Array.isArray(m.venues) && m.venues.indexOf(id) >= 0 ? m : null; }
-function trUnbind(opener) {
-  const S = TR, id = trVenueId(), cloud = S.env === "cloud"; if (!id) return;
+/* acctId(多帳戶,設計稽核 M3、程式稽核 P1-4):帳戶範圍的解除框——同一個框與三顆鈕、平倉中與失敗態,部位只列這個帳戶,
+   標題換成帶帳戶名的(macct.ubAsk*／macct.namedTitle);送帶 account 的 credentials_remove／close_then_unbind(trUbArgs)。
+   clear_book 照回報 unbind_clears_book 帶,框裡那句後果跟著走(同單帳戶) */
+function trUnbind(opener, acctId) {
+  const S = TR, id = acctId || trVenueId(), cloud = S.env === "cloud"; if (!id) return;
+  const an = acctId ? trAcctName(trReport(), acctId, (v) => trVenueLabel(v, true)) : null;
+  const named = (title) => (an ? t("macct.namedTitle", { title, name: an }) : title);
   if (S.ub && S.ub.id === id) { trUbShow(S, opener); return; }   // 平倉中／平倉失敗:回到那個框,不另起一次
   const r = trReport() || {}, k = trUbKind(r, id), venue = trUbVenue(id);
   const keep = { ok: t("tr.ub.keepGo"), onOk: () => trUbKeep(S, id) };
   if (k.kind === "paper" || k.kind === "x0") {
-    const lines = k.kind === "paper" ? [t("tr.unbindWarnPaper")] : [t(cloud ? "tr.ub.x0Cloud" : "tr.ub.x0")].concat(id === "president" ? [t("tr.ub.x0Pres")] : id === "sinopac" ? [t("sp.ub.x0")] : []);
-    confirmBox(trUbMark({ title: t("tr.unbind"), lines, ok: t("tr.unbind"), opener, onOk: () => trUbKeep(S, id) }));
+    const lines = k.kind === "paper" ? [t("tr.unbindWarnPaper")] : an ? [t("macct.ubX0", { name: an })].concat(id === "president" ? [t("tr.ub.x0Pres")] : [])
+      : [t(cloud ? "tr.ub.x0Cloud" : "tr.ub.x0")].concat(id === "president" ? [t("tr.ub.x0Pres")] : id === "sinopac" ? [t("sp.ub.x0")] : []);
+    confirmBox(trUbMark({ title: named(t("tr.unbind")), lines, ok: t("tr.unbind"), opener, onOk: () => trUbKeep(S, id) }));
     return;
   }
   const p = k.p, lead = p.rows ? trUbRowsEl(p.rows, p.at) : null, head = p.rows ? [] : [t("tr.ub.unreadN")];
@@ -7208,13 +8078,13 @@ function trUnbind(opener) {
       : [k.old ? trUbSay("tr.ub.keepOld", { venue }) : t("tr.ub.cantClose")];
     // 機器解除就清帳本(回報 unbind_clears_book)才講接回後的後果:同一顆鈕在哪個框按都講;沒這個值就不講
     if (r.unbind_clears_book === true) lines.push(t("tr.ub.keepRejoin"));
-    confirmBox(trUbMark(Object.assign({ title: trUbTitle("tr.ub.closedTitle", p.n), opener, lead, lines: head.concat(lines) }, keep)));
+    confirmBox(trUbMark(Object.assign({ title: named(trUbTitle("tr.ub.closedTitle", p.n)), opener, lead, lines: head.concat(lines) }, keep)));
     return;
   }
   // CTPro 模式(12-07 §2.8):部位列、讀取時間、按鈕照舊,只換三句後果(平倉＝口數檔改 0、自己處理＝檔案停在最後的口數、怎麼停)
   const ct = !cloud && trCtpLive(r) === id;
   confirmBox(trUbMark(Object.assign({
-    title: trUbTitle("tr.ub.askTitle", p.n), opener, lead,
+    title: an ? (p.n == null ? t("macct.ubAskN", { name: an }) : p.n === 1 ? t("macct.ubAsk1", { name: an }) : t("macct.ubAsk", { name: an, n: p.n })) : trUbTitle("tr.ub.askTitle", p.n), opener, lead,
     lines: head.concat(ct ? [t("ctp.ubClose"), t("ctp.ubKeep"), t("ctp.ubKeep2")].concat(r.unbind_clears_book === true ? [t("tr.ub.keepRejoin")] : [])
       : [t(r.self_ledger === true ? "tr.ub.closeSelf" : "tr.ub.closeAll"), trUbSay(r.unbind_clears_book === true ? "tr.ub.keep" : "tr.ub.keepAskOld", { venue })]),
     // stay:按了不關框,原地換成「平倉中」(設計稽核 M7)
@@ -7229,13 +8099,17 @@ async function trUbKeep(S, id) {
   // 統一(這台電腦):機器上的五行與憑證先拿掉,成功了主行程才丟掉它存的帳密(presidentUnbind)
   // 清不清帳本由畫面決定:回報說會清才帶 clear_book(同框裡那句後果);統一／群益與雲端群益由主行程照同一個值帶
   const clear = (trReport() || {}).unbind_clears_book === true ? { clear_book: true } : {};
-  const res = cloud && id === CAPITAL ? await capUnbindSend() : cloud ? await trSend(S, "credentials_remove", { env: trEnvNames(id), ...clear })
+  const multi = trMulti(trReport()), acctArgs = { account: id, ...clear };
+  // 多帳戶:一律帶 account(舊形狀機器回 UPDATE_APP;台灣券商也走這條,程式稽核 P2-4、P2-8)
+  const res = multi ? (cloud ? await trSend(S, "credentials_remove", acctArgs) : await S.api.tradeSend("credentials_remove", acctArgs))
+    : cloud && id === CAPITAL ? await capUnbindSend() : cloud ? await trSend(S, "credentials_remove", { env: trEnvNames(id), ...clear })
     : id === "president" ? await window.blave.presidentUnbind() : id === CAPITAL ? await window.blave.caplUnbind()
     : id === "sinopac" ? await window.blave.sinopacUnbind()
     : await S.api.tradeSend("credentials_remove", { env: trEnvNames(id), ...clear });
   S.unbinding = false; S.sig = {};
   // 失敗文案帶 S.env:跨 await 之後 TR 可能已經是另一邊,不帶會拿本機那組「這台電腦」的句子
   if (!res || !res.ok) { trAlert(trSendError(res, "unbind", S.env), "noaccount", S); if (mine()) { trPaintSet(); $("tr-tab-set").focus(); } trPollSoon(1500); return; }
+  if (multi) trackEvent("macct_removed", { close: cloud ? "c_n" : "l_n" });
   trAlert("", null, S); S.edits = {};
   if (cloud) { S.cxPend = { what: "unbind", at: Date.now() }; if (mine()) { trPaintSet(); $("tr-tab-set").focus(); } trPollSoon(1500); return; }   // 雲端要等回報:那一列灰字
   if (mine()) $("tr-nav").focus();             // 這個分頁馬上會整個換成 onboard:焦點先停在入口
@@ -7248,15 +8122,17 @@ async function trUbClose(S, id, rows, at, retry) {
   S.ub = { id, rid, rows, at, state: "run", sentAt: Date.now(), ackAt: null, lf: null, m: null, box: false };
   trUbShow(S);
   if (TR === S && S.open) trPaintSet();
-  const args = { env: trEnvNames(id), request_id: rid, ...((trReport() || {}).unbind_clears_book === true ? { clear_book: true } : {}) }, cloud = S.env === "cloud";
+  const multi = trMulti(trReport());
+  const args = { ...(multi ? { account: id } : { env: trEnvNames(id) }), request_id: rid, ...((trReport() || {}).unbind_clears_book === true ? { clear_book: true } : {}) }, cloud = S.env === "cloud";
   // 統一／群益(這台電腦):走主行程,它等機器真的解除了(回報裡那一家不見)才丟掉存的帳密
-  const res = cloud ? await trSend(S, "close_then_unbind", args)
+  const res = cloud || multi ? (cloud ? await trSend(S, "close_then_unbind", args) : await S.api.tradeSend("close_then_unbind", args))
     : id === "president" ? await window.blave.presidentUnbind({ close: true, requestId: rid })
     : id === CAPITAL ? await window.blave.caplUnbind({ close: true, requestId: rid })
     : id === "sinopac" ? await window.blave.sinopacUnbind({ close: true, requestId: rid })
     : await S.api.tradeSend("close_then_unbind", args);
   const u = S.ub; if (!u || u.rid !== rid) return;
   const state = res && res.ok ? String(res.result || "").replace(/^close_then_unbind=(?:restart_stopped:)?/, "") : null;
+  if (multi && res && res.ok && !retry) trackEvent("macct_removed", { close: cloud ? "c_y" : "l_y" });
   if (state === "started" || state === "already_running" || state === "held" || state === "unconfirmed") { u.ackAt = Date.now(); trPollSoon(cloud ? 1500 : 500); return; }
   S.ub = null;
   if (state === "not_bound") { trPollSoon(300); return; }
@@ -8365,7 +9241,10 @@ function trOrderErrText(sym, err, row) {
 /* 事件級別:先讀 api 帶的 level(trEvApiLevel),缺欄位才用這張表——鏡射 api agent_events.SPECS + level_for
    (halt 看 source、主機重開看 trigger),同網頁 ovEvLevel;不在表裡的當 P3。標題顏色只看它:1 紅、2 強調、3 一般字 */
 const TR_EV_P1 = ["order_error", "order_unconfirmed", "manual_close_required", "execution_interrupted", "execution_fallback_market", "execution_stuck",
-  "market_hold", "settings_unsafe", "machine_restart_stop_failed", "downtime_paused", "venue_stops_missing", "venue_login_blocked", "data_gap_exposed", "reconciler_hang_halted"];
+  "market_hold", "settings_unsafe", "machine_restart_stop_failed", "downtime_paused", "venue_stops_missing", "venue_login_blocked", "data_gap_exposed", "reconciler_hang_halted", "accounts_runtime_missing"];
+const TR_AMR_NOTE = { runtime: "macct.amr.runtime", unset: "macct.amr.unset", venue: "macct.amr.venue" };   // accounts_runtime_missing 的說明照 reason
+// 雲端視角那一組(程式稽核 r3 P3;出口:runtime 聯絡我們、unset 更新雲端主機、venue 到設定解除連接;設計稽核 r4)
+const TR_AMR_NOTE_C = { runtime: "macct.amr.runtimeC", unset: "macct.amr.unsetC", venue: "macct.amr.venueC" };
 const TR_EV_P2 = ["reconciler_dead", "reconciler_hang_restarted", "machine_woke", "venue_disconnected", "strategy_failed", "bar_stale", "target_stale", "dead_members", "scheduler_error",
   "venue_unbound", "market_check_off", "ui_override", "settings_rollback_failed", "report_degraded", "exchange_unreachable",
   "machine_silent", "disk_full", "memory_low", "report_rejected", "tw_feed_fallback",
@@ -8632,6 +9511,8 @@ function trEventText(type, d, strat) {
   }
   if (type === "execution_interrupted") return out(t("tr.ov.evExecInterrupted"), t("tr.ov.evExecInterruptedNote"));
   if (type === "reconciler_hang_restarted") return out(t("tr.ov.evHangRestarted"), null);
+  // 多帳戶只剩原本那個帳戶在下單(P1):標題同通知,說明照 reason(認不得照 unset)。網頁 ovEventRow 另案補
+  if (type === "accounts_runtime_missing") { const M = TR.env === "cloud" ? TR_AMR_NOTE_C : TR_AMR_NOTE; return out(t("macct.amr.title"), t(M[d.reason] || M.unset)); }
   if (type === "reconciler_hang_halted") return out(t("tr.ov.evHangHalted"));   // 0.1.62 Wei:暫停類事件只留標題,說明在頁首原因行
   if (type === "machine_woke") return out(t("tr.ov.evWoke"), t(d.held === true ? "tr.ov.evWokeNoteHeld" : "tr.ov.evWokeNote", { d: trSleepText(d.minutes) }));
   /* 停損固定張數的交易所(StockCoin):部位改了數量,停損停利沒能照新數量重掛(failed,附註照 change 選)或只蓋部分部位、沒動(partial)。
@@ -8979,7 +9860,7 @@ let cxOpener = null;
    bn = 主行程 binance_link 的 state(重查結果),設定分頁的帳戶那一列用。 */
 /* venue:null = 還沒選(交易所磚);PAPER 只在框腳「先用模擬交易」送出那一下。bound = 綁著真實帳戶(停在那一家、主鈕換金鑰);
    paperBound = 綁著模擬(磚照出,連上真實帳戶直接取代) */
-const CXF = { env: "local", venue: null, apiKey: "", secret: "", passphrase: "", ip: undefined, ipBusy: false, res: null, lockUntil: 0, lockTimer: null, bn: null, bound: false, paperBound: false, kc: null };
+const CXF = { env: "local", venue: null, apiKey: "", secret: "", passphrase: "", ip: undefined, ipBusy: false, res: null, lockUntil: 0, lockTimer: null, bn: null, bound: false, paperBound: false, kc: null, acct: null, acctName: "" };
 const cxBag = () => TR_BAGS[CXF.env === "cloud" ? "cloud" : "local"];
 // 雲端主機現在的對外 IP(cloud.js 只在 running 時交出來;停機的主機沒有固定 IP)
 function cxCloudIp() { const c = TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud; const ip = c && c.machine && c.machine.public_ip; return typeof ip === "string" && ip ? ip : null; }
@@ -8990,9 +9871,21 @@ function cxForget() { CXF.apiKey = ""; CXF.secret = ""; CXF.passphrase = ""; CXF
 /* onConnected:策略頁的〔自動下單〕／〔連接帳戶〕接連接框時帶(spec strategy-page-autotrade §5)。過了上面兩道早退才記,
    框沒開成就不留;cxModalClose(true)(四條完成路都經過它)叫一次,關掉沒接(false)就丟掉 */
 const CXW = { cb: null };
-function cxModalOpen(opener, venue, onConnected) {
+// 帳戶模式只收兩種形狀;換金鑰的帳戶 id 要合規、那一家要是這個框連得了的加密交易所(台灣期貨組下一版)
+function cxAcctMode(acct) {
+  if (!acct || typeof acct !== "object") return null;
+  if (acct.kind === "add") return { kind: "add" };
+  const a = acct.a, ven = a && trAcctVenue(a.id);
+  return acct.kind === "rekey" && a && TR_ACCT_ID_RE.test(String(a.id)) && Object.prototype.hasOwnProperty.call(CX_VENUES, ven) && cxVenueOpen(ven) ? { kind: "rekey", a: { id: a.id, name: a.name } } : null;
+}
+// macct_added 的 kind(api desktop_telemetry):l／c 視角 × crypto／txf(台灣期貨三家)
+function cxAcctKind(env, venue) { return (env === "cloud" ? "c_" : "l_") + (venue === CAPITAL || venue === "president" || venue === "sinopac" ? "txf" : "crypto"); }
+/* acct:多帳戶的帳戶模式(設計稽核 M8;同網頁 cxOpen 的 cxAcct)。{ kind: "add" } = 〔新增帳戶〕(磚只列加密組、框腳沒有模擬、帶名稱欄);
+   { kind: "rekey", a } = 換那個帳戶的金鑰(停在那一家)。每次開框都重設、關框清掉:殘留會把金鑰送進別的帳戶。送出一律帶 account(本機 acctAdd、雲端 cloudConnect) */
+function cxModalOpen(opener, venue, onConnected, acct) {
   const env = ENV.cur;
   if (TR.env !== env || !$("cx-scrim").hidden) return;
+  if (acct != null && !cxAcctMode(acct)) return;   // 帶了帳戶模式卻不合規:不開(落回一般模式會鎖在第一家、送不帶帳戶的金鑰)
   if (env === "cloud" && envCloudKind(TR_BAGS.cloud.st) !== "running") return;
   CXW.cb = typeof onConnected === "function" ? onConnected : null;
   CXF.env = env;
@@ -9006,6 +9899,8 @@ function cxModalOpen(opener, venue, onConnected) {
   CXF.venue = CXF.bound ? real : venue === CAPITAL ? CAPITAL : venue === "president" && env === "local" ? venue : null;   // 群益:雲端 capital.js / 這台電腦 capital_local.js
   if (bound && venue === "president" && env === "local" && trPresLoginHeld(st && st.report, "president")) CXF.venue = venue;   // 跟別家同綁時第一家不是統一:〔繼續〕要開統一
   if (venue === "sinopac" && SINOPAC_LOCAL_ON && (!bound || real === "sinopac")) CXF.venue = venue;   // 〔繼續〕〔重新登入〕回永豐那一條(兩個視角)
+  CXF.acct = cxAcctMode(acct); CXF.acctName = "";
+  if (CXF.acct) { CXF.bound = CXF.acct.kind === "rekey"; CXF.paperBound = false; CXF.venue = CXF.bound ? trAcctVenue(CXF.acct.a.id) : null; }
   trackFeature("cx_open");
   if (CXF.venue === CAPITAL && env === "cloud" && typeof capResume === "function") capResume();
   if (CXF.venue && CX_VENUES[CXF.venue] && env === "local" && CXF.ip === undefined) cxIpLookup();
@@ -9028,6 +9923,7 @@ function cxModalClose(connected) {
   sc.classList.remove("open"); sc.hidden = true; $("view-ws").inert = false;
   if (typeof capFootLock === "function") capFootLock(false);   // 程式關框(完成、換頁)不留著鎖
   cxForget(); $("cx-body").textContent = ""; cxBag().sig.cxm = null;   // 欄位連同 DOM 一起丟:關掉的框裡不留金鑰
+  CXF.acct = null; CXF.acctName = "";
   $("cx-go").classList.remove("is-lock");   // 驗證碼那一步的灰鈕不帶到下一次開框(群益本機、統一那兩條不管這個 class)
   const o = cxOpener; cxOpener = null;
   const cb = CXW.cb; CXW.cb = null;
@@ -9256,7 +10152,7 @@ function cxTiles(L) {
     });
     w.appendChild(g);
   };
-  const tw = cxTwTiles(CXF.env, window.blave.platform);
+  const tw = CXF.acct ? [] : cxTwTiles(CXF.env, window.blave.platform);   // 新增帳戶:台灣期貨組下一版(runtime 對券商新增一律拒收)
   /* Mac 的台灣期貨段:一句講要 Windows,後面接〔改用雲端主機〕開加購框、預選 Windows(QA 0158 P3-10;spec p3-0160 §11)。
      統一的憑證要在自己的 Windows 申請是開通流程的事,這裡不寫 */
   const macTw = () => { const p = trEl("p", "cx-macnote", t("cx.macTw"));
@@ -9360,13 +10256,13 @@ function cxModalPaint() {
   const blank = !kc && !L.cx.busy && picked && (behind || cxKeysBlank(venue));
   const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || (!!kc && !kcReady(kc));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, venue, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
-  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : CXF.bound ? t("cx.changeKey") : t("cx.connect");
+  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : CXF.bound ? t("cx.changeKey") : CXF.acct ? t("macct.addOk") : t("cx.connect");
   go.hidden = !kc && !picked;
-  $("cx-title").textContent = kc ? t("cx.kc.title") : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
+  $("cx-title").textContent = kc ? t("cx.kc.title") : CXF.acct ? (CXF.acct.kind === "add" ? t("macct.addTitle") : t("macct.rekeyTitle", { name: CXF.acct.a.name })) : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
   if (go.textContent.trim() !== goLabel || !!go.querySelector(".spin16") !== !!L.cx.busy) {
     go.textContent = "";
     if (L.cx.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
@@ -9379,7 +10275,7 @@ function cxModalPaint() {
     if (refocus) { const e = [["cx-api", "apiKey"], ["cx-secret", "secret"], ["cx-pass", "passphrase"]].find(([id, k]) => $(id) && !CXF[k].trim()); if (e) $(e[0]).focus(); }
   }
   // 框腳的模擬(格 1、4):綁著任何一種都不出(綁著模擬時框頂一句講會被取代);驗證碼那一步不出;送出中停用(格 5)
-  const pb = $("cx-paper"); pb.hidden = !!kc || CXF.bound || CXF.paperBound; pb.disabled = !!L.cx.busy || down;
+  const pb = $("cx-paper"); pb.hidden = !!kc || CXF.bound || CXF.paperBound || !!CXF.acct; pb.disabled = !!L.cx.busy || down;
   box.setAttribute("aria-busy", L.cx.busy ? "true" : "false");
   // 雲端的五處差異之 1、4:標題列灰底 +「雲端」記號;鈕正上方講目的地(選了一家才有目的地)
   $("cx-modal").querySelector(".modal-head").classList.toggle("cloud", cloud);
@@ -9437,6 +10333,14 @@ function cxModalPaint() {
     if (CX_VENUES[venue].pass) fld("cx-pass", t("cx.passphrase"), "passphrase", venue === "okx" ? t("cx.passHint") : t("cx.passHintV", { venue: trVenueLabel(venue, true) }));
     // StockCoin 目前只讀得到合約帳戶,這句只對它講(同網頁 cx_note_stockcoin)
     if (venue === "stockcoin") b2.appendChild(trEl("p", "cx-hint", t("cx.note.stockcoin")));
+    // 新增帳戶:選填的名稱(機器配 id;名字照 api clean_name 清過才送,同網頁 cxAcctName)
+    if (CXF.acct && CXF.acct.kind === "add") {
+      const l = trEl("label", "fld"), i = trEl("input", "f-input"); l.appendChild(trEl("span", "fld-l", t("macct.name")));
+      i.id = "cx-acct-name"; i.type = "text"; i.maxLength = 20; i.autocomplete = "off"; i.spellcheck = false; i.placeholder = t("macct.namePh"); i.value = CXF.acctName; i.readOnly = !!L.cx.busy;
+      i.addEventListener("input", () => { CXF.acctName = i.value; });
+      i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); cxConnect(); } });
+      l.appendChild(i); b2.appendChild(l);
+    }
     // Bitget 只開了一種帳戶類型:送出前先講另一種會被拒(兩種都開就不講)
     if (venue === "bitget" && BITGET_VERIFIED_MODES.length === 1) b2.appendChild(trEl("p", "cx-hint", BITGET_VERIFIED_MODES[0] === "classic" ? t("cx.note.bitgetClassicOnly") : t("cx.note.bitgetUtaOnly")));
     // 金鑰去向:整句是提示泡的觸發點(canon › Tooltip:hover 與鍵盤 focus 都出、Esc 收,app.js tipEsc 靠 aria-describedby 認)。雲端的五處差異之 3
@@ -9527,19 +10431,23 @@ async function cxConnectCloud() {
   if (envCloudKind(C.st) !== "running") { cxModalPaint(); return; }
   const kc0 = CXF.kc;
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):主鈕停用,Enter 也不能用空欄位重送金鑰
+  const venue = CXF.venue, acct = CXF.acct;
+  if (acct && venue === PAPER) return;
   C.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
-  const venue = CXF.venue;
+  // 帳戶模式(M8):驗證碼前後兩趟都帶同一個 account(與新增的名稱);開框那一刻定,不在途中換
+  const acctArgs = acct ? Object.assign({ account: acct.kind === "add" ? "new" : acct.a.id }, acct.kind === "add" && trAcctNameClean(CXF.acctName) ? { name: trAcctNameClean(CXF.acctName) } : {}) : {};
   // 每一趟主行程都鑄新的 request_id(關卡擋下時 api 沒佔那顆);碼過期 = 不帶碼再送一次,讓 api 寄新的一組
-  const go = (code) => window.blave.cloudConnect(Object.assign(venue === PAPER ? { venue: "paper" } : { venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase }, { keyChangeCode: code || undefined, lang: LANG }));
+  const go = (code) => window.blave.cloudConnect(Object.assign(venue === PAPER ? { venue: "paper" } : { venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase }, acctArgs, { keyChangeCode: code || undefined, lang: LANG }));
   let r = null, expired = false;
   try {
     r = await go(kc0 && kc0.code);
     if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await go(null); }
   } catch (_) { }
   C.cx.busy = false;
-  if ($("cx-scrim").hidden || CXF.env !== "cloud") { cxForget(); return; }   // 等的時候用戶關了框:結果不上畫面(寫進去的話下一份報告會帶出已連接)
+  if ($("cx-scrim").hidden || CXF.env !== "cloud" || CXF.acct !== acct) { cxForget(); return; }   // 等的時候用戶關了框(或關了又開成別的帳戶模式):結果不上畫面(寫進去的話下一份報告會帶出已連接)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(金鑰已經存了)
   if (kc0 && CXF.kc !== kc0 && !(r && r.ok)) { C.sig.cxm = null; cxModalPaint(); return; }
+  if (r && r.ok && acct) { kcNext(kc0, { code: "OK" }); cxForget(); trackFeature("cx_real_ok"); ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); return cxAcctDone(C, acct, venue, r, "cloud"); }
   if (r && r.ok) {
     kcNext(kc0, { code: "OK" });
     cxForget();
@@ -9553,6 +10461,13 @@ async function cxConnectCloud() {
   }
   CXF.res = r && typeof r.code === "string" ? Object.assign({}, r, { expired }) : { code: "UNKNOWN", detail: {} };
   if (CXF.res.code === "BAD_SECRET") CXF.secret = "";
+  // 帳戶類拒收(名單、上限、ACCOUNT_MISMATCH…;機器回的原句):照帳戶那組句子講,新增被拒記 macct_refused
+  // 被 api accounts.gate 擋下(detail.refused,cloudcmd ACCOUNT_GATE_CODES)也走這裡:不落「指令沒有送到」
+  const acctWhy = CXF.res.detail ? CXF.res.detail.refused || CXF.res.detail.error : "";
+  if (acct && trAcctRefuse(String(acctWhy || ""))) {
+    if (acct.kind === "add") trAcctRefuseTrack(Object.assign({}, CXF.res, { error: acctWhy }));
+    C.cx.err = trAcctRefuseText(Object.assign({}, CXF.res, { error: acctWhy }), "save"); CXF.res = null; srSay(C.cx.err); C.sig.cxm = null; cxModalPaint(); const g = $("cx-go"); if (g) g.focus(); return;
+  }
   CXF.kc = kcNext(kc0, CXF.res);
   if (CXF.kc) { CXF.res = null; srSay(kcSay(CXF.kc.view)); C.sig.cxm = null; cxModalPaint(); kcFocus(CXF.kc); return; }
   srSay(cxChkText(CXF.res));
@@ -9573,14 +10488,42 @@ async function cxConnect() {
   if (CXF.env === "cloud") { if (!TR_BAGS.cloud.cx.busy && !$("cx-scrim").hidden && ENV.cur === "cloud" && (CXF.kc || !cxCloudBehind(CXF.venue))) return cxConnectCloud(); return; }
   const L = TR_BAGS.local;
   if (L.cx.busy || ENV.cur !== "local" || $("cx-scrim").hidden) return;
+  if (CXF.acct) return CXF.venue === PAPER ? undefined : cxConnectAcct();   // 帳戶模式一律走 acctAdd(帶 account),不走舊形狀的 credentials
   if (CXF.venue === BINANCE) return cxConnectBinance();
   if (CXF.venue !== PAPER) return cxConnectVenue();
   return cxConnectPaper();
 }
+/* 帳戶模式、這台電腦(M8):金鑰交給主行程 acct-add(trusted;Binance 先過權限查),回 { ok, account }。拒收照帳戶那組句子(trAcctKeyFail),框留著 */
+async function cxConnectAcct() {
+  const L = TR_BAGS.local, venue = CXF.venue, acct = CXF.acct, isNew = acct.kind === "add";
+  if (venue === BINANCE && Date.now() < CXF.lockUntil) return;
+  const name = isNew ? trAcctNameClean(CXF.acctName) : "";
+  L.cx = { busy: true, err: null, retest: false }; CXF.res = null; L.acctBusy = isNew ? "add" : acct.a.id; cxModalPaint();
+  let r = null; try { r = await window.blave.acctAdd({ venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase, account: isNew ? "new" : acct.a.id, name: name || undefined }); } catch (_) { }
+  L.cx.busy = false; L.acctBusy = null;
+  if ($("cx-scrim").hidden || CXF.env !== "local" || CXF.venue !== venue || CXF.acct !== acct) { cxForget(); return; }   // 等的時候關了框／換了一家:結果不上畫面
+  if (r && r.ok) { cxForget(); return cxAcctDone(L, acct, venue, r, "local"); }
+  if (isNew) trAcctRefuseTrack(r);
+  if (r && r.code === "BAD_SECRET") CXF.secret = "";
+  L.cx.err = trAcctKeyFail(r, venue); srSay(L.cx.err); L.sig.cxm = null; cxModalPaint();
+  const f = $("cx-go"); if (f) f.focus();
+}
+/* 帳戶模式成功:換金鑰講一句;新增記 macct_added(kind 照實際交易所類別)、跳策略組合、範圍切到新帳戶、自動開〔選擇策略〕(Wei 12-17 裁 7B)。
+   帳戶 id:本機 acct-add、雲端 cloud-connect 都從 ack 的 result.account 取(runtime _cmd_account_credentials 回它,api ack 原樣存 result);
+   沒帶(舊 lib)→ 清單底講「正在新增帳戶」,等回報帶出來 */
+function cxAcctDone(S, acct, venue, r, env) {
+  cxModalClose(true); S.sig.set = null; trPollSoon(800);
+  if (acct.kind !== "add") { srSay(t("macct.rekeyed", { name: acct.a.name })); return; }
+  trackEvent("macct_added", { kind: cxAcctKind(env, venue) });
+  const id = r && typeof r.account === "string" && TR_ACCT_ID_RE.test(r.account) ? r.account : null;
+  if (!id || TR !== S) { S.acctErr = { id: null, text: t("macct.adding") }; if (TR === S) trPaint(); return; }
+  S.poAcct = id; S.poNew = id; S.edits = {}; S.raw = {}; S.picked = null;
+  poOpen(); setTimeout(() => { if (TR === S && S.view === "po" && $("ps-scrim").hidden) psOpen($("po-h")); }, 0);
+}
 // 框腳「先用模擬交易」:綁模擬、關框(spec §2「先用模擬交易」)。綁著任何一種都不出這顆;雲端走 cxConnectCloud 的模擬那條
 function cxPaperGo() {
   const L = cxBag();
-  if (L.cx.busy || CXF.bound || CXF.paperBound || CXF.kc) return;
+  if (L.cx.busy || CXF.bound || CXF.paperBound || CXF.kc || CXF.acct) return;
   CXF.venue = PAPER; cxForget(); L.cx.err = null; L.sig.cxm = null;
   return cxConnect();
 }
@@ -9672,9 +10615,9 @@ function psRow(r, cloud, i) {
   if (r.gone) nm.appendChild(trEl("span", "ps-gone", t("tr.pick.gone")));
   let note = null;
   if (r.note === "twd" || r.note === "twdKeep") note = nm.appendChild(trEl("span", "ps-note", r.note === "twd" ? t("tr.pick.twd") : t("tr.pick.twdKeep")));
-  else if (r.note === "txf" || r.note === "txfKeep") note = nm.appendChild(trEl("span", "ps-note", t(r.note === "txf" ? "tr.pick.txf" : "tr.pick.txfKeep", { venue: trTwVenueName(trVenueId()) })));
+  else if (r.note === "txf" || r.note === "txfKeep") note = nm.appendChild(trEl("span", "ps-note", t(r.note === "txf" ? "tr.pick.txf" : "tr.pick.txfKeep", { venue: trTwVenueName(trPoVenue()) })));
   else if (r.note === "twStockSelf") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twStockSelf")));
-  else if (r.note === "twdVenue") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twdVenue", { venue: trVenueLabel(trVenueId(), true) })));
+  else if (r.note === "twdVenue") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twdVenue", { venue: trVenueLabel(trPoVenue(), true) })));
   else if (r.note === "stale" || r.note === "staleKeep") note = nm.appendChild(trEl("span", "ps-note", t(r.note === "stale" ? "tr.pick.stale" : "tr.pick.staleKeep")));
   else if (r.locked && r.note !== "auto") note = nm.appendChild(trEl("span", "ps-note", cloud ? t("tr.typeCHost") : t("tr.typeC")));
   if (note) { note.id = "ps-why-" + i; note.setAttribute("aria-hidden", "true"); cb.setAttribute("aria-describedby", note.id); }
@@ -9770,7 +10713,7 @@ function psAutoTrack(rows) {
 }
 // 配置用途的列(psOpen 開框、psLive 框開著時重算同一份)
 function psAmountRows(S, names, prefs) {
-  return trPickRows(typeof sfApplyOrder === "function" ? sfApplyOrder(S.list, prefs.order) : S.list, names, (trReport() || {}).can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), prefs.flags, trTwdVenueLock(), trTwStockSelf(), trStaleBacktest(trReport()), trAutoFor(S, Date.now()));   // 台灣期貨券商(統一、群益)只下台指期:非台指期的列鎖住,已勾的可以取消
+  return trPickRows(typeof sfApplyOrder === "function" ? sfApplyOrder(S.list, prefs.order) : S.list, names, (trReport() || {}).can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), prefs.flags, trTwdVenueLock(trPoVenue()), trTwStockSelf(trPoVenue()), trStaleBacktest(trReport()), trAutoFor(S, Date.now()));   // 台灣期貨券商(統一、群益)只下台指期:非台指期的列鎖住,已勾的可以取消
 }
 // 這一袋的自動重跑判斷函式;剛按〔再跑一次〕的那支,報告還沒跟上(兩分鐘內)照「更新績效中」畫,不閃回原樣
 const PS_RETRY_HOLD_MS = 120000;

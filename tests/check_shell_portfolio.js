@@ -149,10 +149,10 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   // 帳戶幣照排第一的那家(同真的 trCcy:讀到的幣 → 那家的固定幣別),同綁兩家時分得出是哪一家的幣
   vm.runInContext("var TR_VENUE_CCY_OTHER = { paper: 'USDT', capital: 'TWD', president: 'TWD' };\nfunction trCcy() { const r = TR && TR.st && TR.st.report, ids = r ? trVenueIds(r) : [], e = ids.length ? trLiveEntry(r, ids[0]) : null; return (e && e.currency) || (ids.length ? trVenueCcy(ids[0]) : null) || 'USDT'; } function trUnit() { return trCcy(); } function trEquity() { return 10000; }", ctx);
   vm.runInContext("var delCtx = null;\n" + (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var "), ctx);
-  vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trNamesOf", "trNames",
+  vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
     "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTwLotsText", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
     "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+    "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trLensRun", "trCatchWhole", "trWholeEach", "trWholeAmounts", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
   // 部位頁合計列的槓桿提示與倍數泡(leverage-hint SPEC §3.3／§3.5):曝光、泡的狀態與接線那一段整塊切(不在純邏輯段;IntersectionObserver 在 vm 裡沒有 = 不送)
   vm.runInContext(src.slice(src.indexOf("/* 提醒曝光(feature_used"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), ctx);
   const V = { credentials: true, pair: true, order: true, account: true };
@@ -227,7 +227,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     const IDLE = { amounts_if_idle: true };
     const draft = btns(bag({}, IDLE), "noaccount"), bad = btns(bag({}, IDLE), "noaccount", (b) => { b.bad = { btc: "x" }; b.raw = { btc: "12abc" }; }), bound = btns(bag({ binance: V }, IDLE), "dead"),
       clean = btns(bag({}, IDLE), "noaccount", (b) => { b.edits = {}; }), cloud = btns(bag({}, IDLE), "noaccount", (b) => { b.env = "cloud"; }),
-      multi = btns(bag({}, { trade_accounts: [], amounts_if_idle: true }), "noaccount"), oldRt = btns(bag({}), "noaccount");
+      multi = btns(bag({}, { trade_accounts: [{ id: "binance", venue: "binance" }], amounts_if_idle: true }), "noaccount"), oldRt = btns(bag({}), "noaccount");
     ok("連接後自動儲存:沒連帳戶＋草稿 → 〔還原〕〔連接帳戶〕、沒有〔儲存〕;壞格停用;已連帳戶 →〔儲存〕;沒草稿 → go-connect;雲端、多帳戶、舊 runtime(沒有 amounts_if_idle,§11-1)照舊〔儲存〕",
       J(draft) === J(["revert", "cx-draft"]) && J(bad) === J(["revert", "cx-draft:off"]) && J(bound) === J(["revert", "save"]) && J(clean) === J(["go-connect"]) && J(cloud) === J(["revert", "save"]) && J(multi) === J(["revert", "save"]) && J(oldRt) === J(["revert", "save"]),
       J({ draft, bad, bound, clean, cloud, multi, oldRt }));
@@ -247,7 +247,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       first.act === "save" && alive.act === "drop" && alive.ev === "cfg_as_skip" && old.act === "drop" && old.ev === "cfg_as_skip" && other.act === "wait", J({ first, alive, old, other }));
     { // 稽核 connect-autosave-desktop 測試缺口:其餘欄位逐一真的跑(每一列只動那一欄)
       const RU = { stopped: { reason: "machine_restart", gated: false } };
-      const unconf = facts({ reconciler: Object.assign({ alive: false }, RU) }), multi = facts({ trade_accounts: [] }), typing = facts({}, "dead", { typing: true });
+      const unconf = facts({ reconciler: Object.assign({ alive: false }, RU) }), multi = facts({ trade_accounts: [{ id: "binance", venue: "binance" }] }), typing = facts({}, "dead", { typing: true });
       const newB = facts({}, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
       const newUnk = facts({ strategy_kinds: { btc: { type: "A" }, tw: { type: "A" } } }, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
       const newTB = facts({ strategy_kinds: { btc: { type: "A" }, tw: { type: "A" }, new1: { type: "B" } } }, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
@@ -584,6 +584,25 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       // spec 0158-catchup-intro §1.3:預選補齊要分得出「沒有單」和「不知道」
       ok("trCatchPlan:讀過帳沒有單 → { text: null, n: 0, key: \"\" };有一筆 → n = 1、key 是「方向標的 數量」(不含股名,同網頁);沒連交易所(不知道)→ null",
         none === '{"text":null,"n":0,"key":"","items":[]}' && JSON.stringify(one.items) === '[{"k":"+BTCUSDT","q":100,"exact":false}]' && !!one && one.n === 1 && /tr\.opt\.catchWill/.test(one.text) && one.key === "+BTCUSDT 100 USDT" && unknown === null, [none, one, unknown]); }
+    /* 多帳戶 F M2／P1-4:真的 trAcctLens＋trCatchPlan＋trBook。兩個 Binance 帳戶,帳本與金額不同:帳戶框的單是那個帳戶的差額(不是原本那個帳戶的帳本),
+       整機框兩個帳戶各一列、計畫句的金額是兩欄加總 */
+    { const keep = ctx.TR; ctx.TR = bag({ binance: V, binance__a2: { credentials: true, pair: true, order: false, account: false } }); const rp = ctx.TR.st.report, now = Math.floor(Date.now() / 1000);
+      rp.config.allocations = { btc: { binance: 500, binance__a2: 300 } }; rp.config.amounts = { btc: 500, tw: 0 };
+      rp.last_reconcile = { ts: now, actual: { BTCUSDT: { side: "long", size: 400 } } }; rp.account.read_at = now - 100;
+      rp.trade_accounts = [{ id: "binance", name: "主", bound: true, halt: {} },
+        { id: "binance__a2", name: "副", bound: true, halt: {}, account: { ok: true, equity: 5000, currency: "USDT", positions: { BTCUSDT: { side: "long", size: 100 } }, read_at: now - 100 },
+          last_reconcile: { ts: now, actual: { BTCUSDT: { side: "long", size: 100 } } } }];
+      const a2 = vm.runInContext("TR = this.TR; trLensRun({ id: 'binance__a2', name: '副' }, () => trCatchPlan(trReport()))", ctx);
+      const a1 = vm.runInContext("trLensRun({ id: 'binance', name: '主' }, () => trCatchPlan(trReport()))", ctx);
+      const whole = vm.runInContext("trCatchWhole(TR.st.report)", ctx), amts = vm.runInContext("JSON.stringify(trWholeAmounts(TR.st.report))", ctx), back = vm.runInContext("TR.st.report === this.TR.st.report && !TR.st.report.__acct", ctx);
+      ok("M2 帳戶框(真的 trAcctLens＋trCatchPlan):加開帳戶目標 300、它自己的帳本 100 → 買進 BTCUSDT 200 USDT;原本那個帳戶 500 − 400 → 100(各用各的帳本與那一欄)",
+        !!a2 && /"sym":" BTCUSDT","n":"200 USDT"/.test(a2.text) && a2.n === 1 && !!a1 && /"sym":" BTCUSDT","n":"100 USDT"/.test(a1.text), [a2 && a2.text, a1 && a1.text]);
+      ok("P1-4 整機框:兩個帳戶各一列(帳戶名在前)、計畫句金額是兩欄加總、跑完報告換回原本那份",
+        !!whole && whole.who === true && whole.n === 2 && J(whole.rows.map((x) => x.who)) === J(["主", "副"]) && /100 USDT/.test(whole.rows[0].text) && /200 USDT/.test(whole.rows[1].text)
+        && amts === J({ btc: 800, tw: 0 }) && back === true, [whole, amts]);
+      delete rp.trade_accounts;
+      ok("…多帳戶但清單還沒帶(只從 allocations 看得出):整機補齊單不知道(null),不只列原本那個帳戶", vm.runInContext("trCatchWhole(TR.st.report)", ctx) === null);
+      ctx.TR = keep; vm.runInContext("TR = this.TR;", ctx); }
     // 開發版截圖 12-16(同綁 Binance＋群益):補齊那一行只看排第一的那家,路由到群益的台指期那一腿不列;每一腿都寫帳戶幣 USDT(SOLUSDC 應是 USDC)。
     // 改成照每檔貢獻策略的路由判這家交不交易、幣別照標的自己的計價(spec display-ccy §4.1、§4.2)
     { const keep = ctx.TR; ctx.TR = bag({ binance: V, capital: V }); const rp = ctx.TR.st.report;
@@ -714,11 +733,11 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     ok("trCatchPlan:訊號還沒算出來(states 沒有這支)而且沒有別的單 → null(不講沒有要補的單)", (() => { ctx.TR = bag({ binance: V }); const r = ctx.TR.st.report; delete r.states.btc; delete r.states.tw;
       return vm.runInContext("TR = this.TR; trCatchPlan(TR.st.report)", ctx); })() === null);
     ok("等新訊號提醒:還沒算出訊號(states 沒有這支)→ 不算", (() => { ctx.TR = bag({ binance: V }); const r = ctx.TR.st.report; delete r.states.btc; return vm.runInContext("TR = this.TR; trWaitStranded(TR.st.report)", ctx); })() === 0);
-    ok("等新訊號提醒掛在 wait 選項的 warn,只在 > 0 時", /warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null/.test(src) && /const stranded = trWaitStranded\(r\);/.test(src));
+    ok("等新訊號提醒掛在 wait 選項的 warn,只在 > 0 時", /warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null/.test(src) && /stranded = sw \? sw\.reduce\(\(a, b\) => a \+ \(b \|\| 0\), 0\) : trWaitStranded\(r\);/.test(src));
     // 0.1.58(spec 0158-catchup-intro §1.2):會下的單從說明句後面搬到選項的 list(另起一行),資料夠新才出;行為在 check_shell_start_box.js 跑
     // 稽核 0158 M2:資料舊也照列(同網頁),手動選補齊送出的就是畫面上那幾筆;新鮮度只管預選
     // Wei 12-15 簡化稽核 #3:要下的單寫進補齊選項底下那一句(「現在買進 …」),不另起一行;舊 lib 單一鈕那條照舊接在 lines 最後
-    ok("補齊的單寫在 catch 選項底下那一句(tr.opt.catchNow,plan0.bare);舊 lib 單一鈕那條接在 lines 最後", /desc: plan0 && plan0\.n > 0 \? t\("tr\.opt\.catchNow", \{ orders: plan0\.bare \}\) : t\("tr\.opt\.catchNoneNow"\),\n\s*list: null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
+    ok("補齊的單寫在 catch 選項底下那一句(tr.opt.catchNow,plan0.bare);舊 lib 單一鈕那條接在 lines 最後", /desc: plan0 && plan0\.n > 0 \? \(plan0\.who \? null : t\("tr\.opt\.catchNow", \{ orders: plan0\.bare \}\)\) : t\("tr\.opt\.catchNoneNow"\),\n\s*list: plan0 && plan0\.n > 0 && plan0\.who \? trCatchRowsNode\(plan0\) : null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
   // runtime 10-14:解除綁定保留成員與金額、只清路由。解除 → 重新綁定 → 頁面是 Z(路由空的)→ 存一次 → 可以啟動
   { const rep = (venues, ex) => ({ venues, can_wait_start: true, halt: { halted: true, reason: "exchange unbound (paper)", source: "web" }, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
     const P = { paper: V };
@@ -853,7 +872,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     TR_ZONE_LOTS: "lots", trVenueId: () => null, trUnit: () => null, trMultZone: () => null, trZoneOrder: (ks) => ["USDT", "USDC", "TWD", "lots", "?"].filter((z) => ks.indexOf(z) >= 0), mpsConv: (v, a, b) => (a === b ? v : fx[a] && fx[b] ? (v / fx[a]) * fx[b] : null),
     trZoneOf: (n) => zone[n], TR_ZONE_UNKNOWN: "?", TR_TXF_CCY: "TWD", trCtStored: () => null, trStored: () => stored, trBase: () => stored, trNames: () => Object.keys(prop.weights), trTxfPrice: () => null, trRoundLots: (x) => Math.round(x),
     mgSpec: () => null, mgCt: () => null, mgProposal: () => prop, mgSameAsAmounts: () => true, trCfgUnread: () => false, trReport: () => ({}), trackFeature: () => {}, trCfOpen: (o) => cfOpens.push(o), mgMethod: () => null, poSetTab: () => {}, mgPaint: () => {} });
-  vm.runInContext(pp.replace(/^const /gm, "var ") + "\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgSave", "mpsMembers", "mpsWeight", "mpsFundOf", "mpsLev", "mpsRows", "mpsAmountsPayload", "mgApply", "mgSizeNum", "mgFundCcyFreeze", "mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mgFundText", "mgFundFormat"].map((n) => cutF(psrc, n)).join("\n"), ctx);
+  vm.runInContext(pp.replace(/^const /gm, "var ") + "\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgSave", "mpsMembers", "mpsWeight", "mpsFundOf", "mpsLev", "mpsRows", "mpsAmountsPayload", "mgApply", "mgSizeNum", "mgFundCcyFreeze", "mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mgFundText", "mgFundFormat"].map((n) => cutF(psrc, n)).join("\n") + "\n" + ["trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity"].map((n) => cutF(src, n)).join("\n"), ctx);
   ctx.TR = { env: "local", sig: {}, edits: {}, ct: { edits: {}, basis: {} } };
   const call = (s) => vm.runInContext(s, ctx), P1 = { members: ["a", "b"], weights: { a: 0.75, b: 0.25 }, ann_vol_pct: 20, port_returns: { r: [0.01, -0.02, 0.015, -0.01] } };
   // 頁面上投入資金那一格顯示的字(spec portfolio-optimize-lite §2:部位大小攤在頁面上,沒有設定鈕與框)
@@ -1036,8 +1055,8 @@ const mgOptTest = (async () => {
   fs.rmSync(TMP, { recursive: true, force: true }); }
 // 第三台實測(cs-0124-w3)+ 設計稽核電腦版必改
 { const ctx = vm.createContext({ t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), TR: { list: [{ name: "txf", symbol: "TXF", twd: true }, { name: "tsmc", symbol: "2330", twd: true }, { name: "btc", symbol: "BTCUSDT" }] }, PAPER: "paper", TR_TWD_RE: /^(?:TXF|MXF|TMF|\d{4,6}[A-Z]?(?:\.TWO?)?)$/, CX_VENUES: { binance: {} } });
-  vm.runInContext(["trCanonSym", "trTxfSpec", "trCapitalCanon", "trTwBroker", "trVenueKind", "trTradesSym", "trPaperTwOk", "trPaperTw"].map((n) => { try { return cutF(src, n); } catch (_) { return ""; } }).join("\n") + "\nvar TR_TXF_SPECS = " + J({ TXF: { cv: 200, prod: "x" }, MXF: { cv: 50, prod: "y" }, TMF: { cv: 10, prod: "z" } }) + ";", ctx);
-  let vid = "paper"; ctx.trVenueId = () => vid;
+  vm.runInContext(["trCanonSym", "trTxfSpec", "trCapitalCanon", "trTwBroker", "trVenueKind", "trTradesSym", "trPaperTwOk", "trPaperTw", "trPoAcctHere", "trPoVenue"].map((n) => { try { return cutF(src, n); } catch (_) { return ""; } }).join("\n") + "\nvar TR_TXF_SPECS = " + J({ TXF: { cv: 200, prod: "x" }, MXF: { cv: 50, prod: "y" }, TMF: { cv: 10, prod: "z" } }) + ";", ctx);
+  let vid = "paper"; ctx.trVenueId = () => vid; if (typeof ctx.trReport !== "function") ctx.trReport = () => null;   // trPaperTw 經 trPoVenue → trPoAcctHere 讀報告(單帳戶 = trVenueId)
   const run = (x) => vm.runInContext(x, ctx);
   ok("模擬交易照機器(lib/order_paper):台指期以口數成交 → 部位表對得上帳(不是「—」)、picker 不鎖;台股仍不支援;加密交易所不交易台指期",
     run('trVenueKind("paper")') === "paper" && run('trTradesSym("paper", "TXF")') && run('trTradesSym("paper", "TMF")') && !run('trTradesSym("paper", "2330")') && run('trTradesSym("paper", "BTCUSDT")')
@@ -1074,7 +1093,7 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
     && /trPaintGoCfg\(zg\.btn, zg\.fill, zg\.zc\);/.test(src) && /if \(kind !== "pick" && kind !== "amt" && kind !== "draft"\) \{ poOpen\("cfg", true\); return; \}/.test(src) && !/tr-noamt-go/.test(src)
     && S.includes('"po.goCfg": "到策略組合"') && !/"tr\.startOffNoAmtShort"/.test(S));
   ok("Z 時(設計稽核必改 2):有金額、但這家都下不了 → 「還沒有{venue}能下的策略金額。」;完全沒有金額由 trZGuide 換成缺哪一步(spec-autotrade-empty),剩下的只有設定讀不到",
-    /line\.append\(trUnrouted\(rr\)\.length \? t\("tr\.startOffNoRoute"\) : any \? t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(trVenueId\(\), true\) \}\) : t\("tr\.cfgNull"\)\);/.test(src)
+    /line\.append\(trUnrouted\(rr\)\.length \? t\("tr\.startOffNoRoute"\) : any \? t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(vid, true\) \}\) : t\("tr\.cfgNull"\)\);/.test(src)
     && S.includes('"tr.startOffNoVenueAmt": "還沒有{venue}能下的策略金額。"') && S.includes('"tr.startOffNoVenueAmt": "No strategy has an amount {venue} can trade yet."'));
   ok("pres.s.worker* 改名:連上統一／連線中…／沒有讀到統一帳戶…(跟頁首的「下單程式」分開)", S.includes('"pres.s.worker": "連上統一"') && S.includes('"pres.s.workerRun": "連線中…"') && S.includes('"pres.s.workerFail": "沒有讀到統一帳戶。再試一次，還是不行就看設定 › 帳戶的狀態。"'));
   ok("選擇策略框:每一列都被「只下台指期」鎖住 → 清單底下 tr.pick.noTxf + 到策略庫(關框、開策略庫)", /if \(!mg && rows\.length && rows\.every\(\(r\) => r\.note === "txf"\)\) \{/.test(src) && /psClose\(\); if \(typeof libOpen === "function"\) libOpen\(\);/.test(src) && S.includes('"tr.pick.noTxf": "還沒有台指期策略。"'));
@@ -1083,7 +1102,7 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
   ok("「還沒有{venue}能下的策略金額」的 venue 走 trVenueLabel → pres.venue(zh 統一期貨、en President Futures,不是中英並列的選單標籤);tr.startOnBook 的 {n} 後面沒有空白",
     S.includes('"pres.venue": "統一期貨"') && S.includes('"pres.venue": "President Futures"') && /if \(id === "president"\) return t\("pres\.venue"\);/.test(src)
-    && /t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(trVenueId\(\), true\) \}\)/.test(src) && S.includes('"tr.startOnBook": "帳本上還有 {n}的部位。')); }
+    && /t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(vid, true\) \}\)/.test(src) && S.includes('"tr.startOnBook": "帳本上還有 {n}的部位。')); }
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), gone = ["tr.unsaved", "tr.exchPositions", "tr.noPositions", "tr.net.foot", "tr.unmanaged", "tr.threshold", "tr.cloud.saveIdle", "tr.cloud.saveLag",
     "tr.cloud.saveIdleUnconfirmed", "tr.cloud.saveLive.h", "tr.cloud.saveLive.b", "tr.amountFoot", "tr.pick.hint", "tr.orderFailedLast", "tr.orderFailedLastWhy", "tr.strategies", "tr.onboard"];
   // tr.onboard(「再按上方解除暫停」)跟著 B0 的〔解除暫停〕一起退場(設計簡化複看 §1:B0 走沒連接交易所的霧)
@@ -1101,7 +1120,7 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
 ok("P1-1 trRoundLots 補 1e-9(同機器 lib/portfolio、網頁 pfRoundLots):0.01 + 3×0.83 = 2.4999… → 3;負的同樣往外", C.trRoundLots(0.01 + 3 * 0.83) === 3 && C.trRoundLots(-(0.01 + 3 * 0.83)) === -3 && C.trRoundLots(2.4) === 2 && C.trLotsTarget(0.01 + 3 * 0.83).lots === 3);
 { // P0-1:雲端存完、報告還沒對上——合約與口數出自同一份快照;待對上期間下拉與換合約的存檔都鎖住
   const ctx = vm.createContext({ console, JSON, Object, Array, String, Number, Math, isFinite, t: (k) => k, trackFeature() {}, poPaintCfg() {}, ctFocus() {} });
-  vm.runInContext(tp.replace(/^const /gm, "var ") + "\n" + ["trReport", "trContracts", "trStored", "trBase", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtPayload", "trCtPick", "trRowTxf"].map((n) => cutF(src, n)).join("\n"), ctx);
+  vm.runInContext(tp.replace(/^const /gm, "var ") + "\n" + ["trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtPayload", "trCtPick", "trRowTxf"].map((n) => cutF(src, n)).join("\n"), ctx);
   const bag = () => ({ env: "cloud", list: [{ name: "a", symbol: "TXF" }, { name: "b", symbol: "BTCUSDT" }], edits: { b: 200 }, bad: {}, raw: {}, sig: {}, reqIds: {}, save: "sent",
     st: { alive: true, report: { config: { amounts: { a: 1, b: 100 }, contracts: {} }, can_switch_contract: true, states: {} } },
     sent: { a: 20, b: 100 }, ct: { edits: {}, basis: {}, sent: { a: "TMF" } } });   // 1 大台 → 20 微台存了、主機還沒回報
@@ -1504,7 +1523,7 @@ ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不�
     trStratName: () => E(), trDisplay: (n) => n, mgWeightPct: () => "100", trFmt: String, mpsFootTotal: () => null, mpsAmountsPayload: () => ({}),
     TR: { save: null, listLoaded: true, env: "local", st: {} }, trCfgUnread: () => false, trReport: () => ({}), mgSameAsAmounts: () => true,
     mgApplyWhy: () => "mg.applyWhySame", MG_WHY_FIX: {}, mgWhyFill: (w, txt) => whys.push(txt), mgWhyHost: () => ({}), trFxView: () => ({}), mpsConvAny: () => false, mgUnitReread: () => null });
-  vm.runInContext(cutF(psrc, "mgSuggestTable"), ctx);
+  vm.runInContext(cutF(psrc, "mgSuggestTable") + "\n" + ["trPoAcctHere", "trPoVenue", "trPoUnit"].map((n) => cutF(src, n)).join("\n"), ctx);
   const run = (waiting) => { G.optWaiting = waiting; whys.length = 0; const ap = E(); vm.runInContext("mgSuggestTable", ctx)(E(), ap, E()); return { off: ap.disabled, why: whys.length }; };
   const on = run(false), wait = run(true);
   ok("等更新績效時〔套用金額〕停用、鈕下不寫原因;同一份資料不在等時可按(對照組)", on.off === false && wait.off === true && wait.why === 0, J({ on, wait })); }
@@ -1634,7 +1653,7 @@ let psPromise = null;
     const c = vm.createContext({ TR: TR0, TR_BAGS: { local: TR0 }, ENV: { cur: "local" }, $: E, t: (k) => k, trEl: (g, cl, x) => mkEl(g, cl, x), psLoading: false, psMode: null, psOpener: null, psFromWhy: false, psToAmt: false, requestAnimationFrame: () => {},
       trLoadStrategies: async () => {}, trPickOff: () => false, mgMembers: () => ["a"], trNames: () => ["kept", "tx"], trackFeature: () => {}, trPickPrefs: () => ({ flags: {}, order: [] }), trReport: () => ({ can_trade_portfolio: true }), trVenueId: () => "okx", PAPER: "paper", trPaperTwOk: () => true, trTwBroker: () => false, trTwdVenueLock: () => (n) => n === "b" || n === "tx", trTwStockSelf: () => null,
       envDotsUp: () => false, envRunDot: () => false, psRow: (r) => { rowsSeen.push(r); return mkEl("label"); }, trTxfSpec: () => null, trTwNameEl: () => null });
-    vm.runInContext(cutF(src, "trPickRows") + "\n" + cutF(src, "trStaleBacktest") + "\n" + cutF(src, "psAmountRows") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutF(src, "psOpen") + "\nthis.run = psOpen;", c);
+    vm.runInContext(cutF(src, "trPickRows") + "\n" + cutF(src, "trStaleBacktest") + "\n" + cutF(src, "psAmountRows") + "\n" + ["trPoAcctHere", "trPoVenue"].map((n) => cutF(src, n)).join("\n") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutF(src, "psOpen") + "\nthis.run = psOpen;", c);
     const mem = (ns) => { c.mgMembers = () => ns; }; mem(["a", "b"]);
     psPromise = c.run(mkEl("button"), "amounts", true, { check: ["a", "b"] }).then(() => {
       const by = {}; rowsSeen.forEach((r) => { by[r.name] = r; });

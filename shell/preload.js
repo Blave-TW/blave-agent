@@ -125,7 +125,7 @@ contextBridge.exposeInMainWorld("blave", {
   transferUpCheck: (name) => ipcRenderer.invoke("transfer-up-check", name),
   transferDown: (name, to) => ipcRenderer.invoke("transfer-down", name, to),
   // 雲端連交易所:金鑰只走這一支(cloud-send 拒收 credentials);回應只有 { ok, code, detail },沒有金鑰值
-  cloudConnect: (a) => ipcRenderer.invoke("cloud-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, keyChangeCode: a && a.keyChangeCode, lang: a && a.lang }),
+  cloudConnect: (a) => ipcRenderer.invoke("cloud-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, keyChangeCode: a && a.keyChangeCode, lang: a && a.lang, account: a && a.account, name: a && a.name }),
   // 雲端群益開通(cloud_capital.js):憑證檔由主行程開對話框讀進記憶體,這裡只拿得到檔名與代號
   capitalPick: () => ipcRenderer.invoke("capital-pick"),
   capitalCreds: (id, pw, o) => ipcRenderer.invoke("capital-creds", { id, pw, keyChangeCode: o && o.keyChangeCode, lang: o && o.lang }),
@@ -245,6 +245,8 @@ contextBridge.exposeInMainWorld("blave", {
   binanceRecheck: () => ipcRenderer.invoke("binance-recheck"),
   binanceConnect: (apiKey, secret) => ipcRenderer.invoke("binance-connect", { apiKey, secret }),
   // OKX / BingX / Gate.io / Bybit 綁在這台電腦:金鑰只經過這一次(主行程驗形狀、送 daemon),回應只有代號
+  // 新增帳戶／換加開帳戶的金鑰(多帳戶;main.js acct-add):金鑰只經過這一次
+  acctAdd: (a) => ipcRenderer.invoke("acct-add", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, account: a && a.account, name: a && a.name }),
   venueConnect: (a) => ipcRenderer.invoke("venue-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase }),
   onBinanceState: (fn) => ipcRenderer.on("binance-state", (_e, st) => fn(st)),
   onOpenSession: (fn) => ipcRenderer.on("open-session", (_e, id) => fn(typeof id === "string" ? id : "")),   // 點了回合結束的系統通知

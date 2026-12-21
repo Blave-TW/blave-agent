@@ -3115,9 +3115,9 @@ msgid "ctp.evManual"
 msgstr "{prod} held fewer lots than the book"
 
 
-# 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;設計師 12-18 定字)
+# 設定框錯誤與送單選單停用原因:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;字照 CTPro UX 稽核 F11 建議改,待設計師定稿)
 msgid "ctp.multiAcct"
-msgstr "This computer has more than one {venue} account connected, and CTPro takes only one. Disconnect the extra account first."
+msgstr "This computer has more than one {venue} account, and CTPro takes only one. Disconnect the one CTPro won’t use."
 
 # 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;設計師 12-18 定字)
 msgid "ctp.evMismatch"
@@ -15780,3 +15780,363 @@ msgstr "Turn On"
 msgid "fr.foot"
 msgstr "You'll see one official strategy first."
 
+# 帳戶清單：每個帳戶一列(trAcctRows 的 aria-label;多帳戶才出)
+msgid "macct.listLabel"
+msgstr "Accounts"
+
+# 帳戶狀態詞:運作中(同網頁 workspace_acct_st_run,parity 比對)
+msgid "macct.st.run"
+msgstr "Running"
+
+# 帳戶狀態詞:會被整機啟動解掉的自動暫停,配紅點(同網頁 workspace_acct_st_auto)
+msgid "macct.st.auto"
+msgstr "Auto-paused"
+
+# 多帳戶整機啟動只起來一部分(稽核 desktop-ma-r2 R-P3-b):這個帳戶設了台指期換合約,下單程式要先更新(CONTRACT_NEEDS_UPDATE)。頁首原因那一段;草稿待設計師定稿
+msgid "macct.heldUpdate"
+msgstr "“{name}” didn’t start. Update Blave to switch its TAIEX futures contract."
+
+# 同上,其他原因(START_FAILED 等):別的帳戶已經在下單;草稿待設計師定稿
+msgid "macct.heldOther"
+msgstr "“{name}” didn’t start. Press Start This Account to try again."
+
+# 同上,超過三個帳戶沒起來時接在後面;草稿待設計師定稿
+msgid "macct.heldMore"
+msgstr "{n} more accounts didn’t start."
+
+# 多帳戶只剩原本那個帳戶在下單(accounts_runtime_missing,P1;canon notifications):本機通知與事件列的標題;草稿待設計師定稿
+msgid "macct.amr.title"
+msgstr "Only your original account is trading"
+
+# 同上,reason runtime:工作區的 lib 不夠新、或下單程式握手不成立,只起原本那個帳戶。出口是更新 Blave;草稿待設計師定稿
+msgid "macct.amr.runtime"
+msgstr "Your other accounts aren’t trading, and their exits and stops won’t run. Update Blave to bring them back."
+
+# 同上,reason unset:對帳器沒帶帳戶啟動、退出碼 78(canon 寫「可能」)。認不得的 reason 也用這句;草稿待設計師定稿
+msgid "macct.amr.unset"
+msgstr "Your other accounts may not trade, and their exits and stops may not run. Update Blave, and contact us if it keeps happening."
+
+# 同上,reason venue:這台電腦跑不了的交易所帳戶(例:Mac 上的群益、統一);草稿待設計師定稿
+msgid "macct.amr.venue"
+msgstr "Some accounts can’t run on this computer. They aren’t trading, and their exits and stops won’t run. Disconnect them in Settings."
+
+# 雲端視角的 accounts_runtime_missing 說明(程式稽核 r3 P3;出口:runtime 只能找我們、unset 先更新雲端主機、venue 到設定解除連接(設計稽核 r4))
+msgid "macct.amr.runtimeC"
+msgstr "Your other accounts aren’t trading, and their exits and stops won’t run. Contact us to fix it."
+
+msgid "macct.amr.unsetC"
+msgstr "Your other accounts may not trade, and their exits and stops may not run. Update the cloud machine, and contact us if it keeps happening."
+
+msgid "macct.amr.venueC"
+msgstr "Some accounts can’t run on the cloud machine. They aren’t trading, and their exits and stops won’t run. Disconnect them in Settings."
+
+# 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
+msgid "ctp.multiAcctUnread"
+msgstr "The account list hasn’t loaded yet, so CTPro can’t be chosen."
+
+# 多帳戶 F 第二刀:帳戶名稱欄的標籤(清單就地改名、新增框);草稿待設計師定稿
+msgid "macct.name"
+msgstr "Name"
+
+# 多帳戶 F 第二刀:設定 › 帳戶清單下的〔新增帳戶〕(§5.1 三條件成立才出;同網頁 workspace_acct_add);草稿待設計師定稿
+msgid "macct.add"
+msgstr "Add Account"
+
+# 多帳戶 F 第二刀:帳戶列的〔啟動這個帳戶〕與確認框主鈕;草稿待設計師定稿
+msgid "macct.start"
+msgstr "Start This Account"
+
+# 多帳戶 F 第八刀＋設計稽核 r2(12-21)定稿:帳戶視圖、策略頁保底、雲端視角(A 案:照網頁 workspace_acct_*,這台主機→雲端主機)
+msgid "macct.died"
+msgstr "Trading stopped, and not because you paused it · last ran {t}. Press Start This Account to resume."
+
+msgid "macct.diedNoT"
+msgstr "Trading stopped, and not because you paused it. Press Start This Account to resume."
+
+# 整機暫停、只有部分帳戶的 HALT 連平倉停損都停(holds_all)時取代 tr.head.pausedKeep(設計稽核 r3 R1)
+msgid "macct.head.pausedSome"
+msgstr "Paused · No new positions; “{name}” isn’t running exits or stops either"
+
+msgid "macct.head.pausedSomeN"
+msgstr "Paused · No new positions; {n} accounts aren’t running exits or stops either"
+
+# 整機啟動框「怎麼下」:混了台灣期貨券商、下單方式又不是市價時分開講(設計稽核 r3 §3;{how} 是 tr.opt.catchHow.*)
+msgid "macct.catchDescMix"
+msgstr "Catches up to the current signal now: {tw} with market orders, other accounts with {how}. You may join mid-trade."
+
+msgid "macct.allocPending"
+msgstr "“{name}” is still applying its amounts. Save once that’s done."
+
+msgid "macct.spMulti"
+msgstr "With multiple accounts, pick one in Portfolio before saving."
+
+msgid "macct.haltReasonAll"
+msgstr "Nothing is being sent, including exits and stops. Once it’s fixed, press Start This Account; if you’re not sure why, ask the agent in chat."
+
+msgid "macct.rej.unavailableC"
+msgstr "The cloud machine can’t add accounts right now."
+
+msgid "macct.rej.limitC"
+msgstr "The cloud machine holds at most {n} accounts."
+
+msgid "macct.rej.goneC"
+msgstr "This account is no longer on the cloud machine."
+
+msgid "macct.rej.notMultiC"
+msgstr "The cloud machine has only one account now."
+
+msgid "macct.rej.haltedC"
+msgstr "The whole cloud machine is paused. Press “{btn}” first."
+
+msgid "macct.rej.restartC"
+msgstr "The cloud machine restarted and hasn’t resumed. Press “{btn}” first."
+
+msgid "macct.rej.oneC"
+msgstr "The cloud machine already has an account on {venue}, and it can hold only one."
+
+msgid "macct.rej.osC"
+msgstr "{venue} can’t run on the cloud machine’s operating system."
+
+msgid "macct.rej.updateCloud"
+msgstr "The cloud machine’s software is out of date. Update it and try again."
+
+msgid "macct.dupNameC"
+msgstr "Another account here has this name."
+
+# 多帳戶 F 第二刀:帳戶列的〔暫停這個帳戶〕與確認框主鈕;草稿待設計師定稿
+msgid "macct.pause"
+msgstr "Pause This Account"
+
+# 多帳戶 F 第二刀:暫停這個帳戶的框標題;草稿待設計師定稿
+msgid "macct.pauseTitle"
+msgstr "Pause “{name}”"
+
+
+
+
+
+
+
+# 多帳戶 F 第二刀:啟動這個帳戶的框標題;草稿待設計師定稿
+msgid "macct.startTitle"
+msgstr "Start “{name}”"
+
+
+
+
+
+
+
+
+
+# 多帳戶 F 第二刀:新增框名稱欄的提示;草稿待設計師定稿
+msgid "macct.namePh"
+msgstr "Optional"
+
+# 多帳戶 F 第二刀:新增框標題;草稿待設計師定稿
+msgid "macct.addTitle"
+msgstr "Add Account"
+
+# 多帳戶 F 第二刀:新增框主鈕;草稿待設計師定稿
+msgid "macct.addOk"
+msgstr "Connect Account"
+
+# 多帳戶 F 第二刀:換金鑰框標題;草稿待設計師定稿
+msgid "macct.rekeyTitle"
+msgstr "Replace Key for “{name}”"
+
+
+# 多帳戶 F 第二刀:換金鑰成功(讀屏);草稿待設計師定稿
+msgid "macct.rekeyed"
+msgstr "The key for “{name}” is replaced."
+
+
+# 多帳戶 F 第二刀:新增收下但 ack 沒帶帳戶 id(同網頁 workspace_acct_adding,「主機」改成清單);草稿待設計師定稿
+msgid "macct.adding"
+msgstr "Adding the account. It will show up in the list when ready."
+
+# 多帳戶 F 第二刀:策略組合頁頭帳戶選單的 aria-label;草稿待設計師定稿
+msgid "macct.scopeLabel"
+msgstr "Accounts"
+
+# 多帳戶 F 第二刀:換帳戶時有沒存的草稿;草稿待設計師定稿
+msgid "macct.switchTitle"
+msgstr "“{name}” has unsaved changes"
+
+
+# 多帳戶 F 第二刀:同上,主鈕(同網頁〔丟掉並換帳戶〕);草稿待設計師定稿
+msgid "macct.switchOk"
+msgstr "Discard and Switch"
+
+# 多帳戶 F 第二刀:多帳戶存金額時有待換的台指期合約:這一刀 allocations 不帶 contracts;草稿待設計師定稿
+msgid "macct.ctNo"
+msgstr "With multiple accounts, TAIEX futures contracts can’t be switched here yet."
+
+# 多帳戶 F 第二刀:帳戶類拒收 SAME_ACCOUNT(同網頁 workspace_acct_same);草稿待設計師定稿
+msgid "macct.rej.same"
+msgstr "This exchange account is already connected as “{name}”, so the key wasn’t saved."
+
+# 多帳戶 F 第二刀:同上,認不出是哪一個;草稿待設計師定稿
+msgid "macct.rej.sameNoName"
+msgstr "This exchange account is already connected, so the key wasn’t saved."
+
+# 多帳戶 F 第二刀:ACCOUNT_ID_UNREADABLE;草稿待設計師定稿
+msgid "macct.rej.idUnreadable"
+msgstr "Couldn’t tell which account this key belongs to, so it wasn’t saved. Try again later."
+
+# 多帳戶 F 第二刀:SINGLE_ONLY／MULTI_ACCOUNT_UNAVAILABLE(「主機」改「電腦」);草稿待設計師定稿
+msgid "macct.rej.unavailable"
+msgstr "This computer can’t add accounts right now."
+
+# 多帳戶 F 第二刀:ACCOUNT_LIMIT;草稿待設計師定稿
+msgid "macct.rej.limit"
+msgstr "This computer holds at most {n} accounts."
+
+# 多帳戶 F 第二刀:NO_ACCOUNT;草稿待設計師定稿
+msgid "macct.rej.gone"
+msgstr "This account is no longer on this computer."
+
+# 多帳戶 F 第二刀:NOT_MULTI_ACCOUNT;草稿待設計師定稿
+msgid "macct.rej.notMulti"
+msgstr "This computer has only one account now."
+
+# 多帳戶 F 第二刀:MACHINE_HALTED;草稿待設計師定稿
+msgid "macct.rej.halted"
+msgstr "This whole computer is paused. Press “{btn}” first."
+
+# 多帳戶 F 第二刀:RESTART_STOPPED;草稿待設計師定稿
+msgid "macct.rej.restart"
+msgstr "Blave restarted and hasn’t resumed. Press “{btn}” first."
+
+# 多帳戶 F 第二刀:ONE_PER_MACHINE;草稿待設計師定稿
+msgid "macct.rej.one"
+msgstr "This computer already has an account on {venue}, and it can hold only one."
+
+# 多帳戶 F 第二刀:OS_UNSUPPORTED;草稿待設計師定稿
+msgid "macct.rej.os"
+msgstr "{venue} can’t run on this computer’s operating system."
+
+# 多帳戶 F 第二刀:UNBIND_BUSY;草稿待設計師定稿
+msgid "macct.rej.unbindBusy"
+msgstr "“{name}” is still disconnecting. Try again when it’s done."
+
+# 多帳戶 F 第二刀:UNBIND_BUSY,認不出是哪一個;草稿待設計師定稿
+msgid "macct.rej.unbindBusyAny"
+msgstr "Another account is still disconnecting. Try again when it’s done."
+
+# 多帳戶 F 第二刀:ACCOUNT_MISMATCH;草稿待設計師定稿
+msgid "macct.rej.mismatch"
+msgstr "The account didn’t match, so nothing was saved. Try again in a few seconds."
+
+# 多帳戶 F 第二刀:UPDATE_APP／UPDATE_WORKSPACE;草稿待設計師定稿
+msgid "macct.rej.updateApp"
+msgstr "This version of Blave is out of date. Update and try again."
+
+# 多帳戶 F 第二刀:BAD_NAME;草稿待設計師定稿
+msgid "macct.rej.badName"
+msgstr "This name can’t be used. Try another one."
+
+# 多帳戶 F 第二刀:INCOMPLETE_PAIR(本機金鑰閘);草稿待設計師定稿
+msgid "macct.rej.pair"
+msgstr "Paste both the API Key and Secret Key. Nothing was saved."
+
+# 多帳戶 F 第二刀:主行程先驗的金鑰格式不對;草稿待設計師定稿
+msgid "macct.rej.keyFormat"
+msgstr "The key format looks wrong. Check that you pasted all of it."
+
+# 多帳戶 F 第二刀:LIB_BROKEN(本機金鑰閘);草稿待設計師定稿
+msgid "macct.rej.lib"
+msgstr "The order program has a problem. Update Blave and try again."
+
+# 多帳戶 F 第二刀:REJECTED(本機金鑰閘讀不到這把金鑰的帳戶);草稿待設計師定稿
+msgid "macct.rej.rejected"
+msgstr "The exchange didn’t accept this key, so it wasn’t saved. Check the key’s settings and try again."
+
+# 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
+msgid "priv.c.feat.24"
+msgstr "Multiple accounts: adding, removing, pausing, switching, saving amounts, and refusal categories, never account names or amounts"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
+msgid "macct.stopLead"
+msgstr "Exits, stops and take-profits keep running."
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上第二段(zh 同網頁 workspace_acct_stop_choice_named)
+msgid "macct.stopNamed"
+msgstr "“Pause and Close Positions” market-closes every position on “{name}”, including manual ones."
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框標題(沿用 trUnbind;= workspace_acct_ub_ask_title)
+msgid "macct.ubAsk"
+msgstr "Close these {n} positions before disconnecting “{name}”?"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上,1 個部位
+msgid "macct.ubAsk1"
+msgstr "Close this position before disconnecting “{name}”?"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上,部位數讀不到
+msgid "macct.ubAskN"
+msgstr "Close positions before disconnecting “{name}”?"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框其他態的標題(= workspace_acct_named_title)
+msgid "macct.namedTitle"
+msgstr "{title} ({name})"
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框沒有部位(= workspace_acct_ub_x0,主機改這台電腦)
+msgid "macct.ubX0"
+msgstr "“{name}”’s key will be removed. Other accounts keep trading."
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):改名同名(= workspace_acct_dup_name)
+msgid "macct.dupName"
+msgstr "Another account here has this name."
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):清單底的 App 註(網頁同一輪改)
+msgid "macct.appNote"
+msgstr "The app only shows “{legacy}”."
+
+# 多帳戶 F 第三刀(設計師 12-19 定稿):同上第二句(= workspace_acct_app_note_2)
+msgid "macct.appNote2"
+msgstr "Strategies on other accounts show 0 there but still trade."
+
+# 多帳戶 F 第四刀:整機啟動框「也會恢復」group label(= workspace_acct_also)
+msgid "macct.also"
+msgstr "Also resumes"
+
+# 多帳戶 F 第六刀:整機暫停框「暫停並關閉部位」講所有帳戶(canon confirm-modal › 暫停框(多帳戶主機);= 網頁 workspace_acct_stop_all_self_freeze_2)
+msgid "macct.stopAllSelf2"
+msgstr "“Pause and Close Positions” closes only auto-trading’s positions, on every account; manual ones stay."
+
+# 多帳戶 F 第六刀:= 網頁 workspace_acct_all;頂列帳戶觸發器與選單第一列(設計稽核 M7)
+msgid "macct.all"
+msgstr "All Accounts"
+
+# 多帳戶 F 第六刀:= 網頁 workspace_acct_aria;頂列帳戶觸發器的讀屏名
+msgid "macct.aria"
+msgstr "Accounts: {label}"
+
+# 多帳戶 F 第六刀:= 網頁 workspace_acct_aria_n;有帳戶出事(紅點)時
+msgid "macct.ariaN"
+msgstr "Accounts: {label}, {n} not trading"
+
+# 多帳戶 F 第七刀:全部帳戶時頁首句尾(= 網頁 workspace_acct_head_*,逐字同;trAcctHeadTail)
+msgid "macct.headAuto"
+msgstr "“{name}” auto-paused"
+
+msgid "macct.headAgent"
+msgstr "Trading paused on “{name}”"
+
+msgid "macct.headFail"
+msgstr "“{name}” connection failed"
+
+msgid "macct.headPaused"
+msgstr "“{name}” paused"
+
+msgid "macct.headUnreach"
+msgstr "“{name}” not trading"
+
+msgid "macct.headIdle"
+msgstr "“{name}” not started"
+
+msgid "macct.headSetup"
+msgstr "“{name}” setting up"
+
+msgid "macct.headN"
+msgstr "{n} accounts not trading"

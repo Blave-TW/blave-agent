@@ -123,6 +123,10 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
       /const variant = hang \? "_hang" :[^\n]*\n[^\n]*clock \? "_" \+ clock : "";/.test(mainSrc) && mainSrc.includes('tmLabels["ev_" + e.type + (variant || protect) + "_n"]')); }
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, held: 0, target: 0 }]);
   ok("1 手動平倉改帳(why manual_short,P2):不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
+  // api 稽核:manual_short 不是 reentered 一律 quiet,列上帶了 p1 也不叫成「沒跟上」(= api ctpro_manual_short P3)
+  s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: true, state: "lowered", held: 0, target: 0 },
+    { ts: NOW - 19, symbol: "MXF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: true, held: 0, target: 0 }]);
+  ok("1 …manual_short 帶 p1 true、state 不是 reentered(或沒帶):照樣不叫,不落成 ctpro_lag", !s.some((x) => x.type.startsWith("ctpro")), s);
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);
   ok("1 對照:一般拒單照舊 order_error", s.length === 1 && s[0].type === "order_error", s);
   ok("1 兩型是 P1 型別、但不從 events 來", ["ctpro_lag", "ctpro_off"].every((ty) => c.P1_TYPES.includes(ty) && !c.P1_EVENT_TYPES.includes(ty)));
@@ -355,7 +359,7 @@ const mkCtx = (brokers, libReady = true) => {
       && c.live({ ctpro_local: { route: null } }) === null && c.live(null) === null && c.live({ ctpro_local: { route: { on: true, venue: 1 } } }) === null);
     const st = tradeSrc.slice(tradeSrc.indexOf("function trStartNotes("), tradeSrc.indexOf("function trStartNotes(") + 400);
     ok("2 啟動框:只有這台電腦、這台走 CTPro 才換;補齊的「怎麼下」與第一筆主詞、等新訊號那句跟著換",
-      /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /const ctpS = !!trCtpLive\(r\) && TR\.env === "local";\n\s*if \(canWait\) notes\.details\[notes\.details\.length - 1\]\.items\.unshift\(ctpS \? t\("ctp\.catchDesc"\) : t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\),\n\s*t\(\(ctpS \? "ctp\." : "tr\.opt\."\) \+ \(r\.can_wait_reduce === true \? "waitDesc" : "waitDescOld"\)\)\)/.test(tradeSrc)
+      /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /const ctpS = !!trCtpLive\(r\) && TR\.env === "local";\n(?:  [^\n]*\n){2}\s*const catchDesc = ctpS \? t\("ctp\.catchDesc"\) : mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole && other \? other : trVenueId\(\)\) \}\);\n\s*if \(canWait\) notes\.details\[notes\.details\.length - 1\]\.items\.unshift\(catchDesc,\n\s*t\(\(ctpS \? "ctp\." : "tr\.opt\."\) \+ \(r\.can_wait_reduce === true \? "waitDesc" : "waitDescOld"\)\)\)/.test(tradeSrc)
       && /t\(i \? "tr\.opt\.catchWillMore" : ct \? "ctp\.catchWill" : "tr\.opt\.catchWill", o\)/.test(tradeSrc) && !!st);
     // 頁首原因行:把 CTPro 那段拿出來跑
     const hb = cf("trHaltReasonBase"), blk = hb.slice(hb.indexOf("  if (trCtpHaltMode(r)) {"), hb.indexOf("  // ZH(「新倉也被擋著"));
@@ -629,7 +633,7 @@ const mkCtx = (brokers, libReady = true) => {
       c.paint(false); ok("2 on=false:鈕收掉", !dom["tr-ctp-close"] && act.kids.indexOf(b0) < 0);
     })());
     ok("2 頁首:暫停中、這台電腦、走 CTPro、篡改那三種才畫〔關閉部位〕;其他分支都收", /trPaintCtpClose\(state === "halted" && !TR\.pending && TR\.env === "local" && !!trCtpLive\(trReport\(\)\) && trCtpCloseRoots\(trReport\(\)\)\.length > 0\);/.test(tradeSrc)
-      && (tradeSrc.match(/trPaintGoStop\(false\); trPaintCtpClose\(false\);/g) || []).length === 4);
+      && (tradeSrc.match(/trPaintGoStop\(false\); trPaintCtpClose\(false\);/g) || []).length === 5);   // 第 5 處:頂列選了帳戶的頁首主鈕(trPaintScopeBtn)
     ok("2 送單選單當機重試中那句後面接〔暫停下單〕(送現行的 halt、記 ctpro_halt);暫停了那句就收(review-e3 必改 2)",
       /if \(TR\.ctpNote === "ctp\.retryRoute"\) \{\n\s+const b = trEl\("button", "btn-quiet hit44sq", t\("tr\.stop"\)\);[^\n]*\n\s+b\.addEventListener\("click", \(\) => \{ trackFeature\("ctpro_halt"\); trRun\("halted", \[\(S\) => trSend\(S, "halt", \{ reason: "desktop ui" \}\)\], "halt"\); \}\);/.test(tradeSrc)
       && /if \(TR\.ctpNote && trCtpPaused\(r\)\) TR\.ctpNote = false;/.test(tradeSrc));
@@ -765,7 +769,9 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       c.trCtpOpen = () => calls.push("open"); c.trCtpBack = () => calls.push("back");
       const realEl = c.trEl; c.trEl = (tag, cls, text) => { const n = realEl(tag, cls, text); n.setAttribute = () => {}; if (tag === "select") sels.push(n); return n; };
       vm.runInContext(/const trCtpPaused = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("const trCtpWhyNot = () => {").replace(/^const /, "var ")
-        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(") + "\nthis.sec = trCtproSection;", c);
+        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(")
+        + "\n" + /const TR_ACCT_ID_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("function trMulti(") + "\n" + /function trAcctVenue\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtpMulti(")
+        + "\nthis.sec = trCtproSection;", c);
       c.sec(box, rep, "capital");
       const sel = sels[0]; if (!sel) return { shown: false };
       sel.value = want; sel.on();

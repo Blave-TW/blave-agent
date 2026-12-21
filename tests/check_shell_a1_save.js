@@ -34,10 +34,10 @@ const ctx = vm.createContext({ document: { createElement: node, createElementNS:
 vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; } function trSendError(res) { return 'rejected:' + (res && res.error); } function trKindOf() { return 'rejected'; }", ctx);
 const pure = block("/* ── 純邏輯(", "/* ── 純邏輯到此") + block("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此");
 const consts = (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var ");
-vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trNamesOf", "trNames",
+vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
   "trListNames", "trDisplay", "trPickOff", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trTwNamesWant", "trTwName", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty",
   "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-  "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trLivePositions", "trBook", "poPartStates", "trTxfPrice", "trGateSide", "trTradesSym", "trSentBeforeOf", "trWith", "trIsPaper", "trCfPaperOnly",
+  "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trCtCloseTag", "trCfOpen", "trLivePositions", "trBook", "poPartStates", "trTxfPrice", "trGateSide", "trTradesSym", "trSentBeforeOf", "trWith", "trIsPaper", "trCfPaperOnly",
   "trCfBookBad", "trBlankNew", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfFlat", "trCfLongOnly", "trCfRows", "trCfTick", "trPvRequest", "trCtErrKey", "trManualPart", "trPosDetail", "trTwClosedKeys", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(n)).join("\n")
   + "\n" + cutF("trCfField") + "\n" + ["poAdd"].map((n) => cutF(n, psrc)).join("\n"), ctx);
 
@@ -188,6 +188,38 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     await f.box.onOk(); await tick();
     const am = sends.filter((x) => x.cmd === "amounts");
     ok("② …按儲存:照 trCtSteps 送(contracts 帶著新合約)", am.length >= 1 && J(am[am.length - 1].args.contracts || {}).indexOf("MXF") >= 0, J(am)); }
+  // ── 多帳戶 F 第八刀:雲端視角存那個帳戶那一欄(真的跑 trCfOpen 的 onOk;trSend、trPoAcct 用原文)
+  { vm.runInContext(cutF("trPoAcct") + "\n" + cutF("trSend") + "\nvar TR_BURST_MS = 30000, TR_BURST_MAX_MS = 90000;\n" + cutF("trBurstBump") + "\nvar MACCT_EV = []; function trackEvent(e, p) { MACCT_EV.push([e, p]); }", ctx);
+    const D = require(path.join(__dirname, "..", "shell", "daemon.js"));
+    const multi = () => ({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }],
+      config: { amounts: { btc: 500, tw: 100000 }, allocations: { btc: { binance: 500, okx__a2: 200 }, tw: { binance: 100000 } } } });
+    const S = bag({ env: "cloud", edits: { btc: 700 }, rep: multi() }); S.poAcct = "okx__a2"; S.sending = {};
+    const f = open(); await f.box.onOk(); await tick();
+    const am = sends.filter((x) => x.cmd === "amounts"), want = { btc: { binance: 500, okx__a2: 700 }, tw: { binance: 100000, okx__a2: 0 } };
+    ok("多帳戶雲端存檔(真的跑):只送 {allocations}(別的帳戶那幾欄照回報、這一欄換成框裡的、沒列到的寫 0),過得了 daemon.argsOk;記著等的是哪個帳戶那一欄、沿用鍵是帳戶＋整份 allocations;送 macct_alloc c",
+      am.length === 1 && J(Object.keys(am[0].args)) === J(["allocations"]) && J(am[0].args.allocations) === J(want) && D.argsOk("amounts", am[0].args)
+      && J(S.sent) === J({ btc: 700, tw: 0 }) && S.sentAcct === "okx__a2" && S.save === "sent" && S.reqFor.amounts === vm.runInContext("trAllocKey", ctx)("okx__a2", want)
+      && J(vm.runInContext("MACCT_EV", ctx)) === J([["macct_alloc", { env: "c" }]]), J({ am, sent: S.sent, acct: S.sentAcct, save: S.save, err: S.saveErr }));
+    // 等回報中換到原本那個帳戶再存:底稿(回報)的 okx__a2 還是 200,送出去會把剛存的 700 蓋回去 → 擋下講 macct.allocPending,什麼都不送
+    S.poAcct = "binance"; S.edits = { btc: 900 }; S.save = "sent"; sends.length = 0; S.st.report = Object.assign({}, S.st.report, multi());
+    const f2 = open(); await f2.box.onOk(); await tick();
+    ok("…A 那一欄還在等回報時存 B:擋下(macct.allocPending 帶 A 的名字),一筆都不送",
+      sends.filter((x) => x.cmd === "amounts").length === 0 && S.save === "failed" && /^macct\.allocPending /.test(S.saveErr || ""), J({ sends, save: S.save, err: S.saveErr })); }
+  // 程式稽核 r2 N3:存 A 結果不明(主機可能已經寫了)→ 擋存 B(送出前就記在途)
+  { vm.runInContext("var trKindOf0 = trKindOf; trKindOf = function (r) { return (r && r.kind) || (r && r.ok ? 'ok' : 'rejected'); };", ctx);
+    const multi = { trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }], config: { amounts: { btc: 500, tw: 100000 }, allocations: { btc: { binance: 500, okx__a2: 200 }, tw: { binance: 100000 } } } };
+    const S = bag({ env: "cloud", edits: { btc: 700 }, rep: JSON.parse(J(multi)) }); S.poAcct = "okx__a2"; S.sending = {};
+    S.api.tradeSend = async (cmd, args) => { sends.push({ cmd, args }); return { ok: false, kind: "unknown", error: "UNKNOWN_RESULT", requestId: "RID_A_0000000000000" }; };
+    let f = open(); await f.box.onOk(); await tick();
+    const inflight = S.allocInflight && S.allocInflight.acct; S.poAcct = "binance"; S.edits = { btc: 900 }; sends.length = 0;
+    f = open(); await f.box.onOk(); await tick();
+    ok("N3 存 A 結果不明 → 在途記號留著(okx__a2),換 B 存擋下(macct.allocPending)、一筆都不送", inflight === "okx__a2" && sends.length === 0 && /^macct\.allocPending /.test(S.saveErr || ""), J({ inflight, sends, err: S.saveErr }));
+    vm.runInContext("trKindOf = trKindOf0;", ctx); }
+  // 設計稽核 r2 N1 保底:多帳戶機器上不在策略組合頁(策略頁那條漏進來)就不送舊形狀 amounts(會蓋掉原本那個帳戶／被拒成「Blave 太舊」)
+  for (const env of ["local", "cloud"]) { const S = bag({ env, edits: { btc: 700 }, rep: { trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }],
+      config: { amounts: { btc: 500, tw: 100000 }, allocations: { btc: { binance: 500, okx__a2: 200 }, tw: { binance: 100000 } } } } }); S.view = "tr"; S.sending = {};
+    const f = open(); if (f.box) await f.box.onOk(); await tick();
+    ok("N1 保底(" + env + "):多帳戶、不在策略組合頁 → 一筆 amounts 都不送,儲存列講 macct.spMulti", sends.filter((x) => x.cmd === "amounts").length === 0 && S.save === "failed" && S.saveErr === "macct.spMulti", J({ sends, save: S.save, err: S.saveErr })); }
   { const S = bag({ edits: { btc: 600 }, list: [{ name: "fut", displayName: "FUT", hasBacktest: true, symbol: "TXF" }], amounts: { fut: 0 }, states: { fut: { symbol: "TXF", position: 1 } } });
     S.raw.fut = "";
     const f = open();

@@ -40,6 +40,8 @@ const SECRET_CMDS = ["credentials", "strategy_import"];
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;   // 契約 §2;佇列 id(sha256 前 32 碼)也落在這個形狀裡
 const MACHINE_STATES = ["none", "starting", "stopped"];
 const BAD_REQUEST_CODES = ["UNKNOWN_COMMAND", "REQUEST_ID_REQUIRED", "BAD_COMMAND"];
+// 帶帳戶參數被 api accounts.gate 擋下時 400 的 error(= api accounts.UNAVAILABLE／ACCOUNT_LIMIT):只認這兩個字,往上交 refused,畫面講帳戶那句、不講「沒送到再按一次」
+const ACCOUNT_GATE_CODES = ["MULTI_ACCOUNT_UNAVAILABLE", "ACCOUNT_LIMIT"];
 const ACK_FIRST_MS = 500, ACK_FACTOR = 1.6, ACK_MAX_MS = 3000, ACK_WINDOW_MS = 20 * 1000;
 
 /* 錯誤代號 → 畫面的三桶(實作地圖 §7)。`rejected` 不在這張表裡:它只可能來自 ack 的 `ok:false`,
@@ -93,7 +95,7 @@ function interpret(res) {
   if (s === 429 && b.error_code === "VERIFY_LOCKED") return { code: "VERIFY_LOCKED", gate: keyGate(b) };
   if (s === 429) return { code: "RATE_LIMITED" };
   if (s === 413) return { code: "BODY_TOO_LARGE" };
-  if (s === 400) return { code: BAD_REQUEST_CODES.indexOf(b.error_code) >= 0 ? b.error_code : "BAD_COMMAND" };
+  if (s === 400) return Object.assign({ code: BAD_REQUEST_CODES.indexOf(b.error_code) >= 0 ? b.error_code : "BAD_COMMAND" }, ACCOUNT_GATE_CODES.indexOf(b.error) >= 0 ? { refused: b.error } : {});
   if (s === 503 && b.error_code === "AUDIT_UNAVAILABLE") return { code: "AUDIT_UNAVAILABLE" };
   if (s === 503 && b.error_code === "KEY_CHANGE_CHECK_UNAVAILABLE") return { code: "KEY_CHANGE_CHECK_UNAVAILABLE" };
   if (s >= 500) return { code: "OFFLINE" };
@@ -211,6 +213,7 @@ function createCloudCmd(opts) {
       const out = { ok: false, error: r.code, kind: KIND[r.code] || "undelivered", requestId, machineState: r.machineState || null };
       if (r.gate) out.gate = r.gate;
       if (r.lock) out.lock = r.lock;
+      if (r.refused) out.refused = r.refused;
       return out;
     }
 
@@ -340,7 +343,7 @@ function interpretConnect(r, secrets) {
   }
   const e = r && typeof r.error === "string" ? r.error : "OFFLINE";
   return { ok: false, code: r && r.kind === "unknown" ? "CMD_UNKNOWN" : "UNDELIVERED",
-    detail: { error: e, kind: (r && r.kind) || "undelivered", machineState: (r && r.machineState) || null } };
+    detail: Object.assign({ error: e, kind: (r && r.kind) || "undelivered", machineState: (r && r.machineState) || null }, r && r.refused ? { refused: r.refused } : {}) };
 }
 
 /* 這台電腦綁 OKX / BingX / Gate.io / Bybit 的 daemon 回覆 → { ok, code, detail }(純函式)。runtime 的 _local_real_key_gate
@@ -372,4 +375,4 @@ function interpretVenueBind(r, secrets) {
   return { ok: false, code: "SEND_FAILED", detail: { error: shown } };
 }
 
-module.exports = { teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };
+module.exports = { ACCOUNT_GATE_CODES, teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };

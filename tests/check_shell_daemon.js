@@ -34,6 +34,39 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
     && [{ lang: "de" }, { lang: "ZH" }, { lang: "en", custom: "Deutsch" }, { lang: "", custom: "한".repeat(41) }, { lang: "", custom: "<b>" },
       { lang: "", custom: "a\nb" }, { lang: "", custom: "   " }, { lang: "", custom: 5 }, { lang: "en", if_unset: true }, { custom: "Deutsch" }, {}].every((a) => !argsOk("reply_lang_set", a)));
   // 參數形狀:renderer 被攻破時不能藉 credentials 把任意 key 寫進 .env,也不能拿掉別的 key
+  { // 多帳戶(spec desktop-multi-account §4.3;形狀 = api agent_command._account_args_error)
+    const OKX = { OKX_API_KEY: "k-123456", OKX_SECRET_KEY: "s-123456", OKX_PASSPHRASE: "p 1" }, PAPER = { PAPER_API_KEY: "paper", PAPER_SECRET_KEY: "paper" };
+    t("多帳戶 credentials:新增與換加開帳戶金鑰只收 trusted;venue 要是那一組的交易所;name／kind 只跟 new;renderer 帶 account 一律不收",
+      argsOk("credentials", { env: OKX, venue: "okx", account: "new", name: "主力 2", kind: "normal" }, true) && argsOk("credentials", { env: OKX, venue: "okx", account: "okx__a2" }, true)
+      && argsOk("credentials", { env: OKX, venue: "okx", account: "okx" }, true) && argsOk("credentials", { env: OKX }, true)
+      && !argsOk("credentials", { env: OKX, venue: "okx", account: "new" }) && !argsOk("credentials", { env: PAPER, venue: "paper", account: "new" })
+      && !argsOk("credentials", { env: OKX, venue: "bybit", account: "new" }, true) && !argsOk("credentials", { env: OKX, account: "new" }, true)
+      && !argsOk("credentials", { env: OKX, venue: "okx", account: "bybit__a2" }, true) && !argsOk("credentials", { env: OKX, venue: "okx", account: "okx__a2", name: "x" }, true)
+      && !argsOk("credentials", { env: OKX, venue: "okx", account: "new", kind: "copy" }, true) && !argsOk("credentials", { env: OKX, venue: "okx", name: "x" }, true)
+      && !argsOk("credentials", { env: OKX, venue: "okx", account: "new", extra: 1 }, true) && !argsOk("credentials", { env: { OKX_API_KEY: "k-123456" }, venue: "okx", account: "new" }, true)
+      && ["", " a", "a ", "a  b", "W".repeat(21), "a\tb", "a\u202eb", "a\u0007"].every((n) => !argsOk("credentials", { env: OKX, venue: "okx", account: "new", name: n }, true))
+      && argsOk("credentials", { env: OKX, venue: "okx", account: "new", name: "W".repeat(20) }, true));
+    t("account_rename 在白名單、剛好 account＋清過的 name", UI_COMMANDS.has("account_rename") && argsOk("account_rename", { account: "okx__a2", name: "期貨" })
+      && !argsOk("account_rename", { account: "okx__a2" }) && !argsOk("account_rename", { account: "../x", name: "a" }) && !argsOk("account_rename", { account: "okx", name: "a ", x: 1 }));
+    t("照帳戶解除:account 取代 env(互斥);close_then_unbind 另收 request_id;clear_book 只收 true",
+      argsOk("credentials_remove", { account: "okx__a2" }) && argsOk("credentials_remove", { account: "okx__a2", clear_book: true }) && argsOk("close_then_unbind", { account: "okx__a2", request_id: "r1" })
+      && !argsOk("credentials_remove", { account: "okx__a2", env: ["OKX_API_KEY"] }) && !argsOk("credentials_remove", { account: "okx__a2", request_id: "r1" })
+      && !argsOk("close_then_unbind", { account: "okx__a2", clear_book: false }) && !argsOk("credentials_remove", { account: "OKX" }));
+    t("amounts 只帶 allocations:{策略: {帳戶 id: 金額}},不跟 amounts／contracts 並送;金額有限、0–1e9",
+      argsOk("amounts", { allocations: { trend: { binance: 500, okx__a2: 0 } } }) && !argsOk("amounts", { allocations: { trend: { binance: 1 } }, amounts: { trend: 1 } })
+      && !argsOk("amounts", { allocations: {} }) && !argsOk("amounts", { allocations: { trend: { binance: -1 } } }) && !argsOk("amounts", { allocations: { trend: { binance: Infinity } } })
+      && !argsOk("amounts", { allocations: { trend: { "BAD": 1 } } }) && !argsOk("amounts", { allocations: { "a.b": { binance: 1 } } }) && !argsOk("amounts", { allocations: { trend: { binance: 2e9 } } }));
+    t("resume／resume_wait 收 accounts(1–32、不重複);halt、close_all 收一個 account;book_account_confirm 收 account 或 venue",
+      argsOk("resume", { accounts: ["okx__a2"] }) && argsOk("resume_wait", { accounts: ["binance", "okx__a2"] }) && !argsOk("resume", { accounts: [] }) && !argsOk("resume", { accounts: ["a", "a"] })
+      && !argsOk("resume", { account: "okx__a2" }) && argsOk("halt", { account: "okx__a2", reason: "desktop ui" }) && !argsOk("halt", { account: "x y" })
+      && argsOk("close_all", {}) && argsOk("close_all", { account: "okx__a2" }) && !argsOk("close_all", { accounts: ["okx__a2"] })
+      && argsOk("book_account_confirm", { account: "okx__a2", same: true }) && argsOk("book_account_confirm", { venue: "okx", same: false })
+      && !argsOk("book_account_confirm", { account: "okx__a2", venue: "okx", same: true }));
+    t("restart_reconciler 收 {} 或剛好一個合法 account(只起那一支);壞 id、多欄、accounts 陣列都拒",
+      argsOk("restart_reconciler", {}) && argsOk("restart_reconciler", { account: "okx__a2" }) && argsOk("restart_reconciler", { account: "binance" })
+      && !argsOk("restart_reconciler", { account: "../x" }) && !argsOk("restart_reconciler", { account: "OKX" }) && !argsOk("restart_reconciler", { account: 5 })
+      && !argsOk("restart_reconciler", { account: "okx__a2", reason: "x" }) && !argsOk("restart_reconciler", { accounts: ["okx__a2"] })
+      && !argsOk("retest_accounts", { account: "okx__a2" })); }
   t("credentials 只收這一版認得的 key 與值", argsOk("credentials", { env: { PAPER_API_KEY: "paper", PAPER_SECRET_KEY: "paper", PAPER_BOUND_TS: "1789920000" } })
     && !argsOk("credentials", { env: { BINANCE_API_KEY: "x" } }) && !argsOk("credentials", { env: { PAPER_API_KEY: "paper", PATH: "/tmp" } })
     && !argsOk("credentials", { env: {} }) && !argsOk("credentials", { env: { PAPER_API_KEY: "paper" }, extra: 1 }));

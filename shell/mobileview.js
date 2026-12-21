@@ -27,7 +27,53 @@ const REPORT_MAX_BYTES = 64 * 1024;   // = api desktop_portfolio.STORED_MAX_BYTE
 const ALLOWED_KEYS = ["config", "states", "previews", "backtest_previews", "tw_lots", "deferred_close", "tw_trading_day",
   "signals_frozen", "quote_ccy", "scheduled", "last_reconcile", "account", "order_errors", "orders",
   "reconciler", "command_listener", "halt", "account_guard", "venues", "self_ledger",
-  "downtime_pause", "portfolio_configured", "reported_at", "error", "daemon", "strategy_names"];
+  "downtime_pause", "portfolio_configured", "reported_at", "error", "daemon", "strategy_names", "trade_accounts"];
+/* trade_accounts(多帳戶;spec desktop-multi-account §4.3):每列照 api desktop_portfolio._trade_row 收斂(App 畫帳戶要的欄＋identity_hash,
+   不帶讀帳細節與金額);清過還超過 REPORT_MAX_BYTES 就每列只剩 TRADE_ROW_MIN(= api _TRADE_ROW_MIN),再超過才不送 */
+const ACCOUNT_HALT_KEYS = ["halted", "freeze", "at", "source", "user", "user_paused", "reason"];
+const TRADE_ROW_MIN = ["id", "name", "venue", "identity_hash"];
+const TRADE_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/;
+const isPrim = (v) => v === null || ["string", "number", "boolean"].indexOf(typeof v) >= 0;
+function tradeRow(r) {
+  const out = {};
+  for (const k of ["id", "venue", "name", "identity_hash"]) if (k in r) out[k] = r[k];
+  out.bound = !!r.bound; out.alive = !!r.alive;
+  if (r.halt && typeof r.halt === "object" && !Array.isArray(r.halt)) { out.halt = {}; for (const k of ACCOUNT_HALT_KEYS) if (k in r.halt && isPrim(r.halt[k])) out.halt[k] = r.halt[k]; }
+  const hb = r.heartbeat_at; if (hb == null || typeof hb === "number" || typeof hb === "string") out.heartbeat_at = hb == null ? null : hb;
+  if (r.account_guard && typeof r.account_guard === "object") out.account_guard = r.account_guard.book_hold ? { book_hold: true } : {};
+  if (r.outage && typeof r.outage === "object") out.outage = { long: !!r.outage.long, minutes: typeof r.outage.minutes === "number" ? r.outage.minutes : null };
+  else if (r.outage === null) out.outage = null;
+  out.unbind_after_close = !!r.unbind_after_close;
+  if (/__a[0-9]{1,3}$/.test(r.id) && "last_reconcile" in r) { const lr = cleanReconcile(r.last_reconcile); if (lr) out.last_reconcile = lr; }
+  return out;
+}
+/* = api desktop_portfolio._clean_reconcile(程式稽核 P3;外殼是第一道):needs_baseline 的 error 與 left_to_user 的值是例外原文(可能來自交易所),
+   只留拒單 token、沒有清成空字串;不是物件的不帶 */
+const REJECT_TOKEN_RE = /\[order_reject:[a-z_]+\]/;
+const errText = (v) => { if (v == null) return null; const m = typeof v === "string" ? REJECT_TOKEN_RE.exec(v) : null; return m ? m[0] : ""; };
+function cleanReconcile(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out = Object.assign({}, v), nb = out.needs_baseline;
+  if (nb && typeof nb === "object" && !Array.isArray(nb)) {
+    const n = Object.assign({}, nb);
+    if ("error" in n) n.error = errText(n.error);
+    const left = n.left_to_user;
+    if (left && typeof left === "object" && !Array.isArray(left)) { const l = {}; for (const k of Object.keys(left)) l[k] = errText(left[k]); n.left_to_user = l; }
+    else if (left != null) delete n.left_to_user;
+    out.needs_baseline = n;
+  } else if (nb != null) delete out.needs_baseline;
+  return out;
+}
+// 形狀不對整鍵丟(App 退回單帳戶畫法);壞列丟掉
+function tradeRows(v) {
+  if (!Array.isArray(v)) return null;
+  return v.filter((r) => r && typeof r === "object" && typeof r.id === "string" && TRADE_ID_RE.test(r.id)).map(tradeRow);
+}
+// 超過上限時縮欄(= api store 那一步)
+function shrinkTradeRows(report) {
+  if (!report || !Array.isArray(report.trade_accounts) || !report.trade_accounts.length) return report;
+  return Object.assign({}, report, { trade_accounts: report.trade_accounts.map((r) => { const o = {}; for (const k of TRADE_ROW_MIN) if (k in r) o[k] = r[k]; return o; }) });
+}
 const NAME_MAX_CHARS = 80;   // = api desktop_portfolio.NAME_MAX_CHARS
 // Cc 與 bidi 控制字元(名稱是 agent 寫的,RLO 會把 App 同一列後面的金額顯示反過來);ZWJ 留著。= api desktop_portfolio._NAME_STRIP_RE(測試逐字比對)
 const NAME_STRIP_RE = /[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
@@ -67,6 +113,7 @@ function cleanReport(report, home) {
     const keep = {}; for (const k of ["wanted", "running", "orphan"]) if (k in rec) keep[k] = rec[k];
     out.daemon = { version: out.daemon.version, reconciler: keep };
   } else if ("daemon" in out) out.daemon = null;
+  if ("trade_accounts" in out) { const rows = tradeRows(out.trade_accounts); if (rows) out.trade_accounts = rows; else delete out.trade_accounts; }
   return scrub(out, null, home);
 }
 /* report.strategy_names = { 資料夾名: DISPLAY_NAME }:只放策略組合(config.amounts)裡有、名稱又跟代號不同的;App 沒查到就顯示代號。
@@ -154,8 +201,9 @@ function createMobileView(opts) {
     const s = load(), c = creds(), dev = device();
     if (!flag || !s.on || s.pending || !c || !dev || (closed && !closing)) return false;
     const status = closing ? null : opts.status();
-    const report = closing ? null : cleanReport(status && status.report, opts.home);
+    let report = closing ? null : cleanReport(status && status.report, opts.home);
     if (!closing && !report) return false;
+    if (report && Buffer.byteLength(JSON.stringify(report)) > REPORT_MAX_BYTES) report = shrinkTradeRows(report);
     if (report && Buffer.byteLength(JSON.stringify(report)) > REPORT_MAX_BYTES) { log("mobile view: report over 64 KB after cleaning, not sent"); return false; }
     const line = closing ? null : opts.line(status);
     const body = { token: c.token, app_secret: c.appSecret, device: dev, closing: !!closing, report };
@@ -247,5 +295,5 @@ function createMobileView(opts) {
   return { start, stop, tick, kick, setOn, signOut, closing, wantsClosing, state, refreshFlag, isVisible: () => flag };
 }
 
-module.exports = { createMobileView, cleanReport, HOME_RE, URL_QUERY_RE, PATH_QUERY_RE, LONG_TOKEN_RE, strategyNames, withStrategyNames, NAME_STRIP_RE, deviceOf, signature, ALLOWED_KEYS, NAME_MAX_CHARS, MAX_BYTES, REPORT_MAX_BYTES, TICK_MS, EARLY_MIN_GAP_MS,
+module.exports = { createMobileView, cleanReport, cleanReconcile, shrinkTradeRows, TRADE_ROW_MIN, HOME_RE, URL_QUERY_RE, PATH_QUERY_RE, LONG_TOKEN_RE, strategyNames, withStrategyNames, NAME_STRIP_RE, deviceOf, signature, ALLOWED_KEYS, NAME_MAX_CHARS, MAX_BYTES, REPORT_MAX_BYTES, TICK_MS, EARLY_MIN_GAP_MS,
   FLAG_ENDPOINT, REPORT_ENDPOINT, DELETE_ENDPOINT, CLOSING_TIMEOUT_MS, CLOSING_SETTLE_MS, DELETE_TIMEOUT_MS, FREE_TEXT_KEYS };

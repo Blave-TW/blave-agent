@@ -157,7 +157,7 @@ const downTok = (/^WORKER_DOWN = "([^"]+)"$/m.exec(libAcct) || [])[1];
 ok("讀帳失敗那一行:lib 標 worker 沒在跑(WORKER_DOWN)→ sp.acct.down,其他一律 sp.acct.readFail,不出原文",
   !!downTok && ctx.spAcctErrKey(downTok + " sinopac snapshot stale (3182s old) — 永豐 worker down?") === "sp.acct.down"
   && ctx.spAcctErrKey("sinopac worker error: RuntimeError: x") === "sp.acct.readFail" && ctx.spAcctErrKey(null) === "sp.acct.readFail"
-  && /else if \(id === "sinopac"\) box\.appendChild\(errLine\(t\(spAcctErrKey\(ae\.msg, ro\)\)\)\);/.test(trade), downTok);
+  && /else if \(id === "sinopac"\) sub\.appendChild\(errLine\(t\(spAcctErrKey\(ae\.msg, ro\)\)\)\);/.test(trade), downTok);
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), dc = [...S.matchAll(/"sp\.acct\.downCloud": "([^"]*)"/g)].map((m) => m[1]);
   ok("複稽 P3:雲端那句不承諾自動重啟(卡住或 timer 沒開時不成立),也不叫人重開 Blave;出口是聊天請 agent 查",
     dc.length === 2 && dc.every((x) => !/自動重新啟動|restarts automatically|重開 Blave|reopening Blave|restarting Blave/i.test(x)) && dc.some((x) => x.includes("agent")), dc); }

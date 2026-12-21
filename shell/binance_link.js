@@ -80,7 +80,9 @@ function createBinanceLink(opts) {
   async function ip() { let res = null; try { res = await opts.myIp(); } catch (_) { /* 連不上 */ } return pickIp(res); }
 
   /* 連接:先查權限,過了才交給 daemon 存。回 { ok, code, detail, lockMs? };ok:false 一律沒有儲存。 */
-  async function connect(apiKey, secret) {
+  /* extra(多帳戶 spec §4.3):{ venue, account: "new" | 帳戶 id, name? } = 新增帳戶或換加開帳戶的金鑰。一樣先查權限、走 trusted;
+     不動這裡的重查基準(那份是原本那個帳戶的;加開帳戶的定期重查還沒做),回傳多帶機器配的帳戶 id */
+  async function connect(apiKey, secret, extra) {
     if (busy) return { ok: false, code: "BUSY", detail: {} };
     if (now() < lockUntil) return { ok: false, code: "RATE_LIMITED", detail: {}, lockMs: lockUntil - now() };
     if (!keyShapeOk(apiKey, secret)) return { ok: false, code: "BAD_KEY_FORMAT", detail: {} };
@@ -92,11 +94,14 @@ function createBinanceLink(opts) {
         return pub(r);
       }
       const ipNow = await ip();
-      const sent = await opts.send({ BINANCE_API_KEY: apiKey, BINANCE_SECRET_KEY: secret });
+      const sent = await opts.send({ BINANCE_API_KEY: apiKey, BINANCE_SECRET_KEY: secret }, extra);
       if (!sent || !sent.ok) return { ok: false, code: "SEND_FAILED", detail: { error: String(sent && sent.error || "").slice(0, 200) } };
+      const acct = extra && sent.result && typeof sent.result === "object" && typeof sent.result.account === "string" ? sent.result.account : null;
+      // 加開帳戶:不動重查基準(那份是原本那個帳戶的);從清單換原本那個 Binance 帳戶(id binance)的金鑰照一般連接更新基準(程式稽核 P2-6)
+      if (extra && extra.account !== "binance") return Object.assign(pub(r), { account: acct });
       load(); st.prev = { ok: true, code: r.code }; st.ipThen = ipNow; st.last = pub(r); st.verdict = null; st.pending = null; st.checkedAt = now(); save();
       schedule(BC.RECHECK_MS);
-      return pub(r);
+      return extra ? Object.assign(pub(r), { account: acct }) : pub(r);
     } finally { busy = false; }
   }
 

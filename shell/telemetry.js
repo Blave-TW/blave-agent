@@ -584,7 +584,19 @@ const EVENTS = {
   fr_resume: { r: ["login", "pay"].flatMap((k) => ["done", "cancel", "timeout", "fail", "held"].map((r) => k + "." + r)) },
   fr_backtest: { src: ["official", "web", "scratch"] },
   fr_dock: { via: ["open", "nav", "lib", "web"] },
+  // 0.2.5 多帳戶(spec desktop-multi-account-2026-12-17 §7;值與順序 = api desktop_telemetry.py 那六列):視角 l_(本機)／c_(雲端視角)跟值合成一格。
+  // 不帶帳戶名、id、金額、交易所名;renderer/trade.js 送
+  macct_scope: { to: ["l_all", "l_one", "c_all", "c_one"] },
+  macct_added: { kind: ["l_crypto", "l_txf", "c_crypto", "c_txf"] },
+  macct_refused: { code: ["SAME_ACCOUNT", "ID_UNREADABLE", "SINGLE_ONLY", "ACCOUNT_LIMIT", "MULTI_UNAVAIL", "NO_ACCOUNT", "NOT_MULTI",
+    "MACHINE_HALTED", "RESTART_STOPPED", "ONE_PER_MACHINE", "OS_UNSUPPORTED", "UNBIND_BUSY", "ACCOUNT_MISMATCH",
+    "UPDATE_APP", "UPDATE_WORKSPACE", "BAD_NAME", "INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED", "UNKNOWN"] },
+  macct_removed: { close: ["l_y", "l_n", "c_y", "c_n"] },
+  macct_pause: { close: ["l_y", "l_n", "c_y", "c_n"] },
+  macct_alloc: { env: ["l", "c"] },
 };
+// macct_refused 的縮碼(= api desktop_telemetry.MACCT_REFUSED_SHORT;拒收碼超過 16 字的);表外的碼送 UNKNOWN(api 同一格也是本機金鑰閘讀不到淨值的碼)
+const MACCT_REFUSED_SHORT = { ACCOUNT_ID_UNREADABLE: "ID_UNREADABLE", MULTI_ACCOUNT_UNAVAILABLE: "MULTI_UNAVAIL", NOT_MULTI_ACCOUNT: "NOT_MULTI" };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other
 const CLI_AUTH_HOW = { "claude.ai": "claude_ai", api_key: "api_key", api_key_helper: "api_key_helper", oauth_token: "oauth_token", third_party: "third_party", none: "none" };
@@ -595,7 +607,7 @@ const ONCE = ["app_first_open", "first_backtest_done", "first_reply_done", "ab_f
 const DAILY = ["feature_used", "acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed",
   "plan_start_res", "update_failed", "lib_blocked", "heartbeat", "engine_setup", "engine_opt_fail", "lib_pick", "idea_sent", "detect_fail",
   "device_type", "reply_notif", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go",
-  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "sfolder_agent"];
+  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "sfolder_agent"];
 // 每日一則、不分屬性值:心跳一天只要一列(live 記當天第一次送出那一刻的),下單中途開關不多送
 const DAILY_ONE = ["heartbeat"];
 // live_venue 要送的值(spec desktop-live-venue-telemetry §2)。report = 狀態檔的 report,ready = main.js 的 venueReady(原本那個帳戶四格都在才算)。
@@ -763,7 +775,7 @@ const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", 
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;
 // 畫面(track-event)只准送這幾個;里程碑(app_first_open、login_done…)與主行程自己判的(plan_start_res、update_failed)不收
-const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_xfer_blocked", "ud_key_saved", "team_action", "team_join_confirmed", "team_member_removed", "team_ai_payer_empty", "pick_auto_block", "pick_auto_retry", "fr_shown", "fr_click", "fr_resume", "fr_dock"];
+const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_xfer_blocked", "ud_key_saved", "team_action", "team_join_confirmed", "team_member_removed", "team_ai_payer_empty", "pick_auto_block", "pick_auto_retry", "fr_shown", "fr_click", "fr_resume", "fr_dock", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc"];
 const DAY_RE = /^[0-9]{8}$/;
 const DEFAULT_ON = true;   // Wei 2026-09-21:預設開、照實告知、可關
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -1015,5 +1027,5 @@ function sessionOpen(file) {
 }
 const sessionClose = (file) => sessionMark(file, true);
 
-module.exports = { createTelemetry, EVENTS, EXTRA, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
+module.exports = { createTelemetry, EVENTS, EXTRA, MACCT_REFUSED_SHORT, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
   liveVenues, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

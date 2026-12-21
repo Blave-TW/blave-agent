@@ -124,7 +124,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     t("§5.2 已暫存的版號讀不到 → 不重開(不寫不出的目標版號)", go({ version: null }).go === false && go({ version: "" }).go === false);
     t("§5.2 在下單的人永遠不會被自動重開:trading 一真,其他怎樣都不動", [{}, { idleSec: 1e9 }, { reports: { running: false, next_due_at: null } }].every((x) => go({ ...x, trading: true }).go === false));
     // 真的 tradeMaybeLive(main.js)接真的 schedPlan:對帳器崩潰重生的空窗(wanted)與讀不到,都不准自動裝(重開後對帳器不會自己起來)
-    { const ml = new Function("tradeLive", "lastVenue", "_tradeHost", cut(src, "function tradeMaybeLive(") + "\nreturn tradeMaybeLive;")(() => null, "binance", null);
+    { const ml = new Function("tradeLive", "lastVenue", "_tradeHost", "TT", cut(src, "function tradeMaybeLive(") + "\nreturn tradeMaybeLive;")(() => null, "binance", null, require("../shell/traytext.js"));
       const up = (reconciler, extra) => ({ running: true, alive: true, report: { venues: {}, halt: { halted: false }, ...(reconciler === undefined ? {} : { daemon: { reconciler } }), ...extra } });
       const ROWS = [["對帳器在跑", up({ running: true, wanted: true }), true], ["崩潰重生的空窗 wanted", up({ running: false, wanted: true }), true], ["報告沒有 daemon 區塊", up(undefined), true], ["區塊裡沒有 running", up({ wanted: false }), true],
         ["daemon 在跑、報告讀不到", { running: true, alive: false, report: null }, true], ["監督者明說沒在跑、沒被要求", up({ running: false, wanted: false }), false], ["同上、舊版沒有 wanted 欄位", up({ running: false }), false],

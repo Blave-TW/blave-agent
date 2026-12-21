@@ -336,6 +336,19 @@ def _wait_parent_gone_nt(ppid, fd=0, wait_pid=None, peek=None):
     return why[0]
 
 
+HELD_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
+
+
+def _held_code(account, e):
+    """The CODE of a `held: <id> <CODE>` the app reads: the error's leading code, or START_FAILED when it has
+    none (a spawn or stop failure is an English sentence) — that sentence goes to the log (audit desktop-ma-r2 R-P3-a)."""
+    code = str(e).split(":", 1)[0].strip()
+    if HELD_CODE_RE.match(code):
+        return code
+    _log(f"{account}: not started — {type(e).__name__}: {str(e)[:300]}")
+    return "START_FAILED"
+
+
 def _log(msg):
     """Never takes a payload — a command body may hold an exchange key."""
     try:
@@ -1676,8 +1689,16 @@ class AccountSupervisors:
                 if sup is None:
                     raise RuntimeError(f"{account}: no reconciler is planned for this account")
                 self._held.discard(account)
-                sup.restart_reconciler(why)
-                return
+                if self.multi() and sup.child_alive():   # already trading: not cut mid-round
+                    sup._wanted = True
+                    return []
+                try:
+                    sup.restart_reconciler(why)
+                except Exception as e:   # the app's 啟動這個帳戶 reads `held: <id> <CODE>` (command_listener)
+                    if not self.multi():
+                        raise
+                    return [(account, _held_code(account, e))]
+                return []
             self._wanted = True
             self._held.clear()
             self._replan.clear()
@@ -1703,7 +1724,7 @@ class AccountSupervisors:
             if errors and not (several and alive):
                 raise errors[0][1]
             # some started, some held: the start is accepted and says which account did not start and why
-            return [(key, str(e).split(":", 1)[0].strip() or type(e).__name__) for key, e in errors]
+            return [(key, _held_code(key, e)) for key, e in errors]
 
     def stop_reconciler(self, why=None, account=None):
         """True once every reconciler asked for is confirmed stopped. Several stop at the same time:
@@ -2057,6 +2078,7 @@ class Daemon:
             }
             if self.sup.multi():   # one per account; "reconciler" above stays the legacy account's
                 doc["daemon"]["reconcilers"] = self.sup.infos()
+                doc["daemon"]["restart_account"] = True   # restart_reconciler {account} starts that one only (the app sends it then)
             try:
                 doc["daemon"]["reports"] = self.cl.report_activity()
             except Exception as e:   # absent = the app's scheduled update treats it as a report due

@@ -59,7 +59,7 @@ let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n);
   t("main.js:會啟動下單的入口只有 trade-send 這一個(選單列與手機暫停那兩條只送 halt)", (src.match(/tradeHost\(\)\.send\(/g) || []).length === 6 && (src.match(/tradeHost\(\)\.send\("halt"/g) || []).length === 2
     // 第六個是拉回這台電腦:指令寫死 strategy_import(只寫一支新策略,不設金額、不排程),啟動不了下單
     && /daemonSend: \(args\) => tradeHost\(\)\.send\("strategy_import", args, \{ trusted: true, timeoutMs: 60000 \}\)/.test(src)
-    && /tradeHost\(\)\.send\("credentials", \{ env \}, \{ trusted: true \}\)/.test(src)   // 第三個是 Binance 連接(binance_link):只送 credentials,啟動不了下單
+    && /tradeHost\(\)\.send\("credentials", Object\.assign\(\{ env \}, extra \|\| \{\}\), \{ trusted: true \}\)/.test(src)   // 第三個是 Binance 連接(binance_link):只送 credentials,啟動不了下單
     // 第四個是設定 › Agent 規則(agentrules.js):只送得出 preferences_set / reply_lang_set
     && /const RULES_CMDS = new Set\(\["preferences_set", "reply_lang_set"\]\);/.test(src)
     && /writeLocal: \(cmd, args\) => \(RULES_CMDS\.has\(cmd\) \? tradeHost\(\)\.send\(cmd, args, \{ trusted: true \}\) :/.test(src));

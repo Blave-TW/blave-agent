@@ -201,11 +201,11 @@ function spMarket(r, name, d) {
 function spCxOn(S, now) { const w = S.spCx; return !!w && typeof w.at === "number" && now - w.at < TR_CX_SAVED_MS; }
 // 綁的那家下不了(spec §15-1):原因用這一支在選擇策略框那一列會出的那句;這一支本身不鎖(別支的問題、綁兩家)才退回通用那句
 function spOffNote(S, name, r) {
-  const rows = trPickRows(Array.isArray(S.list) ? S.list : [], [], r.can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), {}, trTwdVenueLock(), trTwStockSelf());
+  const rows = trPickRows(Array.isArray(S.list) ? S.list : [], [], r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue()), trTwStockSelf(trPoVenue()));
   const n = (rows.find((y) => y.name === name) || {}).note;
   if (n === "twStockSelf") return { key: "tr.pick.twStockSelf" };
-  if (n === "txf") return { key: "tr.pick.txf", vars: { venue: trTwVenueName(trVenueId()) } };
-  if (n === "twdVenue") return { key: "tr.pick.twdVenue", vars: { venue: trVenueLabel(trVenueId(), true) } };
+  if (n === "txf") return { key: "tr.pick.txf", vars: { venue: trTwVenueName(trPoVenue()) } };
+  if (n === "twdVenue") return { key: "tr.pick.twdVenue", vars: { venue: trVenueLabel(trPoVenue(), true) } };
   if (n === "twd") return { key: "tr.pick.twd" };
   if (n === "typeC") return { key: S.env === "cloud" ? "tr.typeCHost" : "tr.typeC" };
   return { key: "tr.startOffNoAmt" };
@@ -221,7 +221,7 @@ function spView(cloud) {
     // 讀不到:不知道現況、設定讀不到、存檔在途、雲端存完等回報、雲端停機、啟動／暫停在途與過場鎖、綁兩家(UI 綁不到,runtime 存了路由也是空的)
     const unread = state === "loading" || state === "unknown" || (cloud && !(S.st && S.st.alive)) || trCfgUnread(r) || trStored() === null
       || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || ids.length > 1;
-    const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), {}, trTwdVenueLock()).find((y) => y.name === name);
+    const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
     const setup = state === "setup", routeDirty = hasAcct && !setup && ids.length === 1 && trRouteDirty(r);
     /* 串接失敗、下單程式沒在跑(trFailStopped:讀帳失敗或金鑰被拒,同自動下單頁那一句的判準):fail 態,主鈕停用、說明行講自動下單頁那句,
        「設定」做成連結(到自動下單 › 設定分頁)。金鑰被拒排在鎖住／沒配之前(同 web:不會自己過去,先處理);讀帳失敗排在連接中之後 */
@@ -305,6 +305,8 @@ async function spAmt(S, v, b) {
   const now = spView(S.env === "cloud"); if (!now || now.name !== v.name) return;
   if (now.st === "locked") return trZGo("pick", b);
   if (now.st !== "add") return;
+  // 多帳戶:不開金額框,帶去策略組合(那裡一次一個帳戶、頁首寫著帳戶名),同網頁 spAmtBox 的 pfMulti 那條;策略頁不知道要存哪個帳戶
+  if (trMulti(trReport())) return spToPo(S, v.name, null);
   const name = v.name, tw = v.market === "tw", base = trBase() || {}, x = TR.list.find((y) => y.name === name) || {}, cloud = S.env === "cloud", head0 = spHeadSig(now);
   trCfOpen({ stored: base, opener: b, from: "sp", track: tw ? "po_add_saved" : "sp_amt_saved", oosFail: spOosFail(cloud ? RPC : RP, name),
     input: { name, initial: Number(base[name]) > 0 ? trFmt(Number(base[name])) : "", kind: trRowTxfNew(name) ? "lots" : "amount", oneLeg: !tw && !x.portfolio, tw, addStart: !!now.addStart },
@@ -412,7 +414,7 @@ function cfgAutoFacts(S, w) {
   const sup = r.daemon && r.daemon.reconciler, hb = r.daemon && r.daemon.heartbeat_at;
   return {
     here: ENV.cur === "local" && S === TR_BAGS.local && S.open && S.view === "po" && S.poTab === "cfg",
-    multi: Array.isArray(r.trade_accounts),
+    multi: trMulti(r),
     bound: !!sr && (w && w.venue ? sr.bound.indexOf(w.venue) >= 0 : sr.bound.length > 0),   // 收下的是哪一家,就等列出那一家的回報
     draft: trUnsaved(),
     modal: !!document.querySelector('[id$="-scrim"]:not([hidden])'),
@@ -476,6 +478,7 @@ async function spRoute(S, b) {
   if (S.env === "local") { try { await trLoadStrategies(S); S.listLoaded = true; } catch (_) { } }
   if (S !== TR_BAGS[ENV.cur] || S !== TR || trUnsaved()) { if (typeof hoPaint === "function") hoPaint(); return; }
   S.spErr = null;
+  if (trMulti(trReport())) return poOpen("cfg");   // 多帳戶:路由在 allocations、存要選帳戶,直接開策略組合(= 網頁 spRouteSave)
   trCfOpen({ names: trNamesOf(null), stored: trBase(), opener: b, from: "sp",
     onFail: (e) => { S.spErr = e || t("tr.cmdFailed"); if (typeof hoPaint === "function") hoPaint(); }, onSaved: () => { S.spErr = null; } });
 }
@@ -535,7 +538,7 @@ async function poAdd(S, name, inPo) {
   if (!inPo) trWith(S, () => {
     if (trPickOff()) return;
     const r = trReport() || {}, names = trNames();
-    const row = trPickRows(S.list, names, r.can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), {}, trTwdVenueLock()).find((y) => y.name === name);
+    const row = trPickRows(S.list, names, r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
     if (!row || row.locked) { locked = true; return; }
     const sel = new Set(names); sel.add(name);
     S.picked = trSetEq(sel, trNamesOf(null)) ? null : sel;
@@ -1168,15 +1171,15 @@ function mgOptReportDue(S, at) {
 /* ── 投入資金的單位(spec display-ccy-consistency §5.1、§5.3;同網頁 mgTableCcys／mgSzFundCcy)──
    表上的幣:有提案看提案成員、沒有看優化清單成員,各列的區的幣照區的順序(trZoneOrder)去重(台指期區 = TWD),不含幣別未定 */
 function mgTableCcys() {
-  const zs = (mpsProp() ? mpsMembers() : mgMembers()).map((n) => trZoneOf(n)), vid = trVenueId(), out = [];
-  trZoneOrder(zs, vid, trMultZone(vid, trUnit(), zs)).forEach((z) => { const c = z === TR_ZONE_LOTS ? TR_TXF_CCY : z === TR_ZONE_UNKNOWN ? null : z; if (c && out.indexOf(c) < 0) out.push(c); });
+  const zs = (mpsProp() ? mpsMembers() : mgMembers()).map((n) => trZoneOf(n)), vid = trPoVenue(), out = [];
+  trZoneOrder(zs, vid, trMultZone(vid, trPoUnit(), zs)).forEach((z) => { const c = z === TR_ZONE_LOTS ? TR_TXF_CCY : z === TR_ZONE_UNKNOWN ? null : z; if (c && out.indexOf(c) < 0) out.push(c); });
   return out;
 }
 /* 預設:表上跟綁定帳戶同區的幣(trMultZone:期貨商 = 台指期區 = TWD;OKX 帳戶幣 USD 對到表上的 USDT),沒有就表上第一區;
    零種(成員全是幣別未定)用帳戶幣,沒綁用 USDT */
 function mgFundDefault(cs) {
-  if (!cs.length) return trUnit() || "USDT";
-  const g = trMultZone(trVenueId(), trUnit(), cs), a = g === TR_ZONE_LOTS ? TR_TXF_CCY : g;
+  if (!cs.length) return trPoUnit() || "USDT";
+  const g = trMultZone(trPoVenue(), trPoUnit(), cs), a = g === TR_ZONE_LOTS ? TR_TXF_CCY : g;
   return cs.indexOf(a) >= 0 ? a : cs[0];
 }
 /* 舊判法:成員只有一區用那一區的幣(台指期區 = TWD),兩區以上或幣別未定用狀態信封的 currency(trFxView 的 base)。
@@ -1409,7 +1412,7 @@ function mgSzPlaceholder(busy) {
 function mgSuggestTable(wrap, ap, why) {
   const d = mpsRows(), stored = trStored() || {}, byName = {}; d.rows.forEach((r) => { byName[r.name] = r; });
   const zoneOf = (n) => (byName[n].spec ? TR_ZONE_LOTS : byName[n].unit || TR_ZONE_UNKNOWN);
-  const names = d.rows.map((r) => r.name), zones = trZoneOrder(names.map(zoneOf), trVenueId(), trMultZone(trVenueId(), trUnit(), names.map(zoneOf)));
+  const names = d.rows.map((r) => r.name), zones = trZoneOrder(names.map(zoneOf), trPoVenue(), trMultZone(trPoVenue(), trPoUnit(), names.map(zoneOf)));
   const multi = zones.length > 1, hu = multi ? null : trZoneUnit(zones[0]);
   const hasLots = zones.indexOf(TR_ZONE_LOTS) >= 0, tbl = trEl("table", "pf-tbl zoned mg-tbl");
   // 換算方式只寫這一處(金額欄頭的 title);「換成該區單位」只在有一區的幣跟投入資金不同(真的經過匯率)時寫(spec display-ccy §5.6)

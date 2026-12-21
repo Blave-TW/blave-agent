@@ -70,7 +70,7 @@ ctx.trReport = () => (ctx.TR.st && ctx.TR.st.report) || null;
 vm.createContext(ctx);
 vm.runInContext([cutC("TR_AUTO_FIX"), cutC("TR_AUTO_RETRY"), cutC("TR_AUTO_ERRS"), cutC("TR_AUTO_NO_RECORD_MS"), cutC("TR_AUTO_NOTE"), cutC("TR_AUTO_WHY"), cutC("PS_RETRY_HOLD_MS"),
   "var psMode = 'amounts', psNames = null;",
-  ...["trPickRows", "trAutoState", "trAutoRec", "trFundedOf", "trAutoOf", "trAutoSeen", "trAutoFor", "psRow", "psAutoPaint", "psFixBtn", "psRetryBtn", "trAutoCode", "psAutoTrack", "psLive", "psAmountRows"].map(cutF)].join("\n"), ctx);
+  ...["trPickRows", "trAutoState", "trAutoRec", "trFundedOf", "trAutoOf", "trAutoSeen", "trAutoFor", "psRow", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "psAutoPaint", "psFixBtn", "psRetryBtn", "trAutoCode", "psAutoTrack", "psLive", "psAmountRows"].map(cutF)].join("\n"), ctx);
 const C = ctx;
 const NOW = 1_000_000_000_000;
 
