@@ -322,7 +322,8 @@ every send; one before each session (its login) and one after the day close and 
 night close. Outside trading windows it is logged out and the snapshot carries the last read
 (`maintenance: closed`). Every call is counted per Taipei day (`state/sinopac_query_count.json`, the
 snapshot's `queries`): at 700 the reads slow to every 15 minutes, at 900 they stop and new entries
-are refused (closes still go), at 990 nothing is called.
+are refused (closes still go), from 990 only a close's own reads are made, at 1,000 nothing is
+called.
 
 ---
 

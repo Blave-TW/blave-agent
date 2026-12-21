@@ -418,7 +418,7 @@ w.in_session = lambda now=None: True
 w.cadence = lambda holding, used: (w.POLL_S, w.POLL_S)
 w.COUNT_PATH = os.path.join(TMP, "state", "sinopac_query_count.json")
 w.PENDING_PATH = os.path.join(TMP, "state", "sinopac_pending_sent.json")
-w.QUERY_SOFT = w.QUERY_HARD = w.QUERY_CEIL = 10 ** 9  # this file's thousands of fake reads are not a day's
+w.QUERY_SOFT = w.QUERY_HARD = w.QUERY_CEIL = w.QUERY_STOP = 10 ** 9  # this file's thousands of fake reads are not a day's
 
 # ── 1. contract pick ─────────────────────────────────────────────────────────
 listed = {"TXF": ["TXFK6", "TXFL6"], "MXF": ["MXFK6"], "TMF": ["TMFK6"]}
@@ -781,7 +781,7 @@ res_in = w.execute(api, acct, req(ttl=5), simulation=True)
 sent_at = vault.last_order_at()
 reads = []
 real_read = w.read_positions
-w.read_positions = lambda a, ac, started=None: reads.append(time.time()) or real_read(a, ac, started)
+w.read_positions = lambda a, ac, started=None, **kw: reads.append(time.time()) or real_read(a, ac, started, **kw)
 res_out = w.execute(api, acct, req("reduce", "sell", ttl=5), simulation=True)
 w.read_positions = real_read
 po = [c for c in api.calls if isinstance(c, tuple)]

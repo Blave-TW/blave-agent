@@ -43,7 +43,8 @@ before it is made, per Taipei calendar day, in state/sinopac_query_count.json an
   nothing more, and the same refusal again is answered from the last snapshot (no pre-send read).
 - the pre-send read is positions only. At QUERY_SOFT the cadence drops to POS_SOFT_S; at QUERY_HARD
   scheduled reads stop and entries are refused before any call (closes, their settle read and the
-  login confirm still go); at QUERY_CEIL nothing is called at all.
+  login confirm still go); from QUERY_CEIL only a close's own reads (its pre-send read, the settle read
+  after a send) are made, up to QUERY_STOP; from QUERY_STOP nothing is called at all (Wei 12-21).
 `read_at` is restamped every POLL_S whatever the cadence (lib/account_sinopac's liveness check);
 `query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
 worker that stamps without reading.
@@ -172,7 +173,8 @@ RECENT_SEND_S = 600  # a send this recent counts as held: its fill or park is st
 REFRESH_MIN_GAP_S = 15
 QUERY_SOFT = 700
 QUERY_HARD = 900
-QUERY_CEIL = 990
+QUERY_CEIL = 990  # from here only a close's reads
+QUERY_STOP = 1000  # 永豐's daily limit: nothing at all
 POS_SOFT_S = 900
 MARGIN_SOFT_S = 1800
 COUNT_PATH = os.path.join(STATE, "sinopac_query_count.json")
@@ -779,15 +781,19 @@ def queries_today(now=None):
     return dict(c, date=day, total=c["margin"] + c["positions"])
 
 
-def _note_query(kind, now=None):
-    """Count one call of `kind` before it is made. Raises QueryBudget at QUERY_CEIL (not counted)."""
+def _note_query(kind, now=None, close=False):
+    """Count one call of `kind` before it is made. Raises QueryBudget (not counted) from QUERY_CEIL unless
+    `close` (a close's pre-send or settle read), and from QUERY_STOP whatever it is for."""
     now = time.time() if now is None else now
     day = _taipei_day(now)
     days = _count_book()
     c = _day_counts(days, day)
     total = c["margin"] + c["positions"]
-    if total >= QUERY_CEIL:
-        raise QueryBudget(f"今天已查永豐帳戶 {total} 次，到了 {QUERY_CEIL} 次的上限，明天才再查"
+    if total >= QUERY_STOP:
+        raise QueryBudget(f"今天已查永豐帳戶 {total} 次，到了永豐一天 1,000 次的上限，平倉也送不出去，"
+                          f"明天才再查")
+    if total >= QUERY_CEIL and not close:
+        raise QueryBudget(f"今天已查永豐帳戶 {total} 次，{QUERY_CEIL} 次之後只留給平倉，明天才再查"
                           f"（永豐規定一天不能超過 1,000 次）")
     c[kind] += 1
     _COUNT.clear()
@@ -810,8 +816,8 @@ def _margin(api, acct):
     return api.margin(acct)
 
 
-def _list_positions(api, acct):
-    _note_query("positions")
+def _list_positions(api, acct, close=False):
+    _note_query("positions", close=close)
     return api.list_positions(acct)
 
 
@@ -828,11 +834,11 @@ def read_margin(api, acct):
             "margin_read_at": time.time()}
 
 
-def read_positions(api, acct, started=None):
+def read_positions(api, acct, started=None, close=False):
     """The positions part of a snapshot. query_started_at: when the read began (`started`, else now) —
     a send is compared with it, so only a positions read ever sets it."""
     out = {"positions": [], "query_started_at": time.time() if started is None else started}
-    for p in _list_positions(api, acct) or []:
+    for p in _list_positions(api, acct, close) or []:
         r = position_row(api, p)
         if r and r["net"]:
             out["positions"].append(r)
@@ -898,7 +904,7 @@ class UserRefusal(ValueError):
 
 
 class QueryBudget(UserRefusal):
-    """Today's count reached QUERY_CEIL: no margin / list_positions call is made (nothing failed)."""
+    """Today's count reached QUERY_CEIL (QUERY_STOP for a close's reads): the call is not made (nothing failed)."""
 
 
 def pick_contract(rows, root, intent, action, lots, listed, now=None, book_months=None):
@@ -1052,7 +1058,7 @@ def execute(api, acct, req, simulation, timeout=None):
         if fields["intent"] == "entry" and queries_today()["total"] >= QUERY_HARD:
             raise UserRefusal(f"今天查永豐帳戶的次數已到 {QUERY_HARD} 次，新倉先暫停到明天，平倉照常"
                               f"（永豐規定一天不能超過 1,000 次）")
-        snap = read_positions(api, acct)
+        snap = read_positions(api, acct, close=fields["intent"] == "reduce")
         try:
             code, octype = pick_contract(snap["positions"], fields["symbol"], fields["intent"],
                                          fields["action"], int(fields["qty"]), snap["listed"],
@@ -1835,7 +1841,7 @@ def _settle_before_logout(api, acct, cur):
         _beat()
         time.sleep(min(REQUEST_CHECK_S, max(0.0, ready - time.time())))
     try:
-        cur = dict(cur, **read_positions(api, acct))
+        cur = dict(cur, **read_positions(api, acct, close=True))  # a settle read: past QUERY_CEIL only a close sends
     except Exception as e:
         _log(f"settle read before the logout failed: {_sanitize(e)}")
     return cur
@@ -1951,7 +1957,8 @@ def _serve(c=None):
                     if want == {"positions", "margin"}:
                         part = read_account(api, acct)
                     elif "positions" in want:
-                        part = read_positions(api, acct)
+                        # a settle read (past QUERY_CEIL only a close can have been sent) keeps the close's allowance
+                        part = read_positions(api, acct, close=_lagging(pos_q))
                     else:
                         part = read_margin(api, acct)
                 except QueryBudget as e:

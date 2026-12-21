@@ -2,7 +2,7 @@
 read schedule, with Shioaji faked; nothing logs in.
 
 1. Counter and gate: every margin / list_positions call is counted before it is made, per Taipei day;
-   QUERY_CEIL refuses the call uncounted; QUERY_SOFT slows the cadence, QUERY_HARD stops scheduled reads
+   from QUERY_CEIL only a close's reads are made, QUERY_STOP refuses every call uncounted; QUERY_SOFT slows the cadence, QUERY_HARD stops scheduled reads
    and refuses entries before any call while closes still read and send; the day rolls over.
 2. Windows: logged in only inside a trading window; outside one no SDK call at all, the last good read
    restamped `maintenance: closed` (query_started_at unchanged), requests refused with nothing sent; a
@@ -227,12 +227,38 @@ api = Api(positions=[(near(), 1)])
 r = w.execute(api, acct, req("reduce", "sell"), simulation=True)
 check(r["status"] == "filled" and [x[0] for x in api.log] == ["positions", "place"],
       "QUERY_HARD: a close still reads positions and goes", (r, [x[0] for x in api.log]))
+# Wei 12-21: from QUERY_CEIL (990) only closes read, up to QUERY_STOP (1,000); then nothing at all
+check((w.QUERY_CEIL, w.QUERY_STOP) == (990, 1000), "990 closes only, 1,000 the stop")
+for n in (w.QUERY_CEIL, w.QUERY_STOP - 1):
+    reset_day()
+    set_count(n)
+    api = Api(positions=[(near(), 1)])
+    r = w.execute(api, acct, req("reduce", "sell"), simulation=True)
+    check(r["status"] == "filled" and [x[0] for x in api.log] == ["positions", "place"]
+          and w.queries_today()["total"] == n + 1,
+          f"{n} queries: a close still reads positions (counted) and goes", (r, [x[0] for x in api.log]))
+    api = Api()
+    r = w.execute(api, acct, req(), simulation=True)
+    check(r["status"] == "rejected" and not api.log, f"{n} queries: an entry is refused before any call", r)
+    blocked = []
+    for fn in (lambda: w.read_positions(api, acct), lambda: w.read_margin(api, acct), lambda: w.read_account(api, acct)):
+        try:
+            fn()
+        except w.QueryBudget:
+            blocked.append(True)
+    check(len(blocked) == 3 and not api.log, f"{n} queries: scheduled / confirm / margin reads are not made", api.log)
 reset_day()
-set_count(w.QUERY_CEIL)
+set_count(w.QUERY_STOP)
 api = Api(positions=[(near(), 1)])
 r = w.execute(api, acct, req("reduce", "sell"), simulation=True)
-check(r["status"] == "rejected" and not api.log and "上限" in r["error"],
-      "QUERY_CEIL: even a close makes no call (refused, nothing sent)", (r, api.log))
+err = None
+try:
+    w.read_positions(api, acct, close=True)
+except w.QueryBudget as e:
+    err = e
+check(r["status"] == "rejected" and not api.log and "1,000" in r["error"] and err is not None
+      and w.queries_today()["total"] == w.QUERY_STOP,
+      "QUERY_STOP: even a close makes no call (refused, nothing sent, nothing counted)", (r, api.log))
 
 # ── 2. windows ───────────────────────────────────────────────────────────────
 real_corrected = tw_clock.corrected
@@ -352,11 +378,28 @@ def drop_req(rid, r):
 answers = {}
 
 
-def feed(api, plan):
-    """plan: [(at_s, rid, request)] dropped into ORDERS_DIR at those offsets."""
+def wait_ok(since):
+    """Until the worker has published an ok snapshot written after `since` (its login confirmed)."""
+    while True:
+        try:
+            snap = json.load(open(w.OUT_PATH))
+            if snap.get("ok") and snap.get("read_at", 0) > since:
+                return
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.005)
+
+
+def feed(api, plan, after_ok=True):
+    """plan: [(at, rid, request)] dropped into ORDERS_DIR — `at` seconds after the login is confirmed (from
+    the start when not after_ok), or once `at()` turns true. Times are event-relative: a slow machine only
+    stretches them."""
     t0 = time.time()
+    if after_ok:
+        wait_ok(t0)
+        t0 = time.time()
     for at, rid, r in plan:
-        while time.time() - t0 < at:
+        while not (at() if callable(at) else time.time() - t0 >= at):
             time.sleep(0.005)
         drop_req(rid, r)
         while not os.path.exists(os.path.join(w.ORDERS_DIR, f"{rid}.resp.json")):
@@ -364,19 +407,19 @@ def feed(api, plan):
         answers[rid] = (json.load(open(os.path.join(w.ORDERS_DIR, f"{rid}.resp.json"))), time.time())
 
 
-def run_with(api, seconds, plan):
-    th = threading.Thread(target=feed, args=(api, plan), daemon=True)
+def run_with(api, seconds, plan, after_ok=True):
+    th = threading.Thread(target=feed, args=(api, plan, after_ok), daemon=True)
     th.start()
     rc, snaps = serve_for(seconds, api)
     th.join(1)
     return rc, snaps
 
 
-rc, snaps = run_with(api, 0.55, [(0.15, "a1", req(months=[])), (0.2, "a2", req(months=[]))])
+rc, snaps = run_with(api, 0.55, [(0.05, "a1", req(months=[])), (0.1, "a2", req(months=[]))])
 pos_at = [x[1] for x in api.calls("positions")]
 a1, t1 = answers["a1"]
 a2, t2 = answers["a2"]
-after = [t for t in pos_at if t > t2]
+after = [t for t in pos_at if t2 < t < t2 + 0.3]  # a re-read would come at once; the cadence one ~0.6 s on
 check(a1["status"] == "rejected" and a2["status"] == "rejected" and a1["error"] == a2["error"]
       and not api.calls("place"),
       "a refused entry, sent again: refused the same way, nothing placed", (a1, a2))
@@ -386,22 +429,31 @@ check(len([t for t in pos_at if t1 < t <= t2]) == 0 and not after,
 # the user closes the app's month: the next scheduled read sees it, the leg is read live again and goes
 api = Api(positions=[(near(), -1)])
 reset_day()
-plan = [(0.15, "b1", req(months=[])), (1.0, "b2", req(months=[]))]
+closed_at = []
+
+
+def read_since_close():
+    return bool(closed_at) and any(x[1] > closed_at[0] for x in api.calls("positions"))
+
+
+plan = [(0.05, "b1", req(months=[])), (read_since_close, "b2", req(months=[]))]
 
 
 def user_closes():
-    time.sleep(0.3)
+    while "b1" not in answers:
+        time.sleep(0.005)
     api.positions = []
+    closed_at.append(time.time())
 
 
 threading.Thread(target=user_closes, daemon=True).start()
-rc, snaps = run_with(api, 1.3, plan)
+rc, snaps = run_with(api, 1.6, plan)
 check(answers["b1"][0]["status"] == "rejected" and answers["b2"][0]["status"] == "filled",
       "…once a newer read no longer refuses it, the leg is read live and sent", (answers["b1"][0], answers["b2"][0]))
 # a send: one positions read ORDER_SETTLE_S after it, and none before
 reset_day()
 api = Api()
-rc, snaps = run_with(api, 0.9, [(0.35, "c1", req())])  # past the login's confirm reads
+rc, snaps = run_with(api, 0.9, [(0.1, "c1", req())])  # past the login's confirm reads
 place_at = api.calls("place")[0][2]
 pre = [t for t in (x[1] for x in api.calls("positions")) if t <= place_at]
 settle = [t for t in (x[1] for x in api.calls("positions")) if t > place_at]
@@ -431,7 +483,7 @@ def switch_after_send():
 
 
 threading.Thread(target=switch_after_send, daemon=True).start()
-rc, snaps = run_with(api, 0.9, [(0.35, "d1", req())])
+rc, snaps = run_with(api, 0.9, [(0.1, "d1", req())])
 w.window = lambda now=None: ("night", "night:test", None)
 w.in_session = lambda now=None: True
 logout_at = [i for i, x in enumerate(api.log) if x[0] == "logout"]
@@ -464,7 +516,7 @@ def sample_lib():
 
 
 threading.Thread(target=sample_lib, daemon=True).start()
-rc, snaps = run_with(api, 0.9, [(0.35, "e1", req())])
+rc, snaps = run_with(api, 0.9, [(0.1, "e1", req())])
 account_sinopac._QUERY_GRACE_S = _grace
 place_at = api.calls("place")[0][2]
 after = [x[1] for x in api.calls("positions") if x[1] > place_at]
@@ -499,15 +551,28 @@ class LagApi(Api):
 
 
 api = LagApi()
-rc, snaps = run_with(api, 0.55, [(0.03, "g1", req())])
+rc, snaps = run_with(api, 0.55, [(0.03, "g1", req())], after_ok=False)
 w.LOGIN_CONFIRM_S = _lc
 place_at = api.calls("place")[0][2]
 after = [x[1] for x in api.calls("positions") if x[1] > place_at]
 ready = vault.last_order_at() + vault.ORDER_SETTLE_S
 check(answers["g1"][0]["status"] == "filled" and any(t < ready for t in after)
-      and any(ready - 0.01 <= t < ready + 0.1 for t in after),
+      and any(ready - 0.01 <= t < ready + 0.25 for t in after),  # the next cadence read would be ~0.6 s
       "a send during the confirm reads: the confirm read inside the window does not use up the settle read",
       [round(t - place_at, 3) for t in after])
+# past QUERY_CEIL in session: a close's pre-send read and its settle read are still made, nothing else
+reset_day()
+set_count(w.QUERY_CEIL - 4)  # the two confirm reads take it to QUERY_CEIL
+api = Api(positions=[(near(), 1)])
+rc, snaps = run_with(api, 0.7, [(0.1, "h1", req("reduce", "sell"))])
+place_at = api.calls("place")[0][2] if api.calls("place") else None
+after = [x[1] for x in api.calls("positions") if place_at and x[1] > place_at]
+check(answers["h1"][0]["status"] == "filled" and len(after) == 1
+      and after[0] >= vault.last_order_at() + vault.ORDER_SETTLE_S - 0.01
+      and len(api.calls("margin")) == 2 and w.queries_today()["total"] == w.QUERY_CEIL + 2
+      and account_sinopac.snapshot_caught_up()[0],
+      "past QUERY_CEIL: the close reads, goes and gets its settle read; no other read is made",
+      ([x[0] for x in api.log], w.queries_today()["total"]))
 # a close refused once (nothing held yet) is read live the next time — never answered from the last snapshot,
 # even past QUERY_HARD where the scheduled reads (and so that snapshot) stop
 reset_day()
@@ -516,12 +581,13 @@ api = Api()
 
 
 def position_appears():
-    time.sleep(0.3)
+    while "f1" not in answers:
+        time.sleep(0.005)
     api.positions = [(near(), 1)]
 
 
 threading.Thread(target=position_appears, daemon=True).start()
-rc, snaps = run_with(api, 0.7, [(0.15, "f1", req("reduce", "sell")), (0.45, "f2", req("reduce", "sell"))])
+rc, snaps = run_with(api, 0.7, [(0.02, "f1", req("reduce", "sell")), (0.1, "f2", req("reduce", "sell"))])
 check(answers["f1"][0]["status"] == "rejected" and answers["f2"][0]["status"] == "filled",
       "a refused close, the position then there: the same close is read live and goes", (answers["f1"][0],
                                                                                            answers["f2"][0]))
@@ -531,15 +597,16 @@ api = Api()
 
 
 def flag_later():
-    time.sleep(0.2)
+    wait_ok(time.time())
+    time.sleep(0.05)
     open(w.REFRESH_FLAG, "w").close()
 
 
 threading.Thread(target=flag_later, daemon=True).start()
 rc, snaps = serve_for(0.55, api)
-pos_at = [x[1] for x in api.calls("positions")]
+pos_at = sorted({s["query_started_at"] for s in snaps if "query_started_at" in s})  # when each read began
 gaps = [b - a for a, b in zip(pos_at, pos_at[1:])]
-check(len(pos_at) >= 3 and all(g >= w.REFRESH_MIN_GAP_S - 0.02 for g in gaps[1:]) and pos_at[2] - pos_at[0] < 0.6,
+check(len(pos_at) >= 2 and all(g >= w.REFRESH_MIN_GAP_S - 0.01 for g in gaps) and pos_at[1] - pos_at[0] < 0.6,
       "a refresh request with no send: an early read, REFRESH_MIN_GAP_S after the last one at the soonest",
       [round(g, 3) for g in gaps])
 # restamps: read_at moves every POLL_S, query_started_at only with a positions read
