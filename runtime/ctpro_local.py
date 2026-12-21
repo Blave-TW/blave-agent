@@ -36,6 +36,7 @@ WORKSPACE = os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace"
 IS_WINDOWS = os.name == "nt"
 LOCAL_OPS = ("folder", "check", "start", "back", "close")
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)   # = lib/ctpro_route.VENUES
+OPEN = (venue_traits.CAPITAL, venue_traits.PRESIDENT)   # = lib/ctpro_route.OPEN: a new route only for these (永豐 later, Wei 12-21)
 ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
@@ -54,7 +55,8 @@ SYNC_APP = {"My Drive": "Google Drive", "我的雲端硬碟": "Google Drive", "S
             ".shortcut-targets-by-id": "Google Drive"}
 # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES, except NOT_HALTED (the app shows it at once: the runtime's own refusal of
 # that name is never in the status, so the app must not wait for one)
-LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED", "FILE_STUCK", "MULTI_ACCOUNT")
+LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED", "FILE_STUCK", "NOT_OPEN",
+             "MULTI_ACCOUNT")
 
 _busy = threading.Lock()
 _LAST = {}   # op → {code, rows, files, at}
@@ -210,6 +212,8 @@ def _writable(folder):
 def _set_folder(venue, folder):
     if venue not in VENUES:
         _refuse("BAD_ARGS", "not a TW broker CTPro sends for")
+    if venue not in OPEN:
+        _refuse("NOT_OPEN", "CTPro is not open for this broker yet")   # before the route file is written
     bad = folder_refusal(folder)
     if bad:
         _refuse(f"FOLDER_{bad[0]}", bad[1] or "")

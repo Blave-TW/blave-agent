@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **CTPro 新路徑只給群益、統一(Wei 12-21:永豐等 T3、T5–T8、T13 測完)**:`ctpro_local.OPEN`(= lib `ctpro_route.OPEN`);`folder` 對永豐回 `NOT_OPEN`、不寫路徑檔;`LIB_CODES` 多 `NOT_OPEN`(lib 的 check／verify 也回它),外殼照代碼講 `ctp.notOpen`。已經開著的永豐路徑照舊能 back、close。測試 `tests/check_ctpro_local.py` 2、`tests/check_ctpro_book.py` Q33b。
 - **金額格非有限值當 0**:`local_daemon._lib_float`(電腦版 `_funded_names`)把 inf、-inf、nan 當 0,跟 lib `accounts._float` 同規則(1.1.198 切分閘門 `check_local_strategy_kinds`「non-finite amounts are not funded」);`check_local_accounts_add` H 補一組非有限值兩邊都不算。
 - **電腦版多帳戶「啟動這個帳戶」補起對帳器只起那一支(F 第六刀)**:`restart_reconciler {account}`——多帳戶的電腦版只起這個帳戶的對帳器,別的被擋下或沒在跑的帳戶不動(原本外殼補送整機 `{}`,會把沒列在框裡的帳戶一起拉起)。這個帳戶已經在跑不重起;起不來照整機那條回 `reconciler restarted; held: <id> <CODE>`。id 先驗形狀與這台有沒有這個帳戶;單帳戶(或雲端)只收這台唯一那個帳戶、照整機起。daemon 狀態多帶 `daemon.restart_account: true`,外殼看到才送帶帳戶的形狀(舊 runtime 照整機)。測試 `tests/check_local_accounts_add.py` RA 四條。
 - **電腦版多帳戶整機啟動部分成功的 `held: <id> <CODE>`(稽核 desktop-ma-r2 R-P3-a)**:CODE 只收 `^[A-Z][A-Z0-9_]+$`(如 `CONTRACT_NEEDS_UPDATE`);起不來或停不掉那種沒有代碼的英文句一律回 `START_FAILED`,原句寫進 daemon log(帶帳戶 id)。外殼照代碼講句子,不再拿到一段英文。Linux 雲端不經這條。測試 `tests/check_local_accounts_add.py` R-P3-a 三條。

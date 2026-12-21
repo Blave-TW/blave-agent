@@ -2931,7 +2931,7 @@ async function trCtpStep(op) {
   trPollSoon(code === "SENT" ? 800 : 100);
 }
 // runtime ctpro_local 的 lib 結果代碼(= runtime ctpro_local.LIB_CODES):這些一定也寫在回報的 ctpro_local.last
-const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "FILE_STUCK", "MULTI_ACCOUNT"];
+const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK", "MULTI_ACCOUNT"];
 // 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
 function trCtpTick() {
   if (!CTP.open || !CTP.sent) return;
@@ -2964,7 +2964,8 @@ function trCtpErrText(code) {
   if (code === "NOT_WRITTEN") return t("ctp.notWritten");
   if (code === "LIB_OUTDATED") return t("ctp.libOld");
   if (code === "NO_BOOK") return t("ctp.noBook");
-  if (code === "MULTI_ACCOUNT") return t("ctp.multiAcct", { venue });   // 這台有同券商第二個帳戶:CTPro 只登入一個(Wei 12-18)
+  if (code === "MULTI_ACCOUNT") return t("ctp.multiAcct", { venue });
+  if (code === "NOT_OPEN") return t("ctp.notOpen", { venue });   // 還沒開 CTPro 的券商(lib／runtime OPEN;Wei 12-21 永豐後開)   // 這台有同券商第二個帳戶:CTPro 只登入一個(Wei 12-18)
   if (code === "FILE_STUCK") return t("ctp.stuck", { files: (CTP.stuck || []).join(t("ctp.listSep")) || "Blave_*.txt" });
   return t("ctp.stepFail");
 }

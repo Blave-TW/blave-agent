@@ -756,6 +756,10 @@ check(cr.broker_of("群益") == "capital" and cr.broker_of(" 統一期貨 ") == 
 unk = set()
 got = cr.settlement_rolls(table([("某某期貨", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TM2701")]), "capital", unk)
 check(got == [] and unk == {"某某期貨"}, f"Q11 a row with a broker name nobody knows: left out and reported ({got}, {unk})")
+unk = set()
+got = cr.settlement_rolls(table([("永豐期貨", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TMFA7")]), "capital", unk)
+check(got == [] and unk == set() and cr.broker_of("永豐期貨") == "sinopac",
+      f"Q11b 永豐 not open (Wei 12-21) still a known broker: its row on a 群益 route is another broker's, not unknown ({got}, {unk})")
 route("president")
 st = cr._load_state()
 st.pop(cr._ROLLS, None)
@@ -882,6 +886,8 @@ src_rt = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8")
 src_tr = open(os.path.join(ROOT, "shell", "renderer", "trade.js"), encoding="utf-8").read()
 check('"MULTI_ACCOUNT")' in src_rt and '"FILE_STUCK", "MULTI_ACCOUNT"];' in src_tr and 'code === "MULTI_ACCOUNT") return t("ctp.multiAcct"' in src_tr,
       "Q33 the code reaches the setup box: runtime LIB_CODES and the renderer's list and sentence")
+check(re.search(r'LIB_CODES = \([^)]*"NOT_OPEN"', src_rt) is not None and '"LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK"' in src_tr and 'code === "NOT_OPEN") return t("ctp.notOpen"' in src_tr,
+      "Q33b NOT_OPEN reaches the setup box the same way (runtime LIB_CODES, the renderer's list and sentence)")
 words = {st: cr.manual_short_words("capital", "TMF", 2, 0, st, 2) for st in cr.MANUAL_STATES}
 check("重新進場" in words["reentered"] and "暫停下單" in words["reentered"] and "+2" in words["reentered"]
       and all("重新進場" not in words[st] for st in ("lowered", "pending", "reentry_held"))
