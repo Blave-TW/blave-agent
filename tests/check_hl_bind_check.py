@@ -481,6 +481,24 @@ r = flagged({"venue": "hyperliquid", "env": marked(), "account": "new"})
 check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before and CHILD
       and CHILD[0][0] == cl._HL_BIND_PY, "C flagged commit, account new → the same child, refused, nothing written", r)
 
+# a definite refusal from the real child, offline: the marker names the main address itself → MAIN_KEY
+for _f, _row in (("hyperliquid_vault.json", {"secret": KEY, "name": "blave-abcdef-a", "valid_until": 1,
+                                             "account": "new", "created_at": 1}),
+                 ("hyperliquid_public.json", {"account": "new", "name": "blave-abcdef-a", "valid_until": 1,
+                                              "created_at": 1, "issued_at": 1, "pending_id": "1" * 32,
+                                              "cmd_id": "c2"})):
+    _d = json.load(open(os.path.join(CRED, _f)))
+    _d["pending"][MAIN] = _row
+    json.dump(_d, open(os.path.join(CRED, _f), "w"))
+before = snap()
+r = flagged({"env": marked(agent=MAIN)}, agent=MAIN)
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before,
+      "C the real confirmation child refuses MAIN_KEY offline (marker = the main address), nothing written", r)
+for _f in ("hyperliquid_vault.json", "hyperliquid_public.json"):
+    _d = json.load(open(os.path.join(CRED, _f)))
+    _d["pending"].pop(MAIN)
+    json.dump(_d, open(os.path.join(CRED, _f), "w"))
+
 # M2 (audit): a json.py / runpy.py in the workspace root never loads in a child
 MARK = os.path.join(BASE, "shadow-loaded")
 for name in ("json.py", "runpy.py"):

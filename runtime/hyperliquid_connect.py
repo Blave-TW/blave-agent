@@ -58,7 +58,7 @@ FINAL_REFUSALS = frozenset(("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTE
                             "NO_ACCOUNT", "SINGLE_ONLY", "ACCOUNT_LIMIT", "ONE_PER_MACHINE", "OS_UNSUPPORTED",
                             "BAD_NAME", "USE_CONNECT_FLOW", "INCOMPLETE_PAIR", "BAD_FORMAT", "UPDATE_WORKSPACE",
                             "UPDATE_APP"))
-REFUSED_CODES = ("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
+REFUSED_CODES = ("NO_ACCOUNT", "SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
 USE_CONNECT_FLOW = ("USE_CONNECT_FLOW: Hyperliquid 只能從連接框的〔用錢包連接〕綁定,沒有儲存 "
                     "(Hyperliquid binds through its connect flow only — not saved)")
 _ADDR_RE = re.compile(r"0x[0-9a-f]{40}")
@@ -163,8 +163,20 @@ def agent_name(short, current=None):
 
 # ── Hyperliquid ────────────────────────────────────────────────────────────────────────────────────────────────
 
+def _check_network():
+    """= lib/hl_sign.check_network for the listener: keys made on the other network (the public record's "network")
+    are never asked about from this process (audit VK-4). Raises ValueError (= unreachable: nothing is dropped)."""
+    try:
+        net = read_public().get("network")
+    except (OSError, ValueError):
+        raise ValueError("the Hyperliquid public record did not read") from None
+    if net in ("mainnet", "testnet") and net != network():
+        raise ValueError(f"this machine's Hyperliquid keys are {net}, this process is {network()} (BLAVE_HL_TESTNET)")
+
+
 def _user_role(address):
-    """(role, data user lowercased or None); raises on a failed or unreadable lookup."""
+    """(role, data user lowercased or None); raises on a failed or unreadable lookup, or a network mismatch."""
+    _check_network()
     req = urllib.request.Request(MAINNET_INFO if is_mainnet() else TESTNET_INFO,
                                  data=json.dumps({"type": "userRole", "user": address}).encode(),
                                  headers={"Content-Type": "application/json"})
@@ -255,7 +267,13 @@ _KEYGEN_PY = (
     "        pub['retired'] = [a for a in pub.get('retired') or [] if a != agent] + [agent]\n"
     "    pub['short'] = req['short']\n"
     "    pub['network'] = req['network']\n"
-    "    _write(req['public'], pub, False)\n"
+    "    try:\n"
+    "        _write(req['public'], pub, False)\n"
+    "    except BaseException:\n"
+    "        if req['keep']:\n"   # the key written above would have no row to confirm it: taken back
+    "            vault['pending'].pop(agent, None)\n"
+    "            _write(req['vault'], vault, True)\n"
+    "        raise\n"
     "finally:\n"
     "    if os.name == 'nt':\n"
     "        try:\n"
@@ -289,7 +307,7 @@ def _keygen_args(args):
         raise ValueError("UNKNOWN: bad account")
     if not (isinstance(pid, str) and re.fullmatch(r"[0-9a-f]{32}", pid)):
         raise ValueError("UNKNOWN: bad pending_id")
-    if purpose not in ("bind", "revoke") or (purpose == "revoke" and account == "new"):
+    if purpose not in ("bind", "revoke"):
         raise ValueError("UNKNOWN: bad purpose")
     if type(issued) is not int or issued <= 0:
         raise ValueError("UNKNOWN: bad issued_at")
@@ -337,6 +355,24 @@ def _precheck(account):
     return _bound_main(account)
 
 
+def revoke_name(pub, account):
+    """The name a revoke approves a throwaway address under (§3.9 E, audit VK-1): the API wallet that is to go — the
+    last pending one that was refused or expired, or the one unbound or renewed away — never the one trading now.
+    NO_ACCOUNT when there is none: nothing is revoked rather than the wrong wallet."""
+    name = (pub.get("revocable") or {}).get(account)
+    current = {v.get("name") for v in pub["keys"].values() if v.get("account") == account}
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
+    if name in current:
+        raise ValueError(f"NO_ACCOUNT: {name} is the API wallet {account} trades with now — not revoked")
+    return name
+
+
+def _mark_revocable(pub, account, name):
+    if isinstance(account, str) and isinstance(name, str) and name:
+        pub["revocable"] = dict(pub.get("revocable") or {}, **{account: name})
+
+
 def keygen(args, cmd_id):
     """The hyperliquid_keygen handler; the ack's result, or ValueError("<CODE>: …")."""
     cl = _cl()
@@ -357,10 +393,7 @@ def keygen(args, cmd_id):
     renew_main = _precheck(account) if purpose == "bind" else None
     pub = read_public()
     if purpose == "revoke":
-        current = [k for k, v in pub["keys"].items() if v.get("account") == account]
-        if not current:
-            raise ValueError(f"NO_ACCOUNT: {account} has no API wallet made on this machine")
-        name = pub["keys"][current[0]].get("name")
+        name = revoke_name(pub, account)
     else:
         mine = [(a, p) for a, p in pub["pending"].items() if p.get("account") == account]
         if any(not isinstance(p.get("issued_at"), int) or issued <= p["issued_at"] for _, p in mine):
@@ -434,7 +467,9 @@ def _drop_pending(agents):
             _save_vault(vault)
         if any(a in pub["pending"] for a in agents):
             for a in agents:
-                pub["pending"].pop(a, None)
+                m = pub["pending"].pop(a, None)
+                if isinstance(m, dict):
+                    _mark_revocable(pub, m.get("account"), m.get("name"))
             pub["retired"] = [a for a in pub["retired"] if a not in agents] + list(agents)
             _write(p["public"], pub, False)
 
@@ -469,9 +504,10 @@ def settle(agent, meta, replaced=False):
     try:
         role, user = _user_role(agent)
     except Exception:
-        role, user = None, None
-        if not (replaced or age >= PENDING_TTL_S):
+        # unreachable: no answer is not "not approved" — wait to the last look (35 min, §3.9 C N5; audit VK-2)
+        if not replaced:
             return None
+        role, user = None, None
     if role == "agent" and user:
         if meta.get("wallet") and meta["wallet"] != user:
             code = "WALLET_MISMATCH"
@@ -483,8 +519,8 @@ def settle(agent, meta, replaced=False):
             except Exception as e:
                 first = str(e).split(":", 1)[0].strip() if isinstance(e, ValueError) else None
                 still = agent in read_public()["pending"]
-                if first not in FINAL_REFUSALS and still and not (replaced or age >= PENDING_TTL_S):
-                    return None   # approved, but this commit could not finish: the next look tries again
+                if first not in FINAL_REFUSALS and still and not replaced:
+                    return None   # approved, but this commit could not finish: the next look tries again, to 35 min
                 if not still:   # promote ran: whether .env names it decides bound or a key to take back
                     if _marker_bound(agent):
                         retire_old(agent, meta.get("account"), user)
@@ -501,11 +537,27 @@ def settle(agent, meta, replaced=False):
         _drop_pending([agent])
         _final(meta, agent, "refused", code)
         return "refused"
-    if replaced or age >= PENDING_TTL_S:
+    if replaced or age >= PENDING_TTL_S:   # Hyperliquid answered: not approved within 30 minutes
         _drop_pending([agent])
         _final(meta, agent, "expired")
         return "expired"
     return None
+
+
+def _sweep_orphans():
+    """A vault pending key with no public row (a keygen child that died between its two writes, or a write that
+    failed half way) is a key nobody will ever confirm: dropped, under the lock the child writes under."""
+    cl = _cl()
+    try:
+        with cl._env_lock():
+            vault, pub = _read_vault(), read_public()
+            orphans = [a for a in vault["pending"] if a not in pub["pending"]]
+            if orphans:
+                for a in orphans:
+                    vault["pending"].pop(a, None)
+                _save_vault(vault)
+    except Exception as e:
+        cl._log(f"hyperliquid connect: orphan sweep failed ({type(e).__name__})")
 
 
 def confirm_tick():
@@ -518,6 +570,7 @@ def confirm_tick():
         except (OSError, ValueError) as e:
             _cl()._log(f"hyperliquid connect: public file unreadable ({type(e).__name__})")
             return
+        _sweep_orphans()
         for agent, meta in sorted(pending.items(), key=lambda kv: kv[1].get("created_at") or 0):
             if isinstance(meta, dict) and _ADDR_RE.fullmatch(agent):
                 try:
@@ -564,7 +617,7 @@ def check_commit_env(env, agent):
     pending = read_public()["pending"]
     if agent not in pending or agent not in _read_vault()["pending"]:
         raise ValueError(USE_CONNECT_FLOW)
-    if _local() and not pending[agent].get("user"):   # the desktop commits only a key the app has stored
+    if _local() and not pending[agent].get("user"):   # the desktop commits only a key status has confirmed
         raise ValueError(USE_CONNECT_FLOW)
 
 
@@ -626,7 +679,9 @@ def retire_old(agent, account, main):
                 return
             for a in old:
                 vault["keys"].pop(a, None)
-                pub["keys"].pop(a, None)
+                gone = pub["keys"].pop(a, None)
+                if isinstance(gone, dict) and gone.get("name") != pub["keys"].get(agent, {}).get("name"):
+                    _mark_revocable(pub, account, gone.get("name"))
             pub["retired"] = [a for a in pub["retired"] if a not in old] + old
             _save_vault(vault)
             _write(p["public"], pub, False)
@@ -652,7 +707,9 @@ def drop_account(account, keys=True, pending=True):
                 vault, pub = _read_vault(), read_public()
                 for a in gone:
                     vault["keys"].pop(a, None)
-                    pub["keys"].pop(a, None)
+                    v = pub["keys"].pop(a, None)
+                    if isinstance(v, dict):
+                        _mark_revocable(pub, account, v.get("name"))
                 pub["retired"] = [a for a in pub["retired"] if a not in gone] + gone
                 _save_vault(vault)
                 _write(p["public"], pub, False)
@@ -793,7 +850,9 @@ def _local_keygen(account, purpose):
     cl = _cl()
     if not (account == "new" or isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)):
         raise ValueError("BAD_ARGS: bad account")
-    if purpose not in ("bind", "revoke") or (purpose == "revoke" and account == "new"):
+    if purpose == "revoke":   # the api refuses it on the desktop too (REVOKE_ON_DESKTOP)
+        raise ValueError("REVOKE_ON_DESKTOP: revoke an API wallet from the cloud machine's connect page")
+    if purpose != "bind":
         raise ValueError("BAD_ARGS: bad purpose")
     if not cl.venue_traits.verified_modes(HL) or HL.upper() not in cl.LOCAL_OPEN_VENUES:
         raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this computer yet — nothing was made")
@@ -879,16 +938,16 @@ def _local_status(agent):
             _cl()._hyperliquid_bind_check({"HYPERLIQUID_API_KEY": user, "HYPERLIQUID_SECRET_KEY": "vault:" + agent})
         except ValueError as e:
             code = str(e).split(":", 1)[0].strip()
-            if code in FINAL_REFUSALS or age >= PENDING_TTL_S:
+            if code in FINAL_REFUSALS:
                 return _local_finish(agent, meta, "refused", _refused_code(e))
-            return {"phase": "pending"}
+            return {"phase": "pending"}   # could not confirm now: asked again, to the last look (audit VK-2)
 
         def change(p):
             if agent in p["pending"]:
                 p["pending"][agent]["user"] = user
         _write_public(change)
         return {"phase": "store", "sealed": _seal({"agent": agent, "secret": entry["secret"]})}
-    if age >= PENDING_TTL_S:
+    if role == "missing" and age >= PENDING_TTL_S:   # answered, not approved within 30 minutes
         return _local_finish(agent, meta, "expired")
     return {"phase": "pending"}
 
@@ -899,6 +958,8 @@ def _local_stored(agent):
     meta = read_public()["pending"].get(agent)
     if not (isinstance(meta, dict) and meta.get("user")):
         raise ValueError("NOT_READY: this API wallet is not confirmed yet (status first)")
+    if _now() - (meta.get("created_at") or 0) > LAST_LOOK_S:   # N5: past 35 minutes nothing is committed
+        return _local_finish(agent, meta, "expired")
     try:
         role, user = _user_role(agent)
         if role != "agent" or user != meta["user"]:

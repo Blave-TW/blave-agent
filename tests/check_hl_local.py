@@ -199,6 +199,75 @@ r = run({"op": "status", "agent_address": A3})
 hc._now = real_now
 check(r.get("phase") == "expired" and A3 not in hc._LOCAL["vault"]["pending"], "S past the TTL still missing → expired", r)
 
+# D1: the flagged commit on the desktop takes only a key status has confirmed (second gate behind stored's)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+A4 = r["agent_address"]
+try:
+    hc.check_commit_env({"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + A4}, A4)
+    _e = None
+except ValueError as e:
+    _e = e
+check(isinstance(_e, ValueError) and str(_e).startswith("USE_CONNECT_FLOW"),
+      "T the commit flag on the desktop refuses a pending key status has not confirmed (audit D1)", _e)
+# VK-2 / D7 / N5 on the desktop
+def _raise_role(address):
+    raise TimeoutError("unreachable")
+
+
+hc._user_role = _raise_role
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 60
+r = run({"op": "status", "agent_address": A4})
+check(r == {"phase": "pending"} and A4 in hc._LOCAL["vault"]["pending"],
+      "S at 31 minutes Hyperliquid unreachable → still pending (to 35; audit VK-2)", r)
+hc._user_role = fake_role
+ROLES[A4] = ("agent", MAIN)
+CONFIRM["answer"] = "UNKNOWN: the confirmation child could not reach Hyperliquid"
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 120
+r = run({"op": "status", "agent_address": A4})
+CONFIRM["answer"] = None
+check(r == {"phase": "pending"} and A4 in hc._LOCAL["vault"]["pending"],
+      "S at 32 minutes approved but not confirmable now → still pending (to 35; audit VK-2)", r)
+hc._now = lambda: real_now() + hc.LAST_LOOK_S + 1
+r = run({"op": "status", "agent_address": A4})
+check(r.get("phase") == "expired" and A4 not in hc._LOCAL["vault"]["pending"],
+      "S past 35 minutes, even approved → expired (audit D7)", r)
+hc._now = real_now
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+A5 = r["agent_address"]
+ROLES[A5] = ("agent", MAIN)
+hc._now = lambda: real_now() + 11
+run({"op": "status", "agent_address": A5})
+hc._now = lambda: real_now() + hc.LAST_LOOK_S + 1
+r = run({"op": "stored", "agent_address": A5})
+hc._now = real_now
+check(r.get("phase") == "expired" and env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + A1,
+      "T stored after 35 minutes → expired, nothing committed (N5)", r)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "revoke"})
+check(isinstance(r, ValueError) and str(r).startswith("REVOKE_ON_DESKTOP"), "L revoke on the desktop → REVOKE_ON_DESKTOP", r)
+
+# VK-3: the sealed key never reaches the daemon's log; the ack that must carry it goes after SEALED_ACK_KEEP_S
+_sealed_result = {"phase": "store", "sealed": hc._seal({"agent": A1, "secret": secret1})}
+check(ld._loggable(_sealed_result) == {"phase": "store", "sealed": "<sealed>"}
+      and ld._loggable({"phase": "pending"}) == {"phase": "pending"}, "H the daemon logs a store result with the key masked")
+import re as _re  # noqa: E402
+_src = open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
+check("            self._prune_sealed_acks(now)" in _src.split("def run(", 1)[-1] or
+      "self._prune_sealed_acks(now)" in _src[_src.index("last_beat = last_prune = 0.0"):],
+      "H the daemon's main loop removes sealed acks every turn")
+check(not _re.search(r'_log\(f"\{cmd\} \{cid\} ok: \{result\}"\)', _src) and "ok: {_loggable(result)}" in _src,
+      "H …that log line formats _loggable(result), never the result itself")
+import types  # noqa: E402
+_ackdir = tempfile.mkdtemp(prefix="hl-acks-")
+_ns = types.SimpleNamespace(ack_dir=_ackdir)
+_ns._ack_path = lambda cid: os.path.join(_ackdir, f"{cid}.json")
+ld.Daemon.write_ack(_ns, "c1", "hyperliquid_local", True, _sealed_result, None)
+ld.Daemon.write_ack(_ns, "c2", "halt", True, "halted", None)
+ld.Daemon._prune_sealed_acks(_ns, time.time() + ld.SEALED_ACK_KEEP_S - 5)
+_kept = sorted(os.listdir(_ackdir))
+ld.Daemon._prune_sealed_acks(_ns, time.time() + ld.SEALED_ACK_KEEP_S + 1)
+check(_kept == ["c1.json", "c2.json"] and sorted(os.listdir(_ackdir)) == ["c2.json"],
+      "H the ack carrying the sealed key is removed after SEALED_ACK_KEEP_S; other acks stay", (_kept, os.listdir(_ackdir)))
+
 # ── H handover ───────────────────────────────────────────────────────────────────────────────────────────────
 line = json.loads(hc.secret_line())
 check(line == {"hyperliquid": {A1: secret1}} and hc.child_flags() == {"BLAVE_HL_STDIN": "1"},
@@ -265,6 +334,19 @@ r = run({"op": "secrets", "sealed": [pkg, foreign, lying, "garbage"]})
 check(r == {"secrets": 1, "refused": 3} and set(hc._LOCAL["vault"]["keys"]) == {A1} and RESPAWN == [None],
       "R secrets: the bound marker's key taken; one .env does not name, one not matching its address, a broken one "
       "refused; every reconciler respawned", (r, RESPAWN))
+# D3: a package sealed with another venue's key (永豐's info string, same daemon secret) does not open here
+import base64 as _b64  # noqa: E402
+import hashlib as _hl  # noqa: E402
+import hmac as _hm  # noqa: E402
+import capital_connect as _cc  # noqa: E402
+_sk = _hm.new(b"daemon-secret-for-this-test", b"sinopac-local-seal-v1", _hl.sha256).digest()
+_n = os.urandom(12)
+_other = _b64.b64encode(_n + _cc._crypto()["AESGCM"](_sk).encrypt(
+    _n, json.dumps({"agent": A1, "secret": secret1}).encode(), b"blave-hl-v1")).decode()
+hc._LOCAL["vault"] = {"v": 1, "keys": {}, "pending": {}}
+r = run({"op": "secrets", "sealed": [_other]})
+check(r == {"secrets": 0, "refused": 1} and not hc._LOCAL["vault"]["keys"],
+      "R a package sealed under another venue's info string is refused (audit D3)", r)
 r = run({"op": "secrets", "sealed": []})
 check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS"), "R an empty list → BAD_ARGS", r)
 check(not os.path.exists(VAULT) and not files_with(secret1), "R still no file holds the key")

@@ -1876,7 +1876,10 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
             except Exception as e:
                 _log(f"sinopac vault drop failed: {type(e).__name__}")
         if HL in evicted_ids:  # its marker is gone: its key (and any pending one) leaves the store
-            hyperliquid_connect.drop_account(HL)
+            try:
+                hyperliquid_connect.drop_account(HL)
+            except Exception as e:
+                _log(f"hyperliquid key drop failed: {type(e).__name__}")
         cpath = os.path.join(WORKSPACE, "manager", "portfolio_config.json")
         try:
             cfg = atomic_file.load_json(cpath)
@@ -6438,7 +6441,10 @@ def _cmd_credentials_remove(args):
     except Exception as e:
         _log(f"ctpro route drop failed: {type(e).__name__}")
     for hl_id in sorted(i for i in dropped_ids if venue_traits.venue_of(i) == HL):
-        hyperliquid_connect.drop_account(hl_id)   # its key leaves the store (spec hyperliquid §3.7)
+        try:   # its key leaves the store (spec hyperliquid §3.7); nothing here may skip the steps below
+            hyperliquid_connect.drop_account(hl_id)
+        except Exception as e:
+            _log(f"hyperliquid key drop failed: {type(e).__name__}")
     # P1-2: unbind must shrink the bind manifest too, or an agent hand-writing
     # the SAME venue's keys back into .env after the unbind would still be in
     # the allowed list and route again without any UI bind.

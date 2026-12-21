@@ -140,6 +140,7 @@ UNSIGNED_OK = frozenset({"halt"})
 MAX_BYTES = 16 * 1024      # = the api's MAX_BYTES on the way in
 TS_WINDOW_S = 120          # a signed command older/newer than this is a replay
 ACK_KEEP_S = 24 * 3600     # also the replay memory: an acked id never runs twice
+SEALED_ACK_KEEP_S = 60     # an ack carrying a sealed key (hyperliquid_local store): the app reads it within seconds
 SECRET_MIN_CHARS = 32
 POLL_S = 0.5
 STATUS_EVERY_S = 15
@@ -621,6 +622,15 @@ def _pid_cwd(pid):
         if line.startswith("n"):
             return os.path.realpath(line[1:])
     return ""
+
+
+def _loggable(result):
+    """A result as the log may show it: a sealed Hyperliquid key (hyperliquid_local status → store) is never logged
+    (audit VK-3); the ack still carries it — it is the app's only way to get it, sealed with this daemon's in-memory
+    secret — and that ack is removed after SEALED_ACK_KEEP_S (_prune_sealed_acks), not kept ACK_KEEP_S."""
+    if isinstance(result, dict) and "sealed" in result:
+        return {**result, "sealed": "<sealed>"}
+    return result
 
 
 def secret_line_all():
@@ -1909,6 +1919,10 @@ class Daemon:
         """Drop-in for command_listener._send_ack (same signature, same shape)."""
         doc = {"id": cmd_id, "cmd": cmd, "ok": bool(ok), "ts": int(time.time())}
         doc["result" if ok else "error"] = result if ok else error
+        if ok and isinstance(result, dict) and "sealed" in result:
+            if not hasattr(self, "_sealed_acks"):
+                self._sealed_acks = {}
+            self._sealed_acks[cmd_id] = time.time()
         try:
             _write_json_atomic(self._ack_path(cmd_id), doc)
         except (OSError, TypeError, ValueError) as e:
@@ -1923,6 +1937,19 @@ class Daemon:
                     os.remove(p)
         except OSError:
             pass
+
+    def _prune_sealed_acks(self, now=None):
+        """Acks that carry a sealed key go after SEALED_ACK_KEEP_S (the replay memory is _seen, not the file)."""
+        now = time.time() if now is None else now
+        for cid, at in list(getattr(self, "_sealed_acks", {}).items()):
+            if now - at >= SEALED_ACK_KEEP_S:
+                try:
+                    os.remove(self._ack_path(cid))
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    continue
+                self._sealed_acks.pop(cid, None)
 
     # — command loop —
     def _pending(self):
@@ -2017,7 +2044,7 @@ class Daemon:
                 threading.Thread(target=cl._run_deferred, args=(cid, cmd, result),
                                  daemon=True, name="command-deferred").start()
                 return
-            _log(f"{cmd} {cid} ok: {result}")
+            _log(f"{cmd} {cid} ok: {_loggable(result)}")
             self.write_ack(cid, cmd, True, result, None)
         except Exception as e:
             err = f"{type(e).__name__}: {e}"  # handlers raise shapes, not contents
@@ -2309,6 +2336,7 @@ class Daemon:
             if now - last_prune >= 600:
                 last_prune = now
                 self._prune_acks()
+            self._prune_sealed_acks(now)
             for path in self._pending():
                 self.handle_file(path)
             try:
