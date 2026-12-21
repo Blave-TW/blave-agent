@@ -1821,16 +1821,17 @@ def cli_supports_updated_input(version):
 # with it. Like the scheduled guard this is a speed bump: a name assembled at run time, or a
 # listing piped into a reader, is not caught (tests/check_cred_guard.py KNOWN_GAPS).
 CRED_BASH_DENY_RE = re.compile(
-    r"\b(?:capital|president|sinopac)_vault\.json\b|\b(?:capital|president|sinopac)_pfx_key\b"
+    r"\b(?:capital|president|sinopac|hyperliquid)_vault\.json\b|\b(?:capital|president|sinopac)_pfx_key\b"
     r"|\b(?:president|sinopac)\.pfx\b"
     r"|\bcapital_stage\b|\bpresident_logs\b"
     r"|(?:credentials|creden~\d)[\\/]+[^\s;&|'\"`<>]*(?:[*?\[]|~\d|\.pfx\b)"
     r"|\bctpro_(?:route|signal)\.json\b|\bctpro_\w+\.lock\b|\bctpro_busy_\w+\.json\b"
     , re.IGNORECASE)
 CRED_BASH_DENY_REASON = (
-    "Refused by the Blave runtime — the broker vaults, certificates, upload keys and the 統一 SDK logs "
-    "under credentials/ are never read, copied or edited from the agent (they hold trading passwords, "
-    "the production switch and the user's national id). Use the status the libs report (probe file, "
+    "Refused by the Blave runtime — the broker vaults, certificates, upload keys, the 統一 SDK logs "
+    "and the Hyperliquid API wallet keys under credentials/ are never read, copied or edited from the "
+    "agent (they hold trading passwords, the production switch, the user's national id and keys that "
+    "can move funds). Use the status the libs report (probe file, "
     "error classes, account snapshot) instead. Do not retry it another way."
 )
 

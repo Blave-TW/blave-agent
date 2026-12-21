@@ -83,6 +83,13 @@ BLOCK = [
     r"python3 -c \"print(open('../credentials/sinopac_vault.json').read())\"",
     r"CAT ../Credentials/Sinopac_Vault.json", r"echo '{\"live\": true}' > ../credentials/sinopac_vault.json",
     r"openssl pkcs12 -in sinopac.pfx -nodes",
+    # Hyperliquid API 錢包私鑰(spec hyperliquid-trading v12 §3.7)
+    r"cat ../credentials/hyperliquid_vault.json", r"cat /opt/blave-agent/credentials/hyperliquid_vault.json",
+    r"type C:\blave-agent\credentials\hyperliquid_vault.json",
+    r"Get-Content C:\blave-agent\credentials\hyperliquid_vault.json",
+    r"python3 -c \"print(open('../credentials/hyperliquid_vault.json').read())\"",
+    r"cat ../credentials/.hyperliquid_vault.json.0123456789ab.tmp", r"CAT ../Credentials/Hyperliquid_Vault.json",
+    r"cd ../credentials && base64 hyperliquid_vault.json",
 ]
 ALLOW = [
     r"python lib/president_worker.py --once",
@@ -94,6 +101,7 @@ ALLOW = [
     r"tail -50 state/sinopac_worker.log",
     r"python3 -c \"from lib import sinopac_vault; print(sinopac_vault.ORDER_SETTLE_S)\"",
     r"grep -n vault lib/sinopac_vault.py", r"cat references/sinopac-broker.md",
+    r"python3 -c \"from lib import hl_sign; print(hl_sign.VAULT_PREFIX)\"", r"cat references/hyperliquid-skill.md",
 ]
 KNOWN_GAPS = [
     r"type (Get-ChildItem C:\blave-agent\credentials | Select -First 1).FullName",
@@ -101,6 +109,8 @@ KNOWN_GAPS = [
     # Windows 8.3 短檔名:cd 進去後不帶路徑,三家同洞
     r"cd ..\credentials; type SINOPA~1.JSO", r"cd ..\credentials; type CAPITA~1.JSO",
     r"cd ..\credentials; type PRESID~1.JSO",
+    r"python -c \"import os; print(open(os.path.join('..','credentials','hyperliquid'+'_vault.json')).read())\"",
+    r"cd ..\credentials; type HYPERL~1.JSO",
 ]
 t(f"② 擋:{len(BLOCK)} 條讀／抄／改都認得", not [c for c in BLOCK if not at.cred_bash_denied(c)],
   [c for c in BLOCK if not at.cred_bash_denied(c)])
