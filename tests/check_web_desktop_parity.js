@@ -1617,45 +1617,108 @@ for (const lang of ["zh", "en"]) {
   for (const s of states) for (const l of ["zh", "en"]) { const d = DP2[l][dMap[s]], w = wI[wMap[s]] && WP2[l][wI[wMap[s]]]; if (!d || d !== w) bad.push(l + " " + s + " " + dMap[s] + "=" + JSON.stringify(d) + " vs " + wMap[s] + "=" + JSON.stringify(w)); }
   ok("多帳戶:帳戶狀態詞每一態 zh／en 逐字同網頁(" + states.length + " 態;unknown 兩邊都「—」)", states.length === 9 && !bad.length && /s === "unknown"\) return "—"/.test(wt) && /s === "unknown" \? "—"/.test(desk), bad.join(" | ")); }
 
-/* 多帳戶 F(設計稽核 M9):帳戶類拒收句一碼一句進 parity。TR_ACCT_REFUSE_KEY 每一碼 ↔ 網頁 pfAcctRefuse 那一碼的 I18N 鍵,zh／en 逐字同,
-   只放過登記過的差異:「主機／machine」寫「這台電腦／this computer」(電腦版就是那台電腦)、拿掉「重新整理頁面」(電腦版自己輪詢,沒有頁面可重新整理)、
-   en 撇號 ’ 與 '。整句換掉的登記在 ACCT_REFUSE_DIFF(理由寫在旁邊);只有電腦版的碼(本機金鑰閘)登記在 ACCT_REFUSE_DESK_ONLY */
+/* 多帳戶 F(設計稽核 M9;程式稽核 r2 N5):帳戶類拒收句一碼一句進 parity。兩個視角各一張表:
+   本機 TR_ACCT_REFUSE_KEY、雲端 TR_ACCT_REFUSE_KEY_C(設計稽核 r2 §4.3 A 案)每一碼 ↔ 網頁 pfAcctRefuse 那一碼的 I18N 鍵;另比同名(dupName／dupNameC)與解除框 ubX0。
+   zh／en 逐字同網頁,唯一的全域放行是 en 撇號 ’ 與 '。其餘差異一句一筆登記在 ACCT_REFUSE_SUB:〔網頁片段 → 電腦版片段〕＋理由,
+   網頁句要真的含那個片段、套完要等於電腦版句;不准用整批換主詞的規則(雲端視角不是「這台電腦」)。只有電腦版的碼登記在 *_DESK_ONLY */
 { const ACCT_REFUSE_PAIRS = { SAME_ACCOUNT: ["macct.rej.same", "pfAcctSame"], ACCOUNT_ID_UNREADABLE: ["macct.rej.idUnreadable", "pfAcctIdUnreadable"], SINGLE_ONLY: ["macct.rej.unavailable", "pfAcctUnavailable"],
     MULTI_ACCOUNT_UNAVAILABLE: ["macct.rej.unavailable", "pfAcctUnavailable"], ACCOUNT_LIMIT: ["macct.rej.limit", "pfAcctLimit"], NO_ACCOUNT: ["macct.rej.gone", "pfAcctRejGone"], NOT_MULTI_ACCOUNT: ["macct.rej.notMulti", "pfAcctRejNotMulti"],
     MACHINE_HALTED: ["macct.rej.halted", "pfAcctRejHalted"], RESTART_STOPPED: ["macct.rej.restart", "pfAcctRejRestart"], ONE_PER_MACHINE: ["macct.rej.one", "pfAcctRejOne"], OS_UNSUPPORTED: ["macct.rej.os", "pfAcctRejOs"],
     UNBIND_BUSY: ["macct.rej.unbindBusy", "pfAcctUnbindBusy"], ACCOUNT_MISMATCH: ["macct.rej.mismatch", "pfAcctRejMismatch"], UPDATE_APP: ["macct.rej.updateApp", "pfAcctRejUpdateApp"], BAD_NAME: ["macct.rej.badName", "pfAcctRejBadName"] };
-  const ACCT_REFUSE_EXTRA = [["macct.rej.sameNoName", "pfAcctSameNoName"], ["macct.rej.unbindBusyAny", "pfAcctUnbindBusyAny"]];   // 沒點名帳戶的那一句
+  const ACCT_REFUSE_PAIRS_C = { SINGLE_ONLY: ["macct.rej.unavailableC", "pfAcctUnavailable"], MULTI_ACCOUNT_UNAVAILABLE: ["macct.rej.unavailableC", "pfAcctUnavailable"], ACCOUNT_LIMIT: ["macct.rej.limitC", "pfAcctLimit"],
+    NO_ACCOUNT: ["macct.rej.goneC", "pfAcctRejGone"], NOT_MULTI_ACCOUNT: ["macct.rej.notMultiC", "pfAcctRejNotMulti"], MACHINE_HALTED: ["macct.rej.haltedC", "pfAcctRejHalted"], RESTART_STOPPED: ["macct.rej.restartC", "pfAcctRejRestart"],
+    ONE_PER_MACHINE: ["macct.rej.oneC", "pfAcctRejOne"], OS_UNSUPPORTED: ["macct.rej.osC", "pfAcctRejOs"] };
+  const ACCT_REFUSE_EXTRA = [["macct.rej.sameNoName", "pfAcctSameNoName"], ["macct.rej.unbindBusyAny", "pfAcctUnbindBusyAny"],   // 沒點名帳戶的那一句
+    ["macct.dupName", "pfAcctDupName"], ["macct.dupNameC", "pfAcctDupName"], ["macct.ubX0", "pfAcctUbX0"]];                   // 改名撞名(兩個視角各一句)、解除框(兩個視角共用一句)
   const ACCT_REFUSE_DESK_ONLY = ["UPDATE_WORKSPACE", "INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED"];   // 本機金鑰閘與舊 workspace lib(網頁的新增走雲端連接框,不經這張表)
-  const ACCT_REFUSE_DIFF = {
-    "zh:macct.rej.limit": "zh 網頁寫「這台最多」,電腦版補「電腦」(en 照規則對得上)",
-    "macct.rej.mismatch": "出口:網頁「重新整理頁面再試」,電腦版自己輪詢 →「過幾秒再試」",
-    "macct.rej.restart": "重開的是 Blave(電腦版),網頁是主機",
-    "macct.rej.updateApp": "要更新的是 Blave app,網頁是重新整理頁面",
+  const ACCT_REFUSE_DESK_ONLY_C = ["UPDATE_WORKSPACE"];   // 雲端主機的程式太舊 → 更新雲端主機(網頁的 _rej_update_app 講頁面太舊,沒有對應句)
+  const PC = "本機視角:機器就是這台電腦", CL = "雲端視角 A 案:電腦版的「這台」會被讀成這台電腦,寫「雲端主機」", POLL = "電腦版自己輪詢,沒有頁面可重新整理",
+    X0 = "確認框內文不帶 {where},兩個視角同一句(copy #4 雙視角)";
+  const ACCT_REFUSE_SUB = {
+    "zh:macct.rej.unavailable": [["這台主機", "這台電腦", PC]],
+    "zh:macct.rej.limit": [["這台", "這台電腦", PC]],
+    "zh:macct.rej.gone": [["這台主機", "這台電腦", PC], ["，重新整理頁面。", "。", POLL]],
+    "zh:macct.rej.notMulti": [["這台主機", "這台電腦", PC], ["，重新整理頁面。", "。", POLL]],
+    "zh:macct.rej.halted": [["整台主機", "整台電腦", PC]],
+    "zh:macct.rej.restart": [["主機重開", "Blave 重開", "本機視角:重開的是 Blave(電腦版)"]],
+    "zh:macct.rej.one": [["這台主機", "這台電腦", PC]],
+    "zh:macct.rej.os": [["這台主機", "這台電腦", PC]],
+    "zh:macct.rej.mismatch": [["重新整理頁面再試", "過幾秒再試", POLL]],
+    "zh:macct.rej.updateApp": [["頁面版本太舊，重新整理後再試。", "這一版 Blave 太舊，更新後再試。", "要更新的是 Blave app,網頁是重新整理頁面"]],
+    "zh:macct.dupName": [["這台", "這台電腦", PC]],
+    "en:macct.rej.unavailable": [["This machine", "This computer", PC]],
+    "en:macct.rej.limit": [["This machine", "This computer", PC]],
+    "en:macct.rej.gone": [["this machine", "this computer", PC], [" Refresh the page.", "", POLL]],
+    "en:macct.rej.notMulti": [["This machine", "This computer", PC], [" Refresh the page.", "", POLL]],
+    "en:macct.rej.halted": [["The whole machine", "This whole computer", PC]],
+    "en:macct.rej.restart": [["The machine", "Blave", "本機視角:重開的是 Blave(電腦版)"]],
+    "en:macct.rej.one": [["This machine", "This computer", PC]],
+    "en:macct.rej.os": [["this machine's", "this computer's", PC]],
+    "en:macct.rej.mismatch": [["Refresh the page and try again", "Try again in a few seconds", POLL]],
+    "en:macct.rej.updateApp": [["This page is out of date. Refresh and try again.", "This version of Blave is out of date. Update and try again.", "要更新的是 Blave app,網頁是重新整理頁面"]],
+    "zh:macct.rej.unavailableC": [["這台主機", "雲端主機", CL]],
+    "zh:macct.rej.limitC": [["這台", "雲端主機", CL]],
+    "zh:macct.rej.goneC": [["這台主機", "雲端主機", CL], ["，重新整理頁面。", "。", POLL]],
+    "zh:macct.rej.notMultiC": [["這台主機", "雲端主機", CL], ["，重新整理頁面。", "。", POLL]],
+    "zh:macct.rej.haltedC": [["整台主機", "整台雲端主機", CL]],
+    "zh:macct.rej.restartC": [["主機重開", "雲端主機重開", CL]],
+    "zh:macct.rej.oneC": [["這台主機", "雲端主機", CL]],
+    "zh:macct.rej.osC": [["這台主機", "雲端主機", CL]],
+    "zh:macct.dupNameC": [["這台", "雲端主機", CL]],
+    "en:macct.rej.unavailableC": [["This machine", "The cloud machine", CL]],
+    "en:macct.rej.limitC": [["This machine", "The cloud machine", CL]],
+    "en:macct.rej.goneC": [["this machine", "the cloud machine", CL], [" Refresh the page.", "", POLL]],
+    "en:macct.rej.notMultiC": [["This machine", "The cloud machine", CL], [" Refresh the page.", "", POLL]],
+    "en:macct.rej.haltedC": [["The whole machine", "The whole cloud machine", CL]],
+    "en:macct.rej.restartC": [["The machine", "The cloud machine", CL]],
+    "en:macct.rej.oneC": [["This machine", "The cloud machine", CL]],
+    "en:macct.rej.osC": [["this machine's", "the cloud machine's", CL]],
+    "zh:macct.ubX0": [["會從主機移除", "會被移除", X0]],
+    "en:macct.ubX0": [["is removed from the machine", "will be removed", X0]],
   };
-  const deskSrc = desk, dKeyMap = (0, eval)("(" + ((/const TR_ACCT_REFUSE_KEY = (\{[\s\S]*?\});/.exec(deskSrc) || [, "{}"])[1]) + ")");
+  const deskSrc = desk, keyMapOf = (name) => (0, eval)("(" + ((new RegExp("const " + name + " = (\\{[\\s\\S]*?\\});").exec(deskSrc) || [, "{}"])[1]) + ")");
+  const dKeyMap = keyMapOf("TR_ACCT_REFUSE_KEY"), dKeyMapC = keyMapOf("TR_ACCT_REFUSE_KEY_C");
   const poAll3 = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
   const DP = { zh: poAll3(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poAll3(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
   const WP = { zh: poAll3(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poAll3(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
   const wI = {}; for (const m of web.matchAll(/^\s+(\w+): (?:"\{\{ _\('([^']+)'\) \}\}"|\{\{ _\('([^']+)'\) \| tojson \}\}),?$/gm)) if (!(m[1] in wI)) wI[m[1]] = m[2] || m[3];
-  const norm = (l, x) => String(x || "").replace(/[’]/g, "'").replace(l === "zh" ? /主機/g : /\bmachine\b/g, l === "zh" ? "電腦" : "computer").replace(/^The whole computer/, "This whole computer")
-    .replace(l === "zh" ? /，重新整理頁面。$/ : / Refresh the page\.$/, l === "zh" ? "。" : "");
+  const ap = (x) => String(x || "").replace(/[’]/g, "'");
   const wRef = (() => { const i = web.indexOf("        function pfAcctRefuse("); return i < 0 ? "" : web.slice(i, web.indexOf("\n        }\n", i)); })();
-  const bad = [], codes = Object.keys(dKeyMap);
-  codes.forEach((c) => {
-    if (ACCT_REFUSE_DESK_ONLY.includes(c)) return;
-    const pr = ACCT_REFUSE_PAIRS[c];
-    if (!pr) { bad.push("沒配對 " + c); return; }
-    if (dKeyMap[c] !== pr[0]) bad.push(c + " 電腦版鍵 " + dKeyMap[c] + " ≠ 表上 " + pr[0]);
-    if (wRef.indexOf(pr[1]) < 0) bad.push(c + " 網頁 pfAcctRefuse 沒用 " + pr[1]);
+  const bad = [], used = new Set();
+  const codesOf = (map, pairs, only, tag) => Object.keys(map).forEach((c) => {
+    if (only.includes(c)) return;
+    const pr = pairs[c];
+    if (!pr) { bad.push(tag + " 沒配對 " + c); return; }
+    if (map[c] !== pr[0]) bad.push(tag + " " + c + " 電腦版鍵 " + map[c] + " ≠ 表上 " + pr[0]);
+    if (wRef.indexOf(pr[1]) < 0) bad.push(tag + " " + c + " 網頁 pfAcctRefuse 沒用 " + pr[1]);
   });
-  Object.values(ACCT_REFUSE_PAIRS).concat(ACCT_REFUSE_EXTRA).forEach(([d, w]) => ["zh", "en"].forEach((l) => {
-    const dv = DP[l][d], wv = wI[w] && WP[l][wI[w]];
+  codesOf(dKeyMap, ACCT_REFUSE_PAIRS, ACCT_REFUSE_DESK_ONLY, "本機");
+  codesOf(dKeyMapC, ACCT_REFUSE_PAIRS_C, ACCT_REFUSE_DESK_ONLY_C, "雲端");
+  const pairsAll = Object.values(ACCT_REFUSE_PAIRS).concat(Object.values(ACCT_REFUSE_PAIRS_C), ACCT_REFUSE_EXTRA).filter((p, i, a) => a.findIndex((q) => q[0] === p[0]) === i);
+  pairsAll.forEach(([d, w]) => ["zh", "en"].forEach((l) => {
+    const dv = DP[l][d], wv = wI[w] && WP[l][wI[w]], k = l + ":" + d, subs = ACCT_REFUSE_SUB[k];
     if (!dv || !wv) { bad.push(l + " 缺字 " + d + "/" + w); return; }
-    if (ACCT_REFUSE_DIFF[d] || ACCT_REFUSE_DIFF[l + ":" + d]) { if (norm(l, dv) === norm(l, wv)) bad.push(l + " " + d + " 已經一樣了,從 ACCT_REFUSE_DIFF 拿掉"); return; }
-    if (norm(l, dv) !== norm(l, wv)) bad.push(l + " " + d + "=" + JSON.stringify(dv) + " vs " + w + "=" + JSON.stringify(wv));
+    if (subs) used.add(k);
+    if (subs && ap(dv) === ap(wv)) { bad.push(k + " 已經一樣了,從 ACCT_REFUSE_SUB 拿掉"); return; }
+    let x = ap(wv);
+    for (const [from, to, why] of subs || []) {
+      if (!why) bad.push(k + " 登記沒寫理由");
+      if (x.indexOf(ap(from)) < 0) { bad.push(k + " 網頁句沒有「" + from + "」(網頁改字了?)"); return; }
+      x = x.replace(ap(from), ap(to));
+    }
+    if (x !== ap(dv)) bad.push(k + "=" + JSON.stringify(dv) + " vs " + w + "=" + JSON.stringify(wv) + (subs ? "(套登記後 " + JSON.stringify(x) + ")" : ""));
   }));
-  ok("多帳戶(設計稽核 M9):帳戶類拒收句一碼一句同網頁 pfAcctRefuse(zh／en;主機→這台電腦、拿掉重新整理頁面;整句換的 " + Object.keys(ACCT_REFUSE_DIFF).length + " 句已登記;電腦版獨有 " + ACCT_REFUSE_DESK_ONLY.length + " 碼)",
-    codes.length === 19 && !bad.length && Object.keys(ACCT_REFUSE_PAIRS).every((c) => codes.includes(c)), bad.join(" | ")); }
+  Object.keys(ACCT_REFUSE_SUB).forEach((k) => { if (!used.has(k)) bad.push(k + " 登記了卻沒有配對(拿掉)"); });
+  // 雲端視角走得到、又沒換成雲端句的碼(落回本機那張表):句子裡不准有這台電腦／Blave 重開(N5)
+  const cloudFallback = Object.keys(dKeyMap).filter((c) => !Object.prototype.hasOwnProperty.call(dKeyMapC, c) && !["INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED"].includes(c));
+  cloudFallback.forEach((c) => ["zh", "en"].forEach((l) => { const v = DP[l][dKeyMap[c]] || ""; if (/電腦|computer|Blave 重開|Blave restarted/i.test(v)) bad.push("雲端落回本機句 " + c + " " + l + " 講這台電腦:" + v); }));
+  ["zh", "en"].forEach((l) => Object.values(dKeyMapC).concat(["macct.dupNameC", "macct.ubX0"]).forEach((d) => { if (/電腦|computer/i.test(DP[l][d] || "")) bad.push("雲端句 " + l + " " + d + " 講這台電腦"); }));
+  if (!/TR\.env === "cloud" \? "macct\.dupNameC" : "macct\.dupName"/.test(deskSrc)) bad.push("改名撞名沒照視角挑 dupNameC／dupName");
+  if (!/TR\.env === "cloud" && Object\.prototype\.hasOwnProperty\.call\(TR_ACCT_REFUSE_KEY_C, rf\.code\) \? TR_ACCT_REFUSE_KEY_C\[rf\.code\] : TR_ACCT_REFUSE_KEY\[rf\.code\]/.test(deskSrc)) bad.push("拒收句沒照視角挑 TR_ACCT_REFUSE_KEY_C");
+  const codes = Object.keys(dKeyMap);
+  ok("多帳戶(設計稽核 M9／程式稽核 r2 N5):帳戶類拒收句兩個視角一碼一句同網頁 pfAcctRefuse(zh／en;只放過撇號,其餘 " + Object.keys(ACCT_REFUSE_SUB).length + " 句逐句登記;雲端句不講這台電腦;電腦版獨有本機 "
+    + ACCT_REFUSE_DESK_ONLY.length + "／雲端 " + ACCT_REFUSE_DESK_ONLY_C.length + " 碼)",
+    codes.length === 19 && Object.keys(dKeyMapC).length === 10 && !bad.length && Object.keys(ACCT_REFUSE_PAIRS).every((c) => codes.includes(c)) && Object.keys(ACCT_REFUSE_PAIRS_C).every((c) => c in dKeyMapC), bad.join(" | ")); }
 
 /* 多帳戶暫停框的字(canon confirm-modal › 暫停框(多帳戶主機)):帳戶範圍拆兩段＋整機「所有帳戶的部位」那句,zh 逐字同網頁。
    en:macct.stopNamed、macct.stopAllSelf2 照電腦版 tr.stopChoice／tr.stopChoiceSelf 的句型(電腦版整機那組的 en 本來就跟網頁不同),登記成 en 偏離 */
