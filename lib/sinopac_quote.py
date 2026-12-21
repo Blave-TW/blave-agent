@@ -51,6 +51,7 @@ ROOT = "TXF"
 
 QUEUE_MAX = 50000
 TICK_GRACE_S = 5              # = api stream_bars: a trade stamped in a minute's last second can arrive after it
+CLOSE_HOLD_EXTRA_S = 10       # the logout waits CLOSE_GRACE_S + this past the bell
 CLOSE_GRACE_S = 20            # = api stream_bars close_grace_seconds: the closing match prints after the bell
 HEARTBEAT_S = 15
 SILENT_S = 180                # = lib/capital_quote.SILENT_S
@@ -233,6 +234,32 @@ class QuoteFeed:
         if self.gap_from is not None and self.code is not None:
             self._break(self.gap_from, _minute(now) + timedelta(minutes=1), now, self.clock())
 
+    def closing(self, now=None):
+        """True from a session's bell (13:45, 05:00) until its closing bar is handed out (CLOSE_GRACE_S and a
+        little): the worker logs out of a window only after it."""
+        if self.code is None:
+            return False
+        now = now or self.now()
+        for h, m in (twf_feed.DAY_CUT, twf_feed.NIGHT_CUT):
+            bell = now.replace(hour=h, minute=m, second=0, microsecond=0)
+            if bell <= now < bell + timedelta(seconds=CLOSE_GRACE_S + CLOSE_HOLD_EXTRA_S):
+                return True
+        return False
+
+    def close(self):
+        """The login ends: one last step, then the snapshot is stamped `paused` (lib/data reads a paused feed as
+        no session, never as an outage) until the next login's feed writes."""
+        self.step()
+        now = self.now()
+        snap = self.write(now)
+        if not snap.get("paused"):
+            snap["paused"] = "logged_out"
+            try:
+                twf_feed.atomic_write(snapshot_path(), snap)
+            except OSError as e:
+                self.log(f"[sinopac_quote] snapshot write failed: {type(e).__name__}")
+        return snap
+
     def _open_gap(self):
         if self.gap_from is None and self.code is not None:
             self.gap_from = self.newest if self.newest is not None else self.first_whole
@@ -381,7 +408,9 @@ class QuoteFeed:
             self.last_tick_at = self.clock()
             if not self.alive:
                 self.alive, self.resub_n = True, 0
-            if self.gap_from is not None and not self.down:
+            if self.down:
+                self.down = False   # trades are arriving: the link is up, whatever the account reads say
+            if self.gap_from is not None:
                 # trades again on the same subscription after a silence: whatever the quiet hid goes to kbars
                 self._break(self.gap_from, s + timedelta(minutes=1), now, self.clock())
             if self.gap_from is None and self.newest is not None and s > self.newest + timedelta(minutes=1) \

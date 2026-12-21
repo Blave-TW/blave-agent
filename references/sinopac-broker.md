@@ -335,6 +335,8 @@ writes `state/sinopac_bars_TXF_1m.json`, the same snapshot contract as 統一's 
 re-subscribe it yourself, and never add another quote login: every Shioaji client of the national id counts
 against the 5 connections.
 
+- A new feed on every day / night window login (none for the post-close read window); the logout waits until the
+  session's closing bar is out (≤ 30 s past 13:45 / 05:00).
 - One Tick subscription (v1) to the TXF **month contract** the series is on (`president_contracts.series_contract`),
   never `TXFR1`: R1 flips months at 13:31 on settlement day, the series at 15:00. The next month is subscribed at
   14:30 on settlement day. Trial-match ticks (`simtrade`) never count.

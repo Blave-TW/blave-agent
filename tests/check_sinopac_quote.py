@@ -791,31 +791,130 @@ finally:
     _libpkg.sinopac_quote = _saved_mod
 check(half_ok is True, "lib/sinopac_quote missing: no feed, and the worker's unbind path does not raise", half_ok)
 serve = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_serve")
-read_try = next(n for n in ast.walk(serve) if isinstance(n, ast.Try)
-                and len(n.body) == 1 and isinstance(n.body[0], ast.Assign) and "read_account" in ast.unparse(n.body[0]))
-check("if kind:\n    _quote_call(feed, 'session_down')" in "\n".join(l.strip() if False else l for l in ast.unparse(read_try.handlers[0]).replace("                ", "").splitlines()) or
-      any(isinstance(n, ast.If) and ast.unparse(n.test) == "kind" and "session_down" in ast.unparse(n)
-          for n in ast.walk(read_try.handlers[0]))
+read_try = next(n for n in ast.walk(serve) if isinstance(n, ast.Try) and n.handlers and n.orelse
+                and "read_account" in ast.unparse(n.body[0]))
+check(any(isinstance(n, ast.If) and ast.unparse(n.test) == "err_kind" and "session_down" in ast.unparse(n)
+          for n in ast.walk(read_try.handlers[-1]))
       and "_quote_call(feed, 'session_up')" in "\n".join(ast.unparse(b) for b in read_try.orelse),
-      "only a failed read that says the session went (token, Solace down) marks the feed session_down; the "
-      "next good read session_up")
+      "only a failed read that says the session went (token, Solace down) marks the feed session_down; a good "
+      "read session_up (trades arriving bring it up too — D section)")
 
+# the scheduled-login loop (lib/sinopac_worker._serve, windows): a feed per login, stepped every pass, closed
+# before each logout, the night close held until its closing bar is out; reads and orders unaffected
 for name in ("OUT_PATH", "HEARTBEAT_PATH", "RETRY_PATH", "RECOVERED_PATH", "ENABLED_PATH", "WANTED_PATH",
-             "STOP_PATH", "TAGS_PATH", "LAG_PATH"):
+             "STOP_PATH", "TAGS_PATH", "COUNT_PATH", "PENDING_PATH"):
     setattr(w, name, os.path.join(TMP, "state", os.path.basename(getattr(w, name))))
 w.ORDERS_DIR = os.path.join(TMP, "state", "sinopac_orders")
 w.REFRESH_FLAG = os.path.join(TMP, "state", "sinopac_refresh")
-w.POLL_S, w.REQUEST_CHECK_S, w.LOGIN_CONFIRM_S = 0.05, 0.01, 0.0
+w.POLL_S, w.REQUEST_CHECK_S, w.LOGIN_CONFIRM_S = 0.05, 0.005, 0.0
 w.sinopac_vault.bound_env = lambda k, s0: {"sinopac_api_key": "fp"}
 w._bound_key = lambda: "fp"
+w.contract_for = lambda api, code: Base(code)
+sq.HEARTBEAT_S = 0
+KEYS = {"w": ("day", "day:x", time.time() + 3600)}
+w.window = lambda now=None: KEYS["w"]
+
+
+class LApi:
+    def __init__(self, n):
+        self.n, self.logged_out = n, False
+
+    def logout(self):
+        self.logged_out = True
+
+
+feeds, logins, stepped = [], [], []
+_real_start = w._quote_start
+
+
+class SpyFeed:
+    def __init__(self, api, c):
+        self.api, self.steps, self.closed, self.hold = api, 0, False, 0
+        feeds.append(self)
+
+    def step(self):
+        self.steps += 1
+        stepped.append(self.api.n)
+
+    def close(self):
+        self.closed = True
+
+    def closing(self):
+        if self.hold > 0:
+            self.hold -= 1
+            return True
+        return False
+
+    def session_down(self):
+        pass
+
+    def session_up(self):
+        pass
+
+
+w._quote_start = lambda api, c: SpyFeed(api, c) if c.get("live") else None
+
+
+def _login(c, k=None, o=None, until=None):
+    api = LApi(len(logins) + 1)
+    logins.append(api)
+    return api, types.SimpleNamespace(account_id="F1")
+
+
+w._login_with_retry = _login
+reads = {"n": 0}
+
+
+def fake_read(api, acct, started=None):
+    reads["n"] += 1
+    return {"ok": True, "error": None, "positions": [], "query_started_at": time.time(), "margin_read_at": time.time()}
+
+
+w.read_account = w.read_positions = fake_read
+w.read_margin = lambda api, acct: {"margin_read_at": time.time()}
+w._settle_before_logout = lambda api, acct, cur: cur
+fresh()
+
+
+def flip():
+    time.sleep(0.25)
+    feeds[-1].hold = 3                     # the bell just rang: the closing bar is still due for three passes
+    KEYS["w"] = ("night", "night:x", time.time() + 3600)   # a new window: logout, a new login
+    time.sleep(0.25)
+    w._STOP.set()
+
+
+threading.Thread(target=flip, daemon=True).start()
+try:
+    rc = w._serve({"sinopac_api_key": "k", "sinopac_secret_key": "s", "live": True})
+finally:
+    w._STOP.clear()
+check(rc == 0 and len(logins) == 2 and len(feeds) == 2 and feeds[0].api is logins[0] and feeds[1].api is logins[1],
+      "a new feed on every login, on that login's api", (rc, len(logins), len(feeds)))
+check(feeds[0].steps > 10 and feeds[1].steps > 5, "the feed is stepped on every pass of the loop",
+      [f.steps for f in feeds])
+check(feeds[0].closed and logins[0].logged_out and feeds[0].hold == 0,
+      "before the logout: the closing bar's hold is waited out, then the feed closed, then logged out",
+      (feeds[0].closed, feeds[0].hold))
+check(reads["n"] >= 2, "account reads go on beside the feed", reads["n"])
+KEYS["w"] = ("post", "post:x", time.time() + 3600)
+n_feeds = len(feeds)
+threading.Timer(0.2, w._STOP.set).start()
+try:
+    w._serve({"sinopac_api_key": "k", "sinopac_secret_key": "s", "live": True})
+finally:
+    w._STOP.clear()
+check(len(feeds) == n_feeds, "the post-close read window logs in without a feed (no subscribe, no kbars)")
+w._quote_start = _real_start
+
+# the real feed: every quote call raising leaves the loop and the reads as they were
+KEYS["w"] = ("day", "day:y", time.time() + 3600)
 
 
 class WApi(QApi):
-    """Account reads that work; every quote call raises."""
-
     def __init__(self):
         super().__init__(sub_raises=RuntimeError("quote down"), kbars_raises=RuntimeError("quote down"))
-        self.reads, self.logged_out = 0, False
+        self.logged_out = False
 
     def set_on_tick_fop_v1_callback(self, cb, bind=False):
         raise AttributeError("no quote in this SDK")
@@ -824,36 +923,35 @@ class WApi(QApi):
         self.logged_out = True
 
 
-wapi, snaps = WApi(), []
-w._login_with_retry = lambda c, k=None, o=None: (wapi, types.SimpleNamespace(account_id="F1"))
-
-
-def fake_read(api, acct):
-    api.reads += 1
-    if api.reads >= 6:
-        w._STOP.set()
-    return {"ok": True, "error": None, "positions": [], "query_started_at": time.time()}
-
-
-w.read_account = fake_read
-_real_ws = w._write_snapshot
-w._write_snapshot = lambda s0: snaps.append(dict(s0))
-w.contract_for = lambda api, code: Base(code)
-sq.HEARTBEAT_S = 0
-fresh()
+wapi = WApi()
+w._login_with_retry = lambda c, k=None, o=None, until=None: (wapi, types.SimpleNamespace(account_id="F1"))
+reads["n"] = 0
+threading.Timer(0.4, w._STOP.set).start()
 try:
     rc = w._serve({"sinopac_api_key": "k", "sinopac_secret_key": "s", "live": True})
 finally:
     w._STOP.clear()
 qs = snap()
-check(rc == 0 and wapi.reads >= 6 and any(s0.get("ok") is True for s0 in snaps) and wapi.logged_out,
-      "every quote call raising: the account reads and snapshots go on, the worker leaves normally",
-      (rc, wapi.reads, len(snaps)))
-check(qs.get("ok") is False and qs.get("error"), "…and the quote snapshot says why (not ok)", qs.get("error"))
+check(rc == 0 and reads["n"] >= 1 and wapi.logged_out and qs.get("ok") is False and qs.get("error"),
+      "every quote call raising: the reads go on, the worker leaves normally, the quote snapshot says why",
+      (rc, reads["n"], qs.get("error")))
 twf_feed.atomic_write(sq.snapshot_path(), {"ok": True})
 w._drop_snapshot()
 check(not os.path.exists(sq.snapshot_path()), "an unbind / rebind seen by the worker drops the bars snapshot")
-w._write_snapshot = _real_ws
+
+# QuoteFeed.closing / close
+fresh()
+clk = Clock(at(2026, 12, 22, 4, 59, 0))
+api = QApi(kbars=kb_day)
+f = feed_for(api, clk)
+f.step()
+held = []
+for sec in (-5, 0, 25, 29, 31):
+    held.append(f.closing(at(2026, 12, 22, 5, 0, 0) + timedelta(seconds=sec)))
+check(held == [False, True, True, True, False], "closing(): from the bell until CLOSE_GRACE_S + 10 s", held)
+clk.go(at(2026, 12, 22, 5, 0, 31))
+s = f.close()
+check(s.get("paused"), "close(): the last snapshot is stamped paused (no session, never an outage)", s.get("paused"))
 
 # ── R. runtime ───────────────────────────────────────────────────────────────
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
