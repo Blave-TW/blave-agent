@@ -69,6 +69,7 @@ source's overlap match rate).
 | `stale` | The worker has not written for over 90 s (stopped or stuck) | Re-check on the data page |
 | `lag` | Linked, but TOUCHANCE's newest 1-minute bar (volume-0 no-trade bars included, `raw_last_label`) is over 90 s old in a trading minute | If it persists, re-check |
 | `label_mismatch` | Its bars do not match Blave's over the overlap (labels or month off) | Report it; the tick uses the broker or Blave meanwhile |
+| `gap` | Its rows have a hole of over 30 trading minutes after Blave's last bar (kept across a stop, e.g. Friday evening to Monday) | Nothing; it joins again once Blave's bars pass the hole (after 17:00) |
 | `no_file` | Never written (not connected yet, or the TOUCHANCE component is not installed) | Connect on the data page; restart Blave if the component failed |
 | `paused` | Market closed | Nothing |
 

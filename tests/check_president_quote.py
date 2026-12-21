@@ -3,8 +3,9 @@ lib/data.fetch_twfutures_ohlcv's live tail). Offline, no window, no network:
 1. series_contract: settlement day is the expiring month until 15:00, then the next month
 2. BarData → cache rows: START label +1 min, Taipei → UTC epoch, night bars by calendar
    day, the closing-match bars (day 13:45, night 05:00, settlement day 13:30) dropped
-3. paging: ≤100 minutes per call, 查無資料 = empty page, stop after N empty pages, other
-   errors stop the walk and are reported
+3. paging: ≤100 minutes per call, 查無資料 = empty page, stop after 4 empty pages inside the
+   feed windows, pages outside them not asked (Monday's walk crosses the weekend for free),
+   other errors stop the walk and are reported, and the next polls finish it (resume)
 4. poll_root: fresh backfill, steady-state delta, rolling window, auth_dquote False,
    exceptions kept out of the worker
 5. data.py seam — Blave first, 統一 only adds what Blave lacks:
@@ -162,13 +163,68 @@ check(all(s <= 100 for s in spans) and all(c[5] == 100 and c[0] == "1K" and c[3]
       "3 every call: 1K, product kind 1, count 100, span ≤ 100 min, tz-aware", spans[:3])
 check(err is None and len(bars) == len(dq.pages["TXFJ6"]), "3 walks back through the day/night gaps (查無資料 = empty page)", (err, len(bars)))
 first_empty_after = next(i for i, c in enumerate(dq.calls) if c[1] < T(2026, 10, 7, 15, 0))
-check(len(dq.calls) - first_empty_after <= pq.EMPTY_PAGES_STOP + 1 and reached < T(2026, 10, 7, 15, 0),
+check(len(dq.calls) - first_empty_after <= 5 and reached < T(2026, 10, 7, 15, 0),
       "3 stops after EMPTY_PAGES_STOP empty pages in a row; the earliest page start reached is reported",
       (len(dq.calls), first_empty_after, reached))
 dq2 = FakeQuote()
 dq2.script = [Resp(True, "", bars_between(T(2026, 10, 8, 20, 0), T(2026, 10, 8, 21, 29))), Resp(False, "Timeout", None)]
 bars, reached, err = pq.fetch_pages(FakeApi(dq2), "TXFJ6", now - timedelta(days=2), now, log=lambda m: None)
 check(err == "Timeout" and len(bars) == 90 and len(dq2.calls) == 2, "3 any other failure stops the walk and comes back as the error", (err, len(bars)))
+
+# Monday's first walk (the app opened Monday morning): the weekend's empty pages are walked through,
+# not counted, so the rows reach Friday — Blave's last bar until FinMind's Monday 17:00 run is Friday
+# 13:45, and a feed starting Monday 08:46 could not be joined to it all day (no_overlap)
+mon = T(2026, 10, 12, 9, 0)
+dqm = FakeQuote({"TXFJ6": bars_between(T(2026, 10, 8, 8, 45), T(2026, 10, 10, 4, 59))
+                 + bars_between(T(2026, 10, 12, 8, 45), T(2026, 10, 12, 8, 59))})
+bars, reached, err = pq.fetch_pages(FakeApi(dqm), "TXFJ6", mon - timedelta(days=pq.KEEP_DAYS), mon, log=lambda m: None)
+fri = [b for b in bars if pq.bar_start(b).date() == T(2026, 10, 9).date()]
+check(err is None and fri and len(dqm.calls) <= pq.MAX_PAGES and reached <= T(2026, 10, 8, 9, 0),
+      "3 Monday 09:00: walks back over the weekend to Thursday (KEEP_DAYS 4), Friday's bars in",
+      (err, len(fri), len(dqm.calls), reached))
+check(pq.KEEP_DAYS * 24 * 60 < pq.MAX_PAGES * pq.PAGE_MIN, "3 MAX_PAGES × PAGE_MIN covers KEEP_DAYS")
+check(len(dqm.calls) <= 32, "3 …the weekend's pages are not asked: at most 32 calls for 4 days back (58 asked them all)",
+      len(dqm.calls))
+# steady state over a weekend (the app stayed open): Monday 08:40, the last row Saturday 05:00
+dqs = FakeQuote({"TXFJ6": bars_between(T(2026, 10, 9, 15, 0), T(2026, 10, 10, 4, 59))})
+pq.fetch_pages(FakeApi(dqs), "TXFJ6", T(2026, 10, 10, 4, 58), T(2026, 10, 12, 8, 40), log=lambda m: None)
+check(len(dqs.calls) <= 3, "3 Monday 08:40 steady poll from Saturday 04:58: at most 3 calls (the weekend is not asked)",
+      len(dqs.calls))
+check(not pq._page_in_session(T(2026, 10, 11, 10, 0), T(2026, 10, 11, 11, 40))
+      and pq._page_in_session(T(2026, 10, 9, 13, 0), T(2026, 10, 9, 14, 40))
+      and not pq._page_in_session(T(2026, 10, 12, 5, 10), T(2026, 10, 12, 6, 50)),
+      "3 a Sunday page and an early-morning gap page are not in session; one touching the day session is")
+
+# a first walk that fails part-way is finished on the next polls (resume), not left as a hole for good
+pq.STATE = tempfile.mkdtemp(prefix="president-resume-")
+mon9 = T(2026, 10, 12, 9, 0)
+pages_r = {"TXFJ6": bars_between(T(2026, 10, 8, 8, 45), T(2026, 10, 10, 4, 59))
+           + bars_between(T(2026, 10, 12, 8, 45), T(2026, 10, 12, 8, 59))}
+dqr = FakeQuote(pages_r)
+real_get = dqr.get_history_bardata
+n_ok = {"left": 2}
+
+
+def flaky(*a):
+    if n_ok["left"] == 0:
+        n_ok["left"] = -1
+        dqr.calls.append(a)
+        return Resp(False, "Timeout", None)
+    n_ok["left"] -= 1
+    return real_get(*a)
+
+
+dqr.get_history_bardata = flaky
+sr = pq.poll_root(FakeApi(dqr), "TXF", mon9)
+fri_rows = [r for r in sr["rows"] if datetime.fromtimestamp(r[0], TAIPEI).date() == T(2026, 10, 9).date()]
+check(sr["ok"] is False and sr.get("resume") and not fri_rows,
+      "4 Monday's first walk fails at a page: the snapshot records what is left (resume), Friday not in yet",
+      (sr["ok"], sr.get("resume"), len(fri_rows)))
+sr2 = pq.poll_root(FakeApi(dqr), "TXF", mon9 + timedelta(seconds=12))
+fri_rows = [r for r in sr2["rows"] if datetime.fromtimestamp(r[0], TAIPEI).date() == T(2026, 10, 9).date()]
+check(sr2["ok"] is True and sr2.get("resume") is None and len(fri_rows) > 500,
+      "4 …the next poll finishes it: Friday's bars in, resume cleared, ok", (sr2["ok"], sr2.get("resume"), len(fri_rows)))
+pq.STATE = os.path.join(TMP, "state")
 
 # ── 4. poll_root ──
 dq = FakeQuote({"TXFJ6": bars_between(T(2026, 10, 7, 15, 0), T(2026, 10, 8, 21, 29))})
@@ -190,7 +246,7 @@ check(len(dq.calls) == n_calls + 1 and (dq.calls[-1][2] - dq.calls[-1][1]) < tim
       and snap2["rows"][-1][0] == utc_epoch(2026, 10, 8, 13, 32) and len(snap2["rows"]) == len(snap["rows"]) + 2
       and snap2["paged_back_to"] == snap["paged_back_to"],
       "4 steady state: one short page from the last row, rows merged, paged_back_to kept", (len(dq.calls) - n_calls, snap2["latest"]))
-late = now + timedelta(days=2, hours=1)
+late = now + timedelta(days=3, hours=12)   # Monday 09:30: inside a session (pages outside the windows are not asked)
 dq.pages["TXFJ6"] += bars_between(late - timedelta(minutes=3), late - timedelta(minutes=1))
 snap3 = pq.poll_root(api, "TXF", late)
 floor = int((late - timedelta(days=pq.KEEP_DAYS)).timestamp())
@@ -389,6 +445,49 @@ check(df.loc[ts(3), "Close"] == 100.0 and df.loc[ts(4), "Close"] == 100.0 and df
 df = run([10, 9, 8, 7, 6, 5, 4, 3], [6, 5, 4, 3])
 check(labels_of(df) == [3, 4, 5, 6, 7, 8, 9, 10] and source()["source"] == "president" and source()["added"] == 0,
       "5 feed fresh but nothing newer than Blave: source president, added 0", source())
+
+# P1-1 (audit 12-21): rows kept across a stop leave a hole — app closed Friday 20:00, opened Monday 08:50:
+# Blave stops at Friday 13:45, the feed has Thursday–Friday 20:00 and Monday. Joined, the strategy would
+# compute on a series missing Friday's night: refused (`gap`), Blave alone
+def mins(a, b):   # END labels (aware Taipei) a..b inclusive, trading sessions only, as naive UTC Timestamps
+    out, t = [], a
+    while t <= b:
+        hm = (t.hour, t.minute)
+        if (8, 46) <= hm <= (13, 45) or hm >= (15, 1) or hm <= (5, 0):
+            out.append(pd.Timestamp(t.astimezone(timezone.utc).replace(tzinfo=None)))
+        t += timedelta(minutes=1)
+    return out
+
+
+def snap_from(labels):
+    rows = [[int(x.tz_localize("UTC").timestamp()), 100.0, 101.0, 99.0, 100.0, 10] for x in labels]
+    with open(pq.snapshot_path("TXF"), "w", encoding="utf-8") as f:
+        json.dump({"root": "TXF", "productid": "TXFZ6", "label": "end", "ok": True, "error": None,
+                   "written_at": int(time.time()), "rows": rows}, f)
+
+
+blave = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0, "Volume": 10.0},
+                     index=pd.DatetimeIndex(mins(T(2026, 12, 17, 8, 46), T(2026, 12, 18, 13, 45)), name="time"))
+holed = mins(T(2026, 12, 17, 8, 46), T(2026, 12, 18, 20, 0)) + mins(T(2026, 12, 21, 8, 46), T(2026, 12, 21, 8, 50))
+whole = mins(T(2026, 12, 17, 8, 46), T(2026, 12, 19, 5, 0)) + mins(T(2026, 12, 21, 8, 46), T(2026, 12, 21, 8, 50))
+live()
+snap_from(holed)
+out = d._with_broker_tail(blave, "TXF", "1m", ["president"])
+check(source()["source"] == "blave" and source()["reason"] == "gap" and out.index[-1] == blave.index[-1],
+      "5 P1-1 feed kept across a stop (Friday 20:00 → Monday): a hole in Friday's night → Blave alone, reason gap", source())
+snap_from(whole)
+out = d._with_broker_tail(blave, "TXF", "1m", ["president"])
+check(source()["source"] == "president" and out.index[-1] == whole[-1],
+      "5 …the same with Friday's night whole (only the weekend between): joined, source president", source())
+quiet = [x for x in whole if not (pd.Timestamp("2026-12-18 17:00") <= x < pd.Timestamp("2026-12-18 17:25"))]
+snap_from(quiet)
+d._with_broker_tail(blave, "TXF", "1m", ["president"])
+check(source()["source"] == "president", "5 …25 quiet night minutes without a row (達錢 drops volume-0 minutes): still joined",
+      source())
+loud = [x for x in whole if not (pd.Timestamp("2026-12-18 17:00") <= x < pd.Timestamp("2026-12-18 17:35"))]
+snap_from(loud)
+d._with_broker_tail(blave, "TXF", "1m", ["president"])
+check(source()["reason"] == "gap", "5 …35 minutes without a row inside the night: gap", source())
 
 reads = []
 real_read = d._read_broker_bars

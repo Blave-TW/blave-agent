@@ -3343,7 +3343,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("行情句 tc:落到 Blave → 沿用 tr.quote.blave,{why} 照達錢的原因;每個 reason 對到 §7.5 那張表",
         J(T(tq("blave", "stale", { broker: "president", broker_reason: "stale" }), "president")) === J({ key: "tr.quote.blave", why: "tr.quote.why.stale", fallback: true, broker: "touchance", b: "touchance", tc: true })
         && [["stale", "stale"], ["lag", "stale"], ["not_ok:TC_NOT_RUNNING", "tcClosed"], ["not_ok:TC_LOGIN_REFUSED", "tcRefused"], ["not_ok:TC_NO_QUOTE", "tcNoPlan"],
-          ["label_mismatch", "labelMismatch"], ["no_file", "noFile"], ["empty", "noFile"], ["no_overlap", "noOverlap"], ["not_ok:TC_DOWN", "notOk"], ["price_mismatch", "notOk"]]
+          ["label_mismatch", "labelMismatch"], ["no_file", "noFile"], ["empty", "noFile"], ["no_overlap", "noOverlap"], ["gap", "noOverlap"], ["not_ok:TC_DOWN", "notOk"], ["price_mismatch", "notOk"]]
           .every(([r, k]) => T(tq("blave", r)).why === "tr.quote.why." + k));
       ok("行情句 tc:沒綁統一、群益(只接達錢、或綁永豐)也出;沒有 tc 又沒綁那兩家照舊不出",
         T(tq("touchance", null), "sinopac") !== null && T(tq("touchance", null), "paper") !== null && L(q("blave", "stale"), "local", "sinopac") === null

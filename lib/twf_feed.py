@@ -37,7 +37,12 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
             return json.load(f)
 
 TAIPEI = pc.TAIPEI
-KEEP_DAYS = 2                 # rolling window, calendar days
+# rolling window, calendar days. 4, not 2: on a Monday Blave's last bar is still Friday's 13:45 until
+# FinMind's 17:00 run, and a feed that kept only two days started after it all day (`no_overlap`,
+# lib/data._with_broker_tail). After a weekday holiday only a feed that kept running has the day
+# before it (a first walk stops at the holiday's empty pages). Rows kept across a stop can leave a
+# hole: lib/data._with_broker_tail checks the rows are continuous before it uses them
+KEEP_DAYS = 4
 
 DAY_CUT = (13, 45)            # closing match starts here; the cache's last day label is 13:45
 SETTLE_CUT = (13, 30)         # settlement day: the expiring month's last series bar

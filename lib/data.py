@@ -6999,9 +6999,39 @@ def _tw_feed_closed(now, headers):
         return False
 
 
+# A feed's rows must run on from Blave's last bar without a hole: the snapshot keeps KEEP_DAYS of rows across
+# a stop (app closed Friday 20:00, opened Monday), and a walk that restarts reaches back less (達錢 WALK_DAYS,
+# 統一 a failed page) — joined as is, the strategy computes on a series missing half a night. Counted in
+# minutes a trade can print (twf_feed.trading). 30, not 1: 達錢 drops its volume-0 minutes and a quiet night
+# leaves single minutes without a print (the collector's own stall rule calls 10 silent TXF minutes a stall;
+# 30 leaves room for that and still catches any lost session part). A weekday holiday is not known here and
+# reads as a hole: the tick falls back to Blave, as a feed that cannot be joined did before.
+_TW_FEED_HOLE_MIN = 30
+
+
+def _feed_hole(bars, since):
+    """True when `bars` (the feed's 1m rows, END labels, naive UTC) leave more than _TW_FEED_HOLE_MIN trading
+    minutes without a row anywhere between `since` (Blave's last bar) and their newest row."""
+    from lib import twf_feed
+    idx = bars.index[bars.index > since]
+    prev = pd.Timestamp(since)
+    for t in idx:
+        if t - prev > pd.Timedelta(minutes=_TW_FEED_HOLE_MIN):
+            n, m = 0, prev + pd.Timedelta(minutes=1)
+            while m < t:
+                if twf_feed.trading(m.tz_localize('UTC').to_pydatetime()):
+                    n += 1
+                    if n > _TW_FEED_HOLE_MIN:
+                        return True
+                m += pd.Timedelta(minutes=1)
+        prev = t
+    return False
+
+
 def _with_broker_tail(hist, traded, schema, sources, headers=None):
     """`hist` extended from the first usable feed in `sources` (_tw_feed_sources), as the module note above:
-    each feed in turn is read (fresh `ok` snapshot), joined (starts by Blave's last bar), checked for its price
+    each feed in turn is read (fresh `ok` snapshot), joined (starts by Blave's last bar, no hole after it:
+    _feed_hole), checked for its price
     level and its overlap with Blave (_label_match) and, for 達錢, its last bar's age (_tw_feed_lag); the first
     that passes adds the minutes Blave lacks. A paused feed (no session), or one that would be given up for a
     stale / failed snapshot or lag on a day the calendar says is closed, makes the whole tick "closed": no other
@@ -7031,6 +7061,9 @@ def _with_broker_tail(hist, traded, schema, sources, headers=None):
                 continue
             if hist.empty or bars.index[0] > hist.index[-1]:
                 reasons[src] = 'no_overlap'
+                continue
+            if _feed_hole(bars, hist.index[-1]):
+                reasons[src] = 'gap'
                 continue
             # the price level, every feed (群益's push prices are raw integers divided locally)
             if _scale_mismatch(hist, bars):

@@ -524,7 +524,7 @@ MXF / TMF strategies read the TXF series like their backtests, and every extra r
 call per round against an unmeasured server cap) and writes `state/president_bars_TXF_1m.json`:
 `root`, `productid`, `written_at`, `ok`, `error`, `earliest`, `latest`, `paged_back_to`, `rows` =
 `[ts, open, high, low, close, volume]` (ts = UTC epoch of the minute's END, the cache's convention),
-a rolling window of the last 2 calendar days. A contract contributes only the bars from the moment
+a rolling window of the last 4 calendar days (a Monday still reaches Friday, Blave's last bar until its 17:00 run). A contract contributes only the bars from the moment
 it became the series month (the previous month's settlement-day 15:00): after a roll the new
 month's own settlement-day 08:45–13:44 is never fetched into the series, and a bar whose END label
 is still ahead of the clock is dropped. Outside a session, and inside the worker's maintenance
@@ -539,7 +539,9 @@ failed poll only lands in `ok` / `error` next to the last good rows and never st
 - `get_history_bardata` is an HTTP GET (not the quote TCP), ≤100 bars and a span ≤100 minutes per
   call, ~0.3 s, no per-minute cap hit in 20+ calls in a row; `count` takes the first N from `start`;
   a closed-market span answers `ok=False` 查無資料 — an empty page here, the walk goes on and stops
-  after 4 empty pages in a row (a weekend); `"5K"` is not an interval (answers 1-minute bars), only
+  after 4 empty pages in a row inside the feed windows (a weekday holiday); a page wholly outside them
+  (a weekend, 05:05–08:40, 13:50–14:55) is not asked at all; a walk stopped by any other error is
+  finished on the next polls (`resume` in the snapshot); `"5K"` is not an interval (answers 1-minute bars), only
   `"1K"` is used;
 - a bar's `date` `YYYYMMDD` + `time` `HHMMSS` is the minute's START in Taipei wall clock; the night
   session's `date` is the calendar day (verified 15:00–24:00; 00:00–05:00 assumed the same — the
@@ -559,13 +561,14 @@ drift at most marginally; a volume indicator sees a ~+0.6 % step where the broke
 **How the tick uses it (`lib/data.fetch_twfutures_ohlcv`, intraday schemas, only when
 `BLAVE_MODE=live`, `BLAVE_AGENT_LOCAL=1`, not a scheduled run, and `BLAVE_TW_BROKER=president` —
 the desktop daemon passes the hand-wired venue to every live tick, `command_listener._tw_broker_flag`):** the Blave series is fetched as always (cache + delta); then, if the snapshot is `ok`,
-written within 90 s, its earliest bar is not later than Blave's last bar and it passes the price-level and
+written within 90 s, its earliest bar is not later than Blave's last bar, its rows run on from there without
+a hole (over 30 trading minutes without a row — rows kept across a stop: `gap`) and it passes the price-level and
 overlap checks (`references/twfutures.md` › *Live 1-minute tail*; TOUCHANCE, when connected, is tried first), the broker's bars fill
 the minutes Blave does not have (its last minutes, and any hole inside the window) — Blave's values
 win wherever both have the minute. Otherwise the tick is Blave alone; a snapshot that cannot be read
 at all (a bad field) is the same, never a failed tick. Either way `state/twfutures_live_source.json`
 records `source` (`president` / `blave`), `reason` (`no_file`, `stale`, `not_enabled`,
-`not_ok:<error>`, `empty`, `no_overlap`, `price_mismatch`, `label_mismatch`, `paused`, `error:<Type>`), `at`, `root`, `traded`,
+`not_ok:<error>`, `empty`, `no_overlap`, `gap`, `price_mismatch`, `label_mismatch`, `paused`, `error:<Type>`), `at`, `root`, `traded`,
 `schema`, `added`, `last_bar`; the desktop's trade page shows it as one line (`paused` reads as
 the normal line — no session is not a fallback). Schemas above 1m are resampled from the broker's
 minutes the way the server does, whole bins only — a bin counts as whole when its last minute is

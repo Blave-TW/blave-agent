@@ -78,6 +78,7 @@ BACKOFF_S = (5, 10, 30, 60)
 PAGE_MAX = 60
 EMPTY_PAGES = 3
 EMPTY_WAIT_MS = 2000
+WALK_DAYS = 2                 # the first 1K walk reaches back this far (twf_feed.KEEP_DAYS is 4: what a running feed keeps)
 CHECK_HOURS = 26              # ③: the last closed session(s), at most ~1,100 bars
 MATCH_MIN_N = 200
 MATCH_OK = 0.98
@@ -867,7 +868,7 @@ class Feed:
             self._say("REALTIME refused: no book totals")
 
     def _since(self, pid, now):
-        since = max(now - timedelta(days=twf_feed.KEEP_DAYS), twf_feed.series_span(pid)[0] - timedelta(minutes=1))
+        since = max(now - timedelta(days=WALK_DAYS), twf_feed.series_span(pid)[0] - timedelta(minutes=1))
         prev = twf_feed.read_json(snapshot_path()) or {}
         rows = prev.get("rows") or []
         if rows and isinstance(rows[-1], list) and prev.get("productid") == pid:

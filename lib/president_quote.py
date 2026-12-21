@@ -61,8 +61,9 @@ BAR_LABEL_OFFSET_MIN = 1      # broker START label → cache END label
 PAGE_MIN = 100                # unitrade 1.0.0.7: a non-"D" span over 100 minutes is refused
 PAGE_COUNT = 100              # and count over 100
 KEEP_DAYS = twf_feed.KEEP_DAYS
-EMPTY_PAGES_STOP = 4          # ~6.7 h of nothing = a weekend / holiday, not a session gap
-MAX_PAGES = 40                # hard cap per poll (40 × 100 min > KEEP_DAYS)
+EMPTY_PAGES_STOP = 4          # ~6.7 h of nothing inside the feed windows = a holiday, not a session gap
+MAX_PAGES = 60                # hard cap per walk (60 × 100 min > KEEP_DAYS; pages outside the windows cost nothing)
+RESUME_PAGES = 30             # a walk that failed part-way is finished on later polls, this many calls each
 POLL_S = 12
 PAGE_GAP_S = 0.2
 NOT_ENABLED = "QUOTE_NOT_ENABLED"
@@ -134,19 +135,33 @@ class QuoteNotEnabled(RuntimeError):
     """The SDK's answer to every dquote call while auth_dquote is off (MSG011)."""
 
 
-def fetch_pages(api, productid, start, end, log=_log):
+def _page_in_session(start, end):
+    """Any minute of [start, end] inside a feed window (twf_feed.in_session, every 5 minutes). A page with
+    none is not asked (fetch_pages), so Monday's first walk crosses the weekend for free."""
+    t = start
+    while t <= end:
+        if twf_feed.in_session(t):
+            return True
+        t += timedelta(minutes=5)
+    return False
+
+
+def fetch_pages(api, productid, start, end, log=_log, max_pages=MAX_PAGES):
     """1K bars for [start, end] (aware datetimes), newest page first, walking
-    back 100 minutes at a time; stops early after EMPTY_PAGES_STOP empty pages in
-    a row. Returns (bars, paged_back_to, error): error is the first non-empty
-    failure (the walk stops there), paged_back_to the earliest page start reached.
-    Raises QuoteNotEnabled on the SDK's not-enabled answer."""
+    back 100 minutes at a time. A page wholly outside the feed windows (a weekend, 05:05–08:40,
+    13:50–14:55) is skipped without a call; EMPTY_PAGES_STOP empty pages in a row inside them (a
+    weekday holiday) end the walk. Returns (bars, paged_back_to, error): error is the first non-empty
+    failure (the walk stops there), paged_back_to the earliest page start whose answer came back (or
+    that was skipped). Raises QuoteNotEnabled on the SDK's not-enabled answer."""
     bars, empty_run, pages = [], 0, 0
     page_end, reached, error = end, end, None
-    while page_end > start and pages < MAX_PAGES:
+    while page_end > start and pages < max_pages:
         page_start = max(start, page_end - timedelta(minutes=PAGE_MIN))
+        if not _page_in_session(page_start, page_end):
+            page_end = reached = page_start
+            continue
         r = api.dquote.get_history_bardata("1K", page_start, page_end, "1", productid, PAGE_COUNT)
         pages += 1
-        reached = page_start
         if r is None or not getattr(r, "ok", False):
             err = str(getattr(r, "error", "") or "no answer")
             if _MSG_NOT_ENABLED is not None and err == str(_MSG_NOT_ENABLED):
@@ -157,6 +172,7 @@ def fetch_pages(api, productid, start, end, log=_log):
             data = []
         else:
             data = list(getattr(r, "data", None) or [])
+        reached = page_start
         if data:
             bars.extend(data)
             empty_run = 0
@@ -180,7 +196,7 @@ def poll_root(api, root, now=None):
     snap = {"root": root, "productid": None, "label": "end", "poll_s": POLL_S,
             "written_at": now_epoch, "ok": False, "error": None,
             "earliest": None, "latest": None, "paged_back_to": prev.get("paged_back_to"),
-            "rows": merge_rows(prev.get("rows"), [], now_epoch)}
+            "rows": merge_rows(prev.get("rows"), [], now_epoch), "resume": prev.get("resume")}
     try:
         pid = pc.series_contract(root, now)
         snap["productid"] = pid
@@ -190,11 +206,30 @@ def poll_root(api, root, now=None):
             # a minute before the span's start: whether the broker's page start is inclusive is
             # unverified (E1), and to_cache_rows drops anything before the span anyway
             since = max(now - timedelta(days=KEEP_DAYS), series_span(pid)[0] - timedelta(minutes=1))
-            if snap["rows"] and prev.get("productid") == pid:
+            steady = bool(snap["rows"]) and prev.get("productid") == pid
+            if steady:
                 # steady state: re-ask from the last row's START minute (overlap of one bar)
                 since = max(since, datetime.fromtimestamp(snap["rows"][-1][0], TAIPEI)
                             - timedelta(minutes=BAR_LABEL_OFFSET_MIN + 1))
             bars, reached, error = fetch_pages(api, pid, since, now)
+            resume = prev.get("resume") if prev.get("productid") == pid else None
+            resume = resume if isinstance(resume, list) and len(resume) == 2 else None
+            if error is not None:
+                # a first walk stopped at a failed page before `since`: the next polls finish what it
+                # missed (a steady poll's range is asked again from the last row anyway)
+                snap["resume"] = resume if steady or reached <= since else [int(since.timestamp()), int(reached.timestamp())]
+            elif resume:
+                # an earlier walk stopped part-way: finish [from, to] before its rows age out, or the
+                # snapshot keeps a hole (lib/data._with_broker_tail would refuse the feed until then)
+                lo = max(datetime.fromtimestamp(resume[0], TAIPEI), now - timedelta(days=KEEP_DAYS))
+                hi = datetime.fromtimestamp(resume[1], TAIPEI)
+                more, got_to, rerr = fetch_pages(api, pid, lo, hi, max_pages=RESUME_PAGES) if hi > lo \
+                    else ([], lo, None)
+                bars = list(bars) + list(more)
+                snap["resume"] = [int(lo.timestamp()), int(got_to.timestamp())] \
+                    if rerr is not None and got_to > lo else None
+            else:
+                snap["resume"] = None
             snap["rows"] = merge_rows(snap["rows"], to_cache_rows(bars, pid, now), now_epoch)
             if not snap["rows"] or snap.get("paged_back_to") is None or reached.timestamp() < snap["paged_back_to"]:
                 snap["paged_back_to"] = int(reached.timestamp())

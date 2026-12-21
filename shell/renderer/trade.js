@@ -319,7 +319,8 @@ function trTwRestarting(r, id, w, loc, nowMs, bootMs) {
    tc 時:用達錢或休市 → 「實盤行情：達錢」;達錢沒用上、券商接上 → liveWhy「實盤行情：{券商}({達錢的原因})」,退路色(來源不是用戶選的那家);
    落到 Blave → 沿用 tr.quote.blave,{why} 講達錢的原因。券商的登入停止判斷只在券商是第一家(沒有 tc)時用。
    回傳的 broker = {broker} 那個名字;tc 時另帶 b = {why} 裡 {b} 那家(沒有 tc 時就是 broker,回傳形狀照舊);label_mismatch(重疊段對不上)三家共用 */
-const TR_QUOTE_WHY = { stale: "tr.quote.why.stale", lag: "tr.quote.why.stale", not_enabled: "tr.quote.why.notEnabled", no_overlap: "tr.quote.why.noOverlap",
+// gap(lib/data._feed_hole:券商留下的列中間缺一段,跨停機留下的)照 no_overlap 那句:K 線還接不上
+const TR_QUOTE_WHY = { stale: "tr.quote.why.stale", lag: "tr.quote.why.stale", not_enabled: "tr.quote.why.notEnabled", no_overlap: "tr.quote.why.noOverlap", gap: "tr.quote.why.noOverlap",
   "not_ok:QUOTE_ROLL_GUARD": "tr.quote.why.roll", "not_ok:QUOTE_CONN_LIMIT": "tr.quote.why.connLimit", price_mismatch: "tr.quote.why.notOk",
   label_mismatch: "tr.quote.why.labelMismatch", "not_ok:TC_NOT_RUNNING": "tr.quote.why.tcClosed", "not_ok:TC_LOGIN_REFUSED": "tr.quote.why.tcRefused",
   "not_ok:TC_NO_QUOTE": "tr.quote.why.tcNoPlan" };

@@ -243,7 +243,9 @@ both have a minute, and no feed bar ever enters the parquet cache — backtests 
 cloud machine reads.
 
 A feed is used only if all of these hold: its snapshot is `ok` and written within 90 s; its first bar
-is not after Blave's last; its median close is within 5 % of Blave's; **its closes match Blave's on at
+is not after Blave's last, and from there its rows have no hole of over 30 minutes a trade can print
+(`gap`: rows kept across a stop — app closed Friday evening, opened Monday — miss part of a night; a
+weekday holiday is not known here and reads as one); its median close is within 5 % of Blave's; **its closes match Blave's on at
 least 60 % of the whole bars both have** (the overlap check — judged from 10 shared bars on, every
 schema after the same resample; a whole-feed label shifted by one minute, or the wrong contract month,
 fails it as `label_mismatch`); and, for TOUCHANCE only, its last bar is at most 90 s old in a minute a

@@ -381,7 +381,7 @@ text = open(tq.snapshot_path(), encoding="utf-8").read()
 check(srv.key not in text and tq.SERVICE_KEY not in text, "A4 neither SessionKey nor ServiceKey is in the snapshot")
 check([r["Request"] for r in srv.log][:3] == ["LOGIN", "SUBQUOTE", "GETHISDATA"], "A5 order: LOGIN → SUBQUOTE → GETHISDATA")
 start0 = srv.reqs("SUBQUOTE")[0]["Param"]["StartTime"]
-check(start0 == "2026112202", "A5 the first walk reaches back KEEP_DAYS (2 days) in UTC hours", start0)
+check(start0 == "2026112202", "A5 the first walk reaches back WALK_DAYS (2 days) in UTC hours", start0)
 # next poll: the range moved from the first walk's (2 days back) to the steady one (the hour before → the hour after),
 # so SUBQUOTE is sent again with it (the polled range is always the subscribed one); the new row is
 # written at once (not on the heartbeat)
