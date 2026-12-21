@@ -49,7 +49,7 @@ const EVENTS = {
   // no_plan / plan_failed:方案制(api 切換之後)沒有含資料的方案、方案扣款失敗
   lib_blocked: { why: ["signed_out", "no_card", "no_balance", "unknown", "cloud_off", "ai_no_card", "ai_no_credit", "no_plan", "plan_failed", "agent_old"] },
   // 每日在線心跳:app 一直開著不重開的人沒有 app_open,靠它量到。事件本身就是「這台在線」;live = 本機對帳器在跑(含模擬)
-  heartbeat: { live: ["on", "off", "retry"] },   // retry(0.2.3):對帳器在跑、讀不到帳戶滿 30 分重試中(沒有在下單)
+  heartbeat: { live: ["on", "off", "retry", "halt"] },   // retry(0.2.3):對帳器在跑、讀不到帳戶滿 30 分重試中(沒有在下單);halt(0.2.5):掛著 HALT,不分誰按的
   // 引擎安裝(0.1.12;shell/enginesetup.js,主行程送):一輪真的有東西要裝的安裝跑完的結果(first / upd × done / net / other / timeout;
   // 只修 venv 連結的不送),以及選用的那組(美股資料)沒裝好(前綴是組別)。分兩個事件:同一輪會同時有 first_done 與美股失敗。
   // 0.1.39 起 Codex 引擎隨包(shell/codexpkg.js)沒裝好也記在這(codex_ 前綴;我們自己收掉的不送),成功記 feature_used codex_pkg_done
@@ -623,6 +623,12 @@ function runState(st, live) {
   if (st && (st.running === false || (rc && rc.running === false))) return "off:proc";
   return "unknown";
 }
+// heartbeat 的 live:HALT 掛著先講(以前算在 off,分不出暫停與沒在下單);maybeLive = main.js tradeMaybeLive 的真假,readFailing = TT.localLine 是 readFailing
+function heartbeatLive(st, maybeLive, readFailing) {
+  const r = st && st.report && typeof st.report === "object" ? st.report : null;
+  if (r && r.halt && r.halt.halted === true) return "halt";
+  return !maybeLive ? "off" : readFailing ? "retry" : "on";
+}
 // HALT 的 source 是自動來源:照 source、不看指令(換綁後帳戶守門自己掛的 reconciler HALT 不是用戶解綁)。
 // agent／desktop-agent = agent 自己按的急停(AGENTS.md、references/cloud-handoff.md;Wei 12-16 裁另分 halt_agent,不混進 halt_other)
 const STOP_HALT_SRC = { reconciler: "halt_recon", portfolio: "halt_ledger", execute: "halt_exec", hang_watch: "halt_hang", close_symbol: "halt_close", agent: "halt_agent", "desktop-agent": "halt_agent" };
@@ -1010,4 +1016,4 @@ function sessionOpen(file) {
 const sessionClose = (file) => sessionMark(file, true);
 
 module.exports = { createTelemetry, EVENTS, EXTRA, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
-  liveVenues, runState, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };
+  liveVenues, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

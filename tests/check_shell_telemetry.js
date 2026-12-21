@@ -385,7 +385,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     else { const api = fs.readFileSync(apiPy9, "utf8"), got = {};
       for (const m of api.matchAll(/"([a-z_]+)": \{"props": \{"([a-z_]+)": \(([^()]*)\)\}, "once": (True|False)\}/g)) got[m[1]] = { key: m[2], vals: [...m[3].matchAll(/"([^"]+)"/g)].map((v) => v[1]), once: m[4] === "True" };
       t("api desktop_telemetry.EVENTS 的九個新事件 = 外殼這份(屬性名、值、順序、once)", Object.keys(NEW).every((ev) => got[ev] && got[ev].key === NEW[ev][0] && JSON.stringify(got[ev].vals) === JSON.stringify(NEW[ev][1]) && got[ev].once === (ev === "first_reply_done")));
-      t("api 的 heartbeat = 外殼這份(live: on / off / retry、不是 once;api 先上)", !!got.heartbeat && got.heartbeat.key === "live" && JSON.stringify(got.heartbeat.vals) === '["on","off","retry"]' && got.heartbeat.once === false);
+      t("api 的 heartbeat = 外殼這份(live: on / off / retry / halt、不是 once;api 先上)", !!got.heartbeat && got.heartbeat.key === "live" && JSON.stringify(got.heartbeat.vals) === '["on","off","retry","halt"]' && got.heartbeat.once === false);
       t("api 的 auth_fail / cli_auth = 外殼這份(屬性名、值逐序、不是 once)", ["auth_fail", "cli_auth"].every((ev) => { const k = Object.keys(EVENTS[ev])[0];
         return !!got[ev] && got[ev].key === k && JSON.stringify(got[ev].vals) === JSON.stringify(EVENTS[ev][k]) && got[ev].once === false; }));
       t("api 的 device_type = 外殼這份(kind 三個值逐序、不是 once)", !!got.device_type && got.device_type.key === "kind" && JSON.stringify(got.device_type.vals) === JSON.stringify(EVENTS.device_type.kind) && got.device_type.once === false);
@@ -626,8 +626,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       const up4 = createUpdater({ autoUpdater: au4, feedUrl: "https://x/", currentVersion: "0.1.9", isTrading: () => false, onState: () => {}, setTimer: () => {}, onFail: (s) => st4.push(s) }); up4.start(); up4.check(); await tick();
       t("查 feed 失敗時 electron-updater 先 emit error 再 reject:update_failed 只記一則 check", st4.join() === "check" && up4.state().phase === "error"); }
     // ── 每日在線心跳 heartbeat:app 一直開著不重開的人沒有 app_open ──
-    t("heartbeat:一個屬性 live: on / off / retry(0.2.3 讀不到重試中)、名字 ≤16 字、每日一則不分值(DAILY + DAILY_ONE)、畫面送不了",
-      JSON.stringify(EVENTS.heartbeat) === '{"live":["on","off","retry"]}' && /const DAILY = \[[^\]]*"heartbeat"/.test(tmSrc9) && /const DAILY_ONE = \["heartbeat"\];/.test(tmSrc9) && !FROM_RENDERER.includes("heartbeat"));
+    t("heartbeat:一個屬性 live: on / off / retry(0.2.3 讀不到重試中)/ halt(0.2.5 掛著暫停)、名字 ≤16 字、每日一則不分值(DAILY + DAILY_ONE)、畫面送不了",
+      JSON.stringify(EVENTS.heartbeat) === '{"live":["on","off","retry","halt"]}' && /const DAILY = \[[^\]]*"heartbeat"/.test(tmSrc9) && /const DAILY_ONE = \["heartbeat"\];/.test(tmSrc9) && !FROM_RENDERER.includes("heartbeat"));
     { let clock = Date.UTC(2026, 8, 29, 23, 59, 0), live = "off", boom = false, reads = 0;
       const dirH = fs.mkdtempSync(path.join(TMP_ROOT, "d-")), h = mk(dirH, { now: () => clock, heartbeatMs: 5, heartbeat: () => { reads++; if (boom) throw new Error("status boom"); return { live, secret: "SECRET" }; } });
       h.tm.start(); h.tm.start(); await new Promise((r) => setTimeout(r, 40));
@@ -644,8 +644,14 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       t("關掉追蹤:心跳也不送,也不讀下單狀態", beats().length === 2 && reads === readsOff);
       const plain = mk(fs.mkdtempSync(path.join(TMP_ROOT, "d-")), { heartbeatMs: 5 }); plain.tm.start(); await new Promise((r) => setTimeout(r, 30));
       t("沒給 heartbeat 選項:不排心跳", !plain.sent.some((b) => b.event === "heartbeat")); }
-    t("main.js:tm() 帶 heartbeat,live 用 tradeMaybeLive(同 updater 的 isTrading);在下單判準成立、但這台電腦讀不到帳戶滿 30 分(TT.localLine readFailing)時是 retry",
-      /heartbeat: \(\) => \{ const st = _tradeHost \? _tradeHost\.status\(\) : null, l = st \? TT\.localLine\(st, lastVenue\) : null; return \{ live: !tradeMaybeLive\(\) \? "off" : l && l\.state === "readFailing" \? "retry" : "on" \}; \},/.test(main9));
+    t("main.js:tm() 帶 heartbeat,live 交 heartbeatLive(同一份狀態、tradeMaybeLive 同 updater 的 isTrading、TT.localLine readFailing)",
+      /heartbeat: \(\) => \{ const st = _tradeHost \? _tradeHost\.status\(\) : null, l = st \? TT\.localLine\(st, lastVenue\) : null; return \{ live: require\("\.\/telemetry"\)\.heartbeatLive\(st, tradeMaybeLive\(\), !!l && l\.state === "readFailing"\) \}; \},/.test(main9));
+    { const HL = require("../shell/telemetry.js").heartbeatLive, halted = (by) => ({ running: true, report: { halt: { halted: true, source: by } } });
+      t("heartbeatLive:HALT 掛著 = halt(自動、自己按的都算;下單判準、讀不到都不看)",
+        HL(halted("reconciler"), null, false) === "halt" && HL(halted("web"), null, true) === "halt" && HL({ running: false, report: { halt: { halted: true } } }, { venue: "x" }, true) === "halt");
+      t("heartbeatLive:沒 HALT 照舊 off / retry / on;halted 不是 true(字串、缺)不算", HL(null, null, false) === "off" && HL({ report: { halt: { halted: false } } }, null, true) === "off"
+        && HL({ report: { halt: { halted: "true" } } }, { venue: "x" }, true) === "retry" && HL({ report: {} }, { venue: "x" }, false) === "on" && HL({ report: null }, { venue: "x" }, false) === "on");
+      t("heartbeatLive 回的值都在 EVENTS.heartbeat.live 裡", [HL(halted("x"), null, false), HL(null, null, false), HL(null, 1, true), HL(null, 1, false)].every((v) => EVENTS.heartbeat.live.includes(v))); }
     // ── 0.1.28 device_type:筆電／桌機,主行程送、每日一列;跨日不重開的人在心跳那一輪用記憶體裡的值補 ──
     t("device_type:一個屬性 kind: laptop / desktop / unknown、名字 ≤16 字、DAILY、畫面送不了",
       JSON.stringify(EVENTS.device_type) === '{"kind":["laptop","desktop","unknown"]}' && /const DAILY = \[[^\]]*"device_type"/.test(tmSrc9) && !/const DAILY_ONE = \[[^\]]*"device_type"/.test(tmSrc9) && !FROM_RENDERER.includes("device_type"));
