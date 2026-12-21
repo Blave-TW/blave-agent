@@ -162,12 +162,14 @@ TRAITS = {
     # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), filled only when the
     # real-account runs (§15) pass; empty = locked: no surface, every bind refused (a valid pair gets
     # MODE_UNSUPPORTED from lib/account_hyperliquid.bind_check after its /info questions), no read, nothing signed. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
-    # (kPEPE = 1000PEPEUSDT; kNEIRO has no Binance match): the Binance name gate stays on.
+    # (kPEPE = 1000PEPEUSDT; kNEIRO has no Binance match): the Binance name gate stays on. instrument_class "stock" only
+    # so lib.venue_wiring.instrument_gate runs that name gate at all: lib/order_hyperliquid's rules say equity False
+    # (main dex = crypto only), so no class is compared but a coin where Binance has a stock is refused.
     "hyperliquid": {
         "verified_modes": (),
         "reference": "references/exchange-connect.md",
         "label": "Hyperliquid",
-        "instrument_class": None,
+        "instrument_class": "stock",
         "binance_name_gate": True,
     },
     # instCategory 1 crypto / 3 stocks / 4 commodities (measured 2026-11-14); PEPE-USDT-SWAP

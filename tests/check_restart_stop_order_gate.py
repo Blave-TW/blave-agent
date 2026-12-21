@@ -51,6 +51,8 @@ CHOKE = {
     # sinopac: futures only — request files for lib/sinopac_worker.py, checked again there (below)
     "paper": "_gate", "capital": "_send", "sinopac": "_submit_futures",
     "president": "_send", "stockcoin": "_request", "bitget": "_request", "bitunix": "_request",
+    # hyperliquid: every signed action (order, cancel, noop) passes _account_gates first
+    "hyperliquid": "_account_gates",
 }
 HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix"}
 # non-GET _send calls outside _request, each with the reason it is not an order

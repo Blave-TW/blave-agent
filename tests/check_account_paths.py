@@ -47,6 +47,7 @@ CLASSES = [
               r"|state/order_unconfirmed\.(json|lock)|state/execution/(inflight|round|kick|hold|hang_kill\.json"
               r"|hang_kills\.json|wake\.json|reject_backoff\.json)|manager/twap/|state/ledger_account_short\.json"
               r"|state/venue_reset_todo\.json|state/last_flatten\.json|state/flatten\.(lock|log)|state/bitunix_tpsl"
+              r"|state/hyperliquid_sent\.(json|lock)"
               r"|state/stockcoin_(rejected|stops|stop_successors\.json)|state/bitget_account_mode\.json"
               r"|state/heartbeat/reconciler(\.gated|_progress)?|state/reconciler\.pid|manager/spot_scope\.json"
               r"|state/downtime_pause\.json|state/signals_frozen\.json|state/unbound_account_state\.json"

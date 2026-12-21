@@ -1782,9 +1782,12 @@ def _paper_contract_order(env, symbol, signed_diff, asset_spec, reduce_only):
 
 def query_parked_order(entry):
     """A parked order's outcome (lib/unconfirmed): (executed_qty, avg_price) once known,
-    None while unknown — including any query failure. Read-only. The venue lib's
-    resolve_unknown_order when it has one (Binance: by order id or client id, with a
-    userTrades cross-check), else get_order + its TERMINAL_STATUSES."""
+    None while unknown — including any query failure. Read-only, with one exception:
+    lib/order_hyperliquid's resolve_unknown_order signs a noop under the parked order's nonce
+    (intent cancel, no position or money moves; it passes that lib's gates and hl_sign's checks)
+    and trips the account's HALT itself when the key is refused, since this swallows errors.
+    The venue lib's resolve_unknown_order when it has one (Binance: by order id or client id,
+    with a userTrades cross-check), else get_order + its TERMINAL_STATUSES."""
     from lib.unconfirmed import outcome
     venue, sym, oid = entry.get("venue"), entry.get("venue_symbol"), entry.get("order_id")
     try:

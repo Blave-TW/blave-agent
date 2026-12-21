@@ -1,0 +1,718 @@
+"""lib/order_hyperliquid.py against a fake Hyperliquid — no network, no key.
+
+The fake answers /info and /exchange the way testnet answered T-pre (spec hyperliquid-trading v13 §4.1, §4.5 and
+the results file of 2026-12-19): outer "err" strings verbatim, per-order statuses, a server that remembers every
+(signer, nonce) it received — refused ones included — and block time. hl_sign.sign_action is replaced by a stub
+that records what it was asked to sign; signer_address reads the env's vault marker as it does in production.
+Time is a fake monotonic clock; the wall clock is moved separately to show nothing reads it.
+
+Asserts (spec §16 D): a lost answer is judged by a noop under the same nonce — accepted → one resend under a new
+nonce and cloid; "duplicate" EXACTLY → looked up by cloid once, found → reported, not found → parked; never a fill
+on "duplicate" alone, never a resend on "not found"; expired and builder refusals resent under a new nonce once;
+HALT's netted restore passes entry_blocked once and still goes out after a resend; a HALT that appears before a
+resend stops an entry; the sent file is written before the POST (unwritable → nothing sent); resolve_unknown_order
+steps a–d: the two status families, fills around the send time, the second noop only after expires_after + 10 s,
+once per 30 s, never again after accepted / used / low, no release in the round a noop went out, release only past
+expires_after + 300 s of Hyperliquid time (a wall clock jump does not release), never with no row or another signer
+(a renewed API wallet), HlKeyRefused trips the account's HALT; cloid ⇄ rc id; open orders keep each oid (two
+orders under one cloid are two rows); nonce lock per signer, machine-wide, the sent file per account; static scans
+(action types, no key reads). Then MUTANTS: each mutation of a load-bearing line must turn at least one check red.
+
+Run: cd blave-agent && .venv/bin/python tests/check_order_hyperliquid.py
+"""
+import importlib
+import json
+import os
+import re
+import sys
+import tempfile
+import types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(tempfile.mkdtemp(prefix="hl-order-"))  # guard's state/ lands here
+os.environ["BLAVE_AGENT_HOME"] = os.environ["BLAVECLAW_HOME"] = os.getcwd()
+os.environ.pop("BLAVE_ACCOUNT", None)
+
+from lib import guard, hl_sign  # noqa: E402
+from lib import account_hyperliquid as acct  # noqa: E402
+
+SRC = os.path.join(ROOT, "lib", "order_hyperliquid.py")
+MAIN = "0x00000000000000000000000000000000000000Aa"     # mixed case on purpose (spec §5.2 建議 5)
+AGENT = "0x1111111111111111111111111111111111111111"
+AGENT2 = "0x2222222222222222222222222222222222222222"
+ENV = {"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + AGENT}
+fails = 0
+QUIET = False
+
+
+def check(cond, msg, detail=None):
+    global fails
+    if not QUIET:
+        print(("ok   " if cond else "FAIL ") + msg + ("" if cond or detail is None else f"  {detail}"))
+    fails += 0 if cond else 1
+    return bool(cond)
+
+
+class Clock:
+    mono = 1000.0
+    wall = 1_800_000_000.0
+    hl_offset_ms = 1_798_000_000_000  # block time = this + mono * 1000
+
+
+CLOCK = Clock()
+
+
+def hl_block_ms():
+    return int(CLOCK.hl_offset_ms + CLOCK.mono * 1000)
+
+
+def advance(s):
+    CLOCK.mono += s
+    CLOCK.wall += s
+
+
+class Runaway(BaseException):
+    """A mutant looping on the venue: escapes the lib's own except Exception."""
+
+
+class Fake:
+    def __init__(self):
+        self.seen = set()          # (signer, nonce) the API server has received
+        self.calls = []            # (path, payload)
+        self.script = []           # per /exchange call: None (normal) or a behaviour name
+        self.orders = {}           # oid → {"order":…, "status":…}
+        self.by_cloid = {}         # cloid → newest oid
+        self.fills = []
+        self.next_oid = 100
+        self.status_override = {}  # cloid → orderStatus reply
+        self.max_builder_fee = 0
+        self.positions = []
+        self.mode = "disabled"
+
+    def post(self, path, payload, timeout=None):
+        if len(self.calls) > 400:
+            raise Runaway("over 400 venue calls in one scenario")
+        self.calls.append((path, json.loads(json.dumps(payload))))
+        if path == "/info":
+            return self.info(payload)
+        return self.exchange(payload)
+
+    def exchange(self, body):
+        how = self.script.pop(0) if self.script else None
+        signer = SIGNED[-1][2] if SIGNED else AGENT
+        key = (signer, body["nonce"])
+        if how == "lose_before":
+            raise TimeoutError("connect timed out")
+        if key in self.seen:
+            return {"status": "err", "response": f"Invalid nonce: duplicate nonce {body['nonce']}"}
+        self.seen.add(key)
+        if how == "expired":
+            return {"status": "err", "response": "Action already expired"}
+        if how == "dup_other":
+            return {"status": "err", "response": f"Invalid nonce: duplicate nonce {body['nonce'] + 7}"}
+        a = body["action"]
+        if a["type"] == "noop":
+            return {"status": "ok", "response": {"type": "default"}}
+        if a["type"] in ("cancel", "cancelByCloid"):
+            out = []
+            for c in a["cancels"]:
+                oid = c.get("o") if "o" in c else self.by_cloid.get(c["cloid"])
+                o = self.orders.get(oid)
+                if o and o["status"] == "open":
+                    o["status"] = "canceled"
+                    out.append("success")
+                else:
+                    out.append({"error": "Order was never placed, already canceled, or filled. asset=0"})
+            return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": out}}}
+        if how == "builder_err" or (a.get("builder") and self.max_builder_fee < a["builder"]["f"]):
+            reply = {"status": "ok", "response": {"type": "order", "data": {"statuses": [
+                {"error": "Builder fee has not been approved."}]}}}
+        else:
+            reply = {"status": "ok", "response": {"type": "order", "data": {"statuses": [
+                self.place(w, rest=how == "rest") for w in a["orders"]]}}}
+        if how == "lose_after_land":
+            raise TimeoutError("read timed out")
+        return reply
+
+    def place(self, w, rest=False):
+        oid = self.next_oid
+        self.next_oid += 1
+        tif = w["t"].get("limit", {}).get("tif")
+        filled = not rest and tif != "Alo"
+        o = {"coin": "BTC" if w["a"] == 0 else "ETH", "oid": oid, "cloid": w.get("c"), "origSz": w["s"],
+             "sz": "0" if filled else w["s"], "limitPx": w["p"], "reduceOnly": w["r"], "timestamp": hl_block_ms(),
+             "side": "B" if w["b"] else "A", "orderType": "Limit", "isTrigger": False}
+        self.orders[oid] = {"order": o, "status": "filled" if filled else "open"}
+        if w.get("c"):
+            self.by_cloid[w["c"]] = oid
+        if filled:
+            px = "50000.0"
+            self.fills.append({"coin": o["coin"], "px": px, "sz": w["s"], "oid": oid, "cloid": w.get("c"),
+                               "time": hl_block_ms(), "fee": "0.5"})
+            return {"filled": {"totalSz": w["s"], "avgPx": px, "oid": oid, "cloid": w.get("c")}}
+        return {"resting": {"oid": oid, "cloid": w.get("c")}}
+
+    def info(self, q):
+        t = q["type"]
+        if t == "meta":
+            return {"universe": [{"name": "BTC", "szDecimals": 5}, {"name": "ETH", "szDecimals": 4},
+                                 {"name": "OLD", "szDecimals": 1, "isDelisted": True}]}
+        if t == "l2Book":
+            return {"coin": q["coin"], "time": hl_block_ms() - 800,
+                    "levels": [[{"px": "49990", "sz": "1", "n": 1}], [{"px": "50010", "sz": "1", "n": 1}]]}
+        if t == "metaAndAssetCtxs":
+            return [{}, [{"markPx": "50000"}, {"markPx": "2500"}]]
+        if t == "userAbstraction":
+            return self.mode
+        if t == "clearinghouseState":
+            return {"marginSummary": {"accountValue": "100"}, "assetPositions": self.positions}
+        if t == "maxBuilderFee":
+            return self.max_builder_fee
+        if t == "orderStatus":
+            ref = q["oid"]
+            if isinstance(ref, str) and ref in self.status_override:
+                return self.status_override[ref]
+            oid = self.by_cloid.get(ref) if isinstance(ref, str) else ref
+            o = self.orders.get(oid)
+            if not o:
+                return {"status": "unknownOid"}
+            return {"status": "order", "order": {"order": o["order"], "status": o["status"]}}
+        if t == "userFillsByTime":
+            return [f for f in self.fills if f["time"] >= q["startTime"] and f["time"] <= q.get("endTime", 1 << 62)]
+        if t == "frontendOpenOrders":
+            return [o["order"] for o in self.orders.values() if o["status"] == "open"]
+        raise AssertionError(f"unmocked info {t}")
+
+
+SIGNED = []  # (action, nonce, signer)
+REFUSE_SIGN = []
+
+
+def fake_sign(env, action, nonce, expires_after, is_mainnet):
+    assert is_mainnet in (True, False)
+    if REFUSE_SIGN:
+        raise REFUSE_SIGN[0]
+    SIGNED.append((json.loads(json.dumps(action)), nonce, hl_sign.signer_address(env)))
+    return {"r": "0x" + "1" * 64, "s": "0x" + "2" * 64, "v": 27}
+
+
+hl_sign.sign_action = fake_sign
+acct.VERIFIED_MODES = frozenset({"standard"})
+ACCOUNT_CALLS = []
+_real_check_account = guard.check_account
+
+
+def spy_check_account(venue, env, intent, fields=None):
+    ACCOUNT_CALLS.append((venue, dict(env), intent))
+    return _real_check_account(venue, env, intent, fields)
+
+
+guard.check_account = spy_check_account
+FAKE = Fake()
+acct._info = lambda payload: FAKE.info(payload)
+fake_time = types.SimpleNamespace(monotonic=lambda: CLOCK.mono, time=lambda: CLOCK.wall,
+                                  sleep=lambda s: advance(s), gmtime=lambda *a: __import__("time").gmtime(CLOCK.wall),
+                                  strftime=__import__("time").strftime)
+
+
+def load(src=None):
+    """A fresh lib.order_hyperliquid (from `src` when given: a mutant), wired to the fake."""
+    sys.modules.pop("lib.order_hyperliquid", None)
+    if src is None:
+        m = importlib.import_module("lib.order_hyperliquid")
+    else:
+        m = types.ModuleType("lib.order_hyperliquid")
+        m.__file__ = SRC
+        sys.modules["lib.order_hyperliquid"] = m
+        exec(compile(src, SRC, "exec"), m.__dict__)
+    m._post = lambda path, payload, timeout=None: FAKE.post(path, payload, timeout)
+    m.time = fake_time
+    return m
+
+
+def reset(m):
+    global FAKE
+    FAKE = Fake()
+    SIGNED.clear()
+    REFUSE_SIGN.clear()
+    ACCOUNT_CALLS.clear()
+    m._anchor = None
+    m._builder_cache.clear()
+    m._builder_refusals.clear()
+    m.BUILDER_ADDRESS = {True: None, False: None}
+    m._post = lambda path, payload, timeout=None: FAKE.post(path, payload, timeout)
+    for path in (m.SENT_PATH, guard.HALT_PATH):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+    guard._halt_flag = False
+    import shutil
+    shutil.rmtree("state/audit.jsonl", ignore_errors=True)
+
+
+def audit_events():
+    try:
+        with open(guard.AUDIT_PATH) as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def clear_audit():
+    try:
+        os.remove(guard.AUDIT_PATH)
+    except FileNotFoundError:
+        pass
+
+
+def orders_sent():
+    return [(p, b) for p, b in FAKE.calls if p == "/exchange" and b["action"]["type"] == "order"]
+
+
+def noops_sent():
+    return [(p, b) for p, b in FAKE.calls if p == "/exchange" and b["action"]["type"] == "noop"]
+
+
+def park(m, cid, exp_offset=0):
+    """A sent-file row as a lost order leaves it, and the order itself unknown to the fake."""
+    now = hl_block_ms()
+    row = {"nonce": now - 5, "expires_after": now + 60_000 + exp_offset, "asset": 0, "coin": "BTC",
+           "signer": AGENT, "sent_hl": now - 1000}
+    m._sent_update(lambda d: d.__setitem__(m.cloid_of(cid), row))
+    return row
+
+
+# ── scenarios: each returns nothing, only check()s ────────────────────────────────────────────────────────────
+
+def s_market_fill(m):
+    reset(m)
+    r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    check(r and r["executed_qty"] == 0.001 and r["avg_price"] == 50000.0 and r["commission"] == 0.5
+          and r["builder_fee"] == 0.0, "market order: the venue's fill, fee from userFills, builder_fee 0.0", r)
+    a = orders_sent()[0][1]["action"]
+    check(a["orders"][0]["t"] == {"limit": {"tif": "Ioc"}} and a["orders"][0]["b"] is True
+          and "builder" not in a, "market = IOC buy, no builder without an address", a)
+    check(float(a["orders"][0]["p"]) >= 50000 * 1.05 - 1, "IOC priced at the mid + 5%", a["orders"][0]["p"])
+    check(m._sent_load() == {}, "sent row dropped after a definite answer", m._sent_load())
+    check(os.path.exists(m.nonce_lock_path(AGENT)) and m.nonce_lock_path(AGENT).endswith(
+        f"hyperliquid_nonce.{AGENT}.lock"), "nonce lock file is the full lowercase signer address")
+    check(ACCOUNT_CALLS and ACCOUNT_CALLS[0][1]["HYPERLIQUID_API_KEY"] == MAIN and ACCOUNT_CALLS[0][0] == "hyperliquid",
+          "the account gate gets the env as written (mixed-case address unchanged)", ACCOUNT_CALLS[:1])
+    check(m.place_market_order(ENV, "BTCUSDT", "long", 0.0001) is False and len(orders_sent()) == 1,
+          "below $10 → False, nothing sent")
+
+
+def s_sent_before_post(m):
+    reset(m)
+    seen_row = []
+    real = FAKE.post
+
+    def spy(path, payload, timeout=None):
+        if path == "/exchange" and payload["action"]["type"] == "order":
+            seen_row.append(dict(m._sent_load()))
+        return real(path, payload, timeout)
+    m._post = spy
+    m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    row = next(iter(seen_row[0].values()), {}) if seen_row and seen_row[0] else {}
+    check(row.get("signer") == AGENT and row.get("nonce") == SIGNED[0][1] and row.get("expires_after", 0) > row.get("nonce", 0),
+          "sent row (nonce, expires_after, signer) is written before the order POST", row)
+    reset(m)
+    m._post = real
+    m.SENT_PATH, keep = os.path.join("nodir", "x", "\0bad"), m.SENT_PATH
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "unwritable sent file refuses")
+    except m.HyperliquidOrderError as e:
+        check(e.retry and not orders_sent(), "unwritable sent file → retryable error, nothing sent", str(e))
+    finally:
+        m.SENT_PATH = keep
+
+
+def s_lost_noop_accepted(m):
+    reset(m)
+    clear_audit()
+    FAKE.script = ["lose_before"]
+    r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001, client_order_id="rc261221000000000001")
+    sent = orders_sent()
+    check(r and r["executed_qty"] == 0.001 and len(sent) == 2, "lost before landing → noop accepted → one resend", r)
+    n1, n2 = sent[0][1]["nonce"], sent[1][1]["nonce"]
+    c1, c2 = sent[0][1]["action"]["orders"][0]["c"], sent[1][1]["action"]["orders"][0]["c"]
+    check(n1 != n2 and c1 != c2, "the resend has a new nonce and a new cloid", (n1, n2, c1, c2))
+    check(noops_sent() and noops_sent()[0][1]["nonce"] == n1, "the noop reuses the lost order's nonce")
+    check(any(e.get("event") == "hl_resend" and e.get("reason") == "noop_accepted" for e in audit_events()),
+          "audit hl_resend noop_accepted")
+
+
+def s_lost_landed_found(m):
+    reset(m)
+    FAKE.script = ["lose_after_land"]
+    r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    check(r and r["executed_qty"] == 0.001 and len(orders_sent()) == 1,
+          "landed, answer lost → noop duplicate → found by cloid → reported, not resent", r)
+
+
+def s_lost_duplicate_not_found(m):
+    for how, why in (("expired_lost", "expired"), ("builder_lost", "builder refused")):
+        reset(m)
+
+        def lost_refused(body, how=how):
+            FAKE.seen.add((AGENT, body["nonce"]))   # the server received it and refused it; the answer is lost
+            raise TimeoutError("read timed out")
+        real = FAKE.exchange
+        FAKE.exchange = lambda body, f=lost_refused, r=real: f(body) if body["action"]["type"] == "order" else r(body)
+        try:
+            m.place_market_order(ENV, "BTCUSDT", "long", 0.001, client_order_id="rc261221000000000002")
+            check(False, f"original {why}, answer lost: must park")
+        except m.OrderNotConfirmed as e:
+            check(e.client_order_id == "rc261221000000000002" and e.venue == "hyperliquid" and len(orders_sent()) == 1,
+                  f"original {why}, answer lost → duplicate + unknownOid → parked, never resent", str(e)[:80])
+
+
+def s_duplicate_other_nonce(m):
+    reset(m)
+    FAKE.script = ["lose_before", "dup_other"]
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "duplicate of another nonce must park")
+    except m.OrderNotConfirmed:
+        check(len(orders_sent()) == 1 and not [c for c in FAKE.calls if c[1].get("type") == "orderStatus"],
+              "\"duplicate\" naming another nonce is unclear → parked, no lookup, no resend")
+
+
+def s_expired(m):
+    reset(m)
+    FAKE.script = ["expired"]
+    r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    sent = orders_sent()
+    check(r and len(sent) == 2 and sent[0][1]["nonce"] != sent[1][1]["nonce"],
+          "expired → anchor re-read, resent once under a new nonce", [b["nonce"] for _, b in sent])
+    reset(m)
+    FAKE.script = ["expired", "expired"]
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "expired twice must fail loud")
+    except m.HyperliquidOrderError as e:
+        check("送單時間跟 Hyperliquid 對不上" in str(e) and len(orders_sent()) == 2, "expired twice → FAIL LOUD", str(e))
+
+
+def s_builder(m):
+    reset(m)
+    clear_audit()
+    m.BUILDER_ADDRESS = {True: "0x" + "B" * 40, False: "0x" + "B" * 40}
+    FAKE.max_builder_fee = 20
+    FAKE.script = ["builder_err"]
+    r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    sent = orders_sent()
+    check(r and len(sent) == 2 and "builder" in sent[0][1]["action"] and "builder" not in sent[1][1]["action"]
+          and sent[0][1]["nonce"] != sent[1][1]["nonce"],
+          "builder refused in statuses → whole action resent once without builder, new nonce")
+    check(sent[0][1]["action"]["builder"] == {"b": "0x" + "b" * 40, "f": 20}, "builder carried lowercase, f=20")
+    check(any(e.get("event") == "hl_builder_dropped" for e in audit_events()), "audit hl_builder_dropped")
+    reset(m)
+    m.BUILDER_ADDRESS = {True: "0x" + "B" * 40, False: "0x" + "B" * 40}
+    FAKE.max_builder_fee = 10
+    m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    check("builder" not in orders_sent()[0][1]["action"], "approval below f → no builder")
+    check(m._builder_for(ENV, True, False) is None, "an action with a trigger order never carries a builder")
+    trig = {"type": "order", "orders": [{"a": 0, "b": False, "p": "1", "s": "1", "r": True,
+                                         "t": {"trigger": {"isMarket": True, "triggerPx": "1", "tpsl": "sl"}}}]}
+    check(m._intent(trig) == "protective", "a lone trigger order's intent is protective, not reduce")
+
+
+def s_halt_restore(m):
+    reset(m)
+    clear_audit()
+    guard.trip_halt("test", "user")
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "entry under HALT refused")
+    except guard.Halted:
+        check(not orders_sent(), "entry under HALT refused, nothing sent")
+    calls = []
+    real = guard.entry_blocked
+
+    def counting():
+        calls.append(1)
+        return real()
+    guard.entry_blocked = counting
+    try:
+        FAKE.script = ["lose_before"]
+        with guard.netted_restore("BTCUSDT", "long", 0.001, "test"):
+            with guard.halt_close_pass("BTCUSDT", "test"):
+                r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(r and len(orders_sent()) == 2 and len(calls) == 1,
+              "HALT netted restore: noop-accepted resend still goes out, entry_blocked asked once", (len(calls), r))
+        FAKE.script = ["builder_err"]
+        m.BUILDER_ADDRESS = {True: "0x" + "B" * 40, False: "0x" + "B" * 40}
+        FAKE.max_builder_fee = 20
+        calls.clear()
+        with guard.netted_restore("BTCUSDT", "long", 0.001, "test"):
+            with guard.halt_close_pass("BTCUSDT", "test"):
+                r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(r and len(calls) == 1, "HALT netted restore: builder resend, entry_blocked asked once", len(calls))
+    finally:
+        guard.entry_blocked = real
+    reset(m)
+    FAKE.script = ["lose_before"]
+    real_noop = m._noop
+
+    def noop_then_halt(env, nonce, coin):
+        res = real_noop(env, nonce, coin)
+        guard.trip_halt("user paused", "user")
+        return res
+    m._noop = noop_then_halt
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "a HALT before the resend stops an entry")
+    except guard.Halted:
+        check(len(orders_sent()) == 1 and any(e.get("event") == "hl_resend_halted" for e in audit_events()),
+              "HALT raised before the resend → entry not resent, hl_resend_halted")
+    finally:
+        m._noop = real_noop
+
+
+def s_restart_stop(m):
+    reset(m)
+    os.makedirs("state", exist_ok=True)
+    with open(guard.RESTART_STOP_PATH, "w") as fh:
+        json.dump({"reason": "machine_restart"}, fh)
+    try:
+        for direction, reduce_only in (("long", False), ("long", True)):
+            FAKE.positions = [{"position": {"coin": "BTC", "szi": "0.002"}}]
+            try:
+                m.place_market_order(ENV, "BTCUSDT", direction, 0.001, reduce_only=reduce_only)
+                check(False, f"restart record: {'reduce' if reduce_only else 'entry'} refused")
+            except guard.Halted:
+                check(not orders_sent(), f"restart record: {'reduce' if reduce_only else 'entry'} refused, nothing sent")
+        check(m._noop(ENV, 1, "BTC") in ("accepted", "used"), "restart record: a noop (intent cancel) still goes out")
+    finally:
+        os.remove(guard.RESTART_STOP_PATH)
+
+
+def s_unverified(m):
+    reset(m)
+    FAKE.mode = "unifiedAccount"
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "an unverified mode signs nothing")
+    except Exception:
+        check(not SIGNED and not orders_sent(), "unverified account mode → nothing signed or sent")
+
+
+def s_resolve_a_b(m):
+    reset(m)
+    oid = 900
+    for raw, executed, want in (("iocCancelRejected", "0", (0, 0)), ("minTradeNtlRejected", "0", (0, 0)),
+                                ("marginCanceled", "0.0004", (0.0004, 50000.0)), ("canceled", "0", (0, 0)),
+                                ("weirdNewStatus", "0", None), ("open", "0", None)):
+        reset(m)
+        FAKE.orders[oid] = {"order": {"coin": "BTC", "oid": oid, "cloid": None, "origSz": "0.001",
+                                      "sz": str(round(0.001 - float(executed), 8)), "timestamp": hl_block_ms()},
+                            "status": raw}
+        if float(executed):
+            FAKE.fills.append({"oid": oid, "sz": executed, "px": "50000.0", "time": hl_block_ms(), "fee": "0.1"})
+        got = m.resolve_unknown_order(ENV, "BTCUSDT", order_id=str(oid))
+        check(got == want, f"resolve a: {raw} → {want}", got)
+    reset(m)
+    cid = "rc261221000000000003"
+    row = park(m, cid)
+    FAKE.fills.append({"oid": 77, "cloid": m.cloid_of(cid), "sz": "0.001", "px": "50100", "time": row["sent_hl"] + 2000})
+    got = m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid, parked_at=CLOCK.wall - 10 ** 6)
+    check(got == (0.001, 50100.0) and m._sent_load() == {},
+          "resolve b: unknownOid → fills by cloid around the SEND time (not parked_at)", got)
+
+
+def s_resolve_c_d(m):
+    reset(m)
+    clear_audit()
+    cid = "rc261221000000000004"
+    park(m, cid)
+    FAKE.seen.add((AGENT, m._sent_load()[m.cloid_of(cid)]["nonce"]))  # the first noop reached the server
+    advance(30)
+    check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid) is None and not noops_sent(),
+          "resolve c: no second noop before expires_after + 10 s")
+    advance(41)
+    got = m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid)
+    check(got is None and len(noops_sent()) == 1, "resolve c: second noop after expires_after + 10 s", got)
+    check(m._sent_load()[m.cloid_of(cid)].get("noop2_result") == "used", "second noop's \"used\" recorded")
+    check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid) is None and len(noops_sent()) == 1,
+          "same round again: no second noop, no release")
+    CLOCK.wall += 10 ** 7  # the wall clock jumps far ahead: parked_at looks ancient
+    advance(100)
+    got = m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid, parked_at=CLOCK.wall - 10 ** 7)
+    check(got is None and len(noops_sent()) == 1, "after \"used\": no more noops; wall clock jump does not release "
+          "before expires_after + 300 s of Hyperliquid time", got)
+    advance(200)
+    got = m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid)
+    check(got == (0, 0) and m._sent_load() == {}, "resolve d: past expires_after + 300 s, a/b still empty → (0, 0)", got)
+    check(any(e.get("event") == "hl_park_released_expired" for e in audit_events()), "audit hl_park_released_expired")
+    # the first noop never reached the server: the second one is accepted → (0, 0) at once
+    reset(m)
+    cid = "rc261221000000000005"
+    park(m, cid)
+    advance(71)
+    check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid) == (0, 0),
+          "resolve c: second noop accepted → (0, 0)")
+    # second noop answered "used" in this very round and the time is already past + 300 s: still not this round
+    reset(m)
+    cid = "rc261221000000000006"
+    park(m, cid)
+    FAKE.seen.add((AGENT, m._sent_load()[m.cloid_of(cid)]["nonce"]))
+    advance(400)
+    check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid) is None and len(noops_sent()) == 1,
+          "the round a second noop goes out (\"used\") never releases")
+    advance(31)
+    check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid) == (0, 0), "a later round releases")
+
+
+def s_resolve_never(m):
+    reset(m)
+    cid = "rc261221000000000007"
+    park(m, cid)
+    env2 = {**ENV, "HYPERLIQUID_SECRET_KEY": "vault:" + AGENT2}
+    advance(1000)
+    check(m.resolve_unknown_order(env2, "BTCUSDT", client_order_id=cid) is None and not noops_sent(),
+          "renewed API wallet (another signer): no noop, never released")
+    reset(m)
+    advance(1000)
+    check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id="rc261221000000000008", parked_at=CLOCK.wall - 9999)
+          is None and not noops_sent(), "no sent row: no noop, never released")
+    reset(m)
+    cid = "rc261221000000000009"
+    park(m, cid)
+    advance(71)
+    REFUSE_SIGN.append(hl_sign.HlKeyRefused(hl_sign.AGENT_GONE_MSG, hl_sign.AGENT_GONE_TAG))
+    got = m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid)
+    info = guard.halt_info() if guard.halted() else {}
+    check(got is None and guard.halted() and str(info.get("reason", "")).rstrip().endswith(hl_sign.AGENT_GONE_TAG)
+          and info.get("source") == "portfolio",
+          "second noop HlKeyRefused → the account's HALT (tag at the end), not swallowed", info)
+
+
+def s_cloid(m):
+    check(m.client_id_of(m.cloid_of("rc261221093000123456")) == "rc261221093000123456", "rc → cloid → rc")
+    top = "rc" + "9" * 18
+    check(m.client_id_of(m.cloid_of(top)) == top and len(m.cloid_of(top)) == 34, "10^18 − 1 round trips")
+    check(m.client_id_of(m.cloid_of("rc000000000000000007")) == "rc000000000000000007", "leading zeros kept (%018d)")
+    user = m.cloid_of("my-own-id")
+    check(not guard.OWN_CID_RE.search(m.client_id_of(user)) and len(user) == 34, "a user id is never read back as rc")
+    check(m.client_id_of("0x" + "ab" * 16) == "0x" + "ab" * 16, "a foreign cloid reads back as is")
+
+
+def s_open_orders_by_oid(m):
+    reset(m)
+    cid = "rc261221000000000010"
+    for _ in range(2):  # the same cloid twice: Hyperliquid takes both
+        m.place_limit_order(ENV, "BTCUSDT", "long", 0.001, 40000, client_order_id=cid, post_only=True)
+    rows = m.get_open_orders(ENV)
+    check(len(rows) == 2 and len({r["order_id"] for r in rows}) == 2 and all(r["client_order_id"] == cid for r in rows),
+          "two orders under one cloid are two open rows, each its own oid", rows)
+    for r in rows:
+        m.cancel_order(ENV, r["symbol"], order_id=r["order_id"])
+    cancels = [b["action"] for p, b in FAKE.calls if p == "/exchange" and b["action"]["type"] in ("cancel", "cancelByCloid")]
+    check(all(a["type"] == "cancel" for a in cancels) and not m.get_open_orders(ENV),
+          "cancel by oid takes both (never cancelByCloid with an oid in hand)")
+    got = m.cancel_order(ENV, "BTCUSDT", order_id="12345")
+    check(got["status"] == "order_not_found", "\"never placed, already canceled, or filled\" = order_not_found", got)
+
+
+def s_nonce_paths(m):
+    reset(m)
+    os.environ["BLAVE_ACCOUNT"] = "hyperliquid__a2"
+    try:
+        m2 = load()
+        check(m2.nonce_lock_path(AGENT) == m.nonce_lock_path(AGENT), "nonce lock is machine-wide (not per account)")
+        check(m2.SENT_PATH != m.SENT_PATH and "hyperliquid__a2" in m2.SENT_PATH, "the sent file is per account",
+              (m.SENT_PATH, m2.SENT_PATH))
+    finally:
+        os.environ.pop("BLAVE_ACCOUNT", None)
+        load()
+    reset(m)
+    n = [m._next_nonce(AGENT, "BTC") for _ in range(5)]
+    check(n == sorted(set(n)), "nonces strictly increase for one signer", n)
+
+
+SCENARIOS = [s_market_fill, s_sent_before_post, s_lost_noop_accepted, s_lost_landed_found, s_lost_duplicate_not_found,
+             s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
+             s_resolve_c_d, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths]
+
+
+def run_all(m):
+    for s in SCENARIOS:
+        try:
+            s(m)
+        except (Exception, Runaway) as e:
+            check(False, f"{s.__name__} raised {type(e).__name__}: {str(e)[:160]}")
+
+
+mod = load()
+run_all(mod)
+
+# ── static scans ──────────────────────────────────────────────────────────────────────────────────────────────
+src = open(SRC).read()
+built = set(re.findall(r"hl_sign\.(\w+_action)\(", src)) - {"sign_action"}
+check(built <= {"order_action", "cancel_action", "cancel_by_cloid_action", "noop_action"},
+      "the lib builds only order / cancel / cancelByCloid / noop", built)
+for word in ("batchModify", "batch_modify", '"modify"', "updateIsolatedMargin", "createSubAccount", "usdClassTransfer",
+             "vaultTransfer", "withdraw3", "approveAgent", "scheduleCancel", "agentSendAsset", "setReferrer"):
+    check(word not in src, f"no {word} in the order lib")
+for word in ("HYPERLIQUID_SECRET_KEY", "_resolve", "_vault_secret", "hyperliquid_vault", "_take_local_line",
+             "_read_plain", "use_local_secrets"):
+    check(word not in src, f"the order lib never reads a key ({word})")
+check("time.time()" not in re.sub(r"_new_cid\(\):.*?\n\n", "", src, flags=re.S),
+      "no wall clock outside the client id stamp")
+
+# ── mutants: each must turn at least one check red ────────────────────────────────────────────────────────────
+MUTANTS = [
+    ("duplicate compared by prefix", 'if err == DUPLICATE_NONCE + str(nonce):', 'if err.startswith(DUPLICATE_NONCE):'),
+    ("duplicate taken as a fill", 'found = _lookup_once(env, symbol, cloid)',
+     'found = {"filled": {"totalSz": "0.001", "avgPx": "1", "oid": 1}}'),
+    ("resend keeps the nonce", 'nonce = _next_nonce(signer, o["coin"])',
+     'nonce = getattr(_send_order, "n", None) or _next_nonce(signer, o["coin"]); _send_order.n = nonce'),
+    ("resend keeps the cloid", 'cid = _retry_cid(cid, used)', 'cid = cid'),
+    ("not found triggers a resend", 'reason = "noop_used_not_found" if verdict == "used" else "noop_unclear"',
+     'resent += 1; resend("x"); continue'),
+    ("release after +10 s", 'if now_hl > exp + RELEASE_AFTER_MS:', 'if now_hl > exp + NOOP2_AFTER_MS:'),
+    ("release in the noop round", 'return None  # a noop went out this round', 'pass'),
+    ("other signer released", 'same_signer = bool(row) and row.get("signer") == hl_sign.signer_address(env)',
+     'same_signer = bool(row)'),
+    ("wall clock for Hyperliquid time", "return _anchor[0] + int((time.monotonic() - _anchor[1]) * 1000)",
+     "return _anchor[0] + int((time.time() - _anchor[1]) * 1000)"),
+    ("noop2 before +10 s", 'now_hl >= exp + NOOP2_AFTER_MS', 'now_hl >= exp'),
+    ("noop2 every call", 'and (row.get("noop2_at") is None or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
+    ("Canceled read as no fill", 'executed = orig if fam == "filled" else (Decimal(0) if fam == "rejected" else orig - left)',
+     'executed = orig if fam == "filled" else Decimal(0)'),
+    ("unknown status guessed", 'raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")',
+     'fam = "canceled"'),
+    ("sent row after the POST", '    _sent_write(cloid, {', '    _late = ({'),
+    ("HALT not tripped on refusal", '            guard.trip_halt(reason[:300], "portfolio")', '            pass'),
+    ("no regate before a resend", '        regate(why)\n', '\n'),
+    ("builder kept on resend", 'builder, builder_dropped = None, True\n            guard.audit("hl_builder_dropped", client_order_id=cid, **fields)\n            resend("builder")\n            continue\n        guard.audit',
+     'builder_dropped = True\n            resend("builder")\n            continue\n        guard.audit'),
+    ("nonce lock per account", 'NONCE_DIR = "state"', 'NONCE_DIR = p("state")'),
+    ("cancel by cloid with an oid", 'if order_id:\n        action = hl_sign.cancel_action', 'if False:\n        action = hl_sign.cancel_action'),
+    ("cloid without zero padding", 'return "rc%018d" % n', 'return "rc%d" % n'),
+]
+QUIET = True
+survivors = []
+for name, old, new in MUTANTS:
+    if src.count(old) != 1:
+        survivors.append(f"{name} (anchor not found once)")
+        continue
+    before = fails
+    try:
+        run_all(load(src.replace(old, new)))
+    except (Exception, Runaway):
+        fails += 1
+    killed = fails > before
+    fails = before
+    if not killed:
+        survivors.append(name)
+QUIET = False
+load()
+check(not survivors, f"every mutant is killed ({len(MUTANTS)})", survivors)
+
+print(f"\n{'ALL OK' if not fails else f'{fails} FAILED'}")
+sys.exit(1 if fails else 0)

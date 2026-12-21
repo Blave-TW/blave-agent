@@ -19,7 +19,7 @@ SECRET_CODE_FILES = (
     "lib/bar_ready.py", "lib/capital_quote.py", "lib/collect.py", "lib/capital_vault.py", "lib/capital_worker.py", "lib/costs.py", "lib/ctpro_route.py",
     "lib/data.py", "lib/error_report.py", "lib/events.py", "lib/execute.py", "lib/guard.py", "lib/hl_sign.py", "lib/notify.py",
     "lib/okx_inst.py", "lib/order_binance.py", "lib/order_bingx.py", "lib/order_bitget.py", "lib/order_bitunix.py",
-    "lib/order_bybit.py",
+    "lib/order_bybit.py", "lib/order_hyperliquid.py",
     "lib/order_capital.py", "lib/order_gateio.py", "lib/order_okx.py", "lib/order_paper.py",
     "lib/order_president.py", "lib/order_sinopac.py", "lib/order_stockcoin.py", "lib/paper_data.py",
     "lib/portfolio.py", "lib/president_contracts.py", "lib/president_quote.py", "lib/president_vault.py",
