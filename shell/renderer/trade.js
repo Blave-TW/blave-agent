@@ -2987,7 +2987,7 @@ function trCtpPaint() {
       const bad = CTP.rows.find((x) => x.book !== x.held);
       // 帳上比帳本多(同一邊、更遠離 0):CTPro 模式不能留自己的口數,直接講平掉多的(UX 稽核 F12);其他照原句
       const extra = CTP.rows.find((x) => x.held && (x.book === 0 || (x.book > 0) === (x.held > 0)) && Math.abs(x.held) > Math.abs(x.book));
-      const doKey = extra ? t("ctp.mismatchDoOver", { n: String(Math.abs(extra.held - extra.book)), venue: trVenueLabel(CTP.venue, true) })
+      const doKey = extra ? t("ctp.mismatchDoOver", { venue: trVenueLabel(CTP.venue, true) })
         : t("ctp.mismatchDo", { venue: trVenueLabel(CTP.venue, true) });
       x2 = capFrag(capDo(t("ctp.mismatch")), tb, capDo(doKey),
         capActs(capBtn("btn-out", t("ctp.recheck"), () => trCtpStep("check"), "ctp-recheck"),

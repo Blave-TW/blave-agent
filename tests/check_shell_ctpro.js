@@ -100,7 +100,7 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
     ok("1 …通知英文預設字 = .po 定稿(ctp.evOwner／ctp.notifOwnerNote),renderer 給同兩個 key,標題不接商品字串",
       mainSrc.includes("ev_ctpro_owner_unknown: " + JSON.stringify(STR3.en["ctp.evOwner"]))
       && mainSrc.includes("ev_ctpro_owner_unknown_n: " + JSON.stringify(STR3.en["ctp.notifOwnerNote"]))
-      && STR3.en["ctp.evOwner"] === "Can't read account settings: Taiwan index futures lots on hold"
+      && STR3.en["ctp.evOwner"] === "Can’t read account settings: Taiwan index futures lots on hold"
       && STR3.zh["ctp.evOwner"] === "讀不到帳戶設定檔，台指期停止改口數"
       && STR3.zh["ctp.notifOwnerNote"] === "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。"
       && STR3.en["ctp.notifOwnerNote"] === "CTPro holds the last lots, and no stop will exit. To close, press “Pause Trading”, turn off “交易進行中” (trading on) in CTPro, then close at the broker."
@@ -684,9 +684,9 @@ const mkCtx = (brokers, libReady = true) => {
   ok("3 被換掉的列(ended superseded:每小時換列、改寫成重新進場)整列不畫,同一商品只留開著那一列(F2)",
     tradeSrc.includes('if (e.ended === "superseded" && (e.why === "unexplained" || e.why === "manual_short")) return;')
     && tradeSrc.indexOf('if (e.ended === "superseded"') < tradeSrc.indexOf("push(ms, (body) => trCtproEvRow(body, e, !!back)); return;"));
-  ok("3 核對口數:帳上比帳本多(同一邊)講平掉多的口數(F12),其他照原句",
+  ok("3 核對口數:帳上比帳本多(同一邊)講平掉多的(F12;不帶口數,表格已逐列列出,設計師 12-21),其他照原句",
     /const extra = CTP\.rows\.find\(\(x\) => x\.held && \(x\.book === 0 \|\| \(x\.book > 0\) === \(x\.held > 0\)\) && Math\.abs\(x\.held\) > Math\.abs\(x\.book\)\);/.test(tradeSrc)
-    && tradeSrc.includes('t("ctp.mismatchDoOver", { n: String(Math.abs(extra.held - extra.book))'));
+    && tradeSrc.includes('t("ctp.mismatchDoOver", { venue: trVenueLabel(CTP.venue, true) })'));
   ok("3 頁首「沒跟上」不收有自己句子的 ctpro_lag(恢復後對不上、寫不進去、unexplained、manual_short)",
     /const TR_CTPRO_OWN_WHY = \["recovered_short", "write_failed", "unexplained", "manual_short"\];/.test(tradeSrc)
     && tradeSrc.includes("trCtproOff(e) || TR_CTPRO_OWN_WHY.indexOf(e.why) >= 0 || e.released === true"));

@@ -1154,8 +1154,8 @@ MS = {"lowered": "帳本與 CTPro 的口數檔已改成 +0 口。",
       "reentry_held": "帳本與 CTPro 的口數檔已改成 +0 口。策略要的 +2 口暫時被擋，Blave 之後會再寫。"}
 MSE = {"lowered": "Book and CTPro's file set to +0.",
        "pending": "Book set to +0. CTPro's file isn't lowered yet, and Blave lowers it as soon as it can.",
-       "reentered": "Book set to +0. Blave re-entered per the strategy with +2 lots for CTPro. To stop, press Pause Trading.",
-       "reentry_held": "Book and CTPro's file set to +0. The strategy's +2 lots are held back for now, and Blave writes them later."}
+       "reentered": "Book set to +0. Blave re-entered per the strategy, setting CTPro's target to +2. To stop, press Pause Trading.",
+       "reentry_held": "Book and CTPro's file set to +0. The strategy's target of +2 is held back for now, and Blave writes it later."}
 check(all(cr.manual_short_words("capital", "TMF", 2, 0, st, 2) == head + MS[st] for st in cr.MANUAL_STATES)
       and all(cr.manual_short_words("capital", "TMF", 2, 0, st, 2, en=True).endswith(MSE[st]) for st in cr.MANUAL_STATES),
       "D6 the manual-close row, four states (zh / en)")
