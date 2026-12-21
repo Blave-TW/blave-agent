@@ -1420,6 +1420,13 @@ for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   ok(`綁卡前自動儲值句 p3.topupLine ${lang} 跟網頁 bc_risk_note 逐字一致`, typeof dp["p3.topupLine"] === "string" && dp["p3.topupLine"] === wp["bc_risk_note"], dp["p3.topupLine"] + " vs " + wp["bc_risk_note"]);
 }
+// 扣款後那一行(spec auto-topup-reminder-2026-12-19 F12、E6;parity 規則三):電腦版 p3.topped／p3.toppedNoCard 跟網頁 AI 額度用完那列的已自動儲值句逐字同(zh／en),任一邊找不到也算紅
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  const TOPPED = { "p3.topped": "workspace_ai_topped", "p3.toppedNoCard": "workspace_ai_topped_nocard" };
+  const bad = Object.entries(TOPPED).filter(([d, w]) => typeof dp[d] !== "string" || typeof wp[w] !== "string" || dp[d] !== wp[w]);
+  ok(`扣款後已自動儲值句 ${lang} 兩邊逐字一致(${Object.keys(TOPPED).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+}
 // 0.1.60(稽核 web-0160 列的逐字對照):更新雲端主機直接指令、美股訊號列、現金列、轉出句泡泡、美股狀態詞原因句、已配置徽章、重掃句。
 // mg.applyDiffSet、mg.why.alloc、mg.why.pickTitle 上面的設定與合句段已比過。兩處不是逐字:美股拒絕句電腦版多一個 {more}(網頁一次只拒一支),
 // 拿掉再比;重掃句網頁走 python-format,字面的 % 寫成 %%,比之前還原。任一邊沒有這個 key 也算紅
