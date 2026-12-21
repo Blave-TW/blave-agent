@@ -1286,14 +1286,11 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .acct-menu .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-tv { flex: none; display: inline-flex; align-items: center; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .acct-dv { height: 1px; margin: var(--space-4) 0; background: var(--border-hairline); }
-/* 多帳戶 F 第二刀:新增框、策略組合頁頭的帳戶選單 */
+/* 多帳戶 F 第二刀:新增框 */
 .macct-form .fld { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-12); }
-.macct-scope { margin-left: var(--space-12); max-width: 14em; }
 /* 設定 › 帳戶列上的鈕與〔新增帳戶〕熱區 44(設計稽核 M6;單帳戶那一列同 class 一起):外觀不變,::before 置中外擴,同 app.css .hit44sq 的算法 */
 .cx-row .pf-act, .macct-add { position: relative; }
 .cx-row .pf-act::before, .macct-add::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
-.macct-selw { display: inline-block; margin-left: var(--space-12); }
-.macct-selw .macct-scope { margin-left: 0; }
 /* 多帳戶整機啟動框(canon confirm-modal › 多帳戶主機;同網頁 .cf-ords／.acct-also):補齊的單一筆一列、帳戶名固定寬 --ink-3;「也會恢復」group label 12px --ink-3＋每個自動暫停的帳戶一列 */
 .cf-ords { display: block; }
 .cf-ord { display: flex; gap: var(--space-8); }

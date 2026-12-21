@@ -450,10 +450,14 @@ PENDING.push((async () => {
     daemon: { reconciler: { wanted: true, running: true }, reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: false, running: false } } } };
   const lens = trAcctLens(r, "okx__a2"), whole = trExecState({ report: r, alive: true }), one = trExecState({ report: lens, alive: true });
   const sp = cutF(src, "trStateParts"), hb = cutF(src, "trHeadBtn");
+  const never = trAcctLens(Object.assign({}, r, { trade_accounts: [r.trade_accounts[0], Object.assign({}, r.trade_accounts[1], { heartbeat_at: null })] }), "okx__a2");
+  const old = trAcctLens(Object.assign({}, r, { trade_accounts: [r.trade_accounts[0], { id: "okx__a2", bound: true, halt: {} }] }), "okx__a2");
+  ok("S6 帳戶視圖的心跳照帳戶自己的(從沒跑過是 null,不退回整機的「剛剛」→ 句子用 macct.diedNoT);舊回報沒這個鍵才退回整機",
+    lens.reconciler.heartbeat_at === 900 && never.reconciler.heartbeat_at === null && old.reconciler.heartbeat_at === 1000);
   ok("看 down 帳戶(別支在跑、它的對帳器沒起來;心跳檔還在):整機 running;帳戶視圖是 dead＋died(真的沒在下單,不是 Blave 重開過、不是已暫停)",
     whole === "running" && one === "dead" && trDeadKind(lens) === "died" && trRestartKind(lens) === null, [whole, one, trDeadKind(lens)]);
   ok("…帳戶視圖的句子叫人按〔啟動這個帳戶〕(macct.died),不是整機的「啟動下單」;原因句的 {btn}(trHeadBtn)在帳戶視圖一律是 macct.start",
-    /t\(r\.__acct \? "macct\.died" : zS \? "tr\.diedZ" : "tr\.died", \{ t:/.test(sp) && /if \(r\.__acct\) return \{ zg, key: "macct\.start" \};/.test(hb) && hb.indexOf("if (r.__acct)") < hb.indexOf('"tr.start" };')); }
+    /t\(r\.__acct \? \(rec\.heartbeat_at \? "macct\.died" : "macct\.diedNoT"\) : zS \? "tr\.diedZ" : "tr\.died", \{ t:/.test(sp) && /if \(r\.__acct\) return \{ zg, key: "macct\.start" \};/.test(hb) && hb.indexOf("if (r.__acct)") < hb.indexOf('"tr.start" };')); }
 // ── 帳戶動作的送出(真的跑 trAcctDo、帳戶範圍的暫停框、啟動框、改名)──
 { const sent = [], tracked = [], boxes = [];
   const T = { env: "local", sig: {}, open: true, view: "tr", cx: {} }, res = { v: { ok: true } }, REP = { v: { trade_accounts: [{ id: "binance", name: "主", bound: true, halt: {} }, { id: "okx__a2", name: "副", bound: true, halt: {} }], can_flatten: true } };
@@ -615,15 +619,10 @@ PENDING.push((async () => {
       !bad.length && h.indexOf("cloudConnectArgs(a)") >= 0 && h.indexOf("cloudConnectArgs(a)") < h.indexOf("connectSecrets") && /send\("credentials", args, built\.secrets/.test(h)
       && /D\.ACCT_ID_RE\.test\(a\.account\) && D\.acctVenue\(a\.account\) === venue/.test(cfa) && /D\.acctNameOk\(a\.name\)/.test(cfa) && !/\[a-z0-9\]\{2,20\}\(\?:__a/.test(main)
       && /account: a && a\.account, name: a && a\.name \}\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")), bad); }
-  const SW = { env: "local", poAcct: "binance", edits: {}, raw: {}, picked: null, ct: { edits: {} }, sig: {} }, tr2 = [], bx2 = [];
-  const F2 = new Function("TR", "trReport", "trPoAcct", "trUnsaved", "trackEvent", "poPaintCfg", "confirmBox", "t", "trAcctName", "trVenueLabel", cutF(src, "poAcctSwitch") + "; return poAcctSwitch;")(
-    SW, () => ({}), () => SW.poAcct, () => SW.dirty === true, (e, p) => tr2.push([e, p]), () => {}, (o) => bx2.push(o), globalThis.t, (r, id) => "N:" + id, (v) => v);
-  const sel = { value: "okx__a2" }; F2(sel);
-  const first = SW.poAcct; SW.dirty = true; sel.value = "binance"; F2(sel); const held = [SW.poAcct, sel.value]; bx2[0].onOk();
-  ok("策略組合帳戶選單:沒草稿直接換、記 macct_scope l_one;有草稿先問、選單彈回,按〔丟掉並換帳戶〕才換",
-    first === "okx__a2" && J(held) === J(["okx__a2", "okx__a2"]) && bx2[0].title === 'macct.switchTitle{"name":"N:okx__a2"}'  && SW.poAcct === "binance" && sel.value === "binance" && J(tr2) === J([["macct_scope", { to: "l_one" }], ["macct_scope", { to: "l_one" }]]));
-  SW.env = "cloud"; SW.dirty = false; sel.value = "okx__a2"; F2(sel);
-  ok("…雲端視角送 macct_scope c_one(值照 api desktop_telemetry 的 c_*);頂列換範圍同樣分 c_／l_", J(tr2[2]) === J(["macct_scope", { to: "c_one" }])
+  const tg = cutF(src, "trPaintAcctTrig"), ms = cutF(src, "trAcctMenuShow");
+  ok("N4 策略組合頁沒有第二個帳戶選單(頁頭 select 拿掉);頂列觸發器在策略組合頁寫看著的帳戶、選單不列「全部帳戶」(= 網頁 pfAcctTrigger(false)),選了走 trSetScope(換 poAcct、有草稿先問、macct_scope)",
+    !/poAcctPick|poAcctSwitch|"po-acct"/.test(src) && /a = po \? list\.find\(\(x\) => x\.id === trPoAcct\(r\)\) \|\| null : trScopeAcct\(r\)/.test(tg)
+    && /if \(!po\) \{ item\(t\("macct\.all"\)/.test(ms) && /\(\) => trSetScope\(a\.id\)\)/.test(ms)
     && /trackEvent\("macct_scope", \{ to: S\.env === "cloud" \? \(id \? "c_one" : "c_all"\) : \(id \? "l_one" : "l_all"\) \}\)/.test(cutF(src, "trSetScope")));
   ok("〔新增帳戶〕:這台電腦 trAcctCanAddLocal＋api 名單,雲端視角照 multi_account(trAcctCanAddCloud)", /return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\);/.test(cutF(src, "trAcctCanAdd"))
     && /if \(TR\.env === "cloud"\) return trAcctCanAddCloud\(r, TR\.st && TR\.st\.cloud, envCloudKind\(TR\.st\)\);/.test(cutF(src, "trAcctCanAdd"))

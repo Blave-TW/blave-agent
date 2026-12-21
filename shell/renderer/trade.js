@@ -2266,7 +2266,8 @@ function trAcctLens(r, id) {
     v.config = Object.assign({}, cfg, { amounts: col, exchanges: ex });
     delete v.config.allocations;
   }
-  if (r.reconciler) v.reconciler = Object.assign({}, r.reconciler, { heartbeat_at: a.heartbeat_at != null ? a.heartbeat_at : r.reconciler.heartbeat_at,
+  // 心跳:runtime 每個帳戶都帶 heartbeat_at(從沒跑過是 null,portfolio_reporter trade_accounts);帶了就照它,不退回整機的(設計稽核 r2 S6)。舊回報沒這個鍵才退回
+  if (r.reconciler) v.reconciler = Object.assign({}, r.reconciler, { heartbeat_at: "heartbeat_at" in a ? a.heartbeat_at : r.reconciler.heartbeat_at,
     alive: r.reconciler.alive && a.alive !== false, outage: "outage" in a ? a.outage : id === ven ? r.reconciler.outage : null });
   const recs = r.daemon && r.daemon.reconcilers;
   /* 這個帳戶的對帳器;它沒在跑、同台卻有別支在跑(被 hold 的 down)不是 Blave 重開過:照 wanted 記,trRestartKind 才不判成 app(同程式稽核 P1-2) */
@@ -3711,7 +3712,7 @@ function trStateParts(state) {
       p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   // 帳戶視圖(trAcctLens)的 dead 只有被 hold 的 down 那一種(別支在跑、它的對帳器沒起來):出口是頁首的〔啟動這個帳戶〕,不叫人按整機〔啟動下單〕
-  else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(r.__acct ? "macct.died" : zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
+  else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(r.__acct ? (rec.heartbeat_at ? "macct.died" : "macct.diedNoT") : zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
     : P(t("tr.s.off"), t("tr.notStarted"), rec.heartbeat_at ? t("tr.lastRun", { t: trStamp(rec.heartbeat_at) }) : "");
   // 在跑、統一有口在倉(只在這台電腦、Windows):同一句尾接「電腦保持清醒」——設計師裁定 A,不另立橫幅、不講「不會平倉」
   else if (!trNoAmounts(r) && TR.env === "local" && window.blave.platform === "win32") { const lots = presHeldLots(r); if (lots > 0) p.tail = t("tr.presAwake", { n: lots }); }
@@ -5357,7 +5358,6 @@ function poPaintCfg() {
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
     trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trVenueId(), r.config, trCfgCxDraft(), trPoAcct(r), TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
-  poAcctPick(r);   // 帳戶選單在頁頭,不在 box 裡:每輪都對一次(自己有簽章)
   if (!trShould("cfg", box, data)) return;
   const refocus = trPosFocusOf(box);
   box.textContent = "";
@@ -7450,9 +7450,10 @@ function trPaintAcctTrig() {
   $("tr-tb-mode").hidden = $("tr-tb-mode").hidden || on;
   if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } if (trAcctMenuOn) trAcctMenuClose(false); return; }
   if (!b) { b = trEl("button", "acct-trig"); b.type = "button"; b.id = "tr-acct-trig"; b.setAttribute("aria-haspopup", "menu"); b.addEventListener("click", () => (trAcctMenuOn ? trAcctMenuClose(true) : trAcctMenuShow(b))); tb.insertBefore(b, $("tr-tb-mode")); }
-  const list = trAcctList(r, (v) => trVenueLabel(v, true)), a = trScopeAcct(r), label = a ? a.name : t("macct.all");
+  // 策略組合頁:觸發器就是那一頁的帳戶選單(設計稽核 r2 N4,= 網頁 pfAcctTrigger(false)):寫看著的那個帳戶,選單不列「全部帳戶」
+  const po = TR.view === "po", list = trAcctList(r, (v) => trVenueLabel(v, true)), a = po ? list.find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), label = a ? a.name : t("macct.all");
   const alerts = list.filter((x) => trAcctAlert(trAcctStateHere(r, x))).length, n = list.filter((x) => { const s = trAcctStateHere(r, x); return s !== "run" && s !== "unknown"; }).length;
-  const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn]);
+  const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn, po]);
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig; b.textContent = "";
   b.setAttribute("aria-expanded", trAcctMenuOn ? "true" : "false");
@@ -7475,7 +7476,7 @@ function trAcctMenuShow(trig) {
     window.addEventListener("resize", () => { if (trAcctMenuOn) trAcctMenuClose(false); });
     document.body.appendChild(trAcctMenuEl);
   }
-  const r = trReport() || {}, cur = trScopeAcct(r), m = trAcctMenuEl;
+  const r = trReport() || {}, po = TR.view === "po", cur = po ? trAcctList(r).find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), m = trAcctMenuEl;
   trAcctMenuOn = true; m.textContent = ""; m.setAttribute("aria-label", t("macct.scopeLabel"));
   const item = (label, tail, checked, alert, pick) => {
     const it = trEl("button", "ct-mi acct-mi"); it.type = "button"; it.tabIndex = -1; it.setAttribute("role", "menuitemradio"); it.setAttribute("aria-checked", checked ? "true" : "false");
@@ -7484,8 +7485,7 @@ function trAcctMenuShow(trig) {
     it.addEventListener("click", () => { trAcctMenuClose(false); pick(); const tg = $("tr-acct-trig"); if (tg) tg.focus(); });
     m.appendChild(it);
   };
-  item(t("macct.all"), null, !cur, false, () => trSetScope(null));
-  const dv = trEl("div", "acct-dv"); dv.setAttribute("role", "separator"); m.appendChild(dv);
+  if (!po) { item(t("macct.all"), null, !cur, false, () => trSetScope(null)); const dv = trEl("div", "acct-dv"); dv.setAttribute("role", "separator"); m.appendChild(dv); }
   trAcctList(r, (v) => trVenueLabel(v, true)).forEach((a) => {
     const s = trAcctStateHere(r, a), ven = trVenueLabel(a.venue, true), word = s === "unknown" ? "—" : t(TR_ACCT_STATE_KEY_HERE[s]);
     item(a.name, (ven && ven.toLowerCase() !== a.name.toLowerCase() ? ven + " · " : "") + word, !!cur && cur.id === a.id, trAcctAlert(s), () => trSetScope(a.id));
@@ -7501,7 +7501,7 @@ function trAcctMenuClose(refocus) {
   trAcctMenuOn = false; if (trAcctMenuEl) trAcctMenuEl.hidden = true;
   const tg = $("tr-acct-trig"); if (tg) { tg.setAttribute("aria-expanded", "false"); tg.dataset.sig = ""; if (refocus) tg.focus(); }
 }
-// 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同 poAcctSwitch);全部只換頁首
+// 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同網頁 pfPoSwitch);全部只換頁首。策略組合頁的觸發器也走這裡
 function trSetScope(id) {
   const S = TR, go = () => { S.scope = id; S.sig.pos = S.sig.assets = S.sig.hist = null; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; } trackEvent("macct_scope", { to: S.env === "cloud" ? (id ? "c_one" : "c_all") : (id ? "l_one" : "l_all") }); trPaint(); };
   if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trAcctName(trReport(), trPoAcct(trReport()), (v) => trVenueLabel(v, true)) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
@@ -7661,28 +7661,6 @@ function trAcctConfirm(opener, a) {
    送出在 cxConnectAcct(本機 acctAdd)／cxConnectCloud(雲端帶 account),成功接 cxAcctDone */
 function trAcctKeyOpen(opener, a) {
   cxModalOpen(opener, a ? a.venue : undefined, undefined, a ? { kind: "rekey", a } : { kind: "add" });
-}
-/* 策略組合頁頂的帳戶選單(多帳戶,兩個視角):一次看一個帳戶;有草稿時先問(同網頁 pfPoSwitch)。送 macct_scope */
-function poAcctPick(r) {
-  const head = $("po-h") && $("po-h").parentNode; if (!head) return;
-  let sel = $("po-acct"); const list = trAcctList(r, (v) => trVenueLabel(v, true)), acct = trPoAcct(r);
-  if (!acct) { if (sel) (sel.parentNode && /f-selw/.test(sel.parentNode.className) ? sel.parentNode : sel).remove(); return; }
-  if (!sel) { sel = trEl("select", "f-input macct-scope"); sel.id = "po-acct"; sel.setAttribute("aria-label", t("macct.scopeLabel")); const w = trEl("span", "f-selw macct-selw"); w.appendChild(sel); head.appendChild(w);
-    sel.addEventListener("change", () => poAcctSwitch(sel)); }
-  const sig = JSON.stringify([LANG, list.map((a) => [a.id, a.name]), acct]);
-  if (sel.dataset.sig === sig) return;
-  sel.dataset.sig = sig; sel.textContent = "";
-  list.forEach((a) => { const o = trEl("option", "", a.name); o.value = a.id; sel.appendChild(o); });
-  sel.value = acct;
-}
-function poAcctSwitch(sel) {
-  const S = TR, to = sel.value, was = trPoAcct(trReport());
-  if (to === was) return;
-  const go = () => { S.poAcct = to; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; trackEvent("macct_scope", { to: S.env === "cloud" ? "c_one" : "l_one" }); poPaintCfg(); };
-  if (!trUnsaved()) { go(); return; }
-  sel.value = was;
-  const nm = trAcctName(trReport(), was, (v) => trVenueLabel(v, true));
-  confirmBox({ title: t("macct.switchTitle", { name: nm }), lines: [], ok: t("macct.switchOk"), opener: sel, onOk: () => { sel.value = to; go(); } });
 }
 function trPaintSet() {
   const box = $("tr-set"), r = trReport(), id = trVenueId(), ro = TR.env === "cloud";
