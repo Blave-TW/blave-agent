@@ -2113,6 +2113,9 @@ msgstr "President"
 msgid "tr.quote.short.capital"
 msgstr "Capital"
 
+msgid "tr.quote.short.sinopac"
+msgstr "SinoPac"
+
 msgid "tr.quote.why.noFile"
 msgstr "no quotes from {b} yet"
 

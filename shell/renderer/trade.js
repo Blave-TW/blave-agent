@@ -324,7 +324,7 @@ const TR_QUOTE_WHY = { stale: "tr.quote.why.stale", lag: "tr.quote.why.stale", n
   label_mismatch: "tr.quote.why.labelMismatch", "not_ok:TC_NOT_RUNNING": "tr.quote.why.tcClosed", "not_ok:TC_LOGIN_REFUSED": "tr.quote.why.tcRefused",
   "not_ok:TC_NO_QUOTE": "tr.quote.why.tcNoPlan" };
 const TR_QUOTE_STATES = ["running", "halted", "unconfirmed"];
-const TR_QUOTE_BROKERS = ["president", "capital"];
+const TR_QUOTE_BROKERS = ["president", "capital", "sinopac"];
 const trQuoteWhy = (reason) => { const why = String(reason || ""); return TR_QUOTE_WHY[why] || (why.indexOf("not_ok") === 0 ? "tr.quote.why.notOk" : "tr.quote.why.noFile"); };
 function trQuoteLine(r, env, id, state, lots) {
   const ids = r ? trVenueIds(r) : [], broker = TR_QUOTE_BROKERS.find((b) => id === b || ids.indexOf(b) >= 0);
@@ -339,7 +339,7 @@ function trQuoteLine(r, env, id, state, lots) {
   }
   // paused = 市場沒開(worker 在時段外重蓋快照):不是退路,照正常句
   if (q.source === broker || q.reason === "paused") return { key: "tr.quote.live", why: null, fallback: false, broker };
-  const held = broker === "president" ? trPresLoginHeld(r, broker) : trCaplLoginStopped(r, broker);
+  const held = broker === "president" ? trPresLoginHeld(r, broker) : broker === "sinopac" ? trSpLoginHeld(r, broker) : trCaplLoginStopped(r, broker);
   return { key: "tr.quote.blave", why: held ? "tr.quote.why.noLogin" : trQuoteWhy(q.reason), fallback: true, broker };
 }
 // 讀帳失敗的原因:多數 lib 回「stage: msg」字串;統一的是物件 {stage, type, msg}(10-08 e2e 畫成 [object Object])
@@ -4577,8 +4577,8 @@ function trPaintRoNote(key) {
   go.addEventListener("click", () => window.blave.openExternal(planWebUrl()));
   n.append(t(key) + " ", go);
 }
-const TR_QUOTE_VENUE = { capital: "cap.venue", president: "pres.venue", touchance: "tr.quote.venue.touchance" };
-const TR_QUOTE_SHORT = { capital: "tr.quote.short.capital", president: "tr.quote.short.president", touchance: "tr.quote.short.touchance" };
+const TR_QUOTE_VENUE = { capital: "cap.venue", president: "pres.venue", sinopac: "sp.venue", touchance: "tr.quote.venue.touchance" };
+const TR_QUOTE_SHORT = { capital: "tr.quote.short.capital", president: "tr.quote.short.president", sinopac: "tr.quote.short.sinopac", touchance: "tr.quote.short.touchance" };
 // 台指期實盤行情來源那一句(trQuoteLine):狀態句正下方自己一行、.tr-ro-note 的字級;退路句 .is-fallback 升一階;不播讀屏(是事實不是事件)
 function trPaintQuote(state) {
   const stored = trStored() || {}, lots = Object.keys(stored).some((n) => stored[n] > 0 && trRowIsLot(n));

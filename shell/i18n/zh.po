@@ -2116,7 +2116,7 @@ msgstr "開機時開啟 Blave"
 msgid "set.autostart.tip"
 msgstr "開機後在背景執行。下單不會自動恢復，上次在用真錢下單時會發通知提醒。"
 
-# {broker} = 綁的那家台灣期貨券商全名(cap.venue / pres.venue)
+# {broker} = 綁的那家台灣期貨券商全名(cap.venue / pres.venue / sp.venue)
 msgid "tr.quote.live"
 msgstr "實盤行情：{broker}"
 
@@ -2129,6 +2129,10 @@ msgstr "統一"
 
 msgid "tr.quote.short.capital"
 msgstr "群益"
+
+# 永豐自己帳號的行情(lib/sinopac_quote;spec sinopac-reduce-phase2 §2)。草稿,待設計師定
+msgid "tr.quote.short.sinopac"
+msgstr "永豐"
 
 msgid "tr.quote.why.noFile"
 msgstr "還沒收到{b}的行情"
@@ -2177,7 +2181,7 @@ msgstr "達錢沒有接受 Blave 的連線"
 msgid "tr.quote.why.tcNoPlan"
 msgstr "達錢帳號沒有 Python API 方案或已到期"
 
-# label_mismatch:任何一家(達錢、統一、群益)跟 Blave 重疊那段的收盤價對不上(lib/data._label_match)
+# label_mismatch:任何一家(達錢、統一、群益、永豐)跟 Blave 重疊那段的收盤價對不上(lib/data._label_match)
 msgid "tr.quote.why.labelMismatch"
 msgstr "{b}的 K 線跟 Blave 對不上"
 
