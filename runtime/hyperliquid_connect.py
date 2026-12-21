@@ -360,7 +360,9 @@ def revoke_name(pub, account):
     last pending one that was refused or expired, or the one unbound or renewed away — never the one trading now.
     NO_ACCOUNT when there is none: nothing is revoked rather than the wrong wallet."""
     name = (pub.get("revocable") or {}).get(account)
-    current = {v.get("name") for v in pub["keys"].values() if v.get("account") == account}
+    # the bound one, and a pending one of the account under the same name (approved, not yet committed: R-3)
+    current = ({v.get("name") for v in pub["keys"].values() if v.get("account") == account}
+               | {m.get("name") for m in pub["pending"].values() if isinstance(m, dict) and m.get("account") == account})
     if not isinstance(name, str) or not name:
         raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
     if name in current:
@@ -421,6 +423,13 @@ def keygen(args, cmd_id):
         raise ValueError(f"UNKNOWN: the API wallet could not be made ({type(e).__name__}) — nothing was stored") from None
     if not (isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):
         raise ValueError("UNKNOWN: the API wallet could not be made — nothing was stored")
+    if purpose == "revoke" and account == "new":   # used: a later add under another id must not find it (R-3)
+        def _clear(p):
+            p["revocable"] = {k: v for k, v in (p.get("revocable") or {}).items() if k != "new"}
+        try:
+            _write_public(_clear)
+        except Exception as e:
+            cl._log(f"hyperliquid revocable not cleared ({type(e).__name__})")
     _wake.set()
     return {"phase": "pending", "pending_id": pid, "account": account, "agent_address": agent, "agent_name": name,
             "valid_until": valid_until, "expires_in": PENDING_TTL_S if purpose == "bind" else 0,
@@ -532,6 +541,12 @@ def settle(agent, meta, replaced=False):
                 code = _refused_code(e)
             else:
                 acct = out.get("account") if isinstance(out, dict) else None
+                if meta.get("account") == "new":   # the first add went through: the old failed one under "new" is done
+                    try:
+                        _write_public(lambda p: p.update(revocable={k: v for k, v in (p.get("revocable") or {}).items()
+                                                                    if k != "new"}))
+                    except Exception as e:
+                        _cl()._log(f"hyperliquid revocable not cleared ({type(e).__name__})")
                 _final(meta, agent, "bound", account=acct or (HL if meta.get("account") == "new" else None))
                 return "bound"
         _drop_pending([agent])

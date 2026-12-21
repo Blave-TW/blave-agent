@@ -265,6 +265,14 @@ ld.Daemon.write_ack(_ns, "c2", "halt", True, "halted", None)
 ld.Daemon._prune_sealed_acks(_ns, time.time() + ld.SEALED_ACK_KEEP_S - 5)
 _kept = sorted(os.listdir(_ackdir))
 ld.Daemon._prune_sealed_acks(_ns, time.time() + ld.SEALED_ACK_KEEP_S + 1)
+ld.Daemon.write_ack(_ns, "c3", "hyperliquid_local", True, _sealed_result, None)
+ld.Daemon.write_ack(_ns, "c4", "halt", True, "halted", None)
+ld.Daemon._drop_stale_sealed_acks(_ns)
+check("c3.json" not in os.listdir(_ackdir) and "c4.json" in os.listdir(_ackdir),
+      "H daemon start drops a sealed ack the last run left; other acks stay", os.listdir(_ackdir))
+check("self._drop_stale_sealed_acks()" in _src[:_src.index("last_beat = last_prune = 0.0")].rsplit("def ", 1)[-1],
+      "H …called at the start of the daemon's run")
+os.remove(os.path.join(_ackdir, "c4.json"))
 check(_kept == ["c1.json", "c2.json"] and sorted(os.listdir(_ackdir)) == ["c2.json"],
       "H the ack carrying the sealed key is removed after SEALED_ACK_KEEP_S; other acks stay", (_kept, os.listdir(_ackdir)))
 

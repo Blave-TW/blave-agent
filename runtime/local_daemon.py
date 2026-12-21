@@ -1938,6 +1938,26 @@ class Daemon:
         except OSError:
             pass
 
+    def _drop_stale_sealed_acks(self):
+        """Daemon start: an ack left by the last run that still carries a sealed key goes (its app read it, or it
+        never will — the key it seals opens only with the last run's secret)."""
+        try:
+            names = [n for n in os.listdir(self.ack_dir) if n.endswith(".json")]
+        except OSError:
+            return
+        for n in names:
+            p = os.path.join(self.ack_dir, n)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(doc, dict) and isinstance(doc.get("result"), dict) and "sealed" in doc["result"]:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
     def _prune_sealed_acks(self, now=None):
         """Acks that carry a sealed key go after SEALED_ACK_KEEP_S (the replay memory is _seen, not the file)."""
         now = time.time() if now is None else now
@@ -2327,6 +2347,7 @@ class Daemon:
         threading.Thread(target=self._keep_alive, args=(cl._scheduler_loop,), daemon=True,
                          name="_scheduler_loop").start()
         _log(f"started (pid {os.getpid()}, signed={bool(self.secret)})")
+        self._drop_stale_sealed_acks()
         last_beat = last_prune = 0.0
         while not self.stop.is_set():
             now = time.time()

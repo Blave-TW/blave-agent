@@ -463,6 +463,24 @@ check(isinstance(r, dict) and r["agent_address"] in pub["retired"] and r["agent_
       and r["agent_name"] == want and want != pub["keys"][A6]["name"] and r["valid_until"] - now_ms() <= hc.REVOKE_VALID_MS,
       "R revoke: a throwaway address under the name of the wallet that is to go (the last refused / expired one), "
       "never the bound one's; no key kept, the bound key untouched (audit VK-1)", (r, want))
+# R-3: a pending key of the account under the same name is not revoked either
+r = keygen(account="hyperliquid", n=18)
+_pending_name = r["agent_name"]
+_p = load(PUBLIC)
+_p["revocable"] = {"hyperliquid": _pending_name}
+json.dump(_p, open(PUBLIC, "w"))
+before = snap()
+r = keygen(account="hyperliquid", n=19, purpose="revoke")
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R revoke under the name of the account's pending key (approved, not committed) → refused (R-3)", r)
+# R-3: revocable["new"] goes once used
+_p = load(PUBLIC)
+_p["revocable"] = {"new": "blave-" + _p["short"] + "-a"}
+json.dump(_p, open(PUBLIC, "w"))
+r = keygen(account="new", n=20, purpose="revoke")
+check(isinstance(r, dict) and "new" not in (load(PUBLIC).get("revocable") or {}),
+      "R a revoke of the failed first add (account new) clears revocable[new] (R-3)", (r, load(PUBLIC).get("revocable")))
+pub = load(PUBLIC)
 for label, rev in (("the name the account trades with now", pub["keys"][A6]["name"]), ("none recorded", None)):
     _p = load(PUBLIC)
     _p["revocable"] = {} if rev is None else {"hyperliquid": rev}
@@ -473,10 +491,12 @@ for label, rev in (("the name the account trades with now", pub["keys"][A6]["nam
           f"R revoke with {label} → refused (NO_ACCOUNT), nothing made", r)
 
 # ── A hl_addresses ───────────────────────────────────────────────────────────────────────────────────────────
+pub = load(PUBLIC)
 h = hc.hl_addresses()
 check(h["network"] == "mainnet" and h["short"] == pub["short"]
       and h["accounts"] == {"hyperliquid": {"main": MAIN, "agent": A6, "valid_until": pub["keys"][A6]["valid_until"]}}
-      and set(h["local"]) == {A6, A9} | set(pub["retired"]) and h["local"] == sorted(h["local"]),
+      and set(h["local"]) == set(pub["keys"]) | set(pub["pending"]) | set(pub["retired"]) and A6 in h["local"]
+      and h["local"] == sorted(h["local"]),
       "A hl_addresses: network, short, the account's main / agent / valid_until, local = keys + pending + retired", h)
 
 import portfolio_reporter as pr  # noqa: E402

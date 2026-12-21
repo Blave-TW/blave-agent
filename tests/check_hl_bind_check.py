@@ -203,6 +203,8 @@ for reply, want in (({"role": "missing"}, "AGENT_MISSING"), ({"role": "agent", "
     check(code(out) == want and len(f.calls) == 1, f"A2 the marker's userRole {json.dumps(reply, default=str)[:40]} → {want}", out)
 f = fake(main_role={"role": "subAccount"})
 check(code(A.confirm_check(marked())) == "NOT_MAIN_ACCOUNT", "A2 the main address is a sub-account → NOT_MAIN_ACCOUNT")
+f = fake(main_role={"role": "missing"})
+check(code(A.confirm_check(marked())) == "NO_ACCOUNT", "A2 the main address has no Hyperliquid account → NO_ACCOUNT")
 f = fake(userAbstraction="unifiedAccount")
 check(code(A.confirm_check(marked())) == "MODE_UNSUPPORTED", "A2 a mode not verified → MODE_UNSUPPORTED")
 A.VERIFIED_MODES = frozenset()
