@@ -655,6 +655,22 @@ s = write_now(f, clk)
 check(s.get("ok") is False and "ends before" in str(s.get("error")),
       "kbars ending before the gap's last trading minutes while trades flow: not a fill", s.get("error"))
 
+# B8: a minute is not handed out before TICK_GRACE_S past its end (a last-second trade can still arrive)
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(kbars=kb_day)
+f = feed_for(api, clk)
+f.step()
+clk.go(at(2026, 12, 22, 9, 1, 25))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 30), 300))
+f.step()
+clk.go(at(2026, 12, 22, 9, 2, 3))
+early = row_at(write_now(f, clk), "12-22 09:02")
+clk.go(at(2026, 12, 22, 9, 2, 6))
+late = row_at(write_now(f, clk), "12-22 09:02")
+check(early is None and late is not None, f"the 09:01 minute waits {sq.TICK_GRACE_S} s past its end (= api stream_bars)",
+      (early, late))
+
 # B5: a count file there but unreadable: no call; the process's own count never goes down
 fresh()
 open(sq.CALLS_PATH, "w").write("{not json")
