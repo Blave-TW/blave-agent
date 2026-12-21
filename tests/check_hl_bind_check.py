@@ -244,14 +244,20 @@ check(A.api_wallet_status(marked(agent=MAIN))["agent_check"] == "main_key",
       "B api_wallet_status: a marker naming the main address itself → main_key (offline)")
 check(set(VAULT_READS) <= {AGENT, MAIN}, "B api_wallet_status reads the store only through key_present (its own marker)", VAULT_READS)
 f = fake()
-_keep = hl_sign._vault_entry
+_keep, _keep_gone = hl_sign._vault_entry, hl_sign.key_gone
 hl_sign._vault_entry = lambda agent: (None, True)
-_gone = A.api_wallet_status(marked())["agent_check"]
+hl_sign.key_gone = lambda env: True
+_gone = A.api_wallet_status(marked())
+hl_sign.key_gone = lambda env: False
+_grace = A.api_wallet_status(marked())
 hl_sign._vault_entry = lambda agent: (None, False)
 _unread = A.api_wallet_status(marked())["agent_check"]
-hl_sign._vault_entry = _keep
-check(_gone == "gone",
-      "B api_wallet_status: userRole says agent but the store has no key for the marker → gone (spec v13 V-1)", _gone)
+hl_sign._vault_entry, hl_sign.key_gone = _keep, _keep_gone
+check(_gone["agent_check"] == "gone",
+      "B api_wallet_status: the store has no key for the marker past the grace → gone (spec v13 V-1)", _gone)
+check(_grace == {"agent_check": "unknown", "valid_until": None},
+      "B …inside the 120-second grace (a rotation's gap) → unknown: no pause, asked again next run (audit hl-d V-5)",
+      _grace)
 check(_unread == "ok",
       "B api_wallet_status: the store did not read this time → not gone (no pause on a passing read failure)", _unread)
 st = A.api_wallet_status(marked())

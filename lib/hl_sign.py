@@ -792,6 +792,9 @@ VAULT = os.path.join(_BASE, "credentials", "hyperliquid_vault.json")
 ENV_PATH = os.path.join(_WS, ".env")
 MISSING_PATH = os.path.join(_WS, "state", "hl_key_missing.json")
 MISSING_GRACE_S = 120
+# a stamp nobody has renewed for this long is stale (a clear lost to another process's unlocked write): restarted,
+# so a later short miss gets its own grace instead of an instant gone (audit hl-d V-4)
+MISSING_STALE_S = 20 * 60
 STDIN_FLAG = "BLAVE_HL_STDIN"
 _LOCAL = None
 _now = time.time
@@ -823,14 +826,19 @@ def _missing_write(doc):
 
 
 def _missing_since(agent):
-    """First time this address's key was found missing (stamped now if new)."""
-    doc = _missing_doc()
-    first = doc.get(agent)
-    if isinstance(first, (int, float)) and first <= _now():
+    """First time this address's key was found missing (stamped now if new). Each call renews the stamp's last-seen
+    time; one not renewed for MISSING_STALE_S starts over."""
+    doc, now = _missing_doc(), _now()
+    stamp = doc.get(agent)
+    first, last = (stamp if isinstance(stamp, list) and len(stamp) == 2 else (stamp, stamp))
+    if isinstance(first, (int, float)) and isinstance(last, (int, float)) and first <= last <= now \
+            and now - last < MISSING_STALE_S:
+        doc[agent] = [first, now]
+        _missing_write(doc)
         return first
-    doc[agent] = _now()
+    doc[agent] = [now, now]
     _missing_write(doc)
-    return doc[agent]
+    return now
 
 
 def _missing_clear(agent):
@@ -959,6 +967,18 @@ def key_present(env):
     if present:
         _missing_clear(agent)   # seen back: a later one-off miss starts a fresh grace, not an old stamp's
     return present
+
+
+def key_gone(env):
+    """The reader's verdict on a key key_present says is absent (spec v13 §3.7 V-1, audit hl-d V-5): True only once it
+    has been missing MISSING_GRACE_S (the same stamp the signer uses) with the marker still bound — a rotation's gap
+    (new key added, marker swapped, old key dropped) is never a halt. Never reads the key."""
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if not m:
+        return False
+    agent = m.group(1).lower()
+    return _now() - _missing_since(agent) >= MISSING_GRACE_S and _marker_in_env(agent)
 
 
 def signer_address(env):

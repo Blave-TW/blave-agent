@@ -583,7 +583,7 @@ t("⑧ marker with no key in the store: HlKeyMissing (retry) for the first 120 s
   and not f.calls and not called, (e1, e2))
 stamp = json.load(open(hl_sign.MISSING_PATH, encoding="utf-8"))
 t("⑧ the first miss is stamped in state/hl_key_missing.json (shared across processes), by address only",
-  stamp == {gone_agent.lower(): 1_000_000.0}, stamp)
+  stamp == {gone_agent.lower(): [1_000_000.0, 1_000_060.0]}, stamp)
 clock[0] += 61
 e3 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 3, EXP, True), hl_sign.HlSignError)
 e4 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 4, EXP, True), hl_sign.HlSignError)
@@ -626,6 +626,28 @@ with open(hl_sign.VAULT, "w", encoding="utf-8") as fh:
 t("⑧ key_present: a store that does not parse is None too", hl_sign.key_present(marked_env) is None)
 os.remove(hl_sign.VAULT)
 hl_sign.VAULT = saved_vault
+# V-4 (audit hl-d): a stamp no one renewed for MISSING_STALE_S (a clear lost to another writer) starts over
+hl_sign._missing_write({gone_agent.lower(): [clock[0] - 7200, clock[0] - hl_sign.MISSING_STALE_S - 1]})
+e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 9, EXP, True), hl_sign.HlSignError)
+t("⑧ a stale stamp (not renewed for 20 min) starts a fresh grace: HlKeyMissing, not an instant gone",
+  type(e) is hl_sign.HlKeyMissing and hl_sign._missing_doc()[gone_agent.lower()] == [clock[0], clock[0]], e)
+hl_sign._missing_write({gone_agent.lower(): 1_000.0})
+e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 10, EXP, True), hl_sign.HlSignError)
+t("⑧ an old-format stamp (a bare number) is read as first = last: stale → fresh grace", type(e) is hl_sign.HlKeyMissing, e)
+# V-5 (audit hl-d): the reader's key_gone uses the same grace and the marker check, and never reads the key
+os.remove(hl_sign.MISSING_PATH)
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{gone_agent}\n")
+first = hl_sign.key_gone(marker_only)
+clock[0] += hl_sign.MISSING_GRACE_S
+later = hl_sign.key_gone(marker_only)
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{AGENT}\n")
+swapped = hl_sign.key_gone(marker_only)
+t("⑧ key_gone: False inside the 120 s grace, True after it with the marker bound, False once .env holds another marker",
+  first is False and later is True and swapped is False, (first, later, swapped))
+t("⑧ key_gone on a plain key or no marker → False (the reader judges those elsewhere)",
+  hl_sign.key_gone(plain_env()) is False and hl_sign.key_gone({}) is False)
 hl_sign._now = time.time
 hl_sign.ecdsa_raw_sign = orig_sign
 # desktop: only the daemon's line, never the file
