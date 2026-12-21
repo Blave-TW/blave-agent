@@ -626,13 +626,23 @@ function trSetupZ(r) {
 /* 解除綁定後重新綁定(runtime 10-14 起解綁保留成員與金額、只清路由):有交易所綁著、金額 > 0 的成員路由是空的 → 還沒有對應的交易所,
    要先到策略組合存一次下單設定(runtime 存的時候繼承唯一綁著的那家)。舊 runtime 沒有 config.exchanges = 不判。回那幾支的名字。
    金額 0 的成員也算(runtime 的 NEEDS_ROUTING 閘門任何沒路由的成員都擋) */
+/* 多帳戶的整機層(程式稽核 r2 N6):「綁哪家」不能只看原本那個帳戶(加開帳戶 order:false 進不了 trVenueIds,原本帳戶是永豐、
+   金額只在 binance__a3 時整機被判成沒金額、〔啟動下單〕停用)。整機啟動會起來的帳戶(trWholeStartIn)各自在帳戶視圖上算再合併,
+   同 trWholeAmounts／網頁 pfWholeStartAccts。不是多帳戶、已經是帳戶視圖 → null(照單帳戶算) */
+function trWholeLenses(r) {
+  if (!r || r.__acct || !trMulti(r)) return null;
+  const ta = (r.trade_accounts || []).filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || "")) && trWholeStartIn(a));
+  return (r.trade_accounts || []).length ? ta.map((a) => trAcctLens(r, a.id)).filter(Boolean) : null;
+}
 function trUnrouted(r) {
+  const ls = trWholeLenses(r); if (ls) return [].concat(...ls.map(trUnrouted));
   const c = r && r.config, a = c && c.amounts, ex = c && c.exchanges;
   if (!a || typeof a !== "object" || !ex || typeof ex !== "object" || !trVenueIds(r).length) return [];
   return Object.keys(a).filter((n) => !ex[n]);
 }
 // 配置的路由跟現在綁的那家不同(含空的):存檔鈕要能按,存一次讓 runtime 改走現在這家(它存的時候自己繼承,不必另帶)
 function trRouteDirty(r) {
+  if (trWholeLenses(r)) return false;   // 多帳戶:路由由 allocations 推(機器 _allocations_save),用戶沒有路由要存
   const c = r && r.config, a = c && c.amounts, ex = c && c.exchanges, vid = trVenueIds(r || {})[0] || null;
   if (!vid || !a || typeof a !== "object" || !ex || typeof ex !== "object") return false;
   return Object.keys(a).some((n) => ex[n] !== vid);
@@ -644,6 +654,7 @@ function trRouteDirty(r) {
 function trTwFutVenue(id) { return id === "capital" || id === "president" || id === "sinopac"; }
 // anyRoute = 不看路由(trReroute:存一次就會路由到現在這家,只問這家下不下得了)
 function trTradableFunded(r, anyRoute) {
+  const ls = trWholeLenses(r); if (ls) return ls.reduce((n, x) => n + trTradableFunded(x, anyRoute), 0);
   const a = r && r.config && r.config.amounts; if (!a || typeof a !== "object") return 0;
   const vid = trVenueIds(r)[0] || null, list = typeof TR !== "undefined" && TR && Array.isArray(TR.list) ? TR.list : [], st = r.states || {};
   return Object.keys(a).filter((n) => {
@@ -868,7 +879,14 @@ function trAmountsKey(m) { return JSON.stringify(Object.keys(m || {}).sort().map
 function trAllocKey(acct, al) { return JSON.stringify([String(acct), Object.keys(al || {}).sort().map((n) => [n, JSON.parse(trAmountsKey(al[n]))])]); }
 // 收斂 / 逾時 / 停機時換掉的 request_id:只限啟動 / 暫停那一組。金額、更新、重啟對帳器各有各的生命週期,不跟著過場走(稽核 #2)
 const TR_RUN_CMDS = ["halt", "close_all", "resume", "resume_wait"];
-function trClearRunIds(ids) { TR_RUN_CMDS.forEach((c) => { delete ids[c]; }); }
+function trClearRunIds(ids) { TR_RUN_CMDS.forEach((c) => { delete ids[c]; Object.keys(ids).forEach((k) => { if (k.indexOf(c + "|") === 0) delete ids[k]; }); }); }
+/* trSend 的單飛與 request_id 鍵(程式稽核 r2 N2):帶帳戶的指令分帳戶——帳戶 A 的暫停在途時按整機暫停要真的送出,A 結果不明後暫停 B 不能沿用 A 的 id
+   (api 對重複 id 只回 duplicate、不排,B 沒停畫面卻說成功)。不帶帳戶的照舊只用指令名(存金額另有 reqFor 管內容) */
+const TR_ACCT_SCOPED_CMDS = ["halt", "close_all", "resume", "resume_wait", "book_account_confirm", "credentials_remove", "close_then_unbind", "account_rename", "restart_reconciler"];
+function trSendKey(cmd, args) {
+  const a = args && typeof args === "object" ? args : {}, id = typeof a.account === "string" ? a.account : Array.isArray(a.accounts) ? a.accounts.slice().sort().join(",") : "";
+  return id && TR_ACCT_SCOPED_CMDS.indexOf(cmd) >= 0 ? cmd + "|" + id : cmd;
+}
 /* 雲端存完金額(ack ok = 已寫進主機的設定檔)之後,報告的 config.amounts 對上了沒(spec-desktop-cloud-s4 §3.2)。
    sent = 送出的整份;report = 報告裡的 config.amounts;ageMs = 從 ack 到現在多久。
    回 "same"(對上了:收斂)| "timeout"(30 秒(同網頁 PF_SAVE_PIN_MS)到了還不符:改顯示報告值、提示「主機還沒套用」)| "wait"。
@@ -2272,6 +2290,8 @@ function trWholeStartIn(a) { return !!a && a.bound !== false && (!(a.halt && a.h
    這時存 B 會把 A 寫回舊值(= 網頁 pfAllocLanded／workspace_acct_alloc_pending,6 分鐘同 PF 那條)。回卡住的帳戶 id 或 null */
 const TR_ALLOC_PIN_MS = 6 * 60 * 1000;
 function trAllocBusy(S, acct, now) {
+  // 送出到 ack 之間、或結果不明(主機可能已經寫了)那一筆也算,6 分鐘內(程式稽核 r2 N3;= 網頁送出前就記的 pfAllocInflight)
+  if (S.allocInflight && S.allocInflight.acct !== acct && now - (S.allocInflight.at || 0) < TR_ALLOC_PIN_MS) return S.allocInflight.acct;
   if (S.sent && S.sentAcct && S.sentAcct !== acct) return S.sentAcct;
   if (S.notApplied && S.notAppliedAcct && S.notAppliedAcct !== acct && now - (S.sentAt || 0) < TR_ALLOC_PIN_MS) return S.notAppliedAcct;
   return null;
@@ -3383,7 +3403,7 @@ function trPollSoon(ms) { clearTimeout(TRP.timer); TRP.timer = setTimeout(trPoll
 function trCloudOwnerCheck(C) {
   const ep = C.st && C.st.cloud ? C.st.cloud.epoch : null;
   if (envCloudKind(C.st) === "signedOut" || (C.epoch != null && ep !== C.epoch)) {
-    C.sent = null; C.sentAcct = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.notAppliedAcct = null; C.save = null; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
+    C.sent = null; C.sentAcct = null; C.allocInflight = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.notAppliedAcct = null; C.save = null; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
     // 上一個人的過場與在途那一趟也不是這個人的:不清的話,B 按的暫停會併進 A 那一趟(trSend 單飛)而根本沒送出(稽核 M2)
     C.pending = null; C.sending = {}; C.cxSaved = null; C.cxPend = null; C.spCx = null; C.spGo = null; C.spErr = null; C.spAdded = null; trAlert("", null, C);
     C.just = { picked: {}, removed: {} };   // 呼吸點 5 分鐘樂觀標記也是上一個人的
@@ -3878,9 +3898,10 @@ function trPendingCheck() {
       都要沿用,否則「其實前一次已經進去了」會變成同一個動作執行兩次。被接受 / 被主機拒絕 = 這一顆用完了。
    本機那條路沒有 requestId 這個欄位,②等於原樣轉呼。 */
 async function trSend(S, cmd, args, intent) {
-  if (S.sending[cmd]) return S.sending[cmd];
+  const key = trSendKey(cmd, args);
+  if (S.sending[key]) return S.sending[key];
   const flight = (async () => {
-    const res = await S.api.tradeSend(cmd, args, S.reqIds[cmd] || null, intent || null);
+    const res = await S.api.tradeSend(cmd, args, S.reqIds[key] || null, intent || null);
     /* 每一個雲端寫入都開窗,不只存金額:halt / resume / close_all 的結果一樣只出現在下一份報告裡,
        而 C.pending 那條路只是叫畫面每 2.5 秒問主行程手上那一份,主行程照舊 15 秒才去抓一次——同一個病。
        trSend 是雲端寫入的唯一出口(envApi 的 tradeSend),掛在這裡一處就全收 */
@@ -3888,12 +3909,12 @@ async function trSend(S, cmd, args, intent) {
     /* 指令成功 = 事件流多了一筆(暫停 / 恢復 / 連接…):總覽那份 60 秒快取作廢,下一次畫總覽就重讀。
        不作廢的話剛按完「啟動,等新訊號才進場」,事件清單最新一筆還停在上一次(e2e 0.1.8 #76) */
     if (res && res.ok && S.ov) S.ov.at = 0;
-    if ((res && res.ok) || trKindOf(res) === "rejected") delete S.reqIds[cmd];
-    else if (res && typeof res.requestId === "string") S.reqIds[cmd] = res.requestId;
+    if ((res && res.ok) || trKindOf(res) === "rejected") delete S.reqIds[key];
+    else if (res && typeof res.requestId === "string") S.reqIds[key] = res.requestId;
     return res;
   })();
-  S.sending[cmd] = flight;
-  try { return await flight; } finally { delete S.sending[cmd]; }
+  S.sending[key] = flight;
+  try { return await flight; } finally { delete S.sending[key]; }
 }
 /* 送「會改變執行狀態」的指令(稽核 S3):一進來就掛 pending——確認框一關、ack 還沒回來的那段時間鈕就已經是過場態,
    不會再開第二個確認框、送第二個 close_all / restart_reconciler。失敗才把 pending 拿掉。 */
@@ -6610,8 +6631,11 @@ function trCfOpen(o) {
         if (poA) sentAl = trWith(S, () => { const rr = trReport(); return trAllocWith((rr || {}).config || {}, poA, trAcctLegacy(rr), step.amounts); });
         // 雲端 request_id 沿用鍵:多帳戶是帳戶＋整份 allocations,單帳戶是金額＋合約
         if (cloud) { const key = poA ? trAllocKey(poA, sentAl) : trAmountsKey(step.amounts) + JSON.stringify(step.contracts || null); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
+        if (poA && cloud) S.allocInflight = { acct: poA, at: Date.now() };
         if (poA) res = cloud ? await trSend(S, "amounts", { allocations: sentAl }) : await S.api.tradeSend("amounts", { allocations: sentAl });
         else res = cloud ? await trSend(S, "amounts", step) : await S.api.tradeSend("amounts", step);
+        // 在途記號:成功交給 S.sent(等回報)、確定沒寫(被拒／沒送到)就放;結果不明留著,擋存別的帳戶
+        if (poA && cloud && S.allocInflight && S.allocInflight.acct === poA && trKindOf(res) !== "unknown") S.allocInflight = null;
         if (poA && res && res.ok && trAllocMulti(sentAl)) trackEvent("macct_alloc", { env: cloud ? "c" : "l" });
         if (!(res && res.ok)) break;
         done++;

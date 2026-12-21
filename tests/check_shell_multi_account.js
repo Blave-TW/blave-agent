@@ -398,6 +398,40 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   ok("N6 名稱格失焦時省略號、全名在 title、第一欄 120–200、窄欄最寬 240;N9 沒內容的 .macct-sub 不佔高度",
     /text-overflow: ellipsis;/.test(css.slice(css.indexOf(".macct-nm {"), css.indexOf("}", css.indexOf(".macct-nm {")))) && /inp\.title = a\.name;/.test(cutF(src, "trAcctRows"))
     && /grid-template-columns: minmax\(120px, 200px\) minmax\(0, 1fr\)/.test(css) && /\.macct-nm \{ width: 100%; max-width: 240px; \}/.test(css) && /\.macct-sub:empty \{ display: none; \}/.test(css)); }
+// ── 程式稽核 r2 N6:整機層逐帳戶算(29026 形狀:永豐當原本帳戶,金額只在 binance__a3)──
+{ const V = { credentials: true, pair: true, order: true, account: true };
+  const mk = (ex, halt) => ({ venues: { sinopac: V }, halt: halt || {}, reconciler: { alive: true }, states: { btc: { symbol: "BTCUSDT", position: 1 }, txf: { symbol: "TXF", position: 1 } },
+    trade_accounts: [{ id: "sinopac", bound: true, halt: {} }, { id: "binance__a3", bound: true, halt: {} }, { id: "bingx__a4", bound: true, halt: {} }],
+    config: { amounts: { btc: 0, txf: 0 }, exchanges: { btc: ex, txf: "sinopac" }, allocations: { btc: { binance__a3: 500 }, txf: { sinopac: 0 } } } });
+  const now = mk("sinopac"), fixed = mk("binance"), held = mk("sinopac", { halted: true, reason: "exchange unbound" });
+  const zh = trZView("halted", held);
+  ok("29026 形狀:只有 binance__a3 有金額 → 整機能下的金額 > 0、不是 Z(整機〔啟動下單〕能按)、路由不算要存;runtime 改路由前後都一樣;整機 HALT 時整機鈕不停用(有出口)",
+    trTradableFunded(now) === 1 && trNoAmounts(now) === false && trRouteDirty(now) === false && trTradableFunded(fixed) === 1 && trNoAmounts(fixed) === false && trRouteDirty(fixed) === false
+    && trUnrouted(now).length === 0 && !zh.off, [trTradableFunded(now), trNoAmounts(now), trRouteDirty(fixed), zh]);
+  const none = mk("sinopac"); none.config.allocations.btc = { binance__a3: 0 };
+  const paused = mk("sinopac"); paused.trade_accounts[1].halt = { halted: true, source: "web" };
+  ok("…真的沒有帳戶有金額 → 照舊 Z;有金額的帳戶是用戶自己暫停的(整機啟動不解)→ 不算進整機能下的金額;單帳戶照舊",
+    trNoAmounts(none) === true && trTradableFunded(paused) === 0 && trTradableFunded({ venues: { binance: V }, config: { amounts: { btc: 5 }, exchanges: { btc: "binance" } }, states: {} }) === 1); }
+// ── 程式稽核 r2 N2:trSend 的單飛與 request_id 分帳戶(真的跑 trSend)──
+PENDING.push((async () => {
+  const mkSend = () => new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "async " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey);
+  const trSend = mkSend(), sent = []; let release;
+  const S = { env: "cloud", sending: {}, reqIds: {}, api: { tradeSend: (cmd, args, rid) => { sent.push([cmd, args, rid]); return sent.length === 1 ? new Promise((r) => { release = r; }) : Promise.resolve({ ok: true }); } } };
+  const pA = trSend(S, "halt", { account: "okx__a2", reason: "desktop ui" }), pW = trSend(S, "halt", { reason: "desktop ui" });
+  await new Promise((r) => setImmediate(r)); const a = J(sent.map((x) => x[1]));   // 先看送了幾筆再放 A(單飛吃掉整機那筆時 pW 會跟著 A 卡住,不能先 await 它)
+  release({ ok: true }); await pA; await pW;
+  const sent3 = []; let rel3; const S3 = { env: "cloud", sending: {}, reqIds: {}, api: { tradeSend: (cmd, args) => { sent3.push(args); return new Promise((r) => { rel3 = r; }); } } };
+  const q1 = trSend(S3, "halt", { account: "okx__a2", reason: "x" }), q2 = trSend(S3, "halt", { account: "okx__a2", reason: "x" });
+  await new Promise((r) => setImmediate(r)); const dup = sent3.length; rel3({ ok: true }); await q1; await q2;
+  ok("…同一個帳戶的暫停連按兩下照樣單飛(只送一筆)", dup === 1, dup);
+  const sent2 = [], S2 = { env: "cloud", sending: {}, reqIds: {}, api: { tradeSend: async (cmd, args, rid) => { sent2.push([cmd, args, rid]); return sent2.length === 1 ? { ok: false, kind: "unknown", error: "UNKNOWN_RESULT", requestId: "RID_A_0000000000000" } : { ok: true }; } } };
+  await trSend(S2, "halt", { account: "okx__a2", reason: "x" }); await trSend(S2, "halt", { account: "binance", reason: "x" }); await trSend(S2, "halt", { account: "okx__a2", reason: "x" });
+  ok("帳戶 A 的暫停在途時按整機暫停:整機那筆真的送出(不拿 A 的結果);A 結果不明後暫停 B 用新的 request_id,再暫停 A 才沿用 A 那顆",
+    a === J([{ account: "okx__a2", reason: "desktop ui" }, { reason: "desktop ui" }]) && sent2[1][2] === null && sent2[2][2] === "RID_A_0000000000000", [a, sent2]);
+  ok("trSendKey:帶帳戶的指令分帳戶(halt／close_all／resume {accounts}…),不帶帳戶與存金額照舊只用指令名;收斂時帳戶那幾顆也清(trClearRunIds)",
+    trSendKey("halt", { account: "a" }) === "halt|a" && trSendKey("resume", { accounts: ["b", "a"] }) === "resume|a,b" && trSendKey("halt", { reason: "x" }) === "halt" && trSendKey("amounts", { allocations: {} }) === "amounts"
+    && (() => { const ids = { halt: 1, "halt|a": 2, amounts: 3 }; trClearRunIds(ids); return J(ids) === J({ amounts: 3 }); })());
+})());
 // ── F 第八刀:雲端新增的 ack 帶回帳戶 id(裁 7B 自動開框要它)──
 { const CCM = require(path.join(__dirname, "..", "shell", "cloudcmd.js"));
   const ackRes = { status: 200, body: { status: "done", cmd: "credentials", ok: true, result: { credentials: 3, binance: null, account: "okx__a2" }, ts: 1 } };
@@ -795,3 +829,5 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
 }
 
 Promise.all(PENDING).then(() => { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); });
+// 有一條非同步測試卡住(promise 永遠不 resolve)時事件迴圈會排空、行程以 0 結束卻沒印結果:當紅
+process.on("beforeExit", () => { console.log("FAIL  有非同步測試沒跑完(卡住的 promise)"); process.exit(1); });
