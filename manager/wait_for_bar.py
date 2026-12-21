@@ -77,7 +77,7 @@ State: state/bar_wait/<name>.json
   computed_at / computed_behind : epoch seconds that run finished, and True when it was a prime
                          (the expected bar not in — or a TAIFEX index-futures bar across the session
                          break whose data stops far short of its close, _tw_data_behind; a ready run
-                         sets it False). computed_end: a prime's newest TXF bar END (lib.data.tw_bars_end),
+                         sets it False). computed_end: a prime's newest TXF bar END (lib.data._tw_bars_end_at),
                          the real date of its data when the strategy resamples finer bars (60m → 4h) lib/portfolio dates
                          the state.json a prime wrote by computed_bar's close instead of its mtime
                          (_stale_target_age): a prime on a feed hours behind (FinMind's 17:00
@@ -1235,8 +1235,8 @@ def _tick(name):
             _fetched_since = datetime.now(timezone.utc).replace(tzinfo=None)
             _dead = None
             try:
-                from lib.data import tw_bars_reset
-                tw_bars_reset()
+                from lib.data import _tw_bars_reset
+                _tw_bars_reset()
             except ImportError:   # an older lib: no session-break check
                 pass
             observed_ts, ready, straggler_symbol, latest = _check_freshness(mod, expected)
@@ -1632,10 +1632,10 @@ def _tw_fut_last_bar_before(kind, bar_open, td, holiday_fn, lots_night=False, da
 
 
 def _tw_bars_end():
-    """lib.data.tw_bars_end (the newest TXF bar's END this process fetched), None from an older lib."""
+    """lib.data._tw_bars_end_at (the newest TXF bar's END this process fetched), None from an older lib."""
     try:
-        from lib.data import tw_bars_end
-        return tw_bars_end()
+        from lib.data import _tw_bars_end_at
+        return _tw_bars_end_at()
     except ImportError:
         return None
 
@@ -1645,7 +1645,7 @@ TW_BEHIND_MINUTES = 30   # = lib/portfolio TARGET_STALE_FLOOR_S: session minutes
 
 def _tw_data_behind(expected, td, now, holiday_fn):
     """An intraday TAIFEX index-futures bar judged in (its label reached) whose fetched data
-    (lib.data.tw_bars_end: the newest TXF bar's END) stops more than TW_BEHIND_MINUTES session minutes
+    (lib.data._tw_bars_end_at: the newest TXF bar's END) stops more than TW_BEHIND_MINUTES session minutes
     before the bar's close, PRIME_GRACE_SECONDS after that close. A 4h bar labelled 12:00 holds the
     15:00–16:00 night hour; at FinMind's 17:05 backfill (Blave's live minutes stopped) its data ends
     13:45 — read as ready, the night traded on that signal. A bar polled within the grace of its close
@@ -1994,7 +1994,7 @@ def _maybe_prime(name, state, now, expected, td, latest, straggler_symbol):
     elif ran:
         state["computed_fp"], state["computed_bar"] = fp, newest_iso
         state["computed_at"], state["computed_behind"] = time.time(), True
-        state["computed_end"] = _tw_bars_end()
+        state["computed_end"] = _tw_bars_end() if td < timedelta(days=1) else None
         state["lag_since"] = None
         _end_feed_wait(state)
         _gap_closed(state)

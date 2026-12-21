@@ -4241,7 +4241,7 @@ def _computed_data_at(wait, written, bar):
     if not _finite(done) or newest is None or written > done + 5:
         return None
     # computed_end: the fetched TXF bars' own END (a 4h strategy on 60m bars: 13:00 + 1h, not + 4h)
-    end = wait.get('computed_end')
+    end = wait.get('computed_end') if bar < 86400 else None   # intraday only: a daily bar keeps its label's day
     close = end if _finite(end) else (newest - datetime(1970, 1, 1)).total_seconds() + bar
     return close if close < written else None
 

@@ -425,7 +425,7 @@ check(portfolio._stale_target_age("missing") is None, "no state / no bar_wait fi
 # a target computed on data already behind (a prime: FinMind's 17:00 backfill with the night open,
 # a fresh deploy during an outage) is dated by its newest bar's close, not by state.json's mtime
 def put_computed(name, state, age, bar_ago, computed_lag=1, pending=True, failed_ago=None, iv=H,
-                 behind=True, at=None):
+                 behind=True, at=None, end_ago=None):
     """state.json written `age` s before `at` (now) by a wait_for_bar run that finished computed_lag s
     later, on a newest bar whose label is bar_ago s before the write; behind = that run was a prime."""
     path = f"strategies/{name}/state.json"
@@ -435,6 +435,7 @@ def put_computed(name, state, age, bar_ago, computed_lag=1, pending=True, failed
     bar_label = datetime.utcfromtimestamp(w - bar_ago).isoformat()
     json.dump({"last_processed_bar": None, "computed_bar": bar_label, "computed_at": w + computed_lag,
                "computed_behind": behind,
+               "computed_end": None if end_ago is None else w - end_ago,
                "pending_since": datetime.utcfromtimestamp(w - 60).isoformat() if pending else None,
                "last_attempt_failed_at": None if failed_ago is None else time.time() - failed_ago},
               open(f"state/bar_wait/{name}.json", "w"))
@@ -644,6 +645,56 @@ check(wfb._tw_data_behind(U(15, 12), timedelta(hours=4), U(15, 17, 5), lambda d:
 ld._tw_bars["end"] = calendar.timegm(U(15, 15, 35).timetuple())
 check(not wfb._tw_data_behind(U(15, 12), timedelta(hours=4), U(15, 17, 5), lambda d: False),
       "_tw_data_behind: data to 15:35 (25 session minutes short): not behind")
+
+# M21: tw_bars_end is a bar's END (60m bins: label + 1h; 1m: the END label itself). On a normal day a 4h
+# strategy on 60m bars polled late (16:06, the machine woke) sees data to 16:00: not behind
+feed(False)
+ld._CACHE_DIR = __import__("pathlib").Path(tempfile.mkdtemp(prefix="t4-cache-"))
+CLK["at"] = U(15, 16, 6)
+ld._tw_bars_reset()
+ld.fetch_twfutures_ohlcv("TMF", "60m", "2026-12-08", None, {})
+end60 = ld._tw_bars_end_at()
+check(end60 == calendar.timegm(U(15, 16).timetuple()),
+      f"M21 60m: the newest bar labelled 15:00 ends 16:00 ({end60 and pd.Timestamp(end60, unit="s") + TPE8})")
+check(not wfb._tw_data_behind(U(15, 12), timedelta(hours=4), U(15, 16, 6), lambda d: False),
+      "M21 4h on 60m, normal day, polled at 16:06 with data to 16:00: not behind")
+real_raw = ld._fetch_twfutures_raw_smart
+
+
+def raw_1m(symbol, schema, s, e, headers):
+    labs = sorted(x for x in VIS if VIS[x] <= CLK["at"] and pd.Timestamp(s) <= x)
+    return pd.DataFrame({"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+                        index=pd.DatetimeIndex(labs, tz="UTC"))
+
+
+ld._fetch_twfutures_raw_smart = raw_1m
+ld._tw_bars_reset()
+ld.fetch_twfutures_ohlcv("TMF", "1m", "2026-12-14", None, {})
+ld._fetch_twfutures_raw_smart = real_raw
+check(ld._tw_bars_end_at() == calendar.timegm(U(15, 16, 6).timetuple()) - 60,
+      "M21 1m: END labels — the newest (16:05) is its own END")
+
+# M22: a daily TXF strategy reading 60m bars is never judged by _tw_data_behind (`not daily`): at 08:10
+# after the outage day its 08:00 bar (UTC day) has data only to 13:45 the day before — still ready
+setup({"t1d": (LONG, "1d", 60, None, {"src": 'SYMBOL = "TMF"\nfrom lib.data import fetch_twfutures_ohlcv\n'
+                                              'def fetch_data(h):\n    return fetch_twfutures_ohlcv(SYMBOL, "60m", '
+                                              '"2026-12-08", None, h)\n'})}, False)
+ld._CACHE_DIR = __import__("pathlib").Path(tempfile.mkdtemp(prefix="t1d-cache-"))
+feed(True)
+CLK["at"] = U(16, 8, 10)
+wfb._tick("t1d")
+st = wfb._load_state("t1d")
+check(st.get("computed_behind") is False and st.get("last_processed_bar"),
+      f"M22 daily on 60m after the outage day: ready as before, no prime ({st.get('computed_behind')}, "
+      f"{st.get('last_processed_bar')})")
+
+# D1: a daily target from a prime carrying computed_end (13:45 the day before the write) keeps its label's
+# day: six days into a closure it is not held
+src_setup("d6", "1d", TXF_SRC)
+W = calendar.timegm((2027, 2, 4, 9, 0, 0))   # 2027-02-04 17:00 Taipei
+put_computed("d6", LONG, 6 * D, 9 * H, end_ago=3 * H + 15 * 60, at=W + 6 * D)
+check(portfolio._stale_target_age("d6", now=W + 6 * D) is None,
+      "D1 daily, primed with computed_end, the 6th day of a closure: dated by its label's day, not held")
 
 print(f"\n{fails} FAILED" if fails else "\nall ok")
 sys.exit(1 if fails else 0)

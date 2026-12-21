@@ -7199,16 +7199,16 @@ def _tw_feed_episode(broker, source, reason, now):
 
 # The END of the newest intraday TXF bar this process fetched (epoch; a resampled bin's label + its step):
 # manager/wait_for_bar asks it whether an expected bar that spans a session break is really whole
-# (_tw_data_behind) — a 4h bar labelled 12:00 is "in" from its first minute, also when Blave's minutes
+# (_tw_data_behind) — internal: strategies do not call these. A 4h bar labelled 12:00 is "in" from its first minute, also when Blave's minutes
 # stop at 13:45 and the 15:00–16:00 night hour never came.
 _tw_bars = {'end': None}
 
 
-def tw_bars_reset():
+def _tw_bars_reset():
     _tw_bars['end'] = None
 
 
-def tw_bars_end():
+def _tw_bars_end_at():
     return _tw_bars['end']
 
 
