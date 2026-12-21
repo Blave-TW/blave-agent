@@ -332,6 +332,10 @@ cr.note_rolls("capital")
 check(not (cr._load_state().get(cr._ROLLS) or {}).get("read"), "W9 no table: nothing recorded, no error")
 check("def note_rolls" in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
       and "note_rolls(venue)" in src, "W10 the reconciler's poll reads the table")
+_tp = src[src.index("def _ctpro_tamper_poll"):]
+_tp = _tp[:_tp.index("\ndef ")]
+check(-1 < _tp.find("_ctpro_polls_here(") < _tp.find("note_rolls(venue)"),
+      "W10b only the process that polls CTPro reads the roll table (polls_here returns first; one shared record per machine)")
 
 # ── R: replay, three brokers ─────────────────────────────────────────────────────────────────────────────────
 print("== R replay")
@@ -647,7 +651,7 @@ print("== Q audit round 1")
 cr._now = lambda: ROLL + 30000
 for venue in ("capital", "president", "sinopac"):
     old, new = CODES[venue]
-    # B1 a short with nothing in flight written off: the file comes down with the book, one P2 row, no 補 / five checks
+    # B1 a short with nothing in flight written off: the file comes down with the book, one P2 row, no 補 / six checks
     setup(venue, held=2)
     windows(False)
     pf._ACCOUNT_SHORT_MIN_S = 0
@@ -657,7 +661,7 @@ for venue in ("capital", "president", "sinopac"):
     check(BOOK[venue]["TMF"] == 0 and cr._load_state()["TMF"]["target"] == 0 and len(rows) == 1
           and rows[0].get("p1") is False and rows[0].get("written") is True
           and "補" not in rows[0]["error"] and cr.CHECK_WORDS not in rows[0]["error"],
-          f"Q1 ({venue}) written off: book 0, CTPro's file 0, one P2 row without 補 or the five checks ({rows})")
+          f"Q1 ({venue}) written off: book 0, CTPro's file 0, one P2 row without 補 or the six checks ({rows})")
     for t in (ROLL + 30200, ROLL + 30300):
         step(venue, [], t)
     lag = [r for r in errors() if r.get("why") == "lag"]
@@ -1018,6 +1022,20 @@ check(raises(lambda: rc._ctpro_place("capital", "TMF", 1, False), cr.RoutedToCTP
       "Q23 …and a CTPro target from it is refused (fail-closed), nothing written")
 os.environ["BLAVE_ACCOUNT"] = "capital"
 check(rc._ctpro_book("capital") and pf._ctpro_book_on("capital"), "Q24 the route's own account (its bare id): on")
+# W10b by behaviour (code-auditor ctpro-tidy-switch P3): the roll table is read only by the process that polls CTPro
+_nr, _ct, _cd, _rolls_by = cr.note_rolls, cr.check_tamper, cr.check_disabled, []
+cr.note_rolls = lambda v, *a, **k: _rolls_by.append((os.environ.get("BLAVE_ACCOUNT"), v))
+cr.check_tamper = lambda v, act=True: []
+cr.check_disabled = lambda v: []
+try:
+    for _acct in ("capital__a2", "capital"):
+        os.environ["BLAVE_ACCOUNT"] = _acct
+        rc._ctpro_tamper_poll()
+finally:
+    cr.note_rolls, cr.check_tamper, cr.check_disabled = _nr, _ct, _cd
+os.environ["BLAVE_ACCOUNT"] = "capital"
+check(_rolls_by == [("capital", "capital")],
+      f"W10c a second 群益 account's poll does not read the roll table; the route's own account does ({_rolls_by})")
 del os.environ["BLAVE_ACCOUNT"]
 check(cr.book_on("capital") and not cr.book_on("capital__a2"),
       "Q44 a process started for no account (the runtime's account_reader): a second account's id is off, the bare id on")
@@ -1166,8 +1184,8 @@ MS = {"lowered": "帳本與 CTPro 的口數檔已改成 +0 口。",
       "reentry_held": "帳本與 CTPro 的口數檔已改成 +0 口。策略要的 +2 口暫時被擋，Blave 之後會再寫。"}
 MSE = {"lowered": "Book and CTPro's file set to +0.",
        "pending": "Book set to +0. CTPro's file isn't lowered yet, and Blave lowers it as soon as it can.",
-       "reentered": "Book set to +0. Blave re-entered per the strategy with +2 lots for CTPro. To stop, press Pause Trading.",
-       "reentry_held": "Book and CTPro's file set to +0. The strategy's +2 lots are held back for now, and Blave writes them later."}
+       "reentered": "Book set to +0. Blave re-entered per the strategy, setting CTPro's target to +2. To stop, press Pause Trading.",
+       "reentry_held": "Book and CTPro's file set to +0. The strategy's target of +2 is held back for now, and Blave writes it later."}
 check(all(cr.manual_short_words("capital", "TMF", 2, 0, st, 2) == head + MS[st] for st in cr.MANUAL_STATES)
       and all(cr.manual_short_words("capital", "TMF", 2, 0, st, 2, en=True).endswith(MSE[st]) for st in cr.MANUAL_STATES),
       "D6 the manual-close row, four states (zh / en)")

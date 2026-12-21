@@ -2392,7 +2392,7 @@ msgstr "CTPro disabled this strategy. It now ignores lot changes, including exit
 
 # 停用框 ②:帳上口數與目標(只有兩者不同時才出;第 0 關)
 msgid "ctp.off2"
-msgstr "{prod} holds {held} lots, and the target is {tgt}."
+msgstr "{prod} holds {held}, and the target is {tgt}."
 
 # CTPro 那幾句並列時最後一項前的連接(zh 同頓號;en “ and ”)
 msgid "ctp.listAnd"
@@ -2468,7 +2468,7 @@ msgstr "The group row matching the target doesn’t mean it filled. Go by the ac
 
 # 頁首紅字槽:CTPro 恢復後帳上跟目標不同(單檔;held、tgt 帶正負號,每輪重算)
 msgid "ctp.alertShort"
-msgstr "CTPro is back, but {prod} holds {held} lots against a target of {tgt}."
+msgstr "CTPro is back, but {prod} holds {held} against a target of {tgt}."
 
 # 頁首紅字槽:同上,好幾個檔
 msgid "ctp.alertShortN"
@@ -2484,11 +2484,11 @@ msgstr "{prod} doesn’t match the target after CTPro restore"
 
 # 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNote"
-msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) on its row only if “庫存” (position) in CTPro’s account area matches the account."
+msgstr "Holds {held}, target {tgt}. Press “補” (fill) on its row only if “庫存” (position) in CTPro’s account area matches the account."
 
 # 事件列附註:目標是 0(補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNoteZero"
-msgstr "Holds {held} lots, target 0. Press “清” in the “清倉” (close out) column only if “庫存” (position) in CTPro’s account area matches the account."
+msgstr "Holds {held}, target 0. Press “清” in the “清倉” (close out) column only if “庫存” (position) in CTPro’s account area matches the account."
 
 # 總覽事件列:CTPro 模式下暫停的附註(12-07 事件表;取代 tr.ov.evHaltNote 的「平倉與停損停利照常執行」)
 msgid "ctp.evHaltNote"
@@ -2496,7 +2496,7 @@ msgstr "CTPro keeps the last lots"
 
 # 本機通知內文:附註第一句
 msgid "ctp.notifShortNote"
-msgstr "Holds {held} lots, target {tgt}."
+msgstr "Holds {held}, target {tgt}."
 
 # 設定 › 送單:區標題與選單名
 msgid "ctp.route"
@@ -3036,7 +3036,7 @@ msgstr "Switch Back"
 
 # 切回被擋:帳本跟帳上對不上
 msgid "ctp.backBlock"
-msgstr "{prod}: Blave records {a} lots, the account holds {b}. They must match to switch back."
+msgstr "{prod}: Blave records {a}, the account holds {b}. They must match to switch back."
 
 # 切回被擋:出路(「送到帳上」不寫「補上」,免得跟別按的「補」同字;ctpro-check6 12-20)
 msgid "ctp.backBlockDo"
@@ -3115,9 +3115,9 @@ msgid "ctp.evManual"
 msgstr "{prod} held fewer lots than the book"
 
 
-# 設定框錯誤與送單選單停用原因:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;字照 CTPro UX 稽核 F11 建議改,待設計師定稿)
+# 設定框錯誤與送單選單停用原因:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;字照 CTPro UX 稽核 F11、設計師 12-21 定稿)
 msgid "ctp.multiAcct"
-msgstr "This computer has more than one {venue} account, and CTPro takes only one. Disconnect the one CTPro won’t use."
+msgstr "This computer has more than one {venue} account, and CTPro takes only one. Disconnect every account CTPro won’t use."
 
 # 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;設計師 12-18 定字)
 msgid "ctp.evMismatch"
@@ -3133,7 +3133,7 @@ msgstr "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) 
 
 # 事件列與本機通知標題:帳戶設定檔讀不到滿 10 分鐘(manager/reconciler kind ctpro_owner_unknown,P1;設計師 12-19 定字)
 msgid "ctp.evOwner"
-msgstr "Can't read account settings: Taiwan index futures lots on hold"
+msgstr "Can’t read account settings: Taiwan index futures lots on hold"
 
 # 事件列附註:帳戶設定檔讀不到
 msgid "ctp.evOwnerNote"
@@ -3153,7 +3153,7 @@ msgstr "Likely closed by hand, and the book now matches the account. CTPro’s f
 
 # 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;設計師 12-18 定字)
 msgid "ctp.evManualNoteHeld"
-msgstr "Likely closed by hand, and CTPro’s file now matches the account. The strategy’s {tgt} lots go to CTPro once the pause or hold lifts."
+msgstr "Likely closed by hand, and CTPro’s file now matches the account. The strategy’s target of {tgt} goes to CTPro once the pause or hold lifts."
 
 # 舊的多出曝險提醒列沒存口數(n)時的附註:不帶口數那句(事件列、本機通知內文)
 msgid "ctp.evOverNoteNoN"
@@ -3162,7 +3162,7 @@ msgstr "Holds {held}, target {tgt}. Close the extra at the broker."
 
 # 同 zh
 msgid "ctp.evMismatchNoteRoll"
-msgstr "Two months held, {held} in all, target {tgt}. CTPro may still be rolling."
+msgstr "Two months held, {held} in all, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on."
 
 # 同 zh
 msgid "ctp.evOverOk"
@@ -3178,7 +3178,7 @@ msgstr "After the account fell short of the book, the strategy set CTPro’s tar
 
 # 同 zh
 msgid "ctp.mismatchDoOver"
-msgstr "If the extra {n} are yours, close them at {venue}."
+msgstr "If the extra lots are from your own trades, close them at {venue}."
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
@@ -15830,7 +15830,7 @@ msgstr "Your other accounts may not trade, and their exits and stops may not run
 msgid "macct.amr.venueC"
 msgstr "Some accounts can’t run on the cloud machine. They aren’t trading, and their exits and stops won’t run. Disconnect them in Settings."
 
-# 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11);草稿待設計師定稿
+# 送單選單:多帳戶但回報還沒帶帳戶清單,判不出同一家券商有沒有第二個帳戶,「交給 CTPro…」先停用(CTPro UX 稽核 F11;設計師 12-21 定稿)
 msgid "ctp.multiAcctUnread"
 msgstr "The account list hasn’t loaded yet, so CTPro can’t be chosen."
 

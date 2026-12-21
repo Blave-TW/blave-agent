@@ -14,7 +14,7 @@ included. Its notice goes away on one click.
   D  UserStrategy (the primary) / today's log say a Blave strategy is off: reported once per time off,
      audited, a ctpro_lag P1 row from the reconciler; on again in UserStrategy ends it; read only;
      nothing read while the route is off
-  X  a close CTPro will not send because it switched the strategy off: close_row says so (not the five checks)
+  X  a close CTPro will not send because it switched the strategy off: close_row says so (not the six checks)
   K  GRACE_S still covers a missed read and the follow time T5 measured; the CTPro model below trips no
      later than the real one did on the reads in its log
 
@@ -1093,7 +1093,7 @@ check(extra.get("reason") == "ctpro_disabled" and "Blave_TMF" in msg and "（連
       and "請聯繫我們" not in msg and "救不回" not in msg and "「改由 Blave 直接平」" in msg
       and cr.CHECK_WORDS not in msg and "〔" not in msg and extra.get("exits") == ["recheck", "direct"]
       and "先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」" in msg,
-      f"X2 CTPro switched it off: the row says so (not the five checks), both ways out kept, the direct close "
+      f"X2 CTPro switched it off: the row says so (not the six checks), both ways out kept, the direct close "
       f"only after CTPro's trading switch is off (once the strategy is back, CTPro would trade its old -1) ({msg})")
 check(cr.DISABLED_CLOSE_WORDS == ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。"
                                   "要現在平，先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")

@@ -1484,10 +1484,10 @@ def manual_short_words(venue, root, book, held, state="lowered", target=None, en
         return head + {
             "lowered": f"Book and CTPro's file set to {held:+d}.",
             "pending": f"Book set to {held:+d}. CTPro's file isn't lowered yet, and Blave lowers it as soon as it can.",
-            "reentered": f"Book set to {held:+d}. Blave re-entered per the strategy with {tgt} lots for CTPro. To stop, press "
+            "reentered": f"Book set to {held:+d}. Blave re-entered per the strategy, setting CTPro's target to {tgt}. To stop, press "
                          f"Pause Trading.",
-            "reentry_held": f"Book and CTPro's file set to {held:+d}. The strategy's {tgt} lots are held back for now, and "
-                            f"Blave writes them later.",
+            "reentry_held": f"Book and CTPro's file set to {held:+d}. The strategy's target of {tgt} is held back for now, and "
+                            f"Blave writes it later.",
         }[state]
     head = f"{name} {root} 帳上 {held:+d} 口，比 Blave 帳本 {book:+d} 口少（多半是手動平掉的）。"
     return head + {
@@ -1571,8 +1571,8 @@ def settlement_rolls(raw, venue, unknown=None):
 
 
 def note_rolls(venue, now=None):
-    """Read UserSettlementNew (the route's `ctpro_user_settlement`, else CTPro's default path) when it changed and keep
-    its roll times in the record. Read only on CTPro's side; never raises."""
+    """Read UserSettlementNew (CTPro's default path, USER_SETTLEMENT_PATH) when it changed and keep its roll times in
+    the record. Read only on CTPro's side; never raises."""
     now = _now() if now is None else now
     try:
         route = load_route()

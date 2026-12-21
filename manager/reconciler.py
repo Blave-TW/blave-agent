@@ -518,7 +518,6 @@ def _ctpro_tamper_poll():
         return
     if hit:
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT (put back when safe)")
-    # TODO(ctpro multi-account): one reconciler per machine reads the roll table into the shared record
     note_rolls = getattr(ctpro_route, 'note_rolls', None)   # a half-updated workspace's lib lacks it
     if note_rolls and route.get('on') is True and getattr(ctpro_route, 'B_READY', False):
         note_rolls(venue)   # CTPro's roll table, while its rows are there (a row is gone once its roll ran)
