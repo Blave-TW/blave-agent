@@ -272,6 +272,11 @@ def _venue_bound():
     try:
         from lib.venue_wiring import _ui_bound_ids
         ids = _ui_bound_ids()
+        account = os.environ.get("BLAVE_ACCOUNT")
+        if ids is not None and account:
+            # its view names its keys by the venue (binance__a3 → BINANCE_*); its own id must be listed, a TW broker's bare id too
+            v = venue_of(account)
+            ids = {v} if account in ids or (venue_traits.has(v, "hand_wired") and v in ids) else set()
         env = _env_venue_ids()
         return bool(env if ids is None else env & ids)
     except Exception as e:

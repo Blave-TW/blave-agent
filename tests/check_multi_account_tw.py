@@ -96,7 +96,7 @@ HAND = "PRESIDENT__A2_API_KEY=x\nPRESIDENT__A2_SECRET_KEY=y\nSINOPAC__A3_API_KEY
 # Binance (legacy), binance__a2, 永豐 sinopac__a2 … named sinopac__a4 here so its seq is above binance__a2's
 ws = workspace("b_s", BINANCE_ROWS + SINOPAC_ROWS + HAND + "blave_api_key=bk\n",
                accounts=["binance", "binance__a2", "sinopac__a4"],
-               manifest=["binance", "binance__a2", "sinopac__a4"],
+               manifest=["binance", "binance__a2", "sinopac"],
                config={"amounts": {"s1": 100, "tx": 0, "p1": 0, "loose": 5, "blank": 5},
                        "exchanges": {"s1": "binance", "tx": "sinopac", "p1": "paper", "blank": ""},
                        "allocations": {"tx": {"sinopac__a4": 2}, "s1": {"binance__a2": 50}}})

@@ -253,11 +253,15 @@ def clear_session(session_id):
     conn.close()
 
 
-def last_turn_at(session_id):
-    """created_at of this session's newest stored turn, or None when it has none yet."""
+def last_turn_at(session_id, role=None):
+    """created_at of this session's newest stored turn (only `role`'s rows when given), or None when it has none."""
     conn = _conn()
-    row = conn.execute("SELECT MAX(created_at) FROM turns WHERE session_id = ?",
-                       (session_id,)).fetchone()
+    if role is None:
+        row = conn.execute("SELECT MAX(created_at) FROM turns WHERE session_id = ?",
+                           (session_id,)).fetchone()
+    else:
+        row = conn.execute("SELECT MAX(created_at) FROM turns WHERE session_id = ? AND role = ?",
+                           (session_id, role)).fetchone()
     conn.close()
     return row[0] if row and row[0] is not None else None
 

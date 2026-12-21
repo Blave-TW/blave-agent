@@ -4124,6 +4124,7 @@ def _scheduler_loop(restart=False):
             _log(f"downtime startup check failed: {type(e).__name__}: {e}")
         threading.Thread(target=_downtime_watch_loop, daemon=True, name="downtime-watch").start()
         threading.Thread(target=_auto_bt_loop, daemon=True, name="auto-rebacktest").start()
+        threading.Thread(target=_queued_rerun_loop, daemon=True, name="queued-rerun").start()
         # The desktop's watch is its daemon's supervisor tick: never two. Cloud Windows stays off until
         # the uid=1 canary shows LocalSystem can terminate the NSSM reconciler (spec §2.3, audit 0.1.57)
         if not _local_mode() and platform.system() != "Windows":
@@ -5798,6 +5799,7 @@ def _cmd_amounts(args):
     if not isinstance(cfg, dict):
         raise RuntimeError("portfolio config unreadable (not a dict) — try again")
     old_amounts = cfg.get("amounts") if isinstance(cfg.get("amounts"), dict) else {}
+    old_routes = cfg.get("exchanges") if isinstance(cfg.get("exchanges"), dict) else {}
     # 下單方式 is pinned off the membership BEFORE it changes (a config from
     # before the global setting derives it from amounts), and the legacy map an
     # older workspace lib reads is re-fanned so a new member trades the same style
@@ -5839,10 +5841,21 @@ def _cmd_amounts(args):
             n: (old.get(n) or default_venue) for n in clean
         }
     # (strategy, venue, dollars there): what every market rule below judges — one route per strategy on
-    # a machine with one account; on several, the original route and each added account's cell
-    routes = [(k, cfg["exchanges"].get(k), clean[k]) for k in clean] + [
-        (k, venue_traits.venue_of(a), v) for k in clean for a, v in sorted((allocations or {}).get(k, {}).items())
-        if _SCOPED_ARG_RE.fullmatch(a)]
+    # a machine with one account; on several, the original route and each added account's cell. On
+    # several, the original route at 0 of a strategy with a cell on an added account is not judged (money
+    # there, or 0 = that account converging to flat, Wei 12-21), nor of a member already saved on that route
+    # (unchecked off its added account it is left there at 0: the next save must not lock it out), nor an
+    # added account's 0 cell of one with money elsewhere; the original route stays in `exchanges` for the
+    # reconciler. A member joining the original account at 0 alone (no added-account cell) is still refused
+    own = [(k, cfg["exchanges"].get(k), clean[k]) for k in clean]
+    cells = [(k, venue_traits.venue_of(a), v) for k in clean for a, v in sorted((allocations or {}).get(k, {}).items())
+             if _SCOPED_ARG_RE.fullmatch(a)]
+    if allocations is not None:
+        celled = {k for k, _v, _amt in cells}
+        kept = {k for k in old_amounts if k in clean and old_routes.get(k) == cfg["exchanges"].get(k)}
+        own = [r for r in own if r[2] > 0 or (r[0] not in celled and r[0] not in kept)]
+        cells = [r for r in cells if r[2] > 0 or totals[r[0]] <= 0]
+    routes = own + cells
     # 統一 / 群益 / 永豐 trade TW index futures only (TXF / MXF / TMF): a member routed there whose
     # SYMBOL is anything else (BTCUSDT…), or a portfolio (Type C, no symbol to judge), is
     # refused at save time, by name, instead of blowing up in the reconciler's first round.
@@ -9396,8 +9409,8 @@ def _resume_restore_watch():
         if not _VERSION_RESTORE_NAME_RE.fullmatch(name):
             continue
         doc = _read_rerun_doc(name)
-        if not doc or doc.get("status") != "running":
-            continue
+        if not doc or doc.get("status") != "running" or _rerun_queued(doc):
+            continue   # a queued one has no run yet: _start_queued_reruns starts it
         pid = doc.get("pid")
         if _rerun_pid_alive(name, pid):
             _log(f"adopting restore rerun of {name} (pid {pid})")
@@ -9463,6 +9476,80 @@ def _start_rerun(name, n, path, expect_hash=None):
     _RERUN_PROCS[name] = proc
     threading.Thread(target=_watch_rerun, args=(name, proc), daemon=True,
                      name="restore-rerun-watch").start()
+
+
+# A pinned auto-iterate session the user stopped (or whose close failed) puts round 0 back without a rerun: the turn
+# must end quickly (audit 0.1.59 M1). agent_turn.queue_pin_rerun then writes rerun.json as {n, at, status: "running",
+# queued: PIN_RERUN_QUEUED} with no pid, so the page shows 重跑中 at once (canon strategy-versions §5); this process
+# owns the run. The file is in the agent's reach: n, the index's current and the file's hash are checked again here,
+# the script path is this side's own, and only a rerun is started — never a restore.
+PIN_RERUN_QUEUED = "iterate_pin"   # = agent_turn.PIN_RERUN_QUEUED
+RERUN_QUEUE_POLL_S = 5
+
+
+def _rerun_queued(doc):
+    return doc.get("queued") == PIN_RERUN_QUEUED and "pid" not in doc
+
+
+def _rerun_running():
+    return any(p.poll() is None for p in list(_RERUN_PROCS.values()))
+
+
+def _start_queued_reruns():
+    """One queued rerun.json → its rerun (pinned to v<n>'s hash) per scan, and none while a rerun this process started
+    is still going (the queue is in the agent's reach: fifty queued records must not become fifty backtests next to the
+    live ticks). A record whose file is no longer v<n> (the next turn already edited it), or whose strategy.py
+    resolves outside strategies/, is dropped. Returns the names started."""
+    try:
+        names = sorted(os.listdir(os.path.join(WORKSPACE, "strategies")))
+    except OSError:
+        return []
+    started, dropped = [], []
+    for name in names:
+        if started or _rerun_running():
+            break
+        if not _VERSION_RESTORE_NAME_RE.fullmatch(name):
+            continue
+        doc = _read_rerun_doc(name)
+        if not doc or doc.get("status") != "running" or not _rerun_queued(doc):
+            continue
+        with _RESTORE_LOCK:
+            doc = _read_rerun_doc(name)
+            if not doc or doc.get("status") != "running" or not _rerun_queued(doc):
+                continue   # a restore from the page took it over meanwhile
+            n = doc.get("n")
+            script = f"strategies/{name}/strategy.py"
+            try:
+                cur = atomic_file.load_json(_versions_path(name, "index.json"), encoding="utf-8").get("current")
+            except (OSError, ValueError, AttributeError):
+                cur = None
+            h = _version_code_hash(name, n) if isinstance(n, int) and not isinstance(n, bool) else None
+            root = os.path.realpath(os.path.join(WORKSPACE, "strategies"))
+            inside = os.path.realpath(os.path.join(WORKSPACE, script)).startswith(root + os.sep)
+            if not h or cur != n or not inside or not _file_is_version({"script": script}, name, n):
+                _remove_retry(_versions_path(name, "rerun.json"), "queued re-run record")
+                _log(f"queued rerun of {name} v{n} dropped: the file is no longer that version or not in strategies/")
+                dropped.append(name)
+                continue
+            try:
+                _start_rerun(name, n, os.path.join(WORKSPACE, script), h)
+            except ValueError as e:   # its record could not be written: not retried every poll
+                _log(f"queued rerun of {name} v{n} not started: {e}")
+                _remove_retry(_versions_path(name, "rerun.json"), "queued re-run record")
+                continue
+            started.append(name)
+    if started or dropped:   # a dropped record also changes the page (重跑中 → the strategy as it now is)
+        _push(_ON_APPLIED, "pin rerun")
+    return started
+
+
+def _queued_rerun_loop():
+    while True:
+        try:
+            _start_queued_reruns()
+        except Exception as e:
+            _log(f"queued rerun scan failed: {type(e).__name__}: {e}")
+        time.sleep(RERUN_QUEUE_POLL_S)
 
 
 def _record_version_event(name, n, prev, backed_up, kind=None):
@@ -10736,7 +10823,8 @@ def _auto_bt_busy(name):
         return True
     doc = _read_rerun_doc(name)
     if doc and doc.get("status") == "running":
-        return True
+        import strategy_reporter   # a queued record no listener started (an older listener): not a run
+        return not strategy_reporter.rerun_queue_stale(doc)
     with _PERF_PENDING_LOCK:
         return name in _PERF_PENDING
 

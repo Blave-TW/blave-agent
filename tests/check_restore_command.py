@@ -12,12 +12,16 @@ carries a copy of this repo's lib/.
   3. The re-run's end states: DATA / REFUSED / TIMEOUT (killed) → failed + that code; the
      same command again (the page's 再跑一次) backs nothing up and completes; an edit that
      overtakes the re-run → rerun.json removed, not left at running (moot).
+  3b. A pinned auto-iterate close (agent_turn.queue_pin_rerun → queued rerun.json): the report shows the
+     re-run at once; the listener's scan re-checks current and the file's hash, then only re-runs (no
+     restore, no event); a changed file or a wrong n drops the record; a listener restart leaves it queued.
   4. A second restore kills the first re-run; a refused restore (LIVE / NO_VERSION) leaves a
      running re-run and the file alone; delete_strategy kills a running re-run and the folder
      stays gone; a listener restart adopts a live re-run and settles a dead one.
   5. The agent hears about it: agent_turn injects one system line on the conversation's next
      turn (name, version, previous version, the backup path) — not in a new conversation,
-     not for events older than the conversation's last turn — through both build_prompt
+     not for events older than the conversation's previous user row (what a turn's close wrote is told
+     once), pin restore / pin missed in their own lines, unknown kinds dropped first — through both build_prompt
      calls. local_daemon allows the command (signed); the desktop's feature_used whitelist
      has version_restore.
 
@@ -340,6 +344,141 @@ check(env_seen.get("BLAVE_MODE") == "backtest" and env_seen.get("BLAVE_QUIET") =
       "the re-run env is a quiet backtest (explicit, so the Windows denylist cannot strip it)")
 check(wait(lambda: rerun_doc() is None), "(back to a clean state)")
 
+# ── 3b. a pinned auto-iterate session put round 0 back without a rerun (spec canary-1196 §1-C; audit canary-fix P1-1)
+# agent_turn.queue_pin_rerun writes a queued rerun.json (page: 重跑中 at once); this process starts the rerun only
+events_before = read(cl.VERSION_EVENTS_PATH)
+backup_before = read(os.path.join(VDIR, "pre-restore.py"))
+os.remove(os.path.join(SDIR, "stats.json"))   # what lib's restore leaves: stats.json moved aside, current = round 0
+check(agent_turn.queue_pin_rerun(NAME, 1) is True and rerun_doc().get("queued") == cl.PIN_RERUN_QUEUED
+      and "pid" not in rerun_doc(), "pin rerun: agent_turn writes a queued rerun.json with no pid")
+check(cl.PIN_RERUN_QUEUED == agent_turn.PIN_RERUN_QUEUED, "…the queued mark is the same on both sides")
+rr = rep._read_versions(NAME).get("rerun")
+check(rr and rr["status"] == "running" and rr["n"] == 1, f"…the report shows 重跑中 before any run starts ({rr})")
+check(agent_turn.queue_pin_rerun(NAME, 1) is False, "…queued again while one is pending: left as it is")
+stale = dict(rerun_doc(), at=int(time.time()) - rep.RERUN_QUEUE_STALE_S - 5)
+cl._write_json_atomic(os.path.join(VDIR, "rerun.json"), stale)
+check(rep._read_versions(NAME).get("rerun") == {"n": 1, "status": "failed", "at": stale["at"], "err": "EXIT"},
+      "…still queued past RERUN_QUEUE_STALE_S (no listener picked it up) → reported failed / EXIT, not 重跑中 forever")
+check(rep.RERUN_QUEUED == cl.PIN_RERUN_QUEUED and rep.RERUN_QUEUE_STALE_S > 10 * cl.RERUN_QUEUE_POLL_S,
+      "…same queued mark; the stale limit is well past the scan interval")
+cl._write_json_atomic(os.path.join(VDIR, "rerun.json"), dict(stale, at=int(time.time())))
+cl._resume_restore_watch()
+check(rerun_doc() and cl._rerun_queued(rerun_doc()), "…a listener restart leaves a queued record for the scan, not settled")
+wait(lambda: not cl._rerun_running(), 30)   # the previous section's rerun process exits just after deleting rerun.json
+del PUSHES[:]
+check(cl._start_queued_reruns() == [NAME] and isinstance(rerun_doc().get("pid"), int) and not cl._rerun_queued(rerun_doc()),
+      "the listener's scan starts the rerun and records its pid")
+check(len(PUSHES) >= 1, "…and pushes the report")
+check(wait(lambda: rerun_doc() is None), "…the rerun finishes and the runner deletes rerun.json")
+check(os.path.exists(os.path.join(SDIR, "stats.json")) and index()["current"] == 1 and index()["counter"] == 2
+      and read(SRC) == A, "…stats.json back, current still v1, nothing minted, the file untouched")
+check(read(cl.VERSION_EVENTS_PATH) == events_before and read(os.path.join(VDIR, "pre-restore.py")) == backup_before,
+      "…only a rerun: no restore event, no new pre-restore backup")
+check(cl._start_queued_reruns() == [], "nothing queued → the scan starts nothing")
+wait(lambda: not cl._rerun_running(), 30)
+write(C)   # the next turn edited the file before the scan came round
+agent_turn.queue_pin_rerun(NAME, 1)
+del PUSHES[:]
+check(cl._start_queued_reruns() == [] and rerun_doc() is None and read(SRC) == C and len(PUSHES) == 1,
+      "the file is no longer v1 → the queued record is dropped (and the report pushed); nothing restored, nothing run")
+write(A)
+agent_turn.queue_pin_rerun(NAME, 2)   # current is 1
+check(cl._start_queued_reruns() == [] and rerun_doc() is None, "n is not the index's current → dropped")
+write(B)   # the file holds v2's bytes, but current is still 1
+agent_turn.queue_pin_rerun(NAME, 2)
+check(cl._start_queued_reruns() == [] and rerun_doc() is None and index()["current"] == 1,
+      "…dropped even when the file holds v<n>'s bytes: current decides, not the hash alone")
+write(A)
+check([agent_turn.queue_pin_rerun(*a) for a in (("../x", 1), (NAME, True), (NAME, 0), (NAME, "1"), ("nosuch", 1))]
+      == [False] * 5, "bad name / n, or no versions folder → nothing written")
+
+# audit runtime-1198: one start per scan and none while a rerun runs (S1); strategy.py resolving outside strategies/ is
+# dropped (S2); a page restore taking the record between the scan's read and the lock wins (M19); a stale queued record
+# does not hold the automatic re-backtest (P3-2)
+NAME2 = "momo2"
+SDIR2 = os.path.join(WS, "strategies", NAME2)
+shutil.copytree(SDIR, SDIR2)
+for p_ in (os.path.join(SDIR2, "versions", "rerun.json"),):
+    if os.path.exists(p_):
+        os.remove(p_)
+started_calls = []
+
+
+class _Alive:
+    def __init__(self):
+        self.alive = True
+        self.pid = 4242
+
+    def poll(self):
+        return None if self.alive else 0
+
+
+real_start = cl._start_rerun
+
+
+def _fake_start(name, n, path, h=None):
+    started_calls.append(name)
+    cl._RERUN_PROCS[name] = fake
+    cl._write_json_atomic(cl._versions_path(name, "rerun.json"),
+                          {"n": n, "at": int(time.time()), "status": "running", "pid": 4242, "script": f"strategies/{name}/strategy.py"})
+
+
+fake = _Alive()
+cl._start_rerun = _fake_start
+try:
+    agent_turn.queue_pin_rerun(NAME, 1)
+    agent_turn.queue_pin_rerun(NAME2, 1)
+    first = cl._start_queued_reruns()
+    second = cl._start_queued_reruns()
+    fake.alive = False
+    third = cl._start_queued_reruns()
+    check(len(first) == 1 and second == [] and len(third) == 1 and sorted(first + third) == [NAME, NAME2],
+          f"S1: one queued rerun per scan, none while one is running ({first}, {second}, {third})")
+    for n_ in (NAME, NAME2):
+        os.remove(cl._versions_path(n_, "rerun.json"))
+        cl._RERUN_PROCS.pop(n_, None)
+    outside = os.path.join(BASE, "outside.py")
+    shutil.copy(os.path.join(SDIR2, "strategy.py"), outside)
+    os.remove(os.path.join(SDIR2, "strategy.py"))
+    os.symlink(outside, os.path.join(SDIR2, "strategy.py"))
+    agent_turn.queue_pin_rerun(NAME2, 1)
+    check(cl._start_queued_reruns() == [] and cl._read_rerun_doc(NAME2) is None,
+          "S2: strategy.py is a symlink out of strategies/ (same bytes as v1) → dropped, nothing started")
+    agent_turn.queue_pin_rerun(NAME, 1)
+    real_lock = cl._RESTORE_LOCK
+
+    class _TakeOver:
+        def __enter__(self):
+            real_lock.acquire()
+            cl._write_json_atomic(cl._versions_path(NAME, "rerun.json"),
+                                  {"n": 1, "at": int(time.time()), "status": "running", "pid": 99, "script": f"strategies/{NAME}/strategy.py"})
+
+        def __exit__(self, *a):
+            real_lock.release()
+    del started_calls[:]
+    cl._RESTORE_LOCK = _TakeOver()
+    try:
+        got19 = cl._start_queued_reruns()
+    finally:
+        cl._RESTORE_LOCK = real_lock
+    check(got19 == [] and started_calls == [] and cl._read_rerun_doc(NAME).get("pid") == 99,
+          "M19: a page restore that took the record before the lock → the scan leaves it alone")
+finally:
+    cl._start_rerun = real_start
+    cl._RERUN_PROCS.pop(NAME, None)
+    cl._RERUN_PROCS.pop(NAME2, None)
+    shutil.rmtree(SDIR2, ignore_errors=True)
+cl._write_json_atomic(cl._versions_path(NAME, "rerun.json"),
+                      {"n": 1, "at": int(time.time()) - rep.RERUN_QUEUE_STALE_S - 5, "status": "running", "queued": cl.PIN_RERUN_QUEUED})
+stale_busy = cl._auto_bt_busy(NAME)
+cl._write_json_atomic(cl._versions_path(NAME, "rerun.json"),
+                      {"n": 1, "at": int(time.time()), "status": "running", "queued": cl.PIN_RERUN_QUEUED})
+check(stale_busy is False and cl._auto_bt_busy(NAME) is True,
+      f"P3-2: a queued record past the stale limit does not hold the automatic re-backtest; a fresh one does ({stale_busy})")
+os.remove(cl._versions_path(NAME, "rerun.json"))
+check("target=_queued_rerun_loop" in read(os.path.join(RUNTIME, "command_listener.py")),
+      "the scan runs on its own thread, started with the scheduler (cloud listener and desktop daemon)")
+
 # ── 4. concurrency, refusals, delete, restart ───────────────────────────────
 flags(a="sleep:60", b="sleep:60")
 restore(1)
@@ -424,13 +563,46 @@ check("../x" not in agent_turn.version_restore_note(ss.last_turn_at(sid)), "malf
 for i in range(60):
     cl._record_version_event("s", i + 1, None, False)
 check(len(read(cl.VERSION_EVENTS_PATH).splitlines()) == cl.VERSION_EVENTS_KEEP, "the event log keeps the last 50")
+# since = the previous turn's user row (audit canary-fix P2-1): what the turn's close wrote, after the user row and
+# before the assistant row, is still told; the turn after that does not repeat it
+sid2 = "web-1-000000000002"
+ss.append_turn(sid2, "user", "做一支均線策略")
+time.sleep(0.01)
+with open(cl.VERSION_EVENTS_PATH, "a") as f:
+    f.write(json.dumps({"at": time.time(), "name": "pin_a", "n": 1, "prev": 4, "backed_up": False,
+                        "kind": "iterate_pin_restore"}) + "\n")
+    f.write(json.dumps({"at": time.time(), "name": "pin_b", "n": 2, "kind": "iterate_pin_missed"}) + "\n")
+time.sleep(0.01)
+ss.append_turn(sid2, "assistant", "（停止）")
+check(ss.last_turn_at(sid2, role="user") < ss.last_turn_at(sid2), "(setup: the user row is older than the assistant row)")
+n2 = agent_turn.version_restore_note(ss.last_turn_at(sid2, role="user"))
+check(n2 and "「pin_a」放回用戶給的規則 v1(收場前停在 v4)" in n2 and "背景正在用最新資料重跑回測" in n2
+      and "版本選單把" not in n2, f"events written during the close are told; pin restore has its own line ({n2})")
+check(n2 and "「pin_b」放回用戶給的規則 v2" in n2 and "先跟用戶講一句目前不是他原本規則那版" in n2,
+      "…pin missed has its own line: tell the user first")
+check(agent_turn.version_restore_note(ss.last_turn_at(sid2)) is None,
+      "(the old since — the assistant row — would have dropped them)")
+tg = agent_turn.version_restore_note(ss.last_turn_at(sid2, role="user"), menu=False)
+check(tg and "版本選單" not in tg and "幫他還原到那一版" in tg,
+      "a surface with no version menu (Telegram): the pin-missed line does not mention one (audit runtime-1198 P3-3)")
+check('menu=not isinstance(sink, TelegramSink)' in read(os.path.join(RUNTIME, "agent_turn.py")),
+      "…run_turn passes menu=False on Telegram only")
+ss.append_turn(sid2, "user", "繼續")
+check(agent_turn.version_restore_note(ss.last_turn_at(sid2, role="user")) is None, "the turn after that is not told again")
+with open(cl.VERSION_EVENTS_PATH, "a") as f:
+    f.write(json.dumps({"at": time.time(), "name": "real_restore", "n": 3}) + "\n")
+    for i in range(4):
+        f.write(json.dumps({"at": time.time(), "name": f"odd{i}", "n": 1, "kind": "future_kind"}) + "\n")
+n3 = agent_turn.version_restore_note(ss.last_turn_at(sid2, role="user"))
+check(n3 and "「real_restore」還原到 v3" in n3 and "odd" not in n3,
+      "unknown kinds are dropped before the last three are taken (they cannot push a real restore out)")
 p = agent_turn.build_prompt("", [], "改一下 momo", version_note=note)
 check(p.index(note) < p.index("[使用者這次的訊息]"), "build_prompt carries the note before the user's message")
 src = read(os.path.join(RUNTIME, "agent_turn.py"))
 check(src.count("version_note=version_note") == 2
-      and "version_restore_note(ss.last_turn_at(session_id))" in src
-      and src.index("version_restore_note(ss.last_turn_at(session_id))") < src.index('ss.append_turn(session_id, "user", message)'),
-      "run_turn reads the note before this turn's row is written, and both build_prompt calls pass it")
+      and 'version_restore_note(ss.last_turn_at(session_id, role="user")' in src
+      and src.index('version_restore_note(ss.last_turn_at(session_id, role="user")') < src.index('ss.append_turn(session_id, "user", message)'),
+      "run_turn reads the note (since the previous user row) before this turn's row is written, and both build_prompt calls pass it")
 check("version_restore" in ld.ALLOWED and "version_restore" not in ld.UNSIGNED_OK,
       "local_daemon allows version_restore, signed only")
 check(re.search(r'"version_restore"', read(os.path.join(ROOT, "shell", "telemetry.js"))) is not None,

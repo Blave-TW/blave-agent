@@ -767,6 +767,20 @@ def backtest_stale(name):
     return bool(want or h) and not hash_matches(src, h)
 
 
+# A pinned auto-iterate close queues its rerun (agent_turn.queue_pin_rerun); command_listener starts it within
+# RERUN_QUEUE_POLL_S. Still queued after this long → shown as failed, not 重跑中 forever.
+RERUN_QUEUED = "iterate_pin"   # = agent_turn.PIN_RERUN_QUEUED
+RERUN_QUEUE_STALE_S = 120
+
+
+def rerun_queue_stale(doc):
+    """A queued rerun.json nobody started within RERUN_QUEUE_STALE_S: not a run in progress (the page offers 再跑一次,
+    the automatic re-backtest and the next queue may take the strategy)."""
+    at = doc.get("at") if isinstance(doc, dict) else None
+    return (doc.get("status") == "running" and doc.get("queued") == RERUN_QUEUED and "pid" not in doc
+            and isinstance(at, int) and not isinstance(at, bool) and time.time() - at > RERUN_QUEUE_STALE_S)
+
+
 def _read_rerun(vdir):
     """versions/rerun.json (a restore's background re-run, written by command_listener) as
     {n, status, at, err?} — only the keys the web reads, each type-checked; None when absent,
@@ -781,6 +795,8 @@ def _read_rerun(vdir):
     if (isinstance(n, bool) or not isinstance(n, int) or n <= 0 or status not in ("running", "failed")
             or isinstance(at, bool) or not isinstance(at, int)):
         return None
+    if rerun_queue_stale(doc):
+        status, doc = "failed", {"err": "EXIT"}   # nobody picked it up (a listener older than the turn): 再跑一次 is offered
     out = {"n": n, "status": status, "at": at}
     if status == "failed":
         out["err"] = doc.get("err") if doc.get("err") in RERUN_ERRS else "EXIT"
