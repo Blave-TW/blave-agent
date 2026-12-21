@@ -1006,6 +1006,20 @@ check(raises(lambda: rc._ctpro_place("capital", "TMF", 1, False), cr.RoutedToCTP
       "Q23 …and a CTPro target from it is refused (fail-closed), nothing written")
 os.environ["BLAVE_ACCOUNT"] = "capital"
 check(rc._ctpro_book("capital") and pf._ctpro_book_on("capital"), "Q24 the route's own account (its bare id): on")
+# W10b by behaviour (code-auditor ctpro-tidy-switch P3): the roll table is read only by the process that polls CTPro
+_nr, _ct, _cd, _rolls_by = cr.note_rolls, cr.check_tamper, cr.check_disabled, []
+cr.note_rolls = lambda v, *a, **k: _rolls_by.append((os.environ.get("BLAVE_ACCOUNT"), v))
+cr.check_tamper = lambda v, act=True: []
+cr.check_disabled = lambda v: []
+try:
+    for _acct in ("capital__a2", "capital"):
+        os.environ["BLAVE_ACCOUNT"] = _acct
+        rc._ctpro_tamper_poll()
+finally:
+    cr.note_rolls, cr.check_tamper, cr.check_disabled = _nr, _ct, _cd
+os.environ["BLAVE_ACCOUNT"] = "capital"
+check(_rolls_by == [("capital", "capital")],
+      f"W10c a second 群益 account's poll does not read the roll table; the route's own account does ({_rolls_by})")
 del os.environ["BLAVE_ACCOUNT"]
 check(cr.book_on("capital") and not cr.book_on("capital__a2"),
       "Q44 a process started for no account (the runtime's account_reader): a second account's id is off, the bare id on")

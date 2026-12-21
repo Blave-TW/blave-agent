@@ -1568,8 +1568,8 @@ def settlement_rolls(raw, venue, unknown=None):
 
 
 def note_rolls(venue, now=None):
-    """Read UserSettlementNew (the route's `ctpro_user_settlement`, else CTPro's default path) when it changed and keep
-    its roll times in the record. Read only on CTPro's side; never raises."""
+    """Read UserSettlementNew (CTPro's default path, USER_SETTLEMENT_PATH) when it changed and keep its roll times in
+    the record. Read only on CTPro's side; never raises."""
     now = _now() if now is None else now
     try:
         route = load_route()
