@@ -111,7 +111,13 @@ class Fake:
             return {"status": "err", "response": "Action already expired"}
         if how == "dup_other":
             return {"status": "err", "response": f"Invalid nonce: duplicate nonce {body['nonce'] + 7}"}
+        if how == "noop_low":
+            return {"status": "err", "response": f"Invalid nonce: nonce too low {body['nonce']} < {body['nonce'] + 99}"}
         a = body["action"]
+        if how in ("garbled_ok", "two_statuses"):
+            st = [self.place(w) for w in a["orders"]]
+            st = [{"weird": 1}] if how == "garbled_ok" else st * 2
+            return {"status": "ok", "response": {"type": "order", "data": {"statuses": st}}}
         if a["type"] == "noop":
             return {"status": "ok", "response": {"type": "default"}}
         if a["type"] in ("cancel", "cancelByCloid"):
@@ -422,7 +428,9 @@ def s_builder(m):
     FAKE.max_builder_fee = 10
     m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
     check("builder" not in orders_sent()[0][1]["action"], "approval below f → no builder")
-    check(m._builder_for(ENV, True, False) is None, "an action with a trigger order never carries a builder")
+    FAKE.max_builder_fee = 20
+    check(m._builder_for(ENV, False, True) is not None and m._builder_for(ENV, True, True) is None,
+          "approval ≥ f: a plain action carries the builder, one with a trigger order never does")
     trig = {"type": "order", "orders": [{"a": 0, "b": False, "p": "1", "s": "1", "r": True,
                                          "t": {"trigger": {"isMarket": True, "triggerPx": "1", "tpsl": "sl"}}}]}
     check(m._intent(trig) == "protective", "a lone trigger order's intent is protective, not reduce")
@@ -498,6 +506,187 @@ def s_restart_stop(m):
         os.remove(guard.RESTART_STOP_PATH)
 
 
+def s_reduce_only(m):
+    reset(m)
+    FAKE.positions = [{"position": {"coin": "BTC", "szi": "0.002"}}]
+    m.close_position_partial(ENV, "BTCUSDT", "long", 0.005)
+    w = orders_sent()[-1][1]["action"]["orders"][0]
+    check(w["r"] is True and w["b"] is False and w["s"] == "0.002",
+          "closing a long: a reduce-only SELL capped at the position (0.005 asked, 0.002 held)", w)
+    FAKE.positions = [{"position": {"coin": "BTC", "szi": "-0.003"}}]
+    m.close_position_partial(ENV, "BTCUSDT", "short", 0.001)
+    w = orders_sent()[-1][1]["action"]["orders"][0]
+    check(w["r"] is True and w["b"] is True and w["s"] == "0.001", "closing a short: a reduce-only BUY", w)
+    n = len(orders_sent())
+    check(m.close_position_partial(ENV, "BTCUSDT", "long", 0.001) is False and len(orders_sent()) == n,
+          "closing a long while short: False, nothing sent")
+    FAKE.positions = []
+    check(m.place_limit_order(ENV, "BTCUSDT", "short", 0.001, 60000, reduce_only=True) is False
+          and len(orders_sent()) == n, "reduce-only limit with nothing held: False, nothing sent")
+    check(m.format_qty(ENV, "BTCUSDT", 0.0001) == "0.0001", "format_qty without a price checks the step only (SC-10)")
+    try:
+        m.format_qty(ENV, "BTCUSDT", 0.0001, price=50000)
+        check(False, "format_qty with a price holds $10")
+    except ValueError:
+        check(True, "format_qty with a price holds $10")
+
+
+def s_noop_low_and_exhausted(m):
+    reset(m)
+    FAKE.script = ["lose_before", "noop_low"]
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "first noop too low must park")
+    except m.OrderNotConfirmed:
+        check(len(orders_sent()) == 1, "first noop answered \"too low\" → parked, never resent")
+    reset(m)
+    clear_audit()
+    FAKE.script = ["lose_before", None, "lose_before", None]
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(False, "resend lost too must stop")
+    except m.HyperliquidOrderError as e:
+        check(len(orders_sent()) == 2 and m._sent_load() == {}
+              and any(x.get("event") == "hl_resend_exhausted" for x in audit_events()),
+              "the resend lost too, both noops accepted → exhausted after two sends, no third", str(e)[:60])
+    reset(m)
+    cid = "rc261221000000000013"
+    park(m, cid)
+    advance(71)
+    FAKE.script = ["noop_low"]
+    check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid) is None
+          and m._sent_load()[m.cloid_of(cid)].get("noop2_result") == "low", "second noop \"too low\" recorded, not released")
+    advance(100)
+    m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid)
+    check(len(noops_sent()) == 1, "after \"too low\" no more noops")
+
+
+def s_unreadable_ok(m):
+    for how in ("garbled_ok", "two_statuses"):
+        reset(m)
+        FAKE.script = [how]
+        try:
+            m.place_market_order(ENV, "BTCUSDT", "long", 0.001, client_order_id="rc261221000000000014")
+            check(False, f"{how}: must park")
+        except m.OrderNotConfirmed:
+            check(m.cloid_of("rc261221000000000014") in m._sent_load() and len(orders_sent()) == 1,
+                  f"taken but statuses unreadable ({how}) → parked, sent row kept")
+
+
+def s_resend_row_order(m):
+    reset(m)
+    seen = []
+    real = FAKE.post
+
+    def spy(path, payload, timeout=None):
+        if path == "/exchange" and payload["action"]["type"] == "order":
+            seen.append(set(m._sent_load()))
+        return real(path, payload, timeout)
+    m._post = spy
+    FAKE.script = ["lose_before"]
+    m.place_market_order(ENV, "BTCUSDT", "long", 0.001, client_order_id="rc261221000000000015")
+    old = m.cloid_of("rc261221000000000015")
+    check(len(seen) == 2 and old in seen[0] and old not in seen[1] and len(seen[1]) == 1,
+          "resend: its own row written, the old one dropped, before it goes out", seen)
+
+
+def s_gates_on_noop_and_cancel(m):
+    reset(m)
+    events = []
+    real_gate, real_post = guard.check_restart_stop, FAKE.post
+
+    def gate(intent, fields=None):
+        events.append("gate")
+        return real_gate(intent, fields)
+
+    def post(path, payload, timeout=None):
+        if path == "/exchange":
+            events.append(payload["action"]["type"])
+        return real_post(path, payload, timeout)
+    guard.check_restart_stop, m._post = gate, post
+    try:
+        m._noop(ENV, 1, "BTC")
+        m.cancel_order(ENV, "BTCUSDT", order_id="5")
+    finally:
+        guard.check_restart_stop = real_gate
+    check(events == ["gate", "noop", "gate", "cancel"], "a noop and a cancel each pass the gate before going out", events)
+
+
+def s_halt_owner_and_shape(m):
+    reset(m)
+    guard.trip_halt("the user paused", "user")
+    REFUSE_SIGN.append(hl_sign.HlKeyRefused(hl_sign.AGENT_GONE_MSG, hl_sign.AGENT_GONE_TAG))
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    except Exception:
+        pass
+    check(guard.halt_info().get("reason") == "the user paused", "a pause already on is not overwritten",
+          guard.halt_info())
+    reset(m)
+    REFUSE_SIGN.append(hl_sign.HlKeyRefused(hl_sign.FORMAT_MSG))
+    try:
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    except Exception:
+        pass
+    check(str(guard.halt_info().get("reason", "")).endswith(hl_sign.KEY_PLAIN_TAG),
+          "a key-shape refusal pauses with a tag halt_release knows", guard.halt_info())
+    reset(m)
+    from lib import accounts
+    saved = accounts.current, accounts.multi_account, accounts.key_owners
+    accounts.current, accounts.multi_account = (lambda: None), (lambda: True)
+    accounts.key_owners = lambda venue, env: {"hyperliquid__a2"}
+    guard.check_account = lambda *a, **k: None
+    a2 = os.path.join("state", "accounts", "hyperliquid__a2", "HALT")
+    try:
+        REFUSE_SIGN.append(hl_sign.HlKeyRefused(hl_sign.AGENT_GONE_MSG, hl_sign.AGENT_GONE_TAG))
+        try:
+            m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        except Exception:
+            pass
+        check(os.path.exists(a2) and not os.path.exists(guard.HALT_PATH) and not guard.halted()
+              and os.environ.get("BLAVE_ACCOUNT") is None,
+              "a script with no BLAVE_ACCOUNT holding a2's key: only a2 is paused, not the machine")
+    finally:
+        accounts.current, accounts.multi_account, accounts.key_owners = saved
+        guard.check_account = spy_check_account
+        if os.path.exists(a2):
+            os.remove(a2)
+
+
+def s_locked_first(m):
+    reset(m)
+    keep, acct.VERIFIED_MODES = acct.VERIFIED_MODES, frozenset()
+    try:
+        bad = {**ENV, "HYPERLIQUID_SECRET_KEY": "garbage"}
+        for call in (lambda: m.cancel_order(bad, "BTCUSDT", order_id="5"),
+                     lambda: m.place_market_order(bad, "BTCUSDT", "long", 0.001)):
+            try:
+                call()
+            except Exception:
+                pass
+        check(not guard.halted() and not os.path.exists(guard.HALT_PATH),
+              "locked: a broken key in .env pauses nothing (verified_modes is read first)")
+    finally:
+        acct.VERIFIED_MODES = keep
+
+
+def s_price_gate(m):
+    reset(m)
+    from lib import venue_wiring as vw
+    keep = vw._binance_mark
+    try:
+        for ref, refused, what in ((55100.0, True, "10% off"), (50500.0, False, "1% off"), (None, False, "Binance unreadable")):
+            vw._binance_mark = lambda sym, ref=ref: ref
+            try:
+                vw._price_gate(ENV, "hyperliquid", "BTCUSDT", 0.05)
+                got = False
+            except RuntimeError as e:
+                got = "symbol_unavailable" in str(e) or "已擋下" in str(e)
+            check(got == refused, f"price vs Binance ({what}): {'refused' if refused else 'allowed'}")
+    finally:
+        vw._binance_mark = keep
+
+
 def s_unverified(m):
     reset(m)
     FAKE.mode = "unifiedAccount"
@@ -528,12 +717,13 @@ def s_resolve_a_b(m):
     oid = 900
     for raw, executed, want in (("iocCancelRejected", "0", (0, 0)), ("minTradeNtlRejected", "0", (0, 0)),
                                 ("marginCanceled", "0.0004", (0.0004, 50000.0)), ("canceled", "0", (0, 0)),
-                                ("weirdNewStatus", "0", None), ("open", "0", None)):
+                                ("weirdNewStatus", "0", None), ("open", "0", None),
+                                ("scheduledCancel", "0", (0, 0)), ("filled", "nofills", None)):
         reset(m)
         FAKE.orders[oid] = {"order": {"coin": "BTC", "oid": oid, "cloid": None, "origSz": "0.001",
-                                      "sz": str(round(0.001 - float(executed), 8)), "timestamp": hl_block_ms()},
-                            "status": raw}
-        if float(executed):
+                                      "sz": "0" if executed == "nofills" else str(round(0.001 - float(executed), 8)),
+                                      "timestamp": hl_block_ms()}, "status": raw}
+        if executed != "nofills" and float(executed):
             FAKE.fills.append({"oid": oid, "sz": executed, "px": "50000.0", "time": hl_block_ms(), "fee": "0.1"})
         got = m.resolve_unknown_order(ENV, "BTCUSDT", order_id=str(oid))
         check(got == want, f"resolve a: {raw} → {want}", got)
@@ -676,7 +866,9 @@ def s_nonce_paths(m):
 
 SCENARIOS = [s_market_fill, s_sent_before_post, s_lost_noop_accepted, s_lost_landed_found, s_lost_duplicate_not_found,
              s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
-             s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths]
+             s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths,
+             s_reduce_only, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
+             s_halt_owner_and_shape, s_locked_first, s_price_gate]
 
 
 def run_all(m):
@@ -727,9 +919,9 @@ MUTANTS = [
      "return _anchor[0] + int((time.time() - _anchor[1]) * 1000)"),
     ("noop2 before +10 s", 'now_hl >= exp + NOOP2_AFTER_MS', 'now_hl >= exp'),
     ("noop2 every call", 'and (not tried or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
-    ("Canceled read as no fill", 'else Decimal(str(fills[0])))', 'else Decimal(0))'),
-    ("open order unreadable", 'orig - left if fam == "open"', 'Decimal(str(fills[0])) if fam == "open"'),
-    ("Canceled fill rows lagging read as 0", 'if fills[0] <= 0 < orig - left:', 'if False:'),
+    ("Canceled read as no fill", 'executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left',
+     'executed = orig if fam in ("filled", "open") else Decimal(0)'),
+    ("Canceled fills not cross-checked", 'if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9"):', 'if False:'),
     ("unverified still signs a noop", 'if not acct.VERIFIED_MODES:', 'if False:'),
     ("c starves d", 'and not (tried and now_hl > exp + RELEASE_AFTER_MS)', ''),
     ("unknown status guessed", 'raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")',
@@ -737,8 +929,24 @@ MUTANTS = [
     ("sent row after the POST", '    _sent_write(cloid, {', '    _late = ({'),
     ("HALT not tripped on refusal", '            guard.trip_halt(reason[:300], "portfolio")', '            pass'),
     ("no regate before a resend", '        regate(why)\n', '\n'),
-    ("builder kept on resend", 'builder, builder_dropped = None, True\n            guard.audit("hl_builder_dropped", client_order_id=cid, **fields)\n            resend("builder")\n            continue\n        guard.audit',
-     'builder_dropped = True\n            resend("builder")\n            continue\n        guard.audit'),
+    ("builder kept on resend", 'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder, builder_dropped = None, True',
+     'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder_dropped = True'),
+    ("reduce cap removed", 'q = min(q, _floor(leg, szd))', 'pass'),
+    ("reduce direction sign", 'leg = held if direction == "long" else -held', 'leg = abs(held)'),
+    ("wire without reduce-only", '"sz": float(o["sz"]), "reduce_only": o["reduce_only"],', '"sz": float(o["sz"]), "reduce_only": False,'),
+    ("too low taken as accepted", 'if err.startswith(NONCE_TOO_LOW):\n        return "low"', 'if err.startswith(NONCE_TOO_LOW):\n        return "accepted"'),
+    ("third send", 'if resent:\n                    _sent_drop(cloid)', 'if resent > 1:\n                    _sent_drop(cloid)'),
+    ("released without an average price", 'if o["executed_qty"] > 0 and not o["avg_price"]:\n                return None', 'pass'),
+    ("existing pause overwritten", 'if not os.path.exists(guard.halt_file()):', 'if True:'),
+    ("noop skips the gate", '_account_gates(env, "cancel", {"intent": "cancel", "action": "noop", "nonce": nonce})', 'pass'),
+    ("cancel skips the gate", '    _account_gates(env, "cancel", fields)\n', '\n'),
+    ("trigger carries the builder", 'if action_has_trigger or not addr', 'if not addr'),
+    ("unreadable ok read as refused", 'venue=VENUE, venue_symbol=symbol, client_order_id=cid)\n        if "filled" in s', 'venue=VENUE, venue_symbol=symbol, client_order_id=cid) if False else HyperliquidOrderError("x")\n        if "filled" in s'),
+    ("whole machine paused for a2's key", 'if owner:\n            os.environ["BLAVE_ACCOUNT"] = owner', 'if False:\n            os.environ["BLAVE_ACCOUNT"] = owner'),
+    ("scheduledCancel unknown", 'raw in ("canceled", "scheduledCancel")', 'raw == "canceled"'),
+    ("key-shape pause untagged", 'tag = getattr(e, "tag", None) or hl_sign.KEY_PLAIN_TAG', 'tag = getattr(e, "tag", None) or ""'),
+    ("old row dropped before the resend's", 'stale = cloid_of(cid)  # its row', '_sent_drop(cloid_of(cid)); stale = None  # its row'),
+    ("lock read after the signer", '    _locked()\n    fields = {"symbol": symbol, "order_id"', '    fields = {"symbol": symbol, "order_id"'),
     ("nonce lock per account", 'return NONCE_LOCK.format(signer)', 'return p(NONCE_LOCK.format(signer))'),
     ("cancel by cloid with an oid", 'if order_id:\n        action = hl_sign.cancel_action', 'if False:\n        action = hl_sign.cancel_action'),
     ("cloid without zero padding", 'return "rc%018d" % n', 'return "rc%d" % n'),

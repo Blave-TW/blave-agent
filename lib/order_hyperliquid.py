@@ -8,8 +8,8 @@ Hyperliquid order calls; import from here.
 
 LAYERS SHIPPED HERE: the reconciler's four fixed names, get_mark_price, get_position_mode (always one-way),
 resolve_unknown_order (parked orders); the limit layer (place_limit_order / get_bbo / get_order / cancel_order /
-get_open_orders). Not here yet: stop-loss / take-profit (place_protective_orders and the rest wait on T9) and the
-pre-entry price comparison with Binance (spec §4.2, venue_wiring's).
+get_open_orders). Not here yet: stop-loss / take-profit (place_protective_orders and the rest wait on T9). The pre-entry
+price comparison with Binance (spec §4.2) is lib.venue_wiring.instrument_gate's (venue_traits binance_price_band).
 
 Broker attribution: the builder code (spec §6) — {"b": BUILDER_ADDRESS, "f": BUILDER_FEE_TENTHS_BP} on an order
 action with no trigger order, while the main address has approved at least that fee (maxBuilderFee, cached
@@ -232,13 +232,12 @@ def _asset(symbol):
 
 
 def get_contract_rules(env, symbol):
-    """{'step','min_qty','min_notional','contract_value','category','equity'}: qty is base coin, floored to szDecimals; the
-    minimum is an order value of $10 (min_qty = one step). equity False: the main dex lists crypto only (spec §4.2), so
-    lib.venue_wiring.instrument_gate refuses a coin where Binance's bars are a stock."""
+    """{'step','min_qty','min_notional','contract_value'}: qty is base coin, floored to szDecimals; the minimum is
+    an order value of $10 (min_qty = one step)."""
     _, _, szd = _asset(symbol)
     step = format(Decimal(1).scaleb(-szd), "f")
     return {"step": step, "min_qty": float(step), "min_notional": MIN_NOTIONAL, "contract_value": 1.0,
-            "sz_decimals": szd, "category": "COIN", "equity": False}
+            "sz_decimals": szd}
 
 
 def _floor(qty, szd):
@@ -259,12 +258,13 @@ def format_price(price, szd, up):
 
 
 def format_qty(env, symbol, qty, price=None):
-    """BASE qty floored to szDecimals, as the order string. Below $10 of value (at `price`, else the mark) raises
-    ValueError tagged below_min_size. MIN-SIZE GATE ONLY."""
+    """BASE qty floored to szDecimals, as the order string. MIN-SIZE GATE ONLY. With `price`: below $10 of value
+    raises ValueError tagged below_min_size. Without: only a qty that floors to 0 does — the callers' convention
+    (manager/flatten, close_symbol, portfolio._venue_quantize): a whole-position reduce-only close is not held to $10
+    (third-party docs; T7 measures it, spec §5.1 S7)."""
     _, _, szd = _asset(symbol)
     q = _floor(qty, szd)
-    px = float(price) if price else get_mark_price(env, symbol)
-    if q <= 0 or float(q) * px < MIN_NOTIONAL:
+    if q <= 0 or (price and float(q) * float(price) < MIN_NOTIONAL):
         msg = f"{symbol} qty {qty} is below Hyperliquid's minimum order value ${MIN_NOTIONAL:g}"
         raise ValueError(reject_token.tag(reject_token.BELOW_MIN_SIZE, msg) if reject_token else msg)
     return format(q.normalize(), "f")
@@ -359,7 +359,8 @@ def client_id_of(cloid):
 
 
 def _new_cid():
-    return "rc" + time.strftime("%y%m%d%H%M%S", time.gmtime()) + f"{int(time.time() * 1e6) % 1000000:06d}"
+    from lib.venue_wiring import _cid  # Blave's one rc id maker (spec §5.1); imported late, venue_wiring is heavy
+    return _cid()
 
 
 def _retry_cid(cid, used=()):
@@ -480,26 +481,57 @@ def _account_gates(env, intent, fields):
     guard.check_account("hyperliquid", env, intent, fields)
 
 
-def _halt_refused(e):
-    """HlKeyRefused: this key may not sign for this account — pause it the way runtime/account_reader does (source
-    portfolio, the tag at the end), so lib/halt_release words it."""
-    tag = getattr(e, "tag", None)
-    reason = f"Hyperliquid: {e}" + (f" {tag}" if tag and not str(e).rstrip().endswith(tag) else "")
+def _key_owner(env):
+    """The account whose key this is when this process was started for none on a machine with several (an agent
+    script holding a2's key), else None: this process's own account is the one."""
     try:
-        if not guard.halted():
+        from lib import accounts
+        if accounts.current() is None and accounts.multi_account():
+            owners = accounts.key_owners(VENUE, env or {})
+            return next(iter(owners)) if len(owners) == 1 else None
+    except Exception:
+        return None
+    return None
+
+
+def _halt_refused(e, env=None):
+    """HlKeyRefused: this key may not sign for this account — pause THAT account the way runtime/account_reader does
+    (source portfolio, the tag at the end), so lib/halt_release words it. A key-shape refusal (no tag) carries
+    [hl_key_plain]: the remedy is the same, reconnect in the connect box. A pause already on is left as it is."""
+    tag = getattr(e, "tag", None) or hl_sign.KEY_PLAIN_TAG
+    reason = f"Hyperliquid: {e}" + ("" if str(e).rstrip().endswith(tag) else f" {tag}")
+    owner = _key_owner(env)
+    saved, flag = os.environ.get("BLAVE_ACCOUNT"), getattr(guard, "_halt_flag", False)
+    try:
+        if owner:
+            os.environ["BLAVE_ACCOUNT"] = owner
+        if not os.path.exists(guard.halt_file()):
             guard.trip_halt(reason[:300], "portfolio")
     except Exception as err:
         logging.error(f"hyperliquid: HALT not written ({err})")
+    finally:
+        if owner:
+            guard._halt_flag = flag  # another account's pause: the file stops it, not this process's flag
+            if saved is None:
+                os.environ.pop("BLAVE_ACCOUNT", None)
+            else:
+                os.environ["BLAVE_ACCOUNT"] = saved
+
+
+def _locked():
+    """Read now: lib/venue_traits' empty row = nothing is signed, a noop or a cancel either — checked first, before
+    anything that could pause the account."""
+    if not acct.VERIFIED_MODES:
+        raise HyperliquidOrderError("Hyperliquid is not verified for Blave yet (venue_traits verified_modes empty); "
+                                    "nothing signed")
 
 
 def _sign(env, action, nonce, expires_after):
-    if not acct.VERIFIED_MODES:  # read now: lib/venue_traits' empty row = nothing is signed, a noop or a cancel either
-        raise HyperliquidOrderError("Hyperliquid is not verified for Blave yet (venue_traits verified_modes empty); "
-                                    "nothing signed")
+    _locked()
     try:
         return hl_sign.sign_action(env, action, nonce, expires_after, is_mainnet())
     except hl_sign.HlKeyRefused as e:
-        _halt_refused(e)
+        _halt_refused(e, env)
         raise
     except hl_sign.HlSignUnverified as e:  # HlKeyMissing / HlKeyNotHandedOver too: next round, fresh .env
         raise HyperliquidOrderError(f"Hyperliquid: not signed ({e}); retry next round", retry=True) from None
@@ -510,7 +542,7 @@ def _signer(env):
     try:
         return hl_sign.signer_address(env)
     except hl_sign.HlKeyRefused as e:
-        _halt_refused(e)
+        _halt_refused(e, env)
         raise
 
 
@@ -608,6 +640,7 @@ def _submit(env, symbol, o, cid, reprice=None):
     """Send ONE order through the gates and the transport. o = {asset, coin, is_buy, px, sz, reduce_only,
     order_type}. Returns (status dict, cid actually sent): {"filled": {...}} or {"resting": {...}}. Raises
     HyperliquidOrderError on a refusal, OrderNotConfirmed when the outcome is not known."""
+    _locked()
     probe = {"type": "order", "orders": [_wire(o, cloid_of(cid))]}
     intent = _intent(probe)
     has_trigger = intent == "protective"
@@ -626,7 +659,7 @@ def _submit(env, symbol, o, cid, reprice=None):
     guard.audit("order_attempt", client_order_id=cid, **fields)
     signer = _signer(env)
     builder = _builder_for(env, has_trigger, fresh=guard.halted())
-    resent, builder_dropped, used = 0, False, [cid]
+    resent, builder_dropped, used, stale = 0, False, [cid], None
 
     def regate(why):
         try:
@@ -635,11 +668,13 @@ def _submit(env, symbol, o, cid, reprice=None):
                 raise guard.Halted(f"state/HALT is set ({guard.halt_info()}) — the resend of {symbol} is not sent")
         except guard.Halted:
             guard.audit("hl_resend_halted", reason=why, client_order_id=cid, **fields)
+            _sent_drop(cloid_of(cid))  # proven not to land: nothing left to settle
             raise
 
     def resend(why):
-        nonlocal cid
+        nonlocal cid, stale
         regate(why)
+        stale = cloid_of(cid)  # its row goes once the resend's own row is written
         cid = _retry_cid(cid, used)
         used.append(cid)
         if reprice:
@@ -650,12 +685,14 @@ def _submit(env, symbol, o, cid, reprice=None):
         cloid = cloid_of(cid)
         action = hl_sign.order_action([_wire(o, cloid)], builder)
         try:
-            reply = _send_order(env, action, cloid, o, signer)
+            reply = _send_order(env, action, cloid, o, signer, replaces=stale)
+            stale = None
         except _Lost as lost:
+            stale = None
             verdict = _noop_verdict(env, lost, o["coin"])
             if verdict == "accepted":
-                _sent_drop(cloid)
                 if resent:
+                    _sent_drop(cloid)
                     guard.audit("hl_resend_exhausted", client_order_id=cid, **fields)
                     raise HyperliquidOrderError(
                         f"Hyperliquid {symbol}: the order and its one resend both got no answer, and noops proved "
@@ -682,42 +719,51 @@ def _submit(env, symbol, o, cid, reprice=None):
                 venue=VENUE, venue_symbol=symbol, client_order_id=cid) from None
         err = _outer_err(reply)
         if err is not None:
-            _sent_drop(cloid)
             if err.startswith(BUILDER_REFUSED) and builder and not builder_dropped:
                 _builder_refused(env)
                 builder, builder_dropped = None, True
                 guard.audit("hl_builder_dropped", client_order_id=cid, **fields)
                 resend("builder")
                 continue
-            if err == EXPIRED:
-                if resent:
-                    guard.audit("order_error", error=err, client_order_id=cid, **fields)
-                    raise HyperliquidOrderError(f"送單時間跟 Hyperliquid 對不上（{symbol}: {err} twice）")
+            if err == EXPIRED and not resent:
                 hl_now(o["coin"], refresh=True)
                 resent += 1
                 resend("clock")
                 continue
+            _sent_drop(cloid)
+            if err == EXPIRED:
+                guard.audit("order_error", error=err, client_order_id=cid, **fields)
+                raise HyperliquidOrderError(f"送單時間跟 Hyperliquid 對不上（{symbol}: {err} twice）")
             guard.audit("order_error", error=err, client_order_id=cid, **fields)
             raise HyperliquidOrderError(f"Hyperliquid refused {symbol} order {cid}: {err}")
-        st = _statuses(reply)
-        if len(st) != 1:
-            raise HyperliquidOrderError(f"Hyperliquid {symbol}: {len(st)} statuses for one order ({str(st)[:160]})")
-        s = st[0]
-        if isinstance(s, dict) and ("filled" in s or "resting" in s):
+        try:
+            st = _statuses(reply)
+        except HyperliquidOrderError:
+            st = None
+        s = st[0] if st and len(st) == 1 else None
+        msg = s.get("error") if isinstance(s, dict) else None
+        if not (isinstance(s, dict) and ("filled" in s or "resting" in s)) and not isinstance(msg, str):
+            # taken ("ok") but not readable: it may have landed — parked, its sent row kept for resolve_unknown_order
+            guard.audit("order_unknown", reason="statuses_unreadable", error=str(reply)[:200], client_order_id=cid,
+                        **fields)
+            raise OrderNotConfirmed(
+                f"hyperliquid order {cid} was taken but its status could not be read ({str(st)[:120]}) — it may have "
+                f"filled or be resting; check the position and open orders, do not resubmit",
+                venue=VENUE, venue_symbol=symbol, client_order_id=cid)
+        if "filled" in s or "resting" in s:
             _sent_drop(cloid)
             if builder:
                 _builder_ok(env)
             guard.audit("order_ok", client_order_id=cid,
                         order_id=str((s.get("filled") or s.get("resting") or {}).get("oid") or ""), **fields)
             return s, cid
-        msg = s.get("error") if isinstance(s, dict) else None
-        _sent_drop(cloid)
-        if isinstance(msg, str) and msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:
+        if msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:
             _builder_refused(env)
             builder, builder_dropped = None, True
             guard.audit("hl_builder_dropped", client_order_id=cid, **fields)
             resend("builder")
             continue
+        _sent_drop(cloid)
         guard.audit("order_error", error=str(msg or s)[:200], client_order_id=cid, **fields)
         if isinstance(msg, str) and msg.startswith(POST_ONLY_CROSS):
             return {"post_only_rejected": msg}, cid
@@ -726,14 +772,17 @@ def _submit(env, symbol, o, cid, reprice=None):
                                     if isinstance(msg, str) and msg.startswith(MIN_VALUE) else None)
 
 
-def _send_order(env, action, cloid, o, signer):
-    """Sign, record in the sent file, POST. The reply dict, or _Lost when none usable came back."""
+def _send_order(env, action, cloid, o, signer, replaces=None):
+    """Sign, record in the sent file (then drop the row it `replaces`: a resend's predecessor), POST. The reply dict,
+    or _Lost when none usable came back."""
     nonce = _next_nonce(signer, o["coin"])
     sent_hl = hl_now(o["coin"])
     expires_after = sent_hl + EXPIRES_MS
     body = _post_action(env, action, nonce, expires_after)
     _sent_write(cloid, {"nonce": nonce, "expires_after": expires_after, "asset": o["asset"], "coin": o["coin"],
                         "signer": signer, "sent_hl": sent_hl})
+    if replaces:
+        _sent_drop(replaces)
     try:
         reply = _post("/exchange", body)
         _outer_err(reply)
@@ -747,7 +796,7 @@ def _noop_verdict(env, lost, coin):
     try:
         return _noop(env, lost.nonce, coin)
     except hl_sign.HlKeyRefused as e:
-        _halt_refused(e)
+        _halt_refused(e, env)
         return "other"
 
 
@@ -770,14 +819,27 @@ def _lookup_once(env, symbol, cloid):
     raise HyperliquidOrderError(f"Hyperliquid {symbol} order {cloid} ended {o['raw_status']} with nothing filled")
 
 
+FILLS_PAGE = 2000  # userFillsByTime's most rows per answer
+FILLS_PAGES = 10
+
+
 def _fills(env, start_ms, end_ms=None):
-    q = {"type": "userFillsByTime", "user": _main(env), "startTime": int(start_ms)}
-    if end_ms is not None:
-        q["endTime"] = int(end_ms)
-    rows = _info(q)
-    if not isinstance(rows, list):
-        raise HyperliquidOrderError("Hyperliquid userFillsByTime reply could not be read")
-    return [r for r in rows if isinstance(r, dict)]
+    """Fill rows from start_ms to end_ms (now when None), paged on time: one answer holds at most FILLS_PAGE rows.
+    More than FILLS_PAGES pages raises rather than return a cut list."""
+    out, start = [], int(start_ms)
+    for _ in range(FILLS_PAGES):
+        q = {"type": "userFillsByTime", "user": _main(env), "startTime": start}
+        if end_ms is not None:
+            q["endTime"] = int(end_ms)
+        rows = _info(q)
+        if not isinstance(rows, list):
+            raise HyperliquidOrderError("Hyperliquid userFillsByTime reply could not be read")
+        rows = [r for r in rows if isinstance(r, dict)]
+        out.extend(rows)
+        if len(rows) < FILLS_PAGE:
+            return out
+        start = max(int(r.get("time") or 0) for r in rows) + 1
+    raise HyperliquidOrderError("Hyperliquid userFillsByTime: too many fill rows in the window")
 
 
 def _sum_fills(rows):
@@ -898,7 +960,7 @@ def _family(raw):
         return "filled"
     if raw.endswith("Rejected") or raw == "rejected":
         return "rejected"
-    if raw.endswith("Canceled") or raw == "canceled":
+    if raw.endswith("Canceled") or raw in ("canceled", "scheduledCancel"):
         return "canceled"
     return None
 
@@ -913,7 +975,7 @@ def _order_status(env, symbol, order_id=None, cloid=None):
         return None
     try:
         wrap = reply["order"]
-        o, raw = wrap["order"], str(wrap["status"])
+        o, raw, status_ms = wrap["order"], str(wrap["status"]), wrap.get("statusTimestamp")
         orig, left = Decimal(str(o["origSz"])), Decimal(str(o["sz"]))
     except (KeyError, TypeError, ValueError):
         raise HyperliquidOrderError(f"Hyperliquid orderStatus reply could not be read ({str(reply)[:160]})") from None
@@ -922,14 +984,15 @@ def _order_status(env, symbol, order_id=None, cloid=None):
         raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")
     out_oid = str(o.get("oid") or "")
     fills = None
-    if fam == "canceled":  # a partly filled order cancelled: its own fill rows say how much (raises when unreadable)
+    executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left
+    if fam == "canceled" and executed > 0:
+        # the filled part is the order's own number; its fill rows only price it, and must add up to it
         start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
-        fills = _sum_fills([r for r in _fills(env, start) if str(r.get("oid")) == out_oid])
-        if fills[0] <= 0 < orig - left:  # the order says some filled, its rows are not there yet: unknown
-            raise HyperliquidOrderError(f"Hyperliquid order {out_oid}: {raw} with {orig - left} filled, fill rows "
-                                        f"not readable yet")
-    executed = (orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left if fam == "open"
-                else Decimal(str(fills[0])))
+        end = int(status_ms) + 60_000 if isinstance(status_ms, int) else None
+        fills = _sum_fills([r for r in _fills(env, start, end) if str(r.get("oid")) == out_oid])
+        if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9"):
+            raise HyperliquidOrderError(f"Hyperliquid order {out_oid}: {raw} with {executed} filled, its fill rows "
+                                        f"add up to {fills[0]} — not settled yet")
     out = {"order_id": str(o.get("oid") or ""), "client_order_id": client_id_of(o.get("cloid")), "raw_status": raw,
            "status": "open" if fam == "open" else ("filled" if executed > 0 else "canceled"),
            "executed_qty": float(executed), "orig_qty": float(orig), "avg_price": 0.0,
@@ -988,6 +1051,7 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
         action = hl_sign.cancel_by_cloid_action([(asset, cloid_of(client_order_id))])
     else:
         raise ValueError("cancel_order needs order_id or client_order_id")
+    _locked()
     fields = {"symbol": symbol, "order_id": str(order_id or ""), "client_order_id": client_order_id or "",
               "intent": "cancel"}
     _account_gates(env, "cancel", fields)
@@ -1031,6 +1095,7 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     No row, or another signer (the API wallet was renewed) → never released here: lib/unconfirmed's reminder and
     the agent's resolve() take it. Time is Hyperliquid's on time.monotonic(); parked_at (wall clock) decides nothing."""
     try:
+        _locked()
         coin = venue_symbol(symbol)
         cloid = cloid_of(client_order_id) if client_order_id else None
         row = _sent_load().get(cloid) if cloid else None
@@ -1068,7 +1133,7 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
             try:
                 res = _noop(env, int(row["nonce"]), coin)
             except hl_sign.HlKeyRefused as e:
-                _halt_refused(e)
+                _halt_refused(e, env)
                 return None
             guard.audit("hl_park_noop", client_order_id=client_order_id, result=res)
             if res == "accepted":

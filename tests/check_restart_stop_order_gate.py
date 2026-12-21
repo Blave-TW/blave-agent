@@ -54,7 +54,7 @@ CHOKE = {
     # hyperliquid: every signed action (order, cancel, noop) passes _account_gates first
     "hyperliquid": "_account_gates",
 }
-HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix"}
+HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix", "hyperliquid"}
 # non-GET _send calls outside _request, each with the reason it is not an order
 SEND_OUTSIDE_REQUEST_OK = {
     ("gateio", "set_leverage"): "leverage change — neither opens nor closes anything",
@@ -142,6 +142,23 @@ for v in libs:
                 fn = getattr(_func_of(n), "name", "<module>")
                 if fn not in ("_request",) and (v, fn) not in SEND_OUTSIDE_REQUEST_OK:
                     stray.append(f"non-GET _send in {fn}")
+    if v == "hyperliquid":
+        # every signed action goes out through _post("/exchange", …): a function that sends one calls _account_gates
+        # first, or is _send_order, which only _submit calls, after its gates
+        callers = {}
+        for n in ast.walk(t):
+            if (isinstance(n, ast.Call) and _call_name(n) == "_post" and n.args
+                    and isinstance(n.args[0], ast.Constant) and n.args[0].value == "/exchange"):
+                fn = _func_of(n)
+                gates = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and _call_name(c) == "_account_gates"
+                         and c.lineno < n.lineno]
+                if fn.name == "_send_order":
+                    callers[fn.name] = {getattr(_func_of(c), "name", None) for c in ast.walk(t)
+                                        if isinstance(c, ast.Call) and _call_name(c) == "_send_order"}
+                elif not gates:
+                    stray.append(f"/exchange in {fn.name} without a prior _account_gates")
+        if callers.get("_send_order", {"_submit"}) != {"_submit"}:
+            stray.append(f"_send_order called from {sorted(callers['_send_order'])}, not only _submit")
     elif v == "capital":
         for n in ast.walk(t):
             if isinstance(n, ast.Attribute) and n.attr.startswith("Send") and "Order" in n.attr:

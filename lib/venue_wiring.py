@@ -655,6 +655,41 @@ def _class_clash(sym, vid, venue_cls, binance_cls):
                         f"策略的 K 線（Binance {sym}）是{_CLASS_WORDS[binance_cls]}，不是同一種合約，已擋下")
 
 
+def _binance_mark(sym):
+    """Binance USDT-M mark price of `sym`, None when it cannot be read."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"https://fapi.binance.com/fapi/v1/premiumIndex?symbol={sym}", timeout=5) as r:
+            px = float(json.loads(r.read().decode("utf-8"))["markPrice"])
+    except Exception:
+        return None
+    return px if px > 0 else None
+
+
+def _price_gate(env, vid, sym, band):
+    """Refuse an entry whose venue mark is more than `band` (a fraction) from Binance's (spec hyperliquid §4.2)."""
+    ref = _binance_mark(sym)
+    if not ref:
+        logging.warning(f"[venue_wiring] {sym}: Binance mark unreadable — price vs Binance unchecked on {vid}")
+        return
+    try:
+        mine = importlib.import_module(f"lib.order_{venue_of(vid)}").get_mark_price(env, sym)
+    except Exception as e:
+        logging.warning(f"[venue_wiring] {sym}: price vs Binance unchecked on {vid} ({e})")
+        return
+    if not mine:
+        return
+    gap = abs(float(mine) / ref - 1)
+    if gap > band:
+        try:
+            from lib import reject_token
+            tag = lambda m: reject_token.tag(reject_token.SYMBOL_UNAVAILABLE, m)
+        except ImportError:
+            tag = lambda m: m
+        raise RuntimeError(tag(f"交易所上的 {sym}（{_label(vid)}）價格 {float(mine):g} 跟 Binance {ref:g} 差 {gap:.1%}，"
+                               f"超過 {band:.0%}，可能不是同一個幣或單位不同（例如 1000 倍），已擋下進場"))
+
+
 def instrument_gate(symbol, reduce_only=False, contributors=None):
     """Refuse an ENTRY when the venue's contract is not the kind of instrument the strategy's
     Binance bars were. The venue's venue_traits row decides: instrument_class names the
@@ -664,18 +699,34 @@ def instrument_gate(symbol, reduce_only=False, contributors=None):
     a US stock is refused). binance_name_gate also refuses a ticker Binance does not list
     (OKX PEPEUSDT is per coin, Binance's bars are 1000PEPEUSDT). A venue whose row
     has no instrument_class is not compared, nor is a strategy on the venue's own bars
-    (kline_venue). Closes always pass (a position bought before this gate must still be able
-    to leave). Either side unreadable → allowed and logged: a public endpoint blinking must
-    not stop every entry."""
+    (kline_venue). binance_price_band (Hyperliquid): the venue's mark more than that fraction away
+    from Binance's refuses the entry too — a same-name other coin or a 1000× unit. The name and price
+    checks run whether or not the row has an instrument_class. Closes always pass (a position bought
+    before this gate must still be able to leave). Either side unreadable → allowed and logged: a
+    public endpoint blinking must not stop every entry."""
     sym, market = split_key(symbol)
     if reduce_only or market == "spot":
         return
     env = read_env()
     vid = detect_venue(env)
     klass = venue_traits.get(venue_of(vid), "instrument_class")
-    if klass not in _CLASS_SETS:
+    name_gate = venue_traits.get(venue_of(vid), "binance_name_gate")
+    band = venue_traits.get(venue_of(vid), "binance_price_band")
+    if klass not in _CLASS_SETS and not name_gate and not band:
         return  # why this venue is not compared is in its venue_traits row
     if kline_venue(contributors) == vid:
+        return
+    binance = _binance_class(sym)
+    unlisted = binance is None and name_gate and _binance_lists_none_of(sym)
+    if unlisted:
+        # the Binance bars are under another name: a multiple (1000PEPEUSDT for PEPE) or
+        # another instrument
+        only = f"只有 {unlisted}，" if isinstance(unlisted, str) else ""
+        raise RuntimeError(f"交易所上的 {sym}（{_label(vid)}）在 Binance 沒有同名合約，{only}"
+                           f"已擋下。請 agent 改用 {_label(vid)} 的 K 線重跑回測")
+    if band:
+        _price_gate(env, vid, sym, float(band))
+    if klass not in _CLASS_SETS:
         return
     try:
         rules = importlib.import_module(f"lib.order_{venue_of(vid)}").get_contract_rules(env, sym)
@@ -683,14 +734,6 @@ def instrument_gate(symbol, reduce_only=False, contributors=None):
         logging.warning(f"[venue_wiring] {symbol}: instrument class unchecked on {vid} ({e})")
         return
     equity, venue_cls = rules.get("equity"), rules.get("category")
-    binance = _binance_class(sym)
-    unlisted = binance is None and venue_traits.get(venue_of(vid), "binance_name_gate") and _binance_lists_none_of(sym)
-    if unlisted:
-        # the Binance bars are under another name: a multiple (1000PEPEUSDT for PEPE) or
-        # another instrument
-        only = f"只有 {unlisted}，" if isinstance(unlisted, str) else ""
-        raise RuntimeError(f"交易所上的 {sym}（{_label(vid)}）在 Binance 沒有同名合約，{only}"
-                           f"已擋下。請 agent 改用 {_label(vid)} 的 K 線重跑回測")
     if venue_cls in _CLASS_SETS[klass]:
         fam = _class_family(binance)
         if fam is None:
