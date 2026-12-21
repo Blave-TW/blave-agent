@@ -181,7 +181,7 @@ try:
           f"Type C primed: state.json carries the weights → {sc}")
     bw = bar_wait("pa")
     check(bw.get("last_processed_bar") is None and bw.get("pending_since")
-          and bw.get("computed_fp"),
+          and bw.get("computed_fp") and isinstance(bw.get("computed_at"), float) and bw.get("computed_behind") is True,
           f"…the expected bar is still pending, the prime is recorded → {bw}")
     check(runs("pa") == 1 and runs("pc") == 1, f"…each strategy ran exactly once → {runs('pa')} {runs('pc')}")
     rows = traced()
@@ -214,8 +214,9 @@ try:
     # ── 4. the expected bar lands: the normal run ───────────────────────────────
     tick("pa", lag=1)
     bw = bar_wait("pa")
-    check(runs("pa") == 3 and bw.get("last_processed_bar") and bw.get("pending_since") is None,
-          f"expected bar in: normal run, last_processed_bar set → {bw}")
+    check(runs("pa") == 3 and bw.get("last_processed_bar") and bw.get("pending_since") is None
+          and bw.get("computed_behind") is False,
+          f"expected bar in: normal run, last_processed_bar set, computed_behind cleared → {bw}")
     traced()
 
     # ── 5. bound and funded: the prime still loads no venue module ─────────────
@@ -276,7 +277,8 @@ try:
         mp(st, U(13, 9, 3), A7)
         check(not calls, "one bar behind, inside the grace: not run (the bar is about to land)")
         mp(st, U(13, 9, 6), A7)
-        check(calls == ["pa"] and st["computed_bar"] == "2026-10-13T07:00:00", "…past the grace: run on the newest bar")
+        check(calls == ["pa"] and st["computed_bar"] == "2026-10-13T07:00:00" and st.get("computed_at"),
+              "…past the grace: run on the newest bar, its finish time kept (computed_at)")
         mp(st, U(13, 9, 7), A7)
         mp(st, U(13, 10, 7), A7, exp + td)
         check(calls == ["pa"], "…same data, later ticks and a later expected bar: never computed twice")
@@ -393,7 +395,8 @@ try:
         tick_at(U(13, 10, 0, ), {"AAA": U(13, 9), "BBB": U(13, 8)})
         tick_at(U(13, 10, 1), full9, ready=True)
         st = wfb._load_state("pa")
-        check(calls == ["pa"] and st["computed_fp"] == wfb._fingerprint(full9)[0],
+        check(calls == ["pa"] and st["computed_fp"] == wfb._fingerprint(full9)[0] and st.get("computed_at")
+              and st.get("computed_behind") is False,
               "Type C member a minute late: waited for, the bar runs once on complete data")
 
         # a member later than the grace: computed without it, then again when it lands

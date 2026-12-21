@@ -74,6 +74,11 @@ State: state/bar_wait/<name>.json
                               the strategy) alerted on its own uncaught error
   computed_fp / computed_bar : fingerprint of the data a run last computed on (every
                          member's own newest bar) and the newest of those bars
+  computed_at / computed_behind : epoch seconds that run finished, and True when it was a prime
+                         (the expected bar not in; a ready run sets it False). lib/portfolio dates
+                         the state.json a prime wrote by computed_bar's close instead of its mtime
+                         (_stale_target_age): a prime on a feed hours behind (FinMind's 17:00
+                         backfill) is an old target
   prime_tried_fp      : fingerprint of the last prime attempt, success or failure — the
                          same data is primed at most once
   tw_bar_map          : TWSE stock daily strategies only: [calendar bar, trading day it maps to,
@@ -419,6 +424,8 @@ def _default_state():
         "wrapper_error_alerted_at": None,
         "computed_fp": None,
         "computed_bar": None,
+        "computed_at": None,
+        "computed_behind": None,
         "prime_tried_fp": None,
         "not_waited": [],
         "dead_noticed": [],
@@ -1268,6 +1275,7 @@ def _tick(name):
                     state["stall_alert_at"] = None
                     state["last_attempt_failed_at"] = state["data_missing_at"] = None
                     state["computed_fp"], state["computed_bar"] = fp, newest_iso
+                    state["computed_at"], state["computed_behind"] = time.time(), False
                 else:
                     state["last_attempt_failed_at"] = time.time()
                 _save_state(name, state)
@@ -1946,6 +1954,7 @@ def _maybe_prime(name, state, now, expected, td, latest, straggler_symbol):
         state["prime_tried_fp"] = tried   # not a failure: the same data may be primed again next tick
     elif ran:
         state["computed_fp"], state["computed_bar"] = fp, newest_iso
+        state["computed_at"], state["computed_behind"] = time.time(), True
         state["lag_since"] = None
         _end_feed_wait(state)
         _gap_closed(state)

@@ -422,5 +422,101 @@ open("state/bar_wait/x.json", "w").write("{not json")
 check(portfolio._stale_target_age("x") is None, "unreadable bar_wait file: not stale")
 check(portfolio._stale_target_age("missing") is None, "no state / no bar_wait file: not stale")
 
+# a target computed on data already behind (a prime: FinMind's 17:00 backfill with the night open,
+# a fresh deploy during an outage) is dated by its newest bar's close, not by state.json's mtime
+def put_computed(name, state, age, bar_ago, computed_lag=1, pending=True, failed_ago=None, iv=H,
+                 behind=True, at=None):
+    """state.json written `age` s before `at` (now) by a wait_for_bar run that finished computed_lag s
+    later, on a newest bar whose label is bar_ago s before the write; behind = that run was a prime."""
+    path = f"strategies/{name}/state.json"
+    json.dump(state, open(path, "w"))
+    w = (time.time() if at is None else at) - age
+    os.utime(path, (w, w))
+    bar_label = datetime.utcfromtimestamp(w - bar_ago).isoformat()
+    json.dump({"last_processed_bar": None, "computed_bar": bar_label, "computed_at": w + computed_lag,
+               "computed_behind": behind,
+               "pending_since": datetime.utcfromtimestamp(w - 60).isoformat() if pending else None,
+               "last_attempt_failed_at": None if failed_ago is None else time.time() - failed_ago},
+              open(f"state/bar_wait/{name}.json", "w"))
+
+
+import calendar  # noqa: E402
+from datetime import datetime  # noqa: E402
+age = portfolio._stale_target_age
+setup({"c": (LONG, "1h", 60, None)}, False)
+put_computed("c", LONG, 60, 4 * H)
+check(age("c") is not None and age("c") > 2 * H,
+      f"1h target written a minute ago on a 4h-old bar, its bar still pending: stale at once ({age('c')})")
+put_computed("c", LONG, 60, 4 * H, pending=False)
+check(age("c") is None, "…the same, nothing pending and no failure: not stale (no proof the bar is late)")
+put_computed("c", LONG, 60, 4 * H, pending=False, failed_ago=30)
+check(age("c") is not None, "…not pending, but data_missing_at / a failure since: stale")
+put_computed("c", LONG, 60, H + 10)
+check(age("c") is None, "a normal run (newest bar just closed): not stale while pending")
+put_computed("c", LONG, 60, 2 * H)
+check(age("c") is None, "a prime one bar behind (inside 2 bars): not stale")
+put_computed("c", LONG, 60, 4 * H, computed_lag=-120)
+check(age("c") is None, "state.json written after that run (an agent's hand run): dated by its mtime as before")
+put_computed("c", LONG, 60, 4 * H, computed_lag=-6)
+check(age("c") is None, "state.json written 6 s after that run finished: not that run's (the 5 s tolerance), old rule")
+put_computed("c", LONG, 60, 4 * H, behind=False)
+check(age("c") is None, "a ready run (computed_behind False) while the next bar is pending: old rule, not stale")
+
+
+def src_setup(name, iv, src):
+    setup({name: (LONG, iv, 60, None, {"src": src})}, False)
+
+
+# B1 (audit 12-21): an ordinary run while the next bar is pending must not count as a failure
+src_setup("cme", "1h", 'from lib.data import fetch_db_kline, fetch_kline\n'
+                       'def fetch_data(h):\n    return fetch_db_kline("ES", "1h"), fetch_kline("BTCUSDT", "1h")\n')
+put_computed("cme", LONG, 13 * H, H + 10, behind=False)   # Friday 21:00Z bar run at its close + 10 s; Saturday 10:00Z, pending
+check(age("cme") is None, "CME + crypto 1h over a weekend, last run a ready one, bar pending: not stale")
+src_setup("tws", "1m", 'from lib.data import fetch_twstock_ohlcv\n'
+                       'def fetch_data(h):\n    return fetch_twstock_ohlcv("2330", "1m", None, h)\n')
+put_computed("tws", LONG, 8, 243070 - 8, behind=False)   # Friday 13:29 bar, Monday 09:01:10, first bar 8 s late
+check(age("tws") is None, "TWSE 1m, Monday's first bar 8 s late after a ready run on Friday's: not stale")
+# M4: a bar whose close is after the write (TWSE / TAIFEX daily) keeps state.json's own date
+src_setup("d1", "1d", "")
+put_computed("d1", LONG, 5 * D, -2 * H, failed_ago=30)   # label 2 h after the write → close a day later
+check(age("d1") is not None, "daily, failing for 5 days, its bar's close after the write: dated by the mtime, stale")
+
+# the target case on TAIFEX session time (_tw_fut_open_s): a prime at 17:05 Taipei on the 13:45 bar
+TXF_SRC = 'SYMBOL = "TMF"\nfrom lib.data import fetch_twfutures_ohlcv\n' \
+          'def fetch_data(h):\n    return fetch_twfutures_ohlcv(SYMBOL, "1m", "2026-12-01", None, h)\n'
+T1705 = calendar.timegm((2026, 12, 22, 9, 5, 0))   # 12-22 17:05 Taipei
+for iv, label_ago in (("1m", 3 * H + 20 * 60 + 60), ("5m", 3 * H + 25 * 60), ("1h", 4 * H + 5 * 60),
+                      ("2h", 5 * H + 5 * 60), ("4h", 5 * H + 5 * 60)):
+    src_setup("tx", iv, TXF_SRC)
+    put_computed("tx", LONG, 60, label_ago, at=T1705 + 60)
+    got = portfolio._stale_target_age("tx", now=T1705 + 60)
+    bar = portfolio._bar_seconds("tx")
+    want = portfolio._tw_fut_open_s(T1705 - label_ago + bar, T1705 + 60)
+    check(got is not None and abs(got - want) < 2 and got > portfolio.TARGET_STALE_FLOOR_S,
+          f"TXF {iv} prime at 17:05 on the 13:45 data: stale at once, age in session time ({got} ≈ {want})")
+src_setup("tx", "1m", TXF_SRC)
+put_computed("tx", LONG, 60, 7 * 60, at=T1705 + 60)
+check(portfolio._stale_target_age("tx", now=T1705 + 60) is None,
+      "TXF 1m prime one bar behind past the grace (a few minutes): not stale")
+json.dump({"computed_bar": datetime.utcfromtimestamp(time.time() - 5 * H).isoformat(),
+           "pending_since": datetime.utcfromtimestamp(time.time() - 5 * H).isoformat()},
+          open("state/bar_wait/c.json", "w"))
+check(age("c") is None, "no computed_at (an older wait_for_bar): the old rule")
+# end to end through reconcile: the stale prime's long is not bought, a flat one still closes
+for self_ledger in (False, True):
+    tag = "[ledger]" if self_ledger else "[account]"
+    setup({"c": (LONG, "1h", 60, None)}, self_ledger)
+    put_computed("c", LONG, 60, 4 * H)
+    v = Venue({})
+    mode(v, self_ledger)
+    portfolio.reconcile(v.positions, v.place)
+    check(v.calls == [], f"{tag} prime on a 4h-old bar says long, nothing held: not bought ({v.calls})")
+    setup({"c": (FLAT, "1h", 60, None)}, self_ledger)
+    put_computed("c", FLAT, 60, 4 * H)
+    v = Venue({"BTCUSDT": 100})
+    mode(v, self_ledger)
+    portfolio.reconcile(v.positions, v.place)
+    check(v.calls == [("BTCUSDT", -100, True)], f"{tag} …says flat with 100 held: the close goes ({v.calls})")
+
 print(f"\n{fails} FAILED" if fails else "\nall ok")
 sys.exit(1 if fails else 0)
