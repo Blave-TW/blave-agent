@@ -129,6 +129,9 @@ EXEMPT = [
      'vault', "credentials/hyperliquid_vault.json; hl_sign is standard library only (no winreplace): a failed read is "
      "HlKeyMissing for the signer (retry, re-read .env; gone only after 120 s with the marker still bound) and None "
      "for key_present (the reader does not pause on it) — only a file that is absent or read without the key counts"),
+    ('lib/hl_sign.py', 'check_network', 'PUBLIC',
+     'failclosed', "credentials/hyperliquid_public.json's network: a failed read is HlSignUnverified (nothing asked or "
+     "signed this round, retried next)"),
     ('lib/hl_sign.py', '_missing_doc', 'MISSING_PATH',
      'cache', "state/hl_key_missing.json, the first-miss stamps: a failed read stamps again from now — gone comes "
      "later, never earlier"),

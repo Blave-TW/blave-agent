@@ -8,6 +8,10 @@
      the desktop env, the cloud flatten env, and report_runner's copy all carry BLAVE_HL_TESTNET=1 when the listener
      has it, and nothing when it does not
   ③ the names lib/order_hyperliquid (D) uses beyond the contract are still there under these names
+  ④ Wei 2026-12-21: a testnet machine opens standard + unified (lib and runtime venue_traits, account_hyperliquid);
+     mainnet keeps the row's own cell, empty — whatever the switch's other values
+  ⑤ check_network: keys made on one network (credentials/hyperliquid_public.json "network") are never asked about or
+     signed for by a process on the other one — HlSignUnverified / an info_failed read, no request, no pause
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_contract.py
 """
@@ -46,13 +50,20 @@ def fake(url, payload, timeout):
         return []
     return {}
 hl_sign._post_info = fake
+from lib import venue_traits as VT
+sys.path.insert(0, sys.argv[1] + "/runtime")
+import venue_traits as RVT
+modes = {"lib": list(VT.verified_modes("hyperliquid")), "runtime": list(RVT.verified_modes("hyperliquid")),
+         "acct": sorted(A.VERIFIED_MODES), "row": list(VT.TRAITS["hyperliquid"]["verified_modes"]),
+         "unverified": "hyperliquid" in VT.unverified(), "other": list(VT.verified_modes("bitget"))}
 A.VERIFIED_MODES = frozenset({"standard"})
 env = {"HYPERLIQUID_API_KEY": "0x" + "1" * 40, "HYPERLIQUID_SECRET_KEY": "vault:0x" + "2" * 40}
 A.account_mode(env)
 A.api_wallet_status(env)
 key = "0x%064x" % 7
 A.bind_check({"HYPERLIQUID_API_KEY": "0x" + "1" * 40, "HYPERLIQUID_SECRET_KEY": key})
-print(json.dumps({"hl": hl_sign.IS_MAINNET, "acct": A.IS_MAINNET, "info": A.INFO_URL, "urls": sorted(set(urls))}))
+print(json.dumps({"hl": hl_sign.IS_MAINNET, "acct": A.IS_MAINNET, "info": A.INFO_URL, "urls": sorted(set(urls)),
+                  "modes": modes}))
 """
 
 
@@ -60,6 +71,8 @@ def probe(value):
     env = {k: v for k, v in os.environ.items() if k != "BLAVE_HL_TESTNET"}
     if value is not None:
         env["BLAVE_HL_TESTNET"] = value
+    # the probe's lookups are faked; its HTTPS still goes to a closed port, so nothing here reaches Hyperliquid
+    env.update({"https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""})
     r = subprocess.run([sys.executable, "-c", PROBE, ROOT], env=env, capture_output=True, text=True, timeout=120)
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
@@ -71,10 +84,20 @@ got = probe("1")
 check(got.get("hl") is False and got.get("acct") is False, "① BLAVE_HL_TESTNET=1 → hl_sign and account_hyperliquid both testnet", got)
 check(got.get("info") == TESTNET + "/info", "① …account_hyperliquid.INFO_URL is the testnet one", got)
 check(got.get("urls") == [TESTNET + "/info"], "① …its reads, the wallet check and the bind check ask the testnet host only", got)
+m = got.get("modes") or {}
+check(m.get("lib") == ["standard", "unified"] and m.get("runtime") == ["standard", "unified"]
+      and m.get("acct") == ["standard", "unified"] and m.get("unverified") is False and m.get("row") == [],
+      "④ testnet: verified modes standard + unified (lib, runtime copy, account_hyperliquid); the row itself stays ()",
+      m)
 for value in (None, "0", "true", ""):
     got = probe(value)
     check(got.get("hl") is True and got.get("acct") is True and got.get("info") == MAINNET + "/info"
           and got.get("urls") == [MAINNET + "/info"], f"① BLAVE_HL_TESTNET={value!r} → mainnet", got)
+    m = got.get("modes") or {}
+    check(m.get("lib") == m.get("runtime") == m.get("acct") == m.get("row") == [] and m.get("unverified") is True,
+          f"④ mainnet (BLAVE_HL_TESTNET={value!r}): Hyperliquid's verified modes are the row's own, empty — locked", m)
+check(all((probe(v).get("modes") or {}).get("other") == (probe(None).get("modes") or {}).get("other") for v in ("1",)),
+      "④ the testnet switch touches Hyperliquid only (another venue's modes unchanged)")
 
 # ② the children
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
@@ -120,6 +143,48 @@ flat = src[src.index("def _launch_flatten(prefix"):]
 check('not k.startswith("BLAVE_") or k == HL_TESTNET_ENV' in flat[:flat.index("def _launch_flatten_windows")],
       "② the cloud flatten's denylist keeps the switch")
 
+# ⑤ the network record: a process on the other network asks and signs nothing (one service's settings missed)
+import tempfile  # noqa: E402
+from lib import account_hyperliquid as A5, hl_sign as H5  # noqa: E402
+
+pub_dir = tempfile.mkdtemp(prefix="hl-net-")
+saved_pub, saved_post = H5.PUBLIC, H5._post_info
+H5.PUBLIC = os.path.join(pub_dir, "hyperliquid_public.json")
+calls5 = []
+H5._post_info = lambda url, payload, timeout: calls5.append(url) or {"role": "missing"}
+ENV5 = {"HYPERLIQUID_API_KEY": "0x" + "1" * 40, "HYPERLIQUID_SECRET_KEY": "vault:0x" + "2" * 40}
+
+
+def _raises(fn):
+    try:
+        fn()
+    except Exception as e:
+        return e
+    return None
+
+
+with open(H5.PUBLIC, "w") as fh:
+    json.dump({"network": "testnet"}, fh)
+for label, fn, kind in (("sign_action", lambda: H5.sign_action(ENV5, {"type": "noop"}, 1, 2, True), H5.HlSignUnverified),
+                        ("wallet_check", lambda: H5.wallet_check(ENV5, True), H5.HlSignUnverified),
+                        ("account read", lambda: A5._info({"type": "userRole", "user": ENV5["HYPERLIQUID_API_KEY"]}),
+                         A5.HyperliquidError)):
+    e = _raises(fn)
+    check(isinstance(e, kind) and not calls5 and (kind is not H5.HlSignUnverified or "BLAVE_HL_TESTNET" in str(e)),
+          f"⑤ keys made on testnet, a mainnet process: {label} refused (retry), "
+          "nothing asked", (e, calls5))
+check(A5.api_wallet_status(ENV5)["agent_check"] == "unknown" and not calls5,
+      "⑤ …the 30-minute wallet check says unknown (no pause) and asks nothing")
+e = _raises(lambda: H5.wallet_check(ENV5, False))
+check(isinstance(e, H5.HlKeyRefused) and calls5 == [TESTNET + "/info"],
+      "⑤ the same record, a testnet process: asked (testnet host)", (e, calls5))
+with open(H5.PUBLIC, "w") as fh:
+    fh.write("{")
+check(isinstance(_raises(lambda: H5.check_network(True)), H5.HlSignUnverified), "⑤ an unreadable record refuses this time")
+os.remove(H5.PUBLIC)
+check(H5.check_network(True) is None and H5.check_network(False) is None, "⑤ no record (no connect flow here) → no check")
+H5.PUBLIC, H5._post_info = saved_pub, saved_post
+
 # ③ D's names
 sys.path.insert(0, ROOT)
 from lib import account_hyperliquid as acct, hl_sign  # noqa: E402
@@ -129,7 +194,7 @@ for mod, names in ((acct, ("_require_mode", "_state", "VERIFIED_MODES", "IS_MAIN
                    (hl_sign, ("IS_MAINNET", "order_action", "cancel_action", "cancel_by_cloid_action", "noop_action",
                               "order_request_to_order_wire", "Cloid", "MAINNET_API_URL", "TESTNET_API_URL",
                               "sign_action", "signer_address", "HlKeyRefused", "HlSignUnverified", "HlKeyMissing",
-                              "HlKeyNotHandedOver", "HlSignError"))):
+                              "HlKeyNotHandedOver", "HlSignError", "check_network"))):
     missing = [n for n in names if not hasattr(mod, n)]
     check(not missing, f"③ {mod.__name__} still has every name lib/order_hyperliquid uses", missing)
 

@@ -789,6 +789,8 @@ def _key_bytes(secret):
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _BASE = os.path.dirname(_WS)
 VAULT = os.path.join(_BASE, "credentials", "hyperliquid_vault.json")
+# the connect flow's public file (runtime/hyperliquid_connect): "network" = where this machine's keys were made
+PUBLIC = os.path.join(_BASE, "credentials", "hyperliquid_public.json")
 ENV_PATH = os.path.join(_WS, ".env")
 MISSING_PATH = os.path.join(_WS, "state", "hl_key_missing.json")
 MISSING_GRACE_S = 120
@@ -998,6 +1000,24 @@ def signer_address(env):
     return _agent_address(key_bytes)
 
 
+def check_network(is_mainnet):
+    """Raises HlSignUnverified (retry, never a halt) when this machine's Hyperliquid keys were made on the other network
+    (PUBLIC "network"): a process started without BLAVE_HL_TESTNET on a testnet machine (one service's settings
+    missed) asks and signs nothing on mainnet, and the reverse. No file = nothing to compare (no connect flow here);
+    an unreadable one refuses this time."""
+    try:
+        with open(PUBLIC, encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise HlSignUnverified("Hyperliquid's network record did not read; nothing asked, will retry") from None
+    net = doc.get("network") if isinstance(doc, dict) else None
+    if net in ("mainnet", "testnet") and net != ("mainnet" if is_mainnet else "testnet"):
+        raise HlSignUnverified(f"this machine's Hyperliquid keys are {net}, this process is not "
+                               f"(BLAVE_HL_TESTNET); nothing asked or signed")
+
+
 def _post_info(url, payload, timeout):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -1015,6 +1035,7 @@ def _refused(cache_key, msg, tag):
 
 def _role(address, is_mainnet):
     """(role, data) of POST /info userRole for an address; a failed or unreadable lookup → HlSignUnverified."""
+    check_network(is_mainnet)
     url = (MAINNET_API_URL if is_mainnet else TESTNET_API_URL) + "/info"
     try:
         reply = _post_info(url, {"type": "userRole", "user": address}, INFO_TIMEOUT_S)
@@ -1091,6 +1112,7 @@ def sign_action(env, action, nonce, expires_after, is_mainnet):
         raise HlSignError(f"hl_sign signs only {', '.join(ALLOWED_ACTIONS)}, not {str(kind)[:40]!r}")
     if not _uint64(nonce) or not _uint64(expires_after):
         raise HlSignError("hl_sign needs an integer nonce and expiresAfter (ms)")
+    check_network(is_mainnet)
     main, key_bytes = _resolve(env, is_mainnet)
     agent = _verify(main, key_bytes, is_mainnet, True)
     return _l1_signature(key_bytes, main, agent, action, nonce, expires_after, is_mainnet)
