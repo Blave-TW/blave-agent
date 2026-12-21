@@ -158,8 +158,9 @@ desktop the same meters exist, but which ones apply depends on two things the us
 - **Auto top-up** (card required): since 2026-10-12, when the balance drops below 50 TWD the card
   is charged 300 TWD into the wallet (below 100 TWD under hourly billing). Under Agent plan pricing
   it only pays for AI use beyond the period's credit and is separate from the plan: switching it
-  off does not stop plan renewals. It is on once a card is added. The app tells the user after a
-  top-up happened; if they ask how to change it, point to the usage page.
+  off does not stop plan renewals. It is on once a card is added. When the user is there, the app
+  says so in the conversation after a top-up happened; top-ups while they are away (Telegram,
+  schedules, the phone app) get no separate notice. If they ask how to change it, point to the usage page.
 - What draws from it: AI beyond the credit (`usage_llm`), plan periods when the balance covers a
   whole period, marketplace purchases, and under hourly billing the server (`usage_vm`) and data
   (`usage_blave`).
