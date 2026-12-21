@@ -4804,9 +4804,9 @@ msgid "mv.tip"
 msgstr "每 2 分鐘上傳策略、部位與權益，只有你看得到。這台電腦的績效也靠它算。"
 
 # 第二段(spec overview-perf-and-flows C-10,Wei 12-17 Q3;介面不用分號,原句的「；」改「，」)
-# 0.2.5 開頭補自動暫停那句(halt-silent C,Wei 12-21;api 只對自動暫停寄,所以寫「自動」;tooltip 一段 ≤40 字,mv.tip 裝不下;草稿待設計師定字)
+# 0.2.5 關掉的後果併進自動暫停通知(halt-silent C,Wei 12-21;設計師 halt-c-shell-copy-2026-12-21:寫「通知」不寫管道,TG 只在有雲端主機時發)
 msgid "mv.tip2"
-msgstr "自動暫停下單時也會寄信、推播到手機。關掉就停止上傳，已經算好的每日績效會留著。"
+msgstr "關掉就停止上傳，也收不到自動暫停下單的通知。已經算好的每日績效會留著。"
 
 msgid "mv.appIos"
 msgstr "App Store"
@@ -4843,9 +4843,9 @@ msgstr "做到哪一步"
 msgid "priv.c.step.1"
 msgstr "首次開啟、每日開啟、登入"
 
-# 0.2.5 heartbeat 多 halt 一值(halt-silent C §10);草稿待設計師定字
+# 0.2.5 heartbeat 多 halt 一值(halt-silent C §10;設計師 halt-c-shell-copy-2026-12-21 定字:三態並列,retry 算在跑)
 msgid "priv.c.step.2"
-msgstr "app 開著的每一天，含本機自動下單有沒有在跑、是不是暫停"
+msgstr "app 開著的每一天，含本機自動下單在跑、暫停還是沒在跑"
 
 msgid "priv.c.step.3"
 msgstr "完成連接，記哪一種 AI"

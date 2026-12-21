@@ -4778,9 +4778,9 @@ msgid "mv.tip"
 msgstr "Uploads strategies, positions and equity every 2 minutes, only for you. This computer’s performance is calculated from it."
 
 # 第二段(spec overview-perf-and-flows C-10,Wei 12-17 Q3;介面不用分號,原句的「；」改「，」)
-# 0.2.5 開頭補自動暫停那句(halt-silent C,Wei 12-21;草稿待設計師定字)
+# 0.2.5 關掉的後果併進自動暫停通知(halt-silent C,Wei 12-21;設計師 halt-c-shell-copy-2026-12-21)
 msgid "mv.tip2"
-msgstr "If trading pauses automatically, you also get an email and a phone notification. Turning it off stops uploading. Daily performance already calculated is kept."
+msgstr "Turning it off stops uploading, and you won’t be notified when trading pauses automatically. Daily performance already calculated is kept."
 
 msgid "mv.appIos"
 msgstr "App Store"
@@ -4817,9 +4817,9 @@ msgstr "How far you got"
 msgid "priv.c.step.1"
 msgstr "First open, daily open, signing in"
 
-# 0.2.5 heartbeat 多 halt 一值(halt-silent C §10);草稿待設計師定字
+# 0.2.5 heartbeat 多 halt 一值(halt-silent C §10;設計師 halt-c-shell-copy-2026-12-21 定字)
 msgid "priv.c.step.2"
-msgstr "Each day the app is open, and whether local auto-trading runs or is paused"
+msgstr "Each day the app is open, and whether local auto-trading is running, paused or off"
 
 msgid "priv.c.step.3"
 msgstr "Connecting an AI, and which kind"
