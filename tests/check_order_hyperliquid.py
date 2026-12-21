@@ -499,6 +499,21 @@ def s_unverified(m):
         check(False, "an unverified mode signs nothing")
     except Exception:
         check(not SIGNED and not orders_sent(), "unverified account mode → nothing signed or sent")
+    reset(m)
+    cid = "rc261221000000000011"
+    park(m, cid)
+    keep, acct.VERIFIED_MODES = acct.VERIFIED_MODES, frozenset()
+    try:
+        advance(71)
+        m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid)
+        try:
+            m.cancel_order(ENV, "BTCUSDT", order_id="5")
+        except Exception:
+            pass
+        check(not SIGNED and not [c for c in FAKE.calls if c[0] == "/exchange"],
+              "empty verified_modes: not even a noop or a cancel is signed")
+    finally:
+        acct.VERIFIED_MODES = keep
 
 
 def s_resolve_a_b(m):
@@ -565,6 +580,19 @@ def s_resolve_c_d(m):
           "the round a second noop goes out (\"used\") never releases")
     advance(31)
     check(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid) == (0, 0), "a later round releases")
+
+
+def s_resolve_noop_never_answers(m):
+    reset(m)
+    cid = "rc261221000000000012"
+    park(m, cid)
+    REFUSE_SIGN.append(hl_sign.HlKeyNotHandedOver("not handed over"))
+    got = []
+    while len(got) < 20 and (not got or got[-1] is None):
+        advance(31)
+        got.append(m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid))
+    check(got[-1] == (0, 0) and 300 < 31 * len(got) - 60 < 400 and not noops_sent(),
+          "a second noop that can never be signed does not hold back d: released past + 300 s", got)
 
 
 def s_resolve_never(m):
@@ -636,7 +664,7 @@ def s_nonce_paths(m):
 
 SCENARIOS = [s_market_fill, s_sent_before_post, s_lost_noop_accepted, s_lost_landed_found, s_lost_duplicate_not_found,
              s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
-             s_resolve_c_d, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths]
+             s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths]
 
 
 def run_all(m):
@@ -661,6 +689,11 @@ for word in ("batchModify", "batch_modify", '"modify"', "updateIsolatedMargin", 
 for word in ("HYPERLIQUID_SECRET_KEY", "_resolve", "_vault_secret", "hyperliquid_vault", "_take_local_line",
              "_read_plain", "use_local_secrets"):
     check(word not in src, f"the order lib never reads a key ({word})")
+posts = {getattr(n, "name", "") for n in __import__("ast").walk(__import__("ast").parse(src))
+         if isinstance(n, __import__("ast").FunctionDef) and '_post("/exchange"' in __import__("ast").get_source_segment(src, n)
+         and not any(isinstance(c, __import__("ast").FunctionDef) and c is not n for c in __import__("ast").walk(n))}
+check(posts == {"_noop", "_send_order", "cancel_order"}, "/exchange is posted only from _noop, _send_order, cancel_order",
+      posts)
 check("time.time()" not in re.sub(r"_new_cid\(\):.*?\n\n", "", src, flags=re.S),
       "no wall clock outside the client id stamp")
 
@@ -676,14 +709,16 @@ MUTANTS = [
      'resent += 1; resend("x"); continue'),
     ("release after +10 s", 'if now_hl > exp + RELEASE_AFTER_MS:', 'if now_hl > exp + NOOP2_AFTER_MS:'),
     ("release in the noop round", 'return None  # a noop went out this round', 'pass'),
-    ("other signer released", 'same_signer = bool(row) and row.get("signer") == hl_sign.signer_address(env)',
+    ("other signer released", 'same_signer = bool(row) and row.get("signer") == _signer(env)',
      'same_signer = bool(row)'),
     ("wall clock for Hyperliquid time", "return _anchor[0] + int((time.monotonic() - _anchor[1]) * 1000)",
      "return _anchor[0] + int((time.time() - _anchor[1]) * 1000)"),
     ("noop2 before +10 s", 'now_hl >= exp + NOOP2_AFTER_MS', 'now_hl >= exp'),
-    ("noop2 every call", 'and (row.get("noop2_at") is None or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
-    ("Canceled read as no fill", 'executed = orig if fam == "filled" else (Decimal(0) if fam == "rejected" else orig - left)',
-     'executed = orig if fam == "filled" else Decimal(0)'),
+    ("noop2 every call", 'and (not tried or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
+    ("Canceled read as no fill", 'else Decimal(0) if fam == "rejected" else Decimal(str(fills[0]))',
+     'else Decimal(0)'),
+    ("unverified still signs a noop", 'if not acct.VERIFIED_MODES:', 'if False:'),
+    ("c starves d", 'and not (tried and now_hl > exp + RELEASE_AFTER_MS)', ''),
     ("unknown status guessed", 'raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")',
      'fam = "canceled"'),
     ("sent row after the POST", '    _sent_write(cloid, {', '    _late = ({'),
@@ -691,7 +726,7 @@ MUTANTS = [
     ("no regate before a resend", '        regate(why)\n', '\n'),
     ("builder kept on resend", 'builder, builder_dropped = None, True\n            guard.audit("hl_builder_dropped", client_order_id=cid, **fields)\n            resend("builder")\n            continue\n        guard.audit',
      'builder_dropped = True\n            resend("builder")\n            continue\n        guard.audit'),
-    ("nonce lock per account", 'NONCE_DIR = "state"', 'NONCE_DIR = p("state")'),
+    ("nonce lock per account", 'return NONCE_LOCK.format(signer)', 'return p(NONCE_LOCK.format(signer))'),
     ("cancel by cloid with an oid", 'if order_id:\n        action = hl_sign.cancel_action', 'if False:\n        action = hl_sign.cancel_action'),
     ("cloid without zero padding", 'return "rc%018d" % n', 'return "rc%d" % n'),
 ]

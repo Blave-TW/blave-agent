@@ -112,7 +112,7 @@ POST_ONLY_CROSS = "Post only order would have immediately matched"
 
 SENT_PATH = p("state/hyperliquid_sent.json")
 SENT_LOCK = p("state/hyperliquid_sent.lock")
-NONCE_DIR = "state"  # one per machine, keyed by signer — never per account (spec §4.5)
+NONCE_LOCK = "state/hyperliquid_nonce.{}.lock"  # one per machine, keyed by signer — never per account (spec §4.5)
 
 _OPEN = {"open", "triggered"}
 _FILLED = {"filled"}
@@ -377,7 +377,7 @@ def _retry_cid(cid, used=()):
 # ── nonce lock (machine-wide, keyed by the signer) ─────────────────────────────────────────────────────────────
 
 def nonce_lock_path(signer):
-    return os.path.join(NONCE_DIR, f"hyperliquid_nonce.{signer}.lock")
+    return NONCE_LOCK.format(signer)
 
 
 def _next_nonce(signer, coin):
@@ -386,7 +386,7 @@ def _next_nonce(signer, coin):
     if not re.fullmatch(r"0x[0-9a-f]{40}", signer or ""):
         raise HyperliquidOrderError("Hyperliquid signer address unreadable; not sent", retry=True)
     now = hl_now(coin)
-    os.makedirs(NONCE_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(nonce_lock_path(signer)), exist_ok=True)
     with open(nonce_lock_path(signer), "a+") as fh:
         deadline = time.monotonic() + NONCE_LOCK_WAIT_S
         while not guard._try_lock(fh.fileno()):
@@ -493,6 +493,9 @@ def _halt_refused(e):
 
 
 def _sign(env, action, nonce, expires_after):
+    if not acct.VERIFIED_MODES:  # read now: lib/venue_traits' empty row = nothing is signed, a noop or a cancel either
+        raise HyperliquidOrderError("Hyperliquid is not verified for Blave yet (venue_traits verified_modes empty); "
+                                    "nothing signed")
     try:
         return hl_sign.sign_action(env, action, nonce, expires_after, is_mainnet())
     except hl_sign.HlKeyRefused as e:
@@ -500,6 +503,15 @@ def _sign(env, action, nonce, expires_after):
         raise
     except hl_sign.HlSignUnverified as e:  # HlKeyMissing / HlKeyNotHandedOver too: next round, fresh .env
         raise HyperliquidOrderError(f"Hyperliquid: not signed ({e}); retry next round", retry=True) from None
+
+
+def _signer(env):
+    """hl_sign.signer_address; a refused key shape pauses the account like any refusal (spec §26.2 a)."""
+    try:
+        return hl_sign.signer_address(env)
+    except hl_sign.HlKeyRefused as e:
+        _halt_refused(e)
+        raise
 
 
 def _post_action(env, action, nonce, expires_after):
@@ -612,7 +624,7 @@ def _submit(env, symbol, o, cid, reprice=None):
             f"python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
     used_pass = intent == "entry" and halted_at_gate
     guard.audit("order_attempt", client_order_id=cid, **fields)
-    signer = hl_sign.signer_address(env)
+    signer = _signer(env)
     builder = _builder_for(env, has_trigger, fresh=guard.halted())
     resent, builder_dropped, used = 0, False, [cid]
 
@@ -902,18 +914,25 @@ def _order_status(env, symbol, order_id=None, cloid=None):
     try:
         wrap = reply["order"]
         o, raw = wrap["order"], str(wrap["status"])
-        orig, left = Decimal(str(o["origSz"])), Decimal(str(o["sz"]))
+        orig = Decimal(str(o["origSz"]))
     except (KeyError, TypeError, ValueError):
         raise HyperliquidOrderError(f"Hyperliquid orderStatus reply could not be read ({str(reply)[:160]})") from None
     fam = _family(raw)
     if fam is None:
         raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")
-    executed = orig if fam == "filled" else (Decimal(0) if fam == "rejected" else orig - left)
+    out_oid = str(o.get("oid") or "")
+    fills = None
+    if fam == "canceled":  # a partly filled order cancelled: its own fill rows say how much (raises when unreadable)
+        start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
+        fills = _sum_fills([r for r in _fills(env, start) if str(r.get("oid")) == out_oid])
+    executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else Decimal(str(fills[0]))
     out = {"order_id": str(o.get("oid") or ""), "client_order_id": client_id_of(o.get("cloid")), "raw_status": raw,
            "status": "open" if fam == "open" else ("filled" if executed > 0 else "canceled"),
            "executed_qty": float(executed), "orig_qty": float(orig), "avg_price": 0.0,
            "reduce_only": bool(o.get("reduceOnly")), "timestamp": o.get("timestamp")}
-    if executed > 0:
+    if fills and fills[0] > 0:
+        out["avg_price"] = fills[1]
+    elif executed > 0:
         try:
             start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
             rows = [r for r in _fills(env, start) if str(r.get("oid")) == out["order_id"]]
@@ -968,7 +987,7 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
     fields = {"symbol": symbol, "order_id": str(order_id or ""), "client_order_id": client_order_id or "",
               "intent": "cancel"}
     _account_gates(env, "cancel", fields)
-    signer = hl_sign.signer_address(env)
+    signer = _signer(env)
     body = _post_action(env, action, _next_nonce(signer, coin), hl_now(coin) + EXPIRES_MS)
     reply = _post("/exchange", body)
     err = _outer_err(reply)
@@ -1012,7 +1031,7 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
         cloid = cloid_of(client_order_id) if client_order_id else None
         row = _sent_load().get(cloid) if cloid else None
         row = row if isinstance(row, dict) else None
-        same_signer = bool(row) and row.get("signer") == hl_sign.signer_address(env)
+        same_signer = bool(row) and row.get("signer") == _signer(env)
         now_hl = hl_now(coin, refresh=True) if same_signer else None
         o = _order_status(env, symbol, order_id=order_id, cloid=None if order_id else cloid)
         if o is not None:
@@ -1036,8 +1055,11 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
         if not same_signer:
             return None
         exp = int(row["expires_after"])
+        tried = row.get("noop2_at") is not None
+        # one noop that never got an answer (no key handed over, refused, rate limited) does not hold d back
         if row.get("noop2_result") not in ("accepted", "used", "low") and now_hl >= exp + NOOP2_AFTER_MS \
-                and (row.get("noop2_at") is None or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS):
+                and not (tried and now_hl > exp + RELEASE_AFTER_MS) \
+                and (not tried or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS):
             _sent_patch(cloid, noop2_at=now_hl)
             try:
                 res = _noop(env, int(row["nonce"]), coin)
