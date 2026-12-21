@@ -647,6 +647,9 @@ json.dump(_vault_doc, open(hl_sign.VAULT, "w", encoding="utf-8"))
 with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
     fh.write("{")
 t("⑧ key_present: the public record does not read → None (no pause on it)", hl_sign.key_present(env_of_agent) is None)
+os.remove(hl_sign.PUBLIC)
+t("⑧ key_present: no public record at all → None too (the connect flow always writes it; R-2)",
+  hl_sign.key_present(env_of_agent) is None)
 with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
     fh.write(_pub_saved)
 env()   # the store has KEY again
