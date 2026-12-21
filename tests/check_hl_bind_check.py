@@ -218,8 +218,8 @@ check(not hasattr(A, "get_flows"), "B no get_flows until T12 says which ledger t
 
 f = fake(extraAgents=[{"name": "blave-cloud", "address": AGENT.upper().replace("0X", "0x"), "validUntil": 1790000000000}])
 VAULT_READS = []
-_orig_vault_secret = hl_sign._vault_secret
-hl_sign._vault_secret = lambda agent: VAULT_READS.append(agent) or (KEY if agent == AGENT else None)
+_orig_vault_entry = hl_sign._vault_entry
+hl_sign._vault_entry = lambda agent: VAULT_READS.append(agent) or (KEY if agent == AGENT else None, True)
 check(A.api_wallet_status(marked()) == {"agent_check": "ok", "valid_until": 1790000000000},
       "B api_wallet_status: ok with the named wallet's validUntil")
 f = fake(extraAgents=TimeoutError("t"))
@@ -244,15 +244,19 @@ check(A.api_wallet_status(marked(agent=MAIN))["agent_check"] == "main_key",
       "B api_wallet_status: a marker naming the main address itself → main_key (offline)")
 check(set(VAULT_READS) <= {AGENT, MAIN}, "B api_wallet_status reads the store only through key_present (its own marker)", VAULT_READS)
 f = fake()
-_keep = hl_sign._vault_secret
-hl_sign._vault_secret = lambda agent: None
+_keep = hl_sign._vault_entry
+hl_sign._vault_entry = lambda agent: (None, True)
 _gone = A.api_wallet_status(marked())["agent_check"]
-hl_sign._vault_secret = _keep
+hl_sign._vault_entry = lambda agent: (None, False)
+_unread = A.api_wallet_status(marked())["agent_check"]
+hl_sign._vault_entry = _keep
 check(_gone == "gone",
       "B api_wallet_status: userRole says agent but the store has no key for the marker → gone (spec v13 V-1)", _gone)
+check(_unread == "ok",
+      "B api_wallet_status: the store did not read this time → not gone (no pause on a passing read failure)", _unread)
 st = A.api_wallet_status(marked())
 check(KEY[2:] not in repr(st), "B api_wallet_status's answer carries no key", st)
-hl_sign._vault_secret = _orig_vault_secret
+hl_sign._vault_entry = _orig_vault_entry
 
 # ── C the listener, real child ──────────────────────────────────────────────────────────────────────────────────
 BASE = tempfile.mkdtemp(prefix="hl-bind-check-")

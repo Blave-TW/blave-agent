@@ -881,15 +881,23 @@ def _take_local_line():
     return _LOCAL or {}
 
 
-def _vault_secret(agent):
+def _vault_entry(agent):
+    """(that address's stored secret or None, read): read False = the file is there but did not read this time
+    (a Windows replace in flight, an ACL, a bad parse) — not the same as the key being absent."""
     try:
         with open(VAULT, encoding="utf-8") as f:
             doc = json.load(f)
+    except FileNotFoundError:
+        return None, True
     except (OSError, ValueError):
-        return None
+        return None, False
     keys = doc.get("keys") if isinstance(doc, dict) and doc.get("v") == 1 else None
     entry = keys.get(agent) if isinstance(keys, dict) else None
-    return entry.get("secret") if isinstance(entry, dict) else None
+    return (entry.get("secret") if isinstance(entry, dict) else None), True
+
+
+def _vault_secret(agent):
+    return _vault_entry(agent)[0]
 
 
 def _env_main(env):
@@ -936,13 +944,17 @@ def _resolve(env, is_mainnet):
 
 def key_present(env):
     """True / False: is the marker's key in this machine's credential store (it gives the marker's address)?
-    None: cannot tell here (no marker, or the desktop, where the key lives in the daemon). Never returns the key."""
+    None: cannot tell here (no marker; the desktop, where the key lives in the daemon; or the store did not read this
+    time — the reader halts on False, so a passing read failure must not be one). Never returns the key."""
     key = env.get("HYPERLIQUID_SECRET_KEY")
     m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
     if not m or _local_mode():
         return None
     agent = m.group(1).lower()
-    kb = _key_bytes(_vault_secret(agent))
+    secret, read = _vault_entry(agent)
+    if not read:
+        return None
+    kb = _key_bytes(secret)
     present = kb is not None and _agent_address(kb) == agent
     if present:
         _missing_clear(agent)   # seen back: a later one-off miss starts a fresh grace, not an old stamp's

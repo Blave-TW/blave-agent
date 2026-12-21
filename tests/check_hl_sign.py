@@ -616,6 +616,15 @@ saved_vault, marked_env = hl_sign.VAULT, env()
 hl_sign.VAULT = os.path.join(VAULT_DIR, "absent.json")
 t("⑧ an unreadable store is HlKeyMissing, not a crash",
   type(raises(lambda: hl_sign.sign_action(marked_env, NOOP, 8, EXP, True), hl_sign.HlSignError)) is hl_sign.HlKeyMissing)
+t("⑧ key_present: no store file at all is False (the key is gone)", hl_sign.key_present(marked_env) is False)
+os.makedirs(hl_sign.VAULT)   # exists but open() fails (IsADirectoryError / PermissionError): a read failure
+t("⑧ key_present: a store that is there but does not read this time is None (the reader must not halt on it)",
+  hl_sign.key_present(marked_env) is None)
+os.rmdir(hl_sign.VAULT)
+with open(hl_sign.VAULT, "w", encoding="utf-8") as fh:
+    fh.write('{"v": 1, "keys": ')
+t("⑧ key_present: a store that does not parse is None too", hl_sign.key_present(marked_env) is None)
+os.remove(hl_sign.VAULT)
 hl_sign.VAULT = saved_vault
 hl_sign._now = time.time
 hl_sign.ecdsa_raw_sign = orig_sign

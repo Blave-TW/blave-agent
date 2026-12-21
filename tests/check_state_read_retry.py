@@ -125,6 +125,15 @@ EXEMPT = [
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('lib/capital_vault.py', 'resolve', 'VAULT',
      'vault', 'credential / cert: PermissionError means ACL and must surface at once'),
+    ('lib/hl_sign.py', '_vault_entry', 'VAULT',
+     'vault', "credentials/hyperliquid_vault.json; hl_sign is standard library only (no winreplace): a failed read is "
+     "HlKeyMissing for the signer (retry, re-read .env; gone only after 120 s with the marker still bound) and None "
+     "for key_present (the reader does not pause on it) — only a file that is absent or read without the key counts"),
+    ('lib/hl_sign.py', '_missing_doc', 'MISSING_PATH',
+     'cache', "state/hl_key_missing.json, the first-miss stamps: a failed read stamps again from now — gone comes "
+     "later, never earlier"),
+    ('lib/hl_sign.py', '_marker_in_env', 'ENV_PATH',
+     'env', ".env, read only to decide a missing key is gone: unreadable → not gone this time (HlKeyMissing, retry)"),
     ('runtime/ctpro_local.py', '_read_head', 'path', 'helper',
      "the open read_retry wraps (lib_ready: the workspace lib/ctpro_route.py, replaced whole by a workspace update)"),
     ('lib/capital_worker.py', '_fail_and_exit', 'BACKOFF_PATH',
