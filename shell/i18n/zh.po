@@ -16204,6 +16204,10 @@ msgstr "其他帳戶的策略在那裡顯示金額 0，實際照常下單。"
 msgid "macct.also"
 msgstr "也會恢復"
 
+# 整機啟動框「也會恢復」那一列的原因短句:舊版留下、剛新增沒按過啟動的帳戶(spec multi-account-manage §0 H1;= 網頁 workspace_acct_also_added)
+msgid "macct.alsoAdded"
+msgstr "新增後沒啟動過"
+
 # 多帳戶 F 第六刀:整機暫停框「暫停並關閉部位」講所有帳戶(canon confirm-modal › 暫停框(多帳戶主機);= 網頁 workspace_acct_stop_all_self_freeze_2)
 msgid "macct.stopAllSelf2"
 msgstr "「暫停並關閉部位」只平所有帳戶裡自動下單建立的部位，你手動開的單不動。"

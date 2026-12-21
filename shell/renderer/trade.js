@@ -800,9 +800,10 @@ function trExecState(st) {
   // 多帳戶(daemon.reconcilers,每個帳戶一支):任一支在跑就是在下單——原本那個帳戶被 hold、別的帳戶照常下單時不能講成停了(稽核 desktop-ma-r2 R-P3-b)
   const infos = trRecInfos(r);
   if (infos) return st.alive && infos.some((i) => i.running === true) ? "running" : "dead";
-  if (!st.alive || !(r.reconciler && r.reconciler.alive)) return "dead";
+  // 帳戶視圖、新增後還沒心跳(__starting,trAcctLens):照會下單算,只取代「對帳器沒在跑」這兩條(spec multi-account-manage §0 H3;本機 running:false 是下一個 tick 才 spawn,稽核 N-1)
+  if (!st.alive || !(r.reconciler && (r.reconciler.alive || r.__starting))) return "dead";
   // 心跳檔新鮮期 300 秒:app 重開後那 5 分鐘,上一次的心跳還算「活著」但對帳器沒起來——以常駐程式監督者為準(同 main.js tradeLive)
-  if (r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false) return "dead";
+  if (!r.__starting && r.daemon && r.daemon.reconciler && r.daemon.reconciler.running === false) return "dead";
   return "running";
 }
 /* 存金額後機器可能真的下單嗎(確認框標「平倉」「移出 · 平倉」的依據;同網頁 pfMayFire):在跑、重開沒停住、剛按啟動;
@@ -2130,7 +2131,7 @@ function trDiedCut(full, lead) { return lead && full.startsWith(lead) ? lead.len
    id 規則、清單、狀態詞照網頁 PF_ACCT_*／pfAcctListOf／pfAcctState 逐條搬;tests/check_web_desktop_parity.js 兩邊餵同一組回報比結果 */
 const TR_ACCT_SCOPED_RE = /^([a-z0-9]{2,20})__a([0-9]{1,3})$/;
 const TR_ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/;
-const TR_ACCT_KEPT_SRC = ["web", "account_added"];   // = 機器 _ACCOUNT_PAUSE_KEPT:整機啟動留著的帳戶暫停
+const TR_ACCT_KEPT_SRC = ["web"];   // = 機器 _ACCOUNT_PAUSE_KEPT(runtime 1.1.200 起):整機啟動留著的帳戶暫停;account_added 另看 trAcctWholeLifts
 const TR_ACCT_MAX = 5;                                // = runtime MAX_ACCOUNTS(機器自己再擋 ACCOUNT_LIMIT)
 // 多帳戶 = 回報的 trade_accounts 是非空陣列,或設定有 allocations(回報晚到時不閃回單帳戶)。= 網頁 pfMultiRaw
 function trMulti(r) {
@@ -2163,17 +2164,39 @@ function trAcctList(r, label) {
 }
 // 帳戶的顯示名(句子裡的「{name}」):清單裡有就用它的,沒有用 label(交易所名)
 function trAcctName(r, id, label) { const a = trAcctList(r, label).find((x) => x.id === id); return a ? a.name : (typeof label === "function" ? label(trAcctVenue(id)) : String(id)); }
-/* 整機〔啟動下單〕會一起解掉的帳戶暫停(= 機器 _auto_paused;= 網頁 pfAcctWholeLifts):不是用戶按的、不是剛新增、沒在問帳本、
-   不是解除標記上的帳戶。暫停檔讀不到內容(source、at、reason 全空)機器不解,這裡也不算 */
+/* 整機〔啟動下單〕會一起解掉的帳戶暫停(= 機器 _auto_paused;= 網頁 pfAcctWholeLifts):不是用戶按的、沒在問帳本、不是解除標記上的帳戶。
+   暫停檔讀不到內容(source、at、reason 全空)機器不解,這裡也不算。
+   舊版留下的 account_added(spec multi-account-manage §0 H1):1.1.200 起整機啟動照 USER_PAUSE 的 source 解掉;回報 user／user_paused 兩欄都沒帶 = 更舊的回報,照留著 */
 function trAcctWholeLifts(a) {
   const h = (a && a.halt) || {};
   if (!h.halted || a.derived || (typeof h.source !== "string" && h.at == null && h.reason == null)) return false;
   if (h.user === true || h.user_paused === true || TR_ACCT_KEPT_SRC.indexOf(h.source) !== -1) return false;
+  if (h.source === "account_added" && !("user" in h) && !("user_paused" in h)) return false;
   if (a.unbind_after_close) return false;
   return !(a.account_guard && a.account_guard.book_hold);
 }
+/* 新增帳戶到第一次心跳之間(spec multi-account-manage §0 H3;= 網頁 pfAcctState 的 starting／nobeat):綁著、自己沒暫停、整機沒 HALT、
+   heartbeat_at 鍵在而值是 null。回 "starting"(開通中)/ "nobeat"(runtime 把 starting 拿掉了:沒有在下單)/ null(不是這個窗口)。
+   回報帶 a.starting(1.1.200 起)照它;沒帶(舊回報,新增帳戶都先暫停、沒有這個窗口)當開通中。
+   本機(daemon.reconcilers 有這一格)而這支沒在跑:只有 runtime 說 starting、監督者也要它起來(wanted,新增後下一個 tick 才 spawn,稽核 N-1)才算,
+   排在 trAcctStateHere 的 down 前面;其餘照現行(別支在跑 = down;整台沒被要求跑 = 不在窗口裡,local_daemon._apply 不 start_soon) */
+function trAcctStartKind(r, a) {
+  if (!a || a.derived || a.bound === false || !("heartbeat_at" in a) || a.heartbeat_at !== null) return null;
+  if ((a.halt && a.halt.halted) || (r && (r.__acct ? r.__mhalt === true : !!(r.halt && r.halt.halted)))) return null;
+  const m = r && r.daemon && r.daemon.reconcilers, i = m && typeof m === "object" && !Array.isArray(m) ? m[a.id] : null;
+  if (i && typeof i === "object" && i.running === false) return a.starting === true && i.wanted === true ? "starting" : null;
+  if (a.starting === true) return "starting";
+  return a.starting === false ? "nobeat" : "starting";
+}
+// 重開停單、回報停了超過 TR_SILENT_MS(= 網頁 PF_SILENT_MS):開通中的帳戶也不知道在不在下單,寫「—」
+const TR_SILENT_MS = 15 * 60 * 1000;
+function trAcctNoWord(r) {
+  const at = r && r.reported_at;
+  return !!(r && r.reconciler && r.reconciler.stopped) || (typeof at === "number" && at > 0 && Date.now() - at * 1000 > TR_SILENT_MS);
+}
 /* 帳戶狀態(由上往下第一條成立就停;= 網頁 pfAcctState):unknown(回報還沒帶)/ confirm(問帳本)/ fail / setup(永豐開通中)/
-   idle(剛新增、尚未啟動)/ paused / auto / agent(會被整機啟動解掉的自動暫停,紅點)/ unreach(讀持倉滿 30 分讀不到)/ run。
+   idle(剛新增、尚未啟動)/ paused / auto / agent(會被整機啟動解掉的自動暫停,紅點)/ unreach(讀持倉滿 30 分讀不到)/
+   starting(新增後還沒有過心跳,開通中)/ nobeat(同上但 runtime 不再等它,沒有在下單、紅點)/ run。starting、nobeat 在「是不是 run」的判斷一律當 run
    永豐兩條用這台電腦自己的開通狀態(sinopac.js;網頁是 blaveSinopac),電腦版的永豐在驗證過才開(spec §1),所以不進 parity 對照 */
 function trAcctState(r, a, own) {
   if (!a) return "run";
@@ -2192,13 +2215,17 @@ function trAcctState(r, a, own) {
   if (a.bound === false) return "fail";
   if (a.outage && a.outage.long === true) return "unreach";
   if (a.account && a.account.ok === false) return "fail";
+  const sk = trAcctStartKind(r, a);
+  if (sk) return own ? "run" : trAcctNoWord(r) ? "unknown" : sk;   // own(讀帳出口那種):照網頁只看帳戶自己的,當運作中
   return "run";
 }
 // 狀態詞的字串 key(字同網頁 pfAcctStateText;unknown 寫「—」)
 const TR_ACCT_STATE_KEY = { run: "macct.st.run", paused: "tr.halted", confirm: "tr.halted", auto: "macct.st.auto", agent: "tr.ov.evHalt",
-  idle: "tr.s.off", fail: "cx.failShort", unreach: "tr.s.notTrading", setup: "cap.pending" };
+  idle: "tr.s.off", fail: "cx.failShort", unreach: "tr.s.notTrading", setup: "cap.pending", starting: "cap.pending", nobeat: "tr.s.notTrading" };
 const TR_ACCT_STATE_KEY_HERE = Object.assign({ down: "tr.s.notTrading" }, TR_ACCT_STATE_KEY);   // 加上只有這台電腦有的 down(trAcctStateHere)
-function trAcctAlert(s) { return s === "auto" || s === "agent" || s === "fail" || s === "unreach" || s === "down"; }
+function trAcctAlert(s) { return s === "auto" || s === "agent" || s === "fail" || s === "unreach" || s === "down" || s === "nobeat"; }
+// 帳戶在下單(或照理會下單):運作中,加上新增後還沒心跳的 starting／nobeat(spec multi-account-manage §0 H3 通則:只有字和點不同)
+function trAcctRuns(s) { return s === "run" || s === "starting" || s === "nobeat"; }
 /* 本機〔新增帳戶〕出現的三個條件(spec §5.1):api 給這台電腦版 can_add_local === true、回報 caps.accounts >= 1(daemon 握手成立)、
    帳戶數 < TR_ACCT_MAX。apiOk 不是 true(沒欄位、請求失敗)一律不出 */
 function trAcctCanAddLocal(r, apiOk) {
@@ -2294,8 +2321,11 @@ function trAcctLens(r, id) {
     delete v.config.allocations;
   }
   // 心跳:runtime 每個帳戶都帶 heartbeat_at(從沒跑過是 null,portfolio_reporter trade_accounts);帶了就照它,不退回整機的(設計稽核 r2 S6)。舊回報沒這個鍵才退回
+  // 活不活:帳戶列帶 alive 就只看它(頂層 reconciler 是原本那個帳戶的;spec multi-account-manage §0 H4),舊回報沒這個鍵才退回頂層。
+  // 新增後還沒心跳的(trAcctStartKind)掛 __starting:trExecState 只拿它取代「對帳器沒在跑」那一條(H3)
   if (r.reconciler) v.reconciler = Object.assign({}, r.reconciler, { heartbeat_at: "heartbeat_at" in a ? a.heartbeat_at : r.reconciler.heartbeat_at,
-    alive: r.reconciler.alive && a.alive !== false, outage: "outage" in a ? a.outage : id === ven ? r.reconciler.outage : null });
+    alive: "alive" in a ? a.alive === true && !r.reconciler.stopped : r.reconciler.alive, outage: "outage" in a ? a.outage : id === ven ? r.reconciler.outage : null });
+  v.__starting = trAcctStartKind(r, a);
   const recs = r.daemon && r.daemon.reconcilers;
   /* 這個帳戶的對帳器;它沒在跑、同台卻有別支在跑(被 hold 的 down)不是 Blave 重開過:照 wanted 記,trRestartKind 才不判成 app(同程式稽核 P1-2) */
   if (recs && typeof recs === "object" && recs[id] && typeof recs[id] === "object") {
@@ -3736,6 +3766,8 @@ function trStateParts(state) {
   const on = state === "running" ? t("tr.s.on") : null;
   let p = P(on, t("tr.autoOn"));
   if (trNoAmounts(r)) { p = P(on, ...trLeadCut(t("tr.runningZ"))); p.z = true; }
+  // 帳戶視圖、新增後還沒心跳:頁首寫「開通中」(runtime 不再等它寫「沒有在下單」),不講執行中(spec multi-account-manage §0 H3 第 4 點)
+  if (state === "running" && r.__acct && r.__starting) { const w = t(r.__starting === "nobeat" ? "tr.s.notTrading" : "cap.pending"); p = P(w, w); }
   // 主機重開、沒能確認停住:狀態詞「可能仍在下單」+ 紅字原因行(先暫停、再更新)。不提早 return:讀帳失敗的前綴照樣要接
   if (state === "unconfirmed") p = P(t("tr.cloud.mayTrade"), t("tr.cloud.mayTrade"), t("tr.cloud.restartUnconfirmed"));
   /* 已暫停一律帶原因行(常駐、不截斷):重開過 = 什麼單都不下(B,優先);HALT = 不開新倉、平倉停損照走(A)。
@@ -5065,7 +5097,7 @@ function trRestartArgs(st, acct) { const d = st && st.report && st.report.daemon
 function trPendState(st, p) {
   if (!p || !p.acct) return trExecState(st);
   const r = st && st.report, a = r ? trAcctList(r).find((x) => x.id === p.acct) : null, s = a ? trAcctStateHere(r, a) : null;
-  return s === "run" ? "running" : s;
+  return s === "run" || s === "starting" || s === "nobeat" ? "running" : s;   // 新增後還沒心跳的也算起來了(= trAcctRuns)
 }
 /* 帳戶範圍的啟動被帳本確認擋下(機器 _resume_accounts:「held: <id>[,<id>] await book_account_confirm」;整機那種是 trHeldVenue 的 awaits):回 [id] 或 null */
 function trHeldAccts(res) {
@@ -5227,7 +5259,7 @@ function trCatchRowsNode(w) {
   return box;
 }
 /* 整機啟動框「也會恢復」(canon confirm-modal › 多帳戶主機;= 網頁 pfAlsoResumes):會被整機啟動一起解掉的自動暫停帳戶(trAcctWholeLifts)一列一個,
-   帳戶名＋原因短句(下單程式反覆卡住用事件列那句,其他自動暫停寫「已自動暫停」)。沒有就 null */
+   帳戶名＋原因短句(下單程式反覆卡住用事件列那句,舊版留下的剛新增寫「新增後沒啟動過」,其他自動暫停寫「已自動暫停」)。沒有就 null */
 const TR_ACCT_AUTO_SRC = ["reconciler", "portfolio", "hang_watch"];   // = 網頁 PF_ACCT_AUTO_SRC
 function trAlsoResumes(r) {
   if (!trMulti(r)) return null;
@@ -5237,7 +5269,7 @@ function trAlsoResumes(r) {
   box.appendChild(trEl("span", "gl", t("macct.also")));
   rows.forEach((a) => {
     const li = trEl("li", ""), nm = trEl("span", "nm", a.name), src = (a.halt || {}).source; nm.title = a.name; li.appendChild(nm);
-    const why = src === "hang_watch" ? t("tr.ov.evHaltHangNote") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "";
+    const why = src === "hang_watch" ? t("tr.ov.evHaltHangNote") : src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "";
     if (why) li.appendChild(trEl("span", "why", why));
     ul.appendChild(li);
   });
@@ -7516,13 +7548,14 @@ function trHeadRaw() {
 /* 全部帳戶、不在整機層時頁首句尾(= 網頁 pfAcctHeadTail):沒在下單的帳戶一個寫名字＋狀態、兩個以上寫數。
    這台電腦多一個 down(別的帳戶在跑、它的對帳器沒起來)用「沒有在下單」那句;確認帳戶算已暫停(同網頁落到 paused)。
    網頁的 pfAllOutage(全部讀不到時狀態句已講、句尾不再列)電腦版沒有對應:頂層讀不到只講原本那個帳戶,句尾照列 */
-const TR_ACCT_HEAD_KEY = { auto: "macct.headAuto", agent: "macct.headAgent", fail: "macct.headFail", unreach: "macct.headUnreach", down: "macct.headUnreach", idle: "macct.headIdle", setup: "macct.headSetup" };
+// 不在表上的態不落「已暫停」,退回寫數那句(spec multi-account-manage §0 H3;starting／nobeat 照通則本來就不會進句尾,表上照列是防禦)
+const TR_ACCT_HEAD_KEY = { auto: "macct.headAuto", agent: "macct.headAgent", fail: "macct.headFail", unreach: "macct.headUnreach", nobeat: "macct.headUnreach", down: "macct.headUnreach", idle: "macct.headIdle", setup: "macct.headSetup", starting: "macct.headSetup", paused: "macct.headPaused", confirm: "macct.headPaused" };
 function trAcctHeadTail(r, state) {
   if (!r || r.__acct || !trMulti(r) || trScopeAcct(r) || !trScopeLayer(state, r)) return null;
-  const off = trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => ({ a, s: trAcctStateHere(r, a) })).filter((x) => x.s !== "run" && x.s !== "unknown");
+  const off = trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => ({ a, s: trAcctStateHere(r, a) })).filter((x) => !trAcctRuns(x.s) && x.s !== "unknown");
   if (!off.length) return null;
-  if (off.length > 1) return t("macct.headN", { n: off.length });
-  return t(TR_ACCT_HEAD_KEY[off[0].s] || "macct.headPaused", { name: off[0].a.name });
+  const k = off.length === 1 ? TR_ACCT_HEAD_KEY[off[0].s] : null;
+  return k ? t(k, { name: off[0].a.name }) : t("macct.headN", { n: off.length });
 }
 let trAcctMenuEl = null, trAcctMenuOn = false;
 function trPaintAcctTrig() {
@@ -7533,7 +7566,7 @@ function trPaintAcctTrig() {
   if (!b) { b = trEl("button", "acct-trig"); b.type = "button"; b.id = "tr-acct-trig"; b.setAttribute("aria-haspopup", "menu"); b.addEventListener("click", () => (trAcctMenuOn ? trAcctMenuClose(true) : trAcctMenuShow(b))); tb.insertBefore(b, $("tr-tb-mode")); }
   // 策略組合頁:觸發器就是那一頁的帳戶選單(設計稽核 r2 N4,= 網頁 pfAcctTrigger(false)):寫看著的那個帳戶,選單不列「全部帳戶」
   const po = TR.view === "po", list = trAcctList(r, (v) => trVenueLabel(v, true)), a = po ? list.find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), label = a ? a.name : t("macct.all");
-  const alerts = list.filter((x) => trAcctAlert(trAcctStateHere(r, x))).length, n = list.filter((x) => { const s = trAcctStateHere(r, x); return s !== "run" && s !== "unknown"; }).length;
+  const alerts = list.filter((x) => trAcctAlert(trAcctStateHere(r, x))).length, n = list.filter((x) => { const s = trAcctStateHere(r, x); return !trAcctRuns(s) && s !== "unknown"; }).length;
   const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn, po]);
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig; b.textContent = "";
