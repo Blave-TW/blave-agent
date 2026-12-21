@@ -59,6 +59,7 @@ class HyperliquidError(Exception):
 
 def _info(payload):
     try:
+        hl_sign.check_network(IS_MAINNET)   # a process missing the testnet switch never reads mainnet for it
         return hl_sign._post_info(INFO_URL, payload, hl_sign.INFO_TIMEOUT_S)
     except Exception as e:
         raise HyperliquidError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",

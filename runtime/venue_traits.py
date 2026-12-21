@@ -248,9 +248,17 @@ def venues(trait, value=True):
     return frozenset(v for v in TRAITS if get(v, trait) == value)
 
 
+# A Hyperliquid testnet machine (BLAVE_HL_TESTNET=1 in the process environment = lib/hl_sign.IS_MAINNET False; set
+# only in Wei's test machines' service settings) trades these account modes; mainnet keeps the row's own cell, empty
+# until the real-account runs pass (Wei 2026-12-21). tests/check_hl_contract.py pins mainnet to the row.
+TESTNET_MODES = {"hyperliquid": ("standard", "unified")}
+
+
 def verified_modes(venue):
     """The account types a venue's own libs may trade (raw cell: a venue whose row has no
-    verified_modes gets () here — its libs stay shut). Only those libs ask this."""
+    verified_modes gets () here — its libs stay shut; TESTNET_MODES on a testnet machine). Only those libs ask this."""
+    if isinstance(venue, str) and venue in TESTNET_MODES and os.environ.get("BLAVE_HL_TESTNET") == "1":
+        return TESTNET_MODES[venue]
     row = TRAITS.get(venue, {}) if isinstance(venue, str) else {}
     return tuple(row.get("verified_modes") or ())
 
@@ -259,7 +267,7 @@ def unverified():
     """Venue ids that declare verified_modes and have none yet: kept off every surface. A
     venue without the cell (every venue that shipped verified, an agent-written lib)
     is not in it."""
-    return frozenset(v for v, t in TRAITS.items() if "verified_modes" in t and not t["verified_modes"])
+    return frozenset(v for v, t in TRAITS.items() if "verified_modes" in t and not verified_modes(v))
 
 
 def dormant(workspace):

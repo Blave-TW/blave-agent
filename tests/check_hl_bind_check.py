@@ -264,6 +264,41 @@ st = A.api_wallet_status(marked())
 check(KEY[2:] not in repr(st), "B api_wallet_status's answer carries no key", st)
 hl_sign._vault_entry = _orig_vault_entry
 
+# SC-5 (Wei 2026-12-21, spec v13 §3.7): the reader may open the store (key_present), never use the key — the key
+# field it read goes into no return value, no log line, no signature
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import logging  # noqa: E402
+
+_vdir = tempfile.mkdtemp(prefix="hl-reader-vault-")
+_saved_vault, _saved_sign, _saved_l1 = hl_sign.VAULT, hl_sign.ecdsa_raw_sign, hl_sign._l1_signature
+hl_sign.VAULT = os.path.join(_vdir, "hyperliquid_vault.json")
+with open(hl_sign.VAULT, "w", encoding="utf-8") as fh:
+    json.dump({"v": 1, "keys": {AGENT: {"secret": KEY, "main": MAIN}}, "pending": {}}, fh)
+SIGNED = []
+hl_sign.ecdsa_raw_sign = lambda *a, **k: SIGNED.append("ecdsa") or _saved_sign(*a, **k)
+hl_sign._l1_signature = lambda *a, **k: SIGNED.append("l1") or _saved_l1(*a, **k)
+_log_buf = io.StringIO()
+_handler = logging.StreamHandler(_log_buf)
+logging.getLogger().addHandler(_handler)
+logging.getLogger().setLevel(logging.DEBUG)
+_out, _err = io.StringIO(), io.StringIO()
+f = fake(extraAgents=[{"name": "blave-x-a", "address": AGENT, "validUntil": 1790000000000}])
+with contextlib.redirect_stdout(_out), contextlib.redirect_stderr(_err):
+    _st = A.api_wallet_status(marked())
+    _present = hl_sign.key_present(marked())
+logging.getLogger().removeHandler(_handler)
+hl_sign.VAULT, hl_sign.ecdsa_raw_sign, hl_sign._l1_signature = _saved_vault, _saved_sign, _saved_l1
+check(_st == {"agent_check": "ok", "valid_until": 1790000000000} and _present is True,
+      "B SC-5: the reader opened the real store (key present) and answered ok", (_st, _present))
+check(KEY[2:] not in repr(_st) and KEY[2:].upper() not in repr(_st).upper() and _present is True,
+      "B SC-5: …the key it read is in no return value (api_wallet_status's dict, key_present's bool)")
+check(not any(KEY[2:] in t.lower() for t in (_out.getvalue(), _err.getvalue(), _log_buf.getvalue())),
+      "B SC-5: …nor in anything printed or logged on that path")
+check(not SIGNED, "B SC-5: …and nothing was signed with it on that path", SIGNED)
+check(not [p for _, p in f.calls if KEY[2:] in json.dumps(p).lower()], "B SC-5: …nor sent to Hyperliquid in any request",
+      f.calls)
+
 # ── C the listener, real child ──────────────────────────────────────────────────────────────────────────────────
 BASE = tempfile.mkdtemp(prefix="hl-bind-check-")
 WS = os.path.join(BASE, "workspace")
