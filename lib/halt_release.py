@@ -67,6 +67,8 @@ _HL_WALLET_WORDS = {
                      "use — the user reconnects with an API wallet key first",
     "[hl_agent_foreign]": "the Hyperliquid API wallet saved here was not authorized by this account — the user "
                           "reconnects it first",
+    "[hl_key_plain]": "this Hyperliquid account's API wallet key sits in plain in the settings file instead of "
+                      "Blave's credential store, and nothing signs it — the user reconnects it in the connect box first",
 }
 # source reconciler writes outcome-unknown and account trips with words of its own (lib/portfolio, lib/account_bitget,
 # lib/ctpro_route, manager/reconciler, runtime): only the two it writes for a key / a read that failed lift —

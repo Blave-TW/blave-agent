@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 憑證庫讀帳與拒簽(spec hyperliquid-trading v12 §3.5、§3.7;V 批,workspace `lib/hl_sign` 同批)**:`account_reader` 的 API 錢包檢查多一個結果 `plain`(`.env` 的 `HYPERLIQUID_SECRET_KEY` 是私鑰本身、不是憑證庫標記 `vault:0x…`)⇒ 拉那個帳戶的暫停,reason 尾端 `[hl_key_plain]`(api `notify.py` 同批認這個標記,api 先上);讀帳改用 `lib.hl_sign.wallet_check`,只問標記地址的 `userRole`、不讀私鑰。`local_daemon._take_president_line` 把同一行的 `hyperliquid` 那一格交給 `lib.hl_sign.use_local_secrets`(電腦版私鑰只在 daemon 記憶體;送那一格的 `hyperliquid_local` 等 keygen 批)。測試 `tests/check_hl_wallet_check.py`、`check_hl_bind_check.py`、`check_hl_sign.py` ⑧、`check_release_self_ordering_halt.py` W。
 - **agent 工具層擋讀 Hyperliquid 憑證庫(spec hyperliquid-trading v12 §3.7;V 批)**:`agent_turn.CRED_BASH_DENY_RE` 認 `hyperliquid_vault.json`(大小寫、暫存檔、cd 進去不帶路徑都擋),`CRED_BASH_DENY_REASON` 加「Hyperliquid 的 API 錢包私鑰」。Read／Edit 本來就靠 `CREDENTIAL_SECRET_GLOBS` 的 `*vault*` 涵蓋。仍是減速帶:拆字與 8.3 短檔名照實列進 `KNOWN_GAPS`。測試 `tests/check_cred_guard.py`。
 - **`ctpro_local.lib_ready` 判法收緊(稽核 ctpro-b R6-2)**:只認行首原樣 `B_READY = True`／`B_READY = False`,全檔只能一行、那一行是 True 才算;多行、docstring 裡一行、別的寫法都當沒好。外殼 `ctproLibReady` 同一判法。測試 `tests/check_ctpro_book.py` A6b、A7c,`tests/check_shell_ctpro.js` 0b。
 - **CTPro 入口看 lib 的 `B_READY`(Wei 12-18,電腦版 0.2.4 帶三家開關出貨)**:`ctpro_local.local_info` 多帶 `lib_ready`,讀 workspace `lib/ctpro_route.py` 的 `B_READY = True/False` 那一行(不載入 lib);外殼只在它是 true 時出 CTPro 入口、主行程才收開新路徑。舊 runtime 沒這欄 = 外殼不出入口。測試 `tests/check_ctpro_book.py` A5–A8、`tests/check_shell_ctpro.js` 0b。

@@ -744,10 +744,11 @@ for (rel, src, _expr, kws), (kind, samples) in SITES.items():
 # ── W: the Hyperliquid API-wallet pause (runtime/account_reader, source portfolio): refused with its own words,
 # never "a fill could not be written" — on the machine's own pause and under a later user pause (Wei 12-17)
 from lib import hl_sign  # noqa: E402
-check(set(halt_release._HL_WALLET_WORDS) == {hl_sign.AGENT_GONE_TAG, hl_sign.MAIN_KEY_TAG, hl_sign.AGENT_FOREIGN_TAG},
-      "W1 the three tags are lib/hl_sign's")
+check(set(halt_release._HL_WALLET_WORDS) == {hl_sign.AGENT_GONE_TAG, hl_sign.MAIN_KEY_TAG, hl_sign.AGENT_FOREIGN_TAG,
+                                             hl_sign.KEY_PLAIN_TAG},
+      "W1 the four tags are lib/hl_sign's")
 for tag, msg in ((hl_sign.AGENT_GONE_TAG, hl_sign.AGENT_GONE_MSG), (hl_sign.MAIN_KEY_TAG, hl_sign.MAIN_KEY_MSG),
-                 (hl_sign.AGENT_FOREIGN_TAG, hl_sign.AGENT_FOREIGN_MSG)):
+                 (hl_sign.AGENT_FOREIGN_TAG, hl_sign.AGENT_FOREIGN_MSG), (hl_sign.KEY_PLAIN_TAG, hl_sign.KEY_PLAIN_MSG)):
     reason = f"Hyperliquid (hyperliquid__a12): {msg} {tag}"
     why = halt_release._pause_refusal({"ts": "t", "source": "portfolio", "reason": reason})
     check(why is not None and "Hyperliquid" in why and "reconnect" in why and "fill" not in why,

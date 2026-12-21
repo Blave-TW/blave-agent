@@ -179,19 +179,22 @@ def get_holdings(env: dict) -> list:
 
 def api_wallet_status(env: dict) -> dict:
     """The API wallet seen from Hyperliquid (spec §3.5, read every 30 minutes): {'agent_check': 'ok' | 'main_key' |
-    'foreign' | 'gone' | 'unknown', 'valid_until': ms | None}. A lookup that fails is 'unknown' — never a refusal."""
+    'foreign' | 'gone' | 'plain' | 'unknown', 'valid_until': ms | None}. A lookup that fails is 'unknown' — never a
+    refusal. The credential-store marker's address is asked; the key is never read (spec v12 §3.7). 'plain' = .env
+    holds the key itself, which nothing signs ([hl_key_plain])."""
     out = {"agent_check": "unknown", "valid_until": None}
     try:
-        hl_sign.verify_agent(env, IS_MAINNET, cached=False)
+        hl_sign.wallet_check(env, IS_MAINNET)
         out["agent_check"] = "ok"
     except hl_sign.HlKeyRefused as e:
         out["agent_check"] = {hl_sign.MAIN_KEY_TAG: "main_key", hl_sign.AGENT_FOREIGN_TAG: "foreign",
-                              hl_sign.AGENT_GONE_TAG: "gone"}.get(getattr(e, "tag", None), "unknown")
+                              hl_sign.AGENT_GONE_TAG: "gone", hl_sign.KEY_PLAIN_TAG: "plain"}.get(
+            getattr(e, "tag", None), "unknown")
         return out
     except Exception:
         return out
     try:
-        agent = hl_sign.address_from_private_key(bytes.fromhex(env["HYPERLIQUID_SECRET_KEY"][2:])).lower()
+        agent = hl_sign.signer_address(env)
         rows = _info({"type": "extraAgents", "user": _address(env)})
         for r in rows if isinstance(rows, list) else []:
             if isinstance(r, dict) and str(r.get("address", "")).lower() == agent and isinstance(r.get("validUntil"), int):
@@ -252,11 +255,11 @@ def bind_check(env):
         return _refuse("INCOMPLETE_PAIR")
     pair = {k: got[k] for k in _KEY_NAMES}
     try:
-        main, _ = hl_sign._read_env(pair)
+        main, key_bytes = hl_sign._read_plain(pair)
     except hl_sign.HlKeyRefused:
         return _refuse("BAD_FORMAT")
     try:
-        hl_sign.verify_agent(pair, IS_MAINNET, cached=False)
+        hl_sign._verify(main, key_bytes, IS_MAINNET, False)
     except hl_sign.HlKeyRefused as e:
         return _refuse(_TAG_CODES.get(getattr(e, "tag", None), "BAD_FORMAT"))
     except Exception:

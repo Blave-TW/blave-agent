@@ -573,6 +573,11 @@ def _take_president_line():
         capital_vault.use_local_secrets(d if isinstance(d, dict) else {})
     except Exception as e:
         _log(f"capital credentials not taken ({type(e).__name__})")
+    try:  # and Hyperliquid's API wallet keys under "hyperliquid" (spec hyperliquid-trading v12 §3.7)
+        from lib import hl_sign
+        hl_sign.use_local_secrets(d if isinstance(d, dict) else {})
+    except Exception as e:
+        _log(f"hyperliquid credentials not taken ({type(e).__name__})")
 
 
 def _reconciler_env(child_env, environ=os.environ):

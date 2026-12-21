@@ -2,7 +2,7 @@
 Wei 2026-12-14: a refused wallet stops only that account, P1, the machine's other accounts trade on).
 
   ① one account: ok → nothing stops, the answer is kept and not asked again within 30 minutes, asked again after;
-     gone / main_key / foreign → state/HALT (source portfolio, the hl tag in the reason, no key value);
+     gone / main_key / foreign / plain (v12) → state/HALT (source portfolio, the hl tag in the reason, no key value);
      asking fails (unknown, or the lib raises) → nothing stops and nothing is kept: the next run asks;
      a pause already on (the user's) is left as it was
   ② several accounts: hyperliquid__a2 refused → state/accounts/hyperliquid__a2/HALT only — no machine HALT, no
@@ -95,7 +95,8 @@ check(ASKED == [], "① …not asked again within 30 minutes", ASKED)
 ar._hl_wallet("hyperliquid", ENV1, state, T0 + 1800)
 check(len(ASKED) == 1, "① …asked again after 30 minutes", ASKED)
 
-for status, tag in (("gone", "[hl_agent_gone]"), ("main_key", "[hl_main_key]"), ("foreign", "[hl_agent_foreign]")):
+for status, tag in (("gone", "[hl_agent_gone]"), ("main_key", "[hl_main_key]"), ("foreign", "[hl_agent_foreign]"),
+                    ("plain", "[hl_key_plain]")):
     reset(ONE)
     state = {}
     answer({"agent_check": status, "valid_until": None})

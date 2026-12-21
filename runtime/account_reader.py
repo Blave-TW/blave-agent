@@ -245,7 +245,7 @@ _ENV_VALUES = []  # set in main(); used to scrub secrets out of error strings
 # read, never asked.
 HL_WALLET_CHECK_S = 1800
 HL_WALLET_PATH = os.path.join(WORKSPACE, "manager", "hl_wallet_check.json")
-_HL_REFUSED = {"gone": "AGENT_GONE", "main_key": "MAIN_KEY", "foreign": "AGENT_FOREIGN"}
+_HL_REFUSED = {"gone": "AGENT_GONE", "main_key": "MAIN_KEY", "foreign": "AGENT_FOREIGN", "plain": "KEY_PLAIN"}
 
 
 def _read_hl_wallet_state():
@@ -263,7 +263,8 @@ def _halt_hl_account(acct, status):
     from lib import guard, hl_sign
     msg, tag = {"gone": (hl_sign.AGENT_GONE_MSG, hl_sign.AGENT_GONE_TAG),
                 "main_key": (hl_sign.MAIN_KEY_MSG, hl_sign.MAIN_KEY_TAG),
-                "foreign": (hl_sign.AGENT_FOREIGN_MSG, hl_sign.AGENT_FOREIGN_TAG)}[status]
+                "foreign": (hl_sign.AGENT_FOREIGN_MSG, hl_sign.AGENT_FOREIGN_TAG),
+                "plain": (hl_sign.KEY_PLAIN_MSG, hl_sign.KEY_PLAIN_TAG)}[status]
     saved = os.environ.get("BLAVE_ACCOUNT")
     os.environ["BLAVE_ACCOUNT"] = acct
     try:

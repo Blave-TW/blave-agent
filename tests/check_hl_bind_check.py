@@ -48,6 +48,11 @@ MAIN_KEY = seed_key("check_hl_bind_check main key")
 MAIN_OF_KEY = hl_sign.address_from_private_key(bytes.fromhex(MAIN_KEY[2:])).lower()
 
 
+def marked(main=MAIN, agent=AGENT):
+    """.env after a v12 bind: the main address and the credential-store marker, no key (spec hyperliquid v12 §3.7)"""
+    return {"HYPERLIQUID_API_KEY": main, "HYPERLIQUID_SECRET_KEY": "vault:" + agent}
+
+
 def pair(main=MAIN, key=KEY, upper=True):
     a, s = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY") if upper else ("hyperliquid_api_key", "hyperliquid_secret_key")
     return {a: main, s: key}
@@ -157,7 +162,7 @@ for raw, verified, want in (("unifiedAccount", {"standard"}, "MODE_UNSUPPORTED")
 A.VERIFIED_MODES = frozenset({"standard"})
 
 f = fake()
-hl_sign.verify_agent(pair(), True)
+hl_sign._verify(MAIN, bytes.fromhex(KEY[2:]), True, True)   # a pass cached by an earlier signature
 f.by_type["agent_role"] = {"role": "missing"}
 check(code(A.bind_check(pair())) == "AGENT_MISSING", "A a pass hl_sign cached earlier is not reused: the bind asks again")
 
@@ -212,18 +217,33 @@ check(got == "transient", "B a read that cannot reach Hyperliquid is TRANSIENT",
 check(not hasattr(A, "get_flows"), "B no get_flows until T12 says which ledger types are external (spec §4.4)")
 
 f = fake(extraAgents=[{"name": "blave-cloud", "address": AGENT.upper().replace("0X", "0x"), "validUntil": 1790000000000}])
-check(A.api_wallet_status(pair()) == {"agent_check": "ok", "valid_until": 1790000000000},
+VAULT_READS = []
+_orig_vault_secret = hl_sign._vault_secret
+hl_sign._vault_secret = lambda agent: VAULT_READS.append(agent)
+check(A.api_wallet_status(marked()) == {"agent_check": "ok", "valid_until": 1790000000000},
       "B api_wallet_status: ok with the named wallet's validUntil")
 f = fake(extraAgents=TimeoutError("t"))
-check(A.api_wallet_status(pair()) == {"agent_check": "ok", "valid_until": None}, "B …expiry unreadable → unknown date, still ok")
+check(A.api_wallet_status(marked()) == {"agent_check": "ok", "valid_until": None}, "B …expiry unreadable → unknown date, still ok")
 for reply, want in (({"role": "missing"}, "gone"), ({"role": "user"}, "main_key"), ({"role": "vault"}, "foreign"),
                     (TimeoutError("t"), "unknown"), ({"x": 1}, "unknown")):
     f = fake(agent_role=reply)
-    st = A.api_wallet_status(pair())
+    st = A.api_wallet_status(marked())
     check(st["agent_check"] == want and st["valid_until"] is None, f"B api_wallet_status {str(reply)[:30]} → {want}", st)
 hl_sign._post_info = Info()
 check(A.api_wallet_status(pair(main=MAIN_OF_KEY, key=MAIN_KEY))["agent_check"] == "main_key",
       "B api_wallet_status: the main wallet's own key → main_key (offline)")
+f = fake()
+check(A.api_wallet_status(pair())["agent_check"] == "plain",
+      "B api_wallet_status: the API wallet key itself in .env (not the marker) → plain ([hl_key_plain])")
+f = fake(main_role={"role": "user"})
+check(A.api_wallet_status(pair(key=MAIN_KEY))["agent_check"] == "main_key",
+      "B api_wallet_status: another main wallet's key in plain (userRole user) → main_key, not plain")
+for bad in ("vault:", "vault:0x12", "nonsense", ""):
+    check(A.api_wallet_status(pair(key=bad))["agent_check"] == "plain", f"B api_wallet_status: {bad!r} → plain")
+check(A.api_wallet_status(marked(agent=MAIN))["agent_check"] == "main_key",
+      "B api_wallet_status: a marker naming the main address itself → main_key (offline)")
+check(VAULT_READS == [], "B api_wallet_status never reads the credential store (the reader holds no key)", VAULT_READS)
+hl_sign._vault_secret = _orig_vault_secret
 
 # ── C the listener, real child ──────────────────────────────────────────────────────────────────────────────────
 BASE = tempfile.mkdtemp(prefix="hl-bind-check-")
