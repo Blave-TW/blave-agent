@@ -3,12 +3,12 @@
 lib/account_okx / account_binance (uid by key), a flatten launch is recorded, not run.
 
 Workspace: `binance` (legacy, uid B1) bound; accounts are added through the command channel.
-  A  credentials {account:"new"}: next id, keys under it, its own pause (source account_added) and no machine
-     HALT, the ack carries `account`; refusals (SAME_ACCOUNT: <id>, ACCOUNT_ID_UNREADABLE, ACCOUNT_LIMIT,
+  A  credentials {account:"new"}: next id, keys under it, no pause of its own and no machine HALT (Wei 12-21:
+     an added account is not paused), the ack carries `account`; refusals (SAME_ACCOUNT: <id>, ACCOUNT_ID_UNREADABLE, ACCOUNT_LIMIT,
      SINGLE_ONLY, NO_ACCOUNT first of all, UPDATE_APP, not through the channel) leave .env, the manifest and accounts.json
      byte for byte; a key replaced on one account touches only its lines
-  B  halt {account}; resume (whole machine) lifts the machine's HALT and the automatic account pauses only
-     (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
+  B  halt {account}; resume (whole machine) lifts the machine's HALT, the automatic account pauses and an
+     account_added pause left by a runtime before 1.1.200 — never the user's (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
   C  close_all {account}: its own pause and `flatten.py --account <id>`, never state/HALT; refused restart-stopped
   D  amounts {allocations}: amounts / exchanges derived, allocations written; one account left → no allocations;
      the old shape refused on several accounts; an unknown account refused
@@ -143,10 +143,16 @@ check(isinstance(r, dict) and r.get("account") == "okx__a2", "A1 new account: ac
 check("OKX__A2_API_KEY=o-key-1" in env_text and "OKX__A2_PASSPHRASE=p" in env_text
       and "BINANCE_API_KEY=b-key" in env_text and "OKX_API_KEY" not in env_text,
       "A1 its keys under its id; the original account's untouched", env_text)
-check(halt.get("source") == "account_added" and not os.path.exists(P("state", "HALT")),
-      "A1 its own pause (source account_added), no machine HALT", halt)
+check(not os.path.exists(P("state", "accounts", "okx__a2", "HALT")) and not os.path.exists(P("state", "HALT"))
+      and not os.path.exists(P("state", "accounts", "okx__a2", "USER_PAUSE")),
+      "A1 no pause of its own (Wei 12-21), no machine HALT", halt)
 check(set(listed) == {"binance", "okx__a2"} and listed["okx__a2"]["name"] == "帶單 A",
       "A1 listed with its name", listed)
+check(os.path.exists(P("state", "accounts", "okx__a2", "execution", "kick")),
+      "A1 its own reconciler is kicked (its state folder made for the kick: no pause makes it any more)")
+check(os.path.exists(P("state", "accounts_replan")),
+      "A1 the cloud watchdog is asked to plan now (state/accounts_replan): its reconciler starts in seconds")
+os.remove(P("state", "accounts_replan"))
 check(set((read("manager", "credentials.ui.json") or {}).get("ids") or ()) == {"binance", "okx__a2"},
       "A1 the manifest lists account ids", read("manager", "credentials.ui.json"))
 check(((read("manager", "ledger_seed.json") or {}).get("venue_account") or {}).get("okx__a2", {}).get("id") == "O1",
@@ -204,12 +210,15 @@ check(isinstance(r, dict) and r.get("account") == "okx__a2" and "OKX__A2_SECRET_
       and [l for l in env_after.splitlines() if not l.startswith("OKX__A2_")]
       == [l for l in env_before.splitlines() if not l.startswith("OKX__A2_")],
       "A5 a key replaced on one account: only its lines change", (r, env_after))
-check((read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added",
-      "A5 …same exchange account: its pause is not touched")
+check(not os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
+      "A5 …same exchange account: no pause")
+write("state/accounts/okx__a3/HALT", {"reason": "added — not started yet", "source": "account_added", "ts": "t1"})
+write("state/accounts/okx__a3/USER_PAUSE", {"source": "account_added", "at": 1})
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-4"), "account": "okx__a3"})
 check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "account_added",
-      "A5 …another exchange account on one not started yet: its account_added pause stays as written", r)
+      "A5 …another exchange account on one added before 1.1.200 (account_added pause): kept as written", r)
 os.remove(P("state", "accounts", "okx__a3", "HALT"))   # started
+os.remove(P("state", "accounts", "okx__a3", "USER_PAUSE"))
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "okx__a3"})
 check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "reconciler"
       and not os.path.exists(P("state", "HALT")),
@@ -231,14 +240,35 @@ check(not os.path.exists(P("state", "accounts", "binance", "USER_PAUSE")), "B1 �
 write("state/HALT", {"reason": "user request", "source": "web"})
 write("state/accounts/binance/HALT", {"reason": "key refused", "source": "reconciler"})
 write("state/accounts/okx__a8/HALT", "not json")
+# accounts added before 1.1.200 (HALT source account_added, USER_PAUSE {"source": "account_added"}), as they may be now
+ADDED = {"source": "account_added", "at": 1}
+write("state/accounts/okx__a2/HALT", {"reason": "added — not started yet", "source": "account_added"})
+write("state/accounts/okx__a2/USER_PAUSE", ADDED)
+write("state/accounts/okx__a21/HALT", {"reason": "key refused", "source": "reconciler"})   # its reconciler rewrote it
+write("state/accounts/okx__a21/USER_PAUSE", ADDED)
+write("state/accounts/okx__a22/HALT", {"reason": "added — not started yet", "source": "account_added"})
+write("state/accounts/okx__a23/HALT", {"reason": "added — not started yet", "source": "account_added"})
+write("state/accounts/okx__a23/USER_PAUSE", "not json")
+write("state/accounts/okx__a24/HALT", {"reason": "added — not started yet", "source": "account_added"})
+cl._trip_account_halt("okx__a24", "mine", "web", keep=True)   # = halt {account} after: USER_PAUSE web, HALT as written
 r = run("resume", {})
 check(isinstance(r, str) and r.startswith("resumed") and not os.path.exists(P("state", "HALT"))
       and not os.path.exists(P("state", "accounts", "binance", "HALT")),
       "B2 whole-machine resume: the machine's HALT and the automatic account pause go (M5)", r)
+check(not any(os.path.exists(P("state", "accounts", a, f)) for a in ("okx__a2", "okx__a21", "okx__a22")
+              for f in ("HALT", "USER_PAUSE")),
+      "B2 …an account_added pause from before 1.1.200 goes too (Wei 12-21), also once its reconciler rewrote "
+      "the HALT, or with no USER_PAUSE", r)
 check((read("state", "accounts", "okx__a3", "HALT") or {}).get("ts") == "t9"
-      and (read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added"
-      and os.path.exists(P("state", "accounts", "okx__a8", "HALT")),
-      "B2 …the user's own account pause, a new account's and an unreadable one stay (M5)")
+      and os.path.exists(P("state", "accounts", "okx__a8", "HALT"))
+      and os.path.exists(P("state", "accounts", "okx__a23", "HALT"))
+      and (read("state", "accounts", "okx__a24", "HALT") or {}).get("source") == "account_added"
+      and (read("state", "accounts", "okx__a24", "USER_PAUSE") or {}).get("source") == "web",
+      "B2 …the user's own account pause (also one on an account_added HALT), an unreadable one and one whose "
+      "USER_PAUSE is unreadable stay (M5)")
+for a in ("okx__a21", "okx__a22", "okx__a23", "okx__a24"):
+    shutil.rmtree(P("state", "accounts", a), ignore_errors=True)
+run("halt", {"account": "okx__a2", "reason": "mine"})
 write("state/HALT", {"reason": "user request", "source": "web"})
 r = run("resume", {"accounts": ["okx__a3"]})
 check(isinstance(r, RuntimeError) and "MACHINE_HALTED" in str(r) and os.path.exists(P("state", "accounts", "okx__a3", "HALT")),
@@ -265,10 +295,15 @@ cl._clear_account_halt = real_clear
 check(isinstance(r, str) and read("state", "accounts", "okx__a2", "signal_gate.json") == {"s1": 1.0}
       and order == [("clear", True)] and not os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
       "B4 resume_wait {accounts}: that account's gate written before its pause goes", (r, order))
+write("state/accounts/okx__a2/HALT", {"reason": "added — not started yet", "source": "account_added"})
+write("state/accounts/okx__a2/USER_PAUSE", ADDED)
 r = run("resume_wait", {})
 check(isinstance(r, str) and ENSURED and read("state", "signal_gate.json") == {"s1": 1.0}
       and read("state", "accounts", "okx__a3", "signal_gate.json") == {"s1": 1.0},
       "B5 whole-machine resume_wait: every account it sets trading gets the gate", r)
+check(read("state", "accounts", "okx__a2", "signal_gate.json") == {"s1": 1.0}
+      and not os.path.exists(P("state", "accounts", "okx__a2", "HALT")) and "accounts=okx__a2" in str(r),
+      "B5 …an account_added pause from before 1.1.200: its gate written, its pause lifted", r)
 r = run("resume", {})
 check(isinstance(r, str) and not os.path.exists(P("state", "signal_gate.json"))
       and not os.path.exists(P("state", "accounts", "okx__a2", "signal_gate.json"))
@@ -446,13 +481,70 @@ check((a4.get("unbind_after_close") or {}).get("request_id") == "r9" and rep.get
 check([u.get("park_id") for u in a4.get("order_unconfirmed") or []] == ["p1"]
       and (ta.get("binance") or {}).get("order_unconfirmed") == [],
       "H1 its own orders of unknown outcome", a4.get("order_unconfirmed"))
-check((a4.get("halt") or {}).get("user") is True and (a4.get("halt") or {}).get("user_paused") is True,
-      "H1 an account added and not started: halt.user (the web's name) and user_paused both say the user's", a4.get("halt"))
+check((a4.get("halt") or {}).get("halted") is False, "H1 an added account is not paused (Wei 12-21)", a4.get("halt"))
+H_DIR = P("state", "accounts", "okx__a4")
+write("state/accounts/okx__a4/HALT", {"reason": "added — not started yet", "source": "account_added", "ts": "t"})
+seen = {}
+for tag, mark in (("added", {"source": "account_added", "at": 1}), ("web", {"source": "web", "at": 1}),
+                  ("unreadable", "not json")):
+    write("state/accounts/okx__a4/USER_PAUSE", mark)
+    h = pr._account_halt("okx__a4", True)
+    seen[tag] = (h.get("user"), h.get("user_paused"))
+os.remove(os.path.join(H_DIR, "USER_PAUSE"))
+os.remove(os.path.join(H_DIR, "HALT"))
+check(seen == {"added": (False, False), "web": (True, True), "unreadable": (True, True)},
+      "H1 halt.user (the web's name) and user_paused: the user's pause yes (unreadable too), an account_added "
+      "mark from before 1.1.200 no (the whole-machine start lifts it)", seen)
 check(a4.get("deferred_close") == [] and "signals_frozen" in a4, "H1 deferred_close / signals_frozen per account", a4)
 check([o.get("account") for o in rep.get("orders") or []] == ["binance", "okx__a4"]
       and [o.get("account") for o in rep.get("order_errors") or []] == ["binance"],
       "H2 orders / order_errors carry account (a row without one is the original account's)",
       (rep.get("orders"), rep.get("order_errors")))
+
+# H3 an added account before its reconciler's first beat (audit multi-account-manage B-4): heartbeat_at present and
+# null, alive false, starting true while the watchdog will start it; the report says it adds unpaused
+check(rep.get("can_add_unpaused") is True, "H3 the report carries can_add_unpaused: True", rep.get("can_add_unpaused"))
+check("heartbeat_at" in a4 and a4["heartbeat_at"] is None and a4.get("alive") is False and a4.get("starting") is False,
+      "H3 no reconciler beating anywhere (no watchdog): heartbeat_at null (the key there), alive false, not starting",
+      {k: a4.get(k) for k in ("heartbeat_at", "alive", "starting")})
+write("state/heartbeat/reconciler", "")   # the original account's reconciler beats: the watchdog runs
+
+
+def starting4():
+    return ({e["id"]: e for e in pr.build_report().get("trade_accounts") or []}.get("okx__a4") or {}).get("starting")
+
+
+check(starting4() is True, "H3 added a moment ago, not paused, another account beating: starting")
+write("state/accounts/okx__a4/HALT", {"reason": "mine", "source": "web"})
+s_halt = starting4()
+os.remove(P("state", "accounts", "okx__a4", "HALT"))
+write("state/HALT", {"reason": "user request", "source": "web"})
+s_mhalt = starting4()
+os.remove(P("state", "HALT"))
+write("state/accounts_runtime_missing", {"reason": "venue", "accounts": ["okx__a4"]})
+s_missing = starting4()
+os.remove(P("state", "accounts_runtime_missing"))
+check((s_halt, s_mhalt, s_missing) == (False, False, False),
+      "H3 …not starting when it is paused, the machine is paused, or the watchdog skips it (accounts_runtime_missing)",
+      (s_halt, s_mhalt, s_missing))
+write("state/accounts/okx__a4/heartbeat/reconciler", "")
+a4b = {e["id"]: e for e in pr.build_report().get("trade_accounts") or []}.get("okx__a4") or {}
+os.remove(P("state", "accounts", "okx__a4", "heartbeat", "reconciler"))
+check(a4b.get("starting") is False and a4b.get("alive") is True and isinstance(a4b.get("heartbeat_at"), float),
+      "H3 …its first beat: heartbeat_at set, alive, starting gone", a4b)
+row4 = ((read("manager", "accounts.json") or {}).get("accounts") or {}).get("okx__a4") or {}
+lives = {"binance": time.time(), "okx__a4": None}
+old = dict(row4, created_at="2026-01-01T00:00:00+00:00")
+check(pr._starting("okx__a4", True, row4, None, {"halted": False}, lives, set(), False, None) is True
+      and pr._starting("okx__a4", True, old, None, {"halted": False}, lives, set(), False, None) is False
+      and pr._starting("okx__a4", True, dict(row4, created_at=None), None, {"halted": False}, lives, set(), False, None) is False
+      and pr._starting("okx__a4", True, row4, None, {"halted": False}, lives, set(), False, {"reason": "x"}) is False
+      and pr._starting("okx__a4", False, row4, None, {"halted": False}, lives, set(), False, None) is False
+      and pr._starting("okx__a4", True, row4, None, {"halted": False}, {"binance": time.time() - 900, "okx__a4": None},
+                       set(), False, None) is False,
+      "H3 …not starting past HEARTBEAT_STALE_S from the add (a beat that never came), with no add time, the machine "
+      "stopped, not bound, or no other reconciler beating", row4)
+os.remove(P("state", "heartbeat", "reconciler"))
 
 write("state/paper_tw_close.json", {"keys": ["2330@spot"]})
 write("state/signals_frozen.json", {"since": 7})
@@ -482,13 +574,13 @@ check(isinstance(r, OSError) and not any(a.startswith("okx__a") and a != "okx__a
                                          for a in ((read("manager", "accounts.json") or {}).get("accounts") or {}))
       and not os.path.exists(P("state", "accounts", "okx__a5", "HALT"))
       and "OKX__A5" not in open(P(".env")).read(),
-      "I2 .env not written for a new account: its row and pause rolled back", r)
+      "I2 .env not written for a new account: its row rolled back", r)
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new", "name": "Z"})
 check(isinstance(r, dict) and r.get("account") == "okx__a6", "I2 …a retry with the same name goes (the id is never reused)", r)
 
 r = run("credentials", {"venue": "hyperliquid", "env": HLK, "account": "new"})
 check(isinstance(r, dict) and str(r.get("account", "")).startswith("hyperliquid__a")
-      and (read("state", "accounts", r["account"], "HALT") or {}).get("source") == "account_added",
+      and not os.path.exists(P("state", "accounts", r["account"], "HALT")),
       "I3 Hyperliquid is added beside other exchanges like any crypto exchange (Wei 12-13 second ruling)", r)
 hl_id = r.get("account") if isinstance(r, dict) else None
 before = snap()
@@ -634,8 +726,8 @@ env_text = open(P(".env")).read()
 SIN = {k: v for k, v in (l.split("=", 1) for l in env_text.splitlines() if l.startswith("sinopac_"))}
 check(not isinstance(r, Exception) and isinstance(sid, str) and sid.startswith("sinopac__a") and "sinopac_api_key=" + sinopac_service.PW_PREFIX in env_text
       and "SINOPAC__A" not in env_text and "BINANCE_API_KEY=b-key" in env_text and not os.path.exists(P("state", "HALT"))
-      and (read("state", "accounts", sid, "HALT") or {}).get("source") == "account_added",
-      "L1 Binance + 永豐 (S2): its keys under their fixed names, its own pause; Binance not evicted, no machine HALT",
+      and not os.path.exists(P("state", "accounts", sid, "HALT")),
+      "L1 Binance + 永豐 (S2): its keys under their fixed names, no pause; Binance not evicted, no machine HALT",
       (r, env_text))
 run("credentials", {"venue": "okx", "env": OKX("o-key-2"), "account": "new"})
 r = None
@@ -778,8 +870,8 @@ cl._write_account_env = _write_then_fail
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-4"), "account": "new", "name": "Late"})
 cl._write_account_env = real_write
 late = [a for a, rr in ((read("manager", "accounts.json") or {}).get("accounts") or {}).items() if rr.get("name") == "Late"]
-check(isinstance(r, OSError) and late and os.path.exists(P("state", "accounts", late[0], "HALT")),
-      "L9 a failure after the keys landed: nothing undone (the account stays listed and paused)", (r, late))
+check(isinstance(r, OSError) and late and f"{late[0].upper()}_API_KEY=o-key-4" in open(P(".env")).read(),
+      "L9 a failure after the keys landed: nothing undone (the account stays listed, its keys stay)", (r, late))
 if late:
     run("credentials_remove", {"account": late[0]})
 

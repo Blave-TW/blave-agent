@@ -546,10 +546,16 @@ def _in_workspace(fn, *a, **kw):
 # reconciler per account, and account_reader reads every account (its ACCOUNTS_READ is this, as a bool).
 ACCOUNTS_CAPS = 1
 MAX_ACCOUNTS = 5   # = api openclaw/accounts.MAX_ACCOUNTS: the fuse until spec §4.5 is measured
-ACCOUNT_ADDED = "account_added"   # the HALT source of an account added and not started yet
-# An account's pause the whole-machine start leaves on (Wei 12-13, M5): the user's own and a new account's.
-# Every other source is an automatic pause, and goes with the machine's HALT.
-_ACCOUNT_PAUSE_KEPT = frozenset(("web", ACCOUNT_ADDED))
+# touched after an account is added: manager/start_reconciler.sh plans at once and removes it (_request_replan)
+ACCOUNTS_REPLAN_PATH = os.path.join(WORKSPACE_STATE, "accounts_replan")
+# the pause an account got when it was added, before 1.1.200 (Wei 12-21: an added account is no longer
+# paused). One still on goes with the whole-machine start, as an automatic pause does. Remove with the
+# _user_paused and portfolio_reporter._account_halt cases when no cloud report carries
+# halt.source == "account_added" (spec §4.3 item 8)
+ACCOUNT_ADDED = "account_added"
+# An account's pause the whole-machine start leaves on (Wei 12-13, M5): the user's own. Every other source
+# is an automatic pause, and goes with the machine's HALT.
+_ACCOUNT_PAUSE_KEPT = frozenset(("web",))
 _ACCOUNT_ARG_RE = re.compile(r"[a-z0-9]{2,20}(?:__a[0-9]{1,3})?")
 _SCOPED_ARG_RE = re.compile(r"([a-z0-9]{2,20})__a[0-9]{1,3}")
 # the crypto exchanges an account can be added on (spec §1; Hyperliquid too, Wei 12-13 second ruling). A TW
@@ -746,15 +752,16 @@ def _guard_audit(event, **kw):
 
 
 def _user_pause_path(acct):
-    """state/accounts/<id>/USER_PAUSE: the user paused this account (or added it, not started yet). Its own
-    file, not a field of the HALT: the account's reconciler rewrites that HALT whole (lib/guard.trip_halt)
-    on an automatic pause and would drop it — then a whole-machine start would lift the user's (M5)."""
+    """state/accounts/<id>/USER_PAUSE: the user paused this account (source account_added: added before
+    1.1.200, not the user's). Its own file, not a field of the HALT: the account's reconciler rewrites that
+    HALT whole (lib/guard.trip_halt) on an automatic pause and would drop it — then a whole-machine start
+    would lift the user's (M5)."""
     return os.path.join(WORKSPACE_STATE, "accounts", acct, "USER_PAUSE")
 
 
 def _trip_account_halt(acct, reason, source, keep=False, **extra):
-    """One account's pause (lib/guard's shape: ts, reason, source). The user's own (source web,
-    account_added) also writes USER_PAUSE first. keep=True: a pause already on stays as written (False
+    """One account's pause (lib/guard's shape: ts, reason, source). The user's own (source web) also
+    writes USER_PAUSE first. keep=True: a pause already on stays as written (False
     returned). Raises when a file cannot be written — nothing was paused then."""
     path = _account_halt_path(acct)
     if source in _ACCOUNT_PAUSE_KEPT:
@@ -801,8 +808,8 @@ def _account_halt_dirs():
 
 def _resume_auto_paused_accounts():
     """The whole-machine start (Wei 12-13, M5): every account's automatic pause goes with state/HALT.
-    Kept: the user's own pause of an account, an account added and not started (_ACCOUNT_PAUSE_KEPT), one
-    whose content cannot be read (whose it is cannot be told), one asking its book question. Returns
+    Kept: the user's own pause of an account (_ACCOUNT_PAUSE_KEPT, USER_PAUSE), one whose content cannot be
+    read (whose it is cannot be told), one asking its book question. An account_added pause goes. Returns
     the ids whose pause was lifted."""
     return [a for a in _account_halt_dirs() if _auto_paused(a) and _clear_account_halt(a, "web")]
 
@@ -811,8 +818,22 @@ def _auto_paused(acct):
     """The account's pause is one a whole-machine start lifts (_resume_auto_paused_accounts)."""
     info = _account_halt_info(acct)
     m = _read_unbind_marker()
-    return (bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not os.path.exists(_user_pause_path(acct))
+    return (bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not _user_paused(acct)
             and not _account_book_hold(acct) and not (m and m.get("account") == acct))
+
+
+def _user_paused(acct):
+    """USER_PAUSE is on and is the user's: not the account_added one an account got when added before 1.1.200
+    (its HALT may since be the reconciler's: the source stays in USER_PAUSE). Unreadable = the user's. The
+    account_added case goes with ACCOUNT_ADDED (its removal condition there)."""
+    path = _user_pause_path(acct)
+    if not os.path.exists(path):
+        return False
+    try:
+        doc = atomic_file.load_json(path)
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(doc, dict) and doc.get("source") == ACCOUNT_ADDED)
 
 
 def _gate_path(acct):
@@ -2130,9 +2151,9 @@ def _local_accounts_open():
 def _cmd_account_credentials(args, env, channel):
     """credentials {venue, env (standard names), account: "new" | <id>, name?, kind?} (spec §3.6, §3.7).
 
-    "new": the next id (lib/accounts.add_account) on this venue, its keys under that id in .env, its own
-    pause (source account_added) on before they land — nothing trades it until the user starts it; no
-    other account is touched, no machine HALT. A machine with no account at all binds as before (the
+    "new": the next id (lib/accounts.add_account) on this venue, its keys under that id in .env; no pause
+    (Wei 12-21): it trades once the user gives it an amount (no `allocations` cell = no member there,
+    lib/portfolio.account_config); no other account is touched, no machine HALT. A machine with no account at all binds as before (the
     original account). <id>: only that account's keys are replaced, nothing evicted.
     Refused, with .env, the manifest and accounts.json untouched: SINGLE_ONLY (_new_account_refusal; a Windows
     cloud machine; the desktop without _local_accounts_open),
@@ -2234,12 +2255,6 @@ def _cmd_account_credentials(args, env, channel):
             raise ValueError(f"{e.code}: {venue}") from None
         except ValueError as e:
             raise ValueError(f"BAD_NAME: {e}") from None
-        try:
-            # paused before its keys exist: the watchdog starts its reconciler halted
-            _trip_account_halt(account, "added — not started yet", ACCOUNT_ADDED)
-        except Exception:
-            _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
-            raise
     else:
         rec = (others.get(account) or {}).get("uid")
         if read[0] is not None and rec not in (None, "") and str(rec) != str(read[0]):
@@ -2253,10 +2268,15 @@ def _cmd_account_credentials(args, env, channel):
         kept = _write_account_env(lines_in)
     except BaseException:
         if new and not _keys_landed(lines_in):
-            # no keys landed: the listed row and its pause go too — a retry starts clean (same name)
+            # no keys landed: the listed row goes too — a retry starts clean (same name)
             _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
-            _clear_account_halt(account, "web")
         raise
+    added = new
+    if added:
+        try:   # its state folder: _kick_reconciler skips an account without one (taken for a removed account)
+            os.makedirs(os.path.join(WORKSPACE_STATE, "accounts", account), exist_ok=True)
+        except OSError as e:
+            _log(f"state folder not made for {account} ({type(e).__name__})")
     _write_ui_cred_manifest(kept)
     out = {"credentials": len(env), "binance": binance, "account": account}
     try:   # as its reconciler would (BLAVE_ACCOUNT): its own book and seed record, the legacy one's too
@@ -2273,7 +2293,18 @@ def _cmd_account_credentials(args, env, channel):
     plan = getattr(_LOCAL_HOST, "kick_plan", None) if _local_mode() else None
     if callable(plan):
         plan()   # a deferred connect step's add: the daemon planned at its dispatch, before the account existed
+    elif added and not _local_mode():   # the desktop daemon plans on kick_plan alone
+        _request_replan()
     return out
+
+
+def _request_replan():
+    """The Linux cloud's watchdog (manager/start_reconciler.sh) plans at once when this file is there, not at its
+    next minute: an added account's reconciler starts within seconds. Best-effort: the minute's plan still comes."""
+    try:
+        atomic_file.touch(ACCOUNTS_REPLAN_PATH)
+    except OSError as e:
+        _log(f"replan not requested ({type(e).__name__})")
 
 
 # ── strategy signal-refresh scheduling(選到就跑,2026-08-03 拍板)────────────
