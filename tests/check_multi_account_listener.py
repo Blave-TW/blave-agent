@@ -544,20 +544,26 @@ check(pr._starting("okx__a4", True, row4, None, {"halted": False}, lives, set(),
                        set(), False, None) is False,
       "H3 …not starting past HEARTBEAT_STALE_S from the add (a beat that never came), with no add time, the machine "
       "stopped, not bound, or no other reconciler beating", row4)
-import fcntl  # noqa: E402
-os.makedirs(P("state", "accounts", "okx__a4"), exist_ok=True)
-_lk = os.open(P("state", "accounts", "okx__a4", "reconciler.pid"), os.O_CREAT | os.O_RDWR, 0o600)
-fcntl.flock(_lk, fcntl.LOCK_EX | fcntl.LOCK_NB)   # = manager/reconciler._hold_singleton, before its first beat
-up_old = pr._starting("okx__a4", True, old, None, {"halted": False}, {"binance": time.time() - 900, "okx__a4": None},
-                      set(), False, None)
-up_halt = pr._starting("okx__a4", True, old, None, {"halted": True}, lives, set(), False, None)
-os.close(_lk)
-free_old = pr._starting("okx__a4", True, old, None, {"halted": False}, lives, set(), False, None)
-os.remove(P("state", "accounts", "okx__a4", "reconciler.pid"))
-check(up_old is True and up_halt is False and free_old is False,
-      "H3 …its reconciler process runs (holds its singleton lock) with no beat yet: starting, however long ago it was "
-      "added and with nothing else beating; paused still not; the lock released (the process gone): not",
-      (up_old, up_halt, free_old))
+# its reconciler process runs and has not beaten yet: the singleton file manager/reconciler rewrites with its pid
+# right after taking the lock (the same path, reconciler_presence.RECONCILER_SINGLETON under p())
+PIDF = P(pr.p(pr.RECONCILER_SINGLETON, "okx__a4"))
+check(PIDF == P("state", "accounts", "okx__a4", "reconciler.pid"), "H3 …the singleton path is the reconciler's", PIDF)
+os.makedirs(os.path.dirname(PIDF), exist_ok=True)
+stale = {"binance": time.time() - 900, "okx__a4": None}
+seen = {}
+for tag, pid, age in (("live", os.getpid(), 0), ("old", os.getpid(), 400), ("dead", 2 ** 22 + 12345, 0),
+                      ("junk", "x", 0)):
+    with open(PIDF, "w") as f:
+        f.write(str(pid))
+    t = time.time() - age
+    os.utime(PIDF, (t, t))
+    seen[tag] = pr._starting("okx__a4", True, old, None, {"halted": False}, stale, set(), False, None)
+seen["paused"] = pr._starting("okx__a4", True, old, None, {"halted": True}, stale, set(), False, None)
+os.remove(PIDF)
+check(seen.get("live") is True and not any(v for k, v in seen.items() if k != "live"),
+      "H3 …its reconciler process runs (pid file rewritten under 300 s ago, the pid alive) with no beat yet: "
+      "starting, however long ago it was added and with nothing else beating; a pid file 300 s old, a dead pid, junk "
+      "or a paused account: not", seen)
 os.remove(P("state", "heartbeat", "reconciler"))
 
 write("state/paper_tw_close.json", {"keys": ["2330@spot"]})

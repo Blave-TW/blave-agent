@@ -76,7 +76,7 @@ API_URL = os.environ.get(
 PROXY_TOKEN = os.environ.get("BLAVE_PROXY_TOKEN", "")
 
 ORDERS_TAIL = 20  # 最近下單只給一屏的量,orders.jsonl 會一直長
-from reconciler_presence import HEARTBEAT_STALE_S, last_sign_of_life, lock_file_free  # noqa: E402  one threshold for both (stdlib-only module)
+from reconciler_presence import HEARTBEAT_STALE_S, RECONCILER_SINGLETON, last_sign_of_life  # noqa: E402  one threshold for both (stdlib-only module)
 
 
 def _read_json(path, default=None):
@@ -2095,15 +2095,39 @@ def _missing_accounts():
 
 
 def _reconciler_up(a):
-    """A reconciler process holds this account's singleton lock (manager/reconciler SINGLETON_PATH, taken before
-    its first beat): it is running."""
-    return not lock_file_free(os.path.join(_account_state(a), "reconciler.pid"))
+    """This account's reconciler process is there and started less than HEARTBEAT_STALE_S ago: its singleton file
+    (manager/reconciler SINGLETON_PATH) is rewritten with its pid right after it takes the lock, before its first
+    beat. Never takes the lock itself (a reconciler starting at that moment would exit 75). Windows keeps byte 0
+    locked: a file there that cannot be read is a live one (as command_listener._hang_target_ok)."""
+    path = os.path.join(WORKSPACE, p(RECONCILER_SINGLETON, a))
+    try:
+        if time.time() - os.path.getmtime(path) >= HEARTBEAT_STALE_S:
+            return False
+        with open(path, "rb") as f:
+            raw = f.read(32)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return os.name == "nt"
+    try:
+        pid = int(raw.decode("ascii", "replace").strip())
+    except ValueError:
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def _starting(a, bound, row, life, halt, lives, missing, machine_halted, stopped, up=None):
     """An account whose reconciler has never beaten (heartbeat_at null), bound, not paused (nor the machine), the
     machine not stopped, not one the watchdog skips (accounts_runtime_missing), and either its reconciler process
-    already runs (its first beat not yet written) or it was added less than HEARTBEAT_STALE_S ago with another
+    started under HEARTBEAT_STALE_S ago and runs (its first beat not yet written) or it was added less than HEARTBEAT_STALE_S ago with another
     account's reconciler beating (the watchdog runs and starts it). `up`: _reconciler_up, asked only here."""
     if life is not None or not bound or halt.get("halted") or machine_halted or stopped is not None or a in missing:
         return False
