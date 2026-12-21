@@ -557,7 +557,7 @@ const shape = (o) => [o.kind, o.isCur, o.st && o.st.key, String(o.act)].join("|"
 let M = mdlOptions(D, "claude", true);
 // e2e 0.1.8 #100 #101:電腦版看得到 Blave 餘額、切到 Blave AI 之後講明會從餘額扣款(設計師第五批 c)。餘額怎麼讀、怎麼取整、讀不到畫什麼在 tests/check_shell_balance.js
 { const cut = (n) => { const i = src.indexOf("function " + n + "("); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error("no " + n); };
-  ok("① 帳號與方案:Blave 餘額在最上面那一組裡(狀態點之前);沒登入整列不出;讀不到畫「—」、title 與 aria-label 用 plan.balNa;v3 有卡才在列尾接〔管理自動儲值〕(團隊成員整列不出,E4)", /if \(hasToken && !teamPay\) \{\s*const n = balNow\(\), row = el\("div", "plan-bal"\), val = el\("span", "v" \+ \(n \? "" : " na"\), n \? n \+ " " \+ \(typeof fxOn === "function" && fxOn\(\) \? t\("lib\.currency"\) : "TWD"\) : "—"\);\s*if \(!n\) \{ val\.title = t\("plan\.balNa"\); val\.setAttribute\("aria-label", t\("plan\.balNa"\)\); \}\s*const v3 = typeof p3Live === "function" && p3Live\(\);\s*row\.append\(v3 \? p3BalLabel\(\) : el\("span", "l", t\("plan\.bal"\)\), val\);\s*\/\/[^\n]*\n\s*if \(v3 && acct && !acctNoCard\(acct\)\) \{ const go = btn\("btn-quiet", t\("p3\.set\.topupWeb"\), \(\) => \{ trackFeature\("acct_topup_web"\); window\.blave\.openExternal\(billWebUrl\("#agent-card"\)\); \}\); go\.dataset\.k = "acct-topup-web"; row\.append\(go\); \}\s*id\.append\(row\);\s*\}/.test(src)
+  ok("① 帳號與方案:Blave 餘額在最上面那一組裡(狀態點之前);沒登入整列不出;讀不到畫「—」、title 與 aria-label 用 plan.balNa;v3 有卡才在列尾接〔管理自動儲值〕(團隊成員整列不出,E4)", /if \(hasToken && !teamPay\) \{\s*const n = balNow\(\), row = el\("div", "plan-bal"\), val = el\("span", "v" \+ \(n \? "" : " na"\), n \? n \+ " " \+ \(typeof fxOn === "function" && fxOn\(\) \? t\("lib\.currency"\) : "TWD"\) : "—"\);\s*if \(!n\) \{ val\.title = t\("plan\.balNa"\); val\.setAttribute\("aria-label", t\("plan\.balNa"\)\); \}\s*const v3 = typeof p3Live === "function" && p3Live\(\);\s*row\.append\(v3 \? p3BalLabel\(\) : el\("span", "l", t\("plan\.bal"\)\), val\);\s*\/\/[^\n]*\n\s*if \(v3 && acct && !acctNoCard\(acct\)\) \{ const go = btn\("btn-quiet hit44dn", t\("p3\.set\.topupWeb"\), \(\) => \{ trackFeature\("acct_topup_web"\); window\.blave\.openExternal\(billWebUrl\("#agent-card"\)\); \}\); go\.dataset\.k = "acct-topup-web"; row\.append\(go\); \}\s*id\.append\(row\);\s*\}/.test(src)
     && src.indexOf('row = el("div", "plan-bal")') < src.indexOf('if (S) { const stEl = el("span", "plan-st "') && /\.plan-bal \.v \{ font-size: 13px; color: var\(--ink\); font-variant-numeric: tabular-nums; \}/.test(css) && !/plan-bal[^}]*mono/.test(css));
   ok("② 模型選單底部:引擎是 Blave AI 才出(連同分隔線);讀不到餘額只出規則那半句;打開選單與回合結束重讀", /const on = cur === "blave", n = on \? balNow\(\) : null;\s*\$\("mp-bill-div"\)\.hidden = !on; \$\("mp-bill"\)\.hidden = !on;/.test(src) && /\$\("mp-bill-sep"\)\.hidden = !n; \$\("mp-bill-bal"\)\.hidden = !n;/.test(src)
     && /<p class="mp-note" id="mp-note" aria-live="polite"><\/p>\s*<!--[^>]*-->\s*<div class="mp-div" id="mp-bill-div" hidden><\/div>\s*<p class="mp-note mp-bill" id="mp-bill" hidden>/.test(html)
@@ -1367,10 +1367,19 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
         { const on = r.topupWeb, off = D({ ...TRIAL, auto_topup: false }).topupWeb, noCard = D({ ...TRIAL, has_card: false }).topupWeb;
           seen.length = 0; featured.length = 0; if (on[0]) on[0].n._click();
           ok("…E4「Blave 餘額」列尾端〔管理自動儲值〕(btn-quiet):有卡就出、自動儲值關著也出,沒卡不出;按下開網站 帳戶 › 方案與付款 #agent-card、記 acct_topup_web",
-            on.length === 1 && on[0].inBal && on[0].cls === "btn-quiet" && on[0].txt === "p3.set.topupWeb" && off.length === 1 && noCard.length === 0
+            on.length === 1 && on[0].inBal && on[0].cls === "btn-quiet hit44dn" && on[0].txt === "p3.set.topupWeb" && off.length === 1 && noCard.length === 0
             && seen.join() === "ext:https://blave.org/landing/zh/setting?tab=billing&from=desktop#agent-card" && featured.join() === "acct_topup_web"
             && STR.zh["p3.set.topupWeb"] === "管理自動儲值" && STR.en["p3.set.topupWeb"] === "Manage Auto Top-Up", JSON.stringify({ on: on.length, off: off.length, noCard: noCard.length, seen, featured }));
           r = D(TRIAL); }
+        { // 必修 2 熱區量測(照 app.css 的值算,不起視窗):〔管理自動儲值〕上緣貼齊自己、高 ≥44;上一列〔登出〕的通用熱區往下只擴 6,碰不到隔一個欄距(8)的這一列,登出照舊 29
+          const px = (v) => { const m = /^(-?\d+(?:\.\d+)?)px$/.exec(v.trim()); return m ? Number(m[1]) : v.trim() === "0" ? 0 : NaN; };
+          const dn = (css.match(/\.btn-quiet\.hit44dn::before \{ inset: ([^;]+); height: ([^;]+); \}/) || []), base = (css.match(/\.btn-quiet::before \{\s*content: ""; position: absolute; inset: ([^;]+);/) || []);
+          const ins = dn[1] ? dn[1].split(/\s+/) : [], baseV = base[1] ? px(base[1].split(/\s+/)[0]) : NaN;
+          const tok = fs.readFileSync(path.join(R, "tokens.css"), "utf8"), gap = Number(((/\.plan-id \{[^}]*gap: var\(--space-(\d+)\)/.exec(css) || [])[1] && (/--space-8: (\d+)px/.exec(tok) || [])[1]) || NaN);
+          const glyphH = 17, logoutH = glyphH - 2 * baseV, newTop = 0, newH = px(dn[2] || ""), logoutReach = -baseV;   // 12px 字行盒 17(設計審查量的 zh 外觀)
+          ok("…必修 2〔管理自動儲值〕熱區:上緣 0(不往上擴)、高 44、左右照舊 -4;〔登出〕往下擴 " + logoutReach + " < 欄距 " + gap + ",高維持 " + logoutH + "(外觀不加 min-height)",
+            ins[0] === "0" && px(ins[1]) === -4 && ins[2] === "auto" && newTop === 0 && newH >= 44 && logoutReach < gap && logoutH === 29 && !/hit44dn[^{]*\{[^}]*min-height/.test(css),
+            JSON.stringify({ ins, newH, baseV, gap })); }
         ok("…餘額 tooltip 往下開(這一組在框頂,往上開會被切掉;設計稽核 D1)", /\.plan-id \.p3-tipw \.tip\{top:calc\(100% \+ 6px\);bottom:auto\}/.test(css));
         seen.length = 0; featured.length = 0; r.head[0]._click(); r.btns[0]._click();
         ok("…〔到網站取消試用〕外開方案卡、記 trial_cancel_web(埋點不變);〔開雲端主機〕開 app 內加購框、記 cloud_open_web", seen.join() === "ext:" + planPayUrl() + ",addon:cloud" && featured.join() === "trial_cancel_web,cloud_open_web", seen.join() + "|" + featured.join());

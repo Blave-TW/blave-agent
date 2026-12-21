@@ -69,7 +69,8 @@ const has = (k) => k in en;
 const FX = /\{fx[xv]?\}/;
 const wBad = [...W, ...PBN_W].filter((k) => has(k) && /TWD/.test(en[k]));
 ok("錢包類 en 不寫 TWD(" + W.length + " 條)", wBad.length === 0, wBad.join(", "));
-const wcBad = WC.filter((k) => has(k) && (!/\{(lo|a)\} USD/.test(en[k]) || /\{lo\} TWD/.test(en[k]) || !/TWD\{fx\}/.test(en[k])));
+// 門檻與單位之間可用不斷行空白(設計審查 auto-topup-screens)
+const wcBad = WC.filter((k) => has(k) && (!/\{(lo|a)\}[ \u00a0]USD/.test(en[k]) || /\{lo\}[ \u00a0]TWD/.test(en[k]) || !/TWD\{fx\}/.test(en[k])));
 ok("門檻＋儲值句:門檻寫 USD、儲值那筆寫 TWD{fx}(" + WC.length + " 條)", wcBad.length === 0, wcBad.join(", "));
 const cBad = [...C, ...PBN_C].filter((k) => has(k) && !(/TWD/.test(en[k]) && FX.test(en[k])));
 ok("刷卡那一筆:寫 TWD 並帶換算括號(" + C.length + " 條)", cBad.length === 0, cBad.join(", "));

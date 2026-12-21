@@ -63,7 +63,7 @@ ok("② 門檻＋儲值:門檻 USD、儲值那筆 TWD＋換算(p3T 自己補);AI
   && en("p3T('p3.set.over', { o: 123.4 })") === "4.1 USD over this period, paid from your balance."
   && zh("p3T('p3.set.over', { o: 123.4 })") === zh("t('p3.set.over', { o: '123' })") && zh("p3T('p3.set.topupTip', { lo: 50, a: 300 })") === zh("t('p3.set.topupTip', { lo: '50', a: '300' })"));
 ok("② 方案框綁卡前那句(spec auto-topup-reminder E5):門檻 USD、儲值那筆 TWD＋換算(p3T 自己補 {fx});zh 兩個整數、不帶換算",
-  en("p3T('p3.topupLine', { lo: 50, a: 300 })") === "Auto top-up after you add a card: below 1.7 USD, your card adds 300 TWD (about\u00a010\u00a0USD)."
+  en("p3T('p3.topupLine', { lo: 50, a: 300 })") === "Auto top-up after you add a card: when your balance is below 1.7\u00a0USD, your card adds 300 TWD (about\u00a010\u00a0USD)."
   && zh("p3T('p3.topupLine', { lo: 50, a: 300 })") === "綁卡後自動儲值：錢包低於 50 TWD 時刷卡 300 TWD。", en("p3T('p3.topupLine', { lo: 50, a: 300 })"));
 ok("② 加購框合計列下一行:整期讀手訂價、補差額 ÷ 匯率", en("fxLine(p3Hand(1440))") === "about\u00a048\u00a0USD" && en("fxLine(fxByRate(317))") === "about\u00a010.6\u00a0USD");
 ok("② 策略庫結果句:錢包付寫外幣、刷卡寫 TWD＋換算;含方案那一期的讀手訂價",
@@ -146,7 +146,7 @@ ok("③ planVars zh:同幾句照舊(不帶括號、方案價寫 TWD)",
   ok("④ 方案框(綁卡並付、錢包也夠)en:鈕上方只寫綁卡今天刷 888 TWD (about\u00a030\u00a0USD);錢包那條路由框腳〔Pay From Balance〕講,句子不重講", txt(last().extra).includes("Adding your card charges 888 TWD (about\u00a030\u00a0USD) today.") && !/from your balance/.test(txt(last().extra)) && last().link && last().link.label === "Pay From Balance", txt(last().extra));
   W.pub.plan.v3.ai_credit = { auto_topup_min: 50, auto_topup_amount: 300 };
   W.p3AgentBox({ kind: "bindPay", price: 888, days: 30, wallet: false, aiPeriod: 300, pro: null }, null);
-  ok("④ 方案框(綁卡並付)en:自動儲值那句看得到、帶門檻 USD 與 300 TWD 換算,不放泡泡", txt(last().extra).includes("Auto top-up after you add a card: below 1.7 USD, your card adds 300 TWD (about\u00a010\u00a0USD).") && !/Auto top-up covers/.test(txt(last().extra)), txt(last().extra));
+  ok("④ 方案框(綁卡並付)en:自動儲值那句看得到、帶門檻 USD 與 300 TWD 換算,不放泡泡", txt(last().extra).includes("Auto top-up after you add a card: when your balance is below 1.7\u00a0USD, your card adds 300 TWD (about\u00a010\u00a0USD).") && !/Auto top-up covers/.test(txt(last().extra)), txt(last().extra));
   W.pub.plan.v3.ai_credit = {};
   W.p3AgentBox({ kind: "bindPay", price: null, days: 30, wallet: false, aiPeriod: 300, pro: null }, null);
   ok("④ 方案框讀不到金額:不畫「null TWD」那句,鈕不寫金額", !/null/.test(txt(last().extra) + last().ok) && !/Adding your card charges/.test(txt(last().extra)), txt(last().extra) + " ‖ " + last().ok);

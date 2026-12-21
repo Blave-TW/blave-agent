@@ -13044,7 +13044,7 @@ msgstr "Auto top-up covers AI use beyond your credit."
 
 # 方案框綁卡前看得到的那一句(spec auto-topup-reminder-2026-12-19 E5):數字讀得到才出,讀不到退回 p3.topup;與網頁 bc_risk_note 逐字相同(tests/check_web_desktop_parity.js)
 msgid "p3.topupLine"
-msgstr "Auto top-up after you add a card: below {lo} USD, your card adds {a} TWD{fx}."
+msgstr "Auto top-up after you add a card: when your balance is below {lo} USD, your card adds {a} TWD{fx}."
 
 
 

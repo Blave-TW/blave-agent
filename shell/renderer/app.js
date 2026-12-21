@@ -5555,7 +5555,7 @@ function planPaint() {
       const v3 = typeof p3Live === "function" && p3Live();
       row.append(v3 ? p3BalLabel() : el("span", "l", t("plan.bal")), val);
       // 自動儲值的開關只在網站:有卡就給出口(關著的人也要回得去打開;spec auto-topup-reminder E4)
-      if (v3 && acct && !acctNoCard(acct)) { const go = btn("btn-quiet", t("p3.set.topupWeb"), () => { trackFeature("acct_topup_web"); window.blave.openExternal(billWebUrl("#agent-card")); }); go.dataset.k = "acct-topup-web"; row.append(go); }
+      if (v3 && acct && !acctNoCard(acct)) { const go = btn("btn-quiet hit44dn", t("p3.set.topupWeb"), () => { trackFeature("acct_topup_web"); window.blave.openExternal(billWebUrl("#agent-card")); }); go.dataset.k = "acct-topup-web"; row.append(go); }
       id.append(row);
     }
     // 餘額列正下方:自動儲值短句(錢包的事,餘額列是它最近的家;account_status 沒有自動儲值開關旗標,金額有就出)。沒卡的人不出:沒有卡可刷,綁卡那格的底列會講

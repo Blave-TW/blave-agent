@@ -511,6 +511,8 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
 .btn-fill, .btn-out { position: relative; }
 /* 單獨一行、上下有空的文字鈕補到 44 高(QA 0158 P3-5;spec p3-0160 §7):只掛在點名的那幾顆,句中、表內緊鄰別的控件的文字鈕不擴,免得蓋到鄰居 */
 .btn-quiet.hit44::before { inset: calc(50% - 22px) -4px; }
+/* 正上方緊鄰別的控件、下面有空的文字鈕:熱區上緣貼齊自己、只往下補到 44(設定頁〔管理自動儲值〕,上面是〔登出〕那列;設計審查 auto-topup-screens 必修 2) */
+.btn-quiet.hit44dn::before { inset: 0 -4px auto; height: 44px; }
 /* 熱區 44×44:置中固定 44 高、寬至少 44(字短也補到 44),不看字的行盒、不改視覺。要的鈕掛 .hit44sq;其餘三組是既有的容器選擇器(同網頁 .busy-fix::before)。
    .busy-fix 放最後:tests/check_shell_busy_lock.js 從這條讀 */
 .btn-quiet.hit44sq::before, .rp-ho-acts .btn-quiet::before, .ph-links .btn-quiet::before, .busy-fix::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }

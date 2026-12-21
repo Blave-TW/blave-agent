@@ -4138,7 +4138,7 @@ const STRINGS = {
     "p3.tick.aiTrialEvery": "Included in the trial and every {d} days after",
     "p3.tick.pro": "Data Studio Pro",
     "p3.topup": "Auto top-up covers AI use beyond your credit.",
-    "p3.topupLine": "Auto top-up after you add a card: below {lo} USD, your card adds {a} TWD{fx}.",
+    "p3.topupLine": "Auto top-up after you add a card: when your balance is below {lo} USD, your card adds {a} TWD{fx}.",
     "p3.a.out": "New accounts get a {t}-day free trial.",
     "p3.a.okTrial": "Add Card, Try {t} Days",
     "p3.a.okTrialNoNum": "Add Card, Try It",
