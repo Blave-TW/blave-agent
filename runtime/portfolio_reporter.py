@@ -2060,11 +2060,15 @@ def _account_halt(account_id, freeze):
         return {"halted": False, "freeze": freeze}
     info = _read_json(path, {}) or {}
     info = info if isinstance(info, dict) else {}
+    # the user paused it: the machine's 啟動下單 leaves it on (= command_listener._user_paused: the
+    # account_added mark of an account added before 1.1.200 is not the user's, that start lifts it)
+    upath = os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")
+    mark = _read_json(upath)
+    user = os.path.exists(upath) and not (isinstance(mark, dict) and mark.get("source") == "account_added")
     return {"halted": True, "freeze": freeze, "at": info.get("ts"),
-            # the user paused it (or added it, not started yet): the machine's 啟動下單 leaves it on
-            "user_paused": os.path.exists(os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")),
+            "user_paused": user,
             # = user_paused, the name the web reads (pfAcctState: h.user)
-            "user": os.path.exists(os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")),
+            "user": user,
             "reason": str(info["reason"])[:300] if isinstance(info.get("reason"), str) else None,
             "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None}
 

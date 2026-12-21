@@ -20,6 +20,8 @@ fills (fake_exchange.json) — a process that reached another account's key woul
      its own share, ③ flips on both, ⑧ flattening the paper account leaves Binance alone, the books never mix
   ⑪  the multi-account config handed to the lib from before accounts (A0 base, `git archive`): its target is
      the legacy account's share only
+  ⑫  an account just added (no pause since runtime 1.1.200), never seeded, the user's positions on it: no order,
+     with no `allocations` saved yet (one account → two) and with a 0 cell for it
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_replay.py
 """
@@ -503,6 +505,25 @@ for legacy, added, env_text in (
         if os.path.exists(os.path.join(ws, "calls.jsonl")) else []
     check(calls and all(c["acct"] == crypto for c in calls),
           f"P {tag}: no paper process ever filled on the Binance stand-in", calls)
+
+# ── ⑫ an account just added, no pause (runtime 1.1.200, Wei 12-21): nothing trades it before it has an amount ──
+# The user's own positions sit on both added accounts, on the symbol the legacy account's strategy trades; the added
+# accounts were never seeded (a fresh add) and nothing pauses them.
+for tag, alloc in (("one account → two (no allocations saved yet)", None),
+                   ("a 0 cell for it", {"btc_trend": {"binance": 300, "binance__a2": 0, "okx__a3": 0}})):
+    ws = make_ws("r12" + ("a" if alloc is None else "b"))
+    run(ws, "binance", "seed")
+    write(ws, "fake_exchange.json", {"A2KEY": {"BTCUSDT": 5.0}, "A3KEY": {"BTCUSDT": -2.0}})
+    signal(ws, "btc_trend", "BTCUSDT", 1)
+    if alloc is None:
+        write(ws, "manager/portfolio_config.json", {"amounts": {"btc_trend": 300}, "exchanges": {"btc_trend": "binance"}})
+    else:
+        amounts(ws, alloc)
+    r = {a: run(ws, a, "round", rounds=4, all_rounds=True) for a in ("binance__a2", "okx__a3")}
+    check(not r["binance__a2"]["calls"] and not r["okx__a3"]["calls"]
+          and position(ws, "binance__a2", "BTCUSDT") == 5.0 and position(ws, "okx__a3", "BTCUSDT") == -2.0,
+          f"⑫ {tag}: no order on either added account, the user's positions untouched",
+          ({a: v["calls"] for a, v in r.items()}, read(ws, "fake_exchange.json")))
 
 # ── ⑪ the old lib ──
 # The lib from before accounts, exported from the commit it was (the way tests/check_version_matrix.py takes its
