@@ -925,6 +925,9 @@ def _order_status(env, symbol, order_id=None, cloid=None):
     if fam == "canceled":  # a partly filled order cancelled: its own fill rows say how much (raises when unreadable)
         start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
         fills = _sum_fills([r for r in _fills(env, start) if str(r.get("oid")) == out_oid])
+        if fills[0] <= 0 < orig - left:  # the order says some filled, its rows are not there yet: unknown
+            raise HyperliquidOrderError(f"Hyperliquid order {out_oid}: {raw} with {orig - left} filled, fill rows "
+                                        f"not readable yet")
     executed = (orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left if fam == "open"
                 else Decimal(str(fills[0])))
     out = {"order_id": str(o.get("oid") or ""), "client_order_id": client_id_of(o.get("cloid")), "raw_status": raw,

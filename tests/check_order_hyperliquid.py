@@ -538,6 +538,11 @@ def s_resolve_a_b(m):
         got = m.resolve_unknown_order(ENV, "BTCUSDT", order_id=str(oid))
         check(got == want, f"resolve a: {raw} → {want}", got)
     reset(m)
+    FAKE.orders[oid] = {"order": {"coin": "BTC", "oid": oid, "cloid": None, "origSz": "0.001", "sz": "0.0006",
+                                  "timestamp": hl_block_ms()}, "status": "canceled"}
+    got = m.resolve_unknown_order(ENV, "BTCUSDT", order_id=str(oid))
+    check(got is None, "resolve a: Canceled with a filled part but no fill rows yet → unknown, never (0, 0)", got)
+    reset(m)
     cid = "rc261221000000000003"
     row = park(m, cid)
     FAKE.fills.append({"oid": 77, "cloid": m.cloid_of(cid), "sz": "0.001", "px": "50100", "time": row["sent_hl"] + 2000})
@@ -724,6 +729,7 @@ MUTANTS = [
     ("noop2 every call", 'and (not tried or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
     ("Canceled read as no fill", 'else Decimal(str(fills[0])))', 'else Decimal(0))'),
     ("open order unreadable", 'orig - left if fam == "open"', 'Decimal(str(fills[0])) if fam == "open"'),
+    ("Canceled fill rows lagging read as 0", 'if fills[0] <= 0 < orig - left:', 'if False:'),
     ("unverified still signs a noop", 'if not acct.VERIFIED_MODES:', 'if False:'),
     ("c starves d", 'and not (tried and now_hl > exp + RELEASE_AFTER_MS)', ''),
     ("unknown status guessed", 'raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")',
