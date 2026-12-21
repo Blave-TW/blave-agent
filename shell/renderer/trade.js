@@ -2125,7 +2125,7 @@ function trAcctWholeLifts(a) {
 /* 帳戶狀態(由上往下第一條成立就停;= 網頁 pfAcctState):unknown(回報還沒帶)/ confirm(問帳本)/ fail / setup(永豐開通中)/
    idle(剛新增、尚未啟動)/ paused / auto / agent(會被整機啟動解掉的自動暫停,紅點)/ unreach(讀持倉滿 30 分讀不到)/ run。
    永豐兩條用這台電腦自己的開通狀態(sinopac.js;網頁是 blaveSinopac),電腦版的永豐在驗證過才開(spec §1),所以不進 parity 對照 */
-function trAcctState(r, a) {
+function trAcctState(r, a, own) {
   if (!a) return "run";
   if (a.derived) return "unknown";
   const g = a.account_guard;
@@ -2135,6 +2135,9 @@ function trAcctState(r, a) {
   if (sc && sc.login_stop && typeof sc.login_stop === "object") return "fail";
   if (a.venue === "sinopac" && typeof trSpWip === "function" && trSpWip(r, "sinopac")) return "setup";
   if (h.halted && h.source === "account_added") return "idle";
+  /* 整機暫停(state/HALT,例如解除連接時掛的):每個帳戶都沒在下單,不能照帳戶自己的暫停寫運作中(= 網頁 pfAcctState 1ba998fdc;Wei 29026 撞到)。
+     own = 只看帳戶自己的(讀帳失敗要不要給〔重新測試〕這類,= 網頁 pfAcctReadBad)。帳戶視圖(trAcctLens)的 halt 已換成帳戶的,整機那一格看 __mhalt */
+  if (!own && r && (r.__acct ? r.__mhalt === true : !!(r.halt && r.halt.halted))) return "paused";
   if (h.halted) return !trAcctWholeLifts(a) ? "paused" : h.source === "agent" || h.source === "desktop-agent" ? "agent" : "auto";
   if (a.bound === false) return "fail";
   if (a.outage && a.outage.long === true) return "unreach";
@@ -2181,8 +2184,8 @@ function trCtpMulti(r, venue) {
 /* 設定 › 帳戶清單在這台電腦多看一件事(跟網頁不同,網頁沒有每個帳戶的對帳器狀態):daemon.reconcilers 裡這個帳戶的對帳器沒在跑、同一台卻有別的帳戶在跑
    (整機啟動時被 hold 的 CONTRACT_NEEDS_UPDATE、START_FAILED;被擋下的那支 wanted 是 false,不能拿 wanted 判,tests/check_local_accounts_add.py H 段量形狀),
    而 trAcctState 判成運作中 → "down"(沒有在下單,紅點)。整台都沒在跑由頁首講;沒有 reconcilers(雲端、單帳戶、舊 daemon)照 trAcctState */
-function trAcctStateHere(r, a) {
-  const s = trAcctState(r, a);
+function trAcctStateHere(r, a, own) {
+  const s = trAcctState(r, a, own);
   if (s !== "run" || !a) return s;
   const m = r && r.daemon && r.daemon.reconcilers;
   if (!m || typeof m !== "object" || Array.isArray(m)) return s;
@@ -2223,7 +2226,7 @@ function trAcctLens(r, id) {
   const ta = r.trade_accounts, a = (Array.isArray(ta) ? ta : []).find((x) => x && x.id === id);
   if (!a) return null;
   const ven = trAcctVenue(id), v = Object.assign({}, r), mh = r.halt || {};
-  v.__acct = id;
+  v.__acct = id; v.__mhalt = !!mh.halted;
   if (ven !== "sinopac") v.sinopac_connect = null;
   if (!mh.halted) v.halt = Object.assign({ freeze: mh.freeze }, a.halt || { halted: false });
   if (a.account_guard !== undefined) v.account_guard = a.account_guard;
@@ -7527,8 +7530,10 @@ function trAcctRows(r) {
       const legacyRow = a.id === legacy && a.id === id0, tw = a.id === legacy && (id0 === "president" || id0 === CAPITAL || id0 === "sinopac");
       // 換金鑰走連接框的帳戶模式(M8):這台電腦照本機開放的交易所,雲端照雲端連接框那一份(帶 account 經 cloud-connect)
       const rekey = local ? CX_LOCAL_REAL.indexOf(a.venue) >= 0 && cxVenueOpen(a.venue) : Object.prototype.hasOwnProperty.call(CX_VENUES, a.venue) && cxVenueOpen(a.venue) && !cxCloudBehind(a.venue);
-      if (legacyRow && s === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
-      else if (tw && (s === "setup" || s === "fail")) btn(s === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
+      // 出口照帳戶自己的狀態挑(整機暫停時狀態詞寫已暫停,但讀帳失敗、登入停了的出口照給;= 網頁 pfAcctReadBad 帶 own)
+      const so = trAcctStateHere(r, a, true);
+      if (legacyRow && so === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
+      else if (tw && (so === "setup" || so === "fail")) btn(so === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
       else if (rekey) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
       // 逐帳戶的暫停／啟動在頂列選了帳戶後的頁首主鈕(設計稽核 M5,trPaintScopeBtn;兩個視角同一套):清單列只留〔確認帳戶〕〔換金鑰〕〔解除連接〕與搬來的〔重新測試〕〔繼續〕
       if (s === "confirm") btn("tr.acct.btn", "macct-cf-", (b) => trAcctConfirm(b, a));

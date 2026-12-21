@@ -198,6 +198,10 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
       J(ids(rf.kids[0].kids[0])) === J(["macct-rt-", "macct-ub-"]) && J(ids(rf.kids[0].kids[1])) === J(["macct-rk-", "macct-cf-", "macct-ub-"]));
     const tw = mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {} }, trVenueId: () => "capital" }))({ trade_accounts: [{ id: "capital", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {} }] });
     ok("trAcctRows:原本那個帳戶是券商、連接失敗給〔重新登入〕(走同一個開通框)", J(ids(tw.kids[0].kids[0])) === J(["macct-cont-", "macct-ub-"])); }
+  { const hr = mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {} } }))({ halt: { halted: true }, trade_accounts: [{ id: "binance", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {} }] });
+    const stx = (li) => flat(li).find((k) => /cn-st/.test(k.className));
+    ok("trAcctRows 整機暫停(Wei 29026):每列狀態詞寫已暫停、沒有綠點;原本那個帳戶讀帳失敗照給〔重新測試〕",
+      hr.kids[0].kids.every((li) => stx(li).textContent === "tr.halted" && !/\bon\b/.test(stx(li).className)) && J(ids(hr.kids[0].kids[0])) === J(["macct-rt-", "macct-ub-"])); }
   { const cf = mkR(ctx)({ trade_accounts: [{ id: "binance", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {}, account_guard: { book_hold: { venue: "okx" } } }] });
     const sp = mkR(Object.assign({}, ctx, { trVenueId: () => "sinopac" }))({ sinopac_connect: { login_stop: { reason: "KEY" } }, trade_accounts: [{ id: "sinopac", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }] });
     const behind = mkR(Object.assign({}, ctx, { cxCloudBehind: (v) => v === "okx" }))(rep);
@@ -343,6 +347,25 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   T.pending = { want: "running", acct: "okx__a2", at, until: at + 1e12 }; T.st = st({ halted: true, source: "reconciler", at: at / 1000 - 60 }); F(); const kept = !!T.pending;
   T.st = st({ halted: true, source: "reconciler", at: at / 1000 + 5 }); F(); const cleared = T.pending === null;
   ok("帳戶範圍等回報:按之前就自動暫停著(回報還沒更新)不算收斂;那個帳戶在按下之後才又自動暫停才收(同整機那條比時間)", kept && cleared, [kept, cleared]); }
+// ── 整機暫停時帳戶狀態(= 網頁 1ba998fdc;Wei 29026:解除永豐掛的整機 HALT,清單與選單卻寫運作中)──
+{ const H = { halt: { halted: true, reason: "exchange unbound" } };
+  const A = (o) => Object.assign({ id: "okx__a2", venue: "okx", bound: true, halt: {} }, o);
+  const st0 = (o, r) => trAcctState(Object.assign({}, H, r || {}), A(o));
+  ok("trAcctState:整機 halt.halted → 每個帳戶都是已暫停(不寫運作中);帳本確認、永豐登入停了、剛新增照舊排前面;讀帳失敗、讀不到也蓋成已暫停;own 只看帳戶自己的",
+    st0({}) === "paused" && st0({ account: { ok: false } }) === "paused" && st0({ outage: { long: true } }) === "paused" && st0({ halt: { halted: true, source: "reconciler" } }) === "paused"
+    && st0({ account_guard: { book_hold: { venue: "okx" } } }) === "confirm" && st0({ halt: { halted: true, source: "account_added" } }) === "idle"
+    && trAcctState(Object.assign({ sinopac_connect: { login_stop: { reason: "KEY" } } }, H), A({ id: "sinopac", venue: "sinopac" })) === "fail"
+    && trAcctState(H, A({ account: { ok: false } }), true) === "fail" && trAcctState(H, A({}), true) === "run" && trAcctState({ halt: { halted: false } }, A({})) === "run");
+  const r = { halt: { halted: true }, venues: {}, trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }],
+    daemon: { reconcilers: { binance: { running: true }, okx__a2: { running: false } } } };
+  const lens = trAcctLens(r, "okx__a2"), lensRun = trAcctLens(Object.assign({}, r, { halt: { halted: false } }), "okx__a2");
+  ok("…trAcctStateHere 跟著(整機暫停時不落 down);帳戶視圖照原回報的整機那一格(__mhalt),不拿換上去的帳戶 halt 當整機",
+    trAcctStateHere(r, r.trade_accounts[1]) === "paused" && trAcctStateHere(r, r.trade_accounts[0]) === "paused"
+    && lens.__mhalt === true && trAcctState(lens, r.trade_accounts[0]) === "paused" && lensRun.__mhalt === false && trAcctState(lensRun, r.trade_accounts[0]) === "run"
+    && (() => { const r2 = Object.assign({}, r, { halt: { halted: false }, trade_accounts: [r.trade_accounts[0], { id: "okx__a2", bound: true, halt: { halted: true, source: "web" } }] }), l2 = trAcctLens(r2, "okx__a2");
+      return l2.halt.halted === true && trAcctState(l2, r2.trade_accounts[0]) === "run"; })());   // 看的帳戶自己暫停著:換上去的 halt 不能把別的帳戶也算成整機暫停
+  ok("…清單列的出口照帳戶自己的狀態挑(整機暫停時讀帳失敗照給〔重新測試〕、券商登入停了照給〔重新登入〕)",
+    /const so = trAcctStateHere\(r, a, true\);\n\s*if \(legacyRow && so === "fail" && !tw\)/.test(cutF(src, "trAcctRows")) && /else if \(tw && \(so === "setup" \|\| so === "fail"\)\)/.test(cutF(src, "trAcctRows"))); }
 // ── F 第八刀:雲端新增的 ack 帶回帳戶 id(裁 7B 自動開框要它)──
 { const CCM = require(path.join(__dirname, "..", "shell", "cloudcmd.js"));
   const ackRes = { status: 200, body: { status: "done", cmd: "credentials", ok: true, result: { credentials: 3, binance: null, account: "okx__a2" }, ts: 1 } };
