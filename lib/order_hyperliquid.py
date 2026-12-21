@@ -914,7 +914,7 @@ def _order_status(env, symbol, order_id=None, cloid=None):
     try:
         wrap = reply["order"]
         o, raw = wrap["order"], str(wrap["status"])
-        orig = Decimal(str(o["origSz"]))
+        orig, left = Decimal(str(o["origSz"])), Decimal(str(o["sz"]))
     except (KeyError, TypeError, ValueError):
         raise HyperliquidOrderError(f"Hyperliquid orderStatus reply could not be read ({str(reply)[:160]})") from None
     fam = _family(raw)
@@ -925,7 +925,8 @@ def _order_status(env, symbol, order_id=None, cloid=None):
     if fam == "canceled":  # a partly filled order cancelled: its own fill rows say how much (raises when unreadable)
         start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
         fills = _sum_fills([r for r in _fills(env, start) if str(r.get("oid")) == out_oid])
-    executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else Decimal(str(fills[0]))
+    executed = (orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left if fam == "open"
+                else Decimal(str(fills[0])))
     out = {"order_id": str(o.get("oid") or ""), "client_order_id": client_id_of(o.get("cloid")), "raw_status": raw,
            "status": "open" if fam == "open" else ("filled" if executed > 0 else "canceled"),
            "executed_qty": float(executed), "orig_qty": float(orig), "avg_price": 0.0,

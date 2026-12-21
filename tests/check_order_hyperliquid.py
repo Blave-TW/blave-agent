@@ -351,6 +351,13 @@ def s_lost_landed_found(m):
     r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
     check(r and r["executed_qty"] == 0.001 and len(orders_sent()) == 1,
           "landed, answer lost → noop duplicate → found by cloid → reported, not resent", r)
+    reset(m)
+    FAKE.script = ["lose_after_land"]
+    r = m.place_limit_order(ENV, "BTCUSDT", "long", 0.001, 40000, post_only=True)
+    check(r and r["status"] == "open" and r["order_id"] and len(orders_sent()) == 1,
+          "a resting limit, answer lost → found open by cloid → its oid, not parked", r)
+    o = m.get_order(ENV, "BTCUSDT", order_id=r["order_id"])
+    check(o["status"] == "open" and o["executed_qty"] == 0, "get_order reads a resting order as open", o)
 
 
 def s_lost_duplicate_not_found(m):
@@ -715,8 +722,8 @@ MUTANTS = [
      "return _anchor[0] + int((time.time() - _anchor[1]) * 1000)"),
     ("noop2 before +10 s", 'now_hl >= exp + NOOP2_AFTER_MS', 'now_hl >= exp'),
     ("noop2 every call", 'and (not tried or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
-    ("Canceled read as no fill", 'else Decimal(0) if fam == "rejected" else Decimal(str(fills[0]))',
-     'else Decimal(0)'),
+    ("Canceled read as no fill", 'else Decimal(str(fills[0])))', 'else Decimal(0))'),
+    ("open order unreadable", 'orig - left if fam == "open"', 'Decimal(str(fills[0])) if fam == "open"'),
     ("unverified still signs a noop", 'if not acct.VERIFIED_MODES:', 'if False:'),
     ("c starves d", 'and not (tried and now_hl > exp + RELEASE_AFTER_MS)', ''),
     ("unknown status guessed", 'raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")',
