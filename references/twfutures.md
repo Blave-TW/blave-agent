@@ -224,15 +224,15 @@ oi = day["open_interest"]
 
 ---
 
-## Live 1-minute tail (desktop, and 群益 cloud machines)
+## Live 1-minute tail (desktop, and 群益 / 永豐 cloud machines)
 
 A live tick (`BLAVE_MODE=live`, not a scheduled report) of an intraday TXF / MXF / TMF strategy extends
 the Blave series past its last bar from the first usable live feed, tried in order:
 
 1. **TOUCHANCE (達錢)** — Windows desktop app only, once the user connected it on the data page
    (`references/touchance.md`);
-2. **the bound broker's own feed** — 統一 (desktop) or 群益 (desktop and cloud): `references/president-broker.md`
-   / `references/capital-broker.md` › *Quote feed*;
+2. **the bound broker's own feed** — 統一 (desktop), 群益 or 永豐 (desktop and cloud): `references/president-broker.md`
+   / `references/capital-broker.md` / `references/sinopac-broker.md` › *Quote feed*;
 3. **the Blave cache alone.**
 
 Every feed is converted to the cache convention: `[ts_end_utc, o, h, l, c, v]`, labelled by the

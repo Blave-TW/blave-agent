@@ -49,6 +49,12 @@ before it is made, per Taipei calendar day, in state/sinopac_query_count.json an
 `query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
 worker that stamps without reading.
 
+The same login feeds the live tick on a live account (lib/sinopac_quote): a new QuoteFeed on every day /
+night window login (none for the post-close read), one Tick subscription to the TXF series month and one
+kbars call each, capped per day on disk; the loop steps it on every pass after the requests (_quote_call),
+holds a window's logout until the session's closing bar is out (_quote_closing) and closes it first;
+nothing it raises reaches the account reads or the orders.
+
 A login that never reached an answer (timeout, connection, network down, 503 maintenance, 451 too
 many connections) is tried again for good — spaced (LOGIN_RETRY_S, then LOGIN_RETRY_LONG_S),
 persisted across restarts, 451 waits LOGIN_451_WAIT_S — with a `waiting` snapshot the reconciler
@@ -914,6 +920,55 @@ def _drop_snapshot():
         pass
     except OSError as e:
         _log(f"old snapshot not removed ({type(e).__name__})")
+    try:  # imported here: a half-updated workspace without lib/sinopac_quote.py still logs in and trades
+        from lib import sinopac_quote
+        sinopac_quote.drop()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _requests_pending():
+    try:
+        return any(n.endswith(".req.json") for n in os.listdir(ORDERS_DIR))
+    except OSError:
+        return False
+
+
+def _quote_start(api, c):
+    """lib/sinopac_quote on this login, live accounts only (a simulation login reads Blave as before). None
+    when it cannot start: the account reads and orders go on, the tick reads Blave."""
+    if not c.get("live"):
+        return None
+    try:
+        from lib import sinopac_quote
+    except Exception as e:  # noqa: BLE001 — a half-updated workspace: no feed, the worker as before
+        _log(f"quote feed not started: {type(e).__name__}")
+        return None
+    try:
+        import shioaji as sj
+        return sinopac_quote.QuoteFeed(api, lambda code: contract_for(api, code), sj, log=_log,
+                                       sanitize=_sanitize, beat=_beat, busy=_requests_pending)
+    except Exception as e:  # noqa: BLE001
+        _log(f"quote feed not started: {_sanitize(e)}")
+        sinopac_quote.failed(f"QUOTE_START:{_sanitize(e)}")
+        return None
+
+
+def _quote_closing(feed):
+    try:
+        return bool(feed.closing())
+    except Exception:  # noqa: BLE001 — a quote failure never holds the logout
+        return False
+
+
+def _quote_call(feed, name):
+    """feed.step / session_down / session_up: a quote failure is the feed's snapshot, never the session's end."""
+    if feed is None:
+        return
+    try:
+        getattr(feed, name)()
+    except Exception as e:  # noqa: BLE001
+        _log(f"quote {name} failed: {_sanitize(e)}")
 
 
 # ── orders ───────────────────────────────────────────────────────────────────
@@ -1897,7 +1952,7 @@ def _serve(c=None):
     outage = {"since": None, "announced_at": None}
     cur = _carried(bound_key, time.time())  # the last good read: what a waiting or closed snapshot carries
     _PUB.update(snap=None, at=0.0)
-    api = acct = held = None
+    api = acct = held = feed = None
     done = set()  # window keys over: the post read taken, a login given up, the bootstrap tried
     on_request = lost = False
     login_at = fail_since = early_at = boot_until = None
@@ -1925,6 +1980,15 @@ def _serve(c=None):
                 if now >= boot_until:
                     done.add(key)
             if api is not None and (key != held or key in done):
+                if feed is not None and _quote_closing(feed):
+                    # the session's closing bar (its closing match prints at the bell) is handed out
+                    # CLOSE_GRACE_S after it: logged in until then, nothing else done
+                    _quote_call(feed, "step")
+                    _beat()
+                    _STOP.wait(REQUEST_CHECK_S)
+                    continue
+                _quote_call(feed, "close")
+                feed = None
                 cur = _settle_before_logout(api, acct, cur)
                 if cur and confirm == "done":
                     _publish(cur, None, cur)
@@ -1956,6 +2020,8 @@ def _serve(c=None):
                     continue
                 api, acct = out
                 held, login_at = key, time.time()
+                # a feed per login (the old one's api is logged out); the post-close read window has none
+                feed = _quote_start(api, c) if kind in ("day", "night") else None
                 confirm, confirm_at, fail_since, fail_retry_at, early_at = None, 0.0, None, 0.0, None
                 _REFUSED.clear()
                 _beat()
@@ -2023,6 +2089,8 @@ def _serve(c=None):
                         return SESSION_LOST_EXIT
                     # keep the session meanwhile: a re-login per failed read is how a machine walks into 451
                     _log(f"read failed: {_sanitize(e)}")
+                    if err_kind:  # the session itself (token, Solace down): ticks meanwhile may be lost too
+                        _quote_call(feed, "session_down")
                     if read_waits(e, err_kind, now):
                         # one that clears by itself (maintenance, Solace reconnecting): a `waiting` snapshot,
                         # the reconciler skips the round and never halts on it; this worker tells the user
@@ -2038,6 +2106,7 @@ def _serve(c=None):
                         _log(f"failed-read snapshot not written ({type(e2).__name__})")
                 else:
                     fail_since = None
+                    _quote_call(feed, "session_up")
                     _note_recovered(outage, time.time())
                     outage.update(since=None, announced_at=None)
                     fresh = dict(cur or {}, **part)
@@ -2092,6 +2161,7 @@ def _serve(c=None):
                     early_at = min(early_at or float("inf"), _settle_at())
                 elif queries_today()["total"] < QUERY_HARD:
                     early_at = min(early_at or float("inf"), max(time.time(), pos_q + REFRESH_MIN_GAP_S))
+            _quote_call(feed, "step")  # every pass, after the requests
             if kind == "post" and confirm == "done":
                 done.add(key)  # its read is the snapshot: logged out at the next pass
             if time.time() - _PUB["at"] >= POLL_S and _PUB["snap"] is not None:

@@ -15,6 +15,8 @@ const STATE_FNS = ["trStateParts", "trLeadCut", "trStateJoin", "trStateShort"];
 const STATE_SHIM = "\nfunction trScopeAcct() { return null; }   // 頂列選帳戶(多帳戶)不在這支的範圍:check_shell_multi_account.js 驗\nfunction trStateText(s) { return trStateJoin(trStateParts(s)); }\nfunction trShortState(s) { return trStateShort(trStateParts(s)); }\n";
 // trEquityMult 認台灣期貨券商走 trTwBroker(純邏輯區外、看 SINOPAC_LOCAL_ON):照原文取來,永豐旗標當開著測
 eval(/\nfunction trTwBroker\(id\) \{[^\n]*\}/.exec(src)[0].replace(/SINOPAC_LOCAL_ON/g, "true"));
+// 行情句的永豐登入停止判斷(trSpLoginHeld)讀純邏輯區外的同一個旗標:當開著測
+var SINOPAC_LOCAL_ON = true;
 let red = 0; const ok = (name, c) => { console.log((c ? "PASS  " : "FAIL  ") + name); if (!c) red++; };
 const J = JSON.stringify;
 
@@ -3257,6 +3259,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   // 統一綁定的這台電腦:台指期實盤行情來源那一句(trQuoteLine;lib/data 每次 live tick 寫 state/twfutures_live_source.json、reporter 原樣帶出)
   { const q = (s, reason, w) => ({ twfutures_live_source: { source: s, reason }, president_connect: { worker: { status: w || "ok" } } });
     const L = (r, env, id, state, lots) => trQuoteLine(r, env === undefined ? "local" : env, id || "president", state === undefined ? "running" : state, lots === undefined ? true : lots);
+    ok("行情句 永豐(spec sinopac-reduce-phase2 §2):自己帳號的行情 → tr.quote.live、broker sinopac;退 Blave 帶原因;登入停止(spLoginStopped)講 noLogin;雲端視角不出",
+      J(L(q("sinopac", null), "local", "sinopac")) === J({ key: "tr.quote.live", why: null, fallback: false, broker: "sinopac" })
+      && J(L(q("blave", "not_ok:QUOTE_SILENT"), "local", "sinopac")) === J({ key: "tr.quote.blave", why: "tr.quote.why.notOk", fallback: true, broker: "sinopac" })
+      && (() => { globalThis.spLoginStopped = () => true; try { return L(q("blave", "stale"), "local", "sinopac").why === "tr.quote.why.noLogin"; } finally { delete globalThis.spLoginStopped; } })()
+      && L(q("sinopac", null), "cloud", "sinopac") === null);
     ok("行情句:統一 → tr.quote.live;Blave 快取帶原因 key、fallback;empty / 不認得的原因退 noFile", J(L(q("president", null))) === J({ key: "tr.quote.live", why: null, fallback: false, broker: "president" })
       && J(L(q("blave", "stale"))) === J({ key: "tr.quote.blave", why: "tr.quote.why.stale", fallback: true, broker: "president" })
       && L(q("blave", "not_ok:RuntimeError: boom")).why === "tr.quote.why.notOk" && L(q("blave", "no_overlap")).why === "tr.quote.why.noOverlap"
@@ -3345,8 +3352,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && [["stale", "stale"], ["lag", "stale"], ["not_ok:TC_NOT_RUNNING", "tcClosed"], ["not_ok:TC_LOGIN_REFUSED", "tcRefused"], ["not_ok:TC_NO_QUOTE", "tcNoPlan"],
           ["label_mismatch", "labelMismatch"], ["no_file", "noFile"], ["empty", "noFile"], ["no_overlap", "noOverlap"], ["gap", "noOverlap"], ["not_ok:TC_DOWN", "notOk"], ["price_mismatch", "notOk"]]
           .every(([r, k]) => T(tq("blave", r)).why === "tr.quote.why." + k));
-      ok("行情句 tc:沒綁統一、群益(只接達錢、或綁永豐)也出;沒有 tc 又沒綁那兩家照舊不出",
-        T(tq("touchance", null), "sinopac") !== null && T(tq("touchance", null), "paper") !== null && L(q("blave", "stale"), "local", "sinopac") === null
+      ok("行情句 tc:沒綁統一、群益、永豐(只接達錢、或綁模擬)也出;沒有 tc 又沒綁那三家照舊不出",
+        T(tq("touchance", null), "sinopac") !== null && T(tq("touchance", null), "paper") !== null && L(q("blave", "stale"), "local", "paper") === null
         && T(tq("touchance", null), "paper") && L(tq("touchance", null), "cloud") === null && L(tq("touchance", null), "local", "paper", "running", false) === null);
       ok("行情句 沒有 tc:回傳形狀一字不改,只多認 label_mismatch(三家共用那句)",
         J(L(q("blave", "label_mismatch"))) === J({ key: "tr.quote.blave", why: "tr.quote.why.labelMismatch", fallback: true, broker: "president" })

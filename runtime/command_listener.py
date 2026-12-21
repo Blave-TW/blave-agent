@@ -2766,8 +2766,8 @@ _ac_migration_done = False  # see _run_scheduler_cycle's transition handling
 
 
 def _tw_broker_flag():
-    """BLAVE_TW_BROKER=<venue id> for a desktop live tick on a machine bound to a TW
-    broker (lib/venue_wiring.hand_wired_venue): lib/data's 統一 quote-feed branch reads
+    """BLAVE_TW_BROKER=<venue id> for a desktop / Windows cloud live tick on a machine bound to a TW
+    broker (lib/venue_wiring.hand_wired_venue): lib/data's broker quote-feed branch reads
     the flag instead of asking venue_wiring itself — importing that module from lib/data
     would pull every strategy's data import into the scheduled-run bash guard's closure
     of money modules (tests/check_sched_bash_guard.py ③). Nothing bound → no flag."""
@@ -2778,6 +2778,18 @@ def _tw_broker_flag():
     except Exception:
         return {}
     return {"BLAVE_TW_BROKER": v} if isinstance(v, str) and v else {}
+
+
+def _sinopac_tw_flag():
+    """BLAVE_TW_BROKER=sinopac for a Linux cloud live tick while the 永豐 worker is wanted here
+    (sinopac_service.wanted; 永豐 is the only TW broker a Linux machine binds). Asked of the runtime's
+    own modules, never lib/venue_wiring: an unbound machine's runtime loads no workspace venue code
+    (tests/check_signals_without_venue.py 5)."""
+    try:
+        ok, _ = sinopac_service.wanted(WORKSPACE)
+    except Exception:
+        return {}
+    return {"BLAVE_TW_BROKER": sinopac_service.VENUE} if ok else {}
 
 
 def _tw_quote_flag():
@@ -2823,6 +2835,8 @@ def _strategy_subprocess_env(mode="live", **extra):
         env["BLAVE_MODE"] = mode
         env.update(extra)
         return env
+    if mode == "live":  # a Linux cloud 永豐 machine's tick reads the worker's quote feed (lib/data)
+        extra = {**_sinopac_tw_flag(), **extra}
     return {k: v for k, v in os.environ.items()
             if k in ("PATH", "HOME", "LANG", "USER", "SHELL")} | {"BLAVE_MODE": mode} | extra
 

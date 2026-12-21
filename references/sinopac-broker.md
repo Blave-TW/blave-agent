@@ -327,6 +327,41 @@ called.
 
 ---
 
+## Quote feed
+
+On a live (not simulation) account the worker's own login also feeds the live tick of intraday TXF / MXF / TMF
+strategies (`lib/sinopac_quote.py`; how a tick uses it: `references/twfutures.md` › *Live 1-minute tail*). It
+writes `state/sinopac_bars_TXF_1m.json`, the same snapshot contract as 統一's and 群益's. Never start, poll or
+re-subscribe it yourself, and never add another quote login: every Shioaji client of the national id counts
+against the 5 connections.
+
+- A new feed on every day / night window login (none for the post-close read window); the logout waits until the
+  session's closing bar is out (≤ 30 s past 13:45 / 05:00).
+- One Tick subscription (v1) to the TXF **month contract** the series is on (`president_contracts.series_contract`),
+  never `TXFR1`: R1 flips months at 13:31 on settlement day, the series at 15:00. The next month is subscribed at
+  14:30 on settlement day. Trial-match ticks (`simtrade`) never count.
+- One `kbars` call after each subscription or gap fills it (the first one the rolling window, 2 calendar days);
+  never a poll. Each kind is capped per Taipei day in `state/sinopac_quote_calls.json` (kbars 10, subscribe 12,
+  unsubscribe 12); a cap reached means no call, not a retry. `kbars` waits for a pending order request.
+- Bars follow the Blave series' own convention (the api builds it from the same SDK): labelled by the minute's
+  END; a trade in the closing minute (13:45, 05:00, and 13:30 on the contract's settlement day) belongs to the
+  bar that ends at the bell; the minute in progress when the subscription starts comes from `kbars`, never from
+  half its ticks.
+- The snapshot is `ok` only while its rows have no hole. Not `ok`: the window or a gap not filled yet
+  (`QUOTE_BACKFILL`), no trade for 3 minutes in a trading minute (`QUOTE_SILENT`), account reads failing or the
+  session down (`QUOTE_SESSION`), a dropped tick or a day-session minute the ticks skipped, a subscribe or kbars
+  error. A subscribe refused for no quote right is `QUOTE_NOT_ENABLED` (setup: the user's rep enables it), never
+  retried that login. A `kbars` answer missing a minute a
+  trade was seen in is not a fill. A gap that cannot be filled drops every row before it. A tick that reads a
+  snapshot that is not `ok` uses the Blave series alone.
+- A subscription that brought trades and then went quiet is re-subscribed at once, then after 6, 15, 30 and 60
+  minutes (a trade resets the spacing); one that never brought a trade (a holiday) is left alone.
+- Unmeasured on a real account: whether `subscribe` / `kbars` take the contracts v2 base, the tick's `code` for a
+  month contract, how soon `kbars` returns a minute that just closed, and whether 永豐 counts subscriptions
+  against the daily limit.
+
+---
+
 ## Limits (shared by every connection of one national ID)
 
 | Item | Limit |
