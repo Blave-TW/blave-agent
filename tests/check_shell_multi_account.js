@@ -485,6 +485,28 @@ const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.in
     leak.length === 0 && /const po = mode === "cfg", vid = po \? trPoVenue\(\) : trVenueId\(\), unitHere = po \? trPoUnit\(\) : trUnit\(\)/.test(cutF(src, "poSigTable")) && !/trVenueId\(\)|trUnit\(\)|trPoUnit\(\)/.test(cutF(src, "poSigTable").replace(/const po = mode === "cfg"[^\n]*/, ""))
     && /trZoneSum\(am, eq, null, trAsSaved\(\(\) => trOrderAmounts\(am\)\), \{ vid: trPoVenue\(\), unit: trPoUnit\(\) \}\)/.test(cutF(src, "trAmountTable")), leak); }
 
+// ── 程式稽核 r2 #33:同一家交易所同時有原本帳戶(binance)與加開帳戶(binance__a2),部位與淨值不同:讀帳各歸各的 ──
+{ const V = { credentials: true, pair: true, order: true, account: true }, VA = { credentials: true, pair: true, order: false, account: false };
+  const R2 = (acc) => ({ venues: { binance: V, binance__a2: VA }, halt: {}, reconciler: { alive: true },
+    account: { read_at: 1, venues: acc }, trade_accounts: [{ id: "binance", venue: "binance", bound: true, halt: {} }, { id: "binance__a2", venue: "binance", bound: true, halt: {} }],
+    orders: [{ exchange: "binance", symbol: "BTCUSDT", qty: 1 }, { exchange: "binance", account: "binance__a2", symbol: "ETHUSDT", qty: 2 }],
+    config: { amounts: { btc: 100 }, exchanges: { btc: "binance" }, allocations: { btc: { binance: 100 }, eth: { binance__a2: 50 } } } });
+  const ACC = { binance: { ok: true, equity: 1000, currency: "USDT", positions: { BTCUSDT: 0.5 } }, binance__a2: { ok: true, equity: 222, currency: "USDT", positions: { ETHUSDT: 3 } } };
+  const NAMES = ["trReport", "trVenueId", "trEquity", "trCcy", "trUnit"];
+  const W = (rep) => new Function("G", "TR", "trVenueCcy", PURE_DECL(NAMES) + NAMES.map((n) => cutF(src, n)).join("\n") + "\nreturn {" + NAMES.join(",") + "};")(PURE, { st: { report: rep } }, () => "USDT");
+  const a1 = trAcctLens(R2(ACC), "binance"), a2 = trAcctLens(R2(ACC), "binance__a2");
+  const pos = (l) => J((trLiveEntry(l, trVenueIds(l)[0]) || {}).positions || null);
+  ok("#33 同家兩帳戶:binance__a2 的視圖讀它自己那一份(淨值 222、ETHUSDT 3),binance 的讀原本那一份(1000、BTCUSDT 0.5);兩個方向都不串",
+    W(a2).trEquity() === 222 && W(a1).trEquity() === 1000 && pos(a2) === J({ ETHUSDT: 3 }) && pos(a1) === J({ BTCUSDT: 0.5 }) && trVenueIds(a2)[0] === "binance" && trVenueIds(a1)[0] === "binance",
+    [W(a2).trEquity(), W(a1).trEquity(), pos(a2), pos(a1)]);
+  ok("#33 訂單:帳戶欄是 binance__a2 的只在它的視圖(交易所改寫回 binance),沒帶帳戶的 exchange:binance 只在原本那個帳戶",
+    J(a2.orders.map((o) => o.symbol)) === J(["ETHUSDT"]) && J(a1.orders.map((o) => o.symbol)) === J(["BTCUSDT"]) && a2.orders[0].exchange === "binance");
+  const gone = trAcctLens(R2({ binance: ACC.binance }), "binance__a2");
+  ok("#33 binance__a2 還沒讀到(account.venues 沒有它、trade_accounts 也沒帶 account):讀不到,不是拿原本 binance 的淨值與部位",
+    trLiveEntry(gone, "binance") === null && W(gone).trEquity() === null && pos(gone) === "null", [trLiveEntry(gone, "binance")]);
+  const viaTa = R2({ binance: ACC.binance }); viaTa.trade_accounts[1].account = { ok: true, equity: 77, currency: "USDT", positions: { SOLUSDT: 9 } };
+  const l3 = trAcctLens(viaTa, "binance__a2");
+  ok("#33 account.venues 沒有、trade_accounts[].account 有(舊回報):照它自己那一份", W(l3).trEquity() === 77 && pos(l3) === J({ SOLUSDT: 9 }), [W(l3).trEquity(), pos(l3)]); }
 // ── 程式稽核 r2 N2:trSend 的單飛與 request_id 分帳戶(真的跑 trSend)──
 PENDING.push((async () => {
   const mkSend = () => new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "async " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey);
