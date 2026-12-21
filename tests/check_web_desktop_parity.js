@@ -1598,18 +1598,21 @@ for (const lang of ["zh", "en"]) {
   // 網頁:從根函式往下收它們呼叫到的 pf*／PF_*(函式照 cutW、常數照 constWAll);收不到的當 let 狀態(pfRaw、pfData、pfPending…),由 set 設值。畫面類依賴給樁
   const constWAll = (n) => { const m = new RegExp("^        const " + n + " = ", "m").exec(web); if (!m) return "";
     let d = 0; for (let k = m.index + m[0].length; k < web.length; k++) { const c = web[k]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; else if (c === ";" && d === 0) return web.slice(m.index, k + 1).trim(); } return ""; };
-  const WEB_STUB = ["blaveSinopac", "PF_SINO_FAIL_RE"];   // pfBound 照原文跑(讀帳未回那一案靠它判連著)
+  // pfBound 照原文跑(讀帳未回那一案靠它判連著)。pfGoStartKey 前面那串畫面狀態(存檔中、草稿、讀不到設定、要確認帳戶…)與資金判斷給樁(同網頁 tests/check_multi_acct_hotfix.js):
+  // 這裡只比狀態那一段;電腦版對應的 trCfgGoKey 守門也不在 trGoStartKey 裡
+  const WEB_FN_STUB = { pfCfgUnread: false, pfDirty: false, pfAnyBad: false, pfRouteStaleAny: false, pfBookAsking: null, pfKeyRejected: false, pfNoVenueYet: false, pfTradableFunded: true };
+  const WEB_STUB = ["blaveSinopac", "PF_SINO_FAIL_RE"].concat(Object.keys(WEB_FN_STUB));
   const webWorld = (roots) => { const seen = new Set(), fns = [], lets = []; const q = roots.slice();
     while (q.length) { const n = q.shift(); if (seen.has(n) || WEB_STUB.includes(n)) continue; seen.add(n);
       const f = cutW(n), c = f ? "" : constWAll(n), body = f || c; if (!body) { lets.push(n); continue; } fns.push(body);
       for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+)\b/g)) q.push(m[1]); }
-    return new Function("blaveSinopac", "PF_SINO_FAIL_RE", "venueLabel", "I18N", lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + fns.join("\n")
+    return new Function("blaveSinopac", "PF_SINO_FAIL_RE", "venueLabel", "I18N", lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + Object.keys(WEB_FN_STUB).map((n) => "function " + n + "() { return " + JSON.stringify(WEB_FN_STUB[n]) + "; }").join("\n") + "\n" + fns.join("\n")
       + "\nreturn { " + roots.join(", ") + ", set: (k, v) => { eval(k + ' = v'); } };")({ inFlow: () => false, view: () => "" }, /x/, (v) => v, new Proxy({}, { get: (o, k) => String(k) })); };
   let D = null, W = null, err = "";
-  try { D = new Function("t", "LANG", desk.slice(pa, pb) + "\n" + cutD("trGoStartKey") + "\nreturn { multi: trMulti, lifts: trAcctWholeLifts, state: (r, a) => trAcctState(r, a), here: trAcctStateHere, lens: trAcctLens, exec: trExecState, mayFire: trMayFire, go: trGoStartKey };")((k) => k, "zh"); } catch (e) { err += " 電腦版:" + e.message; }
-  try { const w = webWorld(["pfMultiRaw", "pfAcctWholeLifts", "pfAcctState", "pfLens", "pfExecState", "pfMayFire", "PF_GO_START"]);
+  try { D = new Function("t", "LANG", desk.slice(pa, pb) + "\nfunction trNoVenueYet() { return false; }\n" + cutD("trGoStartKey") + "\nreturn { multi: trMulti, lifts: trAcctWholeLifts, state: (r, a) => trAcctState(r, a), here: trAcctStateHere, lens: trAcctLens, exec: trExecState, mayFire: trMayFire, go: trGoStartKey };")((k) => k, "zh"); } catch (e) { err += " 電腦版:" + e.message; }
+  try { const w = webWorld(["pfMultiRaw", "pfAcctWholeLifts", "pfAcctState", "pfLens", "pfExecState", "pfMayFire", "pfGoStartKey"]);
     W = { multi: w.pfMultiRaw, lifts: w.pfAcctWholeLifts, state: (r, a) => { w.set("pfRaw", r); return w.pfAcctState(a); },
-      view: (r, id) => { w.set("pfRaw", r); w.set("pfPending", null); const v = w.pfLens(r, id); w.set("pfData", v); const ex = w.pfExecState(); return { ex, fire: w.pfMayFire(), go: w.PF_GO_START[ex] === undefined ? undefined : w.PF_GO_START[ex] }; } }; } catch (e) { err += " 網頁:" + e.message; }
+      view: (r, id) => { w.set("pfRaw", r); w.set("pfPending", null); const v = w.pfLens(r, id); w.set("pfData", v); const ex = w.pfExecState(); return { ex, fire: w.pfMayFire(), go: w.pfGoStartKey() }; } }; } catch (e) { err += " 網頁:" + e.message; }
   const R = [{}, { trade_accounts: [] }, { trade_accounts: [{ id: "binance" }] }, { config: { allocations: { s: { okx__a2: 1 } } } }, { config: { allocations: {} } }, { trade_accounts: "x" }, null];
   const A = (o) => Object.assign({ id: "okx__a2", venue: "okx", bound: true, halt: {} }, o);
   const ACC = [A({}), A({ derived: true }), A({ account_guard: { book_hold: { venue: "okx" } } }), A({ halt: { halted: true, source: "account_added" } }), A({ halt: { halted: true, source: "web" } }),
@@ -1649,7 +1652,7 @@ for (const lang of ["zh", "en"]) {
     account: { read_at: now, venues: { binance: { ok: true, equity: 100 }, okx__a2: { ok: true, equity: 50 } } }, config: { amounts: { s1: 5 }, allocations: { s1: { binance: 5, okx__a2: 3 } } },
     trade_accounts: [LEG, acct] }, o || {});
   const RECS = (run2) => ({ daemon: { reconcilers: { binance: { running: true, wanted: true }, okx__a2: { running: run2, wanted: true } } } });
-  const STOP = { reason: "machine_restart", gated: true };
+  const STOP = { reason: "machine_restart", gated: true }, UNREAD = { account: { read_at: now, venues: { binance: { ok: true, equity: 100 } } } };
   const HF = [
     ["H1-a", ADD({ halt: { halted: true, source: "account_added", user: true } }), null, { lifts: false }],
     ["H1-b", ADD({ halt: { halted: true, source: "account_added", user: false, user_paused: false } }), null, { lifts: true }],
@@ -1669,8 +1672,17 @@ for (const lang of ["zh", "en"]) {
     ["N-1 整台停著、runtime 仍說 starting", NEW(), { daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, { state: "run", view: "dead", fire: false, desk: true }],
     // 本機自己在跑、runtime 已把 starting 拿掉(300 秒上限到了還沒心跳):照 runtime 寫沒有在下單,照會下單算
     ["H3-g 超時", NEW({ starting: false }), RECS(true), { state: "nobeat", view: "running", fire: true, go: null, desk: true }],
-    // 新帳戶第一次讀帳回來之前:帳戶列 account 是 null、讀帳結果沒有這一格;runtime 說 starting 就當連著、會下單,不落 noaccount(主 session 12-21 裁示)
-    ["H3-讀帳未回", NEW({ account: null }), { account: { read_at: now, venues: { binance: { ok: true, equity: 100 } } } }, { state: "starting", view: "running", fire: true, go: null }],
+    // S:新帳戶第一次讀帳回來之前(帳戶列 account null、讀帳結果沒有這一格)。只有 runtime 明說 starting === true 才當連著、會下單;沒帶或 false 照現行 noaccount(主 session 12-21 裁示)
+    ["S-a", NEW({ account: null }), UNREAD, { state: "starting", view: "running", fire: true, go: null }],
+    ["S-b", (() => { const a = NEW({ account: null }); delete a.starting; return a; })(), UNREAD, { view: "noaccount", fire: false }],
+    ["S-c", NEW({ account: null, starting: false }), UNREAD, { view: "noaccount", fire: false }],
+    ["S-d", NEW({ account: { ok: true, equity: 5 } }), UNREAD, { state: "starting", view: "running", fire: true, go: null }],
+    // 本機整台停著:running 的判斷排在 S-a 放行前面,照現行 noaccount
+    ["S-a 整台停著", NEW({ account: null }), Object.assign({ daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, UNREAD), { view: "noaccount", fire: false, desk: true }],
+    // G:去啟動那一格。帳戶心跳過期又沒暫停 → 頁首沒有啟動鈕,不導過去;帳戶有暫停照導;全部帳戶、整台對帳器沒在跑照導
+    ["G-a", ADD({ alive: false, heartbeat_at: now - 3600 }), null, { view: "dead", go: null }],
+    ["G-b", ADD({ alive: false, heartbeat_at: now - 3600, halt: { halted: true, source: "web" } }), null, { view: "halted", go: { web: "pfGoHalt", desk: "po.goHalt" } }],
+    ["G-c", ADD(), { reconciler: { alive: false, heartbeat_at: now - 3600 } }, { view: "dead", go: { web: "pfGoIdle", desk: "po.goIdle" }, whole: true }],
     ["H4-a", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900 } }, { view: "running", fire: true }],
     ["H4-b", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900, stopped: STOP } }, { notView: "running" }],
   ];
@@ -1678,10 +1690,10 @@ for (const lang of ["zh", "en"]) {
     if ("lifts" in x) { out.lifts = S.lifts(a); if (out.lifts !== x.lifts) bad.push("lifts=" + out.lifts); }
     if ("state" in x) { out.state = nm === "desk" ? S.here(r, a) : S.state(r, a); if (out.state !== x.state) bad.push("state=" + out.state); }
     if ("view" in x || "notView" in x || "fire" in x || "go" in x) {
-      let v; if (nm === "desk") { const st = { alive: x.deskAlive !== false, report: S.lens(r, a.id) }, ex = S.exec(st); v = { ex, fire: S.mayFire(st, null), go: S.go(ex, st.report) }; } else v = S.view(r, a.id);
+      let v; if (nm === "desk") { const st = { alive: x.deskAlive !== false, report: x.whole ? r : S.lens(r, a.id) }, ex = S.exec(st); v = { ex, fire: S.mayFire(st, null), go: S.go(ex, st.report) }; } else v = S.view(r, x.whole ? null : a.id);
       const want = x.view && typeof x.view === "object" ? x.view[nm] : x.view;
       if ("view" in x && v.ex !== want) bad.push("view=" + v.ex); if ("notView" in x && v.ex === x.notView) bad.push("view=" + v.ex);
-      if ("fire" in x && v.fire !== x.fire) bad.push("fire=" + v.fire); if ("go" in x && v.go !== x.go) bad.push("go=" + v.go); }
+      if ("fire" in x && v.fire !== x.fire) bad.push("fire=" + v.fire); if ("go" in x && v.go !== (x.go && typeof x.go === "object" ? x.go[nm] : x.go)) bad.push("go=" + v.go); }
     return bad; };
   for (const [nm, S, label] of [["desk", D, "電腦版"], ["web", W, "網頁"]]) {
     const rows = HF.filter((row) => nm === "desk" || !row[3].desk), bad = [];

@@ -355,7 +355,8 @@ function trSetupOnly(st) { const r = st && st.report, ids = trVenueIds(r); retur
 // 這時把整頁換成 onboard、把「暫停下單」拿掉,等於在最需要出口的時候拿走出口。讀帳失敗另外標在狀態行上。
 /* 只剩加開帳戶(原本那個帳戶解除了)時 venues 裡沒有四格都在的(加開帳戶沒有 lib/order_<id>.py):照 trade_accounts 的 bound 算,
    不落 noaccount(程式稽核 P1-3) */
-function trHasAccount(r) { return trVenueIds(r).length > 0 || (trMulti(r) && Array.isArray(r.trade_accounts) && r.trade_accounts.some((a) => a && a.bound === true)); }
+// 帳戶視圖(trAcctLens,r.__acct)只看這個帳戶自己那一格(= 網頁 pfLens 上的 pfBound),不看別的帳戶綁不綁
+function trHasAccount(r) { if (r && r.__acct) return trVenueIds(r).length > 0; return trVenueIds(r).length > 0 || (trMulti(r) && Array.isArray(r.trade_accounts) && r.trade_accounts.some((a) => a && a.bound === true)); }
 // 多帳戶每個綁著的帳戶都各自暫停了(程式稽核 P2-7;同網頁頁首):對帳器照跑,但沒有一個帳戶在下單
 function trAllAcctsPaused(r) { const ta = trMulti(r) && Array.isArray(r.trade_accounts) ? r.trade_accounts.filter((a) => a && a.bound !== false) : []; return ta.length > 0 && ta.every((a) => a.halt && a.halt.halted === true); }
 
@@ -2311,8 +2312,11 @@ function trAcctLens(r, id) {
   const live = accVen[id] || (ac ? { ok: ac.ok, equity: ac.equity, currency: ac.currency, positions: ac.positions, holdings: ac.holdings, error: ac.error } : null);
   v.account = r.account || ac ? Object.assign({}, r.account || { read_at: ac && ac.read_at }, { venues: live ? { [ven]: live } : {} }) : r.account;
   const vs = r.venues || {}, cred = vs[id] || (a.bound !== false ? { credentials: true, pair: true } : null);
+  /* 讀帳還沒回來(回報有 account.venues、卻沒有這個帳戶那一格,帳戶列也沒 account):照網頁 pfHasAccount 當還沒連上(noaccount);
+     只有 runtime 明說在起(a.starting === true,而且 trAcctStartKind 也判開通中:本機整台停著那種不放)才當連著、會下單(主 session 12-21 裁示;= 網頁 __startingRt) */
+  const unread = !live && !!(r.account && r.account.venues), rt = a.starting === true && trAcctStartKind(r, a) === "starting";
   // 加開的帳戶在回報裡是 <交易所>__aN、下單與讀帳模組是同一家的(機器收得下金鑰才有這個帳戶;程式稽核 P1-3)
-  v.venues = cred ? { [ven]: id === ven ? cred : Object.assign({}, cred, { order: true, account: true }) } : {};
+  v.venues = cred && (!unread || rt) ? { [ven]: id === ven ? cred : Object.assign({}, cred, { order: true, account: true }) } : {};
   const cfg = r.config;
   if (cfg && typeof cfg === "object") {
     const col = trAllocCol(cfg, id, trAcctLegacy(r)), ex = {};
@@ -4443,6 +4447,9 @@ function trGoStartKey(state, r) {
   const M = { running: null, unconfirmed: null, dead: "po.goIdle", halted: "po.goHalt", loading: null, unknown: null, setup: null, noaccount: "tr.noAccount" };
   if (!Object.prototype.hasOwnProperty.call(M, state)) return null;
   if (state === "noaccount" && !trNoVenueYet(r)) return null;
+  // 帳戶視圖、心跳過期又沒暫停(雲端那種,沒有這支自己的監督者說它死了):頁首沒有〔啟動這個帳戶〕(spec multi-account-manage §0 H2),不導過去;
+  // 本機 down／died(監督者 wanted)頁首給啟動,照導;整機層(整機暫停、重開停單、指令通道掛了)照導(= 網頁 pfGoStartKey 的 pfMachineLayer)
+  if (state === "dead" && r && r.__acct && !r.__mhalt && !(r.reconciler && r.reconciler.stopped) && !(r.command_listener && r.command_listener.alive === false) && trDeadKind(r) !== "died") return null;
   return M[state] && trTradableFunded(r || {}) > 0 ? M[state] : null;
 }
 /* 儲存列「去啟動」那一格的守門(paintBar 與 cfgAutoCheck 共用):過場中、要確認帳戶、金鑰被拒、上次存失敗、讀不到設定都不畫 */
