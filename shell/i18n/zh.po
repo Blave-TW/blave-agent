@@ -2121,7 +2121,7 @@ msgid "tr.quote.live"
 msgstr "實盤行情：{broker}"
 
 msgid "tr.quote.blave"
-msgstr "實盤行情：Blave 快取，訊號慢 1–2 分鐘（{why}）"
+msgstr "實盤行情：Blave 資料，訊號會延遲（{why}）"
 
 # tr.quote.why.* 裡的 {b}
 msgid "tr.quote.short.president"
@@ -2130,7 +2130,7 @@ msgstr "統一"
 msgid "tr.quote.short.capital"
 msgstr "群益"
 
-# 永豐自己帳號的行情(lib/sinopac_quote;spec sinopac-reduce-phase2 §2)。草稿,待設計師定
+# 只在行情來自用戶自己綁的永豐帳號時出現(lib/sinopac_quote);設計師定稿 clarify-c-cards-review-2026-12-21 §〇
 msgid "tr.quote.short.sinopac"
 msgstr "永豐"
 
@@ -12997,7 +12997,7 @@ msgid "tr.ov.evFeedFallback"
 msgstr "{broker}即時行情斷了，改用 Blave 資料"
 
 msgid "tr.ov.evFeedFallbackNote"
-msgstr "訊號會慢 1–2 分鐘，行情回來會自動切回"
+msgstr "訊號會延遲，行情回來會自動切回"
 
 msgid "tr.haltUnexplained"
 msgstr "{venue}的 {symbols} 部位跟 Blave 紀錄對不上。"
