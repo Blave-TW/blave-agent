@@ -10,7 +10,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## 1.1.199 — 2026-12-21
 
-- **多帳戶存金額不再拿原本帳戶的 0 判市場(Wei 12-21,uid 29026)**:`_cmd_amounts` 帶 allocations 時,一支策略在某個帳戶是 0、別的帳戶有錢,那條路由不判市場規則(原本帳戶是永豐、只在 binance__a3 設金額的 BTCUSDT 策略,1.1.198 被 NOT_TXF 擋下);`exchanges` 照舊寫原本帳戶那家給對帳器。每個帳戶都是 0 的停放成員照舊每條都判(停在永豐的 BTCUSDT／Type C 照擋);單帳戶與舊形狀不變。測試 `tests/check_alloc_legacy_route.py`。
+- **多帳戶存金額不再拿原本帳戶的 0 判市場(Wei 12-21,uid 29026)**:`_cmd_amounts` 帶 allocations 時,策略在新增帳戶有格子(有錢,或 0 = 那個帳戶收斂到空手,Wei 12-21:binance__a3 30 改回 0 要存得進去),原本帳戶那條 0 路由不判市場規則;新增帳戶的 0 格在別處有錢時也不判(原本帳戶是永豐、只在 binance__a3 設金額的 BTCUSDT 策略,1.1.198 被 NOT_TXF 擋下);`exchanges` 照舊寫原本帳戶那家給對帳器。只停在原本帳戶、沒有新增帳戶格子的成員照舊判(停在永豐的 BTCUSDT／Type C 照擋);單帳戶與舊形狀不變。測試 `tests/check_alloc_legacy_route.py`。
 
 ## 1.1.198 — 2026-12-20
 

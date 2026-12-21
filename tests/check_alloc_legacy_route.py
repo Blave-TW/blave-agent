@@ -1,9 +1,10 @@
 """Several accounts, the original one a TW broker (uid 29026, 12-21): `amounts {allocations}` judges each
 (strategy, venue) route by its own dollars. A BTCUSDT strategy funded only on binance__a3 must save — its 0 on
 the original 永豐 account is not a 永豐 order (runtime 1.1.198 refused it NOT_TXF); `exchanges` still names
-永豐 for it (the reconciler's route). A strategy with money nowhere (parked) keeps every route judged, so a
-BTCUSDT / Type C member parked on 永豐 is still refused; money on 永豐 is refused; a TXF strategy with money on
-a crypto account is MARKET_VENUE. A refusal writes nothing.
+永豐 for it (the reconciler's route). Wei 12-21: binance__a3 30 → 0 saves too (a cell on an added account at 0
+is that account converging to flat). A member parked on the original account alone (no added-account cell, no
+money) is still refused (BTCUSDT / Type C on 永豐); money on 永豐 is refused; a TXF strategy with money on a
+crypto account is MARKET_VENUE. A refusal writes nothing.
 
 Run: cd blave-agent && .venv/bin/python tests/check_alloc_legacy_route.py
 """
@@ -135,10 +136,9 @@ REFUSED = [
     ("BTCUSDT with money on 永豐", {"ma": {"sinopac": 1}}, "NOT_TXF"),
     ("BTCUSDT with money on 永豐 and binance__a3", {"ma": {"sinopac": 1, "binance__a3": 30}}, "NOT_TXF"),
     ("BTCUSDT parked, no cell", {"ma": {}}, "NOT_TXF"),
-    ("BTCUSDT parked on binance__a3 at 0", {"ma": {"binance__a3": 0}}, "NOT_TXF"),
-    ("BTCUSDT parked, every cell 0", {"ma": {"sinopac": 0, "binance__a3": 0, "bingx__a4": 0}}, "NOT_TXF"),
+    ("BTCUSDT parked on 永豐 alone at 0", {"ma": {"sinopac": 0}}, "NOT_TXF"),
     ("Type C parked, no cell", {"pc": {}}, "NOT_TXF"),
-    ("Type C parked on binance__a3 at 0", {"pc": {"binance__a3": 0}}, "NOT_TXF"),
+    ("Type C parked on 永豐 alone at 0", {"pc": {"sinopac": 0}}, "NOT_TXF"),
     ("TXF with money on binance__a3", {"tx": {"sinopac": 0, "binance__a3": 30}}, "MARKET_VENUE"),
 ]
 for label, alloc, code in REFUSED:
@@ -148,6 +148,26 @@ for label, alloc, code in REFUSED:
     r = save(alloc)
     check(isinstance(r, ValueError) and str(r).startswith(code) and digest() == before,
           f"refused {code}, nothing written: {label}", (r, digest() == before))
+
+for label, alloc in (("BTCUSDT with a 0 cell on binance__a3", {"ma": {"binance__a3": 0}}),
+                     ("BTCUSDT with every cell 0", {"ma": {"sinopac": 0, "binance__a3": 0, "bingx__a4": 0}}),
+                     ("Type C with a 0 cell on binance__a3", {"pc": {"binance__a3": 0}})):
+    r = save(alloc)
+    check(isinstance(r, dict), f"a cell on an added account, all 0 (converging to flat there): saves — {label}", r)
+
+START = {"amounts": {"ma": 0, "tx": 50000}, "exchanges": {"ma": "sinopac", "tx": "sinopac"},
+         "allocations": {"ma": {"sinopac": 0, "binance__a3": 30}, "tx": {"sinopac": 50000}}}
+r = save({"ma": {"sinopac": 0, "binance__a3": 0}, "tx": {"sinopac": 50000}})
+cfg = read("manager/portfolio_config.json")
+sys.path.insert(0, WS)
+from lib import portfolio  # noqa: E402
+mine, legacy_side = portfolio.account_config(cfg, "binance__a3"), portfolio.account_config(cfg, "sinopac")
+check(isinstance(r, dict) and cfg["allocations"]["ma"].get("binance__a3") == 0.0
+      and mine.get("amounts") == {"ma": 0.0} and mine.get("exchanges") == {"ma": "binance"}
+      and legacy_side["amounts"].get("ma") == 0.0,
+      "Wei 12-21: binance__a3 30 → 0 saves; binance__a3's reconciler keeps ma as a member at 0 on binance "
+      "(converges to flat), 永豐's at 0 (no row)", (r, cfg.get("allocations"), mine.get("amounts"), mine.get("exchanges")))
+START = {"amounts": {"tx": 50000}, "exchanges": {"tx": "sinopac"}, "allocations": {"tx": {"sinopac": 50000}}}
 
 r = save({"tx": {"sinopac": 0, "binance__a3": 0, "bingx__a4": 0}, "ma": {"binance__a3": 30}})
 cfg = read("manager/portfolio_config.json")
