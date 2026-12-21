@@ -699,7 +699,9 @@ probe = ("import sys, hashlib, json; sys.path.insert(0, sys.argv[1]); import hl_
          "and m not in ('hl_sign', '__main__')); assert not bad, bad; print('ok')")
 r = subprocess.run([sys.executable, "-I", "-S", "-c", probe, os.path.join(ROOT, "lib"),
                     os.path.join(ROOT, "tests", "fixtures", "hl_sign_fixture.json"), MAIN], capture_output=True,
-                   text=True, timeout=120)
+                   text=True, timeout=120,
+                   env={**os.environ, "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9",
+                        "no_proxy": "", "NO_PROXY": ""})   # offline signing; any HTTPS goes to a closed port
 t("⑦ `python -I -S` (no site-packages) imports it and signs a fixture action equal to the SDK; nothing non-stdlib loaded",
   r.returncode == 0 and r.stdout.strip() == "ok", (r.stdout + r.stderr)[-400:])
 for needle in ("HyperliquidSignTransaction", "signatureChainId", "user_signed", "sign_user", "hyperliquidChain",
