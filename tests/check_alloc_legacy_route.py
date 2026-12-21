@@ -167,6 +167,25 @@ check(isinstance(r, dict) and cfg["allocations"]["ma"].get("binance__a3") == 0.0
       and legacy_side["amounts"].get("ma") == 0.0,
       "Wei 12-21: binance__a3 30 → 0 saves; binance__a3's reconciler keeps ma as a member at 0 on binance "
       "(converges to flat), 永豐's at 0 (no row)", (r, cfg.get("allocations"), mine.get("amounts"), mine.get("exchanges")))
+# 稽核 runtime-1199 P3-4: the web's uncheck drops only that account's cell (pfAllocMerge); a row that carried the
+# original account's 0 is left {sinopac: 0} — saved, and every save after it too
+START = {"amounts": {"ma": 0, "tx": 50000}, "exchanges": {"ma": "sinopac", "tx": "sinopac"},
+         "allocations": {"ma": {"sinopac": 0, "binance__a3": 30}, "tx": {"sinopac": 50000}}}
+r = save({"ma": {"sinopac": 0}, "tx": {"sinopac": 50000}})
+cfg = read("manager/portfolio_config.json")
+check(isinstance(r, dict) and cfg["allocations"].get("ma") == {"sinopac": 0.0} and cfg["exchanges"].get("ma") == "sinopac",
+      "unchecked off binance__a3, {sinopac: 0} left: saves (P3-4)", (r, cfg.get("allocations")))
+START = cfg
+r = save({"ma": {"sinopac": 0}, "tx": {"sinopac": 50000, "binance__a3": 0}})
+check(isinstance(r, dict), "…and the next save with it still there saves (not locked out)", r)
+r = save({"tx": {"sinopac": 50000}})
+cfg = read("manager/portfolio_config.json")
+check(isinstance(r, dict) and "ma" not in cfg["amounts"], "…unchecked on 永豐 too: it leaves the portfolio", (r, cfg.get("amounts")))
+START = {"amounts": {"ma": 0, "tx": 50000}, "exchanges": {"ma": "binance", "tx": "sinopac"},
+         "allocations": {"ma": {"sinopac": 0}, "tx": {"sinopac": 50000}}}
+r = save({"ma": {"sinopac": 0}, "tx": {"sinopac": 50000}})
+check(isinstance(r, ValueError) and str(r).startswith("NOT_TXF"),
+      "a member saved on another route, now on 永豐 at 0 alone: NOT_TXF (joining 永豐)", r)
 START = {"amounts": {"tx": 50000}, "exchanges": {"tx": "sinopac"}, "allocations": {"tx": {"sinopac": 50000}}}
 
 r = save({"tx": {"sinopac": 0, "binance__a3": 0, "bingx__a4": 0}, "ma": {"binance__a3": 30}})

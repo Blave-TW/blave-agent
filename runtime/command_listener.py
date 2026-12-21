@@ -5799,6 +5799,7 @@ def _cmd_amounts(args):
     if not isinstance(cfg, dict):
         raise RuntimeError("portfolio config unreadable (not a dict) — try again")
     old_amounts = cfg.get("amounts") if isinstance(cfg.get("amounts"), dict) else {}
+    old_routes = cfg.get("exchanges") if isinstance(cfg.get("exchanges"), dict) else {}
     # 下單方式 is pinned off the membership BEFORE it changes (a config from
     # before the global setting derives it from amounts), and the legacy map an
     # older workspace lib reads is re-fanned so a new member trades the same style
@@ -5842,15 +5843,17 @@ def _cmd_amounts(args):
     # (strategy, venue, dollars there): what every market rule below judges — one route per strategy on
     # a machine with one account; on several, the original route and each added account's cell. On
     # several, the original route at 0 of a strategy with a cell on an added account is not judged (money
-    # there, or 0 = that account converging to flat, Wei 12-21), nor an added account's 0 cell of one with
-    # money elsewhere; the original route stays in `exchanges` for the reconciler. A member parked on the
-    # original account alone (no added-account cell) is still judged and refused
+    # there, or 0 = that account converging to flat, Wei 12-21), nor of a member already saved on that route
+    # (unchecked off its added account it is left there at 0: the next save must not lock it out), nor an
+    # added account's 0 cell of one with money elsewhere; the original route stays in `exchanges` for the
+    # reconciler. A member joining the original account at 0 alone (no added-account cell) is still refused
     own = [(k, cfg["exchanges"].get(k), clean[k]) for k in clean]
     cells = [(k, venue_traits.venue_of(a), v) for k in clean for a, v in sorted((allocations or {}).get(k, {}).items())
              if _SCOPED_ARG_RE.fullmatch(a)]
     if allocations is not None:
         celled = {k for k, _v, _amt in cells}
-        own = [r for r in own if r[2] > 0 or r[0] not in celled]
+        kept = {k for k in old_amounts if k in clean and old_routes.get(k) == cfg["exchanges"].get(k)}
+        own = [r for r in own if r[2] > 0 or (r[0] not in celled and r[0] not in kept)]
         cells = [r for r in cells if r[2] > 0 or totals[r[0]] <= 0]
     routes = own + cells
     # 統一 / 群益 / 永豐 trade TW index futures only (TXF / MXF / TMF): a member routed there whose

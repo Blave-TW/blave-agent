@@ -10,7 +10,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## 1.1.199 — 2026-12-21
 
-- **多帳戶存金額不再拿原本帳戶的 0 判市場(Wei 12-21,uid 29026)**:`_cmd_amounts` 帶 allocations 時,策略在新增帳戶有格子(有錢,或 0 = 那個帳戶收斂到空手,Wei 12-21:binance__a3 30 改回 0 要存得進去),原本帳戶那條 0 路由不判市場規則;新增帳戶的 0 格在別處有錢時也不判(原本帳戶是永豐、只在 binance__a3 設金額的 BTCUSDT 策略,1.1.198 被 NOT_TXF 擋下);`exchanges` 照舊寫原本帳戶那家給對帳器。只停在原本帳戶、沒有新增帳戶格子的成員照舊判(停在永豐的 BTCUSDT／Type C 照擋);單帳戶與舊形狀不變。測試 `tests/check_alloc_legacy_route.py`。
+- **多帳戶存金額不再拿原本帳戶的 0 判市場(Wei 12-21,uid 29026)**:`_cmd_amounts` 帶 allocations 時,策略在新增帳戶有格子(有錢,或 0 = 那個帳戶收斂到空手,Wei 12-21:binance__a3 30 改回 0 要存得進去),原本帳戶那條 0 路由不判市場規則;新增帳戶的 0 格在別處有錢時也不判(原本帳戶是永豐、只在 binance__a3 設金額的 BTCUSDT 策略,1.1.198 被 NOT_TXF 擋下);`exchanges` 照舊寫原本帳戶那家給對帳器。已存在原本帳戶那條路由上的成員在 0 也不判(稽核 runtime-1199 P3-4:網頁從 binance__a3 取消勾選只拿掉那一格,原本帶著 `sinopac: 0` 的列剩 `{sinopac: 0}`,這次與之後的存檔都要存得進去)。這次才以 0 加進原本帳戶、沒有新增帳戶格子的成員照舊判(停在永豐的 BTCUSDT／Type C 照擋);單帳戶與舊形狀不變。已知未處理(稽核 runtime-1199,不擋):P3-1 新增帳戶第一次存的 0 格不查交易所有無此標的、之後補錢也不查(單會被拒成 symbol_unavailable 交 tick 處理);P3-2 停放的美股策略存得進去、tick 仍報 UsStockNotHere(不下單);P3-3 原本帳戶是加密所、後加永豐帳戶停 0 的 BTCUSDT 仍 NOT_TXF,跟反向拓撲不對稱。測試 `tests/check_alloc_legacy_route.py`。
 
 ## 1.1.198 — 2026-12-20
 
