@@ -368,6 +368,29 @@ check(api.n("kbars") == 3 and s.get("ok") is True and labels(s) == ["12-22 09:05
       "short again at the cap: given up — nothing before the first whole minute served, then ok (no hole)",
       (api.n("kbars"), labels(s)))
 
+# a gap's kbars answer without the last minute seen before it (maybe cut short): not a fill
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+cut = {"before": None}
+api = QApi(kbars=lambda code, s0, e0: [b for b in kb_day(code, s0, e0)
+                                       if cut["before"] is None or b[0] <= cut["before"]])
+f = feed_for(api, clk)
+f.step()
+clk.go(at(2026, 12, 22, 9, 1, 25))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 1), 300))
+f.step()
+clk.go(at(2026, 12, 22, 9, 2, 5))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 2, 1), 301))
+f.step()
+cut["before"] = at(2026, 12, 22, 9, 2)          # kbars now ends with the 09:02 label: the 09:02 minute missing
+clk.go(at(2026, 12, 22, 9, 6, 0))
+f.step()                                         # silent → re-subscribed, gap from the 09:02 minute
+clk.go(at(2026, 12, 22, 9, 7, 25))
+s = write_now(f, clk)
+check(api.n("sub") == 2 and s.get("ok") is False and "lacks" in str(s.get("error")),
+      "a gap's kbars without the minute the last trade was in (cut short by the silence): not a fill, not ok",
+      (api.n("sub"), s.get("error")))
+
 # account reads failing / the SDK's session down: not ok; the good read after it sends the gap to kbars
 fresh()
 clk = Clock(at(2026, 12, 22, 9, 0, 10))
@@ -723,10 +746,11 @@ flag = next(n for n in ast.walk(ast.parse(cl)) if isinstance(n, ast.FunctionDef)
 ns = {"sinopac_service": sinopac_service, "WORKSPACE": ws}
 exec(compile(ast.Module(body=[flag], type_ignores=[]), "flag", "exec"), ns)
 wanted_now = sinopac_service.wanted(ws)[0]
+unbound_flag = ns["_sinopac_tw_flag"]()
 open(os.path.join(ws, ".env"), "w").write("".join(f"{k}=vault:x\n" for k in sinopac_service.SECRETS))
 open(os.path.join(ws, sinopac_service.WANTED), "w").write("{}")
 check(ns["_sinopac_tw_flag"]() == ({"BLAVE_TW_BROKER": "sinopac"} if sinopac_service.wanted(ws)[0] else {})
-      and sinopac_service.wanted(ws)[0] is True and not wanted_now,
+      and sinopac_service.wanted(ws)[0] is True and not wanted_now and unbound_flag == {},
       "_sinopac_tw_flag: BLAVE_TW_BROKER=sinopac exactly while the 永豐 worker is wanted (none on an unbound machine)",
       (sinopac_service.wanted(ws), ns["_sinopac_tw_flag"]()))
 import secret_code  # noqa: E402
