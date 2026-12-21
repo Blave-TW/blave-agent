@@ -687,6 +687,27 @@ def s_price_gate(m):
         vw._binance_mark = keep
 
 
+def s_network_switch(m):
+    reset(m)
+    keep = hl_sign.IS_MAINNET
+    nets = []
+    real = fake_sign
+
+    def sign(env, action, nonce, expires_after, is_mainnet):
+        nets.append(is_mainnet)
+        return real(env, action, nonce, expires_after, is_mainnet)
+    hl_sign.sign_action = sign
+    try:
+        hl_sign.IS_MAINNET = False
+        m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+        check(m._base() == hl_sign.TESTNET_API_URL and nets and set(nets) == {False},
+              "hl_sign.IS_MAINNET False → testnet host, every signature testnet", nets)
+        hl_sign.IS_MAINNET = True
+        check(m._base() == hl_sign.MAINNET_API_URL, "hl_sign.IS_MAINNET True → mainnet host")
+    finally:
+        hl_sign.IS_MAINNET, hl_sign.sign_action = keep, real
+
+
 def s_unverified(m):
     reset(m)
     FAKE.mode = "unifiedAccount"
@@ -868,7 +889,7 @@ SCENARIOS = [s_market_fill, s_sent_before_post, s_lost_noop_accepted, s_lost_lan
              s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
              s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths,
              s_reduce_only, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
-             s_halt_owner_and_shape, s_locked_first, s_price_gate]
+             s_halt_owner_and_shape, s_locked_first, s_price_gate, s_network_switch]
 
 
 def run_all(m):

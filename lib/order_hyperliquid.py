@@ -158,11 +158,8 @@ class _Lost(Exception):
 # ── network ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def is_mainnet():
-    """The one network switch (spec §26.2 a): hl_sign.IS_MAINNET; until it lands, the same rule read here."""
-    v = getattr(hl_sign, "IS_MAINNET", None)
-    if v is None:
-        v = os.environ.get("BLAVE_HL_TESTNET") != "1"
-    return bool(v)
+    """The one network switch (spec §26.2 a): hl_sign.IS_MAINNET, read at call time."""
+    return hl_sign.IS_MAINNET
 
 
 def _base():
