@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.199 — 2026-12-21
+
 - **多帳戶存金額不再拿原本帳戶的 0 判市場(Wei 12-21,uid 29026)**:`_cmd_amounts` 帶 allocations 時,一支策略在某個帳戶是 0、別的帳戶有錢,那條路由不判市場規則(原本帳戶是永豐、只在 binance__a3 設金額的 BTCUSDT 策略,1.1.198 被 NOT_TXF 擋下);`exchanges` 照舊寫原本帳戶那家給對帳器。每個帳戶都是 0 的停放成員照舊每條都判(停在永豐的 BTCUSDT／Type C 照擋);單帳戶與舊形狀不變。測試 `tests/check_alloc_legacy_route.py`。
 
 ## 1.1.198 — 2026-12-20
