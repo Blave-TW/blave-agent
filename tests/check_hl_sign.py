@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -568,27 +569,51 @@ f = fresh()
 gone_key = seed_key("check_hl_sign key not in the store")
 gone_agent = hl_sign.address_from_private_key(bytes.fromhex(gone_key[2:]))
 marker_only = {"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + gone_agent}
+hl_sign.MISSING_PATH = os.path.join(VAULT_DIR, "state", "hl_key_missing.json")
+hl_sign.ENV_PATH = os.path.join(VAULT_DIR, ".env")
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{gone_agent}\n")
+clock = [1_000_000.0]
+hl_sign._now = lambda: clock[0]
 e1 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 1, EXP, True), hl_sign.HlSignError)
+clock[0] += 60
 e2 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 2, EXP, True), hl_sign.HlSignError)
-t("⑧ marker with no key in the store: first HlKeyMissing (retry), then [hl_agent_gone]; nothing asked or signed",
-  type(e1) is hl_sign.HlKeyMissing and isinstance(e1, hl_sign.HlSignUnverified)
-  and isinstance(e2, hl_sign.HlKeyRefused) and e2.tag == hl_sign.AGENT_GONE_TAG and not f.calls and not called, (e1, e2))
+t("⑧ marker with no key in the store: HlKeyMissing (retry) for the first 120 s, even called twice; nothing asked or signed",
+  type(e1) is hl_sign.HlKeyMissing and isinstance(e1, hl_sign.HlSignUnverified) and type(e2) is hl_sign.HlKeyMissing
+  and not f.calls and not called, (e1, e2))
+stamp = json.load(open(hl_sign.MISSING_PATH, encoding="utf-8"))
+t("⑧ the first miss is stamped in state/hl_key_missing.json (shared across processes), by address only",
+  stamp == {gone_agent.lower(): 1_000_000.0}, stamp)
+clock[0] += 61
+e3 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 3, EXP, True), hl_sign.HlSignError)
+e4 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 4, EXP, True), hl_sign.HlSignError)
+t("⑧ missing ≥ 120 s with the marker still in .env → [hl_agent_gone], and it stays gone (no bounce back to retry)",
+  all(isinstance(e, hl_sign.HlKeyRefused) and e.tag == hl_sign.AGENT_GONE_TAG for e in (e3, e4)) and not called, (e3, e4))
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{AGENT}\n")
+e5 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 5, EXP, True), hl_sign.HlSignError)
+t("⑧ …but a caller holding a marker .env no longer has (a rotation) gets HlKeyMissing: re-read .env, never a halt",
+  type(e5) is hl_sign.HlKeyMissing, e5)
+os.remove(hl_sign.MISSING_PATH)
 doc = json.load(open(hl_sign.VAULT, encoding="utf-8"))
 doc["keys"][gone_agent] = {"secret": KEY, "main": MAIN}
 json.dump(doc, open(hl_sign.VAULT, "w", encoding="utf-8"))
-e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 3, EXP, True), hl_sign.HlSignError)
+e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 6, EXP, True), hl_sign.HlSignError)
 t("⑧ a stored key that does not give the marker's address is not signed (HlKeyMissing)",
   type(e) is hl_sign.HlKeyMissing and not called, e)
+t("⑧ key_present: the store has a key giving the marker's address / not / plain is None",
+  hl_sign.key_present(env()) is True and hl_sign.key_present(marker_only) is False
+  and hl_sign.key_present(plain_env()) is None)
 env()   # the store has KEY again
-t("⑧ a key that shows up again between calls signs (a rotation's gap is not a halt)",
-  isinstance(hl_sign.sign_action(env(), NOOP, 4, EXP, True), dict))
-hl_sign._missing.clear()
+t("⑧ a key that shows up again signs and clears its stamp",
+  isinstance(hl_sign.sign_action(env(), NOOP, 7, EXP, True), dict)
+  and AGENT.lower() not in hl_sign._missing_doc())
 saved_vault, marked_env = hl_sign.VAULT, env()
 hl_sign.VAULT = os.path.join(VAULT_DIR, "absent.json")
 t("⑧ an unreadable store is HlKeyMissing, not a crash",
-  type(raises(lambda: hl_sign.sign_action(marked_env, NOOP, 5, EXP, True), hl_sign.HlSignError)) is hl_sign.HlKeyMissing)
+  type(raises(lambda: hl_sign.sign_action(marked_env, NOOP, 8, EXP, True), hl_sign.HlSignError)) is hl_sign.HlKeyMissing)
 hl_sign.VAULT = saved_vault
-hl_sign._missing.clear()
+hl_sign._now = time.time
 hl_sign.ecdsa_raw_sign = orig_sign
 # desktop: only the daemon's line, never the file
 os.environ["BLAVE_AGENT_LOCAL"] = "1"
@@ -614,7 +639,7 @@ t("⑧ no lib other than hl_sign names hyperliquid_vault.json (the key is resolv
 shutil.rmtree(VAULT_DIR, ignore_errors=True)
 
 # ---------- ⑦ standard library only, no user-signed code, copies unchanged ----------
-STDLIB_OK = {"__future__", "decimal", "hashlib", "hmac", "json", "os", "re", "urllib", "collections", "typing"}
+STDLIB_OK = {"__future__", "decimal", "hashlib", "hmac", "json", "os", "re", "time", "urllib", "collections", "typing"}
 tree = ast.parse(SRC)
 mods = set()
 for node in ast.walk(tree):

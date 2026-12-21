@@ -12,9 +12,11 @@ THE KEY (spec hyperliquid-trading v12 §3.7) is resolved here and nowhere else (
     cloud from <base>/credentials/hyperliquid_vault.json {"v": 1, "keys": {"0x<agent>": {"secret", "main"}}};
     desktop (BLAVE_AGENT_LOCAL=1) only from the daemon's one stdin line (BLAVE_HL_STDIN=1, JSON with
     "hyperliquid": {"0x<agent>": "0x<64 hex>"}; use_local_secrets), never a file. The key must give that address.
-    Missing / unreadable / not matching → HlKeyMissing (retry: a rotation's gap, the caller re-reads .env); the
-    same address missing again on a later call → HlKeyRefused [hl_agent_gone]. Desktop with nothing handed over
-    → HlKeyNotHandedOver (retry, never a halt).
+    Missing / unreadable / not matching → HlKeyMissing (retry; the caller re-reads .env and tries again). The first
+    miss of an address is stamped in <workspace>/state/hl_key_missing.json (shared across processes); only when it
+    has been missing MISSING_GRACE_S and the marker is still in .env is it HlKeyRefused [hl_agent_gone] — and it
+    stays gone until the key is back. Desktop with nothing handed over → HlKeyNotHandedOver (retry, never a halt).
+  key_present(env): is the marker's key in the store (no key returned) — the 30-minute reader asks it.
   - a plain 0x + 64 hex key (hand-written .env, a script passing env, an old bind) or any other shape → never
     signed: the main wallet's own key (offline, or its address is userRole user) → [hl_main_key]; otherwise
     HlKeyRefused [hl_key_plain]. Both halt.
@@ -72,6 +74,7 @@ import hmac
 import json
 import os
 import re
+import time
 import urllib.request
 from collections.abc import (
     Callable,
@@ -779,15 +782,69 @@ def _key_bytes(secret):
     return kb if 0 < int.from_bytes(kb, "big") < N else None
 
 
-_BASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_BASE = os.path.dirname(_WS)
 VAULT = os.path.join(_BASE, "credentials", "hyperliquid_vault.json")
+ENV_PATH = os.path.join(_WS, ".env")
+MISSING_PATH = os.path.join(_WS, "state", "hl_key_missing.json")
+MISSING_GRACE_S = 120
 STDIN_FLAG = "BLAVE_HL_STDIN"
 _LOCAL = None
-_missing = set()
+_now = time.time
 
 
 def _local_mode():
-    return _LOCAL is not None or os.environ.get("BLAVE_AGENT_LOCAL") == "1"
+    return (_LOCAL is not None or os.environ.get("BLAVE_AGENT_LOCAL") == "1"
+            or os.environ.get(STDIN_FLAG) == "1")
+
+
+def _missing_doc():
+    try:
+        with open(MISSING_PATH, encoding="utf-8") as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _missing_write(doc):
+    tmp = f"{MISSING_PATH}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(MISSING_PATH), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        os.replace(tmp, MISSING_PATH)
+    except OSError:
+        pass   # unstamped: the next call stamps again — later gone, never earlier
+
+
+def _missing_since(agent):
+    """First time this address's key was found missing (stamped now if new)."""
+    doc = _missing_doc()
+    first = doc.get(agent)
+    if isinstance(first, (int, float)) and first <= _now():
+        return first
+    doc[agent] = _now()
+    _missing_write(doc)
+    return doc[agent]
+
+
+def _missing_clear(agent):
+    doc = _missing_doc()
+    if agent in doc:
+        doc.pop(agent)
+        _missing_write(doc)
+
+
+def _marker_in_env(agent):
+    """The marker is still bound in .env (any account's line). Unreadable → False: retry, never a halt."""
+    try:
+        with open(ENV_PATH, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    want = VAULT_PREFIX + agent
+    return any(line.partition("=")[2].strip().strip("\"'").lower() == want for line in text.splitlines())
 
 
 def use_local_secrets(d):
@@ -865,14 +922,24 @@ def _resolve(env, is_mainnet):
         secret = _vault_secret(agent)
     kb = _key_bytes(secret)
     if kb is None or _agent_address(kb) != agent:
-        if agent in _missing:
-            _missing.discard(agent)
+        if _now() - _missing_since(agent) >= MISSING_GRACE_S and _marker_in_env(agent):
             raise HlKeyRefused(VAULT_GONE_MSG, AGENT_GONE_TAG)
-        _missing.add(agent)
         raise HlKeyMissing("the Hyperliquid API wallet key for this binding is not in the credential store; not signed, "
-                           "will retry")
-    _missing.discard(agent)
+                           "re-read .env and retry")
+    _missing_clear(agent)
     return main, kb
+
+
+def key_present(env):
+    """True / False: is the marker's key in this machine's credential store (it gives the marker's address)?
+    None: cannot tell here (no marker, or the desktop, where the key lives in the daemon). Never returns the key."""
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if not m or _local_mode():
+        return None
+    agent = m.group(1).lower()
+    kb = _key_bytes(_vault_secret(agent))
+    return kb is not None and _agent_address(kb) == agent
 
 
 def signer_address(env):

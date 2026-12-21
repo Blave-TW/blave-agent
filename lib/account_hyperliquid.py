@@ -185,7 +185,8 @@ def api_wallet_status(env: dict) -> dict:
     out = {"agent_check": "unknown", "valid_until": None}
     try:
         hl_sign.wallet_check(env, IS_MAINNET)
-        out["agent_check"] = "ok"
+        # the store lost the key (spec v13 §3.7 V-1): a one-shot signer only ever retries, so the reader halts it
+        out["agent_check"] = "gone" if hl_sign.key_present(env) is False else "ok"
     except hl_sign.HlKeyRefused as e:
         out["agent_check"] = {hl_sign.MAIN_KEY_TAG: "main_key", hl_sign.AGENT_FOREIGN_TAG: "foreign",
                               hl_sign.AGENT_GONE_TAG: "gone", hl_sign.KEY_PLAIN_TAG: "plain"}.get(

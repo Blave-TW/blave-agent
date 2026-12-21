@@ -219,7 +219,7 @@ check(not hasattr(A, "get_flows"), "B no get_flows until T12 says which ledger t
 f = fake(extraAgents=[{"name": "blave-cloud", "address": AGENT.upper().replace("0X", "0x"), "validUntil": 1790000000000}])
 VAULT_READS = []
 _orig_vault_secret = hl_sign._vault_secret
-hl_sign._vault_secret = lambda agent: VAULT_READS.append(agent)
+hl_sign._vault_secret = lambda agent: VAULT_READS.append(agent) or (KEY if agent == AGENT else None)
 check(A.api_wallet_status(marked()) == {"agent_check": "ok", "valid_until": 1790000000000},
       "B api_wallet_status: ok with the named wallet's validUntil")
 f = fake(extraAgents=TimeoutError("t"))
@@ -242,7 +242,16 @@ for bad in ("vault:", "vault:0x12", "nonsense", ""):
     check(A.api_wallet_status(pair(key=bad))["agent_check"] == "plain", f"B api_wallet_status: {bad!r} → plain")
 check(A.api_wallet_status(marked(agent=MAIN))["agent_check"] == "main_key",
       "B api_wallet_status: a marker naming the main address itself → main_key (offline)")
-check(VAULT_READS == [], "B api_wallet_status never reads the credential store (the reader holds no key)", VAULT_READS)
+check(set(VAULT_READS) <= {AGENT, MAIN}, "B api_wallet_status reads the store only through key_present (its own marker)", VAULT_READS)
+f = fake()
+_keep = hl_sign._vault_secret
+hl_sign._vault_secret = lambda agent: None
+_gone = A.api_wallet_status(marked())["agent_check"]
+hl_sign._vault_secret = _keep
+check(_gone == "gone",
+      "B api_wallet_status: userRole says agent but the store has no key for the marker → gone (spec v13 V-1)", _gone)
+st = A.api_wallet_status(marked())
+check(KEY[2:] not in repr(st), "B api_wallet_status's answer carries no key", st)
 hl_sign._vault_secret = _orig_vault_secret
 
 # ── C the listener, real child ──────────────────────────────────────────────────────────────────────────────────
