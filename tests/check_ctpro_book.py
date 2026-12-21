@@ -865,6 +865,16 @@ check(cr.other_accounts("capital"), "Q31 the setup run from a second account's p
 del os.environ["BLAVE_ACCOUNT"]
 _acc.env_accounts = lambda raw: (_ for _ in ()).throw(OSError("x"))
 check(cr.other_accounts("capital"), "Q32 the accounts cannot be read: refused (no pass on not knowing)")
+# Wei 12-21: 永豐 not open yet — a new route is refused before any read or write; one already on still works and can go back
+_acc.env_accounts = lambda raw: {"capital": "k1", "president": "k2", "sinopac": "k3"}
+_no = [cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in ("sinopac", "sinopac__a2")]
+_yes = [cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in ("capital", "president", "capital__a2")]
+check(cr.OPEN == ("capital", "president") and _no == ["NOT_OPEN"] * 4 and "NOT_OPEN" not in _yes
+      and cr._setup_cli(["back", "sinopac"]).get("code") != "NOT_OPEN",
+      f"Q32b 永豐 not open: check / verify NOT_OPEN before reading (群益, 統一 go on; back stays open) ({_no} {_yes})")
+route("sinopac")
+check(cr.VENUES == ("capital", "president", "sinopac") and cr.routed("sinopac") and cr.book_on("sinopac"),
+      "Q32c a 永豐 route already on (ctpro-test) is still routed and booked: orders stay off the broker, no double send")
 cr._setup_paused, cr.lots_check = _sp, _lc
 _acc.env_accounts = _ea0
 route("capital")

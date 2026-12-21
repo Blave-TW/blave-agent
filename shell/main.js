@@ -3712,7 +3712,8 @@ function touchance() {
 const SINOPAC_LOCAL_ON = true;
 /* CTPro 送單(只在 Windows 電腦版;lib/ctpro_route):過了實測的券商才列進來(例 ["capital"]),空 = 全關。
    = renderer/trade.js CTPRO_BROKERS(tests/check_shell_ctpro.js 釘兩處相同)。打開要出新版,照 app-release.md 由 Wei 明說 */
-const CTPRO_BROKERS = ["capital", "president", "sinopac"];
+// 永豐等 T3、T5–T8、T13 測完再加(Wei 12-21);lib/ctpro_route.OPEN 同兩家,舊外殼選了永豐也會被 lib 擋下
+const CTPRO_BROKERS = ["capital", "president"];
 /* workspace 的 lib/ctpro_route.B_READY(讀檔、不載入;= runtime ctpro_local.lib_ready):還沒打開時不開新路徑(folder／check／start),
    畫面也不出入口(renderer trCtpLibReady)。back／close 照舊不看 */
 function ctproLibReady() {

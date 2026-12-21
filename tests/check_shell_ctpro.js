@@ -14,7 +14,12 @@ const J = JSON.stringify;
 // 0. 開關與判斷式
 const mf = /^const CTPRO_BROKERS = (\[[^\]\n]*\]);$/m.exec(mainSrc), tf = /^const CTPRO_BROKERS = (\[[^\]\n]*\]);$/m.exec(tradeSrc);
 ok("0 main.js 與 trade.js 都有 CTPRO_BROKERS,值相同", !!mf && !!tf && J(JSON.parse(mf[1])) === J(JSON.parse(tf[1])), [mf && mf[1], tf && tf[1]]);
-ok("0 開關填三家(群益、統一、永豐;Wei 12-18 隨 0.2.4 出)", !!mf && J(JSON.parse(mf[1])) === J(["capital", "president", "sinopac"]), mf && mf[1]);
+ok("0 開關填兩家(群益、統一;永豐等 T3、T5–T8、T13 測完,Wei 12-21)", !!mf && J(JSON.parse(mf[1])) === J(["capital", "president"]), mf && mf[1]);
+{ const lo = /^OPEN = \(([^)\n]*)\)$/m.exec(fs.readFileSync(path.join(__dirname, "..", "lib", "ctpro_route.py"), "utf8"));
+  const lib = lo ? lo[1].split(",").map((x) => x.trim().replace(/^venue_traits\./, "").toLowerCase()).filter(Boolean) : null;
+  const later = /^const CTPRO_LATER = (\[[^\]\n]*\]);$/m.exec(tradeSrc);
+  ok("0 外殼開關 = lib/ctpro_route.OPEN(舊外殼的永豐由 lib 擋);CTPRO_LATER 只放永豐、不跟開關重疊",
+    !!lib && !!mf && J(lib) === J(JSON.parse(mf[1])) && !!later && J(JSON.parse(later[1])) === J(["sinopac"]), [lib, later && later[1]]); }
 { const c0 = { trReport: () => null }; vm.createContext(c0);
   vm.runInContext(/const trCtpLibReady = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\nvar CTPRO_BROKERS = ['capital'];\n"
     + /const trCtproOn = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + /const trCtpRouted = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n"
@@ -791,6 +796,37 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
     ok("6 從沒啟動過(runtime 放行):選交給 CTPro → 開設定框", J(r6.calls) === J(["open"]), r6);
     r6 = pick(Object.assign(base(), { halt: { halted: true }, ctpro_local: { route: null } }), "halted", ["capital"], "c");
     ok("6 舊 runtime 沒有 can_route:退回看 HALT", J(r6.calls) === J(["open"]), r6); }
+  { // 永豐還沒開(Wei 12-21):lib 好了時送單區照畫,「交給 CTPro…」停用、aria-describedby 指 ctp.notOpen;已經走 CTPro 的照常;別家不出這句
+    const draw = (rep, venue, brokers, env, platform) => {
+      const c = mkC(rep, brokers); const box = el("div"); const sels = [];
+      vm.runInContext(/const trCtpLibReady = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var "), c);   // 真的讀 lib_ready,不用 mkCtx 的「已好」
+      c.TR = { env: env || "local", sig: {}, ctpNote: null, st: { report: {} } }; c.window = { blave: { platform: platform || "win32" } };
+      c.trSec = (x) => x; c.trExecState = () => "halted"; c.trPaintSet = () => {}; c.srSay = () => {}; c.trCtpOpen = () => {}; c.trCtpBack = () => {};
+      c.trVenueLabel = (v) => "L:" + v;
+      const realEl = c.trEl; c.trEl = (tag, cls, text) => { const n = realEl(tag, cls, text); n.attrs = {}; n.setAttribute = (k, v) => { n.attrs[k] = v; };
+        n.querySelector = (q) => n.kids.find((k) => k.tag === "option" && q === 'option[value="' + k.value + '"]') || null; if (tag === "select") sels.push(n); return n; };
+      vm.runInContext(/const trCtpPaused = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("const trCtpWhyNot = () => {").replace(/^const /, "var ")
+        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(")
+        + "\n" + /const TR_ACCT_ID_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("function trMulti(") + "\n" + /function trAcctVenue\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtpMulti(")
+        + "\nthis.sec = trCtproSection;", c);
+      c.sec(box, rep, venue);
+      const sel = sels[0], opt = sel ? sel.querySelector('option[value="c"]') : null, note = box.kids.find((k) => k.id === "tr-ctp-later");
+      return { shown: !!sel, off: !!(opt && opt.disabled), desc: sel ? sel.attrs["aria-describedby"] || null : null, note: note ? note.text : null };
+    };
+    const brk = ["capital", "president"], sp = (cl) => ({ venues: { sinopac: {} }, halt: { halted: true }, ctpro_local: Object.assign({ lib_ready: true, route: null, can_route: true }, cl || {}) });
+    let d = draw(sp(), "sinopac", brk);
+    ok("6 永豐沒開:送單區照畫,「交給 CTPro…」停用、原因句 ctp.notOpen 帶券商名(aria-describedby)",
+      d.shown && d.off && d.desc === "tr-ctp-later" && d.note === 'ctp.notOpen{"venue":"L:sinopac"}', d);
+    d = draw(sp({ lib_ready: false }), "sinopac", brk);
+    ok("6 永豐沒開、lib 還沒好:整區不出(跟其他券商一樣)", !d.shown, d);
+    d = draw(sp(), "sinopac", brk, "cloud");
+    ok("6 永豐沒開、雲端視角:不出", !d.shown, d);
+    d = draw(sp(), "sinopac", brk, "local", "darwin");
+    ok("6 永豐沒開、不是 Windows:不出", !d.shown, d);
+    d = draw(sp({ route: { venue: "sinopac", on: true, folder: "C:\\x" } }), "sinopac", brk);
+    ok("6 永豐已經走 CTPro(ctpro-test):照常畫、不停用、沒有 notOpen(能改回直接送)", d.shown && !d.off && d.note === null, d);
+    d = draw(Object.assign(sp(), { venues: { president: {} } }), "president", brk);
+    ok("6 統一在開關裡:不停用、沒有 notOpen", d.shown && !d.off && d.note === null, d); }
   ok("6 設定框:第 4 步才能按〔開始交給 CTPro〕(aria-disabled + title 先完成前三步);第 5 步換〔關閉〕〔啟動下單〕",
     /if \(CTP\.step === 4 && !CTP\.busy\) \{ ok\.removeAttribute\("aria-disabled"\); ok\.removeAttribute\("title"\); \}\n\s+else \{ ok\.setAttribute\("aria-disabled", "true"\); ok\.title = t\("ctp\.goWhy"\); \}/.test(tradeSrc)
     && /if \(CTP\.step === 5\) \{ ok\.textContent = t\("tr\.start"\);/.test(tradeSrc));

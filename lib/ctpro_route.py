@@ -77,6 +77,9 @@ LOCK_WAIT_S = 10
 STALE_TMP_S = 300
 
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
+# the brokers a new route can be set up for (_setup_cli check / verify): 永豐 waits for its tests (T3, T5–T8, T13; Wei
+# 12-21). VENUES stays whole — a route already on still refuses the broker's orders, closes and switches back
+OPEN = (venue_traits.CAPITAL, venue_traits.PRESIDENT)
 ROOTS = ("TXF", "MXF", "TMF")
 WRITERS = ("reconciler", "flatten", "close_symbol")
 SETUP = "setup"   # write_initial: the desktop's setup writes each product's file at the book, before the route is on
@@ -1879,8 +1882,10 @@ def other_accounts(venue):
 
 def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
-    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED, the rows, the files."""
+    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN, the rows, the files."""
     op, venue = (argv + ["", ""])[:2]
+    if op in ("check", "verify") and venue_traits.venue_of(venue) not in OPEN:
+        return {"code": "NOT_OPEN", "error": f"CTPro is not open for {venue} yet — Blave Direct sends its orders"}
     if op == "check" and not _setup_paused(venue):
         return {"code": "NOT_HALTED"}   # the agent can run this too: the runtime's own gate, again here
     if op in ("check", "verify") and other_accounts(venue):
