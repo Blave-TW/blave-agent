@@ -68,7 +68,8 @@ EOF
 # that runtime, naming its own version) and the workspace lib does (lib/accounts.ACCOUNTS_VERSION):
 # without that handshake only the original account trades (`--account <its id>`), and an added
 # account's reconciler is stopped — its HALT first, then after its round — so nothing trades it out
-# of sight. Checked every 60 s. A machine with one account runs the loop at the bottom, unchanged.
+# of sight. Checked every 60 s, and at once when the runtime adds an account (state/accounts_replan). A machine
+# with one account runs the loop at the bottom, unchanged.
 # A missing handshake counts only on ROLLBACK_MISSES checks in a row: a release swap points
 # <base>/current at the new runtime before that runtime's bridge writes its caps, and that gap is not a
 # rollback. Until then nothing is paused or stopped, and an added account not yet running waits.
@@ -267,7 +268,13 @@ run_accounts() {
             run_account "$id" &
             running="$running $id:$!"
         done
-        sleep "${BLAVE_ACCOUNTS_RECHECK_S:-60}" & wait $!   # a TERM is handled at once, not after the sleep
+        # up to a minute, cut short by state/accounts_replan (the runtime adds an account: its reconciler starts
+        # in seconds); removed before the plan reads, so an add landing during the plan asks again
+        for ((t = 0; t < ${BLAVE_ACCOUNTS_RECHECK_S:-60}; t++)); do
+            [ -e state/accounts_replan ] && break
+            sleep 1 & wait $!   # a TERM is handled at once, not after the sleep
+        done
+        rm -f state/accounts_replan
     done
 }
 
