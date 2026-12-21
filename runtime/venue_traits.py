@@ -170,6 +170,8 @@ TRAITS = {
         "label": "Hyperliquid",
         "instrument_class": None,
         "binance_price_band": 0.05,
+        # lib/portfolio copies these fill fields into the orders.jsonl leg (builder fee, spec §5.1 M8)
+        "leg_fields": ("builder_fee",),
         "binance_name_gate": True,
     },
     # instCategory 1 crypto / 3 stocks / 4 commodities (measured 2026-11-14); PEPE-USDT-SWAP

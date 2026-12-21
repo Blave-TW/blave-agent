@@ -708,6 +708,23 @@ def s_network_switch(m):
         hl_sign.IS_MAINNET, hl_sign.sign_action = keep, real
 
 
+def s_ledger_and_symbols(m):
+    from lib import portfolio, data
+    fill = {"avg_price": 1.0, "executed_qty": 1.0, "commission": 0.5, "order_id": "1", "builder_fee": 0.02}
+    check(portfolio._venue_leg_fields({**fill, "exchange": "hyperliquid"}) == {"builder_fee": 0.02}
+          and portfolio._venue_leg_fields({**fill, "exchange": "hyperliquid__a2"}) == {"builder_fee": 0.02},
+          "orders.jsonl: a Hyperliquid leg carries builder_fee (any of its accounts)")
+    check(portfolio._venue_leg_fields({**fill, "exchange": "binance"}) == {}
+          and portfolio._venue_leg_fields({**fill, "exchange": None}) == {},
+          "orders.jsonl: no other venue's leg gains a field")
+    psrc = open(os.path.join(ROOT, "lib", "portfolio.py")).read()
+    check(psrc.count("leg.update(_venue_leg_fields(placed))") == 1, "the leg builder applies it")
+    cases = {"kPEPE": "1000PEPE", "kPEPE-USDT": "1000PEPEUSDT", "kSHIB/USDT": "1000SHIBUSDT", "kasusdt": "KASUSDT",
+             "BTC-USDT": "BTCUSDT", "BTC-PERP-USDT": "BTCUSDT", "k": "K", "KAS_USDT": "KASUSDT"}
+    got = {k: data.normalize_symbol(k) for k in cases}
+    check(got == cases, "normalize_symbol: Hyperliquid k = 1000, other forms unchanged", got)
+
+
 def s_unverified(m):
     reset(m)
     FAKE.mode = "unifiedAccount"
@@ -889,7 +906,7 @@ SCENARIOS = [s_market_fill, s_sent_before_post, s_lost_noop_accepted, s_lost_lan
              s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
              s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths,
              s_reduce_only, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
-             s_halt_owner_and_shape, s_locked_first, s_price_gate, s_network_switch]
+             s_halt_owner_and_shape, s_locked_first, s_price_gate, s_network_switch, s_ledger_and_symbols]
 
 
 def run_all(m):
