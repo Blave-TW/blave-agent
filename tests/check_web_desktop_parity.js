@@ -1598,13 +1598,13 @@ for (const lang of ["zh", "en"]) {
   // 網頁:從根函式往下收它們呼叫到的 pf*／PF_*(函式照 cutW、常數照 constWAll);收不到的當 let 狀態(pfRaw、pfData、pfPending…),由 set 設值。畫面類依賴給樁
   const constWAll = (n) => { const m = new RegExp("^        const " + n + " = ", "m").exec(web); if (!m) return "";
     let d = 0; for (let k = m.index + m[0].length; k < web.length; k++) { const c = web[k]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; else if (c === ";" && d === 0) return web.slice(m.index, k + 1).trim(); } return ""; };
-  const WEB_STUB = ["blaveSinopac", "pfBound", "PF_SINO_FAIL_RE"];
+  const WEB_STUB = ["blaveSinopac", "PF_SINO_FAIL_RE"];   // pfBound 照原文跑(讀帳未回那一案靠它判連著)
   const webWorld = (roots) => { const seen = new Set(), fns = [], lets = []; const q = roots.slice();
     while (q.length) { const n = q.shift(); if (seen.has(n) || WEB_STUB.includes(n)) continue; seen.add(n);
       const f = cutW(n), c = f ? "" : constWAll(n), body = f || c; if (!body) { lets.push(n); continue; } fns.push(body);
       for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+)\b/g)) q.push(m[1]); }
-    return new Function("blaveSinopac", "pfBound", "PF_SINO_FAIL_RE", "venueLabel", "I18N", lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + fns.join("\n")
-      + "\nreturn { " + roots.join(", ") + ", set: (k, v) => { eval(k + ' = v'); } };")({ inFlow: () => false, view: () => "" }, () => true, /x/, (v) => v, new Proxy({}, { get: (o, k) => String(k) })); };
+    return new Function("blaveSinopac", "PF_SINO_FAIL_RE", "venueLabel", "I18N", lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + fns.join("\n")
+      + "\nreturn { " + roots.join(", ") + ", set: (k, v) => { eval(k + ' = v'); } };")({ inFlow: () => false, view: () => "" }, /x/, (v) => v, new Proxy({}, { get: (o, k) => String(k) })); };
   let D = null, W = null, err = "";
   try { D = new Function("t", "LANG", desk.slice(pa, pb) + "\n" + cutD("trGoStartKey") + "\nreturn { multi: trMulti, lifts: trAcctWholeLifts, state: (r, a) => trAcctState(r, a), here: trAcctStateHere, lens: trAcctLens, exec: trExecState, mayFire: trMayFire, go: trGoStartKey };")((k) => k, "zh"); } catch (e) { err += " 電腦版:" + e.message; }
   try { const w = webWorld(["pfMultiRaw", "pfAcctWholeLifts", "pfAcctState", "pfLens", "pfExecState", "pfMayFire", "PF_GO_START"]);
@@ -1669,6 +1669,8 @@ for (const lang of ["zh", "en"]) {
     ["N-1 整台停著、runtime 仍說 starting", NEW(), { daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, { state: "run", view: "dead", fire: false, desk: true }],
     // 本機自己在跑、runtime 已把 starting 拿掉(300 秒上限到了還沒心跳):照 runtime 寫沒有在下單,照會下單算
     ["H3-g 超時", NEW({ starting: false }), RECS(true), { state: "nobeat", view: "running", fire: true, go: null, desk: true }],
+    // 新帳戶第一次讀帳回來之前:帳戶列 account 是 null、讀帳結果沒有這一格;runtime 說 starting 就當連著、會下單,不落 noaccount(主 session 12-21 裁示)
+    ["H3-讀帳未回", NEW({ account: null }), { account: { read_at: now, venues: { binance: { ok: true, equity: 100 } } } }, { state: "starting", view: "running", fire: true, go: null }],
     ["H4-a", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900 } }, { view: "running", fire: true }],
     ["H4-b", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900, stopped: STOP } }, { notView: "running" }],
   ];
