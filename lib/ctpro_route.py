@@ -77,9 +77,10 @@ LOCK_WAIT_S = 10
 STALE_TMP_S = 300
 
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
-# the brokers a new route can be set up for (_setup_cli check / verify): 永豐 waits for its tests (T3, T5–T8, T13; Wei
-# 12-21). VENUES stays whole — a route already on still refuses the broker's orders, closes and switches back
-OPEN = (venue_traits.CAPITAL, venue_traits.PRESIDENT)
+# the brokers a new route can be set up for (_setup_cli check / verify; = runtime ctpro_local.OPEN, the shell's
+# CTPRO_BROKERS): all three since Wei 12-22. A broker taken out here keeps VENUES — a route already on still refuses
+# its orders, closes and switches back
+OPEN = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
 ROOTS = ("TXF", "MXF", "TMF")
 WRITERS = ("reconciler", "flatten", "close_symbol")
 SETUP = "setup"   # write_initial: the desktop's setup writes each product's file at the book, before the route is on

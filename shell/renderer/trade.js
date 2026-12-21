@@ -144,11 +144,7 @@ function trPresLoginHeld(r, id) { const c = id === "president" && r && r.preside
 const TR_TW_NOTICE = { clock_skew_hold: "tr.ov.evClockHold", tw_entry_hold: "tr.ov.evTwHold", tw_clock_unchecked: "tr.ov.evClockUnchecked" };
 /* CTPro 送單(只在 Windows 電腦版;lib/ctpro_route)。= main.js CTPRO_BROKERS(tests/check_shell_ctpro.js 釘兩處相同);
    空 = 全關:CTPro 的頁首句、停用框、事件列一律不出,畫面跟沒有這段時一樣。過了實測的券商才列進來 */
-const CTPRO_BROKERS = ["capital", "president"];
-/* 畫在設定 › 送單、還沒開的券商:「交給 CTPro…」停用、接 ctp.notOpen(設計師定稿;Wei 12-21:永豐等 T3、T5–T8、T13 測完;= lib/ctpro_route.OPEN 以外那家)。
-   已經走 CTPro 的(ctpro-test)照 trCtpVisible 畫,能改回直接送 */
-const CTPRO_LATER = ["sinopac"];
-const trCtpLater = (r, venue) => CTPRO_LATER.indexOf(venue) >= 0 && !trCtpVisible(r, venue) && trCtpLibReady(r);
+const CTPRO_BROKERS = ["capital", "president", "sinopac"];
 /* 開關裡的券商,而且 workspace 的 lib 已經能寫目標(runtime ctpro_local.lib_ready = lib/ctpro_route.B_READY):B_READY 還關著時入口不出現,
    用戶不會設定完才發現 lib 一口都不寫(Wei 12-18:0.2.4 帶開關出貨,之後隨 workspace VERSION 打開);舊 runtime 沒有這個欄位 = 沒好 */
 const trCtpLibReady = (r) => { const c = r && r.ctpro_local; return !!c && typeof c === "object" && c.lib_ready === true; };
@@ -2893,8 +2889,7 @@ function trCtpLast(op) {
   return l;
 }
 function trCtproSection(box, r, id) {
-  const later = TR.env === "local" && window.blave.platform === "win32" && trCtpLater(r, id);
-  if (!trCtpShown(id) && !later) return;
+  if (!trCtpShown(id)) return;
   const on = trCtpOn(r, id), rt = trCtpRoute(r);
   box.appendChild(trSec(trEl("span", "label", t("ctp.route"))));
   const row = trEl("div", "tr-exec"), w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-ctp-sel";
@@ -2902,15 +2897,10 @@ function trCtproSection(box, r, id) {
   [["d", t("ctp.routeDirect")], ["c", t(on ? "ctp.routeCt" : "ctp.routeCtPick")]].forEach(([v, s]) => { const o = trEl("option", "", s); o.value = v; sel.appendChild(o); });
   sel.value = on ? "c" : "d";
   // 同券商兩個帳戶(或讀不到清單):「交給 CTPro…」停用、原因句接在選單下(還沒設定時才擋;已經設定好的照舊能切回 Blave 直接送)
-  // 券商還沒開放(later)時只講那一句,不再疊多帳戶那句
-  const ma = !on && !later ? trCtpMulti(r, id) : null;
+  const ma = !on ? trCtpMulti(r, id) : null;
   if (ma) { sel.querySelector('option[value="c"]').disabled = true; sel.setAttribute("aria-describedby", "tr-ctp-ma"); }
   w.appendChild(sel); row.appendChild(w); box.appendChild(row);
   if (ma) { const p = trEl("p", "pf-note", t(ma === "multi" ? "ctp.multiAcct" : "ctp.multiAcctUnread", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-ma"; box.appendChild(p); }
-  if (later) {
-    sel.querySelector('option[value="c"]').disabled = true; sel.setAttribute("aria-describedby", "tr-ctp-later");
-    const p = trEl("p", "pf-note", t("ctp.notOpen", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-later"; box.appendChild(p);
-  }
   if (TR.ctpNote && trCtpPaused(r)) TR.ctpNote = false;   // 暫停了:那句的條件不在了
   if (TR.ctpNote) {
     const p = trEl("p", "pf-note", t(TR.ctpNote)); p.setAttribute("role", "status");
@@ -3009,7 +2999,7 @@ function trCtpErrText(code) {
   if (code === "LIB_OUTDATED") return t("ctp.libOld");
   if (code === "NO_BOOK") return t("ctp.noBook");
   if (code === "MULTI_ACCOUNT") return t("ctp.multiAcct", { venue });   // 這台有同券商第二個帳戶:CTPro 只登入一個(Wei 12-18)
-  if (code === "NOT_OPEN") return t("ctp.notOpen", { venue });   // 還沒開 CTPro 的券商(lib／runtime OPEN;Wei 12-21 永豐後開)
+  if (code === "NOT_OPEN") return t("ctp.notOpen", { venue });   // lib／runtime OPEN 以外的券商(現在三家全開,只有之後拿掉一家才會出現)
   if (code === "FILE_STUCK") return t("ctp.stuck", { files: (CTP.stuck || []).join(t("ctp.listSep")) || "Blave_*.txt" });
   return t("ctp.stepFail");
 }

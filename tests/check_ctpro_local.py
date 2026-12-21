@@ -249,13 +249,19 @@ check(ctl.folder_refusal(os.path.join(BASE, "sig")) == ("NET", None),
       "2 a local path that resolves to a share (junction / symlink): NET")
 ctl._norm = real_norm
 check(send({"op": "folder", "venue": "okx", "folder": FOLDER})[1] == "BAD_ARGS", "2 a venue CTPro does not send for: BAD_ARGS")
-_r0 = json.load(open(cr.ROUTE_PATH)) if os.path.exists(cr.ROUTE_PATH) else None
-check(send({"op": "folder", "venue": "sinopac", "folder": FOLDER})[1] == "NOT_OPEN"
-      and (json.load(open(cr.ROUTE_PATH)) if os.path.exists(cr.ROUTE_PATH) else None) == _r0
-      and ctl.OPEN == cr.OPEN and "NOT_OPEN" in ctl.LIB_CODES,
-      "2 永豐 not open (Wei 12-21): NOT_OPEN before any route file is written; runtime OPEN = lib OPEN; the lib's code passes through")
+_r0 = route()
+check(ctl.OPEN == cr.OPEN == ctl.VENUES == ("capital", "president", "sinopac") and "NOT_OPEN" in ctl.LIB_CODES
+      and send({"op": "folder", "venue": "sinopac", "folder": FOLDER})[1] == "FOLDER_WRITE" and route() == _r0,
+      "2 all three open (Wei 12-22): 永豐 passes the OPEN gate to the folder check; runtime OPEN = lib OPEN; the lib's NOT_OPEN still passes through")
+_open0, ctl.OPEN = ctl.OPEN, ("capital", "president")
+check(send({"op": "folder", "venue": "sinopac", "folder": FOLDER})[1] == "NOT_OPEN" and route() == _r0,
+      "2 a broker taken out of OPEN: NOT_OPEN before the folder check, no route file written")
+ctl.OPEN = _open0
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "FOLDER_WRITE", "2 a folder that is not there (not the default): FOLDER_WRITE")
 os.makedirs(FOLDER)
+out, err = send({"op": "folder", "venue": "sinopac", "folder": FOLDER})
+check(err is None and route() == {"venue": "sinopac", "on": False, "folder": FOLDER}, "2 永豐: the route is written off", (out, err, route()))
+os.remove(cr.ROUTE_PATH) if _r0 is None else json.dump(_r0, open(cr.ROUTE_PATH, "w"))
 ctl.DEFAULT_FOLDER = os.path.join(BASE, "Default-CTPro")
 out, err = send({"op": "folder", "venue": "capital", "folder": ctl.DEFAULT_FOLDER})
 check(err is None and os.path.isdir(ctl.DEFAULT_FOLDER) and route() == {"venue": "capital", "on": False, "folder": ctl.DEFAULT_FOLDER},

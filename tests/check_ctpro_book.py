@@ -763,7 +763,7 @@ check(got == [] and unk == {"某某期貨"}, f"Q11 a row with a broker name nobo
 unk = set()
 got = cr.settlement_rolls(table([("永豐期貨", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TMFA7")]), "capital", unk)
 check(got == [] and unk == set() and cr.broker_of("永豐期貨") == "sinopac",
-      f"Q11b 永豐 not open (Wei 12-21) still a known broker: its row on a 群益 route is another broker's, not unknown ({got}, {unk})")
+      f"Q11b 永豐 is a known broker: its row on a 群益 route is another broker's, not unknown ({got}, {unk})")
 route("president")
 st = cr._load_state()
 st.pop(cr._ROLLS, None)
@@ -873,13 +873,20 @@ check(cr.other_accounts("capital"), "Q31 the setup run from a second account's p
 del os.environ["BLAVE_ACCOUNT"]
 _acc.env_accounts = lambda raw: (_ for _ in ()).throw(OSError("x"))
 check(cr.other_accounts("capital"), "Q32 the accounts cannot be read: refused (no pass on not knowing)")
-# Wei 12-21: 永豐 not open yet — a new route is refused before any read or write; one already on still works and can go back
+# Wei 12-22: all three open — 永豐's check / verify get as far as 群益's (here: the read, stubbed to fail); a broker
+# taken out of OPEN is still refused before any read or write, and back stays open
 _acc.env_accounts = lambda raw: {"capital": "k1", "president": "k2", "sinopac": "k3"}
+_ids = ("capital", "president", "sinopac", "capital__a2", "sinopac__a2")
+_all = {(op, v): cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in _ids}
+check(cr.OPEN == cr.VENUES == ("capital", "president", "sinopac") and set(_all.values()) == {"READ_FAILED"},
+      f"Q32b all three open: check / verify reach the read for 永豐 the same as 群益, 統一 (no NOT_OPEN) ({_all})")
+_open0, cr.OPEN = cr.OPEN, ("capital", "president")
 _no = [cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in ("sinopac", "sinopac__a2")]
 _yes = [cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in ("capital", "president", "capital__a2")]
-check(cr.OPEN == ("capital", "president") and _no == ["NOT_OPEN"] * 4 and "NOT_OPEN" not in _yes
-      and cr._setup_cli(["back", "sinopac"]).get("code") != "NOT_OPEN",
-      f"Q32b 永豐 not open: check / verify NOT_OPEN before reading (群益, 統一 go on; back stays open) ({_no} {_yes})")
+_back = cr._setup_cli(["back", "sinopac"]).get("code")
+cr.OPEN = _open0
+check(_no == ["NOT_OPEN"] * 4 and set(_yes) == {"READ_FAILED"} and _back != "NOT_OPEN",
+      f"Q32b' a broker taken out of OPEN: check / verify NOT_OPEN before reading (the rest go on; back stays open) ({_no} {_yes} {_back})")
 route("sinopac")
 check(cr.VENUES == ("capital", "president", "sinopac") and cr.routed("sinopac") and cr.book_on("sinopac"),
       "Q32c a 永豐 route already on (ctpro-test) is still routed and booked: orders stay off the broker, no double send")

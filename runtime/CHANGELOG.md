@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **CTPro 新路徑三家全開(Wei 12-22 開永豐;取代 1.1.201「只給群益、統一」那條)**:`ctpro_local.OPEN` 加回永豐(= lib `ctpro_route.OPEN`、外殼 `CTPRO_BROKERS`),`folder` 對永豐不再回 `NOT_OPEN`。`NOT_OPEN` 代碼與閘留著,之後要拿掉一家只改三處 `OPEN`／`CTPRO_BROKERS`。測試 `tests/check_ctpro_local.py` 2、`tests/check_ctpro_book.py` Q32b。
 - **CTPro 改回直接送單:帳上有口數就要勾(配合 lib `ctpro_route`)**:改回直接送單,只要帳上還有口數就回 `CONFIRM_OFF`(原本只有還沒平掉的出場;`exits` 仍只列那些,只是抱著時是空的)。runtime 只改註解。測試 `tests/check_ctpro_local.py` 4。
 - **CTPro 設定:CTPro 裡沒有要交的商品就不開(spec ctpro-guide-review-2026-12-22 §6;配合 lib `ctpro_route`)**:`ctpro_local {op: start}` 多一個結果代碼 `PRODUCT`(`LIB_CODES`),帶 `prods`(只收 TXF／MXF／TMF),路徑不開;外殼停在第 3 步講是哪個商品。舊 lib 不回這個代碼。要跟外殼、lib 同一版出:舊 runtime 收到會當 `FAILED`。測試 `tests/check_ctpro_local.py` 4、6。
 - **CTPro 改回直接送單:還沒平掉的出場要用戶勾過才改(稽核 ctpro-shared-reads-2026-12-22 P2-2;配合 lib `ctpro_route`)**:`ctpro_local {op: back}` 遇到 CTPro 還沒平掉的出場回新代碼 `CONFIRM_OFF`(`LIB_CODES`),結果帶 `exits`(商品),路徑不動;外殼帶 `ctpro_off: true`(只收 `true`、只有 back 收)再送一次才改回。改回那一次在路徑檔記 `off_at: {券商: 時間}`,lib 的直接平倉等這之後才開始的讀數。舊 lib 不看第三個字、舊路徑檔沒有 `off_at`,都照舊。測試 `tests/check_ctpro_local.py` 5、6。
