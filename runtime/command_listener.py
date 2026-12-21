@@ -5840,10 +5840,14 @@ def _cmd_amounts(args):
             n: (old.get(n) or default_venue) for n in clean
         }
     # (strategy, venue, dollars there): what every market rule below judges — one route per strategy on
-    # a machine with one account; on several, the original route and each added account's cell
+    # a machine with one account; on several, the original route and each added account's cell. On
+    # several, a 0 route of a strategy with money on another one is not judged (the original route stays
+    # in `exchanges` for the reconciler); one with money nowhere keeps them all, a parked member is refused
     routes = [(k, cfg["exchanges"].get(k), clean[k]) for k in clean] + [
         (k, venue_traits.venue_of(a), v) for k in clean for a, v in sorted((allocations or {}).get(k, {}).items())
         if _SCOPED_ARG_RE.fullmatch(a)]
+    if allocations is not None:
+        routes = [r for r in routes if r[2] > 0 or totals[r[0]] <= 0]
     # 統一 / 群益 / 永豐 trade TW index futures only (TXF / MXF / TMF): a member routed there whose
     # SYMBOL is anything else (BTCUSDT…), or a portfolio (Type C, no symbol to judge), is
     # refused at save time, by name, instead of blowing up in the reconciler's first round.
