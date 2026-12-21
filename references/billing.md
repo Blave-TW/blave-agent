@@ -160,7 +160,9 @@ desktop the same meters exist, but which ones apply depends on two things the us
   it only pays for AI use beyond the period's credit and is separate from the plan: switching it
   off does not stop plan renewals. It is on once a card is added. When the user is there, the app
   says so in the conversation after a top-up happened; top-ups while they are away (Telegram,
-  schedules, the phone app) get no separate notice. If they ask how to change it, point to the usage page.
+  schedules, the phone app) get no separate notice. To turn it on or off: on the website,
+  Account › Plan and Billing (帳戶 › 方案與付款); in the desktop app, Settings › Account & plan
+  (設定 › 帳號與方案) › Manage Auto Top-Up (管理自動儲值) opens that page.
 - What draws from it: AI beyond the credit (`usage_llm`), plan periods when the balance covers a
   whole period, marketplace purchases, and under hourly billing the server (`usage_vm`) and data
   (`usage_blave`).
