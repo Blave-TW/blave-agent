@@ -439,7 +439,12 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   const oneIdle = idle(hm(["binance__a3"])), onlyIdle = idle(mk("sinopac", { halted: true, source: "web" }));
   ok("設計稽核 r4 S1:holds_all 一個＋剛新增一個 → 點名那一個(不是「2 個帳戶」);只有剛新增的 → 照舊平倉停損照常、trExitsRun true",
     trHeadSimple(oneIdle, null).text === 'macct.head.pausedSome{"name":"幣安"}' && trHeadSimple(onlyIdle, null).text === "tr.head.pausedKeep" && trExitsRun(onlyIdle) === true && trAcctStopsAll(onlyIdle) === false,
-    [trHeadSimple(oneIdle, null), trHeadSimple(onlyIdle, null)]); }
+    [trHeadSimple(oneIdle, null), trHeadSimple(onlyIdle, null)]);
+  // 第四輪稽核 P3:每個連著的帳戶都 holds_all → 不寫「3 個帳戶連平倉停損也停」,寫全停那句、帶停損提示;有一個剛新增(連著但沒算進)就照寫數
+  const every = hm(["sinopac", "binance__a3", "bingx__a4"]), everyButIdle = idle(hm(["sinopac", "binance__a3"]));
+  ok("第四輪稽核 P3:每個連著的帳戶都連平倉停損也停 → tr.head.pausedAll(帶停損提示);兩個 holds_all＋一個剛新增 → 照寫 2 個帳戶",
+    trHeadSimple(every, null).text === "tr.head.pausedAll" && trHeadSimple(every, null).tip === "tr.head.stopTip" && trHeadSimple(everyButIdle, null).text === 'macct.head.pausedSomeN{"n":2}',
+    [trHeadSimple(every, null), trHeadSimple(everyButIdle, null)]); }
 // 純邏輯區的函式與常數交給 new Function 切出來的那幾支用(那些在模組作用域,new Function 看不到)
 const PURE = (() => { const blk = src.slice(a, b), o = {}; for (const m of blk.matchAll(/^(?:async )?function (\w+)\(|^const (\w+) =/gm)) { const n = m[1] || m[2]; try { o[n] = eval(n); } catch (_) { } } return o; })();
 const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.indexOf(n) < 0 && ["PAPER", "SINOPAC_LOCAL_ON", "CX_VENUES", "TR_VENUE_CCY_OTHER", "trVenueCcy", "trPaperTwOk", "trIsTwdStrat", "trSrcMarket"].indexOf(n) < 0).join(", ") + " } = G;\n";

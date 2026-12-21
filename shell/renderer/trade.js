@@ -569,10 +569,12 @@ function trRecAlive(r) {
 function trExitsRun(r) {
   return trRecAlive(r) && !trHaltFreeze(r) && !trHaltStopsAll(r && r.halt) && !trAcctStopsAll(r);
 }
-/* 整機暫停、只有部分帳戶 holds_all 時取代「平倉停損照常」的那句(設計稽核 r3 R1):點名一個、兩個以上寫數。不是這種情況回 null */
+/* 整機暫停、有帳戶 holds_all 時取代「平倉停損照常」的那句(設計稽核 r3 R1):點名一個、兩個以上寫數,全部都是就寫全停那句。不是這種情況回 null */
 function trPausedSomeText(r) {
   if (!trAcctStopsAll(r) || !trRecAlive(r) || trHaltFreeze(r) || trHaltStopsAll(r.halt)) return null;
-  const held = trAcctList(r, typeof trVenueLabel === "function" ? (v) => trVenueLabel(v, true) : undefined).filter(trAcctHoldsAll);
+  const list = trAcctList(r, typeof trVenueLabel === "function" ? (v) => trVenueLabel(v, true) : undefined), held = list.filter(trAcctHoldsAll);
+  // 每個連著的帳戶都連平倉停損也停:不點名、不寫數,整句就是「已暫停，停損也不執行」(第四輪稽核 P3;網頁同判斷)
+  if (held.length === list.filter((a) => a.bound !== false).length) return t("tr.head.pausedAll");
   return held.length === 1 ? t("macct.head.pausedSome", { name: held[0].name }) : t("macct.head.pausedSomeN", { n: held.length });
 }
 function trHeadSimple(r, done, scope) {
@@ -589,7 +591,7 @@ function trHeadSimple(r, done, scope) {
   if (scope && !r.__acct && scope.halt && scope.halt.halted === true && trHaltStopsAll(scope.halt)) return { text: t("tr.head.pausedAll"), tip };
   // some = 部分帳戶 holds_all:原本寫「平倉停損照常」的地方改點名那幾個帳戶;all 照整機那一份(其他帳戶照常)
   const some = trPausedSomeText(r), all = some ? false : !trExitsRun(r);   // 停損也不執行:凍結、全停的暫停、或下單程式沒在跑
-  const keep = () => ({ text: some || t("tr.head.pausedKeep"), tip: null });
+  const keep = () => (some === t("tr.head.pausedAll") ? { text: some, tip } : { text: some || t("tr.head.pausedKeep"), tip: null });   // 全部帳戶都全停:同全停那句,帶停損提示
   /* 要先設定金額(Wei 12-15 簡化稽核 #1):選了策略金額全是 0,或缺路由又不是「解除連接後金額還在」(換帳戶、模擬被擠掉、其他)——
      三種原因出路都是同一顆〔到策略組合設定〕,併成一句。多帳戶主機不在這裡判 */
   const needAmt = !trMulti(r) && trHasAccount(r) && (sz || (trUnrouted(r).length > 0 && !trReroute(r)));

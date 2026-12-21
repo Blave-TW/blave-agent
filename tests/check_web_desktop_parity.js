@@ -1736,7 +1736,12 @@ for (const lang of ["zh", "en"]) {
     [["macct.head.pausedSome", "workspace_acct_head_paused_some"], ["macct.head.pausedSomeN", "workspace_acct_head_paused_some_n"]].forEach(([d, w]) => {
       const want = W.workspace_pf_halted && W[w] ? W.workspace_pf_halted + " · " + W[w] : null;
       if (!D[d] || D[d] !== want) bad.push(l + " " + d + "=" + JSON.stringify(D[d]) + " vs " + JSON.stringify(want)); }); });
-  ok("整機暫停、部分帳戶連平倉停損也停:電腦版 pausedSome／N = 網頁 workspace_pf_halted · workspace_acct_head_paused_some／_n(zh／en)", !bad.length, bad.join(" | ")); }
+  ok("整機暫停、部分帳戶連平倉停損也停:電腦版 pausedSome／N = 網頁 workspace_pf_halted · workspace_acct_head_paused_some／_n(zh／en)", !bad.length, bad.join(" | "));
+  // 第四輪稽核 P3:每個連著的帳戶都連平倉停損也停 → 兩邊都寫全停那句(電腦版 tr.head.pausedAll、網頁 pfStopBit),不寫帳戶數。網頁照這個形狀寫在 pfPausedBits 全部帳戶那段之前
+  const dAll = /if \(held\.length === list\.filter\(\(a\) => a\.bound !== false\)\.length\) return t\("tr\.head\.pausedAll"\);/.test(desk);
+  const wPb = (() => { const i = web.indexOf("function pfPausedBits("); return i < 0 ? "" : web.slice(i, web.indexOf("\n        }\n", i)); })();
+  const wAll = /if \(!lens && some\.length && some\.length === [^\n]*\) return \[pfStopBit\(\)\];/.test(wPb) && wPb.search(/if \(!lens && some\.length && some\.length ===/) < wPb.search(/if \(!lens && some\.length\) \{/);
+  ok("每個連著的帳戶都連平倉停損也停:兩邊都寫全停那句、不寫帳戶數(電腦版 trPausedSomeText ↔ 網頁 pfPausedBits)", dAll && wAll, "電腦版 " + dAll + " / 網頁 " + wAll); }
 
 /* 多帳戶暫停框的字(canon confirm-modal › 暫停框(多帳戶主機)):帳戶範圍拆兩段＋整機「所有帳戶的部位」那句,zh 逐字同網頁。
    en:macct.stopNamed、macct.stopAllSelf2 照電腦版 tr.stopChoice／tr.stopChoiceSelf 的句型(電腦版整機那組的 en 本來就跟網頁不同),登記成 en 偏離 */
