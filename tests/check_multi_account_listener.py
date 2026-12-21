@@ -69,6 +69,11 @@ socket.socket.connect = _no_network
 
 import command_listener as cl  # noqa: E402
 import hyperliquid_connect as hc  # noqa: E402
+# every child here is a real process: its HTTPS goes to a closed local port (the account libs are fakes; nothing
+# may reach an exchange or Hyperliquid)
+_real_sub_env = cl._strategy_subprocess_env
+cl._strategy_subprocess_env = lambda *a, **k: {**_real_sub_env(*a, **k), "https_proxy": "http://127.0.0.1:9",
+                                               "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
 import account_reader  # noqa: E402
 import portfolio_reporter as pr  # noqa: E402
 

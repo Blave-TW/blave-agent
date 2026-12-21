@@ -7,7 +7,8 @@ hyperliquid_keygen {account, pending_id, purpose, issued_at} — queued only by 
 WEB_ALLOWED / CLOUD_COMMANDS), cloud only (the desktop's app uses hyperliquid_local):
   - refused before a key exists, so nothing is in the store and nothing is on chain: EXPIRED (issued_at more than
     ISSUED_MAX_AGE_MS from this clock, or not newer than this account's pending one), SINGLE_ONLY / ACCOUNT_LIMIT /
-    the add's other refusals, NO_ACCOUNT, UPDATE_WORKSPACE (the workspace lib cannot sign from the store), UNKNOWN;
+    the add's other refusals, NO_ACCOUNT, MODE_UNSUPPORTED (Hyperliquid locked here: verified_modes empty),
+    UPDATE_WORKSPACE (the workspace lib cannot sign from the store), UNKNOWN;
     DEPLOY_LOCKED is team_host's.
   - bind: a `python -I` child of the workspace interpreter draws the key, writes it into the store's pending area
     itself under .env.lock and prints only the address; the ack is {"phase": "pending", …}.
@@ -26,7 +27,7 @@ Files (both in <base>/credentials, every write under <workspace>/.env.lock, repl
   hyperliquid_vault.json (lib/hl_sign.VAULT, 0600 / SYSTEM + Administrators): {"v": 1, "keys": {agent: {"secret",
     "main"}}, "pending": {agent: {"secret", "name", "valid_until", "account", "created_at"}}}; lib/hl_sign signs with
     "keys" only.
-  hyperliquid_public.json (no secret): {"v": 1, "short", "retired": [agent, …], "keys": {agent: {"account", "main",
+  hyperliquid_public.json (no secret): {"v": 1, "short", "network" (where the keys were made: lib/hl_sign.check_network), "retired": [agent, …], "keys": {agent: {"account", "main",
     "name", "valid_until"}}, "pending": {agent: {"account", "name", "valid_until", "created_at", "issued_at",
     "pending_id", "cmd_id", "renew_main"?, "wallet"?}}} — what this module and portfolio_reporter (hl_addresses) read.
 """
@@ -237,6 +238,7 @@ _KEYGEN_PY = (
     "    else:\n"
     "        pub['retired'] = [a for a in pub.get('retired') or [] if a != agent] + [agent]\n"
     "    pub['short'] = req['short']\n"
+    "    pub['network'] = req['network']\n"
     "    _write(req['public'], pub, False)\n"
     "finally:\n"
     "    if os.name == 'nt':\n"
@@ -330,6 +332,9 @@ def keygen(args, cmd_id):
     now_ms = int(_now() * 1000)
     if abs(now_ms - issued) > ISSUED_MAX_AGE_MS:
         raise ValueError("EXPIRED: this connect is older than 90 seconds (or the clocks disagree) — press connect again")
+    if not cl.venue_traits.verified_modes(HL):
+        # locked (mainnet before H): a key approved now could never bind — none is made (Wei 2026-12-21)
+        raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this machine yet — nothing was made")
     if not lib_ready():
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the credential store yet — update blave "
                          "agent first")
@@ -361,7 +366,8 @@ def keygen(args, cmd_id):
     try:
         agent = cl._account_child(_KEYGEN_PY + f"print({cl._ACCOUNT_ID_MARK!r} + json.dumps(agent))\n",
                                   {"vault": p["vault"], "public": p["public"], "lock": p["lock"], "meta": meta,
-                                   "keep": purpose == "bind", "short": short, "local": False})
+                                   "keep": purpose == "bind", "short": short, "local": False,
+                                   "network": network()})
     except Exception as e:
         raise ValueError(f"UNKNOWN: the API wallet could not be made ({type(e).__name__}) — nothing was stored") from None
     if not (isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):

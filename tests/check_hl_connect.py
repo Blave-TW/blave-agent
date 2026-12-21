@@ -168,6 +168,17 @@ for label, args in (("an extra field", {"account": "new", "pending_id": pid(1), 
     except ValueError as e:
         r = e
     check(isinstance(r, ValueError) and snap() == before, f"K {label} → refused, nothing stored", r)
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
+r = keygen()
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+check(isinstance(r, ValueError) and str(r).startswith("MODE_UNSUPPORTED:") and snap() == before,
+      "K Hyperliquid locked (verified_modes empty, mainnet before H) → MODE_UNSUPPORTED, no key made", r)
+os.environ["BLAVE_HL_TESTNET"] = "1"
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
+check(cl.venue_traits.verified_modes("hyperliquid") == ("standard", "unified"),
+      "K …a testnet machine is open with the row still empty (Wei 2026-12-21)")
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+os.environ.pop("BLAVE_HL_TESTNET")
 real_ready = hc.lib_ready
 hc.lib_ready = lambda workspace=None: False
 r = keygen()
@@ -197,6 +208,7 @@ check(set(vault["pending"][A1]) == {"secret", "name", "valid_until", "account", 
 check(pub["pending"][A1]["cmd_id"] == "cmd1" and pub["pending"][A1]["pending_id"] == pid(1)
       and secret[2:] not in raw(PUBLIC).decode() and secret[2:] not in json.dumps(r),
       "K public file: the pending row with the keygen's command id; the key is in neither it nor the ack")
+check(pub.get("network") == "mainnet", "K public file records the network the key was made on (hl_sign.check_network)", pub.get("network"))
 check(stat.S_IMODE(os.stat(VAULT).st_mode) == 0o600, "K the vault file is 0600", oct(os.stat(VAULT).st_mode))
 r2 = keygen(n=2, issued=pub["pending"][A1]["issued_at"])
 check(isinstance(r2, ValueError) and str(r2).startswith("EXPIRED:") and A1 in load(PUBLIC)["pending"],
