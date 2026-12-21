@@ -15819,6 +15819,52 @@ msgstr "Add Account"
 msgid "macct.start"
 msgstr "Start This Account"
 
+# 多帳戶 F 第八刀＋設計稽核 r2(12-21)定稿:帳戶視圖、策略頁保底、雲端視角(A 案:照網頁 workspace_acct_*,這台主機→雲端主機)
+msgid "macct.died"
+msgstr "Trading stopped, and not because you paused it · last ran {t}. Press Start This Account to resume."
+
+msgid "macct.diedNoT"
+msgstr "Trading stopped, and not because you paused it. Press Start This Account to resume."
+
+msgid "macct.allocPending"
+msgstr "“{name}” is still applying its amounts. Save once that’s done."
+
+msgid "macct.spMulti"
+msgstr "With multiple accounts, pick one in Portfolio before saving."
+
+msgid "macct.haltReasonAll"
+msgstr "Nothing is being sent, including exits and stops. Once it’s fixed, press Start This Account; if you’re not sure why, ask the agent in chat."
+
+msgid "macct.rej.unavailableC"
+msgstr "The cloud machine can’t add accounts right now."
+
+msgid "macct.rej.limitC"
+msgstr "The cloud machine holds at most {n} accounts."
+
+msgid "macct.rej.goneC"
+msgstr "This account is no longer on the cloud machine."
+
+msgid "macct.rej.notMultiC"
+msgstr "The cloud machine has only one account now."
+
+msgid "macct.rej.haltedC"
+msgstr "The whole cloud machine is paused. Press “{btn}” first."
+
+msgid "macct.rej.restartC"
+msgstr "The cloud machine restarted and hasn’t resumed. Press “{btn}” first."
+
+msgid "macct.rej.oneC"
+msgstr "The cloud machine already has a {venue} account, and it can hold only one."
+
+msgid "macct.rej.osC"
+msgstr "{venue} can’t run on the cloud machine’s operating system."
+
+msgid "macct.rej.updateCloud"
+msgstr "The cloud machine’s software is out of date. Update it and try again."
+
+msgid "macct.dupNameC"
+msgstr "Another account here has this name."
+
 # 多帳戶 F 第二刀:帳戶列的〔暫停這個帳戶〕與確認框主鈕;草稿待設計師定稿
 msgid "macct.pause"
 msgstr "Pause This Account"
@@ -15998,7 +16044,7 @@ msgstr "{title} ({name})"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框沒有部位(= workspace_acct_ub_x0,主機改這台電腦)
 msgid "macct.ubX0"
-msgstr "“{name}”’s key is removed from this computer. Other accounts keep trading."
+msgstr "“{name}”’s key will be removed. Other accounts keep trading."
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):改名同名(= workspace_acct_dup_name)
 msgid "macct.dupName"

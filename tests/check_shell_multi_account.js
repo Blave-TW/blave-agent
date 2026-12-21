@@ -163,7 +163,7 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
   const document = { createElement: node, createDocumentFragment: () => node("#frag") };
   const ctx = { document, t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
     trAcctList, trAcctStateHere, trAcctAlert, TR_ACCT_STATE_KEY_HERE, trMulti, trCtpMulti, trAcctLegacy, TR_ACCT_MAX, CX_LOCAL_REAL: ["binance", "okx"], cxVenueOpen: () => true, CAPITAL: "capital",
-    TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {}, CX_VENUES: { binance: {}, okx: {} }, cxCloudBehind: () => false };
+    TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {}, CX_VENUES: { binance: {}, okx: {} }, cxCloudBehind: () => false, trAcctCloudFull: () => false };
   const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
   const R = mkR(ctx);
   const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
@@ -307,7 +307,8 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
 { const mkB = () => { const b = { dataset: {}, attrs: {}, classList: { on: new Set(), toggle(c, v) { v ? this.on.add(c) : this.on.delete(c); } }, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; }, removeAttribute(k) { delete this.attrs[k]; } }; return b; };
   const T = { env: "local", scope: "okx__a2", pending: null }, REP = { v: null }, calls = [];
   const env = { TR: T, trReport: () => REP.v, trMulti, trAcctList, trAcctStateHere, trVenueLabel: (v) => v, t: globalThis.t, trPaintGoStop() {}, trPaintCtpClose() {}, trPaintNoAmt() {}, trPaintGoCfg() {},
-    trAcctStart: (b, a) => calls.push(["start", a.id]), trAcctPause: (b, a) => calls.push(["pause", a.id]), trAcctConfirm: (b, a) => calls.push(["confirm", a.id]), trStartPending: () => false, trHaltInFlight: () => false, envHeadState: () => "running", trAcctAsk: () => false, trAllAcctsPaused, trRestartKind: () => null, envCloudKind: (st) => (st && st.kind) || null };
+    trAcctStart: (b, a) => calls.push(["start", a.id]), trAcctPause: (b, a) => calls.push(["pause", a.id]), trAcctConfirm: (b, a) => calls.push(["confirm", a.id]), trStartPending: () => false, trHaltInFlight: () => false, envHeadState: () => "running", trAcctAsk: () => false, trAllAcctsPaused, trRestartKind: () => null, envCloudKind: (st) => (st && st.kind) || null,
+    trLensRun: (a, fn) => fn(), trNoAmounts: () => !!REP.noAmt, trZGo: (go, b) => calls.push(["zgo", go]) };
   const F = new Function(...Object.keys(env), ["trScopeAcct", "trScopeLayer", "trPaintScopeBtn"].map((n) => cutF(src, n)).join("\n") + "; const trGoClick0 = " + cutF(src, "trGoClick").replace(/^function trGoClick/, "function") + "; return { trScopeAcct, trPaintScopeBtn, trGoClick: trGoClick0 };")(...Object.values(env));
   const rep = (h2, run2, extra) => ({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, Object.assign({ id: "okx__a2", bound: true, halt: h2 }, extra || {})], daemon: { reconcilers: { binance: { running: true }, okx__a2: { running: run2 } } } });
   const paint = (r, state) => { REP.v = r; const b = mkB(); const on = F.trPaintScopeBtn(b, state || "running"); return { on, b }; };
@@ -323,6 +324,10 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   REP.v = rep({ halted: true, source: "web" }, true); const b1 = mkB(); F.trPaintScopeBtn(b1, "running"); F.trGoClick(b1);
   REP.v = rep({}, true); const b2 = mkB(); F.trPaintScopeBtn(b2, "running"); F.trGoClick(b2);
   ok("…按下開帳戶範圍的框:啟動 → trAcctStart、暫停 → trAcctPause(帶清單上的帳戶)", J(calls) === J([["start", "okx__a2"], ["pause", "okx__a2"]]), calls);
+  REP.noAmt = true; REP.v = rep({ halted: true, source: "web" }, true); const bz = mkB(); F.trPaintScopeBtn(bz, "running"); F.trGoClick(bz);
+  REP.v = rep({}, true); const bp = mkB(); F.trPaintScopeBtn(bp, "running"); REP.noAmt = false;
+  ok("…這個帳戶那一欄沒有能下的金額:啟動側主鈕換〔到策略組合設定〕,按了去設金額(設計稽核 r2 N2,不開沒出口的啟動框);暫停側照舊",
+    bz.dataset.act === "cfg" && bz.textContent === "tr.goCfgSet" && J(calls[2]) === J(["zgo", "amt"]) && bp.dataset.act === "pause", [bz.dataset, calls]);
   T.scope = "okx__a9"; REP.v = rep({}, true); const gone = F.trScopeAcct(REP.v), s0 = T.scope, b3 = mkB(), on3 = F.trPaintScopeBtn(b3, "running");
   T.scope = "okx__a2"; T.env = "cloud"; T.st = { kind: "running" }; const cl = F.trScopeAcct(rep({}, true)), clOn = paint(rep({ halted: true, source: "web" }, true));
   T.st = { kind: "stopped" }; const clOff = paint(rep({ halted: true, source: "web" }, true)); T.env = "local"; T.st = null;
@@ -366,6 +371,33 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
       return l2.halt.halted === true && trAcctState(l2, r2.trade_accounts[0]) === "run"; })());   // 看的帳戶自己暫停著:換上去的 halt 不能把別的帳戶也算成整機暫停
   ok("…清單列的出口照帳戶自己的狀態挑(整機暫停時讀帳失敗照給〔重新測試〕、券商登入停了照給〔重新登入〕)",
     /const so = trAcctStateHere\(r, a, true\);\n\s*if \(legacyRow && so === "fail" && !tw\)/.test(cutF(src, "trAcctRows")) && /else if \(tw && \(so === "setup" \|\| so === "fail"\)\)/.test(cutF(src, "trAcctRows"))); }
+// ── 設計稽核 r2(12-21)N1、N3、N5、N8、M13、N6、N9、S7 ──
+{ const pf = fs.readFileSync(path.join(R, "portfolio.js"), "utf8"), cutP = (n) => cutF(pf, n), css = fs.readFileSync(path.join(R, "trade.css"), "utf8");
+  const TR_ACCT_REFUSE_KEY_C = (0, eval)("(" + /const TR_ACCT_REFUSE_KEY_C = (\{[\s\S]*?\});/.exec(src)[1] + ")");
+  ok("N1 策略頁在多帳戶機器上不開金額框:spAmt 帶去策略組合(spToPo)、spRoute 直接開策略組合(= 網頁 spAmtBox／spRouteSave);存檔保底:多帳戶又不知道帳戶就不送舊形狀(macct.spMulti;自動儲存靜默跳過)",
+    /if \(trMulti\(trReport\(\)\)\) return spToPo\(S, v\.name, null\);/.test(cutP("spAmt")) && cutP("spAmt").indexOf("if (trMulti(trReport()))") < cutP("spAmt").indexOf("trCfOpen(")
+    && /if \(trMulti\(trReport\(\)\)\) return poOpen\("cfg"\);/.test(cutP("spRoute")) && cutP("spRoute").indexOf("return poOpen(\"cfg\")") < cutP("spRoute").indexOf("trCfOpen(")
+    && /if \(!poA && trWith\(S, \(\) => trMulti\(trReport\(\)\)\)\) \{ S\.save = opt\.auto \? null : "failed"; S\.saveErr = opt\.auto \? null : t\("macct\.spMulti"\);/.test(cutF(src, "trCfOpen")));
+  const r = { halt: { halted: true }, trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: { halted: true, holds_all: true } }] };
+  ok("S7 整機暫停時有帳戶自己的 HALT 連平倉停損都停:整機那句不講「平倉停損照常」(trAcctStopsAll);帳戶自己的 holds_all 是 false、整機沒暫停、帳戶視圖都不算",
+    trAcctStopsAll(r) === true && trAcctStopsAll(Object.assign({}, r, { trade_accounts: [r.trade_accounts[0], { id: "okx__a2", bound: true, halt: { halted: true, holds_all: false } }] })) === false
+    && trAcctStopsAll(Object.assign({}, r, { halt: {} })) === false && trAcctStopsAll(Object.assign({}, r, { __acct: "okx__a2" })) === false
+    && /if \(H && !trAcctStopsAll\(r\) && rk !== "machine" && \/\^exchange unbound\//.test(src) && /if \(H && !trAcctStopsAll\(r\) && rk !== "machine" && \/\^venue rebind\//.test(src));
+  ok("N3 帳戶視圖的全停句叫人按〔啟動這個帳戶〕(macct.haltReasonAll);N5 剛新增的帳戶在帳戶視圖寫尚未啟動(tr.s.off／tr.notStarted,沒金額接 tr.head.needAmt)",
+    /t\(z \? "tr\.haltReasonAllZ" : r && r\.__acct \? "macct\.haltReasonAll" : "tr\.haltReasonAll"\)/.test(src)
+    && /else if \(state === "halted" && r\.__acct && !r\.__mhalt && r\.halt && r\.halt\.source === "account_added"\) p = P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\), trNoAmounts\(r\) \? t\("tr\.head\.needAmt"\) : ""\);/.test(cutF(src, "trStateParts")));
+  ok("N8 雲端視角的拒收句講雲端主機(TR_ACCT_REFUSE_KEY_C,= 網頁 workspace_acct_*);UPDATE_WORKSPACE 在雲端叫人更新雲端主機;同名用 dupNameC;每個 C 鍵兩語都有",
+    TR_ACCT_REFUSE_KEY_C.UPDATE_WORKSPACE === "macct.rej.updateCloud" && TR_ACCT_REFUSE_KEY_C.ACCOUNT_LIMIT === "macct.rej.limitC" && !("SAME_ACCOUNT" in TR_ACCT_REFUSE_KEY_C)
+    && /const key = TR\.env === "cloud" && Object\.prototype\.hasOwnProperty\.call\(TR_ACCT_REFUSE_KEY_C, rf\.code\) \? TR_ACCT_REFUSE_KEY_C\[rf\.code\] : TR_ACCT_REFUSE_KEY\[rf\.code\];/.test(cutF(src, "trAcctRefuseText"))
+    && /t\(TR\.env === "cloud" \? "macct\.dupNameC" : "macct\.dupName"\)/.test(cutF(src, "trAcctRename"))
+    && (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"), S0 = (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); const ks = Object.values(TR_ACCT_REFUSE_KEY_C).concat(["macct.dupNameC", "macct.spMulti", "macct.haltReasonAll", "macct.diedNoT", "macct.died", "macct.allocPending"]);
+      return ks.every((k) => S0.zh && S0.en && S0.zh[k] && S0.en[k]) && /雲端主機/.test(S0.zh["macct.rej.limitC"]) && !/這台電腦/.test(S0.zh["macct.ubX0"]); })());
+  const CF = new Function("trMulti", "trAcctList", "TR_ACCT_MAX", cutF(src, "trAcctCloudFull") + "; return trAcctCloudFull;")(trMulti, trAcctList, 5), five = { trade_accounts: ["binance", "okx__a2", "okx__a3", "bybit__a4", "gateio__a5"].map((id) => ({ id })) };
+  ok("M13 雲端到上限也講(trAcctCloudFull + macct.rej.limitC)", CF(five, { multi_account: { can_add: true, max: 5 } }) === true && CF(five, { multi_account: { can_add: false, max: 5 } }) === false
+    && CF({ trade_accounts: [{ id: "binance" }, { id: "okx__a2" }] }, { multi_account: { can_add: true, max: 5 } }) === false && /else if \(!local && trAcctCloudFull\(r, TR\.st && TR\.st\.cloud\)\) frag\.appendChild\(trEl\("p", "pf-note macct-note", t\("macct\.rej\.limitC"/.test(cutF(src, "trAcctRows")));
+  ok("N6 名稱格失焦時省略號、全名在 title、第一欄 120–200、窄欄最寬 240;N9 沒內容的 .macct-sub 不佔高度",
+    /text-overflow: ellipsis;/.test(css.slice(css.indexOf(".macct-nm {"), css.indexOf("}", css.indexOf(".macct-nm {")))) && /inp\.title = a\.name;/.test(cutF(src, "trAcctRows"))
+    && /grid-template-columns: minmax\(120px, 200px\) minmax\(0, 1fr\)/.test(css) && /\.macct-nm \{ width: 100%; max-width: 240px; \}/.test(css) && /\.macct-sub:empty \{ display: none; \}/.test(css)); }
 // ── F 第八刀:雲端新增的 ack 帶回帳戶 id(裁 7B 自動開框要它)──
 { const CCM = require(path.join(__dirname, "..", "shell", "cloudcmd.js"));
   const ackRes = { status: 200, body: { status: "done", cmd: "credentials", ok: true, result: { credentials: 3, binance: null, account: "okx__a2" }, ts: 1 } };

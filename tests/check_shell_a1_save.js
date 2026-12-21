@@ -205,6 +205,11 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     const f2 = open(); await f2.box.onOk(); await tick();
     ok("…A 那一欄還在等回報時存 B:擋下(macct.allocPending 帶 A 的名字),一筆都不送",
       sends.filter((x) => x.cmd === "amounts").length === 0 && S.save === "failed" && /^macct\.allocPending /.test(S.saveErr || ""), J({ sends, save: S.save, err: S.saveErr })); }
+  // 設計稽核 r2 N1 保底:多帳戶機器上不在策略組合頁(策略頁那條漏進來)就不送舊形狀 amounts(會蓋掉原本那個帳戶／被拒成「Blave 太舊」)
+  for (const env of ["local", "cloud"]) { const S = bag({ env, edits: { btc: 700 }, rep: { trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }],
+      config: { amounts: { btc: 500, tw: 100000 }, allocations: { btc: { binance: 500, okx__a2: 200 }, tw: { binance: 100000 } } } } }); S.view = "tr"; S.sending = {};
+    const f = open(); if (f.box) await f.box.onOk(); await tick();
+    ok("N1 保底(" + env + "):多帳戶、不在策略組合頁 → 一筆 amounts 都不送,儲存列講 macct.spMulti", sends.filter((x) => x.cmd === "amounts").length === 0 && S.save === "failed" && S.saveErr === "macct.spMulti", J({ sends, save: S.save, err: S.saveErr })); }
   { const S = bag({ edits: { btc: 600 }, list: [{ name: "fut", displayName: "FUT", hasBacktest: true, symbol: "TXF" }], amounts: { fut: 0 }, states: { fut: { symbol: "TXF", position: 1 } } });
     S.raw.fut = "";
     const f = open();

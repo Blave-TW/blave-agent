@@ -15923,6 +15923,52 @@ msgstr "新增帳戶"
 msgid "macct.start"
 msgstr "啟動這個帳戶"
 
+# 多帳戶 F 第八刀＋設計稽核 r2(12-21)定稿:帳戶視圖、策略頁保底、雲端視角(A 案:照網頁 workspace_acct_*,這台主機→雲端主機)
+msgid "macct.died"
+msgstr "下單停了，不是你按的，停在 {t}。按「啟動這個帳戶」重新開始。"
+
+msgid "macct.diedNoT"
+msgstr "下單停了，不是你按的。按「啟動這個帳戶」重新開始。"
+
+msgid "macct.allocPending"
+msgstr "「{name}」的金額還在套用，套用完再存。"
+
+msgid "macct.spMulti"
+msgstr "有多個帳戶時，到策略組合選好帳戶再存。"
+
+msgid "macct.haltReasonAll"
+msgstr "什麼單都不下，平倉與停損也不執行。處理好後按「啟動這個帳戶」，不確定原因就在聊天請 agent 查。"
+
+msgid "macct.rej.unavailableC"
+msgstr "雲端主機現在不能新增帳戶。"
+
+msgid "macct.rej.limitC"
+msgstr "雲端主機最多 {n} 個帳戶。"
+
+msgid "macct.rej.goneC"
+msgstr "這個帳戶已經不在雲端主機上。"
+
+msgid "macct.rej.notMultiC"
+msgstr "雲端主機現在只剩一個帳戶。"
+
+msgid "macct.rej.haltedC"
+msgstr "整台雲端主機已暫停，先按「{btn}」。"
+
+msgid "macct.rej.restartC"
+msgstr "雲端主機重開後還沒啟動，先按「{btn}」。"
+
+msgid "macct.rej.oneC"
+msgstr "雲端主機已經有{venue}，同一家只能連一個。"
+
+msgid "macct.rej.osC"
+msgstr "雲端主機的作業系統跑不了{venue}。"
+
+msgid "macct.rej.updateCloud"
+msgstr "雲端主機的程式太舊，更新雲端主機後再試。"
+
+msgid "macct.dupNameC"
+msgstr "雲端主機已有同名的帳戶。"
+
 # 多帳戶 F 第二刀:帳戶列的〔暫停這個帳戶〕與確認框主鈕;草稿待設計師定稿
 msgid "macct.pause"
 msgstr "暫停這個帳戶"
@@ -16102,7 +16148,7 @@ msgstr "{title}（{name}）"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):帳戶解除框沒有部位(= workspace_acct_ub_x0,主機改這台電腦)
 msgid "macct.ubX0"
-msgstr "「{name}」的金鑰會從這台電腦移除，其他帳戶照常下單。"
+msgstr "「{name}」的金鑰會被移除，其他帳戶照常下單。"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):改名同名(= workspace_acct_dup_name)
 msgid "macct.dupName"

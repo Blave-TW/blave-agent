@@ -305,6 +305,8 @@ async function spAmt(S, v, b) {
   const now = spView(S.env === "cloud"); if (!now || now.name !== v.name) return;
   if (now.st === "locked") return trZGo("pick", b);
   if (now.st !== "add") return;
+  // 多帳戶:不開金額框,帶去策略組合(那裡一次一個帳戶、頁首寫著帳戶名),同網頁 spAmtBox 的 pfMulti 那條;策略頁不知道要存哪個帳戶
+  if (trMulti(trReport())) return spToPo(S, v.name, null);
   const name = v.name, tw = v.market === "tw", base = trBase() || {}, x = TR.list.find((y) => y.name === name) || {}, cloud = S.env === "cloud", head0 = spHeadSig(now);
   trCfOpen({ stored: base, opener: b, from: "sp", track: tw ? "po_add_saved" : "sp_amt_saved", oosFail: spOosFail(cloud ? RPC : RP, name),
     input: { name, initial: Number(base[name]) > 0 ? trFmt(Number(base[name])) : "", kind: trRowTxfNew(name) ? "lots" : "amount", oneLeg: !tw && !x.portfolio, tw, addStart: !!now.addStart },
@@ -476,6 +478,7 @@ async function spRoute(S, b) {
   if (S.env === "local") { try { await trLoadStrategies(S); S.listLoaded = true; } catch (_) { } }
   if (S !== TR_BAGS[ENV.cur] || S !== TR || trUnsaved()) { if (typeof hoPaint === "function") hoPaint(); return; }
   S.spErr = null;
+  if (trMulti(trReport())) return poOpen("cfg");   // 多帳戶:路由在 allocations、存要選帳戶,直接開策略組合(= 網頁 spRouteSave)
   trCfOpen({ names: trNamesOf(null), stored: trBase(), opener: b, from: "sp",
     onFail: (e) => { S.spErr = e || t("tr.cmdFailed"); if (typeof hoPaint === "function") hoPaint(); }, onSaved: () => { S.spErr = null; } });
 }
