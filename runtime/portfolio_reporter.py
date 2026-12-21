@@ -76,7 +76,7 @@ API_URL = os.environ.get(
 PROXY_TOKEN = os.environ.get("BLAVE_PROXY_TOKEN", "")
 
 ORDERS_TAIL = 20  # 最近下單只給一屏的量,orders.jsonl 會一直長
-from reconciler_presence import HEARTBEAT_STALE_S, RECONCILER_SINGLETON, last_sign_of_life  # noqa: E402  one threshold for both (stdlib-only module)
+from reconciler_presence import HEARTBEAT_STALE_S, last_sign_of_life  # noqa: E402  one threshold for both (stdlib-only module)
 
 
 def _read_json(path, default=None):
@@ -2061,7 +2061,8 @@ def _account_halt(account_id, freeze):
     info = _read_json(path, {}) or {}
     info = info if isinstance(info, dict) else {}
     # the user paused it: the machine's 啟動下單 leaves it on (= command_listener._user_paused: the
-    # account_added mark of an account added before 1.1.200 is not the user's, that start lifts it)
+    # account_added mark of an account added before 1.1.200 is not the user's, that start lifts it). Remove the
+    # account_added case when no cloud report carries halt.source == "account_added" (spec §4.3 item 8)
     upath = os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")
     mark = _read_json(upath)
     user = os.path.exists(upath) and not (isinstance(mark, dict) and mark.get("source") == "account_added")
@@ -2094,45 +2095,13 @@ def _missing_accounts():
     return {a for a in ids if isinstance(a, str)} if isinstance(ids, list) else set()
 
 
-def _reconciler_up(a):
-    """This account's reconciler process is there and started less than HEARTBEAT_STALE_S ago: its singleton file
-    (manager/reconciler SINGLETON_PATH) is rewritten with its pid right after it takes the lock, before its first
-    beat. Never takes the lock itself (a reconciler starting at that moment would exit 75). Windows keeps byte 0
-    locked: a file there that cannot be read is a live one (as command_listener._hang_target_ok)."""
-    path = os.path.join(WORKSPACE, p(RECONCILER_SINGLETON, a))
-    try:
-        if time.time() - os.path.getmtime(path) >= HEARTBEAT_STALE_S:
-            return False
-        with open(path, "rb") as f:
-            raw = f.read(32)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return os.name == "nt"
-    try:
-        pid = int(raw.decode("ascii", "replace").strip())
-    except ValueError:
-        return False
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
-
-
-def _starting(a, bound, row, life, halt, lives, missing, machine_halted, stopped, up=None):
+def _starting(a, bound, row, life, halt, lives, missing, machine_halted, stopped):
     """An account whose reconciler has never beaten (heartbeat_at null), bound, not paused (nor the machine), the
-    machine not stopped, not one the watchdog skips (accounts_runtime_missing), and either its reconciler process
-    started under HEARTBEAT_STALE_S ago and runs (its first beat not yet written) or it was added less than HEARTBEAT_STALE_S ago with another
-    account's reconciler beating (the watchdog runs and starts it). `up`: _reconciler_up, asked only here."""
+    machine not stopped, not one the watchdog skips (accounts_runtime_missing), added less than HEARTBEAT_STALE_S
+    ago with another account's reconciler beating (the watchdog runs and starts it). A started reconciler writes
+    its progress mark right after the lock (last_sign_of_life counts it): heartbeat_at is set from then on."""
     if life is not None or not bound or halt.get("halted") or machine_halted or stopped is not None or a in missing:
         return False
-    if (up or _reconciler_up)(a):
-        return True
     if not any(_fresh(t) for b, t in lives.items() if b != a):
         return False
     try:
@@ -2181,9 +2150,8 @@ def trade_accounts(vens, freeze=True, cfg=None, machine_halted=False, stopped=No
             # null until its reconciler's first beat
             "heartbeat_at": life,
             "alive": _fresh(life),
-            # never beaten yet (heartbeat_at null) and coming up: its process runs before its first beat, or it was
-            # just added and the watchdog starts it in seconds. False past HEARTBEAT_STALE_S from the add with no
-            # process — then a null heartbeat_at is a beat that never came
+            # never beaten yet (heartbeat_at null) and just added: the watchdog starts it in seconds. False past
+            # HEARTBEAT_STALE_S from the add — then a null heartbeat_at is a beat that never came
             "starting": _starting(a, bound, row, life, halt, lives, missing, machine_halted, stopped),
             "account": _account_read(a, acct_json),
             "account_guard": account_guard(st),
