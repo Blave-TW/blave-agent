@@ -486,7 +486,7 @@ TXF_SRC = 'SYMBOL = "TMF"\nfrom lib.data import fetch_twfutures_ohlcv\n' \
           'def fetch_data(h):\n    return fetch_twfutures_ohlcv(SYMBOL, "1m", "2026-12-01", None, h)\n'
 T1705 = calendar.timegm((2026, 12, 22, 9, 5, 0))   # 12-22 17:05 Taipei
 for iv, label_ago in (("1m", 3 * H + 20 * 60 + 60), ("5m", 3 * H + 25 * 60), ("1h", 4 * H + 5 * 60),
-                      ("2h", 5 * H + 5 * 60), ("4h", 5 * H + 5 * 60)):
+                      ("2h", 5 * H + 5 * 60)):
     src_setup("tx", iv, TXF_SRC)
     put_computed("tx", LONG, 60, label_ago, at=T1705 + 60)
     got = portfolio._stale_target_age("tx", now=T1705 + 60)
@@ -517,6 +517,133 @@ for self_ledger in (False, True):
     mode(v, self_ledger)
     portfolio.reconcile(v.positions, v.place)
     check(v.calls == [("BTCUSDT", -100, True)], f"{tag} …says flat with 100 held: the close goes ({v.calls})")
+
+# 4h TXF on the real path (audit round 2, R1): at 17:05 the expected bar is 12:00 (12:00–16:00, with the
+# 15:00–16:00 night hour); Blave's backfilled minutes stop at 13:45, the bar's label is reached, and it
+# used to read as ready — the night traded on that signal. Now wait_for_bar._tw_data_behind makes it a
+# prime (computed_behind) and the target is held; a normal day (live minutes) still runs as ready.
+import importlib.util  # noqa: E402
+import types  # noqa: E402
+from datetime import timedelta  # noqa: E402
+import pandas as pd  # noqa: E402
+import lib.data as ld  # noqa: E402
+
+wspec = importlib.util.spec_from_file_location("wfb_stale", os.path.join(ROOT, "manager", "wait_for_bar.py"))
+wfb = importlib.util.module_from_spec(wspec)
+wspec.loader.exec_module(wfb)
+TPE8 = timedelta(hours=8)
+CLK = {"at": None}
+
+
+def U(d, h, mi=0):   # 2026-12-<d> Taipei → naive UTC
+    return datetime(2026, 12, d, h, mi) - TPE8
+
+
+class _Clk(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return CLK["at"].replace(tzinfo=tz) if tz else CLK["at"]
+
+
+wfb.datetime = _Clk
+wfb.time = types.SimpleNamespace(time=lambda: calendar.timegm(CLK["at"].timetuple()), monotonic=lambda: 0.0,
+                                 sleep=lambda s: None)
+wfb._tw_holiday = lambda day, unknown=False: False
+wfb._alert_stale = lambda *a, **k: None
+wfb._track_gap = lambda *a, **k: None
+VIS = {}
+
+
+def minutes_of(day):   # 1m END labels (naive UTC) of the night opening the day before + the day session
+    d0 = datetime(2026, 12, day)
+    prev = d0 - timedelta(days=3 if d0.weekday() == 0 else 1)
+    night = [prev + timedelta(hours=15, minutes=1) + i * timedelta(minutes=1) for i in range(14 * 60)]
+    dayb = [d0 + timedelta(hours=8, minutes=46) + i * timedelta(minutes=1) for i in range(300)]
+    return [x - TPE8 for x in night + dayb]
+
+
+def feed(outage):
+    """Every 1m bar of 12-11..12-15 plus 12-15's night; visible 5 s after its close, or — under the
+    outage — the night into 12-15 and 12-15's day only at 17:05 (FinMind) and 12-15's night never."""
+    VIS.clear()
+    for day in (11, 14, 15):
+        for lab in minutes_of(day):
+            late = outage and lab >= U(14, 15, 1)
+            VIS[lab] = U(15, 17, 5) if late else lab + timedelta(seconds=5)
+    for lab in [U(15, 15, 1) + i * timedelta(minutes=1) for i in range(14 * 60)]:
+        if not outage:
+            VIS[lab] = lab + timedelta(seconds=5)
+
+
+def fake_raw(symbol, schema, s, e, headers):
+    now = CLK["at"]
+    labs = sorted(x for x in VIS if VIS[x] <= now and pd.Timestamp(s) <= x)
+    if not labs:
+        return pd.DataFrame()
+    df = pd.DataFrame({"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+                      index=pd.DatetimeIndex(labs, tz="UTC"))
+    rule = {"60m": "60min"}[schema]
+    out = df.resample(rule).agg({"Open": "first", "High": "max", "Low": "min", "Close": "last",
+                                 "Volume": "sum"}).dropna(subset=["Open"])
+    return out[(out.index + pd.Timedelta(rule)) <= pd.Timestamp(now, tz="UTC")]
+
+
+ld._fetch_twfutures_raw_smart = fake_raw
+RUNS = []
+
+
+def fake_run(name):
+    RUNS.append(CLK["at"])
+    path = f"strategies/{name}/state.json"
+    json.dump(LONG, open(path, "w"))
+    t = calendar.timegm(CLK["at"].timetuple())
+    os.utime(path, (t, t))
+    return True
+
+
+wfb._run_strategy_protected = fake_run
+
+
+def drive4(start, end):
+    t = start
+    while t < end:
+        CLK["at"] = t + timedelta(seconds=10)
+        wfb._tick("t4")
+        t += timedelta(minutes=1)
+    return wfb._load_state("t4")
+
+
+for outage in (True, False):
+    setup({"t4": (LONG, "4h", 60, None, {"src": 'SYMBOL = "TMF"\nfrom lib.data import fetch_twfutures_ohlcv\n'
+                                                'def fetch_data(h):\n    return fetch_twfutures_ohlcv(SYMBOL, "60m", '
+                                                '"2026-12-08", None, h)\n'})}, False)
+    ld._CACHE_DIR = __import__("pathlib").Path(tempfile.mkdtemp(prefix="t4-cache-"))
+    feed(outage)
+    del RUNS[:]
+    st = drive4(U(15, 11, 50), U(15, 17, 7))
+    at = calendar.timegm(CLK["at"].timetuple())
+    held = portfolio._stale_target_age("t4", now=at)
+    if outage:
+        check(st.get("computed_behind") is True and st.get("last_processed_bar") != U(15, 12).isoformat()
+              and held is not None and RUNS and RUNS[-1] >= U(15, 17, 5),
+              f"4h TXF at 17:05, Blave's minutes to 13:45: the 12:00 bar is a prime, held ({held}, runs "
+              f"{[str(r + TPE8)[5:16] for r in RUNS]}, last_processed {st.get('last_processed_bar')})")
+    else:
+        check(st.get("computed_behind") is False and st.get("last_processed_bar") == U(15, 12).isoformat()
+              and held is None and any(U(15, 16) <= r < U(15, 16, 2) for r in RUNS),
+              f"4h TXF on a normal day: the 12:00 bar runs ready at 16:00, not held ({held}, runs "
+              f"{[str(r + TPE8)[5:16] for r in RUNS]})")
+CLK["at"] = U(15, 17, 6)
+ld._tw_bars["end"] = calendar.timegm(U(15, 14).timetuple())
+check(not wfb._tw_data_behind(U(15, 12), timedelta(hours=4), U(15, 16, 3), lambda d: False),
+      "_tw_data_behind: data to 14:00 but polled inside the grace after the bar's close (16:03): the old reading")
+ld._tw_bars["end"] = calendar.timegm(U(15, 14).timetuple())
+check(wfb._tw_data_behind(U(15, 12), timedelta(hours=4), U(15, 17, 5), lambda d: False)
+      and not wfb._tw_data_behind(U(15, 8), timedelta(hours=4), U(15, 17, 5), lambda d: False),
+      "_tw_data_behind: data ending 14:00 lacks the 12:00 bar's night hour (60 > 30); the 08:00 bar is whole")
+ld._tw_bars["end"] = calendar.timegm(U(15, 15, 35).timetuple())
+check(not wfb._tw_data_behind(U(15, 12), timedelta(hours=4), U(15, 17, 5), lambda d: False),
+      "_tw_data_behind: data to 15:35 (25 session minutes short): not behind")
 
 print(f"\n{fails} FAILED" if fails else "\nall ok")
 sys.exit(1 if fails else 0)

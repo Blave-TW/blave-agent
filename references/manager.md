@@ -384,7 +384,8 @@ run keeps failing: `state/bar_wait/<name>.json` `last_attempt_failed_at` is newe
 `TARGET_STALE_WEEKEND_S` for daily and longer bars unless every fetcher it names is a crypto
 kline). It is also stale when its last `state.json` came from a prime on data already behind
 (`computed_behind` in that file — the expected bar not in, e.g. Blave's 台指期 minutes landing at
-17:00 with the night session open): that target is dated by its newest bar's close and, while the
+17:00 with the night session open; for 台指期 also a bar across the session break whose data stops
+over 30 session minutes before its close, e.g. a 4h bar labelled 12:00 at 17:05 with data to 13:45): that target is dated by its newest bar's close and, while the
 expected bar is still missing, counts as just failed; an intraday 台指期 strategy is then stale
 past `TARGET_STALE_FLOOR_S` of session time whatever its `INTERVAL`. One error at the start of a closed market or a late bar stops counting after the recency
 window; the one case left by design is a single error while the next bar is still missing on a

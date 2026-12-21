@@ -7197,6 +7197,21 @@ def _tw_feed_episode(broker, source, reason, now):
         logging.warning(f'[twfutures] feed-outage notice skipped ({e})')
 
 
+# The END of the newest intraday TXF bar this process fetched (epoch; a resampled bin's label + its step):
+# manager/wait_for_bar asks it whether an expected bar that spans a session break is really whole
+# (_tw_data_behind) — a 4h bar labelled 12:00 is "in" from its first minute, also when Blave's minutes
+# stop at 13:45 and the 15:00–16:00 night hour never came.
+_tw_bars = {'end': None}
+
+
+def tw_bars_reset():
+    _tw_bars['end'] = None
+
+
+def tw_bars_end():
+    return _tw_bars['end']
+
+
 def fetch_twfutures_ohlcv(symbol, schema, start, end, headers):
     """台灣期貨 OHLCV. Returns DataFrame with Open/High/Low/Close/Volume/Amount columns.
 
@@ -7255,6 +7270,12 @@ def fetch_twfutures_ohlcv(symbol, schema, start, end, headers):
     if feeds:
         df = _with_broker_tail(df, traded, schema, feeds, headers)
     df = _sanity_check_ohlc(df, f'{symbol} {schema} twfutures')
+    if symbol == 'TXF' and schema != '1d' and not df.empty:
+        last = pd.Timestamp(df.index[-1])
+        last = last.tz_convert('UTC').tz_localize(None) if last.tzinfo is not None else last
+        step = pd.Timedelta(_TW_FUTURES_RESAMPLE_RULES[schema]) if schema in _TW_FUTURES_RESAMPLE_RULES else pd.Timedelta(0)
+        bar_end = (last + step - pd.Timestamp(0)).total_seconds()   # 1m labels are END labels already
+        _tw_bars['end'] = max(_tw_bars['end'] or bar_end, bar_end)
     if schema == '1d' and not df.empty:
         # Cache stores naive UTC (midnight TWN = prev-day 16:00 UTC). Convert to Asia/Taipei
         # so the index date matches the actual trading date.

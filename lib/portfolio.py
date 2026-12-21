@@ -4240,7 +4240,9 @@ def _computed_data_at(wait, written, bar):
     done, newest = wait.get('computed_at'), _naive_utc(wait.get('computed_bar'))
     if not _finite(done) or newest is None or written > done + 5:
         return None
-    close = (newest - datetime(1970, 1, 1)).total_seconds() + bar
+    # computed_end: the fetched TXF bars' own END (a 4h strategy on 60m bars: 13:00 + 1h, not + 4h)
+    end = wait.get('computed_end')
+    close = end if _finite(end) else (newest - datetime(1970, 1, 1)).total_seconds() + bar
     return close if close < written else None
 
 
