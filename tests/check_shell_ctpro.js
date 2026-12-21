@@ -185,8 +185,8 @@ const mkCtx = (brokers, libReady = true) => {
   on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框 ②:帳上跟目標不同才出,帶正負號;只算那一家(別家的口數不加進來)", J(bx.lines) === J(["ctp.off1", 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"0"}', "ctp.off3"]), bx.lines);
-  ok("2 停用框:② 出現時恢復步驟最後多一步,在開交易 rec5 之後(甲版);目標是 0 → 帳戶區按「清」rec6Zero(補／清 12-14)",
-    J(steps(bx).slice(-2)) === J([["ctp.rec5", null], ["ctp.rec6Zero", "ctp.rec6sub"]]), steps(bx));
+  ok("2 停用框:② 出現時恢復步驟最後多一步,在開交易 rec5 之後(甲版);目標是 0 → 帳戶區按「清」rec6Zero(補／清 12-14),副行是「庫存」前提 invSub(ctpro-check6 12-20)",
+    J(steps(bx).slice(-2)) === J([["ctp.rec5", null], ["ctp.rec6Zero", "ctp.invSub"]]), steps(bx));
   on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, last_reconcile: { target: { TMF: 45000 } }, ctpro_local: { written: { TMF: { target: 1, at: 1 } } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框 ②:目標取 Blave 最後寫進檔案的口數(ctpro_local.written),不讀 last_reconcile.target(單位不是口)", bx.lines[1] === 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"+1"}', bx.lines);
@@ -194,7 +194,7 @@ const mkCtx = (brokers, libReady = true) => {
   on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 }, MTX2701: { side: "short", size: 1 } } } },
     ctpro_local: { written: { TMF: { target: 1, at: 1 }, MXF: { target: 0, at: 1 } } }, order_errors: [off("TMF", 10), off("MXF", 11)] } } } };
   on.box("opener"); bx = on.boxes.pop();
-  ok("2 停用框:目標不是 0 與是 0 的商品都有 → 兩句都出(補在前、清在後)", J(steps(bx).slice(-2)) === J([['ctp.rec6Leadctp.rec6{"diff":"−1"}', "ctp.rec6sub"], ["ctp.rec6Zero", "ctp.rec6sub"]]), steps(bx));
+  ok("2 停用框:目標不是 0 與是 0 的商品都有 → 兩句都出(補在前、清在後;補照舊 rec6sub、清換 invSub)", J(steps(bx).slice(-2)) === J([['ctp.rec6Leadctp.rec6{"diff":"−1"}', "ctp.rec6sub"], ["ctp.rec6Zero", "ctp.invSub"]]), steps(bx));
   on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 }, MTX2701: { side: "short", size: 1 } } } },
     ctpro_local: { written: { TMF: { target: 3, at: 1 }, MXF: { target: -2, at: 1 } } }, order_errors: [off("TMF", 10), off("MXF", 11)] } } } };
   on.box("opener"); bx = on.boxes.pop();
@@ -302,7 +302,20 @@ const mkCtx = (brokers, libReady = true) => {
         S6.zh["ctp.chkLead"].includes("看這" + nums[cb.extra.kids[0].items.length] + "項")
         && S6.zh["ctp.chk6"].includes("「庫存」") && S6.en["ctp.chk6"].includes("“庫存”")
         && /別按「補」或「清」/.test(S6.zh["ctp.chk6sub"]) && S6.zh["ctp.chk6sub"].endsWith("到設定 › 送單改回 Blave 直接送")
-        && S6.en["ctp.chk6sub"].endsWith("switch back to Blave Direct in Settings › Order Routing"), [S6.zh["ctp.chkLead"], S6.zh["ctp.chk6"], S6.zh["ctp.chk6sub"]]);
+        && S6.en["ctp.chk6sub"].endsWith(". Switch back to Blave Direct in Settings › Order Routing"), [S6.zh["ctp.chkLead"], S6.zh["ctp.chk6"], S6.zh["ctp.chk6sub"]]);
+      ok("2 …第 6 項定稿(ctpro-check6 12-20):zh 寫「帳上」不寫「口數」;en 跟 the account 比(不是 your account)、副行不用分號、「清」帶 (close out)",
+        !S6.zh["ctp.chk6"].includes("口數") && S6.en["ctp.chk6"].endsWith("matches the account") && !S6.en["ctp.chk6sub"].includes(";")
+        && S6.en["ctp.chk6sub"].includes("“清” (close out)"), [S6.zh["ctp.chk6"], S6.en["ctp.chk6"], S6.en["ctp.chk6sub"]]);
+      ok("2 叫人按「補」「清」的句子都帶 CTPro「庫存」前提:平倉副行 invSubClose 出口自己到{venue}平;恢復步驟 invSub 出口改回直接送;事件附註把前提併進句子(ctpro-check6 12-20 §1-2)",
+        ["zh", "en"].every((l) => ["ctp.invSubClose", "ctp.invSub", "ctp.evShortNote", "ctp.evShortNoteZero"].every((k) => S6[l][k].includes(l === "zh" ? "「庫存」" : "“庫存” (position)")))
+        && S6.zh["ctp.invSubClose"].endsWith("到{venue}自己平掉") && S6.en["ctp.invSubClose"].endsWith("Close it yourself at {venue}.")
+        && S6.zh["ctp.invSub"].endsWith("到設定 › 送單改回 Blave 直接送") && S6.en["ctp.invSub"].endsWith("Switch back to Blave Direct in Settings › Order Routing")
+        && S6.zh["ctp.evShortNote"].endsWith("才在那一列按「補」。") && S6.zh["ctp.evShortNoteZero"].endsWith("才在那一列按「清」（清倉欄）。")
+        && S6.en["ctp.evShortNote"].includes(" only if “庫存”") && S6.en["ctp.evShortNoteZero"].includes(" only if “庫存”"),
+        ["ctp.invSubClose", "ctp.invSub", "ctp.evShortNote", "ctp.evShortNoteZero"].map((k) => S6.zh[k] + " | " + S6.en[k]));
+      ok("2 改回被擋的出路不寫「補上」／fill(跟剛叫人別按的「補」同字;ctpro-check6 12-20)",
+        S6.zh["ctp.backBlockDo"] === "等 CTPro 送到帳上，或到{venue}處理後再檢查。" && !/fill/i.test(S6.en["ctp.backBlockDo"]) && S6.en["ctp.backBlockDo"].includes("{venue}"),
+        [S6.zh["ctp.backBlockDo"], S6.en["ctp.backBlockDo"]]);
       ok("2 …外殼用「換倉」不用「轉倉」(暫停那三句;跟換倉中、換倉表同一個詞)",
         !Object.values(S6.zh).some((v) => String(v).includes("轉倉")) && !zhPo.includes("轉倉")
         && ["ctp.halt", "ctp.stop1", "ctp.haltShort"].every((k) => S6.zh[k].includes("到期前也會換倉"))); }
@@ -545,7 +558,7 @@ const mkCtx = (brokers, libReady = true) => {
     ["del-alt", "del-cancel", "del-close", "del-scrim"].forEach(btn); dom["tr-act"] = act;
     act.appendChild = (x) => { act.kids.push(x); dom[x.id] = x; return x; };
     Object.assign(c, { $: (id) => dom[id] || null, document: { activeElement: null, createDocumentFragment: () => el("frag") }, srSay() {}, closed: 0, delClose: () => { c.closed++; }, trPollSoon() {},
-      CTP: {}, trCtpLive: (r) => (r && r.ctpro_local && r.ctpro_local.route && r.ctpro_local.route.on ? r.ctpro_local.route.venue : null),
+      CTP: {}, trVenueLabel: (v, short) => "L:" + v + (short ? ":s" : ""), trCtpLive: (r) => (r && r.ctpro_local && r.ctpro_local.route && r.ctpro_local.route.on ? r.ctpro_local.route.venue : null),
       trCtpInfo: (r) => r && r.ctpro_local, Promise, setTimeout: (f) => f() });
     c.rep = { venues: V, live: { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 }, MTX2701: { side: "short", size: 1 } } } },
       ctpro_local: { route: { venue: "capital", on: true }, last: {} },
@@ -561,8 +574,8 @@ const mkCtx = (brokers, libReady = true) => {
     c.paint(true); const cb = dom["tr-ctp-close"];
     ok("2 〔關閉部位〕畫在主鈕那一列(#tr-act,id tr-ctp-close,btn-quiet);on=false 就收", !!cb && cb.className === "btn-quiet tr-go-stop" && cb.text === "ctp.closeTitle");
     c.ask("op"); const box = c.boxes.pop();
-    ok("2 〔關閉部位〕確認框:真錢、①只寫被篡改那個商品的帳上口數 ②要在交易進行中才會平;danger 在次鈕、主鈕藏起來(.ctp-dir)",
-      box.title === "ctp.closeTitle" && box.markKind === "real" && J(box.lines) === J(['ctp.close1{"rows":"tr.txfProd.tmf +2"}', "ctp.close2"])
+    ok("2 〔關閉部位〕確認框:真錢、①只寫被篡改那個商品的帳上口數 ②要在交易進行中才會平＋「庫存」不對就別按、自己到券商(短名)平;danger 在次鈕、主鈕藏起來(.ctp-dir)",
+      box.title === "ctp.closeTitle" && box.markKind === "real" && J(box.lines) === J(['ctp.close1{"rows":"tr.txfProd.tmf +2"}', "ctp.close2", 'ctp.invSubClose{"venue":"L:capital:s"}'])
       && box.alt.danger === true && box.alt.label === "ctp.closeTitle" && box.extra.className === "ctp-dir", box);
     later.push((async () => {
       await c.run("op", ["TMF"]);
@@ -581,20 +594,21 @@ const mkCtx = (brokers, libReady = true) => {
         [{ code: "RESUMED" }, "ctp.closeResumed"], [{ code: "NOT_HALTED" }, "ctp.ubNotHalted"], [{ code: "FLATTEN_BUSY" }, "ctp.flattenBusy"], [{ code: "BUSY" }, "ctp.flattenBusy"]]) {
         c.reply = (root) => Object.assign({ root }, reply); sends.length = 0;
         await c.run("op", ["TMF"]); const xb = c.boxes.pop();
-        ok("2 〔關閉部位〕回來 " + J(reply) + " → " + key + "(R12:不再借失敗框的句子;收盤要 reason 才分得出)", xb && xb.lines[xb.lines.length - 1] === key, xb && xb.lines);
+        const said = xb && xb.lines.filter((x) => x !== 'ctp.invSubClose{"venue":"L:capital:s"}');
+        ok("2 〔關閉部位〕回來 " + J(reply) + " → " + key + "(R12:不再借失敗框的句子;收盤要 reason 才分得出)", said && said[said.length - 1] === key, xb && xb.lines);
       }
-      ok("2 〔關閉部位〕確認框的第 0 關句是 ctp.close2(主墨,在 lines 裡、不在 .cf-note)", J(box.lines.slice(-1)) === J(["ctp.close2"]));
-      for (const [code, key] of [["FAILED", "ctp.closeLag"], ["QUEUED", "ctp.closeShut"]]) {
+      ok("2 〔關閉部位〕確認框的第 0 關句是 ctp.close2(主墨,在 lines 裡、不在 .cf-note),緊接「庫存」副行 invSubClose", J(box.lines.slice(-2)) === J(["ctp.close2", 'ctp.invSubClose{"venue":"L:capital:s"}']));
+      for (const [code, key, tail] of [["FAILED", "ctp.closeLag", ['ctp.invSubClose{"venue":"L:capital:s"}']], ["QUEUED", "ctp.closeShut", []]]) {
         c.reply = (root) => ({ code, root }); sends.length = 0; await c.run("op", ["TMF"]); const db2 = c.boxes.pop();
-        ok("2 〔關閉部位〕回 " + code + ":只留 ① 與回報句、鈕只剩〔關閉〕(檔案已是 0,再按沒事;R11 最終 必改 2)",
-          db2 && db2.lines.length === 2 && /^ctp\.close1\{/.test(db2.lines[0]) && db2.lines[1] === key && db2.single === true && !db2.alt, db2);
+        ok("2 〔關閉部位〕回 " + code + ":只留 ① 與回報句(沒平叫人按「清」→ 接「庫存」副行;收盤照定稿不接)、鈕只剩〔關閉〕(檔案已是 0,再按沒事;R11 最終 必改 2)",
+          db2 && /^ctp\.close1\{/.test(db2.lines[0]) && J(db2.lines.slice(1)) === J([key].concat(tail)) && db2.single === true && !db2.alt, db2);
       }
       c.reply = (root) => ({ code: "NOT_WRITTEN", root }); sends.length = 0; await c.run("op", ["TMF"]);
       { const nb2 = c.boxes.pop(); ok("2 〔關閉部位〕回 NOT_WRITTEN(0 沒寫進檔):講沒寫進去、留〔關閉部位〕再按(稽核第九輪 R17)",
           nb2 && nb2.alt && nb2.alt.label === "ctp.closeTitle" && nb2.lines[nb2.lines.length - 1] === "ctp.closeNotWritten", nb2 && nb2.lines); }
       c.reply = (root) => ({ code: "UNCONFIRMED", root }); sends.length = 0; await c.run("op", ["TMF"]);
       { const ab = c.boxes.pop(); ok("2 〔關閉部位〕回 UNCONFIRMED:照舊留〔關閉部位〕與第 0 關句(再寫一次 0 是對的出口)", ab && ab.alt && ab.alt.label === "ctp.closeTitle"
-          && ab.lines.length === 3 && /^ctp\.close1\{/.test(ab.lines[0]) && J(ab.lines.slice(1)) === J(["ctp.close2", "ctp.closeAck"]), ab && ab.lines); }
+          && ab.lines.length === 4 && /^ctp\.close1\{/.test(ab.lines[0]) && J(ab.lines.slice(1)) === J(["ctp.close2", 'ctp.invSubClose{"venue":"L:capital:s"}', "ctp.closeAck"]), ab && ab.lines); }
       c.reply = (root) => ({ code: "RESUMED", root }); sends.length = 0; await c.run("op", ["TMF"]); const rb = c.boxes.pop();
       ok("2 〔關閉部位〕等的時候下單恢復了:框裡只留 closeResumed 與〔關閉〕(再按只會被擋;設計 closeResumed)", rb && J(rb.lines) === J(["ctp.closeResumed"]) && rb.single === true && !rb.alt, rb);
       c.CTP.busyClose = true; sends.length = 0; await c.run("op", ["TMF"]);

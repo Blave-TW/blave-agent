@@ -2477,6 +2477,14 @@ msgstr "群組那一列是 0 不代表平掉了，以帳上為準。到 CTPro �
 msgid "ctp.rec6sub"
 msgstr "沒對上，就到設定 › 送單改回 Blave 直接送"
 
+# 叫人按「清」的平倉句副行:CTPro 的「庫存」不對就別按,自己到券商平(ctp.close2、ctp.closeLag 之後;設計 ctpro-check6 12-20 §1-2)
+msgid "ctp.invSubClose"
+msgstr "「庫存」跟帳上不一樣就別按，到{venue}自己平掉"
+
+# 恢復步驟目標 0(ctp.rec6Zero)的副行:「庫存」不對就別按,改回直接送(設計 ctpro-check6 12-20 §1-2)
+msgid "ctp.invSub"
+msgstr "「庫存」跟帳上不一樣就別按，到設定 › 送單改回 Blave 直接送"
+
 # ctp.rec6／rec6N 的第一句(補／清 12-14 定稿)
 msgid "ctp.rec6Lead"
 msgstr "群組那一列等於目標不代表成交，以帳上為準。"
@@ -2497,13 +2505,13 @@ msgstr "帳上跟目標不一樣"
 msgid "ctp.evShort"
 msgstr "CTPro 恢復後{prod}帳上跟目標不同"
 
-# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿)
+# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口。到 CTPro 帳戶區那一列按「補」。"
+msgstr "帳上 {held} 口，目標 {tgt} 口。CTPro 帳戶區的「庫存」跟帳上一樣，才在那一列按「補」。"
 
-# 事件列附註:目標是 0(補／清 12-14 定稿)
+# 事件列附註:目標是 0(補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNoteZero"
-msgstr "帳上 {held} 口，目標 0 口。到 CTPro 帳戶區那一列按「清」（清倉欄）。"
+msgstr "帳上 {held} 口，目標 0 口。CTPro 帳戶區的「庫存」跟帳上一樣，才在那一列按「清」（清倉欄）。"
 
 # 總覽事件列:CTPro 模式下暫停的附註(12-07 事件表;取代 tr.ov.evHaltNote 的「平倉與停損停利照常執行」)
 msgid "ctp.evHaltNote"
@@ -2635,7 +2643,7 @@ msgstr "「策略」頁的資料夾是 {dir}"
 
 # 檢查框第 6 項(CTPro 庫存讀錯時前五項都會是對的;稽核 ctpro-check-words-2026-12-19,Wei 裁 A)
 msgid "ctp.chk6"
-msgstr "帳戶區的「庫存」跟帳上口數一樣"
+msgstr "帳戶區的「庫存」跟帳上一樣"
 
 # 第 6 項的副行:對不上時的出口(同 ctp.rec6sub)
 msgid "ctp.chk6sub"
@@ -3053,9 +3061,9 @@ msgstr "改回直接送單"
 msgid "ctp.backBlock"
 msgstr "{prod} Blave 記 {a} 口，帳上 {b} 口，對上才能改回。"
 
-# 切回被擋:出路
+# 切回被擋:出路(「送到帳上」不寫「補上」,免得跟別按的「補」同字;ctpro-check6 12-20)
 msgid "ctp.backBlockDo"
-msgstr "等 CTPro 補上，或到{venue}處理後再檢查。"
+msgstr "等 CTPro 送到帳上，或到{venue}處理後再檢查。"
 
 # 部位表目標格的 tooltip(CTPro 模式)
 msgid "ctp.tgtTip"

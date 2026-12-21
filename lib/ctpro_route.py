@@ -112,7 +112,7 @@ class WriteFailed(Exception):
 
 
 CHECK_WORDS = ("：程式開著、左上角是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
-               "「策略」頁這個策略沒有被停用、帳戶區的「庫存」跟帳上口數一樣（對不上就別按「補」或「清」）")
+               "「策略」頁這個策略沒有被停用、帳戶區的「庫存」跟帳上一樣（對不上就別按「補」或「清」）")
 # The vendor's way back (12-14, tested on ctpro-test) is on the desktop's 停用 box; this row's user wants the position
 # closed now, and the sure way out is Blave closing it directly (D2 review e2 必改 2)
 DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。"

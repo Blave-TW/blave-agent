@@ -2454,6 +2454,14 @@ msgstr "The group row showing 0 doesn’t mean it closed. Go by the account. Pre
 msgid "ctp.rec6sub"
 msgstr "If it still doesn’t match, switch back to Blave Direct in Settings › Order Routing"
 
+# 叫人按「清」的平倉句副行:CTPro 的「庫存」不對就別按,自己到券商平(ctp.close2、ctp.closeLag 之後;設計 ctpro-check6 12-20 §1-2)
+msgid "ctp.invSubClose"
+msgstr "If “庫存” (position) doesn’t match the account, don’t press it. Close it yourself at {venue}."
+
+# 恢復步驟目標 0(ctp.rec6Zero)的副行:「庫存」不對就別按,改回直接送(設計 ctpro-check6 12-20 §1-2)
+msgid "ctp.invSub"
+msgstr "If “庫存” (position) doesn’t match the account, don’t press it. Switch back to Blave Direct in Settings › Order Routing"
+
 # ctp.rec6／rec6N 的第一句(補／清 12-14 定稿)
 msgid "ctp.rec6Lead"
 msgstr "The group row matching the target doesn’t mean it filled. Go by the account."
@@ -2474,13 +2482,13 @@ msgstr "Account Doesn’t Match Target"
 msgid "ctp.evShort"
 msgstr "{prod} doesn’t match the target after CTPro restore"
 
-# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿)
+# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNote"
-msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) on its row in CTPro’s account area."
+msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) on its row only if “庫存” (position) in CTPro’s account area matches the account."
 
-# 事件列附註:目標是 0(補／清 12-14 定稿)
+# 事件列附註:目標是 0(補／清 12-14 定稿;庫存前提 ctpro-check6 12-20)
 msgid "ctp.evShortNoteZero"
-msgstr "Holds {held} lots, target 0. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
+msgstr "Holds {held} lots, target 0. Press “清” in the “清倉” (close out) column only if “庫存” (position) in CTPro’s account area matches the account."
 
 # 總覽事件列:CTPro 模式下暫停的附註(12-07 事件表;取代 tr.ov.evHaltNote 的「平倉與停損停利照常執行」)
 msgid "ctp.evHaltNote"
@@ -2612,11 +2620,11 @@ msgstr "The “策略” page folder is {dir}"
 
 # 檢查框第 6 項(CTPro 庫存讀錯時前五項都會是對的;稽核 ctpro-check-words-2026-12-19,Wei 裁 A)
 msgid "ctp.chk6"
-msgstr "The account area’s “庫存” (position) matches your account"
+msgstr "“庫存” (position) in the account area matches the account"
 
 # 第 6 項的副行:對不上時的出口(同 ctp.rec6sub)
 msgid "ctp.chk6sub"
-msgstr "If not, don’t press “補” (fill) or “清”; switch back to Blave Direct in Settings › Order Routing"
+msgstr "If not, don’t press “補” (fill) or “清” (close out). Switch back to Blave Direct in Settings › Order Routing"
 
 # 檢查框最後一行(.cf-note;設計 12-14:檢查框裡照留)
 msgid "ctp.chkManual"
@@ -3030,9 +3038,9 @@ msgstr "Switch Back"
 msgid "ctp.backBlock"
 msgstr "{prod}: Blave records {a} lots, the account holds {b}. They must match to switch back."
 
-# 切回被擋:出路
+# 切回被擋:出路(「送到帳上」不寫「補上」,免得跟別按的「補」同字;ctpro-check6 12-20)
 msgid "ctp.backBlockDo"
-msgstr "Wait for CTPro to fill it, or settle it at {venue} and check again."
+msgstr "Wait until CTPro’s order reaches the account, or settle it at {venue} and check again."
 
 # 部位表目標格的 tooltip(CTPro 模式)
 msgid "ctp.tgtTip"
