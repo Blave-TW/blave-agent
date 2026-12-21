@@ -7143,7 +7143,9 @@ def _tw_feed_episode(broker, source, reason, now):
         from lib import venue_traits
         from lib.notify import send_text
         venue_of = getattr(venue_traits, 'venue_of', None) or (lambda v: v)   # an older venue_traits: one account
-        name = _TW_FEED_NAMES.get(broker) or venue_traits.get(venue_of(broker), 'label') or '券商'
+        # 永豐 by its short name, as api, the app and the web say it (its label is 永豐期貨)
+        name = _TW_FEED_NAMES.get(broker) or {venue_traits.SINOPAC: '永豐'}.get(broker) \
+            or venue_traits.get(venue_of(broker), 'label') or '券商'
         send_text(f'⚠️ {name}的台指期即時行情斷了，訊號改用 Blave 的資料，會有延遲。行情回來會自動切回。')
     except Exception as e:  # noqa: BLE001 — a notice never fails the tick
         logging.warning(f'[twfutures] feed-outage notice skipped ({e})')

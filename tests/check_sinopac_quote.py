@@ -245,8 +245,8 @@ check(s.get("ok") is True and row_at(s, "12-22 09:01") is not None and row_at(s,
 check(row_at(s, "12-22 09:02") is None, "the minute still trading (09:02, kbars' forming bar too) is not served")
 clk.go(at(2026, 12, 22, 9, 2, 1))
 api.cb(tick("TXFA7", at(2026, 12, 22, 9, 2, 0), 306, 1))
-api.cb(tick("TXFA7", at(2026, 12, 22, 9, 2, 0), 999, 9, sim=True))
-api.cb(tick("TXFR1", at(2026, 12, 22, 9, 2, 0), 999, 9))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 50), 999, 9, sim=True))   # inside the bar the check reads
+api.cb(tick("TXFR1", at(2026, 12, 22, 9, 1, 51), 999, 9))
 s = write_now(f, clk)
 r = row_at(s, "12-22 09:02")
 check(r == [r[0], 300.0, 305.0, 300.0, 305.0, 3] and s.get("ok") is True,
@@ -574,6 +574,112 @@ clk.go(at(2026, 12, 22, 9, 3, 0))
 f.step()
 check(api.n("sub") == n0, "…and is not retried every step (spacing)", api.n("sub"))
 
+# B1: settlement day — the old month stops at 13:30: no silence, no re-subscribe, one kbars, one roll
+fresh()
+clk = Clock(at(2027, 1, 20, 13, 0, 10))
+
+
+def kb_all(code, s0, e0):
+    out, t = [], at(2027, 1, 19, 8, 46)
+    while t <= clk.now().replace(second=0) + timedelta(minutes=1):
+        if twf_feed.trading(t - timedelta(minutes=1)):
+            out.append((t, 7, 7, 7, 7, 1))
+        t += timedelta(minutes=1)
+    return out
+
+
+api = QApi(kbars=kb_all)
+f = feed_for(api, clk)
+f.step()
+for mm in range(1, 30):                          # the old month trades every minute up to its 13:30 close
+    clk.go(at(2027, 1, 20, 13, mm, 25))
+    api.cb(tick("TXFA7", at(2027, 1, 20, 13, mm, 2), 600))
+    f.step()
+errs = []
+for hh, mm, tk in ((13, 30, True), (13, 33, False), (13, 36, False), (13, 44, False), (14, 0, False), (14, 31, False),
+                   (15, 1, True), (15, 2, True)):
+    clk.go(at(2027, 1, 20, hh, mm, 5))
+    if tk:
+        api.cb(tick("TXFA7" if hh == 13 else "TXFB7", at(2027, 1, 20, hh, mm, 1), 600))
+    errs.append((f"{hh}:{mm:02d}", write_now(f, clk).get("error")))
+c = sq.Budget().counts(clk.now())
+check(c == {"kbars": 1, "subscribe": 2, "unsubscribe": 1} and not any(e == sq.SILENT for _, e in errs),
+      "settlement day: no silence between the old month's 13:30 and the new one's 15:00; calls kbars 1 / subscribe 2 / "
+      "unsubscribe 1", (c, errs))
+
+# B2: a skipped day-session minute (ticks lost in a short reconnect, no silence) is a gap
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(kbars=kb_day)
+f = feed_for(api, clk)
+f.step()
+clk.go(at(2026, 12, 22, 9, 1, 25))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 2), 300))
+f.step()
+clk.go(at(2026, 12, 22, 9, 3, 2))
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 3, 1), 302))     # 09:02 never came
+s = write_now(f, clk)
+check(s.get("ok") is False and s.get("error") == sq.BACKFILL,
+      "day session: a minute skipped by the ticks (09:02) opens a gap at once, never served as a whole bar", s.get("error"))
+clk.go(at(2026, 12, 22, 9, 4, 25))
+s = write_now(f, clk)
+check(s.get("ok") is True and row_at(s, "12-22 09:03")[4] == 200.0, "…refilled from kbars, then ok",
+      row_at(s, "12-22 09:03"))
+fresh()
+clk = Clock(at(2026, 12, 22, 2, 0, 10))
+api = QApi(kbars=kb_day)
+f = feed_for(api, clk)
+f.step()
+clk.go(at(2026, 12, 22, 2, 1, 25))
+api.cb(tick("TXFA7", at(2026, 12, 22, 2, 1, 2), 300))
+f.step()
+nk = api.n("kbars")
+clk.go(at(2026, 12, 22, 2, 3, 2))
+api.cb(tick("TXFA7", at(2026, 12, 22, 2, 3, 1), 302))
+s = write_now(f, clk)
+check(api.n("kbars") == nk and s.get("ok") is True, "night session: a quiet minute is not a gap (no call)", s.get("error"))
+
+# B3: trades flowing but kbars stopping minutes before the gap's end: not a fill
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(kbars=lambda code, s0, e0: [b for b in kb_day(code, s0, e0) if b[0] <= at(2026, 12, 22, 8, 55)])
+f = feed_for(api, clk)
+f.step()
+api.cb(tick("TXFA7", at(2026, 12, 22, 9, 0, 40), 111))
+clk.go(at(2026, 12, 22, 9, 0, 50))
+f.step()
+f.need.clear()                                     # the subscribe minute's own trade aside: only the tail check
+clk.go(at(2026, 12, 22, 9, 1, 25))
+f.alive = True
+s = write_now(f, clk)
+check(s.get("ok") is False and "ends before" in str(s.get("error")),
+      "kbars ending before the gap's last trading minutes while trades flow: not a fill", s.get("error"))
+
+# B5: a count file there but unreadable: no call; the process's own count never goes down
+fresh()
+open(sq.CALLS_PATH, "w").write("{not json")
+b5 = sq.Budget()
+check(b5.take("kbars", at(2026, 12, 22, 9, 0)) is False, "count file unreadable: no call (the day's count is unknown)")
+os.remove(sq.CALLS_PATH)
+b5 = sq.Budget()
+for _ in range(3):
+    b5.take("kbars", at(2026, 12, 22, 9, 0))
+twf_feed.atomic_write(sq.CALLS_PATH, {"day": "2026-12-22", "kbars": 0, "subscribe": 0})
+check(b5.counts(at(2026, 12, 22, 9, 0))["kbars"] == 3, "a file that went back to 0 does not lower this process's count")
+
+# B6: a key without quote right: QUOTE_NOT_ENABLED, never retried, lib/data reads not_enabled (not an outage)
+fresh()
+clk = Clock(at(2026, 12, 22, 9, 0, 10))
+api = QApi(sub_raises=RuntimeError("Permission denied: quote not enabled for this account"))
+f = feed_for(api, clk)
+f.step()
+for mm in (10, 30, 59):
+    clk.go(at(2026, 12, 22, 10, mm, 0))
+    f.step()
+s = write_now(f, clk)
+check(s.get("error") == sq.NOT_ENABLED and api.n("sub") == 1,
+      "a subscribe refused for no quote right: QUOTE_NOT_ENABLED, never retried this login", (s.get("error"), api.n("sub")))
+
 # ── F. lib/data ──────────────────────────────────────────────────────────────
 import pandas as pd  # noqa: E402
 from lib import data, venue_traits  # noqa: E402
@@ -627,6 +733,10 @@ for kw, why in (({"ok": False, "error": sq.SILENT}, "not_ok:QUOTE_SILENT"), ({"a
     check(out.equals(hist) and live_source()["source"] == "blave" and live_source()["reason"] == why,
           f"{why}: the Blave series exactly as it was — its last bar stays the last, so the tick waits for the "
           "next one (manager/wait_for_bar), never computes on an older bar", live_source())
+feed_snap(ok=False, error=sq.NOT_ENABLED)
+data._with_broker_tail(hist, "TXF", "1m", ["sinopac"])
+check(live_source()["reason"] == "not_enabled", "QUOTE_NOT_ENABLED reads as not_enabled (setup, never a fallback notice)",
+      live_source())
 feed_snap(ok=False, error=sq.SILENT, paused="closed")
 data._with_broker_tail(hist, "TXF", "1m", ["sinopac"])
 check(live_source()["reason"].startswith("not_ok:"),
@@ -667,9 +777,12 @@ check(half_ok is True, "lib/sinopac_quote missing: no feed, and the worker's unb
 serve = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_serve")
 read_try = next(n for n in ast.walk(serve) if isinstance(n, ast.Try)
                 and len(n.body) == 1 and isinstance(n.body[0], ast.Assign) and "read_account" in ast.unparse(n.body[0]))
-check("_quote_call(feed, 'session_down')" in ast.unparse(read_try.handlers[0])
+check("if kind:\n    _quote_call(feed, 'session_down')" in "\n".join(l.strip() if False else l for l in ast.unparse(read_try.handlers[0]).replace("                ", "").splitlines()) or
+      any(isinstance(n, ast.If) and ast.unparse(n.test) == "kind" and "session_down" in ast.unparse(n)
+          for n in ast.walk(read_try.handlers[0]))
       and "_quote_call(feed, 'session_up')" in "\n".join(ast.unparse(b) for b in read_try.orelse),
-      "a failed account read marks the feed session_down; the next good read session_up")
+      "only a failed read that says the session went (token, Solace down) marks the feed session_down; the "
+      "next good read session_up")
 
 for name in ("OUT_PATH", "HEARTBEAT_PATH", "RETRY_PATH", "RECOVERED_PATH", "ENABLED_PATH", "WANTED_PATH",
              "STOP_PATH", "TAGS_PATH", "LAG_PATH"):

@@ -347,7 +347,9 @@ against the 5 connections.
   half its ticks.
 - The snapshot is `ok` only while its rows have no hole. Not `ok`: the window or a gap not filled yet
   (`QUOTE_BACKFILL`), no trade for 3 minutes in a trading minute (`QUOTE_SILENT`), account reads failing or the
-  session down (`QUOTE_SESSION`), a dropped tick, a subscribe or kbars error. A `kbars` answer missing a minute a
+  session down (`QUOTE_SESSION`), a dropped tick or a day-session minute the ticks skipped, a subscribe or kbars
+  error. A subscribe refused for no quote right is `QUOTE_NOT_ENABLED` (setup: the user's rep enables it), never
+  retried that login. A `kbars` answer missing a minute a
   trade was seen in is not a fill. A gap that cannot be filled drops every row before it. A tick that reads a
   snapshot that is not `ok` uses the Blave series alone.
 - A subscription that brought trades and then went quiet is re-subscribed at once, then after 6, 15, 30 and 60

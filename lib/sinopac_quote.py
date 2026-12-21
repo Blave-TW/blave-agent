@@ -37,6 +37,7 @@ the tick's `code` for a month contract, how soon kbars returns a minute that jus
 """
 import os
 import queue
+import re
 import time
 from datetime import datetime, timedelta
 
@@ -49,12 +50,13 @@ TAIPEI = pc.TAIPEI
 ROOT = "TXF"
 
 QUEUE_MAX = 50000
-TICK_GRACE_S = 3              # a trade stamped in a minute's last second can arrive after it
+TICK_GRACE_S = 5              # = api stream_bars: a trade stamped in a minute's last second can arrive after it
 CLOSE_GRACE_S = 20            # = api stream_bars close_grace_seconds: the closing match prints after the bell
 HEARTBEAT_S = 15
 SILENT_S = 180                # = lib/capital_quote.SILENT_S
 KBARS_AFTER_S = 20            # past the end of the subscribe minute before the one kbars call
 KBARS_RETRY_S = 120
+KBARS_TAIL_SLACK_MIN = 2      # a quiet minute or two at a gap's end is allowed; more is an answer that stops short
 KBARS_TIMEOUT_MS = 5000       # = the worker's UPDATE_STATUS_TIMEOUT_S: an order waiting behind it keeps its time
 KBARS_MAX_PER_DAY = 10
 SUBSCRIBE_MAX_PER_DAY = 12
@@ -66,6 +68,9 @@ BACKFILL = "QUOTE_BACKFILL"
 SILENT = "QUOTE_SILENT"
 SESSION = "QUOTE_SESSION"
 IDLE = "QUOTE_IDLE"
+NOT_ENABLED = "QUOTE_NOT_ENABLED"   # = lib/data._PRESIDENT_NOT_ENABLED: setup, not an outage
+# how a refused subscribe reads when the API key has no quote right [待驗: the SDK's real answer, test machine]
+_NOT_ENABLED_RE = re.compile(r"permission|not\s*enabled|unauthori[sz]ed|forbidden|權限|未開通|未申請", re.I)
 
 
 def snapshot_path(root=ROOT):
@@ -135,17 +140,24 @@ class Budget:
 
     def __init__(self, path=None):
         self.path = path or CALLS_PATH
+        self.mem = {}             # day → this process's own counts: a file that went bad never lowers them
 
     def counts(self, now):
         day = now.astimezone(TAIPEI).date().isoformat()
-        got = twf_feed.read_json(self.path) or {}
-        return {k: int(got.get(k) or 0) for k in self.LIMITS} if got.get("day") == day else dict.fromkeys(self.LIMITS, 0)
+        got = twf_feed.read_json(self.path)
+        if got is None and os.path.exists(self.path):
+            return dict(self.LIMITS)   # there but unreadable: the day's count is unknown, so no call
+        got = got or {}
+        disk = {k: int(got.get(k) or 0) for k in self.LIMITS} if got.get("day") == day else dict.fromkeys(self.LIMITS, 0)
+        mem = self.mem.get(day, {})
+        return {k: max(disk[k], mem.get(k, 0)) for k in self.LIMITS}
 
     def take(self, kind, now):
         c = self.counts(now)
         if c[kind] >= self.LIMITS[kind]:
             return False
         c[kind] += 1
+        self.mem = {now.astimezone(TAIPEI).date().isoformat(): dict(c)}
         try:
             twf_feed.atomic_write(self.path, {"day": now.astimezone(TAIPEI).date().isoformat(), **c}, durable=True)
         except OSError:
@@ -234,7 +246,7 @@ class QuoteFeed:
         for s in [s for s in book if s >= broke]:
             del book[s]
             self.need.add(s)
-        self.newest = max(book) if book else None
+        self.newest = None        # tick continuity restarts at first_whole (a kbars minute is not a tick)
         if self.valid_from is None or trading_between(broke, self.first_whole, settle_day):
             self.repair_from = min(self.repair_from or broke, broke)
             self.kbars_at = self._clock_at(self.first_whole, now, t) + KBARS_AFTER_S
@@ -268,7 +280,7 @@ class QuoteFeed:
         elif same:
             broke = self.gap_from if self.gap_from is not None else (self.newest or self.first_whole)
             self.target = target
-            self._break(broke, fw, now, t)
+            self._break(broke, fw, now, t, old_settle)
         else:
             last = self.newest + timedelta(minutes=1) if self.newest is not None else fw
             self.code, self.target, self.first_whole, self.newest, self.gap_from = code, target, fw, None, None
@@ -307,6 +319,11 @@ class QuoteFeed:
             if missing:
                 # an empty or short answer (流量 used up returns empty) is not a filled gap
                 raise RuntimeError(f"kbars lacks {len(missing)} traded minute(s) from {missing[0]:%m-%d %H:%M}")
+            tail = self._last_series_minute(self.repair_from, self.first_whole) if (self.alive or self.need) else None
+            if tail is not None and (not got or max(got) < tail - timedelta(minutes=KBARS_TAIL_SLACK_MIN)):
+                # trades are flowing, so the market is open: an answer that stops short of the gap's end has
+                # not reached the minutes the tail of the series needs
+                raise RuntimeError(f"kbars ends before {tail:%m-%d %H:%M}")
         except Exception as e:  # noqa: BLE001
             self.beat()
             self.error = f"QUOTE_KBARS:{self.sanitize(e)}"[:120]
@@ -321,6 +338,16 @@ class QuoteFeed:
             self.valid_from = self.repair_from
         self.need = set()
         self.repair_from, self.kbars_at, self.error = None, None, None
+
+    def _last_series_minute(self, a, b):
+        """The last minute in [a, b) a series trade can print in, or None."""
+        m, n = _minute(b) - timedelta(minutes=1), 0
+        while m >= a and n < GAP_SCAN_MAX_MIN:
+            if self._series_trading(m):
+                return m
+            m -= timedelta(minutes=1)
+            n += 1
+        return None
 
     def _give_up(self, why):
         """A gap that will not be filled: nothing before the subscription's first whole minute is served."""
@@ -357,6 +384,11 @@ class QuoteFeed:
             if self.gap_from is not None and not self.down:
                 # trades again on the same subscription after a silence: whatever the quiet hid goes to kbars
                 self._break(self.gap_from, s + timedelta(minutes=1), now, self.clock())
+            if self.gap_from is None and self.newest is not None and s > self.newest + timedelta(minutes=1) \
+                    and self._day_session_since(self.newest, wall):
+                # TXF trades every day-session minute: a skipped one is ticks lost without a word (a short
+                # reconnect replays nothing) — the minute before it on goes to kbars
+                self._break(self.newest, s + timedelta(minutes=1), now, self.clock())
             if s < self.first_whole:
                 self.need.add(s)
                 continue
@@ -368,6 +400,11 @@ class QuoteFeed:
             if self.newest is None or s > self.newest:
                 self.newest = s
 
+    @staticmethod
+    def _day_session_since(newest, wall):
+        op = twf_feed.session_open(wall)
+        return op is not None and (op.hour, op.minute) == twf_feed.DAY_OPEN and newest >= op
+
     def step(self):
         now, t = self.now(), self.clock()
         try:
@@ -376,8 +413,12 @@ class QuoteFeed:
                 try:
                     self._subscribe(wanted, now, t)
                 except Exception as e:  # noqa: BLE001
-                    self.error = f"QUOTE_SUBSCRIBE:{self.sanitize(e)}"[:120]
-                    self._space(t)
+                    if _NOT_ENABLED_RE.search(str(e)):
+                        # no quote right on this key: the user's rep has to enable it — never retried this login
+                        self.error, self.resub_next = NOT_ENABLED, float("inf")
+                    else:
+                        self.error = f"QUOTE_SUBSCRIBE:{self.sanitize(e)}"[:120]
+                        self._space(t)
             if self.code is not None:
                 if self.down_flag:
                     self.down_flag = False
@@ -403,8 +444,18 @@ class QuoteFeed:
         self.resub_next = t + RESUB_SPACING_S[min(self.resub_n, len(RESUB_SPACING_S) - 1)]
         self.resub_n += 1
 
+    def _series_trading(self, now):
+        """twf_feed.trading, less the minutes the subscribed month has no series bar (13:30–15:00 on its own
+        settlement day: it stopped trading, the next month is not the series yet)."""
+        if not twf_feed.trading(now):
+            return False
+        if self.code is None:
+            return True
+        settle = pc.settlement_at(*pc.month_of(self.code)).date()
+        return not (now.date() == settle and twf_feed.in_gap(_minute(now), settle))
+
     def _silent(self, now, t):
-        if not twf_feed.trading(now) or self.subscribed_at is None:
+        if not self._series_trading(now) or self.subscribed_at is None:
             return False
         op = twf_feed.session_open(now)
         ref = max(self.last_tick_at or 0, self.subscribed_at, t - (now - op).total_seconds() if op else 0)
