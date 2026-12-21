@@ -108,7 +108,7 @@ EXPIRED = "Action already expired"
 BUILDER_REFUSED = "Builder fee"  # "Builder fee has not been approved." (T-pre ⑤); "not enough" unmeasured
 ORDER_GONE = "Order was never placed, already canceled, or filled."
 MIN_VALUE = "Order must have minimum value of $10."
-POST_ONLY_CROSS = "Post only order would have immediately matched"
+POST_ONLY_CROSS = "Post only order would have immediately matched"  # ", bbo was <bid>@<ask>. asset=<n>" (testnet 12-21)
 
 SENT_PATH = p("state/hyperliquid_sent.json")
 SENT_LOCK = p("state/hyperliquid_sent.lock")
