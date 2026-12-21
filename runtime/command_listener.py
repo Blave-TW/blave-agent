@@ -549,7 +549,9 @@ MAX_ACCOUNTS = 5   # = api openclaw/accounts.MAX_ACCOUNTS: the fuse until spec �
 # touched after an account is added: manager/start_reconciler.sh plans at once and removes it (_request_replan)
 ACCOUNTS_REPLAN_PATH = os.path.join(WORKSPACE_STATE, "accounts_replan")
 # the pause an account got when it was added, before 1.1.200 (Wei 12-21: an added account is no longer
-# paused). One still on goes with the whole-machine start, as an automatic pause does
+# paused). One still on goes with the whole-machine start, as an automatic pause does. Remove with the
+# _user_paused and portfolio_reporter._account_halt cases when no cloud report carries
+# halt.source == "account_added" (spec §4.3 item 8)
 ACCOUNT_ADDED = "account_added"
 # An account's pause the whole-machine start leaves on (Wei 12-13, M5): the user's own. Every other source
 # is an automatic pause, and goes with the machine's HALT.
@@ -822,7 +824,8 @@ def _auto_paused(acct):
 
 def _user_paused(acct):
     """USER_PAUSE is on and is the user's: not the account_added one an account got when added before 1.1.200
-    (its HALT may since be the reconciler's: the source stays in USER_PAUSE). Unreadable = the user's."""
+    (its HALT may since be the reconciler's: the source stays in USER_PAUSE). Unreadable = the user's. The
+    account_added case goes with ACCOUNT_ADDED (its removal condition there)."""
     path = _user_pause_path(acct)
     if not os.path.exists(path):
         return False
@@ -2268,7 +2271,7 @@ def _cmd_account_credentials(args, env, channel):
             # no keys landed: the listed row goes too — a retry starts clean (same name)
             _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
         raise
-    added = new and account != venue
+    added = new
     if added:
         try:   # its state folder: _kick_reconciler skips an account without one (taken for a removed account)
             os.makedirs(os.path.join(WORKSPACE_STATE, "accounts", account), exist_ok=True)
