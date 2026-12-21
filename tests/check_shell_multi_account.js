@@ -90,11 +90,14 @@ ok("啟動流程:部分成功照成功收(不走 trHeldVenue 那條)、沒起來
   && /!trHeldVenue\(res\) && !trHeldAccts\(res\) && S\.pending === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(saveStart));
 { const P = new Function("trExecState", "trAcctList", "trAcctStateHere", cutF(src, "trPendState") + "; return trPendState;")(() => "running", trAcctList, trAcctStateHere);
   const RA = new Function(cutF(src, "trRestartArgs") + "; return trRestartArgs;")();
-  const mk = (h2, run2) => ({ alive: true, report: { trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: h2 }], daemon: { restart_account: true, reconcilers: { binance: { running: true }, okx__a2: { running: run2 } } } } });
+  const mk = (h2, run2, x) => ({ alive: true, report: { trade_accounts: [{ id: "binance", bound: true, halt: {} }, Object.assign({ id: "okx__a2", bound: true, halt: h2 }, x || {})], daemon: { restart_account: true, reconcilers: { binance: { running: true }, okx__a2: { running: run2 } } } } });
   ok("帳戶範圍的啟動等回報(trPendState):看那個帳戶,不看整機——整台在跑、這個帳戶還暫停著／對帳器沒起來就還沒收斂;整機範圍照 trExecState",
     P(mk({ halted: true, source: "web" }, true), { want: "running" }) === "running" && P(mk({ halted: true, source: "web" }, true), { acct: "okx__a2" }) === "paused"
     && P(mk({}, false), { acct: "okx__a2" }) === "down" && P(mk({}, true), { acct: "okx__a2" }) === "running" && P(mk({ halted: true, source: "reconciler" }, true), { acct: "okx__a2" }) === "auto"
-    && P(mk({}, true), { acct: "okx__a9" }) === null);
+    && P(mk({}, true), { acct: "okx__a9" }) === null
+    // §0 H3:新增後還沒心跳的 starting／nobeat 也算起來了(稽核 ma-hotfix-web-shell 存活突變 2)
+    && P(mk({}, true, { alive: false, heartbeat_at: null, starting: true }), { acct: "okx__a2" }) === "running"
+    && P(mk({}, true, { alive: false, heartbeat_at: null, starting: false }), { acct: "okx__a2" }) === "running");
   ok("補起對帳器的參數(trRestartArgs):帳戶範圍而且 daemon 說收 {account} 才帶;舊 daemon、整機範圍都是 {}",
     J(RA(mk({}, false), "okx__a2")) === J({ account: "okx__a2" }) && J(RA(mk({}, false), null)) === "{}" && J(RA({ report: { daemon: {} } }, "okx__a2")) === "{}" && J(RA(null, "okx__a2")) === "{}"); }
 { const f = new Function("t", "trHeldCodeKey", "trAcctName", "trVenueLabel", "LANG", cutF(src, "trHeldPartialText") + "; return trHeldPartialText;")(globalThis.t, trHeldCodeKey, trAcctName, (v) => v.toUpperCase(), "zh");
@@ -340,7 +343,26 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
   T.pending = { want: "running", acct: "okx__a2" }; REP.v = rep({ halted: true, source: "web" }, true); const b4 = mkB(); F.trPaintScopeBtn(b4, "running"); T.pending = null;
   ok("…選的帳戶不在清單了:退回全部(TR.scope 清掉、不退 list[0]),主鈕照整機;雲端視角同一套(F 第八刀),雲端主機沒在跑照整機鈕;這個帳戶的啟動在途時主鈕 aria-disabled＋is-busy",
     gone === null && s0 === null && on3 === false && !!cl && cl.id === "okx__a2" && clOn.on && clOn.b.dataset.act === "start" && clOff.on === false && b4.attrs["aria-disabled"] === "true" && b4.classList.on.has("is-busy"));
+  // spec multi-account-manage §0 H2／H3:雲端(沒有 reconcilers)選進心跳過期、沒暫停的帳戶 → resume 只會回 (none paused),不給〔啟動這個帳戶〕;
+  // 新增後還沒心跳的 starting／nobeat 照「在下單」給〔暫停這個帳戶〕(安全方向),nobeat 也不給啟動;本機 down 照給啟動(只起那一支)
+  T.env = "cloud"; T.st = { kind: "running" };
+  const cloudRep = (x) => ({ trade_accounts: [{ id: "binance", bound: true, halt: {}, alive: true, heartbeat_at: 1 }, Object.assign({ id: "okx__a2", bound: true, halt: {} }, x)] });
+  const hz = [paint(cloudRep({ alive: false, heartbeat_at: 1, starting: false })), paint(cloudRep({ alive: false, heartbeat_at: null, starting: true })), paint(cloudRep({ alive: false, heartbeat_at: null, starting: false }))];
+  T.env = "local"; T.st = null;
+  const hzR = rep({}, false, { alive: false, heartbeat_at: null, starting: true }); hzR.daemon.reconcilers.okx__a2.wanted = true;   // 監督者要它起來、下一個 tick 才 spawn
+  const hzLocal = paint(hzR);
+  ok("§0 H2／H3 頁首主鈕:雲端心跳過期沒暫停、開通中(starting)、沒有在下單(nobeat)都是〔暫停這個帳戶〕、沒有〔啟動這個帳戶〕;本機剛新增、下一個 tick 才 spawn(N-1)也是暫停",
+    hz.every((x) => x.on && x.b.dataset.act === "pause" && x.b.textContent === "macct.pause") && hzLocal.on && hzLocal.b.dataset.act === "pause", hz.concat([hzLocal]).map((x) => [x.on, x.b.dataset.act]));
   T.scope = "okx__a2"; }
+// §0 H3 觸發器:沒在下單的數 n 不算 starting／nobeat;只有 nobeat 的紅點(n 是 0)不念「0 個沒在下單」(= 網頁;稽核 ma-hotfix-web-shell)
+ok("§0 H3 觸發器:n 用 trAcctRuns 篩、aria 要 alerts 而且 n 才用 macct.ariaN;trAcctRuns 收 run／starting／nobeat、不收 down 與暫停",
+  /n = list\.filter\(\(x\) => \{ const s = trAcctStateHere\(r, x\); return !trAcctRuns\(s\) && s !== "unknown"; \}\)\.length/.test(cutF(src, "trPaintAcctTrig"))
+  && /t\(alerts && n \? "macct\.ariaN" : "macct\.aria", \{ label, n \}\)/.test(cutF(src, "trPaintAcctTrig"))
+  && ["run", "starting", "nobeat"].every(trAcctRuns) && !["down", "paused", "auto", "unknown", "idle"].some(trAcctRuns));
+// §0 H3 第 4 點:帳戶視圖、新增後還沒心跳(trAcctLens 的 __starting)時頁首寫開通中／沒有在下單,不講執行中(trStateParts 在跑的那一支之後蓋上去)
+ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap.pending、nobeat → tr.s.notTrading",
+  /if \(state === "running" && r\.__acct && r\.__starting\) \{ const w = t\(r\.__starting === "nobeat" \? "tr\.s\.notTrading" : "cap\.pending"\); p = P\(w, w\); \}/.test(cutF(src, "trStateParts"))
+  && trAcctLens({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {}, alive: false, heartbeat_at: null, starting: false }], reconciler: { alive: true } }, "okx__a2").__starting === "nobeat");
 { const tr = [], boxes = [], T = { env: "local", scope: null, poAcct: "binance", edits: { x: 1 }, raw: {}, picked: null, ct: { edits: {} }, sig: {} }, dirty = { v: false };
   const F = new Function("TR", "trackEvent", "trPaint", "trPoAcct", "trReport", "trUnsaved", "confirmBox", "t", "trAcctName", "trVenueLabel", "$", cutF(src, "trSetScope") + "; return trSetScope;")(
     T, (e, p) => tr.push([e, p]), () => {}, () => T.poAcct, () => ({}), () => dirty.v, (o) => boxes.push(o), globalThis.t, () => "主", (v) => v, () => null);
@@ -944,6 +966,13 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
   T.st.report = RW; const al = W.trAlsoResumes(RW), al0 = W.trAlsoResumes(R0);
   ok("整機框「也會恢復」(canon confirm-modal 多帳戶;= 網頁 pfAlsoResumes):會被整機啟動解掉的自動暫停帳戶一列(名字＋已自動暫停);用戶按的暫停不列、沒有就不出",
     !!al && al.kids[0].text === "macct.also" && al.kids[1].kids.length === 1 && al.kids[1].kids[0].kids[0].text === "副" && al.kids[1].kids[0].kids[1].text === "macct.st.auto" && al0 === null, al);
+  // spec multi-account-manage §0 H1:舊版留下的 account_added、1.1.200 回報 user:false → 整機啟動會解,列進「也會恢復」、原因寫「新增後沒啟動過」;舊回報(兩欄都沒帶)照留著、不列
+  const RA = (h) => Object.assign({}, R0, { trade_accounts: [R0.trade_accounts[0], Object.assign({}, R0.trade_accounts[1], { halt: h })] });
+  T.st.report = RA({ halted: true, source: "account_added", user: false, user_paused: false, at: 3 }); const alA = W.trAlsoResumes(T.st.report);
+  T.st.report = RA({ halted: true, source: "account_added", at: 3 }); const alOld = W.trAlsoResumes(T.st.report);
+  T.st.report = RA({ halted: true, source: "account_added", user: true, at: 3 }); const alUser = W.trAlsoResumes(T.st.report); T.st.report = RW;
+  ok("§0 H1「也會恢復」:account_added＋user:false 列進來、原因 macct.alsoAdded(不印機器的英文 reason);兩欄都沒帶、user:true 不列",
+    !!alA && alA.kids[1].kids.length === 1 && alA.kids[1].kids[0].kids[1].text === "macct.alsoAdded" && alOld === null && alUser === null, [alA, alOld, alUser]);
   let gone = null; const ran = W.trLensRun({ id: "okx__a9", name: "x" }, () => "ran", () => { gone = "gone"; return 1; });
   ok("trLensRun:帳戶不在清單 → 叫 gone、不跑、不換報告;acct 是 null 照原樣跑", ran === 1 && gone === "gone" && T.st.report === RW && W.trLensRun(null, () => T.st.report) === RW);
 }
@@ -955,7 +984,7 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
 // ── 頁首與分頁跟著帳戶換(第七刀;= 網頁 pfLensId／pfLensSync／pfAcctHeadTail)──
 { const T = { env: "local", scope: null, view: "tr", tab: "pos", st: null }, ST = { v: "running" };
   const env = { TR: T, trReport: () => T.st && T.st.report, trMulti, trAcctList, trAcctStateHere, trVenueLabel: (v) => v, t: globalThis.t, trAllAcctsPaused, trRestartKind: () => null,
-    trExecState: () => ST.v, trAcctLens, TR_ACCT_HEAD_KEY: null };
+    trExecState: () => ST.v, trAcctLens, trAcctRuns, TR_ACCT_HEAD_KEY: null };
   const F = new Function(...Object.keys(env), "TR_ACCT_HEAD_KEY = " + (/const TR_ACCT_HEAD_KEY = (\{[^\n]*\});/.exec(src) || [, "null"])[1] + ";\n"
     + ["trScopeAcct", "trScopeLayer", "trScopeHeadAcct", "trScopeTabAcct", "trAcctHeadTail", "trLensRun"].map((n) => cutF(src, n)).join("\n")
     + "; return { trScopeHeadAcct, trScopeTabAcct, trAcctHeadTail, trLensRun };")(...Object.values(env));
@@ -974,6 +1003,10 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     + "都在跑、整機層(dead)、帳戶視圖裡、單帳戶、選了帳戶都不出",
     out[0] === 'macct.headAuto{"name":"副"}' && out[1] === 'macct.headN{"n":2}' && out[2] === 'macct.headUnreach{"name":"副"}' && out[3] === null && out[4] === null && out[5] === null && out[6] === null
     && out[7] === 'macct.headPaused{"name":"副"}' && scoped === null, out.concat([scoped]));
+  // §0 H3:沒有過心跳的 nobeat／starting 照「在下單」不進句尾(稽核 ma-hotfix-web-shell 存活突變 3);只有它跟一個自動暫停時寫自動暫停那一個
+  const nb = (st) => rep([acc("binance"), acc("okx__a2", {}, { alive: false, heartbeat_at: null, starting: st })]);
+  const nbMix = rep([acc("binance"), acc("okx__a2", {}, { alive: false, heartbeat_at: null, starting: false }), acc("bybit__a3", { halted: true, source: "reconciler" })]);
+  ok("§0 H3 頁首句尾:nobeat、starting 不算沒在下單(不寫名字、不算進數)", tail(nb(false)) === null && tail(nb(true)) === null && tail(nbMix) === 'macct.headAuto{"name":"三"}', [tail(nb(false)), tail(nb(true)), tail(nbMix)]);
   T.st = { report: r1 }; T.scope = "okx__a2";
   const h1 = F.trScopeHeadAcct(); ST.v = "halted"; const h2 = F.trScopeHeadAcct(); T.tab = "pos"; const t2 = F.trScopeTabAcct(); ST.v = "running";
   T.view = "po"; const h3 = F.trScopeHeadAcct(), t3 = F.trScopeTabAcct(); T.view = "tr"; T.tab = "over"; const t4 = F.trScopeTabAcct(); T.tab = "hist"; const t5 = F.trScopeTabAcct(); T.tab = "set"; const tSet = F.trScopeTabAcct(); T.tab = "pos";
