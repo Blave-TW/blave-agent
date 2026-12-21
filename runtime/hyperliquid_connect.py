@@ -51,6 +51,12 @@ LAST_LOOK_S = 35 * 60        # past this an approved key is still dropped (N5)
 CONFIRM_EVERY_S = 60
 VALID_MS = 180 * 86_400_000  # §18 item 12
 REVOKE_VALID_MS = 15 * 60_000  # 【待 P6 ④】the shortest validUntil Hyperliquid takes is not measured yet
+# a commit refused for good (the key is dropped and the page told); anything else (UNKNOWN, Hyperliquid or the
+# confirmation child unreachable, .env unreadable) leaves the approved key pending for the next look until the TTL
+FINAL_REFUSALS = frozenset(("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "AGENT_FOREIGN", "MAIN_KEY",
+                            "NO_ACCOUNT", "SINGLE_ONLY", "ACCOUNT_LIMIT", "ONE_PER_MACHINE", "OS_UNSUPPORTED",
+                            "BAD_NAME", "USE_CONNECT_FLOW", "INCOMPLETE_PAIR", "BAD_FORMAT", "UPDATE_WORKSPACE",
+                            "UPDATE_APP"))
 REFUSED_CODES = ("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
 USE_CONNECT_FLOW = ("USE_CONNECT_FLOW: Hyperliquid 只能從連接框的〔用錢包連接〕綁定,沒有儲存 "
                     "(Hyperliquid binds through its connect flow only — not saved)")
@@ -392,7 +398,8 @@ def confirm_now(args):
 
 
 def _drop_pending(agents):
-    """Takes these keys out of the pending area of both files (caller does NOT hold .env.lock)."""
+    """Takes these keys out of the pending area of both files (caller does NOT hold .env.lock); their addresses go to
+    `retired`, so one the user did approve still counts as this machine's in the page's precheck (§3.8 limit 5)."""
     if not agents:
         return
     cl = _cl()
@@ -406,6 +413,7 @@ def _drop_pending(agents):
         if any(a in pub["pending"] for a in agents):
             for a in agents:
                 pub["pending"].pop(a, None)
+            pub["retired"] = [a for a in pub["retired"] if a not in agents] + list(agents)
             _write(p["public"], pub, False)
 
 
@@ -448,6 +456,18 @@ def settle(agent, meta, replaced=False):
             try:
                 out = commit(agent)
             except Exception as e:
+                first = str(e).split(":", 1)[0].strip() if isinstance(e, ValueError) else None
+                still = agent in read_public()["pending"]
+                if first not in FINAL_REFUSALS and still and not (replaced or age >= PENDING_TTL_S):
+                    return None   # approved, but this commit could not finish: the next look tries again
+                if not still:   # promote ran: whether .env names it decides bound or a key to take back
+                    if _marker_bound(agent):
+                        retire_old(agent, meta.get("account"), user)
+                        _final(meta, agent, "bound")
+                        return "bound"
+                    _discard_key(agent)
+                    _final(meta, agent, "refused", "UNKNOWN")
+                    return "refused"
                 code = _refused_code(e)
             else:
                 acct = out.get("account") if isinstance(out, dict) else None
@@ -533,6 +553,32 @@ def promote(agent, account, main):
     pub["keys"][agent] = {"account": account, "main": main, "name": meta.get("name"),
                           "valid_until": meta.get("valid_until")}
     _write(p["public"], pub, False)
+
+
+def _marker_bound(agent):
+    """.env names vault:<agent> on some line. Unreadable counts as bound: a key is never taken back on a guess."""
+    try:
+        text = atomic_file.read_bytes(os.path.join(os.path.dirname(_paths()["lock"]), ".env")).decode("utf-8", "replace")
+    except OSError:
+        return True
+    want = "vault:" + agent
+    return any(l.partition("=")[2].strip().strip("\"'").lower() == want for l in text.splitlines())
+
+
+def _discard_key(agent):
+    """A key promote moved but .env never named: out of keys, into retired (best effort)."""
+    cl = _cl()
+    p = _paths()
+    try:
+        with cl._env_lock():
+            vault, pub = _read_vault(), read_public()
+            vault["keys"].pop(agent, None)
+            pub["keys"].pop(agent, None)
+            pub["retired"] = [a for a in pub["retired"] if a != agent] + [agent]
+            _write(p["vault"], vault, True)
+            _write(p["public"], pub, False)
+    except Exception as e:
+        cl._log(f"hyperliquid unbound key not dropped ({type(e).__name__})")
 
 
 def retire_old(agent, account, main):

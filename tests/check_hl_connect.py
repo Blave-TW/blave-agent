@@ -224,10 +224,16 @@ check([a[3] for a in ACKS] == [{"phase": "refused", "pending_id": pid(3), "accou
                                 "code": "MODE_UNSUPPORTED"}]
       and raw(P(".env")) == before[P(".env")] and A2 not in load(VAULT)["pending"] and not load(VAULT)["keys"],
       "C approved but the bind's gate refuses → refused with its code on the keygen's id, .env unchanged, key gone", ACKS)
+check(A2 in load(PUBLIC)["retired"], "C …its address kept in retired (the user did approve it: still this machine's)")
 del ACKS[:]
 r = keygen(n=4)
 A3 = r["agent_address"]
 ROLES[A3] = ("agent", MAIN)
+CONFIRM["answer"] = "UNKNOWN: Hyperliquid unreachable"
+before = snap()
+hc.confirm_tick()
+check(not ACKS and snap() == before and A3 in load(VAULT)["pending"],
+      "C approved but the commit cannot finish now (UNKNOWN) → the key stays pending, no ack, tried again next look", ACKS)
 CONFIRM["answer"] = None
 hc.confirm_tick()
 env = env_lines()
@@ -299,6 +305,29 @@ hc.confirm_tick()
 check(not ACKS and A9 in load(PUBLIC)["pending"], "C Hyperliquid unreachable within the TTL → still waiting")
 ROLES[A9] = ("missing", None)
 
+# promote went through but .env could not be written: answered refused (UNKNOWN), .env still names the bound key
+del ACKS[:]
+r = keygen(account="hyperliquid", n=13)
+A11 = r["agent_address"]
+ROLES[A11] = ("agent", MAIN)
+real_replacing = hc.atomic_file.replacing
+
+
+def _env_fails(path, *a, **k):
+    if os.path.basename(path) == ".env":
+        raise OSError("disk full")
+    return real_replacing(path, *a, **k)
+
+
+hc.atomic_file.replacing = _env_fails
+hc.confirm_tick()
+hc.atomic_file.replacing = real_replacing
+check([(a[3]["phase"], a[3].get("code")) for a in ACKS if a[0] == "cmd13"] == [("refused", "UNKNOWN")]
+      and env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A6 and A11 not in load(PUBLIC)["pending"]
+      and set(load(VAULT)["keys"]) == {A6} and set(load(PUBLIC)["keys"]) == {A6} and A11 in load(PUBLIC)["retired"],
+      "C the key moved but .env was not written → refused UNKNOWN, the moved key taken back (retired), the bound "
+      "marker and its key unchanged", ACKS)
+
 # a commit straight from a script is the same gate: not pending → refused; the flag never takes a caller's main
 try:
     hc.commit("0x" + "9" * 40)
@@ -334,8 +363,8 @@ del ACKS[:]
 r = cl.dispatch({"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}})
 vault, pub = load(VAULT), load(PUBLIC)
 check("HYPERLIQUID_SECRET_KEY" not in env_lines() and not vault["keys"] and not pub["keys"] and A6 in pub["retired"]
-      and not vault["pending"] and [a[3]["phase"] for a in ACKS] == ["expired"],
-      "U unbind: the key leaves the store (address into retired), its pending connect answered expired", (r, ACKS))
+      and not vault["pending"],
+      "U unbind: the key leaves the store (address into retired)", (r, ACKS))
 
 del ACKS[:]
 r = keygen(account="new", n=12)
