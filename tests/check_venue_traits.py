@@ -208,11 +208,21 @@ for t in (venue_traits, rt_traits):
 #  1. the machine refuses pasted HYPERLIQUID_* on both public bind paths (USE_CONNECT_FLOW), not bind_check's plain pair
 #  2. the desktop daemon's secret line carries the "hyperliquid" slot, or a local flatten cannot sign its closes
 if venue_traits.TRAITS["hyperliquid"]["verified_modes"]:
-    _cl = open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read()
+    def _fn_strings(path, name):
+        """String constants in the body of top-level def `name` (docstring excluded); None if no such def."""
+        fn = next((f for f in ast.parse(open(path, encoding="utf-8").read()).body
+                   if isinstance(f, ast.FunctionDef) and f.name == name), None)
+        if fn is None:
+            return None
+        body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+        return {n.value for b in body for n in ast.walk(b) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    _cl_path = os.path.join(ROOT, "runtime", "command_listener.py")
     _ld = ast.parse(open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read())
     _sla = next((f for f in _ld.body if isinstance(f, ast.FunctionDef) and f.name == "secret_line_all"), None)
-    check("USE_CONNECT_FLOW" in _cl,
-          "Hyperliquid open: _cmd_credentials / _cmd_account_credentials refuse HYPERLIQUID_* with USE_CONNECT_FLOW")
+    for _fn in ("_cmd_credentials", "_cmd_account_credentials"):
+        _strs = _fn_strings(_cl_path, _fn)
+        check(_strs is not None and any("USE_CONNECT_FLOW" in v for v in _strs),
+              f"Hyperliquid open: {_fn} refuses HYPERLIQUID_* with USE_CONNECT_FLOW (in its body, not a comment)")
     check(_sla is not None and "hyperliquid" in ast.dump(_sla),
           "Hyperliquid open: local_daemon.secret_line_all carries the hyperliquid slot")
 else:

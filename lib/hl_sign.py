@@ -939,7 +939,10 @@ def key_present(env):
         return None
     agent = m.group(1).lower()
     kb = _key_bytes(_vault_secret(agent))
-    return kb is not None and _agent_address(kb) == agent
+    present = kb is not None and _agent_address(kb) == agent
+    if present:
+        _missing_clear(agent)   # seen back: a later one-off miss starts a fresh grace, not an old stamp's
+    return present
 
 
 def signer_address(env):

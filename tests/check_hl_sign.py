@@ -605,6 +605,10 @@ t("⑧ key_present: the store has a key giving the marker's address / not / plai
   hl_sign.key_present(env()) is True and hl_sign.key_present(marker_only) is False
   and hl_sign.key_present(plain_env()) is None)
 env()   # the store has KEY again
+hl_sign._missing_write({AGENT.lower(): clock[0] - 3600})
+t("⑧ key_present seeing the key clears an old stamp (a later one-off miss gets a fresh 120 s, not instant gone)",
+  hl_sign.key_present(env()) is True and AGENT.lower() not in hl_sign._missing_doc())
+hl_sign._missing_write({AGENT.lower(): clock[0] - 3600})
 t("⑧ a key that shows up again signs and clears its stamp",
   isinstance(hl_sign.sign_action(env(), NOOP, 7, EXP, True), dict)
   and AGENT.lower() not in hl_sign._missing_doc())
