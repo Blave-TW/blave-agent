@@ -332,6 +332,10 @@ cr.note_rolls("capital")
 check(not (cr._load_state().get(cr._ROLLS) or {}).get("read"), "W9 no table: nothing recorded, no error")
 check("def note_rolls" in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
       and "note_rolls(venue)" in src, "W10 the reconciler's poll reads the table")
+_tp = src[src.index("def _ctpro_tamper_poll"):]
+_tp = _tp[:_tp.index("\ndef ")]
+check(-1 < _tp.find("_ctpro_polls_here(") < _tp.find("note_rolls(venue)"),
+      "W10b only the process that polls CTPro reads the roll table (polls_here returns first; one shared record per machine)")
 
 # ── R: replay, three brokers ─────────────────────────────────────────────────────────────────────────────────
 print("== R replay")
@@ -647,7 +651,7 @@ print("== Q audit round 1")
 cr._now = lambda: ROLL + 30000
 for venue in ("capital", "president", "sinopac"):
     old, new = CODES[venue]
-    # B1 a short with nothing in flight written off: the file comes down with the book, one P2 row, no 補 / five checks
+    # B1 a short with nothing in flight written off: the file comes down with the book, one P2 row, no 補 / six checks
     setup(venue, held=2)
     windows(False)
     pf._ACCOUNT_SHORT_MIN_S = 0
@@ -657,7 +661,7 @@ for venue in ("capital", "president", "sinopac"):
     check(BOOK[venue]["TMF"] == 0 and cr._load_state()["TMF"]["target"] == 0 and len(rows) == 1
           and rows[0].get("p1") is False and rows[0].get("written") is True
           and "補" not in rows[0]["error"] and cr.CHECK_WORDS not in rows[0]["error"],
-          f"Q1 ({venue}) written off: book 0, CTPro's file 0, one P2 row without 補 or the five checks ({rows})")
+          f"Q1 ({venue}) written off: book 0, CTPro's file 0, one P2 row without 補 or the six checks ({rows})")
     for t in (ROLL + 30200, ROLL + 30300):
         step(venue, [], t)
     lag = [r for r in errors() if r.get("why") == "lag"]
