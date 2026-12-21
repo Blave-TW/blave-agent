@@ -221,6 +221,9 @@ api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 5), 300, 2))
 s = write_now(f, clk)
 check(api.n("kbars") == 0 and s.get("ok") is False, "no kbars before the subscribe minute has closed + "
       f"{sq.KBARS_AFTER_S}s (it would miss that minute)", api.calls)
+check(at(2026, 12, 22, 9, 0) not in f.books.get("TXFA7", {}),
+      "the half-seen subscribe minute never enters the book from ticks (a gap with no kbars later would serve it)",
+      sorted(f.books.get("TXFA7", {}))[:3])
 clk.go(at(2026, 12, 22, 9, 1, 25))
 api.cb(tick("TXFA7", at(2026, 12, 22, 9, 1, 40), 305, 1))
 s = write_now(f, clk)
