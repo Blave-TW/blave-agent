@@ -751,17 +751,41 @@ def _taipei_day(now):
 _COUNT = {}  # {date: {kind: n}}: what this process counted, kept when the file cannot be read
 
 
+_BOOK = {"mtime": None, "days": {}}  # the count file as last read, re-read only when its mtime moves
+
+
 def _count_book():
+    """{day: {kind: n}} from the count file; {} when there is none; None when it is there but unreadable
+    (corrupt, locked) — today then counts as QUERY_HARD at least (_day_counts), never as 0."""
+    try:
+        mtime = os.stat(COUNT_PATH).st_mtime_ns
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return None
+    if mtime == _BOOK["mtime"]:
+        return dict(_BOOK["days"])
     try:
         book = load_json(COUNT_PATH, encoding="utf-8")
-        days = book.get("days") if isinstance(book, dict) else None
-        return days if isinstance(days, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        return None
+    days = book.get("days") if isinstance(book, dict) else None
+    if not isinstance(days, dict):
+        return None
+    _BOOK.update(mtime=mtime, days=dict(days))
+    return dict(days)
 
 
 def _day_counts(days, day):
-    """{kind: n} for `day`: the file's and this process's, the larger of each (never undercounted)."""
+    """{kind: n} for `day`: the file's and this process's, the larger of each (never undercounted). An
+    unreadable file (days None) counts as QUERY_HARD: no entry, no scheduled read — closes still go."""
+    if days is None:
+        mem = _COUNT.get(day, {})
+        out = {k: int(mem.get(k) or 0) for k in ("margin", "positions")}
+        out["positions"] = max(out["positions"], QUERY_HARD - out["margin"])
+        return out
     got = days.get(day) if isinstance(days.get(day), dict) else {}
     mem = _COUNT.get(day, {})
     out = {}
@@ -769,7 +793,7 @@ def _day_counts(days, day):
         try:
             out[k] = max(int(got.get(k) or 0), int(mem.get(k) or 0))
         except (TypeError, ValueError):
-            out[k] = int(mem.get(k) or 0)
+            out[k] = max(int(mem.get(k) or 0), QUERY_HARD if k == "positions" else 0)
     return out
 
 
@@ -790,21 +814,23 @@ def _note_query(kind, now=None, close=False):
     c = _day_counts(days, day)
     total = c["margin"] + c["positions"]
     if total >= QUERY_STOP:
-        raise QueryBudget(f"今天已查永豐帳戶 {total} 次，到了永豐一天 1,000 次的上限，平倉也送不出去，"
-                          f"明天才再查")
+        raise QueryBudget("今天查永豐帳戶的次數已到永豐一天 1,000 次的上限，平倉也送不出去，明天才再查")
     if total >= QUERY_CEIL and not close:
-        raise QueryBudget(f"今天已查永豐帳戶 {total} 次，{QUERY_CEIL} 次之後只留給平倉，明天才再查"
-                          f"（永豐規定一天不能超過 1,000 次）")
+        raise QueryBudget("今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉和一般讀帳先停到明天，平倉照常")
     c[kind] += 1
     _COUNT.clear()
     _COUNT[day] = dict(c)
-    days[day] = dict(c)
-    for old in sorted(days)[:-COUNT_KEEP_DAYS]:
-        days.pop(old, None)
-    try:
-        _atomic_write(COUNT_PATH, {"days": days})
-    except OSError as e:
-        _log(f"query count not written ({type(e).__name__}) — counted in memory")
+    if days is None:
+        # never overwritten with a guess: the file may hold a higher count; this process counts from 900 on
+        _log("query count file unreadable — counted in memory from 900 (no entries, no scheduled reads)")
+    else:
+        days[day] = dict(c)
+        for old in sorted(days)[:-COUNT_KEEP_DAYS]:
+            days.pop(old, None)
+        try:
+            _atomic_write(COUNT_PATH, {"days": days})
+        except OSError as e:
+            _log(f"query count not written ({type(e).__name__}) — counted in memory")
     if total + 1 in (QUERY_SOFT, QUERY_HARD):
         _log(f"永豐 account queries today: {total + 1} — "
              + ("reads slowed to every 15 minutes" if total + 1 == QUERY_SOFT
@@ -1056,8 +1082,7 @@ def execute(api, acct, req, simulation, timeout=None):
         if fields["intent"] == "entry":
             _refused_again(leg, months)  # a close is always read live
         if fields["intent"] == "entry" and queries_today()["total"] >= QUERY_HARD:
-            raise UserRefusal(f"今天查永豐帳戶的次數已到 {QUERY_HARD} 次，新倉先暫停到明天，平倉照常"
-                              f"（永豐規定一天不能超過 1,000 次）")
+            raise UserRefusal("今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照常")
         snap = read_positions(api, acct, close=fields["intent"] == "reduce")
         try:
             code, octype = pick_contract(snap["positions"], fields["symbol"], fields["intent"],
@@ -1092,7 +1117,9 @@ def execute(api, acct, req, simulation, timeout=None):
     # (an IOC the market did not take) or an unknown outcome — either may already be a position.
     for price_type in ("MKT", "MKP"):
         try:
+            sent_at = time.time()
             sinopac_vault.mark_order_sent()
+            _SENT.update(at=sent_at, reduce=fields["intent"] == "reduce")
         except OSError as e:
             err = f"last-order marker not written ({type(e).__name__}) — not sent"
             guard.audit("order_error", error=err, contract=code, price_type=price_type, **fields)
@@ -1131,6 +1158,9 @@ def execute(api, acct, req, simulation, timeout=None):
     return dict(base, status="filled" if qty else "sent", fill_qty=float(qty), avg_fill_price=avg)
 
 
+# this process's last send (before its marker was written): its settle read and whether it was a close — kept
+# here, not re-read from the marker file, so a marker that cannot be read never turns into a read every 20 s
+_SENT = {"at": 0.0, "reduce": False}
 _REFUSED = {}  # {entry leg: pick_contract's refusal on a live read}: cleared at every login
 
 
@@ -1235,14 +1265,6 @@ def _beat():
             pass
     except OSError:
         pass
-
-
-def _settled_read_at():
-    """When an early re-read counts as showing every send so far: ORDER_SETTLE_S after the last."""
-    try:
-        return max(time.time(), sinopac_vault.settled_at())
-    except sinopac_vault.MarkerUnreadable:
-        return time.time() + sinopac_vault.ORDER_SETTLE_S
 
 
 def _held_rows():
@@ -1449,6 +1471,11 @@ def _login_with_retry(c, bound_key=None, streak=None, until=None):
             sys.exit(0)  # nothing held: no session yet
         if until is not None and time.time() >= until:
             _log("trading window over before a login got in — logged out until the next one")
+            # the next window's streak starts afresh: its notice never counts the hours logged out (the ladder stays)
+            try:
+                _atomic_write(RETRY_PATH, dict(st, since=None, announced_at=None))
+            except OSError as e:
+                _log(f"login retry state not reset ({type(e).__name__})")
             return None
         if bound_key is not None and _bound_key() not in (None, bound_key):
             _log("永豐 unbound or rebound while waiting to log in — not logging in")
@@ -1664,12 +1691,23 @@ def _at(day, hm):
     return datetime(day.year, day.month, day.day, hm[0], hm[1], tzinfo=contracts.TAIPEI).timestamp()
 
 
+_SKEW = {"at": None, "off": 0.0}
+SKEW_MEMO_S = 5.0
+
+
+def _corrected(now):
+    """lib/tw_clock.corrected, its skew file read at most every SKEW_MEMO_S (the loop asks every tick)."""
+    if _SKEW["at"] is None or abs(now - _SKEW["at"]) > SKEW_MEMO_S:
+        _SKEW.update(at=now, off=now - tw_clock.corrected(now))
+    return now - _SKEW["off"]
+
+
 def window(now=None):
     """(kind, key, end) of the trading window `now` falls in — kind 'day' / 'night' / 'post', key one
     per window (a fresh login each), end its machine epoch — or (None, None, None). On lib/tw_clock's
     corrected clock; holidays are not known (a holiday window logs in and reads)."""
     now = time.time() if now is None else now
-    real = tw_clock.corrected(now)
+    real = _corrected(now)
     off = now - real
     t = datetime.fromtimestamp(real, contracts.TAIPEI)
     d, wd = t.date(), t.weekday()
@@ -1686,7 +1724,7 @@ def window(now=None):
 
 
 def in_session(now=None):
-    return tw_clock.in_session(tw_clock.corrected(time.time() if now is None else now))
+    return tw_clock.in_session(_corrected(time.time() if now is None else now))
 
 
 def cadence(holding, used):
@@ -1702,9 +1740,9 @@ def _closing_read_due(kind, now, pos_q):
     """The day window past 13:45 with no positions read since: its one closing read."""
     if kind != "day" or in_session(now):
         return False
-    real = tw_clock.corrected(now)
+    real = _corrected(now)
     after = _at(datetime.fromtimestamp(real, contracts.TAIPEI).date(), tw_clock.DAY[1]) + CLOSE_READ_AFTER_S
-    return real >= after and tw_clock.corrected(pos_q) < after
+    return real >= after and pos_q - (now - real) < after
 
 
 def due(kind, now, pos_q, margin_q, holding, used):
@@ -1745,20 +1783,13 @@ def _holding(cur, now):
     return any(isinstance(r, dict) and float(r.get("lots") or 0) for r in pend.values())
 
 
-def _lagging(pos_q):
-    """A send this machine made is not in the newest positions read yet (reconciler's snapshot_caught_up)."""
-    try:
-        last = sinopac_vault.last_order_at()
-    except Exception:
-        return True
-    return bool(last) and pos_q < last + sinopac_vault.ORDER_SETTLE_S
+def _settle_owed(pos_q):
+    """This process's last send is not in the newest positions read yet (the reconciler's snapshot_caught_up)."""
+    return bool(_SENT["at"]) and pos_q < _SENT["at"] + sinopac_vault.ORDER_SETTLE_S
 
 
-def _marker():
-    try:
-        return sinopac_vault.last_order_at() or 0.0
-    except Exception:
-        return 0.0
+def _settle_at():
+    return max(time.time(), _SENT["at"] + sinopac_vault.ORDER_SETTLE_S)
 
 
 def refuse_requests(why):
@@ -1796,19 +1827,19 @@ def _carried(bound_key, now):
         return None
     if now - float(snap.get("query_started_at") or 0) > CARRY_MAX_S:
         return None
-    return {k: v for k, v in snap.items() if k not in ("read_at", "key_fp", "maintenance", "poll_s", "queries")}
+    return {k: v for k, v in snap.items() if k not in ("read_at", "key_fp", "maintenance", "poll_s", "queries", "restamped")}
 
 
 _PUB = {"snap": None, "at": 0.0}  # the last snapshot written (before its volatile fields), for restamps
 
 
-def _publish(snap, kind=None, cur=None, now=None):
+def _publish(snap, kind=None, cur=None, now=None, restamp=False):
     """Write `snap` with the fields that say how fresh it is: `maintenance` ('closed' outside the session,
     'budget' past QUERY_HARD) or `poll_s` (the positions cadence now: lib/account_sinopac's stuck-worker
     check), and today's `queries`."""
     now = time.time() if now is None else now
     q = queries_today(now)
-    out = dict(snap, queries=q, maintenance=None, poll_s=None)
+    out = dict(snap, queries=q, maintenance=None, poll_s=None, restamped=restamp or None)
     if kind is None or not in_session(now):
         out["maintenance"] = "closed"
     else:
@@ -1831,17 +1862,14 @@ def _closed_snapshot(cur):
 def _settle_before_logout(api, acct, cur):
     """A send not in the newest positions read yet: wait it out and read once before logging out — or the
     reconciler skips every round until the next window (snapshot_caught_up). Returns the updated cur."""
-    if not cur or not _lagging(float(cur.get("query_started_at") or 0)):
+    if not cur or not _settle_owed(float(cur.get("query_started_at") or 0)):
         return cur
-    try:
-        ready = sinopac_vault.settled_at()
-    except Exception:
-        ready = time.time() + sinopac_vault.ORDER_SETTLE_S
+    ready = _settle_at()
     while time.time() < ready and not _STOP.is_set():
         _beat()
         time.sleep(min(REQUEST_CHECK_S, max(0.0, ready - time.time())))
     try:
-        cur = dict(cur, **read_positions(api, acct, close=True))  # a settle read: past QUERY_CEIL only a close sends
+        cur = dict(cur, **read_positions(api, acct, close=_SENT["reduce"]))
     except Exception as e:
         _log(f"settle read before the logout failed: {_sanitize(e)}")
     return cur
@@ -1957,14 +1985,20 @@ def _serve(c=None):
                     if want == {"positions", "margin"}:
                         part = read_account(api, acct)
                     elif "positions" in want:
-                        # a settle read (past QUERY_CEIL only a close can have been sent) keeps the close's allowance
-                        part = read_positions(api, acct, close=_lagging(pos_q))
+                        # a close's settle read keeps the close's allowance past QUERY_CEIL
+                        part = read_positions(api, acct, close=_SENT["reduce"] and _settle_owed(pos_q))
                     else:
                         part = read_margin(api, acct)
                 except QueryBudget as e:
                     _log(f"read skipped: {e}")
                     confirm_at = fail_retry_at = time.time() + POS_SOFT_S
                     early_at = None
+                    budget = (dict(cur, ok=True, error=None) if cur else
+                              {"ok": False, "waiting": "budget", "positions": [], "error": str(e)})
+                    try:
+                        _publish(budget, kind, cur)  # `budget`: kept fresh, never read as a worker down
+                    except OSError as e2:
+                        _log(f"budget snapshot not written ({type(e2).__name__})")
                 except Exception as e:
                     now = time.time()
                     fail_since = fail_since or now
@@ -2010,7 +2044,7 @@ def _serve(c=None):
                         # the cadence this read was taken on: the account lib's stuck check never judges it on a
                         # tighter one it was not due under (a send turning flat into held)
                         fresh["pos_every"] = cadence(_holding(fresh, time.time()), used)[0]
-                        early_at = _settled_read_at() if _lagging(fresh["query_started_at"]) else None
+                        early_at = _settle_at() if _settle_owed(fresh["query_started_at"]) else None
                     snap = fresh
                     if confirm != "done":
                         rows = sorted((r["productid"], r["net"]) for r in fresh["positions"])
@@ -2028,27 +2062,27 @@ def _serve(c=None):
                         _publish(snap, kind, cur)
                     except OSError as e:
                         _log(f"snapshot not written ({type(e).__name__})")
-            before = _marker()
+            before = _SENT["at"]
             served = serve_requests(api, acct, simulation)
-            if served and _marker() > before:
-                # a send: one positions read once it has settled (the reconciler waits for it); a refused
-                # request reads nothing more
-                early_at = min(early_at or float("inf"), _settled_read_at())
+            if served and _SENT["at"] > before:
+                # a send: one positions read once it has settled (the reconciler waits for it) — it replaces an
+                # earlier send's, which it covers; a refused request reads nothing more
+                early_at = _settle_at()
             if os.path.exists(REFRESH_FLAG):
                 try:
                     os.remove(REFRESH_FLAG)
                 except OSError:
                     pass
                 pos_q = float((cur or {}).get("query_started_at") or 0)
-                if _lagging(pos_q):
-                    early_at = min(early_at or float("inf"), _settled_read_at())
+                if _settle_owed(pos_q):
+                    early_at = min(early_at or float("inf"), _settle_at())
                 elif queries_today()["total"] < QUERY_HARD:
                     early_at = min(early_at or float("inf"), max(time.time(), pos_q + REFRESH_MIN_GAP_S))
             if kind == "post" and confirm == "done":
                 done.add(key)  # its read is the snapshot: logged out at the next pass
             if time.time() - _PUB["at"] >= POLL_S and _PUB["snap"] is not None:
                 try:
-                    _publish(_PUB["snap"], kind, cur)  # read_at only: the liveness lib/account_sinopac checks
+                    _publish(_PUB["snap"], kind, cur, restamp=True)  # read_at only: lib/account_sinopac's liveness
                 except OSError as e:
                     _log(f"snapshot not restamped ({type(e).__name__})")
             if not want:

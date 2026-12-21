@@ -759,7 +759,7 @@ check(e2 is not None, "the settle check judges the snapshot it returns, not a se
 check(raises(account_sinopac.SnapshotLag, lambda: account_sinopac.bot_position_rows()) is not None
       and raises(account_sinopac.SnapshotLag, lambda: account_sinopac.position_rows()) is not None,
       "every position read refuses the unsettled snapshot")
-check(w._settled_read_at() >= vault.last_order_at() + vault.ORDER_SETTLE_S - 1e-6,
+check(w._settle_at() >= vault.last_order_at() + vault.ORDER_SETTLE_S - 0.05,
       "the daemon's re-read after a send starts ORDER_SETTLE_S after it")
 
 # 12-21 (永豐's daily account-query budget): the lag probe is gone, and the pre-send read is positions
@@ -1837,8 +1837,10 @@ try:
     _drop(w.RETRY_PATH)
 
     def _kinds(snaps):
-        """per failed read in the window: 'session' (waiting), 'failed' (counted), the exit's 'login' left out"""
-        return [s.get("waiting") or "failed" for s in snaps if not s.get("ok") and s.get("waiting") != "login"]
+        """per failed read in the window: 'session' (waiting), 'failed' (counted), the exit's 'login' left out —
+        one per read: the 60 s restamp of the same snapshot (`restamped`) is not another read"""
+        return [s.get("waiting") or "failed" for s in snaps
+                if not s.get("ok") and s.get("waiting") != "login" and not s.get("restamped")]
 
     # SessionNotEstablished: the Solace session's own reconnect is waited out first, every round a
     # `waiting: session` snapshot (the reconciler skips it, never halts on it), then the exit

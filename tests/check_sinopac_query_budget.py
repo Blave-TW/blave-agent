@@ -156,6 +156,8 @@ def reset_day():
     vault._last_order_mem = 0.0
     w._REFUSED.clear()
     w._LAST_ROWS.clear()
+    w._SENT.update(at=0.0, reduce=False)
+    w._BOOK.update(mtime=None, days={})
 
 
 def set_count(total, day=None):
@@ -182,7 +184,20 @@ check(q["margin"] == 1 and q["positions"] == 1 and q["total"] == 2 and json.load
 w.read_positions(api, acct)
 check(w.queries_today()["positions"] == 2 and w.queries_today()["margin"] == 1, "a positions read counts one")
 open(w.COUNT_PATH, "w").write("{broken")
-check(w.queries_today()["total"] == 3, "the file unreadable: this process's count still stands (never reset to 0)")
+check(w.queries_today()["total"] >= w.QUERY_HARD,
+      "the file there but unreadable: today counts as QUERY_HARD at least, never as 0", w.queries_today())
+w._COUNT.clear()  # a restart: nothing in this process's memory either
+api = Api(positions=[(near(), 1)])
+r_entry = w.execute(api, acct, req(), simulation=True)
+r_close = w.execute(Api(positions=[(near(), 1)]), acct, req("reduce", "sell"), simulation=True)
+check(w.queries_today()["total"] >= w.QUERY_HARD and r_entry["status"] == "rejected" and not api.log
+      and r_close["status"] == "filled" and open(w.COUNT_PATH).read() == "{broken",
+      "…after a restart too: entries refused before any call, closes still go, the broken file never overwritten "
+      "with a guess", (r_entry, r_close.get("status")))
+reset_day()
+api = Api()
+w.read_account(api, acct)
+w.read_positions(api, acct)
 yesterday = w._taipei_day(time.time() - 86400)
 set_count(950, day=yesterday)
 check(w.queries_today()["total"] == 0, "yesterday's count is not today's (Taipei day)")
@@ -221,7 +236,7 @@ reset_day()
 set_count(w.QUERY_HARD)
 api = Api()
 r = w.execute(api, acct, req(), simulation=True)
-check(r["status"] == "rejected" and "900" in r["error"] and not api.log and not r.get("from_broker"),
+check(r["status"] == "rejected" and "新倉先暫停" in r["error"] and not api.log and not r.get("from_broker"),
       "QUERY_HARD: an entry is refused before any call (no read, no send)", (r, api.log))
 api = Api(positions=[(near(), 1)])
 r = w.execute(api, acct, req("reduce", "sell"), simulation=True)
@@ -281,7 +296,43 @@ check(w._closing_read_due("day", day_of(2026, 12, 21, 13, 46), day_of(2026, 12, 
       and not w._closing_read_due("day", day_of(2026, 12, 21, 13, 45), day_of(2026, 12, 21, 13, 40))
       and not w._closing_read_due("night", day_of(2026, 12, 21, 13, 46), 0.0),
       "the day window's closing read: once, past 13:46, only for the day window")
+# the closing read through due() itself (the loop's only door to it), and never past QUERY_CEIL
+w._SKEW.update(at=None)
+t1346, t1340 = day_of(2026, 12, 21, 13, 46), day_of(2026, 12, 21, 13, 40)
+check(w.due("day", t1346, t1340, t1340, False, 0) == {"positions", "margin"}
+      and w.due("day", t1346, t1340, t1340, False, w.QUERY_CEIL) == set()
+      and w.due("day", t1346, t1346, t1346, False, 0) == set(),
+      "due: the day window's closing read at 13:46 (once), none past QUERY_CEIL")
 tw_clock.corrected = real_corrected
+w._SKEW.update(at=None)
+# _holding: what picks the 5-minute cadence over the 15-minute one
+reset_day()
+_now = time.time()
+h_flat = w._holding({"positions": []}, _now)
+h_held = w._holding({"positions": [{"productid": near(), "net": 1}]}, _now)
+w._SENT.update(at=_now - 60)
+vault.mark_order_sent()
+h_sent = w._holding({"positions": []}, _now)
+reset_day()
+with open(w.PENDING_PATH, "w") as f:
+    json.dump({"TXF": {"lots": 1.0, "legs": []}}, f)
+h_park = w._holding({"positions": []}, _now)
+os.remove(w.PENDING_PATH)
+with open(vault.LAST_ORDER_PATH, "w") as f:
+    f.write(str(_now - w.RECENT_SEND_S - 5))
+h_old = w._holding({"positions": []}, _now)
+reset_day()
+check(not h_flat and h_held and h_sent and h_park and not h_old,
+      "_holding: held rows, a parked send, a send in the last RECENT_SEND_S → the held cadence; an older send and "
+      "nothing held → flat", (h_flat, h_held, h_sent, h_park, h_old))
+# a carried snapshot older than CARRY_MAX_S is not the account
+good = dict(w.read_account(Api(positions=[(near(), 1)]), acct), ok=True)
+w._write_snapshot(dict(good, query_started_at=time.time() - w.CARRY_MAX_S - 60))
+old_carry = w._carried(w._KEY_FP, time.time())
+w._write_snapshot(dict(good))
+check(old_carry is None and w._carried(w._KEY_FP, time.time()) is not None,
+      "a last read older than CARRY_MAX_S is not carried while logged out; a recent one is")
+reset_day()
 
 # the daemon outside a window: no SDK call, the last good read carried, requests refused
 w.POLL_S, w.REQUEST_CHECK_S, w.LOGIN_CONFIRM_S = 0.05, 0.005, 0.05
@@ -573,6 +624,58 @@ check(answers["h1"][0]["status"] == "filled" and len(after) == 1
       and account_sinopac.snapshot_caught_up()[0],
       "past QUERY_CEIL: the close reads, goes and gets its settle read; no other read is made",
       ([x[0] for x in api.log], w.queries_today()["total"]))
+# 990–999: a close's settle read is made, and the next close at 1,000 is refused with nothing called
+reset_day()
+set_count(w.QUERY_CEIL - 4)
+api = Api(positions=[(near(), 2)])
+
+
+def at_998():
+    set_count(w.QUERY_STOP - 2)
+    return True
+
+
+def at_1000():
+    return w.queries_today()["total"] >= w.QUERY_STOP
+
+
+rc, snaps = run_with(api, 1.0, [(0.05, "i0", req("reduce", "sell")), (at_998, "i1", req("reduce", "sell")),
+                                (at_1000, "i2", req("reduce", "sell"))])
+places = api.calls("place")
+after = [x[1] for x in api.calls("positions") if len(places) >= 2 and x[1] > places[1][2]]
+check(answers["i1"][0]["status"] == "filled" and len(after) == 1
+      and after[0] >= places[1][2] + vault.ORDER_SETTLE_S - 0.02 and w.queries_today()["total"] == w.QUERY_STOP,
+      "998: the close reads (999), goes and gets its settle read (1,000)", ([x[0] for x in api.log][-6:],
+                                                                          w.queries_today()))
+check(answers["i2"][0]["status"] == "rejected" and "1,000" in answers["i2"][0]["error"] and len(places) == 2
+      and w.queries_today()["total"] == w.QUERY_STOP,
+      "1,000: the next close is refused, nothing called or sent", answers["i2"][0])
+# past QUERY_HARD a refresh request with no send reads nothing; a QueryBudget is backed off, not retried every tick
+reset_day()
+set_count(w.QUERY_HARD - 4)
+api = Api(positions=[(near(), 1)])
+
+
+def flag_after_ok():
+    wait_ok(time.time())
+    open(w.REFRESH_FLAG, "w").close()
+
+
+threading.Thread(target=flag_after_ok, daemon=True).start()
+rc, snaps = serve_for(0.5, api)
+check(len(api.calls("positions")) == 2, "past QUERY_HARD: a refresh request with no send reads nothing",
+      [x[0] for x in api.log])
+reset_day()
+set_count(w.QUERY_CEIL)
+logged, real_log = [], w._log
+w._log = logged.append
+api = Api(positions=[(near(), 1)])
+rc, snaps = serve_for(0.4, api)
+w._log = real_log
+skipped = [m for m in logged if m.startswith("read skipped")]
+check(len(skipped) == 1 and not api.calls("positions") and snaps and snaps[-1].get("waiting") == "budget",
+      "past QUERY_CEIL at a login: the confirm read is skipped once and backed off, and a `budget` snapshot keeps "
+      "the worker fresh (never read as down)", (len(skipped), snaps[-1:] if snaps else None))
 # a close refused once (nothing held yet) is read live the next time — never answered from the last snapshot,
 # even past QUERY_HARD where the scheduled reads (and so that snapshot) stop
 reset_day()
@@ -622,6 +725,18 @@ check(len(oks) >= 4 and len({s["query_started_at"] for s in oks}) == 1 and len({
       [(round(s["read_at"] % 100, 2), s.get("poll_s")) for s in oks[:4]])
 check(all(s.get("queries", {}).get("total") == 4 for s in oks), "every snapshot carries today's count",
       oks[-1].get("queries") if oks else None)
+# the held cadence in the loop: with something held, scheduled positions reads at POS_HOLD_S (flat would be 30 s)
+reset_day()
+w.POS_HOLD_S, w.POS_FLAT_S = 0.12, 30.0
+api = Api(positions=[(near(), 1)])
+rc, snaps = serve_for(0.6, api)
+check(len(api.calls("positions")) >= 4, "held: the loop reads positions every POS_HOLD_S",
+      len(api.calls("positions")))
+api = Api()
+rc, snaps = serve_for(0.6, api)
+check(len(api.calls("positions")) == 2, "flat: no scheduled read before POS_FLAT_S (the two confirm reads only)",
+      len(api.calls("positions")))
+w.POS_HOLD_S = w.POS_FLAT_S = 30.0
 # past QUERY_HARD in session: no scheduled read, `maintenance: budget`
 reset_day()
 w.POS_HOLD_S = w.POS_FLAT_S = 0.1
