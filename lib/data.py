@@ -7009,9 +7009,21 @@ def _tw_feed_closed(now, headers):
 _TW_FEED_HOLE_MIN = 30
 
 
+def _next_feed_window(m):
+    """The first minute after `m` (naive UTC Timestamp, outside the feed windows) that opens one
+    (twf_feed.SESSIONS starts: 08:40, 14:55, 00:00 Taipei), as naive UTC."""
+    from lib import twf_feed
+    t = m + pd.Timedelta(hours=8)
+    day = t.normalize()
+    starts = [day + pd.Timedelta(hours=s.hour, minutes=s.minute) for s, _ in twf_feed.SESSIONS]
+    starts += [x + pd.Timedelta(days=1) for x in starts]
+    return min(x for x in starts if x > t) - pd.Timedelta(hours=8)
+
+
 def _feed_hole(bars, since):
     """True when `bars` (the feed's 1m rows, END labels, naive UTC) leave more than _TW_FEED_HOLE_MIN trading
-    minutes without a row anywhere between `since` (Blave's last bar) and their newest row."""
+    minutes without a row anywhere between `since` (Blave's last bar) and their newest row. Stretches outside
+    the feed windows (nights 05:05–08:40, weekends) are jumped over, not asked minute by minute."""
     from lib import twf_feed
     idx = bars.index[bars.index > since]
     prev = pd.Timestamp(since)
@@ -7019,7 +7031,11 @@ def _feed_hole(bars, since):
         if t - prev > pd.Timedelta(minutes=_TW_FEED_HOLE_MIN):
             n, m = 0, prev + pd.Timedelta(minutes=1)
             while m < t:
-                if twf_feed.trading(m.tz_localize('UTC').to_pydatetime()):
+                aware = m.tz_localize('UTC').to_pydatetime()
+                if not twf_feed.in_session(aware):
+                    m = _next_feed_window(m)
+                    continue
+                if twf_feed.trading(aware):
                     n += 1
                     if n > _TW_FEED_HOLE_MIN:
                         return True

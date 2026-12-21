@@ -224,6 +224,40 @@ sr2 = pq.poll_root(FakeApi(dqr), "TXF", mon9 + timedelta(seconds=12))
 fri_rows = [r for r in sr2["rows"] if datetime.fromtimestamp(r[0], TAIPEI).date() == T(2026, 10, 9).date()]
 check(sr2["ok"] is True and sr2.get("resume") is None and len(fri_rows) > 500,
       "4 …the next poll finishes it: Friday's bars in, resume cleared, ok", (sr2["ok"], sr2.get("resume"), len(fri_rows)))
+# R2-P3: the resume walk stopped by its per-poll cap keeps what is left for the next poll
+pq.STATE = tempfile.mkdtemp(prefix="president-resume-cap-")
+dqc = FakeQuote(pages_r)
+real_c = dqc.get_history_bardata
+n_ok["left"] = 2
+
+
+def flaky_c(*a):
+    if n_ok["left"] == 0:
+        n_ok["left"] = -1
+        dqc.calls.append(a)
+        return Resp(False, "Timeout", None)
+    n_ok["left"] -= 1
+    return real_c(*a)
+
+
+dqc.get_history_bardata = flaky_c
+r1 = pq.poll_root(FakeApi(dqc), "TXF", mon9)
+keep_cap, pq.RESUME_PAGES = pq.RESUME_PAGES, 2
+r2 = pq.poll_root(FakeApi(dqc), "TXF", mon9 + timedelta(seconds=12))
+pq.RESUME_PAGES = keep_cap
+check(r1.get("resume") and r2.get("resume") and r1["resume"][0] <= r2["resume"][0] <= r1["resume"][0] + 12 and r2["resume"][1] < r1["resume"][1],
+      "4 R2-P3 the resume walk hits its per-poll cap: [from (now − KEEP_DAYS moves with the clock), reached] kept", (r1.get("resume"), r2.get("resume")))
+# R2-P2: a first walk that failed on its first page leaves resume; the next poll's first walk goes
+# through (no rows yet, so not steady) — it covered everything, resume is dropped, no second walk
+pq.STATE = tempfile.mkdtemp(prefix="president-resume-first-")
+dqf = FakeQuote(pages_r)
+dqf.script = [Resp(False, "Timeout", None)]
+f1 = pq.poll_root(FakeApi(dqf), "TXF", mon9)
+n1 = len(dqf.calls)
+f2 = pq.poll_root(FakeApi(dqf), "TXF", mon9 + timedelta(seconds=12))
+check(f1.get("resume") and not f1["rows"] and f2["ok"] and f2.get("resume") is None and len(dqf.calls) - n1 <= 32,
+      "4 R2-P2 first page failed, then a whole first walk: resume dropped, one walk's calls only",
+      (f1.get("resume"), f2.get("resume"), len(dqf.calls) - n1))
 pq.STATE = os.path.join(TMP, "state")
 
 # ── 4. poll_root ──
@@ -488,6 +522,13 @@ loud = [x for x in whole if not (pd.Timestamp("2026-12-18 17:00") <= x < pd.Time
 snap_from(loud)
 d._with_broker_tail(blave, "TXF", "1m", ["president"])
 check(source()["reason"] == "gap", "5 …35 minutes without a row inside the night: gap", source())
+# R2-P3: the weekend between Friday's night and Monday is jumped over, not asked minute by minute
+from lib import twf_feed  # noqa: E402
+asks, real_trading = [], twf_feed.trading
+twf_feed.trading = lambda t: (asks.append(t), real_trading(t))[1]
+hole = d._feed_hole(pd.DataFrame(index=pd.DatetimeIndex(whole)), blave.index[-1])
+twf_feed.trading = real_trading
+check(hole is False and len(asks) <= 100, f"5 R2-P3 _feed_hole over the weekend: {len(asks)} trading() asks (3,000+ minute by minute)")
 
 reads = []
 real_read = d._read_broker_bars

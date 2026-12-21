@@ -146,13 +146,14 @@ def _page_in_session(start, end):
     return False
 
 
-def fetch_pages(api, productid, start, end, log=_log, max_pages=MAX_PAGES):
+def fetch_pages(api, productid, start, end, log=_log, max_pages=MAX_PAGES, stats=None):
     """1K bars for [start, end] (aware datetimes), newest page first, walking
     back 100 minutes at a time. A page wholly outside the feed windows (a weekend, 05:05–08:40,
     13:50–14:55) is skipped without a call; EMPTY_PAGES_STOP empty pages in a row inside them (a
     weekday holiday) end the walk. Returns (bars, paged_back_to, error): error is the first non-empty
     failure (the walk stops there), paged_back_to the earliest page start whose answer came back (or
-    that was skipped). Raises QuoteNotEnabled on the SDK's not-enabled answer."""
+    that was skipped). `stats` (a dict): gets `capped` True when max_pages ended the walk. Raises
+    QuoteNotEnabled on the SDK's not-enabled answer."""
     bars, empty_run, pages = [], 0, 0
     page_end, reached, error = end, end, None
     while page_end > start and pages < max_pages:
@@ -183,6 +184,8 @@ def fetch_pages(api, productid, start, end, log=_log, max_pages=MAX_PAGES):
         page_end = page_start
         if page_end > start:
             time.sleep(PAGE_GAP_S)
+    if stats is not None:
+        stats["capped"] = error is None and pages >= max_pages and page_end > start
     return bars, reached, error
 
 
@@ -218,16 +221,19 @@ def poll_root(api, root, now=None):
                 # a first walk stopped at a failed page before `since`: the next polls finish what it
                 # missed (a steady poll's range is asked again from the last row anyway)
                 snap["resume"] = resume if steady or reached <= since else [int(since.timestamp()), int(reached.timestamp())]
-            elif resume:
+            elif resume and steady:
                 # an earlier walk stopped part-way: finish [from, to] before its rows age out, or the
-                # snapshot keeps a hole (lib/data._with_broker_tail would refuse the feed until then)
+                # snapshot keeps a hole (lib/data._with_broker_tail would refuse the feed until then).
+                # A first walk that just went through (not steady) covered it all: dropped below
                 lo = max(datetime.fromtimestamp(resume[0], TAIPEI), now - timedelta(days=KEEP_DAYS))
                 hi = datetime.fromtimestamp(resume[1], TAIPEI)
-                more, got_to, rerr = fetch_pages(api, pid, lo, hi, max_pages=RESUME_PAGES) if hi > lo \
-                    else ([], lo, None)
+                st = {}
+                more, got_to, rerr = fetch_pages(api, pid, lo, hi, max_pages=RESUME_PAGES, stats=st) \
+                    if hi > lo else ([], lo, None)
                 bars = list(bars) + list(more)
+                # still short after a failed page or the per-poll cap: the rest next poll
                 snap["resume"] = [int(lo.timestamp()), int(got_to.timestamp())] \
-                    if rerr is not None and got_to > lo else None
+                    if (rerr is not None or st.get("capped")) and got_to > lo else None
             else:
                 snap["resume"] = None
             snap["rows"] = merge_rows(snap["rows"], to_cache_rows(bars, pid, now), now_epoch)
