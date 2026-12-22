@@ -1271,7 +1271,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
   border-color: var(--border-frame); color: var(--ink); font-size: 13px; white-space: nowrap;
   transition: background var(--motion-fast) var(--ease-standard);
 }
-#tr-set .pf-act::before { content: ""; position: absolute; inset: -7px -1px; }
+#tr-set .pf-act::before { content: ""; position: absolute; inset: -7px 0; }
 @media (hover: hover) { #tr-set .pf-act:hover:not(:disabled) { background: var(--surface-muted); } }
 #tr-set .pf-act:disabled { border-color: var(--border-hairline); color: var(--ink-disabled); }
 @media (prefers-reduced-motion: reduce) { #tr-set .pf-act { transition: none; } }
@@ -1284,7 +1284,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .pfs-ctl .u { font-size: 12px; color: var(--ink-3); }
 .pfs-tip { position: relative; display: inline-block; }
 .pfs-tip .tr-tipb { position: relative; font: inherit; line-height: 20px; color: inherit; }
-.pfs-tip .tr-tipb::before { content: ""; position: absolute; inset: -14px 0 -10px; }
+.pfs-tip .tr-tipb::before { content: ""; position: absolute; inset: -14px -8px -10px; }
 .pfs-ctl .pfs-tip .tr-tipb::before { inset: -12px 0 -12px -18px; }   /* 「市價」兩個字寬 26,往左補到 44 */
 .pfs-tip .tip { width: max-content; max-width: 260px; }
 .pfs-ctl .pfs-tip .tip { left: auto; right: 0; }

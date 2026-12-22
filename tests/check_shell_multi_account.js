@@ -881,7 +881,7 @@ PENDING.push((async () => {
 })().catch((e) => ok("主行程 acct-add／binance_link 測試沒丟例外 " + e.stack, false)));
 
 { const css = fs.readFileSync(path.join(R, "trade.css"), "utf8"), str = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8") + "\nreturn STRINGS;")();
-  ok("熱區 44:設定 › 帳戶列上的鈕(單帳戶那列同 class)與〔新增帳戶〕::before 外擴到 44(設計稽核 M6),選單、分鐘格、改名格也是", /#tr-set \.pf-act \{[^}]*height: 32px;/.test(css) && /#tr-set \.pf-act::before \{ content: ""; position: absolute; inset: -7px -1px; \}/.test(css)
+  ok("熱區 44:設定 › 帳戶列上的鈕(單帳戶那列同 class)與〔新增帳戶〕::before 外擴到 44(設計稽核 M6),選單、分鐘格、改名格也是", /#tr-set \.pf-act \{[^}]*height: 32px;/.test(css) && /#tr-set \.pf-act::before \{ content: ""; position: absolute; inset: -7px 0; \}/.test(css)
     && /\.pfs-min::before, \.macct-nmw::before \{ content: ""; position: absolute; inset: -6px 0; \}/.test(css) && /\.pfs-ctl \.f-selw \.f-input \{ height: 44px; margin: -6px 0;/.test(css));
   ok("macct.amr.runtime 的出口照事實(打包版更新會換上隨包的 lib:main.js syncOfficialOnUpdate)", str.zh["macct.amr.runtime"].endsWith("更新 Blave 後就會接回。")
     && /function syncOfficialOnUpdate\(\)[\s\S]*?copyOfficial\(\);/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) && /const OFFICIAL_DIRS = \["lib",/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"))); }
