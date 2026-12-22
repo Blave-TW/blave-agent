@@ -26,12 +26,13 @@ const CMD_TIMEOUT_MS = { manage_optimize: 150000, rename_strategy: 90000 };
 // capital_local(群益本機開通,shell/capital_local.js)同一套:身分證與交易密碼在主行程封裝
 // sinopac_local(永豐本機開通,shell/sinopac_local.js)同一套:金鑰、身分證、憑證密碼在主行程封裝
 // touchance_local(達錢行情連接,shell/touchance_local.js):沒有憑證,但會在用戶機上起常駐行程、開本機連線,只准主行程送
+// hyperliquid_local(Hyperliquid 連接,shell/hyperliquid_local.js):私鑰由 daemon 產生、封裝交回主行程,只准主行程送
 // ctpro_local(CTPro 送單,shell/ctpro_local.js):寫路徑檔(哪個資料夾的檔會被 CTPro 當成目標部位送單),只准主行程送
 // strategy_import(拉回這台電腦,shell/transfer.js down):主行程比過兩份 sha256、把檔寫進 state/transfer_in/<id>/ 之後才送,
 // 指令只帶暫存代號與雜湊;renderer 送不了,也就塞不進任意的檔
 // send() 記下最近一次真的寫出去的這幾道(trade_stopped 的用戶三類,telemetry.js STOP_USER_CMD 同一組)
 const STOP_CMDS = new Set(["halt", "close_all", "close_then_unbind", "credentials_remove", "credentials"]);
-const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "touchance_local", "ctpro_local", "strategy_import"]);
+const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "touchance_local", "ctpro_local", "strategy_import", "hyperliquid_local"]);
 const PRESIDENT_OPS = ["setup", "cert", "secrets", "probe", "host", "test_order", "start", "stop"];   // = runtime president_connect.LOCAL_OPS
 const CAPITAL_OPS = ["setup", "bind", "secrets", "probe", "start", "stop"];   // = runtime capital_local.LOCAL_OPS
 const TOUCHANCE_OPS = ["check", "start", "stop"];   // = runtime touchance_local.LOCAL_OPS
@@ -80,7 +81,9 @@ const PRESIDENT_ENV = ["PRESIDENT_ACCOUNT", "PRESIDENT_PASSWORD", "PRESIDENT_CA_
 const CAPITAL_ENV = ["CAPITAL_API_KEY", "CAPITAL_PASSWORD"];
 // 永豐的五行(runtime sinopac_service.bound_env 寫的哨兵與憑證路徑;機器端用小寫名)。只有 sinopac_local 的 bind 寫得進去,renderer 可以拿掉
 const SINOPAC_ENV = ["SINOPAC_API_KEY", "SINOPAC_SECRET_KEY", "SINOPAC_CA_PASSWD", "SINOPAC_PERSON_ID", "SINOPAC_CA_PATH"];
-const REMOVABLE = new Set([...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV]);
+// Hyperliquid 的兩行(主地址＋vault 標記)由 daemon 的 hyperliquid_local 寫;不進 TRUSTED_SETS(沒有貼金鑰這條路),解除綁定拿得掉
+const HYPERLIQUID_ENV = ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"];
+const REMOVABLE = new Set([...HYPERLIQUID_ENV, ...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV]);
 // 帳戶 id、名稱、種類(= api accounts.valid_id／clean_name／KINDS;spec desktop-multi-account §4.3)
 const ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/, ACCT_KINDS = ["normal", "lead"], ACCT_MAX_PER = 32;   // = api TRADE_ACCOUNTS_MAX
 const acctVenue = (id) => String(id).replace(/__a[0-9]{1,3}$/, "");
@@ -119,6 +122,7 @@ function argsOk(cmd, a, trusted) {
     if (!isNew && (a.name !== undefined || a.kind !== undefined)) return false;
     return (a.name === undefined || acctNameOk(a.name)) && (a.kind === undefined || ACCT_KINDS.indexOf(a.kind) >= 0);
   }
+  if (cmd === "hyperliquid_local") return trusted === true && require("./hyperliquid_local").argsOk(a);
   if (cmd === "account_rename") return keys.length === 2 && ACCT_ID_RE.test(String(a.account)) && acctNameOk(a.name);
   // 照帳戶解除(多帳戶):account 取代 env,兩者互斥;其餘鍵同單帳戶那條
   if ((cmd === "credentials_remove" || cmd === "close_then_unbind") && keys.indexOf("account") >= 0)
@@ -522,6 +526,9 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   // 群益本機的封裝(shell/capital_local.sealFor):同一把 secret、另一組 info／AAD,統一的密文在群益那邊打不開
   function sealCapital(obj) { return child && secret ? require("./capital_local").sealFor(secret, obj) : null; }
   // 永豐本機的封裝(shell/sinopac_local.sealFor):同一把 secret、自己的 info／AAD
+  // Hyperliquid:daemon 封的私鑰在主行程打開、重起後再封回去;secret 不出這個檔
+  function openHyperliquid(blob) { return child && secret ? require("./hyperliquid_local").openFor(secret, blob) : null; }
+  function sealHyperliquid(obj) { return child && secret ? require("./hyperliquid_local").sealFor(secret, obj) : null; }
   function sealSinopac(obj) { return child && secret ? require("./sinopac_local").sealFor(secret, obj) : null; }
 
   // 統一／群益本機還有沒有部位(結束攔截、防睡眠用):讀不到時沿用最後一次讀成功的口數、並標成不確定(president_local.twHeld)
@@ -531,7 +538,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     return { president: P.twHeld(r, "president", twMemo.president), capital: P.twHeld(r, "capital", twMemo.capital) };
   }
 
-  return { start, stop, send, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, _eqTick: eqTick, isRunning: () => !!child };
+  return { start, stop, send, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
 }
 /* close_all 的 ack(runtime command_listener._cmd_close_all):只有 started / already_running 真的有平倉程式在跑;
    halted_only、halted_capital_manual、nothing_closed、capital_manual 只掛了暫停(或什麼都沒送),事件列不能寫成在平倉 */

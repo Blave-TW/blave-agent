@@ -11432,6 +11432,42 @@ msgstr "A real account replaces the paper account."
 msgid "cx.replacePaperRun"
 msgstr "Connecting stops the paper account and pauses auto-trading."
 
+msgid "cx.hl.note"
+msgstr "You need a wallet extension in a desktop browser, such as MetaMask or Rabby."
+
+msgid "cx.hl.go"
+msgstr "Connect with Wallet"
+
+msgid "cx.hl.wait"
+msgstr "Authorize with your wallet in the browser…"
+
+msgid "cx.hl.reopen"
+msgstr "Reopen"
+
+msgid "cx.hl.renew"
+msgstr "Renew"
+
+msgid "cx.hl.login"
+msgstr "Sign in to Blave to connect Hyperliquid."
+
+msgid "cx.hl.closed"
+msgstr "Hyperliquid connections aren’t open yet."
+
+msgid "cx.hl.expired"
+msgstr "This connection has expired."
+
+msgid "cx.hl.notMain"
+msgstr "This isn’t a main account address."
+
+msgid "cx.hl.mode"
+msgstr "Blave doesn’t support this account mode yet."
+
+msgid "cx.hl.mainChanged"
+msgstr "The signing account isn’t the one already connected."
+
+msgid "cx.hl.unknown"
+msgstr "Blave didn’t connect to this API wallet."
+
 # Mac: no futures tiles; this line sits under the "Taiwan futures" label
 msgid "cx.macTw"
 msgstr "Capital and President Futures need Windows."

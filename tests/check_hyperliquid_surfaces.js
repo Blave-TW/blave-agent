@@ -1,0 +1,67 @@
+// Hyperliquid 在電腦版的入口(spec hyperliquid-trading §3.8、§12):閘門同值、關著時每一層看不到、開發版測試網開得起來、連接框那條流程。
+// 不起 Electron:連接框的函式從 trade.js 原文切出來跑,DOM 是假的。主行程那一側在 check_shell_hyperliquid_local.js。
+// 跑法:node tests/check_hyperliquid_surfaces.js
+const fs = require("fs"), path = require("path");
+const ROOT = path.join(__dirname, ".."), read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
+const CC = require("../shell/cloudcmd");
+let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) { red++; if (got !== undefined) console.log("      got: " + JSON.stringify(got)); } };
+const J = JSON.stringify, src = read("shell/renderer/trade.js"), main = read("shell/main.js");
+const cut = (n) => { const i = src.search(new RegExp("(?:async )?function " + n + "\\(")); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error(n); };
+const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction trEl("));
+
+(async () => {
+  // ── ① 閘門 ──
+  const m = /const HYPERLIQUID = "hyperliquid", HYPERLIQUID_VERIFIED_MODES = (\[[^\]\n]*\]);/.exec(src);
+  ok("① trade.js 與 cloudcmd.js 同值", !!m && J(JSON.parse(m[1])) === J(CC.HYPERLIQUID_VERIFIED_MODES));
+  for (const f of ["lib/venue_traits.py", "runtime/venue_traits.py"]) {
+    const row = /\n    "hyperliquid": \{([\s\S]*?)\n    \},/.exec(read(f)), v = row && /"verified_modes": \(([^)]*)\)/.exec(row[1]);
+    if (!row) { console.log("SKIP  ① " + f + " 還沒有 hyperliquid 列(int/026-hl 還沒合):沒有跟機器端比對"); continue; }
+    ok("① 跟 " + f + " 同值", !!v && J([...v[1].matchAll(/"(\w+)"/g)].map((x) => x[1])) === J(CC.HYPERLIQUID_VERIFIED_MODES), v && v[1]);
+  }
+  const t = (k, v) => k + (v ? J(v) : "");
+  const tables = (testnet) => new Function("window", "t", table.replace(/^const /gm, "var ") + "\n" + cut("trEnvNames") + cut("trVenueLabel") + "return { local: cxVenuesFor('local'), cloud: cxVenuesFor('cloud'), names: trEnvNames('hyperliquid'), label: trVenueLabel('hyperliquid'), ccy: trVenueCcy('hyperliquid') };")(testnet === null ? undefined : { blave: { hlTestnet: testnet } }, t);
+  const open = CC.HYPERLIQUID_VERIFIED_MODES.length > 0, off = tables(false), on = tables(true);
+  ok("① 還沒開:兩個視角都不列;解除綁定的名字拿得到", off.local.includes("hyperliquid") === open && off.cloud.includes("hyperliquid") === open && J(off.names) === J(["hyperliquid_api_key", "hyperliquid_secret_key"]) && off.label === "Hyperliquid");
+  ok("① 開發版接測試網:兩個視角都列在最後、USDC", on.local[on.local.length - 1] === "hyperliquid" && on.cloud[on.cloud.length - 1] === "hyperliquid" && on.ccy === "USDC");
+  ok("① 測試網只有開發版、只看啟動的環境;常駐程式與對話回合帶同一份", /const HL_TESTNET = !app\.isPackaged && process\.env\.BLAVE_HL_TESTNET === "1";/.test(main) && /^if \(HL_TESTNET\) PY_ENV\.BLAVE_HL_TESTNET = "1";$/m.test(main));
+  { const i = main.indexOf('handle("hl-connect"'), b = main.slice(i, main.indexOf("}, hlDenied);", i));
+    ok("① 主行程自己也看閘門(畫面叫不動沒開放的)", i > 0 && /^\s*if \(!hlOpen\(\)\) return/m.test(b) && b.indexOf("hlOpen") < b.indexOf("hyperliquid()"));
+    ok("① 沒有貼金鑰那條路", CC.connectSecrets({ venue: "hyperliquid", apiKey: "0xaaaaaaaa", secret: "0xbbbbbbbb" }, () => true, 1).error === "BAD_ARGS"); }
+  ok("① 打包清單有 hyperliquid_local.js", /"hyperliquid_local\.js"/.test(read("shell/electron-builder.config.js")));
+
+  // ── ② 連接框 ──
+  const box = (o = {}) => {
+    const S = { calls: [], said: [], done: [], refuse: [], ticks: [], hidden: false, replies: o.replies || [{ code: "OK", detail: {} }], state: { phase: "waiting" } };
+    const env = {
+      HYPERLIQUID: "hyperliquid", CXF: { env: "local", venue: "hyperliquid", acct: null, bound: false, kc: null, hl: false, res: null, ...o.cxf }, CXHL: { timer: null, had: "" }, ENV: { cur: (o.cxf && o.cxf.env) || "local" },
+      TR_BAGS: { cloud: { st: { report: o.report || {} } } }, TR: { env: "local" }, t, $: (id) => (id === "cx-scrim" ? { get hidden() { return S.hidden; } } : { focus() {} }), srSay: (x) => S.said.push(x), cxModalPaint: () => {}, trackFeature: () => {},
+      window: { blave: { hlConnect: async (a) => { S.calls.push(a); if (o.during) o.during(S, env); return S.replies.shift(); }, hlState: async () => S.state } },
+      setInterval: (f) => { S.ticks.push(f); return 1; }, clearInterval: () => { S.stopped = true; }, envCloudKind: () => o.kind || "running", kcReady: (k) => /^\d{6}$/.test(k.code), kcFocus: () => {}, kcSay: () => "kc",
+      kcNext: (_k, r) => (r.code === "KEY_CHANGE_VERIFY" ? { code: "", view: {} } : null), trAcctRefuse: (x) => (/ACCOUNT_LIMIT|SINGLE_ONLY|SAME_ACCOUNT|UPDATE_WORKSPACE/.test(String(x)) ? { code: x } : null),
+      trAcctRefuseText: (r) => "acct:" + r.error, trAcctRefuseTrack: (r) => S.refuse.push(r.error), trSendError: (r) => "cloud:" + r.error, trVenueIds: (r) => (r && r.ids) || [], trAcctVenue: (x) => String(x).replace(/__a\d+$/, ""), trAcctList: (r) => (r && r.list) || [],
+      cxAcctDone: (_L, a, _v, r) => S.done.push(["acct", a.kind, r.account]), cxConnected: () => S.done.push(["one"]), cxModalClose: () => S.done.push(["closed"]), trPaint: () => {}, trPollSoon: () => {},
+    };
+    env.L = { cx: { busy: false }, sig: {}, st: env.TR_BAGS.cloud.st, api: { tradeSend: async () => ({ ok: true }) } }; env.TR_BAGS.local = env.L; env.TR_BAGS.cloud.sig = {}; env.cxBag = () => env.L;
+    const names = Object.keys(env), body = [/const CX_HL_TEXT = \{[\s\S]*?\};/.exec(src)[0], /const cxHlAccount = .*;/.exec(src)[0], /const cxHlHave = .*;/.exec(src)[0], ...["cxHlText", "cxConnectHl", "cxHlTick", "cxHlDone"].map(cut)].join("\n");
+    Object.assign(S, env, new Function(...names, body + "\nreturn { go: cxConnectHl, tick: cxHlTick, text: cxHlText };")(...names.map((n) => env[n])));
+    return S;
+  };
+  { const S = box(); await S.go(); ok("② 第一次綁送 new;成功後框停在等待", J(S.calls) === J([{ env: "local", account: "new" }]) && S.CXF.hl === true && S.ticks.length === 1);
+    await S.go(); ok("② 等的時候再按不會再產生一把", S.calls.length === 1);
+    await S.tick(); ok("② 還在等:不動", S.CXF.hl === true && !S.done.length);
+    S.state = { phase: "bound", account: "hyperliquid" }; await S.tick(); ok("② 綁好:關框、講已連接", J(S.done) === J([["one"]])); }
+  { const S = box({ cxf: { bound: true } }); await S.go(); ok("② 續期送原本那個帳戶", S.calls[0].account === "hyperliquid"); }
+  { const S = box({ cxf: { acct: { kind: "rekey", a: { id: "hyperliquid__a2" } }, bound: true } }); await S.go(); S.state = { phase: "bound", account: "hyperliquid__a2" }; await S.tick(); ok("② 多帳戶續期送那個 id", S.calls[0].account === "hyperliquid__a2" && J(S.done) === J([["acct", "rekey", "hyperliquid__a2"]])); }
+  { const S = box(); await S.go(); S.state = { phase: "expired" }; await S.tick(); ok("② 過期:回到表單、講過期", S.CXF.hl === false && S.said.pop() === "cx.hl.expired" && S.stopped === true); }
+  { const S = box(); await S.go(); S.state = { phase: "refused", code: "MODE_UNSUPPORTED" }; await S.tick(); ok("② 簽完被拒(模式):講那個帳戶的模式,不是還沒開放", S.said.pop() === "cx.hl.mode"); }
+  { const S = box({ cxf: { acct: { kind: "add" } }, replies: [{ code: "ACCOUNT_LIMIT", detail: {} }] }); await S.go(); ok("② 新增被拒:帳戶那組的句子、記 macct_refused", S.said.pop() === "acct:ACCOUNT_LIMIT" && J(S.refuse) === J(["ACCOUNT_LIMIT"]) && S.CXF.hl === false); }
+  { const S = box({ replies: [{ code: "KEY_CHANGE_VERIFY", detail: {} }, { code: "KEY_CHANGE_CODE_EXPIRED", detail: {} }, { code: "KEY_CHANGE_VERIFY", detail: {} }] }); await S.go(); ok("② 關卡:換到驗證碼那一步", !!S.CXF.kc);
+    await S.go(); ok("② 碼沒滿不送", S.calls.length === 1); S.CXF.kc.code = "123456"; await S.go(); ok("② 碼過期:不帶碼再要一組", S.calls.length === 3 && S.calls[1].keyChangeCode === "123456" && S.calls[2].keyChangeCode === undefined && S.CXF.kc.code === ""); }
+  { const S = box({ during: (x) => { x.hidden = true; } }); await S.go(); ok("② 等的時候關了框:結果不上畫面", S.CXF.hl === false && !S.ticks.length); }
+  { const S = box({ cxf: { env: "cloud" }, kind: "stopped" }); await S.go(); ok("② 雲端主機沒在跑:不送", !S.calls.length); }
+  { const S = box({ cxf: { env: "cloud" } }); await S.go(); await S.tick(); ok("② 雲端:回報還沒出現就等", S.CXF.hl && !S.done.length); S.L.st.report.ids = ["hyperliquid"]; await S.tick(); ok("② 雲端:回報出現就關框", J(S.done) === J([["closed"]])); }
+  { const S = box(), named = ["NO_SEAL", "SEAL_UNAVAILABLE", "NO_LOGIN", "UNAVAILABLE", "MODE_UNSUPPORTED", "DAEMON_DOWN", "UPDATE_WORKSPACE"];
+    ok("② 有名字的碼都有句子,不出原碼", named.every((c) => !S.text({ code: c }).startsWith("cx.sendFail"))); }
+  { const keys = new Set([...src.matchAll(/"(cx\.hl\.\w+)"/g)].map((x) => x[1])); for (const l of ["zh", "en"]) { const po = read("shell/i18n/" + l + ".po"); ok("② 字串 " + l + " 都有", keys.size >= 12 && [...keys].every((k) => po.includes('msgid "' + k + '"')), [...keys].filter((k) => !po.includes('msgid "' + k + '"'))); } }
+  console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
+})();

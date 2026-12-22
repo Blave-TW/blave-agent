@@ -2731,6 +2731,11 @@ const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", ke
   stockcoin: { label: "StockCoin", env: "STOCKCOIN", ccy: "USDT" },
   bitunix: { label: "Bitunix", env: "BITUNIX", ccy: "USDT", modes: BITUNIX_VERIFIED_MODES, keyUrl: "https://www.bitunix.com/account/api-management" } };
 const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"];
+/* Hyperliquid(用錢包連接,沒有金鑰欄):= cloudcmd.HYPERLIQUID_VERIFIED_MODES = lib/venue_traits.py hyperliquid 列(tests/check_hyperliquid_surfaces.py 釘住)。
+   空 = 還沒開,磚、幣別都不列;翻開時把這一家搬進上面的 CX_VENUES(網頁同一次)。開發版接測試網時照開(preload hlTestnet) */
+const HYPERLIQUID = "hyperliquid", HYPERLIQUID_VERIFIED_MODES = [];
+const HL_ON = HYPERLIQUID_VERIFIED_MODES.length > 0 || (typeof window !== "undefined" && !!window.blave && window.blave.hlTestnet === true);
+if (HL_ON) { CX_VENUES[HYPERLIQUID] = { label: "Hyperliquid", env: "HYPERLIQUID", ccy: "USDC", wallet: true }; CX_LOCAL_REAL.push(HYPERLIQUID); }
 /* 雲端主機的 workspace 太舊、lib 還沒開閘的交易所(api /cloud/state 的 config_supports_<id>,同網頁 configSupportsBitget):
    選了就講先更新主機程式、出〔更新雲端主機〕,主鈕停用。這台電腦的 lib 跟 app 同包,不看這個 */
 const CX_CLOUD_CFG_GATED = ["bitget", "bitunix"];
@@ -7706,7 +7711,7 @@ function trAcctRows(r) {
       const so = trAcctStateHere(r, a, true);
       if (legacyRow && so === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
       else if (tw && (so === "setup" || so === "fail")) btn(so === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
-      else if (rekey) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
+      else if (rekey) btn((CX_VENUES[a.venue] || {}).wallet ? "cx.hl.renew" : "cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
       // 逐帳戶的暫停／啟動在頂列選了帳戶後的頁首主鈕(設計稽核 M5,trPaintScopeBtn;兩個視角同一套):清單列只留〔確認帳戶〕〔換金鑰〕〔解除連接〕與搬來的〔重新測試〕〔繼續〕
       if (s === "confirm") btn("tr.acct.btn", "macct-cf-", (b) => trAcctConfirm(b, a));
       btn("tr.unbind", "macct-ub-", (b) => trAcctUnbind(b, a));
@@ -7860,6 +7865,12 @@ function trPaintSet() {
   if (id === "sinopac" && SINOPAC_LOCAL_ON && !ro && !spW && !spLogin && !spRetry && !failed && !headRelogin && typeof spRekeyOpen === "function") {
     const k = trEl("button", "pf-act", t("cx.changeKey")); k.type = "button"; k.id = "sp-rekey";
     k.disabled = !!TR.unbinding || unbindingClose; k.addEventListener("click", () => spRekeyOpen(k));
+    acts.appendChild(k);
+  }
+  // Hyperliquid(兩個視角):單帳戶的〔續期〕,同一條連接流程、帶原本那個帳戶
+  if (id === "hyperliquid" && HL_ON && !trMulti(r)) {
+    const k = trEl("button", "pf-act", t("cx.hl.renew")); k.type = "button"; k.id = "hl-renew";
+    k.disabled = !!TR.unbinding || unbindingClose; k.addEventListener("click", () => cxModalOpen(k, HYPERLIQUID));
     acts.appendChild(k);
   }
   const ub = trEl("button", "pf-act", unbindingClose ? t("tr.ub.runningBtn") : TR.unbinding ? t("tr.unbinding") : t("tr.unbind")); ub.type = "button"; ub.id = "tr-unbind";
@@ -8039,6 +8050,7 @@ function trEnvNames(id) {
   if (id === CAPITAL) return ["capital_api_key", "capital_password"];   // 雲端 capUnbindSend、這台電腦 caplUnbind(名字由主行程決定)
   if (id === "president") return ["president_account", "president_password", "president_ca_password", "president_ca_path", "president_url", "president_test_url"];   // = daemon.js PRESIDENT_ENV
   if (id === "sinopac" && SINOPAC_LOCAL_ON) return ["sinopac_api_key", "sinopac_secret_key", "sinopac_ca_passwd", "sinopac_person_id", "sinopac_ca_path"];   // = daemon.js SINOPAC_ENV(主行程 sinopacUnbind 自己帶)
+  if (id === HYPERLIQUID) return ["hyperliquid_api_key", "hyperliquid_secret_key"];   // 沒開放的版本也要解得掉(安全方向)
   const v = Object.prototype.hasOwnProperty.call(CX_VENUES, id) ? CX_VENUES[id] : null;
   return v ? [v.env + "_API_KEY", v.env + "_SECRET_KEY"].concat(v.pass ? [v.env + "_PASSPHRASE"] : []) : [];
 }
@@ -9913,11 +9925,11 @@ let cxOpener = null;
    bn = 主行程 binance_link 的 state(重查結果),設定分頁的帳戶那一列用。 */
 /* venue:null = 還沒選(交易所磚);PAPER 只在框腳「先用模擬交易」送出那一下。bound = 綁著真實帳戶(停在那一家、主鈕換金鑰);
    paperBound = 綁著模擬(磚照出,連上真實帳戶直接取代) */
-const CXF = { env: "local", venue: null, apiKey: "", secret: "", passphrase: "", ip: undefined, ipBusy: false, res: null, lockUntil: 0, lockTimer: null, bn: null, bound: false, paperBound: false, kc: null, acct: null, acctName: "" };
+const CXF = { env: "local", venue: null, apiKey: "", secret: "", passphrase: "", ip: undefined, ipBusy: false, res: null, lockUntil: 0, lockTimer: null, bn: null, bound: false, paperBound: false, kc: null, acct: null, acctName: "", hl: false };
 const cxBag = () => TR_BAGS[CXF.env === "cloud" ? "cloud" : "local"];
 // 雲端主機現在的對外 IP(cloud.js 只在 running 時交出來;停機的主機沒有固定 IP)
 function cxCloudIp() { const c = TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud; const ip = c && c.machine && c.machine.public_ip; return typeof ip === "string" && ip ? ip : null; }
-function cxForget() { CXF.apiKey = ""; CXF.secret = ""; CXF.passphrase = ""; CXF.res = null; CXF.kc = null; if (typeof capForget === "function") capForget(); if (typeof presForget === "function") presForget(); if (typeof caplForget === "function") caplForget(); if (typeof spForget === "function") spForget(); }
+function cxForget() { CXF.apiKey = ""; CXF.secret = ""; CXF.passphrase = ""; CXF.res = null; CXF.kc = null; CXF.hl = false; if (typeof capForget === "function") capForget(); if (typeof presForget === "function") presForget(); if (typeof caplForget === "function") caplForget(); if (typeof spForget === "function") spForget(); }
 /* 兩個視角共用這個框(spec-desktop-cloud-s5 §2:只差五處)。雲端只在主機 running 時開得起來。 */
 /* venue:設定分頁群益「繼續」直接帶進群益那條;統一「繼續」只有這台電腦。
    沒指定 venue 不預選:框頂是交易所磚,模擬交易退到框腳(spec connect-account-plan1 §2-1) */
@@ -9956,7 +9968,7 @@ function cxModalOpen(opener, venue, onConnected, acct) {
   if (CXF.acct) { CXF.bound = CXF.acct.kind === "rekey"; CXF.paperBound = false; CXF.venue = CXF.bound ? trAcctVenue(CXF.acct.a.id) : null; }
   trackFeature("cx_open");
   if (CXF.venue === CAPITAL && env === "cloud" && typeof capResume === "function") capResume();
-  if (CXF.venue && CX_VENUES[CXF.venue] && env === "local" && CXF.ip === undefined) cxIpLookup();
+  if (CXF.venue && CX_VENUES[CXF.venue] && !CX_VENUES[CXF.venue].wallet && env === "local" && CXF.ip === undefined) cxIpLookup();
   $("view-ws").inert = true;
   const sc = $("cx-scrim"); sc.hidden = false;
   requestAnimationFrame(() => sc.classList.add("open"));
@@ -10183,7 +10195,7 @@ const cxJoin = (a, b) => a + (/[。！？：]$/.test(a) ? "" : " ") + b;
 function cxPick(L, id) {
   trackFeature("cx_venue_pick");
   CXF.venue = id; cxForget(); L.cx.err = null; L.sig.cxm = null; cxModalPaint();
-  if (Object.prototype.hasOwnProperty.call(CX_VENUES, id) && CXF.env === "local" && CXF.ip === undefined) cxIpLookup();
+  if (Object.prototype.hasOwnProperty.call(CX_VENUES, id) && !CX_VENUES[id].wallet && CXF.env === "local" && CXF.ip === undefined) cxIpLookup();
   cxFocusStart();
 }
 // 「換一家」:回到磚、清掉已填的欄位,焦點回剛才那塊磚
@@ -10269,7 +10281,7 @@ function cxIpSlot(cloud, cip) {
 }
 // 真實帳戶、這一家要的金鑰還沒填滿:主鈕停用,Enter 也不送
 function cxKeysBlank(venue) {
-  if (venue === PAPER || venue === CAPITAL || venue === "president" || venue === "sinopac") return false;
+  if (venue === PAPER || venue === CAPITAL || venue === "president" || venue === "sinopac" || venue === HYPERLIQUID) return false;
   return !CXF.apiKey.trim() || !CXF.secret.trim() || !!(CX_VENUES[venue] && CX_VENUES[venue].pass && !CXF.passphrase.trim());
 }
 // 這台電腦開通中的那一家(統一／群益,沒有別家綁著、對帳器也沒在跑:trSetupOnly);沒有 → null
@@ -10304,22 +10316,24 @@ function cxModalPaint() {
   // 雲端:框開著時主機停了 → 框不自己關(可能正在貼金鑰),主鈕鎖住、結果那一格講原因;限速不做 app 端計時鎖(主機自己在冷卻)
   const down = cloud && envCloudKind(TR_BAGS.cloud.st) !== "running";
   // picked = 選了一家交易所(磚那一態與模擬送出那一下都不是)
-  const venue = CXF.venue, picked = !!venue && venue !== PAPER, locked = !cloud && Date.now() < CXF.lockUntil, kc = cloud ? CXF.kc : null;
+  const venue = CXF.venue, picked = !!venue && venue !== PAPER, locked = !cloud && Date.now() < CXF.lockUntil, hl = venue === HYPERLIQUID, kc = cloud || hl ? CXF.kc : null;
   const behind = cloud && picked && !kc && cxCloudBehind(venue);
   const blank = !kc && !L.cx.busy && picked && (behind || cxKeysBlank(venue));
   const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || (!!kc && !kcReady(kc));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
-  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : CXF.bound ? t("cx.changeKey") : CXF.acct ? t("macct.addOk") : t("cx.connect");
+  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : hl ? t("cx.hl.go") : CXF.bound ? t("cx.changeKey") : CXF.acct ? t("macct.addOk") : t("cx.connect");
   go.hidden = !kc && !picked;
-  $("cx-title").textContent = kc ? t("cx.kc.title") : CXF.acct ? (CXF.acct.kind === "add" ? t("macct.addTitle") : t("macct.rekeyTitle", { name: CXF.acct.a.name })) : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
+  if (hl && CXF.hl) go.hidden = true;   // 等瀏覽器簽名那一態沒有主鈕
+  $("cx-title").textContent = kc ? t("cx.kc.title") : CXF.acct ? (CXF.acct.kind === "add" ? t("macct.addTitle") : hl ? t("cx.hl.renew") : t("macct.rekeyTitle", { name: CXF.acct.a.name })) : hl && CXF.bound ? t("cx.hl.renew") : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
   if (go.textContent.trim() !== goLabel || !!go.querySelector(".spin16") !== !!L.cx.busy) {
     go.textContent = "";
     if (L.cx.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
     go.append(goLabel);
+    if (hl && !kc && !L.cx.busy) go.append(" ", cxIcon("ext"));
   }
   go.setAttribute("aria-disabled", off ? "true" : "false"); go.classList.toggle("is-busy", !!L.cx.busy); go.classList.toggle("is-lock", !!kc && !kcReady(kc));
   if (blank) {   // 真 disabled:按了也沒有原因可講。焦點在鈕上時(連接失敗清了欄位)退到第一個空欄,不掉到 body
@@ -10358,6 +10372,7 @@ function cxModalPaint() {
     if (upcRingOn("cx-upd")) btnBusy(b, true);   // 刷新那一輪會重畫這個框:環照記號畫回來
     p.appendChild(b); box.appendChild(p);
   }
+  else if (hl) cxHlBody(box, L);
   else if (picked) {
     // 步驟 1:建金鑰(StockCoin 沒有那顆)、權限句;Binance 再接白名單那句與 IP。這台電腦的其他家被拒才帶(spec §4);
     // 雲端每一家都常駐(Wei 11-10:雲端寫入前不查非 Binance 金鑰,被拒那一刻等不到;OKX 沒綁 IP 的交易金鑰閒置 14 天會被刪)
@@ -10403,21 +10418,96 @@ function cxModalPaint() {
     box.appendChild(s2);
   }
   const slot = trEl("div", ""); slot.setAttribute("role", "status"); box.appendChild(slot);
-  const msg = down ? t("side.stopped") : (picked || (cloud && venue === PAPER)) && CXF.res ? cxChkText(CXF.res) : L.cx.err;
+  const msg = down ? t("side.stopped") : (picked || (cloud && venue === PAPER)) && CXF.res ? (hl ? cxHlText(CXF.res) : cxChkText(CXF.res)) : L.cx.err;
   const calm = !down && CXF.res && (cloud ? cxCalm(CXF.res) : (CXF.res.code === "RATE_LIMITED" && venue === BINANCE) || cxGateSlow(CXF.res));
   if (msg) {
     const p = trEl("p", "plan-err" + (calm ? " is-calm" : "")), m = trEl("span", "fault-mark"), s = trEl("span", "", msg);
     m.setAttribute("aria-hidden", "true");
     // 同一個訊息槽(canon copy #5):錯誤句下一行接白名單那句與 IP;查不到 IP 就不接
-    const ipx = !down && cxIpAddFor(CXF.res, venue, cloud) ? CXF.ip : null;
+    const ipx = !down && !hl && cxIpAddFor(CXF.res, venue, cloud) ? CXF.ip : null;
     if (ipx) s.append(trEl("span", "cx-ipadd", t("cx.chk.ipAdd")), cxIpChip(ipx));
     p.append(m, s); slot.appendChild(p);
     if (!down && !calm && CXF.res) cxBindErr(box, p, CXF.res.code);
   }
   // 真錢的等待(交易所做簽名讀取要 2–8 秒):同一個槽講在等什麼,不加記號、不加第二個圓環;模擬送出那一下只講連接中
-  else if (L.cx.busy && !cloud && picked) slot.appendChild(trEl("p", "cx-manual-note", t("cx.gate.checking", { venue: trVenueLabel(venue, true) })));
+  else if (L.cx.busy && !cloud && picked && !hl) slot.appendChild(trEl("p", "cx-manual-note", t("cx.gate.checking", { venue: trVenueLabel(venue, true) })));
   else if (L.cx.busy && venue === PAPER) slot.appendChild(trEl("p", "cx-manual-note", t("cx.connecting")));
   const back = hadId && $(hadId); if (back && !back.disabled) back.focus(); else if (hadId) cxFocusStart();
+}
+/* ── Hyperliquid:用錢包連接(spec hyperliquid-trading §3.8;主行程 hyperliquid_local.js)──
+   沒有欄位:一句前提、一顆主鈕 → 機器產生 API 錢包、系統瀏覽器開簽章頁 → 框停在等待(可〔重新打開〕)。
+   這台電腦的結果問主行程(hlState);雲端的結果在簽章頁與主機回報,第一次綁等回報出現那個帳戶就關框 */
+function cxHlBody(box, L) {
+  if (!CXF.hl) { box.appendChild(trEl("p", "cx-hint is-ink2", t("cx.hl.note"))); return; }
+  const w = trEl("p", "cx-manual-note"), sp = trEl("span", "spin16"), b = trEl("button", "btn-quiet", t("cx.hl.reopen"));
+  sp.setAttribute("aria-hidden", "true"); b.type = "button"; b.id = "cx-hl-reopen";
+  b.addEventListener("click", () => window.blave.hlReopen(CXF.env));
+  w.setAttribute("role", "status"); w.append(sp, " ", t("cx.hl.wait")); box.append(w);
+  const p = trEl("p", "cx-hint"); p.appendChild(b); box.appendChild(p);
+}
+// 主行程的代號 → 一句話。帳戶類拒收照帳戶那組(同一句),簽章頁也會出現的照簽章頁的字
+const CX_HL_TEXT = { NO_SEAL: "sp.err.noSeal", SEAL_UNAVAILABLE: "sp.err.noSeal", NO_LOGIN: "cx.hl.login", APP_SECRET_REQUIRED: "conn.expired", INVALID_CREDENTIALS: "conn.expired",
+  MODE_UNSUPPORTED: "cx.hl.closed", UNAVAILABLE: "cx.hl.closed", EXPIRED: "cx.hl.expired", NOT_MAIN_ACCOUNT: "cx.hl.notMain", MAIN_CHANGED: "cx.hl.mainChanged",
+  DAEMON_DOWN: "cx.down", TIMEOUT: "cx.chk.engineTimeout" };
+function cxHlText(r) {
+  const c = (r && r.code) || "UNKNOWN", d = (r && r.detail) || {};
+  if (r && r.refused && c === "MODE_UNSUPPORTED") return t("cx.hl.mode");   // 簽完才判的:是那個帳戶的模式,不是還沒開放
+  if (Object.prototype.hasOwnProperty.call(CX_HL_TEXT, c)) return t(CX_HL_TEXT[c]);
+  if (trAcctRefuse(d.refused || c)) return trAcctRefuseText({ error: d.refused || c }, "save");
+  if (r && r.refused) return t("cx.hl.unknown");
+  if (CXF.env === "cloud") return trSendError({ error: c, kind: "undelivered", machineState: d.machineState }, "connect", "cloud") || t("side.stopped");
+  return t("cx.sendFail", { err: c });
+}
+// 送哪個帳戶:〔新增帳戶〕與第一次綁都是 "new"(Wei 12-22),續期是那個帳戶自己的 id
+const cxHlAccount = () => (CXF.acct ? (CXF.acct.kind === "rekey" ? CXF.acct.a.id : "new") : CXF.bound ? HYPERLIQUID : "new");
+const cxHlHave = (st) => JSON.stringify([trVenueIds(st && st.report).filter((v) => trAcctVenue(v) === HYPERLIQUID), trAcctList(st && st.report).map((a) => a.id).filter((v) => trAcctVenue(v) === HYPERLIQUID)]);
+const CXHL = { timer: null, had: "" };
+async function cxConnectHl() {
+  const L = cxBag(), env = CXF.env, acct = CXF.acct, kc0 = CXF.kc;
+  if (L.cx.busy || CXF.hl || ENV.cur !== env || (kc0 && !kcReady(kc0)) || (env === "cloud" && envCloudKind(TR_BAGS.cloud.st) !== "running")) return;
+  const had = cxHlHave(L.st), account = cxHlAccount(), mine = () => !$("cx-scrim").hidden && CXF.env === env && CXF.venue === HYPERLIQUID && CXF.acct === acct;
+  L.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
+  const go = (code) => window.blave.hlConnect({ env, account, keyChangeCode: code || undefined });
+  let r = null, expired = false;
+  try {
+    r = await go(kc0 && kc0.code);
+    if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await go(null); }
+  } catch (_) { }
+  L.cx.busy = false;
+  if (!mine()) return;
+  L.sig.cxm = null;
+  if (kc0 && CXF.kc !== kc0 && !(r && r.code === "OK")) return cxModalPaint();   // 送碼途中退回了表單:沒過的結果不上畫面
+  CXF.res = Object.assign({ detail: {} }, r && typeof r.code === "string" ? r : { code: "UNKNOWN" }, { expired });
+  CXF.kc = kcNext(kc0, CXF.res);
+  if (CXF.kc) { CXF.res = null; srSay(kcSay(CXF.kc.view)); cxModalPaint(); kcFocus(CXF.kc); return; }
+  if (CXF.res.code === "OK") {
+    CXF.res = null; CXF.hl = true; CXHL.had = had; srSay(t("cx.hl.wait")); cxModalPaint(); $("cx-hl-reopen").focus();
+    clearInterval(CXHL.timer); CXHL.timer = setInterval(cxHlTick, 2000); return;
+  }
+  if (acct && acct.kind === "add") trAcctRefuseTrack({ error: CXF.res.detail.refused || CXF.res.code });
+  srSay(cxHlText(CXF.res)); cxModalPaint(); $("cx-go").focus();
+}
+async function cxHlTick() {
+  if ($("cx-scrim").hidden || CXF.venue !== HYPERLIQUID || !CXF.hl) { clearInterval(CXHL.timer); return; }
+  const env = CXF.env, acct = CXF.acct, L = cxBag();
+  if (env === "cloud") {   // 續期看不出來(帳戶本來就在):框留著,結果看簽章頁
+    if (cxHlHave(L.st) !== CXHL.had) cxHlDone(acct, null, env);
+    return;
+  }
+  let s = null; try { s = await window.blave.hlState(); } catch (_) { }
+  if (!s || $("cx-scrim").hidden || !CXF.hl || CXF.env !== env || CXF.acct !== acct || !CXF.hl) return;
+  if (s.phase === "bound") return cxHlDone(acct, s.account, env);
+  if (s.phase !== "refused" && s.phase !== "expired") return;
+  clearInterval(CXHL.timer);
+  CXF.hl = false; CXF.res = s.phase === "expired" ? { code: "EXPIRED", detail: {} } : { code: s.code || "UNKNOWN", detail: {}, refused: true };
+  srSay(cxHlText(CXF.res)); L.sig.cxm = null; cxModalPaint(); $("cx-go").focus();
+}
+function cxHlDone(acct, account, env) {
+  const L = TR_BAGS.local, C = TR_BAGS.cloud;
+  clearInterval(CXHL.timer);
+  if (acct) { trackFeature("cx_real_ok"); return cxAcctDone(env === "cloud" ? C : L, acct, HYPERLIQUID, { account }, env); }
+  if (env === "local") { L.api.tradeSend("retest_accounts", {}).catch(() => {}); return cxConnected(); }
+  trackFeature("cx_real_ok"); srSay(t("cx.connected")); C.sig = {}; cxModalClose(true); trPaint(); trPollSoon(1500);
 }
 /* 交易所說是哪一格的錯(金鑰被拒、格式不對、密鑰錯)→ 那一格的 id。錯誤句綁到那一格(aria-describedby＋aria-invalid),讀屏停在欄位上念得到原因;
    送出後焦點落哪一格也照這張表(cxConnect) */
@@ -10537,6 +10627,7 @@ async function cxConnect() {
   }
   if (CXF.venue === "president") { if (CXF.env === "local" && ENV.cur === "local" && !$("cx-scrim").hidden) return presPrimary(); return; }
   if (CXF.venue === "sinopac") { if (SINOPAC_LOCAL_ON && CXF.env === ENV.cur && !$("cx-scrim").hidden) return spPrimary(); return; }
+  if (CXF.venue === HYPERLIQUID) return $("cx-scrim").hidden ? undefined : cxConnectHl();
   if (!CXF.kc && cxKeysBlank(CXF.venue)) return;
   if (CXF.env === "cloud") { if (!TR_BAGS.cloud.cx.busy && !$("cx-scrim").hidden && ENV.cur === "cloud" && (CXF.kc || !cxCloudBehind(CXF.venue))) return cxConnectCloud(); return; }
   const L = TR_BAGS.local;

@@ -287,6 +287,10 @@ const BITGET_VERIFIED_MODES = ["classic", "uta"];
 const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
 const CONNECT_VENUES = { binance: { env: "BINANCE" }, okx: { env: "OKX", pass: true }, bingx: { env: "BINGX" }, gateio: { env: "GATEIO" }, bybit: { env: "BYBIT" }, stockcoin: { env: "STOCKCOIN" },
   bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES }, bitunix: { env: "BITUNIX", modes: BITUNIX_VERIFIED_MODES } };
+/* Hyperliquid(spec hyperliquid-trading §3.8:用錢包連接,沒有貼金鑰這條路):= lib/venue_traits.py hyperliquid 列的 verified_modes。
+   空 = 主網還沒開,連接框不列(跟 lib 同一次翻開;那時把這一家搬進 CONNECT_VENUES、trade.js 的 CX_VENUES 也搬)。
+   測試網:開發版從終端機帶 BLAVE_HL_TESTNET=1 啟動才開(main.js HL_TESTNET),打包版不認 */
+const HYPERLIQUID_VERIFIED_MODES = [];
 // 帶 modes 的那家(真帳只驗了部分帳戶類型)= 空清單時整家關著
 const venueOpen = (v) => !!v && (!Array.isArray(v.modes) || v.modes.length > 0);
 const KEY_SHAPE = /^[\x21-\x7e]{4,256}$/, PASS_SHAPE = /^[^\r\n]{1,256}$/;
@@ -375,4 +379,4 @@ function interpretVenueBind(r, secrets) {
   return { ok: false, code: "SEND_FAILED", detail: { error: shown } };
 }
 
-module.exports = { ACCOUNT_GATE_CODES, teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };
+module.exports = { HYPERLIQUID_VERIFIED_MODES, ACCOUNT_GATE_CODES, teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };
