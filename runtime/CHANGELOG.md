@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 撤銷多收 `main_address`(稽核 hl-api-shell-026-b2 P2-3)**:多帳戶時從舊的簽章頁撤,要簽名的是錢包 Y,主機紀錄裡最後一筆卻是錢包 X,原本只拿 X 比,會放行撤掉 Y 正在用的那把。`hyperliquid_keygen` 的 `purpose: "revoke"` 可帶 `main_address`(要簽這次撤銷的主錢包公開地址),這台有同一個主錢包、同一個名字綁著或等簽名就回 `WALLET_IN_USE`。沒帶照舊;`bind` 帶了、或不是地址,回 `UNKNOWN`。這版以前的 runtime 收到這一欄會回 `UNKNOWN`,目前沒有已出貨的 runtime 有 `hyperliquid_keygen`。測試 `tests/check_hl_connect.py` Z。
 - **解除 Hyperliquid 時私鑰沒刪成會照實說,之後補刪(稽核 hl-machine-026-b2 P3-3)**:解除當下公開紀錄、私鑰檔或 `.env` 讀不到,原本回覆像刪好了,私鑰還在主機上,也沒有人再刪。現在回覆結尾加 `; broker files left: hyperliquid_key`(單帳戶、多帳戶都有;留底檔或壞檔裡可能還有那把時也算),每 60 秒補刪一次,只刪那個帳戶的、而且 `.env` 沒指著的;等簽名的連接不動。補刪前先拿綁定清單(`manager/credentials.ui.json`)對 `.env`,清單上有的 `.env` 少了,就當成讀到寫一半,這輪一把都不刪(P3-5)。中途重啟過的,啟動後第一次檢查把紀錄裡有、`.env` 和綁定清單都沒有的帳戶排進補刪(P3-6)。用戶按解除那次照舊把 `.env` 沒指著的全清。測試 `tests/check_hl_connect.py` V、Y,`tests/check_hl_local.py` Y。
 - **Hyperliquid 簽好了但 `.env` 寫不進去:那把已授權的 API 錢包也能撤銷**:原本這條路不記 `revocable`,之後按撤銷會回 `NO_ACCOUNT`,鏈上那把沒人記得。現在跟其他被拒的一樣記。取代模擬時碰到這種情況,模擬帳戶、金額與路由都還在,按一次〔啟動下單〕就回到模擬。測試 `tests/check_hl_connect.py` C、M。
 - **Hyperliquid 續期後,帳戶列馬上照新的 API 錢包寫(稽核 hl-web-026)**:`account_reader` 每 30 分鐘問一次錢包狀態,原本只照帳戶 id 記,續期成功後最多 30 分鐘還寫「已失效」或舊到期日。現在連 API 錢包的公開地址一起記,不同就在下一次讀帳重問;問不到回 `unknown`,不沿用舊的。地址只記在 `manager/hl_wallet_check.json`,不進回報。測試 `tests/check_hl_wallet_check.py` ①。

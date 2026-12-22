@@ -26,6 +26,7 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     an earlier one) and makes a new key; the tick, a revoke, an unreadable one do not; the files set aside go once every
     bound account has its key, or none is bound
   Y an unbind whose store did not read says the key is left; a later tick or unbind takes it out, never one .env names
+  Z a revoke with main_address: the wallet that signs it has a key under that name here → WALLET_IN_USE
   W another exchange bound between the keygen and the signature: can_add is asked again before .env is written →
     refused SINGLE_ONLY, the other exchange untouched, the approved wallet still to be revoked
   M only the paper account, off the list, a cloud machine: waiting, expired, refused or failed it stays as it is; bound,
@@ -1316,6 +1317,45 @@ write_public(json.dumps(_doc).encode())
 r = cl.dispatch(UNBIND2)
 check(set(load(VAULT)["keys"]) == {B1} and r == "credentials_remove account=hyperliquid__a2",
       "Y the other account's key has no public row but .env names it: kept", (r, list(load(VAULT)["keys"]), B1, B2))
+
+# ── Z a revoke says which main wallet will sign it (audit hl-api-shell-026-b2 P2-3): an approval replaces a name under
+# the wallet that signs, and an old signing page may be another wallet's than the one on record here
+B1, B2 = two_accounts()
+_doc = load(PUBLIC)
+NAME = _doc["keys"][B2]["name"]
+MAIN3 = "0x" + "ef" * 20
+_doc["revocable"] = {"new": {"name": NAME, "main": MAIN3}}   # a later connect of a third wallet, signed and not bound
+
+
+def revoke_by(account="new", **kw):
+    global N
+    N += 1
+    r = keygen(account=account, n=N, purpose="revoke", **kw)
+    return str(r).split(":", 1)[0] if isinstance(r, Exception) else r["agent_name"]
+
+
+write_public(json.dumps(_doc).encode())
+before = snap()
+check([revoke_by(main_address=m) for m in (MAIN2, MAIN2.upper().replace("0X", "0x"), MAIN)] == ["WALLET_IN_USE"] * 3 and snap() == before,
+      "Z signed by a wallet whose key under that name is bound here → WALLET_IN_USE, nothing made")
+check([revoke_by(), revoke_by(main_address=None), revoke_by(main_address=MAIN3)] == [NAME] * 3,
+      "Z not sent (an older api), or the wallet on record: as before")
+for where, row in (("bound under another name", ("keys", {"name": NAME[:-1] + "b"})), ("waiting to be signed", ("pending", {"name": NAME}))):
+    _d = json.loads(json.dumps(_doc))
+    _row = dict(_d["keys"].pop(B2), **row[1])
+    if row[0] == "pending":
+        _row = {"account": "new", "name": NAME, "renew_main": MAIN2, "created_at": hc._now(), "issued_at": now_ms()}
+    _d[row[0]][B2] = _row
+    write_public(json.dumps(_d).encode())
+    got = revoke_by(main_address=MAIN2)
+    check(got == (NAME if row[0] == "keys" else "WALLET_IN_USE"), f"Z that wallet's key {where} → {got}", got)
+write_public(json.dumps(_doc).encode())
+before = snap()
+got = [revoke_by(main_address=m) for m in ("0x12", 5, "", MAIN2[2:], [MAIN2])]
+N += 1
+r = keygen(account="new", n=N, main_address=MAIN2)
+check(got == ["UNKNOWN"] * 5 and isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before,
+      "Z not an address, or on a connect → refused, nothing made", (got, r))
 
 # ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4): asked again before .env ──────
 OKX = "OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n"

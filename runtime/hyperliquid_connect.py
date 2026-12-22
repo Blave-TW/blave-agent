@@ -444,8 +444,8 @@ def lib_ready(workspace=None):
 
 
 def _keygen_args(args):
-    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add"}:
-        raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at, can_add")
+    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add", "main_address"}:
+        raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at, can_add, main_address")
     account, pid, purpose, issued = (args.get(k) for k in ("account", "pending_id", "purpose", "issued_at"))
     if not (account == "new" or isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)):
         raise ValueError("UNKNOWN: bad account")
@@ -457,7 +457,12 @@ def _keygen_args(args):
         raise ValueError("UNKNOWN: bad issued_at")
     if not (args.get("can_add") is None or isinstance(args["can_add"], bool)):
         raise ValueError("UNKNOWN: bad can_add")
-    return account, pid, purpose, issued, args.get("can_add")
+    signer = args.get("main_address")
+    if signer is not None:
+        signer = signer.lower() if isinstance(signer, str) else ""
+        if purpose != "revoke" or not _ADDR_RE.fullmatch(signer):
+            raise ValueError("UNKNOWN: bad main_address")
+    return account, pid, purpose, issued, args.get("can_add"), signer
 
 
 def _bound_main(account):
@@ -542,7 +547,7 @@ def _one_main(*addresses):
     return main if isinstance(main, str) and _ADDR_RE.fullmatch(main) else None
 
 
-def revoke_name(pub, account):
+def revoke_name(pub, account, signer=None):
     """The name a revoke approves a throwaway address under (§3.9 E, audit VK-1): the API wallet that is to go — the
     last pending one that was refused or expired, or the one unbound or renewed away — never one in use.
     WALLET_IN_USE when a key bound or waiting here could be that wallet: nothing is revoked, and the page must not send
@@ -550,7 +555,9 @@ def revoke_name(pub, account):
     Names are per main address (every first bind is -a), so another account's key, or a new connect's ("new"), counts
     only under the same main address; one not on record counts as the same, and with no name on record any key does
     (audit hl-web-026 R3-1). A bound key without a name (a rebuilt public file) was made under another short code: a
-    name recorded since is not its.
+    name recorded since is not its. `signer`: the main address that will sign the revoke (the api's word; None = an api
+    that does not send it). The approval replaces the name under that address, which on an old signing page is not the
+    one on record here, so a key under it counts too (audit hl-api-shell-026-b2 P2-3).
     The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
     possible again (audit hl-machine-026 P2-2). The next bind, refusal or unbind of the account replaces it."""
     rec = (pub.get("revocable") or {}).get(account)
@@ -571,7 +578,7 @@ def revoke_name(pub, account):
         if main is None or its is None:
             raise ValueError(f"WALLET_IN_USE: {what} may be {other}'s API wallet: a main address is not on "
                              "record, so they cannot be told apart — not revoked")
-        if main == its:
+        if its in (main, signer):
             raise ValueError(f"WALLET_IN_USE: {what} may be {other}'s API wallet now, under the same main address — not revoked")
     if name is None:
         raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
@@ -589,7 +596,7 @@ def _mark_revocable(pub, account, name, *mains):
 def keygen(args, cmd_id):
     """The hyperliquid_keygen handler; the ack's result, or ValueError("<CODE>: …")."""
     cl = _cl()
-    account, pid, purpose, issued, can_add = _keygen_args(args)
+    account, pid, purpose, issued, can_add, signer = _keygen_args(args)
     if not isinstance(cmd_id, str) or not cmd_id:
         raise ValueError("UNKNOWN: hyperliquid_keygen needs its command id (the final result goes back on it)")
     if cl._local_mode():
@@ -607,7 +614,7 @@ def keygen(args, cmd_id):
     _repair()
     pub = read_public()
     if purpose == "revoke":
-        name = revoke_name(pub, account)
+        name = revoke_name(pub, account, signer)
     else:
         mine = [(a, p) for a, p in pub["pending"].items() if p.get("account") == account]
         if any(not isinstance(p.get("issued_at"), int) or issued <= p["issued_at"] for _, p in mine):
