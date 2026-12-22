@@ -247,14 +247,10 @@ def _note(vid, key, why):
 
 def _record_none_read():
     """Not one exchange was read: the run is not ok. An order error (a P1 to the user) only when there may be positions:
-    .env could not be read, an account was named, or a key in it names a venue. No exchange bound = none to speak of."""
-    try:
-        with open(".env", encoding="utf-8", errors="replace") as f:
-            f.read()
-        bound = bool(os.environ.get("BLAVE_ACCOUNT") or _bound(_read_env()))
-    except OSError:
-        bound = True
-    if bound:
+    .env gave nothing (unreadable reads as {}; a machine in use has at least Blave's own key there), an account was
+    named, or a key in it names a venue. No exchange bound = none to speak of."""
+    env = _read_env()
+    if not env or os.environ.get("BLAVE_ACCOUNT") or _bound(env):
         _record_order_error("*", "*", "close-all: no exchange account could be read — nothing was closed; "
                                       "check the positions at the exchanges")
     elif _RUN["first_err"] is None:
