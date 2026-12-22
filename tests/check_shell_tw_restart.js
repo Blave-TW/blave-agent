@@ -98,4 +98,31 @@ const num = (src, re) => { const m = re.exec(src); return m ? Number(m[1]) : NaN
   ok("TR_CAPL_BOOT_MS = 補交 + START_TIMEOUT_S + tick + kick", zh.TR_CAPL_BOOT_MS === wantC * 1000, { wantC, got: zh.TR_CAPL_BOOT_MS });
   ok("鎖的持有者最久 2×登入 < 鎖的等待(BUSY 不必多留一圈);快照過舊的門檻比限流一分鐘長", 2 * login < lock && ["president", "capital"].every((x) => num(read("lib", `account_${x}.py`), /^_STALE_S = (\d+)/m) > 60));
   ok("president.js PRES_EQ_WAIT_MS = TR_PRES_BOOT_MS", num(pres, /^const PRES_EQ_WAIT_MS = (\d+)/m) === zh.TR_PRES_BOOT_MS); }
+// 休市／登入逾時、還沒讀到帳戶(帳戶讀數的 waiting):帳戶列與頁首平靜,不講串接失敗、不給換金鑰;停掉的、開通中的、登入停了的不算
+{ const spjs = read("shell", "renderer", "sinopac.js"), grab = (n) => { const i = spjs.indexOf("\nfunction " + n + "("), a = spjs.indexOf("\n}\n", i), b = spjs.indexOf("\n", i + 1), one = spjs.slice(i, b); return one.trimEnd().endsWith("}") ? one : spjs.slice(i, a + 2); };
+  const T0 = Date.parse("2026-12-23T14:20:00+08:00"), at = (s) => Date.parse(s + "+08:00") / 1000;
+  class FD extends Date { constructor(...a) { a.length ? super(...a) : super(T0); } static now() { return T0; } }
+  const mk = (lang, state) => { const w = world(lang); w.Date = FD; w.envHeadState = () => state || "running"; w.trNoAmounts = () => false; w.LANG = lang; w.t = (k, v) => { let x = STR[lang][k] === undefined ? k : STR[lang][k]; for (const n in v || {}) x = x.split("{" + n + "}").join(v[n]); return x; };   // 同 i18n.js:沒給的 {x} 留著
+    w.envHeadWord = () => "tr.halted"; w.trHeadSimple = () => null; w.trHaltReasonText = () => ""; w.trHeadBtn = () => ({}); w.trScopeAcct = () => null; w.trRestartKind = () => null; w.presHeldLots = () => 0; w.spAcctErrKey = () => null; w.TR.env = "local";
+    vm.runInContext(["spTpe", "spHm", "spWhen"].map(grab).join("\n"), w); w.h = (r, env) => { w.TR.env = env || "local"; w.TR.st = { alive: true, report: r }; return w.trStateParts(state || "running"); }; return w; };
+  const R = (v, o, wk) => ({ venues: { [v]: { credentials: true, pair: true, order: true, account: true } }, reconciler: { alive: true }, halt: {}, account: { read_at: T0 / 1000 - 5, venues: { [v]: Object.assign({ ok: false, error: { stage: "get_equity", type: "RuntimeError", msg: "raw english" } }, o) } },
+    [v + "_connect"]: { worker: Object.assign({ status: "ok", ok_at: 1, at: 1, wanted: true }, wk) } });
+  const z = mk("zh"), e2 = mk("en"), hz = mk("zh", "halted"), today = at("2026-12-23T14:45:00"), tomorrow = at("2026-12-24T08:30:00");
+  for (const w of ["closed", "login", "account"]) { const r = R("president", { waiting: w, retry_at: today }), a = z.row("president", r), h = z.h(r);
+    ok(`統一 ${w}:帳戶列「等開盤」,不講失敗、沒有工程英文、留著解除連接`, a.includes("等開盤") && !a.includes(STR.zh["cx.failShort"]) && !/raw english|retry/.test(a) && z.trFailedIds(r).length === 0 && a.includes(STR.zh["tr.unbind"]) && !a.includes(STR.zh["cx.changeKey"]) && !a.includes(STR.zh["cx.retest"]), a);
+    ok(`統一 ${w}:頁首「執行中」接「14:45 自動連上統一…」,不是失敗;帳戶列不重複那一句`, h.top === STR.zh["tr.s.on"] && /14:45 自動連上統一/.test(h.tail) && h.bad === false && !a.includes("自動連上"), { h, a }); }
+  { const r = R("president", { waiting: "closed", retry_at: tomorrow }); ok("不同天:時刻帶日期", /12\/24|12 月 24/.test(z.h(r).tail) && /08:30/.test(z.h(r).tail) && /08:30/.test(e2.h(r).tail) && /President/.test(e2.h(r).tail), [z.h(r).tail, e2.h(r).tail]); }
+  { const past = z.h(R("president", { waiting: "closed", retry_at: T0 / 1000 - 1 })).tail, none = z.h(R("president", { waiting: "closed" })).tail; ok("沒有時刻(舊 lib)或已過:「開盤前自動連上…」,不寫過去的時間", past === none && /開盤前自動連上統一/.test(past), [past, none]); }
+  { const r = R("president", { waiting: "closed", retry_at: today }), a = hz.row("president", r); ok("已暫停(頁首沒在講):帳戶列自己講那一句", a.includes("等開盤") && a.includes("14:45 自動連上統一"), a); }
+  { const r = R("president", { waiting: "login_retry", retry_at: today }), a = z.row("president", r), h = z.h(r);
+    ok("登入逾時等下一次:帳戶列「重試登入中」、頁首講幾點再試與單先停", a.includes(STR.zh["sp.st.retry"]) && !a.includes("等開盤") && !a.includes(STR.zh["cx.failShort"]) && h.top === STR.zh["sp.st.retry"] && /14:45/.test(h.tail) && /新單與平倉先停/.test(h.tail), { a, h }); }
+  { const r = R("sinopac", { waiting: "closed" }), a = z.row("sinopac", r); ok("永豐休市:「等開盤」、開盤前自動連上永豐", a.includes("等開盤") && /開盤前自動連上永豐/.test(z.h(r).tail) && z.trFailedIds(r).length === 0, { a, h: z.h(r) });
+    const l = R("sinopac", { waiting: "login" }); ok("永豐的 login 是登入中,不是休市:不寫「等開盤」", !z.row("sinopac", l).includes("等開盤") && z.trWaitRead(l, "sinopac") === null); }
+  { const st = R("president", { waiting: "closed", retry_at: today }, { status: "failed", error: "MARKET_CLOSED", at: 2 }), wip = R("president", { waiting: "closed", retry_at: today }, { status: "failed", error: "MARKET_CLOSED", ok_at: null });
+    ok("最後一步回 MARKET_CLOSED、下單程式已停:不寫會自動連上(沒有人會去連)", [st, wip].every((r) => z.trWaitRead(r, "president") === null && !z.row("president", r).includes("等開盤") && !/自動連上/.test(z.h(r).tail)), [z.h(st), z.row("president", st)]);
+    const lg = R("president", { waiting: "login_retry", retry_at: today }, { status: "failed", error: "LOGIN_FAILED:PASSWORD" }); ok("登入停了的:照舊講登入已停止", z.h(lg).top === STR.zh["tr.s.presStopped"] && z.trWaitRead(lg, "president") === null); }
+  { const r = R("binance", { waiting: "closed" }); ok("別家帶 waiting 不認:照舊失敗", z.trWaitRead(r, "binance") === null && z.trFailedIds(r).join() === "binance");
+    const x = R("president", {}); ok("統一真的讀帳失敗(沒有 waiting):照舊串接失敗", z.trFailedIds(x).join() === "president" && z.h(x).bad === true);
+    const ok2 = R("president", { ok: true, equity: 1, waiting: "closed", retry_at: today }); ok("有沿用讀數(ok):照舊已連接,不寫等開盤", z.trWaitRead(ok2, "president") === null && !/自動連上/.test(z.h(ok2).tail)); }
+}
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

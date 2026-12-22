@@ -119,5 +119,14 @@ ok("字串表有兩個 key(策略外小標、表底說明)", /"tr\.unmanagedTag"
   ok("永豐送單後等快照:同一行圓環＋sp.posPending", J(waitFoot(lag, "running")) === J([{ cls: "pf-foot cx-wait", text: "sp.posPending", spin: 1 }]));
   ok("常駐程式死了／不知道:第一次讀帳與永豐那句都不出(沒人在讀)", ["dead", "unknown"].every((hs) => J(waitFoot(first, hs)) === "[]" && J(waitFoot(lag, hs)) === "[]"));
   ok("讀到帳了:沒有等待那一行", !waitFoot(report(false, null, {}, AMT), "running").some((f) => /cap\.s\.readRun|sp\.posPending/.test(f.text))); }
+// 台灣期貨商等開盤／等登入(帳戶讀數帶 waiting):部位是「讀不到」,不是 0——帳上與差額寫「—」、不列策略外、表底不加字;讀到了照舊有數字
+{ const st = { txf_a: { symbol: "TXF", position: 1, market: "tw" } };
+  const go = (entry) => { const r = report(false, null, {}, { txf_a: 1 }); r.states = st; r.venues = { president: { credentials: true, pair: true, order: true, account: true } }; r.account.venues = { president: entry };
+    r.president_connect = { worker: { status: "ok", ok_at: 1 } }; r.last_reconcile.target = { TXF: 1 }; r.last_reconcile.actual = {};
+    TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st, "trade")); return { rows: cells(box, 4).map((x) => x.map((c) => c.text)), foot: box.tags("div").filter((d) => /pf-foot|pf-wait/.test(d.className)).map((d) => d.textContent).join("|") }; };
+  const read = go({ ok: true, equity: 1, currency: "TWD", positions: {} }), wait = ["closed", "login", "account", "login_retry"].map((w) => go({ ok: false, waiting: w, retry_at: 9e9, error: { msg: "x" } }));
+  ok("讀到帳:TXF 那一列帳上、差額是數字", read.rows.length === 1 && read.rows[0].slice(2).every((x) => x !== "—"), read);
+  ok("等開盤／等登入:帳上、差額都是「—」、不是 0,沒有策略外", wait.every((w) => w.rows.length === 1 && w.rows[0].slice(2).every((x) => x === "—")), wait);
+  ok("等開盤／等登入:表底不加「讀取中」", wait.every((w) => !/readRun|posPending/.test(w.foot)), wait.map((w) => w.foot)); }
 console.log(red ? `\n${red} 項沒過` : "\n全部通過");
 process.exit(red ? 1 : 0);
