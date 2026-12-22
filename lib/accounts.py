@@ -643,8 +643,11 @@ def accounts():
                      "paths": "scoped" if is_scoped(acct) else "legacy", "bound": acct in keyed}
     for acct in sorted(keyed):
         if acct not in out:
-            out[acct] = {"venue": venue_of(acct), "name": default_name(venue_of(acct), out), "kind": "normal",
+            out[acct] = {"venue": venue_of(acct), "name": "", "kind": "normal",
                          "paths": "scoped" if is_scoped(acct) else "legacy", "bound": True}
+    for acct in sorted(out, key=lambda a: (_seq(a), a)):   # = runtime/portfolio_reporter.account_names
+        if not out[acct]["name"]:
+            out[acct]["name"] = default_name(venue_of(acct), out)
     return out
 
 
@@ -662,9 +665,10 @@ def _taken(name, rows, except_id=None):
 
 
 def default_name(venue, rows):
-    """The exchange's name; a second account on it `Binance 2`, then the next free number."""
-    label, n = _label(venue), sum(1 for r in rows.values() if r.get("venue", "") == venue) + 1
-    name = label if n == 1 else f"{label} {n}"
+    """The exchange's name; `Binance 2` when an account here has it, then the lowest free number — a stored name
+    never moves when another account goes."""
+    label, n = _label(venue), 1
+    name = label
     while _taken(name, rows):
         n += 1
         name = f"{label} {n}"

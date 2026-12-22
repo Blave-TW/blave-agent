@@ -517,10 +517,12 @@ def _account_interrupted_msg(acct, keys):
         name = (accounts.accounts().get(acct) or {}).get("name") or (venue if acct == accounts.venue_of(acct) else acct)
     except Exception:
         pass   # its id still says which one
-    who = f"{venue} " if name.casefold() == venue.casefold() else f"「{name}」（{venue}）"
+    # the exchange's name, alone or numbered (lib/accounts.default_name), stands by itself
+    plain = re.fullmatch(re.escape(venue) + r"( \d+)?", name, re.IGNORECASE)
+    who = f"{name} " if plain else f"「{name}」（{venue}）"
     return (f"🚨 {who}已自動暫停：上次下單執行到一半中斷，{', '.join(syms) + ' ' if syms else '這筆單'}的成交可能沒記進帳本。"
             f"這個帳戶不下任何單，平倉與停損不會執行，其他帳戶照常下單。請到交易所查這個帳戶的委託，先不要自己補單。"
-            f"沒成交就按「啟動這個帳戶」，有成交先告訴 agent 成交多少。")
+            f"沒成交就到「自動下單」按{' ' if plain else ''}{who}那一列的「啟動下單」，有成交先告訴 agent 成交多少。")
 
 
 def reap_dead_inflight(cause=None):

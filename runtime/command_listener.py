@@ -853,7 +853,7 @@ def _scoped_trading():
 
 
 def _resume_accounts(ids, wait):
-    """啟動這個帳戶: `resume {accounts}` / `resume_wait {accounts}` — only these accounts' pauses go,
+    """One account's 啟動下單 (its row): `resume {accounts}` / `resume_wait {accounts}` — only these accounts' pauses go,
     whatever their source. The machine's own stop is the whole-machine start's: refused while state/HALT
     or the restart record is on. An account asking its book question is held as the machine is."""
     if not _multi_account():
@@ -7227,7 +7227,7 @@ def _restart_reconciler(args):
         if not multi_host:   # one account (or the cloud): the machine's only, as `halt {account}` (_only_account)
             _only_account(acct)
         else:
-            # 啟動這個帳戶 whose reconciler is not running: that one only — the other accounts held or not running stay
+            # an account's 啟動下單 whose reconciler is not running: that one only — the other accounts held or not running stay
             # as they are (a whole-machine start here would bring them up too)
             _known_account(acct)
             held = _LOCAL_HOST.restart_reconciler(account=acct) or []

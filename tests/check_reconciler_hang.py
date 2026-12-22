@@ -109,8 +109,9 @@ check(out is None and types_sent() == ["execution_interrupted"] and "cause" not 
 from lib import accounts as _accounts  # noqa: E402
 told, sender, row = [], events._appender, _accounts.accounts
 execute._notify_fn = told.append
-_accounts.accounts = lambda: {"binance__a2": {"name": "帶單 A"}, "binance": {"name": "Binance"}}
+_accounts.accounts = lambda: {"binance__a2": {"name": "帶單 A"}, "binance__a3": {"name": "Binance 2"}, "binance": {"name": "Binance"}}
 for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "「帶單 A」（Binance）已自動暫停"),
+                          ("binance__a3", False, "🚨 Binance 2 已自動暫停"),
                           ("binance", False, "🚨 Binance 已自動暫停"), (None, True, "已自動暫停下單——請先核對")):
     for cause in (True, False):
         fresh(True); marker("BTCUSDT@spot#market"); marker("ETHUSDT")
@@ -127,7 +128,8 @@ for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "�
               f"19b account {acct}, event landed {landed}, hang {cause}: the event carries it, one notice in all ({sent}, {told})")
         if acct and told:
             check("BTCUSDT, ETHUSDT 的成交可能沒記進帳本" in told[0] and "#market" not in told[0] and "其他帳戶照常下單" in told[0]
-                  and "「啟動這個帳戶」" in told[0], f"19b …symbols cleaned, that account alone ({told})")
+                  and {"binance__a2": "按「帶單 A」（Binance）那", "binance__a3": "按 Binance 2 那", "binance": "按 Binance 那"}[acct]
+                  + "一列的「啟動下單」" in told[0] and "啟動這個帳戶" not in told[0], f"19b …symbols cleaned, that account alone ({told})")
 # …and a TWAP whose own thread crashed mid-run
 real_run, real_err = execute.run_twap, portfolio._record_order_error
 execute.run_twap = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))

@@ -495,7 +495,8 @@ check(line.startswith("執行中") and "帶單 A(binance__a2)" in line and "主�
       "D A2 paused, the original account running: 執行中 plus A2 named as paused", line)
 write("state/accounts/binance/HALT", {"reason": "user"})
 line = agent_turn._order_state(WS, ["btc"])
-check(line.startswith("每個交易所帳戶都已暫停") and "主帳(binance)" in line,
+check(line.startswith("每個交易所帳戶都已暫停") and "主帳(binance)" in line
+      and line.endswith("要恢復由用戶按「啟動下單」或帳戶表那一列的「啟動下單」)"),
       "D every account paused: told as paused, not 執行中", line)
 rm("state/accounts/binance/HALT", "state/heartbeat/reconciler")
 write("state/accounts/binance__a2/heartbeat/reconciler", "")
