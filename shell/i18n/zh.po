@@ -16527,6 +16527,9 @@ msgstr "其他帳戶的策略在那裡顯示金額 0，實際照常下單。"
 msgid "macct.also"
 msgstr "也會恢復"
 
+msgid "macct.alsoNot"
+msgstr "不會恢復"
+
 msgid "macct.why.unconf"
 msgstr "{sym} 可能已成交"
 

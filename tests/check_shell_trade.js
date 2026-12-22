@@ -1581,7 +1581,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       // 0.1.71 留存 P1 §1:等訊號時有策略在報錯 → 講是哪支＋鈕,不轉圈(行為在 check_shell_start_box.js)
       && /const sigFail = sigWait \? trStartFail\(r\) : null;/.test(start)
       // 0.1.60 讀到帳、等訊號:轉圈＋正在算、1 分鐘後逾時句＋〔重新整理〕;0.1.62 等快照同一套(行為在 check_shell_start_box.js)
-      && /const sigWait = kind === "sig" && !plan0, posWait = kind === "lag";/.test(start) && /const kind = trStartKind\(r\), read = trHasAccount\(r\) && !trPosUnknown\(r\),/.test(start)
+      && /const sigWait = kind === "sig" && !plan0, posWait = kind === "lag";/.test(start) && /const kind = trStartKind\(r\), read = rd && rd\.length \? rd\.every\(Boolean\) : okRead\(r\),/.test(start) && /const okRead = \(x\) => !!x && trHasAccount\(x\) && !trPosUnknown\(x\),/.test(start)
       && /disabled: catchOff, why: catchWhy, ok: t\("tr\.startCatchUp"\), onOk: \(\) => catchUp\("catch"\) \},/.test(start)
       && /const plan0 = trUnrouted\(r\)\.length \? null : acct \? trCatchPlan\(r\) : trCatchWhole\(r\), will = plan0 \? plan0\.text : null;/.test(start)
       // 0.1.58:按下去再查一次,重算中或單變了就不送、框留著重畫(行為在 check_shell_start_box.js)
@@ -1723,7 +1723,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("§8 原因行的「策略組合」是跳頁的連結,排在行情句之後",
       /word = t\("po\.nav"\)/.test(noamt) && /poOpen\("cfg", true\)/.test(noamt) && /\$\("tr-quote"\)\.after\(p\)/.test(noamt));   // 行情句之後(設計 spec desktop-live-source-line §2)
     ok("過場收斂只剩到達要的狀態、帳戶答完、啟動後隨即自動暫停三條(解除在途那條隨〔解除暫停〕退場);過場字沒有「解除中…」",
-      /if \(pst === p\.want \|\| acctDone \|\| autoHalted\) \{/.test(pend) && !/released|relDone/.test(pend)
+      /if \(pst === p\.want \|\| acctDone \|\| autoHalted \|\| noneUp\) \{/.test(pend) && !/released|relDone/.test(pend)
       && /const w = fly\.want === "halted" \? t\("tr\.stopping"\) : fly\.want === "acct" \? t\("tr\.acct\.confirming"\) : t\("tr\.starting"\); return P\(w, w\); \}/.test(fnS("trStateParts")));
     ok("§8 running + Z 的狀態行不寫「自動下單執行中」", /let p = P\(on, t\("tr\.autoOn"\)\);\n\s*if \(trNoAmounts\(r\)\) \{ p = P\(on, \.\.\.trLeadCut\(t\("tr\.runningZ"\)\)\); p\.z = true; \}/.test(fnS("trStateParts")));
     const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");

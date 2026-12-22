@@ -97,5 +97,16 @@ const J = JSON.stringify;
   { const w = world({ env: "local", a2: { halt: { halted: true, source: "web", at: 1 } } }); w.start("okx__a2"); await w.tick();
     const f = w.run("(id) => trLensRun({ id }, () => trStartPending(trPendHere(trReport())), () => null)");
     ok("帳戶視圖只看自己的啟動等待;單帳戶看整台那一格", f("okx__a2") === true && f("okx__a3") === false && w.run("trPendHere({})") === null); }
+  // R7.6:計畫句的支數不算「不會恢復」的帳戶;策略組合表底的合計照舊全算
+  { const n = (check) => { const w = world({ env: "local" }), H = "hyperliquid__a2"; w.report.config.allocations = { a: { binance: 5 }, b: { [H]: 7 } }; w.report.config.amounts = { a: 5, b: 7 }; w.S.list = [{ name: "a", symbol: "BTCUSDT" }, { name: "b", symbol: "ETHUSDT" }];
+      w.report.account.venues[H] = { ok: true, api_wallet: { agent_check: check, valid_until: 4e15 } }; w.report.trade_accounts.splice(1, 9, { id: H, name: "海", bound: true, halt: {} });
+      return [w.run("trPlanTotal(trWholeAmounts(trReport()), true)").n, w.run("trPlanTotal({ a: 5, b: 7 })").n]; };
+    ok("R7.6:計畫句的支數不算「不會恢復」的帳戶,策略組合表底的合計照舊", J([n("gone"), n("ok")]) === J([[1, 2], [2, 2]]), [n("gone"), n("ok")]); }
+  // R7.6:整台的暫停解了、一個帳戶都不會恢復(機器留著它們的暫停)→「啟動中…」當場收掉,不等到逾時再說沒送到
+  { const run = async (check) => { const w = world({ env: "local" }), H = "hyperliquid__a2"; w.report.halt = { halted: true, source: "web", at: 1 };
+      w.report.account.venues[H] = { ok: true, api_wallet: { agent_check: check, valid_until: 4e15 } }; w.report.trade_accounts.splice(0, 9, { id: H, name: "海", bound: true, halt: { halted: true, source: "portfolio", at: 3, reason: "Hyperliquid (" + H + "): x [hl_agent_gone]" } });
+      w.start(null, "resume_wait"); await w.tick(); w.run("trPendingCheck")(); const before = !!w.S.pending; w.report.halt = { halted: false }; w.run("trPendingCheck")(); return [before, !!w.S.pending, w.S.alertText || ""]; };
+    const a = await run("gone"), b = await run("ok");
+    ok("R7.6:一個帳戶都不會恢復,整台的暫停解了就算啟動完成;錢包是好的照舊等帳戶起來", J(a) === J([true, false, ""]) && J(b) === J([true, true, ""]), [a, b]); }
   console.log(red ? "\n" + red + " 紅" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  測試本身出錯 " + e.stack); process.exit(1); });
