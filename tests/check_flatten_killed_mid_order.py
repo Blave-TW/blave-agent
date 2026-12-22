@@ -446,15 +446,12 @@ check(sent(ws, B) == 1 and left(ws, B) == 4 and book(ws, B) == {} and not get(ws
 ws = make([B], modes={B: {"mode": "slow_prep", "prep": 0}}, seed={B: 1})
 press(ws, "--account", B, env={"BLAVE_FLATTEN_UNTIL": "1"})
 check(os.path.exists(os.path.join(ws, f"sim/{B}.json.pid")) and sent(ws, B) == 0 and left(ws, B) == 5 and not get(ws, PARK) and "is over" in str(errs(ws)), "⑬ 走到送單前一刻才發現時間過了:不送、寫一列", (sent(ws, B), errs(ws)))
-# Windows' venv launcher, acted out: a parent that only waits for the real python, and a taskkill
-tools = tempfile.mkdtemp(prefix="flat-tk-")
-with open(os.path.join(tools, "taskkill"), "w") as f:
-    f.write('#!/bin/sh\n# /T /F /PID <pid>\nt() { for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1"; }\nt "$4"\n')
-os.chmod(os.path.join(tools, "taskkill"), 0o755)
+# Windows' venv launcher, acted out: a parent that only waits for the real python, and ends with it (the launcher's job)
 ws = make(ALL, modes={B: {"mode": "slow_prep"}}, max_s=12, seed={B: 1, O: 1, A2: 1},
           patch=[("manager/flatten.py", "    cmd = [sys.executable, os.path.abspath(__file__)", "    cmd = ['/bin/sh', '-c', '\"$0\" \"$@\"; exit $?', sys.executable, os.path.abspath(__file__)"),
-                 ("lib/collect.py", "        if os.name == \"nt\":\n            subprocess.run([\"taskkill\"", "        if True:\n            subprocess.run([\"taskkill\"")])
-r = press(ws, env={"PATH": tools + os.pathsep + os.environ["PATH"]})
+                 ("manager/flatten.py", 'if __name__ == "__main__":\n', 'if __name__ == "__main__":\n    if "--account" in sys.argv:\n        import threading\n        def _job(up=os.getppid()):\n'
+                  '            while os.getppid() == up:\n                time.sleep(0.05)\n            os._exit(1)\n        threading.Thread(target=_job, daemon=True).start()\n')])
+r = press(ws)
 with open(os.path.join(ws, f"sim/{B}.json.pid")) as f:
     pid = int(f.read())
 time.sleep(0.5)
@@ -466,12 +463,14 @@ except ProcessLookupError:
     alive = False
 check(not alive and left(ws, O) == 4 and left(ws, B) == 5, "⑬ python 是啟動器時,真正平倉的那個也停掉,鎖放開、下一家照平", (alive, left(ws, O), errs(ws), r.out[-500:]))
 
+DENY = "\n\ndef _denied(self):\n    raise PermissionError(5, 'Access is denied')\n\n\nimport subprocess as _sp\n_sp.Popen.kill = _denied\n"
 ws = make(ALL, modes={B: {"mode": "slow_prep"}}, max_s=12, seed={B: 1, O: 1, A2: 1},
-          patch=[("lib/collect.py", "def _kill_tree(proc):\n", "def _kill_tree(proc):\n    raise RuntimeError('taskkill missing')\n")])
+          patch=[("manager/flatten.py", "FLATTEN_RETRY_S = 1\n", "FLATTEN_RETRY_S = 1" + DENY)])
+r = press(ws, wait=False)   # not read to the end: the one still running holds its output open
 try:
-    r = press(ws)
+    over = r.wait(timeout=60) is not None
 except subprocess.TimeoutExpired:   # it waits for a process nobody stopped
-    r = None
+    over = False
 with open(os.path.join(ws, f"sim/{B}.json.pid")) as f:
     pid = int(f.read())
 try:
@@ -479,7 +478,10 @@ try:
     alive = True
 except ProcessLookupError:
     alive = False
-check(r is not None and not alive and left(ws, O) == 4, "⑬ 停整棵失敗時至少停那一支,下一家照平", (alive, left(ws, O), errs(ws)))
+why = [e["error"] for e in errs(ws) if e.get("account") == B and e["symbol"] == "*"]
+r.communicate(timeout=60)
+check(alive and over and left(ws, A2) == 4 and sent(ws, B) == 0 and len(why) == 1 and "could not be stopped" in why[0] and get(ws, "state/last_flatten.json")["done_at"],
+      "⑬ 停不掉的那一支:不無限等它,整台照樣收尾,那一家寫明還沒停", (alive, over, left(ws, A2), sent(ws, B), errs(ws)))
 
 # ── ⑭ one process, several venues: the TW brokers after the exchanges ──
 got = flatten._venues({"CAPITAL_API_KEY": "a", "president_account": "1", "OKX_API_KEY": "a", "BINANCE_API_KEY": "a", "STOCKCOIN_API_KEY": "a"})

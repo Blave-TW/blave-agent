@@ -2280,6 +2280,8 @@ FLATTEN_ALL_MAX_S = 540
 FLATTEN_RETRY_S = 5
 # An account whose time is over with an order out: this long, at most, for its answer to be booked.
 FLATTEN_GRACE_S = 60
+# A stopped flatten is gone well within this; one that could not be stopped is not waited for any longer.
+FLATTEN_STOP_S = 10
 PART_FLAG = "BLAVE_FLATTEN_PART"   # "1" on a flatten the machine-wide run started, after it stopped the machine
 _STDIN_FLAG_RE = re.compile(r"^BLAVE_[A-Z]+_STDIN$")
 _SECRETS = None   # (the daemon's line, how many vaults of a child read one) — this process's memory only
@@ -2362,27 +2364,31 @@ def _order_out(account, since):
 
 def _end_turn(proc, account, grace, since):
     """The account's time is over: from now on it sends nothing (UNTIL_ENV). An order already out gets `grace` to be
-    booked, then the process is stopped with all it started → its exit code when it ended by itself, else None."""
+    booked, then the process is stopped → (its exit code when it ended by itself, else None, why)."""
     import subprocess
     try:
         first = min(1.0, grace)   # one sent in the last instant has its mark on file by then
         try:
-            return proc.wait(timeout=first)
+            code = proc.wait(timeout=first)
         except subprocess.TimeoutExpired:
-            if _order_out(account, since):
-                return proc.wait(timeout=grace - first)
+            if not _order_out(account, since):
+                raise
+            code = proc.wait(timeout=grace - first)
+        return code, f"exit {code}"
     except subprocess.TimeoutExpired:
         pass
-    logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
     try:
-        # Windows: a venv's python.exe is a launcher, the flatten is its child: kill() alone leaves it closing, with the lock
-        from lib.collect import _kill_tree
-        _kill_tree(proc)
-    except Exception as e:   # e.g. a half-updated workspace: never left running with the lock
-        logging.error(f"close-all: {account}: tree not stopped ({type(e).__name__}) — the process alone")
+        # Windows: a venv's python.exe is a launcher; the flatten it runs goes with it, and that one starts nothing of its own
         proc.kill()
-    proc.wait()
-    return None
+    except OSError as e:
+        logging.error(f"close-all: {account}: stop refused ({type(e).__name__})")
+    try:
+        proc.wait(timeout=FLATTEN_STOP_S)
+    except subprocess.TimeoutExpired:   # judged by the process, not by what kill() said
+        logging.error(f"close-all: {account}: no result in time, and it is still running — the next account goes on")
+        return None, "no result in time, and it could not be stopped"
+    logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
+    return None, "no result in time"
 
 
 def _close_account(account, argv, started, limit, waiting, passes, stop, deadline):
@@ -2408,9 +2414,10 @@ def _close_account(account, argv, started, limit, waiting, passes, stop, deadlin
             code = proc.wait(timeout=max(1.0, limit - time.time()))
         except subprocess.TimeoutExpired:
             # the grace is at most one share of the time left: the others still get theirs
-            code = _end_turn(proc, account, min(FLATTEN_GRACE_S, max(0.0, deadline - time.time()) / (waiting + 1)), since) if waiting else None
+            code, why = _end_turn(proc, account, min(FLATTEN_GRACE_S, max(0.0, deadline - time.time()) / (waiting + 1)),
+                                  since) if waiting else (None, "no result in time")
             if code is None:
-                return None, "no result in time"
+                return None, why
         if code != EXIT_ALREADY_RUNNING:
             return code, f"exit {code}"
         rec = _fresh_record(account, started)
