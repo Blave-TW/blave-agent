@@ -150,7 +150,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     && !/S\.api\.tradeSend\(/.test(fn("trAskStop") + fn("trAskStart") + fn("trRun")));
   // R2-1:每一次 trRun 都要把 cmd 記進意圖(平倉那趟的結果永遠要講,靠的就是這個標記);漏標的話 close_all 的失敗會被 B-4 的守衛吞掉
   ok("trRun 的呼叫點都帶 cmd:halt / close_all 字面;啟動那邊(trSaveStart)的意圖帶 o.cmd",
-    /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /S\.pending = \{ want: "running", cmd: o\.cmd,/.test(fn("trSaveStart"))
+    /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /const mine = \{ want: "running", cmd: o\.cmd,[^\n]*trSlotSet\(S, acct, mine\);/.test(fn("trSaveStart"))
     && /if \(mine\.cmd === "close_all" && !\(res && res\.ok\)\) trAlert\(trSendError\(res, "stop", S\.env\), null, S\);/.test(fn("trRun")));
   // R2-5:兩層白名單是刻意的雙層防守(主行程一層、renderer 一層),但兩份要逐項相等——漂移了得有人紅
   { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
@@ -158,7 +158,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     ok("renderer 的 ENV_CLOUD_CMDS 與主行程的 CLOUD_SHIPPED 逐項相等", Array.isArray(shipped) && JSON.stringify(ENV_CLOUD_CMDS) === JSON.stringify(shipped)); }
   /* 冪等(契約 §4):沒排進佇列的失敗與 ack 逾時之後再按 = 同一個意圖 → 沿用上一趟那顆 request_id;
      被接受 / 被主機拒絕 = 這一顆用完了,下一次換新的。不沿用的話,「429 其實前一次已經進去了」會變成 close_all 跑兩次。 */
-  { eval("async " + fn("trSend"));
+  { eval(fn("trStopMark")); var TR_STOP_CMDS = ["halt", "close_all", "close_then_unbind"]; eval("async " + fn("trSend"));
     const rids = [], bag = { reqIds: {}, sending: {}, api: { tradeSend: async (cmd, args, rid) => { rids.push(rid); return reply; } } };
     let reply = { ok: false, error: "RATE_LIMITED", kind: "undelivered", requestId: "R1" };
     await trSend(bag, "close_all", {}); await trSend(bag, "close_all", {});
@@ -255,7 +255,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
     TR_BAGS.cloud = TR;
-    eval(fn("trPendState")); eval(fn("trPendingCheck"));
+    eval(fn("trPendState")); eval(fn("trAcctPendCheck")); eval(fn("trPendingCheck"));
     trPendingCheck();
     ok("B-2 逾時:pending 與 reqIds 一起清,而且只說「結果不明」",
       TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "tr.cloud.cmdUnknown");
@@ -308,8 +308,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       && envCell("local", { alive: true, report: rep() }, true).dot === null); }
   // 兩袋各自收斂、兩袋任一有過場就把輪詢調快(本機原本只看自己那袋)
   ok("trPoll:兩邊的過場都檢查、任一邊有過場就每 2.5 秒一輪、雲端有過場時每輪都重讀狀態",
-    /trWith\(L, trPendingCheck\); trWith\(C, trPendingCheck\);/.test(fn("trPoll")) && /L\.pending \|\| C\.pending \|\| trBurstOn\(ENV\.burst, Date\.now\(\)\) \|\| tcWait \? TR_POLL_PENDING/.test(fn("trPoll"))
-    && /ENV\.cloudDirty \|\| C\.pending \|\|/.test(fn("trPoll")) && /envCell\("cloud", C\.st, !!C\.pending \|\| C\.save === "saving"\)/.test(fn("envPaint")));
+    /trWith\(L, trPendingCheck\); trWith\(C, trPendingCheck\);/.test(fn("trPoll")) && /trPendAny\(L\) \|\| trPendAny\(C\) \|\| trBurstOn\(ENV\.burst, Date\.now\(\)\) \|\| tcWait \? TR_POLL_PENDING/.test(fn("trPoll"))
+    && /ENV\.cloudDirty \|\| trPendAny\(C\) \|\|/.test(fn("trPoll")) && /envCell\("cloud", C\.st, !!C\.pending \|\| C\.save === "saving"\)/.test(fn("envPaint")));
   // 等的過程中主機停機:人要看到的是「它停了」,不是「我按的那個不知道怎樣」
   ok("trPendingCheck:雲端停機 → 直接清過場、不出「結果不明」;收斂了就把 request_id 一起清掉",
     /if \(cloud && envCloudKind\(TR\.st\) === "stopped"\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); return; \}/.test(fn("trPendingCheck"))
@@ -326,7 +326,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
      多吃一格速率桶、多一筆稽核。本機那條不動。 */
   ok("啟動(trSaveStart):雲端只送 resume / resume_wait;這台電腦照舊視 trRecAll(單帳戶 = trRecRunning;多帳戶 = 每一支都在跑)補 restart_reconciler",
     /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args\) : await trSend\(S, o\.cmd, args, o\.how\);/.test(fn("trSaveStart"))
-    && /if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && S\.pending === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(fn("trSaveStart")));
+    && /if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && slot\(\) === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(fn("trSaveStart")));
   /* 緊急停止不可以被自己的過場態鎖住(規格 §1.3,Wei 拍板):前一個指令還在路上不是「不能停」的理由。
      重複送 halt 是安全的(api 有自己的速率桶、本機 daemon 沒跑時照樣排隊 daemon.js:149,而且重試沿用同一顆 request_id)。
      啟動方向照舊鎖住——那個重複送就是真的多開一次倉。 */

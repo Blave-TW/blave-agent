@@ -1134,7 +1134,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && trHaltReasonText(hg({ config: { amounts: {} } }), null) !== "tr.haltHangWatch"
           && trHaltReasonText(hg({ reconciler: { stopped: { reason: "machine_restart" } } }), null) === "tr.cloud.restartStopped"); }
       ok("對不上的清單畫在狀態句下面(#tr-mm,停暫停才出、過場中不出),欄位:標的／換之前／Bitget 現在,沒有那一腿寫「沒有倉位」",
-        /trPaintMismatch\(state === "halted" && !TR\.pending \? trHaltMismatch\(hr\) : null\);/.test(src)
+        /trPaintMismatch\(state === "halted" && !pendH \? trHaltMismatch\(hr\) : null\);/.test(src)
         && /\[\[t\("tr\.mm\.colSym"\), ""\], \[t\("tr\.mm\.colBefore"\), "n"\], \[t\("tr\.mm\.colNow"\), "n"\]\]/.test(fn2("trPaintMismatch"))
         && /t\("tr\.mm\.none"\)/.test(fn2("trPaintMismatch")) && /t\("tr\.mm\.foot"\)/.test(fn2("trPaintMismatch"))
         && fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "index.html"), "utf8").includes('<div class="tr-mm" id="tr-mm" hidden></div>')); }
@@ -1238,7 +1238,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /else if \(ucAt >= 0\) tx\.append\(vis\.slice\(0, ucAt\), trEl\("span", "danger", ucReason\), vis\.slice\(ucAt \+ ucReason\.length\)\);/.test(head) && !/ucCut/.test(head));
     // 0.1.24(desktop-portfolio-spec §3.5):雲端在跑那一行粗體 lead 與 idle / lag 兩句退場,只剩一句 saveWarn;unconfirmed 照 trMayFire 算在下單
     ok("B1 存金額確認框:unconfirmed 也算在下單(trMayFire 收 unconfirmed;框裡只剩「儲存後可能立即下單。」一句)",
-      /const mayFire = trMayFire\(S\.st, S\.pending\)/.test(fn3("trCfOpen")) && /s === "running" \|\| s === "unconfirmed"/.test(fn3("trMayFire")) && !/saveLive|saveIdle|saveLag/.test(fn3("trCfOpen")));
+      /const pendH = trPendHere\(trReport\(\)\), mayFire = trMayFire\(S\.st, pendH\)/.test(fn3("trCfOpen")) && /s === "running" \|\| s === "unconfirmed"/.test(fn3("trMayFire")) && !/saveLive|saveIdle|saveLag/.test(fn3("trCfOpen")));
     // 統一回覆休市(kind broker_session_closed,api P3):部位表灰字照機器原句、不問 agent;事件列一般字、不掛「下單失敗」
     // design review M8:照 kind 組句(tr.ov.evBrokerShut),不印機器原句(en 介面會整句中文)
     ok("broker_session_closed:部位表不紅、不放「請 agent 查原因」;事件列一般字;兩處都照 kind 組句、不印原句",
@@ -1700,7 +1700,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       /word = t\("po\.nav"\)/.test(noamt) && /poOpen\("cfg", true\)/.test(noamt) && /\$\("tr-quote"\)\.after\(p\)/.test(noamt));   // 行情句之後(設計 spec desktop-live-source-line §2)
     ok("過場收斂只剩到達要的狀態、帳戶答完、啟動後隨即自動暫停三條(解除在途那條隨〔解除暫停〕退場);過場字沒有「解除中…」",
       /if \(pst === p\.want \|\| acctDone \|\| autoHalted\) \{/.test(pend) && !/released|relDone/.test(pend)
-      && /const w = TR\.pending\.want === "halted" \? t\("tr\.stopping"\) : TR\.pending\.want === "acct" \? t\("tr\.acct\.confirming"\) : t\("tr\.starting"\); return P\(w, w\); \}/.test(fnS("trStateParts")));
+      && /const w = fly\.want === "halted" \? t\("tr\.stopping"\) : fly\.want === "acct" \? t\("tr\.acct\.confirming"\) : t\("tr\.starting"\); return P\(w, w\); \}/.test(fnS("trStateParts")));
     ok("§8 running + Z 的狀態行不寫「自動下單執行中」", /let p = P\(on, t\("tr\.autoOn"\)\);\n\s*if \(trNoAmounts\(r\)\) \{ p = P\(on, \.\.\.trLeadCut\(t\("tr\.runningZ"\)\)\); p\.z = true; \}/.test(fnS("trStateParts")));
     const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
     ok("視覺稽核 2-4:停用的實心鈕有一條比填色亮一階的框(只靠填色對 darkBody 只有 1.5:1)", /\.btn-fill:disabled(?:, [^{,]+)* \{ background: var\(--surface-muted\); color: var\(--ink-3\); border: 1px solid var\(--color-greyMedium\); cursor: not-allowed; opacity: 1; \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.css"), "utf8")));
@@ -1888,7 +1888,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       /* 最後一項 t("cx.connected") = 設定頁帳號列那個 failed ? … : connected ? … : 串接中…
          的三元,「既沒失敗也還沒連上」就是它的在途條件。 */
       const WIN = 260;  // 夠到 app.js 方案卡那張 per-state 表的 st: ["busy"](離標籤 240 字)
-      const FLAG = /pending|busy|optBusy|save === "saving"|cx\.retest|unbinding|deleting|flying|updating|restarting|want === "|view === "starting"|t\("cx\.connected"\)|saveStartOn|trVenueWait\(r, id\) === "connecting"/;   // saveStartOn:存金額順便啟動送出中;trVenueWait:頁首狀態句「連接中…」。restarting:主行程更新重開收工中(0.1.10)
+      const FLAG = /pending|busy|optBusy|save === "saving"|cx\.retest|unbinding|deleting|flying|updating|restarting|want === "|view === "starting"|t\("cx\.connected"\)|saveStartOn|on\[id\]|on\[acct|trStartPending\(|if \(pend\)|slot\(\)|trVenueWait\(r, id\) === "connecting"/;   // saveStartOn:存金額順便啟動送出中;trVenueWait:頁首狀態句「連接中…」。restarting:主行程更新重開收工中(0.1.10)
       const bad = []; let seen = 0;
       files.forEach((f) => {
         const bare = fs.readFileSync(path.join(RD, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
@@ -1956,7 +1956,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("接線:窗期間重抓(不 await)→ 重讀 → 2.5 秒一輪;而且不早收窗",
       /if \(burst && typeof window\.blave\.cloudRefresh === "function"\) window\.blave\.cloudRefresh\(\)\.catch\(\(\) => \{\}\);/.test(poll)
       && !/await window\.blave\.cloudRefresh/.test(poll)
-      && /ENV\.cloudDirty \|\| C\.pending \|\| burst \|\|/.test(poll)
+      && /ENV\.cloudDirty \|\| trPendAny\(C\) \|\| burst \|\|/.test(poll)
       && !/ENV\.burst = null/.test(poll));
     { /* 行為版:窗開著時**下一輪還活著**。B-1 的回歸只用 regex 看不出來——早收那一行在的時候
          regex 照樣通過,而窗其實已經被關掉了。這裡真的跑一次 trPoll 的收窗那一段。 */
@@ -2383,7 +2383,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && ((x) => x.market === "台股" && x.crypto === true)(trRejectCode("ValueError: MARKET_VENUE: 「tw」是台股策略,binance 是加密貨幣交易所、下不了"))
       && trRejectCode("ValueError: amounts must be numbers") === null && trRejectCode("SOME_CODE: 「a b」x") === null && trRejectText("ValueError: SOME_CODE: 「x」y") === "「x」y" && trRejectText("ValueError: bad strategy name") === "bad strategy name");
     // 0.1.29 埋點:啟動還沒生效時按暫停、框打開就記(同網頁 GA4 trade_stop_while_starting);一般暫停不記
-    ok("trAskStop:啟動待生效才送 feature_used trade_stop_start", /function trAskStop\(opener, acct\) \{\n  const r = trReport\(\) \|\| \{\}[^\n]*;\n  if \(acct\) \{[\s\S]*?\n    return;\n  \}\n  const ct = [^\n]*;\n  if \(trStartPending\(TR\.pending\)\) trackFeature\("trade_stop_start"\);/.test(src) && (src.match(/"trade_stop_start"/g) || []).length === 1);
+    ok("trAskStop:啟動待生效才送 feature_used trade_stop_start", /function trAskStop\(opener, acct\) \{\n  const r = trReport\(\) \|\| \{\}[^\n]*;\n  if \(acct\) \{[\s\S]*?\n    return;\n  \}\n  const ct = [^\n]*;\n  if \(trStartPending\(TR\.pending\)\) trackFeature\("trade_stop_start"\);/.test(src) && /if \(starting\) trackFeature\("trade_stop_start"\);/.test(src) && (src.match(/"trade_stop_start"/g) || []).length === 2);
     { const sctx = vm.createContext({ LANG: "zh", TR: { list: L, env: "local" }, t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), String, JSON, Object, Array, trKindOf, trErrorKind, trRejectCode, trRejectText });
       vm.runInContext(["trDisplay", "trTwVenueName", "trRejectSentence", "trSendError"].map(cutF).join("\n"), sctx);
       ok("trTwVenueName:永豐寫永豐、群益寫群益、統一寫統一(永豐不落到統一)", vm.runInContext('trTwVenueName("sinopac")', sctx) === "sp.venue" && vm.runInContext('trTwVenueName("capital")', sctx) === "cap.venue" && vm.runInContext('trTwVenueName("president")', sctx) === "pres.venue");
