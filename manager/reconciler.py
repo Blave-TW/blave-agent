@@ -1087,7 +1087,7 @@ def _capital_claim_pending(started):
             moved = {c: nets.get(c, 0.0) - float(exp.get(c, 0.0)) for c in codes}
             moved = {c: d for c, d in moved.items() if abs(d) > 1e-9}
         one = next(iter(moved.values())) if moved and len(moved) == 1 else None
-        lots, legs = _claimed_part(row, one, started)
+        lots, legs = _claimed_part(row, one, nets.get(next(iter(moved)), 0.0) if one is not None else None, started)
         expected = sum(float(v) for v in exp.values()) if isinstance(exp, dict) else None
         net = sum(v for c, v in nets.items() if _capital_root(c) == root)
         seqs = [str(l['seq_no']) for l in legs if l.get('seq_no')]
@@ -1610,13 +1610,14 @@ def _row_queued(row, at, settle=None):
     return until if at < until else None
 
 
-def _claimed_part(row, moved, started):
+def _claimed_part(row, moved, left, started):
     """(lots, legs) of a parked row to match against `moved`, the one signed move of the account since it was
-    parked (None: none, or not one contract's): the whole row, or its last order alone when the account moved by
-    just that much — an earlier one never filled. Alone only at the read that would end in the HALT: until then
-    the others' fills may still be on their way."""
+    parked (None: none, or not one contract's), which `left` that contract at: the whole row, or its last order
+    alone when the account moved by just that much — an earlier one never filled. Alone only at the read that
+    would end in the HALT (until then the others' fills may still be on their way), and only when the contract is
+    flat (flatten._close_unclaimed's rule): lots left there may be the user's, and whose were closed is not known."""
     legs = row.get('legs') or []
-    if moved is not None and len(legs) > 1 and abs(moved - float(row['lots'])) > 1e-9 \
+    if moved is not None and abs(left) < 1e-9 and len(legs) > 1 and abs(moved - float(row['lots'])) > 1e-9 \
             and len({*(row.get('reads') or []), started}) >= PENDING_SENT_MAX_READS:
         last = float(legs[-1].get('lots') or 0)
         if last and abs(moved - last) < 1e-9:
@@ -1838,7 +1839,7 @@ def _president_claim_pending(started):
     for pid, row in list(pending.items()):
         root, expected = row['root'], float(row['net_expected'])
         net = float(nets.get(pid, 0))
-        lots, legs = _claimed_part(row, net - expected, started)
+        lots, legs = _claimed_part(row, net - expected, net, started)
         park_id = _park_id(pid, row)
         if park_id in booked:
             # booked last time, the file kept the row (save refused, or killed before it)
@@ -2252,7 +2253,7 @@ def _sinopac_claim_pending(started):
             moved = {c: nets.get(c, 0.0) - float(exp.get(c, 0.0)) for c in codes}
             moved = {c: d for c, d in moved.items() if abs(d) > 1e-9}
         one = next(iter(moved.values())) if moved and len(moved) == 1 else None
-        lots, legs = _claimed_part(row, one, started)
+        lots, legs = _claimed_part(row, one, nets.get(next(iter(moved)), 0.0) if one is not None else None, started)
         expected = sum(float(v) for v in exp.values()) if isinstance(exp, dict) else None
         net = sum(v for c, v in nets.items() if _sinopac_root(c) == root)
         ordernos = [str(l['orderno']) for l in legs if l.get('orderno')]

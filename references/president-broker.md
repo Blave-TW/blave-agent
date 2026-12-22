@@ -308,8 +308,8 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
   them is resubmitted; check the position first. The reconciler parks the unfilled lots of its own
   sends and of flatten's closes (`state/president_pending_sent.json`) and claims them from the next caught-up snapshot: account
   net moved by exactly those lots → booked (`late_fill_adopted`); unchanged → dropped; three
-  distinct snapshots fitting neither (on the third, a move by just the last parked order's lots is
-  booked as that one's) → one `order_errors` row (P1) + HALT. No entry for that root
+  distinct snapshots fitting neither (on the third, a move by just the last parked order's lots that
+  leaves the contract flat is booked as that one's) → one `order_errors` row (P1) + HALT. No entry for that root
   goes out while lots are parked; closes still do, except beside a close sent before the open that is
   not reported yet: another waits for that open plus 20 s (flatten writes an `order_errors` row, reason `queued`,
   with `open` and `until`; no `kind` when the parked one was canceled or the park record is unreadable). If the park record cannot be saved after a send,

@@ -205,5 +205,13 @@ for vid in BROKERS:   # two closes with no report, and the account moved by one 
     check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and os.path.exists(os.path.join(ws, "state/HALT")),
           f"{vid}:…帳戶動的口數兩種都對不上:照舊停住,帳本不動", after)
 
+    ws = world(vid, 5, 10)   # the user holds 5 of the month too, and closes 5 by hand; neither of ours filled
+    park(ws, vid, -5, 10)
+    park(ws, vid, -5, 10)
+    account(ws, vid, 5)
+    after = claim(ws, vid, rounds=3)
+    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and os.path.exists(os.path.join(ws, "state/HALT")),
+          f"{vid}:…用戶同月份也有 5 口、自己平掉 5 口:分不出是誰的,照舊停住,帳本不動", after)
+
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)
