@@ -9,6 +9,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 ## Unreleased
 
 - **永豐開通最後一步失敗後不再卡死(spec sinopac-finish-stuck-and-tc-closed-2026-12-21 A1)**:電腦版 `sinopac_local {op: start}` 在上次 `worker.status` 是 failed 時不再因為下單程式在跑而回 `WORKER_RUNNING`(確認登入、模擬單、狀態 ok 時的 start 照擋);上一個 start 還在跑時回 `BUSY`。`run_finish`(電腦版、雲端同一支)只有讀到帳戶或登入停住才結束,普通讀帳失敗等到 300 秒期限。重按只等下一份快照,不登入、不多查永豐帳務。測試 `tests/check_sinopac_local.py` 8e、8f,`tests/check_sinopac_query_budget.py` 6(真 worker 旁邊按十次,登入與查帳次數不變)。
+- **永豐開通:最後一步失敗後下單程式自己連上,狀態跟著變 ok**:電腦版 supervisor 每 5 秒看一次,`worker` 是 failed+`WORKER_FAILED`、確認登入過了、快照在失敗之後讀到帳戶才寫 ok(`sinopac_connect.settle_failed_finish`;狀態檔不在不重建)。給換金鑰自動接回那條路:框關著,沒有人會按〔再試一次〕。只讀檔,不查永豐。測試 `tests/check_sinopac_local.py` 8f。
 
 ## 1.1.201 — 2026-12-22
 
