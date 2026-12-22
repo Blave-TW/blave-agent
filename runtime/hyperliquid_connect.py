@@ -122,6 +122,7 @@ def _local():
     return os.environ.get("BLAVE_AGENT_LOCAL") == "1"
 
 
+_ENV_SECRET_RE = re.compile(r"vault:0x[0-9a-f]{40}|(?:0x)?[0-9a-f]{64}", re.IGNORECASE)   # a whole marker or private key
 _ENV_KEY_RE = re.compile(r"(HYPERLIQUID(?:__A[0-9]{1,3})?)_(API_KEY|SECRET_KEY)", re.IGNORECASE)
 
 
@@ -941,13 +942,19 @@ _looked = False   # confirm_tick has once looked for the ones a restart forgot
 
 def _env_whole():
     """.env's text, the ids it binds and the ones the bind list (manager/credentials.ui.json, written after every bind
-    and unbind) has. Raises when .env does not read, there is no list, or .env lacks an id on it: caught half written by
-    a program that takes no lock, or a bind or unbind still going. The caller holds .env.lock."""
+    and unbind) has. Raises when .env does not read, there is no list, .env lacks an id on it, or a Hyperliquid key's
+    value is not whole (the id counts, but which key it names does not show; audit hl-machine-026-b2 P3-7): caught half
+    written by a program that takes no lock, or a bind or unbind still going. The caller holds .env.lock."""
     cl = _cl()
     text = _env_text()
     ids, listed = {i.lower() for i in cl._venue_cred_ids(text.splitlines())}, cl._ui_manifest_ids()
     if listed is None or not set(listed) <= ids:
         raise ValueError(".env and the bind list do not agree")
+    for line in text.splitlines():
+        k, _, v = line.partition("=")
+        m = _ENV_KEY_RE.fullmatch(k.strip())
+        if m and m.group(2).upper() == "SECRET_KEY" and not _ENV_SECRET_RE.fullmatch(v.strip().strip("\"'")):
+            raise ValueError("a Hyperliquid key in .env is not whole")
     return text, ids
 
 

@@ -1318,6 +1318,63 @@ r = cl.dispatch(UNBIND2)
 check(set(load(VAULT)["keys"]) == {B1} and r == "credentials_remove account=hyperliquid__a2",
       "Y the other account's key has no public row but .env names it: kept", (r, list(load(VAULT)["keys"]), B1, B2))
 
+# P3-7: .env caught cut inside a key's value: the account still counts as bound, but the key it names does not show
+def cuts(env, name):
+    """.env cut at every byte of that key's value, from just after "=" to one short of the end."""
+    at = env.index(name + b"=") + len(name) + 1
+    return [env[:i] for i in range(at, at + len(env[at:].splitlines()[0]))]
+
+
+B1, B2 = left_a2()
+env = raw(P(".env"))
+_doc = load(PUBLIC)
+del _doc["keys"][B1]   # hyperliquid trades with a key the record has no row for
+write_public(json.dumps(_doc).encode())
+hurt = []
+for data in cuts(env, b"HYPERLIQUID_SECRET_KEY"):
+    write_env(data)
+    hc.confirm_tick()
+    hurt += [len(data)] if set(load(VAULT)["keys"]) != {B1, B2} else []
+check(len(cuts(env, b"HYPERLIQUID_SECRET_KEY")) == 48 and not hurt, "Y .env cut inside the other account's key, no row for it here: no key goes", hurt[:3])
+write_env(env)
+hc.confirm_tick()
+check(set(load(VAULT)["keys"]) == {B1}, "Y ….env whole again: only the unbound one goes", list(load(VAULT)["keys"]))
+
+B1, B2 = two_accounts()
+env = raw(P(".env"))
+_ids = raw(MANIFEST)
+with unreadable(PUBLIC):
+    cl.dispatch(UNBIND2)
+with open(MANIFEST, "wb") as fh:   # bound again under the same id before the tick
+    fh.write(_ids)
+hurt = []
+for data in cuts(env, b"HYPERLIQUID__A2_SECRET_KEY"):
+    write_env(data)
+    hc.confirm_tick()
+    hurt += [len(data)] if in_store() != {B1, B2} else []
+check("hyperliquid__a2" in hc._undropped and not hurt, "Y the same id bound again, .env cut inside its key: no key goes, tried again later", hurt[:3])
+write_env(env)
+hc.confirm_tick()
+check(in_store() == {B1, B2} and signs("HYPERLIQUID__A2") == "ok" and not hc._undropped, "Y ….env whole again: it signs, nothing left to finish", hc._undropped)
+
+B1, B2 = left_a2()
+plain = b"0x" + b"ab" * 32   # a private key written in .env by hand is a whole value too
+env = raw(P(".env"))
+write_env(env.replace(b"HYPERLIQUID_SECRET_KEY=vault:" + B1.encode(), b"HYPERLIQUID_SECRET_KEY=" + plain))
+hc.confirm_tick()
+check(plain in raw(P(".env")) and B2 not in load(VAULT)["keys"], "Y a whole private key in .env does not hold the cleanup back", list(load(VAULT)["keys"]))
+
+# the tick also takes out a key nothing has a record of
+B1, B2 = left_a2()
+stray = "0x" + "5a" * 20
+_v = load(VAULT)
+_v["keys"][stray] = dict(_v["keys"][B2])
+with open(VAULT, "w") as fh:
+    json.dump(_v, fh)
+hc.confirm_tick()
+check(set(load(VAULT)["keys"]) == {B1} and stray in load(PUBLIC)["retired"] and signs("HYPERLIQUID") == "ok",
+      "Y the tick also takes out a key with no public row that .env does not name", list(load(VAULT)["keys"]))
+
 # ── Z a revoke says which main wallet will sign it (audit hl-api-shell-026-b2 P2-3): an approval replaces a name under
 # the wallet that signs, and an old signing page may be another wallet's than the one on record here
 B1, B2 = two_accounts()
