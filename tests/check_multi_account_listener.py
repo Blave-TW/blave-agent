@@ -577,15 +577,15 @@ with open(P(".env"), "w") as fh:
 _hl_traits = dict(cl.venue_traits.TRAITS["hyperliquid"])
 cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
 # the machine had this one account when its wallet went (state/HALT, its notice sent), then another was added
-for source, told in (("portfolio", True), ("web", None)):
+for source, word, told in (("portfolio", "gone", True), ("web", "gone", None), ("portfolio", "foreign", None)):
     for cmd in ("resume", "resume_wait"):
         bare()
-        write("manager/account.json", {"venues": {HL: {"api_wallet": {"agent_check": "gone", "valid_until": None, "checked_at": int(time.time())}}}})
+        write("manager/account.json", {"venues": {HL: {"api_wallet": {"agent_check": word, "valid_until": None, "checked_at": int(time.time())}}}})
         write("state/HALT", {"source": source, "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG['gone']}"})
         r, h = run(cmd, {}), read(*HLHALT) or {}
-        check(f"kept={HL}" in str(r) and str(h.get("reason")).endswith(TAG["gone"]) and h.get("told") is told
+        check(f"kept={HL}" in str(r) and str(h.get("reason")).endswith(TAG[word]) and h.get("told") is told
               and pr._account_halt(HL, True).get("told") is told and not os.path.exists(P("state", "HALT")),
-              f"W the original account, {cmd}, the machine's pause (source {source}) names it: kept, told={told}", (r, h))
+              f"W the original account, {cmd}, the machine's pause (source {source}) said it is gone, found {word}: kept, told={told}", (r, h))
 cl.venue_traits.TRAITS["hyperliquid"].clear()
 cl.venue_traits.TRAITS["hyperliquid"].update(_hl_traits)
 bare()
