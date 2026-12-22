@@ -133,7 +133,6 @@ CLOUD_ONLY = frozenset({
 LOCAL_ONLY = frozenset({"president_local", "capital_local",   # 群益: runtime/capital_local.py, same shape
                         "sinopac_local",                      # 永豐: runtime/sinopac_local.py (credentials)
                         "touchance_local",                    # 達錢: runtime/touchance_local.py (quotes only)
-                        "ctpro_local",                        # CTPro 送單: runtime/ctpro_local.py (the route file)
                         "hyperliquid_local"})                 # Hyperliquid: runtime/hyperliquid_connect.py (keygen, handover)
 UNSIGNED_OK = frozenset({"halt"})
 
@@ -1839,12 +1838,6 @@ class AccountSupervisors:
                 return None
             return sorted(k for k in self._sups if k and _venue_of(k) in _tw_futures_venues())
 
-    def owner_key(self, venue):
-        """The account that owns a TW broker `venue` here (lib/accounts.owner_of); None on a one-account machine."""
-        if not self.multi():
-            return None
-        return self._owner_of(venue) if self._owner_of else venue
-
     def account_files(self, account):
         """(heartbeat, last_reconcile.json, state dir) of `account`'s reconciler, absolute."""
         return (os.path.join(self.ws, p(os.path.join("state", "heartbeat", "reconciler"), account)),
@@ -1910,9 +1903,7 @@ class Daemon:
         import capital_local
         import sinopac_local
         import touchance_local
-        import ctpro_local
         self.pc, self.capl, self.spl, self.tcl = president_connect, capital_local, sinopac_local, touchance_local
-        self.ctpl = ctpro_local
         self.sup = AccountSupervisors(
             workspace, _reconciler_env(cl._local_child_env), cl._pid_cmdline, cl._child_kw,
             secret_line=secret_line_all, plan=lambda: local_plan(cl, self.ws), owner_of=self._owner_of,
@@ -2157,7 +2148,6 @@ class Daemon:
             doc["capital_local"] = self.capl.local_info()
             doc["sinopac_local"] = self.spl.local_info()
             doc["touchance_local"] = self.tcl.local_info()
-            doc["ctpro_local"] = self.ctpl.local_info()
             try:
                 _write_json_atomic(self.status_path, doc)
             except (OSError, TypeError, ValueError) as e:

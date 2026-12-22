@@ -323,7 +323,7 @@ night close. Outside trading windows it is logged out and the snapshot carries t
 (`maintenance: closed`). Every call is counted per Taipei day (`state/sinopac_query_count.json`, the
 snapshot's `queries`): at 700 the reads slow to every 15 minutes, at 900 they stop and new entries
 are refused (closes still go), from 990 only a close's own reads are made, at 1,000 nothing is
-called. While CTPro sends for 永豐 the schedule and these lines differ: `references/manager.md` › *CTPro send path*.
+called.
 
 ---
 

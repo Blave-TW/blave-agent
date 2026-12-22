@@ -560,7 +560,6 @@ check(cl.LOCAL_ACCOUNTS_READY is False and "cl.LOCAL_ACCOUNTS_READY = True" in r
 # ── 4b. the eight call sites (spec §4.2 table), one assertion each ──────────────
 import reconciler_presence as rp  # noqa: E402
 import portfolio_reporter as pr  # noqa: E402
-import ctpro_local  # noqa: E402
 asked = []
 
 
@@ -621,9 +620,6 @@ class TwHost:
     def tw_accounts(self):
         return ["capital__a2"]
 
-    def owner_key(self, venue):
-        return {"capital": "capital__a2"}.get(venue, venue)
-
     def account_files(self, account):
         return ld.AccountSupervisors.account_files(self, account)
 
@@ -664,18 +660,6 @@ check(fr_no is False and fr_yes is True, "[sites 7] halt_freezes per account: th
 rp.LOCAL_HOST = None
 check(pr.can_switch_contract() is True, "[sites 6] one-account view (no multi host): the legacy reconciler, as before")
 rp.LOCAL_HOST = TwHost(busy={"capital__a2"})
-real_route = ctpro_local.read_route
-ctpro_local.read_route = lambda: {"venue": "capital", "folder": "x", "on": False}
-halted_busy = ctpro_local._halted()
-os.makedirs(J(WS, "state", "accounts", "capital__a2"), exist_ok=True)
-open(J(WS, "state", "accounts", "capital__a2", "HALT"), "w").write("{}")
-halted_paused = ctpro_local._halted()
-os.remove(J(WS, "state", "accounts", "capital__a2", "HALT"))
-rp.LOCAL_HOST = TwHost(busy={"binance"})
-halted_other = ctpro_local._halted()
-ctpro_local.read_route = real_route
-check(halted_busy is False and halted_paused is True and halted_other is True,
-      "[sites 5] CTPro setup: the routed broker's owner paused or idle; another account trading does not matter")
 hold = J(WS, "state", "accounts", "capital__a2", "execution", "hold")
 os.makedirs(os.path.dirname(hold), exist_ok=True)
 free = rp.account_absent(TwHost(), "capital__a2")

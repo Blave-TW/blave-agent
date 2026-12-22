@@ -138,7 +138,6 @@ for name, rel in (("OUT_PATH", "sinopac_account.json"), ("PROBE_PATH", "sinopac_
 w.ORDERS_DIR = os.path.join(S, "sinopac_orders")
 w.HEARTBEAT_PATH = os.path.join(S, "heartbeat", "sinopac_worker")
 account_sinopac._SNAPSHOT = w.OUT_PATH
-w.CTPRO_ROUTE_PATH = os.path.join(TMP, "_cred", "ctpro_route.json")
 _KEY = vault.bound_env("ka", "sa")["sinopac_api_key"]
 w._KEY_FP = _KEY
 account_sinopac._bound_key = lambda: w._KEY_FP

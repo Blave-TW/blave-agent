@@ -200,27 +200,3 @@ def bot_rows(rows, listed_by_root=None, now=None, book_months=None, broker="統�
                               f"無法分辨已結算或順延,本輪跳過")
         {"settled": residue, "manual": manual}.get(kind, keep).append(r)
     return keep, residue, manual
-
-
-def merged_positions(rows):
-    """{root: {'side', 'size', 'productid', 'months': {'YYYY-MM': signed lots}, …}} with every held
-    month of a root added together — a send path that leaves the contract month to someone else
-    (CTPro rolls months itself, lib/ctpro_route) owns the root, not a month. A root whose months
-    add to 0 is left out. lib/account_president and lib/account_sinopac (merge_months)."""
-    by_root = {}
-    for r in rows:
-        by_root.setdefault(r["root"], []).append(r)
-    out = {}
-    for root, rs in by_root.items():
-        n = sum(int(r["net"]) for r in rs)
-        if not n:
-            continue
-        months = {}
-        for r in rs:
-            m = ym(*month_of(r["productid"]))
-            months[m] = months.get(m, 0) + int(r["net"])
-        top = max(rs, key=lambda r: abs(int(r["net"])))
-        out[root] = {"side": "long" if n > 0 else "short", "size": float(abs(n)),
-                     "productid": top["productid"], "months": {m: q for m, q in months.items() if q},
-                     "entry_price": None, "unrealized_pnl": None, "margin": None, "leverage": None}
-    return out

@@ -565,9 +565,9 @@ def v1_08(w):
     import agent_turn as at
     missing = [r for r in at.PROTECTED_EDIT_RULES
                if r.startswith("Edit(/lib/") and not os.path.exists(r[len("Edit(/"):-1])]
-    # the broker-password code denies (agent_turn.SECRET_CODE_FILES) are inert too where
+    # the broker-password code denies (agent_turn.FROZEN_CODE) are inert too where
     # the old lib has no such broker file
-    secret = {f"Edit(/{f})" for f in getattr(at, "SECRET_CODE_FILES", ())}
+    secret = {f"Edit(/{f})" for f in getattr(at, "FROZEN_CODE", ())}
     # lib/iterate.py (0.1.58 auto-iterate): inert on an old workspace too — the runtime only sets a tier, writes the ledger
     # and runs the close when the workspace has lib/iterate.py (agent_turn.iterate_tier / _iterate_on)
     w.eq([r for r in missing if r not in secret], ["Edit(/lib/exits.py)", "Edit(/lib/iterate.py)"],

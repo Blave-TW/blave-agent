@@ -23,7 +23,7 @@ G0 (lib/accounts, lib/venue_wiring, lib/portfolio)
      finishes the machine's record in its own done file — paper's finish never releases 永豐's hold
   7  ⑰ ⑱ 永豐's account HALT and hold reach order_sinopac from any process and the worker (which runs for no
      account); another account's process is refused (order_denied_account_mismatch, no request file); the
-     user's close passes; a machine with 永豐 alone behaves as before; reword_halt rewrites the account HALT
+     user's close passes; a machine with 永豐 alone behaves as before
   8  runtime/account_reader reads 永豐 once, under the account that owns its fixed-name keys (not again as a
      bare `sinopac`); a machine with 永豐 alone as before
   9  ⑳ through manager/reconciler.get_positions: 永豐's reconciler reads its own block, the Binance one never
@@ -416,15 +416,6 @@ check(run(w7, None, ANNOUNCE) == ["exchange_unreachable"] * 2, "7 …and does wi
 _wsrc = open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read()
 check("guard.halted()" not in _wsrc and _wsrc.count("_halted()") >= 4,
       "7 every worker announcement asks _halted() (永豐's account HALT included), none guard.halted() alone")
-
-# reword_halt rewrites the HALT that halts this process (CTPro's tamper note in an account process)
-RW = ("from lib import guard\n"
-      "ok = guard.reword_halt('moved aside', only_if=lambda i: i.get('source') == 'test')\n"
-      "out = {'ok': ok, 'acct': json.load(open('state/accounts/sinopac__a4/HALT')).get('reason'),"
-      " 'machine': os.path.exists('state/HALT')}")
-got = run(w7h, "sinopac__a4", RW)
-check(got == {"ok": True, "acct": "moved aside", "machine": False},
-      "7 reword_halt in 永豐's process rewrites its account HALT and never creates state/HALT", got)
 
 # ── 8. account_reader reads 永豐 once, under the account that owns its fixed-name keys ──
 READER = (f"sys.path.insert(0, {os.path.join(ROOT, 'runtime')!r})\n"

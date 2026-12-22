@@ -98,7 +98,7 @@ def get_equity(env: dict) -> dict:
     return out
 
 
-def get_positions(env: dict, merge_months=False) -> dict:
+def get_positions(env: dict) -> dict:
     """{symbol: {'side', 'size', 'entry_price', 'unrealized_pnl', 'margin',
     'leverage'}} — size in LOTS, not account currency:
     TWD notional needs a mark price the worker doesn't fetch. TW futures
@@ -120,9 +120,7 @@ def get_positions(env: dict, merge_months=False) -> dict:
     buy row and a sell row each have their own cost and neither is the cost
     of the net. unrealized_pnl, margin, leverage are None — GetOpenInterest
     has no PnL (the worker has no quote feed), margin is account-level only
-    (get_equity), and TW futures have no leverage setting. merge_months: accepted for the other
-    TW account libs' signature — every month is here already, one row per contract code
-    (lib/ctpro_route.account_net adds them per root)."""
+    (get_equity), and TW futures have no leverage setting."""
     snap = _read_snapshot()
     net, sides, cost = {}, {}, {}
     for p in snap.get("positions", []):

@@ -184,8 +184,6 @@ HELD = (    # (label, source, reason, extra fields, the refusal's words)
      "account needs checking"),
     ("Z19 the same, from a guard without extra fields (words only)", "reconciler",
      "[bitget-mode] Bitget account switched to UTA; 1 position(s) differ from before the switch: BTC", {}, "still unconfirmed"),
-    ("Z20 CTPro signal files changed outside Blave", "reconciler", "CTPro 訊號檔 TXF 被 Blave 以外的程式改過並暫停。",
-     {"ctpro_tamper": "stuck"}, "CTPro"),
     ("Z21 an execution died mid-flight", "execute", "an order or async execution died mid-flight (x)", {}, "fills may be missing"),
     ("Z22 a fill could not be written to the book", "portfolio", "orders.jsonl write failed (x)", {}, "could not be written"),
     ("Z23 a close's outcome is unknown (close_symbol)", "close_symbol", "close BTCUSDT: a close's outcome is unknown", {},
@@ -658,7 +656,6 @@ TEXT, STATE, LIFT = "text", "state", "lift"
 SITES = {   # (file, source, reason expression, keyword fields) → (class, sample reasons for TEXT / LIFT)
     ("lib/account_bitget.py", "'reconciler'", "reason", ("mismatch",)): (TEXT, ["x"]),
     ("lib/account_bitget.py", "'reconciler'", "reason", ()): (TEXT, ["[m] 1 position(s) differ from before the switch: BTC"]),
-    ("lib/ctpro_route.py", "'reconciler'", "reason", ("**_tamper_extra(pick)",)): (TEXT, ["CTPro 訊號檔 TXF 檢查不了並暫停。"]),
     ("lib/execute.py", "'execute'", "f'an order or async execution died mid-flight ({labels}) — ledger may be missing fills; "
      "verify positions before resuming'", ()): (TEXT, ["an order died"]),
     ("lib/execute.py", "'execute'", "f'TWAP crashed mid-run for {symbol} — its fills may be missing from the ledger; "
@@ -683,10 +680,6 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("manager/reconciler.py", "'reconciler'", "_unverified_words(venue, 'TXF/MXF/TMF' if what == '?' else what)", ()):
         (TEXT, [EN_UNVERIFIED, "永豐 TXF 有一筆沒回報成交，Blave 確認不了它記帳了沒。"]),
     ("manager/reconciler.py", "'reconciler'", "_unverified_words(venue, pid)", ()): (TEXT, [EN_UNVERIFIED]),
-    # CTPro's fill could not be written into the book (manager/reconciler._ctpro_claim): like a late fill not booked — refused
-    ("manager/reconciler.py", "'reconciler'", "ctpro_route.unbooked_words(venue, root, held - book, en=_en())", ()):
-        (TEXT, ["CTPro 成交的 TMF 1 口記不進帳本。自動下單已全部暫停，平倉與停損也不會送。核對 TMF 部位後按「啟動下單」，Blave 下一輪會再記一次。",
-                "TMF: a 1-lot fill by CTPro wasn't recorded. All trading paused. Check TMF, then press Start Trading; Blave records it next round."]),
     ("runtime/command_listener.py", "'web'", "args.get('reason') or 'user request'", ()): (LIFT, ["user request", "phone"]),
     ("runtime/command_listener.py", "'reconciler'", "hold.get('reason') or f\"{hold['venue']}: account unconfirmed\"", ()):
         (STATE, ["state/venue_account.json book_hold"]),
@@ -702,7 +695,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("runtime/local_daemon.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
 }
 COUNTS = {("manager/reconciler.py", "'reconciler'", "msg", ()): 4, ("manager/flatten.py", "'flatten'", "'close all positions'", ()): 2}
-FIELDS_OF = {"mismatch": ["mismatch"], "unconfirmed": ["unconfirmed"], "**_tamper_extra(pick)": ["ctpro_tamper"], "**keep": []}
+FIELDS_OF = {"mismatch": ["mismatch"], "unconfirmed": ["unconfirmed"], "**keep": []}
 from collections import Counter  # noqa: E402
 seen = Counter()
 for path in sorted(sum((glob.glob(os.path.join(ROOT, d, "*.py")) for d in ("lib", "manager", "runtime")), [])):

@@ -55,7 +55,6 @@ import exec_style
 import president_connect
 import capital_local
 import touchance_local
-import ctpro_local
 import hang_watch
 import hyperliquid_connect
 import sinopac_connect
@@ -6688,38 +6687,6 @@ def _unbind_targets(args, cmd):
     return names, drop, dropped_ids
 
 
-# lib/ctpro_route.ROUTE_PATH: which TW broker sends through CTPro (desktop; written by the runtime only)
-CTPRO_ROUTE_PATH = os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "credentials", "ctpro_route.json")
-# lib/ctpro_route.STATE_PATH: what Blave last wrote per product — goes with the route
-CTPRO_SIGNAL_STATE_PATH = os.path.join(os.path.dirname(CTPRO_ROUTE_PATH), "ctpro_signal.json")
-
-
-def _drop_ctpro_route(venue_ids):
-    """Unbinding the broker CTPro sends for ends the route: binding it again starts with Blave sending,
-    never with a folder CTPro may still be watching. The unbind already waited for flat."""
-    try:
-        route = atomic_file.load_json(CTPRO_ROUTE_PATH)
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError):
-        route = None   # broken: it refuses every TW broker's orders (fail closed) — a TW unbind is the way out
-    if route is None or not isinstance(route, dict):
-        if not any(venue_traits.has(venue_traits.venue_of(v), "hand_wired") for v in venue_ids):
-            return
-        os.replace(CTPRO_ROUTE_PATH, CTPRO_ROUTE_PATH + ".corrupt")
-        _log("ctpro route unreadable — set aside with the TW broker unbind")
-    elif route.get("venue") in venue_ids:
-        os.remove(CTPRO_ROUTE_PATH)
-        _log(f"ctpro route dropped with the {route.get('venue')} unbind")
-    else:
-        return
-    # a rebind to the same folder starts unrecorded: no old target is ever taken for Blave's
-    try:
-        os.remove(CTPRO_SIGNAL_STATE_PATH)
-    except FileNotFoundError:
-        pass
-
-
 @_ctl_locked  # its stop through the membership clear: no hang kill and no start in between
 def _cmd_credentials_remove(args):
     """Unbind: drop exchange keys from the workspace .env.
@@ -6780,10 +6747,6 @@ def _cmd_credentials_remove(args):
         sinopac_service.drop(names, workspace=WORKSPACE)
     except Exception as e:
         _log(f"sinopac vault drop failed: {type(e).__name__}")
-    try:
-        _drop_ctpro_route(dropped_ids)
-    except Exception as e:
-        _log(f"ctpro route drop failed: {type(e).__name__}")
     key_left = False
     for hl_id in sorted(i for i in dropped_ids if venue_traits.venue_of(i) == HL):
         try:   # its key leaves the store (spec hyperliquid §3.7); nothing here may skip the steps below
@@ -7555,10 +7518,7 @@ def _flatten_already_running():
     a panic close isn't launched.
 
     The probe takes the lock for an instant (flock here; on Windows msvcrt.locking): a flatten starting in that
-    same instant sees it held, exits as already-running and closes nothing — why flatten_running() never probes.
-    ctpro_local._flattening() still calls this, twice per start/back press (a window of microseconds), because it
-    is the only way to see a flatten.py an agent ran by hand, which flatten_running() cannot see (audit
-    ctpro-e-full round 5 S20)."""
+    same instant sees it held, exits as already-running and closes nothing — why flatten_running() never probes."""
     return _lock_held(os.path.join(WORKSPACE, "state", "flatten.lock")) \
         or _lock_held(os.path.join(WORKSPACE_STATE, "flatten_all.lock"))
 
@@ -8475,14 +8435,13 @@ def _remove_account(acct, clear_book):
         except Exception as e:
             left.append("hyperliquid_key")
             _log(f"account {acct}: hyperliquid key not dropped ({type(e).__name__})")
-    if _fixed_names(venue_traits.venue_of(acct)):   # its vault, certificate, worker records, CTPro route
+    if _fixed_names(venue_traits.venue_of(acct)):   # its vault, certificate, worker records
         names = sorted(drop)
         for what, fn in (("capital_vault", lambda: capital_connect.drop_vault(names)),
                          ("president_vault", lambda: president_connect.drop_vault(names)),
                          ("capital_local", lambda: capital_local.drop_local(names)),
                          ("sinopac_local", lambda: sinopac_local.drop_local(names)),
-                         ("sinopac_files", lambda: sinopac_service.drop(names, workspace=WORKSPACE)),
-                         ("ctpro_route", lambda: _drop_ctpro_route({venue_traits.venue_of(acct)}))):
+                         ("sinopac_files", lambda: sinopac_service.drop(names, workspace=WORKSPACE))):
             try:
                 fn()
             except Exception as e:
@@ -11928,9 +11887,6 @@ HANDLERS["capital_local"] = lambda args: capital_local.local_dispatch(
 # 達錢 TOUCHANCE on the desktop app (runtime/touchance_local.py): quotes only, Windows only
 HANDLERS["touchance_local"] = lambda args: touchance_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "touchance local"))
-# CTPro 送單 on the desktop app (runtime/ctpro_local.py): the route file, Windows only
-HANDLERS["ctpro_local"] = lambda args: ctpro_local.local_dispatch(
-    args, Deferred, lambda: _push(_ON_PROGRESS, "ctpro local"))
 # 永豐 on the desktop app (runtime/sinopac_local.py): the credential handover (bind, secrets)
 HANDLERS["sinopac_local"] = lambda args: sinopac_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "sinopac local"))

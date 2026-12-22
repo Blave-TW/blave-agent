@@ -52,9 +52,6 @@ ALLOWED = {
                                                   "own venue); TW brokers one per machine (coexist spec §2.1)",
     ("lib/portfolio.py", "account_config"): "the per-account view itself: the legacy account's drops members "
                                             "routed to another venue (coexist spec §2.2 (3))",
-    ("lib/ctpro_route.py", "max_lots"): "reads load_portfolio_config() — in an account process that account's view "
-                                        "(exchanges all its venue, its own amounts); TW brokers one per machine "
-                                        "(coexist spec §2.1); part 4 pins it",
     ("manager/reconciler.py", "_funded"): _RECONCILER,
     ("manager/close_symbol.py", "portfolio_members"): "the legacy route when there is no `allocations`; with it, lib.accounts.venues",
     ("lib/execute.py", "portfolio_execution"): "weights add every account's allocations (copy of runtime/exec_style)",
@@ -196,106 +193,6 @@ SNIPPETS = [
 ]
 for src, want, what in SNIPPETS:
     check(bool(value_reads(src)) == want, f"2 scanner: {what} {'is' if want else 'is not'} a value read")
-
-# ── 3. CTPro sends for TW brokers only ──
-import sys  # noqa: E402
-sys.path.insert(0, ROOT)
-from lib import ctpro_route, venue_traits  # noqa: E402
-check(ctpro_route.VENUES and all(venue_traits.has(v, "hand_wired") for v in ctpro_route.VENUES),
-      "3 every lib/ctpro_route.VENUES venue is a hand_wired TW broker", ctpro_route.VENUES)
-
-# ── 4. max_lots reads the account's own view (coexist spec §4) ──
-# Binance (legacy) + 永豐 `sinopac__a2`: `tx` (TXF) funded 2 lots on 永豐 only. 永豐's process caps at 2 × 2;
-# the Binance process never counts it (its view drops the member routed to 永豐)
-import json  # noqa: E402
-import shutil  # noqa: E402
-import subprocess  # noqa: E402
-import tempfile  # noqa: E402
-ws = tempfile.mkdtemp(prefix="maxlots-")
-os.makedirs(os.path.join(ws, "manager"))
-os.makedirs(os.path.join(ws, "strategies", "tx"))
-with open(os.path.join(ws, "strategies", "tx", "stats.json"), "w") as f:
-    json.dump({"symbol": "TXF"}, f)
-with open(os.path.join(ws, "manager", "portfolio_config.json"), "w") as f:
-    json.dump({"amounts": {"s1": 100, "tx": 0}, "exchanges": {"s1": "binance", "tx": "sinopac"},
-               "allocations": {"tx": {"sinopac__a2": 2}}, "asset_specs": {}}, f)
-with open(os.path.join(ws, "manager", "accounts.json"), "w") as f:
-    json.dump({"v": 1, "accounts": {"binance": {"venue": "binance", "name": "Binance"},
-                                    "sinopac__a2": {"venue": "sinopac", "name": "永豐"}}, "next_seq": 3}, f)
-_PROBE = ("import sys; sys.path.insert(0, sys.argv[1]); from lib import ctpro_route; "
-          "print(ctpro_route.max_lots('sinopac', 'TXF'))")
-for acct, want in (("sinopac__a2", 4), ("binance", 1)):
-    r = subprocess.run([sys.executable, "-c", _PROBE, ROOT], cwd=ws, capture_output=True, text=True,
-                       env=dict(os.environ, BLAVE_ACCOUNT=acct))
-    check(r.stdout.strip() == str(want), f"4 max_lots('sinopac', 'TXF') in {acct}'s process is {want}",
-          (r.stdout.strip(), r.stderr[-400:]))
-
-# ── 5. ctpro_route.portfolio_roots through strategy_venues: the raw `exchanges` read it replaced is the oracle ──
-# Equal wherever no process-less multi-account config exists (one account, an account's own process, a blank or
-# upper-case route, a member at 0); without BLAVE_ACCOUNT and with `allocations` it follows the funded accounts
-_OLD_ROOTS = '''
-def old(venue):
-    from lib import portfolio
-    cfg = portfolio.load_portfolio_config()
-    exchanges = cfg.get("exchanges") or {}
-    out = set()
-    for name in portfolio.strategy_amounts(cfg):
-        if str(exchanges.get(name) or "").lower() != venue:
-            continue
-        try:
-            root = portfolio.txf_root(portfolio._strategy_key(name))
-        except Exception:
-            root = None
-        if root in ctpro_route.ROOTS:
-            out.add(root)
-    return [r for r in ctpro_route.ROOTS if r in out]
-'''
-_ROOTS_PROBE = ("import sys, json; sys.path.insert(0, sys.argv[1]); from lib import ctpro_route\n" + _OLD_ROOTS +
-                "print(json.dumps([old('sinopac'), ctpro_route.portfolio_roots('sinopac')]))")
-for n, sym in (("tx", "TXF"), ("mx", "MXF"), ("tm", "TMF"), ("bt", "BTCUSDT")):
-    os.makedirs(os.path.join(ws, "strategies", n), exist_ok=True)
-    with open(os.path.join(ws, "strategies", n, "stats.json"), "w") as f:
-        json.dump({"symbol": sym}, f)
-
-
-def _roots(cfg, acct=None, accts=None):
-    with open(os.path.join(ws, "manager", "portfolio_config.json"), "w") as f:
-        json.dump(dict(cfg, asset_specs={}), f)
-    path = os.path.join(ws, "manager", "accounts.json")
-    if accts:
-        with open(path, "w") as f:
-            json.dump({"v": 1, "accounts": {a: {"venue": a.split("__")[0]} for a in accts}, "next_seq": 9}, f)
-    elif os.path.exists(path):
-        os.remove(path)
-    env = {k: v for k, v in os.environ.items() if k != "BLAVE_ACCOUNT"}
-    if acct:
-        env["BLAVE_ACCOUNT"] = acct
-    r = subprocess.run([sys.executable, "-c", _ROOTS_PROBE, ROOT], cwd=ws, capture_output=True, text=True, env=env)
-    try:
-        return json.loads(r.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return (r.stdout, r.stderr[-400:])
-
-
-ONE = {"amounts": {"tx": 100, "mx": 0, "tm": 5, "bt": 9},
-       "exchanges": {"tx": "sinopac", "mx": "Sinopac", "tm": "", "bt": "binance"}}
-MULTI = {"amounts": {"tx": 100, "mx": 0, "tm": 0, "bt": 9},
-         "exchanges": {"tx": "sinopac", "mx": "sinopac", "tm": "binance", "bt": "binance"},
-         "allocations": {"mx": {"binance__a2": 3}, "tm": {"sinopac__a2": 1}}}
-ACCTS = ("binance", "binance__a2", "sinopac__a2")
-for what, args, want in (
-        ("one account: routed (a member at 0 and an upper-case route too), blank and other venues left out",
-         (ONE,), ["TXF", "MXF"]),
-        ("several accounts, sinopac__a2's own process", (MULTI, "sinopac__a2", ACCTS), ["TMF"]),
-        ("several accounts, the legacy account's process", (MULTI, "binance", ACCTS), []),
-        ("several accounts, binance__a2's process", (MULTI, "binance__a2", ACCTS), [])):
-    got = _roots(*args)
-    check(got == [want, want], f"5 portfolio_roots = the raw read: {what}", got)
-got = _roots(MULTI, None, ACCTS)
-check(got == [["TXF", "MXF"], ["TXF", "TMF"]],
-      "5 portfolio_roots, several accounts and no account's process: the funded accounts' venues "
-      "(MXF funded on binance__a2 only is out, TMF funded on sinopac__a2 is in)", got)
-shutil.rmtree(ws, ignore_errors=True)
 
 print(f"\n{fails} failure(s)")
 raise SystemExit(1 if fails else 0)

@@ -162,7 +162,7 @@ def classify(exc):
     return None
 
 
-def get_positions(env: dict, book_months=None, merge_months=False) -> dict:
+def get_positions(env: dict, book_months=None) -> dict:
     """{canonical: {'side', 'size', 'productid', 'entry_price', 'unrealized_pnl',
     'margin', 'leverage'}} with size in LOTS, canonical = TXF/MXF/TMF, from
     bot_position_rows(book_months=…). entry_price is the held side's average
@@ -172,12 +172,7 @@ def get_positions(env: dict, book_months=None, merge_months=False) -> dict:
     futures have no leverage setting — both None. One root open in two
     contract months fails the read: summed, a long J6 and a short K6 would read
     as flat and the reconciler would trade on top of both; lib/order_president
-    adds to a held month, so the bot's own orders do not get here.
-    merge_months: every month the account holds (the calendar's manual months too; settled residue
-    still left out) added per root, never raising on two months (president_contracts.merged_positions)."""
-    if merge_months:
-        keep, _residue, manual = split_position_rows()
-        return _contracts.merged_positions(keep + manual)
+    adds to a held month, so the bot's own orders do not get here."""
     months = {}
     for r in bot_position_rows(book_months=book_months):
         months.setdefault(r["root"], []).append(r)
