@@ -830,18 +830,21 @@ def _lift_pauses(ids, kept):
 def _pause_dead_wallets():
     """Several accounts: before a whole-machine start lifts state/HALT, a bound account with a wallet known not to sign
     and no pause of its own gets one (the stop was the machine's, or the wallet expired since it was last asked) — else
-    that start would set it trading; _whole_start_pauses then keeps it. `told`: the start box has just said it stays
-    paused, so the platform sends no notice of it. First thing the start does: one that cannot be written refuses the
+    that start would set it trading; _whole_start_pauses then keeps it. `told`: the machine's pause was this wallet's
+    own (account_reader's, on a machine that had one account), so its notice went out then and the platform sends no
+    second one; any other goes out as the reader's would, the first word of it. First thing the start does: one that cannot be written refuses the
     start with the machine still stopped and nothing else changed."""
     if not _multi_account():
         return
+    machine = _machine_halt()
     for acct, row in sorted(_account_rows().items()):
         kind = row.get("bound") and _account_halt_info(acct) is None and _hl_wallet_dead(acct)
         if not kind:
             continue
+        told = machine.get("source") == "portfolio" and _hl_tag_of(acct, machine)
         try:
             _trip_account_halt(acct, f"Hyperliquid ({acct}): API 錢包不能用，新單與平倉都送不出去。到設定處理。 "
-                                     f"{_HL_WALLET_DEAD[kind]}", "portfolio", keep=True, told=True)
+                                     f"{_HL_WALLET_DEAD[kind]}", "portfolio", keep=True, **({"told": True} if told else {}))
         except OSError as e:
             raise RuntimeError(f"PAUSE_NOT_WRITTEN: {acct} cannot be kept paused ({type(e).__name__}) — not resuming; "
                                f"press start again in a few seconds") from e
@@ -854,18 +857,26 @@ _HL_WALLET_DEAD = {"gone": "[hl_agent_gone]", "main_key": "[hl_main_key]", "fore
 _HL_ANSWER_MAX_AGE_S = 86400
 
 
+def _machine_halt():
+    """state/HALT's content; {} when there is none or it does not read."""
+    try:
+        info = atomic_file.load_json(os.path.join(WORKSPACE_STATE, "HALT"))
+    except (OSError, ValueError):
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
+def _hl_tag_of(acct, halt):
+    """The wallet tag of the machine's pause when it names this account (account_reader's words), else None."""
+    reason = str(halt.get("reason"))
+    return next((t for t in _HL_WALLET_DEAD.values() if t in reason), None) \
+        if reason.startswith(f"Hyperliquid ({acct}):") else None
+
+
 def _hl_halt_tag(acct):
     """The wallet tag of what stops this account: its own pause's, else the machine's when that one names it."""
-    try:
-        machine = atomic_file.load_json(os.path.join(WORKSPACE_STATE, "HALT"))["reason"]
-    except (OSError, ValueError, KeyError, TypeError):
-        machine = ""
-    for reason in (str((_account_halt_info(acct) or {}).get("reason")),
-                   machine if str(machine).startswith(f"Hyperliquid ({acct}):") else ""):
-        tag = next((t for t in _HL_WALLET_DEAD.values() if t in reason), None)
-        if tag:
-            return tag
-    return None
+    own = str((_account_halt_info(acct) or {}).get("reason"))
+    return next((t for t in _HL_WALLET_DEAD.values() if t in own), None) or _hl_tag_of(acct, _machine_halt())
 
 
 def _hl_wallet_dead(acct):

@@ -758,6 +758,8 @@ for tag, msg in ((hl_sign.AGENT_GONE_TAG, hl_sign.AGENT_GONE_MSG), (hl_sign.MAIN
               hl_sign.MAIN_KEY_TAG: "presses Change Wallet in Settings"}.get(tag, "presses Reconnect in Settings")
     check(why is not None and "Hyperliquid" in why and button in why and "fill" not in why,
           f"W2 {tag}: refused, says the wallet and the button to press, not a missing fill ({why})")
+check(halt_release._pause_refusal({"ts": "t", "source": "portfolio", "told": True, "reason": "Hyperliquid (x): y [hl_agent_gone]"})
+      == halt_release._HL_WALLET_WORDS["[hl_agent_gone]"], "`told` (runtime _pause_dead_wallets) changes nothing: the wallet's own words")
 check("fill could not be written" in (halt_release._pause_refusal(
     {"ts": "t", "source": "portfolio", "reason": "orders.jsonl write failed (x) — the ledger just missed a real fill"}) or ""),
       "W3 the ledger-write pause keeps its words")

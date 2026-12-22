@@ -11,7 +11,7 @@ Workspace: `binance` (legacy, uid B1) bound; accounts are added through the comm
      account_added pause left by a runtime before 1.1.200 — never the user's (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
   W  the whole-machine start leaves a Hyperliquid account paused whose API wallet is known not to sign (design
      ma-manage-design-review-2026-12-22 R7.6): the page's rule on account.json `api_wallet`; one with no pause of its own gets it before
-     state/HALT goes, marked `told` (the start box has just said so: the platform sends no notice of it)
+     state/HALT goes, marked `told` when the machine's pause was this same wallet's (its notice went out then: no second one)
   C  close_all {account}: its own pause and `flatten.py --account <id>`, never state/HALT; refused restart-stopped
   D  amounts {allocations}: amounts / exchanges derived, allocations written; one account left → no allocations;
      the old shape refused on several accounts; an unknown account refused
@@ -508,14 +508,16 @@ for word in ("gone", "main_key", "foreign", "plain", "expired"):
         bare()
         r, h = start(100, cmd), read(*HLHALT) or {}
         check(h.get("source") == "portfolio" and str(h.get("reason")).startswith(f"Hyperliquid ({HL}): ")
-              and str(h.get("reason")).endswith(TAG.get(word, TAG["gone"])) and h.get("told") is True
+              and str(h.get("reason")).endswith(TAG.get(word, TAG["gone"])) and "told" not in h
               and not os.path.exists(P("state", "accounts", HL, "USER_PAUSE")) and f"kept={HL}" in str(r)
               and not os.path.exists(P("state", "HALT")) and not os.path.exists(P("state", "accounts", HL, "signal_gate.json")),
               f"W {word}, no pause of its own, {cmd}: paused as the reader pauses it, named, no gate; the machine starts", (r, h))
 reported = pr._account_halt(HL, True)
-check(reported.get("told") is True and reported["halted"] and reported["user"] is False, "W …the report carries `told`", reported)
+check(reported["halted"] and reported["user"] is False and "told" not in reported,
+      "W …nobody was told of it yet: the report carries no `told`, the platform's notice is the first", reported)
+was = read(*HLHALT)
 look("gone", 1860)
-check((read(*HLHALT) or {}).get("told") is True, "W …the reader's next answer leaves it as written")
+check(read(*HLHALT) == was, "W …the reader's next answer leaves it as written")
 look("ok", 3700, until=(W0 + 90 * DAY) * 1000)
 start(3720)
 check(not paused(), "W …the wallet replaced and asked: the machine's start lifts it")
@@ -571,6 +573,22 @@ HLHALT = ("state", "accounts", HL, "HALT")
 fresh_hl()
 with open(P(".env"), "w") as fh:
     fh.write(_env + f"HYPERLIQUID_API_KEY=0xabc\nHYPERLIQUID_SECRET_KEY=vault:{W1}\n")
+# (opened: while verified_modes is empty Hyperliquid's bare id is nobody's account)
+_hl_traits = dict(cl.venue_traits.TRAITS["hyperliquid"])
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+# the machine had this one account when its wallet went (state/HALT, its notice sent), then another was added
+for source, told in (("portfolio", True), ("web", None)):
+    for cmd in ("resume", "resume_wait"):
+        bare()
+        write("manager/account.json", {"venues": {HL: {"api_wallet": {"agent_check": "gone", "valid_until": None, "checked_at": int(time.time())}}}})
+        write("state/HALT", {"source": source, "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG['gone']}"})
+        r, h = run(cmd, {}), read(*HLHALT) or {}
+        check(f"kept={HL}" in str(r) and str(h.get("reason")).endswith(TAG["gone"]) and h.get("told") is told
+              and pr._account_halt(HL, True).get("told") is told and not os.path.exists(P("state", "HALT")),
+              f"W the original account, {cmd}, the machine's pause (source {source}) names it: kept, told={told}", (r, h))
+cl.venue_traits.TRAITS["hyperliquid"].clear()
+cl.venue_traits.TRAITS["hyperliquid"].update(_hl_traits)
+bare()
 write("/".join(HLHALT), {"source": "portfolio", "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG['gone']}"})
 for word, stays in (("gone", True), ("ok", False)):
     write("manager/account.json", {"venues": {HL: {"api_wallet": {"agent_check": word, "valid_until": None, "checked_at": W0}}}})

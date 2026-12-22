@@ -2090,8 +2090,7 @@ def _account_halt(account_id, freeze):
             "user": user,
             "reason": str(info["reason"])[:300] if isinstance(info.get("reason"), str) else None,
             "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None,
-            # written by a start whose box had just said so (command_listener._pause_dead_wallets): the platform
-            # sends no notice of it
+            # the machine's pause it takes over had its notice (command_listener._pause_dead_wallets): no second one
             **({"told": True} if info.get("told") is True else {})}
 
 
