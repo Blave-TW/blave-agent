@@ -125,6 +125,37 @@ answer({"agent_check": "gone", "valid_until": None})
 ar._hl_wallet("hyperliquid", ENV1, {}, T0)
 check(halt() == {"ts": "x", "reason": "user stop", "source": "web"}, "① a pause already on stays as it was", halt())
 
+# renewed or reconnected: the answer kept is the old API wallet's (audit hl-web-026: up to 30 minutes of 已失效 after a
+# renewal that went through)
+OLD, NEW = "0x" + "1a" * 20, "0x" + "2b" * 20
+
+
+def marked(agent):
+    return {**ENV1, "HYPERLIQUID_SECRET_KEY": "vault:" + agent}
+
+
+reset(ONE)
+state = {}
+answer({"agent_check": "gone", "valid_until": None})
+r = ar._hl_wallet("hyperliquid", marked(OLD), state, T0)
+check(set(r) == {"agent_check", "valid_until", "checked_at"}, "① the address stays out of the report", r)
+del ASKED[:]
+again = ar._hl_wallet("hyperliquid", marked(OLD), state, T0 + 60)
+check(ASKED == [] and again == r, "① the same API wallet within 30 minutes: the kept answer, not asked", (again, ASKED))
+answer(TimeoutError("t"))
+r = ar._hl_wallet("hyperliquid", marked(NEW), state, T0 + 60)
+check(r["agent_check"] == "unknown", "① renewed, Hyperliquid not reached: unknown, never the old wallet's answer", r)
+answer({"agent_check": "ok", "valid_until": 1815000000000})
+r = ar._hl_wallet("hyperliquid", marked(NEW), state, T0 + 120)
+check(r == {"agent_check": "ok", "valid_until": 1815000000000, "checked_at": T0 + 120},
+      "① …asked on the next run: the new wallet's state and expiry at once", r)
+del ASKED[:]
+ar._hl_wallet("hyperliquid", marked(NEW), state, T0 + 180)
+check(ASKED == [], "① …then kept for 30 minutes as before", ASKED)
+state = {"hyperliquid": {"agent_check": "gone", "valid_until": None, "checked_at": T0}}   # a file from before this
+ar._hl_wallet("hyperliquid", marked(NEW), state, T0 + 60)
+check(len(ASKED) == 1, "① an answer kept without its address is asked again once", ASKED)
+
 # a pause that could not be written: the refusal is not kept, so the next run asks again and trips it then (W1)
 reset(ONE)
 from lib import guard  # noqa: E402

@@ -282,10 +282,14 @@ def _halt_hl_account(acct, status):
 
 def _hl_wallet(acct, env, state, now):
     """{agent_check, valid_until, checked_at} for a Hyperliquid account, asked at most every HL_WALLET_CHECK_S
-    (the answer is kept in `state`, persisted by main()). Never raises."""
+    (the answer is kept in `state`, persisted by main()). Kept with the API wallet's public address (`agent`, the
+    .env marker's; a plain key has none): after a renewal the old wallet's answer is not this one's. Never raises."""
     prev = state.get(acct) if isinstance(state.get(acct), dict) else {}
-    if isinstance(prev.get("checked_at"), (int, float)) and 0 <= now - prev["checked_at"] < HL_WALLET_CHECK_S:
-        return prev
+    marker = str(env.get("HYPERLIQUID_SECRET_KEY") or "").strip().lower()
+    agent = marker[6:] if marker.startswith("vault:") else None
+    if (isinstance(prev.get("checked_at"), (int, float)) and 0 <= now - prev["checked_at"] < HL_WALLET_CHECK_S
+            and prev.get("agent") == agent):
+        return {k: v for k, v in prev.items() if k != "agent"}
     try:
         st = importlib.import_module("lib.account_hyperliquid").api_wallet_status(env)
         check = st.get("agent_check") if st.get("agent_check") in ("ok", "unknown", *_HL_REFUSED) else "unknown"
@@ -303,7 +307,7 @@ def _hl_wallet(acct, env, state, now):
         except Exception as e:
             _log(f"{acct}: Hyperliquid wallet refused but the halt failed ({type(e).__name__})")
             return rec   # not kept: the next run asks again and trips the pause then
-    state[acct] = rec
+    state[acct] = {**rec, "agent": agent} if agent else rec
     return rec
 
 
