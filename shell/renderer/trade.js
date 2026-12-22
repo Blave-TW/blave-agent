@@ -4286,8 +4286,29 @@ function trAlertShow() {
 // 看著一個帳戶時,它自己那一則失敗(寫在帳戶表那一列)也畫在頁首
 function trHeadAlert(S) {
   if (S && S.scope && S.view !== "po" && trAcctSay(S, S.scope)) return trAcctSay(S, S.scope).text;
+  if (trWholeMoved(S)) return S.scope && S.view !== "po" && trWholeOn(S, S.scope) ? S.alertText : "";
   return S && S.alertText && S.alertSrc === "cmd" ? S.alertText : "";
 }
+/* 整台暫停沒成、啟動又生效(ma-manage R7.14):鈕回到每一列,那句也跟著過去。記錄只有整台那一份(alertText＋alertPress),畫的時候才判斷:
+   寫在主鈕是〔暫停下單〕的列(選進那個帳戶時寫頁首);那一列之後自己按過暫停或啟動(press.off)就不寫。
+   帳戶視圖把 TR.st 換掉了,整機的在 st.whole */
+function trWholeSt(S) { return (S.st && S.st.whole) || S.st; }
+function trWholeMoved(S) { return !!S && !!S.alertText && S.alertSrc === "cmd" && S.alertWant === "halted" && !!S.alertPress && !S.pending && trAcctLayerOf(trWholeSt(S)); }
+function trWholeOn(S, id) {
+  const st = trWholeSt(S), a = trWholeMoved(S) && !(S.alertPress.off || {})[id] ? trAcctList(st.report).find((x) => x.id === id) : null;
+  return !!a && trAcctRowView(st, a).act === "pause";
+}
+function trWholeOff(S, id) { const p = S.alertPress; if (p && id) p.off = Object.assign({}, p.off, { [id]: true }); }
+// 按整台暫停那一刻:整台、哪些帳戶已經停著
+function trHaltSnap(st) { const r = (st && st.report) || {}; return { wasAll: !!(r.halt && r.halt.halted), halts: trAcctList(r).filter((a) => a.halt && a.halt.halted).map((a) => a.id) }; }
+/* 每個連著的帳戶都停了 → 整台那句收掉(R7.14);連接失敗又沒停的不算停。按之前就停著的帳戶,被蓋掉的啟動還沒生效時可能是舊回報:
+   整台的暫停已經解了(= 啟動生效了,機器先解帳戶再解整台)才算,或照 trPauseProven */
+function trWholeAllStopped(p) {
+  const r = (TR.st && TR.st.report) || {}, on = trAcctList(r).filter((a) => a.bound !== false);
+  const fresh = !(p.over || []).length || (p.wasAll && !(r.halt && r.halt.halted));
+  return on.length > 0 && on.every((a) => !!a.halt && a.halt.halted === true && trPauseProven(p, a.halt, !fresh && (p.halts || []).indexOf(a.id) >= 0));
+}
+function trWholeClear() { if (!TR.pending && TR.alertWant === "halted" && TR.alertPress && trWholeAllStopped(TR.alertPress)) trAlert(""); }
 // 原因那一段換成失敗句:狀態詞與後果(看得到的那一行的第一段)照留(設計實作審查必改 1)
 function trDescSegs(vis, alc) { const keep = String(vis || "").split(" · ")[0]; return (keep ? [{ t: keep }, { t: " · " }] : []).concat([{ t: alc, c: "danger" }]); }
 /* kind:"stop" = 暫停那兩個指令(沒送到 = 它還在交易,要講撤 API key 那句);其餘一般失敗不講那句(稽核 S2-B)。
@@ -4366,6 +4387,7 @@ function trTeamReload() {
 function trPendingCheck() {
   const state = trExecState(TR.st), cloud = TR.env === "cloud";
   if (TR.alertWant && trWholeDone(TR.alertWant, TR.alertPress)) trAlert("");
+  trWholeClear();
   if (TR.heldPart && trRecAll(TR.st)) trAlert("");   // 部分成功時沒起來的帳戶後來也起來了:那句收掉
   // 原因不在了就清(spec trade-header-simplify §5 ②):缺路由被拒,路由補上之後那句就是假話
   if (TR.alertText && TR.alertCode === "NEEDS_ROUTING" && !trUnrouted(trReport() || {}).length) trAlert("");
@@ -4490,6 +4512,7 @@ async function trRun(want, steps, cmd) {
   if (trBtnLocked(S.pending, want === "halted")) return;   // 暫停照送(新的意圖蓋掉舊的過場);啟動在過場中不重複送
   S.pending = { want, cmd: cmd || null, at: Date.now(), until: Date.now() + (S.env === "cloud" ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS),
     was: want === "halted" && trPendState(S.st, null) === "halted", over: want === "halted" ? trOver(S.pending, ...Object.values(S.pendBy || {})) : [] };
+  if (want === "halted") Object.assign(S.pending, trHaltSnap(S.st));
   if (want === "halted") Object.keys(S.pendBy || {}).forEach((id) => { if (S.pendBy[id].want === "running") trClearRunIds(S.reqIds, id); trSlotSet(S, id, null); });   // 整台暫停蓋掉每個帳戶在等的
   const mine = S.pending;   // 跨 await 抓住自己那一顆意圖(同 N8 的規矩,層級從「袋」下到「意圖」)
   trAlert("", null, S); trPaint();
@@ -5645,7 +5668,7 @@ async function trSaveStart(S, o) {
   on[acct || ""] = true;
   const ctx = delCtx, open = () => !!ctx && delCtx === ctx && !$("del-scrim").hidden, cloud = S.env === "cloud";
   if (ctx) ctx.acted = true;   // 等待中按〔關閉〕不算取消(不叫 spStartClosed):啟動已經在路上
-  const mine = { want: "running", cmd: o.cmd, acct, at: Date.now(), until: Date.now() + (cloud ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS) }; trSlotSet(S, acct, mine);
+  const mine = { want: "running", cmd: o.cmd, acct, at: Date.now(), until: Date.now() + (cloud ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS) }; trSlotSet(S, acct, mine); trWholeOff(S, acct);
   if (open() && slot()) { $("del-body").querySelectorAll("input, button, select").forEach((x) => { x.disabled = true; }); $("del-cancel").textContent = t("set.close"); $("del-ok").textContent = t("tr.starting"); delOkBusy(true); }
   trSlotAlert(S, acct, ""); trPaint();
   const run = (async () => {
@@ -8418,7 +8441,7 @@ async function trAcctDo(a, cmd, args, after) {
   const S = TR, stop = !!a && (cmd === "halt" || cmd === "close_all"), old = stop ? trSlot(S, a.id) : null;
   if (old && old.want === "halted" && old.cmd === cmd) return null;
   const me = stop ? trAcctList(trReport()).find((x) => x.id === a.id) : null, mine = stop ? { want: "halted", cmd, acct: a.id, at: Date.now(), until: Date.now() + (S.env === "cloud" ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS), was: !!(me && me.halt && me.halt.halted), wasAll: !!((trReport() || {}).halt || {}).halted, over: trOver(old, S.pending) } : null;
-  if (stop) trSlotSet(S, a.id, mine); else S.acctBusy = a ? a.id : "add";
+  if (stop) { trSlotSet(S, a.id, mine); trWholeOff(S, a.id); } else S.acctBusy = a ? a.id : "add";
   trAcctSaySet(S, null, ""); if (a) trAcctSaySet(S, a.id, ""); S.sig.set = null; trPaintSet(); if (stop) trPaint();
   let res = null; try { res = await trSend(S, cmd, args); } catch (_) { res = null; }
   if (!stop) S.acctBusy = null;
@@ -9205,7 +9228,7 @@ function trAcctLogo(venue) {
 function trAcctTblRows(r) {
   const layer = trScopeLayer(r);
   return trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => {
-    const v = trAcctRowView(TR.st, a), err = (trAcctSay(TR, a.id) || {}).text || null;
+    const v = trAcctRowView(TR.st, a), err = (trAcctSay(TR, a.id) || {}).text || (trWholeOn(TR, a.id) ? TR.alertText : null);
     const p = trSlot(TR, a.id), now = trAcctActNow(a, false), act = !layer || (now === "rekey" && !trAcctCanRekey(a)) ? "none" : now;
     return { id: a.id, name: a.name, venue: a.venue, ven: trAcctVenShown(a), w: p ? t(trStartPending(p) ? "tr.starting" : "tr.stopping") : trAcctWord(v.word), dot: p ? "none" : v.dot, act, txt: act === "none" ? "" : trAcctActText(act, false, a), err, why: err || (p ? "" : trAcctWhy(a, v.word) || (v.word === "wait" && trWaitLine(trAcctLens(r, a.id) || r, a.venue)) || ""),
       m: trAcctRowMoney(r, a), busy: (!!p && !trStartPending(p)) || TR.acctBusy === a.id, ub: act === "start" && trUbGateAcct(a), rt: act === "retest" && !!TR.cx.retest };

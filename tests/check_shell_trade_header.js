@@ -132,7 +132,7 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
     && !/trZView|goCfgSet/.test(cutF("trHaltReasonText"))); }
 
 // ── 頁首接線(原文) ──
-const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + "; return trHeadAlert;")();
+const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + cutF("trWholeMoved") + "; return trHeadAlert;")();
 const head = (cutF("trPaintHeadText") + cutF("trPaintHead"));
 ok("最多一顆主鈕:啟動停用、旁邊有導引鈕時,停用的啟動下單藏起來;焦點先交給標題;頁首沒有〔解除暫停〕(Wei 12-15 裁示 8,r2 稽核建議 3 刪死碼)",
   /const lone = zv\.off && !!zg\.btn;\n  if \(lone && document\.activeElement === b\) \$\("tr-h"\)\.focus\(\);\n  b\.hidden = lone;/.test(head)
