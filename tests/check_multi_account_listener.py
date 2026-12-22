@@ -13,6 +13,8 @@ Workspace: `binance` (legacy, uid B1) bound; accounts are added through the comm
      ma-manage-design-review-2026-12-22 R7.6): the page's rule on account.json `api_wallet`; one with no pause of its own gets it before
      state/HALT goes, marked `told` when the machine's pause was this same wallet's (its notice went out then: no second one)
   C  close_all {account}: its own pause and `flatten.py --account <id>`, never state/HALT; refused restart-stopped
+     The whole machine's close while one account's own flatten is running still starts (audit ma-ui-026 八-4): only
+     a machine-wide run (flatten_all.lock) makes it already_running; one account on the machine: as before (K1)
   D  amounts {allocations}: amounts / exchanges derived, allocations written; one account left → no allocations;
      the old shape refused on several accounts; an unknown account refused
   E  credentials_remove {account}: keys out, off the list, cells gone, its unknown close rows released, pause and
@@ -631,6 +633,50 @@ check(h.get("reason") == "key refused" and os.path.exists(P("state", "accounts",
 os.remove(P("state", "accounts", "okx__a3", "HALT"))
 os.remove(P("state", "accounts", "okx__a2", "HALT"))
 
+
+def hold(*rel):
+    """Another process's flatten lock (a separate open file contends like one)."""
+    import fcntl
+    os.makedirs(os.path.dirname(P(*rel)), exist_ok=True)
+    fh = open(P(*rel), "a+")
+    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fh
+
+
+def press_all():
+    """The whole machine's 暫停並關閉部位 → (ack, launches, the machine's HALT)."""
+    del LAUNCHED[:]
+    r_ = run("close_all", {})
+    h_ = read("state", "HALT") or {}
+    if os.path.exists(P("state", "HALT")):
+        os.remove(P("state", "HALT"))
+    return r_, list(LAUNCHED), h_
+
+
+for who, rel in (("the original account", ("state", "flatten.lock")),
+                 ("an added one", ("state", "accounts", "okx__a2", "flatten.lock"))):
+    fh = hold(*rel)
+    r, ran, h = press_all()
+    fh.close()
+    check(r == "close_all=started" and len(ran) == 1 and "--account" not in ran[0] and h.get("closing") is True
+          and h.get("close_id") in ran[0],
+          f"C4 {who} still closing, the whole machine pressed: its flatten starts, the others are closed too", (r, ran, h))
+write("state/last_flatten.json", {"close_id": "carunning", "done_at": None})
+both = [hold("state", "flatten_all.lock"), hold("state", "flatten.lock")]
+r, ran, h = press_all()
+for fh in both:
+    fh.close()
+os.remove(P("state", "last_flatten.json"))
+check(r == "close_all=already_running" and not ran and h.get("closing") is True and h.get("close_id") == "carunning",
+      "C5 a machine-wide flatten running: nothing launched, the HALT names that one", (r, ran, h))
+fh = hold("state", "flatten.lock")
+os.chmod(P(".env"), 0)
+r, ran, h = press_all()
+os.chmod(P(".env"), 0o600)
+fh.close()
+check(r == "close_all=started" and len(ran) == 1, "C6 .env unreadable, so how many accounts is not known: launched (flatten.py's own "
+      "lock keeps one account from closing twice)", (r, ran))
+
 # ── D amounts {allocations} ─────────────────────────────────────────────────────────────────────
 r = run("amounts", {"allocations": {"s1": {"binance": 100, "okx__a2": 50}, "s2": {"okx__a3": 30}}})
 cfg, mir = read("manager", "portfolio_config.json") or {}, read("manager", "amounts.ui.json") or {}
@@ -713,6 +759,24 @@ write("state/accounts/okx__a2/last_flatten.json", {"request_id": "rq1", "done_at
 r = tick()
 check(r == "held:error" and "OKX__A2" in open(P(".env")).read(), "F2 its close failed: held, keys kept", r)
 unhold()
+write("state/accounts/okx__a2/last_flatten.json", {"request_id": "rq1", "done_at": time.time(), "ok": False,
+                                                   "unconfirmed": ["BTCUSDT"]})
+r = tick()
+held = raw("state", "unbind_after_close.json")
+del LAUNCHED[:]
+r2 = run("close_then_unbind", {"account": "okx__a2", "request_id": "rq2"})
+check(r == "held:unconfirmed" and r2 == "close_then_unbind=unconfirmed" and not LAUNCHED
+      and raw("state", "unbind_after_close.json") == held,
+      "F2 a close of unknown outcome: pressed again launches no second flatten (audit ma-ui-026 八-5), as on one account", (r, r2, LAUNCHED))
+write("state/accounts/okx__a2/last_flatten.json", {"close_id": "ca9", "done_at": time.time(), "ok": True})
+r2 = run("close_then_unbind", {"account": "okx__a2", "request_id": "rq2"})
+check(r2 == "close_then_unbind=started" and len(LAUNCHED) == 1, "F2 …closed since by 暫停並關閉部位: goes again", (r2, LAUNCHED))
+with open(P("state", "unbind_after_close.json"), "wb") as f:
+    f.write(held)
+unhold()
+m = read("state", "unbind_after_close.json")
+m["halt_ts"] = (read("state", "accounts", "okx__a2", "HALT") or {}).get("ts")
+write("state/unbind_after_close.json", m)
 write("state/accounts/okx__a2/last_flatten.json", {"request_id": "rq1", "done_at": time.time(), "ok": True})
 h = read("state", "accounts", "okx__a2", "HALT")
 write("state/accounts/okx__a2/HALT", dict(h, ts="another"))
@@ -961,6 +1025,12 @@ check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and not LAUN
 r = run("close_all", {"account": "binance"})
 check(isinstance(r, str) and LAUNCHED and "--account" not in LAUNCHED[-1] and os.path.exists(P("state", "HALT")),
       "K1 close_all {its id}: the machine's close, as before", (r, LAUNCHED))
+fh = hold("state", "flatten.lock")
+r, ran, h = press_all()
+fh.close()
+check(r == "close_all=already_running" and not ran and h.get("closing") is True,
+      "K1 …pressed again while it is closing: already_running, no second flatten, as before", (r, ran, h))
+write("state/HALT", {"reason": "close all positions", "source": "web"})
 os.remove(P("state", "HALT"))
 before = snap()
 for cmd in ("credentials_remove", "close_then_unbind"):

@@ -7563,6 +7563,19 @@ def _flatten_already_running():
         or _lock_held(os.path.join(WORKSPACE_STATE, "flatten_all.lock"))
 
 
+def _others_left_to_close():
+    """The flatten running is one account's own, on a machine with several: the whole machine's close must still start,
+    or the other accounts keep their positions (audit ma-ui-026 八-4). The account already closing is not closed twice:
+    flatten.py --account finds its lock held and exits. How many accounts there are cannot be told → True, by the same
+    lock."""
+    if _lock_held(os.path.join(WORKSPACE_STATE, "flatten_all.lock")):
+        return False
+    try:
+        return _multi_account_or_none() is not False
+    except Exception:
+        return True
+
+
 def _lock_held(path):
     """Another process holds this flatten lock file now (False when it does not exist or cannot be told)."""
     if not os.path.isfile(path):
@@ -7779,7 +7792,8 @@ def _cmd_close_all(args):
     Ack vocabulary (opaque `close_all=<state>` string, same shape throughout —
     nothing downstream matches on the value, so new states are additive):
       started        — HALT tripped, a flatten was launched
-      already_running — HALT tripped, but one flatten is already working; this
+      already_running — HALT tripped, but one flatten is already working (on a machine
+                       with several accounts: a machine-wide one, _others_left_to_close); this
                        press launched nothing. The 暫停/全部平倉 buttons stay
                        pressable on purpose (Wei), so a second press is normal
                        and means "stop faster" — the UI should say 已經在平倉了
@@ -7917,7 +7931,7 @@ def _close_all_launch(prefix, restart, claims_pass, flatten_path, argv=()):
         # workspace 還沒更新到有平倉層——誠實回報只掛了 halt(reporter 的
         # can_flatten 同一判準,前端本來就不會給這顆選項;這裡是最後防線)
         return prefix + ("nothing_closed" if restart else "halted_only")
-    if _flatten_already_running():
+    if _flatten_already_running() and not _others_left_to_close():
         return prefix + "already_running"
     if _capital_only_unflattenable():
         # 前端照 can_flatten 不會給這顆;舊畫面/舊報告還是可能送來。不起 flatten:
@@ -8590,6 +8604,9 @@ def _cmd_account_close_then_unbind(acct, args):
         return p + "already_running"
     if cur and rid and cur.get("request_id") == rid and cur.get("account") == acct:
         return p + "held"
+    last = _small_doc(_account_last_flatten_path(acct))
+    if cur and cur.get("account") == acct and last and last.get("request_id") == cur.get("request_id") and last.get("unconfirmed"):
+        return p + "unconfirmed"
     if venue_traits.venue_of(acct) == HL and not hyperliquid_connect.can_close(acct):
         return p + "unsupported"
     if _account_flatten_busy(acct):

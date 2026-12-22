@@ -426,7 +426,9 @@ check(r.get("share") == [{"book_cap": 2.0}, 2.0],
 import fcntl  # noqa: E402
 ws = make_ws("busy")
 env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
-env.update({"BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_CLOCK_PROBE": "0"})
+# manager/flatten.py itself is run here, with the real exchange libs: their HTTPS goes to a closed local port
+env.update({"BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_CLOCK_PROBE": "0", "https_proxy": "http://127.0.0.1:9",
+            "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""})
 
 
 def hold(*rels):
@@ -460,6 +462,16 @@ check(r.returncode == 3 and rec.get("close_id") == "now" and rec.get("done_at") 
       and {u["venue"] for u in rec.get("unclosed") or [] if u.get("why") == "not_run"} == set(ACCTS),
       "R-P2-2 every account's flatten already running: a finished record (not ok, each account not_run), never "
       "left `running`", (r.returncode, rec))
+for fh in held:
+    fh.close()
+ws = make_ws("busy1")
+held = hold("state/flatten.lock")                           # one account's own flatten running (audit ma-ui-026 八-4)
+r = press()
+rec = read(ws, "state/last_flatten.json")
+ran = {a for a in ACCTS if os.path.exists(os.path.join(ws, f"state/accounts/{a}/last_flatten.json"))}
+check(r.returncode == 1 and ran == {"binance__a2", "okx__a3"} and rec["accounts"]["binance"] is None
+      and [u["venue"] for u in rec["unclosed"] if u["why"] == "not_run"] == ["binance"],
+      "八-4 …one account's only: the others' flattens run, that account gets no second one (not_run)", (r.returncode, ran, rec, r.stderr[-400:]))
 for fh in held:
     fh.close()
 
