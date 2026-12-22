@@ -970,8 +970,12 @@ check(code == "WORKER_FAILED" and wk.get("status") == "failed" and took >= 1.0,
 code, took, wk = _finish_with([(0.1, {"ok": False, "error": "KEY", "login_stopped": True})])
 check(code == "WORKER_FAILED" and took < 1.5,
       "8e a login STOP settles it at once (WORKER_FAILED)", (code, took, wk))
-code, took, wk = _finish_with([(0.1, {"ok": False, "error": "read failed"})])
-check(code == "WORKER_FAILED" and took < 1.5, "8e a failed read (not waiting) settles it at once", (code, took))
+code, took, wk = _finish_with([(0.1, {"ok": False, "error": "read failed"})], wait_s=1.0)
+check(code == "WORKER_FAILED" and took >= 1.0,
+      "8e a failed read (not waiting) is not the answer either: WORKER_FAILED only when the wait runs out", (code, took))
+code, took, wk = _finish_with([(0.1, {"ok": False, "error": "read failed"}), (0.4, {"ok": True, "equity": 1.0})])
+check(code is None and wk.get("status") == "ok" and 0.4 <= took < 2.5,
+      "8e a failed read, then a good one: ok", (code, took, wk))
 # Windows cloud: `--install`'s exit code judges its first snapshot alone (「登入中」 → 2); not read
 _real_win, _real_rq, _real_py = sc.IS_WINDOWS, sc.cc._run_quiet, sc._python
 _installs = []
@@ -1005,6 +1009,107 @@ check(_installs == ["--install"] and code is None and (sc.read_status() or {}).g
       (_installs, code, (sc.read_status() or {}).get("worker")))
 sc.IS_WINDOWS, sc.cc._run_quiet, sc._python = _real_win, _real_rq, _real_py
 sc.FINISH_WAIT_S, sc.FINISH_POLL_S = _real_wait, _real_poll
+if os.path.exists(SNAP):
+    os.remove(SNAP)
+
+# ── 8f the last step failed while the worker lives on (spec sinopac-finish-stuck 2026-12-21): `start` can be
+#       pressed again, and that never makes the worker query 永豐 (its 990 / 1,000 a day): same child, no login,
+#       no file it reads as a request ──
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+sc._run_worker = _fake_probe
+sc.FINISH_WAIT_S, sc.FINISH_POLL_S = 0.3, 0.02
+_W_BAD = {"ok": False, "error": "read failed"}
+_W_OK = {"ok": True, "equity": 1.0}
+
+
+def snap(obj, at=None):
+    with open(SNAP, "w") as f:
+        json.dump(dict(obj, read_at=time.time() if at is None else at), f)
+
+
+def tick(respawn=False):
+    w.check_at = 0.0
+    if respawn:
+        w.respawn_at = 0.0
+    w.tick(time.time())
+
+
+def worker_sec():
+    return (sc.read_status() or {}).get("worker") or {}
+
+
+def press(op="start"):
+    return sl.local_dispatch({"op": op, "expect": seal(B20)}, _D)
+
+
+def finish(d):
+    """The deferred step as command_listener runs it."""
+    try:
+        return code_of(d.fn)
+    finally:
+        d.cleanup()
+
+
+B20 = dict(BUNDLE, api_key="k20", secret_key="s20")
+w.shutdown(wait=2)
+mode("deaf")
+bind("".join(f"{k}={v}\n" for k, v in svc.bound_env("k20", "s20", WS).items()), wanted=True)
+with open(svc.paths(WS)["pfx"], "wb") as f:
+    f.write(pfx_id)
+sl._set_secrets(B20)
+sc._update("probe", reset=True, status="ok", state="ok")
+sc._update("sim", reset=True, status="failed")  # so the simulation order reaches the running-worker check
+tick(respawn=True)
+snap(_W_BAD)
+code = code_of(lambda: sc.run_finish(True))
+_child = w.proc
+check(code == "WORKER_FAILED" and w.running() and worker_sec().get("error") == "WORKER_FAILED",
+      "8f setup: the last step failed, the worker still runs", (code, worker_sec()))
+check(refusal({"op": "probe", "expect": seal(B20)}) == "WORKER_RUNNING"
+      and refusal({"op": "sim_test", "expect": seal(B20)}) == "WORKER_RUNNING",
+      "8f …a confirm-login and a simulation order are still refused beside it")
+
+STATE_D = os.path.join(WS, "state")
+
+
+def state_files():
+    return sorted(os.path.relpath(os.path.join(d, n), STATE_D) for d, _s, ns in os.walk(STATE_D) for n in ns)
+
+
+time.sleep(0.3)  # the child's own start lines are written
+_n0, _files0, _probes0 = len(starts()), state_files(), len(probe_calls)
+_codes = []
+for _ in range(10):
+    snap(_W_BAD)
+    _codes.append(finish(press()))
+    tick()
+check(_codes == ["WORKER_FAILED"] * 10 and w.proc is _child and w.running() and len(starts()) == _n0
+      and len(probe_calls) == _probes0 and state_files() == _files0
+      and not [f for f in _files0 if f.startswith(("sinopac_refresh", "sinopac_orders"))],
+      "8f ten presses, each waited out: the same worker process, no login, no refresh / order file for it",
+      (_codes, w.proc is _child, len(starts()) - _n0, len(probe_calls) - _probes0,
+       sorted(set(state_files()) ^ set(_files0))))
+sc.FINISH_WAIT_S = 1.5
+_t = threading.Thread(target=finish, args=(press(),), daemon=True)
+_t.start()
+while worker_sec().get("status") != "running":
+    time.sleep(0.01)
+_codes = [refusal({"op": "start", "expect": seal(B20)}) for _ in range(9)]
+_t.join(10)
+sc.FINISH_WAIT_S = 0.3
+check(_codes == ["BUSY"] * 9 and w.proc is _child and len(starts()) == _n0,
+      "8f ten fast presses: one runs, the others BUSY (not WORKER_RUNNING)", _codes)
+_d = press()
+snap(_W_OK)
+check(finish(_d) is None and worker_sec().get("status") == "ok" and w.proc is _child,
+      "8f pressed again after the worker read the account: ok", worker_sec())
+check(refusal({"op": "start", "expect": seal(B20)}) == "WORKER_RUNNING", "8f …and once ok, a start is refused as before")
+
+
+w.shutdown(wait=2)
+sc._run_worker = _real_run
+sc.FINISH_WAIT_S, sc.FINISH_POLL_S = _real_wait, _real_poll
+os.environ.pop("BLAVE_AGENT_LOCAL", None)
 if os.path.exists(SNAP):
     os.remove(SNAP)
 

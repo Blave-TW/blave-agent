@@ -400,15 +400,11 @@ def run_setup(local=False, push=None):
     return {"setup": "ok"}
 
 
-def _logging_in(snap):
-    """The worker's 「登入中」 / login-retry snapshot (lib/sinopac_worker writes one before its first
-    login and between retries): not an answer yet. A login STOP is an answer."""
-    return isinstance(snap, dict) and not snap.get("ok") and bool(snap.get("waiting")) and not snap.get("login_stopped")
-
-
 def run_finish(local=False, push=None):
-    """The worker is wanted from here on; ok once its first snapshot reads the account (its
-    「登入中」 / login-retry snapshots are waited through)."""
+    """The worker is wanted from here on; ok once a snapshot reads the account. Only that or a login STOP
+    ends the wait: 「登入中」, a login retry and a failed read are the worker's own to try again, on its
+    own schedule. Nothing here asks it for a read (Windows cloud apart: `--install` restarts the service,
+    which logs in and reads again)."""
     _update("worker", status="running", reset=True)
     if push:
         push()
@@ -428,7 +424,7 @@ def run_finish(local=False, push=None):
         while time.time() < deadline and snap is None:
             time.sleep(FINISH_POLL_S)
             snap = _read_since(p["snapshot"], started)
-            if _logging_in(snap):
+            if snap and not snap.get("ok") and not snap.get("login_stopped"):
                 snap = None
         if not (snap and snap.get("ok")):
             _refuse("WORKER_FAILED", "the 永豐 worker did not read the account")

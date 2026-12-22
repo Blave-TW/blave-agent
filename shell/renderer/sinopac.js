@@ -554,6 +554,7 @@ function spPaint() {
   let view = spcView(sc, ui(), ctx);
   spAdvance(view, sc);
   view = spcView(sc, ui(), ctx);
+  if (view === "done") SP.msg = null;   // 失敗列上按出來的錯誤句:下單程式之後自己連上了,不留在完成頁
   SP.view = view;
   const box = $("cx-body");
   $("cx-title").textContent = t(SP.kc ? "cx.kc.title" : view === "f" && SP.rekey ? "cx.changeKey" : "sp.title");   // 設定列〔換金鑰〕開的表單:標題講這件事

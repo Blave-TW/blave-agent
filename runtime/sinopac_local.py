@@ -550,8 +550,12 @@ def local_dispatch(args, deferred_cls=None, push=None):
     if not secret_line():
         raise Refused("NO_SECRETS", "the app has not handed over the 永豐 credentials")
     _held_matches(args["expect"])
-    if _W.running():
-        # one login per national id at a time on this machine: the worker holds it
+    if op == "start" and sc._busy.locked():
+        raise Refused("BUSY", "another 永豐 step is running")
+    # one login per national id at a time on this machine: the worker holds it. A `start` whose last one
+    # failed goes on: it logs in nowhere and asks the worker for no read, it waits for the next snapshot
+    retry = op == "start" and ((sc.read_status() or {}).get("worker") or {}).get("status") == "failed"
+    if _W.running() and not retry:
         raise Refused("WORKER_RUNNING", "the 永豐 worker is logged in")
     if op == "probe":
         return sc.start_step("sinopac_local:probe", lambda: sc.run_probe(True, push), deferred_cls)

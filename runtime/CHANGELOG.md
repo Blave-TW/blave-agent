@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **永豐開通最後一步失敗後不再卡死(spec sinopac-finish-stuck-and-tc-closed-2026-12-21 A1)**:電腦版 `sinopac_local {op: start}` 在上次 `worker.status` 是 failed 時不再因為下單程式在跑而回 `WORKER_RUNNING`(確認登入、模擬單、狀態 ok 時的 start 照擋);上一個 start 還在跑時回 `BUSY`。`run_finish`(電腦版、雲端同一支)只有讀到帳戶或登入停住才結束,普通讀帳失敗等到 300 秒期限。重按只等下一份快照,不登入、不多查永豐帳務。測試 `tests/check_sinopac_local.py` 8e、8f,`tests/check_sinopac_query_budget.py` 6(真 worker 旁邊按十次,登入與查帳次數不變)。
+
 ## 1.1.201 — 2026-12-22
 
 - **`portfolio_reporter` 回報永豐每日查帳次數**:`sinopac_connect.queries` 帶 `state/sinopac_query_count.json` 最近兩個台北日的 `{margin, positions}`(worker 隨根 VERSION 2026-12-21-x 開始計數;營業員規定一天超過 1,000 次關 API)。api 原樣存進 `agent:portfolio`,不需改 api;檔案不在就不帶。
