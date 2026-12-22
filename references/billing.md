@@ -248,9 +248,10 @@ write, cache read, output). Prices are TWD per 1M tokens (`LLM_PRICING`):
 | Model | input | cache write | cache read | output |
 |---|---|---|---|---|
 | Haiku 4.5 | 40 | 50 | 4 | 200 |
-| Sonnet 5.5 / Sonnet 5 (default Claude) | 80 | 100 | 8 | 400 |
+| Sonnet 5.5 (default Claude) | 80 | 100 | 4 | 400 |
 | Opus 5.5 | 160 | 200 | 8 | 800 |
 | Fable 5.1 | 400 | 500 | 10 | 2000 |
+| Sonnet 5 (legacy) | 80 | 100 | 8 | 400 |
 | Opus 4.8 (legacy) | 200 | 250 | 20 | 1000 |
 | Fable 5 (legacy) | 400 | 500 | 40 | 2000 |
 | deepseek-v4-flash | 5.5 | 5.5 | 0.11 | 22 |
@@ -264,15 +265,18 @@ write, cache read, output). Prices are TWD per 1M tokens (`LLM_PRICING`):
   paths never bill it.
 - Model match order (`_get_llm_pricing`): `deepseek-v4-pro` → any other `deepseek` (flash) →
   `haiku` → `opus-5-5` → any other `opus` (legacy price) → `fable-5-1` → any other `fable`
-  (legacy price) → otherwise Sonnet. Legacy ids still work at their own (older) price. Switching is per session and applies from the
-  next message (`references/models.md`).
+  (legacy price) → `sonnet-5-5` → otherwise the Sonnet 5 price. For a model that is not in the table
+  above, quote what `GET /v1/models` returns for it (`references/models.md`). Legacy ids still work
+  at their own (older) price. Switching is per session and applies from the next message
+  (`references/models.md`).
 - Free trial: LLM usage draws from the trial's own allowance instead of the balance (for a trial
   started before the switch, 100 TWD; never quote the amount for one started after it). When it runs out, usage comes from any
   sign-in credit left and then the wallet; Blave AI stops only when all of them are empty.
 - Agent plan: each period's AI credit is used first; beyond it, the sign-in
   credit, then the wallet. Blave AI stops only when all three are empty.
 - Long conversations cost more per turn (the whole context is input every call); cache reads are
-  10× cheaper than fresh input, so the runtime's prompt caching is what keeps that in check.
+  far cheaper than fresh input (10× to 50×, by model — see the table), so the runtime's prompt
+  caching is what keeps that in check.
 
 ## What does NOT call an LLM (Blave Agent runtime)
 
