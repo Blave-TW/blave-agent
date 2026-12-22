@@ -145,6 +145,12 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
   const st = host.status();
   t("起得來、狀態檔有心跳", st.running && st.alive && st.report && st.report.daemon.signed === true);
   t("狀態檔不含 secret 與任何 key 值", !/[0-9a-f]{64}/.test(JSON.stringify(st.report)));
+  { // 啟動在主行程等版本閘(最多 5 秒)時按了暫停:暫停先寫檔,晚到的啟動不送(網頁稽核 int-026-web P3-1 的電腦版)
+    const has = typeof host.stopSeq === "function", seq = (a) => (has ? host.stopSeq(a) : 0), s0 = seq({}), sA = seq({ accounts: ["okx__a2"] }), sB = seq({ accounts: ["okx__a3"] });
+    const first = await host.send("halt", { reason: "menu bar" }), late = await host.send("resume_wait", {}, { stops: s0 }), lateA = await host.send("resume_wait", { accounts: ["okx__a2"] }, { stops: sA });
+    t("等版本閘時按暫停(選單列、手機也算):後到的啟動不送,暫停留著", has && first.ok === true && late.error === "SUPERSEDED" && lateA.error === "SUPERSEDED" && fs.existsSync(path.join(WS, "state", "HALT")));
+    const w1 = seq({}), a1 = seq({ accounts: ["okx__a2"] }), b1 = seq({ accounts: ["okx__a3"] }); await host.send("halt", { account: "okx__a2" });
+    t("只暫停一個帳戶:擋那個帳戶晚到的啟動,不擋整台與別的帳戶", has && seq({}) === w1 && seq({ accounts: ["okx__a3"] }) === b1 && seq({ accounts: ["okx__a2"] }) !== a1 && sB !== undefined); }
   const h = await host.send("halt", {});
   t("簽章的 halt → ack ok、HALT 檔出現", h.ok === true && fs.existsSync(path.join(WS, "state", "HALT")));
   // 暫停並關閉部位的事件列要分得出有沒有真的開始平倉:這個 workspace 沒有 manager/flatten.py,runtime 回 halted_only → closing false

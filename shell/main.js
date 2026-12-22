@@ -4743,9 +4743,10 @@ app.whenReady().then(() => {
   handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && (q.days === "all" ? "all" : Number(q.days)) }));
   ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
     if (!fromOurPage(e) || typeof cmd !== "string") return { ok: false, error: "NOT_ALLOWED" };
+    const start = require("./minversion").START_CMDS.has(cmd), stops = start ? tradeHost().stopSeq(args) : null;   // 等版本閘那幾秒裡按了暫停(畫面、選單列、手機):後按的贏,這個啟動不送
     // 最低版本閘:只擋啟動類(resume / resume_wait);暫停、改金額、移除金鑰永遠放行,已在跑的下單不主動停
     if (require("./minversion").START_CMDS.has(cmd)) { await minGate().ensureFresh(); if (!minGate().tradeAllowed(cmd)) return { ok: false, error: "UPDATE_REQUIRED" }; }
-    const out = tradeHost().send(cmd, args && typeof args === "object" ? args : {});
+    const out = tradeHost().send(cmd, args && typeof args === "object" ? args : {}, { stops });
     if (require("./minversion").START_CMDS.has(cmd) || cmd === "restart_reconciler") {
       const at = awakeStartAt = Date.now(); startStep("awake", awakeSync);
       Promise.resolve(out).then((r) => { if ((!r || !r.ok) && awakeStartAt === at) { awakeStartAt = 0; startStep("awake", awakeSync); } }).catch(() => {});   // 沒送成:不是「剛按啟動」

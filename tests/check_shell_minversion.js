@@ -55,6 +55,7 @@ let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n);
   // 接線(main.js 原文)
   const src = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
   t("main.js:trade-send 的啟動類先補問、被擋回 UPDATE_REQUIRED,而且在送給常駐程式之前", /START_CMDS\.has\(cmd\)\) \{ await minGate\(\)\.ensureFresh\(\); if \(!minGate\(\)\.tradeAllowed\(cmd\)\) return \{ ok: false, error: "UPDATE_REQUIRED" \}; \}\s*\n\s*const out = tradeHost\(\)\.send\(/.test(src));
+  t("main.js:trade-send 在等版本閘之前先記下暫停的次數,連同指令交給常駐程式的宿主比(行為在 check_shell_daemon)", /const start = require\("\.\/minversion"\)\.START_CMDS\.has\(cmd\), stops = start \? tradeHost\(\)\.stopSeq\(args\) : null;[^\n]*\n(?:\s*\/\/[^\n]*\n)?\s*if \(require\("\.\/minversion"\)\.START_CMDS\.has\(cmd\)\) \{ await/.test(src) && /const out = tradeHost\(\)\.send\(cmd, [^\n]*, \{ stops \}\);/.test(src));
   t("main.js:startTurn 在開跑之前擋 Blave AI,而且被擋時把回合表那一筆拿掉", /if \(!minGate\(\)\.turnAllowed\(kind\)\) \{ turns\.delete\(sid\); turnPump\(\); return \{ blocked: "UPDATE_REQUIRED" \}; \}\s*\n\s*\}\s*\n\s*\} catch \(err\) \{ turns\.delete\(sid\); turnPump\(\); throw err; \}/.test(src) && src.indexOf("turnLaunch(rec, payload);\n  return { started: true };") > src.indexOf('return { blocked: "UPDATE_REQUIRED" }'));
   t("main.js:會啟動下單的入口只有 trade-send 這一個(選單列與手機暫停那兩條只送 halt)", (src.match(/tradeHost\(\)\.send\(/g) || []).length === 6 && (src.match(/tradeHost\(\)\.send\("halt"/g) || []).length === 2
     // 第六個是拉回這台電腦:指令寫死 strategy_import(只寫一支新策略,不設金額、不排程),啟動不了下單
