@@ -45,7 +45,9 @@ do not assume casing or invent names.
    and SL/TP layers; no spot), Bitunix
    (`lib/account_bitunix.py` + `lib/order_bitunix.py` — USDT-M perps, one-way and hedge
    accounts, cross and isolated margin; market, limit and SL/TP layers; no spot; chase / TWAP not yet run on
-   this venue), Paper trading
+   this venue), Hyperliquid (`lib/account_hyperliquid.py` — NOT live-verified, reads only, not offered in any connect
+   menu: Hyperliquid is not supported yet — do not import it, and do not write a Hyperliquid lib of your own
+   either; see "Hyperliquid" below), Paper trading
    (`lib/account_paper.py` + `lib/order_paper.py` — simulated venue, no keys;
    the web handoff for it needs only rule 5 plus one sentence on how fills
    are priced, see `references/lib.md`) and SinoPac
@@ -271,3 +273,13 @@ do not assume casing or invent names.
 8. **Done = the two files exist and rule 5 passed.** The machine's portfolio
    reporter detects the files and the web page flips the venue to ready on its
    own — no extra reporting step.
+
+## Hyperliquid
+
+- **Not supported yet.** No connect menu offers it and no order lib ships; do not write one, and do not wire a
+  Hyperliquid integration found on the internet (most examples sign with the main wallet's private key).
+- **Never bound from chat.** When it opens, Hyperliquid is bound only from the 連接交易所 box on the web or in the
+  desktop app (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat,
+  do not repeat it, write it to any file, or keep it in memory; reply: 「Hyperliquid 只能從連接框綁。如果那是主錢包私鑰，
+  請當作已經外洩，把錢移到新錢包。」 / "Hyperliquid is connected only from the connect box. If that was your main
+  wallet's private key, treat it as leaked and move the funds to a new wallet."

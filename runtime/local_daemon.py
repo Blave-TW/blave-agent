@@ -133,12 +133,14 @@ CLOUD_ONLY = frozenset({
 LOCAL_ONLY = frozenset({"president_local", "capital_local",   # 群益: runtime/capital_local.py, same shape
                         "sinopac_local",                      # 永豐: runtime/sinopac_local.py (credentials)
                         "touchance_local",                    # 達錢: runtime/touchance_local.py (quotes only)
-                        "ctpro_local"})                       # CTPro 送單: runtime/ctpro_local.py (the route file)
+                        "ctpro_local",                        # CTPro 送單: runtime/ctpro_local.py (the route file)
+                        "hyperliquid_local"})                 # Hyperliquid: runtime/hyperliquid_connect.py (keygen, handover)
 UNSIGNED_OK = frozenset({"halt"})
 
 MAX_BYTES = 16 * 1024      # = the api's MAX_BYTES on the way in
 TS_WINDOW_S = 120          # a signed command older/newer than this is a replay
 ACK_KEEP_S = 24 * 3600     # also the replay memory: an acked id never runs twice
+SEALED_ACK_KEEP_S = 60     # an ack carrying a sealed key (hyperliquid_local store): the app reads it within seconds
 SECRET_MIN_CHARS = 32
 POLL_S = 0.5
 STATUS_EVERY_S = 15
@@ -635,13 +637,23 @@ def _pid_cwd(pid):
     return ""
 
 
+def _loggable(result):
+    """A result as the log may show it: a sealed Hyperliquid key (hyperliquid_local status → store) is never logged
+    (audit VK-3); the ack still carries it — it is the app's only way to get it, sealed with this daemon's in-memory
+    secret — and that ack is removed after SEALED_ACK_KEEP_S (_prune_sealed_acks), not kept ACK_KEEP_S."""
+    if isinstance(result, dict) and "sealed" in result:
+        return {**result, "sealed": "<sealed>"}
+    return result
+
+
 def secret_line_all():
-    """The reconciler's one stdin line: 統一's keys and 群益's in one JSON object
-    (each lib vault picks only its own); "" when neither has been handed over."""
+    """The reconciler's one stdin line: 統一's keys, 群益's and Hyperliquid's ("hyperliquid" slot) in one JSON
+    object (each lib vault picks only its own); "" when none has been handed over."""
     import capital_local
+    import hyperliquid_connect
     import president_connect
     d = {}
-    for line in (president_connect.secret_line(), capital_local.secret_line()):
+    for line in (president_connect.secret_line(), capital_local.secret_line(), hyperliquid_connect.secret_line()):
         if line:
             d.update(json.loads(line))
     return json.dumps(d) if d else ""
@@ -662,6 +674,11 @@ def _take_president_line():
         capital_vault.use_local_secrets(d if isinstance(d, dict) else {})
     except Exception as e:
         _log(f"capital credentials not taken ({type(e).__name__})")
+    try:  # and Hyperliquid's API wallet keys under "hyperliquid" (spec hyperliquid-trading v12 §3.7)
+        from lib import hl_sign
+        hl_sign.use_local_secrets(d if isinstance(d, dict) else {})
+    except Exception as e:
+        _log(f"hyperliquid credentials not taken ({type(e).__name__})")
 
 
 def _reconciler_env(child_env, environ=os.environ):
@@ -1458,6 +1475,7 @@ def owner_secret_line(account, owner_of):
     not handed over; None when it owns neither — then no line and no --president-stdin at all, its
     stdin is only the daemon-alive pipe. A one-account machine keeps secret_line_all."""
     import capital_local
+    import hyperliquid_connect
     import president_connect
     d, owner = {}, False
     import venue_traits
@@ -1466,6 +1484,11 @@ def owner_secret_line(account, owner_of):
             continue
         owner = True
         line = mod.secret_line()
+        if line:
+            d.update(json.loads(line))
+    if _venue_of(account) == "hyperliquid":   # each Hyperliquid account gets its own API wallet key only
+        owner = True
+        line = hyperliquid_connect.secret_line(account)
         if line:
             d.update(json.loads(line))
     if not owner:
@@ -1765,14 +1788,20 @@ class AccountSupervisors:
             t.join()
         return all(done)
 
-    def respawn_when_idle(self, why, venue=None):
-        """New 統一 / 群益 credentials: only the reconciler of the account that owns `venue` takes them."""
+    def respawn_when_idle(self, why, venue=None, account=None):
+        """New 統一 / 群益 credentials: only the reconciler of the account that owns `venue` takes them. A Hyperliquid
+        key: `account`'s own reconciler; account None with no venue = every one (a restart's handover)."""
         with self._lock:
             if not self.multi():
                 return self._sups[None].respawn_when_idle(why) if None in self._sups else None
-            owner = self._owner_of(venue) if (venue and self._owner_of) else None
-            sup = self._sups.get(owner)
-        return sup.respawn_when_idle(why) if sup is not None else None
+            if venue is None and account is None:
+                sups = list(self._sups.values())
+            else:
+                owner = account or (self._owner_of(venue) if (venue and self._owner_of) else None)
+                sups = [self._sups[owner]] if owner in self._sups else []
+        for sup in sups:
+            sup.respawn_when_idle(why)
+        return None
 
     def reap_orphan(self):
         """Daemon start: the legacy pid file and every one under RECONCILERS_DIR — not only accounts still
@@ -1911,6 +1940,10 @@ class Daemon:
         """Drop-in for command_listener._send_ack (same signature, same shape)."""
         doc = {"id": cmd_id, "cmd": cmd, "ok": bool(ok), "ts": int(time.time())}
         doc["result" if ok else "error"] = result if ok else error
+        if ok and isinstance(result, dict) and "sealed" in result:
+            if not hasattr(self, "_sealed_acks"):
+                self._sealed_acks = {}
+            self._sealed_acks[cmd_id] = time.time()
         try:
             _write_json_atomic(self._ack_path(cmd_id), doc)
         except (OSError, TypeError, ValueError) as e:
@@ -1925,6 +1958,39 @@ class Daemon:
                     os.remove(p)
         except OSError:
             pass
+
+    def _drop_stale_sealed_acks(self):
+        """Daemon start: an ack left by the last run that still carries a sealed key goes (its app read it, or it
+        never will — the key it seals opens only with the last run's secret)."""
+        try:
+            names = [n for n in os.listdir(self.ack_dir) if n.endswith(".json")]
+        except OSError:
+            return
+        for n in names:
+            p = os.path.join(self.ack_dir, n)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(doc, dict) and isinstance(doc.get("result"), dict) and "sealed" in doc["result"]:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+    def _prune_sealed_acks(self, now=None):
+        """Acks that carry a sealed key go after SEALED_ACK_KEEP_S (the replay memory is _seen, not the file)."""
+        now = time.time() if now is None else now
+        for cid, at in list(getattr(self, "_sealed_acks", {}).items()):
+            if now - at >= SEALED_ACK_KEEP_S:
+                try:
+                    os.remove(self._ack_path(cid))
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    continue
+                self._sealed_acks.pop(cid, None)
 
     # — command loop —
     def _pending(self):
@@ -2019,7 +2085,7 @@ class Daemon:
                 threading.Thread(target=cl._run_deferred, args=(cid, cmd, result),
                                  daemon=True, name="command-deferred").start()
                 return
-            _log(f"{cmd} {cid} ok: {result}")
+            _log(f"{cmd} {cid} ok: {_loggable(result)}")
             self.write_ack(cid, cmd, True, result, None)
         except Exception as e:
             err = f"{type(e).__name__}: {e}"  # handlers raise shapes, not contents
@@ -2253,6 +2319,7 @@ class Daemon:
                                          | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN", "PRESIDENT", "CAPITAL"}
                                          | ({"BITGET"} if cl.venue_traits.verified_modes("bitget") else set())
                                          | ({"BITUNIX"} if cl.venue_traits.verified_modes("bitunix") else set())
+                                         | ({"HYPERLIQUID"} if cl.venue_traits.verified_modes("hyperliquid") else set())
                                          | ({"SINOPAC"} if "futures" in cl.venue_traits.verified_modes(cl.venue_traits.SINOPAC)
                                             else set()))
         self.pc.set_seal_key(self.secret)
@@ -2270,6 +2337,12 @@ class Daemon:
         # supervise loop; its credentials reach only the worker (sinopac_local)
         self.spl.set_seal_key(self.secret)
         self.spl.reap_orphan(cl._pid_cmdline)
+        # Hyperliquid: keys made here and handed to the app sealed (hyperliquid_local); a new key respawns the
+        # reconciler of the account it belongs to (all of them after a restart's handover)
+        import hyperliquid_connect
+        hyperliquid_connect.set_seal_key(self.secret)
+        hyperliquid_connect._LOCAL["on_secrets"] = lambda account: self.sup.respawn_when_idle(
+            "Hyperliquid key handed over", account=account)
         # 達錢: quotes only, no credentials; a connected computer gets its worker back at every start
         self.tcl.reap_orphan(cl._pid_cmdline)
         try:
@@ -2296,6 +2369,7 @@ class Daemon:
         threading.Thread(target=self._keep_alive, args=(cl._scheduler_loop,), daemon=True,
                          name="_scheduler_loop").start()
         _log(f"started (pid {os.getpid()}, signed={bool(self.secret)})")
+        self._drop_stale_sealed_acks()
         last_beat = last_prune = 0.0
         while not self.stop.is_set():
             now = time.time()
@@ -2305,6 +2379,7 @@ class Daemon:
             if now - last_prune >= 600:
                 last_prune = now
                 self._prune_acks()
+            self._prune_sealed_acks(now)
             for path in self._pending():
                 self.handle_file(path)
             try:

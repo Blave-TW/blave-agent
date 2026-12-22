@@ -293,7 +293,7 @@ def last_run(job_id):
 # the same stdlib-only reason; tests/check_report_runner_env.py pins the two equal.
 _LOCAL_ENV_PASS = ("PATH", "HOME", "LANG", "USER", "SHELL", "TMPDIR",
                    "BLAVE_AGENT_BASE", "BLAVE_AGENT_WORKSPACE", "BLAVE_AGENT_HOME",
-                   "BLAVE_AGENT_STATE", "BLAVE_KLINE_SOURCE", "PYTHONPYCACHEPREFIX")
+                   "BLAVE_AGENT_STATE", "BLAVE_KLINE_SOURCE", "PYTHONPYCACHEPREFIX", "BLAVE_HL_TESTNET")
 
 
 def _subprocess_env():
@@ -310,9 +310,9 @@ def _subprocess_env():
     neither flag."""
     if platform.system() == "Windows":
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("BLAVE_") and k != "TZ"}
+               if (not k.startswith("BLAVE_") or k == "BLAVE_HL_TESTNET") and k != "TZ"}
     else:
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "USER", "SHELL")}
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "USER", "SHELL", "BLAVE_HL_TESTNET")}
     env["BLAVE_MODE"] = "live"
     # 雲端也標排程:lib 靠它分辨「排程」與「對話」——休市日對話會落到最近交易日,排程要照舊跳過
     # (稽核 0.1.7 P1-2)。lib.data 的免 key 分支另外要求 BLAVE_AGENT_LOCAL=1,雲端不會誤走。

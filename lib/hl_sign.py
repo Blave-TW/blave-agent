@@ -6,13 +6,30 @@ user's API wallet ("agent") key. The other scheme, user-signed actions (withdraw
 approveBuilderFee), is signed by the user's own wallet in their browser and has no code here on purpose.
 
 ENTRY: sign_action(env, action, nonce, expires_after, is_mainnet) → {"r", "s", "v"}; is_mainnet is True or False,
-never defaulted. env carries HYPERLIQUID_API_KEY (the main account address) and HYPERLIQUID_SECRET_KEY (the API
-wallet key) and is read once. Before anything is signed (verify_agent):
+never defaulted; callers pass IS_MAINNET (BLAVE_HL_TESTNET=1 in the process environment → False). env carries HYPERLIQUID_API_KEY (the main account address) and HYPERLIQUID_SECRET_KEY, read once.
+THE KEY (spec hyperliquid-trading v12 §3.7) is resolved here and nowhere else (_resolve):
+  - HYPERLIQUID_SECRET_KEY = vault:0x<40 hex> (the credential-store marker) → the key for that API wallet address:
+    cloud from <base>/credentials/hyperliquid_vault.json {"v": 1, "keys": {"0x<agent>": {"secret", "main"}}};
+    desktop (BLAVE_AGENT_LOCAL=1) only from the daemon's one stdin line (BLAVE_HL_STDIN=1, JSON with
+    "hyperliquid": {"0x<agent>": "0x<64 hex>"}; use_local_secrets), never a file. The key must give that address.
+    Missing / unreadable / not matching → HlKeyMissing (retry; the caller re-reads .env and tries again). The first
+    miss of an address is stamped in <workspace>/state/hl_key_missing.json (shared across processes); only when it
+    has been missing MISSING_GRACE_S and the marker is still in .env is it HlKeyRefused [hl_agent_gone] — and it
+    stays gone until the key is back. Desktop with nothing handed over → HlKeyNotHandedOver (retry, never a halt).
+  key_present(env): is the marker's key in the store — by address and shape only, the key is never used —
+  the 30-minute reader asks it.
+  - a plain 0x + 64 hex key (hand-written .env, a script passing env, an old bind) or any other shape → never
+    signed: the main wallet's own key (offline, or its address is userRole user) → [hl_main_key]; otherwise
+    HlKeyRefused [hl_key_plain]. Both halt.
+  wallet_check(env) reads userRole for the marker's address with no key at all (the 30-minute reader);
+  signer_address(env) gives the signing address without the key (the order lib's nonce lock and parked checks).
+Before anything is signed (verify_agent):
   1. offline: the key's own address IS the main address → it is the main wallet's key. Nothing is asked or signed;
      HlKeyRefused [hl_main_key].
-  2. POST /info userRole of the key's address: agent of this main address → sign. Agent of another address, user,
-     vault, subAccount → HlKeyRefused [hl_agent_foreign]; missing (expired, replaced, account emptied) →
-     HlKeyRefused [hl_agent_gone]. HlKeyRefused is a credential error: the caller halts.
+  2. POST /info userRole of the key's address: agent of this main address → sign. user (the key is another main
+     wallet's own) → HlKeyRefused [hl_main_key]; agent of another address, vault, subAccount → HlKeyRefused
+     [hl_agent_foreign]; missing (expired, replaced, account emptied) → HlKeyRefused [hl_agent_gone]. HlKeyRefused
+     is a credential error: the caller halts, and it drops any earlier pass cached for that key.
   3. the lookup itself fails (network, HTTP error, a reply we cannot read) → HlSignUnverified: not signed, retry
      next round, no halt.
   Only a pass is cached, per (sha256 of the key, main address, network), for the life of the process.
@@ -56,7 +73,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
+import time
 import urllib.request
 from collections.abc import (
     Callable,
@@ -68,16 +87,23 @@ from typing import (
 
 MAINNET_API_URL = "https://api.hyperliquid.xyz"
 TESTNET_API_URL = "https://api.hyperliquid-testnet.xyz"
+# the one network switch (spec v13 §26.2 a): the process environment, never .env; set only in the service settings
+# of Wei's test machines. Every Hyperliquid lib passes this, none hard-codes its own.
+TESTNET_ENV = "BLAVE_HL_TESTNET"
+IS_MAINNET = os.environ.get(TESTNET_ENV) != "1"
 ALLOWED_ACTIONS = ("order", "cancel", "cancelByCloid", "batchModify", "updateLeverage", "noop")
 INFO_TIMEOUT_S = 10
 
 MAIN_KEY_TAG = "[hl_main_key]"
 AGENT_FOREIGN_TAG = "[hl_agent_foreign]"
 AGENT_GONE_TAG = "[hl_agent_gone]"
+KEY_PLAIN_TAG = "[hl_key_plain]"
 # spec §3.5 / §5.5; the tag stays last (notifications.md: the desktop reads the tag, not the words)
 MAIN_KEY_MSG = "Blave 發現存的是主錢包私鑰，已停止下單、沒有簽任何東西。請到 Hyperliquid 產生 API 錢包重新連接，並把這把主錢包當作已外洩。"
 AGENT_FOREIGN_MSG = "這把 API 錢包不是這個 Hyperliquid 帳戶授權的，請重新連接。"
 AGENT_GONE_MSG = "Hyperliquid 的 API 錢包已失效（到期，或在 Hyperliquid 換了同名的新錢包），請產生新的並重新連接；交易所上的部位與停損都還在。"
+KEY_PLAIN_MSG = "Hyperliquid 的 API 錢包私鑰不在 Blave 的憑證庫裡（可能是手寫進設定檔的），已停止下單、沒有簽任何東西。請從連接框重新連接。"
+VAULT_GONE_MSG = "這台機器上找不到這把 Hyperliquid API 錢包的私鑰，或對不上，已停止下單、沒有簽任何東西。請從連接框重新連接。"
 FORMAT_MSG = "Hyperliquid 金鑰格式不對：主錢包地址要 0x 加 40 個十六進位字元，API 錢包私鑰要 0x 加 64 個。請從連接框重新連接。"
 
 
@@ -96,6 +122,15 @@ class HlKeyRefused(HlSignError):
 
 class HlSignUnverified(HlSignError):
     """userRole could not be read: not signed this time, try again next round."""
+
+
+class HlKeyMissing(HlSignUnverified):
+    """The marker's key is not in the credential store (or does not give its address) this time: not signed, retry
+    (the caller re-reads .env); missing MISSING_GRACE_S with the marker still in .env is HlKeyRefused [hl_agent_gone]."""
+
+
+class HlKeyNotHandedOver(HlSignUnverified):
+    """Desktop: the Blave app has not handed the daemon this API wallet's key yet — retry, never a halt."""
 
 
 class HlSignSelfCheckFailed(HlSignError):
@@ -688,6 +723,8 @@ def _self_check(msg_hash, vrs, agent):
 
 
 _ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+VAULT_PREFIX = "vault:"
+_VAULT_MARK_RE = re.compile(r"vault:(0x[0-9a-fA-F]{40})")
 _addresses = {}
 
 
@@ -730,7 +767,9 @@ def _l1_signature(private_key_bytes, main_address, agent, action, nonce, expires
     return {"r": "0x%064x" % r, "s": "0x%064x" % s, "v": v + 27}
 
 
-def _read_env(env):
+def _read_plain(env):
+    """(main, key bytes) of a pair handed over in plain — only the bind check's stdin pair, before anything is written.
+    Signing never takes a plain key from env: that is _resolve."""
     main, key = env.get("HYPERLIQUID_API_KEY"), env.get("HYPERLIQUID_SECRET_KEY")
     if not (isinstance(main, str) and _ADDR_RE.fullmatch(main)
             and isinstance(key, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", key)):
@@ -739,6 +778,254 @@ def _read_env(env):
     if not 0 < int.from_bytes(key_bytes, "big") < N:
         raise HlKeyRefused(FORMAT_MSG)
     return main.lower(), key_bytes
+
+
+def _key_bytes(secret):
+    if not (isinstance(secret, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", secret)):
+        return None
+    kb = bytes.fromhex(secret[2:])
+    return kb if 0 < int.from_bytes(kb, "big") < N else None
+
+
+_WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_BASE = os.path.dirname(_WS)
+VAULT = os.path.join(_BASE, "credentials", "hyperliquid_vault.json")
+# the connect flow's public file (runtime/hyperliquid_connect): "network" = where this machine's keys were made
+PUBLIC = os.path.join(_BASE, "credentials", "hyperliquid_public.json")
+ENV_PATH = os.path.join(_WS, ".env")
+MISSING_PATH = os.path.join(_WS, "state", "hl_key_missing.json")
+MISSING_GRACE_S = 120
+# a stamp nobody has renewed for this long is stale (a clear lost to another process's unlocked write): restarted,
+# so a later short miss gets its own grace instead of an instant gone (audit hl-d V-4)
+MISSING_STALE_S = 20 * 60
+STDIN_FLAG = "BLAVE_HL_STDIN"
+_LOCAL = None
+_now = time.time
+
+
+def _local_mode():
+    return (_LOCAL is not None or os.environ.get("BLAVE_AGENT_LOCAL") == "1"
+            or os.environ.get(STDIN_FLAG) == "1")
+
+
+def _missing_doc():
+    try:
+        with open(MISSING_PATH, encoding="utf-8") as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _missing_write(doc):
+    tmp = f"{MISSING_PATH}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(MISSING_PATH), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        os.replace(tmp, MISSING_PATH)
+    except OSError:
+        pass   # unstamped: the next call stamps again — later gone, never earlier
+
+
+def _missing_since(agent):
+    """First time this address's key was found missing (stamped now if new). Each call renews the stamp's last-seen
+    time; one not renewed for MISSING_STALE_S starts over."""
+    doc, now = _missing_doc(), _now()
+    stamp = doc.get(agent)
+    first, last = (stamp if isinstance(stamp, list) and len(stamp) == 2 else (stamp, stamp))
+    if isinstance(first, (int, float)) and isinstance(last, (int, float)) and first <= last <= now \
+            and now - last < MISSING_STALE_S:
+        doc[agent] = [first, now]
+        _missing_write(doc)
+        return first
+    doc[agent] = [now, now]
+    _missing_write(doc)
+    return now
+
+
+def _missing_clear(agent):
+    doc = _missing_doc()
+    if agent in doc:
+        doc.pop(agent)
+        _missing_write(doc)
+
+
+def _marker_in_env(agent):
+    """The marker is still bound in .env (any account's line). Unreadable → False: retry, never a halt."""
+    try:
+        with open(ENV_PATH, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    want = VAULT_PREFIX + agent
+    return any(line.partition("=")[2].strip().strip("\"'").lower() == want for line in text.splitlines())
+
+
+def use_local_secrets(d):
+    """Desktop: the daemon's merged line (runtime/local_daemon) — keep only the "hyperliquid" slot."""
+    global _LOCAL
+    keys = d.get("hyperliquid") if isinstance(d, dict) else None
+    _LOCAL = {k.lower(): v for k, v in keys.items() if isinstance(k, str) and _ADDR_RE.fullmatch(k)
+              and isinstance(v, str)} if isinstance(keys, dict) else {}
+
+
+def _read_stdin_line(fd=0, limit=8192):
+    """One line off the raw fd, byte by byte: nothing may stay buffered for a later reader."""
+    out = bytearray()
+    while len(out) < limit:
+        b = os.read(fd, 1)
+        if not b or b == b"\n":
+            break
+        out += b
+    return out.decode("utf-8", "replace").strip()
+
+
+def _take_local_line():
+    if _LOCAL is None and os.environ.get(STDIN_FLAG) == "1":
+        os.environ.pop(STDIN_FLAG, None)  # read once; a child of ours must not wait on it
+        try:
+            d = json.loads(_read_stdin_line() or "{}")
+        except (OSError, ValueError):
+            d = {}
+        use_local_secrets(d)
+    return _LOCAL or {}
+
+
+def _vault_entry(agent):
+    """(that address's stored secret or None, read): read False = the file is there but did not read this time
+    (a Windows replace in flight, an ACL, a bad parse) — not the same as the key being absent."""
+    try:
+        with open(VAULT, encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return None, True
+    except (OSError, ValueError):
+        return None, False
+    keys = doc.get("keys") if isinstance(doc, dict) and doc.get("v") == 1 else None
+    entry = keys.get(agent) if isinstance(keys, dict) else None
+    return (entry.get("secret") if isinstance(entry, dict) else None), True
+
+
+def _vault_secret(agent):
+    return _vault_entry(agent)[0]
+
+
+def _env_main(env):
+    main = env.get("HYPERLIQUID_API_KEY")
+    if not (isinstance(main, str) and _ADDR_RE.fullmatch(main)):
+        raise HlKeyRefused(FORMAT_MSG)
+    return main.lower()
+
+
+def _plain_refusal(main, key, is_mainnet):
+    """A plain (or malformed) HYPERLIQUID_SECRET_KEY is never signed. The main wallet's own key keeps its own words
+    (treat it as leaked, spec §3.2 M2); anything else is [hl_key_plain]. Raises, always."""
+    kb = _key_bytes(key)
+    if kb is not None:
+        agent = _agent_address(kb)
+        if agent == main or _role(agent, is_mainnet)[0] == "user":
+            raise HlKeyRefused(MAIN_KEY_MSG, MAIN_KEY_TAG)
+    raise HlKeyRefused(KEY_PLAIN_MSG, KEY_PLAIN_TAG)
+
+
+def _resolve(env, is_mainnet):
+    """(main, key bytes) for signing — the one place the API wallet key is read (spec §3.7; module doc)."""
+    main = _env_main(env)
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if not m:
+        _plain_refusal(main, key, is_mainnet)
+    agent = m.group(1).lower()
+    if _local_mode():
+        secret = _take_local_line().get(agent)
+        if secret is None:
+            raise HlKeyNotHandedOver("the Blave app has not handed over this Hyperliquid API wallet key; not signed")
+    else:
+        secret = _vault_secret(agent)
+    kb = _key_bytes(secret)
+    if kb is None or _agent_address(kb) != agent:
+        if _now() - _missing_since(agent) >= MISSING_GRACE_S and _marker_in_env(agent):
+            raise HlKeyRefused(VAULT_GONE_MSG, AGENT_GONE_TAG)
+        raise HlKeyMissing("the Hyperliquid API wallet key for this binding is not in the credential store; not signed, "
+                           "re-read .env and retry")
+    _missing_clear(agent)
+    return main, kb
+
+
+def key_present(env):
+    """True / False: does this machine's credential store hold a key for the marker's address? None: cannot tell here
+    (no marker; the desktop, where the key lives in the daemon; the store or its public record did not read this
+    time — the reader halts on False, so a passing read failure must not be one). The reader's check: it never USES
+    the key (Wei 2026-12-21, SC-5) — no point multiplication, no signature: the store has an entry under that address
+    whose secret has the shape of a key (0x + 64 hex), and the connect flow's public record (PUBLIC, written when the
+    key was made) lists that address. Whether the key really gives the address is the signer's check (_resolve)."""
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if not m or _local_mode():
+        return None
+    agent = m.group(1).lower()
+    secret, read = _vault_entry(agent)
+    if not read:
+        return None
+    try:
+        with open(PUBLIC, encoding="utf-8") as f:
+            pub = json.load(f)
+    except (OSError, ValueError):   # absent too: the connect flow always writes it, so "cannot tell", not gone (R-2)
+        return None
+    keys = pub.get("keys") if isinstance(pub, dict) else None
+    present = (isinstance(secret, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", secret) is not None
+               and isinstance(keys, dict) and agent in keys)
+    if present:
+        _missing_clear(agent)   # seen back: a later one-off miss starts a fresh grace, not an old stamp's
+    return present
+
+
+def key_gone(env):
+    """The reader's verdict on a key key_present says is absent (spec v13 §3.7 V-1, audit hl-d V-5): True only once it
+    has been missing MISSING_GRACE_S (the same stamp the signer uses) with the marker still bound — a rotation's gap
+    (new key added, marker swapped, old key dropped) is never a halt. Never reads the key."""
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if not m:
+        return False
+    agent = m.group(1).lower()
+    return _now() - _missing_since(agent) >= MISSING_GRACE_S and _marker_in_env(agent)
+
+
+def signer_address(env):
+    """The lowercase API wallet address that signs for this env, without touching the private key (spec §3.7):
+    HYPERLIQUID_SECRET_KEY is the credential-store marker vault:0x<40 hex> → that address. A plain 0x + 64 hex key
+    (hand-written .env, an old bind) → the address derived from it; signing it is still refused. Anything else →
+    HlKeyRefused (format). The order lib keys its nonce lock and parked-order checks on this, never on the key."""
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if m:
+        return m.group(1).lower()
+    if not (isinstance(key, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", key)):
+        raise HlKeyRefused(FORMAT_MSG)
+    key_bytes = bytes.fromhex(key[2:])
+    if not 0 < int.from_bytes(key_bytes, "big") < N:
+        raise HlKeyRefused(FORMAT_MSG)
+    return _agent_address(key_bytes)
+
+
+def check_network(is_mainnet):
+    """Raises HlSignUnverified (retry, never a halt) when this machine's Hyperliquid keys were made on the other network
+    (PUBLIC "network"): a process started without BLAVE_HL_TESTNET on a testnet machine (one service's settings
+    missed) asks and signs nothing on mainnet, and the reverse. No file = nothing to compare (no connect flow here);
+    an unreadable one refuses this time."""
+    try:
+        with open(PUBLIC, encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise HlSignUnverified("Hyperliquid's network record did not read; nothing asked, will retry") from None
+    net = doc.get("network") if isinstance(doc, dict) else None
+    if net in ("mainnet", "testnet") and net != ("mainnet" if is_mainnet else "testnet"):
+        raise HlSignUnverified(f"this machine's Hyperliquid keys are {net}, this process is not "
+                               f"(BLAVE_HL_TESTNET); nothing asked or signed")
 
 
 def _post_info(url, payload, timeout):
@@ -750,6 +1037,25 @@ def _post_info(url, payload, timeout):
 _verified = set()
 
 
+def _refused(cache_key, msg, tag):
+    """A refusal takes back an earlier pass for the same key (spec §3.5 S2): the next sign asks again."""
+    _verified.discard(cache_key)
+    raise HlKeyRefused(msg, tag)
+
+
+def _role(address, is_mainnet):
+    """(role, data) of POST /info userRole for an address; a failed or unreadable lookup → HlSignUnverified."""
+    check_network(is_mainnet)
+    url = (MAINNET_API_URL if is_mainnet else TESTNET_API_URL) + "/info"
+    try:
+        reply = _post_info(url, {"type": "userRole", "user": address}, INFO_TIMEOUT_S)
+    except Exception as e:
+        raise HlSignUnverified(f"Hyperliquid userRole lookup failed ({type(e).__name__}); not signed, will retry") from None
+    if not isinstance(reply, dict):
+        raise HlSignUnverified("Hyperliquid userRole reply not understood; not signed, will retry")
+    return reply.get("role"), reply.get("data")
+
+
 def _verify(main, key_bytes, is_mainnet, cached):
     _need_bool(is_mainnet)
     agent = _agent_address(key_bytes)
@@ -758,22 +1064,25 @@ def _verify(main, key_bytes, is_mainnet, cached):
     cache_key = (hashlib.sha256(key_bytes).hexdigest(), main, is_mainnet)
     if cached and cache_key in _verified:
         return agent
-    url = (MAINNET_API_URL if is_mainnet else TESTNET_API_URL) + "/info"
-    try:
-        reply = _post_info(url, {"type": "userRole", "user": agent}, INFO_TIMEOUT_S)
-    except Exception as e:
-        raise HlSignUnverified(f"Hyperliquid userRole lookup failed ({type(e).__name__}); not signed, will retry") from None
-    role = reply.get("role") if isinstance(reply, dict) else None
-    data = reply.get("data") if isinstance(reply, dict) else None
+    _check_role(main, agent, is_mainnet, cache_key)
+    _verified.add(cache_key)
+    return agent
+
+
+def _check_role(main, agent, is_mainnet, cache_key):
+    """None when `agent` is an API wallet of `main`; else HlKeyRefused (tagged) / HlSignUnverified."""
+    role, data = _role(agent, is_mainnet)
+    if role == "agent" and isinstance(data, dict) and isinstance(data.get("user"), str) and data["user"].lower() == main:
+        return None
     if role == "agent" and isinstance(data, dict) and isinstance(data.get("user"), str):
-        if data["user"].lower() == main:
-            _verified.add(cache_key)
-            return agent
-        raise HlKeyRefused(AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
-    if role in ("user", "vault", "subAccount"):
-        raise HlKeyRefused(AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
+        _refused(cache_key, AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
+    if role == "user":
+        # the key's own address is a main account with activity: another main wallet's private key (spec §3.2 S3)
+        _refused(cache_key, MAIN_KEY_MSG, MAIN_KEY_TAG)
+    if role in ("vault", "subAccount"):
+        _refused(cache_key, AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
     if role == "missing":
-        raise HlKeyRefused(AGENT_GONE_MSG, AGENT_GONE_TAG)
+        _refused(cache_key, AGENT_GONE_MSG, AGENT_GONE_TAG)
     raise HlSignUnverified(f"Hyperliquid userRole reply not understood (role {str(role)[:40]!r}); not signed, will retry")
 
 
@@ -781,8 +1090,25 @@ def verify_agent(env, is_mainnet, cached=True):
     """None = this key may sign for this account; raises HlKeyRefused / HlSignUnverified (see the module doc).
     is_mainnet: True or False, always written out."""
     _need_bool(is_mainnet)
-    main, key_bytes = _read_env(env)
+    main, key_bytes = _resolve(env, is_mainnet)
     _verify(main, key_bytes, is_mainnet, cached)
+    return None
+
+
+def wallet_check(env, is_mainnet):
+    """The reader's check (spec §3.5), without the key: None when the marker's address is an API wallet of this
+    account; HlKeyRefused [hl_agent_gone] / [hl_agent_foreign] / [hl_main_key] / [hl_key_plain] otherwise;
+    HlSignUnverified when Hyperliquid cannot be asked. A plain key in .env is judged as signing would judge it."""
+    _need_bool(is_mainnet)
+    main = _env_main(env)
+    key = env.get("HYPERLIQUID_SECRET_KEY")
+    m = _VAULT_MARK_RE.fullmatch(key) if isinstance(key, str) else None
+    if not m:
+        _plain_refusal(main, key, is_mainnet)
+    agent = m.group(1).lower()
+    if agent == main:
+        raise HlKeyRefused(MAIN_KEY_MSG, MAIN_KEY_TAG)
+    _check_role(main, agent, is_mainnet, (agent, main, is_mainnet))
     return None
 
 
@@ -796,6 +1122,7 @@ def sign_action(env, action, nonce, expires_after, is_mainnet):
         raise HlSignError(f"hl_sign signs only {', '.join(ALLOWED_ACTIONS)}, not {str(kind)[:40]!r}")
     if not _uint64(nonce) or not _uint64(expires_after):
         raise HlSignError("hl_sign needs an integer nonce and expiresAfter (ms)")
-    main, key_bytes = _read_env(env)
+    check_network(is_mainnet)
+    main, key_bytes = _resolve(env, is_mainnet)
     agent = _verify(main, key_bytes, is_mainnet, True)
     return _l1_signature(key_bytes, main, agent, action, nonce, expires_after, is_mainnet)
