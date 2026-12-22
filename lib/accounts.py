@@ -328,6 +328,9 @@ def _key_index(path=".env"):
             for acct, value in _account_keys(raw):
                 by_fp.setdefault(fingerprint(value), set()).add(acct)
                 scoped = scoped or is_scoped(acct)
+            # a TW broker counts by its name pair, as in env_accounts: 群益's key is empty, 統一's is
+            # `president_account`, so neither is in _account_keys
+            scoped = scoped or any(is_scoped(owner_of(v)) for v in _broker_pairs(raw))
         _index.update(stamp=stamp, by_fp=by_fp, scoped=scoped)
     return _index
 
