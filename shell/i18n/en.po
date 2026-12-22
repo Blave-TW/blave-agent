@@ -2617,6 +2617,10 @@ msgstr "“模” (simulation) is unchecked"
 msgid "ctp.chk4"
 msgstr "{file} has a strategy group, multiplier 1"
 
+# 檢查框第 4 項小字
+msgid "ctp.chk4sub"
+msgstr "“商品” column: {list}"
+
 # 檢查框第 5 項(12-07 ct.chk.4)
 msgid "ctp.chk5"
 msgstr "The “策略” page folder is {dir}"
@@ -2953,13 +2957,41 @@ msgstr "In each group, check “模” (simulation) first, then set the product 
 msgid "ctp.cfg3warn"
 msgstr "Setting the product with “模” unchecked may place a real order."
 
-# 第 3 步 ③ 小字(list = 每個檔選哪個商品)
-msgid "ctp.cfg3sub"
-msgstr "Exchange TAIFEX. {list}"
+# 第 3 步 ④ 有微台時({list} = 要改的檔)
+msgid "ctp.cfgProdTmf"
+msgstr "“商品代碼” (product code) defaults to MXF (Mini), 5 times the size of Micro. Change {list}."
 
-# 第 3 步 ③ 小字裡的一項
-msgid "ctp.cfgPick"
-msgstr "{file}: {prod}"
+# 第 3 步 ④ 沒有微台、有大台時
+msgid "ctp.cfgProd"
+msgstr "“商品代碼” (product code) defaults to MXF (Mini). Change {list}."
+
+# 第 3 步 ④ 只有小台時
+msgid "ctp.cfgProdMxf"
+msgstr "Leave “商品代碼” (product code) at the default MXF (Mini)"
+
+# 第 3 步 ④ {list} 的一筆
+msgid "ctp.cfgPick2"
+msgstr "{file} to {code} ({prod})"
+
+# 第 3 步 ④ 小字(有微台才出)
+msgid "ctp.cfgProdSub"
+msgstr "Scroll down the list to find Micro"
+
+# 第 3 步 ⑥ 回首頁核對
+msgid "ctp.cfgHome"
+msgstr "Back on the home page, check the “商品” column: {list}"
+
+# 首頁核對 {list} 的一筆({pre} = 商品代碼字頭)
+msgid "ctp.cfgHomeItem"
+msgstr "{file} starts with {pre}"
+
+# 第 3 步 ⑥ 小字
+msgid "ctp.cfgHomeSub"
+msgstr "If not, press the gear and pick again."
+
+# 交出去前讀 CTPro 的換倉設定檔,裡面沒有這個商品的群組:停在第 3 步
+msgid "ctp.prodWrong"
+msgstr "CTPro has no {prod} group. Press the gear and check that “商品代碼” (product code) is {code}."
 
 # 第 3 步 ④
 msgid "ctp.cfg4"

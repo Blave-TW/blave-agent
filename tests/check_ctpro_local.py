@@ -85,6 +85,7 @@ def lib_inline(op, venue, *said):
     return json.loads(json.dumps(cr._setup_cli([op, venue, *said])))
 
 
+REAL_RUN_LIB = ctl._run_lib
 ctl._run_lib = lib_inline
 ABSENT = [False]
 FLAT = {"lock": False, "procs": False}   # a close-all running: the lock probe / a flatten this daemon launched
@@ -337,6 +338,13 @@ out, err = send({"op": "start"})
 check(err == "FLATTEN_BUSY" and route()["on"] is False and ctl._LAST["start"]["code"] == "FLATTEN_BUSY",
       "4 a close started during start's verify: FLATTEN_BUSY before the route write, stays off", (err, ctl._LAST.get("start")))
 ctl._run_lib, FLAT["procs"] = real_inline, False
+real_run, ctl.subprocess.run = ctl.subprocess.run, lambda *a, **k: types.SimpleNamespace(
+    stdout='{"code": "PRODUCT", "rows": [], "prods": ["TMF", "<b>", 3]}', stderr="", returncode=0)
+ctl._run_lib = REAL_RUN_LIB
+out, err = send({"op": "start"})
+ctl.subprocess.run, ctl._run_lib = real_run, real_inline
+check(err == "PRODUCT" and route()["on"] is False and ctl._LAST["start"]["prods"] == ["TMF"],
+      "4 CTPro has no group of a product handed over: PRODUCT with the product, stays off", (err, ctl._LAST.get("start")))
 out, err = send({"op": "start"})
 check(err is None and route()["on"] is True and RAN[-1] == "verify", "4 verified: the route is on", (err, route()))
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "ROUTE_ON", "4 the folder cannot move while on")
@@ -490,10 +498,10 @@ fake_cli('import json, sys\nprint(json.dumps({"code": "OK" if sys.argv[1:] == ["
 check(ctl._run_lib("back", "capital", "ctpro-off")["code"] == "OK" and ctl._run_lib("back", "capital")["code"] == "FAILED",
       "6 the user's tick reaches the CLI as its third word, and only then")
 fake_cli('import json\nprint("noise")\nprint(json.dumps({"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1, '
-         '"folder": "C:/x"}, {"root": "ETH", "book": 1, "held": 1}], "files": ["Blave_TMF", "../evil"], "exits": ["TMF", "C:/x"], "error": "C:/Users/me"}))\n')
+         '"folder": "C:/x"}, {"root": "ETH", "book": 1, "held": 1}], "files": ["Blave_TMF", "../evil"], "exits": ["TMF", "C:/x"], "prods": ["MXF", "C:/x"], "error": "C:/Users/me"}))\n')
 got = ctl._run_lib("check", "capital")
 check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"], "moved": [], "stuck": [],
-              "exits": ["TMF"]},
+              "exits": ["TMF"], "prods": ["MXF"]},
       "6 the CLI's last line: codes, known roots and file names only (no path, no error text)", got)
 check(ENVS, "6 the lib child runs with the daemon's clean child env (command_listener._local_child_env)")
 fake_cli('import json, os\nprint(json.dumps({"code": "OK" if os.environ.get("BLAVE_CLEAN") == "1" else "FAILED", '

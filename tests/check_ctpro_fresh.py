@@ -278,6 +278,58 @@ for v in VENUES:
     broker(v, [], 50)
     got = (cr._setup_cli(["check", v]).get("code"), clock.sleep(30), cr._setup_cli(["verify", v]).get("code"))
     check(got == ("OK", None, "OK"), f"F16 {v}: nothing by hand: check and verify pass", got)
+    # F18 開始交給 CTPro with CTPro's own table (UserSettlementNew) naming no group of a product handed over
+    table = os.path.join(FOLDER, "..", "UserSettlementNew")
+    real, cr.USER_SETTLEMENT_PATH = cr.USER_SETTLEMENT_PATH, table
+    ours, theirs = [cr._BROKER_NAMES[x] for x in (v, "president" if v == "capital" else "capital")]
+
+    def rolls(*rows, tail="</DocumentElement>"):
+        body = "".join(f"<UserSettlementNew><劵商>{b}</劵商><群組名稱>Blave_TMF</群組名稱><商品代碼>{p}</商品代碼>"
+                       f"<交易代碼>{c}</交易代碼></UserSettlementNew>" for b, p, c in rows)
+        open(table, "wb").write(('<?xml version="1.0"?><DocumentElement>' + body + tail).encode("utf-8"))
+
+    def start():
+        cr._setup_cli(["check", v])
+        clock.sleep(30)
+        got = cr._setup_cli(["verify", v])
+        return got.get("code"), got.get("prods")
+    broker(v, [], 5)
+    mini = (ours, "MXF", "MTX01")
+    out = []
+    for rows in ([mini], [mini, (theirs, "TMF", "TM2701")],
+                 [mini, (ours, "TMF", "TM2701")], [mini, (ours, "", "TM2701")], [mini, (ours, "", "TMFA7")],
+                 [(theirs, "MXF", "MTX01")], [], [mini, ("新券商", "MXF", "MTX01")], [mini, ("", "MXF", "MTX01")], [mini, (ours, "QQF", "QQFA7")]):
+        rolls(*rows)
+        out.append(start())
+    check(out == [("PRODUCT", ["TMF"])] * 2 + [("OK", None)] * 8,
+          f"F18 {v}: no 微台 row among this broker's: stopped with the product; there (by either code), another broker's table, "
+          f"an unknown broker or product: goes on", out)
+    rolls(mini)
+    cr._setup_cli(["check", v])
+    clock.sleep(30)
+    fixed, sleep0 = clock.t + 4, cr._sleep
+
+    def saving(s):
+        sleep0(s)
+        if clock.t >= fixed:
+            rolls(mini, (ours, "TMF", "TM2701"))
+    cr._sleep = saving
+    got = cr._setup_cli(["verify", v]).get("code")
+    cr._sleep = sleep0
+    check(got == "OK" and clock.t >= fixed, f"F19 {v}: CTPro saves the change a few seconds after the press: found, not stopped", got)
+    rolls(mini)
+    got = [start()]
+    rolls(mini, (ours, "TMF", "TM2701"))
+    got += [start()]
+    rolls(mini, tail="")
+    got += [start()]
+    open(table, "wb").write(b'<!DOCTYPE x [<!ENTITY a "b">]><x/>')
+    got += [start()]
+    os.remove(table)
+    got += [start()]
+    check(got == [("PRODUCT", ["TMF"])] + [("OK", None)] * 4,
+          f"F20 {v}: stopped, put right, pressed again: goes on; a table torn, not one, or not there: goes on", got)
+    cr.USER_SETTLEMENT_PATH = real
     # F17 the setup in a shut market: 統一 / 永豐 are logged out and read nothing until the next session — a read that began
     # after the last close is the account (nothing fills in between); one from inside the session is not
     now, cr.market_shut = clock.t, lambda: True

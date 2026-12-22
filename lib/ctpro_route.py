@@ -1610,6 +1610,7 @@ def manual_short_words(venue, root, book, held, state="lowered", target=None, en
 # window is ROLL_PRE_S before to ROLL_POST_S after the roll (12-18: notice 11:30:00.8, both legs out by 11:30:02.9,
 # CTPro's own re-read 11:30:08). Never read: the default (settlement day's weekday before, 13:25) stands in.
 USER_SETTLEMENT_PATH = CTPRO_HOME + r"\DB\UserSettlementNew"
+PRODUCT_WAIT_S = 8
 ROLL_PRE_S = 120
 ROLL_POST_S = 600
 ROLL_KEEP_S = 3 * 86400
@@ -1628,27 +1629,72 @@ def broker_of(name):
     key = re.sub(r"\s+", "", str(name or "")).casefold()
     hits = [v for v, names in _BROKER_ALIASES.items() if any(n.casefold() in key for n in names)]
     return hits[0] if len(hits) == 1 else None
+
+
 _CAPITAL_ROOT = {"TX": "TXF", "MTX": "MXF", "TM": "TMF"}
+
+
+def _settlement_rows(raw):
+    """UserSettlementNew's rows (one per group and contract month) as {field: text}; None when the bytes do not parse."""
+    import xml.etree.ElementTree as ET
+    text = _decode(raw, _codec(raw))
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        return None
+    text = re.sub(r"^\ufeff?\s*<\?xml[^>]*\?>", "", text)
+    try:
+        tree = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    return [{ch.tag.split("}")[-1]: (ch.text or "").strip() for ch in el if len(ch) == 0} for el in tree.iter()]
+
+
+def _row_root(f):
+    """The product of one row, by 商品代碼 / 交易代碼, never the group's name (the user names it); None: not TXF / MXF / TMF."""
+    code, trade = (f.get("商品代碼") or "").upper(), (f.get("交易代碼") or "").upper()
+    m = re.match(r"^(MTX|TX|TM)\d", trade)
+    return code if code in ROOTS else trade[:3] if trade[:3] in ROOTS else _CAPITAL_ROOT[m.group(1)] if m else None
+
+
+def products_missing(venue, roots):
+    """Of `roots`, the products no group in CTPro trades: the gear's 商品代碼 starts at MXF whatever the file is called, so
+    a Blave_TMF group left at it trades 5 times the size. Read from UserSettlementNew at CTPro's default path. [] unless
+    every row can be told: no file, not parsed, no row of this broker, a broker or product this does not know (統一's and
+    永豐's rows are unmeasured) — the setup's own list asks the user to look. A second group of the product hides a wrong one."""
+    try:
+        if os.path.getsize(USER_SETTLEMENT_PATH) > DB_MAX_BYTES:
+            return []
+        rows = _settlement_rows(read_retry(_read_bytes, USER_SETTLEMENT_PATH))
+    except Exception:  # noqa: BLE001 — CTPro's own file: nothing about it may stop the setup
+        return []
+    rows = [f for f in rows or [] if "商品代碼" in f or "交易代碼" in f]
+    brokers = [broker_of(f.get("劵商") or f.get("券商")) for f in rows]
+    have = [_row_root(f) for f, b in zip(rows, brokers) if b == venue]
+    if not have or None in have or None in brokers:
+        return []
+    return [r for r in roots if r not in have]
+
+
+def _products_wait(venue, roots):
+    """products_missing, read again for a few seconds while it names one: how soon CTPro saves the gear is unmeasured."""
+    until = time.monotonic() + PRODUCT_WAIT_S
+    while True:
+        gone = products_missing(venue, roots)
+        if not gone or time.monotonic() >= until:
+            return gone
+        _sleep(1.0)
 
 
 def settlement_rolls(raw, venue, unknown=None):
     """[(root, epoch)] of the rolls in UserSettlementNew's bytes for `venue`'s broker (broker_of; a row naming another
     broker, or a broker name broker_of does not know, is left out — the latter's names added to `unknown`); None when it
-    does not parse. Root by 商品代碼 / 交易代碼, never the group's name (the user names it)."""
-    import xml.etree.ElementTree as ET
+    does not parse."""
     from datetime import datetime
     from lib.president_contracts import TAIPEI
-    text = _decode(raw, _codec(raw))
-    if "<!DOCTYPE" in text or "<!ENTITY" in text:
-        return None
-    text = re.sub(r"^﻿?\s*<\?xml[^>]*\?>", "", text)
-    try:
-        tree = ET.fromstring(text)
-    except ET.ParseError:
+    rows = _settlement_rows(raw)
+    if rows is None:
         return None
     out = []
-    for el in tree.iter():
-        f = {ch.tag.split("}")[-1]: (ch.text or "").strip() for ch in el if len(ch) == 0}
+    for f in rows:
         if "換倉日期" not in f or "換倉時間" not in f:
             continue
         broker = f.get("劵商") or f.get("券商") or ""
@@ -1656,12 +1702,7 @@ def settlement_rolls(raw, venue, unknown=None):
             if broker_of(broker) is None and unknown is not None:
                 unknown.add(broker[:20])
             continue
-        code = (f.get("商品代碼") or "").upper()
-        trade = (f.get("交易代碼") or "").upper()
-        root = code if code in ROOTS else trade[:3] if trade[:3] in ROOTS else None
-        if root is None:
-            m = re.match(r"^(MTX|TX|TM)\d", trade)
-            root = _CAPITAL_ROOT[m.group(1)] if m else None
+        root = _row_root(f)
         hm = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", f["換倉時間"])
         day = re.match(r"(\d{4})-(\d{2})-(\d{2})", f["換倉日期"])
         if root is None or not hm or not day:
@@ -2095,7 +2136,8 @@ def other_accounts(venue):
 
 def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> [ctpro-off] — the runtime's ctpro_local runs it (spec §4).
-    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN / CONFIRM_OFF, the rows, the files.
+    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN / CONFIRM_OFF / PRODUCT, the rows, the files.
+    PRODUCT (verify): `prods`, the products no group in CTPro is set to (products_missing).
     READ_FAILED: also when no read late enough came (NoFreshRead). back, the account at the book but a file not: an entry
     CTPro has not made is taken back (_files_to_book) and the account read once more; an exit it has not made (`exits`)
     is CONFIRM_OFF until the user says CTPro is off (`ctpro-off`) — Blave and CTPro would both close the same lot."""
@@ -2147,6 +2189,10 @@ def _setup_cli(argv):
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     elif op == "verify" and not files_at_book(rows):
         return {**out, "code": "NOT_WRITTEN"}
+    elif op == "verify":
+        gone = _products_wait(venue_traits.venue_of(venue), [r["root"] for r in rows])
+        if gone:
+            return {**out, "code": "PRODUCT", "prods": gone}
     elif op == "back":
         book = {r["root"]: r["book"] for r in rows}
         try:
@@ -2157,7 +2203,7 @@ def _setup_cli(argv):
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
         if out["exits"] and said != "ctpro-off":
             return {**out, "code": "CONFIRM_OFF"}
-    elif op != "verify":
+    else:
         return {"code": "FAILED", "error": "unknown op"}
     return {**out, "code": "OK"}
 
