@@ -156,6 +156,19 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("畫面交給主行程的字:manual_close_required 三種標題與內文都有",
     ["ev_manual_close_required:", "ev_manual_close_required_n:", "ev_manual_close_required_lag:", "ev_manual_close_required_lag_n:",
      "ev_manual_close_required_queued:", "ev_manual_close_required_queued_n:", "ev_manual_close_required_queued_soon_n:"].every((k) => tr.includes(k) && src.includes(k))); }
+// 整家沒平成那列(symbol *、close-all、沒有 kind):不說「交易所拒絕了這筆單」(spec ctpro-guide-review §7.3)
+{ const S = (o) => (p1FromState(R({ halted: false }, [{ ts: NOW - 5, symbol: "*", exchange: "capital", error: "close-all: get_positions failed: x", ...o }]), { halt: 0, err: 0 }, NOW).show[0] || { payload: {} }).payload.star === true;
+  t("整家沒平成 → payload.star(近似的現貨那句、token 在前也認);有標的、帶 kind、不是 close-all 的不算",
+    S({}) && S({ exchange: "*" }) && S({ error: "close-all spot: scope read failed: x" }) && S({ error: "[order_reject:market_closed] close-all: x" })
+    && !S({ symbol: "TMF" }) && !S({ kind: "x" }) && !S({ error: "boom" }));
+  t("…模擬帳戶照舊不叫", p1FromState(R({ halted: false }, [{ ts: NOW - 5, symbol: "*", exchange: "paper", error: "close-all: x" }]), { halt: 0, err: 0 }, NOW).show.length === 0);
+  const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), n = src.slice(src.indexOf("    const star = "), src.indexOf("    p1Alive.add(n); const drop"));
+  const shown = (e) => { let o = null; const L = { ev_order_error: "REJ", ev_order_error_n: "rej", ev_order_error_star: "CLOSE", ev_order_error_star_n: "close" };
+    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "p1TwClock", "protectVariant", "P1_AMR_REASONS", "venueName", "for (const _ of [0]) {" + n + "}")(e,
+      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, null, () => "", [], (x) => x); return o; };
+  const a = shown({ type: "order_error", payload: { symbol: "*", star: true } }), b = shown({ type: "order_error", payload: { symbol: "TMF" } });
+  t("系統通知:自己的標題與內文、標題不帶 *;一般拒單照舊", a.title === "CLOSE" && a.body === "close" && b.title === "REJ · TMF" && b.body === "rej");
+  t("…畫面交字、英文退路都有", ["ev_order_error_star:", "ev_order_error_star_n:"].every((k) => tr.includes(k) && src.includes(k))); }
 // — HALT 已在(用戶按的)時停放單帳戶讀 3 次對不上:HALT 檔的 unexplained 出現新 park_id → 一則 halt,每個 park_id 一次 —
 { const U = (id, ago = 20, extra = {}) => ({ park_id: id, venue: "capital", symbol: "TMF", at: NOW - ago, reason: "群益 TMF 賣 2 口沒回報成交，帳戶讀了 3 次都對不上。", ...extra });
   const userHalt = (unx) => R({ halted: true, at: NOW - 600, source: "web", reason: "用戶按了全部平倉", ...(unx ? { unexplained: unx } : {}) });

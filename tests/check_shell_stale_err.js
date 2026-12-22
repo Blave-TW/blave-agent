@@ -51,11 +51,12 @@ function paint(report, st = {}) {
   // 0.1.24:下單失敗從表底搬到出錯那一列底下(策略組合 › 總訊號部位表 poSigTable;同網頁):紅字 = .pf-note.err、灰字 = .pf-note.past
   ctx.TR.list = []; ctx.TR.just = null; ctx.trManualPart = () => 0; ctx.trPlanTotal = () => ({ ok: false, total: { segs: [], missing: true }, mult: "", n: 1 }); ctx.trPosDetail = () => ({}); ctx.trFmtPrice = String; ctx.trFmt2 = String; ctx.trRowTxf = () => null; ctx.trLotsKey = (n, a) => a; ctx.trDisplay = (n) => n; ctx.trTipLabel = () => node("span"); ctx.trHasAccount = (r) => ctx.trVenueIds(r).length > 0; ctx.trVenueLabel = (id) => id; ctx.trNoSignalYet = () => false; ctx.trTxfPrice = () => null; ctx.ENV_JUST_MS = 300000;
   vm.runInContext((st.realErrText ? ["trOrderErrText"] : []).concat(["trLivePositions", "trClientTargets", "trGateSide", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl"]).map(cut).join("\n").replace(/^const /gm, "var "), ctx);
+  vm.runInContext(cutBlock("const TR_EV_P1 = [", "\nfunction trOvEvents(").replace(/^const /gm, "var ") + "\nvar CX_VENUES = {}, PAPER = 'paper';", ctx);
   const frag = vm.runInContext("poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx);   // 0.1.24 A 案:帳上、差額、拒單在自動下單 › 部位
   const all = flat(frag), errRow = all.find((n) => n.cls === "pf-note err"), pastRow = all.find((n) => n.cls === "pf-note past"), gateRow = all.find((n) => /(^| )hold( |$)/.test(n.cls));   // 0.1.24 A 案:門檻說明是灰色差額格的 tooltip
   const holds = all.filter((n) => /(^| )hold( |$)/.test(n.cls)).length;
   const stamp = pastRow ? (pastRow.kids.find((k) => k.tag === "span" && k.cls === "ts mono") || {}).text || null : null;
-  return { red: errRow ? errRow.textContent : null, past: pastRow ? pastRow.textContent : null, stamp, holds, foot: gateRow ? gateRow.title || null : null };
+  return { tip: pastRow ? pastRow.title || null : null, red: errRow ? errRow.textContent : null, past: pastRow ? pastRow.textContent : null, stamp, holds, foot: gateRow ? gateRow.title || null : null };
 }
 
 const ERR = { ts: "2026-09-21T14:26:00", symbol: "BTCUSDT", exchange: "binance", error: "order rejected: gross notional 110000 exceeds 10x paper equity 9945" };
@@ -174,5 +175,13 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   t("⑧ 窗內目標 25,000:還有 5,000 要買,照上色、不灰", part.holds === 0);
   t("⑧ 同一列又 gated:tooltip 照等新訊號(gated 優先;舊 lib 那句 waitTipOld)", gat.holds === 1 && /^tr\.opt\.waitTipOld/.test(gat.foot || ""));
   t("⑧ 舊 lib(caps 沒有 first_signal_wait):照舊整段會下單", old.holds === 0); }
+
+// ⑨ 平倉沒做成(spec ctpro-guide-review §7.2、§7.3):一句人話,前面沒有「上次下單失敗：」,不印原文
+{ const row = (o) => paint({ ...lots(3, 3, "cap"), halt: HALT, order_errors: [{ ts: "2026-09-21T14:26:00", symbol: "TXF", symbols: "TXF", exchange: "capital", error: "close-all: RAW", ...o }] });
+  const lag = row({ kind: "manual_close_required", reason: "snapshot_lag" }), idn = row({ kind: "manual_close_required", reason: "identity" }), rt = row({ kind: "manual_close_required", reason: "ctpro_route_unreadable" }), star = row({ symbol: "*", symbols: undefined });
+  t("⑨ 部位表:快照落後、身分走事件列同一句,送單設定讀不到有自己的句子", /tr\.ov\.evManualCloseLag\{"broker":"tr\.ov\.brokerCapital"\}$/.test(lag.past || "") && /tr\.ov\.evManualClose — tr\.ov\.evManualCloseNote$/.test(idn.past || "") && /ctp\.evRouteBad$/.test(rt.past || ""));
+  t("⑨ 部位表底:整家沒平成兩句接著放、原文留在滑鼠提示", /tr\.ov\.evCloseAllFailtr\.ov\.evCloseAllFailDo$/.test(star.past || "") && star.tip === "RAW");
+  t("⑨ 都沒有「上次下單失敗：」與原文", [lag, idn, rt, star].every((p) => p.past && !/orderFailed|RAW/.test(p.past)));
+  t("⑨ 一般拒單照舊", LAST(paint(crypto(30000, 20000, { halt: HALT })))); }
 
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

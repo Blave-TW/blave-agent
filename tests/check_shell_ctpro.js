@@ -610,7 +610,7 @@ const mkCtx = (brokers, libReady = true) => {
       let next = { code: "CONFIRM_OFF", rows: [{ root: "MXF", book: 0, held: 0 }, { root: "TMF", book: 1, held: 1 }], exits: ["TMF"] };
       Object.assign(d, { $: () => okBtn, CTP: {}, TR: { sig: {} }, TR_CTP_LIB_CODES: ["CONFIRM_OFF"], delOkBusy() {}, delClose() {}, trPaintSet() {}, trReport: () => ({}), trCtpLive: () => "capital", trVenueLabel: (v) => v,
         trCtpLast: () => next, trPoll: async () => {}, trCtpSend: async (op, o) => { runs.push([op, o || null]); return { code: "SENT" }; }, Promise, setTimeout: (f) => f() });
-      vm.runInContext(/const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + ["trCtpOffBox", "trCtpErrText", "trCtpBack", "trCtpBackRun"].map(cf2).join("\n") + "\nthis.back = trCtpBack; this.backRun = trCtpBackRun;", d);
+      vm.runInContext(/const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + ["trCtpOffBox", "trCtpErrText", "trCtpHeldTgt", "trCtpHolding", "trCtpBack", "trCtpBackRun"].map(cf2).join("\n") + "\nthis.back = trCtpBack; this.backRun = trCtpBackRun;", d);
       later.push((async () => {
         await d.backRun("op"); const qb = d.boxes.pop(), tick = qb.extra.kids[0];
         ok("2 改回:CTPro 還沒平掉的出場 → 講哪個商品幾口、主鈕停用、要勾「CTPro 已關掉交易進行中」",
@@ -618,6 +618,22 @@ const mkCtx = (brokers, libReady = true) => {
         qb.onOk(); ok("2 改回:沒勾就算點到也不送", runs.length === 1);
         next = { code: "OK" }; tick.checked = true; tick.on(); const open = okBtn.disabled === false; qb.onOk(); await new Promise((r) => setTimeout(r, 5));
         ok("2 改回:勾了才開主鈕,帶 ctproOff 再送一次、過了記 ctpro_back", open && J(runs[1]) === J(["back", { ctproOff: true }]) && d.tracked.indexOf("ctpro_back") >= 0 && !d.boxes.length, runs);
+        ok("2 改回:勾選框畫出記 ctpro_tick_shown、勾了按下去記 ctpro_tick,各一次", J(d.tracked) === J(["ctpro_tick_shown", "ctpro_tick", "ctpro_back"]), d.tracked);
+        // 只是抱著(檔案不是 0):lib 沒講是哪個出場 → 不說「還沒平完」
+        next = { code: "CONFIRM_OFF", rows: [{ root: "TMF", book: 1, held: 1 }], exits: [] };
+        await d.backRun("op"); const hb = d.boxes.pop();
+        ok("2 改回:只是抱著 → 先講關 CTPro,照樣要勾", J(hb.lines) === J(["ctp.back1", "ctp.back2"]) && hb.okDisabled === true && flatText(hb.extra) === "ctp.backOff", hb.lines);
+        // 畫面自己看得出抱著:第一框就勾,不用再跳第二框
+        const rep = (held, tgt) => { d.trReport = () => ({ live: { capital: { ok: true, positions: held ? { TM2701: { side: "long", size: held } } : {} } }, ctpro_local: { written: { TMF: { target: tgt } } } }); };
+        const first = (held, tgt) => { rep(held, tgt); d.back("op"); return d.boxes.pop(); };
+        const h1 = first(2, 2), h0 = first(0, 0), hx = first(2, 0), hp = first(2, 1), he = first(0, 1);
+        ok("2 改回:抱著而且沒有走到一半的單 → 第一框就放勾選;沒有口數、出場或進場還沒走完的先不放(由 lib 講)", h1.okDisabled === true && h1.extra && J(h1.lines) === J(["ctp.back1", "ctp.back2"])
+          && [h0, hx, hp, he].every((b) => !b.extra && !b.okDisabled && J(b.lines) === J(["ctp.back1", "ctp.back2"])), [h1.lines, h0.extra, hx.extra, hp.extra, he.extra]);
+        runs.length = 0; next = { code: "READ_FAILED" }; h1.extra.kids[0].checked = true; h1.onOk(); await new Promise((r) => setTimeout(r, 5));
+        const rb = d.boxes.pop(); next = { code: "MISMATCH", rows: [{ root: "TMF", book: 1, held: 2 }] }; rb.onOk(); await new Promise((r) => setTimeout(r, 5));
+        const mb = d.boxes.pop(); next = { code: "OK" }; mb.onOk(); await new Promise((r) => setTimeout(r, 5));
+        ok("2 改回:勾過再〔重新檢查〕不用重勾;口數不同那框之後要重新勾(可能又打開 CTPro 讓它送)", J(runs.map((x) => x[1])) === J([{ ctproOff: true }, { ctproOff: true }, null]) && !d.boxes.length, runs);
+        d.trReport = () => ({});
         d.back("op", "MISMATCH", [{ root: "TMF", book: 1, held: 1 }]); const eq = d.boxes.pop();
         ok("2 改回:沒有一列對不上 → 講這一步沒完成,不叫人等 CTPro 或到券商處理", J(eq.lines) === J(["ctp.stepFail"]), eq.lines);
       })()); }
@@ -877,14 +893,14 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
     const dom = {}, started = [], paint = {};
     ["del-ok", "del-cancel", "del-modal", "tr-tab-set"].forEach((k) => { dom[k] = node("button"); });
     const c = { t: (k, v) => k + (v ? J(v) : ""), LANG: "zh", $: (id) => dom[id], trEl: node, document: { activeElement: null, createElement: (x) => node(x), createDocumentFragment: () => node("frag") }, window: { blave: {} },
-      delCtx: { armAt: 0, dblGuard: false }, now: 1000000, trackFeature() {}, trReport: () => ({}), trCtpRoute: () => ({ folder: "C:\\CT" }), trCtpLast: () => c.last, trCtpSmall: () => null, trCtpSend: async () => ({ code: "SENT" }), trPollSoon() {},
+      delCtx: { armAt: 0, dblGuard: false }, now: 1000000, tracked: [], trackFeature: (n) => c.tracked.push(n), trReport: () => ({}), trCtpRoute: () => ({ folder: "C:\\CT" }), trCtpLast: () => c.last, trCtpSmall: () => null, trCtpSend: async () => ({ code: "SENT" }), trPollSoon() {},
       trCtproList: (x) => x.join("+"), trCtpErrText: (x) => "ERR:" + x, capErr: (x) => node("p", "err", x), capDo: (x) => node("p", "", x), capActs: (...x) => { const n = node("div"); n.append(...x.filter(Boolean)); return n; },
       capBtn: (cls, s, fn, id) => Object.assign(node("button", cls, s), { id, go: fn }), caplTodo: (items) => { paint.items = items.map(([m, s]) => [typeof m === "string" ? m : m.textContent, s || null]); return node("ol"); },
       capRow: (st, n, r, x) => { const li = node("li"); if (x) li.append(x); return li; }, delClose() {}, trCtpClose() {}, trAskStart: () => started.push(1), last: null };
     c.Date = { now: () => c.now }; vm.createContext(c);
     const line = (src, k) => new RegExp("^const " + k + " = [^\\n]*", "m").exec(src)[0].replace(/^const /, "var ");
-    vm.runInContext(["TR_CHANGED_ARM_MS", "TR_CTPRO_PROD", "trCtproProd", "TR_CTP_LIB_CODES", "TR_CTP_PRE", "trCtpHome", "trCtpLots", "trCtpFiles", "trCtpSign"].map((k) => line(tradeSrc, k)).join("\n") + "\n" + line(capSrc, "capFrag") + "\n"
-      + ["btnBusy", "delOkBusy"].map((n) => fnOf(appSrc, n)).join("\n") + "\n" + ["trCtpProdItems", "trCtpPaint", "trCtpStep", "trCtpTick", "trCtpFoot"].map((n) => fnOf(tradeSrc, n)).join("\n")
+    vm.runInContext(["TR_CHANGED_ARM_MS", "TR_CTPRO_PROD", "trCtproProd", "TR_CTP_LIB_CODES", "TR_CTP_PRE", "trCtpHome", "trCtpLots", "trCtpFiles", "trCtpSign", "trCtpProdErrs"].map((k) => line(tradeSrc, k)).join("\n") + "\n" + line(capSrc, "capFrag") + "\n"
+      + ["btnBusy", "delOkBusy"].map((n) => fnOf(appSrc, n)).join("\n") + "\n" + ["trCtpProdItems", "trCtpPaint", "trCtpStep", "trCtpProds", "trCtpTick", "trCtpFoot"].map((n) => fnOf(tradeSrc, n)).join("\n")
       + "\nfunction press(detail) { const e = { detail };\n" + /  if \(delCtx && \(\(delCtx\.dblGuard[^\n]*/.exec(appSrc)[0] + "\n trCtpFoot(); }", c);
     const main = dom["del-ok"], find = (n, id) => (n.id === id ? n : (n.kids || []).map((k) => find(k, id)).find(Boolean));
     const show = (...roots) => { c.CTP = { open: true, box: node("div"), step: 3, venue: "capital", rows: roots.map((root) => ({ root, book: 0, held: 0 })) }; vm.runInContext("trCtpPaint()", c); return paint.items; };
@@ -905,10 +921,16 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       const run = await handOver({ code: "PRODUCT", prods: ["TMF", "X"] });
       ok("6 交出去途中:主鈕出環、字不變、沒有「先完成前三步」、再按不算", J(run) === J([true, "", "true", "ctp.goBtn"]), run);
       ok("6 CTPro 裡沒有微台的群組:回第 3 步,〔都設好了〕上面紅字講哪個商品、代碼要是什麼;環收掉", c.CTP.step === 3 && !main.classList.contains("is-busy") && main.title === "ctp.goWhy"
-        && c.CTP.box.textContent.includes(F("ctp.prodWrong", { prod: "tr.txfProd.tmf", code: "TMF" }) + "ctp.cfgDone"), [c.CTP.step, c.CTP.box.textContent]);
+        && c.CTP.box.textContent.includes(F("ctp.prodWrong", { prod: "tr.txfProd.tmf", file: "Blave_TMF", code: "TMF" }) + "ctp.cfgDone"), [c.CTP.step, c.CTP.box.textContent]);
       c.last = null; find(c.CTP.box, "ctp-done").go();
       ok("6 改好再按〔都設好了〕:紅字收掉,能再交一次", c.CTP.step === 4 && c.CTP.err === null && main.getAttribute("aria-disabled") === null && !c.CTP.box.textContent.includes("prodWrong"));
-      await handOver({ code: "OK" }); const at5 = c.CTP.step === 5 && main.textContent === "tr.start" && main.getAttribute("aria-disabled") === null;
+      const warned = c.tracked.filter((x) => x === "ctpro_prod_warn").length;
+      await handOver({ code: "OK", prods: ["TMF"] });
+      ok("6 lib 只提醒(OK 帶 prods):照樣到第 5 步,同一句紅字在最上面;擋下與提醒各記一次 ctpro_prod_warn", c.CTP.step === 5 && warned === 1 && c.tracked.filter((x) => x === "ctpro_prod_warn").length === 2
+        && c.CTP.box.textContent.includes(F("ctp.prodWrong", { prod: "tr.txfProd.tmf", file: "Blave_TMF", code: "TMF" })), c.CTP.box.textContent);
+      Object.assign(c.delCtx, { armAt: 0, dblGuard: false }); show("TMF"); find(c.CTP.box, "ctp-done").go();
+      await handOver({ code: "OK" }); ok("6 沒有對不上的商品:第 5 步沒有紅字、不記", !c.CTP.box.textContent.includes("prodWrong") && c.tracked.filter((x) => x === "ctpro_prod_warn").length === 2);
+      const at5 = c.CTP.step === 5 && main.textContent === "tr.start" && main.getAttribute("aria-disabled") === null;
       c.now += 300; vm.runInContext("press(1)", c); const early = started.length;
       c.now += 400; vm.runInContext("press(2)", c); const dbl = started.length; vm.runInContext("press(1)", c);
       ok("6 換到第 5 步 0.3 秒內按〔啟動下單〕不算;0.7 秒後雙擊的第二下不算、正常按才開啟動框", at5 && early === 0 && dbl === 0 && started.length === 1, [at5, early, dbl, started.length]);
