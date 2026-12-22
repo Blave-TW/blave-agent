@@ -541,7 +541,7 @@ function trHaltReasonText(r, done, btn) {
   const unxBtn = t(typeof btn === "function" ? btn() : "tr.start");
   // CTPro 模式:「先關 CTPro 的交易」放最前面,底句換短版、不再講第二次關交易(review-e3〈可以〉)
   if (trCtpHaltMode(r)) return [t("ctp.haltFirst"), head, t("tr.haltUnexplainedDo", { btn: unxBtn }), base === t("ctp.halt") ? t("ctp.haltShort") : base].join(zh ? "" : " ");
-  return [head, t("tr.haltUnexplainedDo", { btn: unxBtn }), base].join(zh ? "" : " ");
+  return [head, t("tr.haltUnexplainedDo", { btn: unxBtn }), trHlUnreadAll(r, r.halt.reason) ? t("tr.haltReasonFreeze") : base].join(zh ? "" : " ");
 }
 /* 篡改暫停(lib/ctpro_route._tamper_extra → halt_state):kind 與檔名。occupied／stuck／unchecked 的出口是〔關閉部位〕(trPaintCtpClose) */
 const TR_CTP_TAMPER = ["occupied", "stuck", "unchecked", "quarantine", "restored"];
@@ -650,7 +650,9 @@ function trHeadSimple(r, done, scope) {
   const bh = trBookHold(r);
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
   if (!bh && done && (done.outcome === "kept" || done.outcome === "reset")) return null;
-  if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason) || trHlHaltKey(r, reason)) return null;
+  if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason)) return null;
+  if (trHlUnreadAll(r, reason, scope)) return { text: t("tr.head.pausedAll"), tip, read: true };   // read:讀不到帳就是暫停的原因,前面也不接「串接失敗」
+  if (trHlHaltKey(r, reason)) return null;
   /* 整機暫停中頂列選了一個帳戶(scope = 清單那一列;頁首仍是整機層):這個帳戶自己 holds_all → 對它講停損也不執行(設計稽核 r3 R1) */
   if (scope && !r.__acct && scope.halt && scope.halt.halted === true && trHaltStopsAll(scope.halt)) return { text: t("tr.head.pausedAll"), tip };
   // some = 部分帳戶 holds_all:原本寫「平倉停損照常」的地方改點名那幾個帳戶;all 照整機那一份(其他帳戶照常)
@@ -1905,11 +1907,8 @@ function trHlWallet(r, id, now) {
   if (until <= now) return { kind: "gone" };
   return { kind: until - now > TR_HL_SOON_DAYS * TR_HL_DAY ? "ok" : "soon", until, days: Math.ceil((until - now) / TR_HL_DAY) };
 }
-/* 那顆鈕叫〔重新連接〕還是〔續期〕:不是這個帳戶授權的、明文,兩種不是到期。讀帳 30 分鐘才問一次,停單原因的標記先到也算 */
-function trHlRe(r, id, now) {
-  const w = trHlWallet(r, id, now), tag = trHlHalt(r, id);
-  return !!w && ["foreign", "plain"].indexOf(w.kind) >= 0 || tag === "hl_agent_foreign" || tag === "hl_key_plain";
-}
+/* 那顆鈕叫〔重新連接〕還是〔續期〕:查到不是這個帳戶授權的、明文才是重新連接;還沒查到結果叫〔續期〕,不看停單標記(按下去是同一件事;同網頁 hlFixText) */
+function trHlRe(r, id, now) { const w = trHlWallet(r, id, now); return !!w && ["foreign", "plain"].indexOf(w.kind) >= 0; }
 /* 存的是主錢包私鑰:請用戶換錢包,不是重新連接(那只收原本那個主錢包;Wei 12-22)。查過的照帳戶讀數,還沒查到才看停單原因:
    換好錢包後,停單原因要等按〔啟動下單〕才清(同網頁 blaveHl.mainKey) */
 function trHlMain(r, id, now) { return trHlNoSign(r, id, now) === "hl_main_key"; }
@@ -1941,6 +1940,10 @@ function trHlHaltKey(r, reason) {
   const k = trHlKind(r, id, tag, a ? trAcctState(r, trAcctUnhalted(a), true) === "fail" : !!e && !e.ok && !trPosPending(e));
   if (k === "lost" && tag === "hl_main_key" && !trHlMain(r, id)) return null;   // 換過錢包了,那句不再是事實
   return !k ? null : k === "unread" ? "macct.why.unread" : k === "check" ? "macct.why.hlCheck" : TR_HL_HALT[TR_HL_KIND_TAG[k] || tag];
+}
+// 整機的頁首在講讀不到帳、又不是選進那個帳戶:「這個帳戶」不知道是哪一個,不寫(帳戶表已經寫了)
+function trHlUnreadAll(r, reason, scope) {
+  return !!r && !r.__acct && trMulti(r) && !(scope && scope.id === trHlHaltId(reason)) && trHlHaltKey(r, reason) === "macct.why.unread";
 }
 const trHlBtnKey = (r, id, now) => (trHlMain(r, id, now) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
@@ -4154,7 +4157,7 @@ function trStateParts(state) {
       // 對帳器活著)又讀得到時平倉停損照走,只寫「已暫停」(同網頁 9c4865fea oldUp);原因句接「一度讀不到，現在正常」或「讀不到{V}帳戶」
       const hr = !hs && !ask ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "", rd = !!rt && why.slice(-rt.length) === rt;
       const oldUp = rd && hr.up && !trHaltFreeze(r) && r.halt.holds_all !== true && trRecAlive(r);
-      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; } }
+      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd || !!(hs && hs.read); } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   // 帳戶視圖(trAcctLens):只有這個帳戶的對帳器停了,寫跟列上同一個詞;不寫「尚未啟動」
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(r.__acct ? (rec.heartbeat_at ? "macct.died" : "macct.diedNoT") : zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
@@ -8403,9 +8406,9 @@ function trHlLostHere(r) { const id = r.__acct || (trMulti(r) ? null : "hyperliq
 function trHlLostTitle(r, id) { return trMulti(r) || r.__acct ? t("tr.hl.lostTitleN", { name: trAcctName(r, id, (v) => trVenueLabel(v, true)) }) : t("tr.hl.lostTitle"); }
 /* 錢包列的狀態:錢包本身壞了先講(續期或重新連接救得回來的那一種),再講這台電腦找不到私鑰 */
 function trHlRowState(r, id) { const w = trHlWallet(r, id, Date.now()); return trHlLost().indexOf(id) >= 0 && !(w && ["gone", "main_key", "foreign", "plain"].indexOf(w.kind) >= 0) ? { kind: "lost" } : w; }
-/* API 錢包列(兩個視角,同網頁):一行狀態、不放鈕。還沒讀過就不出 */
+/* API 錢包列(兩個視角,同網頁):一行狀態、不放鈕。還沒讀過就不出;沒查到結果、停單標記是主錢包私鑰照標記講(同帳戶表與那顆鈕),另外三種標記不看 */
 function trHlRow(r, id) {
-  const w = trAcctVenue(id) === "hyperliquid" ? trHlRowState(r, id) : null; if (!w) return null;
+  const w = trHlKind(r, id, trHlHalt(r, id)) === "main_key" ? { kind: "main_key" } : trAcctVenue(id) === "hyperliquid" ? trHlRowState(r, id) : null; if (!w) return null;
   const p = trEl("p", "pf-note hl-wallet"), date = w.until ? p3Ymd(w.until) : "", bad = ["gone", "main_key", "foreign", "plain", "lost"].indexOf(w.kind) >= 0;
   const v = trEl("span", "v" + (bad ? " bad" : w.kind === "soon" ? " soon" : ""), t({ ok: "tr.hl.until", soon: "tr.hl.left", unknown: "tr.hl.untilUnknown", gone: "tr.hl.gone", main_key: "tr.hl.mainKey", foreign: "tr.hl.foreign", plain: "tr.hl.plain", lost: "tr.hl.lost" }[w.kind], { date, n: w.days }));
   if (w.kind === "gone") { v.title = t("tr.hl.goneTip"); v.tabIndex = 0; v.classList.add("has-tip"); }
