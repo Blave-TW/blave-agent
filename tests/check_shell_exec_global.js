@@ -71,10 +71,11 @@ const sent = [], said = [], tracked = [];
 const ctx = vm.createContext({ LANG: "zh", J, document: { createElement: mk, createDocumentFragment: () => mk("#frag"), createTextNode: (s) => ({ tag: "#text", textContent: s, children: [] }) }, sent, said, tracked,
   t: (k, p) => k + (p ? J(p) : ""), srSay: (m) => said.push(m), trackFeature: (n) => tracked.push(n), trPollSoon() {}, trPaint() {}, trPaintSet() {},
   trTwBroker: (id) => id === "capital" || id === "president" || (id === "sinopac" && ctx.SINOPAC_LOCAL_ON), ENV: { cur: "local" }, trSendError: (res) => "ERR:" + (res && res.error),
-  trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; }, trAcctList: (r) => (r.trade_accounts || []).map((a) => ({ id: a.id, venue: a.id.replace(/__a\d+$/, "") })) });
+  trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; }, trVenueLabel: (v) => v });
 const TA = { value: "", focused: 0, sel: null, focus() { this.focused++; }, setSelectionRange(a, b) { this.sel = [a, b]; } };
 Object.assign(ctx, { $: (id) => (id === "ta" ? TA : null), autosize() {}, paneSt: { chat: { off: true } }, paneToggle(n, off) { ctx.paneSt.chat.off = off; } });
-["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trCatchHow", "trSetRow", "trSetTip", "trExecSection", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
+["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trCatchHow", "trSetRow", "trSetTip", "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctList", "trAcctFillNames", "trScopeAcct", "trExecTw", "trExecSection", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
+vm.runInContext((trade.match(/^const TR_ACCT_(?:ID|SCOPED)_RE = .*$/gm) || []).join("\n").replace(/^const /gm, "var "), ctx);
 vm.runInContext(`var SINOPAC_LOCAL_ON = false; var trTipSeq = 0; var TR_TWAP_DEFAULT_MIN = 15; var REP = null; var VID = "binance"; function trReport() { return REP; } function trVenueId() { return VID; }
   var TR = { env: "local", open: true, sig: {}, sending: {}, exec: { edit: null, err: null, raw: null },
     api: { tradeSend: async (cmd, args) => { sent.push([cmd, args]); return globalThis.NEXT || { ok: true }; } } };
@@ -98,8 +99,8 @@ for (const tw of ["president", "capital"]) {
   ok(`③ ${tw}(帳戶全部是台灣期貨券商):沒得選,寫「市價」、原因在它的 tooltip,不畫選單與時長格、不另寫一行`, !find(box, "tr-exec-sel") && !find(box, "tr-exec-min")
     && tipOf(box, "tr.exec.market") === "tr.exec.tw" && note(box) === undefined);
   box = paint(Object.assign(rep({ type: "twap", duration_min: 30 }), { trade_accounts: [{ id: tw }, { id: "okx__a2" }] }), tw); sel = find(box, "tr-exec-sel");
-  ok(`③ ${tw}＋加密帳戶:選單停用、顯示市價、沒有時長格、不列「自訂，跟 agent 說」(同網頁)、那一行講統一／群益一律市價`, sel.disabled && sel.value === "market" && !find(box, "tr-exec-min")
-    && J(sel.children.map((o) => o.value)) === J(["market", "twap", "chase"])
+  ok(`③ ${tw}＋加密帳戶、全部帳戶:選單可以改、寫存著的值與時長、列「自訂，跟 agent 說」(同網頁)、那一行講台灣期貨一律市價`, !sel.disabled && sel.value === "twap" && find(box, "tr-exec-min").value === "30"
+    && J(sel.children.map((o) => o.value)) === J(["market", "twap", "chase", "custom-ask"])
     && note(box) === "tr.exec.tw");
 }
 // 永豐開放後(旗標開)同樣停用、同一行;那一行不點名券商(設計稽核 11-24 必修 3:「台灣期貨一律以市價下單。」),之後再加券商不用改字
@@ -108,7 +109,7 @@ ctx.SINOPAC_LOCAL_ON = true;
 box = paint(rep({ type: "chase" }), "sinopac");
 ok("③ 旗標開、只有 sinopac:寫「市價」、原因在 tooltip", !find(box, "tr-exec-sel") && tipOf(box, "tr.exec.market") === "tr.exec.tw" && note(box) === undefined);
 box = paint(Object.assign(rep({ type: "chase" }), { trade_accounts: [{ id: "sinopac" }, { id: "binance__a2" }] }), "sinopac"); sel = find(box, "tr-exec-sel");
-ok("③ 旗標開、sinopac＋加密帳戶:選單停用、顯示市價、那一行是 tr.exec.tw", sel.disabled && sel.value === "market" && note(box) === "tr.exec.tw");
+ok("③ 旗標開、sinopac＋加密帳戶、全部帳戶:選單可以改、寫存著的值、那一行是 tr.exec.tw", !sel.disabled && sel.value === "chase" && note(box) === "tr.exec.tw");
 ctx.SINOPAC_LOCAL_ON = false;
 box = paint({ config: null }, "okx");
 ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel") && /tr\.exec\.unread/.test(text(box)));
@@ -185,7 +186,7 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
   ok("⑤ tr.exec.tw 不點名券商:中文「台灣期貨一律以市價下單。」、英文一句;twSp 與旗標分支都不在了",
     /"tr\.exec\.tw": "台灣期貨一律以市價下單。"/.test(zh) && /"tr\.exec\.tw": "Taiwan futures orders always go out at market\."/.test(en)
     && !/twSp/.test(S + trade) && ["en", "zh"].every((l) => !/twSp/.test(read(path.join(SHELL, "i18n", l + ".po"))))
-    && /if \(tw && !allTw\) box\.appendChild\(trEl\("p", "pfs-msg tr-exec-note", t\("tr\.exec\.tw"\)\)\);/.test(trade));
+    && /if \(tw\.some && !tw\.every\) box\.appendChild\(trEl\("p", "pfs-msg tr-exec-note", t\("tr\.exec\.tw"\)\)\);/.test(trade));
   ok("⑤ tr.exec.all 退役:.po、strings.js、trade.js 都沒有", !/tr\.exec\.all\b/.test(S + trade) && ["en", "zh"].every((l) => !/msgid "tr\.exec\.all"/.test(read(path.join(SHELL, "i18n", l + ".po")))));
   ok("⑤ 入口那一句照網頁的字(workspace_pf_exec_custom_ask / _prefill)", /"tr\.exec\.customAsk": "自訂，跟 agent 說"/.test(zh) && /"tr\.exec\.customPrefill": "我想自訂下單方式："/.test(zh)
     && /"tr\.exec\.customAsk": "Custom — tell the agent"/.test(en) && /"tr\.exec\.customPrefill": "I want a custom execution style: "/.test(en));
@@ -206,6 +207,9 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
       ["設定讀不到:當市價", how(null, { rep: { config: null } }), "tr.opt.catchHow.market"],
     ];
     vm.runInContext("TR.exec.edit = null", ctx);
+    // 帳戶那一列開的框、還沒讀到帳(視圖裡沒有可用的交易所,trVenueId 是 null):照那個帳戶的交易所
+    for (const [id, want] of [["capital__a2", "tr.opt.catchHow.market"], ["okx__a2", 'tr.opt.catchHow.twap{"min":"30"}']]) {
+      ctx.VID = null; vm.runInContext("TR.exec.edit = null", ctx); cases.push([id + " 讀不到帳", vm.runInContext("(r) => trCatchHow(r, trVenueId())", ctx)(Object.assign(rep({ type: "twap", duration_min: 30 }), { __acct: id })), want]); }
     const bad = cases.filter((c) => c[1] !== c[2]).map((c) => c[0] + " 得 " + c[1]);
     ok("⑥ 補齊部位的「怎麼下」:四種、統一／群益一律市價、送出中優先、舊 runtime、讀不到設定", !bad.length, bad.join(";"));
     const ST = new Function(S + "\nreturn STRINGS;")(), fill = (s, v) => Object.keys(v).reduce((a, k) => a.split("{" + k + "}").join(v[k]), s);

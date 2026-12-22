@@ -880,6 +880,10 @@ async function snapRun() {
           /tr\.means\.2a? \{"venue":" sinopac、binance "\}/.test(tx) && /tr\.means\.4/.test(tx) && /tr\.means\.twStop \{"venue":" sinopac "\}/.test(tx)
           && /macct\.catchDescMix \{"tw":" sinopac ","how":"tr\.opt\.catchHow\.twap/.test(tx) && !/macct\.catchDescMix/.test(txM) && /tr\.opt\.catchDesc \{"how":"tr\.opt\.catchHow\.market"\}/.test(txM),
           tx.split("\n").filter((x) => /tr\.means|catchDesc/.test(x))); }
+      // 只剩加開的期貨商帳戶(回報的 id 是 capital__a2,order／account 是 false):整台存著 TWAP,補齊照樣講市價
+      { mkw({ vid: null, report: { venues: { capital__a2: { credentials: true, pair: true, order: false, account: false } }, config: { amounts: { t: 1 }, allocations: { t: { capital__a2: 1 } }, execution_default: { type: "twap", duration_min: 5 } },
+          trade_accounts: [{ id: "capital__a2", name: "群", bound: true, halt: {} }] } });
+        const tx = $("del-body").all().map((n) => n.textContent || "").join("\n"); ok("整機框:只剩加開的台灣期貨帳戶,補齊講市價、不講 TWAP", /tr\.opt\.catchDesc \{"how":"tr\.opt\.catchHow\.market"\}/.test(tx) && !/catchHow\.twap/.test(tx), tx.split("\n").filter((x) => /catchDesc/.test(x))); }
       await w.press(); await new Promise((r) => setTimeout(r, 5));
       ok("…按下補齊:送整機 resume {}(不帶 accounts)", J(w.sent) === J(["resume"]) && J(w.env.args) === J([{}]), [w.sent, w.env.args]);
       const w2 = mkw(); cur.a2 = p2(9); await w2.press(); await new Promise((r) => setTimeout(r, 5));

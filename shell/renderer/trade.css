@@ -750,10 +750,16 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .pf-log-row .ts { width: 84px; }
   /* 一次只能連一個交易所,狀態帶已經寫了是哪一家:窄欄時這一欄是多餘的;單位同部位表收到表下一行 */
   .pf-log-row .ex, .pf-log-row .ccy:not(.lots) { display: none; }   /* 「口」不收:沒有單位的口數會被讀成錢 */
+  .pf-log.multi-ccy .pf-log-row .ccy { display: inline; }   /* 不只一種幣:表下那一行寫不下,留在列內 */
   .ex.is-acct { max-width: 96px; }
   .pf-log-row .ex.is-acct { display: block; }
   .pf-log { grid-template-columns: max-content max-content max-content max-content max-content; }   /* .ex 收起來,少一欄 */
-  .pf-log.has-acct { grid-template-columns: max-content max-content max-content max-content max-content max-content; }
+  /* 全部帳戶(同網頁 ≤768):一列放不下六欄,帳戶名留在第一行最右,金額與價格折到第二行 */
+  .pf-log.has-acct { grid-template-columns: max-content max-content minmax(0, 1fr) max-content; justify-content: stretch; }
+  .pf-log.has-acct .pf-log-row { row-gap: var(--space-2); }
+  .pf-log.has-acct .pf-log-row > .ex { grid-row: 1; grid-column: 4; justify-self: end; }
+  .pf-log.has-acct .pf-log-row > .amt { grid-row: 2; grid-column: 2 / 4; justify-self: start; }
+  .pf-log.has-acct .pf-log-row > .px { grid-row: 2; grid-column: 4; text-align: right; }
 }
 /* app.js 的 MAIN_MIN = 480:現行設定下這一段不會觸發,留著當保險(哪天中欄下限調低才用得到) */
 @container (max-width: 400px) {
@@ -1216,6 +1222,26 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 淨值倍數是合計後面另一塊(不放「·」):隔 16,放不下整塊掉到下一行靠右 */
 .pf-total .tot > .mult, .pf-total .tot > .pf-mult-w { display: inline-block; margin-left: var(--space-16); white-space: nowrap; }
 .po-bridge { font-size: 12px; }
+/* 全部帳戶的部位、資產:一個帳戶一組,看起來是一張表(同網頁 .acct-grp-*):組標題＝圖、名字、交易所、狀態,小計靠右;組與組靠上方間距分開、不畫線 */
+.pf-tbl tr.acct-grp-row > td { max-width: 0; padding: calc(var(--space-16) + var(--space-4)) 0 var(--space-6); border-bottom: 0; }   /* max-width 0:跨欄那一格不撐寬表 */
+.pf-tbl tbody:first-of-type tr.acct-grp-row > td { padding-top: var(--space-8); }
+.pf-tbl tr.acct-grp-extra > td { max-width: 0; padding: var(--space-4) 0 var(--space-8); border-bottom: 0; white-space: normal; }
+.pf-tbl tr.acct-grp-row + tr.grp td, .pf-tbl tbody:first-of-type tr.acct-grp-row + tr.grp td { padding-top: var(--space-4); }
+.acct-grp-extra > td > :first-child { margin-top: 0; }
+.acct-grp-extra .pf-total { padding-top: 0; border-top: 0; }
+.acct-grp { padding-bottom: var(--space-12); }
+.acct-grp > .acct-grp-h { padding: calc(var(--space-16) + var(--space-4)) 0 var(--space-6); }
+.pf-sec + .acct-grp > .acct-grp-h { padding-top: var(--space-8); }
+.acct-grp-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-8); min-width: 0; font: 600 var(--text-12)/1.5 var(--font-sans); color: var(--ink); text-align: left; white-space: nowrap; }
+.acct-grp-h :is(.acct-logo, .acct-logo-gap) { align-self: center; }
+.acct-grp-h .nm { min-width: 0; max-width: 20em; overflow: hidden; text-overflow: ellipsis; }
+.acct-grp-h .sub { font-weight: 400; color: var(--ink-3); }
+.acct-grp-h .st { font-weight: 400; color: var(--ink-2); }
+.acct-grp-h .sum { margin: 0 0 0 auto; padding: 0; border-top: 0; min-width: 0; font-weight: 400; color: var(--ink-2); }
+.acct-grp-h .sum .tot { white-space: normal; }
+.acct-grp-h .sum .amt { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.acct-grp-h .sum .amt .lbl { margin-right: var(--space-8); font-family: var(--font-sans); color: var(--ink-2); }
+.pf-tbl tbody.is-stale td.n, .acct-grp.is-stale .w-amt { color: var(--ink-3); }
 .pf-tbl td.note.po-det { padding-top: 0; font: 11px var(--font-sans); color: var(--ink-3); }
 /* 啟動確認框「照策略組合 N 支策略,合計 ≈ X 下單」:句子裡的半形空格在 CJK 字旁只剩一條縫,補 4 讓「合計 ≈」跟表底一樣分得開 */
 .del-body .plan-tot.approx { margin-left: var(--space-4); }
@@ -1382,10 +1408,10 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .ar + .ar { box-shadow: inset 0 1px 0 var(--border-hairline); }
 .ar .c-name { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .ar .nmw { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
-/* 名字是切到那個帳戶的鈕:字自己截斷,熱區 44 由 ::before 往上下撐(截斷要 overflow:hidden,掛在裡層的 .tx) */
+/* 名字是切到那個帳戶的鈕:放不下就換行、不截斷(名字相近的兩個帳戶截成一樣,旁邊就是〔暫停下單〕);熱區由 ::before 補到 44,本身夠高就不多撐,相鄰兩列不重疊 */
 .ar .nm { position: relative; max-width: 100%; padding: 0; font-size: var(--text-13); font-weight: 600; line-height: 20px; text-align: left; color: var(--ink); }
-.ar .nm::before { content: ""; position: absolute; inset: -12px auto -12px calc(-1 * var(--space-4)); width: max(100% + var(--space-8), 44px); }
-.ar .nm .tx { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar .nm::before { content: ""; position: absolute; inset: min(0px, (100% - 44px) / 2) auto min(0px, (100% - 44px) / 2) calc(-1 * var(--space-4)); width: max(100% + var(--space-8), 44px); }
+.ar .nm .tx { display: block; white-space: normal; overflow-wrap: anywhere; }
 @media (hover: hover) {
   .ar .nm:hover { text-decoration: underline; text-underline-offset: 3px; }
 }

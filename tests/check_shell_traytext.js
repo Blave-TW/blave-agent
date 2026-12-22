@@ -257,6 +257,9 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
     && D({ today: null, report: rep([o(NOW - 13 * 3600e3)]) }, LB, NOW) === "" && D(null, LB, NOW) === "");
   t("§5 送出沒確認／確認沒成交不算;別家交易所的單不算(同交易歷史 trOrdersShown);ts 是秒數也認",
     D({ report: rep([o(NOW - 60e3, { fill_state: "unconfirmed" }), o(NOW - 60e3, { fill_state: "unfilled" }), o(NOW - 60e3, { exchange: "okx" }), { ts: NOW / 1000 - 30, exchange: "paper" }]) }, LB, NOW) === " · 成交 1 筆");
+  { const RAW = { credentials: true, pair: true, order: false, account: false }, multi = (ta) => ({ venues: { paper: V, okx__a2: RAW }, trade_accounts: ta, orders: [o(NOW - 60e3, { account: "paper" }), o(NOW - 60e3, { exchange: "okx", account: "okx__a2" }), o(NOW - 60e3, { exchange: "okx", account: "okx__a9" })] });
+    t("§5 多帳戶:加開帳戶的成交也算(真的回報 order／account 是 false),清單上沒有的不算;清單只有原本那個帳戶照舊",
+      D({ report: multi([{ id: "paper" }, { id: "okx__a2" }]) }, LB, NOW) === " · 成交 2 筆" && D({ report: multi([{ id: "paper" }]) }, LB, NOW) === " · 成交 1 筆"); }
   t("§5 字還沒交(缺 stDayPnl／stFills／stFill)→ 那一欄不出;沒有幣別 → 損益那欄不出", D({ today: { pnl: 1 }, ccy: "USDT", report: rep([]) }, {}, NOW) === ""
     && D({ today: { pnl: 1 }, report: rep([]) }, LB, NOW) === "");
   t("§5 雲端回報是不可信輸入:幣別只收 2–8 個英文字母,orders 不是陣列就當沒有", D({ today: { pnl: 1 }, ccy: "<b>", report: { venues: { paper: V }, orders: "x" } }, LB, NOW) === "");
