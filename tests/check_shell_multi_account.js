@@ -155,7 +155,7 @@ ok("清單版型:原本那一列的原因句(Binance 重查紅／灰句、IP 晶
   && /const li = listed && acct \? \[\.\.\.box\.querySelectorAll\("\.macct-row"\)\]\.find\(\(x\) => x\.dataset\.acct === acct\) : null; if \(!li\) return box;/.test(set));
 ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(trSetList,兩個視角);重畫條件含清單",
   /const accts = trAcctRows\(r\); if \(accts\) box\.appendChild\(accts\);/.test(set) && /!!TR\.sending\.execution, trAcctRowsSig\(r\), trCtpAny\(\) && trCtpMulti\(r, id\),/.test(set)
-  && /const listed = trSetList\(r\);\n\s*if \(!listed\) box\.appendChild\(row\);/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /TR_ACCT_STATE_KEY_HERE\[s\]/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
+  && /const listed = trSetList\(r\);\n\s*if \(!listed\) \{ box\.appendChild\(row\); const hw = trHlRow\(r, id\); if \(hw\) box\.appendChild\(hw\); \}/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /TR_ACCT_STATE_KEY_HERE\[s\]/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
 
 // 真的跑一次 trAcctRows 與 trCtproSection(假 DOM):名字只進 textContent、塞 <script> 與 30 個 W 都照字畫(截 20)、狀態點對、CTPro 選項真的停用
 { const node = (tag) => ({ tag, className: "", kids: [], text: "", title: "", id: "", dataset: {}, attrs: {}, disabled: false, value: "",
@@ -166,7 +166,7 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
   const document = { createElement: node, createDocumentFragment: () => node("#frag") };
   const ctx = { document, t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
     trAcctList, trAcctStateHere, trAcctAlert, TR_ACCT_STATE_KEY_HERE, trMulti, trCtpMulti, trAcctLegacy, TR_ACCT_MAX, CX_LOCAL_REAL: ["binance", "okx"], cxVenueOpen: () => true, CAPITAL: "capital",
-    TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {}, CX_VENUES: { binance: {}, okx: {} }, cxCloudBehind: () => false, trAcctCloudFull: () => false };
+    TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {}, CX_VENUES: { binance: {}, okx: {} }, cxCloudBehind: () => false, trAcctCloudFull: () => false, trHlRow: () => null };
   const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
   const R = mkR(ctx);
   const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
@@ -398,7 +398,7 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
     && (() => { const r2 = Object.assign({}, r, { halt: { halted: false }, trade_accounts: [r.trade_accounts[0], { id: "okx__a2", bound: true, halt: { halted: true, source: "web" } }] }), l2 = trAcctLens(r2, "okx__a2");
       return l2.halt.halted === true && trAcctState(l2, r2.trade_accounts[0]) === "run"; })());   // 看的帳戶自己暫停著:換上去的 halt 不能把別的帳戶也算成整機暫停
   ok("…清單列的出口照帳戶自己的狀態挑(整機暫停時讀帳失敗照給〔重新測試〕、券商登入停了照給〔重新登入〕)",
-    /const so = trAcctStateHere\(r, a, true\);\n\s*if \(legacyRow && so === "fail" && !tw\)/.test(cutF(src, "trAcctRows")) && /else if \(tw && \(so === "setup" \|\| so === "fail"\)\)/.test(cutF(src, "trAcctRows"))); }
+    /const so = trAcctStateHere\(r, a, true\);\n[^\n]*\n\s*if \(wallet && rekey[^\n]*\n\s*else if \(legacyRow && so === "fail" && !tw\)/.test(cutF(src, "trAcctRows")) && /else if \(tw && \(so === "setup" \|\| so === "fail"\)\)/.test(cutF(src, "trAcctRows"))); }
 // ── 設計稽核 r2(12-21)N1、N3、N5、N8、M13、N6、N9、S7 ──
 { const pf = fs.readFileSync(path.join(R, "portfolio.js"), "utf8"), cutP = (n) => cutF(pf, n), css = fs.readFileSync(path.join(R, "trade.css"), "utf8");
   const TR_ACCT_REFUSE_KEY_C = (0, eval)("(" + /const TR_ACCT_REFUSE_KEY_C = (\{[\s\S]*?\});/.exec(src)[1] + ")");
