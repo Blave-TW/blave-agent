@@ -297,6 +297,9 @@ for venue in ("sinopac", "president"):
     put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
     press(ws, 2)
     n = sent(ws)
+    row = get(ws, "manager/order_errors.json")[-1]
+    check("kind" not in row and row["error"] == "[order_reject:market_closed] close-all: 休市中沒有平倉，部位還在、沒有停損，開盤後要自己平",
+          f"{venue}:…再按時說沒有平倉,不說上一筆在等開盤", row)
     opened(ws, venue)
     press(ws, 3)
     got = claim(ws, venue)
@@ -308,6 +311,10 @@ for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("preside
         f.write("{")
     press(ws, 1)
     check(sent(ws) == want, f"{venue}:停放檔讀不到,{'開盤前先不送' if shut else '盤中照送'}", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
+    if shut:
+        row = get(ws, "manager/order_errors.json")[-1]
+        check("kind" not in row and row["error"] == "close-all: 結果不明的單的紀錄讀不到，這次沒有平倉。請稍後再按一次，或到交易所核對部位。",
+              f"{venue}:…說紀錄讀不到,不說上一筆在等開盤", row)
 
 shutil.rmtree(base, True)
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))

@@ -430,17 +430,17 @@ def _next_open(now):
 def _unreadable_hold(now):
     """What is parked cannot be read: held only while the market is shut (waiting for the open costs nothing)."""
     at = _next_open(now)
-    return (True, float(at) + SINOPAC_SETTLE_S) if at else (False, None)
+    return (True, float(at) + SINOPAC_SETTLE_S, "unreadable") if at else (False, None, None)
 
 
 def _sinopac_close_queued(key, now=None):
-    """(held, until): a 永豐 close of `key` that did not fill. Sent before the open it may sit queued:
-    whether 永豐 refuses a second one beside it is not known, so held to that open plus settle, as the
+    """(held, until, why, as _close_held): a 永豐 close of `key` that did not fill. Sent before the open it may
+    sit queued: whether 永豐 refuses a second one beside it is not known, so held to that open plus settle, as the
     reconciler's own gate and _row_queued — a canceled one too: its row stays parked till then, and a second
     one's fill could not be told from it. Sent in session, outcome not known: held until the reconciler has read the account after it
     and seen it unmoved (the row's `unmoved_at`), SINOPAC_READ_WAIT_S at most (no reconciler running)."""
     now = time.time() if now is None else now
-    until = 0.0
+    until, out = 0.0, False
     try:
         row = _park_rows(SINOPAC_PENDING_PATH).get(key) or {}
         for l in row.get("legs") or []:
@@ -448,11 +448,12 @@ def _sinopac_close_queued(key, now=None):
                 continue
             if l.get("queued_until"):
                 until = max(until, float(l["queued_until"]) + SINOPAC_SETTLE_S)
+                out = out or l.get("status") == "unknown" or bool(l.get("broker_ack"))
             elif l.get("broker_ack") and float(row.get("unmoved_at") or 0) <= float(l["at"]):
-                until = max(until, float(l["at"]) + SINOPAC_READ_WAIT_S)
+                until, out = max(until, float(l["at"]) + SINOPAC_READ_WAIT_S), True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return _unreadable_hold(now)
-    return (True, until) if until > now else (False, None)
+    return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
 def _outcome_open(result):
@@ -465,31 +466,32 @@ def _outcome_open(result):
 
 
 def _president_close_queued(key, side, now=None):
-    """(held, until): a 統一 order that closes `key`'s `side`, sent before the open and not filled: held to
-    that open plus settle, a canceled one too (_sinopac_close_queued). 統一 refuses a close beyond the lots held
+    """(held, until, why, as _close_held): a 統一 order that closes `key`'s `side`, sent before the open and not
+    filled: held to that open plus settle, a canceled one too (_sinopac_close_queued). 統一 refuses a close beyond the lots held
     (9868) but not one that takes the user's own lots of the month. In session nothing is held."""
     now = time.time() if now is None else now
-    until = 0.0
+    until, out = 0.0, False
     try:
         for row in _park_rows(PRESIDENT_PENDING_PATH).values():
             for l in (row.get("legs") or []) if row.get("root") == key else []:
                 if l.get("queued_until") and (float(l["lots"]) < 0) == (side == "long"):
-                    until = max(until, float(l["queued_until"]) + PRESIDENT_SETTLE_S)
+                    until, out = max(until, float(l["queued_until"]) + PRESIDENT_SETTLE_S), out or _outcome_open(l)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return _unreadable_hold(now)
-    return (True, until) if until > now else (False, None)
+    return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
 def _close_held(vid, key, side):
-    """(held, until): is an earlier close of `key` still out, so that a second one must not go beside it."""
+    """(held, until, why): is an earlier close of `key` still out, so that a second one must not go beside it. why, for a
+    hold with none out: "ended" (the broker said the parked one is over, its row stays till the open) or "unreadable"."""
     venue = venue_of(vid)
     if venue == venue_traits.CAPITAL:
-        return _capital_close_queued(key)
+        return (*_capital_close_queued(key), None)
     if venue == _SINOPAC:
         return _sinopac_close_queued(key)
     if venue == venue_traits.PRESIDENT:
         return _president_close_queued(key, side)
-    return False, None
+    return False, None, None
 
 
 def _waits_open(until, now):
@@ -527,11 +529,15 @@ def _broker(vid):
 KIND_UNCONFIRMED = "close_unconfirmed"
 
 
-def _held_row(vid, key, until):
+def _held_row(vid, key, until, why=None):
     now, broker = time.time(), _broker(vid)
     extra = {"kind": "manual_close_required", "symbols": key, "reason": "queued"}
     at = _shown(until, now, up=True) if until else None
     opening = _waits_open(until, now)
+    if opening and why == "unreadable":
+        return ("close-all: 結果不明的單的紀錄讀不到，這次沒有平倉。請稍後再按一次，或到交易所核對部位。",)   # as _flatten's own
+    if opening and why == "ended":
+        return ("close-all: [order_reject:market_closed] 休市中沒有平倉，部位還在、沒有停損，開盤後要自己平",)   # as _refuse_tw_futures
     if opening:
         return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 後部位還在，再按一次「暫停並關閉部位」。",
                 {**extra, "open": _shown(opening, now), "until": at})
@@ -547,7 +553,7 @@ def _no_report_row(vid, key, side, result):
     """The row of a close the broker has not reported, asked after it was parked: what it says about pressing
     again is what _close_held will do. None: before the open with nothing holding a second one back."""
     now, broker = time.time(), _broker(vid)
-    held, until = _close_held(vid, key, side)
+    held, until, _why = _close_held(vid, key, side)
     at = _shown(until, now, up=True) if held and until else None
     opening = _waits_open(until, now) if held else None
     extra = {"kind": KIND_UNCONFIRMED, "symbols": key}
@@ -1913,13 +1919,13 @@ def _flatten():
                         continue
                     else:
                         size = min(size, float(led["size"]) / price)
-                held, until = _close_held(vid, key, side)
+                held, until, hold_why = _close_held(vid, key, side)
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
                     unclosed.add(key)
                     _note(vid, key, "queued")
                     logging.warning(f"[{vid}] {key}: an earlier close is not reported yet — not sent again")
-                    _record_order_error(key, vid, *_held_row(vid, key, until))
+                    _record_order_error(key, vid, *_held_row(vid, key, until, hold_why))
                     errors += 1
                     continue
                 held_back = _held(vid, key)
