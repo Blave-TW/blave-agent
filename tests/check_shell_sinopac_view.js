@@ -203,10 +203,11 @@ ok("稽核 C1:雲端視角不叫人重開 Blave,講主機那一句;讀不到帳�
   ok("其他讀帳失敗照舊是串接失敗:權益讀不到、SnapshotLag 卻沒有權益、部位讀失敗但不是 SnapshotLag",
     [eqFail, noEq, other].every((e) => !pc.trPosPending(e) && !pc.trEqOk(e) && pc.trFailedIds(rep(e)).length === 1));
   ok("部位仍是讀不到(ok 不改):自動下單頁不把它當 0——帳上與差額寫「—」、表底一句、細節行與策略外不畫",
-    lag.ok === false && /const posPend = recon && !firstRead && trVenueIds\(r\)\.some\(\(id\) => trPosPending\(trLiveEntry\(r, id\)\) \|\| !!trVenueWait\(r, id\)\);/.test(trade)
-    && /else if \(firstRead \|\| posPend\) row\.append\(dash\(false\), dash\(false\)\);/.test(trade)
-    && /const outside = recon && !firstRead && !posPend \?/.test(trade) && /if \(trade && !firstRead && !posPend && covered\(sym\)\)/.test(trade)
-    && /if \(\(lagging \|\| firstRead\) && hs !== "dead" && hs !== "unknown"\) \{/.test(trade) && /w\.append\(sp, trEl\("span", "", t\(lagging \? "sp\.posPending" : "cap\.s\.readRun"\)\)\)/.test(trade)
+    lag.ok === false && /const posPend = recon && !firstRead && trVenueIds\(r\)\.some\(\(id\) => trPosPending\(trLiveEntry\(r, id\)\)\);/.test(trade)
+    && /posNone = \(k\) => posPend \|\| \(twNone && rowWait\(k\)\);/.test(trade)   // 還沒讀到帳的(waiting)也走同一條;行為在 check_shell_own_positions.js
+    && /else if \(firstRead \|\| posNone\(sym\)\) row\.append\(dash\(false\), dash\(false\)\);/.test(trade)
+    && /const outside = recon && !firstRead \? Object\.keys\(bk\.unmanaged\)\.filter\(\(k\) => bk\.unmanaged\[k\] && !posNone\(k\) && /.test(trade) && /if \(trade && !firstRead && !posNone\(sym\) && covered\(sym\)\)/.test(trade)
+    && /if \(\(posPend \|\| firstRead\) && hs !== "dead" && hs !== "unknown"\) \{/.test(trade) && /w\.append\(sp, trEl\("span", "", t\(posPend \? "sp\.posPending" : "cap\.s\.readRun"\)\)\)/.test(trade)
     && /function trLivePositions\(r\) \{[\s\S]{0,120}if \(!e \|\| !e\.ok \|\| !e\.positions\) return;/.test(trade)
     && /function trCfBookBad\(r\) \{\n  if \(!trVenueIds\(r\)\.some\(\(id\) => \{ const e = trLiveEntry\(r, id\); return !!e && e\.ok === false; \}\)\) return false;/.test(trade));
   ok("總權益、資產頁、設定 › 帳戶那一列看 trEqOk／trPosPending,不看 e.ok",

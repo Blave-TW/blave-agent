@@ -26,6 +26,14 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const x = over(env, { ...all, okx__a3: eq(30000, "TWD") }); ok(env + " 必修 1:幣別不同 → 一種幣一段,不加在一起", J(x.segs) === J(["3,001.00USDT", "+30,000TWD"]), x); }
     { const x = over(env, { ...all, okx__a3: eq(0) }); ok(env + " 必修 1:讀得到、真的是 0 的帳戶不算讀不到", x.sv === "3,001.00USDT" && !/eqExcl/.test(x.sl), x); }
   }
+  // 統一開通剛走完、還沒讀到(連接中,沒帶 waiting):台指期列沒有帳本寫「—」、不是 0;有帳本照帳本寫;表底不加字
+  { const go = (last) => { const w = world({ env: "cloud", report: { trade_accounts: undefined, self_ledger: true, venues: { president: { credentials: true, pair: true, order: true, account: true } }, president_connect: { worker: { status: "ok", ok_at: T0 / 1000 - 60, at: T0 / 1000 - 60 } },
+        account: { ok: false, read_at: T0 / 1000 - 5, venues: { president: { ok: false, error: "x" } } }, config: { amounts: { a: 2 }, exchanges: { a: "president" } }, states: { a: { symbol: "TXF", position: 1, market: "tw" } }, last_reconcile: last } });
+      const box = w.run("poSigTable(trReport(), trReport().config.amounts, trReport().states, 'trade')"), tds = box.all().filter((n) => n.tagName === "TD").map((n) => n.textContent);
+      return { wait: w.run("trVenueWait(trReport(), 'president')"), as: tds.slice(2, 4), foot: byCls(box, "cx-wait").length }; };
+    const none = go(null), led = go({ ts: T0 / 1000 - 60, ledger: { TXF: { side: "long", size: 1 } } });
+    ok("連接中、沒有帳本:台指期列帳上與差額「—」,表底不加字", none.wait === "connecting" && J(none.as) === J(["—", "—"]) && none.foot === 0, none);
+    ok("連接中、有帳本:照帳本寫", /1/.test(led.as[0]) && led.as[1] !== "—" && led.foot === 0, led); }
   // 必修 3、13:帳戶表第二行;必修 8:整台啟動框「也會恢復」講是哪個帳戶、哪個商品(Wei 12-22)
   const un = (sym) => ({ halted: true, source: "reconciler", at: T0 / 1000 - 60, reason: "[order_unconfirmed_unparked]" + (sym ? " " + sym + ": 1 fill" : "") }), hang = { halted: true, source: "hang_watch", at: T0 / 1000 - 60 }, usr = { halted: true, source: "web", at: T0 / 1000 - 60 };
   const nokey = { account: { ok: false, error: "bad key" } };
