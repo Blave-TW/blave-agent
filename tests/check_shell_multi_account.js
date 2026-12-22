@@ -993,6 +993,29 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     && /if \(sc\) trLensRun\(sc, trPaintTab, trPaintTab\); else trPaintTab\(\);/.test(paint) && /S\.sig\.pos = S\.sig\.assets = S\.sig\.hist = null/.test(setS));
 }
 
+// ── 存金額＋啟動的送出(spec multi-account-manage §4.2;真的跑 trSaveAcctStart):等新訊號不送 resume;還沒算過訊號先存 0,中途關框就不設金額 ──
+{ const run = async (replies, cmd, opt) => { const o0 = opt || {}, sent = [], dom = {}, log = { saved: 0, half: null, redraw: null, feat: [] }, S = { env: "local", open: true, view: "po", sig: {}, st: null, reqFor: {}, reqIds: {} };
+    const rep = { trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }], config: { amounts: { a: 5, b: 0 }, allocations: { a: { binance: 5, okx__a2: 3 }, b: {} } }, states: {} };
+    S.st = { alive: true, report: rep }; S.api = { tradeSend: async (c, args) => { sent.push([c, J(args)]); return replies.shift() || { ok: true }; }, tradeStatus: async () => { if (o0.closeAt && sent.length >= o0.closeAt) $("del-scrim").hidden = true; else rep.states = { a: {}, b: {} }; return S.st; } };
+    const el = () => ({ hidden: false, textContent: "", kids: [], appendChild(k) { this.kids.push(k); }, setAttribute() {}, querySelectorAll: () => [], focus() {} }), $ = (id) => dom[id] || (dom[id] = el());
+    let now = 0; const clock = class extends Date { static now() { return now; } }, tick = (fn, ms) => { now += ms; setImmediate(fn); };
+    const env = { TR: S, delCtx: {}, $, Date: clock, setTimeout: tick, trAllocBusy: () => null, trAllocWith, trAllocCol, trAcctLegacy, trAcctName: () => "x", trVenueLabel: (v) => v, trAllocKey: () => "k", trSend: async () => ({ ok: true }), trKindOf: () => "refused", trDisplay: (n) => n, t: globalThis.t,
+      trAcctRefuse: () => null, trAcctRefuseText: () => "", trSendError: (r) => "ERR " + r.error, delOkBusy() {}, trEl: (tag, c, x) => ({ x, setAttribute() {} }), TR_CONFIRM_CLOUD_MS: 180000, TR_WARM_READY_MS: 4000, TR_WARM_RETRY_MS: 20000, TR_WARM_POLL_MS: 2000, srSay() {}, trPaint() {}, poPaintCfg() {}, trPollSoon() {},
+      trackFeature: (n) => log.feat.push(n), delClose() { $("del-scrim").hidden = true; }, trSaveStart: async (_S, o) => { log.half = [o.cmd, o.acct, o.half]; }, trAlert() {}, trSetScope() {}, trOpen: async () => {}, trAcctRowOpener: el };
+    const f = new Function(...Object.keys(env), cutF(src, "trSignalNames") + cutF(src, "trSignalReady") + "async " + cutF(src, "trSaveAcctStart") + "; return trSaveAcctStart;")(...Object.values(env));
+    await f(S, { cmd, how: "h", acct: { id: "okx__a2", name: "副", save: { a: 30, b: 7 }, onSaved: () => { log.saved++; } }, redraw: (x) => { log.redraw = x.err; } });
+    return { sent, log, S }; };
+  const al = (a, b) => ({ a: { binance: 5, okx__a2: a }, b: { okx__a2: b } }), am = (v, w) => ["amounts", J(Object.assign({ allocations: v }, w ? { wait_account: "okx__a2" } : {}))];
+  const NOSIG = () => ({ ok: false, error: "NO_SIGNAL_YET: 「b」" });
+  PENDING.push((async () => {
+    const c = await run([], "resume"), w = await run([], "resume_wait"), z = await run([NOSIG(), { ok: true }, { ok: true }], "resume_wait"), q = await run([NOSIG(), { ok: true }], "resume_wait", { closeAt: 2 }), u = await run([{ ok: false, error: "WAIT_ACCOUNT_UNSUPPORTED" }], "resume_wait");
+    ok("存金額＋啟動:補齊 = 先存(不帶 wait_account)再走 trSaveStart 只起這個帳戶", J(c.sent) === J([am(al(30, 7))]) && J(c.log.half) === J(["resume", "okx__a2", true]) && c.log.saved === 1, c);
+    ok("…等新訊號 = 金額跟 wait_account 同一則,之後不送任何啟動指令(resume 會清掉等待)", J(w.sent) === J([am(al(30, 7), true)]) && w.log.half === null && w.log.saved === 1 && J(w.log.feat) === J(["amt_start"]), w);
+    ok("…NO_SIGNAL_YET:先存一次(已有的金額不動、新加的寫 0、不帶 wait_account),訊號算好才存真的那份", J(z.sent) === J([am(al(30, 7), true), am(al(3, 0)), am(al(30, 7), true)]) && z.log.saved === 1, z.sent);
+    ok("…等的時候關框:不再送,金額沒設上;儲存列講明(macct.warmLeft)、不算存好", J(q.sent) === J([am(al(30, 7), true), am(al(3, 0))]) && q.log.saved === 0 && q.S.save === "failed" && /^macct\.warmLeft/.test(q.S.saveErr) && q.log.half === null, [q.sent, q.S.saveErr]);
+    ok("…主機不支援、被拒:框留著講原因,不啟動", u.log.redraw === "macct.changed" && u.sent.length === 1 && u.log.half === null && u.log.saved === 0, u.log);
+  })()); }
+
 Promise.all(PENDING).then(() => { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); });
 // 有一條非同步測試卡住(promise 永遠不 resolve)時事件迴圈會排空、行程以 0 結束卻沒印結果:當紅
 process.on("beforeExit", () => { console.log("FAIL  有非同步測試沒跑完(卡住的 promise)"); process.exit(1); });
