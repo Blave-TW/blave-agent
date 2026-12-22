@@ -8157,6 +8157,12 @@ def _remove_account(acct, clear_book):
             _sweep_env_temps()
     _write_ui_cred_manifest(kept)
     left = []
+    if venue_traits.venue_of(acct) == HL:   # its key leaves the store (spec hyperliquid §3.7), as in an unbind
+        try:
+            hyperliquid_connect.drop_account(acct)
+        except Exception as e:
+            left.append("hyperliquid_key")
+            _log(f"account {acct}: hyperliquid key not dropped ({type(e).__name__})")
     if _fixed_names(venue_traits.venue_of(acct)):   # its vault, certificate, worker records, CTPro route
         names = sorted(drop)
         for what, fn in (("capital_vault", lambda: capital_connect.drop_vault(names)),

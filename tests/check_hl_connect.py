@@ -24,6 +24,7 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_connect.py
 """
+import contextlib
 import json
 import os
 import socket
@@ -781,6 +782,59 @@ for prefix in ("HYPERLIQUID", "HYPERLIQUID__A2"):
               "G …approved → bound, .env names it, the signer signs with it, the lost one is off both files", (ACKS, got, e2))
         check(os.path.exists(HALT), "G …the halt stays for the user to lift")
         os.remove(HALT)
+
+# ── U one of two Hyperliquid accounts deleted ───────────────────────────────────────────────────────────────────
+def two_accounts():
+    """hyperliquid (MAIN) and hyperliquid__a2 (MAIN2), each bound with its own key → their addresses."""
+    global N
+    with open(P(".env"), "w") as fh:
+        fh.write(f"blave_api_key=data\nHYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{A3}\n"
+                 f"HYPERLIQUID__A2_API_KEY={MAIN2}\nHYPERLIQUID__A2_SECRET_KEY=vault:{A4}\n")
+    with open(P("manager", "accounts.json"), "w") as fh:
+        json.dump({"accounts": {a: {"venue": "hyperliquid", "name": a, "kind": "normal"}
+                                for a in ("hyperliquid", "hyperliquid__a2")}, "seq": 2}, fh)
+    for path in (VAULT, PUBLIC):
+        with open(path, "w") as fh:
+            json.dump({"v": 1, "keys": {}, "pending": {}}, fh)
+    with contextlib.suppress(FileNotFoundError):   # the account ids recorded for the machines above
+        os.remove(P("manager", "ledger_seed.json"))
+    out = []
+    for acct, main in (("hyperliquid", MAIN), ("hyperliquid__a2", MAIN2)):
+        N += 1
+        r = keygen(account=acct, n=N)
+        ROLES[r["agent_address"]] = ("agent", main)
+        hc.confirm_tick()
+        out.append(r["agent_address"])
+    assert set(load(PUBLIC)["keys"]) == set(load(VAULT)["keys"]) == set(out)
+    return out
+
+
+def signs(prefix):
+    """The signer's answer for this account now: "ok", or what it says; asked again past the grace, as the reader does."""
+    e = env_lines()
+    env = {"HYPERLIQUID_API_KEY": e.get(prefix + "_API_KEY"), "HYPERLIQUID_SECRET_KEY": e.get(prefix + "_SECRET_KEY")}
+    try:
+        for later in (0, hl_sign.MISSING_GRACE_S + 1):
+            hl_sign._now = lambda: time.time() + later
+            hl_sign.check_network(True)
+            _, kb = hl_sign._resolve(env, True)
+            if "vault:" + hl_sign.address_from_private_key(kb) != env["HYPERLIQUID_SECRET_KEY"]:
+                return "another key"
+            if hl_sign.key_present(env) is not True:
+                return f"key_present {hl_sign.key_present(env)}, gone {hl_sign.key_gone(env)}"
+        return "ok"
+    except Exception as ex:
+        return f"{type(ex).__name__}: {ex}"
+    finally:
+        hl_sign._now = time.time
+
+
+B1, B2 = two_accounts()
+r = cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
+vault, pub = load(VAULT), load(PUBLIC)
+check(set(vault["keys"]) == {B1} == set(pub["keys"]) and B2 in pub["retired"] and pub["revocable"]["hyperliquid__a2"]["main"] == MAIN2
+      and "HYPERLIQUID__A2_SECRET_KEY" not in env_lines() and signs("HYPERLIQUID") == "ok",
+      "U an account deleted beside another one: its key leaves the store too, the other's stays", (r, list(vault["keys"]), pub))
 
 os.remove(PUBLIC)
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
