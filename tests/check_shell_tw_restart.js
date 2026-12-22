@@ -25,7 +25,7 @@ function world(lang) {
   const pure = trade.slice(trade.indexOf("/* ── 純邏輯("), trade.indexOf("/* ── 純邏輯到此"));
   const stubs = {}; for (const k of ["trExecStored", "trRecRunning", "trDeadKind", "trFailStopped", "trNoAmounts"]) stubs[k] = ctx[k];
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx); Object.assign(ctx, stubs);
-  vm.runInContext(fn("trVenueLabel") + fn("trPaintSet") + fn("trPendHere") + fn("trStateParts") + fn("trLeadCut"), ctx);
+  vm.runInContext(fn("trVenueLabel") + fn("trPaintSet") + fn("trStateParts") + fn("trLeadCut"), ctx);
   ctx.row = (id, r, env) => { ctx.VID = id; ctx.TR.env = env || "local"; ctx.TR.st = { alive: true, report: r }; ctx.trPaintSet(); return set.textContent; };
   ctx.head = (r) => { ctx.TR.env = "local"; ctx.TR.st = { alive: true, report: r }; return ctx.trStateParts("dead"); };
   return ctx;

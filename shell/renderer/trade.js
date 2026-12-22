@@ -950,8 +950,7 @@ function trSlotSet(S, acct, p) {
 function trPendHere(r) { return TR.pending || (r && r.__acct ? trSlot(TR, r.__acct) : null); }
 function trPendAny(S) { return !!S.pending || Object.keys(S.pendBy || {}).length > 0; }
 /* 暫停意圖的序號:每送一則暫停、平倉就加一。存金額＋啟動在送 resume 前比一次,中間按過暫停就不送(那則 resume 會把暫停清掉) */
-const TR_STOP_CMDS = ["halt", "close_all", "close_then_unbind"];
-function trStopMark(S, cmd, args) { if (TR_STOP_CMDS.indexOf(cmd) >= 0) { const m = S.stops || (S.stops = {}), k = (args && args.account) || ""; m[k] = (m[k] || 0) + 1; } }
+function trStopMark(S, cmd, args) { if (cmd === "halt" || cmd === "close_all" || cmd === "close_then_unbind") { const m = S.stops || (S.stops = {}), k = (args && args.account) || ""; m[k] = (m[k] || 0) + 1; } }
 function trStopSeq(S, acct) { const m = S.stops || {}; return (m[""] || 0) + (acct ? m[acct] || 0 : 0); }
 /* trSend 的單飛與 request_id 鍵(程式稽核 r2 N2):帶帳戶的指令分帳戶——帳戶 A 的暫停在途時按整機暫停要真的送出,A 結果不明後暫停 B 不能沿用 A 的 id
    (api 對重複 id 只回 duplicate、不排,B 沒停畫面卻說成功)。不帶帳戶的照舊只用指令名(存金額另有 reqFor 管內容) */
