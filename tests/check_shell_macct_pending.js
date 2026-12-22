@@ -132,24 +132,24 @@ const J = JSON.stringify;
     ok(env + ":每個帳戶都停了 → 「整台暫停沒送到」收掉;等待不當成等到了,整台的暫停出現才收", !!s0 && s1 === "" && s2 === "" && p1 && !p2, [s0, s1, s2, p1, p2]); }
   /* ── ma-manage R7.14 第 3 題、R7.15:整台暫停沒送到、啟動又生效 → 句子跟著鈕走。共用樣本 fixtures/macct_whole_fail.json(網頁跑同一份):
      press = 按下那一刻(cmd、whole 整台停著、halted 自己停著的帳戶、start 被蓋掉的啟動後來怎樣),sent／started = 之後各自按過暫停／啟動的列;時間 now±秒、close_id 寫 ca±秒,都從按下起算。
-     press.reply = 主機回了什麼(有這格就是送到了;ma-manage R7.17),等滿時間才看;press.only = 只在雲端跑。
-     expect:kept = 記錄還在;寫哪一句 —— "say" 原本那句、"undone" = 平倉沒有完成,部位可能還在、"unknown" = 可能已執行、"" 不寫;
+     press.reply = 主機回了什麼(有這格就是送到了;ma-manage R7.17),從按下等滿 60 秒才看;press.only = 只在雲端跑;press.at = 按下後第幾秒看(沒寫 = 60 秒之後)。
+     expect:kept = 記錄還在;waiting = 還在「暫停中…」(有寫才看);寫哪一句 —— "say" 原本那句、"undone" = 平倉沒有完成,部位可能還在、"unknown" = 可能已執行、"" 不寫;
      head = 全部帳戶的總覽頁首、other = 其他分頁與策略組合頁的頁首、rows = 總覽每一列、scoped = 選進那個帳戶的頁首 */
   { const raw = require("fs").readFileSync(require("path").join(__dirname, "fixtures", "macct_whole_fail.json"), "utf8"), FX = JSON.parse(raw, (k, v) => { const m = typeof v === "string" && /^(now|ca)([+-]\d+)$/.exec(v); return !m ? v : m[1] === "ca" ? "ca" + (T0 + Number(m[2]) * 1000) : T0 / 1000 + Number(m[2]); });
     for (const env of ["local", "cloud"]) { const off = [];
       for (const c of FX) { if (c.press.only && c.press.only !== env) continue; const rp = c.press.reply, w = world({ env, hold: ["resume", "halt", "close_all"] }), H = { halted: true, source: "web", at: T0 / 1000 - 600 }, chk = () => w.run("trPendingCheck")(), NO = { ok: false, error: "x", kind: "undelivered" };
         if (c.press.whole) w.report.halt = H; w.report.trade_accounts.forEach((a) => { if (c.press.halted.includes(a.id)) a.halt = H; });
-        w.start(null); await w.tick(); w.run("trRun")("halted", [(S) => w.run("trSend")(S, c.press.cmd, {})], c.press.cmd); await w.tick(); w.held.find((x) => x.cmd === c.press.cmd).go(rp === undefined ? NO : { ok: true, result: rp }); await w.tick(); const text = rp === undefined ? w.S.alertText : env === "cloud" ? "tr.cloud.cmdNotDelivered" : "tr.cmdNotDelivered"; if (rp !== undefined) w.S.pending.until = T0 + 59000; chk();
+        w.start(null); await w.tick(); w.run("trRun")("halted", [(S) => w.run("trSend")(S, c.press.cmd, {})], c.press.cmd); await w.tick(); w.held.find((x) => x.cmd === c.press.cmd).go(rp === undefined ? NO : { ok: true, result: rp }); await w.tick(); const text = rp === undefined ? w.S.alertText : env === "cloud" ? "tr.cloud.cmdNotDelivered" : "tr.cmdNotDelivered"; const pd = w.S.pending; chk();
         w.held.find((x) => x.cmd === "resume").go(c.press.start === "ok" ? { ok: true, result: {} } : c.press.start === "never" ? NO : { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }); await w.tick();
-        w.adv(60000); Object.keys(w.report).forEach((k) => delete w.report[k]); Object.assign(w.report, JSON.parse(JSON.stringify(c.report))); w.st.cloud.reported_at = w.report.reported_at; if (!c.sent.length && !c.started.length) chk();
+        w.adv(c.press.at ? c.press.at * 1000 : rp === undefined ? 60000 : rp.startsWith("close_all=") && !/started$/.test(rp) ? 60001 : 240001); Object.keys(w.report).forEach((k) => delete w.report[k]); Object.assign(w.report, JSON.parse(JSON.stringify(c.report))); w.st.cloud.reported_at = w.report.reported_at; if (!c.sent.length && !c.started.length) chk();
         for (const id of c.sent) { w.run("trAcctDo")(w.A(id), "halt", { account: id }); await w.tick(); w.run("trSlotSet")(w.S, id, null); }
         for (const id of c.started) { w.start(id); await w.tick(); w.run("trSlotSet")(w.S, id, null); }
         chk();
         const kind = (x) => (x === text ? "say" : x === "tr.ov.evCloseAllFailAny" ? "undone" : x === "tr.cloud.cmdUnknown" ? "unknown" : x ? "?" + x : ""), ids = c.report.trade_accounts.map((a) => a.id), per = (f) => ids.reduce((o, id) => Object.assign(o, { [id]: f(id) }), {});
         const at = (id, tab, view) => { Object.assign(w.S, { scope: id, tab, view }); const x = id && view === "tr" ? w.run("trLensRun")({ id }, () => w.run("trHeadAlert")(w.S)) : w.run("trHeadAlert")(w.S); Object.assign(w.S, { scope: null, tab: "over", view: "tr" }); return kind(x); };
-        const got = { kept: !!w.S.alertText, head: at(null, "over", "tr"), other: at(null, "pos", "tr"), rows: per((id) => { const x = w.row(id); return x.err === (x.why || null) || !x.err ? kind(x.err) : "why≠err"; }), scoped: per((id) => at(id, "over", "tr")) };
+        const got = { kept: !!w.S.alertText, ...("waiting" in c.expect ? { waiting: !!w.S.pending } : {}), head: at(null, "over", "tr"), other: at(null, "pos", "tr"), rows: per((id) => { const x = w.row(id); return x.err === (x.why || null) || !x.err ? kind(x.err) : "why≠err"; }), scoped: per((id) => at(id, "over", "tr")) };
         if (!text || J(got) !== J(c.expect) || at(null, "over", "po") !== c.expect.other || at(ids[0], "over", "po") !== c.expect.other || ids.some((id) => at(id, "pos", "tr") !== c.expect.scoped[id])) off.push([c.name, got, at(null, "over", "po")]); }
-      ok(env + " R7.14、R7.15 整台暫停沒送到的句子寫在哪、寫哪一句、什麼時候收(" + FX.length + " 筆)", FX.length === 82 && !off.length, off); }
+      ok(env + " R7.14、R7.15 整台暫停沒送到的句子寫在哪、寫哪一句、什麼時候收(" + FX.length + " 筆)", FX.length === 84 && !off.length, off); }
     // 那一列自己又失敗:寫它自己的,別列照寫整台那句;那一列按了啟動也不再寫整台那句;帳戶自己那句收掉後不會跑回整台那句
     for (const env of ["local", "cloud"]) { const w = world({ env, hold: ["resume"], report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } }, reply: (c, a) => (c === "resume" ? null : { ok: false, error: a.account ? "RuntimeError: y" : "x", kind: a.account ? "rejected" : "undelivered" }) });
       w.start(null); await w.tick(); w.pauseAll(); await w.tick(); const whole = w.S.alertText; w.held[0].go(); await w.tick(); w.report.halt = {}; w.run("trPendingCheck")(); const e = () => ["binance", "okx__a2", "okx__a3"].map((id) => (w.row(id).err === whole ? "W" : w.row(id).err ? "O" : "-")).join("");
@@ -205,19 +205,24 @@ const J = JSON.stringify;
         const v = world({ env, reply: (c) => (c === cmd ? NO : null) }); if (!id && how === "整台") { const set = () => { v.report.halt = H(-31000); v.report.trade_accounts.forEach((x) => { x.last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 10, ok: true }; }); }; if (cmd === "close_all") set(); await press(v, null, cmd); await v.tick(); if (cmd === "halt") set(); v.adv(20000); v.report.reported_at = v.st.cloud.reported_at = T0 / 1000 + 10; chk(v); if (v.S.alertText) off.push([env, how, cmd, "新回報仍停著要收", v.S.alertText]); }
         if (!said || live !== said || (cmd === "close_all" && old !== "tr.ov.evCloseAllFailAny")) off.push([env, how, cmd, said, old, live]); }
       ok("十-1 按下之前產生的回報寫著「平完了、停著」:不收;之後在下單照寫沒送到。按下之後的回報仍停著才收", !off.length, off); }
-    // R7.17:主機回了、沒有起平倉。等滿時間才寫(停了早早看到也一樣);回覆比逾時晚到照樣換句;等的時候帳本空了就不寫;之後這裡按了啟動就不寫;還沒有新回報不說還在交易
-    { const off = [], U = "tr.ov.evCloseAllFailAny"; for (const env of ["local", "cloud"]) for (const id of [null, "okx__a2"]) { const span = env === "cloud" ? 240000 : 60000, say = (w) => (id ? w.row(id).err || "" : w.run("trHeadAlert")(w.S) || w.row("okx__a2").err || ""), wait = (w) => (id ? w.run("trSlot")(w.S, id) : w.S.pending);
+    // R7.17:主機回了、沒有起平倉。從按下等滿 60 秒才寫、雲端也是(停了早早看到也一樣);回覆比逾時晚到照樣換句;等的時候帳本空了就不寫;之後這裡按了啟動就不寫;還沒有新回報不說還在交易
+    { const off = [], U = "tr.ov.evCloseAllFailAny"; for (const env of ["local", "cloud"]) for (const id of [null, "okx__a2"]) { const span = 60000, say = (w) => (id ? w.row(id).err || "" : w.run("trHeadAlert")(w.S) || w.row("okx__a2").err || ""), wait = (w) => (id ? w.run("trSlot")(w.S, id) : w.S.pending);
         const go = async (how) => { const w = world({ env, hold: ["close_all", "resume"] }), out = [], said = w.run("__said = [], srSay = (x) => __said.push(x), __said"); press(w, id, "close_all"); await w.tick(); const ack = async () => { w.held[0].go({ ok: true, result: "close_all=already_running" }); await w.tick(); chk(w); };
-          if (how === "回覆晚到") { w.adv(span + 1000); chk(w); out.push(say(w)); await ack(); out.push(say(w)); return out; }
-          if (how === "回覆前又按了啟動") { w.adv(span + 1000); chk(w); w.start(id); await w.tick(); w.held[1].go(); await w.tick(); w.adv(5000); rep(w); chk(w); await ack(); return [say(w) === U || wait(w) ? "多寫" : ""]; }
+          if (how === "回覆晚到" || how === "回覆比雲端上限還晚") { w.adv(how === "回覆晚到" ? span + 1000 : 241000); chk(w); out.push(say(w)); await ack(); out.push(say(w)); return out; }
+          if (how === "回覆前又按了啟動") { w.adv(241000); chk(w); w.start(id); await w.tick(); w.held[1].go(); await w.tick(); w.adv(5000); rep(w); chk(w); await ack(); return [say(w) === U || wait(w) ? "多寫" : ""]; }
           await ack(); if (how === "回覆後馬上的回報還在下單") { w.adv(5000); rep(w); chk(w); out.push(say(w)); w.adv(span); chk(w); out.push(say(w)); return out; }
           if (how !== "沒有新回報") { w.adv(5000); put(w, id, H(1000)); rep(w); chk(w); } out.push(say(w) + (wait(w) && how !== "沒有新回報" ? "|等" : ""));
           if (how === "又按了啟動") { w.start(id); await w.tick(); } if (how === "帳本空了") { w.adv(30000); w.report.self_ledger = true; w.report.order_errors = []; const lr = { ts: w.now() / 1000, orders: [], ledger: {} }; w.report.trade_accounts.forEach((a) => { a.order_unconfirmed = []; a.last_reconcile = lr; }); rep(w); chk(w); }
           if (said.includes(U)) out.push("先唸了"); w.adv(span - 10000 - (how === "帳本空了" ? 30000 : 0)); chk(w); out.push(say(w)); w.adv(11000); chk(w); out.push(say(w)); return out; };
-        const want = { "看到停了": ["", "", U], "沒有新回報": ["", "", U], "帳本空了": ["", "", ""], "又按了啟動": ["", "", ""], "回覆晚到": [null, U], "回覆前又按了啟動": [""], "回覆後馬上的回報還在下單": ["", env === "cloud" ? U : "tr.cmdNotDelivered"] };   // 雲端回覆後 20 秒內的回報可能是回覆前就在路上的
+        const want = { "看到停了": ["", "", U], "沒有新回報": ["", "", U], "帳本空了": ["", "", ""], "又按了啟動": ["", "", ""], "回覆晚到": [null, U], "回覆比雲端上限還晚": [null, U], "回覆前又按了啟動": [""], "回覆後馬上的回報還在下單": ["", env === "cloud" ? U : "tr.cmdNotDelivered"] };   // 雲端回覆後 20 秒內的回報可能是回覆前就在路上的
        
-        for (const k of Object.keys(want)) { const g = await go(k); if (k === "回覆晚到" ? !g[0] || g[1] !== U : k === "又按了啟動" ? g[1] || g[2] === U : J(g) !== J(want[k])) off.push([env, id, k, g]); } }
+        for (const k of Object.keys(want)) { const g = await go(k); if (/^回覆.*晚/.test(k) ? (k !== "回覆晚到" || env === "local" ? !g[0] : g[0]) || g[1] !== U : k === "又按了啟動" ? g[1] || g[2] === U : J(g) !== J(want[k])) off.push([env, id, k, g]); } }
       ok("R7.17 主機回了、沒有起平倉:等滿時間寫「平倉沒有完成」;晚到、有證據、又按啟動、沒有新回報;畫面沒寫之前讀屏也不唸", !off.length, off); }
+    // R7.17 第 7 條只改那一種:其他的雲端照舊等 240 秒(按了啟動之後才到的回覆也是)
+    { const off = []; for (const id of [null, "okx__a2"]) for (const [cmd, rep] of [["close_all", { ok: true, result: "close_all=started" }], ["close_all", { ok: true, result: "close_all=restart_stopped:started" }], ["close_all", { ok: true, result: "halted" }], ["close_all", { ok: true, result: {} }], ["close_all", { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }], ["halt", { ok: true, result: "halted" }], ["resume", { ok: true, result: {} }], ["close_all", { ok: true, result: "close_all=halted_only" }]]) {
+        const w = world({ env: "cloud", reply: () => rep, report: cmd === "resume" ? { halt: H(-60000) } : {} }), p = () => (id ? w.run("trSlot")(w.S, id) : w.S.pending); if (cmd === "resume") w.start(id); else press(w, id, cmd); await w.tick(); const left = p() && p().until - p().at; w.adv(61000); chk(w); const at61 = !!p(); w.adv(180000); chk(w);
+        if (rep.result === "close_all=halted_only" ? left !== 60000 || at61 : left !== 240000 || !at61 || p()) off.push([id, cmd, rep, left, at61, !!p()]); }
+      ok("R7.17 第 7 條:雲端只有「主機回了、沒有起平倉」等 60 秒;已開始、沒有 close_all=、結果不明、只按暫停、啟動都照舊 240 秒", !off.length, off); }
     // 八-1:補的那次暫停沒送到 → 照沒送到寫;等回條時這台按了啟動 → 不補;不是重複的不多送
     { const mk = () => { const w = world({ env: "cloud", hold: ["halt", "resume"] }); w.run("trRun")("halted", [(S) => w.run("trSend")(S, "halt", {})], "halt"); return w; }, n = (w) => w.sent.filter((x) => x[0] === "halt").length;
       const a = mk(); await a.tick(); a.held[0].go({ ok: true, result: "halted", duplicate: true }); await a.tick(); const a1 = n(a); a.held[1].go({ ok: false, error: "OFFLINE", kind: "undelivered", requestId: "RID9" }); await a.tick();
