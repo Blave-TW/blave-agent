@@ -342,18 +342,45 @@ def _capital_hold_until(sent_at):
     return max(until, float(queued) + CAPITAL_SETTLE_S) if queued else until
 
 
-def _capital_parked():
-    """群益's parked rows, the side file a refused save leaves laid over the park file
+def _park_rows(path):
+    """A TW broker's parked rows, the side file a refused save leaves laid over the park file
     (lib/president_vault.park_rows); a half-updated workspace's lib reads the park file alone."""
     from lib import president_vault
     rows = getattr(president_vault, "park_rows", None)
     if rows is not None:
-        return rows(CAPITAL_PENDING_PATH)
+        return rows(path)
     from lib.winreplace import load_json
     try:
-        return load_json(CAPITAL_PENDING_PATH, encoding="utf-8") or {}
+        return load_json(path, encoding="utf-8") or {}
     except FileNotFoundError:
         return {}
+
+
+def _capital_parked():
+    return _park_rows(CAPITAL_PENDING_PATH)
+
+
+def _close_unclaimed(vid, keys):
+    """The `keys` of a TW broker whose book row a parked close is still to come off: the
+    reconciler's claim books it once the account shows it (book_late_fill), so a row zeroed before
+    that turns into the reverse position. Only a parked order that would leave its contract month
+    flat — which is how this run found or left the account; any other row cannot be claimed
+    against it. An unreadable park file: all of them (what it holds is unknown)."""
+    import lib.portfolio as _pf
+    path = getattr(_pf, "_PENDING_SENT_PATHS", {}).get(venue_of(vid))
+    if not path or not keys:
+        return set()
+    waiting = set()
+    try:
+        for k, row in _park_rows(path).items():
+            expected = row.get("months_expected") or {}   # 統一's row is one contract, the others' one root
+            nets = [row["net_expected"]] if "net_expected" in row else expected.values()
+            if any(n and abs(float(n) + float(row["lots"])) < 1e-9 for n in nets):
+                waiting.add(row.get("root") or k)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logging.error(f"[{vid}] parked orders unreadable ({type(e).__name__}) — the book is not zeroed")
+        return set(keys)
+    return waiting & set(keys)
 
 
 def _capital_close_queued(key, now=None):
@@ -1889,10 +1916,12 @@ def _flatten():
             done |= {k for k in swept_by.get(vid, set())
                      if not any((v, k) in parked_held for v in (vid, venue_of(vid), None))}
         # a key with one row closed and another left open is still open
+        done -= unclosed_by[vid]
+        done -= _close_unclaimed(vid, done)
         if per_venue:
-            zero_ledger_symbols(done - unclosed_by[vid], venue=vid)
+            zero_ledger_symbols(done, venue=vid)
         else:
-            zero_ledger_symbols(done - unclosed_by[vid])
+            zero_ledger_symbols(done)
     # no settle here: flatten() holds the park lock (see there), so what was parked after the
     # opening settle is still parked now — its fill, if any, is booked only after this run.
     # One row per order left out (designer v034 UX P1-2): close_all marks the 「沒有一起平倉」
