@@ -7743,7 +7743,7 @@ function trAcctRows(r) {
       const rekey = local ? CX_LOCAL_REAL.indexOf(a.venue) >= 0 && cxVenueOpen(a.venue) : Object.prototype.hasOwnProperty.call(CX_VENUES, a.venue) && cxVenueOpen(a.venue) && !cxCloudBehind(a.venue);
       // 出口照帳戶自己的狀態挑(整機暫停時狀態詞寫已暫停,但讀帳失敗、登入停了的出口照給;= 網頁 pfAcctReadBad 帶 own)
       const so = trAcctStateHere(r, a, true);
-      const wallet = !!(CX_VENUES[a.venue] || {}).wallet, re = wallet && trHlReconnect(r, a.id), dead = re || (wallet && (!!trHlHalt(r, a.id) || (trHlWallet(r, a.id, Date.now()) || {}).kind === "gone"));   // 錢包不能用了:重新測試救不回來
+      const wallet = !!(CX_VENUES[a.venue] || {}).wallet, re = wallet && trHlRe(r, a.id, Date.now()), dead = re || (wallet && (!!trHlHalt(r, a.id) || ["gone", "lost"].indexOf((trHlRowState(r, a.id) || {}).kind) >= 0));   // 錢包不能用了:重新測試救不回來
       if (wallet && rekey && (dead || so !== "fail" || !legacyRow)) btn(re ? "cx.hl.reconnect" : "cx.hl.renew", "macct-rk-", (b) => cxHlOpen(b, a));
       else if (legacyRow && so === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
       else if (tw && (so === "setup" || so === "fail")) btn(so === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
@@ -7840,7 +7840,6 @@ function trHlLostHere(r) { const id = r.__acct || (trMulti(r) ? null : "hyperliq
 function trHlLostTitle(r, id) { return trMulti(r) || r.__acct ? t("tr.hl.lostTitleN", { name: trAcctName(r, id, (v) => trVenueLabel(v, true)) }) : t("tr.hl.lostTitle"); }
 /* 錢包列的狀態:錢包本身壞了先講(續期或重新連接救得回來的那一種),再講這台電腦找不到私鑰 */
 function trHlRowState(r, id) { const w = trHlWallet(r, id, Date.now()); return trHlLost().indexOf(id) >= 0 && !(w && ["gone", "main_key", "foreign", "plain"].indexOf(w.kind) >= 0) ? { kind: "lost" } : w; }
-const trHlReconnect = (r, id) => (trHlRowState(r, id) || {}).kind === "lost" || trHlRe(r, id, Date.now());
 /* API 錢包列(兩個視角,同網頁):一行狀態、不放鈕。還沒讀過就不出 */
 function trHlRow(r, id) {
   const w = trAcctVenue(id) === "hyperliquid" ? trHlRowState(r, id) : null; if (!w) return null;
@@ -7850,7 +7849,7 @@ function trHlRow(r, id) {
   p.append(trEl("span", "", t("tr.hl.wallet")), v);
   return p;
 }
-const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlReconnect(r, id)]);
+const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlRe(r, id, Date.now())]);
 /* 自動暫停講了 API 錢包的原因,或這台電腦找不到私鑰(那時不會暫停,狀態句另講):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕(位置同〔重新登入〕)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
 function trPaintHlBtn(state) {
   const r = trReport() || {}, sc = trScopeHeadAcct(), id = sc ? sc.id : trHlHaltId(r.halt && r.halt.reason) || trHlLostHere(r), bad = trHlLost().indexOf(id) >= 0, a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id) || null;
@@ -7858,7 +7857,7 @@ function trPaintHlBtn(state) {
   let b = $("tr-hl-go");
   if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } return; }
   if (!b) { b = trEl("button", "btn-out", ""); b.type = "button"; b.id = "tr-hl-go"; b.addEventListener("click", () => cxHlOpen(b, b._acct)); $("tr-act").insertBefore(b, $("tr-go")); }
-  b._acct = trMulti(r) ? a : null; b.textContent = t(trHlReconnect(r, id) ? "cx.hl.reconnect" : "cx.hl.renew");
+  b._acct = trMulti(r) ? a : null; b.textContent = t(trHlRe(r, id, Date.now()) ? "cx.hl.reconnect" : "cx.hl.renew");
 }
 /* 新增帳戶(a = null)或換這個帳戶的金鑰:開連接框的帳戶模式(設計稽核 M8;cxModalOpen 的 acct)——新增是交易所磚＋名稱欄,換金鑰停在那一家。
    送出在 cxConnectAcct(本機 acctAdd)／cxConnectCloud(雲端帶 account),成功接 cxAcctDone */
@@ -7897,7 +7896,7 @@ function trPaintSet() {
   const presLogin = !ro && !presW && trPresLoginHeld(r, id);
   // 群益本機入口受 CAPL_LOCAL_ON 管:關掉的版本遇到留下的綁定不給「繼續」(框裡的步驟不在),只留解除綁定
   const caplW = !ro && id === CAPITAL && trCapWip(r, id), caplStop = !ro && trCaplStopped(r, id) && CAPL_LOCAL_ON;
-  const capWip = (ro && trCapWip(r, id)) || presW || caplW || spW, hlLost = trHlLost().indexOf(id) >= 0;   // 找不到私鑰:重新測試救不回來,出口是〔重新連接〕
+  const capWip = (ro && trCapWip(r, id)) || presW || caplW || spW, hlLost = trHlLost().indexOf(id) >= 0;   // 找不到私鑰:重新測試救不回來,出口是〔續期〕
   const failed = !capWip && !spRetry && ((!!e && !e.ok && !trPosPending(e)) || !!(bn && bn.verdict) || presLogin || spLogin || hlLost), st = trEl("span", "cn-st" + (capWip ? " cx-wait" : spRetry ? " is-calm" : failed ? "" : e ? " on" : " cx-wait"));
   if (capWip) st.appendChild(trEl("span", "cap-dot"));
   else if (spRetry) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
@@ -7933,7 +7932,7 @@ function trPaintSet() {
   }
   // Hyperliquid(兩個視角):單帳戶的〔續期〕,同一條連接流程、帶原本那個帳戶
   if (id === "hyperliquid" && HL_ON && !trMulti(r)) {
-    const k = trEl("button", "pf-act", t(trHlReconnect(r, id) ? "cx.hl.reconnect" : "cx.hl.renew")); k.type = "button"; k.id = "hl-renew";
+    const k = trEl("button", "pf-act", t(trHlRe(r, id, Date.now()) ? "cx.hl.reconnect" : "cx.hl.renew")); k.type = "button"; k.id = "hl-renew";
     k.disabled = !!TR.unbinding || unbindingClose; k.addEventListener("click", () => cxHlOpen(k, null));
     acts.appendChild(k);
   }
@@ -10032,7 +10031,7 @@ function cxModalOpen(opener, venue, onConnected, acct) {
   if (venue === "sinopac" && SINOPAC_LOCAL_ON && (!bound || real === "sinopac")) CXF.venue = venue;   // 〔繼續〕〔重新登入〕回永豐那一條(兩個視角)
   CXF.acct = cxAcctMode(acct); CXF.acctName = "";
   if (CXF.acct) { CXF.bound = CXF.acct.kind === "rekey"; CXF.paperBound = false; CXF.venue = CXF.bound ? trAcctVenue(CXF.acct.a.id) : null; }
-  CXF.hlRe = CXF.bound && CXF.venue === HYPERLIQUID && trHlReconnect(st && st.report, CXF.acct ? CXF.acct.a.id : HYPERLIQUID);
+  CXF.hlRe = CXF.bound && CXF.venue === HYPERLIQUID && trHlRe(st && st.report, CXF.acct ? CXF.acct.a.id : HYPERLIQUID, Date.now());
   trackFeature("cx_open");
   if (CXF.venue === CAPITAL && env === "cloud" && typeof capResume === "function") capResume();
   if (CXF.venue && CX_VENUES[CXF.venue] && !CX_VENUES[CXF.venue].wallet && env === "local" && CXF.ip === undefined) cxIpLookup();

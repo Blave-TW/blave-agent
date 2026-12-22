@@ -11651,7 +11651,7 @@ msgid "tr.hl.lostHead"
 msgstr "找不到 API 錢包的私鑰，新單與平倉都送不出去。"
 
 msgid "tm.hlLostBody"
-msgstr "找不到 API 錢包的私鑰，新單與平倉都送不出去。到設定按「重新連接」。要處理部位就直接到 Hyperliquid 下單。"
+msgstr "找不到 API 錢包的私鑰，新單與平倉都送不出去。到設定按「續期」。要處理部位就直接到 Hyperliquid 下單。"
 
 # Mac 不出期貨磚,「台灣期貨」標籤下這一句,後面接文字鈕 cx.macTwGo(spec p3-0160 §11)
 msgid "cx.macTw"

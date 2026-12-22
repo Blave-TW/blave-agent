@@ -11568,7 +11568,7 @@ msgid "tr.hl.lostHead"
 msgstr "The API wallet’s key is missing. New orders and closes can’t go out."
 
 msgid "tm.hlLostBody"
-msgstr "The API wallet’s key is missing, so new orders and closes can’t go out. Press Reconnect in Settings. To manage positions, trade on Hyperliquid directly."
+msgstr "The API wallet’s key is missing, so new orders and closes can’t go out. Press Renew in Settings. To manage positions, trade on Hyperliquid directly."
 
 # Mac: no futures tiles; this line sits under the "Taiwan futures" label
 msgid "cx.macTw"
