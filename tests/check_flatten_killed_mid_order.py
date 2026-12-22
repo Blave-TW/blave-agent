@@ -31,11 +31,17 @@ def mode(ws, a, **fields):
     put(ws, f"sim/{a}.json", {**{k: v for k, v in get(ws, f"sim/{a}.json").items() if k != "mode"}, **fields})
 
 
+def account_env(ws, account):
+    """As its reconciler runs: BLAVE_ACCOUNT only on a machine with several accounts."""
+    several = len([x for x in os.listdir(os.path.join(ws, "sim")) if x.endswith(".json")]) > 1 and ws not in ws_out
+    return {**ENV, "BLAVE_AGENT_WORKSPACE": ws, **({"BLAVE_ACCOUNT": account} if several else {})}
+
+
 def book(ws, account):
     """What the account's process thinks the bot holds."""
     code = ("import json, lib.portfolio as p\n"
             f"print(json.dumps({{k: v.get('qty') for k, v in p.ledger_positions({account!r}).items() if v.get('qty')}}))")
-    r = subprocess.run([sys.executable, "-c", code], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_ACCOUNT": account}, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-c", code], cwd=ws, env=account_env(ws, account), capture_output=True, text=True)
     return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-600:]
 
 
@@ -48,7 +54,7 @@ def reconcile_round(ws, account):
             f"lots = {account == 'president'}\n"
             "p.reconcile(lambda: {r['symbol']: {'side': r['side'], 'size': r['size'] * (1.0 if lots else 100.0)} for r in acct.get_positions({})}, place, threshold=1)\n"
             "print(json.dumps(sent))")
-    r = subprocess.run([sys.executable, "-c", code], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_ACCOUNT": account}, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-c", code], cwd=ws, env=account_env(ws, account), capture_output=True, text=True)
     return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-900:]
 
 
@@ -220,6 +226,9 @@ for tw, a, key in ((False, B, "BTCUSDT"), (True, "president", "TMF")):
     os.remove(os.path.join(ws, "state/HALT"))
     check(reconcile_round(ws, a) == [] and book(ws, a) == {} and not get(ws, PARK), f"⑦ …下一輪對帳自己拿掉,不扣住那個標的({name})", (get(ws, PARK), book(ws, a)))
 
+ws = all_the_bots("reject", patch=[(f, x, y % 999) for f, x, y in BUSY])
+check(get(ws, PARK) and [e for e in errs(ws) if e.get("kind") == "order_unconfirmed"] and get(ws, "state/last_flatten.json")["ok"] is False, "⑦ 被拒的那筆標記刪不掉:沒記過帳、標的還扣著,照寫一列", (get(ws, PARK), errs(ws)))
+
 # ── ⑧ every real order lib puts its own order id in the audit line before the send, under a name flatten reads ──
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "manager"))
@@ -308,13 +317,20 @@ flatten._drop_mark()
 check(mine == ["second"] and not [e for e in pf._unconfirmed.load().values() if e["key"] == "ETHUSDT"], "⑨ 換單號重送:只留新單號的標記,舊的拿掉,平完都沒有", mine)
 # a close parked before the book row was last set is in that row already, whoever set it (write-off, close_symbol)
 json.dump({"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {}}, open("manager/ledger_seed.json", "w"))
-for key, reduce_only, want in (("SOLUSDT", True, {}), ("ADAUSDT", False, {"ADAUSDT": 5.0})):
+for key, reduce_only, want in (("SOLUSDT", True, {}), ("ADAUSDT", False, {"ADAUSDT": ("short", 5.0)})):
     u = pf._unconfirmed
     pid = u.park(key, u.OrderOutcomeUnknown("x", venue="binance", venue_symbol=key, client_order_id=f"c-{key}"), -500.0, reduce_only, sign=-1)
     pf.zero_ledger_symbols({key}, venue="binance")
     pf._settle_parked(query=lambda e: (5.0, 100.0) if e["key"] == key else None)
-    got = {k: v.get("qty") for k, v in pf.ledger_positions("binance").items() if k == key and v.get("qty")}
+    got = {k: (v.get("side"), v.get("qty")) for k, v in pf.ledger_positions("binance").items() if k == key and v.get("qty")}
     check(got == want and pid not in u.load(), f"⑨ 帳本歸零之後才查到更早送的單:{'平倉單不再扣一次' if reduce_only else '開倉單照記'}", got)
+# …but a row re-based to what is left (one contract month settled) still holds what the close sold
+u = pf._unconfirmed
+pid = u.park("TMF", u.OrderOutcomeUnknown("x", venue="president", venue_symbol="TMF"), -2.0, True, sign=-1, manual=True)
+pf._rebase_ledger_symbol("TMF", "president", None, qty=3)
+u.resolve("TMF", 2, 20000.0, park_id=pid)
+got = pf.ledger_positions("president")["TMF"]
+check((got["side"], got["qty"]) == ("long", 1.0), "⑨ 帳本改成剩下的 3 口(別的月份結算)之後,更早送的 2 口平倉照扣", got)
 # another account's row: only a bound account's. A hand-wired venue in the shared file is this account's to ask about
 os.environ["BLAVE_ACCOUNT"] = "okx"
 with open(".env", "w") as f:

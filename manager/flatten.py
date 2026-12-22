@@ -691,13 +691,20 @@ def _drop_mark():
 
 
 def _drop_answered():
-    """The marks _drop_mark could not take off, once more. One that still stays is no order of unknown outcome."""
+    """The marks _drop_mark could not take off, once more → the ones still there whose fill is in the book: no order of
+    unknown outcome, the next round takes them off. One not booked (refused) holds its symbol: it is said."""
     import lib.portfolio as _pf
+    if not _ANSWERED:
+        return set()
     for pid in sorted(_ANSWERED):
         try:
             _pf._unconfirmed.release_sending(pid)
         except Exception as e:
             logging.error(f"close-all: the mark {pid} stays on file ({type(e).__name__}: {e})")
+    try:
+        return _ANSWERED & _pf._booked_park_ids()
+    except OSError:
+        return set()
 
 
 def _marked(leg):
@@ -1891,11 +1898,11 @@ def _flatten():
     # One row per order left out (designer v034 UX P1-2): close_all marks the 「沒有一起平倉」
     # kind; park_id / inflight_id let it end in place once the order is known.
     left = []   # (key, venue, {"park_id": …} or {"inflight_id": …})
-    _drop_answered()
+    booked = _drop_answered()
     try:
         others = _accounts_beside()
         for pid, e in _pf._unconfirmed.read_held().items():
-            if e.get("key") and e.get("venue") not in others and not (pid in _ANSWERED and e.get("sending")):
+            if e.get("key") and e.get("venue") not in others and not (pid in booked and e.get("sending")):
                 left.append((e["key"], e.get("venue"), {"park_id": pid}))
     except Exception:
         left = [(k, None, {}) for k in sorted(parked_before or {}) if k]

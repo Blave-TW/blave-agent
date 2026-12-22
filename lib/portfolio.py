@@ -883,9 +883,9 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
     if pid in _booked_park_ids():
         logging.info(f"[reconcile] parked {key} {pid} already in the book — not booked again")
         return
-    if _in_the_baseline(key, entry):
-        logging.info(f"[reconcile] parked {key} {pid} was sent before the book of {key} was last set — not booked")
-        guard.audit('order_unconfirmed_dropped_baseline', symbol=key, park_id=pid, venue=entry.get('venue'))
+    if _zeroed_since(key, entry):
+        logging.info(f"[reconcile] parked {key} {pid} was sent before the book of {key} was zeroed — not booked")
+        guard.audit('order_unconfirmed_dropped_zeroed', symbol=key, park_id=pid, venue=entry.get('venue'))
         return
     sign = (float(entry['sign']) if entry.get('sign') in (1, -1)
             else 1.0 if float(entry.get('signed_diff') or 0) >= 0 else -1.0)
@@ -908,14 +908,17 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
                 executed_qty=qty, avg_price=price, source=source)
 
 
-def _in_the_baseline(key, entry):
-    """A close sent before its symbol's baseline was last written (zeroed by a close-all or a write-off, brought down
-    to the account) is in that baseline already: booked on top it would turn the book to the other side, and the next
-    round would trade it back. An entry is not: its fill is the bot's position whenever it is found."""
+def _zeroed_since(key, entry):
+    """A close sent before its symbol's book was zeroed (a close-all, a write-off, close_symbol) has nothing left to
+    take off: booked on top it would turn the book to the other side, and the next round would trade it back. An entry
+    has: its fill is the bot's position whenever it is found. Only a zero row: one re-based to what is left (a
+    settled month gone) still holds what this close sold."""
     if not entry.get('reduce_only') or not entry.get('parked_at'):
         return False
     seed = _load_ledger_seed()
     row = seed['symbols'].get(_seed_key(key, _book_key(entry.get('venue')))) or {}
+    if row.get('size') or row.get('qty'):
+        return False
     cutoff = row.get('ts') or seed['seeded_at']
     return bool(cutoff) and datetime.utcfromtimestamp(float(entry['parked_at'])) <= datetime.fromisoformat(str(cutoff))
 
