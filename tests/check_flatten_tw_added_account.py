@@ -44,10 +44,8 @@ def format_qty(env, symbol, qty, price=None):
     return str(qty)
 def _close(qty):
     """mode: None = filled and reported; silent = no report, not filled; lost = filled, no report; preopen = no report,
-    queued to the open. 群益 takes a close beside a queued one (sNewClose=2), 統一 refuses it (9868)."""
+    queued to the open. Every broker takes a close beside a queued one: ours has to be what holds it back."""
     st = json.load(open("sim.json"))
-    if st["queue"] and "{venue}" != "capital":
-        raise RuntimeError("statuscode=9868")
     st["sent"] += 1
     mode = st["mode"]
     if mode in (None, "lost"):
@@ -189,12 +187,11 @@ for venue in BROKERS:
         got = settle(ws, venue, acct)
         check(got == [0.0, 1, {}], f"{acct}:成交了沒回報,再按一次:只送一張,認領後帳本 0", (got, get(ws, "manager/order_errors.json")))
 
-        if venue != "sinopac":   # what 永豐 answers a second close before the open is not known: not claimed here
-            ws = world(venue, acct, "preopen")
-            press(ws, venue, acct, 1)
-            press(ws, venue, acct, 2)
-            got = settle(ws, venue, acct)
-            check(got == [0.0, 1, {}], f"{acct}:開盤前按兩次:只送一張,開盤後部位 0、帳本 0", (got, get(ws, "manager/order_errors.json")))
+        ws = world(venue, acct, "preopen")
+        press(ws, venue, acct, 1)
+        press(ws, venue, acct, 2)
+        got = settle(ws, venue, acct)
+        check(got == [0.0, 1, {}], f"{acct}:開盤前按兩次:只送一張,開盤後部位 0、帳本 0", (got, get(ws, "manager/order_errors.json")))
 
         ws = world(venue, acct, "preopen")
         press(ws, venue, acct, 1)

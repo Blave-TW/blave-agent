@@ -175,6 +175,11 @@ CAPITAL_QUEUED_HOLD_S = 16 * 60
 CAPITAL_SETTLE_S = 20   # = lib/capital_vault.ORDER_SETTLE_S
 SINOPAC_PENDING_PATH = "state/sinopac_pending_sent.json"   # = manager/reconciler.SINOPAC_PENDING_PATH
 SINOPAC_SETTLE_S = 20   # = lib/sinopac_vault.ORDER_SETTLE_S
+# the reconciler is kicked when a flatten ends and reads the account ORDER_SETTLE_S after the send: this ends the wait without
+# one, and is what the row's 「一分鐘後再按」 rests on
+SINOPAC_READ_WAIT_S = 60
+PRESIDENT_PENDING_PATH = "state/president_pending_sent.json"   # = manager/reconciler.PENDING_SENT_PATH
+PRESIDENT_SETTLE_S = 20   # = lib/president_vault.ORDER_SETTLE_S
 # 群益 closes 群益 took without a fill report: key -> until when another close must not go out —
 # CAPITAL_QUEUED_HOLD_S after the send, or past the next open plus settle when it went out of
 # session (queued to the open, as the reconciler's queued_until). Carried in LAST_PATH
@@ -411,24 +416,150 @@ def _capital_close_queued(key, now=None):
     return (True, until) if until > now else (False, None)
 
 
+def _next_open(now):
+    """The open an order sent `now` may be queued to; None in session or with no clock to ask."""
+    try:
+        from lib import tw_clock
+        return tw_clock.queued_until(now)
+    except Exception:
+        return None
+
+
+def _unreadable_hold(now):
+    """What is parked cannot be read: held only while the market is shut (waiting for the open costs nothing)."""
+    at = _next_open(now)
+    return (True, float(at) + SINOPAC_SETTLE_S) if at else (False, None)
+
+
 def _sinopac_close_queued(key, now=None):
-    """(held, until): a 永豐 close of `key` sent before the open, its outcome not known, may sit
-    queued to the open: whether 永豐 refuses a second one beside it is not known. Held to that open
-    plus settle, as the reconciler's _row_queued; one sent in session holds nothing here. Park file
-    unreadable: held only while the market is shut (waiting for the open costs nothing)."""
+    """(held, until): a 永豐 close of `key` that did not fill. Sent before the open it may sit queued:
+    whether 永豐 refuses a second one beside it is not known, so held to that open plus settle, as the
+    reconciler's own gate and _row_queued — a canceled one too: its row stays parked till then, and a second
+    one's fill could not be told from it. Sent in session, outcome not known: held until the reconciler has read the account after it
+    and seen it unmoved (the row's `unmoved_at`), SINOPAC_READ_WAIT_S at most (no reconciler running)."""
     now = time.time() if now is None else now
     until = 0.0
     try:
-        for l in (_park_rows(SINOPAC_PENDING_PATH).get(key) or {}).get("legs") or []:
-            if l.get("intent") == "reduce" and l.get("broker_ack") and l.get("queued_until"):
+        row = _park_rows(SINOPAC_PENDING_PATH).get(key) or {}
+        for l in row.get("legs") or []:
+            if l.get("intent") != "reduce":
+                continue
+            if l.get("queued_until"):
                 until = max(until, float(l["queued_until"]) + SINOPAC_SETTLE_S)
-    except (OSError, ValueError, TypeError, AttributeError):
-        try:
-            from lib import tw_clock
-            until = float(tw_clock.queued_until(now) or 0) + SINOPAC_SETTLE_S
-        except Exception:
-            return False, None
+            elif l.get("broker_ack") and float(row.get("unmoved_at") or 0) <= float(l["at"]):
+                until = max(until, float(l["at"]) + SINOPAC_READ_WAIT_S)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return _unreadable_hold(now)
     return (True, until) if until > now else (False, None)
+
+
+def _outcome_open(result):
+    """The broker took this close and has not said how it ended."""
+    if not isinstance(result, dict) or float(result.get("executed_qty") or 0):
+        return False
+    return result.get("status") == "unknown" or (
+        result.get("status") == "sent" and result.get("broker_status") not in _SJ_FINAL
+        and result.get("statuscode") in (None, "0000"))
+
+
+def _president_close_queued(key, side, now=None):
+    """(held, until): a 統一 order that closes `key`'s `side`, sent before the open and not filled: held to
+    that open plus settle, a canceled one too (_sinopac_close_queued). 統一 refuses a close beyond the lots held
+    (9868) but not one that takes the user's own lots of the month. In session nothing is held."""
+    now = time.time() if now is None else now
+    until = 0.0
+    try:
+        for row in _park_rows(PRESIDENT_PENDING_PATH).values():
+            for l in (row.get("legs") or []) if row.get("root") == key else []:
+                if l.get("queued_until") and (float(l["lots"]) < 0) == (side == "long"):
+                    until = max(until, float(l["queued_until"]) + PRESIDENT_SETTLE_S)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return _unreadable_hold(now)
+    return (True, until) if until > now else (False, None)
+
+
+def _close_held(vid, key, side):
+    """(held, until): is an earlier close of `key` still out, so that a second one must not go beside it."""
+    venue = venue_of(vid)
+    if venue == venue_traits.CAPITAL:
+        return _capital_close_queued(key)
+    if venue == _SINOPAC:
+        return _sinopac_close_queued(key)
+    if venue == venue_traits.PRESIDENT:
+        return _president_close_queued(key, side)
+    return False, None
+
+
+def _waits_open(until, now):
+    """The open a hold to `until` waits for, or None: in session, or a hold that ends before it."""
+    at = _next_open(now)
+    return at if at and until and until > at else None
+
+
+def _shown(at, now, up=False):
+    """Machine epoch -> the epoch of the minute the user is told, on the real clock; `up` for a time to press
+    again (08:45:20 reads 08:46, or pressing on time would still be held)."""
+    try:
+        from lib import tw_clock
+        at -= tw_clock.skew(now) or 0
+    except Exception:
+        pass
+    return int(-(-at // 60) if up else at // 60) * 60
+
+
+def _hm(at):
+    return datetime.fromtimestamp(at, _TAIPEI).strftime("%H:%M")
+
+
+def _broker(vid):
+    """群益 / 統一 / 永豐, the name the pages use inside a sentence."""
+    return (venue_traits.get(venue_of(vid), "label") or vid).replace("期貨", "")
+
+
+# The rows of a TW close that is out or held back, for the pages and the platform to word by (kind, reason): the sentences are
+# the designer's (close-preopen-copy-2026-12-23 §1), the level of each is decided there, never here.
+#   close_unconfirmed / wait_open       sent before the open: open, until, accepted (False: the broker never answered)
+#   close_unconfirmed / no_report       sent in session: until when it is known
+#   manual_close_required / queued      not sent, one is out: until; with `open` it is waiting for that open
+#   manual_close_required / snapshot_lag  not sent, no read of the account since the one that is out (永豐 in session)
+KIND_UNCONFIRMED = "close_unconfirmed"
+
+
+def _held_row(vid, key, until):
+    now, broker = time.time(), _broker(vid)
+    extra = {"kind": "manual_close_required", "symbols": key, "reason": "queued"}
+    at = _shown(until, now, up=True) if until else None
+    opening = _waits_open(until, now)
+    if opening:
+        return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 後部位還在，再按一次「暫停並關閉部位」。",
+                {**extra, "open": _shown(opening, now), "until": at})
+    if venue_of(vid) == _SINOPAC:
+        return (f"close-all: 沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。",
+                {**extra, "reason": "snapshot_lag"})
+    label = venue_traits.get(venue_of(vid), "label") or vid
+    return (f"close-all: {label}上一筆平倉還在等回報，{f'{_hm(at)} 後再按' if at else '過幾分鐘再按'}，或到{label}下單軟體看過委託再平。",
+            {**extra, **({"until": at} if at else {})})
+
+
+def _no_report_row(vid, key, side, result):
+    """The row of a close the broker has not reported, asked after it was parked: what it says about pressing
+    again is what _close_held will do. None: before the open with nothing holding a second one back."""
+    now, broker = time.time(), _broker(vid)
+    held, until = _close_held(vid, key, side)
+    at = _shown(until, now, up=True) if held and until else None
+    opening = _waits_open(until, now) if held else None
+    extra = {"kind": KIND_UNCONFIRMED, "symbols": key}
+    if opening:
+        accepted, open_at = result.get("status") == "sent", _shown(opening, now)
+        head = (f"{broker}已收到平倉單，{_hm(open_at)} 開盤後才知道有沒有成交。" if accepted
+                else f"平倉單已送出，{_hm(open_at)} 開盤後才知道{broker}有沒有成交。")
+        return (f"close-all: {head}{_hm(at)} 前不要再按，也不要自己平倉。",
+                {**extra, "reason": "wait_open", "open": open_at, "until": at, "accepted": accepted})
+    if _next_open(now):
+        return None
+    timed = at if venue_of(vid) == venue_traits.CAPITAL else None
+    return (f"close-all: {broker}還沒回報平倉有沒有成交。{f'{_hm(timed)} 後' if timed else '一分鐘後'}再按「暫停並關閉部位」，或到券商看過委託再平。",
+            {**extra, "reason": "no_report", **({"until": timed} if timed else {})})
 
 
 _RECONCILER = None
@@ -1657,9 +1788,9 @@ def _flatten():
                 for k in ledger:
                     _note(vid, k, "snapshot_lag")
             _record_order_error(keys or "*", vid,
-                                "close-all: 還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」，或到券商平倉。 / "
+                                "close-all: 還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。 / "
                                 "not closed: the latest positions have not been read yet. Press Pause and Close Positions "
-                                "again in a minute, or close at the broker.",
+                                "again in a minute, or check orders at the broker.",
                                 {"kind": "manual_close_required", "symbols": keys, "reason": "snapshot_lag"})
             errors += 1
             sweep_ok = False
@@ -1780,22 +1911,13 @@ def _flatten():
                         continue
                     else:
                         size = min(size, float(led["size"]) / price)
-                held, until = (_capital_close_queued(key) if venue_of(vid) == venue_traits.CAPITAL
-                               else _sinopac_close_queued(key) if venue_of(vid) == _SINOPAC
-                               else (False, None))
+                held, until = _close_held(vid, key, side)
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
                     unclosed.add(key)
                     _note(vid, key, "queued")
-                    at = (datetime.fromtimestamp(until, _TAIPEI).strftime("%H:%M") if until else None)
-                    logging.warning(f"[{vid}] {key}: an earlier close is not reported yet — not sent "
-                                    f"again{f' before {at}' if at else ''}")
-                    label = venue_traits.get(venue_of(vid), "label") or vid
-                    _record_order_error(key, vid, f"close-all: {label}上一筆平倉還在等回報，"
-                                                  f"{f'{at} 後再按' if at else '過幾分鐘再按'}，或到{label}下單軟體看過委託再平。",
-                                        extra={"kind": "manual_close_required", "symbols": key,
-                                               "reason": "queued",
-                                               **({"until": int(until)} if until else {})})
+                    logging.warning(f"[{vid}] {key}: an earlier close is not reported yet — not sent again")
+                    _record_order_error(key, vid, *_held_row(vid, key, until))
                     errors += 1
                     continue
                 held_back = _held(vid, key)
@@ -1957,8 +2079,9 @@ def _flatten():
                     _CAP_QUEUED[key] = _capital_hold_until(time.time())
                 logging.error(f"[{vid}] {sym}: close not confirmed filled ({got}/{size})")
                 label = venue_traits.get(venue_of(vid), "label") or vid
-                _record_order_error(key, vid, f"close-all: {label}平倉未確認成交({got or 0}/{size:g} 口),"
-                                              f"請到{label}下單軟體確認部位")
+                said = _no_report_row(vid, key, side, result) if tw_lots and _outcome_open(result) else None
+                _record_order_error(key, vid, *(said or (
+                    f"close-all: {label}平倉未確認成交({got or 0}/{size:g} 口),請到{label}下單軟體確認部位",)))
                 errors += 1
                 unclosed.add(key)
                 continue

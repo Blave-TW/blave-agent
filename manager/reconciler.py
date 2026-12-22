@@ -2261,6 +2261,9 @@ def _sinopac_claim_pending(started):
         elif moved == {} and _row_queued(row, started, ORDER_SETTLE_S):
             wake = _row_queued(row, started, ORDER_SETTLE_S) + 1
             _entry_wake_at = wake if _entry_wake_at is None else min(_entry_wake_at, wake)
+            if float(row.get('unmoved_at') or 0) <= max((float(l.get('at') or 0) for l in row['legs']), default=0.0):
+                row['unmoved_at'] = started  # manager/flatten lets the user close again from here
+                save()
             logging.info(f"[reconciler/sinopac] {root}: {lots:+g} lots may still be queued at the broker")
         elif moved == {}:
             del pending[root]
