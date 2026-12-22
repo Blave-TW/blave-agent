@@ -827,20 +827,57 @@ def _lift_pauses(ids, kept):
     return (f" accounts={','.join(lifted)}" if lifted else "") + (f" kept={','.join(kept)}" if kept else "")
 
 
-_HL_WALLET_DEAD = ("gone", "main_key", "foreign", "plain")   # runtime/account_reader._HL_REFUSED
+def _pause_dead_wallets():
+    """Several accounts: before a whole-machine start lifts state/HALT, a bound account with a wallet known not to sign
+    and no pause of its own gets one (the stop was the machine's, or the wallet expired since it was last asked) — else
+    that start would set it trading; _whole_start_pauses then keeps it. `told`: the start box has just said it stays
+    paused, so the platform sends no notice of it. First thing the start does: one that cannot be written refuses the
+    start with the machine still stopped and nothing else changed."""
+    if not _multi_account():
+        return
+    for acct, row in sorted(_account_rows().items()):
+        kind = row.get("bound") and _account_halt_info(acct) is None and _hl_wallet_dead(acct)
+        if not kind:
+            continue
+        try:
+            _trip_account_halt(acct, f"Hyperliquid ({acct}): API 錢包不能用，新單與平倉都送不出去。到設定處理。 "
+                                     f"{_HL_WALLET_DEAD[kind]}", "portfolio", keep=True, told=True)
+        except OSError as e:
+            raise RuntimeError(f"PAUSE_NOT_WRITTEN: {acct} cannot be kept paused ({type(e).__name__}) — not resuming; "
+                               f"press start again in a few seconds") from e
+
+
+# runtime/account_reader._HL_REFUSED → the tag its pause ends with (lib/hl_sign *_TAG, pinned by the test: the listener
+# imports none of the signing code)
+_HL_WALLET_DEAD = {"gone": "[hl_agent_gone]", "main_key": "[hl_main_key]", "foreign": "[hl_agent_foreign]",
+                   "plain": "[hl_key_plain]"}
 _HL_ANSWER_MAX_AGE_S = 86400
 
 
+def _hl_halt_tag(acct):
+    """The wallet tag of what stops this account: its own pause's, else the machine's when that one names it."""
+    try:
+        machine = atomic_file.load_json(os.path.join(WORKSPACE_STATE, "HALT"))["reason"]
+    except (OSError, ValueError, KeyError, TypeError):
+        machine = ""
+    for reason in (str((_account_halt_info(acct) or {}).get("reason")),
+                   machine if str(machine).startswith(f"Hyperliquid ({acct}):") else ""):
+        tag = next((t for t in _HL_WALLET_DEAD.values() if t in reason), None)
+        if tag:
+            return tag
+    return None
+
+
 def _hl_wallet_dead(acct):
-    """This paused Hyperliquid account's API wallet is known not to sign: a start would only show it trading while no
-    exit or stop can go out, until the reader asks again (up to 30 minutes; design ma-manage-design-review-2026-12-22
-    R7.6). The page's rule, on the same `api_wallet` of account.json — the start box lists no order for an account it
+    """How this Hyperliquid account's API wallet is known not to sign (a key of _HL_WALLET_DEAD), else None: a start
+    would only show it trading while no exit or stop can go out, until the reader asks again (up to 30 minutes; design
+    ma-manage-design-review-2026-12-22 R7.6). The page's rule, on the same `api_wallet` of account.json — the start box lists no order for an account it
     says stays paused, so this must not start one: refused, or past its valid_until; with no answer (never asked, not
-    reached, unreadable), only a pause that names the main wallet's own key. Just renewed, the old wallet's answer
+    reached, unreadable), only a pause that names the main wallet's own key (_hl_halt_tag). Just renewed, the old wallet's answer
     counts until the reader's next run, as on the page. An answer a day old is none: no reader has run since (it asks
     every 30 minutes), and an account that is good by now must not be held by it for good."""
     if venue_traits.venue_of(acct) != "hyperliquid":
-        return False
+        return None
     try:
         w = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "account.json"))["venues"][acct]["api_wallet"]
         check, until = w.get("agent_check"), w.get("valid_until")
@@ -848,9 +885,11 @@ def _hl_wallet_dead(acct):
             check = until = None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         check = until = None
-    if check in _HL_WALLET_DEAD or type(until) is int and 0 < until <= _clock() * 1000:
-        return True
-    return check != "ok" and "[hl_main_key]" in str((_account_halt_info(acct) or {}).get("reason"))
+    if isinstance(check, str) and check in _HL_WALLET_DEAD:
+        return check
+    if type(until) is int and 0 < until <= _clock() * 1000:
+        return "gone"
+    return "main_key" if check != "ok" and _hl_halt_tag(acct) == _HL_WALLET_DEAD["main_key"] else None
 
 
 def _auto_paused(acct):
@@ -1097,6 +1136,7 @@ def _cmd_resume(args):
     block = _routing_block()   # before clearing HALT: a refused start leaves the machine stopped
     if block:
         raise RuntimeError(block)
+    _pause_dead_wallets()
     # 「啟動並補齊部位」must honor the choice: a signal gate left over from an
     # earlier resume_wait would silently keep excluding those strategies from
     # reconciling — remove it BEFORE clearing HALT (mirror of resume_wait's
@@ -1184,6 +1224,7 @@ def _cmd_resume_wait(args):
         clear_halt("web")
         return f"resumed_wait gated={gated} waiting={waiting}"
     gate = _signal_gate_baseline()
+    _pause_dead_wallets()
     # the automatic account pauses lifted only after every gate is down (M5); a failed write leaves
     # them and the machine's HALT on, as a failed state.json read does
     lift, kept = _whole_start_pauses()
