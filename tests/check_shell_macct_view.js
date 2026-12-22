@@ -34,11 +34,10 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     const none = go(null), led = go({ ts: T0 / 1000 - 60, ledger: { TXF: { side: "long", size: 1 } } });
     ok("連接中、沒有帳本:台指期列帳上與差額「—」,表底不加字", none.wait === "connecting" && J(none.as) === J(["—", "—"]) && none.foot === 0, none);
     ok("連接中、有帳本:照帳本寫", /1/.test(led.as[0]) && led.as[1] !== "—" && led.foot === 0, led); }
-  // 等開盤那一列的第二行講幾點自動連上(trWaitLine 在台灣券商狀態那條分支);加開帳戶的讀數只在 trade_accounts 時視圖也帶得到 waiting
+  // 讀數只在 trade_accounts 時,那個帳戶的視圖也帶得到 waiting、retry_at、ever_ok
   { const w = world({ env: "local", report: { trade_accounts: [{ id: "binance", bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000 }, { id: "president", bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: false, ever_ok: true, waiting: "closed", retry_at: T0 / 1000 + 600 } }],
         venues: { president: { credentials: true, pair: true, order: true, account: true } }, president_connect: { worker: { status: "ok", ok_at: 1 } }, account: { read_at: T0 / 1000, venues: {} } } });
-    w.run("trWaitLine = (r, id) => 'LINE ' + id"); const row = w.row("president");
-    ok("等開盤:第二行是幾點自動連上", row.w === "tr.wait.st" && row.why === "LINE president", row);
+    ok("等開盤:狀態詞", w.row("president").w === "tr.wait.st", w.row("president"));
     ok("視圖裡的讀數帶 waiting、retry_at、ever_ok", J(w.run("trLensRun({ id: 'president' }, () => { const e = trLiveEntry(trReport(), 'president'); return [e.waiting, e.retry_at, e.ever_ok]; })")) === J(["closed", T0 / 1000 + 600, true])); }
   // 必修 3、13:帳戶表第二行;必修 8:整台啟動框「也會恢復」講是哪個帳戶、哪個商品(Wei 12-22)
   const un = (sym) => ({ halted: true, source: "reconciler", at: T0 / 1000 - 60, reason: "[order_unconfirmed_unparked]" + (sym ? " " + sym + ": 1 fill" : "") }), hang = { halted: true, source: "hang_watch", at: T0 / 1000 - 60 }, usr = { halted: true, source: "web", at: T0 / 1000 - 60 };
