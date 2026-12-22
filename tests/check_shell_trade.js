@@ -2892,6 +2892,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         // 這台電腦從畫面暫停一個帳戶:ui 那筆沒有帳戶,帳戶視圖不能再從狀態檔多畫一列
         ctx.TR = { st: { report: { __acct: "okx", halt: { halted: true, source: "web", at: iso(d0 - 99) }, events: [] } }, list: [], ov: { days: 7, ui: [{ ts: d0 - 99, type: "halt", venue: null }], uiErr: false } };
         const own = flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row");
+        // 看著一個帳戶:別的帳戶那句「按這個帳戶的啟動下單」不能出現;沒帶帳戶的照列。機器事件(payload)與平台事件(data)都要
+        const scoped = (__acct) => { const x = (account) => ({ cause: "hang", keys: "BTCUSDT#m(m)", ...(account ? { account } : {}) });
+          ctx.TR = { st: { report: { ...(__acct ? { __acct } : {}), events: ["okx", "bybit__a2", ""].map((a) => ({ ts: iso(d0 - 50), type: "execution_interrupted", payload: x(a) })) } }, list: [], ov: { days: 7, ui: ["okx", "bybit__a2", ""].map((a) => ({ ts: d0 - 40, type: "execution_interrupted", data: x(a) })), uiErr: false } };
+          return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((n) => n.className === "ev-row").length; };
+        ok("帳戶視圖只列這個帳戶與整台的事件;全部帳戶都列", scoped("okx") === 4 && scoped("") === 6, J([scoped("okx"), scoped("")]));
         ok("從畫面暫停一個帳戶:事件列只有一列", own.length === 1, J(own.map((x) => x.textContent)));
         ok("多帳戶:卡住暫停兩列只在同一個帳戶才合併;別的帳戶同一刻停住不會少一列", hh(two) === 1 && hh(lens("okx")) === 0 && hh(lens("bybit__a2")) === 1, J({ two, okx: lens("okx"), other: lens("bybit__a2") })); }
       { // agent 自己按的急停(Wei 12-16):這台電腦從狀態檔畫的那一列跟雲端事件流同字「已暫停下單」;對帳器的照舊「已自動暫停下單」

@@ -10029,6 +10029,8 @@ function trOvEvents(r, z) {
   const frag = document.createDocumentFragment(), label = trEl("span", "label", t("tr.ov.events")); label.id = "tr-ev-label";
   const from = trOvFrom() * 1000, rows = [];
   frag.appendChild(trSec(label, trOvFills(r)));
+  // 看著一個帳戶:別的帳戶的事件不列(同網頁 ovEventRow);沒帶帳戶的是整台的,照列
+  const evOther = (d) => !!r.__acct && !!d && typeof d.account === "string" && !!d.account && d.account !== r.__acct;
   const push = (ms, build, data) => { if (ms != null && ms >= from) rows.push({ ms, build, data }); };   // data:事件的 payload(團隊主機的操作者欄讀 actor_name)
   /* 這台電腦:從這個 app 的畫面做的動作(宿主在指令 ack 成功時記的;聊天裡做的不會有)。
      雲端:平台的事件流(/cloud/events),欄位包在 data 裡、型別也多得多——認不得的型別不畫(沒有文案就是一行代號)。
@@ -10054,6 +10056,7 @@ function trOvEvents(r, z) {
   seq.forEach(({ ev, stop }) => {
     if (stop) { lastRun = "halt"; return; }
     if (!ev || typeof ev.ts !== "number" || typeof ev.type !== "string") return;
+    if (evOther(ev.data)) return;
     const d = ev.data && typeof ev.data === "object" ? ev.data : ev;   // 平台格式的欄位在 data;這台電腦那一份直接放最外層
     if (ev.type === "halt" && hangDup(d.source, ev.ts * 1000, evAcct(d))) { lastRun = "halt"; return; }
     const venue = trVenueLabel(String(d.venue || ""), true);
@@ -10145,6 +10148,7 @@ function trOvEvents(r, z) {
   const gateEv = trEvGateEv(machineEvs, TR.env === "local");
   machineEvs.forEach((ev) => {
     const evd = trEvPayload(ev);
+    if (evOther(evd)) return;
     const txt = trEvFailRow(ev, evd, trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label)), r, failLatest);
     if (!txt) return;
     push(trMs(ev.ts), (body) => {
