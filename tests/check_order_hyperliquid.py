@@ -798,8 +798,7 @@ def s_resolve_locked(m):
 def s_instrument_gate(m):
     reset(m)
     from lib import venue_wiring as vw
-    saved = (vw.read_env, vw.detect_venue, vw._binance_class, vw._binance_lists_none_of, vw._binance_mark,
-             vw.kline_venue)
+    saved = (vw.read_env, vw.detect_venue, vw._binance_class, vw._binance_lists_none_of, vw._binance_mark)
     vw.read_env = lambda path=".env": ENV
     vw.detect_venue = lambda env: "hyperliquid"
     vw._binance_class = lambda sym: "COIN"
@@ -816,15 +815,16 @@ def s_instrument_gate(m):
             check(True, "instrument_gate: a reduce-only order passes whatever the price")
         except RuntimeError as e:
             check(False, "instrument_gate: a reduce-only order passes whatever the price", str(e)[:60])
-        vw.kline_venue = lambda contributors: "hyperliquid"
+        os.makedirs("strategies/hl_bars", exist_ok=True)   # the real kline_venue: venue_traits native_kline
+        with open("strategies/hl_bars/strategy.py", "w", encoding="utf-8") as fh:
+            fh.write("from lib.data import fetch_hyperliquid_kline\ndf = fetch_hyperliquid_kline('BTCUSDT', '1h', '2026-01-01', None)\n")
         try:
-            vw.instrument_gate("BTCUSDT", contributors=[{"strategy": "x"}])
+            vw.instrument_gate("BTCUSDT", contributors=[{"strategy": "hl_bars"}])
             check(True, "instrument_gate: a strategy on Hyperliquid's own bars is not compared with Binance")
         except RuntimeError as e:
             check(False, "instrument_gate: a strategy on Hyperliquid's own bars is not compared", str(e)[:60])
     finally:
-        (vw.read_env, vw.detect_venue, vw._binance_class, vw._binance_lists_none_of, vw._binance_mark,
-         vw.kline_venue) = saved
+        (vw.read_env, vw.detect_venue, vw._binance_class, vw._binance_lists_none_of, vw._binance_mark) = saved
 
 
 def s_unverified(m):

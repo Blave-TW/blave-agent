@@ -173,6 +173,7 @@ TRAITS = {
         # lib/portfolio copies these fill fields into the orders.jsonl leg (builder fee, spec §5.1 M8)
         "leg_fields": ("builder_fee",),
         "binance_name_gate": True,
+        "native_kline": "fetch_hyperliquid_kline",
     },
     # instCategory 1 crypto / 3 stocks / 4 commodities (measured 2026-11-14); PEPE-USDT-SWAP
     # is per coin where Binance has 1000PEPEUSDT (references/lib.md, multiplied contracts)
