@@ -825,7 +825,7 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       c.trCtpOpen = () => calls.push("open"); c.trCtpBack = () => calls.push("back");
       const realEl = c.trEl; c.trEl = (tag, cls, text) => { const n = realEl(tag, cls, text); n.setAttribute = () => {}; if (tag === "select") sels.push(n); return n; };
       vm.runInContext(/const trCtpPaused = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("const trCtpWhyNot = () => {").replace(/^const /, "var ")
-        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(")
+        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trSetRow(") + "\n" + cutF("function trCtproSection(")
         + "\n" + /const TR_ACCT_ID_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("function trMulti(") + "\n" + /function trAcctVenue\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtpMulti(")
         + "\nthis.sec = trCtproSection;", c);
       c.sec(box, rep, "capital");
@@ -857,7 +857,7 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       const realEl = c.trEl; c.trEl = (tag, cls, text) => { const n = realEl(tag, cls, text); n.attrs = {}; n.setAttribute = (k, v) => { n.attrs[k] = v; };
         n.querySelector = (q) => n.kids.find((k) => k.tag === "option" && q === 'option[value="' + k.value + '"]') || null; if (tag === "select") sels.push(n); return n; };
       vm.runInContext(/const trCtpPaused = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("const trCtpWhyNot = () => {").replace(/^const /, "var ")
-        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(")
+        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trSetRow(") + "\n" + cutF("function trCtproSection(")
         + "\n" + /const TR_ACCT_SCOPED_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + /const TR_ACCT_ID_RE = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("function trMulti(") + "\n" + /function trAcctVenue\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtpMulti(")
         + "\nthis.sec = trCtproSection;", c);
       c.sec(box, rep, venue);

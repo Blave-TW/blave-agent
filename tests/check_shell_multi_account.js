@@ -142,20 +142,20 @@ const set = cutF(src, "trPaintSet"), rows = cutF(src, "trAcctRows");
 { const css = fs.readFileSync(path.join(R, "trade.css"), "utf8"), rule = (sel) => { const m = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&") + " \\{([^}]*)\\}").exec(css); return m ? m[1] : ""; };
   const narrow = (css.split("@container tr-set (max-width: 560px) {")[1] || "").split("\n}\n")[0];
   ok("清單列照網頁 .pfs-acct(設計稽核 M4):列最小高 56、上下 12、列間 hairline;名稱格平時透明框、hover／focus 才 --border-field、13px 600;窄欄(#tr-set ≤560)交易所與狀態併名稱下一行",
-    /container: tr-set \/ inline-size/.test(rule("#tr-set")) && /grid-template-columns: subgrid/.test(rule(".macct-list > .macct-row")) && /min-height: 56px/.test(rule(".macct-list > .macct-row"))
+    /container: tr-set \/ inline-size/.test(rule("#tr-set")) && /grid-template-columns: subgrid/.test(rule(".macct-list > .macct-row")) && /grid-template-columns: 20px auto minmax\(0, 1fr\) minmax\(96px, max-content\) auto/.test(rule(".macct-list")) && /min-height: 56px/.test(rule(".macct-list > .macct-row"))
     && /padding: var\(--space-12\) 0/.test(rule(".macct-list > .macct-row")) && /border-top: 1px solid var\(--border-hairline\)/.test(rule(".macct-list > .macct-row + .macct-row"))
     && /border: 1px solid transparent/.test(rule(".macct-nm")) && /font-size: 13px; font-weight: 600/.test(rule(".macct-nm")) && /border-color: var\(--border-field\)/.test(rule(".macct-nm:focus"))
     && /\.macct-nm:hover:not\(:disabled\) \{ border-color: var\(--border-field\); \}/.test(css) && /display: contents/.test(rule(".macct-meta")) && /display: none/.test(rule(".macct-sep"))
-    && /\.macct-meta \{ grid-row: 2; grid-column: 1 \/ -1; display: flex/.test(narrow) && /\.macct-sep \{ display: inline/.test(narrow) && /\.macct-row \.macct-acts \{ grid-row: 1; grid-column: 2/.test(narrow)
-    && /\.cx-row \.pf-act::before/.test(css) && !/"f-input macct-nm"/.test(src)); }
+    && /\.macct-meta \{ grid-row: 2; grid-column: 2 \/ -1; display: flex/.test(narrow) && /\.macct-sep \{ display: inline/.test(narrow) && /\.macct-row \.macct-acts \{ grid-row: 1; grid-column: 3/.test(narrow)
+    && !/"f-input macct-nm"/.test(src)); }
 ok("清單版型:原本那一列的原因句(Binance 重查紅／灰句、IP 晶片、讀帳失敗)掛到那個帳戶的清單列下(.macct-sub);平倉沒有完成那一行掛在解除的那個帳戶列下、重開帶同一個帳戶",
   /const sub = rowSub\(id\);/.test(set) && /if \(v\.reason === "IP_CHANGED" && v\.ip\) \{ const w = trEl\("div", "cx-re-ip"\); w\.appendChild\(cxIpChip\(v\.ip\)\); sub\.appendChild\(w\); \}/.test(set)
   && /calm = \(text\) => \{ const p = errLine\(text\); p\.classList\.add\("is-calm"\); sub\.appendChild\(p\); \}/.test(set) && !/box\.appendChild\(errLine/.test(set)
   && /const ubAcct = listed \? TR\.ub\.id : null;/.test(set) && /trUnbind\(a, ubAcct \|\| undefined\)\); p\.appendChild\(a\); rowSub\(ubAcct\)\.appendChild\(p\);/.test(set)
-  && /const li = listed && acct \? \[\.\.\.box\.querySelectorAll\("\.macct-row"\)\]\.find\(\(x\) => x\.dataset\.acct === acct\) : null; if \(!li\) return box;/.test(set));
-ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(trSetList,兩個視角);重畫條件含清單",
-  /const accts = trAcctRows\(r\); if \(accts\) box\.appendChild\(accts\);/.test(set) && /!!TR\.sending\.execution, trAcctRowsSig\(r\), trCtpAny\(\) && trCtpMulti\(r, id\),/.test(set)
-  && /const listed = trSetList\(r\);\n\s*if \(!listed\) \{ box\.appendChild\(row\); const hw = trHlRow\(r, id\); if \(hw\) box\.appendChild\(hw\); \}/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /if \(s === "fail"\) \{/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
+  && /if \(!listed\) return own; const li = acct \? \[\.\.\.box\.querySelectorAll\("\.macct-row"\)\]\.find\(\(x\) => x\.dataset\.acct === acct\) : null; if \(!li\) return g1;/.test(set));
+ok("設定 › 帳戶:單帳戶是只有一列的清單、多帳戶畫清單(trSetList,兩個視角);重畫條件含清單",
+  /else \{ const accts = trAcctRows\(r\); if \(accts\) g1\.appendChild\(accts\); \}/.test(set) && /!!TR\.sending\.execution, trAcctRowsSig\(r\), trCtpAny\(\) && trCtpMulti\(r, id\),/.test(set)
+  && /if \(!listed\) \{ const ul = trEl\("ul", "pfs-card macct-list"\);[^\n]*row\.appendChild\(own\); ul\.appendChild\(row\); g1\.appendChild\(ul\); \}/.test(set) && /if \(!listed\) \{ const hw = trHlRow\(r, id\); if \(hw\) sub\.appendChild\(hw\); \}/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /if \(s === "fail"\) \{/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
 
 // 真的跑一次 trAcctRows 與 trCtproSection(假 DOM):名字只進 textContent、塞 <script> 與 30 個 W 都照字畫(截 20)、狀態點對、CTPro 選項真的停用
 { const node = (tag) => ({ tag, className: "", kids: [], text: "", title: "", id: "", dataset: {}, attrs: {}, disabled: false, value: "",
@@ -164,10 +164,10 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
     get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = String(v); this.kids = []; } });
   const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
   const document = { createElement: node, createDocumentFragment: () => node("#frag") };
-  const ctx = { document, t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
+  const ctx = { document, TR_ACCT_LOGO: ["binance", "okx"], t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
     trAcctList, trAcctStateHere, trAcctExit, trAcctWord, TR_ACCT_ACT_KEY: (0, eval)("(" + /const TR_ACCT_ACT_KEY = (\{[^}]*\});/.exec(src)[1] + ")"), trMulti, trCtpMulti, trAcctLegacy, TR_ACCT_MAX, CX_LOCAL_REAL: ["binance", "okx"], cxVenueOpen: () => true, CAPITAL: "capital",
     TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {}, CX_VENUES: { binance: {}, okx: {} }, cxCloudBehind: () => false, trAcctCloudFull: () => false, trHlRow: () => null, HYPERLIQUID: "hyperliquid", trHlBtnKey: () => "cx.hl.renew", cxHlOpen() {}, trTwFutVenue: (v) => v === "capital", trReadVenue: () => "群益" };
-  const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctCanRekey") + cutF(src, "trAcctVenShown") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
+  const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctCanRekey") + cutF(src, "trAcctVenShown") + cutF(src, "trAcctLogo") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
   const R = mkR(ctx);
   const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
     { id: "okx__a3", name: "W".repeat(30), bound: true, halt: { halted: true, source: "reconciler" } }], daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: false, running: false }, okx__a3: { wanted: false, running: false } } } };
@@ -177,23 +177,25 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
   const stOf = (li) => flat(li).find((k) => /cn-st/.test(k.className)), metaOf = (li) => flat(li).find((k) => k.className === "macct-meta");
   { const fr = R(rep), lis = fr.kids[0].kids;
     ok("trAcctRows 雲端視角(Wei 裁 1A):三列照順序;名字是輸入格、值原樣(<script>);交易所與狀態併成名字下一格(macct-meta);列上只有〔換金鑰〕〔解除〕(暫停／啟動在總覽的帳戶表,同本機);〔換金鑰〕走連接框的帳戶模式(M8,雲端帶 account)",
-      lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && lis[1].kids[0].value === "<script>x</script>" && metaOf(lis[0]).kids.length === 1 && metaOf(lis[0]).kids[0].textContent === ""
+      lis.length === 3 && J(lis.map((li) => li.dataset.acct)) === J(["binance", "okx__a2", "okx__a3"]) && lis[1].kids[1].kids[0].value === "<script>x</script>" && metaOf(lis[0]).kids.length === 1 && metaOf(lis[0]).kids[0].textContent === ""
       && metaOf(lis[1]).kids[0].textContent === "OKX" && [0, 1, 2].every((i) => J(ids(lis[i])) === J(["macct-rk-", "macct-ub-"]))
       && flat(fr).every((n) => !("innerHTML" in n)), lis.map((li) => li.textContent));
     ok("trAcctRows 狀態只在連接失敗時寫(spec multi-account-manage §5):運作中、沒有在下單、自動暫停都不寫、也不留分隔點", lis.every((li) => !stOf(li)) && metaOf(lis[1]).textContent === "OKX", lis.map((li) => metaOf(li).textContent)); }
   { const fr = R(rep); ok("trAcctRows 清單底:App 註帶原本那個帳戶的名字", fr.kids.some((n) => /macct-note/.test(n.className) && n.textContent === 'macct.appNote{"legacy":"Binance"}macct.appNote2')); }
   ok("trAcctRows:單帳戶、不能新增 → null(畫面不變)", R({ venues: {} }) === null);
-  { const one = mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {} }, trAcctCanAdd: () => true }))({ venues: {} });
-    ok("trAcctRows:單帳戶、能新增 → 沒有清單、有〔新增帳戶〕(程式稽核 P1-1:原本的測試把「單帳戶回 null」釘成預期,那是錯的——主線第 2 下就在這裡)",
-      !!one && one.kids.length === 1 && one.kids[0].id === "macct-add" && one.kids[0].textContent === "macct.add"); }
+  { const head = (can, busy) => { const c = Object.assign({}, ctx, { TR: { acctBusy: busy || null }, trAcctCanAdd: () => can }); return new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctHead") + "; return trAcctHead;")(...Object.values(c))({ venues: {} }); };
+    const a = head(true), b = head(false), c = head(true, "x"), add = a.kids[1];
+    ok("標題列:〔新增帳戶〕在「帳戶」右邊,單帳戶也有(程式稽核 P1-1:主線第 2 下就在這裡);不能新增就沒有、送指令中停用",
+      a.className === "pfs-head" && a.kids[0].tag === "h6" && a.kids[0].textContent === "tr.account" && add.id === "macct-add" && add.textContent === "macct.add" && !add.disabled && b.kids.length === 1 && c.kids[1].disabled
+      && /g1\.appendChild\(trAcctHead\(r\)\);/.test(set) && /const addErr = trAcctAddErr\(\); if \(addErr\) g1\.appendChild\(addErr\);/.test(set)); }
   { const c3 = Object.assign({}, ctx, { TR: { env: "local", cx: {}, acctErr: { id: "okx__a3", text: "ERR" } }, trAcctCanAdd: () => true });
-    const fr = mkR(c3)(rep), L = fr.kids[0].kids, inp = L[1].kids[0], add = fr.kids.find((n) => n.id === "macct-add");
-    ok("trAcctRows 這台電腦:名字輸入格(maxLength 20、aria-label 帶交易所);每列只有〔換金鑰〕〔解除〕(暫停／啟動在總覽的帳戶表);錯誤句只掛那一列;〔新增帳戶〕在清單下",
+    const fr = mkR(c3)(rep), L = fr.kids[0].kids, inp = L[1].kids[1].kids[0];
+    ok("trAcctRows 這台電腦:名字輸入格(maxLength 20、aria-label 帶交易所);每列只有〔換金鑰〕〔解除〕(暫停／啟動在總覽的帳戶表);錯誤句只掛那一列;每列前面是交易所圖或一樣寬的空位",
       inp.tag === "input" && inp.maxLength === 20 && inp.attrs["aria-label"] === "macct.name · OKX"
       && [0, 1, 2].every((i) => J(ids(L[i])) === J(["macct-rk-", "macct-ub-"]))
-      && L[2].kids.some((n) => /macct-err/.test(n.className) && n.textContent === "ERR" && n.attrs.role === "alert") && !L[0].kids.some((n) => /macct-err/.test(n.className)) && !!add);
+      && L[2].kids.some((n) => /macct-err/.test(n.className) && n.textContent === "ERR" && n.attrs.role === "alert") && !L[0].kids.some((n) => /macct-err/.test(n.className)) && L[1].kids[0].className === "acct-logo");
     const busy = mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {}, acctBusy: "okx__a2" }, trAcctCanAdd: () => false }))(rep);
-    ok("trAcctRows:送指令中整組停用;不能新增時沒有〔新增帳戶〕", flat(busy).filter((n) => n.tag === "button" || n.tag === "input").every((n) => n.disabled) && !flat(busy).some((n) => n.id === "macct-add"));
+    ok("trAcctRows:送指令中整組停用", flat(busy).filter((n) => n.tag === "button" || n.tag === "input").every((n) => n.disabled));
     const five = { trade_accounts: ["binance", "okx__a2", "okx__a3", "okx__a4", "okx__a5"].map((id) => ({ id, bound: true, halt: {} })) };
     ok("trAcctRows:到 5 個帳戶講上限(設計稽核 M13)", flat(mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {} } }))(five)).some((n) => n.textContent === 'macct.rej.limit{"n":5}'));
     const rf = mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {} } }))({ trade_accounts: [{ id: "binance", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {}, account_guard: { book_hold: { venue: "okx" } } }] });
@@ -214,7 +216,7 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
   ok("頂列帳戶觸發器兩個視角都畫(多帳戶就出,不看 TR.env)", /const r = trReport\(\) \|\| \{\}, on = trMulti\(r\) && trAcctList\(r\)\.length > 0,/.test(cutF(src, "trPaintAcctTrig")));
   const sec = (r, onRoute) => { const box = node("div");
     const c2 = Object.assign({}, ctx, { TR: { ctpNote: null }, trCtpShown: () => true, trCtpOn: () => onRoute, trCtpRoute: () => null, trCtpPaused: () => true, trSec: (x) => x, srSay() {}, trPaintSet() {}, trackFeature() {}, trRun() {}, trSend() {}, trCtpOpen() {}, trCtpBack() {}, trCtpWhyNot: () => null, window: { blave: {} } });
-    new Function(...Object.keys(c2), cutF(src, "trEl") + cutF(src, "trCtproSection") + "; return trCtproSection;")(...Object.values(c2))(box, r, "capital"); return box; };
+    new Function(...Object.keys(c2), cutF(src, "trEl") + cutF(src, "trSetRow") + cutF(src, "trCtproSection") + "; return trCtproSection;")(...Object.values(c2))(box, r, "capital"); return box; };
   const two = { trade_accounts: [{ id: "capital" }, { id: "capital__a2" }] }, b1 = sec(two, false), opt = b1.querySelector('option[value="c"]'), selN = flat(b1).find((n) => n.tag === "select"), note = flat(b1).find((n) => n.id === "tr-ctp-ma");
   const b2 = sec({ config: { allocations: { s: { capital: 1 } } } }, false), b3 = sec(two, true), b4 = sec({ venues: {} }, false);
   ok("CTPro 送單選單真的畫:同券商兩個帳戶 → 「交給 CTPro…」停用、aria-describedby 指原因句;讀不到清單換另一句;已經設定好、單帳戶都不擋",
@@ -408,10 +410,10 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
       return ks.every((k) => S0.zh && S0.en && S0.zh[k] && S0.en[k]) && /雲端主機/.test(S0.zh["macct.rej.limitC"]) && !/這台電腦/.test(S0.zh["macct.ubX0"]); })());
   const CF = new Function("trMulti", "trAcctList", "TR_ACCT_MAX", cutF(src, "trAcctCloudFull") + "; return trAcctCloudFull;")(trMulti, trAcctList, 5), five = { trade_accounts: ["binance", "okx__a2", "okx__a3", "bybit__a4", "gateio__a5"].map((id) => ({ id })) };
   ok("M13 雲端到上限也講(trAcctCloudFull + macct.rej.limitC)", CF(five, { multi_account: { can_add: true, max: 5 } }) === true && CF(five, { multi_account: { can_add: false, max: 5 } }) === false
-    && CF({ trade_accounts: [{ id: "binance" }, { id: "okx__a2" }] }, { multi_account: { can_add: true, max: 5 } }) === false && /else if \(!local && trAcctCloudFull\(r, TR\.st && TR\.st\.cloud\)\) frag\.appendChild\(trEl\("p", "pf-note macct-note", t\("macct\.rej\.limitC"/.test(cutF(src, "trAcctRows")));
-  ok("N6 名稱格失焦時省略號、全名在 title、第一欄 120–200、窄欄最寬 240;N9 沒內容的 .macct-sub 不佔高度",
+    && CF({ trade_accounts: [{ id: "binance" }, { id: "okx__a2" }] }, { multi_account: { can_add: true, max: 5 } }) === false && /else if \(!canAdd && !local && trAcctCloudFull\(r, TR\.st && TR\.st\.cloud\)\) frag\.appendChild\(trEl\("p", "pfs-note macct-note", t\("macct\.rej\.limitC"/.test(cutF(src, "trAcctRows")));
+  ok("N6 名稱格失焦時省略號、全名在 title、寬 160(窄欄一樣,同網頁);N9 沒內容的 .macct-sub 不佔高度",
     /text-overflow: ellipsis;/.test(css.slice(css.indexOf(".macct-nm {"), css.indexOf("}", css.indexOf(".macct-nm {")))) && /inp\.title = a\.name;/.test(cutF(src, "trAcctRows"))
-    && /grid-template-columns: minmax\(120px, 200px\) minmax\(0, 1fr\)/.test(css) && /\.macct-nm \{ width: 100%; max-width: 240px; \}/.test(css) && /\.macct-sub:empty \{ display: none; \}/.test(css)); }
+    && /position: relative; width: 160px;/.test(css.slice(css.indexOf(".macct-nm {"), css.indexOf("}", css.indexOf(".macct-nm {")))) && !/\.macct-nm \{ width: 100%/.test(css) && /\.macct-sub:empty \{ display: none; \}/.test(css)); }
 // ── 程式稽核 r2 N6:整機層逐帳戶算(29026 形狀:永豐當原本帳戶,金額只在 binance__a3)──
 { const V = { credentials: true, pair: true, order: true, account: true };
   const mk = (ex, halt) => ({ venues: { sinopac: V }, halt: halt || {}, reconciler: { alive: true }, states: { btc: { symbol: "BTCUSDT", position: 1 }, txf: { symbol: "TXF", position: 1 } },
@@ -879,7 +881,8 @@ PENDING.push((async () => {
 })().catch((e) => ok("主行程 acct-add／binance_link 測試沒丟例外 " + e.stack, false)));
 
 { const css = fs.readFileSync(path.join(R, "trade.css"), "utf8"), str = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8") + "\nreturn STRINGS;")();
-  ok("熱區 44:設定 › 帳戶列上的鈕(單帳戶那列同 class)與〔新增帳戶〕::before 外擴到 44(設計稽核 M6)", /\.cx-row \.pf-act::before, \.macct-add::before \{ content: ""; position: absolute; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px;/.test(css));
+  ok("熱區 44:設定 › 帳戶列上的鈕(單帳戶那列同 class)與〔新增帳戶〕::before 外擴到 44(設計稽核 M6),選單、分鐘格、改名格也是", /#tr-set \.pf-act \{[^}]*height: 32px;/.test(css) && /#tr-set \.pf-act::before \{ content: ""; position: absolute; inset: -7px -1px; \}/.test(css)
+    && /\.pfs-min::before, \.macct-nmw::before \{ content: ""; position: absolute; inset: -6px 0; \}/.test(css) && /\.pfs-ctl \.f-selw \.f-input \{ height: 44px; margin: -6px 0;/.test(css));
   ok("macct.amr.runtime 的出口照事實(打包版更新會換上隨包的 lib:main.js syncOfficialOnUpdate)", str.zh["macct.amr.runtime"].endsWith("更新 Blave 後就會接回。")
     && /function syncOfficialOnUpdate\(\)[\s\S]*?copyOfficial\(\);/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) && /const OFFICIAL_DIRS = \["lib",/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"))); }
 

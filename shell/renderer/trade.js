@@ -3130,8 +3130,7 @@ function trCtproSection(box, r, id) {
   const later = TR.env === "local" && window.blave.platform === "win32" && trCtpLater(r, id);
   if (!trCtpShown(id) && !later) return;
   const on = trCtpOn(r, id), rt = trCtpRoute(r);
-  box.appendChild(trSec(trEl("span", "label", t("ctp.route"))));
-  const row = trEl("div", "tr-exec"), w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-ctp-sel";
+  const w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-ctp-sel";
   sel.setAttribute("aria-label", t("ctp.route"));
   [["d", t("ctp.routeDirect")], ["c", t(on ? "ctp.routeCt" : "ctp.routeCtPick")]].forEach(([v, s]) => { const o = trEl("option", "", s); o.value = v; sel.appendChild(o); });
   sel.value = on ? "c" : "d";
@@ -3139,15 +3138,22 @@ function trCtproSection(box, r, id) {
   // 券商還沒開放(later)時只講那一句,不再疊多帳戶那句
   const ma = !on && !later ? trCtpMulti(r, id) : null;
   if (ma) { sel.querySelector('option[value="c"]').disabled = true; sel.setAttribute("aria-describedby", "tr-ctp-ma"); }
-  w.appendChild(sel); row.appendChild(w); box.appendChild(row);
-  if (ma) { const p = trEl("p", "pf-note", t(ma === "multi" ? "ctp.multiAcct" : "ctp.multiAcctUnread", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-ma"; box.appendChild(p); }
+  w.appendChild(sel);
+  let dir = null, path = null;
+  if (on && rt && typeof rt.folder === "string") {
+    dir = trEl("button", "pf-act", t("ctp.openDir")); dir.type = "button"; dir.id = "tr-ctp-dir";
+    dir.addEventListener("click", () => window.blave.ctpOpen().catch(() => {}));
+    path = trEl("p", "pfs-sub", rt.folder);
+  }
+  box.appendChild(trSetRow(trEl("span", "pfs-name", t("ctp.route")), dir ? [dir, w] : [w], path));
+  if (ma) { const p = trEl("p", "pfs-msg", t(ma === "multi" ? "ctp.multiAcct" : "ctp.multiAcctUnread", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-ma"; box.appendChild(p); }
   if (later) {
     sel.querySelector('option[value="c"]').disabled = true; sel.setAttribute("aria-describedby", "tr-ctp-later");
-    const p = trEl("p", "pf-note", t("ctp.notOpen", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-later"; box.appendChild(p);
+    const p = trEl("p", "pfs-msg", t("ctp.notOpen", { venue: trVenueLabel(id, true) })); p.id = "tr-ctp-later"; box.appendChild(p);
   }
   if (TR.ctpNote && trCtpPaused(r)) TR.ctpNote = false;   // 暫停了:那句的條件不在了
   if (TR.ctpNote) {
-    const p = trEl("p", "pf-note", t(TR.ctpNote)); p.setAttribute("role", "status");
+    const p = trEl("p", "pfs-msg", t(TR.ctpNote)); p.setAttribute("role", "status");
     // 當機重試中:頁首沒有〔暫停下單〕(主鈕是啟動),出口接在這句後面,送現行的 halt(review-e3 必改 2)
     if (TR.ctpNote === "ctp.retryRoute") {
       const b = trEl("button", "btn-quiet hit44sq", t("tr.stop")); b.type = "button"; b.id = "tr-ctp-halt";
@@ -3155,11 +3161,6 @@ function trCtproSection(box, r, id) {
       p.append(" ", b);
     }
     box.appendChild(p);
-  }
-  if (on && rt && typeof rt.folder === "string") {
-    const d = trEl("div", "ct-dir"), b = trEl("button", "btn-quiet hit44sq", t("ctp.openDir")); b.type = "button"; b.id = "tr-ctp-dir";
-    b.addEventListener("click", () => window.blave.ctpOpen().catch(() => {}));
-    d.append(trEl("span", "mono", rt.folder), " ", b); box.appendChild(d);
   }
   sel.addEventListener("change", () => {
     const want = sel.value;
@@ -8175,28 +8176,35 @@ function trAcctCanAddCloud(r, c, kind) {
 }
 /* 設定 › 帳戶的帳戶清單(多帳戶;spec §3「設定 › 帳戶：清單、就地改名、〔新增帳戶〕、〔解除連接〕」,參照面網頁 pfAcctListSection):
    每列 名稱(就地改名)｜交易所｜狀態｜〔換金鑰〕或搬來的〔重新測試〕〔繼續〕｜〔確認帳戶〕｜〔解除連接〕;暫停／啟動在頁首(兩個視角同一套)。單帳戶只有〔新增帳戶〕或 null */
-function trAcctRows(r) {
-  const list = trAcctList(r, (v) => trVenueLabel(v, true)), canAdd = trAcctCanAdd(r);
-  /* 單帳戶:沒有清單,但名單與能力到齊時照樣出〔新增帳戶〕(程式稽核 P1-1;主線第 2 下就在這裡) */
-  if (!list.length) {
-    if (!canAdd) return null;
-    const frag = document.createDocumentFragment(), add = trEl("button", "pf-act macct-add", t("macct.add")); add.type = "button"; add.id = "macct-add"; add.disabled = !!TR.acctBusy;
-    add.addEventListener("click", () => trAcctKeyOpen(add, null)); frag.appendChild(add);
-    if (TR.acctErr && TR.acctErr.id === null) { const er = trEl("p", "pf-note err macct-err", TR.acctErr.text); er.setAttribute("role", "alert"); frag.appendChild(er); }
-    return frag;
+// 設定 › 帳戶 標題列:組標題＋靠右的〔新增帳戶〕(單、多帳戶都在這裡;不能新增就沒有這顆)
+function trAcctHead(r) {
+  const h = trEl("div", "pfs-head"); h.appendChild(trEl("h6", "", t("tr.account")));
+  if (trAcctCanAdd(r)) {
+    const add = trEl("button", "pf-act macct-add", t("macct.add")); add.type = "button"; add.id = "macct-add"; add.disabled = !!TR.acctBusy;
+    add.addEventListener("click", () => trAcctKeyOpen(add, null)); h.appendChild(add);
   }
+  return h;
+}
+// 新增失敗:不屬於哪一列,掛在卡片下
+function trAcctAddErr() {
+  if (!TR.acctErr || TR.acctErr.id !== null) return null;
+  const er = trEl("p", "pfs-note err macct-err", TR.acctErr.text); er.setAttribute("role", "alert"); return er;
+}
+function trAcctRows(r) {
+  const list = trAcctList(r, (v) => trVenueLabel(v, true));
+  if (!list.length) return null;
   // 雲端視角(Wei 裁 1A):改名、暫停、啟動、解除、確認帳戶走雲端那條帶帳戶的指令(api B0 收同網頁形狀);換金鑰與新增這一刀只在這台電腦
   const local = TR.env === "local", acts0 = local || TR.env === "cloud", frag = document.createDocumentFragment(), legacy = trAcctLegacy(r);
-  const ul = trEl("ul", "macct-list"); ul.setAttribute("aria-label", t("macct.listLabel"));
+  const ul = trEl("ul", "pfs-card macct-list"); ul.setAttribute("aria-label", t("macct.listLabel"));
   list.forEach((a) => {
     const li = trEl("li", "cx-row macct-row"), s = trAcctStateHere(r, a), ven = trVenueLabel(a.venue, true), busy = !!TR.acctBusy;
-    li.dataset.acct = a.id;
+    li.dataset.acct = a.id; li.appendChild(trAcctLogo(a.venue));
     if (acts0) {
       const inp = trEl("input", "macct-nm"); inp.type = "text"; inp.id = "macct-nm-" + a.id; inp.maxLength = 20; inp.value = a.name; inp.title = a.name; inp.disabled = busy;
       inp.setAttribute("aria-label", t("macct.name") + " · " + ven);
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); else if (e.key === "Escape") { inp.value = a.name; inp.blur(); } });
       inp.addEventListener("change", () => trAcctRename(a, inp));
-      li.appendChild(inp);
+      const hit = trEl("label", "macct-nmw"); hit.appendChild(inp); li.appendChild(hit);   // 外觀 32、熱區 44
     } else { const nm = trEl("span", "n", a.name); nm.title = a.name; li.appendChild(nm); }
     /* 交易所｜狀態(網頁 .pfs-meta):寬欄各佔一欄、窄欄併成名稱下一行「交易所 · 狀態」。名稱就是交易所名時交易所格留空(欄位照樣對齊) */
     const meta = trEl("span", "macct-meta"), v = trEl("span", "macct-ven", trAcctVenShown(a)); v.title = v.textContent; meta.appendChild(v);
@@ -8226,15 +8234,12 @@ function trAcctRows(r) {
     ul.appendChild(li);
   });
   frag.appendChild(ul);
-  if (canAdd) {
-    const add = trEl("button", "pf-act macct-add", t("macct.add")); add.type = "button"; add.id = "macct-add"; add.disabled = !!TR.acctBusy;
-    add.addEventListener("click", () => trAcctKeyOpen(add, null)); frag.appendChild(add);
-  } else if (local && TR_ACCT_API.ok === true && list.length >= TR_ACCT_MAX) frag.appendChild(trEl("p", "pf-note macct-note", t("macct.rej.limit", { n: TR_ACCT_MAX })));   // 到上限要講(設計稽核 M13)
-  else if (!local && trAcctCloudFull(r, TR.st && TR.st.cloud)) frag.appendChild(trEl("p", "pf-note macct-note", t("macct.rej.limitC", { n: TR.st.cloud.multi_account.max || TR_ACCT_MAX })));   // 雲端到上限也講(設計稽核 r2 M13)
+  const canAdd = trAcctCanAdd(r);
+  if (!canAdd && local && TR_ACCT_API.ok === true && list.length >= TR_ACCT_MAX) frag.appendChild(trEl("p", "pfs-note macct-note", t("macct.rej.limit", { n: TR_ACCT_MAX })));   // 到上限要講(設計稽核 M13)
+  else if (!canAdd && !local && trAcctCloudFull(r, TR.st && TR.st.cloud)) frag.appendChild(trEl("p", "pfs-note macct-note", t("macct.rej.limitC", { n: TR.st.cloud.multi_account.max || TR_ACCT_MAX })));   // 雲端到上限也講(設計稽核 r2 M13)
   // App 註(spec §3 偏離段;設計稽核 M12):手機 App 在 App 多帳戶 spec 上線前只看得到原本那個帳戶
   const lg = list.find((a) => a.id === legacy);
-  if (lg) frag.appendChild(trEl("p", "pf-note macct-note", t("macct.appNote", { legacy: lg.name }) + (LANG === "zh" ? "" : " ") + t("macct.appNote2")));
-  if (TR.acctErr && TR.acctErr.id === null) { const er = trEl("p", "pf-note err macct-err", TR.acctErr.text); er.setAttribute("role", "alert"); frag.appendChild(er); }
+  if (lg) frag.appendChild(trEl("p", "pfs-note macct-note", t("macct.appNote", { legacy: lg.name }) + (LANG === "zh" ? "" : " ") + t("macct.appNote2")));
   return frag;
 }
 /* 拒收原句 → 句子(帳戶類的碼照 TR_ACCT_REFUSE_KEY;其他照一般失敗句)。other = 拒收點名的另一個帳戶,有名字就帶。
@@ -8367,11 +8372,12 @@ function trPaintSet() {
   if (!trShould("set", box, [trHlSig(r), headRelogin, wk, waitSay, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, trAcctRowsSig(r), trCtpAny() && trCtpMulti(r, id), !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], trCtpAny() && [trCtpRoute(r), TR.ctpNote]])) return;
   const hadFocus = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
-  box.appendChild(trSec(trEl("span", "label", t("tr.account"))));
-  // 一列:交易所名 + 錢記號 + 連線狀態;右邊兩顆動作。雲端第一刀唯讀:兩顆都不能按(說明在標題下那一行)
-  const row = trEl("div", "cx-row");
+  // 版面同網頁 .pfs(上限 640):帳戶一張卡、下單方式與送單一張卡
+  const wrap = trEl("div", "pfs"), g1 = trEl("div", "pfs-grp"), g2 = trEl("div", "pfs-grp"), card = trEl("div", "pfs-card");
+  wrap.appendChild(g1); g2.appendChild(card); wrap.appendChild(g2); box.appendChild(wrap); g1.appendChild(trAcctHead(r));
+  // 單帳戶 = 只有一列的清單:圖、交易所名、連線狀態、右邊的動作(模擬以外都是真錢,不另掛「真錢」)
+  const row = trEl("li", "cx-row macct-row"); row.dataset.acct = id || ""; row.appendChild(trAcctLogo(id));
   const nm = trEl("span", "n", trVenueLabel(id, true)); nm.title = nm.textContent; row.appendChild(nm);
-  if (id && id !== PAPER) row.appendChild(trEl("span", "mode real", t("tr.mode.real")));   // 模擬以外都是真錢
   // 三態:讀得到帳戶 = 綠點;讀過而失敗 = 紅記號;還沒讀過(剛綁上那幾秒)= 圓環 + 「串接中…」(.cx-wait 那組,spec-desktop-006 §1.3 D)
   // 群益在雲端開通中(spec w-row-pending):讀帳失敗是預期的,不畫紅;靜態實心點 +「開通中」+「繼續」回到清單
   // 統一在這台電腦開通中(d-row-pending)同一個長相:讀帳失敗是預期的(worker 還沒寫第一份快照)
@@ -8384,19 +8390,19 @@ function trPaintSet() {
   // 群益本機入口受 CAPL_LOCAL_ON 管:關掉的版本遇到留下的綁定不給「繼續」(框裡的步驟不在),只留解除綁定
   const caplW = !ro && id === CAPITAL && trCapWip(r, id), caplStop = !ro && trCaplStopped(r, id) && CAPL_LOCAL_ON;
   const capWip = (ro && trCapWip(r, id)) || presW || caplW || spW, hlLost = trHlLost().indexOf(id) >= 0;   // 找不到私鑰:重新測試救不回來,出口是〔續期〕
-  const failed = !capWip && !spRetry && ((!!e && !e.ok && !trPosPending(e)) || !!(bn && bn.verdict) || presLogin || spLogin || hlLost), st = trEl("span", "cn-st" + (capWip ? " cx-wait" : spRetry ? " is-calm" : failed ? "" : e ? " on" : " cx-wait"));
+  const failed = !capWip && !spRetry && ((!!e && !e.ok && !trPosPending(e)) || !!(bn && bn.verdict) || presLogin || spLogin || hlLost), st = trEl("span", "cn-st macct-st" + (capWip ? " cx-wait" : spRetry ? " is-calm" : failed ? "" : e ? " on" : " cx-wait"));
   if (capWip) st.appendChild(trEl("span", "cap-dot"));
   else if (spRetry) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
   else if (trEqOk(e) && !failed) st.appendChild(trEl("i", "dot"));
   else if (failed) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
   else { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); st.appendChild(sp); }
   st.appendChild(trEl("span", "", capWip ? t("cap.pending") : presLogin ? t("tr.s.presStopped") : spLogin ? t("sp.st.stopped") : spRetry ? t(wk === "wait" ? "tr.wait.st" : "sp.st.retry") : failed ? t("cx.failShort") : e ? t("cx.connected") : t("cx.connecting")));
-  row.appendChild(st);
-  const acts = trEl("span", "pf-acts");
-  if ((capWip && !presW && !spW && (ro || CAPL_LOCAL_ON)) || caplStop) { const go = trEl("button", "pf-act main-act", t("cap.continue")); go.type = "button"; go.id = "cap-continue"; go.addEventListener("click", () => cxModalOpen(go, CAPITAL)); acts.appendChild(go); }
+  const meta = trEl("span", "macct-meta"); meta.appendChild(trEl("span", "macct-ven")); meta.appendChild(st); row.appendChild(meta);
+  const acts = trEl("span", "pf-acts macct-acts");
+  if ((capWip && !presW && !spW && (ro || CAPL_LOCAL_ON)) || caplStop) { const go = trEl("button", "pf-act", t("cap.continue")); go.type = "button"; go.id = "cap-continue"; go.addEventListener("click", () => cxModalOpen(go, CAPITAL)); acts.appendChild(go); }
   // 統一:「繼續」回到清單當下那一步(開通中、或開通過又停掉 → 那一類登入失敗的列與「確認登入」);登入停了叫〔重新登入〕
-  if ((spW || spLogin) && !headRelogin) { const go = trEl("button", "pf-act main-act", t(spLogin ? "sp.relogin" : "cap.continue")); go.type = "button"; go.id = "sp-continue"; go.addEventListener("click", () => cxModalOpen(go, "sinopac")); acts.appendChild(go); }
-  if (presIn && !headRelogin) { const go = trEl("button", "pf-act main-act", t(presLogin ? "tr.presRelogin" : "cap.continue")); go.type = "button"; go.id = "pres-continue"; go.addEventListener("click", () => cxModalOpen(go, "president")); acts.appendChild(go); }
+  if ((spW || spLogin) && !headRelogin) { const go = trEl("button", "pf-act", t(spLogin ? "sp.relogin" : "cap.continue")); go.type = "button"; go.id = "sp-continue"; go.addEventListener("click", () => cxModalOpen(go, "sinopac")); acts.appendChild(go); }
+  if (presIn && !headRelogin) { const go = trEl("button", "pf-act", t(presLogin ? "tr.presRelogin" : "cap.continue")); go.type = "button"; go.id = "pres-continue"; go.addEventListener("click", () => cxModalOpen(go, "president")); acts.appendChild(go); }
   // 兩個視角都按得動(S5):雲端的重新測試 / 解除走雲端指令,吃當下那一袋。
   // 「重新測試」在讀帳失敗 / 金鑰重查出事(紅記號 + 串接失敗)時畫,Binance 重查的灰記號(沒設白名單、現貨 / 合約沒開)也畫——
   // 它是 24 小時自動重查之前唯一能叫 binanceRecheck 的入口(Wei 0.0.6)。乾淨的已連接與串接中都沒有東西要重試;鈕消失時焦點由最後一行交給設定分頁
@@ -8428,20 +8434,14 @@ function trPaintSet() {
   if (unbindingClose) ub.setAttribute("aria-disabled", "true");
   ub.addEventListener("click", () => { if (ub.getAttribute("aria-disabled") !== "true") trUnbind(ub); });
   acts.appendChild(ub); row.appendChild(acts);
-  const listed = trSetList(r);
-  if (!listed) { box.appendChild(row); const hw = trHlRow(r, id); if (hw) box.appendChild(hw); }   // 這台電腦多帳戶只畫清單(設計稽核 12-19 §3)
-  const accts = trAcctRows(r); if (accts) box.appendChild(accts);
-  /* 清單版型:原本那一列下方的原因句(Binance 重查的紅／灰句與 IP 晶片、讀帳失敗)搬到那個帳戶的清單列下(設計稽核 §3 搬遷表);
-     平倉沒有完成那一行掛在解除的那個帳戶列下(canon unbind-positions)。列不在(清單還沒帶到)就照舊接在清單後面 */
-  const rowSub = (acct) => { const li = listed && acct ? [...box.querySelectorAll(".macct-row")].find((x) => x.dataset.acct === acct) : null; if (!li) return box; let w = li.querySelector(".macct-sub"); if (!w) { w = trEl("div", "macct-sub"); li.appendChild(w); } return w; };
+  const listed = trSetList(r), own = trEl("div", "macct-sub");
+  if (!listed) { const ul = trEl("ul", "pfs-card macct-list"); ul.setAttribute("aria-label", t("macct.listLabel")); row.appendChild(own); ul.appendChild(row); g1.appendChild(ul); }
+  else { const accts = trAcctRows(r); if (accts) g1.appendChild(accts); }
+  const addErr = trAcctAddErr(); if (addErr) g1.appendChild(addErr);
+  /* 列下的位置(.macct-sub):原因句(Binance 重查的紅／灰句與 IP 晶片、讀帳失敗)掛在那個帳戶的列下(設計稽核 §3 搬遷表);
+     平倉沒有完成那一行掛在解除的那個帳戶列下(canon unbind-positions)。多帳戶的列不在(清單還沒帶到)就接在卡片後面 */
+  const rowSub = (acct) => { if (!listed) return own; const li = acct ? [...box.querySelectorAll(".macct-row")].find((x) => x.dataset.acct === acct) : null; if (!li) return g1; let w = li.querySelector(".macct-sub"); if (!w) { w = trEl("div", "macct-sub"); li.appendChild(w); } return w; };
   const sub = rowSub(id);
-  if (pend) box.appendChild(trEl("p", "pf-note", t("tr.cloud.pendRow")));
-  // 關掉框之後才停住:頁面要講,不然鈕從「平倉中…」變回〔解除綁定〕像什麼都沒發生(設計稽核 S3;web 同一句、同一個位置)
-  if (!TR.unbinding && TR.ub && TR.ub.state === "fail") {
-    const ubAcct = listed ? TR.ub.id : null;   // 清單版型:框是帳戶範圍開的(trAcctUnbind),重開也帶同一個帳戶
-    const p = trEl("p", "pf-note ub-held"), a = trEl("button", "btn-quiet", t("tr.ub.failTitleN")); a.type = "button"; a.id = "tr-ub-held";
-    a.addEventListener("click", () => trUnbind(a, ubAcct || undefined)); p.appendChild(a); rowSub(ubAcct).appendChild(p);
-  }
   // 失敗原因放在這一列下面(紅記號 + 次要字),不佔用標題區那個唯一的紅字槽
   const errLine = (text) => { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); p.append(m, trEl("span", "", text)); return p; };
   if (bn && bn.verdict) {   // 重查出事(spec §5.4):講哪一種+下一步;IP 換了就把新 IP 連同複製鈕給他
@@ -8477,8 +8477,16 @@ function trPaintSet() {
     else sub.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
   }
   if (TR.cx.err) sub.appendChild(errLine(TR.cx.err));
-  trExecSection(box, r, id);
-  trCtproSection(box, r, id);
+  if (!listed) { const hw = trHlRow(r, id); if (hw) sub.appendChild(hw); }   // 多帳戶在 trAcctRows 掛
+  if (pend) (listed ? g1 : sub).appendChild(trEl("p", listed ? "pfs-note" : "pf-note", t("tr.cloud.pendRow")));   // 送出的不一定是原本那個帳戶:多帳戶掛卡片下
+  // 關掉框之後才停住:頁面要講,不然鈕從「平倉中…」變回〔解除綁定〕像什麼都沒發生(設計稽核 S3;web 同一句、同一個位置)
+  if (!TR.unbinding && TR.ub && TR.ub.state === "fail") {
+    const ubAcct = listed ? TR.ub.id : null;   // 清單版型:框是帳戶範圍開的(trAcctUnbind),重開也帶同一個帳戶
+    const p = trEl("p", "pf-note ub-held"), a = trEl("button", "btn-quiet hit44sq", t("tr.ub.failTitleN")); a.type = "button"; a.id = "tr-ub-held";
+    a.addEventListener("click", () => trUnbind(a, ubAcct || undefined)); p.appendChild(a); rowSub(ubAcct).appendChild(p);
+  }
+  trExecSection(card, r, id);
+  trCtproSection(card, r, id);
   const back = hadFocus && $(hadFocus); if (back && !back.disabled) back.focus(); else if (hadFocus) $("tr-tab-set").focus();
 }
 /* ── 設定 › 下單方式:整個組合一種(0.1.26;機器端 runtime/exec_style.py)───────────────
@@ -8528,29 +8536,37 @@ function trCatchHow(r, id = trVenueId()) {
   if (k.indexOf("custom:") === 0) return t("tr.opt.catchHow.custom", { module: k.slice(7) });
   return t("tr.opt.catchHow.market");
 }
+// 設定列:左名稱(下面可接一行次要字)、右控件(同網頁 .pfs-row)
+function trSetRow(name, ctl, below) {
+  const row = trEl("div", "pfs-row"), l = trEl("div", "pfs-lbl"), c = trEl("div", "pfs-ctl");
+  l.appendChild(name); if (below) l.appendChild(below);
+  ctl.forEach((x) => c.appendChild(x)); row.append(l, c); return row;
+}
+function trSetTip(text, tip) { const w = trEl("span", "pfs-tip"); w.appendChild(trTipLabel("pfs-tipb", text, tip)); return w; }
 function trExecSection(box, r, id) {
   const S = TR, stored = trExecStored(r);
-  if (stored === null) { box.append(trSec(trEl("span", "label", t("tr.exec"))), trEl("div", "pf-foot", t("tr.exec.unread"))); return; }
+  if (stored === null) { box.append(trSetRow(trEl("span", "pfs-name", t("tr.exec")), []), trEl("p", "pfs-msg", t("tr.exec.unread"))); return; }
   if (S.exec.edit != null && S.exec.edit === stored) S.exec.edit = null;   // 報告對上了
   const tw = trTwBroker(id), cur = trExecCurrent(r, id);
   const isTwap = cur.indexOf("twap:") === 0, busy = !!S.sending.execution;
-  // TWAP／限價追價的原理收進區段標籤的 tooltip(稽核 W3)
+  const allTw = tw && trAcctList(r).every((a) => trTwBroker(a.venue));   // 沒得選:寫「市價」,原因收進提示;有加密帳戶時照畫停用的選單、原因寫出來
+  // TWAP／限價追價的原理收進「下單方式」的 tooltip(稽核 W3)
   const how = tw ? null : isTwap ? t("tr.exec.noteTwap") : cur === "chase" ? t("tr.exec.noteChase") : null;
-  box.appendChild(trSec(how ? trTipLabel("label", t("tr.exec"), how) : trEl("span", "label", t("tr.exec"))));
-  const row = trEl("div", "tr-exec"), w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-exec-sel";
+  const name = trEl("span", "pfs-name", how ? undefined : t("tr.exec")), ctl = []; if (how) name.appendChild(trSetTip(t("tr.exec"), how));
+  const w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-exec-sel";
   sel.setAttribute("aria-label", t("tr.exec"));
   const opts = ["market", "twap", "chase"].concat(cur.indexOf("custom:") === 0 ? [cur] : [], tw ? [] : ["custom-ask"]);   // 統一／群益不列入口(同網頁)
   opts.forEach((k) => { const o = trEl("option", "", k === "market" ? t("tr.exec.market") : k === "twap" ? t("tr.exec.twap") : k === "chase" ? t("tr.exec.chase")
     : k === "custom-ask" ? t("tr.exec.customAsk") : t("tr.exec.custom", { module: k.slice(7) })); o.value = k; sel.appendChild(o); });
   sel.value = isTwap ? "twap" : cur; sel.disabled = tw || busy;
-  w.appendChild(sel); row.appendChild(w);
+  w.appendChild(sel); ctl.push(allTw ? trSetTip(t("tr.exec.market"), t("tr.exec.tw")) : w);
   let min = null;
   if (isTwap) {
     min = trEl("input", "f-input txt"); min.id = "tr-exec-min"; min.type = "text"; min.inputMode = "numeric"; min.maxLength = 4;
     min.setAttribute("aria-label", t("tr.exec.minLabel"));
     min.value = S.exec.raw != null ? S.exec.raw : cur.slice(5); min.disabled = busy;
     if (S.exec.raw != null && S.exec.err) { min.setAttribute("aria-invalid", "true"); min.setAttribute("aria-describedby", "tr-exec-err"); }
-    row.append(min, trEl("span", "u", t("tr.exec.minUnit")));
+    const hit = trEl("label", "pfs-min"); hit.appendChild(min); ctl.push(hit, trEl("span", "u", t("tr.exec.minUnit")));
     min.addEventListener("change", () => {
       const n = trExecMinutes(min.value);
       if (n == null) { S.exec.raw = min.value; S.exec.err = t("tr.exec.badMin"); S.sig.set = null; trPaintSet(); srSay(S.exec.err); return; }
@@ -8563,14 +8579,14 @@ function trExecSection(box, r, id) {
     if (sel.value === "twap") { const n = min ? trExecMinutes(min.value) : null; trExecSend("twap:" + (n || TR_TWAP_DEFAULT_MIN)); }
     else trExecSend(sel.value);
   });
-  box.appendChild(row);
-  // 分鐘格填錯 = 欄位錯誤:欄位下一行紅字(canon › States › Error,同網頁 .pf-note.err);送出失敗才是 .plan-err 那一行
-  if (S.exec.err && S.exec.raw != null) { const p = trEl("p", "pf-note err", S.exec.err); p.id = "tr-exec-err"; box.appendChild(p); }
-  else if (S.exec.err) { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"), sp = trEl("span", "", S.exec.err); m.setAttribute("aria-hidden", "true"); p.append(m, sp); box.appendChild(p);
+  box.appendChild(trSetRow(name, ctl));
+  // 分鐘格填錯 = 欄位錯誤:欄位下一行紅字(canon › States › Error,同網頁 .pfs-msg.err);送出失敗才是 .plan-err 那一行
+  if (S.exec.err && S.exec.raw != null) { const p = trEl("p", "pfs-msg err", S.exec.err); p.id = "tr-exec-err"; box.appendChild(p); }
+  else if (S.exec.err) { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"), sp = trEl("span", "", S.exec.err); m.setAttribute("aria-hidden", "true"); p.append(m, sp); const slot = trEl("div", "pfs-msg"); slot.appendChild(p); box.appendChild(slot);
     const tb = typeof teamErrBtn === "function" ? teamErrBtn(S.exec.err, () => { if (!S.execLast || S.sending.execution || ENV.cur !== S.env) return false; trExecSend(S.execLast); return true; }, trTeamReload, true) : null; if (tb) sp.append(" ", tb); }
-  else if (S.env === "cloud" && S.exec.edit != null) box.appendChild(trEl("p", "pf-note", t("tr.cloud.pendRow")));
+  else if (S.env === "cloud" && S.exec.edit != null) box.appendChild(trEl("p", "pfs-msg", t("tr.cloud.pendRow")));
   // 選單停用要講原因;其餘不掛說明行(設定分頁本身就是組合層級)
-  if (tw) box.appendChild(trEl("div", "pf-foot tr-exec-note", t("tr.exec.tw")));
+  if (tw && !allTw) box.appendChild(trEl("p", "pfs-msg tr-exec-note", t("tr.exec.tw")));
 }
 /* 同網頁 chatAskCustomExec:框是空的才放那一句,已有草稿就不覆蓋、只聚焦;**不送出**。
    雲端視角也填本機聊天框(本機 agent 經 blave 工具去改雲端主機),絕不送進雲端——同 trErrAsk */

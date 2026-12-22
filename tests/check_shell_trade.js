@@ -53,7 +53,7 @@ ok("S5 讀帳失敗:仍算有帳戶(不回 onboard),另外列為串接失敗", t
       trPresStopped({ president_connect: pcF }, "president") && !trPresWip({ president_connect: pcF }, "president")
       && !trPresStopped({ president_connect: { worker: { status: "failed", error: "LOGIN_FAILED:PASSWORD" } } }, "president") && trPresWip({ president_connect: { worker: { status: "failed" } } }, "president")
       && !trPresStopped({ president_connect: pcOk }, "president") && !trPresStopped({ president_connect: pcF }, "paper")
-      && /const presIn = presW \|\| \(!ro && \(trPresStopped\(r, id\) \|\| trPresLoginHeld\(r, id\)\)\);/.test(src) && /if \(presIn && !headRelogin\) \{ const go = trEl\("button", "pf-act main-act", t\(presLogin \? "tr\.presRelogin" : "cap\.continue"\)\);[^\n]*"pres-continue"/.test(src)
+      && /const presIn = presW \|\| \(!ro && \(trPresStopped\(r, id\) \|\| trPresLoginHeld\(r, id\)\)\);/.test(src) && /if \(presIn && !headRelogin\) \{ const go = trEl\("button", "pf-act", t\(presLogin \? "tr\.presRelogin" : "cap\.continue"\)\);[^\n]*"pres-continue"/.test(src)
       && /!ro && id === "president" && \[presWip\(r\), trPresStopped\(r, id\), trPresLoginStopped\(r, id\), trPresLoginHeld\(r, id\)\], !ro && id === CAPITAL && \[trCapWip\(r, id\), trCaplStopped\(r, id\)\], trCtpAny\(\) && \[trCtpRoute\(r\), TR\.ctpNote\]\]\)\) return;/.test(src));
     ok("設計稽核 v045:登入停了的頁首〔重新登入〕實心、〔暫停下單〕描邊;設定 › 帳戶那一列頁首有鈕時不畫〔繼續〕與那句、狀態詞「登入已停止」;選單列寫短詞",
       /go\.className = "btn-fill"; go\.dataset\.stop = "1"; go\.textContent = t\("tr\.presRelogin"\);/.test(src) && /b\.classList\.toggle\("btn-out", presHeld\); b\.classList\.toggle\("btn-fill", !presHeld\);/.test(src)
@@ -556,7 +556,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const /gm, "var ") + "\n" + fs.readFileSync(path.join(R, "i18n.js"), "utf8").replace(/^(const|let) /gm, "var "), ctx);
   vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var "), ctx);
-  vm.runInContext(src.slice(src.indexOf("const PAPER = "), src.indexOf("const cxVenuesFor")).replace(/^const /gm, "var ") + "\n" + ["trEl", "trReport", "trVenueId", "trEnvNames", "trAcctRowsSig", "trAcctRows", "trHlRow", "trPaintSet", "trUnbind", "trUbKind", "trUbPositions", "trUbVenue", "trUbSay", "trUbTitle", "trUbMark", "trUbApp", "trPadLatin", "trTidyZh", "trTipLabel", "trTwBroker", "trExecKey", "trExecStored", "trExecCurrent", "trExecSection"].map(cutF).join("\n"), ctx);
+  vm.runInContext(src.slice(src.indexOf("const PAPER = "), src.indexOf("const cxVenuesFor")).replace(/^const /gm, "var ") + "\n" + ["trEl", "trReport", "trVenueId", "trEnvNames", "trAcctRowsSig", "trAcctRows", "trAcctHead", "trAcctAddErr", "trAcctLogo", "trHlRow", "trPaintSet", "trUnbind", "trUbKind", "trUbPositions", "trUbVenue", "trUbSay", "trUbTitle", "trUbMark", "trUbApp", "trPadLatin", "trTidyZh", "trTipLabel", "trTwBroker", "trExecKey", "trExecStored", "trExecCurrent", "trSetRow", "trSetTip", "trExecSection"].map(cutF).join("\n") + "\nvar TR_ACCT_LOGO = [];", ctx);
   const frag = () => { const f = node("#frag"); f.frag = true; return f; }, textNode = (s) => { const n = node("#text"); n.text = String(s); return n; };
   const tipbs = (root) => flat(root).filter((n) => / tr-tipb\b/.test(" " + n.className));
   // acctOk:true = 已連接、false = 讀帳失敗、null = 還沒讀過(串接中…);bn = Binance 金鑰重查的 state(主行程 binance_link)
@@ -589,9 +589,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("缺 key:t() 回 key 本身(不是空字),鈕照畫、字是 key——漏翻在畫面上長得醒目,不會變成孤立點線", vm.runInContext('t("no.such.key.zzz")', ctx) === "no.such.key.zzz" && tipbs(miss).length === 1 && tipbs(miss)[0].textContent === "no.such.key.zzz");
     ctx.presWip = () => false;
     const dumb = ["zh", "en"].flatMap((lang) => ["local", "cloud"].flatMap((env) => ["paper", "binance", "president"].map((venue) => ({ lang, env, venue, r: paint(venue, env, lang) }))))
-      .filter((c) => c.r.tipbs.length).map((c) => c.lang + "/" + c.env + "/" + c.venue);
+      .filter((c) => c.r.tipbs.map((b) => b.textContent).join() !== (c.venue === "president" ? c.r.T("tr.exec.market") : "")).map((c) => c.lang + "/" + c.env + "/" + c.venue);
     delete ctx.presWip;
-    ok("設定分頁畫完沒有任何 .tr-tipb(本機 / 雲端 × 模擬 / Binance / 統一 × zh / en)" + (dumb.length ? " ✗ " + dumb : ""), dumb.length === 0); }
+    ok("設定分頁的 .tr-tipb 只有台灣期貨那顆「市價」,其他一顆都沒有(本機 / 雲端 × 模擬 / Binance / 統一 × zh / en)" + (dumb.length ? " ✗ " + dumb : ""), dumb.length === 0); }
   // 10-08 Wei e2e:統一的讀帳 error 是物件 {stage, type, msg}(其他 lib 是「stage: msg」字串),畫成「串接失敗（—）：[object Object]」
   { const objErr = { stage: "get_equity", type: "RuntimeError", msg: "president worker error: 統一期貨 login failed: TIMEOUT — x" };
     ctx.presWip = () => false;   // 開通過(worker.ok_at 在)
