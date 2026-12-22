@@ -11,7 +11,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
 if (a < 0 || b < 0) { console.log("FAIL  sinopac.js 找不到純邏輯段的記號"); process.exit(1); }
 const head = src.slice(0, src.indexOf("let SP = spBlank();"));
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext; this.spRejClosed = spRejClosed; this.spRejView = spRejView; this.spWakeAt = spWakeAt;"
+vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext; this.spRejClosed = spRejClosed; this.spRejView = spRejView; this.spWakeAt = spWakeAt; this.spSec = spSec;"
   + " this.spMsgPlace = spMsgPlace; this.spFormReady = spFormReady; this.spHm = spHm; this.spSimRow = spSimRow; this.SP_PROBE_VIEW = SP_PROBE_VIEW; this.SP_STOP_VIEW = SP_STOP_VIEW; this.SP_ERR_KEY = SP_ERR_KEY; this.spAcctErrKey = spAcctErrKey; this.SP_FRAME_ERR = SP_FRAME_ERR; this.SP_REFILL = SP_REFILL;"
   + " this.spEqView = typeof spEqView === \"function\" ? spEqView : null; this.spBusy = typeof spBusy === \"function\" ? spBusy : null; this.SP_EQ_WAIT_MS = typeof SP_EQ_WAIT_MS === \"number\" ? SP_EQ_WAIT_MS : null;", ctx);
 const { spcView: spView, spRunning, spSimOpen, spSimNext, spMsgPlace, spFormReady, spHm, spSimRow } = ctx;
@@ -106,20 +106,24 @@ ok("STOP 檔每個原因 → 同一組登入失敗畫面(〔重新登入〕進�
   ok("w-fail 在自動重試:平靜列、「{time} 自動再試」、〔再試一次〕停用並指到那句", run(S + 600, false) === JSON.stringify({ st: "cur", x: "sp.s.workerRetry:10:10", calm: true, why: true, off: true, desc: true }), run(S + 600, false));
   ok("w-fail 沒在重試(null)、沒有時刻(0)、時刻已過 → 紅、照舊能按;機器在跑時照舊鎖住", [null, 0, S - 1, S].every((x) => run(x, false) === red2(false)) && run(null, true) === red2(true));
   ok("w-fail 到點重畫、簽章帶那個時刻", ctx.spWakeAt("w-fail", null, ui(), { now: NOW, retryAt: S + 600 }) === (S + 600) * 1000 && ctx.spWakeAt("w-fail", null, ui(), { now: NOW, retryAt: null }) === null
-    && /retryAt: spRetryAt\(spReport\(\)\) \};/.test(src) && /view === "w-fail" && \[ctx\.retryAt, /.test(src)); }
-// 到點重畫排在時刻之後 0.5 秒:這 0.5 秒內輪詢先來,計時器會被清掉、不再排,只能靠簽章變了才重畫。固定時鐘踩那一格;spPaint、spFailRow 原文實跑
-{ const cutF = (n) => { const i = src.indexOf("function " + n + "("); return src.slice(i, src.indexOf("\n}\n", i) + 3); };
+    && /retryAt: spRetryAt\(spReport\(\)\) \};/.test(src) && /due, !!due && due > ctx\.now,/.test(src)); }
+// 到點重畫排在時刻之後 0.5 秒:這 0.5 秒內輪詢先來,計時器會被清掉、不再排,只能靠簽章變了才重畫。固定時鐘踩那一格;spPaint、spFailRow、spLoginBody、spSimBody 原文實跑
+for (const [v0, name, S0, before0, after0] of [
+  ["w-fail", "w-fail", () => sc(), "cur:true", "bad:false"],
+  ["r-451", "r-451(請求太多)", (at) => sc({ probe: { status: "failed", state: "too_many", at: S - 3, retry_at: at } }), "cur:true", "cur:false"],
+  ["s-twip", "s-twip(時段外被擋)", (at) => sc({ sim: { status: "failed", state: "tw_ip", at: S - 3, next_open_at: at } }), "cur:true", "cur:false"]]) {
+  const cutF = (n) => { const i = src.indexOf("function " + n + "("); return src.slice(i, src.indexOf("\n}\n", i) + 3); };
   const AT = S + 600, el = () => ({ kids: [], textContent: "", hidden: true, classList: { toggle() {} }, querySelector() { return el(); }, setAttribute() {}, appendChild(c) { this.kids.push(c); this.firstChild = c; } });
   let now = AT * 1000 - 3000; const nodes = {}, timers = [];
   const box = Object.assign(el(), {}); Object.defineProperty(box, "textContent", { set() { this.kids = []; this.firstChild = null; }, get() { return ""; } }); nodes["cx-body"] = box; nodes["cx-scrim"] = Object.assign(el(), { hidden: false });
   const c = Object.assign({}, ctx, { Date: { now: () => now }, setTimeout: (f, ms) => { timers.push(now + ms); return timers.length; }, clearTimeout: () => { timers.length = 0; }, LANG: "zh", SINOPAC: "sinopac", CXF: { venue: "sinopac" }, SP: Object.assign(ui(), { openedAt: 1 }),
-    $: (id) => (nodes[id] = nodes[id] || el()), t: (k) => k, trEl: el, spcView: () => "w-fail", spSC: () => sc(), spReport: () => ({ account: { venues: {} } }), spRetryAt: () => AT, spCloud: () => false, spPend: () => null, spAdvance() {}, spFoot() {}, spEqView: () => null,
-    spShown: () => false, spDown: () => false, SP_NO_MOVE_MS: 1, SP_FRAME_ERR: {}, capFocusKey: () => null, capRefocus() {}, spSyncGo() {}, spStep() {}, spWhy: (x) => x, spDesc: (b) => b, capErr: (x) => x, capFrag: (...x) => x, capActs: (b) => b,
-    capBtn: (cls, text, on, id, off) => ({ id, off: !!off }), capRow: (st, n, r, body) => ({ st, btn: body[1] }) });
-  vm.createContext(c); vm.runInContext(cutF("spPaint") + cutF("spFailRow") + "function spRows(v) { return spFailRow(false); }\nthis.paint = spPaint;", c);
+    $: (id) => (nodes[id] = nodes[id] || el()), t: (k) => k, trEl: el, spcView: () => v0, spSC: () => S0(AT), spReport: () => ({ account: { venues: {} } }), spRetryAt: () => AT, spCloud: () => false, spPend: () => null, spAdvance() {}, spFoot() {}, spEqView: () => null,
+    spShown: () => false, spDown: () => false, SP_NO_MOVE_MS: 1, SP_FRAME_ERR: {}, SP_SIGN_URL: "", capFocusKey: () => null, capRefocus() {}, spSyncGo() {}, spStep() {}, spWhy: (x) => x, spDesc: (b) => b, capErr: (x) => x, capFrag: (...x) => x, capActs: (b) => b, spP: () => null, spOff: () => false, presRowErr: () => null,
+    capBtn: (cls, text, on, id, off) => ({ id, off: !!off }), capRow: (st, n, r, body) => ({ st, btn: body.filter((x) => x && x.id)[0] }) });
+  vm.createContext(c); vm.runInContext(cutF("spPaint") + cutF("spFailRow") + cutF("spLoginBody") + cutF("spSimBody") + "function spRows(v, s) { return v === 'w-fail' ? spFailRow(false) : capRow('cur', '', '', v === 'r-451' ? spLoginBody(v, s) : spSimBody(v, s)); }\nthis.paint = spPaint;", c);
   const row = () => { c.paint(); const k = box.kids[0]; return k.st + ":" + k.btn.off; };
   const first = row(), planned = timers.slice(); now = AT * 1000 - 1; const before = row(); now = AT * 1000 + 200; const poll = row(), left = timers.length; now += 4000; const later = row();
-  ok("w-fail 過了時刻、計時器沒跑、只有輪詢來重畫:紅、〔再試一次〕能按(時刻前照舊灰著)", first === "cur:true" && planned.length === 1 && planned[0] === AT * 1000 + 500 && before === "cur:true" && left === 0 && poll === "bad:false" && later === "bad:false", { first, planned, before, poll, left, later }); }
+  ok(`${name} 過了時刻、計時器沒跑、只有輪詢來重畫:鈕能按(時刻前照舊灰著)`, first === before0 && planned.length === 1 && planned[0] === AT * 1000 + 500 && before === before0 && poll === after0 && later === after0, { first, planned, before, poll, left, later }); }
 ok("比 STOP 新的確認登入過了 → 往下走(done)", view(STOP("KEY", S - 10)) === "done");
 // 時段
 ok("雲端時段到 18:00;機器給的 next_open_at 還沒到 → s-closed;18 點後 tw_ip → s-twip",
