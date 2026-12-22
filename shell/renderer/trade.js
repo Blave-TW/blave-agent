@@ -10056,7 +10056,7 @@ function cxModalOpen(opener, venue, onConnected, acct) {
 }
 // 焦點:還沒選 → 第一塊磚;選了一家 → 〔到 X 建金鑰〕(StockCoin 沒有那顆 → 第一個欄位);群益／統一 → 那條的第一步
 function cxFocusStart() {
-  const f = $("cx-body").querySelector(".cx-tile, #cx-keypage, input, .cap-step.is-cur button") || $("cx-close");
+  const f = $("cx-body").querySelector(".cx-tile, #cx-keypage, input, .cap-step.is-cur button") || $(CXF.hlChg ? "cx-cancel" : "cx-close");   // 〔換錢包〕沒有欄位,同一般確認框:落在取消那顆(canon agent-workspace › 一般確認框)
   f.focus();
 }
 /* connected:true = 金鑰／帳戶存進去了(本機 cxConnected、雲端兩段式、群益 c-done、統一 d-done、灰句期間報告帶出那一家);
