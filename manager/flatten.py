@@ -456,13 +456,16 @@ def _sinopac_close_queued(key, now=None):
     return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
+_PRESIDENT_CANCELED = "0002"   # lib/order_president._CANCELED: the one code that ends an order with no fill; 0001 does not
+
+
 def _outcome_open(result):
     """The broker took this close and has not said how it ended."""
     if not isinstance(result, dict) or float(result.get("executed_qty") or 0):
         return False
     return result.get("status") == "unknown" or (
         result.get("status") == "sent" and result.get("broker_status") not in _SJ_FINAL
-        and result.get("statuscode") in (None, "0000"))
+        and result.get("statuscode") != _PRESIDENT_CANCELED)
 
 
 def _president_close_queued(key, side, now=None):
@@ -486,7 +489,9 @@ def _close_held(vid, key, side):
     hold with none out: "ended" (the broker said the parked one is over, its row stays till the open) or "unreadable"."""
     venue = venue_of(vid)
     if venue == venue_traits.CAPITAL:
-        return (*_capital_close_queued(key), None)
+        held, until = _capital_close_queued(key)
+        unread = _unreadable_hold(time.time()) if held and until is None else (False,)
+        return unread if unread[0] else (held, until, None)
     if venue == _SINOPAC:
         return _sinopac_close_queued(key)
     if venue == venue_traits.PRESIDENT:
@@ -526,6 +531,9 @@ def _broker(vid):
 #   close_unconfirmed / no_report       sent in session: until when it is known
 #   manual_close_required / queued      not sent, one is out: until; with `open` it is waiting for that open
 #   manual_close_required / snapshot_lag  not sent, no read of the account since the one that is out (永豐 in session)
+#   manual_close_required / ended       not sent before the open, the last one is over with no fill: open, until
+#   manual_close_required / no_record   not sent before the open, the park file cannot be read: open, until
+#   manual_close_required / no_fill     sent, and the broker said at once it is over with no fill: open, until before the open
 KIND_UNCONFIRMED = "close_unconfirmed"
 
 
@@ -535,9 +543,11 @@ def _held_row(vid, key, until, why=None):
     at = _shown(until, now, up=True) if until else None
     opening = _waits_open(until, now)
     if opening and why == "unreadable":
-        return ("close-all: 結果不明的單的紀錄讀不到，這次沒有平倉。請稍後再按一次，或到交易所核對部位。",)   # as _flatten's own
+        return (f"close-all: 沒替{broker}平倉：讀不到先前的下單紀錄。先不要自己平倉，{_hm(at)} 後再按一次「暫停並關閉部位」。",
+                {**extra, "reason": "no_record", "open": _shown(opening, now), "until": at})
     if opening and why == "ended":
-        return ("close-all: [order_reject:market_closed] 休市中沒有平倉，部位還在、沒有停損，開盤後要自己平",)   # as _refuse_tw_futures
+        return (f"close-all: 這次沒有再送：{broker}上一筆平倉沒有成交，部位還在。{_hm(at)} 後再按一次「暫停並關閉部位」。",
+                {**extra, "reason": "ended", "open": _shown(opening, now), "until": at})
     if opening:
         return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 後部位還在，再按一次「暫停並關閉部位」。",
                 {**extra, "open": _shown(opening, now), "until": at})
@@ -568,6 +578,19 @@ def _no_report_row(vid, key, side, result):
     timed = at if venue_of(vid) == venue_traits.CAPITAL else None
     return (f"close-all: {broker}還沒回報平倉有沒有成交。{f'{_hm(timed)} 後' if timed else '一分鐘後'}再按「暫停並關閉部位」，或到券商看過委託再平。",
             {**extra, "reason": "no_report", **({"until": timed} if timed else {})})
+
+
+def _no_fill_row(vid, key, side):
+    """The row of a close the broker said is over with nothing filled: before the open, when a second one will be sent."""
+    now, broker = time.time(), _broker(vid)
+    held, until, _why = _close_held(vid, key, side)
+    opening = _waits_open(until, now) if held else None
+    extra = {"kind": "manual_close_required", "symbols": key, "reason": "no_fill"}
+    head = f"close-all: {broker}這筆平倉沒有成交，部位還在。"
+    if not opening:
+        return f"{head}再按一次「暫停並關閉部位」，或到券商平倉。", extra
+    at = _shown(until, now, up=True)
+    return f"{head}{_hm(at)} 後再按一次「暫停並關閉部位」。", {**extra, "open": _shown(opening, now), "until": at}
 
 
 _RECONCILER = None
@@ -2087,7 +2110,11 @@ def _flatten():
                     _CAP_QUEUED[key] = _capital_hold_until(time.time())
                 logging.error(f"[{vid}] {sym}: close not confirmed filled ({got}/{size})")
                 label = venue_traits.get(venue_of(vid), "label") or vid
-                said = _no_report_row(vid, key, side, result) if tw_lots and _outcome_open(result) else None
+                said = None
+                if tw_lots and _outcome_open(result):
+                    said = _no_report_row(vid, key, side, result)
+                elif tw_lots and status == "sent" and not float(got or 0):
+                    said = _no_fill_row(vid, key, side)
                 _record_order_error(key, vid, *(said or (
                     f"close-all: {label}平倉未確認成交({got or 0}/{size:g} 口),請到{label}下單軟體確認部位",)))
                 errors += 1

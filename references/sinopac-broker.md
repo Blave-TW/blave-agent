@@ -297,8 +297,8 @@ workspace whose `lib/venue_traits.py` lacks `"futures"` for SinoPac refuses with
   `close_position_partial` it comes back as status `'unknown'`). The reconciler parks `'sent'` and
   unknown sends and settles them from a later position read; you never do this by hand. While a
   close is parked, flatten sends no second one: sent before the open, until that open plus 20 s (an
-  `order_errors` row, reason `queued`, with `open` and `until`; no `kind` when the parked one was
-  canceled or the park record is unreadable); in session, until the reconciler has
+  `order_errors` row, reason `queued`, with `open` and `until`; reason `ended` when the parked one
+  is over with no fill, `no_record` when the park record is unreadable); in session, until the reconciler has
   read the account after it and seen it unmoved, one minute at most (reason `snapshot_lag`).
 - SinoPac documents no "market closed" code. A refusal SinoPac itself gave to an order that was
   sent, while the weekly session table says the market is shut, raises `SessionClosed` with

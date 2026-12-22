@@ -312,7 +312,8 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
   leaves the contract flat is booked as that one's) → one `order_errors` row (P1) + HALT. No entry for that root
   goes out while lots are parked; closes still do, except beside a close sent before the open that is
   not reported yet: another waits for that open plus 20 s (flatten writes an `order_errors` row, reason `queued`,
-  with `open` and `until`; no `kind` when the parked one was canceled or the park record is unreadable). If the park record cannot be saved after a send,
+  with `open` and `until`; reason `ended` when the parked one is over with no fill, `no_record` when the park
+  record is unreadable). If the park record cannot be saved after a send,
   the row goes to the park file's side file (`<park file>.unsaved`) and HALT is tripped; a restart
   reads it back, and the next save the park file takes merges it in and removes the side file. Until
   the claim settles that row (its fill booked, or cleared as not filled), pressing Start Trading

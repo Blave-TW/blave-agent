@@ -46,7 +46,7 @@ def format_qty(env, symbol, qty, price=None):
     return str(qty)
 def _close(qty):
     """mode: None = filled and reported (before the open: taken, no report, queued); nosend = no report, never got there;
-    cancelled = no fill, and the broker said so; unknown = it never answered."""
+    cancelled = no fill, and the broker said so; reduced = 統一 0001, not an end; unknown = it never answered."""
     st = json.load(open("sim.json"))
     st["sent"] += 1
     if st["mode"] is None and st["shut"]:
@@ -63,10 +63,10 @@ def _close(qty):
         return float(qty), "filled", "Filled"
     if st["mode"] == "unknown":
         return 0.0, "unknown", None
-    return 0.0, "sent", "Cancelled" if st["mode"] == "cancelled" else "Submitted"
+    return 0.0, "sent", {{"cancelled": "Cancelled", "reduced": "Reduced"}}.get(st["mode"], "Submitted")
 def close_position_partial(env, symbol, direction, qty, client_order_id=None, book_months=None):
     got, status, broker = _close(qty)
-    return {{"executed_qty": got, "avg_price": 100.0, "status": status, "broker_status": broker, "statuscode": {{"Submitted": "0000", "Cancelled": "0002"}}.get(broker), "resolved_symbol": "{contract}"}}
+    return {{"executed_qty": got, "avg_price": 100.0, "status": status, "broker_status": broker, "statuscode": {{"Submitted": "0000", "Cancelled": "0002", "Reduced": "0001"}}.get(broker), "resolved_symbol": "{contract}"}}
 '''
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE")}
 base = tempfile.mkdtemp(prefix="flat-sj-preopen-", dir=os.environ.get("SCRATCHPAD") or None)
@@ -293,28 +293,43 @@ check(soon(290, 370)(row.get("open")) and soon(370, 445)(row.get("until")), "sin
 for venue in ("sinopac", "president"):
     ws = world(venue, "cancelled", True)
     press(ws, 1)
-    plain = "kind" not in get(ws, "manager/order_errors.json")[-1]   # the broker said how it ended: not "waits for the open"
+    plain, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。{{at}} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])
+    check(plain, f"{venue}:開盤前第一次按、券商馬上回報沒有成交:說沒成交、幾點後再按", row)
     put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
     press(ws, 2)
     n = sent(ws)
-    row = get(ws, "manager/order_errors.json")[-1]
-    check("kind" not in row and row["error"] == "[order_reject:market_closed] close-all: 休市中沒有平倉，部位還在、沒有停損，開盤後要自己平",
-          f"{venue}:…再按時說沒有平倉,不說上一筆在等開盤", row)
+    ok, row = said(ws, "manual_close_required", "ended", f"這次沒有再送：{NAME[venue]}上一筆平倉沒有成交，部位還在。{{at}} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])
+    check(ok, f"{venue}:…再按時說上一筆沒有成交、幾點後再按", row)
     opened(ws, venue)
     press(ws, 3)
     got = claim(ws, venue)
     check(plain and n == 1 and got == [0.0, 2, {}, []], f"{venue}:開盤前那張券商回刪單,一樣等到開盤再送(停放的那列開盤前不會清掉),帳本 0", (plain, n, got))
 
-for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("president", True, 0), ("president", False, 1)):
+for venue in ("sinopac", "president"):
+    ws = world(venue, "cancelled", False)
+    press(ws, 1)
+    ok, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。再按一次「暫停並關閉部位」，或到券商平倉。")
+    put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
+    r = press(ws, 2)
+    check(ok and r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0, f"{venue}:盤中券商馬上回報沒有成交:說沒成交、再按就送", (row, r.returncode, get(ws, "sim.json")))
+
+ws = world("president", "reduced", True)   # 0001: the broker has not said it is over
+press(ws, 1)
+check(*first(ws, "president", True))
+
+for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("president", True, 0), ("president", False, 1), ("capital", True, 0), ("capital", False, 0)):
     ws = world(venue, None, shut)
     with open(os.path.join(ws, f"state/{venue}_pending_sent.json"), "w") as f:
         f.write("{")
     press(ws, 1)
-    check(sent(ws) == want, f"{venue}:停放檔讀不到,{'開盤前先不送' if shut else '盤中照送'}", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
+    check(sent(ws) == want, f"{venue}:停放檔讀不到,{'開盤前先不送' if shut else '盤中照送' if want else '盤中照舊不送'}", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
     if shut:
-        row = get(ws, "manager/order_errors.json")[-1]
-        check("kind" not in row and row["error"] == "close-all: 結果不明的單的紀錄讀不到，這次沒有平倉。請稍後再按一次，或到交易所核對部位。",
-              f"{venue}:…說紀錄讀不到,不說上一筆在等開盤", row)
+        ok, row = said(ws, "manual_close_required", "no_record", f"沒替{NAME[venue]}平倉：讀不到先前的下單紀錄。先不要自己平倉，{{at}} 後再按一次「暫停並關閉部位」。",
+                       **OPEN, until=soon(610, 685))
+        check(ok, f"{venue}:…說紀錄讀不到、幾點後再按,不說上一筆在等", row)
+    elif venue == "capital":
+        ok, row = said(ws, "manual_close_required", "queued", "群益上一筆平倉還在等回報，過幾分鐘再按，或到群益下單軟體看過委託再平。")
+        check(ok, "capital:…盤中讀不到,照舊那句", row)
 
 shutil.rmtree(base, True)
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
