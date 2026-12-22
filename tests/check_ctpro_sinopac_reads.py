@@ -607,6 +607,24 @@ def stop_loss():
 lost = once(lose)
 api = afternoon(CEIL + 40, lambda: (lost(), stop_loss()), net=flaky)
 check(stops == [0] and not DOWN[0], "N3 the session lost past the third line: logged in again, the account read, a stop's 0 written", (stops, logins[:1]))
+MISS = [False]
+
+
+def one_miss(t):
+    if MISS[0]:
+        MISS[0] = False
+        raise RuntimeError("timed out")
+    return 1
+
+
+def miss():
+    MISS[0] = True
+    cr.request_refresh("sinopac", close=True)
+
+
+api = afternoon(CEIL + 40, once(miss), net=one_miss)
+got = [round((t - at(15, 10)) / 60) for t in api.reads if t >= at(15, 10)]
+check(len(got) >= 2 and got[1] <= 16, "N3b one read failed there: retried, not left on the failed snapshot until midnight", got)
 for used in (HARD + 10, CEIL + 10):
     T = at(10)
     api = run(at(8, 20), 3.5, lambda t: 1, [(at(8, 50), 1, 1), (T, 0, 1)], used=used)
