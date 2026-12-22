@@ -980,7 +980,21 @@ function phGroup(mk) {
   if (list && list.length) { const ul = mk("ul", "ph-list"); list.forEach((p) => ul.append(phRow(mk, p))); g.append(ul); }
   return g;
 }
-// 開關下面那一個槽,同一時間一句:開啟失敗 ＞ 待刪 ＞ 同步失敗 ＞ 同步中 ＞ 空。同步數字變的那幾次不念(PH_QUIET),開始、完成、失敗才念
+/* 沒有 Agent 方案(PH.plan === false;沒帶 = 舊主行程 = 當有)時佔著開關下面那一槽的一句(spec phone-chat-plan-gate-2026-12-21 §4.1):
+   排在沒登入後面、其他狀態前面。PLAN_REQUIRED 是手機閘的 403;策略庫那個同名的 409 走 library.js,不共用句子 */
+function phPlanLead(mk) {
+  const p = mk("p", "priv-lead", t("ph.plan")), go = mk("button", "btn-quiet", t("pbn.btn.view")); p.id = "ph-status"; p.setAttribute("role", "status");
+  go.type = "button"; go.id = "ph-plan-go"; go.addEventListener("click", () => { trackFeature("phone_plan_go"); setCat("plan"); });
+  p.append(" ", go); return p;
+}
+// 那一句真的看得到才記,每天一次(跨重開)
+const PH_PLAN_SEEN_KEY = "ph_plan_seen_day";
+function phPlanTrack() {
+  const go = $("ph-plan-go"), day = new Date().toDateString();
+  if (!go || !phHere() || document.visibilityState !== "visible" || go.offsetParent === null || lsGet(PH_PLAN_SEEN_KEY) === day) return;
+  lsSet(PH_PLAN_SEEN_KEY, day); trackFeature("phone_plan_shown");
+}
+// 開關下面那一個槽,同一時間一句:沒登入 ＞ 沒方案(這兩種由 phBlock 換掉整槽)＞ 開啟失敗 ＞ 待刪 ＞ 同步失敗 ＞ 同步中 ＞ 空。同步數字變的那幾次不念(PH_QUIET),開始、完成、失敗才念
 function phStatus(mk) {
   const p = mk("p", "ph-status"); p.id = "ph-status"; p.setAttribute("role", "status");
   const s = PH.sync || {};
@@ -993,8 +1007,9 @@ function phStatus(mk) {
 }
 const phLive = () => (PH.mobileTurns || 0) + (PH.queued || 0) > 0;
 const phHere = () => !!$("set-scrim") && !$("set-scrim").hidden && !!$("set-connect") && !$("set-connect").hidden;
+function phFocus() { const sw = $("ph-sw"), f = sw && sw.disabled ? $("ph-plan-go") : sw; if (f) f.focus(); }   // 沒方案時關著的開關是停用的,焦點給〔看方案〕
 /* 〔開啟〕〔打開〕留在框裡等、主鈕轉圈;等待中取消 = 放棄這次回應(PH_WAIT 換掉),不改畫面 */
-function phCfDrop() { PH_WAIT = null; phRepaint(); const f = $("ph-sw"); if (f) f.focus(); }
+function phCfDrop() { PH_WAIT = null; phRepaint(); phFocus(); }
 async function phSet(on, o) {
   if (PH_BUSY) return false;
   const boxed = on && !!delCtx, keep = !!(o && o.keep), w = {};   // boxed:從框裡按的,關掉沒有框;keep:配對確認框,沒開成時框留著
@@ -1006,13 +1021,14 @@ async function phSet(on, o) {
   const ok = !!(r && r.ok);
   if (w !== PH_WAIT) { phRepaint(); return false; }   // 等待中取消:這次回應丟掉
   PH_WAIT = null;
-  const err = ok ? "" : t(r && r.code === "SIGNED_OUT" ? "mv.leadOut" : "ph.err");
+  const planless = !!(r && r.code === "PLAN_REQUIRED");
+  const err = ok ? "" : t(planless ? "ph.plan" : r && r.code === "SIGNED_OUT" ? "mv.leadOut" : "ph.err");
   // 配對確認框:這次配對已經記成問過,框一關就不會再問。框留著、框內講、〔打開〕可以再按
   if (!ok && boxed && keep && delCtx) { delOkBusy(false); phBoxErr(err); return false; }
-  PH_ERR = err;
+  PH_ERR = planless ? "" : err;   // 設定裡那一句由 PH.plan 畫
   if (boxed && delCtx) { delCtx.acted = true; delClose(false); }
   if (ok && on) await phPhonesReload(); else phRepaint();
-  if (phHere()) { const sw = $("ph-sw"); if (sw) sw.focus(); }   // 設定沒開(配對確認框):焦點由 delClose 還給跳框前那一個
+  if (phHere()) phFocus();   // 設定沒開(配對確認框):焦點由 delClose 還給跳框前那一個
   return ok;
 }
 function phBoxErr(text) {
@@ -1110,6 +1126,7 @@ document.addEventListener("visibilitychange", phAskMaybe);
 window.addEventListener("focus", phAskMaybe);
 document.addEventListener("visibilitychange", phNoticeTrack);
 window.addEventListener("focus", phNoticeTrack);
+document.addEventListener("visibilitychange", phPlanTrack);
 async function phRetry() { if (PH_BUSY) return; PH_BUSY = true; try { PH = (await window.blave.relayRetry()) || PH; } catch (_) { /* noop */ } finally { PH_BUSY = false; } phRepaint(); }
 function phBlock(mk) {
   if (!phShown()) return null;
@@ -1117,17 +1134,18 @@ function phBlock(mk) {
   const tl = mk("span", "set-tipl", t("ph.switch")); tl.id = "ph-l";
   const tip = mk("span", "tip", t("ph.tip")); tip.id = "ph-tip"; tip.setAttribute("role", "tooltip");   // 限制條件放 tooltip,不跟著開關狀態換字
   lbl.append(tl, tip); row.append(lbl);
-  const out = !PH.signedIn, on = !out && PH.on === true;
+  const out = !PH.signedIn, on = !out && PH.on === true, planless = !out && PH.plan === false;
   const sw = mk("button", "sw" + (on ? "" : " off")); sw.type = "button"; sw.id = "ph-sw";
   sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", on ? "true" : "false"); sw.setAttribute("aria-labelledby", "ph-l"); sw.setAttribute("aria-describedby", "ph-tip");
-  sw.disabled = out; sw.addEventListener("click", phToggle);
+  sw.disabled = out || (planless && !on); sw.addEventListener("click", phToggle);
   row.append(sw); wrap.append(row);
   if (out) {
     const lead = mk("p", "priv-lead", t("mv.leadOut")), go = mk("button", "btn-quiet", t("mv.goLogin")); go.type = "button"; go.addEventListener("click", () => setCat("plan")); lead.append(go);
     wrap.append(lead); return wrap;
   }
-  wrap.append(phStatus(mk));
-  if (on) wrap.append(phGroup(mk));   // 主開關關著時整組不出
+  wrap.append(planless ? phPlanLead(mk) : phStatus(mk));
+  // 主開關關著時整組不出。沒方案時有手機(或清單讀不到、要給重試)才出:配對不了,不叫人去配對
+  if (on && (!planless || (PH_PHONES && (!PH_PHONES.ok || PH_PHONES.phones.length)))) wrap.append(phGroup(mk));
   return wrap;
 }
 if (typeof window.blave.onRelayState === "function") window.blave.onRelayState((st) => {
@@ -1213,7 +1231,8 @@ function connectPaint() {
   box.textContent = "";
   const mv = mvBlock(mk); if (mv) box.append(mv);
   const ph = phBlock(mk); if (ph) box.append(ph);   // 手機查看在上、手機對話在下;組間 32 不畫線
-  if (had) { const f = (fid && $(fid)) || $("ph-sw") || $("mv-sw"); if (f) f.focus(); }
+  if (had) { const f = [fid && $(fid), $("ph-sw"), $("ph-plan-go"), $("mv-sw")].find((x) => x && !x.disabled); if (f) f.focus(); }
+  phPlanTrack();
   setFocusGuard();
 }
 /* 「一般」頁最下面的「關於」一行 + 聊天輸入列右上那一格 + 選單列那一行(proposal-desktop-update-flow-v4 §2–§4)。

@@ -1,5 +1,5 @@
 /* 左下角一列的手機圖示與它的步驟框(spec sidebar-conversion-2026-11-10 §3.2、§6.5;pop 內容 spec phone-pair-popover-2026-11-17)。
-   出不出只看六條,沒有冷卻、關閉次數、使用日或不畫表;放不下(§4.3)時手機先讓位,還不夠更新鈕才退回圓鈕(slotUpFit),其餘不動 */
+   出不出只看七條(第七條:有 Agent 方案,plan 沒帶當有),沒有冷卻、關閉次數、使用日或不畫表;放不下(§4.3)時手機先讓位,還不夠更新鈕才退回圓鈕(slotUpFit),其餘不動 */
 /* o:{ ph(主行程 relay 狀態), revoked(登入失效), rail(側欄收合), fits(這一列放得下四樣) } → { draw, why }。
    主行程的 signedIn 只看有沒有 token,登入失效時仍是 true,所以 revoked 另外擋;paired_ever 只認 false,讀不到當作配對過 */
 function slotPhPlan(o) {
@@ -7,6 +7,7 @@ function slotPhPlan(o) {
   if (!ph || ph.signedIn !== true) return no("out");
   if (o.revoked) return no("revoked");
   if (ph.visible !== true) return no("flag");
+  if (ph.plan === false) return no("plan");
   if (ph.pairedEver !== false) return no("paired");
   if (o.rail) return no("rail");
   if (!o.fits) return no("fit");

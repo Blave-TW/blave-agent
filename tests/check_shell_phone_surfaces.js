@@ -76,10 +76,10 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
 
 // ── 3. 設定 › 連結的手機那一組(mockup-web-only-pairing-2026-11-02 §8):開關＋唯讀清單＋到網站撤銷 ──
 {
-  const names = ["phDate", "phFill", "phRetryInto", "phRow", "phGroup", "phStatus", "phBlock"];
+  const names = ["phDate", "phFill", "phRetryInto", "phRow", "phGroup", "phPlanLead", "phStatus", "phBlock"];
   const consts = [lineOf(app, /const phShown = [^\n]*;/), lineOf(app, /const phName = [^\n]*;/), lineOf(app, /const phWebUrl = [^\n]*;/)];
-  const opened = [], tracked3 = [];
-  const env = { document: doc, t, LANG: "zh", $: () => null, setCat() {}, srSay() {}, libExtIcon: () => mk("svg", "ic"), trackFeature: (n) => tracked3.push(n), window: { blave: { openExternal: (u) => opened.push(u) } }, phToggle() {}, phPhonesReload() {}, phRetry() {} };
+  const opened = [], tracked3 = [], cats = [];
+  const env = { document: doc, t, LANG: "zh", $: () => null, setCat: (c) => cats.push(c), srSay() {}, libExtIcon: () => mk("svg", "ic"), trackFeature: (n) => tracked3.push(n), window: { blave: { openExternal: (u) => opened.push(u) } }, phToggle() {}, phPhonesReload() {}, phRetry() {} };
   const S = new Function("env", "with (env) { var PH, PH_BUSY = false, PH_ERR = '', PH_PHONES = null, PH_QUIET = false;\n" + consts.join("\n") + "\n" + names.map((n) => fnOf(app, n)).join("\n")
     + "\nreturn { set: (o) => { for (const k in o) eval(k + ' = o[k]'); }, " + names.join(", ") + " }; }")(env);
   const now = new Date(2026, 9, 31, 13, 5).getTime();
@@ -117,6 +117,26 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
   S.set({ PH_PHONES: { ok: true, phones: [] } });
   const empty = byCls(S.phBlock(mk), "ph-grp")[0];
   ok("帳號還沒有手機:組內一句 ph.none,不出〔到網站撤銷〕(出口在 App)", byId(empty, "ph-msg").textContent === "ph.none" && !byId(empty, "ph-web") && !byCls(empty, "ph-list").length);
+  // ── 方案閘(spec phone-chat-plan-gate-2026-12-21 §4.1,mockup 圖 5a–5c)──
+  { const gate = (ph, o) => { S.set(Object.assign({ PH_ERR: "", PH_PHONES: null, PH: Object.assign({ visible: true, signedIn: true, on: false, pending: false, sync, plan: false }, ph) }, o)); return S.phBlock(mk); };
+    const lead = (b) => byId(b, "ph-status"), SAY = "ph.plan pbn.btn.view";
+    const a5 = gate({}), sw5 = byId(a5, "ph-sw"), l5 = lead(a5), go = byId(a5, "ph-plan-go");
+    ok("5a 沒方案、關著:開關真 disabled、照關著;下面一句 ph.plan(priv-lead、role=status)接〔看方案〕;手機那一組不出", sw5.disabled === true && sw5.getAttribute("aria-checked") === "false" && sw5.classSet.has("off")
+      && !!l5 && l5.classSet.has("priv-lead") && l5.hidden === false && l5.getAttribute("role") === "status" && l5.textContent === SAY && byCls(a5, "ph-grp").length === 0, l5 && l5.textContent);
+    ok("5a〔看方案〕:btn-quiet 文字鈕、type=button", !!go && go.classSet.has("btn-quiet") && go.type === "button");
+    cats.length = tracked3.length = 0; if (go) go.listeners.click();
+    ok("5a〔看方案〕按下:記 phone_plan_go(只送名字)、開 設定 › 帳號與方案", cats.join() === "plan" && tracked3.join() === "phone_plan_go", [cats, tracked3]); tracked3.length = 0;
+    const b5 = gate({ on: true }, { PH_PHONES: { ok: true, phones } });
+    ok("5b 沒方案、原本開著、有手機:開關照開著、按得動;那一句照出;手機清單與〔到網站撤銷〕留著", byId(b5, "ph-sw").disabled === false && byId(b5, "ph-sw").getAttribute("aria-checked") === "true" && lead(b5).textContent === SAY && byCls(b5, "ph-row").length === 2 && !!byId(b5, "ph-web"));
+    const c5 = gate({ on: true }, { PH_PHONES: { ok: true, phones: [] } });
+    ok("5c 沒方案、開著、沒有手機:ph.none 不出、「帳號下的手機」整組不出;開關照開著、那一句照出", byCls(c5, "ph-grp").length === 0 && !byId(c5, "ph-msg") && byId(c5, "ph-sw").getAttribute("aria-checked") === "true" && lead(c5).textContent === SAY);
+    ok("5c 手機清單還沒讀到:先不出那一組(不閃一下標題);讀不到:照出重試", byCls(gate({ on: true }), "ph-grp").length === 0 && byId(gate({ on: true }, { PH_PHONES: { ok: false } }), "ph-msg").textContent === "ph.phonesFail ph.retry");
+    ok("槽的順序:沒方案排在開啟失敗、待刪、同步失敗、同步中前面", lead(gate({}, { PH_ERR: "ph.err" })).textContent === SAY && lead(gate({ pending: true })).textContent === SAY
+      && lead(gate({ on: true, sync: { error: true, done: 1, total: 2 } })).textContent === SAY && lead(gate({ on: true, sync: { running: true, done: 1, total: 2 } })).textContent === SAY);
+    const out = gate({ signedIn: false });
+    ok("槽的順序:沒登入排在沒方案前面", walk(out).some((x) => x.textContent === "mv.leadOut mv.goLogin" || (x.children[0] || {}).text === "mv.leadOut") && !byId(out, "ph-plan-go") && byId(out, "ph-sw").disabled === true);
+    for (const [nm, p] of [["true", { plan: true }], ["沒帶(舊主行程)", { plan: undefined }]]) { const g = gate(Object.assign({}, p)); ok("plan " + nm + ":跟以前一樣(開關按得動、那一句不出)", byId(g, "ph-sw").disabled === false && lead(g).hidden === true && !byId(g, "ph-plan-go")); }
+    S.set({ PH: { visible: true, signedIn: true, on: true, pending: false, sync }, PH_ERR: "", PH_PHONES: { ok: true, phones: [] } }); }
   S.set({ PH_PHONES: { ok: false } });
   const lf = S.phBlock(mk);
   ok("讀不到手機清單:組內訊息槽「讀不到手機清單。〔重試〕」,開關下面那一槽不受影響", byId(lf, "ph-msg").textContent === "ph.phonesFail ph.retry" && byId(lf, "ph-status").hidden === true);
@@ -127,7 +147,7 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
 }
 // ── 字:spec 的表逐字(zh / en),拿掉的字不留 ──
 {
-  const want = { "chat.fromPhone": ["來自手機", "From phone"], "ph.tip": ["Blave 開著、電腦醒著，手機才送得到。", "Works only while Blave is open and this computer is awake."],
+  const want = { "ph.plan": ["手機對話要 Blave Agent 方案。", "Phone chat needs a Blave Agent plan."], "pbn.btn.view": ["看方案", "View Plan"], "chat.fromPhone": ["來自手機", "From phone"], "ph.tip": ["Blave 開著、電腦醒著，手機才送得到。", "Works only while Blave is open and this computer is awake."],
     "ph.cf.1": ["帳號下所有手機都能叫這台做事，包括下單。之後新配對的手機也一樣。", "Every phone on your account can tell this computer what to do, including placing orders. Phones paired later can too."],
     "ph.cf.2": ["近 30 天和之後的對話會上傳，金鑰與資料夾路徑會先遮掉。關掉就刪除伺服器上那份。", "Chats from the last 30 days and new ones are uploaded, with keys and folder paths masked. Turning this off deletes the copy on Blave."],
     "ph.cf.3": ["附件、策略程式和舊對話的圖片不上傳。回覆手機時的圖片會上傳。", "Attachments, strategy code and images in older chats stay here. Images in replies to your phone are uploaded."], "ph.cf.ok": ["打開", "Turn On"], "ph.off.ok": ["關閉", "Turn Off"],
@@ -149,28 +169,49 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
 (async () => {
   const tick = () => new Promise((r) => setTimeout(r, 5));
   const run = async (answers, steps, o = {}) => {
-    const calls = [], boxes = [], closed = [], busy = [], tracked = [], hints = [], shown = [], nos = [], order = answers.slice(), delOk = { disabled: false }, scrim = { hidden: false }, conn = { hidden: o.connHidden === true };
+    const calls = [], boxes = [], closed = [], busy = [], tracked = [], hints = [], shown = [], nos = [], focused = [], order = answers.slice(), delOk = { disabled: false }, scrim = { hidden: false }, conn = { hidden: o.connHidden === true };
     const title = el("h2"); title.textContent = "";
     const delScrim = { hidden: o.delOpen !== true }, otherScrim = { hidden: o.otherOpen !== true }, delBody = el("div"), active = o.active || null;
-    let gate = null;
+    let gate = null, S = null;
     const env = { document: Object.assign({}, doc, { visibilityState: o.hiddenWin ? "hidden" : "visible", addEventListener() {}, querySelectorAll: (q) => (q === ".scrim" ? [otherScrim, delScrim] : []), activeElement: active, body: "body" }), t, LANG: "en", srSay() {}, connectPaint: () => { env.paints = (env.paints || 0) + 1; }, phPhonesReload: async () => { env.reloads = (env.reloads || 0) + 1; },
       setHint: (h) => hints.push(h), trackFeature: (n) => tracked.push(n),
       window: { blave: { relaySet: async (on) => { calls.push(on); if (o.hold) await new Promise((r) => { gate = r; }); const r = order.shift(); return r === undefined ? { ok: true, state: { on } } : r; },
         relayAskShown: (id) => { shown.push(id); return Promise.resolve(true); }, relayAskNo: (id) => { nos.push(id); return Promise.resolve(true); } } },
-      $: (id) => ({ "del-ok": delOk, "set-scrim": scrim, "set-connect": conn, "del-title": title, "del-scrim": delScrim, "del-body": delBody, "ph-box-err": byId(delBody, "ph-box-err") }[id] || null), delOkBusy: (x) => busy.push(x) };
+      $: (id) => ({ "del-ok": delOk, "set-scrim": scrim, "set-connect": conn, "del-title": title, "del-scrim": delScrim, "del-body": delBody, "ph-box-err": byId(delBody, "ph-box-err"), ...(o.connHidden ? {} : { "ph-sw": { get disabled() { return S.ph().plan === false && !S.ph().on; }, focus: () => focused.push("ph-sw") }, "ph-plan-go": S && S.ph() && S.ph().plan === false ? { focus: () => focused.push("ph-plan-go") } : null }) }[id] || null), delOkBusy: (x) => busy.push(x) };
     env.confirmBox = (x) => { boxes.push(x); title.textContent = x.title; title.classSet.delete("cf-wrap"); delBody.children = []; env.setCtx(x); };
     env.delClose = (x) => { closed.push(x); env.closeCtx(); };
-    const S = new Function("env", "with (env) { var PH = " + JSON.stringify(o.PH || { visible: true, signedIn: true, on: false }) + ", PH_BUSY = false, PH_WAIT = null, PH_ERR = '', PH_PHONES = null, PH_ASKED = '', PH_ASK_BOX = null, delCtx = null;\n"
-      + [lineOf(app, /const phShown = [^\n]*;/), lineOf(app, /const phName = [^\n]*;/), fnOf(app, "phDate"), lineOf(app, /^function phCfDrop\(\) [^\n]*/m), lineOf(app, /^function phCfLead\(\) [^\n]*/m), lineOf(app, /^const phHere = [^\n]*;/m), fnOf(app, "phSet"), fnOf(app, "phBoxErr"), fnOf(app, "phAskMaybe"), fnOf(app, "phAskDrop"), lineOf(app, /^function phRepaint\(\) [^\n]*/m)].join("\n")
+    S = new Function("env", "with (env) { var PH = " + JSON.stringify(o.PH || { visible: true, signedIn: true, on: false }) + ", PH_BUSY = false, PH_WAIT = null, PH_ERR = '', PH_PHONES = null, PH_ASKED = '', PH_ASK_BOX = null, delCtx = null;\n"
+      + [lineOf(app, /const phShown = [^\n]*;/), lineOf(app, /const phName = [^\n]*;/), fnOf(app, "phDate"), lineOf(app, /^function phCfDrop\(\) [^\n]*/m), lineOf(app, /^function phCfLead\(\) [^\n]*/m), lineOf(app, /^const phHere = [^\n]*;/m), lineOf(app, /^function phFocus\(\) [^\n]*/m), fnOf(app, "phSet"), fnOf(app, "phBoxErr"), fnOf(app, "phAskMaybe"), fnOf(app, "phAskDrop"), lineOf(app, /^function phRepaint\(\) [^\n]*/m)].join("\n")
       + "\nenv.setCtx = (x) => { delCtx = { onCancel: x.onCancel, onOk: x.onOk, stay: x.stay }; }; env.closeCtx = () => { const c = delCtx; delCtx = null; if (c && c.onCancel && !c.acted) c.onCancel(); };"
       + "\nreturn { phSet, phAskMaybe, phAskDrop, err: () => PH_ERR, ph: () => PH, setPH: (x) => { PH = x; }, ok: () => delCtx && delCtx.onOk(), cancel: () => { const c = delCtx; delCtx = null; if (c && c.onCancel) c.onCancel(); }, open: () => env.setCtx({ onCancel: phCfDrop, stay: true }) }; }")(env);
     await steps(S, { boxes, release: () => gate && gate(), env });
-    return { calls, boxes, closed, S, busy, tracked, hints, shown, nos, title, env, delBody };
+    return { calls, boxes, closed, focused, S, busy, tracked, hints, shown, nos, title, env, delBody };
   };
   const a = await run([], async (S) => { S.open(); await S.phSet(true); });
   ok("打開:relaySet 只帶布林(沒有碼、語言);留在框裡等、主鈕轉圈;200 收框、重讀手機清單", JSON.stringify(a.calls) === "[true]" && a.busy[0] === true && a.closed.length === 1 && a.env.reloads === 1 && a.S.err() === "");
   const e = await run([{ ok: false, code: "FAILED", state: { on: false } }], async (S) => { S.open(); await S.phSet(true); });
   ok("沒開成(設定裡的開啟框):收框、設定裡出 ph.err;不寫主畫面的 #cn-hint", e.closed.length === 1 && e.S.err() === "ph.err" && e.hints.length === 0 && !/setHint/.test(fnOf(app, "phSet")));
+  // 方案閘:按下去才被擋(403 PLAN_REQUIRED)
+  const NOPLAN = { ok: false, code: "PLAN_REQUIRED", state: { visible: true, signedIn: true, on: false, plan: false } };
+  const pf = await run([NOPLAN], async (S) => { S.open(); await S.phSet(true); });
+  ok("按開關被方案擋下:收框、不出通用錯誤(那一句由 PH.plan 畫)、焦點給〔看方案〕(開關已停用)", pf.closed.length === 1 && pf.S.err() === "" && pf.S.ph().plan === false && pf.focused.join() === "ph-plan-go", [pf.closed.length, pf.S.err(), pf.focused]);
+  const pOff = await run([{ ok: true, state: { visible: true, signedIn: true, on: false, plan: false } }], async (S) => { await S.phSet(false); }, { PH: { visible: true, signedIn: true, on: true, plan: false } });
+  ok("5b 關掉之後開關停用:焦點給〔看方案〕,不掉到 body", pOff.focused.join() === "ph-plan-go", pOff.focused);
+  const pOk = await run([], async (S) => { S.open(); await S.phSet(true); });
+  ok("有方案:焦點照舊回開關", pOk.focused.join() === "ph-sw", pOk.focused);
+  const pBox = await run([NOPLAN], async (S) => { S.phAskMaybe(); await S.ok(); }, { PH: { visible: true, signedIn: true, on: false, plan: true, ask: { id: "devA0000001:1", label: "x", platform: "ios", at: 1 } }, connHidden: true });
+  ok("配對確認框按〔打開〕被方案擋下:框留著、框內講 ph.plan,不出通用錯誤", pBox.closed.length === 0 && (byId(pBox.delBody, "ph-box-err") || {}).textContent === "ph.plan");
+  // 那一句真的被看見:每天一次(跨重開),設定那一類開著、視窗看得到才算
+  { const seen = (o) => { const store = o.store || {}, tr = [], node = o.noNode ? null : { offsetParent: o.detached ? null : {} };
+      const env = { PH: Object.assign({ visible: true, signedIn: true, on: false, plan: false }, o.PH), document: { visibilityState: o.bg ? "hidden" : "visible" }, $: (id) => ({ "set-scrim": { hidden: !!o.closed }, "set-connect": { hidden: !!o.other }, "ph-plan-go": node }[id] || null),
+        lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; }, trackFeature: (n) => tr.push(n) };
+      const f = new Function("env", "with (env) { " + [lineOf(app, /^const phHere = [^\n]*;/m), lineOf(app, /^const PH_PLAN_SEEN_KEY = [^\n]*/m), fnOf(app, "phPlanTrack")].join("\n") + "\nreturn phPlanTrack; }")(env); f(); f(); return { tr, store }; };
+    const s1 = seen({}), s2 = seen({ store: s1.store });
+    ok("那一句被看見:記 phone_plan_shown,同一天重畫、重開 app 都只一次", s1.tr.join() === "phone_plan_shown" && s2.tr.length === 0, [s1.tr, s2.tr]);
+    ok("隔天再看見再記一次", seen({ store: { ph_plan_seen_day: "Mon Jan 01 2001" } }).tr.join() === "phone_plan_shown");
+    for (const [nm, o] of [["設定關著", { closed: true }], ["設定在別的分類", { other: true }], ["視窗在背景", { bg: true }], ["沒排出來", { detached: true }], ["沒畫那一句(有方案)", { noNode: true }]]) { const r = seen(o); ok("那一句沒被看見(" + nm + "):不記", r.tr.length === 0 && !r.store.ph_plan_seen_day); }
+    ok("接線:每次重畫後、視窗回到前面都試一次", /phPlanTrack\(\);/.test(fnOf(app, "connectPaint")) && /document\.addEventListener\("visibilitychange", phPlanTrack\);/.test(app));
+    ok("方案閘埋點兩個在白名單、≤16 字", ["phone_plan_shown", "phone_plan_go"].every((n) => n.length <= 16 && fs.readFileSync(path.join(SHELL, "telemetry.js"), "utf8").includes('"' + n + '"'))); }
   const g2 = await run([{ ok: true, state: { on: true } }], async (S, x) => { S.open(); const p = S.phSet(true); await tick(); S.cancel(); x.release(); await p; }, { hold: true });
   ok("〔開啟〕等待中取消有效:回應丟掉,不出錯", g2.S.err() === "" && g2.closed.length === 0);
   const off = await run([{ ok: true, state: { on: false } }], async (S) => { await S.phSet(false); });

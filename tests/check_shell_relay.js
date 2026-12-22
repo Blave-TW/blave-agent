@@ -864,6 +864,86 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
       && /const okText = \(\) => \{ const a = t\("fault\.authOk"\); return lr && lr\.phoneOff \? a \+ \(\/\[。！？\]\$\/\.test\(a\) \? "" : " "\) \+ t\("ph\.offRelogin"\) : a; \};\n      card\.set\(sysLz\(\(\) => \(resendState\(card, okText\)\)\)\);/.test(app2)
       && /if \(r && r\.phoneOff\) setHint\(\{ text: t\("ph\.offRelogin"\) \}\);/.test(app2) && /mvOn \? \[t\("acct\.out\.5"\)\] : \[\], phShown\(\) && PH\.signedIn && PH\.on \? \[t\("acct\.out\.6"\)\] : \[\]/.test(app2)); }
 
+  // ── 14 ── 手機對話的方案閘(spec phone-chat-plan-gate-2026-12-21 §2.4、§4.1):/relay/enabled 的 plan、/relay/enable 的 403 PLAN_REQUIRED
+  await guard("14", async () => {
+    const NO = { status: 403, body: { error_code: "PLAN_REQUIRED" } }, NOTON = { status: 409, body: { error_code: "RELAY_NOT_ENABLED" } };
+    // en = /relay/enabled 除了 enabled:true 以外的欄位(plan 不寫 = 缺席)
+    const pr = (en, o) => { let e = en; const m = rig(o); m.en = (x) => { e = x; }; m.resp[RL.EP.enabled] = () => (e.status ? e : { status: 200, body: Object.assign({ enabled: true }, e) }); return m; };
+    { const m = pr({ on: false }); ok("14 plan 還沒讀到:當有方案", m.r.state().plan === true);
+      await m.r.tick(); ok("14 plan 缺席、從沒讀到過:當有方案", m.r.state().plan === true);
+      m.en({ on: false, plan: false }); m.changes.length = 0; await m.r.tick();
+      ok("14 plan false:給畫面 plan false、推一次狀態", m.r.state().plan === false && m.changes.length === 1 && m.changes[0].plan === false, m.changes.length);
+      for (const [nm, x] of [["缺席", { on: false }], ["不是布林", { on: false, plan: "yes" }], ["null", { on: false, plan: null }]]) { m.en(x); await m.r.tick(); ok("14 plan " + nm + ":沿用上一次(false)", m.r.state().plan === false); }
+      for (const st of [429, 500, 0]) { m.en({ status: st, body: st ? {} : null }); await m.r.tick(); ok("14 /relay/enabled " + (st || "斷線") + ":plan 沿用上一次", m.r.state().plan === false); }
+      m.en({ on: false, plan: true }); await m.r.tick(); m.en({ on: false }); await m.r.tick();
+      ok("14 plan 讀到 true 之後缺席:沿用 true", m.r.state().plan === true);
+      await m.end(); }
+    { const m = pr({ on: true, plan: true }); await m.r.tick(); await m.r.setOn(true); await wait(20);
+      const n = m.of(RL.EP.enable).length, d = m.of(RL.EP.disable).length; m.en({ on: true, plan: false }); await m.r.tick(); await wait(20);
+      ok("14 原本開著、沒方案:不自動關(照樣開著、不打 disable)、輪詢照跑(停止與撤回還收得到)", m.r.state().on === true && m.r.isOn() === true && m.of(RL.EP.disable).length === d && m.of(RL.EP.poll).length >= 1 && m.of(RL.EP.enable).length === n);
+      m.en({ on: false, plan: false }); await m.r.tick(); await m.r.tick();
+      ok("14 沒方案、api 那邊沒記成開著:不補打 enable,畫面照關著", m.of(RL.EP.enable).length === n && m.r.state().on === false && m.r.isOn() === false && m.of(RL.EP.disable).length === d, [m.of(RL.EP.enable).length - n, m.r.state().on]);
+      m.en({ on: false, plan: true }); await m.r.tick(); await wait(20);
+      ok("14 方案回來:補打一次 enable、恢復開著(用戶沒有關過)", m.of(RL.EP.enable).length === n + 1 && m.r.state().on === true && m.r.isOn() === true, [m.of(RL.EP.enable).length - n, m.r.state().on]);
+      await m.end(); }
+    // 沒方案時 poll／ack 回「沒記成開著」:也不補打、不空轉
+    for (const [nm, ans] of [["poll 409", NOTON], ["poll reason not_enabled", { status: 200, body: { enabled: false, reason: "not_enabled", messages: [], controls: [] } }]]) {
+      const m = pr({ on: true, plan: true }); await m.r.tick(); await m.r.setOn(true); await wait(20); m.en({ on: true, plan: false }); await m.r.tick();
+      const n = m.of(RL.EP.enable).length, p0 = m.of(RL.EP.poll).length; m.resp[RL.EP.poll] = ans; m.feed([], [], ans === NOTON ? {} : { enabled: false, reason: "not_enabled" }); await wait(60);
+      ok("14 沒方案、" + nm + ":不補打 enable、輪詢停下、畫面照關著", m.of(RL.EP.enable).length === n && m.of(RL.EP.poll).length - p0 <= 1 && m.r.state().on === false, [m.of(RL.EP.enable).length - n, m.of(RL.EP.poll).length - p0, m.r.state().on]);
+      await m.end(); }
+    // 補打那一次才知道沒方案:之後每一輪(隔 2 分鐘,plan 缺席)都不再打
+    { let T = 1e12; const m = pr({ on: true }, { now: () => T }); await m.r.tick(); await m.r.setOn(true); await wait(20);
+      m.resp[RL.EP.enable] = NO; m.resp[RL.EP.poll] = NOTON; const n = m.of(RL.EP.enable).length, p0 = m.of(RL.EP.poll).length;
+      m.en({ on: false }); for (let i = 0; i < 5; i++) { T += 120000; await m.r.tick(); await wait(10); }
+      ok("14 補打收到 PLAN_REQUIRED:停,五輪只打過一次 enable、輪詢一輪最多一次", m.of(RL.EP.enable).length === n + 1 && m.of(RL.EP.poll).length - p0 <= 5, [m.of(RL.EP.enable).length - n, m.of(RL.EP.poll).length - p0]);
+      ok("14 補打收到 PLAN_REQUIRED:畫面 plan false、照關著;不打 disable(伺服器那份對話不刪)", m.r.state().plan === false && m.r.state().on === false && m.of(RL.EP.disable).length === 0);
+      await m.end(); }
+    // 補打只認 403 PLAN_REQUIRED:別的失敗照舊(不改 plan、下一輪再試)
+    { let T = 1e12; const m = pr({ on: true }, { now: () => T }); await m.r.tick(); await m.r.setOn(true); await wait(20);
+      m.resp[RL.EP.enable] = { status: 503, body: { error_code: "RELAY_STATE_UNAVAILABLE" } }; const n = m.of(RL.EP.enable).length; m.en({ on: false });
+      for (let i = 0; i < 2; i++) { T += 120000; await m.r.tick(); await wait(10); }
+      ok("14 補打回 503 RELAY_STATE_UNAVAILABLE:不當成沒方案,下一輪再試", m.r.state().plan === true && m.r.state().on === true && m.of(RL.EP.enable).length === n + 2, m.of(RL.EP.enable).length - n);
+      m.resp[RL.EP.enable] = { status: 409, body: { error_code: "PLAN_REQUIRED" } }; T += 120000; await m.r.tick(); await wait(10);
+      ok("14 409 PLAN_REQUIRED(策略庫綁卡那個意思)不當成手機閘", m.r.state().plan === true);
+      await m.end(); }
+    // 按開關當下才被擋
+    { const m = pr({ on: false }); await m.r.tick(); m.resp[RL.EP.enable] = NO; const r = await m.r.setOn(true);
+      ok("14 按開關被擋:回 PLAN_REQUIRED、開關維持關、plan false、不記 phone_chat_on", r.ok === false && r.code === "PLAN_REQUIRED" && m.r.state().on === false && m.r.state().plan === false && !m.tracked.includes("phone_chat_on") && m.of(RL.EP.poll).length === 0, [r, m.r.state().plan]);
+      delete m.resp[RL.EP.enable]; const r2 = await m.r.setOn(true);
+      ok("14 剛買方案、還沒重讀到 plan:開成功就當有方案", r2.ok === true && m.r.state().plan === true && m.r.state().on === true);
+      await m.end(); }
+    { const m = pr({ on: false }); await m.r.tick(); m.resp[RL.EP.enable] = { status: 503, body: { error_code: "RELAY_STATE_UNAVAILABLE" } }; const r = await m.r.setOn(true);
+      ok("14 按開關回 503:照舊 FAILED、不當成沒方案", r.code === "FAILED" && m.r.state().plan === true);
+      await m.end(); }
+    { let open; const m = pr({ on: false }); await m.r.tick(); m.resp[RL.EP.enable] = () => new Promise((res) => { open = res; }); const p = m.r.setOn(true); await wait(10); await m.r.signOut(); open(NO); await p;
+      ok("14 按開關送出後登出才被擋:上一個帳號的沒方案不收", m.r.state().plan === true); await m.end(); }
+    // 5b 可以關;關了伺服器那份照刪
+    { const m = pr({ on: true, plan: true }); await m.r.tick(); await m.r.setOn(true); await wait(20); m.en({ on: true, plan: false }); await m.r.tick();
+      const r = await m.r.setOn(false); ok("14 沒方案、開著:關得掉、伺服器那份照刪", r.ok === true && r.pending === false && m.r.state().on === false && m.of(RL.EP.disable).length === 1);
+      await m.end(); }
+    // 換帳號
+    { const m = pr({ on: false, plan: false }); await m.r.tick(); await m.r.signOut(); ok("14 登出(開關關著):plan 歸零,當沒讀過", m.r.state().plan === true); await m.end(); }
+    { const m = pr({ on: true, plan: true }); await m.r.tick(); await m.r.setOn(true); await wait(20); m.en({ on: true, plan: false }); await m.r.tick(); await m.r.signOut();
+      ok("14 登出(開關開著):plan 歸零", m.r.state().plan === true); await m.end(); }
+    { let open; const m = pr({ on: false }); await m.r.tick(); m.resp[RL.EP.enabled] = () => new Promise((res) => { open = res; }); const t = m.r.tick(); await wait(10); await m.r.signOut();
+      open({ status: 200, body: { enabled: true, on: false, plan: false } }); await t;
+      ok("14 登出前送出的 /relay/enabled 登出後才回來:上一個帳號的 plan 不收", m.r.state().plan === true); await m.end(); }
+    { let open; const m = pr({ on: true }); await m.r.tick(); await m.r.setOn(true); await wait(20); m.resp[RL.EP.enable] = () => new Promise((res) => { open = res; }); m.en({ on: false }); const t = m.r.tick(); await wait(10); await m.r.signOut();
+      open(NO); await t; ok("14 登出前送出的補打登出後才被擋:上一個帳號的沒方案不收", m.r.state().plan === true); await m.end(); }
+    { let c = { token: TOKEN, appSecret: SECRET }; const m = pr({ on: false, plan: false }, { getCreds: () => c }); await m.r.tick(); c = null; await m.r.tick(); c = { token: "tok-acct-B", appSecret: "sec-B" }; m.en({ on: false }); await m.r.tick();
+      ok("14 憑證沒了再換一組:plan 當沒讀過", m.r.state().plan === true); await m.end(); }
+    // 配對確認框
+    { const P = { device_id: "phoneAAAA1111", label: "A", platform: "ios", paired_at: Math.floor(Date.now() / 1000) }; const m = pr({ on: false, plan: true, prompt: P }); await m.r.tick(); const had = !!m.r.state().ask; m.en({ on: false, plan: false, prompt: P }); await m.r.tick();
+      ok("14 沒方案:不給畫面配對確認框", had && m.r.state().ask === null); await m.end(); }
+    // 去開方案再回到這個視窗:開關開著也加打一次
+    { let T = 1e12; const m = pr({ on: true, plan: true }, { now: () => T }); await m.r.tick(); await m.r.setOn(true); await wait(20); T += 60000; const a = await m.r.focusTick(); m.en({ on: true, plan: false }); await m.r.tick(); T += 60000; m.en({ on: true, plan: true }); const b = await m.r.focusTick();
+      ok("14 沒方案時視窗取得焦點:開關開著也重讀一次,方案回來那一句就收", a === false && b === true && m.r.state().plan === true); await m.end(); }
+    // 主行程轉給畫面的那一行有帶 plan(白名單,漏了畫面永遠讀不到)
+    { const f = new Function("return " + /const relayStateOut = (\(st\) => \(\{[^\n]*\}\));/.exec(main)[1])();
+      ok("14 main.js relayStateOut 帶 plan", f({ plan: false }).plan === false && f({ plan: true }).plan === true); }
+  });
+
   // ── 13 ── 資料卡記號與 card chunk 不到手機(spec login-upgrade-buttons-0150 §1.8)
   await guard("13", async () => {
     const SID = "desktop-card0001", TAG = "<blave-card:data-access/>";
