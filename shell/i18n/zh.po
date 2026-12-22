@@ -1720,7 +1720,7 @@ msgstr "{venue} 帳戶一度讀不到，現在正常"
 msgid "tr.s.presStopped"
 msgstr "登入已停止"
 
-# 台灣期貨商休市、還沒讀到帳戶(帳戶讀數的 waiting;trWaitRead):不是連接失敗
+# 台灣期貨商休市、還沒讀到帳戶(帳戶讀數的 waiting;trAcctWait):不是連接失敗
 msgid "tr.wait.st"
 msgstr "等開盤"
 
@@ -5950,6 +5950,9 @@ msgstr "雲端主機上本來就沒有這支策略，沒有刪除任何東西。
 msgid "tr.cloud.restartStopped"
 msgstr "主機重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。按「啟動下單」繼續。"
 
+msgid "tr.cloud.restartStoppedFlat"
+msgstr "主機重開過，現在不下單。按「啟動下單」繼續。"
+
 msgid "tm.quitTurnTitle"
 msgstr "agent 還在回覆"
 
@@ -5980,6 +5983,9 @@ msgstr "勾好的策略還沒儲存。"
 
 msgid "tr.restartStoppedLocal"
 msgstr "Blave 重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。按「啟動下單」繼續。"
+
+msgid "tr.restartStoppedLocalFlat"
+msgstr "Blave 重開過，現在不下單。按「啟動下單」繼續。"
 
 msgid "tr.haltReason"
 msgstr "不開新倉，平倉與停損停利照常執行。"
@@ -12271,6 +12277,12 @@ msgstr "{sym} 有一筆單結果不明、可能已成交，什麼單都不送。
 msgid "tr.ov.evHaltUnconfirmedNoteNosym"
 msgstr "有一筆單結果不明、可能已成交，什麼單都不送。不要手動補單，告訴 agent 成交多少再按「啟動下單」。"
 
+msgid "tr.ov.evExecHangAcctNote"
+msgstr "{sym} 可能已成交，這個帳戶不送單。不要手動補單，告訴 agent 成交多少再按這個帳戶的「啟動下單」。"
+
+msgid "tr.ov.evExecHangAcctNoteNosym"
+msgstr "有一筆單可能已成交，這個帳戶不送單。不要手動補單，告訴 agent 成交多少再按這個帳戶的「啟動下單」。"
+
 # 0.1.58 下單程式卡住自救、睡醒(copy-0158)
 msgid "tr.ov.evExecHang"
 msgstr "送單時卡住，已暫停"
@@ -12488,6 +12500,12 @@ msgstr "結果不明，可能已經成交，不要手動補單。告訴 agent �
 # 追蹤不了而整台暫停、HALT reason 讀不到標的時的狀態句(大寫開頭;同網頁 workspace_pf_halt_unconfirmed_nosym)
 msgid "tr.haltUnconfirmedNosym"
 msgstr "有一筆單結果不明、可能已成交，什麼單都不送。不要手動補單，告訴 agent 成交多少再按「啟動下單」。"
+
+msgid "tr.haltUnconfirmedAcct"
+msgstr "{sym} 可能已成交，這個帳戶不送單。不要手動補單，告訴 agent 成交多少再按「啟動下單」。"
+
+msgid "tr.haltUnconfirmedAcctNosym"
+msgstr "有一筆單可能已成交，這個帳戶不送單。不要手動補單，告訴 agent 成交多少再按「啟動下單」。"
 
 # 對話分頁(0.1.37;spec chat-tabs-2026-10-29 §2–§4;排隊行與狀態字同 web workspace_cs_*,tests/check_web_desktop_parity.js 比對;tabs.brWait 待設計師過字)
 msgid "tabs.list"
@@ -16109,7 +16127,7 @@ msgstr "「{name}」沒有啟動，先更新 Blave 才能換台指期合約。"
 
 # 同上,其他原因(START_FAILED 等):別的帳戶已經在下單;草稿待設計師定稿
 msgid "macct.heldOther"
-msgstr "「{name}」沒有啟動，按「啟動這個帳戶」再試一次。"
+msgstr "「{name}」沒有啟動，按「啟動下單」再試一次。"
 
 # 同上,超過三個帳戶沒起來時接在後面;草稿待設計師定稿
 msgid "macct.heldMore"
@@ -16154,20 +16172,19 @@ msgstr "{venue}的 CTPro 送單還在測試，還沒開放。"
 msgid "macct.name"
 msgstr "名稱"
 
+msgid "macct.gone"
+msgstr "{name}（已解除）"
+
 # 多帳戶 F 第二刀:設定 › 帳戶清單下的〔新增帳戶〕(§5.1 三條件成立才出;同網頁 workspace_acct_add);草稿待設計師定稿
 msgid "macct.add"
 msgstr "新增帳戶"
 
-# 多帳戶 F 第二刀:帳戶列的〔啟動這個帳戶〕與確認框主鈕;草稿待設計師定稿
-msgid "macct.start"
-msgstr "啟動這個帳戶"
-
 # 多帳戶 F 第八刀＋設計稽核 r2(12-21)定稿:帳戶視圖、策略頁保底、雲端視角(A 案:照網頁 workspace_acct_*,這台主機→雲端主機)
 msgid "macct.died"
-msgstr "下單停了，不是你按的，停在 {t}。按「啟動這個帳戶」重新開始。"
+msgstr "下單停了，不是你按的，停在 {t}。按「啟動下單」重新開始。"
 
 msgid "macct.diedNoT"
-msgstr "下單停了，不是你按的。按「啟動這個帳戶」重新開始。"
+msgstr "下單停了，不是你按的。按「啟動下單」重新開始。"
 
 # 整機暫停、只有部分帳戶的 HALT 連平倉停損都停(holds_all)時取代 tr.head.pausedKeep(設計稽核 r3 R1)
 msgid "macct.head.pausedSome"
@@ -16187,7 +16204,7 @@ msgid "macct.spMulti"
 msgstr "有多個帳戶時，到策略組合選好帳戶再存。"
 
 msgid "macct.haltReasonAll"
-msgstr "什麼單都不下，平倉與停損也不執行。處理好後按「啟動這個帳戶」，不確定原因就在聊天請 agent 查。"
+msgstr "什麼單都不下，平倉與停損也不執行。處理好後按「啟動下單」，不確定原因就在聊天請 agent 查。"
 
 msgid "macct.rej.unavailableC"
 msgstr "雲端主機現在不能新增帳戶。"
@@ -16219,10 +16236,6 @@ msgstr "雲端主機的程式太舊，更新雲端主機後再試。"
 msgid "macct.dupNameC"
 msgstr "雲端主機已有同名的帳戶。"
 
-# 多帳戶 F 第二刀:帳戶列的〔暫停這個帳戶〕與確認框主鈕;草稿待設計師定稿
-msgid "macct.pause"
-msgstr "暫停這個帳戶"
-
 # 多帳戶 F 第二刀:暫停這個帳戶的框標題;草稿待設計師定稿
 msgid "macct.pauseTitle"
 msgstr "暫停「{name}」"
@@ -16246,9 +16259,6 @@ msgstr "啟動「{name}」"
 
 
 # 多帳戶 F 第二刀:新增框名稱欄的提示;草稿待設計師定稿
-msgid "macct.namePh"
-msgstr "選填"
-
 # 多帳戶 F 第二刀:新增框標題;草稿待設計師定稿
 msgid "macct.addTitle"
 msgstr "新增帳戶"
@@ -16370,7 +16380,7 @@ msgstr "交易所沒有接受這把金鑰，沒有存進去。檢查金鑰設定
 
 # 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;設計師 12-19 定稿,隱私權政策同步由主 session 安排)
 msgid "priv.c.feat.24"
-msgstr "多帳戶：新增、移除、暫停、切換、存金額、被拒類別，不含名稱與金額"
+msgstr "多帳戶：增刪、啟停、換金鑰、切換、存金額、被拒類別，不含名稱、金額"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
 msgid "macct.stopLead"
@@ -16416,6 +16426,18 @@ msgstr "其他帳戶的策略在那裡顯示金額 0，實際照常下單。"
 msgid "macct.also"
 msgstr "也會恢復"
 
+msgid "macct.why.unconf"
+msgstr "{sym} 可能已成交"
+
+msgid "macct.why.unconfNosym"
+msgstr "有一筆單可能已成交"
+
+msgid "macct.why.hang"
+msgstr "下單程式反覆卡住"
+
+msgid "macct.why.key"
+msgstr "讀不到這把金鑰"
+
 # 整機啟動框「也會恢復」那一列的原因短句:舊版留下、剛新增沒按過啟動的帳戶(spec multi-account-manage §0 H1;= 網頁 workspace_acct_also_added)
 msgid "macct.alsoAdded"
 msgstr "新增後沒啟動過"
@@ -16436,27 +16458,49 @@ msgstr "帳戶：{label}"
 msgid "macct.ariaN"
 msgstr "帳戶：{label}，{n} 個沒在下單"
 
-# 多帳戶 F 第七刀:全部帳戶時頁首句尾(= 網頁 workspace_acct_head_*,逐字同;trAcctHeadTail)
-msgid "macct.headAuto"
-msgstr "「{name}」已自動暫停"
+# 0.2.6 總覽帳戶表(trAcctTbl;= 網頁 workspace_acct_*,逐字同)
+msgid "macct.st.noamt"
+msgstr "未設金額"
 
-msgid "macct.headAgent"
-msgstr "「{name}」已暫停下單"
+msgid "macct.col.state"
+msgstr "狀態"
 
-msgid "macct.headFail"
-msgstr "「{name}」連接失敗"
+msgid "macct.col.amt"
+msgstr "下單金額"
 
-msgid "macct.headPaused"
-msgstr "「{name}」已暫停"
+msgid "macct.col.eq"
+msgstr "權益"
 
-msgid "macct.headUnreach"
-msgstr "「{name}」沒有在下單"
+msgid "macct.eqExcl"
+msgstr "不含「{name}」"
 
-msgid "macct.headIdle"
-msgstr "「{name}」尚未啟動"
+msgid "macct.eqExclN"
+msgstr "不含 {n} 個帳戶"
 
-msgid "macct.headSetup"
-msgstr "「{name}」開通中"
+msgid "macct.nStrat"
+msgstr "{n} 支"
 
-msgid "macct.headN"
-msgstr "{n} 個帳戶沒有在下單"
+msgid "macct.nStrat1"
+msgstr "1 支"
+
+msgid "macct.rowAria"
+msgstr "{btn}「{name}」"
+
+msgid "macct.noSignal"
+msgstr "訊號還沒算出來，金額還沒設。晚點再設一次。"
+
+msgid "macct.warm"
+msgstr "訊號還在算，算好就存金額。現在關掉，金額不會設。"
+
+msgid "macct.warmLeft"
+msgstr "「{name}」的金額還沒設。"
+
+msgid "macct.catchClears"
+msgstr "補齊部位時，正在等新訊號的帳戶也會一起補。"
+
+msgid "macct.waitTypeB"
+msgstr "「{name}」沒有固定的執行週期，不能等新訊號。先取消勾選再存。"
+
+msgid "macct.changed"
+msgstr "帳戶狀態剛變了，這次沒有送出。再按一次。"
+

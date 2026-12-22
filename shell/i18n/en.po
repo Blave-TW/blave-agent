@@ -1704,7 +1704,7 @@ msgstr "The {venue} account was unreadable, now it's back"
 msgid "tr.s.presStopped"
 msgstr "Login stopped"
 
-# 台灣期貨商休市、還沒讀到帳戶(帳戶讀數的 waiting;trWaitRead):不是連接失敗
+# 台灣期貨商休市、還沒讀到帳戶(帳戶讀數的 waiting;trAcctWait):不是連接失敗
 msgid "tr.wait.st"
 msgstr "Waiting for open"
 
@@ -5921,6 +5921,9 @@ msgstr "This strategy wasn’t on the cloud machine, so nothing was deleted. The
 msgid "tr.cloud.restartStopped"
 msgstr "The machine restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
 
+msgid "tr.cloud.restartStoppedFlat"
+msgstr "The machine restarted, so no orders are going out. Press Start Trading to resume."
+
 msgid "tm.quitTurnTitle"
 msgstr "The agent is still replying"
 
@@ -5951,6 +5954,9 @@ msgstr "Picked strategies aren’t saved yet."
 
 msgid "tr.restartStoppedLocal"
 msgstr "Blave was restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
+
+msgid "tr.restartStoppedLocalFlat"
+msgstr "Blave was restarted, so no orders are going out. Press Start Trading to resume."
 
 msgid "tr.haltReason"
 msgstr "No new positions; exits and stops still run."
@@ -12178,6 +12184,12 @@ msgstr "an order on {sym} may have filled, so nothing goes out. Don't place it a
 msgid "tr.ov.evHaltUnconfirmedNoteNosym"
 msgstr "an order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
 
+msgid "tr.ov.evExecHangAcctNote"
+msgstr "{sym} may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press this account's Start Trading."
+
+msgid "tr.ov.evExecHangAcctNoteNosym"
+msgstr "an order may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press this account's Start Trading."
+
 # 0.1.58 下單程式卡住自救、睡醒(copy-0158)
 msgid "tr.ov.evExecHang"
 msgstr "Paused: hung while sending an order"
@@ -12395,6 +12407,12 @@ msgstr "Outcome unknown — it may have filled; don't place it again yourself. N
 # 追蹤不了而整台暫停、HALT reason 讀不到標的時的狀態句(大寫開頭;同網頁 workspace_pf_halt_unconfirmed_nosym)
 msgid "tr.haltUnconfirmedNosym"
 msgstr "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
+
+msgid "tr.haltUnconfirmedAcct"
+msgstr "{sym} may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
+
+msgid "tr.haltUnconfirmedAcctNosym"
+msgstr "An order may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
 
 # 對話分頁(0.1.37;spec chat-tabs-2026-10-29 §2–§4;排隊行與狀態字同 web workspace_cs_*,tests/check_web_desktop_parity.js 比對;tabs.brWait 待設計師過字)
 msgid "tabs.list"
@@ -15982,7 +16000,7 @@ msgstr "“{name}” didn’t start. Update Blave to switch its TAIEX futures co
 
 # 同上,其他原因(START_FAILED 等):別的帳戶已經在下單;草稿待設計師定稿
 msgid "macct.heldOther"
-msgstr "“{name}” didn’t start. Press Start This Account to try again."
+msgstr "“{name}” didn’t start. Press Start Trading to try again."
 
 # 同上,超過三個帳戶沒起來時接在後面;草稿待設計師定稿
 msgid "macct.heldMore"
@@ -16026,20 +16044,19 @@ msgstr "CTPro for {venue} is still in testing and not open yet."
 msgid "macct.name"
 msgstr "Name"
 
+msgid "macct.gone"
+msgstr "{name} (disconnected)"
+
 # 多帳戶 F 第二刀:設定 › 帳戶清單下的〔新增帳戶〕(§5.1 三條件成立才出;同網頁 workspace_acct_add);草稿待設計師定稿
 msgid "macct.add"
 msgstr "Add Account"
 
-# 多帳戶 F 第二刀:帳戶列的〔啟動這個帳戶〕與確認框主鈕;草稿待設計師定稿
-msgid "macct.start"
-msgstr "Start This Account"
-
 # 多帳戶 F 第八刀＋設計稽核 r2(12-21)定稿:帳戶視圖、策略頁保底、雲端視角(A 案:照網頁 workspace_acct_*,這台主機→雲端主機)
 msgid "macct.died"
-msgstr "Trading stopped, and not because you paused it · last ran {t}. Press Start This Account to resume."
+msgstr "Trading stopped, and not because you paused it · last ran {t}. Press Start Trading to resume."
 
 msgid "macct.diedNoT"
-msgstr "Trading stopped, and not because you paused it. Press Start This Account to resume."
+msgstr "Trading stopped, and not because you paused it. Press Start Trading to resume."
 
 # 整機暫停、只有部分帳戶的 HALT 連平倉停損都停(holds_all)時取代 tr.head.pausedKeep(設計稽核 r3 R1)
 msgid "macct.head.pausedSome"
@@ -16059,7 +16076,7 @@ msgid "macct.spMulti"
 msgstr "With multiple accounts, pick one in Portfolio before saving."
 
 msgid "macct.haltReasonAll"
-msgstr "Nothing is being sent, including exits and stops. Once it’s fixed, press Start This Account; if you’re not sure why, ask the agent in chat."
+msgstr "Nothing is being sent, including exits and stops. Once it’s fixed, press Start Trading; if you’re not sure why, ask the agent in chat."
 
 msgid "macct.rej.unavailableC"
 msgstr "The cloud machine can’t add accounts right now."
@@ -16091,10 +16108,6 @@ msgstr "The cloud machine’s software is out of date. Update it and try again."
 msgid "macct.dupNameC"
 msgstr "Another account here has this name."
 
-# 多帳戶 F 第二刀:帳戶列的〔暫停這個帳戶〕與確認框主鈕;草稿待設計師定稿
-msgid "macct.pause"
-msgstr "Pause This Account"
-
 # 多帳戶 F 第二刀:暫停這個帳戶的框標題;草稿待設計師定稿
 msgid "macct.pauseTitle"
 msgstr "Pause “{name}”"
@@ -16118,9 +16131,6 @@ msgstr "Start “{name}”"
 
 
 # 多帳戶 F 第二刀:新增框名稱欄的提示;草稿待設計師定稿
-msgid "macct.namePh"
-msgstr "Optional"
-
 # 多帳戶 F 第二刀:新增框標題;草稿待設計師定稿
 msgid "macct.addTitle"
 msgstr "Add Account"
@@ -16242,7 +16252,7 @@ msgstr "The exchange didn’t accept this key, so it wasn’t saved. Check the k
 
 # 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
 msgid "priv.c.feat.24"
-msgstr "Multiple accounts: adding, removing, pausing, switching, saving amounts, and refusal categories, never account names or amounts"
+msgstr "Multiple accounts: adding, removing, starting, pausing, replacing keys, switching, saving amounts, and refusal categories, never account names or amounts"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
 msgid "macct.stopLead"
@@ -16288,6 +16298,18 @@ msgstr "Strategies on other accounts show 0 there but still trade."
 msgid "macct.also"
 msgstr "Also resumes"
 
+msgid "macct.why.unconf"
+msgstr "{sym} may have filled"
+
+msgid "macct.why.unconfNosym"
+msgstr "An order may have filled"
+
+msgid "macct.why.hang"
+msgstr "Order program kept hanging"
+
+msgid "macct.why.key"
+msgstr "This key can't be read"
+
 # 整機啟動框「也會恢復」那一列的原因短句:舊版留下、剛新增沒按過啟動的帳戶(spec multi-account-manage §0 H1;= 網頁 workspace_acct_also_added)
 msgid "macct.alsoAdded"
 msgstr "Never started"
@@ -16308,27 +16330,49 @@ msgstr "Accounts: {label}"
 msgid "macct.ariaN"
 msgstr "Accounts: {label}, {n} not trading"
 
-# 多帳戶 F 第七刀:全部帳戶時頁首句尾(= 網頁 workspace_acct_head_*,逐字同;trAcctHeadTail)
-msgid "macct.headAuto"
-msgstr "“{name}” auto-paused"
+# 0.2.6 總覽帳戶表(trAcctTbl;= 網頁 workspace_acct_*,逐字同)
+msgid "macct.st.noamt"
+msgstr "No amounts"
 
-msgid "macct.headAgent"
-msgstr "Trading paused on “{name}”"
+msgid "macct.col.state"
+msgstr "Status"
 
-msgid "macct.headFail"
-msgstr "“{name}” connection failed"
+msgid "macct.col.amt"
+msgstr "Amount"
 
-msgid "macct.headPaused"
-msgstr "“{name}” paused"
+msgid "macct.col.eq"
+msgstr "Equity"
 
-msgid "macct.headUnreach"
-msgstr "“{name}” not trading"
+msgid "macct.eqExcl"
+msgstr "excl. “{name}”"
 
-msgid "macct.headIdle"
-msgstr "“{name}” not started"
+msgid "macct.eqExclN"
+msgstr "excl. {n} accounts"
 
-msgid "macct.headSetup"
-msgstr "“{name}” setting up"
+msgid "macct.nStrat"
+msgstr "{n} strategies"
 
-msgid "macct.headN"
-msgstr "{n} accounts not trading"
+msgid "macct.nStrat1"
+msgstr "1 strategy"
+
+msgid "macct.rowAria"
+msgstr "{btn} “{name}”"
+
+msgid "macct.noSignal"
+msgstr "No signal yet, so the amounts aren’t set. Try again later."
+
+msgid "macct.warm"
+msgstr "Calculating the first signal, then the amounts are saved. Close now and they won’t be set."
+
+msgid "macct.warmLeft"
+msgstr "Amounts for “{name}” aren’t set yet."
+
+msgid "macct.catchClears"
+msgstr "Catching up also catches up accounts that are waiting for a new signal."
+
+msgid "macct.waitTypeB"
+msgstr "“{name}” has no fixed run interval, so it can’t wait for a new signal. Uncheck it, then save."
+
+msgid "macct.changed"
+msgstr "The account’s status just changed, so nothing was sent. Press again."
+

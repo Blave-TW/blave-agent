@@ -143,7 +143,7 @@ ok("新增的句子不提哪個市場不能自動下單(Wei 10-16 更正:不擋�
 // trHeadParts:只換「還沒有策略設定金額」與 dead 分支自己那句,其餘原樣(整句 = trStateJoin;頂列有詞時標題下只畫 fail + tail)
 { const ctx = vm.createContext({ console, LANG: "zh" });
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
-  vm.runInContext(["trHeadParts", "trRunZText", "trZVars", "trLeadCut", "trStateJoin"].map((n) => cutF(src, n)).join("\n"), ctx);
+  vm.runInContext(["trHeadParts", "trScopeParts", "trRunZText", "trZVars", "trLeadCut", "trStateJoin"].map((n) => cutF(src, n)).join("\n"), ctx);
   Object.assign(ctx, { t: (k, v) => (S.zh[k] || k).replace("{venue}", v && v.venue ? v.venue : "{venue}"), trVenueId: () => "president", trVenueLabel: () => "統一期貨", trZRows: () => ctx.ROWS, trZDraft: () => !!ctx.DRAFT });
   const z = S.zh, empty = { venues: V, config: { amounts: {} } };
   // 狀態段:lead 是 trStateParts 給的開頭狀態詞;Z 在跑那一句用 trLeadCut 切(跟 production 同一支)

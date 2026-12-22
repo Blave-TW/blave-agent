@@ -85,10 +85,10 @@ const lineOf = (src, re) => { const m = re.exec(src); return m ? src.slice(0, m.
 {
   // 0.1.75 頁首簡化起啟動走 trSaveStart(框裡等 ack):雲端那步只送所選指令,restart_reconciler 只在 !cloud 那一行
   // 多帳戶 F 批:參數多了帳戶範圍(resume {accounts:[id]}),雲端照樣只送 o.cmd 一個;補起對帳器照樣只在 !cloud 那一行
-  const m = /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args\) : await trSend\(S, o\.cmd, args, o\.how\);\n\s*if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && S\.pending === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.exec(trade);
+  const m = /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args\) : await trSend\(S, o\.cmd, args, o\.how\);\n\s*if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && slot\(\) === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.exec(trade);
   const ss = trade.slice(trade.indexOf("async function trSaveStart("), trade.indexOf("\n}\n", trade.indexOf("async function trSaveStart(")));
   ok("V5-03", "電腦版的雲端啟動只送 resume / resume_wait 一個指令(trade.js:" + lineOf(trade, /res = cloud \? await trSend\(S, o\.cmd/) + ");restart_reconciler 在 trSaveStart 只出現在 !cloud 那一行",
-    !!m && (ss.match(/"restart_reconciler"/g) || []).length === 1 && /go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); return trSaveStart\(TR,/.test(trade));
+    !!m && (ss.match(/"restart_reconciler"/g) || []).length === 1 && /go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); if \(acct && acct\.save\) return trSaveAcctStart\(TR, [^\n]*\n\s*return trSaveStart\(TR,/.test(trade));
   const shipped = /const CLOUD_SHIPPED = \[([^\]]+)\]/.exec(main);
   ok("V5-03", "主行程也不放行 restart_reconciler 上雲端(CLOUD_SHIPPED)", !!shipped && !/restart_reconciler/.test(shipped[1]));
   var TR = { st: { alive: true, report: null } };

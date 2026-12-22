@@ -140,7 +140,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // trUbKeep / trUbClose(解除綁定,0.1.45):雲端都走 trSend(沿用 request_id);本機的 tradeSend 不看 request_id
   // trSaveStart(頁首簡化,先存金額再啟動):本機那步 amounts 直送(同 trCfOpen),雲端走 trSend、request_id 照 reqFor.amounts 換;啟動那步一律 trSend
   // psRetryBtn(0.2.3 選擇策略〔再跑一次〕):stats_refresh {retry} 同 trPvRequest 直送——不改執行狀態,重送只是再排一次、runtime 照 _PERF_PENDING 去重
-  const entries = ["trSend", "trSaveStart", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "psRetryBtn", "cdelRun"];
+  // trSaveAcctStart(多帳戶存金額順便啟動):同 trSaveStart,本機那步 amounts 直送、雲端走 trSend
+  const entries = ["trSend", "trSaveAcctStart", "trSaveStart", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "psRetryBtn", "cdelRun"];
   const users = code.split(/\n(?:async )?function /).filter((b) => /S\.api\.tradeSend\(/.test(b)).map((b) => b.slice(0, b.indexOf("(")));
   ok("用 S.api 送指令的函式就是這幾個(多一個就要有人看過它的 request_id 有沒有沿用):" + users.join(), users.length === entries.length && users.every((n) => entries.indexOf(n) >= 0));
   // 會改變執行狀態的那三個指令一律經過 trSend(冪等:重試沿用同一顆 request_id);直接叫 S.api.tradeSend 會繞過它
@@ -149,7 +150,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     && !/S\.api\.tradeSend\(/.test(fn("trAskStop") + fn("trAskStart") + fn("trRun")));
   // R2-1:每一次 trRun 都要把 cmd 記進意圖(平倉那趟的結果永遠要講,靠的就是這個標記);漏標的話 close_all 的失敗會被 B-4 的守衛吞掉
   ok("trRun 的呼叫點都帶 cmd:halt / close_all 字面;啟動那邊(trSaveStart)的意圖帶 o.cmd",
-    /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /S\.pending = \{ want: "running", cmd: o\.cmd,/.test(fn("trSaveStart"))
+    /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /const mine = \{ want: "running", cmd: o\.cmd,[^\n]*trSlotSet\(S, acct, mine\);/.test(fn("trSaveStart"))
     && /if \(mine\.cmd === "close_all" && !\(res && res\.ok\)\) trAlert\(trSendError\(res, "stop", S\.env\), null, S\);/.test(fn("trRun")));
   // R2-5:兩層白名單是刻意的雙層防守(主行程一層、renderer 一層),但兩份要逐項相等——漂移了得有人紅
   { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
@@ -157,7 +158,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     ok("renderer 的 ENV_CLOUD_CMDS 與主行程的 CLOUD_SHIPPED 逐項相等", Array.isArray(shipped) && JSON.stringify(ENV_CLOUD_CMDS) === JSON.stringify(shipped)); }
   /* 冪等(契約 §4):沒排進佇列的失敗與 ack 逾時之後再按 = 同一個意圖 → 沿用上一趟那顆 request_id;
      被接受 / 被主機拒絕 = 這一顆用完了,下一次換新的。不沿用的話,「429 其實前一次已經進去了」會變成 close_all 跑兩次。 */
-  { eval("async " + fn("trSend"));
+  { eval(fn("trStopMark")); eval("async " + fn("trSend"));
     const rids = [], bag = { reqIds: {}, sending: {}, api: { tradeSend: async (cmd, args, rid) => { rids.push(rid); return reply; } } };
     let reply = { ok: false, error: "RATE_LIMITED", kind: "undelivered", requestId: "R1" };
     await trSend(bag, "close_all", {}); await trSend(bag, "close_all", {});
@@ -254,7 +255,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
     TR_BAGS.cloud = TR;
-    eval(fn("trPendState")); eval(fn("trPendingCheck"));
+    eval(fn("trPendState")); eval(fn("trAcctPendCheck")); eval(fn("trPendingCheck"));
     trPendingCheck();
     ok("B-2 逾時:pending 與 reqIds 一起清,而且只說「結果不明」",
       TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "tr.cloud.cmdUnknown");
@@ -307,8 +308,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       && envCell("local", { alive: true, report: rep() }, true).dot === null); }
   // 兩袋各自收斂、兩袋任一有過場就把輪詢調快(本機原本只看自己那袋)
   ok("trPoll:兩邊的過場都檢查、任一邊有過場就每 2.5 秒一輪、雲端有過場時每輪都重讀狀態",
-    /trWith\(L, trPendingCheck\); trWith\(C, trPendingCheck\);/.test(fn("trPoll")) && /L\.pending \|\| C\.pending \|\| trBurstOn\(ENV\.burst, Date\.now\(\)\) \|\| tcWait \? TR_POLL_PENDING/.test(fn("trPoll"))
-    && /ENV\.cloudDirty \|\| C\.pending \|\|/.test(fn("trPoll")) && /envCell\("cloud", C\.st, !!C\.pending \|\| C\.save === "saving"\)/.test(fn("envPaint")));
+    /trWith\(L, trPendingCheck\); trWith\(C, trPendingCheck\);/.test(fn("trPoll")) && /trPendAny\(L\) \|\| trPendAny\(C\) \|\| trBurstOn\(ENV\.burst, Date\.now\(\)\) \|\| tcWait \? TR_POLL_PENDING/.test(fn("trPoll"))
+    && /ENV\.cloudDirty \|\| trPendAny\(C\) \|\|/.test(fn("trPoll")) && /envCell\("cloud", C\.st, !!C\.pending \|\| C\.save === "saving"\)/.test(fn("envPaint")));
   // 等的過程中主機停機:人要看到的是「它停了」,不是「我按的那個不知道怎樣」
   ok("trPendingCheck:雲端停機 → 直接清過場、不出「結果不明」;收斂了就把 request_id 一起清掉",
     /if \(cloud && envCloudKind\(TR\.st\) === "stopped"\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); return; \}/.test(fn("trPendingCheck"))
@@ -325,7 +326,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
      多吃一格速率桶、多一筆稽核。本機那條不動。 */
   ok("啟動(trSaveStart):雲端只送 resume / resume_wait;這台電腦照舊視 trRecAll(單帳戶 = trRecRunning;多帳戶 = 每一支都在跑)補 restart_reconciler",
     /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args\) : await trSend\(S, o\.cmd, args, o\.how\);/.test(fn("trSaveStart"))
-    && /if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && S\.pending === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(fn("trSaveStart")));
+    && /if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && slot\(\) === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(fn("trSaveStart")));
   /* 緊急停止不可以被自己的過場態鎖住(規格 §1.3,Wei 拍板):前一個指令還在路上不是「不能停」的理由。
      重複送 halt 是安全的(api 有自己的速率桶、本機 daemon 沒跑時照樣排隊 daemon.js:149,而且重試沿用同一顆 request_id)。
      啟動方向照舊鎖住——那個重複送就是真的多開一次倉。 */
@@ -443,13 +444,14 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     const B = { "env-local": btn(), "env-cloud": btn() }, said = [];
     const ctx = vm.createContext({ JSON, Date, LANG: "zh", ENV: { cur: "local", seen: {}, cells: {}, said: {} }, TR: { st: {} }, $: (id) => B[id], t: (k, v) => v ? k + "(" + Object.values(v).join("|") + ")" : k,
       envIcon: () => ({}), trEl: () => ({ setAttribute() {} }), envName: (e) => e, envMoneyText: (m) => m, srSay: (x) => said.push(x), envCellMark: () => null,
-      envCellWords: (c) => ({ money: c.money ? "m" : null, state: c.word || null }), envHeadState: () => "halted", trTbText: () => (ctx.HAS ? ctx.TB : "") });
+      envCellWords: (c) => ({ money: c.money ? "m" : null, state: c.word || null }), envHeadState: () => "halted", trTbText: () => (ctx.HAS ? ctx.TB : ""), trAllLayer: () => !!ctx.ALL });
     vm.runInContext(fn("envPaintCell"), ctx);
     const paint = (env, c) => vm.runInContext("envPaintCell", ctx)(env, c);
     const cell = { money: "real", word: "env.st.autoPaused", sig: null };
     ctx.HAS = true; ctx.TB = "已暫停"; paint("local", cell); paint("cloud", cell);
     const onTip = B["env-local"].attrs["aria-label"], offTip = B["env-cloud"].attrs["aria-label"];
     ctx.TB = "串接失敗 · 已暫停"; paint("local", cell); const onTip2 = B["env-local"].attrs["aria-label"], onTitle2 = B["env-local"].title;
+    ctx.ALL = true; paint("local", cell); ok("多帳戶、全部帳戶的帳戶層:頂列不出狀態詞,那一格的 tooltip 照 envCell(跟只有另一邊時同一條)", !B["env-local"].attrs["aria-label"].includes("已暫停"), B["env-local"].attrs["aria-label"]); ctx.ALL = false;
     ctx.HAS = false; paint("local", { money: null, word: "env.st.signedOut", sig: null }); const noTb = B["env-local"].attrs["aria-label"];
     ok("S1 看得見那一格:aria-label 與 title 的狀態詞 = 頂列那句(含「串接失敗 · 」、頂列一變就重畫);另一格照 envCell 的詞;頂列沒詞時退回 envCell",
       onTip === "env.tip(local|real|已暫停)" && offTip === "env.tip(cloud|real|env.st.autoPaused)" && onTip2 === "env.tip(local|real|串接失敗 · 已暫停)" && onTitle2.indexOf(onTip2) === 0
@@ -523,7 +525,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("S5 雲端連接走主行程的 cloudConnect,不叫本機的 binanceConnect / binanceIp", /window\.blave\.cloudConnect\(/.test(fn("cxConnectCloud")) && !/binanceConnect|binanceIp|binanceRecheck/.test(fn("cxConnectCloud"))
     && /if \(CXF\.env === "cloud"\) return;/.test(fn("cxIpLookup")));
   ok("S5 雲端的「重新測試」「解除綁定」按得動,走雲端指令、失敗文案帶 S.env", !/is-ro/.test(fn("trPaintSet")) && /rt\.addEventListener\("click", cxRetest\)/.test(fn("trPaintSet"))
-    && /cloud \? await trSend\(S, "retest_accounts", \{\}\)/.test(fn("cxRetest")) && /trSendError\(res, "unbind", S\.env\)/.test(fn("trUbKeep")) && /cloud \? await trSend\(S, "close_then_unbind", args\)/.test(fn("trUbClose")) && /t\(cloud \? "tr\.ub\.x0Cloud" : "tr\.ub\.x0"\)/.test(fn("trUnbind")));
+    && /cloud \? await trSend\(S, "retest_accounts", \{\}\)/.test(fn("cxRetest")) && /trErrText\(S, multi && id, res, "unbind"\)/.test(fn("trUbKeep")) && /cloud \? await trSend\(S, "close_then_unbind", args\)/.test(fn("trUbClose")) && /t\(cloud \? "tr\.ub\.x0Cloud" : "tr\.ub\.x0"\)/.test(fn("trUnbind")));
   { const ob = fn("trPaintOnboard"), S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
     ok("S5 雲端 noaccount:主鈕換回「連接交易所」(同一顆 #tr-connect);送出之後換成「已存到、等回報」那一態、沒有鈕",
       !/plan\.openWs/.test(ob) && /b\.id = "tr-connect"/.test(ob) && /const saved = TR\.env === "cloud" \? TR\.cxSaved : null, savedStale = trCxSavedStale\(saved, Date\.now\(\)\);/.test(ob) && /tr\.cloud\.cxSavedBn/.test(ob));
@@ -689,7 +691,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       /trPaint\(\);\n\s*envPaintLocalDots\(\);/.test(src) && /if \(typeof envPaintLocalDots === "function"\) envPaintLocalDots\(\);/.test(appSrc)
       && /envStratWord\(x\.name, st\), dotsUp && envRunDot\(x\.name, st, Date\.now\(\), TR_BAGS\.cloud\.just\)\]\)/.test(src) && /if \(dotsUp && envRunDot\(x\.name, st, Date\.now\(\), TR_BAGS\.cloud\.just\)\) envDotInto\(nm, true\);/.test(src)
       && /dotsUp = envDotsUp\("cloud", st\);/.test(src) && /const L = TR_BAGS\.local, up = envDotsUp\("local", st\);/.test(src)
-      && /if \(res && res\.ok\) \{ if \(!S\.just\) S\.just = \{ picked: \{\}, removed: \{\} \}; envJustMark\(S\.just, stored, sending, Date\.now\(\)\);/.test(src)
+      && /marked = \(\) => \{ if \(!S\.just\) S\.just = \{ picked: \{\}, removed: \{\} \}; envJustMark\(S\.just, stored, sending, Date\.now\(\)\);/.test(src) && /if \(res && res\.ok\) marked\(\);/.test(src)
       && /d = trEl\("span", "run-dot live"\); d\.setAttribute\("aria-hidden", "true"\); nm\.insertBefore\(d, nm\.firstChild\);/.test(src)
       && /envDotInto\(nm, up && envRunDot\(b\.dataset\.name, st, now, L\.just\)\)/.test(src));
     ok("呼吸點樣式沿用 .run-dot.live:--color-green、--motion-blink ×3、reduced-motion 停格", /\.run-dot\.live \{ background: var\(--color-green\); animation: trRunPulse calc\(var\(--motion-blink\) \* 3\)/.test(css)

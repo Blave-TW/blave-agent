@@ -531,7 +531,7 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
     setTimeout: (f, ms) => { const x = { f: () => { if (!x.off) f(); }, ms, off: false }; W.timers.push(x); return x; }, clearTimeout: (x) => { if (x) x.off = true; },
     trExecState: (st) => st.__state, trVenueIds: (r) => Object.keys((r && r.venues) || {}), trSpRetryAt: (r) => (r && r.__spRetry != null ? r.__spRetry : null), JSON };
   const vm = require("vm"); vm.createContext(ctx);
-  vm.runInContext([fnOf("envAutoHalt"), fnOf("trReadFailRun"), fnOf("trSeenNow"), fnOf("trSeenTick")].join("\n"), ctx);
+  vm.runInContext([fnOf("envAutoHalt"), fnOf("trReadFailRun"), fnOf("trPendAny"), fnOf("trSeenNow"), fnOf("trSeenTick")].join("\n"), ctx);
   const set = (state, report, o) => { ctx.TR_BAGS.local = Object.assign({ open: true, view: "tr", pending: null }, o || {}, { st: { __state: state, report } }); };
   const HR = (source) => ({ venues: { okx: {} }, halt: { halted: true, at: "2026-12-11T03:51:00+00:00", source } });
   const OR = { venues: { okx: {} }, halt: { halted: false }, reconciler: { alive: true, outage: { since: 1765424000, venue: "okx", long: true } } };

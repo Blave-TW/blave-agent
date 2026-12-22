@@ -638,7 +638,7 @@ const mkCtx = (brokers, libReady = true) => {
       c.paint(false); ok("2 on=false:鈕收掉", !dom["tr-ctp-close"] && act.kids.indexOf(b0) < 0);
     })());
     ok("2 頁首:暫停中、這台電腦、走 CTPro、篡改那三種才畫〔關閉部位〕;其他分支都收", /trPaintCtpClose\(state === "halted" && !TR\.pending && TR\.env === "local" && !!trCtpLive\(trReport\(\)\) && trCtpCloseRoots\(trReport\(\)\)\.length > 0\);/.test(tradeSrc)
-      && (tradeSrc.match(/trPaintGoStop\(false\); trPaintCtpClose\(false\);/g) || []).length === 5);   // 第 5 處:頂列選了帳戶的頁首主鈕(trPaintScopeBtn)
+      && (tradeSrc.match(/trPaintGoStop\(false\); trPaintCtpClose\(false\);/g) || []).length === 5 && /if \(!starting\) trPaintGoStop\(false\);\n  trPaintCtpClose\(false\);/.test(tradeSrc));   // 第 5 處:全部帳戶、帳戶層時頁首沒有鈕;頂列選了帳戶的頁首主鈕(trPaintScopeBtn)啟動在途時留〔暫停下單〕
     ok("2 送單選單當機重試中那句後面接〔暫停下單〕(送現行的 halt、記 ctpro_halt);暫停了那句就收(review-e3 必改 2)",
       /if \(TR\.ctpNote === "ctp\.retryRoute"\) \{\n\s+const b = trEl\("button", "btn-quiet hit44sq", t\("tr\.stop"\)\);[^\n]*\n\s+b\.addEventListener\("click", \(\) => \{ trackFeature\("ctpro_halt"\); trRun\("halted", \[\(S\) => trSend\(S, "halt", \{ reason: "desktop ui" \}\)\], "halt"\); \}\);/.test(tradeSrc)
       && /if \(TR\.ctpNote && trCtpPaused\(r\)\) TR\.ctpNote = false;/.test(tradeSrc));

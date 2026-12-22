@@ -93,7 +93,7 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
   const env = { console, t: (k) => k, host: api };
   vm.createContext(env);
   vm.runInContext([pick(/const ENV_API = \[[^\]]*\];/), pick(/const ENV_CLOUD_CMDS = \[[^\]]*\];/), body("envApi"), body("envCloudList"), pick(/const TR_ACCT_SCOPED_CMDS = \[[^\]]*\];/), body("trSendKey"),   // trSend 的單飛／request_id 鍵分帳戶(程式稽核 r2 N2)
-    trSrc.slice(trSrc.indexOf("async function trSend("), trSrc.indexOf("\n/* 送「會改變執行狀態」的指令"))].join("\n"), env);
+    /function trStopMark\([^\n]*/.exec(trSrc)[0], trSrc.slice(trSrc.indexOf("async function trSend("), trSrc.indexOf("\n/* 送「會改變執行狀態」的指令"))].join("\n"), env);
   vm.runInContext("TR = { env: 'local', pending: null, sending: {}, reqIds: {}, api: envApi('local', host) }", env);
   // ③ main.js 的參數表、遙測判斷式與 mode／pre 解析,逐字切出來跑
   const params = mainSrc.match(/ipcMain\.handle\("trade-send", async \(([^)]*)\) =>/)[1];

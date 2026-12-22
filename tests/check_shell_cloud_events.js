@@ -182,7 +182,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
     const local = { ts: T, type: "halt", reason: CA, closing: false };
     ok("trHaltNow 行為:" + cases.length + " 種對應全對" + (bad.length ? "(錯:" + bad.join("／") + ")" : "") + ";這台電腦記的那筆(d === ev)原樣",
       !bad.length && H.trHaltNow(local, local, { halt: cur(T, true) }) === local); }
-  ok("ui:時間仍然是秒(平台與這台電腦同一個單位)", /uiHalts\.push\(ev\.ts \* 1000\)/.test(loop) && /push\(ev\.ts \* 1000,/.test(loop));
+  ok("ui:時間仍然是秒(平台與這台電腦同一個單位)", /uiHalts\.push\(\{ ms: ev\.ts \* 1000, acct: evAcct\(d\) \}\)/.test(loop) && /push\(ev\.ts \* 1000,/.test(loop));
   ok("ui:雲端記的 venue_disconnected P2、這台電腦自己按的一般字", /lv = d !== ev \? 2 : 3;/.test(loop));
   ok("現在的 HALT 那列顏色照級別(execute/settings 暫停不再紅,P1 由對應事件那列承擔)", /trEl\("span", trEvClass\(trEvLevel\("halt", halt\)\),/.test(cut("// 目前的 HALT", "trUnconfirmedRows(r.order_errors)")));
   ok("ui 與機器事件兩段都走 trEvBody(帶 ev.count)", (src.match(/trEvBody\(body, .*?, ev\.count, .*?\)\)?;/g) || []).length === 2);   // 機器事件那段 0.1.50 起是區塊(後面接事件列的出口鈕)
