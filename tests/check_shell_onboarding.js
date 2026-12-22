@@ -168,10 +168,11 @@ function rest() {
 // ── ② 連接框(0.1.52 案一,spec connect-account-plan1)──
 { const open = (venue, bound) => {
     const log = [], el = () => ({ hidden: true, classList: { add() {}, remove() {}, toggle() {} }, focus() { log.push("focus"); }, querySelector: () => null });
-    const els = { "cx-scrim": el(), "view-ws": el(), "cx-body": el(), "cx-close": el() };
+    const els = { "cx-scrim": el(), "view-ws": el(), "cx-body": el(), "cx-close": el(), "cx-cancel": el() };
     const C = { ENV: { cur: "local" }, TR: { env: "local" }, TR_BAGS: { local: { sig: {} }, cloud: {} }, PAPER: "paper", CAPITAL: "capital", CX_VENUES: { binance: {}, okx: {} },
       CXF: { env: "local", venue: null, ip: "1.2.3.4" }, cxForget() {}, cxBag: () => C.TR_BAGS.local, trVenueIds: () => (Array.isArray(bound) ? bound : bound ? [bound] : []), trSetupOnly: () => false, envCloudKind: () => "running",
       trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trPresLoginHeld: () => false, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id, HYPERLIQUID: "hyperliquid" };
+    C.t = (k) => k;
     vm.createContext(C); vm.runInContext(cutFn(trade, "cxModalOpen").replace("function cxModalOpen", "var cxModalOpen = function"), C);
     C.cxModalOpen(null, venue); return { venue: C.CXF.venue, bound: C.CXF.bound, paperBound: C.CXF.paperBound, log: log.join() }; };
   const a = open(), d = open("president"), e = open(null, "okx"), f = open(null, "paper");

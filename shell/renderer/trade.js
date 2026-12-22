@@ -10044,6 +10044,7 @@ function cxModalOpen(opener, venue, onConnected, acct) {
   if (CXF.acct) { CXF.bound = CXF.acct.kind === "rekey"; CXF.paperBound = false; CXF.venue = CXF.bound ? trAcctVenue(CXF.acct.a.id) : null; }
   const hlId = CXF.bound && CXF.venue === HYPERLIQUID ? (CXF.acct ? CXF.acct.a.id : HYPERLIQUID) : null;
   CXF.hlRe = !!hlId && trHlRe(st && st.report, hlId, Date.now()); CXF.hlChg = !!hlId && trHlMain(st && st.report, hlId);
+  $("cx-cancel").textContent = t("del.cancel");   // 上一次是〔換錢包〕框就停在「關閉」;永豐那條自己不寫這顆
   trackFeature("cx_open");
   if (CXF.venue === CAPITAL && env === "cloud" && typeof capResume === "function") capResume();
   if (CXF.venue && CX_VENUES[CXF.venue] && !CX_VENUES[CXF.venue].wallet && env === "local" && CXF.ip === undefined) cxIpLookup();
