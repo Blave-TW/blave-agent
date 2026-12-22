@@ -3752,10 +3752,10 @@ function hyperliquid() {
   return _hyperliquid;
 }
 /* 解除綁定送成功了:丟掉這裡存的那一把。平倉後解除的等機器真的刪了才丟(hyperliquid_local settle) */
-function hlUnbound(cmd, args) {
+function hlUnbound(cmd, args, result) {
   const D = require("./daemon"), id = typeof args.account === "string" ? args.account : (Array.isArray(args.env) ? args.env : []).some((n) => /^hyperliquid_/i.test(n)) ? "hyperliquid" : null;
   if (!id || D.acctVenue(id) !== "hyperliquid") return;
-  if (cmd === "credentials_remove") hyperliquid().forget(id); else hyperliquid().forgetWhenGone(id);
+  if (cmd === "credentials_remove") hyperliquid().forget(id); else if (D.CLOSING_RE.test(String(result || ""))) hyperliquid().forgetWhenGone(id);
 }
 function spSync() {
   if (!_tradeHost) return;
@@ -4751,7 +4751,7 @@ app.whenReady().then(() => {
       Promise.resolve(out).then((r) => { if ((!r || !r.ok) && awakeStartAt === at) { awakeStartAt = 0; startStep("awake", awakeSync); } }).catch(() => {});   // 沒送成:不是「剛按啟動」
     }
     else if (cmd === "halt") { awakeStartAt = 0; Promise.resolve(out).finally(() => startStep("awake", awakeSync)); }
-    if ((cmd === "credentials_remove" || cmd === "close_then_unbind") && args && typeof args === "object") Promise.resolve(out).then((r) => { if (r && r.ok) hlUnbound(cmd, args); }).catch(() => {});
+    if ((cmd === "credentials_remove" || cmd === "close_then_unbind") && args && typeof args === "object") Promise.resolve(out).then((r) => { if (r && r.ok) hlUnbound(cmd, args, r.result); }).catch(() => {});
     if (cmd === "credentials_remove" || cmd === "credentials") Promise.resolve(out).then((r) => { if (r && r.ok) binanceLink().recheck(); }).catch(() => {});   // 解除綁定、或改綁模擬交易把 Binance 擠掉:.env 沒有金鑰了 → 重查那一輪會把比對基準清掉
     if (cmd === "resume" || cmd === "resume_wait") Promise.resolve(out).then((r) => {
       if (!r || !r.ok) return;

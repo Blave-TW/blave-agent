@@ -243,8 +243,9 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
     if (cur.ok) Object.keys(cur.keys).forEach((a) => { if (!cur.keys[a].account && on[a]) markBound(a, on[a]); });
     // 沒綁成的(簽了但存完就關 app):一天後、回報讀得到而且沒列它才丟
     if (r && r.hl_addresses) dropKeys((a, v) => !v.account && !on[a] && !(flow && flow.agent === a) && now() - v.at > UNBOUND_KEEP_MS);
+    // 加出來的帳戶(__aN)不在 venues 裡,只有地址那欄看得出還在不在:那欄讀不到就不丟
     if (gone.size && r && r.venues && typeof r.venues === "object")
-      for (const id of [...gone]) if (!(r.venues[id] && r.venues[id].credentials) && Object.values(on).indexOf(id) < 0) forget(id);
+      for (const id of [...gone]) if ((r.hl_addresses || id === "hyperliquid") && !(r.venues[id] && r.venues[id].credentials) && Object.values(on).indexOf(id) < 0) forget(id);
     // .env 綁著、這裡卻交不出私鑰(鑰匙圈重設、檔案不見):那個帳戶的單一張都送不出去
     const have = load().keys, miss = Object.keys(on).filter((a) => !have[a]).map((a) => on[a]).sort();
     if (miss.length && miss.join() !== lost.join()) log("hyperliquid: no stored key for " + miss.join(", "));

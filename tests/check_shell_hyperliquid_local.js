@@ -146,6 +146,11 @@ const rigs = [];
     await R.hl.resync(st({ report: { error: "x" } })); ok("5 讀不到回報:留著", Object.keys(R.keys()).length === 1);
     await R.hl.resync(st({ report: { venues: {} } })); ok("5 機器真的刪了才丟、檔案一起拿掉", !fs.existsSync(path.join(R.dir, "hyperliquid.bin")));
     await R.hl.resync(st()); await R.hl.resync(st()); ok("5 .env 綁著、這裡沒有私鑰:看得出是哪個帳戶,log 只記一次", J(R.hl.keyLost()) === J(["hyperliquid"]) && R.logs.filter((m) => /no stored key/.test(m)).length === 1); }
+  { const R = rig(); R.status = () => R.store(); R.stored = () => ({ ok: true, result: { phase: "bound", account: "hyperliquid__a2" } }); await R.connect(); await R.phase("bound"); const id = R.hl.state().account, gone = (report) => R.hl.resync({ alive: true, startedAt: 7, report });
+    R.hl.forgetWhenGone(id); await gone({ venues: {} }); ok("5 加出來的帳戶平倉後解除:回報沒有地址那欄就不丟", id === "hyperliquid__a2" && Object.keys(R.keys()).length === 1, id);
+    await gone({ venues: {}, hl_addresses: { accounts: {} } }); ok("5 …地址那欄在、沒列它才丟", !Object.keys(R.keys()).length); }
+  { const C = require("../shell/daemon").CLOSING_RE; ok("5 平倉後解除:只有真的開始平倉才掛著等", ["started", "already_running", "restart_stopped:started"].every((x) => C.test("close_then_unbind=" + x)) && ["held", "market_closed", "unsupported", "flatten_busy", "not_bound"].every((x) => !C.test("close_then_unbind=" + x))
+    && /else if \(D\.CLOSING_RE\.test\(String\(result \|\| ""\)\)\) hyperliquid\(\)\.forgetWhenGone/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"))); }
   { const R = rig(); R.status = () => R.store(); await R.connect(); await R.phase("bound"); R.hl.forget("hyperliquid__a1"); ok("5 解除別的帳戶:不動這一把", Object.keys(R.keys()).length === 1); R.hl.forget("hyperliquid"); ok("5 解除這一個:丟掉", !Object.keys(R.keys()).length); }
   { const R = rig(); R.status = () => R.store(); await R.connect(); await R.phase("bound"); R.noDecrypt = true; const rep = { alive: true, startedAt: 9, report: { hl_addresses: { accounts: { hyperliquid: { agent: addr("a") } } } } };
     R.order.length = 0; await R.hl.resync(rep); ok("5 檔案在、解不開:不送、不刪、看得出來", !R.order.length && J(R.hl.keyLost()) === J(["hyperliquid"]) && fs.existsSync(path.join(R.dir, "hyperliquid.bin")));
