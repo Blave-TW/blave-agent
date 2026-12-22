@@ -2092,7 +2092,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // 總覽整段(0.2.4 起函式多、常數跨行):切「總覽:PnL 條」到「機器側事件」那一整段,加上段外用到的幾支
     const ovRegion = src.slice(src.indexOf("/* ── 總覽:PnL 條"), src.indexOf("// 機器側事件 → 兩段字")).replace(/^(const|let) /gm, "var ");
     const consts = ["tr2", "trMD"].map((c) => { const m = src.match(new RegExp("^const " + c + " = [^\\n]*", "m")); if (!m) throw new Error("no " + c); return m[0].replace(/^const /, "var "); }).join("\n") + "\n" + ovRegion;
-    const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows"].map(cutF).join("\n");
+    const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trOvEquity", "trEquitySegs", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows"].map(cutF).join("\n");
     const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, attrs: {}, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); },
       setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
     const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
@@ -2203,7 +2203,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("trLoadCurve:等回應的期間切了區間 → 這份不寫進來(curve 仍是 null,由新區間那一趟填)", o4.curve === null && o4.curveErr === false); }
     // 原文:一條畫圖路——總覽三支不看 TR.env(只有資料來源看);曲線一律畫、不再依視角跳過;讀不到那一句與資金異動那一句兩語都在
     ok("總覽的 trPaintOver / trOvStats / trOvCurve 原文裡沒有 TR.env 分支(一條路,TR.env 只決定資料來源)", ["trPaintOver", "trOvStats", "trOvCurve"].every((n) => !/TR\.env\s*[!=]==/.test(cutF(n).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")))
-      && /box\.appendChild\(trOvStats\(\)\);\n\s*box\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*box\.appendChild\(trOvCurve\(z\)\);\n\s*box\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*box\.appendChild\(trOvFlows\(\)\);\n\s*box\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
+      && /box\.appendChild\(trOvStats\(\)\);\n\s*if \(!one\) box\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvCurve\(z\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvFlows\(\)\);\n\s*box\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
     { const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
       const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
       // spec C-10.1:作廢的七個字串兩語都拿掉(權益畫整段、hover 第三行拿掉);basisNote 留著(那是這台電腦口徑換過,不是資金異動)

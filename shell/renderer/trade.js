@@ -3279,6 +3279,19 @@ function trUnit() { return trCcy(); }   // 「模擬」記號只留頂列與動�
 // 數字後面接帳戶幣;幣別未知(null)就只有數字
 function trWithUnit(s) { const c = trUnit(); return c ? s + " " + c : s; }
 function trEquity() { const e = trLiveEntry(trReport(), trVenueId()); return trEqOk(e) ? trLiveTotal(e) : null; }
+/* 總覽的總權益(同網頁 buildOvStats):多帳戶、全部帳戶 = 每個帳戶加起來,一種幣一段、不換匯(同 trZoneTotals);
+   讀不到的不加、名字放 excl。選了一個帳戶 = 那個帳戶的;單帳戶照舊 */
+function trOvEquity() {
+  const r = trReport();
+  if (!trMulti(r) || r.__acct) return { segs: [{ v: trEquity(), ccy: trUnit() }], excl: [] };
+  const a = trScopeAcct(r), segs = [], excl = [];
+  (a ? [a] : trAcctList(r, (v) => trVenueLabel(v, true))).forEach((x) => {
+    const m = trLensRun({ id: x.id }, () => ({ v: trEquity(), ccy: trUnit() }), () => ({ v: null }));
+    if (m.v == null) { excl.push(x); return; }
+    const sg = segs.find((y) => y.ccy === m.ccy); if (sg) sg.v += m.v; else segs.push(m);
+  });
+  return { segs: segs.length ? segs : [{ v: null }], excl: a || !segs.length ? [] : excl };
+}
 function trFmt(v, signed) {
   if (typeof v !== "number" || !isFinite(v)) return null;
   const a = Math.abs(v), dp = Math.abs(a - Math.round(a)) < 0.005 ? 0 : 2;
@@ -8738,7 +8751,8 @@ function trPaintOver() {
   // 還沒選策略／金額全 0(spec-autotrade-empty §3):權益曲線、事件沒有資料時整區不畫,不印空狀態句——頁首那一句是這一頁唯一的導引
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
-  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // 帳戶名:改名後出入金的字要跟著換
+  const one = trMulti(r) && !!trScopeAcct(r);
+  const data = [TR.env, trOvEquity(), one, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // 帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -8746,10 +8760,10 @@ function trPaintOver() {
   box.textContent = "";
   if (tbl) box.appendChild(trAcctTbl(tbl));   // 多帳戶、全部帳戶:最上面一張帳戶表
   box.appendChild(trOvStats());
-  box.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
-  box.appendChild(trOvCurve(z));
-  box.appendChild(trOvMonthly());   // 月報酬、出入金表:曲線之下、事件之上(spec C-3、D-3.2)
-  box.appendChild(trOvFlows());
+  if (!one) box.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
+  if (!one) box.appendChild(trOvCurve(z));   // 看著一個帳戶:績效、曲線、月報酬、出入金都是整台的,不畫(同網頁 acctOnly)
+  if (!one) box.appendChild(trOvMonthly());   // 月報酬、出入金表:曲線之下、事件之上(spec C-3、D-3.2)
+  if (!one) box.appendChild(trOvFlows());
   box.appendChild(trOvEvents(r, z));
   trEvListFocus(box);
   trFlFocusBack(box);
@@ -8836,29 +8850,42 @@ function trAcctAct(id, act, head) {
   else if (act === "cont" || act === "relogin") cxModalOpen(op, a.venue);
   else trAcctKeyOpen(op, a);
 }
-function trStatCell(label, value, cls, sub, tip) {
+function trStatCell(label, value, cls, sub, tip, ccy) {
   const c = trEl("div", "stat" + (cls.hero ? " hero" : " wide"));
   const sl = trEl("div", "sl" + (tip ? " sl-tip" : ""));
   if (tip) sl.appendChild(trTipLabel("", label, tip)); else sl.textContent = label;
   c.appendChild(sl);
   // 四捨五入後是 0 就寫「0.00」、不帶號不上色(模擬帳戶的手續費很容易出現紅色的「-0.00」)
   // TWD 帳戶整數(同資產分頁 trTwd;設計稽核 desktop-10-08 #1),其他幣兩位
-  const twd = trUnit() === TR_TXF_CCY, zero = typeof value === "number" && (twd ? Math.round(value) === 0 : Math.round(value * 100) === 0);
+  const unit = ccy === undefined ? trUnit() : ccy, twd = unit === TR_TXF_CCY, zero = typeof value === "number" && (twd ? Math.round(value) === 0 : Math.round(value * 100) === 0);
   const s = twd ? (typeof value === "number" && isFinite(value) ? (cls.signed && !zero && value > 0 ? "+" : "") + trTwd(zero ? 0 : value) : null)
     : cls.signed ? trFmt2(zero ? 0 : value, !zero) : trFmt2(value);
   const sv = trEl("div", "sv" + (s == null ? " na" : cls.signed && !zero ? (value > 0 ? " pos" : value < 0 ? " neg" : "") : ""), s == null ? "—" : s);
-  if (s != null && trUnit()) sv.appendChild(trEl("span", "unit", trUnit()));
+  if (s != null && unit) sv.appendChild(trEl("span", "unit", unit));
   c.appendChild(sv);
   if (sub) c.appendChild(trEl("div", "sub mono", sub));
   return c;
 }
 // 百分比:四捨五入後是 0 就寫「0.00%」,不帶正負號(不出現「-0.00%」)
 function trPct(p) { const r = Math.round(p * 100) / 100; return (r > 0 ? "+" : r < 0 ? "-" : "") + Math.abs(r).toFixed(2) + "%"; }
+// 幣別不同:一種幣一段,中間一個「+」(同表底合計 trPaintSegs)
+function trEquitySegs(sv, segs) {
+  sv.textContent = "";
+  segs.forEach((x, i) => {
+    const sg = trEl("span", "sg"); if (i) sg.appendChild(trEl("span", "pl", "+"));
+    sg.append(trEl("span", "n", x.ccy === TR_TXF_CCY ? trTwd(x.v) : trFmt2(x.v))); if (x.ccy) sg.appendChild(trEl("span", "unit", x.ccy));
+    sv.appendChild(sg);
+  });
+}
 function trOvStats() {
   const grid = trEl("div", "bt-stats ov-stats"), cv = TR.ov.curve || {};
-  grid.appendChild(trStatCell(t("tr.ov.equity"), trEquity(), { hero: true }, null, t("tr.ov.equityTip") + (trIsPaper() ? (LANG === "zh" ? "" : " ") + t("cx.perfNote") : "")));
+  const e = trOvEquity(), one = trMulti(trReport()) && !!trScopeAcct(trReport());
+  const hero = trStatCell(t("tr.ov.equity"), e.segs[0].v, { hero: true }, null, t("tr.ov.equityTip") + (trIsPaper() ? (LANG === "zh" ? "" : " ") + t("cx.perfNote") : ""), e.segs[0].ccy || null);
+  if (e.excl.length) hero.querySelector(".sl").appendChild(trEl("span", "acct-excl", e.excl.length === 1 ? t("macct.eqExcl", { name: e.excl[0].name }) : t("macct.eqExclN", { n: e.excl.length })));
+  if (e.segs.length > 1) trEquitySegs(hero.querySelector(".sv"), e.segs);
+  grid.appendChild(hero);
   // today = null:沒有夠新的基準(app 好幾天沒開;雲端今天不到兩筆快照、或跨過資金異動)→「—」,不拿好幾天前的點冒充「當日」;讀不到也是「—」,不是 0
-  const today = cv.today && typeof cv.today === "object" ? cv.today : {};
+  const today = !one && cv.today && typeof cv.today === "object" ? cv.today : {};   // 當日損益是整台的:看著一個帳戶時不拿來講
   const dp = typeof today.pnl === "number" && isFinite(today.pnl) ? today.pnl : null;
   const pct = dp != null && typeof today.start_equity === "number" && today.start_equity > 0 ? (dp / today.start_equity) * 100 : null;
   grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true }, pct == null ? null : trPct(pct)));

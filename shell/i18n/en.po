@@ -16137,6 +16137,12 @@ msgstr "Amount"
 msgid "macct.col.eq"
 msgstr "Equity"
 
+msgid "macct.eqExcl"
+msgstr "excl. “{name}”"
+
+msgid "macct.eqExclN"
+msgstr "excl. {n} accounts"
+
 msgid "macct.nStrat"
 msgstr "{n} strategies"
 

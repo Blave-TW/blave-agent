@@ -486,6 +486,11 @@ html.ws-sc .side-gate { display: none; }
 .ov-stats .sv.neg { color: var(--color-redText); }
 .ov-stats .sv.na { color: var(--ink-disabled); }
 .ov-stats .sv .unit { margin-left: var(--space-6); font-size: 11px; font-weight: 400; color: var(--ink-3); font-family: var(--font-sans); }
+.ov-stats .sg { display: inline-block; }
+.ov-stats .sg + .sg { margin-left: var(--space-8); }
+.ov-stats .sg .pl { margin-right: var(--space-8); font-weight: 400; color: var(--ink-3); }
+.ov-stats .sv:has(> .sg + .sg) { white-space: normal; }   /* 幣別不同時一段一段折,不出格子 */
+.ov-stats .acct-excl { margin-left: var(--space-8); font-size: 12px; font-weight: 400; color: var(--ink-3); }
 .ov-stats .sub { margin-top: var(--space-4); font-size: 11px; color: var(--ink-3); }
 /* 組合績效六格(照網頁 .perf-stats):3 欄兩列,角落由 cell 自己收;gating = 小一號 muted sans「資料累積中」(不是壞值),
    est = 真數字、只降到 muted(排在 .pos/.neg 之後,同特異度靠順序蓋掉漲跌色;不用 .na 的 greyDark,深色底上不到 AA) */

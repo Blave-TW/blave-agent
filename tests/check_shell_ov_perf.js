@@ -78,14 +78,14 @@ ok("錯誤碼表(含新增換句、前端先擋兩句)、唯讀原因六句、�
 const pureSec = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")), envb = src.slice(src.indexOf("/* ── 視角純邏輯("), src.indexOf("/* ── 視角純邏輯到此"));
 const ovRegion = src.slice(src.indexOf("/* ── 總覽:PnL 條"), src.indexOf("// 機器側事件 → 兩段字")).replace(/^(const|let) /gm, "var ");
 const consts = ["tr2", "trMD"].map((c) => src.match(new RegExp("^const " + c + " = [^\\n]*", "m"))[0].replace(/^const /, "var ")).join("\n");
-const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows",
+const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trOvEquity", "trEquitySegs", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows",
   "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctList", "trAcctName"].map(cutF).join("\n");
 const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, attrs: {}, style: {}, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); },
   setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(ev, fn) { (this.on = this.on || {})[ev] = fn; }, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
 const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
 const box = node("div"), tracked = [];
 const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set, Promise,
-  $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trScopeAcct: () => ({ id: "okx" }),
+  $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", trLensRun: (a, fn) => fn(), trVenueCcy: () => "USDT", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trScopeAcct: () => null, trAcctTblRows: () => [], trAcctTbl: () => node("div"),
   trackFeature: (n) => tracked.push(n), trZCase: () => null });
 vm.runInContext(pureSec.replace(/^(const|let) /gm, "var ") + "\n" + envb.replace(/^(const|let) /gm, "var ") + "\n" + consts + "\n" + ovRegion + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trCvEscWire = () => {};", ctx);
 const H = 3600, now = Math.floor(Date.now() / 1000);

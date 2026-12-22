@@ -16242,6 +16242,12 @@ msgstr "下單金額"
 msgid "macct.col.eq"
 msgstr "權益"
 
+msgid "macct.eqExcl"
+msgstr "不含「{name}」"
+
+msgid "macct.eqExclN"
+msgstr "不含 {n} 個帳戶"
+
 msgid "macct.nStrat"
 msgstr "{n} 支"
 

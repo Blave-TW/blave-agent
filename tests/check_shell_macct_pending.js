@@ -3,60 +3,9 @@
 //   P2-1  啟動等待中,列尾與帳戶頁首都按得到暫停
 //   P2-2  A 等待中,B 照常啟動;暫停回條到了、回報未更新前不重送、鈕停用;舊回報、逾時的字
 // 跑法:node tests/check_shell_macct_pending.js
-const fs = require("fs"), path = require("path");
-const src = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
+const { world, T0 } = require("./_macct_world.js");
 let red = 0; const ok = (n, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || info === undefined ? "" : "\n      " + JSON.stringify(info))); if (!c) red++; };
-const J = JSON.stringify, T0 = 1_800_000_000_000;
-
-function world(o) {
-  let now = T0;
-  class Clock extends Date { constructor(...x) { super(...(x.length ? x : [now])); } static now() { return now; } }
-  const ids = {};
-  class El {
-    constructor(tag) { this.tagName = String(tag || "div").toUpperCase(); this.kids = []; this.attrs = {}; this.dataset = {}; this.style = { setProperty() {} }; this.cls = new Set(); this.hidden = false; this.disabled = false; this._t = ""; this.on = {}; this.parent = null;
-      this.classList = { add: (...c) => c.forEach((x) => this.cls.add(x)), remove: (...c) => c.forEach((x) => this.cls.delete(x)), toggle: (c, v) => ((v === undefined ? !this.cls.has(c) : v) ? this.cls.add(c) : this.cls.delete(c)), contains: (c) => this.cls.has(c) }; }
-    set id(v) { this._id = v; if (v) ids[v] = this; } get id() { return this._id; }
-    set className(v) { this.cls.clear(); String(v).split(/\s+/).filter(Boolean).forEach((x) => this.cls.add(x)); } get className() { return [...this.cls].join(" "); }
-    set textContent(v) { this.kids = []; this._t = String(v == null ? "" : v); } get textContent() { return this._t + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }
-    append(...k) { k.forEach((x) => this.appendChild(x)); } appendChild(k) { if (k && typeof k === "object") k.parent = this; this.kids.push(k); return k; }
-    insertBefore(k, ref) { const i = this.kids.indexOf(ref); if (k && typeof k === "object") k.parent = this; this.kids.splice(i < 0 ? this.kids.length : i, 0, k); return k; }
-    remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((x) => x !== this); if (this._id && ids[this._id] === this) delete ids[this._id]; }
-    get firstChild() { return this.kids[0] || null; } get isConnected() { return true; }
-    setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } removeAttribute(k) { delete this.attrs[k]; }
-    addEventListener(k, f) { (this.on[k] = this.on[k] || []).push(f); } click() { (this.on.click || []).forEach((f) => f({ detail: 1, preventDefault() {}, stopPropagation() {} })); }
-    all() { return this.kids.flatMap((k) => (typeof k === "string" ? [] : [k, ...k.all()])); }
-    querySelectorAll() { return []; } querySelector() { return null; } closest() { return null; } contains() { return false; } focus() {}
-  }
-  const $ = (id) => ids[id] || (["tr-go", "tr-go-stop", "tr-go-hint", "tr-pres-continue"].includes(id) ? null : Object.assign(new El("div"), { id }));
-  const boxes = [], sent = [], held = [];
-  const acct = (id, x) => Object.assign({ id, name: id, bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: true } }, x || {});
-  const report = Object.assign({ reported_at: T0 / 1000, can_wait_account: true, can_flatten: true, halt: {}, reconciler: { alive: true, heartbeat_at: T0 / 1000 }, venues: { binance: { credentials: true, pair: true, order: true, account: true } },
-    account: { ok: true, venues: { binance: { ok: true, equity: 10 }, okx__a2: { ok: true, equity: 20 }, okx__a3: { ok: true, equity: 30 } } }, states: { a: {} }, trade_accounts: [acct("binance"), acct("okx__a2", o.a2), acct("okx__a3", o.a3)],
-    config: { amounts: { a: 5 }, exchanges: { a: "binance" }, allocations: { a: { binance: 5, okx__a2: 5, okx__a3: 5 } } },
-    daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: true, running: o.up !== false }, okx__a3: { wanted: true, running: true } }, restart_account: true } }, o.report || {});
-  const st = { alive: true, report, cloud: { kind: "running", ok: true, reported_at: T0 / 1000, server_time: T0 / 1000, fetched_at: T0 } };
-  // hold(cmd):這一趟等測試放行(回條晚到)
-  const api = { tradeSend: (cmd, args) => { sent.push([cmd, args]); return new Promise((res) => { const go = (r) => res(r || { ok: true, result: {} }); if (o.hold && o.hold.includes(cmd)) held.push({ cmd, args, go }); else go(o.reply && o.reply(cmd, args)); }); }, tradeStatus: async () => st };
-  const stub = function () {};
-  const base = { $, document: { createElement: (x) => new El(x), createDocumentFragment: () => new El("frag"), createTextNode: (x) => x, activeElement: null, addEventListener() {}, hasFocus: () => true, visibilityState: "visible", documentElement: new El("html"), querySelector: () => null, querySelectorAll: () => [] },
-    window: { blave: { platform: "darwin" }, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) }, Date: Clock, t: (k, v) => k + (v ? J(v) : ""), LANG: "zh", module: undefined, exports: undefined,
-    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame() {}, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, confirmBox: (b) => boxes.push(b), delCtx: null, delClose: () => { $("del-scrim").hidden = true; }, srSay() {}, trackEvent() {}, trackFeature() {} };
-  const env = new Proxy(base, { has: (x, k) => typeof k === "string" && (k in x || !(k in globalThis)), get: (x, k) => (k === Symbol.unscopables ? undefined : k in x ? x[k] : stub), set: (x, k, v) => { x[k] = v; return true; } });
-  const run = new Function("env", "with (env) { " + src + "\n; return (c) => eval(c); }")(env);
-  const cloud = o.env === "cloud"; ids.__ = null; $("del-scrim").hidden = true;
-  env.__api = api; env.__st = st;
-  run(`__S = TR_BAGS.${cloud ? "cloud" : "local"}; TR = __S; ENV.cur = "${cloud ? "cloud" : "local"}"; __S.api = __api; __S.st = __st; __S.open = true; __S.view = "tr"; __S.tab = "over";
-    envCloudKind = () => "running"; trPaint = () => {}; trPaintSet = () => {}; trPollSoon = () => {}; poPaintCfg = () => {}; trOpen = async () => {}; trKeyBad = () => false; trLoadStrategies = async () => {};`);
-  const S = run("__S"), tick = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
-  const A = (id) => run("trAcctList(trReport(), (v) => v)").find((x) => x.id === id), raw = (id) => report.trade_accounts.find((x) => x.id === id);
-  return { run, S, st, report, boxes, sent, held, tick, A, raw, $, ids, El, cmds: () => sent.map((x) => x[0] + (x[1].account ? ":" + x[1].account : x[1].accounts ? ":" + x[1].accounts : "")),
-    adv: (ms) => { now += ms; st.cloud.fetched_at = now; st.cloud.server_time = now / 1000; }, now: () => now, row: (id) => run("trAcctTblRows(trReport())").find((x) => x.id === id),
-    // 帳戶暫停:真的 trAskStop → 框的主鈕 → trAcctDo → trSend
-    pause: (id, flat) => { run("trAskStop")(null, A(id)); const b = boxes[boxes.length - 1]; (flat ? b.alt : b).onOk(); },
-    pauseAll: () => { run("trAskStop")(null); boxes[boxes.length - 1].onOk(); },
-    saveStart: (id, cmd) => { $("del-scrim").hidden = false; return run("trSaveAcctStart")(S, { acct: Object.assign({}, A(id), { save: { a: 9 }, onSaved() {} }), cmd: cmd || "resume", how: "h", redraw: (x) => { S.__redraw = x.err; } }); },
-    start: (id) => run("trSaveStart")(S, { sending: null, cmd: "resume", how: "h", acct: id, redraw: (x) => { S.__redraw = x.err; } }) };
-}
+const J = JSON.stringify;
 
 (async () => {
   for (const env of ["cloud", "local"]) {
