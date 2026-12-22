@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.202 — 2026-12-22
+
 - **加開的台灣券商帳戶被回報成沒綁、多一列幽靈帳戶(12-22 量到,uid 29026)**:永豐／群益／統一的金鑰名稱固定,`portfolio_reporter.account_ids` 直接拿 `.env` 的光 id 當帳戶,`trade_accounts` 變成 `sinopac`(bound true、沒心跳)加 `sinopac__a5`(bound false,頁面寫「連接失敗」)。改照 `accounts.json` 對到擁有它的帳戶(`_key_owner`,同 lib `owner_of` 與 `_account_rows`);手寫的 `SINOPAC__A3_*` 與零股時代留下的永豐金鑰(dormant)不再列成帳戶。只動回報,不動下單;單帳戶主機的回報不變。測試 `tests/check_tw_owner_bound.py`。
 
 ## 1.1.201 — 2026-12-22
