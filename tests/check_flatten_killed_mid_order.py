@@ -97,13 +97,22 @@ r = press(ws)
 check(r.returncode == 0 and left(ws, B) == 4 and sent(ws, B) == 1, "④ …再按一次照平", (r.returncode, left(ws, B), errs(ws)))
 
 # ── ⑤ booked, stopped before the mark came off: booked once ──
-ws = make(ALL, seed={B: 1, O: 1, A2: 1}, patch=[("manager/flatten.py", "            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n",
-                                                 "            if os.path.exists('sim/die'):\n                os._exit(9)\n            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n")])
+DIE = [("manager/flatten.py", "            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n",
+        "            if os.path.exists('sim/die'):\n                os._exit(9)\n            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n")]
+ws = make(ALL, seed={B: 1, O: 1, A2: 1}, patch=DIE)
 put(ws, "sim/die", 1)
 press(ws, "--account", B)
 os.remove(os.path.join(ws, "sim/die"))
 r = press(ws, "--account", B)
 check(r.returncode == 0 and left(ws, B) == 4 and sent(ws, B) == 1 and book(ws, B) == {} and not get(ws, PARK), "⑤ 記了帳、標記還沒拿掉就死:不重複記", (left(ws, B), book(ws, B), get(ws, PARK), errs(ws)))
+
+ws = make(ALL, modes={B: {"mode": "sent_only"}}, seed={B: 1, O: 1, A2: 1}, patch=DIE)
+put(ws, "sim/die", 1)
+press(ws, "--account", B)
+os.remove(os.path.join(ws, "sim/die"))
+mode(ws, B)
+r = press(ws, "--account", B)
+check(r.returncode == 0 and left(ws, B) == 4 and sent(ws, B) == 1 and book(ws, B) == {} and not get(ws, PARK), "⑤ 交易所收了、還沒回報成交就死:之後查到的那筆照記", (left(ws, B), book(ws, B), get(ws, PARK), errs(ws)))
 
 # ── ⑥ an added account's order of unknown outcome (the order lib names its venue, not the account) ──
 ws = make(ALL, modes={A2: {"mode": "unknown", "blind": True}}, seed={B: 1, O: 1, A2: 1})

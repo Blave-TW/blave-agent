@@ -683,9 +683,10 @@ def _drop_mark():
         logging.error(f"close-all: the mark {pid} of an answered order was not taken off ({type(e).__name__}: {e})")
 
 
-def _marked():
-    """The mark's id on the order's row in the book: an order both booked and still marked is never booked twice."""
-    return {"unconfirmed_park_id": _MARK} if _MARK else {}
+def _marked(leg):
+    """The mark's id on the order's row in the book: an order both booked and still marked is never booked twice. Not
+    on a row that booked no fill (sent, not reported yet): what the mark stands for is still to be booked."""
+    return {"unconfirmed_park_id": _MARK} if _MARK and leg.get("signed_qty", leg.get("signed_diff")) else {}
 
 
 def _book_cost(row, qty, fallback):
@@ -854,7 +855,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             "asset_spec": None,
             "contributors": [],
             "legs": [leg],
-            **_marked(),
+            **_marked(leg),
         })
         _drop_mark()
         got = result.get("executed_qty")
@@ -1015,7 +1016,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             "contributors": [],
             "legs": [{"signed_diff": round(sign * got * price, 2), "reduce_only": False,
                       "exchange": venue_of(vid), "fill_price": price, "executed_qty": got,
-                      "signed_qty": sign * got, "netted_exit": True}], **_marked()})
+                      "signed_qty": sign * got, "netted_exit": True}], **_marked({"signed_qty": got})})
         _drop_mark()
         # the rest of the book row (not netted) is closed by the normal pass; only a
         # row that was wholly netted is done here
@@ -1813,7 +1814,7 @@ def _flatten():
                 "asset_spec": None,
                 "contributors": [],
                 "legs": [leg],
-                **_marked(),
+                **_marked(leg),
             })
             if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:
                 _capital_park_close(key, side, int(round(float(size))), result, cap_base)
