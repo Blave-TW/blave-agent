@@ -315,4 +315,8 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
     && haltRead(RH({ halt: { halted: true, venue: "binance" } }), nowMs) === null && haltRead(RH({ reconciler: { stopped: { reason: "machine_restart" } } }), nowMs) === null
     && haltRead(RH({ config: { amounts: {} } }), nowMs) === null && haltRead(RH({ account: null }), nowMs) === null && haltRead(null, nowMs) === null
     && haltRead(RH({ account: { read_at: new Date(nowMs - 60000).toISOString(), venues: { binance: { ok: true } } } }), nowMs).up === true); }
+{ const T = require("../shell/traytext.js"), W = (w) => ({ venues: { president: V }, halt: { halted: false }, reconciler: { alive: true }, config: { amounts: { a: 1 } }, president_connect: { worker: { status: "ok", ok_at: 1 } }, account: { read_at: Date.now() / 1000, venues: { president: { ok: false, waiting: w, retry_at: 9e9, error: { msg: "x" } } } } });
+  const good = W("closed"); good.account.venues.president = { ok: true, equity: 1 };
+  const line = (r) => { const s0 = st({ report: r }), l = T.localLine(s0); return j([l, T.localAlert(s0, l), T.readFailing(r)]); };
+  t("統一等開盤／等下一次登入:匣跟讀得到帳戶時同一句、不掛提醒點、不講讀不到", ["closed", "login", "account", "login_retry"].every((w) => line(W(w)) === line(good)) && T.localLine(st({ report: good })).state === "on" && !T.localAlert(st({ report: W("closed") }), T.localLine(st({ report: W("closed") })))); }
 Promise.all(after).then(() => { console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0); });

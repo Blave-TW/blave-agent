@@ -192,7 +192,7 @@ class LoginError(RuntimeError):
         "CERT": "the certificate or its password was refused",
         "PASSWORD": "the account or trading password was refused",
         "TIMEOUT": "the login host could not be reached or did not answer in time",
-        "MAINTENANCE": "broker login maintenance (05:30–05:50 Taipei) — not attempted",
+        "MAINTENANCE": "broker maintenance (05:30–05:50, 06:00–07:30 Taipei) — not attempted",
         "STOPPED": "an earlier login failed — not attempted until the user confirms the login again "
                    "(統一 locks the account after three wrong logins)",
         "NON_TEST_SERVER": "the server is not a test server and production is not switched on",
@@ -540,6 +540,15 @@ def session_window(now=None):
     if t < NIGHT_WINDOW[1] and yesterday.weekday() < 5:
         return at(yesterday, NIGHT_WINDOW[0])
     return None
+
+
+def next_window(now=None):
+    """Start of the first trading window after `now` — the next login the worker makes by itself.
+    Weekends skipped, holidays not known (as session_window)."""
+    now = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
+    days = (now.date() + timedelta(days=n) for n in range(8))
+    return min(at for d in days if d.weekday() < 5 for w in (DAY_WINDOW, NIGHT_WINDOW)
+               if (at := datetime.combine(d, w[0], tzinfo=TAIPEI)) > now)
 
 
 # ── the one login path (worker and order lib) ────────────────────────────────

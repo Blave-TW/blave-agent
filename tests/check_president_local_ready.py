@@ -49,15 +49,15 @@ def check(name, cond, detail=""):
 class _Worker:
     """president_worker stand-in: start() writes the snapshot the real one writes after its login."""
 
-    def __init__(self, ok):
-        self.ok, self.proc = ok, None
+    def __init__(self, ok, extra=None):
+        self.ok, self.proc, self.extra, self.stops = ok, None, extra or {}, 0
 
     def start(self):
         with open(SNAP, "w", encoding="utf-8") as f:
-            json.dump({"ok": self.ok, "read_at": time.time()}, f)
+            json.dump(dict({"ok": self.ok, "read_at": time.time()}, **self.extra), f)
 
     def stop(self, why=""):
-        pass
+        self.stops += 1
 
     def running(self):
         return False
@@ -93,6 +93,48 @@ except Exception as e:
     raised = str(e).split(":", 1)[0]
 check("1 沒等到好的 snapshot → 不叫 on_ready", raised is not None and calls == [], (raised, calls))
 pc.FINISH_TIMEOUT_S = real_timeout
+
+
+def _start_with(timeout, then=None, **extra):
+    """→ (what _local_start did, seconds it took, the worker section) with a first snapshot of ok:false + `extra`;
+    `then(worker)` runs half a second in."""
+    calls.clear()
+    _fresh(False)
+    w = pc._LOCAL["worker"] = _Worker(False, extra)
+    if then:
+        threading.Timer(0.5, then, [w]).start()
+    real, pc.FINISH_TIMEOUT_S = pc.FINISH_TIMEOUT_S, timeout
+    t = time.time()
+    try:
+        got = pc._local_start(None)
+    except Exception as e:  # noqa: BLE001
+        got = str(e).split(":", 1)[0]
+    finally:
+        pc.FINISH_TIMEOUT_S = real
+    return got, time.time() - t, pc.read_status()["worker"], w
+
+
+NEXT = time.time() + 40 * 3600
+for label in ("closed", "login", "account"):
+    got, took, sec, w = _start_with(240, waiting=label, retry_at=NEXT)
+    check(f"1 休市沒有可沿用的讀數({label})→ 立刻 MARKET_CLOSED,不等滿、不叫 on_ready、下單程式停掉,帶下一次登入的時刻",
+          got == "MARKET_CLOSED" and took < 5 and calls == [] and w.stops == 1 and sec["status"] == "failed" and sec["error"] == "MARKET_CLOSED"
+          and sec["wanted"] is False and sec["retry_at"] == NEXT, (got, took, sec))
+
+
+def _opens(w):
+    w.ok, w.extra = True, {}
+    w.start()
+
+
+got, took, sec, w = _start_with(240, then=_opens, waiting="closed", retry_at=time.time() + 100)
+check("1 快開盤了(等得到)→ 照舊等,之後的好快照讓它成功", got == {"worker": "ok"} and sec["status"] == "ok" and w.stops == 0, (got, sec))
+check("1 …成功後上一次的 retry_at 不留著", sec.get("retry_at") is None, sec)
+for label, extra in (("login_retry 也帶 retry_at,照舊等到逾時", {"waiting": "login_retry", "retry_at": NEXT}),
+                     ("舊 lib 沒寫 retry_at,照舊等到逾時", {"waiting": "closed"}), ("retry_at 讀不懂,照舊等到逾時", {"waiting": "closed", "retry_at": "08:30"})):
+    pc._update("worker", retry_at=NEXT)   # what an earlier MARKET_CLOSED left
+    got, took, sec, w = _start_with(3, **extra)
+    check("1 " + label, got == "WORKER_FAILED" and took >= 3 and sec["error"] == "WORKER_FAILED" and sec.get("retry_at") is None, (got, took, sec))
 pc._LOCAL["on_ready"] = lambda: 1 / 0
 _fresh(True)
 check("1 on_ready 自己丟例外不拖垮開通", pc._local_start(None) == {"worker": "ok"})

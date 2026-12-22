@@ -301,6 +301,14 @@ check(a2.get("halt", {}).get("halted") is True and a2["halt"].get("reason") == "
       and not rows["binance"]["halt"]["halted"] and not rows["okx__a3"]["halt"]["halted"]
       and all(isinstance(r["halt"].get("freeze"), bool) for r in rows.values()),
       "C each account's own pause (halted, at, reason, source, freeze): A2's only", {k: r["halt"] for k, r in rows.items()})
+_acct_path = os.path.join("manager", "account.json")
+_acct_was = open(_acct_path).read() if os.path.exists(_acct_path) else None
+write("manager/account.json", {"read_at": 5, "venues": {"binance__a2": {"ok": False, "equity": None, "positions": None, "error": None,
+                                                                       "waiting": "closed", "retry_at": 1794184200.0, "ever_ok": False}}})
+_a = next(r for r in pr.trade_accounts(pr.venues()) if r["id"] == "binance__a2")["account"]
+check((_a["waiting"], _a["retry_at"], _a["ever_ok"], _a["ok"], _a["positions"]) == ("closed", 1794184200.0, False, False, None),
+      "C an account's read carries why it is not there yet (waiting, retry_at) and ever_ok; positions stay None", _a)
+os.remove(_acct_path) if _acct_was is None else open(_acct_path, "w").write(_acct_was)
 _rep = pr.build_report()
 check(_rep["halt"]["halted"] is False and "account" not in _rep["halt"]
       and next(r for r in _rep["trade_accounts"] if r["id"] == "binance__a2")["halt"]["halted"] is True,

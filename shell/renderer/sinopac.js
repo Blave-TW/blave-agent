@@ -127,9 +127,10 @@ function spRejView(sc, ui, ctx) {
   const off = spRejClosed(sc, ui, ctx);
   return { off, key: !off ? "sp.sim.rej" : ctx.cloud ? "sp.sim.closedCloud" : "sp.sim.closed" };
 }
-// 到點重畫的時刻(ms,沒有回 null):451 的〔再試一次〕到 retry_at;時段外的 s-closed／s-twip／s-rej 到下一次開窗
+// 到點重畫的時刻(ms,沒有回 null):451 的〔再試一次〕到 retry_at、最後一步失敗而下單程式在自動重試的到 ctx.retryAt(秒);時段外的 s-closed／s-twip／s-rej 到下一次開窗
 function spWakeAt(view, sc, ui, ctx) {
   if (view === "r-451") return (spSec(sc, "probe").retry_at || 0) * 1000;
+  if (view === "w-fail") return ctx.retryAt ? ctx.retryAt * 1000 : null;
   return view === "s-closed" || view === "s-twip" || (view === "s-rej" && spRejClosed(sc, ui, ctx)) ? spNextOpen(sc, ctx.now) : null;
 }
 // 第 ③ 列畫不畫:登入讀到過「還沒簽」(sim 段不再是 idle),或現在就在簽署那幾態
@@ -429,6 +430,13 @@ function spLoginBody(view, sc) {
   const notSent = SP.msg && SP.msg.step === "probe" && !SP_FRAME_ERR[SP.msg.code] ? capErr(t("pres.err.generic")) : null;
   return capFrag(capErr(t(SP_ERR_KEY[view] || "sp.err.unknown"), calm), hint, notSent, capActs(...acts));
 }
+// 最後一步失敗(④):下單程式自己會在 {time} 再試就照實講、平靜,鈕停用到那時(同 r-451);沒有在重試、或時刻已過 = 紅
+function spFailRow(off) {
+  const at = spRetryAt(spReport()), wait = !!at && Date.now() < at * 1000;
+  const again = capBtn("btn-out", t("pres.retry"), () => { SP.startSent = true; spStep("start"); }, "sp-retry", off || wait);
+  return wait ? capRow("cur", t("sp.s.worker"), "", capFrag(spWhy(capErr(t("sp.s.workerRetry", { time: spHm(at) }), true)), capActs(spDesc(again, true))))
+    : capRow("bad", t("sp.s.worker"), "", capFrag(capErr(t("sp.s.workerFail")), capActs(again)));
+}
 // 簽署那一列(③):s-ask／s-closed／s-notyet／s-rej／s-twip
 function spSimBody(view, sc) {
   const off = spOff(sc), sign = SP_SIGN_URL ? capBtn("btn-out", t("sp.signPage"), spOpenSign, "sp-sign") : null;
@@ -484,7 +492,7 @@ function spRows(view, sc) {
   }
   // ④
   if (view === "w-run" || view === "w-ready") add(SP.msg && SP.msg.step === "start" && !SP_FRAME_ERR[SP.msg.code] ? capRow("bad", t("sp.s.worker"), "", capFrag(capErr(t("pres.err.generic")), capActs(spRetry("start", null, off)))) : runRow(t("sp.s.worker"), t("sp.s.workerRun")));
-  else if (view === "w-fail") add(capRow("bad", t("sp.s.worker"), "", capFrag(capErr(t("sp.s.workerFail")), capActs(capBtn("btn-out", t("pres.retry"), () => { SP.startSent = true; spStep("start"); }, "sp-retry", off)))));
+  else if (view === "w-fail") add(spFailRow(off));
   else add(capRow(worker.status === "ok" && !(sc && sc.login_stop) ? "done" : "todo", t("sp.s.worker")));
   return ol;
 }
@@ -548,7 +556,7 @@ function spPrimary() {
 function spPaint() {
   if ($("cx-scrim").hidden || CXF.venue !== SINOPAC) return;
   if (!SP.openedAt) SP.openedAt = Date.now();
-  const sc = spSC(), ctx = { now: Date.now(), cloud: spCloud() };
+  const sc = spSC(), ctx = { now: Date.now(), cloud: spCloud(), retryAt: spRetryAt(spReport()) };
   // 清單上剛按的那一步:出環之後(pend)才畫成進行中;0–200ms 列不動
   const ui = () => Object.assign({}, SP, { pend: spPend() });
   let view = spcView(sc, ui(), ctx);
@@ -568,7 +576,8 @@ function spPaint() {
   if (SP.timer) { clearTimeout(SP.timer); SP.timer = null; }
   const due = spWakeAt(view, sc, SP, ctx);
   if (due && due > Date.now()) SP.timer = setTimeout(() => { SP.sig = null; SP.simClosed = false; spPaint(); }, Math.min(due - Date.now() + 500, 2 ** 31 - 1));
-  const sig = LANG + "|" + JSON.stringify([view, sc, formBusy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin,
+  // 帶到點的時刻與「還沒到嗎」:時刻後 0.5 秒內輪詢先重畫的話上面的計時器不再排(或排到下一次開窗),靠這兩個值變了才會把鈕放開
+  const sig = LANG + "|" + JSON.stringify([view, sc, formBusy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin, due, !!due && due > ctx.now,
     SP.sent && Date.now() - SP.sent.at >= SP_NO_MOVE_MS, spDown(), view === "done" && spReport() && spReport().account, eqWait]);
   if (SP.sig === sig && box.firstChild) return;
   SP.sig = sig;

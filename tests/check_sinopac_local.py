@@ -976,6 +976,30 @@ check(code == "WORKER_FAILED" and took >= 1.0,
 code, took, wk = _finish_with([(0.1, {"ok": False, "error": "read failed"}), (0.4, {"ok": True, "equity": 1.0})])
 check(code is None and wk.get("status") == "ok" and 0.4 <= took < 2.5,
       "8e a failed read, then a good one: ok", (code, took, wk))
+# an unbind while the last step waits: it ends there (its lock would refuse a reconnect) and the status file
+# the unbind removed stays gone — also when the read lands in the same moment
+for label, last in (("the reads keep failing", {"ok": False, "error": "read failed"}), ("a good read lands with it", {"ok": True, "equity": 1.0})):
+    _st = sc.read_status()
+
+    def _unbind(last=last):
+        time.sleep(0.3)
+        for path in (sc._paths()["wanted"], sc._paths()["status"]):
+            os.remove(path)
+        with open(SNAP, "w") as f:
+            json.dump(dict(last, read_at=time.time()), f)
+    _t, _t0 = threading.Thread(target=_unbind, daemon=True), time.time()
+    if os.path.exists(SNAP):
+        os.remove(SNAP)
+    sc.FINISH_WAIT_S = 4.0
+    _t.start()
+    code = code_of(lambda: sc.start_step("sinopac_local:start", None, lambda job, cleanup: None) or sc.run_finish(True))
+    sc._release_step()
+    took = time.time() - _t0
+    _t.join()
+    check(code == "NOT_BOUND" and took < 2 and sc.read_status() is None and not os.path.exists(sc._paths()["wanted"]) and not sc._busy.locked(),
+          f"8e unbound while it waits ({label}): ends at once, no status file, the lock is free", (code, took, sc.read_status()))
+    with open(sc._paths()["status"], "w") as f:
+        json.dump(_st, f)
 # Windows cloud: `--install`'s exit code judges its first snapshot alone (「登入中」 → 2); not read
 _real_win, _real_rq, _real_py = sc.IS_WINDOWS, sc.cc._run_quiet, sc._python
 _installs = []

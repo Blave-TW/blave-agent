@@ -235,6 +235,24 @@ function trSpBooting(r, id, nowMs) {
   const since = sl.worker_running === true && typeof sl.worker_started_at === "number" ? sl.worker_started_at * 1000 : TR_SP_T0;
   return nowMs - since < TR_SP_BOOT_MS;
 }
+/* 台灣期貨商還沒讀到帳戶、但不是連接失敗(帳戶讀數的 waiting／retry_at,runtime account_reader._waiting;設計 tw-broker-setup-copy-2026-12-22 §4.3):
+   { kind: "open" 等開盤 | "retry" 登入逾時等下一次, at: 下一次登入(epoch 秒)或 null };不是這種回 null。
+   統一的 closed／login／account 都是時段外;永豐的 login 是登入中,同一個值兩個意思,不能共用一張表。
+   開通中、登入停了、下單程式停掉的(最後一步失敗留下的快照)不算:沒有人會自己連上 */
+const TR_WAIT_GAP = { president: ["closed", "login", "account"], sinopac: ["closed"] };
+function trWaitRead(r, id) {
+  const e = trLiveEntry(r, id), v = String(id || "").replace(/__a\d{1,3}$/, ""), gap = TR_WAIT_GAP[v];
+  if (!gap || !e || e.ok !== false || (gap.indexOf(e.waiting) < 0 && e.waiting !== "login_retry")) return null;
+  if (trPresWip(r, v) || trPresStopped(r, v) || trPresLoginHeld(r, v) || trSpWip(r, v) || trSpLoginHeld(r, v)) return null;
+  return { kind: e.waiting === "login_retry" ? "retry" : "open", at: typeof e.retry_at === "number" && isFinite(e.retry_at) ? e.retry_at : null };
+}
+// 等開盤那一行:「08:30 自動連上統一」,不同天帶日期;沒有時刻(或已過、還沒讀到)用不帶時刻那句。不是等開盤回 null
+function trWaitLine(r, id) {
+  const w = trWaitRead(r, id), now = Date.now(), day = (ms) => Math.floor((ms + 8 * 3600000) / 86400000);
+  if (!w || w.kind !== "open") return null;
+  const at = w.at === null ? 0 : w.at * 1000;
+  return trVenueFill(at > now ? t("tr.wait.at", { when: day(at) === day(now) ? spHm(w.at) : spWhen(at) }) : t("tr.wait.open"), trReadVenue(id));
+}
 /* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.outage.long,runtime portfolio_reporter.read_outage):一直重試、
    讀到自動接回、接回後先過帳戶守門,這段時間什麼單都沒送——不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1)。不是已暫停:沒有東西要按。
    字照 spec halt-silent-b §3:「沒有在下單，停損也不執行 · 讀不到{V}帳戶，重試中」。同 main 行程 traytext.readFailing */
@@ -349,7 +367,7 @@ function trAcctErr(err) {
   const m = /^([a-z_]+):\s*(.*)$/i.exec(String(err || ""));
   return m ? { stage: m[1], msg: m[2] } : { stage: "—", msg: String(err || "") };
 }
-function trFailedIds(r) { return trVenueIds(r).filter((id) => { const e = trLiveEntry(r, id); return !!e && !e.ok && !trPosPending(e) && !trCapWip(r, id) && !trPresWip(r, id) && !(typeof trSpWip === "function" && trSpWip(r, id)) && !(typeof trSpRetryAt === "function" && trSpRetryAt(r, id) !== null) && !(id === "president" && trPresBooting(r, Date.now())) && !(id === "capital" && trCaplBooting(r, Date.now())) && !(typeof trSpBooting === "function" && trSpBooting(r, id, Date.now())); }); }
+function trFailedIds(r) { return trVenueIds(r).filter((id) => { const e = trLiveEntry(r, id); return !!e && !e.ok && !trPosPending(e) && !trCapWip(r, id) && !trPresWip(r, id) && !(typeof trSpWip === "function" && trSpWip(r, id)) && !(typeof trSpRetryAt === "function" && trSpRetryAt(r, id) !== null) && !(id === "president" && trPresBooting(r, Date.now())) && !(id === "capital" && trCaplBooting(r, Date.now())) && !(typeof trWaitRead === "function" && trWaitRead(r, id)) && !(typeof trSpBooting === "function" && trSpBooting(r, id, Date.now())); }); }
 /* 綁著的只有開通中的統一、對帳器也沒在跑 = 開通還沒做完(0.1.18 Wei 實測:存了帳密、憑證 ok、probe 還在跑,頁面就講
    「串接失敗 · 已暫停 · Blave 重開過」)。對帳器在跑的不算:開通過、之後 worker 才失敗的那種照一般狀態機走,暫停鈕要在。
    機器重開相關的兩態(停著 / 沒停住)一律優先於 setup:那是真錢警示,開通中也不能藏。
@@ -2344,7 +2362,7 @@ function trAcctLens(r, id) {
   if (!mh.halted) v.halt = Object.assign({ freeze: mh.freeze }, a.halt || { halted: false });
   if (a.account_guard !== undefined) v.account_guard = a.account_guard;
   const accVen = (r.account && r.account.venues) || {}, ac = a.account;
-  const live = accVen[id] || (ac ? { ok: ac.ok, equity: ac.equity, currency: ac.currency, positions: ac.positions, holdings: ac.holdings, error: ac.error } : null);
+  const live = accVen[id] || (ac ? { ok: ac.ok, equity: ac.equity, currency: ac.currency, positions: ac.positions, holdings: ac.holdings, error: ac.error, waiting: ac.waiting, retry_at: ac.retry_at, ever_ok: ac.ever_ok } : null);
   v.account = r.account || ac ? Object.assign({}, r.account || { read_at: ac && ac.read_at }, { venues: live ? { [ven]: live } : {} }) : r.account;
   const vs = r.venues || {}, cred = vs[id] || (a.bound !== false ? { credentials: true, pair: true } : null);
   /* 讀帳還沒回來(回報有 account.venues、卻沒有這個帳戶那一格,帳戶列也沒 account):照網頁 pfHasAccount 當還沒連上(noaccount);
@@ -3811,6 +3829,9 @@ function trStateParts(state) {
   if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0) { const at = (typeof trSpRetryAt === "function" ? trSpRetryAt(r, "sinopac") : null); if (at !== null) return P(t("sp.st.retry"), null, t("sp.head.retry", { time: (at > 0 && typeof spHm === "function" && spHm(at)) || "—" })); }
   const hlLost = state === "running" && typeof trHlLostHere === "function" ? trHlLostHere(r) : null;
   if (hlLost) return P(trHlLostTitle(r, hlLost), null, t("tr.hl.lostHead"));
+  // 統一登入逾時、等下一次(排法同上面永豐那句);登入停了的不算(trWaitRead)
+  const pr = state === "running" ? trVenueIds(r).map((id) => (/^president/.test(id) ? trWaitRead(r, id) : null)).find((w) => w && w.kind === "retry") : null;
+  if (pr) return P(t("sp.st.retry"), null, t("pres.head.retry", { time: spHm(pr.at) || "—" }));
   if (trPresHeldRun(state, r)) return P(t("tr.s.presStopped"), null, t(TR.env === "cloud" ? "tr.presStoppedCloud" : "tr.presStopped"));   // 不接「串接失敗」前綴,出口在主鈕旁的〔重新登入〕
   // 狀態詞與後果在同一句(「沒有在下單，停損也不執行」),整句放 tail:頂列只講「沒有在下單」,標題下講全句。登入停了有出口,排在它後面
   if (trReadFailRun(state, r)) return P(t("tr.s.notTrading"), null, trReadFailText(r));
@@ -3853,6 +3874,8 @@ function trStateParts(state) {
   else if (!trNoAmounts(r) && TR.env === "local" && window.blave.platform === "win32") { const lots = presHeldLots(r); if (lots > 0) p.tail = t("tr.presAwake", { n: lots }); }
   // 統一、群益下單程式剛起來、第一筆帳戶回報還沒回來:中性句,不講失敗也不講「尚未啟動」(讀到帳戶或寬限過後照舊;對帳器自己掛了的照講)
   if (state === "dead" && trDeadKind(r) !== "died" && (trPresBooting(r, Date.now()) || trCaplBooting(r, Date.now()))) return P(t("tr.presBooting"), t("tr.presBooting"));   // 頂列同一句,標題下去掉後沒字(設計落地稽核 M1;Wei 裁定用 tr.presBooting)
+  // 執行中、休市還沒讀到帳戶:狀態詞不換(跟昨晚有讀到的人同一句),後面接幾點自動連上。沒設金額、開通中那兩種整句照舊
+  if (state === "running" && !p.z && !(r.__acct && r.__starting)) { const wl = trVenueIds(r).map((id) => trWaitLine(r, id)).find(Boolean); if (wl) p.tail = [p.tail, wl].filter(Boolean).join(" · "); }
   // 讀帳失敗標在狀態行最前面(細節在 設定 分頁的帳戶段);頁面與暫停鈕照常在。頂列接短詞 cx.failShort(en 版 IP 會被省略號切掉)
   // 失敗而且下單程式沒在跑:整句換成帶出口的那一句(到「設定」),不把三個狀態串成一串(設計稽核 desktop-10-08 #7)
   // 讀帳類舊暫停那兩句本身就在講讀不讀得到:不接「串接失敗」(串接失敗暗示要自己修;spec halt-silent-b 網頁複看第 3 題)
@@ -4950,6 +4973,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   if (sigFail) trackFeature("start_sig_fail");
   const catchWhy = recomputing ? t("tr.cloud.recomputing")
     : trUnrouted(r).length ? t("tr.opt.catchAfterSave")
+    : kind === "err" && trWaitRead(r, trPosErrId(r)) ? t("tr.opt.catchNeedRead")   // 等開盤、等下一次登入:停用照舊,只是不講成讀不到
     : kind === "err" ? trTidyZh(t("tr.opt.catchReadErr", { venue: vName(trPosErrId(r)) }))
     : posWait ? waitWhy(t("sp.posPending"), trTidyZh(t("tr.opt.catchPosLate", { venue: vName(lagId) })))
     : !read ? t("tr.opt.catchNeedRead") : sigFail ? trStartFailWhy(sigFail) : sigWait ? waitWhy(t("tr.opt.catchComputing"), t("tr.opt.catchLate")) : null;
@@ -7006,9 +7030,13 @@ function poSigTable(r, stored, states, mode) {
   const firstRead = recon && trFirstReadPending(r);
   // 永豐剛送單、部位還在等回報(trPosPending):帳上與差額同樣寫「—」,表底講一句;不能畫成 0(會以為整筆還要下)
   const posPend = recon && !firstRead && trVenueIds(r).some((id) => trPosPending(trLiveEntry(r, id)));
+  // 還在等開盤／等登入的帳戶(台灣期貨商才有 waiting)沒有部位讀數,只影響台指期那幾列(可能等整個週末,別家照畫),表底不加字。
+  // 帳本在就照帳本寫,不在才寫「—」、不是 0:跟啟動框停用補齊同一個判斷(trCfBookBad)
+  const twWait = recon && !firstRead && trVenueIds(r).some((id) => { const e = trLiveEntry(r, id); return !!e && e.ok === false && typeof e.waiting === "string"; });
+  const rowWait = (k) => twWait && !!trTxfSpec(trCapitalCanon(k)), twNone = twWait && trCfBookBad(r), posNone = (k) => posPend || (twNone && rowWait(k));
   // Blave 帳本上有、已經沒有策略要的(對帳器會平掉):列成目標 0。帳上有、帳本沒有的(用戶自己的):區尾「策略外」,目標與差額「—」
   const extra = recon ? Object.keys(mine).filter((k) => mine[k] && !(k in target)) : [];
-  const outside = recon && !firstRead && !posPend ? Object.keys(bk.unmanaged).filter((k) => bk.unmanaged[k] && !/@spot$/.test(k) && !(k in target)) : [];   // 策略要的標的不另列「策略外」:那一列底下寫「另有手動 N」
+  const outside = recon && !firstRead ? Object.keys(bk.unmanaged).filter((k) => bk.unmanaged[k] && !posNone(k) && !/@spot$/.test(k) && !(k in target)) : [];   // 策略要的標的不另列「策略外」:那一列底下寫「另有手動 N」
   const waiting = Object.keys(stored).filter((n) => { const x = TR.list.find((y) => y.name === n) || {}, st = (states || {})[n];
     return x.portfolio === true && !(st && st.weights && typeof st.weights === "object") && !(TR.just && TR.just.removed && TR.just.removed[n] && Date.now() - TR.just.removed[n] < ENV_JUST_MS); });
   const fundedN = Object.keys(stored).filter((n) => stored[n] > 0).length, picked = Object.keys(stored).length > 0;
@@ -7103,7 +7131,7 @@ function poSigTable(r, stored, states, mode) {
     row.append(sc, tc);
     if (trade) {
       if (!covered(sym)) { const tip = !usNo(sym); row.append(dash(tip), dash(tip)); }
-      else if (firstRead || posPend) row.append(dash(false), dash(false));
+      else if (firstRead || posNone(sym)) row.append(dash(false), dash(false));
       else if (notYet) { row.append(trEl("td", "n", numText(lot, mine[sym] || 0))); const dd = row.appendChild(trEl("td", "n na", "—")); dd.title = t("tr.sigNotYet"); }
       else {
         // 沒回報這個標的 = 帳上就是 0:畫成「—」會把「差額正等著下單」這個最重要的事實藏掉
@@ -7118,7 +7146,7 @@ function poSigTable(r, stored, states, mode) {
         // 優先序:等新訊號(快照 target gated,開盤也不下)> 等第一個訊號 > 休市
         const gated = gatedK.has(sym), awaiting = !gated && !!aw && !winTrade, closed = !gated && !awaiting && twClosed.has(sym), acts = willTrade && winTrade && !closed && !gated;
         const held = !acts && Math.round(Math.abs(d)) > 0;
-        const dc = trEl("td", "n " + (acts && running ? (d > 0 ? "buy" : "sell") : acts || held ? "hold" : "na"), numText(lot, d));
+        const dc = trEl("td", "n " + (!rowWait(sym) && acts && running ? (d > 0 ? "buy" : "sell") : acts || held ? "hold" : "na"), numText(lot, d));
         // 灰色差額 = 低於下單門檻、這輪不下單:「這輪不下單:」+ 原因放這一格的 tooltip(門檻腳注不再佔合計列);減倉／平倉門檻等於平坦的 10 時沒有要解釋的(同網頁)
         const short = sym.replace(/@spot$/i, "").replace(/(USDT|USDC|BUSD|FDUSD|USD)$/i, "") || sym;
         // 等新訊號的列(spec retention-p1 §2.1):tooltip 回答「要等到什麼時候」;舊 lib(gated、沒有 wait_reduce)照舊句
@@ -7140,7 +7168,7 @@ function poSigTable(r, stored, states, mode) {
     /* 只管自己的部位(帳本模式)時,同一標的帳戶比帳本多出來的是手動部位(Wei 10-14,同網頁 5d93c656):帳上、差額照舊只算策略那份,
        這一列底下多一行「另有手動 N」(tooltip:對帳不會動它)。交易所的均價／未實現／保證金是整個帳戶那一檔的,拆不出策略那份——
        細節行尾註明「含手動」,這一列也不進表底合計 */
-    if (trade && !firstRead && !posPend && covered(sym)) { const as = mine[sym] || 0, sh = {}; detRow(sym, tb, lot, as, trManualPart(r, sym, lot, bk, sh) || 0, sh.acct); }
+    if (trade && !firstRead && !posNone(sym) && covered(sym)) { const as = mine[sym] || 0, sh = {}, mp = rowWait(sym) ? 0 : trManualPart(r, sym, lot, bk, sh) || 0; detRow(sym, tb, lot, as, mp, sh.acct); }   // 帳戶還沒讀到(rowWait):比不出手動,不寫「帳戶實際 0 口」;照樣進表底合計的分母
     if (!trade && contribs[sym] && contribs[sym].length >= 2) trNetRows(sym, contribs[sym], sc, tb, lot, trZoneUnit(z), cols);
   }
   // 帳上不是 0 的列底下:均價 · 未實現 · 保證金(槓桿),只寫讀得到的那幾樣;一樣都沒有就不加這一行。未實現與保證金取整到元、未實現帶正負號(同網頁 pfFmtSignedAmt)
@@ -7878,9 +7906,11 @@ function trPaintSet() {
   // 登入停了而頁首已有〔重新登入〕:這一列不再放鈕、不再講一次,狀態詞寫「登入已停止」(設計稽核 v045 M5)
   const headRelogin = (!ro && id === "president" && trPresLoginHeld(r, "president") && trPresHeldRun(envHeadState(TR.st, Date.now()), r))
     || (id === "sinopac" && (typeof trSpHeldRun === "function" && trSpHeldRun(envHeadState(TR.st, Date.now()), r)));
+  // 等開盤(統一時段外、永豐休市):灰記號＋「等開盤」,下一行講幾點自動連上——頁首正在講同一句(執行中)就不重複;登入逾時等下一次 = 「重試登入中」
+  const wait = e ? trWaitRead(r, id) : null, waitLine = wait && trWaitLine(r, id), waitSay = waitLine && trStateParts(envHeadState(TR.st, Date.now())).tail.indexOf(waitLine) < 0 ? waitLine : null;
   // 永豐(spec §1.3、§6.1):開通中 = 實心點＋「開通中」＋〔繼續〕;登入停了 = 紅記號＋「登入已停止」、下一行講原因;重試中 = 灰記號＋「重試登入中」、沒有鈕
-  const spW = (typeof trSpWip === "function" && trSpWip(r, id)), spLogin = !spW && (typeof trSpLoginHeld === "function" && trSpLoginHeld(r, id)), spRetry = !spW && !spLogin && (typeof trSpRetryAt === "function" ? trSpRetryAt(r, id) : null) !== null;
-  if (!trShould("set", box, [trHlSig(r), headRelogin, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, trAcctRowsSig(r), trCtpAny() && trCtpMulti(r, id), !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], trCtpAny() && [trCtpRoute(r), TR.ctpNote]])) return;
+  const spW = (typeof trSpWip === "function" && trSpWip(r, id)), spLogin = !spW && (typeof trSpLoginHeld === "function" && trSpLoginHeld(r, id)), spRetry = !spW && !spLogin && ((typeof trSpRetryAt === "function" ? trSpRetryAt(r, id) : null) !== null || !!wait);
+  if (!trShould("set", box, [trHlSig(r), headRelogin, wait && wait.kind, waitSay, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, trAcctRowsSig(r), trCtpAny() && trCtpMulti(r, id), !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], trCtpAny() && [trCtpRoute(r), TR.ctpNote]])) return;
   const hadFocus = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
   box.appendChild(trSec(trEl("span", "label", t("tr.account"))));
@@ -7906,7 +7936,7 @@ function trPaintSet() {
   else if (trEqOk(e) && !failed) st.appendChild(trEl("i", "dot"));
   else if (failed) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
   else { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); st.appendChild(sp); }
-  st.appendChild(trEl("span", "", capWip ? t("cap.pending") : presLogin ? t("tr.s.presStopped") : spLogin ? t("sp.st.stopped") : spRetry ? t("sp.st.retry") : failed ? t("cx.failShort") : e ? t("cx.connected") : t("cx.connecting")));
+  st.appendChild(trEl("span", "", capWip ? t("cap.pending") : presLogin ? t("tr.s.presStopped") : spLogin ? t("sp.st.stopped") : spRetry ? t(wait && wait.kind === "open" ? "tr.wait.st" : "sp.st.retry") : failed ? t("cx.failShort") : e ? t("cx.connected") : t("cx.connecting")));
   row.appendChild(st);
   const acts = trEl("span", "pf-acts");
   if ((capWip && !presW && !spW && (ro || CAPL_LOCAL_ON)) || caplStop) { const go = trEl("button", "pf-act main-act", t("cap.continue")); go.type = "button"; go.id = "cap-continue"; go.addEventListener("click", () => cxModalOpen(go, CAPITAL)); acts.appendChild(go); }
@@ -7977,7 +8007,7 @@ function trPaintSet() {
   if (presLogin) { if (!headRelogin) sub.appendChild(errLine(t("cx.presStopped"))); }
   else if (spLogin) sub.appendChild(errLine(spReasonText(r)));   // 原因句同 §4 那一類(不帶券商原文)
   // 重試中不重講原因:頁首那句已帶下一次重試的時間
-  else if (spRetry) { /* noop */ }
+  else if (spRetry) { if (waitSay) sub.appendChild(trEl("p", "pf-note", waitSay)); }
   else if (e && !e.ok && !capWip && !trPosPending(e)) {
     const ae = trAcctErr(e.error);
     // 帳戶模式擋下(Bitget 統一帳戶還沒開放;OKX 不支援合約):讀帳戶就會擋,講怎麼改,不出原文

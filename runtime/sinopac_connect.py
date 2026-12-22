@@ -424,12 +424,14 @@ def run_finish(local=False, push=None):
     """The worker is wanted from here on; ok once a snapshot reads the account. Only that or a login STOP
     ends the wait: 「登入中」, a login retry and a failed read are the worker's own to try again, on its
     own schedule. Nothing here asks it for a read (Windows cloud apart: `--install` restarts the service,
-    which logs in and reads again)."""
+    which logs in and reads again). An unbind meanwhile (WANTED gone) ends it too, writing nothing: the
+    unbind removed the status file, and the step's lock would refuse a reconnect."""
     _update("worker", status="running", reset=True)
     if push:
         push()
     p = _paths()
     started = time.time() - 1
+    unbound = False
     try:
         if not os.path.exists(p["wanted"]):  # pressed again beside a live worker: never a moment without it (a stop = one more login)
             with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
@@ -445,12 +447,16 @@ def run_finish(local=False, push=None):
         while time.time() < deadline and snap is None:
             time.sleep(FINISH_POLL_S)
             snap = _read_since(p["snapshot"], started)
+            unbound = not os.path.exists(p["wanted"])
+            if unbound:
+                _refuse("NOT_BOUND", "永豐 was unbound while the last step waited")
             if snap and not snap.get("ok") and not snap.get("login_stopped"):
                 snap = None
         if not (snap and snap.get("ok")):
             _refuse("WORKER_FAILED", "the 永豐 worker did not read the account")
     except Exception as e:
-        _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"))
+        if not unbound:
+            _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"))
         raise
     _update("worker", status="ok", error=None)
     return {"worker": "ok"}

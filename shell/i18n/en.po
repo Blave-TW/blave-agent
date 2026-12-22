@@ -1704,6 +1704,19 @@ msgstr "The {venue} account was unreadable, now it's back"
 msgid "tr.s.presStopped"
 msgstr "Login stopped"
 
+# 台灣期貨商休市、還沒讀到帳戶(帳戶讀數的 waiting;trWaitRead):不是連接失敗
+msgid "tr.wait.st"
+msgstr "Waiting for open"
+
+msgid "tr.wait.at"
+msgstr "Next connection to {venue}: {when}"
+
+msgid "tr.wait.open"
+msgstr "Connects to {venue} before the market opens"
+
+msgid "pres.head.retry"
+msgstr "Can’t reach President. Retrying at {time}. New orders and closes wait."
+
 msgid "tr.presStopped"
 msgstr "President login stopped. New orders and closes can't go out."
 
@@ -9804,6 +9817,16 @@ msgstr "Connecting…"
 msgid "pres.s.workerFail"
 msgstr "Couldn’t read the President account. Try again; if it still fails, check Settings › Account."
 
+# 收盤時段走到最後一步、沒有可沿用的讀數(worker.error = MARKET_CLOSED);Closed = 出〔重新確認登入〕,ClosedNoLogin = 週末(president.js PRES_WEEKEND_CONFIRM)
+msgid "pres.s.closed"
+msgstr "The market is closed, so the President account can’t be read yet. Press Confirm Login Again now, or Try again after 08:30 or 14:45 on weekdays."
+
+msgid "pres.s.closedNoLogin"
+msgstr "The market is closed, so the President account can’t be read yet. Press Try again after 08:30 or 14:45 on weekdays."
+
+msgid "pres.reconfirm"
+msgstr "Confirm Login Again"
+
 msgid "pres.cert.name"
 msgstr "President certificate"
 
@@ -9935,7 +9958,7 @@ msgstr "Change account"
 
 
 msgid "pres.err.maint"
-msgstr "President is under maintenance daily 05:30–05:50; Blave doesn't log in then."
+msgstr "President is under maintenance daily 05:30–05:50 and 06:00–07:30. Press Confirm login after that."
 
 
 
@@ -13759,6 +13782,9 @@ msgstr "Connecting…"
 msgid "sp.s.workerFail"
 msgstr "Couldn’t read the SinoPac account. Try again."
 
+msgid "sp.s.workerRetry"
+msgstr "Can’t reach SinoPac. Retrying at {time}."
+
 msgid "sp.confirm"
 msgstr "Confirm Sign-in"
 
@@ -13809,7 +13835,7 @@ msgstr "SinoPac futures isn’t open yet. Try again in a few minutes."
 
 # 整框:主機回 WORKER_RUNNING(下單程式已登入或在重試,同一組身分證一次只登入一個)
 msgid "sp.err.workerOn"
-msgstr "The SinoPac order program is connecting. Wait a minute, then try again."
+msgstr "The SinoPac order program is using this login, so this step can’t run now. Close this window and check the account’s status."
 
 # 整框、回表單:主機回 NOT_BOUND(金鑰或憑證不在主機上)
 msgid "sp.err.notBound"
@@ -15132,7 +15158,7 @@ msgid "tc.fail.nolib"
 msgstr "The part that connects to TOUCHANCE isn't installed. Restart Blave and try again."
 
 msgid "tc.fail.noquote"
-msgstr "This TOUCHANCE account has no Python API plan, or it has expired."
+msgstr "No TOUCHANCE quotes, maybe because the market is closed. Check again after the open, and if it still fails, check the account’s Python API plan."
 
 # 詳情頁:達錢開著但連線斷了、worker 正在重連(TC_DOWN;達錢定稿 P2-3,只在詳情頁用)
 msgid "tc.fail.down"

@@ -188,7 +188,8 @@ broker rep to unlock it, then presses 「確認登入」. A `.pfx` this identity
 Login errors come back as a class only (`PASSWORD`, `CERT`, `CERT_MISMATCH`, `UNKNOWN`, `TIMEOUT`,
 `MAINTENANCE`; `STOPPED` for a login refused locally) — for display; every class stops the same
 way. The broker's own text for a certificate that is not this account's contains the national id,
-so it is never passed on. No login is attempted in 05:30–05:50 (that is not a failure).
+so it is never passed on. No login is attempted in 05:30–05:50 (that is not a failure), and
+「確認登入」 answers `MAINTENANCE` in 06:00–07:30 too: that login passes but the account cannot be read.
 
 One exception: a `TIMEOUT` (unreachable, refused connection, read timeout, a login hanging past
 30 s) writes no stop the first time in a row — the worker tries once more 5 minutes later, an order
@@ -211,7 +212,8 @@ refused (`UNKNOWN`). Inside a window a read that fails gets one fresh login; if 
 the worker backs off and writes `error_class` into the snapshot — `transient` for a refused query or a
 lost link (the reconciler skips the round, no HALT), `unknown` for anything else (the round fails, no
 HALT either). While logged out with
-nothing to carry, or while a TIMEOUT waits for its retry, the snapshot carries `waiting` and the
+nothing to carry, or while a TIMEOUT waits for its retry, the snapshot carries `waiting` and
+`retry_at` (epoch seconds of the next login; `account_president.waiting_info()`), and the
 reconciler skips the round (no failed-read count, no HALT). Every login on the machine — worker,
 orders, 「確認登入」 — takes one OS lock first and re-reads the stop and the TIMEOUT count inside it,
 so two logins never run at once (`BUSY` if the lock is not free in time; no stop). Logins per weekday:
@@ -271,7 +273,8 @@ The long-running form (`python lib/president_worker.py`, no flag) is the machine
 login and writes `state/president_account.json` every 60 s for `lib/account_president.py`. On a
 Windows machine `python lib/president_worker.py --install` makes it the NSSM service
 `blave-agent-president` (LocalSystem, auto start, log `state/president_worker.log`, registered in
-`state/deployments.json` for the health check) and waits for its first snapshot; `--uninstall`
+`state/deployments.json` for the health check) and waits for its first snapshot (exit 4: the market is
+closed and there is nothing to carry — the service stays and logs in at the next window); `--uninstall`
 removes it. Run it with the same `python` that `pip install unitrade` went into. It refuses on the
 desktop app (`BLAVE_AGENT_LOCAL=1`): there the agent runs as the user, and a LocalSystem service
 running agent-writable files would hand it SYSTEM. On a cloud machine the agent's shell already
