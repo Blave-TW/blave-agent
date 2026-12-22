@@ -675,7 +675,8 @@ function trHeadSimple(r, done, scope) {
   if (!z && (/^positions read back empty/.test(reason) || h.source === "hang_watch")) return null;
   // 讀帳類暫停(kind read)有新鮮讀數(trHaltRead)就講原因句、不落 pausedKeep(spec halt-silent-b 檔尾補註,int/023 稽核 P2-1);讀數過期或沒帳戶照一般那套,同網頁 pfHaltRead(r2 P3-1)。排在要先設定金額與重開之後
   if (h.kind === "read" && trHaltRead(r)) return null;
-  if ((trHaltFreeze(r) && trHaltByUser(h)) || trWholeUnread(r)) return z ? null : { text: t("tr.head.pausedAll"), tip };
+  // 一個帳戶都讀不到:人按的、或全部連接失敗(頁首的鈕是〔重新測試〕)寫短句;機器自動暫停、不是全部失敗的留原因句(ma-manage R7.12)
+  if ((trHaltFreeze(r) && trHaltByUser(h)) || (trWholeUnread(r) && (!trHaltStopsAll(h) || trHeadFailed(r, false, null)))) return z ? null : { text: t("tr.head.pausedAll"), tip };
   if ((some || trExitsRun(r)) && !z) return keep();
   return null;
 }
