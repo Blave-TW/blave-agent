@@ -6,7 +6,7 @@ no real order, no reconciler: lib/account_<venue> are fakes, the local host is a
   B  the desktop's bind gates (_local_key_gates) on an added account and on an added one's new key: run on
      the standard names, before Binance's check, the account-id child and the list (no pause: Wei 12-21); each refusal
      (venue not open, the venue refused the key, an answer that is no equity, 群益／統一 outside their
-     connect step, Hyperliquid locked) leaves .env, the manifest, accounts.json and state/accounts/ as they were;
+     connect step, Hyperliquid pasted or locked) leaves .env, the manifest, accounts.json and state/accounts/ as they were;
      a key that can withdraw is not refused (Wei 2026-10-15); the cloud never runs them
   C  Hyperliquid opened on the desktop: a key never reaches an in-process get_equity (hl-c-025 audit N2)
   D  群益 from 〔新增帳戶〕 (capital_local bind {account:"new"}): beside Binance, nothing evicted, no machine
@@ -76,6 +76,7 @@ socket.socket.connect = _no_network
 import command_listener as cl  # noqa: E402
 import capital_local as capl  # noqa: E402
 import local_daemon as ld  # noqa: E402
+import hyperliquid_connect as hc  # noqa: E402
 import portfolio_reporter as pr  # noqa: E402
 import president_connect as pc  # noqa: E402
 import reconciler_presence as rp  # noqa: E402
@@ -297,9 +298,8 @@ for label, args, code in [
         ("an answer that is no equity", {"venue": "okx", "env": OKX("o-unknown"), "account": "new"}, "UNKNOWN"),
         ("an incomplete set", {"venue": "okx", "env": {"OKX_API_KEY": "o-key-3", "OKX_SECRET_KEY": "s"},
                                 "account": "new"}, "INCOMPLETE_PAIR"),
-        ("Hyperliquid while it is locked", {"venue": "hyperliquid", "env": {"HYPERLIQUID_API_KEY": "0xabc",
-                                                                          "HYPERLIQUID_SECRET_KEY": "0xdef"},
-                                            "account": "new"}, "這一版電腦版只開放"),
+        ("a pasted Hyperliquid key: only the connect flow binds it", {"venue": "hyperliquid", "env": {
+            "HYPERLIQUID_API_KEY": "0xabc", "HYPERLIQUID_SECRET_KEY": "0xdef"}, "account": "new"}, "USE_CONNECT_FLOW"),
         ("rekey: the venue refused the key", {"venue": "okx", "env": OKX("o-bad"), "account": "okx__a2"}, "REJECTED"),
         ("rekey: an answer that is no equity", {"venue": "okx", "env": OKX("o-unknown"), "account": "okx__a2"},
          "UNKNOWN")]:
@@ -310,6 +310,28 @@ for label, args, code in [
           and not [o for o in ORDER if o[0] in ("child", "pause", "binance")],
           f"B refused ({label}): {code}, nothing read past the gate, nothing written", r)
     equity_reads("okx")
+HLK = {"HYPERLIQUID_API_KEY": "0xabc", "HYPERLIQUID_SECRET_KEY": "vault:0x" + "d" * 40}
+
+
+def hl_commit(args):
+    """The connect flow's flagged commit, its store steps stubbed (= tests/check_multi_account_listener.py)."""
+    real = (hc.check_commit_env, hc.promote, hc.retire_old)
+    hc.check_commit_env = hc.promote = hc.retire_old = lambda *a, **k: None
+    try:
+        return cl._in_workspace(cl._cmd_credentials, args, _channel=True, _hl_commit="0x" + "d" * 40)
+    except Exception as e:
+        return e
+    finally:
+        hc.check_commit_env, hc.promote, hc.retire_old = real
+
+
+before = snap()
+ORDER.clear()
+r = hl_commit({"venue": "hyperliquid", "env": HLK, "account": "new"})
+check(isinstance(r, ValueError) and "這一版電腦版只開放" in str(r) and snap() == before
+      and not [o for o in ORDER if o[0] in ("child", "pause", "binance")],
+      "B refused (Hyperliquid's connect flow while it is locked): 這一版電腦版只開放, nothing read past the gate, "
+      "nothing written", r)
 check("o-bad" not in str(run("credentials", {"venue": "okx", "env": OKX("o-bad"), "account": "new"})),
       "B a refusal never echoes the key")
 ORDER.clear()
@@ -353,7 +375,6 @@ if "okx__a4" in cl._account_rows() or "okx__a3" in cl._account_rows():
         run("credentials_remove", {"account": a})
 
 # ── C. Hyperliquid opened on the desktop ─────────────────────────────────────
-HLK = {"HYPERLIQUID_API_KEY": "0xabc", "HYPERLIQUID_SECRET_KEY": "0xdef"}
 cl.LOCAL_OPEN_VENUES = OPEN | {"HYPERLIQUID"}
 cl._LOCAL_KEY_CHECKS["HYPERLIQUID"] = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")   # what opening it might add
 real_hl = cl._hyperliquid_bind_check
@@ -369,19 +390,25 @@ cl._hyperliquid_bind_check = hl_main_key
 before = snap()
 ORDER.clear()
 r = run("credentials", {"venue": "hyperliquid", "env": HLK, "account": "new"})
+check(isinstance(r, ValueError) and str(r).startswith("USE_CONNECT_FLOW") and snap() == before and HL_CALLS == []
+      and equity_reads("hyperliquid") == 0 and not [o for o in ORDER if o[0] == "child"],
+      "C opened, a pasted key on an add is still refused before any gate (USE_CONNECT_FLOW)", (r, ORDER))
+r = hl_commit({"venue": "hyperliquid", "env": HLK, "account": "new"})
 check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY") and snap() == before and HL_CALLS == [0]
       and equity_reads("hyperliquid") == 0 and not [o for o in ORDER if o[0] == "child"],
       "C a main-wallet key on an add: its bind check refuses, no in-process get_equity ever saw it", (r, ORDER))
 HL_CALLS.clear()
 with Swapped({"*": "clear", ".env": "blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n"}):
     env_before = open(P(".env"), "rb").read()
-    r = None
+    pasted = None
     try:
         cl._cmd_credentials({"env": HLK})
     except ValueError as e:
-        r = e
+        pasted = e
+    r = hl_commit({"env": HLK})
     env_after = open(P(".env"), "rb").read()
-check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY") and env_after == env_before and HL_CALLS == [0]
+check(str(pasted).startswith("USE_CONNECT_FLOW")
+      and isinstance(r, ValueError) and str(r).startswith("MAIN_KEY") and env_after == env_before and HL_CALLS == [0]
       and equity_reads("hyperliquid") == 0,
       "C …the machine's own bind on a one-account desktop: the Hyperliquid check refuses (MAIN_KEY), .env byte for "
       "byte, no in-process get_equity", r)

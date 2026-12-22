@@ -606,10 +606,15 @@ check(isinstance(r, dict) and r.get("account") == "okx__a6", "I2 …a retry with
 # the real Hyperliquid bind gate asks Hyperliquid (tests/check_hl_bind_check.py); I3–I4 test the account rules behind it
 real_hl_gate = cl._hyperliquid_bind_check
 cl._hyperliquid_bind_check = lambda env: None
+if os.path.exists(P("state", "accounts_replan")):
+    os.remove(P("state", "accounts_replan"))
 r = hl_commit({"venue": "hyperliquid", "env": HLK, "account": "new"})
 check(isinstance(r, dict) and str(r.get("account", "")).startswith("hyperliquid__a")
-      and not os.path.exists(P("state", "accounts", r["account"], "HALT")),
-      "I3 Hyperliquid is added beside other exchanges like any crypto exchange (Wei 12-13 second ruling)", r)
+      and os.path.isdir(P("state", "accounts", r["account"]))
+      and not {"HALT", "USER_PAUSE"} & set(os.listdir(P("state", "accounts", r["account"]))) and os.path.exists(P("state", "accounts_replan"))
+      and r["account"] in (read("manager", "credentials.ui.json") or {}).get("ids", []),
+      "I3 Hyperliquid is added beside other exchanges like any crypto exchange (Wei 12-13 second "
+      "ruling): its state folder with no pause in it, listed in the bind manifest, the watchdog asked to plan now", r)
 hl_id = r.get("account") if isinstance(r, dict) else None
 before = snap()
 for kind in ("normal", "lead"):

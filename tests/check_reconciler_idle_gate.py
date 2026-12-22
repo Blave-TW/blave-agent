@@ -50,6 +50,7 @@ ENV = {
 ENV["capital+bybit"] = ENV["capital"] + ENV["bybit"]
 ENV["binance+a3"] = ENV["binance"] + "BINANCE__A3_API_KEY=x3\nBINANCE__A3_SECRET_KEY=y3\n"
 ENV["binance+a4"] = ENV["binance+a3"] + "BINANCE__A4_API_KEY=x4\nBINANCE__A4_SECRET_KEY=y4\n"
+ENV["binance+hl_a2"] = ENV["binance"] + "HYPERLIQUID__A2_API_KEY=0xa\nHYPERLIQUID__A2_SECRET_KEY=vault:0xb\n"
 ENV["binance+bybit_a2"] = ENV["binance"] + "BYBIT__A2_API_KEY=x2\nBYBIT__A2_SECRET_KEY=y2\n"
 ENV["sinopac+binance_a3"] = ENV["sinopac"] + "BINANCE__A3_API_KEY=x3\nBINANCE__A3_SECRET_KEY=y3\n"
 ENV["sinopac+binance_a2"] = ENV["sinopac"] + "BINANCE__A2_API_KEY=x2\nBINANCE__A2_SECRET_KEY=y2\n"
@@ -87,6 +88,8 @@ CASES = [(None,) + c for c in CASES] + [
      "only the legacy account listed: its entry does not bind binance__a3"),
     ("binance__a3", _MA,                                "binance",            False, "scoped account listed, its keys gone"),
     ("bybit__a2",   {"ids": ["binance", "bybit__a2"]},  "binance+bybit_a2",   True,  "scoped account on another venue"),
+    ("hyperliquid__a2", {"ids": ["binance", "hyperliquid__a2"]}, "binance+hl_a2", True, "Hyperliquid added beside Binance"),
+    ("hyperliquid__a2", {"ids": ["binance"]},           "binance+hl_a2",      False, "…its keys there, the manifest does not list it"),
     ("sinopac",     {"ids": ["sinopac", "binance__a2"]}, "sinopac+binance_a2", True,  "sinopac legacy account beside a scoped one"),
     ("binance__a3", None,                               "binance+a3",         True,  "scoped account, no manifest: .env alone"),
     ("capital__a2", {"ids": ["binance", "capital"]},    "binance+capital",    True,
