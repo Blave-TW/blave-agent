@@ -3249,6 +3249,7 @@ function trVenueLabel(id, short) {
   if (id === "capital") return t("cap.venue");   // 群益(雲端 renderer/capital.js、這台電腦 renderer/capital_local.js)
   if (id === "president") return t("pres.venue");   // 統一期貨(這台電腦視角,renderer/president.js)
   if (id === "sinopac" && SINOPAC_LOCAL_ON) return t("sp.venue");   // 永豐期貨(renderer/sinopac.js)
+  if (/__a[0-9]{1,3}$/.test(id)) return trAcctName(trReport(), id, (v) => trVenueLabel(v, short));   // 加開的帳戶(<交易所>__aN)寫帳戶名,清單沒有就寫交易所名(= 網頁 venueLabel)
   if (Object.prototype.hasOwnProperty.call(CX_VENUES, id)) return CX_VENUES[id].label;   // Gate.io、OKX:首字大寫會寫錯
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
@@ -8651,7 +8652,7 @@ function trPaintOver() {
   // 還沒選策略／金額全 0(spec-autotrade-empty §3):權益曲線、事件沒有資料時整區不畫,不印空狀態句——頁首那一句是這一頁唯一的導引
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
-  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, tbl];
+  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // 帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -8934,7 +8935,14 @@ function trFlMulti() {
   ((P && P.markable_venues) || []).forEach((v) => vs.add(v));
   return vs.size > 1;
 }
-const trFlVenue = (v) => (v ? trVenueLabel(v, true) : "");
+/* 出入金的帳戶名(= 網頁 ovFlVenue):帳戶清單的名字,沒取名或已經移除寫交易所名;兩個帳戶因此同名時,序號後面的那個接「 2」「 3」 */
+function trFlVenue(v) {
+  if (!v) return "";
+  const r = trReport(), P = TR.ov.perf || {}, name = (id) => trAcctName(r, id, (x) => trVenueLabel(x, true)), n = name(v);
+  const ids = new Set([v].concat(trAcctList(r).map((a) => a.id), (trFlRows() || []).map((x) => x.venue), P.markable_venues || []));
+  const i = [...ids].filter((id) => id && name(id) === n).sort((a, b) => trAcctSeq(a) - trAcctSeq(b) || (a < b ? -1 : 1)).indexOf(v);
+  return i > 0 ? n + " " + (i + 1) : n;
+}
 // 金額字(原幣、千分位、兩位;負號 U+2212):TWD 整數(同總權益)
 // noUnit:表上幣別另外畫成一格小字,只借 ccy 決定小數位
 // 沒有小數位的幣別(同網頁 OV_FL_ZERO_DP)

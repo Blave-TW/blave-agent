@@ -1748,6 +1748,32 @@ for (const lang of ["zh", "en"]) {
       "macct.noSignal": "workspace_acct_no_signal_yet", "macct.warm": "workspace_acct_warm", "macct.warmLeft": "workspace_acct_warm_left", "macct.catchClears": "workspace_acct_catch_clears" };
     const off3 = Object.keys(SAME).flatMap((k) => ["zh", "en"].filter((l) => !DP2[l][k] || DP2[l][k] !== WP2[l][SAME[k]]).map((l) => l + " " + k + "=" + JSON.stringify([DP2[l][k], WP2[l][SAME[k]]])));
     ok("帳戶表與存金額＋啟動框的字 zh／en 逐字同網頁(" + Object.keys(SAME).length + " 句)", !off3.length, off3.join(" | ")); }
+  // 出入金的帳戶名(圖上記號、hover、表、小框、blocked_by 都走 trFlVenue／ovFlVenue):帳戶清單的名字,清單沒有退回交易所名,同名的第二個起接序號;不露內部 id
+  { const ta = (...a) => a.map(([id, name]) => ({ id, bound: true, ...(name ? { name } : {}) })), CASES = [
+      ["加開帳戶有名字", { trade_accounts: ta(["sinopac"], ["sinopac__a5", "小台"]) }, ["sinopac", "sinopac__a5"], ["V-sinopac", "小台"]],
+      ["原本那個帳戶也有名字", { trade_accounts: ta(["okx", "主帳"], ["okx__a2", "副帳"]) }, ["okx", "okx__a2"], ["主帳", "副帳"]],
+      ["同一家兩個都沒取名", { trade_accounts: ta(["okx"], ["okx__a2"], ["bybit"]) }, ["okx", "okx__a2", "bybit"], ["V-okx", "V-okx 2", "V-bybit"]],
+      ["已移除的加開帳戶", { trade_accounts: ta(["okx"]) }, ["okx", "sinopac__a5"], ["V-okx", "V-sinopac"]],
+      ["已移除的跟還在的同一家", { trade_accounts: ta(["okx"]) }, ["okx", "okx__a2", "okx__a4"], ["V-okx", "V-okx 2", "V-okx 3"]],
+      ["回報不是多帳戶", { venues: {} }, ["okx", "okx__a2"], ["V-okx", "V-okx 2"]],
+      ["模擬帳戶", { trade_accounts: ta(["okx"], ["paper__a2"]) }, ["okx", "paper__a2"], ["V-okx", "V-paper"]]];
+    let dF = null, wF = null, e3 = "";
+    try { const G = { TR: { ov: {} }, trReport: () => G.rep, rep: null, PAPER: "paper", SINOPAC_LOCAL_ON: true, CX_VENUES: { okx: { label: "V-okx" }, bybit: { label: "V-bybit" } }, t: (k) => ({ "cx.paperShort": "V-paper", "sp.venue": "V-sinopac" })[k] || k };
+      const names = ["TR_ACCT_SCOPED_RE", "TR_ACCT_ID_RE"].map((n) => new RegExp("^const " + n + " = [^\n]*", "m").exec(desk)[0]).concat(["trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctList", "trAcctName", "trVenueLabel", "trFlRows", "trFlVenue"].map((n) => cutD(n) || new RegExp("^const " + n + " = [^\n]*", "m").exec(desk)[0]));
+      const f = new Function(...Object.keys(G), names.join("\n") + "\nreturn { fl: trFlVenue, label: trVenueLabel };")(...Object.values(G));
+      dF = (rep, vs) => { G.rep = rep; G.TR.ov.perf = { flows: vs.map((venue) => ({ venue })), markable_venues: [] }; return vs.map(f.fl); }; dF.label = (rep, id) => { G.rep = rep; return f.label(id, true); }; } catch (e) { e3 += " 電腦版:" + e.message; }
+    try { const G = { OV: { perf: {} }, cxSpec: (id) => (/__a/.test(id) ? {} : { label: "V-" + id }), pfVenueShort: null, rows: [], I18N: { ovFlPaper: "V-paper" } }, S = { rep: null };
+      G.ovFlowRows = () => G.OV.perf.data.flows; delete G.rows; G.S = S;
+      const cs = ["PF_ACCT_SCOPED_RE", "PF_ACCT_ID_RE"].map((n) => new RegExp("const " + n + " = [^\n]*").exec(web)[0]);
+      G.pfVenueShort = undefined; delete G.pfVenueShort;
+      const f = new Function(...Object.keys(G), cs.concat(["pfMultiRaw", "pfAcctVenue", "pfAcctSeq", "pfAcctNameClean", "venueLabel", "pfAcctListOf", "ovFlVenue"].map(cutW)).join("\n").replace(/\bpfRaw\b/g, "S.rep")
+        + "\nfunction pfAccts() { return pfMultiRaw(S.rep) ? pfAcctListOf(S.rep) : []; } function pfAcctById(id) { return pfAccts().filter((a) => a.id === id)[0] || null; } function pfVenueShort(id) { return venueLabel(id); }\nreturn { fl: ovFlVenue, label: venueLabel };")(...Object.values(G));
+      wF = (rep, vs) => { S.rep = rep; G.OV.perf.data = { flows: vs.map((venue) => ({ venue })), markable_venues: [] }; return vs.map(f.fl); }; wF.label = (rep, id) => { S.rep = rep; return f.label(id); }; } catch (e) { e3 += " 網頁:" + e.message; }
+    const off = (f) => CASES.flatMap(([n, rep, vs, want]) => { const got = f(rep, vs); return JSON.stringify(got) === JSON.stringify(want) ? [] : [n + ":" + JSON.stringify(got)]; });
+    ok("出入金的帳戶名(電腦版 trFlVenue)= 案例表", !!dF && !off(dF).length, e3 + (dF ? off(dF).join(" | ") : ""));
+    ok("出入金的帳戶名(網頁 ovFlVenue)= 案例表", !!wF && !off(wF).length, e3 + (wF ? off(wF).join(" | ") : ""));
+    const L = [[{ trade_accounts: ta(["okx"], ["okx__a2", "副帳"]) }, "okx__a2", "副帳"], [{ trade_accounts: ta(["okx"]) }, "okx__a2", "V-okx"], [null, "okx__a2", "V-okx"], [null, "okx", "V-okx"]];
+    ok("交易所名那一支收到加開帳戶的 id:清單的名字,沒有就交易所名(兩邊)", !!dF && !!wF && L.every(([rep, id, want]) => dF.label(rep, id) === want && wF.label(rep, id) === want), !dF || !wF ? e3 : JSON.stringify(L.map(([rep, id]) => [dF.label(rep, id), wF.label(rep, id)]))); }
   // H1 新字串:整機啟動框「也會恢復」裡舊版留下的剛新增帳戶寫「新增後沒啟動過」(macct.alsoAdded ↔ workspace_acct_also_added)
   { const bad = ["zh", "en"].filter((l) => !DP2[l]["macct.alsoAdded"] || DP2[l]["macct.alsoAdded"] !== WP2[l]["workspace_acct_also_added"]).map((l) => l + " " + JSON.stringify([DP2[l]["macct.alsoAdded"], WP2[l]["workspace_acct_also_added"]]));
     ok("多帳戶 §0 H1:macct.alsoAdded ↔ workspace_acct_also_added zh／en 逐字相同", !bad.length, bad.join(" | ")); } }

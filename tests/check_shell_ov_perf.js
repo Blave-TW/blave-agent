@@ -78,13 +78,14 @@ ok("錯誤碼表(含新增換句、前端先擋兩句)、唯讀原因六句、�
 const pureSec = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")), envb = src.slice(src.indexOf("/* ── 視角純邏輯("), src.indexOf("/* ── 視角純邏輯到此"));
 const ovRegion = src.slice(src.indexOf("/* ── 總覽:PnL 條"), src.indexOf("// 機器側事件 → 兩段字")).replace(/^(const|let) /gm, "var ");
 const consts = ["tr2", "trMD"].map((c) => src.match(new RegExp("^const " + c + " = [^\\n]*", "m"))[0].replace(/^const /, "var ")).join("\n");
-const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows"].map(cutF).join("\n");
+const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows",
+  "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctList", "trAcctName"].map(cutF).join("\n");
 const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, attrs: {}, style: {}, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); },
   setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(ev, fn) { (this.on = this.on || {})[ev] = fn; }, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
 const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
 const box = node("div"), tracked = [];
 const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set, Promise,
-  $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false,
+  $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trScopeAcct: () => ({ id: "okx" }),
   trackFeature: (n) => tracked.push(n), trZCase: () => null });
 vm.runInContext(pureSec.replace(/^(const|let) /gm, "var ") + "\n" + envb.replace(/^(const|let) /gm, "var ") + "\n" + consts + "\n" + ovRegion + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trCvEscWire = () => {};", ctx);
 const H = 3600, now = Math.floor(Date.now() / 1000);
@@ -162,6 +163,13 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const m = marks({ ...PERF, flows: [ROW({ ts: now - 86400 - 1200 }), ROW({ id: "president:2026-12-11:0", ts: now - 2 * 86400, adjusted: "not_flow" }), ROW({ id: "x:old", ts: now - 30 * 86400 })] }, series);
   ok("記號:區間外的不畫;落點對到曲線上時間最近的一點;標過的是實線;字照類型、只有一所不加所名",
     m.length === 2 && m[0].t === now - 86400 && m[0].solid === false && m[0].label === "tr.fl.type.out" && m[1].solid === true && m[1].label === "tr.fl.type.notFlow");
+  // 0.2.5 正式版 uid 29026:記號寫成「Sinopac__a5 資金異動」。記號、hover、表、原因句、錯誤句、讀屏名都不能露內部帳戶 id
+  { const two = ["okx", "okx__a2"], fl = two.map((venue, i) => ROW({ id: venue + ":x:0", venue, ts: now - (i + 1) * 86400, type: "venue_change" })), P2 = { ...PERF, markable_venues: two, flows: fl };
+    const b = bag("cloud", { gate: "on", perf: P2 }); b.st = { report: { ...REPORT, trade_accounts: [{ id: "okx", bound: true }, { id: "okx__a2", bound: true, name: "副帳" }] } };
+    ctx.TR = b; const mk = vm.runInContext("TR = this.TR; trOvMarks(this.S)", Object.assign(ctx, { S: series })).map((x) => x.label);
+    ctx.TR = b; ctx.FL = fl[1]; const said = vm.runInContext("[trFlHoverLine(FL, true), trFlSay(FL, true, (d) => d), trFlWhy({ unmarkable_reason: 'other_venue', blocked_by: 'okx__a2' }), trFlErrText('OTHER_VENUE_LOCKED', true, 'okx__a2')]", ctx);
+    box.textContent = ""; vm.runInContext("trPaintOver()", ctx); const cells = flat(box).filter((n) => n.tag === "td" && n.className === "acct").map((n) => n.textContent);
+    ok("加開帳戶的出入金:記號、hover、讀屏名、原因句、錯誤句、表都寫帳戶名,不露 __aN", mk.length === 2 && mk.some((x) => /^副帳 /.test(x)) && said.every((x) => /副帳/.test(x)) && cells.length === 2 && cells.includes("副帳") && !/__a\d/i.test(J([mk, said, cells])), J([mk, said, cells])); }
   const m2 = marks({ ...PERF, markable_venues: ["president", "capital"], flows: [ROW({ ts: now - 86400 })] }, series);
   ok("記號:帳號不只一所時前面加所名", /^\S+ tr\.fl\.type\.out$/.test(m2[0].label), m2[0] && m2[0].label); }
 
