@@ -30,6 +30,15 @@ function world(lang) {
   ctx.head = (r) => { ctx.TR.env = "local"; ctx.TR.st = { alive: true, report: r }; return ctx.trStateParts("dead"); };
   return ctx;
 }
+{ // 設定那一列的重畫條件(trShould 的那串):少一個值,畫面就停在舊狀態而沒有人發現。一次只動一個,其他都一樣
+  const w = world("zh"), r = { venues: { okx: { credentials: true, pair: true, order: true, account: true } }, account: { venues: { okx: { ok: false, error: "x" } } } };
+  const sig = (hl, wait, line) => { let d; Object.assign(w, { trHlSig: () => hl, trWaitRead: () => wait && { kind: wait }, trWaitLine: () => line, trShould: (k, b, x) => { d = JSON.stringify(x); return false; } }); w.row("okx", r); return d; };
+  const base = sig(null, "open", null);
+  ok("重畫條件:值都一樣就不重畫", base === sig(null, "open", null));
+  ok("重畫條件有 Hyperliquid 錢包狀態(trHlSig)", base !== sig("lost", "open", null));
+  ok("重畫條件有等待種類(等開盤 → 重試登入)", base !== sig(null, "retry", null));
+  ok("重畫條件有等開盤那一行(幾點自動連上)", base !== sig(null, "open", "08:30 自動連上統一") && sig(null, "open", "08:30") !== sig(null, "open", "14:45"));
+}
 const zh = world("zh"), en = world("en"), NOW = Date.now(), S = Math.floor(NOW / 1000);
 const B = {
   president: { sec: "president_connect", loc: "president_local", boot: "TR_PRES_BOOT_MS", raw: "president snapshot stale (470s old) — 統一期貨 worker down?", miss: "president snapshot missing — is the 統一期貨 worker (lib/president_worker.py) running?" },
