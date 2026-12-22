@@ -15,6 +15,8 @@ poll (_ctpro_tamper_poll) run against one virtual clock; Shioaji and CTPro are f
      claim, book and HALT — booked / halted within one read interval + 2 minutes, on two more reads; the day's count
   C  the day's lines while CTPro sends: CTPro's own queries (assumed per hour) taken off 700 / 900 / 990; the read
      interval is what is left of the day over what is left of the count; slower reads first, then entries, closes last
+  N  past the lines a close still has its reads: a login past the third line, a session lost there; an exit CTPro does not
+     follow is still said, on three reads
 
 Run: cd blave-agent && .venv/bin/python tests/check_ctpro_sinopac_reads.py
 """
@@ -187,9 +189,9 @@ json.dump({"venue": "sinopac", "on": True, "folder": FOLDER}, open(cr.ROUTE_PATH
 SOFT, HARD, CEIL, _ = w.limits(at(9))   # the day's lines while CTPro sends (section C)
 
 
-def run(start, hours, net, plan=(), route=True, used=0, extra=None):
+def run(start, hours, net, plan=(), route=True, used=0, extra=None, asleep=(0, 0)):
     """The worker from `start` for `hours`, the reconciler polling beside it. net(t): what the broker holds. plan:
-    [(time, target[, base 0])] written for CTPro. Returns the Api (its reads and query count)."""
+    [(time, target[, base 0])] written for CTPro. asleep: the reconciler does not poll then. Returns the Api (its reads and query count)."""
     clock.t, clock.stop_at, clock.polled = start, start + hours * 3600, 0.0
     for p in (cr.STATE_PATH, cr.ROUTE_PATH, cr.signal_path("TMF", FOLDER), "manager/order_errors.json", w.COUNT_PATH,
               w.OUT_PATH, w.RETRY_PATH, w.REFRESH_FLAG, vault.LAST_ORDER_PATH):
@@ -213,6 +215,8 @@ def run(start, hours, net, plan=(), route=True, used=0, extra=None):
     todo, FLAG_SEEN[0], ROW_AT[:] = list(plan), 0, []
 
     def poll():
+        if asleep[0] <= clock.t < asleep[1]:
+            return
         while todo and todo[0][0] <= clock.t:
             _, target, base = (*todo.pop(0), 0)[:3]
             cr.write_target("sinopac", "TMF", target, base=base, source="reconciler", lots_cap=10)
@@ -225,7 +229,8 @@ def run(start, hours, net, plan=(), route=True, used=0, extra=None):
     clock.hook = poll
     holder["api"] = api = Api(net)
     try:
-        w._serve(dict(CREDS))
+        while w._serve(dict(CREDS)) == w.SESSION_LOST_EXIT and clock.t < clock.stop_at:
+            pass   # its supervisor starts it again
     finally:
         clock.hook = None
     return api
@@ -267,6 +272,9 @@ api = run(at(8, 20), 3.5, lambda t: 1 if t >= T + 4 else 0, [(T, 1)])
 burst = [t - T for t in api.reads if T < t <= T + 290]
 check(1 <= len(burst) <= 2 and 20 <= burst[0] <= 90 and not rows(),
       f"P3 CTPro follows within 4 s: seen {burst[:1]} s after the write, {len(burst)} read(s) for it, no row", (burst, rows()))
+run(at(8, 20), 3.5, lambda t: 1, [(at(9), 1), (T, 0)], asleep=(T + 240, T + 1500))
+p2, p1 = minutes(T)
+check(p1 is not None and p1 >= 29, f"P5 the machine asleep from 4 to 25 minutes after the write: not counted as behind, P1 at {p1} min", (p2, p1))
 # past the first line (a read every 15 minutes, none asked): time by the clock, not one minute per read
 api = run(at(8, 50), 4, lambda t: 0, [(T, 1)], used=SOFT + 1)
 p2, p1 = minutes(T)
@@ -380,6 +388,9 @@ pf.own_positions_only = lambda cfg: True
 wake = getattr(rc, "_ctpro_read_wake", lambda now: False)
 
 
+EARLY = []   # rounds asked for while the account was at the book
+
+
 def by_hand(t0, before, after, hours=1.6, start=None, used=0):
     """The account goes `before` → `after` at t0 with nothing written since the start. (minutes until the book followed,
     until the HALT, reads after t0 until then, queries)."""
@@ -388,7 +399,10 @@ def by_hand(t0, before, after, hours=1.6, start=None, used=0):
     halt0 = []
 
     def round_():
-        if wake(clock.t) or clock.t - last[0] > rc.RECONCILE_EVERY_S:
+        woken = wake(clock.t)
+        if woken and clock.t < t0:
+            EARLY.append(clock.t)
+        if woken or clock.t - last[0] > rc.RECONCILE_EVERY_S:
             last[0] = clock.t
             try:
                 rc._sinopac_get_positions(claim=True)
@@ -433,6 +447,7 @@ mins, n, api = by_hand(t0, 1, 2, start=at(14, 44), hours=6, used=pace(at(14, 44)
 later = [t for t in api.reads if t > t0 + mins * 60 + 30] if mins else []
 check(mins and min(b - a for a, b in zip(later, later[1:])) >= getattr(w, "POS_CTPRO_MIN_S", 1e9) - 10,
       "M3 halted and left as it is: no more early reads for it", later[:4])
+check(not EARLY, "M5 a read at the book starts no round of its own", EARLY[:3])
 check("wake_due or ctpro_wake or _ctpro_read_wake(" in open(rc.__file__, encoding="utf-8").read()
       and cr.REFRESH_CLOSE == w.REFRESH_CLOSE, "M4 the reconciler's own loop runs its round on that trigger; the flag's word is one")
 
@@ -524,6 +539,90 @@ clock.t = at(20)
 q = w.queries_today(clock.t)
 check(q["total"] == hard < w.limits(clock.t)[3], "C15 the count file unreadable: counted as the lowered line, a close still reads", q)
 os.remove(w.COUNT_PATH)
+
+print("== N past the lines a close still has its reads")
+
+
+def spent(total):
+    """The day's count jumps to `total` at 14:10, between the sessions."""
+    done = []
+
+    def f():
+        if clock.t >= at(14, 10) and not done:
+            done.append(1)
+            w._COUNT.clear()
+            json.dump({"days": {w._taipei_day(clock.t): {"margin": 0, "positions": total}}}, open(w.COUNT_PATH, "w"))
+    return f
+
+
+def afternoon(total, then, net=lambda t: 1, hours=3.0):
+    first = spent(total)
+
+    def f():
+        first()
+        clock.t >= at(15, 10) and then()
+    return run(at(13, 20), hours, net, [(at(13, 25), net(0), net(0))], used=40, extra=f)
+
+
+def once(fn):
+    done = []
+    return lambda: None if done else (done.append(1), fn())
+
+
+for total in (HARD + 20, CEIL + 40):
+    api = afternoon(total, once(lambda: cr.request_refresh("sinopac", close=True)))
+    n = len([t for t in api.reads if t >= at(15, 10)])
+    check(n == 1, f"N1 {total} spent before the 14:45 login: a close at 15:10 gets its confirming read", [round((t - at(15)) / 60) for t in api.reads])
+    api = afternoon(total, back_at(at(15, 10)))
+    got = [round(t - at(15, 10)) for t in api.reads if t >= at(15, 10)]
+    check(len(got) == 1 and 20 <= got[0] <= 35, f"N2 …switched back to Blave Direct at 15:10: the read a direct close waits for", got)
+DOWN = [False]
+
+
+def flaky(t):
+    if DOWN[0]:
+        DOWN[0] = False
+        raise RuntimeError("TokenError: StatusCode: 401, Detail: Token is expired")
+    return 1
+
+
+logins, stops = [], []
+
+
+def lose():
+    DOWN[0] = True
+    cr.request_refresh("sinopac", close=True)
+
+
+def stop_loss():
+    if clock.t >= at(15, 40) and not stops:
+        try:
+            rc._sinopac_get_positions()
+            cr.write_target("sinopac", "TMF", 0, base=1, source="reconciler", lots_cap=10)
+            stops.append(cr.file_target(cr.read_signal("TMF", FOLDER)))
+        except Exception as e:
+            logins.append(repr(e)[:80])
+
+
+lost = once(lose)
+api = afternoon(CEIL + 40, lambda: (lost(), stop_loss()), net=flaky)
+check(stops == [0] and not DOWN[0], "N3 the session lost past the third line: logged in again, the account read, a stop's 0 written", (stops, logins[:1]))
+for used in (HARD + 10, CEIL + 10):
+    T = at(10)
+    api = run(at(8, 20), 3.5, lambda t: 1, [(at(8, 50), 1, 1), (T, 0, 1)], used=used)
+    p2, p1 = minutes(T)
+    after = [round((t - T) / 60, 1) for t in api.reads if T < t < at(11, 40)]
+    check(p1 is not None and p1 <= 15 and len(after) <= 3, f"N4 {used} spent, an exit CTPro does not follow: P2 at {p2} min, P1 at "
+          f"{p1} min, on the reads at {after} min", (p2, p1, after))
+api = run(at(8, 20), 3.5, lambda t: 0 if t >= T + 4 else 1, [(at(8, 50), 1, 1), (T, 0, 1)], used=HARD + 10)
+after = [round((t - T) / 60, 1) for t in api.reads if T < t < at(11, 40)]
+check(len(after) == 1 and not rows(), "N5 …one CTPro follows: one read, no row", (after, rows()))
+T = at(14, 51)
+api = run(at(14, 30), 2, lambda t: 1, [(at(14, 32), 1, 1), (T, 0, 1)], used=HARD + 10)
+p2, p1 = minutes(at(15))
+check(p1 is not None and p1 <= 15, f"N6 …written before the open: counted from the open, P1 {p1} min after it", (p2, p1))
+api = run(at(8, 20), 3.5, lambda t: 1, [(at(8, 50), 2, 2)], used=HARD + 10)
+check(not [t for t in api.reads if at(8, 50) < t < at(11, 40)], "N7 …a target away from 0 gets none", api.reads)
 
 print(f"\ncheck_ctpro_sinopac_reads: {red} FAILED" if red else "\ncheck_ctpro_sinopac_reads: all ok")
 sys.exit(1 if red else 0)

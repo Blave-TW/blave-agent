@@ -48,7 +48,8 @@ before it is made, per Taipei calendar day, in state/sinopac_query_count.json an
 - while CTPro sends for 永豐 (its own sign-in on the same account, its queries in the same 1,000): the first
   three lines come down by what CTPro is assumed to ask that day (limits), QUERY_STOP by what it has asked by now,
   and positions are read — held or flat, a lot closed or added by hand is not seen otherwise — every
-  <session time left today> / <reads left under the first line>, POS_CTPRO_MIN_S to POS_SOFT_S.
+  <session time left today> / <reads left under the first line>, POS_CTPRO_MIN_S to POS_SOFT_S. A login's confirm
+  reads go on to QUERY_STOP then: no exit is written and no close confirmed before them.
 `read_at` is restamped every POLL_S whatever the cadence (lib/account_sinopac's liveness check);
 `query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
 worker that stamps without reading.
@@ -853,8 +854,8 @@ def _note_query(kind, now=None, close=False):
                 else "scheduled reads stopped, new entries refused until tomorrow"))
 
 
-def _margin(api, acct):
-    _note_query("margin")
+def _margin(api, acct, close=False):
+    _note_query("margin", close=close)
     return api.margin(acct)
 
 
@@ -868,8 +869,8 @@ def _list_positions(api, acct, close=False):
 _LAST_ROWS = {}
 
 
-def read_margin(api, acct):
-    m = _margin(api, acct)
+def read_margin(api, acct, close=False):
+    m = _margin(api, acct, close)
     return {"equity": float(m.equity),                                    # 權益數 (unverified vs app)
             "available": float(getattr(m, "available_margin", 0) or 0),  # 可用保證金
             "initial_margin": float(getattr(m, "initial_margin", 0) or 0),
@@ -895,12 +896,12 @@ def read_positions(api, acct, started=None, close=False):
     return out
 
 
-def read_account(api, acct):
+def read_account(api, acct, close=False):
     """Margin + positions: the login's confirm reads, --once and a read due for both."""
     snap = {"ok": True, "error": None, "currency": "TWD"}
     started = time.time()
-    snap.update(read_margin(api, acct))
-    snap.update(read_positions(api, acct, started))
+    snap.update(read_margin(api, acct, close))
+    snap.update(read_positions(api, acct, started, close))
     return snap
 
 
@@ -1151,14 +1152,19 @@ def _session_left(now):
     return sum(max(0.0, b - max(a, real)) for a, b in spans), sum(b - a for a, b in spans)
 
 
+def _ctpro_today(now):
+    """CTPro sends for 永豐, or did until the user switched it back today: its queries are in today's 1,000."""
+    on, off_at = _ctpro_route()
+    return on or bool(off_at and _taipei_day(off_at) == _taipei_day(now))
+
+
 def limits(now=None):
     """(soft, hard, ceil, stop) of today's count: QUERY_SOFT / HARD / CEIL / STOP on a machine CTPro does not send for.
     On one it does — or did until today — the first three less CTPro's queries of the whole Taipei day, `stop` (a close's
     last read) less only what CTPro has asked by now. Its queries are CTPRO_QUERIES_PER_H per session hour, from
     midnight whenever the route went on (CTPro was open before it)."""
     now = time.time() if now is None else now
-    on, off_at = _ctpro_route()
-    if not on and not (off_at and _taipei_day(off_at) == _taipei_day(now)):
+    if not _ctpro_today(now):
         return QUERY_SOFT, QUERY_HARD, QUERY_CEIL, QUERY_STOP
     left, whole = _session_left(now)
     share = min(CTPRO_SHARE_MAX, round(CTPRO_QUERIES_PER_H * whole / 3600))
@@ -2134,7 +2140,10 @@ def _serve(c=None):
             if want:
                 try:
                     if want == {"positions", "margin"}:
-                        part = read_account(api, acct)
+                        # a login's reads (and a failed read's retry) with CTPro in the day's count: no exit is written and
+                        # no close confirmed until they are done, so they count as a close's
+                        part = read_account(api, acct, close=(confirm != "done" or fail_since is not None)
+                                            and _ctpro_today(now))
                     elif "positions" in want:
                         # a close's settle read keeps the close's allowance past QUERY_CEIL
                         part = read_positions(api, acct, close=(_SENT["reduce"] and _settle_owed(pos_q)) or early_close

@@ -128,8 +128,12 @@ def worker_tick():
         W["snap"] = snapshot(W["venue"], held_at(clock.t), clock.t)
 
 
-def ask():
+CLOSE = []   # per ask: a close (or the hand-over) waits for it, so 永豐 reads past the day's lines
+
+
+def ask(close=False):
     W.update(asked=clock.t, asks=W["asks"] + 1)
+    CLOSE.append(close)
 
 
 for v in VENUES:
@@ -137,7 +141,7 @@ for v in VENUES:
                                       else W["snap"])
     importlib.import_module(f"lib.order_{v}")._request_snapshot_refresh = ask
 account_sinopac._settled_snapshot = lambda: W["snap"]
-_real_request, cr.request_refresh = getattr(cr, "request_refresh", None), lambda venue, close=False: ask()
+_real_request, cr.request_refresh = getattr(cr, "request_refresh", None), lambda venue, close=False: ask(close)
 
 # ── the book and the rows ────────────────────────────────────────────────────
 BOOK, ZEROED, ROWS = {}, [], []
@@ -234,9 +238,11 @@ for v in VENUES:
           f"F7 {v}: …and no new read at all: not known — never closed, never the old number", (got, ZEROED, ROWS[-1:]))
     setup(v, 1, 1, 600)
     broker(v, [(-900, 1), (4, 0)], 40)
+    CLOSE.clear()
     t0, got = clock.t, cs.ctpro_close(v, "TMF")
     check(got == cs.OK and ZEROED == [{"TMF"}] and clock.t - t0 <= 60,
           f"F8 {v}: CTPro closes it 4 s after the 0: closed inside the 60 s grace, the book zeroed", (got, ZEROED, clock.t - t0))
+    check(CLOSE and all(CLOSE), f"F8b {v}: 〔關閉部位〕 asks as a close", CLOSE)
     # F9 no position in the book, the file already 0 (just written): the old flat read is not "nothing to close"
     setup(v, 0, 1, 40)
     st = cr._load_state()
@@ -258,8 +264,10 @@ for v in VENUES:
     check(got == (set(), {"TMF"}) and ROWS[-1][2].get("held_known") is False, f"F11 {v}: …no new read: left open, not known", (got, ROWS[-1:]))
     setup(v, 1, 1, 600)
     broker(v, [(-900, 1), (4, 0)], 40)
+    CLOSE.clear()
     got = flat_all(v)
     check(got == ({"TMF"}, set()), f"F12 {v}: 全部平倉, CTPro closes it: closed", got)
+    check(CLOSE and all(CLOSE), f"F12b {v}: …and asks as a close", CLOSE)
     # F13 a worker too old to say when its read began: never enough
     setup(v, 0, 1, 40)
     broker(v, [], 0, start=False)
@@ -270,7 +278,9 @@ for v in VENUES:
     clean()
     BOOK["TMF"] = 0
     broker(v, [(-20, 1)], 50)
+    CLOSE.clear()
     got = cr._setup_cli(["check", v])
+    check(CLOSE and all(CLOSE), f"F14b {v}: the setup's check asks as a close too (a day switched back and over again past the line)", CLOSE)
     check(got.get("code") == "MISMATCH" and got["rows"][0]["held"] == 1,
           f"F14 {v}: the setup's check reads the account again before it judges", got)
     broker(v, [(-20, 1)], 50, alive=False)

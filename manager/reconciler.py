@@ -542,8 +542,9 @@ _CTPRO_RECOUNT = [None]   # the count already asked for: one ask per read of it
 
 
 def _ctpro_reread(ctpro_route, venue):
-    """Ask 永豐's worker for an early account read: CTPro has a fresh target to fill (lib/ctpro_route.reread_due), or a
-    read did not match and the two that settle it are due (recount_due)."""
+    """Ask 永豐's worker for an early account read: CTPro has a fresh target to fill (lib/ctpro_route.reread_due), a read
+    did not match and the two that settle it are due (recount_due), or the day's count is spent and an exit is not in the
+    account (exit_read_due: a TW future has no broker-side stop, 沒跟上 must still be said)."""
     recount = getattr(ctpro_route, 'recount_due', None)   # a half-updated workspace's lib lacks it
     try:
         due_for = recount and recount(importlib.import_module(f"lib.account_{venue_of(venue)}"))
@@ -558,9 +559,12 @@ def _ctpro_reread(ctpro_route, venue):
     if due is None or 0 <= now - _CTPRO_REREAD_AT[0] < ctpro_route.REREAD_EVERY_S:
         return
     try:
-        if due(venue, importlib.import_module(f"lib.account_{venue_of(venue)}"), _read_env(), now):
+        acct, env = importlib.import_module(f"lib.account_{venue_of(venue)}"), _read_env()
+        exit_due = getattr(ctpro_route, 'exit_read_due', None)
+        for_exit = bool(exit_due and exit_due(venue, acct, env, now))
+        if for_exit or due(venue, acct, env, now):
             _CTPRO_REREAD_AT[0] = now
-            ctpro_route.request_refresh(venue)
+            ctpro_route.request_refresh(venue, close=for_exit)
     except Exception as e:  # never the loop's reason to fail; the scheduled reads go on
         _CTPRO_REREAD_AT[0] = now   # said once a minute, not every poll
         logging.warning(f"[reconciler] CTPro early account read not asked ({type(e).__name__})")

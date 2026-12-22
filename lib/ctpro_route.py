@@ -1385,7 +1385,7 @@ REFRESH_CLOSE = "close"   # = sinopac_worker.REFRESH_CLOSE
 
 def request_refresh(venue, close=False):
     """Ask `venue`'s worker for an early read. It reads by its own rules: 永豐's daily query limits stay the worker's.
-    `close`: a close, or the way back to closing directly, waits for it — 永豐's worker makes that one last."""
+    `close`: a close, an exit CTPro has not made or the hand-over waits for it — 永豐's worker stops that one last."""
     try:
         with open(refresh_flag(venue), "w", encoding="utf-8") as f:
             f.write(REFRESH_CLOSE if close else "")
@@ -1423,6 +1423,41 @@ def reread_due(venue, acct, env, now=None):
         return True
     rows = read_positions(acct, env)
     return any(account_net(rows, r) != x["target"] for r, x in waiting.items())
+
+
+EXIT_READS_S = (65, 360, 720)   # past the day's second line: the reads left for an exit, this long after it was written —
+                               # the third is past the 10 minutes 沒跟上's P1 counts
+
+
+def exit_read_due(venue, acct, env, now=None):
+    """Past `hard` (永豐's worker reads nothing by itself until midnight): an exit Blave wrote is still off the account and
+    one of its EXIT_READS_S has come with no read since. Counted again from each open while it stays off — CTPro sends a
+    queued one then. An entry gets none: past `hard` none is written."""
+    from lib import tw_clock
+    now = time.time() if now is None else now
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    count = snap.get("queries") if isinstance(snap, dict) else None
+    if not isinstance(count, dict) or count.get("total", 0) < count.get("hard", ENTRY_READS_MAX) or market_shut():
+        return False
+    began, rows = float(snap.get("query_started_at") or 0), None
+    for root, x in _load_state().items():
+        if root not in ROOTS or not isinstance(x, dict) or not isinstance(x.get("target"), int) \
+                or not isinstance(x.get("at"), (int, float)):
+            continue
+        since = max(float(x["at"]), now - 4 * 86400)
+        opened = tw_clock.next_open(since)
+        while opened <= now:
+            since, opened = opened, tw_clock.next_open(opened)
+        due = [s for s in EXIT_READS_S if s <= now - since]
+        if not due or now - since > REREAD_FOR_S or began >= since + due[-1]:
+            continue
+        rows = read_positions(acct, env) if rows is None else rows
+        held, target = account_net(rows, root), x["target"]
+        if held == target and read_since(began, x["at"]):
+            continue
+        if any("reduce" in legs(lots, target) for lots in (held, *(x.get("span") or []))):
+            return True
+    return False
 
 
 RECOUNT_FOR_S = 300       # a count still open this long after its first read is left to the schedule
@@ -1985,7 +2020,7 @@ def _current_account(venue, acct, env, op, leaving=(), until=None, after=None):
         ats = [start if op == "check" else written_at(r) for r in ROOTS]
         ats = [None if at is None else at - SETTLE_S for at in ats]   # no order of CTPro's to settle
     since = max((at for at in ats if at is not None), default=None)
-    ask, deadline = _asker(lambda: request_refresh(venue, close=op == "back")), time.monotonic() + FRESH_WAIT_S
+    ask, deadline = _asker(lambda: request_refresh(venue, close=True)), time.monotonic() + FRESH_WAIT_S
     deadline = deadline if until is None else min(deadline, until)
     while True:
         rows, began = read_account(acct, env)
