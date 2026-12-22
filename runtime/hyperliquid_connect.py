@@ -53,7 +53,9 @@ LAST_LOOK_S = 35 * 60        # past this an approved key is still dropped (N5)
 CONFIRM_EVERY_S = 60
 VALID_MS = 180 * 86_400_000  # §18 item 12
 HL_ADDRESSES_MAX = 64        # = api openclaw/hyperliquid_connect.LOCAL_MAX (hl_addresses "local")
-REVOKE_VALID_MS = 15 * 60_000  # 【待 P6 ④】the shortest validUntil Hyperliquid takes is not measured yet
+# over the api's 25-minute pending row plus the hour Hyperliquid may ask for (audit hl-machine-026 P2-1).
+# 【待 P6 ④】the shortest validUntil Hyperliquid takes is not measured yet
+REVOKE_VALID_MS = 2 * 3_600_000
 # a commit refused for good (the key is dropped and the page told); anything else (UNKNOWN, Hyperliquid or the
 # confirmation child unreachable, .env unreadable) leaves the approved key pending for the next look until the TTL
 FINAL_REFUSALS = frozenset(("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "AGENT_FOREIGN", "MAIN_KEY",
@@ -369,7 +371,9 @@ def revoke_name(pub, account):
     last pending one that was refused or expired, or the one unbound or renewed away — never one in use. NO_ACCOUNT
     when there is none, or when approving that name could replace a key bound or waiting here: nothing is revoked
     rather than the wrong wallet. Names are per main address (every first bind is -a), so another account's key, or a
-    new connect's ("new"), counts only under the same main address; one not on record counts as the same."""
+    new connect's ("new"), counts only under the same main address; one not on record counts as the same.
+    The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
+    possible again (audit hl-machine-026 P2-2). The next bind, refusal or unbind of the account replaces it."""
     rec = (pub.get("revocable") or {}).get(account)
     if isinstance(rec, str):   # before the main address was kept
         rec = {"name": rec}
@@ -447,13 +451,6 @@ def keygen(args, cmd_id):
         raise ValueError(f"UNKNOWN: the API wallet could not be made ({type(e).__name__}) — nothing was stored") from None
     if not (isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):
         raise ValueError("UNKNOWN: the API wallet could not be made — nothing was stored")
-    if purpose == "revoke" and account == "new":   # used: a later add under another id must not find it (R-3)
-        def _clear(p):
-            p["revocable"] = {k: v for k, v in (p.get("revocable") or {}).items() if k != "new"}
-        try:
-            _write_public(_clear)
-        except Exception as e:
-            cl._log(f"hyperliquid revocable not cleared ({type(e).__name__})")
     _wake.set()
     return {"phase": "pending", "pending_id": pid, "account": account, "agent_address": agent, "agent_name": name,
             "valid_until": valid_until, "expires_in": PENDING_TTL_S if purpose == "bind" else 0,
@@ -485,10 +482,10 @@ def confirm_now(args):
     return "confirming"
 
 
-def _drop_pending(agents, user=None):
+def _drop_pending(agents, user=None, mark=True):
     """Takes these keys out of the pending area of both files (caller does NOT hold .env.lock); their addresses go to
     `retired`, so one the user did approve still counts as this machine's in the page's precheck (§3.8 limit 5).
-    `user`: the main address Hyperliquid says approved it."""
+    `user`: the main address Hyperliquid says approved it. `mark`: they become what a revoke is for."""
     if not agents:
         return
     cl = _cl()
@@ -502,7 +499,7 @@ def _drop_pending(agents, user=None):
         if any(a in pub["pending"] for a in agents):
             for a in agents:
                 m = pub["pending"].pop(a, None)
-                if isinstance(m, dict):
+                if mark and isinstance(m, dict):
                     _mark_revocable(pub, m.get("account"), m.get("name"), user, m.get("wallet"), m.get("renew_main"))
             pub["retired"] = [a for a in pub["retired"] if a not in agents] + list(agents)
             _write(p["public"], pub, False)
@@ -756,7 +753,7 @@ def drop_account(account, keys=True, pending=True):
         except Exception as e:
             cl._log(f"hyperliquid key not dropped ({type(e).__name__})")
     if waiting:
-        _drop_pending([a for a, _ in waiting])
+        _drop_pending([a for a, _ in waiting], mark=not gone)   # the bound key is the approved one: a revoke is for it
         for a, m in waiting:
             _final(m, a, "expired")
 

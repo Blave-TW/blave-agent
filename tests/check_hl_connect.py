@@ -313,6 +313,8 @@ check(env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A6 and set(vault["keys
       and A3 in pub["retired"] and set(pub["keys"]) == {A6} and [a[3]["phase"] for a in ACKS] == ["bound"],
       "C renewal by the same main address (wallet in any case) → the new marker, the old key gone into retired",
       (vault["keys"].keys(), pub["retired"], ACKS))
+check(pub["revocable"]["hyperliquid"] == {"name": f"blave-{pub['short']}-a", "main": MAIN},
+      "C …the renewed-away key is the one a revoke would use, its main address on record", pub["revocable"])
 
 # TTL and the last look
 del ACKS[:]
@@ -468,6 +470,10 @@ check(isinstance(r, dict) and r["agent_address"] in pub["retired"] and r["agent_
       and r["agent_name"] == want and want != pub["keys"][A6]["name"] and r["valid_until"] - now_ms() <= hc.REVOKE_VALID_MS,
       "R revoke: a throwaway address under the name of the wallet that is to go (the last refused / expired one), "
       "never the bound one's; no key kept, the bound key untouched (audit VK-1)", (r, want))
+# the signing page lets a revoke be signed for 25 minutes (api openclaw/hyperliquid_connect.PENDING_TTL); an approval
+# that ends before, or sooner than Hyperliquid may take (unmeasured, an hour at most), revokes nothing (audit P2-1)
+check(r["valid_until"] - now_ms() > (60 + 25) * 60_000 and hc.REVOKE_VALID_MS < hc.VALID_MS,
+      "R …its approval is still an hour long when signed at the page's last minute", r["valid_until"] - now_ms())
 # R-3: a pending key of the account under the same name is not revoked either
 r = keygen(account="hyperliquid", n=18)
 _pending_name = r["agent_name"]
@@ -478,13 +484,15 @@ before = snap()
 r = keygen(account="hyperliquid", n=19, purpose="revoke")
 check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
       "R revoke under the name of the account's pending key (approved, not committed) → refused (R-3)", r)
-# R-3: revocable["new"] goes once used
+# a revoke nobody signed can be asked for again: the record outlives the keygen (audit P2-2)
 _p = load(PUBLIC)
 _p["revocable"] = {"new": {"name": "blave-" + _p["short"] + "-a", "main": MAIN2}}
 json.dump(_p, open(PUBLIC, "w"))
 r = keygen(account="new", n=20, purpose="revoke")
-check(isinstance(r, dict) and "new" not in (load(PUBLIC).get("revocable") or {}),
-      "R a revoke of the failed first add (account new) clears revocable[new] (R-3)", (r, load(PUBLIC).get("revocable")))
+r2 = keygen(account="new", n=26, purpose="revoke")
+check(isinstance(r, dict) and isinstance(r2, dict) and r2["agent_name"] == r["agent_name"]
+      and r2["agent_address"] != r["agent_address"] and load(PUBLIC)["revocable"] == _p["revocable"],
+      "R a revoke of the failed first add (account new), left unsigned, can be asked for again", (r, r2))
 pub = load(PUBLIC)
 for label, rev in (("the name the account trades with now", pub["keys"][A6]["name"]), ("none recorded", None)):
     _p = load(PUBLIC)
@@ -537,23 +545,35 @@ hc.drop_account = _real_drop
 _manifest = json.load(open(P("manager", "credentials.ui.json")))
 check(not isinstance(r, Exception) and "hyperliquid" not in _manifest.get("ids", []),
       "U an unbind whose Hyperliquid store step fails still finishes: the manifest shrinks (try, logged)", (r, _manifest))
+_p = load(PUBLIC)
+_waiting = [m for m in _p["pending"].values() if m["account"] == "hyperliquid"]
+_bound = _p["keys"][A6]["name"]
 hc.drop_account("hyperliquid")   # what that step would have done
 vault, pub = load(VAULT), load(PUBLIC)
 check("HYPERLIQUID_SECRET_KEY" not in env_lines() and not vault["keys"] and not pub["keys"] and A6 in pub["retired"]
       and not vault["pending"],
       "U unbind: the key leaves the store (address into retired)", (r, ACKS))
+check(_waiting and _waiting[0]["name"] != _bound and not pub["pending"]
+      and pub["revocable"]["hyperliquid"] == {"name": _bound, "main": MAIN},
+      "U unbind while a renewal waits to be signed: a revoke is for the bound key, not the one never approved",
+      (_waiting, pub["revocable"]))
 r = keygen(account="hyperliquid", n=17, purpose="revoke")
 check(isinstance(r, dict) and r["agent_name"] == pub["revocable"]["hyperliquid"]["name"] and pub["revocable"]["hyperliquid"]["main"] == MAIN
       and r["agent_name"].startswith("blave-"),
       "U after the unbind a revoke uses the unbound wallet's name; its main address is on record", (r, pub["revocable"]))
 
 del ACKS[:]
+_p = load(PUBLIC)
+_p["revocable"]["new"] = {"name": f"blave-{_p['short']}-a", "main": MAIN2}
+json.dump(_p, open(PUBLIC, "w"))
 r = keygen(account="new", n=12)
 A10 = r["agent_address"]
 ROLES[A10] = ("agent", MAIN)
 hc.confirm_tick()
 check(env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + A10 and A10 in load(VAULT)["keys"],
       "U (bound again through connect on the now empty machine)", ACKS)
+check("new" not in load(PUBLIC)["revocable"],
+      "R once an add is bound the failed first one's record goes: a later add does not find it (R-3)", load(PUBLIC)["revocable"])
 
 # unbind, connect again, then revoke the old one (audit hl-api-026 P2-1): the new key waits under "new" with the old name
 _unbind = {"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}}
