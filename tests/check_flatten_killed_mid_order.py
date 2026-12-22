@@ -216,6 +216,33 @@ flatten._MARK = None   # as after the kill
 pf._unconfirmed.resolve("TMF", 2, 20000.0)
 leg = json.loads(open("manager/orders.jsonl").read().splitlines()[-1])["legs"][0]
 check(leg["signed_diff"] == -2.0 and leg["signed_qty"] == -2.0, "⑨ …用戶說成交了:照口數記帳,不是照金額", leg)
+
+
+class Child:   # what _start_flatten hands each account's flatten
+    lines = []
+
+    def __init__(self, cmd, env=None, stdin=None):
+        self.stdin = self
+
+    def write(self, b):
+        Child.lines.append(b.decode())
+
+    def close(self):
+        pass
+
+
+with open(".env", "w") as f:
+    f.write("blave_api_key=x\n")
+flatten._SECRETS = ({"president_password": "a", "president_ca_password": "b", "live": True, "capital_api_key": "c", "capital_password": "d"}, 2)
+real_popen, subprocess.Popen = subprocess.Popen, Child
+try:
+    for a in ("binance", "capital", "president"):
+        flatten._start_flatten([], a, {})
+finally:
+    subprocess.Popen, flatten._SECRETS = real_popen, None
+got = [[json.loads(x) for x in t.splitlines()] for t in Child.lines]
+check(got == [[{}] * 2, [{"capital_api_key": "c", "capital_password": "d"}] * 2, [{"president_password": "a", "president_ca_password": "b", "live": True}] * 2],
+      "⑩ 群益、統一的密碼也只給自己那個帳戶", got)
 os.chdir(ROOT)
 
 # ── ⑩ the desktop's credentials line: each account's flatten its own Hyperliquid key ──
@@ -281,6 +308,9 @@ ws = make(ALL, modes={B: {"mode": "slow_answer", "answer": 8.5}}, max_s=14, seed
 r = press(ws)
 check(sent(ws, B) == 1 and left(ws, B) == 4 and book(ws, B) == {} and not get(ws, PARK) and left(ws, O) == 4 and r.returncode == 0,
       "⑬ 時間到時送出去的那筆:等它回覆、記好帳才換下一家", (r.returncode, left(ws, B), book(ws, B), get(ws, PARK), errs(ws)))
+ws = make([B], modes={B: {"mode": "slow_prep", "prep": 0}}, seed={B: 1})
+press(ws, "--account", B, env={"BLAVE_FLATTEN_UNTIL": "1"})
+check(os.path.exists(os.path.join(ws, f"sim/{B}.json.pid")) and sent(ws, B) == 0 and left(ws, B) == 5 and not get(ws, PARK) and "is over" in str(errs(ws)), "⑬ 走到送單前一刻才發現時間過了:不送、寫一列", (sent(ws, B), errs(ws)))
 # Windows' venv launcher, acted out: a parent that only waits for the real python, and a taskkill
 tools = tempfile.mkdtemp(prefix="flat-tk-")
 with open(os.path.join(tools, "taskkill"), "w") as f:

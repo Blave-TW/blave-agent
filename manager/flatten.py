@@ -2053,12 +2053,14 @@ def _start_flatten(argv, account, env):
     cmd = [sys.executable, os.path.abspath(__file__), *argv, "--account", account]
     if _SECRETS is None:
         return subprocess.Popen(cmd, env=env)
-    held, lines = dict(_SECRETS[0]), _SECRETS[1]
-    for slot, keys in held.items():
-        if isinstance(keys, dict):   # {API wallet address: its key} of every account: only those this one's .env rows name
+    lines, held, venue = _SECRETS[1], {}, venue_of(account)
+    for slot, v in _SECRETS[0].items():   # each account only its own, as runtime/local_daemon.owner_secret_line
+        if isinstance(v, dict):   # {API wallet address: its key} of every account: those this one's .env rows name
             from lib import accounts
             own = " ".join(map(str, accounts.account_env(accounts.parse_env(), account).values())).lower()
-            held[slot] = {a: k for a, k in keys.items() if str(a).lower() in own}
+            held[slot] = {a: k for a, k in v.items() if str(a).lower() in own}
+        elif slot.startswith(f"{venue}_") or (slot == "live" and venue == venue_traits.PRESIDENT):
+            held[slot] = v
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE)
     try:
         proc.stdin.write((json.dumps(held) + "\n").encode("utf-8") * lines)
@@ -2095,17 +2097,18 @@ def _close_in_turn(group, argv, started, deadline, passes, stop, out):
             out[account] = (None, f"not started: {type(e).__name__}")
 
 
-def _order_out(account):
-    """Is an order of this account (one without a number) out, its answer not booked yet (_arm_mark)?"""
+def _order_out(account, since):
+    """Is an order out, its answer not booked yet (_arm_mark), of `account`, whose turn began at `since`? Accounts
+    without a number share the file and take turns, so one written since then is its own."""
     from lib.winreplace import load_json
     try:
-        rows = load_json("state/order_unconfirmed.json", encoding="utf-8")
-        return any(r.get("sending") and r.get("venue") == account for r in rows.values())
-    except (OSError, ValueError, AttributeError):
+        rows = load_json(p("state/order_unconfirmed.json", account), encoding="utf-8")
+        return any(r.get("sending") and float(r.get("parked_at") or 0) >= since for r in rows.values())
+    except (OSError, ValueError, TypeError, AttributeError):
         return False
 
 
-def _end_turn(proc, account, grace):
+def _end_turn(proc, account, grace, since):
     """The account's time is over: from now on it sends nothing (UNTIL_ENV). An order already out gets `grace` to be
     booked, then the process is stopped with all it started → its exit code when it ended by itself, else None."""
     import subprocess
@@ -2114,7 +2117,7 @@ def _end_turn(proc, account, grace):
         try:
             return proc.wait(timeout=first)
         except subprocess.TimeoutExpired:
-            if _order_out(account):
+            if _order_out(account, since):
                 return proc.wait(timeout=grace - first)
     except subprocess.TimeoutExpired:
         pass
@@ -2123,7 +2126,8 @@ def _end_turn(proc, account, grace):
         # Windows: a venv's python.exe is a launcher, the flatten is its child: kill() alone leaves it closing, with the lock
         from lib.collect import _kill_tree
         _kill_tree(proc)
-    except ImportError:   # half-updated workspace
+    except Exception as e:   # e.g. a half-updated workspace: never left running with the lock
+        logging.error(f"close-all: {account}: tree not stopped ({type(e).__name__}) — the process alone")
         proc.kill()
     proc.wait()
     return None
@@ -2145,13 +2149,14 @@ def _close_account(account, argv, started, limit, waiting, passes, stop, deadlin
             return None, "trading was started again before its turn"
         if passes and not guard.relay_close_all_pass([account]):
             logging.error(f"close-all: no pass written for {account} — it is not closed")
+        since = time.time()
         proc = _start_flatten(argv, account, {**os.environ, "BLAVE_ACCOUNT": account, **({PART_FLAG: "1"} if stop else {}),
                                               **({UNTIL_ENV: repr(limit)} if waiting else {})})
         try:
             code = proc.wait(timeout=max(1.0, limit - time.time()))
         except subprocess.TimeoutExpired:
             # the grace is at most one share of the time left: the others still get theirs
-            code = _end_turn(proc, account, min(FLATTEN_GRACE_S, max(0.0, deadline - time.time()) / (waiting + 1))) if waiting else None
+            code = _end_turn(proc, account, min(FLATTEN_GRACE_S, max(0.0, deadline - time.time()) / (waiting + 1)), since) if waiting else None
             if code is None:
                 return None, "no result in time"
         if code != EXIT_ALREADY_RUNNING:

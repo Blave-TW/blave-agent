@@ -906,9 +906,16 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
 
 def _other_accounts_park(entry):
     """A parked order of another account without a number: those share state/order_unconfirmed.json. This process has
-    no key to ask about it, and its symbol is not held here. Rows with no venue, and one-account machines: this one's."""
+    no key to ask about it, and its symbol is not held here. Everything else in the file is this one's: rows with no
+    venue, a venue that is no account's (hand-wired), and every row when the accounts cannot be read."""
     account, venue = os.environ.get('BLAVE_ACCOUNT'), entry.get('venue') if isinstance(entry, dict) else None
-    return bool(account and venue and venue_of(account) == account and venue != account)
+    if not account or not venue or venue_of(account) != account or venue == account:
+        return False
+    try:
+        from lib import accounts
+        return bool((accounts.accounts().get(venue) or {}).get('bound'))
+    except Exception:
+        return False
 
 
 def _settle_parked(query=None, now=None, cancel=None):
