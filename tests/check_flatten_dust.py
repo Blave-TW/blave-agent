@@ -50,6 +50,7 @@ flatten.LOCK_PATH = os.path.join(BASE, "flatten.lock")
 flatten.LAST_PATH = os.path.join(BASE, "last_flatten.json")
 lp._SEED_LOCK_PATH = os.path.join(BASE, "ledger_seed.lock")
 errors, sends, zeroed = [], [], set()
+_real_record = flatten._record_order_error   # keeps the run's own error (LAST_PATH ok / msg), the stand-in below does not
 flatten._record_order_error = lambda sym, vid, err, extra=None: errors.append((sym, vid, err, extra))
 flatten._append_reconciler_log = lambda row: None
 flatten.zero_ledger_symbols = lambda syms, venue=None: zeroed.update(syms)
@@ -161,6 +162,28 @@ res, last = run("binance")
 check(failed("binance", res, last, None),
       "a ValueError without the below_min_size token (agent-written lib) is a failure, not dust",
       (sends, errors, sorted(zeroed), last.get("unclosed")))
+
+
+
+# the book's account can't be confirmed: the row names the venue in `exchange`, "*" is the symbol — swapped, every
+# surface read it as an exchange refusing an order for a symbol called "binance"
+def _raises(env, vid):
+    raise RuntimeError("boom")
+
+
+_ok_check, _stand_in_record = lp.book_account_check, flatten._record_order_error
+flatten._record_order_error = _real_record
+flatten._pf_record_order_error = lambda sym, vid, err, extra=None: errors.append((sym, vid, err, extra))
+for name, fake, say in (("unreadable", lambda env, vid: ("unreadable", "account id unread"), "account id unread"),
+                        ("transient", lambda env, vid: ("transient", "timed out"), "timed out"),
+                        ("raising", _raises, "binance book account check failed (RuntimeError)")):
+    lp.book_account_check = fake
+    res, last = run("binance")
+    check(not sends and not zeroed and [e[:3] for e in errors] == [("*", "binance", f"close-all: {say}")],
+          f"book account check {name}: nothing sent, one row with symbol * and exchange binance", (sends, errors))
+    check(last.get("ok") is False and last.get("msg") == say and ("binance", "*") in flatten._RUN["err"],
+          f"book account check {name}: the run is not ok (the unbind keeps the keys)", (res, last))
+lp.book_account_check, flatten._record_order_error = _ok_check, _stand_in_record
 
 print()
 print("check_flatten_dust: " + ("all ok" if not fails else f"{fails} FAILED"))

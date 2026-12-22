@@ -1054,7 +1054,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         logging.error(f"[{vid}] CTPro close-all: route unreadable ({type(e).__name__}) — nothing written")
         keys = ",".join(sorted(roots)) or "*"
         _record_order_error(keys, vid, "close-all: CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，"
-                                       "再按「改由 Blave 直接平」。 / Not closed: Blave can’t read the CTPro settings. "
+                                       "再到券商平倉。 / Not closed: Blave can’t read the CTPro settings. "
                                        "Turn off “交易進行中” (trading on) in CTPro, then close at your broker.",
                             {"kind": "manual_close_required", "symbols": keys, "reason": "ctpro_route_unreadable",
                              "exits": ["direct"]})
@@ -1422,7 +1422,7 @@ def _flatten():
                 verdict, detail = "unreadable", f"{vid} book account check failed ({type(e).__name__})"
             if verdict in ("unreadable", "transient"):
                 logging.error(f"close-all: {detail} — {vid} closes skipped")
-                _record_order_error(vid, "*", f"close-all: {detail}")
+                _record_order_error("*", vid, f"close-all: {detail}")
                 return {}, {}
             if verdict == "reset":
                 logging.warning(f"close-all: {detail} — nothing of the bot's to close on {vid}")

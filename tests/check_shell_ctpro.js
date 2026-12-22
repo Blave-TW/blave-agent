@@ -899,8 +899,8 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       capRow: (st, n, r, x) => { const li = node("li"); if (x) li.append(x); return li; }, delClose() {}, trCtpClose() {}, trAskStart: () => started.push(1), last: null };
     c.Date = { now: () => c.now }; vm.createContext(c);
     const line = (src, k) => new RegExp("^const " + k + " = [^\\n]*", "m").exec(src)[0].replace(/^const /, "var ");
-    vm.runInContext(["TR_CHANGED_ARM_MS", "TR_CTPRO_PROD", "trCtproProd", "TR_CTP_LIB_CODES", "TR_CTP_PRE", "trCtpHome", "trCtpLots", "trCtpFiles", "trCtpSign", "trCtpProdErrs"].map((k) => line(tradeSrc, k)).join("\n") + "\n" + line(capSrc, "capFrag") + "\n"
-      + ["btnBusy", "delOkBusy"].map((n) => fnOf(appSrc, n)).join("\n") + "\n" + ["trCtpProdItems", "trCtpPaint", "trCtpStep", "trCtpProds", "trCtpTick", "trCtpFoot"].map((n) => fnOf(tradeSrc, n)).join("\n")
+    vm.runInContext(["TR_CHANGED_ARM_MS", "TR_CTPRO_PROD", "trCtproProd", "TR_CTP_LIB_CODES", "TR_CTP_PRE", "trCtpHome", "trCtpLots", "trCtpFiles", "trCtpSign"].map((k) => line(tradeSrc, k)).join("\n") + "\n" + line(capSrc, "capFrag") + "\n"
+      + ["btnBusy", "delOkBusy"].map((n) => fnOf(appSrc, n)).join("\n") + "\n" + ["trCtpProdItems", "trCtpPaint", "trCtpStep", "trCtpTick", "trCtpFoot"].map((n) => fnOf(tradeSrc, n)).join("\n")
       + "\nfunction press(detail) { const e = { detail };\n" + /  if \(delCtx && \(\(delCtx\.dblGuard[^\n]*/.exec(appSrc)[0] + "\n trCtpFoot(); }", c);
     const main = dom["del-ok"], find = (n, id) => (n.id === id ? n : (n.kids || []).map((k) => find(k, id)).find(Boolean));
     const show = (...roots) => { c.CTP = { open: true, box: node("div"), step: 3, venue: "capital", rows: roots.map((root) => ({ root, book: 0, held: 0 })) }; vm.runInContext("trCtpPaint()", c); return paint.items; };
@@ -924,12 +924,7 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
         && c.CTP.box.textContent.includes(F("ctp.prodWrong", { prod: "tr.txfProd.tmf", file: "Blave_TMF", code: "TMF" }) + "ctp.cfgDone"), [c.CTP.step, c.CTP.box.textContent]);
       c.last = null; find(c.CTP.box, "ctp-done").go();
       ok("6 改好再按〔都設好了〕:紅字收掉,能再交一次", c.CTP.step === 4 && c.CTP.err === null && main.getAttribute("aria-disabled") === null && !c.CTP.box.textContent.includes("prodWrong"));
-      const warned = c.tracked.filter((x) => x === "ctpro_prod_warn").length;
-      await handOver({ code: "OK", prods: ["TMF"] });
-      ok("6 lib 只提醒(OK 帶 prods):照樣到第 5 步,同一句紅字在最上面;擋下與提醒各記一次 ctpro_prod_warn", c.CTP.step === 5 && warned === 1 && c.tracked.filter((x) => x === "ctpro_prod_warn").length === 2
-        && c.CTP.box.textContent.includes(F("ctp.prodWrong", { prod: "tr.txfProd.tmf", file: "Blave_TMF", code: "TMF" })), c.CTP.box.textContent);
-      Object.assign(c.delCtx, { armAt: 0, dblGuard: false }); show("TMF"); find(c.CTP.box, "ctp-done").go();
-      await handOver({ code: "OK" }); ok("6 沒有對不上的商品:第 5 步沒有紅字、不記", !c.CTP.box.textContent.includes("prodWrong") && c.tracked.filter((x) => x === "ctpro_prod_warn").length === 2);
+      await handOver({ code: "OK" }); ok("6 沒有對不上的商品:到第 5 步、沒有紅字;ctpro_prod_warn 只有擋下那次", c.CTP.step === 5 && !c.CTP.box.textContent.includes("prodWrong") && c.tracked.filter((x) => x === "ctpro_prod_warn").length === 1);
       const at5 = c.CTP.step === 5 && main.textContent === "tr.start" && main.getAttribute("aria-disabled") === null;
       c.now += 300; vm.runInContext("press(1)", c); const early = started.length;
       c.now += 400; vm.runInContext("press(2)", c); const dbl = started.length; vm.runInContext("press(1)", c);

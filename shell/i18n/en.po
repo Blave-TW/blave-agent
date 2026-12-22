@@ -2989,7 +2989,7 @@ msgstr "{file} starts with {pre}"
 msgid "ctp.cfgHomeSub"
 msgstr "If not, press the gear and pick again."
 
-# 交出去前讀 CTPro 的換倉設定檔,裡面沒有這個商品的群組:擋下時在第 3 步、只提醒時在第 5 步
+# 交出去前讀 CTPro 的換倉設定檔,裡面沒有這個商品的群組:停在第 3 步
 msgid "ctp.prodWrong"
 msgstr "CTPro has no {prod} group. For {file}, press the gear and set “商品代碼” (product code) to {code}."
 

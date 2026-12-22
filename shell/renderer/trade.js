@@ -2975,13 +2975,6 @@ async function trCtpStep(op) {
 // runtime ctpro_local 的 lib 結果代碼(= runtime ctpro_local.LIB_CODES):這些一定也寫在回報的 ctpro_local.last
 const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK", "MULTI_ACCOUNT", "CONFIRM_OFF", "PRODUCT"];
 // 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
-// start 的結果帶的 prods:CTPro 裡沒有這些商品的群組(PRODUCT 擋下、OK 只提醒,由 lib 的 PRODUCT_BLOCKS 定)
-function trCtpProds(l) {
-  const out = (Array.isArray(l.prods) ? l.prods : []).filter((k) => TR_CTPRO_PROD[k]);
-  if (out.length) trackFeature("ctpro_prod_warn");
-  return out;
-}
-const trCtpProdErrs = () => capFrag(...(CTP.prods || []).map((k) => capErr(t("ctp.prodWrong", { prod: trCtproProd(k), file: "Blave_" + k, code: k }))));
 function trCtpTick() {
   if (!CTP.open || !CTP.sent) return;
   const l = trCtpLast(CTP.sent.op);
@@ -2992,12 +2985,12 @@ function trCtpTick() {
     CTP.err = l.code; CTP.rows = Array.isArray(l.rows) ? l.rows : CTP.rows;
     CTP.stuck = Array.isArray(l.stuck) ? l.stuck.filter((x) => typeof x === "string").slice(0, 5) : [];
     if (op === "start" && (l.code === "MISMATCH" || l.code === "NOT_WRITTEN")) CTP.step = 2;   // 交出去前再驗沒過:回到核對口數
-    if (l.code === "PRODUCT") { CTP.step = 3; CTP.prods = trCtpProds(l); }   // CTPro 裡沒有這個商品的群組:回第 3 步改
+    if (l.code === "PRODUCT") { CTP.step = 3; CTP.prods = (Array.isArray(l.prods) ? l.prods : []).filter((k) => TR_CTPRO_PROD[k]); trackFeature("ctpro_prod_warn"); }   // CTPro 裡沒有這個商品的群組:回第 3 步改
     trCtpPaint(); return;
   }
   if (op === "check") { CTP.rows = l.rows || []; CTP.moved = Array.isArray(l.moved) ? l.moved.filter((x) => typeof x === "string").slice(0, 5) : []; CTP.step = 3; }
   // 〔啟動下單〕落在剛才那顆鈕的位置:換過來 0.6 秒內與雙擊的第二下不算,不然多按一下就跳過第 5 步那兩件事
-  else if (op === "start") { trackFeature("ctpro_start"); CTP.step = 5; CTP.prods = trCtpProds(l); if (delCtx) { delCtx.armAt = Date.now() + TR_CHANGED_ARM_MS; delCtx.dblGuard = true; } }
+  else if (op === "start") { trackFeature("ctpro_start"); CTP.step = 5; if (delCtx) { delCtx.armAt = Date.now() + TR_CHANGED_ARM_MS; delCtx.dblGuard = true; } }
   trCtpPaint();
 }
 const trCtpLots = (rows) => (rows || []).map((x) => trCtproProd(x.root) + " " + trCtpSign(x.book)).join(t("ctp.listSep")) || t("ctp.lotsNone");
@@ -3080,7 +3073,7 @@ function trCtpPaint() {
       small === "a" ? capActs(capBtn("btn-quiet", t("ctp.openDisplay"), () => window.blave.ctpDisplay().catch(() => {}), "ctp-display")) : null) : null;
     x3 = capFrag(smallP, movedP, caplTodo([[t("ctp.cfg1", { dir }), t("ctp.cfg1sub", { files })], [t("ctp.cfg2"), t("ctp.cfg2sub")], [warn], ...it.prod, [t("ctp.cfg4")], ...it.home]),
       CTP.miss ? capDo(t("ctp.notSeenDo")) : null,
-      CTP.err === "PRODUCT" ? trCtpProdErrs() : null,
+      CTP.err === "PRODUCT" ? capFrag(...(CTP.prods || []).map((k) => capErr(t("ctp.prodWrong", { prod: trCtproProd(k), file: "Blave_" + k, code: k })))) : null,
       capActs(capBtn("btn-out", t("ctp.cfgDone"), () => { trackFeature("ctpro_seen"); CTP.step = 4; CTP.miss = false; CTP.err = null; trCtpPaint(); }, "ctp-done"),
         CTP.miss ? capBtn("btn-quiet", t("ctp.openDir"), () => window.blave.ctpOpen().catch(() => {}), "ctp-open")
           : capBtn("btn-quiet", t("ctp.notSeen"), () => { CTP.miss = true; trCtpPaint(); }, "ctp-miss")));
@@ -3090,7 +3083,7 @@ function trCtpPaint() {
   const prods = trCtproList((CTP.rows || []).map((x) => trCtproProd(x.root)));
   ol.appendChild(capRow(st(4), n(4), "", CTP.step === 4 ? capFrag(capDo(t("ctp.goDo")), capDo(t("ctp.goCost", { prods })), CTP.err ? err : null) : null));
   // 5 在 CTPro 開始交易
-  ol.appendChild(capRow(CTP.step === 5 ? "cur" : "todo", n(5), "", CTP.step === 5 ? capFrag(trCtpProdErrs(), caplTodo([[t("ctp.on1")], [t("ctp.on2")]])) : null));
+  ol.appendChild(capRow(CTP.step === 5 ? "cur" : "todo", n(5), "", CTP.step === 5 ? caplTodo([[t("ctp.on1")], [t("ctp.on2")]]) : null));
   box.appendChild(ol);
   // 框腳:1–4 步〔取消〕〔開始交給 CTPro〕(第 4 步才能按);第 5 步〔關閉〕〔啟動下單〕
   const ok = $("del-ok"), cancel = $("del-cancel");
@@ -3140,7 +3133,7 @@ function trCtpCells(sym, ts, as, tc, dc, waitMarked) {
 }
 // ── 改回 Blave 直接送單(m-back／m-back-block):runtime 先核對帳本等於帳上才關路徑 ──
 /* 「我已在 CTPro 關掉交易進行中」勾選:沒勾不給按 btn(改回、市價平倉並解除)。CTPro 還沒平掉的出場,兩邊都平第二筆會反手;
-   只是抱著時,CTPro 還開著就會把 Blave 平掉的買回來 */
+   只是抱著時,CTPro 還開著就可能把 Blave 平掉的買回來 */
 function trCtpOffBox(btn) {
   trackFeature("ctpro_tick_shown");
   const el = trEl("label", "ctp-tick"), cb = trEl("input", "ps-cb"); cb.type = "checkbox";
