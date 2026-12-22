@@ -3311,6 +3311,7 @@ function trPushLabels() {
     ev_execution_interrupted: t("tr.ov.evExecInterrupted"), ev_execution_interrupted_n: t("tr.ov.evExecInterruptedNote"),
     ev_execution_interrupted_hang: t("tr.ov.evHaltAuto"), ev_execution_interrupted_hang_n: t("tm.evExecHangNote", { keys: "{keys}" }),
     ev_reconciler_hang_halted: t("tr.ov.evHaltAuto"), ev_reconciler_hang_halted_n: t("tm.evHangHaltedNote"),
+    ev_reconciler_hang_halted_acct: t("tm.evHangHaltedAcct", { name: "{name}" }), ev_reconciler_hang_halted_acct_n: t("tm.evHangHaltedAcctNote"),
     ev_accounts_runtime_missing: t("macct.amr.title"), ev_accounts_runtime_missing_n: t("macct.amr.unset"),
     ev_accounts_runtime_missing_runtime_n: t("macct.amr.runtime"), ev_accounts_runtime_missing_unset_n: t("macct.amr.unset"), ev_accounts_runtime_missing_venue_n: t("macct.amr.venue"),
     ev_machine_woke: t("tr.ov.evWoke"), ev_machine_woke_n: t("tm.evWokeNote", { d: "{d}" }), ev_machine_woke_held_n: t("tm.evWokeNoteHeld", { d: "{d}" }),

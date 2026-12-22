@@ -5392,6 +5392,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
   ev_reconciler_hang_halted: "Trading auto-paused", ev_reconciler_hang_halted_n: "The order program hung 3 times in an hour. Exits and stops won't run.",
+  ev_reconciler_hang_halted_acct: "{name} auto-paused", ev_reconciler_hang_halted_acct_n: "The order program hung 3 times in an hour, so exits and stops won’t run. Other accounts keep trading.",
   ev_accounts_runtime_missing: "Only your original account is trading", ev_accounts_runtime_missing_n: "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening.",
   ev_accounts_runtime_missing_runtime_n: "Your other accounts aren't placing orders, exits, or stops. Update Blave to bring them back.",
   ev_accounts_runtime_missing_unset_n: "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening.",
@@ -6232,6 +6233,14 @@ function protectVariant(p) {
   if (PROTECT_REASONS.indexOf(p.reason) < 0) return p.change === "down" ? "_down" : p.change === "up" ? "_up" : "_unaligned";
   return "_" + p.reason + (p.reason === "rejected" ? (p.replaced === true ? "_replaced" : p.past === true ? "_past" : "") : "");
 }
+/* 下單程式反覆卡住帶 account(多帳戶才有,lib/events 蓋的):只停了那一個帳戶,標題要講是哪一個。名字照回報的 trade_accounts,
+   沒取名、已移除或名字不合格就寫交易所名;沒帶 account(單帳戶)回 "",照整台的字 */
+function p1HangAcct(e, r) {
+  const D = require("./daemon"), id = e.type === "reconciler_hang_halted" && e.payload ? e.payload.account : null;
+  if (typeof id !== "string" || !D.ACCT_ID_RE.test(id)) return "";
+  const a = (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).find((x) => x && x.id === id);
+  return a && D.acctNameOk(a.name) ? a.name : remVenue(D.acctVenue(id));
+}
 // protect_not_resized 的 PROTECT_P1 reason 照 P1 亮紅點(同 api level_for);其他 reason 照 P2
 const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && PROTECT_P1.indexOf(e.payload.reason) >= 0);
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
@@ -6486,7 +6495,8 @@ function p1Sync() {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
     // CTPro 那兩型照商品分:同一輪兩個商品被停用,兩則都要叫(稽核 ctpro-e-part1 A2)
-    const throttle = e.type + (e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason
+    const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
+    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason
       : (e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered") && e.payload && e.payload.root ? ":" + e.payload.root : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
@@ -6508,10 +6518,10 @@ function p1Sync() {
     // 多帳戶只剩原本那個帳戶在下單(spec desktop-multi-account §4.3,canon notifications):內文照 reason 選三句之一,認不得的照「可能」那句(unset)
     const amr = e.type === "accounts_runtime_missing" ? (e.payload && P1_AMR_REASONS.indexOf(e.payload.reason) >= 0 ? e.payload.reason : "unset") : null;
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
-      : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
+      : hangAcct ? "_acct" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
-    const title = e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered" ? p1Fill(head, e.payload) : head;
+    const title = e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered" ? p1Fill(head, e.payload) : hangAcct ? head.replace("{name}", () => hangAcct) : head;
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason

@@ -12166,6 +12166,12 @@ msgstr "{h} 小時 {m} 分"
 msgid "tm.evExecHangNote"
 msgstr "送單時卡住，{keys} 可能已成交。"
 
+msgid "tm.evHangHaltedAcct"
+msgstr "{name}已自動暫停"
+
+msgid "tm.evHangHaltedAcctNote"
+msgstr "下單程式一小時內卡住三次，平倉與停損都不執行。其他帳戶照常。"
+
 msgid "tm.evHangHaltedNote"
 msgstr "下單程式一小時內卡住三次，平倉與停損都不執行。"
 
