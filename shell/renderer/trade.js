@@ -4487,15 +4487,20 @@ function trPressStopped(p, a) {
   const lifted = !p.acct && p.wasAll && trPendState(st, null) !== "halted";
   return trPauseProven(p, a.halt, open && !lifted && (p.acct ? p.was : !p.halts || p.halts.indexOf(a.id) >= 0));
 }
-/* 三種證據(稽核 ma-ui-026 複審八):① 這個帳戶自己的 last_flatten 比按下新(平倉行程拿到鎖才寫;halt.close_id 在起平倉之前就寫了,不能用;
+/* 平倉的證據(稽核 ma-ui-026 複審八、九):① 這個帳戶自己的 last_flatten 比按下新(平倉行程拿到鎖才寫;halt.close_id 在起平倉之前就寫了,不能用;
    多帳戶整台那份在各帳戶起來之前就寫了,也不用)。帶 request_id 的是「平倉後解除」,不是這一次。
    ② 回條說 started,而且停了(already_running 可能是別的帳戶在平;api 說重複時舊回條不往上帶,見 trSend)。
-   ③ 停了之後的一輪對帳:帳本全是 0、沒有要送的單、沒有結果不明的單。不看帳戶讀數:台灣期貨商的可能是舊的 */
+   ③ 停了之後的一輪對帳:帳本全是 0、沒有要送的單、沒有結果不明的單。不看帳戶讀數:台灣期貨商的可能是舊的。
+   ④ 更早那一次平倉做完、都平了,而且從它開始前就一直停著(R7.15:有平倉的證據就收,不管它在按下之前還是之後做完;中間啟動過會重開部位,不算) */
 function trCloseOk(p, a) {
   const r = trWholeReport(), x = a || r, f = x.last_flatten; if (!a && trMulti(r)) return false;
   const m = f && !f.request_id ? /^ca(\d{13})$/.exec(f.close_id || "") : null;
   if (m && Number(m[1]) > trPressMs(p) - (TR.env === "cloud" ? 2000 : 0)) return true;
-  return trPressStopped(p, a) && (/^close_all=(?:restart_stopped:)?started$/.test(String(p.result || "")) || trFlatSince(p, r, a));
+  return trPressStopped(p, a) && (/^close_all=(?:restart_stopped:)?started$/.test(String(p.result || "")) || trFlatSince(p, r, a) || trCloseHeld(x, r));
+}
+function trCloseHeld(x, r) {
+  const f = x.last_flatten, at = f && !f.request_id && f.done_at && f.ok === true ? trMs(f.started_at) : null;
+  return at != null && [x.halt, r.halt].some((h) => !!h && h.halted === true && trMs(h.at) != null && trMs(h.at) <= at);
 }
 function trFlatSince(p, r, a) {
   const lr = (a || r).last_reconcile, h = a && a.halt && a.halt.halted ? a.halt : r.halt;
@@ -4508,11 +4513,13 @@ function trStopText(p, text, a) {
   if (!p || p.cmd !== "close_all") return text;
   return trCloseOk(p, a) ? "" : p.maybe || !trPressStopped(p, a) ? text : trCloseBusy(p, a) ? "" : t("tr.ov.evCloseAllFailAny");
 }
-/* 按下之前的那一次平倉還在跑,或在按下之後做完、平掉了、而且從它開始就一直停著(中間啟動過會重開部位;整台平倉遇到正在平的帳戶會記 not_run,ok:false):不寫「平倉沒有完成」,也不當這一次的證據,
-   紀錄留著。十分鐘沒有結果當成中途死掉 */
+/* 平倉還在跑(這個帳戶的,或整台那支剛開始):先不寫「平倉沒有完成」,也不當證據,紀錄留著(R7.16)。十分鐘沒有結果當成中途死掉。
+   多帳戶整台(a = null):每個連著的帳戶都有證據、按過、或還在平,才不寫 */
 function trCloseBusy(p, a) {
-  const x = a || trWholeReport(), f = x.last_flatten, h = x.halt; if (!f || f.request_id || (!a && trMulti(trWholeReport()))) return false;
-  return f.done_at ? f.ok === true && trMs(f.done_at) > trPressMs(p) && !!h && h.halted === true && trMs(h.at) <= trMs(f.started_at) : trMs(f.started_at) > trPressMs(p) - p.at + Date.now() - TR_STALE_MS;
+  const r = trWholeReport(), run = (f) => !!f && !f.request_id && !f.done_at && trMs(f.started_at) > trPressMs(p) - p.at + Date.now() - TR_STALE_MS;
+  if (run(r.last_flatten) || (a && run(a.last_flatten))) return true;
+  const on = a ? [] : trAcctList(r).filter((x) => x.bound !== false);
+  return on.length > 0 && on.every((x) => !!(p.off || {})[x.id] || trCloseOk(p, x) || run(x.last_flatten));
 }
 // 平倉被 api 當成重複:只補了暫停,這次平倉沒有排進去(trSend)
 function trCloseMissed(cmd, res) { return cmd === "close_all" && !!res && res.ok === true && res.duplicate === true; }
