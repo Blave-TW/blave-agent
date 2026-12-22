@@ -4172,8 +4172,8 @@ function trStateParts(state) {
   // 讀帳失敗標在狀態行最前面(細節在 設定 分頁的帳戶段);頁面與暫停鈕照常在。頂列接短詞 cx.failShort(en 版 IP 會被省略號切掉)
   // 失敗而且下單程式沒在跑:整句換成帶出口的那一句(到「設定」),不把三個狀態串成一串(設計稽核 desktop-10-08 #7)
   // 讀帳類舊暫停那兩句本身就在講讀不讀得到:不接「串接失敗」(串接失敗暗示要自己修;spec halt-silent-b 網頁複看第 3 題)
-  const bad = !p.read && (trFailedIds(r).some((id) => id !== p.muted) || trKeyBad(TR.env));
-  if (!p.read && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
+  const failed = p.read ? [] : trFailedIds(r), keyBad = !p.read && trKeyBad(TR.env), bad = keyBad || failed.some((id) => id !== p.muted);
+  if ((keyBad || failed.length > 0) && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
   if (bad) { p.fail = t("cx.failShort"); p.bad = true; }
   return p;
 }
