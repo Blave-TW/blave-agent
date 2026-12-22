@@ -541,7 +541,7 @@ function trHaltReasonText(r, done, btn) {
   const unxBtn = t(typeof btn === "function" ? btn() : "tr.start");
   // CTPro 模式:「先關 CTPro 的交易」放最前面,底句換短版、不再講第二次關交易(review-e3〈可以〉)
   if (trCtpHaltMode(r)) return [t("ctp.haltFirst"), head, t("tr.haltUnexplainedDo", { btn: unxBtn }), base === t("ctp.halt") ? t("ctp.haltShort") : base].join(zh ? "" : " ");
-  return [head, t("tr.haltUnexplainedDo", { btn: unxBtn }), trHlUnreadAll(r, r.halt.reason) ? t("tr.haltReasonFreeze") : base].join(zh ? "" : " ");
+  return [head, t("tr.haltUnexplainedDo", { btn: unxBtn }), trHlVague(r, r.halt.reason) ? t("tr.haltReasonFreeze") : base].join(zh ? "" : " ");
 }
 /* 篡改暫停(lib/ctpro_route._tamper_extra → halt_state):kind 與檔名。occupied／stuck／unchecked 的出口是〔關閉部位〕(trPaintCtpClose) */
 const TR_CTP_TAMPER = ["occupied", "stuck", "unchecked", "quarantine", "restored"];
@@ -651,7 +651,7 @@ function trHeadSimple(r, done, scope) {
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
   if (!bh && done && (done.outcome === "kept" || done.outcome === "reset")) return null;
   if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason)) return null;
-  if (trHlUnreadAll(r, reason, scope)) return { text: t("tr.head.pausedAll"), tip, muted: trHlHaltId(reason) };   // muted:只有這個帳戶讀不到時,前面也不接「串接失敗」
+  if (trHlVague(r, reason, scope)) return { text: t("tr.head.pausedAll"), tip };
   if (trHlHaltKey(r, reason)) return null;
   /* 整機暫停中頂列選了一個帳戶(scope = 清單那一列;頁首仍是整機層):這個帳戶自己 holds_all → 對它講停損也不執行(設計稽核 r3 R1) */
   if (scope && !r.__acct && scope.halt && scope.halt.halted === true && trHaltStopsAll(scope.halt)) return { text: t("tr.head.pausedAll"), tip };
@@ -1941,9 +1941,9 @@ function trHlHaltKey(r, reason) {
   if (k === "lost" && tag === "hl_main_key" && !trHlMain(r, id)) return null;   // 換過錢包了,那句不再是事實
   return !k ? null : k === "unread" ? "macct.why.unread" : k === "check" ? "macct.why.hlCheck" : TR_HL_HALT[TR_HL_KIND_TAG[k] || tag];
 }
-// 整機的頁首在講讀不到帳、又不是選進那個帳戶:「這個帳戶」不知道是哪一個,不寫(帳戶表已經寫了)
-function trHlUnreadAll(r, reason, scope) {
-  return !!r && !r.__acct && trMulti(r) && !(scope && scope.id === trHlHaltId(reason)) && trHlHaltKey(r, reason) === "macct.why.unread";
+// 整機的頁首在講「讀不到這個帳戶」「API 錢包確認中」、又不是選進那個帳戶:不知道是哪一個,不寫(帳戶表已經寫了)
+function trHlVague(r, reason, scope) {
+  return !!r && !r.__acct && trMulti(r) && !(scope && scope.id === trHlHaltId(reason)) && ["macct.why.unread", "macct.why.hlCheck"].indexOf(trHlHaltKey(r, reason)) >= 0;
 }
 const trHlBtnKey = (r, id, now) => (trHlMain(r, id, now) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
@@ -2503,6 +2503,13 @@ function trAcctLayerOf(st) {
 // 帳戶停著、而且沒停的話會寫連接失敗
 function trAcctUnread(r, a) { return !!(a.halt && a.halt.halted) && trAcctState(r, trAcctUnhalted(a), true) === "fail"; }
 function trAcctUnhalted(a) { return Object.assign({}, a, { halt: {} }); }
+/* 頁首寫不寫「連接失敗」。全部帳戶:每一個連著的帳戶都讀不到、也不是在等(連接中、重試登入中、等開盤)才寫;有一個讀得到就由帳戶表那一列講(= 網頁 pfConnFail;ma-manage-design-review R7.9)。
+   單帳戶、看著一個帳戶(scope):讀帳失敗或金鑰被拒(keyBad) */
+function trHeadFailed(r, keyBad, scope) {
+  if (scope || !r || r.__acct || !trMulti(r)) return trFailedIds(r).length > 0 || !!keyBad;
+  const on = trAcctList(r).filter((a) => a.bound !== false);
+  return on.length > 0 && on.every((a) => trAcctState(r, trAcctUnhalted(a), true) === "fail");
+}
 // 連接失敗、開通中的出口:帳戶表列尾、選進帳戶時的右上角、設定清單同一支(= 網頁 pfAcctExit)。r = 整機回報
 function trAcctExit(r, a) {
   const s = trAcctState(r, trAcctUnhalted(a), true), legacy = !TR_ACCT_SCOPED_RE.test(a.id), tw = legacy && trTwFutVenue(a.venue);
@@ -4157,7 +4164,7 @@ function trStateParts(state) {
       // 對帳器活著)又讀得到時平倉停損照走,只寫「已暫停」(同網頁 9c4865fea oldUp);原因句接「一度讀不到，現在正常」或「讀不到{V}帳戶」
       const hr = !hs && !ask ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "", rd = !!rt && why.slice(-rt.length) === rt;
       const oldUp = rd && hr.up && !trHaltFreeze(r) && r.halt.holds_all !== true && trRecAlive(r);
-      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; p.muted = hs ? hs.muted : null; } }
+      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   // 帳戶視圖(trAcctLens):只有這個帳戶的對帳器停了,寫跟列上同一個詞;不寫「尚未啟動」
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(r.__acct ? (rec.heartbeat_at ? "macct.died" : "macct.diedNoT") : zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
@@ -4172,8 +4179,8 @@ function trStateParts(state) {
   // 讀帳失敗標在狀態行最前面(細節在 設定 分頁的帳戶段);頁面與暫停鈕照常在。頂列接短詞 cx.failShort(en 版 IP 會被省略號切掉)
   // 失敗而且下單程式沒在跑:整句換成帶出口的那一句(到「設定」),不把三個狀態串成一串(設計稽核 desktop-10-08 #7)
   // 讀帳類舊暫停那兩句本身就在講讀不讀得到:不接「串接失敗」(串接失敗暗示要自己修;spec halt-silent-b 網頁複看第 3 題)
-  const failed = p.read ? [] : trFailedIds(r), keyBad = !p.read && trKeyBad(TR.env), bad = keyBad || failed.some((id) => id !== p.muted);
-  if ((keyBad || failed.length > 0) && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
+  const bad = !p.read && trHeadFailed(r, trKeyBad(TR.env), TR.scope);
+  if (bad && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
   if (bad) { p.fail = t("cx.failShort"); p.bad = true; }
   return p;
 }
@@ -4224,7 +4231,7 @@ function trHeadParts(state, zg) {
   return p;
 }
 /* 讀帳失敗 + 下單程式沒在跑(停著、或 HALT 但對帳器不在):統一登入失敗停掉就是這一型。HALT 中對帳器還活著的不算(它在跑) */
-function trFailStopped(state, r) { return (trFailedIds(r).length > 0 || trKeyBad(TR.env)) && (state === "dead" || (state === "halted" && !trRecRunning(TR.st))); }
+function trFailStopped(state, r) { return trHeadFailed(r, trKeyBad(TR.env), TR.scope) && (state === "dead" || (state === "halted" && !trRecRunning(TR.st))); }
 /* 全頁唯一的紅字槽。want = 這句話在狀態變成什麼的時候就不成立了(例:「它還在交易」在已暫停之後是假話)→ 到了就自己清掉。
    src = 這一則是誰寫的。**指令的失敗與「讀不到雲端」共用這一格**,而 trPaintHead 每一輪都會重畫:
    沒有這個標記的話,送完指令那一步的 trPaint() 會把剛寫上去的錯誤當場洗掉,畫面上等於一句話都沒出現過。 */
@@ -4586,7 +4593,7 @@ function trPaintHeadText() {
   // 異常停止那一句:tr.diedLead 那一段加重;前面若有「串接失敗 · 」、後面接「最後更新」就不拆
   const pendH = trPendHere(trReport());
   const died = !quiet && state === "dead" && !pendH && !trHostDown(TR.st, Date.now()) && trDeadKind(trReport()) === "died";
-  const cutAt = died && full === text && !trFailedIds(trReport()).length && !trKeyBad(TR.env) ? trDiedCut(vis, t("tr.diedLead")) : -1;
+  const cutAt = died && full === text && !trHeadFailed(trReport(), trKeyBad(TR.env), TR.scope) ? trDiedCut(vis, t("tr.diedLead")) : -1;
   const tx = trEl("span", "txt");
   // 重開那一條原因行升為正文墨色(警示語氣但不用紅字);HALT 那一條照舊次要灰
   // A′(自動暫停、什麼單都不下)與沒有交易所的重開停止(B0)同 B 一級
