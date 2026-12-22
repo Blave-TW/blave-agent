@@ -91,6 +91,12 @@ ok("worker ok → done;worker failed → w-fail", view(sc({ probe: { status: "ok
 const STOP = (reason, probeAt) => sc({ probe: { status: "ok", state: "ok", at: probeAt }, worker: { status: "ok", at: S - 500 }, login_stop: { reason, at: S - 100 } });
 ok("STOP 檔每個原因 → 同一組登入失敗畫面(〔重新登入〕進來)", JSON.stringify(["KEY", "NO_FUTURES", "CERT", "CLOCK", "VERSION", "NOT_SIGNED", "UNKNOWN", "???"].map((r) => view(STOP(r, S - 600))))
   === JSON.stringify(["r-key", "r-nofut", "r-cert", "r-clock", "r-setup-fail", "s-notyet", "r-unknown", "r-unknown"]));
+// 失敗列上按過一次留下的框級錯誤句,下單程式之後自己連上(runtime tick 把狀態改成 ok):完成頁不留那句。spPaint 開頭那段原文實跑
+{ const from = src.indexOf("  let view = spcView(sc, ui(), ctx);"), seg = src.slice(from, src.indexOf("  SP.view = view;", from));
+  const at = src.indexOf("  const sig = LANG", from);
+  const run = (view, msg) => { const c = { SP: { msg }, sc: null, ctx: {}, ui: () => ({}), spcView: () => view, spAdvance() {} }; vm.createContext(c); vm.runInContext("(() => {" + seg + "})()", c); return c.SP.msg; };
+  const m = { code: "WORKER_RUNNING", step: "start" };
+  ok("轉成 done → SP.msg 清掉(在算 sig 之前);w-fail 照留", from > 0 && at > from && run("done", m) === null && run("w-fail", m) === m); }
 ok("比 STOP 新的確認登入過了 → 往下走(done)", view(STOP("KEY", S - 10)) === "done");
 // 時段
 ok("雲端時段到 18:00;機器給的 next_open_at 還沒到 → s-closed;18 點後 tw_ip → s-twip",

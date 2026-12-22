@@ -15,6 +15,7 @@ read schedule, with Shioaji faked; nothing logs in.
    `maintenance` is set.
 5. Pre-send read: positions only, right before place_order; after a send one positions read starts
    ORDER_SETTLE_S after it (the reconciler's snapshot_caught_up).
+6. The connect flow's last step (runtime/sinopac_connect.run_finish) pressed ten times: no query more.
 
 Run: cd blave-agent && .venv/bin/python tests/check_sinopac_query_budget.py
 """
@@ -769,6 +770,62 @@ check(len(api.calls("positions")) == 2 and snaps[-1].get("maintenance") == "budg
       "QUERY_HARD in session: scheduled reads stop after the confirm reads, the snapshot says `budget`",
       (len(api.calls("positions")), snaps[-1].get("maintenance")))
 vault.ORDER_SETTLE_S = saved_settle
+
+# ── 6. the connect flow's last step pressed ten times beside the real worker: not one query more ──────────
+# (runtime/sinopac_connect.run_finish waits for a snapshot; it must leave nothing the worker reads as a request)
+sys.path.append(os.path.join(ROOT, "runtime"))
+os.environ["BLAVE_AGENT_WORKSPACE"] = TMP
+import sinopac_connect as sc, sinopac_service  # noqa: E402
+sc.WORKSPACE = sinopac_service.WORKSPACE = TMP
+sc.FINISH_WAIT_S, sc.FINISH_POLL_S = 0.05, 0.01
+w.POS_FLAT_S = w.POS_HOLD_S = w.MARGIN_FLAT_S = w.MARGIN_HOLD_S = 600.0
+w.REFRESH_MIN_GAP_S = 0.0  # a refresh request would be read at once
+
+
+def pressed(api, presses, ready):
+    """The worker running (api faked) with `presses` run_finish after `ready()` → (outcomes, SDK calls, count)."""
+    reset_day()
+    out = []
+
+    def user():
+        while not ready():
+            time.sleep(0.005)
+        for _ in range(presses):
+            try:
+                out.append(sc.run_finish(True)["worker"])
+            except ValueError as e:
+                out.append(str(e).split(":", 1)[0])
+    th = threading.Thread(target=user, daemon=True)
+    th.start()
+    serve_for(1.6, api)
+    th.join(3)
+    return out, [x[0] for x in api.log if x[0] != "logout"], w.queries_today()["total"]
+
+
+def published(ok):
+    def f():
+        try:
+            return json.load(open(w.OUT_PATH)).get("ok") is ok and w.queries_today()["total"] >= (4 if ok else 2)
+        except (OSError, ValueError):
+            return False
+    return f
+
+
+class ReadFails(Api):
+    def list_positions(self, acct, unit=None, timeout=None):
+        super().list_positions(acct)
+        raise RuntimeError("contract list not loaded")
+
+
+_poll, w.POLL_S = w.POLL_S, 600.0  # the worker's own retry of a failed read is out of the picture
+f0, f10 = pressed(ReadFails(), 0, published(False)), pressed(ReadFails(), 10, published(False))
+w.POLL_S = _poll
+check(f10[0] == ["WORKER_FAILED"] * 10 and f10[1:] == f0[1:] == (["login", "margin", "positions"], 2),
+      "last step pressed ten times while the worker cannot read: the same one login and 2 queries as with no press", (f0, f10))
+g0, g10 = pressed(Api(), 0, published(True)), pressed(Api(), 10, published(True))
+check(g10[0] == ["ok"] * 10 and g10[1:] == g0[1:] == (["login"] + ["margin", "positions"] * 2, 4),
+      "…and while it can: the login's 4 queries, none for the presses", (g0, g10))
+reset_day()
 
 # account lib: a restamped snapshot is fresh within twice its cadence, stuck past it, never with maintenance
 reset_day()

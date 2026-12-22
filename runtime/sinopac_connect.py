@@ -400,23 +400,40 @@ def run_setup(local=False, push=None):
     return {"setup": "ok"}
 
 
-def _logging_in(snap):
-    """The worker's 「登入中」 / login-retry snapshot (lib/sinopac_worker writes one before its first
-    login and between retries): not an answer yet. A login STOP is an answer."""
-    return isinstance(snap, dict) and not snap.get("ok") and bool(snap.get("waiting")) and not snap.get("login_stopped")
+def settle_failed_finish():
+    """Desktop supervisor, while the wanted worker runs: a finish that ended WORKER_FAILED becomes ok once
+    a snapshot written after it reads the account — what the user's own `start` would find. Not _update:
+    that one creates a missing file, and an unbind may have just removed it. → True when written."""
+    with _status_lock:
+        st = read_status() or {}
+        w, probe = st.get("worker") or {}, st.get("probe") or {}
+        if w.get("status") != "failed" or w.get("error") != "WORKER_FAILED" or probe.get("state") != "ok":
+            return False
+        snap = _read_since(_paths()["snapshot"], w.get("at") or 0)
+        if not (snap and snap.get("ok") is True) or not os.path.exists(_paths()["status"]):
+            return False
+        now = int(time.time())
+        st["worker"] = dict(w, status="ok", error=None, at=now)
+        st["updated_at"] = now
+        with atomic_file.replacing(_paths()["status"], encoding="utf-8") as f:
+            json.dump(st, f)
+        return True
 
 
 def run_finish(local=False, push=None):
-    """The worker is wanted from here on; ok once its first snapshot reads the account (its
-    「登入中」 / login-retry snapshots are waited through)."""
+    """The worker is wanted from here on; ok once a snapshot reads the account. Only that or a login STOP
+    ends the wait: 「登入中」, a login retry and a failed read are the worker's own to try again, on its
+    own schedule. Nothing here asks it for a read (Windows cloud apart: `--install` restarts the service,
+    which logs in and reads again)."""
     _update("worker", status="running", reset=True)
     if push:
         push()
     p = _paths()
     started = time.time() - 1
     try:
-        with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
-            json.dump({"at": int(time.time())}, f)
+        if not os.path.exists(p["wanted"]):  # pressed again beside a live worker: never a moment without it (a stop = one more login)
+            with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
+                json.dump({"at": int(time.time())}, f)
         if IS_WINDOWS and not local:
             # its exit code judges the first snapshot alone (「登入中」 too): the loop below decides
             try:
@@ -428,7 +445,7 @@ def run_finish(local=False, push=None):
         while time.time() < deadline and snap is None:
             time.sleep(FINISH_POLL_S)
             snap = _read_since(p["snapshot"], started)
-            if _logging_in(snap):
+            if snap and not snap.get("ok") and not snap.get("login_stopped"):
                 snap = None
         if not (snap and snap.get("ok")):
             _refuse("WORKER_FAILED", "the 永豐 worker did not read the account")

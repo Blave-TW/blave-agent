@@ -113,6 +113,8 @@ class _Worker:
                 if self.running():
                     self._ask_stop(now)
                 return
+            if self.running():
+                _settle_failed_finish()
             if self.proc is None and now >= self.respawn_at:
                 try:
                     self._spawn()
@@ -215,6 +217,18 @@ class _Worker:
                 except OSError:
                     pass
         _drop_pid()
+
+
+def _settle_failed_finish():
+    """The connect flow's last step gave up (a key change's resume has nobody at the box to press again)
+    and this worker read the account since: the status follows. Called under _Worker.lock, which an
+    unbind or rebind takes before it touches the files. Nothing here may cost the tick its stop / kill /
+    respawn."""
+    try:
+        import sinopac_connect
+        sinopac_connect.settle_failed_finish()
+    except Exception as e:
+        print(f"[sinopac_local] finish not settled ({type(e).__name__})", file=sys.stderr)
 
 
 _W = _Worker()
@@ -550,8 +564,12 @@ def local_dispatch(args, deferred_cls=None, push=None):
     if not secret_line():
         raise Refused("NO_SECRETS", "the app has not handed over the 永豐 credentials")
     _held_matches(args["expect"])
-    if _W.running():
-        # one login per national id at a time on this machine: the worker holds it
+    if op == "start" and sc._busy.locked():
+        raise Refused("BUSY", "another 永豐 step is running")
+    # one login per national id at a time on this machine: the worker holds it. A `start` whose last one
+    # failed goes on: it logs in nowhere and asks the worker for no read, it waits for the next snapshot
+    retry = op == "start" and ((sc.read_status() or {}).get("worker") or {}).get("status") == "failed"
+    if _W.running() and not retry:
         raise Refused("WORKER_RUNNING", "the 永豐 worker is logged in")
     if op == "probe":
         return sc.start_step("sinopac_local:probe", lambda: sc.run_probe(True, push), deferred_cls)
