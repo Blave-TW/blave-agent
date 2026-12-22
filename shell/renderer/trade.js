@@ -486,9 +486,10 @@ function trHaltUnconfirmedSym(h) {
   const m = /^\[order_unconfirmed_unparked\] (\S+?):/.exec(reason);
   return m ? m[1].replace(/@spot$/, "") : "";   // "" = tagged, symbol unreadable → the nosym sentence
 }
-/* 事件列「已自動暫停下單 — 」後面那句:帶標的;讀不到標的用沒有標的的那句 */
-function trHaltUnconfirmedNote(h) {
+/* 事件列「已自動暫停下單 — 」後面那句:帶標的;讀不到標的用沒有標的的那句。acct:只停了那一個帳戶,跟送單時卡住同一句 */
+function trHaltUnconfirmedNote(h, acct) {
   const sym = trHaltUnconfirmedSym(h);
+  if (acct) return sym ? t("tr.ov.evExecHangAcctNote", { sym }) : t("tr.ov.evExecHangAcctNoteNosym");
   return sym ? t("tr.ov.evHaltUnconfirmedNote", { sym }) : t("tr.ov.evHaltUnconfirmedNoteNosym");
 }
 /* 已暫停時(多半是用戶自己按的)停放單帳戶讀 3 次對不上:對帳器不改 HALT 的原因,記進 halt.unexplained(lib/guard.annotate_halt,
@@ -3980,8 +3981,9 @@ function trStateShort(p) { return p.bad ? t("cx.failShort") + (p.top ? " · " + 
 /* 看著一個帳戶(帳戶層):狀態詞就是帳戶表那一列的詞,只寫一個;後面只接要動作的那一句(設計稽核必修 7;= 網頁 pfScopeBits)。
    指令在途、還沒讀到、帳戶表也寫「—」的照原句。不是帳戶視圖回 null */
 function trScopeParts(p) {
-  const r = trReport(), W = TR.st && TR.st.whole; if (!r || !r.__acct || r.__mhalt || !W || trPendHere(r)) return null;
-  const keep = TR.st; let v = null, why = "";
+  const r = trReport(); if (!r || !r.__acct || r.__mhalt) return null;
+  const keep = TR.st, W = keep && keep.whole; if (!W || trPendHere(r)) return null;
+  let v = null, why = "";
   TR.st = W;
   try { const a = trAcctList(W.report, (x) => trVenueLabel(x, true)).find((x) => x.id === r.__acct); if (a) { v = trAcctRowView(W, a); why = trAcctWhy(a, v.word); } } finally { TR.st = keep; }
   if (!v || v.word === "unknown") return null;
@@ -7741,13 +7743,13 @@ function trHistTipBtn(text, tip, fk) {
 function trPaintHist() {
   const box = $("tr-hist"), r = trReport() || {};
   const orders = trOrdersShown(r).slice().reverse();
-  if (!trShould("hist", box, [orders, trUnit(), TR.list.map((x) => x.displayName)])) return;
+  if (!trShould("hist", box, [orders, trUnit(), TR.list.map((x) => x.displayName), trMulti(r) && !r.__acct ? trAcctList(r).map((a) => [a.id, a.name]) : null])) return;
   const refocus = trPosFocusOf(box), tipWasOn = !!trHistTipAt;
   trHistTipHide();
   box.textContent = "";
   box.appendChild(trSec(trEl("span", "label", t("tr.recentOrders"))));
   if (!orders.length) { box.appendChild(trEl("div", "pf-state", t("tr.noOrders"))); return; }
-  const log = trEl("div", "pf-log");
+  const byAcct = trMulti(r) && !r.__acct, log = trEl("div", byAcct ? "pf-log has-acct" : "pf-log");   // 全部帳戶:最後一欄寫帳戶名(= 網頁)
   orders.forEach((o) => {
     if (!o || typeof o !== "object") return;
     // fill_state:runtime portfolio_reporter.pair_unconfirmed_orders 配好的(各表面同一份規則,這裡只照著畫)
@@ -7795,7 +7797,8 @@ function trPaintHist() {
     else if (fstate === "unfilled") row.appendChild(trEl("span", "px", t("tr.fillNone")));
     else if (fstate === "late" && !px.length) row.appendChild(trEl("span", "px", t("tr.pxUnreported")));
     else row.appendChild(trEl("span", "px mono", px.length ? "@ " + px.join(" → ") : ""));
-    row.appendChild(trEl("span", "ex mono", trVenueLabel(String(o.exchange || ""), true)));
+    const oid = byAcct ? String(o.account || o.exchange || "") : "";
+    row.appendChild(oid ? trAcctNameEl(r, oid) : trEl("span", "ex mono", trVenueLabel(String(o.exchange || ""), true)));
     log.appendChild(row);
   });
   box.appendChild(log);
@@ -10180,13 +10183,25 @@ function trCtproEvRow(body, e, back) {
   body.append(trEl("span", e.p1 === true ? "err" : "hl", t(e.p1 === true ? "ctp.evLag1" : "ctp.evLag")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod));
   if (e.p1 === true) body.append(" ", trEl("span", "dim", "— " + t("ctp.evLag1Note")));
 }
+/* 多帳戶「全部帳戶」:事件列右欄寫帳戶名,title 全名 · 交易所(= 網頁 ovEventRow 的 is-acct)。看著一個帳戶、整台的事件不出 */
+function trEvAcctCell(r, d) {
+  const id = trMulti(r) && !r.__acct && d && typeof d === "object" && typeof d.account === "string" ? d.account : "";
+  if (!id) return null;
+  return trAcctNameEl(r, id, trAcctNameClean(d.account_name));
+}
+function trAcctNameEl(r, id, given) {
+  const lab = (v) => trVenueLabel(v, true), nm = given || trAcctName(r, id, lab), x = trEl("span", "ex is-acct", nm);
+  x.title = nm + " · " + lab(trAcctVenue(id));
+  return x;
+}
 function trOvEvents(r, z) {
   const frag = document.createDocumentFragment(), label = trEl("span", "label", t("tr.ov.events")); label.id = "tr-ev-label";
   const from = trOvFrom() * 1000, rows = [];
   frag.appendChild(trSec(label, trOvFills(r)));
   // 看著一個帳戶:別的帳戶的事件不列(同網頁 ovEventRow);沒帶帳戶的是整台的,照列
   const evOther = (d) => !!r.__acct && !!d && typeof d.account === "string" && !!d.account && d.account !== r.__acct;
-  const push = (ms, build, data) => { if (ms != null && ms >= from) rows.push({ ms, build, data }); };   // data:事件的 payload(團隊主機的操作者欄讀 actor_name)
+  // data:事件的 payload(團隊主機的操作者欄讀 actor_name);from2:帶 account 的那份(沒有平台事件的下單失敗列用)
+  const push = (ms, build, data, from2) => { if (ms != null && ms >= from) rows.push({ ms, build, data, acct: trEvAcctCell(r, from2 || data) }); };
   /* 這台電腦:從這個 app 的畫面做的動作(宿主在指令 ack 成功時記的;聊天裡做的不會有)。
      雲端:平台的事件流(/cloud/events),欄位包在 data 裡、型別也多得多——認不得的型別不畫(沒有文案就是一行代號)。
      有了它,「已暫停下單」那一列在恢復之後不會消失,也才有「已恢復下單 / 已連接 / 已解除」。 */
@@ -10203,6 +10218,12 @@ function trOvEvents(r, z) {
     .concat(ui.filter((ev) => ev && ev.type === "reconciler_hang_halted" && typeof ev.ts === "number").map((ev) => ({ ms: ev.ts * 1000, acct: evAcct(ev.data) }))).filter((x) => x.ms != null);
   const hangDup = (src, ms, acct) => src === "hang_watch" && ms != null && hangMs.some((x) => x.acct === acct && x.ms - ms >= -120000 && x.ms - ms <= 900000);
   const machineEvs = trEvMerge(r.events), failLatest = {};
+  // 送單時卡住(execution_interrupted,cause hang)與同一個帳戶、同一個標的的自動暫停是同一次事故:時間窗同 hangDup,只留前者(設計稽核 §3.2)
+  const execHangs = (Array.isArray(r.events) ? r.events : []).map((ev) => ({ type: ev && ev.type, ms: ev ? trMs(ev.ts) : null, d: trEvPayload(ev) || {} }))
+    .concat(ui.map((ev) => ({ type: ev && ev.type, ms: ev && typeof ev.ts === "number" ? ev.ts * 1000 : null, d: (ev && ev.data) || ev || {} })))
+    .filter((x) => x.type === "execution_interrupted" && x.d.cause === "hang" && x.ms != null && evAcct(x.d));
+  const unconfDup = (h, ms, acct) => { const sym = acct && ms != null ? trHaltUnconfirmedSym(h) : null;
+    return sym != null && execHangs.some((x) => evAcct(x.d) === acct && x.ms - ms >= -120000 && x.ms - ms <= 900000 && (!sym || trHangKeys(x.d.keys).split(", ").indexOf(sym) >= 0)); };
   ui.map((ev) => [ev, ev && ev.data && typeof ev.data === "object" ? ev.data : ev]).concat(machineEvs.map((ev) => [ev, trEvPayload(ev)])).forEach(([ev, d]) => {
     const ms = ev && ev.type === "strategy_failed" && d && typeof d.strategy === "string" ? trMs(ev.ts) : null;
     if (ms != null && !(failLatest[d.strategy] >= ms)) failLatest[d.strategy] = ms;
@@ -10213,7 +10234,7 @@ function trOvEvents(r, z) {
     if (!ev || typeof ev.ts !== "number" || typeof ev.type !== "string") return;
     if (evOther(ev.data)) return;
     const d = ev.data && typeof ev.data === "object" ? ev.data : ev;   // 平台格式的欄位在 data;這台電腦那一份直接放最外層
-    if (ev.type === "halt" && hangDup(d.source, ev.ts * 1000, evAcct(d))) { lastRun = "halt"; return; }
+    if (ev.type === "halt" && (hangDup(d.source, ev.ts * 1000, evAcct(d)) || unconfDup(d, ev.ts * 1000, evAcct(d)))) { lastRun = "halt"; return; }
     const venue = trVenueLabel(String(d.venue || ""), true);
     let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null, pre = null, fx = null;
     // 誰按的看 source(鏡射平台的 _HALT_AUTO_SOURCES);這台電腦記的那一筆沒有 source = 人按的
@@ -10221,7 +10242,7 @@ function trOvEvents(r, z) {
     if (ev.type === "halt" && d.unexplained === true) { head = t("tr.ov.evHaltUnexplained"); lv = 1; code = trUnxSym(d) || null; note = t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(d) }); tip = typeof d.reason === "string" && d.reason ? d.reason : null; unxSeen.add(String(d.park_id || "")); }
     // 這次平倉什麼都沒平、只有台指期休市留著:照一般暫停寫,台指期由緊接的 kept 列講
     // CTPro 模式的暫停:附註寫 CTPro 照最後的口數守著——「平倉與停損停利照常執行」不是事實(12-07 事件表、R11 最終 必改 4)
-    else if (ev.type === "halt" || ev.type === "halt_close") { lv = trEvLevel(ev.type, d); const closes = lv !== 1 && trHaltCloses(ev.type, trHaltNow(ev, d, r)); head = t(lv === 1 || d.source === "hang_watch" ? "tr.ov.evHaltAuto" : closes ? "tr.ov.evHaltClose" : d.by === "phone" ? "tr.ov.evHaltPhone" : "tr.ov.evHalt"); note = d.source === "hang_watch" ? t("tr.ov.evHaltHangNote") : trHaltUnconfirmedSym(d) != null ? trHaltUnconfirmedNote(d) : closes ? null
+    else if (ev.type === "halt" || ev.type === "halt_close") { lv = trEvLevel(ev.type, d); const closes = lv !== 1 && trHaltCloses(ev.type, trHaltNow(ev, d, r)); head = t(lv === 1 || d.source === "hang_watch" ? "tr.ov.evHaltAuto" : closes ? "tr.ov.evHaltClose" : d.by === "phone" ? "tr.ov.evHaltPhone" : "tr.ov.evHalt"); note = d.source === "hang_watch" ? t("tr.ov.evHaltHangNote") : trHaltUnconfirmedSym(d) != null ? trHaltUnconfirmedNote(d, evAcct(d)) : closes ? null
       : trCtpHaltMode(r) ? t("ctp.evHaltNote") : trHaltStopsAll(d) || trHaltFreeze(r) ? null : t("tr.ov.evHaltNote"); uiHalts.push({ ms: ev.ts * 1000, acct: evAcct(d) }); lastRun = "halt"; }
     // 前一筆是暫停才叫「恢復」;第一次啟動(或之前的暫停不在紀錄裡,例如對帳器自動暫停)寫「已啟動下單」。標題已經講完,不帶說明
     else if (ev.type === "resume" || ev.type === "resume_wait") { head = t(lastRun === "halt" ? "tr.ov.evResume" : "tr.ov.evStart"); lastRun = "resume"; }
@@ -10235,7 +10256,7 @@ function trOvEvents(r, z) {
   });
   // 目前的 HALT(狀態檔的現況):畫面上按的那一次已經在上面了,兩分鐘內的同一件事不重複列;自動暫停、聊天裡的暫停只有這裡看得到
   const halt = r.halt || {}, haltMs = trMs(halt.at), haltAcct = r.__acct && !r.__mhalt ? r.__acct : "";   // 帳戶視圖上的 halt 是這個帳戶自己的;整台停著時是整台的。畫面按的那筆(daemon uiEvent)沒記帳戶,照舊只比時間
-  if (halt.halted && !uiHalts.some((x) => haltMs != null && (x.acct === "" || x.acct === haltAcct) && Math.abs(x.ms - haltMs) < 120000) && !hangDup(halt.source, haltMs, haltAcct)) push(haltMs, (body) => {
+  if (halt.halted && !uiHalts.some((x) => haltMs != null && (x.acct === "" || x.acct === haltAcct) && Math.abs(x.ms - haltMs) < 120000) && !hangDup(halt.source, haltMs, haltAcct) && !unconfDup(halt, haltMs, haltAcct)) push(haltMs, (body) => {
     // 顏色照級別(execute / settings 的暫停由 execution_interrupted / settings_unsafe 那列當 P1,這列不再紅一次);字照舊
     // agent 自己按的急停寫「已暫停下單」,同雲端事件流那一列與頁首(Wei 12-16);其他不是人按的照舊「已自動暫停下單」
     const auto = !!halt.source && halt.source !== "web";
@@ -10243,7 +10264,7 @@ function trOvEvents(r, z) {
     body.appendChild(trEl("span", trEvClass(trEvLevel("halt", halt)), auto ? t(trAgentHalt(halt) ? "tr.ov.evHalt" : "tr.ov.evHaltAuto") : t(closes ? "tr.ov.evHaltClose" : trHaltByPhone(halt) ? "tr.ov.evHaltPhone" : "tr.ov.evHalt")));
     // 平倉那一列標題已經講完,不帶說明(設計稽核 S2);什麼單都不送的暫停也只留標題(0.1.62 Wei:「已暫停下單」就夠,說明在頁首原因行)
     if (halt.source === "hang_watch") body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evHaltHangNote")));   // 下單程式反覆卡住(0.1.58)
-    else if (trHaltUnconfirmedSym(halt) != null) body.append(" ", trEl("span", "dim", "— " + trHaltUnconfirmedNote(halt)));
+    else if (trHaltUnconfirmedSym(halt) != null) body.append(" ", trEl("span", "dim", "— " + trHaltUnconfirmedNote(halt, haltAcct)));
     else if (!closes && trCtpHaltMode(r)) body.append(" ", trEl("span", "dim", "— " + t("ctp.evHaltNote")));   // CTPro 模式(R11 必改 4)
     else if (!closes && trExitsRun(r)) body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evHaltNote")));   // 凍結、全停、下單程式沒在跑時平倉停損也不走,不能講照常執行(同頁首,trExitsRun)
   });
@@ -10298,7 +10319,7 @@ function trOvEvents(r, z) {
       if (strat) body.append(" ", strat);
       if (trOrderErrParse(raw, e)) body.append(" ", trEl("span", "dim", "— " + trOrderErrText(twn ? sym + " " + twn : sym, raw, e)));   // 認得的原因:整句在地化(句子自己帶標的;台股帶名字)
       else { body.append(" ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); body.append(" ", trEl("span", "dim", "— " + raw.slice(0, 160))); }
-    });
+    }, null, e);
   });
   const gateEv = trEvGateEv(machineEvs, TR.env === "local");
   machineEvs.forEach((ev) => {
@@ -10310,7 +10331,7 @@ function trOvEvents(r, z) {
       trEvBody(body, txt[0], txt[1], txt.recovered ? txt[2] : trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]);
       if (txt.ask) trEvFailAskBtn(body, ev, evd, txt[6]);
       else if (ev === gateEv && !txt.recovered) trEvDataGate(body);
-    });
+    }, null, evd);
   });
   /* 讀不到就說讀不到:絕不可以把「這一輪沒讀到」畫成「這段期間沒有事件」(同權益曲線的先例——讀不到就不畫,不斷言)。
      報告裡的那幾種(下單、現在的 HALT、下單失敗)是另一個來源,讀得到就照列,所以這一句是加在清單上面、不取代清單。 */
@@ -10333,6 +10354,7 @@ function trOvEvents(r, z) {
     }
     const row = trEl("div", "ev-row"), body = trEl("span", "body");
     row.append(trEl("span", "ts mono", trHM(x.ms)), body); x.build(body);
+    if (x.acct) row.appendChild(x.acct);
     // 團隊主機:右側多一欄操作者(沒有 actor 的事件留空);單人主機不出這一欄
     const who = TR.env === "cloud" && typeof teamEvWho === "function" ? teamEvWho(TR.st, x.data) : null;
     if (who != null) { const w = trEl("span", "who", who); if (who) w.title = who; row.appendChild(w); }

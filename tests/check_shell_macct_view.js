@@ -57,5 +57,31 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const a = head(env, {}, { all: true, a3: nokey }), b = head(env, {}, { a3: nokey }), c = head(env, nokey);
       ok(env + " 必修 6:全部帳戶時任一帳戶紅就亮、念幾個;看著好的那個不亮、只念名字;看著壞的那個才亮", a.dot === 1 && /^macct\.ariaN/.test(a.aria) && b.dot === 0 && /^macct\.aria\{/.test(b.aria) && c.dot === 1 && /^macct\.aria\{/.test(c.aria), [a, b, c]); }
   }
+  // 必修 9、§3.2:事件列右欄的帳戶名;帶帳戶的結果不明用帳戶那句;送單時卡住跟同一次的自動暫停只列一列
+  for (const env of ["cloud", "local"]) {
+    const T1 = T0 / 1000, ev = (type, ts, data) => ({ type, ts: T1 - ts, data });
+    const list = (evs, o) => { const w = world({ env, a2: (o || {}).a2 }); w.S.scope = (o || {}).scope || null; w.S.ov.ui = env === "cloud" ? evs : evs.map((e) => ({ type: e.type, ts: e.ts, ...e.data }));
+      if ((o || {}).name) w.run("__S").st.report.trade_accounts.find((x) => x.id === "okx__a2").name = o.name;
+      const r = w.run("trReport")(), v = (o || {}).scope ? w.run("trAcctLens")(r, o.scope) : r;
+      const frag = w.run("trOvEvents")(v, false); return byCls(frag, "ev-row").map((x) => { const e = byCls(x, "ex")[0]; return { text: byCls(x, "body")[0].textContent, ex: e ? e.textContent : null, cls: e ? e.className : null, title: e ? e.title : null }; }); };
+    const halt = (acct, more) => ({ source: "reconciler", reason: "[order_unconfirmed_unparked] BTCUSDT: x", ...(acct ? { account: acct } : {}), ...(more || {}) });
+    { const x = list([ev("halt", 60, halt("okx__a2")), ev("halt", 90, halt("okx__a3", { account_name: "主帳" })), ev("halt", 600, halt(null))], { name: "OKX 副帳" });
+      ok(env + " 必修 9:全部帳戶 → 右欄是帳戶名(事件帶的 → 清單 → 交易所),title 全名 · 交易所;整台的不寫", x.length === 3 && x[0].ex === "OKX 副帳" && /is-acct/.test(x[0].cls) && x[0].title === "OKX 副帳 · OKX" && x[1].ex === "主帳" && x[2].ex === null, x);
+      ok(env + " §3.2:帶帳戶的用帳戶那句,整台的照舊", /tr\.ov\.evExecHangAcctNote\{/.test(x[0].text) && /tr\.ov\.evHaltUnconfirmedNote\{/.test(x[2].text), x); }
+    { const x = list([ev("halt", 60, halt("okx__a2"))], { scope: "okx__a2" }); ok(env + " 必修 9:看著一個帳戶 → 不寫帳戶名", x.length >= 1 && x.every((y) => y.ex === null), x); }
+    const hangEv = (sym, acct) => ev("execution_interrupted", 50, { cause: "hang", keys: sym, ...(acct ? { account: acct } : {}) });
+    { const n = (evs) => list(evs).length;
+      ok(env + " §3.2:同一次事故併成一列;別的帳戶、別的標的、隔太久的照列", n([hangEv("BTCUSDT", "okx__a2"), ev("halt", 60, halt("okx__a2"))]) === 1 && n([hangEv("BTCUSDT", "binance"), ev("halt", 60, halt("okx__a2"))]) === 2
+        && n([hangEv("ETHUSDT", "okx__a2"), ev("halt", 60, halt("okx__a2"))]) === 2 && n([hangEv("BTCUSDT", "okx__a2"), ev("halt", 2000, halt("okx__a2"))]) === 2
+        && n([hangEv("BTCUSDT", null), ev("halt", 60, halt(null))]) === 2); }
+  }
+  // 交易歷史:全部帳戶時最後一欄是帳戶名
+  { const w = world({ env: "cloud" }), hist = () => { w.$("tr-hist").textContent = ""; w.S.sig = {}; w.S.tab = "hist"; const sc = w.run("trScopeTabAcct")(), p = w.run("trPaintHist"); if (sc) w.run("trLensRun")(sc, p, p); else p(); return byCls(w.$("tr-hist"), "ex").map((e) => e.textContent + "|" + e.className); };
+    w.run("__S").st.report.trade_accounts.find((x) => x.id === "okx__a2").name = "OKX 副帳";
+    w.run("__S").st.report.venues.okx = { credentials: true, pair: true, order: true, account: true };
+    w.run("__S").st.report.orders = [{ ts: T0 / 1000 - 60, symbol: "BTCUSDT", action: "BUY", exchange: "okx", account: "okx__a2", signed_diff: 10 }, { ts: T0 / 1000 - 90, symbol: "BTCUSDT", action: "BUY", exchange: "binance", signed_diff: 10 }];
+    const all = hist(); w.S.scope = "okx__a2"; const one = hist();
+    ok("交易歷史:全部帳戶寫帳戶名,看著一個帳戶寫交易所", all.slice().sort().join() === "OKX 副帳|ex is-acct,binance|ex is-acct", [all, one]);
+    ok("交易歷史:看著一個帳戶不寫帳戶名", one.length === 1 && one.every((x) => !/is-acct/.test(x)), one); }
   console.log(red ? "\n" + red + " FAIL" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

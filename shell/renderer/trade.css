@@ -670,6 +670,9 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ev-row .hl { color: var(--ink); font-weight: 600; }
 .ev-row .err { color: var(--color-redText); font-weight: 600; }   /* P1:要你處理(同網頁 .ev-row .err) */
 .ev-row .dim { color: var(--ink-3); }
+.ev-row .ex { flex: none; margin-left: auto; color: var(--ink-3); }
+.ex.is-acct { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* 全部帳戶:唯一分得出帳戶的地方,窄欄不藏(同網頁) */
+.ev-row .ex + .who { margin-left: 0; }
 
 /* ---- 中欄可窄到 288(視窗 1024):同一張表收欄,不改骨架。<520 標的併到策略名下 ---- */
 .sub-sym { display: none; font-size: 11px; color: var(--ink-3); word-break: keep-all; overflow-wrap: break-word; }
@@ -722,7 +725,10 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .pf-log-row .ts { width: 84px; }
   /* 一次只能連一個交易所,狀態帶已經寫了是哪一家:窄欄時這一欄是多餘的;單位同部位表收到表下一行 */
   .pf-log-row .ex, .pf-log-row .ccy:not(.lots) { display: none; }   /* 「口」不收:沒有單位的口數會被讀成錢 */
+  .ex.is-acct { max-width: 96px; }
+  .pf-log-row .ex.is-acct { display: block; }
   .pf-log { grid-template-columns: max-content max-content max-content max-content max-content; }   /* .ex 收起來,少一欄 */
+  .pf-log.has-acct { grid-template-columns: max-content max-content max-content max-content max-content max-content; }
 }
 /* app.js 的 MAIN_MIN = 480:現行設定下這一段不會觸發,留著當保險(哪天中欄下限調低才用得到) */
 @container (max-width: 400px) {
