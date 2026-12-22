@@ -17,6 +17,8 @@ poll (_ctpro_tamper_poll) run against one virtual clock; Shioaji and CTPro are f
      interval is what is left of the day over what is left of the count; slower reads first, then entries, closes last
   N  past the lines a close still has its reads: a login past the third line, a session lost there; an exit CTPro does not
      follow is still said, on three reads
+  F  a failed read past the first line, through CTPro or not: three retries a minute apart, then every 15 minutes, a
+     re-login not a new three; a good read starts them again; past the third line nothing is retried off CTPro
 
 Run: cd blave-agent && .venv/bin/python tests/check_ctpro_sinopac_reads.py
 """
@@ -555,13 +557,13 @@ def spent(total):
     return f
 
 
-def afternoon(total, then, net=lambda t: 1, hours=3.0):
+def afternoon(total, then, net=lambda t: 1, hours=3.0, route=True):
     first = spent(total)
 
     def f():
         first()
         clock.t >= at(15, 10) and then()
-    return run(at(13, 20), hours, net, [(at(13, 25), net(0), net(0))], used=40, extra=f)
+    return run(at(13, 20), hours, net, [(at(13, 25), net(0), net(0))] if route else [], used=40, extra=f, route=route)
 
 
 def once(fn):
@@ -624,7 +626,7 @@ def miss():
 
 api = afternoon(CEIL + 40, once(miss), net=one_miss)
 got = [round((t - at(15, 10)) / 60) for t in api.reads if t >= at(15, 10)]
-check(len(got) >= 2 and got[1] <= 16, "N3b one read failed there: retried, not left on the failed snapshot until midnight", got)
+check(len(got) >= 2 and got[1] <= 2, "N3b one read failed there: retried a minute later, not left on the failed snapshot until midnight", got)
 for used in (HARD + 10, CEIL + 10):
     T = at(10)
     api = run(at(8, 20), 3.5, lambda t: 1, [(at(8, 50), 1, 1), (T, 0, 1)], used=used)
@@ -641,6 +643,39 @@ p2, p1 = minutes(at(15))
 check(p1 is not None and p1 <= 15, f"N6 …written before the open: counted from the open, P1 {p1} min after it", (p2, p1))
 api = run(at(8, 20), 3.5, lambda t: 1, [(at(8, 50), 2, 2)], used=HARD + 10)
 check(not [t for t in api.reads if at(8, 50) < t < at(11, 40)], "N7 …a target away from 0 gets none", api.reads)
+
+print("== F a failed read past the first line")
+
+
+def failing(route, used, spans, err="timed out", hours=4.0):
+    """The gaps (seconds) between the reads from the first failing one on; the broker answers none inside `spans`."""
+    def net(t):
+        if any(a <= t < b for a, b in spans):
+            raise RuntimeError(err)
+        return 1
+    api = afternoon(used, lambda: None, net, hours, route)
+    got = [t for t in api.reads if t >= spans[0][0]]
+    return [round(b - a) for a, b in zip(got, got[1:])], got
+
+
+def near_s(gaps, want):
+    return len(gaps) >= len(want) and all(abs(g - x) <= 25 for g, x in zip(gaps, want))
+
+
+first = {}
+for route, used in ((True, SOFT + 10), (False, w.QUERY_SOFT + 10)):
+    how = "through CTPro" if route else "Blave Direct"
+    t0 = first[route] = [t for t in afternoon(used, lambda: None, route=route).reads if t >= at(15, 10)][0]
+    gaps, _ = failing(route, used, [(t0 - 1, t0 + 5)])
+    check(near_s(gaps, [60, 900]), f"F1 {how}, {used} spent: one read fails, the next is a minute later, then the schedule", gaps)
+    gaps, _ = failing(route, used, [(t0 - 1, t0 + 1700)])
+    check(near_s(gaps, [60, 60, 60, 900, 900]), f"F2 …no answer for 28 minutes: three retries a minute apart, then every 15 minutes", gaps)
+    gaps, _ = failing(route, used, [(t0 - 1, t0 + 5), (t0 + 900, t0 + 1100)])
+    check(near_s(gaps, [60, 900, 60, 60, 60]), "F3 …a good read, then failing again: three more", gaps)
+    gaps, _ = failing(route, used, [(t0 - 1, t0 + 5400)], err="SessionNotEstablished")
+    check(sum(g < 600 for g in gaps[:6]) <= 4, "F4 …the session lost and logged in again while it lasts: not three more each time", gaps)
+gaps, got = failing(False, w.QUERY_CEIL - 4, [(at(14, 45), at(23))])
+check(len(got) <= 2, "F5 Blave Direct at the third line: the retries are refused as before", (gaps, len(got)))
 
 print(f"\ncheck_ctpro_sinopac_reads: {red} FAILED" if red else "\ncheck_ctpro_sinopac_reads: all ok")
 sys.exit(1 if red else 0)

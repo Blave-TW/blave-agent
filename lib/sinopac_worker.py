@@ -44,12 +44,15 @@ before it is made, per Taipei calendar day, in state/sinopac_query_count.json an
 - the pre-send read is positions only. At QUERY_SOFT the cadence drops to POS_SOFT_S; at QUERY_HARD
   scheduled reads stop and entries are refused before any call (closes, their settle read and the
   login confirm still go); from QUERY_CEIL only a close's own reads (its pre-send read, the settle read
-  after a send) are made, up to QUERY_STOP; from QUERY_STOP nothing is called at all (Wei 12-21).
+  after a send) are made, up to QUERY_STOP; from QUERY_STOP nothing is called at all (Wei 12-21). A failed read is
+  tried again after POLL_S; past QUERY_SOFT only FAIL_SOON_READS times in a row, then every POS_SOFT_S.
 - while CTPro sends for 永豐 (its own sign-in on the same account, its queries in the same 1,000): the first
   three lines come down by what CTPro is assumed to ask that day (limits), QUERY_STOP by what it has asked by now,
   and positions are read — held or flat, a lot closed or added by hand is not seen otherwise — every
   <session time left today> / <reads left under the first line>, POS_CTPRO_MIN_S to POS_SOFT_S. A login's confirm
-  reads go on to QUERY_STOP then: no exit is written and no close confirmed before them.
+  reads go on to QUERY_STOP then: no exit is written and no close confirmed before them. That last line is 1,000 less
+  what CTPro is assumed to have asked so far (Tuesday to Friday 835 at noon, 620 at midnight): queries made while it
+  was higher are not taken back, so a user closing again and again all day can take the two together past 1,000.
 `read_at` is restamped every POLL_S whatever the cadence (lib/account_sinopac's liveness check);
 `query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
 worker that stamps without reading.
@@ -244,6 +247,7 @@ READ_RELOGIN_NOT_READY_S = 120
 LOGIN_CONFIRM_S = 30
 SESSION_LOST_ERR = "永豐連線中斷"  # the login record's error after a session-lost exit (_wait_retry's wording)
 READ_RELOGIN_S = 1800
+FAIL_SOON_READS = 3   # past QUERY_SOFT: failed reads in a row retried after POLL_S, the later ones after POS_SOFT_S
 # 永豐's daily maintenance, Taipei time: a 500 from a read inside it is waited out like its 503s.
 # MEASURED, not published (no daily window found in SinoPac's or Shioaji's docs, 11-26): 29026's
 # 500s began 05:10 and the 503s ran from 05:35 (11-25). To be confirmed with SinoPac.
@@ -1429,14 +1433,15 @@ def _login_stopped(err, reason="UNKNOWN"):
 
 
 def _retry_state():
-    """{failures, retry_at, error, since, announced_at} of the running streak of unanswered logins
-    (since: its first failure; announced_at: its last exchange_unreachable)."""
-    none = {"failures": 0, "retry_at": 0.0, "error": None, "since": None, "announced_at": None}
+    """{failures, retry_at, error, since, announced_at, reads} of the running streak of unanswered logins
+    (since: its first failure; announced_at: its last exchange_unreachable; reads: the failed reads before it)."""
+    none = {"failures": 0, "retry_at": 0.0, "error": None, "since": None, "announced_at": None, "reads": 0}
     try:
         s = load_json(RETRY_PATH, encoding="utf-8")
         st = {"failures": int(s.get("failures") or 0), "retry_at": float(s.get("retry_at") or 0),
               "error": s.get("error"), "since": float(s["since"]) if s.get("since") else None,
-              "announced_at": float(s["announced_at"]) if s.get("announced_at") else None}
+              "announced_at": float(s["announced_at"]) if s.get("announced_at") else None,
+              "reads": int(s.get("reads") or 0)}
     except FileNotFoundError:
         return none
     except (OSError, ValueError, AttributeError, TypeError):
@@ -1588,7 +1593,7 @@ def _login_with_retry(c, bound_key=None, streak=None, until=None):
     25, 30, then every 2 h; one retry is moved onto the 30-min P1 mark), never while HALT is set (as the
     reconciler's: that event says trading resumes by itself). Any other failure stops
     (_login_stopped). The record of the good login stays: _serve drops it after LOGIN_STABLE_S.
-    `streak` (a dict) gets the ended streak's since / announced_at: _serve runs that outage clock on
+    `streak` (a dict) gets the ended streak's since / announced_at / reads: _serve runs that outage on
     while its reads stay unanswered. `until`: the trading window's end — None once it passes with no
     login (the window is given up, never retried all weekend)."""
     st = _retry_state()
@@ -1643,11 +1648,11 @@ def _login_with_retry(c, bound_key=None, streak=None, until=None):
         # the streak is over: a crash later in this session restarts on the ladder (failures,
         # retry_at kept) but must not date an unreachable notice from this streak's start
         try:
-            _atomic_write(RETRY_PATH, dict(st, error=None, since=None, announced_at=None))
+            _atomic_write(RETRY_PATH, dict(st, error=None, since=None, announced_at=None, reads=0))
         except OSError as e:
             _log(f"login retry state not reset ({type(e).__name__})")
         if streak is not None:
-            streak.update(since=st["since"], announced_at=st["announced_at"])
+            streak.update(since=st["since"], announced_at=st["announced_at"], reads=st["reads"])
         return out
 
 
@@ -2033,9 +2038,9 @@ def _serve(c=None):
     global _KEY_FP
     bound_key = sinopac_vault.bound_env(c["sinopac_api_key"], c["sinopac_secret_key"])["sinopac_api_key"]
     _KEY_FP = bound_key
-    # the account unreadable since (and its last exchange_unreachable): carried over a re-login,
-    # cleared by a good read
-    outage = {"since": None, "announced_at": None}
+    # the account unreadable since (its last exchange_unreachable, its failed reads): carried over a
+    # re-login, cleared by a good read
+    outage = {"since": None, "announced_at": None, "reads": 0}
     cur = _carried(bound_key, time.time())  # the last good read: what a waiting or closed snapshot carries
     _PUB.update(snap=None, at=0.0)
     api = acct = held = feed = None
@@ -2163,7 +2168,10 @@ def _serve(c=None):
                 except Exception as e:
                     now = time.time()
                     fail_since = fail_since or now
-                    fail_retry_at = now + (POLL_S if used < limits(now)[0] else POS_SOFT_S)
+                    outage["reads"] += 1
+                    # no exit goes on a failed read: past the first line too, the next few come as soon
+                    soon = used < limits(now)[0] or outage["reads"] <= FAIL_SOON_READS
+                    fail_retry_at = now + (POLL_S if soon else POS_SOFT_S)
                     confirm_at = fail_retry_at
                     err_kind = session_lost(e)
                     outage["since"] = outage["since"] or now
@@ -2201,7 +2209,7 @@ def _serve(c=None):
                     fail_since = None
                     _quote_call(feed, "session_up")
                     _note_recovered(outage, time.time())
-                    outage.update(since=None, announced_at=None)
+                    outage.update(since=None, announced_at=None, reads=0)
                     fresh = dict(cur or {}, **part)
                     fresh.update(ok=True, error=None, currency="TWD")
                     if "positions" in part:
@@ -2317,7 +2325,7 @@ def _carry_outage(outage, now):
         return
     st = _retry_state()
     st.update(error=SESSION_LOST_ERR, since=min(outage["since"], st["since"] or outage["since"]),
-              announced_at=max(outage["announced_at"] or 0, st["announced_at"] or 0) or None,
+              announced_at=max(outage["announced_at"] or 0, st["announced_at"] or 0) or None, reads=outage["reads"],
               retry_at=max(st["retry_at"], now))
     try:
         _atomic_write(RETRY_PATH, st)
