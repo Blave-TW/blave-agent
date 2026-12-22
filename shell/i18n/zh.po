@@ -1720,6 +1720,19 @@ msgstr "{venue} 帳戶一度讀不到，現在正常"
 msgid "tr.s.presStopped"
 msgstr "登入已停止"
 
+# 台灣期貨商休市、還沒讀到帳戶(帳戶讀數的 waiting;trWaitRead):不是連接失敗
+msgid "tr.wait.st"
+msgstr "等開盤"
+
+msgid "tr.wait.at"
+msgstr "{when} 自動連上{venue}"
+
+msgid "tr.wait.open"
+msgstr "開盤前自動連上{venue}"
+
+msgid "pres.head.retry"
+msgstr "連不到統一，{time} 自動再試。新單與平倉先停。"
+
 msgid "tr.presStopped"
 msgstr "統一登入已停止，新單與平倉都送不出去。"
 
@@ -9836,6 +9849,16 @@ msgstr "連線中…"
 msgid "pres.s.workerFail"
 msgstr "沒有讀到統一帳戶。再試一次，還是不行就看設定 › 帳戶的狀態。"
 
+# 收盤時段走到最後一步、沒有可沿用的讀數(worker.error = MARKET_CLOSED);Closed = 出〔重新確認登入〕,ClosedNoLogin = 週末(president.js PRES_WEEKEND_CONFIRM)
+msgid "pres.s.closed"
+msgstr "現在休市，還讀不到統一帳戶。按「重新確認登入」現在就連，或平日 08:30、14:45 後按「再試一次」。"
+
+msgid "pres.s.closedNoLogin"
+msgstr "現在休市，還讀不到統一帳戶。平日 08:30 或 14:45 後按「再試一次」。"
+
+msgid "pres.reconfirm"
+msgstr "重新確認登入"
+
 msgid "pres.cert.name"
 msgstr "統一憑證"
 
@@ -9967,7 +9990,7 @@ msgstr "改帳號"
 
 
 msgid "pres.err.maint"
-msgstr "統一每天 05:30 到 05:50 維護，這段時間不登入。"
+msgstr "統一每天 05:30–05:50、06:00–07:30 維護，過了再按「確認登入」。"
 
 
 
@@ -13676,6 +13699,9 @@ msgstr "連線中…"
 msgid "sp.s.workerFail"
 msgstr "沒有讀到永豐帳戶。再試一次。"
 
+msgid "sp.s.workerRetry"
+msgstr "連不到永豐，{time} 自動再試。"
+
 msgid "sp.confirm"
 msgstr "確認登入"
 
@@ -13726,7 +13752,7 @@ msgstr "永豐期貨還沒開放，幾分鐘後再試一次。"
 
 # 整框:主機回 WORKER_RUNNING(下單程式已登入或在重試,同一組身分證一次只登入一個)
 msgid "sp.err.workerOn"
-msgstr "永豐下單程式正在連線，等一分鐘再按。"
+msgstr "永豐下單程式正在用這組登入，現在不能做這一步。關掉這個框，看帳戶的狀態。"
 
 # 整框、回表單:主機回 NOT_BOUND(金鑰或憑證不在主機上)
 msgid "sp.err.notBound"
@@ -15079,7 +15105,7 @@ msgid "tc.fail.nolib"
 msgstr "連達錢的元件還沒裝好，重開 Blave 再試。"
 
 msgid "tc.fail.noquote"
-msgstr "這個達錢帳號沒有 Python API 方案，或已到期。"
+msgstr "看不到達錢的報價，可能是休市，開盤後再檢查一次。盤中還看不到，就確認帳號的 Python API 方案。"
 
 # 詳情頁:達錢開著但連線斷了、worker 正在重連(TC_DOWN;達錢定稿 P2-3,只在詳情頁用)
 msgid "tc.fail.down"

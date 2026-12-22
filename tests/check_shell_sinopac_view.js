@@ -97,6 +97,16 @@ ok("STOP 檔每個原因 → 同一組登入失敗畫面(〔重新登入〕進�
   const run = (view, msg) => { const c = { SP: { msg }, sc: null, ctx: {}, ui: () => ({}), spcView: () => view, spAdvance() {} }; vm.createContext(c); vm.runInContext("(() => {" + seg + "})()", c); return c.SP.msg; };
   const m = { code: "WORKER_RUNNING", step: "start" };
   ok("轉成 done → SP.msg 清掉(在算 sig 之前);w-fail 照留", from > 0 && at > from && run("done", m) === null && run("w-fail", m) === m); }
+// 最後一步失敗、下單程式自己在重試(spRetryAt 有值而且還沒到):平靜列講幾點再試、鈕停用到那時;沒在重試或時刻已過 = 紅、照舊。spFailRow 原文實跑
+{ const fr = src.slice(src.indexOf("function spFailRow("), src.indexOf("// 簽署那一列(③)"));
+  const run = (at, off) => { const c = { Date: { now: () => NOW }, spRetryAt: () => at, spReport: () => ({}), spHm, t: (k, v) => k + (v ? ":" + v.time : ""), capBtn: (cls, text, on, id, o) => ({ id, off: !!o }), spStep() {}, SP: {},
+      spWhy: (e) => Object.assign(e, { why: true }), spDesc: (b, on) => Object.assign(b, { desc: on }), capErr: (x, calm) => ({ x, calm: !!calm }), capActs: (b) => ({ b }), capFrag: (...x) => x, capRow: (st, n, r, body) => ({ st, x: body[0].x, calm: body[0].calm, why: !!body[0].why, off: body[1].b.off, desc: !!body[1].b.desc }) };
+    vm.createContext(c); vm.runInContext(fr + "\nthis.go = spFailRow;", c); return JSON.stringify(c.go(off)); };
+  const red2 = (off) => JSON.stringify({ st: "bad", x: "sp.s.workerFail", calm: false, why: false, off, desc: false });
+  ok("w-fail 在自動重試:平靜列、「{time} 自動再試」、〔再試一次〕停用並指到那句", run(S + 600, false) === JSON.stringify({ st: "cur", x: "sp.s.workerRetry:10:10", calm: true, why: true, off: true, desc: true }), run(S + 600, false));
+  ok("w-fail 沒在重試(null)、沒有時刻(0)、時刻已過 → 紅、照舊能按;機器在跑時照舊鎖住", [null, 0, S - 1, S].every((x) => run(x, false) === red2(false)) && run(null, true) === red2(true));
+  ok("w-fail 到點重畫、簽章帶那個時刻", ctx.spWakeAt("w-fail", null, ui(), { now: NOW, retryAt: S + 600 }) === (S + 600) * 1000 && ctx.spWakeAt("w-fail", null, ui(), { now: NOW, retryAt: null }) === null
+    && /retryAt: spRetryAt\(spReport\(\)\) \};/.test(src) && /view === "w-fail" && ctx\.retryAt,/.test(src)); }
 ok("比 STOP 新的確認登入過了 → 往下走(done)", view(STOP("KEY", S - 10)) === "done");
 // 時段
 ok("雲端時段到 18:00;機器給的 next_open_at 還沒到 → s-closed;18 點後 tw_ip → s-twip",

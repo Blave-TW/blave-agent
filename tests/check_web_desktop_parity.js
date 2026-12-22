@@ -363,6 +363,7 @@ const SINO_WEB_ONLY = {
 // 電腦版那一邊:renderer/sinopac.js 用到的每一個 sp.* 要嘛在 SINO_PAIRS,要嘛在這裡附理由
 const SINO_DESKTOP_ONLY = {
   "sp.err.hostOld": "引的是各表面自己的更新鈕(同 SINO_WEB_ONLY.workspace_sino_err_host_old)",
+  "sp.s.workerRetry": "網頁失敗列只看 worker.status,可以直接重按",
   "sp.perm": "本機視角:權限句寫「不設 IP」;雲端是 sp.permCloud", "sp.store": "本機視角的存放句;雲端是 sp.storeCloud", "sp.storeTip": "本機視角;雲端是 sp.storeTipCloud",
   "sp.sim.closed": "本機視角 08:00–20:00;雲端是 sp.sim.closedCloud", "sp.sim.twIp": "本機才有 s-twip(18:00 後只收台灣網路),網頁單主機沒有",
   "sp.err.clock": "「這台電腦的時間」只在本機;雲端落 r-unknown", "sp.err.clockHint": "同 sp.err.clock",

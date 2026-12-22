@@ -22,6 +22,8 @@ const PRES_PROBE_VIEW = { password: "PASSWORD", unknown: "UNKNOWN", cert_mismatc
   maintenance: "MAINTENANCE", timeout: "TIMEOUT", no_credentials: "NOCREDS" };
 // 下單程式自己登入失敗(runtime 寫 worker.error = LOGIN_FAILED:<lib 類別>)→ 同一組畫面
 const PRES_STOP_VIEW = { PASSWORD: "PASSWORD", CERT: "CERT", CERT_MISMATCH: "CERT_MISMATCH", TIMEOUT: "TIMEOUT", MAINTENANCE: "MAINTENANCE" };
+// 收盤那一態週末給不給〔重新確認登入〕:統一週末讓不讓人登入還沒實測過,先不給(句子只留開盤時間);實測登得進再改成 true
+const PRES_WEEKEND_CONFIRM = false;
 // 憑證那一列的錯(runtime 的 PFX_* + 主行程 president_local.js 憑證密碼格式不對的 BAD_PW / NO_CA_PW):密碼類畫在欄位下,其餘畫在檔案卡下
 const PRES_PFX_ERR = { PFX_PASSWORD: "pres.pfx.errPw", BAD_PW: "pres.pfx.errPw", NO_CA_PW: "pres.pfx.errPw", PFX_EXPIRED: "pres.pfx.errExpired", PFX_NOT_PRESIDENT: "pres.pfx.errIssuer",
   PFX_INVALID: "pres.pfx.errFile", PFX_TOO_LARGE: "pres.pfx.errFile", READ_FAILED: "pres.pfx.errRead", PFX_NONE_FOUND: "pres.pfx.errNone" };
@@ -33,7 +35,7 @@ const PRES_FEATURE = { form: "pres_form_saved", tcem: "pres_tcem_open", cert: "p
 const presBlank = () => ({ phase: "prep", scan: null, waitTcem: false, tcemMsg: null, choice: null, acct: "", pw: "", caPw: "",
   source: "found", picked: false, busy: false, msg: null, sent: null, recheck: false, recert: false,
   test: { url: "" }, info: null, seen: {}, sig: null, started: false, setupSent: false, startSent: false, view: null, base: null, readyBurst: false,
-  pendStep: null, pendBtn: null });
+  pendStep: null, pendBtn: null, wake: null });
 /* busy = 在途旗標(擋重入、擋自動推進);畫面看 waitShown("pres")(spec loader-2026-12-11 §一.2:200ms 才出環)。
    pendStep = 清單上按的那一步(出環後那一列畫成進行中);pendBtn = 鈕內等待的是哪一顆(go = 框腳主鈕、again、renew) */
 // 清單上有自己那一列的步驟:這些步驟沒送出去的錯掛在列上(host 記成 probe)
@@ -60,6 +62,9 @@ function presRunning(pc, sent, now) {
   if (pc && typeof pc.busy === "string" && PRES_BUSY_STEP[pc.busy] && upd) return PRES_BUSY_STEP[pc.busy];
   return sent ? sent.step : null;
 }
+// 週末 = 週六夜盤收(05:00)到週一 08:30(台北):平日的 worker 不登入、確認登入也還沒實測的那一整段
+function presWeekend(ms) { const d = new Date(ms + 8 * 3600000), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes(); return wd === 0 || (wd === 6 && m >= 300) || (wd === 1 && m < 510); }
+const presClosedConfirm = (now) => PRES_WEEKEND_CONFIRM || !presWeekend(now);
 /* (president_connect, 畫面自己的狀態, { win, now }) → 態的名字(mockup 的 d-* 家族)。順序有意義:在跑的最先(鈕全鎖),
    再來是要用戶做事的,最後才是往下一步 */
 function presView(pc, ui, ctx) {
@@ -84,11 +89,15 @@ function presView(pc, ui, ctx) {
   const ls = pc && pc.login_stop && typeof pc.login_stop === "object" ? pc.login_stop : null;
   if (worker.status === "ok" && ls && !(probe.status === "ok" && (probe.at || 0) > (ls.at || 0))) return "d-" + (PRES_STOP_VIEW[String(ls.kind || "")] || "UNKNOWN");
   if (worker.status === "ok") return "d-done";
-  if (worker.status === "failed" && wErr.indexOf("LOGIN_FAILED") !== 0) return "d-finish-fail";
+  // 收盤時段走到最後一步(MARKET_CLOSED):之後按的〔重新確認登入〕有結果就照結果畫——過了往最後一步走,沒過畫那一類登入失敗;
+  // 不這樣畫會停在休市那句,密碼錯看不到、用戶一直重按,每按一次真的登入一次(連錯會被統一鎖)
+  const confirmed = wErr === "MARKET_CLOSED" && (probe.at || 0) > (worker.at || 0) && (probe.status === "ok" || (probe.status === "failed" && typeof probe.state === "string"));
+  // worker.retry_at = 下一次登入的時刻:過了就不是休市,退回一般失敗那句(不自動送,登入由用戶按)
+  if (worker.status === "failed" && wErr.indexOf("LOGIN_FAILED") !== 0 && !confirmed) return wErr === "MARKET_CLOSED" && !(typeof worker.retry_at === "number" && ctx.now >= worker.retry_at * 1000) ? "d-finish-closed" : "d-finish-fail";
   if (cert.status === "failed") return "d-cert-err";
   if (cert.status !== "ok") return "d-cert";
   // 下單程式登入失敗停下來了:同一組畫面,不自動重登(之後「確認登入」過了、比這個失敗新 = 往下走)
-  if (worker.status === "failed" && !(probe.status === "ok" && (probe.at || 0) > (worker.at || 0))) return "d-" + (PRES_STOP_VIEW[wErr.slice(13)] || "UNKNOWN");
+  if (worker.status === "failed" && !confirmed && !(probe.status === "ok" && (probe.at || 0) > (worker.at || 0))) return "d-" + (PRES_STOP_VIEW[wErr.slice(13)] || "UNKNOWN");
   // 登入結果:同一組畫面,掛在哪一列看 env(測試主機 → 測試段那一列;正式 → 正式那一列)
   if (probe.status === "failed" && typeof probe.state === "string") return "d-" + (PRES_PROBE_VIEW[probe.state] || "UNKNOWN");
   if (env === "live") return probe.status === "ok" && probe.state === "ok" && probe.env === "live" ? "d-finish" : "d-t-report";
@@ -156,6 +165,7 @@ function presTrack(k) { if (PRES_FEATURE[k] && !PRES.seen[k]) { PRES.seen[k] = t
 function presBurst() { ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); trPollSoon(1500); }
 
 function presForget() {
+  clearTimeout(PRES.wake);
   PRES = presBlank(); waitDrop("pres");
   if (presTimer) { clearInterval(presTimer); presTimer = null; }
 }
@@ -223,6 +233,7 @@ async function presStep(name, opts) {
 }
 // 送一步、收回條(在途記號已由呼叫的那一層立好;這裡收)
 async function presStepSend(name, opts, me) {
+  if (name === "probe") PRES.startSent = false;   // 登入過了要接著自動送最後一步:這次開框送過的那一次不算
   const pc = presPC();
   let r = null; try { r = await window.blave.presidentStep(name, opts || {}); } catch (_) { }
   if (!(await presSettle(me))) return;
@@ -498,12 +509,20 @@ function presRows(view, pc) {
   ph("pres.ph.live");
   if (view === "d-probe") add(runRow(t("pres.s.probe"), t("pres.s.probeRun")));
   else if (live && (probeErr || view === "d-pw")) add(errRow(t("pres.s.probe")));
-  else add(capRow(view === "d-finish" || view === "d-finish-fail" ? "done" : "todo", t("pres.s.probe"), view === "d-finish" || view === "d-finish-fail" ? t("pres.s.probeDone") : ""));
+  else { const d = view.indexOf("d-finish") === 0; add(capRow(d ? "done" : "todo", t("pres.s.probe"), d ? t("pres.s.probeDone") : "")); }
   if (view === "d-finish" && rowErr("start")) add(presBadRow(t("pres.s.worker"), rowErr("start"), () => { PRES.startSent = true; presStep("start"); }, "pres-retry"));
   else if (view === "d-finish") add(runRow(t("pres.s.worker"), t("pres.s.workerRun")));
+  else if (view === "d-finish-closed") add(capRow("cur", t("pres.s.worker"), "", presClosedBody(off)));
   else if (view === "d-finish-fail") add(capRow("bad", t("pres.s.worker"), "", capFrag(capErr(t("pres.s.workerFail")), capActs(capBtn("btn-out", t("pres.retry"), () => { PRES.startSent = true; presStep("start"); }, "pres-retry", presShown())))));
   else add(capRow(worker.status === "ok" ? "done" : "todo", t("pres.s.worker")));
   return ol;
+}
+/* 休市、還沒讀到帳戶:平靜列(不是出錯)。〔重新確認登入〕按一次真的登入一次:在途、機器在跑時鎖住,runtime 忙著也只回 BUSY */
+function presClosedBody(off) {
+  const confirm = presClosedConfirm(Date.now()), notSent = presRowErr("probe") || presRowErr("start");
+  const again = capBtn("btn-out", t("pres.retry"), () => { PRES.startSent = true; presStep("start"); }, "pres-retry", off);
+  return capFrag(capErr(t(confirm ? "pres.s.closed" : "pres.s.closedNoLogin"), true), notSent ? capErr(notSent) : null,
+    confirm ? capActs(capBtn("btn-fill", t("pres.reconfirm"), () => presStep("probe"), "pres-reconfirm", off), again) : capActs(again));
 }
 // 權益等第一次讀帳:圓環＋輔具念 cap.s.readRun(不帶券商名),同永豐 spEqWait;「—」在這裡讀成缺值
 function presEqWait() { const v = trEl("div", "v"), b = trEl("span", "spin16 pres-eq-spin"); b.setAttribute("aria-hidden", "true"); v.append(b, trEl("span", "sr-only", t("cap.s.readRun"))); return v; }
@@ -582,9 +601,13 @@ function presPaint() {
   $("cx-env").hidden = mac; $("cx-env").textContent = mac ? "" : t("env.local");
   presFoot(view);
   const eqWait = view === "d-done" && !!presEqView(presReport(), pc, Date.now()).wait;
+  // 休市那句到下一次登入的時刻就不成立:到點重畫一次
+  clearTimeout(PRES.wake);
+  const due = view === "d-finish-closed" ? (presSec(pc, "worker").retry_at || 0) * 1000 - Date.now() : 0;
+  PRES.wake = due > 0 ? setTimeout(presPaint, Math.min(due + 500, 2 ** 31 - 1)) : null;
   box.setAttribute("aria-busy", presShown() || eqWait || ["d-finish", "d-probe", "d-cert-run", "d-setup", "d-t-probe", "d-t-order-run"].indexOf(view) >= 0 ? "true" : "false");
   const sig = LANG + "|" + JSON.stringify([view, pc, PRES.scan, presShown(), PRES.pendBtn, PRES.msg, PRES.source, PRES.tcemMsg, PRES.choice, PRES.test, PRES.info,
-    PRES.sent && Date.now() - PRES.sent.at >= PRES_NO_MOVE_MS, presDown(), presReport() && presReport().account, eqWait]);
+    PRES.sent && Date.now() - PRES.sent.at >= PRES_NO_MOVE_MS, view === "d-finish-closed" && presClosedConfirm(Date.now()), presDown(), presReport() && presReport().account, eqWait]);
   if (PRES.sig === sig && box.firstChild) return;
   PRES.sig = sig;
   const hadId = capFocusKey(box);
