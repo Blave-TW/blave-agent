@@ -186,6 +186,7 @@ MSG_MAX = 300
 SCOPE = None
 REQUEST_ID = None
 CLOSE_ID = None   # --close-id: echoed into LAST_PATH only (_parse_argv)
+_PRIOR = None     # the finished --request-id result this run's record takes the place of (_carry_prior)
 _RUN = {"unconfirmed": set(), "why": {}, "err": {}, "reply": {}, "first_err": None, "venues": []}
 # the TW brokers' refusal: "…statuscode=9902 尚未開始接收委託" (lib/order_president _await) — the text after the code is theirs
 _TW_REPLY_RE = re.compile(r"statuscode=\S*\s+(.+)$")
@@ -242,6 +243,41 @@ def _note(vid, key, why):
         _RUN["unconfirmed"].add((vid, key))
     else:
         _RUN["why"].setdefault((vid, key), why)
+
+
+def _record_none_read():
+    """Not one exchange was read: the run is not ok. An order error (a P1 to the user) only when there may be positions:
+    .env gave nothing (unreadable reads as {}; a machine in use has at least Blave's own key there), an account was
+    named, or a key in it names a venue. No exchange bound = none to speak of."""
+    env = _read_env()
+    if not env or os.environ.get("BLAVE_ACCOUNT") or _bound(env):
+        _record_order_error("*", "*", "close-all: no exchange account could be read — nothing was closed; "
+                                      "check the positions at the exchanges")
+    elif _RUN["first_err"] is None:
+        _RUN["first_err"] = "no exchange is bound — nothing to close"
+
+
+def _last_record():
+    try:
+        from lib.winreplace import load_json
+        rec = load_json(LAST_PATH, encoding="utf-8")
+    except (OSError, ValueError, ImportError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def _carry_prior(prev):
+    """A close-and-unbind waits for the result of its own --request-id; a plain close-all right after it writes
+    LAST_PATH before the runtime read that one. Its verdict goes along as `prior`, through every plain run after it
+    (command_listener._unbind_result judges by both)."""
+    global _PRIOR
+    _PRIOR = None
+    if REQUEST_ID is not None:
+        return
+    if prev.get("request_id") is not None:
+        _PRIOR = {k: prev.get(k) for k in ("request_id", "done_at", "ok", "unconfirmed")}
+    elif isinstance(prev.get("prior"), dict):
+        _PRIOR = prev["prior"]
 
 
 def _load_cap_queued(prev, now):
@@ -587,7 +623,8 @@ def _read_env(path=".env"):
     return read_env(path)
 
 
-def _venues(env):
+def _bound(env):
+    """Every venue a key in `env` names, tradable here or not."""
     out = []
     for k in env:
         own = venue_traits.cred_env(k)  # 統一 is bound by president_account, not *_API_KEY
@@ -601,12 +638,16 @@ def _venues(env):
         if not m or m.group(1).upper() in _RESERVED or m.group(1).upper().startswith("DATA_"):
             continue
         out.append(m.group(1).lower())
+    return out
+
+
+def _venues(env):
     # libs shipped but no account type verified, or keys older than the venue's own bind (永豐's
     # odd-lot era): never traded here, so nothing to flatten (and its refusal must not fail the
     # sweep of the venue that is). The cwd is the workspace (set at import).
     # getattr: a half-updated workspace's venue_traits has no dormant()
     dormant = getattr(venue_traits, "dormant", None)
-    vids = sorted(set(out) - (dormant(os.getcwd()) if dormant else venue_traits.unverified()))
+    vids = sorted(set(_bound(env)) - (dormant(os.getcwd()) if dormant else venue_traits.unverified()))
     # a flatten for one exchange account: its venue is named by the account id, the key its book has
     # (lib.portfolio.book_venue) — every venue lib / trait lookup here takes venue_traits.venue_of
     account = os.environ.get("BLAVE_ACCOUNT")
@@ -1164,11 +1205,8 @@ def flatten():
         logging.info(f"close-all: another flatten holds {LOCK_PATH} — this one exits")
         return ALREADY_RUNNING
     started = time.time()
-    try:
-        from lib.winreplace import load_json
-        prev = load_json(LAST_PATH, encoding="utf-8") or {}
-    except (OSError, ValueError, ImportError):
-        prev = {}
+    prev = _last_record()
+    _carry_prior(prev)
     _load_cap_queued(prev, started)
     _CAP_BASE.clear()
     _write_last(_outcome(None, started, None))
@@ -1240,6 +1278,8 @@ def _outcome(ok, started_at, done_at):
 def _write_last(rec):
     """Best effort: a result that can't be written leaves the unbind waiting on it held,
     never unbound."""
+    if _PRIOR:
+        rec = {**rec, "prior": _PRIOR}
     tmp = f"{LAST_PATH}.{os.getpid()}.tmp"
     try:
         os.makedirs(os.path.dirname(LAST_PATH), exist_ok=True)
@@ -1877,6 +1917,10 @@ def _flatten():
             unclosed_by.setdefault(vid, set()).add("*")
             _note(vid, "*", "unread")
             errors += 1
+    elif not errors and not _RUN.get("read"):   # not one venue read: "no error" is not flat (audit ma-ui-026 九-3)
+        logging.error("close-all: no exchange was read — nothing closed")
+        _record_none_read()
+        errors += 1
     _RUN["closed_by"], _RUN["unclosed_by"] = closed_by, unclosed_by
     if REQUEST_ID is not None:
         errors += _verify_flat(env, settle_end)
@@ -1953,6 +1997,7 @@ def flatten_accounts(account_ids, argv):
     if _LOCK is None:
         logging.info(f"close-all: another machine-wide flatten holds {ALL_LOCK_PATH} — this one exits")
         return ALREADY_RUNNING
+    _carry_prior(_last_record())
     print("close-all: this machine has several exchange accounts — closing each: " + ", ".join(account_ids))
     logging.info(f"close-all: one flatten per account: {account_ids}")
     if guard.restart_stopped():
@@ -1971,6 +2016,11 @@ def flatten_accounts(account_ids, argv):
             logging.error(f"close-all: no pass written for {missing} — those accounts are not closed")
     elif not guard.halted():
         guard.trip_halt("close all positions", "flatten")
+    if not account_ids:
+        _record_none_read()
+        now = time.time()
+        _write_last(_outcome(False, now, now))
+        return False
     import subprocess
     script = os.path.abspath(__file__)
     started = time.time()

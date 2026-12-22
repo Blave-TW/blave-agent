@@ -183,7 +183,7 @@ def repair_public():
     here from signing, with no pause and no notice, and a renewal too: it is replaced by one built from .env, each
     bound account's row and this process's network, so a key still in the store signs again without a renewal. The
     broken file stays beside it. Lost with it: the short code, `retired`, `revocable`, connects waiting for a signature.
-    Raises when .env does not read or a write fails: nothing is replaced."""
+    Raises when .env does not read or a write fails: nothing is replaced, no copy is left."""
     if _broken("public") is None:
         return False
     cl = _cl()
@@ -194,10 +194,14 @@ def repair_public():
             return False
         pub = {"v": 1, "keys": _bound_rows(), "pending": {}, "retired": [], "network": network()}
         _short(pub)
-        with os.fdopen(os.open(_aside(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600),
-                       "wb") as f:
+        copy = _aside(path)
+        with atomic_file.replacing(copy, "wb", perm=0o600) as f:
             f.write(data)
-        _write(path, pub, False)   # replaced, never missing in between: no file is not a broken one
+        try:
+            _write(path, pub, False)   # replaced, never missing in between: no file is not a broken one
+        except BaseException:
+            os.remove(copy)   # the broken file is still in its place, and this is tried again every tick
+            raise
     cl._log(f"hyperliquid public file was not a JSON object ({len(data)} bytes): kept aside, rebuilt from .env with "
             f"{len(pub['keys'])} account(s)")
     if _LOCAL["on_secrets"] and _LOCAL["vault"]["keys"]:
@@ -564,12 +568,16 @@ def revoke_name(pub, account, signer=None, wanted=None):
     that does not send it). The approval replaces the name under that address, which on an old signing page is not the
     one on record here, so a key under it counts too (audit hl-api-shell-026-b2 P2-3).
     `wanted`: the name of the one to go when it is not the newest (a wallet a renewal replaced stays approved for its 180
-    days, beside the next one). Not on record for that signer = no record, never another wallet's name.
+    days, beside the next one). Not on record for that signer = no record, never another wallet's name; one whose main
+    address is not known (only the newest can be) is found by its name.
+    The account's own key counts the same way once the signer is known: bound again by another main wallet it is -a
+    too, and the -a of the wallet before is another approval, still to be revoked (audit hl-revoke-all P3-2).
     The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
     possible again (audit hl-machine-026 P2-2). The next refusal, renewal or unbind of the account moves it to `older` (_mark_revocable)."""
     rows = _revocable_rows(pub, account)
     if wanted:
-        rows = [r for r in rows if r.get("name") == wanted and _one_main(r.get("main")) == signer]
+        named = [r for r in rows if r.get("name") == wanted]
+        rows = [r for m in (signer, None) for r in named if _one_main(r.get("main")) == m]
     rec = rows[0] if rows else {}
     name = rec.get("name") if isinstance(rec.get("name"), str) and rec["name"] else None
     main = _one_main(rec.get("main"))
@@ -578,10 +586,10 @@ def revoke_name(pub, account, signer=None, wanted=None):
         if not isinstance(row, dict) or name and row.get("name") != name:
             continue
         other = row.get("account")
-        if other == account:
+        its = _one_main(row.get("main"), row.get("wallet"), row.get("renew_main"))
+        if other == account and (signer is None or main is None or its is None or its in (main, signer)):
             raise ValueError(f"WALLET_IN_USE: {what} may be the API wallet {account} trades with now, or one waiting to be "
                              "approved — not revoked")
-        its = _one_main(row.get("main"), row.get("wallet"), row.get("renew_main"))
         if main is None or its is None:
             raise ValueError(f"WALLET_IN_USE: {what} may be {other}'s API wallet: a main address is not on "
                              "record, so they cannot be told apart — not revoked")
@@ -610,7 +618,7 @@ def _mark_revocable(pub, account, name, *mains):
     """`mains`: every main address known for that wallet; kept only when they agree (_one_main). A name not known (a
     rebuilt public file) is kept as null: its main address still tells it from the keys in use. The ones recorded before
     stay in `older`: still approved, except one of the same name and main address, which this one replaced. One without a
-    name or a main address does not (a connect nobody signed): no revoke could be told to go for it."""
+    name or a main address does not: no revoke could be told to go for it."""
     if isinstance(account, str):
         rec = {"name": name if isinstance(name, str) and name else None, "main": _one_main(*mains)}
         was = [{"name": r.get("name"), "main": _one_main(r.get("main"))} for r in _revocable_rows(pub, account)]
@@ -723,7 +731,8 @@ def _drop_pending(agents, user=None, mark=True):
             for a in agents:
                 m = pub["pending"].pop(a, None)
                 if mark and isinstance(m, dict):
-                    _mark_revocable(pub, m.get("account"), m.get("name"), user, m.get("wallet"), m.get("renew_main"))
+                    # who approved it is Hyperliquid's word when it gave one, not who should have (audit hl-revoke-all P3-4)
+                    _mark_revocable(pub, m.get("account"), m.get("name"), *([user] if user else [m.get("wallet"), m.get("renew_main")]))
             pub["retired"] = [a for a in pub["retired"] if a not in agents] + list(agents)
             _write(p["public"], pub, False)
 

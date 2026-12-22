@@ -785,12 +785,23 @@ check(r == "held:resumed" and "OKX__A2" in open(P(".env")).read(),
       "F2 its pause changed since the close (it may have traded): held, keys kept", r)
 write("state/accounts/okx__a2/HALT", h)
 unhold()
+PRIOR = {"request_id": "rq1", "done_at": time.time(), "ok": True, "unconfirmed": []}
+write("state/accounts/okx__a2/last_flatten.json", {"close_id": "ca10", "done_at": time.time(), "ok": True, "prior": dict(PRIOR, ok=False)})
+r = tick()
+check(r == "held:error" and "OKX__A2" in open(P(".env")).read(),
+      "F2 the whole machine's close over its failed one: held, keys kept (audit ma-ui-026 九-4)", r)
+unhold()
+write("state/accounts/okx__a2/last_flatten.json", {"close_id": "ca10", "done_at": time.time(), "ok": True, "prior": PRIOR})
+fh = hold("state", "flatten_all.lock")
+r = tick()
+fh.close()
+check(r is None and "OKX__A2" in open(P(".env")).read(), "F2 …over its flat one, the machine's still running: waits", r)
 write("state/accounts/binance/HALT", {"reason": "mine", "source": "web", "ts": "t1"})
 r = tick()
 check(isinstance(r, str) and "okx__a2" in r and "OKX__A2" not in open(P(".env")).read()
       and not os.path.exists(P("state", "unbind_after_close.json"))
       and not ((read("manager", "amounts.ui.json") or {}).get("allocations")),
-      "F2 flat: the tick removes the account; none added left → no allocations", r)
+      "F2 flat, then the whole machine's close over it: the tick removes the account; none added left → no allocations", r)
 check((read("state", "HALT") or {}).get("reason") == "mine" and not os.path.exists(P("state", "accounts", "binance", "HALT")),
       "F3 back to one account: the original account's own pause became the machine's (its reconciler reads only that)",
       read("state", "HALT"))

@@ -632,6 +632,72 @@ r = tick()
 check((marker() or {}).get("why") == "interrupted" and env_has("fakex"),
       f"flatten 中途死掉(結果停在跑、鎖已放)→ 停住(interrupted) ({r})")
 
+# ── 全部平倉 pressed right after this close was done, before the tick read it: its record took the file
+#    (audit ma-ui-026 九-4) → judged by both, never "not_started" five minutes later ──
+def overwritten(first="fill", presses=1, mid=None, ledger=False):
+    setup(["fakex"], ledger, {"fakex": 0.002}, {"fakex": first})
+    send("fakex", "ow1")
+    if mid:
+        mid()
+    for n in range(presses):
+        run_flatten("--close-id", f"ca{n}")
+    return last() or {}
+
+
+for presses, ledger in ((1, False), (2, False), (1, True)):
+    lf = overwritten(presses=presses, ledger=ledger)
+    sent = sim_sent("fakex")
+    r = tick()
+    check(lf.get("request_id") is None and lf.get("close_id") == f"ca{presses - 1}" and not env_has("fakex") and marker() is None
+          and sent == 1, f"平完、還沒解除就按整台 {presses} 次(帳本 {ledger})→ 照樣解除,沒有多送單 ({r}, {lf})")
+lf = overwritten(first="partial")
+r = tick()
+check(env_has("fakex") and (marker() or {}).get("held") is True and marker().get("why") != "not_started",
+      f"…第一次沒平完 → 停住、金鑰不刪 ({r}, {lf})")
+lf = overwritten()
+json.dump({**lf, "ok": False}, open(path("state", "last_flatten.json"), "w"))
+r = tick()
+check(env_has("fakex") and (marker() or {}).get("why") == "error", f"…第一次平完、整台那次失敗 → 停住、金鑰不刪 ({r})")
+lf = overwritten()
+json.dump({**lf, "unconfirmed": ["BTCUSDT"]}, open(path("state", "last_flatten.json"), "w"))
+r = tick()
+check(env_has("fakex") and (marker() or {}).get("why") == "unconfirmed", f"…整台那次有結果不明的單 → 停住、金鑰不刪 ({r})")
+lf = overwritten()
+json.dump({**lf, "prior": {**(lf.get("prior") or {}), "request_id": "theirs"}}, open(path("state", "last_flatten.json"), "w"))
+check(tick() is None and env_has("fakex"), "…蓋掉的是別的請求 → 不解除")
+overwritten(mid=lambda: json.dump({**json.load(open(path("state", "HALT"))), "ts": "another"}, open(path("state", "HALT"), "w")))
+r = tick()
+check(env_has("fakex") and (marker() or {}).get("why") == "resumed", f"…中間恢復過下單 → 停住、金鑰不刪 ({r})")
+overwritten()
+run_flatten("--request-id", "other")
+check("prior" not in (last() or {}), "…另一個帶請求的平倉是它自己的結果,不帶前一個")
+
+# ── .env unreadable: no exchange was read, nothing closed → never ok (audit ma-ui-026 九-3) ──
+for ledger in (False, True):
+    setup(["fakex"], ledger, {"fakex": 0.002})
+    os.chmod(path(".env"), 0)
+    run_flatten("--close-id", "ca9")
+    os.chmod(path(".env"), 0o600)
+    lf = last() or {}
+    errs = json.load(open(path("manager", "order_errors.json"))) if os.path.exists(path("manager", "order_errors.json")) else []
+    check(lf.get("ok") is False and lf.get("done_at") and lf.get("msg") and sim_size("fakex") == 0.002
+          and any("close-all" in str(e.get("error")) for e in errs) and os.path.exists(path("state", "HALT")),
+          f"一個帳戶、金鑰檔讀不到(帳本 {ledger})→ ok=false、寫一筆下單錯誤、暫停留著 ({lf}, {errs})")
+
+# …the file reads and names no exchange: there is no position to speak of → ok false, but no order error (P1);
+#    a venue bound there and not read (keys without its libs) still is one
+for tag, text, want in (("沒綁任何交易所", "blave_api_key=not-a-real-key\nDATA_FRED_API_KEY=not-a-real-key\n", False),
+                        ("有綁、但沒有它的檔", "NOLIBX_API_KEY=not-a-real-key\n", True), ("金鑰檔不見了", None, True)):
+    setup([], False, {})
+    os.remove(path(".env"))
+    if text is not None:
+        open(path(".env"), "w").write(text)
+    run_flatten("--close-id", "ca9")
+    lf = last() or {}
+    errs = json.load(open(path("manager", "order_errors.json"))) if os.path.exists(path("manager", "order_errors.json")) else []
+    check(lf.get("ok") is False and lf.get("done_at") and lf.get("msg") and bool(errs) is want,
+          f"{tag}:按平倉 → ok=false,{'寫' if want else '不寫'}下單錯誤 ({lf}, {errs})")
+
 # ── only the unbound venue is closed ─────────────────────────────────────────
 setup(["fakex", "president"], True, {"fakex": 0.002, "president": 2})
 send("fakex")

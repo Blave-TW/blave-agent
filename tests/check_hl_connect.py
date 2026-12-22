@@ -338,9 +338,9 @@ hc.confirm_tick()
 check([a[3].get("code") for a in ACKS] == ["MAIN_CHANGED"] and raw(P(".env")) == before[P(".env")]
       and A4 not in load(VAULT)["pending"], "C renewal approved by another main address → MAIN_CHANGED, .env unchanged", ACKS)
 _pub = load(PUBLIC)
-check(_pub["revocable"]["hyperliquid"]["name"].endswith("-b") and _pub["revocable"]["hyperliquid"]["main"] is None and _pub["keys"][A3]["name"].endswith("-a"),
+check(_pub["revocable"]["hyperliquid"]["name"].endswith("-b") and _pub["revocable"]["hyperliquid"]["main"] == MAIN2 and _pub["keys"][A3]["name"].endswith("-a"),
       "C …the refused key's name (-b) is what a revoke would use, not the bound one's (-a) (audit VK-1); "
-      "approved by another address than the one it had to be → no main address on record",
+      "approved by another address than the one it had to be → that address on record: the approval is under it (audit hl-revoke-all P3-4)",
       _pub.get("revocable"))
 del ACKS[:]
 r = keygen(account="hyperliquid", n=6)
@@ -361,7 +361,8 @@ check(env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A6 and set(vault["keys
       and A3 in pub["retired"] and set(pub["keys"]) == {A6} and [a[3]["phase"] for a in ACKS] == ["bound"],
       "C renewal by the same main address (wallet in any case) → the new marker, the old key gone into retired",
       (vault["keys"].keys(), pub["retired"], ACKS))
-check(pub["revocable"]["hyperliquid"] == {"name": f"blave-{pub['short']}-a", "main": MAIN},
+_b = f"blave-{pub['short']}-b"   # the two refused above, each under who Hyperliquid said approved it
+check(pub["revocable"]["hyperliquid"] == {"name": f"blave-{pub['short']}-a", "main": MAIN, "older": [{"name": _b, "main": MAIN}, {"name": _b, "main": MAIN2}]},
       "C …the renewed-away key is the one a revoke would use, its main address on record", pub["revocable"])
 
 # TTL and the last look
@@ -898,6 +899,56 @@ for i, junk in enumerate((b"{", b"", b"[]", b"\xff\xfe{", b'{"v": 1, "keys": {')
     check(len(kept()) == i + 1 and raw(os.path.join(CRED, kept()[-1])) is not None
           and sorted(raw(os.path.join(CRED, x)) for x in kept()) == sorted((b"{", b"", b"[]", b"\xff\xfe{", b'{"v": 1, "keys": {')[:i + 1]),
           "P …the broken file is kept as it was, an earlier one not written over", kept())
+# the disk fails while the copy is written, or while the new file is: the broken one stays as it was, and no half or
+# spare copy is left (the tick tries again every time)
+two_accounts()
+_dir, _dump, _open, _fdopen = set(os.listdir(CRED)), hc.json.dump, os.open, os.fdopen
+
+
+class _Full:
+    """A file object whose write fails half way: the disk is full."""
+    def __init__(self, fh):
+        self.fh = fh
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.fh.close()
+
+    def write(self, data):
+        self.fh.write(data[:1])
+        raise OSError(28, "No space left on device")
+
+    def close(self):
+        self.fh.close()
+
+
+for what in ("the copy", "the new file"):
+    write_public(b"{half")
+    names = {}
+    def _named_open(path, *a, **k):
+        fd = _open(path, *a, **k)
+        names[fd] = str(path)
+        return fd
+    def _failing(fd, *a, **k):
+        fh = _fdopen(fd, *a, **k)
+        copy = ".corrupt-" in names.get(fd, "")
+        return _Full(fh) if "hyperliquid_public.json" in names.get(fd, "") and copy is (what == "the copy") else fh
+    os.open, os.fdopen = _named_open, _failing
+    try:
+        got = None
+        try:
+            hc.repair_public()
+        except OSError as e:
+            got = e
+    finally:
+        os.open, os.fdopen = _open, _fdopen
+    check(got is not None and raw(PUBLIC) == b"{half" and set(os.listdir(CRED)) == _dir,
+          f"P {what} cannot be written: the broken file stays as it was, nothing half-written or spare beside it",
+          (got, raw(PUBLIC), sorted(set(os.listdir(CRED)) - _dir)))
+check(hc.repair_public() is True and isinstance(load(PUBLIC), dict), "P …and the next try, with room again, repairs it")
+B1, B2 = two_accounts()
 h = hc.hl_addresses()
 check(h and set(h["accounts"]) == {"hyperliquid", "hyperliquid__a2"} and h["accounts"]["hyperliquid__a2"]["agent"] == B2
       and {B1, B2} <= set(h["local"]), "P …the report lists both again", h)
@@ -1466,6 +1517,33 @@ cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid"}})
 check(A_NAME.endswith("-a") and got[0] in ("NO_ACCOUNT", "WALLET_IN_USE") and got[1] == B_NAME and r["agent_name"] == A_NAME
       and [revoke_by("hyperliquid", main_address=MAIN, agent_name=n) for n in (A_NAME, B_NAME)] == [A_NAME, B_NAME],
       "L a record from before this fix: the lost -a is not revocable as it is; connected again and unbound, both are", (got, r, load(PUBLIC)["revocable"]))
+
+# Bound again by another main wallet, under -a too: two approvals under two main addresses (audit hl-revoke-all P3-2)
+B1, _ = two_accounts()
+pub = load(PUBLIC)
+A_NAME = pub["keys"][B1]["name"]
+pub["revocable"] = {"hyperliquid": {"name": A_NAME, "main": MAIN3}}
+write_public(json.dumps(pub).encode())
+got = [revoke_by("hyperliquid", main_address=m, agent_name=n) for m, n in ((MAIN3, A_NAME), (MAIN3, None), (MAIN, A_NAME), (MAIN, None))]
+check(got == [A_NAME, A_NAME, "WALLET_IN_USE", "WALLET_IN_USE"] and revoke_by("hyperliquid") == "WALLET_IN_USE",
+      "L the wallet of the main address this account had before can go; under the one in use, or with no signer sent: refused", got)
+pub["revocable"]["hyperliquid"]["main"] = None
+write_public(json.dumps(pub).encode())
+check(revoke_by("hyperliquid", main_address=MAIN3, agent_name=A_NAME) == "WALLET_IN_USE", "L …its main address not on record: refused, cannot be told apart")
+# A renewal another main wallet signed: that wallet is on Hyperliquid's record, so the revoke is for it (P3-4)
+B1, _ = two_accounts()
+r = renew("hyperliquid", MAIN3)
+B_NAME, rec = r["agent_name"], load(PUBLIC)["revocable"]["hyperliquid"]
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid"}})
+A_NAME = B_NAME[:-1] + "a"
+got = [revoke_by("hyperliquid", main_address=m, agent_name=n) for m, n in ((MAIN3, B_NAME), (MAIN, A_NAME))]
+check(rec == {"name": B_NAME, "main": MAIN3} and got == [B_NAME, A_NAME], "L a renewal another main wallet signed: recorded under it, kept after the unbind", (rec, got))
+# …and one whose signer is not known (never seen on Hyperliquid) is still found by its name while it is the newest
+two_accounts()
+pub = load(PUBLIC)
+pub["revocable"] = {"hyperliquid": {"name": B_NAME, "main": None}}
+write_public(json.dumps(pub).encode())
+check(revoke_by("hyperliquid", main_address=MAIN, agent_name=B_NAME) == B_NAME, "L the newest, signer not known, named: revocable as without the name")
 
 # ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4): asked again before .env ──────
 OKX = "OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n"
