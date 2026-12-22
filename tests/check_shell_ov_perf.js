@@ -79,7 +79,7 @@ const pureSec = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* �
 const ovRegion = src.slice(src.indexOf("/* ── 總覽:PnL 條"), src.indexOf("// 機器側事件 → 兩段字")).replace(/^(const|let) /gm, "var ");
 const consts = ["tr2", "trMD"].map((c) => src.match(new RegExp("^const " + c + " = [^\\n]*", "m"))[0].replace(/^const /, "var ")).join("\n");
 const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", "trUnit", "trWithUnit", "trEquity", "trOvEquity", "trEquitySegs", "trIsPaper", "trFmt", "trFmt2", "trStamp", "trHM", "trTipLabel", "trWith", "trZRows",
-  "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctList", "trAcctName"].map(cutF).join("\n");
+  "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctFillNames", "trAcctList", "trAcctName"].map(cutF).join("\n");
 const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, attrs: {}, style: {}, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); },
   setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(ev, fn) { (this.on = this.on || {})[ev] = fn; }, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
 const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };

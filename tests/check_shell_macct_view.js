@@ -91,5 +91,14 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     ok("必修 11:名字熱區寬至少 44", /width: max\(100% \+ var\(--space-8\), 44px\)/.test(r(".ar .nm::before"))); }
   { const w = world({ env: "cloud" }), segs = (xs) => { const n = w.run("trAcctMoneyNode")("x", xs); return byCls(n, "sg").map((g) => g.textContent + "/" + byCls(g, "mono").map((m) => m.textContent).join()); };
     ok("必修 11:「口」不進等寬字,一種單位一段", segs([{ n: "1", u: "口", lots: true }, { n: "900", u: "USDT", lots: false }]).join() === "1 口/1,900 USDT/900 USDT", segs([{ n: "1", u: "口", lots: true }])); }
+  // 必修 §3.7:預設名——新增時就送、淡字就是它;預設名的帳戶表上不寫第二行、選單不重複交易所名
+  { const w = world({ env: "cloud" }), L = w.run("__S").st.report, nm = (list, ven, more) => w.run("trAcctDefaultName")(Object.assign({ trade_accounts: list.map(([id, name]) => ({ id, bound: true, ...(name ? { name } : {}) })) }, more || {}), ven);
+    ok("預設名:交易所名;已經有了接最小沒用掉的數字", [nm([["binance"]], "okx"), nm([["okx"]], "okx"), nm([["okx"], ["okx__a2"]], "okx"), nm([["okx"], ["okx__a2", "主帳"], ["okx__a3", "okx 2"]], "okx"),
+      w.run("trAcctDefaultName")({ venues: { okx: { credentials: true, pair: true, order: true, account: true } } }, "okx")].join() === "OKX,OKX 2,OKX 3,OKX 3,OKX 2");
+    L.trade_accounts.forEach((a) => { delete a.name; });
+    const rows = w.run("trAcctTblRows")(L); ok("沒取名的兩個 OKX 分得開、都不寫第二行;自己取名的照寫", rows.map((x) => x.name + "/" + x.ven).join() === "Binance/,OKX/,OKX 2/", rows.map((x) => x.name + "/" + x.ven));
+    L.trade_accounts.find((a) => a.id === "okx__a2").name = "副帳"; const r2 = w.run("trAcctTblRows")(L); ok("取了名的寫第二行", r2.some((x) => x.name === "副帳" && x.ven === "OKX"), r2.map((x) => x.name + "/" + x.ven));
+    const src = w.src || require("./_macct_world.js").src;
+    ok("新增帳戶:淡字是預設名,沒填就送它(這台電腦與雲端兩條)", /i\.placeholder = trAcctDefaultName\(/.test(src) && (src.match(/trAcctNameClean\(CXF\.acctName\) \|\| trAcctDefaultName\(/g) || []).length === 2 && !/macct\.namePh/.test(src)); }
   console.log(red ? "\n" + red + " FAIL" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

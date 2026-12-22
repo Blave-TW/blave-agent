@@ -15856,6 +15856,9 @@ msgstr "CTPro for {venue} is still in testing and not open yet."
 msgid "macct.name"
 msgstr "Name"
 
+msgid "macct.gone"
+msgstr "{name} (disconnected)"
+
 # 多帳戶 F 第二刀:設定 › 帳戶清單下的〔新增帳戶〕(§5.1 三條件成立才出;同網頁 workspace_acct_add);草稿待設計師定稿
 msgid "macct.add"
 msgstr "Add Account"
@@ -15940,9 +15943,6 @@ msgstr "Start “{name}”"
 
 
 # 多帳戶 F 第二刀:新增框名稱欄的提示;草稿待設計師定稿
-msgid "macct.namePh"
-msgstr "Optional"
-
 # 多帳戶 F 第二刀:新增框標題;草稿待設計師定稿
 msgid "macct.addTitle"
 msgstr "Add Account"

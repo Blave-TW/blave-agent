@@ -2208,13 +2208,34 @@ function trAcctList(r, label) {
   if (!trMulti(r)) return [];
   const lab = typeof label === "function" ? label : (v) => v, ta = Array.isArray(r.trade_accounts) ? r.trade_accounts : null;
   let list;
-  if (ta) list = ta.filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || ""))).map((a) => Object.assign({}, a, { venue: trAcctVenue(a.id), name: trAcctNameClean(a.name) || lab(trAcctVenue(a.id)) }));
+  if (ta) list = ta.filter((a) => a && TR_ACCT_ID_RE.test(String(a.id || ""))).map((a) => Object.assign({}, a, { venue: trAcctVenue(a.id), name: trAcctNameClean(a.name) }));
   else {
     const al = (r.config || {}).allocations, ids = {};
     if (al && typeof al === "object") Object.keys(al).forEach((s) => Object.keys(al[s] || {}).forEach((id) => { if (TR_ACCT_ID_RE.test(id)) ids[id] = 1; }));
-    list = Object.keys(ids).map((id) => ({ id, venue: trAcctVenue(id), name: lab(trAcctVenue(id)), derived: true }));
+    list = Object.keys(ids).map((id) => ({ id, venue: trAcctVenue(id), name: "", derived: true }));
   }
-  return list.sort((a, b) => trAcctSeq(a.id) - trAcctSeq(b.id) || (a.id < b.id ? -1 : 1));
+  return trAcctFillNames(list.sort((a, b) => trAcctSeq(a.id) - trAcctSeq(b.id) || (a.id < b.id ? -1 : 1)), lab);
+}
+/* 沒取名的補預設名:交易所名;被取走了就用沒用掉的最小數字「OKX 2」(設計稽核 §3.7;= 網頁 pfAcctFillNames)。
+   回報把沒取名的也寫成交易所名時,第一個留著、其餘照沒取名算 */
+function trAcctFillNames(list, lab) {
+  const low = (s) => String(s).toLowerCase(), used = new Set(), taken = new Set(list.map((a) => low(a.name)).filter(Boolean));
+  list.forEach((a) => {
+    const base = lab(a.venue), keep = a.name && !(low(a.name) === low(base) && used.has(low(base)));
+    if (!keep) { let n = 1; while (taken.has(low(n > 1 ? base + " " + n : base))) n++; a.name = n > 1 ? base + " " + n : base; taken.add(low(a.name)); }
+    used.add(low(a.name));
+  });
+  return list;
+}
+// 新增帳戶的預設名:同一條規則;單帳戶主機(清單是空的)照已綁的那幾家
+function trAcctDefaultName(r, venue) {
+  const lab = (v) => trVenueLabel(v, true), have = trMulti(r) ? trAcctList(r, lab) : trVenueIds(r || {}).map((v) => ({ venue: v, name: lab(v) }));
+  return trAcctNameClean(trAcctFillNames(have.concat({ venue, name: "" }), lab).pop().name);
+}
+// 第二行、選單列尾的交易所名:名字已經是「交易所名」或「交易所名＋數字」就不重複
+function trAcctVenShown(a) {
+  const ven = trVenueLabel(a.venue, true) || "", n = String(a.name).toLowerCase(), v = ven.toLowerCase();
+  return n === v || (n.indexOf(v + " ") === 0 && /^\d+$/.test(n.slice(v.length + 1))) ? "" : ven;
 }
 // 帳戶的顯示名(句子裡的「{name}」):清單裡有就用它的,沒有用 label(交易所名)
 function trAcctName(r, id, label) { const a = trAcctList(r, label).find((x) => x.id === id); return a ? a.name : (typeof label === "function" ? label(trAcctVenue(id)) : String(id)); }
@@ -7939,8 +7960,8 @@ function trAcctMenuShow(trig) {
   };
   if (!po) { item(t("macct.all"), null, !cur, false, () => trSetScope(null)); const dv = trEl("div", "acct-dv"); dv.setAttribute("role", "separator"); m.appendChild(dv); }
   trAcctList(r, (v) => trVenueLabel(v, true)).forEach((a) => {
-    const rv = trAcctRowView(TR.st, a), ven = trVenueLabel(a.venue, true), word = trAcctWord(rv.word);
-    item(a.name, (ven && ven.toLowerCase() !== a.name.toLowerCase() ? ven + " · " : "") + word, !!cur && cur.id === a.id, rv.dot === "red", () => trSetScope(a.id));
+    const rv = trAcctRowView(TR.st, a), ven = trAcctVenShown(a), word = trAcctWord(rv.word);
+    item(a.name, (ven ? ven + " · " : "") + word, !!cur && cur.id === a.id, rv.dot === "red", () => trSetScope(a.id));
   });
   m.hidden = false; trig.setAttribute("aria-expanded", "true"); trig.dataset.sig = "";
   const rc = trig.getBoundingClientRect(), gap = 8, pw = m.offsetWidth, ph = m.offsetHeight;
@@ -8007,7 +8028,7 @@ function trAcctRows(r) {
       li.appendChild(inp);
     } else { const nm = trEl("span", "n", a.name); nm.title = a.name; li.appendChild(nm); }
     /* 交易所｜狀態(網頁 .pfs-meta):寬欄各佔一欄、窄欄併成名稱下一行「交易所 · 狀態」。名稱就是交易所名時交易所格留空(欄位照樣對齊) */
-    const meta = trEl("span", "macct-meta"), v = trEl("span", "macct-ven", ven && ven !== a.name ? ven : ""); v.title = v.textContent; meta.appendChild(v);
+    const meta = trEl("span", "macct-meta"), v = trEl("span", "macct-ven", trAcctVenShown(a)); v.title = v.textContent; meta.appendChild(v);
     if (s === "fail" && v.textContent) { const sep = trEl("span", "macct-sep", "·"); sep.setAttribute("aria-hidden", "true"); meta.appendChild(sep); }
     // 狀態只在連接失敗時寫(修法就在這一列);其他狀態在總覽的帳戶表
     if (s === "fail") {
@@ -8810,9 +8831,9 @@ const TR_ACCT_LOGO = ["binance", "bingx", "okx", "gateio", "bybit", "bitget", "s
 function trAcctTblRows(r) {
   const layer = trScopeLayer(r);
   return trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => {
-    const v = trAcctRowView(TR.st, a), ven = trVenueLabel(a.venue, true), err = TR.acctErr && TR.acctErr.id === a.id ? TR.acctErr.text : null;
+    const v = trAcctRowView(TR.st, a), err = TR.acctErr && TR.acctErr.id === a.id ? TR.acctErr.text : null;
     const p = trSlot(TR, a.id), now = trAcctActNow(a, false), act = !layer || (now === "rekey" && !trAcctCanRekey(a)) ? "none" : now;
-    return { id: a.id, name: a.name, venue: a.venue, ven: ven && ven.toLowerCase() !== a.name.toLowerCase() ? ven : "", w: p ? t(trStartPending(p) ? "tr.starting" : "tr.stopping") : trAcctWord(v.word), dot: p ? "none" : v.dot, act, err, why: err || (p ? "" : trAcctWhy(a, v.word)),
+    return { id: a.id, name: a.name, venue: a.venue, ven: trAcctVenShown(a), w: p ? t(trStartPending(p) ? "tr.starting" : "tr.stopping") : trAcctWord(v.word), dot: p ? "none" : v.dot, act, err, why: err || (p ? "" : trAcctWhy(a, v.word)),
       m: trAcctRowMoney(r, a), busy: (!!p && !trStartPending(p)) || TR.acctBusy === a.id, ub: act === "start" && trUbGateAcct(a), rt: act === "retest" && !!TR.cx.retest };
   });
 }
@@ -9096,13 +9117,13 @@ function trFlMulti() {
   ((P && P.markable_venues) || []).forEach((v) => vs.add(v));
   return vs.size > 1;
 }
-/* 出入金的帳戶名(= 網頁 ovFlVenue):帳戶清單的名字,沒取名或已經移除寫交易所名;兩個帳戶因此同名時,序號後面的那個接「 2」「 3」 */
+/* 出入金的帳戶名(= 網頁 ovFlVenue):帳戶清單的名字;已經解除的寫「OKX（已解除）」,不佔序號 */
 function trFlVenue(v) {
   if (!v) return "";
-  const r = trReport(), P = TR.ov.perf || {}, name = (id) => trAcctName(r, id, (x) => trVenueLabel(x, true)), n = name(v);
-  const ids = new Set([v].concat(trAcctList(r).map((a) => a.id), (trFlRows() || []).map((x) => x.venue), P.markable_venues || []));
-  const i = [...ids].filter((id) => id && name(id) === n).sort((a, b) => trAcctSeq(a) - trAcctSeq(b) || (a < b ? -1 : 1)).indexOf(v);
-  return i > 0 ? n + " " + (i + 1) : n;
+  const r = trReport(), lab = (x) => trVenueLabel(x, true), a = trAcctList(r, lab).find((x) => x.id === v);
+  if (a) return a.name;
+  const n = lab(trAcctVenue(v)), gone = trMulti(r) || (!!r && TR_ACCT_SCOPED_RE.test(v));
+  return gone ? t("macct.gone", { name: n }) : n;
 }
 // 金額字(原幣、千分位、兩位;負號 U+2212):TWD 整數(同總權益)
 // noUnit:表上幣別另外畫成一格小字,只借 ccy 決定小數位
@@ -10861,10 +10882,10 @@ function cxModalPaint() {
     if (CX_VENUES[venue].pass) fld("cx-pass", t("cx.passphrase"), "passphrase", venue === "okx" ? t("cx.passHint") : t("cx.passHintV", { venue: trVenueLabel(venue, true) }));
     // StockCoin 目前只讀得到合約帳戶,這句只對它講(同網頁 cx_note_stockcoin)
     if (venue === "stockcoin") b2.appendChild(trEl("p", "cx-hint", t("cx.note.stockcoin")));
-    // 新增帳戶:選填的名稱(機器配 id;名字照 api clean_name 清過才送,同網頁 cxAcctName)
+    // 新增帳戶:名稱,沒填就用淡字那個預設名(機器配 id;名字照 api clean_name 清過才送,同網頁 cxAcctName)
     if (CXF.acct && CXF.acct.kind === "add") {
       const l = trEl("label", "fld"), i = trEl("input", "f-input"); l.appendChild(trEl("span", "fld-l", t("macct.name")));
-      i.id = "cx-acct-name"; i.type = "text"; i.maxLength = 20; i.autocomplete = "off"; i.spellcheck = false; i.placeholder = t("macct.namePh"); i.value = CXF.acctName; i.readOnly = !!L.cx.busy;
+      i.id = "cx-acct-name"; i.type = "text"; i.maxLength = 20; i.autocomplete = "off"; i.spellcheck = false; i.placeholder = trAcctDefaultName((TR_BAGS[CXF.env].st || {}).report, venue); i.value = CXF.acctName; i.readOnly = !!L.cx.busy;
       i.addEventListener("input", () => { CXF.acctName = i.value; });
       i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); cxConnect(); } });
       l.appendChild(i); b2.appendChild(l);
@@ -10963,7 +10984,7 @@ async function cxConnectCloud() {
   if (acct && venue === PAPER) return;
   C.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
   // 帳戶模式(M8):驗證碼前後兩趟都帶同一個 account(與新增的名稱);開框那一刻定,不在途中換
-  const acctArgs = acct ? Object.assign({ account: acct.kind === "add" ? "new" : acct.a.id }, acct.kind === "add" && trAcctNameClean(CXF.acctName) ? { name: trAcctNameClean(CXF.acctName) } : {}) : {};
+  const acctArgs = acct ? Object.assign({ account: acct.kind === "add" ? "new" : acct.a.id }, acct.kind === "add" ? { name: trAcctNameClean(CXF.acctName) || trAcctDefaultName((C.st || {}).report, venue) } : {}) : {};
   // 每一趟主行程都鑄新的 request_id(關卡擋下時 api 沒佔那顆);碼過期 = 不帶碼再送一次,讓 api 寄新的一組
   const go = (code) => window.blave.cloudConnect(Object.assign(venue === PAPER ? { venue: "paper" } : { venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase }, acctArgs, { keyChangeCode: code || undefined, lang: LANG }));
   let r = null, expired = false;
@@ -11025,7 +11046,7 @@ async function cxConnect() {
 async function cxConnectAcct() {
   const L = TR_BAGS.local, venue = CXF.venue, acct = CXF.acct, isNew = acct.kind === "add";
   if (venue === BINANCE && Date.now() < CXF.lockUntil) return;
-  const name = isNew ? trAcctNameClean(CXF.acctName) : "";
+  const name = isNew ? trAcctNameClean(CXF.acctName) || trAcctDefaultName((L.st || {}).report, venue) : "";
   L.cx = { busy: true, err: null, retest: false }; CXF.res = null; L.acctBusy = isNew ? "add" : acct.a.id; cxModalPaint();
   let r = null; try { r = await window.blave.acctAdd({ venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase, account: isNew ? "new" : acct.a.id, name: name || undefined }); } catch (_) { }
   L.cx.busy = false; L.acctBusy = null;
