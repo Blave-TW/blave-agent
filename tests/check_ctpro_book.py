@@ -859,7 +859,7 @@ ENV = os.path.join(cr._WS, ".env")
 had_env = open(ENV).read() if os.path.exists(ENV) else None
 _sp, _lc = cr._setup_paused, cr.lots_check
 cr._setup_paused = lambda venue: True
-cr.lots_check = lambda venue: (_ for _ in ()).throw(AssertionError("read before the account check"))
+cr.lots_check = lambda venue, **kw: (_ for _ in ()).throw(AssertionError("read before the account check"))
 from lib import accounts as _acc  # noqa: E402
 _ea0 = _acc.env_accounts
 _acc.env_accounts = lambda raw: {"capital": "k1", "capital__a2": "k2"}

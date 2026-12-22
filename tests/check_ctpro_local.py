@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +54,8 @@ def _positions(env=None, merge_months=False):
 
 
 fake_acct.get_positions = _positions
+# the worker's read began well after any write here (tests/check_ctpro_fresh.py has the reads that did not)
+fake_acct._read_snapshot = lambda: {"query_started_at": time.time() + 60}
 sys.modules["lib.account_capital"] = fake_acct
 
 from lib import ctpro_route as cr  # noqa: E402
