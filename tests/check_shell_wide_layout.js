@@ -25,7 +25,8 @@ ok("1 策略頁成交測試:.xt 子元素不設寬上限(max-width: none)", /\.x
 const caps = ["trade.css", "library.css", "reports.css", "report-xt.css"].flatMap((f) => px(css(f).replace(/@(container|media)[^{]*\{/g, "{")).filter((n) => n >= 600).map((n) => f + ":" + n));
 // 唯一留下的 ≥600 上限是掃讀表與清單列的 1200(第 4、8 條釘住只在哪幾個選擇器):trade.css 兩條(.pf-scroll、.pf-log)、library.css 一條(清單與詳情同一條)、report-xt.css 一條
 const only1200 = caps.filter((c) => !/:1200$/.test(c)), n1200 = { "trade.css": 2, "library.css": 1, "report-xt.css": 1 };
-ok("1 這四個檔不再有 760／680 的頁面上限;≥600 的只剩掃讀寬 1200(條數照清單)", only1200.length === 0
+// 另一條是設定分頁的表單欄 .pfs 640(同網頁 .pfs;左名稱右控件,太寬對不上同一行),只准那一個選擇器
+ok("1 這四個檔不再有 760／680 的頁面上限;≥600 的只剩掃讀寬 1200(條數照清單)與設定分頁 .pfs 的 640", only1200.join() === "trade.css:640" && /\n\.pfs \{ max-width: 640px; \}/.test(trade)
   && Object.entries(n1200).every(([f, n]) => caps.filter((c) => c === f + ":1200").length === n) && !caps.includes("reports.css:1200"), caps.join(", "));
 
 // 2. 文字留行長上限

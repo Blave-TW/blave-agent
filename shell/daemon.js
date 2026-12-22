@@ -32,6 +32,7 @@ const CMD_TIMEOUT_MS = { manage_optimize: 150000, rename_strategy: 90000 };
 // 指令只帶暫存代號與雜湊;renderer 送不了,也就塞不進任意的檔
 // send() 記下最近一次真的寫出去的這幾道(trade_stopped 的用戶三類,telemetry.js STOP_USER_CMD 同一組)
 const STOP_CMDS = new Set(["halt", "close_all", "close_then_unbind", "credentials_remove", "credentials"]);
+const PAUSE_CMDS = new Set(["halt", "close_all", "close_then_unbind"]);
 const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "touchance_local", "ctpro_local", "strategy_import", "hyperliquid_local"]);
 const PRESIDENT_OPS = ["setup", "cert", "secrets", "probe", "host", "test_order", "start", "stop"];   // = runtime president_connect.LOCAL_OPS
 const CAPITAL_OPS = ["setup", "bind", "secrets", "probe", "start", "stop"];   // = runtime capital_local.LOCAL_OPS
@@ -356,18 +357,23 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     if (!ID_RE.test(id)) return null;
     try { return JSON.parse(fs.readFileSync(path.join(ackDir, id + ".json"), "utf8")); } catch (_) { return null; }
   }
-  /* 送一個指令並等 ack。回 {ok, result} / {ok:false, error};daemon 沒在跑、逾時也走 error。
+  // 送出過幾次會停住這個啟動的暫停:整台的,加上它點名的帳戶(整台啟動不解用戶按的單一帳戶暫停,不算)
+  const pauses = {};
+  function stopSeq(args) { return [""].concat((args && Array.isArray(args.accounts) && args.accounts) || []).reduce((n, k) => n + (pauses[k] || 0), 0); }
+  /* 送一個指令並等 ack。stops = 開始送之前的 stopSeq:之後又按了暫停就不送(SUPERSEDED)。回 {ok, result} / {ok:false, error};daemon 沒在跑、逾時也走 error。
      `halt` 在 daemon 沒跑(或 secret 不在)時照送不簽——它是安全方向,daemon 起來就會吃到。 */
-  async function send(cmd, args, { timeoutMs = CMD_TIMEOUT_MS[cmd] || 20000, trusted = false, by = null } = {}) {
+  async function send(cmd, args, { timeoutMs = CMD_TIMEOUT_MS[cmd] || 20000, trusted = false, by = null, stops = null } = {}) {
     if (!UI_COMMANDS.has(cmd) && !(trusted === true && MAIN_ONLY_COMMANDS.has(cmd))) return { ok: false, error: "NOT_ALLOWED" };
     if (!argsOk(cmd, args || {}, trusted === true)) return { ok: false, error: "BAD_ARGS" };
     const live = !!(child && secret);
     if (!live && cmd !== "halt") return { ok: false, error: "DAEMON_DOWN" };
+    if (stops !== null && stopSeq(args) !== stops) return { ok: false, error: "SUPERSEDED" };
     let id;
     try { fs.mkdirSync(inDir, { recursive: true }); id = writeCommand(cmd, args, live); }
     catch (e) { return { ok: false, error: e.message === "TOO_LARGE" ? "TOO_LARGE" : "WRITE_FAILED" }; }
     // trade_stopped 分用戶三類用(telemetry.js stopWhy):只記指令名與時間,不記參數(credentials 帶金鑰)
     if (STOP_CMDS.has(cmd)) lastCmd = { cmd, at: Date.now() };
+    if (PAUSE_CMDS.has(cmd)) { const k = (args && args.account) || ""; pauses[k] = (pauses[k] || 0) + 1; }
     if (!live) return { ok: true, result: { queued: true } };
     const closes = cmd === "close_all" || cmd === "close_then_unbind";
     if (closes) closeSent.set(id, Date.now());
@@ -544,7 +550,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     return { president: P.twHeld(r, "president", twMemo.president), capital: P.twHeld(r, "capital", twMemo.capital) };
   }
 
-  return { start, stop, send, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
+  return { start, stop, send, stopSeq, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
 }
 /* close_all 的 ack(runtime command_listener._cmd_close_all):只有 started / already_running 真的有平倉程式在跑;
    halted_only、halted_capital_manual、nothing_closed、capital_manual 只掛了暫停(或什麼都沒送),事件列不能寫成在平倉 */

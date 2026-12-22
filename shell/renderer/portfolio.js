@@ -589,7 +589,7 @@ function poWire() {
 function poPaint() {
   if (!PO.wired) { PO.wired = true; poWire(); }
   // 頁首常駐「自動下單中・模擬／真錢」:存金額會送單的時候(同存金額框的判準 trCfFiring;spec F4)。只綁模擬才寫模擬(trCfPaperOnly,同策略頁頭的記號)
-  const lv = $("po-live"), fire = trCfFiring(TR.st, TR.pending) && trHasAccount(trReport());
+  const lv = $("po-live"), fire = trCfFiring(TR.st, trPendHere(trReport())) && trHasAccount(trReport());
   lv.hidden = !fire;
   if (fire) { const paper = trCfPaperOnly(); lv.className = "mode " + (paper ? "paper" : "real"); lv.textContent = t("po.live", { mode: t(paper ? "tr.mode.paper" : "tr.mode.real") }); }
   if (!TR.poTab) TR.poTab = "cfg";

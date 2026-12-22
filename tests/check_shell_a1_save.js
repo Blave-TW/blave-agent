@@ -31,7 +31,7 @@ const ctx = vm.createContext({ document: { createElement: node, createElementNS:
   $: (id) => DOM[id] || { focus() {}, hidden: false }, t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), LANG: "zh", PAPER: "paper", BINANCE: "binance", CX_VENUES: { binance: { label: "Binance" } },
   srSay() {}, trackFeature(n) { feats.push(n); }, trPollSoon() {}, envPaintLocalDots() {}, ENV: { sig: {}, cur: "local" }, psClose() {}, psRefocus() {}, mgSetMembers() {}, poPaintCfg() {},
   confirmBox(o) { ctx.BOX = o; ctx.delCtx = { box: o }; DOM["del-scrim"].hidden = false; }, trCloudBox: (o) => o, TR_STALE_MS: 600000, ENV_JUST_MS: 300000, delCtx: null });
-vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; } function trSendError(res) { return 'rejected:' + (res && res.error); } function trKindOf() { return 'rejected'; }", ctx);
+vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; } function trSendError(res) { return 'rejected:' + (res && res.error); } function trKindOf() { return 'rejected'; } function trErrText(S, acct, res) { return trSendError(res); }", ctx);
 const pure = block("/* ── 純邏輯(", "/* ── 純邏輯到此") + block("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此");
 const consts = (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var ");
 vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
@@ -189,7 +189,7 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     const am = sends.filter((x) => x.cmd === "amounts");
     ok("② …按儲存:照 trCtSteps 送(contracts 帶著新合約)", am.length >= 1 && J(am[am.length - 1].args.contracts || {}).indexOf("MXF") >= 0, J(am)); }
   // ── 多帳戶 F 第八刀:雲端視角存那個帳戶那一欄(真的跑 trCfOpen 的 onOk;trSend、trPoAcct 用原文)
-  { vm.runInContext(cutF("trPoAcct") + "\n" + cutF("trSend") + "\nvar TR_BURST_MS = 30000, TR_BURST_MAX_MS = 90000;\n" + cutF("trBurstBump") + "\nvar MACCT_EV = []; function trackEvent(e, p) { MACCT_EV.push([e, p]); }", ctx);
+  { vm.runInContext(cutF("trPoAcct") + "\n" + "function trSaveStarts() { return null; }\n" + cutF("trSend") + "\nvar TR_BURST_MS = 30000, TR_BURST_MAX_MS = 90000;\n" + cutF("trBurstBump") + "\nvar MACCT_EV = []; function trackEvent(e, p) { MACCT_EV.push([e, p]); }", ctx);
     const D = require(path.join(__dirname, "..", "shell", "daemon.js"));
     const multi = () => ({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }],
       config: { amounts: { btc: 500, tw: 100000 }, allocations: { btc: { binance: 500, okx__a2: 200 }, tw: { binance: 100000 } } } });

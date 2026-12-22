@@ -306,7 +306,7 @@ app.whenReady().then(async () => {
   ok("③ 模擬交易存好:框關、講「已連接」", pdone.closed && pdone.said === (await js(`t("cx.connected")`)), pdone);
 
   // ── 設定 › 帳戶 那一列(§1.3 D):報告還沒有這一家的帳戶條目 → 圓環 + 「串接中…」;讀到帳戶 → 綠點、圓環消失 ──
-  const setRow = () => js(`(() => { const st = $("tr-set").querySelector(".cx-row .cn-st"); return st ? { cls: st.className, spin: !!st.querySelector(".spin16"), dot: !!st.querySelector(".dot"), text: st.textContent } : null; })()`);
+  const setRow = () => js(`(() => { const st = $("tr-set").querySelector(".pfs-card > .macct-row .cn-st"); return st ? { cls: st.className, spin: !!st.querySelector(".spin16"), dot: !!st.querySelector(".dot"), text: st.textContent } : null; })()`);
   await run(`window.__over.tradeSend = async () => ({ ok: true }); TR_BAGS.local.st = { alive: true, report: ${venuesOf("okx")} }; TR.sig.set = null; trPaintSet()`); await wait(100);
   const linking = await setRow();
   ok("③ 帳戶列(還沒讀到帳戶):.cn-st.cx-wait、圓環 + 「串接中…」", !!linking && /\bcx-wait\b/.test(linking.cls) && linking.spin && !linking.dot && linking.text === (await js(`t("cx.connecting")`)));

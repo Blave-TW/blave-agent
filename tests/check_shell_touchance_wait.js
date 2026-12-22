@@ -139,8 +139,8 @@ process.on("exit", (code) => { if (!finished && code === 0) { console.log("FAIL 
   const consts = /^const TR_POLL_OPEN = (\d+), TR_POLL_IDLE = (\d+), TR_POLL_PENDING = (\d+)/m.exec(trade);
   ok("4 trade.js 讀得到排下一輪那一行與三個間隔常數", !!m && !!consts && /\|\| tcWait \?/.test(m[1]));
   if (m && consts) {
-    const delay = (o) => new Function("TRP", "trStartWaitOn", "TR_START_POLL_MS", "L", "C", "trBurstOn", "ENV", "tcWait", "TR_POLL_PENDING", "TR_BAGS", "cxOn", "TR_POLL_OPEN", "TR_POLL_IDLE", "Date",
-      "return " + m[1] + ";")({ again: false }, () => false, 2000, { pending: false }, { pending: false }, () => false, { burst: null, cur: "local" }, o.tcWait, +consts[3], { local: { open: o.open } }, false, +consts[1], +consts[2], Date);
+    const delay = (o) => new Function("TRP", "trStartWaitOn", "TR_START_POLL_MS", "L", "C", "trBurstOn", "ENV", "tcWait", "TR_POLL_PENDING", "TR_BAGS", "cxOn", "TR_POLL_OPEN", "TR_POLL_IDLE", "Date", "trPendAny",
+      "return " + m[1] + ";")({ again: false }, () => false, 2000, { pending: false }, { pending: false }, () => false, { burst: null, cur: "local" }, o.tcWait, +consts[3], { local: { open: o.open } }, false, +consts[1], +consts[2], Date, () => false);
     const wait = delay({ tcWait: true, open: false }), idle = delay({ tcWait: false, open: false });
     ok("4 資料頁開著(本機自動下單頁沒開)、達錢在等結果 → 下一輪 ≤ 4 秒;不等時照舊 15 秒", wait <= 4000 && wait === +consts[3] && idle === 15000, { wait, idle });
   }

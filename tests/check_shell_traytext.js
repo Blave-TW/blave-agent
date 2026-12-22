@@ -74,8 +74,8 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
   const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   t("解除暫停退場:主行程不再看 release、renderer 不送 release;preload 照帶 intent、trade_started 只記一處",
     /if \(cmd === "resume" \|\| cmd === "resume_wait"\) Promise\.resolve\(out\)/.test(mainSrc) && !/"release"/.test(mainSrc)
-    && /tradeSend: \(cmd, args, requestId, intent\) => ipcRenderer\.invoke\("trade-send", cmd, args, requestId, intent\),/.test(preload)
-    && /ipcMain\.handle\("trade-send", async \(e, cmd, args, _requestId, intent\) =>/.test(mainSrc)
+    && /tradeSend: \(cmd, args, requestId, intent, stops\) => ipcRenderer\.invoke\("trade-send", cmd, args, requestId, intent, stops\),/.test(preload)
+    && /ipcMain\.handle\("trade-send", async \(e, cmd, args, _requestId, intent, since\) =>/.test(mainSrc)
     && !/"release"\)/.test(tr) && !/trAskRelease/.test(tr) && (mainSrc.match(/trade_started/g) || []).length === 1); }
 { /* 稽核 R1:整條鏈一段都不 mock —— trSend → envApi(local)→ **真的 preload.js** → main.js 的遙測判斷式與 mode／pre 解析。
      上一版從 preload 起跳,漏掉 envApi 那一段(`o[k] = (...a) => host[k](...a)`):把它改成只轉兩個參數,測試照樣全綠,
@@ -93,7 +93,7 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
   const env = { console, t: (k) => k, host: api };
   vm.createContext(env);
   vm.runInContext([pick(/const ENV_API = \[[^\]]*\];/), pick(/const ENV_CLOUD_CMDS = \[[^\]]*\];/), body("envApi"), body("envCloudList"), pick(/const TR_ACCT_SCOPED_CMDS = \[[^\]]*\];/), body("trSendKey"),   // trSend 的單飛／request_id 鍵分帳戶(程式稽核 r2 N2)
-    trSrc.slice(trSrc.indexOf("async function trSend("), trSrc.indexOf("\n/* 送「會改變執行狀態」的指令"))].join("\n"), env);
+    /function trStopMark\([^\n]*/.exec(trSrc)[0], trSrc.slice(trSrc.indexOf("async function trSend("), trSrc.indexOf("\n/* 送「會改變執行狀態」的指令"))].join("\n"), env);
   vm.runInContext("TR = { env: 'local', pending: null, sending: {}, reqIds: {}, api: envApi('local', host) }", env);
   // ③ main.js 的參數表、遙測判斷式與 mode／pre 解析,逐字切出來跑
   const params = mainSrc.match(/ipcMain\.handle\("trade-send", async \(([^)]*)\) =>/)[1];
@@ -106,8 +106,8 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
     const st = invoked[0]; invoked.length = 0;
     return vm.runInContext("trSend(TR, 'resume', {})", env).then(() => {
       t("R1 全鏈(trSend → envApi → 真的 preload → main 判斷式):啟動框的 intent 原樣送到主行程、記 mode／pre;沒帶 intent 的舊路照指令猜,兩條都記「開始下單」",
-        JSON.stringify(st) === '["trade-send","resume_wait",{},null,"start:wait:catch"]' && fires(st) === true && how(st) === "wait:catch"
-        && JSON.stringify(invoked[0]) === '["trade-send","resume",{},null,null]' && fires(invoked[0]) === true && how(invoked[0]) === "catch:catch", [st, invoked[0]]);
+        JSON.stringify(st) === '["trade-send","resume_wait",{},null,"start:wait:catch",null]' && fires(st) === true && how(st) === "wait:catch"
+        && JSON.stringify(invoked[0]) === '["trade-send","resume",{},null,null,null]' && fires(invoked[0]) === true && how(invoked[0]) === "catch:catch", [st, invoked[0]]);
     });
   })); }
 { /* 選單列的更新那一行(v4 §4 / mockup §4):只有 app 新版已暫存好時多一行「重新啟動以完成更新」(不可點、沒有點、沒有徽章),

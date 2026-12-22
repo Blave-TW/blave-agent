@@ -124,6 +124,7 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     (mainSrc.match(/loadAppSecret\(/g) || []).length === 7 && (mainSrc.match(/\bloadAppSecret\b/g) || []).length === 8 && (mainSrc.match(/loadSecret: loadAppSecret,/g) || []).length === 1
     && (mainSrc.match(/\bblaveCreds\b/g) || []).length === 14 && (mainSrc.match(/creds: blaveCreds\b/g) || []).length === 1
     && (() => { const hl = fs.readFileSync(path.join(__dirname, "..", "shell", "hyperliquid_local.js"), "utf8"); return (hl.match(/\bpost\(/g) || []).length === 1 && (hl.match(/(?<!function )\bapi\((?!LOCAL_ENDPOINT|CLOUD_ENDPOINT)/g) || []).length === 0; })() && (mainSrc.match(/getCreds: blaveCreds\b/g) || []).length === 11
+    && /createHyperliquid\(\{[\s\S]{0,400}?\n    host: \(\) => _tradeHost, apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), creds: blaveCreds,\n/.test(mainSrc)
     && /createTeam\(\{ apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), getCreds: blaveCreds, appVersion: app\.getVersion\(\) \}\)/.test(mainSrc)
     && /createMobileView\(\{\n    dir: app\.getPath\("userData"\), apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), get: \(u\) => getJSON\(u\),\n    getCreds: blaveCreds,/.test(mainSrc)
     && /const currentWho = \(\) => \{ const c = blaveCreds\(\); return c \? c\.who : null; \};/.test(mainSrc)
@@ -475,6 +476,13 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     rep = { status: 200, body: body({ config_supports_wf: "yes" }) };
     await h.refresh(true);
     t("config_supports_wf:缺 → null、false 照交、不是布林 → null;每次翻面都推", JSON.stringify(seen) === "[null,false,null]", JSON.stringify(seen)); }
+  { // Hyperliquid 的兩欄:主機夠不夠新只認 true;對這個人開放了沒是三態。更新完、開放了都要馬上推,連接框才會跟著換
+    let rep = { status: 200, body: body({}) }, seen = [], ck = 5e6;
+    const h = createCloudHost({ apiBase: "https://x", getCreds: () => ({ token: "u", appSecret: "s" }), post: async () => rep,
+      onChange: (s) => seen.push([s.config_supports_hyperliquid, s.hyperliquid_open]), now: () => ck, setTimer: () => 0, clearTimer: () => {} });
+    for (const f of [{}, { config_supports_hyperliquid: false, hyperliquid_open: false }, { config_supports_hyperliquid: false, hyperliquid_open: true }, { config_supports_hyperliquid: true, hyperliquid_open: true }, { config_supports_hyperliquid: "yes", hyperliquid_open: "yes" }]) {
+      rep = { status: 200, body: body(f) }; await h.refresh(true); ck += MIN_GAP_MS; }
+    t("Hyperliquid 主機夠新、開放了沒:形狀不對不算,每次翻面都推", JSON.stringify(seen) === "[[false,null],[false,false],[false,true],[true,true],[false,null]]", JSON.stringify(seen)); }
 
   console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
 })();

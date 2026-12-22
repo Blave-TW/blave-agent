@@ -163,7 +163,13 @@ const reset = (s) => { cloudSt = s; TR_BAGS.cloud.st = s; running = false; sent 
     const ws = fs.readFileSync(path.join(__dirname, "..", "runtime", "ws_update.py"), "utf8"), msg = (/^ERR_UPDATE_RUNNING = "([^"]+)"$/m.exec(ws) || [])[1];
     const rc = T.trRejectCode("RuntimeError: " + msg);
     ok("trRejectCode(\"RuntimeError: UPDATE_RUNNING: …\") → 代碼 UPDATE_RUNNING、句子 tr.cloud.updRunning;runtime 的原句還是 UPDATE_RUNNING: 開頭", !!msg && /^UPDATE_RUNNING: /.test(msg)
-      && rc && rc.code === "UPDATE_RUNNING" && T.trRejectSentence(rc) === "tr.cloud.updRunning" && T.trRejectCode("RuntimeError: TYPE_B: 「a」 x").code === "TYPE_B" && T.trRejectCode("RuntimeError: other") === null); }
+      && rc && rc.code === "UPDATE_RUNNING" && T.trRejectSentence(rc) === "tr.cloud.updRunning" && T.trRejectCode("RuntimeError: TYPE_B: 「a」 x").code === "TYPE_B" && T.trRejectCode("RuntimeError: other") === null);
+    // 整台啟動被拒:錢包壞掉的帳戶暫停寫不進去(runtime _pause_dead_wallets;設計 ma-manage R7.8):一句,不印代碼與機器原句
+    const cl = fs.readFileSync(path.join(__dirname, "..", "runtime", "command_listener.py"), "utf8"), pn = (/RuntimeError\(f"(PAUSE_NOT_WRITTEN: [^"]*)"/.exec(cl) || [])[1], pc = T.trRejectCode("RuntimeError: " + pn);
+    const say = (env, kind) => new Function("t", "TR", "trKindOf", "trRejectCode", "trRejectSentence", "trRejectText", cut(trsrc, "trSendError") + "; return trSendError;")((k, v) => k + (v ? JSON.stringify(v) : ""), { env }, () => "rejected", T.trRejectCode, T.trRejectSentence, (e) => e)({ ok: false, error: "RuntimeError: " + pn }, kind, env);
+    ok("整台啟動被拒 PAUSE_NOT_WRITTEN:這台電腦與雲端都是 tr.startRefused 那一句", !!pn && pc && pc.code === "PAUSE_NOT_WRITTEN" && ["local", "cloud"].every((e) => say(e, "start") === "tr.startRefused"), [pn, pc]);
+    const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8"), has = (l, k, v) => po(l).includes(`msgid "${k}"\nmsgstr "${v}"\n`);
+    ok("…兩句的字照設計定稿(R7.8)", has("zh", "tr.startRefused", "沒有啟動成功，什麼都沒有改變。再按一次試試。") && has("en", "tr.startRefused", "Trading didn’t start, and nothing changed. Try again.") && has("zh", "tr.reroute.halfRefused", "金額已存，但沒有啟動成功。再按一次試試。") && has("en", "tr.reroute.halfRefused", "Amounts saved, but trading didn’t start. Try again.")); }
   { const V = require("vm").runInNewContext(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const STRINGS/m, "var STRINGS") + "\nSTRINGS");
     const want = { "tr.cloud.updRunning": ["雲端主機正在更新，更新完再按「啟動下單」。", "The cloud machine is updating. Press Start Trading when it finishes."],
       "up.err.noGit": ["雲端主機少了更新要用的元件，請聯繫我們。", "The cloud machine is missing a part the update needs. Contact us."],

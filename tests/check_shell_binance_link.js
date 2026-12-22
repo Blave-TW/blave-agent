@@ -136,13 +136,13 @@ function world(init) {
   t("我方頁面:參數不是物件 → 拒絕", (await handlers["binance-connect"]({}, "x")).code === "NOT_ALLOWED" && (await handlers["binance-connect"]({}, [K, S])).code === "NOT_ALLOWED" && calls.length === 0);
   await handlers["binance-connect"]({}, { apiKey: K, secret: S, trusted: true }); await handlers["binance-recheck"]({});
   t("我方頁面:connect 只把兩個字串交下去;用戶按的重查是 manual", calls[0].length === 3 && calls[0][1] === K && calls[0][2] === S && calls[1][1] === true);
-  t("main.js:Binance 金鑰只經 trusted 那條路送;renderer 的 trade-send 不帶第三個參數", /send\("credentials", Object\.assign\(\{ env \}, extra \|\| \{\}\), \{ trusted: true \}\)/.test(mainSrc) && (mainSrc.match(/trusted: true/g) || []).length === 3
+  t("main.js:Binance 金鑰只經 trusted 那條路送;renderer 的 trade-send 第三個參數只有主行程自己算的 stops(帶不進 trusted)", /send\("credentials", Object\.assign\(\{ env \}, extra \|\| \{\}\), \{ trusted: true \}\)/.test(mainSrc) && (mainSrc.match(/trusted: true/g) || []).length === 3
     // 第三處是拉回這台電腦(shell/transfer.js down):指令寫死 strategy_import,帶不了金鑰
     && /daemonSend: \(args\) => tradeHost\(\)\.send\("strategy_import", args, \{ trusted: true, timeoutMs: 60000 \}\)/.test(mainSrc)
     // 另一處是設定 › Agent 規則(agentrules.js):只送得出 preferences_set / reply_lang_set,帶不了金鑰
     && /writeLocal: \(cmd, args\) => \(RULES_CMDS\.has\(cmd\) \? tradeHost\(\)\.send\(cmd, args, \{ trusted: true \}\) :/.test(mainSrc)
     && /const RULES_CMDS = new Set\(\["preferences_set", "reply_lang_set"\]\);/.test(mainSrc)
-    && /const out = tradeHost\(\)\.send\(cmd, args && typeof args === "object" \? args : \{\}\);/.test(mainSrc));
+    && /const out = tradeHost\(\)\.send\(cmd, args && typeof args === "object" \? args : \{\}, \{ stops \}\);/.test(mainSrc));
   { const src = /myIp: (\(\) => [^\n]*),\n/.exec(mainSrc)[1], posted = [];
     const fakePost = (url, body, extra) => { posted.push({ url, body, extra }); return Promise.resolve({ status: 200, body: { ip: "203.0.113.7", family: 4 } }); };
     const myIp = (tok) => new Function("loadToken", "postJSON", "API_BASE", `return ${src}`)(() => tok, fakePost, "https://api.test")();

@@ -103,6 +103,7 @@ const cut = (n) => { const i = src.indexOf("function " + n + "("); let d = 0; fo
 const t = (k) => k;
 eval(src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction trEl(")).replace(/^const /gm, "var "));
 eval(cut("trEnvNames"));
+eval(cut("trHlTag"));
 eval(cut("trErrToken"));
 // 說明區:cxModalPaint 裡 Bitget 那一句的條件,用同一個式子算
 const notePart = /if \(venue === "bitget" && BITGET_VERIFIED_MODES\.length === 1\) b2\.appendChild\(trEl\("p", "cx-hint", (.*?)\)\);/.exec(src);

@@ -51,7 +51,7 @@ t("CTPro 那六種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over／ctpr
       && title("en", "Binance") === "Binance auto-paused" && title("en", "主帳") === "主帳 auto-paused" && title("zh", "$&") .indexOf("$&") === 0, [title("zh", "帶單 A"), title("zh", "Binance"), title("en", "Binance")]);
   }
   t("…接線:標題代入帳戶名、內文走 _acct_n、60 秒節流照帳戶分",
-    /const variant = hang \? [^\n]*\n\s*: hangAcct \? \(e\.payload\.cause === "hang" \? "_hang_acct" : "_acct"\) : mcr/.test(src)
+    /const variant = hang \? [^\n]*\n\s*: hangAcct \? \(e\.payload\.cause === "hang" \? "_hang_acct" : "_acct"\) : star \? "_star" : mcr/.test(src)
     && /const hang = !hangAcct && e\.type === "execution_interrupted"/.test(src)
     && /const throttle = e\.type \+ \(hangAcct \? ":" \+ e\.payload\.account : /.test(src));
 }
@@ -155,6 +155,14 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("追蹤不了而整台暫停:halt 那則帶 unconfirmed,內文用專屬那句(有英文退路)", x.show.length === 1 && x.show[0].payload.unconfirmed === true
     && p1FromState(R({ halted: true, at: NOW - 5, source: "reconciler", reason: "3 strikes" }), { halt: 0, err: 0 }, NOW).show[0].payload.unconfirmed === false
     && src.includes("ev_halt_unconfirmed_n:")); }
+{ const tags = ["hl_agent_gone", "hl_main_key", "hl_agent_foreign", "hl_key_plain"], tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
+  const pay = (reason) => p1FromState(R({ halted: true, at: NOW - 5, source: "portfolio", reason }), { halt: 0, err: 0 }, NOW).show[0].payload;
+  t("Hyperliquid 錢包停單:內文換成那一種的原因與按哪顆鈕;別的原因照一般那句,原文不進 payload", tags.every((g) => pay("Hyperliquid (hyperliquid): 中文 [" + g + "]").hl === g && new RegExp("ev_halt_" + g + "_n: \"[^\"]+ Press (Renew|Reconnect|Change Wallet) in Settings\\.\"").test(src) && tr.includes("ev_halt_" + g + "_n: t("))
+    && !("hl" in pay("3 strikes")) && !JSON.stringify(pay("Hyperliquid (hyperliquid): 中文 [hl_main_key]")).includes("中文")
+    && src.includes('e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]'));
+  const po = (l, k) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8").split('msgid "' + k + '"')[1].split("\n")[1];
+  t("…主錢包私鑰那句叫人換錢包,不叫人重新連接、不寫已外洩", /換到新錢包/.test(po("zh", "tm.evHaltHlMainKey")) && /按「換錢包」/.test(po("zh", "tm.evHaltHlMainKey")) && /Press Change Wallet in Settings\./.test(po("en", "tm.evHaltHlMainKey"))
+    && !["zh", "en"].some((l) => ["tm.evHaltHlMainKey", "tr.hl.haltMainKey"].some((k) => /外洩|leaked|重新連接|Reconnect/.test(po(l, k))))); }
 { const x = p1FromState(R({ halted: true, at: NOW - 5, source: "reconciler", reason: "[order_unconfirmed_unparked] BTCUSDT: unknown" }), { halt: 0, err: 0 }, NOW);
   t("追蹤不了而整台暫停:payload 帶標的(標題接「· BTCUSDT」)", x.show[0].payload.symbol === "BTCUSDT"); }
 { const x = p1FromState(R({ halted: false }, [{ ts: NOW - 9, symbol: "BTCUSDT", kind: "order_unconfirmed", manual: true, park_id: "manual:B:1" },
@@ -188,8 +196,8 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("…模擬帳戶照舊不叫", p1FromState(R({ halted: false }, [{ ts: NOW - 5, symbol: "*", exchange: "paper", error: "close-all: x" }]), { halt: 0, err: 0 }, NOW).show.length === 0);
   const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), n = src.slice(src.indexOf("    const star = "), src.indexOf("    p1Alive.add(n); const drop"));
   const shown = (e) => { let o = null; const L = { ev_order_error: "REJ", ev_order_error_n: "rej", ev_order_error_star: "CLOSE", ev_order_error_star_n: "close" };
-    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "p1TwClock", "protectVariant", "P1_AMR_REASONS", "venueName", "for (const _ of [0]) {" + n + "}")(e,
-      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, null, () => "", [], (x) => x); return o; };
+    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "p1TwClock", "protectVariant", "P1_AMR_REASONS", "venueName", "hangAcct", "for (const _ of [0]) {" + n + "}")(e,
+      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, null, () => "", [], (x) => x, ""); return o; };
   const a = shown({ type: "order_error", payload: { symbol: "*", star: true } }), b = shown({ type: "order_error", payload: { symbol: "TMF" } });
   t("系統通知:自己的標題與內文、標題不帶 *;一般拒單照舊", a.title === "CLOSE" && a.body === "close" && b.title === "REJ · TMF" && b.body === "rej");
   t("…畫面交字、英文退路都有", ["ev_order_error_star:", "ev_order_error_star_n:"].every((k) => tr.includes(k) && src.includes(k))); }
@@ -549,7 +557,7 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
     setTimeout: (f, ms) => { const x = { f: () => { if (!x.off) f(); }, ms, off: false }; W.timers.push(x); return x; }, clearTimeout: (x) => { if (x) x.off = true; },
     trExecState: (st) => st.__state, trVenueIds: (r) => Object.keys((r && r.venues) || {}), trSpRetryAt: (r) => (r && r.__spRetry != null ? r.__spRetry : null), JSON };
   const vm = require("vm"); vm.createContext(ctx);
-  vm.runInContext([fnOf("envAutoHalt"), fnOf("trReadFailRun"), fnOf("trSeenNow"), fnOf("trSeenTick")].join("\n"), ctx);
+  vm.runInContext([fnOf("envAutoHalt"), fnOf("trReadFailRun"), fnOf("trPendAny"), fnOf("trSeenNow"), fnOf("trSeenTick")].join("\n"), ctx);
   const set = (state, report, o) => { ctx.TR_BAGS.local = Object.assign({ open: true, view: "tr", pending: null }, o || {}, { st: { __state: state, report } }); };
   const HR = (source) => ({ venues: { okx: {} }, halt: { halted: true, at: "2026-12-11T03:51:00+00:00", source } });
   const OR = { venues: { okx: {} }, halt: { halted: false }, reconciler: { alive: true, outage: { since: 1765424000, venue: "okx", long: true } } };

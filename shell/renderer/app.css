@@ -1210,6 +1210,8 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .mv .sw-row:has(.sw:focus-visible:not([data-tip-off])) .tip { display: block; }
 .ph-status, .ph-msg { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.7; color: var(--ink-3); }
 .ph-status .btn-quiet, .ph-msg .btn-quiet { font-size: inherit; }
+#ph-status .btn-quiet, .ph-msg .btn-quiet { margin-inline-start: var(--space-8); }   /* 句子與〔看方案〕〔重試〕之間:全形句號旁不塞空格字元 */
+#set-connect .sw-row:has(.sw:disabled) .set-tipl { color: var(--ink-disabled); }   /* 開關停用,名稱一起退(亮色停用的軌道跟關著同色) */
 .ph-grp { margin-top: var(--space-24); }
 .ph-gh { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-12); }
 .ph-gh .lbl { font-size: 12px; color: var(--ink-3); }

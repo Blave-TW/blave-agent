@@ -145,12 +145,19 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
   const st = host.status();
   t("起得來、狀態檔有心跳", st.running && st.alive && st.report && st.report.daemon.signed === true);
   t("狀態檔不含 secret 與任何 key 值", !/[0-9a-f]{64}/.test(JSON.stringify(st.report)));
+  { // 啟動在主行程等版本閘(最多 5 秒)時按了暫停:暫停先寫檔,晚到的啟動不送(網頁稽核 int-026-web P3-1 的電腦版)
+    const has = typeof host.stopSeq === "function", seq = (a) => (has ? host.stopSeq(a) : 0), s0 = seq({}), sA = seq({ accounts: ["okx__a2"] }), sB = seq({ accounts: ["okx__a3"] });
+    const first = await host.send("halt", { reason: "menu bar" }), late = await host.send("resume_wait", {}, { stops: s0 }), lateA = await host.send("resume_wait", { accounts: ["okx__a2"] }, { stops: sA });
+    t("等版本閘時按暫停(選單列、手機也算):後到的啟動不送,暫停留著", has && first.ok === true && late.error === "SUPERSEDED" && lateA.error === "SUPERSEDED" && fs.existsSync(path.join(WS, "state", "HALT")));
+    const w1 = seq({}), a1 = seq({ accounts: ["okx__a2"] }), b1 = seq({ accounts: ["okx__a3"] }); await host.send("halt", { account: "okx__a2" });
+    t("只暫停一個帳戶:擋那個帳戶晚到的啟動,不擋整台與別的帳戶", has && seq({}) === w1 && seq({ accounts: ["okx__a3"] }) === b1 && seq({ accounts: ["okx__a2"] }) !== a1 && sB !== undefined); }
   const h = await host.send("halt", {});
   t("簽章的 halt → ack ok、HALT 檔出現", h.ok === true && fs.existsSync(path.join(WS, "state", "HALT")));
   // 暫停並關閉部位的事件列要分得出有沒有真的開始平倉:這個 workspace 沒有 manager/flatten.py,runtime 回 halted_only → closing false
-  { const uiFile = path.join(WS, "state", "ui_events.jsonl"), ca = await host.send("close_all", {});
+  { const uiFile = path.join(WS, "state", "ui_events.jsonl"), s1 = host.stopSeq({}), ca = await host.send("close_all", {}), lateC = await host.send("resume_wait", {}, { stops: s1 });
     const ev = host.events({ days: 1 }).filter((e) => e.type === "halt_close");
     t("close_all 只掛了暫停(halted_only):事件 halt_close 帶 closing false", ca.ok === true && ca.result === "close_all=halted_only" && ev.length === 1 && ev[0].closing === false);
+    t("等版本閘時按〔暫停並關閉部位〕:close_all 自己送出去(不降成一般暫停),後到的啟動不送", ca.ok === true && lateC.error === "SUPERSEDED");
     t("closeAllStarted:started / already_running(含重開停止的前綴)才算在平倉", closeAllStarted("close_all=started") && closeAllStarted("close_all=already_running")
       && closeAllStarted("close_all=restart_stopped:started") && ["close_all=halted_only", "close_all=halted_capital_manual", "close_all=restart_stopped:nothing_closed",
         "close_all=restart_stopped:capital_manual", "", null, undefined, { x: 1 }].every((r) => !closeAllStarted(r)));

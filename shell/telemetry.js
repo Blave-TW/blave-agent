@@ -544,7 +544,12 @@ const EVENTS = {
     // 上傳關著按〔去設定〕;手動調整出入金存成功的四種(標成出入金、不是出入金、新增、撤銷)、自己展開出入金表、在表上點一列去標出圖上的記號。只帶名字
     "ov_more_open", "ov_perf_login", "ov_perf_upload", "ov_flow_mark", "ov_flow_none", "ov_flow_add", "ov_flow_undo", "ov_flow_open", "ov_flow_pick",
     // 設定 › 帳號與方案「Blave 餘額」列〔管理自動儲值〕(spec auto-topup-reminder-2026-12-19 E4;renderer/app.js,api 白名單先上):開網站付款方式那一格。只帶名字
-    "acct_topup_web"] },
+    "acct_topup_web",
+    // 沒在下單的帳戶存金額,框裡選「儲存並啟動」(含等新訊號那個選項)
+    "amt_start",
+    // 手機對話的方案閘(spec phone-chat-plan-gate-2026-12-21 §5;renderer/app.js,api 白名單先上):設定 › 連接「手機對話要 Blave Agent 方案。」真的看得到(每安裝每天一次)、
+    // 按那一句後面的〔看方案〕。只帶名字
+    "phone_plan_shown", "phone_plan_go"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },
@@ -599,6 +604,8 @@ const EVENTS = {
   macct_removed: { close: ["l_y", "l_n", "c_y", "c_n"] },
   macct_pause: { close: ["l_y", "l_n", "c_y", "c_n"] },
   macct_alloc: { env: ["l", "c"] },
+  // 總覽帳戶表的列尾鈕(spec multi-account-manage §11);視角_動作,換金鑰／重新測試／繼續／重新登入都算 rekey
+  macct_row: { act: ["l", "c"].flatMap((e) => ["start", "pause", "amt", "rekey", "confirm"].map((k) => e + "_" + k)) },
 };
 // macct_refused 的縮碼(= api desktop_telemetry.MACCT_REFUSED_SHORT;拒收碼超過 16 字的);表外的碼送 UNKNOWN(api 同一格也是本機金鑰閘讀不到淨值的碼)
 const MACCT_REFUSED_SHORT = { ACCOUNT_ID_UNREADABLE: "ID_UNREADABLE", MULTI_ACCOUNT_UNAVAILABLE: "MULTI_UNAVAIL", NOT_MULTI_ACCOUNT: "NOT_MULTI" };
@@ -612,7 +619,7 @@ const ONCE = ["app_first_open", "first_backtest_done", "first_reply_done", "ab_f
 const DAILY = ["feature_used", "acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed",
   "plan_start_res", "update_failed", "lib_blocked", "heartbeat", "engine_setup", "engine_opt_fail", "lib_pick", "idea_sent", "detect_fail",
   "device_type", "reply_notif", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go",
-  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "sfolder_agent"];
+  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row", "sfolder_agent"];
 // 每日一則、不分屬性值:心跳一天只要一列(live 記當天第一次送出那一刻的),下單中途開關不多送
 const DAILY_ONE = ["heartbeat"];
 // live_venue 要送的值(spec desktop-live-venue-telemetry §2)。report = 狀態檔的 report,ready = main.js 的 venueReady(原本那個帳戶四格都在才算)。
@@ -629,6 +636,13 @@ function liveVenues(report, ready) {
   for (const k of Object.keys(vs)) if (ready(vs[k])) add(k);
   for (const a of Array.isArray(r.trade_accounts) ? r.trade_accounts : []) if (a && a.bound === true && typeof a.id === "string" && ACCOUNT_RE.test(a.id)) add(a.venue);
   return out;
+}
+/* 整台啟動送成功了,但沒有一個帳戶會起來(稽核 ma-ui-026 P3-5):本來就停著、這次也沒解掉(機器回條的 accounts=),或錢包壞了機器留著暫停(kept=)。
+   單帳戶、回報沒帶帳戶清單 → false */
+function startsNone(report, result) {
+  const l = (Array.isArray((report || {}).trade_accounts) ? report.trade_accounts : []).filter((a) => a && a.bound !== false);
+  const ids = (k) => ((new RegExp("\\b" + k + "=([a-z0-9_,]+)").exec(String(result || "")) || [])[1] || "").split(","), up = ids("accounts"), kept = ids("kept");
+  return l.length > 0 && !l.some((a) => up.indexOf(a.id) >= 0 || (kept.indexOf(a.id) < 0 && !(a.halt && a.halt.halted)));
 }
 /* ── trade_stopped(spec strategy-stop-reason-telemetry-2026-12-16 §2–§3)──
    單位是整台電腦的自動下單。runState 的 live = main.js tradeLive(st) 的真假(不在這裡重算)。由上往下第一個符合 */
@@ -780,7 +794,7 @@ const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", 
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;
 // 畫面(track-event)只准送這幾個;里程碑(app_first_open、login_done…)與主行程自己判的(plan_start_res、update_failed)不收
-const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_xfer_blocked", "ud_key_saved", "team_action", "team_join_confirmed", "team_member_removed", "team_ai_payer_empty", "pick_auto_block", "pick_auto_retry", "fr_shown", "fr_click", "fr_resume", "fr_dock", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc"];
+const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_xfer_blocked", "ud_key_saved", "team_action", "team_join_confirmed", "team_member_removed", "team_ai_payer_empty", "pick_auto_block", "pick_auto_retry", "fr_shown", "fr_click", "fr_resume", "fr_dock", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row"];
 const DAY_RE = /^[0-9]{8}$/;
 const DEFAULT_ON = true;   // Wei 2026-09-21:預設開、照實告知、可關
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -1033,4 +1047,4 @@ function sessionOpen(file) {
 const sessionClose = (file) => sessionMark(file, true);
 
 module.exports = { createTelemetry, EVENTS, EXTRA, MACCT_REFUSED_SHORT, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
-  liveVenues, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };
+  liveVenues, startsNone, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

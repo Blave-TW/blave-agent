@@ -774,7 +774,7 @@ function relay() {
   return _relay;
 }
 // 給畫面的只有開關、同步進度與數字,沒有憑證、沒有對話內容
-const relayStateOut = (st) => ({ visible: st.visible, on: st.on, pending: st.pending, signedIn: st.signedIn, pairedEver: st.pairedEver, sync: st.sync, mobileTurns: st.mobileTurns, queued: st.queued, phoneSids: st.phoneSids, ask: st.ask, notice: st.notice });
+const relayStateOut = (st) => ({ visible: st.visible, on: st.on, plan: st.plan, pending: st.pending, signedIn: st.signedIn, pairedEver: st.pairedEver, sync: st.sync, mobileTurns: st.mobileTurns, queued: st.queued, phoneSids: st.phoneSids, ask: st.ask, notice: st.notice });
 /* 手機那一輪用電腦當下存的引擎與型號(手機 MVP 不給選):照設定頁選擇器存的那一組;沒有就交給 turnModelArgs 的預設 */
 function relayTurnArgs() {
   const kind = (loadConnection() || {}).kind, slot = (loadModelPrefs() || {})[kind] || {};
@@ -3747,7 +3747,7 @@ function hyperliquid() {
     seal: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (v) => safeStorage.encryptString(v), decrypt: (b) => safeStorage.decryptString(b) },
     host: () => _tradeHost, apiBase: API_BASE, post: (u, b) => postJSON(u, b), creds: blaveCreds,
     open: (u) => { openExternalSafe(u); },
-    canAdd: async () => { const b = await accountStatus(); return !!b && b.can_add_local === true; },
+    canAdd: async () => { const b = await accountStatus(); return b ? b.can_add_local === true : null; },
     log: (m) => console.error("[trade]", m),
   });
   return _hyperliquid;
@@ -4741,11 +4741,12 @@ app.whenReady().then(() => {
   handle("trade-status", () => Object.assign({}, tradeHost().status(), { hlLost: hyperliquid().keyLost() }));   // 頁首不再出〔解除暫停〕(Wei 12-15 裁示 8):不必再每輪掃策略資料夾判 selfOrdering
   handle("trade-events", (_e, q) => tradeHost().events({ days: q && Number(q.days) }));
   handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && (q.days === "all" ? "all" : Number(q.days)) }));
-  ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
+  ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent, since) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
     if (!fromOurPage(e) || typeof cmd !== "string") return { ok: false, error: "NOT_ALLOWED" };
+    const start = require("./minversion").START_CMDS.has(cmd), seq = tradeHost().stopSeq(args), stops = start ? (Number.isInteger(since) ? Math.min(since, seq) : seq) : null;   // 等版本閘那幾秒裡、或先存金額那段時間(since = 存檔回條帶的次數)按了暫停(畫面、選單列、手機):後按的贏,這個啟動不送
     // 最低版本閘:只擋啟動類(resume / resume_wait);暫停、改金額、移除金鑰永遠放行,已在跑的下單不主動停
     if (require("./minversion").START_CMDS.has(cmd)) { await minGate().ensureFresh(); if (!minGate().tradeAllowed(cmd)) return { ok: false, error: "UPDATE_REQUIRED" }; }
-    const out = tradeHost().send(cmd, args && typeof args === "object" ? args : {});
+    const out = tradeHost().send(cmd, args && typeof args === "object" ? args : {}, { stops });
     if (require("./minversion").START_CMDS.has(cmd) || cmd === "restart_reconciler") {
       const at = awakeStartAt = Date.now(); startStep("awake", awakeSync);
       Promise.resolve(out).then((r) => { if ((!r || !r.ok) && awakeStartAt === at) { awakeStartAt = 0; startStep("awake", awakeSync); } }).catch(() => {});   // 沒送成:不是「剛按啟動」
@@ -4756,14 +4757,16 @@ app.whenReady().then(() => {
     if (cmd === "resume" || cmd === "resume_wait") Promise.resolve(out).then((r) => {
       if (!r || !r.ok) return;
       if (/^held: /.test(String(r.result || ""))) return;   // 帳戶還沒確認、機器擋下沒啟動(trade.js trHeldOf):不是開始下單,兩個事件都不記
-      const rep = (_tradeHost && _tradeHost.status().report) || {}, v = rep.venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
+      const rep = (_tradeHost && _tradeHost.status().report) || {};
+      if (require("./telemetry").startsNone(rep, r.result)) return;   // 沒有一個帳戶會起來:同上,不是開始下單
+      const v = rep.venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
       // mode = 按下的那條、pre = 開框時預選的那條(啟動框帶 "start:<mode>:<pre>",spec 0158-catchup-intro §1.8);沒帶的舊路照指令猜
       const how = /^start:(catch|wait|single):(catch|wait)$/.exec(typeof intent === "string" ? intent : "") || [null, cmd === "resume_wait" ? "wait" : "catch", cmd === "resume_wait" ? "wait" : "catch"];
       if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } startStep("autostart", () => autostartAuto(!ids.every((k) => k === "paper"))); }
       // 真錢接哪一家(spec desktop-live-venue-telemetry §3):清單另算、不包在 ids.length 裡——只剩後加帳戶(<venue>__a<n>)的機器 ids 是空的
       for (const lv of require("./telemetry").liveVenues(rep, venueReady)) tm().track("live_venue", { v: lv });
     }).catch(() => {});
-    return out;
+    return cmd === "amounts" ? Promise.resolve(out).then((r) => Object.assign({}, r, { stops: seq })) : out;
   });
   // 告知畫面顯示過才開始送(稽核 M2'):在那之前 start()/track() 一則都不出門。由 renderer 在告知真的畫出來之後叫這支
   // 雲端(唯讀):畫面要的狀態。只收自家頁面——回的是部位與權益
@@ -5470,6 +5473,10 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_venue_login_blocked_capital_locked_n: "New orders and closes can't go out. Unlock it with Capital, then enter the trading password again on the auto-trading page.",
   ev_venue_login_blocked_sinopac: "SinoPac login stopped", ev_venue_login_blocked_sinopac_n_UNKNOWN: "SinoPac refused the sign-in without a reason. New orders and closes can't go out. Press Sign In Again on the auto-trading page.",
   ev_halt_unconfirmed_n: "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading.",
+  ev_halt_hl_agent_gone_n: "Your Hyperliquid API wallet is no longer valid. New orders and closes can't go out. Press Renew in Settings.",
+  ev_halt_hl_main_key_n: "A main wallet key is stored. Blave won't use it for orders or closes. We suggest moving to a new wallet. Press Change Wallet in Settings.",
+  ev_halt_hl_agent_foreign_n: "This account didn't authorize the API wallet. New orders and closes can't go out. Press Reconnect in Settings.",
+  ev_halt_hl_key_plain_n: "The API wallet's key is stored in plain text. Blave didn't trade with it. Press Reconnect in Settings.",
   ev_halt_unexplained: "Position mismatch",
   ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press Pause and Close Positions again.",
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run.",
@@ -6331,7 +6338,8 @@ const p1Sec = (v) => {
 function p1HaltPayload(h) {
   const reason = String((h && h.reason) || ""), unconfirmed = /^\[order_unconfirmed_unparked\]/.test(reason);
   const m = unconfirmed ? /^\[order_unconfirmed_unparked\] (\S+?):/.exec(reason) : null;
-  return m ? { unconfirmed, symbol: m[1] } : { unconfirmed };
+  const hl = /\[(hl_agent_gone|hl_main_key|hl_agent_foreign|hl_key_plain)\]/.exec(reason);   // lib/hl_sign 的標記:內文講原因與按哪顆鈕
+  return Object.assign(m ? { unconfirmed, symbol: m[1] } : { unconfirmed }, hl ? { hl: hl[1] } : {});
 }
 // 拒單同一個交易所＋標的＋原因(＋有帶才算的帳戶)55 分鐘只叫一次(同 api agent_events.SPECS order_error 的 p1_cooldown_s／p1_cool_on):
 // order_errors 只留 5 列,失敗超過 5 檔時每輪都被擠成新 ts 的新列,水位線擋不住。原因去掉數字,換了原因的照叫
@@ -6573,6 +6581,7 @@ function p1Sync() {
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
       : e.type === "halt" && e.payload && e.payload.unconfirmed && tmLabels.ev_halt_unconfirmed_n ? tmLabels.ev_halt_unconfirmed_n
+      : e.type === "halt" && e.payload && e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]
       : capital && e.payload.reason === "LOCKED" && tmLabels.ev_venue_login_blocked_capital_locked_n ? tmLabels.ev_venue_login_blocked_capital_locked_n
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
       : mcr === "queued" ? (e.payload.until ? String(tmLabels.ev_manual_close_required_queued_n || "").replace("{at}", p1TwClock(e.payload.until))

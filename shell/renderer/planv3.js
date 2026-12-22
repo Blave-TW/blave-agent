@@ -428,7 +428,7 @@ function p3AgentBox(m, opener, note, focusAt) {
   const ul = p3El("ul", "p3-ticks"), ai = p3El("li", "", t("p3.tick.ai"));
   // 不寫額度的 TWD 數字(Wei 11-20);寫每幾天發一格,不寫「每期」:年繳一期一年,額度仍每 30 天發(pricing §2.4)
   ai.appendChild(p3El("span", "", p3T(m.kind === "trial" ? (m.aiBoost ? "p3.tick.aiTrialBoostEvery" : "p3.tick.aiTrialEvery") : "p3.tick.aiEvery", { d })));
-  ul.append(p3El("li", "", t("p3.tick.data")), ai, p3El("li", "", t("p3.tick.pro")));
+  ul.append(p3El("li", "", t("p3.tick.data")), ai, p3El("li", "", t("p3.tick.pro")), p3El("li", "", t("p3.tick.phone")));
   x.appendChild(ul);
   if (m.kind === "out") {
     const go = () => { delClose(false); const c = P3.cycle; planSignIn(null).then((res) => { if (res && res.ok) p3OpenAgent(opener, null, P3.from, undefined, c, true); }); };
