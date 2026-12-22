@@ -573,8 +573,8 @@ function trHaltReasonBase(r, done) {
   if (mm) return t(mm.mode === "classic" ? "tr.haltBitgetMismatchClassic" : "tr.haltBitgetMismatchUta", { n: mm.legs.length });
   // Bitget 40731 的 CREDENTIAL HALT:通用那句叫人「修金鑰」,同一種金鑰重綁也沒用,講要換哪一種
   if (H && rk !== "machine" && /\[bitget_copy_trading_key\]/.test(String((r.halt && r.halt.reason) || ""))) return t("tr.haltBitgetCopyKey");
-  const hk = H && rk !== "machine" ? trHlTag(r.halt && r.halt.reason) : null;
-  if (hk) return t(TR_HL_HALT[hk]);
+  const hk = H && rk !== "machine" ? trHlHaltKey(r, r.halt.reason) : null;
+  if (hk) return t(hk);
   // 照 HALT 的實際原因講(Mac e2e 10-14:解綁造成的暫停被講成「Blave 重開過」)。主機重開停住(machine)那一種最根本,照舊優先;
   // 解綁那一種再分下單程式在不在跑:沒在跑就什麼單都不下,在跑照 A 的規則(不開新倉、平倉照常)
   // 「平倉與停損停利照常執行」只有對帳器真的活著才成立(從沒啟動過、自己掛了、解綁時被停掉都不成立;稽核 r4 P1-2)
@@ -650,7 +650,7 @@ function trHeadSimple(r, done, scope) {
   const bh = trBookHold(r);
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
   if (!bh && done && (done.outcome === "kept" || done.outcome === "reset")) return null;
-  if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason) || trHlTag(reason)) return null;
+  if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason) || trHlHaltKey(r, reason)) return null;
   /* 整機暫停中頂列選了一個帳戶(scope = 清單那一列;頁首仍是整機層):這個帳戶自己 holds_all → 對它講停損也不執行(設計稽核 r3 R1) */
   if (scope && !r.__acct && scope.halt && scope.halt.halted === true && trHaltStopsAll(scope.halt)) return { text: t("tr.head.pausedAll"), tip };
   // some = 部分帳戶 holds_all:原本寫「平倉停損照常」的地方改點名那幾個帳戶;all 照整機那一份(其他帳戶照常)
@@ -1884,8 +1884,10 @@ const TR_HL_HALT = { hl_agent_gone: "tr.hl.haltGone", hl_main_key: "tr.hl.haltMa
 function trHlTag(text) { const m = /\[(hl_agent_gone|hl_main_key|hl_agent_foreign|hl_key_plain)\]/.exec(String(text == null ? "" : text)); return m ? m[1] : null; }
 /* 讀帳那一格的 api_wallet { agent_check, valid_until(ms) } → API 錢包列哪一態;null = 不出這一列(還沒讀過)。until 已過就是失效,不等機器下一次查 */
 const TR_HL_DAY = 86400000, TR_HL_SOON_DAYS = 31;
+// 帳戶視圖(trAcctLens)的讀帳改用交易所當鍵:照那個帳戶自己的那一格
+function trHlEntry(r, id) { const vs = ((r && r.account) || {}).venues || {}; return vs[id] || (r && r.__acct === id ? vs[trAcctVenue(id)] : null) || null; }
 function trHlWallet(r, id, now) {
-  const e = (((r && r.account) || {}).venues || {})[id], w = e && e.api_wallet; if (!w || typeof w !== "object") return null;
+  const w = (trHlEntry(r, id) || {}).api_wallet; if (!w || typeof w !== "object") return null;
   const c = w.agent_check, until = Number.isInteger(w.valid_until) && w.valid_until > 0 ? w.valid_until : null;
   if (c === "main_key" || c === "foreign" || c === "plain" || c === "gone") return { kind: c };
   if (c !== "ok" && c !== "unknown") return null;
@@ -1904,15 +1906,31 @@ function trHlMain(r, id) { return trHlNoSign(r, id) === "hl_main_key"; }
 // Blave 不拿來簽單的私鑰(主錢包的、明文的;機器 can_close):哪一種,用停單原因的標記講;null = 簽得了或還不知道
 function trHlNoSign(r, id) {
   if (trAcctVenue(id) !== "hyperliquid") return null;
-  const w = ((((r && r.account) || {}).venues || {})[id] || {}).api_wallet, c = w && w.agent_check;
+  const w = (trHlEntry(r, id) || {}).api_wallet, c = w && w.agent_check;
   const tag = c && c !== "unknown" ? { main_key: "hl_main_key", plain: "hl_key_plain" }[c] : trHlHalt(r, id);
   return tag === "hl_main_key" || tag === "hl_key_plain" ? tag : null;
 }
-// 這個帳戶的 API 錢包不能用了:重新測試救不回來,出口是 trHlBtnKey 那顆
-function trHlDead(r, a) {
-  if (a.venue !== "hyperliquid") return false;
-  const w = trHlRowState(r, a.id);
-  return !!w && ["gone", "main_key", "foreign", "plain", "lost"].indexOf(w.kind) >= 0 || trHlMain(r, a.id);   // 停單原因要按〔啟動下單〕才清:還沒查到結果時只有主錢包私鑰那種算(= 網頁 hlKeyBad)
+/* 這個帳戶的 API 錢包哪裡有事(第二行、頁首、頁首多出來的鈕、列尾鈕同一支;= 網頁 pfHlKind),由上往下第一條成立就停:
+   查到壞了 gone|main_key|foreign|plain、這台電腦找不到私鑰 lost → 沒查到結果、停單標記是主錢包私鑰 main_key → 讀不到帳 unread
+   → 沒查到結果、停單標記是另外三種 check → 查過是好的 null。停單標記要按〔啟動下單〕才清,查過就不看它 */
+const TR_HL_KIND_TAG = { gone: "hl_agent_gone", main_key: "hl_main_key", foreign: "hl_agent_foreign", plain: "hl_key_plain" };
+function trHlKind(r, id, tag, unread) {
+  if (trAcctVenue(id) !== "hyperliquid") return null;
+  const w = trHlRowState(r, id), c = ((trHlEntry(r, id) || {}).api_wallet || {}).agent_check, h = c && c !== "unknown" ? null : tag;
+  if (w && (w.kind === "lost" || TR_HL_KIND_TAG[w.kind])) return w.kind;
+  return h === "hl_main_key" ? "main_key" : unread ? "unread" : h ? "check" : null;
+}
+// 這個帳戶的 API 錢包確定不能用:重新測試救不回來,出口是 trHlBtnKey 那顆(= 網頁 hlKeyBad)
+function trHlDead(r, a) { const k = trHlKind(r, a.id, trHlHalt(r, a.id)); return !!k && k !== "check"; }
+/* 停單原因帶錢包標記時頁首那一句的鍵;null = 沒有標記,或查過是好的(落回一般的暫停句)。找不到私鑰沒有自己的停單句,照標記;
+   多帳戶又認不出是哪個帳戶:沒有讀數可對,照標記 */
+function trHlHaltKey(r, reason) {
+  const tag = trHlTag(reason), id = trHlHaltId(reason) || (r && r.__acct) || (trMulti(r) ? null : "hyperliquid"); if (!tag) return null;
+  if (trAcctVenue(id) !== "hyperliquid") return TR_HL_HALT[tag];
+  const a = r.__acct ? null : trAcctList(r).find((x) => x.id === id), e = trHlEntry(r, id);
+  const k = trHlKind(r, id, tag, a ? trAcctState(r, trAcctUnhalted(a), true) === "fail" : !!e && !e.ok && !trPosPending(e));
+  if (k === "lost" && tag === "hl_main_key" && !trHlMain(r, id)) return null;   // 換過錢包了,那句不再是事實
+  return !k ? null : k === "unread" ? "macct.why.unread" : k === "check" ? "macct.why.hlCheck" : TR_HL_HALT[TR_HL_KIND_TAG[k] || tag];
 }
 const trHlBtnKey = (r, id, now) => (trHlMain(r, id) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
@@ -2474,7 +2492,8 @@ function trAcctExit(r, a) {
   const s = trAcctState(r, trAcctUnhalted(a), true), legacy = !TR_ACCT_SCOPED_RE.test(a.id), tw = legacy && trTwFutVenue(a.venue);
   if (s === "setup") return "cont";
   if (s === "fail" && tw) return "relogin";
-  return s === "fail" && legacy && a.bound !== false && !trHlDead(r, a) ? "retest" : "rekey";
+  // Hyperliquid 後加的帳戶也是:原因不一定是錢包,續期要再簽一把、簽完可能還是讀不到(hl-web 設計複審 §13.2)。別家後加的照舊換金鑰
+  return s === "fail" && (legacy || a.venue === "hyperliquid") && a.bound !== false && !trHlDead(r, a) ? "retest" : "rekey";
 }
 // 帳本上還有策略部位,或有還沒結果的單:金額歸 0 之後正在平倉,照運作中給〔暫停下單〕。讀不到帳本當沒有(= 網頁 pfAcctHeld)
 function trAcctHeld(v) {
@@ -5755,11 +5774,8 @@ function trCatchRowsNode(w) {
   if (w.closed) box.appendChild(trEl("span", "cf-ord", w.closed));
   return box;
 }
-// Hyperliquid 的 API 錢包停單,頁首的整句;主錢包私鑰已經換掉的不再講(= 網頁 pfHlHaltSay)
-function trHlHaltSay(r, a) {
-  const tag = a.venue === "hyperliquid" ? trHlTag((a.halt || {}).reason) : null;
-  return !tag || (tag === "hl_main_key" && !trHlMain(r, a.id)) ? "" : t(TR_HL_HALT[tag]);
-}
+// Hyperliquid 的 API 錢包停單,選了那個帳戶時頁首接的那一句
+function trHlHaltSay(r, a) { const k = a.venue === "hyperliquid" && trHlHaltKey(r, (a.halt || {}).reason); return k ? t(k) : ""; }
 /* 整機啟動框「也會恢復」(canon confirm-modal › 多帳戶主機;= 網頁 pfAlsoResumes):會被整機啟動一起解掉的自動暫停帳戶(trAcctWholeLifts)一列一個,
    帳戶名＋原因短句(下單程式反覆卡住用事件列那句,舊版留下的剛新增寫「新增後沒啟動過」,其他自動暫停寫「已自動暫停」)。沒有就 null */
 const TR_ACCT_AUTO_SRC = ["reconciler", "portfolio", "hang_watch"];   // = 網頁 PF_ACCT_AUTO_SRC
@@ -8101,12 +8117,13 @@ function trPaintAcctTrig() {
   // n = 沒在下單的帳戶(= 網頁):開通中、起不來的照理會下單,不算
   // 看著哪個範圍,紅點只講那個範圍(設計稽核 §3.6);選單裡別的帳戶照亮
   const alerts = (a ? [a] : list).filter((x) => trAcctRowView(TR.st, x).dot === "red").length, n = a ? 0 : list.filter((x) => { const s = trAcctStateHere(r, x); return !trAcctRuns(s) && s !== "unknown" && !trAcctNoRow(TR.st); }).length;
-  const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn, po]);
+  const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn, po, a && a.venue]);
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig; b.textContent = "";
   b.setAttribute("aria-expanded", trAcctMenuOn ? "true" : "false");
   b.setAttribute("aria-label", t(a ? "macct.ariaOne" : alerts && n ? "macct.ariaN" : "macct.aria", { label, n }));   // 只有 nobeat 紅點時 n 是 0:不念「0 個沒在下單」(= 網頁)
   if (alerts) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); b.appendChild(d); }
+  if (a && TR_ACCT_LOGO.indexOf(a.venue) >= 0) b.appendChild(trAcctLogo(a.venue));   // 「全部帳戶」、沒有圖的不留空位(= 網頁)
   b.appendChild(trEl("span", "tx", label)); b.title = a ? a.name + " · " + trVenueLabel(a.venue, true) : label;
   const cv = trEl("span", "ct-cv"); cv.setAttribute("aria-hidden", "true"); b.appendChild(cv);
 }
@@ -8346,7 +8363,7 @@ const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filt
 /* 自動暫停講了 API 錢包的原因,或這台電腦找不到私鑰(那時不會暫停,狀態句另講):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕／〔換錢包〕(位置同〔重新登入〕;換好錢包、還沒按〔啟動下單〕就不出)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
 function trPaintHlBtn(state) {
   const r = trReport() || {}, sc = trScopeHeadAcct(), id = sc ? sc.id : trHlHaltId(r.halt && r.halt.reason) || trHlLostHere(r), bad = trHlLost().indexOf(id) >= 0, a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id) || null;
-  const on = HL_ON && !!state && !!id && (bad || (!!trHlHalt(r, id) && (trHlHalt(r, id) !== "hl_main_key" || trHlMain(r, id)) && (state === "halted" || !!sc))) && !TR.pending && !(sc && a && trAcctActNow(a, true) === "rekey") && !(TR.env === "cloud" && cxCloudBehind(HYPERLIQUID)) && (TR.env !== "cloud" || envCloudKind(TR.st) === "running");
+  const on = HL_ON && !!state && !!id && trHlDead(r, { id }) && (bad || (!!trHlHalt(r, id) && (state === "halted" || !!sc))) && !TR.pending && !(sc && a && trAcctActNow(a, true) === "rekey") && !(TR.env === "cloud" && cxCloudBehind(HYPERLIQUID)) && (TR.env !== "cloud" || envCloudKind(TR.st) === "running");
   // 主鈕自己就是〔續期〕那一顆時(讀不到帳)不放第二顆
   let b = $("tr-hl-go");
   if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } return; }
@@ -9088,20 +9105,16 @@ function trAcctRowMoney(r, a) {
     return { amt: n && tot.ok ? tot.text : "—", segs: n && tot.ok ? tot.segs : null, n: n && tot.ok ? t(n === 1 ? "macct.nStrat1" : "macct.nStrat", { n }) : null, eq: eq || "—" };
   }, () => ({ amt: "—", n: null, eq: "—" }));
 }
-/* Hyperliquid 帳戶的原因短句(帳戶表第二行、整台啟動框;= 網頁 pfHlWhy):錢包壞了講哪一種,不是錢包的問題但讀不到帳就那樣講。
-   照讀數,還沒查到結果才看停單原因的標記(查過是好的,舊的不算)。頁首、事件列、通知用整句,不走這裡 */
-function trHlWhy(r, a) {
+/* Hyperliquid 帳戶的原因短句(帳戶表第二行、整台啟動框;= 網頁 pfHlWhy):哪一種照 trHlKind。word = 那一列的狀態詞 */
+function trHlWhy(r, a, word) {
   if (a.venue !== "hyperliquid" || a.bound === false) return "";
-  const KEY = { gone: "macct.why.hlGone", main_key: "tr.hl.mainKey", foreign: "macct.why.hlForeign", plain: "tr.hl.plain", lost: "tr.hl.lost" };
-  const w = trHlRowState(r, a.id), aw = ((((r && r.account) || {}).venues || {})[a.id] || {}).api_wallet, c = aw && aw.agent_check;
-  const k = w && KEY[w.kind] ? w.kind : !c || c === "unknown" ? { hl_agent_gone: "gone", hl_main_key: "main_key", hl_agent_foreign: "foreign", hl_key_plain: "plain" }[trHlHalt(r, a.id)] : null;
-  return k ? t(KEY[k]) : trAcctUnread(r, a) ? t("macct.why.unread") : "";
+  const k = trHlKind(r, a.id, trHlHalt(r, a.id), word === "fail" || trAcctUnread(r, a));
+  return k ? t({ gone: "macct.why.hlGone", main_key: "tr.hl.mainKey", foreign: "macct.why.hlForeign", plain: "tr.hl.plain", lost: "tr.hl.lost", unread: "macct.why.unread", check: "macct.why.hlCheck" }[k]) : "";
 }
 // 自動暫停、連接失敗的原因短句(同事件列的說明);講不出來就不寫
 // 讀不到帳先講金鑰,換好才換回可能已成交(設計稽核 §3.12;期貨商沒有金鑰,不寫這句)。同網頁 pfAcctWhy
 function trAcctWhy(a, word) {
-  const unread = trAcctUnread(trReport(), a), hl = word === "auto" || word === "fail" || unread ? trHlWhy(trReport(), a) : ""; if (hl) return hl;
-  if (word === "fail" && a.venue === "hyperliquid" && a.bound !== false) return t("macct.why.unread");
+  const unread = trAcctUnread(trReport(), a), hl = word === "auto" || word === "fail" || unread ? trHlWhy(trReport(), a, word) : ""; if (hl) return hl;
   if ((word === "fail" || unread) && a.bound !== false && !trTwFutVenue(a.venue)) return t("macct.why.key");
   return word === "auto" ? trHaltWhyShort(a.halt || {}) : "";
 }

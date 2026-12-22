@@ -67,8 +67,11 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
   // 必修 6、7:看著一個帳戶時頁首只寫帳戶表那一列的詞;紅點只講看著的範圍
   const head = (env, a2, o) => { const w = world({ env, a2, a3: (o || {}).a3, report: (o || {}).report }); w.S.scope = (o || {}).all ? null : "okx__a2"; if ((o || {}).bare) w.run("__S").st.report.config.allocations.a = { binance: 5 };
     w.run("trPaintHead")(); const tg = w.$("tr-acct-trig"), word = w.run("trAcctRowView(TR.st, trAcctList(trReport()).find((x) => x.id === 'okx__a2')).word");
-    return { word: w.run("trAcctWord")(word), top: w.$("tr-tb-txt").textContent, desc: w.$("tr-desc").hidden ? "" : w.$("tr-desc").textContent, dot: byCls(tg, "acct-dot").length, aria: tg.getAttribute("aria-label") }; };
+    return { word: w.run("trAcctWord")(word), top: w.$("tr-tb-txt").textContent, desc: w.$("tr-desc").hidden ? "" : w.$("tr-desc").textContent, dot: byCls(tg, "acct-dot").length, aria: tg.getAttribute("aria-label"), kids: tg.kids.map((n) => n.className), logo: byCls(tg, "acct-logo").map((n) => n.src).join() }; };
   for (const env of ["cloud", "local"]) {
+    { const x = head(env, nokey), all = head(env, nokey, { all: 1 }), w = world({ env }); w.S.scope = "okx__a2"; w.run("trPaintAcctTrig")(); const rep = w.run("__S").st.report, tg = w.$("tr-acct-trig");
+      const src0 = byCls(tg, "acct-logo").map((n) => n.src).join(), sig0 = tg.dataset.sig;
+      ok(env + " 裁示 A:頂列選了帳戶,紅點、交易所的圖、名字依序;全部帳戶不放圖", J(x.kids) === J(["acct-dot", "acct-logo", "tx", "ct-cv"]) && x.logo === "img/venues/okx.png" && !all.logo && src0 === x.logo && /"okx"\]$/.test(sig0), [x.kids, all.kids, sig0]); }
     { const x = head(env, nokey); ok(env + " 必修 7:壞金鑰的帳戶 → 連接失敗,下面接讀不到這把金鑰;不接執行中、不重複", x.top === x.word && x.top === "cx.failShort" && x.desc === "macct.why.key", x); }
     { const x = head(env, { halt: hang }); ok(env + " 必修 7:自動暫停 → 頂列是已自動暫停,不是已暫停", x.top === "macct.st.auto" && x.desc === "tr.haltHangWatch", x); }
     { const x = head(env, { halt: un("BTCUSDT") }); ok(env + " §3.2:結果不明,帳戶自己那一句", x.top === "macct.st.auto" && x.desc === 'tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}', x); }
@@ -122,7 +125,7 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
   { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), q = /@container ov-fl \(max-width: 700px\) \{\n([\s\S]*?)\n\}/.exec(css);
     ok("R3、R7.1:容器 700 切兩行、帳戶欄藏起來改由來源那一格帶、寬版帳戶名截斷", !!q && /"day type amt" "src src ed"/.test(q[1]) && /\.is-multi td\.src::before \{ content: attr\(data-acct\)/.test(q[1]) && /td:is\(\.acct, \.rest\) \{ display: none/.test(q[1]) && /\.ov-fl \{ container: ov-fl \/ inline-size;/.test(css) && /td\.acct \{ max-width: 10em;/.test(css)
       && /@container ov-fl \(min-width: 701px\) and \(max-width: 760px\) \{ \.ov-fl-tbl\.is-multi td\.acct \{ max-width: 8em; \} \}/.test(css) && !/ov-fl \(max-width: 600px\)/.test(css) && !/td\.src \{ width: 100%; max-width: 0;/.test(css));
-    ok("R7.4:選單的交易所圖 16、選單最寬 420;帳戶表的圖照舊 20", /\.acct-mi :is\(\.acct-logo, \.acct-logo-gap\) \{ width: 16px; height: 16px; \}/.test(css) && /\.acct-logo-gap, \.acct-logo \{ flex: none; width: 20px; height: 20px; \}/.test(css) && /\.acct-menu \{ min-width: 220px; max-width: 420px; \}/.test(css)); }
+    ok("R7.4:選單與頂列觸發器的交易所圖 16、選單最寬 420;帳戶表的圖照舊 20", /\.acct-mi :is\(\.acct-logo, \.acct-logo-gap\) \{ width: 16px; height: 16px; \}/.test(css) && /\.acct-trig \.acct-logo \{ width: 16px; height: 16px; \}/.test(css) && /\.acct-logo-gap, \.acct-logo \{ flex: none; width: 20px; height: 20px; \}/.test(css) && /\.acct-menu \{ min-width: 220px; max-width: 420px; \}/.test(css)); }
   // 必修 4、11:一張表一個格線(表頭與每列同一組欄)、鈕撐滿、整段不拆、點對齊第一行、熱區寬至少 44、「口」用一般字
   { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), r = (sel) => { const m = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}").exec(css); return m ? m[1].replace(/\s+/g, " ") : ""; };
     ok("必修 4:欄寬在 .at 一處,表頭、清單、每列都是 subgrid;鈕欄照最長的字", /grid-template-columns:[^;]*minmax\(112px, max-content\)/.test(r(".at")) && (css.match(/grid-template-columns: subgrid/g) || []).length >= 1 && /\.at-h,\s*\.at-l,\s*\.ar \{[^}]*grid-column: 1 \/ -1;[^}]*grid-template-columns: subgrid;/.test(css));

@@ -1639,7 +1639,7 @@ for (const lang of ["zh", "en"]) {
   const webWorld = (roots, WEB_FN_STUB, given) => { const WEB_STUB = Object.keys(WEB_FN_STUB).concat(Object.keys(given)); const seen = new Set(), fns = [], lets = []; const q = roots.slice();
     while (q.length) { const n = q.shift(); if (seen.has(n) || WEB_STUB.includes(n)) continue; seen.add(n);
       const f = cutW(n), c = f ? "" : constWAll(n), body = f || c; if (!body) { lets.push(n); continue; } fns.push(body);
-      for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+|isManualVenue|venuePaired|stampMs)\b/g)) q.push(m[1]); }
+      for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+|hl[A-Z]\w*|isManualVenue|venuePaired|stampMs)\b/g)) q.push(m[1]); }
     return new Function(...Object.keys(given), lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + Object.keys(WEB_FN_STUB).map((n) => "function " + n + "() { return " + JSON.stringify(WEB_FN_STUB[n]) + "; }").join("\n") + "\n" + fns.join("\n")
       + "\nreturn { " + roots.join(", ") + ", set: (k, v) => { eval(k + ' = v'); } };")(...Object.values(given)); };
   const WEB_GIVEN = { blaveSinopac: { inFlow: () => false, opening: () => false }, cxSpec: () => ({}), venueLabel: (v) => v, cxVenueName: (v) => v, I18N: new Proxy({}, { get: (o, k) => String(k) }) };
@@ -1741,31 +1741,34 @@ for (const lang of ["zh", "en"]) {
     const FakeDate = class extends Date { static now() { return NOW; } };
     const conn = (n) => { const f = path.join(webDir, "app", "static", "js", "agent", n + "_connect.js"); return fs.existsSync(f) ? require(f) : {}; };
     const tw = (id) => ["sinopac", "president", "capital"].includes(String(id));
+    // 第二行的字:fixture 帶 expect.why 的才比,寫代號(兩邊的字逐字相同由下面的 SAME 比)
+    const WHY = { "macct.why.hlGone": "gone", "tr.hl.mainKey": "main_key", "macct.why.hlForeign": "foreign", "tr.hl.plain": "plain", "tr.hl.lost": "lost", "macct.why.unread": "unread", "macct.why.hlCheck": "check" };
     let d2 = null, w2 = null, e2 = "";
-    try { const w = webWorld(["pfAcctRowView", "pfAcctListOf"], { pfRouteStaleAny: false, pfRerouteStart: false, pfBookAsking: null, pfWaitStuck: false, pfRestartUnconfirmed: false },
-        { Date: FakeDate, blaveSinopac: conn("sinopac"), blavePresident: conn("president"), blaveCapital: conn("capital"), cxSpec: (id) => ({ manual: tw(id) }), venueLabel: (v) => v, cxVenueName: (v) => v, signed: (x) => (x.side === "short" ? -1 : 1) * (x.size || 0), pfOsType: "windows", stratSymbol: { s1: "BTCUSDT", s2: "TXF" }, stratPortfolio: new Set(), TXF_SPECS: { TXF: {}, MXF: {}, TMF: {} }, I18N: new Proxy({}, { get: (o, k) => String(k) }) });
-      w2 = (r, id) => w.pfAcctRowView(r, w.pfAcctListOf(r).find((a) => a.id === id)); } catch (e) { e2 += " 網頁:" + e.message; }
+    try { const w = webWorld(["pfAcctRowView", "pfAcctListOf", "pfAcctWhy"], { pfRouteStaleAny: false, pfRerouteStart: false, pfBookAsking: null, pfWaitStuck: false, pfRestartUnconfirmed: false },
+        { Date: FakeDate, blaveSinopac: conn("sinopac"), blavePresident: conn("president"), blaveCapital: conn("capital"), cxSpec: (id) => ({ manual: tw(id) }), venueLabel: (v) => v, cxVenueName: (v) => v, signed: (x) => (x.side === "short" ? -1 : 1) * (x.size || 0), pfOsType: "windows", stratSymbol: { s1: "BTCUSDT", s2: "TXF" }, stratPortfolio: new Set(), TXF_SPECS: { TXF: {}, MXF: {}, TMF: {} }, configSupportsHl: true, blaveHl: (() => { const f = path.join(webDir, "app", "static", "js", "agent", "hl_ws.js"); return fs.existsSync(f) ? require(f) : {}; })(),
+          I18N: new Proxy({}, { get: (o, k) => (k === "pfAcctWhyHl" ? new Proxy({}, { get: (p, x) => String(x) }) : { pfAcctWhyUnread: "unread", pfAcctWhyHlCheck: "check" }[k] || String(k)) }) });
+      w2 = (r, id) => { w.set("pfRaw", r); const a = w.pfAcctListOf(r).find((x) => x.id === id), v = w.pfAcctRowView(r, a); return { ...v, get why() { return w.pfAcctWhy(a, v.word); } }; }; } catch (e) { e2 += " 網頁:" + e.message; }
     // 電腦版:從 trAcctRowView 往下收 trade.js 的函式與常數;收不到的(TR、別檔的東西)給樁
     const constDAll = (n) => { const m = new RegExp("^const (?:[^\\n]*, )?" + n + " = ", "m").exec(desk); if (!m) return "";
       const at = m.index + m[0].length; let d = 0; for (let k = at; k < desk.length; k++) { const c = desk[k]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; else if ((c === ";" || c === ",") && d === 0) return "const " + n + " = " + desk.slice(at, k) + ";"; } return ""; };
     const D_GIVEN = { Date: FakeDate, TR: { env: "local", list: [{ name: "s1", symbol: "BTCUSDT" }, { name: "s2", symbol: "TXF" }], view: "tr", ct: { edits: {}, basis: {} }, edits: {} }, TR_BAGS: { local: { st: {} } }, SINOPAC_LOCAL_ON: true, CAPL_LOCAL_ON: true, t: (k) => k, LANG: "zh", envCloudKind: () => "running",
       ...(() => { const sp = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "sinopac.js"), "utf8"), N = ["spWip", "spLoginStopped", "spRetryAt"];   // 永豐開通中、登入停了、重試中:真的那幾支
         return new Function('const SINOPAC = "sinopac";' + /const spSec = [^\n]*\n/.exec(sp)[0] + N.map((n) => { const i = sp.indexOf("function " + n + "("); if (i < 0) throw new Error("找不到 " + n); let d = 0; for (let k = sp.indexOf("{", sp.indexOf(")", i)); k < sp.length; k++) { if (sp[k] === "{") d++; else if (sp[k] === "}" && --d === 0) return sp.slice(i, k + 1); } }).join("\n") + "; return { spWip, spLoginStopped, spRetryAt };")(); })() };
-    try { const seen = new Set(), fns = [], cs = [], q = ["trAcctRowView", "trAcctList"];
+    try { const seen = new Set(), fns = [], cs = [], q = ["trAcctRowView", "trAcctList", "trAcctWhy"];
       while (q.length) { const n = q.shift(); if (seen.has(n) || n in D_GIVEN) continue; seen.add(n);
         const f = cutD(n), c = f ? "" : constDAll(n); if (!f && !c) continue; (f ? fns : cs).push([desk.search(new RegExp("\\b" + n + " = ")), f || c]);
         for (const m of (f || c).matchAll(/\b(tr[A-Z]\w*|TR_[A-Z0-9_]+)\b/g)) q.push(m[1]); }
-      const w = new Function(...Object.keys(D_GIVEN), cs.sort((a, b) => a[0] - b[0]).concat(fns).map((x) => x[1]).join("\n") + "\nreturn { trAcctRowView, trAcctList };")(...Object.values(D_GIVEN));
-      d2 = (r, id, env) => { D_GIVEN.TR.env = env; const st = { alive: true, report: r }; D_GIVEN.TR.st = st; return w.trAcctRowView(st, w.trAcctList(r).find((a) => a.id === id)); }; } catch (e) { e2 += " 電腦版:" + e.message; }
-    const key = (v) => v && [v.word, v.dot, v.act, v.headAct].join("／"), offs = { web: [], cloud: [], both: [] };
-    FX.forEach((c) => { const want = key(c.expect), run = (f, ...x) => { try { return key(f(JSON.parse(JSON.stringify(c.report)), c.account_id, ...x)); } catch (e) { return "丟錯 " + e.message; } };
+      const w = new Function(...Object.keys(D_GIVEN), cs.sort((a, b) => a[0] - b[0]).concat(fns).map((x) => x[1]).join("\n") + "\nreturn { trAcctRowView, trAcctList, trAcctWhy };")(...Object.values(D_GIVEN));
+      d2 = (r, id, env) => { D_GIVEN.TR.env = env; const st = { alive: true, report: r }; D_GIVEN.TR.st = st; const a = w.trAcctList(r).find((x) => x.id === id), v = w.trAcctRowView(st, a); return { ...v, get why() { const y = w.trAcctWhy(a, v.word); return y in WHY ? WHY[y] : y; } }; }; } catch (e) { e2 += " 電腦版:" + e.message; }
+    const key = (v, y) => v && [v.word, v.dot, v.act, v.headAct].concat(y ? "第二行 " + v.why : []).join("／"), offs = { web: [], cloud: [], both: [] };
+    FX.forEach((c) => { const y = "why" in c.expect, want = key(c.expect, y), run = (f, ...x) => { try { return key(f(JSON.parse(JSON.stringify(c.report)), c.account_id, ...x), y); } catch (e) { return "丟錯 " + e.message; } };
       const d = d2 ? run(d2, c.desk_only ? "local" : "cloud") : null, w = c.desk_only ? want : w2 ? run(w2) : null;
       if (d !== want) offs.cloud.push(c.name + ":" + d + " ≠ " + want); if (w !== want) offs.web.push(c.name + ":" + w + " ≠ " + want); if (!c.desk_only && d !== w) offs.both.push(c.name + ":電腦版 " + d + "、網頁 " + w); });
     ok("帳戶表一列(電腦版 trAcctRowView)= fixture(" + FX.length + " 筆)", !!d2 && !offs.cloud.length, e2 + offs.cloud.join(" | "));
     ok("帳戶表一列(網頁 pfAcctRowView)= fixture(" + FX.filter((c) => !c.desk_only).length + " 筆)", !!w2 && !offs.web.length, e2 + offs.web.join(" | "));
     ok("帳戶表一列:兩邊逐筆相同", !!d2 && !!w2 && !offs.both.length, offs.both.join(" | "));
     ok("帳戶表 fixture:每個詞、每顆鈕都有案例", Object.keys(dMap).concat("unknown").every((x) => FX.some((c) => c.expect.word === x)) && ["pause", "start", "amt", "rekey", "retest", "cont", "relogin", "confirm", "none"].every((x) => FX.some((c) => c.expect.act === x)));
-    const SAME = { "macct.col.state": "workspace_acct_col_state", "macct.col.amt": "workspace_acct_col_amt", "macct.col.eq": "workspace_acct_col_eq", "macct.nStrat": "workspace_acct_n_strat", "macct.why.unconf": "workspace_acct_why_unconf", "macct.why.unconfNosym": "workspace_acct_why_unconf_nosym", "macct.why.hang": "workspace_acct_why_hang", "macct.why.key": "workspace_pf_key_rejected_short", "macct.why.unread": "workspace_acct_why_unread", "macct.why.hlGone": "workspace_acct_why_hl_gone", "macct.why.hlForeign": "workspace_acct_why_hl_foreign", "macct.eqExcl": "workspace_acct_eq_excl", "macct.eqExclN": "workspace_acct_eq_excl_n", "macct.nStrat1": "workspace_acct_n_strat_1", "macct.rowAria": "workspace_acct_row_aria",
+    const SAME = { "macct.col.state": "workspace_acct_col_state", "macct.col.amt": "workspace_acct_col_amt", "macct.col.eq": "workspace_acct_col_eq", "macct.nStrat": "workspace_acct_n_strat", "macct.why.unconf": "workspace_acct_why_unconf", "macct.why.unconfNosym": "workspace_acct_why_unconf_nosym", "macct.why.hang": "workspace_acct_why_hang", "macct.why.key": "workspace_pf_key_rejected_short", "macct.why.unread": "workspace_acct_why_unread", "macct.why.hlGone": "workspace_acct_why_hl_gone", "macct.why.hlForeign": "workspace_acct_why_hl_foreign", "macct.why.hlCheck": "workspace_acct_why_hl_check", "macct.eqExcl": "workspace_acct_eq_excl", "macct.eqExclN": "workspace_acct_eq_excl_n", "macct.nStrat1": "workspace_acct_n_strat_1", "macct.rowAria": "workspace_acct_row_aria",
       "macct.noSignal": "workspace_acct_no_signal_yet", "macct.warm": "workspace_acct_warm", "macct.warmLeft": "workspace_acct_warm_left", "macct.catchClears": "workspace_acct_catch_clears" };
     const off3 = Object.keys(SAME).flatMap((k) => ["zh", "en"].filter((l) => !DP2[l][k] || DP2[l][k] !== WP2[l][SAME[k]]).map((l) => l + " " + k + "=" + JSON.stringify([DP2[l][k], WP2[l][SAME[k]]])));
     ok("帳戶表與存金額＋啟動框的字 zh／en 逐字同網頁(" + Object.keys(SAME).length + " 句)", !off3.length, off3.join(" | ")); }

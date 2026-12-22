@@ -1431,6 +1431,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 }
 .acct-trig::before { content: ""; position: absolute; inset: calc(-1 * var(--space-6)) 0; }
 .acct-trig .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-trig .acct-logo { width: 16px; height: 16px; }
 .acct-trig[aria-expanded="true"] { background: var(--surface-muted); color: var(--ink); }
 @media (hover: hover) { .acct-trig:hover { background: var(--surface-muted); color: var(--ink); } }
 .acct-trig[aria-expanded="true"] .ct-cv { transform: translateY(2.5px) rotate(-135deg); }
