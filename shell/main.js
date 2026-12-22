@@ -5391,6 +5391,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_order_error: "Order failed", ev_order_error_n: "The exchange rejected an order. Open Blave to check.",
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
+  ev_execution_interrupted_acct: "{name} auto-paused", ev_execution_interrupted_acct_n: "Order interrupted; fills on {keys} may be missing, so check the exchange first. This account stopped trading; the others keep going.",
+  ev_execution_interrupted_hang_acct: "{name} auto-paused", ev_execution_interrupted_hang_acct_n: "Hung while sending; {keys} may have filled, so check the exchange first. This account stopped trading; the others keep going.",
   ev_reconciler_hang_halted: "Trading auto-paused", ev_reconciler_hang_halted_n: "The order program hung 3 times in an hour. Exits and stops won't run.",
   ev_reconciler_hang_halted_acct: "{name} auto-paused", ev_reconciler_hang_halted_acct_n: "The order program hung 3 times in an hour, so exits and stops won’t run. Other accounts keep trading.",
   ev_accounts_runtime_missing: "Only your original account is trading", ev_accounts_runtime_missing_n: "Your other accounts may not place orders, exits, or stops. Update Blave, and contact us if it keeps happening.",
@@ -6233,10 +6235,11 @@ function protectVariant(p) {
   if (PROTECT_REASONS.indexOf(p.reason) < 0) return p.change === "down" ? "_down" : p.change === "up" ? "_up" : "_unaligned";
   return "_" + p.reason + (p.reason === "rejected" ? (p.replaced === true ? "_replaced" : p.past === true ? "_past" : "") : "");
 }
-/* 下單程式反覆卡住帶 account(多帳戶才有,lib/events 蓋的):只停了那一個帳戶,標題要講是哪一個。名字照回報的 trade_accounts,
+/* 下單程式反覆卡住、送單途中卡住或中斷帶 account(多帳戶才有,lib/events 蓋的):只停了那一個帳戶,標題要講是哪一個。名字照回報的 trade_accounts,
    沒取名、已移除或名字不合格就寫交易所名;沒帶 account(單帳戶)回 "",照整台的字 */
+const P1_ACCT_TYPES = ["reconciler_hang_halted", "execution_interrupted"];
 function p1HangAcct(e, r) {
-  const D = require("./daemon"), id = e.type === "reconciler_hang_halted" && e.payload ? e.payload.account : null;
+  const D = require("./daemon"), id = P1_ACCT_TYPES.indexOf(e.type) >= 0 && e.payload ? e.payload.account : null;
   if (typeof id !== "string" || !D.ACCT_ID_RE.test(id)) return "";
   const a = (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).find((x) => x && x.id === id);
   return a && D.acctNameOk(a.name) ? a.name : remVenue(D.acctVenue(id));
@@ -6511,14 +6514,14 @@ function p1Sync() {
     const capital = e.type === "venue_login_blocked" && !!e.payload && e.payload.venue === "capital";
     const mcr = e.type === "manual_close_required" && e.payload ? e.payload.reason : null;
     const clock = e.type === "tw_clock_unchecked" && e.payload ? e.payload.clock : null;   // 只選內文;標題同一個(沒有 ev_tw_clock_unchecked_<clock>)
-    const hang = e.type === "execution_interrupted" && e.payload && e.payload.cause === "hang";
+    const hang = !hangAcct && e.type === "execution_interrupted" && e.payload && e.payload.cause === "hang";
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
     // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
     const protect = e.type === "protect_not_resized" && e.payload ? protectVariant(e.payload) : "";
     // 多帳戶只剩原本那個帳戶在下單(spec desktop-multi-account §4.3,canon notifications):內文照 reason 選三句之一,認不得的照「可能」那句(unset)
     const amr = e.type === "accounts_runtime_missing" ? (e.payload && P1_AMR_REASONS.indexOf(e.payload.reason) >= 0 ? e.payload.reason : "unset") : null;
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
-      : hangAcct ? "_acct" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
+      : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
     const title = e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered" ? p1Fill(head, e.payload) : hangAcct ? head.replace("{name}", () => hangAcct) : head;

@@ -12163,6 +12163,12 @@ msgstr "{h} 小時"
 msgid "tr.ov.durHourMin"
 msgstr "{h} 小時 {m} 分"
 
+msgid "tm.evExecHangAcctNote"
+msgstr "送單時卡住，{keys} 可能已成交，先到交易所查。這個帳戶停止下單，其他帳戶照常。"
+
+msgid "tm.evExecInterruptedAcctNote"
+msgstr "下單執行中斷，{keys} 的成交可能漏記，先到交易所查。這個帳戶停止下單，其他帳戶照常。"
+
 msgid "tm.evExecHangNote"
 msgstr "送單時卡住，{keys} 可能已成交。"
 
