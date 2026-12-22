@@ -26,5 +26,19 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const x = over(env, { ...all, okx__a3: eq(30000, "TWD") }); ok(env + " 必修 1:幣別不同 → 一種幣一段,不加在一起", J(x.segs) === J(["3,001.00USDT", "+30,000TWD"]), x); }
     { const x = over(env, { ...all, okx__a3: eq(0) }); ok(env + " 必修 1:讀得到、真的是 0 的帳戶不算讀不到", x.sv === "3,001.00USDT" && !/eqExcl/.test(x.sl), x); }
   }
+  // 必修 3、13:帳戶表第二行;必修 8:整台啟動框「也會恢復」講是哪個帳戶、哪個商品(Wei 12-22)
+  const un = (sym) => ({ halted: true, source: "reconciler", at: T0 / 1000 - 60, reason: "[order_unconfirmed_unparked]" + (sym ? " " + sym + ": 1 fill" : "") }), hang = { halted: true, source: "hang_watch", at: T0 / 1000 - 60 }, usr = { halted: true, source: "web", at: T0 / 1000 - 60 };
+  const nokey = { account: { ok: false, error: "bad key" } };
+  const why = (env, a2, whole) => world({ env, a2, report: whole ? { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } } : {} }).row("okx__a2").why;
+  for (const env of ["cloud", "local"]) {
+    const got = { sym: why(env, { halt: un("BTCUSDT") }), nosym: why(env, { halt: un("") }), hang: why(env, { halt: hang }), key: why(env, nokey), autoKey: why(env, { halt: un("BTCUSDT"), ...nokey }), userKey: why(env, { halt: usr, ...nokey }), user: why(env, { halt: usr }), nobind: why(env, { bound: false }), run: why(env, {}), whole: why(env, { halt: un("BTCUSDT") }, true), wholeKey: why(env, nokey, true) };
+    ok(env + " 必修 3:結果不明、反覆卡住都是短句", got.sym === 'macct.why.unconf{"sym":"BTCUSDT"}' && got.nosym === "macct.why.unconfNosym" && got.hang === "macct.why.hang", got);
+    ok(env + " 必修 13:讀不到帳講讀不到這把金鑰,蓋過可能已成交;自己停的一樣;沒綁金鑰、在跑、自己停著讀得到的不寫", got.key === "macct.why.key" && got.autoKey === "macct.why.key" && got.userKey === "macct.why.key" && !got.user && !got.nobind && !got.run, got);
+    ok(env + " 必修 10:整台暫停時原因還在", got.whole === got.sym && got.wholeKey === "macct.why.key", got);
+    { const w = world({ env, a2: { name: "主帳", halt: un("BTCUSDT") }, a3: { name: "副帳", halt: hang } }), box = w.run("trAlsoResumes(trReport())"), li = box.all().filter((n) => n.tagName === "LI").map((n) => n.textContent);
+      ok(env + " 必修 8:整台啟動框寫出哪個帳戶、哪個商品可能已成交", J(li) === J(['主帳macct.why.unconf{"sym":"BTCUSDT"}', "副帳macct.why.hang"]), li); }
+    { const w = world({ env, a2: { name: "主帳", halt: un("BTCUSDT"), ...nokey } }), li = w.run("trAlsoResumes(trReport())").all().filter((n) => n.tagName === "LI").map((n) => n.textContent);
+      ok(env + " 必修 8:那個帳戶同時讀不到帳,框裡還是先講可能已成交", J(li) === J(['主帳macct.why.unconf{"sym":"BTCUSDT"}']), li); }
+  }
   console.log(red ? "\n" + red + " FAIL" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

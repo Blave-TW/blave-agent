@@ -5562,7 +5562,7 @@ function trAlsoResumes(r) {
   box.appendChild(trEl("span", "gl", t("macct.also")));
   rows.forEach((a) => {
     const li = trEl("li", ""), nm = trEl("span", "nm", a.name), src = (a.halt || {}).source; nm.title = a.name; li.appendChild(nm);
-    const why = src === "hang_watch" ? t("tr.ov.evHaltHangNote") : src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "";
+    const why = trHaltWhyShort(a.halt || {}) || (src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "");
     if (why) li.appendChild(trEl("span", "why", why));
     ul.appendChild(li);
   });
@@ -8804,14 +8804,16 @@ function trAcctRowMoney(r, a) {
   }, () => ({ amt: "—", n: null, eq: "—" }));
 }
 // 自動暫停的原因短句(同事件列的說明);講不出來就不寫
+// 讀不到帳先講金鑰,換好才換回可能已成交(設計稽核 §3.12;期貨商沒有金鑰,不寫這句)。同網頁 pfAcctWhy
 function trAcctWhy(a, word) {
-  if (word === "auto") {
-    const h = a.halt || {};
-    if (h.source === "hang_watch") return t("tr.ov.evHaltHangNote");
-    const m = trHaltUnconfirmedSym(h);
-    return m === null ? "" : m ? t("tr.ov.evHaltUnconfirmedNote", { sym: m }) : t("tr.ov.evHaltUnconfirmedNoteNosym");
-  }
-  return "";
+  if ((word === "fail" || trAcctUnread(trReport(), a)) && a.bound !== false && !trTwFutVenue(a.venue)) return t("macct.why.key");
+  return word === "auto" ? trHaltWhyShort(a.halt || {}) : "";
+}
+// 暫停原因的短句(帳戶表第二行、整台啟動框「也會恢復」);講不出來回空字串
+function trHaltWhyShort(h) {
+  const m = trHaltUnconfirmedSym(h);
+  if (m !== null) return m ? t("macct.why.unconf", { sym: m }) : t("macct.why.unconfNosym");
+  return h.source === "hang_watch" ? t("macct.why.hang") : "";
 }
 function trAcctTbl(rows) {
   const box = trEl("div", "at"), head = box.appendChild(trEl("div", "at-h")), ul = trEl("ul", "at-l");

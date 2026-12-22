@@ -16104,6 +16104,18 @@ msgstr "Strategies on other accounts show 0 there but still trade."
 msgid "macct.also"
 msgstr "Also resumes"
 
+msgid "macct.why.unconf"
+msgstr "{sym} may have filled"
+
+msgid "macct.why.unconfNosym"
+msgstr "An order may have filled"
+
+msgid "macct.why.hang"
+msgstr "Order program kept hanging"
+
+msgid "macct.why.key"
+msgstr "This key can't be read"
+
 # 整機啟動框「也會恢復」那一列的原因短句:舊版留下、剛新增沒按過啟動的帳戶(spec multi-account-manage §0 H1;= 網頁 workspace_acct_also_added)
 msgid "macct.alsoAdded"
 msgstr "Never started"
