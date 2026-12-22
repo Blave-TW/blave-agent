@@ -74,7 +74,7 @@ const ctx = vm.createContext({ LANG: "zh", J, document: { createElement: mk, cre
   trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; }, trAcctList: (r) => (r.trade_accounts || []).map((a) => ({ id: a.id, venue: a.id.replace(/__a\d+$/, "") })) });
 const TA = { value: "", focused: 0, sel: null, focus() { this.focused++; }, setSelectionRange(a, b) { this.sel = [a, b]; } };
 Object.assign(ctx, { $: (id) => (id === "ta" ? TA : null), autosize() {}, paneSt: { chat: { off: true } }, paneToggle(n, off) { ctx.paneSt.chat.off = off; } });
-["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trCatchHow", "trSetRow", "trSetTip", "trExecSection", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
+["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trCatchHow", "trSetRow", "trSetTip", "trExecAt", "trExecSection", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
 vm.runInContext(`var SINOPAC_LOCAL_ON = false; var trTipSeq = 0; var TR_TWAP_DEFAULT_MIN = 15; var REP = null; var VID = "binance"; function trReport() { return REP; } function trVenueId() { return VID; }
   var TR = { env: "local", open: true, sig: {}, sending: {}, exec: { edit: null, err: null, raw: null },
     api: { tradeSend: async (cmd, args) => { sent.push([cmd, args]); return globalThis.NEXT || { ok: true }; } } };
@@ -98,7 +98,7 @@ for (const tw of ["president", "capital"]) {
   ok(`③ ${tw}(帳戶全部是台灣期貨券商):沒得選,寫「市價」、原因在它的 tooltip,不畫選單與時長格、不另寫一行`, !find(box, "tr-exec-sel") && !find(box, "tr-exec-min")
     && tipOf(box, "tr.exec.market") === "tr.exec.tw" && note(box) === undefined);
   box = paint(Object.assign(rep({ type: "twap", duration_min: 30 }), { trade_accounts: [{ id: tw }, { id: "okx__a2" }] }), tw); sel = find(box, "tr-exec-sel");
-  ok(`③ ${tw}＋加密帳戶:選單停用、顯示市價、沒有時長格、不列「自訂，跟 agent 說」(同網頁)、那一行講統一／群益一律市價`, sel.disabled && sel.value === "market" && !find(box, "tr-exec-min")
+  ok(`③ 看著 ${tw}、另有加密帳戶:選單停用、顯示市價、沒有時長格、不列「自訂，跟 agent 說」(同網頁)、那一行講統一／群益一律市價`, sel.disabled && sel.value === "market" && !find(box, "tr-exec-min")
     && J(sel.children.map((o) => o.value)) === J(["market", "twap", "chase"])
     && note(box) === "tr.exec.tw");
 }
@@ -108,7 +108,7 @@ ctx.SINOPAC_LOCAL_ON = true;
 box = paint(rep({ type: "chase" }), "sinopac");
 ok("③ 旗標開、只有 sinopac:寫「市價」、原因在 tooltip", !find(box, "tr-exec-sel") && tipOf(box, "tr.exec.market") === "tr.exec.tw" && note(box) === undefined);
 box = paint(Object.assign(rep({ type: "chase" }), { trade_accounts: [{ id: "sinopac" }, { id: "binance__a2" }] }), "sinopac"); sel = find(box, "tr-exec-sel");
-ok("③ 旗標開、sinopac＋加密帳戶:選單停用、顯示市價、那一行是 tr.exec.tw", sel.disabled && sel.value === "market" && note(box) === "tr.exec.tw");
+ok("③ 旗標開、看著 sinopac、另有加密帳戶:選單停用、顯示市價、那一行是 tr.exec.tw", sel.disabled && sel.value === "market" && note(box) === "tr.exec.tw");
 ctx.SINOPAC_LOCAL_ON = false;
 box = paint({ config: null }, "okx");
 ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel") && /tr\.exec\.unread/.test(text(box)));
