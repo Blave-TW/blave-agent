@@ -2954,7 +2954,7 @@ def _rebase_ledger_symbol(symbol, venue, months, qty=None):
 
 
 def hand_wired_reduce_cap(symbol, sub_diff, book_signed, account_row, venue=_CURRENT,
-                          book_row=None):
+                          book_row=None, parked_close=0.0):
     """(signed lots to send, writeoff reason | None) for a self_ledger reduce
     leg on a hand-wired venue (lib.venue_traits: 群益, 統一). Neither refuses a
     close larger than what is held the way a crypto reduce-only order is
@@ -2987,7 +2987,13 @@ def hand_wired_reduce_cap(symbol, sub_diff, book_signed, account_row, venue=_CUR
     in the SAME month (fewer lots than are really there) cannot be told from
     a manual close and is rebased to — the reconciler's snapshot_caught_up
     gate keeps a post-order snapshot out of here. Lives here, not in the
-    reconciler's blocks, so a hand-edited reconciler still gets it."""
+    reconciler's blocks, so a hand-edited reconciler still gets it.
+
+    `parked_close`: the lots of a parked close of this symbol whose outcome is
+    unknown (lib/unconfirmed). It may be why the account is short, and it is
+    booked once known: corrected here first, the book would lose those lots
+    twice and the next round buy them back. So the book is left as it is. (The
+    caller holds those lots back from the leg, so it is never a full close.)"""
     owned, want = abs(book_signed), abs(sub_diff)
     row = account_row or {}
     side = 'long' if book_signed > 0 else 'short'
@@ -3003,7 +3009,7 @@ def hand_wired_reduce_cap(symbol, sub_diff, book_signed, account_row, venue=_CUR
             if confirmed:
                 _note_months_mismatch(symbol, venue, book_signed, held, *mismatch)
             return 0.0, None
-        if confirmed:
+        if confirmed and not parked_close:
             _rebase_to_account(symbol, venue, book_signed, held, row,
                                'account short of the book on a partial reduce')
     elif confirmed and short:
@@ -5998,7 +6004,8 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                     and venue_traits.has(venue_of(order.get('exchange') or ledger_venue), 'hand_wired')):
                 capped, cap_writeoff = hand_wired_reduce_cap(
                     symbol, sub_diff, a_signed, actual.get(symbol),
-                    venue=order.get('exchange') or ledger_venue, book_row=a)
+                    venue=order.get('exchange') or ledger_venue, book_row=a,
+                    parked_close=(parked or {}).get(symbol, 0.0))
                 if abs(capped) < 0.5:  # the hand-wired place_order's half-lot gate
                     if cap_writeoff:
                         apply_ledger_writeoff(symbol, cap_writeoff)
