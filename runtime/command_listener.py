@@ -831,9 +831,9 @@ def _pause_dead_wallets():
     """Several accounts: before a whole-machine start lifts state/HALT, a bound account with a wallet known not to sign
     and no pause of its own gets one (the stop was the machine's, or the wallet expired since it was last asked) — else
     that start would set it trading; _whole_start_pauses then keeps it. `told`: the machine's pause was this wallet's
-    own (account_reader's, on a machine that had one account), so its notice went out then and the platform sends no
-    second one; any other goes out as the reader's would, the first word of it. First thing the start does: one that cannot be written refuses the
-    start with the machine still stopped and nothing else changed."""
+    own for the same reason (account_reader's, on a machine that had one account), so its notice went out then and the
+    platform sends no second one; any other goes out as the reader's would, the first word of it. First thing the start
+    does: one that cannot be written refuses the start with the machine still stopped and nothing else changed."""
     if not _multi_account():
         return
     machine = _machine_halt()
@@ -841,7 +841,7 @@ def _pause_dead_wallets():
         kind = row.get("bound") and _account_halt_info(acct) is None and _hl_wallet_dead(acct)
         if not kind:
             continue
-        told = machine.get("source") == "portfolio" and _hl_tag_of(acct, machine)
+        told = machine.get("source") == "portfolio" and _hl_tag_of(acct, machine) == _HL_WALLET_DEAD[kind]
         try:
             _trip_account_halt(acct, f"Hyperliquid ({acct}): API 錢包不能用，新單與平倉都送不出去。到設定處理。 "
                                      f"{_HL_WALLET_DEAD[kind]}", "portfolio", keep=True, **({"told": True} if told else {}))
