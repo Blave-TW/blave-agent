@@ -12816,7 +12816,7 @@ msgid "ph.plan"
 msgstr "手機對話要 Blave Agent 方案。"
 
 msgid "ph.offRelogin"
-msgstr "重新登入後手機對話已關閉，要用請到 設定 › 連接 重新打開。"
+msgstr "重新登入後手機對話已關閉，開關在 設定 › 連接。"
 
 # 0.1.43 設定 › 連結 手機那一組的標籤(取代 ph.group):帳號下配對過的手機,唯讀(mockup-web-only-pairing-2026-11-02 §8)
 msgid "ph.list"
@@ -13442,6 +13442,9 @@ msgstr "試用期就有，之後每 {d} 天都有"
 
 msgid "p3.tick.pro"
 msgstr "資料工作室 Pro"
+
+msgid "p3.tick.phone"
+msgstr "手機對話"
 
 
 
