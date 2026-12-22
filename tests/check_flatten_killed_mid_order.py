@@ -465,6 +465,10 @@ except ProcessLookupError:
     alive = False
 check(r is not None and not alive and left(ws, O) == 4, "⑬ 停整棵失敗時至少停那一支,下一家照平", (alive, left(ws, O), errs(ws)))
 
+# ── ⑭ one process, several venues: the TW brokers after the exchanges ──
+got = flatten._venues({"CAPITAL_API_KEY": "a", "president_account": "1", "OKX_API_KEY": "a", "BINANCE_API_KEY": "a", "STOCKCOIN_API_KEY": "a"})
+check(got == ["binance", "okx", "stockcoin", "capital", "president"], "⑭ 沒新增帳戶、綁好幾家:台灣券商最後平", got)
+
 # ── ⑫ the pages do not show an order going out right now as unknown; one left behind they do ──
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
 d = tempfile.mkdtemp(prefix="flat-rep-")
