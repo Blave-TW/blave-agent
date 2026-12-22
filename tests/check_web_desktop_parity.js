@@ -1835,7 +1835,7 @@ for (const lang of ["zh", "en"]) {
       ["多帳戶有一個沒讀到帳本", M(row("okx"), row("okx__a2", { last_reconcile: null })), false], ["多帳戶有一個有結果不明的單", M(row("okx"), row("okx__a2", { order_unconfirmed: [{ park_id: "x" }] })), false], ["多帳戶有一個沒帶結果不明那格", M(row("okx"), row("okx__a2", { order_unconfirmed: undefined })), false]];
     const run = (f) => CASES.filter(([, r, want]) => f(r) !== want).map((c) => c[0]);
     let d = null, w = null, e4 = "";
-    try { d = run(new Function("trMulti", ["trHaltUnconfirmedSym", "trNoUnconfirmed", "trRestartFlat"].map(cutD).join("\n") + "\nreturn trRestartFlat;")((r) => !!r.trade_accounts)); } catch (e) { e4 += " 電腦版:" + e.message; }
+    try { d = run(new Function("trMulti", ["trHaltUnconfirmedSym", "trLedgerFlat", "trNoUnconfirmed", "trRestartFlat"].map(cutD).join("\n") + "\nreturn trRestartFlat;")((r) => !!r.trade_accounts)); } catch (e) { e4 += " 電腦版:" + e.message; }
     try { w = run(new Function("pfMultiRaw", ["pfHaltUnconfirmedSym", "pfHaltFillSym", "ovHangKeys", "pfNoUnconfirmed", "pfRestartFlat"].map(cutW).join("\n") + "\nreturn pfRestartFlat;")((r) => !!r.trade_accounts)); } catch (e) { e4 += " 網頁:" + e.message; }
     ok("重開停住、沒有部位的判斷(" + CASES.length + " 案例)兩邊都對", !!d && !!w && !d.length && !w.length, e4 + JSON.stringify([d, w]));
     ok("接線:三句都只在沒有部位時換", /trRestartFlat\(r\) \? "tr\.cloud\.restartStoppedFlat" : "tr\.cloud\.restartStopped"/.test(desk) && /trRestartFlat\(r\) \? "tr\.restartStoppedLocalFlat" : "tr\.restartStoppedLocal"/.test(desk) && /pfRestartFlat\(pfData\) \? I18N\.pfPausedRestartFlat : I18N\.pfPausedRestart\b/.test(web)); }

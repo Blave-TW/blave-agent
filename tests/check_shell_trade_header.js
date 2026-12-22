@@ -132,7 +132,7 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
     && !/trZView|goCfgSet/.test(cutF("trHaltReasonText"))); }
 
 // ── 頁首接線(原文) ──
-const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + "; return trHeadAlert;")();
+const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + cutF("trWholeMoved") + "; return trHeadAlert;")();
 const head = (cutF("trPaintHeadText") + cutF("trPaintHead"));
 ok("最多一顆主鈕:啟動停用、旁邊有導引鈕時,停用的啟動下單藏起來;焦點先交給標題;頁首沒有〔解除暫停〕(Wei 12-15 裁示 8,r2 稽核建議 3 刪死碼)",
   /const lone = zv\.off && !!zg\.btn;\n  if \(lone && document\.activeElement === b\) \$\("tr-h"\)\.focus\(\);\n  b\.hidden = lone;/.test(head)
@@ -156,7 +156,7 @@ ok("頁首失敗句只換原因那一段(只收指令的失敗 src cmd;讀不到
   JSON.stringify(trDescSegsF("已暫停，停損也不執行 · 原因", "失敗")) === JSON.stringify([{ t: "已暫停，停損也不執行" }, { t: " · " }, { t: "失敗", c: "danger" }])
   && JSON.stringify(trDescSegsF("", "失敗")) === JSON.stringify([{ t: "失敗", c: "danger" }])
   && trHeadAlertF({ alertText: "x", alertSrc: "cmd" }) === "x" && trHeadAlertF({ alertText: "x", alertSrc: "unreach" }) === "" && trHeadAlertF({ alertText: "x", alertSrc: "ctpro" }) === ""
-  && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test(head) && /if \(alc\) \{ tx\.textContent = ""; trDescSegs\(vis, alc\)\.forEach/.test(head));
+  && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test(head) && /if \(alc\) \{ tx\.textContent = ""; trDescSegs\(vis, alc, stale\)\.forEach/.test(head));
 ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照頓號(設計簡化複看 §4)",
   /return LANG === "zh" \? x : x\.charAt\(0\)\.toUpperCase\(\) \+ x\.slice\(1\);/.test(cutF("trCatchPlan")) && /const bare = bareArr\.slice\(0, 3\)\.join\(LANG === "zh" \? "、" : ", "\) \+ more;/.test(cutF("trCatchPlan")));
 // 紅字:佔狀態句那一格、原因不在就清(真的跑 trAlert／trAlertShow／trPendingCheck 那兩行)
