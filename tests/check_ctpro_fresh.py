@@ -5,6 +5,8 @@ ctpro-open-sinopac 12-22 P1-1, P1-2, P2-1, P2-3). All three brokers, through the
      (flatten._ctpro_flatten) judge only a read that began after the write: until one is there nothing passes, nothing
      is called closed and the book is not zeroed. back also looks at the file: lots it still asks CTPro to add stop it,
      an exit CTPro has not made does not (that is the way out of a CTPro that stopped following)
+  C  claim_step: a segment (every target written since the account last matched) closes only on such a read — closed on an
+     older one, the lot CTPro did not close came out as "your own lots" and a HALT
 
 The clock, the broker and the workers are fakes: `truth` is what the broker holds, a worker reads it on its own schedule
 and when asked (永豐: at once, 15 s apart; 群益 / 統一: 20 s after the last ask, else every 60 s). No network, no login.
@@ -299,6 +301,37 @@ for v in VENUES:
     clock.t, cr.market_shut = now, lambda: False
     check((a, b, c) == ("OK", "OK", "READ_FAILED"),
           f"F17 {v}: the setup after the close: a read from after 13:45 passes, one from 13:44 does not", (a, b, c))
+# ── C: a segment is not over on a read from before its last write (P2-3) ─────
+print("== C the claim")
+
+
+def claims(row, book, reads):
+    """claim_step over `reads` [(held, began), …], its fields kept on the row and an adopted lot booked."""
+    out = []
+    for held, began in reads:
+        v, f = cr.claim_step(book, row, held, began)
+        row = {k: x for k, x in {**row, **f}.items() if x is not None}
+        book = held if v == "adopt" else book
+        out.append(v)
+    return out, row
+
+
+# 1 written, then back to 0; CTPro filled the 1 and never closed it
+got, r = claims({"target": 0, "span": [0, 1], "at": 5000.0, "source": "reconciler"}, 0,
+                [(0, 4200.0), (0, 5005.0), (1, 5100.0), (1, 5200.0)])
+check(got == ["wait", "wait", "adopt", "wait"], "C1 1 written then 0, reads from before the 0 (or inside its settle) flat: the segment "
+      "stays open, the lot CTPro did not close is CTPro's (booked, 沒跟上 times it) — never 'your own lots' and a HALT", got)
+got, r = claims({"target": 0, "span": [0, 1], "at": 5000.0, "source": "reconciler"}, 0, [(0, 4200.0), (0, 5030.0)])
+check(got == ["wait", "settled"] and "span" not in r, "C2 …a read after the write, flat: over", (got, r))
+# 1, 2, then 1 again; the read with 1 is from before the last write
+got, r = claims({"target": 1, "span": [1, 2], "at": 5000.0, "source": "reconciler"}, 0, [(1, 4990.0), (2, 5100.0)])
+check(got == ["adopt", "adopt"], "C3 the account at the target on a read from before the write: booked, but not over — the 2nd "
+      "lot CTPro filled meanwhile is still CTPro's", got)
+got, r = claims({"target": 1, "span": [1, 2], "at": 5000.0, "source": "reconciler"}, 0, [(1, 5100.0), (2, 5200.0)])
+check(got == ["adopt", "counting"], "C4 …on a read after it: over, a lot more is nobody's order (counted)", got)
+got, r = claims({"target": 1, "at": 5000.0, "source": "setup"}, 1, [(1, 4200.0)])
+check(got == ["idle"], "C5 nothing open: idle whatever the read's age", got)
+
 from lib import capital_vault, president_vault, sinopac_vault  # noqa: E402
 check({capital_vault.ORDER_SETTLE_S, president_vault.ORDER_SETTLE_S, sinopac_vault.ORDER_SETTLE_S} == {getattr(cr, "SETTLE_S", None)},
       "F18 the wait after a write is the TW order libs' own settle (ORDER_SETTLE_S)")

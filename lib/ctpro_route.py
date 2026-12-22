@@ -1416,7 +1416,7 @@ def short_of(book, held):
 def claim_step(book, row, held, read_began, rolling=False, settling=False):
     """One root's verdict on one account read (pure; the reconciler acts on it). `row` = the record's row
     (target, span, at, source, odd, halted_at, roll_short). Returns (verdict, fields to patch on the row), verdict one of:
-      idle / settled / wait     nothing moved (settled: the segment closes)
+      idle / settled / wait     nothing moved (settled: the segment closes — on a read SETTLE_S after the last write only)
       adopt                     the book moves to `held`
       own_close                 a user close's own 0 inside CLOSE_OWN_S: the close books it
       roll                      a roll window: nothing judged, nothing counted (a short here is marked roll_short)
@@ -1432,12 +1432,15 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
     lo = min([book, target] + (span or []))
     hi = max([book, target] + (span or []))
     clear = {"odd": None, "halted_at": None, "reminded_at": None}
+    at = row.get("at")
+    # the segment ends on a read that shows the last write only: an older one at the target may just not show yet what
+    # CTPro did before it (1 written, filled, 0 written: a flat read from before the fill)
+    late = read_since(read_began, at if isinstance(at, (int, float)) else None)
     if held == book:
         clear["roll_short"] = None
-        if book == target:
+        if book == target and (late or span is None):
             return ("settled" if span is not None else "idle"), dict(clear, span=None)
         return "wait", clear
-    at = row.get("at")
     if (row.get("source") in USER_CLOSES and isinstance(at, (int, float))
             and read_began - at < CLOSE_OWN_S):
         return "own_close", clear
@@ -1447,7 +1450,7 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
         return "roll", ({"roll_short": float(read_began)} if short_of(book, held) and not open_
                         and not row.get("roll_short") else {})
     if open_ and _between(held, lo, hi):
-        return "adopt", dict(clear, span=None, roll_short=None) if held == target else dict(clear, roll_short=None)
+        return "adopt", dict(clear, span=None, roll_short=None) if held == target and late else dict(clear, roll_short=None)
     if settling and short_of(book, held):
         return "settling", clear
     if row.get("roll_short") and not open_ and short_of(book, held):
