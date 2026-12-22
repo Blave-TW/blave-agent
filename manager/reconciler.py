@@ -532,7 +532,26 @@ def _ctpro_tamper_poll():
     note_rolls = getattr(ctpro_route, 'note_rolls', None)   # a half-updated workspace's lib lacks it
     if note_rolls and route.get('on') is True and getattr(ctpro_route, 'B_READY', False):
         note_rolls(venue)   # CTPro's roll table, while its rows are there (a row is gone once its roll ran)
+    if route.get('on') is True and getattr(ctpro_route, 'B_READY', False):
+        _ctpro_reread(ctpro_route, venue)
     _ctpro_disabled_poll(ctpro_route, venue, route.get('on') is True)
+
+
+_CTPRO_REREAD_AT = [0.0]
+
+
+def _ctpro_reread(ctpro_route, venue):
+    """Ask 永豐's worker for an early account read while CTPro has a fresh target to fill (lib/ctpro_route.reread_due)."""
+    due = getattr(ctpro_route, 'reread_due', None)   # a half-updated workspace's lib lacks it
+    now = time.time()
+    if due is None or 0 <= now - _CTPRO_REREAD_AT[0] < ctpro_route.REREAD_EVERY_S:
+        return
+    try:
+        if due(venue, importlib.import_module(f"lib.account_{venue_of(venue)}"), _read_env(), now):
+            _CTPRO_REREAD_AT[0] = now
+            ctpro_route.request_refresh(venue)
+    except Exception as e:  # never the loop's reason to fail; the scheduled reads go on
+        logging.warning(f"[reconciler] CTPro early account read not asked ({type(e).__name__})")
 
 
 def _ctpro_disabled_poll(ctpro_route, venue, on=True):
@@ -578,8 +597,9 @@ def _ctpro_disabled_poll(ctpro_route, venue, on=True):
 _CTPRO_LAG = {}
 _CTPRO_LAG_EVERY_S = 10.0     # the account read at most this often for the check (each poll is 5 s)
 _CTPRO_LAG_P1_S = 600         # 10 minutes of open market behind → a P1 row (a TW future has no broker-side stop)
-_CTPRO_LAG_STEP_MAX_S = 60    # one count step at most: a machine asleep in between is not "open market behind"
+_CTPRO_LAG_STEP_MAX_S = 60    # one check-to-check step at most: a machine asleep in between is not "open market behind"
 _CTPRO_LAG_LAST = [0.0]
+_CTPRO_LAG_AWAKE = [0.0]      # those steps added up: the time this process was there to see
 _CTPRO_LAG_CLOSE_S = 300      # a close's own 0 is left to the close this long (its runtime limit); after that, judged (S33)
 
 
@@ -617,7 +637,9 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
         return
     if now - _CTPRO_LAG_LAST[0] < _CTPRO_LAG_EVERY_S:
         return
+    _CTPRO_LAG_AWAKE[0] += min(now - _CTPRO_LAG_LAST[0], _CTPRO_LAG_STEP_MAX_S)
     _CTPRO_LAG_LAST[0] = now
+    awake = _CTPRO_LAG_AWAKE[0]
     try:
         state = ctpro_route._load_state()
         acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
@@ -695,7 +717,12 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
             seg['tick'] = None   # a fresh target not a grace old yet, and nothing behind before it: normal fill latency
             continue
         if seg['tick'] is not None and read_began > seg['tick']:
-            seg['acc'] += min(read_began - seg['tick'], _CTPRO_LAG_STEP_MAX_S)
+            # the time between the two reads, however far apart (永豐: up to 15 minutes), less what this process slept
+            step = min(read_began - seg['tick'], max(awake - seg['mark'], _CTPRO_LAG_STEP_MAX_S))
+            seg['acc'] += step
+            seg['mark'] = min(seg['mark'] + step, awake)
+        elif seg['tick'] is None:
+            seg['mark'] = awake
         if seg['tick'] is None or read_began > seg['tick']:
             seg['tick'] = read_began
         seg['carry'] = True

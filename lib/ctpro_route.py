@@ -1365,6 +1365,35 @@ def request_refresh(venue):
         pass
 
 
+REREAD_EVERY_S = 60       # an early read of the account at most this often …
+REREAD_FOR_S = 900        # … and only this long after a target was written: ≤ 15 of them per write
+REREAD_BELOW = 700        # … while the day is under this many queries (= the worker's QUERY_SOFT; 永豐 allows 1,000)
+
+
+def reread_due(venue, acct, env, now=None):
+    """A worker that reads the account every 5–15 minutes (永豐, to stay inside its daily queries) should read now:
+    a file Blave wrote in the last REREAD_FOR_S is not in the account yet, or no read began since. Without it 沒跟上 and
+    the book wait for the schedule (code-auditor ctpro-open-sinopac P1-1). Never for a worker that reads every minute,
+    is logged out, or is past REREAD_BELOW; the worker's own limits apply to the read all the same."""
+    now = time.time() if now is None else now
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    if not isinstance(snap, dict) or snap.get("maintenance") or not (snap.get("poll_s") or 0) > REREAD_EVERY_S:
+        return False
+    used, began = (snap.get("queries") or {}).get("total"), snap.get("query_started_at")
+    if not isinstance(used, int) or used >= REREAD_BELOW or not isinstance(began, (int, float)) \
+            or now - began < REREAD_EVERY_S:
+        return False
+    waiting = {r: x for r, x in _load_state().items() if r in ROOTS and isinstance(x, dict)
+               and isinstance(x.get("target"), int) and isinstance(x.get("at"), (int, float))
+               and SETTLE_S <= now - x["at"] <= REREAD_FOR_S}
+    if not waiting or market_shut():
+        return False
+    if any(not read_since(began, x["at"]) for x in waiting.values()):
+        return True
+    rows = read_positions(acct, env)
+    return any(account_net(rows, r) != x["target"] for r, x in waiting.items())
+
+
 def _shut_since(began):
     """The market has been shut since before a read that began at `began`, by the weekly session table: nothing filled
     after it, so it is the account now however late the file was written. 統一 and 永豐 are logged out then and read
