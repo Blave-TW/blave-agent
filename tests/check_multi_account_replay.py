@@ -464,6 +464,24 @@ check(r.returncode == 3 and rec.get("close_id") == "now" and rec.get("done_at") 
       "left `running`", (r.returncode, rec))
 for fh in held:
     fh.close()
+# nothing read as an account (.env unreadable): nothing was closed, and the record says so (audit ma-ui-026 九-3)
+ws = make_ws("noenv")
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})   # several accounts, known without .env
+os.chmod(os.path.join(ws, ".env"), 0)
+r = press()
+os.chmod(os.path.join(ws, ".env"), 0o600)
+rec, errs = (read(ws, rel) if os.path.exists(os.path.join(ws, rel)) else None
+             for rel in ("state/last_flatten.json", "manager/order_errors.json"))
+check(r.returncode == 1 and rec and rec.get("ok") is False and rec.get("done_at") and rec.get("msg") and rec.get("close_id") == "now"
+      and os.path.exists(os.path.join(ws, "state/HALT")) and any("close-all" in str(e.get("error")) for e in errs or []),
+      "九-3 .env unreadable, no account to close: not ok, an order error, the machine paused", (r.returncode, rec, errs, r.stderr[-400:]))
+ws = make_ws("nokeys", env_text="blave_api_key=bk\n")   # …read, and no exchange in it: no order error (nothing to speak of)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})
+r = press()
+rec = read(ws, "state/last_flatten.json")
+check(r.returncode == 1 and rec.get("ok") is False and rec.get("done_at") and rec.get("msg")
+      and not os.path.exists(os.path.join(ws, "manager/order_errors.json")),
+      "九-3 several accounts once, none bound now: not ok, no order error", (r.returncode, rec, r.stderr[-300:]))
 ws = make_ws("busy1")
 held = hold("state/flatten.lock")                           # one account's own flatten running (audit ma-ui-026 八-4)
 r = press()

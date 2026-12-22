@@ -8,6 +8,9 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **「平倉後解除」剛平完就按整台「暫停並關閉部位」,不再等 300 秒後誤報解除失敗(稽核 ma-ui-026-2026-12-22 九-4)**:整台那支會把帶 `request_id` 的結果蓋掉。`manager/flatten.py` 改成把被蓋掉那份的結論放進新結果的 `prior`(只加不改),`unbind_after_close_tick` 兩份都說平了才解除,任一份失敗或結果不明就停住、金鑰不刪。舊的 `flatten.py` 沒有 `prior`,照舊。測試 `tests/check_close_then_unbind.py`、`tests/check_multi_account_listener.py` F2。
+- **雲端 Windows:兩支平倉同時跑時各寫各的輸出檔(同稽核 九-5)**:一個帳戶的寫 `state/flatten.<帳戶 id>.log.out`／`.err`,`--venues` 的寫 `flatten.venues.log.*`,整台的照舊。原本共用一組,第二支可能起不來、回條卻是 `started`。還沒在 Windows 機上量過。測試 `tests/check_capital_flatten_identity.py`。
+- **按平倉時一家交易所都沒讀到(例如 `.env` 讀不到)不再記成 `ok:true`(同稽核 九-3)**:單帳戶、多帳戶都記 `ok:false`、寫一筆 `order_errors`,暫停留著;金鑰檔讀得到、裡面沒有任何交易所的只記 `ok:false`,不寫錯誤(沒有部位可講)。測試 `tests/check_close_then_unbind.py`、`tests/check_multi_account_replay.py`。
 - **多帳戶:原本那個帳戶還在平倉時按整台「暫停並關閉部位」,其他帳戶也會平(稽核 ma-ui-026-2026-12-22 八-4,真錢)**:原本看到那個帳戶自己的 `state/flatten.lock` 就回 `already_running`、一個平倉都沒起,其他帳戶只暫停、部位留著。現在多帳戶只有整台那支(`flatten_all.lock`)在跑才回 `already_running`;正在平的那個帳戶由 `flatten.py --account` 自己的鎖擋下,不會平第二次,整台那份結果記成 `not_run`。一個帳戶的機器不變。測試 `tests/check_multi_account_listener.py` C4–C6、K1,`tests/check_multi_account_replay.py`。
 - **`close_then_unbind {account}` 上一次平倉結果不明時不再起第二次平倉(同稽核 八-5)**:回 `close_then_unbind=unconfirmed`,跟一個帳戶的機器一樣;之後按過「暫停並關閉部位」、那個帳戶的結果更新了就能再按。測試同檔 F2。
 - **Hyperliquid 續期換下來的 API 錢包,解除之後也撤得掉(測試網走整套時發現)**:續期後舊的那把(`-a`)在 Hyperliquid 上仍有效到 180 天,解除時撤銷紀錄被新的那把(`-b`)蓋掉,產品裡再也撤不到。`hyperliquid_public.json` 的 `revocable[帳戶]` 外層照舊是最新那把,多一格 `older` 收之前的(同名同主地址只留最新;沒有名字或主地址的不收);`hyperliquid_keygen` 的 `purpose: "revoke"` 可帶 `agent_name` 指定撤哪一把,沒帶照舊撤最新的,正在用的照舊拒 `WALLET_IN_USE`。私鑰照舊刪掉。要先部署 api。測試 `tests/check_hl_connect.py` L。
