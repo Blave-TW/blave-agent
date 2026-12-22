@@ -1610,8 +1610,7 @@ def manual_short_words(venue, root, book, held, state="lowered", target=None, en
 # window is ROLL_PRE_S before to ROLL_POST_S after the roll (12-18: notice 11:30:00.8, both legs out by 11:30:02.9,
 # CTPro's own re-read 11:30:08). Never read: the default (settlement day's weekday before, 13:25) stands in.
 USER_SETTLEMENT_PATH = CTPRO_HOME + r"\DB\UserSettlementNew"
-PRODUCT_WAIT_S = 8
-PRODUCT_BLOCKS = False   # True: verify stops at a product no CTPro group is set to; False: it only names it. When CTPro saves the gear is unmeasured
+PRODUCT_WAIT_S = 8   # 群益, CTPro v4.1.87: written within 1 s of 〔儲存設定〕; picked but not saved, that group's rows are gone until the save
 ROLL_PRE_S = 120
 ROLL_POST_S = 600
 ROLL_KEEP_S = 3 * 86400
@@ -2138,9 +2137,9 @@ def other_accounts(venue):
 def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> [ctpro-off] — the runtime's ctpro_local runs it (spec §4).
     One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN / CONFIRM_OFF / PRODUCT, the rows, the files.
-    verify, `prods`: the products no group in CTPro is set to (products_missing) — PRODUCT when PRODUCT_BLOCKS, else OK.
+    PRODUCT: verify, `prods` = the products no group in CTPro is set to (products_missing).
     READ_FAILED: also when no read late enough came (NoFreshRead). back: any lot held is CONFIRM_OFF until the user says
-    CTPro is off (`ctpro-off`) — left on, it buys back what Blave closes, or closes the same lot twice (`exits`: the
+    CTPro is off (`ctpro-off`) — left on, it can buy back what Blave closes, or closes the same lot twice (`exits`: the
     products whose exit it has not made). An entry it has not made is taken back (_files_to_book), the account read once more."""
     op, venue, said = (argv + ["", "", ""])[:3]
     until = time.monotonic() + BACK_WAIT_S if op == "back" else None
@@ -2199,9 +2198,7 @@ def _setup_cli(argv):
         except Exception:  # noqa: BLE001 — CTPro's own file: nothing about it may stop the setup
             gone = []
         if gone:
-            out["prods"] = gone
-            if PRODUCT_BLOCKS:
-                return {**out, "code": "PRODUCT"}
+            return {**out, "code": "PRODUCT", "prods": gone}
     elif op == "back":
         book = {r["root"]: r["book"] for r in rows}
         try:

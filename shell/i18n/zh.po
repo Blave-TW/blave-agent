@@ -3013,7 +3013,7 @@ msgstr "{file} 是 {pre} 開頭"
 msgid "ctp.cfgHomeSub"
 msgstr "不對就按齒輪重選。"
 
-# 交出去前讀 CTPro 的換倉設定檔,裡面沒有這個商品的群組:擋下時在第 3 步、只提醒時在第 5 步
+# 交出去前讀 CTPro 的換倉設定檔,裡面沒有這個商品的群組:停在第 3 步
 msgid "ctp.prodWrong"
 msgstr "CTPro 裡沒有{prod}的群組。到 {file} 那組按齒輪，「商品代碼」改成 {code}。"
 
@@ -3200,7 +3200,7 @@ msgstr "帳上 {held} 口，目標 {tgt} 口。先關 CTPro「交易進行中」
 
 # 全部平倉時送單設定讀不到(manual_close_required reason ctpro_route_unreadable):中文同 manager/flatten.py 的原文
 msgid "ctp.evRouteBad"
-msgstr "CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。"
+msgstr "CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，再到券商平倉。"
 
 # 事件列與本機通知標題:帳戶設定檔讀不到滿 10 分鐘(manager/reconciler kind ctpro_owner_unknown,P1;設計師 12-19 定字)
 msgid "ctp.evOwner"

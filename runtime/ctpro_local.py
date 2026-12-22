@@ -292,7 +292,7 @@ def _run_lib(op, venue, *said):
     prods = d.get("prods") if isinstance(d.get("prods"), list) else []
     return {"code": code, "rows": rows, "files": files, "moved": _names(d.get("moved")), "stuck": _names(d.get("stuck")),
             "exits": [r for r in ROOTS if r in exits],
-            "prods": [r for r in ROOTS if r in prods]}   # start: those no group in CTPro is set to (PRODUCT, or OK when the lib only reminds)
+            "prods": [r for r in ROOTS if r in prods]}   # PRODUCT: those no group in CTPro is set to
 
 
 def _names(v):

@@ -345,13 +345,6 @@ out, err = send({"op": "start"})
 ctl.subprocess.run, ctl._run_lib = real_run, real_inline
 check(err == "PRODUCT" and route()["on"] is False and ctl._LAST["start"]["prods"] == ["TMF"],
       "4 CTPro has no group of a product handed over: PRODUCT with the product, stays off", (err, ctl._LAST.get("start")))
-ctl.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout='{"code": "OK", "rows": [], "prods": ["TMF"]}', stderr="", returncode=0)
-ctl._run_lib = REAL_RUN_LIB
-out, err = send({"op": "start"})
-ctl.subprocess.run, ctl._run_lib = real_run, real_inline
-check(err is None and route()["on"] is True and ctl._LAST["start"]["code"] == "OK" and ctl._LAST["start"]["prods"] == ["TMF"],
-      "4 the lib only reminds: the route is on, the product still told to the app", (err, ctl._LAST.get("start")))
-json.dump({**route(), "on": False}, open(cr.ROUTE_PATH, "w"))
 out, err = send({"op": "start"})
 check(err is None and route()["on"] is True and RAN[-1] == "verify", "4 verified: the route is on", (err, route()))
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "ROUTE_ON", "4 the folder cannot move while on")

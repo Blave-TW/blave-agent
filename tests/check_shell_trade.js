@@ -1364,6 +1364,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       lagS = trEventText("manual_close_required", { exchange: "sinopac", symbols: "TXF", reason: "snapshot_lag" }), fbS = trEventText("tw_feed_fallback", { venue: "sinopac" }),
       lagX = trEventText("manual_close_required", { exchange: "constructor", reason: "snapshot_lag" }), idC = trEventText("manual_close_required", { exchange: "capital", symbols: "TMF", reason: "identity" });
     const SZ = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
+    { const fl = fs.readFileSync(path.join(__dirname, "..", "manager", "flatten.py"), "utf8"), i = fl.indexOf('"close-all: CTPro 的送單設定讀不到'), raw = [...fl.slice(i, fl.indexOf("{", i)).matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
+      ok("送單設定讀不到:叫人到券商平(直接平那顆鈕這時不出);機器原文 = 畫面 zh / en", SZ.zh["ctp.evRouteBad"] === "CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，再到券商平倉。"
+        && raw === "close-all: " + SZ.zh["ctp.evRouteBad"] + " / " + SZ.en["ctp.evRouteBad"], raw); }
     ok("永豐(sinopac)的快照落後與行情改用 Blave 照對照表寫永豐,不是「這家券商」",
       lagS[0] === 'tr.ov.evManualCloseLag{"broker":"tr.ov.brokerSinopac"}' && fbS[0] === 'tr.ov.evFeedFallback{"broker":"tr.ov.brokerSinopac"}'
       && SZ.zh["tr.ov.brokerSinopac"] === "永豐" && SZ.en["tr.ov.brokerSinopac"] === "SinoPac");

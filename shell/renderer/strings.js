@@ -6040,7 +6040,7 @@ const STRINGS = {
     "ctp.evMismatch": "{prod}帳上仍跟目標對不上",
     "ctp.evMismatchNote": "帳上 {held} 口，目標 {tgt} 口。先關 CTPro「交易進行中」，核對完部位再打開。",
     "ctp.notifMismatchNote": "帳上 {held} 口，目標 {tgt} 口。先關 CTPro「交易進行中」，核對完部位再打開。",
-    "ctp.evRouteBad": "CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。",
+    "ctp.evRouteBad": "CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，再到券商平倉。",
     "ctp.evOwner": "讀不到帳戶設定檔，台指期停止改口數",
     "ctp.evOwnerNote": "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。",
     "ctp.notifOwnerNote": "CTPro 照最後的口數守著，沒有停損出場。要平倉，先按「暫停下單」，在 CTPro 關掉「交易進行中」，再到期貨商平。",

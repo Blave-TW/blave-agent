@@ -204,7 +204,6 @@ def flat_all(venue):
 
 
 print("== F reads that began before the write")
-PRODUCT_BLOCKS = getattr(cr, "PRODUCT_BLOCKS", None)
 for v in VENUES:
     # F1 the auditor's scenario A: +1 written, CTPro filled it, the last read is from before the write
     setup(v, 0, 1, 40)
@@ -296,7 +295,6 @@ for v in VENUES:
         return got.get("code"), got.get("prods")
     broker(v, [], 5)
     mini = (ours, "MXF", "MTX01")
-    cr.PRODUCT_BLOCKS = True
     out = []
     for rows in ([mini], [mini, (theirs, "TMF", "TM2701")],
                  [mini, (ours, "TMF", "TM2701")], [mini, (ours, "", "TM2701")], [mini, (ours, "", "TMFA7")],
@@ -331,17 +329,11 @@ for v in VENUES:
     got += [start()]
     check(got == [("PRODUCT", ["TMF"])] + [("OK", None)] * 4,
           f"F20 {v}: stopped, put right, pressed again: goes on; a table torn, not one, or not there: goes on", got)
-    cr.PRODUCT_BLOCKS = PRODUCT_BLOCKS
     rolls(mini)
-    got = [start()]
-    rolls(mini, (ours, "TMF", "TM2701"))
-    got += [start()]
     miss, cr.products_missing = cr.products_missing, lambda *a: 1 / 0
-    got += [start()]
+    got = start()
     cr.products_missing = miss
-    check(PRODUCT_BLOCKS is False and got == [("OK", ["TMF"]), ("OK", None), ("OK", None)],
-          f"F21 {v}: as shipped it only reminds: the hand-over goes on and names the product; none when it is right, or when "
-          f"the look itself fails", got)
+    check(got == ("OK", None), f"F21 {v}: the look itself failing never stops the setup", got)
     cr.USER_SETTLEMENT_PATH = real
     # F17 the setup in a shut market: 統一 / 永豐 are logged out and read nothing until the next session — a read that began
     # after the last close is the account (nothing fills in between); one from inside the session is not

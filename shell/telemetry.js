@@ -535,7 +535,7 @@ const EVENTS = {
     // CTPro 暫停中〔關閉部位〕確認框按下 danger 那顆(ctpro_close)、送單選單當機重試中那句後面的〔暫停下單〕(ctpro_halt)(review-e3 必改 1／2;api 白名單先上)。只帶名字
     "ctpro_close", "ctpro_halt",
     // CTPro 改回、改由 Blave 直接平的「我已在 CTPro 關掉交易進行中」勾選框畫出(tick_shown)、勾了按下去(tick);
-    // 開始交給 CTPro 時 CTPro 裡沒有要交的商品、那句紅字畫出(prod_warn,不管擋不擋)。api 白名單先上,順序同 api。只帶名字
+    // 開始交給 CTPro 時 CTPro 裡沒有要交的商品、停在第 3 步(prod_warn)。api 白名單先上,順序同 api。只帶名字
     "ctpro_tick_shown", "ctpro_tick", "ctpro_prod_warn",
     // 0.2.4 首頁〔加到策略組合〕(spec first-run-one-answer-2026-12-16 §3;renderer/welcome.js,api 白名單先上):有回測過的策略、還沒加到策略組合時籤前那顆實心鈕,
     // 按下走 poPick(到策略組合頁開選擇策略框)。兩個視角同一個名字、只帶名字
