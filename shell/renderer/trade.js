@@ -606,6 +606,7 @@ function trHeadSimple(r, done, scope) {
     return trReroute(r) ? (all ? { text: t("tr.head.pausedAll"), tip } : keep()) : null;
   }
   if (rk) return null;   // Blave 重開過:照舊那組句子(重開的事要講)
+  if (trCtpHaltMode(r)) return null;   // CTPro 還守著口數:講 ctp.halt,不講「停損也不執行」
   if (!z && (/^positions read back empty/.test(reason) || h.source === "hang_watch")) return null;
   // 讀帳類暫停(kind read)有新鮮讀數(trHaltRead)就講原因句、不落 pausedKeep(spec halt-silent-b 檔尾補註,int/023 稽核 P2-1);讀數過期或沒帳戶照一般那套,同網頁 pfHaltRead(r2 P3-1)。排在要先設定金額與重開之後
   if (h.kind === "read" && trHaltRead(r)) return null;

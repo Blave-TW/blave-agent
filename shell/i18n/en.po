@@ -2939,7 +2939,7 @@ msgstr "On the “策略” page, set “策略訊號資料夾位置” to {dir}
 
 # 第 3 步 ① 小字
 msgid "ctp.cfg1sub"
-msgstr "{files} appear"
+msgstr "You’ll see {files}"
 
 # 第 3 步 ②
 msgid "ctp.cfg2"

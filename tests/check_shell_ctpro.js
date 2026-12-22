@@ -393,6 +393,17 @@ const mkCtx = (brokers, libReady = true) => {
     const back = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。";
     ok("2 原因行:走 CTPro 暫停中 → ctp.halt;Blave 重開 → ctp.restart;電腦重開 → ctp.restartMachine",
       hr(Object.assign({ halt: { halted: true, source: "web", reason: "desktop ui" } }, RT), null) === "ctp.halt" && hr(RT, "app") === "ctp.restart" && hr(RT, "machine") === "ctp.restartMachine");
+    { // 走頁首那一行(trStateParts → trHeadSimple → 原因行):機器端暫停 = 凍結(halt.freeze),一行句不能搶在 ctp.halt 前面
+      const V = { credentials: true, pair: true, order: true, account: true }, now = Math.floor(Date.now() / 1000);
+      const HR = (venue, route, extra) => Object.assign({ venues: { [venue]: V }, config: { amounts: { a: 1 }, exchanges: { a: venue } }, states: {}, account: { venues: { [venue]: { ok: true, equity: 1 } } },
+        halt: { halted: true, freeze: true, source: "web", reason: "desktop ui" }, reconciler: { alive: true, heartbeat_at: now }, daemon: { reconciler: { running: true, wanted: true } }, ctpro_local: { route } }, extra || {});
+      const x = vm.createContext({ t: (k, v) => k + (v ? J(v) : ""), LANG: "zh", SINOPAC_LOCAL_ON: true, window: { blave: { platform: "win32" } }, trStamp: () => "—", envHeadWord: () => null, trKeyBad: () => false, trScopeAcct: () => null });
+      vm.runInContext(cut("/* ── 純邏輯(", "/* ── 純邏輯到此").replace(/^const /gm, "var ") + "\nvar TR = { env: 'local' }, trReport = () => TR.st.report;\n"
+        + ["trTwBroker", "trStateParts", "trLeadCut", "trStateJoin"].map(cf).join("\n") + "\nthis.head = (r) => { TR.st = { alive: true, report: r }; return trStateJoin(trStateParts('halted')); };", x);
+      const on = (v) => ({ on: true, venue: v }), got = ["capital", "president", "sinopac"].map((v) => x.head(HR(v, on(v))));
+      ok("2 頁首:交給 CTPro 後按暫停(凍結)→ 三家都出 ctp.halt,不講「停損也不執行」", got.every((s) => s.includes("ctp.halt") && !s.includes("tr.head.paused")), got);
+      const un = x.head(HR("capital", "unreadable")), nf = x.head(HR("capital", on("capital"), { halt: { halted: true, source: "web", reason: "desktop ui" } })), off = x.head(HR("capital", { on: false, venue: "capital" }));
+      ok("2 頁首:路徑檔讀不到、舊 lib 沒帶 freeze 也出 ctp.halt;路徑關著照舊一行「停損也不執行」", un.includes("ctp.halt") && nf.includes("ctp.halt") && off.includes("tr.head.pausedAll") && !off.includes("ctp."), [un, nf, off]); }
     ok("2 原因行:沒有策略設金額(Z)→ 重開那兩句換不叫人按啟動的 Z 版(review-e3 E)", hr(RT, "app", "zh", true) === "ctp.restartZ" && hr(RT, "machine", "zh", true) === "ctp.restartMachineZ");
     const TH = (kind, extra) => Object.assign({ halt: Object.assign({ halted: true, source: "reconciler", reason: tam, ctpro_tamper_kind: kind, ctpro_files: ["Blave_TMF"] }, extra || {}) }, RT);
     ok("2 篡改暫停照 kind 出字、不印機器句(review-e3 A):occupied／stuck＋出口／unchecked＋出口／quarantine moved／left＋出口／restored",

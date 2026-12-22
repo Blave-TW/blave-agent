@@ -908,7 +908,7 @@ const STRINGS = {
     "ctp.askPrompt": "CTPro setup is stuck at checking lots: {prod} Blave records {book}, the account holds {held}.",
     "ctp.lotsNone": "No positions",
     "ctp.cfg1": "On the “策略” page, set “策略訊號資料夾位置” to {dir} and refresh",
-    "ctp.cfg1sub": "{files} appear",
+    "ctp.cfg1sub": "You’ll see {files}",
     "ctp.cfg2": "For each file, press “建立或加入群組” to make one group per file",
     "ctp.cfg2sub": "Its “狀態” switch turns on by itself",
     "ctp.cfg3": "In each group, check “模” (simulation) first, then set the product with the gear.",
