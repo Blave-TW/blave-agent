@@ -39,6 +39,8 @@ function trStartPending(pending) { return !!pending && pending.want === "running
 function trHaltInFlight(pending, nowMs) { return !!pending && pending.want === "halted" && nowMs < pending.until; }
 /* 回應落在哪一桶。雲端那條路的 kind 由 cloudcmd.js 判(它知道失敗發生在指令階段還是 ack 階段,那是這裡看不出來的:
    同一個代號在兩個階段的意思不同),有就用它;本機沒有這個欄位,照代號查表。 */
+// 雲端這幾種的 kind 是 undelivered,但請求可能已經到 api、排進去了(shell/cloudcmd.js:連線斷了、5xx 都是 OFFLINE):不能當「確定沒送到」
+const TR_MAYBE_SENT = ["OFFLINE", "BAD_RESPONSE", "ACCOUNT_CHANGED"];
 function trKindOf(res) {
   const k = res && res.kind;
   return k === "undelivered" || k === "unknown" || k === "rejected" ? k : trErrorKind(res && res.error);
@@ -4406,7 +4408,7 @@ function trPendingCheck() {
 }
 /* 暫停(含暫停並關閉部位)真的生效了嗎(ma-manage R7.13)。整台與帳戶、「暫停中…」與失敗句同一個判準:
    按下時還沒停(!was)→ 現在停著就算。按下時已經停著 → 舊回報本來就寫著停,要看到按下之後的證據:更新的那一次暫停,或回條之後才產生的回報仍寫著停。
-   都沒有時只有一種可以收:按下時在等的啟動確定沒執行(trStartNever)、還停著——那時沒有在交易;平倉沒送到的照留。
+   都沒有時只有一種可以收:按下時在等的啟動確定沒執行(never)、還停著——那時沒有在交易;平倉沒送到的照留。
    p = 按下那一則(at、cmd、ackedAt、over = 被它蓋掉的啟動);h = 現在的暫停。時間是主機的鐘,雲端換算;回報留 20 秒給回條前就在路上的 */
 function trPauseProven(p, h, was) {
   if (!h || !h.halted) return false;
@@ -5659,7 +5661,7 @@ async function trSaveStart(S, o) {
         // 帳戶範圍(M2):resume／resume_wait {accounts:[id]};機器只清這個帳戶的暫停、踢一輪,起不了沒在跑的那支——它沒在跑才補整機 restart_reconciler(只起沒在跑的,在跑的不動)
         const args = o.acct ? { accounts: [o.acct] } : {};
         res = cloud ? await trSend(S, o.cmd, args) : await trSend(S, o.cmd, args, o.how, stops);
-        mine.never = !(res && res.ok) && trKindOf(res) !== "unknown";
+        mine.never = !!res && !res.ok && trKindOf(res) !== "unknown" && !(cloud && TR_MAYBE_SENT.indexOf(res.error) >= 0);
         if (!cloud && res && res.ok && !trHeldVenue(res) && !trHeldAccts(res) && slot() === mine && !(o.acct ? trRecRunningAcct(S.st, o.acct) : trRecAll(S.st))) res = await trSend(S, "restart_reconciler", trRestartArgs(S.st, o.acct));   // 多帳戶:有一支沒在跑就補(trRecAll);帳戶範圍只起那一支
       }
     } finally { delete on[acct || ""]; if (!sent) mine.never = true; }   // never:這個啟動確定沒執行(沒送出、沒送到、被拒);不明、送到了都不算(R6-2)

@@ -161,7 +161,11 @@ const J = JSON.stringify;
       for (const r of [{ ok: true, result: {} }, UNK]) { const x = await mk(); await x.stop(r); x.chk(); const m = x.say(), n = x.wait(); x.w.adv(300000); x.chk(); const a = x.wait(), b = x.say(); x.chk(); if (J([m, n, a, b, x.say()]) !== J([r === UNK, true, false, true, true])) ok2.push([tag, "到上限", m, n, a, b, x.say()]); }
       // R6-2:確定啟動沒送到或被拒、還停著 → 暫停那句提早收;平倉的留著;啟動結果不明、有送到、已經不停了都留著
       const e = async (r, up) => { const x = await mk(); await x.stop(NO); await x.start(r); if (up) x.halt({}); x.chk(); return x.say(); }, k = cmd === "close_all";
-      const g = [await e(NO), await e({ ok: false, error: "RuntimeError: x", kind: "rejected" }), await e(UNK), await e({ ok: true, result: {} }), await e(NO, true)]; if (J(g) !== J([k, k, true, true, true])) early.push([tag, g]);
+      const g = [await e(NO), await e({ ok: false, error: "RuntimeError: x", kind: "rejected" }), await e(UNK), await e({ ok: true, result: {} }), await e(NO, true), await e(null)]; if (J(g) !== J([k, k, true, true, true, true])) early.push([tag, g]);
+      // 啟動先有結果、畫面更新一輪、暫停才失敗:同一個答案
+      { const x = await mk(); await x.start(NO); x.chk(); await x.stop(NO); x.chk(); if (x.say() !== k) early.push([tag, "啟動先回來", x.say()]); }
+      // 雲端連線斷了、伺服器 5xx:api 可能已經排進去(shell/cloudcmd.js interpret 的 OFFLINE),不是「確定沒送到」
+      if (env === "cloud") for (const c of ["OFFLINE", "BAD_RESPONSE", "ACCOUNT_CHANGED"]) { const s = await e({ ok: false, error: c, kind: "undelivered" }); if (s !== true) early.push([tag, c, s]); }
     }
     ok("R7.13 按下時已經停著、暫停沒送到:兩種順序都留著,啟動生效後也在,有更新的暫停才收(本機／雲端、整台／帳戶／單帳戶主機、暫停／平倉、時鐘差)", !bad.length, bad);
     ok("R7.13 暫停真的執行了:回條之後才產生的回報仍寫著停才收;等到上限沒有證據照樣出句", !ok2.length, ok2);
