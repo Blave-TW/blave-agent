@@ -243,7 +243,11 @@ PROTECTED_EDIT_RULES.extend(CREDENTIAL_RULES)
 
 # The frozen code: runtime/secret_code.py (the list, and the shipped-hash check that backs this freeze).
 from secret_code import SECRET_CODE_FILES  # noqa: E402
-PROTECTED_EDIT_RULES.extend(f"Edit(/{f})" for f in SECRET_CODE_FILES)
+# Not in this repo any more, so not in that list (the import graph): a workspace from before 0.2.7's still has the file and
+# loads it in the processes handed the broker passwords, and the runtime updates before the workspace does. Remove once
+# every workspace in the fleet is past 0.2.7.
+FROZEN_CODE = SECRET_CODE_FILES + ("lib/ctpro_route.py",)
+PROTECTED_EDIT_RULES.extend(f"Edit(/{f})" for f in FROZEN_CODE)
 
 # Where Python loads code from before any script runs: a .pth in site-packages (the venv's, or the user site a
 # plain python3 reads) and a sitecustomize / usercustomize on the path run at every interpreter start — the
@@ -1850,16 +1854,16 @@ def cred_bash_denied(cmd):
     return bool(CRED_BASH_DENY_RE.search(cmd) or _copied_from_credentials(cmd))
 
 
-# Bash that names one of SECRET_CODE_FILES and writes, moves, deletes or replaces something.
+# Bash that names one of FROZEN_CODE and writes, moves, deletes or replaces something.
 # Reading them (cat, grep, python -c "import ...") and running them stay allowed. A speed bump
 # like the credentials guard: a path assembled at run time is not caught.
 # The broker-named files match by name anywhere (`cd lib && sed -i … president_vault.py`); the rest (data.py,
 # guard.py …) only as lib/… or manager/… paths from the workspace, so a strategy's own data.py stays writable.
 _WS_RE = r"[\\/]".join(re.escape(p) for p in re.split(r"[\\/]", os.path.abspath(WORKSPACE)))
 _PATH_START = r"(?:(?<![^\s'\"`=(:,;&|<>])|(?i:" + _WS_RE + r")[\\/])(?:\.[\\/])?"
-_NAMES_ALT = "|".join(re.escape(os.path.basename(f)[:-3]) for f in SECRET_CODE_FILES
+_NAMES_ALT = "|".join(re.escape(os.path.basename(f)[:-3]) for f in FROZEN_CODE
                       if re.search(r"president|capital|sinopac|vault|winreplace|reconciler|flatten", f))
-_PATHS_ALT = "|".join(re.escape(f).replace("/", r"[\\/]") for f in SECRET_CODE_FILES)
+_PATHS_ALT = "|".join(re.escape(f).replace("/", r"[\\/]") for f in FROZEN_CODE)
 _SECRET_CODE_NAME_RE = re.compile(
     r"(?:^|[\\/\s'\"`=(:,])(?:" + _NAMES_ALT + r")\.py\b|" + _PATH_START + r"(?:" + _PATHS_ALT + r")\b", re.IGNORECASE)
 _REDIRECT_INTO_RE = re.compile(r">>?\s*['\"]?(?:[^\s;&|'\"]*(?:" + _NAMES_ALT + r")\.py\b|" + _PATH_START
@@ -1974,7 +1978,7 @@ def stdlib_shadow(path):
 
 
 def secret_code_path(path):
-    """True when `path` (absolute, or relative to the workspace) is one of SECRET_CODE_FILES in any spelling the disk
+    """True when `path` (absolute, or relative to the workspace) is one of FROZEN_CODE in any spelling the disk
     accepts — the Edit rules compare the literal path (audit follow-up M-1: LIB/data.py)."""
     if not isinstance(path, str) or not path:
         return False
@@ -1984,8 +1988,8 @@ def secret_code_path(path):
         return False
     rel = rel.replace("\\", "/")
     if sys.platform in ("darwin", "win32"):
-        return rel.lower() in {f.lower() for f in SECRET_CODE_FILES}
-    return rel in SECRET_CODE_FILES
+        return rel.lower() in {f.lower() for f in FROZEN_CODE}
+    return rel in FROZEN_CODE
 
 
 def stdlib_shadow_bash_denied(cmd, powershell=False):

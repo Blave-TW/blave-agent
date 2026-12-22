@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **CTPro 送單整段拿掉(Wei 12-22:不上線)**:刪 `ctpro_local.py`、`ctpro_local` 指令與狀態檔同名那一格、`halt` 的 `ctpro_*` 三欄、統一測試單的 `ctpro_refused`、解除連接時刪路徑檔那一步、agent 守門認 CTPro 檔名與訊號資料夾那幾條;`secret_code` 清單少 `lib/ctpro_route.py`。只有開過 CTPro 送單的電腦行為會變(券商單改由 Blave 直接送);沒開過的下單不變。跟同一版 workspace 一起出:先出 runtime 的話,還沒更新的 workspace 裡那支 `lib/ctpro_route.py` 照舊會被載入,但 agent 改它不再被擋。
+- **CTPro 送單整段拿掉(Wei 12-22:不上線)**:刪 `ctpro_local.py`、`ctpro_local` 指令與狀態檔同名那一格、`halt` 的 `ctpro_*` 三欄、統一測試單的 `ctpro_refused`、解除連接時刪路徑檔那一步、agent 守門認 CTPro 檔名與訊號資料夾那幾條;`secret_code` 清單少 `lib/ctpro_route.py`,但 `agent_turn.FROZEN_CODE` 留著它:還沒更新的 workspace 有這支、會在拿得到券商密碼的行程裡載入,agent 照舊改不得(Edit／Write 與 Bash 都擋);機隊 workspace 都過 0.2.7 再拿掉。只有開過 CTPro 送單的電腦行為會變(券商單改由 Blave 直接送);沒開過的下單不變。跟同一版 workspace 一起出。
 - **多帳戶:原本那個帳戶還在平倉時按整台「暫停並關閉部位」,其他帳戶也會平(稽核 ma-ui-026-2026-12-22 八-4,真錢)**:原本看到那個帳戶自己的 `state/flatten.lock` 就回 `already_running`、一個平倉都沒起,其他帳戶只暫停、部位留著。現在多帳戶只有整台那支(`flatten_all.lock`)在跑才回 `already_running`;正在平的那個帳戶由 `flatten.py --account` 自己的鎖擋下,不會平第二次,整台那份結果記成 `not_run`。一個帳戶的機器不變。測試 `tests/check_multi_account_listener.py` C4–C6、K1,`tests/check_multi_account_replay.py`。
 - **`close_then_unbind {account}` 上一次平倉結果不明時不再起第二次平倉(同稽核 八-5)**:回 `close_then_unbind=unconfirmed`,跟一個帳戶的機器一樣;之後按過「暫停並關閉部位」、那個帳戶的結果更新了就能再按。測試同檔 F2。
 - **Hyperliquid 續期換下來的 API 錢包,解除之後也撤得掉(測試網走整套時發現)**:續期後舊的那把(`-a`)在 Hyperliquid 上仍有效到 180 天,解除時撤銷紀錄被新的那把(`-b`)蓋掉,產品裡再也撤不到。`hyperliquid_public.json` 的 `revocable[帳戶]` 外層照舊是最新那把,多一格 `older` 收之前的(同名同主地址只留最新;沒有名字或主地址的不收);`hyperliquid_keygen` 的 `purpose: "revoke"` 可帶 `agent_name` 指定撤哪一把,沒帶照舊撤最新的,正在用的照舊拒 `WALLET_IN_USE`。私鑰照舊刪掉。要先部署 api。測試 `tests/check_hl_connect.py` L。

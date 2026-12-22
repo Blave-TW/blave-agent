@@ -105,6 +105,16 @@ KNOWN_GAPS = ["f=lib/president_vault; echo x > $f.py", "python -c \"open('lib/pr
               "cd lib && echo x > data.py"]
 t("② KNOWN_GAPS:執行時組出來的路徑擋不到(釘住現況)", not any(at.secret_code_bash_denied(c) for c in KNOWN_GAPS))
 
+# ⑦ 這個 repo 已刪、舊 workspace(0.2.7 前)還有的那支:跟清單裡的一樣擋(agent_turn.FROZEN_CODE)
+OLD = "lib/ctpro_route.py"
+OLD_DENY = [f"echo x > {OLD}", f"sed -i 's/a/b/' {OLD}", f"cp x.py {OLD}", f"rm {OLD}", f"python3 -c \"open('{OLD}','w')\"",
+            "Copy-Item x.py lib\\ctpro_route.py", f"cp x.py {WS}/{OLD}"]
+t("⑦ 舊 workspace 的 lib/ctpro_route.py:Edit 規則、Write／Edit 路徑檢查、Bash 都擋,讀放行;清單外、repo 裡沒有",
+  f"Edit(/{OLD})" in before and at.secret_code_path(os.path.join(WS, *OLD.split("/"))) and at.secret_code_path(OLD)
+  and all(at.secret_code_bash_denied(c) for c in OLD_DENY) and not at.secret_code_bash_denied(f"cat {OLD}")
+  and set(at.FROZEN_CODE) - set(at.SECRET_CODE_FILES) == {OLD} and not os.path.exists(os.path.join(ROOT, OLD)),
+  [c for c in OLD_DENY if not at.secret_code_bash_denied(c)])
+
 # ④ amounts.ui.json
 MIRROR = "Edit(/manager/amounts.ui.json)"
 t("④ 每個回合的 Edit 規則含 amounts.ui.json;portfolio_config.json 與 executors/** 聊天回合不凍",
