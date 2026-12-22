@@ -130,6 +130,16 @@ const J = JSON.stringify;
     const w = world({ env, reply: () => ({ ok: false, error: "x", kind: "undelivered" }) }); w.pauseAll(); await w.tick(); const s0 = w.S.alertText; all(w); w.run("trPendingCheck")(); const s1 = w.S.alertText; w.report.halt = own(); w.run("trPendingCheck")(); const s2 = w.S.alertText;
     const v = world({ env }); v.pauseAll(); await v.tick(); all(v); v.run("trPendingCheck")(); const p1 = !!v.S.pending; v.report.halt = own(); v.run("trPendingCheck")(); const p2 = !!v.S.pending;
     ok(env + ":每個帳戶都自己停著 → 「整台暫停沒送到」不收、等待也不當成等到了;整台的暫停出現才收", !!s0 && s1 === s0 && s2 === "" && p1 && !p2, [s0, s1, s2, p1, p2]); }
+  // 帳戶「暫停沒送到」:帳戶後來真的停了(別處按的、或整台暫停)就收;還在交易就留著。按之前就停著的,要更新的暫停才算——平倉沒送到不能下一輪就不見
+  for (const env of ["local", "cloud"]) { const no = { ok: false, error: "x", kind: "undelivered" }, H = (ms) => ({ halted: true, source: "web", at: (T0 + ms) / 1000 });
+    const go = async (press, after) => { const w = world({ env, a2: press.a2, report: press.halt ? { halt: press.halt } : {}, reply: () => no }); await w.run("trAcctDo")(w.A("okx__a2"), press.cmd || "halt", { account: "okx__a2" });
+      const e = () => !!w.run("trAcctSay")(w.S, "okx__a2"), a = e(); w.run("trPendingCheck")(); const b = e(); w.adv(60000); after(w); w.run("trPendingCheck")(); return [a, b, e()]; };
+    const g = { own: await go({}, (w) => { w.raw("okx__a2").halt = H(30000); }), whole: await go({}, (w) => { w.report.halt = H(30000); }), other: await go({}, (w) => { w.raw("okx__a3").halt = H(30000); }),
+      close: await go({ cmd: "close_all", a2: { halt: H(-60000) } }, () => {}), close2: await go({ cmd: "close_all", a2: { halt: H(-60000) } }, (w) => { w.raw("okx__a2").halt = H(30000); }), closeAll: await go({ cmd: "close_all", halt: H(-60000) }, () => {}) };
+    ok(env + ":帳戶「暫停沒送到」後來真的停了就收(自己的、整台的);沒停、按之前就停著的留著", J(g) === J({ own: [true, true, false], whole: [true, true, false], other: [true, true, true], close: [true, true, true], close2: [true, true, false], closeAll: [true, true, true] }), g); }
+  // 改名撞名的提示:再點進名字又離開(沒改)就收;剛撞名那一次的離開不收
+  { const w = world({ env: "local", report: {} }); w.report.trade_accounts[2].name = "主"; w.report.trade_accounts[1].name = "副"; const inp = () => w.run("trAcctRows")(w.report).all().find((x) => x.id === "macct-nm-okx__a2"), fire = (el, k) => (el.on[k] || []).forEach((f) => f({})), has = () => !!(w.S.acctErrs || {}).okx__a2;
+    const a = inp(); a.value = "主"; fire(a, "change"); fire(a, "blur"); const x = has(), b = inp(); fire(b, "blur"); ok("撞名提示:剛撞名留著,再點進去又離開才收", x && !has(), [x, has()]); }
   // 設計 ma-manage R7.10:送出前又按了暫停(SUPERSEDED)不是「沒送到」:框開著講一句、整句換;框關了或那條路收框,頁首不留字
   { const run = async (f, shut) => { const w = world({ env: "local", up: false, reply: (c) => (/^resume/.test(c) ? { ok: false, error: "SUPERSEDED" } : { ok: true, stops: 1 }) }); let r = null; w.$("del-scrim").hidden = !!shut;
       if (!shut) w.run("delCtx = {}"); w.S.__redraw = null; await f(w, (x) => { r = x.err; }); await w.tick(); return [r || w.S.__redraw, w.S.alertText || "", Object.keys(w.S.acctErrs || {}).join(), !!w.S.pending, Object.keys(w.S.pendBy || {}).length]; };

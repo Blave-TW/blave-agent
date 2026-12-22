@@ -449,6 +449,8 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
     && trHeadSimple(base, null).text === "tr.head.pausedKeep" && trExitsRun(base) === true, [trHeadSimple(one, null), trHeadSimple(two, null), trHeadSimple(base, null)]);
   const dark = hm(["binance__a3"]); dark.trade_accounts.forEach((a) => { a.account = { ok: false }; });
   ok("R7.11:沒有一個帳戶讀得到、其中一個自己連平倉停損也停 → 整句「已暫停，停損也不執行」,不只點名那一個", [dark, Object.assign({}, dark, { halt: { halted: true, source: "web", reason: "venue rebind (okx evicted)" } })].every((x) => trHeadSimple(x, null).text === "tr.head.pausedAll") && trExitsRun(dark) === false, trHeadSimple(dark, null));
+  const each = (x) => { const o = mk("sinopac", { halted: true, source: "web" }); o.trade_accounts.forEach((a) => { delete a.account; Object.assign(a, x); }); return trExitsRun(o); };
+  ok("R7.11 讀不到的另外兩種:還沒讀過帳、連續 30 分讀不到 → 不講平倉停損照常;讀不到過但現在讀得到照舊", each({}) === false && each({ account: { ok: false }, outage: { long: true } }) === false && each({ account: { ok: true }, outage: { long: true } }) === true, [each({}), each({ account: { ok: false }, outage: { long: true } })]);
   // 設計稽核 r4 S1:剛新增、從沒啟動過的帳戶(account_added)不算「連平倉停損也停」——沒有部位要平
   const idle = (o) => { o.trade_accounts[2].halt = { halted: true, source: "account_added" }; return o; };
   const oneIdle = idle(hm(["binance__a3"])), onlyIdle = idle(mk("sinopac", { halted: true, source: "web" }));
@@ -641,10 +643,12 @@ PENDING.push((async () => {
     trVenueLabel: (v) => v, trSendError: () => "GENERIC", trAcctNameClean, trTidyZh: (x) => x, trPadLatin: (x) => x, CX_VENUES: { okx: {} },
     trHaltFreeze: () => false, trIsPaper: () => false, trCtpLive: () => null, trCtpHeldText: () => "", trStartPending: () => false, trackFeature() {}, trCloudBox: (o) => o, trNoAmounts: () => false,
     trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun: (...a) => { env.ran = a; }, trAcctStateHere, trMulti, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; }, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, trKindOf: (r) => (r && r.kind) || "rejected" };
-  const F = new Function(...Object.keys(env), ["trAcctRefuseText", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
+  const F = new Function(...Object.keys(env), ["trAcctRefuseText", "trAcctSay", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
     + "; return { trAcctDo, trAcctRename, trAskStop, trAcctStart };")(...Object.values(env));
   const A = { id: "okx__a2", name: "副", venue: "okx" };
   PENDING.push((async () => {
+    { const say = () => (T.acctErrs || {}).okx__a2 || null; F.trAcctRename(A, { value: "主" }); const a = !!say(); F.trAcctRename(A, { value: "副" }); const b = say(); T.acctErrs = { okx__a2: { text: "PAUSE", want: "halted" } }; F.trAcctRename(A, { value: "" }); const c = say();
+      ok("撞名提示:放棄改名就收掉;暫停沒送到那種不因此收掉", a && b === null && c && c.text === "PAUSE", [a, b, c]); T.acctErrs = {}; }
     const inp = { value: "  新\u0007名 " }; F.trAcctRename(A, inp); await new Promise((r) => setTimeout(r, 0));
     const inp2 = { value: " 副 " }; F.trAcctRename(A, inp2); const inp3 = { value: "主" }; F.trAcctRename(A, inp3);
     ok("改名送 account_rename(名字清過);沒變不送、輸入格還原;跟別的帳戶同名(不分大小寫)擋下、錯誤句掛那一列(設計稽核 M11)",
