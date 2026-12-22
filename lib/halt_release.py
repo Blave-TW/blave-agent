@@ -40,7 +40,7 @@ class HaltReleaseRefused(Exception):
 
 RELEASE_SOURCE = "agent_self_ordering"
 REFUSED_TAIL = "Tell the user this reason and stop; never edit anything under state/ to get past it."
-_HALT_KEYS = frozenset(("ts", "reason", "source", "close_id", "already_halted", "closing"))
+_HALT_KEYS = frozenset(("ts", "reason", "source", "close_id", "already_halted", "closing", "told"))
 # What a pause may NOT be lifted over (Wei 12-15 ruling 13: every other pause — the user's, an unbind, a rebind,
 # a close-all, a hang, the agent's own emergency trip, any other automatic one — is liftable when the rest holds):
 #   an order whose outcome is unknown, an account waiting to be confirmed, a close-all not finished. Those

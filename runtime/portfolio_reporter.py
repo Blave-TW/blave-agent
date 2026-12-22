@@ -2089,7 +2089,9 @@ def _account_halt(account_id, freeze):
             # = user_paused, the name the web reads (pfAcctState: h.user)
             "user": user,
             "reason": str(info["reason"])[:300] if isinstance(info.get("reason"), str) else None,
-            "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None}
+            "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None,
+            # the machine's pause it takes over had its notice (command_listener._pause_dead_wallets): no second one
+            **({"told": True} if info.get("told") is True else {})}
 
 
 def _account_read(account_id, acct_json):

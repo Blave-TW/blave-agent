@@ -10,7 +10,8 @@ Workspace: `binance` (legacy, uid B1) bound; accounts are added through the comm
   B  halt {account}; resume (whole machine) lifts the machine's HALT, the automatic account pauses and an
      account_added pause left by a runtime before 1.1.200 — never the user's (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
   W  the whole-machine start leaves a Hyperliquid account paused whose API wallet is known not to sign (design
-     ma-manage-design-review-2026-12-22 R7.6): the page's rule on account.json `api_wallet`
+     ma-manage-design-review-2026-12-22 R7.6): the page's rule on account.json `api_wallet`; one with no pause of its own gets it before
+     state/HALT goes, marked `told` when the machine's pause was this same wallet's (its notice went out then: no second one)
   C  close_all {account}: its own pause and `flatten.py --account <id>`, never state/HALT; refused restart-stopped
   D  amounts {allocations}: amounts / exchanges derived, allocations written; one account left → no allocations;
      the old shape refused on several accounts; an unknown account refused
@@ -494,11 +495,100 @@ write(f"state/accounts/{HL}/USER_PAUSE", {"source": "web", "at": 1})
 look("gone")
 r = start(60)
 check(paused() and "kept=" not in str(r), "W the user's own pause: kept as before, not named as the wallet's", r)
+# no pause of its own: the stop was the machine's (one account then, a second added since), or the wallet was good when
+# asked and expired since. The start writes the pause first, then lifts the machine's
+def bare():
+    shutil.rmtree(P("state", "accounts", HL), ignore_errors=True)
+
+
+for word in ("gone", "main_key", "foreign", "plain", "expired"):
+    for cmd in ("resume", "resume_wait"):
+        fresh_hl()
+        look("ok" if word == "expired" else word, until=(W0 + 100) * 1000 if word == "expired" else None)
+        bare()
+        r, h = start(100, cmd), read(*HLHALT) or {}
+        check(h.get("source") == "portfolio" and str(h.get("reason")).startswith(f"Hyperliquid ({HL}): ")
+              and str(h.get("reason")).endswith(TAG.get(word, TAG["gone"])) and "told" not in h
+              and not os.path.exists(P("state", "accounts", HL, "USER_PAUSE")) and f"kept={HL}" in str(r)
+              and not os.path.exists(P("state", "HALT")) and not os.path.exists(P("state", "accounts", HL, "signal_gate.json")),
+              f"W {word}, no pause of its own, {cmd}: paused as the reader pauses it, named, no gate; the machine starts", (r, h))
+reported = pr._account_halt(HL, True)
+check(reported["halted"] and reported["user"] is False and "told" not in reported,
+      "W …nobody was told of it yet: the report carries no `told`, the platform's notice is the first", reported)
+was = read(*HLHALT)
+look("gone", 1860)
+check(read(*HLHALT) == was, "W …the reader's next answer leaves it as written")
+look("ok", 3700, until=(W0 + 90 * DAY) * 1000)
+start(3720)
+check(not paused(), "W …the wallet replaced and asked: the machine's start lifts it")
+for acct_start in (True, False):   # renewed, the reader has not run / has run
+    fresh_hl()
+    look("gone")
+    bare()
+    start(60)
+    bind_hl("vault:" + W2)
+    if not acct_start:
+        look("ok", 90, until=(W0 + 90 * DAY) * 1000)
+    r = start(100, accounts=[HL])
+    check(r == f"resumed accounts={HL}" and not paused(), "W …and the account's own start lifts it too", r)
+fresh_hl()
+look("ok", until=(W0 + 90 * DAY) * 1000)
+r = start(60)
+check(not paused() and "kept=" not in str(r), "W a good wallet with no pause: none written", r)
+for label, reason, stays in (("names this account's main wallet key", f"Hyperliquid ({HL}): x {TAG['main_key']}", True),
+                             ("names another account's", f"Hyperliquid (hyperliquid): x {TAG['main_key']}", False),
+                             ("names this one, another tag", f"Hyperliquid ({HL}): x {TAG['gone']}", False)):
+    fresh_hl()
+    write("state/HALT", {"reason": reason, "source": "portfolio"})
+    r = run("resume", {})
+    check(paused() is stays and not os.path.exists(P("state", "HALT")), f"W never asked, the machine's pause {label}: {'stays paused' if stays else 'starts'}", r)
+for cmd in ("resume", "resume_wait"):   # the pause cannot be written: nothing starts, nothing is half done
+    fresh_hl()
+    look("gone")
+    bare()
+    write("state/signal_gate.json", {"s1": 7.0})
+    real_w = cl._write_atomic
+    cl._write_atomic = lambda path, *a, **k: (_ for _ in ()).throw(OSError(28, "no space")) if path == P(*HLHALT) else real_w(path, *a, **k)
+    r = start(60, cmd)
+    cl._write_atomic = real_w
+    check(isinstance(r, Exception) and "PAUSE_NOT_WRITTEN" in str(r) and os.path.exists(P("state", "HALT")) and not paused()
+          and os.path.exists(P("state", "accounts", "okx__a2", "HALT")) and read("state", "signal_gate.json") == {"s1": 7.0},
+          f"W {cmd}, the pause cannot be written: refused, the machine and every pause as they were", r)
+    r = start(60, cmd)
+    check(isinstance(r, str) and paused() and f"kept={HL}" in r, f"W …{cmd} pressed again: as usual", r)
+os.path.exists(P("state", "signal_gate.json")) and os.remove(P("state", "signal_gate.json"))
+real_multi, cl._multi_account = cl._multi_account, lambda: False
+fresh_hl()
+look("gone")
+bare()
+r = start(60)
+cl._multi_account = real_multi
+check(not paused() and "kept=" not in str(r), "W a machine with one account: no account pause written, starts as before", r)
+from lib import hl_sign  # noqa: E402
+check({k: getattr(hl_sign, n) for k, n in (("gone", "AGENT_GONE_TAG"), ("main_key", "MAIN_KEY_TAG"), ("foreign", "AGENT_FOREIGN_TAG"),
+                                          ("plain", "KEY_PLAIN_TAG"))} == TAG, "W the tags are lib/hl_sign's")
+
 HL = "hyperliquid"   # the original account: bare key names, its own folder all the same
 HLHALT = ("state", "accounts", HL, "HALT")
 fresh_hl()
 with open(P(".env"), "w") as fh:
     fh.write(_env + f"HYPERLIQUID_API_KEY=0xabc\nHYPERLIQUID_SECRET_KEY=vault:{W1}\n")
+# (opened: while verified_modes is empty Hyperliquid's bare id is nobody's account)
+_hl_traits = dict(cl.venue_traits.TRAITS["hyperliquid"])
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+# the machine had this one account when its wallet went (state/HALT, its notice sent), then another was added
+for source, told in (("portfolio", True), ("web", None)):
+    for cmd in ("resume", "resume_wait"):
+        bare()
+        write("manager/account.json", {"venues": {HL: {"api_wallet": {"agent_check": "gone", "valid_until": None, "checked_at": int(time.time())}}}})
+        write("state/HALT", {"source": source, "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG['gone']}"})
+        r, h = run(cmd, {}), read(*HLHALT) or {}
+        check(f"kept={HL}" in str(r) and str(h.get("reason")).endswith(TAG["gone"]) and h.get("told") is told
+              and pr._account_halt(HL, True).get("told") is told and not os.path.exists(P("state", "HALT")),
+              f"W the original account, {cmd}, the machine's pause (source {source}) names it: kept, told={told}", (r, h))
+cl.venue_traits.TRAITS["hyperliquid"].clear()
+cl.venue_traits.TRAITS["hyperliquid"].update(_hl_traits)
+bare()
 write("/".join(HLHALT), {"source": "portfolio", "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG['gone']}"})
 for word, stays in (("gone", True), ("ok", False)):
     write("manager/account.json", {"venues": {HL: {"api_wallet": {"agent_check": word, "valid_until": None, "checked_at": W0}}}})
