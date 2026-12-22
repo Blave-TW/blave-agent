@@ -371,8 +371,9 @@ def _close_unclaimed(vid, keys):
     """The `keys` of a TW broker whose book row a parked close is still to come off: the
     reconciler's claim books it once the account shows it (book_late_fill), so a row zeroed before
     that turns into the reverse position. Only a parked order that would leave its contract month
-    flat — which is how this run found or left the account; any other row cannot be claimed
-    against it. An unreadable park file: all of them (what it holds is unknown)."""
+    flat, all of the row or its last one alone (reconciler._claimed_part) — which is how this run
+    found or left the account; any other row cannot be claimed against it. An unreadable park
+    file: all of them (what it holds is unknown)."""
     import lib.portfolio as _pf
     path = getattr(_pf, "_PENDING_SENT_PATHS", {}).get(venue_of(vid))
     if not path or not keys:
@@ -382,7 +383,8 @@ def _close_unclaimed(vid, keys):
         for k, row in _park_rows(path).items():
             expected = row.get("months_expected") or {}   # 統一's row is one contract, the others' one root
             nets = [row["net_expected"]] if "net_expected" in row else expected.values()
-            if any(n and abs(float(n) + float(row["lots"])) < 1e-9 for n in nets):
+            parts = [row["lots"], *(l["lots"] for l in (row.get("legs") or [])[-1:])]
+            if any(n and abs(float(n) + float(lots)) < 1e-9 for n in nets for lots in parts):
                 waiting.add(row.get("root") or k)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
         logging.error(f"[{vid}] parked orders unreadable ({type(e).__name__}) — the book is not zeroed")

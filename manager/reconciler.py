@@ -1079,23 +1079,25 @@ def _capital_claim_pending(started):
     save = lambda: _save_claimed(pending, venue_traits.CAPITAL, path=CAPITAL_PENDING_PATH,  # noqa: E731
                                  save=_save_capital_pending)
     for root, row in list(pending.items()):
-        lots, exp = float(row['lots']), row.get('months_expected')
+        exp = row.get('months_expected')
         park_id = _park_id(f"capital:{root}", row)
         moved = None
         if isinstance(exp, dict):
             codes = {c for c in nets if _capital_root(c) == root} | set(exp)
             moved = {c: nets.get(c, 0.0) - float(exp.get(c, 0.0)) for c in codes}
             moved = {c: d for c, d in moved.items() if abs(d) > 1e-9}
+        one = next(iter(moved.values())) if moved and len(moved) == 1 else None
+        lots, legs = _claimed_part(row, one, started)
         expected = sum(float(v) for v in exp.values()) if isinstance(exp, dict) else None
         net = sum(v for c, v in nets.items() if _capital_root(c) == root)
-        seqs = [str(l['seq_no']) for l in row.get('legs') or [] if l.get('seq_no')]
+        seqs = [str(l['seq_no']) for l in legs if l.get('seq_no')]
         if park_id in booked:
             del pending[root]
             save()
             guard.audit('late_fill_already_booked', venue=venue_traits.CAPITAL, symbol=root, lots=lots,
                         park_id=park_id)
             portfolio.mark_park_released(park_id, True)
-        elif moved is not None and len(moved) == 1 and abs(next(iter(moved.values())) - lots) < 1e-9:
+        elif one is not None and abs(one - lots) < 1e-9:
             contract = next(iter(moved))
             took = _book_late_fill_or_halt('群益', root, venue_traits.CAPITAL, contract, lots, park_id, seqs)
             del pending[root]
@@ -1608,6 +1610,20 @@ def _row_queued(row, at, settle=None):
     return until if at < until else None
 
 
+def _claimed_part(row, moved, started):
+    """(lots, legs) of a parked row to match against `moved`, the one signed move of the account since it was
+    parked (None: none, or not one contract's): the whole row, or its last order alone when the account moved by
+    just that much — an earlier one never filled. Alone only at the read that would end in the HALT: until then
+    the others' fills may still be on their way."""
+    legs = row.get('legs') or []
+    if moved is not None and len(legs) > 1 and abs(moved - float(row['lots'])) > 1e-9 \
+            and len({*(row.get('reads') or []), started}) >= PENDING_SENT_MAX_READS:
+        last = float(legs[-1].get('lots') or 0)
+        if last and abs(moved - last) < 1e-9:
+            return last, legs[-1:]
+    return float(row['lots']), legs
+
+
 def _park_id(key, row):
     """Stable id of one parked row: its key and the send time of its first leg. The late
     fill's book line carries it (lib.portfolio.book_late_fill), so a claim cut off after
@@ -1820,8 +1836,9 @@ def _president_claim_pending(started):
     except OSError:
         booked = set()  # unreadable book: a matching row's booking below raises and HALTs
     for pid, row in list(pending.items()):
-        root, lots, expected = row['root'], float(row['lots']), float(row['net_expected'])
+        root, expected = row['root'], float(row['net_expected'])
         net = float(nets.get(pid, 0))
+        lots, legs = _claimed_part(row, net - expected, started)
         park_id = _park_id(pid, row)
         if park_id in booked:
             # booked last time, the file kept the row (save refused, or killed before it)
@@ -1831,7 +1848,7 @@ def _president_claim_pending(started):
                         contract=pid, lots=lots, park_id=park_id)
             logging.info(f"[reconciler/president] {pid}: park {park_id} is already in the book — row dropped")
         elif abs(net - (expected + lots)) < 1e-9:
-            took = _book_late_fill_or_halt('統一', root, venue_traits.PRESIDENT, pid, lots, park_id, _row_ordernos(row))
+            took = _book_late_fill_or_halt('統一', root, venue_traits.PRESIDENT, pid, lots, park_id, _row_ordernos({'legs': legs}))
             del pending[pid]
             _save_claimed(pending, venue_traits.PRESIDENT)
             if took is None:  # sent before an unbind emptied this book: the user's now, not booked
@@ -2227,23 +2244,25 @@ def _sinopac_claim_pending(started):
     save = lambda: _save_claimed(pending, venue_traits.SINOPAC, path=SINOPAC_PENDING_PATH,  # noqa: E731
                                  save=_save_sinopac_pending)
     for root, row in list(pending.items()):
-        lots, exp = float(row['lots']), row.get('months_expected')
+        exp = row.get('months_expected')
         park_id = _park_id(f"{venue_traits.SINOPAC}:{root}", row)
         moved = None
         if isinstance(exp, dict):
             codes = {c for c in nets if _sinopac_root(c) == root} | set(exp)
             moved = {c: nets.get(c, 0.0) - float(exp.get(c, 0.0)) for c in codes}
             moved = {c: d for c, d in moved.items() if abs(d) > 1e-9}
+        one = next(iter(moved.values())) if moved and len(moved) == 1 else None
+        lots, legs = _claimed_part(row, one, started)
         expected = sum(float(v) for v in exp.values()) if isinstance(exp, dict) else None
         net = sum(v for c, v in nets.items() if _sinopac_root(c) == root)
-        ordernos = [str(l['orderno']) for l in row.get('legs') or [] if l.get('orderno')]
+        ordernos = [str(l['orderno']) for l in legs if l.get('orderno')]
         if park_id in booked:
             del pending[root]
             save()
             guard.audit('late_fill_already_booked', venue=venue_traits.SINOPAC, symbol=root, lots=lots,
                         park_id=park_id)
             portfolio.mark_park_released(park_id, True)
-        elif moved is not None and len(moved) == 1 and abs(next(iter(moved.values())) - lots) < 1e-9:
+        elif one is not None and abs(one - lots) < 1e-9:
             contract = next(iter(moved))
             took = _book_late_fill_or_halt('永豐', root, venue_traits.SINOPAC, contract, lots, park_id,
                                            ordernos)

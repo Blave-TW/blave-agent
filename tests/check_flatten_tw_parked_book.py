@@ -96,9 +96,9 @@ def book(ws, vid, env={}):
     return run(ws, vid, f"print(json.dumps({{k: v.get('qty') for k, v in p.ledger_positions({vid!r}).items() if v.get('qty')}}))", env)
 
 
-def claim(ws, vid, env={}):
+def claim(ws, vid, env={}, rounds=2):
     """The reconciler's next rounds: [parked rows left, book]."""
-    return run(ws, vid, f"for i in range(2):\n    rec._{vid}_claim_pending(time.time() + i)\n"
+    return run(ws, vid, f"for i in range({rounds}):\n    rec._{vid}_claim_pending(time.time() + i)\n"
                f"path = p._PENDING_SENT_PATHS[{vid!r}]\n"
                f"print(json.dumps([sorted(rec._pending_sent(path)), {{k: v.get('qty') for k, v in p.ledger_positions({vid!r}).items() if v.get('qty')}}]))", env)
 
@@ -167,6 +167,43 @@ for vid in BROKERS:   # the close this run sends moves what the parked row expec
     press(ws)
     kept, after = book(ws, vid), claim(ws, vid)
     check(kept == {"TMF": 5.0} and after == [[], {}], f"{vid}:按平倉那張自己沒回報、其實成交:認領後帳本 0", (kept, after))
+
+def account(ws, vid, size):
+    put(ws, f"sim/{vid}.json", {"positions": {BROKERS[vid][1]: {"side": "long", "size": size}}})
+
+
+for vid in BROKERS:   # two closes with no report, and the account moved by one of them (audit e2599cda P2-1)
+    def twice():
+        ws = world(vid, 5, 5)
+        park(ws, vid, -5, 5)
+        park(ws, vid, -5, 5)
+        return ws
+
+    ws = twice()
+    account(ws, vid, 0)
+    early, after = claim(ws, vid), claim(ws, vid, rounds=3)
+    check(len(early[0]) == 1 and early[1] == {"TMF": 5.0} and after == [[], {}] and not os.path.exists(os.path.join(ws, "state/HALT")),
+          f"{vid}:兩張平倉都沒回報、第二張成交:讀滿三次才認、帳本 0,不暫停", (early, after))
+
+    ws = twice()
+    account(ws, vid, 0)
+    press(ws)
+    kept, after = book(ws, vid), claim(ws, vid, rounds=3)
+    check(kept == {"TMF": 5.0} and after == [[], {}], f"{vid}:…認領前又按平倉:不先歸零,認領後帳本 0(不是反向)", (kept, after))
+
+    ws = twice()
+    account(ws, vid, 0)
+    claim(ws, vid, rounds=1)
+    account(ws, vid, -5)
+    after = claim(ws, vid)
+    check(after[0] == [] and run(ws, vid, f"print(json.dumps([v['side'], v['qty']]) if (v := p.ledger_positions({vid!r}).get('TMF')) else 'null')") == ["short", 5.0],
+          f"{vid}:…另一張晚一步也成交:兩張都記", after)
+
+    ws = twice()
+    account(ws, vid, 2)
+    after = claim(ws, vid, rounds=3)
+    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and os.path.exists(os.path.join(ws, "state/HALT")),
+          f"{vid}:…帳戶動的口數兩種都對不上:照舊停住,帳本不動", after)
 
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)
