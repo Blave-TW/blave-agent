@@ -401,6 +401,9 @@ def _env_fails(path, *a, **k):
     return real_replacing(path, *a, **k)
 
 
+_doc = {k: v for k, v in load(PUBLIC).items() if k != "revocable"}   # no earlier record of the same name
+with open(PUBLIC, "w") as fh:
+    json.dump(_doc, fh)
 hc.atomic_file.replacing = _env_fails
 hc.confirm_tick()
 hc.atomic_file.replacing = real_replacing
@@ -409,6 +412,8 @@ check([(a[3]["phase"], a[3].get("code")) for a in ACKS if a[0] == "cmd13"] == [(
       and set(load(VAULT)["keys"]) == {A6} and set(load(PUBLIC)["keys"]) == {A6} and A11 in load(PUBLIC)["retired"],
       "C the key moved but .env was not written → refused UNKNOWN, the moved key taken back (retired), the bound "
       "marker and its key unchanged", ACKS)
+check((load(PUBLIC).get("revocable") or {}).get("hyperliquid", {}).get("name") == r["agent_name"], "C …the approved one is what a revoke is for",
+      (load(PUBLIC).get("revocable"), r))
 
 # a commit straight from a script is the same gate: not pending → refused; the flag never takes a caller's main
 try:
@@ -1221,6 +1226,12 @@ check(finals() == [("refused", "UNKNOWN", "new")] and bound() == ["paper"] and n
       and load(CONFIG)["exchanges"] == {"s1": "paper"} and os.path.exists(HALT),
       "M .env could not be written → the paper account is still the one here, its routing too; the pause set before the "
       "write stays, as in any change of exchange", (finals(), bound(), os.path.exists(HALT)))
+_h, _pub = load(HALT), load(PUBLIC)
+r = cl.dispatch({"cmd": "resume", "args": {}})
+check(_h.get("reason") == "venue rebind (paper evicted)" and _h.get("source") == "web" and r.startswith("resumed") and still_paper(),
+      "M …the pause carries the reason the pages have words for, and one 啟動下單 is back on paper", (_h, r, bound()))
+check(isinstance((_pub.get("revocable") or {}).get("new"), dict) and _pub["revocable"]["new"]["main"] == MAIN
+      and revoke("new") == _pub["revocable"]["new"]["name"], "M …the wallet the user approved is on record, and the revoke is for it", _pub.get("revocable"))
 new = paper(can_add=False)
 hc.confirm_tick()
 check(finals() == [("bound", None, "hyperliquid")] and bound() == ["hyperliquid"] and not any(k.startswith("PAPER") for k in env_lines())

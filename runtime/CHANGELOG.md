@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 簽好了但 `.env` 寫不進去:那把已授權的 API 錢包也能撤銷**:原本這條路不記 `revocable`,之後按撤銷會回 `NO_ACCOUNT`,鏈上那把沒人記得。現在跟其他被拒的一樣記。取代模擬時碰到這種情況,模擬帳戶、金額與路由都還在,按一次〔啟動下單〕就回到模擬。測試 `tests/check_hl_connect.py` C、M。
 - **Hyperliquid 續期後,帳戶列馬上照新的 API 錢包寫(稽核 hl-web-026)**:`account_reader` 每 30 分鐘問一次錢包狀態,原本只照帳戶 id 記,續期成功後最多 30 分鐘還寫「已失效」或舊到期日。現在連 API 錢包的公開地址一起記,不同就在下一次讀帳重問;問不到回 `unknown`,不沿用舊的。地址只記在 `manager/hl_wallet_check.json`,不進回報。測試 `tests/check_hl_wallet_check.py` ①。
 - **存的是 Hyperliquid 主錢包私鑰:「平倉後解除」先回 `close_then_unbind=unsupported`(Wei 12-22 裁改叫人換錢包)**:這把私鑰、以及明文存的私鑰都不會拿來簽單,平倉一定送不出去;原本會先整台暫停、起平倉、再停在失敗。現在什麼都不動,網頁與電腦版本來就把這個代碼當「不能平倉」畫。解除後私鑰不留在任何檔,也沒有要撤銷的錢包。暫停原因 `MAIN_KEY_MSG` 與給 AI 看的英文改成「換錢包」／Change Wallet(workspace `lib/`)。測試 `tests/check_hl_connect.py` X、`tests/check_hl_sign.py` ⑧。
 - **雲端只綁模擬帳戶、不在名單的人可以直接連 Hyperliquid,取代模擬(Wei 12-22)**:`CAN_ADD_IGNORES = {"paper"}`。確定接上、寫 `.env` 那一刻才換:沒簽、過期、被拒,模擬帳戶照常下單;`.env` 寫不進去時模擬帳戶還在,但寫之前掛的整台暫停會留著(同換交易所)。換掉走原本換交易所那條(整台暫停、模擬的路由清空),結果是一個帳戶 `hyperliquid`,不是 `hyperliquid__a2`。名單內的照舊加在模擬旁邊。Windows 雲端、電腦版、已經有多帳戶設定的主機照舊回 `SINGLE_ONLY`。api `other_account` 與電腦版 `HL_PAPER_BLOCKS` 要同批改,電腦版只開雲端視角。測試 `tests/check_hl_connect.py` M。

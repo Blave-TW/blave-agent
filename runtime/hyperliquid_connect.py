@@ -739,7 +739,7 @@ def settle(agent, meta, replaced=False):
                         retire_old(agent, meta.get("account"), user)
                         _final(meta, agent, "bound")
                         return "bound"
-                    _discard_key(agent)
+                    _discard_key(agent, meta.get("account"))
                     _final(meta, agent, "refused", "UNKNOWN")
                     return "refused"
                 code = _refused_code(e)
@@ -870,15 +870,18 @@ def _marker_bound(agent):
     return any(l.partition("=")[2].strip().strip("\"'").lower() == want for l in text.splitlines())
 
 
-def _discard_key(agent):
-    """A key promote moved but .env never named: out of keys, into retired (best effort)."""
+def _discard_key(agent, account):
+    """A key promote moved but .env never named: out of keys, into retired, and what a revoke of `account` (the pending
+    row's, "new" for a first connect) is for: the user did approve it (best effort)."""
     cl = _cl()
     p = _paths()
     try:
         with cl._env_lock():
             vault, pub = _read_vault(), read_public()
             vault["keys"].pop(agent, None)
-            pub["keys"].pop(agent, None)
+            row = pub["keys"].pop(agent, None)
+            if isinstance(row, dict):
+                _mark_revocable(pub, account, row.get("name"), row.get("main"))
             pub["retired"] = [a for a in pub["retired"] if a != agent] + [agent]
             _save_vault(vault)
             _write(p["public"], pub, False)
@@ -1226,7 +1229,7 @@ def _local_stored(agent):
             out = {}
         else:
             if agent not in read_public()["pending"]:
-                _discard_key(agent)
+                _discard_key(agent, meta.get("account"))
             return _local_finish(agent, meta, "refused", _refused_code(e))
     account = out.get("account") if isinstance(out, dict) else None
     if account:
