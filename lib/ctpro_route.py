@@ -1281,6 +1281,96 @@ def read_positions(acct, env):
     return acct.get_positions(env, merge_months=True)
 
 
+# ── Is this read after the write? ──────────────────────────────────────────────────────────────────────────
+# A worker's snapshot is up to 60 s old (群益 / 統一), up to 15 minutes for 永豐: a read that began before the file was
+# written says nothing about what CTPro did with it. Whoever turns a read into "closed", "back to Blave" or a finished
+# segment asks here first (code-auditor ctpro-open-sinopac P1-2).
+SETTLE_S = 20          # = the TW vaults' ORDER_SETTLE_S: a read that starts sooner may still miss the last fill
+FRESH_WAIT_S = 75      # one 60 s worker poll and its query, inside the runtime's 120 s (ctpro_local.LIB_TIMEOUT_S)
+REASK_S = 30           # an ask still unanswered is repeated no sooner: 群益 / 統一 count 20 s from the last one
+
+
+class NoFreshRead(RuntimeError):
+    """The worker made no read that began late enough: what the account holds now is not known."""
+
+
+def read_account(acct, env):
+    """(read_positions, when the worker's read of the broker began). The time first, the positions after: a snapshot
+    replaced in between only makes the time older. None when the snapshot does not say (an old worker) — read_at is no
+    stand-in, the read may have begun long before it."""
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    began = snap.get("query_started_at") if isinstance(snap, dict) else None
+    began = float(began) if isinstance(began, (int, float)) and began > 0 else None
+    return read_positions(acct, env), began
+
+
+def read_since(began, since):
+    """A read that began at `began` can be judged for a file written at `since` (None: nothing was written)."""
+    return since is None or (began is not None and began >= since + SETTLE_S)
+
+
+def written_at(root, setup=True):
+    """When `root`'s file was last written, None when Blave has no record of a write; an unreadable record is "just now".
+    setup=False: the setup's own write left out (it is the account's lots, CTPro sends nothing on it)."""
+    now = time.time()
+    try:
+        row = _load_state(strict=True).get(root)
+    except (OSError, ValueError):
+        return now
+    at = row.get("at") if isinstance(row, dict) else None
+    if not isinstance(at, (int, float)) or (not setup and row.get("source") == SETUP):
+        return None
+    return min(float(at), now)   # a clock set back: from now on, not once it catches up
+
+
+def _asker(refresh):
+    """ask(began): one refresh request per read — again once a newer read is there, or after REASK_S. Asking on every
+    poll would keep 群益 / 統一 from ever reading early (their worker waits 20 s after the last ask)."""
+    seen = {"began": None, "at": None}
+
+    def ask(began):
+        now = time.monotonic()
+        if refresh is None or (seen["at"] is not None and began == seen["began"] and now - seen["at"] < REASK_S):
+            return
+        seen.update(began=began, at=now)
+        try:
+            refresh()
+        except Exception:
+            pass
+    return ask
+
+
+def refresh_flag(venue):
+    """The file that asks `venue`'s worker for an early read (= the order libs' own; not imported here: this module is
+    no caller of theirs, tests/check_ctpro_route.py S1)."""
+    return os.path.join(_WS, "state", f"{venue_traits.venue_of(venue)}_refresh")
+
+
+def request_refresh(venue):
+    """Ask `venue`'s worker for an early read. It reads by its own rules: 永豐's daily query limits stay the worker's."""
+    try:
+        with open(refresh_flag(venue), "w"):
+            pass
+        os.utime(refresh_flag(venue), None)   # 群益 / 統一 time the read from the mtime
+    except OSError:
+        pass
+
+
+def _shut_since(began):
+    """The market has been shut since before a read that began at `began`, by the weekly session table: nothing filled
+    after it. For the setup only — 統一 and 永豐 are logged out then and read nothing until the next session."""
+    if began is None or not market_shut():
+        return False
+    try:
+        from lib import tw_clock
+        now = time.time()
+        off = tw_clock.skew(now) or 0
+        start = began - SETTLE_S - off
+        return not tw_clock.in_session(start) and tw_clock.next_open(start) > now - off
+    except Exception:
+        return False
+
+
 # ── The book side (spec §5.3, §5.4; B_READY) ───────────────────────────────────────────────────────────────
 # A write is a send whose fill is unknown: the record's `span` is every target written since the account last
 # matched the book at the file. Each reconcile round's account read (the root's months added) settles it:
@@ -1668,29 +1758,30 @@ def market_shut():
 
 
 def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None, stop=None):
-    """Poll read() (an account lib's get_positions) until every root in `roots` reads 0 lots, at
+    """Poll read() (read_account: the positions and when that read began) until every root in `roots` reads 0 lots, at
     most grace_s (GRACE_S; one read only while the market is shut — nothing fills then). Returns
-    the roots still open ({root: lots}, or None for a read that failed). stop(): checked before each
-    read — true ends the wait at once with what is known (close_symbol's paused close: HALT lifted)."""
+    the roots still open ({root: lots}, or None: not known — the read failed, or none began after the root's file was
+    last written). stop(): checked before each read — true ends the wait at once with what is known (close_symbol's
+    paused close: HALT lifted)."""
     grace = 0 if market_shut() else (GRACE_S if grace_s is None else grace_s)
     deadline = time.monotonic() + grace
+    # no record of the write: from now on, a read already there proves nothing
+    since = {r: time.time() if at is None else at for r, at in ((r, written_at(r)) for r in roots)}
+    ask = _asker(refresh)
     left = {r: None for r in roots}
     while True:
         if stop and stop():
             return left
-        if refresh:
-            try:
-                refresh()
-            except Exception:
-                pass
+        began = None
         try:
-            rows = read()
-            left = {r: account_net(rows, r) for r in roots}   # raises on a code it cannot place: not flat
-            left = {r: n for r, n in left.items() if n}
+            rows, began = read()
+            left = {r: account_net(rows, r) if read_since(began, since[r]) else None for r in roots}   # raises on a
+            left = {r: n for r, n in left.items() if n != 0}                      # code it cannot place: not flat
         except Exception as e:
             logging.warning(f"ctpro: account read while waiting for the close failed ({type(e).__name__})")
         if not left or time.monotonic() >= deadline:
             return left
+        ask(began)
         _sleep(poll_s)
 
 
@@ -1738,20 +1829,42 @@ def portfolio_roots(venue):
     return [r for r in ROOTS if r in out]
 
 
-def lots_check(venue):
-    """The setup's 核對口數 (spec §4 step 3): per product the portfolio trades or anything holds, Blave's book
+def _current_account(venue, acct, env, op):
+    """The account for a lots check, from a read late enough for `op`: check — one that began after the check did (a lot
+    the user traded since the last read); verify — after the setup wrote the files; back — SETTLE_S after the last write
+    CTPro acts on. Asks the worker and waits up to FRESH_WAIT_S; then NoFreshRead."""
+    start = time.time()
+    if op == "back":
+        ats = [written_at(r, setup=False) for r in ROOTS]
+    else:
+        ats = [start if op == "check" else written_at(r) for r in ROOTS]
+        ats = [None if at is None else at - SETTLE_S for at in ats]   # no order of CTPro's to settle
+    since = max((at for at in ats if at is not None), default=None)
+    ask, deadline = _asker(lambda: request_refresh(venue)), time.monotonic() + FRESH_WAIT_S
+    while True:
+        rows, began = read_account(acct, env)
+        if read_since(began, since) or (op != "back" and _shut_since(began)):
+            return rows
+        if time.monotonic() >= deadline:
+            raise NoFreshRead(f"ctpro: no {venue} account read began after the lot files were written")
+        ask(began)
+        _sleep(2.0)
+
+
+def lots_check(venue, op="back"):
+    """The setup's 核對口數 (spec §4 step 3) and 改回's: per product the portfolio trades or anything holds, Blave's book
     and the account (every contract month). Returns [{root, book, held}]; raises when the account or the book
-    cannot be read — a failed read never passes."""
+    cannot be read, or the account was not read late enough (_current_account) — a failed read never passes."""
     import importlib
     from lib import portfolio
     from lib.venue_wiring import read_env
     if venue not in VENUES:
         raise ValueError(f"ctpro: {venue} is not a TW broker CTPro sends for")
-    ledger = portfolio.ledger_positions(venue)
-    if ledger is None:
+    if portfolio.ledger_positions(venue) is None:
         raise RuntimeError("ctpro: Blave's own book (self_ledger) is needed to size CTPro's targets")
-    rows = read_positions(importlib.import_module(f"lib.account_{portfolio.venue_of(venue)}"),
-                          read_env(os.path.join(_WS, ".env")))
+    rows = _current_account(venue, importlib.import_module(f"lib.account_{portfolio.venue_of(venue)}"),
+                            read_env(os.path.join(_WS, ".env")), op)
+    ledger = portfolio.ledger_positions(venue) or {}   # after the wait: a fill booked meanwhile is in it
     roots = set(portfolio_roots(venue))
     out = []
     for root in ROOTS:
@@ -1820,6 +1933,25 @@ def write_initial(venue, rows):
     return names, moved
 
 
+def still_adding(rows):
+    """The products whose file (what CTPro sees, or what Blave last wrote) asks for lots past the book: CTPro may fill
+    them after Blave took the sending back, and they would be nobody's. An exit CTPro has not made does not count: the
+    account still holds the book, and 改由 Blave 直接平 / 改回 is the way out of a CTPro that stopped following."""
+    folder = _folder(load_route())
+    state, book = _load_state(strict=True), {r["root"]: r["book"] for r in rows}
+    out = []
+    for root in ROOTS:
+        row = state.get(root)
+        told = [row.get("target") if _recorded(row, folder) else None]
+        try:
+            told.append(file_target(_current(root, folder)))
+        except OSError:
+            pass   # held open now: what Blave last wrote stands (a changed file is check_tamper's to stop)
+        if any(isinstance(t, int) and "entry" in legs(book.get(root, 0), t) for t in told):
+            out.append(root)
+    return out
+
+
 def files_at_book(rows):
     """Every product's file says its book, and Blave's record says Blave wrote it (the hand-over's last check)."""
     route = load_route()
@@ -1882,7 +2014,9 @@ def other_accounts(venue):
 
 def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
-    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN, the rows, the files."""
+    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN, the rows, the files.
+    READ_FAILED: also when no read late enough came (NoFreshRead). MISMATCH with every row equal: back, and a file still
+    asks CTPro for more than the book (still_adding)."""
     op, venue = (argv + ["", ""])[:2]
     if op in ("check", "verify") and venue_traits.venue_of(venue) not in OPEN:
         return {"code": "NOT_OPEN", "error": f"CTPro is not open for {venue} yet — Blave Direct sends its orders"}
@@ -1891,7 +2025,9 @@ def _setup_cli(argv):
     if op in ("check", "verify") and other_accounts(venue):
         return {"code": "MULTI_ACCOUNT"}   # a second account of this broker here: CTPro would trade one of them
     try:
-        rows = lots_check(venue)
+        rows = lots_check(venue, op=op)
+    except NoFreshRead as e:
+        return {"code": "READ_FAILED", "error": str(e)[:200]}
     except RuntimeError as e:
         return {"code": "NO_BOOK" if "self_ledger" in str(e) else "FAILED", "error": str(e)[:200]}
     except Exception as e:
@@ -1908,7 +2044,16 @@ def _setup_cli(argv):
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     elif op == "verify" and not files_at_book(rows):
         return {**out, "code": "NOT_WRITTEN"}
-    elif op not in ("verify", "back"):
+    elif op == "back":
+        try:
+            adding = still_adding(rows)
+        except Exception as e:
+            return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+        if adding:
+            seen = {r["root"] for r in rows}
+            rows += [{"root": r, "book": 0, "held": 0} for r in adding if r not in seen]
+            return {**out, "code": "MISMATCH"}
+    elif op != "verify":
         return {"code": "FAILED", "error": "unknown op"}
     return {**out, "code": "OK"}
 

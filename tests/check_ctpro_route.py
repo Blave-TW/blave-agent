@@ -1385,7 +1385,14 @@ for m in (oc, op, osj):
 rows_seq = []
 
 
+def later_read():
+    """The worker's snapshot as a read that began well after any write here (check_ctpro_fresh has the ones that did not)."""
+    return {"query_started_at": time.time() + 60}
+
+
 class Acct:
+    _read_snapshot = staticmethod(later_read)
+
     @staticmethod
     def get_positions(env, book_months=None, merge_months=False):
         return rows_seq.pop(0) if len(rows_seq) > 1 else rows_seq[0]
@@ -1506,7 +1513,7 @@ zeroed = []
 pf.zero_ledger_symbols = lambda syms, venue=None: zeroed.append((set(syms), venue))
 pf._record_order_error = lambda sym, ex, msg, extra=None, repeat=False: errs.append((sym, ex, msg, extra or {}))
 import lib.account_capital as ac  # noqa: E402
-ac.get_positions = Acct.get_positions
+ac.get_positions, ac._read_snapshot = Acct.get_positions, later_read
 rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}], [{"symbol": "TM2612", "side": "long", "size": 2}], []]
 del sends[:]
 code = cs.close_symbol("capital", "TMF", "long")
@@ -1584,7 +1591,7 @@ check(got == cs.RESUMED and time.monotonic() - t0 < 20 and len(_reads) <= 3,
       f"C8h HALT lifted mid-wait: RESUMED at once (not after the grace), no 'not flat' verdict ({got}, {len(_reads)} reads)")
 guard.trip_halt("user pause", "user")
 _stops = iter([False, True])
-left = cr.wait_flat(lambda: [{"symbol": "TM2612", "side": "long", "size": 1}], ["TMF"], grace_s=600, poll_s=0, stop=lambda: next(_stops))
+left = cr.wait_flat(lambda: ([{"symbol": "TM2612", "side": "long", "size": 1}], time.time() + 60), ["TMF"], grace_s=600, poll_s=0, stop=lambda: next(_stops))
 check(left == {"TMF": 1}, f"C8i wait_flat(stop=…): stop() true ends the wait at once with what it last read ({left})")
 # C8j the paused close waits PAUSED_WAIT_S for CTPro (the user turns 交易進行中 back on after pressing; designer R12),
 # the plain close keeps the 60 s grace; shut market + paused → QUEUED (the app says it waits for the open)

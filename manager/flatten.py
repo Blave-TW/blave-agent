@@ -1029,8 +1029,8 @@ def _ctpro_on(vid):
 
 def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
     """Close-all on a venue routed to CTPro: write 0 for every product the bot's book holds or CTPro was
-    last told to hold, then wait for the account to read 0 (every contract month together). Closed only
-    once it reads 0; still open after the grace → left open (the book keeps it), one row per product with
+    last told to hold, then wait for the account to read 0 (every contract month together), on a read that began after
+    the write. Closed only once it reads 0; still open or not known after the grace → left open (the book keeps it), one row per product with
     the two ways out: 重新檢查 (close-all again) or 改由 Blave 直接平 (route off, then close-all).
     A route file that cannot be read: nothing written, every product left open with one row (the way
     out is 改由 Blave 直接平, or unbinding, which drops the broken file). Returns the error count."""
@@ -1059,8 +1059,10 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
             roots.add(root)   # a position, or a file that is not a Blave line at all
     if ledger is None:
         try:
-            rows = ctpro_route.read_positions(acct, env)
-            roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)}
+            rows, began = ctpro_route.read_account(acct, env)
+            # a product written after that read began: its 0 there proves nothing, it is tried too
+            roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)
+                      or not ctpro_route.read_since(began, ctpro_route.written_at(r))}
         except Exception as e:
             logging.error(f"[{vid}] CTPro close-all: positions unread ({type(e).__name__})")
     errors, written = 0, []
@@ -1094,7 +1096,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         refresh = getattr(order, "_request_snapshot_refresh", None)
     except Exception:
         refresh = None
-    left = ctpro_route.wait_flat(lambda: ctpro_route.read_positions(acct, env), written, refresh=refresh)
+    left = ctpro_route.wait_flat(lambda: ctpro_route.read_account(acct, env), written, refresh=refresh)
     for root in written:
         if root not in left:
             closed_symbols.add(root)
