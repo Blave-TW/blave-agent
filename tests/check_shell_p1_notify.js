@@ -29,7 +29,7 @@ t("讀不到 ≥30 分(每一家)交給重複提醒;29 分、模擬、永豐 25 
 o = p1Pick([ev(40, "exchange_recovered", { venue: "okx", gated: true }), ev(41, "exchange_recovered", { venue: "okx" }), ev(42, "exchange_recovered", { venue: "okx", gated: true }, 3600)], 39, NOW);
 t("接回:只收 gated 的(過了帳戶守門);沒帶 gated 的舊版與超過 15 分鐘的不收", o.rem.map((e) => e.id).join() === "40" && o.show.length === 0);
 t("p1Event 不再含讀不到(走重複提醒,不跟事件 2 小時一則的節奏重發)", !p1Event({ type: "exchange_unreachable", payload: { venue: "okx", minutes: 600 } }));
-t("CTPro 那六種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over／ctpro_mismatch／ctpro_reentered)的標題代入 payload(p1Fill),反覆卡住代入帳戶名,其他照 head", /const title = e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch" \|\| e\.type === "ctpro_reentered" \? p1Fill\(head, e\.payload\) : hangAcct \? head\.replace\("\{name\}", \(\) => hangAcct\) : head;/.test(src)
+t("CTPro 那六種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over／ctpro_mismatch／ctpro_reentered)的標題代入 payload(p1Fill),反覆卡住代入帳戶名,其他照 head", /const title = e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch" \|\| e\.type === "ctpro_reentered" \? p1Fill\(head, e\.payload\) : hangAcct \? head\.replace\("\{name\}", \(\) => hangAcct \+ [^\n]*\) : head;/.test(src)
   && /notifTitle\(tmLabels\.notifPrefixLocal, title \+/.test(src));
 { // 多帳戶:只停了那一個帳戶,標題講是哪一個、內文講其他照常;單帳戶(沒帶 account)照整台的字
   var tmLabels = { brokerCapital: "群益", brokerPresident: "統一", brokerSinopac: "永豐", moneyPaper: "模擬" };
@@ -42,6 +42,14 @@ t("CTPro 那六種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over／ctpr
   t("…送單途中卡住或中斷(execution_interrupted)也認,沒帶 account 照整台的字",
     fn({ type: "execution_interrupted", payload: { account: "binance__a2", cause: "hang", keys: "BTCUSDT#market(market)" } }, r) === "帶單 A"
     && fn({ type: "execution_interrupted", payload: { keys: "BTCUSDT" } }, r) === "");
+  { // 成品標題:跑 main.js 那一行本身,字取 zh.po／en.po 現行那句
+    const titleSrc = /const title = (e\.type === "ctpro_off"[^\n]*? : head);/.exec(src)[1];
+    const po = (lang) => /msgid "tm\.evHangHaltedAcct"\nmsgstr "([^"]*)"/.exec(fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", lang + ".po"), "utf8"))[1];
+    const title = (lang, name) => new Function("e", "head", "hangAcct", "uiLang", "p1Fill", "return " + titleSrc)({ type: "reconciler_hang_halted", payload: {} }, po(lang), name, lang, null);
+    t("…成品標題:英數結尾的帳戶名跟中文之間空一格,中文結尾與英文介面不多空格;名字裡的 $& 原樣",
+      title("zh", "帶單 A") === "帶單 A 已自動暫停" && title("zh", "Binance") === "Binance 已自動暫停" && title("zh", "OKX 2") === "OKX 2 已自動暫停" && title("zh", "主帳") === "主帳已自動暫停"
+      && title("en", "Binance") === "Binance auto-paused" && title("en", "主帳") === "主帳 auto-paused" && title("zh", "$&") .indexOf("$&") === 0, [title("zh", "帶單 A"), title("zh", "Binance"), title("en", "Binance")]);
+  }
   t("…接線:標題代入帳戶名、內文走 _acct_n、60 秒節流照帳戶分",
     /const variant = hang \? [^\n]*\n\s*: hangAcct \? \(e\.payload\.cause === "hang" \? "_hang_acct" : "_acct"\) : mcr/.test(src)
     && /const hang = !hangAcct && e\.type === "execution_interrupted"/.test(src)

@@ -313,21 +313,23 @@ def alive(pid):
 
 
 A2_ROWS = "BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
-for case in ("folder gone", "progress", "hold"):
+for case in ("folder gone", "progress", "hold", "machine hold", "another pid's stamp"):
     ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n" + A2_ROWS + "BYBIT__A4_API_KEY=A4\n"
-              "BYBIT__A4_SECRET_KEY=A4S\n", "stuck_" + case.split()[0])
+              "BYBIT__A4_SECRET_KEY=A4S\n", "stuck_" + case.split()[0].replace("'", ""))
     set_version(ws, "1.1.200")
     write_caps(ws, "1.1.200")
-    p = start(ws, BLAVE_STOP_STUCK_S="6")
+    p = start(ws, BLAVE_STOP_STUCK_S="12" if case == "folder gone" else "6")   # looked at every 5 s: killed at 15 or 10
     ok = wait_for(lambda: running(ws, "binance") and running(ws, "binance__a2") and running(ws, "bybit__a4"))
     pid = events(ws, "binance__a2")[-1]["pid"]
     own = os.path.join(ws, "state", "accounts", "binance__a2")
     open(os.path.join(ws, "state", "fake_rec", "binance__a2.stuck"), "w").close()
-    stamp, hold = os.path.join(own, "heartbeat", "reconciler_progress"), os.path.join(own, "execution", "hold")
+    stamp, hold = os.path.join(own, "heartbeat", "reconciler_progress"), os.path.join(
+        os.path.join(ws, "state") if case == "machine hold" else own, "execution", "hold")   # the updater writes the machine's
     os.makedirs(os.path.dirname(stamp), exist_ok=True)
+    os.makedirs(os.path.dirname(hold), exist_ok=True)
     with open(stamp, "w") as f:
-        json.dump({"pid": pid}, f)
-    if case == "hold":
+        json.dump({"pid": 1 if case == "another pid's stamp" else pid}, f)
+    if "hold" in case:
         open(hold, "w").close()
         os.utime(stamp, (1, 1))
     with open(os.path.join(ws, ".env"), "w") as f:   # a2 out, a new account in
@@ -337,8 +339,13 @@ for case in ("folder gone", "progress", "hold"):
     t0 = time.time()
     if case == "folder gone":
         shutil.rmtree(own, ignore_errors=True)
-        time.sleep(3)
+        time.sleep(11)   # two looks have passed, the limit has not
         check(ok and told and alive(pid), "14 not killed before the limit")
+    elif case == "another pid's stamp":   # fresh all along, but not this reconciler's progress
+        while alive(pid) and time.time() - t0 < 25:
+            os.utime(stamp)
+            time.sleep(0.5)
+        check(ok and told and not alive(pid), "14 a stamp another process keeps fresh does not spare it")
     else:
         while time.time() - t0 < 14:   # well past the limit
             if case == "progress":
@@ -346,7 +353,7 @@ for case in ("folder gone", "progress", "hold"):
             time.sleep(0.5)
         check(ok and told and alive(pid), f"14 past the limit, not killed: {case}")
         os.utime(stamp, (1, 1))
-        if case == "hold":
+        if "hold" in case:
             os.remove(hold)
     dead = wait_for(lambda: not alive(pid), 30)
     added = wait_for(lambda: running(ws, "okx__a5"), 30)
