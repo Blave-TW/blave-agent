@@ -413,7 +413,7 @@ def settle_failed_finish():
         if not (snap and snap.get("ok") is True) or not os.path.exists(_paths()["status"]):
             return False
         now = int(time.time())
-        st["worker"] = dict(w, status="ok", error=None, at=now)
+        st["worker"] = dict(w, status="ok", error=None, at=now, ok_at=now)
         st["updated_at"] = now
         with atomic_file.replacing(_paths()["status"], encoding="utf-8") as f:
             json.dump(st, f)
@@ -426,7 +426,7 @@ def run_finish(local=False, push=None):
     own schedule. Nothing here asks it for a read (Windows cloud apart: `--install` restarts the service,
     which logs in and reads again). An unbind meanwhile (WANTED gone) ends it too, writing nothing: the
     unbind removed the status file, and the step's lock would refuse a reconnect."""
-    _update("worker", status="running", reset=True)
+    _update("worker", status="running", error=None)   # keeps ok_at: only a new certificate clears it (store_cert)
     if push:
         push()
     p = _paths()
@@ -458,7 +458,7 @@ def run_finish(local=False, push=None):
         if not unbound:
             _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"))
         raise
-    _update("worker", status="ok", error=None)
+    _update("worker", status="ok", error=None, ok_at=int(time.time()))
     return {"worker": "ok"}
 
 

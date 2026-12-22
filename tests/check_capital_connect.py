@@ -547,6 +547,30 @@ check("6 B-1b finish reads the snapshot's code field: 300 stops the service and 
       fin is True and ["nssm", "stop", cc.WORKER_SERVICE] in quiet and cc.pw_blocked() == 300, f"{fin} {quiet}")
 os.remove(cc._paths()["block"])
 
+# worker.ok_at = when the last step last passed (the pages count 「連接中」 from it, as for 統一): a later failure keeps it
+def finish_with(snap):
+    cc._run_quiet, cc.admin_password = (lambda argv, timeout, what: _R(0)), (lambda: "x")
+    cc._python_for_worker, cc.time.sleep = (lambda: "py"), (lambda s: None)
+    json.dump(dict(snap, read_at=int(time.time()) + 999), open(cc._paths()["snapshot"], "w"))
+    try:
+        cc.run_finish()
+    except ValueError:   # _refuse
+        pass
+    finally:
+        cc._run_quiet, cc.admin_password, cc._python_for_worker, cc.time.sleep = saved
+    return cc.read_status()["worker"]
+
+
+check("6 a finish that never passed has no ok_at", "ok_at" not in cc.read_status()["worker"], cc.read_status()["worker"])
+_t0 = int(time.time())
+w_ok = finish_with({"ok": True})
+check("6 finish passed: worker.ok_at is that moment", w_ok["status"] == "ok" and _t0 <= (w_ok.get("ok_at") or 0) <= time.time(), w_ok)
+cc._update("worker", ok_at=1000)
+w_bad = finish_with({"ok": False, "error": "x"})
+check("6 …a later finish that fails keeps it", w_bad["status"] == "failed" and w_bad.get("ok_at") == 1000, w_bad)
+w_ok = finish_with({"ok": True})
+check("6 …and the next one that passes moves it", w_ok["status"] == "ok" and w_ok["error"] is None and w_ok.get("ok_at", 0) >= _t0, w_ok)
+
 # R-1: 307 → the user unlocked at 群益 without changing the password → exactly one retry
 open(os.path.join(WS, ".env"), "w").write("capital_api_key=\ncapital_password=vault:" +
                                              cc.vault_fingerprint("Z123456789", "trade-pw") + "\n")
