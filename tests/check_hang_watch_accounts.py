@@ -12,7 +12,9 @@ per bound account, each with its own stamp, lock file, kill count and pause. No 
   6  .env unreadable: the same accounts are still watched; an account unbound is not watched any more
   7  one account's check raising does not stop the others'
   8  a one-account machine: watched as before, a 3rd kill trips state/HALT
-  9  unit_runs_account: the unit's cgroup and the command line's --account, both
+  9  unit_runs_account: the unit's cgroup and the command line's --account, both; the original account also by a
+     command line with no --account at all (the one-account loop's), never an added account
+ 10  a one-account machine's reconciler (no --account) hung when a second account is added: still killed, once
 
 Run: cd blave-agent && .venv/bin/python tests/check_hang_watch_accounts.py
 """
@@ -48,7 +50,19 @@ RealWatch, real_target, real_tick = hw.Watch, rp.unit_runs_account, cl._hang_wat
 hw.Watch = lambda ws, account=None: RealWatch(ws, clock=lambda: now[0], account=account)
 cl._reconciler_service_active = lambda: state["active"]
 cl._unsupervised_reconciler_pids = lambda proc="/proc", all_=False: list(PIDS.values())
-rp.unit_runs_account = lambda pid, account, proc="/proc": state["argv"].get(pid) == account
+PROC = os.path.join(BASE, "fakeproc")
+
+
+def fake_proc():
+    """state["argv"] {pid: its --account, None = a command line without one} as /proc, for the real check."""
+    shutil.rmtree(PROC, ignore_errors=True)
+    for pid, acct in state["argv"].items():
+        put(os.path.join(PROC, str(pid), "cgroup"), f"0::/system.slice/{rp.RECONCILER_UNIT}\n")
+        put(os.path.join(PROC, str(pid), "cmdline"),
+            "\0".join(("python3", "manager/reconciler.py") + (("--account", acct) if acct else ())) + "\0")
+
+
+rp.unit_runs_account = lambda pid, account, proc="/proc": (fake_proc(), real_target(pid, account, PROC))[1]
 cl._kill_hung = kills.append
 
 
@@ -175,9 +189,11 @@ os.mkdir(os.path.join(WS, ".env"))   # there, unreadable
 let(260, w, (A2,))
 check(set(w) == set(PIDS) and kills == [PIDS[A2]], "6 .env unreadable: the same accounts are still watched", (set(w), kills))
 os.rmdir(os.path.join(WS, ".env"))
-w = machine(THREE.split("OKX__A3")[0])
+w = machine()
+let(10, w)
+put(os.path.join(WS, ".env"), THREE.split("OKX__A3")[0])
 let(300, w, ("okx__a3",))
-check(set(w) == {"binance", A2} and kills == [], "6 an account not bound is not watched", (set(w), kills))
+check(set(w) == {"binance", A2} and kills == [], "6 an account unbound since is not watched any more", (set(w), kills))
 
 # 7
 w = machine()
@@ -213,6 +229,28 @@ for pid, cgroup, argv, want in (
     put(os.path.join(proc, str(pid), "cmdline"), "\0".join(argv) + "\0")
     check(real_target(pid, A2, proc) is want, f"9 {cgroup} {' '.join(argv[2:])}: {want}")
 check(real_target(6, A2, proc) is False, "9 no such process: False")
+check(real_target(4, "binance", proc) and real_target(3, "binance", proc), "9 the original account: with its --account, or with none")
+check(not real_target(1, "binance", proc) and not real_target(2, "binance", proc), "9 …never another account's process")
+
+# 10
+w = machine(ONE)
+state["argv"] = {PIDS["binance"]: None}
+for a in (A2, "okx__a3"):
+    shutil.rmtree(os.path.join(WS, "state", "accounts", a))
+PIDS_ALL, PIDS = PIDS, {"binance": PIDS["binance"]}
+let(20, w, ("binance",))
+put(os.path.join(WS, ".env"), ONE + "BINANCE__A2_API_KEY=k2\nBINANCE__A2_SECRET_KEY=s2\n")
+let(200, w, ("binance",))
+check(kills == [], "10 not before the threshold", kills)
+let(300, w, ("binance",))
+check(kills == [PIDS["binance"]] and len((load(at(hw.KILLS)) or {}).get("at") or []) == 1,
+      "10 hung before a second account was added: killed once, so the account's own loops can start", (kills, load(at(hw.KILLS))))
+# 永豐's odd-lot-era keys beside it are no account: one watch on those paths, one kill counted
+w = machine(ONE + "SINOPAC_API_KEY=k\nSINOPAC_SECRET_KEY=s\nBINANCE__A2_API_KEY=k2\nBINANCE__A2_SECRET_KEY=s2\n")
+state["argv"] = {PIDS["binance"]: None}
+let(300, w, ("binance",))
+check(kills == [PIDS["binance"]] and len((load(at(hw.KILLS)) or {}).get("at") or []) == 1,
+      "10 …counted once with 永豐's old keys in .env", (set(w), kills, load(at(hw.KILLS))))
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("FAILED" if fails else "all ok", fails or "")

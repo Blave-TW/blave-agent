@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **雲端卡住偵測接到每個交易所帳戶(原本只看原本帳戶,加開帳戶卡住沒人殺、一直 `alive: false`)**:`command_listener._hang_watch_round` 每個綁著的帳戶一個 `hang_watch.Watch`,看自己的進度檔、自己的 `reconciler.pid`、自己的 `hang_kills.json`;240 秒沒進度只殺那一支(還要在 `blave-agent-reconciler.service` 的 cgroup 裡、命令列是 `--account <id>`,新 `reconciler_presence.unit_runs_account`),由 `start_reconciler.sh` 那個帳戶自己的迴圈 10 秒後重起,別的帳戶不動。次數上限每個帳戶各算:一小時內第 3 次先掛那個帳戶的暫停(source `hang_watch`)再殺,第 4 次起不殺;多帳戶主機上原本帳戶第 3 次也只停它自己,不再掛整機 `state/HALT`。用戶自己的暫停(帳戶或整機)照原樣留著。單帳戶主機與電腦版不變,Windows 雲端照舊關著。測試 `tests/check_hang_watch_accounts.py`、`tests/check_start_reconciler_accounts.py` 13。
+- **雲端卡住偵測接到每個交易所帳戶(原本只看原本帳戶,加開帳戶卡住沒人殺、一直 `alive: false`)**:`command_listener._hang_watch_round` 每個綁著的帳戶一個 `hang_watch.Watch`,看自己的進度檔、自己的 `reconciler.pid`、自己的 `hang_kills.json`;240 秒沒進度只殺那一支(還要在 `blave-agent-reconciler.service` 的 cgroup 裡、命令列是 `--account <id>`,新 `reconciler_presence.unit_runs_account`),由 `start_reconciler.sh` 那個帳戶自己的迴圈 10 秒後重起,別的帳戶不動。次數上限每個帳戶各算:一小時內第 3 次先掛那個帳戶的暫停(source `hang_watch`)再殺,第 4 次起不殺;多帳戶主機上原本帳戶第 3 次也只停它自己,不再掛整機 `state/HALT`。用戶自己的暫停(帳戶或整機)照原樣留著。單帳戶主機與電腦版不變,Windows 雲端照舊關著。測試 `tests/check_hang_watch_accounts.py`、`tests/check_start_reconciler_accounts.py` 13。單帳戶時就卡住、中途才加第二個帳戶的那一支命令列沒有 `--account`,算原本帳戶的、照殺(否則兩個帳戶都起不來)。
 
 ## 1.1.201 — 2026-12-22
 
