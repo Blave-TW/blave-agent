@@ -32,6 +32,11 @@ socket.socket.connect = _no_network
 from lib import portfolio
 from manager import reconciler as rec
 HELD = {"BTCUSDT": {"side": "long", "size": 200.0, "qty": 2.0, "exchange": "binance"}}
+if len(sys.argv) > 2:   # only the spot scope: the folder is not made by the round's snapshot before it
+    portfolio.spot_symbols = lambda: {"ETHUSDT"}
+    portfolio.spot_scope(lambda s: 500.0)
+    print("RESULT " + json.dumps(os.path.exists(portfolio._SPOT_SCOPE_PATH)))
+    sys.exit(0)
 portfolio.reconcile(lambda: dict(HELD), lambda *a, **k: None, threshold=1)
 prev = rec._last_actual()
 # the key now reads an empty account while the strategy still holds its target
@@ -70,6 +75,11 @@ for acct, folder in (("binance__a2", "manager/accounts/binance__a2"), ("binance"
     check((got["prev"].get("BTCUSDT") or {}).get("size") == 200.0, f"{acct}: the reconciler reads its last positions back", got["prev"])
     check(got["tripped"], f"{acct}: an empty read while a target is held stops the account (the guard needs those)", got)
     check(got["scope"] == ["ETHUSDT"], f"{acct}: a removed spot strategy's coin stays in scope until it is sold", got["scope"])
+    shutil.rmtree(os.path.join(ws, "manager", "accounts"), ignore_errors=True)
+    if os.path.exists(os.path.join(ws, "manager", "spot_scope.json")):
+        os.remove(os.path.join(ws, "manager", "spot_scope.json"))
+    alone = subprocess.run([sys.executable, "-c", CHILD, acct, "scope"], cwd=ws, env=env, capture_output=True, text=True, timeout=120)
+    check("RESULT true" in alone.stdout, f"{acct}: the spot scope is written by a round that wrote nothing else there", alone.stderr[-600:])
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")
