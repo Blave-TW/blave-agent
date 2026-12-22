@@ -12011,6 +12011,12 @@ msgstr "an order on {sym} may have filled, so nothing goes out. Don't place it a
 msgid "tr.ov.evHaltUnconfirmedNoteNosym"
 msgstr "an order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
 
+msgid "tr.ov.evExecHangAcctNote"
+msgstr "{sym} may have filled, so this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading for this account."
+
+msgid "tr.ov.evExecHangAcctNoteNosym"
+msgstr "an order may have filled, so this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading for this account."
+
 # 0.1.58 下單程式卡住自救、睡醒(copy-0158)
 msgid "tr.ov.evExecHang"
 msgstr "Paused: hung while sending an order"

@@ -433,6 +433,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     }
     t("畫面每個 trackEvent 送出點:事件在 FROM_RENDERER、屬性名對、字面值在列舉;九個都有送出點", badE.length === 0 && FROM_RENDERER.every((e) => sites.includes(e)));
     if (badE.length) console.log("      " + badE.join("\n      "));
+    { const tr = fs.readFileSync(path.join(R, "trade.js"), "utf8"), tm = (0, eval)("(" + /const TR_ACCT_ROW_TM = (\{[^}]*\});/.exec(tr)[1] + ")"), ak = (0, eval)("(" + /const TR_ACCT_ACT_KEY = (\{[^}]*\});/.exec(tr)[1] + ")");   // macct_row 的值是組出來的,上面掃不到:每顆鈕 × 兩個視角都要在列舉
+      t("macct_row:帳戶表每顆鈕都對得到一個值,兩個視角都在白名單", Object.keys(ak).every((k) => ["l_", "c_"].every((e) => EVENTS.macct_row.act.includes(e + tm[k]))) && EVENTS.macct_row.act.length === new Set(Object.values(tm)).size * 2); }
     // 算值的純函式:切出來跑,每種輸入的輸出都在列舉裡(或 null = 不送)
     const appSrc9 = fs.readFileSync(path.join(R, "app.js"), "utf8"), libSrc9 = fs.readFileSync(path.join(R, "library.js"), "utf8");
     const fnOf = (src, name) => { const i = src.indexOf("function " + name + "("); if (i < 0) throw new Error("找不到 " + name); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return new Function("return (" + src.slice(i, k + 1) + ")")(); } };

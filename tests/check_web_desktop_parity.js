@@ -119,6 +119,8 @@ const EV_PAIRS = {
   evErr: "err",
   // 0.1.58 下單程式卡住自救、睡醒(copy-0158)
   evExecHang: "exec_hang",
+  evExecHangAcctNote: "exec_hang_acct_note",
+  evExecHangAcctNoteNosym: "exec_hang_acct_note_nosym",
   evHangRestarted: "hang_restarted",
   evHangHalted: "hang_halted",
   evHaltHangNote: "halt_hang_note",
@@ -1726,7 +1728,8 @@ for (const lang of ["zh", "en"]) {
     const constDAll = (n) => { const m = new RegExp("^const (?:[^\\n]*, )?" + n + " = ", "m").exec(desk); if (!m) return "";
       const at = m.index + m[0].length; let d = 0; for (let k = at; k < desk.length; k++) { const c = desk[k]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; else if ((c === ";" || c === ",") && d === 0) return "const " + n + " = " + desk.slice(at, k) + ";"; } return ""; };
     const D_GIVEN = { Date: FakeDate, TR: { env: "local", list: [{ name: "s1", symbol: "BTCUSDT" }, { name: "s2", symbol: "TXF" }], view: "tr", ct: { edits: {}, basis: {} }, edits: {} }, SINOPAC_LOCAL_ON: true, CAPL_LOCAL_ON: true, t: (k) => k, LANG: "zh", envCloudKind: () => "running",
-      spWip: (r) => !!r.sinopac_connect && (r.sinopac_connect.worker || {}).status !== "ok", spLoginStopped: (r) => !!(r.sinopac_connect || {}).login_stop, spRetryAt: () => null };
+      ...(() => { const sp = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "sinopac.js"), "utf8"), N = ["spWip", "spLoginStopped", "spRetryAt"];   // 永豐開通中、登入停了、重試中:真的那幾支
+        return new Function('const SINOPAC = "sinopac";' + /const spSec = [^\n]*\n/.exec(sp)[0] + N.map((n) => { const i = sp.indexOf("function " + n + "("); if (i < 0) throw new Error("找不到 " + n); let d = 0; for (let k = sp.indexOf("{", sp.indexOf(")", i)); k < sp.length; k++) { if (sp[k] === "{") d++; else if (sp[k] === "}" && --d === 0) return sp.slice(i, k + 1); } }).join("\n") + "; return { spWip, spLoginStopped, spRetryAt };")(); })() };
     try { const seen = new Set(), fns = [], cs = [], q = ["trAcctRowView", "trAcctList"];
       while (q.length) { const n = q.shift(); if (seen.has(n) || n in D_GIVEN) continue; seen.add(n);
         const f = cutD(n), c = f ? "" : constDAll(n); if (!f && !c) continue; (f ? fns : cs).push([desk.search(new RegExp("\\b" + n + " = ")), f || c]);

@@ -1265,6 +1265,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       J(trEventText("execution_interrupted", { keys: "BTCUSDT#market(market), ETHUSDT@spot#market(market)", cause: "hang" }).slice(0, 2))
         === J(["tr.ov.evExecHang", 'tr.ov.evHaltUnconfirmedNote{"sym":"BTCUSDT, ETHUSDT"}'])
       && J(trEventText("execution_interrupted", { keys: "", cause: "hang" }).slice(0, 2)) === J(["tr.ov.evExecHang", "tr.ov.evHaltUnconfirmedNoteNosym"])
+      && J(trEventText("execution_interrupted", { keys: "BTCUSDT#market(market)", cause: "hang", account: "okx" }).slice(0, 2)) === J(["tr.ov.evExecHang", 'tr.ov.evExecHangAcctNote{"sym":"BTCUSDT"}'])
+      && J(trEventText("execution_interrupted", { keys: "", cause: "hang", account: "okx" }).slice(0, 2)) === J(["tr.ov.evExecHang", "tr.ov.evExecHangAcctNoteNosym"])
       && J(trEventText("execution_interrupted", { keys: "BTCUSDT(twap)" }).slice(0, 2)) === J(["tr.ov.evExecInterrupted", "tr.ov.evExecInterruptedNote"]));
     ok("0.1.58 睡醒的附註:未滿 1 小時寫分鐘、整點不寫分、held 加等策略那半句",
       trEventText("machine_woke", { minutes: 45 })[1] === 'tr.ov.evWokeNote{"d":"tr.ov.durMin{\\"m\\":45}"}'
@@ -2881,7 +2883,17 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ctx.TR = { st: { report: { halt: { halted: true, source: "hang_watch", at: iso(d0 - 99) }, events: [] } }, list: [], ov: { days: 7, ui: [], uiErr: false } };
         const localAlone = flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent);
         ok("設計稽核 0157 S2:雲端事件流與這台電腦現況的 hang_watch 暫停,reconciler_hang_halted 在前 2 分鐘到後 15 分鐘內就不列;超出、或拿不到 P1 照列",
-          hh(both) === 0 && hh(late) === 0 && hh(far) === 1 && hh(tooLate) === 1 && hh(alone) === 1 && hh(local) === 0 && hh(localAlone) === 1 && both.some((x) => /tr\.ov\.evHangHalted/.test(x)), J({ both, late, far, tooLate, alone, local, localAlone })); }
+          hh(both) === 0 && hh(late) === 0 && hh(far) === 1 && hh(tooLate) === 1 && hh(alone) === 1 && hh(local) === 0 && hh(localAlone) === 1 && both.some((x) => /tr\.ov\.evHangHalted/.test(x)), J({ both, late, far, tooLate, alone, local, localAlone }));
+        // 多帳戶:兩個帳戶差不多時間各自停住,只收同一個帳戶的那一列;帳戶視圖從狀態檔畫的那一列同規則
+        const A = (e, account) => ({ ...e, data: { ...e.data, account } });
+        const two = paintEv([A(p1, "okx"), A(hw(1), "okx"), A(hw(2), "bybit__a2")], []);
+        const lens = (account) => { ctx.TR = { st: { report: { __acct: "okx", halt: { halted: true, source: "hang_watch", at: iso(d0 - 99) }, events: [{ ts: iso(d0 - 100), type: "reconciler_hang_halted", payload: { account } }] } }, list: [], ov: { days: 7, ui: [{ ts: d0 - 99, type: "halt", data: { source: "web", account: "bybit__a2" } }], uiErr: false } };
+          return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
+        // 這台電腦從畫面暫停一個帳戶:ui 那筆沒有帳戶,帳戶視圖不能再從狀態檔多畫一列
+        ctx.TR = { st: { report: { __acct: "okx", halt: { halted: true, source: "web", at: iso(d0 - 99) }, events: [] } }, list: [], ov: { days: 7, ui: [{ ts: d0 - 99, type: "halt", venue: null }], uiErr: false } };
+        const own = flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row");
+        ok("從畫面暫停一個帳戶:事件列只有一列", own.length === 1, J(own.map((x) => x.textContent)));
+        ok("多帳戶:卡住暫停兩列只在同一個帳戶才合併;別的帳戶同一刻停住不會少一列", hh(two) === 1 && hh(lens("okx")) === 0 && hh(lens("bybit__a2")) === 1, J({ two, okx: lens("okx"), other: lens("bybit__a2") })); }
       { // agent 自己按的急停(Wei 12-16):這台電腦從狀態檔畫的那一列跟雲端事件流同字「已暫停下單」;對帳器的照舊「已自動暫停下單」
         const stRow = (source) => { ctx.TR = { st: { report: { halt: { halted: true, source, at: iso(d0 - 99) }, events: [] } }, list: [], ov: { days: 7, ui: [], uiErr: false } };
           return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
