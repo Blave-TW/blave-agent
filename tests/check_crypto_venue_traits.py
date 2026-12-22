@@ -125,10 +125,9 @@ for vid in ORDER_IDS:
           f"{vid}: venue_traits declares instrument_class ({row.get('instrument_class')!r})")
     check("binance_name_gate" in row and isinstance(row["binance_name_gate"], bool),
           f"{vid}: venue_traits declares binance_name_gate ({row.get('binance_name_gate')!r})")
-    # instrument_gate returns before the name gate on a venue with no class to compare
-    check(not row.get("binance_name_gate") or row.get("instrument_class") is not None,
-          f"{vid}: binance_name_gate on only with an instrument_class (else it never runs)")
-    if row.get("instrument_class") or row.get("binance_name_gate"):
+    check(row.get("binance_price_band") is None or 0 < row["binance_price_band"] < 1,
+          f"{vid}: binance_price_band, when set, is a fraction ({row.get('binance_price_band')!r})")
+    if row.get("instrument_class") or row.get("binance_name_gate") or row.get("binance_price_band"):
         check(bool(row.get("label")), f"{vid}: a gated venue has a label for the refusal")
     if row.get("instrument_class"):
         with open(os.path.join(ROOT, "lib", f"order_{vid}.py"), encoding="utf-8") as fh:
@@ -153,6 +152,7 @@ vw.detect_venue = lambda env: venue[0]
 BINANCE = {"COINX": "COIN", "STOCKX": "EQUITY", "GOLDX": "COMMODITY"}
 vw._binance_class = lambda sym: BINANCE.get(sym[:-4])
 vw._binance_lists_none_of = lambda sym: sym[:-4] not in BINANCE
+vw._binance_mark = lambda sym: None  # no network: the price band is lib/order_hyperliquid's test
 venue_rows = {}
 
 
@@ -186,7 +186,7 @@ for vid in ORDER_IDS:
         check(stock_v_coin is None and coin_v_stock is None and refused("GOLDXUSDT") is None,
               f"{vid}: instrument_class None — not compared (today's behaviour, declared)")
     pepe = refused("NONEUSDT")
-    if cls and names:
+    if names:
         check(pepe is not None and "Binance 沒有同名合約" in pepe and label in pepe,
               f"{vid}: a ticker Binance does not list is refused (binance_name_gate)")
     else:

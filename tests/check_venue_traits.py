@@ -134,7 +134,7 @@ unverified = set(venue_traits.unverified())
 # Locked venues whose account lib ships before their order lib (Hyperliquid: C batch reads, D batch orders). Drop an
 # entry with the commit that adds its lib/order_<id>.py: the second check goes red until then (as PENDING_LIB in
 # tests/check_secret_code_graph.py).
-READS_FIRST = {"hyperliquid"}
+READS_FIRST = set()
 check(order_ids and order_ids == SHIPPED | (unverified - READS_FIRST) and not SHIPPED & unverified,
       "every shipped lib/order_<id>.py is in SHIPPED or declares no verified account type (and not both)",
       (sorted(order_ids - SHIPPED - unverified), sorted((SHIPPED | unverified - READS_FIRST) - order_ids),

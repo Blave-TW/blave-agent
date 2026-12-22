@@ -1300,7 +1300,11 @@ def normalize_symbol(symbol):
     THE single normalization recipe (the get_positions() symbol contract in
     references/lib.md quotes it) — a new venue whose symbol format introduces a
     separator not covered here must extend this function, not a local copy.
+    Hyperliquid's k-prefixed coins are 1000 units (kPEPE → 1000PEPE, kPEPE-USDT →
+    1000PEPEUSDT): only a lowercase k before an uppercase letter, so 'kasusdt' stays KASUSDT.
     """
+    if len(symbol) > 1 and symbol[0] == 'k' and symbol[1].isupper():
+        symbol = '1000' + symbol[1:]
     return symbol.replace('-PERP-', '-').replace('/', '').replace('-', '').replace('_', '').upper()
 
 

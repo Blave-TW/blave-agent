@@ -20,6 +20,13 @@ def _one_account_venue_of():
 
 
 venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
+
+
+def _venue_leg_fields(placed):
+    """Fill fields a venue's orders.jsonl leg carries beyond the common ones: its venue_traits leg_fields
+    (Hyperliquid: builder_fee, USDC, spec hyperliquid §5.1 M8; a row without it reads as 0). None elsewhere."""
+    names = venue_traits.get(venue_of(placed.get('exchange')), "leg_fields") or ()
+    return {k: placed[k] for k in names if placed.get(k) is not None}
 try:
     from lib.execute import RECONCILE_THRESHOLD
 except ImportError:  # half-updated workspace (lib/execute.py not landed yet): the value it carries
@@ -6257,6 +6264,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                                  ('sent_qty', 'sent_qty'), ('sent_symbol', 'sent_symbol')):
                     if placed.get(src) is not None:
                         leg[dst] = placed[src]
+                leg.update(_venue_leg_fields(placed))
                 if not float(placed.get('executed_qty') or 0):
                     # nothing filled: 群益 hands back the alias it sent (TM0000), not a month contract
                     leg.pop('resolved_symbol', None)
