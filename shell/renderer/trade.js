@@ -1788,6 +1788,7 @@ function trWhereTidy(s) { return String(s || "").split("·").map((x) => x.trim()
 /* 全部平倉沒做成的那列(manager/flatten 寫「close-all: …」):lib/portfolio._record_order_error 會把 [order_reject:<kind>] 搬到最前面,
    存進 order_errors.json 的是「[order_reject:market_closed] close-all: …」;token 在後(工作區沒有 lib/reject_token)也認 */
 const TR_CLOSE_ALL_RE = /^(?:\[order_reject:[a-z_]+\]\s*)?close-all:/;
+const TR_CLOSE_STAR_RE = /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/;   // 整家沒平成("*")那列,現貨那半也算(= main.js P1_CLOSE_STAR_RE)
 function trIsCloseAll(err) { return TR_CLOSE_ALL_RE.test(String(err == null ? "" : err)); }
 /* lib 的錯誤訊息帶的 token(lib/account_okx、order_okx 的 [okx_account_mode];order_gateio 的 [gateio_price_deviated])→ 那一種。
    訊息開頭本來就是給人看的中文,token 才是畫面認的東西:en 介面也要有一句,中文介面不出後面那串交易所原文。認不得回 null */
@@ -1931,23 +1932,26 @@ function trLiveOrderErrs(errs, pending, ctx) {
   const pendSet = pending || new Set();
   /* 之後同一個標的已經有成交的單:那一筆失敗已經過去了,不再掛(Windows e2e 10-14:成功下單、平倉之後還掛著「上次下單失敗」)。
      orders = 報告的下單紀錄;有任何一條腿 executed_qty > 0 才算成交 */
-  const okAt = {}, okTw = {};   // okTw:每家台灣期貨最近一次成交——整家沒平成那筆("*")之後又成交過,那筆就是過去的事
+  const okAt = {}, okTw = {};   // okTw:每家台灣期貨各商品最近一次成交——整家沒平成那筆("*")之後,還開著的每個商品都成交過,才是過去的事
   (ctx && Array.isArray(ctx.orders) ? ctx.orders : []).forEach((o) => {
     if (!o || typeof o !== "object" || !o.symbol || !(Array.isArray(o.legs) && o.legs.some((l) => l && Number(l.executed_qty) > 0))) return;
     const tw = trTwFutVenue(o.exchange), k = tw ? trTwFutCanon(o.symbol) : trCanonKey(o.symbol), at = trMs(o.ts) || 0;
     if (!okAt[k] || at > okAt[k]) okAt[k] = at;
-    if (tw && at > (okTw[o.exchange] || 0)) okTw[o.exchange] = at;
+    if (tw) { const m = okTw[o.exchange] || (okTw[o.exchange] = {}); if (at > (m[k] || 0)) m[k] = at; }
   });
+  const twDone = (id, ts) => { const left = [...ctx.open].map(trTwFutCanon).filter((k) => /^(?:TXF|MXF|TMF)$/.test(k)), m = okTw[id] || {}; return left.length > 0 && left.every((k) => (m[k] || 0) > ts); };
   errs.forEach((e) => {
     if (!e || typeof e !== "object" || e.released === true) return;   // 已解除的停車單(lib/portfolio.mark_park_released)不是現況
     if (e.kind === "ctpro_lag" || e.kind === "ctpro_off" || e.kind === "ctpro_owner_unknown") return;   // CTPro 沒跟上／停用／帳戶設定檔讀不到:差額格與頁首講,不掛「上次下單失敗」(不是一筆單)
     const closeAll = trIsCloseAll(e.error), tw = trTwFutVenue(e.exchange);
-    const k = tw && (closeAll || e.exchange !== "capital") ? trTwFutCanon(e.symbol) : trCanonKey(e.symbol);
+    let k = tw && (closeAll || e.exchange !== "capital") ? trTwFutCanon(e.symbol) : trCanonKey(e.symbol);
+    // 一列講好幾個商品(「MXF,TMF」):掛在第一個還開著的那一列
+    if (closeAll && ctx && String(e.symbol).indexOf(",") > 0) { const ks = String(e.symbol).split(",").map(tw ? trTwFutCanon : trCanonKey); k = ks.find((x) => ctx.open.has(x)) || ks[0]; }
     if (closeAll) {
       if (!ctx || ctx.running) return;
       if (k === "*" ? !(tw && ctx.twOpen) : !ctx.open.has(k)) return;
     } else if (!pendSet.has(k)) return;
-    if (((k === "*" && closeAll ? okTw[e.exchange] : okAt[k]) || 0) > (trMs(e.ts) || 0)) return;
+    if (k === "*" && closeAll ? twDone(e.exchange, trMs(e.ts) || 0) : (okAt[k] || 0) > (trMs(e.ts) || 0)) return;
     const prev = out.get(k);
     if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) out.set(k, e);
   });
@@ -2971,6 +2975,13 @@ async function trCtpStep(op) {
 // runtime ctpro_local 的 lib 結果代碼(= runtime ctpro_local.LIB_CODES):這些一定也寫在回報的 ctpro_local.last
 const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK", "MULTI_ACCOUNT", "CONFIRM_OFF", "PRODUCT"];
 // 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
+// start 的結果帶的 prods:CTPro 裡沒有這些商品的群組(PRODUCT 擋下、OK 只提醒,由 lib 的 PRODUCT_BLOCKS 定)
+function trCtpProds(l) {
+  const out = (Array.isArray(l.prods) ? l.prods : []).filter((k) => TR_CTPRO_PROD[k]);
+  if (out.length) trackFeature("ctpro_prod_warn");
+  return out;
+}
+const trCtpProdErrs = () => capFrag(...(CTP.prods || []).map((k) => capErr(t("ctp.prodWrong", { prod: trCtproProd(k), file: "Blave_" + k, code: k }))));
 function trCtpTick() {
   if (!CTP.open || !CTP.sent) return;
   const l = trCtpLast(CTP.sent.op);
@@ -2981,12 +2992,12 @@ function trCtpTick() {
     CTP.err = l.code; CTP.rows = Array.isArray(l.rows) ? l.rows : CTP.rows;
     CTP.stuck = Array.isArray(l.stuck) ? l.stuck.filter((x) => typeof x === "string").slice(0, 5) : [];
     if (op === "start" && (l.code === "MISMATCH" || l.code === "NOT_WRITTEN")) CTP.step = 2;   // 交出去前再驗沒過:回到核對口數
-    if (l.code === "PRODUCT") { CTP.step = 3; CTP.prods = (Array.isArray(l.prods) ? l.prods : []).filter((k) => TR_CTPRO_PROD[k]); }   // CTPro 裡沒有這個商品的群組:回第 3 步改
+    if (l.code === "PRODUCT") { CTP.step = 3; CTP.prods = trCtpProds(l); }   // CTPro 裡沒有這個商品的群組:回第 3 步改
     trCtpPaint(); return;
   }
   if (op === "check") { CTP.rows = l.rows || []; CTP.moved = Array.isArray(l.moved) ? l.moved.filter((x) => typeof x === "string").slice(0, 5) : []; CTP.step = 3; }
   // 〔啟動下單〕落在剛才那顆鈕的位置:換過來 0.6 秒內與雙擊的第二下不算,不然多按一下就跳過第 5 步那兩件事
-  else if (op === "start") { trackFeature("ctpro_start"); CTP.step = 5; if (delCtx) { delCtx.armAt = Date.now() + TR_CHANGED_ARM_MS; delCtx.dblGuard = true; } }
+  else if (op === "start") { trackFeature("ctpro_start"); CTP.step = 5; CTP.prods = trCtpProds(l); if (delCtx) { delCtx.armAt = Date.now() + TR_CHANGED_ARM_MS; delCtx.dblGuard = true; } }
   trCtpPaint();
 }
 const trCtpLots = (rows) => (rows || []).map((x) => trCtproProd(x.root) + " " + trCtpSign(x.book)).join(t("ctp.listSep")) || t("ctp.lotsNone");
@@ -3069,7 +3080,7 @@ function trCtpPaint() {
       small === "a" ? capActs(capBtn("btn-quiet", t("ctp.openDisplay"), () => window.blave.ctpDisplay().catch(() => {}), "ctp-display")) : null) : null;
     x3 = capFrag(smallP, movedP, caplTodo([[t("ctp.cfg1", { dir }), t("ctp.cfg1sub", { files })], [t("ctp.cfg2"), t("ctp.cfg2sub")], [warn], ...it.prod, [t("ctp.cfg4")], ...it.home]),
       CTP.miss ? capDo(t("ctp.notSeenDo")) : null,
-      CTP.err === "PRODUCT" ? capFrag(...(CTP.prods || []).map((k) => capErr(t("ctp.prodWrong", { prod: trCtproProd(k), code: k })))) : null,
+      CTP.err === "PRODUCT" ? trCtpProdErrs() : null,
       capActs(capBtn("btn-out", t("ctp.cfgDone"), () => { trackFeature("ctpro_seen"); CTP.step = 4; CTP.miss = false; CTP.err = null; trCtpPaint(); }, "ctp-done"),
         CTP.miss ? capBtn("btn-quiet", t("ctp.openDir"), () => window.blave.ctpOpen().catch(() => {}), "ctp-open")
           : capBtn("btn-quiet", t("ctp.notSeen"), () => { CTP.miss = true; trCtpPaint(); }, "ctp-miss")));
@@ -3079,7 +3090,7 @@ function trCtpPaint() {
   const prods = trCtproList((CTP.rows || []).map((x) => trCtproProd(x.root)));
   ol.appendChild(capRow(st(4), n(4), "", CTP.step === 4 ? capFrag(capDo(t("ctp.goDo")), capDo(t("ctp.goCost", { prods })), CTP.err ? err : null) : null));
   // 5 在 CTPro 開始交易
-  ol.appendChild(capRow(CTP.step === 5 ? "cur" : "todo", n(5), "", CTP.step === 5 ? caplTodo([[t("ctp.on1")], [t("ctp.on2")]]) : null));
+  ol.appendChild(capRow(CTP.step === 5 ? "cur" : "todo", n(5), "", CTP.step === 5 ? capFrag(trCtpProdErrs(), caplTodo([[t("ctp.on1")], [t("ctp.on2")]])) : null));
   box.appendChild(ol);
   // 框腳:1–4 步〔取消〕〔開始交給 CTPro〕(第 4 步才能按);第 5 步〔關閉〕〔啟動下單〕
   const ok = $("del-ok"), cancel = $("del-cancel");
@@ -3128,28 +3139,36 @@ function trCtpCells(sym, ts, as, tc, dc, waitMarked) {
   if (!waitMarked && w && w.target !== Math.round(as)) dc.appendChild(trEl("span", "sub ct-sub", t("ctp.waitCt")));
 }
 // ── 改回 Blave 直接送單(m-back／m-back-block):runtime 先核對帳本等於帳上才關路徑 ──
-/* 「CTPro 已關掉交易進行中」勾選:沒勾不給按 btn(改回、市價平倉並解除)。CTPro 還沒平掉的出場,兩邊都平第二筆會反手 */
+/* 「我已在 CTPro 關掉交易進行中」勾選:沒勾不給按 btn(改回、市價平倉並解除)。CTPro 還沒平掉的出場,兩邊都平第二筆會反手;
+   只是抱著時,CTPro 還開著就會把 Blave 平掉的買回來 */
 function trCtpOffBox(btn) {
+  trackFeature("ctpro_tick_shown");
   const el = trEl("label", "ctp-tick"), cb = trEl("input", "ps-cb"); cb.type = "checkbox";
   cb.addEventListener("change", () => { $(btn).disabled = !cb.checked; });
   el.append(cb, trEl("span", null, t("ctp.backOff")));
   return { el, cb };
 }
-function trCtpBack(opener, code, rows, exits) {
+// 帳上有口數、而且都等於寫給 CTPro 的:第一框就放勾選(lib 一定會要)。還有沒走完的單先問 lib,由它講是哪一種
+function trCtpHolding(rep, venue) {
+  const xs = TR_CTPRO_ROOTS.map((k) => trCtpHeldTgt(rep, { symbol: k, exchange: venue })).filter(Boolean);
+  return xs.some((x) => x.held) && xs.every((x) => x.held === x.tgt);
+}
+function trCtpBack(opener, code, rows, exits, said) {
   const venue = trVenueLabel(trCtpLive(trReport()), true);   // CTPro 路徑那家;trVenueId() 是排序第一家,同綁模擬或加密交易所時會寫錯家(稽核 ctpro-check6 B1)
   const bad = code === "MISMATCH" && Array.isArray(rows) ? rows.filter((x) => x.book !== x.held) : [];
   if (code === "MISMATCH" && !bad.length) code = "FAILED";   // 沒有一列對不上就不講口數不同
-  if (code === "CONFIRM_OFF") {
+  if (code === "CONFIRM_OFF" || !code && trCtpHolding(trReport(), trCtpLive(trReport()))) {
     const off = trCtpOffBox("del-ok"), left = (rows || []).filter((x) => (exits || []).indexOf(x.root) >= 0);
-    confirmBox({ title: t("ctp.backTitle"), lines: [t("ctp.backExit", { rows: left.map((x) => trCtproProd(x.root) + " " + trCtpSign(x.held)).join(t("ctp.listSep")) })],
+    confirmBox({ title: t("ctp.backTitle"), lines: left.length ? [t("ctp.backExit", { rows: left.map((x) => trCtproProd(x.root) + " " + trCtpSign(x.held)).join(t("ctp.listSep")) })]
+        : [t("ctp.back1"), t("ctp.back2")],
       extra: off.el, okDisabled: true, ok: t("ctp.backGo"), opener, stay: true, mark: t("tr.mode.real"), markKind: "real",
-      onOk: () => { if (off.cb.checked) { off.cb.disabled = true; trCtpBackRun(opener, true); } } });
+      onOk: () => { if (off.cb.checked) { off.cb.disabled = true; trackFeature("ctpro_tick"); trCtpBackRun(opener, true); } } });
     return;
   }
   const lines = code === "MISMATCH" ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).concat([t("ctp.backBlockDo", { venue })])
     : code ? [trCtpErrText(code)] : [t("ctp.back1"), t("ctp.back2")];
   confirmBox({ title: t("ctp.backTitle"), lines, ok: code ? t("ctp.recheck") : t("ctp.backGo"), opener, stay: true, mark: t("tr.mode.real"), markKind: "real",
-    onOk: () => trCtpBackRun(opener) });
+    onOk: () => trCtpBackRun(opener, said) });
 }
 async function trCtpBackRun(opener, ctproOff) {
   if ($("del-ok").classList.contains("is-busy")) return;
@@ -3166,7 +3185,8 @@ async function trCtpBackRun(opener, ctproOff) {
   }
   CTP.sent = null; delOkBusy(false);
   if (code === "OK") { trackFeature("ctpro_back"); delClose(false); TR.sig.set = null; trPaintSet(); return; }
-  trCtpBack(opener, code || "FAILED", rows, exits);
+  // 勾過的跟著〔重新檢查〕走;口數不同那框會叫人等 CTPro 送,可能又打開了 → 重新勾
+  trCtpBack(opener, code || "FAILED", rows, exits, ctproOff === true && code !== "MISMATCH");
 }
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)
 const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
@@ -3339,6 +3359,7 @@ function trPushLabels() {
     // 本機 P1 通知的字:跟總覽時間軸同一組(trEventText),只有拒單的註解是通知專用
     ev_halt: t("tr.ov.evHaltAuto"), ev_halt_n: t("tr.ov.evRestartStoppedNote"),   // 本機的 lib 隨 app 出貨:0.1.27 起 HALT 是完全凍結
     ev_order_error: t("tr.ov.evErr"), ev_order_error_n: t("tm.evOrderErrNote"),
+    ev_order_error_star: t("tm.evCloseAllFail"), ev_order_error_star_n: t("tm.evCloseAllFailNote"),
     ev_execution_interrupted: t("tr.ov.evExecInterrupted"), ev_execution_interrupted_n: t("tr.ov.evExecInterruptedNote"),
     ev_execution_interrupted_hang: t("tr.ov.evHaltAuto"), ev_execution_interrupted_hang_n: t("tm.evExecHangNote", { keys: "{keys}" }),
     ev_reconciler_hang_halted: t("tr.ov.evHaltAuto"), ev_reconciler_hang_halted_n: t("tm.evHangHaltedNote"),
@@ -7191,9 +7212,11 @@ function poSigTable(r, stored, states, mode) {
     // 保證金進場列(SPEC §3.2;lib 2026-11-20-d 起帶 leg):短附註,修法在合計列底下講一次(trLevFoot)。減碼、平倉腿與沒有 leg 的舊列照全文
     const lev = !cd && !bsc && !closeAll && le.kind !== "order_unconfirmed" && !TR_TW_NOTICE[le.kind] && le.leg === "entry" && trLevMarginRow(trOrderErrParse(err, le), le);
     errLines.push({ lev, loud });
-    const plain = lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? "tr.ov.evUnconfirmedCloseAllNote"   // close_all 優先(同網頁)
+    const say = cd || bsc ? null : trCloseRowText(le);
+    const plain = say ? say.line : lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? "tr.ov.evUnconfirmedCloseAllNote"   // close_all 優先(同網頁)
       : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     const line = trEl("span", loud ? "pf-note err" : "pf-note past");
+    if (say && say.tip) line.title = say.tip;
     // 節流中的重複失敗只更新那一列的 last_at／count(4647a2e):時間寫最後一次失敗;哪一筆還在失敗照舊看 ts(trLiveOrderErrs)
     if (!loud) { const stamp = trErrStamp(le.last_at || le.ts, Date.now()); if (stamp) line.appendChild(trEl("span", "ts mono", stamp)); }
     // 不可信輸入(機器回報的原文):截長、走文字節點
@@ -8371,7 +8394,7 @@ function trCtpUbDirect(S, u, rows, err) {
   const off = trCtpOffBox("del-alt");
   confirmBox(trUbMark({ title: t("ctp.ubDirect"), opener: TR_UB_OPENER, lead, lines, extra: off.el, ok: t("ctp.ubDirGo"), onOk: () => {}, stay: true,
     onCancel: () => { if (S.ub === u) trUbShow(S); },
-    alt: { label: t("ctp.ubDirGo"), danger: true, stay: true, disabled: true, onOk: () => { if (off.cb.checked) { off.cb.disabled = true; trCtpUbDirectRun(S, u, rows); } } } }));
+    alt: { label: t("ctp.ubDirGo"), danger: true, stay: true, disabled: true, onOk: () => { if (off.cb.checked) { off.cb.disabled = true; trackFeature("ctpro_tick"); trCtpUbDirectRun(S, u, rows); } } } }));
   u.box = true;
 }
 async function trCtpUbDirectRun(S, u, rows) {
@@ -9393,6 +9416,34 @@ function trStrategyFailedNoteKey(d) {
   return /\bDataAccessError\b/.test(d && typeof d.error === "string" ? d.error : "") ? "tr.ov.evStrategyFailedNoData" : "tr.ov.evStrategyFailedNote";
 }
 const trEvPayload = (ev) => (ev.payload && typeof ev.payload === "object" ? ev.payload : ev.data && typeof ev.data === "object" ? ev.data : ev);   // 機器事件的欄位叫 payload(runtime/events.py);data 是平台格式
+// 全部平倉刻意沒送單的那列(manager/flatten):認得的券商＋原因才有自己的句子。同 main.js p1ManualClose、api agent_overview._error_events
+function trManualCloseKnown(e) {
+  if (!e || e.kind !== "manual_close_required") return false;
+  const r = e.reason == null ? "identity" : e.reason;
+  return (e.exchange === "capital" && ["identity", "snapshot_lag", "queued"].indexOf(r) >= 0) || ((e.exchange === "president" || e.exchange === "sinopac") && r === "snapshot_lag");
+}
+// 平台那一則講的是不是這一列:同一家、同一組商品、同一個台北日(api 就照這三樣去重,一天只發一則)
+function trManualCloseSame(ev, e) {
+  if (!ev || ev.type !== "manual_close_required" || typeof ev.ts !== "number") return false;
+  const d = trEvPayload(ev), ms = trMs(e.ts), day = (x) => new Date(x + 8 * 3600000).toISOString().slice(0, 10);
+  const syms = (x) => [...new Set(String(x.symbols || "").split(",").map((s) => s.trim()).filter(Boolean))].sort().join();
+  return ms != null && d.exchange === e.exchange && syms(d) === syms(e) && day(ev.ts * 1000) === day(ms);
+}
+/* 平倉沒做成、有自己句子的列 → { head, note, code, tip, line }(事件列用 head／note／code,部位表用 line);其他 null。
+   三種:刻意沒送單(trEventText 那一句)、CTPro 送單設定讀不到、整家沒平成("*",十幾種原因用戶能做的都一樣,原文留在 tip) */
+function trCloseRowText(e) {
+  if (!e || typeof e !== "object") return null;
+  const raw = String(e.error || e.message || "");
+  if (trManualCloseKnown(e)) { const [head, note, , , code] = trEventText("manual_close_required", e); return { head, note, code, tip: null, line: head + (note ? " — " + note : "") }; }
+  if (e.kind === "manual_close_required" && e.reason === "ctpro_route_unreadable") {
+    const s = t("ctp.evRouteBad"); return { head: t("tr.ov.evErr"), note: s, code: e.symbol === "*" ? null : String(e.symbol || "").split(",").join(", "), tip: null, line: s };
+  }
+  if (e.kind != null || e.symbol !== "*" || !TR_CLOSE_STAR_RE.test(raw) || trCloseDeferred(e, false)) return null;
+  const id = String(e.exchange || "").replace(/__a\d{1,3}$/, "");
+  const v = Object.prototype.hasOwnProperty.call(TR_BROKER_KEY, id) || Object.prototype.hasOwnProperty.call(CX_VENUES, id) ? trReadVenue(id) : null;
+  const say = (k) => (v ? trVenueFill(t(k), v) : t(k + "Any")), head = say("tr.ov.evCloseAllFail"), note = say("tr.ov.evCloseAllFailDo");
+  return { head, note, code: null, tip: trOrderErrRaw(raw), line: head + (LANG === "zh" ? "" : " ") + note };
+}
 /* 「沒有 Blave 資料權限,這一輪沒跑」那幾列裡最新的一筆(只有它接出口鈕,舊的同類列只留字);本機視角才有(雲端機不設 BLAVE_DATA_ACCESS)。沒有 → null */
 function trEvGateEv(events, local) {
   if (!local || !Array.isArray(events)) return null;
@@ -9853,6 +9904,7 @@ function trOvEvents(r, z) {
       push(ms, (body) => trCtproEvRow(body, e, !!back)); return;
     }
     if (back) return;
+    if (TR.env === "cloud" && trManualCloseKnown(e) && ui.some((ev) => trManualCloseSame(ev, e))) return;   // 平台事件流已經有同一句
     if (e.kind === "ctpro_owner_unknown") {   // 帳戶設定檔讀不到滿 10 分鐘(manager/reconciler,稽核 int025 P3-B):不是一筆拒單,不帶機器原文
       push(ms, (body) => { body.appendChild(trEl("span", "err", t("ctp.evOwner"))); body.append(" ", trEl("span", "dim", "— " + t("ctp.evOwnerNote"))); });
       return;
@@ -9885,6 +9937,8 @@ function trOvEvents(r, z) {
         if (cd.note && (cd.cancel || e.clock === "unmeasured" || e.clock === "far")) body.append(" ", trEl("span", "dim", "— " + t(cd.note)));
         return;
       }
+      const say = trCloseRowText(e);
+      if (say) { trEvBody(body, say.head, say.note, trEvLevel("order_error", e), say.tip, e.count, say.code); return; }
       body.appendChild(trEl("span", trEvClass(trEvLevel("order_error", e)), t("tr.ov.evErr")));
       trEvCount(body, e.count);   // lib/portfolio._record_order_error 同標的同原因併成一列、累加 count
       if (strat) body.append(" ", strat);

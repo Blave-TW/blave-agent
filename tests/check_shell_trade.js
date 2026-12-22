@@ -497,7 +497,13 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     const fill = (ex, sym, ts, q = 1) => ({ ts, exchange: ex, symbol: sym, legs: [{ executed_qty: q }] }), star = (o) => L([CA("*", "capital")], P(), Object.assign(ctx(["TMF"], false), { orders: [o] })).size;
     ok("平倉失敗的 \"*\"(整家沒讀到):之後那家台灣期貨又成交過 → 是過去的事,暫停時不再冒出來;之前的成交、別家的、沒成交的不算(CTPro 實機 12-22)",
       star(fill("capital", "TMF", "2026-09-22T05:00:18")) === 0 && star(fill("capital", "TM2701", "2026-09-22T05:00:18")) === 0
-      && star(fill("capital", "TMF", "2026-09-20T05:00:18")) === 1 && star(fill("president", "TMF", "2026-09-22T05:00:18")) === 1 && star(fill("capital", "TMF", "2026-09-22T05:00:18", 0)) === 1); }
+      && star(fill("capital", "TMF", "2026-09-20T05:00:18")) === 1 && star(fill("president", "TMF", "2026-09-22T05:00:18")) === 1 && star(fill("capital", "TMF", "2026-09-22T05:00:18", 0)) === 1);
+    const two = (...o) => L([CA("*", "capital")], P(), Object.assign(ctx(["TMF", "MXF", "BTCUSDT"], false), { orders: o })).size, at = "2026-09-22T05:00:18";
+    ok("…還開著的每個台指期商品之後都成交過才收掉:微台成交過、小台還沒 → 照掛;別的幣不算",
+      two(fill("capital", "TMF", at)) === 1 && two(fill("capital", "TMF", at), fill("capital", "MTX2701", at)) === 0 && two(fill("capital", "TMF", at), fill("president", "MXF", at)) === 1);
+    ok("平倉失敗一列講兩個商品(MXF,TMF):掛在還開著的那一列;小台已經平了就掛微台",
+      [...L([CA("MXF,TMF", "capital")], P(), ctx(["MXF", "TMF"], false)).keys()].join() === "MXF" && [...L([CA("MXF,TMF", "capital")], P(), ctx(["TMF"], false)).keys()].join() === "TMF"
+      && L([CA("MXF,TMF", "capital")], P(), ctx([], false)).size === 0); }
   ok("接線:總訊號部位表吃 trLiveOrderErrs(每列各掛一筆、\"*\" 放表底);pending = 會觸發下單的列,口數列差 1 口也算(用 lot,不是 !gs);舊的單筆版本退場",
     /trLiveOrderErrs\(r\.order_errors, pending, \{ open: openSet, twOpen: /.test(src) && /if \(acts\) pending\.add\(sym\);/.test(src) && !/\(!gs && Math\.round/.test(src)
     && !/function trLiveOrderErr\(/.test(src) && /const host = rowOf\[key\];/.test(src));
@@ -1368,8 +1374,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /const TR_BROKER_KEY = \{ capital: "tr\.ov\.brokerCapital", president: "tr\.ov\.brokerPresident", sinopac: "tr\.ov\.brokerSinopac", touchance: "tr\.ov\.brokerTouchance" \};/.test(src) 
       && /Object\.prototype\.hasOwnProperty\.call\(TR_BROKER_KEY, d\.exchange\) \? TR_BROKER_KEY\[d\.exchange\] : "tr\.ov\.brokerOther"/.test(src));
     ok("…整句與 api notify.py _MANUAL_CLOSE_SNAPSHOT_LAG 逐字同(去掉 🚨、{broker_zh} → {broker});券商短名同 _VENUE_NAMES",
-      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：部位資料還沒跟上剛送的單。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
-      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: position data lags the last order. In a minute, press “Pause and Close Positions” again, or close at your broker." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
+      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
+      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
       && SZ.zh["tr.ov.brokerCapital"] === "群益" && SZ.zh["tr.ov.brokerPresident"] === "統一" && SZ.en["tr.ov.brokerCapital"] === "Capital" && SZ.en["tr.ov.brokerPresident"] === "President" && SZ.zh["tr.ov.brokerOther"] === "這家券商" && SZ.en["tr.ov.brokerOther"] === "your broker"); }
   { // 設計稽核可後修 §3-1:雲端的投資組合策略那句講真話;L3:框開著時變成讀不到設定 → 送出前再擋一次;L2:=absent 講明
     ok("order-copy #12 沒撥過款的投資組合策略:金額表那一列講「要先更新」(雲端 tr.typeCHost、本機 tr.typeC),tr.cloud.typeC 退役", /if \(locked\) first\.appendChild\(trEl\("span", "pf-note", cloud \? t\("tr\.typeCHost"\) : t\("tr\.typeC"\)\)\);/.test(src) && !/tr\.cloud\.typeC/.test(src));
@@ -2797,6 +2803,29 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const heads = pe.filter((n) => n.textContent === "tr.ov.evErr" && n.tag === "span").map((n) => n.className);
         ok("模擬拒單事件列標題 hl(P2),真帳戶 err(P1);api 沒帶 level 時 trEvLevel 同 level_for",
           J(heads.sort()) === J(["err", "hl"]) && vm.runInContext("trEvLevel('order_error', { exchange: 'paper' }) === 2 && trEvLevel('order_error', { exchange: 'okx' }) === 1 && trEvLevel('order_error') === 1", ctx), J(heads)); }
+      { // 平倉沒做成的列(spec ctpro-guide-review §7.2、§7.3):不印機器原文
+        const MC = (o) => ({ ts: now - 20, symbol: "MXF,TMF", symbols: "MXF,TMF", exchange: "capital", kind: "manual_close_required", reason: "snapshot_lag", error: "close-all: RAW", ...o });
+        const ST = (ex, o) => ({ ts: now - 20, symbol: "*", exchange: ex, error: "close-all: get_positions failed: RAW", ...o });
+        const evOf = (env, ui, ...errs) => { ctx.TR = { env, st: { report: { order_errors: errs } }, list: [], ov: { days: 7, ui, uiErr: false } }; ctx.CX_VENUES = { binance: { label: "Binance" } };
+          return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids[r.kids.length - 1], n = flat(b).find((x) => x.className === "dim"); return { t: b.textContent.trim(), tip: n ? n.title : "", cls: b.kids[0].className }; }); };
+        const lag = evOf("local", [], MC())[0], que = evOf("local", [], MC({ reason: "queued", until: 1793899200 }))[0], idn = evOf("local", [], MC({ reason: "identity" }))[0];
+        ok("這台電腦:快照落後、排隊、身分三種走 trEventText 那一句,紅字、帶標的,不印原文",
+          lag.t === 'tr.ov.evManualCloseLag|{"broker":"tr.ov.brokerCapital"} MXF, TMF' && lag.cls === "err" && /^tr\.ov\.evManualCloseQueued\|/.test(que.t) && idn.t === "tr.ov.evManualClose MXF, TMF — tr.ov.evManualCloseNote"
+          && ![lag, que, idn].some((x) => /RAW|evErr/.test(x.t)), J([lag, que, idn]));
+        const odd = evOf("local", [], MC({ exchange: "president", reason: "identity" }))[0], rt = evOf("local", [], MC({ reason: "ctpro_route_unreadable", symbol: "*", symbols: "*" }))[0];
+        ok("認不得的組合照舊印原文(統一沒有身分問題);送單設定讀不到有自己的句子、不印 *", /RAW/.test(odd.t) && rt.t === "tr.ov.evErr — ctp.evRouteBad", J([odd, rt]));
+        const pf = { ts: now - 20, type: "manual_close_required", data: { exchange: "capital", symbols: "TMF,MXF", reason: "snapshot_lag" } };
+        ok("看雲端:平台有同一則就不再畫機器那一列;平台沒有(讀不到、別家、別的商品、前一天的)照畫",
+          evOf("cloud", [pf], MC()).length === 1 && evOf("cloud", [], MC()).length === 1 && evOf("cloud", [{ ...pf, data: { ...pf.data, symbols: "TXF" } }], MC()).length === 2
+          && evOf("cloud", [pf], MC({ exchange: "president" })).length === 2 && evOf("cloud", [{ ...pf, ts: pf.ts - 86400 }], MC()).length === 2 && evOf("cloud", [pf], ST("binance")).length === 2);
+        const s1 = evOf("local", [], ST("capital"))[0], s2 = evOf("local", [], ST("binance"))[0], s3 = evOf("local", [], ST("*"))[0], s4 = evOf("local", [], ST("paper"))[0], s5 = evOf("cloud", [], ST("binance__a2", { error: "close-all spot: scope read failed: RAW" }))[0];
+        const say = (x) => x.t.replace(/ — /, "|").split("|");
+        ok("整家沒平成(*):認得的交易所用有名字的那組、* 與模擬用 Any;標題+說明、不印 *,原文留在滑鼠提示",
+          J(say(s1)) === J(["tr.ov.evCloseAllFail", "tr.ov.evCloseAllFailDo"]) && J(say(s2)) === J(say(s1)) && J(say(s5)) === J(say(s1)) && J(say(s3)) === J(["tr.ov.evCloseAllFailAny", "tr.ov.evCloseAllFailDoAny"]) && J(say(s4)) === J(say(s3))
+          && s1.tip === "get_positions failed: RAW" && s1.cls === "err" && s4.cls === "hl", J([s1, s2, s3, s4, s5]));
+        ok("…帶 kind、有標的、或取消延後的列不算整家沒平成", !/evCloseAllFail/.test([evOf("local", [], ST("capital", { kind: "x" })), evOf("local", [], ST("capital", { symbol: "TMF" })),
+          evOf("local", [], ST("capital", { error: "close-all: 開盤前已按啟動下單,延後的台指期平倉取消" })), evOf("local", [], ST("capital", { error: "boom" }))].map((x) => x[0].t).join("\n")));
+        ctx.CX_VENUES = {}; }
       const fills = all.find((n) => n.className === "pf-acts ev-fills"), link = fills && fills.kids.find((k) => k.tag === "button");
       ok("§1.4 標題列右側「成交 N 筆 ·」+ 看交易歷史:在 .pf-sec 的 .pf-acts 槽、數字 .mono、用複數 key(2 筆)", !!fills && all.find((n) => n.className === "pf-sec").kids.includes(fills)
         && fills.kids[0].kids.some((k) => k && k.className === "mono" && k.textContent === "2") && fills.kids[0].textContent.includes("tr.ov.evFills")

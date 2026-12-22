@@ -1054,7 +1054,8 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         logging.error(f"[{vid}] CTPro close-all: route unreadable ({type(e).__name__}) — nothing written")
         keys = ",".join(sorted(roots)) or "*"
         _record_order_error(keys, vid, "close-all: CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，"
-                                       "再按「改由 Blave 直接平」。",
+                                       "再按「改由 Blave 直接平」。 / Not closed: Blave can’t read the CTPro settings. "
+                                       "Turn off “交易進行中” (trading on) in CTPro, then close at your broker.",
                             {"kind": "manual_close_required", "symbols": keys, "reason": "ctpro_route_unreadable",
                              "exits": ["direct"]})
         for root in roots or {"*"}:
@@ -1514,10 +1515,9 @@ def _flatten():
                 for k in ledger:
                     _note(vid, k, "snapshot_lag")
             _record_order_error(keys or "*", vid,
-                                "close-all: 部位快取還沒跟上剛才送出的單,這一次沒有平這家(避免把舊部位再平一次變成反向開倉),"
-                                "請稍後再按一次全部平倉,或到券商下單軟體手動平倉 / positions here were not closed: the "
-                                "position snapshot has not caught up with the order just sent (closing on it again could "
-                                "open the reverse). Press Close all again in a minute, or close at the broker.",
+                                "close-all: 還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」，或到券商平倉。 / "
+                                "not closed: the latest positions have not been read yet. Press Pause and Close Positions "
+                                "again in a minute, or close at the broker.",
                                 {"kind": "manual_close_required", "symbols": keys, "reason": "snapshot_lag"})
             errors += 1
             sweep_ok = False
