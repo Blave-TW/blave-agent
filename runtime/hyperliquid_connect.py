@@ -29,8 +29,8 @@ Files (both in <base>/credentials, every write under <workspace>/.env.lock, repl
     "keys" only.
   hyperliquid_public.json (no secret): {"v": 1, "short", "network" (where the keys were made: lib/hl_sign.check_network), "retired": [agent, …], "keys": {agent: {"account", "main",
     "name", "valid_until"}}, "pending": {agent: {"account", "name", "valid_until", "created_at", "issued_at",
-    "pending_id", "cmd_id", "renew_main"?, "wallet"?}}, "revocable": {account: {"name", "main" (null: not known)}} (revoke_name; a
-    bare name in an older file)} — what this module and portfolio_reporter (hl_addresses) read.
+    "pending_id", "cmd_id", "renew_main"?, "wallet"?}}, "revocable": {account: {"name", "main" (null: not known),
+    "older"?: [{"name", "main"}, …] (newest first)}} (revoke_name; a bare name in an older file)} — what this module and portfolio_reporter (hl_addresses) read.
 """
 import json
 import os
@@ -445,8 +445,9 @@ def lib_ready(workspace=None):
 
 
 def _keygen_args(args):
-    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add", "main_address"}:
-        raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at, can_add, main_address")
+    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add", "main_address", "agent_name"}:
+        raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at, can_add, main_address, "
+                         "agent_name")
     account, pid, purpose, issued = (args.get(k) for k in ("account", "pending_id", "purpose", "issued_at"))
     if not (account == "new" or isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)):
         raise ValueError("UNKNOWN: bad account")
@@ -463,7 +464,10 @@ def _keygen_args(args):
         signer = signer.lower() if isinstance(signer, str) else ""
         if purpose != "revoke" or not _ADDR_RE.fullmatch(signer):
             raise ValueError("UNKNOWN: bad main_address")
-    return account, pid, purpose, issued, args.get("can_add"), signer
+    wanted = args.get("agent_name")
+    if wanted is not None and not (purpose == "revoke" and isinstance(wanted, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", wanted)):
+        raise ValueError("UNKNOWN: bad agent_name")
+    return account, pid, purpose, issued, args.get("can_add"), signer, wanted
 
 
 def _bound_main(account):
@@ -548,7 +552,7 @@ def _one_main(*addresses):
     return main if isinstance(main, str) and _ADDR_RE.fullmatch(main) else None
 
 
-def revoke_name(pub, account, signer=None):
+def revoke_name(pub, account, signer=None, wanted=None):
     """The name a revoke approves a throwaway address under (§3.9 E, audit VK-1): the API wallet that is to go — the
     last pending one that was refused or expired, or the one unbound or renewed away — never one in use.
     WALLET_IN_USE when a key bound or waiting here could be that wallet: nothing is revoked, and the page must not send
@@ -559,12 +563,14 @@ def revoke_name(pub, account, signer=None):
     name recorded since is not its. `signer`: the main address that will sign the revoke (the api's word; None = an api
     that does not send it). The approval replaces the name under that address, which on an old signing page is not the
     one on record here, so a key under it counts too (audit hl-api-shell-026-b2 P2-3).
+    `wanted`: the name of the one to go when it is not the newest (a wallet a renewal replaced stays approved for its 180
+    days, beside the next one). Not on record for that signer = no record, never another wallet's name.
     The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
-    possible again (audit hl-machine-026 P2-2). The next bind, refusal or unbind of the account replaces it."""
-    rec = (pub.get("revocable") or {}).get(account)
-    if isinstance(rec, str):   # before the main address was kept
-        rec = {"name": rec}
-    rec = rec if isinstance(rec, dict) else {}
+    possible again (audit hl-machine-026 P2-2). The next refusal, renewal or unbind of the account moves it to `older` (_mark_revocable)."""
+    rows = _revocable_rows(pub, account)
+    if wanted:
+        rows = [r for r in rows if r.get("name") == wanted and _one_main(r.get("main")) == signer]
+    rec = rows[0] if rows else {}
     name = rec.get("name") if isinstance(rec.get("name"), str) and rec["name"] else None
     main = _one_main(rec.get("main"))
     what = name or f"the wallet {account} had (its name is not on record)"
@@ -586,18 +592,36 @@ def revoke_name(pub, account, signer=None):
     return name
 
 
+REVOCABLE_MAX = 16   # per account; names are two per main address, so only failed connects by many wallets get there
+
+
+def _revocable_rows(pub, account):
+    """The wallets of `account` a revoke is for, newest first."""
+    rec = (pub.get("revocable") or {}).get(account)
+    if isinstance(rec, str):   # before the main address was kept
+        rec = {"name": rec}
+    if not isinstance(rec, dict):
+        return []
+    older = rec.get("older")
+    return [rec, *(r for r in (older if isinstance(older, list) else []) if isinstance(r, dict))]
+
+
 def _mark_revocable(pub, account, name, *mains):
     """`mains`: every main address known for that wallet; kept only when they agree (_one_main). A name not known (a
-    rebuilt public file) is kept as null: its main address still tells it from the keys in use."""
+    rebuilt public file) is kept as null: its main address still tells it from the keys in use. The ones recorded before
+    stay in `older`: still approved, except one of the same name and main address, which this one replaced. One without a
+    name or a main address does not (a connect nobody signed): no revoke could be told to go for it."""
     if isinstance(account, str):
-        pub["revocable"] = dict(pub.get("revocable") or {},
-                                **{account: {"name": name if isinstance(name, str) and name else None, "main": _one_main(*mains)}})
+        rec = {"name": name if isinstance(name, str) and name else None, "main": _one_main(*mains)}
+        was = [{"name": r.get("name"), "main": _one_main(r.get("main"))} for r in _revocable_rows(pub, account)]
+        older = [r for r in was if r["name"] and r["main"] and r != rec][:REVOCABLE_MAX - 1]
+        pub["revocable"] = dict(pub.get("revocable") or {}, **{account: dict(rec, older=older) if older else rec})
 
 
 def keygen(args, cmd_id):
     """The hyperliquid_keygen handler; the ack's result, or ValueError("<CODE>: …")."""
     cl = _cl()
-    account, pid, purpose, issued, can_add, signer = _keygen_args(args)
+    account, pid, purpose, issued, can_add, signer, wanted = _keygen_args(args)
     if not isinstance(cmd_id, str) or not cmd_id:
         raise ValueError("UNKNOWN: hyperliquid_keygen needs its command id (the final result goes back on it)")
     if cl._local_mode():
@@ -615,7 +639,7 @@ def keygen(args, cmd_id):
     _repair()
     pub = read_public()
     if purpose == "revoke":
-        name = revoke_name(pub, account, signer)
+        name = revoke_name(pub, account, signer, wanted)
     else:
         mine = [(a, p) for a, p in pub["pending"].items() if p.get("account") == account]
         if any(not isinstance(p.get("issued_at"), int) or issued <= p["issued_at"] for _, p in mine):

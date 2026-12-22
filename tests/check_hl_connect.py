@@ -27,6 +27,8 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     bound account has its key, or none is bound
   Y an unbind whose store did not read says the key is left; a later tick or unbind takes it out, never one .env names
   Z a revoke with main_address: the wallet that signs it has a key under that name here → WALLET_IN_USE
+  L a renewed-away wallet stays valid on Hyperliquid for its 180 days: after renewals and an unbind the record still has
+    it, agent_name picks it (without one: the newest, as before), its private key is gone
   W another exchange bound between the keygen and the signature: can_add is asked again before .env is written →
     refused SINGLE_ONLY, the other exchange untouched, the approved wallet still to be revoked
   M only the paper account, off the list, a cloud machine: waiting, expired, refused or failed it stays as it is; bound,
@@ -1413,6 +1415,57 @@ N += 1
 r = keygen(account="new", n=N, main_address=MAIN2)
 check(got == ["UNKNOWN"] * 5 and isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before,
       "Z not an address, or on a connect → refused, nothing made", (got, r))
+
+# ── L the wallet a renewal replaced (-a) is still approved: the record of the next one (-b) must not push it out ──────
+B1, B2 = two_accounts()
+A_NAME = load(PUBLIC)["keys"][B1]["name"]
+r = renew("hyperliquid", MAIN)
+B_NAME, B_KEY = r["agent_name"], r["agent_address"]
+check(revoke_by("hyperliquid", main_address=MAIN, agent_name=A_NAME) == A_NAME and revoke_by("hyperliquid", main_address=MAIN, agent_name=B_NAME) == "WALLET_IN_USE",
+      "L renewed, still bound: the replaced one can be revoked by name, the one in use cannot")
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid"}})
+vault, pub = load(VAULT), load(PUBLIC)
+check(A_NAME != B_NAME and not {B1, B_KEY} & set(vault["keys"]) and {B1, B_KEY} <= set(pub["retired"]), "L renewed, then unbound: both private keys are gone", list(vault["keys"]))
+got = [revoke_by("hyperliquid", main_address=MAIN, agent_name=n) for n in (A_NAME, B_NAME, A_NAME)]
+check(got == [A_NAME, B_NAME, A_NAME], "L …each of the two can be revoked, and again when it was not signed", (got, pub["revocable"]))
+check(revoke_by("hyperliquid", main_address=MAIN) == B_NAME == revoke_by("hyperliquid"), "L …no name sent (an older api): the newest, as before")
+before = snap()
+got = [revoke_by("hyperliquid", main_address=m, agent_name=n) for m, n in ((MAIN, "blave-other-a"), (MAIN3, A_NAME))]
+check(got == ["WALLET_IN_USE"] * 2 and snap() == before, "L a name not on record, or under another main wallet: as with no record beside another account's key: refused, nothing made", got)
+got = [revoke_by("hyperliquid", main_address=MAIN, agent_name=n) for n in ("", 5, "a b", "x" * 33, [A_NAME])]
+N += 1
+r = keygen(account="hyperliquid__a2", n=N, agent_name=A_NAME)
+check(got == ["UNKNOWN"] * 5 and isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before, "L not a name, or on a connect → refused, nothing made", (got, r))
+N += 1
+r = keygen(account="new", n=N, can_add=True)   # connected again: -a once more, which replaces the old -a on Hyperliquid
+check(r["agent_name"] == A_NAME and revoke_by("hyperliquid", main_address=MAIN, agent_name=A_NAME) == "WALLET_IN_USE"
+      and revoke_by("hyperliquid", main_address=MAIN, agent_name=B_NAME) == B_NAME, "L …connected again under -a: -a is refused, -b still goes")
+B1, B2 = two_accounts()
+for _ in range(3):
+    renew("hyperliquid", MAIN)
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid"}})
+rec = load(PUBLIC)["revocable"]["hyperliquid"]
+names = [rec["name"], *(x["name"] for x in rec.get("older") or [])]
+check(sorted(n[-2:] for n in names) == ["-a", "-b"], "L three renewals: one record per name, not per renewal", rec)
+
+# The record as it was left before this fix (testnet, 2026-12-22): -b only, no key here. Connecting again is under -a,
+# which replaces the lost one on Hyperliquid; unbound, that -a and the -b on record can both be revoked.
+two_accounts()
+pub, vault = load(PUBLIC), load(VAULT)
+mine = next(a for a, v in pub["keys"].items() if v["account"] == "hyperliquid")
+A_NAME = pub["keys"].pop(mine)["name"]
+vault["keys"].pop(mine)
+B_NAME = A_NAME[:-1] + "b"
+pub.update(retired=[mine], revocable={"hyperliquid": {"name": B_NAME, "main": MAIN}})
+write_public(json.dumps(pub).encode())
+with open(VAULT, "w") as fh:
+    json.dump(vault, fh)
+got = [revoke_by("hyperliquid", main_address=MAIN, agent_name=n) for n in (A_NAME, B_NAME)]
+r = renew("hyperliquid", MAIN)
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid"}})
+check(A_NAME.endswith("-a") and got[0] in ("NO_ACCOUNT", "WALLET_IN_USE") and got[1] == B_NAME and r["agent_name"] == A_NAME
+      and [revoke_by("hyperliquid", main_address=MAIN, agent_name=n) for n in (A_NAME, B_NAME)] == [A_NAME, B_NAME],
+      "L a record from before this fix: the lost -a is not revocable as it is; connected again and unbound, both are", (got, r, load(PUBLIC)["revocable"]))
 
 # ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4): asked again before .env ──────
 OKX = "OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n"
