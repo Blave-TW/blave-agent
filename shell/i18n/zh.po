@@ -3450,6 +3450,9 @@ msgstr "「平倉並解除」會平掉帳戶上所有部位，含你手動開的
 msgid "tr.ub.keep"
 msgstr "「自己處理並解除」後，策略從此不管這些部位。接回同一帳戶時算手動部位，策略可能重複開倉。"
 
+msgid "tr.ub.cantBlave"
+msgstr "Blave 平不了這個帳戶的部位。"
+
 msgid "tr.ub.keepOld"
 msgstr "要自己到{venue}處理。"
 
@@ -11535,7 +11538,7 @@ msgid "cx.hl.wait"
 msgstr "到授權頁用錢包簽名…"
 
 msgid "cx.hl.reopen"
-msgstr "重新打開"
+msgstr "打開授權頁"
 
 # 設定 › 帳戶那一列、頁首自動暫停原因旁的鈕
 msgid "cx.hl.renew"
@@ -11568,7 +11571,7 @@ msgstr "Blave 沒有接上這把 API 錢包。"
 msgid "cx.hl.renewGo"
 msgstr "用錢包續期"
 
-# 存的是主錢包私鑰、不是這個帳戶授權的、明文:同一顆鈕改叫這個
+# 不是這個帳戶授權的、明文:同一顆鈕改叫這個
 msgid "cx.hl.reconnect"
 msgstr "重新連接"
 
@@ -11578,6 +11581,30 @@ msgstr "續期「{name}」"
 
 msgid "cx.hl.reconnectTitle"
 msgstr "重新連接「{name}」"
+
+# 存的是主錢包私鑰(設計 hl-web-design-review §8.3):同一顆鈕、單帳戶的框標題
+msgid "cx.hl.change"
+msgstr "換錢包"
+
+# 框標題,多帳戶
+msgid "cx.hl.changeTitle"
+msgstr "換「{name}」的錢包"
+
+msgid "cx.hl.changeNoteLocal"
+msgstr "這把主錢包私鑰存進過這台電腦，它能提走全部資金。建議換到新錢包。"
+
+msgid "cx.hl.changeNoteCloud"
+msgstr "這把主錢包私鑰存進過這台主機，它能提走全部資金。建議換到新錢包。"
+
+# 編號清單的三步;框的主鈕就是〔解除連接〕
+msgid "cx.hl.change1"
+msgstr "到 Hyperliquid 平掉部位，把資金移到新錢包。"
+
+msgid "cx.hl.change2"
+msgstr "回來按「解除連接」，刪掉這把私鑰。"
+
+msgid "cx.hl.change3"
+msgstr "用新錢包連接。之後 Blave 只存 API 錢包的私鑰，它不能提領。"
 
 # 只能連一個帳戶、已經連著別的(設計 hl-web-design-review §3.7);{name} = 現在連著的那一家
 msgid "cx.hl.otherCloud"
@@ -11658,12 +11685,12 @@ msgstr "不是這個帳戶授權的"
 msgid "tr.hl.plain"
 msgstr "私鑰以明文存放"
 
-# 自動暫停的原因,跟網頁同一句;旁邊接〔續期〕或〔重新連接〕
+# 自動暫停的原因,跟網頁同一句;旁邊接〔續期〕、〔重新連接〕或〔換錢包〕
 msgid "tr.hl.haltGone"
 msgstr "Hyperliquid 的 API 錢包已失效，新單與平倉都送不出去。"
 
 msgid "tr.hl.haltMainKey"
-msgstr "存的是主錢包私鑰，Blave 沒有用它下單。請把它當作已外洩。"
+msgstr "存的是主錢包私鑰，Blave 不會用它下單，平倉也不會送。"
 
 msgid "tr.hl.haltForeign"
 msgstr "API 錢包不是這個帳戶授權的，新單與平倉都送不出去。"
@@ -12454,6 +12481,19 @@ msgstr "要平倉請直接到 {venue} 平，要留著請 agent 查。"
 
 msgid "tm.evProtectUnaligned"
 msgstr "{venue} 上 {symbol} {side}的停損停利單數量沒能對齊，觸發時可能被交易所拒絕。"
+
+# 這台電腦自動暫停的系統通知內文(標題已講自動暫停);跟 lib/hl_sign 的四句同字(設計 hl-web-design-review §3.4)
+msgid "tm.evHaltHlGone"
+msgstr "Hyperliquid 的 API 錢包已失效，新單與平倉都送不出去。到設定按「續期」。"
+
+msgid "tm.evHaltHlMainKey"
+msgstr "存的是主錢包私鑰，Blave 不會用它下單。建議換到新錢包，到設定按「換錢包」。"
+
+msgid "tm.evHaltHlForeign"
+msgstr "API 錢包不是這個 Hyperliquid 帳戶授權的，新單與平倉都送不出去。到設定按「重新連接」。"
+
+msgid "tm.evHaltHlPlain"
+msgstr "API 錢包的私鑰以明文存放，Blave 沒有用它下單。到設定按「重新連接」。"
 
 msgid "tm.evHaltUnconfirmedNote"
 msgstr "有一筆單結果不明、可能已成交，什麼單都不送。不要手動補單，告訴 agent 成交多少再按「啟動下單」。"

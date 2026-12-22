@@ -69,7 +69,9 @@ const rigs = [];
   { const got = async (canAdd, account) => { const R = rig(); R.canAdd = canAdd; await R.connect({ account: account || "new" }); return R.kgArgs; };
     ok("1 can_add 照 api 的名單,問不到、不是 true 都送 false;續期不問", (await got(async () => true)).can_add === true && (await got(async () => { throw new Error("x"); })).can_add === false && (await got(async () => "yes")).can_add === false && (await got(async () => null)).can_add === false
       && !("can_add" in (await got(async () => { throw new Error("asked"); }, "hyperliquid"))));
-    const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"); ok("1 名單的答案由主行程問,畫面交不進來", /canAdd: async \(\) => \{ const b = await accountStatus\(\); return !!b && b\.can_add_local === true; \},/.test(mainSrc));
+    { const say = async (canAdd) => { const R = rig(); R.canAdd = canAdd; R.keygenErr = "SINGLE_ONLY"; return (await R.connect()).code; };
+      ok("1 機器說只能連一個:名單真的說不行才照講,問不到就講連不上", (await say(async () => false)) === "SINGLE_ONLY" && (await say(async () => null)) === "OFFLINE" && (await say(async () => { throw new Error("x"); })) === "OFFLINE"); }
+    const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"); ok("1 名單的答案由主行程問,畫面交不進來", /canAdd: async \(\) => \{ const b = await accountStatus\(\); return b \? b\.can_add_local === true : null; \},/.test(mainSrc));
     const R = rig(); R.api = () => ({ status: 409, body: { error_code: "OTHER_ACCOUNT_BOUND", venue: "binance" } }); const a = await R.connect({ env: "cloud" }); R.api = () => ({ status: 409, body: { error_code: "OTHER_ACCOUNT_BOUND", venue: "<b>" } });
     ok("1 雲端已綁別家:代碼與那一家帶給畫面,形狀不對的不帶", J(a) === J({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "binance" } }) && J(await R.connect({ env: "cloud" })) === J({ code: "OTHER_ACCOUNT_BOUND", detail: {} }), a); }
   ok("1 沒有貼金鑰這條路:trusted 的 credentials 也不收;解除綁定拿得掉", !D.argsOk("credentials", { env: { HYPERLIQUID_API_KEY: addr("a"), HYPERLIQUID_SECRET_KEY: key("1") } }, true)
@@ -144,6 +146,15 @@ const rigs = [];
   { const R = rig(); R.status = () => R.store(); R.stored = () => { R.clock += 36.5 * 60000; R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await until(() => Object.keys(R.keys()).length); await sleep(20);
     R.clock += 60000; await sleep(20); ok("4 …等的時候跨過 37 分鐘不提早收", R.hl.state().phase === "waiting", R.hl.state());
     R.status = () => ({ error: "DAEMON_DOWN" }); R.clock += 121000; ok("4 …之後問不到也會收", await R.phase("expired")); }
+  { // 稽核複稽 R1:重啟後的 daemon 手上沒有私鑰,狀態查詢搶在補交前面、回報已經列著新的那把
+    const go = async (secrets) => { const R = rig(); if (secrets) R.secrets = secrets; R.status = () => R.store(); R.report = { hl_addresses: { accounts: {} } };
+      R.stored = () => { R.started = 2; R.status = () => ({ phase: "expired" }); R.report = { hl_addresses: { accounts: { hyperliquid: { agent: addr("a") } } } }; return { ok: false, error: "UNKNOWN_RESULT" }; };
+      await R.connect(); await R.phase("bound"); const early = R.handed; for (let i = 0; i < 60; i++) { await R.hl.resync({ alive: true, startedAt: 2, report: R.report }); R.clock += 5000; } return [R, early]; };
+    const [A, early] = await go(); ok("4 從回報推出來的綁好不算交過:下一輪就補交,交一次就停", early === undefined && J(A.handed) === J([{ agent: addr("a"), secret: key("1") }]) && A.order.filter((x) => x === "secrets").length === 1 && !A.hl.keyLost().length, [A.order, A.hl.keyLost()]);
+    const [B] = await go(() => ({ ok: true, result: { secrets: 0, refused: 1 } })); ok("4 …一直交不進去:看得出這個帳戶的私鑰不見了", J(B.hl.keyLost()) === J(["hyperliquid"]), B.hl.keyLost()); }
+  { const R = rig(); R.status = () => { R.status = () => ({ error: "DAEMON_DOWN" }); return { phase: "bound" }; }; await R.connect(); await sleep(20); ok("4 綁好但沒說哪個帳戶、之後問不到:先等", R.hl.state().phase === "waiting");
+    R.clock += 121000; ok("4 …兩分鐘後照綁好收尾,帳戶留空、簽章頁也收到", await R.phase("bound") && R.hl.state().account === null && await until(() => R.posts.length === 2) && R.posts[1][1].phase === "bound", R.hl.state()); }
+  { const R = rig(); R.status = () => { R.status = () => ({ phase: "expired" }); return { phase: "bound" }; }; await R.connect(); await sleep(20); R.clock += 121000; ok("4 綁好但沒說哪個帳戶、接著重啟不記得:不會變成過期", await until(() => R.hl.state().phase !== "waiting") && R.hl.state().phase === "bound", R.hl.state()); }
   { const R = rig(); await R.connect(); await R.connect(); const seen = new Set(); R.status = (a) => { seen.add(a); return { phase: "pending" }; }; await sleep(30);
     ok("4 再按一次:舊那條不再問", J([...seen]) === J([addr("b")]), [...seen]); }
   { const R = rig(); R.status = () => ({ error: "DAEMON_DOWN" }); await R.connect(); await sleep(20); ok("4 問不到:繼續等", R.hl.state().phase === "waiting"); R.clock += 38 * 60000; ok("4 超過 37 分鐘:過期", await R.phase("expired")); }

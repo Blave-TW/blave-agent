@@ -16,7 +16,7 @@ const cutConst = (name) => { const i = src.indexOf("const " + name + " ="); if (
 const ctx = { t: (k) => k, trFmt: String, trCcy: () => "USDT", BITGET_VERIFIED_MODES: [], BITUNIX_VERIFIED_MODES: [], SINOPAC_LOCAL_ON: true, PAPER: "paper", String, Object, RegExp };
 vm.createContext(ctx);
 // 加密所的合約列換成帶交易所名的句 1(leverage-hint SPEC §3.1):trLevMarginRow 用真的 trVenueKind／CX_VENUES 判
-vm.runInContext([cutConst("TR_REJECT_TEXT"), cutConst("CX_VENUES")].concat(["trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trTwBroker", "trVenueKind", "trVenueLabel",
+vm.runInContext([cutConst("TR_HL_HALT"), cutConst("TR_REJECT_TEXT"), cutConst("CX_VENUES")].concat(["trHlTag", "trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trTwBroker", "trVenueKind", "trVenueLabel",
   "trLevContractSym", "trLevMarginRow", "trOrderErrText"].map(cutFn)).join("\n").replace(/^const /gm, "var "), ctx);
 
 const NEW_KEY = "tr.err.paperCash";
