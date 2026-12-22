@@ -633,6 +633,9 @@ const mkCtx = (brokers, libReady = true) => {
         const rb = d.boxes.pop(); next = { code: "MISMATCH", rows: [{ root: "TMF", book: 1, held: 2 }] }; rb.onOk(); await new Promise((r) => setTimeout(r, 5));
         const mb = d.boxes.pop(); next = { code: "OK" }; mb.onOk(); await new Promise((r) => setTimeout(r, 5));
         ok("2 改回:勾過再〔重新檢查〕不用重勾;口數不同那框之後要重新勾(可能又打開 CTPro 讓它送)", J(runs.map((x) => x[1])) === J([{ ctproOff: true }, { ctproOff: true }, null]) && !d.boxes.length, runs);
+        const nh = first(2, 2); runs.length = 0; next = { code: "NOT_HALTED" }; nh.extra.kids[0].checked = true; nh.onOk(); await new Promise((r) => setTimeout(r, 5));
+        const nb = d.boxes.pop(); next = { code: "OK" }; nb.onOk(); await new Promise((r) => setTimeout(r, 5));
+        ok("2 改回:「先暫停下單」那框之後也要重新勾(中間啟動過下單,CTPro 可能又打開了)", J(runs.map((x) => x[1])) === J([{ ctproOff: true }, null]) && !d.boxes.length, runs);
         d.trReport = () => ({});
         d.back("op", "MISMATCH", [{ root: "TMF", book: 1, held: 1 }]); const eq = d.boxes.pop();
         ok("2 改回:沒有一列對不上 → 講這一步沒完成,不叫人等 CTPro 或到券商處理", J(eq.lines) === J(["ctp.stepFail"]), eq.lines);
