@@ -366,7 +366,7 @@ check(acts["binance__a2"].get("hit") == [] and not acts["binance__a2"].get("move
       "D check_tamper(binance__a2): not CTPro's broker, nothing touched", acts["binance__a2"])
 check(acts["capital"].get("write", [None])[0] is True and acts["capital__a3"].get("write") == acts["capital"].get("write")
       and acts["capital__a3"].get("file") == acts["capital"].get("file") == "TXF1,Blave_TXF,0,0,0,0,0,4,0",
-      "D write_target(capital__a3) writes the same line write_target(capital) does (B_READY on in the test only)",
+      "D write_target(capital__a3) writes the same line write_target(capital) does (B_READY on)",
       {k: (a.get("write"), a.get("file")) for k, a in acts.items()})
 check(acts["binance__a2"].get("write") == "ValueError" and acts["binance__a2"].get("file") is None,
       "D write_target(binance__a2): refused, nothing written", acts["binance__a2"])

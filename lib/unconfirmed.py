@@ -90,6 +90,10 @@ class ParkUnreadable(RuntimeError):
     which orders are parked is unknown, so nothing is sent this round (fail-closed)."""
 
 
+class ParkBusy(ParkUnreadable):
+    """Another process holds the lock past LOCK_TIMEOUT_S — a running 全部平倉 does, all the way through (hold)."""
+
+
 def park_id(entry_or_err):
     """One id per parked order: the venue's order id, else ours."""
     g = entry_or_err.get if isinstance(entry_or_err, dict) else lambda k: getattr(entry_or_err, k, None)
@@ -112,7 +116,7 @@ def _take(fh, timeout):
             return
         except OSError:
             if deadline is not None and time.time() >= deadline:
-                raise ParkUnreadable(f"{LOCK_PATH} held by another process past {timeout}s")
+                raise ParkBusy(f"{LOCK_PATH} held by another process past {timeout}s")
             time.sleep(0.1)
 
 

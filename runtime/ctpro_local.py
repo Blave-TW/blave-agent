@@ -13,7 +13,9 @@ running reconciler.
   check   Deferred: `python -m lib.ctpro_route check <venue>` — the book against the account per product,
           and on a match each product's file written at the book (not an order: nothing moves).
   start   Deferred: `… verify` (still matched, files still at the book), then the route `on: true`.
-  back    Deferred: `… back` (book = account), then the route `on: false` — Blave sends again.
+  back    Deferred: `… back` (book = account), then the route `on: false` — Blave sends again. `ctpro_off: true`: the
+          user ticked that CTPro is off; without it any lot held comes back CONFIRM_OFF and the route stays.
+          `off_at` in the route file is when it was switched: direct closes wait for a read after it (lib settled_since_back).
 
 The last result of each op is kept in memory and shown as the status doc's `ctpro_local` (rows and codes,
 never the folder of another op). Not Windows → NOT_WINDOWS. This module imports nothing from the
@@ -56,7 +58,7 @@ SYNC_APP = {"My Drive": "Google Drive", "我的雲端硬碟": "Google Drive", "S
 # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES, except NOT_HALTED (the app shows it at once: the runtime's own refusal of
 # that name is never in the status, so the app must not wait for one)
 LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED", "FILE_STUCK", "NOT_OPEN",
-             "MULTI_ACCOUNT")
+             "MULTI_ACCOUNT", "CONFIRM_OFF", "PRODUCT")
 
 _busy = threading.Lock()
 _LAST = {}   # op → {code, rows, files, at}
@@ -247,7 +249,7 @@ def _set_folder(venue, folder):
 
 # ── the lib steps ────────────────────────────────────────────────────────────
 
-def _run_lib(op, venue):
+def _run_lib(op, venue, *said):
     """`python -m lib.ctpro_route <op> <venue>` → its JSON line (codes and numbers only). Desktop with several
     exchange accounts: run as the account that owns `venue` (BLAVE_ACCOUNT, as its reconciler runs), so the lots
     check reads that account's book, not the original account's; owner unreadable → READ_FAILED, never the wrong
@@ -266,7 +268,7 @@ def _run_lib(op, venue):
         env["BLAVE_ACCOUNT"] = owner
     try:
         # the same clean env every workspace child of the desktop daemon gets (command_listener._local_child_env)
-        r = subprocess.run([cl._workspace_python(), "-m", "lib.ctpro_route", op, venue], cwd=WORKSPACE,
+        r = subprocess.run([cl._workspace_python(), "-m", "lib.ctpro_route", op, venue, *said], cwd=WORKSPACE,
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=LIB_TIMEOUT_S, env=env, **cl._child_kw())
     except subprocess.TimeoutExpired:
@@ -286,7 +288,11 @@ def _run_lib(op, venue):
             and isinstance(x.get("book"), int) and isinstance(x.get("held"), int)]
     files = [f for f in d.get("files") or [] if f in tuple(f"Blave_{r}" for r in ROOTS)]
     # the Blave_*.txt the setup set aside (someone else wrote them): names only, the shape lib's quarantine matches
-    return {"code": code, "rows": rows, "files": files, "moved": _names(d.get("moved")), "stuck": _names(d.get("stuck"))}
+    exits = d.get("exits") if isinstance(d.get("exits"), list) else []   # CONFIRM_OFF: the products CTPro has not closed, [] when only holding
+    prods = d.get("prods") if isinstance(d.get("prods"), list) else []
+    return {"code": code, "rows": rows, "files": files, "moved": _names(d.get("moved")), "stuck": _names(d.get("stuck")),
+            "exits": [r for r in ROOTS if r in exits],
+            "prods": [r for r in ROOTS if r in prods]}   # PRODUCT: those no group in CTPro is set to
 
 
 def _names(v):
@@ -303,9 +309,9 @@ def _names(v):
     return out[:5]
 
 
-def _step(op, venue, folder):
+def _step(op, venue, folder, ctpro_off=False):
     _LAST[op] = {"code": "RUNNING", "at": int(time.time())}
-    res = _run_lib({"start": "verify"}.get(op, op), venue)
+    res = _run_lib({"start": "verify"}.get(op, op), venue, *(["ctpro-off"] if ctpro_off else []))
     if res["code"] == "OK" and op in ("start", "back"):
         if not _halted():
             res = {"code": "NOT_HALTED"}
@@ -317,6 +323,9 @@ def _step(op, venue, folder):
                 res = {"code": "NO_ROUTE"}   # the route moved while the lib checked the old one
             else:
                 route["on"] = op == "start"
+                if op == "back":
+                    was = route.get("off_at")
+                    route["off_at"] = {**(was if isinstance(was, dict) else {}), venue: time.time()}
                 _write_route(route)
     _LAST[op] = {**res, "at": int(time.time())}
     return res
@@ -328,6 +337,8 @@ def local_dispatch(args, deferred_cls, push=None):
         _refuse("NOT_LOCAL", "ctpro_local runs on the desktop app only")
     op = args.get("op") if isinstance(args, dict) else None
     allowed = {"op", "venue", "folder"} if op == "folder" else {"op", "root"} if op == "close" else {"op"}
+    if op == "back" and args.get("ctpro_off") is True:
+        allowed = {"op", "ctpro_off"}
     if op not in LOCAL_OPS or set(args) != allowed:
         _refuse("BAD_ARGS", "unknown ctpro_local shape")
     if not IS_WINDOWS:
@@ -362,7 +373,7 @@ def local_dispatch(args, deferred_cls, push=None):
     venue, folder = route["venue"], route["folder"]
 
     def job():
-        res = _step(op, venue, folder)
+        res = _step(op, venue, folder, args.get("ctpro_off") is True)
         if push:
             push()
         if res["code"] != "OK":

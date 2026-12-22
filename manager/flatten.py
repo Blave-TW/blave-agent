@@ -972,10 +972,19 @@ def _settle_marker(vid):
     return vault.ORDER_SETTLE_S, last
 
 
+def _since_back(vid, began):
+    """The read began after the user switched this broker back from CTPro (lib/ctpro_route.settled_since_back)."""
+    try:
+        from lib.ctpro_route import settled_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
+        return True
+    return settled_since_back(vid, began)
+
+
 def _wait_snapshot_settled(vid, acct, wait_s=None, poll_s=2.0):
     """Wait (up to SETTLE_WAIT_S) until `vid`'s snapshot read started ≥ ORDER_SETTLE_S after the last send on this
-    machine. Raises _SnapshotLag past the wait, or when the marker / snapshot cannot be read (fail closed: an
-    unknown position is not closed)."""
+    machine, and after a switch back from CTPro. Raises _SnapshotLag past the wait, or when the marker / snapshot
+    cannot be read (fail closed: an unknown position is not closed)."""
     if not hasattr(acct, "get_query_started_at"):
         return
     try:
@@ -986,20 +995,23 @@ def _wait_snapshot_settled(vid, acct, wait_s=None, poll_s=2.0):
         return
     settle_s, last_order_at = m
     deadline = time.time() + (SETTLE_WAIT_S if wait_s is None else wait_s)
-    asked = False
+    asked = None
     while True:
         try:
             last, q = last_order_at(), acct.get_query_started_at()
         except Exception as e:
             raise _SnapshotLag(f"position snapshot / last-order marker unreadable ({type(e).__name__}: {str(e)[:120]})")
-        if not last or q >= last + settle_s:
+        back = _since_back(vid, q)
+        if (not last or q >= last + settle_s) and back:
             return
-        if not asked:
-            _refresh_snapshot(vid)   # the worker re-reads early once the send has settled
-            asked = True
+        if asked is None or (not back and q != asked):
+            # the worker re-reads early once the send has settled; of a switch back it knows nothing (永豐 answers the first
+            # ask at once, too soon after it): asked again after each such read
+            _refresh_snapshot(vid)
+            asked = q
         if time.time() >= deadline:
             raise _SnapshotLag(f"snapshot read started at {q:.0f}, last order at {last:.0f} — needs a read "
-                               f"{settle_s} s after it")
+                               f"{settle_s} s after it" + ("" if back else " and after the switch back from CTPro"))
         time.sleep(poll_s)
 
 
@@ -1029,8 +1041,8 @@ def _ctpro_on(vid):
 
 def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
     """Close-all on a venue routed to CTPro: write 0 for every product the bot's book holds or CTPro was
-    last told to hold, then wait for the account to read 0 (every contract month together). Closed only
-    once it reads 0; still open after the grace → left open (the book keeps it), one row per product with
+    last told to hold, then wait for the account to read 0 (every contract month together), on a read that began after
+    the write. Closed only once it reads 0; still open or not known after the grace → left open (the book keeps it), one row per product with
     the two ways out: 重新檢查 (close-all again) or 改由 Blave 直接平 (route off, then close-all).
     A route file that cannot be read: nothing written, every product left open with one row (the way
     out is 改由 Blave 直接平, or unbinding, which drops the broken file). Returns the error count."""
@@ -1042,7 +1054,8 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         logging.error(f"[{vid}] CTPro close-all: route unreadable ({type(e).__name__}) — nothing written")
         keys = ",".join(sorted(roots)) or "*"
         _record_order_error(keys, vid, "close-all: CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，"
-                                       "再按「改由 Blave 直接平」。",
+                                       "再到券商平倉。 / Not closed: Blave can’t read the CTPro settings. "
+                                       "Turn off “交易進行中” (trading on) in CTPro, then close at your broker.",
                             {"kind": "manual_close_required", "symbols": keys, "reason": "ctpro_route_unreadable",
                              "exits": ["direct"]})
         for root in roots or {"*"}:
@@ -1059,8 +1072,10 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
             roots.add(root)   # a position, or a file that is not a Blave line at all
     if ledger is None:
         try:
-            rows = ctpro_route.read_positions(acct, env)
-            roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)}
+            rows, began = ctpro_route.read_account(acct, env)
+            # a product written after that read began: its 0 there proves nothing, it is tried too
+            roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)
+                      or not ctpro_route.judges(began, ctpro_route.written_at(r))}
         except Exception as e:
             logging.error(f"[{vid}] CTPro close-all: positions unread ({type(e).__name__})")
     errors, written = 0, []
@@ -1094,7 +1109,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         refresh = getattr(order, "_request_snapshot_refresh", None)
     except Exception:
         refresh = None
-    left = ctpro_route.wait_flat(lambda: ctpro_route.read_positions(acct, env), written, refresh=refresh)
+    left = ctpro_route.wait_flat(lambda: ctpro_route.read_account(acct, env), written, refresh=refresh)
     for root in written:
         if root not in left:
             closed_symbols.add(root)
@@ -1407,7 +1422,7 @@ def _flatten():
                 verdict, detail = "unreadable", f"{vid} book account check failed ({type(e).__name__})"
             if verdict in ("unreadable", "transient"):
                 logging.error(f"close-all: {detail} — {vid} closes skipped")
-                _record_order_error(vid, "*", f"close-all: {detail}")
+                _record_order_error("*", vid, f"close-all: {detail}")
                 return {}, {}
             if verdict == "reset":
                 logging.warning(f"close-all: {detail} — nothing of the bot's to close on {vid}")
@@ -1500,10 +1515,9 @@ def _flatten():
                 for k in ledger:
                     _note(vid, k, "snapshot_lag")
             _record_order_error(keys or "*", vid,
-                                "close-all: 部位快取還沒跟上剛才送出的單,這一次沒有平這家(避免把舊部位再平一次變成反向開倉),"
-                                "請稍後再按一次全部平倉,或到券商下單軟體手動平倉 / positions here were not closed: the "
-                                "position snapshot has not caught up with the order just sent (closing on it again could "
-                                "open the reverse). Press Close all again in a minute, or close at the broker.",
+                                "close-all: 還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」，或到券商平倉。 / "
+                                "not closed: the latest positions have not been read yet. Press Pause and Close Positions "
+                                "again in a minute, or close at the broker.",
                                 {"kind": "manual_close_required", "symbols": keys, "reason": "snapshot_lag"})
             errors += 1
             sweep_ok = False

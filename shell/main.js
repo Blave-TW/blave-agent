@@ -4907,7 +4907,7 @@ app.whenReady().then(() => {
       if (["folder", "check", "start", "back", "close"].indexOf(op) < 0) return ctDenied;
       // close(暫停中〔關閉部位〕,一個商品)跟 back 一樣不看開關:已經走 CTPro 的人照樣平得掉;runtime 另要路徑開著、有 HALT
       if (op === "close") return ctpro().step("close", { root: o && typeof o.root === "string" ? o.root : "" });
-      return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true) });
+      return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true), ctproOff: !!(o && o.ctproOff === true) });
     }, ctDenied);
     handle("ctp-open", () => ctpro().open(ctproFolder()), false);
     // 設定框第 3 步「螢幕太矮」(D1 v2 §2.2):主螢幕可用高度(DIP)與縮放;只有 Windows 有 CTPro。顯示設定只開這一個固定網址
@@ -5428,6 +5428,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   updateReady: "Restart to finish updating", restarting: "Restarting…",
   ev_halt: "Trading was paused automatically", ev_halt_n: "No orders at all — exits and stops won’t run. Open Blave to check.",
   ev_order_error: "Order failed", ev_order_error_n: "The exchange rejected an order. Open Blave to check.",
+  ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Open Blave and press “Pause and Close Positions” again.",
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
   ev_execution_interrupted_acct: "{name} auto-paused", ev_execution_interrupted_acct_n: "Order interrupted; fills on {keys} may be missing, so check the exchange first. This account stopped trading; the others keep going.",
@@ -5478,7 +5479,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run.",
   ev_clock_skew_hold: "TAIEX futures entries paused", ev_clock_skew_hold_n: "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it.",
   ev_manual_close_required: "Capital positions still open", ev_manual_close_required_n: "This computer can't sign in to Capital's order API. Close them in Capital's trading software.",
-  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Position data lags the last order. In a minute, press “Pause and Close Positions” again, or close at your broker.",
+  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker.",
   ev_manual_close_required_queued: "Capital positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders in Capital's trading software before closing there.",
   ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders in Capital's trading software before closing there.",
   ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
@@ -6252,6 +6253,9 @@ const p1CloseDeferred = (e) => e.kind === "market_closed_deferred" || e.kind ===
 const p1Quiet = (e) => e.kind === "broker_session_closed" && e.exchange === "president";
 // 全部平倉刻意沒送單的那列(manager/flatten):同 api agent_overview 的分流,認得的券商＋原因才叫 manual_close_required,
 // 其他照舊當拒單。reason 選標題:identity(或沒帶)身分登不進、snapshot_lag 快照落後、queued 上一筆平倉還在等回報
+// 整家沒平成的那列(symbol "*"、close-all 開頭、沒有 kind;manager/flatten):不是交易所拒單,通知用自己的標題與內文。同 renderer trCloseRowText
+const P1_CLOSE_STAR_RE = /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/;
+const p1CloseStar = (e) => e.kind == null && e.symbol === "*" && P1_CLOSE_STAR_RE.test(String(e.error || ""));
 function p1ManualClose(e) {
   if (!e || e.kind !== "manual_close_required") return null;
   const r = e.reason == null ? "identity" : e.reason;
@@ -6386,7 +6390,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       // 帶 since 的是機器自己判過「該發」的那列(第 3 次、24 小時提醒):不再套本機冷卻,否則第 3 次會被
       // 舊機器每小時一列時代的 3300 秒吃掉
       out.show.push({ type, ts, cool: type === "order_error" && typeof e.since === "string" ? null : p1CoolKey(type, e),
-        payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}),
+        payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}),
           ...(ct && CTPRO_ROOT_RE.test(String(e.symbol)) ? { root: e.symbol } : {}),
           ...((ct === "ctpro_short" || ct === "ctpro_over" || ct === "ctpro_mismatch") && Number.isInteger(e.held) && Number.isInteger(e.target) ? { held: e.held, target: e.target } : {}),
@@ -6543,12 +6547,13 @@ function p1Sync() {
     if (!p2Notify(e)) p1Badge++;
     // CTPro 那兩型照商品分:同一輪兩個商品被停用,兩則都要叫(稽核 ctpro-e-part1 A2)
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason
+    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason
       : (e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered") && e.payload && e.payload.root ? ":" + e.payload.root : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
-    const sym = e.payload && typeof e.payload.symbol === "string" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
+    const star = e.type === "order_error" && !!e.payload && e.payload.star === true;
+    const sym = !star && e.payload && typeof e.payload.symbol === "string" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
     if (!Notification.isSupported()) continue;
     // 這裡的事件全部來自這台電腦的狀態檔:標題第一個詞講是哪一邊(雲端的通知之後由它自己的來源加 notifPrefixCloud)
     const closeAll = e.type === "order_unconfirmed" && e.payload && e.payload.close_all === true;
@@ -6565,7 +6570,7 @@ function p1Sync() {
     // 多帳戶只剩原本那個帳戶在下單(spec desktop-multi-account §4.3,canon notifications):內文照 reason 選三句之一,認不得的照「可能」那句(unset)
     const amr = e.type === "accounts_runtime_missing" ? (e.payload && P1_AMR_REASONS.indexOf(e.payload.reason) >= 0 ? e.payload.reason : "unset") : null;
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
-      : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
+      : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : star ? "_star" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
     const title = e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered" ? p1Fill(head, e.payload) : hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
