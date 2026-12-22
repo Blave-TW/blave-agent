@@ -1078,6 +1078,7 @@ def state_files():
 
 time.sleep(0.3)  # the child's own start lines are written
 _n0, _files0, _probes0 = len(starts()), state_files(), len(probe_calls)
+_wanted0 = os.stat(WANTED_P).st_ino
 _codes = []
 for _ in range(10):
     snap(_W_BAD)
@@ -1085,6 +1086,7 @@ for _ in range(10):
     tick()
 check(_codes == ["WORKER_FAILED"] * 10 and w.proc is _child and w.running() and w.stop_by is None and len(starts()) == _n0
       and len(probe_calls) == _probes0 and state_files() == _files0
+      and os.stat(WANTED_P).st_ino == _wanted0
       and not [f for f in _files0 if f.startswith(("sinopac_refresh", "sinopac_orders"))],
       "8f ten presses, each waited out: the same worker process, no login, no refresh / order file for it",
       (_codes, w.proc is _child, len(starts()) - _n0, len(probe_calls) - _probes0,

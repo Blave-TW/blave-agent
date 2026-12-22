@@ -431,8 +431,9 @@ def run_finish(local=False, push=None):
     p = _paths()
     started = time.time() - 1
     try:
-        with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
-            json.dump({"at": int(time.time())}, f)
+        if not os.path.exists(p["wanted"]):  # pressed again beside a live worker: never a moment without it (a stop = one more login)
+            with atomic_file.replacing(p["wanted"], encoding="utf-8") as f:
+                json.dump({"at": int(time.time())}, f)
         if IS_WINDOWS and not local:
             # its exit code judges the first snapshot alone (「登入中」 too): the loop below decides
             try:
