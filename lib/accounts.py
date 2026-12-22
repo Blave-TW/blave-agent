@@ -40,7 +40,7 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
             return json.load(f)
 
 # lib that knows accounts: the cloud's start_reconciler.sh starts one reconciler per account from 1, the desktop
-# daemon from 2 (TW brokers bound by their name pair, their order gates, CTPro watched by one process)
+# daemon from 2 (TW brokers bound by their name pair, their order gates)
 ACCOUNTS_VERSION = 2
 ENV_ACCOUNT = "BLAVE_ACCOUNT"
 ACCOUNT_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")
@@ -470,8 +470,8 @@ class AccountsUnreadable(RuntimeError):
 
 def _listed(strict=False):
     """{id: row} from accounts.json; {} when it is missing. There but unreadable (an OSError past the read retry, not
-    JSON, not an object): {} by default — the callers that must not guess (who owns a TW broker: owner_of(strict=True),
-    the desktop daemon's plan: check_listed) pass strict and get AccountsUnreadable (code-auditor int025 P3-2)."""
+    JSON, not an object): {} by default — a caller that must not guess (the desktop daemon's
+    plan: check_listed) passes strict and gets AccountsUnreadable (code-auditor int025 P3-2)."""
     try:
         doc = load_json(ACCOUNTS_PATH, encoding="utf-8")
     except FileNotFoundError:
@@ -526,12 +526,11 @@ def _seq(account_id):
     return int(m.group(2)) if m else 1
 
 
-def owner_of(venue, strict=False):
+def owner_of(venue):
     """The account a TW broker's fixed-name rows (and its worker, vault and state files) belong to:
     the one accounts.json lists for `venue`, the newest when an unbound one lingers; none listed =
-    the bare id. strict: accounts.json there but unreadable raises AccountsUnreadable instead of answering the bare id
-    (lib/ctpro_route: the round's TW futures are neither settled nor claimed then)."""
-    ids = [a for a in _listed(strict) if venue_of(a) == venue]
+    the bare id."""
+    ids = [a for a in _listed() if venue_of(a) == venue]
     return max(ids, key=_seq) if ids else venue
 
 

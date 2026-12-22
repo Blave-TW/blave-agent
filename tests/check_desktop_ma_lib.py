@@ -15,18 +15,11 @@ case runs in its own process with BLAVE_ACCOUNT set before any lib import, as th
      stops a script's entry and its own process's, the user's close passes; its account hold holds; the owner's
      own process reaches the login; alone on a machine its book question now holds every order (the user's close
      included), as every other venue's
-  D  CTPro: routed / refuse / max_lots / check_tamper / write_target / check_disabled take an account id as its
-     broker (venue_of first; check_tamper and write_target also by behaviour — the same result for capital__a3 as for
-     capital; check_disabled only by the pin, it needs CTPro's UserStrategy db; an unreadable route fails closed for an account id too); max_lots in the owner's
-     view counts that account's lots; _setup_paused reads the owner's HALT and heartbeat; polls_here and the
-     reconciler's polls run in the owner's process only (and in a process for no account, as before); with no
-     route every reconciler sweeps the old switch-off rows
-  E  ACCOUNTS_VERSION is 2, read by the desktop daemon's probe as 2 and by the cloud's (start_reconciler.sh's
+  D  ACCOUNTS_VERSION is 2, read by the desktop daemon's probe as 2 and by the cloud's (start_reconciler.sh's
      `>= 1`, the reporter's min(caps, lib)) as before
 
 Run: cd blave-agent && .venv/bin/python tests/check_desktop_ma_lib.py
 """
-import ast
 import json
 import os
 import re
@@ -280,185 +273,28 @@ for venue, rows, owner in (("capital", CAPITAL, "capital__a3"), ("president", PR
     check(got.get("r") == "halted" and "order_denied_account_hold" in got.get("audit", []),
           f"C {venue} alone: …the user's close included (references/manager.md: a held venue gets no Blave order)", got)
 
-# ── D. CTPro ──
-SRC = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
-tree = ast.parse(SRC)
-first = {}
-for n in tree.body:
-    if isinstance(n, ast.FunctionDef):
-        body = [s for s in n.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
-        first[n.name] = ast.unparse(body[0]) if body else ""
-for fn in ("routed", "refuse", "max_lots", "check_tamper", "write_target", "check_disabled"):
-    check(first.get(fn) == "venue = venue_traits.venue_of(venue)",
-          f"D {fn}: an account id is its broker (venue_of is the first statement)", first.get(fn))
-
-ROUTE = (BINANCE + CAPITAL)
-wd = workspace("D", ROUTE, accounts=["binance", "capital__a3"],
-               config={"amounts": {"tx": 0, "s1": 100}, "exchanges": {"tx": "capital", "s1": "binance"},
-                       "allocations": {"tx": {"capital__a3": 2}}})
-CRED = os.path.join(BASE, "credentials")
-os.makedirs(CRED, exist_ok=True)
-
-
-def route(body):
-    path = os.path.join(CRED, "ctpro_route.json")
-    if body is None:
-        if os.path.exists(path):
-            os.remove(path)
-        return
-    with open(path, "w") as f:
-        f.write(body if isinstance(body, str) else json.dumps(body))
-
-
-ROUTED = (CLEAN + "from lib import ctpro_route as cr\n"
-          "out = {'routed': {v: cr.routed(v) for v in ('capital', 'capital__a3', 'binance', 'binance__a2')}}\n"
-          "try:\n    cr.refuse('capital__a3', 'TXF', action='buy', qty=1, intent='entry')\n    out['refuse'] = 'passed'\n"
-          "except cr.RoutedToCTPro as e:\n    out['refuse'] = e.venue\n"
-          "out['max'] = cr.max_lots('capital__a3', 'TXF')\n"
-          "out['polls'] = {v: cr.polls_here(v) for v in ('capital', 'capital__a3')}\n" + TAIL)
-route({"on": True, "venue": "capital", "folder": os.path.join(BASE, "sig")})
-got = run(wd, "capital__a3", ROUTED)
-check(got.get("routed") == {"capital": True, "capital__a3": True, "binance": False, "binance__a2": False}
-      and got.get("refuse") == "capital" and "order_denied_ctpro" in got.get("audit", []),
-      "D routed / refuse: 群益's account id (capital__a3) goes through CTPro as 群益 does", got)
-check(got.get("max") == 4, "D max_lots in the owner's view counts that account's lots (2 → 4)", got.get("max"))
-check(got.get("polls") == {"capital": True, "capital__a3": True},
-      "D polls_here: the owner's process watches CTPro", got.get("polls"))
-got = run(wd, "binance", ROUTED)
-check(got.get("polls") == {"capital": False, "capital__a3": False},
-      "D polls_here: the Binance account's process does not", got.get("polls"))
-got = run(wd, None, ROUTED)
-check(got.get("polls") == {"capital": True, "capital__a3": True},
-      "D polls_here: a process for no account (a machine with one) does, as before", got.get("polls"))
-route("{not json")
-got = run(wd, "capital__a3", ROUTED)
-check(got.get("routed", {}).get("capital__a3") is True and got.get("routed", {}).get("binance__a2") is False,
-      "D an unreadable route fails closed for 群益's account id too (not for Binance's)", got.get("routed"))
-
-# check_tamper / write_target take an account id as its broker, by behaviour (not only the first-statement pin):
-# the same call with `capital` and with `capital__a3` gives the same answer, each in a fresh workspace and folder
-ACT = (CLEAN + "import glob\nfrom lib import ctpro_route as cr\nF = cr.load_route()['folder']\n"
-       "open(os.path.join(F, 'Blave_XYZ.txt'), 'w').write('junk')\n"
-       "hit = cr.check_tamper(V, act=False)\n"
-       "out = {'hit': sorted(map(str, hit)),\n"
-       "       'moved': bool(glob.glob(os.path.join(F, 'Blave_XYZ.txt.quarantine-*')))}\n"
-       "cr.B_READY = True\n"
-       "try:\n    w = cr.write_target(V, 'TXF', 0, base=0, source='reconciler')\n"
-       "    out['write'] = [w.get('written'), w.get('content')]\n"
-       "except Exception as e:\n    out['write'] = type(e).__name__\n"
-       "out['file'] = open(os.path.join(F, 'Blave_TXF.txt')).read() if os.path.exists(os.path.join(F, 'Blave_TXF.txt')) "
-       "else None\n" + TAIL)
-acts = {}
-for v in ("capital", "capital__a3", "binance__a2"):
-    wa = workspace(f"D_act_{v}", ROUTE, accounts=["binance", "capital__a3"],
-                   config={"amounts": {"tx": 0}, "exchanges": {"tx": "capital"}, "allocations": {"tx": {"capital__a3": 2}}})
-    sig = os.path.join(BASE, f"sig_{v}")
-    os.makedirs(sig)
-    for f in ("ctpro_signal.json",):
-        if os.path.exists(os.path.join(CRED, f)):
-            os.remove(os.path.join(CRED, f))
-    route({"on": True, "venue": "capital", "folder": sig})
-    acts[v] = run(wa, "capital__a3", f"V = {v!r}\n" + ACT)
-check(acts["capital"].get("hit") and acts["capital"].get("moved")
-      and acts["capital__a3"].get("hit") == acts["capital"].get("hit") and acts["capital__a3"].get("moved"),
-      "D check_tamper(capital__a3) finds and sets aside the stray file exactly as check_tamper(capital)", acts)
-check(acts["binance__a2"].get("hit") == [] and not acts["binance__a2"].get("moved"),
-      "D check_tamper(binance__a2): not CTPro's broker, nothing touched", acts["binance__a2"])
-check(acts["capital"].get("write", [None])[0] is True and acts["capital__a3"].get("write") == acts["capital"].get("write")
-      and acts["capital__a3"].get("file") == acts["capital"].get("file") == "TXF1,Blave_TXF,0,0,0,0,0,4,0",
-      "D write_target(capital__a3) writes the same line write_target(capital) does (B_READY on)",
-      {k: (a.get("write"), a.get("file")) for k, a in acts.items()})
-check(acts["binance__a2"].get("write") == "ValueError" and acts["binance__a2"].get("file") is None,
-      "D write_target(binance__a2): refused, nothing written", acts["binance__a2"])
-
-# the reconciler's polls: the owner's process runs them, another account's process reads nothing
-POLL = (f"sys.argv = ['reconciler.py']\nsys.path.append({ROOT!r})\n"
-        "from manager import reconciler as r\nfrom lib import ctpro_route as cr\nCALLS = []\n"
-        "cr.check_tamper = lambda venue, act=True: CALLS.append(('tamper', venue, act)) or []\n"
-        "r._ctpro_disabled_poll = lambda m, venue, on=True: CALLS.append(('disabled', venue, on))\n"
-        "r._ctpro_end_off_rows = lambda *a: CALLS.append(('sweep',))\n"
-        "r._ctpro_short_check = lambda *a: CALLS.append(('short',))\n"
-        "r._hand_wired_routed = lambda: 'capital'\n"
-        "r._ctpro_tamper_poll()\nr._ctpro_tamper_round()\nout = {'calls': CALLS}\n")
-route({"on": True, "venue": "capital", "folder": os.path.join(BASE, "sig")})
-got = run(wd, "capital__a3", POLL)
-check(got.get("calls") == [["tamper", "capital", False], ["disabled", "capital", True], ["tamper", "capital", True]],
-      "D the 群益 account's reconciler polls CTPro (tamper, switch-off, the round's check)", got)
-got = run(wd, "binance", POLL)
-check(got.get("calls") == [], "D the Binance account's reconciler does not touch CTPro at all", got)
-route(None)
-got = run(wd, "capital__a3", POLL)
-check(got.get("calls") == [["sweep"], ["short"]], "D no route: the 群益 account's reconciler sweeps the old rows once",
-      got)
-got = run(wd, "binance", POLL)
-check(got.get("calls") == [["sweep"], ["short"]],
-      "D no route: the Binance account's reconciler sweeps too (it only releases rows; the broker may be gone)", got)
-ROW = json.dumps([{"kind": "ctpro_off", "exchange": "capital", "symbol": "TXF", "at": 1}])
-wr = workspace("D_sweep", BINANCE + BINANCE_A2, accounts=["binance", "binance__a2"],
-               files=[("manager/order_errors.json", ROW)])
-SWEEP = (f"sys.argv = ['reconciler.py']\nsys.path.append({ROOT!r})\n"
-         "from manager import reconciler as r\nr._ctpro_tamper_poll()\n"
-         "out = {'rows': json.load(open('manager/order_errors.json'))}\n")
-got = run(wr, "binance__a2", SWEEP)
-rows = got.get("rows") or [{}]
-check(rows[0].get("released") is True and rows[0].get("ended") == "route_off",
-      "D 群益 deleted, no route: a Binance account's reconciler releases the switch-off row left behind", got)
-w1 = workspace("D_single", CAPITAL)
-got = run(w1, None, POLL)
-check(got.get("calls") == [["sweep"], ["short"]], "D a machine with 群益 alone sweeps as before", got)
-
-# _setup_paused: the owner's HALT and the owner's heartbeat, not the legacy account's
-PAUSED = "from lib import ctpro_route as cr\nout = {'paused': cr._setup_paused('capital')}\n"
-
-
-def beat(ws, rel):
-    os.makedirs(os.path.join(ws, os.path.dirname(rel)), exist_ok=True)
-    open(os.path.join(ws, rel), "w").close()
-
-
-wp = workspace("D_paused", ROUTE, accounts=["binance", "capital__a3"])
-beat(wp, "state/heartbeat/reconciler")
-got = run(wp, None, PAUSED)
-check(got.get("paused") is True, "D _setup_paused: Binance's live heartbeat is not 群益's — no sign of 群益's reconciler",
-      got)
-beat(wp, "state/accounts/capital__a3/heartbeat/reconciler")
-got = run(wp, None, PAUSED)
-check(got.get("paused") is False, "D _setup_paused: 群益's own live heartbeat, nothing paused → not paused", got)
-beat(wp, "state/reconciler_stop_mark")
-got = run(wp, None, PAUSED)
-check(got.get("paused") is True, "D _setup_paused: the machine's stop mark (the only one the runtime writes) after the beat",
-      got)
-os.remove(os.path.join(wp, "state", "reconciler_stop_mark"))
-beat(wp, "state/accounts/capital__a3/HALT")
-got = run(wp, None, PAUSED)
-check(got.get("paused") is True, "D _setup_paused: 群益's account HALT counts", got)
-ws1 = workspace("D_paused_single", CAPITAL)
-beat(ws1, "state/heartbeat/reconciler")
-got = run(ws1, None, PAUSED)
-check(got.get("paused") is False, "D _setup_paused, 群益 alone: its (legacy) heartbeat as before", got)
-
-# ── E. the version ──
+# ── D. the version ──
 LIBSRC = open(os.path.join(ROOT, "lib", "accounts.py"), encoding="utf-8").read()
 m = re.search(r"^ACCOUNTS_VERSION = ([0-9]+)", LIBSRC, re.M)
-check(m is not None and int(m.group(1)) == 2, "E lib/accounts.ACCOUNTS_VERSION = 2, in the form the probes read",
+check(m is not None and int(m.group(1)) == 2, "D lib/accounts.ACCOUNTS_VERSION = 2, in the form the probes read",
       m and m.group(0))
 import local_daemon  # noqa: E402
 
-wv = os.path.join(BASE, "E")
+wv = os.path.join(BASE, "D")
 os.makedirs(wv)
 os.symlink(os.path.join(ROOT, "lib"), os.path.join(wv, "lib"))
 check(local_daemon._lib_accounts_version(wv) == 2 and local_daemon.LOCAL_ACCOUNTS_LIB == 2,
-      "E the desktop daemon reads 2 — its handshake (LOCAL_ACCOUNTS_LIB 2) holds")
+      "D the desktop daemon reads 2 — its handshake (LOCAL_ACCOUNTS_LIB 2) holds")
 sh = open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8").read()
 check("getattr(accounts, 'ACCOUNTS_VERSION', 0) >= 1" in sh,
-      "E the cloud watchdog's handshake stays `>= 1` (a lib 2 runs there as lib 1 did)")
+      "D the cloud watchdog's handshake stays `>= 1` (a lib 2 runs there as lib 1 did)")
 import portfolio_reporter as pr  # noqa: E402
 
 pr.WORKSPACE = wv
 pr.RUNTIME_VERSION = "9.9.9"
 pr._accounts_platform = lambda: True
 pr._read_json = lambda path: {"accounts": 1, "runtime": "9.9.9"}
-check(pr.runtime_caps() == {"accounts": 1}, "E the cloud report still says caps.accounts 1 with lib 2 (min of the two)",
+check(pr.runtime_caps() == {"accounts": 1}, "D the cloud report still says caps.accounts 1 with lib 2 (min of the two)",
       pr.runtime_caps())
 
 print(f"\n{'PASS' if not fails else 'FAIL'}: {fails} failure(s)")

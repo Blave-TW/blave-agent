@@ -49,8 +49,6 @@ _HELD_FIELDS = {   # a field on the HALT (or named in its halt_tripped line)
     "unexplained": "an order's outcome is unknown (a parked order the account did not explain)",
     "unconfirmed": "an order's outcome is unknown",
     "mismatch": "positions differ after an exchange account switch — the account needs checking",
-    "ctpro_tamper": "CTPro signal files were changed outside Blave — what CTPro sent is unknown",
-    "ctpro_left": "CTPro signal files were changed outside Blave — what CTPro sent is unknown",
 }
 _HELD_SOURCES = {  # sources whose every trip means a fill or an order's outcome is unknown
     "execute": "an order or execution died mid-flight — fills may be missing",
@@ -72,7 +70,7 @@ _HL_WALLET_WORDS = {
                       "the user presses Reconnect in Settings first",
 }
 # source reconciler writes outcome-unknown and account trips with words of its own (lib/portfolio, lib/account_bitget,
-# lib/ctpro_route, manager/reconciler, runtime): only the two it writes for a key / a read that failed lift —
+# manager/reconciler, runtime): only the two it writes for a key / a read that failed lift —
 # any other reconciler reason, today's or a future one, is refused
 _RECONCILER_LIFTS = re.compile(r"^(?:the exchange rejected the API key\b|\d+ consecutive position-read errors\b)")
 _ACCOUNT_DIR_RE = re.compile(r"^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$")

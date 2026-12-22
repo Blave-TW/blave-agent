@@ -669,36 +669,6 @@ def annotate_halt(item):
     return True
 
 
-def reword_halt(reason, only_if=None, **extra):
-    """Replace the reason (and `extra` fields; None drops one) of the HALT already on — ts and source
-    untouched. `only_if(info)`: checked on the HALT as read here, so a HALT set in between is never
-    reworded. Never creates a HALT; False when there is none, only_if says no, or it cannot be rewritten."""
-    path = halt_on_file()   # an account process's own HALT when that is the one on (coexist spec §4)
-    try:
-        info = load_json(path)
-    except (OSError, ValueError):
-        return False
-    if not isinstance(info, dict) or (only_if is not None and not only_if(info)):
-        return False
-    info["reason"] = reason
-    for k, v in extra.items():
-        if v is None:
-            info.pop(k, None)
-        else:
-            info[k] = v
-    tmp = path + ".tmp"
-    try:
-        if not os.path.exists(path):  # released in between: never re-create the HALT
-            return False
-        with open(tmp, "w") as f:
-            json.dump(info, f)
-        atomic_replace(tmp, path)
-    except OSError:
-        return False
-    audit("halt_reworded", reason=reason, source=info.get("source"))
-    return True
-
-
 def clear_halt(source, account=None):
     """Remove the kill switch — `account`'s pause instead of state/HALT when given. Called by the
     user's own 啟動下單 (the runtime's resume command) — never by the agent, even when the user asks:

@@ -45,13 +45,6 @@ ALLOWED = {
     ("lib/sinopac_worker.py", "_bound_key"): "永豐 worker (stdlib-only process): TW broker, " + _ONE,
     ("lib/capital_worker.py", "_parse_env"): "群益 worker (stdlib-only process): TW broker, " + _ONE,
     ("lib/president_vault.py", "<module>"): "統一: TW broker, " + _ONE,
-    ("lib/ctpro_route.py", "market_shut"): "Blave data keys through read_env (the entry); `blave_*` lines are no "
-                                           "account's and stay in every account view",
-    ("lib/ctpro_route.py", "lots_check"): "the TW broker's rows through read_env (the entry, the account view applied: "
-                                          "another account's process gets none of them), " + _ONE,
-    ("lib/ctpro_route.py", "other_accounts"): "the CTPro setup's second-account check: account ids only (names, never values) "
-                                              "through the entry's own parser (lib/accounts.parse_env / env_accounts) — it must "
-                                              "see every account's rows, which an account view (read_env) hides by design",
     ("lib/hl_sign.py", "<module>"): "ENV_PATH for _marker_in_env: is a vault:0x<agent> marker still bound on any "
                                     "account's line (a value compared, no key taken; a missing key may turn gone only "
                                     "while it is) — hl_sign is standard library only, lib.accounts is not",

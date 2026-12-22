@@ -79,10 +79,6 @@ from hashlib import sha1
 
 from lib import guard, president_vault
 try:
-    from lib import ctpro_route
-except ImportError:  # half-updated workspace (lib/ctpro_route.py not landed): no CTPro route can exist yet
-    ctpro_route = None
-try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
     atomic_replace = os.replace
@@ -346,17 +342,11 @@ def snapshot_caught_up(productid=None):
     """(ok, query_started_at, last_send): the worker's last read STARTED at
     least ORDER_SETTLE_S after the last send (to `productid`, or to anything).
     The query start, not the write time: a read that began before the send and
-    finished after it still shows the old position. Also False for a read from before a
-    switch back from CTPro (lib/ctpro_route.settled_since_back)."""
+    finished after it still shows the old position."""
     from lib.account_president import get_query_started_at
     q = get_query_started_at()
     last = last_order_at(productid)
-    ok = not last or q >= last + president_vault.ORDER_SETTLE_S
-    try:
-        from lib.ctpro_route import settled_since_back
-    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
-        return ok, q, last
-    return ok and settled_since_back("president", q), q, last
+    return (not last or q >= last + president_vault.ORDER_SETTLE_S), q, last
 
 
 def _send_lock():
@@ -811,10 +801,7 @@ def place_futures_market_order(env, symbol, action, lots, intent, client_tag=Non
     PresidentError on refusal — SessionClosed, before any login, outside the
     trading window (president_vault.session_window). `user_close` (a reduce from the user's
     close-all, manager/flatten): no window — it goes to 統一 whatever the hour (Wei 11-16) and a
-    shut market's refusal, the login's included, is SessionClosed. Raises
-    ctpro_route.RoutedToCTPro first while 統一 sends through CTPro."""
-    if ctpro_route:
-        ctpro_route.refuse("president", symbol, action=action, qty=lots, intent=intent)
+    shut market's refusal, the login's included, is SessionClosed."""
     if action not in ("buy", "sell"):
         raise ValueError(f"action must be 'buy' or 'sell', got {action!r}")
     if intent not in ("entry", "reduce"):
@@ -873,8 +860,6 @@ def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
     """Reduce-only close of `qty` lots of the position held in `symbol` (TXF /
     MXF / TMF, or its month code). `direction` is the position being closed;
     book_months as in place_futures_market_order."""
-    if ctpro_route:
-        ctpro_route.refuse("president", symbol, direction=direction, qty=qty, intent="reduce")
     lots = int(round(float(qty)))
     if lots < 1:
         raise ValueError(f"president: {qty} lots is below the 1-lot minimum")

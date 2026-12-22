@@ -39,20 +39,13 @@ before it is made, per Taipei calendar day, in state/sinopac_query_count.json an
   sent in the last RECENT_SEND_S, else POS_FLAT_S; margin MARGIN_HOLD_S / MARGIN_FLAT_S. The login's
   two confirm reads are the pre-open read; the day window's closing read runs past 13:45.
 - a send is followed by one positions read ORDER_SETTLE_S after it (the reconciler waits for it); a
-  refresh request (flatten, CTPro's wait) at most every REFRESH_MIN_GAP_S. A refused request reads
+  refresh request (flatten) at most every REFRESH_MIN_GAP_S. A refused request reads
   nothing more, and the same refusal again is answered from the last snapshot (no pre-send read).
 - the pre-send read is positions only. At QUERY_SOFT the cadence drops to POS_SOFT_S; at QUERY_HARD
   scheduled reads stop and entries are refused before any call (closes, their settle read and the
   login confirm still go); from QUERY_CEIL only a close's own reads (its pre-send read, the settle read
   after a send) are made, up to QUERY_STOP; from QUERY_STOP nothing is called at all (Wei 12-21). A failed read is
   tried again after POLL_S; past QUERY_SOFT only FAIL_SOON_READS times in a row, then every POS_SOFT_S.
-- while CTPro sends for 永豐 (its own sign-in on the same account, its queries in the same 1,000): the first
-  three lines come down by what CTPro is assumed to ask that day (limits), QUERY_STOP by what it has asked by now,
-  and positions are read — held or flat, a lot closed or added by hand is not seen otherwise — every
-  <session time left today> / <reads left under the first line>, POS_CTPRO_MIN_S to POS_SOFT_S. A login's confirm
-  reads go on to QUERY_STOP then: no exit is written and no close confirmed before them. That last line is 1,000 less
-  what CTPro is assumed to have asked so far (Tuesday to Friday 835 at noon, 620 at midnight): queries made while it
-  was higher are not taken back, so a user closing again and again all day can take the two together past 1,000.
 `read_at` is restamped every POLL_S whatever the cadence (lib/account_sinopac's liveness check);
 `query_started_at` moves only with a positions read, and `poll_s` lets the account lib catch a
 worker that stamps without reading.
@@ -165,7 +158,6 @@ TAGS_PATH = os.path.join(STATE, "sinopac_order_tags.json")
 # the same derivations as lib/order_sinopac.py (producer side)
 ORDERS_DIR = os.path.join(STATE, "sinopac_orders")
 REFRESH_FLAG = os.path.join(STATE, "sinopac_refresh")
-REFRESH_CLOSE = "close"  # = lib/ctpro_route.REFRESH_CLOSE, the flag's content: a close waits for this read
 HEARTBEAT_PATH = os.path.join(STATE, "heartbeat", "sinopac_worker")
 RETRY_PATH = os.path.join(STATE, "sinopac_login_retry.json")
 # an announced outage that ended in a good read: the reconciler sends its exchange_recovered once its account
@@ -192,10 +184,6 @@ QUERY_CEIL = 990  # from here only a close's reads
 QUERY_STOP = 1000  # 永豐's daily limit: nothing at all
 POS_SOFT_S = 900
 MARGIN_SOFT_S = 1800
-# what CTPro itself asks 永豐 per hour of an open market — an assumption until measured (limits)
-CTPRO_QUERIES_PER_H = 20
-CTPRO_SHARE_MAX = 600  # of the 1,000: whatever the rate, Blave keeps enough to trade
-POS_CTPRO_MIN_S = 120
 COUNT_PATH = os.path.join(STATE, "sinopac_query_count.json")
 COUNT_KEEP_DAYS = 14
 PENDING_PATH = os.path.join(STATE, "sinopac_pending_sent.json")  # = manager/reconciler.SINOPAC_PENDING_PATH
@@ -798,13 +786,13 @@ def _count_book():
     return dict(days)
 
 
-def _day_counts(days, day, hard):
+def _day_counts(days, day):
     """{kind: n} for `day`: the file's and this process's, the larger of each (never undercounted). An
-    unreadable file (days None) counts as `hard` (limits): no entry, no scheduled read — closes still go."""
+    unreadable file (days None) counts as QUERY_HARD: no entry, no scheduled read — closes still go."""
     if days is None:
         mem = _COUNT.get(day, {})
         out = {k: int(mem.get(k) or 0) for k in ("margin", "positions")}
-        out["positions"] = max(out["positions"], hard - out["margin"])
+        out["positions"] = max(out["positions"], QUERY_HARD - out["margin"])
         return out
     got = days.get(day) if isinstance(days.get(day), dict) else {}
     mem = _COUNT.get(day, {})
@@ -813,7 +801,7 @@ def _day_counts(days, day, hard):
         try:
             out[k] = max(int(got.get(k) or 0), int(mem.get(k) or 0))
         except (TypeError, ValueError):
-            out[k] = max(int(mem.get(k) or 0), hard if k == "positions" else 0)
+            out[k] = max(int(mem.get(k) or 0), QUERY_HARD if k == "positions" else 0)
     return out
 
 
@@ -821,7 +809,7 @@ def queries_today(now=None):
     """{date, margin, positions, total} — today's (Taipei) count of margin and list_positions calls."""
     now = time.time() if now is None else now
     day = _taipei_day(now)
-    c = _day_counts(_count_book(), day, limits(now)[1])
+    c = _day_counts(_count_book(), day)
     return dict(c, date=day, total=c["margin"] + c["positions"])
 
 
@@ -831,19 +819,18 @@ def _note_query(kind, now=None, close=False):
     now = time.time() if now is None else now
     day = _taipei_day(now)
     days = _count_book()
-    soft, hard, ceil, stop = limits(now)
-    c = _day_counts(days, day, hard)
+    c = _day_counts(days, day)
     total = c["margin"] + c["positions"]
-    if total >= stop:
+    if total >= QUERY_STOP:
         raise QueryBudget("今天查永豐帳戶的次數已到永豐一天 1,000 次的上限，平倉也送不出去，明天才再查")
-    if total >= ceil and not close:
+    if total >= QUERY_CEIL and not close:
         raise QueryBudget("今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉和一般讀帳先停到明天，平倉照常")
     c[kind] += 1
     _COUNT.clear()
     _COUNT[day] = dict(c)
     if days is None:
-        # never overwritten with a guess: the file may hold a higher count; this process counts from `hard` on
-        _log(f"query count file unreadable — counted in memory from {hard} (no entries, no scheduled reads)")
+        # never overwritten with a guess: the file may hold a higher count; this process counts from 900 on
+        _log("query count file unreadable — counted in memory from 900 (no entries, no scheduled reads)")
     else:
         days[day] = dict(c)
         for old in sorted(days)[:-COUNT_KEEP_DAYS]:
@@ -852,14 +839,14 @@ def _note_query(kind, now=None, close=False):
             _atomic_write(COUNT_PATH, {"days": days})
         except OSError as e:
             _log(f"query count not written ({type(e).__name__}) — counted in memory")
-    if total + 1 in (soft, hard):
+    if total + 1 in (QUERY_SOFT, QUERY_HARD):
         _log(f"永豐 account queries today: {total + 1} — "
-             + ("reads slowed to every 15 minutes" if total + 1 == soft
+             + ("reads slowed to every 15 minutes" if total + 1 == QUERY_SOFT
                 else "scheduled reads stopped, new entries refused until tomorrow"))
 
 
-def _margin(api, acct, close=False):
-    _note_query("margin", close=close)
+def _margin(api, acct):
+    _note_query("margin")
     return api.margin(acct)
 
 
@@ -873,8 +860,8 @@ def _list_positions(api, acct, close=False):
 _LAST_ROWS = {}
 
 
-def read_margin(api, acct, close=False):
-    m = _margin(api, acct, close)
+def read_margin(api, acct):
+    m = _margin(api, acct)
     return {"equity": float(m.equity),                                    # 權益數 (unverified vs app)
             "available": float(getattr(m, "available_margin", 0) or 0),  # 可用保證金
             "initial_margin": float(getattr(m, "initial_margin", 0) or 0),
@@ -900,12 +887,12 @@ def read_positions(api, acct, started=None, close=False):
     return out
 
 
-def read_account(api, acct, close=False):
+def read_account(api, acct):
     """Margin + positions: the login's confirm reads, --once and a read due for both."""
     snap = {"ok": True, "error": None, "currency": "TWD"}
     started = time.time()
-    snap.update(read_margin(api, acct, close))
-    snap.update(read_positions(api, acct, started, close))
+    snap.update(read_margin(api, acct))
+    snap.update(read_positions(api, acct, started))
     return snap
 
 
@@ -1098,91 +1085,6 @@ def _check_request(fields):
         raise ValueError(f"qty {qty!r} is not a whole number of lots >= 1 — not sent")
 
 
-# = lib/ctpro_route.ROUTE_PATH. Read here instead of importing lib/ctpro_route: its lazy imports reach most of
-# lib/, and every one of them would have to restart this worker on update (manager/update_workspace
-# SINOPAC_WORKER_FILES). tests/check_ctpro_route.py pins this twin to ctpro_route.routed.
-CTPRO_ROUTE_PATH = os.path.join(os.path.dirname(WORKSPACE), "credentials", "ctpro_route.json")
-
-
-def _ctpro_routed():
-    """ctpro_route.routed(SINOPAC): a route file that cannot be read counts as routed (fail closed)."""
-    try:
-        route = load_json(CTPRO_ROUTE_PATH, encoding="utf-8")
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
-        return True
-    if not isinstance(route, dict):
-        return True
-    return route.get("on") is True and route.get("venue") == venue_traits.SINOPAC
-
-
-_CTPRO = {"mtime": None, "on": False, "off_at": None}
-
-
-def _ctpro_route():
-    """(CTPro sends for 永豐 now, when the user last switched it back or None), re-read only when the file moves. For
-    the query budget, not a gate (_ctpro_routed): no file is off, one that cannot be read keeps the last answer — a
-    machine that never used CTPro is never read faster on a guess."""
-    try:
-        mtime = os.stat(CTPRO_ROUTE_PATH).st_mtime_ns
-    except FileNotFoundError:
-        _CTPRO.update(mtime=None, on=False, off_at=None)
-        return False, None
-    except OSError:
-        return _CTPRO["on"], _CTPRO["off_at"]
-    if mtime != _CTPRO["mtime"]:
-        try:
-            route = load_json(CTPRO_ROUTE_PATH, encoding="utf-8")
-            off = route.get("off_at") if isinstance(route.get("off_at"), dict) else {}
-            at = off.get(venue_traits.SINOPAC)
-            _CTPRO.update(mtime=mtime, on=route.get("on") is True and route.get("venue") == venue_traits.SINOPAC,
-                          off_at=float(at) if isinstance(at, (int, float)) else None)
-        except (OSError, ValueError, AttributeError):
-            pass
-    return _CTPRO["on"], _CTPRO["off_at"]
-
-
-def _session_left(now):
-    """Seconds of TAIFEX session (from `now` to the end of its Taipei day, in the whole day); holidays not known."""
-    real = _corrected(now)
-    d = datetime.fromtimestamp(real, contracts.TAIPEI).date()
-    wd, spans = d.weekday(), []
-    if 1 <= wd <= 5:
-        spans.append((_at(d, (0, 0)), _at(d, tw_clock.NIGHT[1])))
-    if wd <= 4:
-        spans += [(_at(d, tw_clock.DAY[0]), _at(d, tw_clock.DAY[1])),
-                  (_at(d, tw_clock.NIGHT[0]), _at(d + timedelta(days=1), (0, 0)))]
-    return sum(max(0.0, b - max(a, real)) for a, b in spans), sum(b - a for a, b in spans)
-
-
-def _ctpro_today(now):
-    """CTPro sends for 永豐, or did until the user switched it back today: its queries are in today's 1,000."""
-    on, off_at = _ctpro_route()
-    return on or bool(off_at and _taipei_day(off_at) == _taipei_day(now))
-
-
-def limits(now=None):
-    """(soft, hard, ceil, stop) of today's count: QUERY_SOFT / HARD / CEIL / STOP on a machine CTPro does not send for.
-    On one it does — or did until today — the first three less CTPro's queries of the whole Taipei day, `stop` (a close's
-    last read) less only what CTPro has asked by now. Its queries are CTPRO_QUERIES_PER_H per session hour, from
-    midnight whenever the route went on (CTPro was open before it)."""
-    now = time.time() if now is None else now
-    if not _ctpro_today(now):
-        return QUERY_SOFT, QUERY_HARD, QUERY_CEIL, QUERY_STOP
-    left, whole = _session_left(now)
-    share = min(CTPRO_SHARE_MAX, round(CTPRO_QUERIES_PER_H * whole / 3600))
-    used = round(share * (whole - left) / whole) if whole else 0
-    return QUERY_SOFT - share, QUERY_HARD - share, QUERY_CEIL - share, QUERY_STOP - used
-
-
-def _back_owed(pos_q, now):
-    """The user switched back from CTPro and no positions read began ORDER_SETTLE_S after it: no direct close goes on an
-    older one (lib/ctpro_route.settled_since_back), so it is read now and counts as a close's."""
-    off_at = _ctpro_route()[1]
-    return off_at is not None and pos_q < off_at + sinopac_vault.ORDER_SETTLE_S <= now
-
-
 def execute(api, acct, req, simulation, timeout=None):
     """One request → response dict. A refusal is 'rejected'; a request that came inside the
     settle window of the previous send is 'deferred' (nothing sent either way)."""
@@ -1191,8 +1093,6 @@ def execute(api, acct, req, simulation, timeout=None):
     fields = {k: req.get(k) for k in ("venue", "market", "symbol", "action", "qty", "unit", "intent")}
     try:
         _check_request(fields)
-        if _ctpro_routed():
-            raise UserRefusal("永豐期貨在這台電腦交給 CTPro 送單，這筆沒有從 Blave 送出")
         if time.time() > float(req.get("expires_at") or 0):
             raise ValueError("request expired before the worker took it")
         _wait_settled(req)
@@ -1219,7 +1119,7 @@ def execute(api, acct, req, simulation, timeout=None):
                None if months is None else tuple(months))
         if fields["intent"] == "entry":
             _refused_again(leg, months)  # a close is always read live
-        if fields["intent"] == "entry" and queries_today()["total"] >= limits()[1]:
+        if fields["intent"] == "entry" and queries_today()["total"] >= QUERY_HARD:
             raise UserRefusal("今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照常")
         snap = read_positions(api, acct, close=fields["intent"] == "reduce")
         try:
@@ -1866,18 +1766,12 @@ def in_session(now=None):
     return tw_clock.in_session(_corrected(time.time() if now is None else now))
 
 
-def cadence(holding, used, now=None):
-    """(positions, margin) seconds between scheduled reads; (None, None) at the second line (limits)."""
-    now = time.time() if now is None else now
-    soft, hard, _, _ = limits(now)
-    if used >= hard:
+def cadence(holding, used):
+    """(positions, margin) seconds between scheduled reads; (None, None) at QUERY_HARD."""
+    if used >= QUERY_HARD:
         return None, None
-    if used >= soft:
+    if used >= QUERY_SOFT:
         return POS_SOFT_S, MARGIN_SOFT_S
-    if _ctpro_route()[0]:
-        left, margin_s = _session_left(now)[0], MARGIN_HOLD_S if holding else MARGIN_FLAT_S
-        reads = max(soft - used - left / margin_s, 1.0)
-        return min(max(left / reads, POS_CTPRO_MIN_S), POS_SOFT_S), margin_s
     return (POS_HOLD_S, MARGIN_HOLD_S) if holding else (POS_FLAT_S, MARGIN_FLAT_S)
 
 
@@ -1893,7 +1787,7 @@ def _closing_read_due(kind, now, pos_q):
 def due(kind, now, pos_q, margin_q, holding, used):
     """{'positions', 'margin'}: the scheduled reads due now inside a logged-in window."""
     if _closing_read_due(kind, now, pos_q):
-        return {"positions", "margin"} if used < limits(now)[2] else set()
+        return {"positions", "margin"} if used < QUERY_CEIL else set()
     if not in_session(now):
         return set()
     pos_s, margin_s = cadence(holding, used)
@@ -1984,9 +1878,6 @@ def _publish(snap, kind=None, cur=None, now=None, restamp=False):
     check), and today's `queries`."""
     now = time.time() if now is None else now
     q = queries_today(now)
-    lines = limits(now)
-    if lines[0] != QUERY_SOFT:
-        q.update(soft=lines[0], hard=lines[1])   # lib/ctpro_route reads the lines off the snapshot
     out = dict(snap, queries=q, maintenance=None, poll_s=None, restamped=restamp or None)
     if kind is None or not in_session(now):
         out["maintenance"] = "closed"
@@ -2047,7 +1938,6 @@ def _serve(c=None):
     done = set()  # window keys over: the post read taken, a login given up, the bootstrap tried
     on_request = lost = False
     login_at = fail_since = early_at = boot_until = None
-    early_close = False   # the early read is asked for a close (REFRESH_CLOSE): made past the lines that stop the others
     fail_retry_at = confirm_at = 0.0
     confirm = None  # (positions, read time) of the read the next one must match; "done" once published
     simulation = not c["live"]
@@ -2140,25 +2030,19 @@ def _serve(c=None):
                     want.discard("positions")
                     if now >= early_at:
                         want.add("positions")
-                if _back_owed(pos_q, now) and used < limits(now)[3]:
-                    want.add("positions")
             if want:
                 try:
                     if want == {"positions", "margin"}:
-                        # a login's reads (and a failed read's retry) with CTPro in the day's count: no exit is written and
-                        # no close confirmed until they are done, so they count as a close's
-                        part = read_account(api, acct, close=(confirm != "done" or fail_since is not None)
-                                            and _ctpro_today(now))
+                        part = read_account(api, acct)
                     elif "positions" in want:
                         # a close's settle read keeps the close's allowance past QUERY_CEIL
-                        part = read_positions(api, acct, close=(_SENT["reduce"] and _settle_owed(pos_q)) or early_close
-                                              or _back_owed(pos_q, now))
+                        part = read_positions(api, acct, close=_SENT["reduce"] and _settle_owed(pos_q))
                     else:
                         part = read_margin(api, acct)
                 except QueryBudget as e:
                     _log(f"read skipped: {e}")
                     confirm_at = fail_retry_at = time.time() + POS_SOFT_S
-                    early_at, early_close = None, False
+                    early_at = None
                     budget = (dict(cur, ok=True, error=None) if cur else
                               {"ok": False, "waiting": "budget", "positions": [], "error": str(e)})
                     try:
@@ -2170,7 +2054,7 @@ def _serve(c=None):
                     fail_since = fail_since or now
                     outage["reads"] += 1
                     # no exit goes on a failed read: past the first line too, the next few come as soon
-                    soon = used < limits(now)[0] or outage["reads"] <= FAIL_SOON_READS
+                    soon = used < QUERY_SOFT or outage["reads"] <= FAIL_SOON_READS
                     fail_retry_at = now + (POLL_S if soon else POS_SOFT_S)
                     confirm_at = fail_retry_at
                     err_kind = session_lost(e)
@@ -2218,7 +2102,6 @@ def _serve(c=None):
                         # tighter one it was not due under (a send turning flat into held)
                         fresh["pos_every"] = cadence(_holding(fresh, time.time()), used)[0]
                         early_at = _settle_at() if _settle_owed(fresh["query_started_at"]) else None
-                        early_close = False
                     snap = fresh
                     if confirm != "done":
                         rows = sorted((r["productid"], r["net"]) for r in fresh["positions"])
@@ -2255,11 +2138,6 @@ def _serve(c=None):
                 # earlier send's, which it covers; a refused request reads nothing more
                 early_at = _settle_at()
             if os.path.exists(REFRESH_FLAG):
-                for_close = False
-                try:
-                    for_close = read_retry(_read_text, REFRESH_FLAG) == REFRESH_CLOSE
-                except (OSError, ValueError):
-                    pass
                 try:
                     os.remove(REFRESH_FLAG)
                 except OSError:
@@ -2267,8 +2145,7 @@ def _serve(c=None):
                 pos_q = float((cur or {}).get("query_started_at") or 0)
                 if _settle_owed(pos_q):
                     early_at = min(early_at or float("inf"), _settle_at())
-                elif queries_today()["total"] < limits()[3 if for_close else 1]:
-                    early_close = early_close or for_close
+                elif queries_today()["total"] < QUERY_HARD:
                     early_at = min(early_at or float("inf"), max(time.time(), pos_q + REFRESH_MIN_GAP_S))
             _quote_call(feed, "step")  # every pass, after the requests
             if kind == "post" and confirm == "done":

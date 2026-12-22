@@ -43,7 +43,6 @@ import os
 import platform
 import re
 import secrets
-import unicodedata
 import shutil
 import statistics
 import subprocess
@@ -1804,8 +1803,6 @@ def halt_state(hb=None, last=None):
         **({"mismatch": mismatch} if mismatch else {}),
         **({"unexplained": unexplained} if unexplained else {}),
         **_halt_read_kind(info.get("reason")),
-        # a CTPro signal file changed outside Blave (lib/ctpro_route._tamper_extra): the desktop words the reason from these
-        **_halt_ctpro(info),
         "blocked": _halt_denials(info.get("ts")),
         # true = no Blave order of any kind, closes and exits included: every
         # HALT on a freezing lib (`freeze`), or on an older one an account-guard
@@ -1831,21 +1828,6 @@ def _halt_read_kind(reason):
     if not m:
         return {}
     return {"kind": "read", "venue": None if m.group(1) == "?" else m.group(1)}
-
-
-_CTPRO_TAMPER_KINDS = ("occupied", "stuck", "unchecked", "quarantine", "restored")
-
-
-def _halt_ctpro(info):
-    kind, state, files = info.get("ctpro_tamper_kind"), info.get("ctpro_state"), info.get("ctpro_files")
-    if kind not in _CTPRO_TAMPER_KINDS:
-        return {}
-    # a stray file's name is whatever was dropped in the folder: shown only when it cannot break the line
-    # (no path separators, control or format characters — the same filter as ctpro_local's moved names)
-    names = [f for f in files if isinstance(f, str) and 0 < len(f) <= 80 and not re.search(r"[\\/\x00-\x1f\x7f]", f)
-             and not any(unicodedata.category(ch) == "Cf" for ch in f)][:5] if isinstance(files, list) else []
-    return {"ctpro_tamper_kind": kind, "ctpro_files": names,
-            **({"ctpro_state": state} if state in ("stuck", "left", "moved") else {})}
 
 
 def _halt_num(x):

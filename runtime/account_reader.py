@@ -421,21 +421,6 @@ def _waiting(mod, entry):
         entry["retry_at"] = _finite(r) if isinstance(r, (int, float)) else None
 
 
-def _ctpro_merged(vid):
-    """CTPro sends for this TW broker with its book side on (lib/ctpro_route.book_on): CTPro rolls the contract months,
-    so the page shows every month of a product (merge_months) — the calendar would call a month CTPro rolled to early
-    the user's, and two at once fail the read. An older lib without book_on: never (the read as before)."""
-    try:
-        from lib import ctpro_route
-    except Exception:  # noqa: BLE001 — no CTPro path in this workspace
-        return False
-    book_on = getattr(ctpro_route, "book_on", None)
-    try:
-        return bool(book_on and book_on(vid))
-    except Exception:  # noqa: BLE001
-        return False
-
-
 def read_venue(vid, env, flow_state=None, key=None):
     """One venue → {ok, equity, currency, accounts, positions, holdings,
     flows, error}. Never raises. `flows` absent when the lib has no get_flows
@@ -479,8 +464,7 @@ def read_venue(vid, env, flow_state=None, key=None):
         except Exception:
             pass
     try:
-        entry["positions"] = _norm_positions(mod.get_positions(env, merge_months=True) if _ctpro_merged(vid)
-                                             else mod.get_positions(env))
+        entry["positions"] = _norm_positions(mod.get_positions(env))
     except Exception as e:
         entry["error"] = _err("get_positions", e)
         return entry

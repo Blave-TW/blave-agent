@@ -17,8 +17,7 @@ no real order, no reconciler: lib/account_<venue> are fakes, the local host is a
      pause; the whole-machine start on a desktop with several leaves it to each account's spawn
   H  local_daemon: handshake (lib 2, file and loaded module), takes_accounts, the spawn asks its own account,
      only the timed plan moves the next one (N1), account_absent sees the machine's update hold (N2),
-     _funded_names counts allocations, account_rename is a desktop command; ctpro_local's lib check runs as the
-     routed broker's owner (BLAVE_ACCOUNT) on a desktop with several
+     _funded_names counts allocations, account_rename is a desktop command
 
 Run: cd blave-agent && .venv/bin/python tests/check_local_accounts_add.py
 """
@@ -1090,74 +1089,6 @@ body = json.dumps({"id": "r1", "cmd": "account_rename", "args": {"account": "okx
 got = ld.parse_command(json.dumps({"body": body, "mac": ld.sign("s" * 40, body)}).encode(), "r1", "s" * 40,
                        1_800_000_000, lambda c: False)
 check(got["cmd"] == "account_rename", "H …a signed one parses", got)
-
-# ctpro_local._run_lib: the lots check runs as the routed broker's owner (L1 handover)
-import ctpro_local  # noqa: E402
-import types  # noqa: E402
-RUNS = []
-real_run = ctpro_local.subprocess.run
-ctpro_local.subprocess.run = lambda cmd, **kw: (RUNS.append(kw.get("env") or {}),
-                                                types.SimpleNamespace(stdout='{"code": "OK"}', stderr="", returncode=0))[1]
-
-
-class OwnerHost:
-    def __init__(self, owner):
-        self.owner = owner
-
-    def multi(self):
-        return True
-
-    def owner_key(self, venue):
-        if isinstance(self.owner, Exception):
-            raise self.owner
-        return self.owner
-
-
-real_lah = rp.local_accounts_host
-try:
-    rp.local_accounts_host = lambda: OwnerHost("capital__a3")
-    a = ctpro_local._run_lib("check", "capital")
-    rp.local_accounts_host = lambda: None
-    b = ctpro_local._run_lib("check", "capital")
-    rp.local_accounts_host = lambda: OwnerHost(RuntimeError("lib"))
-    n = len(RUNS)
-    c = ctpro_local._run_lib("check", "capital")
-    others = []
-    for bad in (None, "", "Capital__A3", "capital__a3\n", "../x"):
-        rp.local_accounts_host = lambda bad=bad: OwnerHost(bad)
-        others.append(ctpro_local._run_lib("check", "capital"))
-finally:
-    rp.local_accounts_host, ctpro_local.subprocess.run = real_lah, real_run
-check(a["code"] == "OK" and RUNS[0].get("BLAVE_ACCOUNT") == "capital__a3",
-      "H ctpro lib check on a desktop with several: run as the routed broker's owner (its own book)", RUNS[:1])
-check(b["code"] == "OK" and "BLAVE_ACCOUNT" not in RUNS[1], "H …one account: no BLAVE_ACCOUNT, as before", RUNS[1:2])
-check(c == {"code": "READ_FAILED"} and len(RUNS) == n, "H …owner unreadable: READ_FAILED, nothing run on the wrong book")
-check(all(o == {"code": "READ_FAILED"} for o in others) and len(RUNS) == n,
-      "H …owner None, empty or not an account id: READ_FAILED, nothing run", others)
-
-# ctpro_local._run_close: the paused 〔關閉部位〕 runs as the owner too — its own HALT, its own book (code-auditor int025 P2-1)
-CLOSES = []
-ctpro_local.subprocess.run = lambda cmd, **kw: (CLOSES.append((cmd, kw.get("env") or {})), types.SimpleNamespace(returncode=0))[1]
-try:
-    rp.local_accounts_host = lambda: OwnerHost("capital__a3")
-    a = ctpro_local._run_close("capital", "TMF")
-    rp.local_accounts_host = lambda: None
-    b = ctpro_local._run_close("capital", "TMF")
-    rp.local_accounts_host = lambda: OwnerHost(RuntimeError("lib"))
-    n = len(CLOSES)
-    c = ctpro_local._run_close("capital", "TMF")
-    others = []
-    for bad in (None, "", "Capital__A3", "capital__a3\n", "../x"):
-        rp.local_accounts_host = lambda bad=bad: OwnerHost(bad)
-        others.append(ctpro_local._run_close("capital", "TMF"))
-finally:
-    rp.local_accounts_host, ctpro_local.subprocess.run = real_lah, real_run
-check(a == {"code": "OK"} and CLOSES[0][1].get("BLAVE_ACCOUNT") == "capital__a3" and "--ctpro-paused-close" in CLOSES[0][0],
-      "H ctpro paused close on a desktop with several: close_symbol runs as the routed broker's owner", CLOSES[:1])
-check(b == {"code": "OK"} and "BLAVE_ACCOUNT" not in CLOSES[1][1], "H …one account: no BLAVE_ACCOUNT, as before")
-check(c == {"code": "REFUSED"} and len(CLOSES) == n, "H …owner unreadable: REFUSED (a code the close box words), nothing run on the wrong book")
-check(all(o == {"code": "REFUSED"} for o in others) and len(CLOSES) == n,
-      "H …owner None, empty or not an account id: REFUSED, nothing run", others)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("all ok" if not fails else f"{fails} FAILED")
