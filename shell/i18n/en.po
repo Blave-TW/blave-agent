@@ -12012,10 +12012,10 @@ msgid "tr.ov.evHaltUnconfirmedNoteNosym"
 msgstr "an order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
 
 msgid "tr.ov.evExecHangAcctNote"
-msgstr "{sym} may have filled, so this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading for this account."
+msgstr "{sym} may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press this account's Start Trading."
 
 msgid "tr.ov.evExecHangAcctNoteNosym"
-msgstr "an order may have filled, so this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading for this account."
+msgstr "an order may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press this account's Start Trading."
 
 # 0.1.58 下單程式卡住自救、睡醒(copy-0158)
 msgid "tr.ov.evExecHang"
@@ -12222,6 +12222,12 @@ msgstr "Outcome unknown — it may have filled; don't place it again yourself. N
 # 追蹤不了而整台暫停、HALT reason 讀不到標的時的狀態句(大寫開頭;同網頁 workspace_pf_halt_unconfirmed_nosym)
 msgid "tr.haltUnconfirmedNosym"
 msgstr "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
+
+msgid "tr.haltUnconfirmedAcct"
+msgstr "{sym} may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
+
+msgid "tr.haltUnconfirmedAcctNosym"
+msgstr "An order may have filled; this account sends nothing. Don't place it again yourself: tell your agent how much filled, then press Start Trading."
 
 # 對話分頁(0.1.37;spec chat-tabs-2026-10-29 §2–§4;排隊行與狀態字同 web workspace_cs_*,tests/check_web_desktop_parity.js 比對;tabs.brWait 待設計師過字)
 msgid "tabs.list"

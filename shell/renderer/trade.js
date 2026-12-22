@@ -545,8 +545,9 @@ function trHaltReasonBase(r, done) {
   // 主機重開停住(machine)仍優先:那時什麼單都不下的原因是重開,清單照樣畫
   const mm = rk !== "machine" ? trHaltMismatch(r) : null;
   const us = H && rk !== "machine" ? trHaltUnconfirmedSym(r.halt) : null;
-  if (us) return t("tr.haltUnconfirmed", { sym: us });
-  if (us === "") return t("tr.haltUnconfirmedNosym");   // 讀不到標的:大寫開頭、留「不要手動補單」的那句(designer 複查 P3)
+  const usA = r && r.__acct && !r.__mhalt ? "Acct" : "";   // 帳戶自己的暫停:只有這個帳戶不送單
+  if (us) return t("tr.haltUnconfirmed" + usA, { sym: us });
+  if (us === "") return t("tr.haltUnconfirmed" + usA + "Nosym");   // 讀不到標的:大寫開頭、留「不要手動補單」的那句(designer 複查 P3)
   if (mm) return t(mm.mode === "classic" ? "tr.haltBitgetMismatchClassic" : "tr.haltBitgetMismatchUta", { n: mm.legs.length });
   // Bitget 40731 的 CREDENTIAL HALT:通用那句叫人「修金鑰」,同一種金鑰重綁也沒用,講要換哪一種
   if (H && rk !== "machine" && /\[bitget_copy_trading_key\]/.test(String((r.halt && r.halt.reason) || ""))) return t("tr.haltBitgetCopyKey");
@@ -3976,12 +3977,28 @@ function trTbUnsure() { const c = TR.env === "cloud" && TR.st && TR.st.cloud; re
 // 例外:上一份回報說「可能仍在下單」就照講(危險詞不降級,稽核 B3)
 function trTbText(state, p) { return !trTbHas(state) ? "" : trTbUnsure() && state !== "unconfirmed" ? t("tm.stUnknown") : trStateShort(p || trStateParts(state)); }
 function trStateShort(p) { return p.bad ? t("cx.failShort") + (p.top ? " · " + p.top : "") : p.top; }
+/* 看著一個帳戶(帳戶層):狀態詞就是帳戶表那一列的詞,只寫一個;後面只接要動作的那一句(設計稽核必修 7;= 網頁 pfScopeBits)。
+   指令在途、還沒讀到、帳戶表也寫「—」的照原句。不是帳戶視圖回 null */
+function trScopeParts(p) {
+  const r = trReport(), W = TR.st && TR.st.whole; if (!r || !r.__acct || r.__mhalt || !W || trPendHere(r)) return null;
+  const keep = TR.st; let v = null, why = "";
+  TR.st = W;
+  try { const a = trAcctList(W.report, (x) => trVenueLabel(x, true)).find((x) => x.id === r.__acct); if (a) { v = trAcctRowView(W, a); why = trAcctWhy(a, v.word); } } finally { TR.st = keep; }
+  if (!v || v.word === "unknown") return null;
+  const w = trAcctWord(v.word), out = (tail, lead) => ({ ...p, top: w, lead: lead === undefined ? w : lead, tail: tail || "", fail: null, bad: false, z: false });
+  if (why === t("macct.why.key")) return { ...out(why), read: false, tip: null };
+  if (v.word === "noamt" || p.z || p.bad) return out("");
+  // 整句以狀態詞開頭的(「已暫停，停損也不執行」):去掉那個詞,前面接的是列上的詞
+  const cut = [t("tr.halted"), t("tr.s.notTrading")].find((x) => p.tail.indexOf(x) === 0);
+  return out(cut ? p.tail.slice(cut.length).replace(/^(?: · |，|, )/, "") : p.tail);
+}
 /* 標題下那一行 = trStateParts 再換兩處(spec-autotrade-empty;其餘各態不受影響):
    ① 下單程式在跑、沒有金額:「還沒有策略設定金額」換成缺的那一步(§6-2);
    ② 純 Z 還沒啟動:「尚未啟動下單(· 上次執行)」不寫,缺哪一步那句搬到這一行;霧開著或等回報時空著(v2 §2)。
    只認 dead 分支自己那句(異常停止、統一開機中、串接失敗停著、過場、常駐程式不在跑都是別的字,照舊) */
 function trHeadParts(state, zg) {
-  const p = trStateParts(state), r = trReport() || {};
+  const p = trStateParts(state), r = trReport() || {}, sc = trScopeParts(p);
+  if (sc) return sc;
   if (p.z) { const [lead, tail] = trLeadCut(trRunZText(r)); return { ...p, lead, tail }; }
   if (state === "dead" && zg && zg.status !== null && !p.fail && p.lead === t("tr.notStarted")) return { ...p, lead: null, tail: zg.status ? t(zg.status, trZVars(zg.status)) : "" };
   return p;
@@ -4336,7 +4353,7 @@ function trPaintHeadText() {
   const staleAt = c && (c.transient ? c.last_ok_at : c.stale && !stopped && c.reported_at ? c.reported_at * 1000 : !TR.st.alive && !stopped && kind === "running" ? c.last_ok_at : 0);
   const stale = staleAt ? t("tr.cloud.stale", { t: trStamp(staleAt / 1000) }) : "", full = stale ? text + " · " + stale : text;
   // 頂列(spec-paused §2.1):每一頁都出短狀態詞,含自動下單頁與雲端視角;沒連交易所、讀取中、讀不到不出。交易所名已在前面的記號裡,句尾不重複
-  const id = trVenueId(), has = trTbHas(state), tbState = trTbText(state, hp);
+  const id = trVenueId(), has = trTbHas(state), tbState = quiet ? "" : trTbText(state, hp);   // 全部帳戶、帳戶層:狀態逐列寫在帳戶表,頂列不出
   const tbBar = trPoTbWord(has) || tbState;   // 策略組合頁(多帳戶):頂列狀態詞照觸發器選的帳戶(設計稽核 r3 R4)
   // 標題下那一行(§2.2):頂列有詞時去掉開頭那段狀態詞(lead),只講原因、時間與出口;去完沒字整行不出。讀屏與 title 照用整句(full)
   const vis = quiet ? stale : tbState && hp.top && !(trTbUnsure() && state !== "unconfirmed") ? [hp.fail, hp.tail, stale].filter(Boolean).join(" · ") : full;   // 頂列退成「讀不到狀態」時狀態詞沒講過,不去;「可能仍在下單」頂列照講(trTbText),照去
@@ -5503,7 +5520,7 @@ function trLensRun(acct, fn, gone) {
   if (!lens || lens === r0) return gone ? gone() : undefined;
   // 存金額＋啟動那個框(acct.save,spec multi-account-manage §4.2):計畫、補齊單照要存的那一欄算
   if (acct.save) lens.config = Object.assign({}, lens.config, { amounts: Object.assign({}, acct.save), exchanges: Object.keys(acct.save).reduce((o, n) => Object.assign(o, { [n]: trAcctVenue(acct.id) }), {}) });
-  TR.st = Object.assign({}, st0, { report: lens });
+  TR.st = Object.assign({}, st0, { report: lens, whole: st0 });   // whole:頁首要用整機回報算這個帳戶在表上的那一列
   try { return fn(); } finally { if (TR.st && TR.st.report === lens) TR.st = st0; }
 }
 /* 整機啟動框的補齊單(多帳戶;= 網頁 pfCatchAllAccts):整機啟動會起來的每個帳戶(trWholeStartIn)各算一份,每筆帶帳戶名;
@@ -7883,7 +7900,8 @@ function trPaintAcctTrig() {
   // 策略組合頁:觸發器就是那一頁的帳戶選單(設計稽核 r2 N4,= 網頁 pfAcctTrigger(false)):寫看著的那個帳戶,選單不列「全部帳戶」
   const po = TR.view === "po", list = trAcctList(r, (v) => trVenueLabel(v, true)), a = po ? list.find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), label = a ? a.name : t("macct.all");
   // n = 沒在下單的帳戶(= 網頁):開通中、起不來的照理會下單,不算
-  const alerts = list.filter((x) => trAcctRowView(TR.st, x).dot === "red").length, n = list.filter((x) => { const s = trAcctStateHere(r, x); return !trAcctRuns(s) && s !== "unknown" && !trAcctNoRow(TR.st); }).length;
+  // 看著哪個範圍,紅點只講那個範圍(設計稽核 §3.6);選單裡別的帳戶照亮
+  const alerts = (a ? [a] : list).filter((x) => trAcctRowView(TR.st, x).dot === "red").length, n = a ? 0 : list.filter((x) => { const s = trAcctStateHere(r, x); return !trAcctRuns(s) && s !== "unknown" && !trAcctNoRow(TR.st); }).length;
   const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn, po]);
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig; b.textContent = "";
@@ -11581,7 +11599,7 @@ function envPaintCell(env, c) {
   if (!c.sig) delete ENV.seen[env];
   const mark = envCellMark(c, ENV.seen[env]), w = envCellWords(c);
   // 看得見的那一格:狀態詞跟頂列同一句(設計落地稽核 S1);頂列沒詞(沒連帳戶、未登入…)照 envCell
-  const tb = on ? trTbText(envHeadState(TR.st, Date.now())) : "";
+  const tb = on && !trAllLayer() ? trTbText(envHeadState(TR.st, Date.now())) : "";
   // 剛被同意進團隊主機、還沒看過:雲端那格右上一顆中性灰點(renderer/team.js teamNewDot;切到雲端就記成看過)
   const tmDot = env === "cloud" && typeof teamNewDot === "function" ? teamNewDot(TR_BAGS.cloud.st, on) : false;
   const sig = LANG + "|" + JSON.stringify([c, on, mark, tb, tmDot]);

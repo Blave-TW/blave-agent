@@ -40,5 +40,22 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const w = world({ env, a2: { name: "主帳", halt: un("BTCUSDT"), ...nokey } }), li = w.run("trAlsoResumes(trReport())").all().filter((n) => n.tagName === "LI").map((n) => n.textContent);
       ok(env + " 必修 8:那個帳戶同時讀不到帳,框裡還是先講可能已成交", J(li) === J(['主帳macct.why.unconf{"sym":"BTCUSDT"}']), li); }
   }
+  // 必修 6、7:看著一個帳戶時頁首只寫帳戶表那一列的詞;紅點只講看著的範圍
+  const head = (env, a2, o) => { const w = world({ env, a2, a3: (o || {}).a3, report: (o || {}).report }); w.S.scope = (o || {}).all ? null : "okx__a2"; if ((o || {}).bare) w.run("__S").st.report.config.allocations.a = { binance: 5 };
+    w.run("trPaintHead")(); const tg = w.$("tr-acct-trig"), word = w.run("trAcctRowView(TR.st, trAcctList(trReport()).find((x) => x.id === 'okx__a2')).word");
+    return { word: w.run("trAcctWord")(word), top: w.$("tr-tb-txt").textContent, desc: w.$("tr-desc").hidden ? "" : w.$("tr-desc").textContent, dot: byCls(tg, "acct-dot").length, aria: tg.getAttribute("aria-label") }; };
+  for (const env of ["cloud", "local"]) {
+    { const x = head(env, nokey); ok(env + " 必修 7:壞金鑰的帳戶 → 連接失敗,下面接讀不到這把金鑰;不接執行中、不重複", x.top === x.word && x.top === "cx.failShort" && x.desc === "macct.why.key", x); }
+    { const x = head(env, { halt: hang }); ok(env + " 必修 7:自動暫停 → 頂列是已自動暫停,不是已暫停", x.top === "macct.st.auto" && x.desc === "tr.haltHangWatch", x); }
+    { const x = head(env, { halt: un("BTCUSDT") }); ok(env + " §3.2:結果不明,帳戶自己那一句", x.top === "macct.st.auto" && x.desc === 'tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}', x); }
+    { const x = head(env, { halt: un("") }); ok(env + " §3.2:結果不明、沒標的", x.desc === "tr.haltUnconfirmedAcctNosym", x); }
+    { const x = head(env, { halt: usr, ...nokey }); ok(env + " 必修 7+13:自己停著又讀不到帳", x.top === "tr.halted" && x.desc === "macct.why.key", x); }
+    { const x = head(env, {}, { bare: true }); ok(env + " 必修 7:沒設金額 → 只寫未設金額,不寫執行中", x.top === "macct.st.noamt" && x.desc === "", x); }
+    { const x = head(env, {}); ok(env + " 必修 7:在跑 → 運作中", x.top === "macct.st.run" && x.desc === "", x); }
+    { const x = head(env, {}, { all: true, a3: nokey }); ok(env + " 必修 7:全部帳戶、帳戶層 → 頂列不寫執行中", x.top === "" && x.desc === "", x); }
+    { const x = head(env, {}, { all: true, report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } } }); ok(env + " 必修 7:整台停住照舊寫", x.top === "tr.halted", x); }
+    { const a = head(env, {}, { all: true, a3: nokey }), b = head(env, {}, { a3: nokey }), c = head(env, nokey);
+      ok(env + " 必修 6:全部帳戶時任一帳戶紅就亮、念幾個;看著好的那個不亮、只念名字;看著壞的那個才亮", a.dot === 1 && /^macct\.ariaN/.test(a.aria) && b.dot === 0 && /^macct\.aria\{/.test(b.aria) && c.dot === 1 && /^macct\.aria\{/.test(c.aria), [a, b, c]); }
+  }
   console.log(red ? "\n" + red + " FAIL" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

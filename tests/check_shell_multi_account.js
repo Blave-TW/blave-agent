@@ -337,8 +337,8 @@ ok("trAcctRefuse:認機器原句裡的碼與點名的帳戶;本機金鑰閘的�
     gone === null && s0 === null && on3 === false && cl.on && cl.act === "start" && off === false && [b4, b6].every((b) => b.attrs["aria-disabled"] === "true" && b.classList.on.has("is-busy")) && b5.attrs["aria-disabled"] === "false" && !b5.classList.on.has("is-busy"));
   delete globalThis.TR; delete globalThis.envCloudKind; }
 // §0 H3 觸發器:沒在下單的數 n 不算 starting／nobeat;只有 nobeat 的紅點(n 是 0)不念「0 個沒在下單」(= 網頁;稽核 ma-hotfix-web-shell)
-ok("§0 H3 觸發器:n 用 trAcctRuns 篩、aria 要 alerts 而且 n 才用 macct.ariaN;trAcctRuns 收 run／starting／nobeat、不收 down 與暫停",
-  /n = list\.filter\(\(x\) => \{ const s = trAcctStateHere\(r, x\); return !trAcctRuns\(s\) && s !== "unknown" && !trAcctNoRow\(TR\.st\); \}\)\.length/.test(cutF(src, "trPaintAcctTrig"))
+ok("§0 H3 觸發器:看著一個帳戶不念數(設計稽核 §3.6);全部帳戶時 n 用 trAcctRuns 篩、aria 要 alerts 而且 n 才用 macct.ariaN;trAcctRuns 收 run／starting／nobeat、不收 down 與暫停",
+  /n = a \? 0 : list\.filter\(\(x\) => \{ const s = trAcctStateHere\(r, x\); return !trAcctRuns\(s\) && s !== "unknown" && !trAcctNoRow\(TR\.st\); \}\)\.length/.test(cutF(src, "trPaintAcctTrig"))
   && /t\(alerts && n \? "macct\.ariaN" : "macct\.aria", \{ label, n \}\)/.test(cutF(src, "trPaintAcctTrig"))
   && ["run", "starting", "nobeat"].every(trAcctRuns) && !["down", "paused", "auto", "unknown", "idle"].some(trAcctRuns));
 // §0 H3 第 4 點:帳戶視圖、新增後還沒心跳(trAcctLens 的 __starting)時頁首寫開通中／沒有在下單,不講執行中(trStateParts 在跑的那一支之後蓋上去)

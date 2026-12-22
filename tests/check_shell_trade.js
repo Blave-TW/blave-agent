@@ -514,8 +514,8 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     && (src.match(/"mode paper"/g) || []).length === 0 && (src.match(/t\("cx\.perfNote"\)/g) || []).length === 1 && /mark: trIsPaper\(\) \? t\("tr\.mode\.paper"\) : null/.test(src));
   ok("綠燈只留切換器那顆:標題下那一行不再畫 run-dot(側欄策略列的呼吸點另外畫,在 envDotInto)", !/run-dot/.test(src.slice(src.indexOf("function trPaintHeadText("), src.indexOf("\nfunction ", src.indexOf("function trPaintHeadText(") + 1)) + src.slice(src.indexOf("function trPaintHead("), src.indexOf("\nfunction ", src.indexOf("function trPaintHead(") + 1)))
     && (src.match(/trEl\("span", "run-dot live"\)/g) || []).length === 2 && /if \(r\.live\) \{ const d = trEl\("span", "run-dot live"\);/.test(src) && /function envDotInto\(nm, on\) \{[\s\S]{0,120}?if \(!d\) \{ d = trEl\("span", "run-dot live"\)/.test(src));
-  ok("頂列 0.1.61(spec-paused §2.1):每一頁都出短狀態詞(含自動下單頁、雲端視角),只看 has;詞跟標題下同一份 hp;開 / 關這一頁不再為頂列重畫",
-    /const id = trVenueId\(\), has = trTbHas\(state\), tbState = trTbText\(state, hp\);/.test(src) && /function trTbText\(state, p\) \{ return !trTbHas\(state\) \? "" : trTbUnsure\(\) && state !== "unconfirmed" \? t\("tm\.stUnknown"\) : trStateShort\(p \|\| trStateParts\(state\)\); \}/.test(src)
+  ok("頂列 0.1.61(spec-paused §2.1):每一頁都出短狀態詞(含自動下單頁、雲端視角),只看 has(全部帳戶、帳戶層例外:逐列寫在帳戶表);詞跟標題下同一份 hp;開 / 關這一頁不再為頂列重畫",
+    /const id = trVenueId\(\), has = trTbHas\(state\), tbState = quiet \? "" : trTbText\(state, hp\);/.test(src) && /quiet = trAllLayer\(\);/.test(src) && /function trTbText\(state, p\) \{ return !trTbHas\(state\) \? "" : trTbUnsure\(\) && state !== "unconfirmed" \? t\("tm\.stUnknown"\) : trStateShort\(p \|\| trStateParts\(state\)\); \}/.test(src)
     && /function trTbHas\(state\) \{ return state !== "noaccount" && state !== "loading" && state !== "unknown" && \(!!trVenueId\(\) \|\| trHasAccount\(trReport\(\)\)\); \}/.test(src)
     && /hp = trHeadParts\(state, trZNow\(state\)\), text = trStateJoin\(hp\)/.test(src) && !/pageOpen|trShortState|trStateText|trHeadText/.test(src)
     && /S\.open = true; S\.view = "tr"; S\.sig = \{\};\n/.test(src) && /removeAttribute\("aria-current"\); \$\("po-nav"\)\.removeAttribute\("aria-current"\); \}\n/.test(src));
@@ -3582,8 +3582,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("頂列詞與標題下開頭那段在每一態都是同一件事(lead → top 只有固定幾種對法)", all.every(pair), J(all.filter((x) => !pair(x)).map((x) => x.slice(0, 3))));
     const headP = (fnC("trPaintHeadText") + fnC("trPaintHead"));
     ok("trPaintHead:看得到的那一段 = fail + tail + 最後更新(頂列講了那個詞才去);去完沒字才 hidden(本來就空的照舊);title 與讀屏用整句;頂列與切換器那格同一支 trTbText",
-      /const vis = quiet \? stale : tbState && hp\.top && !\(trTbUnsure\(\) && state !== "unconfirmed"\) \? \[hp\.fail, hp\.tail, stale\]\.filter\(Boolean\)\.join\(" · "\) : full;/.test(headP) && /tbState = trTbText\(state, hp\);/.test(headP)
-      && /const tb = on \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && \(quiet \|\| !!full\) && !alc;/.test(headP)
+      /const vis = quiet \? stale : tbState && hp\.top && !\(trTbUnsure\(\) && state !== "unconfirmed"\) \? \[hp\.fail, hp\.tail, stale\]\.filter\(Boolean\)\.join\(" · "\) : full;/.test(headP) && /tbState = quiet \? "" : trTbText\(state, hp\);/.test(headP)
+      && /const tb = on && !trAllLayer\(\) \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && \(quiet \|\| !!full\) && !alc;/.test(headP)
       && /desc\.appendChild\(tx\); desc\.title = quiet \? vis : full;/.test(headP) && /srSay\(text\)/.test(headP) && /else tx\.textContent = vis;/.test(headP)
       && headP.indexOf("const vis =") < headP.indexOf("desc.textContent = \"\"") && !/trShortState|trStateText/.test(headP)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
