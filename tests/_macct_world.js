@@ -13,8 +13,12 @@ function world(o) {
     set id(v) { this._id = v; if (v) ids[v] = this; } get id() { return this._id; }
     set className(v) { this.cls.clear(); String(v).split(/\s+/).filter(Boolean).forEach((x) => this.cls.add(x)); } get className() { return [...this.cls].join(" "); }
     set textContent(v) { this.kids = []; this._t = String(v == null ? "" : v); } get textContent() { return this._t + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }
-    append(...k) { k.forEach((x) => this.appendChild(x)); } appendChild(k) { if (k && typeof k === "object") k.parent = this; this.kids.push(k); return k; }
-    insertBefore(k, ref) { const i = this.kids.indexOf(ref); if (k && typeof k === "object") k.parent = this; this.kids.splice(i < 0 ? this.kids.length : i, 0, k); return k; }
+    append(...k) { k.forEach((x) => this.appendChild(x)); } appendChild(k) { return this.insertBefore(k, null); }
+    insertBefore(k, ref) { const node = k && typeof k === "object", ks = node && k.tagName === "FRAG" ? k.kids.splice(0) : [k];   // 同真的 DOM:fragment 交出子節點,節點搬走就離開原本的父節點
+      if (node && k.parent) k.parent.kids = k.parent.kids.filter((x) => x !== k);
+      const i = this.kids.indexOf(ref); ks.forEach((x) => { if (x && typeof x === "object") x.parent = this; }); this.kids.splice(i < 0 ? this.kids.length : i, 0, ...ks); return k; }
+    get childNodes() { return this.kids; } get children() { return this.kids.filter((k) => typeof k !== "string"); } get parentNode() { return this.parent; }
+    get nextSibling() { const ks = this.parent ? this.parent.kids : []; return ks[ks.indexOf(this) + 1] || null; } get lastChild() { return this.kids[this.kids.length - 1] || null; }
     remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((x) => x !== this); if (this._id && ids[this._id] === this) delete ids[this._id]; }
     get firstChild() { return this.kids[0] || null; } get isConnected() { return true; }
     setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } removeAttribute(k) { delete this.attrs[k]; }
@@ -25,7 +29,7 @@ function world(o) {
   const $ = (id) => ids[id] || (["tr-go", "tr-go-stop", "tr-go-hint", "tr-pres-continue"].includes(id) ? null : Object.assign(new El("div"), { id }));
   const boxes = [], sent = [], held = [];
   const acct = (id, x) => Object.assign({ id, name: id, bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: true } }, x || {});
-  const report = Object.assign({ reported_at: T0 / 1000, can_wait_account: true, can_flatten: true, halt: {}, reconciler: { alive: true, heartbeat_at: T0 / 1000 }, venues: { binance: { credentials: true, pair: true, order: true, account: true } },
+  const report = Object.assign({ reported_at: T0 / 1000, can_wait_account: true, can_flatten: true, halt: {}, reconciler: { alive: true, heartbeat_at: T0 / 1000 }, venues: { binance: { credentials: true, pair: true, order: true, account: true }, okx__a2: { credentials: true, pair: true, order: false, account: false }, okx__a3: { credentials: true, pair: true, order: false, account: false } },   // 加開帳戶真的回報就是 order / account false(runtime portfolio_reporter.venues 找 lib/order_okx__a2.py)
     account: { ok: true, venues: { binance: { ok: true, equity: 10 }, okx__a2: { ok: true, equity: 20 }, okx__a3: { ok: true, equity: 30 } } }, states: { a: {} }, trade_accounts: [acct("binance"), acct("okx__a2", o.a2), acct("okx__a3", o.a3)],
     config: { amounts: { a: 5 }, exchanges: { a: "binance" }, allocations: { a: { binance: 5, okx__a2: 5, okx__a3: 5 } } },
     daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: true, running: o.up !== false }, okx__a3: { wanted: true, running: true } }, restart_account: true } }, o.report || {});

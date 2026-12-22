@@ -4,13 +4,15 @@ const { world, T0 } = require("./_macct_world.js");
 let red = 0; const ok = (n, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || info === undefined ? "" : "\n      " + JSON.stringify(info))); if (!c) red++; };
 const J = JSON.stringify;
 const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
+// 真的回報:加開帳戶的 order / account 一律 false(runtime portfolio_reporter.venues 找的是 lib/order_okx__a2.py)
+const RAW = { credentials: true, pair: true, order: false, account: false }, OWN = { credentials: true, pair: true, order: true, account: true }, ADDED = { okx__a2: RAW, okx__a3: RAW };
 
 (async () => {
   // 必修 1:總覽的總權益
   const V = (x) => ({ read_at: T0 / 1000, venues: x }), eq = (v, c) => ({ ok: true, equity: v, currency: c || "USDT" }), bad = { ok: false, error: "x" };
   const over = (env, venues, o) => {
     const ta = (id, x) => Object.assign({ id, name: { binance: "幣安", okx__a2: "主帳", okx__a3: "副帳" }[id], bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: venues[id] || null }, x || {});
-    const w = world({ env, report: Object.assign({ account: V(venues), trade_accounts: [ta("okx__a2"), ta("binance"), ta("okx__a3")], venues: { binance: { credentials: true, pair: true, order: true, account: true } } }, (o || {}).report) });
+    const w = world({ env, report: Object.assign({ account: V(venues), trade_accounts: [ta("okx__a2"), ta("binance"), ta("okx__a3")], venues: { binance: { credentials: true, pair: true, order: true, account: true }, ...ADDED } }, (o || {}).report) });
     w.S.ov.curve = { code: "OK", curve: [{ ts: T0 / 1000 - 86400, equity: 5 }, { ts: T0 / 1000, equity: 6 }], today: { pnl: 7, start_equity: 100 } }; w.S.api.tradeEquity = () => new Promise(() => {}); w.S.scope = (o || {}).scope || null;
     w.run("trPaintOver")(); const box = w.$("tr-over"), st = byCls(box, "stat");
     return { sv: byCls(st[0], "sv")[0].textContent, sl: byCls(st[0], "sl")[0].textContent, day: byCls(st[1], "sv")[0].textContent, segs: byCls(st[0], "sg").map((x) => x.textContent), curve: byCls(box, "ov-canvas").length, tbl: byCls(box, "at").length };
@@ -100,7 +102,6 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const w = world({ env }), S = w.S, D = [ev("halt", 60, halt("okx__a2")), ev("halt", 90, halt("okx__a3")), ev("halt", 600, halt(null))];
       S.ov.ui = env === "cloud" ? D : D.map((e) => ({ type: e.type, ts: e.ts, ...e.data })); S.ov.curve = { code: "OK", curve: [] }; S.ov.at = T0; S.api.tradeEquity = () => new Promise(() => {});
       w.run("trReport")().order_errors = [{ ts: T1 - 30, symbol: "ETHUSDT", error: "x", account: "okx__a3" }];
-      w.run("trReport")().venues.okx = { credentials: true, pair: true, order: true, account: true };
       w.run("trReport")().orders = [{ ts: T1 - 60, symbol: "BTCUSDT", action: "BUY", exchange: "okx", account: "okx__a3", signed_diff: 10 }];
       const see = (id) => { S.scope = id; w.run("trPaintOver")(); const box = w.$("tr-over"); return { ex: byCls(box, "ev-row").map((x) => (byCls(x, "ex")[0] || {}).textContent || ""), fills: byCls(box, "ev-fills").length }; };
       const all = see(null), two = see("okx__a2"), three = see("okx__a3");
@@ -116,11 +117,62 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
   // 交易歷史:全部帳戶時最後一欄是帳戶名
   { const w = world({ env: "cloud" }), hist = () => { w.$("tr-hist").textContent = ""; w.S.sig = {}; w.S.tab = "hist"; const sc = w.run("trScopeTabAcct")(), p = w.run("trPaintHist"); if (sc) w.run("trLensRun")(sc, p, p); else p(); return byCls(w.$("tr-hist"), "ex").map((e) => e.textContent + "|" + e.className); };
     w.run("__S").st.report.trade_accounts.find((x) => x.id === "okx__a2").name = "OKX 副帳";
-    w.run("__S").st.report.venues.okx = { credentials: true, pair: true, order: true, account: true };
     w.run("__S").st.report.orders = [{ ts: T0 / 1000 - 60, symbol: "BTCUSDT", action: "BUY", exchange: "okx", account: "okx__a2", signed_diff: 10 }, { ts: T0 / 1000 - 90, symbol: "BTCUSDT", action: "BUY", exchange: "binance", signed_diff: 10 }];
     const all = hist(); w.S.scope = "okx__a2"; const one = hist();
     ok("交易歷史:全部帳戶寫帳戶名,看著一個帳戶寫交易所", all.slice().sort().join() === "OKX 副帳|ex is-acct,binance|ex is-acct", [all, one]);
     ok("交易歷史:看著一個帳戶不寫帳戶名", one.length === 1 && one.every((x) => !/is-acct/.test(x)), one); }
+  // 「全部帳戶」要看得到每一個帳戶(= 網頁 pfAllView、pfGroupedByAcct):部位、資產照帳戶分組併成一張表,交易歷史與「成交 N 筆」不漏加開帳戶
+  { const T1 = T0 / 1000, long = (size, x) => Object.assign({ side: "long", size, mark_price: 100, entry_price: 99, unrealized_pnl: size / 100, margin: size / 5, leverage: 5 }, x || {});
+    const live = (size, o) => Object.assign({ ok: true, equity: size * 10, currency: "USDT", positions: { BTCUSDT: long(size) }, holdings: [{ asset: "USDT", amount: size, usdt_value: size }] }, o || {}), DEAD = { ok: false, error: { stage: "get_equity", msg: "bad key" } };
+    const book = (size, sym) => ({ ts: T1 - 20, ledger: { [sym || "BTCUSDT"]: { side: "long", size } } }), buy = (sec, ex, acct, x) => Object.assign({ ts: T1 - sec, symbol: "BTCUSDT", action: "BUY", exchange: ex, signed_diff: 10, asset_spec: null, account: acct }, x || {});
+    const fleet = (env, defs, o) => { const vs = {}, rows = {}, al = {}, st = (o || {}).states || { a: { symbol: "BTCUSDT", position: 1, market: "swap" } };
+      const ta = defs.map((d) => { const added = /__a\d+$/.test(d.id); vs[d.id] = added ? RAW : OWN; rows[d.id] = d.live; al[d.id] = d.amt;
+        return { id: d.id, name: d.name, bound: true, halt: d.halt || {}, alive: true, heartbeat_at: T1, account: d.live, last_reconcile: d.book }; });
+      const first = defs[0], w = world({ env, report: Object.assign({ self_ledger: true, venues: vs, account: { ok: true, read_at: T1 - 30, venues: rows }, trade_accounts: ta, last_reconcile: first.book, states: st, order_errors: [],
+        orders: (o || {}).orders || [], config: { amounts: Object.keys(st).reduce((m, n) => Object.assign(m, { [n]: first.amt }), {}), exchanges: {}, allocations: (o || {}).alloc || { a: al } } }, (o || {}).report) });
+      w.S.list = Object.keys(st).map((n) => ({ name: n, displayName: n })); w.S.listLoaded = true; return w; };
+    const show = (w, tab, scope) => { const box = w.$("tr-" + tab); box.textContent = ""; w.S.sig = {}; w.S.tab = tab; w.S.scope = scope || null; const sc = w.run("trScopeTabAcct")(), p = w.run("trPaintTab"); if (sc) w.run("trLensRun")(sc, p, p); else p(); return box; };
+    // 一列一個字串;組標題前面加 #(名字|交易所|狀態|右邊那段)
+    const lines = (box) => box.all().filter((n) => n.tagName === "TR").map((n) => (byCls(n, "acct-grp-h").length ? "#" + title(byCls(n, "acct-grp-h")[0]) : n.kids.map((c) => c.textContent).join("|")));
+    const title = (h) => ["nm", "sub", "st", "sum"].map((c) => (byCls(h, c)[0] || { textContent: "" }).textContent).join("|");
+    const A = (id, name, amt, x) => Object.assign({ id, name, amt, live: live(amt), book: book(amt) }, x || {});
+    const three = () => [A("binance", "Binance", 500), A("okx__a2", "主帳", 1500), A("okx__a3", "副帳", 800)];
+    for (const env of ["cloud", "local"]) {
+      { const w = fleet(env, three()), x = lines(show(w, "pos")), box = w.$("tr-pos"), rows = x.filter((l) => /^BTCUSDT/.test(l));
+        ok(env + " 部位、全部帳戶:三個帳戶各一組,同一個標的在每個帳戶底下各列一次、寫自己的目標與帳上;一張表、一列表頭", J(x.filter((l) => l[0] === "#").map((l) => l.split("|")[0])) === J(["#Binance", "#主帳", "#副帳"])
+          && J(rows.map((l) => l.split("|").slice(1))) === J([["+500", "+500", "0"], ["+1,500", "+1,500", "0"], ["+800", "+800", "0"]]) && box.all().filter((n) => n.tagName === "TABLE").length === 1 && box.all().filter((n) => n.tagName === "THEAD").length === 1
+          && byCls(box, "po-det").length === 3 && byCls(box, "label").length === 1, x);
+        ok(env + " 部位、全部帳戶:交易所寫在名字後面,跟名字同名不寫;合計在組標題右邊、各算各的", J(x.filter((l) => l[0] === "#").map((l) => l.split("|")[1])) === J(["", "OKX", "OKX"]) && x.filter((l) => l[0] === "#").every((l, i) => l.split("|")[3].includes(["500", "1,500", "800"][i])), x); }
+      { const w = fleet(env, three()), x = lines(show(w, "pos", "okx__a2")); ok(env + " 部位、看著一個帳戶:照舊只有它的,沒有組標題", x.filter((l) => /^BTCUSDT/.test(l)).join() === "BTCUSDTtr.mkt.swap|+1,500|+1,500|0" && !x.some((l) => l[0] === "#"), x); }
+      { const w = fleet(env, [A("binance", "Binance", 500), A("binance__a2", "幣安二", 700)]), x = lines(show(w, "pos")); ok(env + " 部位:同一家加開的帳戶也分得開", J(x.filter((l) => /^(#|BTC)/.test(l)).map((l) => l.split("|").slice(0, 3).join("|"))) === J(["#Binance||", "BTCUSDTtr.mkt.swap|+500|+500", "#幣安二|Binance|", "BTCUSDTtr.mkt.swap|+700|+700"]), x); }
+      { const w = fleet(env, three()), box = show(w, "assets"), heads = byCls(box, "acct-grp-h").map(title), h = lines(box).filter((l) => l[0] !== "#");
+        ok(env + " 資產、全部帳戶:每個帳戶自己的淨值與持幣", J(heads) === J(["Binance|||tr.equity5,000.00USDT", "主帳|OKX||tr.equity15,000.00USDT", "副帳|OKX||tr.equity8,000.00USDT"]) && J(h.slice(1)) === J(["USDT|500|500.00USDT", "USDT|1,500|1,500.00USDT", "USDT|800|800.00USDT"]) && box.all().filter((n) => n.tagName === "TABLE").length === 1, [heads, h]); }
+      { const w = fleet(env, three(), { orders: [buy(60, "okx", "okx__a3"), buy(70, "okx", "okx__a2"), buy(80, "binance", "binance"), buy(90, "paper", "paper"), buy(95, "okx", "okx__a2", { fill_state: "unfilled" })] });
+        const ex = (s) => byCls(show(w, "hist", s), "ex").map((e) => e.textContent); w.S.ov.curve = { code: "OK", curve: [] }; w.S.ov.at = T0; w.S.api.tradeEquity = () => new Promise(() => {});
+        const all = ex(null), a2 = ex("okx__a2"), fills = (s) => (/"n":(\d+)|^(\d+)/.exec(byCls(show(w, "over", s), "ev-fills").map((n) => byCls(n, "mono").map((m) => m.textContent).join()).join()) || [])[2];
+        ok(env + " 交易歷史、全部帳戶:每個帳戶的單都在、寫帳戶名;不在清單上的(之前的模擬)照舊不列", J(all.slice().sort()) === J(["Binance", "主帳", "主帳", "副帳"].sort()) && a2.length === 2, [all, a2]);
+        ok(env + " 總覽「成交 N 筆」= 交易歷史那一組,沒成交的不算;看著一個帳戶只算它的", fills(null) === "3" && fills("okx__a2") === "1", [fills(null), fills("okx__a2")]); }
+      // 讀不到的帳戶:名字與狀態留著,數字寫「—」,不當 0、不漏掉;別的帳戶照常
+      { const gone = [A("binance", "Binance", 500), A("okx__a2", "主帳", 1500), A("okx__a3", "副帳", 800, { live: DEAD, book: null })], w = fleet(env, gone), x = lines(show(w, "pos")), stale = byCls(w.$("tr-pos"), "is-stale"), heads = byCls(show(w, "assets"), "acct-grp-h").map(title);
+        ok(env + " 讀不到的帳戶:部位的帳上、差額「—」,標題寫連接失敗;別的帳戶照常", J(x.filter((l) => /^BTCUSDT/.test(l)).map((l) => l.split("|").slice(1).join())) === J(["+500,+500,0", "+1,500,+1,500,0", "+800,—,—"]) && x.some((l) => /^#副帳\|OKX\|cx\.failShort\|/.test(l)) && stale.length === 1, x);
+        ok(env + " 讀不到的帳戶:資產寫「—」不是 0,標題寫連接失敗", J(heads) === J(["Binance|||tr.equity5,000.00USDT", "主帳|OKX||tr.equity15,000.00USDT", "副帳|OKX|cx.failShort|tr.equity—"]), heads); }
+      { const w = fleet(env, [A("binance", "Binance", 500), A("okx__a2", "主帳", 1500, { live: DEAD, book: null, halt: { halted: true, source: "web", at: T1 - 60 } })]), heads = byCls(show(w, "assets"), "acct-grp-h").map(title); ok(env + " 自己停著又讀不到的帳戶:「—」旁邊也講讀不到", heads[1] === "主帳|OKX|cx.failShort|tr.equity—", heads); }
+      { const w = fleet(env, three()); delete w.report.account.venues.okx__a3; w.report.trade_accounts[2].account = null; w.report.trade_accounts[2].last_reconcile = null; w.report.trade_accounts[2].alive = false; w.report.trade_accounts[2].heartbeat_at = null;
+        const heads = byCls(show(w, "assets"), "acct-grp-h").map(title); ok(env + " 還沒讀過帳的帳戶:組標題還在、淨值「—」", heads.length === 3 && /^副帳\|OKX\|.*\|tr\.equity—$/.test(heads[2]), heads); }
+      // 台幣帳戶(口數)跟 USDT 帳戶並列:欄頭不掛單位,每組自己寫;交易歷史每一筆照自己帳戶的幣
+      { const TX = { ok: true, equity: 486200, currency: "TWD", positions: { TMF: { side: "long", size: 1 } }, holdings: [] };
+        const w = fleet(env, [{ id: "capital", name: "群益", amt: 1, live: TX, book: book(1, "TMF") }, A("okx__a2", "主帳", 1500)], { states: { t: { symbol: "TMF", position: 1, market: "tw" }, a: { symbol: "BTCUSDT", position: 1, market: "swap" } }, alloc: { t: { capital: 1 }, a: { okx__a2: 1500 } },
+          report: { capital_connect: { worker: { status: "ok", ok_at: T1 - 60 } } }, orders: [buy(60, "okx", "okx__a2"), buy(70, "capital", "capital", { symbol: "TMF", signed_diff: 1, asset_spec: { type: "futures_contracts" } })] });
+        const box = show(w, "pos"), x = lines(box), th = box.all().filter((n) => n.tagName === "TH").map((n) => n.textContent), log = show(w, "hist"), amt = byCls(log, "amt").map((n) => n.textContent), note = byCls(log, "unit-note").map((n) => n.textContent);
+        ok(env + " 口數與 USDT 混著:欄頭不掛第一個帳戶的單位,單位寫在各組自己那一列", !/tr\.colUnit/.test(th[1]) && x.indexOf("tr.grpLots") > x.findIndex((l) => /^#群益/.test(l)) && x.indexOf("USDT") > x.findIndex((l) => /^#主帳/.test(l)), [th, x]);
+        const own = lines(show(w, "pos", "okx__a2")), dust = w.report.account.venues.okx__a2.positions; ok(env + " 沒分到這個帳戶、也沒有部位的策略不列", x.filter((l) => /^BTCUSDT/.test(l)).length === 1 && x.filter((l) => /txfProd/.test(l)).length === 1 && !own.some((l) => /txfProd/.test(l)) && own.some((l) => /^BTCUSDT/.test(l)), [x, own]);
+        w.report.config.allocations.b = { capital: 5 }; w.report.config.amounts.b = 5; w.report.states.b = { symbol: "ETHUSDT", position: 1, market: "swap" }; dust.ETHUSDT = long(40); w.report.trade_accounts[1].last_reconcile.ledger.ETHUSDT = { side: "long", size: 40 };
+        const eth = lines(show(w, "pos", "okx__a2")).filter((l) => /^ETHUSDT/.test(l)); ok(env + " 沒分到這個帳戶但帳本上還有部位的照列,目標 0", eth.length === 1 && /^ETHUSDTtr\.mkt\.swap\|0\|\+40\|.40$/.test(eth[0]), eth);
+      }
+      // 舊回報、只有一個帳戶、清單還沒帶:照舊的畫法,沒有分組
+      { const one = (o) => { const w = fleet(env, [A("binance", "Binance", 500)], o); return w; }, plain = one(), old = one(), late = fleet(env, three()); old.report.trade_accounts = undefined; delete old.report.config.allocations; late.report.trade_accounts = undefined;
+        const none = [plain, old, late].map((w) => ["pos", "assets"].map((k) => byCls(show(w, k), "acct-grp-h").length + "/" + w.$("tr-" + k).kids.length)); ok(env + " 只有一個帳戶、舊回報、清單還沒帶:不分組", none.every((x) => x.every((y) => /^0\/[1-9]/.test(y))), none); }
+    } }
   // 設計複審 R3:出入金表窄版(內容寬 ≤700,R7.1)每筆兩行,帳戶併進來源那一格;R6:選單每個帳戶列有交易所圖
   { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), q = /@container ov-fl \(max-width: 700px\) \{\n([\s\S]*?)\n\}/.exec(css);
     ok("R3、R7.1:容器 700 切兩行、帳戶欄藏起來改由來源那一格帶、寬版帳戶名截斷", !!q && /"day type amt" "src src ed"/.test(q[1]) && /\.is-multi td\.src::before \{ content: attr\(data-acct\)/.test(q[1]) && /td:is\(\.acct, \.rest\) \{ display: none/.test(q[1]) && /\.ov-fl \{ container: ov-fl \/ inline-size;/.test(css) && /td\.acct \{ max-width: 10em;/.test(css)

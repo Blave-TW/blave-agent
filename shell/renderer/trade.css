@@ -1216,6 +1216,26 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 淨值倍數是合計後面另一塊(不放「·」):隔 16,放不下整塊掉到下一行靠右 */
 .pf-total .tot > .mult, .pf-total .tot > .pf-mult-w { display: inline-block; margin-left: var(--space-16); white-space: nowrap; }
 .po-bridge { font-size: 12px; }
+/* 全部帳戶的部位、資產:一個帳戶一組,看起來是一張表(同網頁 .acct-grp-*):組標題＝圖、名字、交易所、狀態,小計靠右;組與組靠上方間距分開、不畫線 */
+.pf-tbl tr.acct-grp-row > td { max-width: 0; padding: calc(var(--space-16) + var(--space-4)) 0 var(--space-6); border-bottom: 0; }   /* max-width 0:跨欄那一格不撐寬表 */
+.pf-tbl tbody:first-of-type tr.acct-grp-row > td { padding-top: var(--space-8); }
+.pf-tbl tr.acct-grp-extra > td { max-width: 0; padding: var(--space-4) 0 var(--space-8); border-bottom: 0; white-space: normal; }
+.pf-tbl tr.acct-grp-row + tr.grp td, .pf-tbl tbody:first-of-type tr.acct-grp-row + tr.grp td { padding-top: var(--space-4); }
+.acct-grp-extra > td > :first-child { margin-top: 0; }
+.acct-grp-extra .pf-total { padding-top: 0; border-top: 0; }
+.acct-grp { padding-bottom: var(--space-12); }
+.acct-grp > .acct-grp-h { padding: calc(var(--space-16) + var(--space-4)) 0 var(--space-6); }
+.pf-sec + .acct-grp > .acct-grp-h { padding-top: var(--space-8); }
+.acct-grp-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-8); min-width: 0; font: 600 var(--text-12)/1.5 var(--font-sans); color: var(--ink); text-align: left; white-space: nowrap; }
+.acct-grp-h :is(.acct-logo, .acct-logo-gap) { align-self: center; }
+.acct-grp-h .nm { min-width: 0; max-width: 20em; overflow: hidden; text-overflow: ellipsis; }
+.acct-grp-h .sub { font-weight: 400; color: var(--ink-3); }
+.acct-grp-h .st { font-weight: 400; color: var(--ink-2); }
+.acct-grp-h .sum { margin: 0 0 0 auto; padding: 0; border-top: 0; min-width: 0; font-weight: 400; color: var(--ink-2); }
+.acct-grp-h .sum .tot { white-space: normal; }
+.acct-grp-h .sum .amt { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.acct-grp-h .sum .amt .lbl { margin-right: var(--space-8); font-family: var(--font-sans); color: var(--ink-2); }
+.pf-tbl tbody.is-stale td.n, .acct-grp.is-stale .w-amt { color: var(--ink-3); }
 .pf-tbl td.note.po-det { padding-top: 0; font: 11px var(--font-sans); color: var(--ink-3); }
 /* 啟動確認框「照策略組合 N 支策略,合計 ≈ X 下單」:句子裡的半形空格在 CJK 字旁只剩一條縫,補 4 讓「合計 ≈」跟表底一樣分得開 */
 .del-body .plan-tot.approx { margin-left: var(--space-4); }
