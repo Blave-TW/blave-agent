@@ -1636,7 +1636,6 @@ msgstr "Connection failed"
 msgid "cx.failStopped"
 msgstr "Connection failed and the order engine isn’t running. Fix it under Settings."
 
-# Shown in the status line under the title (the top bar keeps the short cx.failShort) when the Binance recheck verdict is IP_CHANGED (other reasons keep cx.failShort); {ip} = the IPv4 binance_link verified
 msgid "cx.sendFail"
 msgstr "Could not connect ({err}). Try again."
 
@@ -11077,6 +11076,12 @@ msgstr "Trading didn’t start, and nothing changed. Try again."
 
 msgid "tr.reroute.halfRefused"
 msgstr "Amounts saved, but trading didn’t start. Try again."
+
+msgid "tr.startPaused"
+msgstr "Trading was just paused, so it didn't start."
+
+msgid "tr.reroute.halfPaused"
+msgstr "Amounts saved. Trading was just paused, so it didn't start."
 
 msgid "tr.startUnsure"
 msgstr "Not sure yet whether trading started."

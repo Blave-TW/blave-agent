@@ -259,7 +259,7 @@ contextBridge.exposeInMainWorld("blave", {
   tradeStatus: () => ipcRenderer.invoke("trade-status"),
   tradeEvents: (q) => ipcRenderer.invoke("trade-events", q),
   tradeEquity: (q) => ipcRenderer.invoke("trade-equity", q),
-  tradeSend: (cmd, args, requestId, intent) => ipcRenderer.invoke("trade-send", cmd, args, requestId, intent),   // 參數順序同 renderer 的 envApi.tradeSend;intent = "start:<按下的>:<預選>",主行程記 trade_started 的 mode / pre
+  tradeSend: (cmd, args, requestId, intent, stops) => ipcRenderer.invoke("trade-send", cmd, args, requestId, intent, stops),   // 參數順序同 renderer 的 envApi.tradeSend;intent = "start:<按下的>:<預選>",主行程記 trade_started 的 mode / pre;stops = 先存金額那一趟回條帶的暫停次數
   modelOptions: (kind) => ipcRenderer.invoke("model-options", kind),
   loadModelPrefs: () => ipcRenderer.invoke("load-model-prefs"),
   saveModelPrefs: (prefs) => ipcRenderer.invoke("save-model-prefs", prefs),

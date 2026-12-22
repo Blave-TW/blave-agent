@@ -88,7 +88,7 @@ const J = JSON.stringify;
       ok(env + " P1-1:存檔在途時按平倉並解除 → 不送 resume", !w.cmds().some((c) => c.startsWith("resume")), w.cmds()); }
     // 失敗句:看著那個帳戶時頁首要看得到
     { const w = world({ env, reply: (c) => (c === "halt" ? { ok: false, error: "x", kind: "undelivered" } : null) }); w.S.scope = "okx__a2"; w.pause("okx__a2"); await w.tick();
-      ok(env + ":看著這個帳戶、暫停失敗 → 頁首原因那一段講得到;回到全部帳戶只留在那一列", w.run("trHeadAlert(TR)") !== "" && ((w.S.scope = null), w.run("trHeadAlert(TR)") === ""), w.S.acctErr); }
+      ok(env + ":看著這個帳戶、暫停失敗 → 頁首原因那一段講得到;回到全部帳戶只留在那一列", w.run("trHeadAlert(TR)") !== "" && ((w.S.scope = null), w.run("trHeadAlert(TR)") === ""), w.S.acctErrs); }
   }
   // 程式稽核 P3:解除框的「到{app} app 自己平」講交易所,不講帳戶暱稱或內部代號
   { const w = world({ env: "local", a2: { name: "我的副帳" } }), v = w.run('[trUbApp("okx__a2"), trUbVenue("okx__a2"), trUbVenue("okx")]');
@@ -105,8 +105,45 @@ const J = JSON.stringify;
   // R7.6:整台的暫停解了、一個帳戶都不會恢復(機器留著它們的暫停)→「啟動中…」當場收掉,不等到逾時再說沒送到
   { const run = async (check) => { const w = world({ env: "local" }), H = "hyperliquid__a2"; w.report.halt = { halted: true, source: "web", at: 1 };
       w.report.account.venues[H] = { ok: true, api_wallet: { agent_check: check, valid_until: 4e15, checked_at: T0 / 1000 - 600 } }; w.report.trade_accounts.splice(0, 9, { id: H, name: "海", bound: true, halt: { halted: true, source: "portfolio", at: 3, reason: "Hyperliquid (" + H + "): x [hl_agent_gone]" } });
-      w.start(null, "resume_wait"); await w.tick(); w.run("trPendingCheck")(); const before = !!w.S.pending; w.report.halt = { halted: false }; w.run("trPendingCheck")(); return [before, !!w.S.pending, w.S.alertText || ""]; };
+      w.start(null, "resume_wait"); await w.tick(); w.run("trPendingCheck")(); const before = !!w.S.pending; w.adv(16000); w.report.halt = { halted: false }; w.report.reported_at = w.now() / 1000; w.run("trPendingCheck")(); return [before, !!w.S.pending, w.S.alertText || ""]; };
     const a = await run("gone"), b = await run("ok");
     ok("R7.6:一個帳戶都不會恢復,整台的暫停解了就算啟動完成;錢包是好的照舊等帳戶起來", J(a) === J([true, false, ""]) && J(b) === J([true, true, ""]), [a, b]); }
+  // 稽核 P3-6:整台本來就沒暫停(對帳器停著、重開停著),回條一到手上還是舊回報 → 等回條之後才產生的回報再收;沒收到回條也不收
+  for (const env of ["local", "cloud"]) { const H = "hyperliquid__a2", w = world({ env, hold: ["resume"] }), chk = () => { w.run("trPendingCheck")(); return !!w.S.pending; };
+    const at = () => { w.report.reported_at = w.st.cloud.reported_at = w.now() / 1000; };
+    w.report.account.venues[H] = { ok: true, api_wallet: { agent_check: "gone", valid_until: 4e15, checked_at: T0 / 1000 - 600 } }; w.report.trade_accounts.splice(0, 9, { id: H, name: "海", bound: true, halt: { halted: true, source: "portfolio", at: 3, reason: "Hyperliquid (" + H + "): x [hl_agent_gone]" } });
+    w.start(null); await w.tick(); w.adv(30000); at(); const noAck = chk(); w.held[0].go(); await w.tick(); const old = chk(); w.adv(30000); at(); const fresh = chk();
+    ok(env + " P3-6:一個帳戶都不會起來時,沒收到回條不收、手上還是舊回報不收,新回報到了才收、不出紅字", J([noAck, old, fresh, w.S.alertText || ""]) === J([true, true, false, ""]), [noAck, old, fresh, w.S.alertText]); }
+  // 稽核 P3-1:先存金額再啟動,啟動帶著存檔那一刻的暫停次數(主行程回的),存檔途中別處按的暫停才比得出來
+  { const go = async (o) => { const w = world({ env: "local", ...o }); w.run("trSaveStart")(w.S, { sending: { a: 9 }, cmd: "resume_wait", how: "h", acct: null, redraw() {} }); await w.tick(); return w.sent.find((x) => x[0] === "resume_wait"); };
+    const a = await go({ reply: (c) => (c === "amounts" ? { ok: true, stops: 3 } : { ok: true, result: {} }) }), b = await go({ env: "cloud", reply: () => ({ ok: true, result: {} }) });
+    ok("P3-1:啟動帶存檔那一刻的暫停次數;雲端沒有這個數字、不帶", !!a && a[3] === "h" && a[4] === 3 && !!b && b[4] === undefined, [a, b]); }
+  // 每個帳戶的失敗句各一份:操作 B 不洗掉 A 的;再操作 A 才收 A 的;帳戶解除了就丟(加回來可能是同一個 id)
+  { const w = world({ env: "local", reply: (c, x) => (c === "halt" && x.account === "okx__a2" ? { ok: false, error: "x", kind: "undelivered" } : null) }), e = (id) => { const r = w.row(id); return !!(r && r.err); };
+    w.pause("okx__a2"); await w.tick(); const a = e("okx__a2"); w.pause("okx__a3"); await w.tick(); const b = [e("okx__a2"), e("okx__a3")]; w.run("trAcctAct")("binance", "pause"); const c = e("okx__a2"); w.run("trPendingCheck")(); const d = e("okx__a2");
+    const gone = w.report.trade_accounts.splice(1, 1)[0]; w.run("trPendingCheck")(); w.report.trade_accounts.splice(1, 0, gone); const g = e("okx__a2");
+    ok("失敗句每個帳戶各一份:操作別的帳戶不洗掉;帳戶解除後不留給之後同一個 id 的", J([a, b, c, d, g]) === J([true, [true, false], true, true, false]), [a, b, c, d, g]); }
+  { const w = world({ env: "local", reply: () => ({ ok: false, error: "x", kind: "undelivered" }) }); w.pause("okx__a2"); await w.tick(); w.pause("okx__a3"); await w.tick(); const two = [!!w.row("okx__a2").err, !!w.row("okx__a3").err]; w.run("trSlotAlert")(w.S, "okx__a2", "");
+    ok("…兩個都失敗就兩列都寫;收掉一個不動另一個", J([two, !!w.row("okx__a2").err, !!w.row("okx__a3").err]) === J([[true, true], false, true]), two); }
+  // 整台暫停沒送到:每個帳戶剛好都自己停著,不算整台已暫停(句子留著、等待也不收);整台真的停了才收
+  for (const env of ["local", "cloud"]) { const own = () => ({ halted: true, source: "web", at: T0 / 1000 - 60 }), all = (w) => w.report.trade_accounts.forEach((a) => { a.halt = own(); });
+    const w = world({ env, reply: () => ({ ok: false, error: "x", kind: "undelivered" }) }); w.pauseAll(); await w.tick(); const s0 = w.S.alertText; all(w); w.run("trPendingCheck")(); const s1 = w.S.alertText; w.report.halt = own(); w.run("trPendingCheck")(); const s2 = w.S.alertText;
+    const v = world({ env }); v.pauseAll(); await v.tick(); all(v); v.run("trPendingCheck")(); const p1 = !!v.S.pending; v.report.halt = own(); v.run("trPendingCheck")(); const p2 = !!v.S.pending;
+    ok(env + ":每個帳戶都自己停著 → 「整台暫停沒送到」不收、等待也不當成等到了;整台的暫停出現才收", !!s0 && s1 === s0 && s2 === "" && p1 && !p2, [s0, s1, s2, p1, p2]); }
+  // 設計 ma-manage R7.10:送出前又按了暫停(SUPERSEDED)不是「沒送到」:框開著講一句、整句換;框關了或那條路收框,頁首不留字
+  { const run = async (f, shut) => { const w = world({ env: "local", up: false, reply: (c) => (/^resume/.test(c) ? { ok: false, error: "SUPERSEDED" } : { ok: true, stops: 1 }) }); let r = null; w.$("del-scrim").hidden = !!shut;
+      if (!shut) w.run("delCtx = {}"); w.S.__redraw = null; await f(w, (x) => { r = x.err; }); await w.tick(); return [r || w.S.__redraw, w.S.alertText || "", Object.keys(w.S.acctErrs || {}).join(), !!w.S.pending, Object.keys(w.S.pendBy || {}).length]; };
+    const ss = (sending) => (w, redraw) => w.run("trSaveStart")(w.S, { sending, cmd: "resume_wait", how: "h", acct: null, redraw });
+    const g = [await run(ss(null)), await run(ss({ a: 9 })), await run(ss(null), true), await run(ss({ a: 9 }), true), await run((w) => w.saveStart("okx__a2"))];
+    ok("R7.10 啟動途中又按了暫停:框裡一句,金額先存好的換另一句;框關了、從帳戶列存金額那條都不留字,「啟動中…」都收掉", J(g) === J([["tr.startPaused", "", "", false, 0], ["tr.reroute.halfPaused", "", "", false, 0], [null, "", "", false, 0], [null, "", "", false, 0], [null, "", "", false, 0]]), g);
+    const po = (l) => require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8"), has = (l, k, v) => po(l).includes('msgid "' + k + '"\nmsgstr "' + v + '"');
+    ok("R7.10 …兩句的字照設計定稿", has("zh", "tr.startPaused", "剛才按了暫停，這次沒有啟動。") && has("zh", "tr.reroute.halfPaused", "金額已存，但剛才按了暫停，沒有啟動。") && has("en", "tr.startPaused", "Trading was just paused, so it didn't start.") && has("en", "tr.reroute.halfPaused", "Amounts saved. Trading was just paused, so it didn't start.")); }
+  // 稽核 P3-7:剛新增的帳戶不是用戶按的暫停;策略報錯的原因只看會啟動的帳戶
+  { const w = world({ env: "local" }), up = (h) => w.run("trAcctUserPaused")({ id: "okx__a2", bound: true, halt: h }), H = "hyperliquid__a2";
+    ok("P3-7:剛新增(account_added)的帳戶不算「你暫停的」", up({ halted: true, source: "account_added", user_paused: true }) === false && up({ halted: true, source: "web" }) === true && up({ halted: true, source: "reconciler", user_paused: true }) === true);
+    const fail = (check) => { const x = world({ env: "local" }); x.report.config.allocations = { a: { binance: 5 }, b: { [H]: 7 } }; x.report.config.amounts = { a: 5, b: 7 };
+      x.report.account.venues[H] = { ok: true, api_wallet: { agent_check: check, valid_until: 4e15, checked_at: T0 / 1000 - 600 } }; x.report.trade_accounts.splice(1, 9, { id: H, name: "海", bound: true, halt: {} });
+      x.report.events = [{ type: "strategy_failed", ts: T0 / 1000, payload: { strategy: "b", error: "x" } }]; const f = x.run("trStartFail(trReport())"); return f && f.name; };
+    ok("P3-7:啟動框「策略報錯」只看會啟動的帳戶:只有錢包壞掉的帳戶在跑的那支不算", J([fail("gone"), fail("ok")]) === J([null, "b"]), [fail("gone"), fail("ok")]); }
   console.log(red ? "\n" + red + " 紅" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  測試本身出錯 " + e.stack); process.exit(1); });

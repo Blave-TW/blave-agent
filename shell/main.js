@@ -4741,9 +4741,9 @@ app.whenReady().then(() => {
   handle("trade-status", () => Object.assign({}, tradeHost().status(), { hlLost: hyperliquid().keyLost() }));   // 頁首不再出〔解除暫停〕(Wei 12-15 裁示 8):不必再每輪掃策略資料夾判 selfOrdering
   handle("trade-events", (_e, q) => tradeHost().events({ days: q && Number(q.days) }));
   handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && (q.days === "all" ? "all" : Number(q.days)) }));
-  ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
+  ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent, since) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
     if (!fromOurPage(e) || typeof cmd !== "string") return { ok: false, error: "NOT_ALLOWED" };
-    const start = require("./minversion").START_CMDS.has(cmd), stops = start ? tradeHost().stopSeq(args) : null;   // 等版本閘那幾秒裡按了暫停(畫面、選單列、手機):後按的贏,這個啟動不送
+    const start = require("./minversion").START_CMDS.has(cmd), seq = tradeHost().stopSeq(args), stops = start ? (Number.isInteger(since) ? Math.min(since, seq) : seq) : null;   // 等版本閘那幾秒裡、或先存金額那段時間(since = 存檔回條帶的次數)按了暫停(畫面、選單列、手機):後按的贏,這個啟動不送
     // 最低版本閘:只擋啟動類(resume / resume_wait);暫停、改金額、移除金鑰永遠放行,已在跑的下單不主動停
     if (require("./minversion").START_CMDS.has(cmd)) { await minGate().ensureFresh(); if (!minGate().tradeAllowed(cmd)) return { ok: false, error: "UPDATE_REQUIRED" }; }
     const out = tradeHost().send(cmd, args && typeof args === "object" ? args : {}, { stops });
@@ -4757,14 +4757,16 @@ app.whenReady().then(() => {
     if (cmd === "resume" || cmd === "resume_wait") Promise.resolve(out).then((r) => {
       if (!r || !r.ok) return;
       if (/^held: /.test(String(r.result || ""))) return;   // 帳戶還沒確認、機器擋下沒啟動(trade.js trHeldOf):不是開始下單,兩個事件都不記
-      const rep = (_tradeHost && _tradeHost.status().report) || {}, v = rep.venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
+      const rep = (_tradeHost && _tradeHost.status().report) || {};
+      if (require("./telemetry").startsNone(rep, r.result)) return;   // 沒有一個帳戶會起來:同上,不是開始下單
+      const v = rep.venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
       // mode = 按下的那條、pre = 開框時預選的那條(啟動框帶 "start:<mode>:<pre>",spec 0158-catchup-intro §1.8);沒帶的舊路照指令猜
       const how = /^start:(catch|wait|single):(catch|wait)$/.exec(typeof intent === "string" ? intent : "") || [null, cmd === "resume_wait" ? "wait" : "catch", cmd === "resume_wait" ? "wait" : "catch"];
       if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } startStep("autostart", () => autostartAuto(!ids.every((k) => k === "paper"))); }
       // 真錢接哪一家(spec desktop-live-venue-telemetry §3):清單另算、不包在 ids.length 裡——只剩後加帳戶(<venue>__a<n>)的機器 ids 是空的
       for (const lv of require("./telemetry").liveVenues(rep, venueReady)) tm().track("live_venue", { v: lv });
     }).catch(() => {});
-    return out;
+    return cmd === "amounts" ? Promise.resolve(out).then((r) => Object.assign({}, r, { stops: seq })) : out;
   });
   // 告知畫面顯示過才開始送(稽核 M2'):在那之前 start()/track() 一則都不出門。由 renderer 在告知真的畫出來之後叫這支
   // 雲端(唯讀):畫面要的狀態。只收自家頁面——回的是部位與權益
