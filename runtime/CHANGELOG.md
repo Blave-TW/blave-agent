@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **CTPro 改回直接送單:還沒平掉的出場要用戶勾過才改(稽核 ctpro-shared-reads-2026-12-22 P2-2;配合 lib `ctpro_route`)**:`ctpro_local {op: back}` 遇到 CTPro 還沒平掉的出場回新代碼 `CONFIRM_OFF`(`LIB_CODES`),結果帶 `exits`(商品),路徑不動;外殼帶 `ctpro_off: true`(只收 `true`、只有 back 收)再送一次才改回。改回那一次在路徑檔記 `off_at: {券商: 時間}`,lib 的直接平倉等這之後才開始的讀數。舊 lib 不看第三個字、舊路徑檔沒有 `off_at`,都照舊。測試 `tests/check_ctpro_local.py` 5、6。
+
 ## 1.1.201 — 2026-12-22
 
 - **`portfolio_reporter` 回報永豐每日查帳次數**:`sinopac_connect.queries` 帶 `state/sinopac_query_count.json` 最近兩個台北日的 `{margin, positions}`(worker 隨根 VERSION 2026-12-21-x 開始計數;營業員規定一天超過 1,000 次關 API)。api 原樣存進 `agent:portfolio`,不需改 api;檔案不在就不帶。

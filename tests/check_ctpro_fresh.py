@@ -3,8 +3,11 @@ ctpro-open-sinopac 12-22 P1-1, P1-2, P2-1, P2-3). All three brokers, through the
 
   F  改回 Blave 直接送 (_setup_cli back), the setup's lots check, 〔關閉部位〕 (close_symbol.ctpro_close) and 全部平倉
      (flatten._ctpro_flatten) judge only a read that began after the write: until one is there nothing passes, nothing
-     is called closed and the book is not zeroed. back also looks at the file: lots it still asks CTPro to add stop it,
-     an exit CTPro has not made does not (that is the way out of a CTPro that stopped following)
+     is called closed and the book is not zeroed
+  B  back also looks at the file. An entry CTPro has not made: back puts the file at the book itself, once the account was
+     read at the book, and reads again. An exit it has not made (the way out of a CTPro that stopped following): only on a
+     read 60 s after the write, and only once the user said CTPro is off
+  D  after the switch back, a direct close is sized from a read that began after it, on every path that sends one
   C  claim_step: a segment (every target written since the account last matched) closes only on such a read — closed on an
      older one, the lot CTPro did not close came out as "your own lots" and a HALT
 
@@ -182,8 +185,11 @@ def setup(venue, book, file, wrote_ago, source="reconciler"):
     guard.grant_halt_closes("close_symbol")
 
 
-def back(venue):
-    return cr._setup_cli(["back", venue]).get("code")
+def back(venue, *said):
+    r = cr._setup_cli(["back", venue, *said])
+    if r.get("code") == "MISMATCH" and not any(x["book"] != x["held"] for x in r["rows"]):
+        return "MISMATCH with nothing to show"   # the app words a MISMATCH from the rows that differ
+    return r.get("code")
 
 
 def file_now():
@@ -203,28 +209,13 @@ for v in VENUES:
     setup(v, 0, 1, 40)
     broker(v, [(-30, 1)], 55)
     got = back(v)
-    check(got == "MISMATCH", f"F1 {v}: 改回 with +1 written and filled, the last read older than the write: a new read "
-                             f"is waited for and the lot is seen — not OK", got)
+    check(got == "MISMATCH" and file_now() == 1, f"F1 {v}: 改回 with +1 written and filled, the last read older than the "
+          f"write: a new read is waited for and the lot is seen — not OK, and the file left alone (a 0 would sell it)", (got, file_now()))
     setup(v, 0, 1, 40)
     broker(v, [(-30, 1)], 55, alive=False)
     t0, got = clock.t, back(v)
     check(got == "READ_FAILED" and clock.t - t0 < 110,
           f"F2 {v}: …no new read comes: not confirmed (READ_FAILED), inside the runtime's 120 s", (got, clock.t - t0))
-    # F3 not filled at all: the account and the book agree, the file still asks for one more
-    setup(v, 0, 1, 40)
-    broker(v, [], 5)
-    got = cr._setup_cli(["back", v])
-    check(got.get("code") == "MISMATCH" and got.get("rows"), f"F3 {v}: 改回 while the file still asks CTPro for +1: refused", got)
-    setup(v, 1, 2, 40)
-    broker(v, [(-9000, 1)], 5)
-    check(back(v) == "MISMATCH", f"F3b {v}: …and for one more on top of the book")
-    # F4 the ways out of a CTPro that does not follow: an exit it has not made does not hold the user on the route
-    for src in ("flatten", "close_symbol", "reconciler"):
-        setup(v, 1, 0, 90, source=src)
-        broker(v, [(-9000, 1)], 5)
-        got = back(v)
-        check(got == "OK", f"F4 {v}: the file's 0 ({src}) not followed, the account still at the book on a new read: "
-                           f"改回 goes through (改由 Blave 直接平 needs it)", got)
     setup(v, 1, 1, 9000)
     broker(v, [(-9500, 1)], 50)
     got = back(v)
@@ -301,6 +292,205 @@ for v in VENUES:
     clock.t, cr.market_shut = now, lambda: False
     check((a, b, c) == ("OK", "OK", "READ_FAILED"),
           f"F17 {v}: the setup after the close: a read from after 13:45 passes, one from 13:44 does not", (a, b, c))
+
+print("== B 改回, the file not at the book")
+for v in VENUES:
+    for book, file in ((0, 1), (1, 2), (0, -1), (1, -1)):
+        pace, cr.churn_due = cr.churn_due, lambda *a: None   # a flip lands on file: its 0 first, 35 s before the other side
+        setup(v, book, file, 90)
+        cr.churn_due = pace
+        broker(v, [(-9000, book)], 5)
+        t0, got = clock.t, back(v)
+        row = cr._load_state()["TMF"]
+        check(got == "OK" and file_now() == row["target"] == book and W["last"] >= row["at"] + 20 and clock.t - t0 <= 60,
+              f"B1 {v}: book {book:+d}, file {file:+d} not followed: the file back at the book, a read after that, then OK",
+              (got, file_now(), row, W["last"], clock.t - t0))
+    setup(v, 0, 1, 90)
+    broker(v, [(3, 1)], 5)
+    got = back(v)
+    check(got == "MISMATCH" and file_now() == 0, f"B2 {v}: …CTPro fills it as the file is taken back: the read after shows the "
+                                                 f"lot — refused", (got, file_now()))
+    setup(v, 0, 1, 90)
+    broker(v, [], 5, alive=False)
+    t0, got = clock.t, back(v)
+    check(got == "READ_FAILED" and clock.t - t0 < 110 and file_now() == 0, f"B3 {v}: …no read after it: not confirmed, inside 120 s",
+          (got, clock.t - t0))
+    setup(v, 0, 1, 1)
+    broker(v, [], 1)
+    worker_live = worker_tick   # deaf to the asks: its first read comes 59 s in, and none after the file was taken back
+    worker_tick = lambda: (W.update(asked=None), worker_live(), W.update(alive=file_now() != 0))
+    t0, got = clock.t, back(v)
+    worker_tick = worker_live
+    check(got == "READ_FAILED" and clock.t - t0 < 110, f"B4 {v}: …both waits used up: still inside 120 s", (got, clock.t - t0))
+    W["alive"] = True
+    check(back(v) == "OK", f"B5 {v}: …pressed again: OK")
+    setup(v, 0, 1, 90)
+    broker(v, [], 5)
+    cr._setup_paused = lambda venue: False
+    got = back(v)
+    cr._setup_paused = lambda venue: True
+    check(got == "NOT_HALTED" and file_now() == 1, f"B6 {v}: …trading not paused: nothing written", (got, file_now()))
+    json.dump({"venue": v, "on": False, "folder": FOLDER}, open(cr.ROUTE_PATH, "w"))
+    got = back(v)
+    json.dump({"venue": v, "on": True, "folder": FOLDER}, open(cr.ROUTE_PATH, "w"))
+    check(got == "FAILED" and file_now() == 1, f"B6b {v}: …the route off already: nothing written", (got, file_now()))
+    real_write, cr._write = cr._write, lambda *a: (_ for _ in ()).throw(PermissionError("held"))
+    got = back(v)
+    cr._write = real_write
+    check(got == "FAILED" and file_now() == 1, f"B7 {v}: …CTPro holds the file: this step did not finish, never a mismatch", (got, file_now()))
+    with open(cr.signal_path("TMF", FOLDER), "w") as f:
+        f.write(cr.line("TMF", 3, 10))
+    got = (back(v), file_now())
+    check(got == ("FAILED", 1), f"B8 {v}: …the file changed by someone else: put back, not finished", got)
+    # an exit CTPro has not made
+    for src in ("flatten", "close_symbol", "reconciler"):
+        setup(v, 1, 0, 90, source=src)
+        broker(v, [(-9000, 1)], 5)
+        r = cr._setup_cli(["back", v])
+        got = (r["code"], r["exits"], back(v, "off"), back(v, "ctpro-off"), file_now())
+        check(got == ("CONFIRM_OFF", ["TMF"], "CONFIRM_OFF", "OK", 0),
+              f"B9 {v}: the file's 0 ({src}) not followed: asks for CTPro off first, then goes through", got)
+    setup(v, 1, 0, 2)
+    broker(v, [(-9000, 1), (30, 0)], 1)
+    t0, got = clock.t, back(v, "ctpro-off")
+    check(got == "MISMATCH" and clock.t - t0 < 110, f"B10 {v}: a 0 written 2 s ago that CTPro closes 32 s after the write: not "
+          f"'still there' on the read in between", (got, clock.t - t0))
+    setup(v, 2, 1, 90)
+    broker(v, [(-9000, 2)], 5)
+    check((back(v), back(v, "ctpro-off")) == ("CONFIRM_OFF", "OK"), f"B11 {v}: a part exit is an exit")
+
+print("== D the first direct close after the switch back")
+from manager import reconciler as rec  # noqa: E402
+os.chdir(TMP)
+fl.time = clock
+
+
+def route_off(venue, ago):
+    json.dump({"venue": venue, "on": False, "folder": FOLDER, "off_at": {venue: clock.t - ago}}, open(cr.ROUTE_PATH, "w"))
+
+
+def direct(venue):
+    """Every path that sizes a direct close, on the read there now: which of them would go."""
+    out = {}
+    if venue == "capital":
+        try:
+            rec._capital_check_snapshot_caught_up(W["snap"]["query_started_at"])
+            out["reconciler"] = True
+        except rec.CapitalCacheLagError:
+            out["reconciler"] = False
+    elif venue == "president":
+        out["reconciler"] = order_president.snapshot_caught_up()[0]
+    else:
+        out["reconciler"] = account_sinopac.snapshot_caught_up(W["snap"])[0]
+    try:
+        fl._wait_snapshot_settled(venue, ACCT[venue], wait_s=0)
+        out["flatten"] = True
+    except fl._SnapshotLag:
+        out["flatten"] = False
+    return out
+
+
+from lib import order_president  # noqa: E402
+for v in VENUES:
+    route_off(v, 5)
+    broker(v, [(-9000, 1)], 10)
+    check(direct(v) == {"reconciler": False, "flatten": False}, f"D1 {v}: a read from before the switch sizes no direct close", direct(v))
+    t0 = clock.t
+    fl._wait_snapshot_settled(v, ACCT[v])
+    check(W["last"] >= t0 - 5 + 20 and clock.t - t0 < 60 and direct(v) == {"reconciler": True, "flatten": True},
+          f"D2 {v}: 全部平倉 asks for one after it and goes on; the reconciler too", (W["last"] - t0, clock.t - t0, direct(v)))
+    route_off(v, 5)
+    broker(v, [(-9000, 1)], 10)
+    t0, got = clock.t, cs._wait_since_back(v, cs.Ctx(acct=ACCT[v], env={}))
+    check(W["last"] >= t0 - 5 + 20 and clock.t - t0 < 75, f"D3 {v}: close_symbol waits for it too", (W["last"] - t0, clock.t - t0))
+    route_off(v, 5)
+    broker(v, [(-9000, 1)], 10, alive=False)
+    try:
+        cs._wait_since_back(v, cs.Ctx(acct=ACCT[v], env={}))
+        got = "sent"
+    except cs.Refused:
+        got = "refused"
+    check(got == "refused", f"D4 {v}: …none comes: nothing sent", got)
+    os.remove(cr.ROUTE_PATH)
+    broker(v, [(-9000, 1)], 10)
+    t0 = clock.t
+    fl._wait_snapshot_settled(v, ACCT[v])
+    cs._wait_since_back(v, cs.Ctx(acct=ACCT[v], env={}))
+    check(direct(v) == {"reconciler": True, "flatten": True} and clock.t == t0 and not W["asks"],
+          f"D5 {v}: never on CTPro: nothing waits, nothing is asked", (direct(v), clock.t - t0, W["asks"]))
+    route_off("president" if v == "capital" else "capital", 5)
+    check(cr.settled_since_back(v, clock.t - 9000), f"D6 {v}: another broker's switch is not this one's")
+    route_off(v, -600)
+    check(cr.settled_since_back(v, clock.t - 1), f"D7 {v}: a switch in the future (the clock was set back) holds nothing")
+
+print("== A asking, clocks, the setup's second look")
+for v in ("capital", "president"):
+    setup(v, 0, 1, 2)
+    broker(v, [(-1, 1)], 1)
+    t0, got = clock.t, back(v)
+    check(got == "MISMATCH" and clock.t - t0 <= 30 and W["asks"] <= 2,
+          f"A1 {v}: one ask per read — the worker counts 20 s from the last one, so asking on every poll would leave it to "
+          f"its own 60 s", (got, clock.t - t0, W["asks"]))
+for v in VENUES:
+    # no book at all: a product CTPro may have filled since the read is tried too
+    setup(v, 0, 1, 40)
+    st = cr._load_state()
+    st["TMF"]["hist"] = []
+    cr._save_state(st)
+    cr.write_target(v, "TMF", 0, base=0, source="close_symbol", lots_cap=10)   # the file says 0: only the read can name it
+    broker(v, [(-1, 1)], 30)
+    closed, unclosed = set(), set()
+    fl._ctpro_flatten(v, {}, ACCT[v], None, closed, unclosed)
+    check((closed, unclosed) == (set(), {"TMF"}), f"A2 {v}: 全部平倉 with no book, the read older than the last write: the product "
+                                                  f"is tried and left open, not skipped", (closed, unclosed))
+    setup(v, 1, 1, 90)
+    broker(v, [(-9000, 1)], 5)
+    st = cr._load_state()
+    st["TMF"].update(at=clock.t + 600, source="reconciler")
+    cr._save_state(st)
+    t0, got = clock.t, back(v)
+    check(got == "OK" and clock.t - t0 <= 60 and cr.written_at("TMF") <= clock.t, f"A3 {v}: the clock set back behind the write: "
+          f"counted from now on, not until it catches up", (got, clock.t - t0))
+    # the setup's last look before the route goes on
+    json.dump({"venue": v, "on": False, "folder": FOLDER}, open(cr.ROUTE_PATH, "w"))
+    clean()
+    BOOK["TMF"] = 0
+    broker(v, [], 50)
+    a = cr._setup_cli(["check", v]).get("code")
+    W["truth"] = [(clock.t + 1, 1)]
+    clock.sleep(2)
+    st = cr._load_state()
+    st["TMF"]["at"] = max(st["TMF"]["at"], W["last"] + 1)   # the read, then the files: never the same instant for real
+    cr._save_state(st)
+    b = cr._setup_cli(["verify", v]).get("code")
+    broker(v, [], 50)
+    c = cr._setup_cli(["check", v]).get("code")
+    W["alive"] = False
+    clock.sleep(2)
+    st = cr._load_state()
+    st["TMF"]["at"] = clock.t
+    cr._save_state(st)
+    d = cr._setup_cli(["verify", v]).get("code")
+    check((a, b, c, d) == ("OK", "MISMATCH", "OK", "READ_FAILED"), f"A4 {v}: a lot bought by hand after the files were written: "
+          f"seen before the route goes on; no read since then: not on", (a, b, c, d))
+at = lambda *hm: datetime(2026, 12, 22, *hm, tzinfo=tw.TAIPEI).timestamp()
+from lib import tw_clock  # noqa: E402
+now, skew, cr.market_shut = clock.t, tw_clock.skew, lambda: True
+clock.t = at(14, 20)
+got = []
+for off, read in ((120, at(13, 46, 30)), (120, at(13, 47, 30)), (-120, at(13, 44, 0)), (-120, at(13, 42, 0)), (None, at(13, 45, 30))):
+    tw_clock.skew = lambda now=None, off=off: off
+    got.append(cr._shut_since(read))
+check(got == [False, True, True, False, True], "A5 a read 'after the close' is judged on the corrected clock: 2 min fast, 13:46:30 is "
+      "13:44:30; 2 min slow, 13:44:00 is 13:46:00", got)
+tw_clock.skew = lambda now=None: None
+got = [cr._shut_since(at(14, 0))]
+for hm in ((14, 59), (15, 2), (23, 0)):
+    clock.t = at(*hm)
+    got.append(cr._shut_since(at(14, 0)))
+check(got == [True, True, False, False], "A6 …only until the next session opens: a night session may have filled since", got)
+clock.t, tw_clock.skew, cr.market_shut = now, skew, lambda: False
+
 # ── C: a segment is not over on a read from before its last write (P2-3) ─────
 print("== C the claim")
 
@@ -368,8 +558,9 @@ for v in VENUES:
     got = flat_all(v)
     check(got == (set(), {"TMF"}) and "帳上還有 +1 口" in ROWS[-1][1], f"S3 {v}: 全部平倉 after the close: left open, the lot said", (got, ROWS[-1:]))
     shut_case(v, 1, 0, 1, (13, 46), wrote=(14, 0))
-    got = back(v)
-    check(got == "OK", f"S4 {v}: 改回 after the close, an exit CTPro did not make (改由 Blave 直接平, as the queued row says)", got)
+    got = (back(v), back(v, "ctpro-off"))
+    check(got == ("CONFIRM_OFF", "OK"), f"S4 {v}: 改回 after the close, an exit CTPro did not make: once CTPro is off (改由 "
+                                        f"Blave 直接平, as the queued row says)", got)
     shut_case(v, 0, 1, 1, (13, 46), wrote=(13, 44))
     got = back(v)
     check(got == "MISMATCH", f"S5 {v}: …a fill at the close the book does not have: refused", got)
@@ -386,7 +577,7 @@ from lib import capital_vault, president_vault, sinopac_vault  # noqa: E402
 check({capital_vault.ORDER_SETTLE_S, president_vault.ORDER_SETTLE_S, sinopac_vault.ORDER_SETTLE_S} == {getattr(cr, "SETTLE_S", None)},
       "F18 the wait after a write is the TW order libs' own settle (ORDER_SETTLE_S)")
 
-from lib import order_capital, order_president, order_sinopac  # noqa: E402
+from lib import order_capital, order_sinopac  # noqa: E402
 _real_ws, cr._WS = TMP, ROOT
 _flags = [cr.refresh_flag(v) for v in VENUES] if _real_request else []
 cr._WS = _real_ws

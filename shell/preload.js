@@ -143,7 +143,7 @@ contextBridge.exposeInMainWorld("blave", {
   presidentStep: (name, o) => ipcRenderer.invoke("president-step", name, o || {}),
   // o = { close: true, requestId }:平倉後解除(close_then_unbind);沒帶 = 原本的直接解除
   presidentUnbind: (o) => ipcRenderer.invoke("president-unbind", o || {}),
-  // CTPro 送單(ctpro_local.js):folder({ venue, pick })／check／start／back;長步驟的結果看回報的 ctpro_local.last
+  // CTPro 送單(ctpro_local.js):folder({ venue, pick })／check／start／back({ ctproOff });長步驟的結果看回報的 ctpro_local.last
   ctpStep: (op, o) => ipcRenderer.invoke("ctp-step", op, o || {}),
   ctpOpen: () => ipcRenderer.invoke("ctp-open"),
   // 設定框第 3 步螢幕太矮:{ h: 主螢幕可用高度(DIP), scale } | null(不是 Windows);ctpDisplay 開 Windows 顯示設定

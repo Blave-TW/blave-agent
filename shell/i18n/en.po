@@ -3045,6 +3045,14 @@ msgstr "{prod}: Blave records {a}, the account holds {b}. They must match to swi
 msgid "ctp.backBlockDo"
 msgstr "Wait until CTPro’s order reaches the account, or settle it at {venue} and check again."
 
+# 切回:CTPro 還沒平掉的出場({rows} = 商品與帳上口數);下面接勾選
+msgid "ctp.backExit"
+msgstr "CTPro hasn’t closed {rows} yet. If both close it, you end up in the opposite position."
+
+# 切回、改由 Blave 直接平的勾選
+msgid "ctp.backOff"
+msgstr "“交易進行中” (trading on) is off in CTPro"
+
 # 部位表目標格的 tooltip(CTPro 模式)
 msgid "ctp.tgtTip"
 msgstr "Lots written for CTPro"

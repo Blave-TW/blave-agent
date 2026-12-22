@@ -972,10 +972,19 @@ def _settle_marker(vid):
     return vault.ORDER_SETTLE_S, last
 
 
+def _since_back(vid, began):
+    """The read began after the user switched this broker back from CTPro (lib/ctpro_route.settled_since_back)."""
+    try:
+        from lib import ctpro_route
+    except ImportError:
+        return True
+    return ctpro_route.settled_since_back(vid, began)
+
+
 def _wait_snapshot_settled(vid, acct, wait_s=None, poll_s=2.0):
     """Wait (up to SETTLE_WAIT_S) until `vid`'s snapshot read started ≥ ORDER_SETTLE_S after the last send on this
-    machine. Raises _SnapshotLag past the wait, or when the marker / snapshot cannot be read (fail closed: an
-    unknown position is not closed)."""
+    machine, and after a switch back from CTPro. Raises _SnapshotLag past the wait, or when the marker / snapshot
+    cannot be read (fail closed: an unknown position is not closed)."""
     if not hasattr(acct, "get_query_started_at"):
         return
     try:
@@ -986,20 +995,23 @@ def _wait_snapshot_settled(vid, acct, wait_s=None, poll_s=2.0):
         return
     settle_s, last_order_at = m
     deadline = time.time() + (SETTLE_WAIT_S if wait_s is None else wait_s)
-    asked = False
+    asked = None
     while True:
         try:
             last, q = last_order_at(), acct.get_query_started_at()
         except Exception as e:
             raise _SnapshotLag(f"position snapshot / last-order marker unreadable ({type(e).__name__}: {str(e)[:120]})")
-        if not last or q >= last + settle_s:
+        back = _since_back(vid, q)
+        if (not last or q >= last + settle_s) and back:
             return
-        if not asked:
-            _refresh_snapshot(vid)   # the worker re-reads early once the send has settled
-            asked = True
+        if asked is None or (not back and q != asked):
+            # the worker re-reads early once the send has settled; of a switch back it knows nothing (永豐 answers the first
+            # ask at once, too soon after it): asked again after each such read
+            _refresh_snapshot(vid)
+            asked = q
         if time.time() >= deadline:
             raise _SnapshotLag(f"snapshot read started at {q:.0f}, last order at {last:.0f} — needs a read "
-                               f"{settle_s} s after it")
+                               f"{settle_s} s after it" + ("" if back else " and after the switch back from CTPro"))
         time.sleep(poll_s)
 
 
