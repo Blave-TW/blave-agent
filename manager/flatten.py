@@ -262,10 +262,13 @@ def _venue_expected(env):
     from lib.venue_wiring import _ui_bound_ids
     before = _ui_bound_ids()
     if before is None:
-        from lib import accounts
         if os.path.exists("manager/ledger_seed.json"):
             return True
-        before = set(accounts.accounts())
+        try:
+            from lib import accounts
+            before = set(accounts.accounts())
+        except ImportError:  # an older lib: one account per machine
+            before = set()
     return bool((seen | before) - _asleep())
 
 
@@ -273,8 +276,10 @@ def _record_none_read():
     """Not one exchange was read: the run is not ok. An order error (a P1 to the user) only when there may be positions:
     an account was named, .env is there but does not read, or an exchange should have been read (_venue_expected).
     None bound — the desktop then has no .env at all — = none to speak of."""
-    from lib import accounts
-    unreadable = getattr(accounts, "env_unreadable", None)
+    try:
+        from lib.accounts import env_unreadable as unreadable
+    except ImportError:
+        unreadable = None
     env = _read_env()
     # an older lib cannot tell an unreadable .env from none: written, as before
     if os.environ.get("BLAVE_ACCOUNT") or (unreadable() if unreadable else not env) or _venue_expected(env):
@@ -2067,7 +2072,9 @@ def flatten_accounts(account_ids, argv):
     for a in sorted(a for a in codes if merged["accounts"].get(a) is None):
         # no result of its own from this run, whatever the reason: said where the user looks (十三-1)
         why = "another close of it was running" if codes[a] == EXIT_ALREADY_RUNNING else f"exit {codes[a]}"
-        _record_order_error("*", a, f"close-all: {a} was not closed by this run ({why}) — check its positions at the exchange")
+        # the row its own flatten writes: the venue, and the account beside it
+        _record_order_error("*", venue_of(a), f"close-all: this account was not closed by this run ({why}) — "
+                            "check its positions at the exchange", {"account": a})
     _write_last(merged)
     if codes and len(codes) == len(account_ids) and all(c == EXIT_ALREADY_RUNNING for c in codes.values()):
         return ALREADY_RUNNING
