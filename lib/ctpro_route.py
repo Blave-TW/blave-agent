@@ -269,7 +269,7 @@ ENTRY_READS_MAX = 900    # = sinopac_worker.QUERY_HARD; the snapshot's `hard` wh
 def _check_reads_left(venue, fields):
     """Today's account queries are at the worker's QUERY_HARD (永豐 only: no other snapshot has `queries`): it reads the
     account no more until midnight, so Blave would not see what CTPro does with a new entry. The direct path refuses one
-    by the same count, in these words (sinopac_worker.execute). The file itself, not _read_snapshot: the count holds
+    by the same count (sinopac_worker.execute). The file itself, not _read_snapshot: the count holds
     while the worker is logged out or waiting too. No file, or yesterday's: the round's own checks judge that."""
     import importlib
     from datetime import datetime
@@ -283,7 +283,7 @@ def _check_reads_left(venue, fields):
         return
     if spent:
         guard.audit("order_denied_query_budget", **fields)
-        raise RuntimeError("Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照常")
+        raise RuntimeError("Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照樣交給 CTPro")
 
 
 def _load_state(strict=False):
@@ -2043,6 +2043,9 @@ def lots_check(venue, op="back", until=None, after=None):
     from lib.venue_wiring import read_env
     if venue not in VENUES:
         raise ValueError(f"ctpro: {venue} is not a TW broker CTPro sends for")
+    from lib import accounts
+    if portfolio._book_key(venue) != accounts.owner_of(venue, strict=True):   # run without BLAVE_ACCOUNT, by hand
+        raise OSError(f"ctpro: this process reads another book than {venue}'s account's")
     if portfolio.ledger_positions(venue) is None:
         raise RuntimeError("ctpro: Blave's own book (self_ledger) is needed to size CTPro's targets")
     ledger = portfolio.ledger_positions(venue) or {}
@@ -2244,14 +2247,15 @@ def _setup_paused(venue):
 
 def other_accounts(venue):
     """Another exchange account of `venue`'s broker on this machine (lib/accounts: .env), or this process running for
-    one: CTPro logs in to one broker account, so the route is not set up beside a second (Wei 12-18). Unreadable: True."""
+    one: CTPro logs in to one broker account, so the route is not set up beside a second (Wei 12-18). The broker's own
+    account may be an added one (`capital__a2`: accounts.owner_of). Unreadable: True."""
     try:
         from lib import accounts
-        if accounts.current() not in (None, venue):
+        owner = accounts.owner_of(venue, strict=True)
+        if accounts.current() not in (None, owner):
             return True
-        ids = [a for a in accounts.env_accounts(accounts.parse_env(os.path.join(_WS, ".env")))
-               if venue_traits.venue_of(a) == venue]
-        return any(a != venue for a in ids)
+        ids = accounts.env_accounts(accounts.parse_env(os.path.join(_WS, ".env")))
+        return any(a != owner for a in ids if venue_traits.venue_of(a) == venue)
     except Exception:  # noqa: BLE001 — not knowing is no pass
         return True
 

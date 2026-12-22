@@ -324,13 +324,14 @@ def budget(used, held):
     return account_sinopac._read_snapshot().get("maintenance")
 
 
-WORDS = "Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照常"
+WORDS = "Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照樣交給 CTPro"
 m = budget(HARD, 0)
 got = put(1, 0)
 check(m == "budget" and isinstance(got, str) and WORDS in got and not os.path.exists(cr.signal_path("TMF", FOLDER)),
-      "E1 the worker reads the account no more today: a new entry is not written for CTPro, said as the direct path says it", (m, got))
-check(WORDS.split("：")[1] in open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read(),
-      "E2 …the direct path's own sentence (sinopac_worker)")
+      "E1 the worker reads the account no more today: a new entry is not written for CTPro, closes still are", (m, got))
+_direct = WORDS.split("：")[1].replace("平倉照樣交給 CTPro", "平倉照常")
+check(_direct in open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read(),
+      "E2 …the direct path's sentence (sinopac_worker) up to who closes: Blave itself there, CTPro here")
 m = budget(HARD, 2)
 got = (put(3, 2), put(1, 2), put(-1, 1), put(0, 1))
 check(m == "budget" and WORDS in str(got[0]) and got[1] == 1 and WORDS in str(got[2]) and got[3] == 0,
