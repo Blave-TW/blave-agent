@@ -277,7 +277,7 @@ check(told and int(told.group(1)) / 1000 >= int(re.search(r"(?m)^FLATTEN_ALL_MAX
 ws = make(ALL, modes={B: {"mode": "slow_prep", "prep": 6.3}}, max_s=12, seed={B: 1, O: 1, A2: 1})
 r = press(ws)
 check(sent(ws, B) == 0 and left(ws, B) == 5 and not get(ws, PARK) and left(ws, O) == 4 and B in [e.get("account") for e in errs(ws)], "⑬ 時間到才要送的單不送,輪到下一家", (sent(ws, B), errs(ws), r.out[-500:]))
-ws = make(ALL, modes={B: {"mode": "slow_answer", "answer": 7}}, max_s=14, seed={B: 1, O: 1, A2: 1})
+ws = make(ALL, modes={B: {"mode": "slow_answer", "answer": 8.5}}, max_s=14, seed={B: 1, O: 1, A2: 1})
 r = press(ws)
 check(sent(ws, B) == 1 and left(ws, B) == 4 and book(ws, B) == {} and not get(ws, PARK) and left(ws, O) == 4 and r.returncode == 0,
       "⑬ 時間到時送出去的那筆:等它回覆、記好帳才換下一家", (r.returncode, left(ws, B), book(ws, B), get(ws, PARK), errs(ws)))
