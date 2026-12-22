@@ -11480,6 +11480,12 @@ msgstr "Renew “{name}”"
 msgid "cx.hl.reconnectTitle"
 msgstr "Reconnect “{name}”"
 
+msgid "cx.hl.otherCloud"
+msgstr "The cloud machine can hold only one account. Disconnect {name} first, then connect Hyperliquid."
+
+msgid "cx.hl.otherLocal"
+msgstr "This computer can hold only one account. Disconnect {name} first, then connect Hyperliquid."
+
 msgid "cx.hl.paperStays"
 msgstr "Strategies stay on the paper account."
 

@@ -47,7 +47,7 @@ function openFor(secret, blob) {
 /* daemon.js argsOk 用:四個 op 各自剛好那幾個鍵(= runtime LOCAL_OPS)。電腦版不送 purpose revoke(daemon 與 api 都拒收) */
 function argsOk(a) {
   const keys = Object.keys(a).sort().join();
-  if (a.op === "keygen") return keys === "account,op,purpose" && (a.account === "new" || (typeof a.account === "string" && ACCOUNT_RE.test(a.account))) && a.purpose === "bind";
+  if (a.op === "keygen") return a.purpose === "bind" && (a.account === "new" ? keys === "account,can_add,op,purpose" && typeof a.can_add === "boolean" : keys === "account,op,purpose" && typeof a.account === "string" && ACCOUNT_RE.test(a.account));
   if (a.op === "status" || a.op === "stored") return keys === "agent_address,op" && typeof a.agent_address === "string" && ADDR_RE.test(a.agent_address);
   if (a.op === "secrets") return keys === "op,sealed" && Array.isArray(a.sealed) && a.sealed.length >= 1 && a.sealed.length <= SEALED_MAX
     && a.sealed.every((b) => typeof b === "string" && b.length <= SEALED_MAX_CHARS && B64_RE.test(b));
@@ -59,7 +59,7 @@ function codeOf(r) {
   return m ? m[1] : "UNKNOWN";
 }
 
-function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, now = Date.now, pollMs = POLL_MS, log = () => {} }) {
+function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, canAdd = async () => false, now = Date.now, pollMs = POLL_MS, log = () => {} }) {
   const file = path.join(userData, "hyperliquid.bin");
   let flow = null, cloud = null, seq = 0, cloudSeq = 0;
   let hand = { started: null, took: new Set(), tries: new Map(), at: -Infinity }, handing = false;   // 這次啟動的 daemon 收下了哪幾把
@@ -158,6 +158,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
   function refused(r) {
     if (r.code) return { code: r.code, detail: {} };
     if (r.status === 403 && r.body.error_code === "UNAVAILABLE") return { code: "UNAVAILABLE", detail: {} };
+    if (r.status === 409 && r.body.error_code === "OTHER_ACCOUNT_BOUND") return { code: "OTHER_ACCOUNT_BOUND", detail: /^[a-z0-9]{2,20}$/.test(String(r.body.venue)) ? { venue: r.body.venue } : {} };
     const { interpret, teamRefusal } = require("./cloudcmd"), i = interpret(r.res);
     if (i.gate) return { code: i.code, detail: i.gate };
     const team = teamRefusal({ ok: false, error: i.code, lock: i.lock });
@@ -184,7 +185,10 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
     if (!f) {
       const mine = ++seq;
       flow = null;   // 同一個帳戶 daemon 只留一把;舊那條的輪詢看 seq 自己停
-      const r = await send("keygen", { account, purpose: "bind" });
+      // 新增:帶上 api 的本機新增帳戶名單(account_status.can_add_local),已經綁著別的而且不是 true 時 daemon 回 SINGLE_ONLY;問不到當不是
+      const args = account === "new" ? { account, purpose: "bind", can_add: (await canAdd().catch(() => false)) === true } : { account, purpose: "bind" };
+      if (mine !== seq) return { code: "REPLACED", detail: {} };
+      const r = await send("keygen", args);
       if (mine !== seq) return { code: "REPLACED", detail: {} };
       if (!r || !r.ok) return { code: codeOf(r), detail: {} };
       if (!goodAck(r.result)) return { code: "UNKNOWN", detail: {} };

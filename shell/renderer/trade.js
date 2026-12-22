@@ -10273,7 +10273,7 @@ function cxUnpick(L) {
 }
 function cxTiles(L) {
   const w = trEl("div", "cx-pick"), off = !!L.cx.busy;
-  if (CXF.paperBound) w.appendChild(trEl("p", "cx-replace", t(HL_ON ? "cx.replacePaperHl" : "cx.replacePaper")));
+  if (CXF.paperBound) w.appendChild(trEl("p", "cx-replace", t(HL_ON && !cxHlOther() ? "cx.replacePaperHl" : "cx.replacePaper")));
   const group = (gid, labelKey, items, note) => {
     const lab = trEl("p", "cx-grp", t(labelKey)); lab.id = "cx-grp-" + gid; w.appendChild(lab);
     if (note) { w.appendChild(note); return; }
@@ -10386,9 +10386,10 @@ function cxModalPaint() {
   const venue = CXF.venue, picked = !!venue && venue !== PAPER, locked = !cloud && Date.now() < CXF.lockUntil, hl = venue === HYPERLIQUID, kc = cloud || hl ? CXF.kc : null;
   const behind = cloud && picked && !kc && cxCloudBehind(venue);
   const blank = !kc && !L.cx.busy && picked && (behind || cxKeysBlank(venue));
-  const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || (!!kc && !kcReady(kc));
+  const other = hl && !kc && !behind ? cxHlOther() : null;
+  const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || !!other || (!!kc && !kcReady(kc));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind, other, HL_ON && CXF.paperBound && cxHlOther()]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
@@ -10486,7 +10487,7 @@ function cxModalPaint() {
     box.appendChild(s2);
   }
   const slot = trEl("div", ""); slot.setAttribute("role", "status"); box.appendChild(slot);
-  const msg = down ? t("side.stopped") : (picked || (cloud && venue === PAPER)) && CXF.res ? (hl ? cxHlText(CXF.res) : cxChkText(CXF.res)) : L.cx.err;
+  const msg = down ? t("side.stopped") : other ? cxHlOtherText(other) : (picked || (cloud && venue === PAPER)) && CXF.res ? (hl ? cxHlText(CXF.res) : cxChkText(CXF.res)) : L.cx.err;
   const calm = !down && CXF.res && (cloud ? cxCalm(CXF.res) : (CXF.res.code === "RATE_LIMITED" && venue === BINANCE) || cxGateSlow(CXF.res));
   if (msg) {
     const p = trEl("p", "plan-err" + (calm ? " is-calm" : "")), m = trEl("span", "fault-mark"), s = trEl("span", "", msg);
@@ -10507,7 +10508,7 @@ function cxModalPaint() {
    這台電腦的結果問主行程(hlState);雲端的結果在簽章頁與主機回報,第一次綁等回報出現那個帳戶就關框 */
 function cxHlBody(box, L) {
   if (!CXF.hl) {
-    if (CXF.paperBound && !CXF.bound) box.appendChild(trEl("p", "cx-hint is-ink2", t("cx.hl.paperStays")));
+    if (CXF.paperBound && !CXF.bound && !cxHlOther()) box.appendChild(trEl("p", "cx-hint is-ink2", t("cx.hl.paperStays")));
     box.appendChild(trEl("p", "cx-hint is-ink2", t("cx.hl.note"))); return;
   }
   const w = trEl("p", "cx-manual-note"), sp = trEl("span", "spin16"), b = trEl("button", "btn-quiet", t("cx.hl.reopen"));
@@ -10516,6 +10517,17 @@ function cxHlBody(box, L) {
   w.setAttribute("role", "status"); w.append(sp, " ", t("cx.hl.wait")); box.append(w);
   const p = trEl("p", "cx-hint"); p.appendChild(b); box.appendChild(p);
 }
+/* 只能連一個帳戶、已經連著別的(Wei 12-22):按之前就講先解除哪一家、鎖主鈕;伺服器與這台電腦的下單程式各自再擋。回那一家的 id 或 null。
+   能不能再加:雲端看 api 的 multi_account(Windows 主機沒有多帳戶,一律不能),這台電腦看 account_status 的名單;還沒問到不擋 */
+const HL_PAPER_BLOCKS = true;   // 只連著模擬帳戶也算(等 Wei 裁);Windows 雲端主機不管怎麼裁都算
+function cxHlOther() {
+  if (cxHlAccount() !== "new") return null;
+  const cloud = CXF.env === "cloud", st = cxBag().st, r = st && st.report, c = (cloud && st && st.cloud) || {}, m = c.multi_account, win = cloud && typeof capIsWindows === "function" && capIsWindows(r, c) === true;
+  if (cloud ? !win && (!m || m.can_add || m.reason === "ACCOUNT_LIMIT") : TR_ACCT_API.ok !== false) return null;
+  const ids = trVenueIds(r).concat(trAcctList(r).map((a) => trAcctVenue(a.id)));
+  return ids.find((id) => id !== PAPER) || (ids.length && (HL_PAPER_BLOCKS || win) ? PAPER : null);
+}
+const cxHlOtherText = (v) => trUbSay(CXF.env === "cloud" ? "cx.hl.otherCloud" : "cx.hl.otherLocal", { name: trUbVenue(v) });
 // 主行程的代號 → 一句話。帳戶類拒收照帳戶那組(同一句),簽章頁也會出現的照簽章頁的字
 const CX_HL_TEXT = { NO_SEAL: "sp.err.noSeal", SEAL_UNAVAILABLE: "sp.err.noSeal", STORE_UNREADABLE: "sp.err.noSeal", NO_LOGIN: "cx.hl.login", APP_SECRET_REQUIRED: "conn.expired", INVALID_CREDENTIALS: "conn.expired",
   MODE_UNSUPPORTED: "cx.hl.closed", UNAVAILABLE: "cx.hl.closed", EXPIRED: "cx.hl.expired",
@@ -10528,6 +10540,8 @@ function cxHlText(r) {
     const why = t(Object.prototype.hasOwnProperty.call(CX_HL_REFUSED, c) ? CX_HL_REFUSED[c] : "cx.hl.unknown");
     return r.name ? why + (LANG === "zh" ? "" : " ") + t(c === "WALLET_MISMATCH" ? "cx.hl.revokeFrom" : "cx.hl.revokeAt", { name: r.name }) : why;
   }
+  if (c === "OTHER_ACCOUNT_BOUND" && d.venue) return cxHlOtherText(d.venue);
+  if ((d.refused || c) === "SINGLE_ONLY" || c === "OTHER_ACCOUNT_BOUND") { const v = trVenueIds(cxBag().st && cxBag().st.report)[0]; if (v) return cxHlOtherText(v); }
   if ((d.refused || c) === "UPDATE_WORKSPACE") return t(CXF.env === "cloud" ? "cx.hl.updCloud" : "cx.hl.updLocal");
   if (Object.prototype.hasOwnProperty.call(CX_HL_TEXT, c)) return t(CX_HL_TEXT[c]);
   if (trAcctRefuse(d.refused || c)) return trAcctRefuseText({ error: d.refused || c }, "save");

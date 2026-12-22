@@ -11550,6 +11550,14 @@ msgstr "續期「{name}」"
 msgid "cx.hl.reconnectTitle"
 msgstr "重新連接「{name}」"
 
+# 只能連一個帳戶、已經連著別的(設計 hl-web-design-review §3.7);{name} = 現在連著的那一家
+msgid "cx.hl.otherCloud"
+msgstr "雲端主機只能連一個帳戶。先解除{name}的連接，再連 Hyperliquid。"
+
+# 同上,這台電腦(暫定,待設計師)
+msgid "cx.hl.otherLocal"
+msgstr "這台電腦只能連一個帳戶。先解除{name}的連接，再連 Hyperliquid。"
+
 # 已綁模擬、選了 Hyperliquid
 msgid "cx.hl.paperStays"
 msgstr "策略會留在模擬帳戶。"

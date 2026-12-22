@@ -17,7 +17,7 @@ const SECRET = "s".repeat(64), addr = (c) => "0x" + c.repeat(40), key = (c) => "
 
 function rig(o = {}) {
   const dir = o.dir || fs.mkdtempSync(path.join(os.tmpdir(), "hl-local-"));
-  const R = { dir, order: [], posts: [], opened: [], logs: [], outs: [], clock: 1e12, started: 1, n: 0, secret: SECRET, alive: true, report: {}, login: true, canSeal: true, failWrite: false,
+  const R = { dir, order: [], posts: [], opened: [], logs: [], outs: [], clock: 1e12, started: 1, n: 0, secret: SECRET, alive: true, report: {}, login: true, canSeal: true, failWrite: false, canAdd: async () => true,
     status: () => ({ phase: "pending" }), stored: () => ({ ok: true, result: { phase: "bound", account: "hyperliquid" } }), secrets: () => ({ ok: true, result: { secrets: 1, refused: 0 } }),
     api: (u, b) => ({ status: 200, body: b.pending_id ? { ok: true } : { pending_id: "p".repeat(32), network: "testnet" } }) };
   R.agent = () => addr("abcdef"[R.n - 1]); R.key = () => key(String(R.n));
@@ -27,14 +27,14 @@ function rig(o = {}) {
     send: async (cmd, a, opt) => {
       if (cmd !== "hyperliquid_local" || !opt || opt.trusted !== true || !D.argsOk(cmd, a, true)) throw new Error("daemon.js would refuse this: " + J(a));
       R.order.push(a.op);
-      if (a.op === "keygen") { if (R.keygenErr) return { ok: false, error: R.keygenErr }; R.n++; R.kgAccount = a.account;
+      if (a.op === "keygen") { if (R.keygenErr) return { ok: false, error: R.keygenErr }; R.n++; R.kgAccount = a.account; R.kgArgs = a;
         return { ok: true, result: { phase: "pending", account: a.account, agent_address: R.agent(), agent_name: "blave-ab12-a", valid_until: 1e12 + 1, expires_in: 1800, network: "testnet", short: "ab12" } }; }
       if (a.op === "status") { const s = R.status(a.agent_address); return s.error ? { ok: false, error: s.error } : { ok: true, result: s }; }
       if (a.op === "stored") { R.fileAtStored = fs.existsSync(path.join(dir, "hyperliquid.bin")); return R.stored(a.agent_address); }
       R.handed = a.sealed.map((b) => H.openFor(R.secret, b)); return R.secrets(a);
     } };
   const enc = (v) => Buffer.from("X" + Buffer.from(v).toString("base64").split("").reverse().join(""));
-  const hl = H.createHyperliquid({ userData: dir, apiBase: "https://api.test", pollMs: 1, now: () => R.clock, host: () => (R.noHost ? null : host),
+  const hl = H.createHyperliquid({ userData: dir, apiBase: "https://api.test", pollMs: 1, canAdd: () => R.canAdd(), now: () => R.clock, host: () => (R.noHost ? null : host),
     seal: { available: () => R.canSeal, encrypt: (v) => { if (R.failWrite) throw new Error("x"); return enc(v); }, decrypt: (b) => { if (R.noDecrypt || /^Xgarbage/.test(b.toString())) throw new Error("x"); return Buffer.from(b.toString().slice(1).split("").reverse().join(""), "base64").toString(); } },
     creds: () => (R.login ? { token: "tok", appSecret: "sec", who: "w" } : null), log: (m) => R.logs.push(m), open: (u) => R.opened.push(u),
     post: async (u, b) => { R.posts.push([u.replace("https://api.test", ""), b]); const r = R.api(u, b); if (!r) throw new Error("offline"); return r; } });
@@ -59,12 +59,19 @@ const rigs = [];
   else {
     const rt = fs.readFileSync(rtFile, "utf8"), num = (n) => Number((new RegExp("^" + n + " = (\\d+)", "m").exec(rt) || [])[1]);
     ok("1 info／AAD／上限跟 runtime 同一組", rt.includes('_SEAL_INFO = b"' + H.SEAL_INFO + '"') && rt.includes('_SEAL_AAD = b"' + H.SEAL_AAD + '"') && num("SEALED_MAX") === H.SEALED_MAX && num("SEALED_MAX_CHARS") === 4096);
-    ok("1 四個 op 的鍵跟 runtime LOCAL_OPS 同一組", /LOCAL_OPS = \{"keygen": \{"op", "account", "purpose"\}, "status": \{"op", "agent_address"\},\s*"stored": \{"op", "agent_address"\}, "secrets": \{"op", "sealed"\}\}/.test(rt));
+    ok("1 四個 op 的鍵跟 runtime LOCAL_OPS 同一組", /LOCAL_OPS = \{"keygen": \{"op", "account", "purpose"(?:, "can_add")?\}, "status": \{"op", "agent_address"\},\s*"stored": \{"op", "agent_address"\}, "secrets": \{"op", "sealed"\}\}/.test(rt));
   }
-  const kg = { op: "keygen", account: "new", purpose: "bind" };
+  const kg = { op: "keygen", account: "new", purpose: "bind", can_add: false }, { can_add: _c, ...kr } = kg;
   ok("1 daemon.js:只有主行程送得出;畫面那條與沒標 trusted 的都擋", D.MAIN_ONLY_COMMANDS.has("hyperliquid_local") && !D.UI_COMMANDS.has("hyperliquid_local") && D.argsOk("hyperliquid_local", kg, true) && !D.argsOk("hyperliquid_local", kg));
-  ok("1 形狀不對擋:別家帳戶、撤銷、多一個鍵、大寫地址、空清單、九把、不是 base64", [{ ...kg, account: "binance" }, { ...kg, account: "hyperliquid__a1x" }, { ...kg, purpose: "revoke" }, { ...kg, x: 1 }, { op: "status", agent_address: addr("A") },
+  ok("1 形狀不對擋:別家帳戶、撤銷、多一個鍵、大寫地址、空清單、九把、不是 base64", [{ ...kr, account: "binance" }, { ...kr, account: "hyperliquid__a1x" }, { ...kg, purpose: "revoke" }, { ...kg, x: 1 }, kr, { ...kg, can_add: "true" }, { ...kg, account: "hyperliquid" }, { op: "status", agent_address: addr("A") },
     { op: "stored" }, { op: "secrets", sealed: [] }, { op: "secrets", sealed: Array(9).fill(b) }, { op: "secrets", sealed: ["{}"] }, { op: "revoke" }].every((a) => !D.argsOk("hyperliquid_local", a, true)));
+  ok("1 續期不帶 can_add,新增一定帶", D.argsOk("hyperliquid_local", { ...kr, account: "hyperliquid__a2" }, true) && D.argsOk("hyperliquid_local", { ...kg, can_add: true }, true));
+  { const got = async (canAdd, account) => { const R = rig(); R.canAdd = canAdd; await R.connect({ account: account || "new" }); return R.kgArgs; };
+    ok("1 can_add 照 api 的名單,問不到、不是 true 都送 false;續期不問", (await got(async () => true)).can_add === true && (await got(async () => { throw new Error("x"); })).can_add === false && (await got(async () => "yes")).can_add === false && (await got(async () => null)).can_add === false
+      && !("can_add" in (await got(async () => { throw new Error("asked"); }, "hyperliquid"))));
+    const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"); ok("1 名單的答案由主行程問,畫面交不進來", /canAdd: async \(\) => \{ const b = await accountStatus\(\); return !!b && b\.can_add_local === true; \},/.test(mainSrc));
+    const R = rig(); R.api = () => ({ status: 409, body: { error_code: "OTHER_ACCOUNT_BOUND", venue: "binance" } }); const a = await R.connect({ env: "cloud" }); R.api = () => ({ status: 409, body: { error_code: "OTHER_ACCOUNT_BOUND", venue: "<b>" } });
+    ok("1 雲端已綁別家:代碼與那一家帶給畫面,形狀不對的不帶", J(a) === J({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "binance" } }) && J(await R.connect({ env: "cloud" })) === J({ code: "OTHER_ACCOUNT_BOUND", detail: {} }), a); }
   ok("1 沒有貼金鑰這條路:trusted 的 credentials 也不收;解除綁定拿得掉", !D.argsOk("credentials", { env: { HYPERLIQUID_API_KEY: addr("a"), HYPERLIQUID_SECRET_KEY: key("1") } }, true)
     && D.argsOk("credentials_remove", { env: ["hyperliquid_api_key", "hyperliquid_secret_key"] }));
 
