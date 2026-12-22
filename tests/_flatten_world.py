@@ -1,0 +1,164 @@
+"""The workspace the flatten checks run in: the real manager/flatten.py and lib/ on fake exchanges (sim/<account>.json
+holds the positions and how the exchange behaves). No network. Not a check itself."""
+import atexit
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="flat-turn-")
+atexit.register(shutil.rmtree, BASE, True)
+
+ACCOUNT = '''
+import json, os, time
+def _path():
+    a = os.environ.get("BLAVE_ACCOUNT") or ""
+    return os.path.join("sim", (a if a.startswith("{vid}__") else "{vid}") + ".json")
+def _st():
+    return json.load(open(_path()))
+def get_positions(env, book_months=None):
+    st = _st()
+    open(_path() + ".read", "w").close()   # past the pause, reading
+    time.sleep(st.get("delay", 0))
+    if st.get("mode") == "hang":
+        time.sleep(300)
+    if st.get("mode") == "die":
+        os._exit(9)
+    if st.get("mode") == "unread":
+        raise RuntimeError("snapshot unreadable")
+    if st.get("mode") == "raise":   # past every per-venue except: the whole run ends
+        raise KeyboardInterrupt("boom")
+    return [{{"symbol": s, "side": p["side"], "size": p["size"], "mark_price": 100.0}} for s, p in st["positions"].items() if p["size"] > 0]
+def get_account_id(env):
+    return _path()
+def get_equity(env):
+    return {{"total": 1000.0}}
+'''
+ORDER = '''
+import json, os, time
+from lib.account_{vid} import _path, _st
+def _save(st):
+    json.dump(st, open(_path(), "w"))
+def format_qty(env, symbol, qty, price=None):
+    return str(qty)
+def close_position_partial(env, symbol, direction, qty, client_order_id=None, book_months=None):
+    from lib import guard
+    guard.check_restart_stop("reduce", {{"symbol": symbol}})
+    st = _st()
+    mode = st.get("mode")
+    if mode == "slow_prep":     # still reading prices and rules: nothing sent yet
+        open(_path() + ".pid", "w").write(str(os.getpid()))
+        time.sleep(st.get("prep", 300))
+    guard.audit("order_attempt", intent="reduce", symbol=symbol, clientOrderId="x-" + str(client_order_id))
+    if mode == "lost":          # it left, the exchange never got it
+        time.sleep(300)
+    st["sent"] = st.get("sent", 0) + 1
+    st["halted"] = guard.halted() or guard.restart_stopped()
+    if mode != "reject":
+        st["positions"][symbol]["size"] -= float(qty)
+        st.setdefault("orders", {{}})["x-" + str(client_order_id)] = float(qty)
+    _save(st)
+    if mode == "reject":
+        raise RuntimeError("rejected")
+    if mode == "slow_answer":
+        time.sleep(st["answer"])
+    if mode == "filled_then_died":   # a power cut
+        os._exit(9)
+    if mode == "filled_no_answer":
+        time.sleep(300)
+    if mode == "unknown":       # as a real lib: its own venue's name, never the account
+        from lib.unconfirmed import OrderOutcomeUnknown
+        raise OrderOutcomeUnknown("no answer", venue="{vid}", venue_symbol=symbol, client_order_id="x-" + str(client_order_id))
+    if mode == "sent_only":     # accepted; its fill is not reported yet
+        return {{"executed_qty": 0.0, "avg_price": None, "status": "sent"}}
+    return {{"executed_qty": float(qty), "avg_price": 100.0, "status": "filled"}}
+def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None, now=None):
+    st = _st()
+    got = None if st.get("blind") else (st.get("orders") or {{}}).get(client_order_id)
+    return None if got is None else (got, 100.0)
+'''
+VENUES = ("binance", "okx", "bybit")
+OLD = "".join(f"sinopac_{k}=old\n" for k in ("api_key", "secret_key"))
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE")}
+ENV.update(BLAVE_AGENT_HOME=BASE, BLAVECLAW_HOME=BASE, BLAVE_CLOCK_PROBE="0", https_proxy="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9")
+_n = [0]
+
+
+def make(accounts, old=False, modes=None, max_s=None, seed=None, patch=None):
+    """A workspace with these accounts bound, each long 5 BTCUSDT. modes = {account: sim fields}; seed = {venue: size}
+    puts the bot's own book on; max_s = a short FLATTEN_ALL_MAX_S."""
+    _n[0] += 1
+    ws = os.path.join(BASE, f"ws{_n[0]}")
+    for d in ("manager", "state", "sim"):
+        os.makedirs(os.path.join(ws, d))
+    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+    for vid in VENUES:
+        for kind, text in (("account", ACCOUNT), ("order", ORDER)):
+            with open(os.path.join(ws, "lib", f"{kind}_{vid}.py"), "w") as f:
+                f.write(text.format(vid=vid))
+    with open(os.path.join(ROOT, "manager", "flatten.py"), encoding="utf-8") as f:
+        src = f.read()
+    if max_s:
+        src, n = re.subn(r"(?m)^FLATTEN_ALL_MAX_S = \d+", f"FLATTEN_ALL_MAX_S = {max_s}", src)
+        src, m = re.subn(r"(?m)^FLATTEN_RETRY_S = \d+", "FLATTEN_RETRY_S = 1", src)
+        assert n == m == 1
+    with open(os.path.join(ws, "manager", "flatten.py"), "w", encoding="utf-8") as f:
+        f.write(src)
+    for rel, a, b in patch or ():
+        with open(os.path.join(ws, rel), encoding="utf-8") as f:
+            t = f.read()
+        assert t.count(a) == 1, (rel, a)
+        with open(os.path.join(ws, rel), "w", encoding="utf-8") as f:
+            f.write(t.replace(a, b))
+    with open(os.path.join(ws, ".env"), "w") as f:
+        f.write("blave_api_key=x\n" + "".join(f"{a.upper()}_{k}=fake-{a}\n" for a in accounts for k in ("API_KEY", "SECRET_KEY")) + (OLD if old else ""))
+    put(ws, "manager/portfolio_config.json", {"self_ledger": bool(seed), "exchanges": {}})
+    if seed:
+        put(ws, "manager/ledger_seed.json", {"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {
+            f"{v}|BTCUSDT": {"size": n * 100.0, "qty": n, "venue": v, "symbol": "BTCUSDT", "ts": "2026-11-01T00:00:00"} for v, n in seed.items()}})
+    for a in accounts:
+        put(ws, f"sim/{a}.json", {"positions": {"BTCUSDT": {"side": "long", "size": 5}}, **((modes or {}).get(a) or {})})
+    return ws
+
+
+def put(ws, rel, doc):
+    os.makedirs(os.path.dirname(os.path.join(ws, rel)), exist_ok=True)
+    with open(os.path.join(ws, rel), "w") as f:
+        json.dump(doc, f)
+
+
+def get(ws, rel, default=None):
+    try:
+        with open(os.path.join(ws, rel)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def press(ws, *argv, wait=True, env=None):
+    p = subprocess.Popen([sys.executable, "manager/flatten.py", *(argv or ("--close-id", "ca1"))], cwd=ws, env={**ENV, **(env or {}), "BLAVE_AGENT_WORKSPACE": ws,
+                         **({"BLAVE_ACCOUNT": argv[argv.index("--account") + 1]} if "--account" in argv else {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if not wait:
+        return p
+    p.out = p.communicate(timeout=120)[0]
+    return p
+
+
+def left(ws, a):
+    return get(ws, f"sim/{a}.json")["positions"]["BTCUSDT"]["size"]
+
+
+def sent(ws, a):
+    return get(ws, f"sim/{a}.json").get("sent", 0)
+
+
+def errs(ws):
+    return get(ws, "manager/order_errors.json", [])
+
+
+def rows(ws):
+    return sorted((r.get("account"), r.get("exchange")) for r in errs(ws) if r["symbol"] == "*" and r["error"].startswith("close-all:"))

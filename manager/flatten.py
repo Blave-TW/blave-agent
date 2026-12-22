@@ -1782,8 +1782,11 @@ def _flatten():
             # every ledger symbol, including one whose account row was already
             # gone (user closed it by hand earlier; the stale book entry must not
             # survive the button that promises a clean slate) — except a position
-            # this run left open, whose book must keep describing it
-            done |= swept_by.get(vid, set())
+            # this run left open, whose book must keep describing it, and one with a close
+            # of unknown outcome: its fill is still to be booked, off this row
+            # (an order lib parks under its venue's name, an added account's too)
+            done |= {k for k in swept_by.get(vid, set())
+                     if not any((v, k) in parked_held for v in (vid, venue_of(vid), None))}
         # a key with one row closed and another left open is still open
         if per_venue:
             zero_ledger_symbols(done - unclosed_by[vid], venue=vid)

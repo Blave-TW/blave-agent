@@ -10,6 +10,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## 1.1.204 — 2026-12-23
 
+- **平倉單結果還不明的標的,整台平倉不把它的帳本歸零(稽核 fix-028-close-followups-2026-12-23 P1-1,真錢;workspace `manager/flatten.py`)**:帳戶已空時整個帳本歸零,之後查到那筆成交又扣一次,帳本變反向:啟動下單後送出一張只減倉買單,會平到用戶自己的空單;策略要放空時則不送。現在那個標的留著等結果。測試 `tests/check_flatten_parked_book.py`。
 - **Hyperliquid 公開檔壞掉時重建,寫到一半失敗不再留下半份或多餘的備份**:`repair_public` 的備份改走 `atomic_file.replacing`,新檔寫不進去就把這次的備份拿掉。原檔本來就不會丟;原本磁碟滿時每一輪確認都多留一份。測試 `tests/check_hl_connect.py` P、`tests/check_runtime_atomic_file.py`。
 - **「平倉後解除」剛平完就按整台「暫停並關閉部位」,不再等 300 秒後誤報解除失敗(稽核 ma-ui-026-2026-12-22 九-4)**:整台那支會把帶 `request_id` 的結果蓋掉。`manager/flatten.py` 改成把被蓋掉那份的結論放進新結果的 `prior`(只加不改),`unbind_after_close_tick` 兩份都說平了才解除,任一份失敗或結果不明就停住、金鑰不刪。舊的 `flatten.py` 沒有 `prior`,照舊。測試 `tests/check_close_then_unbind.py`、`tests/check_multi_account_listener.py` F2。
 - **雲端 Windows:兩支平倉同時跑時各寫各的輸出檔(同稽核 九-5)**:一個帳戶的寫 `state/flatten.<帳戶 id>.log.out`／`.err`,`--venues` 的寫 `flatten.venues.log.*`,整台的照舊。原本共用一組,第二支可能起不來、回條卻是 `started`。還沒在 Windows 機上量過。測試 `tests/check_capital_flatten_identity.py`。
