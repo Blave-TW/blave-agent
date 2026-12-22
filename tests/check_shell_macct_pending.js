@@ -207,17 +207,17 @@ const J = JSON.stringify;
       ok("十-1 按下之前產生的回報寫著「平完了、停著」:不收;之後在下單照寫沒送到。按下之後的回報仍停著才收", !off.length, off); }
     // R7.17:主機回了、沒有起平倉。等滿時間才寫(停了早早看到也一樣);回覆比逾時晚到照樣換句;等的時候帳本空了就不寫;之後這裡按了啟動就不寫;還沒有新回報不說還在交易
     { const off = [], U = "tr.ov.evCloseAllFailAny"; for (const env of ["local", "cloud"]) for (const id of [null, "okx__a2"]) { const span = env === "cloud" ? 240000 : 60000, say = (w) => (id ? w.row(id).err || "" : w.run("trHeadAlert")(w.S) || w.row("okx__a2").err || ""), wait = (w) => (id ? w.run("trSlot")(w.S, id) : w.S.pending);
-        const go = async (how) => { const w = world({ env, hold: ["close_all", "resume"] }), out = []; press(w, id, "close_all"); await w.tick(); const ack = async () => { w.held[0].go({ ok: true, result: "close_all=already_running" }); await w.tick(); chk(w); };
+        const go = async (how) => { const w = world({ env, hold: ["close_all", "resume"] }), out = [], said = w.run("__said = [], srSay = (x) => __said.push(x), __said"); press(w, id, "close_all"); await w.tick(); const ack = async () => { w.held[0].go({ ok: true, result: "close_all=already_running" }); await w.tick(); chk(w); };
           if (how === "回覆晚到") { w.adv(span + 1000); chk(w); out.push(say(w)); await ack(); out.push(say(w)); return out; }
           if (how === "回覆前又按了啟動") { w.adv(span + 1000); chk(w); w.start(id); await w.tick(); w.held[1].go(); await w.tick(); w.adv(5000); rep(w); chk(w); await ack(); return [say(w) === U || wait(w) ? "多寫" : ""]; }
           await ack(); if (how === "回覆後馬上的回報還在下單") { w.adv(5000); rep(w); chk(w); out.push(say(w)); w.adv(span); chk(w); out.push(say(w)); return out; }
           if (how !== "沒有新回報") { w.adv(5000); put(w, id, H(1000)); rep(w); chk(w); } out.push(say(w) + (wait(w) && how !== "沒有新回報" ? "|等" : ""));
           if (how === "又按了啟動") { w.start(id); await w.tick(); } if (how === "帳本空了") { w.adv(30000); w.report.self_ledger = true; w.report.order_errors = []; const lr = { ts: w.now() / 1000, orders: [], ledger: {} }; w.report.trade_accounts.forEach((a) => { a.order_unconfirmed = []; a.last_reconcile = lr; }); rep(w); chk(w); }
-          w.adv(span - 10000 - (how === "帳本空了" ? 30000 : 0)); chk(w); out.push(say(w)); w.adv(11000); chk(w); out.push(say(w)); return out; };
+          if (said.includes(U)) out.push("先唸了"); w.adv(span - 10000 - (how === "帳本空了" ? 30000 : 0)); chk(w); out.push(say(w)); w.adv(11000); chk(w); out.push(say(w)); return out; };
         const want = { "看到停了": ["", "", U], "沒有新回報": ["", "", U], "帳本空了": ["", "", ""], "又按了啟動": ["", "", ""], "回覆晚到": [null, U], "回覆前又按了啟動": [""], "回覆後馬上的回報還在下單": ["", env === "cloud" ? U : "tr.cmdNotDelivered"] };   // 雲端回覆後 20 秒內的回報可能是回覆前就在路上的
        
         for (const k of Object.keys(want)) { const g = await go(k); if (k === "回覆晚到" ? !g[0] || g[1] !== U : k === "又按了啟動" ? g[1] || g[2] === U : J(g) !== J(want[k])) off.push([env, id, k, g]); } }
-      ok("R7.17 主機回了、沒有起平倉:等滿時間寫「平倉沒有完成」;晚到、有證據、又按啟動、沒有新回報", !off.length, off); }
+      ok("R7.17 主機回了、沒有起平倉:等滿時間寫「平倉沒有完成」;晚到、有證據、又按啟動、沒有新回報;畫面沒寫之前讀屏也不唸", !off.length, off); }
     // 八-1:補的那次暫停沒送到 → 照沒送到寫;等回條時這台按了啟動 → 不補;不是重複的不多送
     { const mk = () => { const w = world({ env: "cloud", hold: ["halt", "resume"] }); w.run("trRun")("halted", [(S) => w.run("trSend")(S, "halt", {})], "halt"); return w; }, n = (w) => w.sent.filter((x) => x[0] === "halt").length;
       const a = mk(); await a.tick(); a.held[0].go({ ok: true, result: "halted", duplicate: true }); await a.tick(); const a1 = n(a); a.held[1].go({ ok: false, error: "OFFLINE", kind: "undelivered", requestId: "RID9" }); await a.tick();

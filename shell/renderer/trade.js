@@ -4102,8 +4102,9 @@ async function trRun(want, steps, cmd) {
      綁自己那一則(alertPress):有平倉的證據才收,不會被別人的收斂順手清掉。 */
   if (want === "halted" && res && !res.ok && trKindOf(res) === "unknown") mine.maybe = true;
   if (trCloseMissed(mine.cmd, res)) { trAlert(t("tr.ov.evCloseAllFailAny"), "halted", S); S.alertPress = mine; }
-  // 主機回了、沒有起平倉:回覆晚到也記;之後這裡又按過啟動就不寫。什麼時候寫看 trStopText
-  if (res && res.ok && trCloseNot({ cmd: mine.cmd, result: res.result }) && trStartSeq(S, null) === starts) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result; trAlert(t("tr.ov.evCloseAllFailAny"), "halted", S); S.alertPress = mine; }
+  // 主機回了、沒有起平倉:回覆晚到也記;之後這裡又按過啟動就不寫。什麼時候寫看 trStopText,所以不走 trAlert(它會當場唸出來)
+  if (res && res.ok && trCloseNot({ cmd: mine.cmd, result: res.result }) && trStartSeq(S, null) === starts) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result;
+    Object.assign(S, { heldPart: false, alertText: t("tr.ov.evCloseAllFailAny"), alertWant: "halted", alertSrc: "cmd", alertCode: null, alertPress: mine }); }
   if (S.pending !== mine) {
     if (mine.cmd === "close_all" && !(res && res.ok)) { trAlert(trSendError(res, "stop", S.env), "halted", S); S.alertPress = mine; }
   } else {
