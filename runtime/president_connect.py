@@ -353,6 +353,8 @@ def _divert(env, account, password):
     if carry is not None:
         vault[_CA_PW] = carry
     _write_vault(vault)
+    if not same:
+        _drop_readings()
     if carry is None:
         # a certificate left from another account (or none): upload again
         try:
@@ -391,7 +393,7 @@ def drop_vault(names=None):
         _LOCAL["worker"].stop("unbound")
         _LOCAL["secrets"] = None
     p = _paths()
-    for path in (p["vault"], p["pfx"], p["key"], p["status"]):
+    for path in (p["vault"], p["pfx"], p["key"], p["status"], p["snapshot"], p["probe"]):
         try:
             os.remove(path)
         except FileNotFoundError:
@@ -406,6 +408,22 @@ def drop_vault(names=None):
             if os.path.lexists(path):
                 print(f"[president_connect] {os.path.basename(path)} not fully removed", file=sys.stderr)
     _uninstall_worker()
+
+
+def _drop_readings():
+    """Another account from here on: the old one's snapshot and 「確認登入」 reading go, or a worker started
+    after hours would carry them as the new account's. Desktop: after its worker stopped (a live one
+    writes the snapshot back every minute); a cloud service may still do that once — the new account's
+    「確認登入」 reading is newer and wins (lib/president_worker._carried_snapshot)."""
+    p = _paths()
+    for path in (p["snapshot"], p["probe"]):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"[president_connect] {os.path.basename(path)} not removed ({type(e).__name__})",
+                  file=sys.stderr)
 
 
 def _uninstall_worker():
@@ -1401,6 +1419,8 @@ def _local_cert(b, push, account=None):
     _update("cert", status="ok", error=None, source="local", not_after=meta["not_after"],
             issuer_checked=meta["issuer_checked"])
     _LOCAL["worker"].stop("certificate replaced")
+    if not same:
+        _drop_readings()
     _set_secrets(b)
     out = {"cert": {"not_after": meta["not_after"], "issuer_checked": meta["issuer_checked"]},
            "env": "live" if b["live"] else "test"}

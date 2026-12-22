@@ -168,16 +168,27 @@ def last_close(now=None):
                and datetime.combine(now.date() - timedelta(days=back), hm, tzinfo=TAIPEI) <= now)
 
 
+def _production_probe(probe):
+    """A 「確認登入」 reading (run_once) of the production host. `test_mode` is what 統一's login answer
+    says, written as is: only a literal false counts — the test host's reading is never the account's."""
+    return probe.get("test_mode") is False
+
+
 def _carried_snapshot():
-    """The snapshot on disk when it was read after the last close (the market has not moved
-    it since): a worker restarted after hours carries it instead of logging in."""
-    try:
-        snap = load_json(OUT_PATH, encoding="utf-8")
-    except (OSError, ValueError):
-        return None
-    if not isinstance(snap, dict) or not snap.get("ok") or snap.get("login_stopped"):
-        return None
-    return snap if float(snap.get("data_at") or 0) >= last_close().timestamp() else None
+    """The last reading on disk when it was made after the last close (the market has not moved it
+    since): a worker started after hours carries it instead of logging in. The worker's own snapshot, or
+    the 「確認登入」 reading on a machine connected after hours, which has no snapshot yet; the newer one
+    — after a change of account that is the new account's."""
+    found = []
+    for path, usable in ((OUT_PATH, lambda snap: True), (PROBE_PATH, _production_probe)):
+        try:
+            snap = load_json(path, encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if (isinstance(snap, dict) and snap.get("ok") and not snap.get("login_stopped") and usable(snap)
+                and float(snap.get("data_at") or 0) >= last_close().timestamp()):
+            found.append({k: v for k, v in snap.items() if k != "test_mode"})
+    return max(found, key=lambda snap: float(snap["data_at"]), default=None)
 
 
 class RateLimited(RuntimeError):

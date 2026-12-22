@@ -213,6 +213,37 @@ check("3b the right password again → replaced normally, the error gone (same a
       and "last_error" not in pc.read_status()["cert"] and pc.read_status()["env"] == "test"
       and pc._LOCAL["secrets"]["live"] is False, json.dumps(pc.read_status()["cert"]))
 
+# 3c. the old account's readings: a worker started after hours carries what is on disk, so another account's go;
+# the same account's (a renewed certificate) stay, and so does everything when the bind fails
+READINGS = (P["snapshot"], P["probe"])
+
+
+def readings():
+    for path in READINGS:
+        open(path, "w").write("{}")
+
+
+def left():
+    return [os.path.exists(path) for path in READINGS]
+
+
+readings()
+cert(dict(GOOD, live=False))
+check("3c same account, new certificate: snapshot and 「確認登入」 reading stay", left() == [True, True], left())
+real_bind = cl.broker_bind
+cl.broker_bind = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bind failed"))
+c3 = code_of(lambda: cert(dict(GOOD, account="70000099999")))
+cl.broker_bind = real_bind
+check("3c another account whose bind failed: both stay (the old one is still in use)", c3 is not None and left() == [True, True], (c3, left()))
+stopped_first = []
+real_stop = pc._LOCAL["worker"].stop
+pc._LOCAL["worker"].stop = lambda why="": (stopped_first.append(left()), real_stop(why))[1]
+cert(dict(GOOD, account="70000099999"))
+del pc._LOCAL["worker"].stop
+check("3c another account: both gone, only after the worker stopped (a live one writes the snapshot back)",
+      left() == [False, False] and stopped_first and stopped_first[-1] == [True, True], (left(), stopped_first))
+cert(dict(GOOD, live=False))
+
 # ── 4. bind gate ──
 check("4 a 統一 write that did not come from the cert step → NOT_CHECKED",
       code_of(lambda: cl._cmd_credentials({"env": pc._bound_env(GOOD)})) == "NOT_CHECKED")
@@ -711,7 +742,9 @@ check("9 a flatten gets the line on stdin (統一's close logs in), flagged, nev
       and fp_.kw["env"].get("BLAVE_PRESIDENT_STDIN") == "1" and PW not in json.dumps(fp_.kw["env"]))
 stopped = []
 w.stop = lambda why="": stopped.append(why)
+readings()
 pc.drop_vault(["PRESIDENT_ACCOUNT"])
+check("9 unbind: the account's snapshot and 「確認登入」 reading gone", left() == [False, False], left())
 check("9 unbind: worker stopped, passwords dropped, certificate gone",
       stopped and pc._LOCAL["secrets"] is None and not os.path.exists(P["pfx"]))
 check("9 …and the original in PSCCA stays (the user's renewal needs it)", os.path.exists(SRC))

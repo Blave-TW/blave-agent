@@ -170,18 +170,37 @@ def failing_icacls(path, *a):
         raise OSError("icacls exit 5")
 
 
+READINGS = (P["snapshot"], P["probe"])
+
+
+def readings():
+    for path in READINGS:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write("{}")
+
+
+def left():
+    return [os.path.exists(path) for path in READINGS]
+
+
+readings()
 cc._icacls = failing_icacls
 r = refused(lambda: pc.divert_credentials(dict(BIND, president_password="other")), "VAULT_FAILED")
 check("1 a failed ACL refuses the bind and deletes the plaintext tmp",
       r is True and not [f for f in os.listdir(P["cred"]) if f.endswith(".tmp")], r)
 check("1 …the old vault stays as it was", json.load(open(P["vault"]))["president_password"] == "trade-pw")
+refused(lambda: pc.divert_credentials(dict(BIND, president_account="70000099999")), "VAULT_FAILED")
+check("1 …and another account's bind that failed leaves the snapshot and the 「確認登入」 reading", left() == [True, True], left())
 cc._icacls = fake_icacls
 open(P["pfx"], "wb").write(b"PFX")
 pc._write_vault(dict(vault, president_ca_password="ca-pw"))
 pc.divert_credentials(dict(BIND, president_password="new-pw"))
 check("1 rebind, same account: the uploaded certificate and its password stay",
       os.path.isfile(P["pfx"]) and json.load(open(P["vault"])).get("president_ca_password") == "ca-pw")
+check("1 …and so do its snapshot and 「確認登入」 reading", left() == [True, True], left())
 pc.divert_credentials(dict(BIND, president_account="70000099999"))
+check("1 rebind, another account: the old one's snapshot and 「確認登入」 reading go (never carried as the new one's)",
+      left() == [False, False], left())
 check("1 rebind, another account: that account's certificate is deleted, its password not carried",
       not os.path.exists(P["pfx"]) and "president_ca_password" not in json.load(open(P["vault"])))
 
@@ -194,11 +213,14 @@ for d in ("logs", "legacy_logs"):
 check("2 the connect side and the lib agree on where the SDK logs go (credentials\\, next to the vault)",
       P["logs"] == pv.SDK_LOG_DIR and os.path.dirname(pv.SDK_LOG_DIR) == os.path.dirname(pv.VAULT) == P["cred"])
 pc._update("setup", status="ok")
+readings()
 pc.drop_vault(["OKX_API_KEY", "capital_password"])
+check("2 …nor its readings", left() == [True, True], left())
 check("2 other venues' names leave 統一 alone", os.path.exists(P["vault"]) and os.path.exists(P["pfx"]) and not popen)
 pc.drop_vault(["PRESIDENT_ACCOUNT"])
 check("2 統一's names: vault, pfx, pending key and status gone",
       not any(os.path.exists(P[k]) for k in ("vault", "pfx", "key", "status")))
+check("2 …and the account's snapshot and 「確認登入」 reading", left() == [False, False], left())
 check("2 …and the SDK logs (the login id is the national id), under credentials\\ and the old state/ spot",
       not os.path.exists(P["logs"]) and not os.path.exists(P["legacy_logs"]))
 check("2 …and the worker service is asked to remove itself (not waited for)",
