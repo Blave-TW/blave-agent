@@ -1078,7 +1078,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const haltApp = { alive: true, report: { venues: Vp, config: { amounts: { a: 100 } }, halt: { halted: true, at: 1, source: "desktop ui" }, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
       const fn2 = (n) => src.slice(src.indexOf("function " + n + "("), src.indexOf("\nfunction ", src.indexOf("function " + n + "(") + 1));
       var TR = { env: "local", st: haltApp, pending: null }, trReport = () => TR.st.report, t = (k) => k, trStamp = () => "—", envHeadWord = () => null, trKeyBad = () => false;
-      eval(STATE_FNS.map(fn2).join("\n") + STATE_SHIM); eval(fn2("trFailStopped")); eval(fn2("trHaltReasonText")); eval(fn2("trHeadSimple")); eval(fn2("trHaltReasonBase")); eval(fn2("trHaltUnexplained")); eval(fn2("trUnxVenue")); eval(fn2("cxFailWord"));
+      eval(STATE_FNS.map(fn2).join("\n") + STATE_SHIM); eval(fn2("trFailStopped")); eval(fn2("trHaltReasonText")); eval(fn2("trHeadSimple")); eval(fn2("trHaltReasonBase")); eval(fn2("trHaltUnexplained")); eval(fn2("trUnxVenue"));
       ok("HALT + Blave 結束再打開:kind = app、狀態 halted、狀態行是 Blave 重開那條(不是 HALT 的「平倉照常」)",
         trRestartKind(haltApp.report) === "app" && trExecState(haltApp) === "halted" && trStateText("halted") === "tr.halted · tr.restartStoppedLocal");
       eval(fn2("trHaltMismatch"));
@@ -1184,7 +1184,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /: trStopSide\(state\) \|\| trRestartUnconfirmed\(r\) \? "tr\.stop" : "tr\.start";/.test(src) && /b\.textContent = t\(gv\.key\);/.test(src));
     const fn3 = (n) => src.slice(src.indexOf("function " + n + "("), src.indexOf("\nfunction ", src.indexOf("function " + n + "(") + 1));
     var TR = { env: "cloud", st: C0({ gated: false }), pending: null }, trReport = () => TR.st.report, t = (k) => k, trStamp = () => "—", envHeadWord = () => null, trKeyBad = () => false;
-    eval(STATE_FNS.map(fn3).join("\n") + STATE_SHIM); eval(fn3("trFailStopped")); eval(fn3("trHaltReasonText")); eval(fn3("trHeadSimple")); eval(fn3("cxFailWord"));
+    eval(STATE_FNS.map(fn3).join("\n") + STATE_SHIM); eval(fn3("trFailStopped")); eval(fn3("trHaltReasonText")); eval(fn3("trHeadSimple"));
     { // 設計稽核 desktop-10-08 #7:讀帳失敗 + 下單程式沒在跑 → 整句換成帶出口的 cx.failStopped(不把「串接失敗 · 已暫停 · 重開過」串成一串);對帳器還在跑的照舊前綴形
       const Vf = { president: { credentials: true, pair: true, order: true, account: true } }, accF = { venues: { president: { ok: false, error: { stage: "get_equity", msg: "x" } } } };
       const F = (rec, alive = true) => ({ alive, report: { venues: Vf, account: accF, config: { amounts: {} }, halt: { halted: true, at: 2, source: "desktop ui" }, reconciler: rec } });
@@ -3289,7 +3289,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const /gm, "var ") + "\n" + fs.readFileSync(path.join(R, "i18n.js"), "utf8").replace(/^(const|let) /gm, "var "), ctx);
     vm.runInContext((cutB("/* ── 純邏輯(", "/* ── 純邏輯到此") + cutB("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此")).replace(/^const /gm, "var "), ctx);
-    vm.runInContext(STATE_FNS.map(fnC).join("\n") + STATE_SHIM + fnC("trFailStopped") + fnC("trReport") + fnC("cxFailWord") + presHeld + '\nLANG = "zh";', ctx);
+    vm.runInContext(STATE_FNS.map(fnC).join("\n") + STATE_SHIM + fnC("trFailStopped") + fnC("trReport") + presHeld + '\nLANG = "zh";', ctx);
     const VP = { president: { credentials: true, pair: true, order: true, account: true } };
     const rep = (positions, acctOk = true, amounts = { a: 1 }) => ({ venues: VP, config: { amounts }, halt: { halted: false }, reconciler: { alive: true, heartbeat_at: 9 },
       account: { venues: { president: { ok: acctOk, equity: 1, error: acctOk ? null : "x", positions } } } });
@@ -3484,7 +3484,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const /gm, "var ") + "\n" + fs.readFileSync(path.join(R, "i18n.js"), "utf8").replace(/^(const|let) /gm, "var "), ctx);
     vm.runInContext((cutB("/* ── 純邏輯(", "/* ── 純邏輯到此") + cutB("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此")).replace(/^const /gm, "var "), ctx);
-    vm.runInContext(STATE_FNS.map(fnC).join("\n") + STATE_SHIM + ["trTbHas", "trTbUnsure", "trTbText", "trVenueId"].map(fnC).join("\n") + "\n" + fnC("trFailStopped") + fnC("trReport") + fnC("cxFailWord") + presHeld + '\nLANG = "zh";', ctx);
+    vm.runInContext(STATE_FNS.map(fnC).join("\n") + STATE_SHIM + ["trTbHas", "trTbUnsure", "trTbText", "trVenueId"].map(fnC).join("\n") + "\n" + fnC("trFailStopped") + fnC("trReport") + presHeld + '\nLANG = "zh";', ctx);
     const Z = (k, v) => vm.runInContext("t(" + J(k) + (v ? ", " + J(v) : "") + ")", ctx);
     const VB = { binance: { credentials: true, pair: true, order: true, account: true } }, VP = { president: VB.binance };
     const acct = (v, ok0 = true, extra) => ({ venues: { [v]: { ok: ok0, equity: 1, ...(ok0 ? {} : { error: "x" }), ...extra } } });

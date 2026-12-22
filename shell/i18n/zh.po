@@ -1653,9 +1653,6 @@ msgid "cx.failStopped"
 msgstr "連接失敗，下單程式沒在跑。到「設定」處理。"
 
 # Binance 重查判定 IP_CHANGED 時標題下狀態行用的那句(頂列仍是短詞 cx.failShort)(其他 reason 仍是 cx.failShort);{ip} = binance_link 驗過的 IPv4
-msgid "cx.failIp"
-msgstr "連接失敗：你的對外 IP 換成 {ip}，到 Binance 把它加進這把 API key 的白名單"
-
 msgid "cx.sendFail"
 msgstr "連接沒有完成（{err}）。再按一次試試。"
 

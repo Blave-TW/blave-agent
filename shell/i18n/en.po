@@ -1637,9 +1637,6 @@ msgid "cx.failStopped"
 msgstr "Connection failed and the order engine isn’t running. Fix it under Settings."
 
 # Shown in the status line under the title (the top bar keeps the short cx.failShort) when the Binance recheck verdict is IP_CHANGED (other reasons keep cx.failShort); {ip} = the IPv4 binance_link verified
-msgid "cx.failIp"
-msgstr "Connection failed: your public IP changed to {ip}. Add it to this API key's whitelist at Binance."
-
 msgid "cx.sendFail"
 msgstr "Could not connect ({err}). Try again."
 

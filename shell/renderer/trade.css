@@ -1354,6 +1354,18 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
   /* 三顆鈕:鈕自己一行、靠右 */
   .macct-row:has(.macct-acts > .pf-act:nth-child(3)) .macct-acts { grid-row: 5; grid-column: 1 / -1; flex-wrap: wrap; justify-content: flex-end; row-gap: var(--space-16); margin-top: var(--space-16); }
 }
+/* 英文一律用上面那套兩行排法:英文鈕寬,寬欄會把交易所名擠到看不見(設定分頁複看 §9.2)。改上面要一起改 */
+:root[lang="en"] .macct-list { display: block; }
+:root[lang="en"] .macct-list > .macct-row { grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: var(--space-8); row-gap: var(--space-2); }
+:root[lang="en"] .macct-meta { grid-row: 2; grid-column: 2 / -1; display: flex; align-items: center; min-width: 0; }
+:root[lang="en"] .macct-meta:not(:has(.macct-st, .macct-ven:not(:empty))) { display: none; }
+:root[lang="en"] .macct-ven { flex: 0 1 auto; }
+:root[lang="en"] .macct-sep { display: inline; flex: none; margin: 0 var(--space-4); font-size: 12px; color: var(--ink-3); }
+:root[lang="en"] .macct-row .macct-st { flex: none; padding-left: 0; }
+:root[lang="en"] .macct-row .macct-acts { grid-row: 1; grid-column: 3; margin-left: 0; }
+:root[lang="en"] .macct-row .macct-err { grid-row: 4; }
+:root[lang="en"] .macct-sub { grid-row: 3; }
+:root[lang="en"] .macct-row:has(.macct-acts > .pf-act:nth-child(3)) .macct-acts { grid-row: 5; grid-column: 1 / -1; flex-wrap: wrap; justify-content: flex-end; row-gap: var(--space-16); margin-top: var(--space-16); }
 @container tr-set (max-width: 360px) {
   .macct-row:has(.macct-acts > .pf-act:nth-child(2)) .macct-acts { grid-row: 5; grid-column: 1 / -1; flex-wrap: wrap; justify-content: flex-end; row-gap: var(--space-16); margin-top: var(--space-16); }
   .pfs-lbl { flex: 0 1 auto; }

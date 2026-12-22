@@ -19,7 +19,7 @@ function world(lang) {
     TR: { env: "local", st: null, cx: { retest: false, err: "" }, sending: {}, unbinding: null, ub: null }, CX_VENUES: {}, cxRetest() {}, trUnbind() {}, $: () => set, document: { activeElement: null }, window: { blave: { platform: "win32" } },
     t: (k, v) => { const s = STR[lang][k]; if (s === undefined) return k; return s.replace(/\{(\w+)\}/g, (_, n) => (v && v[n] != null ? v[n] : "")); },
     trEl: node, trSec: (x) => x, trEnvNames: () => [], trShould: () => true, trExecStored: () => null, trExecSection() {}, trErrToken: () => null, envHeadState: () => "dead", trKeyBad: () => false,
-    trNoAmounts: () => true, cxFailWord: () => "FAIL", trRecRunning: () => false, trDeadKind: () => "off", trStamp: () => "", trFailStopped: () => true, trVenueId: () => ctx.VID, trReport: () => ctx.TR.st.report,
+    trNoAmounts: () => true, trRecRunning: () => false, trDeadKind: () => "off", trStamp: () => "", trFailStopped: () => true, trVenueId: () => ctx.VID, trReport: () => ctx.TR.st.report,
     trCtproSection() {}, trAcctRowsSig: () => "", trAcctRows: () => null, trAcctHead: () => node("div"), trAcctAddErr: () => null, trAcctLogo: () => node("span"), trSetList: () => false, trHlSig: () => null, trHlLost: () => [], trHlRow: () => null };   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗;多帳戶清單另由 tests/check_shell_multi_account.js 驗
   vm.createContext(ctx);
   const pure = trade.slice(trade.indexOf("/* ── 純邏輯("), trade.indexOf("/* ── 純邏輯到此"));

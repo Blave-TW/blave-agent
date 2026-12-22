@@ -147,7 +147,9 @@ const set = cutF(src, "trPaintSet"), rows = cutF(src, "trAcctRows");
     && /border: 1px solid transparent/.test(rule(".macct-nm")) && /font-size: 13px; font-weight: 600/.test(rule(".macct-nm")) && /border-color: var\(--border-field\)/.test(rule(".macct-nm:focus"))
     && /\.macct-nm:hover:not\(:disabled\) \{ border-color: var\(--border-field\); \}/.test(css) && /display: contents/.test(rule(".macct-meta")) && /display: none/.test(rule(".macct-sep"))
     && /\.macct-meta \{ grid-row: 2; grid-column: 2 \/ -1; display: flex/.test(narrow) && /\.macct-sep \{ display: inline/.test(narrow) && /\.macct-row \.macct-acts \{ grid-row: 1; grid-column: 3/.test(narrow)
-    && !/"f-input macct-nm"/.test(src)); }
+    && !/"f-input macct-nm"/.test(src));
+  { const rules = narrow.split("\n").map((l) => l.trim()).filter((l) => /^\.macct-/.test(l)), top = css.split("\n");
+    ok("英文清單一律兩行排法:窄欄那 11 條在容器查詢外各有一份 :root[lang=\"en\"](英文鈕寬,寬欄會把交易所名擠掉;設定分頁複看 §9.2)", rules.length === 11 && rules.every((l) => top.indexOf(':root[lang="en"] ' + l) > 0), rules.filter((l) => top.indexOf(':root[lang="en"] ' + l) < 0)); } }
 ok("清單版型:原本那一列的原因句(Binance 重查紅／灰句、IP 晶片、讀帳失敗)掛到那個帳戶的清單列下(.macct-sub);平倉沒有完成那一行掛在解除的那個帳戶列下、重開帶同一個帳戶",
   /const sub = rowSub\(id\);/.test(set) && /if \(v\.reason === "IP_CHANGED" && v\.ip\) \{ const w = trEl\("div", "cx-re-ip"\); w\.appendChild\(cxIpChip\(v\.ip\)\); sub\.appendChild\(w\); \}/.test(set)
   && /calm = \(text\) => \{ const p = errLine\(text\); p\.classList\.add\("is-calm"\); sub\.appendChild\(p\); \}/.test(set) && !/box\.appendChild\(errLine/.test(set)

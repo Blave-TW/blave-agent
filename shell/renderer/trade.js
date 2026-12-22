@@ -2747,7 +2747,6 @@ function envAutoWord(st) { return trAgentHalt(st.report.halt) ? "env.st.agentPau
 function trKeyBad(env) { return env !== "cloud" && typeof CXF !== "undefined" && !!(CXF.bn && CXF.bn.verdict); }
 // 標題下狀態行的「串接失敗」那個詞:IP 換了就把新 IP 講進去(光寫「串接失敗」用戶不知道是去 Binance 改白名單);其他 reason 照舊短詞。
 // 只改呈現,判定仍是 binance_link 的 verdict;拿不到 IP(verdict.ip 只收驗過的 IPv4)就退回短詞。頂列(trStateShort)不用它:那裡是短詞、en 版會被省略號切掉 IP
-function cxFailWord(env) { const v = trKeyBad(env) ? CXF.bn.verdict : null; return v && v.reason === "IP_CHANGED" && v.ip ? t("cx.failIp", { ip: v.ip }) : t("cx.failShort"); }
 function envCell(env, st, pending) {
   const kind = env === "cloud" ? envCloudKind(st) : "running";
   const out = { money: null, venue: null, run: false, dot: null, word: null, sig: null };
@@ -4066,7 +4065,7 @@ function trRunZText(r) {
     : zc === "amt" ? t("tr.runningZZero") : t("tr.runningZ");
 }
 /* 狀態句拆段(spec-paused §2.4):頂列與標題下都從這一份來,不另判(§3)。
-   top = 頂列短詞;lead = 標題下開頭那段狀態詞(頂列有詞時不畫);tail = 原因、時間與出口;fail = 讀帳失敗前綴(cxFailWord,只在標題下);bad = 頂列接「串接失敗」。
+   top = 頂列短詞;lead = 標題下開頭那段狀態詞(頂列有詞時不畫);tail = 原因、時間與出口;fail = 讀帳失敗前綴(只在標題下);bad = 頂列接「串接失敗」。
    狀態寫在同一句話裡、帶出口的(異常停止、下單機起不來、登入已停止…)lead 給 null、整句放 tail:拆了文法會斷、出口跟著不見(規則 1) */
 function trStateParts(state) {
   const r = trReport() || {}, rec = r.reconciler || {};
@@ -4149,7 +4148,7 @@ function trStateParts(state) {
   // 讀帳類舊暫停那兩句本身就在講讀不讀得到:不接「串接失敗」(串接失敗暗示要自己修;spec halt-silent-b 網頁複看第 3 題)
   const bad = !p.read && (trFailedIds(r).length > 0 || trKeyBad(TR.env));
   if (bad && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
-  if (bad) { p.fail = cxFailWord(TR.env); p.bad = true; }
+  if (bad) { p.fail = t("cx.failShort"); p.bad = true; }
   return p;
 }
 // 固定格式「狀態詞 · 其餘」的字串(tr.runningZ* 兩語都是)切成 [lead, tail];不是拿頂列短詞去比對
