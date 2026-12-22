@@ -15596,7 +15596,7 @@ msgstr "Account: {label}"
 msgid "macct.ariaN"
 msgstr "Accounts: {label}, {n} not trading"
 
-# 0.2.6 總覽帳戶表(trAcctTbl;= 網頁 workspace_acct_*,逐字同)
+# 0.2.7 總覽帳戶表(trAcctTbl;= 網頁 workspace_acct_*,逐字同)
 msgid "macct.st.noamt"
 msgstr "No amounts"
 

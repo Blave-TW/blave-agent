@@ -15732,7 +15732,7 @@ msgstr "帳戶：{label}"
 msgid "macct.ariaN"
 msgstr "帳戶：{label}，{n} 個沒在下單"
 
-# 0.2.6 總覽帳戶表(trAcctTbl;= 網頁 workspace_acct_*,逐字同)
+# 0.2.7 總覽帳戶表(trAcctTbl;= 網頁 workspace_acct_*,逐字同)
 msgid "macct.st.noamt"
 msgstr "未設金額"
 
