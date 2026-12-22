@@ -140,7 +140,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // trUbKeep / trUbClose(解除綁定,0.1.45):雲端都走 trSend(沿用 request_id);本機的 tradeSend 不看 request_id
   // trSaveStart(頁首簡化,先存金額再啟動):本機那步 amounts 直送(同 trCfOpen),雲端走 trSend、request_id 照 reqFor.amounts 換;啟動那步一律 trSend
   // psRetryBtn(0.2.3 選擇策略〔再跑一次〕):stats_refresh {retry} 同 trPvRequest 直送——不改執行狀態,重送只是再排一次、runtime 照 _PERF_PENDING 去重
-  const entries = ["trSend", "trSaveStart", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "psRetryBtn", "cdelRun"];
+  // trSaveAcctStart(多帳戶存金額順便啟動):同 trSaveStart,本機那步 amounts 直送、雲端走 trSend
+  const entries = ["trSend", "trSaveAcctStart", "trSaveStart", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "psRetryBtn", "cdelRun"];
   const users = code.split(/\n(?:async )?function /).filter((b) => /S\.api\.tradeSend\(/.test(b)).map((b) => b.slice(0, b.indexOf("(")));
   ok("用 S.api 送指令的函式就是這幾個(多一個就要有人看過它的 request_id 有沒有沿用):" + users.join(), users.length === entries.length && users.every((n) => entries.indexOf(n) >= 0));
   // 會改變執行狀態的那三個指令一律經過 trSend(冪等:重試沿用同一顆 request_id);直接叫 S.api.tradeSend 會繞過它
@@ -689,7 +690,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       /trPaint\(\);\n\s*envPaintLocalDots\(\);/.test(src) && /if \(typeof envPaintLocalDots === "function"\) envPaintLocalDots\(\);/.test(appSrc)
       && /envStratWord\(x\.name, st\), dotsUp && envRunDot\(x\.name, st, Date\.now\(\), TR_BAGS\.cloud\.just\)\]\)/.test(src) && /if \(dotsUp && envRunDot\(x\.name, st, Date\.now\(\), TR_BAGS\.cloud\.just\)\) envDotInto\(nm, true\);/.test(src)
       && /dotsUp = envDotsUp\("cloud", st\);/.test(src) && /const L = TR_BAGS\.local, up = envDotsUp\("local", st\);/.test(src)
-      && /if \(res && res\.ok\) \{ if \(!S\.just\) S\.just = \{ picked: \{\}, removed: \{\} \}; envJustMark\(S\.just, stored, sending, Date\.now\(\)\);/.test(src)
+      && /marked = \(\) => \{ if \(!S\.just\) S\.just = \{ picked: \{\}, removed: \{\} \}; envJustMark\(S\.just, stored, sending, Date\.now\(\)\);/.test(src) && /if \(res && res\.ok\) marked\(\);/.test(src)
       && /d = trEl\("span", "run-dot live"\); d\.setAttribute\("aria-hidden", "true"\); nm\.insertBefore\(d, nm\.firstChild\);/.test(src)
       && /envDotInto\(nm, up && envRunDot\(b\.dataset\.name, st, now, L\.just\)\)/.test(src));
     ok("呼吸點樣式沿用 .run-dot.live:--color-green、--motion-blink ×3、reduced-motion 停格", /\.run-dot\.live \{ background: var\(--color-green\); animation: trRunPulse calc\(var\(--motion-blink\) \* 3\)/.test(css)

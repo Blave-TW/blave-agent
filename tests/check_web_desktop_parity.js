@@ -1204,12 +1204,12 @@ for (const lang of ["zh", "en"]) {
   const dNoRel = !/tr-go-rel|trPaintGoRel|trAskRelease/.test(tradeSrc) && !/"tr\.release"/.test(tradeSrc);
   const wFn = /function pfUbGateExec\(node\) \{[\s\S]*?\n        \}/.exec(web);
   const wFnNow = /function pfUbGateNow\(\) \{[\s\S]*?\n        \}/.exec(web);
-  const wGate = !!wFn && /const gated = \[I18N\.pfStart, I18N\.pfAcctStart\];/.test(wFn[0]) && /b\.disabled = true;\s*b\.title = I18N\.ubRunLine;/.test(wFn[0]) &&
+  const wGate = !!wFn && /if \(b\.textContent !== I18N\.pfStart\) return;/.test(wFn[0]) && /b\.disabled = true;\s*b\.title = I18N\.ubRunLine;/.test(wFn[0]) &&
     /if \(ctrl && pfUbGateNow\(\)\) pfUbGateExec\(ctrl\);/.test(web);
   // 多帳戶看著一個帳戶(程式稽核 r3 R1;網頁 G3):只擋正在解除的那一個——這邊送的、或它自己的 unbind_after_close 沒停住;全部帳戶與單帳戶照整機
   const wAcct = !!wFnNow && /if \(!id\) return pfUbClosing\(\);/.test(wFnNow[0]) && /return \(!!ubReq && pfUbAcctId === id\) \|\| \(!!u && u\.held !== true\);/.test(wFnNow[0]);
   const dAcct = /TR\.ub\.state === "run" && TR\.ub\.id === a\.id\) \|\| \(!!u && typeof u === "object" && u\.held !== true\)/.test(tradeSrc) && /act === "start" && trUbGateAcct\(a\)/.test(tradeSrc);
-  ok("平倉後解除進行中、看著一個帳戶:兩邊都只擋正在解除的那一個帳戶的〔啟動這個帳戶〕(網頁 pfUbGateNow ↔ 電腦版 trUbGateAcct)", wAcct && dAcct, "網頁 " + wAcct + " / 電腦版 " + dAcct);
+  ok("平倉後解除進行中、看著一個帳戶:兩邊都只擋正在解除的那一個帳戶的〔啟動下單〕(網頁 pfUbGateNow ↔ 電腦版 trUbGateAcct)", wAcct && dAcct, "網頁 " + wAcct + " / 電腦版 " + dAcct);
   const wNoRel = !/I18N\.pfRelease\b/.test(web);
   ok("平倉後解除進行中:兩邊頁首〔啟動下單〕都停用、原因 runLine;兩邊都沒有〔解除暫停〕", dGate && wGate && dNoRel && wNoRel,
     "電腦版停用 " + dGate + "、沒有解除暫停 " + dNoRel + " / 網頁停用 " + wGate + "、沒有解除暫停 " + wNoRel);
@@ -1599,7 +1599,7 @@ for (const lang of ["zh", "en"]) {
 /* 多帳戶 F 批(spec desktop-multi-account-2026-12-17 §2.1、§9 MACCT_PAIRS):參照面是網頁工作頁。
    函式輸入對照:trMulti ↔ pfMultiRaw、trAcctState ↔ pfAcctState、trAcctWholeLifts ↔ pfAcctWholeLifts,兩邊各餵同一組回報比結果(比照 annualReturn)。
    永豐兩條(開通中、登入停了)各用自己表面的開通狀態,電腦版的永豐驗證過才開(spec §1),不進對照輸入。
-   狀態詞:TR_ACCT_STATE_KEY 每一態 ↔ 網頁 pfAcctStateText 那一態的 I18N 鍵,zh／en 逐字相同。
+   狀態詞:TR_ACCT_WORD_KEY 每一個詞 ↔ 網頁 PF_ACCT_WORD 的 I18N 鍵,zh／en 逐字相同。
    spec multi-account-manage §0(H1 整機啟動留著誰、H3 新增到第一次心跳、H4 加開帳戶看自己的心跳;稽核 N-1):兩邊各自從原文切出來,
    餵同一份輸入(HF 表),各自跟預期比——一邊沒跟上只紅那一邊。網頁那半照名字往下收它呼叫到的 pf*／PF_* (closure),新 helper 不用在這裡登記 */
 { const cutD = (n) => { const i = desk.indexOf("function " + n + "("); if (i < 0) return ""; let d = 0; for (let k = desk.indexOf("{", desk.indexOf(")", i)); k < desk.length; k++) { if (desk[k] === "{") d++; else if (desk[k] === "}" && --d === 0) return desk.slice(i, k + 1); } return ""; };
@@ -1613,16 +1613,16 @@ for (const lang of ["zh", "en"]) {
   // pfBound 照原文跑(讀帳未回那一案靠它判連著)。pfGoStartKey 前面那串畫面狀態(存檔中、草稿、讀不到設定、要確認帳戶…)與資金判斷給樁(同網頁 tests/check_multi_acct_hotfix.js):
   // 這裡只比狀態那一段;電腦版對應的 trCfgGoKey 守門也不在 trGoStartKey 裡
   const WEB_FN_STUB = { pfCfgUnread: false, pfDirty: false, pfAnyBad: false, pfRouteStaleAny: false, pfBookAsking: null, pfKeyRejected: false, pfNoVenueYet: false, pfTradableFunded: true };
-  const WEB_STUB = ["blaveSinopac", "PF_SINO_FAIL_RE"].concat(Object.keys(WEB_FN_STUB));
-  const webWorld = (roots) => { const seen = new Set(), fns = [], lets = []; const q = roots.slice();
+  const webWorld = (roots, WEB_FN_STUB, given) => { const WEB_STUB = Object.keys(WEB_FN_STUB).concat(Object.keys(given)); const seen = new Set(), fns = [], lets = []; const q = roots.slice();
     while (q.length) { const n = q.shift(); if (seen.has(n) || WEB_STUB.includes(n)) continue; seen.add(n);
       const f = cutW(n), c = f ? "" : constWAll(n), body = f || c; if (!body) { lets.push(n); continue; } fns.push(body);
-      for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+)\b/g)) q.push(m[1]); }
-    return new Function("blaveSinopac", "PF_SINO_FAIL_RE", "venueLabel", "I18N", lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + Object.keys(WEB_FN_STUB).map((n) => "function " + n + "() { return " + JSON.stringify(WEB_FN_STUB[n]) + "; }").join("\n") + "\n" + fns.join("\n")
-      + "\nreturn { " + roots.join(", ") + ", set: (k, v) => { eval(k + ' = v'); } };")({ inFlow: () => false, view: () => "" }, /x/, (v) => v, new Proxy({}, { get: (o, k) => String(k) })); };
+      for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+|isManualVenue|venuePaired|stampMs)\b/g)) q.push(m[1]); }
+    return new Function(...Object.keys(given), lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + Object.keys(WEB_FN_STUB).map((n) => "function " + n + "() { return " + JSON.stringify(WEB_FN_STUB[n]) + "; }").join("\n") + "\n" + fns.join("\n")
+      + "\nreturn { " + roots.join(", ") + ", set: (k, v) => { eval(k + ' = v'); } };")(...Object.values(given)); };
+  const WEB_GIVEN = { blaveSinopac: { inFlow: () => false, opening: () => false }, cxSpec: () => ({}), venueLabel: (v) => v, I18N: new Proxy({}, { get: (o, k) => String(k) }) };
   let D = null, W = null, err = "";
   try { D = new Function("t", "LANG", desk.slice(pa, pb) + "\nfunction trNoVenueYet() { return false; }\n" + cutD("trGoStartKey") + "\nreturn { multi: trMulti, lifts: trAcctWholeLifts, state: (r, a) => trAcctState(r, a), here: trAcctStateHere, lens: trAcctLens, exec: trExecState, mayFire: trMayFire, go: trGoStartKey };")((k) => k, "zh"); } catch (e) { err += " 電腦版:" + e.message; }
-  try { const w = webWorld(["pfMultiRaw", "pfAcctWholeLifts", "pfAcctState", "pfLens", "pfExecState", "pfMayFire", "pfGoStartKey"]);
+  try { const w = webWorld(["pfMultiRaw", "pfAcctWholeLifts", "pfAcctState", "pfLens", "pfExecState", "pfMayFire", "pfGoStartKey"], WEB_FN_STUB, WEB_GIVEN);
     W = { multi: w.pfMultiRaw, lifts: w.pfAcctWholeLifts, state: (r, a) => { w.set("pfRaw", r); return w.pfAcctState(a); },
       view: (r, id) => { w.set("pfRaw", r); w.set("pfPending", null); const v = w.pfLens(r, id); w.set("pfData", v); const ex = w.pfExecState(); return { ex, fire: w.pfMayFire(), go: w.pfGoStartKey(), recAlive: v.reconciler && v.reconciler.alive }; } }; } catch (e) { err += " 網頁:" + e.message; }
   const R = [{}, { trade_accounts: [] }, { trade_accounts: [{ id: "binance" }] }, { config: { allocations: { s: { okx__a2: 1 } } } }, { config: { allocations: {} } }, { trade_accounts: "x" }, null];
@@ -1640,10 +1640,8 @@ for (const lang of ["zh", "en"]) {
     err + offS.map((a) => JSON.stringify(a) + " 電腦版=" + (D && D.state({}, a)) + " 網頁=" + (W && W.state({}, a))).join(";"));
   ok("多帳戶:帳戶 id 規則與保留暫停來源兩邊同一份(TR_ACCT_* ↔ PF_ACCT_*)",
     ["SCOPED_RE", "ID_RE", "KEPT_SRC"].every((x) => constD("TR_ACCT_" + x).replace(/^const TR_ACCT_\w+ = /, "").replace(/\s*\/\/.*$/, "") === constW("PF_ACCT_" + x).replace(/^const PF_ACCT_\w+ = /, "")));
-  // 狀態詞:網頁 pfAcctStateText 的對法照原文拆出來(s === "x" ? I18N.key);unknown 兩邊都寫「—」
-  const wt = cutW("pfAcctStateText"), wMap = {}; for (const m of wt.matchAll(/s === "(\w+)"(?: \|\| s === "(\w+)")? \? I18N\.(\w+)/g)) { wMap[m[1]] = m[3]; if (m[2]) wMap[m[2]] = m[3]; }
-  const wRun = /: I18N\.(\w+);\s*\}$/.exec(wt.trim()); if (wRun) wMap.run = wRun[1];
-  const dMap = (0, eval)("(" + (/const TR_ACCT_STATE_KEY = (\{[\s\S]*?\});/.exec(desk) || [, "{}"])[1] + ")");
+  // 狀態詞:詞碼 → 兩邊的鍵(TR_ACCT_WORD_KEY ↔ PF_ACCT_WORD),unknown 兩邊都寫「—」
+  const mapOf = (src2, n) => (0, eval)("(" + (new RegExp("const " + n + " = (\\{[^\\n]*\\});").exec(src2) || [, "{}"])[1] + ")"), dMap = mapOf(desk, "TR_ACCT_WORD_KEY"), wMap = mapOf(web, "PF_ACCT_WORD");
   const poAll2 = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
   const DP2 = { zh: poAll2(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poAll2(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
   const WP2 = { zh: poAll2(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poAll2(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
@@ -1651,7 +1649,7 @@ for (const lang of ["zh", "en"]) {
   const states = Object.keys(dMap), bad = [];
   if (JSON.stringify(states.slice().sort()) !== JSON.stringify(Object.keys(wMap).sort())) bad.push("態不同 " + JSON.stringify([states, Object.keys(wMap)]));
   for (const s of states) for (const l of ["zh", "en"]) { const d = DP2[l][dMap[s]], w = wI[wMap[s]] && WP2[l][wI[wMap[s]]]; if (!d || d !== w) bad.push(l + " " + s + " " + dMap[s] + "=" + JSON.stringify(d) + " vs " + wMap[s] + "=" + JSON.stringify(w)); }
-  ok("多帳戶:帳戶狀態詞每一態 zh／en 逐字同網頁(" + states.length + " 態,含 §0 H3 的 starting／nobeat;unknown 兩邊都「—」)", states.length === 11 && !bad.length && /s === "unknown"\) return "—"/.test(wt) && /s === "unknown" \? "—"/.test(desk), bad.join(" | "));
+  ok("多帳戶:帳戶狀態詞每一態 zh／en 逐字同網頁(" + states.length + " 個詞;unknown 兩邊都「—」)", states.length === 11 && !bad.length && /: "—"/.test(cutW("pfAcctWordText")) && /: "—"/.test(cutD("trAcctWord")), bad.join(" | "));
   /* spec multi-account-manage §0 的對照表(H1-a～d、H3-a～h、H4-a～b,加稽核 N-1)。輸入照 runtime 1.1.200 portfolio_reporter 的形狀:
      trade_accounts[] 帶 heartbeat_at(從沒跑過是 null)、alive、starting;本機另帶 daemon.reconcilers。desk 列只在電腦版本機有(網頁沒有 reconcilers)。
      預期:lifts = *WholeLifts;state = 帳戶狀態(電腦版用 trAcctStateHere,含本機 down);view／fire／go = 這個帳戶的視圖上 *ExecState、*MayFire、去啟動那一格。
@@ -1693,10 +1691,10 @@ for (const lang of ["zh", "en"]) {
     ["S-e", ADD({ account: null, alive: true, heartbeat_at: now - 20, starting: false }), UNREAD, { state: "run", view: "running", fire: true, go: null }],
     // 本機整台停著:running 的判斷排在 S-a 放行前面,照現行 noaccount
     ["S-a 整台停著", NEW({ account: null }), Object.assign({ daemon: { reconcilers: { binance: { running: false, wanted: false }, okx__a2: { running: false, wanted: false } } } }, UNREAD), { view: "noaccount", fire: false, desk: true }],
-    // G:去啟動那一格。帳戶心跳過期又沒暫停 → 頁首沒有啟動鈕,不導過去;帳戶有暫停照導;全部帳戶、整台對帳器沒在跑照導
+    // G:去啟動那一格。多帳戶的啟停在總覽帳戶表,一律不導過去(spec multi-account-manage §5)
     ["G-a", ADD({ alive: false, heartbeat_at: now - 3600 }), null, { view: "dead", go: null }],
-    ["G-b", ADD({ alive: false, heartbeat_at: now - 3600, halt: { halted: true, source: "web" } }), null, { view: "halted", go: { web: "pfGoHalt", desk: "po.goHalt" } }],
-    ["G-c", ADD(), { reconciler: { alive: false, heartbeat_at: now - 3600 } }, { view: "dead", go: { web: "pfGoIdle", desk: "po.goIdle" }, whole: true }],
+    ["G-b", ADD({ alive: false, heartbeat_at: now - 3600, halt: { halted: true, source: "web" } }), null, { view: "halted", go: null }],
+    ["G-c", ADD(), { reconciler: { alive: false, heartbeat_at: now - 3600 } }, { view: "dead", go: null, whole: true }],
     ["H4-a", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900 } }, { view: "running", fire: true }],
     ["H4-b", ADD(), { reconciler: { alive: false, heartbeat_at: now - 900, stopped: STOP } }, { notView: "running", recAlive: false }],   // 視圖的 reconciler.alive 也要是 false(稽核存活突變 1:exec 那條會被重開停單蓋過)
   ];
@@ -1714,6 +1712,39 @@ for (const lang of ["zh", "en"]) {
     const rows = HF.filter((row) => nm === "desk" || !row[3].desk), bad = [];
     if (S) for (const row of rows) { try { const b = side(S, nm, row); if (b.length) bad.push(row[0] + " " + b.join(",")); } catch (e) { bad.push(row[0] + " " + e.message); } }
     ok("多帳戶 §0 hotfix(" + label + "):H1 整機啟動留著誰、H3 新增到第一次心跳、H4 加開帳戶看自己的心跳、N-1 starting 排在 down 前面 = spec 預期(" + rows.length + " 案)", !!S && !bad.length, (S ? "" : err) + bad.join(" | ")); }
+  /* 總覽帳戶表的一列(spec multi-account-manage §6):pfAcctRowView ↔ trAcctRowView 各吃同一組 fixture,各自跟 expect 比、也互比。
+     時間寫 "now±秒",對著固定的 NOW 換算;desk_only 是只有這台電腦才有的 daemon.reconcilers。暫停、重試、等開盤這些只看回報,不碰畫面 */
+  { const NOW = 1800000000000, FX = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "macct_row_states.json"), "utf8"), (k, v) => { const m = typeof v === "string" && /^now([+-]\d+)$/.exec(v); return m ? NOW / 1000 + Number(m[1]) : v; });
+    const FakeDate = class extends Date { static now() { return NOW; } };
+    const conn = (n) => { const f = path.join(webDir, "app", "static", "js", "agent", n + "_connect.js"); return fs.existsSync(f) ? require(f) : {}; };
+    const tw = (id) => ["sinopac", "president", "capital"].includes(String(id));
+    let d2 = null, w2 = null, e2 = "";
+    try { const w = webWorld(["pfAcctRowView", "pfAcctListOf"], { pfRouteStaleAny: false, pfRerouteStart: false, pfBookAsking: null, pfWaitStuck: false, pfRestartUnconfirmed: false },
+        { Date: FakeDate, blaveSinopac: conn("sinopac"), blavePresident: conn("president"), blaveCapital: conn("capital"), cxSpec: (id) => ({ manual: tw(id) }), venueLabel: (v) => v, signed: (x) => (x.side === "short" ? -1 : 1) * (x.size || 0), pfOsType: "windows", stratSymbol: { s1: "BTCUSDT", s2: "TXF" }, stratPortfolio: new Set(), TXF_SPECS: { TXF: {}, MXF: {}, TMF: {} }, I18N: new Proxy({}, { get: (o, k) => String(k) }) });
+      w2 = (r, id) => w.pfAcctRowView(r, w.pfAcctListOf(r).find((a) => a.id === id)); } catch (e) { e2 += " 網頁:" + e.message; }
+    // 電腦版:從 trAcctRowView 往下收 trade.js 的函式與常數;收不到的(TR、別檔的東西)給樁
+    const constDAll = (n) => { const m = new RegExp("^const (?:[^\\n]*, )?" + n + " = ", "m").exec(desk); if (!m) return "";
+      const at = m.index + m[0].length; let d = 0; for (let k = at; k < desk.length; k++) { const c = desk[k]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; else if ((c === ";" || c === ",") && d === 0) return "const " + n + " = " + desk.slice(at, k) + ";"; } return ""; };
+    const D_GIVEN = { Date: FakeDate, TR: { env: "local", list: [{ name: "s1", symbol: "BTCUSDT" }, { name: "s2", symbol: "TXF" }], view: "tr", ct: { edits: {}, basis: {} }, edits: {} }, SINOPAC_LOCAL_ON: true, CAPL_LOCAL_ON: true, t: (k) => k, LANG: "zh", envCloudKind: () => "running",
+      spWip: (r) => !!r.sinopac_connect && (r.sinopac_connect.worker || {}).status !== "ok", spLoginStopped: (r) => !!(r.sinopac_connect || {}).login_stop, spRetryAt: () => null };
+    try { const seen = new Set(), fns = [], cs = [], q = ["trAcctRowView", "trAcctList"];
+      while (q.length) { const n = q.shift(); if (seen.has(n) || n in D_GIVEN) continue; seen.add(n);
+        const f = cutD(n), c = f ? "" : constDAll(n); if (!f && !c) continue; (f ? fns : cs).push([desk.search(new RegExp("\\b" + n + " = ")), f || c]);
+        for (const m of (f || c).matchAll(/\b(tr[A-Z]\w*|TR_[A-Z0-9_]+)\b/g)) q.push(m[1]); }
+      const w = new Function(...Object.keys(D_GIVEN), cs.sort((a, b) => a[0] - b[0]).concat(fns).map((x) => x[1]).join("\n") + "\nreturn { trAcctRowView, trAcctList };")(...Object.values(D_GIVEN));
+      d2 = (r, id, env) => { D_GIVEN.TR.env = env; const st = { alive: true, report: r }; D_GIVEN.TR.st = st; return w.trAcctRowView(st, w.trAcctList(r).find((a) => a.id === id)); }; } catch (e) { e2 += " 電腦版:" + e.message; }
+    const key = (v) => v && [v.word, v.dot, v.act, v.headAct].join("／"), offs = { web: [], cloud: [], both: [] };
+    FX.forEach((c) => { const want = key(c.expect), run = (f, ...x) => { try { return key(f(JSON.parse(JSON.stringify(c.report)), c.account_id, ...x)); } catch (e) { return "丟錯 " + e.message; } };
+      const d = d2 ? run(d2, c.desk_only ? "local" : "cloud") : null, w = c.desk_only ? want : w2 ? run(w2) : null;
+      if (d !== want) offs.cloud.push(c.name + ":" + d + " ≠ " + want); if (w !== want) offs.web.push(c.name + ":" + w + " ≠ " + want); if (!c.desk_only && d !== w) offs.both.push(c.name + ":電腦版 " + d + "、網頁 " + w); });
+    ok("帳戶表一列(電腦版 trAcctRowView)= fixture(" + FX.length + " 筆)", !!d2 && !offs.cloud.length, e2 + offs.cloud.join(" | "));
+    ok("帳戶表一列(網頁 pfAcctRowView)= fixture(" + FX.filter((c) => !c.desk_only).length + " 筆)", !!w2 && !offs.web.length, e2 + offs.web.join(" | "));
+    ok("帳戶表一列:兩邊逐筆相同", !!d2 && !!w2 && !offs.both.length, offs.both.join(" | "));
+    ok("帳戶表 fixture:每個詞、每顆鈕都有案例", Object.keys(dMap).concat("unknown").every((x) => FX.some((c) => c.expect.word === x)) && ["pause", "start", "amt", "rekey", "retest", "cont", "relogin", "confirm", "none"].every((x) => FX.some((c) => c.expect.act === x)));
+    const SAME = { "macct.col.state": "workspace_acct_col_state", "macct.col.amt": "workspace_acct_col_amt", "macct.col.eq": "workspace_acct_col_eq", "macct.nStrat": "workspace_acct_n_strat", "macct.nStrat1": "workspace_acct_n_strat_1", "macct.rowAria": "workspace_acct_row_aria",
+      "macct.noSignal": "workspace_acct_no_signal_yet", "macct.warm": "workspace_acct_warm", "macct.warmLeft": "workspace_acct_warm_left", "macct.catchClears": "workspace_acct_catch_clears" };
+    const off3 = Object.keys(SAME).flatMap((k) => ["zh", "en"].filter((l) => !DP2[l][k] || DP2[l][k] !== WP2[l][SAME[k]]).map((l) => l + " " + k + "=" + JSON.stringify([DP2[l][k], WP2[l][SAME[k]]])));
+    ok("帳戶表與存金額＋啟動框的字 zh／en 逐字同網頁(" + Object.keys(SAME).length + " 句)", !off3.length, off3.join(" | ")); }
   // H1 新字串:整機啟動框「也會恢復」裡舊版留下的剛新增帳戶寫「新增後沒啟動過」(macct.alsoAdded ↔ workspace_acct_also_added)
   { const bad = ["zh", "en"].filter((l) => !DP2[l]["macct.alsoAdded"] || DP2[l]["macct.alsoAdded"] !== WP2[l]["workspace_acct_also_added"]).map((l) => l + " " + JSON.stringify([DP2[l]["macct.alsoAdded"], WP2[l]["workspace_acct_also_added"]]));
     ok("多帳戶 §0 H1:macct.alsoAdded ↔ workspace_acct_also_added zh／en 逐字相同", !bad.length, bad.join(" | ")); } }
@@ -1848,24 +1879,5 @@ for (const lang of ["zh", "en"]) {
   PAIRS.forEach(([d, w, en]) => (en ? ["zh", "en"] : ["zh"]).forEach((l) => { const dv = l === "zh" ? D.zh[d] : D.en[d], wv = W[l][w]; if (!dv || !wv || dv.replace(/[’]/g, "'") !== wv.replace(/[’]/g, "'")) bad.push(l + " " + d + "=" + JSON.stringify(dv) + " vs " + w + "=" + JSON.stringify(wv)); }));
   PAIRS.filter((x) => !x[2]).forEach(([d]) => { if (!D.en[d]) bad.push("en 缺 " + d); });
   ok("多帳戶暫停框:帳戶範圍兩段與整機「所有帳戶」那句 zh 逐字同網頁(en 偏離 2 句已登記)", !bad.length, bad.join(" | ")); }
-
-/* 多帳戶 F 第七刀:全部帳戶時頁首句尾(trAcctHeadTail = 網頁 pfAcctHeadTail)八句 zh／en 逐字同網頁;每一態對到網頁同一個 I18N 鍵(down 是電腦版獨有,用 unreach 那句)。
-   spec multi-account-manage §0 H3:不認得的態不落「已暫停」,兩邊都退回寫數那句(workspace_acct_head_n);一個條件可以接好幾態(s === "a" || s === "b" ? …) */
-{ const poH = (file) => { const o = {}; if (!fs.existsSync(file)) return o; for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join(""); return o; };
-  const D = { zh: poH(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poH(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
-  const W = { zh: poH(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poH(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
-  const PAIRS = { "macct.headAuto": "workspace_acct_head_auto", "macct.headAgent": "workspace_acct_head_agent", "macct.headFail": "workspace_acct_head_fail", "macct.headPaused": "workspace_acct_head_paused",
-    "macct.headUnreach": "workspace_acct_head_unreach", "macct.headIdle": "workspace_acct_head_idle", "macct.headSetup": "workspace_acct_head_setup", "macct.headN": "workspace_acct_head_n" };
-  const wt = (() => { const i = web.indexOf("function pfAcctHeadTail("); return i < 0 ? "" : web.slice(i, web.indexOf("\n        }\n", i)); })();
-  const wMap = {}; for (const m of wt.matchAll(/((?:s === "\w+"(?: \|\| )?)+) \? I18N\.(\w+)/g)) for (const x of m[1].matchAll(/"(\w+)"/g)) wMap[x[1]] = m[2];
-  const wDef = /: null;[\s\S]*tplText\(I18N\.(\w+), \{ n: off\.length \}\)/.exec(wt);
-  const dMap = (0, eval)("(" + ((/const TR_ACCT_HEAD_KEY = (\{[^\n]*\});/.exec(desk) || [, "{}"])[1]) + ")");
-  const wI = {}; for (const m of web.matchAll(/^\s+(\w+): (?:"\{\{ _\('([^']+)'\) \}\}"|\{\{ _\('([^']+)'\) \| tojson \}\}),?$/gm)) if (!(m[1] in wI)) wI[m[1]] = m[2] || m[3];
-  const bad = [];
-  Object.keys(PAIRS).forEach((d) => ["zh", "en"].forEach((l) => { const dv = D[l][d], wv = W[l][PAIRS[d]]; if (!dv || dv !== wv) bad.push(l + " " + d + "=" + JSON.stringify(dv) + " vs " + JSON.stringify(wv)); }));
-  Object.keys(wMap).forEach((s) => { if (wI[wMap[s]] !== PAIRS[dMap[s]]) bad.push("態 " + s + " 網頁 " + wMap[s] + " ↔ 電腦版 " + dMap[s]); });
-  if (!wDef || wI[wDef[1]] !== "workspace_acct_head_n" || !/: t\("macct\.headN", \{ n: off\.length \}\)/.test((/function trAcctHeadTail\([\s\S]*?\n\}/.exec(desk) || [""])[0])) bad.push("不認得的態兩邊沒有都退回寫數那句");
-  if (dMap.down !== "macct.headUnreach" || Object.keys(dMap).filter((k) => k !== "down").sort().join() !== Object.keys(wMap).sort().join()) bad.push("態不同 " + JSON.stringify([Object.keys(dMap), Object.keys(wMap)]));
-  ok("多帳戶頁首句尾:八句 zh／en 逐字同網頁 workspace_acct_head_*,每一態對到同一句(down 電腦版獨有 → 沒有在下單;§0 H3 starting → 開通中、nobeat → 沒有在下單)", Object.keys(wMap).length === 10 && !bad.length, bad.join(" | ")); }
 
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

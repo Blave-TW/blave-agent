@@ -1248,9 +1248,6 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .macct-meta { display: contents; }
 .macct-ven { min-width: 0; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .macct-sep { display: none; }
-/* 全部帳戶時頁首句尾(= 網頁 .main-head-desc .acct-sep／.acct-head-note):純文字,入口是頂列觸發器 */
-#tr-desc .macct-hsep { margin: 0 var(--space-4); color: var(--ink-disabled); }
-#tr-desc .macct-head-note { color: var(--ink-2); display: inline-block; white-space: nowrap; }   /* 帳戶名不拆開:放不下整段換到下一行 */
 .macct-row .macct-st { grid-column: -3 / -2; padding-left: var(--space-8); font-size: 12px; white-space: nowrap; }
 .macct-row .macct-acts { grid-column: -2 / -1; justify-self: end; align-items: center; gap: var(--space-8); margin-left: var(--space-8); }
 .macct-row .macct-err, .macct-sub { grid-column: 1 / -1; margin: var(--space-4) 0 0; }
@@ -1268,6 +1265,65 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
   .macct-row .macct-err { grid-row: 3; }
   .macct-sub { grid-row: 4; }
   .macct-nm { width: 100%; max-width: 240px; }
+}
+/* 交易所 mark;模擬與自訂交易所沒有圖,留一樣寬的空位讓名字對齊 */
+.acct-logo-gap, .acct-logo { flex: none; width: 20px; height: 20px; }
+.acct-logo { border-radius: var(--radius-pill); }
+[data-theme="dark"] .acct-logo { outline: 1px solid var(--border-hairline); }
+/* 總覽最上面的帳戶表(全部帳戶;= 網頁 .at/.ar):帳戶｜狀態｜下單金額｜權益｜一顆描邊鈕;列高至少 60、鈕欄 112。
+   鈕外觀 32、熱區 44(描邊有 1px 框,-7);容器 ≤768 鈕外觀 44;≤640 每列三行:名字＋鈕、狀態、金額與權益 */
+.at { container: acct-tbl / inline-size; margin-bottom: var(--space-24); }
+.at-h, .ar { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(112px, max-content); column-gap: var(--space-16); align-items: center; }
+.at-h { height: 32px; font-size: var(--text-12); color: var(--ink-3); box-shadow: inset 0 -1px 0 var(--border-hairline); }
+.at-h .r, .ar .c-eq { text-align: right; }
+.at-l { margin: 0; padding: 0; list-style: none; }
+.ar { min-height: 60px; padding: var(--space-8) 0; font-size: var(--text-13); color: var(--ink); }
+.ar + .ar { box-shadow: inset 0 1px 0 var(--border-hairline); }
+.ar .c-name { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.ar .nmw { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+/* 名字是切到那個帳戶的鈕:字自己截斷,熱區 44 由 ::before 往上下撐(截斷要 overflow:hidden,掛在裡層的 .tx) */
+.ar .nm { position: relative; max-width: 100%; padding: 0; font-size: var(--text-13); font-weight: 600; line-height: 20px; text-align: left; color: var(--ink); }
+.ar .nm::before { content: ""; position: absolute; inset: -12px calc(-1 * var(--space-4)); }
+.ar .nm .tx { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) {
+  .ar .nm:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+.ar .sub { font-size: var(--text-12); line-height: 1.5; color: var(--ink-3); }
+.ar .c-st { display: grid; grid-template-columns: 6px minmax(0, auto); column-gap: var(--space-6); align-items: center; justify-content: start; }
+.ar .dot { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--ink-3); }
+.ar .is-run .dot { background: var(--color-green); }
+.ar .is-red .dot { background: var(--color-red); }
+.ar .is-hollow .dot { background: transparent; box-shadow: inset 0 0 0 1px var(--ink-3); }
+.ar .is-none .dot { visibility: hidden; }
+.ar .c-st .w { color: var(--ink-2); }
+.ar :is(.is-run, .is-red) .w { color: var(--ink); }
+.ar .c-st .why { grid-column: 2; font-size: var(--text-12); line-height: 1.5; color: var(--ink-2); }
+.ar .c-st .why.err { color: var(--color-redText); }
+.ar .c-amt .n { color: var(--ink-3); }
+.ar .c-act { display: flex; justify-content: flex-end; }
+.ar .meta { display: none; }
+.at-go { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-6); min-height: 32px; padding: 0 var(--space-12); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); font-size: var(--text-13); font-weight: 500; white-space: nowrap; color: var(--ink); transition: background var(--motion-fast) var(--ease-standard); }
+.at-go::before { content: ""; position: absolute; inset: -7px; }
+@media (hover: hover) {
+  .at-go:not([aria-disabled="true"]):hover { background: var(--surface-muted); }
+}
+.at-go[aria-disabled="true"] { border-color: var(--border-hairline); background: transparent; color: var(--ink-disabled); cursor: not-allowed; }
+.at-go .spin16 { width: 13px; height: 13px; border-width: 2px; }
+@container acct-tbl (max-width: 768px) {
+  .at-go { min-height: 44px; }
+  .at-go::before { content: none; }
+}
+@container acct-tbl (max-width: 640px) {
+  /* 沒有表頭:只留「帳戶」那一行 */
+  .at-h { display: block; height: auto; padding-bottom: var(--space-4); box-shadow: none; }
+  .at-h span + span { display: none; }
+  .ar { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name act" "st st" "meta meta"; row-gap: var(--space-4); padding: var(--space-12) 0; }
+  .ar .c-name { grid-area: name; }
+  .ar .c-act { grid-area: act; }
+  .ar .c-st { grid-area: st; padding-left: 28px; }
+  .ar :is(.c-amt, .c-eq) { display: none; }
+  .ar .meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 0 var(--space-12); padding-left: 28px; font-size: var(--text-12); line-height: 1.5; color: var(--ink-2); }
+  .ar .meta .k { color: var(--ink-3); }
 }
 /* 頂列帳戶觸發器(設計稽核 M7;同網頁 .acct-trig:canon Dropdown menu › 安靜觸發器,外觀 32 高、熱區上下撐到 44、最寬 220 截斷,全名在 title)。
    頂列是拖曳區,觸發器 no-drag。選單借換合約那組 .ct-menu／.ct-mi;列尾「交易所 · 狀態」次要字,紅點同清單 */
