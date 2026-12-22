@@ -63,6 +63,8 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None, bo
     _save(st)
     if mode == "reject":
         raise RuntimeError("rejected")
+    if mode == "filled_then_died":   # a power cut
+        os._exit(9)
     if mode == "filled_no_answer":
         time.sleep(300)
     if mode == "unknown":       # as a real lib: its own venue's name, never the account

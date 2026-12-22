@@ -112,6 +112,16 @@ first = left(ws, A2)
 r = press(ws)
 check(first == 4 and left(ws, A2) == 4 and sent(ws, A2) == 1, "⑥ 新增的帳戶有一筆結果不明、還查不到:再按不再賣", (first, left(ws, A2), get(ws, f"state/accounts/{A2}/order_unconfirmed.json")))
 
+# …and one that died after its fill: found, booked once, in the shape a normal close is booked in
+ws = make(ALL, modes={A2: {"mode": "filled_then_died"}}, seed={B: 1, O: 1, A2: 1})
+press(ws)
+mode(ws, A2)
+r = press(ws)
+fills = [json.loads(ln) for ln in open(os.path.join(ws, "manager/orders.jsonl"))]
+mine = [x for x in fills if x.get("account") == A2]
+check(r.returncode == 0 and left(ws, A2) == 4 and sent(ws, A2) == 1 and book(ws, A2) == {} and len(mine) == 1 and mine[0]["exchange"] == O == mine[0]["legs"][0]["exchange"]
+      and not get(ws, f"state/accounts/{A2}/order_unconfirmed.json"), "⑥ 新增的帳戶成交後被停掉:再按只記一次帳、不再賣", (r.returncode, left(ws, A2), book(ws, A2), mine, r.out[-400:]))
+
 # ── ⑦ a plain close leaves no mark, and the file is written before the send ──
 ws = make(ALL, seed={B: 1, O: 1, A2: 1}, patch=[("lib/order_binance.py", "    st = _st()\n    mode = st.get(\"mode\")", "    st = _st()\n    mode = st.get(\"mode\")\n    st['parked_before_gate'] = os.path.exists('state/order_unconfirmed.json')"),
                                                  ("lib/order_binance.py", "    st[\"sent\"] = ", "    st['parked_at_send'] = os.path.exists('state/order_unconfirmed.json')\n    st[\"sent\"] = ")])
@@ -135,9 +145,9 @@ for name in sorted(os.listdir(os.path.join(ROOT, "lib"))):
             libs[m.group(1)] = f.read()
 missing = [v for v, t in libs.items() if 'guard.audit("order_attempt"' not in t]
 check(not missing, "⑧ 每家的下單程式送出前都記 order_attempt(標記就寫在那一刻)", missing)
-ids = {v: set(re.findall(r'"(\w+)"', re.search(r"(?ms)^_AUDIT(?:_PARAM)?_KEYS = \((.*?)\)$", t).group(1))) & KEYS if v != "hyperliquid" else {"client_order_id"} & KEYS
-       for v, t in libs.items() if "def resolve_unknown_order" in t}
-check(len(ids) >= 9 and all(ids.values()), "⑧ …查得到單的每一家都帶著自己的單號", ids)
+ids = {v: set(re.findall(r'"(\w+)"', re.search(r"(?ms)^_AUDIT(?:_PARAM)?_KEYS = \((.*?)\)$", t).group(1))) & KEYS
+       for v, t in libs.items() if "def resolve_unknown_order" in t and v != "hyperliquid"}   # hyperliquid: tests/check_order_hyperliquid.py
+check(len(ids) >= 8 and all(ids.values()), "⑧ …查得到單的每一家都帶著自己的單號", ids)
 
 import requests  # noqa: E402
 from lib import guard, order_binance, order_bybit, order_gateio, order_okx  # noqa: E402

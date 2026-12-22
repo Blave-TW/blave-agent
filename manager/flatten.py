@@ -658,11 +658,13 @@ def _arm_mark(vid, order, key, sym, sign, cost, spot=False, netted_exit=False):
             return   # a cancel or a leverage change on the way
         ours = next((str(fields[k]) for k in _CID_KEYS if fields.get(k)), None)
         manual = spot or not ours or not hasattr(order, "resolve_unknown_order")
-        if _MARK:
-            u.release_sending(_MARK)   # the same close going out again: the first try was refused
+        before = _MARK
         _MARK = u.park(key, u.OrderOutcomeUnknown("the process sending this close stopped before its answer was booked",
-                                                  venue=vid, venue_symbol=sym, client_order_id=ours),
-                       sign * abs(cost), True, sign=sign, manual=manual, venue=vid, netted_exit=netted_exit, sending=True)
+                                                  venue=venue_of(vid), venue_symbol=sym, client_order_id=ours),
+                       sign * abs(cost), True, sign=sign, manual=manual, venue=venue_of(vid), netted_exit=netted_exit,
+                       sending=True)
+        if before and before != _MARK:
+            u.release_sending(before)   # the same close going out again: the first try was refused, or never landed
     arm(mark)
 
 
