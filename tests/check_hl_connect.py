@@ -19,6 +19,9 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
   U an unbind (credentials_remove) and an eviction (another venue bound over it) take the key out of the store
   G the bound key is gone from the store (five ways; the original account and an added one): the signer says 續期, a
     renewal makes a new key, binds it, and the signer signs with it
+  P the public record is there but not a JSON object (two Hyperliquid accounts): the tick, a renewal or an unbind
+    rebuilds it from .env — both sign again, one renewed leaves the other signing, an unbind takes its key; the broken
+    file is kept, never over an earlier one; nothing is touched when the record or .env did not read
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
 
@@ -783,7 +786,7 @@ for prefix in ("HYPERLIQUID", "HYPERLIQUID__A2"):
         check(os.path.exists(HALT), "G …the halt stays for the user to lift")
         os.remove(HALT)
 
-# ── U one of two Hyperliquid accounts deleted ───────────────────────────────────────────────────────────────────
+# ── P the public record is there but is not a JSON object: rebuilt from .env, the broken file kept ───────────────
 def two_accounts():
     """hyperliquid (MAIN) and hyperliquid__a2 (MAIN2), each bound with its own key → their addresses."""
     global N
@@ -829,12 +832,117 @@ def signs(prefix):
         hl_sign._now = time.time
 
 
+def write_public(data):
+    with open(PUBLIC, "wb") as fh:
+        fh.write(data)
+
+
+def kept():
+    return sorted(n for n in os.listdir(CRED) if n.startswith("hyperliquid_public.json.corrupt"))
+
+
 B1, B2 = two_accounts()
 r = cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
 vault, pub = load(VAULT), load(PUBLIC)
 check(set(vault["keys"]) == {B1} == set(pub["keys"]) and B2 in pub["retired"] and pub["revocable"]["hyperliquid__a2"]["main"] == MAIN2
       and "HYPERLIQUID__A2_SECRET_KEY" not in env_lines() and signs("HYPERLIQUID") == "ok",
       "U an account deleted beside another one: its key leaves the store too, the other's stays", (r, list(vault["keys"]), pub))
+
+for i, junk in enumerate((b"{", b"", b"[]", b"\xff\xfe{", b'{"v": 1, "keys": {')):
+    B1, B2 = two_accounts()
+    write_public(junk)
+    was = (signs("HYPERLIQUID"), signs("HYPERLIQUID__A2"))
+    before = {k: v for k, v in snap().items() if k != PUBLIC}
+    hc._now = lambda: 1_800_000_000.5   # one second for all: the kept files' names must still differ
+    hc.confirm_tick()
+    hc._now = real_now
+    pub = load(PUBLIC) if raw(PUBLIC) != junk else {}
+    check(was[0] != "ok" and was[1] != "ok" and {a: (v["account"], v["main"]) for a, v in pub.get("keys", {}).items()}
+          == {B1: ("hyperliquid", MAIN), B2: ("hyperliquid__a2", MAIN2)} and pub.get("network") == "mainnet"
+          and {k: v for k, v in snap().items() if k != PUBLIC} == before,
+          f"P {junk!r}: every bound account gets its row back and the network is written; .env and the keys untouched", (was, pub))
+    check((signs("HYPERLIQUID"), signs("HYPERLIQUID__A2")) == ("ok", "ok"),
+          "P …both sign again, no renewal", (signs("HYPERLIQUID"), signs("HYPERLIQUID__A2")))
+    check(len(kept()) == i + 1 and raw(os.path.join(CRED, kept()[-1])) is not None
+          and sorted(raw(os.path.join(CRED, x)) for x in kept()) == sorted((b"{", b"", b"[]", b"\xff\xfe{", b'{"v": 1, "keys": {')[:i + 1]),
+          "P …the broken file is kept as it was, an earlier one not written over", kept())
+h = hc.hl_addresses()
+check(h and set(h["accounts"]) == {"hyperliquid", "hyperliquid__a2"} and h["accounts"]["hyperliquid__a2"]["agent"] == B2
+      and {B1, B2} <= set(h["local"]), "P …the report lists both again", h)
+
+# renew one: the other still signs, is not taken for gone, and its unbind takes its key
+N += 1
+r = keygen(account="hyperliquid", n=N)
+ROLES[r["agent_address"]] = ("agent", MAIN)
+hc.confirm_tick()
+check(env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + r["agent_address"]
+      and (signs("HYPERLIQUID"), signs("HYPERLIQUID__A2")) == ("ok", "ok") and set(load(VAULT)["keys"]) == {r["agent_address"], B2},
+      "P after it one account renews: both sign, the other is not taken for gone", (signs("HYPERLIQUID"), signs("HYPERLIQUID__A2")))
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
+check(set(load(VAULT)["keys"]) == {r["agent_address"]} and B2 in load(PUBLIC)["retired"] and signs("HYPERLIQUID") == "ok",
+      "P …the other unbound: its key leaves the store", load(VAULT)["keys"].keys())
+
+# the user gets there before the next tick
+B1, B2 = two_accounts()
+write_public(b"{")
+N += 1
+r = keygen(account="hyperliquid__a2", n=N)
+new = r.get("agent_address") if isinstance(r, dict) else None
+ROLES[new] = ("agent", MAIN2)
+hc.confirm_tick()
+check(isinstance(r, dict) and env_lines()["HYPERLIQUID__A2_SECRET_KEY"] == f"vault:{new}"
+      and (signs("HYPERLIQUID"), signs("HYPERLIQUID__A2")) == ("ok", "ok"),
+      "P a renewal on the broken record goes through, the account not renewed signs too", (r, signs("HYPERLIQUID")))
+write_public(b"{")
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
+check(set(load(VAULT)["keys"]) == {B1} and set(load(PUBLIC)["keys"]) == {B1} and new in load(PUBLIC)["retired"]
+      and signs("HYPERLIQUID") == "ok", "P an unbind on the broken record takes the key that has no row any more", load(VAULT)["keys"].keys())
+
+# never on a file that did not read, one already good again, or a .env that did not read
+B1, B2 = two_accounts()
+n_kept, good = len(kept()), raw(PUBLIC)
+real_read, real_lock = hc.atomic_file.read_bytes, cl._env_lock
+
+
+def _no_read(which):
+    def read(path):
+        if os.path.basename(path) == which:
+            raise PermissionError("in use")
+        return real_read(path)
+    return read
+
+
+@contextlib.contextmanager
+def _good_by_then():
+    write_public(good)
+    with real_lock():
+        yield
+
+
+hc.confirm_tick()
+got = [raw(PUBLIC) == good]
+write_public(b"{")
+for which in ("hyperliquid_public.json", ".env"):
+    hc.atomic_file.read_bytes = _no_read(which)
+    hc.confirm_tick()
+    got.append(raw(PUBLIC) == b"{")
+hc.atomic_file.read_bytes = real_read
+os.rename(P(".env"), P(".env.away"))
+hc.confirm_tick()
+os.rename(P(".env.away"), P(".env"))
+got.append(raw(PUBLIC) == b"{")
+cl._env_lock = _good_by_then
+hc.confirm_tick()
+cl._env_lock = real_lock
+got.append(raw(PUBLIC) == good)
+check(got == [True] * 5 and len(kept()) == n_kept,
+      "P left alone: a good record, one that did not read, .env unreadable or not there, good again under the lock", (got, kept()))
+write_public(b"{")
+os.environ["BLAVE_HL_TESTNET"] = "1"
+hc.confirm_tick()
+os.environ.pop("BLAVE_HL_TESTNET")
+check(load(PUBLIC)["network"] == "testnet" and "HlSignUnverified" in signs("HYPERLIQUID"),
+      "P a testnet listener writes testnet: a mainnet process still signs nothing with those keys", signs("HYPERLIQUID"))
 
 os.remove(PUBLIC)
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")

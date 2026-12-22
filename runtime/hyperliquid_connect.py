@@ -122,6 +122,82 @@ def _local():
     return os.environ.get("BLAVE_AGENT_LOCAL") == "1"
 
 
+_ENV_KEY_RE = re.compile(r"(HYPERLIQUID(?:__A[0-9]{1,3})?)_(API_KEY|SECRET_KEY)", re.IGNORECASE)
+
+
+def _broken_public():
+    """The public file's bytes when it was read and is not a JSON object; None when it is one, is not there, or did
+    not read this time (in use, permissions: never touched for that)."""
+    try:
+        data = atomic_file.read_bytes(_paths()["public"])
+    except OSError:
+        return None
+    try:
+        return None if isinstance(json.loads(data.decode("utf-8")), dict) else data
+    except ValueError:
+        return data
+
+
+def _bound_rows():
+    """{agent: row} of every Hyperliquid account .env binds by a marker; the name and expiry are not in .env."""
+    text = atomic_file.read_bytes(os.path.join(os.path.dirname(_paths()["lock"]), ".env")).decode("utf-8", "replace")
+    pairs = {}
+    for line in text.splitlines():
+        k, _, v = line.partition("=")
+        m = _ENV_KEY_RE.fullmatch(k.strip())
+        if m:
+            pairs.setdefault(m.group(1).lower(), {})[m.group(2).upper()] = v.strip().strip("'\"").lower()
+    return {p["SECRET_KEY"][6:]: {"account": a, "main": _one_main(p.get("API_KEY")), "name": None, "valid_until": None}
+            for a, p in pairs.items()
+            if p.get("SECRET_KEY", "").startswith("vault:") and _ADDR_RE.fullmatch(p["SECRET_KEY"][6:])}
+
+
+def repair_public():
+    """A public file that is there but not a JSON object (a power cut, an edit by hand) stops every Hyperliquid account
+    here from signing, with no pause and no notice, and a renewal too: it is replaced by one built from .env, each
+    bound account's row and this process's network, so a key still in the store signs again without a renewal. The
+    broken file stays beside it. Lost with it: the short code, `retired`, `revocable`, connects waiting for a signature.
+    Raises when .env does not read or a write fails: nothing is replaced."""
+    if _broken_public() is None:
+        return False
+    cl = _cl()
+    path = _paths()["public"]
+    with cl._env_lock():
+        data = _broken_public()   # again under the lock: another writer may have replaced it
+        if data is None:
+            return False
+        pub = {"v": 1, "keys": _bound_rows(), "pending": {}, "retired": [], "network": network()}
+        _short(pub)
+        base = path + ".corrupt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(_now()))
+        n = 1
+        while True:
+            try:
+                fd = os.open(base if n == 1 else f"{base}-{n}",
+                             os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+                break
+            except FileExistsError:
+                n += 1
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        _write(path, pub, False)   # replaced, never missing in between: no file is not a broken one
+    cl._log(f"hyperliquid public file was not a JSON object ({len(data)} bytes): kept aside, rebuilt from .env with "
+            f"{len(pub['keys'])} account(s)")
+    if _LOCAL["on_secrets"] and _LOCAL["vault"]["keys"]:
+        try:   # a reconciler started meanwhile got no key: which one is its account's is in this file
+            _LOCAL["on_secrets"](None)
+        except Exception as e:
+            cl._log(f"hyperliquid reconciler respawn failed ({type(e).__name__})")
+    return True
+
+
+def _repair():
+    """repair_public, never raising: what follows reads the file and refuses by itself."""
+    try:
+        repair_public()
+    except Exception as e:
+        _cl()._log(f"hyperliquid public file not rebuilt ({type(e).__name__})")
+
+
 def _read_vault():
     """The key store: the vault file on a cloud machine; on the desktop the daemon's memory (no file, §3.7)."""
     if _local():
@@ -432,6 +508,7 @@ def keygen(args, cmd_id):
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the credential store yet — update blave "
                          "agent first")
     renew_main = _precheck(account, can_add) if purpose == "bind" else None
+    _repair()
     pub = read_public()
     if purpose == "revoke":
         name = revoke_name(pub, account)
@@ -609,7 +686,9 @@ def _sweep_orphans():
 
 
 def confirm_tick():
-    """Every pending key once, oldest first (listener start = picking up after a restart, §3.9 C)."""
+    """Every pending key once, oldest first (listener start = picking up after a restart, §3.9 C); a broken public file
+    is rebuilt first, on the desktop too."""
+    _repair()
     if _local():   # the desktop confirms on the app's status calls, and commits only after the app stored the key
         return
     with _tick_lock:
@@ -635,7 +714,7 @@ def _loop():
 
 
 def start():
-    """The confirm thread (cloud). Started by command_listener.run."""
+    """The confirm thread. Started by command_listener.run and, for the public file's repair only, local_daemon."""
     threading.Thread(target=_loop, daemon=True, name="hl-connect").start()
 
 
@@ -743,24 +822,29 @@ def drop_account(account, keys=True, pending=True):
     the account does (§3.9 C N5)."""
     cl = _cl()
     p = _paths()
+    _repair()
     try:
         pub = read_public()
     except (OSError, ValueError):
         return
     gone = [a for a, v in pub["keys"].items() if keys and v.get("account") == account]
     waiting = [(a, m) for a, m in pub["pending"].items() if pending and m.get("account") == account]
-    if gone:
+    if keys:
         try:
             with cl._env_lock():
                 vault, pub = _read_vault(), read_public()
+                # .env has let this account go already: a public file rebuilt from it has no row for its key. Only under
+                # the lock: a key promote just moved here is named by .env before the lock is given up
+                gone += [a for a in vault["keys"] if a not in pub["keys"] and not _marker_bound(a)]
                 for a in gone:
                     vault["keys"].pop(a, None)
                     v = pub["keys"].pop(a, None)
                     if isinstance(v, dict):
                         _mark_revocable(pub, account, v.get("name"), v.get("main"))
-                pub["retired"] = [a for a in pub["retired"] if a not in gone] + gone
-                _save_vault(vault)
-                _write(p["public"], pub, False)
+                if gone:
+                    pub["retired"] = [a for a in pub["retired"] if a not in gone] + gone
+                    _save_vault(vault)
+                    _write(p["public"], pub, False)
         except Exception as e:
             cl._log(f"hyperliquid key not dropped ({type(e).__name__})")
     if waiting:
@@ -918,6 +1002,7 @@ def _local_keygen(account, purpose, can_add=None):
     if not lib_ready():
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the app's handover yet — update first")
     renew_main = _precheck(account, can_add) if purpose == "bind" else None
+    _repair()
     pub = read_public()
     current = next((v.get("name") for v in pub["keys"].values() if v.get("account") == account), None)
     if purpose == "revoke" and current is None:

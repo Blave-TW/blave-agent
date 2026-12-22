@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 公開紀錄檔內容壞掉時照 `.env` 重建(稽核 hl-machine-026 第四輪 P2)**:`hyperliquid_public.json` 讀得到但不是 JSON 物件時,所有 Hyperliquid 帳戶都簽不了單,不暫停、不通知,續期也救不了。現在 listener 每 60 秒看一次(電腦版 daemon 也起同一條執行緒),按續期、解除時也先看:壞檔原樣留在旁邊(`….corrupt-<UTC 時間>`,不蓋前一份),換成照 `.env` 重建的一份——每個綁著的帳戶一列、`network` 用這個行程的——私鑰還在的帳戶直接恢復,不用續期。讀不到(權限、佔用)、`.env` 讀不到都不動;拿到鎖後重讀一次才動。名字、到期日、短碼、`retired`、`revocable`、等簽名的補不回來。解除時順便清掉 `.env` 已經不認、紀錄裡也沒有的私鑰。測試 `tests/check_hl_connect.py` P、`tests/check_hl_local.py` P。
 - **多帳戶主機解除一個 Hyperliquid 帳戶,私鑰真的清掉**:`command_listener._remove_account`(`credentials_remove {account}` 與平倉後解除)原本只清 `.env`,沒叫 `hyperliquid_connect.drop_account`,私鑰留在憑證庫、公開紀錄也還列著它。單帳戶那條本來就有清。測試 `tests/check_hl_connect.py` U。
 - **Hyperliquid 電腦版重啟後的「綁好了」帶帳戶 id(稽核 hl-shell-026 P2-1)**:daemon 在寫好 `.env` 之後、回覆之前重啟,`hyperliquid_local {op: "status"}` 原本只回 `{"phase": "bound"}`,外殼會把帳戶猜成 `hyperliquid`、刪掉真正那個帳戶的私鑰。現在從 `hyperliquid_public.json` 補 `account`;紀錄沒有就不帶,不猜。`stored` 在寫入後才出錯的那條同樣改讀紀錄。測試 `tests/check_hl_local.py` R、T;私鑰不見時走續期會換上新的一把,`check_hl_local.py`、`check_hl_connect.py` G。
 - **Hyperliquid 撤銷多一個代碼 `WALLET_IN_USE`(稽核 hl-web-026)**:要撤的名字跟正在用或等簽名的那把同名、或主地址不明分不出來時回它;`NO_ACCOUNT` 只剩「沒有東西要撤」。原本兩種都回 `NO_ACCOUNT`,頁面會叫人去 Hyperliquid 自己撤,可能撤到正在用的那把。api `KEYGEN_CODES` 要同批認得,不認得會變成 `UNKNOWN`。測試 `tests/check_hl_connect.py` R。
