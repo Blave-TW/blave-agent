@@ -152,15 +152,15 @@ ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,
 ok("trBookReset:HALT 還是解除連接那一筆、機器解除就清帳本 → true;舊 lib、別的暫停、沒暫停 → false",
   trBookReset(rep({ unbind_clears_book: true })) === true && trBookReset(rep({ unbind_clears_book: false })) === false && trBookReset(rep({ halt: { halted: true, source: "desktop" }, unbind_clears_book: true })) === false && trBookReset(rep({ halt: {}, unbind_clears_book: true })) === false);
 ok("下單程式在跑(沒暫停)、路由空著:不算 reroute(照舊 Z 那句,不講「執行中」)", trReroute(rep({ halt: {}, reconciler: { alive: true } })) === false);
-ok("頁首失敗句只換原因那一段(只收指令的失敗 src cmd;讀不到雲端與 CTPro 那類帶鈕的提示照舊自己一行):狀態詞與後果照留",
+ok("頁首失敗句只換原因那一段(只收指令的失敗 src cmd;讀不到雲端那類提示照舊自己一行):狀態詞與後果照留",
   JSON.stringify(trDescSegsF("已暫停，停損也不執行 · 原因", "失敗")) === JSON.stringify([{ t: "已暫停，停損也不執行" }, { t: " · " }, { t: "失敗", c: "danger" }])
   && JSON.stringify(trDescSegsF("", "失敗")) === JSON.stringify([{ t: "失敗", c: "danger" }])
-  && trHeadAlertF({ alertText: "x", alertSrc: "cmd" }) === "x" && trHeadAlertF({ alertText: "x", alertSrc: "unreach" }) === "" && trHeadAlertF({ alertText: "x", alertSrc: "ctpro" }) === ""
+  && trHeadAlertF({ alertText: "x", alertSrc: "cmd" }) === "x" && trHeadAlertF({ alertText: "x", alertSrc: "unreach" }) === ""
   && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test(head) && /if \(alc\) \{ tx\.textContent = ""; trDescSegs\(vis, alc, stale\)\.forEach/.test(head));
 ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照頓號(設計簡化複看 §4)",
   /return LANG === "zh" \? x : x\.charAt\(0\)\.toUpperCase\(\) \+ x\.slice\(1\);/.test(cutF("trCatchPlan")) && /const bare = bareArr\.slice\(0, 3\)\.join\(LANG === "zh" \? "、" : ", "\) \+ more;/.test(cutF("trCatchPlan")));
 // 紅字:佔狀態句那一格、原因不在就清(真的跑 trAlert／trAlertShow／trPendingCheck 那兩行)
-{ const desc = { cls: new Set(), classList: { toggle: (k, on) => (on ? desc.cls.add(k) : desc.cls.delete(k)) } }, alert = { hidden: true, textContent: "", dataset: {} };   // dataset:紅字槽記著上一句與來源(CTPro 合併後 trAlertShow 的去重)
+{ const desc = { cls: new Set(), classList: { toggle: (k, on) => (on ? desc.cls.add(k) : desc.cls.delete(k)) } }, alert = { hidden: true, textContent: "", dataset: {} };   // dataset:紅字槽記著上一句與來源(trAlertShow 的去重)
   const env = { $: (id) => (id === "tr-desc" ? desc : alert), srSay: () => {}, ENV: { cur: "local" } };
   const TRb = { alertText: "", alertWant: null, alertSrc: null, alertCode: null }; env.TR_BAGS = { local: TRb };
   const fns = new Function(...Object.keys(env), "TR", "trKindOf", "trRejectCode", cutF("trAlert") + cutF("trAlertCode") + cutF("trAlertShow") + cutF("trHeadAlert") + cutF("trDescSegs") + "; return { trAlert, trAlertCode };")(...Object.values(env), TRb, trKindOf, trRejectCode);

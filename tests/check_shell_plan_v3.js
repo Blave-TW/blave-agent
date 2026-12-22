@@ -328,7 +328,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
     C.planHostGo = new Function("window", "planWebUrl", app.match(/^function planHostGo\(\) \{[^\n]*\}$/m)[0] + "\nreturn planHostGo;")(C.window, C.planWebUrl);
     // 鈕內等待 helper 用 app.js 原文(這支的 setTimeout 不會到點:200ms 的環不出、waitEnd 不等;時機在 check_shell_wait.js 驗)
     C.Map = Map; C.btnBusy = () => {};
-    vm.createContext(C); vm.runInContext(app.slice(app.indexOf("const RP_WAIT_DELAY_MS"), app.indexOf("/* ── 鈕內等待到此 ── */")) + "\n" + fxSrc + "\n" + src.replace(/^const /gm, "var "), C);
+    vm.createContext(C); vm.runInContext(app.slice(app.indexOf("const RP_WAIT_DELAY_MS"), app.indexOf("/* ── 鈕內等待到此 ── */")) + "\nvar PH = null;\n" + /const phNoPlan = [^\n]*/.exec(app)[0] + "\n" + fxSrc + "\n" + src.replace(/^const /gm, "var "), C);
     const reset = () => { calls.length = 0; cards.length = 0; boxes.length = 0; C.P3.busy = false; C.P3.wait = null; };
     const nt = { eligible: false, active: false, gen: "v3", ends_at: null, cancel_at_end: false };
     const payQ = Q({ trial: nt, has_card: true, card_last4: "4242", agent_offer: { kind: "pay", monthly: { today_twd: 888, today_is: "charge", first_charge_at: null, first_charge_twd: 888, source: "card" } } });
@@ -646,8 +646,10 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
           && kids[0].textContent === "14" && kids[1].textContent === "30" && kids.slice(0, 4).every((n) => n.attrs["aria-hidden"] === "true")
           && kids[3].textContent === "trial.kol.tag" && kids[4].textContent === 'p3.a.trialWasSr{"s":14,"t":30,"tag":"trial.kol.tag"}'
           && /p3\.tick\.aiTrialBoostEvery\{"d":"30"\}/.test(txt(kb.extra)) && !/\b300\b/.test(txt(pr) + txt(walk(kb.extra, (n) => n.className === "p3-ticks")[0])) && kb.ok === "p3.a.okTrialNoNum", J(cls) + txt(kb.extra));
-        const tl = walk(kb.extra, (n) => n.className === "p3-ticks")[0].children;
-        ok("方案框勾選列四項、照序:資料、AI 額度、資料工作室 Pro、手機對話;手機對話沒有副字", tl.length === 4 && ["p3.tick.data", "p3.tick.ai", "p3.tick.pro", "p3.tick.phone"].every((k, i) => txt(tl[i]).startsWith(k)) && txt(tl[3]) === "p3.tick.phone", tl.map(txt).join("|"));
+        const ticks = (ph) => { C.PH = ph; C.p3AgentBox(km, null); C.PH = null; return walk(boxes[boxes.length - 1].extra, (n) => n.className === "p3-ticks")[0].children; }, is = (tl, ks) => tl.length === ks.length && ks.every((k, i) => txt(tl[i]).startsWith(k));
+        const T3 = ["p3.tick.data", "p3.tick.ai", "p3.tick.pro"], gated = ticks({ signedIn: true, plan: false });
+        ok("方案框勾選列:手機對話的方案閘關著(有方案、讀不到、沒登入都算)三項同 0.2.5;閘開著又沒方案才多第四項「手機對話」,沒有副字",
+          [null, { signedIn: true, plan: true }, { signedIn: true }, { signedIn: false, plan: false }].every((ph) => is(ticks(ph), T3)) && is(gated, [...T3, "p3.tick.phone"]) && txt(gated[3]) === "p3.tick.phone", gated.map(txt).join("|"));
         const plain = (tr) => { const q = full(); Object.assign(q.trial, tr); Object.assign(q.agent_offer.monthly, { period_days: 30, ai_credit_twd: 300 }); reset(); const mm = C.p3AgentModel(q, PV); C.p3AgentBox(mm, null); const b = boxes[boxes.length - 1]; return { m: mm, cls: J(walk(b.extra, (n) => n.className === "p3-price")[0].children.map((n) => n.className)), tx: txt(b.extra) }; };
         const std = plain({ days: 14, days_standard: 14, ai_credit_boost: false }), old = plain({ days: 30 }), boostOnly = plain({ days: 14, days_standard: 14, ai_credit_boost: true });
         const viaPub = (() => { const q = full(); Object.assign(q.trial, { days: null, days_standard: 14 }); Object.assign(q.agent_offer.monthly, { period_days: 30, ai_credit_twd: 300 }); return C.p3AgentModel(q, Object.assign({}, PV, { trial: Object.assign({}, PV.trial, { days: 30 }) })); })();

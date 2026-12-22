@@ -54,7 +54,7 @@ ok("S5 讀帳失敗:仍算有帳戶(不回 onboard),另外列為串接失敗", t
       && !trPresStopped({ president_connect: { worker: { status: "failed", error: "LOGIN_FAILED:PASSWORD" } } }, "president") && trPresWip({ president_connect: { worker: { status: "failed" } } }, "president")
       && !trPresStopped({ president_connect: pcOk }, "president") && !trPresStopped({ president_connect: pcF }, "paper")
       && /const presIn = presW \|\| \(!ro && \(trPresStopped\(r, id\) \|\| trPresLoginHeld\(r, id\)\)\);/.test(src) && /if \(presIn && !headRelogin\) \{ const go = trEl\("button", "pf-act", t\(presLogin \? "tr\.presRelogin" : "cap\.continue"\)\);[^\n]*"pres-continue"/.test(src)
-      && /!ro && id === "president" && \[presWip\(r\), trPresStopped\(r, id\), trPresLoginStopped\(r, id\), trPresLoginHeld\(r, id\)\], !ro && id === CAPITAL && \[trCapWip\(r, id\), trCaplStopped\(r, id\)\], trCtpAny\(\) && \[trCtpRoute\(r\), TR\.ctpNote\]\]\)\) return;/.test(src));
+      && /!ro && id === "president" && \[presWip\(r\), trPresStopped\(r, id\), trPresLoginStopped\(r, id\), trPresLoginHeld\(r, id\)\], !ro && id === CAPITAL && \[trCapWip\(r, id\), trCaplStopped\(r, id\)\]\]\)\) return;/.test(src));
     ok("設計稽核 v045:登入停了的頁首〔重新登入〕實心、〔暫停下單〕描邊;設定 › 帳戶那一列頁首有鈕時不畫〔繼續〕與那句、狀態詞「登入已停止」;選單列寫短詞",
       /go\.className = "btn-fill"; go\.dataset\.stop = "1"; go\.textContent = t\("tr\.presRelogin"\);/.test(src) && /b\.classList\.toggle\("btn-out", presHeld\); b\.classList\.toggle\("btn-fill", !presHeld\);/.test(src)
       && /presLogin \? t\("tr\.s\.presStopped"\)/.test(src) && /if \(presLogin\) \{ if \(!headRelogin\) sub\.appendChild\(errLine\(t\("cx\.presStopped"\)\)\); \}/.test(src)
@@ -171,12 +171,10 @@ ok("spec-0.1.13 #4 單複數:顯示的數 |n| = 1 用單數;0、0.5、1.2、2、
   // 凍結那兩組把「暫停並關閉部位」拆到 <選句>2 另起一行(文案清長句):四種組合畫出來的框都要有鈕上的字
   ok("0.1.27 稽核 s18 暫停框:四種組合的引號裡寫的是鈕上的字「暫停並關閉部位」(tr.stopFlat;凍結那組在 Freeze2);重建句講照金額重建、不寫「下單機會」",
     has("tr.stopFlat", "暫停並關閉部位") && ["tr.stopChoice", "tr.stopChoiceFreeze2", "tr.stopChoiceSelf", "tr.stopChoiceSelfFreeze2"].every((k) => new RegExp(J(k).replace(/\./g, "\\.") + ': "[^"]*「暫停並關閉部位」').test(S3))
-    // 0.1.27 s18 禁的是引號指向不存在的鈕;review-e3 必改 1 起暫停中真的有〔關閉部位〕,只准點名它的那三句用
-    // (篡改暫停 occupied 與出口句;〔關閉部位〕確認框裡沒收到結果那句——框上就是那顆鈕,R12)
-    && !S3.replace(/"ctp\.(?:tamperOccupied|tamperCloseDo|closeAck|closeNotWritten)": "[^"]*"/g, "").includes("「關閉部位」") && !S3.includes("下單機會") && ["tr.closeAllWarn2", "tr.cloud.closeAllWarn2Unconfirmed"].every((k) => new RegExp(J(k).replace(/\./g, "\\.") + ': "[^"]*照金額重建部位').test(S3)));
+    && !S3.includes("「關閉部位」") && !S3.includes("下單機會") && ["tr.closeAllWarn2", "tr.cloud.closeAllWarn2Unconfirmed"].every((k) => new RegExp(J(k).replace(/\./g, "\\.") + ': "[^"]*照金額重建部位').test(S3)));
   ok("0.1.27 完全凍結:暫停框照 halt.freeze 換句(Freeze 那組講什麼單都不送);freeze 那兩句不提照常執行",
     /freeze = trHaltFreeze\(r\), choice = \(trIsPaper\(\) \? "tr\.stopChoicePaper" : r\.self_ledger === true \? "tr\.stopChoiceSelf" : "tr\.stopChoice"\) \+ \(freeze \? "Freeze" : ""\);/.test(src)
-    && /: trStopAllLines\(r, choice, freeze\)\)/.test(src) && /return \[t\(choice\), \.\.\.\(freeze \? \[t\(choice \+ "2"\)\] : \[\]\)\];\n\}/.test(src)
+    && /lines: trStopAllLines\(r, choice, freeze\)\n/.test(src) && /return \[t\(choice\), \.\.\.\(freeze \? \[t\(choice \+ "2"\)\] : \[\]\)\];\n\}/.test(src)
     && ["tr.stopChoiceFreeze", "tr.stopChoiceSelfFreeze", "tr.stopChoicePaperFreeze", "tr.haltReasonFreeze", "tr.haltUnboundFreeze", "tr.haltUnboundBackFreeze", "tr.haltRebindFreeze", "tr.acct.doneSameFreeze"].every((k) => S3.includes(J(k) + ": ") && !new RegExp(J(k).replace(/\./g, "\\.") + ': "[^"]*照常執行').test(S3)));
   // 0.1.71 留存 P1 §6.1:模擬帳戶的暫停框與重開停住通知不講「交易所上的停損單」(模擬沒有交易所);引號裡照樣是鈕上的字
   ok("§6.1 模擬那組(tr.stopChoicePaper／Freeze／Freeze2、tm.evRestartStoppedNotePaper)兩語都在、都不提交易所的停損單;Paper／PaperFreeze2 引號裡是「暫停並關閉部位」",
@@ -503,7 +501,7 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
       G(L([CA("TXFJ6", "president")], P(), ctx(["TXF"], false)), "TXF") !== null && G(L([CA("TM2610", "capital")], P(), ctx(["TMF"], false)), "TMF") !== null
       && G(L([CA("*", "capital")], P(), ctx(["TXF"], false)), "*") !== null && L([CA("*", "binance")], P(), ctx(["TXF"], false)).size === 0 && L([CA("*", "capital")], P(), ctx(["BTCUSDT"], false)).size === 0);
     const fill = (ex, sym, ts, q = 1) => ({ ts, exchange: ex, symbol: sym, legs: [{ executed_qty: q }] }), star = (o) => L([CA("*", "capital")], P(), Object.assign(ctx(["TMF"], false), { orders: [o] })).size;
-    ok("平倉失敗的 \"*\"(整家沒讀到):之後那家台灣期貨又成交過 → 是過去的事,暫停時不再冒出來;之前的成交、別家的、沒成交的不算(CTPro 實機 12-22)",
+    ok("平倉失敗的 \"*\"(整家沒讀到):之後那家台灣期貨又成交過 → 是過去的事,暫停時不再冒出來;之前的成交、別家的、沒成交的不算(實機 12-22)",
       star(fill("capital", "TMF", "2026-09-22T05:00:18")) === 0 && star(fill("capital", "TM2701", "2026-09-22T05:00:18")) === 0
       && star(fill("capital", "TMF", "2026-09-20T05:00:18")) === 1 && star(fill("president", "TMF", "2026-09-22T05:00:18")) === 1 && star(fill("capital", "TMF", "2026-09-22T05:00:18", 0)) === 1);
     const two = (...o) => L([CA("*", "capital")], P(), Object.assign(ctx(["TMF", "MXF", "BTCUSDT"], false), { orders: o })).size, at = "2026-09-22T05:00:18";
@@ -575,7 +573,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     if (focusRetest) { const was = node("button"); was.id = "cx-retest"; box.kids.push(was); ctx.document.activeElement = was; }
     ctx.$ = (id) => els[id] || flat(box).find((n) => n.id === id) || null;
     ctx.trShould = () => true; ctx.trSec = (x) => x; ctx.trVenueLabel = (id) => id; ctx.cxRetest = () => {}; ctx.cxIpChip = () => node("span");
-    ctx.trHlSig = () => null; ctx.trHlLost = () => []; ctx.trCtproSection = () => {}; ctx.trSetList = () => false; ctx.trAcctCanAdd = () => false;   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗
+    ctx.trHlSig = () => null; ctx.trHlLost = () => []; ctx.trSetList = () => false; ctx.trAcctCanAdd = () => false;
     ctx.planWebUrl = () => ""; ctx.window = { blave: { openExternal() {} } }; ctx.CXF = { bn };
     ctx.envHeadState = () => head;   // 頁首狀態預設不在這組測資裡:頁首〔重新登入〕那條另由原文斷言
     ctx.TR = { env, cx: { retest: false, err: null }, unbinding: false, cxPend: null, exec: { edit: null, err: null, raw: null }, sending: {},
@@ -771,7 +769,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   var trAlert = (x) => { if (x) alerts.push(x); }, trPaint = () => {}, trPollSoon = () => {}, t = (k) => k;
   var trSendError = (res, kind) => kind + ":" + trErrorKind(res && res.error);
   var trAcctList = () => [];
-  for (const n of ["trPendState", "trOver", "trCloseSaid", "trCloseMissed", "trHaltSnap"]) eval(src.slice(src.indexOf("\nfunction " + n + "("), src.indexOf("\n}", src.indexOf("\nfunction " + n + "(")) + 2).replace("\nfunction " + n, n + " = function"));
+  for (const n of ["trPendState", "trOver", "trCloseSaid", "trCloseMissed", "trCloseNot", "trHaltSnap"]) eval(src.slice(src.indexOf("\nfunction " + n + "("), src.indexOf("\n}", src.indexOf("\nfunction " + n + "(")) + 2).replace("\nfunction " + n, n + " = function"));
   eval(src.slice(c0, c1).replace("async function trRun", "trRun = async function"));
   let sent = 0, seenPending = null; const rels = [];
   const slow = () => { sent++; seenPending = TR.pending && TR.pending.want; return new Promise((r) => { rels.push(r); }); };
@@ -1379,9 +1377,6 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       lagS = trEventText("manual_close_required", { exchange: "sinopac", symbols: "TXF", reason: "snapshot_lag" }), fbS = trEventText("tw_feed_fallback", { venue: "sinopac" }),
       lagX = trEventText("manual_close_required", { exchange: "constructor", reason: "snapshot_lag" }), idC = trEventText("manual_close_required", { exchange: "capital", symbols: "TMF", reason: "identity" });
     const SZ = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
-    { const fl = fs.readFileSync(path.join(__dirname, "..", "manager", "flatten.py"), "utf8"), i = fl.indexOf('"close-all: CTPro 的送單設定讀不到'), raw = [...fl.slice(i, fl.indexOf("{", i)).matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
-      ok("送單設定讀不到:叫人到券商平(直接平那顆鈕這時不出);機器原文 = 畫面 zh / en", SZ.zh["ctp.evRouteBad"] === "CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，再到券商平倉。"
-        && raw === "close-all: " + SZ.zh["ctp.evRouteBad"] + " / " + SZ.en["ctp.evRouteBad"], raw); }
     ok("永豐(sinopac)的快照落後與行情改用 Blave 照對照表寫永豐,不是「這家券商」",
       lagS[0] === 'tr.ov.evManualCloseLag{"broker":"tr.ov.brokerSinopac"}' && fbS[0] === 'tr.ov.evFeedFallback{"broker":"tr.ov.brokerSinopac"}'
       && SZ.zh["tr.ov.brokerSinopac"] === "永豐" && SZ.en["tr.ov.brokerSinopac"] === "SinoPac");
@@ -1482,11 +1477,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("0.1.27 凍結:trMayFire 為 false(暫停中存金額不會立刻下單);舊 lib 的單純 HALT 照舊 true",
       trMayFire(F("web"), null) === false && trMayFire(H("web"), null) === true);
     const head = (fnS("trPaintHeadText") + fnS("trPaintHead"));
-    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = state === "halted" && \(\(trCtpHaltMode\(hr\) && hr\.halt && hr\.halt\.halted\) \|\| trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\) : "";/.test(head)   // B0 不再有那句(設計簡化複看 §1:改寫「已暫停 · 還沒連接交易所」)
+    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = state === "halted" && \(trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\) : "";/.test(head)   // B0 不再有那句(設計簡化複看 §1:改寫「已暫停 · 還沒連接交易所」)
       && /const inkAt = inkReason \? vis\.indexOf\(inkReason\) : -1;/.test(head) && !/full === text && !trFailedIds/.test(head.slice(head.indexOf("const inkReason"))));
     ok("事件列(0.1.62):halt 列與 UI 補的 HALT 列,什麼單都不送的暫停只留標題(不帶「什麼單都不送」);平倉照常的舊 lib 暫停照帶 evHaltNote",
-      /note = trHlTag\(d\.reason\) \? t\(TR_HL_HALT\[trHlTag\(d\.reason\)\]\) : d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d, evAcct\(d\)\) : closes \? null\n\s+: trCtpHaltMode\(r\) \? t\("ctp\.evHaltNote"\) : trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\("tr\.ov\.evHaltNote"\);/.test(src)
-      && /else if \(!closes && trCtpHaltMode\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("ctp\.evHaltNote"\)\)\);/.test(src)   // CTPro 模式那支排在 trExitsRun 前面(R11 必改 4)
+      /note = trHlTag\(d\.reason\) \? t\(TR_HL_HALT\[trHlTag\(d\.reason\)\]\) : d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d, evAcct\(d\)\) : closes \? null\n\s+: trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\("tr\.ov\.evHaltNote"\);/.test(src)
       && /else if \(!closes && trExitsRun\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltNote"\)\)\);/.test(src)   // 頁首簡化稽核 B6:同頁首 trExitsRun(對帳器沒在跑也不講照常)
       && (src.match(/"tr\.ov\.evRestartStoppedNote"/g) || []).length === 1 && /ev_halt_n: t\("tr\.ov\.evRestartStoppedNote"\)/.test(src)); }   // 只剩 P1 通知內文用(範圍外,照舊)
   { // audit 2-1(B0):沒有交易所 + 重開停止
@@ -1499,7 +1493,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("B0 狀態行:「已暫停 · 還沒連接交易所」(tr.head.noVenue);一般 noaccount 照舊", b0t === "tr.head.noVenue" && n0 === "tr.noAccount");
     const head = (fnS("trPaintHeadText") + fnS("trPaintHead")), start = fnS("trAskStart"), pc = fnS("trPendingCheck");
     // 設計簡化複看 §1:B0 也不出〔解除暫停〕,跟沒連接交易所同一個樣子——onboard 的〔連接交易所〕就是主鈕(實心)
-    ok("B0:不出「啟動下單」也不出「解除暫停」;沒有原因行;onboard 的〔連接交易所〕實心", /const b0 = state === "noaccount" && trNoAccountStopped\(trReport\(\)\);\n[^\n]*\n\s*if \(trAllLayer\(\)\) \{\n(?:[^\n]*\n){3}\s*\}\n\s*if \(!stopped && \(b0 \|\| state === "noaccount"[^\n]*\{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintCtpClose\(false\); trPaintNoAmt\(pend\); return; \}/.test(head)
+    ok("B0:不出「啟動下單」也不出「解除暫停」;沒有原因行;onboard 的〔連接交易所〕實心", /const b0 = state === "noaccount" && trNoAccountStopped\(trReport\(\)\);\n[^\n]*\n\s*if \(trAllLayer\(\)\) \{\n(?:[^\n]*\n){3}\s*\}\n\s*if \(!stopped && \(b0 \|\| state === "noaccount"[^\n]*\{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); return; \}/.test(head)
       && /trEl\("button", "btn-fill", t\("cx\.title"\)\)/.test(src) && !/trPaintGoRel|tr-go-rel/.test(src));
     ok("B0 啟動框與 b0Done 退場(沒有啟動鈕了);解除暫停的框(trAskRelease／trReleaseKind)整段退場", !/restartNoAccountStart|b0Done|trAskRelease|trReleaseKind/.test(src)
       && J(trZView("noaccount", B0({}).report)) === J({ off: true, reason: null, noStart: true }) && trZView("noaccount", { ...B0({}).report, config: { amounts: { a: 5 } } }).release === undefined); }
@@ -1590,7 +1584,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /return trRecomputing\(r2\) \|\| !p2 \|\| !trCatchSame\(p2, plan0\); \}, \(\) => true\);\n\s*if \(moved\) \{ trackFeature\("start_catch_chg"\); trAskStart\(opener, true, true, pre, undefined, undefined, undefined, acct\); return; \}/.test(start)
       // 頁首簡化(Wei 12-15 簡化稽核 #3):選項底下只講「現在會怎樣」;「只減不加」那句機制收進〔細節〕
       && /desc: t\("tr\.opt\.waitNow"\), warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null,\n\s*ok: t\("tr\.startWait"\), onOk: \(\) => \{ go\("resume_wait", "start:wait:" \+ pre\); \} \},/.test(start)
-      && /const catchDesc = ctpS \? t\("ctp\.catchDesc"\) : mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole && other \? other : trVenueId\(\)\) \}\);/.test(start) && /items\.unshift\(catchDesc,\n\s*t\(\(ctpS \? "ctp\." : "tr\.opt\."\) \+ \(r\.can_wait_reduce === true \? "waitDesc" : "waitDescOld"\)\)\)/.test(start)
+      && /const catchDesc = mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole && other \? other : trVenueId\(\)\) \}\);/.test(start) && /items\.unshift\(catchDesc,\n\s*t\(r\.can_wait_reduce === true \? "tr\.opt\.waitDesc" : "tr\.opt\.waitDescOld"\)\)/.test(start)
       && /\.concat\(catchOff \? \[catchWhy\] : \[\]\)\.concat\(\[t\("tr\.startWarn1"\)\]\)/.test(start)
       && /ok: t\("tr\.startCatchUp"\), okDisabled: catchOff, okWhy: catchOff \? catchWhy : null, onOk: \(\) => catchUp\("single"\),/.test(start));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
@@ -2328,7 +2322,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
     const ctx = vm.createContext({ document: { createElement: node, createElementNS: (_ns, tag) => node(tag), createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console, $: () => null, t: (k) => k, LANG: "zh", envHeadState: () => "running", trKeyBad: () => false });
     const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
-    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0; var trCtpCells = () => {};   // CTPro 送單的格子另由 check_shell_ctpro.js 驗\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map(cutF).join("\n"), ctx);
+    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map(cutF).join("\n"), ctx);
     const bag = (env, o) => ({ env, list: L, listLoaded: true, picked: null, sent: null, save: null, edits: {}, bad: {}, st: { alive: true, report: { config: { amounts: { a_old: 100, gone: 50, z0: 0 } } } }, ...o });
     const names = (b) => { ctx.TR = b; return vm.runInContext("TR = this.TR; trNames()", ctx); };
     ok("trNames(這台電腦):picked null = 已存的 key(含清單找不到的 gone,不含只回測過的 b_new);勾了就是勾的那一份", J(names(bag("local"))) === J(["a_old", "gone", "z0"])
@@ -2409,7 +2403,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && ((x) => x.market === "台股" && x.crypto === true)(trRejectCode("ValueError: MARKET_VENUE: 「tw」是台股策略,binance 是加密貨幣交易所、下不了"))
       && trRejectCode("ValueError: amounts must be numbers") === null && trRejectCode("SOME_CODE: 「a b」x") === null && trRejectText("ValueError: SOME_CODE: 「x」y") === "「x」y" && trRejectText("ValueError: bad strategy name") === "bad strategy name");
     // 0.1.29 埋點:啟動還沒生效時按暫停、框打開就記(同網頁 GA4 trade_stop_while_starting);一般暫停不記
-    ok("trAskStop:啟動待生效才送 feature_used trade_stop_start", /function trAskStop\(opener, acct\) \{\n  const r = trReport\(\) \|\| \{\}[^\n]*;\n  if \(acct\) \{[\s\S]*?\n    return;\n  \}\n  const ct = [^\n]*;\n  if \(trStartPending\(TR\.pending\)\) trackFeature\("trade_stop_start"\);/.test(src) && /if \(starting\) trackFeature\("trade_stop_start"\);/.test(src) && (src.match(/"trade_stop_start"/g) || []).length === 2);
+    ok("trAskStop:啟動待生效才送 feature_used trade_stop_start", /function trAskStop\(opener, acct\) \{\n  const r = trReport\(\) \|\| \{\}[^\n]*;\n  if \(acct\) \{[\s\S]*?\n    return;\n  \}\n  if \(trStartPending\(TR\.pending\)\) trackFeature\("trade_stop_start"\);/.test(src) && /if \(starting\) trackFeature\("trade_stop_start"\);/.test(src) && (src.match(/"trade_stop_start"/g) || []).length === 2);
     { const sctx = vm.createContext({ LANG: "zh", TR: { list: L, env: "local" }, t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), String, JSON, Object, Array, trKindOf, trErrorKind, trRejectCode, trRejectText });
       vm.runInContext(["trDisplay", "trTwVenueName", "trRejectSentence", "trSendError"].map(cutF).join("\n"), sctx);
       ok("trTwVenueName:永豐寫永豐、群益寫群益、統一寫統一(永豐不落到統一)", vm.runInContext('trTwVenueName("sinopac")', sctx) === "sp.venue" && vm.runInContext('trTwVenueName("capital")', sctx) === "cap.venue" && vm.runInContext('trTwVenueName("president")', sctx) === "pres.venue");
@@ -2549,7 +2543,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const ctx = vm.createContext({ document: { createElement: node, createElementNS: (_ns, tag) => node(tag), createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console, $: () => null,
         t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), LANG: "zh", PAPER: "paper", CX_VENUES: { okx: { label: "OKX" }, binance: { label: "Binance" } }, srSay() {}, trIsPaper: () => false, trUnit: () => "USDT", trEquity: () => null, trMoneyInto() {}, envHeadState: () => "running", trKeyBad: () => false });
       const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
-      vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0; var trCtpCells = () => {};   // CTPro 送單的格子另由 check_shell_ctpro.js 驗\n"
+      vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n"
         + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames", "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag", "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trUnknownWhyKey", "trUnknownWhy", "trZoneLabel", "trZoneUnit", "trFxView", "trTwBroker", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPaperTwOk", "trPaperTw", "trStratHeld", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums", "trVenueKind"].map(cutF).join("\n"), ctx);
       const venuesOf = (id) => ({ [id]: { credentials: true, pair: true, order: true, account: true } });
       const bag = (venue, amounts, o) => ({ env: "local", list: L, listLoaded: true, picked: null, sent: null, save: null, edits: {}, bad: {}, st: { alive: true, report: Object.assign({ venues: venuesOf(venue), config: { amounts } }, STALE) }, ...o });
@@ -2821,7 +2815,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const heads = pe.filter((n) => n.textContent === "tr.ov.evErr" && n.tag === "span").map((n) => n.className);
         ok("模擬拒單事件列標題 hl(P2),真帳戶 err(P1);api 沒帶 level 時 trEvLevel 同 level_for",
           J(heads.sort()) === J(["err", "hl"]) && vm.runInContext("trEvLevel('order_error', { exchange: 'paper' }) === 2 && trEvLevel('order_error', { exchange: 'okx' }) === 1 && trEvLevel('order_error') === 1", ctx), J(heads)); }
-      { // 平倉沒做成的列(spec ctpro-guide-review §7.2、§7.3):不印機器原文
+      { // 平倉沒做成的列:不印機器原文
         const MC = (o) => ({ ts: now - 20, symbol: "MXF,TMF", symbols: "MXF,TMF", exchange: "capital", kind: "manual_close_required", reason: "snapshot_lag", error: "close-all: RAW", ...o });
         const ST = (ex, o) => ({ ts: now - 20, symbol: "*", exchange: ex, error: "close-all: get_positions failed: RAW", ...o });
         const evOf = (env, ui, ...errs) => { ctx.TR = { env, st: { report: { order_errors: errs } }, list: [], ov: { days: 7, ui, uiErr: false } }; ctx.CX_VENUES = { binance: { label: "Binance" } };
@@ -2830,8 +2824,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok("這台電腦:快照落後、排隊、身分三種走 trEventText 那一句,紅字、帶標的,不印原文",
           lag.t === 'tr.ov.evManualCloseLag|{"broker":"tr.ov.brokerCapital"} MXF, TMF' && lag.cls === "err" && /^tr\.ov\.evManualCloseQueued\|/.test(que.t) && idn.t === "tr.ov.evManualClose MXF, TMF — tr.ov.evManualCloseNote"
           && ![lag, que, idn].some((x) => /RAW|evErr/.test(x.t)), J([lag, que, idn]));
-        const odd = evOf("local", [], MC({ exchange: "president", reason: "identity" }))[0], rt = evOf("local", [], MC({ reason: "ctpro_route_unreadable", symbol: "*", symbols: "*" }))[0];
-        ok("認不得的組合照舊印原文(統一沒有身分問題);送單設定讀不到有自己的句子、不印 *", /RAW/.test(odd.t) && rt.t === "tr.ov.evErr — ctp.evRouteBad", J([odd, rt]));
+        const odd = evOf("local", [], MC({ exchange: "president", reason: "identity" }))[0];
+        ok("認不得的組合照舊印原文(統一沒有身分問題)", /RAW/.test(odd.t), J(odd));
         const pf = { ts: now - 20, type: "manual_close_required", data: { exchange: "capital", symbols: "TMF,MXF", reason: "snapshot_lag" } };
         ok("看雲端:平台有同一則就不再畫機器那一列;平台沒有(讀不到、別家、別的商品、前一天的)照畫",
           evOf("cloud", [pf], MC()).length === 1 && evOf("cloud", [], MC()).length === 1 && evOf("cloud", [{ ...pf, data: { ...pf.data, symbols: "TXF" } }], MC()).length === 2
@@ -3170,7 +3164,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console,
       t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: { binance: { label: "Binance" } }, PAPER: "paper", trUnit: () => "TWD", TR_STALE_MS: 600000,
       envHeadState: () => "running", trPlanTotal: () => ({ ok: false, total: { segs: [], missing: true }, mult: "", n: 1 }), trRowTxf: () => null, trDisplay: (n) => n, trFmt2: String, trFmtPrice: String, poOpen() {} });
-    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0; var trCtpCells = () => {};   // CTPro 送單的格子另由 check_shell_ctpro.js 驗\n" + ["trEl", "trStratName", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trMoneyInto", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit", "trVenueKind", "trTwBroker", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "trIsPaper", "trPaperTwOk", "poPartStates", "poSigTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trNetRows", "trWithUnit", "trTwNamesWant", "trTwName", "trTwNameEl"].map(cutF).join("\n"), ctx);
+    vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trStratName", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trMoneyInto", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit", "trVenueKind", "trTwBroker", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "trIsPaper", "trPaperTwOk", "poPartStates", "poSigTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel", "trNetRows", "trWithUnit", "trTwNamesWant", "trTwName", "trTwNameEl"].map(cutF).join("\n"), ctx);
     const now = Math.floor(Date.now() / 1000);
     const V = { credentials: true, pair: true, order: true, account: true };
     // 對帳快照照真的形狀(check_shell_stale_err.js 那一份):口數列 exchange = capital、asset_spec.type = futures_contracts;MXF 只在帳戶上(快照沒有)

@@ -55,13 +55,3 @@
 .pres-found .capl-tx { flex: 1; min-width: 0; }
 .pres-todo .capl-region { margin: var(--space-2) 0 var(--space-4); }
 .pres-seg + .pres-found { margin-top: var(--space-12); }
-/* CTPro 送單設定框(renderer/trade.js trCtpOpen):同一個確認框,寬度同群益開通清單 */
-.del-modal:has(.ctp-setup) { width: min(480px, 92vw); }
-.del-modal:has(.ctp-setup) #del-ok[aria-disabled="true"], .del-modal:has(.ctp-setup) #del-ok[aria-disabled="true"]:hover { background: var(--surface-muted); color: var(--ink-3); border: 1px solid var(--color-greyMedium); cursor: not-allowed; }   /* 前三步沒做完:主鈕 aria-disabled(title 講原因),同 .cap-acts */
-.ctp-setup .cap-x .pf-tbl { margin: var(--space-8) 0; }
-/* 改由 Blave 直接平(trCtpUbDirect):只有〔取消〕與 danger 的「市價平倉並解除」(在 del-alt),主鈕不出 */
-.del-modal:has(.ctp-dir) #del-ok { display: none; }
-/* 改回／直接平的勾選(trCtpOffBox):勾框同策略選擇的 .ps-cb;熱區 44 同 .err-always */
-.del-body .ctp-tick { position: relative; display: flex; align-items: center; gap: var(--space-8); min-height: 32px; margin-top: var(--space-12); color: var(--ink); cursor: pointer; }
-.del-body .ctp-tick::before { content: ""; position: absolute; inset: -6px 0; }
-.ctp-setup .cap-x .pres-todo + .cap-do { margin-top: var(--space-12); }   /* 「沒看到檔案」那句跟清單分開,不像第 4 項的附註(D2 稽核二必改 4) */

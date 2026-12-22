@@ -235,7 +235,7 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   const S = vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + ";STRINGS");
   const src = (a, b) => tr.slice(tr.indexOf(a), tr.indexOf(b, tr.indexOf(a)) + b.length);
   let got = null;
-  vm.runInNewContext(src("function trPushLabels()", "\n}\n") + src("const TR_MENU_KEYS = [", "];") + "\n" + src("const TR_CTPRO_PROD = ", ";") + "\n" + src("const trCtproProd = ", ";\n") + ";trPushLabels();",
+  vm.runInNewContext(src("function trPushLabels()", "\n}\n") + src("const TR_MENU_KEYS = [", "];") + ";trPushLabels();",
     { window: { blave: { platform: "darwin", tradeLabels: (o) => { got = o; } } }, LANG: "zh", t: (k) => S.zh[k] || S.en[k] || k });
   const i = mainSrc.indexOf("let tmLabels = {"), defs = [...mainSrc.slice(i, mainSrc.indexOf("};", i)).matchAll(/(ev_\w+): /g)].map((m) => m[1]);
   const bad = defs.filter((k) => !got || typeof got[k] !== "string" || !/[\u4e00-\u9fff]/.test(got[k]));

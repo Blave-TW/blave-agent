@@ -3690,22 +3690,6 @@ function capitalLocal() {
   });
   return _capitalLocal;
 }
-/* CTPro 送單(ctpro_local.js;畫面 renderer/trade.js trCtp*):IPC 一直註冊,閘門在 ctp-step 的 ctNew(開關裡的券商＋lib 的 B_READY)。
-   打開資料夾只開路徑檔裡那一個(從狀態檔讀),renderer 給不了別的路徑 */
-let _ctpro = null;
-function ctpro() {
-  if (!_ctpro) _ctpro = require("./ctpro_local").createCtpro({
-    host: () => _tradeHost, win: () => WIN,
-    pickDir: async () => { const w = BrowserWindow.getAllWindows()[0]; const r = await dialog.showOpenDialog(w, { properties: ["openDirectory", "createDirectory"] }); return r.canceled ? null : r.filePaths[0]; },
-    openDir: (p) => shell.openPath(p),
-  });
-  return _ctpro;
-}
-/* 路徑檔本身(= runtime ctpro_local 寫的 <base>/credentials/ctpro_route.json):check／start 的閘門讀它,不讀狀態檔——
-   folder 才剛回 OK,狀態檔可能還沒重建,讀快取會讓第一次設定先失敗一次(稽核 ctpro-e-full 第二輪 R1) */
-const ctproRouteFile = () => { try { const r = JSON.parse(fs.readFileSync(path.join(BASE, "credentials", "ctpro_route.json"), "utf8")); return r && typeof r === "object" ? r : null; } catch (_) { return null; } };
-const ctproVenue = () => { const r = ctproRouteFile(); return r && typeof r.venue === "string" ? r.venue : null; };
-const ctproFolder = () => { const c = _tradeHost && (_tradeHost.status().report || {}).ctpro_local; return c && c.route && typeof c.route.folder === "string" ? c.route.folder : null; };
 /* 達錢 TOUCHANCE 行情連接(touchance_local.js;畫面 renderer/touchance.js):只有 Windows 本機走得到,沒有憑證 */
 let _touchance = null;
 function touchance() {
@@ -3717,16 +3701,6 @@ function touchance() {
    旗標關 = IPC 不註冊、補交不跑(解除連接除外);翻開要跟 runtime 的期貨閘門(venue_traits verified_modes)同一版 */
 // = renderer/trade.js SINOPAC_LOCAL_ON(tests/check_shell_sinopac_local.js 釘兩處相同)
 const SINOPAC_LOCAL_ON = true;
-/* CTPro 送單(只在 Windows 電腦版;lib/ctpro_route):過了實測的券商才列進來(例 ["capital"]),空 = 全關。
-   = renderer/trade.js CTPRO_BROKERS(tests/check_shell_ctpro.js 釘兩處相同)。打開要出新版,照 app-release.md 由 Wei 明說 */
-// = lib/ctpro_route.OPEN(三家,Wei 12-22 開永豐);從這裡拿掉一家時 lib／runtime 的 OPEN 也要拿,舊外殼選了它才會被擋下
-const CTPRO_BROKERS = ["capital", "president", "sinopac"];
-/* workspace 的 lib/ctpro_route.B_READY(讀檔、不載入;= runtime ctpro_local.lib_ready):還沒打開時不開新路徑(folder／check／start),
-   畫面也不出入口(renderer trCtpLibReady)。back／close 照舊不看 */
-function ctproLibReady() {
-  // 同 runtime ctpro_local.lib_ready:行首原樣 `B_READY = True`／`B_READY = False`,全檔只能有一行,那一行是 True 才算(稽核 R6-2)
-  try { return JSON.stringify(fs.readFileSync(path.join(WS, "lib", "ctpro_route.py"), "utf8").slice(0, 200000).match(/^B_READY = (True|False)$/gm)) === '["B_READY = True"]'; } catch { return false; }
-}
 let _sinopac = null, _spCloud = null;
 function sinopac() {
   if (!_sinopac) _sinopac = require("./sinopac_local").createSinopac({
@@ -4900,27 +4874,6 @@ app.whenReady().then(() => {
     handle("capl-step", (_e, name, o) => capitalLocal().step(String(name || ""), { afterUnlock: !!(o && o.afterUnlock === true) }), caplDenied);
     handle("capl-old", (_e, remove) => capitalLocal().oldCerts(remove === true), caplDenied);
   }
-  /* CTPro 送單(ctpro_local.js)。開新路徑(folder／check／start)只給開關裡的券商;〔改回直接送單〕(back)與打開資料夾一律給:
-     開關清空之後,已經走 CTPro 的人照樣改得回來(Wei 12-14,稽核 ctpro-e-full 必改 6)。back 對沒開的路徑 runtime 回「已經關著」 */
-  {
-    const ctDenied = { code: "NOT_ALLOWED" };
-    const ctNew = (op, o) => ctproLibReady() && (op === "folder" ? CTPRO_BROKERS.indexOf(o && o.venue) >= 0 : CTPRO_BROKERS.indexOf(ctproVenue()) >= 0);
-    handle("ctp-step", (_e, op0, o) => {
-      const op = typeof op0 === "string" ? op0 : "";   // 先正規化再比:["folder"] 這種值不能用別的名字過閘(稽核 S5)
-      if (["folder", "check", "start", "back", "close"].indexOf(op) < 0) return ctDenied;
-      // close(暫停中〔關閉部位〕,一個商品)跟 back 一樣不看開關:已經走 CTPro 的人照樣平得掉;runtime 另要路徑開著、有 HALT
-      if (op === "close") return ctpro().step("close", { root: o && typeof o.root === "string" ? o.root : "" });
-      return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true), ctproOff: !!(o && o.ctproOff === true) });
-    }, ctDenied);
-    handle("ctp-open", () => ctpro().open(ctproFolder()), false);
-    // 設定框第 3 步「螢幕太矮」(D1 v2 §2.2):主螢幕可用高度(DIP)與縮放;只有 Windows 有 CTPro。顯示設定只開這一個固定網址
-    handle("ctp-screen", () => {
-      if (process.platform !== "win32") return null;
-      const d = require("electron").screen.getPrimaryDisplay();
-      return { h: d.workAreaSize.height, scale: d.scaleFactor };
-    }, null);
-    handle("ctp-display", () => (process.platform === "win32" ? shell.openExternal("ms-settings:display").then(() => true, () => false) : false), false);
-  }
   // 達錢行情連接(touchance_local.js):check／start／stop 三個字,其他一律 BAD_ARGS;非 Windows 回 NOT_WINDOWS
   handle("tc-step", (_e, op) => touchance().step(String(op || "")), { code: "NOT_ALLOWED" });
   // 永豐本機(sinopac_local.js)只在 SINOPAC_LOCAL_ON 開著時註冊:旗標關 = 主行程這一層也到不了
@@ -5486,14 +5439,6 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_manual_close_required_queued: "Capital positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders in Capital's trading software before closing there.",
   ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders in Capital's trading software before closing there.",
   ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
-  ev_ctpro_off: "CTPro disabled {file}", ev_ctpro_off_n: "{prod} no longer follows lot changes, including exits.",
-  ev_ctpro_lag: "CTPro behind for 10 minutes", ev_ctpro_lag_n: "{prod} not filled after 10 minutes. Exits rely on the file, so none ran meanwhile.",
-  ev_ctpro_short: "{prod} doesn’t match the target after CTPro restore", ev_ctpro_short_n: "Holds {held}, target {tgt}.",
-  ev_ctpro_over: "{prod} holds more than the target", ev_ctpro_over_n: "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra {n} at the broker.",
-  ev_ctpro_reentered: "{prod} re-entered per the strategy", ev_ctpro_reentered_n: "After the account fell short of the book, the strategy set CTPro’s target to {tgt}. To stop, press Pause Trading.",
-  ev_ctpro_owner_unknown: "Can’t read account settings: Taiwan index futures lots on hold", ev_ctpro_owner_unknown_n: "CTPro holds the last lots, and no stop will exit. To close, press “Pause Trading”, turn off “交易進行中” (trading on) in CTPro, then close at the broker.",
-  ev_ctpro_mismatch: "{prod} still doesn’t match the target", ev_ctpro_mismatch_n: "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on.",
-  prod_TXF: "Full-size", prod_MXF: "Mini", prod_TMF: "Micro",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_far_n: "The trading computer's clock is over an hour off. New positions are paused, and closes wait until it shows the market open. Turn on automatic time to resume.",
@@ -6221,27 +6166,9 @@ function cloudConnectArgs(a) {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "ctpro_lag", "ctpro_off", "ctpro_short", "ctpro_over", "ctpro_mismatch", "ctpro_reentered", "ctpro_owner_unknown", "accounts_runtime_missing"];   // 全部二十二型(標籤用)
-// order_unconfirmed、台指期那三種(manager/reconciler KIND_*)與 CTPro 那兩型跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
-const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "ctpro_lag", "ctpro_off", "ctpro_owner_unknown"];
-/* CTPro 停用了策略(lib/ctpro_route.check_disabled):機器端寫 kind ctpro_lag + why ctpro_disabled,將來改名 ctpro_off 也認(D1 v2 §4)。
-   = renderer/trade.js trCtproOff(tests/check_shell_ctpro.js 釘兩處相同)。偵測到就 P1;其他 ctpro_lag 只有 p1 那列叫(過寬限那列 P2,只進事件列) */
-const p1CtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
-/* 開關名單外、而且這台也沒在走 CTPro 的券商不叫(開關清空之後已經走 CTPro 的人照樣叫,Wei 12-14);
-   再寫一次的停用列(again:送單路徑關掉又打開、被 5 列擠掉後補回)同一次停用已經叫過 */
-const p1CtproRouted = (r, venue) => { const rt = r && r.ctpro_local && r.ctpro_local.route; return !!rt && typeof rt === "object" && rt.on === true && rt.venue === venue; };
-const p1CtproType = (e, r) => {
-  // why recovered_short:CTPro 恢復後帳上跟寫進檔案的口數不同(Wei 12-14,P1),標題與內文另一組
-  // why unexplained:暫停解除後帳上仍對不上、每小時一則(manager/reconciler _ctpro_claim,Wei 12-18):比每個目標都多(over,舊列沒帶當多)
-  // 是 ctpro_over(講不能留自己的口數),在 0 的另一邊或送單中比目標少是 ctpro_mismatch(設計師 12-18 分 key)
-  // kind ctpro_owner_unknown:帳戶設定檔讀不到滿 10 分鐘、台指期停止改口數(manager/reconciler,稽核 int025 P3-B;不是一筆拒單)
-  const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_owner_unknown" ? "ctpro_owner_unknown"
-    : e && e.kind === "ctpro_lag" && e.why === "manual_short" ? (e.state === "reentered" ? "ctpro_reentered" : "quiet")   // 其餘 state 只進事件列、不叫(= api ctpro_manual_short P3)
-    : e && e.kind === "ctpro_lag" ? (e.p1 !== true ? "quiet" : e.why === "recovered_short" ? "ctpro_short"
-    : e.why === "unexplained" ? (e.over === false ? "ctpro_mismatch" : "ctpro_over") : "ctpro_lag") : null;
-  return k && ((CTPRO_BROKERS.indexOf(e.exchange) < 0 && !p1CtproRouted(r, e.exchange)) || e.again === true) ? "quiet" : k;
-};
-const CTPRO_ROOT_RE = /^(TXF|MXF|TMF)$/;
+  "accounts_runtime_missing"];   // 全部十五型(標籤用)
+// order_unconfirmed、台指期那三種(manager/reconciler KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
+const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"];
 // accounts_runtime_missing 的 reason(runtime/portfolio_reporter):runtime = lib 不夠新或握手不成立、unset = 對帳器沒帶帳戶退 78、venue = 這台跑不了那家
 const P1_AMR_REASONS = ["runtime", "unset", "venue"];
 // 時鐘量不到那型的情境(列上的 clock,manager/reconciler):內文照它選三句之一(far 才講新倉暫停),同 api _CLOCK_UNCHECKED_EN
@@ -6275,8 +6202,7 @@ const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload
 // 接回:對帳器過了帳戶守門才發的那一版(gated);沒帶這欄的舊 lib 讀到就發,不算接回
 const p1Recovered = (ev) => ev.type === "exchange_recovered" && !!ev.payload && ev.payload.gated === true && typeof ev.payload.venue === "string" && TT.VENUE_ID.test(ev.payload.venue);
 // 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
-// ctpro_reentered:手動平倉改帳後 Blave 照策略重新進場、目標已寫進 CTPro(manager/reconciler _ctpro_reentered,Wei 12-18 要推播;P2,不亮紅點)
-const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized", "ctpro_reentered"];
+const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized"];
 // protect_not_resized 照 reason 選內文(其餘 = failed,照 change 選 _up／_down);restored 等另有標題
 const PROTECT_REASONS = ["partial", "restored", "rejected", "rejected_gave_up", "locked_full", "locked"];
 const PROTECT_P1 = ["rejected", "rejected_gave_up", "locked_full"];   // 同 api level_for
@@ -6305,11 +6231,6 @@ function p1Fill(note, p, venue) {
   const m = typeof p.minutes === "number" && isFinite(p.minutes) && p.minutes >= 0 ? Math.floor(p.minutes) : 0, h = Math.floor(m / 60);
   const d = String((h ? (m % 60 ? tmLabels.dur_hour_min : tmLabels.dur_hour) : tmLabels.dur_min) || "").replace("{h}", String(h)).replace("{m}", String(h ? m % 60 : m));
   const sym = String(p.symbol || "").replace(/@spot$/, "").slice(0, 40), side = (p.side === "long" ? tmLabels.side_long : p.side === "short" ? tmLabels.side_short : uiLang === "zh" ? "" : tmLabels.side_none) || "";
-  // CTPro 那兩型:{file} = 訊號檔名(Blave_TMF)、{prod} = 商品名(微台);root 不是 TXF／MXF／TMF 就沒有 root,兩格留空
-  const root = typeof p.root === "string" ? p.root : "", prod = (root && tmLabels["prod_" + root]) || root;
-  const sgn = (n) => (Number.isInteger(n) ? (n > 0 ? "+" + n : n < 0 ? "\u2212" + Math.abs(n) : String(n)) : "");   // 負號 U+2212(UX 稽核 F5)
-  note = note.replace(/\{file\}/g, () => (root ? "Blave_" + root : "")).replace(/\{prod\}/g, () => prod)
-    .replace(/\{held\}/g, () => sgn(p.held)).replace(/\{tgt\}/g, () => sgn(p.target)).replace(/\{n\}/g, () => (Number.isInteger(p.n) ? String(p.n) : ""));
   return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
     .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "");
 }
@@ -6382,9 +6303,8 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
     if (!(ts > (mark.err == null ? -1 : mark.err))) continue;
     if (ts > top) top = ts;
     // manual 停車的第一列不叫:同一刻的 HALT 已經叫了(只有部位表那句用它)
-    const ct = p1CtproType(e, r);
-    if (mark.err != null && nowS - ts <= 900 && !(e.kind === "order_unconfirmed" && e.manual === true && e.stuck !== true) && !p1CloseDeferred(e) && !p1Quiet(e) && ct !== "quiet" && !(ct && e.released === true)) {
-      const mc = p1ManualClose(e), type = ct || (mc ? "manual_close_required" : P1_ERR_KINDS.indexOf(e.kind) >= 0 ? e.kind : "order_error");
+    if (mark.err != null && nowS - ts <= 900 && !(e.kind === "order_unconfirmed" && e.manual === true && e.stuck !== true) && !p1CloseDeferred(e) && !p1Quiet(e)) {
+      const mc = p1ManualClose(e), type = mc ? "manual_close_required" : P1_ERR_KINDS.indexOf(e.kind) >= 0 ? e.kind : "order_error";
       // 模擬帳戶的拒單、休市被拒且這次暫停已撤回(halt_lifted)的列是 P2(api level_for),本機不叫、只進事件列;帶 kind 的那幾型照舊 P1
       if (type === "order_error" && (e.exchange === "paper" || e.halt_lifted === true)) continue;
       // silent 只認拒單(同 api):機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
@@ -6394,13 +6314,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       // 舊機器每小時一列時代的 3300 秒吃掉
       out.show.push({ type, ts, cool: type === "order_error" && typeof e.since === "string" ? null : p1CoolKey(type, e),
         payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
-          ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}),
-          ...(ct && CTPRO_ROOT_RE.test(String(e.symbol)) ? { root: e.symbol } : {}),
-          ...((ct === "ctpro_short" || ct === "ctpro_over" || ct === "ctpro_mismatch") && Number.isInteger(e.held) && Number.isInteger(e.target) ? { held: e.held, target: e.target } : {}),
-          ...(ct === "ctpro_reentered" && Number.isInteger(e.target) ? { target: e.target } : {}),   // 重新進場寫給 CTPro 的口數(UX 稽核 F6)
-          // 比目標多:要平幾口(n)與算它的那個目標(far,機器端 _ctpro_claim);舊列沒存 n 時照帳上減檔案目標算(只在 ctpro-test 出現過)
-          ...(ct === "ctpro_over" && Number.isInteger(e.held) && (Number.isInteger(e.n) || Number.isInteger(e.target))
-            ? (Number.isInteger(e.n) ? { n: e.n, ...(Number.isInteger(e.far) ? { target: e.far } : {}) } : { n: Math.abs(e.held - e.target) }) : {}) } });
+          ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
     }
   }
   out.err = top < 0 ? 0 : top;
@@ -6548,10 +6462,8 @@ function p1Sync() {
   for (const e of show) {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
-    // CTPro 那兩型照商品分:同一輪兩個商品被停用,兩則都要叫(稽核 ctpro-e-part1 A2)
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason
-      : (e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered") && e.payload && e.payload.root ? ":" + e.payload.root : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
+    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
@@ -6576,7 +6488,7 @@ function p1Sync() {
       : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : star ? "_star" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
-    const title = e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" || e.type === "ctpro_over" || e.type === "ctpro_mismatch" || e.type === "ctpro_reentered" ? p1Fill(head, e.payload) : hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
+    const title = hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
@@ -6590,7 +6502,7 @@ function p1Sync() {
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
       : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
-    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym && e.type !== "ctpro_off" && e.type !== "ctpro_owner_unknown" ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
+    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type);
     if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);

@@ -233,7 +233,7 @@ const J = JSON.stringify;
   ok("A1 IPC 接線:兩支都走 handle()(只收自家頁面),拒絕回 null／[];preload 開兩支",
     /handle\("library-purchases", \(\) => libraryPurchases\(\), null\);/.test(mainSrc) && /handle\("library-owned-opened", \(_e, id\) => libraryOwnedOpened\(id\), \[\]\);/.test(mainSrc)
     && /libraryPurchases: \(\) => ipcRenderer\.invoke\("library-purchases"\),/.test(pre) && /libraryOwnedOpened: \(id\) => ipcRenderer\.invoke\("library-owned-opened", id\),/.test(pre));
-  // 合進 int/023 後名單照 api 順序:pick_fix_ask → cfg_*(connect-autosave)→ lib_owned_open → ctpro_*,它不再是最後一個;仍釘它的位置(緊接 cfg_start_nogo 與自己那行註解之後)
+  // 合進 int/023 後名單照 api 順序:pick_fix_ask → cfg_*(connect-autosave)→ lib_owned_open,它不再是最後一個;仍釘它的位置(緊接 cfg_start_nogo 與自己那行註解之後)
   ok("A1 埋點:feature_used 名單有 lib_owned_open(接在 cfg_start_nogo 後、不帶屬性),≤16 字", /"cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo",\n[^\n]*\n    "lib_owned_open",\n/.test(tele) && "lib_owned_open".length <= 16
     && /libTrack\("lib_owned_open"\);/.test(cutFn(lib, "libOwnedTry")));
 

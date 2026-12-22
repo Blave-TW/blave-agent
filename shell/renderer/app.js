@@ -269,9 +269,10 @@ function cmdLine(kind) {
 let HINT = null;
 /* 所有登入都走這裡:換 token 前手機對話是開著的(main.js startOAuth 照登出關掉了),登入完成那一刻講一句,不然他拿起手機才發現連不上 */
 async function oauthStart(lang, intent) {
+  const off = phNoPlan() ? "ph.offRelogin.plan" : "ph.offRelogin";   // 登入前讀:換 token 會把方案狀態清掉
   const r = await window.blave.startOAuth(lang, intent);
   if (typeof frAuthNew === "function") frAuthNew();   // 換了 token:首開的付款意圖作廢(可能換了帳號;renderer/firstrun.js)
-  if (r && r.phoneOff) setHint({ text: t("ph.offRelogin") });
+  if (r && r.phoneOff) { r.phoneOff = off; setHint({ text: t(off) }); }
   return r;
 }
 function setHint(h) {
@@ -870,7 +871,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 24], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 23], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(每個名字的語意在 api/openclaw/desktop_telemetry_registry.json):交白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    props 只有 chat_sent 帶 { src }(這句從哪送出,shell/telemetry.js FEATURE_EXTRA 驗;每個 src 各一列),其他名字不帶。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
@@ -924,6 +925,7 @@ function mvBlock(mk) {
 // lucide smartphone(線寬由 CSS 給 1.75):分頁上的手機記號、+N 選單列、「來自手機」標籤共用這一顆
 const PHONE_IC = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></svg>';
 let PH = null, PH_BUSY = false, PH_WAIT = null, PH_ERR = "", PH_PHONES = null, PH_QUIET = false, PH_ASKED = "";
+const phNoPlan = () => !!PH && PH.signedIn === true && PH.plan === false;   // 只有方案閘開著、這個帳號沒有方案時才會是 true;閘關著 api 一律回有
 async function phStateLoad() { try { PH = await window.blave.relayState(); } catch (_) { PH = null; } return PH; }
 async function phLoad() {
   await phStateLoad();
@@ -1206,7 +1208,7 @@ function privPaint() {
   { const col = mk("div"); col.append(mk("h6", "", off ? t("priv.collect.hOff") : t("priv.collect.h")));
     PRIV_COLLECT.forEach(([gh, keys]) => {
       const g = mk("div", "priv-g"), ul = mk("ul"); g.append(mk("p", "priv-gh", t(gh)));
-      keys.filter((k) => (k !== "priv.c.feat.16" || (typeof udOn === "function" && udOn())) && (k !== "priv.c.feat.19" || (typeof teamOn === "function" && teamOn())) && (k !== "priv.c.feat.22" || (typeof CTPRO_BROKERS !== "undefined" && (trCtpAny() || trCtpAnyRouted())))).forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);   // 第 16 條是資料頁、第 19 條是團隊:各自的總開關關著不列
+      keys.filter((k) => (k !== "priv.c.feat.16" || (typeof udOn === "function" && udOn())) && (k !== "priv.c.feat.19" || (typeof teamOn === "function" && teamOn()))).forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);   // 第 16 條是資料頁、第 19 條是團隊:各自的總開關關著不列
     });
     two.append(col); }
   box.append(two, mk("p", "priv-fine", off ? t("priv.kept") : t("priv.fine")));
@@ -4905,7 +4907,7 @@ function blaveLoginFlow(card) {
       oauthPending = false; waitChanged(); hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
       mpInit("blave");                         // 失效期間型錄抓回來是空的
       // 手機對話被關掉那句:setHint 寫不到這張卡,人又正看著它,接在同一行(CJK 句號結尾直接接)
-      const okText = () => { const a = t("fault.authOk"); return lr && lr.phoneOff ? a + (/[。！？]$/.test(a) ? "" : " ") + t("ph.offRelogin") : a; };
+      const okText = () => { const a = t("fault.authOk"); return lr && lr.phoneOff ? a + (/[。！？]$/.test(a) ? "" : " ") + t(lr.phoneOff) : a; };
       card.set(sysLz(() => (resendState(card, okText))));
       acctPrecheck();
     } catch (e) {
