@@ -9,6 +9,8 @@ poll (_ctpro_tamper_poll) run against one virtual clock; Shioaji and CTPro are f
      before (flat and held); CTPro holding all day with nothing written adds none; the worst day CTPro can make (a new
      target every 3 minutes, never followed) stops asking at QUERY_SOFT and stays under QUERY_HARD; past QUERY_HARD
      nothing is asked
+  E  past QUERY_HARD (`maintenance: budget`) Blave cannot see the account: a new entry is refused with the direct path's
+     words, an exit and the closes' 0 are still written
 
 Run: cd blave-agent && .venv/bin/python tests/check_ctpro_sinopac_reads.py
 """
@@ -180,7 +182,7 @@ FLAG_SEEN = [0]
 
 def run(start, hours, net, plan=(), route=True, used=0):
     """The worker from `start` for `hours`, the reconciler polling beside it. net(t): what the broker holds. plan:
-    [(time, target)] written for CTPro. Returns the Api (its reads and query count)."""
+    [(time, target[, base 0])] written for CTPro. Returns the Api (its reads and query count)."""
     clock.t, clock.stop_at, clock.polled = start, start + hours * 3600, 0.0
     for p in (cr.STATE_PATH, cr.ROUTE_PATH, cr.signal_path("TMF", FOLDER), "manager/order_errors.json", w.COUNT_PATH,
               w.OUT_PATH, w.RETRY_PATH, w.REFRESH_FLAG, vault.LAST_ORDER_PATH):
@@ -205,7 +207,8 @@ def run(start, hours, net, plan=(), route=True, used=0):
 
     def poll():
         while todo and todo[0][0] <= clock.t:
-            cr.write_target("sinopac", "TMF", todo.pop(0)[1], base=0, source="reconciler", lots_cap=10)
+            _, target, base = (*todo.pop(0), 0)[:3]
+            cr.write_target("sinopac", "TMF", target, base=base, source="reconciler", lots_cap=10)
         rc._ctpro_tamper_poll()
         FLAG_SEEN[0] += os.path.exists(w.REFRESH_FLAG)
         n = len(rows())
@@ -277,10 +280,62 @@ check(w.QUERY_SOFT <= min(worst) and max(worst) < w.QUERY_HARD - 100, "D4 a new 
       "QUERY_SOFT, the day stays under QUERY_HARD", worst)
 api = run(at(9), 1, lambda t: 0, [(at(9, 10), 1)], used=w.QUERY_SOFT + 1)
 check(FLAG_SEEN[0] == 0 and not [t for t in api.reads if at(9, 10) < t < at(9, 14)], "D5 past QUERY_SOFT: no early read asked", api.reads)
-api = run(at(9), 1, lambda t: 0, [(at(9, 10), 1)], used=w.QUERY_HARD)
+api = run(at(9), 1, lambda t: 0, [(at(9, 10), 1, 1)], used=w.QUERY_HARD)   # a target already in the file
 check(FLAG_SEEN[0] == 0 and api.queries <= 4, "D6 past QUERY_HARD: none, the login's confirm reads only", api.queries)
 
 check(getattr(cr, "REREAD_BELOW", None) == w.QUERY_SOFT, "D7 the ask stops where the worker slows down (QUERY_SOFT)")
+
+print("== E past QUERY_HARD")
+
+
+def put(target, base, source="reconciler"):
+    clock.t += 120   # past the 30 s throttle
+    w._PUB["snap"] and w._publish(w._PUB["snap"], "positions", None, clock.t)   # the worker's restamp
+    try:
+        cr.write_target("sinopac", "TMF", target, base=base, source=source, lots_cap=10)
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+    return cr.file_target(cr.read_signal("TMF", FOLDER))
+
+
+def budget(used, held):
+    run(at(9), 0.2, lambda t: held, used=used)
+    held and put(held, held)   # the file where the account is, as after the setup
+    return account_sinopac._read_snapshot().get("maintenance")
+
+
+WORDS = "Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照常"
+m = budget(w.QUERY_HARD, 0)
+got = put(1, 0)
+check(m == "budget" and isinstance(got, str) and WORDS in got and not os.path.exists(cr.signal_path("TMF", FOLDER)),
+      "E1 the worker reads the account no more today: a new entry is not written for CTPro, said as the direct path says it", (m, got))
+check(WORDS.split("：")[1] in open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read(),
+      "E2 …the direct path's own sentence (sinopac_worker)")
+m = budget(w.QUERY_HARD, 2)
+got = (put(3, 2), put(1, 2), put(-1, 1), put(0, 1))
+check(m == "budget" and WORDS in str(got[0]) and got[1] == 1 and WORDS in str(got[2]) and got[3] == 0,
+      "E3 …an add and a flip refused, an exit and 0 written", (m, got))
+got = []
+for src in cr.USER_CLOSES:
+    budget(w.QUERY_HARD, 2)
+    guard.trip_halt("test", "user")
+    guard.grant_halt_closes(src)
+    got.append(put(0, 2, src))
+    guard.clear_halt("test")
+check(got == [0, 0], "E4 …〔關閉部位〕 and 全部平倉 write their 0", got)
+m = budget(w.QUERY_HARD - 30, 0)
+got = put(1, 0)
+check(m is None and got == 1, "E5 before QUERY_HARD: an entry is written", (m, got))
+budget(w.QUERY_HARD, 0)
+os.remove(w.OUT_PATH)
+clock.t += 120
+got = None
+try:
+    cr.write_target("sinopac", "TMF", 1, base=0, source="reconciler", lots_cap=10)
+    got = cr.file_target(cr.read_signal("TMF", FOLDER))
+except Exception as e:
+    got = repr(e)
+check(got == 1, "E6 no snapshot (the worker is down) is not 'past the limit': the reconciler's own gates judge that", got)
 
 print(f"\ncheck_ctpro_sinopac_reads: {red} FAILED" if red else "\ncheck_ctpro_sinopac_reads: all ok")
 sys.exit(1 if red else 0)

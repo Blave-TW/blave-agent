@@ -258,6 +258,23 @@ def _gates(venue, root, base, target, source):
                                f"not written for CTPro. Trading is paused. Only the user resumes trading "
                                f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
                                f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
+        if intent == "entry":
+            _check_reads_left(venue, fields)
+
+
+def _check_reads_left(venue, fields):
+    """永豐's worker reads the account no more today (past its QUERY_HARD, snapshot `maintenance` "budget"): Blave would
+    not see what CTPro does with a new entry, and the direct path refuses one too, in these words (sinopac_worker.
+    execute). An unreadable snapshot is not that: the round's own checks judge it."""
+    import importlib
+    try:
+        acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}")
+        spent = acct._read_snapshot().get("maintenance") == "budget"
+    except Exception:
+        return
+    if spent:
+        guard.audit("order_denied_query_budget", **fields)
+        raise RuntimeError("Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照常")
 
 
 def _load_state(strict=False):
