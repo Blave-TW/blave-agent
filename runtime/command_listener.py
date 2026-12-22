@@ -2277,8 +2277,11 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
         # nothing bound here: the first bind is the original account, as before (spec §3.1), every platform
         out = _cmd_credentials({"env": env}, _hl_commit=_hl_commit)
         return {**out, "account": venue} if isinstance(out, dict) else out
-    if account == "new" and _hl_commit is not None:   # the api's word is the one its key was made under
-        hyperliquid_connect.admit_commit(_hl_commit, {a for a, r in rows.items() if r.get("bound")})
+    if account == "new" and _hl_commit is not None and hyperliquid_connect.admit_commit(
+            _hl_commit, {a for a, r in rows.items() if r.get("bound")}):
+        # it takes the paper account's place: the bind that evicts, as any other change of exchange
+        out = _cmd_credentials({"env": env}, _hl_commit=_hl_commit)
+        return {**out, "account": venue} if isinstance(out, dict) else out
     if not _accounts_platform_open():
         raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
     if account == "new":

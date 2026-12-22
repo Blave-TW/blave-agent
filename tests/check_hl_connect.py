@@ -27,6 +27,8 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     bound account has its key, or none is bound
   W another exchange bound between the keygen and the signature: can_add is asked again before .env is written →
     refused SINGLE_ONLY, the other exchange untouched, the approved wallet still to be revoked
+  M only the paper account, off the list, a cloud machine: waiting, expired, refused or failed it stays as it is; bound,
+    Hyperliquid takes its place (one account, paused); a Windows cloud machine refuses
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
 
@@ -210,7 +212,7 @@ check(isinstance(r, ValueError) and snap() == before, "K desktop: refused (the a
 _gates = (cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib)
 cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = lambda: True, lambda v, rows: None, lambda: cl
 _env = raw(P(".env"))
-for label, keys in (("Binance", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"), ("only the paper account", "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"),
+for label, keys in (("Binance", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"), ("paper and Binance", "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\nBINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"),
                     ("another Hyperliquid account", f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{MAIN2}\n")):
     with open(P(".env"), "wb") as fh:
         fh.write(_env + keys.encode())
@@ -224,17 +226,6 @@ for label, keys in (("Binance", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"), ("
     except ValueError as e:
         got = e
     check(got is None, "K …can_add true passes", got)
-hc.CAN_ADD_IGNORES, _ignores = frozenset({"paper"}), hc.CAN_ADD_IGNORES   # what one ruling on paper would change
-got = []
-for keys in (b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n", b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\nBINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"):
-    with open(P(".env"), "wb") as fh:
-        fh.write(_env + keys)
-    try:
-        got.append(hc._precheck("new", False))
-    except ValueError as e:
-        got.append(str(e)[:11])
-hc.CAN_ADD_IGNORES = _ignores
-check(got == [None, "SINGLE_ONLY"], "K CAN_ADD_IGNORES {paper}: paper alone no longer counts, a real one beside it does", got)
 with open(P(".env"), "wb") as fh:
     fh.write(_env)
 check(hc._precheck("new", False) is None and hc._precheck("new") is None,
@@ -1183,6 +1174,83 @@ machine("SINOPAC_API_KEY=a\nSINOPAC_SECRET_KEY=b\n")   # 永豐 odd-lot keys: no
 new = connect(can_add=False)
 hc.confirm_tick()
 check(finals() == [("bound", None, "hyperliquid")], "W keys of a dormant exchange do not count as an account", finals())
+
+# ── M only the paper account here, off the list (Wei 2026-12-22): Hyperliquid replaces it, once it is bound ────────
+PAPER = "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"
+CONFIG = P("manager", "portfolio_config.json")
+
+
+def paper(**kw):
+    machine(PAPER)
+    with open(CONFIG, "w") as fh:
+        json.dump({"amounts": {"s1": 100}, "exchanges": {"s1": "paper"}}, fh)
+    return connect(**kw)
+
+
+def bound():
+    return sorted(a for a, row in cl._account_rows().items() if row["bound"])
+
+
+def still_paper():
+    return bound() == ["paper"] and env_lines() == {"blave_api_key": "data", "PAPER_API_KEY": "p", "PAPER_SECRET_KEY": "p"} \
+        and not os.path.exists(HALT) and load(CONFIG)["exchanges"] == {"s1": "paper"}
+
+
+new = paper(can_add=False)
+check(isinstance(new, str) and still_paper(), "M a connect waits to be signed: the paper account trades on", new)
+ROLES[new] = ("missing", None)
+hc.confirm_tick()
+got = [still_paper()]
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 1
+hc.confirm_tick()
+hc._now = real_now
+check(got == [True] and finals() == [("expired", None, "new")] and still_paper(), "M not signed, then expired → paper as it was", (got, finals()))
+for code in ("NOT_MAIN_ACCOUNT", "NO_ACCOUNT", "MODE_UNSUPPORTED"):
+    paper(can_add=False)
+    CONFIRM["answer"] = code + ": x"
+    hc.confirm_tick()
+    CONFIRM["answer"] = None
+    check(finals() == [("refused", code, "new")] and still_paper(), f"M signed but refused ({code}) → paper as it was", finals())
+paper(can_add=False)
+hc.atomic_file.replacing = _env_fails
+hc.confirm_tick()
+hc.atomic_file.replacing = real_replacing
+check(finals() == [("refused", "UNKNOWN", "new")] and bound() == ["paper"] and not load(VAULT)["keys"],
+      "M .env could not be written → the paper account is still the one here", (finals(), bound()))
+new = paper(can_add=False)
+hc.confirm_tick()
+check(finals() == [("bound", None, "hyperliquid")] and bound() == ["hyperliquid"] and not any(k.startswith("PAPER") for k in env_lines())
+      and env_lines()["HYPERLIQUID_SECRET_KEY"] == f"vault:{new}" and signs("HYPERLIQUID") == "ok",
+      "M signed → Hyperliquid in the paper account's place, one account", (finals(), bound()))
+check(os.path.exists(HALT) and load(CONFIG)["exchanges"] == {"s1": ""} and load(P("manager", "credentials.ui.json"))["ids"] == ["hyperliquid"],
+      "M …paused as in any change of exchange, nothing routed to paper any more", load(CONFIG))
+paper(can_add=False)
+with open(P(".env"), "w") as fh:
+    fh.write("blave_api_key=data\n" + OKX)   # OKX bound over paper meanwhile
+hc.confirm_tick()
+check(finals() == [("refused", "SINGLE_ONLY", "new")] and bound() == ["okx"], "M a real exchange bound over paper meanwhile → refused, it stays", (finals(), bound()))
+machine()
+connect(can_add=False)
+with open(P(".env"), "a") as fh:
+    fh.write(PAPER)
+hc.confirm_tick()
+check(finals() == [("bound", None, "hyperliquid")] and bound() == ["hyperliquid"], "M paper bound meanwhile → replaced all the same", (finals(), bound()))
+paper(can_add=True)
+hc.confirm_tick()
+check(finals() == [("bound", None, "hyperliquid__a2")] and bound() == ["hyperliquid__a2", "paper"] and not os.path.exists(HALT),
+      "M on the list: added beside paper, as before", (finals(), bound()))
+_platform, cl._accounts_platform_open = cl._accounts_platform_open, lambda: False   # a Windows cloud machine
+r = paper(can_add=False)
+got = (str(r)[:11], still_paper(), load(PUBLIC) if os.path.exists(PUBLIC) else None)
+cl._accounts_platform_open = _platform
+check(got == ("SINGLE_ONLY", True, None), "M a Windows cloud machine still refuses, nothing made", got)
+machine(PAPER)
+with open(P("manager", "accounts.json"), "w") as fh:
+    json.dump({"accounts": {"paper": {"venue": "paper", "name": "P", "kind": "normal"},
+                            "okx": {"venue": "okx", "name": "O", "kind": "normal"}}, "seq": 2}, fh)
+r = connect(can_add=False)
+check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:"), "M a machine that keeps several accounts cannot swap one: refused", r)
+os.remove(CONFIG)
 machine()
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
 

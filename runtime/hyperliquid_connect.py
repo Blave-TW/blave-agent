@@ -462,40 +462,48 @@ def _bound_main(account):
     return None
 
 
-# exchanges whose account does not count as "one already here" for can_add. Wei has not ruled on paper: {"paper"} here
-# lets a machine with only the paper account add Hyperliquid beside it.
-CAN_ADD_IGNORES = frozenset()
+# exchanges whose account a user off the list need not unbind first: on a Linux cloud machine that holds nothing else,
+# Hyperliquid takes its place (Wei 2026-12-22)
+CAN_ADD_IGNORES = frozenset(("paper",))
 
 
 def _admit_add(bound, can_add):
-    """A new connect beside the accounts bound here: SINGLE_ONLY unless the api said this user may hold several. Asked
-    before the key is made and again before .env is written: another exchange may have been bound while the user was at
-    the signing page (audit hl-api-026 P2-4)."""
-    if can_add is not True and {a for a in bound if _cl().venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
-        raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
+    """A new connect where `bound` accounts are: False = it is added beside them (the api said this user may hold
+    several; or there is none), True = it takes the place of the paper account, SINGLE_ONLY otherwise. Asked before the
+    key is made and again before .env is written: what is bound may have changed while the user was at the signing page
+    (audit hl-api-026 P2-4)."""
+    cl = _cl()
+    if can_add is True or not bound:
+        return False
+    if {cl.venue_traits.venue_of(a) for a in bound} <= CAN_ADD_IGNORES and not _local() and cl._accounts_platform_open() \
+            and not cl._multi_account():
+        return True
+    raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
 
 
 def admit_commit(agent, bound, evicting=False):
-    """command_listener's flagged commit of a new account, `bound` = the accounts it would sit beside; `evicting` = the
-    write would take them out (one bound since the commit looked): never that, the next look starts over."""
+    """command_listener's flagged commit of a new account, `bound` = the accounts it would sit beside: True = it
+    replaces them (_admit_add). `evicting` = the write is about to take them out: only when that is what it does; one
+    bound since the commit looked stays, and the next look starts over."""
     meta = read_public()["pending"].get(agent)
-    if isinstance(meta, dict) and meta.get("account") == "new":
-        _admit_add(bound, meta.get("can_add"))
-        if evicting and bound:
-            raise ValueError("UNKNOWN: another exchange was bound just now — not saved this time")
+    if not isinstance(meta, dict) or meta.get("account") != "new":
+        return False
+    replaces = _admit_add(bound, meta.get("can_add"))
+    if evicting and bound and not replaces:
+        raise ValueError("UNKNOWN: another exchange was bound just now — not saved this time")
+    return replaces
 
 
 def _precheck(account, can_add=None):
     """The bind's refusals a machine can tell before a key exists (§3.9 B), so nothing is left on chain. Returns the
     main address a renewal must keep (None for a new account). `can_add`: the api says this user may hold more than
-    one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one). Only true
-    passes; not there = no."""
+    one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one, unless it is the
+    paper account, which this one replaces). Only true passes; not there = no."""
     cl = _cl()
     rows = cl._account_rows()
     bound = {a for a, r in rows.items() if r.get("bound")}
     if account == "new":
-        _admit_add(bound, can_add)
-        if bound:
+        if bound and not _admit_add(bound, can_add):
             if not cl._accounts_platform_open():
                 raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
             why = cl._new_account_refusal(HL, rows)
