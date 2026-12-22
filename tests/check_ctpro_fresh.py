@@ -373,6 +373,17 @@ for v in VENUES:
         got = (back(v), file_now())
         check(got == ("MISMATCH", left), f"B2 {v}: …CTPro fills it {fill} s after 改回 was pressed: refused, the lot shown"
               + (" and the file left alone (a 0 would sell it)" if left else ""), got)
+    worker_live = worker_tick   # the reconciler books each fill as it is read
+    worker_tick = lambda: (worker_live(), BOOK.update(TMF=held_at(W["last"])) if W else None)
+    for file, fill, left, exits in ((1, 3, 1, []), (2, 3, 2, []), (1, 24, 0, ["TMF"])):
+        setup(v, 0, file, 90)
+        broker(v, [(fill, 1)], 5)
+        r = cr._setup_cli(["back", v])
+        got = (r["code"], r.get("exits"), BOOK["TMF"], file_now())
+        check(got == ("CONFIRM_OFF", exits, 1, left), f"B2b {v}: …file +{file}, 1 lot filled {fill} s after the press and booked: "
+              f"held now, so CTPro off is asked for — never OK" + ("" if left == 0 else ", nothing written"), got)
+        check(back(v, "ctpro-off") == "OK", f"B2b {v}: …said off, pressed again: OK")
+    worker_tick = worker_live
     setup(v, 0, 1, 90)
     broker(v, [], 5, alive=False)
     t0, got = clock.t, back(v)

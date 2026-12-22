@@ -3178,8 +3178,8 @@ async function trCtpBackRun(opener, ctproOff) {
   }
   CTP.sent = null; delOkBusy(false);
   if (code === "OK") { trackFeature("ctpro_back"); delClose(false); TR.sig.set = null; trPaintSet(); return; }
-  // 勾過的跟著〔重新檢查〕走;口數不同那框會叫人等 CTPro 送,可能又打開了 → 重新勾
-  trCtpBack(opener, code || "FAILED", rows, exits, ctproOff === true && code !== "MISMATCH");
+  // 勾過的跟著〔重新檢查〕走;口數不同那框會叫人等 CTPro 送、NOT_HALTED = 中間啟動過下單,CTPro 都可能又打開了 → 重新勾
+  trCtpBack(opener, code || "FAILED", rows, exits, ctproOff === true && code !== "MISMATCH" && code !== "NOT_HALTED");
 }
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)
 const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});

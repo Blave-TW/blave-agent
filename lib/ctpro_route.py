@@ -2143,6 +2143,11 @@ def _setup_cli(argv):
     products whose exit it has not made). An entry it has not made is taken back (_files_to_book), the account read once more."""
     op, venue, said = (argv + ["", "", ""])[:3]
     until = time.monotonic() + BACK_WAIT_S if op == "back" else None
+
+    def unsaid(rows):   # looked at after every read: CTPro may fill, and the reconciler book, while this waits
+        book = {r["root"]: r["book"] for r in rows}
+        return ({"rows": rows, "code": "CONFIRM_OFF", "exits": _asks(book, "reduce")}
+                if any(book.values()) and said != "ctpro-off" else None)
     if op in ("check", "verify") and venue_traits.venue_of(venue) not in OPEN:
         return {"code": "NOT_OPEN", "error": f"CTPro is not open for {venue} yet — Blave Direct sends its orders"}
     if op == "check" and not _setup_paused(venue):
@@ -2153,8 +2158,8 @@ def _setup_cli(argv):
         rows = lots_check(venue, op=op, until=until)
         book = {r["root"]: r["book"] for r in rows}
         level = op == "back" and all(r["book"] == r["held"] for r in rows)
-        if level and any(book.values()) and said != "ctpro-off":
-            return {"rows": rows, "code": "CONFIRM_OFF", "exits": _asks(book, "reduce")}
+        if level and unsaid(rows):
+            return unsaid(rows)
         entries = _asks(book, "entry") if level else []
         if entries:
             if not _setup_paused(venue):
@@ -2168,6 +2173,8 @@ def _setup_cli(argv):
                 rows = lots_check(venue, op=op, until=until, after=time.time())
                 if any(r["book"] != r["held"] for r in rows):
                     return {"rows": rows, "code": "MISMATCH"}
+                if unsaid(rows):
+                    return unsaid(rows)
                 _files_to_book(venue, entries, {r["root"]: r["book"] for r in rows})
             except NoFreshRead:
                 raise
@@ -2204,6 +2211,8 @@ def _setup_cli(argv):
         try:
             if _asks(book, "entry"):
                 return {**out, "code": "FAILED", "error": "the lot file moved again"}
+            if unsaid(rows):
+                return unsaid(rows)
         except Exception as e:
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     else:
