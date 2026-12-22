@@ -504,39 +504,46 @@ def _one_main(*addresses):
 
 def revoke_name(pub, account):
     """The name a revoke approves a throwaway address under (§3.9 E, audit VK-1): the API wallet that is to go — the
-    last pending one that was refused or expired, or the one unbound or renewed away — never one in use. NO_ACCOUNT
-    when there is none; WALLET_IN_USE when approving that name could replace a key bound or waiting here (the page must
-    not send the user to remove it on Hyperliquid): nothing is revoked rather than the wrong wallet. Names are per main address (every first bind is -a), so another account's key, or a
-    new connect's ("new"), counts only under the same main address; one not on record counts as the same.
+    last pending one that was refused or expired, or the one unbound or renewed away — never one in use.
+    WALLET_IN_USE when a key bound or waiting here could be that wallet: nothing is revoked, and the page must not send
+    the user to remove it on Hyperliquid. NO_ACCOUNT, which does send them there, only when none here can be it.
+    Names are per main address (every first bind is -a), so another account's key, or a new connect's ("new"), counts
+    only under the same main address; one not on record counts as the same, and with no name on record any key does
+    (audit hl-web-026 R3-1). A bound key without a name (a rebuilt public file) was made under another short code: a
+    name recorded since is not its.
     The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
     possible again (audit hl-machine-026 P2-2). The next bind, refusal or unbind of the account replaces it."""
     rec = (pub.get("revocable") or {}).get(account)
     if isinstance(rec, str):   # before the main address was kept
         rec = {"name": rec}
-    name = rec.get("name") if isinstance(rec, dict) else None
-    if not isinstance(name, str) or not name:
-        raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
+    rec = rec if isinstance(rec, dict) else {}
+    name = rec.get("name") if isinstance(rec.get("name"), str) and rec["name"] else None
     main = _one_main(rec.get("main"))
+    what = name or f"the wallet {account} had (its name is not on record)"
     for row in [*pub["keys"].values(), *pub["pending"].values()]:
-        if not isinstance(row, dict) or row.get("name") != name:
+        if not isinstance(row, dict) or name and row.get("name") != name:
             continue
         other = row.get("account")
         if other == account:
-            raise ValueError(f"WALLET_IN_USE: {name} is the API wallet {account} trades with now, or one waiting to be "
+            raise ValueError(f"WALLET_IN_USE: {what} may be the API wallet {account} trades with now, or one waiting to be "
                              "approved — not revoked")
         its = _one_main(row.get("main"), row.get("wallet"), row.get("renew_main"))
         if main is None or its is None:
-            raise ValueError(f"WALLET_IN_USE: {name} is also the name of {other}'s API wallet and a main address is not on "
+            raise ValueError(f"WALLET_IN_USE: {what} may be {other}'s API wallet: a main address is not on "
                              "record, so they cannot be told apart — not revoked")
         if main == its:
-            raise ValueError(f"WALLET_IN_USE: {name} is {other}'s API wallet now, under the same main address — not revoked")
+            raise ValueError(f"WALLET_IN_USE: {what} may be {other}'s API wallet now, under the same main address — not revoked")
+    if name is None:
+        raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
     return name
 
 
 def _mark_revocable(pub, account, name, *mains):
-    """`mains`: every main address known for that wallet; kept only when they agree (_one_main)."""
-    if isinstance(account, str) and isinstance(name, str) and name:
-        pub["revocable"] = dict(pub.get("revocable") or {}, **{account: {"name": name, "main": _one_main(*mains)}})
+    """`mains`: every main address known for that wallet; kept only when they agree (_one_main). A name not known (a
+    rebuilt public file) is kept as null: its main address still tells it from the keys in use."""
+    if isinstance(account, str):
+        pub["revocable"] = dict(pub.get("revocable") or {},
+                                **{account: {"name": name if isinstance(name, str) and name else None, "main": _one_main(*mains)}})
 
 
 def keygen(args, cmd_id):

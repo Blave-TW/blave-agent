@@ -544,7 +544,7 @@ check(isinstance(r, dict) and isinstance(r2, dict) and r2["agent_name"] == r["ag
       "R a revoke of the failed first add (account new), left unsigned, can be asked for again", (r, r2))
 pub = load(PUBLIC)
 for label, rev, code in (("the name the account trades with now", pub["keys"][A6]["name"], "WALLET_IN_USE"),
-                         ("none recorded", None, "NO_ACCOUNT")):
+                         ("none recorded, the account bound", None, "WALLET_IN_USE")):
     _p = load(PUBLIC)
     _p["revocable"] = {} if rev is None else {"hyperliquid": {"name": rev, "main": MAIN}}
     json.dump(_p, open(PUBLIC, "w"))
@@ -686,16 +686,25 @@ for label, rec, where, row, why in (
         ("the older format, nothing of that name here", _old, "keys", _row(main=MAIN2, name=_old[:-1] + "b"), None),
         ("a record whose main address is unusable", {"name": _old, "main": 7}, "keys", _row(main=MAIN2), _unknown),
         ("the same account, same name, whatever the main", _rec, "keys", _row(account="hyperliquid", main=MAIN2), ""),
-        ("a record of another shape", ["x"], "keys", _row(main=MAIN2), "")):
+        ("a record of another shape", ["x"], "keys", _row(main=MAIN2), _unknown),
+        # no name on record (audit hl-web-026 R3-1): NO_ACCOUNT sends the user to Hyperliquid, so only when no key here
+        # can be the one meant
+        ("no record, the account bound", None, "keys", _row(account="hyperliquid", main=MAIN), ""),
+        ("no record, a connect of the account waiting", None, "pending", _row(account="hyperliquid"), ""),
+        ("no record, only another account bound", None, "keys", _row(main=MAIN2), _unknown),
+        ("the name lost, the main another account's", {"name": None, "main": MAIN}, "keys", _row(main=MAIN), _same),
+        ("the name lost, the account bound again", {"name": None, "main": MAIN}, "keys", _row(account="hyperliquid", main=MAIN), ""),
+        ("the name lost, only another main bound", {"name": None, "main": MAIN}, "keys", _row(main=MAIN2), "NO_ACCOUNT"),
+        ("no record, nothing here", None, "keys", None, "NO_ACCOUNT")):
     _p = json.loads(_saved)
-    _p["keys"], _p["pending"], _p["revocable"] = {}, {}, {"hyperliquid": rec}
-    _p[where] = {_B: row}
+    _p["keys"], _p["pending"], _p["revocable"] = {}, {}, {} if rec is None else {"hyperliquid": rec}
+    _p[where] = {_B: row} if row else {}
     try:
         r = hc.revoke_name(_p, "hyperliquid")
     except Exception as e:
         r = e
     check(r == _old if why is None else isinstance(r, ValueError) and why in str(r)
-          and str(r).startswith("NO_ACCOUNT: " if isinstance(rec, list) else "WALLET_IN_USE: ") and "0x" not in str(r), f"R {label} → {'revoked' if why is None else 'refused, the reason named'}", repr(r))
+          and str(r).startswith("NO_ACCOUNT: " if why == "NO_ACCOUNT" else "WALLET_IN_USE: ") and "0x" not in str(r), f"R {label} → {'revoked' if why is None else 'refused, the reason named'}", repr(r))
 _p = json.loads(_saved)
 _p["keys"][A11]["account"] = "hyperliquid__a2"   # what add_account makes it beside another exchange
 json.dump(_p, open(PUBLIC, "w"))
@@ -849,6 +858,17 @@ def kept():
     return sorted(n for n in os.listdir(CRED) if n.startswith("hyperliquid_public.json.corrupt"))
 
 
+def renew(acct, main, tick=True):
+    global N
+    N += 1
+    r = keygen(account=acct, n=N)
+    if isinstance(r, dict):
+        ROLES[r["agent_address"]] = ("agent", main)
+        if tick:
+            hc.confirm_tick()
+    return r
+
+
 B1, B2 = two_accounts()
 r = cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
 vault, pub = load(VAULT), load(PUBLIC)
@@ -889,6 +909,33 @@ check(env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + r["agent_address"]
 cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
 check(set(load(VAULT)["keys"]) == {r["agent_address"]} and B2 in load(PUBLIC)["retired"] and signs("HYPERLIQUID") == "ok",
       "P …the other unbound: its key leaves the store", load(VAULT)["keys"].keys())
+
+# a revoke after the rebuild took the records with it (audit hl-web-026 R3-1): never NO_ACCOUNT while the wallet trades
+def revoke(acct):
+    global N
+    N += 1
+    r = keygen(account=acct, n=N, purpose="revoke")
+    return str(r).split(":", 1)[0] if isinstance(r, Exception) else r.get("agent_name")
+
+
+def rebuilt():
+    out = two_accounts()
+    write_public(b"{")
+    hc.confirm_tick()
+    return out
+
+
+rebuilt()
+got = {a: revoke(a) for a in ("hyperliquid", "hyperliquid__a2", "new")}
+check(set(got.values()) == {"WALLET_IN_USE"}, "P after it, with both bound, a revoke answers WALLET_IN_USE", got)
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
+got = (revoke("hyperliquid__a2"), revoke("hyperliquid"))
+check(got == ("NO_ACCOUNT", "WALLET_IN_USE"),
+      "P …one unbound: its own name is not known, no key here is under its main address → NO_ACCOUNT; the bound one in use", got)
+rebuilt()
+renew("hyperliquid", MAIN2)   # refused: MAIN_CHANGED
+got = revoke("hyperliquid")
+check(got.startswith(f"blave-{load(PUBLIC)['short']}-"), "P …a renewal refused after it can still be revoked", got)
 
 # the user gets there before the next tick
 B1, B2 = two_accounts()
@@ -963,17 +1010,6 @@ def broken_vault():
 
 def set_aside():
     return sorted(n for n in os.listdir(CRED) if n.startswith("hyperliquid_vault.json.corrupt"))
-
-
-def renew(acct, main, tick=True):
-    global N
-    N += 1
-    r = keygen(account=acct, n=N)
-    if isinstance(r, dict):
-        ROLES[r["agent_address"]] = ("agent", main)
-        if tick:
-            hc.confirm_tick()
-    return r
 
 
 def holding(secrets_):
