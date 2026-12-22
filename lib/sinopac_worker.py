@@ -2209,7 +2209,8 @@ def _serve(c=None):
                     fail_since = None
                     _quote_call(feed, "session_up")
                     _note_recovered(outage, time.time())
-                    outage.update(since=None, announced_at=None, reads=0)
+                    outage.update(since=None, announced_at=None)
+                    outage["reads"] = 0
                     fresh = dict(cur or {}, **part)
                     fresh.update(ok=True, error=None, currency="TWD")
                     if "positions" in part:
