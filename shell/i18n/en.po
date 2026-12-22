@@ -2969,6 +2969,14 @@ msgstr "“商品代碼” (product code) defaults to MXF (Mini). Change {list}.
 msgid "ctp.cfgProdMxf"
 msgstr "Leave “商品代碼” (product code) at the default MXF (Mini)"
 
+# 第 3 步 ④ 沒量過的券商(trade.js TR_CTP_PRE 沒有那家):不講預設
+msgid "ctp.cfgProdAny"
+msgstr "Set “商品代碼” (product code) to match each file: {list}."
+
+# 第 3 步 ④ cfgProdAny {list} 的一筆
+msgid "ctp.cfgPickAny"
+msgstr "{file} to {code} ({prod})"
+
 # 第 3 步 ④ {list} 的一筆
 msgid "ctp.cfgPick2"
 msgstr "{file} to {code} ({prod})"
@@ -2984,6 +2992,10 @@ msgstr "Back on the home page, check the “商品” column: {list}"
 # 首頁核對 {list} 的一筆({pre} = 商品代碼字頭)
 msgid "ctp.cfgHomeItem"
 msgstr "{file} starts with {pre}"
+
+# 首頁核對 {list} 的一筆:這家券商的首頁代碼沒量過時講商品名({prod} = 大台／小台／微台)
+msgid "ctp.cfgHomeProd"
+msgstr "{file} is {prod}"
 
 # 第 3 步 ⑥ 小字
 msgid "ctp.cfgHomeSub"
@@ -3073,9 +3085,9 @@ msgstr "Switch Back"
 msgid "ctp.backBlock"
 msgstr "{prod}: Blave records {a}, the account holds {b}. They must match to switch back."
 
-# 切回被擋:出路(「送到帳上」不寫「補上」,免得跟別按的「補」同字;ctpro-check6 12-20)
+# 切回被擋:等的是 Blave 跟上(它的記錄),不是 CTPro 再送
 msgid "ctp.backBlockDo"
-msgstr "Wait until CTPro’s order reaches the account, or settle it at {venue} and check again."
+msgstr "If a trade just went through or you closed by hand, give Blave time to catch up, usually within 20 minutes, then check again. If not, adjust the position at {venue} to the lots Blave records."
 
 # 切回:CTPro 還沒平掉的出場({rows} = 商品與帳上口數);下面接勾選
 msgid "ctp.backExit"

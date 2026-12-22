@@ -2844,7 +2844,7 @@ function trCtproCheckBox(opener) {
   const lines = [t("ctp.chkLead", { list: trCtproLagList(rep, rows, "ctp.chkItem") })];   // 好幾個商品也只講一次「看這六項」(review-e3 必改 7)
   const files = trCtproList(rows.map((e) => "Blave_" + e.symbol));
   const extra = document.createDocumentFragment();
-  extra.appendChild(caplTodo([[t("ctp.chk1")], [t("ctp.chk2")], [t("ctp.chk3")], [t("ctp.chk4", { file: files }), t("ctp.chk4sub", { list: trCtpHome(rows.map((e) => e.symbol)) })], [t("ctp.chk5", { dir })], [t("ctp.chk6"), t("ctp.chk6sub")]]));
+  extra.appendChild(caplTodo([[t("ctp.chk1")], [t("ctp.chk2")], [t("ctp.chk3")], [t("ctp.chk4", { file: files }), t("ctp.chk4sub", { list: trCtpHome(rt.venue, rows.map((e) => e.symbol)) })], [t("ctp.chk5", { dir })], [t("ctp.chk6"), t("ctp.chk6sub")]]));
   extra.appendChild(trEl("p", "cf-note", t("ctp.chkManual")));
   confirmBox({ title: t("ctp.checkBtn"), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
@@ -3005,14 +3005,19 @@ function trCtpErrText(code) {
 }
 /* 群組的商品:CTPro 齒輪的「商品代碼」預設 MXF,跟檔名無關。首頁「商品」欄的字頭兩家都對得上(群益 TM2701／MTX01、統一 TMFA7／MXF);
    微台兩家與群益小台實測過,其他照代碼規則推 */
-const TR_CTP_PRE = { TXF: "TX", MXF: "M", TMF: "TM" };
-const trCtpHome = (roots) => roots.filter((k) => TR_CTP_PRE[k]).map((k) => t("ctp.cfgHomeItem", { file: "Blave_" + k, pre: TR_CTP_PRE[k] })).join(t("ctp.listSep"));
+const TR_CTP_PRE = { capital: { MXF: "M", TMF: "TM" }, president: { TMF: "TM" } };   // CTPro 首頁「商品」欄的字頭,只放實機量過的;沒量過的講商品名
+const trCtpHome = (venue, roots) => { const pre = TR_CTP_PRE[trAcctVenue(venue)] || {}; return roots.filter((k) => TR_CTPRO_PROD[k]).map((k) => (pre[k] ? t("ctp.cfgHomeItem", { file: "Blave_" + k, pre: pre[k] }) : t("ctp.cfgHomeProd", { file: "Blave_" + k, prod: trCtproProd(k) }))).join(t("ctp.listSep")); };
 function trCtpProdItems(roots) {   // 第 3 步的商品那一項與首頁核對;只有小台時照預設、不用核對
+  const homeIt = () => [[t("ctp.cfgHome", { list: trCtpHome(CTP.venue, roots) }), t("ctp.cfgHomeSub")]];
+  if (roots.length && !TR_CTP_PRE[trAcctVenue(CTP.venue)]) {   // 沒量過的券商:不講預設,每個檔都列、都核對
+    const all = roots.map((k) => t("ctp.cfgPickAny", { file: "Blave_" + k, prod: trCtproProd(k), code: k })).join(t("ctp.listSep"));
+    return { prod: [[t("ctp.cfgProdAny", { list: all })]], home: homeIt() };
+  }
   const pick = roots.filter((k) => k !== "MXF"), tmf = roots.indexOf("TMF") >= 0;
   if (!pick.length) return { prod: roots.length ? [[t("ctp.cfgProdMxf")]] : [], home: [] };
   const list = pick.map((k) => t("ctp.cfgPick2", { file: "Blave_" + k, prod: trCtproProd(k), code: k })).join(t("ctp.listSep"));
   return { prod: [tmf ? [t("ctp.cfgProdTmf", { list }), t("ctp.cfgProdSub")] : [t("ctp.cfgProd", { list })]],
-    home: [[t("ctp.cfgHome", { list: trCtpHome(roots) }), t("ctp.cfgHomeSub")]] };
+    home: homeIt() };
 }
 function trCtpPaint() {
   if (!CTP.open || !CTP.box) return;
@@ -3168,7 +3173,7 @@ async function trCtpBackRun(opener, ctproOff) {
   }
   CTP.sent = null; delOkBusy(false);
   if (code === "OK") { trackFeature("ctpro_back"); delClose(false); TR.sig.set = null; trPaintSet(); return; }
-  // 勾過的跟著〔重新檢查〕走;口數不同那框會叫人等 CTPro 送、NOT_HALTED = 中間啟動過下單,CTPro 都可能又打開了 → 重新勾
+  // 勾過的跟著〔重新檢查〕走;口數不同那框會叫人去期貨商調部位、NOT_HALTED = 中間啟動過下單,CTPro 都可能又打開了 → 重新勾
   trCtpBack(opener, code || "FAILED", rows, exits, ctproOff === true && code !== "MISMATCH" && code !== "NOT_HALTED");
 }
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)

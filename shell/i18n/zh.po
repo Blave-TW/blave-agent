@@ -2993,6 +2993,14 @@ msgstr "「商品代碼」預設是小台 MXF。{list}。"
 msgid "ctp.cfgProdMxf"
 msgstr "「商品代碼」用預設的小台 MXF"
 
+# 第 3 步 ④ 沒量過的券商(trade.js TR_CTP_PRE 沒有那家):不講預設
+msgid "ctp.cfgProdAny"
+msgstr "照檔名選「商品代碼」：{list}。"
+
+# 第 3 步 ④ cfgProdAny {list} 的一筆
+msgid "ctp.cfgPickAny"
+msgstr "{file} 選{prod} {code}"
+
 # 第 3 步 ④ {list} 的一筆
 msgid "ctp.cfgPick2"
 msgstr "{file} 要改成{prod} {code}"
@@ -3008,6 +3016,10 @@ msgstr "回首頁看「商品」欄：{list}"
 # 首頁核對 {list} 的一筆({pre} = 商品代碼字頭)
 msgid "ctp.cfgHomeItem"
 msgstr "{file} 是 {pre} 開頭"
+
+# 首頁核對 {list} 的一筆:這家券商的首頁代碼沒量過時講商品名({prod} = 大台／小台／微台)
+msgid "ctp.cfgHomeProd"
+msgstr "{file} 是{prod}"
 
 # 第 3 步 ⑥ 小字
 msgid "ctp.cfgHomeSub"
@@ -3097,9 +3109,9 @@ msgstr "改回直接送單"
 msgid "ctp.backBlock"
 msgstr "{prod} Blave 記 {a} 口，帳上 {b} 口，對上才能改回。"
 
-# 切回被擋:出路(「送到帳上」不寫「補上」,免得跟別按的「補」同字;ctpro-check6 12-20)
+# 切回被擋:等的是 Blave 跟上(它的記錄),不是 CTPro 再送
 msgid "ctp.backBlockDo"
-msgstr "等 CTPro 送到帳上，或到{venue}處理後再檢查。"
+msgstr "剛成交或手動平過倉，等 Blave 跟上再檢查，多半 20 分鐘內。不是的話，到{venue}把部位調成 Blave 記的口數。"
 
 # 切回:CTPro 還沒平掉的出場({rows} = 商品與帳上口數);下面接勾選
 msgid "ctp.backExit"

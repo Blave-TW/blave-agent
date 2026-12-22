@@ -164,7 +164,7 @@ const mkCtx = (brokers, libReady = true) => {
   const pure = cut("/* CTPro 送單(只在 Windows 電腦版", "\nconst TR_CTPRO_CHURN") + "\n" + /const TR_CTPRO_CHURN = [^\n]*/.exec(tradeSrc)[0] + "\n" + /const trCtproChurn = [^\n]*/.exec(tradeSrc)[0];
   vm.runInContext(pure.replace(/const CTPRO_BROKERS = \[[^\]]*\];/, "var CTPRO_BROKERS = " + J(brokers) + ";").replace(/^const /gm, "var ")
     + "\n" + cut("const TR_CTPRO_PROD = ", "let trCtproOffSeen").replace(/^const /gm, "var ") + "\nvar trCtproOffSeen = false;\n" + /const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n"
-    + ["TR_CTP_PRE", "trCtpHome"].map((k) => new RegExp("^const " + k + " = [^\\n]*", "m").exec(tradeSrc)[0].replace(/^const /, "var ")).join("\n") + "\n"
+    + ["TR_CTP_PRE", "trCtpHome", "TR_ACCT_SCOPED_RE"].map((k) => new RegExp("^const " + k + " = [^\\n]*", "m").exec(tradeSrc)[0].replace(/^const /, "var ")).join("\n") + "\n" + /function trAcctVenue\([^\n]*/.exec(tradeSrc)[0] + "\n"
     + cut("function trEvCount(", "// 策略段") + cut("function trCtproEvRow(", "function trOvEvents(") + "\nthis.lagRows = trCtproLagRows; this.lagText = trCtproLagText; this.checkBox = trCtproCheckBox; this.rows = trCtproOffRows; this.box = trCtproOffBox; this.text = trCtproOffText; this.ev = trCtproEvRow; this.short = trCtproShortRows; this.shortBox = trCtproShortBox; this.shortText = trCtproShortText;", c);
   if (libReady) c.trCtpLibReady = () => true;
   return c;
@@ -306,6 +306,12 @@ const mkCtx = (brokers, libReady = true) => {
       cb.title === "ctp.checkBtn" && J(cb.lines) === J(['ctp.chkLead{"list":"ctp.chkItem{\\"prod\\":\\"tr.txfProd.tmf\\",\\"n\\":\\"2\\"}"}']) && cb.single === true
       && J(cb.extra.kids[0].items) === J([["ctp.chk1", null], ["ctp.chk2", null], ["ctp.chk3", null], ['ctp.chk4{"file":"Blave_TMF"}', 'ctp.chk4sub{"list":"ctp.cfgHomeItem{\\"file\\":\\"Blave_TMF\\",\\"pre\\":\\"TM\\"}"}'], ['ctp.chk5{"dir":"C:\\\\CT"}', null], ["ctp.chk6", "ctp.chk6sub"]])
       && cb.extra.kids[1].className === "cf-note" && cb.extra.kids[1].text === "ctp.chkManual", cb);
+    const RS = Object.assign({}, R, { venues: { sinopac: R.venues.capital }, live: { sinopac: R.live.capital }, ctpro_local: Object.assign({}, R.ctpro_local, { route: Object.assign({}, R.ctpro_local.route, { venue: "sinopac" }) }),
+      order_errors: R.order_errors.map((e) => Object.assign({}, e, { exchange: "sinopac" })) });
+    on.trReport = () => RS; on.TR_BAGS = { local: { st: { report: RS } } };
+    on.checkBox("opener"); const sb = on.boxes.pop();
+    ok("2 〔檢查 CTPro〕的框:永豐的「商品」欄不出字頭,講是哪個商品", !!sb && sb.extra.kids[0].items[3][1] === 'ctp.chk4sub{"list":"ctp.cfgHomeProd{\\"file\\":\\"Blave_TMF\\",\\"prod\\":\\"tr.txfProd.tmf\\"}"}', sb && sb.extra.kids[0].items[3]);
+    on.trReport = () => R; on.TR_BAGS = { local: { st: { report: R } } };
     { const S6 = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
       const nums = { 5: "五", 6: "六", 7: "七" };
       ok("2 …開頭講的項數 = 框裡的項數;第 6 項看 CTPro 的「庫存」,副行叫人別按補／清、改回直接送(同 ctp.rec6sub 的去處)",
@@ -324,7 +330,7 @@ const mkCtx = (brokers, libReady = true) => {
         && S6.en["ctp.evShortNote"].includes(" only if “庫存”") && S6.en["ctp.evShortNoteZero"].includes(" only if “庫存”"),
         ["ctp.invSubClose", "ctp.invSub", "ctp.evShortNote", "ctp.evShortNoteZero"].map((k) => S6.zh[k] + " | " + S6.en[k]));
       ok("2 改回被擋的出路不寫「補上」／fill(跟剛叫人別按的「補」同字;ctpro-check6 12-20)",
-        S6.zh["ctp.backBlockDo"] === "等 CTPro 送到帳上，或到{venue}處理後再檢查。" && !/fill/i.test(S6.en["ctp.backBlockDo"]) && S6.en["ctp.backBlockDo"].includes("{venue}"),
+        S6.zh["ctp.backBlockDo"] === "剛成交或手動平過倉，等 Blave 跟上再檢查，多半 20 分鐘內。不是的話，到{venue}把部位調成 Blave 記的口數。" && !/fill/i.test(S6.en["ctp.backBlockDo"]) && S6.en["ctp.backBlockDo"].includes("{venue}"),
         [S6.zh["ctp.backBlockDo"], S6.en["ctp.backBlockDo"]]);
       ok("2 …外殼用「換倉」不用「轉倉」(暫停那三句;跟換倉中、換倉表同一個詞)",
         !Object.values(S6.zh).some((v) => String(v).replace(/「市價轉倉」/g, "").includes("轉倉"))
@@ -904,21 +910,31 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       capRow: (st, n, r, x) => { const li = node("li"); if (x) li.append(x); return li; }, delClose() {}, trCtpClose() {}, trAskStart: () => started.push(1), last: null };
     c.Date = { now: () => c.now }; vm.createContext(c);
     const line = (src, k) => new RegExp("^const " + k + " = [^\\n]*", "m").exec(src)[0].replace(/^const /, "var ");
-    vm.runInContext(["TR_CHANGED_ARM_MS", "TR_CTPRO_PROD", "trCtproProd", "TR_CTP_LIB_CODES", "TR_CTP_PRE", "trCtpHome", "trCtpLots", "trCtpFiles", "trCtpSign"].map((k) => line(tradeSrc, k)).join("\n") + "\n" + line(capSrc, "capFrag") + "\n"
-      + ["btnBusy", "delOkBusy"].map((n) => fnOf(appSrc, n)).join("\n") + "\n" + ["trCtpProdItems", "trCtpPaint", "trCtpStep", "trCtpTick", "trCtpFoot"].map((n) => fnOf(tradeSrc, n)).join("\n")
+    vm.runInContext(["TR_CHANGED_ARM_MS", "TR_CTPRO_PROD", "trCtproProd", "TR_CTP_LIB_CODES", "TR_CTP_PRE", "trCtpHome", "TR_ACCT_SCOPED_RE", "trCtpLots", "trCtpFiles", "trCtpSign"].map((k) => line(tradeSrc, k)).join("\n") + "\n" + line(capSrc, "capFrag") + "\n"
+      + ["btnBusy", "delOkBusy"].map((n) => fnOf(appSrc, n)).join("\n") + "\n" + ["trAcctVenue", "trCtpProdItems", "trCtpPaint", "trCtpStep", "trCtpTick", "trCtpFoot"].map((n) => fnOf(tradeSrc, n)).join("\n")
       + "\nfunction press(detail) { const e = { detail };\n" + /  if \(delCtx && \(\(delCtx\.dblGuard[^\n]*/.exec(appSrc)[0] + "\n trCtpFoot(); }", c);
     const main = dom["del-ok"], find = (n, id) => (n.id === id ? n : (n.kids || []).map((k) => find(k, id)).find(Boolean));
-    const show = (...roots) => { c.CTP = { open: true, box: node("div"), step: 3, venue: "capital", rows: roots.map((root) => ({ root, book: 0, held: 0 })) }; vm.runInContext("trCtpPaint()", c); return paint.items; };
-    const F = (k, v) => k + J(v), pick = (r, p) => F("ctp.cfgPick2", { file: "Blave_" + r, prod: "tr.txfProd." + p, code: r }), home = (r, pre) => F("ctp.cfgHomeItem", { file: "Blave_" + r, pre });
+    let venue = "capital";
+    const show = (...roots) => { c.CTP = { open: true, box: node("div"), step: 3, venue, rows: roots.map((root) => ({ root, book: 0, held: 0 })) }; vm.runInContext("trCtpPaint()", c); return paint.items; };
+    const F = (k, v) => k + J(v), pick = (r, p) => F("ctp.cfgPick2", { file: "Blave_" + r, prod: "tr.txfProd." + p, code: r }), home = (r, pre) => F("ctp.cfgHomeItem", { file: "Blave_" + r, pre }), is = (r, p) => F("ctp.cfgHomeProd", { file: "Blave_" + r, prod: "tr.txfProd." + p });
     let it = show("TMF");
     ok("6 第 3 步只有微台:先勾「模」、商品自己一項(預設小台、差 5 倍)、倍數、最後回首頁核對", J(it.slice(2)) === J([["ctp.cfg3ctp.cfg3warn", null],
       [F("ctp.cfgProdTmf", { list: pick("TMF", "tmf") }), "ctp.cfgProdSub"], ["ctp.cfg4", null], [F("ctp.cfgHome", { list: home("TMF", "TM") }), "ctp.cfgHomeSub"]]), it);
     it = show("TXF", "MXF", "TMF");
     ok("6 第 3 步三個都有:要改的只列大台、微台,核對三個都列", it[3][0] === F("ctp.cfgProdTmf", { list: pick("TXF", "txf") + "ctp.listSep" + pick("TMF", "tmf") })
-      && it[5][0] === F("ctp.cfgHome", { list: [home("TXF", "TX"), home("MXF", "M"), home("TMF", "TM")].join("ctp.listSep") }), it);
+      && it[5][0] === F("ctp.cfgHome", { list: [is("TXF", "txf"), home("MXF", "M"), home("TMF", "TM")].join("ctp.listSep") }), it);
     it = show("TXF", "MXF");
     ok("6 第 3 步沒有微台:不講 5 倍、沒有往下捲那句", it[3][0] === F("ctp.cfgProd", { list: pick("TXF", "txf") }) && it[3][1] === null, it);
+    const homeOf = (v) => { venue = v; const s = show("TXF", "MXF", "TMF")[5][0]; venue = "capital"; return s; }, H = (...x) => F("ctp.cfgHome", { list: x.join("ctp.listSep") });
+    ok("6 首頁核對的字頭照券商、只講量過的:統一只有微台;永豐不出字頭、三個都講商品名(帶帳戶尾碼也一樣)", homeOf("president") === H(is("TXF", "txf"), is("MXF", "mxf"), home("TMF", "TM"))
+      && ["sinopac", "sinopac__a2"].every((v) => homeOf(v) === H(is("TXF", "txf"), is("MXF", "mxf"), is("TMF", "tmf"))) && homeOf("capital__a2") === homeOf("capital"), ["president", "sinopac"].map(homeOf));
     ok("6 第 3 步只有小台:用預設、首頁核對不出;沒有商品時兩項都不出", J(show("MXF").slice(3)) === J([["ctp.cfgProdMxf", null], ["ctp.cfg4", null]]) && J(show().slice(3)) === J([["ctp.cfg4", null]]));
+    { const any = (r, p) => F("ctp.cfgPickAny", { file: "Blave_" + r, prod: "tr.txfProd." + p, code: r });
+      const spOf = (v, ...roots) => { venue = v; const x = show(...roots).slice(3); venue = "capital"; return J(x); };
+      const want = (list, hm) => J([[F("ctp.cfgProdAny", { list }), null], ["ctp.cfg4", null], [H(hm), "ctp.cfgHomeSub"]]);
+      ok("6 永豐第 3 步只有小台:照檔名選、首頁核對都出", ["sinopac", "sinopac__a2"].every((v) => spOf(v, "MXF") === want(any("MXF", "mxf"), is("MXF", "mxf"))), spOf("sinopac", "MXF"));
+      ok("6 永豐第 3 步有微台:小台也列,不講預設、不講往下捲", spOf("sinopac", "MXF", "TMF") === want(any("MXF", "mxf") + "ctp.listSep" + any("TMF", "tmf"), is("MXF", "mxf") + "ctp.listSep" + is("TMF", "tmf"))
+        && spOf("sinopac") === J([["ctp.cfg4", null]]), spOf("sinopac", "MXF", "TMF")); }
     show("TMF"); find(c.CTP.box, "ctp-done").go();
     ok("6 第 4 步:主鈕能按、沒有環", c.CTP.step === 4 && main.getAttribute("aria-disabled") === null && !main.classList.contains("is-busy"));
     later.push((async () => {
