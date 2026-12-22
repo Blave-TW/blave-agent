@@ -754,7 +754,8 @@ for tag, msg in ((hl_sign.AGENT_GONE_TAG, hl_sign.AGENT_GONE_MSG), (hl_sign.MAIN
                  (hl_sign.AGENT_FOREIGN_TAG, hl_sign.AGENT_FOREIGN_MSG), (hl_sign.KEY_PLAIN_TAG, hl_sign.KEY_PLAIN_MSG)):
     reason = f"Hyperliquid (hyperliquid__a12): {msg} {tag}"
     why = halt_release._pause_refusal({"ts": "t", "source": "portfolio", "reason": reason})
-    button = "the user presses Renew in Settings" if tag == hl_sign.AGENT_GONE_TAG else "presses Reconnect in Settings"
+    button = {hl_sign.AGENT_GONE_TAG: "the user presses Renew in Settings",
+              hl_sign.MAIN_KEY_TAG: "presses Change Wallet in Settings"}.get(tag, "presses Reconnect in Settings")
     check(why is not None and "Hyperliquid" in why and button in why and "fill" not in why,
           f"W2 {tag}: refused, says the wallet and the button to press, not a missing fill ({why})")
 check("fill could not be written" in (halt_release._pause_refusal(

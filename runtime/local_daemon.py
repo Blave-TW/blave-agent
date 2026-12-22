@@ -2342,6 +2342,7 @@ class Daemon:
         hyperliquid_connect.set_seal_key(self.secret)
         hyperliquid_connect._LOCAL["on_secrets"] = lambda account: self.sup.respawn_when_idle(
             "Hyperliquid key handed over", account=account)
+        hyperliquid_connect.start()
         # 達錢: quotes only, no credentials; a connected computer gets its worker back at every start
         self.tcl.reap_orphan(cl._pid_cmdline)
         try:

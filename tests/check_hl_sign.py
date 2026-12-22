@@ -570,13 +570,19 @@ e = raises(lambda: hl_sign.verify_agent(plain_env(), True), hl_sign.HlKeyRefused
 from lib import halt_release  # noqa: E402
 _said = {hl_sign.AGENT_GONE_TAG: (hl_sign.AGENT_GONE_MSG, hl_sign.VAULT_GONE_MSG), hl_sign.MAIN_KEY_TAG: (hl_sign.MAIN_KEY_MSG,),
          hl_sign.AGENT_FOREIGN_TAG: (hl_sign.AGENT_FOREIGN_MSG,), hl_sign.KEY_PLAIN_TAG: (hl_sign.KEY_PLAIN_MSG, hl_sign.FORMAT_MSG)}
-t("⑧ the pause names the button the page shows for its tag: 續期 / Renew for [hl_agent_gone], 重新連接 / Reconnect for "
-  "the rest — the same in the reason and in halt_release's words",
+_BUTTONS = {hl_sign.AGENT_GONE_TAG: ("「續期」", "presses Renew"), hl_sign.MAIN_KEY_TAG: ("「換錢包」", "presses Change Wallet")}
+_button = {tag: _BUTTONS.get(tag, ("「重新連接」", "presses Reconnect")) for tag in _said}
+_all = [("「續期」", "「換錢包」", "「重新連接」"), ("presses Renew", "presses Change Wallet", "presses Reconnect")]
+t("⑧ the pause names the button the page shows for its tag, and only that one: 續期 / Renew for [hl_agent_gone], 換錢包 / "
+  "Change Wallet for [hl_main_key], 重新連接 / Reconnect for the rest — the same in the reason and in halt_release's words",
   set(_said) == set(halt_release._HL_WALLET_WORDS)
-  and all((("「續期」" in m) == (tag == hl_sign.AGENT_GONE_TAG)) and (("「重新連接」" in m) != (tag == hl_sign.AGENT_GONE_TAG))
-          for tag, ms in _said.items() for m in ms)
-  and all(("presses Renew" in w) == (tag == hl_sign.AGENT_GONE_TAG) and ("presses Reconnect" in w) != (tag == hl_sign.AGENT_GONE_TAG)
-          for tag, w in halt_release._HL_WALLET_WORDS.items()))
+  and all([b for b in _all[0] if b in m] == [_button[tag][0]] for tag, ms in _said.items() for m in ms)
+  and all([b for b in _all[1] if b in w] == [_button[tag][1]] for tag, w in halt_release._HL_WALLET_WORDS.items()))
+t("⑧ a main wallet's key: what it can do and to move the funds, not 'leaked' (design review §3.4)",
+  "建議換到新錢包" in hl_sign.MAIN_KEY_MSG and "外洩" not in hl_sign.MAIN_KEY_MSG
+  and "withdraw all funds" in halt_release._HL_WALLET_WORDS[hl_sign.MAIN_KEY_TAG]
+  and "new wallet" in halt_release._HL_WALLET_WORDS[hl_sign.MAIN_KEY_TAG]
+  and "leaked" not in halt_release._HL_WALLET_WORDS[hl_sign.MAIN_KEY_TAG])
 t("⑧ another main wallet's key in plain (userRole user) → [hl_main_key], not [hl_key_plain]",
   isinstance(e, hl_sign.HlKeyRefused) and e.tag == hl_sign.MAIN_KEY_TAG, e)
 f = fresh()

@@ -63,8 +63,9 @@ _HELD_SOURCES = {  # sources whose every trip means a fill or an order's outcome
 _HL_WALLET_WORDS = {
     "[hl_agent_gone]": "this Hyperliquid account's API wallet is no longer valid — the user presses Renew in Settings "
                        "and signs with their wallet first",
-    "[hl_main_key]": "the key saved for this Hyperliquid account is a main wallet's private key, which Blave does not "
-                     "use — the user treats it as leaked, and presses Reconnect in Settings first",
+    "[hl_main_key]": "the key saved for this Hyperliquid account is a main wallet's private key, which can withdraw "
+                     "all funds and which Blave does not use — suggest moving the funds to a new wallet, and the user "
+                     "presses Change Wallet in Settings first",
     "[hl_agent_foreign]": "this Hyperliquid account did not authorize the API wallet saved here — the user presses "
                           "Reconnect in Settings first",
     "[hl_key_plain]": "this Hyperliquid account's API wallet key is stored in plain text, and nothing signs with it — "

@@ -14,6 +14,8 @@ temporary workspace; the keygen child is real, Hyperliquid is a fake, the confir
     Hyperliquid account its own key only; hyperliquid_local is LOCAL_ONLY and locked under a deploy lock
   R secrets after a restart: a package whose marker .env holds is taken; one it does not, or a broken one, refused;
     status then answers bound with the account the public record has, never a guessed one
+  P a public file that is not a JSON object: the daemon's thread rebuilds it from .env; both accounts are reported,
+    also the one whose key nobody handed over (what the app's 「找不到私鑰」 notice is made from)
   G the bound key is nowhere (no package either): a renewal makes a new one, binds it, and the signer signs with it
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_local.py
@@ -478,6 +480,83 @@ del RESPAWN[:]
 r = run({"op": "stored", "agent_address": G3})
 cl._cmd_credentials, hc._bound_reply = _real_cred, _real_reply
 check(r == {"phase": "bound"} and RESPAWN == [None], "T …the record not read → bound without an account, reconcilers respawned", (r, RESPAWN))
+
+# ── P a broken public file (two accounts, one key in the daemon's hands) ───────────────────────────────────────────
+KA, KB = "0x" + "55" * 32, "0x" + "66" * 32
+PA, PB = (hl_sign.address_from_private_key(bytes.fromhex(k[2:])) for k in (KA, KB))
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write(f"blave_api_key=data\nHYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{PA}\n"
+             f"HYPERLIQUID__A2_API_KEY={MAIN2}\nHYPERLIQUID__A2_SECRET_KEY=vault:{PB}\n")
+with open(PUBLIC, "w") as fh:
+    fh.write("{")
+_restart({})
+run({"op": "secrets", "sealed": [hc._seal({"agent": PA, "secret": KA})]})
+del RESPAWN[:]
+check(hc.secret_line("hyperliquid") == "" and hc.hl_addresses() is None,
+      "P (while it is broken a reconciler gets no key and the report lists no account)")
+hc.confirm_tick()
+check(json.loads(hc.secret_line("hyperliquid") or "{}") == {"hyperliquid": {PA: KA}} and RESPAWN == [None],
+      "P the daemon's own look rebuilds it: the key reaches its account's reconciler, respawned", RESPAWN)
+_acc = (hc.hl_addresses() or {}).get("accounts", {})
+check({a: (v["agent"], v["main"]) for a, v in _acc.items()} == {"hyperliquid": (PA, MAIN), "hyperliquid__a2": (PB, MAIN2)}
+      and hc.secret_line("hyperliquid__a2") == "",
+      "P …the account whose key nobody handed over is in the report too: the app compares that list with what it handed "
+      "over and tells the user (shell keyLost)", _acc)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+PN = r["agent_address"]
+ROLES[PN] = ("agent", MAIN)
+run({"op": "status", "agent_address": PN})
+_open, cl._accounts_platform_open = cl._accounts_platform_open, lambda: True   # no daemon host in this test
+run({"op": "stored", "agent_address": PN})
+cl._accounts_platform_open = _open
+check(set((hc.hl_addresses() or {}).get("accounts", {})) == {"hyperliquid", "hyperliquid__a2"}
+      and (hc.hl_addresses() or {})["accounts"]["hyperliquid"]["agent"] == PN,
+      "P …and after the other one renews", hc.hl_addresses())
+with open(PUBLIC, "w") as fh:
+    fh.write("")
+r = run({"op": "keygen", "account": "hyperliquid__a2", "purpose": "bind"})
+check(isinstance(r, dict) and r["phase"] == "pending", "P a renewal on a broken one goes through", r)
+check("hyperliquid_connect.start()" in open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read(),
+      "P the daemon starts that thread")
+check(not os.path.exists(VAULT) and not files_with(KA), "P no file holds a key")
+
+# ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4) ────────────────────────────────
+for can_add, want in ((False, {"phase": "refused", "code": "SINGLE_ONLY", "account": "new"}),
+                      (True, {"phase": "bound", "account": "hyperliquid__a2"})):
+    with open(os.path.join(WS, ".env"), "w") as fh:
+        fh.write("blave_api_key=data\n")
+    for path in (PUBLIC, os.path.join(WS, "manager", "accounts.json"), os.path.join(WS, "manager", "ledger_seed.json")):
+        if os.path.exists(path):
+            os.remove(path)
+    _restart({})
+    r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": can_add})
+    AW = r["agent_address"]
+    ROLES[AW] = ("agent", MAIN)
+    run({"op": "status", "agent_address": AW})
+    with open(os.path.join(WS, ".env"), "a") as fh:
+        fh.write("OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n")
+    _open, cl._accounts_platform_open = cl._accounts_platform_open, lambda: True
+    r = run({"op": "stored", "agent_address": AW})
+    cl._accounts_platform_open = _open
+    check(r == want and "OKX_API_KEY" in env_lines() and (AW in hc._LOCAL["vault"]["keys"]) == can_add
+          and "HYPERLIQUID_SECRET_KEY" not in env_lines(), f"W can_add {can_add}, OKX bound meanwhile → {want['phase']}", r)
+    if not can_add:
+        with open(PUBLIC) as fh:
+            got = json.load(fh)["revocable"].get("new")
+        check(isinstance(got, dict) and str(got.get("name")).startswith("blave-"), "W …the approved wallet's name stays on record", got)
+
+# ── Y an unbind whose record did not read: the daemon's tick takes the key out later ───────────────────────────────
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write("blave_api_key=data\n")
+_real = hc._load
+hc._load = lambda path: (_ for _ in ()).throw(PermissionError("in use")) if path == PUBLIC else _real(path)
+r = hc.drop_account("hyperliquid__a2")
+hc._load = _real
+_kept = AW in hc._LOCAL["vault"]["keys"]
+hc.confirm_tick()
+with open(PUBLIC) as fh:
+    got = json.load(fh)["keys"]
+check(r is False and _kept and not got and not hc._LOCAL["vault"]["keys"], "Y not taken out → said so; the next tick does it", (r, _kept, got))
 
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
