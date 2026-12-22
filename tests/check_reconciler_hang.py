@@ -127,7 +127,7 @@ for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "�
               and (len(told) == 0 if who is None else len(told) == 1 and who in told[0]),
               f"19b account {acct}, event landed {landed}, hang {cause}: the event carries it, one notice in all ({sent}, {told})")
         if acct and told:
-            check("BTCUSDT, ETHUSDT 的成交可能沒記進帳本" in told[0] and "#market" not in told[0] and "其他帳戶照常下單" in told[0]
+            check("上次下單中斷，BTCUSDT, ETHUSDT 可能已成交。" in told[0] and "#market" not in told[0] and "其他帳戶照常。" in told[0]
                   and {"binance__a2": "按「帶單 A」（Binance）那", "binance__a3": "按 Binance 2 那", "binance": "按 Binance 那"}[acct]
                   + "一列的「啟動下單」" in told[0] and "啟動這個帳戶" not in told[0], f"19b …symbols cleaned, that account alone ({told})")
 # a Chinese default name meets the sentence without a space; one that ends in a digit has it on that side only

@@ -26,6 +26,7 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     an earlier one) and makes a new key; the tick, a revoke, an unreadable one do not; the files set aside go once every
     bound account has its key, or none is bound
   Y an unbind whose store did not read says the key is left; a later tick or unbind takes it out, never one .env names
+  Z a revoke with main_address: the wallet that signs it has a key under that name here → WALLET_IN_USE
   W another exchange bound between the keygen and the signature: can_add is asked again before .env is written →
     refused SINGLE_ONLY, the other exchange untouched, the approved wallet still to be revoked
   M only the paper account, off the list, a cloud machine: waiting, expired, refused or failed it stays as it is; bound,
@@ -1180,15 +1181,133 @@ with open(P(".env"), "wb") as fh:   # bound again before the tick
 hc.confirm_tick()
 check(set(load(VAULT)["keys"]) == {B1, B2} and signs("HYPERLIQUID__A2") == "ok", "Y a key .env names again is not taken out", load(PUBLIC))
 
+MANIFEST = P("manager", "credentials.ui.json")
+UNBIND1 = {"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}}
+
+
+def write_env(data):
+    with open(P(".env"), "wb") as fh:
+        fh.write(data)
+
+
+def left_a2():
+    """hyperliquid__a2 unbound, its key still in the store."""
+    out = two_accounts()
+    with unreadable(PUBLIC):
+        cl.dispatch(UNBIND2)
+    return out
+
+
+def restart():
+    hc._undropped.clear()
+    hc._looked = False
+
+
+def in_store():
+    assert set(load(VAULT)["keys"]) == set(load(PUBLIC)["keys"])
+    return set(load(VAULT)["keys"])
+
+
+# P3-5: the tick finishes that account only, and nothing while .env was caught half written by a program without the lock
+B1, B2 = left_a2()
+env = raw(P(".env"))
+for label, data in (("empty", b""), ("cut before the other account", env.split(b"HYPERLIQUID")[0])):
+    write_env(data)
+    hc.confirm_tick()
+    check(in_store() == {B1, B2}, f"Y the tick finds .env {label}: no key goes, not even the unbound one", in_store())
+write_env(env)
+hc.confirm_tick()
+check(in_store() == {B1} and signs("HYPERLIQUID") == "ok", "Y ….env whole again: the unbound one goes", in_store())
+
+B1, B2 = left_a2()
+write_env(b"blave_api_key=data\n")   # hyperliquid's lines gone and the bind list agrees, but nobody unbound it
+with open(MANIFEST, "w") as fh:
+    json.dump({"ids": []}, fh)
+hc.confirm_tick()
+check(in_store() == {B1}, "Y the tick takes out the account that was unbound, not another .env does not name", in_store())
+r = cl.dispatch(UNBIND1)
+hc._undropped.clear()
+hc.drop_account("hyperliquid")
+check(in_store() == set(), "Y …the user's own unbind clears every one .env does not name", in_store())
+
+# the tick never drops a connect waiting to be signed
 B1, B2 = two_accounts()
+env = raw(P(".env"))
 with unreadable(PUBLIC):
     cl.dispatch(UNBIND2)
-hc._undropped.clear()   # the listener restarted
+write_env(env)   # bound again, then renewed before the tick
+r = renew("hyperliquid__a2", MAIN2, tick=False)
+new = r["agent_address"]
+ROLES[new] = ("missing", None)
 hc.confirm_tick()
-check(set(load(VAULT)["keys"]) == {B1, B2}, "Y after a restart the tick alone takes no key out", load(PUBLIC))
-cl.dispatch({"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}})
-check(not load(VAULT)["keys"] and not load(PUBLIC)["keys"] and {"hyperliquid", "hyperliquid__a2"} <= set(load(PUBLIC)["revocable"]),
-      "Y …the next unbind here does, each under its own account", load(PUBLIC))
+check(new in load(PUBLIC)["pending"] and new in load(VAULT)["pending"] and "hyperliquid__a2" not in hc._undropped,
+      "Y a renewal waiting to be signed stays while the tick finishes the earlier unbind", load(PUBLIC)["pending"])
+ROLES[new] = ("agent", MAIN2)
+hc.confirm_tick()
+check(signs("HYPERLIQUID__A2") == "ok" and env_lines()["HYPERLIQUID__A2_SECRET_KEY"] == f"vault:{new}", "Y …signed, it is bound", env_lines())
+
+# a file set aside may hold the key: not said to be deleted
+B1, B2 = two_accounts()
+KEYS = [v["secret"] for v in load(VAULT)["keys"].values()]
+broken_vault()
+renew("hyperliquid__a2", MAIN2)   # hyperliquid still lacks its key: the file set aside stays
+r = cl.dispatch(UNBIND2)
+check(r.endswith(LEFT) and set_aside() and holding(KEYS) and "hyperliquid__a2" in hc._undropped, "Y a key file set aside is still here: the answer says so", (r, set_aside()))
+renew("hyperliquid", MAIN)
+hc.confirm_tick()
+check(not set_aside() and not holding(KEYS) and not hc._undropped, "Y …gone with it, nothing is left to finish", (set_aside(), hc._undropped))
+
+# P3-6: the listener restarted before the tick: the first look finds the account the record has and nothing binds
+B1, B2 = left_a2()
+r = renew("hyperliquid", MAIN, tick=False)
+wait1 = r["agent_address"]
+ROLES[wait1] = ("missing", None)
+restart()
+hc.confirm_tick()
+check(in_store() == {B1} and load(PUBLIC)["revocable"]["hyperliquid__a2"]["main"] == MAIN2 and wait1 in load(PUBLIC)["pending"]
+      and wait1 in load(VAULT)["pending"] and signs("HYPERLIQUID") == "ok",
+      "Y after a restart the first tick finishes it; the other account signs and its renewal still waits", load(PUBLIC))
+
+B1, B2 = two_accounts()
+env = raw(P(".env"))
+for label, data in (("empty", b""), ("cut before the second account", env.split(b"HYPERLIQUID__A2")[0])):
+    write_env(data)
+    restart()
+    hc.confirm_tick()
+    check(in_store() == {B1, B2} and not hc._undropped, f"Y a restart finds .env {label}: the bind list has more, no key goes", hc._undropped)
+os.remove(P(".env"))
+restart()
+hc.confirm_tick()
+check(in_store() == {B1, B2} and not hc._undropped, "Y …nor when it is not there")
+write_env(env)
+_ids = raw(MANIFEST)
+os.remove(MANIFEST)
+write_env(env.split(b"HYPERLIQUID__A2")[0])
+restart()
+hc.confirm_tick()
+check(in_store() == {B1, B2} and not hc._undropped, "Y …nor with no bind list to compare with")
+with open(MANIFEST, "wb") as fh:
+    fh.write(_ids)
+write_env(env)
+hc.confirm_tick()
+check(in_store() == {B1, B2} and hc._looked and signs("HYPERLIQUID__A2") == "ok", "Y …both whole: looked once, both accounts sign")
+
+# a renewal cut off after .env names the new key: the old one is under an account that is bound, left to the next bind
+B1, B2 = two_accounts()
+r = renew("hyperliquid", MAIN, tick=False)
+_retire, hc.retire_old = hc.retire_old, lambda *a: None
+hc.confirm_tick()
+hc.retire_old = _retire
+restart()
+hc.confirm_tick()
+check(in_store() == {B1, B2, r["agent_address"]} and signs("HYPERLIQUID") == "ok", "Y a renewal cut off half way: nothing is taken out after a restart", in_store())
+
+# the set lost and no first look any more: the next unbind clears it all
+B1, B2 = left_a2()
+hc._undropped.clear()
+cl.dispatch(UNBIND1)
+check(in_store() == set() and {"hyperliquid", "hyperliquid__a2"} <= set(load(PUBLIC)["revocable"]),
+      "Y the next unbind here takes out the one before too, each under its own account", load(PUBLIC))
 
 # a key with no public row that .env still names is an account trading here: another account's unbind leaves it
 B1, B2 = two_accounts()
@@ -1198,6 +1317,45 @@ write_public(json.dumps(_doc).encode())
 r = cl.dispatch(UNBIND2)
 check(set(load(VAULT)["keys"]) == {B1} and r == "credentials_remove account=hyperliquid__a2",
       "Y the other account's key has no public row but .env names it: kept", (r, list(load(VAULT)["keys"]), B1, B2))
+
+# ── Z a revoke says which main wallet will sign it (audit hl-api-shell-026-b2 P2-3): an approval replaces a name under
+# the wallet that signs, and an old signing page may be another wallet's than the one on record here
+B1, B2 = two_accounts()
+_doc = load(PUBLIC)
+NAME = _doc["keys"][B2]["name"]
+MAIN3 = "0x" + "ef" * 20
+_doc["revocable"] = {"new": {"name": NAME, "main": MAIN3}}   # a later connect of a third wallet, signed and not bound
+
+
+def revoke_by(account="new", **kw):
+    global N
+    N += 1
+    r = keygen(account=account, n=N, purpose="revoke", **kw)
+    return str(r).split(":", 1)[0] if isinstance(r, Exception) else r["agent_name"]
+
+
+write_public(json.dumps(_doc).encode())
+before = snap()
+check([revoke_by(main_address=m) for m in (MAIN2, MAIN2.upper().replace("0X", "0x"), MAIN)] == ["WALLET_IN_USE"] * 3 and snap() == before,
+      "Z signed by a wallet whose key under that name is bound here → WALLET_IN_USE, nothing made")
+check([revoke_by(), revoke_by(main_address=None), revoke_by(main_address=MAIN3)] == [NAME] * 3,
+      "Z not sent (an older api), or the wallet on record: as before")
+for where, row in (("bound under another name", ("keys", {"name": NAME[:-1] + "b"})), ("waiting to be signed", ("pending", {"name": NAME}))):
+    _d = json.loads(json.dumps(_doc))
+    _row = dict(_d["keys"].pop(B2), **row[1])
+    if row[0] == "pending":
+        _row = {"account": "new", "name": NAME, "renew_main": MAIN2, "created_at": hc._now(), "issued_at": now_ms()}
+    _d[row[0]][B2] = _row
+    write_public(json.dumps(_d).encode())
+    got = revoke_by(main_address=MAIN2)
+    check(got == (NAME if row[0] == "keys" else "WALLET_IN_USE"), f"Z that wallet's key {where} → {got}", got)
+write_public(json.dumps(_doc).encode())
+before = snap()
+got = [revoke_by(main_address=m) for m in ("0x12", 5, "", MAIN2[2:], [MAIN2])]
+N += 1
+r = keygen(account="new", n=N, main_address=MAIN2)
+check(got == ["UNKNOWN"] * 5 and isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before,
+      "Z not an address, or on a connect → refused, nothing made", (got, r))
 
 # ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4): asked again before .env ──────
 OKX = "OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n"

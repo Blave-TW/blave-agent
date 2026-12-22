@@ -2140,8 +2140,9 @@ def account_names(ids, listed):
     for a in sorted(ids, key=lambda a: (int(a.rsplit("__a", 1)[1]) if "__a" in a else 1, a)):
         if a in names:
             continue
-        v, n = venue_traits.venue_of(a), 1
-        name = label = venue_traits.get(v, "account_name") or venue_traits.get(v, "label") or v
+        n = 1
+        name = label = (venue_traits.get(venue_traits.venue_of(a), "account_name")
+                        or venue_traits.get(venue_traits.venue_of(a), "label") or venue_traits.venue_of(a))
         while name.casefold() in taken:
             n += 1
             name = f"{label} {n}"

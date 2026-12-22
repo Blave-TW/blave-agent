@@ -654,8 +654,7 @@ def accounts():
 def _label(venue):
     try:
         from lib import venue_traits
-        v = venue_of(venue)
-        return venue_traits.get(v, "account_name") or venue_traits.get(v, "label") or venue
+        return venue_traits.get(venue_of(venue), "account_name") or venue_traits.get(venue_of(venue), "label") or venue
     except ImportError:
         return venue
 

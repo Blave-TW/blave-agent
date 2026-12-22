@@ -34,6 +34,8 @@ account currency). Trait meanings:
                      (dormant()) — never read by runtime/account_reader, never flattened
   reference          the onboarding doc chat binding points to
   label              the broker's name in user-facing messages
+  account_name       what an account with no name of its own is called, when it is not
+                     the label (lib/accounts.py, runtime/portfolio_reporter.account_names)
   verified_modes     the account types whose real-account run passed (Bitget:
                      "uta" / "classic"; Bitunix: the position modes "one_way" /
                      "hedge"). Declared only by a venue whose libs ship

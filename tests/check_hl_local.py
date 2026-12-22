@@ -548,6 +548,7 @@ for can_add, want in ((False, {"phase": "refused", "code": "SINGLE_ONLY", "accou
 # ── Y an unbind whose record did not read: the daemon's tick takes the key out later ───────────────────────────────
 with open(os.path.join(WS, ".env"), "w") as fh:
     fh.write("blave_api_key=data\n")
+cl._write_ui_cred_manifest(["blave_api_key=data"])   # as an unbind leaves it
 _real = hc._load
 hc._load = lambda path: (_ for _ in ()).throw(PermissionError("in use")) if path == PUBLIC else _real(path)
 r = hc.drop_account("hyperliquid__a2")
