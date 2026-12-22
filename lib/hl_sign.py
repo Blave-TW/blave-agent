@@ -103,7 +103,7 @@ MAIN_KEY_MSG = "存的是主錢包私鑰，Blave 沒有用它下單。請把它�
 AGENT_FOREIGN_MSG = "API 錢包不是這個 Hyperliquid 帳戶授權的，新單與平倉都送不出去。到設定按「重新連接」。"
 AGENT_GONE_MSG = "Hyperliquid 的 API 錢包已失效，新單與平倉都送不出去。到設定按「續期」。"
 KEY_PLAIN_MSG = "API 錢包的私鑰以明文存放，Blave 沒有用它下單。到設定按「重新連接」。"
-VAULT_GONE_MSG = "主機上找不到 API 錢包的私鑰，新單與平倉都送不出去。到設定按「續期」。"
+VAULT_GONE_MSG = "找不到 API 錢包的私鑰，新單與平倉都送不出去。到設定按「續期」。"
 FORMAT_MSG = "Hyperliquid 的連接資料格式不對，Blave 沒有用它下單。到設定按「重新連接」。"
 
 

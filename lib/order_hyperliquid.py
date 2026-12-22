@@ -495,6 +495,19 @@ def _key_owner(env):
     return None
 
 
+def _halt_name(owner):
+    """"Hyperliquid (<account id>)", as runtime/account_reader writes it: the pages read the id out of the reason. The
+    id is left out when several accounts are here and none can be told (`owner` = _key_owner's)."""
+    try:
+        from lib import accounts
+        mine = accounts.current()
+        acct_id = (mine if mine and mine.split("__")[0] == VENUE else None) or owner or (
+            None if accounts.multi_account() else VENUE)
+    except Exception:
+        acct_id = owner
+    return f"Hyperliquid ({acct_id})" if acct_id else "Hyperliquid"
+
+
 def _halt_refused(e, env=None):
     """HlKeyRefused: this key may not sign for this account — pause THAT account the way runtime/account_reader does
     (source portfolio, the tag at the end), so lib/halt_release words it. A key-shape refusal (no tag) carries
@@ -502,8 +515,9 @@ def _halt_refused(e, env=None):
     tag = getattr(e, "tag", None) or hl_sign.KEY_PLAIN_TAG
     text = str(e).rstrip()
     text = text[:-len(tag)].rstrip() if text.endswith(tag) else text
-    reason = f"Hyperliquid: {text}"[:299 - len(tag)] + f" {tag}"  # cut the words, never the tag halt_release reads
     owner = _key_owner(env)
+    who = _halt_name(owner)
+    reason = f"{who}: {text}"[:299 - len(tag)] + f" {tag}"  # cut the words, never the tag halt_release reads
     saved, flag = os.environ.get("BLAVE_ACCOUNT"), getattr(guard, "_halt_flag", False)
     try:
         if owner:

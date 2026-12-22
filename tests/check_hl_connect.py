@@ -523,7 +523,7 @@ _p["revocable"] = {"hyperliquid": {"name": _pending_name, "main": MAIN}}
 json.dump(_p, open(PUBLIC, "w"))
 before = snap()
 r = keygen(account="hyperliquid", n=19, purpose="revoke")
-check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+check(isinstance(r, ValueError) and str(r).startswith("WALLET_IN_USE:") and snap() == before,
       "R revoke under the name of the account's pending key (approved, not committed) → refused (R-3)", r)
 # a revoke nobody signed can be asked for again: the record outlives the keygen (audit P2-2)
 _p = load(PUBLIC)
@@ -535,14 +535,15 @@ check(isinstance(r, dict) and isinstance(r2, dict) and r2["agent_name"] == r["ag
       and r2["agent_address"] != r["agent_address"] and load(PUBLIC)["revocable"] == _p["revocable"],
       "R a revoke of the failed first add (account new), left unsigned, can be asked for again", (r, r2))
 pub = load(PUBLIC)
-for label, rev in (("the name the account trades with now", pub["keys"][A6]["name"]), ("none recorded", None)):
+for label, rev, code in (("the name the account trades with now", pub["keys"][A6]["name"], "WALLET_IN_USE"),
+                         ("none recorded", None, "NO_ACCOUNT")):
     _p = load(PUBLIC)
     _p["revocable"] = {} if rev is None else {"hyperliquid": {"name": rev, "main": MAIN}}
     json.dump(_p, open(PUBLIC, "w"))
     before = snap()
     r = keygen(account="hyperliquid", n=16, purpose="revoke")
-    check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
-          f"R revoke with {label} → refused (NO_ACCOUNT), nothing made", r)
+    check(isinstance(r, ValueError) and str(r).startswith(code + ":") and snap() == before,
+          f"R revoke with {label} → refused ({code}), nothing made", r)
 
 # ── A hl_addresses ───────────────────────────────────────────────────────────────────────────────────────────
 pub = load(PUBLIC)
@@ -604,6 +605,16 @@ check(isinstance(r, dict) and r["agent_name"] == pub["revocable"]["hyperliquid"]
       "U after the unbind a revoke uses the unbound wallet's name; its main address is on record", (r, pub["revocable"]))
 
 del ACKS[:]
+_saved = raw(PUBLIC)
+_p = load(PUBLIC)
+_p["pending"] = {"0x" + "c" * 40: {"account": "hyperliquid", "name": "blave-x-b", "renew_main": MAIN}}
+_p["revocable"] = {}
+json.dump(_p, open(PUBLIC, "w"))
+hc.drop_account("hyperliquid")
+check(load(PUBLIC)["revocable"] == {"hyperliquid": {"name": "blave-x-b", "main": MAIN}} and not load(PUBLIC)["pending"],
+      "U with only a waiting key and none bound, that one is what a revoke is for", load(PUBLIC)["revocable"])
+with open(PUBLIC, "wb") as fh:
+    fh.write(_saved)
 _p = load(PUBLIC)
 _p["revocable"]["new"] = {"name": f"blave-{_p['short']}-a", "main": MAIN2}
 json.dump(_p, open(PUBLIC, "w"))
@@ -626,7 +637,7 @@ check(r["agent_name"] == _old and load(PUBLIC)["pending"][A11]["account"] == "ne
       "R (after an unbind the new connect waits under account new with the unbound wallet's name)", (r, _old))
 before = snap()
 r = keygen(account="hyperliquid", n=22, purpose="revoke")
-check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+check(isinstance(r, ValueError) and str(r).startswith("WALLET_IN_USE:") and snap() == before,
       "R connect, then revoke: a new connect waiting under the same name → refused, nothing made (P2-1)", r)
 _p = load(PUBLIC)
 _p["revocable"]["hyperliquid"] = {"name": _old[:-1] + "b", "main": MAIN}
@@ -641,7 +652,7 @@ ROLES[A11] = ("agent", MAIN)
 hc.confirm_tick()
 before = snap()
 r = keygen(account="hyperliquid", n=24, purpose="revoke")
-check(A11 in load(VAULT)["keys"] and isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+check(A11 in load(VAULT)["keys"] and isinstance(r, ValueError) and str(r).startswith("WALLET_IN_USE:") and snap() == before,
       "R …and once that connect is bound the revoke is still refused", r)
 A10 = A11
 
@@ -675,14 +686,14 @@ for label, rec, where, row, why in (
         r = hc.revoke_name(_p, "hyperliquid")
     except Exception as e:
         r = e
-    check(r == _old if why is None else isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT: ") and why in str(r)
-          and "0x" not in str(r), f"R {label} → {'revoked' if why is None else 'refused, the reason named'}", repr(r))
+    check(r == _old if why is None else isinstance(r, ValueError) and why in str(r)
+          and str(r).startswith("NO_ACCOUNT: " if isinstance(rec, list) else "WALLET_IN_USE: ") and "0x" not in str(r), f"R {label} → {'revoked' if why is None else 'refused, the reason named'}", repr(r))
 _p = json.loads(_saved)
 _p["keys"][A11]["account"] = "hyperliquid__a2"   # what add_account makes it beside another exchange
 json.dump(_p, open(PUBLIC, "w"))
 before = snap()
 r = keygen(account="hyperliquid", n=25, purpose="revoke")
-check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+check(isinstance(r, ValueError) and str(r).startswith("WALLET_IN_USE:") and snap() == before,
       "R the connect bound as another account, then revoke the old one → refused, nothing made", r)
 with open(PUBLIC, "wb" if isinstance(_saved, bytes) else "w") as fh:
     fh.write(_saved)
