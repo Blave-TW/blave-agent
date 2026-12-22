@@ -578,7 +578,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-mon-c.neg3 { background: color-mix(in srgb, var(--color-red) 34%, var(--bg-body)); }
 .ov-mon-c.neg4 { background: color-mix(in srgb, var(--color-red) 45%, var(--bg-body)); }
 /* 出入金表(D-3.1):標題列收起時一行 28;「新增」在 details 前面(DOM)、排在右邊;表照內容寬、靠左(不攤滿,日期與金額才對得到同一列)、列高 36、12px */
-.ov-fl { position: relative; display: grid; grid-template-columns: 1fr auto; margin-top: var(--space-32); }
+.ov-fl { container: ov-fl / inline-size; position: relative; display: grid; grid-template-columns: 1fr auto; margin-top: var(--space-32); }
 .ov-fl-add { grid-column: 2; grid-row: 1; align-self: start; margin-top: 1px; z-index: 1; }
 .ov-fl-det, .ov-fl-empty { grid-column: 1 / -1; grid-row: 1; }
 .ov-fl-empty { display: block; height: 28px; line-height: 28px; font-size: 12px; color: var(--ink-3); }
@@ -609,6 +609,33 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-fl-edit { position: relative; height: 24px; padding: 0 var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); font-size: 12px; color: var(--ink-2); }
 @media (hover: hover) { .ov-fl-edit:hover { color: var(--ink); border-color: var(--ink-3); } }
 .ov-fl-tbl td.ed { width: 1%; text-align: right; }
+.ov-fl-tbl td.acct { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
+/* 內容寬 ≤600:每筆兩行(日期、類型、金額/帳戶 · 來源、編輯),不橫捲;還是 <table>,表頭收進讀屏文字(= 網頁 .fl-tbl 窄版)。
+   切在 600:英文、有編輯那一欄、帳戶名長的時候要近 600 才放得下 */
+@container ov-fl (max-width: 600px) {
+  .ov-fl-tbl { margin-right: calc(-1 * var(--space-8)); }
+  .ov-fl-tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ov-fl-tbl, .ov-fl-tbl tbody, .ov-fl-tbl tfoot { display: block; }
+  .ov-fl-tbl tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "day type amt" "src src ed"; column-gap: var(--space-12); align-items: center; padding: var(--space-8); }
+  .ov-fl-tbl :is(tbody, tfoot) td { display: flex; align-items: center; width: auto; height: auto; min-height: 24px; padding: 0; border: 0; }
+  .ov-fl-tbl tbody tr + tr { border-top: 1px solid var(--border-hairline); }
+  .ov-fl-tbl tbody tr.is-sel { background: var(--surface-muted); }
+  .ov-fl-tbl tbody tr.is-sel td { background: none; }
+  .ov-fl-tbl td.day { grid-area: day; }
+  .ov-fl-tbl td.type { grid-area: type; }
+  .ov-fl-tbl td.amt { grid-area: amt; justify-content: flex-end; }
+  .ov-fl-tbl td.src { grid-area: src; display: block; min-width: 0; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }
+  .ov-fl-tbl.is-multi td.src::before { content: attr(data-acct) " · "; }
+  .ov-fl-tbl td.ed { grid-area: ed; width: auto; justify-content: flex-end; }
+  .ov-fl-tbl td:is(.acct, .rest) { display: none; }
+  .ov-fl-tbl tfoot tr { grid-template-areas: "sum sum amt"; }
+  .ov-fl-tbl tfoot tr.first { border-top: 1px solid var(--ink-3); }
+  .ov-fl-tbl tfoot tr.first td { border-top: 0; }
+  .ov-fl-tbl td.sum { grid-area: sum; }
+  .ov-fl-day::before { inset: -13px -4px; }
+  .ov-fl-edit::before { inset: -11px -1px; }
+}
+@media (hover: hover) { @container ov-fl (max-width: 600px) { .ov-fl-tbl tbody tr:hover td { background: none; } } }
 /* 小框(D-4):貼著控件的小確認框,帶一個輸入格的變體;同每日損益頁 .pnl-pop 的值(寬 260、內距 12、--radius-md、--surface-overlay、陰影) */
 .ov-pop { position: fixed; z-index: var(--z-popover); width: 260px; max-width: calc(100vw - 24px); padding: var(--space-12); border-radius: var(--radius-md);
   background: var(--surface-overlay); box-shadow: var(--shadow-overlay); font-size: 13px; color: var(--ink); }
@@ -1288,7 +1315,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 [data-theme="dark"] .acct-logo { outline: 1px solid var(--border-hairline); }
 /* 總覽最上面的帳戶表(全部帳戶;= 網頁 .at/.ar):帳戶｜狀態｜下單金額｜權益｜一顆描邊鈕;列高至少 60、鈕欄 112。
    鈕外觀 32、熱區 44(描邊有 1px 框,-7);容器 ≤768 鈕外觀 44;≤640 每列三行:名字＋鈕、狀態、金額與權益 */
-.at { container: acct-tbl / inline-size; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(max-content, 1fr) minmax(112px, max-content); column-gap: var(--space-16); margin-bottom: var(--space-24); }
+.at { container: acct-tbl / inline-size; display: grid; grid-template-columns: minmax(120px, 1.1fr) minmax(0, 1.7fr) minmax(min-content, 1.15fr) max-content minmax(112px, max-content); column-gap: var(--space-16); margin-bottom: var(--space-24); }
 .at-h, .at-l, .ar { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }   /* 一張表一組欄:鈕字多長,每一列都一起讓 */
 .at-h { height: 32px; font-size: var(--text-12); color: var(--ink-3); box-shadow: inset 0 -1px 0 var(--border-hairline); }
 .at-h .r, .ar .c-eq { text-align: right; }
@@ -1357,6 +1384,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .acct-trig[aria-expanded="true"] .ct-cv { transform: translateY(2.5px) rotate(-135deg); }
 .acct-dot { flex: none; display: inline-block; width: 6px; height: 6px; margin-right: var(--space-6); border-radius: var(--radius-pill); background: var(--color-red); }
 .acct-menu { min-width: 220px; max-width: 320px; }
+.acct-mi { justify-content: flex-start; align-items: center; gap: var(--space-8); min-height: 32px; }
+.acct-mi .acct-tv { margin-left: auto; padding-left: var(--space-8); }
 .acct-menu .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-tv { flex: none; display: inline-flex; align-items: center; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .acct-dv { height: 1px; margin: var(--space-4) 0; background: var(--border-hairline); }

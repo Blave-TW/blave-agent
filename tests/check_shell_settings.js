@@ -903,7 +903,7 @@ const privKeys = (g) => ["priv.c." + g + ".h", ...PRIV_ZH[g].slice(1).map((_, i)
 const zhCount = (x) => { const CJK = /[\p{Script=Han}]/gu; return (x.match(CJK) || []).length + (x.replace(CJK, " ").match(/[\p{L}\p{N}_]+(?:[.,]\p{N}+)*/gu) || []).length; };
 ok("隱私 0.1.39:會收七組的 zh 逐字、每句 ≤25 字(canon 算法);組標題與句子 en 都有", Object.keys(PRIV_ZH).every((g) => privKeys(g).every((k, i) => POS(0, k) === PRIV_ZH[g][i] && zhCount(PRIV_ZH[g][i]) <= 25 && !!POS(1, k))));
 // 開關旁的用途句帶上 live_venue(Wei 12-15 裁;隱私權 §9.1 開頭與「用途」同步改)
-ok("隱私 priv.c.feat.24(0.2.5 多帳戶 macct_*):zh 逐字、≤25 字;en 有", POS(0, "priv.c.feat.24") === "多帳戶：增刪、啟停、換金鑰、切換、存金額、被拒類別，不含名稱、金額" && zhCount(POS(0, "priv.c.feat.24")) <= 25 && !!POS(1, "priv.c.feat.24"));
+ok("隱私 priv.c.feat.24(0.2.5 多帳戶 macct_*):zh 逐字、≤25 字;en 有", POS(0, "priv.c.feat.24") === "多帳戶：增刪、啟停、確認、換金鑰、切換、存金額、被拒，不含名稱、金額" && zhCount(POS(0, "priv.c.feat.24")) <= 25 && !!POS(1, "priv.c.feat.24"));
 ok("隱私 priv.lead:用途句寫到真錢接哪幾家,zh／en 逐字", POS(0, "priv.lead") === "用來找出大家卡在哪一步、真錢接哪幾家。登入後，也用來決定要不要寄提醒信。"
   && POS(1, "priv.lead") === "Shows us where people get stuck and which venues real-money trading uses. Once you sign in, it also decides whether to send reminder emails.");
 // 事件數跟告知綁在一起:加事件而沒補「會收」那幾組,這裡就紅(canon product-telemetry 出貨清單第 5 條)

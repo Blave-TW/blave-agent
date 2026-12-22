@@ -80,7 +80,7 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const x = head(env, {}, { all: true, a3: nokey }); ok(env + " 必修 7:全部帳戶、帳戶層 → 頂列不寫執行中", x.top === "" && x.desc === "", x); }
     { const x = head(env, {}, { all: true, report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } } }); ok(env + " 必修 7:整台停住照舊寫", x.top === "tr.halted", x); }
     { const a = head(env, {}, { all: true, a3: nokey }), b = head(env, {}, { a3: nokey }), c = head(env, nokey);
-      ok(env + " 必修 6:全部帳戶時任一帳戶紅就亮、念幾個;看著好的那個不亮、只念名字;看著壞的那個才亮", a.dot === 1 && /^macct\.ariaN/.test(a.aria) && b.dot === 0 && /^macct\.aria\{/.test(b.aria) && c.dot === 1 && /^macct\.aria\{/.test(c.aria), [a, b, c]); }
+      ok(env + " 必修 6:全部帳戶時任一帳戶紅就亮、念幾個;看著好的那個不亮、只念名字;看著壞的那個才亮", a.dot === 1 && /^macct\.ariaN/.test(a.aria) && b.dot === 0 && /^macct\.ariaOne\{/.test(b.aria) && c.dot === 1 && /^macct\.ariaOne\{/.test(c.aria), [a, b, c]); }
   }
   // 必修 9、§3.2:事件列右欄的帳戶名;帶帳戶的結果不明用帳戶那句;送單時卡住跟同一次的自動暫停只列一列
   for (const env of ["cloud", "local"]) {
@@ -93,6 +93,15 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const x = list([ev("halt", 60, halt("okx__a2")), ev("halt", 90, halt("okx__a3", { account_name: "主帳" })), ev("halt", 600, halt(null))], { name: "OKX 副帳" });
       ok(env + " 必修 9:全部帳戶 → 右欄是帳戶名(事件帶的 → 清單 → 交易所),title 全名 · 交易所;整台的不寫", x.length === 3 && x[0].ex === "OKX 副帳" && /is-acct/.test(x[0].cls) && x[0].title === "OKX 副帳 · OKX" && x[1].ex === "主帳" && x[2].ex === null, x);
       ok(env + " §3.2:帶帳戶的用帳戶那句,整台的照舊", /tr\.ov\.evExecHangAcctNote\{/.test(x[0].text) && /tr\.ov\.evHaltUnconfirmedNote\{/.test(x[2].text), x); }
+    // 從 trPaintOver 走進去(拿到的是整台的回報):看著一個帳戶只列它的與整台的
+    { const w = world({ env }), S = w.S, D = [ev("halt", 60, halt("okx__a2")), ev("halt", 90, halt("okx__a3")), ev("halt", 600, halt(null))];
+      S.ov.ui = env === "cloud" ? D : D.map((e) => ({ type: e.type, ts: e.ts, ...e.data })); S.ov.curve = { code: "OK", curve: [] }; S.ov.at = T0; S.api.tradeEquity = () => new Promise(() => {});
+      w.run("trReport")().order_errors = [{ ts: T1 - 30, symbol: "ETHUSDT", error: "x", account: "okx__a3" }];
+      w.run("trReport")().venues.okx = { credentials: true, pair: true, order: true, account: true };
+      w.run("trReport")().orders = [{ ts: T1 - 60, symbol: "BTCUSDT", action: "BUY", exchange: "okx", account: "okx__a3", signed_diff: 10 }];
+      const see = (id) => { S.scope = id; w.run("trPaintOver")(); const box = w.$("tr-over"); return { ex: byCls(box, "ev-row").map((x) => (byCls(x, "ex")[0] || {}).textContent || ""), fills: byCls(box, "ev-fills").length }; };
+      const all = see(null), two = see("okx__a2"), three = see("okx__a3");
+      ok(env + " 必修 9:總覽看著一個帳戶 → 別的帳戶的事件、下單失敗、成交筆數都不算進來,也不寫帳戶名;整台的照列", all.ex.length === 4 && all.ex.filter(Boolean).length === 3 && all.fills === 1 && J(two) === J({ ex: ["", ""], fills: 0 }) && J(three) === J({ ex: ["", "", ""], fills: 1 }), [all, two, three]); }
     { const x = list([ev("halt", 60, halt("okx__a2"))], { scope: "okx__a2" }); ok(env + " 必修 9:看著一個帳戶 → 不寫帳戶名", x.length >= 1 && x.every((y) => y.ex === null), x); }
     const hangEv = (sym, acct) => ev("execution_interrupted", 50, { cause: "hang", keys: sym, ...(acct ? { account: acct } : {}) });
     { const n = (evs) => list(evs).length;
@@ -109,6 +118,9 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     const all = hist(); w.S.scope = "okx__a2"; const one = hist();
     ok("交易歷史:全部帳戶寫帳戶名,看著一個帳戶寫交易所", all.slice().sort().join() === "OKX 副帳|ex is-acct,binance|ex is-acct", [all, one]);
     ok("交易歷史:看著一個帳戶不寫帳戶名", one.length === 1 && one.every((x) => !/is-acct/.test(x)), one); }
+  // 設計複審 R3:出入金表窄版(內容寬 ≤600)每筆兩行,帳戶併進來源那一格;R6:選單每個帳戶列有交易所圖
+  { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), q = /@container ov-fl \(max-width: 600px\) \{([\s\S]*?)\n\}/.exec(css);
+    ok("R3:容器 600 切兩行、帳戶欄藏起來改由來源那一格帶、寬版帳戶名截斷", !!q && /"day type amt" "src src ed"/.test(q[1]) && /\.is-multi td\.src::before \{ content: attr\(data-acct\)/.test(q[1]) && /td:is\(\.acct, \.rest\) \{ display: none/.test(q[1]) && /\.ov-fl \{ container: ov-fl \/ inline-size;/.test(css) && /td\.acct \{ max-width: 10em;/.test(css)); }
   // 必修 4、11:一張表一個格線(表頭與每列同一組欄)、鈕撐滿、整段不拆、點對齊第一行、熱區寬至少 44、「口」用一般字
   { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), r = (sel) => { const m = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}").exec(css); return m ? m[1].replace(/\s+/g, " ") : ""; };
     ok("必修 4:欄寬在 .at 一處,表頭、清單、每列都是 subgrid;鈕欄照最長的字", /grid-template-columns:[^;]*minmax\(112px, max-content\)/.test(r(".at")) && (css.match(/grid-template-columns: subgrid/g) || []).length >= 1 && /\.at-h,\s*\.at-l,\s*\.ar \{[^}]*grid-column: 1 \/ -1;[^}]*grid-template-columns: subgrid;/.test(css));

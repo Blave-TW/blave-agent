@@ -36,7 +36,7 @@ Object.defineProperty(El.prototype, "id", { get() { return this._id; }, set(v) {
 let CLOCK = 1_800_000_000_000; class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [CLOCK])); } static now() { return CLOCK; } }
 
 // 整機多帳戶那幾支真的(改名 REAL_*,不蓋掉 world 給的假的;trCatchPlan、trLensRun、trReport 照 world 的)
-const REAL_NAMES = ["trCatchWhole", "trWholeEach", "trWholeAmounts", "trAlsoResumes", "trHaltWhyShort", "trHaltUnconfirmedSym", "trCatchRowsNode", "trAcctLens", "trAcctFillNames", "trAcctList", "trWholeStartIn", "trAcctWholeLifts", "trAllocCol", "trAllocNames", "trAcctLegacy", "trAcctNameClean", "trAcctVenue", "trAcctSeq", "trAcctName", "trWholeLenses", "trWholeVenues", "trWholeVenueText", "trAcctStartKind"];
+const REAL_NAMES = ["trCatchWhole", "trWholeEach", "trWholeAmounts", "trAlsoResumes", "trHaltWhyShort", "trHaltUnconfirmedSym", "trHlHaltSay", "trCatchRowsNode", "trAcctLens", "trAcctFillNames", "trAcctList", "trWholeStartIn", "trAcctWholeLifts", "trAllocCol", "trAllocNames", "trAcctLegacy", "trAcctNameClean", "trAcctVenue", "trAcctSeq", "trAcctName", "trWholeLenses", "trWholeVenues", "trWholeVenueText", "trAcctStartKind"];
 const REAL_SRC = (REAL_NAMES.map((n) => fn(trade, n)).join("\n") + "\n" + ["TR_ACCT_SCOPED_RE", "TR_ACCT_KEPT_SRC", "TR_ACCT_AUTO_SRC"].map((c) => (new RegExp("^const " + c + " = [^\\n]*", "m").exec(trade) || [""])[0]).join("\n"))
   .replace(new RegExp("\\b(" + REAL_NAMES.join("|") + ")\\b", "g"), "REAL_$1").replace(/\b(TR_ACCT_SCOPED_RE|TR_ACCT_KEPT_SRC|TR_ACCT_AUTO_SRC)\b/g, "REAL_$1");
 // 等開盤、重試登入、連接中(啟動框的「讀不到」不含這幾種)

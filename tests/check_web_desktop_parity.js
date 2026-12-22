@@ -1642,7 +1642,7 @@ for (const lang of ["zh", "en"]) {
       for (const m of body.matchAll(/\b(pf[A-Z]\w*|PF_[A-Z0-9_]+|isManualVenue|venuePaired|stampMs)\b/g)) q.push(m[1]); }
     return new Function(...Object.keys(given), lets.map((n) => "let " + n + " = null;").join("\n") + "\n" + Object.keys(WEB_FN_STUB).map((n) => "function " + n + "() { return " + JSON.stringify(WEB_FN_STUB[n]) + "; }").join("\n") + "\n" + fns.join("\n")
       + "\nreturn { " + roots.join(", ") + ", set: (k, v) => { eval(k + ' = v'); } };")(...Object.values(given)); };
-  const WEB_GIVEN = { blaveSinopac: { inFlow: () => false, opening: () => false }, cxSpec: () => ({}), venueLabel: (v) => v, I18N: new Proxy({}, { get: (o, k) => String(k) }) };
+  const WEB_GIVEN = { blaveSinopac: { inFlow: () => false, opening: () => false }, cxSpec: () => ({}), venueLabel: (v) => v, cxVenueName: (v) => v, I18N: new Proxy({}, { get: (o, k) => String(k) }) };
   let D = null, W = null, err = "";
   try { D = new Function("t", "LANG", desk.slice(pa, pb) + "\nfunction trNoVenueYet() { return false; }\n" + cutD("trGoStartKey") + "\nreturn { multi: trMulti, lifts: trAcctWholeLifts, state: (r, a) => trAcctState(r, a), here: trAcctStateHere, lens: trAcctLens, exec: trExecState, mayFire: trMayFire, go: trGoStartKey };")((k) => k, "zh"); } catch (e) { err += " 電腦版:" + e.message; }
   try { const w = webWorld(["pfMultiRaw", "pfAcctWholeLifts", "pfAcctState", "pfLens", "pfExecState", "pfMayFire", "pfGoStartKey"], WEB_FN_STUB, WEB_GIVEN);
@@ -1743,7 +1743,7 @@ for (const lang of ["zh", "en"]) {
     const tw = (id) => ["sinopac", "president", "capital"].includes(String(id));
     let d2 = null, w2 = null, e2 = "";
     try { const w = webWorld(["pfAcctRowView", "pfAcctListOf"], { pfRouteStaleAny: false, pfRerouteStart: false, pfBookAsking: null, pfWaitStuck: false, pfRestartUnconfirmed: false },
-        { Date: FakeDate, blaveSinopac: conn("sinopac"), blavePresident: conn("president"), blaveCapital: conn("capital"), cxSpec: (id) => ({ manual: tw(id) }), venueLabel: (v) => v, signed: (x) => (x.side === "short" ? -1 : 1) * (x.size || 0), pfOsType: "windows", stratSymbol: { s1: "BTCUSDT", s2: "TXF" }, stratPortfolio: new Set(), TXF_SPECS: { TXF: {}, MXF: {}, TMF: {} }, I18N: new Proxy({}, { get: (o, k) => String(k) }) });
+        { Date: FakeDate, blaveSinopac: conn("sinopac"), blavePresident: conn("president"), blaveCapital: conn("capital"), cxSpec: (id) => ({ manual: tw(id) }), venueLabel: (v) => v, cxVenueName: (v) => v, signed: (x) => (x.side === "short" ? -1 : 1) * (x.size || 0), pfOsType: "windows", stratSymbol: { s1: "BTCUSDT", s2: "TXF" }, stratPortfolio: new Set(), TXF_SPECS: { TXF: {}, MXF: {}, TMF: {} }, I18N: new Proxy({}, { get: (o, k) => String(k) }) });
       w2 = (r, id) => w.pfAcctRowView(r, w.pfAcctListOf(r).find((a) => a.id === id)); } catch (e) { e2 += " 網頁:" + e.message; }
     // 電腦版:從 trAcctRowView 往下收 trade.js 的函式與常數;收不到的(TR、別檔的東西)給樁
     const constDAll = (n) => { const m = new RegExp("^const (?:[^\\n]*, )?" + n + " = ", "m").exec(desk); if (!m) return "";
@@ -1806,7 +1806,7 @@ for (const lang of ["zh", "en"]) {
       const cs = ["PF_ACCT_SCOPED_RE", "PF_ACCT_ID_RE"].map((n) => new RegExp("const " + n + " = [^\n]*").exec(web)[0]);
       G.pfVenueShort = undefined; delete G.pfVenueShort;
       const f = new Function(...Object.keys(G), cs.concat(["pfMultiRaw", "pfAcctVenue", "pfAcctSeq", "pfAcctNameClean", "venueLabel", "pfAcctFillNames", "pfAcctListOf", "ovFlVenue"].map(cutW)).join("\n").replace(/\bpfRaw\b/g, "S.rep")
-        + "\nfunction pfAccts() { return pfMultiRaw(S.rep) ? pfAcctListOf(S.rep) : []; } function pfMulti() { return pfMultiRaw(S.rep); } function pfAcctById(id) { return pfAccts().filter((a) => a.id === id)[0] || null; } function pfVenueShort(id) { return venueLabel(id); }\nreturn { fl: ovFlVenue, label: venueLabel };")(...Object.values(G));
+        + "\nfunction pfAccts() { return pfMultiRaw(S.rep) ? pfAcctListOf(S.rep) : []; } function pfMulti() { return pfMultiRaw(S.rep); } function pfAcctById(id) { return pfAccts().filter((a) => a.id === id)[0] || null; } function pfVenueShort(id) { return venueLabel(id); } function cxVenueName(id) { return venueLabel(id); }\nreturn { fl: ovFlVenue, label: venueLabel };")(...Object.values(G));
       wF = (rep, vs) => { S.rep = rep; G.OV.perf.data = { flows: vs.map((venue) => ({ venue })), markable_venues: [] }; return vs.map(f.fl); }; wF.label = (rep, id) => { S.rep = rep; return f.label(id); }; } catch (e) { e3 += " 網頁:" + e.message; }
     const off = (f) => CASES.flatMap(([n, rep, vs, want]) => { const got = f(rep, vs); return JSON.stringify(got) === JSON.stringify(want) ? [] : [n + ":" + JSON.stringify(got)]; });
     ok("出入金的帳戶名(電腦版 trFlVenue)= 案例表", !!dF && !off(dF).length, e3 + (dF ? off(dF).join(" | ") : ""));

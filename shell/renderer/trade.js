@@ -273,11 +273,11 @@ function trAcctWait(r, id, e) {
 const trVenueWait = (r, id) => trAcctWait(r, id, trLiveEntry(r, id));
 // 下一次登入的時刻(讀數的 retry_at,epoch 秒);沒帶 = null
 function trWaitAt(r, id) { const e = trLiveEntry(r, id); return e && typeof e.retry_at === "number" && isFinite(e.retry_at) ? e.retry_at : null; }
-// 等開盤那一行:「08:30 自動連上統一」,不同天帶日期;沒有時刻(或已過、還沒讀到)用不帶時刻那句。不是等開盤回 null
+// 等開盤那一行:「08:30 自動連上」,不同天帶日期;沒有時刻(或已過、還沒讀到)用不帶時刻那句。不是等開盤回 null
 function trWaitLine(r, id) {
   if (trVenueWait(r, id) !== "wait") return null;
   const now = Date.now(), day = (ms) => Math.floor((ms + 8 * 3600000) / 86400000), s = trWaitAt(r, id), at = s === null ? 0 : s * 1000;
-  return trVenueFill(at > now ? t("tr.wait.at", { when: day(at) === day(now) ? spHm(s) : spWhen(at) }) : t("tr.wait.open"), trReadVenue(id));
+  return at > now ? t("tr.wait.at", { when: day(at) === day(now) ? spHm(s) : spWhen(at) }) : t("tr.wait.open");
 }
 /* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.outage.long,runtime portfolio_reporter.read_outage):一直重試、
    讀到自動接回、接回後先過帳戶守門,這段時間什麼單都沒送——不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1)。不是已暫停:沒有東西要按。
@@ -1909,7 +1909,9 @@ function trHlNoSign(r, id) {
 }
 // 這個帳戶的 API 錢包不能用了:重新測試救不回來,出口是 trHlBtnKey 那顆
 function trHlDead(r, a) {
-  return a.venue === "hyperliquid" && (trHlBtnKey(r, a.id, Date.now()) !== "cx.hl.renew" || !!trHlHalt(r, a.id) || ["gone", "lost"].indexOf((trHlRowState(r, a.id) || {}).kind) >= 0);
+  if (a.venue !== "hyperliquid") return false;
+  const w = trHlRowState(r, a.id), e = (((r && r.account) || {}).venues || {})[a.id], ok = !!e && !!e.api_wallet && e.api_wallet.agent_check === "ok";
+  return !!w && ["gone", "main_key", "foreign", "plain", "lost"].indexOf(w.kind) >= 0 || (!ok && !!trHlHalt(r, a.id));   // 查過是好的,舊的停單原因不算
 }
 const trHlBtnKey = (r, id, now) => (trHlMain(r, id) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
@@ -2314,10 +2316,11 @@ function trAcctDefaultName(r, venue) {
   const lab = (v) => trVenueLabel(v, true), have = trMulti(r) ? trAcctList(r, lab) : trVenueIds(r || {}).map((v) => ({ venue: v, name: lab(v) }));
   return trAcctNameClean(trAcctFillNames(have.concat({ venue, name: "" }), lab).pop().name);
 }
-// 第二行、選單列尾的交易所名:名字已經是「交易所名」或「交易所名＋數字」就不重複
+// 第二行、選單列尾的交易所名:名字已經是「交易所名」或「交易所名＋數字」就不重複。台灣期貨商的短名也算(舊版存的預設名是「群益」)
 function trAcctVenShown(a) {
-  const ven = trVenueLabel(a.venue, true) || "", n = String(a.name).toLowerCase(), v = ven.toLowerCase();
-  return n === v || (n.indexOf(v + " ") === 0 && /^\d+$/.test(n.slice(v.length + 1))) ? "" : ven;
+  const ven = trVenueLabel(a.venue, true) || "", n = String(a.name).toLowerCase();
+  const same = [ven].concat(trTwFutVenue(a.venue) ? trReadVenue(a.venue) : []).some((x) => { const v = x.toLowerCase(); return n === v || (n.indexOf(v + " ") === 0 && /^\d+$/.test(n.slice(v.length + 1))); });
+  return same ? "" : ven;
 }
 // 帳戶的顯示名(句子裡的「{name}」):清單裡有就用它的,沒有用 label(交易所名)
 function trAcctName(r, id, label) { const a = trAcctList(r, label).find((x) => x.id === id); return a ? a.name : (typeof label === "function" ? label(trAcctVenue(id)) : String(id)); }
@@ -2486,7 +2489,7 @@ function trAcctRowView(st, a) {
   if (s === "starting") return view("setup", "none", "pause");
   // 讀不到、還沒有問題可問的(ask:false)不給〔確認帳戶〕
   if (s === "confirm") return view("paused", "grey", a.account_guard.book_hold.ask === false ? "none" : "confirm");
-  const funded = !trNoAmounts(v), go = trAcctUnread(r, a) ? trAcctExit(r, a) : funded ? "start" : "amt";   // 停著又讀不到帳:先修連線,按啟動沒用(設計稽核 §3.12)
+  const funded = !trNoAmounts(v), go = trAcctUnread(r, a) || trHlDead(r, a) ? trAcctExit(r, a) : funded ? "start" : "amt";   // 停著又讀不到帳、或 Hyperliquid 的 API 錢包不能用:先修連線,按啟動沒用(設計稽核 §3.12)
   if (s === "auto" || s === "agent") return view(s, "red", go);
   if (s === "unreach") return view("unreach", "red", "none", "pause");
   // 對帳器停了:這台電腦能只起那一支,給〔啟動下單〕;雲端交給主機自己接回。從沒心跳又不在等的(nobeat)不給鈕
@@ -5702,6 +5705,11 @@ function trCatchRowsNode(w) {
   if (w.closed) box.appendChild(trEl("span", "cf-ord", w.closed));
   return box;
 }
+// Hyperliquid 的 API 錢包停單:跟頁首同一句;主錢包私鑰已經換掉的不再講(= 網頁 pfHlHaltSay)
+function trHlHaltSay(r, a) {
+  const tag = a.venue === "hyperliquid" ? trHlTag((a.halt || {}).reason) : null;
+  return !tag || (tag === "hl_main_key" && !trHlMain(r, a.id)) ? "" : t(TR_HL_HALT[tag]);
+}
 /* 整機啟動框「也會恢復」(canon confirm-modal › 多帳戶主機;= 網頁 pfAlsoResumes):會被整機啟動一起解掉的自動暫停帳戶(trAcctWholeLifts)一列一個,
    帳戶名＋原因短句(下單程式反覆卡住用事件列那句,舊版留下的剛新增寫「新增後沒啟動過」,其他自動暫停寫「已自動暫停」)。沒有就 null */
 const TR_ACCT_AUTO_SRC = ["reconciler", "portfolio", "hang_watch"];   // = 網頁 PF_ACCT_AUTO_SRC
@@ -5713,7 +5721,7 @@ function trAlsoResumes(r) {
   box.appendChild(trEl("span", "gl", t("macct.also")));
   rows.forEach((a) => {
     const li = trEl("li", ""), nm = trEl("span", "nm", a.name), src = (a.halt || {}).source; nm.title = a.name; li.appendChild(nm);
-    const why = trHaltWhyShort(a.halt || {}) || (src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "");
+    const why = trHlHaltSay(r, a) || trHaltWhyShort(a.halt || {}) || (src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "");
     if (why) li.appendChild(trEl("span", "why", why));
     ul.appendChild(li);
   });
@@ -8045,7 +8053,7 @@ function trPaintAcctTrig() {
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig; b.textContent = "";
   b.setAttribute("aria-expanded", trAcctMenuOn ? "true" : "false");
-  b.setAttribute("aria-label", t(alerts && n ? "macct.ariaN" : "macct.aria", { label, n }));   // 只有 nobeat 紅點時 n 是 0:不念「0 個沒在下單」(= 網頁)
+  b.setAttribute("aria-label", t(a ? "macct.ariaOne" : alerts && n ? "macct.ariaN" : "macct.aria", { label, n }));   // 只有 nobeat 紅點時 n 是 0:不念「0 個沒在下單」(= 網頁)
   if (alerts) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); b.appendChild(d); }
   b.appendChild(trEl("span", "tx", label)); b.title = a ? a.name + " · " + trVenueLabel(a.venue, true) : label;
   const cv = trEl("span", "ct-cv"); cv.setAttribute("aria-hidden", "true"); b.appendChild(cv);
@@ -8066,8 +8074,9 @@ function trAcctMenuShow(trig) {
   }
   const r = trReport() || {}, po = TR.view === "po", cur = po ? trAcctList(r).find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), m = trAcctMenuEl;
   trAcctMenuOn = true; m.textContent = ""; m.setAttribute("aria-label", t("macct.scopeLabel"));
-  const item = (label, tail, checked, alert, pick) => {
+  const item = (label, tail, checked, alert, pick, venue) => {
     const it = trEl("button", "ct-mi acct-mi"); it.type = "button"; it.tabIndex = -1; it.setAttribute("role", "menuitemradio"); it.setAttribute("aria-checked", checked ? "true" : "false");
+    if (venue) it.appendChild(trAcctLogo(venue));
     it.appendChild(trEl("span", "nm", label));
     if (tail) { const v = trEl("span", "acct-tv"); if (alert) { const d = trEl("span", "acct-dot"); d.setAttribute("aria-hidden", "true"); v.appendChild(d); } v.appendChild(document.createTextNode(tail)); it.appendChild(v); }
     it.addEventListener("click", () => { trAcctMenuClose(false); pick(); const tg = $("tr-acct-trig"); if (tg) tg.focus(); });
@@ -8076,7 +8085,7 @@ function trAcctMenuShow(trig) {
   if (!po) { item(t("macct.all"), null, !cur, false, () => trSetScope(null)); const dv = trEl("div", "acct-dv"); dv.setAttribute("role", "separator"); m.appendChild(dv); }
   trAcctList(r, (v) => trVenueLabel(v, true)).forEach((a) => {
     const rv = trAcctRowView(TR.st, a), ven = trAcctVenShown(a), word = trAcctWord(rv.word);
-    item(a.name, (ven ? ven + " · " : "") + word, !!cur && cur.id === a.id, rv.dot === "red", () => trSetScope(a.id));
+    item(a.name, (ven ? ven + " · " : "") + word, !!cur && cur.id === a.id, rv.dot === "red", () => trSetScope(a.id), a.venue);
   });
   m.hidden = false; trig.setAttribute("aria-expanded", "true"); trig.dataset.sig = "";
   const rc = trig.getBoundingClientRect(), gap = 8, pw = m.offsetWidth, ph = m.offsetHeight;
@@ -8968,7 +8977,7 @@ function trPaintOver() {
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
   const one = trMulti(r) && !!trScopeAcct(r);
-  const data = [TR.env, trOvEquity(), one, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // 帳戶名:改名後出入金的字要跟著換
+  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // 帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -8988,6 +8997,11 @@ function trPaintOver() {
 /* 總覽最上面的帳戶表(spec multi-account-manage §2.2;= 網頁 pfAcctTbl):一列一個帳戶、各自一顆鈕。
    先算成純資料(進 trShould 的指紋),再畫;內容沒變不動節點,重畫時 data-fk 把焦點還給同一顆 */
 const TR_ACCT_LOGO = ["binance", "bingx", "okx", "gateio", "bybit", "bitget", "sinopac", "president", "capital", "hyperliquid"];
+// 交易所圖;沒有圖的(模擬)留一樣寬的空位
+function trAcctLogo(venue) {
+  if (TR_ACCT_LOGO.indexOf(venue) < 0) return trEl("span", "acct-logo-gap");
+  const im = trEl("img", "acct-logo"); im.src = "img/venues/" + venue + ".png"; im.alt = ""; return im;
+}
 function trAcctTblRows(r) {
   const layer = trScopeLayer(r);
   return trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => {
@@ -9006,8 +9020,9 @@ function trAcctRowMoney(r, a) {
   }, () => ({ amt: "—", n: null, eq: "—" }));
 }
 // 自動暫停的原因短句(同事件列的說明);講不出來就不寫
-// 讀不到帳先講金鑰,換好才換回可能已成交(設計稽核 §3.12;期貨商沒有金鑰,不寫這句)。同網頁 pfAcctWhy
+// Hyperliquid 的 API 錢包停單先講那一句(= 頁首);再來讀不到帳先講金鑰,換好才換回可能已成交(設計稽核 §3.12;期貨商沒有金鑰,不寫這句)。同網頁 pfAcctWhy
 function trAcctWhy(a, word) {
+  const hl = word === "auto" ? trHlHaltSay(trReport(), a) : ""; if (hl) return hl;
   if ((word === "fail" || trAcctUnread(trReport(), a)) && a.bound !== false && !trTwFutVenue(a.venue)) return t("macct.why.key");
   return word === "auto" ? trHaltWhyShort(a.halt || {}) : "";
 }
@@ -9034,8 +9049,7 @@ function trAcctTbl(rows) {
   [t("macct.scopeLabel"), t("macct.col.state"), t("macct.col.amt"), t("macct.col.eq")].forEach((x, i) => head.appendChild(trEl("span", i === 3 ? "r" : "", x)));
   rows.forEach((d) => {
     const li = ul.appendChild(trEl("li", "ar")), name = li.appendChild(trEl("div", "c-name"));
-    if (TR_ACCT_LOGO.indexOf(d.venue) >= 0) { const im = trEl("img", "acct-logo"); im.src = "img/venues/" + d.venue + ".png"; im.alt = ""; name.appendChild(im); }
-    else name.appendChild(trEl("span", "acct-logo-gap"));
+    name.appendChild(trAcctLogo(d.venue));
     const nmw = name.appendChild(trEl("span", "nmw")), nm = nmw.appendChild(trEl("button", "nm")); nm.type = "button"; nm.dataset.fk = "macct-nm:" + d.id; nm.title = d.name;
     nm.appendChild(trEl("span", "tx", d.name)); nm.addEventListener("click", () => { trSetScope(d.id); const tg = $("tr-acct-trig"); if (tg && $("del-scrim").hidden) tg.focus(); });
     if (d.ven) nmw.appendChild(trEl("span", "sub", d.ven));
@@ -9644,7 +9658,7 @@ function trOvFlows() {
     if (det.open) trackFeature("ov_flow_open");
   });
   const editable = rows.some((r) => r.markable || r.undoable);
-  const tbl = trEl("table", "ov-fl-tbl"), thead = trEl("thead"), hr = trEl("tr");
+  const tbl = trEl("table", "ov-fl-tbl" + (multi ? " is-multi" : "")), thead = trEl("thead"), hr = trEl("tr");
   const th = (node, cls) => { const c = trEl("th", cls || ""); c.scope = "col"; if (typeof node === "string") c.textContent = node; else c.appendChild(node); hr.appendChild(c); };
   th(trTipLabel("", t("tr.fl.col.day"), t("tr.fl.dayTip")));
   if (multi) th(t("tr.fl.col.acct"));
@@ -9658,12 +9672,14 @@ function trOvFlows() {
     const dc = trEl("td", "day"), db = trEl("button", "ov-fl-day mono", trFlYMD(r.day)); db.type = "button"; db.dataset.fk = "fd:" + r.id;
     db.setAttribute("aria-pressed", TR.ov.sel === r.id ? "true" : "false"); db.setAttribute("aria-label", t("tr.fl.dayPick", { d: trFlYMD(r.day) }));
     db.addEventListener("click", () => trFlPick(r.id)); dc.appendChild(db); tr.appendChild(dc);
-    if (multi) tr.appendChild(trEl("td", "acct", trFlVenue(r.venue)));
+    const acct = multi ? trFlVenue(r.venue) : "";
+    if (multi) { const ac = trEl("td", "acct", acct); ac.title = acct; tr.appendChild(ac); }
     tr.appendChild(trEl("td", "type", t(trFlowTypeKey(r))));
     const am = trEl("td", "num amt" + (a.muted ? " muted" : ""));
     const ms = trFlMoney(a.v, r.currency, true, true); am.append(ms == null ? "—" : ms); if (ms != null && r.currency) am.appendChild(trEl("span", "ccy", r.currency));
     tr.appendChild(am);
-    tr.appendChild(trEl("td", "src", t(trFlowSrcKey(r)) + (st ? " · " + t(st) : "")));
+    const sc = trEl("td", "src", t(trFlowSrcKey(r)) + (st ? " · " + t(st) : "")); if (multi) sc.dataset.acct = acct;   // 窄版併成「帳戶 · 來源」
+    tr.appendChild(sc);
     if (editable) {
       const ec = trEl("td", "ed");
       if (r.markable || r.undoable) {
@@ -9683,9 +9699,9 @@ function trOvFlows() {
     const tf = trEl("tfoot");
     totals.forEach((x, i) => {
       const tr = trEl("tr", i ? "" : "first"), span = (multi ? 3 : 2);
-      const lc = trEl("td", "", i ? "" : t("tr.fl.total", { d: trFlYMD(P.since) })); lc.colSpan = span; tr.appendChild(lc);   // 多幣別:起日只寫第一列(同網頁)
+      const lc = trEl("td", "sum", i ? "" : t("tr.fl.total", { d: trFlYMD(P.since) })); lc.colSpan = span; tr.appendChild(lc);   // 多幣別:起日只寫第一列(同網頁)
       const am = trEl("td", "num amt"); am.append(trFlMoney(x.v, x.ccy, true, true)); am.appendChild(trEl("span", "ccy", x.ccy)); tr.appendChild(am);
-      const rest = trEl("td", ""); rest.colSpan = editable ? 2 : 1; tr.appendChild(rest);
+      const rest = trEl("td", "rest"); rest.colSpan = editable ? 2 : 1; tr.appendChild(rest);
       tf.appendChild(tr);
     });
     tbl.appendChild(tf);
@@ -10370,9 +10386,11 @@ function trCtproEvRow(body, e, back) {
   body.append(trEl("span", e.p1 === true ? "err" : "hl", t(e.p1 === true ? "ctp.evLag1" : "ctp.evLag")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod));
   if (e.p1 === true) body.append(" ", trEl("span", "dim", "— " + t("ctp.evLag1Note")));
 }
+// 事件列看著哪個帳戶:總覽拿到的是整台的回報,照頂列選的;"" = 全部
+function trEvScope(r) { return r.__acct || (trMulti(r) && (trScopeAcct(r) || {}).id) || ""; }
 /* 多帳戶「全部帳戶」:事件列右欄寫帳戶名,title 全名 · 交易所(= 網頁 ovEventRow 的 is-acct)。看著一個帳戶、整台的事件不出 */
 function trEvAcctCell(r, d) {
-  const id = trMulti(r) && !r.__acct && d && typeof d === "object" && typeof d.account === "string" ? d.account : "";
+  const id = trMulti(r) && !trEvScope(r) && d && typeof d === "object" && typeof d.account === "string" ? d.account : "";
   if (!id) return null;
   return trAcctNameEl(r, id, trAcctNameClean(d.account_name));
 }
@@ -10383,12 +10401,12 @@ function trAcctNameEl(r, id, given) {
 }
 function trOvEvents(r, z) {
   const frag = document.createDocumentFragment(), label = trEl("span", "label", t("tr.ov.events")); label.id = "tr-ev-label";
-  const from = trOvFrom() * 1000, rows = [];
-  frag.appendChild(trSec(label, trOvFills(r)));
+  const from = trOvFrom() * 1000, rows = [], only = trEvScope(r);
+  frag.appendChild(trSec(label, trOvFills((only && !r.__acct && trAcctLens(r, only)) || r)));
   // 看著一個帳戶:別的帳戶的事件不列(同網頁 ovEventRow);沒帶帳戶的是整台的,照列
-  const evOther = (d) => !!r.__acct && !!d && typeof d.account === "string" && !!d.account && d.account !== r.__acct;
+  const evOther = (d) => !!only && !!d && typeof d.account === "string" && !!d.account && d.account !== only;
   // data:事件的 payload(團隊主機的操作者欄讀 actor_name);from2:帶 account 的那份(沒有平台事件的下單失敗列用)
-  const push = (ms, build, data, from2) => { if (ms != null && ms >= from) rows.push({ ms, build, data, acct: trEvAcctCell(r, from2 || data) }); };
+  const push = (ms, build, data, from2) => { if (evOther(from2 || data)) return; if (ms != null && ms >= from) rows.push({ ms, build, data, acct: trEvAcctCell(r, from2 || data) }); };
   /* 這台電腦:從這個 app 的畫面做的動作(宿主在指令 ack 成功時記的;聊天裡做的不會有)。
      雲端:平台的事件流(/cloud/events),欄位包在 data 裡、型別也多得多——認不得的型別不畫(沒有文案就是一行代號)。
      有了它,「已暫停下單」那一列在恢復之後不會消失,也才有「已恢復下單 / 已連接 / 已解除」。 */
@@ -10419,8 +10437,8 @@ function trOvEvents(r, z) {
   seq.forEach(({ ev, stop }) => {
     if (stop) { lastRun = "halt"; return; }
     if (!ev || typeof ev.ts !== "number" || typeof ev.type !== "string") return;
-    if (evOther(ev.data)) return;
     const d = ev.data && typeof ev.data === "object" ? ev.data : ev;   // 平台格式的欄位在 data;這台電腦那一份直接放最外層
+    if (evOther(d)) return;
     if (ev.type === "halt" && (hangDup(d.source, ev.ts * 1000, evAcct(d)) || unconfDup(d, ev.ts * 1000, evAcct(d)))) { lastRun = "halt"; return; }
     const venue = trVenueLabel(String(d.venue || ""), true);
     let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null, pre = null, fx = null;

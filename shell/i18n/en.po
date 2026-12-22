@@ -1709,10 +1709,10 @@ msgid "tr.wait.st"
 msgstr "Waiting for open"
 
 msgid "tr.wait.at"
-msgstr "Next connection to {venue}: {when}"
+msgstr "Next connection: {when}"
 
 msgid "tr.wait.open"
-msgstr "Connects to {venue} before the market opens"
+msgstr "Connects before the market opens"
 
 msgid "pres.head.retry"
 msgstr "Can’t reach President. Retrying at {time}. New orders and closes wait."
@@ -16288,7 +16288,7 @@ msgstr "The exchange didn’t accept this key, so it wasn’t saved. Check the k
 
 # 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;草稿待設計師定稿,隱私權政策同步由主 session 安排)
 msgid "priv.c.feat.24"
-msgstr "Multiple accounts: adding, removing, starting, pausing, replacing keys, switching, saving amounts, and refusal categories, never account names or amounts"
+msgstr "Multiple accounts: adding, removing, starting, pausing, confirming, replacing keys, switching, saving amounts, and refusal categories, never account names or amounts"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
 msgid "macct.stopLead"
@@ -16361,6 +16361,9 @@ msgstr "All Accounts"
 # 多帳戶 F 第六刀:= 網頁 workspace_acct_aria;頂列帳戶觸發器的讀屏名
 msgid "macct.aria"
 msgstr "Accounts: {label}"
+
+msgid "macct.ariaOne"
+msgstr "Account: {label}"
 
 # 多帳戶 F 第六刀:= 網頁 workspace_acct_aria_n;有帳戶出事(紅點)時
 msgid "macct.ariaN"

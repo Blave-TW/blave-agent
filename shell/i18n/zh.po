@@ -1725,10 +1725,10 @@ msgid "tr.wait.st"
 msgstr "等開盤"
 
 msgid "tr.wait.at"
-msgstr "{when} 自動連上{venue}"
+msgstr "{when} 自動連上"
 
 msgid "tr.wait.open"
-msgstr "開盤前自動連上{venue}"
+msgstr "開盤前自動連上"
 
 msgid "pres.head.retry"
 msgstr "連不到統一，{time} 自動再試。新單與平倉先停。"
@@ -16420,7 +16420,7 @@ msgstr "交易所沒有接受這把金鑰，沒有存進去。檢查金鑰設定
 
 # 隱私 › 會收 › 用了哪些功能 第 24 條:多帳戶六個事件 macct_*(0.2.5;設計師 12-19 定稿,隱私權政策同步由主 session 安排)
 msgid "priv.c.feat.24"
-msgstr "多帳戶：增刪、啟停、換金鑰、切換、存金額、被拒類別，不含名稱、金額"
+msgstr "多帳戶：增刪、啟停、確認、換金鑰、切換、存金額、被拒，不含名稱、金額"
 
 # 多帳戶 F 第三刀(設計師 12-19 定稿):暫停這個帳戶框(沿用 trAskStop)拆兩段的第一段(= 網頁 workspace_acct_stop_all_self)
 msgid "macct.stopLead"
@@ -16492,6 +16492,9 @@ msgstr "全部帳戶"
 
 # 多帳戶 F 第六刀:= 網頁 workspace_acct_aria;頂列帳戶觸發器的讀屏名
 msgid "macct.aria"
+msgstr "帳戶：{label}"
+
+msgid "macct.ariaOne"
 msgstr "帳戶：{label}"
 
 # 多帳戶 F 第六刀:= 網頁 workspace_acct_aria_n;有帳戶出事(紅點)時
