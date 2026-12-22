@@ -17,7 +17,8 @@ const NOT_SIGNIN = {   // 檔 → 所在函式:登出之後切到這一類、查
   // dataGateAction:資料卡與事件列共用的出口表,planOpen 那一列是〔看方案〕(登入那兩列走 planSignIn)
   // sideCvClick:左下角帳號那一格的「升級」「已停機」開帳號與方案(spec sidebar-conversion §3.1);「登入」那一種走 planSignIn
   // amPaint:左下第一格選單的「帳號與方案」(spec first-strategy-sidebar §A4,只對已登入的人出);沒登入的選單沒有這一項,登入走膠囊
-  "app.js": ["acctSignOut", "setCat", "dataCardState", "dataGateAction", "planOpen", "mvBlock", "phBlock", "sideCvClick", "amPaint"],
+  // phPlanLead:「允許手機對話」下面,沒有方案時的〔看方案〕,不是登入
+  "app.js": ["acctSignOut", "setCat", "dataCardState", "dataGateAction", "planOpen", "mvBlock", "phBlock", "phPlanLead", "sideCvClick", "amPaint"],
   "library.js": ["libGateBtn", "libBuyBox", "libSeePlan", "libBindBuyBox", "libPlanBox"],   // libSeePlan:閘門「看方案」(v3 開方案框,舊制才開這一頁);
   // libBindBuyBox:框 3「開通方案」(spec library-buy-with-bind §3 決定 2);libPlanBox:框 ③ 讀不到自動儲值的數字時退回方案頁(0.1.50 一步開通)
   "welcome.js": ["wdNote"],

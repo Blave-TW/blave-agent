@@ -901,6 +901,15 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
       const off = await m.r.setOn(false); T += 120000; await m.r.tick(); await wait(10);
       ok("14 補打收到 PLAN_REQUIRED 之後:關得掉、伺服器那份照刪、之後不再補打", off.ok === true && off.pending === false && m.r.state().on === false && m.of(RL.EP.disable).length === 1 && m.of(RL.EP.enable).length === n + 1);
       await m.end(); }
+    // 沒方案那段同步被 409 擋下、記成失敗:方案回來補打成功後自己接上,不用按〔重試〕
+    { let T = 1e12, open; const SID = "desktop-plan0001", m = pr({ on: true, plan: true }, { now: () => T, sessions: { [SID]: { last: T / 1000, rows: [row(1, "user", "x")] } } });
+      m.resp[RL.EP.syncState] = () => new Promise((res) => { open = res; }); await m.r.tick(); await m.r.setOn(true); await wait(20);
+      m.en({ on: false, plan: false }); await m.r.tick(); m.resp[RL.EP.syncState] = NOTON; open(NOTON); await wait(20);
+      const failed = m.r.state().sync.error === true, s0 = m.of(RL.EP.syncState).length; T += 120000; await m.r.tick(); await wait(20);
+      ok("14 沒方案時同步失敗:記成失敗、之後每一輪不重試", failed && m.r.state().sync.error === true && m.of(RL.EP.syncState).length === s0, [failed, m.of(RL.EP.syncState).length - s0]);
+      delete m.resp[RL.EP.syncState]; m.en({ on: false, plan: true }); T += 120000; await m.r.tick(); for (let i = 0; i < 60 && !m.r.state().sync.synced; i++) await wait(50);
+      ok("14 方案回來、補打成功:同一輪接著同步舊對話,失敗那一句收掉", m.of(RL.EP.syncState).length === s0 + 1 && m.of(RL.EP.sync).length === 1 && m.r.state().sync.error === false && m.r.state().sync.synced === true, [m.of(RL.EP.syncState).length - s0, m.of(RL.EP.sync).length, m.r.state().sync]);
+      await m.end(); }
     // 補打只認 403 PLAN_REQUIRED:別的失敗照舊(不改 plan、下一輪再試)
     { let T = 1e12; const m = pr({ on: true }, { now: () => T }); await m.r.tick(); await m.r.setOn(true); await wait(20);
       m.resp[RL.EP.enable] = { status: 503, body: { error_code: "RELAY_STATE_UNAVAILABLE" } }; const n = m.of(RL.EP.enable).length; m.en({ on: false });

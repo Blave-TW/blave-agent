@@ -250,7 +250,7 @@ function createRelay(opts) {
     const gen = acctGen;
     reenabling = call(EP.enable).then((r) => {
       if (gen !== acctGen || signingOut) return false;   // 上一個帳號的結果
-      if (r.status === 200) return true;
+      if (r.status === 200) { sync.error = false; return true; }   // 沒開著時被 409 擋下的同步不算失敗:tick 接著再試
       if (planRefused(r)) planSet(false);
       log("relay: re-enable " + (r.status || "offline"));
       return false;
