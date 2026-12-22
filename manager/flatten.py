@@ -54,14 +54,17 @@ Semantics — panic button, not portfolio management:
     already emptying: on 群益 (lib/order_capital) the close is sNewClose=2
     「auto 新倉/平倉」, which on an already-closed position opens a NEW position
     the other way — and its positions come from lib/capital_worker's snapshot,
-    good for up to 300s, so the second flatten doesn't even need to win a race
-    to read a position that is already gone. (Crypto is narrower: the venue
-    itself refuses the duplicate — reduceOnly on one-way/net, and in hedge mode
-    positionSide/posSide pins the slot so an oversized close is rejected, never
-    flipped — but it still doubles the orders.jsonl close legs the user reads
-    as 交易歷史, and races zero_ledger_symbols.) So: one flatten per machine,
-    enforced by state/flatten.lock; a second one exits immediately rather than
-    queueing — the user pressing again means "stop faster", not "stop twice".
+    which still shows a position closed a moment ago. (One that starts after the
+    first is done is safe: it waits for a snapshot read begun after this
+    machine's last send, _wait_snapshot_settled, or does not close that venue.
+    The lock is for two at once: neither has seen the other's send yet. Crypto
+    is narrower: the venue itself refuses the duplicate — reduceOnly on
+    one-way/net, and in hedge mode positionSide/posSide pins the slot so an
+    oversized close is rejected, never flipped — but it still doubles the orders.jsonl close legs the user reads
+    as 交易歷史, and races zero_ledger_symbols.) So: one flatten per account,
+    enforced by state/flatten.lock (an added account's: state/accounts/<id>/;
+    the machine-wide run on several accounts: ALL_LOCK_PATH); a second one
+    exits immediately rather than queueing — the user pressing again means "stop faster", not "stop twice".
   - Every close is appended to manager/orders.jsonl with its confirmed fill,
     so the web 交易歷史 and the order toast show exactly what happened; the
     closed symbols' ledger baselines are zeroed afterwards
