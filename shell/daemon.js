@@ -27,17 +27,15 @@ const CMD_TIMEOUT_MS = { manage_optimize: 150000, rename_strategy: 90000 };
 // sinopac_local(永豐本機開通,shell/sinopac_local.js)同一套:金鑰、身分證、憑證密碼在主行程封裝
 // touchance_local(達錢行情連接,shell/touchance_local.js):沒有憑證,但會在用戶機上起常駐行程、開本機連線,只准主行程送
 // hyperliquid_local(Hyperliquid 連接,shell/hyperliquid_local.js):私鑰由 daemon 產生、封裝交回主行程,只准主行程送
-// ctpro_local(CTPro 送單,shell/ctpro_local.js):寫路徑檔(哪個資料夾的檔會被 CTPro 當成目標部位送單),只准主行程送
 // strategy_import(拉回這台電腦,shell/transfer.js down):主行程比過兩份 sha256、把檔寫進 state/transfer_in/<id>/ 之後才送,
 // 指令只帶暫存代號與雜湊;renderer 送不了,也就塞不進任意的檔
 // send() 記下最近一次真的寫出去的這幾道(trade_stopped 的用戶三類,telemetry.js STOP_USER_CMD 同一組)
 const STOP_CMDS = new Set(["halt", "close_all", "close_then_unbind", "credentials_remove", "credentials"]);
 const PAUSE_CMDS = new Set(["halt", "close_all", "close_then_unbind"]);
-const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "touchance_local", "ctpro_local", "strategy_import", "hyperliquid_local"]);
+const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "touchance_local", "strategy_import", "hyperliquid_local"]);
 const PRESIDENT_OPS = ["setup", "cert", "secrets", "probe", "host", "test_order", "start", "stop"];   // = runtime president_connect.LOCAL_OPS
 const CAPITAL_OPS = ["setup", "bind", "secrets", "probe", "start", "stop"];   // = runtime capital_local.LOCAL_OPS
 const TOUCHANCE_OPS = ["check", "start", "stop"];   // = runtime touchance_local.LOCAL_OPS
-const CTPRO_OPS = require("./ctpro_local").OPS, CTPRO_VENUES = require("./ctpro_local").VENUES;
 const SINOPAC_OPS = require("./sinopac_local").OPS, SINOPAC_LOGIN_OPS = require("./sinopac_local").LOGIN_OPS;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_BYTES = 16 * 1024;          // = daemon 的 MAX_BYTES;超過它會直接拒收
@@ -234,12 +232,6 @@ function argsOk(cmd, a, trusted) {
     return keys.length === 1;
   }
   if (cmd === "touchance_local") return keys.length === 1 && TOUCHANCE_OPS.indexOf(a.op) >= 0;
-  // CTPro 送單(shell/ctpro_local.js):folder 帶券商與一條路徑(守門在 runtime ctpro_local.folder_refusal);其餘只帶 op
-  if (cmd === "ctpro_local") {
-    if (a.op === "folder") return keys.length === 3 && CTPRO_VENUES.indexOf(a.venue) >= 0 && typeof a.folder === "string" && a.folder.length > 0 && a.folder.length <= 260 && !/[\0\r\n]/.test(a.folder);
-    if (a.op === "back" && a.ctpro_off === true) return keys.length === 2;   // 用戶勾了「CTPro 已關掉交易進行中」
-    return keys.length === 1 && CTPRO_OPS.indexOf(a.op) >= 0 && a.op !== "folder";
-  }
   if (cmd === "sinopac_local") {
     if (SINOPAC_OPS.indexOf(a.op) < 0) return false;
     if (a.op === "bind" || a.op === "secrets") return keys.length === 2 && typeof a.sealed === "string" && a.sealed.length > 0 && a.sealed.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a.sealed);

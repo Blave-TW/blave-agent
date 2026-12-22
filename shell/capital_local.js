@@ -48,7 +48,7 @@ const WIZ_ISSUER_RE = /(^|, )O=GlobalSign nv-sa(,|$)/;
 /* 匯入:stdin 一行 base64(UTF-8 JSON {p, pw})。輸出只有 {code, exp}。順序同 runtime vehicle_import:先驗檔(密碼、群益發的、沒過期)、
    這台已經有同一個 ID 更晚到期的 → PFX_OLDER(plan_before_import 的 refuse);同一張已經在、而且私鑰真的簽得出來 → 不重匯;
    同一張但沒私鑰、或私鑰簽不出來的那份先刪再匯(它的壞鍵連結會跟著重匯留下來,602;Windows 密碼被重設過時 HasPrivateKey 照樣是真,
-   只看它會跳過重匯、回 NO_KEY——稽核 ctpro-e-part1 必改 1)。匯入後確認那張在、有私鑰、私鑰用得了 */
+   只看它會跳過重匯、回 NO_KEY)。匯入後確認那張在、有私鑰、私鑰用得了 */
 const PS_IMPORT = PS_HEAD + "$ErrorActionPreference = 'Stop'; " +
   "function Done($c, $e) { ConvertTo-Json -Compress -InputObject @{ code = $c; exp = $e }; exit 0 }; " +
   "function Signs($c) { try { $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($c); if (-not $rsa) { return $false }; $d = [byte[]](1..32); " +

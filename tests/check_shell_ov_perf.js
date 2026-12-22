@@ -221,7 +221,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const used = new Set([...src.matchAll(/"(tr\.(?:ov|fl)\.[A-Za-z0-9_.]+)"/g)].map((m) => m[1]));
   const miss = [...used].filter((k) => !(k in zh) || !(k in en));
   ok("trade.js 用到的 tr.ov.*／tr.fl.* 兩語都在" + (miss.length ? ":" + miss.join() : ""), !miss.length);
-  ok("隱私清單新增一列 priv.c.feat.23(總覽改版的九個埋點;編號接在 22 後)", !!zh["priv.c.feat.23"] && !!en["priv.c.feat.23"] && /\["feat", (2[3-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
+  ok("隱私清單新增一列 priv.c.feat.22(總覽改版的九個埋點;編號接在 21 後)", !!zh["priv.c.feat.22"] && !!en["priv.c.feat.22"] && /\["feat", (2[2-9]|[3-9]\d)\]/.test(fs.readFileSync(path.join(R, "app.js"), "utf8")));
   { const c3 = { LANG: "en", trFlVenue: (v) => (v === "capital" ? "Capital Futures" : v), trFlMD: (d) => d.slice(5, 7) + "/" + d.slice(8, 10) }; vm.runInNewContext(cutF("trFlSay") + "\nthis.f = trFlSay;", c3);
     const r = { day: "2026-10-19", venue: "capital" }, b = (d) => "Funds jumped +1 on " + d;
     const en = c3.f(r, true, b); c3.LANG = "zh"; const zh = c3.f(r, true, (d) => d + " 資金跳了 +1"), one = c3.f(r, false, (d) => d + " 資金跳了 +1");

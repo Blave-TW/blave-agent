@@ -64,7 +64,7 @@ ok("拒單 token market_closed 換 tr.err.marketClosed", /market_closed: "tr\.er
 
 // 停止框:沒有台指期那一句;解除連接:新 lib 休市照樣給平倉鈕,舊 lib 照舊畫休市框
 { const stop = fn("trAskStop");
-  ok("停止框的句子:選句、凍結第二行、後果句,沒有台指期休市句", /: trStopAllLines\(r, choice, freeze\)\)\n\s*\.concat\(\[trRestartUnconfirmed\(r\)/.test(stop) && /return \[t\(choice\), \.\.\.\(freeze \? \[t\(choice \+ "2"\)\] : \[\]\)\];/.test(fn("trStopAllLines")) && !/txf|台指/.test(fn("trStopAllLines")));
+  ok("停止框的句子:選句、凍結第二行、後果句,沒有台指期休市句", /lines: trStopAllLines\(r, choice, freeze\)\n\s*\.concat\(\[trRestartUnconfirmed\(r\)/.test(stop) && /return \[t\(choice\), \.\.\.\(freeze \? \[t\(choice \+ "2"\)\] : \[\]\)\];/.test(fn("trStopAllLines")) && !/txf|台指/.test(fn("trStopAllLines")));
   const U = new Function("trUbPositions", "trTwBroker", "PAPER", "trHlNoSign", fn("trUbKind") + "\nreturn trUbKind;")(() => ({ n: 1 }), (id) => id === "president" || id === "capital", "paper", () => null);
   const base = { can_close_unbind: true, txf_session: { open: false, next_open: 1800000000 } };
   ok("解除連接:新 lib(txf_close_refuses)休市 → 一般平倉框(有平倉鈕)", U(Object.assign({ txf_close_refuses: true }, base), "president").kind === "ask");
