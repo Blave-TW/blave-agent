@@ -5937,6 +5937,9 @@ msgstr "雲端主機上本來就沒有這支策略，沒有刪除任何東西。
 msgid "tr.cloud.restartStopped"
 msgstr "主機重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。按「啟動下單」繼續。"
 
+msgid "tr.cloud.restartStoppedFlat"
+msgstr "主機重開過，現在不下單。按「啟動下單」繼續。"
+
 msgid "tm.quitTurnTitle"
 msgstr "agent 還在回覆"
 
@@ -5967,6 +5970,9 @@ msgstr "勾好的策略還沒儲存。"
 
 msgid "tr.restartStoppedLocal"
 msgstr "Blave 重開過，什麼單都不下。部位現在沒有人在管，停損也不會執行。按「啟動下單」繼續。"
+
+msgid "tr.restartStoppedLocalFlat"
+msgstr "Blave 重開過，現在不下單。按「啟動下單」繼續。"
 
 msgid "tr.haltReason"
 msgstr "不開新倉，平倉與停損停利照常執行。"

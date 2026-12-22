@@ -587,8 +587,8 @@ function trHaltReasonBase(r, done) {
     if (H) return t("ctp.halt");
   }
   // ZH(「新倉也被擋著——包含你自己的策略程式下的單」)只在真的有自己下單的策略時講;沒有就退回 Z 那一句
-  return rk === "machine" ? t(z ? "tr.cloud.restartStoppedZ" : "tr.cloud.restartStopped")
-    : rk === "app" ? t(z ? "tr.restartStoppedLocalZ" : "tr.restartStoppedLocal")
+  return rk === "machine" ? t(z ? "tr.cloud.restartStoppedZ" : trRestartFlat(r) ? "tr.cloud.restartStoppedFlat" : "tr.cloud.restartStopped")
+    : rk === "app" ? t(z ? "tr.restartStoppedLocalZ" : trRestartFlat(r) ? "tr.restartStoppedLocalFlat" : "tr.restartStoppedLocal")
     : trHaltFreeze(r) && trHaltByUser(r.halt) && !trRestartUnconfirmed(r) ? t("tr.haltReasonFreeze")
     : trHaltStopsAll(r && r.halt) || trAcctStopsAll(r) ? (trRestartUnconfirmed(r) ? t("tr.cloud.haltReasonUnconfirmed") : t(z ? "tr.haltReasonAllZ" : r && r.__acct ? "macct.haltReasonAll" : "tr.haltReasonAll"))
     // 對帳器沒在跑(報告有 reconciler 欄、trRecAlive 不成立)時平倉停損也不走,不講「照常執行」(int-023 r2 P3-6):人按的寫「什麼單都不送」,
@@ -815,6 +815,21 @@ function trBookRows(r) {
   if (!led || typeof led !== "object") return [];
   return Object.keys(led).filter((k) => led[k] && typeof led[k] === "object" && Number(led[k].size || led[k].qty || 0) !== 0)
     .map((k) => ({ sym: trCanonKey(k), v: trSigned(led[k]) || Number(led[k].size || led[k].qty), lots: led[k].unit === "contracts" || !!trTxfSpec(trCapitalCanon(k)) }));
+}
+/* 重開停住、確定沒有部位(設計稽核 §3.8;= 網頁 pfRestartFlat):不講「部位沒有人在管」。只看自己帳本的主機、帳本讀到而且沒有不為 0 的、
+   沒有結果不明的單,全部成立才算;任何一項不知道都回 false。這句講的是整台:多帳戶看每一個帳戶列(看著一個帳戶時也一樣)。
+   結果不明的單只有帳戶列帶 order_unconfirmed,單帳戶主機從 order_errors 看 */
+function trRestartFlat(r) {
+  if (!r || r.self_ledger !== true || trHaltUnconfirmedSym(r.halt) !== null) return false;
+  const none = (last) => { const led = (last || {}).ledger; return !!led && typeof led === "object" && Object.keys(led).every((k) => { const p = led[k] || {}; return (typeof p.size === "number" ? p.size : p.qty) === 0; }); };
+  if (!trMulti(r)) return none(r.last_reconcile) && trNoUnconfirmed(r.order_errors);
+  const ta = r.trade_accounts;
+  return Array.isArray(ta) && ta.length > 0 && ta.every((a) => !!a && none(a.last_reconcile) && !!a.order_unconfirmed && typeof a.order_unconfirmed === "object" && !Object.keys(a.order_unconfirmed).length && trHaltUnconfirmedSym(a.halt) === null);
+}
+function trNoUnconfirmed(errs) {
+  if (!Array.isArray(errs)) return false;
+  const rows = errs.filter((e) => e && e.kind === "order_unconfirmed"), id = (e) => e.park_id || e.inflight_id, done = rows.filter((e) => e.released === true).map(id);
+  return rows.every((e) => e.released === true || (!!id(e) && done.indexOf(id(e)) >= 0));
 }
 function trRestartKind(r) {
   if (trRestartUnconfirmed(r)) return null;   // 不是「什麼單都不下」:B 的原因行、重開後的啟動框那一行都不能帶出來

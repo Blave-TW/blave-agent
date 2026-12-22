@@ -5908,6 +5908,9 @@ msgstr "This strategy wasn’t on the cloud machine, so nothing was deleted. The
 msgid "tr.cloud.restartStopped"
 msgstr "The machine restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
 
+msgid "tr.cloud.restartStoppedFlat"
+msgstr "The machine restarted, so no orders are going out. Press Start Trading to resume."
+
 msgid "tm.quitTurnTitle"
 msgstr "The agent is still replying"
 
@@ -5938,6 +5941,9 @@ msgstr "Picked strategies aren’t saved yet."
 
 msgid "tr.restartStoppedLocal"
 msgstr "Blave was restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
+
+msgid "tr.restartStoppedLocalFlat"
+msgstr "Blave was restarted, so no orders are going out. Press Start Trading to resume."
 
 msgid "tr.haltReason"
 msgstr "No new positions; exits and stops still run."

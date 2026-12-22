@@ -245,7 +245,7 @@ const START_PAIRS = { "tr.start": "workspace_pf_start", "tr.opt.legend": "worksp
   "sp.posPending": "workspace_pf_sp_pos_pending",
   // 0.1.62 啟動框部位未知(spec 0162 a-start-catch §4):等交易所回報部位 1 分鐘逾時、讀帳失敗
   "tr.opt.catchPosLate": "workspace_pf_opt_catch_pos_late", "tr.opt.catchReadErr": "workspace_pf_opt_catch_read_err",
-  "tr.cloud.restartStopped": "workspace_pf_paused_restart" };
+  "tr.cloud.restartStopped": "workspace_pf_paused_restart", "tr.cloud.restartStoppedFlat": "workspace_pf_paused_restart_flat" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const bad = Object.entries(START_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || dp[d] !== wp[w]);
@@ -1748,6 +1748,22 @@ for (const lang of ["zh", "en"]) {
       "macct.noSignal": "workspace_acct_no_signal_yet", "macct.warm": "workspace_acct_warm", "macct.warmLeft": "workspace_acct_warm_left", "macct.catchClears": "workspace_acct_catch_clears" };
     const off3 = Object.keys(SAME).flatMap((k) => ["zh", "en"].filter((l) => !DP2[l][k] || DP2[l][k] !== WP2[l][SAME[k]]).map((l) => l + " " + k + "=" + JSON.stringify([DP2[l][k], WP2[l][SAME[k]]])));
     ok("帳戶表與存金額＋啟動框的字 zh／en 逐字同網頁(" + Object.keys(SAME).length + " 句)", !off3.length, off3.join(" | ")); }
+  // 重開停住、確定沒有部位才換「現在不下單」那句(設計稽核 §3.8):任何一項不知道就照舊
+  { const S = (o) => Object.assign({ self_ledger: true, last_reconcile: { ledger: {} }, order_errors: [], halt: {} }, o || {}), UN = { kind: "order_unconfirmed", park_id: "p1" };
+    const row = (id, o) => Object.assign({ id, bound: true, last_reconcile: { ledger: {} }, order_unconfirmed: [] }, o || {}), M = (...rows) => S({ trade_accounts: rows });
+    const CASES = [["帳本是空的", S(), true], ["帳本留著 0", S({ last_reconcile: { ledger: { TXF: { size: 0, side: "long" } } } }), true], ["有部位", S({ last_reconcile: { ledger: { BTCUSDT: { size: 0.1, side: "long" } } } }), false],
+      ["帳本那一格看不懂", S({ last_reconcile: { ledger: { BTCUSDT: { side: "long" } } } }), false], ["沒讀到帳本", S({ last_reconcile: null }), false], ["帳本欄是 null", S({ last_reconcile: { ledger: null } }), false],
+      ["不是只看自己帳本的主機", S({ self_ledger: null }), false], ["有結果不明的單", S({ order_errors: [UN] }), false], ["結果不明已解除", S({ order_errors: [UN, { ...UN, released: true }] }), true], ["下單錯誤沒讀到", S({ order_errors: null }), false],
+      ["暫停原因是結果不明", S({ halt: { halted: true, reason: "[order_unconfirmed_unparked] BTCUSDT: x" } }), false],
+      ["多帳戶每個都沒部位", M(row("okx"), row("okx__a2")), true], ["多帳戶、看著沒部位的那個,別的帳戶有部位", Object.assign(M(row("okx"), row("okx__a2", { last_reconcile: { ledger: { BTCUSDT: { size: 1, side: "short" } } } })), { __acct: "okx", last_reconcile: { ledger: {} }, order_unconfirmed: [] }), false],
+      ["多帳戶有一個有部位", M(row("okx"), row("okx__a2", { last_reconcile: { ledger: { BTCUSDT: { size: 1, side: "short" } } } })), false],
+      ["多帳戶有一個沒讀到帳本", M(row("okx"), row("okx__a2", { last_reconcile: null })), false], ["多帳戶有一個有結果不明的單", M(row("okx"), row("okx__a2", { order_unconfirmed: [{ park_id: "x" }] })), false], ["多帳戶有一個沒帶結果不明那格", M(row("okx"), row("okx__a2", { order_unconfirmed: undefined })), false]];
+    const run = (f) => CASES.filter(([, r, want]) => f(r) !== want).map((c) => c[0]);
+    let d = null, w = null, e4 = "";
+    try { d = run(new Function("trMulti", ["trHaltUnconfirmedSym", "trNoUnconfirmed", "trRestartFlat"].map(cutD).join("\n") + "\nreturn trRestartFlat;")((r) => !!r.trade_accounts)); } catch (e) { e4 += " 電腦版:" + e.message; }
+    try { w = run(new Function("pfMultiRaw", ["pfHaltUnconfirmedSym", "pfNoUnconfirmed", "pfRestartFlat"].map(cutW).join("\n") + "\nreturn pfRestartFlat;")((r) => !!r.trade_accounts)); } catch (e) { e4 += " 網頁:" + e.message; }
+    ok("重開停住、沒有部位的判斷(" + CASES.length + " 案例)兩邊都對", !!d && !!w && !d.length && !w.length, e4 + JSON.stringify([d, w]));
+    ok("接線:三句都只在沒有部位時換", /trRestartFlat\(r\) \? "tr\.cloud\.restartStoppedFlat" : "tr\.cloud\.restartStopped"/.test(desk) && /trRestartFlat\(r\) \? "tr\.restartStoppedLocalFlat" : "tr\.restartStoppedLocal"/.test(desk) && /pfRestartFlat\(pfData\) \? I18N\.pfPausedRestartFlat : I18N\.pfPausedRestart\b/.test(web)); }
   // 出入金的帳戶名(圖上記號、hover、表、小框、blocked_by 都走 trFlVenue／ovFlVenue):帳戶清單的名字;沒取名的在清單那一層就補好(交易所名、接序號,跳過別人取走的);已經解除的寫「（已解除）」、不接序號;不露內部 id
   { const ta = (...a) => a.map(([id, name]) => ({ id, bound: true, ...(name ? { name } : {}) })), CASES = [
       ["加開帳戶有名字", { trade_accounts: ta(["sinopac"], ["sinopac__a5", "小台"]) }, ["sinopac", "sinopac__a5"], ["V-sinopac", "小台"]],
