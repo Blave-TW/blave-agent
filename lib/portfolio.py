@@ -170,7 +170,7 @@ def _write_reconcile_snapshot(target, actual, orders, ledger=None, gates=None, r
     orders.
     """
     try:
-        os.makedirs('manager', exist_ok=True)
+        os.makedirs(os.path.dirname(_LAST_RECONCILE_PATH), exist_ok=True)
         doc = {
             'ts':     datetime.utcnow().isoformat(),
             'target': target,
@@ -3548,7 +3548,7 @@ def spot_scope(inventory_value_fn, threshold=RECONCILE_THRESHOLD):
         values[sym] = float(inventory_value_fn(sym))
     keep = targeted | {s for s, v in values.items() if v >= threshold}
     try:  # best-effort persist — next round recomputes from targets anyway
-        os.makedirs('manager', exist_ok=True)
+        os.makedirs(os.path.dirname(_SPOT_SCOPE_PATH), exist_ok=True)
         tmp = f'{_SPOT_SCOPE_PATH}.{os.getpid()}.tmp'  # the reconciler and flatten both write it
         with open(tmp, 'w') as f:
             json.dump(sorted(keep), f)
