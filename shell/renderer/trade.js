@@ -2968,7 +2968,7 @@ async function trCtpStep(op) {
   trPollSoon(code === "SENT" ? 800 : 100);
 }
 // runtime ctpro_local 的 lib 結果代碼(= runtime ctpro_local.LIB_CODES):這些一定也寫在回報的 ctpro_local.last
-const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK", "MULTI_ACCOUNT"];
+const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK", "MULTI_ACCOUNT", "CONFIRM_OFF"];
 // 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
 function trCtpTick() {
   if (!CTP.open || !CTP.sent) return;
@@ -3112,30 +3112,45 @@ function trCtpCells(sym, d, tc, dc, waitMarked) {
   if (!waitMarked) dc.appendChild(trEl("span", "sub ct-sub", t("ctp.waitCt")));
 }
 // ── 改回 Blave 直接送單(m-back／m-back-block):runtime 先核對帳本等於帳上才關路徑 ──
-function trCtpBack(opener, code, rows) {
+/* 「CTPro 已關掉交易進行中」勾選:沒勾不給按 btn(改回、市價平倉並解除)。CTPro 還沒平掉的出場,兩邊都平第二筆會反手 */
+function trCtpOffBox(btn) {
+  const el = trEl("label", "ctp-tick"), cb = trEl("input", "ps-cb"); cb.type = "checkbox";
+  cb.addEventListener("change", () => { $(btn).disabled = !cb.checked; });
+  el.append(cb, trEl("span", null, t("ctp.backOff")));
+  return { el, cb };
+}
+function trCtpBack(opener, code, rows, exits) {
   const venue = trVenueLabel(trCtpLive(trReport()), true);   // CTPro 路徑那家;trVenueId() 是排序第一家,同綁模擬或加密交易所時會寫錯家(稽核 ctpro-check6 B1)
   const bad = code === "MISMATCH" && Array.isArray(rows) ? rows.filter((x) => x.book !== x.held) : [];
+  if (code === "MISMATCH" && !bad.length) code = "FAILED";   // 沒有一列對不上就不講口數不同
+  if (code === "CONFIRM_OFF") {
+    const off = trCtpOffBox("del-ok"), left = (rows || []).filter((x) => (exits || []).indexOf(x.root) >= 0);
+    confirmBox({ title: t("ctp.backTitle"), lines: [t("ctp.backExit", { rows: left.map((x) => trCtproProd(x.root) + " " + trCtpSign(x.held)).join(t("ctp.listSep")) })],
+      extra: off.el, okDisabled: true, ok: t("ctp.backGo"), opener, stay: true, mark: t("tr.mode.real"), markKind: "real",
+      onOk: () => { if (off.cb.checked) { off.cb.disabled = true; trCtpBackRun(opener, true); } } });
+    return;
+  }
   const lines = code === "MISMATCH" ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).concat([t("ctp.backBlockDo", { venue })])
     : code ? [trCtpErrText(code)] : [t("ctp.back1"), t("ctp.back2")];
   confirmBox({ title: t("ctp.backTitle"), lines, ok: code ? t("ctp.recheck") : t("ctp.backGo"), opener, stay: true, mark: t("tr.mode.real"), markKind: "real",
     onOk: () => trCtpBackRun(opener) });
 }
-async function trCtpBackRun(opener) {
+async function trCtpBackRun(opener, ctproOff) {
   if ($("del-ok").classList.contains("is-busy")) return;
   CTP.sent = { op: "back", at: Date.now() }; delOkBusy(true);
-  let r = null; r = await trCtpSend("back");
-  let code = r && r.code, rows = null;
+  let r = null; r = await trCtpSend("back", ctproOff === true ? { ctproOff: true } : undefined);
+  let code = r && r.code, rows = null, exits = null;
   if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
     const until = Date.now() + 130000; code = "FAILED";
     while (Date.now() < until) {
       await new Promise((res) => setTimeout(res, 1500)); await trPoll();
       const l = trCtpLast("back");
-      if (l && l.code !== "RUNNING") { code = l.code; rows = l.rows; break; }
+      if (l && l.code !== "RUNNING") { code = l.code; rows = l.rows; exits = l.exits; break; }
     }
   }
   CTP.sent = null; delOkBusy(false);
   if (code === "OK") { trackFeature("ctpro_back"); delClose(false); TR.sig.set = null; trPaintSet(); return; }
-  trCtpBack(opener, code || "FAILED", rows);
+  trCtpBack(opener, code || "FAILED", rows, exits);
 }
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)
 const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
@@ -8332,13 +8347,15 @@ function trCtpUbFail(S, u, rows, closed, unclosed, onCancel) {
   u.box = true;
 }
 /* 改由 Blave 直接平(m-ub-direct):真錢框,先講關 CTPro(不然兩邊都平)、再講口數與完成條件;danger「市價平倉並解除」,沒有主鈕(焦點在〔取消〕)。
+   走到這裡就是 CTPro 還沒平掉,勾選直接放在這個框(back 帶著它送,不會再回來問一次)。
    按下:送單路徑切回(ctpro_local back,跟設定裡〔改回〕同一條、同一組閘門)→ 成功才走原本的平倉並解除;擋下就在框裡講為什麼,〔取消〕回平不掉那個框 */
 function trCtpUbDirect(S, u, rows, err) {
   const held = trCtpHeldText(trReport(), u.id), lead = trEl("p", "lead ctp-dir", t("ctp.back1"));
   const lines = (held ? [t("ctp.ubDir2", { rows: held })] : []).concat(err ? [err] : []);
-  confirmBox(trUbMark({ title: t("ctp.ubDirect"), opener: TR_UB_OPENER, lead, lines, ok: t("ctp.ubDirGo"), onOk: () => {}, stay: true,
+  const off = trCtpOffBox("del-alt");
+  confirmBox(trUbMark({ title: t("ctp.ubDirect"), opener: TR_UB_OPENER, lead, lines, extra: off.el, ok: t("ctp.ubDirGo"), onOk: () => {}, stay: true,
     onCancel: () => { if (S.ub === u) trUbShow(S); },
-    alt: { label: t("ctp.ubDirGo"), danger: true, stay: true, onOk: () => trCtpUbDirectRun(S, u, rows) } }));
+    alt: { label: t("ctp.ubDirGo"), danger: true, stay: true, disabled: true, onOk: () => { if (off.cb.checked) { off.cb.disabled = true; trCtpUbDirectRun(S, u, rows); } } } }));
   u.box = true;
 }
 async function trCtpUbDirectRun(S, u, rows) {
@@ -8354,7 +8371,7 @@ async function trCtpUbDirectRun(S, u, rows) {
   try {
     // 下單沒停(按過〔啟動下單〕、或解除流程撤了自己的暫停):runtime 的 back 要有暫停才放行——先送一次暫停,再改回(要平倉並解除的人本來就要停)
     if (!trCtpPaused(trReport())) { pausedHere = true; await trSend(S, "halt", { reason: "desktop ui" }); await trPoll(); }
-    const r = await trCtpSend("back");
+    const r = await trCtpSend("back", { ctproOff: true });
     code = r && r.code;
     if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
       const until = Date.now() + 130000; code = "FAILED"; late = true;
@@ -8376,7 +8393,7 @@ async function trCtpUbDirectRun(S, u, rows) {
   if (late) { u.ctWarn = true; trUbShow(S); return; }
   const bad = code === "MISMATCH" && Array.isArray(back) ? back.filter((x) => x.book !== x.held) : [];
   const err = bad.length ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).join(" ")
-    : code === "NOT_HALTED" ? t("ctp.ubNotHalted") : trCtpErrText(code || "FAILED");   // 解除流程裡用戶不會去按暫停(S18)
+    : code === "NOT_HALTED" ? t("ctp.ubNotHalted") : trCtpErrText(!code || code === "MISMATCH" ? "FAILED" : code);   // 解除流程裡用戶不會去按暫停(S18)
   // 改回前替用戶按了暫停、改回又被擋:下單停在暫停,框裡要講(稽核第六輪 S26)
   trCtpUbDirect(S, u, rows, pausedHere ? err + (LANG === "zh" ? "" : " ") + t("ctp.ubPausedNote") : err);
 }

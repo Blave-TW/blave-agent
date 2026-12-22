@@ -25,6 +25,7 @@ function createCtpro({ host, win, pickDir, openDir }) {
     if (!win()) return { code: "NOT_WINDOWS" };
     if (OPS.indexOf(op) < 0) return { code: "BAD_ARGS" };
     if (op === "close") return ROOTS.indexOf(o && o.root) < 0 ? { code: "BAD_ARGS" } : send("close", { root: o.root });
+    if (op === "back" && o && o.ctproOff === true) return send("back", { ctpro_off: true });   // 用戶勾了「CTPro 已關掉交易進行中」
     if (op !== "folder") return send(op);
     const venue = o && o.venue;
     if (VENUES.indexOf(venue) < 0) return { code: "BAD_ARGS" };

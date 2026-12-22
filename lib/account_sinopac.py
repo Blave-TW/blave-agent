@@ -145,7 +145,9 @@ def snapshot_caught_up(snap=None):
     it still shows the old position). `snap`: judge that snapshot, not a fresh read of the file."""
     q = float(snap.get("query_started_at") or 0) if snap is not None else get_query_started_at()
     last = _vault.last_order_at()
-    return (not last or q >= last + _vault.ORDER_SETTLE_S), q, last
+    from lib import ctpro_route
+    return ((not last or q >= last + _vault.ORDER_SETTLE_S)
+            and ctpro_route.settled_since_back("sinopac", q)), q, last   # a read from before a switch back from CTPro
 
 
 def _settled_snapshot():

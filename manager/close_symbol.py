@@ -905,7 +905,21 @@ def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphras
     if ctpro_paused:
         raise Refused(f"{venue} does not send through CTPro: --ctpro-paused-close is for a CTPro product only")
     ctx = prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name)
+    if venue_traits.has(venue_of(venue), "hand_wired"):
+        _wait_since_back(venue, ctx)
     return run_close(ctx, dry_run)
+
+
+def _wait_since_back(venue, ctx):
+    """Right after a switch back from CTPro the lots to close come from a read made after it (lib/ctpro_route)."""
+    try:
+        from lib import ctpro_route
+    except ImportError:
+        return
+    try:
+        ctpro_route.wait_since_back(venue, ctx.acct, ctx.env)
+    except ctpro_route.NoFreshRead as e:
+        raise Refused(f"{e} — nothing sent; try again in a minute")
 
 
 def add_key_args(ap):

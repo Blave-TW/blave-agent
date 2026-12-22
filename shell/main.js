@@ -4881,7 +4881,7 @@ app.whenReady().then(() => {
       if (["folder", "check", "start", "back", "close"].indexOf(op) < 0) return ctDenied;
       // close(暫停中〔關閉部位〕,一個商品)跟 back 一樣不看開關:已經走 CTPro 的人照樣平得掉;runtime 另要路徑開著、有 HALT
       if (op === "close") return ctpro().step("close", { root: o && typeof o.root === "string" ? o.root : "" });
-      return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true) });
+      return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true), ctproOff: !!(o && o.ctproOff === true) });
     }, ctDenied);
     handle("ctp-open", () => ctpro().open(ctproFolder()), false);
     // 設定框第 3 步「螢幕太矮」(D1 v2 §2.2):主螢幕可用高度(DIP)與縮放;只有 Windows 有 CTPro。顯示設定只開這一個固定網址

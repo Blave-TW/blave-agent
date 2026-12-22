@@ -888,7 +888,9 @@ _acc.env_accounts = _ea0
 route("capital")
 src_rt = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8").read()
 src_tr = open(os.path.join(ROOT, "shell", "renderer", "trade.js"), encoding="utf-8").read()
-check('"MULTI_ACCOUNT")' in src_rt and '"FILE_STUCK", "MULTI_ACCOUNT"];' in src_tr and 'code === "MULTI_ACCOUNT") return t("ctp.multiAcct"' in src_tr,
+_quoted = lambda src, head, end: set(re.findall(r'"([A-Z_]+)"', src[src.index(head):src.index(end, src.index(head))]))
+check(_quoted(src_rt, "\nLIB_CODES = (", ")") - {"OK", "NOT_HALTED"} | {"LIB_OUTDATED"} == _quoted(src_tr, "const TR_CTP_LIB_CODES = [", "]")
+      >= {"MULTI_ACCOUNT", "CONFIRM_OFF"} and 'code === "MULTI_ACCOUNT") return t("ctp.multiAcct"' in src_tr,
       "Q33 the code reaches the setup box: runtime LIB_CODES and the renderer's list and sentence")
 check(re.search(r'LIB_CODES = \([^)]*"NOT_OPEN"', src_rt) is not None and '"LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK"' in src_tr and 'code === "NOT_OPEN") return t("ctp.notOpen"' in src_tr,
       "Q33b NOT_OPEN reaches the setup box the same way (runtime LIB_CODES, the renderer's list and sentence)")
