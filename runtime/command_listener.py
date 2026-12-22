@@ -5794,8 +5794,9 @@ def _write_wait_gate(acct, gate):
     """Merge `gate` into the account's signal gate; returns the file as it was (_file_snapshot). Any failure
     refuses the save: amounts without the gate would buy at once. The reconciler rewrites the file when it
     lifts an entry (lib/portfolio, a read then a write), and one landing on ours would drop it — so where
-    entries were already waiting, ours are read back after that write has had time to land."""
-    path = _gate_path(acct)
+    entries were already waiting, ours are read back after that write has had time to land. A refusal here
+    puts the file back: ours left in it would hold a strategy already trading there."""
+    path, wrote = _gate_path(acct), False
     try:
         before = _file_snapshot(path)
         for _ in range(3):
@@ -5811,6 +5812,7 @@ def _write_wait_gate(acct, gate):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with atomic_file.replacing(path) as f:
                 json.dump({**have, **gate}, f, indent=2)
+            wrote = True
             if not have:
                 return before
             time.sleep(WAIT_GATE_SETTLE_S)
@@ -5819,6 +5821,11 @@ def _write_wait_gate(acct, gate):
             return before
     except (OSError, ValueError, AttributeError) as e:
         _log(f"wait gate of {acct} not written ({type(e).__name__}) — amounts not saved")
+    if wrote:
+        try:
+            _file_restore(path, before)
+        except Exception as e:
+            _log(f"wait gate of {acct} not put back ({type(e).__name__})")
     raise RuntimeError("SAVE_FAILED: 等新訊號的紀錄寫不進去，這次什麼都沒改——請再存一次")
 
 

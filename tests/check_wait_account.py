@@ -231,6 +231,24 @@ for had in (None, {"s1": -1.0, "s0": 1.0}):
         cl.atomic_file.replacing = fail_on(name)
         refused(f"{name} cannot be written after the gate (before: {had}): the gate is put back", "SAVE_FAILED")
     cl.atomic_file.replacing = real_replacing
+# ours written, then the read-back fails: nothing was saved, so nothing may be left waiting
+for had in ({"s0": 1.0}, {"s1": -1.0, "s0": 1.0}):
+    reset(ran=("binance", A2))
+    write(f"state/accounts/{A2}/signal_gate.json", had)
+    real_load, reads = cl.atomic_file.load_json, []
+
+    def second_read_fails(path, *a, **k):
+        if str(path).endswith("signal_gate.json"):
+            reads.append(gate(A2))
+            if len(reads) > 1:
+                raise PermissionError(13, "held")
+        return real_load(path, *a, **k)
+
+    cl.atomic_file.load_json = second_read_fails
+    refused(f"the gate cannot be read back (before: {had})", "SAVE_FAILED")
+    cl.atomic_file.load_json = real_load
+    check(len(reads) == 2 and reads[1].get("s1") == 1.0 and gate(A2) == had,
+          f"C …it had been written, and is back as it was (before: {had})", (reads, gate(A2)))
 reset()
 write(f"state/accounts/{A2}", "a file where the folder goes")
 refused("the account's folder cannot be made", "SAVE_FAILED")

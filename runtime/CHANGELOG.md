@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **新增帳戶存金額可以選「等新訊號」(spec multi-account-manage-2026-12-21 §4.2)**:`amounts {allocations, wait_account: <id>}`——這個帳戶這次加上去的格子先寫進它自己的 `signal_gate.json`(baseline = 現在的訊號),再存金額;別的帳戶照常補齊。這個帳戶的對帳器還沒跑過時,有錢的格子全部等(什麼都還沒買);跑過的只等調高的,沒動、調低的照舊(調低的掛上閘就不會減碼)。閘寫不進去整筆不存(`SAVE_FAILED`);存檔失敗把閘放回去,除非新金額真的落地了;存檔後的清閘跳過這批。拒收、什麼都不寫:`NO_ACCOUNT`、`NOT_MULTI_ACCOUNT`、`WAIT_ACCOUNT_UNSUPPORTED`、`WAIT_TYPE_B`(Type B 可能自己下單,閘擋不到)、`NO_SIGNAL_YET: 「…」`(沒有 state.json,或重新加入、state 是離開前那份:下一次算出來會被當成新訊號直接買;要先以 0 存一次讓排程器算)。ack 多 `wait_account`、`waiting`。回報頂層多 `can_wait_account`(收帳戶指令、lib 有訊號閘才 true);舊 runtime 會把多的鍵忽略、照補齊,所以 api 先上、沒旗標就擋。外殼 `daemon.argsOk` 放行。測試 `tests/check_wait_account.py`、`tests/check_multi_account_replay.py` ⑬、`tests/check_shell_daemon.js`。
+- **新增帳戶存金額可以選「等新訊號」(spec multi-account-manage-2026-12-21 §4.2)**:`amounts {allocations, wait_account: <id>}`——這個帳戶這次加上去的格子先寫進它自己的 `signal_gate.json`(baseline = 現在的訊號),再存金額;別的帳戶照常補齊。這個帳戶的對帳器還沒跑過時,有錢的格子全部等(什麼都還沒買);跑過的只等調高的,沒動、調低的照舊(調低的掛上閘就不會減碼)。閘寫不進去整筆不存(`SAVE_FAILED`);存檔失敗把閘放回去,除非新金額真的落地了;存檔後的清閘跳過這批。拒收、什麼都不寫:`NO_ACCOUNT`、`NOT_MULTI_ACCOUNT`、`WAIT_ACCOUNT_UNSUPPORTED`、`WAIT_TYPE_B`(Type B 可能自己下單,閘擋不到)、`NO_SIGNAL_YET: 「…」`(沒有 state.json,或重新加入、state 是離開前那份:下一次算出來會被當成新訊號直接買;要先以 0 存一次讓排程器算)。ack 多 `wait_account`、`waiting`。回報頂層多 `can_wait_account`(收帳戶指令、lib 有訊號閘才 true);舊 runtime 會把多的鍵忽略、照補齊,所以 api 先上、沒旗標就擋。外殼 `daemon.argsOk` 放行。測試 `tests/check_wait_account.py`、`tests/check_multi_account_replay.py` ⑬、`tests/check_shell_daemon.js`。閘寫入後讀回失敗(或三次都被蓋掉)會把閘還原,不留下「什麼都沒改」卻還在等的策略。
 
 ## 1.1.201 — 2026-12-22
 
