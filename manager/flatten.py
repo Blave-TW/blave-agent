@@ -262,10 +262,13 @@ def _venue_expected(env):
     from lib.venue_wiring import _ui_bound_ids
     before = _ui_bound_ids()
     if before is None:
-        from lib import accounts
         if os.path.exists("manager/ledger_seed.json"):
             return True
-        before = set(accounts.accounts())
+        try:
+            from lib import accounts
+            before = set(accounts.accounts())
+        except ImportError:  # an older lib: one account per machine
+            before = set()
     return bool((seen | before) - _asleep())
 
 
@@ -273,8 +276,10 @@ def _record_none_read():
     """Not one exchange was read: the run is not ok. An order error (a P1 to the user) only when there may be positions:
     an account was named, .env is there but does not read, or an exchange should have been read (_venue_expected).
     None bound — the desktop then has no .env at all — = none to speak of."""
-    from lib import accounts
-    unreadable = getattr(accounts, "env_unreadable", None)
+    try:
+        from lib.accounts import env_unreadable as unreadable
+    except ImportError:
+        unreadable = None
     env = _read_env()
     # an older lib cannot tell an unreadable .env from none: written, as before
     if os.environ.get("BLAVE_ACCOUNT") or (unreadable() if unreadable else not env) or _venue_expected(env):
@@ -282,6 +287,13 @@ def _record_none_read():
                                       "check the positions at the exchanges")
     elif _RUN["first_err"] is None:
         _RUN["first_err"] = "no exchange is bound — nothing to close"
+
+
+def _record_stopped(e):
+    """The run ended in an exception: what it left open is unknown, and nothing else says so (audit ma-ui-026 十五-2)."""
+    logging.error(f"close-all: stopped part-way ({type(e).__name__}: {e})")
+    _record_order_error("*", venue_of(os.environ.get("BLAVE_ACCOUNT") or "*"),
+                        f"close-all: stopped part-way ({type(e).__name__}) — check the positions at the exchange")
 
 
 def _last_record():
@@ -1144,6 +1156,7 @@ def flatten():
     except BaseException as e:
         if _RUN["first_err"] is None:
             _RUN["first_err"] = f"{type(e).__name__}: {e}"[:MSG_MAX]
+        _record_stopped(e)
         raise
     finally:
         try:
@@ -1303,7 +1316,8 @@ def _flatten():
     elif not guard.halted():
         guard.trip_halt("close all positions", "flatten")
     guard.grant_halt_closes("flatten")
-    _wait_for_inflight(timeout_s=_inflight_wait_s())
+    if _markers_here():
+        _wait_for_inflight(timeout_s=_inflight_wait_s())
     closed = errors = 0
     # self_ledger scope (see module docstring): ON → close only the bot's own
     # SWAP book; the user's manual positions are untouched even here. Spot
@@ -1781,8 +1795,9 @@ def _flatten():
     # kind; park_id / inflight_id let it end in place once the order is known.
     left = []   # (key, venue, {"park_id": …} or {"inflight_id": …})
     try:
+        others = _accounts_beside()
         for pid, e in _pf._unconfirmed.read_held().items():
-            if e.get("key"):
+            if e.get("key") and e.get("venue") not in others:
                 left.append((e["key"], e.get("venue"), {"park_id": pid}))
     except Exception:
         left = [(k, None, {}) for k in sorted(parked_before or {}) if k]
@@ -1790,7 +1805,7 @@ def _flatten():
     # nobody knows yet either — the same row, so 全部平倉 never reads as flat over it
     try:
         from lib.execute import _INFLIGHT_DIR
-        for f in sorted(os.listdir(_INFLIGHT_DIR)):
+        for f in sorted(os.listdir(_INFLIGHT_DIR)) if _markers_here() else ():
             if f.endswith(".json"):
                 try:
                     with open(os.path.join(_INFLIGHT_DIR, f)) as fh:
@@ -1883,19 +1898,199 @@ def _several_accounts():
         return None
     if not accounts.multi_account():
         return None
+    return _bound_accounts()
+
+
+def _bound_accounts():
+    from lib import accounts
     # 永豐's odd-lot-era keys (asleep) are nobody's account: a flatten for that bare id takes the original account's
     # state/flatten.lock and may leave it unclosed (audit ma-ui-026 十三-1)
     asleep = getattr(accounts, "asleep", lambda a: False)
     return sorted(a for a, row in accounts.accounts().items() if row.get("bound") and not asleep(a))
 
 
+def _accounts_beside():
+    """The accounts sharing this process's legacy files (state/order_unconfirmed.json): the other ids without a
+    number. Their orders are their own flatten's to report. Empty for an added account, and with one account."""
+    account = os.environ.get("BLAVE_ACCOUNT")
+    if not account or venue_of(account) != account:
+        return frozenset()
+    try:
+        return frozenset(a for a in _bound_accounts() if venue_of(a) == a) - {account}
+    except Exception as e:   # not known: every row counts as this account's, never fewer
+        logging.error(f"close-all: other accounts not read ({type(e).__name__}) — all parked orders count here")
+        return frozenset()
+
+
+def _markers_here():
+    """Are the in-flight markers in this process's folder this account's? They name no account, and the accounts
+    without a number share the folder: they are the one's that trades here (its reconciler is the only one started,
+    lib/accounts.unrunnable), which is closed first. Not known which one: everyone's."""
+    others = _accounts_beside()
+    if not others:
+        return True
+    try:
+        from lib import accounts
+        account = os.environ.get("BLAVE_ACCOUNT")
+        unrun = set(accounts.unrunnable(sorted(others | {account})))
+    except Exception as e:
+        logging.error(f"close-all: the account trading here not read ({type(e).__name__}) — in-flight orders count here")
+        return True
+    return account not in unrun or not (others - unrun)
+
+
+# A machine-wide run ends within this. The pages give a close that wrote no result ten minutes before they say it
+# did not finish (web PF_CLOSE_DEAD_MS, desktop TR_STALE_MS): it has to be under that.
+FLATTEN_ALL_MAX_S = 540
+# Between two looks at an account whose lock another flatten holds.
+FLATTEN_RETRY_S = 5
+
+
+def _stop_orders():
+    """The whole machine stops before anything is closed; a restart stop keeps everything from opening already."""
+    if not guard.restart_stopped() and not guard.halted():
+        guard.trip_halt("close all positions", "flatten")
+
+
+def _whole_failed(e, started):
+    """The machine-wide run could not even start its flattens, or fell over: a result and a row all the same."""
+    _stop_orders()
+    _record_stopped(e)
+    _write_last(_outcome(False, started, time.time()))
+
+
+def _close_in_turn(group, argv, started, deadline, passes, stop, out):
+    """Close the accounts of `group` one after another → out[account] = (exit code or None, why). Accounts without a
+    number share every legacy path, state/flatten.lock included, so only one of their flattens runs at a time; the time
+    left is split evenly over those still to go. Whatever happened to one, the next gets its turn."""
+    for i, account in enumerate(group):
+        waiting = len(group) - i - 1
+        limit = time.time() + max(1.0, (deadline - time.time()) / (waiting + 1))
+        try:
+            out[account] = _close_account(account, argv, started, limit, bool(waiting), passes, stop)
+        except Exception as e:
+            logging.error(f"close-all: {account}: {type(e).__name__}: {e}")
+            out[account] = (None, f"not started: {type(e).__name__}")
+
+
+def _close_account(account, argv, started, limit, waiting, passes, stop):
+    """Run this account's own flatten until `limit` → (exit code or None, why). Still running then: stopped when another
+    account waits behind it (its lock goes with it), else left to finish. ALREADY_RUNNING: another flatten holds the lock
+    — this account's own, whose result then counts, or that of an account sharing the lock, then this one tries again.
+    passes: after a machine restart, each flatten gets its own one-time pass as it starts. stop: the file that stops the
+    machine during this run (None: it could not be written)."""
+    import subprocess
+    while True:
+        if stop and not any(os.path.exists(x) for x in (stop, guard.HALT_PATH)) and not guard.account_halted(account):
+            # the user pressed 啟動下單 while this one waited its turn: closing now would undo that and pause it again
+            logging.error(f"close-all: {account}: trading was started again before its turn — not closed")
+            return None, "trading was started again before its turn"
+        if passes and not guard.relay_close_all_pass([account]):
+            logging.error(f"close-all: no pass written for {account} — it is not closed")
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), *argv, "--account", account],
+                                env={**os.environ, "BLAVE_ACCOUNT": account})
+        try:
+            code = proc.wait(timeout=max(1.0, limit - time.time()))
+        except subprocess.TimeoutExpired:
+            if waiting:
+                logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
+                proc.kill()
+                proc.wait()
+            return None, "no result in time"
+        if code != EXIT_ALREADY_RUNNING:
+            return code, f"exit {code}"
+        rec = _fresh_record(account, started)
+        # its own flatten running: its result is waited for, not raced (one that died mid-run still says it runs, so
+        # the lock is tried again now and then); an account sharing the lock: tried at every look
+        for _ in range(6 if _own_running(account) else 1):
+            if rec is not None or time.time() + FLATTEN_RETRY_S >= limit:
+                break
+            time.sleep(FLATTEN_RETRY_S)
+            rec = _fresh_record(account, started)
+        if rec is not None:
+            return (0 if rec.get("ok") else 1), "its own close"
+        if time.time() + FLATTEN_RETRY_S >= limit:
+            return code, "another close was still running"
+
+
+def _account_record(account):
+    from lib.winreplace import load_json
+    try:
+        rec = load_json(_account_last_path(account), encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _stamp(rec, key):
+    v = (rec or {}).get(key)
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
+def _fresh_record(account, started):
+    """The account's own result when its flatten ended during this run, else None."""
+    rec = _account_record(account)
+    return rec if _stamp(rec, "done_at") >= started - 1 else None
+
+
+def _own_running(account):
+    """The account's own flatten says it is running. One that died says so for good: past this run's longest it is not."""
+    rec = _account_record(account)
+    return rec is not None and rec.get("done_at") is None and time.time() - _stamp(rec, "started_at") < FLATTEN_ALL_MAX_S
+
+
+def _record_unclosed(account_ids, results, merged, started):
+    """An order error for every account not closed whose own flatten left none in this run: it died, hung or never ran,
+    or its row went down in two flattens writing order_errors.json at once (audit ma-ui-026 十五-2). One that ran out of
+    time gets one either way: its own rows do not say it."""
+    from lib.winreplace import load_json
+    open_, told = {}, set()
+    for a in account_ids:
+        code, why = results.get(a) or (None, "not started")
+        rec, own = merged["accounts"].get(a), _account_record(a) or {}
+        if code == 0 and rec and rec.get("ok"):
+            continue
+        since = min(started, _stamp(own, "started_at") or started) if rec else started
+        open_[a] = (code is None, (own.get("msg") if rec else None) or why,
+                    datetime.fromtimestamp(since, timezone.utc).replace(tzinfo=None).isoformat())
+    for _ in open_:   # the file keeps its newest few rows: one written here may push out another account's only one
+        try:
+            rows = [r for r in load_json("manager/order_errors.json") if isinstance(r, dict)]
+        except (OSError, ValueError, TypeError):
+            rows = []
+        todo = [a for a, (always, _why, since) in open_.items() if (always and a not in told) or not any(
+            r.get("account") == a and str(r.get("last_at") or r.get("ts") or "") >= since for r in rows)]
+        if not todo:
+            break
+        for a in todo:
+            told.add(a)
+            # the row its own flatten writes: the venue, and the account beside it. symbol "*" and the close-all: prefix
+            # are what the pages and the notification word it from (「平倉沒有完成，部位可能還在。」); this text is their tooltip
+            _record_order_error("*", venue_of(a), f"close-all: this account was not closed by this run ({open_[a][1]}) — "
+                                "check its positions at the exchange", {"account": a})
+
+
 def flatten_accounts(account_ids, argv):
     """全部平倉 on a machine with several exchange accounts (spec multi-account-per-host v3 §5.6): the
     whole machine stops (state/HALT), then one `flatten.py --account <id>` per account closes that
-    account's book, all at once. After a machine restart this run claims the user's one-time pass
-    and hands each account its own copy (guard.relay_close_all_pass): no argument or variable carries
-    it. Returns True (every account flat), False, or ALREADY_RUNNING (every one already running)."""
+    account's book: the added accounts at once, those without a number one after another (_close_in_turn). After a
+    machine restart this run claims the user's one-time pass and hands each account its own copy
+    (guard.relay_close_all_pass): no argument or variable carries it. Ends within FLATTEN_ALL_MAX_S. Returns
+    True (every account flat), False, or ALREADY_RUNNING (every one already running)."""
     global _LOCK
+    if os.environ.get("BLAVE_TURN_INTERRUPT_FILE"):
+        # an agent turn: the wait for another turn's order is taken once, here — the accounts' flattens share the lock —
+        # and, as in flatten(), before any flatten lock. Orders stop first.
+        _stop_orders()
+        try:
+            guard.hold_turn_money()
+        except guard.TurnMoneyBusy as e:
+            logging.error(f"close-all: {e}")
+            _record_order_error("*", "*", f"close-all: {e}")
+            if REQUEST_ID is not None:
+                now = time.time()
+                _write_last(_outcome(False, now, now))
+            return False
     # one machine-wide run at a time, before anything is claimed or written: a second press finds it
     # taken and exits writing nothing (the one-account rule). Not state/flatten.lock: the legacy
     # account's own flatten holds that one.
@@ -1903,74 +2098,64 @@ def flatten_accounts(account_ids, argv):
     if _LOCK is None:
         logging.info(f"close-all: another machine-wide flatten holds {ALL_LOCK_PATH} — this one exits")
         return ALREADY_RUNNING
+    started = time.time()
     _carry_prior(_last_record())
     print("close-all: this machine has several exchange accounts — closing each: " + ", ".join(account_ids))
     logging.info(f"close-all: one flatten per account: {account_ids}")
-    if guard.restart_stopped():
+    restarted = guard.restart_stopped()
+    if restarted:
         if not guard.claim_close_all_pass():
             _record_order_error("*", "*", "close-all: machine restarted — trading is stopped; "
                                 "close positions at the exchange yourself (啟動下單 resumes "
                                 "trading, it does not close)")
             logging.info("close-all: restart stop without a close-all pass — nothing closed")
             if REQUEST_ID is not None:   # as the one-account run: a request of its own gets its result
-                now = time.time()
-                _write_last(_outcome(False, now, now))
+                _write_last(_outcome(False, started, time.time()))
             return False
-        relayed = guard.relay_close_all_pass(account_ids)
-        missing = sorted(set(account_ids) - set(relayed))
-        if missing:
-            logging.error(f"close-all: no pass written for {missing} — those accounts are not closed")
-    elif not guard.halted():
-        guard.trip_halt("close all positions", "flatten")
+    _stop_orders()
     if not account_ids:
         _record_none_read()
-        now = time.time()
-        _write_last(_outcome(False, now, now))
+        _write_last(_outcome(False, started, time.time()))
         return False
-    import subprocess
-    script = os.path.abspath(__file__)
-    started = time.time()
+    import threading
     _write_last(_outcome(False, started, None))   # running: what the page and the unbind wait on
-    procs = {}
-    for account in account_ids:
-        env = {**os.environ, "BLAVE_ACCOUNT": account}
-        try:
-            procs[account] = subprocess.Popen([sys.executable, script, *argv, "--account", account], env=env)
-        except OSError as e:
-            logging.error(f"close-all: {account}: flatten not started ({e})")
-            _record_order_error("*", account, f"close-all: {account} was not closed ({type(e).__name__})")
-    codes = {a: p.wait() for a, p in procs.items()}
-    logging.info(f"close-all: per-account results {codes}")
-    ok = len(codes) == len(account_ids) and all(c == 0 for c in codes.values())
-    # always a finished record: an account whose own flatten was already running is `not_run` in it
-    merged = _merged_outcome(account_ids, codes, started, ok)
-    for a in sorted(a for a in codes if merged["accounts"].get(a) is None):
-        # no result of its own from this run, whatever the reason: said where the user looks (十三-1)
-        why = "another close of it was running" if codes[a] == EXIT_ALREADY_RUNNING else f"exit {codes[a]}"
-        _record_order_error("*", a, f"close-all: {a} was not closed by this run ({why}) — check its positions at the exchange")
+    try:
+        from lib import accounts
+        unrun = accounts.unrunnable(account_ids)
+    except Exception:   # the order only
+        unrun = []
+    bare = sorted((a for a in account_ids if venue_of(a) == a), key=lambda a: (a in unrun, a))   # the one trading here first
+    groups = ([bare] if bare else []) + [[a] for a in account_ids if venue_of(a) != a]
+    stop = guard.RESTART_STOP_PATH if restarted else guard.HALT_PATH
+    stop = stop if os.path.exists(stop) else None
+    results = {}
+    turns = [threading.Thread(target=_close_in_turn, args=(g, argv, started, started + FLATTEN_ALL_MAX_S, restarted, stop, results),
+                              daemon=True) for g in groups]
+    for t in turns:
+        t.start()
+    for t in turns:
+        t.join()
+    logging.info(f"close-all: per-account results {results}")
+    ok = all((results.get(a) or (None,))[0] == 0 for a in account_ids)
+    # always a finished record: an account with no result of its own from this run is `not_run` in it
+    merged = _merged_outcome(account_ids, results, started, ok)
+    _record_unclosed(account_ids, results, merged, started)
     _write_last(merged)
-    if codes and len(codes) == len(account_ids) and all(c == EXIT_ALREADY_RUNNING for c in codes.values()):
+    if all((results.get(a) or (None,))[0] == EXIT_ALREADY_RUNNING for a in account_ids):
         return ALREADY_RUNNING
     return ok
 
 
-def _merged_outcome(account_ids, codes, started, ok):
+def _merged_outcome(account_ids, results, started, ok):
     """The machine-wide record (LAST_PATH) from each account's own: ok only when every account ran
     this time (its done_at after `started`) and came back flat."""
-    from lib.winreplace import load_json
-    recs = {}
-    for a in account_ids:
-        try:
-            r = load_json(_account_last_path(a), encoding="utf-8")
-        except (OSError, ValueError):
-            r = None
-        recs[a] = r if isinstance(r, dict) and (r.get("done_at") or 0) >= started - 1 else None
+    recs = {a: _fresh_record(a, started) for a in account_ids}
     done = [r for r in recs.values() if r]
     unclosed = [u for r in done for u in (r.get("unclosed") or [])]
     missing = sorted(a for a, r in recs.items() if r is None)
     # an account that did not finish goes first: the cap below never drops it
     unclosed = [{"key": "*", "venue": a, "why": "not_run", "msg": f"close-all: {a} did not finish "
-                 f"(exit {codes.get(a)})", "reply": None} for a in missing] + unclosed
+                 f"({(results.get(a) or (None, 'not started'))[1]})", "reply": None} for a in missing] + unclosed
     more = max(0, len(unclosed) - MERGED_UNCLOSED_MAX)
     unclosed = [dict(u, msg=_cut(u.get("msg")), reply=_cut(u.get("reply")))
                 for u in unclosed[:MERGED_UNCLOSED_MAX]]
@@ -2023,9 +2208,13 @@ if __name__ == "__main__":
         # a flag this script does not know may have meant "one account only": never close everything on a guess
         sys.stderr.write(f"flatten: unknown argument(s) {_unknown} — nothing closed\n")
         sys.exit(2)
-    _several = _several_accounts()
-    if _several is not None:
-        _result = flatten_accounts(_several, sys.argv[1:])
-    else:
+    _at = time.time()
+    try:
+        _several = _several_accounts()
+        _result = None if _several is None else flatten_accounts(_several, sys.argv[1:])
+    except Exception as e:   # e.g. a .env that is not UTF-8
+        _whole_failed(e, _at)
+        raise
+    if _several is None:
         _result = flatten()
     sys.exit(EXIT_ALREADY_RUNNING if _result == ALREADY_RUNNING else (0 if _result else 1))

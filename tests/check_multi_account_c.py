@@ -474,7 +474,7 @@ check(len(json.dumps(rec, ensure_ascii=False).encode()) < 64 * 1024
 for a in five[:4]:
     write(flatten._account_last_path(a), big)
 rm(flatten._account_last_path(five[4]))
-rec = flatten._merged_outcome(five, {five[4]: 1}, 1e9, True)
+rec = flatten._merged_outcome(five, {five[4]: (1, "exit 1")}, 1e9, True)
 check(rec["unclosed"][0]["why"] == "not_run" and rec["unclosed"][0]["venue"] == five[4] and rec["unclosed_more"] > 0,
       "C …the not_run row of an account that did not finish comes first, kept when rows are cut", rec["unclosed"][:1])
 _real_cc = pr._capital_closable

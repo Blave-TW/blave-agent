@@ -253,9 +253,11 @@ def claim_close_all_pass():
 
 
 # Several exchange accounts (spec multi-account-per-host v3 §5.6): one flatten for the whole machine
-# claims the pass above, then hands each account's flatten its own one-time copy — same stamp, same
-# TTL, claimed by that process the same way (claim_close_all_pass, its account's file). Only a process
-# that has just claimed the machine's pass can write one; nothing else reaches these files.
+# claims the pass above, then hands each account's flatten its own one-time copy as it starts it — stamped then
+# (accounts closed one after another start later than the TTL counts from the press), same TTL, claimed by
+# that process the same way (claim_close_all_pass, its account's file). Only a process that has claimed the
+# machine's pass can write one, and that run ends within manager/flatten.FLATTEN_ALL_MAX_S; nothing else
+# reaches these files.
 def _close_all_pass_path():
     account = _process_account()
     if not account:
@@ -269,8 +271,8 @@ def _close_all_pass_path():
 
 
 def relay_close_all_pass(account_ids):
-    """manager/flatten.py's machine-wide run, right after its claim_close_all_pass(): one pass per
-    account. Returns the ids written; none without a claimed machine pass in this process."""
+    """manager/flatten.py's machine-wide run, after its claim_close_all_pass(): one pass per account, right
+    before that account's flatten starts. Returns the ids written; none without a claimed machine pass in this process."""
     if not _close_all_granted or _close_all_pass_ts is None or _process_account():
         return []
     done = []
@@ -282,7 +284,7 @@ def relay_close_all_pass(account_ids):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             tmp = f"{path}.{os.getpid()}.tmp"
             with open(tmp, "w") as f:
-                json.dump({"ts": _close_all_pass_ts}, f)
+                json.dump({"ts": time.time()}, f)
             atomic_replace(tmp, path)
             done.append(account)
         except OSError as e:
