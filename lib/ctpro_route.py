@@ -1611,6 +1611,7 @@ def manual_short_words(venue, root, book, held, state="lowered", target=None, en
 # CTPro's own re-read 11:30:08). Never read: the default (settlement day's weekday before, 13:25) stands in.
 USER_SETTLEMENT_PATH = CTPRO_HOME + r"\DB\UserSettlementNew"
 PRODUCT_WAIT_S = 8
+PRODUCT_BLOCKS = False   # True: verify stops at a product no CTPro group is set to; False: it only names it. When CTPro saves the gear is unmeasured
 ROLL_PRE_S = 120
 ROLL_POST_S = 600
 ROLL_KEEP_S = 3 * 86400
@@ -1675,7 +1676,7 @@ def products_missing(venue, roots):
 
 
 def _products_wait(venue, roots):
-    """products_missing, read again for a few seconds while it names one: how soon CTPro saves the gear is unmeasured."""
+    """products_missing, read again for a few seconds while it names one."""
     until = time.monotonic() + PRODUCT_WAIT_S
     while True:
         gone = products_missing(venue, roots)
@@ -2137,10 +2138,10 @@ def other_accounts(venue):
 def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> [ctpro-off] — the runtime's ctpro_local runs it (spec §4).
     One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN / CONFIRM_OFF / PRODUCT, the rows, the files.
-    PRODUCT (verify): `prods`, the products no group in CTPro is set to (products_missing).
-    READ_FAILED: also when no read late enough came (NoFreshRead). back, the account at the book but a file not: an entry
-    CTPro has not made is taken back (_files_to_book) and the account read once more; an exit it has not made (`exits`)
-    is CONFIRM_OFF until the user says CTPro is off (`ctpro-off`) — Blave and CTPro would both close the same lot."""
+    verify, `prods`: the products no group in CTPro is set to (products_missing) — PRODUCT when PRODUCT_BLOCKS, else OK.
+    READ_FAILED: also when no read late enough came (NoFreshRead). back: any lot held is CONFIRM_OFF until the user says
+    CTPro is off (`ctpro-off`) — left on, it buys back what Blave closes, or closes the same lot twice (`exits`: the
+    products whose exit it has not made). An entry it has not made is taken back (_files_to_book), the account read once more."""
     op, venue, said = (argv + ["", "", ""])[:3]
     until = time.monotonic() + BACK_WAIT_S if op == "back" else None
     if op in ("check", "verify") and venue_traits.venue_of(venue) not in OPEN:
@@ -2152,7 +2153,10 @@ def _setup_cli(argv):
     try:
         rows = lots_check(venue, op=op, until=until)
         book = {r["root"]: r["book"] for r in rows}
-        entries = _asks(book, "entry") if op == "back" and all(r["book"] == r["held"] for r in rows) else []
+        level = op == "back" and all(r["book"] == r["held"] for r in rows)
+        if level and any(book.values()) and said != "ctpro-off":
+            return {"rows": rows, "code": "CONFIRM_OFF", "exits": _asks(book, "reduce")}
+        entries = _asks(book, "entry") if level else []
         if entries:
             if not _setup_paused(venue):
                 return {"code": "NOT_HALTED"}   # the agent can run this too, and this one writes
@@ -2190,19 +2194,21 @@ def _setup_cli(argv):
     elif op == "verify" and not files_at_book(rows):
         return {**out, "code": "NOT_WRITTEN"}
     elif op == "verify":
-        gone = _products_wait(venue_traits.venue_of(venue), [r["root"] for r in rows])
+        try:
+            gone = _products_wait(venue_traits.venue_of(venue), [r["root"] for r in rows])
+        except Exception:  # noqa: BLE001 — CTPro's own file: nothing about it may stop the setup
+            gone = []
         if gone:
-            return {**out, "code": "PRODUCT", "prods": gone}
+            out["prods"] = gone
+            if PRODUCT_BLOCKS:
+                return {**out, "code": "PRODUCT"}
     elif op == "back":
         book = {r["root"]: r["book"] for r in rows}
         try:
             if _asks(book, "entry"):
                 return {**out, "code": "FAILED", "error": "the lot file moved again"}
-            out["exits"] = _asks(book, "reduce")
         except Exception as e:
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
-        if out["exits"] and said != "ctpro-off":
-            return {**out, "code": "CONFIRM_OFF"}
     else:
         return {"code": "FAILED", "error": "unknown op"}
     return {**out, "code": "OK"}

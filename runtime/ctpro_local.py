@@ -14,7 +14,7 @@ running reconciler.
           and on a match each product's file written at the book (not an order: nothing moves).
   start   Deferred: `… verify` (still matched, files still at the book), then the route `on: true`.
   back    Deferred: `… back` (book = account), then the route `on: false` — Blave sends again. `ctpro_off: true`: the
-          user ticked that CTPro is off; without it an exit CTPro has not made comes back CONFIRM_OFF and the route stays.
+          user ticked that CTPro is off; without it any lot held comes back CONFIRM_OFF and the route stays.
           `off_at` in the route file is when it was switched: direct closes wait for a read after it (lib settled_since_back).
 
 The last result of each op is kept in memory and shown as the status doc's `ctpro_local` (rows and codes,
@@ -288,11 +288,11 @@ def _run_lib(op, venue, *said):
             and isinstance(x.get("book"), int) and isinstance(x.get("held"), int)]
     files = [f for f in d.get("files") or [] if f in tuple(f"Blave_{r}" for r in ROOTS)]
     # the Blave_*.txt the setup set aside (someone else wrote them): names only, the shape lib's quarantine matches
-    exits = d.get("exits") if isinstance(d.get("exits"), list) else []   # CONFIRM_OFF: the products CTPro has not closed
+    exits = d.get("exits") if isinstance(d.get("exits"), list) else []   # CONFIRM_OFF: the products CTPro has not closed, [] when only holding
     prods = d.get("prods") if isinstance(d.get("prods"), list) else []
     return {"code": code, "rows": rows, "files": files, "moved": _names(d.get("moved")), "stuck": _names(d.get("stuck")),
             "exits": [r for r in ROOTS if r in exits],
-            "prods": [r for r in ROOTS if r in prods]}   # PRODUCT: those no group in CTPro is set to
+            "prods": [r for r in ROOTS if r in prods]}   # start: those no group in CTPro is set to (PRODUCT, or OK when the lib only reminds)
 
 
 def _names(v):
