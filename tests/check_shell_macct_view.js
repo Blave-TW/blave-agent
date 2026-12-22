@@ -159,6 +159,14 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
       { const w = fleet(env, [A("binance", "Binance", 500), A("okx__a2", "主帳", 1500, { live: DEAD, book: null, halt: { halted: true, source: "web", at: T1 - 60 } })]), heads = byCls(show(w, "assets"), "acct-grp-h").map(title); ok(env + " 自己停著又讀不到的帳戶:「—」旁邊也講讀不到", heads[1] === "主帳|OKX|cx.failShort|tr.equity—", heads); }
       { const w = fleet(env, three()); delete w.report.account.venues.okx__a3; w.report.trade_accounts[2].account = null; w.report.trade_accounts[2].last_reconcile = null; w.report.trade_accounts[2].alive = false; w.report.trade_accounts[2].heartbeat_at = null;
         const heads = byCls(show(w, "assets"), "acct-grp-h").map(title); ok(env + " 還沒讀過帳的帳戶:組標題還在、淨值「—」", heads.length === 3 && /^副帳\|OKX\|.*\|tr\.equity—$/.test(heads[2]), heads); }
+      // 讀帳成功、還沒對過帳(剛新增):帳上原本就有的部位照列、寫讀到的數字;策略要的那一列還沒有帳本,寫「—」
+      { const eth = { positions: { BTCUSDT: long(800), ETHUSDT: long(2000) } }, mk = (amt, x) => fleet(env, [A("binance", "Binance", 500), A("okx__a3", "副帳", amt, Object.assign({ live: live(800, eth), book: null }, x))]);
+        const rows = (w, s) => lines(show(w, "pos", s)).filter((l) => /USDT(tr|\|)/.test(l) && !/^#|\|\+500\|\+500/.test(l)), want = ["BTCUSDTtr.mkt.swap|+800|—|—", "ETHUSDTtr.mkt.swaptr.unmanagedTag|—|+2,000|—"], w = mk(800), got = [rows(w, "okx__a3"), rows(w)];
+        ok(env + " 還沒對過帳的帳戶:讀得到的策略外部位照列、帳上寫讀到的數字(看著它、全部帳戶都一樣)", J(got) === J([want, want]), got);
+        const none = mk(0), g0 = [rows(none, "okx__a3"), rows(none)]; ok(env + " 還沒對過帳、也沒分到金額:策略外的部位照列,不是空的", g0.every((l) => l.some((x) => x === want[1])), g0);
+        // 對過帳、現在讀不到:帳上「—」,不寫快照裡的舊數字
+        const old = mk(800, { live: DEAD, book: Object.assign(book(800), { ts: T1 - 5, actual: { BTCUSDT: long(800), ETHUSDT: long(2000) } }) }), g1 = [rows(old, "okx__a3"), rows(old)];
+        ok(env + " 對過帳、現在讀不到的帳戶:策略外的帳上也寫「—」", g1.every((l) => J(l) === J([want[0], "ETHUSDTtr.mkt.swaptr.unmanagedTag|—|—|—"])), g1); }
       // 台幣帳戶(口數)跟 USDT 帳戶並列:欄頭不掛單位,每組自己寫;交易歷史每一筆照自己帳戶的幣
       { const TX = { ok: true, equity: 486200, currency: "TWD", positions: { TMF: { side: "long", size: 1 } }, holdings: [] };
         const w = fleet(env, [{ id: "capital", name: "群益", amt: 1, live: TX, book: book(1, "TMF") }, A("okx__a2", "主帳", 1500, { live: Object.assign(live(1500), { currency: "USD" }) })], { states: { t: { symbol: "TMF", position: 1, market: "tw" }, a: { symbol: "BTCUSDT", position: 1, market: "swap" } }, alloc: { t: { capital: 1 }, a: { okx__a2: 1500 } },

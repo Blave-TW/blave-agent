@@ -7179,7 +7179,9 @@ function poSigTable(r, stored, states, mode, seen) {
   const rowWait = (k) => twWait && !!trTxfSpec(trCapitalCanon(k)), twNone = twWait && trCfBookBad(r), acctNone = recon && !!r.__acct && !firstRead && !twWait && trAcctBookUnread(r), posNone = (k) => posPend || acctNone || (twNone && rowWait(k));   // acctNone:多帳戶、這個帳戶的帳本讀不到
   // Blave 帳本上有、已經沒有策略要的(對帳器會平掉):列成目標 0。帳上有、帳本沒有的(用戶自己的):區尾「策略外」,目標與差額「—」
   const extra = recon ? Object.keys(mine).filter((k) => mine[k] && !(k in target)) : [];
-  const outside = recon && !firstRead ? Object.keys(bk.unmanaged).filter((k) => bk.unmanaged[k] && !posNone(k) && !/@spot$/.test(k) && !(k in target)) : [];   // 策略要的標的不另列「策略外」:那一列底下寫「另有手動 N」
+  const outside = recon && !firstRead ? Object.keys(bk.unmanaged).filter((k) => bk.unmanaged[k] && !(posPend || (twNone && rowWait(k))) && !/@spot$/.test(k) && !(k in target)) : [];   // 策略要的標的不另列「策略外」:那一列底下寫「另有手動 N」
+  // 沒有對帳快照(acctNone)但讀得到帳:策略外的部位照列、寫讀到的數字;有快照卻 acctNone = 現在讀不到,那是舊數字,寫「—」
+  const outOld = acctNone && !!last;
   const waiting = Object.keys(stored).filter((n) => { const x = TR.list.find((y) => y.name === n) || {}, st = (states || {})[n];
     return x.portfolio === true && !(st && st.weights && typeof st.weights === "object") && !(TR.just && TR.just.removed && TR.just.removed[n] && Date.now() - TR.just.removed[n] < ENV_JUST_MS); });
   const fundedN = Object.keys(stored).filter((n) => stored[n] > 0).length, picked = Object.keys(stored).length > 0;
@@ -7241,8 +7243,8 @@ function poSigTable(r, stored, states, mode, seen) {
     items.filter((it) => it.z === z && it.out).forEach((it) => {
       const lot = lotRow(it.out), row = document.createElement("tr"), sc = symCell(it.out);
       sc.appendChild(trEl("span", "mkt-tag own-tag", t("tr.unmanagedTag")));
-      row.append(sc, trEl("td", "n na", "—"), trEl("td", "n", numText(lot, bk.unmanaged[it.out])), trEl("td", "n na", "—"));
-      tb.appendChild(row); detRow(it.out, tb, lot, bk.unmanaged[it.out], 0);
+      row.append(sc, trEl("td", "n na", "—"), outOld ? dash(false) : trEl("td", "n", numText(lot, bk.unmanaged[it.out])), trEl("td", "n na", "—"));
+      tb.appendChild(row); if (!outOld) detRow(it.out, tb, lot, bk.unmanaged[it.out], 0);
     });
     tbl.appendChild(tb);
   });
