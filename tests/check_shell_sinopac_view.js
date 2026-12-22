@@ -106,7 +106,20 @@ ok("STOP 檔每個原因 → 同一組登入失敗畫面(〔重新登入〕進�
   ok("w-fail 在自動重試:平靜列、「{time} 自動再試」、〔再試一次〕停用並指到那句", run(S + 600, false) === JSON.stringify({ st: "cur", x: "sp.s.workerRetry:10:10", calm: true, why: true, off: true, desc: true }), run(S + 600, false));
   ok("w-fail 沒在重試(null)、沒有時刻(0)、時刻已過 → 紅、照舊能按;機器在跑時照舊鎖住", [null, 0, S - 1, S].every((x) => run(x, false) === red2(false)) && run(null, true) === red2(true));
   ok("w-fail 到點重畫、簽章帶那個時刻", ctx.spWakeAt("w-fail", null, ui(), { now: NOW, retryAt: S + 600 }) === (S + 600) * 1000 && ctx.spWakeAt("w-fail", null, ui(), { now: NOW, retryAt: null }) === null
-    && /retryAt: spRetryAt\(spReport\(\)\) \};/.test(src) && /view === "w-fail" && ctx\.retryAt,/.test(src)); }
+    && /retryAt: spRetryAt\(spReport\(\)\) \};/.test(src) && /view === "w-fail" && \[ctx\.retryAt, /.test(src)); }
+// 到點重畫排在時刻之後 0.5 秒:這 0.5 秒內輪詢先來,計時器會被清掉、不再排,只能靠簽章變了才重畫。固定時鐘踩那一格;spPaint、spFailRow 原文實跑
+{ const cutF = (n) => { const i = src.indexOf("function " + n + "("); return src.slice(i, src.indexOf("\n}\n", i) + 3); };
+  const AT = S + 600, el = () => ({ kids: [], textContent: "", hidden: true, classList: { toggle() {} }, querySelector() { return el(); }, setAttribute() {}, appendChild(c) { this.kids.push(c); this.firstChild = c; } });
+  let now = AT * 1000 - 3000; const nodes = {}, timers = [];
+  const box = Object.assign(el(), {}); Object.defineProperty(box, "textContent", { set() { this.kids = []; this.firstChild = null; }, get() { return ""; } }); nodes["cx-body"] = box; nodes["cx-scrim"] = Object.assign(el(), { hidden: false });
+  const c = Object.assign({}, ctx, { Date: { now: () => now }, setTimeout: (f, ms) => { timers.push(now + ms); return timers.length; }, clearTimeout: () => { timers.length = 0; }, LANG: "zh", SINOPAC: "sinopac", CXF: { venue: "sinopac" }, SP: Object.assign(ui(), { openedAt: 1 }),
+    $: (id) => (nodes[id] = nodes[id] || el()), t: (k) => k, trEl: el, spcView: () => "w-fail", spSC: () => sc(), spReport: () => ({ account: { venues: {} } }), spRetryAt: () => AT, spCloud: () => false, spPend: () => null, spAdvance() {}, spFoot() {}, spEqView: () => null,
+    spShown: () => false, spDown: () => false, SP_NO_MOVE_MS: 1, SP_FRAME_ERR: {}, capFocusKey: () => null, capRefocus() {}, spSyncGo() {}, spStep() {}, spWhy: (x) => x, spDesc: (b) => b, capErr: (x) => x, capFrag: (...x) => x, capActs: (b) => b,
+    capBtn: (cls, text, on, id, off) => ({ id, off: !!off }), capRow: (st, n, r, body) => ({ st, btn: body[1] }) });
+  vm.createContext(c); vm.runInContext(cutF("spPaint") + cutF("spFailRow") + "function spRows(v) { return spFailRow(false); }\nthis.paint = spPaint;", c);
+  const row = () => { c.paint(); const k = box.kids[0]; return k.st + ":" + k.btn.off; };
+  const first = row(), planned = timers.slice(); now = AT * 1000 - 1; const before = row(); now = AT * 1000 + 200; const poll = row(), left = timers.length; now += 4000; const later = row();
+  ok("w-fail 過了時刻、計時器沒跑、只有輪詢來重畫:紅、〔再試一次〕能按(時刻前照舊灰著)", first === "cur:true" && planned.length === 1 && planned[0] === AT * 1000 + 500 && before === "cur:true" && left === 0 && poll === "bad:false" && later === "bad:false", { first, planned, before, poll, left, later }); }
 ok("比 STOP 新的確認登入過了 → 往下走(done)", view(STOP("KEY", S - 10)) === "done");
 // 時段
 ok("雲端時段到 18:00;機器給的 next_open_at 還沒到 → s-closed;18 點後 tw_ip → s-twip",
@@ -220,7 +233,7 @@ ok("稽核 C1:雲端視角不叫人重開 Blave,講主機那一句;讀不到帳�
     [eqFail, noEq, other].every((e) => !pc.trPosPending(e) && !pc.trEqOk(e) && pc.trFailedIds(rep(e)).length === 1));
   ok("部位仍是讀不到(ok 不改):自動下單頁不把它當 0——帳上與差額寫「—」、表底一句、細節行與策略外不畫",
     lag.ok === false && /const posPend = recon && !firstRead && trVenueIds\(r\)\.some\(\(id\) => trPosPending\(trLiveEntry\(r, id\)\)\);/.test(trade)
-    && /const posNone = \(k\) => posPend \|\| \(twNone && /.test(trade)   // 還沒讀到帳的(waiting)也走同一條;行為在 check_shell_own_positions.js
+    && /posNone = \(k\) => posPend \|\| \(twNone && rowWait\(k\)\);/.test(trade)   // 還沒讀到帳的(waiting)也走同一條;行為在 check_shell_own_positions.js
     && /else if \(firstRead \|\| posNone\(sym\)\) row\.append\(dash\(false\), dash\(false\)\);/.test(trade)
     && /const outside = recon && !firstRead \? Object\.keys\(bk\.unmanaged\)\.filter\(\(k\) => bk\.unmanaged\[k\] && !posNone\(k\) && /.test(trade) && /if \(trade && !firstRead && !posNone\(sym\) && covered\(sym\)\)/.test(trade)
     && /if \(\(posPend \|\| firstRead\) && hs !== "dead" && hs !== "unknown"\) \{/.test(trade) && /w\.append\(sp, trEl\("span", "", t\(posPend \? "sp\.posPending" : "cap\.s\.readRun"\)\)\)/.test(trade)

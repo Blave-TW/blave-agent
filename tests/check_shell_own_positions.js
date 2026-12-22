@@ -3,7 +3,7 @@
 // 跑法:node tests/check_shell_own_positions.js
 const fs = require("fs"), path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
-let red = 0; const ok = (name, c) => { console.log((c ? "PASS  " : "FAIL  ") + name); if (!c) red++; };
+let red = 0; const ok = (name, c, got) => { console.log((c ? "PASS  " : "FAIL  ") + name); if (!c) { red++; if (got !== undefined) console.log("      got: " + JSON.stringify(got)); } };
 const J = JSON.stringify;
 const cut = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a + from.length); if (a < 0 || b < 0) throw new Error("找不到 " + from); return src.slice(a, b); };
 const fnSrc = (name) => {
@@ -31,7 +31,7 @@ var document = { createElement: (t) => new N(t), createDocumentFragment: () => {
 var t = (k) => k, LANG = "en", TR = { st: { alive: true, report: null } };
 eval(cut("/* ── 純邏輯(", "/* ── 純邏輯到此").replace(/^const /gm, "var ") + "\n" + cut("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此").replace(/^const /gm, "var ") + "\n"
   + ["trEl", "trSec", "trHead", "trTipLabel", "trMoneyInto", "trFmt", "trFmt2", "trFmtPrice", "trLotsFmt", "trLotsTgtFmt", "trUnit", "trCcy", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit",
-    "trLivePositions", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel"].map(fnSrc).join("\n"));
+    "trLivePositions", "trCfBookBad", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel"].map(fnSrc).join("\n"));
 var trTipSeq = 0;
 var trCtpCells = () => {};   // CTPro 送單的格子另由 tests/check_shell_ctpro.js 驗
 var trVenueKind = (id) => (id === "binance" ? "crypto" : id === "capital" ? "tw" : null);
@@ -134,10 +134,25 @@ ok("字串表有兩個 key(策略外小標、表底說明)", /"tr\.unmanagedTag"
   ok("永豐 closed／login／login_retry／session／budget:都是「—」", ["closed", "login", "login_retry", "session", "budget"].every((w) => go({ ok: false, waiting: w, positions: null, error: { msg: "x" } }, "sinopac").rows[0].slice(2).every((x) => x === "—")));
   // 同一台另外綁著讀得到的加密交易所:統一可能等整個週末,那幾列照畫數字,策略外也照列;只有台指期那列「—」
   { const st3 = Object.assign({}, st, STATES), kind = trVenueKind; trVenueKind = () => null;
-    const mix = (pres) => { const r = report(true, { BTCUSDT: { side: "long", size: 50 } }, { BTCUSDT: { side: "long", size: 50 }, ETHUSDT: { side: "long", size: 30 } }, { txf_a: 1, btc_trend: 100 }); r.states = st3; r.venues.president = V.binance; r.account.venues.president = pres;
+    const mix = (pres) => { const r = report(true, null, { BTCUSDT: { side: "long", size: 50 }, ETHUSDT: { side: "long", size: 30 } }, { txf_a: 1, btc_trend: 100 }); r.states = st3; r.venues.president = V.binance; r.account.venues.president = pres;
       r.president_connect = { worker: { status: "ok", ok_at: 1 } }; TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st3, "trade")); return cells(box, 4).map((x) => x.map((c) => c.text)); };
     const m = mix({ ok: false, waiting: "closed", retry_at: 9e9, error: { msg: "x" } }), of = (k) => m.find((x) => x[0].startsWith(k)); trVenueKind = kind;
-    ok("加密＋統一等開盤:BTC 帳上、差額照畫,策略外的 ETH 照列,只有 TXF 是「—」", !!of("BTC") && of("BTC")[2].includes("50") && of("BTC")[3] !== "—" && !!of("ETH") && !!of("tr.txfProd.txf") && of("tr.txfProd.txf").slice(2).every((x) => x === "—"), m); }
+    ok("加密＋統一等開盤、沒有帳本:BTC 帳上、差額照畫,策略外的 ETH 照列,只有 TXF 是「—」", !!of("BTC") && of("BTC")[2].includes("50") && of("BTC")[3] !== "—" && !!of("ETH") && !!of("tr.txfProd.txf") && of("tr.txfProd.txf").slice(2).every((x) => x === "—"), m); }
+  /* 機器有自己的帳本(self_ledger 而且快照帶 ledger):口數是知道的,照帳本寫,跟補齊停不停用同一個判斷(trCfBookBad);帳戶本身沒讀到,
+     底下不能講「帳戶實際 0 口」;執行中差額也不上買賣色(現在還沒連上,不會去買賣) */
+  { const book = (entry, ledger) => { const r = report(true, ledger, {}, { txf_a: 2 }); r.states = st; r.venues = { president: V.binance }; r.account.venues = { president: entry }; r.president_connect = { worker: { status: "ok", ok_at: 1 } };
+      r.last_reconcile.target = { TXF: { side: "long", size: 2 } }; r.last_reconcile.actual = {}; TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st, "trade")); return { row: cells(box, 4)[0], notes: cells(box, 1).map((x) => x[0].text), bad: trCfBookBad(r) }; };
+    const LED = { TXF: { side: "long", size: 1 } }, W = { ok: false, waiting: "closed", retry_at: 9e9, error: { msg: "x" } }, OKR = { ok: true, equity: 1, currency: "TWD", positions: { TX2701: { side: "long", size: 1 } } };
+    const has = book(W, LED), none = book(W, null), live = book(OKR, LED);
+    ok("等開盤、有帳本:帳上與差額照帳本寫(+1、+1),啟動框的補齊也照舊能選", has.bad === false && has.row[2].text.startsWith("+1") && has.row[3].text.startsWith("+1"), has);
+    ok("等開盤、沒有帳本:「—」,啟動框的補齊也停用", none.bad === true && none.row.slice(2).every((x) => x.text === "—"), none);
+    ok("等開盤、有帳本:底下沒有「帳戶實際」「另有手動」那一行", has.notes.length === 0, has.notes);
+    ok("等開盤、執行中:差額灰(hold)、不上買賣色;讀到帳就照舊上色", /\bhold\b/.test(has.row[3].cls) && !/\b(buy|sell)\b/.test(has.row[3].cls) && /\bbuy\b/.test(live.row[3].cls), [has.row[3], live.row[3]]);
+    const U = { BTCUSDT: { side: "long", size: 50, unrealized_pnl: 3 } }, st3 = Object.assign({}, st, STATES), kind = trVenueKind; trVenueKind = () => null;
+    const r = report(true, Object.assign({ BTCUSDT: { side: "long", size: 50 } }, LED), U, { txf_a: 2, btc_trend: 100 }); r.states = st3; r.venues.president = V.binance; r.account.venues.president = W; r.president_connect = { worker: { status: "ok", ok_at: 1 } };
+    TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st3, "trade")); trVenueKind = kind;
+    const foot = box.tags("div").filter((d) => /po-foot/.test(d.className)).map((d) => d.textContent).join("|");
+    ok("加密＋統一等開盤、有帳本:台指期那一口的未實現不知道,表底不拿其他列的和當合計", cells(box, 4).length === 2 && !/po\.dUpnl/.test(foot), foot); }
   ok("等開盤／等登入:表底不加「讀取中」", wait.every((w) => !/readRun|posPending/.test(w.foot)), wait.map((w) => w.foot)); }
 console.log(red ? `\n${red} 項沒過` : "\n全部通過");
 process.exit(red ? 1 : 0);

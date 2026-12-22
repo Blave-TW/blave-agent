@@ -576,7 +576,8 @@ function spPaint() {
   if (SP.timer) { clearTimeout(SP.timer); SP.timer = null; }
   const due = spWakeAt(view, sc, SP, ctx);
   if (due && due > Date.now()) SP.timer = setTimeout(() => { SP.sig = null; SP.simClosed = false; spPaint(); }, Math.min(due - Date.now() + 500, 2 ** 31 - 1));
-  const sig = LANG + "|" + JSON.stringify([view, sc, formBusy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin, view === "w-fail" && ctx.retryAt,
+  // w-fail 帶「還在等嗎」:時刻後 0.5 秒內輪詢先重畫的話上面的計時器不再排,靠這個值變了才會把鈕放開
+  const sig = LANG + "|" + JSON.stringify([view, sc, formBusy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin, view === "w-fail" && [ctx.retryAt, !!ctx.retryAt && ctx.now < ctx.retryAt * 1000],
     SP.sent && Date.now() - SP.sent.at >= SP_NO_MOVE_MS, spDown(), view === "done" && spReport() && spReport().account, eqWait]);
   if (SP.sig === sig && box.firstChild) return;
   SP.sig = sig;
