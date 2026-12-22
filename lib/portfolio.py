@@ -653,6 +653,8 @@ UNPARKED_TAG = '[order_unconfirmed_unparked]'
 # symbols held in this process meanwhile — 啟動下單 on the same live process cannot resend
 # them; a restart forgets them (canon notifications §3: what a full disk still risks)
 _park_retry = []
+PARK_BUSY_ERROR_S = 600
+_park_busy = {"since": None, "told": False}   # this process: since when the park lock has been another's
 
 
 def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=None,
@@ -930,9 +932,17 @@ def _settle_parked(query=None, now=None, cancel=None):
         rows = _unconfirmed.load()
     except _unconfirmed.ParkUnreadable as e:
         # a running close-all holds the lock and has paused trading first: this round has nothing to send
-        busy = guard.halted() and isinstance(e, getattr(_unconfirmed, "ParkBusy", ()))
-        (logging.info if busy else logging.error)(f"[reconcile] {e} — no orders this round")
+        busy = isinstance(e, getattr(_unconfirmed, "ParkBusy", ()))
+        if not busy:
+            _park_busy["since"] = None
+        elif _park_busy["since"] is None:
+            _park_busy.update(since=time.monotonic(), told=False)
+        long = busy and time.monotonic() - _park_busy["since"] > PARK_BUSY_ERROR_S and not _park_busy["told"]
+        if long:
+            _park_busy["told"] = True   # a holder that hung: once per hold
+        (logging.info if busy and guard.halted() and not long else logging.error)(f"[reconcile] {e} — no orders this round")
         return None
+    _park_busy["since"] = None
     if not rows:
         return {k: float('inf') for k in waiting}
     if query is None:
