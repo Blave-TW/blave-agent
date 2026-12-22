@@ -19,6 +19,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import types
 
@@ -103,6 +104,50 @@ out = rec._startup_reap()
 check(out is None and types_sent() == ["execution_interrupted"] and "cause" not in sent[0][1]
       and (halt_info() or {}).get("source") == "execute",
       f"19 no record, marker: HALT, execution_interrupted without cause ({sent})")
+
+# one account's process: the event names it, and the machine's own Telegram goes only when the event did not land
+from lib import accounts as _accounts  # noqa: E402
+told, sender, row = [], events._appender, _accounts.accounts
+execute._notify_fn = told.append
+_accounts.accounts = lambda: {"binance__a2": {"name": "帶單 A"}, "binance": {"name": "Binance"}}
+for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "「帶單 A」（Binance）已自動暫停"),
+                          ("binance", False, "🚨 Binance 已自動暫停"), (None, True, "已自動暫停下單——請先核對")):
+    for cause in (True, False):
+        fresh(True); marker("BTCUSDT@spot#market"); marker("ETHUSDT")
+        if cause:
+            record()
+        del told[:]
+        events._appender = lambda t, p: (sent.append((t, p)), 7 if landed else None)[1]
+        if acct:
+            os.environ["BLAVE_ACCOUNT"] = acct
+        rec._startup_reap()
+        os.environ.pop("BLAVE_ACCOUNT", None)
+        check(types_sent() == ["execution_interrupted"] and sent[0][1].get("account") == acct
+              and (len(told) == 0 if who is None else len(told) == 1 and who in told[0]),
+              f"19b account {acct}, event landed {landed}, hang {cause}: the event carries it, one notice in all ({sent}, {told})")
+        if acct and told:
+            check("BTCUSDT, ETHUSDT 的成交可能沒記進帳本" in told[0] and "#market" not in told[0] and "其他帳戶照常下單" in told[0]
+                  and "「啟動這個帳戶」" in told[0], f"19b …symbols cleaned, that account alone ({told})")
+# …and a TWAP whose own thread crashed mid-run
+real_run, real_err = execute.run_twap, portfolio._record_order_error
+execute.run_twap = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+portfolio._record_order_error = lambda *a, **k: None
+for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "「帶單 A」（Binance）已自動暫停"),
+                          (None, True, "BTCUSDT TWAP 執行中斷,成交可能沒有記進帳本。已自動暫停下單")):
+    fresh(True)
+    del told[:]
+    events._appender = lambda t, p: (sent.append((t, p)), 7 if landed else None)[1]
+    if acct:
+        os.environ["BLAVE_ACCOUNT"] = acct
+    execute._twap_thread("BTCUSDT", 100, None, False, "binance", [], 1, 1, threading.Event())
+    os.environ.pop("BLAVE_ACCOUNT", None)
+    halts = [m for m in told if not m.startswith("⚠️ TWAP execution error")]
+    check(types_sent() == ["execution_interrupted"] and sent[0][1].get("account") == acct
+          and (halts == [] if who is None else len(halts) == 1 and who in halts[0]),
+          f"19c TWAP crash, account {acct}, event landed {landed}: one pause notice in all ({sent}, {told})")
+execute.run_twap, portfolio._record_order_error = real_run, real_err
+events._appender, _accounts.accounts = sender, row
+execute._notify_fn = lambda m: None
 
 fresh(True); guard.trip_halt(hang_watch.HALT_REASON, hang_watch.HALT_SOURCE); record(halt=True)
 out = rec._startup_reap()

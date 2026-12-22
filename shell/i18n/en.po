@@ -12093,8 +12093,20 @@ msgstr "{h} h"
 msgid "tr.ov.durHourMin"
 msgstr "{h} h {m} min"
 
+msgid "tm.evExecHangAcctNote"
+msgstr "Hung while sending; {keys} may have filled, so check the exchange first. This account stopped trading; the others keep going."
+
+msgid "tm.evExecInterruptedAcctNote"
+msgstr "Order interrupted; fills on {keys} may be missing, so check the exchange first. This account stopped trading; the others keep going."
+
 msgid "tm.evExecHangNote"
 msgstr "Hung while sending; {keys} may have filled."
+
+msgid "tm.evHangHaltedAcct"
+msgstr "{name} auto-paused"
+
+msgid "tm.evHangHaltedAcctNote"
+msgstr "The order program hung 3 times in an hour, so exits and stops won’t run. Other accounts keep trading."
 
 msgid "tm.evHangHaltedNote"
 msgstr "The order program hung 3 times in an hour. Exits and stops won't run."

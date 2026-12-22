@@ -4060,20 +4060,35 @@ def _migrate_legacy_ac_crons():
 # ── Hang watch (cloud; desktop 0.1.58 spec §2.3) ──────────────────────────────────────────────
 # Its own thread, not the downtime loop: nssm / systemctl calls here can take a minute. Kills only
 # the pid the service runs (SIGKILL / TerminateProcess) and leaves the respawn to the wrapper loop
-# under systemd / NSSM — never _restart_reconciler, which would start a stopped service.
+# under systemd / NSSM — never _restart_reconciler, which would start a stopped service. On a machine with
+# several exchange accounts each has its own watch, stamp, kill count and pause: one hung reconciler is killed
+# and only its own loop (start_reconciler.sh run_account) starts it again.
 HANG_WATCH_TICK_S = 5
-_hang_watch = None
 
 
 def _hang_watch_loop():
-    global _hang_watch
-    _hang_watch = hang_watch.Watch(WORKSPACE)
+    watches = {}
     while True:
-        try:
-            _hang_watch_tick(_hang_watch)
-        except Exception as e:
-            _log(f"hang watch failed: {type(e).__name__}: {e}")
+        _hang_watch_round(watches)
         time.sleep(HANG_WATCH_TICK_S)
+
+
+def _hang_watch_round(watches):
+    """One check of every reconciler here. `watches` {account id, None on a one-account machine: its Watch} is
+    brought to the accounts bound now; .env unreadable = the same ones as last time."""
+    try:
+        ids = {a for a, r in _account_rows().items() if r.get("bound")} if _multi_account() else {None}
+        for a in set(watches) - ids:
+            del watches[a]
+        for a in ids - set(watches):
+            watches[a] = hang_watch.Watch(WORKSPACE, account=a)
+    except Exception as e:
+        _log(f"hang watch: accounts not read ({type(e).__name__}) — watching the same ones")
+    for a in sorted(watches, key=str):
+        try:
+            _hang_watch_tick(watches[a])
+        except Exception as e:
+            _log(f"hang watch failed{f' for {a}' if a else ''}: {type(e).__name__}: {e}")
 
 
 def _reconciler_service_active():
@@ -4089,9 +4104,12 @@ def _reconciler_service_active():
     return st.stdout.strip() == "active"
 
 
-def _hang_target_ok(pid, stamp_mtime):
-    """Everything that must hold before `pid` may be killed (called under the ctl lock)."""
+def _hang_target_ok(pid, stamp_mtime, account=None):
+    """Everything that must hold before `pid` may be killed (called under the ctl lock). `account`: it must
+    also be the service's process for that account, by that account's own lock file and its command line."""
     if os.path.exists(RESTART_STOP_PATH) or update_hold_fresh(WORKSPACE_STATE):
+        return False
+    if account and update_hold_fresh(os.path.join(WORKSPACE, hang_watch.p("state", account))):
         return False
     mark = _mtime_or_none(RECONCILER_STOP_MARK)
     if mark is not None and mark >= stamp_mtime:
@@ -4099,7 +4117,8 @@ def _hang_target_ok(pid, stamp_mtime):
     if not _reconciler_service_active():
         return False
     try:
-        if atomic_file.read_bytes(os.path.join(WORKSPACE, RECONCILER_SINGLETON)).decode("ascii", "replace").strip() != str(pid):
+        lock = os.path.join(WORKSPACE, hang_watch.p(RECONCILER_SINGLETON, account))
+        if atomic_file.read_bytes(lock).decode("ascii", "replace").strip() != str(pid):
             return False
     except OSError:
         # Windows: reconciler.py keeps byte 0 of its singleton file locked, so it cannot be read
@@ -4107,7 +4126,7 @@ def _hang_target_ok(pid, stamp_mtime):
         if platform.system() != "Windows":
             return False
     pids = _unsupervised_reconciler_pids(all_=True)
-    return bool(pids) and pid in pids
+    return bool(pids) and pid in pids and (account is None or reconciler_presence.unit_runs_account(pid, account))
 
 
 def _kill_hung(pid):
@@ -4115,10 +4134,12 @@ def _kill_hung(pid):
     os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
 
 
-def _trip_hang_halt():
+def _trip_hang_halt(account=None):
     from lib import guard
     if os.path.exists(guard.HALT_PATH):  # a pause already on (the user's) keeps its source and reason
         return False
+    if account:   # that account's own pause: the others trade on
+        return _trip_account_halt(account, hang_watch.HALT_REASON, hang_watch.HALT_SOURCE, keep=True)
     guard.trip_halt(hang_watch.HALT_REASON, hang_watch.HALT_SOURCE)
     return True
 
@@ -4129,7 +4150,7 @@ def _hang_audit(event, **kw):
 
 
 def _hang_watch_tick(w):
-    st = hang_watch.stamp(WORKSPACE)
+    st = hang_watch.stamp(WORKSPACE, w.account)
     if st is None:
         return  # no reconciler, or one from before the stamp: never watched
     if w.left_alone(st[0]):
@@ -4138,14 +4159,15 @@ def _hang_watch_tick(w):
     if stall is None or stall < hang_watch.HANG_STALL_S:
         return
     with _reconciler_ctl_lock:
-        st = hang_watch.stamp(WORKSPACE)  # a stop or start may have run while we waited
+        st = hang_watch.stamp(WORKSPACE, w.account)  # a stop or start may have run while we waited
         stall = w.stall(st[0]) if st else None
-        if stall is None or stall < hang_watch.HANG_STALL_S or not _hang_target_ok(st[0], st[1]):
+        if stall is None or stall < hang_watch.HANG_STALL_S or not _hang_target_ok(st[0], st[1], w.account):
             return
         if w.left_alone(st[0]):
             return
-        done = hang_watch.act(WORKSPACE, st[0], _kill_hung, lambda: _in_workspace(_trip_hang_halt), _log,
-                              now=w.clock(), audit=lambda e, **kw: _in_workspace(_hang_audit, e, **kw))
+        done = hang_watch.act(WORKSPACE, st[0], _kill_hung, lambda: _in_workspace(_trip_hang_halt, w.account),
+                              lambda m: _log(f"[{w.account}] {m}" if w.account else m), now=w.clock(),
+                              audit=lambda e, **kw: _in_workspace(_hang_audit, e, **kw), account=w.account)
         w.handled(st[0], done)
 
 

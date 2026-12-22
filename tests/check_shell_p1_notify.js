@@ -29,8 +29,24 @@ t("讀不到 ≥30 分(每一家)交給重複提醒;29 分、模擬、永豐 25 
 o = p1Pick([ev(40, "exchange_recovered", { venue: "okx", gated: true }), ev(41, "exchange_recovered", { venue: "okx" }), ev(42, "exchange_recovered", { venue: "okx", gated: true }, 3600)], 39, NOW);
 t("接回:只收 gated 的(過了帳戶守門);沒帶 gated 的舊版與超過 15 分鐘的不收", o.rem.map((e) => e.id).join() === "40" && o.show.length === 0);
 t("p1Event 不再含讀不到(走重複提醒,不跟事件 2 小時一則的節奏重發)", !p1Event({ type: "exchange_unreachable", payload: { venue: "okx", minutes: 600 } }));
-t("CTPro 那六種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over／ctpro_mismatch／ctpro_reentered)的標題代入 payload(p1Fill),其他照 head", /const title = e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch" \|\| e\.type === "ctpro_reentered" \? p1Fill\(head, e\.payload\) : head;/.test(src)
+t("CTPro 那六種通知(ctpro_off／ctpro_lag／ctpro_short／ctpro_over／ctpro_mismatch／ctpro_reentered)的標題代入 payload(p1Fill),反覆卡住代入帳戶名,其他照 head", /const title = e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \|\| e\.type === "ctpro_over" \|\| e\.type === "ctpro_mismatch" \|\| e\.type === "ctpro_reentered" \? p1Fill\(head, e\.payload\) : hangAcct \? head\.replace\("\{name\}", \(\) => hangAcct\) : head;/.test(src)
   && /notifTitle\(tmLabels\.notifPrefixLocal, title \+/.test(src));
+{ // 多帳戶:只停了那一個帳戶,標題講是哪一個、內文講其他照常;單帳戶(沒帶 account)照整台的字
+  var tmLabels = { brokerCapital: "群益", brokerPresident: "統一", brokerSinopac: "永豐", moneyPaper: "模擬" };
+  const remVenueSrc = /^const remVenue = [\s\S]*?;\n/m.exec(src)[0], remVenue = eval("(" + remVenueSrc.replace(/^const remVenue = /, "").replace(/;\n$/, "") + ")");
+  const require_ = require, fn = new Function("remVenue", "require", /^const P1_ACCT_TYPES = .*$/m.exec(src)[0] + /function p1HangAcct\(e, r\) \{[\s\S]*?\n\}/.exec(src)[0] + "; return p1HangAcct;")(remVenue, (m) => require_(m === "./daemon" ? "../shell/daemon.js" : m));
+  const r = { trade_accounts: [{ id: "binance", name: "" }, { id: "binance__a2", name: "帶單 A" }, { id: "okx__a3", name: "壞\n名" }] }, h = (account) => fn({ type: "reconciler_hang_halted", payload: account === undefined ? {} : { account } }, r);
+  t("反覆卡住的帳戶名:有取名用它;沒取名、名字不合格、清單裡沒有就寫交易所名;沒帶 account、id 不合格、別的型別 = 整台的字",
+    h("binance__a2") === "帶單 A" && h("binance") === "Binance" && h("okx__a3") === "OKX" && h("sinopac__a4") === "永豐"
+    && h() === "" && h("../x") === "" && h(7) === "" && fn({ type: "reconciler_hang_halted", payload: null }, r) === "" && fn({ type: "halt", payload: { account: "binance__a2" } }, r) === "" && fn({ type: "reconciler_hang_halted", payload: { account: "binance__a2" } }, null) === "Binance");
+  t("…送單途中卡住或中斷(execution_interrupted)也認,沒帶 account 照整台的字",
+    fn({ type: "execution_interrupted", payload: { account: "binance__a2", cause: "hang", keys: "BTCUSDT#market(market)" } }, r) === "帶單 A"
+    && fn({ type: "execution_interrupted", payload: { keys: "BTCUSDT" } }, r) === "");
+  t("…接線:標題代入帳戶名、內文走 _acct_n、60 秒節流照帳戶分",
+    /const variant = hang \? [^\n]*\n\s*: hangAcct \? \(e\.payload\.cause === "hang" \? "_hang_acct" : "_acct"\) : mcr/.test(src)
+    && /const hang = !hangAcct && e\.type === "execution_interrupted"/.test(src)
+    && /const throttle = e\.type \+ \(hangAcct \? ":" \+ e\.payload\.account : /.test(src));
+}
 { // 門檻:main.js、trade.js、api 三份同一個數字(UNREACHABLE_P1_MIN)
   const num = (s, re) => { const m = re.exec(s); return m ? Number(m[1]) : null; };
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");

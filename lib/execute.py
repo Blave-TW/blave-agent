@@ -500,6 +500,29 @@ def _own_only():
     own = getattr(portfolio, "own_positions_only", None)
     return own(cfg) if own else bool(cfg.get("self_ledger"))
 
+
+def _account_interrupted_msg(acct, keys):
+    """The Telegram of an account's own interrupted execution, for a machine whose event did not land (the
+    platform's execution_interrupted otherwise says it): that account alone is paused. Same words as the api's
+    notify._EXEC_INTERRUPTED_ACCOUNT."""
+    syms = []
+    for k in keys:
+        s = str(k or "").split("(")[0].split("#")[0].removesuffix("@spot").strip()
+        if s and s not in syms:
+            syms.append(s)
+    venue = name = acct
+    try:
+        from lib import accounts, venue_traits
+        venue = venue_traits.get(accounts.venue_of(acct), "label") or accounts.venue_of(acct)
+        name = (accounts.accounts().get(acct) or {}).get("name") or (venue if acct == accounts.venue_of(acct) else acct)
+    except Exception:
+        pass   # its id still says which one
+    who = f"{venue} " if name.casefold() == venue.casefold() else f"「{name}」（{venue}）"
+    return (f"🚨 {who}已自動暫停：上次下單執行到一半中斷，{', '.join(syms) + ' ' if syms else '這筆單'}的成交可能沒記進帳本。"
+            f"這個帳戶不下任何單，平倉與停損不會執行，其他帳戶照常下單。請到交易所查這個帳戶的委託，先不要自己補單。"
+            f"沒成交就按「啟動這個帳戶」，有成交先告訴 agent 成交多少。")
+
+
 def reap_dead_inflight(cause=None):
     """Reconciler STARTUP ONLY (before any dispatch): every marker on disk at
     this point belongs to a previous process whose threads died with it — the
@@ -539,10 +562,12 @@ def reap_dead_inflight(cause=None):
         # fills (the in-memory flag halts this process either way; exiting
         # also keeps the markers for the next boot to retry).
         # 事件落檔與下面的 Telegram 並行(dual-write)——見 lib/events。兩個分支
-        # (halt 寫成功/寫失敗)是同一件事,事件只發一則。
+        # (halt 寫成功/寫失敗)是同一件事,事件只發一則。帶帳戶的那支:事件落了檔就由平台送,
+        # 不再直送第二則(同 manager/wait_for_bar 的幾型)
+        landed = None
         try:
             from lib.events import emit
-            emit("execution_interrupted", keys=str(labels)[:200], cause=cause)
+            landed = emit("execution_interrupted", keys=str(labels)[:200], cause=cause)
         except Exception:
             pass
 
@@ -564,8 +589,12 @@ def reap_dead_inflight(cause=None):
         msg = (f"🚨 前次執行中斷:{labels} 的成交可能沒有記進帳本。已自動暫停下單"
                f"——請先核對「交易所實際部位」與帳本一致後再啟動。")
         logging.error(f"[execute] {msg}")
+        acct = os.environ.get("BLAVE_ACCOUNT")
         try:
-            _get_notify()(msg)
+            if not acct:
+                _get_notify()(msg)
+            elif not landed:
+                _get_notify()(_account_interrupted_msg(acct, [m.get("key") for m in dead]))
         except Exception:
             pass
     else:
@@ -1311,16 +1340,20 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         try:
             from lib import guard
             if _own_only() and not guard.halted():
+                landed, acct = None, os.environ.get("BLAVE_ACCOUNT")
                 try:
                     from lib.events import emit
-                    emit("execution_interrupted", keys=f"{symbol}(twap)"[:200])
+                    landed = emit("execution_interrupted", keys=f"{symbol}(twap)"[:200])
                 except Exception:
                     pass
                 guard.trip_halt(
                     f"TWAP crashed mid-run for {symbol} — its fills may be missing "
                     f"from the ledger; verify positions before resuming", "execute")
-                notify(f"🚨 {symbol} TWAP 執行中斷,成交可能沒有記進帳本。已自動"
-                       f"暫停下單——請先核對「交易所實際部位」再啟動。")
+                if not acct:
+                    notify(f"🚨 {symbol} TWAP 執行中斷,成交可能沒有記進帳本。已自動"
+                           f"暫停下單——請先核對「交易所實際部位」再啟動。")
+                elif not landed:   # landed: the platform sends it (reap_dead_inflight)
+                    notify(_account_interrupted_msg(acct, [symbol]))
         except Exception as e2:
             logging.error(f"[execute] {key} crash-path halt failed: {e2}")
     finally:

@@ -123,6 +123,23 @@ def unsupervised_reconciler_pids(proc="/proc", all_=False, workspace=None):
     return pids
 
 
+def unit_runs_account(pid, account, proc="/proc"):
+    """Linux: `pid` is in the reconciler unit's cgroup and its command line says `--account <account>`
+    (start_reconciler.sh run_account). The original account's may have no `--account` at all: started by the
+    one-account loop, hung before it saw a second account added. Anything unreadable = False."""
+    try:
+        with open(os.path.join(proc, str(pid), "cgroup")) as f:
+            if RECONCILER_UNIT not in f.read():
+                return False
+        with open(os.path.join(proc, str(pid), "cmdline"), "rb") as f:
+            argv = [a.decode("utf-8", "replace") for a in f.read().split(b"\0")]
+    except OSError:
+        return False
+    if ("--account", account) in zip(argv, argv[1:]) or f"--account={account}" in argv:
+        return True
+    return "__a" not in account and not any(a.split("=", 1)[0] == "--account" for a in argv)
+
+
 def _windows_unsupervised_pids(me, all_=False):
     ps = ("Get-CimInstance Win32_Process | ForEach-Object { "
           "\"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$($_.CommandLine)\" }")

@@ -162,16 +162,62 @@ except OSError:
 EOF
 }
 
+# A reconciler still there this long after its TERM is killed (= runtime/hang_watch.HANG_STALL_S, two worst-case
+# order legs): TERM ends one that runs any python at all, so it has made no progress since. Without the limit one
+# hung for good holds run_accounts at its wait, and an account added after it never starts.
+STOP_STUCK_S="${BLAVE_STOP_STUCK_S:-240}"
+stop_stuck() {
+    # stop_stuck <id> <pid>: the hang watch's own conditions, for a kill after the wait: its progress stamp has not
+    # moved for STOP_STUCK_S either (every order leg moves it; gone with a removed account's folder) and no
+    # workspace update holds. Anything that cannot be read as a number or a time counts as no stamp, no hold.
+    python3 - "$1" "$2" "$STOP_STUCK_S" <<'EOF'
+import json, os, re, sys, time
+acct, pid, limit = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+own = f'state/accounts/{acct}' if re.match(r'^[a-z0-9]{2,20}__a[0-9]{1,3}$', acct) else 'state'
+
+
+def age(path):
+    try:
+        return time.time() - os.path.getmtime(path)
+    except OSError:
+        return None
+
+
+for d in {'state', own}:
+    a = age(f'{d}/execution/hold')
+    if a is not None and a <= 900:   # = runtime/reconciler_presence.UPDATE_HOLD_STALE_S
+        sys.exit(1)
+stamp = f'{own}/heartbeat/reconciler_progress'
+try:
+    with open(stamp, encoding='utf-8') as f:
+        mine = json.load(f).get('pid') == pid
+except (OSError, ValueError, AttributeError):
+    mine = False
+a = age(stamp) if mine else None
+sys.exit(1 if a is not None and a < limit else 0)
+EOF
+}
+
 run_account() {
     # run_account <id>: one account's reconciler, restarted like the single one below
-    local id="$1" child="" code stopping=""
+    local id="$1" child="" code stopping="" waited=0
     trap 'stopping=1; [ -n "$child" ] && kill -TERM "$child" 2>/dev/null' TERM
     while [ -z "$stopping" ]; do
         python3 manager/reconciler.py --account "$id" &
         child=$!
         wait "$child"
         code=$?
-        while kill -0 "$child" 2>/dev/null; do wait "$child"; code=$?; done
+        while kill -0 "$child" 2>/dev/null; do
+            if [ -z "$stopping" ]; then wait "$child"; code=$?; continue; fi
+            sleep 1   # counted, not read off the clock: a time step is not a wait
+            waited=$((waited + 1))
+            if [ "$waited" -ge "$STOP_STUCK_S" ] && [ $((waited % 5)) -eq 0 ] && stop_stuck "$id" "$child"; then
+                echo "[$id] its reconciler (pid $child) did not stop for ${waited}s — killed"
+                kill -KILL "$child" 2>/dev/null
+                for _ in 1 2 3 4 5; do kill -0 "$child" 2>/dev/null || break; sleep 1; done
+                break
+            fi
+        done
         child=""
         [ -n "$stopping" ] && break
         if [ "$code" -eq 75 ]; then
