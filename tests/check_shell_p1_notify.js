@@ -222,7 +222,12 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "agent_overview.py");
   if (!fs.existsSync(apiPy)) console.log("SKIP  api 端取消延後 regex 比對(需要 monorepo 版面或 BLAVE_API_DIR)");
   else t("…api agent_overview._DEFER_CANCEL_RE 也是同一條(api 還沒上就紅,出貨順序 api 先)",
-    reOf(fs.readFileSync(apiPy, "utf8"), /^_DEFER_CANCEL_RE = re\.compile\(r"(.+)"\)$/m) === mainRe); }
+    reOf(fs.readFileSync(apiPy, "utf8"), /^_DEFER_CANCEL_RE = re\.compile\(r"(.+)"\)$/m) === mainRe);
+  // 整家沒平成那列的判準也是三份同一條
+  const starRe = reOf(src, /^const P1_CLOSE_STAR_RE = \/(.+)\/;$/m);
+  t("整家沒平成的判準:main.js 與 trade.js 同一條", !!starRe && reOf(trSrc, /^const TR_CLOSE_STAR_RE = \/(.+)\/;/m) === starRe, starRe);
+  if (!fs.existsSync(apiPy)) console.log("SKIP  整家沒平成的判準:找不到 api agent_overview.py(設 BLAVE_API_DIR)");
+  else t("…api agent_overview._CLOSE_ALL_RE 也是同一條(出貨順序 api 先)", reOf(fs.readFileSync(apiPy, "utf8"), /^_CLOSE_ALL_RE = re\.compile\(r"(.+)"\)$/m) === starRe); }
 // — 模擬帳戶拒單是 P2(api level_for),本機不叫;真帳戶拒單同交易所＋標的＋原因(去數字)55 分鐘只叫一次(api p1_cooldown_s／p1_cool_on)—
 { const E = (extra) => Object.assign({ ts: NOW - 5, symbol: "2330@spot", exchange: "binance", error: "[order_reject:insufficient_margin] need 100.5 have 3" }, extra);
   const st = (rows) => p1FromState(R({ halted: false }, rows), { halt: 0, err: 0 }, NOW);
