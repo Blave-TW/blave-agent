@@ -14,7 +14,8 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     not data.user → WALLET_MISMATCH; a renewal whose data.user is another address → MAIN_CHANGED; the renewal takes the
     other name letter and retires the old key; a restart picks pending keys up (confirm_tick)
   R revoke: the address goes to `retired`, nothing pending, the bound key untouched; refused while a pending key of
-    the account or of a new connect ("new") has the same name
+    the account or of a new connect ("new") has the same name, or another account has it under the same main address
+    (`revocable` {account: {name, main}}; a main address not on record counts as the same)
   U an unbind (credentials_remove) and an eviction (another venue bound over it) take the key out of the store
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
@@ -253,6 +254,8 @@ check([a[3] for a in ACKS] == [{"phase": "refused", "pending_id": pid(3), "accou
       and raw(P(".env")) == before[P(".env")] and A2 not in load(VAULT)["pending"] and not load(VAULT)["keys"],
       "C approved but the bind's gate refuses → refused with its code on the keygen's id, .env unchanged, key gone", ACKS)
 check(A2 in load(PUBLIC)["retired"], "C …its address kept in retired (the user did approve it: still this machine's)")
+check(load(PUBLIC)["revocable"].get("new") == {"name": r2["agent_name"], "main": MAIN},
+      "C …and its name in revocable with the main address that approved it", load(PUBLIC).get("revocable"))
 del ACKS[:]
 r = keygen(n=4)
 A3 = r["agent_address"]
@@ -287,8 +290,9 @@ hc.confirm_tick()
 check([a[3].get("code") for a in ACKS] == ["MAIN_CHANGED"] and raw(P(".env")) == before[P(".env")]
       and A4 not in load(VAULT)["pending"], "C renewal approved by another main address → MAIN_CHANGED, .env unchanged", ACKS)
 _pub = load(PUBLIC)
-check(_pub["revocable"]["hyperliquid"].endswith("-b") and _pub["keys"][A3]["name"].endswith("-a"),
-      "C …the refused key's name (-b) is what a revoke would use, not the bound one's (-a) (audit VK-1)",
+check(_pub["revocable"]["hyperliquid"]["name"].endswith("-b") and _pub["revocable"]["hyperliquid"]["main"] is None and _pub["keys"][A3]["name"].endswith("-a"),
+      "C …the refused key's name (-b) is what a revoke would use, not the bound one's (-a) (audit VK-1); "
+      "approved by another address than the one it had to be → no main address on record",
       _pub.get("revocable"))
 del ACKS[:]
 r = keygen(account="hyperliquid", n=6)
@@ -456,7 +460,7 @@ hc.urllib.request.urlopen = _real_urlopen
 del ACKS[:]
 keys_before = load(VAULT)["keys"]
 pub = load(PUBLIC)
-want = pub["revocable"]["hyperliquid"]
+want = pub["revocable"]["hyperliquid"]["name"]
 r = keygen(account="hyperliquid", n=11, purpose="revoke")
 pub = load(PUBLIC)
 check(isinstance(r, dict) and r["agent_address"] in pub["retired"] and r["agent_address"] not in pub["pending"]
@@ -468,7 +472,7 @@ check(isinstance(r, dict) and r["agent_address"] in pub["retired"] and r["agent_
 r = keygen(account="hyperliquid", n=18)
 _pending_name = r["agent_name"]
 _p = load(PUBLIC)
-_p["revocable"] = {"hyperliquid": _pending_name}
+_p["revocable"] = {"hyperliquid": {"name": _pending_name, "main": MAIN}}
 json.dump(_p, open(PUBLIC, "w"))
 before = snap()
 r = keygen(account="hyperliquid", n=19, purpose="revoke")
@@ -476,7 +480,7 @@ check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() =
       "R revoke under the name of the account's pending key (approved, not committed) → refused (R-3)", r)
 # R-3: revocable["new"] goes once used
 _p = load(PUBLIC)
-_p["revocable"] = {"new": "blave-" + _p["short"] + "-a"}
+_p["revocable"] = {"new": {"name": "blave-" + _p["short"] + "-a", "main": MAIN2}}
 json.dump(_p, open(PUBLIC, "w"))
 r = keygen(account="new", n=20, purpose="revoke")
 check(isinstance(r, dict) and "new" not in (load(PUBLIC).get("revocable") or {}),
@@ -484,7 +488,7 @@ check(isinstance(r, dict) and "new" not in (load(PUBLIC).get("revocable") or {})
 pub = load(PUBLIC)
 for label, rev in (("the name the account trades with now", pub["keys"][A6]["name"]), ("none recorded", None)):
     _p = load(PUBLIC)
-    _p["revocable"] = {} if rev is None else {"hyperliquid": rev}
+    _p["revocable"] = {} if rev is None else {"hyperliquid": {"name": rev, "main": MAIN}}
     json.dump(_p, open(PUBLIC, "w"))
     before = snap()
     r = keygen(account="hyperliquid", n=16, purpose="revoke")
@@ -539,8 +543,9 @@ check("HYPERLIQUID_SECRET_KEY" not in env_lines() and not vault["keys"] and not 
       and not vault["pending"],
       "U unbind: the key leaves the store (address into retired)", (r, ACKS))
 r = keygen(account="hyperliquid", n=17, purpose="revoke")
-check(isinstance(r, dict) and r["agent_name"] == pub["revocable"]["hyperliquid"] and r["agent_name"].startswith("blave-"),
-      "U after the unbind a revoke uses the unbound wallet's name", r)
+check(isinstance(r, dict) and r["agent_name"] == pub["revocable"]["hyperliquid"]["name"] and pub["revocable"]["hyperliquid"]["main"] == MAIN
+      and r["agent_name"].startswith("blave-"),
+      "U after the unbind a revoke uses the unbound wallet's name; its main address is on record", (r, pub["revocable"]))
 
 del ACKS[:]
 r = keygen(account="new", n=12)
@@ -553,7 +558,7 @@ check(env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + A10 and A10 in loa
 # unbind, connect again, then revoke the old one (audit hl-api-026 P2-1): the new key waits under "new" with the old name
 _unbind = {"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}}
 cl.dispatch(_unbind)
-_old = load(PUBLIC)["revocable"]["hyperliquid"]
+_old = load(PUBLIC)["revocable"]["hyperliquid"]["name"]
 r = keygen(account="new", n=21)
 A11 = r["agent_address"]
 check(r["agent_name"] == _old and load(PUBLIC)["pending"][A11]["account"] == "new",
@@ -563,13 +568,13 @@ r = keygen(account="hyperliquid", n=22, purpose="revoke")
 check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
       "R connect, then revoke: a new connect waiting under the same name → refused, nothing made (P2-1)", r)
 _p = load(PUBLIC)
-_p["revocable"]["hyperliquid"] = _old[:-1] + "b"
+_p["revocable"]["hyperliquid"] = {"name": _old[:-1] + "b", "main": MAIN}
 json.dump(_p, open(PUBLIC, "w"))
 r = keygen(account="hyperliquid", n=23, purpose="revoke")
 check(isinstance(r, dict) and r["agent_name"] == _old[:-1] + "b" and A11 in load(PUBLIC)["pending"],
       "R …under another name the revoke still goes, the waiting connect untouched", r)
 _p = load(PUBLIC)
-_p["revocable"]["hyperliquid"] = _old
+_p["revocable"]["hyperliquid"] = {"name": _old, "main": MAIN}
 json.dump(_p, open(PUBLIC, "w"))
 ROLES[A11] = ("agent", MAIN)
 hc.confirm_tick()
@@ -578,6 +583,48 @@ r = keygen(account="hyperliquid", n=24, purpose="revoke")
 check(A11 in load(VAULT)["keys"] and isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
       "R …and once that connect is bound the revoke is still refused", r)
 A10 = A11
+
+# the new connect may become another account (hyperliquid__aN beside another exchange): the main address decides, since
+# every first bind is named -a. A record without one (older file, or approvals that disagree) is taken as the same.
+_saved = raw(PUBLIC)
+_B = "0x" + "b" * 40
+_row = lambda **k: dict({"account": "hyperliquid__a2", "name": _old, "valid_until": 9}, **k)
+_rec = {"name": _old, "main": MAIN}
+_same, _unknown = "same main address", "main address is not on record"
+for label, rec, where, row, why in (
+        ("another account bound, same main and name", _rec, "keys", _row(main=MAIN), _same),
+        ("…address in another case", _rec, "keys", _row(main=MAIN.upper().replace("0X", "0x")), _same),
+        ("another account bound, same name, another main", _rec, "keys", _row(main=MAIN2), None),
+        ("another account bound, same main, another name", _rec, "keys", _row(main=MAIN, name=_old[:-1] + "b"), None),
+        ("another account renewing, same main and name", _rec, "pending", _row(renew_main=MAIN), _same),
+        ("another account renewing, same name, another main", _rec, "pending", _row(renew_main=MAIN2), None),
+        ("a new connect signed by the same main", _rec, "pending", _row(account="new", wallet=MAIN), _same),
+        ("a new connect signed by another main", _rec, "pending", _row(account="new", wallet=MAIN2), None),
+        ("a new connect nobody signed yet", _rec, "pending", _row(account="new"), _unknown),
+        ("a bound row without its main address", _rec, "keys", _row(), _unknown),
+        ("the older format (a name), same name bound elsewhere", _old, "keys", _row(main=MAIN2), _unknown),
+        ("the older format, nothing of that name here", _old, "keys", _row(main=MAIN2, name=_old[:-1] + "b"), None),
+        ("a record whose main address is unusable", {"name": _old, "main": 7}, "keys", _row(main=MAIN2), _unknown),
+        ("the same account, same name, whatever the main", _rec, "keys", _row(account="hyperliquid", main=MAIN2), ""),
+        ("a record of another shape", ["x"], "keys", _row(main=MAIN2), "")):
+    _p = json.loads(_saved)
+    _p["keys"], _p["pending"], _p["revocable"] = {}, {}, {"hyperliquid": rec}
+    _p[where] = {_B: row}
+    try:
+        r = hc.revoke_name(_p, "hyperliquid")
+    except Exception as e:
+        r = e
+    check(r == _old if why is None else isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT: ") and why in str(r)
+          and "0x" not in str(r), f"R {label} → {'revoked' if why is None else 'refused, the reason named'}", repr(r))
+_p = json.loads(_saved)
+_p["keys"][A11]["account"] = "hyperliquid__a2"   # what add_account makes it beside another exchange
+json.dump(_p, open(PUBLIC, "w"))
+before = snap()
+r = keygen(account="hyperliquid", n=25, purpose="revoke")
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R the connect bound as another account, then revoke the old one → refused, nothing made", r)
+with open(PUBLIC, "wb" if isinstance(_saved, bytes) else "w") as fh:
+    fh.write(_saved)
 cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
 r = cl.dispatch({"cmd": "credentials", "args": {"env": {"BINANCE_API_KEY": "not-a-real-b", "BINANCE_SECRET_KEY": "s"}}})
 

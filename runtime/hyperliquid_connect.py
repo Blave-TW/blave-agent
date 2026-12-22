@@ -29,7 +29,8 @@ Files (both in <base>/credentials, every write under <workspace>/.env.lock, repl
     "keys" only.
   hyperliquid_public.json (no secret): {"v": 1, "short", "network" (where the keys were made: lib/hl_sign.check_network), "retired": [agent, …], "keys": {agent: {"account", "main",
     "name", "valid_until"}}, "pending": {agent: {"account", "name", "valid_until", "created_at", "issued_at",
-    "pending_id", "cmd_id", "renew_main"?, "wallet"?}}} — what this module and portfolio_reporter (hl_addresses) read.
+    "pending_id", "cmd_id", "renew_main"?, "wallet"?}}, "revocable": {account: {"name", "main" (null: not known)}} (revoke_name; a
+    bare name in an older file)} — what this module and portfolio_reporter (hl_addresses) read.
 """
 import json
 import os
@@ -356,27 +357,46 @@ def _precheck(account):
     return _bound_main(account)
 
 
+def _one_main(*addresses):
+    """The one main address these name, lower case; None when there is none, one is unusable, or they disagree."""
+    seen = {a.lower() if isinstance(a, str) else a for a in addresses if a is not None}
+    main = seen.pop() if len(seen) == 1 else None
+    return main if isinstance(main, str) and _ADDR_RE.fullmatch(main) else None
+
+
 def revoke_name(pub, account):
     """The name a revoke approves a throwaway address under (§3.9 E, audit VK-1): the API wallet that is to go — the
-    last pending one that was refused or expired, or the one unbound or renewed away — never the one trading now.
-    NO_ACCOUNT when there is none: nothing is revoked rather than the wrong wallet."""
-    name = (pub.get("revocable") or {}).get(account)
-    # the bound one, and a pending one under the same name (approved, not yet committed: R-3) — of this account, or of a
-    # connect made after an unbind, which waits under "new" (audit hl-api-026 P2-1)
-    current = ({v.get("name") for v in pub["keys"].values() if v.get("account") == account}
-               | {m.get("name") for m in pub["pending"].values()
-                  if isinstance(m, dict) and m.get("account") in (account, "new")})
+    last pending one that was refused or expired, or the one unbound or renewed away — never one in use. NO_ACCOUNT
+    when there is none, or when approving that name could replace a key bound or waiting here: nothing is revoked
+    rather than the wrong wallet. Names are per main address (every first bind is -a), so another account's key, or a
+    new connect's ("new"), counts only under the same main address; one not on record counts as the same."""
+    rec = (pub.get("revocable") or {}).get(account)
+    if isinstance(rec, str):   # before the main address was kept
+        rec = {"name": rec}
+    name = rec.get("name") if isinstance(rec, dict) else None
     if not isinstance(name, str) or not name:
         raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
-    if name in current:
-        raise ValueError(f"NO_ACCOUNT: {name} is the API wallet {account} trades with now, or one waiting to be "
-                         "approved — not revoked")
+    main = _one_main(rec.get("main"))
+    for row in [*pub["keys"].values(), *pub["pending"].values()]:
+        if not isinstance(row, dict) or row.get("name") != name:
+            continue
+        other = row.get("account")
+        if other == account:
+            raise ValueError(f"NO_ACCOUNT: {name} is the API wallet {account} trades with now, or one waiting to be "
+                             "approved — not revoked")
+        its = _one_main(row.get("main"), row.get("wallet"), row.get("renew_main"))
+        if main is None or its is None:
+            raise ValueError(f"NO_ACCOUNT: {name} is also the name of {other}'s API wallet and a main address is not on "
+                             "record, so they cannot be told apart — not revoked, remove it on Hyperliquid")
+        if main == its:
+            raise ValueError(f"NO_ACCOUNT: {name} is {other}'s API wallet now, under the same main address — not revoked")
     return name
 
 
-def _mark_revocable(pub, account, name):
+def _mark_revocable(pub, account, name, *mains):
+    """`mains`: every main address known for that wallet; kept only when they agree (_one_main)."""
     if isinstance(account, str) and isinstance(name, str) and name:
-        pub["revocable"] = dict(pub.get("revocable") or {}, **{account: name})
+        pub["revocable"] = dict(pub.get("revocable") or {}, **{account: {"name": name, "main": _one_main(*mains)}})
 
 
 def keygen(args, cmd_id):
@@ -465,9 +485,10 @@ def confirm_now(args):
     return "confirming"
 
 
-def _drop_pending(agents):
+def _drop_pending(agents, user=None):
     """Takes these keys out of the pending area of both files (caller does NOT hold .env.lock); their addresses go to
-    `retired`, so one the user did approve still counts as this machine's in the page's precheck (§3.8 limit 5)."""
+    `retired`, so one the user did approve still counts as this machine's in the page's precheck (§3.8 limit 5).
+    `user`: the main address Hyperliquid says approved it."""
     if not agents:
         return
     cl = _cl()
@@ -482,7 +503,7 @@ def _drop_pending(agents):
             for a in agents:
                 m = pub["pending"].pop(a, None)
                 if isinstance(m, dict):
-                    _mark_revocable(pub, m.get("account"), m.get("name"))
+                    _mark_revocable(pub, m.get("account"), m.get("name"), user, m.get("wallet"), m.get("renew_main"))
             pub["retired"] = [a for a in pub["retired"] if a not in agents] + list(agents)
             _write(p["public"], pub, False)
 
@@ -553,7 +574,7 @@ def settle(agent, meta, replaced=False):
                         _cl()._log(f"hyperliquid revocable not cleared ({type(e).__name__})")
                 _final(meta, agent, "bound", account=acct or (HL if meta.get("account") == "new" else None))
                 return "bound"
-        _drop_pending([agent])
+        _drop_pending([agent], user)
         _final(meta, agent, "refused", code)
         return "refused"
     if replaced or age >= PENDING_TTL_S:   # Hyperliquid answered: not approved within 30 minutes
@@ -700,7 +721,7 @@ def retire_old(agent, account, main):
                 vault["keys"].pop(a, None)
                 gone = pub["keys"].pop(a, None)
                 if isinstance(gone, dict) and gone.get("name") != pub["keys"].get(agent, {}).get("name"):
-                    _mark_revocable(pub, account, gone.get("name"))
+                    _mark_revocable(pub, account, gone.get("name"), gone.get("main"))
             pub["retired"] = [a for a in pub["retired"] if a not in old] + old
             _save_vault(vault)
             _write(p["public"], pub, False)
@@ -728,7 +749,7 @@ def drop_account(account, keys=True, pending=True):
                     vault["keys"].pop(a, None)
                     v = pub["keys"].pop(a, None)
                     if isinstance(v, dict):
-                        _mark_revocable(pub, account, v.get("name"))
+                        _mark_revocable(pub, account, v.get("name"), v.get("main"))
                 pub["retired"] = [a for a in pub["retired"] if a not in gone] + gone
                 _save_vault(vault)
                 _write(p["public"], pub, False)
