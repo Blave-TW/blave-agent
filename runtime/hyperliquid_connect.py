@@ -566,7 +566,7 @@ def revoke_name(pub, account, signer=None, wanted=None):
     `wanted`: the name of the one to go when it is not the newest (a wallet a renewal replaced stays approved for its 180
     days, beside the next one). Not on record for that signer = no record, never another wallet's name.
     The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
-    possible again (audit hl-machine-026 P2-2). The next bind, refusal or unbind of the account replaces it."""
+    possible again (audit hl-machine-026 P2-2). The next refusal, renewal or unbind of the account moves it to `older` (_mark_revocable)."""
     rows = _revocable_rows(pub, account)
     if wanted:
         rows = [r for r in rows if r.get("name") == wanted and _one_main(r.get("main")) == signer]
