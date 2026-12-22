@@ -10284,7 +10284,7 @@ function cxUnpick(L) {
 }
 function cxTiles(L) {
   const w = trEl("div", "cx-pick"), off = !!L.cx.busy;
-  if (CXF.paperBound) w.appendChild(trEl("p", "cx-replace", t(HL_ON && (cxHlOther() || cxHlBeside()) ? "cx.replacePaperHl" : "cx.replacePaper")));
+  if (CXF.paperBound) w.appendChild(trEl("p", "cx-replace", t(HL_ON && !cxHlReplaces() ? "cx.replacePaperHl" : "cx.replacePaper")));
   const group = (gid, labelKey, items, note) => {
     const lab = trEl("p", "cx-grp", t(labelKey)); lab.id = "cx-grp-" + gid; w.appendChild(lab);
     if (note) { w.appendChild(note); return; }
@@ -10400,10 +10400,10 @@ function cxModalPaint() {
   const other = hl && !kc && !behind ? cxHlOther() : null;
   const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || !!other || (!!kc && !kcReady(kc));
   // 綁著模擬、連 Hyperliquid:留得下來就講會留著,留不下來就照其他交易所講會取代
-  const paperHl = hl && CXF.paperBound && !CXF.bound && !other ? (cxHlBeside() ? "stays" : "replaced") : null;
+  const paperHl = hl && CXF.paperBound && !CXF.bound && !other ? (cxHlBeside() ? "stays" : cxHlReplaces() ? "replaced" : null) : null;
   const stops = cxStopsRun(CXF.paperBound && (!hl || paperHl === "replaced"), picked, !!kc, envHeadState(L.st, Date.now()));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind, other, paperHl, stops, HL_ON && CXF.paperBound && [cxHlOther(), cxHlBeside()]]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind, other, paperHl, stops, HL_ON && CXF.paperBound && cxHlReplaces()]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
@@ -10546,20 +10546,22 @@ function cxHlBody(box, L, paper) {   // paper = 「策略會留在模擬帳戶�
 }
 /* 只能連一個帳戶、已經連著別的(Wei 12-22):按之前就講先解除哪一家、鎖主鈕;伺服器與這台電腦的下單程式各自再擋。回那一家的 id 或 null。
    能不能再加:雲端看 api 的 multi_account(Windows 主機沒有多帳戶,一律不能),這台電腦看 account_status 的名單;還沒問到不擋。
-   模擬帳戶不算(連上時取代,Wei 12-22);Windows 雲端主機還不能取代,照擋 */
+   只連著模擬帳戶時,Linux 雲端連上直接取代(Wei 12-22)、不擋;Windows 雲端、已有多帳戶設定的雲端、這台電腦,下單程式不取代,照擋(runtime _admit_add) */
 const cxHlWin = () => { const st = cxBag().st; return CXF.env === "cloud" && typeof capIsWindows === "function" && capIsWindows(st && st.report, (st && st.cloud) || {}) === true; };
 function cxHlOther() {
   if (cxHlAccount() !== "new") return null;
   const cloud = CXF.env === "cloud", st = cxBag().st, r = st && st.report, m = ((cloud && st && st.cloud) || {}).multi_account, win = cxHlWin();
   if (cloud ? !win && (!m || m.can_add || m.reason === "ACCOUNT_LIMIT") : TR_ACCT_API.ok !== false) return null;
   const ids = trVenueIds(r).concat(trAcctList(r).map((a) => trAcctVenue(a.id)));
-  return ids.find((id) => id !== PAPER) || (ids.length && win ? PAPER : null);
+  return ids.find((id) => id !== PAPER) || (ids.length && (!cloud || win || trMulti(r)) ? PAPER : null);
 }
-// 連上之後模擬帳戶留得下來:這個人能有第二個帳戶,而且下單程式開得了。沒問到就當留不下來(講會留著、結果被取代並暫停比較糟)
+// 連上之後模擬帳戶留得下來:這個人能有第二個帳戶,而且下單程式開得了
 function cxHlBeside() {
   const st = cxBag().st, r = st && st.report;
   return CXF.env === "cloud" ? !cxHlWin() && trAcctCanAddCloud(r, st && st.cloud, "running") : trAcctCanAddLocal(r, TR_ACCT_API.ok);
 }
+// 連上會取代模擬帳戶:只有 Linux 雲端、單帳戶。還沒問到能不能多帳戶也算(講會留著、結果被取代並暫停比較糟)
+const cxHlReplaces = () => CXF.env === "cloud" && !trMulti(cxBag().st && cxBag().st.report) && !cxHlOther() && !cxHlBeside();
 // 只能一個帳戶時占著的那一家(真的優先於模擬)
 const cxHlHeld = () => { const ids = trVenueIds(cxBag().st && cxBag().st.report); return ids.find((id) => id !== PAPER) || ids[0] || null; };
 const cxHlOtherText = (v) => { const k = CXF.env === "cloud" ? "cx.hl.otherCloud" : "cx.hl.otherLocal"; return v === PAPER ? t(k + "Paper") : trUbSay(k, { name: trUbVenue(v) }); };
