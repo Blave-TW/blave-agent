@@ -79,7 +79,7 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
   const names = ["phDate", "phFill", "phRetryInto", "phRow", "phGroup", "phPlanLead", "phStatus", "phBlock"];
   const consts = [lineOf(app, /const phShown = [^\n]*;/), lineOf(app, /const phName = [^\n]*;/), lineOf(app, /const phWebUrl = [^\n]*;/)];
   const opened = [], tracked3 = [], cats = [];
-  const env = { document: doc, t, LANG: "zh", $: () => null, setCat: (c) => cats.push(c), srSay() {}, libExtIcon: () => mk("svg", "ic"), trackFeature: (n) => tracked3.push(n), window: { blave: { openExternal: (u) => opened.push(u) } }, phToggle() {}, phPhonesReload() {}, phRetry() {} };
+  const env = { document: doc, t, LANG: "zh", $: () => null, setCat: (c) => cats.push(c), setFocusGuard: () => cats.push("guard:" + (doc.activeElement === null)), srSay() {}, libExtIcon: () => mk("svg", "ic"), trackFeature: (n) => tracked3.push(n), window: { blave: { openExternal: (u) => opened.push(u) } }, phToggle() {}, phPhonesReload() {}, phRetry() {} };
   const S = new Function("env", "with (env) { var PH, PH_BUSY = false, PH_ERR = '', PH_PHONES = null, PH_QUIET = false;\n" + consts.join("\n") + "\n" + names.map((n) => fnOf(app, n)).join("\n")
     + "\nreturn { set: (o) => { for (const k in o) eval(k + ' = o[k]'); }, " + names.join(", ") + " }; }")(env);
   const now = new Date(2026, 9, 31, 13, 5).getTime();
@@ -124,8 +124,8 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
     ok("5a 沒方案、關著:開關真 disabled、照關著;下面一句 ph.plan(priv-lead、role=status)接〔看方案〕;手機那一組不出", sw5.disabled === true && sw5.getAttribute("aria-checked") === "false" && sw5.classSet.has("off")
       && !!l5 && l5.classSet.has("priv-lead") && l5.hidden === false && l5.getAttribute("role") === "status" && l5.textContent === SAY && byCls(a5, "ph-grp").length === 0, l5 && l5.textContent);
     ok("5a〔看方案〕:btn-quiet 文字鈕、type=button", !!go && go.classSet.has("btn-quiet") && go.type === "button");
-    cats.length = tracked3.length = 0; if (go) go.listeners.click();
-    ok("5a〔看方案〕按下:記 phone_plan_go(只送名字)、開 設定 › 帳號與方案", cats.join() === "plan" && tracked3.join() === "phone_plan_go", [cats, tracked3]); tracked3.length = 0;
+    cats.length = tracked3.length = 0; if (go) { go.blur = () => { doc.activeElement = null; }; go.focus(); go.listeners.click(); }
+    ok("5a〔看方案〕按下:記 phone_plan_go(只送名字)、開 設定 › 帳號與方案、焦點留在設定框裡(先放掉再過 setFocusGuard)", cats.join() === "plan,guard:true" && tracked3.join() === "phone_plan_go", [cats, tracked3]); tracked3.length = 0;
     const b5 = gate({ on: true }, { PH_PHONES: { ok: true, phones } });
     ok("5b 沒方案、原本開著、有手機:開關照開著、按得動;那一句照出;手機清單與〔到網站撤銷〕留著", byId(b5, "ph-sw").disabled === false && byId(b5, "ph-sw").getAttribute("aria-checked") === "true" && lead(b5).textContent === SAY && byCls(b5, "ph-row").length === 2 && !!byId(b5, "ph-web"));
     const c5 = gate({ on: true }, { PH_PHONES: { ok: true, phones: [] } });

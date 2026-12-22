@@ -984,7 +984,7 @@ function phGroup(mk) {
    排在沒登入後面、其他狀態前面。PLAN_REQUIRED 是手機閘的 403;策略庫那個同名的 409 走 library.js,不共用句子 */
 function phPlanLead(mk) {
   const p = mk("p", "priv-lead", t("ph.plan")), go = mk("button", "btn-quiet", t("pbn.btn.view")); p.id = "ph-status"; p.setAttribute("role", "status");
-  go.type = "button"; go.id = "ph-plan-go"; go.addEventListener("click", () => { trackFeature("phone_plan_go"); setCat("plan"); });
+  go.type = "button"; go.id = "ph-plan-go"; go.addEventListener("click", () => { trackFeature("phone_plan_go"); go.blur(); setCat("plan"); setFocusGuard(); });   // 這顆鈕跟著這一類收起來:焦點先放掉,由 guard 給分類鈕
   p.append(" ", go); return p;
 }
 // 那一句真的看得到才記,每天一次(跨重開)

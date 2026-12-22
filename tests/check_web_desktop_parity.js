@@ -524,10 +524,11 @@ for (const lang of ["zh", "en"]) {
   for (const [d, w] of [["ph.slot", "workspace_slot_phone"], ["ph.stepGet", "workspace_slot_ph_step_get"], ["ph.stepChat", "workspace_slot_ph_step_chat"]])
     ok(`提示格 ${lang} 兩邊逐字一致(${d} ↔ ${w})`, typeof dp[d] === "string" && dp[d] === wp[w], d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」");
 }
-// 手機對話的方案閘(spec phone-chat-plan-gate-2026-12-21 §4.7):電腦版 設定 › 連接 與網頁 設定 › 已配對的手機 同一句。網頁的 msgid 從 zh 那句反查,en 再對同一個 msgid
-{ const poOf = (lang) => [poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"))], [dz, wz] = poOf("zh"), [de, we] = poOf("en");
-  const ids = Object.keys(wz).filter((k) => typeof dz["ph.plan"] === "string" && wz[k] === dz["ph.plan"]);
-  ok("手機對話沒方案那一句 zh／en 兩邊逐字一致(ph.plan)", ids.length === 1 && typeof de["ph.plan"] === "string" && we[ids[0]] === de["ph.plan"], "網頁有這句的 msgid:" + (ids.join("、") || "沒有") + ";en「" + de["ph.plan"] + "」 vs 「" + we[ids[0]] + "」"); }
+// 手機對話的方案閘(spec phone-chat-plan-gate-2026-12-21 §4.7):電腦版 設定 › 連接 與網頁 設定 › 已配對的手機 同一句
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  ok(`手機對話沒方案那一句 ${lang} 兩邊逐字一致(ph.plan ↔ dt_ph_plan_need)`, typeof dp["ph.plan"] === "string" && dp["ph.plan"] === wp.dt_ph_plan_need, "ph.plan「" + dp["ph.plan"] + "」 vs dt_ph_plan_need「" + wp.dt_ph_plan_need + "」");
+}
 /* 側欄底列(電腦版 0.1.54／0.1.57;web 跟上:設計 web-catchup-b-2026-12-04,Wei 12-05 裁):兩邊同一列,換回兩邊比對。
    web 的差異(沒有沒登入那一態、第一格紅點只給報告失敗、更新是雲端主機更新、登出不跳框)是單主機／硬限制,不比 */
 { const dSlot = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "promptslot.js"), "utf8"), COOL = /SLOT_PH|COOL_DAYS|MAX_CLOSES|SEEN_DAYS/;
