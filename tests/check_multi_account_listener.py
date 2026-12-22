@@ -9,6 +9,8 @@ Workspace: `binance` (legacy, uid B1) bound; accounts are added through the comm
      byte for byte; a key replaced on one account touches only its lines
   B  halt {account}; resume (whole machine) lifts the machine's HALT, the automatic account pauses and an
      account_added pause left by a runtime before 1.1.200 — never the user's (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
+  W  the whole-machine start leaves a Hyperliquid account paused whose API wallet is known not to sign (design
+     ma-manage-design-review-2026-12-22 R7.6): account.json `api_wallet`, only while it is about the wallet bound now
   C  close_all {account}: its own pause and `flatten.py --account <id>`, never state/HALT; refused restart-stopped
   D  amounts {allocations}: amounts / exchanges derived, allocations written; one account left → no allocations;
      the old shape refused on several accounts; an unknown account refused
@@ -339,6 +341,172 @@ os.makedirs(os.path.dirname(hb), exist_ok=True)
 open(hb, "w").close()
 check(cl._reconciler_life() is not None, "B6 the unit is alive while an added account's reconciler is (no legacy beat)")
 os.remove(hb)
+
+# ── W a Hyperliquid account whose API wallet cannot sign stays paused through a whole-machine start ──────────────
+HL, W1, W2, DAY = "hyperliquid__a4", "0x" + "1a" * 20, "0x" + "2b" * 20, 86400
+_env = open(P(".env")).read()
+_rows = read("manager", "accounts.json")
+W0 = int(time.time())
+WCHECK, HLHALT = {}, ("state", "accounts", HL, "HALT")
+FILLED = {"source": "reconciler", "ts": "t0", "reason": "[order_unconfirmed_unparked] BTCUSDT: may have filled"}
+TAG = {"gone": "[hl_agent_gone]", "main_key": "[hl_main_key]", "foreign": "[hl_agent_foreign]", "plain": "[hl_key_plain]"}
+
+
+def bind_hl(secret):
+    with open(P(".env"), "w") as fh:
+        fh.write(_env + f"HYPERLIQUID__A4_API_KEY=0xabc\nHYPERLIQUID__A4_SECRET_KEY={secret}\n")
+
+
+def look(check_, at=0, until=None):
+    """One run of the account reader's wallet check `at` seconds from W0 (its real _hl_wallet: the pause, the 30
+    minutes), written where main() writes it. None = Hyperliquid was not reached."""
+    import importlib
+    importlib.import_module("lib.account_hyperliquid").api_wallet_status = \
+        lambda env: {"agent_check": check_ or "unknown", "valid_until": until}
+    env = dict(l.split("=", 1) for l in open(P(".env")).read().splitlines() if "=" in l)
+    rec = account_reader._hl_wallet(HL, {"HYPERLIQUID_SECRET_KEY": env["HYPERLIQUID__A4_SECRET_KEY"]}, WCHECK, W0 + at)
+    write("manager/hl_wallet_check.json", WCHECK)
+    write("manager/account.json", {"read_at": W0 + at, "venues": {HL: {"ok": True, "api_wallet": rec}}})
+    return rec
+
+
+def fresh_hl(secret="vault:" + W1, halt=None):
+    WCHECK.clear()
+    shutil.rmtree(P("state", "accounts", HL), ignore_errors=True)
+    for n in ("hl_wallet_check.json", "account.json"):
+        if os.path.exists(P("manager", n)):
+            os.remove(P("manager", n))
+    bind_hl(secret)
+    if halt:
+        write("/".join(HLHALT), halt)
+
+
+def paused():
+    return os.path.exists(P(*HLHALT))
+
+
+def start(at=0, cmd="resume", **args):
+    """→ the answer; the clock `at` seconds from W0, okx__a2 paused by itself too (always lifted)."""
+    write("state/HALT", {"reason": "x", "source": "web"})
+    if args.get("accounts"):
+        os.remove(P("state", "HALT"))
+    else:
+        write("state/accounts/okx__a2/HALT", FILLED)
+    real, cl._clock = cl._clock, lambda: W0 + at
+    try:
+        return run(cmd, args)
+    finally:
+        cl._clock = real
+
+
+for word in ("gone", "main_key", "foreign", "plain"):
+    for cmd in ("resume", "resume_wait"):
+        fresh_hl("0x" + "5" * 64 if word in ("main_key", "plain") else "vault:" + W1)
+        look(word)
+        tripped = (read(*HLHALT) or {}).get("reason", "").endswith(TAG[word])
+        r = start(60, cmd)
+        kept = paused()
+        for at in (60, 600, 1740):   # the reader answers from its own record for 30 minutes and trips nothing
+            look(word, at)
+            kept = kept and paused()
+        check(tripped and kept and not os.path.exists(P("state", "HALT")) and not os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
+              f"W {word}, whole-machine {cmd}: the machine and the other account start, this one stays paused", (tripped, kept, r))
+        check(isinstance(r, str) and "accounts=okx__a2" in r and f"kept={HL}" in r, f"W {word}, {cmd}: the answer names it", r)
+        if cmd == "resume_wait":
+            check(not os.path.exists(P("state", "accounts", HL, "signal_gate.json")), "W …no gate written for an account that was not started")
+
+fresh_hl(halt=FILLED)
+look("ok", until=(W0 + 100) * 1000)
+r = start(99)
+check(not paused() and "kept=" not in str(r), "W the wallet is good: an account paused for a possible fill starts with the machine", r)
+fresh_hl(halt=FILLED)
+look("ok", until=(W0 + 100) * 1000)
+start(100)
+check(paused(), "W the wallet expired since it was asked: stays paused")
+fresh_hl(halt=FILLED)
+look("gone")
+start()
+check(paused() and read(*HLHALT) == FILLED, "W a possible fill on a wallet that is gone: stays paused, its reason as written", read(*HLHALT))
+
+# renewed: the answer on file is the old wallet's until the reader runs, and an account that is good is not held by it
+fresh_hl()
+look("gone")
+bind_hl("vault:" + W2)
+r = start(60)
+check(not paused() and "kept=" not in str(r), "W renewed, not asked yet: the old wallet's answer holds nothing", r)
+look("gone", 61)
+check(paused(), "W …and if the new one is no good either, the reader's next run pauses it")
+fresh_hl()
+look("gone")
+bind_hl("vault:" + W2)
+look("ok", 60, until=(W0 + 90 * DAY) * 1000)
+start(120)
+check(not paused(), "W renewed and asked: good, starts with the machine")
+fresh_hl("0x" + "5" * 64)
+look("main_key")
+bind_hl("vault:" + W2)
+start(30)
+check(paused(), "W the main wallet's key replaced, not asked yet: its pause still says so, stays paused")
+look(None, 60)
+start(90)
+check(paused(), "W …Hyperliquid not reached: the same")
+look("ok", 120, until=(W0 + 90 * DAY) * 1000)
+start(150)
+check(not paused(), "W …asked and good: starts with the machine, though the pause still names the old key")
+
+fresh_hl("0x" + "5" * 64)
+look("main_key")
+look(None, 1800)
+start(1860)
+check(paused(), "W the main wallet's key, asked again and not reached: the pause that names it still counts")
+
+# nothing known about the wallet: only the main wallet's own key keeps the pause
+for word, stays in (("gone", False), ("foreign", False), ("plain", False), ("main_key", True)):
+    for label, lose in (("never asked", lambda: None), ("Hyperliquid not reached", lambda: look(None, 5)),
+                        ("account.json does not read", lambda: open(P("manager", "account.json"), "w").close()),
+                        ("api_wallet of another shape", lambda: write("manager/account.json", {"venues": {HL: {"api_wallet": "gone"}}})),
+                        ("the reader's record is gone", lambda: (look(word), os.remove(P("manager", "hl_wallet_check.json"))))):
+        fresh_hl(halt={"source": "portfolio", "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG[word]}"})
+        lose()
+        r = start(60)
+        check(isinstance(r, str) and paused() is stays, f"W paused by {TAG[word]}, {label}: {'stays paused' if stays else 'starts'}", r)
+fresh_hl()
+look("gone")
+start(DAY - 1)
+kept = paused()
+start(DAY)
+check(kept and not paused(), "W an answer a day old (no reader has run since): holds nothing any more", (kept, paused()))
+fresh_hl()
+look("gone", 7200)
+start(60)
+check(not paused(), "W …nor one from the future (the clock was set back)")
+
+# the user's own start of that one account, and the user's own pause, are as before
+fresh_hl()
+look("gone")
+r = start(60, accounts=[HL])
+check(r == f"resumed accounts={HL}" and not paused(), "W the account's own start lifts its pause, whatever the wallet", r)
+seen = []
+for at in (60, 600, 1740, 1800):
+    look("gone", at)
+    seen.append(paused())
+check(seen == [False, False, False, True], "W …and the reader pauses it again only when it asks next, 30 minutes after it last did", seen)
+fresh_hl(halt={"source": "web", "ts": "t0", "reason": "user"})
+write(f"state/accounts/{HL}/USER_PAUSE", {"source": "web", "at": 1})
+look("gone")
+r = start(60)
+check(paused() and "kept=" not in str(r), "W the user's own pause: kept as before, not named as the wallet's", r)
+write("state/accounts/okx__a3/HALT", FILLED)
+write("manager/account.json", {"venues": {"okx__a3": {"api_wallet": {"agent_check": "gone", "checked_at": W0}}}})
+start()
+check(not os.path.exists(P("state", "accounts", "okx__a3", "HALT")), "W another exchange's account never reads it")
+shutil.rmtree(P("state", "accounts", HL), ignore_errors=True)
+for n in ("hl_wallet_check.json", "account.json"):
+    if os.path.exists(P("manager", n)):
+        os.remove(P("manager", n))
+with open(P(".env"), "w") as fh:
+    fh.write(_env)
+write("manager/accounts.json", _rows)
 
 # ── C close_all {account} ──────────────────────────────────────────────────────────────────────
 del LAUNCHED[:]

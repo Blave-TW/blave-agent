@@ -811,16 +811,60 @@ def _account_halt_dirs():
         return []
 
 
-def _resume_auto_paused_accounts():
+def _whole_start_pauses():
     """The whole-machine start (Wei 12-13, M5): every account's automatic pause goes with state/HALT.
     Kept: the user's own pause of an account (_ACCOUNT_PAUSE_KEPT, USER_PAUSE), one whose content cannot be
-    read (whose it is cannot be told), one asking its book question. An account_added pause goes. Returns
-    the ids whose pause was lifted."""
-    return [a for a in _account_halt_dirs() if _auto_paused(a) and _clear_account_halt(a, "web")]
+    read (whose it is cannot be told), one asking its book question, and a Hyperliquid account whose API wallet is
+    known not to sign (_hl_wallet_dead). An account_added pause goes. → (the ids it lifts, the ids kept only for
+    their wallet), decided once per start: the reader may write an answer in between."""
+    auto = {a: _hl_wallet_dead(a) for a in _account_halt_dirs() if _auto_paused(a)}
+    return [a for a in auto if not auto[a]], [a for a in auto if auto[a]]
+
+
+def _lift_pauses(ids, kept):
+    """Lift them → the tail of the start's answer: ` accounts=` the ids lifted, ` kept=` the ones left for their wallet."""
+    lifted = [a for a in ids if _clear_account_halt(a, "web")]
+    return (f" accounts={','.join(lifted)}" if lifted else "") + (f" kept={','.join(kept)}" if kept else "")
+
+
+_HL_WALLET_DEAD = ("gone", "main_key", "foreign", "plain")   # runtime/account_reader._HL_REFUSED
+_HL_ANSWER_MAX_AGE_S = 86400
+
+
+def _hl_wallet_dead(acct):
+    """This paused Hyperliquid account's API wallet is known not to sign: a start would only show it trading while no
+    exit or stop can go out, until the reader asks again (up to 30 minutes; design ma-manage-design-review-2026-12-22
+    R7.6). The page's rule on the same `api_wallet`: refused, or past its valid_until; with no answer, only a pause that
+    names the main wallet's own key. No answer = not reached, unreadable, or not about the wallet bound now
+    (_hl_wallet_answer): the pause goes, as before — the reader asks within a minute or so and pauses it again."""
+    if venue_traits.venue_of(acct) != "hyperliquid":
+        return False
+    w = _hl_wallet_answer(acct)
+    if w:
+        until = w.get("valid_until")
+        return w.get("agent_check") in _HL_WALLET_DEAD or type(until) is int and 0 < until <= _clock() * 1000
+    return "[hl_main_key]" in str((_account_halt_info(acct) or {}).get("reason"))
+
+
+def _hl_wallet_answer(acct):
+    """account.json's `api_wallet` of the account when it is an answer about the API wallet .env binds now, else None.
+    Its address is only in the reader's own record (manager/hl_wallet_check.json, never reported), which keeps every
+    answer but "unknown": the same checked_at there = the same answer. After a renewal the old wallet's answer stays in
+    both files until the reader runs, and must not hold the new one. Older than a day: no reader has run since (it
+    asks every 30 minutes) — an account that is good by now must not be held by it for good."""
+    try:
+        w = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "account.json"))["venues"][acct]["api_wallet"]
+        kept = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "hl_wallet_check.json"))[acct]
+        if (w["checked_at"] == kept["checked_at"] and 0 <= _clock() - w["checked_at"] < _HL_ANSWER_MAX_AGE_S
+                and kept.get("agent") == hyperliquid_connect.bound_wallet(acct)):
+            return w
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
 
 
 def _auto_paused(acct):
-    """The account's pause is one a whole-machine start lifts (_resume_auto_paused_accounts)."""
+    """The account's pause is an automatic one, which a whole-machine start lifts (_whole_start_pauses)."""
     info = _account_halt_info(acct)
     m = _read_unbind_marker()
     return (bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not _user_paused(acct)
@@ -1080,14 +1124,14 @@ def _cmd_resume(args):
     _ack_bind_reset()
     # several accounts: the automatic pauses go with the machine's (M5), and the accounts left trading
     # start without a gate of their own too — each account's reconciler reads its own (spec §5.5)
-    lifted = _resume_auto_paused_accounts()
+    tail = _lift_pauses(*_whole_start_pauses())
     for acct in _scoped_trading():
         try:
             os.remove(_gate_path(acct))
         except FileNotFoundError:
             pass
     clear_halt("web")
-    return "resumed" + (f" accounts={','.join(lifted)}" if lifted else "")
+    return "resumed" + tail
 
 
 def _cmd_downtime_hold(args):
@@ -1152,16 +1196,17 @@ def _cmd_resume_wait(args):
     gate = _signal_gate_baseline()
     # the automatic account pauses lifted only after every gate is down (M5); a failed write leaves
     # them and the machine's HALT on, as a failed state.json read does
+    lift, kept = _whole_start_pauses()
     trading = [a for a, r in _account_rows().items() if r.get("bound") and _SCOPED_ARG_RE.fullmatch(a)
-               and (_account_halt_info(a) is None or _auto_paused(a))]
+               and (_account_halt_info(a) is None or a in lift)]
     for path in [os.path.join("state", "signal_gate.json")] + [_gate_path(a) for a in sorted(trading)]:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with atomic_file.replacing(path) as f:
             json.dump(gate, f, indent=2)
     _ack_bind_reset()
-    lifted = _resume_auto_paused_accounts()
+    tail = _lift_pauses(lift, kept)
     clear_halt("web")
-    return f"resumed_wait gated={len(gate)}" + (f" accounts={','.join(lifted)}" if lifted else "")
+    return f"resumed_wait gated={len(gate)}" + tail
 
 
 def _signal_gate_baseline():

@@ -172,6 +172,12 @@ def _bound_rows():
             if p.get("SECRET_KEY", "").startswith("vault:") and _ADDR_RE.fullmatch(p["SECRET_KEY"][6:])}
 
 
+def bound_wallet(account):
+    """The address of the API wallet .env binds this account by; None for a plain key or an account not bound. Raises
+    when .env cannot be read."""
+    return next((agent for agent, r in _bound_rows().items() if r["account"] == account), None)
+
+
 def can_close(account):
     """Whether .env binds this account by an API wallet: a plain key, and the main wallet's own, sign nothing
     (lib/hl_sign), so no close can go out. Raises when .env cannot be read."""
