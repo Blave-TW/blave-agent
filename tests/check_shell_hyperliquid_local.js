@@ -130,12 +130,20 @@ const rigs = [];
     ok("4 簽完被拒:代號到畫面、也回報", await R.phase("refused") && R.hl.state().code === "NOT_MAIN_ACCOUNT" && await until(() => R.posts.length === 2) && R.posts[1][1].phase === "refused" && R.posts[1][1].code === "NOT_MAIN_ACCOUNT"); }
   { const R = rig(); R.status = () => R.store(); R.stored = () => ({ ok: true, result: { phase: "refused", code: "SAME_ACCOUNT" } }); await R.connect(); await R.phase("refused");
     ok("4 存了才被拒:那一把丟掉", !Object.keys(R.keys()).length); }
-  { const R = rig(); R.status = () => R.store(); R.stored = () => { R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await R.phase("expired");
+  { const R = rig(); R.status = () => R.store(); R.stored = () => { R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await until(() => Object.keys(R.keys()).length); await sleep(20);
+    ok("4 交過 stored 之後 daemon 說過期:先等回報,不馬上說過期、也不回報", R.hl.state().phase === "waiting" && R.posts.length === 1, R.hl.state());
+    R.clock += 121000; ok("4 等兩分鐘還是沒列:過期", await R.phase("expired"));
     ok("4 stored 之後 daemon 不記得了:私鑰留著(可能已經綁好)", J(Object.keys(R.keys())) === J([addr("a")]) && R.keys()[addr("a")].account === null);
     R.report = { hl_addresses: { accounts: { hyperliquid: { main: addr("9"), agent: addr("a") } } } }; R.started = 2; await R.hl.resync({ alive: true, startedAt: 2, report: R.report });
     ok("4 回報列著它:認成綁好、補交過去", R.keys()[addr("a")].account === "hyperliquid" && J(R.handed) === J([{ agent: addr("a"), secret: key("1") }])); }
   { const R = rig(); R.report = { hl_addresses: { accounts: { hyperliquid__a2: { agent: addr("a") } } } }; R.status = () => ({ phase: "expired" }); await R.connect();
     ok("4 daemon 說過期、回報卻列著它 = 綁好了", await R.phase("bound") && R.hl.state().account === "hyperliquid__a2"); }
+  { const R = rig(); R.status = () => R.store(); R.stored = () => { R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await until(() => Object.keys(R.keys()).length); await sleep(20);
+    R.clock += 60000; R.report = { hl_addresses: { accounts: { hyperliquid: { agent: addr("a") } } } };
+    ok("4 …重啟後的回報晚一點才列它:綁好,簽章頁也收到 bound", await R.phase("bound") && await until(() => R.posts.length === 2) && R.posts[1][1].phase === "bound", R.hl.state()); }
+  { const R = rig(); R.status = () => R.store(); R.stored = () => { R.clock += 36.5 * 60000; R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await until(() => Object.keys(R.keys()).length); await sleep(20);
+    R.clock += 60000; await sleep(20); ok("4 …等的時候跨過 37 分鐘不提早收", R.hl.state().phase === "waiting", R.hl.state());
+    R.status = () => ({ error: "DAEMON_DOWN" }); R.clock += 121000; ok("4 …之後問不到也會收", await R.phase("expired")); }
   { const R = rig(); await R.connect(); await R.connect(); const seen = new Set(); R.status = (a) => { seen.add(a); return { phase: "pending" }; }; await sleep(30);
     ok("4 再按一次:舊那條不再問", J([...seen]) === J([addr("b")]), [...seen]); }
   { const R = rig(); R.status = () => ({ error: "DAEMON_DOWN" }); await R.connect(); await sleep(20); ok("4 問不到:繼續等", R.hl.state().phase === "waiting"); R.clock += 38 * 60000; ok("4 超過 37 分鐘:過期", await R.phase("expired")); }
@@ -159,7 +167,7 @@ const rigs = [];
   { const R = rig(); R.status = () => R.store(); await R.connect(); await R.phase("bound"); R.noDecrypt = true; const rep = { alive: true, startedAt: 9, report: { hl_addresses: { accounts: { hyperliquid: { agent: addr("a") } } } } };
     R.order.length = 0; await R.hl.resync(rep); R.clock += 91000; await R.hl.resync(rep); ok("5 檔案在、解不開:不送、不刪、看得出來", !R.order.length && J(R.hl.keyLost()) === J(["hyperliquid"]) && fs.existsSync(path.join(R.dir, "hyperliquid.bin")));
   }
-  { const R = rig(); R.status = () => R.store(); R.stored = () => { R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await R.phase("expired"); await R.connect(); await R.phase("expired");
+  { const R = rig(); R.status = () => R.store(); R.stored = () => { R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await sleep(20); R.clock += 121000; await R.phase("expired"); await R.connect(); await sleep(20); R.clock += 121000; await R.phase("expired");
     R.clock += 25 * 3600000; const seen = { alive: true, startedAt: 3, report: { venues: {} } }; await R.hl.resync(seen); ok("5 沒綁成的:回報沒有地址那欄就不刪", R.keys()[addr("a")] !== undefined);
     seen.report.hl_addresses = { accounts: {} }; await R.hl.resync(seen); R.clock += 25 * 3600000; await R.hl.resync(seen); ok("5 沒綁成的:一天後、回報沒列它才丟", R.keys()[addr("a")] === undefined, Object.keys(R.keys())); }
 

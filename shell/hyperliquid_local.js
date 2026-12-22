@@ -5,6 +5,7 @@
      順序不能反:先寫 .env 而這裡沒存到,daemon 一重啟私鑰就沒了,出場單送不出去。
    - 替雲端主機:只打 api /oauth/desktop/hyperliquid/connect 拿 pending_id 開頁面,私鑰從頭到尾在主機上。
    私鑰只在這個行程的記憶體與 hyperliquid.bin(safeStorage)。回給畫面的只有代號與帳戶 id;不 log、不進埋點。
+   Windows 的 safeStorage 是 DPAPI:同一個 Windows 使用者跑的程式(含本機 agent)都解得開,擋的是別的使用者與檔案被拷走,跟券商憑證同一級。沒在 Windows 實測。
    不依賴 electron(tests/check_shell_hyperliquid_local.js 直接 require)。 */
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 
@@ -20,7 +21,7 @@ const BROKEN_AFTER_MS = 30000, BROKEN_TRIES = 3;       // 解不開要連續這�
 const RECOVER_EVERY_MS = 600000;                       // 搬走的那幾份多久再試一次
 const STALE_MS = 24 * 3600 * 1000, STALE_SEEN_MS = 600000;   // 沒綁著的私鑰:一天沒列、而且這次開 app 看了十分鐘才清
 const LOST_AFTER_MS = 90000;                           // 綁著的那把 daemon 起來這麼久還沒拿到 = 不見了(中間送過三次)
-const BOUND_WAIT_MS = 120000;                          // 機器說綁好、沒說是哪個帳戶:最多等這麼久看回報
+const BOUND_WAIT_MS = 120000;                          // 機器說綁好、沒說是哪個帳戶,或重啟後不記得:最多等這麼久看回報
 const REPORT_TRIES = 6;
 
 // 簽章頁(web):網址只帶 pending_id 與網路;地址由 api 照登入的人給,頁面要登入同一個 Blave 帳號
@@ -218,12 +219,15 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
       const h = host(), o = h && typeof h.openHyperliquid === "function" ? h.openHyperliquid(s.sealed) : null;
       if (!o || o.agent !== f.agent) { log("hyperliquid: the sealed key did not open"); return; }
       if (!keep(o.agent, o.secret)) { log("hyperliquid: the key could not be stored on this computer"); return; }
+      f.sentAt = now();
       const d = await send("stored", { agent_address: f.agent });
       if (!d || !d.ok || !d.result) return;
       s = d.result;
     }
     // daemon 寫好 .env 之後、回條之前重啟過:它不記得這把,只回 expired。回報列著它 = 其實綁好了
     if (s.phase === "expired") { const at = listed(report())[f.agent]; if (at) s = { phase: "bound", account: at }; }
+    // 交過 stored 的那把可能已經綁好、只是重啟後的回報還沒來:先等,不馬上說過期
+    if (s.phase === "expired" && f.sentAt) { if (!f.goneAt) f.goneAt = now(); if (now() - f.goneAt < BOUND_WAIT_MS) return; }
     if (s.phase === "bound") {
       if (run !== null && run === started()) handed(run).took.add(f.agent);   // 這支 daemon 手上就有這一把
       // 沒說是哪個帳戶就不猜:猜錯會把別的帳戶的私鑰當成舊的丟掉。等回報列出來,等不到也收尾,由 settle 補記
@@ -243,7 +247,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
       await new Promise((r) => { const tm = setTimeout(r, pollMs); if (tm.unref) tm.unref(); });
       if (f !== flow) return;
       await step(f);
-      if (f.phase === "waiting" && !f.boundAt && now() - f.madeAt > GIVE_UP_MS) end(f, "expired");
+      if (f.phase === "waiting" && !f.boundAt && now() - f.madeAt > GIVE_UP_MS + (f.goneAt ? BOUND_WAIT_MS : 0)) end(f, "expired");
     }
     if (["bound", "refused", "expired"].indexOf(f.phase) < 0) return;
     const body = Object.assign({ phase: f.phase, pending_id: f.pid, account: f.account, agent_address: f.agent }, f.phase === "refused" ? { code: f.code } : {});

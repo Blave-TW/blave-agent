@@ -10526,7 +10526,7 @@ function cxHlOther() {
   const ids = trVenueIds(r).concat(trAcctList(r).map((a) => trAcctVenue(a.id)));
   return ids.find((id) => id !== PAPER) || (ids.length && (HL_PAPER_BLOCKS || win) ? PAPER : null);
 }
-const cxHlOtherText = (v) => trUbSay(CXF.env === "cloud" ? "cx.hl.otherCloud" : "cx.hl.otherLocal", { name: trUbVenue(v) });
+const cxHlOtherText = (v) => { const k = CXF.env === "cloud" ? "cx.hl.otherCloud" : "cx.hl.otherLocal"; return v === PAPER ? t(k + "Paper") : trUbSay(k, { name: trUbVenue(v) }); };
 // 主行程的代號 → 一句話。帳戶類拒收照帳戶那組(同一句),簽章頁也會出現的照簽章頁的字
 const CX_HL_TEXT = { NO_SEAL: "sp.err.noSeal", SEAL_UNAVAILABLE: "sp.err.noSeal", STORE_UNREADABLE: "sp.err.noSeal", NO_LOGIN: "cx.hl.login", APP_SECRET_REQUIRED: "conn.expired", INVALID_CREDENTIALS: "conn.expired",
   MODE_UNSUPPORTED: "cx.hl.closed", UNAVAILABLE: "cx.hl.closed", EXPIRED: "cx.hl.expired",

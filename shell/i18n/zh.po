@@ -11554,9 +11554,16 @@ msgstr "重新連接「{name}」"
 msgid "cx.hl.otherCloud"
 msgstr "雲端主機只能連一個帳戶。先解除{name}的連接，再連 Hyperliquid。"
 
-# 同上,這台電腦(暫定,待設計師)
+# 同上,這台電腦
 msgid "cx.hl.otherLocal"
 msgstr "這台電腦只能連一個帳戶。先解除{name}的連接，再連 Hyperliquid。"
+
+# 擋住的是模擬帳戶(設計 hl-web-design-review §8.3):英文不能填 {name},會變成句中大寫
+msgid "cx.hl.otherCloudPaper"
+msgstr "雲端主機只能連一個帳戶。先解除模擬帳戶的連接，再連 Hyperliquid。"
+
+msgid "cx.hl.otherLocalPaper"
+msgstr "這台電腦只能連一個帳戶。先解除模擬帳戶的連接，再連 Hyperliquid。"
 
 # 已綁模擬、選了 Hyperliquid
 msgid "cx.hl.paperStays"
