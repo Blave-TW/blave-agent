@@ -236,6 +236,7 @@ function argsOk(cmd, a, trusted) {
   // CTPro 送單(shell/ctpro_local.js):folder 帶券商與一條路徑(守門在 runtime ctpro_local.folder_refusal);其餘只帶 op
   if (cmd === "ctpro_local") {
     if (a.op === "folder") return keys.length === 3 && CTPRO_VENUES.indexOf(a.venue) >= 0 && typeof a.folder === "string" && a.folder.length > 0 && a.folder.length <= 260 && !/[\0\r\n]/.test(a.folder);
+    if (a.op === "back" && a.ctpro_off === true) return keys.length === 2;   // 用戶勾了「CTPro 已關掉交易進行中」
     return keys.length === 1 && CTPRO_OPS.indexOf(a.op) >= 0 && a.op !== "folder";
   }
   if (cmd === "sinopac_local") {

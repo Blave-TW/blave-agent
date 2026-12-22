@@ -41,7 +41,7 @@ A write is not a fill: CTPro sends it and the account read says when it is there
 
 B_READY: the book side (spec §13 B: every write a send of unknown fill, the widened claim, merged contract months,
 the roll window — claim_step / note_rolls / rolling below, manager/reconciler._ctpro_claim, lib/portfolio._ctpro_asked)
-is here, off until the Windows tests pass (spec §12). While False, write_target refuses — a route turned on early still
+is here, turned on by this flag once the Windows tests pass (spec §12). While False, write_target refuses — a route turned on early still
 keeps every order away from the broker (routed() and refuse() work), but no target reaches CTPro — and book_on() is
 False, so the book and the diff are what they were. The CTPro readers themselves (read_positions: every contract month)
 run whenever a route is on, which only a machine that had the switch on has.
@@ -64,7 +64,7 @@ except ImportError:  # half-updated workspace (lib/winreplace.py not landed, or 
         with open(path, **open_kw) as f:
             return json.load(f)
 
-B_READY = False
+B_READY = True
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUTE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_route.json")
 # what this module last wrote per product — beside the route, out of the agent's reach (its name is in
@@ -77,12 +77,14 @@ LOCK_WAIT_S = 10
 STALE_TMP_S = 300
 
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
-# the brokers a new route can be set up for (_setup_cli check / verify): 永豐 waits for its tests (T3, T5–T8, T13; Wei
-# 12-21). VENUES stays whole — a route already on still refuses the broker's orders, closes and switches back
-OPEN = (venue_traits.CAPITAL, venue_traits.PRESIDENT)
+# the brokers a new route can be set up for (_setup_cli check / verify; = runtime ctpro_local.OPEN, the shell's
+# CTPRO_BROKERS): all three since Wei 12-22. A broker taken out here keeps VENUES — a route already on still refuses
+# its orders, closes and switches back
+OPEN = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
 ROOTS = ("TXF", "MXF", "TMF")
 WRITERS = ("reconciler", "flatten", "close_symbol")
 SETUP = "setup"   # write_initial: the desktop's setup writes each product's file at the book, before the route is on
+TAKE_BACK = "back"   # _files_to_book: 改回 takes back an entry CTPro has not made, the file at the book again
 GRACE_S = 60
 CTPRO_READ_S = 1.0      # T5: reads at 0.5–1.03 s gaps
 MIN_GAP_S = 3.0         # every landed value is there for at least two of CTPro's reads
@@ -257,6 +259,31 @@ def _gates(venue, root, base, target, source):
                                f"not written for CTPro. Trading is paused. Only the user resumes trading "
                                f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
                                f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
+        if intent == "entry":
+            _check_reads_left(venue, fields)
+
+
+ENTRY_READS_MAX = 900    # = sinopac_worker.QUERY_HARD; the snapshot's `hard` while CTPro sends (sinopac_worker.limits)
+
+
+def _check_reads_left(venue, fields):
+    """Today's account queries are at the worker's QUERY_HARD (永豐 only: no other snapshot has `queries`): it reads the
+    account no more until midnight, so Blave would not see what CTPro does with a new entry. The direct path refuses one
+    by the same count (sinopac_worker.execute). The file itself, not _read_snapshot: the count holds
+    while the worker is logged out or waiting too. No file, or yesterday's: the round's own checks judge that."""
+    import importlib
+    from datetime import datetime
+    from lib.president_contracts import TAIPEI
+    try:
+        acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}")
+        used = load_json(acct._SNAPSHOT, encoding="utf-8").get("queries") or {}
+        today = str(datetime.fromtimestamp(time.time(), TAIPEI).date())
+        spent = used.get("date") == today and used["total"] >= used.get("hard", ENTRY_READS_MAX)
+    except Exception:
+        return
+    if spent:
+        guard.audit("order_denied_query_budget", **fields)
+        raise RuntimeError("Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照樣交給 CTPro")
 
 
 def _load_state(strict=False):
@@ -867,7 +894,7 @@ def _defer(venue, root, row, target, base, source, due, content):
     reconciler's (the close is the one that lands). Raises _Unsaved: a deferral not on record would
     never be written."""
     old = row.get("deferred") if isinstance(row.get("deferred"), dict) else {}
-    rec = None if source in USER_CLOSES else {"target": target, "base": base, "due": due, "source": source}
+    rec = None if source in USER_CLOSES + (TAKE_BACK,) else {"target": target, "base": base, "due": due, "source": source}
     if old.get("target") != target or old.get("due") != due or rec is None:
         try:
             _patch(root, deferred=rec)
@@ -937,7 +964,8 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
         # gates a reduce passes (HALT lets it through only under the user's close pass)
         _gates(venue, root, now or 1, target, source)
     else:
-        _gates(venue, root, base if now is None else now, target, source)
+        # an entry taken back moves nothing: the account was just read at the book (_files_to_book)
+        _gates(venue, root, base if now is None or source == TAKE_BACK else now, target, source)
     content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
     mine = row.get("content") if _recorded(row, folder) else None
     if current == content and not tampered:
@@ -953,7 +981,8 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
         return {"written": False, "content": content}
     shown = base if now is None else now
     hist = _hist(row) if _recorded(row, folder) else []
-    if shown and target and (shown > 0) != (target > 0):
+    # an entry taken back across 0 needs no 0 in between: CTPro holds the target already
+    if source != TAKE_BACK and shown and target and (shown > 0) != (target > 0):
         # a flip never lands in one write: 0 first, the other side once an entry from 0 is due
         due = churn_due(hist, shown, 0, _now())
         if due is not None:
@@ -1281,6 +1310,199 @@ def read_positions(acct, env):
     return acct.get_positions(env, merge_months=True)
 
 
+# ── Is this read after the write? ──────────────────────────────────────────────────────────────────────────
+# A worker's snapshot is up to 60 s old (群益 / 統一), up to 15 minutes for 永豐: a read that began before the file was
+# written says nothing about what CTPro did with it. Whoever turns a read into "closed", "back to Blave" or a finished
+# segment asks here first (code-auditor ctpro-open-sinopac P1-2).
+SETTLE_S = 20          # = the TW vaults' ORDER_SETTLE_S: a read that starts sooner may still miss the last fill
+BACK_WAIT_S = 100       # 改回's two reads together (the account, then again after a file was taken back), inside the same 120 s
+FRESH_WAIT_S = 75      # one 60 s worker poll and its query, inside the runtime's 120 s (ctpro_local.LIB_TIMEOUT_S)
+REASK_S = 30           # an ask still unanswered is repeated no sooner: 群益 / 統一 count 20 s from the last one
+
+
+class NoFreshRead(RuntimeError):
+    """The worker made no read that began late enough: what the account holds now is not known."""
+
+
+def read_account(acct, env):
+    """(read_positions, when the worker's read of the broker began). The time first, the positions after: a snapshot
+    replaced in between only makes the time older. None when the snapshot does not say (an old worker) — read_at is no
+    stand-in, the read may have begun long before it."""
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    began = snap.get("query_started_at") if isinstance(snap, dict) else None
+    began = float(began) if isinstance(began, (int, float)) and began > 0 else None
+    return read_positions(acct, env), began
+
+
+def read_since(began, since):
+    """A read that began at `began` can be judged for a file written at `since` (None: nothing was written)."""
+    return since is None or (began is not None and began >= since + SETTLE_S)
+
+
+def judges(began, since):
+    """A read that began at `began` says what the account holds now, for a file written at `since`."""
+    return read_since(began, since) or _shut_since(began)
+
+
+def written_at(root, setup=True):
+    """When `root`'s file was last written, None when Blave has no record of a write; an unreadable record is "just now".
+    setup=False: the setup's own write left out (it is the account's lots, CTPro sends nothing on it)."""
+    now = time.time()
+    try:
+        row = _load_state(strict=True).get(root)
+    except (OSError, ValueError):
+        return now
+    at = row.get("at") if isinstance(row, dict) else None
+    if not isinstance(at, (int, float)) or (not setup and row.get("source") == SETUP):
+        return None
+    return min(float(at), now)   # a clock set back: from now on, not once it catches up
+
+
+def _asker(refresh):
+    """ask(began): one refresh request per read — again once a newer read is there, or after REASK_S. Asking on every
+    poll would keep 群益 / 統一 from ever reading early (their worker waits 20 s after the last ask)."""
+    seen = {"began": None, "at": None}
+
+    def ask(began):
+        now = time.monotonic()
+        if refresh is None or (seen["at"] is not None and began == seen["began"] and now - seen["at"] < REASK_S):
+            return
+        seen.update(began=began, at=now)
+        try:
+            refresh()
+        except Exception:
+            pass
+    return ask
+
+
+def refresh_flag(venue):
+    """The file that asks `venue`'s worker for an early read (= the order libs' own; not imported here: this module is
+    no caller of theirs, tests/check_ctpro_route.py S1)."""
+    return os.path.join(_WS, "state", f"{venue_traits.venue_of(venue)}_refresh")
+
+
+REFRESH_CLOSE = "close"   # = sinopac_worker.REFRESH_CLOSE
+
+
+def request_refresh(venue, close=False):
+    """Ask `venue`'s worker for an early read. It reads by its own rules: 永豐's daily query limits stay the worker's.
+    `close`: a close, an exit CTPro has not made or the hand-over waits for it — 永豐's worker stops that one last."""
+    try:
+        with open(refresh_flag(venue), "w", encoding="utf-8") as f:
+            f.write(REFRESH_CLOSE if close else "")
+        os.utime(refresh_flag(venue), None)   # 群益 / 統一 time the read from the mtime
+    except OSError:
+        pass
+
+
+REREAD_EVERY_S = 60       # an early read of the account at most this often …
+REREAD_FOR_S = 900        # … and only this long after a target was written: ≤ 15 of them per write
+REREAD_BELOW = 700        # … while the day is under this many queries (= the worker's QUERY_SOFT; the snapshot's
+                          # `soft` while CTPro sends, sinopac_worker.limits)
+
+
+def reread_due(venue, acct, env, now=None):
+    """A worker that reads the account every 5–15 minutes (永豐, to stay inside its daily queries) should read now:
+    a file Blave wrote in the last REREAD_FOR_S is not in the account yet, or no read began since. Without it 沒跟上 and
+    the book wait for the schedule (code-auditor ctpro-open-sinopac P1-1). Never for a worker that reads every minute,
+    is logged out, or is past REREAD_BELOW; the worker's own limits apply to the read all the same."""
+    now = time.time() if now is None else now
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    if not isinstance(snap, dict) or snap.get("maintenance") or not (snap.get("poll_s") or 0) > REREAD_EVERY_S:
+        return False
+    count, began = snap.get("queries") or {}, snap.get("query_started_at")
+    used = count.get("total")
+    if not isinstance(used, int) or used >= count.get("soft", REREAD_BELOW) or not isinstance(began, (int, float)) \
+            or now - began < REREAD_EVERY_S:
+        return False
+    waiting = {r: x for r, x in _load_state().items() if r in ROOTS and isinstance(x, dict)
+               and isinstance(x.get("target"), int) and isinstance(x.get("at"), (int, float))
+               and SETTLE_S <= now - x["at"] <= REREAD_FOR_S}
+    if not waiting or market_shut():
+        return False
+    if any(not read_since(began, x["at"]) for x in waiting.values()):
+        return True
+    rows = read_positions(acct, env)
+    return any(account_net(rows, r) != x["target"] for r, x in waiting.items())
+
+
+EXIT_READS_S = (65, 360, 720)   # past the day's second line: the reads left for an exit, this long after it was written —
+                               # the third is past the 10 minutes 沒跟上's P1 counts
+
+
+def exit_read_due(venue, acct, env, now=None):
+    """Past `hard` (永豐's worker reads nothing by itself until midnight): an exit Blave wrote is still off the account and
+    one of its EXIT_READS_S has come with no read since. Counted again from each open while it stays off — CTPro sends a
+    queued one then. An entry gets none: past `hard` none is written."""
+    from lib import tw_clock
+    now = time.time() if now is None else now
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    count = snap.get("queries") if isinstance(snap, dict) else None
+    if not isinstance(count, dict) or count.get("total", 0) < count.get("hard", ENTRY_READS_MAX) or market_shut():
+        return False
+    began, rows = float(snap.get("query_started_at") or 0), None
+    for root, x in _load_state().items():
+        if root not in ROOTS or not isinstance(x, dict) or not isinstance(x.get("target"), int) \
+                or not isinstance(x.get("at"), (int, float)):
+            continue
+        since = max(float(x["at"]), now - 4 * 86400)
+        opened = tw_clock.next_open(since)
+        while opened <= now:
+            since, opened = opened, tw_clock.next_open(opened)
+        due = [s for s in EXIT_READS_S if s <= now - since]
+        if not due or now - since > REREAD_FOR_S or began >= since + due[-1]:
+            continue
+        rows = read_positions(acct, env) if rows is None else rows
+        held, target = account_net(rows, root), x["target"]
+        if held == target and read_since(began, x["at"]):
+            continue
+        if any("reduce" in legs(lots, target) for lots in (held, *(x.get("span") or []))):
+            return True
+    return False
+
+
+RECOUNT_FOR_S = 300       # a count still open this long after its first read is left to the schedule
+
+
+def recount_due(acct, now=None):
+    """(root, since, reads) of an odd read claim_step is counting that the next read is due for: the account did not match
+    once, and the ODD_READS over ODD_MIN_S that settle it are asked for now, not waited for at 永豐's 5–15 minutes. None:
+    nothing to ask, the last read is not judged yet, not 永豐 (no other snapshot has `queries`), or its day is spent."""
+    now = time.time() if now is None else now
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    count = snap.get("queries") if isinstance(snap, dict) else None
+    if not isinstance(count, dict) or count.get("total", 0) >= count.get("hard", ENTRY_READS_MAX):
+        return None
+    began = float(snap.get("query_started_at") or 0)
+    for root, row in _load_state().items():
+        odd = row.get("odd") if root in ROOTS and isinstance(row, dict) else None
+        reads = odd.get("reads") if isinstance(odd, dict) else None
+        if not reads or began > reads[-1]:
+            continue
+        since = float(odd.get("since") or reads[0])
+        if len(reads) >= ODD_READS and reads[-1] - since >= ODD_MIN_S:
+            continue
+        if ODD_MIN_S * min(len(reads), ODD_READS - 1) / (ODD_READS - 1) <= now - since <= RECOUNT_FOR_S:
+            return root, since, len(reads)
+    return None
+
+
+def _shut_since(began):
+    """The market has been shut since before a read that began at `began`, by the weekly session table: nothing filled
+    after it, so it is the account now however late the file was written. 統一 and 永豐 are logged out then and read
+    nothing until the next session, after one read past 13:45."""
+    if began is None or not market_shut():
+        return False
+    try:
+        from lib import tw_clock
+        now = time.time()
+        off = tw_clock.skew(now) or 0
+        start = began - SETTLE_S - off
+        return not tw_clock.in_session(start) and tw_clock.next_open(start) > now - off
+    except Exception:
+        return False
+
+
 # ── The book side (spec §5.3, §5.4; B_READY) ───────────────────────────────────────────────────────────────
 # A write is a send whose fill is unknown: the record's `span` is every target written since the account last
 # matched the book at the file. Each reconcile round's account read (the root's months added) settles it:
@@ -1326,7 +1548,7 @@ def short_of(book, held):
 def claim_step(book, row, held, read_began, rolling=False, settling=False):
     """One root's verdict on one account read (pure; the reconciler acts on it). `row` = the record's row
     (target, span, at, source, odd, halted_at, roll_short). Returns (verdict, fields to patch on the row), verdict one of:
-      idle / settled / wait     nothing moved (settled: the segment closes)
+      idle / settled / wait     nothing moved (settled: the segment closes — on a read SETTLE_S after the last write only)
       adopt                     the book moves to `held`
       own_close                 a user close's own 0 inside CLOSE_OWN_S: the close books it
       roll                      a roll window: nothing judged, nothing counted (a short here is marked roll_short)
@@ -1338,16 +1560,21 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
       halted                    the same reading a HALT was tripped for"""
     target = row.get("target") if isinstance(row.get("target"), int) else book
     span = row.get("span") if isinstance(row.get("span"), list) and len(row.get("span")) == 2 else None
-    open_ = span is not None or target != book
+    # every target of the segment is the book's: nothing is in flight, only its settle has not passed — short of the book
+    # now is the user's own close, not CTPro's
+    open_ = target != book or (span is not None and span != [book, book])
     lo = min([book, target] + (span or []))
     hi = max([book, target] + (span or []))
     clear = {"odd": None, "halted_at": None, "reminded_at": None}
+    at = row.get("at")
+    # the segment ends on a read that shows the last write only: an older one at the target may just not show yet what
+    # CTPro did before it (1 written, filled, 0 written: a flat read from before the fill)
+    late = read_since(read_began, at if isinstance(at, (int, float)) else None)
     if held == book:
         clear["roll_short"] = None
-        if book == target:
+        if book == target and (late or span is None):
             return ("settled" if span is not None else "idle"), dict(clear, span=None)
         return "wait", clear
-    at = row.get("at")
     if (row.get("source") in USER_CLOSES and isinstance(at, (int, float))
             and read_began - at < CLOSE_OWN_S):
         return "own_close", clear
@@ -1357,7 +1584,7 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
         return "roll", ({"roll_short": float(read_began)} if short_of(book, held) and not open_
                         and not row.get("roll_short") else {})
     if open_ and _between(held, lo, hi):
-        return "adopt", dict(clear, span=None, roll_short=None) if held == target else dict(clear, roll_short=None)
+        return "adopt", dict(clear, span=None, roll_short=None) if held == target and late else dict(clear, roll_short=None)
     if settling and short_of(book, held):
         return "settling", clear
     if row.get("roll_short") and not open_ and short_of(book, held):
@@ -1505,6 +1732,7 @@ def manual_short_words(venue, root, book, held, state="lowered", target=None, en
 # window is ROLL_PRE_S before to ROLL_POST_S after the roll (12-18: notice 11:30:00.8, both legs out by 11:30:02.9,
 # CTPro's own re-read 11:30:08). Never read: the default (settlement day's weekday before, 13:25) stands in.
 USER_SETTLEMENT_PATH = CTPRO_HOME + r"\DB\UserSettlementNew"
+PRODUCT_WAIT_S = 8   # 群益, CTPro v4.1.87: written within 1 s of 〔儲存設定〕; picked but not saved, that group's rows are gone until the save
 ROLL_PRE_S = 120
 ROLL_POST_S = 600
 ROLL_KEEP_S = 3 * 86400
@@ -1523,27 +1751,72 @@ def broker_of(name):
     key = re.sub(r"\s+", "", str(name or "")).casefold()
     hits = [v for v, names in _BROKER_ALIASES.items() if any(n.casefold() in key for n in names)]
     return hits[0] if len(hits) == 1 else None
+
+
 _CAPITAL_ROOT = {"TX": "TXF", "MTX": "MXF", "TM": "TMF"}
+
+
+def _settlement_rows(raw):
+    """UserSettlementNew's rows (one per group and contract month) as {field: text}; None when the bytes do not parse."""
+    import xml.etree.ElementTree as ET
+    text = _decode(raw, _codec(raw))
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        return None
+    text = re.sub(r"^\ufeff?\s*<\?xml[^>]*\?>", "", text)
+    try:
+        tree = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    return [{ch.tag.split("}")[-1]: (ch.text or "").strip() for ch in el if len(ch) == 0} for el in tree.iter()]
+
+
+def _row_root(f):
+    """The product of one row, by 商品代碼 / 交易代碼, never the group's name (the user names it); None: not TXF / MXF / TMF."""
+    code, trade = (f.get("商品代碼") or "").upper(), (f.get("交易代碼") or "").upper()
+    m = re.match(r"^(MTX|TX|TM)\d", trade)
+    return code if code in ROOTS else trade[:3] if trade[:3] in ROOTS else _CAPITAL_ROOT[m.group(1)] if m else None
+
+
+def products_missing(venue, roots):
+    """Of `roots`, the products no group in CTPro trades: the gear's 商品代碼 starts at MXF whatever the file is called, so
+    a Blave_TMF group left at it trades 5 times the size. Read from UserSettlementNew at CTPro's default path. [] unless
+    every row can be told: no file, not parsed, no row of this broker, a broker or product this does not know (統一's and
+    永豐's rows are unmeasured) — the setup's own list asks the user to look. A second group of the product hides a wrong one."""
+    try:
+        if os.path.getsize(USER_SETTLEMENT_PATH) > DB_MAX_BYTES:
+            return []
+        rows = _settlement_rows(read_retry(_read_bytes, USER_SETTLEMENT_PATH))
+    except Exception:  # noqa: BLE001 — CTPro's own file: nothing about it may stop the setup
+        return []
+    rows = [f for f in rows or [] if "商品代碼" in f or "交易代碼" in f]
+    brokers = [broker_of(f.get("劵商") or f.get("券商")) for f in rows]
+    have = [_row_root(f) for f, b in zip(rows, brokers) if b == venue]
+    if not have or None in have or None in brokers:
+        return []
+    return [r for r in roots if r not in have]
+
+
+def _products_wait(venue, roots):
+    """products_missing, read again for a few seconds while it names one."""
+    until = time.monotonic() + PRODUCT_WAIT_S
+    while True:
+        gone = products_missing(venue, roots)
+        if not gone or time.monotonic() >= until:
+            return gone
+        _sleep(1.0)
 
 
 def settlement_rolls(raw, venue, unknown=None):
     """[(root, epoch)] of the rolls in UserSettlementNew's bytes for `venue`'s broker (broker_of; a row naming another
     broker, or a broker name broker_of does not know, is left out — the latter's names added to `unknown`); None when it
-    does not parse. Root by 商品代碼 / 交易代碼, never the group's name (the user names it)."""
-    import xml.etree.ElementTree as ET
+    does not parse."""
     from datetime import datetime
     from lib.president_contracts import TAIPEI
-    text = _decode(raw, _codec(raw))
-    if "<!DOCTYPE" in text or "<!ENTITY" in text:
-        return None
-    text = re.sub(r"^﻿?\s*<\?xml[^>]*\?>", "", text)
-    try:
-        tree = ET.fromstring(text)
-    except ET.ParseError:
+    rows = _settlement_rows(raw)
+    if rows is None:
         return None
     out = []
-    for el in tree.iter():
-        f = {ch.tag.split("}")[-1]: (ch.text or "").strip() for ch in el if len(ch) == 0}
+    for f in rows:
         if "換倉日期" not in f or "換倉時間" not in f:
             continue
         broker = f.get("劵商") or f.get("券商") or ""
@@ -1551,12 +1824,7 @@ def settlement_rolls(raw, venue, unknown=None):
             if broker_of(broker) is None and unknown is not None:
                 unknown.add(broker[:20])
             continue
-        code = (f.get("商品代碼") or "").upper()
-        trade = (f.get("交易代碼") or "").upper()
-        root = code if code in ROOTS else trade[:3] if trade[:3] in ROOTS else None
-        if root is None:
-            m = re.match(r"^(MTX|TX|TM)\d", trade)
-            root = _CAPITAL_ROOT[m.group(1)] if m else None
+        root = _row_root(f)
         hm = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", f["換倉時間"])
         day = re.match(r"(\d{4})-(\d{2})-(\d{2})", f["換倉日期"])
         if root is None or not hm or not day:
@@ -1668,29 +1936,30 @@ def market_shut():
 
 
 def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None, stop=None):
-    """Poll read() (an account lib's get_positions) until every root in `roots` reads 0 lots, at
+    """Poll read() (read_account: the positions and when that read began) until every root in `roots` reads 0 lots, at
     most grace_s (GRACE_S; one read only while the market is shut — nothing fills then). Returns
-    the roots still open ({root: lots}, or None for a read that failed). stop(): checked before each
-    read — true ends the wait at once with what is known (close_symbol's paused close: HALT lifted)."""
+    the roots still open ({root: lots}, or None: not known — the read failed, or none began after the root's file was
+    last written, nor after the market shut). stop(): checked before each read — true ends the wait at once with what is known (close_symbol's
+    paused close: HALT lifted)."""
     grace = 0 if market_shut() else (GRACE_S if grace_s is None else grace_s)
     deadline = time.monotonic() + grace
+    # no record of the write: from now on, a read already there proves nothing
+    since = {r: time.time() if at is None else at for r, at in ((r, written_at(r)) for r in roots)}
+    ask = _asker(refresh)
     left = {r: None for r in roots}
     while True:
         if stop and stop():
             return left
-        if refresh:
-            try:
-                refresh()
-            except Exception:
-                pass
+        began = None
         try:
-            rows = read()
-            left = {r: account_net(rows, r) for r in roots}   # raises on a code it cannot place: not flat
-            left = {r: n for r, n in left.items() if n}
+            rows, began = read()
+            left = {r: account_net(rows, r) if judges(began, since[r]) else None for r in roots}   # raises on a
+            left = {r: n for r, n in left.items() if n != 0}                      # code it cannot place: not flat
         except Exception as e:
             logging.warning(f"ctpro: account read while waiting for the close failed ({type(e).__name__})")
         if not left or time.monotonic() >= deadline:
             return left
+        ask(began)
         _sleep(poll_s)
 
 
@@ -1738,20 +2007,57 @@ def portfolio_roots(venue):
     return [r for r in ROOTS if r in out]
 
 
-def lots_check(venue):
-    """The setup's 核對口數 (spec §4 step 3): per product the portfolio trades or anything holds, Blave's book
+def _current_account(venue, acct, env, op, leaving=(), until=None, after=None):
+    """The account for a lots check, from a read late enough for `op`: check — one that began after the check did (a lot
+    the user traded since the last read); verify — after the setup wrote the files; back — SETTLE_S after the last write
+    CTPro acts on, GRACE_S (when 沒跟上 starts) for a product in `leaving`: its exit is not in the account yet; with
+    `after`, one that began after that too. Asks the worker and waits up to FRESH_WAIT_S, not past `until` (monotonic);
+    then NoFreshRead."""
+    start = time.time()
+    if op == "back":
+        ats = [at if at is None or r not in leaving else at + GRACE_S - SETTLE_S
+               for r, at in ((r, written_at(r, setup=False)) for r in ROOTS)] + [None if after is None else after - SETTLE_S]
+    else:
+        ats = [start if op == "check" else written_at(r) for r in ROOTS]
+        ats = [None if at is None else at - SETTLE_S for at in ats]   # no order of CTPro's to settle
+    since = max((at for at in ats if at is not None), default=None)
+    ask, deadline = _asker(lambda: request_refresh(venue, close=True)), time.monotonic() + FRESH_WAIT_S
+    deadline = deadline if until is None else min(deadline, until)
+    while True:
+        rows, began = read_account(acct, env)
+        if judges(began, since):
+            return rows
+        if time.monotonic() >= deadline:
+            raise NoFreshRead(f"ctpro: no {venue} account read began after the lot files were written")
+        if since is None or time.time() >= since:   # an earlier one would be too early to judge
+            ask(began)
+        _sleep(2.0)
+
+
+def lots_check(venue, op="back", until=None, after=None):
+    """The setup's 核對口數 (spec §4 step 3) and 改回's: per product the portfolio trades or anything holds, Blave's book
     and the account (every contract month). Returns [{root, book, held}]; raises when the account or the book
-    cannot be read — a failed read never passes."""
+    cannot be read, or the account was not read late enough (_current_account) — a failed read never passes."""
     import importlib
     from lib import portfolio
     from lib.venue_wiring import read_env
     if venue not in VENUES:
         raise ValueError(f"ctpro: {venue} is not a TW broker CTPro sends for")
-    ledger = portfolio.ledger_positions(venue)
-    if ledger is None:
+    from lib import accounts
+    if portfolio._book_key(venue) != accounts.owner_of(venue, strict=True):   # run without BLAVE_ACCOUNT, by hand
+        raise OSError(f"ctpro: this process reads another book than {venue}'s account's")
+    if portfolio.ledger_positions(venue) is None:
         raise RuntimeError("ctpro: Blave's own book (self_ledger) is needed to size CTPro's targets")
-    rows = read_positions(importlib.import_module(f"lib.account_{portfolio.venue_of(venue)}"),
-                          read_env(os.path.join(_WS, ".env")))
+    ledger = portfolio.ledger_positions(venue) or {}
+    try:
+        leaving = _asks({r: book_net(ledger.get(r)) for r in ROOTS}, "reduce") if op == "back" else ()
+    except WriteFailed:
+        leaving = ()   # no route folder: nothing asks CTPro for anything (_setup_cli's own look refuses)
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"ctpro: Blave's record of the lot files cannot be read ({type(e).__name__})") from None
+    rows = _current_account(venue, importlib.import_module(f"lib.account_{portfolio.venue_of(venue)}"),
+                            read_env(os.path.join(_WS, ".env")), op, leaving, until, after)
+    ledger = portfolio.ledger_positions(venue) or {}   # after the wait: a fill booked meanwhile is in it
     roots = set(portfolio_roots(venue))
     out = []
     for root in ROOTS:
@@ -1820,6 +2126,79 @@ def write_initial(venue, rows):
     return names, moved
 
 
+def _asks(book, intent):
+    """The products whose file (what CTPro sees, or what Blave last wrote) still asks CTPro for a move of `intent` from
+    `book` ({root: lots}): "entry" — lots past the book, "reduce" — an exit only (a flip counts as an entry)."""
+    folder = _folder(load_route())
+    state = _load_state(strict=True)
+    out = []
+    for root in ROOTS:
+        row = state.get(root)
+        told = [row.get("target") if _recorded(row, folder) else None]
+        try:
+            told.append(file_target(_current(root, folder)))
+        except OSError:
+            pass   # held open now: what Blave last wrote stands (a changed file is check_tamper's to stop)
+        moves = {m for t in told if isinstance(t, int) for m in legs(book.get(root, 0), t)}
+        if intent in moves and (intent == "entry" or "entry" not in moves):
+            out.append(root)
+    return out
+
+
+def _files_to_book(venue, roots, book):
+    """改回 with an entry CTPro has not made: each file back at the book, so CTPro does not fill it after Blave took the
+    sending back. Only right after a read showed the account at the book (_setup_cli) — a lot CTPro had filled meanwhile
+    would be sold by this write."""
+    if not B_READY:
+        raise RuntimeError("ctpro: writing CTPro targets is off (B_READY) — nothing written")
+    if not routed(venue):
+        raise RuntimeError(f"ctpro: {venue} is not routed to CTPro — nothing written")
+    if not polls_here(venue):   # as write_target: this process is another account of the broker
+        raise RoutedToCTPro(venue, roots[0])
+    folder = _folder(load_route())
+    for root in roots:
+        with _root_lock(root):
+            res = _write_locked(venue, root, book.get(root, 0), book.get(root, 0), TAKE_BACK, None, folder)
+        if res.get("deferred"):
+            raise _Deferred(f"{root}: CTPro would count one change too many before {res['due']:.0f}")
+
+
+def _take_back_wait(roots, book):
+    """Seconds until CTPro may see each of these files change once more (churn_due: it switches a product off for good)."""
+    folder, state, now = _folder(load_route()), _load_state(), _now()
+    dues = [churn_due(_hist(state.get(r)), file_target(_current(r, folder)) or 0, book.get(r, 0), now) for r in roots]
+    return max([d - now for d in dues if d is not None], default=0.0)
+
+
+def handed_back_at(venue):
+    """When the user switched `venue` back from CTPro to Blave Direct (the runtime's off_at), None: never, or the clock was
+    set back since. An unreadable route refuses every order anyway (routed)."""
+    try:
+        at = ((load_route() or {}).get("off_at") or {}).get(venue_traits.venue_of(venue))
+    except (OSError, ValueError, AttributeError):
+        return None
+    return float(at) if isinstance(at, (int, float)) and at <= time.time() else None
+
+
+def settled_since_back(venue, began):
+    """A read that began at `began` may size a direct close: CTPro's last order may have filled right up to the switch, and
+    a close on an older read would be a second one — 群益's opens the other way."""
+    return judges(began, handed_back_at(venue))
+
+
+def wait_since_back(venue, acct, env):
+    """manager/close_symbol before a direct close: waits up to FRESH_WAIT_S for that read, then NoFreshRead."""
+    ask, deadline = _asker(lambda: request_refresh(venue, close=True)), time.monotonic() + FRESH_WAIT_S
+    while handed_back_at(venue) is not None:
+        began = read_account(acct, env)[1]
+        if settled_since_back(venue, began):
+            return
+        if time.monotonic() >= deadline:
+            raise NoFreshRead(f"ctpro: no {venue} account read began after the switch back to Blave Direct")
+        ask(began)
+        _sleep(2.0)
+
+
 def files_at_book(rows):
     """Every product's file says its book, and Blave's record says Blave wrote it (the hand-over's last check)."""
     route = load_route()
@@ -1868,22 +2247,33 @@ def _setup_paused(venue):
 
 def other_accounts(venue):
     """Another exchange account of `venue`'s broker on this machine (lib/accounts: .env), or this process running for
-    one: CTPro logs in to one broker account, so the route is not set up beside a second (Wei 12-18). Unreadable: True."""
+    one: CTPro logs in to one broker account, so the route is not set up beside a second (Wei 12-18). The broker's own
+    account may be an added one (`capital__a2`: accounts.owner_of). Unreadable: True."""
     try:
         from lib import accounts
-        if accounts.current() not in (None, venue):
+        owner = accounts.owner_of(venue, strict=True)
+        if accounts.current() not in (None, owner):
             return True
-        ids = [a for a in accounts.env_accounts(accounts.parse_env(os.path.join(_WS, ".env")))
-               if venue_traits.venue_of(a) == venue]
-        return any(a != venue for a in ids)
+        ids = accounts.env_accounts(accounts.parse_env(os.path.join(_WS, ".env")))
+        return any(a != owner for a in ids if venue_traits.venue_of(a) == venue)
     except Exception:  # noqa: BLE001 — not knowing is no pass
         return True
 
 
 def _setup_cli(argv):
-    """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
-    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN, the rows, the files."""
-    op, venue = (argv + ["", ""])[:2]
+    """python -m lib.ctpro_route check|verify|back <venue> [ctpro-off] — the runtime's ctpro_local runs it (spec §4).
+    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED / NOT_OPEN / CONFIRM_OFF / PRODUCT, the rows, the files.
+    PRODUCT: verify, `prods` = the products no group in CTPro is set to (products_missing).
+    READ_FAILED: also when no read late enough came (NoFreshRead). back: any lot held is CONFIRM_OFF until the user says
+    CTPro is off (`ctpro-off`) — left on, it can buy back what Blave closes, or closes the same lot twice (`exits`: the
+    products whose exit it has not made). An entry it has not made is taken back (_files_to_book), the account read once more."""
+    op, venue, said = (argv + ["", "", ""])[:3]
+    until = time.monotonic() + BACK_WAIT_S if op == "back" else None
+
+    def unsaid(rows):   # looked at after every read: CTPro may fill, and the reconciler book, while this waits
+        book = {r["root"]: r["book"] for r in rows}
+        return ({"rows": rows, "code": "CONFIRM_OFF", "exits": _asks(book, "reduce")}
+                if any(book.values()) and said != "ctpro-off" else None)
     if op in ("check", "verify") and venue_traits.venue_of(venue) not in OPEN:
         return {"code": "NOT_OPEN", "error": f"CTPro is not open for {venue} yet — Blave Direct sends its orders"}
     if op == "check" and not _setup_paused(venue):
@@ -1891,7 +2281,34 @@ def _setup_cli(argv):
     if op in ("check", "verify") and other_accounts(venue):
         return {"code": "MULTI_ACCOUNT"}   # a second account of this broker here: CTPro would trade one of them
     try:
-        rows = lots_check(venue)
+        rows = lots_check(venue, op=op, until=until)
+        book = {r["root"]: r["book"] for r in rows}
+        level = op == "back" and all(r["book"] == r["held"] for r in rows)
+        if level and unsaid(rows):
+            return unsaid(rows)
+        entries = _asks(book, "entry") if level else []
+        if entries:
+            if not _setup_paused(venue):
+                return {"code": "NOT_HALTED"}   # the agent can run this too, and this one writes
+            try:
+                wait = _take_back_wait(entries, book)
+                if time.monotonic() + wait > until:
+                    raise _Deferred(f"CTPro may not see another change for {wait:.0f} s")
+                _sleep(wait)
+                # again, begun after this: what CTPro filled since the last read is not to be sold
+                rows = lots_check(venue, op=op, until=until, after=time.time())
+                if any(r["book"] != r["held"] for r in rows):
+                    return {"rows": rows, "code": "MISMATCH"}
+                if unsaid(rows):
+                    return unsaid(rows)
+                _files_to_book(venue, entries, {r["root"]: r["book"] for r in rows})
+            except NoFreshRead:
+                raise
+            except Exception as e:   # held open, or changed by someone else (guard.Halted): not taken back
+                return {"rows": rows, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+            rows = lots_check(venue, op=op, until=until)
+    except NoFreshRead as e:
+        return {"code": "READ_FAILED", "error": str(e)[:200]}
     except RuntimeError as e:
         return {"code": "NO_BOOK" if "self_ledger" in str(e) else "FAILED", "error": str(e)[:200]}
     except Exception as e:
@@ -1908,7 +2325,23 @@ def _setup_cli(argv):
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     elif op == "verify" and not files_at_book(rows):
         return {**out, "code": "NOT_WRITTEN"}
-    elif op not in ("verify", "back"):
+    elif op == "verify":
+        try:
+            gone = _products_wait(venue_traits.venue_of(venue), [r["root"] for r in rows])
+        except Exception:  # noqa: BLE001 — CTPro's own file: nothing about it may stop the setup
+            gone = []
+        if gone:
+            return {**out, "code": "PRODUCT", "prods": gone}
+    elif op == "back":
+        book = {r["root"]: r["book"] for r in rows}
+        try:
+            if _asks(book, "entry"):
+                return {**out, "code": "FAILED", "error": "the lot file moved again"}
+            if unsaid(rows):
+                return unsaid(rows)
+        except Exception as e:
+            return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    else:
         return {"code": "FAILED", "error": "unknown op"}
     return {**out, "code": "OK"}
 

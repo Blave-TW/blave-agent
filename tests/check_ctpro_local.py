@@ -1,7 +1,7 @@
 """CTPro 送單 setup on the desktop (spec ctpro-desktop-2026-11-14 §4 steps 2–10, §5.7 ①, §13 E; design D1 v2 §2.1):
 runtime/ctpro_local.py (the route file) and the lib side it runs (lib/ctpro_route lots_check / write_initial /
 files_at_book / the CLI). No Windows, no CTPro, no broker: a fake CTPro reads the signal files and moves a fake
-account to them; IS_WINDOWS is seamed, B_READY is set True here only (the lib ships it False).
+account to them; IS_WINDOWS is seamed, B_READY is set True here (the lib ships it True; a lib turned back off refuses the writes).
 
   1. dispatch: off the desktop / off Windows / wrong shape refused; only while paused; local-only, main-process-only
   2. folder: refused inside the workspace, above it, the home folder, TEMP, a sync client's folder, a network share,
@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +54,8 @@ def _positions(env=None, merge_months=False):
 
 
 fake_acct.get_positions = _positions
+# the worker's read began well after any write here (tests/check_ctpro_fresh.py has the reads that did not)
+fake_acct._read_snapshot = lambda: {"query_started_at": time.time() + 60}
 sys.modules["lib.account_capital"] = fake_acct
 
 from lib import ctpro_route as cr  # noqa: E402
@@ -77,11 +80,12 @@ ctl._temp_dirs = lambda: [FAKE_TEMP]   # this test's own folders sit under the O
 RAN = []
 
 
-def lib_inline(op, venue):
+def lib_inline(op, venue, *said):
     RAN.append(op)
-    return json.loads(json.dumps(cr._setup_cli([op, venue])))
+    return json.loads(json.dumps(cr._setup_cli([op, venue, *said])))
 
 
+REAL_RUN_LIB = ctl._run_lib
 ctl._run_lib = lib_inline
 ABSENT = [False]
 FLAT = {"lock": False, "procs": False}   # a close-all running: the lock probe / a flatten this daemon launched
@@ -245,13 +249,19 @@ check(ctl.folder_refusal(os.path.join(BASE, "sig")) == ("NET", None),
       "2 a local path that resolves to a share (junction / symlink): NET")
 ctl._norm = real_norm
 check(send({"op": "folder", "venue": "okx", "folder": FOLDER})[1] == "BAD_ARGS", "2 a venue CTPro does not send for: BAD_ARGS")
-_r0 = json.load(open(cr.ROUTE_PATH)) if os.path.exists(cr.ROUTE_PATH) else None
-check(send({"op": "folder", "venue": "sinopac", "folder": FOLDER})[1] == "NOT_OPEN"
-      and (json.load(open(cr.ROUTE_PATH)) if os.path.exists(cr.ROUTE_PATH) else None) == _r0
-      and ctl.OPEN == cr.OPEN and "NOT_OPEN" in ctl.LIB_CODES,
-      "2 永豐 not open (Wei 12-21): NOT_OPEN before any route file is written; runtime OPEN = lib OPEN; the lib's code passes through")
+_r0 = route()
+check(ctl.OPEN == cr.OPEN == ctl.VENUES == ("capital", "president", "sinopac") and "NOT_OPEN" in ctl.LIB_CODES
+      and send({"op": "folder", "venue": "sinopac", "folder": FOLDER})[1] == "FOLDER_WRITE" and route() == _r0,
+      "2 all three open (Wei 12-22): 永豐 passes the OPEN gate to the folder check; runtime OPEN = lib OPEN; the lib's NOT_OPEN still passes through")
+_open0, ctl.OPEN = ctl.OPEN, ("capital", "president")
+check(send({"op": "folder", "venue": "sinopac", "folder": FOLDER})[1] == "NOT_OPEN" and route() == _r0,
+      "2 a broker taken out of OPEN: NOT_OPEN before the folder check, no route file written")
+ctl.OPEN = _open0
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "FOLDER_WRITE", "2 a folder that is not there (not the default): FOLDER_WRITE")
 os.makedirs(FOLDER)
+out, err = send({"op": "folder", "venue": "sinopac", "folder": FOLDER})
+check(err is None and route() == {"venue": "sinopac", "on": False, "folder": FOLDER}, "2 永豐: the route is written off", (out, err, route()))
+os.remove(cr.ROUTE_PATH) if _r0 is None else json.dump(_r0, open(cr.ROUTE_PATH, "w"))
 ctl.DEFAULT_FOLDER = os.path.join(BASE, "Default-CTPro")
 out, err = send({"op": "folder", "venue": "capital", "folder": ctl.DEFAULT_FOLDER})
 check(err is None and os.path.isdir(ctl.DEFAULT_FOLDER) and route() == {"venue": "capital", "on": False, "folder": ctl.DEFAULT_FOLDER},
@@ -267,6 +277,14 @@ check(os.path.exists(cr.STATE_PATH), "2 the same folder again: the record stays"
 os.remove(cr.STATE_PATH)
 
 # ── 3. check ─────────────────────────────────────────────────────────────────
+# lots already on the account that Blave's book does not have (bought by hand before the setup)
+for held in (1, -2):
+    ACCOUNT.update(TMF=held)
+    out, err = send({"op": "check"})
+    check(err == "MISMATCH" and {"root": "TMF", "book": 0, "held": held} in ctl._LAST["check"]["rows"]
+          and not os.listdir(FOLDER) and send({"op": "start"})[1] is not None and route()["on"] is False,
+          f"3 {held:+d} lot on the account and none in Blave's book: MISMATCH, nothing written, 開始交給 CTPro refused",
+          (err, ctl._LAST.get("check"), os.listdir(FOLDER), route()))
 BOOK.update(TMF=2, MXF=-1)
 ACCOUNT.update(TMF=3, MXF=-1)
 out, err = send({"op": "check"})
@@ -329,11 +347,18 @@ for k in ("lock", "procs"):
     check(err == "FLATTEN_BUSY" and route()["on"] is False and len(RAN) == n0 and ctl._LAST.get("start", {}).get("code") == "FLATTEN_BUSY",
           f"4 start while a close-all runs ({k}): FLATTEN_BUSY at once (no lib run), stays off", (err, RAN[n0:]))
     FLAT[k] = False
-ctl._run_lib = lambda op, venue: (FLAT.__setitem__("procs", True), real_inline(op, venue))[1]
+ctl._run_lib = lambda op, venue, *said: (FLAT.__setitem__("procs", True), real_inline(op, venue))[1]
 out, err = send({"op": "start"})
 check(err == "FLATTEN_BUSY" and route()["on"] is False and ctl._LAST["start"]["code"] == "FLATTEN_BUSY",
       "4 a close started during start's verify: FLATTEN_BUSY before the route write, stays off", (err, ctl._LAST.get("start")))
 ctl._run_lib, FLAT["procs"] = real_inline, False
+real_run, ctl.subprocess.run = ctl.subprocess.run, lambda *a, **k: types.SimpleNamespace(
+    stdout='{"code": "PRODUCT", "rows": [], "prods": ["TMF", "<b>", 3]}', stderr="", returncode=0)
+ctl._run_lib = REAL_RUN_LIB
+out, err = send({"op": "start"})
+ctl.subprocess.run, ctl._run_lib = real_run, real_inline
+check(err == "PRODUCT" and route()["on"] is False and ctl._LAST["start"]["prods"] == ["TMF"],
+      "4 CTPro has no group of a product handed over: PRODUCT with the product, stays off", (err, ctl._LAST.get("start")))
 out, err = send({"op": "start"})
 check(err is None and route()["on"] is True and RAN[-1] == "verify", "4 verified: the route is on", (err, route()))
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "ROUTE_ON", "4 the folder cannot move while on")
@@ -424,13 +449,38 @@ check(err == "FLATTEN_BUSY" and route()["on"] is True, "5 back when the flatten 
 FLAT["lock"] = False
 # a close starting while the lib checked: the second look right before the write
 _lib0 = ctl._run_lib
-ctl._run_lib = lambda op, venue: (FLAT.__setitem__("procs", True), _lib0(op, venue))[1]
-out, err = send({"op": "back"})
+ctl._run_lib = lambda op, venue, *said: (FLAT.__setitem__("procs", True), _lib0(op, venue, *said))[1]
+out, err = send({"op": "back", "ctpro_off": True})
 check(err == "FLATTEN_BUSY" and route()["on"] is True and ctl._LAST["back"]["code"] == "FLATTEN_BUSY",
       "5 a close started during back's lib check: FLATTEN_BUSY before the route write", (err, ctl._LAST.get("back")))
 ctl._run_lib, FLAT["procs"] = _lib0, False
+# an exit CTPro has not made (the file at 0, the account still at 3): the user says CTPro is off first
+_file3 = open(os.path.join(FOLDER, "Blave_TMF.txt")).read()
+_state3 = json.load(open(cr.STATE_PATH))
+guard.grant_halt_closes("close_symbol")
+cr.write_target("capital", "TMF", 0, base=3, source="close_symbol", lots_cap=10)
+guard._halt_closes_granted = False
 out, err = send({"op": "back"})
+check(err == "CONFIRM_OFF" and route()["on"] is True and "off_at" not in route() and ctl._LAST["back"]["exits"] == ["TMF"],
+      "5 back, CTPro has not made an exit: CONFIRM_OFF with the product, still on", (err, route(), ctl._LAST["back"]))
+check([send({"op": "back", "ctpro_off": x})[1] for x in (False, 1, "true", None)] == ["BAD_ARGS"] * 4
+      and send({"op": "start", "ctpro_off": True})[1] == "BAD_ARGS" and route()["on"] is True,
+      "5 …the tick is `true` and back's only: any other shape is refused")
+t0 = time.time()
+out, err = send({"op": "back", "ctpro_off": True})
+check(err is None and route()["on"] is False and t0 <= route()["off_at"]["capital"] <= time.time(),
+      "5 …ticked: the route off, and when it was switched is on file", (err, route()))
+check(not cr.settled_since_back("capital", t0 - 1) and cr.settled_since_back("capital", time.time() + 25),
+      "5 …the lib reads that time: a read from before it sizes no direct close")
+json.dump({**route(), "on": True, "off_at": {"president": 5.0}}, open(cr.ROUTE_PATH, "w"))   # on again, as before the exit
+json.dump(_state3, open(cr.STATE_PATH, "w"))
+open(os.path.join(FOLDER, "Blave_TMF.txt"), "w").write(_file3)
+out, err = send({"op": "back"})
+check(err == "CONFIRM_OFF" and route()["on"] is True and ctl._LAST["back"]["exits"] == [],
+      "5 back while only holding: CONFIRM_OFF too, no exit named, still on", (err, ctl._LAST["back"]))
+out, err = send({"op": "back", "ctpro_off": True})
 check(err is None and route()["on"] is False and not cr.routed("capital"), "5 back: the route off, Blave sends again", (err, route()))
+check(set(route()["off_at"]) == {"capital", "president"}, "5 …another broker's switch time stays", route())
 check(send({"op": "back"}) == ({"code": "OK", "on": False}, None) and ctl._LAST["back"]["code"] == "OK",
       "5 back again: already off (and the status says so: the app reads its result there)")
 check(send({"op": "close", "root": "TMF"})[1] == "NO_ROUTE", "5c close with the route off: NO_ROUTE (the product goes to the broker directly)")
@@ -461,10 +511,14 @@ def fake_cli(body):
     open(os.path.join(ws2, "lib", "ctpro_route.py"), "w").write(body)
 
 
+fake_cli('import json, sys\nprint(json.dumps({"code": "OK" if sys.argv[1:] == ["back", "capital", "ctpro-off"] else "FAILED"}))\n')
+check(ctl._run_lib("back", "capital", "ctpro-off")["code"] == "OK" and ctl._run_lib("back", "capital")["code"] == "FAILED",
+      "6 the user's tick reaches the CLI as its third word, and only then")
 fake_cli('import json\nprint("noise")\nprint(json.dumps({"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1, '
-         '"folder": "C:/x"}, {"root": "ETH", "book": 1, "held": 1}], "files": ["Blave_TMF", "../evil"], "error": "C:/Users/me"}))\n')
+         '"folder": "C:/x"}, {"root": "ETH", "book": 1, "held": 1}], "files": ["Blave_TMF", "../evil"], "exits": ["TMF", "C:/x"], "prods": ["MXF", "C:/x"], "error": "C:/Users/me"}))\n')
 got = ctl._run_lib("check", "capital")
-check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"], "moved": [], "stuck": []},
+check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"], "moved": [], "stuck": [],
+              "exits": ["TMF"], "prods": ["MXF"]},
       "6 the CLI's last line: codes, known roots and file names only (no path, no error text)", got)
 check(ENVS, "6 the lib child runs with the daemon's clean child env (command_listener._local_child_env)")
 fake_cli('import json, os\nprint(json.dumps({"code": "OK" if os.environ.get("BLAVE_CLEAN") == "1" else "FAILED", '

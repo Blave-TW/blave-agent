@@ -875,7 +875,7 @@ w._login_with_retry = _login
 reads = {"n": 0}
 
 
-def fake_read(api, acct, started=None):
+def fake_read(api, acct, started=None, close=False):
     reads["n"] += 1
     return {"ok": True, "error": None, "positions": [], "query_started_at": time.time(), "margin_read_at": time.time()}
 

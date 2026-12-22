@@ -2630,6 +2630,10 @@ msgstr "“模” (simulation) is unchecked"
 msgid "ctp.chk4"
 msgstr "{file} has a strategy group, multiplier 1"
 
+# 檢查框第 4 項小字
+msgid "ctp.chk4sub"
+msgstr "“商品” column: {list}"
+
 # 檢查框第 5 項(12-07 ct.chk.4)
 msgid "ctp.chk5"
 msgstr "The “策略” page folder is {dir}"
@@ -2948,7 +2952,7 @@ msgstr "On the “策略” page, set “策略訊號資料夾位置” to {dir}
 
 # 第 3 步 ① 小字
 msgid "ctp.cfg1sub"
-msgstr "{files} appear"
+msgstr "You’ll see {files}"
 
 # 第 3 步 ②
 msgid "ctp.cfg2"
@@ -2966,13 +2970,53 @@ msgstr "In each group, check “模” (simulation) first, then set the product 
 msgid "ctp.cfg3warn"
 msgstr "Setting the product with “模” unchecked may place a real order."
 
-# 第 3 步 ③ 小字(list = 每個檔選哪個商品)
-msgid "ctp.cfg3sub"
-msgstr "Exchange TAIFEX. {list}"
+# 第 3 步 ④ 有微台時({list} = 要改的檔)
+msgid "ctp.cfgProdTmf"
+msgstr "“商品代碼” (product code) defaults to MXF (Mini), 5 times the size of Micro. Change {list}."
 
-# 第 3 步 ③ 小字裡的一項
-msgid "ctp.cfgPick"
-msgstr "{file}: {prod}"
+# 第 3 步 ④ 沒有微台、有大台時
+msgid "ctp.cfgProd"
+msgstr "“商品代碼” (product code) defaults to MXF (Mini). Change {list}."
+
+# 第 3 步 ④ 只有小台時
+msgid "ctp.cfgProdMxf"
+msgstr "Leave “商品代碼” (product code) at the default MXF (Mini)"
+
+# 第 3 步 ④ 沒量過的券商(trade.js TR_CTP_PRE 沒有那家):不講預設
+msgid "ctp.cfgProdAny"
+msgstr "Set “商品代碼” (product code) to match each file: {list}."
+
+# 第 3 步 ④ cfgProdAny {list} 的一筆
+msgid "ctp.cfgPickAny"
+msgstr "{file} to {code} ({prod})"
+
+# 第 3 步 ④ {list} 的一筆
+msgid "ctp.cfgPick2"
+msgstr "{file} to {code} ({prod})"
+
+# 第 3 步 ④ 小字(有微台才出)
+msgid "ctp.cfgProdSub"
+msgstr "Scroll down the list to find Micro"
+
+# 第 3 步 ⑥ 回首頁核對
+msgid "ctp.cfgHome"
+msgstr "Back on the home page, check the “商品” column: {list}"
+
+# 首頁核對 {list} 的一筆({pre} = 商品代碼字頭)
+msgid "ctp.cfgHomeItem"
+msgstr "{file} starts with {pre}"
+
+# 首頁核對 {list} 的一筆:這家券商的首頁代碼沒量過時講商品名({prod} = 大台／小台／微台)
+msgid "ctp.cfgHomeProd"
+msgstr "{file} is {prod}"
+
+# 第 3 步 ⑥ 小字
+msgid "ctp.cfgHomeSub"
+msgstr "If not, press the gear and pick again."
+
+# 交出去前讀 CTPro 的換倉設定檔,裡面沒有這個商品的群組:停在第 3 步
+msgid "ctp.prodWrong"
+msgstr "CTPro has no {prod} group. For {file}, press the gear and set “商品代碼” (product code) to {code}."
 
 # 第 3 步 ④
 msgid "ctp.cfg4"
@@ -3054,9 +3098,17 @@ msgstr "Switch Back"
 msgid "ctp.backBlock"
 msgstr "{prod}: Blave records {a}, the account holds {b}. They must match to switch back."
 
-# 切回被擋:出路(「送到帳上」不寫「補上」,免得跟別按的「補」同字;ctpro-check6 12-20)
+# 切回被擋:等的是 Blave 跟上(它的記錄),不是 CTPro 再送
 msgid "ctp.backBlockDo"
-msgstr "Wait until CTPro’s order reaches the account, or settle it at {venue} and check again."
+msgstr "If a trade just went through or you closed by hand, give Blave time to catch up, usually within 20 minutes, then check again. If not, adjust the position at {venue} to the lots Blave records."
+
+# 切回:CTPro 還沒平掉的出場({rows} = 商品與帳上口數);下面接勾選
+msgid "ctp.backExit"
+msgstr "CTPro hasn’t finished closing: the account still holds {rows}. If both close it, you may end up in the opposite position."
+
+# 切回、改由 Blave 直接平的勾選
+msgid "ctp.backOff"
+msgstr "I’ve turned off “交易進行中” (trading on) in CTPro"
 
 # 部位表目標格的 tooltip(CTPro 模式)
 msgid "ctp.tgtTip"
@@ -3146,6 +3198,10 @@ msgstr "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) 
 # 本機通知內文:其他對不上,每小時提醒
 msgid "ctp.notifMismatchNote"
 msgstr "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on."
+
+# 全部平倉時送單設定讀不到(manual_close_required reason ctpro_route_unreadable):中文同 manager/flatten.py 的原文
+msgid "ctp.evRouteBad"
+msgstr "Not closed: Blave can’t read the CTPro settings. Turn off “交易進行中” (trading on) in CTPro, then close at your broker."
 
 # 事件列與本機通知標題:帳戶設定檔讀不到滿 10 分鐘(manager/reconciler kind ctpro_owner_unknown,P1;設計師 12-19 定字)
 msgid "ctp.evOwner"
@@ -5886,10 +5942,23 @@ msgstr "Capital positions still open"
 msgid "tr.ov.evManualCloseNote"
 msgstr "close them in Capital’s trading software"
 
-# 全部平倉跳過這家是因為部位快照還沒跟上剛送出的單(manual_close_required reason snapshot_lag;群益、統一都會發;
+# 全部平倉跳過這家是因為還沒讀到夠新的部位(剛送過單,或剛從 CTPro 改回;manual_close_required reason snapshot_lag;群益、統一都會發;
 # 字同 api openclaw/notify.py _MANUAL_CLOSE_SNAPSHOT_LAG(券商名同 _VENUE_NAMES 短名),web workspace_ov_ev_manual_close_lag;整句一則,不拆說明,與 api 逐字同);{broker} 照下面對照表
 msgid "tr.ov.evManualCloseLag"
-msgstr "Not closed on {broker}: position data lags the last order. In a minute, press “Pause and Close Positions” again, or close at your broker."
+msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker."
+
+# 整家沒平成(order_errors 的 symbol "*"、close-all 開頭、沒有 kind):前一句標題、後一句說明,部位表底兩句接著放;api notify.py _CLOSE_ALL_FAILED 逐字同。{venue} 走 trVenueFill(漢字名拿掉空格);認不得交易所或模擬用 Any
+msgid "tr.ov.evCloseAllFail"
+msgstr "The close on {venue} didn’t finish. Positions may still be open."
+
+msgid "tr.ov.evCloseAllFailDo"
+msgstr "Press “Pause and Close Positions” again, or close at {venue}."
+
+msgid "tr.ov.evCloseAllFailAny"
+msgstr "The close didn’t finish. Positions may still be open."
+
+msgid "tr.ov.evCloseAllFailDoAny"
+msgstr "Press “Pause and Close Positions” again, or close them yourself."
 
 msgid "tr.ov.evManualCloseQueued"
 msgstr "Not closed on {broker}: the last close there is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there."
@@ -12363,7 +12432,14 @@ msgid "tm.evCloseLag"
 msgstr "Positions not closed"
 
 msgid "tm.evCloseLagNote"
-msgstr "Position data lags the last order. In a minute, press “Pause and Close Positions” again, or close at your broker."
+msgstr "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker."
+
+# 整家沒平成的系統通知(不是交易所拒單)
+msgid "tm.evCloseAllFail"
+msgstr "The close didn’t finish"
+
+msgid "tm.evCloseAllFailNote"
+msgstr "Positions may still be open. Open Blave and press “Pause and Close Positions” again."
 
 msgid "tm.evCloseQueued"
 msgstr "Capital positions not closed"
@@ -16018,7 +16094,7 @@ msgstr "Some accounts can’t run on the cloud machine. They aren’t trading, a
 msgid "ctp.multiAcctUnread"
 msgstr "The account list hasn’t loaded yet, so CTPro can’t be chosen."
 
-# 送單選單:還沒開 CTPro 的券商(lib/ctpro_route.OPEN 以外;Wei 12-21 永豐等 T3、T5–T8、T13 測完),「交給 CTPro…」停用、接這句;設計師 12-21 定稿
+# CTPro 設定框:lib／runtime 回 NOT_OPEN(券商不在 lib/ctpro_route.OPEN;Wei 12-22 起三家全開,之後拿掉一家才會出現)時的錯誤句;設計師 12-21 定稿
 msgid "ctp.notOpen"
 msgstr "CTPro for {venue} is still in testing and not open yet."
 

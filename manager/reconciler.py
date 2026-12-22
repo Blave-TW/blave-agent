@@ -394,6 +394,12 @@ def _capital_check_snapshot_caught_up(query_started_at):
         raise CapitalCacheLagError(
             f"群益部位快取尚未跟上最近一次下單(快取查詢開始於 {query_started_at:.0f}"
             f",下單於 {last:.0f},需晚 {ORDER_SETTLE_S} 秒)—— 本輪跳過,等下一輪快取更新")
+    try:
+        from lib.ctpro_route import settled_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
+        return
+    if not settled_since_back(venue_traits.CAPITAL, query_started_at):
+        raise CapitalCacheLagError("群益部位快取是改回 Blave 直接送單之前讀的—— 本輪跳過,等下一輪快取更新")
 
 
 def _hand_wired_routed():
@@ -526,7 +532,42 @@ def _ctpro_tamper_poll():
     note_rolls = getattr(ctpro_route, 'note_rolls', None)   # a half-updated workspace's lib lacks it
     if note_rolls and route.get('on') is True and getattr(ctpro_route, 'B_READY', False):
         note_rolls(venue)   # CTPro's roll table, while its rows are there (a row is gone once its roll ran)
+    if route.get('on') is True and getattr(ctpro_route, 'B_READY', False):
+        _ctpro_reread(ctpro_route, venue)
     _ctpro_disabled_poll(ctpro_route, venue, route.get('on') is True)
+
+
+_CTPRO_REREAD_AT = [0.0]
+_CTPRO_RECOUNT = [None]   # the count already asked for: one ask per read of it
+
+
+def _ctpro_reread(ctpro_route, venue):
+    """Ask 永豐's worker for an early account read: CTPro has a fresh target to fill (lib/ctpro_route.reread_due), a read
+    did not match and the two that settle it are due (recount_due), or the day's count is spent and an exit is not in the
+    account (exit_read_due: a TW future has no broker-side stop, 沒跟上 must still be said)."""
+    recount = getattr(ctpro_route, 'recount_due', None)   # a half-updated workspace's lib lacks it
+    try:
+        due_for = recount and recount(importlib.import_module(f"lib.account_{venue_of(venue)}"))
+        if due_for and due_for != _CTPRO_RECOUNT[0]:
+            _CTPRO_RECOUNT[0] = due_for
+            ctpro_route.request_refresh(venue)
+            return
+    except Exception as e:  # never the loop's reason to fail; the scheduled reads go on
+        logging.debug(f"[reconciler] CTPro recount read not asked ({type(e).__name__})")
+    due = getattr(ctpro_route, 'reread_due', None)   # a half-updated workspace's lib lacks it
+    now = time.time()
+    if due is None or 0 <= now - _CTPRO_REREAD_AT[0] < ctpro_route.REREAD_EVERY_S:
+        return
+    try:
+        acct, env = importlib.import_module(f"lib.account_{venue_of(venue)}"), _read_env()
+        exit_due = getattr(ctpro_route, 'exit_read_due', None)
+        for_exit = bool(exit_due and exit_due(venue, acct, env, now))
+        if for_exit or due(venue, acct, env, now):
+            _CTPRO_REREAD_AT[0] = now
+            ctpro_route.request_refresh(venue, close=for_exit)
+    except Exception as e:  # never the loop's reason to fail; the scheduled reads go on
+        _CTPRO_REREAD_AT[0] = now   # said once a minute, not every poll
+        logging.warning(f"[reconciler] CTPro early account read not asked ({type(e).__name__})")
 
 
 def _ctpro_disabled_poll(ctpro_route, venue, on=True):
@@ -572,8 +613,9 @@ def _ctpro_disabled_poll(ctpro_route, venue, on=True):
 _CTPRO_LAG = {}
 _CTPRO_LAG_EVERY_S = 10.0     # the account read at most this often for the check (each poll is 5 s)
 _CTPRO_LAG_P1_S = 600         # 10 minutes of open market behind → a P1 row (a TW future has no broker-side stop)
-_CTPRO_LAG_STEP_MAX_S = 60    # one count step at most: a machine asleep in between is not "open market behind"
+_CTPRO_LAG_STEP_MAX_S = 60    # one check-to-check step at most: a machine asleep in between is not "open market behind"
 _CTPRO_LAG_LAST = [0.0]
+_CTPRO_LAG_AWAKE = [0.0]      # those steps added up: the time this process was there to see
 _CTPRO_LAG_CLOSE_S = 300      # a close's own 0 is left to the close this long (its runtime limit); after that, judged (S33)
 
 
@@ -611,7 +653,9 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
         return
     if now - _CTPRO_LAG_LAST[0] < _CTPRO_LAG_EVERY_S:
         return
+    _CTPRO_LAG_AWAKE[0] += min(now - _CTPRO_LAG_LAST[0], _CTPRO_LAG_STEP_MAX_S)
     _CTPRO_LAG_LAST[0] = now
+    awake = _CTPRO_LAG_AWAKE[0]
     try:
         state = ctpro_route._load_state()
         acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
@@ -689,7 +733,12 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
             seg['tick'] = None   # a fresh target not a grace old yet, and nothing behind before it: normal fill latency
             continue
         if seg['tick'] is not None and read_began > seg['tick']:
-            seg['acc'] += min(read_began - seg['tick'], _CTPRO_LAG_STEP_MAX_S)
+            # the time between the two reads, however far apart (永豐: up to 15 minutes), less what this process slept
+            step = min(read_began - seg['tick'], max(awake - seg['mark'], _CTPRO_LAG_STEP_MAX_S))
+            seg['acc'] += step
+            seg['mark'] = min(seg['mark'] + step, awake)
+        elif seg['tick'] is None:
+            seg['mark'] = awake
         if seg['tick'] is None or read_began > seg['tick']:
             seg['tick'] = read_began
         seg['carry'] = True
@@ -899,6 +948,34 @@ def _ctpro_wake(now, fired):
         return False, set()
     ripe = {d for d in dues if d <= now} - fired
     return bool(ripe), (fired & set(dues)) | ripe
+
+
+_CTPRO_WOKEN = set()   # the (read, second look) a round already ran for
+
+
+def _ctpro_read_wake(now):
+    """永豐 through CTPro: run a round now — each new account read that is off Blave's book (the claim runs in rounds
+    only, and a heartbeat is 5 minutes: three reads a minute apart would still take a quarter of an hour), and once more
+    for the write-off's second look (lib/portfolio.note_account_short). A read at the book starts none."""
+    try:
+        from lib import ctpro_route
+        from lib import portfolio as pf
+        if not os.path.exists(ctpro_route.ROUTE_PATH) or not ctpro_route.book_on(_ctpro_acct(venue_traits.SINOPAC)):
+            return False
+        from lib import account_sinopac as acct
+        began = acct.get_query_started_at()
+        key = (began, any(pf.account_short_pending(r) for r in ctpro_route.ROOTS))
+        if key in _CTPRO_WOKEN:
+            return False
+        rows = ctpro_route.read_positions(acct, {})
+        ledger = pf.ledger_positions(_ctpro_acct(venue_traits.SINOPAC)) or {}
+        if all(ctpro_route.account_net(rows, r) == ctpro_route.book_net(ledger.get(r)) for r in ctpro_route.ROOTS):
+            return False
+    except Exception:  # unreadable now: the heartbeat round reads it and says so
+        return False
+    _CTPRO_WOKEN.clear()
+    _CTPRO_WOKEN.update({(began, False), key})
+    return True
 
 
 def _ctpro_place(venue, root, requested, reduce_only):
@@ -4987,7 +5064,7 @@ if __name__ == '__main__':
         if wake_due:
             _entry_wake_at = None  # an entry held for the session: its round at the open, not up to a heartbeat later
         ctpro_wake, _ctpro_fired = _ctpro_wake(time.time(), _ctpro_fired)
-        wake_due = wake_due or ctpro_wake
+        wake_due = wake_due or ctpro_wake or _ctpro_read_wake(time.time())
 
         if changed or force_next or heartbeat_due or wake_due:
             logging.info(f"State changed: {changed} — running reconciliation")

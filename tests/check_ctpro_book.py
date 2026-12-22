@@ -763,7 +763,7 @@ check(got == [] and unk == {"某某期貨"}, f"Q11 a row with a broker name nobo
 unk = set()
 got = cr.settlement_rolls(table([("永豐期貨", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TMFA7")]), "capital", unk)
 check(got == [] and unk == set() and cr.broker_of("永豐期貨") == "sinopac",
-      f"Q11b 永豐 not open (Wei 12-21) still a known broker: its row on a 群益 route is another broker's, not unknown ({got}, {unk})")
+      f"Q11b 永豐 is a known broker: its row on a 群益 route is another broker's, not unknown ({got}, {unk})")
 route("president")
 st = cr._load_state()
 st.pop(cr._ROLLS, None)
@@ -859,7 +859,7 @@ ENV = os.path.join(cr._WS, ".env")
 had_env = open(ENV).read() if os.path.exists(ENV) else None
 _sp, _lc = cr._setup_paused, cr.lots_check
 cr._setup_paused = lambda venue: True
-cr.lots_check = lambda venue: (_ for _ in ()).throw(AssertionError("read before the account check"))
+cr.lots_check = lambda venue, **kw: (_ for _ in ()).throw(AssertionError("read before the account check"))
 from lib import accounts as _acc  # noqa: E402
 _ea0 = _acc.env_accounts
 _acc.env_accounts = lambda raw: {"capital": "k1", "capital__a2": "k2"}
@@ -873,13 +873,20 @@ check(cr.other_accounts("capital"), "Q31 the setup run from a second account's p
 del os.environ["BLAVE_ACCOUNT"]
 _acc.env_accounts = lambda raw: (_ for _ in ()).throw(OSError("x"))
 check(cr.other_accounts("capital"), "Q32 the accounts cannot be read: refused (no pass on not knowing)")
-# Wei 12-21: 永豐 not open yet — a new route is refused before any read or write; one already on still works and can go back
+# Wei 12-22: all three open — 永豐's check / verify get as far as 群益's (here: the read, stubbed to fail); a broker
+# taken out of OPEN is still refused before any read or write, and back stays open
 _acc.env_accounts = lambda raw: {"capital": "k1", "president": "k2", "sinopac": "k3"}
+_ids = ("capital", "president", "sinopac", "capital__a2", "sinopac__a2")
+_all = {(op, v): cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in _ids}
+check(cr.OPEN == cr.VENUES == ("capital", "president", "sinopac") and set(_all.values()) == {"READ_FAILED"},
+      f"Q32b all three open: check / verify reach the read for 永豐 the same as 群益, 統一 (no NOT_OPEN) ({_all})")
+_open0, cr.OPEN = cr.OPEN, ("capital", "president")
 _no = [cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in ("sinopac", "sinopac__a2")]
 _yes = [cr._setup_cli([op, v]).get("code") for op in ("check", "verify") for v in ("capital", "president", "capital__a2")]
-check(cr.OPEN == ("capital", "president") and _no == ["NOT_OPEN"] * 4 and "NOT_OPEN" not in _yes
-      and cr._setup_cli(["back", "sinopac"]).get("code") != "NOT_OPEN",
-      f"Q32b 永豐 not open: check / verify NOT_OPEN before reading (群益, 統一 go on; back stays open) ({_no} {_yes})")
+_back = cr._setup_cli(["back", "sinopac"]).get("code")
+cr.OPEN = _open0
+check(_no == ["NOT_OPEN"] * 4 and set(_yes) == {"READ_FAILED"} and _back != "NOT_OPEN",
+      f"Q32b' a broker taken out of OPEN: check / verify NOT_OPEN before reading (the rest go on; back stays open) ({_no} {_yes} {_back})")
 route("sinopac")
 check(cr.VENUES == ("capital", "president", "sinopac") and cr.routed("sinopac") and cr.book_on("sinopac"),
       "Q32c a 永豐 route already on (ctpro-test) is still routed and booked: orders stay off the broker, no double send")
@@ -888,7 +895,9 @@ _acc.env_accounts = _ea0
 route("capital")
 src_rt = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8").read()
 src_tr = open(os.path.join(ROOT, "shell", "renderer", "trade.js"), encoding="utf-8").read()
-check('"MULTI_ACCOUNT")' in src_rt and '"FILE_STUCK", "MULTI_ACCOUNT"];' in src_tr and 'code === "MULTI_ACCOUNT") return t("ctp.multiAcct"' in src_tr,
+_quoted = lambda src, head, end: set(re.findall(r'"([A-Z_]+)"', src[src.index(head):src.index(end, src.index(head))]))
+check(_quoted(src_rt, "\nLIB_CODES = (", ")") - {"OK", "NOT_HALTED"} | {"LIB_OUTDATED"} == _quoted(src_tr, "const TR_CTP_LIB_CODES = [", "]")
+      >= {"MULTI_ACCOUNT", "CONFIRM_OFF"} and 'code === "MULTI_ACCOUNT") return t("ctp.multiAcct"' in src_tr,
       "Q33 the code reaches the setup box: runtime LIB_CODES and the renderer's list and sentence")
 check(re.search(r'LIB_CODES = \([^)]*"NOT_OPEN"', src_rt) is not None and '"LIB_OUTDATED", "NOT_OPEN", "FILE_STUCK"' in src_tr and 'code === "NOT_OPEN") return t("ctp.notOpen"' in src_tr,
       "Q33b NOT_OPEN reaches the setup box the same way (runtime LIB_CODES, the renderer's list and sentence)")
@@ -1424,14 +1433,18 @@ _li = _cl.local_info()
 check(_li.get("route") is None and _li.get("lib_ready") is False, f"A7c no route and the lib off: lib_ready False (R6-1) ({_li})")
 _cl.WORKSPACE = _ws0
 src_lib = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
-check(re.search(r"^B_READY = False$", src_lib, re.M) is not None, "A8 the shipped lib's B_READY line is the shape lib_ready reads")
+check(re.search(r"^B_READY = True$", src_lib, re.M) is not None and len(re.findall(r"^\s*B_READY\s*=", src_lib, re.M)) == 1,
+      "A8 the shipped lib's B_READY line is the one True line lib_ready reads (the switch is on)")
+_cl.WORKSPACE = ROOT
+check(_cl.lib_ready() is True, "A8b runtime ctpro_local.lib_ready on the shipped lib: True (the app shows the entry)")
+_cl.WORKSPACE = _ws0
 
 # ── O: B_READY False ─────────────────────────────────────────────────────────────────────────────────────────
 print("== O off")
 cr.B_READY = False
 check(not cr.book_on("capital") and not rc._ctpro_book("capital"), "O1 B_READY False: the book side is off")
 importlib.reload(cr)
-check(cr.B_READY is False, "O2 the shipped lib has B_READY False")
+check(cr.B_READY is True, "O2 the shipped lib has B_READY True (the switch is on)")
 
 print(f"\ncheck_ctpro_book: {red} FAILED" if red else "\ncheck_ctpro_book: all ok")
 sys.exit(1 if red else 0)

@@ -812,7 +812,7 @@ def _ctpro_routed(venue):
 
 def ctpro_close(venue, symbol, dry_run=False, paused=False):
     """A TW broker routed to CTPro (lib/ctpro_route): this product's signal file gets 0, and the
-    close is done only once the account reads 0 across every contract month — CTPro closes the
+    close is done only once a read that began after the write shows 0 across every contract month — CTPro closes the
     whole product, the user's own lots in it included (the canon exception this script already is).
     Still open after the grace: FAILED, with the two ways out (重新檢查 / 改由 Blave 直接平).
 
@@ -837,7 +837,9 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
     acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
     env = read_env(".env")
     try:
-        held = ctpro_route.account_net(ctpro_route.read_positions(acct, env), root)
+        rows, began = ctpro_route.read_account(acct, env)
+        held = ctpro_route.account_net(rows, root)
+        current = ctpro_route.judges(began, ctpro_route.written_at(root))
     except Exception as e:
         raise Refused(f"account read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
     book = ctpro_route.book_net((ledger_positions(venue) or {}).get(root))
@@ -846,8 +848,9 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
         told = content is not None and ctpro_route.file_target(content) != 0
     except Exception:
         told = True   # cannot be read now: 0 is still tried; a write that fails says so
-    if not held and not book and not told:
-        # a target CTPro has not filled yet is a position about to open: never "nothing to close"
+    if current and not held and not book and not told:
+        # a target CTPro has not filled yet is a position about to open, and a read from before the file was last
+        # written may miss a fill: never "nothing to close"
         print(f"no {root} position and CTPro holds no target for it — nothing written")
         return NO_POSITION
     if dry_run:
@@ -867,14 +870,11 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
         _record_order_error(root, venue, f"close_symbol: {root} 沒寫進 CTPro 的訊號檔，沒有平。")
         return NOT_WRITTEN if paused else FAILED
     print(f"{root}: CTPro told to hold 0 — waiting for the account")
-    try:
-        refresh = getattr(importlib.import_module(f"lib.order_{venue_of(venue)}"), "_request_snapshot_refresh", None)
-    except Exception:
-        refresh = None
     # paused: the HALT is what keeps the reconciler from writing the members' target back over this 0 —
     # lifted mid-wait (啟動下單 from the tray, an agent removing state/HALT), the wait ends and says so (audit S23)
     lifted = (lambda: not guard.halted()) if paused else None
-    left = ctpro_route.wait_flat(lambda: ctpro_route.read_positions(acct, env), [root], refresh=refresh, stop=lifted,
+    left = ctpro_route.wait_flat(lambda: ctpro_route.read_account(acct, env), [root], stop=lifted,
+                                 refresh=lambda: ctpro_route.request_refresh(venue, close=True),
                                  grace_s=PAUSED_WAIT_S if paused else None)
     if root not in left:
         zero_ledger_symbols({root}, venue=venue)
@@ -902,7 +902,21 @@ def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphras
     if ctpro_paused:
         raise Refused(f"{venue} does not send through CTPro: --ctpro-paused-close is for a CTPro product only")
     ctx = prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name)
+    if venue_traits.has(venue_of(venue), "hand_wired"):
+        _wait_since_back(venue, ctx)
     return run_close(ctx, dry_run)
+
+
+def _wait_since_back(venue, ctx):
+    """Right after a switch back from CTPro the lots to close come from a read made after it (lib/ctpro_route)."""
+    try:
+        from lib.ctpro_route import NoFreshRead, wait_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
+        return
+    try:
+        wait_since_back(venue, ctx.acct, ctx.env)
+    except NoFreshRead as e:
+        raise Refused(f"{e} — nothing sent; try again in a minute")
 
 
 def add_key_args(ap):
