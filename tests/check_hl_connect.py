@@ -22,6 +22,9 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
   P the public record is there but not a JSON object (two Hyperliquid accounts): the tick, a renewal or an unbind
     rebuilds it from .env — both sign again, one renewed leaves the other signing, an unbind takes its key; the broken
     file is kept, never over an earlier one; nothing is touched when the record or .env did not read
+  V the key file is there but not a JSON object (two accounts): a renewal or a connect sets it aside (0600, never over
+    an earlier one) and makes a new key; the tick, a revoke, an unreadable one do not; the files set aside go once every
+    bound account has its key, or none is bound
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
 
@@ -820,7 +823,12 @@ def signs(prefix):
         for later in (0, hl_sign.MISSING_GRACE_S + 1):
             hl_sign._now = lambda: time.time() + later
             hl_sign.check_network(True)
-            _, kb = hl_sign._resolve(env, True)
+            try:
+                _, kb = hl_sign._resolve(env, True)
+            except hl_sign.HlKeyMissing:
+                if later:
+                    raise
+                continue
             if "vault:" + hl_sign.address_from_private_key(kb) != env["HYPERLIQUID_SECRET_KEY"]:
                 return "another key"
             if hl_sign.key_present(env) is not True:
@@ -943,6 +951,108 @@ hc.confirm_tick()
 os.environ.pop("BLAVE_HL_TESTNET")
 check(load(PUBLIC)["network"] == "testnet" and "HlSignUnverified" in signs("HYPERLIQUID"),
       "P a testnet listener writes testnet: a mainnet process still signs nothing with those keys", signs("HYPERLIQUID"))
+
+# ── V the key file is there but is not a JSON object: set aside by a renewal or a connect, never by itself ────────
+def broken_vault():
+    """The key file cut short, both accounts' keys readable in it → its bytes."""
+    data = raw(VAULT)[:-1]
+    with open(VAULT, "wb") as fh:
+        fh.write(data)
+    return data
+
+
+def set_aside():
+    return sorted(n for n in os.listdir(CRED) if n.startswith("hyperliquid_vault.json.corrupt"))
+
+
+def renew(acct, main, tick=True):
+    global N
+    N += 1
+    r = keygen(account=acct, n=N)
+    if isinstance(r, dict):
+        ROLES[r["agent_address"]] = ("agent", main)
+        if tick:
+            hc.confirm_tick()
+    return r
+
+
+def holding(secrets_):
+    return sorted(n for n in os.listdir(CRED) if any(x[2:].encode() in raw(os.path.join(CRED, n)) for x in secrets_))
+
+
+B1, B2 = two_accounts()
+KEYS = [v["secret"] for v in load(VAULT)["keys"].values()]
+r = renew("hyperliquid", MAIN2)   # refused (MAIN_CHANGED): there is something to revoke
+junk = broken_vault()
+hc.confirm_tick()
+N += 1
+r = keygen(account="hyperliquid", n=N, purpose="revoke")
+check(raw(VAULT) == junk and not set_aside() and isinstance(r, dict), "V the tick and a revoke leave the broken file alone", r)
+got = []
+hc.atomic_file.read_bytes = _no_read("hyperliquid_vault.json")
+got.append(renew("hyperliquid", MAIN))
+hc.atomic_file.read_bytes = real_read
+check(isinstance(got[0], ValueError) and raw(VAULT) == junk and not set_aside(), "V one that did not read is left alone, the renewal refused", got)
+_whole = junk + b"}"
+
+
+@contextlib.contextmanager
+def _whole_by_then():
+    if raw(VAULT) == junk:
+        with open(VAULT, "wb") as fh:
+            fh.write(_whole)
+    with real_lock():
+        yield
+
+
+cl._env_lock = _whole_by_then
+r = renew("hyperliquid", MAIN, tick=False)
+cl._env_lock = real_lock
+check(isinstance(r, dict) and not set_aside() and {B1, B2} <= set(load(VAULT)["keys"]), "V one good again under the lock is kept as it is", r)
+
+B1, B2 = two_accounts()
+KEYS = [v["secret"] for v in load(VAULT)["keys"].values()]
+os.chmod(VAULT, 0o644)   # as an editor may leave it
+junk = broken_vault()
+hc._now = lambda: 1_800_000_000.5
+_issued = now_ms
+now_ms = lambda: 1_800_000_000_500
+r = renew("hyperliquid", MAIN)
+now_ms = _issued
+hc._now = real_now
+one = set_aside()
+check(isinstance(r, dict) and signs("HYPERLIQUID") == "ok" and "續期" in signs("HYPERLIQUID__A2") and "HlKeyRefused" in signs("HYPERLIQUID__A2"),
+      "V a renewal on the broken file makes a new key and signs; the other account is told to renew too", (r, signs("HYPERLIQUID"), signs("HYPERLIQUID__A2")))
+check(len(one) == 1 and raw(os.path.join(CRED, one[0])) == junk and stat.S_IMODE(os.stat(os.path.join(CRED, one[0])).st_mode) == 0o600,
+      "V …the broken file is set aside as it was, 0600, while an account still lacks its key", one)
+broken_vault()
+hc._now = lambda: 1_800_000_000.5
+now_ms = lambda: 1_800_000_000_500
+renew("hyperliquid", MAIN)
+now_ms = _issued
+hc._now = real_now
+check(len(set_aside()) == 2 and raw(os.path.join(CRED, one[0])) == junk, "V …a second one in the same second does not write over it", set_aside())
+r = renew("hyperliquid__a2", MAIN2)
+check((signs("HYPERLIQUID"), signs("HYPERLIQUID__A2")) == ("ok", "ok") and not set_aside() and not holding(KEYS),
+      "V …once every account has its key again the files set aside are deleted", (set_aside(), signs("HYPERLIQUID__A2")))
+
+B1, B2 = two_accounts()
+KEYS = [v["secret"] for v in load(VAULT)["keys"].values()]
+broken_vault()
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
+check(set(load(PUBLIC)["keys"]) == {B1} and B2 in load(PUBLIC)["retired"] and holding(KEYS) == ["hyperliquid_vault.json"],
+      "V an unbind on the broken file: the account leaves the record; the file stays, another account may be in it", load(PUBLIC))
+renew("hyperliquid", MAIN)
+check(signs("HYPERLIQUID") == "ok" and not holding(KEYS), "V …the other renews: nothing holds the old keys any more", holding(KEYS))
+KEYS = [v["secret"] for v in load(VAULT)["keys"].values()]
+broken_vault()
+cl.dispatch({"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}})
+check(not holding(KEYS) and "HYPERLIQUID_SECRET_KEY" not in env_lines() and not load(PUBLIC)["keys"],
+      "V the last account unbound on a broken file: no file holds a key", (holding(KEYS), env_lines()))
+with open(VAULT, "w") as fh:
+    fh.write("{")
+r = renew("new", MAIN)
+check(isinstance(r, dict) and signs("HYPERLIQUID") == "ok" and not set_aside(), "V a first connect on a broken file goes through", r)
 
 os.remove(PUBLIC)
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
