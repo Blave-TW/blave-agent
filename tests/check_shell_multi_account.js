@@ -941,7 +941,7 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
   const mkEl = (tag, cls, text) => ({ tag, cls, text: text == null ? "" : text, kids: [], title: "", appendChild(k) { this.kids.push(k); return k; }, append(...k) { this.kids.push(...k); } });
   const envW = { TR: T, trReport: () => T.st.report, trAcctLens, trMulti, trAcctList, trWholeStartIn, trAcctWholeLifts, trVenueLabel: (v) => v.toUpperCase(), LANG: "zh", t: (k, v) => (k === "tr.opt.catchWillMore" ? v.side + v.sym + " " + v.n : k + (v ? J(v) : "")),
     trCatchPlan: (r) => { seen.push(r.__acct || "-"); return r.__acct ? plans[r.__acct] || null : { n: 7, items: [], rows: [] }; }, trEl: mkEl };
-  const W = new Function(...Object.keys(envW), ["trLensRun", "trCatchWhole", "trAlsoResumes", "trHaltWhyShort", "trHaltUnconfirmedSym", "trHangKeys", "trHlHaltSay"].map((n) => cutF(src, n)).join("\n") + "\nconst TR_ACCT_AUTO_SRC = [\"reconciler\", \"portfolio\", \"hang_watch\"];\nreturn { trLensRun, trCatchWhole, trAlsoResumes };")(...Object.values(envW));
+  const W = new Function(...Object.keys(envW), ["trLensRun", "trCatchWhole", "trAlsoResumes", "trHaltWhyShort", "trHaltUnconfirmedSym", "trHangKeys", "trHlWhy"].map((n) => cutF(src, n)).join("\n") + "\nconst TR_ACCT_AUTO_SRC = [\"reconciler\", \"portfolio\", \"hang_watch\"];\nreturn { trLensRun, trCatchWhole, trAlsoResumes };")(...Object.values(envW));
   const RW = Object.assign({}, R0, { trade_accounts: [R0.trade_accounts[0], Object.assign({}, R0.trade_accounts[1], { halt: { halted: true, source: "reconciler", at: 3 } })] });
   T.st.report = RW; const cw = W.trCatchWhole(RW);
   ok("整機框補齊單(多帳戶;= 網頁 pfCatchAllAccts):整機啟動會起來的每個帳戶各在自己的視圖算一份,每筆帶帳戶名、items 的 k 前面接帳戶 id;算完視圖換回原報告",

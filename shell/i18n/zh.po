@@ -16542,6 +16542,16 @@ msgstr "下單程式反覆卡住"
 msgid "macct.why.key"
 msgstr "讀不到這把金鑰"
 
+# Hyperliquid 帳戶(= 網頁 workspace_acct_why_unread、_hl_gone、_hl_foreign)
+msgid "macct.why.unread"
+msgstr "讀不到這個帳戶"
+
+msgid "macct.why.hlGone"
+msgstr "API 錢包已失效"
+
+msgid "macct.why.hlForeign"
+msgstr "API 錢包不是這個帳戶授權的"
+
 # 整機啟動框「也會恢復」那一列的原因短句:舊版留下、剛新增沒按過啟動的帳戶(spec multi-account-manage §0 H1;= 網頁 workspace_acct_also_added)
 msgid "macct.alsoAdded"
 msgstr "新增後沒啟動過"

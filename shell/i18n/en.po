@@ -16410,6 +16410,16 @@ msgstr "Order program kept hanging"
 msgid "macct.why.key"
 msgstr "This key can't be read"
 
+# Hyperliquid 帳戶(= 網頁 workspace_acct_why_unread、_hl_gone、_hl_foreign)
+msgid "macct.why.unread"
+msgstr "This account can't be read"
+
+msgid "macct.why.hlGone"
+msgstr "API wallet no longer valid"
+
+msgid "macct.why.hlForeign"
+msgstr "API wallet not authorized"
+
 # 整機啟動框「也會恢復」那一列的原因短句:舊版留下、剛新增沒按過啟動的帳戶(spec multi-account-manage §0 H1;= 網頁 workspace_acct_also_added)
 msgid "macct.alsoAdded"
 msgstr "Never started"

@@ -118,10 +118,11 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     const all = hist(); w.S.scope = "okx__a2"; const one = hist();
     ok("交易歷史:全部帳戶寫帳戶名,看著一個帳戶寫交易所", all.slice().sort().join() === "OKX 副帳|ex is-acct,binance|ex is-acct", [all, one]);
     ok("交易歷史:看著一個帳戶不寫帳戶名", one.length === 1 && one.every((x) => !/is-acct/.test(x)), one); }
-  // 設計複審 R3:出入金表窄版(內容寬 ≤600)每筆兩行,帳戶併進來源那一格;R6:選單每個帳戶列有交易所圖
-  { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), q = /@container ov-fl \(max-width: 600px\) \{([\s\S]*?)\n\}/.exec(css);
-    ok("R3:容器 600 切兩行、帳戶欄藏起來改由來源那一格帶、寬版帳戶名截斷", !!q && /"day type amt" "src src ed"/.test(q[1]) && /\.is-multi td\.src::before \{ content: attr\(data-acct\)/.test(q[1]) && /td:is\(\.acct, \.rest\) \{ display: none/.test(q[1]) && /\.ov-fl \{ container: ov-fl \/ inline-size;/.test(css) && /td\.acct \{ max-width: 10em;/.test(css)
-      && /@container ov-fl \(max-width: 700px\) \{ \.ov-fl-tbl\.is-multi td\.src \{ width: 100%; max-width: 0;/.test(css)); }
+  // 設計複審 R3:出入金表窄版(內容寬 ≤700,R7.1)每筆兩行,帳戶併進來源那一格;R6:選單每個帳戶列有交易所圖
+  { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), q = /@container ov-fl \(max-width: 700px\) \{\n([\s\S]*?)\n\}/.exec(css);
+    ok("R3、R7.1:容器 700 切兩行、帳戶欄藏起來改由來源那一格帶、寬版帳戶名截斷", !!q && /"day type amt" "src src ed"/.test(q[1]) && /\.is-multi td\.src::before \{ content: attr\(data-acct\)/.test(q[1]) && /td:is\(\.acct, \.rest\) \{ display: none/.test(q[1]) && /\.ov-fl \{ container: ov-fl \/ inline-size;/.test(css) && /td\.acct \{ max-width: 10em;/.test(css)
+      && /@container ov-fl \(min-width: 701px\) and \(max-width: 760px\) \{ \.ov-fl-tbl\.is-multi td\.acct \{ max-width: 8em; \} \}/.test(css) && !/ov-fl \(max-width: 600px\)/.test(css) && !/td\.src \{ width: 100%; max-width: 0;/.test(css));
+    ok("R7.4:選單的交易所圖 16、選單最寬 420;帳戶表的圖照舊 20", /\.acct-mi :is\(\.acct-logo, \.acct-logo-gap\) \{ width: 16px; height: 16px; \}/.test(css) && /\.acct-logo-gap, \.acct-logo \{ flex: none; width: 20px; height: 20px; \}/.test(css) && /\.acct-menu \{ min-width: 220px; max-width: 420px; \}/.test(css)); }
   // 必修 4、11:一張表一個格線(表頭與每列同一組欄)、鈕撐滿、整段不拆、點對齊第一行、熱區寬至少 44、「口」用一般字
   { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), r = (sel) => { const m = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}").exec(css); return m ? m[1].replace(/\s+/g, " ") : ""; };
     ok("必修 4:欄寬在 .at 一處,表頭、清單、每列都是 subgrid;鈕欄照最長的字", /grid-template-columns:[^;]*minmax\(112px, max-content\)/.test(r(".at")) && (css.match(/grid-template-columns: subgrid/g) || []).length >= 1 && /\.at-h,\s*\.at-l,\s*\.ar \{[^}]*grid-column: 1 \/ -1;[^}]*grid-template-columns: subgrid;/.test(css));

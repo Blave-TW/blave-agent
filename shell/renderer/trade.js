@@ -4155,12 +4155,14 @@ function trStateShort(p) { return p.bad ? t("cx.failShort") + (p.top ? " · " + 
 function trScopeParts(p) {
   const r = trReport(); if (!r || !r.__acct || r.__mhalt) return null;
   const keep = TR.st, W = keep && keep.whole; if (!W || trPendHere(r)) return null;
-  let v = null, why = "";
+  let v = null, why = "", say = "", hl = false;
   TR.st = W;
-  try { const a = trAcctList(W.report, (x) => trVenueLabel(x, true)).find((x) => x.id === r.__acct); if (a) { v = trAcctRowView(W, a); why = trAcctWhy(a, v.word); } } finally { TR.st = keep; }
+  try { const a = trAcctList(W.report, (x) => trVenueLabel(x, true)).find((x) => x.id === r.__acct); if (a) { v = trAcctRowView(W, a); why = trAcctWhy(a, v.word); hl = a.venue === "hyperliquid"; say = v.word === "auto" ? trHlHaltSay(W.report, a) : ""; } } finally { TR.st = keep; }
   if (!v || v.word === "unknown") return null;
   const w = trAcctWord(v.word), out = (tail, lead) => ({ ...p, top: w, lead: lead === undefined ? w : lead, tail: tail || "", fail: null, bad: false, z: false });
-  if (why === t("macct.why.key")) return { ...out(why), read: false, tip: null };
+  // 讀不到帳:頁首接同一句短句;Hyperliquid 自動暫停照舊寫整句,找不到私鑰的那句本來就有後果
+  if (why && p.tail !== t("tr.hl.lostHead") && (why === t("macct.why.key") || why === t("macct.why.unread") || (hl && v.word !== "auto"))) return { ...out(why), read: false, tip: null };
+  if (say) return out(say);
   if (v.word === "noamt" || p.z || p.bad) return out("");
   // 整句以狀態詞開頭的(「已暫停，停損也不執行」):去掉那個詞,前面接的是列上的詞
   const cut = [t("tr.halted"), t("tr.s.notTrading")].find((x) => p.tail.indexOf(x) === 0);
@@ -5753,7 +5755,7 @@ function trCatchRowsNode(w) {
   if (w.closed) box.appendChild(trEl("span", "cf-ord", w.closed));
   return box;
 }
-// Hyperliquid 的 API 錢包停單:跟頁首同一句;主錢包私鑰已經換掉的不再講(= 網頁 pfHlHaltSay)
+// Hyperliquid 的 API 錢包停單,頁首的整句;主錢包私鑰已經換掉的不再講(= 網頁 pfHlHaltSay)
 function trHlHaltSay(r, a) {
   const tag = a.venue === "hyperliquid" ? trHlTag((a.halt || {}).reason) : null;
   return !tag || (tag === "hl_main_key" && !trHlMain(r, a.id)) ? "" : t(TR_HL_HALT[tag]);
@@ -5769,7 +5771,7 @@ function trAlsoResumes(r) {
   box.appendChild(trEl("span", "gl", t("macct.also")));
   rows.forEach((a) => {
     const li = trEl("li", ""), nm = trEl("span", "nm", a.name), src = (a.halt || {}).source; nm.title = a.name; li.appendChild(nm);
-    const why = trHlHaltSay(r, a) || trHaltWhyShort(a.halt || {}) || (src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "");
+    const why = trHlWhy(r, a) || trHaltWhyShort(a.halt || {}) || (src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "");
     if (why) li.appendChild(trEl("span", "why", why));
     ul.appendChild(li);
   });
@@ -9086,12 +9088,21 @@ function trAcctRowMoney(r, a) {
     return { amt: n && tot.ok ? tot.text : "—", segs: n && tot.ok ? tot.segs : null, n: n && tot.ok ? t(n === 1 ? "macct.nStrat1" : "macct.nStrat", { n }) : null, eq: eq || "—" };
   }, () => ({ amt: "—", n: null, eq: "—" }));
 }
-// 自動暫停的原因短句(同事件列的說明);講不出來就不寫
-// Hyperliquid 的 API 錢包停單先講那一句(= 頁首);再來讀不到帳先講金鑰,換好才換回可能已成交(設計稽核 §3.12;期貨商沒有金鑰,不寫這句)。同網頁 pfAcctWhy
+/* Hyperliquid 帳戶的原因短句(帳戶表第二行、整台啟動框;= 網頁 pfHlWhy):錢包壞了講哪一種,不是錢包的問題但讀不到帳就那樣講。
+   照讀數,還沒查到結果才看停單原因的標記(查過是好的,舊的不算)。頁首、事件列、通知用整句,不走這裡 */
+function trHlWhy(r, a) {
+  if (a.venue !== "hyperliquid" || a.bound === false) return "";
+  const KEY = { gone: "macct.why.hlGone", main_key: "tr.hl.mainKey", foreign: "macct.why.hlForeign", plain: "tr.hl.plain", lost: "tr.hl.lost" };
+  const w = trHlRowState(r, a.id), aw = ((((r && r.account) || {}).venues || {})[a.id] || {}).api_wallet, c = aw && aw.agent_check;
+  const k = w && KEY[w.kind] ? w.kind : !c || c === "unknown" ? { hl_agent_gone: "gone", hl_main_key: "main_key", hl_agent_foreign: "foreign", hl_key_plain: "plain" }[trHlHalt(r, a.id)] : null;
+  return k ? t(KEY[k]) : trAcctUnread(r, a) ? t("macct.why.unread") : "";
+}
+// 自動暫停、連接失敗的原因短句(同事件列的說明);講不出來就不寫
+// 讀不到帳先講金鑰,換好才換回可能已成交(設計稽核 §3.12;期貨商沒有金鑰,不寫這句)。同網頁 pfAcctWhy
 function trAcctWhy(a, word) {
-  const hl = word === "auto" ? trHlHaltSay(trReport(), a) : ""; if (hl) return hl;
-  if (word === "fail" && trHlLost().indexOf(a.id) >= 0) return t("tr.hl.lost");
-  if ((word === "fail" || trAcctUnread(trReport(), a)) && a.bound !== false && !trTwFutVenue(a.venue)) return t("macct.why.key");
+  const unread = trAcctUnread(trReport(), a), hl = word === "auto" || word === "fail" || unread ? trHlWhy(trReport(), a) : ""; if (hl) return hl;
+  if (word === "fail" && a.venue === "hyperliquid" && a.bound !== false) return t("macct.why.unread");
+  if ((word === "fail" || unread) && a.bound !== false && !trTwFutVenue(a.venue)) return t("macct.why.key");
   return word === "auto" ? trHaltWhyShort(a.halt || {}) : "";
 }
 // 暫停原因的短句(帳戶表第二行、整台啟動框「也會恢復」);講不出來回空字串

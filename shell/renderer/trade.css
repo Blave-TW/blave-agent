@@ -609,10 +609,10 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 @media (hover: hover) { .ov-fl-edit:hover { color: var(--ink); border-color: var(--ink-3); } }
 .ov-fl-tbl td.ed { width: 1%; text-align: right; }
 .ov-fl-tbl td.acct { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
-/* 601–700 英文帳戶名長時六欄排不下:來源欄讓位截斷(全文在 title),不橫捲 */
-@container ov-fl (max-width: 700px) { .ov-fl-tbl.is-multi td.src { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; } }
-/* 內容寬 ≤600:每筆兩行(日期、類型、金額/帳戶 · 來源、編輯),不橫捲;還是 <table>,表頭收進讀屏文字(= 網頁 .fl-tbl 窄版) */
-@container ov-fl (max-width: 600px) {
+/* 701–760 英文加大金額時差幾 px:帳戶名先讓位(全名在 title);來源欄寫著有沒有算進淨入金,不能截 */
+@container ov-fl (min-width: 701px) and (max-width: 760px) { .ov-fl-tbl.is-multi td.acct { max-width: 8em; } }
+/* 內容寬 ≤700:每筆兩行(日期、類型、金額/帳戶 · 來源、編輯),不橫捲;還是 <table>,表頭收進讀屏文字(= 網頁 .fl-tbl 窄版) */
+@container ov-fl (max-width: 700px) {
   .ov-fl-tbl { margin-right: calc(-1 * var(--space-8)); }
   .ov-fl-tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ov-fl-tbl, .ov-fl-tbl tbody, .ov-fl-tbl tfoot { display: block; }
@@ -635,7 +635,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .ov-fl-day::before { inset: -13px -4px; }
   .ov-fl-edit::before { inset: -11px -1px; }
 }
-@media (hover: hover) { @container ov-fl (max-width: 600px) { .ov-fl-tbl tbody tr:hover td { background: none; } } }
+@media (hover: hover) { @container ov-fl (max-width: 700px) { .ov-fl-tbl tbody tr:hover td { background: none; } } }
 /* 小框(D-4):貼著控件的小確認框,帶一個輸入格的變體;同每日損益頁 .pnl-pop 的值(寬 260、內距 12、--radius-md、--surface-overlay、陰影) */
 .ov-pop { position: fixed; z-index: var(--z-popover); width: 260px; max-width: calc(100vw - 24px); padding: var(--space-12); border-radius: var(--radius-md);
   background: var(--surface-overlay); box-shadow: var(--shadow-overlay); font-size: 13px; color: var(--ink); }
@@ -1435,8 +1435,9 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 @media (hover: hover) { .acct-trig:hover { background: var(--surface-muted); color: var(--ink); } }
 .acct-trig[aria-expanded="true"] .ct-cv { transform: translateY(2.5px) rotate(-135deg); }
 .acct-dot { flex: none; display: inline-block; width: 6px; height: 6px; margin-right: var(--space-6); border-radius: var(--radius-pill); background: var(--color-red); }
-.acct-menu { min-width: 220px; max-width: 320px; }
+.acct-menu { min-width: 220px; max-width: 420px; }
 .acct-mi { justify-content: flex-start; align-items: center; gap: var(--space-8); min-height: 32px; }
+.acct-mi :is(.acct-logo, .acct-logo-gap) { width: 16px; height: 16px; }   /* 選單的圖 16,帳戶表 20 */
 .acct-mi .acct-tv { margin-left: auto; padding-left: var(--space-8); }
 .acct-menu .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-tv { flex: none; display: inline-flex; align-items: center; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
