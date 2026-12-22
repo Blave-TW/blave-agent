@@ -1815,10 +1815,13 @@ function trHlRe(r, id, now) {
 }
 /* 存的是主錢包私鑰:請用戶換錢包,不是重新連接(那只收原本那個主錢包;Wei 12-22)。查過的照帳戶讀數,還沒查到才看停單原因:
    換好錢包後,停單原因要等按〔啟動下單〕才清(同網頁 blaveHl.mainKey) */
-function trHlMain(r, id) {
-  if (trAcctVenue(id) !== "hyperliquid") return false;
+function trHlMain(r, id) { return trHlNoSign(r, id) === "hl_main_key"; }
+// Blave 不拿來簽單的私鑰(主錢包的、明文的;機器 can_close):哪一種,用停單原因的標記講;null = 簽得了或還不知道
+function trHlNoSign(r, id) {
+  if (trAcctVenue(id) !== "hyperliquid") return null;
   const w = ((((r && r.account) || {}).venues || {})[id] || {}).api_wallet, c = w && w.agent_check;
-  return c && c !== "unknown" ? c === "main_key" : trHlHalt(r, id) === "hl_main_key";
+  const tag = c && c !== "unknown" ? { main_key: "hl_main_key", plain: "hl_key_plain" }[c] : trHlHalt(r, id);
+  return tag === "hl_main_key" || tag === "hl_key_plain" ? tag : null;
 }
 const trHlBtnKey = (r, id, now) => (trHlMain(r, id) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
@@ -8154,8 +8157,9 @@ function trUbKind(r, id) {
   if (id === PAPER) return { kind: "paper" };
   const p = trUbPositions(r, id);
   if (p.n === 0) return { kind: "x0", p };
-  // 舊 runtime:不給「看起來成功、其實沒平」的鈕。存的是主錢包私鑰:Blave 不會用它簽單,平不掉(同網頁 ubMainKey)
-  if (r.can_close_unbind !== true || trHlMain(r, id)) return { kind: "cant", p, old: true };
+  // 舊 runtime:不給「看起來成功、其實沒平」的鈕。主錢包私鑰、明文私鑰:Blave 不會用它簽單,平不掉(同網頁 ubMainKey)
+  const no = trHlNoSign(r, id);
+  if (r.can_close_unbind !== true || no) return { kind: "cant", p, old: true, why: no === "hl_key_plain" ? "tr.hl.haltPlain" : null };
   if (Array.isArray(r.close_unbind_manual) && r.close_unbind_manual.indexOf(id) >= 0) return { kind: "cant", p };
   const ses = r.txf_session;
   // 前端不自己算台指期時段;新 lib(txf_close_refuses)休市照樣給平倉鈕,平不了停在失敗態(Wei 11-15)
@@ -8197,13 +8201,16 @@ const TR_UB_OPENER = { isConnected: true, focus() { const b = $("tr-unbind") || 
 function trUbMarker(r, id) { const m = r && r.unbind_after_close; return m && typeof m === "object" && Array.isArray(m.venues) && m.venues.indexOf(id) >= 0 ? m : null; }
 /* acctId(多帳戶,設計稽核 M3、程式稽核 P1-4):帳戶範圍的解除框——同一個框與三顆鈕、平倉中與失敗態,部位只列這個帳戶,
    標題換成帶帳戶名的(macct.ubAsk*／macct.namedTitle);送帶 account 的 credentials_remove／close_then_unbind(trUbArgs)。
-   clear_book 照回報 unbind_clears_book 帶,框裡那句後果跟著走(同單帳戶) */
-function trUnbind(opener, acctId) {
+   clear_book 照回報 unbind_clears_book 帶,框裡那句後果跟著走(同單帳戶)。
+   refused = 機器剛回的「平不了」(trUbClose):回報可能看不出來,照它畫,不再給平倉鈕(同網頁 ubForce) */
+function trUnbind(opener, acctId, refused) {
   const S = TR, id = acctId || trVenueId(), cloud = S.env === "cloud"; if (!id) return;
   const an = acctId ? trAcctName(trReport(), acctId, (v) => trVenueLabel(v, true)) : null;
   const named = (title) => (an ? t("macct.namedTitle", { title, name: an }) : title);
   if (S.ub && S.ub.id === id) { trUbShow(S, opener); return; }   // 平倉中／平倉失敗:回到那個框,不另起一次
-  const r = trReport() || {}, k = trUbKind(r, id), venue = trUbVenue(id);
+  const r = trReport() || {}, k0 = trUbKind(r, id), venue = trUbVenue(id);
+  const k = !refused || k0.kind !== "ask" ? k0 : refused === "market_closed" ? { kind: "closed", p: k0.p, next: null }
+    : { kind: "cant", p: k0.p, old: refused === "unsupported", why: "tr.ub.cantBlave" };
   const keep = { ok: t("tr.ub.keepGo"), onOk: () => trUbKeep(S, id) };
   if (k.kind === "paper" || k.kind === "x0") {
     const lines = k.kind === "paper" ? [t("tr.unbindWarnPaper")] : an ? [t("macct.ubX0", { name: an })].concat(id === "president" ? [t("tr.ub.x0Pres")] : [])
@@ -8215,7 +8222,7 @@ function trUnbind(opener, acctId) {
   if (k.kind === "cant" || k.kind === "closed") {
     const lines = k.kind === "closed"
       ? [k.next ? trUbSay("tr.ub.closedWhen", { time: trRelTime(k.next * 1000, Date.now()) }) : t("tr.ub.closedWhenN"), trUbSay("tr.ub.closedLater", { app: trPadLatin(trUbApp(id)) })]
-      : [k.old ? trUbSay("tr.ub.keepOld", { venue }) : t("tr.ub.cantClose")];
+      : k.old ? (k.why ? [t(k.why)] : []).concat(trUbSay("tr.ub.keepOld", { venue })) : [t("tr.ub.cantClose")];
     // 機器解除就清帳本(回報 unbind_clears_book)才講接回後的後果:同一顆鈕在哪個框按都講;沒這個值就不講
     if (r.unbind_clears_book === true) lines.push(t("tr.ub.keepRejoin"));
     confirmBox(trUbMark(Object.assign({ title: named(trUbTitle("tr.ub.closedTitle", p.n)), opener, lead, lines: head.concat(lines) }, keep)));
@@ -8276,8 +8283,8 @@ async function trUbClose(S, id, rows, at, retry) {
   if (state === "started" || state === "already_running" || state === "held" || state === "unconfirmed") { u.ackAt = Date.now(); trPollSoon(cloud ? 1500 : 500); return; }
   S.ub = null;
   if (state === "not_bound") { trPollSoon(300); return; }
-  // 機器說平不了(休市／群益／舊 workspace):回到不給平倉的那個框,不當成錯誤
-  if (state === "market_closed" || state === "capital_manual" || state === "unsupported") { trPollSoon(300); if (u.box) trUnbind(); return; }
+  // 機器說平不了(休市／群益／舊 workspace／Hyperliquid 的私鑰不能簽單):回到同一個帳戶、不給平倉的那個框,不當成錯誤
+  if (state === "market_closed" || state === "capital_manual" || state === "unsupported") { trPollSoon(300); if (u.box) trUnbind(TR_UB_OPENER, multi ? id : null, state); return; }
   if (u.box) delClose(false);
   trAlert(state === "flatten_busy" ? t("tr.ub.busy") : trSendError(res, "unbind", S.env) || t("tr.cmdFailed"), "noaccount", S);
   if (TR === S && S.open) trPaintSet();
@@ -8361,7 +8368,7 @@ function trUbShow(S, opener) {
   // 重新平倉:群益自動新平倉對已平的部位再送一次會反手開新倉,有未確認的單就不給(機器端也擋)
   confirmBox(trUbMark({ title: n > 0 ? trUbTitle("tr.ub.failTitle", n) : t("tr.ub.failTitleN"), opener: TR_UB_OPENER, lead: rows.length ? trUbRowsEl(rows, null, st) : null, lines,
     ok: t("tr.ub.keepGo"), onOk: () => trUbKeep(S, u.id), onCancel,
-    alt: trHlMain(trReport() || {}, u.id) ? null : { label: t("tr.ub.retryGo"), danger: true, stay: true, disabled: hasUnconf, why: hasUnconf ? "ub-unconf" : null, onOk: () => trUbClose(S, u.id, u.rows, u.at, true) } }));
+    alt: trHlNoSign(trReport() || {}, u.id) ? null : { label: t("tr.ub.retryGo"), danger: true, stay: true, disabled: hasUnconf, why: hasUnconf ? "ub-unconf" : null, onOk: () => trUbClose(S, u.id, u.rows, u.at, true) } }));
   u.box = true;
 }
 

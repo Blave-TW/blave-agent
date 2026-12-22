@@ -3412,6 +3412,9 @@ msgstr "“Close and disconnect” closes every position here, including manual 
 msgid "tr.ub.keep"
 msgstr "After “Disconnect without closing”, strategies stop managing these positions for good. After reconnecting this account, they count as manual, so strategies may open duplicate positions."
 
+msgid "tr.ub.cantBlave"
+msgstr "Blave can’t close this account’s positions."
+
 msgid "tr.ub.keepOld"
 msgstr "Handle them on {venue}."
 

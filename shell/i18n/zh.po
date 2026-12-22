@@ -3437,6 +3437,9 @@ msgstr "「平倉並解除」會平掉帳戶上所有部位，含你手動開的
 msgid "tr.ub.keep"
 msgstr "「自己處理並解除」後，策略從此不管這些部位。接回同一帳戶時算手動部位，策略可能重複開倉。"
 
+msgid "tr.ub.cantBlave"
+msgstr "Blave 平不了這個帳戶的部位。"
+
 msgid "tr.ub.keepOld"
 msgstr "要自己到{venue}處理。"
 

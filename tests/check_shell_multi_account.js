@@ -697,7 +697,7 @@ PENDING.push((async () => {
 }
 { const ub = cutF(src, "trUbKeep"), uc = cutF(src, "trUbClose"), un = cutF(src, "trUnbind");
   ok("帳戶解除沿用 trUnbind(設計稽核 M3、程式稽核 P1-4):帳戶 id 進來時標題換 macct.ubAsk*／namedTitle、沒部位用 macct.ubX0;多帳戶一律送帶 account 的 credentials_remove／close_then_unbind(含券商、雲端;P2-4、P2-8),clear_book 照 unbind_clears_book;成功記 macct_removed",
-    /function trUnbind\(opener, acctId\)/.test(src) && /macct\.ubAsk1/.test(un) && /t\("macct\.ubX0", \{ name: an \}\)/.test(un) && /named\(trUbTitle\("tr\.ub\.closedTitle", p\.n\)\)/.test(un)
+    /function trUnbind\(opener, acctId, refused\)/.test(src) && /macct\.ubAsk1/.test(un) && /t\("macct\.ubX0", \{ name: an \}\)/.test(un) && /named\(trUbTitle\("tr\.ub\.closedTitle", p\.n\)\)/.test(un)
     && /const multi = trMulti\(trReport\(\)\), acctArgs = \{ account: id, \.\.\.clear \};/.test(ub) && /const res = multi \? \(cloud \? await trSend\(S, "credentials_remove", acctArgs\) : await S\.api\.tradeSend\("credentials_remove", acctArgs\)\)/.test(ub)
     && /if \(multi\) trackEvent\("macct_removed", \{ close: cloud \? "c_n" : "l_n" \}\);/.test(ub) && /\.\.\.\(multi \? \{ account: id \} : \{ env: trEnvNames\(id\) \}\)/.test(uc)
     && /if \(multi && res && res\.ok && !retry\) trackEvent\("macct_removed", \{ close: cloud \? "c_y" : "l_y" \}\);/.test(uc)
@@ -1022,6 +1022,38 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     /trLensRun\(sc, trPaintHeadText, trPaintHeadText\), trHeadRaw\(\)/.test(head) && /trPaintScopeBtn\(b, state\)/.test(head) && /trSeenTick\(\)/.test(head) && /trPaintAcctTrig\(\)/.test(head)
     && !/trPaintScopeBtn|trSeenTick|trPaintAcctTrig|trCtproOffRows|envUnreachAlert/.test(text) && /trAcctHeadTail\(hr, state\)/.test(text)
     && /if \(sc\) trLensRun\(sc, trPaintTab, trPaintTab\); else trPaintTab\(\);/.test(paint) && /S\.sig\.pos = S\.sig\.assets = S\.sig\.hist = null/.test(setS));
+}
+
+// ── 機器說平不了(close_then_unbind=…):解除框換成不能平倉那一態,還是原本那個帳戶(稽核 hl-api-shell-026-b2 P2-2)──
+{ const NOWS = Date.now() / 1000, POS = { BTCUSDT: { side: "long", size: 0.01, mark_price: 100000 } }, sent = [], boxes = [], ctx = { v: "unsupported" };
+  const venue = (id, x) => Object.assign({ ok: true, equity: 100, positions: POS }, id.startsWith("hyperliquid") ? { api_wallet: { agent_check: x || "unknown" } } : {});
+  const report = (ids, multi, x) => Object.assign({ can_close_unbind: true, close_unbind_manual: [], unbind_clears_book: true,
+    venues: Object.fromEntries(ids.map((id) => [id, { credentials: true, pair: true, order: true, account: true }])),
+    account: { read_at: NOWS, venues: Object.fromEntries(ids.map((id) => [id, venue(id, x)])) } },
+    multi ? { trade_accounts: ids.map((id) => ({ id, name: "名" + id, bound: true, halt: {} })) } : {});
+  const T = { env: "local", open: true, ub: null, sig: {}, edits: {}, st: {}, api: { tradeSend: async (cmd, args) => { sent.push([cmd, args]); return { ok: true, result: cmd === "close_then_unbind" ? "close_then_unbind=" + ctx.v : "ok" }; } } };
+  const env = { TR: T, trReport: () => T.st.report, trVenueId: () => trVenueIds(T.st.report)[0], trVenueLabel: (v) => trAcctVenue(v), trPadLatin: (x) => x, trTidyZh: (x) => x, trLiveEntry, trMs, trReleaseRows, trUbRowsEl: (rows) => ({ rows }),
+    trMulti, trAcctName, trAcctVenue, trHlNoSign, trTwBroker: (id) => id === "president", trRelTime: () => "08:45", trCtpLive: () => null, TR_UB_OPENER: { back: 1 }, CAPITAL: "capital", PAPER: "paper", TR_STALE_MS: 600000,
+    confirmBox: (o) => { boxes.push(o); }, trUbMark: (o) => o, trUbShow: (S) => { S.ub.box = true; }, trEnvNames: (id) => [id.toUpperCase() + "_KEY"], trackEvent() {}, trackFeature() {}, trPaintSet() {}, trPollSoon() {}, trAlert() {}, trSendError: () => "", delClose() {}, $: () => ({ focus() {} }), window: { blave: {} } };
+  const F = new Function(...Object.keys(env), ["trUbPositions", "trUbKind", "trUbTitle", "trUbSay", "trUbVenue", "trUbApp", "trUnbind"].map((n) => cutF(src, n)).join("\n")
+    + "\n" + ["trUbKeep", "trUbClose"].map((n) => "async " + cutF(src, n)).join("\n") + "\nreturn { trUnbind, trUbClose, trUbKind };")(...Object.values(env));
+  // 開框 → 按〔平倉並解除〕→ 機器回 v → 重開的框按主鈕;回 [第一個框, 重開的框, 主鈕送出的]
+  const go = async (r, id, v) => { T.st.report = r; T.ub = null; boxes.length = sent.length = 0; ctx.v = v; F.trUnbind({}, id);
+    if (!boxes[0].alt) return [boxes[0]]; await boxes[0].alt.onOk(); const b = boxes[1]; if (!b) return [boxes[0]]; await b.onOk(); return [boxes[0], b, sent[sent.length - 1]]; };
+  PENDING.push((async () => {
+    const A2 = "hyperliquid__a2", two = report(["binance", A2], true), has = (b, k) => b.lines.some((x) => String(x).indexOf(k) === 0), bad = [];
+    for (const v of ["unsupported", "capital_manual", "market_closed"]) { const [a, b, s] = await go(two, A2, v);
+      if (!(a.alt && b && !b.alt && b.title.includes("名" + A2) && s[0] === "credentials_remove" && s[1].account === A2 && b.opener === env.TR_UB_OPENER)) bad.push([v, b && b.title, !!(b && b.alt), s]); }
+    ok("多帳戶解除第二個帳戶、機器說平不了:重開的框還是那個帳戶(標題有名字、主鈕送出它),不再給〔平倉並解除〕", !bad.length, bad);
+    const [, one, sOne] = await go(report(["hyperliquid"]), null, "unsupported");
+    ok("單帳戶也一樣:重開的框說平不了、去哪裡處理,沒有第二次〔平倉並解除〕;標題照舊不帶名字", !!one && !one.alt && has(one, "tr.ub.cantBlave") && has(one, "tr.ub.keepOld") && !/macct/.test(one.title) && J(sOne[1].env) === J(["HYPERLIQUID_KEY"]), one);
+    const [, cap] = await go(report(["binance"]), null, "capital_manual"), [, cl] = await go(report(["binance"]), null, "market_closed");
+    ok("…三種回覆各講自己的原因:群益要自己平、休市", !!cap && has(cap, "tr.ub.cantClose") && !!cl && has(cl, "tr.ub.closedWhenN"), [cap, cl]);
+    const [pl, again] = await go(report(["binance", A2], true, "plain"), A2, "unsupported");
+    ok("明文私鑰一開始就不給〔平倉並解除〕,原因講明文", !pl.alt && !again && has(pl, "tr.hl.haltPlain") && has(pl, "tr.ub.keepOld"), pl);
+    const tag = (c) => Object.assign(report(["hyperliquid"], false, c), { halt: { halted: true, reason: "Hyperliquid (hyperliquid): x [hl_key_plain]" } });
+    ok("…讀數先於停單原因:重新連接好了、停單原因還寫著明文 → 照樣給平倉鈕;還沒讀到才看停單原因", F.trUbKind(tag("ok"), "hyperliquid").kind === "ask" && F.trUbKind(tag("unknown"), "hyperliquid").kind === "cant");
+  })().catch((e) => ok("解除框測試沒丟例外 " + e.stack, false)));
 }
 
 Promise.all(PENDING).then(() => { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); });
