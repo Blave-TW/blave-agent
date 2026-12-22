@@ -1553,7 +1553,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       // 0.1.58 R1:停用條件多了「還沒讀到帳」,原因句重算中優先
       && /const catchOff = recomputing \|\| !plan0;/.test(start)
       // 0.1.62(spec 0162 a-start-catch §2–3):重算中 → 讀帳失敗 → 等交易所回報部位 → 還沒讀到帳 → 等訊號,原因句各一種
-      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: trUnrouted\(r\)\.length \? t\("tr\.opt\.catchAfterSave"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trPosErrId\(r\)\) \}\)\)\n\s*: posWait \? waitWhy\(t\("sp\.posPending"\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \? t\("tr\.opt\.catchNeedRead"\) : sigFail \? trStartFailWhy\(sigFail\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
+      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: trUnrouted\(r\)\.length \? t\("tr\.opt\.catchAfterSave"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trStartAny\(r, trPosErrId\)\) \}\)\)\n\s*: posWait \? waitWhy\(t\("sp\.posPending"\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \|\| kind === "read" \? t\("tr\.opt\.catchNeedRead"\) : sigFail \? trStartFailWhy\(sigFail\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
       // 0.1.71 留存 P1 §1:等訊號時有策略在報錯 → 講是哪支＋鈕,不轉圈(行為在 check_shell_start_box.js)
       && /const sigFail = sigWait \? trStartFail\(r\) : null;/.test(start)
       // 0.1.60 讀到帳、等訊號:轉圈＋正在算、1 分鐘後逾時句＋〔重新整理〕;0.1.62 等快照同一套(行為在 check_shell_start_box.js)

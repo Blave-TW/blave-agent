@@ -4970,11 +4970,17 @@ const TR_CHANGED_ARM_MS = 600;
    讀到帳、等訊號那一段(spec add-then-start-0160 補記):框開著時 2 秒讀一次(trPoll 看 trStartWaitOn)、最多 1 分鐘,到了還算不出就原地換成逾時那句 */
 const TR_START_POLL_MS = 2000, TR_START_WAIT_MS = 60000;
 /* 補齊列不出單的原因(重畫時比這個,換了就原地重畫):rc 重算中、err 讀帳失敗、lag 等交易所回報部位、read 還沒讀到帳、sig 等訊號 */
-function trStartKind(r) {
-  if (trRecomputing(r)) return "rc";
+function trStartKind(r) { return trRecomputing(r) ? "rc" : trStartAny(r, trStartUnread) || "sig"; }
+function trStartUnread(r) {
   if (trPosErrId(r)) return "err";
-  if (trVenueIds(r).some((id) => trPosPending(trLiveEntry(r, id)))) return "lag";
-  return !trHasAccount(r) || trPosUnread(r) ? "read" : "sig";
+  if (trPosLagId(r)) return "lag";
+  return !trHasAccount(r) || trPosUnread(r) ? "read" : null;
+}
+function trPosLagId(r) { return trVenueIds(r).find((id) => trPosPending(trLiveEntry(r, id))) || null; }
+// 整台的框:在每個會起來的帳戶視圖上問,回第一個有答案的;其他框照那一份報告(= 網頁 pfCatchAny)
+function trStartAny(r, fn) {
+  const l = r && !r.__acct ? trWholeEach(r, (x) => (x ? fn(x) : null)) : null;
+  return l && l.length ? l.find(Boolean) || null : fn(r);
 }
 function trStartWaitOn(nowMs) { const w = TR.startUnread; return !!w && !!w.until && !w.late && nowMs < w.until && typeof delCtx !== "undefined" && delCtx === w.ctx; }
 function trStartReadRefresh() {
@@ -5129,7 +5135,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
      送單後等交易所回報部位(SnapshotLag,spec 0162 a-start-catch §2)同一套:轉圈＋「等永豐回報中…」、逾時句講哪一家沒回報。
      讀帳失敗(§3)不轉圈、不 2 秒一讀(不一定會自己好),下一份報告讀成功由 trStartReadRefresh 重畫。
      原因句本身就是停用的原因;轉圈 aria-hidden,字進 aria-describedby */
-  const vName = (id) => trPadLatin(trVenueLabel(id, true)), lagId = kind === "lag" ? trVenueIds(r).find((id) => trPosPending(trLiveEntry(r, id))) : null;
+  const vName = (id) => trPadLatin(trVenueLabel(id, true)), lagId = kind === "lag" ? trStartAny(r, trPosLagId) : null;
   const sigWait = kind === "sig" && !plan0, posWait = kind === "lag";
   const wt = sigWait || posWait ? wait || { until: Date.now() + TR_START_WAIT_MS, late: false } : null;
   const waitWhy = (busy, late) => {
@@ -5146,9 +5152,9 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   if (sigFail) trackFeature("start_sig_fail");
   const catchWhy = recomputing ? t("tr.cloud.recomputing")
     : trUnrouted(r).length ? t("tr.opt.catchAfterSave")
-    : kind === "err" ? trTidyZh(t("tr.opt.catchReadErr", { venue: vName(trPosErrId(r)) }))
+    : kind === "err" ? trTidyZh(t("tr.opt.catchReadErr", { venue: vName(trStartAny(r, trPosErrId)) }))
     : posWait ? waitWhy(t("sp.posPending"), trTidyZh(t("tr.opt.catchPosLate", { venue: vName(lagId) })))
-    : !read ? t("tr.opt.catchNeedRead") : sigFail ? trStartFailWhy(sigFail) : sigWait ? waitWhy(t("tr.opt.catchComputing"), t("tr.opt.catchLate")) : null;
+    : !read || kind === "read" ? t("tr.opt.catchNeedRead") : sigFail ? trStartFailWhy(sigFail) : sigWait ? waitWhy(t("tr.opt.catchComputing"), t("tr.opt.catchLate")) : null;
   // 開框時補齊因為部位未知停用(spec 0162 §6;feature_used 沒有 prop,拆兩個名字)。重畫不算
   if (!changed && !refresh && (kind === "lag" || kind === "err")) trackFeature(kind === "lag" ? "start_pos_lag" : "start_pos_err");
   const pre = pre0 || (preCatch ? "catch" : "wait");
