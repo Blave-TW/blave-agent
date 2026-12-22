@@ -498,6 +498,8 @@ def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
     """Last few order failures, for the workspace page — a reconciler that
     fails silently in a tmux log is indistinguishable from one that never
     tried (measured UX complaint). Best-effort; keeps the newest 5.
+    No lock on the file, on purpose: two processes writing in the same instant can lose one row of a notice, never an
+    order or the book; a rejection comes back next round, and a machine-wide close writes its missing rows at the end.
     `extra` adds fields (e.g. kind/symbols for the platform to route on).
     repeat=True (a throttled repeat, _order_error_fresh): the newest row of this
     symbol + exchange + reason gets last_at and count instead of a new row; none (pushed out of
@@ -883,7 +885,9 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
         return
     sign = (float(entry['sign']) if entry.get('sign') in (1, -1)
             else 1.0 if float(entry.get('signed_diff') or 0) >= 0 else -1.0)
-    leg = {'signed_diff': round(sign * qty * price, 2), 'reduce_only': bool(entry.get('reduce_only')),
+    lots = venue_traits.has(venue_of(entry.get('venue')), 'native_units')   # a lots book counts lots, not a notional
+    leg = {'signed_diff': sign * qty if lots else round(sign * qty * price, 2),
+           'reduce_only': bool(entry.get('reduce_only')),
            'fill_price': price, 'executed_qty': qty, 'exchange': entry.get('venue'),
            'signed_qty': sign * qty}
     if float(entry.get('netted_room') or 0) > 0:
@@ -898,6 +902,13 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
         'unconfirmed_park_id': pid, 'resolved_by': source}, strict=True)
     guard.audit('order_unconfirmed_booked', symbol=key, park_id=pid,
                 executed_qty=qty, avg_price=price, source=source)
+
+
+def _other_accounts_park(entry):
+    """A parked order of another account without a number: those share state/order_unconfirmed.json. This process has
+    no key to ask about it, and its symbol is not held here. Rows with no venue, and one-account machines: this one's."""
+    account, venue = os.environ.get('BLAVE_ACCOUNT'), entry.get('venue') if isinstance(entry, dict) else None
+    return bool(account and venue and venue_of(account) == account and venue != account)
 
 
 def _settle_parked(query=None, now=None, cancel=None):
@@ -942,6 +953,8 @@ def _settle_parked(query=None, now=None, cancel=None):
         return abs(float(entry.get('signed_diff') or 0)) if entry.get('reduce_only') else 0.0
 
     for pid, entry in rows.items():
+        if _other_accounts_park(entry):
+            continue
         key = entry.get('key') if isinstance(entry, dict) else None
         counted = False
         try:

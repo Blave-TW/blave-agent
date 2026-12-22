@@ -6133,8 +6133,8 @@ def parallel_rule(sink):
             "order, change order settings, or edit a strategy's files or `manager/portfolio_config.json`, read the "
             "exchange position and those files again — never act on what you read earlier in this turn. Only one "
             "conversation moves money at a time: a close script may wait up to 90 s for another one, so run order and "
-            "close scripts with a command timeout of at least 180000 ms (`manager/flatten.py`: at least 300000 ms — "
-            "it may also wait for running executions and for the broker's position snapshot), and if the command comes back while still "
+            "close scripts with a command timeout of at least 180000 ms (`manager/flatten.py`: at least 300000 ms, "
+            "660000 ms on a machine with several exchange accounts — it may also wait for running executions and for the broker's position snapshot), and if the command comes back while still "
             "running, wait for it — never start it a second time. If it says another conversation is placing an order "
             "and nothing was sent, tell the user; do not retry in a loop.\n")
 

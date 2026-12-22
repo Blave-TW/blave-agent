@@ -680,6 +680,7 @@ def _send(api, obj, reports, fields):
     # would eat the settle margin if the guard counted from it
     with _send_lock():
         _mark_order_sent(obj.productid)
+    guard.audit("order_attempt", **fields)
     resp = api.dtrade.order(obj)
     if not resp.issend:
         _request_snapshot_refresh()  # nothing went out: let the worker clear the marker's hold
