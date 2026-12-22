@@ -4485,7 +4485,7 @@ function trPressStopped(p, a) {
 }
 /* 三種證據(稽核 ma-ui-026 複審八):① 這個帳戶自己的 last_flatten 比按下新(平倉行程拿到鎖才寫;halt.close_id 在起平倉之前就寫了,不能用;
    多帳戶整台那份在各帳戶起來之前就寫了,也不用)。帶 request_id 的是「平倉後解除」,不是這一次。
-   ② 回條說 started,而且停了(already_running 可能是別的帳戶在平;重送回來的舊回條不記,見 trRun)。
+   ② 回條說 started,而且停了(already_running 可能是別的帳戶在平;api 說重複時舊回條不往上帶,見 trSend)。
    ③ 停了之後的一輪對帳:帳本全是 0、沒有要送的單、沒有結果不明的單。不看帳戶讀數:台灣期貨商的可能是舊的 */
 function trCloseOk(p, a) {
   const r = trWholeReport(), x = a || r, f = x.last_flatten; if (!a && trMulti(r)) return false;
@@ -4502,8 +4502,16 @@ function trFlatSince(p, r, a) {
 // 畫哪一句("" = 不寫)。「可能已執行」那句(p.maybe)不換字
 function trStopText(p, text, a) {
   if (!p || p.cmd !== "close_all") return text;
-  return trCloseOk(p, a) ? "" : p.maybe || !trPressStopped(p, a) ? text : t("tr.ov.evCloseAllFailAny");
+  return trCloseOk(p, a) ? "" : p.maybe || !trPressStopped(p, a) ? text : trCloseBusy(p, a) ? "" : t("tr.ov.evCloseAllFailAny");
 }
+/* 按下之前的那一次平倉還在跑,或在按下之後做完、平掉了、而且從它開始就一直停著(中間啟動過會重開部位;整台平倉遇到正在平的帳戶會記 not_run,ok:false):不寫「平倉沒有完成」,也不當這一次的證據,
+   紀錄留著。十分鐘沒有結果當成中途死掉 */
+function trCloseBusy(p, a) {
+  const x = a || trWholeReport(), f = x.last_flatten, h = x.halt; if (!f || f.request_id || (!a && trMulti(trWholeReport()))) return false;
+  return f.done_at ? f.ok === true && trMs(f.done_at) > trPressMs(p) && !!h && h.halted === true && trMs(h.at) <= trMs(f.started_at) : trMs(f.started_at) > trPressMs(p) - p.at + Date.now() - TR_STALE_MS;
+}
+// 平倉被 api 當成重複:只補了暫停,這次平倉沒有排進去(trSend)
+function trCloseMissed(cmd, res) { return cmd === "close_all" && !!res && res.ok === true && res.duplicate === true; }
 // 平倉那一則還寫著(e = 那則紀錄,p = 現在要寫或要收的):別的暫停成功、失敗都不蓋它
 function trCloseSaid(e, p) { return !!e && e.cmd === "close_all" && p.want === "halted" && p.cmd !== "close_all"; }
 // 這次暫停蓋掉的、還在等的啟動(前一次暫停蓋掉的也算)
@@ -4573,7 +4581,8 @@ async function trSend(S, cmd, args, intent, stops) {
        等回條時這裡又按了啟動就不補(稽核 ma-ui-026 八-1) */
     if (res && res.duplicate === true && (cmd === "halt" || cmd === "close_all") && trStartSeq(S, args && args.account) === starts) {
       const again = await S.api.tradeSend("halt", args && args.account ? { account: args.account } : {}, null, null, stops);
-      if (cmd === "halt" || !again || !again.ok) res = Object.assign({}, again, { duplicate: true }, cmd === "close_all" ? { requestId: res.requestId } : {});
+      // 平倉:停到了也留著 duplicate,讓上面知道這次平倉沒有排進去(trCloseMissed);舊回條的結果不往上帶
+      res = cmd === "halt" ? again || res : again && again.ok ? { ok: true, duplicate: true } : Object.assign({}, again, { duplicate: true });
     }
     /* 每一個雲端寫入都開窗,不只存金額:halt / resume / close_all 的結果一樣只出現在下一份報告裡,
        而 C.pending 那條路只是叫畫面每 2.5 秒問主行程手上那一份,主行程照舊 15 秒才去抓一次——同一個病。
@@ -4582,7 +4591,7 @@ async function trSend(S, cmd, args, intent, stops) {
     /* 指令成功 = 事件流多了一筆(暫停 / 恢復 / 連接…):總覽那份 60 秒快取作廢,下一次畫總覽就重讀。
        不作廢的話剛按完「啟動,等新訊號才進場」,事件清單最新一筆還停在上一次(e2e 0.1.8 #76) */
     if (res && res.ok && S.ov) S.ov.at = 0;
-    if ((res && res.ok) || trKindOf(res) === "rejected") delete S.reqIds[key];
+    if ((res && res.ok) || trKindOf(res) === "rejected" || (cmd === "close_all" && res && res.duplicate)) delete S.reqIds[key];
     else if (res && typeof res.requestId === "string") { S.reqIds[key] = res.requestId; (S.reqAt = S.reqAt || {})[key] = sentAt; }
     return res;
   })();
@@ -4611,6 +4620,7 @@ async function trRun(want, steps, cmd) {
      這個槽:先按平倉、再按暫停 → 暫停收斂、鈕變「啟動」,而平倉其實沒送出去、部位還在——沒有這一句,畫面上零提示。
      綁自己那一則(alertPress):有平倉的證據才收,不會被別人的收斂順手清掉。 */
   if (want === "halted" && res && !res.ok && trKindOf(res) === "unknown") mine.maybe = true;
+  if (trCloseMissed(mine.cmd, res)) { trAlert(t("tr.ov.evCloseAllFailAny"), "halted", S); S.alertPress = mine; }
   if (S.pending !== mine) {
     if (mine.cmd === "close_all" && !(res && res.ok)) { trAlert(trSendError(res, "stop", S.env), "halted", S); S.alertPress = mine; }
   } else {
@@ -4620,7 +4630,7 @@ async function trRun(want, steps, cmd) {
     // 標頭照舊是「已暫停」+「確認帳戶」那一題,不另寫一句(同網頁);讀屏把那一題唸一次(按了啟動卻沒動,不能靜悄悄)
     if (held) { S.pending = null; delete S.reqIds[mine.cmd]; }
     else if (res && res.ok) {
-      mine.acked = true; mine.ackedAt = Date.now(); if (!res.duplicate) mine.result = res.result;
+      mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result;
       if (want === "running" && typeof presFirstDone === "function") presFirstDone();   // 第一次真錢啟動的說明:啟動 ack 成功才記成看過   // 機器收下了(「暫停中…」照樣停用到收斂或逾時,trHaltInFlight)
       // 常駐程式沒在跑時的 halt 只是排進佇列(下次啟動才吃):沒有東西在交易,不必等狀態。
       // **只信本機那條路**:雲端的 result 是用戶主機寫的字典,照它清 pending 等於讓策略碼把過場態關掉
@@ -8534,7 +8544,7 @@ async function trAcctDo(a, cmd, args, after) {
   const err = (want) => trAcctSaySet(S, a ? a.id : null, trAcctRefuseText(res, stop ? "stop" : "save"), want, want && mine);
   if (res && res.ok) {
     // 常駐程式沒在跑時的暫停只排進佇列(只信本機):沒有東西在交易,不必等
-    if (stop) { mine.acked = true; mine.ackedAt = Date.now(); if (!res.duplicate) mine.result = res.result; if (S.env === "local" && res.result && res.result.queued && trSlot(S, a.id) === mine) trSlotSet(S, a.id, null); }
+    if (stop) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result; if (trCloseMissed(cmd, res)) trAcctSaySet(S, a.id, t("tr.ov.evCloseAllFailAny"), "halted", mine); if (S.env === "local" && res.result && res.result.queued && trSlot(S, a.id) === mine) trSlotSet(S, a.id, null); }
     if (after) after(res);
   } else if (!stop) err();
   else {
