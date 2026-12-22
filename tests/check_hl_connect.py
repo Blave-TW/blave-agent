@@ -29,6 +29,8 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     refused SINGLE_ONLY, the other exchange untouched, the approved wallet still to be revoked
   M only the paper account, off the list, a cloud machine: waiting, expired, refused or failed it stays as it is; bound,
     Hyperliquid takes its place (one account, paused); a Windows cloud machine refuses
+  X a main wallet's key in .env: close-then-unbind answers unsupported and starts nothing; the unbind leaves the key in no
+    file and no wallet to revoke
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
 
@@ -1251,6 +1253,67 @@ with open(P("manager", "accounts.json"), "w") as fh:
 r = connect(can_add=False)
 check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:"), "M a machine that keeps several accounts cannot swap one: refused", r)
 os.remove(CONFIG)
+
+# ── X a main wallet's private key in .env (Wei 2026-12-22: the user is asked to move to a new wallet) ──────────────
+PLAIN = "0x" + "5e" * 32   # test-only
+_stubs = {n: getattr(cl, n) for n in ("_flatten_supports_unbind", "_flatten_takes_account", "_close_all", "_close_account")}
+CLOSES = []
+
+
+def _closes(name):
+    def run_(*a, **k):
+        CLOSES.append(name)
+        return "close_all=started"
+    return run_
+
+
+cl._flatten_supports_unbind = cl._flatten_takes_account = lambda *a: True
+cl._close_all, cl._close_account = _closes("all"), _closes("account")
+
+
+def files_with(text):
+    out = []
+    for folder, _, names in os.walk(P()):
+        for n in names:
+            with open(os.path.join(folder, n), "rb") as fh:
+                if text.encode() in fh.read():
+                    out.append(os.path.relpath(os.path.join(folder, n), P()))
+    return out
+
+
+HL_ENV = ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]
+UNBIND_MARK = P("state", "unbind_after_close.json")
+for label, secret in (("its key in plain", PLAIN), ("a marker naming the main address", f"vault:{MAIN}")):
+    machine(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY={secret}\n")
+    env = raw(P(".env"))
+    r = cl.dispatch({"cmd": "close_then_unbind", "args": {"env": HL_ENV, "request_id": "x1"}})
+    check(r == "close_then_unbind=unsupported" and not CLOSES and raw(P(".env")) == env and not os.path.exists(HALT)
+          and not os.path.exists(UNBIND_MARK), f"X {label}: nothing here can sign the close → unsupported, nothing started", (r, CLOSES))
+machine(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY={PLAIN}\n")
+had = files_with(PLAIN)
+cl.dispatch({"cmd": "credentials_remove", "args": {"env": HL_ENV}})
+check(had == [".env"] and not files_with(PLAIN) and not bound(), "X …unbound: the key is in no file of the workspace", (had, files_with(PLAIN)))
+check(not (load(PUBLIC).get("revocable") if os.path.exists(PUBLIC) else None) and revoke("hyperliquid") == "NO_ACCOUNT",
+      "X …and there is no wallet to revoke: none was authorized")
+machine(OKX + f"HYPERLIQUID__A2_API_KEY={MAIN}\nHYPERLIQUID__A2_SECRET_KEY={PLAIN}\n")
+with open(P("manager", "accounts.json"), "w") as fh:
+    json.dump({"accounts": {"okx": {"venue": "okx", "name": "O", "kind": "normal"},
+                            "hyperliquid__a2": {"venue": "hyperliquid", "name": "H", "kind": "normal"}}, "seq": 2}, fh)
+r = cl.dispatch({"cmd": "close_then_unbind", "args": {"account": "hyperliquid__a2", "request_id": "x2"}})
+check(r == "close_then_unbind=unsupported" and not CLOSES and not os.path.exists(UNBIND_MARK) and bound() == ["hyperliquid__a2", "okx"],
+      "X one of several accounts: the same", (r, CLOSES))
+cl.dispatch({"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}})
+check(not files_with(PLAIN) and bound() == ["okx"] and not (load(PUBLIC).get("revocable") if os.path.exists(PUBLIC) else None),
+      "X …unbound: its key in no file, no wallet to revoke, the other account stays", (files_with(PLAIN), bound()))
+machine()
+new = connect(can_add=False)
+hc.confirm_tick()
+r = cl.dispatch({"cmd": "close_then_unbind", "args": {"env": HL_ENV, "request_id": "x3"}})
+check(r.endswith("started") and CLOSES == ["all"], "X an account with its API wallet closes and unbinds as before", (r, CLOSES))
+for _n, _f in _stubs.items():
+    setattr(cl, _n, _f)
+with contextlib.suppress(FileNotFoundError):
+    os.remove(UNBIND_MARK)
 machine()
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
 

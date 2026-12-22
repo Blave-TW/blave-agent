@@ -99,7 +99,7 @@ AGENT_FOREIGN_TAG = "[hl_agent_foreign]"
 AGENT_GONE_TAG = "[hl_agent_gone]"
 KEY_PLAIN_TAG = "[hl_key_plain]"
 # spec §3.5 / §5.5; the tag stays last (notifications.md: the desktop reads the tag, not the words)
-MAIN_KEY_MSG = "存的是主錢包私鑰，Blave 沒有用它下單。請把它當作已外洩，到設定按「重新連接」。"
+MAIN_KEY_MSG = "存的是主錢包私鑰，Blave 不會用它下單。建議換到新錢包，到設定按「換錢包」。"
 AGENT_FOREIGN_MSG = "API 錢包不是這個 Hyperliquid 帳戶授權的，新單與平倉都送不出去。到設定按「重新連接」。"
 AGENT_GONE_MSG = "Hyperliquid 的 API 錢包已失效，新單與平倉都送不出去。到設定按「續期」。"
 KEY_PLAIN_MSG = "API 錢包的私鑰以明文存放，Blave 沒有用它下單。到設定按「重新連接」。"
@@ -920,7 +920,7 @@ def _env_main(env):
 
 def _plain_refusal(main, key, is_mainnet):
     """A plain (or malformed) HYPERLIQUID_SECRET_KEY is never signed. The main wallet's own key keeps its own words
-    (treat it as leaked, spec §3.2 M2); anything else is [hl_key_plain]. Raises, always."""
+    (move to a new wallet, Wei 2026-12-22); anything else is [hl_key_plain]. Raises, always."""
     kb = _key_bytes(key)
     if kb is not None:
         agent = _agent_address(kb)

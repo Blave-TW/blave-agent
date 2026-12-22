@@ -8307,6 +8307,8 @@ def _cmd_account_close_then_unbind(acct, args):
         return p + "already_running"
     if cur and rid and cur.get("request_id") == rid and cur.get("account") == acct:
         return p + "held"
+    if venue_traits.venue_of(acct) == HL and not hyperliquid_connect.can_close(acct):
+        return p + "unsupported"
     if _account_flatten_busy(acct):
         return p + "flatten_busy"
     rid = rid or uuid.uuid4().hex[:16]
@@ -8348,7 +8350,8 @@ def _cmd_close_then_unbind(args):
                          and unbinds with the rest once they are flat
       flatten_busy     — another close-all holds the flatten lock: nothing done
       not_bound        — none of these venues is bound (already unbound): nothing done
-      unsupported      — the workspace's flatten.py predates this: nothing done
+      unsupported      — the workspace's flatten.py predates this, or a Hyperliquid account whose
+                         saved key signs nothing (a main wallet's, a plain one): nothing done
     plus close_all's own states through the same path (restart_stopped: prefix included)."""
     if "account" in args:
         if not _multi_account():
@@ -8379,6 +8382,8 @@ def _cmd_close_then_unbind(args):
     scope = ids & bound
     if not scope:
         return p + "not_bound"
+    if any(venue_traits.venue_of(i) == HL and not hyperliquid_connect.can_close(i) for i in scope):
+        return p + "unsupported"
     # 群益 under this identity is kept, as if the user chose keep-and-unbind for it (Wei 2026-11-05,
     # unbind-consistency §5 step 1): the others close, and once they are flat every venue in
     # `scope` unbinds together. Only 群益 alone has nothing to close → keep-and-unbind only.

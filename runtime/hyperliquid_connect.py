@@ -162,6 +162,12 @@ def _bound_rows():
             if p.get("SECRET_KEY", "").startswith("vault:") and _ADDR_RE.fullmatch(p["SECRET_KEY"][6:])}
 
 
+def can_close(account):
+    """Whether .env binds this account by an API wallet: a plain key, and the main wallet's own, sign nothing
+    (lib/hl_sign), so no close can go out. Raises when .env cannot be read."""
+    return any(r["account"] == account and agent != r["main"] for agent, r in _bound_rows().items())
+
+
 def repair_public():
     """A public file that is there but not a JSON object (a power cut, an edit by hand) stops every Hyperliquid account
     here from signing, with no pause and no notice, and a renewal too: it is replaced by one built from .env, each
