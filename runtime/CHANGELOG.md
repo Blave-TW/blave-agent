@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 公開檔壞掉時重建,寫到一半失敗不再留下半份或多餘的備份**:`repair_public` 的備份改走 `atomic_file.replacing`,新檔寫不進去就把這次的備份拿掉。原檔本來就不會丟;原本磁碟滿時每一輪確認都多留一份。測試 `tests/check_hl_connect.py` P、`tests/check_runtime_atomic_file.py`。
 - **「平倉後解除」剛平完就按整台「暫停並關閉部位」,不再等 300 秒後誤報解除失敗(稽核 ma-ui-026-2026-12-22 九-4)**:整台那支會把帶 `request_id` 的結果蓋掉。`manager/flatten.py` 改成把被蓋掉那份的結論放進新結果的 `prior`(只加不改),`unbind_after_close_tick` 兩份都說平了才解除,任一份失敗或結果不明就停住、金鑰不刪。舊的 `flatten.py` 沒有 `prior`,照舊。測試 `tests/check_close_then_unbind.py`、`tests/check_multi_account_listener.py` F2。
 - **雲端 Windows:兩支平倉同時跑時各寫各的輸出檔(同稽核 九-5)**:一個帳戶的寫 `state/flatten.<帳戶 id>.log.out`／`.err`,`--venues` 的寫 `flatten.venues.log.*`,整台的照舊。原本共用一組,第二支可能起不來、回條卻是 `started`。還沒在 Windows 機上量過。測試 `tests/check_capital_flatten_identity.py`。
 - **按平倉時一家交易所都沒讀到(例如 `.env` 讀不到)不再記成 `ok:true`(同稽核 九-3)**:單帳戶、多帳戶都記 `ok:false`、寫一筆 `order_errors`,暫停留著;金鑰檔讀得到、裡面沒有任何交易所的只記 `ok:false`,不寫錯誤(沒有部位可講)。測試 `tests/check_close_then_unbind.py`、`tests/check_multi_account_replay.py`。

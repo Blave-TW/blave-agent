@@ -183,7 +183,7 @@ def repair_public():
     here from signing, with no pause and no notice, and a renewal too: it is replaced by one built from .env, each
     bound account's row and this process's network, so a key still in the store signs again without a renewal. The
     broken file stays beside it. Lost with it: the short code, `retired`, `revocable`, connects waiting for a signature.
-    Raises when .env does not read or a write fails: nothing is replaced."""
+    Raises when .env does not read or a write fails: nothing is replaced, no copy is left."""
     if _broken("public") is None:
         return False
     cl = _cl()
@@ -194,10 +194,14 @@ def repair_public():
             return False
         pub = {"v": 1, "keys": _bound_rows(), "pending": {}, "retired": [], "network": network()}
         _short(pub)
-        with os.fdopen(os.open(_aside(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600),
-                       "wb") as f:
+        copy = _aside(path)
+        with atomic_file.replacing(copy, "wb", perm=0o600) as f:
             f.write(data)
-        _write(path, pub, False)   # replaced, never missing in between: no file is not a broken one
+        try:
+            _write(path, pub, False)   # replaced, never missing in between: no file is not a broken one
+        except BaseException:
+            os.remove(copy)   # the broken file is still in its place, and this is tried again every tick
+            raise
     cl._log(f"hyperliquid public file was not a JSON object ({len(data)} bytes): kept aside, rebuilt from .env with "
             f"{len(pub['keys'])} account(s)")
     if _LOCAL["on_secrets"] and _LOCAL["vault"]["keys"]:

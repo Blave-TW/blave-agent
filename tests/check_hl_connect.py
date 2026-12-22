@@ -899,6 +899,56 @@ for i, junk in enumerate((b"{", b"", b"[]", b"\xff\xfe{", b'{"v": 1, "keys": {')
     check(len(kept()) == i + 1 and raw(os.path.join(CRED, kept()[-1])) is not None
           and sorted(raw(os.path.join(CRED, x)) for x in kept()) == sorted((b"{", b"", b"[]", b"\xff\xfe{", b'{"v": 1, "keys": {')[:i + 1]),
           "P …the broken file is kept as it was, an earlier one not written over", kept())
+# the disk fails while the copy is written, or while the new file is: the broken one stays as it was, and no half or
+# spare copy is left (the tick tries again every time)
+two_accounts()
+_dir, _dump, _open, _fdopen = set(os.listdir(CRED)), hc.json.dump, os.open, os.fdopen
+
+
+class _Full:
+    """A file object whose write fails half way: the disk is full."""
+    def __init__(self, fh):
+        self.fh = fh
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.fh.close()
+
+    def write(self, data):
+        self.fh.write(data[:1])
+        raise OSError(28, "No space left on device")
+
+    def close(self):
+        self.fh.close()
+
+
+for what in ("the copy", "the new file"):
+    write_public(b"{half")
+    names = {}
+    def _named_open(path, *a, **k):
+        fd = _open(path, *a, **k)
+        names[fd] = str(path)
+        return fd
+    def _failing(fd, *a, **k):
+        fh = _fdopen(fd, *a, **k)
+        copy = ".corrupt-" in names.get(fd, "")
+        return _Full(fh) if "hyperliquid_public.json" in names.get(fd, "") and copy is (what == "the copy") else fh
+    os.open, os.fdopen = _named_open, _failing
+    try:
+        got = None
+        try:
+            hc.repair_public()
+        except OSError as e:
+            got = e
+    finally:
+        os.open, os.fdopen = _open, _fdopen
+    check(got is not None and raw(PUBLIC) == b"{half" and set(os.listdir(CRED)) == _dir,
+          f"P {what} cannot be written: the broken file stays as it was, nothing half-written or spare beside it",
+          (got, raw(PUBLIC), sorted(set(os.listdir(CRED)) - _dir)))
+check(hc.repair_public() is True and isinstance(load(PUBLIC), dict), "P …and the next try, with room again, repairs it")
+B1, B2 = two_accounts()
 h = hc.hl_addresses()
 check(h and set(h["accounts"]) == {"hyperliquid", "hyperliquid__a2"} and h["accounts"]["hyperliquid__a2"]["agent"] == B2
       and {B1, B2} <= set(h["local"]), "P …the report lists both again", h)
