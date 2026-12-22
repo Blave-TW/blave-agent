@@ -151,14 +151,14 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // R2-1:每一次 trRun 都要把 cmd 記進意圖(平倉那趟的結果永遠要講,靠的就是這個標記);漏標的話 close_all 的失敗會被 B-4 的守衛吞掉
   ok("trRun 的呼叫點都帶 cmd:halt / close_all 字面;啟動那邊(trSaveStart)的意圖帶 o.cmd",
     /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /const mine = \{ want: "running", cmd: o\.cmd,[^\n]*trSlotSet\(S, acct, mine\);/.test(fn("trSaveStart"))
-    && /if \(mine\.cmd === "close_all" && !\(res && res\.ok\)\) trAlert\(trSendError\(res, "stop", S\.env\), null, S\);/.test(fn("trRun")));
+    && /if \(mine\.cmd === "close_all" && !\(res && res\.ok\)\) \{ trAlert\(trSendError\(res, "stop", S\.env\), "halted", S\); S\.alertPress = mine; \}/.test(fn("trRun")));
   // R2-5:兩層白名單是刻意的雙層防守(主行程一層、renderer 一層),但兩份要逐項相等——漂移了得有人紅
   { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
     const shipped = JSON.parse((mainSrc.match(/const CLOUD_SHIPPED = (\[[^\]]*\]);/) || [])[1] || "null");
     ok("renderer 的 ENV_CLOUD_CMDS 與主行程的 CLOUD_SHIPPED 逐項相等", Array.isArray(shipped) && JSON.stringify(ENV_CLOUD_CMDS) === JSON.stringify(shipped)); }
   /* 冪等(契約 §4):沒排進佇列的失敗與 ack 逾時之後再按 = 同一個意圖 → 沿用上一趟那顆 request_id;
      被接受 / 被主機拒絕 = 這一顆用完了,下一次換新的。不沿用的話,「429 其實前一次已經進去了」會變成 close_all 跑兩次。 */
-  { eval(fn("trStopMark")); eval(fn("trStopIdSpent")); eval("async " + fn("trSend"));
+  { eval(fn("trStopMark")); eval(fn("trStartSeq")); eval(fn("trStopIdSpent")); eval("async " + fn("trSend"));
     const rids = [], bag = { reqIds: {}, sending: {}, api: { tradeSend: async (cmd, args, rid) => { rids.push(rid); return reply; } } };
     let reply = { ok: false, error: "RATE_LIMITED", kind: "undelivered", requestId: "R1" };
     await trSend(bag, "close_all", {}); await trSend(bag, "close_all", {});
@@ -247,7 +247,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       TR.alertText === "tr.cloud.tooSoonStop" && JSON.stringify(segs) === JSON.stringify([{ t: "已暫停，停損也不執行" }, { t: " · " }, { t: "tr.cloud.tooSoonStop", c: "danger" }])
       && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /trDescSegs\(vis, alc\)\.forEach/.test((fn("trPaintHeadText") + fn("trPaintHead"))));
     ok("指令的失敗不另開 #tr-alert 那一行", node.hidden === true);
-    repaint(lost);
+    repaint(lost); repaint(okNow);
+    ok("B-1 讀不到雲端、又連回來:指令那一則照留,不蓋掉也不洗掉(稽核 ma-ui-026 八-3)", TR.alertText === "tr.cloud.tooSoonStop" && TR.alertSrc === "cmd" && TR.alertWant === "halted");
+    trAlert("", null, TR); repaint(lost);
     ok("B-1 讀不到雲端時照樣寫自己那一則、自己一行(#tr-alert;不畫進狀態句)", TR.alertText === "tr.cloud.unreach" && TR.alertSrc === "unreach" && node.hidden === false && trHeadAlert(TR) === "");
     repaint(okNow);
     ok("B-1 讀得到了,自己寫的那一則自己收掉", TR.alertText === "" && node.hidden === true);
@@ -255,7 +257,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
     TR_BAGS.cloud = TR;
-    eval(fn("trPendState")); eval(fn("trPauseProven")); eval(fn("trWholeDone")); eval(fn("trWholeAllStopped")); eval(fn("trWholeClear")); eval(fn("trDropStopIds")); eval(fn("trAcctPendCheck")); eval(fn("trPendingCheck"));
+    eval(fn("trPendState")); eval(fn("trPauseProven")); eval(fn("trWholeDone")); eval(fn("trWholeAllStopped")); eval(fn("trWholeClear")); eval(fn("trCloseSaid")); eval(fn("trAcctSay")); eval(fn("trDropStopIds")); eval(fn("trAcctPendCheck")); eval(fn("trPendingCheck"));
     trPendingCheck();
     ok("B-2 逾時:pending 與 reqIds 一起清,而且只說「結果不明」",
       TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "tr.cloud.cmdUnknown");
@@ -313,7 +315,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // 等的過程中主機停機:人要看到的是「它停了」,不是「我按的那個不知道怎樣」
   ok("trPendingCheck:雲端停機 → 直接清過場、不出「結果不明」;收斂了就把 request_id 一起清掉",
     /if \(cloud && envCloudKind\(TR\.st\) === "stopped"\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); return; \}/.test(fn("trPendingCheck"))
-    && /if \(pst === p\.want \|\| acctDone \|\| autoHalted \|\| noneUp\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); \}/.test(fn("trPendingCheck")));
+    && /if \(pst === p\.want \|\| acctDone \|\| autoHalted \|\| noneUp\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); if \(p\.want === "halted" && TR\.alertPress && TR\.alertPress\.cmd === "close_all"\) trWholeClear\(\); else trAlert\(""\); \}/.test(fn("trPendingCheck")));
   /* 逾時還沒收斂:雲端的 ack 只代表機器收下了,沒收斂多半是那份回報還沒送出來。
      這一條**只准**出「結果不明」——說「沒送到」就是叫一個暫停其實已經生效的人去交易所撤 key(規格 §1.3)。 */
   { const timeout = fn("trPendingCheck").slice(fn("trPendingCheck").indexOf("else if (Date.now() > p.until)"));

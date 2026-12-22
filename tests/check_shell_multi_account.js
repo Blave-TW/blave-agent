@@ -170,7 +170,7 @@ ok("設定 › 帳戶:單帳戶是只有一列的清單、多帳戶畫清單(trS
   const ctx = { document, TR_ACCT_LOGO: ["binance", "okx"], t: (k, v) => k + (v ? JSON.stringify(v) : ""), trVenueLabel: (v) => ({ okx: "OKX", binance: "Binance", capital: "群益" }[v] || v), LANG: "zh",
     trAcctList, trAcctStateHere, trAcctExit, trAcctWord, TR_ACCT_ACT_KEY: (0, eval)("(" + /const TR_ACCT_ACT_KEY = (\{[^}]*\});/.exec(src)[1] + ")"), trMulti, trCtpMulti, trAcctLegacy, TR_ACCT_MAX, CX_LOCAL_REAL: ["binance", "okx"], cxVenueOpen: () => true, CAPITAL: "capital",
     TR: { env: "cloud", cx: {} }, TR_ACCT_API: { ok: true }, trVenueId: () => "binance", trAcctCanAdd: () => false, trAcctRename() {}, trAcctKeyOpen() {}, trAcctStart() {}, trAcctPause() {}, trAcctUnbind() {}, trAcctConfirm() {}, cxRetest() {}, cxModalOpen() {}, CX_VENUES: { binance: {}, okx: {} }, cxCloudBehind: () => false, trAcctCloudFull: () => false, trHlRow: () => null, HYPERLIQUID: "hyperliquid", trHlBtnKey: () => "cx.hl.renew", cxHlOpen() {}, trTwFutVenue: (v) => v === "capital", trReadVenue: () => "群益" };
-  const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctCanRekey") + cutF(src, "trAcctVenShown") + cutF(src, "trAcctLogo") + cutF(src, "trAcctSay") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
+  const mkR = (c) => new Function(...Object.keys(c), cutF(src, "trEl") + cutF(src, "trAcctCanRekey") + cutF(src, "trAcctVenShown") + cutF(src, "trAcctLogo") + cutF(src, "trAcctSay") + cutF(src, "trStopText") + cutF(src, "trAcctRows") + "; return trAcctRows;")(...Object.values(c));
   const R = mkR(ctx);
   const rep = { trade_accounts: [{ id: "binance", name: "", bound: true, halt: {} }, { id: "okx__a2", name: "<script>x</script>", bound: true, halt: {} },
     { id: "okx__a3", name: "W".repeat(30), bound: true, halt: { halted: true, source: "reconciler" } }], daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: false, running: false }, okx__a3: { wanted: false, running: false } } } };
@@ -364,7 +364,7 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
   const ta = (h) => [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: h }];
   const env = { TR: T, trExecState: () => "running", trAlert: (x) => alerts.push(x), trRecAll: () => true, trUnrouted: () => [], trReport: () => (T.st && T.st.report) || {}, trBookHold: () => null, trHaltByUser: () => false,
     trMs: (x) => (typeof x === "number" ? x * 1000 : null), trClearRunIds() {}, envCloudKind: () => "running", t: globalThis.t, trAcctList, trAcctStateHere, trAcctRuns, trPaint() {} };
-  const F = new Function(...Object.keys(env), ["trPendState", "trPauseProven", "trWholeDone", "trWholeAllStopped", "trWholeClear", "trDropStopIds", "trPendingCheck", "trAcctPendCheck", "trAcctPendDone", "trSlot", "trSlotSet", "trAcctSaySet", "trSlotAlert"].map((n) => cutF(src, n)).join("\n") + "; return trPendingCheck;")(...Object.values(env));
+  const F = new Function(...Object.keys(env), ["trPendState", "trPauseProven", "trWholeDone", "trWholeAllStopped", "trWholeClear", "trCloseSaid", "trAcctSay", "trDropStopIds", "trPendingCheck", "trAcctPendCheck", "trAcctPendDone", "trSlot", "trSlotSet", "trAcctSaySet", "trSlotAlert"].map((n) => cutF(src, n)).join("\n") + "; return trPendingCheck;")(...Object.values(env));
   const at = 1_800_000_000_000, st = (h) => ({ alive: true, report: { trade_accounts: ta(h), daemon: { reconcilers: { binance: { running: true }, okx__a2: { running: true } } } } });
   T.pendBy = { okx__a2: { want: "running", acct: "okx__a2", at, until: at + 1e12 } }; T.st = st({ halted: true, source: "reconciler", at: at / 1000 - 60 }); F(); const kept = !!T.pendBy.okx__a2;
   T.st = st({ halted: true, source: "reconciler", at: at / 1000 + 5 }); F(); const cleared = !T.pendBy.okx__a2;
@@ -591,7 +591,7 @@ const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.in
   ok("#33 account.venues 沒有、trade_accounts[].account 有(舊回報):照它自己那一份", W(l3).trEquity() === 77 && pos(l3) === J({ SOLUSDT: 9 }), [W(l3).trEquity(), pos(l3)]); }
 // ── 程式稽核 r2 N2:trSend 的單飛與 request_id 分帳戶(真的跑 trSend)──
 PENDING.push((async () => {
-  const mkSend = () => new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "trStopMark", cutF(src, "trStopIdSpent") + "\nasync " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey, trStopMark);
+  const mkSend = () => new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "trStopMark", cutF(src, "trStopIdSpent") + cutF(src, "trStartSeq") + "\nasync " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey, trStopMark);
   const trSend = mkSend(), sent = []; let release;
   const S = { env: "cloud", sending: {}, reqIds: {}, api: { tradeSend: (cmd, args, rid) => { sent.push([cmd, args, rid]); return sent.length === 1 ? new Promise((r) => { release = r; }) : Promise.resolve({ ok: true }); } } };
   const pA = trSend(S, "halt", { account: "okx__a2", reason: "desktop ui" }), pW = trSend(S, "halt", { reason: "desktop ui" });
@@ -643,7 +643,7 @@ PENDING.push((async () => {
     trVenueLabel: (v) => v, trSendError: () => "GENERIC", trAcctNameClean, trTidyZh: (x) => x, trPadLatin: (x) => x, CX_VENUES: { okx: {} },
     trHaltSnap: () => ({ was: false }), trHaltFreeze: () => false, trIsPaper: () => false, trCtpLive: () => null, trCtpHeldText: () => "", trStartPending: () => false, trackFeature() {}, trCloudBox: (o) => o, trNoAmounts: () => false,
     trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun: (...a) => { env.ran = a; }, trAcctStateHere, trMulti, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; }, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, trKindOf: (r) => (r && r.kind) || "rejected" };
-  const F = new Function(...Object.keys(env), ["trOver", "trWholeOff", "trAcctRefuseText", "trAcctSay", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
+  const F = new Function(...Object.keys(env), ["trOver", "trWholeOff", "trCloseSaid", "trAcctRefuseText", "trAcctSay", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
     + "; return { trAcctDo, trAcctRename, trAskStop, trAcctStart };")(...Object.values(env));
   const A = { id: "okx__a2", name: "副", venue: "okx" };
   PENDING.push((async () => {
@@ -1045,11 +1045,11 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     venues: Object.fromEntries(ids.map((id) => [id, { credentials: true, pair: true, order: true, account: true }])),
     account: { read_at: NOWS, venues: Object.fromEntries(ids.map((id) => [id, venue(id, x)])) } },
     multi ? { trade_accounts: ids.map((id) => ({ id, name: "名" + id, bound: true, halt: {} })) } : {});
-  const T = { env: "local", open: true, ub: null, sig: {}, edits: {}, st: {}, api: { tradeSend: async (cmd, args) => { sent.push([cmd, args]); return { ok: true, result: cmd === "close_then_unbind" ? "close_then_unbind=" + ctx.v : "ok" }; } } };
-  const env = { TR: T, trReport: () => T.st.report, trVenueId: () => trVenueIds(T.st.report)[0], trVenueLabel: (v) => trAcctVenue(v), trPadLatin: (x) => x, trTidyZh: (x) => x, trLiveEntry, trMs, trReleaseRows, trUbRowsEl: (rows) => ({ rows }),
+  const T = { env: "local", open: true, ub: null, sig: {}, edits: {}, st: {}, reqIds: {}, api: { tradeSend: async (cmd, args) => { sent.push([cmd, args]); return { ok: true, result: cmd === "close_then_unbind" ? "close_then_unbind=" + ctx.v : "ok" }; } } };
+  const env = { TR: T, trReport: () => T.st.report, trVenueId: () => trVenueIds(T.st.report)[0], trSendKey: (c, a) => c + "|" + (a.account || ""), trVenueLabel: (v) => trAcctVenue(v), trPadLatin: (x) => x, trTidyZh: (x) => x, trLiveEntry, trMs, trReleaseRows, trUbRowsEl: (rows) => ({ rows }),
     trMulti, trAcctName, trAcctVenue, trHlNoSign, TR_HL_HALT: { hl_main_key: "tr.hl.haltMainKey", hl_key_plain: "tr.hl.haltPlain" }, trTwBroker: (id) => id === "president", trRelTime: () => "08:45", trCtpLive: () => null, TR_UB_OPENER: { back: 1 }, CAPITAL: "capital", PAPER: "paper", TR_STALE_MS: 600000,
     confirmBox: (o) => { boxes.push(o); }, trUbMark: (o) => o, trUbShow: (S) => { S.ub.box = true; }, trEnvNames: (id) => [id.toUpperCase() + "_KEY"], trackEvent() {}, trackFeature() {}, trPaintSet() {}, trPollSoon() {}, trAlert() {}, trSendError: () => "", delClose() {}, $: () => ({ focus() {} }), window: { blave: {} } };
-  const F = new Function(...Object.keys(env), ["trUbPositions", "trUbKind", "trUbTitle", "trUbSay", "trUbVenue", "trUbApp", "trUnbind", "trStopMark"].map((n) => cutF(src, n)).join("\n")
+  const F = new Function(...Object.keys(env), ["trUbPositions", "trUbKind", "trUbTitle", "trUbSay", "trUbVenue", "trUbApp", "trUnbind", "trStopMark", "trUbTell", "trAcctSaySet", "trWholeOff"].map((n) => cutF(src, n)).join("\n")
     + "\n" + ["trUbKeep", "trUbClose"].map((n) => "async " + cutF(src, n)).join("\n") + "\nreturn { trUnbind, trUbClose, trUbKind };")(...Object.values(env));
   // 開框 → 按〔平倉並解除〕→ 機器回 v → 重開的框按主鈕;回 [第一個框, 重開的框, 主鈕送出的]
   const go = async (r, id, v) => { T.st.report = r; T.ub = null; boxes.length = sent.length = 0; ctx.v = v; F.trUnbind({}, id);
