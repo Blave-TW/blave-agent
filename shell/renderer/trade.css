@@ -750,6 +750,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .pf-log-row .ts { width: 84px; }
   /* 一次只能連一個交易所,狀態帶已經寫了是哪一家:窄欄時這一欄是多餘的;單位同部位表收到表下一行 */
   .pf-log-row .ex, .pf-log-row .ccy:not(.lots) { display: none; }   /* 「口」不收:沒有單位的口數會被讀成錢 */
+  .pf-log.multi-ccy .pf-log-row .ccy { display: inline; }   /* 不只一種幣:表下那一行寫不下,留在列內 */
   .ex.is-acct { max-width: 96px; }
   .pf-log-row .ex.is-acct { display: block; }
   .pf-log { grid-template-columns: max-content max-content max-content max-content max-content; }   /* .ex 收起來,少一欄 */

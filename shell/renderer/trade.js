@@ -7655,16 +7655,24 @@ function trHistTipBtn(text, tip, fk) {
   b.addEventListener("click", () => { if (trHistTipAt === b && Date.now() - trHistTipOpened > 400) trHistTipHide(); else open(); });
   return b;
 }
+// 這筆單的金額是什麼幣:全部帳戶照單上那個帳戶的幣(原本那個可能是台幣帳戶);其他照看著的那個帳戶
+function trOrderCcy(r, o) {
+  const id = o.account || o.exchange;
+  if (!id || !trAllAccts(r)) return trUnit();
+  const e = trLiveEntry(r, id); return (e && e.currency) || trVenueCcy(trAcctVenue(id));
+}
 function trPaintHist() {
   const box = $("tr-hist"), r = trReport() || {};
   const orders = trOrdersShown(r).slice().reverse();
-  if (!trShould("hist", box, [orders, trUnit(), TR.list.map((x) => x.displayName), trMulti(r) && !r.__acct ? trAcctList(r).map((a) => [a.id, a.name]) : null])) return;
+  if (!trShould("hist", box, [orders, trUnit(), TR.list.map((x) => x.displayName), trMulti(r) && !r.__acct ? trAcctList(r).map((a) => [a.id, a.name, trOrderCcy(r, { account: a.id })]) : null])) return;
   const refocus = trPosFocusOf(box), tipWasOn = !!trHistTipAt;
   trHistTipHide();
   box.textContent = "";
   box.appendChild(trSec(trEl("span", "label", t("tr.recentOrders"))));
   if (!orders.length) { box.appendChild(trEl("div", "pf-state", t("tr.noOrders"))); return; }
   const byAcct = trMulti(r) && !r.__acct, log = trEl("div", byAcct ? "pf-log has-acct" : "pf-log");   // 全部帳戶:最後一欄寫帳戶名(= 網頁)
+  const ccyOf = (o) => (byAcct ? trOrderCcy(r, o) : trUnit()), money = orders.filter((o) => !trOrderLots(o)), ccys = [...new Set(money.map(ccyOf))];
+  if (ccys.length > 1) log.classList.add("multi-ccy");   // 窄欄不收列內的幣別(表下一行只寫得下一種)
   orders.forEach((o) => {
     if (!o || typeof o !== "object") return;
     // fill_state:runtime portfolio_reporter.pair_unconfirmed_orders 配好的(各表面同一份規則,這裡只照著畫)
@@ -7702,8 +7710,8 @@ function trPaintHist() {
       const val = trFmt(hasFill ? fill : target);
       amt.textContent = val == null ? "—" : val;
       if (val != null) {
-        if (trUnit()) amt.appendChild(trEl("span", "ccy", trUnit()));
-        if (hasFill && target > 0 && trFmt(target) !== val) amt.title = t("tr.orderTarget", { amount: trWithUnit(trFmt(target)) });
+        const ccy = ccyOf(o); if (ccy) amt.appendChild(trEl("span", "ccy", ccy));
+        if (hasFill && target > 0 && trFmt(target) !== val) amt.title = t("tr.orderTarget", { amount: ccy ? trFmt(target) + " " + ccy : trFmt(target) });
       }
     }
     row.appendChild(amt);
@@ -7718,7 +7726,8 @@ function trPaintHist() {
   });
   box.appendChild(log);
   // 窄欄(<520)時列內的幣別收到這一行;口數單的「口」留在列內,全是口數單時這一行沒有對象,不出
-  if (orders.some((o) => o && typeof o === "object" && !trOrderLots(o))) box.appendChild(trUnit() ? trEl("div", "pf-foot unit-note", t("tr.unitNote", { c: trUnit() })) : trEl("div", "pf-foot", t("tr.ccyUnknown")));
+  if (ccys.some((c) => !c)) box.appendChild(trEl("div", "pf-foot", t("tr.ccyUnknown")));
+  else if (ccys.length === 1) box.appendChild(trEl("div", "pf-foot unit-note", t("tr.unitNote", { c: ccys[0] })));
   // 重畫後焦點回到同一顆「未確認成交」;那一列不在了就不搶焦點(不走 trPosFocusBack 的 #po-h 兜底:那在別的分頁)
   // 焦點還回去會再觸發 focus:重畫前氣泡是收著的(例如剛按 Esc)就別讓它自己打開
   if (refocus) { const b = [...box.querySelectorAll("[data-fk]")].find((x) => trPosKey(x) === refocus); if (b) { trHistTipQuiet = !tipWasOn; b.focus(); trHistTipQuiet = false; } }
