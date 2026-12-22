@@ -557,7 +557,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     if (focusRetest) { const was = node("button"); was.id = "cx-retest"; box.kids.push(was); ctx.document.activeElement = was; }
     ctx.$ = (id) => els[id] || flat(box).find((n) => n.id === id) || null;
     ctx.trShould = () => true; ctx.trSec = (x) => x; ctx.trVenueLabel = (id) => id; ctx.cxRetest = () => {}; ctx.cxIpChip = () => node("span");
-    ctx.trHlSig = () => null; ctx.trCtproSection = () => {}; ctx.trSetList = () => false; ctx.trAcctCanAdd = () => false;   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗
+    ctx.trHlSig = () => null; ctx.trHlLost = () => []; ctx.trCtproSection = () => {}; ctx.trSetList = () => false; ctx.trAcctCanAdd = () => false;   // CTPro 送單那一區另由 tests/check_shell_ctpro.js 驗
     ctx.planWebUrl = () => ""; ctx.window = { blave: { openExternal() {} } }; ctx.CXF = { bn };
     ctx.envHeadState = () => head;   // 頁首狀態預設不在這組測資裡:頁首〔重新登入〕那條另由原文斷言
     ctx.TR = { env, cx: { retest: false, err: null }, unbinding: false, cxPend: null, exec: { edit: null, err: null, raw: null }, sending: {},

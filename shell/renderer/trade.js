@@ -2299,6 +2299,7 @@ function trCtpMulti(r, venue) {
 function trAcctStateHere(r, a, own) {
   const s = trAcctState(r, a, own);
   if (s !== "run" || !a) return s;
+  if (typeof trHlLost === "function" && trHlLost().indexOf(a.id) >= 0) return "fail";
   const m = r && r.daemon && r.daemon.reconcilers;
   if (!m || typeof m !== "object" || Array.isArray(m)) return s;
   const i = m[a.id], other = Object.keys(m).some((k) => k !== a.id && m[k] && m[k].running === true);
@@ -3403,7 +3404,7 @@ function trPushLabels() {
     lang: LANG, stLocal: t("tm.stLocal"), stLocalOnly: t("tm.stLocalOnly"), noAccount: t("tr.noAccount"), runningZ: t("tr.runningZ"), stCloud: t("tm.stCloud"), stOn: t("tm.stOn"), stPaused: t("tm.stPaused"), stUnknown: t("tm.stUnknown"), stMayTrade: t("tm.stMayTrade"), stLoginStopped: t("tr.s.presStopped"), stReadFailing: t("tm.stReadFailing"), stNotStarted: t("tr.notStarted"),
     // 重複提醒(主行程 remNotify;spec halt-silent-b §4)與句子裡的台灣期貨商短名
     remHaltTitle: t("tm.remHaltTitle"), remHaltSince: t("tm.remHaltSince"), remHaltWhy: t("tm.remHaltWhy"), remHaltUp: t("tm.remHaltUp"), remHaltDown: t("tm.remHaltDown"),
-    remUnreachTitle: t("tr.head.readRetry"), remUnreachBody: t("tm.remUnreachBody"), remUnreachBodyCap: t("tm.remUnreachBodyCap"), remBackTitle: t("tm.remBackTitle"), hlLostTitle: t("tm.hlLostTitle"), hlLostBody: t("tm.hlLostBody"),
+    remUnreachTitle: t("tr.head.readRetry"), remUnreachBody: t("tm.remUnreachBody"), remUnreachBodyCap: t("tm.remUnreachBodyCap"), remBackTitle: t("tm.remBackTitle"), hlLostTitle: t("tr.hl.lostTitle"), hlLostTitleN: t("tr.hl.lostTitleN"), hlLostBody: t("tm.hlLostBody"),
     brokerCapital: t("tr.ov.brokerCapital"), brokerPresident: t("tr.ov.brokerPresident"), brokerSinopac: t("tr.ov.brokerSinopac"),
     moneyPaper: t("tr.mode.paper"), moneyReal: t("tr.mode.real"), venueCapital: t("cap.venue"), venuePresident: t("pres.venue"), pauseLocal: t("tm.pauseLocal"), quitCloudNote: t("tm.quitCloudNote"),
     // Binance 金鑰重查的通知(主行程 binanceNotify):這些事件只會來自這台電腦,{where} 在這裡就填好;{ip} 留給主行程填
@@ -3805,6 +3806,8 @@ function trStateParts(state) {
   // 兩個視角同一句(spec §1.2 雲端流程逐字同;設計稽核 M3)
   if ((typeof trSpHeldRun === "function" && trSpHeldRun(state, r))) return P(t("sp.st.stopped"), null, t("sp.head.stopped"));
   if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0) { const at = (typeof trSpRetryAt === "function" ? trSpRetryAt(r, "sinopac") : null); if (at !== null) return P(t("sp.st.retry"), null, t("sp.head.retry", { time: (at > 0 && typeof spHm === "function" && spHm(at)) || "—" })); }
+  const hlLost = state === "running" && typeof trHlLostHere === "function" ? trHlLostHere(r) : null;
+  if (hlLost) return P(trHlLostTitle(r, hlLost), null, t("tr.hl.lostHead"));
   if (trPresHeldRun(state, r)) return P(t("tr.s.presStopped"), null, t(TR.env === "cloud" ? "tr.presStoppedCloud" : "tr.presStopped"));   // 不接「串接失敗」前綴,出口在主鈕旁的〔重新登入〕
   // 狀態詞與後果在同一句(「沒有在下單，停損也不執行」),整句放 tail:頂列只講「沒有在下單」,標題下講全句。登入停了有出口,排在它後面
   if (trReadFailRun(state, r)) return P(t("tr.s.notTrading"), null, trReadFailText(r));
@@ -4300,9 +4303,6 @@ function trPaintHead() {
       if (!trCtproLagSeen) { trCtproLagSeen = true; trackFeature("ctpro_lag_shown"); }
     } else if (!lag.length && TR.alertSrc === "ctpro_lag") trAlert("");
   }
-  { const lost = trHlLost();   // 別的提示在的時候讓它,清掉後回來
-    if (lost.length && (!TR.alertText || TR.alertSrc === "hl_lost")) trAlert(t("tr.hl.lostHead", { name: trAcctName(trReport() || {}, lost[0], (v) => trVenueLabel(v, true)) }), null, TR, "hl_lost");
-    else if (!lost.length && TR.alertSrc === "hl_lost") trAlert(""); }
   trAlertShow();
   trPaintAcctTrig();
   // 全頁級的「只能看」退場(規格 §6):啟動 / 暫停在雲端按得動之後,那一句就是假話。
@@ -7833,22 +7833,27 @@ function trAcctConfirm(opener, a) {
     alt: { label: t("tr.acct.diff"), onOk: () => trAcctDo(a, "book_account_confirm", { account: a.id, same: false }) },
     onOk: () => trAcctDo(a, "book_account_confirm", { account: a.id, same: true }) });
 }
-// 這台電腦的下單程式拿不到這個帳戶的私鑰(主行程 hyperliquid_local keyLost;雲端主機沒有這件事)
+// 這台電腦的下單程式找不到這個帳戶的私鑰(主行程 hyperliquid_local keyLost;雲端主機沒有這件事)
 function trHlLost() { const l = TR.env === "local" && TR_BAGS.local.st && TR_BAGS.local.st.hlLost; return Array.isArray(l) ? l : []; }
-const trHlReconnect = (r, id) => trHlLost().indexOf(id) >= 0 || trHlRe(r, id, Date.now());
+// 這一頁(單帳戶,或選了的那個帳戶)的 → 帳戶 id;多帳戶沒選時頁首照常講其他帳戶
+function trHlLostHere(r) { const id = r.__acct || (trMulti(r) ? null : "hyperliquid"); return id && trHlLost().indexOf(id) >= 0 ? id : null; }
+function trHlLostTitle(r, id) { return trMulti(r) || r.__acct ? t("tr.hl.lostTitleN", { name: trAcctName(r, id, (v) => trVenueLabel(v, true)) }) : t("tr.hl.lostTitle"); }
+/* 錢包列的狀態:錢包本身壞了先講(續期或重新連接救得回來的那一種),再講這台電腦找不到私鑰 */
+function trHlRowState(r, id) { const w = trHlWallet(r, id, Date.now()); return trHlLost().indexOf(id) >= 0 && !(w && ["gone", "main_key", "foreign", "plain"].indexOf(w.kind) >= 0) ? { kind: "lost" } : w; }
+const trHlReconnect = (r, id) => (trHlRowState(r, id) || {}).kind === "lost" || trHlRe(r, id, Date.now());
 /* API 錢包列(兩個視角,同網頁):一行狀態、不放鈕。還沒讀過就不出 */
 function trHlRow(r, id) {
-  const w = trAcctVenue(id) !== "hyperliquid" ? null : trHlLost().indexOf(id) >= 0 ? { kind: "lost" } : trHlWallet(r, id, Date.now()); if (!w) return null;
+  const w = trAcctVenue(id) === "hyperliquid" ? trHlRowState(r, id) : null; if (!w) return null;
   const p = trEl("p", "pf-note hl-wallet"), date = w.until ? p3Ymd(w.until) : "", bad = ["gone", "main_key", "foreign", "plain", "lost"].indexOf(w.kind) >= 0;
   const v = trEl("span", "v" + (bad ? " bad" : w.kind === "soon" ? " soon" : ""), t({ ok: "tr.hl.until", soon: "tr.hl.left", unknown: "tr.hl.untilUnknown", gone: "tr.hl.gone", main_key: "tr.hl.mainKey", foreign: "tr.hl.foreign", plain: "tr.hl.plain", lost: "tr.hl.lost" }[w.kind], { date, n: w.days }));
   if (w.kind === "gone") { v.title = t("tr.hl.goneTip"); v.tabIndex = 0; v.classList.add("has-tip"); }
   p.append(trEl("span", "", t("tr.hl.wallet")), v);
   return p;
 }
-const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlWallet(r, id, Date.now()), trHlReconnect(r, id)]);
-/* 自動暫停講了 API 錢包的原因,或這台電腦拿不到私鑰(那時不會暫停,trPaintHead 另出一句紅字):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕(位置同〔重新登入〕)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
+const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlReconnect(r, id)]);
+/* 自動暫停講了 API 錢包的原因,或這台電腦找不到私鑰(那時不會暫停,狀態句另講):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕(位置同〔重新登入〕)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
 function trPaintHlBtn(state) {
-  const r = trReport() || {}, sc = trScopeHeadAcct(), lost = trHlLost(), id = sc ? sc.id : trHlHaltId(r.halt && r.halt.reason) || lost[0], bad = lost.indexOf(id) >= 0, a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id) || null;
+  const r = trReport() || {}, sc = trScopeHeadAcct(), id = sc ? sc.id : trHlHaltId(r.halt && r.halt.reason) || trHlLostHere(r), bad = trHlLost().indexOf(id) >= 0, a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id) || null;
   const on = HL_ON && !!state && !!id && (bad || (!!trHlHalt(r, id) && (state === "halted" || !!sc))) && !TR.pending && !(TR.env === "cloud" && cxCloudBehind(HYPERLIQUID)) && (TR.env !== "cloud" || envCloudKind(TR.st) === "running");
   let b = $("tr-hl-go");
   if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } return; }
@@ -7892,8 +7897,8 @@ function trPaintSet() {
   const presLogin = !ro && !presW && trPresLoginHeld(r, id);
   // 群益本機入口受 CAPL_LOCAL_ON 管:關掉的版本遇到留下的綁定不給「繼續」(框裡的步驟不在),只留解除綁定
   const caplW = !ro && id === CAPITAL && trCapWip(r, id), caplStop = !ro && trCaplStopped(r, id) && CAPL_LOCAL_ON;
-  const capWip = (ro && trCapWip(r, id)) || presW || caplW || spW;
-  const failed = !capWip && !spRetry && ((!!e && !e.ok && !trPosPending(e)) || !!(bn && bn.verdict) || presLogin || spLogin), st = trEl("span", "cn-st" + (capWip ? " cx-wait" : spRetry ? " is-calm" : failed ? "" : e ? " on" : " cx-wait"));
+  const capWip = (ro && trCapWip(r, id)) || presW || caplW || spW, hlLost = trHlLost().indexOf(id) >= 0;   // 找不到私鑰:重新測試救不回來,出口是〔重新連接〕
+  const failed = !capWip && !spRetry && ((!!e && !e.ok && !trPosPending(e)) || !!(bn && bn.verdict) || presLogin || spLogin || hlLost), st = trEl("span", "cn-st" + (capWip ? " cx-wait" : spRetry ? " is-calm" : failed ? "" : e ? " on" : " cx-wait"));
   if (capWip) st.appendChild(trEl("span", "cap-dot"));
   else if (spRetry) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); st.appendChild(m); }
   else if (trEqOk(e) && !failed) st.appendChild(trEl("i", "dot"));
@@ -7911,7 +7916,7 @@ function trPaintSet() {
   // 它是 24 小時自動重查之前唯一能叫 binanceRecheck 的入口(Wei 0.0.6)。乾淨的已連接與串接中都沒有東西要重試;鈕消失時焦點由最後一行交給設定分頁
   const bnD = (bn && bn.last && bn.last.ok && bn.last.detail) || {};
   const bnNote = !!(bn && bn.last && bn.last.ok) && (bn.last.code === "NO_IP_RESTRICT" || bnD.futures === false || bnD.spot === false);
-  if ((failed || bnNote) && !presLogin && !spLogin) {
+  if ((failed || bnNote) && !presLogin && !spLogin && !hlLost) {
     const rt = trEl("button", "pf-act", TR.cx.retest ? t("cx.retesting") : t("cx.retest")); rt.type = "button"; rt.id = "cx-retest";
     rt.disabled = TR.cx.retest || !id; rt.addEventListener("click", cxRetest);
     acts.appendChild(rt);

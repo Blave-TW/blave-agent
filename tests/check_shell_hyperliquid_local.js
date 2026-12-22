@@ -223,10 +223,11 @@ const rigs = [];
   { const R = rig(), r0 = rep({ hyperliquid: "d" }); seed(R, { d: ["4", "hyperliquid"] }); await tick(R, r0); R.clock += 200000; await tick(R, r0); ok("8 交好了的不報", !R.hl.keyLost().length); await tick(R, rep({}), 1); ok("8 解除了的不報", !R.hl.keyLost().length); }
 
   { const main = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), i0 = main.indexOf("const hlLostSaid = "), body = main.slice(i0, main.indexOf("\n}\n", i0) + 2), shown = [], W = { ids: [], labels: {}, focus: true };
-    const go = new Function("hyperliquid", "tmLabels", "Notification", "TT", "p1Alive", "notifWatch", "showMain", "app", "BrowserWindow", "let p1Badge = 0;" + body + "; return hlLostNotify;")(() => ({ keyLost: () => W.ids }), W.labels,
-      Object.assign(function (o) { shown.push(o); this.on = () => {}; this.show = () => {}; }, { isSupported: () => true }), { notifTitle: (a, b) => a + b }, new Set(), () => {}, () => {}, {}, { getFocusedWindow: () => (W.focus ? {} : null) });
-    go(); W.ids = ["hyperliquid"]; go(); ok("8 通知:沒事不發;字還沒交過來先不發(之後補)", !shown.length); Object.assign(W.labels, { hlLostTitle: "T", hlLostBody: "B", notifPrefixLocal: "P:" }); go(); go();
+    const go = new Function("hyperliquid", "tmLabels", "Notification", "TT", "p1Alive", "notifWatch", "showMain", "app", "BrowserWindow", "_tradeHost", "let p1Badge = 0;" + body + "; return hlLostNotify;")(() => ({ keyLost: () => W.ids }), W.labels,
+      Object.assign(function (o) { shown.push(o); this.on = () => {}; this.show = () => {}; }, { isSupported: () => true }), { notifTitle: (a, b) => a + b }, new Set(), () => {}, () => {}, {}, { getFocusedWindow: () => (W.focus ? {} : null) }, { status: () => ({ report: W.report }) });
+    go(); W.ids = ["hyperliquid"]; go(); ok("8 通知:沒事不發;字還沒交過來先不發(之後補)", !shown.length); Object.assign(W.labels, { hlLostTitle: "T", hlLostTitleN: "「{name}」T", hlLostBody: "B", notifPrefixLocal: "P:" }); go(); go();
     ok("8 通知:視窗在前景也發(P1)、同一段只一次", J(shown) === J([{ title: "P:T", body: "B" }]), shown); W.ids = []; go(); W.ids = ["hyperliquid"]; go(); ok("8 通知:修好又壞再發一次", shown.length === 2);
+    W.report = { trade_accounts: [{ id: "hyperliquid", name: "主" }, { id: "hyperliquid__a2", name: "$&二" }] }; W.ids = ["hyperliquid", "hyperliquid__a2"]; go(); go(); ok("8 通知:一個帳戶一則、多帳戶帶名字,發過的不重發", shown.length === 3 && shown[2].title === "P:「$&二」T", shown);
     ok("8 通知:每 5 秒那一輪接上、狀態交給畫面", /resync\(_tradeHost\.status\(\)\)\.catch\(\(\) => \{\}\)\.then\(hlLostNotify\)/.test(main) && /handle\("trade-status", [^\n]*hlLost: hyperliquid\(\)\.keyLost\(\)/.test(main)); }
 
   // P2-3、P2-4

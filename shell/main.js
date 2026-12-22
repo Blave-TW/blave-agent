@@ -5495,7 +5495,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   stLocal: "", stCloud: "", stOn: "", stPaused: "", stUnknown: "", stMayTrade: "", stLoginStopped: "", stReadFailing: "", stNotStarted: "", moneyPaper: "", moneyReal: "", venueCapital: "", venuePresident: "",
   stLocalOnly: "", noAccount: "", runningZ: "",   // 選單列這台電腦那一行沒在下單也講(0.1.9):「這台電腦：還沒連接交易所」、沒設金額的那一態
   // 重複提醒(remNotify;spec halt-silent-b §4)與句子裡的台灣期貨商短名:空的 = 還沒交字 = 不發
-  remHaltTitle: "", remHaltSince: "", remHaltWhy: "", remHaltUp: "", remHaltDown: "", remUnreachTitle: "", remUnreachBody: "", remUnreachBodyCap: "", remBackTitle: "", hlLostTitle: "", hlLostBody: "",
+  remHaltTitle: "", remHaltSince: "", remHaltWhy: "", remHaltUp: "", remHaltDown: "", remUnreachTitle: "", remUnreachBody: "", remUnreachBodyCap: "", remBackTitle: "", hlLostTitle: "", hlLostTitleN: "", hlLostBody: "",
   brokerCapital: "", brokerPresident: "", brokerSinopac: "",
   stDayPnl: "", stFills: "", stFill: "",   // 狀態行尾的當日損益與成交(TT.dayTail):字還沒交就不出那一欄
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
@@ -6603,18 +6603,22 @@ function remNotify(e, r) {
   if (e.type !== "unreach_back") { p1Badge++; if (app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; } }
 }
 /* 綁著的 Hyperliquid 帳戶,常駐程式一直拿不到私鑰(hyperliquid_local keyLost):新單與平倉都送不出去 = P1(spec hyperliquid-trading §3.9 D)。
-   只有這台電腦知道,不經平台;照 P1 不看前景、亮 Dock 數字。同一段講一次,重新連接好了再壞才再講;重開 app 還沒修好會再講一次 */
+   只有這台電腦知道,不經平台;照 P1 不看前景、亮 Dock 數字。一個帳戶一則、同一段講一次,重新連接好了再壞才再講;重開 app 還沒修好會再講一次 */
 const hlLostSaid = new Set();
 function hlLostNotify() {
   const ids = hyperliquid().keyLost();
   for (const id of [...hlLostSaid]) if (ids.indexOf(id) < 0) hlLostSaid.delete(id);
-  if (ids.every((id) => hlLostSaid.has(id)) || !tmLabels.hlLostTitle || !tmLabels.hlLostBody || !Notification.isSupported()) return;
-  ids.forEach((id) => hlLostSaid.add(id));
-  const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, tmLabels.hlLostTitle), body: tmLabels.hlLostBody });
-  p1Alive.add(n); const drop = () => p1Alive.delete(n);
-  n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 hyperliquid key");
-  n.show();
-  p1Badge++; if (app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
+  const fresh = ids.filter((id) => !hlLostSaid.has(id)), rows = ((_tradeHost.status() || {}).report || {}).trade_accounts;
+  if (!fresh.length || !tmLabels.hlLostTitle || !tmLabels.hlLostTitleN || !tmLabels.hlLostBody || !Notification.isSupported()) return;
+  for (const id of fresh) {
+    hlLostSaid.add(id);
+    const a = (Array.isArray(rows) ? rows : []).find((x) => x && x.id === id), name = a && typeof a.name === "string" ? a.name : "";
+    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, name ? tmLabels.hlLostTitleN.replace("{name}", () => name) : tmLabels.hlLostTitle), body: tmLabels.hlLostBody });
+    p1Alive.add(n); const drop = () => p1Alive.delete(n);
+    n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 hyperliquid key");
+    n.show(); p1Badge++;
+  }
+  if (app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
 }
 /* Binance 金鑰重查出事(binance_link 兩次確認之後才叫):P1 / P2 都走這條本機通知,跟 p1Sync 同一套呈現。只通知、不自動停單、不移除金鑰。
    {where} 由 renderer 交字時就填好(這裡的事件只會來自這台電腦);{ip} 只會是 binance_link 驗過的 IPv4。 */
