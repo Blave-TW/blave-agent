@@ -5698,7 +5698,9 @@ function trPaintByAcct(kind) {
     const cols = pos ? 4 : 3, units = pos ? list.filter((g) => g.tbl && g.zones.length).map((g) => (g.zones.length === 1 ? trZoneUnit(g.zones[0]) : "")) : [], one = units.length > 0 && units.every((u) => u && u === units[0]);
     const tbl = trEl("table", host.tbl.className + " acct-grp-tbl"), scroll = trEl("div", "pf-scroll");
     const vens = list.map((g) => trVenueLabel(g.a.venue, true)).filter((x, i, l) => x && l.indexOf(x) === i).join(LANG === "zh" ? "、" : ", ");
-    tbl.appendChild(pos ? trHead([[t("tr.col.symbol"), ""], [t("tr.col.target"), "n", one ? units[0] : null], [t("tr.col.held"), "n", null, t("po.actualTip", { venue: vens })], [t("tr.col.diff"), "n"]]) : host.tbl.children[0]);
+    const head = host.tbl.children[0];   // 表頭用第一組的那一列;單位與帳上的說明改成講全部
+    if (pos) { const th = head.children[0].children, label = t("tr.col.target"); th[1].textContent = one ? t("tr.colUnit", { label, unit: units[0] }) : label; th[2].children[0].title = t("po.actualTip", { venue: vens }); }
+    tbl.appendChild(head);
     const span = (n, cls) => { const row = trEl("tr", cls), td = trEl("td"); td.colSpan = cols; td.appendChild(n); row.appendChild(td); return row; };
     list.forEach((g) => {
       const own = g.tbl ? [...g.tbl.children].filter((n) => n.tagName === "TBODY") : [], bodies = own.length ? own : [document.createElement("tbody")], first = bodies[0], top = first.firstChild;
@@ -8264,8 +8266,8 @@ function trExecStored(r) {
   if (!r || r.config === null) return null;
   return trExecKey("execution_effective" in r ? r.execution_effective : (r.config || {}).execution_default);
 }
-// 現在生效的下單方式:台灣期貨券商一律市價;其餘是送出中的那個 → 報告的(讀不到設定時當市價,同網頁 execCurrent)
-function trExecCurrent(r, id) { return trTwBroker(id) ? "market" : TR.exec.edit != null ? TR.exec.edit : trExecStored(r) || "market"; }
+// 現在生效的下單方式:台灣期貨券商一律市價(帳戶視圖還沒讀到帳時 id 是 null,照那個帳戶的交易所);其餘是送出中的那個 → 報告的(讀不到設定時當市價,同網頁 execCurrent)
+function trExecCurrent(r, id) { return trTwBroker(id || (r && r.__acct && trAcctVenue(r.__acct))) ? "market" : TR.exec.edit != null ? TR.exec.edit : trExecStored(r) || "market"; }
 // 啟動框「補齊部位」說明的「怎麼下」(spec portfolio-help-icon §4):跟設定分頁同一個值
 function trCatchHow(r, id = trVenueId()) {
   const k = trExecCurrent(r, id);

@@ -207,6 +207,9 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
       ["設定讀不到:當市價", how(null, { rep: { config: null } }), "tr.opt.catchHow.market"],
     ];
     vm.runInContext("TR.exec.edit = null", ctx);
+    // 帳戶那一列開的框、還沒讀到帳(視圖裡沒有可用的交易所,trVenueId 是 null):照那個帳戶的交易所
+    for (const [id, want] of [["capital__a2", "tr.opt.catchHow.market"], ["okx__a2", 'tr.opt.catchHow.twap{"min":"30"}']]) {
+      ctx.VID = null; vm.runInContext("TR.exec.edit = null", ctx); cases.push([id + " 讀不到帳", vm.runInContext("(r) => trCatchHow(r, trVenueId())", ctx)(Object.assign(rep({ type: "twap", duration_min: 30 }), { __acct: id })), want]); }
     const bad = cases.filter((c) => c[1] !== c[2]).map((c) => c[0] + " 得 " + c[1]);
     ok("⑥ 補齊部位的「怎麼下」:四種、統一／群益一律市價、送出中優先、舊 runtime、讀不到設定", !bad.length, bad.join(";"));
     const ST = new Function(S + "\nreturn STRINGS;")(), fill = (s, v) => Object.keys(v).reduce((a, k) => a.split("{" + k + "}").join(v[k]), s);

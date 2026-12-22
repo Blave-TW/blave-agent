@@ -754,7 +754,12 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .ex.is-acct { max-width: 96px; }
   .pf-log-row .ex.is-acct { display: block; }
   .pf-log { grid-template-columns: max-content max-content max-content max-content max-content; }   /* .ex 收起來,少一欄 */
-  .pf-log.has-acct { grid-template-columns: max-content max-content max-content max-content max-content minmax(0, max-content); }   /* 帳戶名放不下用…,不被表的右緣切掉 */
+  /* 全部帳戶(同網頁 ≤768):一列放不下六欄,帳戶名留在第一行最右,金額與價格折到第二行 */
+  .pf-log.has-acct { grid-template-columns: max-content max-content minmax(0, 1fr) max-content; justify-content: stretch; }
+  .pf-log.has-acct .pf-log-row { row-gap: var(--space-2); }
+  .pf-log.has-acct .pf-log-row > .ex { grid-row: 1; grid-column: 4; justify-self: end; }
+  .pf-log.has-acct .pf-log-row > .amt { grid-row: 2; grid-column: 2 / 4; justify-self: start; }
+  .pf-log.has-acct .pf-log-row > .px { grid-row: 2; grid-column: 4; text-align: right; }
 }
 /* app.js 的 MAIN_MIN = 480:現行設定下這一段不會觸發,留著當保險(哪天中欄下限調低才用得到) */
 @container (max-width: 400px) {
