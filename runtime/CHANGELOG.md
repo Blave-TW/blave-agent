@@ -9,6 +9,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 ## Unreleased
 
 - **平倉送出後、記帳前被停掉的單,下一次先查清楚再動(稽核 ma-ui-026-2026-12-22 十六 P2-1,真錢;workspace `manager/flatten.py`、`lib/`)**:整台平倉停掉超時那家時單可能剛成交,帳本還寫著有,再按一次會賣到用戶自己的部位。現在每張平倉單送出前一刻(`guard.audit("order_attempt")`)先寫進 `state/order_unconfirmed.json`(`sending: true`),記完帳才拿掉(Hyperliquid 自動重送時跟著換成新單號);留下來的,下一次平倉與對帳都先拿單號去問交易所。現貨、群益、統一、永豐查不到單號,那個標的留著等用戶看過部位。沒有編號的帳戶不再查、不再扣住別家的那筆(`portfolio._settle_parked`);新增的帳戶結果不明的平倉單也會扣住(原本交易所名對不上帳戶 id,再按會重送)。`portfolio_reporter._order_unconfirmed` 60 秒內的 `sending` 不報。測試 `tests/check_flatten_killed_mid_order.py`。
+- **平倉單還沒有結果的標的,帳本不歸零(稽核 fix-028-close-followups-2026-12-23 P1-1,真錢;workspace `manager/flatten.py`、`lib/portfolio.py`)**:帳戶已空時整個帳本歸零,之後查到那筆成交又扣一次,帳本變反向、啟動下單後送出一張買單。現在那個標的留著等結果;別的地方(不足額沖銷、`close_symbol`、改回帳戶口數)把帳本歸零之後才查到更早送的平倉單,也不再扣(`portfolio._in_the_baseline`)。測試 `tests/check_flatten_killed_mid_order.py` ①⑨。
+- **拿掉平倉標記時檔案正被讀,重試再刪(同稽核 P2-1,Windows;`lib/unconfirmed.py`)**:平倉結束前再試一次;還刪不掉、那筆已記帳的,不報成結果不明,下一輪對帳自己拿掉。測試同檔 ⑦。
 - **整台平倉輪到時間的帳戶:送完手上那筆才停,連同它的子行程一起停(workspace `manager/flatten.py`、`lib/guard.py`)**:Windows 的 venv `python.exe` 是啟動器,`kill()` 只停到它,真正平倉的子行程會繼續送單、握著鎖,下一家就平不到。現在時間一到那個帳戶不再送新單,已送出的最多等 60 秒把結果記好帳,再用 `lib/collect._kill_tree` 停整棵。測試同檔 ⑬(啟動器用 sh 與假 taskkill 模擬,Windows 上沒跑過)。
 - **電腦版兩個以上 Hyperliquid 帳戶,整台平倉每個都平(同稽核 P1-1)**:金鑰那一行由整台那支先讀完,再從 stdin 給每個帳戶的子程序,Hyperliquid 只給那個帳戶自己的;不進參數、環境變數、檔案與 log。原本共用一條 stdin,只有一個拿得到。測試同檔 ⑩。
 - **整台平倉的小修(同稽核 P3-1、P3-2、P3-3、P3-5)**:沒用掉的一次性通行結束時刪掉;過了總時限不再起下一家;下一家正要起來時按〔啟動下單〕就不平、不再暫停它;`agent_turn.parallel_rule` 多帳戶平倉的時間給 660000 ms。測試同檔 ⑪。

@@ -75,7 +75,7 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None, bo
         raise OrderOutcomeUnknown("no answer", venue="{vid}", venue_symbol=symbol, client_order_id="x-" + str(client_order_id))
     if mode == "sent_only":     # accepted; its fill is not reported yet
         return {{"executed_qty": 0.0, "avg_price": None, "status": "sent"}}
-    return {{"executed_qty": float(qty), "avg_price": 100.0}}
+    return {{"executed_qty": float(qty), "avg_price": 100.0, "status": "filled"}}
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None, now=None):
     st = _st()
     got = None if st.get("blind") else (st.get("orders") or {{}}).get(client_order_id)

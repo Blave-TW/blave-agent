@@ -883,6 +883,10 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
     if pid in _booked_park_ids():
         logging.info(f"[reconcile] parked {key} {pid} already in the book — not booked again")
         return
+    if _in_the_baseline(key, entry):
+        logging.info(f"[reconcile] parked {key} {pid} was sent before the book of {key} was last set — not booked")
+        guard.audit('order_unconfirmed_dropped_baseline', symbol=key, park_id=pid, venue=entry.get('venue'))
+        return
     sign = (float(entry['sign']) if entry.get('sign') in (1, -1)
             else 1.0 if float(entry.get('signed_diff') or 0) >= 0 else -1.0)
     lots = venue_traits.has(venue_of(entry.get('venue')), 'native_units')   # a lots book counts lots, not a notional
@@ -902,6 +906,18 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
         'unconfirmed_park_id': pid, 'resolved_by': source}, strict=True)
     guard.audit('order_unconfirmed_booked', symbol=key, park_id=pid,
                 executed_qty=qty, avg_price=price, source=source)
+
+
+def _in_the_baseline(key, entry):
+    """A close sent before its symbol's baseline was last written (zeroed by a close-all or a write-off, brought down
+    to the account) is in that baseline already: booked on top it would turn the book to the other side, and the next
+    round would trade it back. An entry is not: its fill is the bot's position whenever it is found."""
+    if not entry.get('reduce_only') or not entry.get('parked_at'):
+        return False
+    seed = _load_ledger_seed()
+    row = seed['symbols'].get(_seed_key(key, _book_key(entry.get('venue')))) or {}
+    cutoff = row.get('ts') or seed['seeded_at']
+    return bool(cutoff) and datetime.utcfromtimestamp(float(entry['parked_at'])) <= datetime.fromisoformat(str(cutoff))
 
 
 def _other_accounts_park(entry):
@@ -965,6 +981,10 @@ def _settle_parked(query=None, now=None, cancel=None):
         key = entry.get('key') if isinstance(entry, dict) else None
         counted = False
         try:
+            if entry.get('sending') and pid in _booked_park_ids():
+                # manager/flatten booked it and could not take its mark off
+                _unconfirmed.release(pid)
+                continue
             res = None if entry.get('manual') else query(entry)
             if res is None and entry.get('limit') and not entry.get('manual') and cancel(entry):
                 # a limit that may still rest (chase post): pulled, then read to its end

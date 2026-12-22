@@ -32,9 +32,12 @@ try:
 except ImportError:  # POSIX
     msvcrt = None
 try:
-    from lib.winreplace import atomic_replace, load_json
+    from lib.winreplace import atomic_replace, load_json, read_retry
 except ImportError:  # half-updated workspace
     atomic_replace = os.replace
+
+    def read_retry(read, *args):
+        return read(*args)
 
     def load_json(path, **open_kw):
         with open(path, **open_kw) as f:
@@ -176,7 +179,7 @@ def _read():
 def _write(rows):
     if not rows:
         try:
-            os.remove(PATH)
+            read_retry(os.remove, PATH)   # Windows: another process reading it refuses this for a moment
         except FileNotFoundError:
             pass
         return

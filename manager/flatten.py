@@ -639,6 +639,7 @@ def _unknown_outcome(e, vid, sym, cid):
 # every order lib's name for our own order id, as its "order_attempt" audit carries it
 _CID_KEYS = ("client_order_id", "newClientOrderId", "clientOrderId", "clientOid", "clientId", "orderLinkId", "clOrdId", "text")
 _MARK = None   # the parked-order id of the order being sent now
+_ANSWERED = set()   # marks of answered orders that could not be taken off: tried again at the end
 # An account another one waits behind: the machine-wide run stops this process soon after, so no order leaves past it.
 UNTIL_ENV = "BLAVE_FLATTEN_UNTIL"
 _TURN_ENDS = float(os.environ.get(UNTIL_ENV) or 0)
@@ -684,8 +685,19 @@ def _drop_mark():
     try:
         import lib.portfolio as _pf
         _pf._unconfirmed.release_sending(pid)
-    except Exception as e:   # it stays parked: asked for again next time, already in the book by its id
+    except Exception as e:   # tried again at the end (_drop_answered); still there next time, the book has its id
+        _ANSWERED.add(pid)
         logging.error(f"close-all: the mark {pid} of an answered order was not taken off ({type(e).__name__}: {e})")
+
+
+def _drop_answered():
+    """The marks _drop_mark could not take off, once more. One that still stays is no order of unknown outcome."""
+    import lib.portfolio as _pf
+    for pid in sorted(_ANSWERED):
+        try:
+            _pf._unconfirmed.release_sending(pid)
+        except Exception as e:
+            logging.error(f"close-all: the mark {pid} stays on file ({type(e).__name__}: {e})")
 
 
 def _marked(leg):
@@ -1864,8 +1876,10 @@ def _flatten():
             # every ledger symbol, including one whose account row was already
             # gone (user closed it by hand earlier; the stale book entry must not
             # survive the button that promises a clean slate) — except a position
-            # this run left open, whose book must keep describing it
-            done |= swept_by.get(vid, set())
+            # this run left open, whose book must keep describing it, and one with a close
+            # of unknown outcome: its fill is still to be booked, off this row
+            done |= {k for k in swept_by.get(vid, set())
+                     if not any((v, k) in parked_held for v in (vid, venue_of(vid), None))}
         # a key with one row closed and another left open is still open
         if per_venue:
             zero_ledger_symbols(done - unclosed_by[vid], venue=vid)
@@ -1876,10 +1890,11 @@ def _flatten():
     # One row per order left out (designer v034 UX P1-2): close_all marks the 「沒有一起平倉」
     # kind; park_id / inflight_id let it end in place once the order is known.
     left = []   # (key, venue, {"park_id": …} or {"inflight_id": …})
+    _drop_answered()
     try:
         others = _accounts_beside()
         for pid, e in _pf._unconfirmed.read_held().items():
-            if e.get("key") and e.get("venue") not in others:
+            if e.get("key") and e.get("venue") not in others and not (pid in _ANSWERED and e.get("sending")):
                 left.append((e["key"], e.get("venue"), {"park_id": pid}))
     except Exception:
         left = [(k, None, {}) for k in sorted(parked_before or {}) if k]

@@ -11,7 +11,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _flatten_world import ENV, ROOT, errs, get, left, make, press, put, sent  # noqa: E402
+from _flatten_world import ACCOUNT, ENV, ORDER, ROOT, errs, get, left, make, press, put, sent  # noqa: E402
 
 fails = 0
 
@@ -45,10 +45,38 @@ def reconcile_round(ws, account):
             "def place(symbol, diff, asset_spec=None, reduce_only=False, **kw):\n"
             "    sent.append([symbol, diff]); return {'executed_qty': abs(diff) / 100.0, 'avg_price': 100.0}\n"
             f"import lib.account_{account.split('__')[0]} as acct\n"
-            "p.reconcile(lambda: {r['symbol']: {'side': r['side'], 'size': r['size'] * 100.0} for r in acct.get_positions({})}, place, threshold=1)\n"
+            f"lots = {account == 'president'}\n"
+            "p.reconcile(lambda: {r['symbol']: {'side': r['side'], 'size': r['size'] * (1.0 if lots else 100.0)} for r in acct.get_positions({})}, place, threshold=1)\n"
             "print(json.dumps(sent))")
     r = subprocess.run([sys.executable, "-c", code], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_ACCOUNT": account}, capture_output=True, text=True)
     return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-900:]
+
+
+def all_the_bots(m, tw=False, patch=None, **kw):
+    """One exchange, everything on it the bot's (long 5): the close goes out in mode `m`. tw: 統一, a book in lots."""
+    ws = make([B], modes={B: {"mode": m, **kw}}, seed={B: 5}, patch=patch)
+    if tw:
+        for kind, text in (("account", ACCOUNT), ("order", ORDER)):
+            t = text.format(vid="president")
+            with open(os.path.join(ws, "lib", f"{kind}_president.py"), "w") as f:
+                f.write(t.split("def resolve_unknown_order")[0])   # no lookup by order id there
+        with open(os.path.join(ws, ".env"), "w") as f:
+            f.write("blave_api_key=x\npresident_account=1\npresident_password=2\n")
+        put(ws, "sim/president.json", {"positions": {"TMF": {"side": "long", "size": 5}}, "mode": m, **kw})
+        put(ws, "manager/ledger_seed.json", {"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {
+            "president|TMF": {"size": 5.0, "qty": 5.0, "venue": "president", "symbol": "TMF", "ts": "2026-11-01T00:00:00"}}})
+    ws_out[ws] = press(ws)
+    return ws
+
+
+ws_out = {}
+
+
+def told(ws, key, qty):
+    """The user read the position and the agent books it (lib/unconfirmed.resolve)."""
+    r = subprocess.run([sys.executable, "-c", f"from lib import unconfirmed as u\nu.resolve({key!r}, {qty}, 100.0)"], cwd=ws,
+                       env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
+    return r.returncode == 0 or r.stderr[-400:]
 
 
 def killed(m, **kw):
@@ -67,6 +95,41 @@ r = press(ws)
 fills = [ln for ln in open(os.path.join(ws, "manager/orders.jsonl")) if json.loads(ln).get("account") == B]
 check(r.returncode == 0 and left(ws, B) == 4 and sent(ws, B) == 1 and get(ws, "state/last_flatten.json")["ok"] is True and book(ws, B) == {} and len(fills) == 1 and not get(ws, PARK),
       "① 再按一次整台:先查到那筆、只記一次帳,不再賣,用戶的 4 留著", (r.returncode, left(ws, B), sent(ws, B), book(ws, B), fills, get(ws, PARK), r.out[-500:]))
+
+# …and when all of it was the bot's: the account reads empty, and the book row stays until the order is known
+for m in ("unknown", "filled_then_died"):
+    ws = all_the_bots(m, blind=True)
+    mode(ws, B, blind=True)
+    r = press(ws)
+    kept, said = book(ws, B), r.returncode == 1 and get(ws, "state/last_flatten.json")["ok"] is False
+    os.remove(os.path.join(ws, "state/HALT"))
+    waiting = reconcile_round(ws, B)
+    mode(ws, B, blind=False)
+    orders = [reconcile_round(ws, B) for _ in range(2)]
+    check(left(ws, B) == 0 and said and waiting == [] and orders == [[], []] and book(ws, B) == {} and not get(ws, PARK),
+          f"① 部位全是 Blave 的、帳戶已空、那筆還查不到({m}):再按之後才查到,帳本回到 0,不送反向單", (left(ws, B), kept, waiting, orders, book(ws, B)))
+    check(kept == {"BTCUSDT": 5.0}, f"① …還沒查到之前帳本不歸零({m})", kept)
+ws = make(ALL, modes={A2: {"mode": "unknown", "blind": True}}, seed={B: 5, O: 5, A2: 5})   # several accounts, all of it the bot's
+press(ws)
+r = press(ws)
+kept = book(ws, A2)
+for f in ("state/HALT", f"state/accounts/{A2}/HALT"):
+    if os.path.exists(os.path.join(ws, f)):
+        os.remove(os.path.join(ws, f))
+mode(ws, A2, blind=False)
+orders = [reconcile_round(ws, A2) for _ in range(2)]
+check(left(ws, A2) == 0 and r.returncode == 1 and kept == {"BTCUSDT": 5.0} and orders == [[], []] and book(ws, A2) == book(ws, B) == book(ws, O) == {}, "① 多個帳戶、全是 Blave 的:同樣不歸零、之後不送反向單,別家照歸零", (kept, orders, book(ws, A2), book(ws, B)))
+for m in ("unknown", "filled_then_died"):
+    ws = all_the_bots(m, tw=True)
+    first = get(ws, "sim/president.json")
+    put(ws, "sim/president.json", {k: v for k, v in first.items() if k != "mode"})
+    r = press(ws)
+    kept = book(ws, "president")
+    ok = told(ws, "TMF", 5)
+    os.remove(os.path.join(ws, "state/HALT"))
+    orders = [reconcile_round(ws, "president") for _ in range(2)]
+    check(first["positions"]["TMF"]["size"] == 0 and r.returncode == 1 and kept == {"TMF": 5.0} and ok is True and orders == [[], []] and book(ws, "president") == {} and not get(ws, PARK),
+          f"① 統一(口數、查不到單號)同樣情形({m}):用戶說成交 5 口後帳本 0,不送買單", (first, kept, ok, orders, book(ws, "president"), errs(ws), r.out[-300:]))
 
 # ── ② …or 啟動下單 instead: the reconciler ──
 ws, r = killed("filled_no_answer")
@@ -103,8 +166,9 @@ ws = make(ALL, seed={B: 1, O: 1, A2: 1}, patch=DIE)
 put(ws, "sim/die", 1)
 press(ws, "--account", B)
 os.remove(os.path.join(ws, "sim/die"))
-r = press(ws, "--account", B)
-check(r.returncode == 0 and left(ws, B) == 4 and sent(ws, B) == 1 and book(ws, B) == {} and not get(ws, PARK), "⑤ 記了帳、標記還沒拿掉就死:不重複記", (left(ws, B), book(ws, B), get(ws, PARK), errs(ws)))
+os.remove(os.path.join(ws, f"state/accounts/{B}/HALT"))   # finished by the reconciler: a second press would empty the book over a double booking
+marked, orders = get(ws, PARK), reconcile_round(ws, B)
+check(marked and orders == [] and left(ws, B) == 4 and sent(ws, B) == 1 and book(ws, B) == {} and not get(ws, PARK), "⑤ 記了帳、標記還沒拿掉就死:不重複記", (marked, orders, book(ws, B), get(ws, PARK)))
 
 ws = make(ALL, modes={B: {"mode": "sent_only"}}, seed={B: 1, O: 1, A2: 1}, patch=DIE)
 put(ws, "sim/die", 1)
@@ -137,6 +201,24 @@ ws = make(ALL, seed={B: 1, O: 1, A2: 1}, patch=[("lib/order_binance.py", "    st
 r = press(ws)
 st = get(ws, f"sim/{B}.json")
 check(r.returncode == 0 and st["parked_at_send"] and not st["parked_before_gate"] and not get(ws, PARK) and not errs(ws), "⑦ 正常平倉:送出前一刻才寫標記,平完就沒有", (st, get(ws, PARK), errs(ws)))
+
+# …and Windows refuses to delete the file while another process reads it
+BUSY = [("manager/flatten.py", "import importlib\nimport inspect\n", "import importlib\nimport inspect\n_rm, _no = os.remove, [%d]\ndef _busy(path, *a, **k):\n"
+         "    if str(path).endswith('order_unconfirmed.json') and _no[0] > 0:\n        _no[0] -= 1\n        raise PermissionError(13, 'in use')\n    return _rm(path, *a, **k)\nos.remove = _busy\n")]
+with open(os.path.join(ROOT, "lib", "winreplace.py"), encoding="utf-8") as f:
+    line = re.search(r"(?m)^REPLACE_RETRY_DELAYS = .*$", f.read()).group(0)
+WAITS = [("lib/winreplace.py", line, "REPLACE_RETRY_DELAYS = (0.01, 0.01, 0.01)")]   # Windows': none elsewhere
+for tw, a, key in ((False, B, "BTCUSDT"), (True, "president", "TMF")):
+    name = "統一" if tw else "加密"
+    ws = all_the_bots(None, tw=tw, patch=[(f, x, y % 3) for f, x, y in BUSY] + WAITS)
+    check(ws_out[ws].returncode == 0 and not errs(ws) and not get(ws, PARK) and book(ws, a) == {}, f"⑦ 刪標記時檔案正被讀一下:重試就刪掉,照樣算平完({name})", (errs(ws), get(ws, PARK)))
+    ws = all_the_bots(None, tw=tw, patch=[(f, x, y % 999) for f, x, y in BUSY])
+    ws2 = all_the_bots(None, tw=tw, patch=[(f, x, y % 1) for f, x, y in BUSY])   # no retry in the lib: the end of the close tries again
+    check(ws_out[ws2].returncode == 0 and not get(ws2, PARK), f"⑦ …平倉結束前再試一次({name})", get(ws2, PARK))
+    stuck, last = get(ws, PARK), get(ws, "state/last_flatten.json")
+    check(stuck and ws_out[ws].returncode == 0 and last["ok"] is True and not last["unconfirmed"] and not errs(ws), f"⑦ 一直刪不掉、那筆已經記帳:不說成結果不明,算平完({name})", (stuck, last, errs(ws)))
+    os.remove(os.path.join(ws, "state/HALT"))
+    check(reconcile_round(ws, a) == [] and book(ws, a) == {} and not get(ws, PARK), f"⑦ …下一輪對帳自己拿掉,不扣住那個標的({name})", (get(ws, PARK), book(ws, a)))
 
 # ── ⑧ every real order lib puts its own order id in the audit line before the send, under a name flatten reads ──
 sys.path.insert(0, ROOT)
@@ -213,6 +295,33 @@ row = next(iter(rows_.values()), {})
 check(row.get("manual") is True and row.get("key") == "TMF" and row.get("signed_diff") == -2.0, "⑨ 群益這類查不到單號的:標記成要人看過才放", rows_)
 os.makedirs("manager", exist_ok=True)
 flatten._MARK = None   # as after the kill
+# an order sent again under a new id (Hyperliquid: the first proven not to have landed): one mark, the new one's
+class Lookup:
+    resolve_unknown_order = None
+
+
+flatten._arm_mark("hyperliquid", Lookup, "ETHUSDT", "ETHUSDT", -1, 2.0)
+guard.audit("order_attempt", intent="reduce", client_order_id="first")
+guard.audit("hl_resend", intent="reduce", client_order_id="second")
+mine = [e["client_order_id"] for e in pf._unconfirmed.load().values() if e["key"] == "ETHUSDT"]
+flatten._drop_mark()
+check(mine == ["second"] and not [e for e in pf._unconfirmed.load().values() if e["key"] == "ETHUSDT"], "⑨ 換單號重送:只留新單號的標記,舊的拿掉,平完都沒有", mine)
+# a close parked before the book row was last set is in that row already, whoever set it (write-off, close_symbol)
+json.dump({"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {}}, open("manager/ledger_seed.json", "w"))
+for key, reduce_only, want in (("SOLUSDT", True, {}), ("ADAUSDT", False, {"ADAUSDT": 5.0})):
+    u = pf._unconfirmed
+    pid = u.park(key, u.OrderOutcomeUnknown("x", venue="binance", venue_symbol=key, client_order_id=f"c-{key}"), -500.0, reduce_only, sign=-1)
+    pf.zero_ledger_symbols({key}, venue="binance")
+    pf._settle_parked(query=lambda e: (5.0, 100.0) if e["key"] == key else None)
+    got = {k: v.get("qty") for k, v in pf.ledger_positions("binance").items() if k == key and v.get("qty")}
+    check(got == want and pid not in u.load(), f"⑨ 帳本歸零之後才查到更早送的單:{'平倉單不再扣一次' if reduce_only else '開倉單照記'}", got)
+# another account's row: only a bound account's. A hand-wired venue in the shared file is this account's to ask about
+os.environ["BLAVE_ACCOUNT"] = "okx"
+with open(".env", "w") as f:
+    f.write("blave_api_key=x\nOKX_API_KEY=a\nOKX_SECRET_KEY=b\nBINANCE_API_KEY=a\nBINANCE_SECRET_KEY=b\n")
+got = [pf._other_accounts_park({"venue": v}) for v in ("binance", "okx", "mexc", None)]
+del os.environ["BLAVE_ACCOUNT"]
+check(got == [True, False, False, False], "⑨ 別的帳戶的在途單只認有綁定的帳戶", got)
 pf._unconfirmed.resolve("TMF", 2, 20000.0)
 leg = json.loads(open("manager/orders.jsonl").read().splitlines()[-1])["legs"][0]
 check(leg["signed_diff"] == -2.0 and leg["signed_qty"] == -2.0, "⑨ …用戶說成交了:照口數記帳,不是照金額", leg)
@@ -288,6 +397,16 @@ r = press(ws)
 hold.close()
 check(left(ws, A2) == 0 and left(ws, B) == 5 and not any(os.path.exists(os.path.join(ws, f"state/accounts/{a}/close_all_pass.json")) for a in ALL),
       "⑪ 主機重開後、鎖一直被占著:沒用掉的通行結束時刪掉", ([a for a in ALL if os.path.exists(os.path.join(ws, f"state/accounts/{a}/close_all_pass.json"))], r.out[-300:]))
+os.chdir(tmp)
+guard._relayed.clear()
+for a in (B, O):   # two passes handed out and not used; the user pressed again for the second
+    os.makedirs(f"state/accounts/{a}", exist_ok=True)
+    json.dump({"ts": 5.0 if a == B else 9.0}, open(f"state/accounts/{a}/close_all_pass.json", "w"))
+    guard._relayed[a] = 5.0
+guard.revoke_relayed_passes()
+kept = [a for a in (B, O) if os.path.exists(f"state/accounts/{a}/close_all_pass.json")]
+os.chdir(ROOT)
+check(kept == [O], "⑪ 只刪自己發的那張,用戶後來按的留著", kept)
 ws = make(ALL, patch=[("manager/flatten.py", "    _take_secrets()\n    results = {}", "    _take_secrets()\n    started -= 9999   # slept through its time\n    results = {}")])
 r = press(ws)
 check(all(left(ws, a) == 5 and sent(ws, a) == 0 for a in ALL) and sorted(e.get("account") for e in errs(ws)) == ALL and get(ws, "state/last_flatten.json")["done_at"],
@@ -330,6 +449,21 @@ try:
 except ProcessLookupError:
     alive = False
 check(not alive and left(ws, O) == 4 and left(ws, B) == 5, "⑬ python 是啟動器時,真正平倉的那個也停掉,鎖放開、下一家照平", (alive, left(ws, O), errs(ws), r.out[-500:]))
+
+ws = make(ALL, modes={B: {"mode": "slow_prep"}}, max_s=12, seed={B: 1, O: 1, A2: 1},
+          patch=[("lib/collect.py", "def _kill_tree(proc):\n", "def _kill_tree(proc):\n    raise RuntimeError('taskkill missing')\n")])
+try:
+    r = press(ws)
+except subprocess.TimeoutExpired:   # it waits for a process nobody stopped
+    r = None
+with open(os.path.join(ws, f"sim/{B}.json.pid")) as f:
+    pid = int(f.read())
+try:
+    os.kill(pid, 9)
+    alive = True
+except ProcessLookupError:
+    alive = False
+check(r is not None and not alive and left(ws, O) == 4, "⑬ 停整棵失敗時至少停那一支,下一家照平", (alive, left(ws, O), errs(ws)))
 
 # ── ⑫ the pages do not show an order going out right now as unknown; one left behind they do ──
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
