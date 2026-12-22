@@ -1,0 +1,384 @@
+"""The desktop's Hyperliquid connect (spec hyperliquid-trading v13 §3.7, §3.8 電腦版, §26.2 f): runtime/hyperliquid_connect
+hyperliquid_local {keygen, status, stored, secrets} in local mode, and local_daemon's handover of the key. A
+temporary workspace; the keygen child is real, Hyperliquid is a fake, the confirmation child is stubbed; no network.
+
+  L keygen: refused before any key exists — NOT_LOCAL off the desktop, BAD_ARGS, MODE_UNSUPPORTED (locked),
+    SEAL_UNAVAILABLE (no daemon secret), SINGLE_ONLY (beside another account without can_add true); a bind keeps the key in memory only (no vault file anywhere), the public file
+    gets the pending row, short and network; the ack has no key
+  S status: missing → pending, asked at most every 10 s; approved + confirmed → store with the key sealed (opens with
+    this module's own info string only; another venue's seal does not open it) and .env still untouched; a renewal
+    by another main address → MAIN_CHANGED; past the TTL → expired
+  T stored: before store → NOT_READY; after it → .env holds the marker, the key is the bound one in memory, the
+    respawn hook gets the account; still no file with a key
+  H the handover: secret_line / child_flags; local_daemon.secret_line_all carries the slot, owner_secret_line gives a
+    Hyperliquid account its own key only; hyperliquid_local is LOCAL_ONLY and locked under a deploy lock
+  R secrets after a restart: a package whose marker .env holds is taken; one it does not, or a broken one, refused
+
+Run: cd blave-agent && .venv/bin/python tests/check_hl_local.py
+"""
+import json
+import os
+import socket
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="hl-local-")
+WS = os.path.join(BASE, "workspace")
+for d in ("manager", "state", "lib", "strategies"):
+    os.makedirs(os.path.join(WS, d))
+for n in os.listdir(os.path.join(ROOT, "lib")):
+    if n != "__pycache__":
+        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(WS, "lib", n))
+os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": WS, "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE})
+for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE", "BLAVE_HL_TESTNET"):
+    os.environ.pop(k, None)
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+sys.path.insert(0, ROOT)
+os.chdir(WS)
+
+
+def _no_network(*a, **k):
+    raise OSError("no network in this test")
+
+
+socket.socket.connect = _no_network
+import command_listener as cl  # noqa: E402
+import hyperliquid_connect as hc  # noqa: E402
+import local_daemon as ld  # noqa: E402
+import team_host  # noqa: E402
+from lib import hl_sign  # noqa: E402
+
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+cl._workspace_python = lambda: sys.executable
+cl._sync_strategy_crons = lambda names: None
+cl._push = lambda *a, **k: None
+cl._kick_reconciler = lambda *a, **k: None
+_real_sub_env = cl._local_child_env
+cl._local_child_env = lambda **k: {**_real_sub_env(**k), "https_proxy": "http://127.0.0.1:9",
+                                   "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
+real_child = cl._account_child
+CONFIRM = {"answer": None}
+cl._account_child = lambda code_, doc, account=None: (CONFIRM["answer"] if code_ == cl._HL_BIND_PY
+                                                      else real_child(code_, doc, account))
+ROLES, ASKED = {}, []
+
+
+def fake_role(address):
+    ASKED.append(address)
+    return ROLES.get(address, ("missing", None))
+
+
+hc._user_role = fake_role
+RESPAWN = []
+hc._LOCAL["on_secrets"] = lambda account: RESPAWN.append(account)
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+CRED = os.path.join(BASE, "credentials")
+VAULT, PUBLIC = os.path.join(CRED, "hyperliquid_vault.json"), os.path.join(CRED, "hyperliquid_public.json")
+MAIN, MAIN2 = "0x" + "ab" * 20, "0x" + "cd" * 20
+
+
+def run(args):
+    try:
+        return hc.local_dispatch(args)
+    except Exception as e:
+        return e
+
+
+def env_lines():
+    try:
+        with open(os.path.join(WS, ".env"), encoding="utf-8") as fh:
+            return dict(l.split("=", 1) for l in fh.read().splitlines() if "=" in l)
+    except OSError:
+        return {}
+
+
+def files_with(secret):
+    hits = []
+    for top, _, names in os.walk(BASE):
+        for n in names:
+            try:
+                with open(os.path.join(top, n), "rb") as fh:
+                    if secret[2:].encode() in fh.read():
+                        hits.append(os.path.join(top, n))
+            except OSError:
+                pass
+    return hits
+
+
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write("blave_api_key=data\n")
+
+# ── L keygen ─────────────────────────────────────────────────────────────────────────────────────────────────
+r = run({"op": "keygen", "account": "new", "purpose": "bind"})
+check(isinstance(r, ValueError) and str(r).startswith("NOT_LOCAL"), "L off the desktop → NOT_LOCAL", r)
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+cl.LOCAL_OPEN_VENUES = frozenset(cl.LOCAL_OPEN_VENUES | {"HYPERLIQUID"})
+for args in ({"op": "keygen", "account": "new", "purpose": "bind", "x": 1}, {"op": "bind", "sealed": "x"},
+             {"op": "keygen", "account": "Nope", "purpose": "bind"}):
+    r = run(args)
+    check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS"), f"L {sorted(args)} → BAD_ARGS", r)
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
+r = run({"op": "keygen", "account": "new", "purpose": "bind"})
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+check(isinstance(r, ValueError) and str(r).startswith("MODE_UNSUPPORTED") and not os.path.exists(PUBLIC),
+      "L locked → MODE_UNSUPPORTED, nothing made", r)
+r = run({"op": "keygen", "account": "new", "purpose": "bind"})
+check(isinstance(r, ValueError) and str(r).startswith("SEAL_UNAVAILABLE") and not os.path.exists(PUBLIC),
+      "L no daemon secret to seal with → SEAL_UNAVAILABLE, nothing made", r)
+hc.set_seal_key("daemon-secret-for-this-test")
+# can_add (spec §26.2 f, Wei 2026-12-22): beside an account already here only on the api's word (account_status.can_add_local,
+# asked by the app's main process); not there = no. The other gates of an add are stubbed open.
+_gates = (cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib)
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = lambda: True, lambda v, rows: None, lambda: cl
+for keys in ("BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"):
+    with open(os.path.join(WS, ".env"), "w") as fh:
+        fh.write("blave_api_key=data\n" + keys)
+    for extra in ({}, {"can_add": False}, {"can_add": None}):
+        r = run({"op": "keygen", "account": "new", "purpose": "bind", **extra})
+        check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:") and not os.path.exists(PUBLIC)
+              and not hc._LOCAL["vault"]["pending"], f"L beside {keys[:7]}, {extra} → SINGLE_ONLY, nothing made", r)
+r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": 1})
+check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS") and not os.path.exists(PUBLIC),
+      "L can_add not a boolean → BAD_ARGS", r)
+r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": True})
+check(isinstance(r, dict) and r["phase"] == "pending", "L can_add true beside another account → made", r)
+os.remove(PUBLIC)
+hc._LOCAL["vault"] = {"v": 1, "keys": {}, "pending": {}}
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = _gates
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write("blave_api_key=data\n")
+r = run({"op": "keygen", "account": "new", "purpose": "bind"})
+A1 = r.get("agent_address") if isinstance(r, dict) else None
+secret1 = hc._LOCAL["vault"]["pending"].get(A1, {}).get("secret") if A1 else None
+check(isinstance(r, dict) and r["phase"] == "pending" and r["network"] == "mainnet" and r["agent_name"].endswith("-a")
+      and isinstance(secret1, str) and hl_sign.address_from_private_key(bytes.fromhex(secret1[2:])) == A1,
+      "L bind: ack pending; the key in the daemon's memory gives that address", r)
+pub = json.load(open(PUBLIC))
+check(A1 in pub["pending"] and pub.get("network") == "mainnet" and len(pub.get("short") or "") == 6,
+      "L the public file: pending row, network, short")
+check(not os.path.exists(VAULT) and not files_with(secret1) and secret1[2:] not in json.dumps(r),
+      "L no vault file and no file anywhere holds the key; the ack does not either", files_with(secret1))
+
+# ── S status ─────────────────────────────────────────────────────────────────────────────────────────────────
+del ASKED[:]
+r1, r2 = run({"op": "status", "agent_address": A1}), run({"op": "status", "agent_address": A1})
+check(r1 == {"phase": "pending"} and r2 == {"phase": "pending"} and ASKED == [A1],
+      "S still missing → pending; asked once within 10 s", (r1, r2, ASKED))
+r = run({"op": "stored", "agent_address": A1})
+check(isinstance(r, ValueError) and str(r).startswith("NOT_READY"), "T stored before store → NOT_READY", r)
+ROLES[A1] = ("agent", MAIN)
+real_now = hc._now
+hc._now = lambda: real_now() + 11
+r = run({"op": "status", "agent_address": A1})
+hc._now = real_now
+check(isinstance(r, dict) and r.get("phase") == "store" and "HYPERLIQUID_SECRET_KEY" not in env_lines(),
+      "S approved and confirmed → store (sealed), .env not written yet", r)
+opened = hc._open_sealed(r["sealed"]) if isinstance(r, dict) and r.get("sealed") else {}
+check(opened == {"agent": A1, "secret": secret1}, "S …the package opens to this address and its key (own info string)")
+import sinopac_local  # noqa: E402
+sinopac_local.set_seal_key("daemon-secret-for-this-test")
+try:
+    sinopac_local.open_sealed(r["sealed"])
+    other = "opened"
+except Exception as e:
+    other = type(e).__name__
+check(other != "opened", "S …another venue's seal (永豐, same daemon secret) does not open it", other)
+check(run({"op": "status", "agent_address": A1}).get("phase") == "store", "S asked again → store again (the app may retry)")
+
+# ── T stored ─────────────────────────────────────────────────────────────────────────────────────────────────
+r = run({"op": "stored", "agent_address": A1})
+check(r == {"phase": "bound", "account": "hyperliquid"} and env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + A1
+      and env_lines().get("HYPERLIQUID_API_KEY") == MAIN, "T stored → .env holds data.user and the marker", r)
+check(A1 in hc._LOCAL["vault"]["keys"] and not hc._LOCAL["vault"]["pending"] and RESPAWN == ["hyperliquid"]
+      and not os.path.exists(VAULT) and not files_with(secret1),
+      "T …the key is the bound one in memory, the account's reconciler respawned, still no file holds it", RESPAWN)
+check(run({"op": "status", "agent_address": A1}) == {"phase": "bound", "account": "hyperliquid"},
+      "T status afterwards → bound")
+
+# renewal: another main address
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+A2 = r["agent_address"]
+check(r["agent_name"].endswith("-b"), "S renewal takes the other letter", r)
+ROLES[A2] = ("agent", MAIN2)
+r = run({"op": "status", "agent_address": A2})
+check(r.get("phase") == "refused" and r.get("code") == "MAIN_CHANGED" and A2 not in hc._LOCAL["vault"]["pending"],
+      "S renewal approved by another main address → MAIN_CHANGED, the key dropped", r)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+A3 = r["agent_address"]
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 1
+r = run({"op": "status", "agent_address": A3})
+hc._now = real_now
+check(r.get("phase") == "expired" and A3 not in hc._LOCAL["vault"]["pending"], "S past the TTL still missing → expired", r)
+
+# D1: the flagged commit on the desktop takes only a key status has confirmed (second gate behind stored's)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+A4 = r["agent_address"]
+try:
+    hc.check_commit_env({"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + A4}, A4)
+    _e = None
+except ValueError as e:
+    _e = e
+check(isinstance(_e, ValueError) and str(_e).startswith("USE_CONNECT_FLOW"),
+      "T the commit flag on the desktop refuses a pending key status has not confirmed (audit D1)", _e)
+# VK-2 / D7 / N5 on the desktop
+def _raise_role(address):
+    raise TimeoutError("unreachable")
+
+
+hc._user_role = _raise_role
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 60
+r = run({"op": "status", "agent_address": A4})
+check(r == {"phase": "pending"} and A4 in hc._LOCAL["vault"]["pending"],
+      "S at 31 minutes Hyperliquid unreachable → still pending (to 35; audit VK-2)", r)
+hc._user_role = fake_role
+ROLES[A4] = ("agent", MAIN)
+CONFIRM["answer"] = "UNKNOWN: the confirmation child could not reach Hyperliquid"
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 120
+r = run({"op": "status", "agent_address": A4})
+CONFIRM["answer"] = None
+check(r == {"phase": "pending"} and A4 in hc._LOCAL["vault"]["pending"],
+      "S at 32 minutes approved but not confirmable now → still pending (to 35; audit VK-2)", r)
+hc._now = lambda: real_now() + hc.LAST_LOOK_S + 1
+r = run({"op": "status", "agent_address": A4})
+check(r.get("phase") == "expired" and A4 not in hc._LOCAL["vault"]["pending"],
+      "S past 35 minutes, even approved → expired (audit D7)", r)
+hc._now = real_now
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+A5 = r["agent_address"]
+ROLES[A5] = ("agent", MAIN)
+hc._now = lambda: real_now() + 11
+run({"op": "status", "agent_address": A5})
+hc._now = lambda: real_now() + hc.LAST_LOOK_S + 1
+r = run({"op": "stored", "agent_address": A5})
+hc._now = real_now
+check(r.get("phase") == "expired" and env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + A1,
+      "T stored after 35 minutes → expired, nothing committed (N5)", r)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "revoke"})
+check(isinstance(r, ValueError) and str(r).startswith("REVOKE_ON_DESKTOP"), "L revoke on the desktop → REVOKE_ON_DESKTOP", r)
+
+# VK-3: the sealed key never reaches the daemon's log; the ack that must carry it goes after SEALED_ACK_KEEP_S
+_sealed_result = {"phase": "store", "sealed": hc._seal({"agent": A1, "secret": secret1})}
+check(ld._loggable(_sealed_result) == {"phase": "store", "sealed": "<sealed>"}
+      and ld._loggable({"phase": "pending"}) == {"phase": "pending"}, "H the daemon logs a store result with the key masked")
+import re as _re  # noqa: E402
+_src = open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
+check("            self._prune_sealed_acks(now)" in _src.split("def run(", 1)[-1] or
+      "self._prune_sealed_acks(now)" in _src[_src.index("last_beat = last_prune = 0.0"):],
+      "H the daemon's main loop removes sealed acks every turn")
+check(not _re.search(r'_log\(f"\{cmd\} \{cid\} ok: \{result\}"\)', _src) and "ok: {_loggable(result)}" in _src,
+      "H …that log line formats _loggable(result), never the result itself")
+import types  # noqa: E402
+_ackdir = tempfile.mkdtemp(prefix="hl-acks-")
+_ns = types.SimpleNamespace(ack_dir=_ackdir)
+_ns._ack_path = lambda cid: os.path.join(_ackdir, f"{cid}.json")
+ld.Daemon.write_ack(_ns, "c1", "hyperliquid_local", True, _sealed_result, None)
+ld.Daemon.write_ack(_ns, "c2", "halt", True, "halted", None)
+ld.Daemon._prune_sealed_acks(_ns, time.time() + ld.SEALED_ACK_KEEP_S - 5)
+_kept = sorted(os.listdir(_ackdir))
+ld.Daemon._prune_sealed_acks(_ns, time.time() + ld.SEALED_ACK_KEEP_S + 1)
+ld.Daemon.write_ack(_ns, "c3", "hyperliquid_local", True, _sealed_result, None)
+ld.Daemon.write_ack(_ns, "c4", "halt", True, "halted", None)
+ld.Daemon._drop_stale_sealed_acks(_ns)
+check("c3.json" not in os.listdir(_ackdir) and "c4.json" in os.listdir(_ackdir),
+      "H daemon start drops a sealed ack the last run left; other acks stay", os.listdir(_ackdir))
+check("self._drop_stale_sealed_acks()" in _src[:_src.index("last_beat = last_prune = 0.0")].rsplit("def ", 1)[-1],
+      "H …called at the start of the daemon's run")
+os.remove(os.path.join(_ackdir, "c4.json"))
+check(_kept == ["c1.json", "c2.json"] and sorted(os.listdir(_ackdir)) == ["c2.json"],
+      "H the ack carrying the sealed key is removed after SEALED_ACK_KEEP_S; other acks stay", (_kept, os.listdir(_ackdir)))
+
+# ── H handover ───────────────────────────────────────────────────────────────────────────────────────────────
+line = json.loads(hc.secret_line())
+check(line == {"hyperliquid": {A1: secret1}} and hc.child_flags() == {"BLAVE_HL_STDIN": "1"},
+      "H secret_line: the hyperliquid slot with the bound key; flatten flag on")
+merged = json.loads(ld.secret_line_all())
+check(merged.get("hyperliquid") == {A1: secret1}, "H local_daemon.secret_line_all carries the slot")
+mine = ld.owner_secret_line("hyperliquid", lambda v: None)
+check(json.loads(mine) == {"hyperliquid": {A1: secret1}} and ld.owner_secret_line("binance__a2", lambda v: None) is None
+      and hc.secret_line("hyperliquid__a2") == "",
+      "H owner_secret_line: a Hyperliquid account gets its own key, another account none", mine)
+hc._LOCAL["vault"]["keys"]["0x" + "33" * 20] = {"secret": "0x" + "44" * 32, "main": MAIN2}
+_pub = json.load(open(PUBLIC))
+_pub["keys"]["0x" + "33" * 20] = {"account": "hyperliquid__a2", "main": MAIN2, "name": "x", "valid_until": 1}
+json.dump(_pub, open(PUBLIC, "w"))
+check(json.loads(ld.owner_secret_line("hyperliquid", lambda v: None)) == {"hyperliquid": {A1: secret1}}
+      and json.loads(ld.owner_secret_line("hyperliquid__a2", lambda v: None)) == {"hyperliquid": {"0x" + "33" * 20: "0x" + "44" * 32}},
+      "H with two Hyperliquid accounts each reconciler's line holds only its own account's key")
+hc._LOCAL["vault"]["keys"].pop("0x" + "33" * 20)
+_pub["keys"].pop("0x" + "33" * 20)
+json.dump(_pub, open(PUBLIC, "w"))
+check(hc._LOCAL["key"] != sinopac_local._SEAL["key"],
+      "H the seal key is Hyperliquid's own (info blave-hl-seal-v1), not the one another venue derives from the secret")
+
+
+class _FakeProc:
+    def __init__(self, argv, **kw):
+        self.env, self.lines = kw.get("env"), []
+        self.stdin = self
+
+    def write(self, b):
+        self.lines.append(b.decode())
+
+    def close(self):
+        pass
+
+
+_procs = []
+_real_popen, _real_rec, _real_kick = cl.subprocess.Popen, cl._record_flatten, cl._kick_when_flatten_exits
+cl.subprocess.Popen = lambda argv, **kw: _procs.append(_FakeProc(argv, **kw)) or _procs[-1]
+cl._record_flatten = lambda proc: None
+cl._kick_when_flatten_exits = lambda *a, **k: None
+cl._launch_flatten("", [])
+cl.subprocess.Popen, cl._record_flatten, cl._kick_when_flatten_exits = _real_popen, _real_rec, _real_kick
+_fl = _procs[0] if _procs else None
+check(_fl is not None and (_fl.env or {}).get("BLAVE_HL_STDIN") == "1"
+      and json.loads("".join(_fl.lines).splitlines()[0]).get("hyperliquid") == {A1: secret1},
+      "H 暫停並關閉部位 on the desktop: flatten gets the Hyperliquid flag and the slot on its stdin line",
+      (_fl.env.get("BLAVE_HL_STDIN") if _fl else None))
+check("hyperliquid_local" in ld.LOCAL_ONLY and "hyperliquid_local" not in ld.ALLOWED
+      and team_host.LOCK_POLICY.get("hyperliquid_local") == "lock" and "hyperliquid_local" in cl.HANDLERS,
+      "H hyperliquid_local: LOCAL_ONLY (not the api's list), a handler, takes the deploy lock")
+hl_sign.use_local_secrets(merged)
+check(hl_sign._LOCAL == {A1: secret1}, "H lib/hl_sign keeps that slot from the merged line")
+hl_sign._LOCAL = None
+
+# ── R secrets after a restart ────────────────────────────────────────────────────────────────────────────────
+pkg = hc._seal({"agent": A1, "secret": secret1})
+foreign_key = "0x" + "11" * 32
+foreign = hc._seal({"agent": hl_sign.address_from_private_key(bytes.fromhex(foreign_key[2:])), "secret": foreign_key})
+lying = hc._seal({"agent": "0x" + "22" * 20, "secret": secret1})
+hc._LOCAL["vault"] = {"v": 1, "keys": {}, "pending": {}}
+del RESPAWN[:]
+r = run({"op": "secrets", "sealed": [pkg, foreign, lying, "garbage"]})
+check(r == {"secrets": 1, "refused": 3} and set(hc._LOCAL["vault"]["keys"]) == {A1} and RESPAWN == [None],
+      "R secrets: the bound marker's key taken; one .env does not name, one not matching its address, a broken one "
+      "refused; every reconciler respawned", (r, RESPAWN))
+# D3: a package sealed with another venue's key (永豐's info string, same daemon secret) does not open here
+import base64 as _b64  # noqa: E402
+import hashlib as _hl  # noqa: E402
+import hmac as _hm  # noqa: E402
+import capital_connect as _cc  # noqa: E402
+_sk = _hm.new(b"daemon-secret-for-this-test", b"sinopac-local-seal-v1", _hl.sha256).digest()
+_n = os.urandom(12)
+_other = _b64.b64encode(_n + _cc._crypto()["AESGCM"](_sk).encrypt(
+    _n, json.dumps({"agent": A1, "secret": secret1}).encode(), b"blave-hl-v1")).decode()
+hc._LOCAL["vault"] = {"v": 1, "keys": {}, "pending": {}}
+r = run({"op": "secrets", "sealed": [_other]})
+check(r == {"secrets": 0, "refused": 1} and not hc._LOCAL["vault"]["keys"],
+      "R a package sealed under another venue's info string is refused (audit D3)", r)
+r = run({"op": "secrets", "sealed": []})
+check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS"), "R an empty list → BAD_ARGS", r)
+check(not os.path.exists(VAULT) and not files_with(secret1), "R still no file holds the key")
+
+print("ALL PASS" if not fails else f"{fails} FAILED")
+sys.exit(1 if fails else 0)

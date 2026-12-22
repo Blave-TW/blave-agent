@@ -41,6 +41,10 @@ FAMILIES = {"lib.order_": "lib/order_*.py", "lib.account_": "lib/account_*.py", 
 BY_PATH = {"executors.": None, "_paper_strat_": None,  # agent-written: custom executors, paper-fill strategies
            "blave_runtime_events": None,  # runtime/events.py, the runtime's own folder
            "_daemon_tw_clock": "lib/tw_clock.py", "_report_tw_clock": "lib/tw_clock.py"}
+# Code a runtime/ module runs under the workspace interpreter as a `-c` string, handed keys on stdin
+# (command_listener._account_child: the Hyperliquid bind check, the account id read, the book check). Its lib
+# imports are entries too: rebuilt from the string constants, so a new import in one of them goes red unfrozen.
+INLINE_ENTRIES = {"runtime/command_listener.py": ("_HL_BIND_PY", "_ACCOUNT_KEY_ID_PY", "_ACCOUNT_BOOK_PY")}
 # lib files a runtime/ entry imports before the lib half that brings them lands. Drop an entry with the commit that
 # adds its file: the last ③ check goes red until then.
 PENDING_LIB = set()
@@ -138,8 +142,34 @@ def family_files(pattern):
             if not os.path.basename(p).endswith("_TEMPLATE.py")}
 
 
+def inline_entries():
+    """{constant name: [lib files its code imports]} for INLINE_ENTRIES (the string parts of each assignment, joined)."""
+    out = {}
+    for rel, names in INLINE_ENTRIES.items():
+        tree = ast.parse(open(os.path.join(ROOT, rel), encoding="utf-8").read(), rel)
+        for n in tree.body:
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and getattr(n.targets[0], "id", None) in names:
+                code = "".join(c.value for c in ast.walk(n.value) if isinstance(c, ast.Constant) and isinstance(c.value, str))
+                # parsed, not pattern-matched: `import os; from lib.x import y` on one line is an import too (audit
+                # hl-c-025 N1). A string that does not parse is an empty entry, so ① goes red
+                try:
+                    code_tree = ast.parse(code)
+                except SyntaxError:
+                    out[n.targets[0].id] = []
+                    continue
+                mods = [a.name for m in ast.walk(code_tree) if isinstance(m, ast.Import) for a in m.names]
+                mods += [m.module for m in ast.walk(code_tree) if isinstance(m, ast.ImportFrom) and m.module and not m.level]
+                files = []
+                for mod in mods:
+                    if mod == "lib" or mod.startswith("lib."):
+                        files.extend(resolve(mod, rel))
+                out[n.targets[0].id] = sorted(set(files))
+    return out
+
+
 bare, stray, absent = set(), [], {}
-graph, todo, unknown = set(), list(ENTRIES), []
+INLINE = inline_entries()
+graph, todo, unknown = set(), list(ENTRIES) + [f for fs in INLINE.values() for f in fs], []
 seen_families = set()
 while todo:
     f = todo.pop()
@@ -157,6 +187,9 @@ while todo:
             todo.extend(family_files(FAMILIES[key]))
     todo.extend(deps)
 
+t("① every INLINE_ENTRIES string is found and imports workspace lib code (its files are entries)",
+  set(INLINE) == {x for v in INLINE_ENTRIES.values() for x in v} and all(len(v) > 1 for v in INLINE.values())
+  and "lib/account_hyperliquid.py" in INLINE.get("_HL_BIND_PY", ()), INLINE)
 t("① the static graph reaches the files the 2026-10-07 freeze named",
   {"lib/president_vault.py", "lib/winreplace.py", "lib/capital_vault.py", "manager/reconciler.py"} <= graph)
 t("① …and the ones the 2026-11-19 audit found missing", {"lib/president_quote.py", "lib/capital_quote.py",

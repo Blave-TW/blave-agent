@@ -40,19 +40,22 @@ CLASSES = [
     # state/local_reconcilers/<id>.lock|pid: the desktop daemon's per-account lock and pid file, named by account id
     (KEYED, r"manager/ledger_seed\.json|state/ledger_seed\.lock|manager/account\.json|manager/flow_state\.json"
             r"|state/local_reconcilers"
-            r"|manager/venue_ever_ok\.json"),
+            r"|manager/venue_ever_ok\.json|manager/hl_wallet_check\.json"),
     (ACCOUNT, r"manager/last_reconcile\.json|state/venue_account\.json|state/account_id_read\.json"
               r"|state/reconciler_outage\.json|state/signal_gate(_amounts|_books)?\.json|state/signal_wait_hold\.json"
               r"|state/first_signal_wait\.json|state/stale_share\.json|state/protect_legs\.json"
               r"|state/order_unconfirmed\.(json|lock)|state/execution/(inflight|round|kick|hold|hang_kill\.json"
               r"|hang_kills\.json|wake\.json|reject_backoff\.json)|manager/twap/|state/ledger_account_short\.json"
               r"|state/venue_reset_todo\.json|state/last_flatten\.json|state/flatten\.(lock|log)|state/bitunix_tpsl"
+              r"|state/hyperliquid_sent\.(json|lock)"
               r"|state/stockcoin_(rejected|stops|stop_successors\.json)|state/bitget_account_mode\.json"
               r"|state/heartbeat/reconciler(\.gated|_progress)?|state/reconciler\.pid|manager/spot_scope\.json"
               r"|state/downtime_pause\.json|state/signals_frozen\.json|state/unbound_account_state\.json"
               r"|state/contract_rollover_done\.json"),
     (PASS, r"state/close_all_pass\.json"),
-    (MACHINE, r"state/HALT|state/flatten_all\.lock|state/reconciler_stopped\.json|state/reconciler_stop_mark|manager/portfolio_config\.json|manager/amounts\.ui\.json"
+    # state/hl_key_missing.json: lib/hl_sign's first-miss stamps, keyed by API wallet address (one per machine, any account)
+    # state/hyperliquid_nonce.<signer>.lock: lib/order_hyperliquid's nonce lock, keyed by signer (one per machine, spec §4.5)
+    (MACHINE, r"state/hl_key_missing\.json|state/hyperliquid_nonce\.|state/HALT|state/flatten_all\.lock|state/reconciler_stopped\.json|state/reconciler_stop_mark|manager/portfolio_config\.json|manager/amounts\.ui\.json"
               r"|manager/credentials\.ui\.json|manager/accounts\.json(\.lock)?|state/deployments\.json"
               r"|state/workspace_update(\.json|\.lock|_job\.json)|state/logs/workspace_update\.log"
               r"|state/update_restart_pending\.json|state/runtime_caps\.json|state/drift_band\.json"

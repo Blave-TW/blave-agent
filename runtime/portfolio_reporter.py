@@ -55,6 +55,7 @@ from datetime import datetime, timedelta, timezone
 import atomic_file
 import events
 import exec_style
+import hyperliquid_connect
 import kline_cache_heal
 import save_routing
 import sdk_sync
@@ -3207,6 +3208,11 @@ def build_report(reporter=None):
     src = _read_json(os.path.join(WORKSPACE_STATE, "twfutures_live_source.json"))
     if isinstance(src, dict):
         report["twfutures_live_source"] = src
+    # Hyperliquid's public addresses (spec hyperliquid v13 §26.2 e): the api's precheck and expiry notice; absent with
+    # no Hyperliquid here
+    hla = hyperliquid_connect.hl_addresses()
+    if hla is not None:
+        report["hl_addresses"] = hla
     # 這版 runtime 認得 team_mode:api 只對報 true 的主機開團隊主機(deploy_lock.machine_capable),單人主機也帶
     report["team_capable"] = True
     # 團隊主機:team_host、deploy_lock(持有者與放開時間)、team_config_version(存檔版本);單人主機不帶

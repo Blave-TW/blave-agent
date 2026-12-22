@@ -126,13 +126,22 @@ import importlib, json, subprocess  # noqa: E401,E402
 
 SHIPPED = {"binance", "bingx", "bitget", "bitunix", "bybit", "capital", "gateio", "okx", "paper", "president",
            "sinopac", "stockcoin"}
-tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/order_*.py"], capture_output=True,
+tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/order_*.py", "lib/account_*.py"], capture_output=True,
                          text=True, check=True).stdout.split()
-order_ids = {os.path.basename(f)[len("order_"):-3] for f in tracked} - {"TEMPLATE"}
+order_ids = {os.path.basename(f)[len("order_"):-3] for f in tracked if "/order_" in f} - {"TEMPLATE"}
+account_ids = {os.path.basename(f)[len("account_"):-3] for f in tracked if "/account_" in f} - {"TEMPLATE"}
 unverified = set(venue_traits.unverified())
-check(order_ids and order_ids == SHIPPED | unverified and not SHIPPED & unverified,
+# Locked venues whose account lib ships before their order lib (Hyperliquid: C batch reads, D batch orders). Drop an
+# entry with the commit that adds its lib/order_<id>.py: the second check goes red until then (as PENDING_LIB in
+# tests/check_secret_code_graph.py).
+READS_FIRST = set()
+check(order_ids and order_ids == SHIPPED | (unverified - READS_FIRST) and not SHIPPED & unverified,
       "every shipped lib/order_<id>.py is in SHIPPED or declares no verified account type (and not both)",
-      (sorted(order_ids - SHIPPED - unverified), sorted(SHIPPED & unverified)))
+      (sorted(order_ids - SHIPPED - unverified), sorted((SHIPPED | unverified - READS_FIRST) - order_ids),
+       sorted(SHIPPED & unverified)))
+check(READS_FIRST <= unverified and READS_FIRST <= account_ids and not READS_FIRST & order_ids,
+      "READS_FIRST: locked, its account lib shipped, its order lib not yet (drop the entry when it lands)",
+      (sorted(READS_FIRST - unverified), sorted(READS_FIRST - account_ids), sorted(READS_FIRST & order_ids)))
 check(venue_traits.verified_modes("bitget") == ("classic", "uta") and "bitget" not in unverified,
       "bitget ships verified for classic and UTA accounts")
 # futures only (the odd-lot path is gone, Wei 2026-11-17); real-account runs 2026-11-23
@@ -193,6 +202,31 @@ for vid in sorted(unverified):
 check("bitget" in chat_venue.VENUES and "bitget" not in chat_venue._ELSEWHERE, "bitget: bindable from chat")
 for t in (venue_traits, rt_traits):
     t.TRAITS.pop("zzgate")
+
+# Hyperliquid opening tripwires (spec hyperliquid-trading v13 §16 V, audit hyperliquid-v12 V-2): while verified_modes is
+# empty neither path below can be reached; the day it is filled, each of these must already hold or this goes red.
+#  1. the machine refuses pasted HYPERLIQUID_* on both public bind paths (USE_CONNECT_FLOW), not bind_check's plain pair
+#  2. the desktop daemon's secret line carries the "hyperliquid" slot, or a local flatten cannot sign its closes
+if venue_traits.TRAITS["hyperliquid"]["verified_modes"]:
+    def _fn_strings(path, name):
+        """String constants in the body of top-level def `name` (docstring excluded); None if no such def."""
+        fn = next((f for f in ast.parse(open(path, encoding="utf-8").read()).body
+                   if isinstance(f, ast.FunctionDef) and f.name == name), None)
+        if fn is None:
+            return None
+        body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+        return {n.value for b in body for n in ast.walk(b) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    _cl_path = os.path.join(ROOT, "runtime", "command_listener.py")
+    _ld = ast.parse(open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read())
+    _sla = next((f for f in _ld.body if isinstance(f, ast.FunctionDef) and f.name == "secret_line_all"), None)
+    for _fn in ("_cmd_credentials", "_cmd_account_credentials"):
+        _strs = _fn_strings(_cl_path, _fn)
+        check(_strs is not None and any("USE_CONNECT_FLOW" in v for v in _strs),
+              f"Hyperliquid open: {_fn} refuses HYPERLIQUID_* with USE_CONNECT_FLOW (in its body, not a comment)")
+    check(_sla is not None and "hyperliquid" in ast.dump(_sla),
+          "Hyperliquid open: local_daemon.secret_line_all carries the hyperliquid slot")
+else:
+    check(True, "Hyperliquid locked (verified_modes empty): the two opening tripwires wait for it")
 
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)

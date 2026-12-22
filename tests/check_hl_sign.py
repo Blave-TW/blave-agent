@@ -16,7 +16,7 @@
   ⑤ the exit self-check: a flip of any one bit of r or s, of v's low 8 bits, r = 0, the high-s twin and a signature
      made with another key are all refused (HlSignSelfCheckFailed) — nothing comes back to send
   ⑥ the gate before signing: the main wallet's key is refused offline (no request, nothing signed, [hl_main_key]);
-     userRole agent of another account / user / vault / subAccount → [hl_agent_foreign]; missing → [hl_agent_gone];
+     userRole user → [hl_main_key]; agent of another account / vault / subAccount → [hl_agent_foreign]; missing → [hl_agent_gone];
      a failed or unreadable lookup → HlSignUnverified, not cached; a pass is cached per (key, account, network) and
      only a pass; the request is userRole of the derived address to the right network; only the 6 action types sign;
      expiresAfter is required; is_mainnet is a real bool with no default; malformed keys are refused; no message
@@ -33,8 +33,11 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -277,8 +280,38 @@ class FakeInfo:
         return self.reply(payload) if callable(self.reply) else self.reply
 
 
-def env(key=KEY, main=MAIN):
+VAULT_DIR = tempfile.mkdtemp(prefix="hl-sign-vault-")
+hl_sign.VAULT = os.path.join(VAULT_DIR, "hyperliquid_vault.json")
+hl_sign.PUBLIC = os.path.join(VAULT_DIR, "hyperliquid_public.json")
+hl_sign.MISSING_PATH = os.path.join(VAULT_DIR, "state", "hl_key_missing.json")
+hl_sign.ENV_PATH = os.path.join(VAULT_DIR, ".env")
+
+
+def plain_env(key=KEY, main=MAIN):
+    """.env holding the API wallet key itself — never signed since v12 (spec §3.7)"""
     return {"HYPERLIQUID_API_KEY": main, "HYPERLIQUID_SECRET_KEY": key}
+
+
+def env(key=KEY, main=MAIN):
+    """.env after a bind: the credential-store marker; the key sits in the store under its own address"""
+    agent = hl_sign.address_from_private_key(bytes.fromhex(key[2:]))
+    try:
+        with open(hl_sign.VAULT, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except OSError:
+        doc = {"v": 1, "keys": {}}
+    doc["keys"][agent] = {"secret": key, "main": main.lower()}
+    with open(hl_sign.VAULT, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    try:   # the connect flow's public record of the same key (runtime/hyperliquid_connect)
+        with open(hl_sign.PUBLIC, encoding="utf-8") as fh:
+            pub = json.load(fh)
+    except OSError:
+        pub = {"v": 1, "keys": {}}
+    pub["keys"][agent] = {"account": "hyperliquid", "main": main.lower()}
+    with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
+        json.dump(pub, fh)
+    return {"HYPERLIQUID_API_KEY": main, "HYPERLIQUID_SECRET_KEY": "vault:" + agent}
 
 
 AGENT_OK = {"role": "agent", "data": {"user": MAIN}}
@@ -345,7 +378,7 @@ t("⑥ … offline: no request, nothing signed (also with the address in upper c
   (f.calls, len(called)))
 
 for role, tag in ((AGENT_OK | {"data": {"user": "0x" + "1" * 40}}, "[hl_agent_foreign]"),
-                  ({"role": "user"}, "[hl_agent_foreign]"), ({"role": "vault"}, "[hl_agent_foreign]"),
+                  ({"role": "user"}, "[hl_main_key]"), ({"role": "vault"}, "[hl_agent_foreign]"),
                   ({"role": "subAccount", "data": {"master": MAIN}}, "[hl_agent_foreign]"),
                   ({"role": "missing"}, "[hl_agent_gone]")):
     f = fresh(role)
@@ -392,6 +425,26 @@ fresh()
 t("⑥ verify_agent(cached=False) asks even after a pass",
   hl_sign.verify_agent(env(), True) is None and hl_sign.verify_agent(env(), True, cached=False) is None
   and len(hl_sign._post_info.calls) == 2, len(hl_sign._post_info.calls))
+# S2 (spec §3.5): a refusal after a pass takes the pass back — the next sign asks again and is refused too
+for reply, tag in (({"role": "missing"}, "[hl_agent_gone]"), ({"role": "user"}, "[hl_main_key]"),
+                   ({"role": "agent", "data": {"user": "0x" + "4" * 40}}, "[hl_agent_foreign]"),
+                   ({"role": "vault"}, "[hl_agent_foreign]")):
+    f = fresh()
+    hl_sign.sign_action(env(), NOOP, 1, EXP, True)
+    f.reply = reply
+    e1 = raises(lambda: hl_sign.verify_agent(env(), True, cached=False), hl_sign.HlKeyRefused)
+    e2 = raises(lambda: hl_sign.sign_action(env(), NOOP, 2, EXP, True), hl_sign.HlKeyRefused)
+    t(f"⑥ S2 pass → refused {tag} → the next sign asks again and is refused (not signed from the old pass)",
+      isinstance(e1, hl_sign.HlKeyRefused) and isinstance(e2, hl_sign.HlKeyRefused) and e2.tag == tag
+      and len(f.calls) == 3, (e1, e2, len(f.calls)))
+f = fresh()
+hl_sign.sign_action(env(), NOOP, 1, EXP, True)
+f.reply = TimeoutError("timed out")
+raises(lambda: hl_sign.verify_agent(env(), True, cached=False), hl_sign.HlSignUnverified)
+f.reply = AGENT_OK
+hl_sign.sign_action(env(), NOOP, 2, EXP, True)
+t("⑥ S2 … a failed lookup is not a refusal: the pass stays (no extra request on the next sign)",
+  len(f.calls) == 2, len(f.calls))
 
 t("⑥ ALLOWED_ACTIONS is exactly the six", hl_sign.ALLOWED_ACTIONS ==
   ("order", "cancel", "cancelByCloid", "batchModify", "updateLeverage", "noop"), hl_sign.ALLOWED_ACTIONS)
@@ -409,11 +462,11 @@ for label, call in (("expiresAfter None", lambda: hl_sign.sign_action(env(), NOO
     f = fresh()
     e = raises(call, hl_sign.HlSignError)
     t(f"⑥ {label} refused before anything is asked", isinstance(e, hl_sign.HlSignError) and not f.calls, e)
-for label, bad_env in (("key without 0x", env(key=KEY[2:])), ("key 63 digits", env(key=KEY[:-1])),
-                       ("key not hex", env(key="0x" + "g" * 64)), ("key 0", env(key="0x" + "0" * 64)),
-                       ("key ≥ N", env(key="0x%064x" % N)), ("address 39 digits", env(main=MAIN[:-1])),
+for label, bad_env in (("key without 0x", plain_env(key=KEY[2:])), ("key 63 digits", plain_env(key=KEY[:-1])),
+                       ("key not hex", plain_env(key="0x" + "g" * 64)), ("key 0", plain_env(key="0x" + "0" * 64)),
+                       ("key ≥ N", plain_env(key="0x%064x" % N)), ("address 39 digits", env(main=MAIN[:-1])),
                        ("address not hex", env(main="0x" + "z" * 40)), ("no key", {"HYPERLIQUID_API_KEY": MAIN}),
-                       ("no address", {"HYPERLIQUID_SECRET_KEY": KEY}), ("key with spaces", env(key=" " + KEY))):
+                       ("no address", {"HYPERLIQUID_SECRET_KEY": KEY}), ("key with spaces", plain_env(key=" " + KEY))):
     f = fresh()
     e = raises(lambda: hl_sign.sign_action(bad_env, NOOP, 1, EXP, True), hl_sign.HlKeyRefused)
     secret = str(bad_env.get("HYPERLIQUID_SECRET_KEY", "")).strip()[2:] or "-"
@@ -469,7 +522,9 @@ class SwapEnv(dict):
 
 
 fresh()
-swap = SwapEnv(KEY, seed_key("check_hl_sign swapped key"))
+swapped = seed_key("check_hl_sign swapped key")
+env(key=swapped)   # both keys are in the store: only the marker read first decides which one signs
+swap = SwapEnv(env()["HYPERLIQUID_SECRET_KEY"], env(key=swapped)["HYPERLIQUID_SECRET_KEY"])
 try:
     sig = hl_sign.sign_action(swap, NOOP, 1733000000000, EXP, True)
 except hl_sign.HlSignError as exc:
@@ -481,8 +536,203 @@ t("⑥ sign_action reads the key once: the verified key is the one that signs",
 hl_sign._post_info, hl_sign.ecdsa_raw_sign = orig_post, orig_sign
 hl_sign._verified.clear()
 
+# signer_address (spec §3.7, for the order lib): the marker's address, lowercased, with no key and no request;
+# a plain key gives its own address; anything else is a format refusal
+_calls = []
+hl_sign._post_info = lambda *a, **k: _calls.append(a) or {}
+t("signer_address: vault marker → its address lowercased, no request",
+  hl_sign.signer_address({"HYPERLIQUID_SECRET_KEY": "vault:" + AGENT.upper().replace("0X", "0x")}) == AGENT.lower()
+  and not _calls)
+t("signer_address: plain key → the key's own address", hl_sign.signer_address(plain_env()) == AGENT.lower() and not _calls)
+for bad in (None, "", "vault:", "vault:0x" + "1" * 39, "vault:0x" + "1" * 41, " vault:" + AGENT, "VAULT:" + AGENT,
+            "0x" + "0" * 64, "0x" + "f" * 64, "0x" + "1" * 63, AGENT):
+    t(f"signer_address refuses {str(bad)[:20]!r}…",
+      isinstance(raises(lambda b=bad: hl_sign.signer_address({"HYPERLIQUID_SECRET_KEY": b}), hl_sign.HlKeyRefused),
+                 hl_sign.HlKeyRefused))
+try:
+    hl_sign.signer_address({"HYPERLIQUID_SECRET_KEY": "0x" + "f" * 64})
+except hl_sign.HlKeyRefused as e:
+    t("signer_address's refusal carries no key text", "f" * 16 not in str(e))
+t("signer_address never asked the network", not _calls)
+hl_sign._post_info = orig_post
+
+# ---------- ⑧ the key comes from the credential store only (spec v12 §3.7) ----------
+f = fresh()
+called = []
+hl_sign.ecdsa_raw_sign = lambda *a: called.append(a) or orig_sign(*a)
+e = raises(lambda: hl_sign.sign_action(plain_env(), NOOP, 1, EXP, True), hl_sign.HlKeyRefused)
+t("⑧ the API wallet key in plain in .env: HlKeyRefused [hl_key_plain], nothing signed",
+  isinstance(e, hl_sign.HlKeyRefused) and e.tag == hl_sign.KEY_PLAIN_TAG and not called and KEY[2:] not in str(e), e)
+t("⑧ …that one asked userRole of the key's address only to rule out a main wallet",
+  [c[1] for c in f.calls] == [{"type": "userRole", "user": AGENT.lower()}], f.calls)
+f = fresh({"role": "user"})
+e = raises(lambda: hl_sign.verify_agent(plain_env(), True), hl_sign.HlKeyRefused)
+from lib import halt_release  # noqa: E402
+_said = {hl_sign.AGENT_GONE_TAG: (hl_sign.AGENT_GONE_MSG, hl_sign.VAULT_GONE_MSG), hl_sign.MAIN_KEY_TAG: (hl_sign.MAIN_KEY_MSG,),
+         hl_sign.AGENT_FOREIGN_TAG: (hl_sign.AGENT_FOREIGN_MSG,), hl_sign.KEY_PLAIN_TAG: (hl_sign.KEY_PLAIN_MSG, hl_sign.FORMAT_MSG)}
+t("⑧ the pause names the button the page shows for its tag: 續期 / Renew for [hl_agent_gone], 重新連接 / Reconnect for "
+  "the rest — the same in the reason and in halt_release's words",
+  set(_said) == set(halt_release._HL_WALLET_WORDS)
+  and all((("「續期」" in m) == (tag == hl_sign.AGENT_GONE_TAG)) and (("「重新連接」" in m) != (tag == hl_sign.AGENT_GONE_TAG))
+          for tag, ms in _said.items() for m in ms)
+  and all(("presses Renew" in w) == (tag == hl_sign.AGENT_GONE_TAG) and ("presses Reconnect" in w) != (tag == hl_sign.AGENT_GONE_TAG)
+          for tag, w in halt_release._HL_WALLET_WORDS.items()))
+t("⑧ another main wallet's key in plain (userRole user) → [hl_main_key], not [hl_key_plain]",
+  isinstance(e, hl_sign.HlKeyRefused) and e.tag == hl_sign.MAIN_KEY_TAG, e)
+f = fresh()
+e = raises(lambda: hl_sign.verify_agent(plain_env(main=AGENT), True), hl_sign.HlKeyRefused)
+t("⑧ the main wallet's own key in plain → [hl_main_key] offline", isinstance(e, hl_sign.HlKeyRefused)
+  and e.tag == hl_sign.MAIN_KEY_TAG and not f.calls, (e, f.calls))
+f = fresh(TimeoutError("t"))
+t("⑧ plain key and userRole unreachable → HlSignUnverified (no halt)",
+  isinstance(raises(lambda: hl_sign.verify_agent(plain_env(), True), hl_sign.HlSignUnverified), hl_sign.HlSignUnverified))
+f = fresh()
+gone_key = seed_key("check_hl_sign key not in the store")
+gone_agent = hl_sign.address_from_private_key(bytes.fromhex(gone_key[2:]))
+marker_only = {"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + gone_agent}
+hl_sign.MISSING_PATH = os.path.join(VAULT_DIR, "state", "hl_key_missing.json")
+hl_sign.ENV_PATH = os.path.join(VAULT_DIR, ".env")
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{gone_agent}\n")
+clock = [1_000_000.0]
+hl_sign._now = lambda: clock[0]
+e1 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 1, EXP, True), hl_sign.HlSignError)
+clock[0] += 60
+e2 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 2, EXP, True), hl_sign.HlSignError)
+t("⑧ marker with no key in the store: HlKeyMissing (retry) for the first 120 s, even called twice; nothing asked or signed",
+  type(e1) is hl_sign.HlKeyMissing and isinstance(e1, hl_sign.HlSignUnverified) and type(e2) is hl_sign.HlKeyMissing
+  and not f.calls and not called, (e1, e2))
+stamp = json.load(open(hl_sign.MISSING_PATH, encoding="utf-8"))
+t("⑧ the first miss is stamped in state/hl_key_missing.json (shared across processes), by address only",
+  stamp == {gone_agent.lower(): [1_000_000.0, 1_000_060.0]}, stamp)
+clock[0] += 61
+e3 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 3, EXP, True), hl_sign.HlSignError)
+e4 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 4, EXP, True), hl_sign.HlSignError)
+t("⑧ missing ≥ 120 s with the marker still in .env → [hl_agent_gone], and it stays gone (no bounce back to retry)",
+  all(isinstance(e, hl_sign.HlKeyRefused) and e.tag == hl_sign.AGENT_GONE_TAG for e in (e3, e4)) and not called, (e3, e4))
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{AGENT}\n")
+e5 = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 5, EXP, True), hl_sign.HlSignError)
+t("⑧ …but a caller holding a marker .env no longer has (a rotation) gets HlKeyMissing: re-read .env, never a halt",
+  type(e5) is hl_sign.HlKeyMissing, e5)
+os.remove(hl_sign.MISSING_PATH)
+doc = json.load(open(hl_sign.VAULT, encoding="utf-8"))
+doc["keys"][gone_agent] = {"secret": KEY, "main": MAIN}
+json.dump(doc, open(hl_sign.VAULT, "w", encoding="utf-8"))
+e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 6, EXP, True), hl_sign.HlSignError)
+t("⑧ a stored key that does not give the marker's address is not signed (HlKeyMissing)",
+  type(e) is hl_sign.HlKeyMissing and not called, e)
+t("⑧ key_present: the store has a key under the marker's address that the public record lists / one the record "
+  "does not list / plain is None", hl_sign.key_present(env()) is True and hl_sign.key_present(marker_only) is False
+  and hl_sign.key_present(plain_env()) is None)
+# SC-5 (Wei 2026-12-21, strictest reading): the reader never uses the key — no address derivation, no signature
+_derive = (hl_sign._agent_address, hl_sign.address_from_private_key, hl_sign.private_key_to_public_key,
+           hl_sign.ecdsa_raw_sign)
+_used = []
+
+
+def _no_use(*a, **k):
+    _used.append(1)
+    raise AssertionError("the reader used the key")
+
+
+hl_sign._agent_address = hl_sign.address_from_private_key = hl_sign.private_key_to_public_key = \
+    hl_sign.ecdsa_raw_sign = _no_use
+try:
+    _kp = (hl_sign.key_present(env_of_agent := {"HYPERLIQUID_API_KEY": MAIN,
+                                                 "HYPERLIQUID_SECRET_KEY": "vault:" + AGENT.lower()}),
+           hl_sign.key_present(marker_only))
+except AssertionError:
+    _kp = None
+(hl_sign._agent_address, hl_sign.address_from_private_key, hl_sign.private_key_to_public_key,
+ hl_sign.ecdsa_raw_sign) = _derive
+t("⑧ SC-5: key_present answers without ever deriving an address from the key or signing", _kp == (True, False)
+  and not _used, (_kp, _used))
+_pub_saved = open(hl_sign.PUBLIC, encoding="utf-8").read()
+_vault_doc = json.load(open(hl_sign.VAULT, encoding="utf-8"))
+_bad = dict(_vault_doc, keys=dict(_vault_doc["keys"], **{AGENT.lower(): {"secret": "0x12", "main": MAIN}}))
+json.dump(_bad, open(hl_sign.VAULT, "w", encoding="utf-8"))
+t("⑧ key_present: an entry whose secret is not the shape of a key → False", hl_sign.key_present(env_of_agent) is False)
+json.dump(_vault_doc, open(hl_sign.VAULT, "w", encoding="utf-8"))
+with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
+    fh.write("{")
+t("⑧ key_present: the public record does not read → None (no pause on it)", hl_sign.key_present(env_of_agent) is None)
+os.remove(hl_sign.PUBLIC)
+t("⑧ key_present: no public record at all → None too (the connect flow always writes it; R-2)",
+  hl_sign.key_present(env_of_agent) is None)
+with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
+    fh.write(_pub_saved)
+env()   # the store has KEY again
+hl_sign._missing_write({AGENT.lower(): clock[0] - 3600})
+t("⑧ key_present seeing the key clears an old stamp (a later one-off miss gets a fresh 120 s, not instant gone)",
+  hl_sign.key_present(env()) is True and AGENT.lower() not in hl_sign._missing_doc())
+hl_sign._missing_write({AGENT.lower(): clock[0] - 3600})
+t("⑧ a key that shows up again signs and clears its stamp",
+  isinstance(hl_sign.sign_action(env(), NOOP, 7, EXP, True), dict)
+  and AGENT.lower() not in hl_sign._missing_doc())
+saved_vault, marked_env = hl_sign.VAULT, env()
+hl_sign.VAULT = os.path.join(VAULT_DIR, "absent.json")
+t("⑧ an unreadable store is HlKeyMissing, not a crash",
+  type(raises(lambda: hl_sign.sign_action(marked_env, NOOP, 8, EXP, True), hl_sign.HlSignError)) is hl_sign.HlKeyMissing)
+t("⑧ key_present: no store file at all is False (the key is gone)", hl_sign.key_present(marked_env) is False)
+os.makedirs(hl_sign.VAULT)   # exists but open() fails (IsADirectoryError / PermissionError): a read failure
+t("⑧ key_present: a store that is there but does not read this time is None (the reader must not halt on it)",
+  hl_sign.key_present(marked_env) is None)
+os.rmdir(hl_sign.VAULT)
+with open(hl_sign.VAULT, "w", encoding="utf-8") as fh:
+    fh.write('{"v": 1, "keys": ')
+t("⑧ key_present: a store that does not parse is None too", hl_sign.key_present(marked_env) is None)
+os.remove(hl_sign.VAULT)
+hl_sign.VAULT = saved_vault
+# V-4 (audit hl-d): a stamp no one renewed for MISSING_STALE_S (a clear lost to another writer) starts over
+hl_sign._missing_write({gone_agent.lower(): [clock[0] - 7200, clock[0] - hl_sign.MISSING_STALE_S - 1]})
+e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 9, EXP, True), hl_sign.HlSignError)
+t("⑧ a stale stamp (not renewed for 20 min) starts a fresh grace: HlKeyMissing, not an instant gone",
+  type(e) is hl_sign.HlKeyMissing and hl_sign._missing_doc()[gone_agent.lower()] == [clock[0], clock[0]], e)
+hl_sign._missing_write({gone_agent.lower(): 1_000.0})
+e = raises(lambda: hl_sign.sign_action(marker_only, NOOP, 10, EXP, True), hl_sign.HlSignError)
+t("⑧ an old-format stamp (a bare number) is read as first = last: stale → fresh grace", type(e) is hl_sign.HlKeyMissing, e)
+# V-5 (audit hl-d): the reader's key_gone uses the same grace and the marker check, and never reads the key
+os.remove(hl_sign.MISSING_PATH)
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{gone_agent}\n")
+first = hl_sign.key_gone(marker_only)
+clock[0] += hl_sign.MISSING_GRACE_S
+later = hl_sign.key_gone(marker_only)
+with open(hl_sign.ENV_PATH, "w", encoding="utf-8") as fh:
+    fh.write(f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{AGENT}\n")
+swapped = hl_sign.key_gone(marker_only)
+t("⑧ key_gone: False inside the 120 s grace, True after it with the marker bound, False once .env holds another marker",
+  first is False and later is True and swapped is False, (first, later, swapped))
+t("⑧ key_gone on a plain key or no marker → False (the reader judges those elsewhere)",
+  hl_sign.key_gone(plain_env()) is False and hl_sign.key_gone({}) is False)
+hl_sign._now = time.time
+hl_sign.ecdsa_raw_sign = orig_sign
+# desktop: only the daemon's line, never the file
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+f = fresh()
+e = raises(lambda: hl_sign.sign_action(env(), NOOP, 6, EXP, True), hl_sign.HlSignError)
+t("⑧ desktop, nothing handed over: HlKeyNotHandedOver (retry, never a halt), the file is not read",
+  type(e) is hl_sign.HlKeyNotHandedOver and isinstance(e, hl_sign.HlSignUnverified), e)
+hl_sign.use_local_secrets({"hyperliquid": {AGENT.upper().replace("0X", "0x"): KEY}, "capital_api_key": "x"})
+t("⑧ desktop, handed over in the merged line's hyperliquid slot: signs", isinstance(
+  hl_sign.sign_action(env(), NOOP, 7, EXP, True), dict))
+t("⑧ the slot keeps only Hyperliquid's keys", set(hl_sign._LOCAL) == {AGENT.lower()}, list(hl_sign._LOCAL))
+hl_sign._LOCAL = None
+os.environ.pop("BLAVE_AGENT_LOCAL", None)
+# only hl_sign names the store
+named = []
+for d in ("lib", "manager"):
+    for dp, _, fs in os.walk(os.path.join(ROOT, d)):
+        for fn in fs:
+            if fn.endswith(".py") and fn != "hl_sign.py" and "hyperliquid_vault" in open(
+                    os.path.join(dp, fn), encoding="utf-8").read():
+                named.append(fn)
+t("⑧ no lib other than hl_sign names hyperliquid_vault.json (the key is resolved in one place)", not named, named)
+shutil.rmtree(VAULT_DIR, ignore_errors=True)
+
 # ---------- ⑦ standard library only, no user-signed code, copies unchanged ----------
-STDLIB_OK = {"__future__", "decimal", "hashlib", "hmac", "json", "re", "urllib", "collections", "typing"}
+STDLIB_OK = {"__future__", "decimal", "hashlib", "hmac", "json", "os", "re", "time", "urllib", "collections", "typing"}
 tree = ast.parse(SRC)
 mods = set()
 for node in ast.walk(tree):
@@ -507,7 +757,9 @@ probe = ("import sys, hashlib, json; sys.path.insert(0, sys.argv[1]); import hl_
          "and m not in ('hl_sign', '__main__')); assert not bad, bad; print('ok')")
 r = subprocess.run([sys.executable, "-I", "-S", "-c", probe, os.path.join(ROOT, "lib"),
                     os.path.join(ROOT, "tests", "fixtures", "hl_sign_fixture.json"), MAIN], capture_output=True,
-                   text=True, timeout=120)
+                   text=True, timeout=120,
+                   env={**os.environ, "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9",
+                        "no_proxy": "", "NO_PROXY": ""})   # offline signing; any HTTPS goes to a closed port
 t("⑦ `python -I -S` (no site-packages) imports it and signs a fixture action equal to the SDK; nothing non-stdlib loaded",
   r.returncode == 0 and r.stdout.strip() == "ok", (r.stdout + r.stderr)[-400:])
 for needle in ("HyperliquidSignTransaction", "signatureChainId", "user_signed", "sign_user", "hyperliquidChain",

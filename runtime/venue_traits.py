@@ -158,6 +158,23 @@ TRAITS = {
         "binance_name_gate": False,
         "native_kline": "fetch_bitunix_kline",
     },
+    # Hyperliquid (spec hyperliquid-trading v9 §4.2, §4.3, §5.2): main-dex USDC perps, one-way only. verified_modes
+    # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), filled only when the
+    # real-account runs (§15) pass; empty = locked: no surface, every bind refused (a valid pair gets
+    # MODE_UNSUPPORTED from lib/account_hyperliquid.bind_check after its /info questions), no read, nothing signed. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
+    # (kPEPE = 1000PEPEUSDT; kNEIRO has no Binance match): the Binance name gate stays on, and an entry whose mark is
+    # more than binance_price_band from Binance's is refused (spec §4.2: a same-name other coin, a 1000× unit).
+    "hyperliquid": {
+        "verified_modes": (),
+        "reference": "references/exchange-connect.md",
+        "label": "Hyperliquid",
+        "instrument_class": None,
+        "binance_price_band": 0.05,
+        # lib/portfolio copies these fill fields into the orders.jsonl leg (builder fee, spec §5.1 M8)
+        "leg_fields": ("builder_fee",),
+        "binance_name_gate": True,
+        "native_kline": "fetch_hyperliquid_kline",
+    },
     # instCategory 1 crypto / 3 stocks / 4 commodities (measured 2026-11-14); PEPE-USDT-SWAP
     # is per coin where Binance has 1000PEPEUSDT (references/lib.md, multiplied contracts)
     "okx": {"label": "OKX", "native_kline": "fetch_okx_kline",
@@ -232,9 +249,20 @@ def venues(trait, value=True):
     return frozenset(v for v in TRAITS if get(v, trait) == value)
 
 
+# A Hyperliquid testnet machine (BLAVE_HL_TESTNET=1 in the process environment = lib/hl_sign.IS_MAINNET False; set
+# only in Wei's test machines' service settings) trades these account modes; mainnet keeps the row's own cell, empty
+# until the real-account runs pass (Wei 2026-12-21). tests/check_hl_contract.py pins mainnet to the row.
+TESTNET_MODES = {"hyperliquid": ("standard", "unified")}
+# read once, at import — the same moment lib/hl_sign reads IS_MAINNET: a switch set later in the process opens nothing
+# (audit hl-v-vk V2-1)
+_TESTNET = os.environ.get("BLAVE_HL_TESTNET") == "1"
+
+
 def verified_modes(venue):
     """The account types a venue's own libs may trade (raw cell: a venue whose row has no
-    verified_modes gets () here — its libs stay shut). Only those libs ask this."""
+    verified_modes gets () here — its libs stay shut; TESTNET_MODES on a testnet machine). Only those libs ask this."""
+    if isinstance(venue, str) and venue in TESTNET_MODES and _TESTNET:
+        return TESTNET_MODES[venue]
     row = TRAITS.get(venue, {}) if isinstance(venue, str) else {}
     return tuple(row.get("verified_modes") or ())
 
@@ -243,7 +271,7 @@ def unverified():
     """Venue ids that declare verified_modes and have none yet: kept off every surface. A
     venue without the cell (every venue that shipped verified, an agent-written lib)
     is not in it."""
-    return frozenset(v for v, t in TRAITS.items() if "verified_modes" in t and not t["verified_modes"])
+    return frozenset(v for v, t in TRAITS.items() if "verified_modes" in t and not verified_modes(v))
 
 
 def dormant(workspace):

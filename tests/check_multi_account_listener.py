@@ -68,6 +68,12 @@ def _no_network(*a, **k):
 socket.socket.connect = _no_network
 
 import command_listener as cl  # noqa: E402
+import hyperliquid_connect as hc  # noqa: E402
+# every child here is a real process: its HTTPS goes to a closed local port (the account libs are fakes; nothing
+# may reach an exchange or Hyperliquid)
+_real_sub_env = cl._strategy_subprocess_env
+cl._strategy_subprocess_env = lambda *a, **k: {**_real_sub_env(*a, **k), "https_proxy": "http://127.0.0.1:9",
+                                               "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
 import account_reader  # noqa: E402
 import portfolio_reporter as pr  # noqa: E402
 
@@ -172,15 +178,34 @@ for label, args, code in [
     r = run("credentials", args)
     check(isinstance(r, ValueError) and str(r).startswith(code) and snap() == before,
           f"A2 refused ({label}): {code}, .env / manifest / accounts.json byte for byte", r)
-HLK = {"HYPERLIQUID_API_KEY": "0xabc", "HYPERLIQUID_SECRET_KEY": "0xdef"}
+HLK = {"HYPERLIQUID_API_KEY": "0xabc", "HYPERLIQUID_SECRET_KEY": "vault:0x" + "d" * 40}
+HL_AGENT = "0x" + "d" * 40
+
+
+def hl_commit(args):
+    """The connect flow's flagged commit (runtime/hyperliquid_connect.commit) with the store steps stubbed: these
+    sections test the account rules behind it (tests/check_hl_connect.py tests the store)."""
+    real = (hc.check_commit_env, hc.promote, hc.retire_old)
+    hc.check_commit_env = hc.promote = hc.retire_old = lambda *a, **k: None
+    try:
+        return cl._in_workspace(cl._cmd_credentials, args, _channel=True, _hl_commit=HL_AGENT)
+    except Exception as e:
+        return e
+    finally:
+        hc.check_commit_env, hc.promote, hc.retire_old = real
+
+
 for label, args, code in [
         ("an id not here, before any other check", {"venue": "nope!", "env": {"X": "1"}, "account": "okx__a9"},
          "NO_ACCOUNT"),
-        ("Hyperliquid on an id not here", {"venue": "hyperliquid", "env": HLK, "account": "hyperliquid"},
-         "NO_ACCOUNT")]:
+        ("Hyperliquid pasted, any account", {"venue": "hyperliquid", "env": HLK, "account": "hyperliquid"},
+         "USE_CONNECT_FLOW")]:
     r = run("credentials", args)
     check(isinstance(r, ValueError) and str(r).startswith(code) and snap() == before,
           f"A2 refused ({label}): {code}, nothing written", r)
+r = hl_commit({"venue": "hyperliquid", "env": HLK, "account": "hyperliquid"})
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "A2 refused (the connect flow's commit on a Hyperliquid id not here): NO_ACCOUNT, nothing written", r)
 real_max = cl.MAX_ACCOUNTS
 cl.MAX_ACCOUNTS = 2
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "new"})
@@ -568,7 +593,7 @@ check(isinstance(r, str) and cfg.get("amounts") == {"s1": 0} and cfg.get("exchan
       (r, cfg))
 
 real_write = cl._write_account_env
-cl._write_account_env = lambda lines: (_ for _ in ()).throw(OSError("disk full"))
+cl._write_account_env = lambda lines, before=None: (_ for _ in ()).throw(OSError("disk full"))
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new", "name": "Z"})
 cl._write_account_env = real_write
 check(isinstance(r, OSError) and not any(a.startswith("okx__a") and a != "okx__a4"
@@ -579,15 +604,23 @@ check(isinstance(r, OSError) and not any(a.startswith("okx__a") and a != "okx__a
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new", "name": "Z"})
 check(isinstance(r, dict) and r.get("account") == "okx__a6", "I2 …a retry with the same name goes (the id is never reused)", r)
 
-r = run("credentials", {"venue": "hyperliquid", "env": HLK, "account": "new"})
+# the real Hyperliquid bind gate asks Hyperliquid (tests/check_hl_bind_check.py); I3–I4 test the account rules behind it
+real_hl_gate = cl._hyperliquid_bind_check
+cl._hyperliquid_bind_check = lambda env: None
+if os.path.exists(P("state", "accounts_replan")):
+    os.remove(P("state", "accounts_replan"))
+r = hl_commit({"venue": "hyperliquid", "env": HLK, "account": "new"})
 check(isinstance(r, dict) and str(r.get("account", "")).startswith("hyperliquid__a")
-      and not os.path.exists(P("state", "accounts", r["account"], "HALT")),
-      "I3 Hyperliquid is added beside other exchanges like any crypto exchange (Wei 12-13 second ruling)", r)
+      and os.path.isdir(P("state", "accounts", r["account"]))
+      and not {"HALT", "USER_PAUSE"} & set(os.listdir(P("state", "accounts", r["account"]))) and os.path.exists(P("state", "accounts_replan"))
+      and r["account"] in (read("manager", "credentials.ui.json") or {}).get("ids", []),
+      "I3 Hyperliquid is added beside other exchanges like any crypto exchange (Wei 12-13 second "
+      "ruling): its state folder with no pause in it, listed in the bind manifest, the watchdog asked to plan now", r)
 hl_id = r.get("account") if isinstance(r, dict) else None
 before = snap()
 for kind in ("normal", "lead"):
-    r = run("credentials", {"venue": "hyperliquid", "env": {**HLK, "HYPERLIQUID_API_KEY": "0xABC"},
-                            "account": "new", "kind": kind})
+    r = hl_commit({"venue": "hyperliquid", "env": {**HLK, "HYPERLIQUID_API_KEY": "0xABC"},
+                   "account": "new", "kind": kind})
     check(isinstance(r, ValueError) and str(r).startswith(f"SAME_ACCOUNT: {hl_id}") and snap() == before,
           f"I4 Hyperliquid: the same address in another case is the same account ({kind}): SAME_ACCOUNT, nothing written", r)
 acc_lib = cl._accounts_lib()
@@ -595,6 +628,7 @@ check(acc_lib.bind_refusal("hyperliquid__a9", "lead", None, "0xabc",
                            {"hyperliquid": {"key": "0xAbC", "kind": "normal", "uid": None}}) == "SAME_ACCOUNT"
       and acc_lib.bind_refusal("okx__a9", "lead", None, "abc", {"okx": {"key": "ABC", "kind": "normal"}}) is None,
       "I4 lib: an original 0xAbC and an added 0xabc are one Hyperliquid account (lead too); other venues keep case")
+cl._hyperliquid_bind_check = real_hl_gate
 HL_CALLS, CHILD = [], []
 real_hl, real_child = cl._hyperliquid_bind_check, cl._account_child
 
@@ -606,7 +640,7 @@ def _hl_gate(env):
 
 cl._hyperliquid_bind_check = _hl_gate
 cl._account_child = lambda *a, **k: CHILD.append(a) or real_child(*a, **k)
-r = run("credentials", {"venue": "hyperliquid", "env": {**HLK, "HYPERLIQUID_API_KEY": "0xfeed"}, "account": "new"})
+r = hl_commit({"venue": "hyperliquid", "env": {**HLK, "HYPERLIQUID_API_KEY": "0xfeed"}, "account": "new"})
 check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY") and HL_CALLS and not CHILD and snap() == before,
       "I5 an added Hyperliquid account passes its bind gate before any read, list or write", (r, HL_CALLS, CHILD))
 del HL_CALLS[:]
@@ -862,8 +896,8 @@ check(isinstance(r, str) and "broker files left: sinopac_files" in r,
 real_write = cl._write_account_env
 
 
-def _write_then_fail(lines):
-    real_write(lines)
+def _write_then_fail(lines, before=None):
+    real_write(lines, before)
     raise OSError("fsync")
 
 

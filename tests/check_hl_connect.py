@@ -1,0 +1,700 @@
+"""runtime/hyperliquid_connect.py — the host's half of Hyperliquid connect (spec hyperliquid-trading v13 §3.7–§3.9,
+§26.2 b, c, e). A temporary workspace; the keygen child is real (the workspace interpreter, `python -I`); Hyperliquid
+is a fake (userRole by address), the confirmation child is stubbed (tests/check_hl_bind_check.py tests it); no network.
+
+  K keygen: refused before any key exists (EXPIRED by issued_at, NO_ACCOUNT, SINGLE_ONLY, ACCOUNT_LIMIT,
+    UPDATE_WORKSPACE, no command id, desktop) with both files untouched; a bind writes one pending key (0600, the key
+    only in the vault file, the ack and the public file carry addresses only), name blave-<short>-a, valid_until 180 days,
+    network from BLAVE_HL_TESTNET; a newer keygen for the account replaces the pending one after its last look, an older
+    or equal issued_at is EXPIRED; dispatch hands the command id over
+  C confirm: still missing → waits; approved → committed through command_listener (the original account on a fresh
+    machine: .env gets the address and the marker, the vault's keys the key, nothing pending) and the final ack is
+    phase bound on the keygen's id; past the TTL → expired; past LAST_LOOK even approved → expired, not committed; a
+    refusal from the bind's gates → refused with its code, .env unchanged, the key gone; wallet from confirm_now that is
+    not data.user → WALLET_MISMATCH; a renewal whose data.user is another address → MAIN_CHANGED; the renewal takes the
+    other name letter and retires the old key; a restart picks pending keys up (confirm_tick)
+  R revoke: the address goes to `retired`, nothing pending, the bound key untouched; refused while a pending key of
+    the account or of a new connect ("new") has the same name, or another account has it under the same main address
+    (`revocable` {account: {name, main}}; a main address not on record counts as the same)
+  U an unbind (credentials_remove) and an eviction (another venue bound over it) take the key out of the store
+  A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
+    Hyperliquid at all
+
+Run: cd blave-agent && .venv/bin/python tests/check_hl_connect.py
+"""
+import json
+import os
+import socket
+import stat
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="hl-connect-")
+WS = os.path.join(BASE, "workspace")
+for d in ("manager", "state", "lib", "strategies"):
+    os.makedirs(os.path.join(WS, d))
+for n in os.listdir(os.path.join(ROOT, "lib")):
+    if n != "__pycache__":
+        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(WS, "lib", n))
+os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": WS, "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE})
+for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE", "BLAVE_HL_TESTNET"):
+    os.environ.pop(k, None)
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+sys.path.insert(0, ROOT)
+os.chdir(WS)
+
+
+def _no_network(*a, **k):
+    raise OSError("no network in this test")
+
+
+socket.socket.connect = _no_network
+import command_listener as cl  # noqa: E402
+import hyperliquid_connect as hc  # noqa: E402
+from lib import hl_sign  # noqa: E402
+
+# opened (what H does): while verified_modes is empty Hyperliquid is dormant, its bare id is nobody's account
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+cl._workspace_python = lambda: sys.executable
+cl._sync_strategy_crons = lambda names: None
+cl._ensure_reconciler_running = lambda: "reconciler already running"
+cl._push = lambda *a, **k: None
+cl._kick_reconciler = lambda *a, **k: None
+_real_sub_env = cl._strategy_subprocess_env
+cl._strategy_subprocess_env = lambda *a, **k: {**_real_sub_env(*a, **k), "https_proxy": "http://127.0.0.1:9",
+                                               "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
+ACKS = []
+cl._send_ack = lambda cmd_id, cmd, ok, result=None, error=None: ACKS.append((cmd_id, cmd, ok, result, error))
+real_child = cl._account_child
+CONFIRM = {"answer": None}
+cl._account_child = lambda code_, doc, account=None: (CONFIRM["answer"] if code_ == cl._HL_BIND_PY
+                                                      else real_child(code_, doc, account))
+ROLES = {}
+
+
+def fake_role(address):
+    v = ROLES.get(address, ("missing", None))
+    if isinstance(v, Exception):
+        raise v
+    return v
+
+
+REAL_USER_ROLE = hc._user_role
+hc._user_role = fake_role
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+CRED = os.path.join(BASE, "credentials")
+VAULT, PUBLIC = os.path.join(CRED, "hyperliquid_vault.json"), os.path.join(CRED, "hyperliquid_public.json")
+MAIN, MAIN2 = "0x" + "ab" * 20, "0x" + "cd" * 20
+
+
+def P(*a):
+    return os.path.join(WS, *a)
+
+
+def raw(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def snap():
+    return {p: raw(p) for p in (P(".env"), VAULT, PUBLIC, P("manager", "accounts.json"))}
+
+
+def load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def env_lines():
+    return dict(l.split("=", 1) for l in (raw(P(".env")) or b"").decode().splitlines() if "=" in l)
+
+
+def pid(n):
+    return "%032x" % n
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def keygen(account="new", n=1, purpose="bind", issued=None, cmd_id=None, **extra):
+    args = {"account": account, "pending_id": pid(n), "purpose": purpose,
+            "issued_at": now_ms() if issued is None else issued, **extra}
+    try:
+        return cl.dispatch({"id": cmd_id or f"cmd{n}", "cmd": "hyperliquid_keygen", "args": args})
+    except Exception as e:
+        return e
+
+
+with open(P(".env"), "w") as fh:
+    fh.write("blave_api_key=data\n")
+
+# ── K keygen ─────────────────────────────────────────────────────────────────────────────────────────────────
+before = snap()
+for label, kw, code in (("issued_at 91 s old", {"issued": now_ms() - 91_000}, "EXPIRED"),
+                        ("issued_at 91 s ahead", {"issued": now_ms() + 91_000}, "EXPIRED"),
+                        ("an account not here", {"account": "hyperliquid__a7"}, "NO_ACCOUNT"),
+                        ("revoke on an account with no key", {"account": "hyperliquid", "purpose": "revoke"},
+                         "NO_ACCOUNT")):
+    r = keygen(**kw)
+    check(isinstance(r, ValueError) and str(r).startswith(code + ":") and snap() == before,
+          f"K {label} → {code}, nothing stored", r)
+try:
+    cl.HANDLERS["hyperliquid_keygen"]({"account": "new", "pending_id": pid(1), "purpose": "bind",
+                                       "issued_at": now_ms()})
+    r = None
+except ValueError as e:
+    r = e
+check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before,
+      "K without its command id (the final result has nowhere to go) → refused, nothing stored", r)
+for label, args in (("an extra field", {"account": "new", "pending_id": pid(1), "purpose": "bind", "issued_at": 1,
+                                        "main": MAIN}),
+                    ("a pending_id not 32 hex", {"account": "new", "pending_id": "x", "purpose": "bind", "issued_at": 1}),
+                    ("issued_at not an int", {"account": "new", "pending_id": pid(1), "purpose": "bind",
+                                              "issued_at": "1"})):
+    try:
+        hc.keygen(args, "c")
+        r = None
+    except ValueError as e:
+        r = e
+    check(isinstance(r, ValueError) and snap() == before, f"K {label} → refused, nothing stored", r)
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
+r = keygen()
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+check(isinstance(r, ValueError) and str(r).startswith("MODE_UNSUPPORTED:") and snap() == before,
+      "K Hyperliquid locked (verified_modes empty, mainnet before H) → MODE_UNSUPPORTED, no key made", r)
+cl.venue_traits._TESTNET = True   # = a process started with BLAVE_HL_TESTNET=1 (read at import)
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
+check(cl.venue_traits.verified_modes("hyperliquid") == ("standard", "unified"),
+      "K …a testnet machine is open with the row still empty (Wei 2026-12-21)")
+cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
+cl.venue_traits._TESTNET = False
+real_ready = hc.lib_ready
+hc.lib_ready = lambda workspace=None: False
+r = keygen()
+hc.lib_ready = real_ready
+check(isinstance(r, ValueError) and str(r).startswith("UPDATE_WORKSPACE:") and snap() == before,
+      "K a workspace lib that cannot sign from the store → UPDATE_WORKSPACE, nothing stored", r)
+check(hc.lib_ready(), "K this repo's lib is ready (hl_sign.key_present, account_hyperliquid.confirm_check)")
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+r = keygen()
+os.environ.pop("BLAVE_AGENT_LOCAL")
+check(isinstance(r, ValueError) and snap() == before, "K desktop: refused (the app makes it, hyperliquid_local)", r)
+
+# can_add (spec §26.2 b, Wei 2026-12-22: off the api's list, a second exchange account is refused until the first is
+# unbound). The other gates of an add are stubbed open: only this one decides here.
+_gates = (cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib)
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = lambda: True, lambda v, rows: None, lambda: cl
+_env = raw(P(".env"))
+for label, keys in (("Binance", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"), ("only the paper account", "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"),
+                    ("another Hyperliquid account", f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{MAIN2}\n")):
+    with open(P(".env"), "wb") as fh:
+        fh.write(_env + keys.encode())
+    before = snap()
+    r = keygen(can_add=False)
+    check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:") and snap() == before,
+          f"K can_add false beside {label} → SINGLE_ONLY, nothing made", r)
+    got = {}
+    for v in (True, None):
+        try:
+            got[v] = hc._precheck("new", v)
+        except ValueError as e:
+            got[v] = str(e)
+    check(got == {True: None, None: None},
+          f"K …can_add true passes; a queue entry without it (an api from before) is left to the other gates", got)
+hc.CAN_ADD_IGNORES, _ignores = frozenset({"paper"}), hc.CAN_ADD_IGNORES   # what one ruling on paper would change
+got = []
+for keys in (b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n", b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\nBINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"):
+    with open(P(".env"), "wb") as fh:
+        fh.write(_env + keys)
+    try:
+        got.append(hc._precheck("new", False))
+    except ValueError as e:
+        got.append(str(e)[:11])
+hc.CAN_ADD_IGNORES = _ignores
+check(got == [None, "SINGLE_ONLY"], "K CAN_ADD_IGNORES {paper}: paper alone no longer counts, a real one beside it does", got)
+with open(P(".env"), "wb") as fh:
+    fh.write(_env)
+check(hc._precheck("new", False) is None, "K can_add false on a machine with no account: the first one is not an add")
+before = snap()
+r = keygen(can_add="true")
+check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before, "K can_add not a boolean → refused", r)
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = _gates
+before = snap()
+
+CHILD_OUT = []
+_real_run = cl.subprocess.run
+
+
+def _capture_run(*a, **k):
+    res = _real_run(*a, **k)
+    CHILD_OUT.append((res.stdout or "") + (res.stderr or ""))
+    return res
+
+
+cl.subprocess.run = _capture_run
+t0 = now_ms()
+r = keygen(n=1)
+cl.subprocess.run = _real_run
+check(isinstance(r, dict) and r.get("phase") == "pending" and r.get("pending_id") == pid(1) and r.get("account") == "new"
+      and isinstance(r.get("agent_address"), str) and len(r["agent_address"]) == 42 and r.get("network") == "mainnet"
+      and r.get("expires_in") == hc.PENDING_TTL_S and abs(r.get("valid_until", 0) - t0 - hc.VALID_MS) < 60_000
+      and r.get("agent_name") == f"blave-{r.get('short')}-a" and len(r.get("short") or "") == 6,
+      "K bind: ack phase pending, address, name blave-<short>-a, valid_until +180 days, mainnet, expires_in", r)
+A1 = r.get("agent_address") if isinstance(r, dict) else None
+vault, pub = load(VAULT), load(PUBLIC)
+secret = vault["pending"][A1]["secret"]
+check(hl_sign.address_from_private_key(bytes.fromhex(secret[2:])) == A1,
+      "K the vault's pending key gives the address the ack carries")
+check(set(vault["pending"][A1]) == {"secret", "name", "valid_until", "account", "created_at"} and not vault["keys"],
+      "K vault pending entry = secret, name, valid_until, account, created_at; no bound key", vault["pending"][A1].keys())
+check(pub["pending"][A1]["cmd_id"] == "cmd1" and pub["pending"][A1]["pending_id"] == pid(1)
+      and secret[2:] not in raw(PUBLIC).decode() and secret[2:] not in json.dumps(r),
+      "K public file: the pending row with the keygen's command id; the key is in neither it nor the ack")
+check(pub.get("network") == "mainnet", "K public file records the network the key was made on (hl_sign.check_network)", pub.get("network"))
+check(stat.S_IMODE(os.stat(VAULT).st_mode) == 0o600, "K the vault file is 0600", oct(os.stat(VAULT).st_mode))
+check(CHILD_OUT and not any(secret[2:] in o.lower() for o in CHILD_OUT) and any(A1 in o for o in CHILD_OUT),
+      "K the keygen child printed the address and never the key (stdout, stderr)")
+r2 = keygen(n=2, issued=pub["pending"][A1]["issued_at"])
+check(isinstance(r2, ValueError) and str(r2).startswith("EXPIRED:") and A1 in load(PUBLIC)["pending"],
+      "K a keygen for the same account not newer (same issued_at) → EXPIRED, the pending one stays", r2)
+del ACKS[:]
+r2 = keygen(n=3)
+A2 = r2.get("agent_address") if isinstance(r2, dict) else None
+check(isinstance(r2, dict) and A1 not in load(VAULT)["pending"] and A1 not in load(PUBLIC)["pending"]
+      and A2 in load(VAULT)["pending"] and [a[3]["phase"] for a in ACKS] == ["expired"] and ACKS[0][0] == "cmd1",
+      "K a newer keygen replaces the pending one after its last look (still missing → answered expired on its id)",
+      (r2, ACKS))
+os.environ["BLAVE_HL_TESTNET"] = "1"
+check(hc.network() == "testnet", "K BLAVE_HL_TESTNET=1 → network testnet")
+os.environ.pop("BLAVE_HL_TESTNET")
+
+# ── C confirm and commit ─────────────────────────────────────────────────────────────────────────────────────
+del ACKS[:]
+before = snap()
+hc.confirm_tick()
+check(snap() == before and not ACKS, "C still missing on Hyperliquid → nothing happens, no ack")
+ROLES[A2] = ("agent", MAIN)
+CONFIRM["answer"] = "MODE_UNSUPPORTED: x"
+hc.confirm_tick()
+check([a[3] for a in ACKS] == [{"phase": "refused", "pending_id": pid(3), "account": "new", "agent_address": A2,
+                                "code": "MODE_UNSUPPORTED"}]
+      and raw(P(".env")) == before[P(".env")] and A2 not in load(VAULT)["pending"] and not load(VAULT)["keys"],
+      "C approved but the bind's gate refuses → refused with its code on the keygen's id, .env unchanged, key gone", ACKS)
+check(A2 in load(PUBLIC)["retired"], "C …its address kept in retired (the user did approve it: still this machine's)")
+check(load(PUBLIC)["revocable"].get("new") == {"name": r2["agent_name"], "main": MAIN},
+      "C …and its name in revocable with the main address that approved it", load(PUBLIC).get("revocable"))
+del ACKS[:]
+r = keygen(n=4)
+A3 = r["agent_address"]
+ROLES[A3] = ("agent", MAIN)
+CONFIRM["answer"] = "UNKNOWN: Hyperliquid unreachable"
+before = snap()
+hc.confirm_tick()
+check(not ACKS and snap() == before and A3 in load(VAULT)["pending"],
+      "C approved but the commit cannot finish now (UNKNOWN) → the key stays pending, no ack, tried again next look", ACKS)
+CONFIRM["answer"] = None
+hc.confirm_tick()
+env = env_lines()
+vault, pub = load(VAULT), load(PUBLIC)
+check(env.get("HYPERLIQUID_API_KEY") == MAIN and env.get("HYPERLIQUID_SECRET_KEY") == "vault:" + A3
+      and env.get("blave_api_key") == "data", "C approved → .env holds the main address (data.user) and the marker", env)
+check(A3 in vault["keys"] and vault["keys"][A3]["main"] == MAIN and not vault["pending"]
+      and hl_sign.address_from_private_key(bytes.fromhex(vault["keys"][A3]["secret"][2:])) == A3
+      and pub["keys"][A3]["account"] == "hyperliquid" and not pub["pending"],
+      "C …the key moved from pending to keys, its public row under account hyperliquid, nothing pending")
+check([a[3] for a in ACKS] == [{"phase": "bound", "pending_id": pid(4), "account": "hyperliquid", "agent_address": A3}]
+      and ACKS[0][0] == "cmd4", "C …the final ack: phase bound, the account it became, on the keygen's id", ACKS)
+
+# renewal: account bound, the other letter, data.user must be the same main address
+del ACKS[:]
+r = keygen(account="hyperliquid", n=5, can_add=False)   # a renewal is not an add
+A4 = r["agent_address"]
+check(r.get("agent_name", "").endswith("-b") and load(PUBLIC)["pending"][A4].get("renew_main") == MAIN,
+      "C renewal: the other name letter (b), the main address it must keep recorded", r)
+ROLES[A4] = ("agent", MAIN2)
+before = snap()
+hc.confirm_tick()
+check([a[3].get("code") for a in ACKS] == ["MAIN_CHANGED"] and raw(P(".env")) == before[P(".env")]
+      and A4 not in load(VAULT)["pending"], "C renewal approved by another main address → MAIN_CHANGED, .env unchanged", ACKS)
+_pub = load(PUBLIC)
+check(_pub["revocable"]["hyperliquid"]["name"].endswith("-b") and _pub["revocable"]["hyperliquid"]["main"] is None and _pub["keys"][A3]["name"].endswith("-a"),
+      "C …the refused key's name (-b) is what a revoke would use, not the bound one's (-a) (audit VK-1); "
+      "approved by another address than the one it had to be → no main address on record",
+      _pub.get("revocable"))
+del ACKS[:]
+r = keygen(account="hyperliquid", n=6)
+A5 = r["agent_address"]
+ROLES[A5] = ("agent", MAIN)
+check(hc.confirm_now({"pending_id": pid(6), "wallet": MAIN2}) == "confirming", "C confirm_now with the wallet that signed")
+hc.confirm_tick()
+check([a[3].get("code") for a in ACKS] == ["WALLET_MISMATCH"] and env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A3,
+      "C …data.user is not that wallet → WALLET_MISMATCH, the bound key stays", ACKS)
+del ACKS[:]
+r = keygen(account="hyperliquid", n=7)
+A6 = r["agent_address"]
+ROLES[A6] = ("agent", MAIN)
+hc.confirm_now({"pending_id": pid(7), "wallet": MAIN.upper().replace("0X", "0x")})
+hc.confirm_tick()
+vault, pub = load(VAULT), load(PUBLIC)
+check(env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A6 and set(vault["keys"]) == {A6}
+      and A3 in pub["retired"] and set(pub["keys"]) == {A6} and [a[3]["phase"] for a in ACKS] == ["bound"],
+      "C renewal by the same main address (wallet in any case) → the new marker, the old key gone into retired",
+      (vault["keys"].keys(), pub["retired"], ACKS))
+check(pub["revocable"]["hyperliquid"] == {"name": f"blave-{pub['short']}-a", "main": MAIN},
+      "C …the renewed-away key is the one a revoke would use, its main address on record", pub["revocable"])
+
+# TTL and the last look
+del ACKS[:]
+r = keygen(account="hyperliquid", n=8)
+A7 = r["agent_address"]
+real_now = hc._now
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 1
+hc.confirm_tick()
+hc._now = real_now
+check([a[3]["phase"] for a in ACKS] == ["expired"] and A7 not in load(VAULT)["pending"],
+      "C past the 30-minute TTL still missing → expired, the key gone", ACKS)
+del ACKS[:]
+r = keygen(account="hyperliquid", n=9)
+A8 = r["agent_address"]
+ROLES[A8] = ("agent", MAIN)
+hc._now = lambda: real_now() + hc.LAST_LOOK_S + 1
+hc.confirm_tick()
+hc._now = real_now
+check([a[3]["phase"] for a in ACKS] == ["expired"] and env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A6
+      and A8 not in load(VAULT)["pending"], "C past 35 minutes even approved → expired, not committed (N5)", ACKS)
+del ACKS[:]
+r = keygen(account="hyperliquid", n=10)
+A9 = r["agent_address"]
+ROLES[A9] = TimeoutError("t")
+hc.confirm_tick()
+check(not ACKS and A9 in load(PUBLIC)["pending"], "C Hyperliquid unreachable within the TTL → still waiting")
+ROLES[A9] = ("missing", None)
+
+# promote went through but .env could not be written: answered refused (UNKNOWN), .env still names the bound key
+del ACKS[:]
+r = keygen(account="hyperliquid", n=13)
+A11 = r["agent_address"]
+ROLES[A11] = ("agent", MAIN)
+real_replacing = hc.atomic_file.replacing
+
+
+def _env_fails(path, *a, **k):
+    if os.path.basename(path) == ".env":
+        raise OSError("disk full")
+    return real_replacing(path, *a, **k)
+
+
+hc.atomic_file.replacing = _env_fails
+hc.confirm_tick()
+hc.atomic_file.replacing = real_replacing
+check([(a[3]["phase"], a[3].get("code")) for a in ACKS if a[0] == "cmd13"] == [("refused", "UNKNOWN")]
+      and env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A6 and A11 not in load(PUBLIC)["pending"]
+      and set(load(VAULT)["keys"]) == {A6} and set(load(PUBLIC)["keys"]) == {A6} and A11 in load(PUBLIC)["retired"],
+      "C the key moved but .env was not written → refused UNKNOWN, the moved key taken back (retired), the bound "
+      "marker and its key unchanged", ACKS)
+
+# a commit straight from a script is the same gate: not pending → refused; the flag never takes a caller's main
+try:
+    hc.commit("0x" + "9" * 40)
+    r = None
+except ValueError as e:
+    r = e
+check(isinstance(r, ValueError) and str(r).startswith("USE_CONNECT_FLOW"), "C commit of an address not pending → refused", r)
+
+# VK-2: between 30 and 35 minutes a passing failure keeps an approved key (only "not approved" drops at 30)
+del ACKS[:]
+r = keygen(account="hyperliquid", n=14)
+A12 = r["agent_address"]
+ROLES[A12] = TimeoutError("t")
+hc._now = lambda: real_now() + hc.PENDING_TTL_S + 60
+hc.confirm_tick()
+check(not ACKS and A12 in load(PUBLIC)["pending"], "C at 31 minutes Hyperliquid unreachable → still pending (to 35)", ACKS)
+ROLES[A12] = ("agent", MAIN)
+CONFIRM["answer"] = "UNKNOWN: confirmation child unreachable"
+hc.confirm_tick()
+check(not ACKS and A12 in load(PUBLIC)["pending"], "C at 31 minutes approved but the commit cannot finish → still pending",
+      ACKS)
+CONFIRM["answer"] = None
+hc.confirm_tick()
+hc._now = real_now
+check([a[3]["phase"] for a in ACKS] == ["bound"] and env_lines()["HYPERLIQUID_SECRET_KEY"] == "vault:" + A12,
+      "C …and committed on the next look, still inside 35 minutes", ACKS)
+A6 = A12   # the bound key from here on
+
+# a vault pending key with no public row (a keygen that died half way) is swept on the next tick
+_v = load(VAULT)
+_v["pending"]["0x" + "77" * 20] = {"secret": "0x" + "88" * 32, "name": "x", "valid_until": 1, "account": "new",
+                                   "created_at": 1}
+json.dump(_v, open(VAULT, "w"))
+hc.confirm_tick()
+check("0x" + "77" * 20 not in load(VAULT)["pending"], "C an orphaned pending key (no public row) is swept from the vault")
+# the child's own half-write: the public file cannot be written → the key it just stored is taken back
+_vault_before = load(VAULT)["pending"]
+_ro_dir = os.path.join(BASE, "read-only")   # the public file reads there but cannot be replaced
+os.makedirs(_ro_dir)
+_bad_public = os.path.join(_ro_dir, "hyperliquid_public.json")
+with open(PUBLIC, encoding="utf-8") as fh, open(_bad_public, "w", encoding="utf-8") as out:
+    out.write(fh.read())
+os.chmod(_ro_dir, 0o500)
+_wrapped = cl._account_child
+cl._account_child = lambda code_, doc, account=None: _wrapped(code_, dict(doc, public=_bad_public) if "vault" in doc
+                                                              else doc, account)
+r = keygen(account="hyperliquid", n=15)
+cl._account_child = _wrapped
+os.chmod(_ro_dir, 0o700)
+check(isinstance(r, ValueError) and load(VAULT)["pending"] == _vault_before,
+      "C keygen whose public write fails → refused, the key it wrote into the vault taken back", r)
+
+# VK-4: the listener's own userRole asks the record's network only
+_real_urlopen = hc.urllib.request.urlopen
+URLS = []
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+hc.urllib.request.urlopen = lambda req, timeout=None: URLS.append(req.full_url) or _Resp(b'{"role": "missing"}')
+_pub = load(PUBLIC)
+check(REAL_USER_ROLE("0x" + "12" * 20) == ("missing", None) and URLS == [hc.MAINNET_INFO],
+      "C the listener asks the mainnet host on a mainnet machine whose keys are mainnet", URLS)
+_pub["network"] = "testnet"
+json.dump(_pub, open(PUBLIC, "w"))
+del URLS[:]
+try:
+    REAL_USER_ROLE("0x" + "12" * 20)
+    _e = None
+except ValueError as e:
+    _e = e
+check(_e is not None and not URLS, "C keys made on testnet, a mainnet listener: nothing asked (audit VK-4)", (_e, URLS))
+os.environ["BLAVE_HL_TESTNET"] = "1"
+REAL_USER_ROLE("0x" + "12" * 20)
+os.environ.pop("BLAVE_HL_TESTNET")
+check(URLS == [hc.TESTNET_INFO], "C …the same record, a testnet listener: asks the testnet host", URLS)
+_pub["network"] = "mainnet"
+json.dump(_pub, open(PUBLIC, "w"))
+hc.urllib.request.urlopen = _real_urlopen
+
+# ── R revoke ─────────────────────────────────────────────────────────────────────────────────────────────────
+del ACKS[:]
+keys_before = load(VAULT)["keys"]
+pub = load(PUBLIC)
+want = pub["revocable"]["hyperliquid"]["name"]
+r = keygen(account="hyperliquid", n=11, purpose="revoke")
+pub = load(PUBLIC)
+check(isinstance(r, dict) and r["agent_address"] in pub["retired"] and r["agent_address"] not in pub["pending"]
+      and r["agent_address"] not in load(VAULT)["pending"] and load(VAULT)["keys"] == keys_before
+      and r["agent_name"] == want and want != pub["keys"][A6]["name"] and r["valid_until"] - now_ms() <= hc.REVOKE_VALID_MS,
+      "R revoke: a throwaway address under the name of the wallet that is to go (the last refused / expired one), "
+      "never the bound one's; no key kept, the bound key untouched (audit VK-1)", (r, want))
+# the signing page lets a revoke be signed for 25 minutes (api openclaw/hyperliquid_connect.PENDING_TTL); an approval
+# that ends before, or sooner than Hyperliquid may take (unmeasured, an hour at most), revokes nothing (audit P2-1)
+check(r["valid_until"] - now_ms() > (60 + 25) * 60_000 and hc.REVOKE_VALID_MS < hc.VALID_MS,
+      "R …its approval is still an hour long when signed at the page's last minute", r["valid_until"] - now_ms())
+# R-3: a pending key of the account under the same name is not revoked either
+r = keygen(account="hyperliquid", n=18)
+_pending_name = r["agent_name"]
+_p = load(PUBLIC)
+_p["revocable"] = {"hyperliquid": {"name": _pending_name, "main": MAIN}}
+json.dump(_p, open(PUBLIC, "w"))
+before = snap()
+r = keygen(account="hyperliquid", n=19, purpose="revoke")
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R revoke under the name of the account's pending key (approved, not committed) → refused (R-3)", r)
+# a revoke nobody signed can be asked for again: the record outlives the keygen (audit P2-2)
+_p = load(PUBLIC)
+_p["revocable"] = {"new": {"name": "blave-" + _p["short"] + "-a", "main": MAIN2}}
+json.dump(_p, open(PUBLIC, "w"))
+r = keygen(account="new", n=20, purpose="revoke")
+r2 = keygen(account="new", n=26, purpose="revoke")
+check(isinstance(r, dict) and isinstance(r2, dict) and r2["agent_name"] == r["agent_name"]
+      and r2["agent_address"] != r["agent_address"] and load(PUBLIC)["revocable"] == _p["revocable"],
+      "R a revoke of the failed first add (account new), left unsigned, can be asked for again", (r, r2))
+pub = load(PUBLIC)
+for label, rev in (("the name the account trades with now", pub["keys"][A6]["name"]), ("none recorded", None)):
+    _p = load(PUBLIC)
+    _p["revocable"] = {} if rev is None else {"hyperliquid": {"name": rev, "main": MAIN}}
+    json.dump(_p, open(PUBLIC, "w"))
+    before = snap()
+    r = keygen(account="hyperliquid", n=16, purpose="revoke")
+    check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+          f"R revoke with {label} → refused (NO_ACCOUNT), nothing made", r)
+
+# ── A hl_addresses ───────────────────────────────────────────────────────────────────────────────────────────
+pub = load(PUBLIC)
+h = hc.hl_addresses()
+check(h["network"] == "mainnet" and h["short"] == pub["short"]
+      and h["accounts"] == {"hyperliquid": {"main": MAIN, "agent": A6, "valid_until": pub["keys"][A6]["valid_until"]}}
+      and set(h["local"]) == set(pub["keys"]) | set(pub["pending"]) | set(pub["retired"]) and A6 in h["local"]
+      and h["local"] == [*pub["keys"], *sorted(pub["pending"], key=lambda a: pub["pending"][a]["created_at"]), *pub["retired"]],
+      "A hl_addresses: network, short, the account's main / agent / valid_until, local = keys, pending, retired "
+      "(oldest first)", h)
+_real_read = hc.read_public
+_ad = lambda i: "0x" + format(i, "040x")
+_big = {"network": "mainnet", "short": "abc123", "keys": {_ad(999): {"account": "hyperliquid__a2", "main": MAIN, "valid_until": 9},
+                                                             _ad(998): {"account": "hyperliquid", "main": MAIN, "valid_until": 5}},
+        "pending": {_ad(2): {"created_at": 20}, _ad(3): {"created_at": 10}}, "retired": [_ad(i) for i in range(200, 100, -1)]}
+hc.read_public = lambda: json.loads(json.dumps(_big))
+big = hc.hl_addresses()["local"]
+check(len(big) == hc.HL_ADDRESSES_MAX == 64 and big[:4] == [_ad(998), _ad(999), _ad(3), _ad(2)]
+      and big[4:] == [_ad(i) for i in range(160, 100, -1)],
+      "A past 64 addresses the oldest retired go: every bound and pending one stays, in the order they were made", big)
+_big["pending"][_ad(4)] = {"created_at": "x"}
+_big["keys"][_ad(997)] = "not a row"
+check(hc.hl_addresses()["local"][:6] == [_ad(997), _ad(998), _ad(999), _ad(4), _ad(3), _ad(2)],
+      "A a row with no usable time counts as the oldest, the report still goes", hc.hl_addresses()["local"][:6])
+hc.read_public = _real_read
+
+import portfolio_reporter as pr  # noqa: E402
+check(pr.hyperliquid_connect.hl_addresses() == h and "hyperliquid_connect.hl_addresses()" in open(
+      os.path.join(ROOT, "runtime", "portfolio_reporter.py"), encoding="utf-8").read().split("def build_report", 1)[1],
+      "A the portfolio report carries it (build_report → hl_addresses)")
+
+# ── U unbind / eviction ──────────────────────────────────────────────────────────────────────────────────────
+del ACKS[:]
+_real_drop = hc.drop_account
+hc.drop_account = lambda *a, **k: (_ for _ in ()).throw(OSError("store unreadable"))
+try:
+    r = cl.dispatch({"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}})
+except Exception as e:
+    r = e
+hc.drop_account = _real_drop
+_manifest = json.load(open(P("manager", "credentials.ui.json")))
+check(not isinstance(r, Exception) and "hyperliquid" not in _manifest.get("ids", []),
+      "U an unbind whose Hyperliquid store step fails still finishes: the manifest shrinks (try, logged)", (r, _manifest))
+_p = load(PUBLIC)
+_waiting = [m for m in _p["pending"].values() if m["account"] == "hyperliquid"]
+_bound = _p["keys"][A6]["name"]
+hc.drop_account("hyperliquid")   # what that step would have done
+vault, pub = load(VAULT), load(PUBLIC)
+check("HYPERLIQUID_SECRET_KEY" not in env_lines() and not vault["keys"] and not pub["keys"] and A6 in pub["retired"]
+      and not vault["pending"],
+      "U unbind: the key leaves the store (address into retired)", (r, ACKS))
+check(_waiting and _waiting[0]["name"] != _bound and not pub["pending"]
+      and pub["revocable"]["hyperliquid"] == {"name": _bound, "main": MAIN},
+      "U unbind while a renewal waits to be signed: a revoke is for the bound key, not the one never approved",
+      (_waiting, pub["revocable"]))
+r = keygen(account="hyperliquid", n=17, purpose="revoke")
+check(isinstance(r, dict) and r["agent_name"] == pub["revocable"]["hyperliquid"]["name"] and pub["revocable"]["hyperliquid"]["main"] == MAIN
+      and r["agent_name"].startswith("blave-"),
+      "U after the unbind a revoke uses the unbound wallet's name; its main address is on record", (r, pub["revocable"]))
+
+del ACKS[:]
+_p = load(PUBLIC)
+_p["revocable"]["new"] = {"name": f"blave-{_p['short']}-a", "main": MAIN2}
+json.dump(_p, open(PUBLIC, "w"))
+r = keygen(account="new", n=12)
+A10 = r["agent_address"]
+ROLES[A10] = ("agent", MAIN)
+hc.confirm_tick()
+check(env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + A10 and A10 in load(VAULT)["keys"],
+      "U (bound again through connect on the now empty machine)", ACKS)
+check("new" not in load(PUBLIC)["revocable"],
+      "R once an add is bound the failed first one's record goes: a later add does not find it (R-3)", load(PUBLIC)["revocable"])
+
+# unbind, connect again, then revoke the old one (audit hl-api-026 P2-1): the new key waits under "new" with the old name
+_unbind = {"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}}
+cl.dispatch(_unbind)
+_old = load(PUBLIC)["revocable"]["hyperliquid"]["name"]
+r = keygen(account="new", n=21)
+A11 = r["agent_address"]
+check(r["agent_name"] == _old and load(PUBLIC)["pending"][A11]["account"] == "new",
+      "R (after an unbind the new connect waits under account new with the unbound wallet's name)", (r, _old))
+before = snap()
+r = keygen(account="hyperliquid", n=22, purpose="revoke")
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R connect, then revoke: a new connect waiting under the same name → refused, nothing made (P2-1)", r)
+_p = load(PUBLIC)
+_p["revocable"]["hyperliquid"] = {"name": _old[:-1] + "b", "main": MAIN}
+json.dump(_p, open(PUBLIC, "w"))
+r = keygen(account="hyperliquid", n=23, purpose="revoke")
+check(isinstance(r, dict) and r["agent_name"] == _old[:-1] + "b" and A11 in load(PUBLIC)["pending"],
+      "R …under another name the revoke still goes, the waiting connect untouched", r)
+_p = load(PUBLIC)
+_p["revocable"]["hyperliquid"] = {"name": _old, "main": MAIN}
+json.dump(_p, open(PUBLIC, "w"))
+ROLES[A11] = ("agent", MAIN)
+hc.confirm_tick()
+before = snap()
+r = keygen(account="hyperliquid", n=24, purpose="revoke")
+check(A11 in load(VAULT)["keys"] and isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R …and once that connect is bound the revoke is still refused", r)
+A10 = A11
+
+# the new connect may become another account (hyperliquid__aN beside another exchange): the main address decides, since
+# every first bind is named -a. A record without one (older file, or approvals that disagree) is taken as the same.
+_saved = raw(PUBLIC)
+_B = "0x" + "b" * 40
+_row = lambda **k: dict({"account": "hyperliquid__a2", "name": _old, "valid_until": 9}, **k)
+_rec = {"name": _old, "main": MAIN}
+_same, _unknown = "same main address", "main address is not on record"
+for label, rec, where, row, why in (
+        ("another account bound, same main and name", _rec, "keys", _row(main=MAIN), _same),
+        ("…address in another case", _rec, "keys", _row(main=MAIN.upper().replace("0X", "0x")), _same),
+        ("another account bound, same name, another main", _rec, "keys", _row(main=MAIN2), None),
+        ("another account bound, same main, another name", _rec, "keys", _row(main=MAIN, name=_old[:-1] + "b"), None),
+        ("another account renewing, same main and name", _rec, "pending", _row(renew_main=MAIN), _same),
+        ("another account renewing, same name, another main", _rec, "pending", _row(renew_main=MAIN2), None),
+        ("a new connect signed by the same main", _rec, "pending", _row(account="new", wallet=MAIN), _same),
+        ("a new connect signed by another main", _rec, "pending", _row(account="new", wallet=MAIN2), None),
+        ("a new connect nobody signed yet", _rec, "pending", _row(account="new"), _unknown),
+        ("a bound row without its main address", _rec, "keys", _row(), _unknown),
+        ("the older format (a name), same name bound elsewhere", _old, "keys", _row(main=MAIN2), _unknown),
+        ("the older format, nothing of that name here", _old, "keys", _row(main=MAIN2, name=_old[:-1] + "b"), None),
+        ("a record whose main address is unusable", {"name": _old, "main": 7}, "keys", _row(main=MAIN2), _unknown),
+        ("the same account, same name, whatever the main", _rec, "keys", _row(account="hyperliquid", main=MAIN2), ""),
+        ("a record of another shape", ["x"], "keys", _row(main=MAIN2), "")):
+    _p = json.loads(_saved)
+    _p["keys"], _p["pending"], _p["revocable"] = {}, {}, {"hyperliquid": rec}
+    _p[where] = {_B: row}
+    try:
+        r = hc.revoke_name(_p, "hyperliquid")
+    except Exception as e:
+        r = e
+    check(r == _old if why is None else isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT: ") and why in str(r)
+          and "0x" not in str(r), f"R {label} → {'revoked' if why is None else 'refused, the reason named'}", repr(r))
+_p = json.loads(_saved)
+_p["keys"][A11]["account"] = "hyperliquid__a2"   # what add_account makes it beside another exchange
+json.dump(_p, open(PUBLIC, "w"))
+before = snap()
+r = keygen(account="hyperliquid", n=25, purpose="revoke")
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R the connect bound as another account, then revoke the old one → refused, nothing made", r)
+with open(PUBLIC, "wb" if isinstance(_saved, bytes) else "w") as fh:
+    fh.write(_saved)
+cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
+r = cl.dispatch({"cmd": "credentials", "args": {"env": {"BINANCE_API_KEY": "not-a-real-b", "BINANCE_SECRET_KEY": "s"}}})
+
+vault, pub = load(VAULT), load(PUBLIC)
+check("HYPERLIQUID_SECRET_KEY" not in env_lines() and not vault["keys"] and not pub["keys"] and A10 in pub["retired"],
+      "U eviction: another venue bound over Hyperliquid takes its key out of the store", r)
+
+os.remove(PUBLIC)
+check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
+
+print("ALL PASS" if not fails else f"{fails} FAILED")
+sys.exit(1 if fails else 0)

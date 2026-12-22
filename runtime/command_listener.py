@@ -57,6 +57,7 @@ import capital_local
 import touchance_local
 import ctpro_local
 import hang_watch
+import hyperliquid_connect
 import sinopac_connect
 import sinopac_local
 import sinopac_service
@@ -133,9 +134,12 @@ _LOCAL_HOST = None  # local_daemon registers its reconciler supervisor here
 # desktop-multi-account-2026-12-17 §4.3) — the desktop's add-account gate opens only on a daemon that does
 LOCAL_ACCOUNTS_READY = False
 
+# Hyperliquid's network switch (lib/hl_sign.IS_MAINNET, spec hyperliquid v13 §26.2 a): set only in a test machine's
+# service settings and carried to every workspace child, or a child there would read and sign for mainnet
+HL_TESTNET_ENV = "BLAVE_HL_TESTNET"
 _LOCAL_ENV_PASS = ("PATH", "HOME", "LANG", "USER", "SHELL", "TMPDIR",
                    "BLAVE_AGENT_BASE", "BLAVE_AGENT_WORKSPACE", "BLAVE_AGENT_HOME",
-                   "BLAVE_AGENT_STATE", "BLAVE_KLINE_SOURCE", "PYTHONPYCACHEPREFIX")
+                   "BLAVE_AGENT_STATE", "BLAVE_KLINE_SOURCE", "PYTHONPYCACHEPREFIX", "BLAVE_HL_TESTNET")
 # Windows only (see _local_child_env): prefixes stripped from the pass-through
 # environment; the _LOCAL_ENV_PASS names survive even when they match.
 _LOCAL_ENV_DROP = ("BLAVE_", "ANTHROPIC_", "OPENAI_")
@@ -1666,8 +1670,8 @@ def _local_key_gates(writing, env):
     on the desktop cannot come in by either. `writing` = the venue ids (upper case, standard key names
     — an added account's keys are checked before they are renamed to <VENUE>__A<n>_…). Raises = nothing
     written. Binance's own check (_binance_bind_check), 永豐's (sinopac_service.bind_gate) and
-    divert_credentials run in every mode and stay with the callers. Hyperliquid is not in
-    LOCAL_OPEN_VENUES: refused here until its bind check lands (spec: 前置條件). Once it is in, its gate is
+    divert_credentials run in every mode and stay with the callers. Hyperliquid is in
+    LOCAL_OPEN_VENUES only once a mode is verified (local_daemon): refused here before that. Once in, its gate is
     the callers' every-mode _hyperliquid_bind_check alone, never _local_real_key_gate: a main-wallet key must
     not reach an in-process account read before that check refuses it (hl-c-025 audit N2).
     Withdrawal permission is not gated (Wei 2026-10-15)."""
@@ -1687,7 +1691,7 @@ def _local_key_gates(writing, env):
             _local_real_key_gate(vid, env)  # raises = nothing written
 
 
-def _cmd_credentials(args, _channel=False):
+def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
     """Write exchange keys into the workspace .env.
 
     Merge for everything EXCEPT other venues' credentials: .env also holds
@@ -1751,10 +1755,18 @@ def _cmd_credentials(args, _channel=False):
         # here (e.g. a fresh BLAVE_API_KEY= line)
         if not isinstance(v, str) or "\n" in v or "\r" in v:
             raise ValueError("bad env value")
+    # Hyperliquid binds only through its connect flow (spec hyperliquid v13 §3.8, §3.9 B): a pasted HYPERLIQUID_*
+    # pair is refused here, any case, any account prefix; only hyperliquid_connect.commit's keyword-only flag passes,
+    # with exactly the marker of a key pending in the store
+    if _hl_commit is None and any(k.upper().startswith("HYPERLIQUID") for k in env):
+        raise ValueError("USE_CONNECT_FLOW: Hyperliquid 只能從連接框的〔用錢包連接〕綁定,沒有儲存 "
+                         "(Hyperliquid binds through its connect flow only — not saved)")
+    if _hl_commit is not None:
+        hyperliquid_connect.check_commit_env(env, _hl_commit)
     # several accounts (spec §3.6): a command naming one goes its own way; the old shape on a machine
     # with several would evict every other account and pause the whole machine — refused
     if "account" in args:
-        return _cmd_account_credentials(args, env, _channel)
+        return _cmd_account_credentials(args, env, _channel, _hl_commit=_hl_commit)
     if _multi_account():
         raise ValueError(UPDATE_APP_REFUSAL)
     writing = {m[0] for k in env if (m := _cred_match(k))}
@@ -1786,7 +1798,7 @@ def _cmd_credentials(args, _channel=False):
     # user is currently trading on, no manifest, no rebind halt.
     binance = _binance_bind_check(env) if "BINANCE" in writing else None
     if any(i.startswith(HL.upper()) for i in writing):
-        _hyperliquid_bind_check(env)   # every mode, before the write (spec hyperliquid §3.2)
+        _hyperliquid_bind_check(env)   # every mode, before the write: the marker's confirmation (§3.9 B N4)
     # 群益 on a cloud Windows box: real values → a separate Administrator-only
     # file for the 群益 order code, sentinels → .env (spec §6-B)
     env = capital_connect.divert_credentials(env, local=_local_mode())
@@ -1846,10 +1858,14 @@ def _cmd_credentials(args, _channel=False):
                     raise RuntimeError(f"rebind halt not set ({type(e).__name__}) — "
                                        f".env unchanged, the current account stays bound") from e
         kept += [f"{k}={env[k]}" for k in env]
+        if _hl_commit is not None:   # every refusal is behind us: the pending key becomes the bound one (§3.7 ①)
+            hyperliquid_connect.promote(_hl_commit, HL, env["HYPERLIQUID_API_KEY"])
         # atomic — a torn .env would strand the machine keyless. 0600 is POSIX only; Windows gets its ACL in prepare
         with atomic_file.replacing(path, perm=0o600, prepare=_env_acl) as f:
             f.write("\n".join(kept) + "\n")
         _sweep_env_temps()
+    if _hl_commit is not None:
+        hyperliquid_connect.retire_old(_hl_commit, HL, env["HYPERLIQUID_API_KEY"])   # §3.7 ③
     _write_ui_cred_manifest(kept)  # final lines = the UI-confirmed bound set
     book_account = {}
     if binding:
@@ -1881,6 +1897,11 @@ def _cmd_credentials(args, _channel=False):
                 sinopac_service.drop(workspace=WORKSPACE)
             except Exception as e:
                 _log(f"sinopac vault drop failed: {type(e).__name__}")
+        if HL in evicted_ids:  # its marker is gone: its key (and any pending one) leaves the store
+            try:
+                hyperliquid_connect.drop_account(HL)
+            except Exception as e:
+                _log(f"hyperliquid key drop failed: {type(e).__name__}")
         cpath = os.path.join(WORKSPACE, "manager", "portfolio_config.json")
         try:
             cfg = atomic_file.load_json(cpath)
@@ -1967,13 +1988,24 @@ _ACCOUNT_BOOK_PY = (
 )
 
 
+def _child_bootstrap():
+    """The first lines of every _account_child: the child is started with -I (no cwd, no PYTHON* variables, no user
+    site on sys.path), then lib/secret_imports is run by its absolute path and its finder answers `lib` from
+    <workspace>/lib only — a json.py or a lib-shadowing package in the workspace root never loads where a key is
+    on stdin (Hyperliquid C audit M2; workers and the reconciler start the same way)."""
+    return (f"import runpy\n_si = runpy.run_path({os.path.join(WORKSPACE, 'lib', 'secret_imports.py')!r})\n"
+            f"_si['install']({WORKSPACE!r})\ndel runpy, _si\n")
+
+
 def _account_child(code, stdin_doc, account=None):
-    """Run `code` under the workspace interpreter (cwd = workspace) with `stdin_doc` as one JSON line;
-    its marked result, or RuntimeError. `account` = BLAVE_ACCOUNT for it (that account's .env view)."""
+    """Run `code` under the workspace interpreter (cwd = workspace, `python -I`, lib through secret_imports' finder)
+    with `stdin_doc` as one JSON line; its marked result, or RuntimeError. `account` = BLAVE_ACCOUNT for it (that
+    account's .env view)."""
     env = _strategy_subprocess_env()
     if account:
         env["BLAVE_ACCOUNT"] = account
-    r = subprocess.run([_workspace_python(), "-c", code], cwd=WORKSPACE, env=env, capture_output=True,
+    r = subprocess.run([_workspace_python(), "-I", "-c", _child_bootstrap() + code], cwd=WORKSPACE, env=env,
+                       capture_output=True,
                        encoding="utf-8", errors="replace", timeout=_ACCOUNT_ID_TIMEOUT_S,
                        **_child_kw(input=json.dumps(stdin_doc) + "\n"))
     line = next((x for x in reversed((r.stdout or "").splitlines()) if x.startswith(_ACCOUNT_ID_MARK)), None)
@@ -2080,11 +2112,43 @@ def _new_account_refusal(venue, rows):
 HL = "hyperliquid"
 
 
+# The Hyperliquid confirmation, run by the workspace interpreter: lib/account_hyperliquid.confirm_check needs lib/hl_sign
+# (userRole) and lib/venue_traits (verified modes). Only the address and the marker go, on stdin, never argv.
+_HL_BIND_PY = (
+    "import json, sys\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "try:\n"
+    "    from lib.account_hyperliquid import confirm_check\n"
+    "    out = confirm_check(req['env'])\n"
+    "except Exception as e:\n"
+    "    out = 'UNKNOWN: the Hyperliquid bind check could not run (' + type(e).__name__ + ') — not saved'\n"
+    f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
+)
+_HL_BIND_CODES = frozenset(("INCOMPLETE_PAIR", "BAD_FORMAT", "MAIN_KEY", "AGENT_MISSING", "AGENT_FOREIGN",
+                            "NOT_MAIN_ACCOUNT", "NO_ACCOUNT", "MODE_UNSUPPORTED", "UNKNOWN"))
+
+
 def _hyperliquid_bind_check(env):
-    """Hyperliquid's bind gate (spec hyperliquid v8 §3.2: a main-wallet private key is refused, MAIN_KEY).
-    TODO(hyperliquid C batch): the gate itself lands with that batch; this is its call point for an added
-    account, beside the original account's in _cmd_credentials. Raises ValueError to refuse."""
-    return None
+    """Hyperliquid's bind gate, every mode, before anything is read or written — reached only on the connect flow's
+    flagged commit (the public paths refuse HYPERLIQUID_* first, USE_CONNECT_FLOW). Two call points: _cmd_credentials
+    (the original account) and _cmd_account_credentials (an added one). The child answers None (bind) or
+    "<CODE>: <text>" (lib/account_hyperliquid.confirm_check, spec v13 §3.9 B N4: the marker's address is an API
+    wallet of this main address, the main address is a main account in a verified mode). No answer, or one we cannot
+    read, refuses. Raises ValueError to refuse."""
+    pair = {k: v for k, v in env.items() if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")}
+    if len(pair) != 2 or len({k.upper() for k in pair}) != 2:
+        # the same name in two cases: the child would check one value and both lines would be written (audit M1)
+        raise ValueError("INCOMPLETE_PAIR: 綁定 Hyperliquid 只收主錢包地址與 API 錢包私鑰各一格,沒有儲存 "
+                         "(a Hyperliquid bind takes the address and the API wallet key once each — not saved)")
+    try:
+        out = _account_child(_HL_BIND_PY, {"env": pair})
+    except Exception as e:
+        raise ValueError(f"UNKNOWN: the Hyperliquid bind check did not answer ({type(e).__name__}) — not saved") from None
+    if out is None:
+        return None
+    if isinstance(out, str) and out.split(":", 1)[0] in _HL_BIND_CODES and ": " in out:
+        raise ValueError(out[:400])
+    raise ValueError("UNKNOWN: the Hyperliquid bind check's answer could not be read — not saved")
 
 
 def _same_account_peer(venue, kind, uid, key, others, self_id):
@@ -2114,9 +2178,9 @@ def _keys_landed(lines_in):
     return any(k.casefold() in have for k in lines_in)
 
 
-def _write_account_env(lines_in):
+def _write_account_env(lines_in, before=None):
     """These lines replace their names in .env (nothing else moves); the new lines returned. Raises with
-    .env as it was."""
+    .env as it was. `before()` runs under the lock right before the write (Hyperliquid's promote)."""
     path = os.path.join(WORKSPACE, ".env")
     with _env_lock():
         try:
@@ -2127,6 +2191,8 @@ def _write_account_env(lines_in):
         keys_cf = {k.casefold() for k in lines_in}
         kept = [l for l in lines if l.split("=", 1)[0].strip().casefold() not in keys_cf]
         kept += [f"{k}={v}" for k, v in lines_in.items()]
+        if before is not None:
+            before()
         with atomic_file.replacing(path, perm=0o600, prepare=_env_acl) as f:
             f.write("\n".join(kept) + "\n")
         _sweep_env_temps()
@@ -2149,7 +2215,7 @@ def _local_accounts_open():
     return bool(LOCAL_ACCOUNTS_READY and callable(takes) and takes())
 
 
-def _cmd_account_credentials(args, env, channel):
+def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
     """credentials {venue, env (standard names), account: "new" | <id>, name?, kind?} (spec §3.6, §3.7).
 
     "new": the next id (lib/accounts.add_account) on this venue, its keys under that id in .env; no pause
@@ -2164,7 +2230,13 @@ def _cmd_account_credentials(args, env, channel):
     _local_key_gates, the same as its own bind — a venue not open there, a key the venue refused). An added account
     and an added one's keys come only through the command channel (dispatch); lib.venue.bind reaches
     the original account only.
-    Ack: {"credentials": n, "binance", "account": <id>, "book_account"?: {<id>: verdict}}."""
+    Ack: {"credentials": n, "binance", "account": <id>, "book_account"?: {<id>: verdict}}.
+    Hyperliquid: only hyperliquid_connect.commit's keyword-only `_hl_commit` (= _cmd_credentials')."""
+    if _hl_commit is None and any(k.upper().startswith("HYPERLIQUID") for k in env):
+        raise ValueError("USE_CONNECT_FLOW: Hyperliquid 只能從連接框的〔用錢包連接〕綁定,沒有儲存 "
+                         "(Hyperliquid binds through its connect flow only — not saved)")
+    if _hl_commit is not None:
+        hyperliquid_connect.check_commit_env(env, _hl_commit)
     account = args.get("account")
     if account != "new":
         _account_arg(account)
@@ -2175,7 +2247,7 @@ def _cmd_account_credentials(args, env, channel):
         # one account here: replacing its key is the bind as before (its own venue's names only)
         if any((m := _cred_match(k)) is None or m[0] != venue_traits.venue_of(account).upper() for k in env):
             raise ValueError("bad venue")
-        out = _cmd_credentials({"env": env})
+        out = _cmd_credentials({"env": env}, _hl_commit=_hl_commit)
         return {**out, "account": account} if isinstance(out, dict) else out
     if (account == "new" or _SCOPED_ARG_RE.fullmatch(account)) and not channel:
         raise ValueError("an exchange account is added (or an added one's keys replaced) only on the "
@@ -2201,7 +2273,7 @@ def _cmd_account_credentials(args, env, channel):
     rows = _account_rows()
     if account == "new" and not any(r.get("bound") for r in rows.values()):
         # nothing bound here: the first bind is the original account, as before (spec §3.1), every platform
-        out = _cmd_credentials({"env": env})
+        out = _cmd_credentials({"env": env}, _hl_commit=_hl_commit)
         return {**out, "account": venue} if isinstance(out, dict) else out
     if not _accounts_platform_open():
         raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
@@ -2265,8 +2337,11 @@ def _cmd_account_credentials(args, env, channel):
                                         "positions start empty; start it again to trade", "reconciler", keep=True)
     prefix = account.upper() if _SCOPED_ARG_RE.fullmatch(account) else up
     lines_in = dict(env) if fixed else {f"{prefix}{k[len(up):]}": v for k, v in env.items()}
+    before = None
+    if _hl_commit is not None:   # every refusal is behind us: the pending key becomes the bound one (§3.7 ①)
+        before = functools.partial(hyperliquid_connect.promote, _hl_commit, account, env["HYPERLIQUID_API_KEY"])
     try:
-        kept = _write_account_env(lines_in)
+        kept = _write_account_env(lines_in, before)
     except BaseException:
         if new and not _keys_landed(lines_in):
             # no keys landed: the listed row goes too — a retry starts clean (same name)
@@ -2278,6 +2353,8 @@ def _cmd_account_credentials(args, env, channel):
             os.makedirs(os.path.join(WORKSPACE_STATE, "accounts", account), exist_ok=True)
         except OSError as e:
             _log(f"state folder not made for {account} ({type(e).__name__})")
+    if _hl_commit is not None:
+        hyperliquid_connect.retire_old(_hl_commit, account, env["HYPERLIQUID_API_KEY"])   # §3.7 ③
     _write_ui_cred_manifest(kept)
     out = {"credentials": len(env), "binance": binance, "account": account}
     try:   # as its reconciler would (BLAVE_ACCOUNT): its own book and seed record, the legacy one's too
@@ -2832,14 +2909,14 @@ def _strategy_subprocess_env(mode="live", **extra):
         if mode == "live":  # a cloud 群益 machine's tick reads the worker's quote feed too (lib/data)
             extra = {**_tw_broker_flag(), **extra}
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("BLAVE_") and k != "TZ"}
+               if (not k.startswith("BLAVE_") or k == HL_TESTNET_ENV) and k != "TZ"}
         env["BLAVE_MODE"] = mode
         env.update(extra)
         return env
     if mode == "live":  # a Linux cloud 永豐 machine's tick reads the worker's quote feed (lib/data)
         extra = {**_sinopac_tw_flag(), **extra}
     return {k: v for k, v in os.environ.items()
-            if k in ("PATH", "HOME", "LANG", "USER", "SHELL")} | {"BLAVE_MODE": mode} | extra
+            if k in ("PATH", "HOME", "LANG", "USER", "SHELL", HL_TESTNET_ENV)} | {"BLAVE_MODE": mode} | extra
 
 
 # ── downtime watch ───────────────────────────────────────────────────────────
@@ -5083,7 +5160,7 @@ def _contracts_for_save(args, clean, prev_amounts, cfg):
 _TW_MARKETS = {"tw_index_futures": "台指期", "tw_stock_futures": "個股期貨", "tw_stock": "台股"}
 _VENUE_NAMES = {"binance": "Binance", "bingx": "BingX", "okx": "OKX", "bybit": "Bybit",
                 "gateio": "Gate.io", "stockcoin": "StockCoin", "bitget": "Bitget",
-                "bitunix": "Bitunix"}
+                "bitunix": "Bitunix", "hyperliquid": "Hyperliquid"}
 
 
 def _strategy_source(name):
@@ -6612,6 +6689,11 @@ def _cmd_credentials_remove(args):
         _drop_ctpro_route(dropped_ids)
     except Exception as e:
         _log(f"ctpro route drop failed: {type(e).__name__}")
+    for hl_id in sorted(i for i in dropped_ids if venue_traits.venue_of(i) == HL):
+        try:   # its key leaves the store (spec hyperliquid §3.7); nothing here may skip the steps below
+            hyperliquid_connect.drop_account(hl_id)
+        except Exception as e:
+            _log(f"hyperliquid key drop failed: {type(e).__name__}")
     # P1-2: unbind must shrink the bind manifest too, or an agent hand-writing
     # the SAME venue's keys back into .env after the unbind would still be in
     # the allowed list and route again without any UI bind.
@@ -7807,15 +7889,16 @@ def _launch_flatten(prefix, argv=()):
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     # 環境走 denylist 不走 allowlist:Windows 的 python 少了 SystemRoot 等
     # 系統變數會直接起不來;要擋的只有 bridge 的 BLAVE_* 秘密
-    child_env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+    child_env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_") or k == HL_TESTNET_ENV}
     child_env["BLAVE_AGENT_WORKSPACE"] = WORKSPACE
     if _local_mode():
         # own session: the flatten must outlive a daemon that is shutting down
         # 統一's and 群益's closes log in. Each flagged vault reads exactly one line off stdin and
         # keeps only its own keys: the merged line once per vault that has secrets
-        held = [json.loads(x) for x in (president_connect.secret_line(), capital_local.secret_line()) if x]
+        held = [json.loads(x) for x in (president_connect.secret_line(), capital_local.secret_line(),
+                                        hyperliquid_connect.secret_line()) if x]
         line = "".join(json.dumps({k: v for d in held for k, v in d.items()}) + "\n" for _ in held)
-        flags = {**president_connect.child_flags(), **capital_local.child_flags()}
+        flags = {**president_connect.child_flags(), **capital_local.child_flags(), **hyperliquid_connect.child_flags()}
         with atomic_file.open_append(log_path) as logf:
             proc = subprocess.Popen([sys.executable, "manager/flatten.py", *argv], cwd=WORKSPACE,
                                     env=_local_child_env(**flags),
@@ -11668,6 +11751,11 @@ HANDLERS = {
     "strategy_export": lambda args: _cmd_strategy_export(args, None),
     "workspace_update": lambda args: _cmd_workspace_update(args, None),
     "account_rename": _cmd_account_rename,
+    # Hyperliquid connect (runtime/hyperliquid_connect.py): queued only by the api's connect entry
+    "hyperliquid_keygen": lambda args: hyperliquid_connect.keygen(args, None),
+    "hyperliquid_confirm_now": hyperliquid_connect.confirm_now,
+    # the desktop's own (local_daemon.LOCAL_ONLY, shell MAIN_ONLY_COMMANDS): keygen, status, stored, secrets
+    "hyperliquid_local": hyperliquid_connect.local_dispatch,
 }
 # 群益 cloud connect (runtime/capital_connect.py): long steps come back as Deferred
 HANDLERS.update({
@@ -11745,6 +11833,8 @@ def dispatch(command):
         result = _cmd_strategy_export(args, command.get("id"))
     elif cmd == "workspace_update":
         result = _cmd_workspace_update(args, command.get("id"))
+    elif cmd == "hyperliquid_keygen":  # its final result goes back later on this command's id
+        result = hyperliquid_connect.keygen(args, command.get("id"))
     else:
         result = fn(args)
     # a start held for an unanswered account question changed nothing: the
@@ -11860,6 +11950,8 @@ def run(on_applied=None, on_progress=None):
     # Type A/C strategy scheduling — its own daemon thread, independent of the
     # poll loop below (see the "Type A/C in-process scheduler" section).
     threading.Thread(target=_scheduler_loop, daemon=True, name="strategy-scheduler").start()
+    # Hyperliquid connect: pending keys confirmed off this loop, picked up again after a restart
+    hyperliquid_connect.start()
 
     # Reporting is several HTTP POSTs (15s timeout each) plus a full workspace
     # scan — a degraded network stacks that to ~45s. This loop is the panic path
