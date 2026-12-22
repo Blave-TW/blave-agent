@@ -62,7 +62,7 @@ FINAL_REFUSALS = frozenset(("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTE
                             "NO_ACCOUNT", "SINGLE_ONLY", "ACCOUNT_LIMIT", "ONE_PER_MACHINE", "OS_UNSUPPORTED",
                             "BAD_NAME", "USE_CONNECT_FLOW", "INCOMPLETE_PAIR", "BAD_FORMAT", "UPDATE_WORKSPACE",
                             "UPDATE_APP"))
-REFUSED_CODES = ("NO_ACCOUNT", "SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
+REFUSED_CODES = ("NO_ACCOUNT", "SINGLE_ONLY", "SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
 USE_CONNECT_FLOW = ("USE_CONNECT_FLOW: Hyperliquid 只能從連接框的〔用錢包連接〕綁定,沒有儲存 "
                     "(Hyperliquid binds through its connect flow only — not saved)")
 _ADDR_RE = re.compile(r"0x[0-9a-f]{40}")
@@ -467,6 +467,24 @@ def _bound_main(account):
 CAN_ADD_IGNORES = frozenset()
 
 
+def _admit_add(bound, can_add):
+    """A new connect beside the accounts bound here: SINGLE_ONLY unless the api said this user may hold several. Asked
+    before the key is made and again before .env is written: another exchange may have been bound while the user was at
+    the signing page (audit hl-api-026 P2-4)."""
+    if can_add is not True and {a for a in bound if _cl().venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
+        raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
+
+
+def admit_commit(agent, bound, evicting=False):
+    """command_listener's flagged commit of a new account, `bound` = the accounts it would sit beside; `evicting` = the
+    write would take them out (one bound since the commit looked): never that, the next look starts over."""
+    meta = read_public()["pending"].get(agent)
+    if isinstance(meta, dict) and meta.get("account") == "new":
+        _admit_add(bound, meta.get("can_add"))
+        if evicting and bound:
+            raise ValueError("UNKNOWN: another exchange was bound just now — not saved this time")
+
+
 def _precheck(account, can_add=None):
     """The bind's refusals a machine can tell before a key exists (§3.9 B), so nothing is left on chain. Returns the
     main address a renewal must keep (None for a new account). `can_add`: the api says this user may hold more than
@@ -476,8 +494,7 @@ def _precheck(account, can_add=None):
     rows = cl._account_rows()
     bound = {a for a, r in rows.items() if r.get("bound")}
     if account == "new":
-        if can_add is not True and {a for a in bound if cl.venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
-            raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
+        _admit_add(bound, can_add)
         if bound:
             if not cl._accounts_platform_open():
                 raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
@@ -588,6 +605,8 @@ def keygen(args, cmd_id):
     valid_until = now_ms + (VALID_MS if purpose == "bind" else REVOKE_VALID_MS)
     meta = {"account": account, "name": name, "valid_until": valid_until, "created_at": _now(),
             "issued_at": issued, "pending_id": pid, "cmd_id": cmd_id}
+    if account == "new":
+        meta["can_add"] = can_add is True
     if renew_main:
         meta["renew_main"] = renew_main
     p = _paths()
@@ -1088,6 +1107,8 @@ def _local_keygen(account, purpose, can_add=None):
     name = current if purpose == "revoke" else agent_name(short, current)
     valid_until = now_ms + (VALID_MS if purpose == "bind" else REVOKE_VALID_MS)
     meta = {"account": account, "name": name, "valid_until": valid_until, "created_at": _now()}
+    if account == "new":
+        meta["can_add"] = can_add is True
     if renew_main:
         meta["renew_main"] = renew_main
 

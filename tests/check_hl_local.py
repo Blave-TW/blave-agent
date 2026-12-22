@@ -520,5 +520,26 @@ check("hyperliquid_connect.start()" in open(os.path.join(ROOT, "runtime", "local
       "P the daemon starts that thread")
 check(not os.path.exists(VAULT) and not files_with(KA), "P no file holds a key")
 
+# ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4) ────────────────────────────────
+for can_add, want in ((False, {"phase": "refused", "code": "SINGLE_ONLY", "account": "new"}),
+                      (True, {"phase": "bound", "account": "hyperliquid__a2"})):
+    with open(os.path.join(WS, ".env"), "w") as fh:
+        fh.write("blave_api_key=data\n")
+    for path in (PUBLIC, os.path.join(WS, "manager", "accounts.json"), os.path.join(WS, "manager", "ledger_seed.json")):
+        if os.path.exists(path):
+            os.remove(path)
+    _restart({})
+    r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": can_add})
+    AW = r["agent_address"]
+    ROLES[AW] = ("agent", MAIN)
+    run({"op": "status", "agent_address": AW})
+    with open(os.path.join(WS, ".env"), "a") as fh:
+        fh.write("OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n")
+    _open, cl._accounts_platform_open = cl._accounts_platform_open, lambda: True
+    r = run({"op": "stored", "agent_address": AW})
+    cl._accounts_platform_open = _open
+    check(r == want and "OKX_API_KEY" in env_lines() and (AW in hc._LOCAL["vault"]["keys"]) == can_add
+          and "HYPERLIQUID_SECRET_KEY" not in env_lines(), f"W can_add {can_add}, OKX bound meanwhile → {want['phase']}", r)
+
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

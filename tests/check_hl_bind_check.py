@@ -463,7 +463,7 @@ with open(os.path.join(CRED, "hyperliquid_vault.json"), "w") as fh:
                                                         "account": "new", "created_at": 1}}}, fh)
 with open(os.path.join(CRED, "hyperliquid_public.json"), "w") as fh:
     json.dump({"v": 1, "short": "abcdef", "retired": [], "keys": {},
-               "pending": {AGENT: {"account": "new", "name": "blave-abcdef-a", "valid_until": 1, "created_at": 1,
+               "pending": {AGENT: {"account": "new", "can_add": True, "name": "blave-abcdef-a", "valid_until": 1, "created_at": 1,
                                    "issued_at": 1, "pending_id": "0" * 32, "cmd_id": "c1"}}}, fh)
 del CHILD[:]
 before = snap()

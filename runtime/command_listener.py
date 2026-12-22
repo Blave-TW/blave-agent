@@ -1836,6 +1836,9 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
         binding = _venue_cred_ids(kept + [k + "=" for k in env]) & writing
         if binding:  # this write binds a trading venue
             evict = _venue_cred_ids(kept, skip_ids=writing)
+            if evict and _hl_commit is not None:   # one bound since the commit looked: not replaced on the way
+                hyperliquid_connect.admit_commit(_hl_commit, {i.lower() for i in evict} & {
+                    a for a, r in _account_rows().items() if r.get("bound")}, evicting=True)
             if evict:
 
                 def _stale_cred(line):
@@ -2274,6 +2277,8 @@ def _cmd_account_credentials(args, env, channel, *, _hl_commit=None):
         # nothing bound here: the first bind is the original account, as before (spec §3.1), every platform
         out = _cmd_credentials({"env": env}, _hl_commit=_hl_commit)
         return {**out, "account": venue} if isinstance(out, dict) else out
+    if account == "new" and _hl_commit is not None:   # the api's word is the one its key was made under
+        hyperliquid_connect.admit_commit(_hl_commit, {a for a, r in rows.items() if r.get("bound")})
     if not _accounts_platform_open():
         raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
     if account == "new":

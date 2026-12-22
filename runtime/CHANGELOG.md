@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 綁定前再判一次 `can_add`(稽核 hl-api-026 P2-4)**:名單外的人先開簽章頁、去綁別家、再回來簽,原本會變成兩個帳戶。`can_add` 現在存進等簽名那一列,寫 `.env` 前再判(雲端與電腦版),不行就回最後結果 `refused`／`SINGLE_ONLY`,別家不動、不暫停;已授權的那把記進 `revocable["new"]`,照撤銷流程撤。寫入那一刻才綁上別家的,也不會被換掉。`REFUSED_CODES` 加 `SINGLE_ONLY`(Windows 雲端原本只看到 `UNKNOWN`),api 的 `REFUSED_CODES` 要同批加。測試 `tests/check_hl_connect.py` W、`tests/check_hl_local.py` W。
 - **Hyperliquid 撤銷:沒有撤銷紀錄時先看這台有沒有綁著的(稽核 hl-web-026 R3-1)**:`revoke_name` 原本先看紀錄,沒有就回 `NO_ACCOUNT`,頁面會帶人去 Hyperliquid 撤正在用的那把。現在只要這台有可能是那一把的(綁著、等簽名、主地址不明)就回 `WALLET_IN_USE`;確定都不是才回 `NO_ACCOUNT`。公開紀錄重建過、名字補不回來的帳戶解除時,`revocable` 記 `{name: null, main}`。測試 `tests/check_hl_connect.py` R、P。
 - **Hyperliquid 私鑰檔內容壞掉時,續期或連接會先留底再產生新的(Wei 12-22)**:`hyperliquid_vault.json` 讀得到但不是 JSON 物件時,原本續期一直回 `UNKNOWN`。現在拿到鎖後重讀確認,改名成 `….corrupt-<UTC 時間>`(不蓋前一份,權限收成只有主機讀得到),再產生新的一把;檔裡其他帳戶的私鑰一樣用不了,各自續期。只由續期、連接觸發,背景與撤銷不動,讀不到也不動。留底檔在每個綁著的帳戶都有私鑰之後、或一個都沒綁時刪掉;最後一個帳戶解除時,沒留底的壞檔也刪。壞檔時解除一個帳戶,公開紀錄照樣拿掉它。測試 `tests/check_hl_connect.py` V。
 - **Hyperliquid 公開紀錄檔內容壞掉時照 `.env` 重建(稽核 hl-machine-026 第四輪 P2)**:`hyperliquid_public.json` 讀得到但不是 JSON 物件時,所有 Hyperliquid 帳戶都簽不了單,不暫停、不通知,續期也救不了。現在 listener 每 60 秒看一次(電腦版 daemon 也起同一條執行緒),按續期、解除時也先看:壞檔原樣留在旁邊(`….corrupt-<UTC 時間>`,不蓋前一份),換成照 `.env` 重建的一份——每個綁著的帳戶一列、`network` 用這個行程的——私鑰還在的帳戶直接恢復,不用續期。讀不到(權限、佔用)、`.env` 讀不到都不動;拿到鎖後重讀一次才動。名字、到期日、短碼、`retired`、`revocable`、等簽名的補不回來。解除時順便清掉 `.env` 已經不認、紀錄裡也沒有的私鑰。測試 `tests/check_hl_connect.py` P、`tests/check_hl_local.py` P。

@@ -25,6 +25,8 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
   V the key file is there but not a JSON object (two accounts): a renewal or a connect sets it aside (0600, never over
     an earlier one) and makes a new key; the tick, a revoke, an unreadable one do not; the files set aside go once every
     bound account has its key, or none is bound
+  W another exchange bound between the keygen and the signature: can_add is asked again before .env is written →
+    refused SINGLE_ONLY, the other exchange untouched, the approved wallet still to be revoked
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
 
@@ -1090,7 +1092,98 @@ with open(VAULT, "w") as fh:
 r = renew("new", MAIN)
 check(isinstance(r, dict) and signs("HYPERLIQUID") == "ok" and not set_aside(), "V a first connect on a broken file goes through", r)
 
-os.remove(PUBLIC)
+# ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4): asked again before .env ──────
+OKX = "OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n"
+
+
+def machine(keys=""):
+    """This workspace with only these keys in .env, nothing of Hyperliquid, no account list, no halt."""
+    with open(P(".env"), "w") as fh:
+        fh.write("blave_api_key=data\n" + keys)
+    for path in (VAULT, PUBLIC, HALT, *(P("manager", n) for n in ("accounts.json", "ledger_seed.json"))):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
+    del ACKS[:]
+
+
+def connect(**kw):
+    """A first connect, waiting to be signed → its address."""
+    global N
+    N += 1
+    r = keygen(n=N, **kw)
+    if isinstance(r, Exception):
+        return r
+    ROLES[r["agent_address"]] = ("agent", MAIN)
+    return r["agent_address"]
+
+
+def finals():
+    return [(a[3]["phase"], a[3].get("code"), a[3].get("account")) for a in ACKS]
+
+
+machine()
+new = connect(can_add=False)
+name = load(PUBLIC)["pending"][new]["name"]
+with open(P(".env"), "a") as fh:
+    fh.write(OKX)
+env = raw(P(".env"))
+hc.confirm_tick()
+check(finals() == [("refused", "SINGLE_ONLY", "new")] and raw(P(".env")) == env and not os.path.exists(HALT)
+      and not load(VAULT)["keys"] and not load(VAULT)["pending"],
+      "W off the list, OKX bound meanwhile, then signed → refused SINGLE_ONLY; OKX as it was, no key kept", (finals(), env_lines()))
+check(load(PUBLIC)["revocable"].get("new") == {"name": name, "main": MAIN}, "W …the approved wallet is on record", load(PUBLIC))
+N += 1
+r = keygen(n=N, purpose="revoke")
+check(isinstance(r, dict) and r["agent_name"] == name, "W …and the revoke is for it", r)
+
+machine()
+new = connect(can_add=True)
+with open(P(".env"), "a") as fh:
+    fh.write(OKX)
+hc.confirm_tick()
+check(finals() == [("bound", None, "hyperliquid__a2")] and "OKX_API_KEY" in env_lines()
+      and env_lines().get("HYPERLIQUID__A2_SECRET_KEY") == f"vault:{new}", "W on the list the same order adds it beside OKX", finals())
+
+machine()
+new = connect(can_add=True)
+with open(P(".env"), "a") as fh:
+    fh.write(OKX)
+_platform, cl._accounts_platform_open = cl._accounts_platform_open, lambda: False   # a Windows cloud machine
+hc.confirm_tick()
+cl._accounts_platform_open = _platform
+check(finals() == [("refused", "SINGLE_ONLY", "new")], "W a Windows cloud machine keeps one: the code says so, not UNKNOWN", finals())
+
+machine()
+new = connect(can_add=False)
+_check = cl._hyperliquid_bind_check
+
+
+def _okx_lands(env):   # between the look at .env and the write
+    with open(P(".env"), "a") as fh:
+        fh.write(OKX)
+
+
+cl._hyperliquid_bind_check = _okx_lands
+hc.confirm_tick()
+cl._hyperliquid_bind_check = _check
+check(finals() == [("refused", "SINGLE_ONLY", "new")] and "OKX_API_KEY" in env_lines() and "HYPERLIQUID_SECRET_KEY" not in env_lines()
+      and not os.path.exists(HALT), "W OKX bound while the commit runs: it is not replaced either, no halt", (finals(), env_lines()))
+
+machine()
+new = connect(can_add=True)
+cl._hyperliquid_bind_check = _okx_lands
+hc.confirm_tick()
+cl._hyperliquid_bind_check = _check
+got = (finals(), "HYPERLIQUID_SECRET_KEY" in env_lines(), "OKX_API_KEY" in env_lines(), os.path.exists(HALT))
+hc.confirm_tick()
+check(got == ([], False, True, False) and finals() == [("bound", None, "hyperliquid__a2")] and "OKX_API_KEY" in env_lines(),
+      "W …on the list: this look leaves OKX alone, the next one adds beside it", (got, finals()))
+
+machine("SINOPAC_API_KEY=a\nSINOPAC_SECRET_KEY=b\n")   # 永豐 odd-lot keys: nobody's account
+new = connect(can_add=False)
+hc.confirm_tick()
+check(finals() == [("bound", None, "hyperliquid")], "W keys of a dormant exchange do not count as an account", finals())
+machine()
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
 
 print("ALL PASS" if not fails else f"{fails} FAILED")
