@@ -245,7 +245,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     const segs = trDescSegs("已暫停，停損也不執行 · 原因", trHeadAlert(TR));
     ok("B-1 送完指令寫的那一則錯誤,下一次重畫還在、畫在狀態句的原因那一段(紅字),狀態詞與後果照留",
       TR.alertText === "tr.cloud.tooSoonStop" && JSON.stringify(segs) === JSON.stringify([{ t: "已暫停，停損也不執行" }, { t: " · " }, { t: "tr.cloud.tooSoonStop", c: "danger" }])
-      && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /trDescSegs\(vis, alc\)\.forEach/.test((fn("trPaintHeadText") + fn("trPaintHead"))));
+      && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test((fn("trPaintHeadText") + fn("trPaintHead"))) && /trDescSegs\(vis, alc, stale\)\.forEach/.test((fn("trPaintHeadText") + fn("trPaintHead"))));
     ok("指令的失敗不另開 #tr-alert 那一行", node.hidden === true);
     repaint(lost); repaint(okNow);
     ok("B-1 讀不到雲端、又連回來:指令那一則照留,不蓋掉也不洗掉(稽核 ma-ui-026 八-3)", TR.alertText === "tr.cloud.tooSoonStop" && TR.alertSrc === "cmd" && TR.alertWant === "halted");

@@ -4334,7 +4334,11 @@ function trWholeClear() {
   else if (close && trWholeAllStopped(p, false)) trDropStopIds(TR.reqIds, null);
 }
 // 原因那一段換成失敗句:狀態詞與後果(看得到的那一行的第一段)照留(設計實作審查必改 1)
-function trDescSegs(vis, alc) { const keep = String(vis || "").split(" · ")[0]; return (keep ? [{ t: keep }, { t: " · " }] : []).concat([{ t: alc, c: "danger" }]); }
+// stale =「最後更新 {t}」:畫面上的狀態與部位是舊的,接在失敗句後面、不用紅字(ma-manage R7.16);vis 只剩它時不當狀態詞留
+function trDescSegs(vis, alc, stale) {
+  const keep = stale && vis === stale ? "" : String(vis || "").split(" · ")[0];
+  return (keep ? [{ t: keep }, { t: " · " }] : []).concat([{ t: alc, c: "danger" }], stale ? [{ t: " · " + stale }] : []);
+}
 /* kind:"stop" = 暫停那兩個指令(沒送到 = 它還在交易,要講撤 API key 那句);其餘一般失敗不講那句(稽核 S2-B)。
    env 由呼叫端帶(跨 await 之後 TR 可能已經是另一邊了)。雲端**不可以**沿用本機那組句子:它們寫死了「這台電腦」。 */
 // Type B 的拒絕(TYPE_B: 「名」…)→ 一句完整的話,名字換成顯示名;其他代碼回 null,照原文那句
@@ -4552,7 +4556,8 @@ function trAcctSay(S, id) { return (S.acctErrs || {})[id || ""] || null; }
 // press = 按下那一則(trPauseProven 要看)
 function trAcctSaySet(S, id, text, want, press) { const m = S.acctErrs = S.acctErrs || {}; if (text) m[id || ""] = Object.assign({}, press, { text, want: want || null }); else delete m[id || ""]; }
 /* 上一趟暫停、平倉的 request_id 用過了沒(prev = 那一趟送出的時間)。暫停重送無害:之後有更新的回報就換。
-   平倉重送不是無害的(manager/flatten.py SINGLE-FLIGHT:群益第二次會反手開倉):看到那一次平倉做完了(last_flatten)、現在又在下單才換 */
+   兩支平倉同時跑,群益會反手開倉(manager/flatten.py SINGLE-FLIGHT,主機有鎖,第二支直接退出);做完再送一次是安全的,只是多平一次。
+   所以平倉只在看到那一次跑過了(last_flatten)、現在又在下單才換 */
 function trStopIdSpent(S, cmd, args, prev) {
   const r = (S.st && S.st.report) || {}, c = (S.st && S.st.cloud) || {}, t0 = prev + (c.server_time > 0 && c.fetched_at > 0 ? c.server_time * 1000 - c.fetched_at : 0);
   if (cmd === "halt") return c.reported_at * 1000 > t0;
@@ -4774,7 +4779,7 @@ function trPaintHeadText() {
   else if (ucAt >= 0) tx.append(vis.slice(0, ucAt), trEl("span", "danger", ucReason), vis.slice(ucAt + ucReason.length));   // 去掉開頭後原因句可能在第 0 字
   else if (inkAt >= 0) tx.append(vis.slice(0, inkAt), trEl("span", "ink", inkReason), vis.slice(inkAt + inkReason.length));
   else tx.textContent = vis;
-  if (alc) { tx.textContent = ""; trDescSegs(vis, alc).forEach((g) => tx.append(g.c ? trEl("span", g.c, g.t) : g.t)); }
+  if (alc) { tx.textContent = ""; trDescSegs(vis, alc, stale).forEach((g) => tx.append(g.c ? trEl("span", g.c, g.t) : g.t)); }
   // 串接失敗停著:帶設定分頁同一個紅記號(眼睛才不會先落在標題與灰鈕上,把失敗漏掉)
   const failStop = !quiet && trFailStopped(state, hr) && !hp.read;   // 讀帳類舊暫停那兩句不掛「串接失敗」的紅記號(同 trStateParts 的 p.read)
   if (failStop) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); desc.appendChild(m); }

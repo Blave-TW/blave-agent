@@ -210,11 +210,22 @@ const J = JSON.stringify;
       Object.assign(w.st.cloud, { transient: true, last_ok_at: w.now() - 600000 }); const cut = w.run("envUnreachAlert")(w.st.cloud, w.now()); w.run("trPaintHead")(); const b = w.S.alertText; Object.assign(w.st.cloud, { transient: false, last_ok_at: w.now() }); w.run("trPaintHead")();
       w.S.alertText = ""; w.S.alertSrc = null; Object.assign(w.st.cloud, { transient: true, last_ok_at: w.now() - 600000 }); const c0 = w.S.alertText; w.run("trPaintHead")();
       ok("八-3 雲端斷線超過 3 分鐘又連回來:「暫停沒送到」還在;沒有那句時照舊寫連不上雲端", cut === true && a === "tr.cloud.cmdNotDelivered" && b === a && c0 === "" && w.S.alertSrc === "unreach", [cut, a, b, w.S.alertText, w.S.alertSrc]); }
+    // R7.16 第 1 題:讀不到雲端、又有指令的失敗句 → 頁首同時有失敗句(紅)與「最後更新」(不紅,只出現一次),另起的那一行是空的;沒有失敗句就照舊寫讀不到雲端
+    { const off = [], one = { trade_accounts: null, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } };
+      for (const [who, report, scope] of [["單帳戶", one, null], ["多帳戶選進一個", {}, "okx__a2"], ["多帳戶、其他分頁", {}, null]]) for (const cmd of ["halt", "resume"]) for (const c of [{ transient: "OFFLINE", ago: 600000 }, { transient: "OFFLINE", ago: 30000 }, { stale: true }, {}]) {
+        const w = world({ env: "cloud", report: Object.assign(cmd === "resume" ? { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } } : {}, report), reply: () => NO }); w.S.scope = scope; w.S.tab = "pos";
+        if (cmd === "halt") w.pauseAll(); else { w.start(null); } await w.tick(); w.S.saveErr = null; if (cmd === "resume" && !w.S.alertText) { w.run("trAlert")("tr.cloud.cmdFailed", "running", w.S); }
+        const text = w.S.alertText; w.adv(600000); Object.assign(w.st.cloud, { reported_at: (w.now() - (c.stale ? 600000 : 1000)) / 1000, server_time: w.now() / 1000, fetched_at: w.now(), stale: !!c.stale, transient: c.transient || null, last_ok_at: w.now() - (c.ago || 0) }); w.report.reconciler.heartbeat_at = w.report.reported_at = w.now() / 1000; w.S.pending = null;
+        const read = () => { w.run("trPaintHead")(); const d = w.$("tr-desc"), al = w.$("tr-alert"); return [d.textContent, d.querySelectorAll(".danger").map((x) => x.textContent).join("|"), al.hidden ? "" : al.textContent]; };
+        const [d, red, line] = read(), n = d.split("tr.cloud.stale").length - 1, want = c.transient || c.stale ? 1 : 0;
+        if (!text || red !== text || n !== want || (want && d.indexOf("tr.cloud.stale") < d.indexOf(text)) || line) off.push([who, cmd, c, text, d, red, line]);
+        w.run("trAlert")("", null, w.S); const [, red2, line2] = read(); if (red2 || (c.ago === 600000) !== /tr\.cloud\.unreach/.test(line2)) off.push([who, cmd, c, "收掉之後", red2, line2]); }
+      ok("R7.16 讀不到雲端時,失敗句後面接「最後更新」(不紅、只一次),不另寫讀不到雲端;收掉之後照舊寫", !off.length, off); }
     // 八-5:「平倉後解除」每按一次都是新的 id
     { const off = []; for (const multi of [true, false]) { let n = 0; const w = world({ env: "cloud", report: multi ? {} : { trade_accounts: null, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, reply: () => ({ ok: false, error: "UNKNOWN_RESULT", kind: "unknown", requestId: "RID" + ++n }) }), id = multi ? "okx__a2" : "binance";
         for (let k = 0; k < 2; k++) { await w.run("trUbClose")(w.S, id, [], null, k > 0); await w.tick(); w.adv(60000); } const rid = w.sent.map((x) => x[2] || null); if (J(rid) !== J([null, null])) off.push([multi, rid]); }
       ok("八-5 平倉後解除:回應掉了再按一次,用新的 request_id", !off.length, off); }
-    // 平倉重送不是無害的(manager/flatten.py SINGLE-FLIGHT:群益會反手開倉):只有新回報、還停著(自己的、整台的)、或看到的是更早那一次,都沿用同一顆。還在平也換:主機的鎖會回 already_running,不會平第二次,暫停要補上(八-1)
+    // 兩支平倉同時跑會反手(manager/flatten.py SINGLE-FLIGHT,主機有鎖);做完再送一次是安全的,只是多平一次:只有新回報、還停著(自己的、整台的)、或看到的是更早那一次,都沿用同一顆。還在平也換:主機的鎖會回 already_running,不會平第二次,暫停要補上(八-1)
     { const off = []; for (const skew of [0, 3600]) for (const id of [null, "okx__a2"]) for (const [why, lf, halted, fresh] of [["只有新回報", null, false, false], ["還沒做完又在下單", { close_id: 1000, done_at: null }, false, true], ["做完了還停著", { close_id: 1000, done_at: 4 }, true, false], ["帳戶平倉、整台停著", { close_id: 1000, done_at: 4 }, "whole", false], ["更早那一次", { close_id: -9000, done_at: -5 }, false, false], ["做完了又在下單", { close_id: 1000, done_at: 4 }, false, true]]) {
         let n = 0; const w = world({ env: "cloud", reply: (c) => (c === "close_all" ? { ok: false, error: "OFFLINE", kind: "undelivered", requestId: "RID" + ++n } : null) }), clock = () => { w.st.cloud.server_time = w.now() / 1000 + skew; w.st.cloud.fetched_at = w.now(); };
         clock(); await press(w, id, "close_all"); await w.tick(); w.adv(30000); clock(); w.report.reported_at = w.st.cloud.reported_at = w.now() / 1000 + skew; if (halted) put(w, halted === "whole" ? null : id, { halted: true, source: "web", at: T0 / 1000 + skew + 1 });
