@@ -3949,9 +3949,11 @@ function trCloseOk(p, a) {
   const r = trWholeReport(), x = a || r, f = x.last_flatten; if (!a && trMulti(r)) return false;
   const m = f && !f.request_id ? /^ca(\d{13})$/.exec(f.close_id || "") : null;
   if (m && Number(m[1]) > trPressMs(p) - (TR.env === "cloud" ? 2000 : 0)) return true;
-  return trPressStopped(p, a) && (/^close_all=(?:restart_stopped:)?started$/.test(String(p.result || "")) || trFlatSince(p, r, a) || trCloseHeld(x, r));
+  return trPressStopped(p, a) && (/^close_all=(?:restart_stopped:)?started$/.test(String(p.result || "")) || trFlatSince(p, r, a) || trCloseHeld(p, x, r));
 }
-function trCloseHeld(x, r) {
+// 按下之前產生的回報不算:那之後可能又啟動了(稽核 ma-ui-026 十-1)
+function trCloseHeld(p, x, r) {
+  if (!((TR.env === "cloud" ? ((TR.st && TR.st.cloud) || {}).reported_at : r.reported_at) * 1000 > trPressMs(p))) return false;
   const f = x.last_flatten, at = f && !f.request_id && f.done_at && f.ok === true ? trMs(f.started_at) : null;
   return at != null && [x.halt, r.halt].some((h) => !!h && h.halted === true && trMs(h.at) != null && trMs(h.at) <= at);
 }

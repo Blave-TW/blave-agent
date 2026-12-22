@@ -148,7 +148,7 @@ const J = JSON.stringify;
         const at = (id, tab, view) => { Object.assign(w.S, { scope: id, tab, view }); const x = id && view === "tr" ? w.run("trLensRun")({ id }, () => w.run("trHeadAlert")(w.S)) : w.run("trHeadAlert")(w.S); Object.assign(w.S, { scope: null, tab: "over", view: "tr" }); return kind(x); };
         const got = { kept: !!w.S.alertText, head: at(null, "over", "tr"), other: at(null, "pos", "tr"), rows: per((id) => { const x = w.row(id); return x.err === (x.why || null) || !x.err ? kind(x.err) : "why≠err"; }), scoped: per((id) => at(id, "over", "tr")) };
         if (!text || J(got) !== J(c.expect) || at(null, "over", "po") !== c.expect.other || at(ids[0], "over", "po") !== c.expect.other || ids.some((id) => at(id, "pos", "tr") !== c.expect.scoped[id])) off.push([c.name, got, at(null, "over", "po")]); }
-      ok(env + " R7.14、R7.15 整台暫停沒送到的句子寫在哪、寫哪一句、什麼時候收(" + FX.length + " 筆)", FX.length === 64 && !off.length, off); }
+      ok(env + " R7.14、R7.15 整台暫停沒送到的句子寫在哪、寫哪一句、什麼時候收(" + FX.length + " 筆)", FX.length === 65 && !off.length, off); }
     // 那一列自己又失敗:寫它自己的,別列照寫整台那句;那一列按了啟動也不再寫整台那句;帳戶自己那句收掉後不會跑回整台那句
     for (const env of ["local", "cloud"]) { const w = world({ env, hold: ["resume"], report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } }, reply: (c, a) => (c === "resume" ? null : { ok: false, error: a.account ? "RuntimeError: y" : "x", kind: a.account ? "rejected" : "undelivered" }) });
       w.start(null); await w.tick(); w.pauseAll(); await w.tick(); const whole = w.S.alertText; w.held[0].go(); await w.tick(); w.report.halt = {}; w.run("trPendingCheck")(); const e = () => ["binance", "okx__a2", "okx__a3"].map((id) => (w.row(id).err === whole ? "W" : w.row(id).err ? "O" : "-")).join("");
@@ -194,6 +194,15 @@ const J = JSON.stringify;
       w.adv(25000); put(w, null, H(500)); see(); all((a) => Object.assign(a.last_flatten, { done_at: T0 / 1000 + 20, ok: true })); see();
       w.adv(60000); w.report.self_ledger = true; w.report.order_errors = []; all((a) => { a.order_unconfirmed = []; a.last_reconcile = { ts: T0 / 1000 + 60, orders: [], ledger: {} }; }); see();
       ok("九-1 多帳戶平倉說重複:還在平先不寫;平完了,對帳確定全平才收", J(got) === J([",true", "tr.ov.evCloseAllFailAny,true", ",false"]), got); }
+    // 十-1:更早那次平倉平完、一直停著,別處按了啟動,這台按平倉沒送到:先收到啟動之前產生的回報,句子不能收;下一份回報在下單,寫「沒送到」
+    { const off = []; for (const env of ["local", "cloud"]) for (const how of ["單帳戶", "整台", "一個帳戶"]) { const id = how === "一個帳戶" ? "okx__a2" : null, w = world({ env, report: how === "單帳戶" ? { trade_accounts: null, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } } : {}, reply: (c) => (c === "close_all" ? NO : null) });
+        const xs = () => (how === "單帳戶" ? [w.report] : (w.report.trade_accounts || []).filter((a) => !id || a.id === id)), see = () => (id ? w.row(id).err || "" : w.run("trHeadAlert")(w.S) || (w.row("okx__a2") || {}).err || ""), at = (ms) => { w.report.reported_at = w.st.cloud.reported_at = (T0 + ms) / 1000; };
+        const stop = () => { if (id) w.raw(id).halt = H(-31000); else w.report.halt = H(-31000); xs().forEach((x) => { x.last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 10, ok: true }; }); };
+        await press(w, id, "close_all"); await w.tick(); const said = see(); w.adv(2000); stop(); at(-5000); chk(w); const old = see();
+        w.adv(20000); if (id) w.raw(id).halt = {}; else w.report.halt = {}; at(20000); chk(w); const live = see();
+        const v = world({ env, reply: (c) => (c === "close_all" ? NO : null) }); if (!id && how === "整台") { v.report.halt = H(-31000); v.report.trade_accounts.forEach((x) => { x.last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 10, ok: true }; }); await press(v, null, "close_all"); await v.tick(); v.adv(20000); v.report.reported_at = v.st.cloud.reported_at = T0 / 1000 + 10; chk(v); if (v.S.alertText) off.push([env, how, "新回報仍停著要收", v.S.alertText]); }
+        if (!said || old !== "tr.ov.evCloseAllFailAny" || live !== said) off.push([env, how, said, old, live]); }
+      ok("十-1 按下之前產生的回報寫著「平完了、停著」:不收;之後在下單照寫沒送到。按下之後的回報仍停著才收", !off.length, off); }
     // 八-1:補的那次暫停沒送到 → 照沒送到寫;等回條時這台按了啟動 → 不補;不是重複的不多送
     { const mk = () => { const w = world({ env: "cloud", hold: ["halt", "resume"] }); w.run("trRun")("halted", [(S) => w.run("trSend")(S, "halt", {})], "halt"); return w; }, n = (w) => w.sent.filter((x) => x[0] === "halt").length;
       const a = mk(); await a.tick(); a.held[0].go({ ok: true, result: "halted", duplicate: true }); await a.tick(); const a1 = n(a); a.held[1].go({ ok: false, error: "OFFLINE", kind: "undelivered", requestId: "RID9" }); await a.tick();
