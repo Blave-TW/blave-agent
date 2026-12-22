@@ -403,7 +403,13 @@ const mkCtx = (brokers, libReady = true) => {
       const on = (v) => ({ on: true, venue: v }), got = ["capital", "president", "sinopac"].map((v) => x.head(HR(v, on(v))));
       ok("2 頁首:交給 CTPro 後按暫停(凍結)→ 三家都出 ctp.halt,不講「停損也不執行」", got.every((s) => s.includes("ctp.halt") && !s.includes("tr.head.paused")), got);
       const un = x.head(HR("capital", "unreadable")), nf = x.head(HR("capital", on("capital"), { halt: { halted: true, source: "web", reason: "desktop ui" } })), off = x.head(HR("capital", { on: false, venue: "capital" }));
-      ok("2 頁首:路徑檔讀不到、舊 lib 沒帶 freeze 也出 ctp.halt;路徑關著照舊一行「停損也不執行」", un.includes("ctp.halt") && nf.includes("ctp.halt") && off.includes("tr.head.pausedAll") && !off.includes("ctp."), [un, nf, off]); }
+      ok("2 頁首:路徑檔讀不到、舊 lib 沒帶 freeze 也出 ctp.halt;路徑關著照舊一行「停損也不執行」", un.includes("ctp.halt") && nf.includes("ctp.halt") && off.includes("tr.head.pausedAll") && !off.includes("ctp."), [un, nf, off]);
+      // 帳戶視圖(trAcctLens)帶著整台的 ctpro_local:只有台灣期貨券商的視圖講 CTPro(稽核 R8)
+      const hold = { halted: true, freeze: true, source: "web", reason: "desktop ui" }, acct = (id, venue) => ({ id, venue, name: id, bound: true, alive: true, heartbeat_at: now, halt: hold, account: { ok: true, equity: 1 } });
+      const two = (tw) => HR("capital", on("capital"), { venues: { okx: V, [tw]: V }, halt: { halted: false, freeze: true }, trade_accounts: [acct("okx", "okx"), acct(tw, "capital")], account: { venues: { okx: { ok: true, equity: 1 }, [tw]: { ok: true, equity: 1 } } },
+        config: { amounts: { a: 1 }, exchanges: { a: "okx" }, allocations: { a: { okx: 1, [tw]: 1 } } } });
+      const vw = ["capital", "capital__a5"].map((tw) => [x.head(x.trAcctLens(two(tw), "okx")), x.head(x.trAcctLens(two(tw), tw))]);
+      ok("2 頁首:群益走 CTPro、另有 OKX:看 OKX 是「已暫停，停損也不執行」、看群益(含加開的)是 ctp.halt", vw.every(([o, c]) => o === "tr.head.pausedAll" && c.includes("ctp.halt")), vw); }
     ok("2 原因行:沒有策略設金額(Z)→ 重開那兩句換不叫人按啟動的 Z 版(review-e3 E)", hr(RT, "app", "zh", true) === "ctp.restartZ" && hr(RT, "machine", "zh", true) === "ctp.restartMachineZ");
     const TH = (kind, extra) => Object.assign({ halt: Object.assign({ halted: true, source: "reconciler", reason: tam, ctpro_tamper_kind: kind, ctpro_files: ["Blave_TMF"] }, extra || {}) }, RT);
     ok("2 篡改暫停照 kind 出字、不印機器句(review-e3 A):occupied／stuck＋出口／unchecked＋出口／quarantine moved／left＋出口／restored",

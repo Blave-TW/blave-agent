@@ -606,7 +606,7 @@ function trHeadSimple(r, done, scope) {
     return trReroute(r) ? (all ? { text: t("tr.head.pausedAll"), tip } : keep()) : null;
   }
   if (rk) return null;   // Blave 重開過:照舊那組句子(重開的事要講)
-  if (trCtpHaltMode(r)) return null;   // CTPro 還守著口數:講 ctp.halt,不講「停損也不執行」
+  if (trCtpHaltMode(r) && (!r.__acct || trTwBroker(trAcctVenue(r.__acct)))) return null;   // CTPro 還守著口數:講 ctp.halt,不講「停損也不執行」
   if (!z && (/^positions read back empty/.test(reason) || h.source === "hang_watch")) return null;
   // 讀帳類暫停(kind read)有新鮮讀數(trHaltRead)就講原因句、不落 pausedKeep(spec halt-silent-b 檔尾補註,int/023 稽核 P2-1);讀數過期或沒帳戶照一般那套,同網頁 pfHaltRead(r2 P3-1)。排在要先設定金額與重開之後
   if (h.kind === "read" && trHaltRead(r)) return null;
@@ -3004,8 +3004,6 @@ function trCtpErrText(code) {
   if (code === "FILE_STUCK") return t("ctp.stuck", { files: (CTP.stuck || []).join(t("ctp.listSep")) || "Blave_*.txt" });
   return t("ctp.stepFail");
 }
-/* 群組的商品:CTPro 齒輪的「商品代碼」預設 MXF,跟檔名無關。首頁「商品」欄的字頭兩家都對得上(群益 TM2701／MTX01、統一 TMFA7／MXF);
-   微台兩家與群益小台實測過,其他照代碼規則推 */
 const TR_CTP_PRE = { capital: { MXF: "M", TMF: "TM" }, president: { TMF: "TM" } };   // CTPro 首頁「商品」欄的字頭,只放實機量過的;沒量過的講商品名
 const trCtpHome = (venue, roots) => { const pre = TR_CTP_PRE[trAcctVenue(venue)] || {}; return roots.filter((k) => TR_CTPRO_PROD[k]).map((k) => (pre[k] ? t("ctp.cfgHomeItem", { file: "Blave_" + k, pre: pre[k] }) : t("ctp.cfgHomeProd", { file: "Blave_" + k, prod: trCtproProd(k) }))).join(t("ctp.listSep")); };
 function trCtpProdItems(roots) {   // 第 3 步的商品那一項與首頁核對;只有小台時照預設、不用核對
