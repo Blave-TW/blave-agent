@@ -2081,15 +2081,18 @@ function trLiveOrderErrs(errs, pending, ctx) {
   if (!Array.isArray(errs)) return out;
   const pendSet = pending || new Set();
   /* 之後同一個標的已經有成交的單:那一筆失敗已經過去了,不再掛(Windows e2e 10-14:成功下單、平倉之後還掛著「上次下單失敗」)。
-     orders = 報告的下單紀錄;有任何一條腿 executed_qty > 0 才算成交 */
+     orders = 報告的下單紀錄;有任何一條腿 executed_qty > 0 才算成交。
+     同一家交易所的才算(其中一筆沒寫交易所就只看標的);重複被拒時機器只更新 last_at,失敗的時間要看它 */
+  const last = (e) => trMs(e.last_at || e.ts) || 0, okKey = (ex, k) => (ex ? ex + "|" : "") + k;
   const okAt = {}, okTw = {};   // okTw:每家台灣期貨各商品最近一次成交——整家沒平成那筆("*")之後,還開著的每個商品都成交過,才是過去的事
   (ctx && Array.isArray(ctx.orders) ? ctx.orders : []).forEach((o) => {
     if (!o || typeof o !== "object" || !o.symbol || !(Array.isArray(o.legs) && o.legs.some((l) => l && Number(l.executed_qty) > 0))) return;
     const tw = trTwFutVenue(o.exchange), k = tw ? trTwFutCanon(o.symbol) : trCanonKey(o.symbol), at = trMs(o.ts) || 0;
-    if (!okAt[k] || at > okAt[k]) okAt[k] = at;
+    [okKey(null, k), okKey(o.exchange || "?", k)].forEach((x) => { okAt[x] = Math.max(okAt[x] || 0, at); });
     if (tw) { const m = okTw[o.exchange] || (okTw[o.exchange] = {}); if (at > (m[k] || 0)) m[k] = at; }
   });
   const twDone = (id, ts) => { const left = [...ctx.open].map(trTwFutCanon).filter((k) => /^(?:TXF|MXF|TMF)$/.test(k)), m = okTw[id] || {}; return left.length > 0 && left.every((k) => (m[k] || 0) > ts); };
+  const filled = (e, k) => (e.exchange ? Math.max(okAt[okKey(e.exchange, k)] || 0, okAt[okKey("?", k)] || 0) : okAt[k] || 0);
   errs.forEach((e) => {
     if (!e || typeof e !== "object" || e.released === true) return;   // 已解除的停車單(lib/portfolio.mark_park_released)不是現況
     if (e.kind === "ctpro_lag" || e.kind === "ctpro_off" || e.kind === "ctpro_owner_unknown") return;   // CTPro 沒跟上／停用／帳戶設定檔讀不到:差額格與頁首講,不掛「上次下單失敗」(不是一筆單)
@@ -2101,9 +2104,9 @@ function trLiveOrderErrs(errs, pending, ctx) {
       if (!ctx || ctx.running) return;
       if (k === "*" ? !(tw && ctx.twOpen) : !ctx.open.has(k)) return;
     } else if (!pendSet.has(k)) return;
-    if (k === "*" && closeAll ? twDone(e.exchange, trMs(e.ts) || 0) : (okAt[k] || 0) > (trMs(e.ts) || 0)) return;
+    if (k === "*" && closeAll ? twDone(e.exchange, last(e)) : filled(e, k) > last(e)) return;
     const prev = out.get(k);
-    if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) out.set(k, e);
+    if (!prev || last(e) >= last(prev)) out.set(k, e);
   });
   return out;
 }
@@ -5776,7 +5779,7 @@ function trCatchRowsNode(w) {
 // Hyperliquid 的 API 錢包停單,選了那個帳戶時頁首接的那一句
 function trHlHaltSay(r, a) { const k = a.venue === "hyperliquid" && trHlHaltKey(r, (a.halt || {}).reason); return k ? t(k) : ""; }
 /* 整機啟動框「也會恢復」(canon confirm-modal › 多帳戶主機;= 網頁 pfAlsoResumes):會被整機啟動一起解掉的自動暫停帳戶(trAcctWholeLifts)一列一個,
-   帳戶名＋原因短句(下單程式反覆卡住用事件列那句,舊版留下的剛新增寫「新增後沒啟動過」,其他自動暫停寫「已自動暫停」)。沒有就 null */
+   帳戶名＋原因短句(可能已成交最先講:一起恢復會再下單;下單程式反覆卡住用事件列那句,舊版留下的剛新增寫「新增後沒啟動過」,其他自動暫停寫「已自動暫停」)。沒有就 null */
 const TR_ACCT_AUTO_SRC = ["reconciler", "portfolio", "hang_watch"];   // = 網頁 PF_ACCT_AUTO_SRC
 function trAlsoResumes(r) {
   if (!trMulti(r)) return null;
@@ -5786,7 +5789,7 @@ function trAlsoResumes(r) {
   box.appendChild(trEl("span", "gl", t("macct.also")));
   rows.forEach((a) => {
     const li = trEl("li", ""), nm = trEl("span", "nm", a.name), src = (a.halt || {}).source; nm.title = a.name; li.appendChild(nm);
-    const why = trHlWhy(r, a) || trHaltWhyShort(a.halt || {}) || (src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "");
+    const why = trHaltWhyShort(a.halt || {}) || trHlWhy(r, a) || (src === "account_added" ? t("macct.alsoAdded") : TR_ACCT_AUTO_SRC.indexOf(src) !== -1 ? t("macct.st.auto") : "");
     if (why) li.appendChild(trEl("span", "why", why));
     ul.appendChild(li);
   });
@@ -7682,7 +7685,7 @@ function poSigTable(r, stored, states, mode) {
       : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     const line = trEl("span", loud ? "pf-note err" : "pf-note past");
     if (say && say.tip) line.title = say.tip;
-    // 節流中的重複失敗只更新那一列的 last_at／count(4647a2e):時間寫最後一次失敗;哪一筆還在失敗照舊看 ts(trLiveOrderErrs)
+    // 節流中的重複失敗只更新那一列的 last_at／count(4647a2e):時間寫最後一次失敗(trLiveOrderErrs 比成交也看它)
     if (!loud) { const stamp = trErrStamp(le.last_at || le.ts, Date.now()); if (stamp) line.appendChild(trEl("span", "ts mono", stamp)); }
     // 不可信輸入(機器回報的原文):截長、走文字節點
     line.append(plain || (loud ? t("po.orderFailedRow", { err: trOrderErrRaw(err) }) : t("po.orderFailedLast", { err: trOrderErrRaw(err) })));

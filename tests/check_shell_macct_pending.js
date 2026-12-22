@@ -23,6 +23,11 @@ const J = JSON.stringify;
     { const w = world({ env, hold: ["amounts"] }); w.saveStart("okx__a2"); await w.tick(); w.$("del-scrim").hidden = true;
       w.pauseAll(); await w.tick(); w.held[0].go(); await w.tick();
       ok(env + " P1-1:整台暫停 → 一樣不送", J(w.cmds()) === J(["amounts", "halt"]), w.cmds()); }
+    { // 先存金額再啟動(整台)那條:存檔在途時按暫停,暫停自己的回條還沒到,存檔先回來(網頁稽核 int-026-web P3-1)
+      const go = async (press) => { const w = world({ env, hold: ["amounts", "halt"] }); w.run("trSaveStart")(w.S, { sending: { a: 9 }, cmd: "resume_wait", how: "h", acct: null, redraw() {} }); await w.tick(); w.$("del-scrim").hidden = true;
+        if (press) w.pauseAll(); await w.tick(); w.held[0].go(); await w.tick(); return [w.cmds(), w.S.pending && w.S.pending.want]; };
+      const a = await go(true), b = await go(false);
+      ok(env + " P3-1:先存金額再啟動,存檔在途按整台暫停 → 啟動不送,畫面停在等暫停;沒按的照常啟動", J(a) === J([["amounts", "halt"], "halted"]) && b[0].slice(0, 2).join() === "amounts,resume_wait" && b[1] === "running", [a, b]); }
     { const w = world({ env, hold: ["amounts"] }); w.saveStart("okx__a2"); await w.tick();
       w.raw("okx__a2").halt = { halted: true, source: "desktop", at: w.now() / 1000 }; w.held[0].go(); await w.tick();
       ok(env + " P1-1:別處按的暫停(選單列、手機)只在狀態裡看得到 → 送之前重讀,不送", J(w.cmds()) === J(["amounts"]), w.cmds()); }

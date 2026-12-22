@@ -484,6 +484,14 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
   ok("兩檔同時被拒、兩檔都還欠著 → 兩列各掛自己那一筆(稽核必改 1:以前只看得到一個)", (() => { const m = L([E("ETHUSDT", "e"), E("BTCUSDT", "b")], P("ETHUSDT", "BTCUSDT")); return m.size === 2 && G(m, "ETHUSDT") === "e" && G(m, "BTCUSDT") === "b"; })());
   ok("同一檔兩筆 → 取比較新的那一筆", G(L([{ ts: "2026-09-21T14:20:00", symbol: "BTCUSDT", error: "old" }, { ts: "2026-09-21T14:26:00", symbol: "BTCUSDT", error: "new" }], P("BTCUSDT")), "BTCUSDT") === "new");
   ok("標的寫法不一致(小寫、帶 - 、@spot)也對得起來", G(L([E("btc-usdt@spot", "s")], P("BTCUSDT@spot")), "BTCUSDT@spot") === "s" && L([E("BTCUSDT@spot", "s")], P("BTCUSDT")).size === 0);
+  { // 重複被拒:機器只更新那一列的 last_at(lib/portfolio._record_order_error repeat),ts 停在第一次
+    const F = (o) => Object.assign({ ts: "2026-12-22T10:20:00", symbol: "BTCUSDT", exchange: "okx", error: "f" }, o), O = (ts, ex = "okx") => ({ ts, symbol: "BTCUSDT", exchange: ex, legs: [{ executed_qty: 1 }] });
+    const n = (errs, ...o) => L(errs, P("BTCUSDT"), { open: new Set(), running: true, orders: o }).size;
+    ok("失敗、成交、再失敗(只動 last_at)→ 照掛;最後一次失敗之後才成交 → 收掉", n([F({ last_at: "2026-12-22T11:20:00", count: 4 })], O("2026-12-22T10:30:00")) === 1
+      && n([F({ last_at: "2026-12-22T11:20:00", count: 4 })], O("2026-12-22T11:30:00")) === 0 && n([F()], O("2026-12-22T10:30:00")) === 0);
+    ok("成交只清同一家的失敗:別家同標的成交不算;其中一筆沒寫交易所就只看標的", n([F()], O("2026-12-22T10:30:00", "binance")) === 1 && n([F()], O("2026-12-22T10:30:00", undefined)) === 0 && n([F()], Object.assign(O("2026-12-22T10:30:00"), { exchange: null })) === 0 && n([F({ exchange: undefined })], O("2026-12-22T10:30:00", "binance")) === 0);
+    ok("同一列有兩筆:掛最後一次失敗比較晚的那筆", G(L([F({ error: "again", last_at: "2026-12-22T11:20:00" }), F({ ts: "2026-12-22T10:50:00", error: "other" })], P("BTCUSDT")), "BTCUSDT") === "again");
+    ok("台灣期貨整家沒平成(\"*\")也照最後一次失敗比", L([{ ts: "2026-12-22T10:20:00", last_at: "2026-12-22T11:20:00", symbol: "*", exchange: "capital", error: "close-all: flatten failed" }], P(), { open: new Set(["TMF"]), twOpen: true, running: false, orders: [{ ts: "2026-12-22T10:30:00", symbol: "TMF", exchange: "capital", legs: [{ executed_qty: 1 }] }] }).size === 1); }
   ok("壞輸入不拋:不是陣列 / 列裡不是物件 / 沒有 symbol", L(null, P("BTCUSDT")).size === 0 && L(undefined, P("BTCUSDT")).size === 0 && L([null, 5, "x"], P("BTCUSDT")).size === 0
     && L([E(undefined, "b")], P("BTCUSDT")).size === 0 && L([E("BTCUSDT", "b")], null).size === 0);
   { const CA = (sym, ex) => ({ ts: "2026-09-21T14:26:00", symbol: sym, exchange: ex, error: "close-all: flatten failed" });
@@ -548,7 +556,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
 { const vm = require("vm"), R = path.join(__dirname, "..", "shell", "renderer");
   const cutF = (n) => { const i = src.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error("no " + n); };
   const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, disabled: false, focused: 0, classList: { add() {} },
-    appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); }, setAttribute() {}, addEventListener() {}, focus() { this.focused++; ctx.document.activeElement = this; },
+    appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); }, setAttribute(k, v) { (this.attrs = this.attrs || {})[k] = v; }, addEventListener() {}, focus() { this.focused++; ctx.document.activeElement = this; },
     contains(x) { return flat(this).includes(x); },
     get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
   const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
@@ -561,7 +569,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   const tipbs = (root) => flat(root).filter((n) => / tr-tipb\b/.test(" " + n.className));
   // acctOk:true = 已連接、false = 讀帳失敗、null = 還沒讀過(串接中…);bn = Binance 金鑰重查的 state(主行程 binance_link)
   // err = 讀帳失敗時的 error 欄位(字串或統一那種物件);pc = 狀態檔的 president_connect
-  const paint = (venue, env, lang, focusRetest, acctOk = true, bn = null, err = "get_equity: paper ledger unreadable", pc = undefined, head = "unknown") => {
+  const paint = (venue, env, lang, focusRetest, acctOk = true, bn = null, err = "get_equity: paper ledger unreadable", pc = undefined, head = "unknown", tr = {}) => {
     const box = node("div"), tab = node("button"), els = { "tr-set": box, "tr-tab-set": tab };
     ctx.document = { createElement: node, createDocumentFragment: frag, createTextNode: textNode, activeElement: null };
     if (focusRetest) { const was = node("button"); was.id = "cx-retest"; box.kids.push(was); ctx.document.activeElement = was; }
@@ -572,10 +580,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ctx.envHeadState = () => head;   // 頁首狀態預設不在這組測資裡:頁首〔重新登入〕那條另由原文斷言
     ctx.TR = { env, cx: { retest: false, err: null }, unbinding: false, cxPend: null, exec: { edit: null, err: null, raw: null }, sending: {},
       st: { alive: true, report: { venues: { [venue]: { credentials: true, pair: true, order: true, account: true } }, account: { venues: acctOk == null ? {} : { [venue]: acctOk ? { ok: true, equity: 1000 } : { ok: false, error: err } } }, president_connect: pc } } };
+    Object.assign(ctx.TR, tr);
     vm.runInContext("LANG = " + JSON.stringify(lang) + "; trPaintSet();", ctx);
     const all = flat(box), T = ((tbl) => (k) => tbl[k])(vm.runInContext("STRINGS[LANG]", ctx));   // 當下那一語的表:斷言時 LANG 可能已經換了
     const pcb = all.find((n) => n.id === "pres-continue");
-    return { retest: all.some((n) => n.id === "cx-retest"), unbind: all.some((n) => n.id === "tr-unbind"), pres: pcb ? pcb.textContent : null, foots: all.filter((n) => n.className === "pf-foot").map((n) => n.textContent),
+    return { retest: all.some((n) => n.id === "cx-retest"), unbind: all.some((n) => n.id === "tr-unbind"), ub: all.find((n) => n.id === "tr-unbind"), pres: pcb ? pcb.textContent : null, foots: all.filter((n) => n.className === "pf-foot").map((n) => n.textContent),
       errs: all.filter((n) => n.className === "plan-err").map((n) => n.textContent), tipbs: tipbs(box), T, tab, active: ctx.document.activeElement };
   };
   // 10-08 Wei 截圖:設定分頁底部一條孤立的點線——.tr-tipb 的字不見了就只剩點線底線。設定分頁本來就不掛解釋鈕;
@@ -624,6 +633,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   // Wei 0.0.6:「重新測試」只在讀帳失敗 / 金鑰重查出事(紅記號)時畫;已連接(綠點)與串接中都沒有——模擬與真實交易所同一條
   const b1 = bad((c) => c.r.retest || !c.r.unbind);
   ok("帳戶列:已連接時沒有「重新測試」(模擬 / 真實交易所都沒有);兩者都有「解除綁定」(本機 / 雲端 × zh / en)" + (b1.length ? " ✗ " + b1 : ""), b1.length === 0);
+  { const ub = (tr) => paint("binance", "local", "zh", false, true, null, undefined, undefined, "unknown", tr).ub, idle = ub({}), busy = ub({ unbinding: true }), closing = ub({ ub: { state: "run", id: "binance" } });
+    ok("〔解除連接〕:解除中停用、寫「解除中…」;平倉並解除進行中用 aria-disabled 擋;平常按得下去", idle.disabled === false && !(idle.attrs || {})["aria-disabled"] && busy.disabled === true && busy.textContent !== idle.textContent && (closing.attrs || {})["aria-disabled"] === "true", [idle.disabled, busy.disabled, busy.textContent, closing.attrs]); }
   // 解除綁定的後果只在確認框講(本機、雲端都一樣);tr.unbindDesc / tr.cloud.unbindDesc / tr.unbindDescPaper 退役(0.1.37 模擬帳戶那句也拿掉)
   const b2 = bad((c) => c.r.foots.length !== 0);
   ok("帳戶列說明:模擬帳戶與真實交易所(本機/雲端 × zh/en)都沒有說明行;三個 unbindDesc key 退役" + (b2.length ? " ✗ " + b2 : ""), b2.length === 0
