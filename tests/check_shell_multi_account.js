@@ -201,8 +201,8 @@ ok("設定 › 帳戶:清單畫在原本那一列下面;多帳戶只畫清單(tr
     ok("trAcctRows:原本那個帳戶是券商、連接失敗給〔重新登入〕(走同一個開通框)", J(ids(tw.kids[0].kids[0])) === J(["macct-cont-", "macct-ub-"])); }
   { const hr = mkR(Object.assign({}, ctx, { TR: { env: "local", cx: {} } }))({ halt: { halted: true }, trade_accounts: [{ id: "binance", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {} }] });
     const stx = (li) => flat(li).find((k) => /cn-st/.test(k.className));
-    ok("trAcctRows 整機暫停(Wei 29026):沒有綠點、不寫連接失敗;原本那個帳戶讀帳失敗照給〔重新測試〕",
-      hr.kids[0].kids.every((li) => !stx(li)) && J(ids(hr.kids[0].kids[0])) === J(["macct-rt-", "macct-ub-"])); }
+    ok("trAcctRows 整機暫停(Wei 29026):沒有綠點;讀帳失敗的那個帳戶照寫連接失敗、照給〔重新測試〕(設計稽核必修 10),本來在跑的不寫",
+      !!stx(hr.kids[0].kids[0]) && !stx(hr.kids[0].kids[1]) && J(ids(hr.kids[0].kids[0])) === J(["macct-rt-", "macct-ub-"])); }
   { const cf = mkR(ctx)({ trade_accounts: [{ id: "binance", bound: true, halt: {}, account: { ok: false } }, { id: "okx__a2", bound: true, halt: {}, account_guard: { book_hold: { venue: "okx" } } }] });
     const sp = mkR(Object.assign({}, ctx, { trVenueId: () => "sinopac" }))({ sinopac_connect: { login_stop: { reason: "KEY" } }, trade_accounts: [{ id: "sinopac", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }] });
     const behind = mkR(Object.assign({}, ctx, { cxCloudBehind: (v) => v === "okx" }))(rep);
@@ -366,8 +366,8 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
 { const H = { halt: { halted: true, reason: "exchange unbound" } };
   const A = (o) => Object.assign({ id: "okx__a2", venue: "okx", bound: true, halt: {} }, o);
   const st0 = (o, r) => trAcctState(Object.assign({}, H, r || {}), A(o));
-  ok("trAcctState:整機 halt.halted → 每個帳戶都是已暫停(不寫運作中);帳本確認、永豐登入停了、剛新增照舊排前面;讀帳失敗、讀不到也蓋成已暫停;own 只看帳戶自己的",
-    st0({}) === "paused" && st0({ account: { ok: false } }) === "paused" && st0({ outage: { long: true } }) === "paused" && st0({ halt: { halted: true, source: "reconciler" } }) === "paused"
+  ok("trAcctState:整機 halt.halted → 本來在跑的都是已暫停(不寫運作中),讀持倉滿 30 分讀不到的也是(會自己接回);帳戶自己有事的照寫:帳本確認、永豐登入停了、剛新增、讀帳失敗、自動暫停(設計稽核必修 10);own 只看帳戶自己的",
+    st0({}) === "paused" && st0({ account: { ok: false } }) === "fail" && st0({ outage: { long: true } }) === "paused" && st0({ halt: { halted: true, source: "reconciler" } }) === "auto" && st0({ bound: false }) === "fail"
     && st0({ account_guard: { book_hold: { venue: "okx" } } }) === "confirm" && st0({ halt: { halted: true, source: "account_added" } }) === "idle"
     && trAcctState(Object.assign({ sinopac_connect: { login_stop: { reason: "KEY" } } }, H), A({ id: "sinopac", venue: "sinopac" })) === "fail"
     && trAcctState(H, A({ account: { ok: false } }), true) === "fail" && trAcctState(H, A({}), true) === "run" && trAcctState({ halt: { halted: false } }, A({})) === "run");
@@ -380,7 +380,7 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
     && (() => { const r2 = Object.assign({}, r, { halt: { halted: false }, trade_accounts: [r.trade_accounts[0], { id: "okx__a2", bound: true, halt: { halted: true, source: "web" } }] }), l2 = trAcctLens(r2, "okx__a2");
       return l2.halt.halted === true && trAcctState(l2, r2.trade_accounts[0]) === "run"; })());   // 看的帳戶自己暫停著:換上去的 halt 不能把別的帳戶也算成整機暫停
   ok("…清單列的出口照帳戶自己的狀態挑(整機暫停時讀帳失敗照給〔重新測試〕、券商登入停了照給〔重新登入〕)",
-    /const ex = trAcctExit\(r, a\);\n\s*if \(ex === "retest"\)/.test(cutF(src, "trAcctRows")) && /const s = trAcctState\(r, a, true\)/.test(cutF(src, "trAcctExit"))
+    /const ex = trAcctExit\(r, a\);\n\s*if \(ex === "retest"\)/.test(cutF(src, "trAcctRows")) && /const s = trAcctState\(r, trAcctUnhalted\(a\), true\)/.test(cutF(src, "trAcctExit"))
     && trAcctExit({ halt: { halted: true } }, { id: "binance", venue: "binance", bound: true, halt: {}, account: { ok: false } }) === "retest"
     && trAcctExit({ halt: { halted: true }, sinopac_connect: { login_stop: { reason: "KEY" } } }, { id: "sinopac", venue: "sinopac", bound: true, halt: {} }) === "relogin"); }
 // ── 設計稽核 r2(12-21)N1、N3、N5、N8、M13、N6、N9、S7 ──

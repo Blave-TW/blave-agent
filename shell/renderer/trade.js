@@ -248,6 +248,13 @@ function trSpOpening(sc, entry, readAt, now) {
    retry 自動重試登入中、wait 等開盤。回報給的是 waiting;永豐的 login 是登入中、統一的 login 是維護時段,不能共用一張表。沒帶的照舊判。
    id = venue 或 <venue>__aN(帳戶視圖裡是 venue)、e = 那一筆讀帳 */
 const TR_ACCT_WAIT = ["connecting", "retry", "wait"], TR_WAIT_OPEN = { sinopac: ["closed"], president: ["closed", "login", "account"] };
+// 起點 = 下單程式第一次就緒(ok_at;沒帶就用 worker 轉成 ok 的時間 at,都沒有 = 不知道,照讀不到講)。網頁 pfTwFirstRead 同一套
+const TR_TW_FIRST_S = 900;
+function trTwFirstRead(r, v, e, now) {
+  if ((v !== "president" && v !== "capital") || e.ever_ok) return false;
+  const w = ((r || {})[v + "_connect"] || {}).worker || {}, at = typeof w.ok_at === "number" ? w.ok_at : w.at;
+  return w.status === "ok" && typeof at === "number" && now / 1000 - at < TR_TW_FIRST_S;
+}
 function trAcctWait(r, id, e) {
   const v = trAcctVenue(id);
   if (!e || e.ok !== false) return null;
@@ -256,7 +263,8 @@ function trAcctWait(r, id, e) {
   if ((TR_WAIT_OPEN[v] || []).indexOf(e.waiting) >= 0) return "wait";
   const now = Date.now();
   if (v === "sinopac" && trSpOpening((r || {}).sinopac_connect, e, ((r || {}).account || {}).read_at, now)) return "connecting";
-  if (typeof TR !== "undefined" && TR.env === "cloud") return null;   // 重開 Blave 的寬限只講這台電腦
+  // 雲端的統一、群益:開通走完 15 分鐘內第一次還沒讀到是連接中(設計稽核 §3.11);下面重開 Blave 的寬限只講這台電腦
+  if (typeof TR !== "undefined" && TR.env === "cloud") return trTwFirstRead(r, v, e, now) ? "connecting" : null;
   return (id === "president" && trPresBooting(r, now)) || (id === "capital" && trCaplBooting(r, now)) || (id === "sinopac" && trSpBooting(r, id, now)) ? "connecting" : null;
 }
 const trVenueWait = (r, id) => trAcctWait(r, id, trLiveEntry(r, id));
@@ -2253,15 +2261,17 @@ function trAcctState(r, a, own) {
   if (a.venue === "sinopac" && typeof trSpWip === "function" && trSpWip(r, "sinopac")) return "setup";
   if (typeof trPresWip === "function" && (trPresWip(r, a.id) || trCapWip(r, a.id))) return "setup";
   if (h.halted && h.source === "account_added") return "idle";
-  /* 整機暫停(state/HALT,例如解除連接時掛的):每個帳戶都沒在下單,不能照帳戶自己的暫停寫運作中(= 網頁 pfAcctState 1ba998fdc;Wei 29026 撞到)。
+  /* 整機暫停(state/HALT,例如解除連接時掛的):每個帳戶都沒在下單,本來在跑的一律已暫停;帳戶自己有事的(已自動暫停、連接失敗)照寫,
+     按整台〔啟動下單〕前才看得到(設計稽核必修 10)。
      own = 只看帳戶自己的(讀帳失敗要不要給〔重新測試〕這類,= 網頁 pfAcctReadBad)。帳戶視圖(trAcctLens)的 halt 已換成帳戶的,整機那一格看 __mhalt */
-  if (!own && r && (r.__acct ? r.__mhalt === true : !!(r.halt && r.halt.halted))) return "paused";
+  const whole = !own && !!r && (r.__acct ? r.__mhalt === true : !!(r.halt && r.halt.halted));
   if (h.halted) return !trAcctWholeLifts(a) ? "paused" : h.source === "agent" || h.source === "desktop-agent" ? "agent" : "auto";
   if (a.bound === false) return "fail";
-  if (a.outage && a.outage.long === true) return "unreach";
+  if (a.outage && a.outage.long === true) return whole ? "paused" : "unreach";
   // 讀帳還沒有、但不是壞掉(連接中、重試登入、等開盤):只換字和點,其他當運作中。送單後等快照(trPosPending)的照運作中
   const wid = r && r.__acct ? a.venue : a.id, wait = trAcctWait(r, wid, trLiveEntry(r, wid) || a.account);
   if (a.account && a.account.ok === false && !wait && !trPosPending(a.account)) return "fail";
+  if (whole) return "paused";
   const sk = trAcctStartKind(r, a);
   if (wait && (own || sk !== "nobeat")) return trAcctNoWord(r) && !own ? "unknown" : wait;
   if (sk) return own ? "run" : trAcctNoWord(r) ? "unknown" : sk;   // own(讀帳出口那種):照網頁只看帳戶自己的,當運作中
@@ -2342,9 +2352,12 @@ function trAcctLayerOf(st) {
   const s = trExecState(st);
   return s === "running" || (s === "halted" && trAllAcctsPaused(r)) || ((s === "dead" || s === "halted") && !trAcctList(r).every((a) => trAcctDead(r, a)));
 }
+// 帳戶停著、而且沒停的話會寫連接失敗
+function trAcctUnread(r, a) { return !!(a.halt && a.halt.halted) && trAcctState(r, trAcctUnhalted(a), true) === "fail"; }
+function trAcctUnhalted(a) { return Object.assign({}, a, { halt: {} }); }
 // 連接失敗、開通中的出口:帳戶表列尾、選進帳戶時的右上角、設定清單同一支(= 網頁 pfAcctExit)。r = 整機回報
 function trAcctExit(r, a) {
-  const s = trAcctState(r, a, true), legacy = !TR_ACCT_SCOPED_RE.test(a.id), tw = legacy && trTwFutVenue(a.venue);
+  const s = trAcctState(r, trAcctUnhalted(a), true), legacy = !TR_ACCT_SCOPED_RE.test(a.id), tw = legacy && trTwFutVenue(a.venue);
   if (s === "setup") return "cont";
   if (s === "fail" && tw) return "relogin";
   return s === "fail" && legacy && a.bound !== false ? "retest" : "rekey";
@@ -2367,15 +2380,16 @@ function trAcctRowView(st, a) {
   if (s === "starting") return view("setup", "none", "pause");
   // 讀不到、還沒有問題可問的(ask:false)不給〔確認帳戶〕
   if (s === "confirm") return view("paused", "grey", a.account_guard.book_hold.ask === false ? "none" : "confirm");
-  const funded = !trNoAmounts(v), go = funded ? "start" : "amt";
+  const funded = !trNoAmounts(v), go = trAcctUnread(r, a) ? trAcctExit(r, a) : funded ? "start" : "amt";   // 停著又讀不到帳:先修連線,按啟動沒用(設計稽核 §3.12)
   if (s === "auto" || s === "agent") return view(s, "red", go);
   if (s === "unreach") return view("unreach", "red", "none", "pause");
   // 對帳器停了:這台電腦能只起那一支,給〔啟動下單〕;雲端交給主機自己接回。從沒心跳又不在等的(nobeat)不給鈕
   if (s === "nobeat") return view("unreach", "red", "none");
   const waits = TR_ACCT_WAIT.indexOf(s) >= 0;
   if ((s === "run" || waits) && trAcctDead(r, a)) return view("unreach", "red", local ? "start" : "none");
-  if (waits) return view(s, "none", "pause");
-  if (!funded && !trAcctHeld(v)) return view("noamt", "hollow", "amt");
+  const blank = !funded && !trAcctHeld(v);
+  if (waits) return view(s, "none", blank ? "amt" : "pause");
+  if (blank && !(s !== "run" && trAcctUnread(r, a))) return view("noamt", "hollow", "amt");
   if (s === "paused" || s === "idle") return view("paused", "grey", go);
   return view("run", "run", "pause");
 }
