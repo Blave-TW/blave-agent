@@ -962,8 +962,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     const venueReady = new Function(mainLv.match(/^const venueReady = [^\n]*;/m)[0] + " return venueReady;")();
     const RD = { credentials: true, pair: true, order: true, account: true }, ADDED = { credentials: true, pair: true, order: false, account: false };
     const LV = (r) => J(liveVenues(r, venueReady));
-    t("live_venue:一個屬性 v、十二個值(八家加密、三家台灣券商、other)、名字與值 ≤16、進 DAILY(每值每天一則)、不在 FROM_RENDERER、不是 once",
-      J(EVENTS.live_venue) === J({ v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "capital", "president", "sinopac", "other"] })
+    t("live_venue:一個屬性 v、十三個值(九家加密、三家台灣券商、other)、名字與值 ≤16、進 DAILY(每值每天一則)、不在 FROM_RENDERER、不是 once",
+      J(EVENTS.live_venue) === J({ v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "hyperliquid", "capital", "president", "sinopac", "other"] })
       && "live_venue".length <= 16 && EVENTS.live_venue.v.every((v) => v.length <= 16) && /const DAILY = \[[^\]]*"live_venue"/.test(tmLv)
       && !/const DAILY_ONE = \[[^\]]*"live_venue"/.test(tmLv) && !FROM_RENDERER.includes("live_venue") && !/const ONCE = \[[^\]]*"live_venue"/.test(tmLv));
     t("liveVenues 單帳戶(沒有 trade_accounts):只算 venues 四格都在的", LV({ venues: { okx: RD, bybit: Object.assign({}, RD, { order: false }) } }) === '["okx"]');
@@ -976,6 +976,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       LV({ venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }) === '["okx"]');
     t("liveVenues:後加帳戶 bound 不是 true 不送;同一家兩個帳戶只算一次;後加帳戶的 venue 表外 → other",
       LV({ venues: { okx: RD }, trade_accounts: [{ id: "bybit__a3", venue: "bybit", bound: false }, { id: "gateio__a2", venue: "gateio" }, { id: "okx__a2", venue: "okx", bound: true }, { id: "foo__a2", venue: "foo", bound: true }] }) === '["okx","other"]');
+    t("liveVenues:Hyperliquid 送自己的名字,後加的帳戶也是",
+      LV({ venues: { hyperliquid: RD } }) === '["hyperliquid"]' && LV({ venues: { hyperliquid__a2: ADDED }, trade_accounts: [{ id: "hyperliquid__a2", venue: "hyperliquid", bound: true }] }) === '["hyperliquid"]');
     t("liveVenues:壞的 report 不炸、回空", [null, undefined, "x", {}, { venues: null, trade_accounts: "x" }, { trade_accounts: [null, { id: 3, bound: true }] }].every((r) => LV(r) === "[]"));
     { const py = fs.readFileSync(path.join(__dirname, "..", "runtime", "venue_traits.py"), "utf8").match(/def venue_of[\s\S]*?re\.match\(r"([^"]+)"/), js = tmLv.match(/^const ACCOUNT_RE = \/([^\n]+)\/;$/m);
       t("ACCOUNT_RE 跟 runtime/venue_traits.venue_of 的 regex 逐字相同", !!py && !!js && py[1] === js[1], J([py && py[1], js && js[1]])); }
@@ -1010,7 +1012,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     const apiLv = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
     if (!fs.existsSync(apiLv)) console.log("SKIP  api 端 live_venue 比對(需要 monorepo 版面)");
     else { const m = fs.readFileSync(apiLv, "utf8").match(/"live_venue": \{"props": \{"v": \(([^()]*)\)\}, "once": (True|False)\}/);
-      t("api 的 live_venue = 外殼這份(v 十二個值逐序、不是 once)——api 要比外殼先上", !!m && J([...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])) === J(EVENTS.live_venue.v) && m[2] === "False", m && m[0]); } }
+      t("api 的 live_venue = 外殼這份(v 十三個值逐序、不是 once)——api 要比外殼先上", !!m && J([...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])) === J(EVENTS.live_venue.v) && m[2] === "False", m && m[0]); } }
   // ── trade_stopped(0.2.3;spec strategy-stop-reason-telemetry-2026-12-16 §7.1):本機自動下單為什麼停 ──
   { const TS = require("../shell/telemetry.js"), J = JSON.stringify, SH = path.join(__dirname, "..", "shell");
     const mainTs = fs.readFileSync(path.join(SH, "main.js"), "utf8"), tmTs = fs.readFileSync(path.join(SH, "telemetry.js"), "utf8"), dmTs = fs.readFileSync(path.join(SH, "daemon.js"), "utf8");

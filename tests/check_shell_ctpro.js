@@ -231,7 +231,7 @@ const mkCtx = (brokers, libReady = true) => {
   // 頁首:那段原文拿出來跑(假的 trAlert)
   const head = cut("  // CTPro 停用了策略(本機視角)", "  trAlertShow();\n");
   const runHead = (brokers, env, alertSrc, report) => {
-    const c = mkCtx(brokers); c.TR = { alertSrc }; c.ro = env === "cloud"; c.trReport = () => report;
+    const c = mkCtx(brokers); c.TR = { alertSrc }; c.ro = env === "cloud"; c.trReport = () => report; c.trHlLost = () => [];
     c.trAlert = (text, want, bag, src) => { c.alerts.push([text, src || null]); c.TR.alertSrc = text ? src || "cmd" : null; };
     vm.runInContext("(function () { const ro = this.ro;\n" + head + "\n}).call(this);", c); return c; };
   const R1 = { venues: V, order_errors: [off("TMF", 10)] };
