@@ -523,9 +523,9 @@ def _account_interrupted_msg(acct, keys):
     plain = re.fullmatch(f"({re.escape(venue)}|{re.escape(own)})" + r"( \d+)?", name, re.IGNORECASE)
     who = name + " " * bool(re.search(r"[A-Za-z0-9]$", name)) if plain else f"「{name}」（{venue}）"
     row = " " * bool(re.match(r"[A-Za-z0-9]", who)) + who
-    return (f"🚨 {who}已自動暫停：上次下單執行到一半中斷，{', '.join(syms) + ' ' if syms else '這筆單'}的成交可能沒記進帳本。"
-            f"這個帳戶不下任何單，平倉與停損不會執行，其他帳戶照常下單。請到交易所查這個帳戶的委託，先不要自己補單。"
-            f"沒成交就到「自動下單」按{row}那一列的「啟動下單」，有成交先告訴 agent 成交多少。")
+    return (f"🚨 {who}已自動暫停：上次下單中斷，{', '.join(syms) + ' ' if syms else '這筆單'}可能已成交。"
+            f"這個帳戶不下任何單，平倉與停損不會執行，其他帳戶照常。先到交易所查委託，不要自己補單，有成交就告訴 agent 成交多少。"
+            f"處理好後，到「自動下單」按{row}那一列的「啟動下單」。")
 
 
 def reap_dead_inflight(cause=None):
