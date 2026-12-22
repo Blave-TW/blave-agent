@@ -498,7 +498,7 @@ def _key_owner(env):
 def _halt_refused(e, env=None):
     """HlKeyRefused: this key may not sign for this account — pause THAT account the way runtime/account_reader does
     (source portfolio, the tag at the end), so lib/halt_release words it. A key-shape refusal (no tag) carries
-    [hl_key_plain]: the remedy is the same, reconnect in the connect box. A pause already on is left as it is."""
+    [hl_key_plain]: the remedy is the same, Reconnect in Settings. A pause already on is left as it is."""
     tag = getattr(e, "tag", None) or hl_sign.KEY_PLAIN_TAG
     text = str(e).rstrip()
     text = text[:-len(tag)].rstrip() if text.endswith(tag) else text

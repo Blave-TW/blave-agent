@@ -99,12 +99,12 @@ AGENT_FOREIGN_TAG = "[hl_agent_foreign]"
 AGENT_GONE_TAG = "[hl_agent_gone]"
 KEY_PLAIN_TAG = "[hl_key_plain]"
 # spec §3.5 / §5.5; the tag stays last (notifications.md: the desktop reads the tag, not the words)
-MAIN_KEY_MSG = "Blave 發現存的是主錢包私鑰，已停止下單、沒有簽任何東西。請到 Hyperliquid 產生 API 錢包重新連接，並把這把主錢包當作已外洩。"
-AGENT_FOREIGN_MSG = "這把 API 錢包不是這個 Hyperliquid 帳戶授權的，請重新連接。"
-AGENT_GONE_MSG = "Hyperliquid 的 API 錢包已失效（到期，或在 Hyperliquid 換了同名的新錢包），請產生新的並重新連接；交易所上的部位與停損都還在。"
-KEY_PLAIN_MSG = "Hyperliquid 的 API 錢包私鑰不在 Blave 的憑證庫裡（可能是手寫進設定檔的），已停止下單、沒有簽任何東西。請從連接框重新連接。"
-VAULT_GONE_MSG = "這台機器上找不到這把 Hyperliquid API 錢包的私鑰，或對不上，已停止下單、沒有簽任何東西。請從連接框重新連接。"
-FORMAT_MSG = "Hyperliquid 金鑰格式不對：主錢包地址要 0x 加 40 個十六進位字元，API 錢包私鑰要 0x 加 64 個。請從連接框重新連接。"
+MAIN_KEY_MSG = "存的是主錢包私鑰，Blave 沒有用它下單。請把它當作已外洩，到設定按「重新連接」。"
+AGENT_FOREIGN_MSG = "API 錢包不是這個 Hyperliquid 帳戶授權的，新單與平倉都送不出去。到設定按「重新連接」。"
+AGENT_GONE_MSG = "Hyperliquid 的 API 錢包已失效，新單與平倉都送不出去。到設定按「續期」。"
+KEY_PLAIN_MSG = "API 錢包的私鑰以明文存放，Blave 沒有用它下單。到設定按「重新連接」。"
+VAULT_GONE_MSG = "主機上找不到 API 錢包的私鑰，新單與平倉都送不出去。到設定按「續期」。"
+FORMAT_MSG = "Hyperliquid 的連接資料格式不對，Blave 沒有用它下單。到設定按「重新連接」。"
 
 
 class HlSignError(Exception):

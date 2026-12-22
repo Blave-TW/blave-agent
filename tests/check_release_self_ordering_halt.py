@@ -667,7 +667,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("lib/portfolio.py", "'portfolio'", "f'orders.jsonl write failed ({e}) — the ledger just missed a real fill; verify "
      "positions before resuming'", ()): (TEXT, ["orders.jsonl write failed"]),
     # Hyperliquid API wallet gone / a main key / a foreign agent (spec hyperliquid v10 §3.5): source portfolio is held,
-    # the user rebinds in the connect box first
+    # the user renews or reconnects in Settings first
     ("runtime/account_reader.py", "'portfolio'", "f'Hyperliquid ({acct}): {msg} {tag}'", ()):
         (TEXT, ["Hyperliquid (hyperliquid__a2): API wallet gone [hl_agent_gone]"]),
     # the same pause tripped by lib/order_hyperliquid when hl_sign refuses the key at signing time (spec v13 §26.2 a)
@@ -754,8 +754,9 @@ for tag, msg in ((hl_sign.AGENT_GONE_TAG, hl_sign.AGENT_GONE_MSG), (hl_sign.MAIN
                  (hl_sign.AGENT_FOREIGN_TAG, hl_sign.AGENT_FOREIGN_MSG), (hl_sign.KEY_PLAIN_TAG, hl_sign.KEY_PLAIN_MSG)):
     reason = f"Hyperliquid (hyperliquid__a12): {msg} {tag}"
     why = halt_release._pause_refusal({"ts": "t", "source": "portfolio", "reason": reason})
-    check(why is not None and "Hyperliquid" in why and "reconnect" in why and "fill" not in why,
-          f"W2 {tag}: refused, says the wallet and the reconnect, not a missing fill ({why})")
+    button = "the user presses Renew in Settings" if tag == hl_sign.AGENT_GONE_TAG else "presses Reconnect in Settings"
+    check(why is not None and "Hyperliquid" in why and button in why and "fill" not in why,
+          f"W2 {tag}: refused, says the wallet and the button to press, not a missing fill ({why})")
 check("fill could not be written" in (halt_release._pause_refusal(
     {"ts": "t", "source": "portfolio", "reason": "orders.jsonl write failed (x) — the ledger just missed a real fill"}) or ""),
       "W3 the ledger-write pause keeps its words")

@@ -567,6 +567,16 @@ t("⑧ …that one asked userRole of the key's address only to rule out a main w
   [c[1] for c in f.calls] == [{"type": "userRole", "user": AGENT.lower()}], f.calls)
 f = fresh({"role": "user"})
 e = raises(lambda: hl_sign.verify_agent(plain_env(), True), hl_sign.HlKeyRefused)
+from lib import halt_release  # noqa: E402
+_said = {hl_sign.AGENT_GONE_TAG: (hl_sign.AGENT_GONE_MSG, hl_sign.VAULT_GONE_MSG), hl_sign.MAIN_KEY_TAG: (hl_sign.MAIN_KEY_MSG,),
+         hl_sign.AGENT_FOREIGN_TAG: (hl_sign.AGENT_FOREIGN_MSG,), hl_sign.KEY_PLAIN_TAG: (hl_sign.KEY_PLAIN_MSG, hl_sign.FORMAT_MSG)}
+t("⑧ the pause names the button the page shows for its tag: 續期 / Renew for [hl_agent_gone], 重新連接 / Reconnect for "
+  "the rest — the same in the reason and in halt_release's words",
+  set(_said) == set(halt_release._HL_WALLET_WORDS)
+  and all((("「續期」" in m) == (tag == hl_sign.AGENT_GONE_TAG)) and (("「重新連接」" in m) != (tag == hl_sign.AGENT_GONE_TAG))
+          for tag, ms in _said.items() for m in ms)
+  and all(("presses Renew" in w) == (tag == hl_sign.AGENT_GONE_TAG) and ("presses Reconnect" in w) != (tag == hl_sign.AGENT_GONE_TAG)
+          for tag, w in halt_release._HL_WALLET_WORDS.items()))
 t("⑧ another main wallet's key in plain (userRole user) → [hl_main_key], not [hl_key_plain]",
   isinstance(e, hl_sign.HlKeyRefused) and e.tag == hl_sign.MAIN_KEY_TAG, e)
 f = fresh()

@@ -61,14 +61,14 @@ _HELD_SOURCES = {  # sources whose every trip means a fill or an order's outcome
 # (Wei 12-17: the user reconnects first), with its own words. Tags = lib/hl_sign *_TAG (pinned by the test; not
 # imported, halt_release stays out of the signing code)
 _HL_WALLET_WORDS = {
-    "[hl_agent_gone]": "this Hyperliquid account's API wallet no longer works (expired, or replaced under the same "
-                       "name) — the user reconnects it in the connect box first",
-    "[hl_main_key]": "the key saved for this Hyperliquid account is a main-wallet private key, which Blave does not "
-                     "use — the user reconnects with an API wallet key first",
-    "[hl_agent_foreign]": "the Hyperliquid API wallet saved here was not authorized by this account — the user "
-                          "reconnects it first",
-    "[hl_key_plain]": "this Hyperliquid account's API wallet key sits in plain in the settings file instead of "
-                      "Blave's credential store, and nothing signs it — the user reconnects it in the connect box first",
+    "[hl_agent_gone]": "this Hyperliquid account's API wallet is no longer valid — the user presses Renew in Settings "
+                       "and signs with their wallet first",
+    "[hl_main_key]": "the key saved for this Hyperliquid account is a main wallet's private key, which Blave does not "
+                     "use — the user treats it as leaked, and presses Reconnect in Settings first",
+    "[hl_agent_foreign]": "this Hyperliquid account did not authorize the API wallet saved here — the user presses "
+                          "Reconnect in Settings first",
+    "[hl_key_plain]": "this Hyperliquid account's API wallet key is stored in plain text, and nothing signs with it — "
+                      "the user presses Reconnect in Settings first",
 }
 # source reconciler writes outcome-unknown and account trips with words of its own (lib/portfolio, lib/account_bitget,
 # lib/ctpro_route, manager/reconciler, runtime): only the two it writes for a key / a read that failed lift —
