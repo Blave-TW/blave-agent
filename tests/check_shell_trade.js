@@ -769,7 +769,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   var trAlert = (x) => { if (x) alerts.push(x); }, trPaint = () => {}, trPollSoon = () => {}, t = (k) => k;
   var trSendError = (res, kind) => kind + ":" + trErrorKind(res && res.error);
   var trAcctList = () => [];
-  for (const n of ["trPendState", "trOver", "trCloseSaid", "trCloseMissed", "trHaltSnap"]) eval(src.slice(src.indexOf("\nfunction " + n + "("), src.indexOf("\n}", src.indexOf("\nfunction " + n + "(")) + 2).replace("\nfunction " + n, n + " = function"));
+  for (const n of ["trPendState", "trOver", "trCloseSaid", "trCloseMissed", "trCloseNot", "trHaltSnap"]) eval(src.slice(src.indexOf("\nfunction " + n + "("), src.indexOf("\n}", src.indexOf("\nfunction " + n + "(")) + 2).replace("\nfunction " + n, n + " = function"));
   eval(src.slice(c0, c1).replace("async function trRun", "trRun = async function"));
   let sent = 0, seenPending = null; const rels = [];
   const slow = () => { sent++; seenPending = TR.pending && TR.pending.want; return new Promise((r) => { rels.push(r); }); };

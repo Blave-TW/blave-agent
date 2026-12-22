@@ -126,29 +126,30 @@ const J = JSON.stringify;
   { const w = world({ env: "local", reply: () => ({ ok: false, error: "x", kind: "undelivered" }) }); w.pause("okx__a2"); await w.tick(); w.pause("okx__a3"); await w.tick(); const two = [!!w.row("okx__a2").err, !!w.row("okx__a3").err]; w.run("trSlotAlert")(w.S, "okx__a2", "");
     ok("…兩個都失敗就兩列都寫;收掉一個不動另一個", J([two, !!w.row("okx__a2").err, !!w.row("okx__a3").err]) === J([[true, true], false, true]), two); }
   // 整台暫停沒送到:之後每個帳戶都停了,句子收掉(R7.14);等待照舊只看整台的暫停
-  for (const env of ["local", "cloud"]) { const own = () => ({ halted: true, source: "web", at: T0 / 1000 - 60 }), all = (w) => w.report.trade_accounts.forEach((a) => { a.halt = own(); });
+  for (const env of ["local", "cloud"]) { const own = () => ({ halted: true, source: "web", at: T0 / 1000 - 60 }), all = (w) => { w.report.trade_accounts.forEach((a) => { a.halt = own(); }); w.report.reported_at = w.st.cloud.reported_at = T0 / 1000 + 5; };   // 按下之後的回報
     const w = world({ env, reply: () => ({ ok: false, error: "x", kind: "undelivered" }) }); w.pauseAll(); await w.tick(); const s0 = w.S.alertText; all(w); w.run("trPendingCheck")(); const s1 = w.S.alertText; w.report.halt = own(); w.run("trPendingCheck")(); const s2 = w.S.alertText;
     const v = world({ env }); v.pauseAll(); await v.tick(); all(v); v.run("trPendingCheck")(); const p1 = !!v.S.pending; v.report.halt = own(); v.run("trPendingCheck")(); const p2 = !!v.S.pending;
     ok(env + ":每個帳戶都停了 → 「整台暫停沒送到」收掉;等待不當成等到了,整台的暫停出現才收", !!s0 && s1 === "" && s2 === "" && p1 && !p2, [s0, s1, s2, p1, p2]); }
   /* ── ma-manage R7.14 第 3 題、R7.15:整台暫停沒送到、啟動又生效 → 句子跟著鈕走。共用樣本 fixtures/macct_whole_fail.json(網頁跑同一份):
      press = 按下那一刻(cmd、whole 整台停著、halted 自己停著的帳戶、start 被蓋掉的啟動後來怎樣),sent／started = 之後各自按過暫停／啟動的列;時間 now±秒、close_id 寫 ca±秒,都從按下起算。
-     expect:kept = 記錄還在;寫哪一句 —— "say" 原本那句、"undone" = 平倉沒有完成,部位可能還在、"" 不寫;
+     press.reply = 主機回了什麼(有這格就是送到了;ma-manage R7.17),等滿時間才看;press.only = 只在雲端跑。
+     expect:kept = 記錄還在;寫哪一句 —— "say" 原本那句、"undone" = 平倉沒有完成,部位可能還在、"unknown" = 可能已執行、"" 不寫;
      head = 全部帳戶的總覽頁首、other = 其他分頁與策略組合頁的頁首、rows = 總覽每一列、scoped = 選進那個帳戶的頁首 */
   { const raw = require("fs").readFileSync(require("path").join(__dirname, "fixtures", "macct_whole_fail.json"), "utf8"), FX = JSON.parse(raw, (k, v) => { const m = typeof v === "string" && /^(now|ca)([+-]\d+)$/.exec(v); return !m ? v : m[1] === "ca" ? "ca" + (T0 + Number(m[2]) * 1000) : T0 / 1000 + Number(m[2]); });
     for (const env of ["local", "cloud"]) { const off = [];
-      for (const c of FX) { const w = world({ env, hold: ["resume", "halt", "close_all"] }), H = { halted: true, source: "web", at: T0 / 1000 - 600 }, chk = () => w.run("trPendingCheck")(), NO = { ok: false, error: "x", kind: "undelivered" };
+      for (const c of FX) { if (c.press.only && c.press.only !== env) continue; const rp = c.press.reply, w = world({ env, hold: ["resume", "halt", "close_all"] }), H = { halted: true, source: "web", at: T0 / 1000 - 600 }, chk = () => w.run("trPendingCheck")(), NO = { ok: false, error: "x", kind: "undelivered" };
         if (c.press.whole) w.report.halt = H; w.report.trade_accounts.forEach((a) => { if (c.press.halted.includes(a.id)) a.halt = H; });
-        w.start(null); await w.tick(); w.run("trRun")("halted", [(S) => w.run("trSend")(S, c.press.cmd, {})], c.press.cmd); await w.tick(); w.held.find((x) => x.cmd === c.press.cmd).go(NO); await w.tick(); const text = w.S.alertText; chk();
+        w.start(null); await w.tick(); w.run("trRun")("halted", [(S) => w.run("trSend")(S, c.press.cmd, {})], c.press.cmd); await w.tick(); w.held.find((x) => x.cmd === c.press.cmd).go(rp === undefined ? NO : { ok: true, result: rp }); await w.tick(); const text = rp === undefined ? w.S.alertText : env === "cloud" ? "tr.cloud.cmdNotDelivered" : "tr.cmdNotDelivered"; if (rp !== undefined) w.S.pending.until = T0 + 59000; chk();
         w.held.find((x) => x.cmd === "resume").go(c.press.start === "ok" ? { ok: true, result: {} } : c.press.start === "never" ? NO : { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }); await w.tick();
         w.adv(60000); Object.keys(w.report).forEach((k) => delete w.report[k]); Object.assign(w.report, JSON.parse(JSON.stringify(c.report))); w.st.cloud.reported_at = w.report.reported_at; if (!c.sent.length && !c.started.length) chk();
         for (const id of c.sent) { w.run("trAcctDo")(w.A(id), "halt", { account: id }); await w.tick(); w.run("trSlotSet")(w.S, id, null); }
         for (const id of c.started) { w.start(id); await w.tick(); w.run("trSlotSet")(w.S, id, null); }
         chk();
-        const kind = (x) => (x === text ? "say" : x === "tr.ov.evCloseAllFailAny" ? "undone" : x ? "?" + x : ""), ids = c.report.trade_accounts.map((a) => a.id), per = (f) => ids.reduce((o, id) => Object.assign(o, { [id]: f(id) }), {});
+        const kind = (x) => (x === text ? "say" : x === "tr.ov.evCloseAllFailAny" ? "undone" : x === "tr.cloud.cmdUnknown" ? "unknown" : x ? "?" + x : ""), ids = c.report.trade_accounts.map((a) => a.id), per = (f) => ids.reduce((o, id) => Object.assign(o, { [id]: f(id) }), {});
         const at = (id, tab, view) => { Object.assign(w.S, { scope: id, tab, view }); const x = id && view === "tr" ? w.run("trLensRun")({ id }, () => w.run("trHeadAlert")(w.S)) : w.run("trHeadAlert")(w.S); Object.assign(w.S, { scope: null, tab: "over", view: "tr" }); return kind(x); };
         const got = { kept: !!w.S.alertText, head: at(null, "over", "tr"), other: at(null, "pos", "tr"), rows: per((id) => { const x = w.row(id); return x.err === (x.why || null) || !x.err ? kind(x.err) : "why≠err"; }), scoped: per((id) => at(id, "over", "tr")) };
         if (!text || J(got) !== J(c.expect) || at(null, "over", "po") !== c.expect.other || at(ids[0], "over", "po") !== c.expect.other || ids.some((id) => at(id, "pos", "tr") !== c.expect.scoped[id])) off.push([c.name, got, at(null, "over", "po")]); }
-      ok(env + " R7.14、R7.15 整台暫停沒送到的句子寫在哪、寫哪一句、什麼時候收(" + FX.length + " 筆)", FX.length === 65 && !off.length, off); }
+      ok(env + " R7.14、R7.15 整台暫停沒送到的句子寫在哪、寫哪一句、什麼時候收(" + FX.length + " 筆)", FX.length === 81 && !off.length, off); }
     // 那一列自己又失敗:寫它自己的,別列照寫整台那句;那一列按了啟動也不再寫整台那句;帳戶自己那句收掉後不會跑回整台那句
     for (const env of ["local", "cloud"]) { const w = world({ env, hold: ["resume"], report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } }, reply: (c, a) => (c === "resume" ? null : { ok: false, error: a.account ? "RuntimeError: y" : "x", kind: a.account ? "rejected" : "undelivered" }) });
       w.start(null); await w.tick(); w.pauseAll(); await w.tick(); const whole = w.S.alertText; w.held[0].go(); await w.tick(); w.report.halt = {}; w.run("trPendingCheck")(); const e = () => ["binance", "okx__a2", "okx__a3"].map((id) => (w.row(id).err === whole ? "W" : w.row(id).err ? "O" : "-")).join("");
@@ -156,7 +157,7 @@ const J = JSON.stringify;
       ok(env + " R7.14 各列按過暫停／啟動之後照它自己的結果寫,不再回到整台那句", J([a, b, c, d, f]) === J(["WWW", "WOW", "W-W", "W--", "W--"]), [whole, a, b, c, d, f]); }
     // 沒有啟動在途(從別處停的):按之前就停著的那個帳戶不擋,其他都停了就收;暫停沒帶時間也算
     { const w = world({ env: "local", a2: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } }, reply: () => ({ ok: false, error: "x", kind: "undelivered" }) }); w.pauseAll(); await w.tick(); const a = !!w.S.alertText;
-      w.raw("binance").halt = { halted: true, source: "web" }; w.run("trPendingCheck")(); const b = !!w.S.alertText; w.raw("okx__a3").halt = { halted: true, source: "web" }; w.run("trPendingCheck")(); ok("R7.14 沒有啟動在途:其他帳戶都停了就收,只停一個不收", a && b && !w.S.alertText, [a, b, w.S.alertText]); }
+      w.report.reported_at = T0 / 1000 + 5; w.raw("binance").halt = { halted: true, source: "web" }; w.run("trPendingCheck")(); const b = !!w.S.alertText; w.raw("okx__a3").halt = { halted: true, source: "web" }; w.run("trPendingCheck")(); ok("R7.14 沒有啟動在途:其他帳戶都停了就收,只停一個不收", a && b && !w.S.alertText, [a, b, w.S.alertText]); }
     // 結果不明:等的時候照舊在頁首;到上限時每個帳戶都停了就不出句;沒停的寫在列上
     for (const stop of [true, false]) { const w = world({ env: "cloud", hold: ["resume"], report: { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } }, reply: (c) => (c === "halt" ? { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" } : null) });
       w.start(null); await w.tick(); w.pauseAll(); await w.tick(); w.held[0].go(); await w.tick(); w.report.halt = {}; if (stop) w.report.trade_accounts.forEach((a) => { a.halt = { halted: true, source: "web", at: T0 / 1000 + 5 }; });
@@ -194,15 +195,29 @@ const J = JSON.stringify;
       w.adv(25000); put(w, null, H(500)); see(); all((a) => Object.assign(a.last_flatten, { done_at: T0 / 1000 + 20, ok: true })); see();
       w.adv(60000); w.report.self_ledger = true; w.report.order_errors = []; all((a) => { a.order_unconfirmed = []; a.last_reconcile = { ts: T0 / 1000 + 60, orders: [], ledger: {} }; }); see();
       ok("九-1 多帳戶平倉說重複:還在平先不寫;平完了,對帳確定全平才收", J(got) === J([",true", "tr.ov.evCloseAllFailAny,true", ",false"]), got); }
-    // 十-1:更早那次平倉平完、一直停著,別處按了啟動,這台按平倉沒送到:先收到啟動之前產生的回報,句子不能收;下一份回報在下單,寫「沒送到」
-    { const off = []; for (const env of ["local", "cloud"]) for (const how of ["單帳戶", "整台", "一個帳戶"]) { const id = how === "一個帳戶" ? "okx__a2" : null, w = world({ env, report: how === "單帳戶" ? { trade_accounts: null, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } } : {}, reply: (c) => (c === "close_all" ? NO : null) });
+    // 十-1:更早那次平倉平完、一直停著,別處按了啟動,這台按平倉(或只按暫停)沒送到:先收到啟動之前產生的回報,句子不能收;下一份回報在下單,寫「沒送到」
+    { const off = []; for (const env of ["local", "cloud"]) for (const how of ["單帳戶", "整台", "一個帳戶", "整台、帳戶各自停著", "一個帳戶、整台停著"]) for (const cmd of ["close_all", "halt"]) { const id = how.startsWith("一個帳戶") ? "okx__a2" : null, w = world({ env, report: how === "單帳戶" ? { trade_accounts: null, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } } : {}, reply: (c) => (c === cmd ? NO : null) });
         const xs = () => (how === "單帳戶" ? [w.report] : (w.report.trade_accounts || []).filter((a) => !id || a.id === id)), see = () => (id ? w.row(id).err || "" : w.run("trHeadAlert")(w.S) || (w.row("okx__a2") || {}).err || ""), at = (ms) => { w.report.reported_at = w.st.cloud.reported_at = (T0 + ms) / 1000; };
-        const stop = () => { if (id) w.raw(id).halt = H(-31000); else w.report.halt = H(-31000); xs().forEach((x) => { x.last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 10, ok: true }; }); };
-        await press(w, id, "close_all"); await w.tick(); const said = see(); w.adv(2000); stop(); at(-5000); chk(w); const old = see();
-        w.adv(20000); if (id) w.raw(id).halt = {}; else w.report.halt = {}; at(20000); chk(w); const live = see();
-        const v = world({ env, reply: (c) => (c === "close_all" ? NO : null) }); if (!id && how === "整台") { v.report.halt = H(-31000); v.report.trade_accounts.forEach((x) => { x.last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 10, ok: true }; }); await press(v, null, "close_all"); await v.tick(); v.adv(20000); v.report.reported_at = v.st.cloud.reported_at = T0 / 1000 + 10; chk(v); if (v.S.alertText) off.push([env, how, "新回報仍停著要收", v.S.alertText]); }
-        if (!said || old !== "tr.ov.evCloseAllFailAny" || live !== said) off.push([env, how, said, old, live]); }
+        const put1 = (h) => { if (how === "整台、帳戶各自停著") w.report.trade_accounts.forEach((x) => { x.halt = h; }); else if (how === "一個帳戶") w.raw(id).halt = h; else w.report.halt = h; };
+        const stop = () => { put1(H(-31000)); xs().forEach((x) => { x.last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 10, ok: true }; }); };
+        await press(w, id, cmd); await w.tick(); const said = see(); w.adv(2000); stop(); at(-5000); chk(w); const old = see();
+        w.adv(20000); put1({}); at(20000); chk(w); const live = see();
+        const v = world({ env, reply: (c) => (c === cmd ? NO : null) }); if (!id && how === "整台") { const set = () => { v.report.halt = H(-31000); v.report.trade_accounts.forEach((x) => { x.last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 10, ok: true }; }); }; if (cmd === "close_all") set(); await press(v, null, cmd); await v.tick(); if (cmd === "halt") set(); v.adv(20000); v.report.reported_at = v.st.cloud.reported_at = T0 / 1000 + 10; chk(v); if (v.S.alertText) off.push([env, how, cmd, "新回報仍停著要收", v.S.alertText]); }
+        if (!said || live !== said || (cmd === "close_all" && old !== "tr.ov.evCloseAllFailAny")) off.push([env, how, cmd, said, old, live]); }
       ok("十-1 按下之前產生的回報寫著「平完了、停著」:不收;之後在下單照寫沒送到。按下之後的回報仍停著才收", !off.length, off); }
+    // R7.17:主機回了、沒有起平倉。等滿時間才寫(停了早早看到也一樣);回覆比逾時晚到照樣換句;等的時候帳本空了就不寫;之後這裡按了啟動就不寫;還沒有新回報不說還在交易
+    { const off = [], U = "tr.ov.evCloseAllFailAny"; for (const env of ["local", "cloud"]) for (const id of [null, "okx__a2"]) { const span = env === "cloud" ? 240000 : 60000, say = (w) => (id ? w.row(id).err || "" : w.run("trHeadAlert")(w.S) || w.row("okx__a2").err || ""), wait = (w) => (id ? w.run("trSlot")(w.S, id) : w.S.pending);
+        const go = async (how) => { const w = world({ env, hold: ["close_all", "resume"] }), out = []; press(w, id, "close_all"); await w.tick(); const ack = async () => { w.held[0].go({ ok: true, result: "close_all=already_running" }); await w.tick(); chk(w); };
+          if (how === "回覆晚到") { w.adv(span + 1000); chk(w); out.push(say(w)); await ack(); out.push(say(w)); return out; }
+          if (how === "回覆前又按了啟動") { w.adv(span + 1000); chk(w); w.start(id); await w.tick(); w.held[1].go(); await w.tick(); w.adv(5000); rep(w); chk(w); await ack(); return [say(w) === U || wait(w) ? "多寫" : ""]; }
+          await ack(); if (how === "回覆後馬上的回報還在下單") { w.adv(5000); rep(w); chk(w); out.push(say(w)); w.adv(span); chk(w); out.push(say(w)); return out; }
+          if (how !== "沒有新回報") { w.adv(5000); put(w, id, H(1000)); rep(w); chk(w); } out.push(say(w) + (wait(w) && how !== "沒有新回報" ? "|等" : ""));
+          if (how === "又按了啟動") { w.start(id); await w.tick(); } if (how === "帳本空了") { w.adv(30000); w.report.self_ledger = true; w.report.order_errors = []; const lr = { ts: w.now() / 1000, orders: [], ledger: {} }; w.report.trade_accounts.forEach((a) => { a.order_unconfirmed = []; a.last_reconcile = lr; }); rep(w); chk(w); }
+          w.adv(span - 10000 - (how === "帳本空了" ? 30000 : 0)); chk(w); out.push(say(w)); w.adv(11000); chk(w); out.push(say(w)); return out; };
+        const want = { "看到停了": ["", "", U], "沒有新回報": ["", "", U], "帳本空了": ["", "", ""], "又按了啟動": ["", "", ""], "回覆晚到": [null, U], "回覆前又按了啟動": [""], "回覆後馬上的回報還在下單": ["", env === "cloud" ? U : "tr.cmdNotDelivered"] };   // 雲端回覆後 20 秒內的回報可能是回覆前就在路上的
+       
+        for (const k of Object.keys(want)) { const g = await go(k); if (k === "回覆晚到" ? !g[0] || g[1] !== U : k === "又按了啟動" ? g[1] || g[2] === U : J(g) !== J(want[k])) off.push([env, id, k, g]); } }
+      ok("R7.17 主機回了、沒有起平倉:等滿時間寫「平倉沒有完成」;晚到、有證據、又按啟動、沒有新回報", !off.length, off); }
     // 八-1:補的那次暫停沒送到 → 照沒送到寫;等回條時這台按了啟動 → 不補;不是重複的不多送
     { const mk = () => { const w = world({ env: "cloud", hold: ["halt", "resume"] }); w.run("trRun")("halted", [(S) => w.run("trSend")(S, "halt", {})], "halt"); return w; }, n = (w) => w.sent.filter((x) => x[0] === "halt").length;
       const a = mk(); await a.tick(); a.held[0].go({ ok: true, result: "halted", duplicate: true }); await a.tick(); const a1 = n(a); a.held[1].go({ ok: false, error: "OFFLINE", kind: "undelivered", requestId: "RID9" }); await a.tick();
@@ -218,7 +233,7 @@ const J = JSON.stringify;
     { const w = world({ env: "local", reply: (c) => (c === "halt" ? NO : { ok: true, result: "close_then_unbind=started" }) }); w.pauseAll(); await w.tick(); await w.run("trUbClose")(w.S, "okx__a3", [], null, false); w.report.trade_accounts = null; w.report.config = { amounts: { a: 5 }, exchanges: { a: "binance" } }; w.run("trUbTick")();
       ok("八-2 平倉並解除之後只剩一個帳戶:「暫停沒送到」在頁首", w.S.ub === null && w.run("trHeadAlert")(w.S) === "tr.cmdNotDelivered", [w.S.ub, w.S.alertText]); }
     // 整台平倉沒送到、每個帳戶都停了:那句留著,舊 id 丟掉(下一次按是新的)
-    { const w = world({ env: "cloud", reply: () => Object.assign({ requestId: "RID1" }, NO) }); press(w, null, "close_all"); await w.tick(); const a = w.S.reqIds.close_all; w.report.trade_accounts.forEach((x) => { x.halt = H(3000); }); chk(w); ok("七-1 整台平倉沒送到、帳戶各自停了:句子留著、舊 id 丟掉", a === "RID1" && !w.S.reqIds.close_all && say(w), [a, w.S.reqIds, w.S.alertText]); }
+    { const w = world({ env: "cloud", reply: () => Object.assign({ requestId: "RID1" }, NO) }); press(w, null, "close_all"); await w.tick(); const a = w.S.reqIds.close_all; w.report.trade_accounts.forEach((x) => { x.halt = H(3000); }); w.adv(5000); rep(w); chk(w); ok("七-1 整台平倉沒送到、帳戶各自停了:句子留著、舊 id 丟掉", a === "RID1" && !w.S.reqIds.close_all && say(w), [a, w.S.reqIds, w.S.alertText]); }
     // 整台啟動 = 每個帳戶都再按過:帳戶自己的「平倉沒有完成」收掉
     { const w = world({ env: "local", reply: (c) => (c === "close_all" ? NO : null) }); await press(w, "okx__a2", "close_all"); await w.tick(); w.raw("okx__a2").halt = H(3000); chk(w); const a = w.row("okx__a2").err; w.report.halt = H(4000); w.start(null); await w.tick(); ok("R7.15 整台啟動之後,帳戶自己的「平倉沒有完成」收掉", a === "tr.ov.evCloseAllFailAny" && !say(w, "okx__a2"), [a, w.S.acctErrs]); }
     // 八-3:斷線夠久、又連回來,「暫停沒送到」還在
@@ -291,7 +306,7 @@ const J = JSON.stringify;
       ok("每個帳戶按之前就停著、啟動還在途:讀不到回報時按的、整台還停著的,都留著", J(g) === J([true, true, true]), g); }
     // 單一帳戶:啟動被擋下(held)算沒執行;暫停沒送到之後主機重開停住,也收
     { const w = world({ env: "local", hold: ["resume"], a2: { halt: H(-60000) }, reply: () => NO }); w.start("okx__a2"); await w.tick(); await press(w, "okx__a2", "halt"); await w.tick(); chk(w); const a = say(w, "okx__a2"); w.held[0].go({ ok: true, result: "held: okx__a2 await book_account_confirm" }); await w.tick(); chk(w); const b = say(w, "okx__a2");
-      const v = world({ env: "local", reply: () => NO }); await press(v, "okx__a2", "halt"); await v.tick(); chk(v); const c = say(v, "okx__a2"); v.report.daemon = {}; v.report.reconciler = { alive: false, heartbeat_at: T0 / 1000 - 600, stopped: { reason: "machine_restart", at: T0 / 1000 - 600, gated: true } }; chk(v);
+      const v = world({ env: "local", reply: () => NO }); await press(v, "okx__a2", "halt"); await v.tick(); chk(v); const c = say(v, "okx__a2"); v.report.daemon = {}; v.report.reconciler = { alive: false, heartbeat_at: T0 / 1000 - 600, stopped: { reason: "machine_restart", at: T0 / 1000 - 600, gated: true } }; v.adv(5000); rep(v); chk(v);
       ok("單一帳戶:啟動被 held 擋下、還停著就收;主機重開停住也收", J([a, b, c, say(v, "okx__a2")]) === J([true, false, true, false]), [a, b, c, say(v, "okx__a2")]); }
     // 七-6:原本沒有測試守的五個條件
     { const w = world({ env: "cloud", hold: ["resume", "halt"], report: { halt: H(-60000) } }); w.start(null); await w.tick(); press(w, null, "halt"); await w.tick(); w.held[1].go(); await w.tick(); w.adv(15000); rep(w); chk(w); const a = !!w.S.pending; w.adv(10000); rep(w); chk(w);
@@ -328,9 +343,9 @@ const J = JSON.stringify;
         "結果不明:停了不換字,有證據才收": [[MAYBE, MAYBE, ""], await go(UNK, [(w, put) => put(H(20)), (w) => read(w, id, 50, 0)])],
         "只按暫停:停了就收": [[SENT, ""], await go(NO, [(w, put) => put(H(20))], "halt")],
         "回條說已開始、等到上限才停:停了就收": [["", env === "cloud" ? MAYBE : SENT, ""], await go({ ok: true, result: "close_all=started" }, [(w) => w.adv(300000), (w, put) => put(H(400))])],
-        "回條說只掛了暫停:不是平倉的證據": [["", env === "cloud" ? MAYBE : SENT, env === "cloud" ? MAYBE : U], await go({ ok: true, result: "close_all=halted_only" }, [(w) => w.adv(300000), (w, put) => put(H(400))])],
+        "回條說只掛了暫停:不是平倉的證據;還在下單先寫還在交易(R7.17)": [["", SENT, U], await go({ ok: true, result: "close_all=halted_only" }, [(w) => w.adv(300000), (w, put) => put(H(400))])],
         "整台後來暫停了(這個帳戶也停了):不收": [[SENT, U], await go(NO, [(w) => { w.report.halt = H(20); }])],
-        "回條說已經有平倉在跑:不算": [["", env === "cloud" ? MAYBE : SENT, env === "cloud" ? MAYBE : U], await go({ ok: true, result: "close_all=already_running" }, [(w) => w.adv(300000), (w, put) => put(H(400))])],
+        "回條說已經有平倉在跑:不算;還在下單先寫還在交易(R7.17)": [["", SENT, U], await go({ ok: true, result: "close_all=already_running" }, [(w) => w.adv(300000), (w, put) => put(H(400))])],
         "更早那一次的平倉:還在跑先不寫,做完平掉、一直停著就收": [[SENT, "", ""], await go(NO, [(w, put) => { put(H(-31)); (id ? w.raw(id) : w.report).last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: null }; }, (w) => { Object.assign((id ? w.raw(id) : w.report).last_flatten, { done_at: T0 / 1000 - 5, ok: true }); }])],
         "更早那一次的平倉做完,但沒平掉、是平倉後解除的、之後才停的:都不算": [[SENT, U, U, U], await go(NO, [(w, put) => { put(H(-31)); (id ? w.raw(id) : w.report).last_flatten = { close_id: "ca" + (T0 - 30000), request_id: null, started_at: T0 / 1000 - 30, done_at: T0 / 1000 - 5, ok: false }; }, (w) => { Object.assign((id ? w.raw(id) : w.report).last_flatten, { ok: true, request_id: "r1" }); }, (w, put) => { (id ? w.raw(id) : w.report).last_flatten.request_id = null; put(H(10)); }])],
         "平倉後解除的平倉:不算": [[SENT, U], await go(NO, [(w, put) => { put(H(20)); (id ? w.raw(id) : w.report).last_flatten = { close_id: "ca" + (T0 + 20000), request_id: "r1", venues: ["binance"] }; }])] };
@@ -346,7 +361,7 @@ const J = JSON.stringify;
   // 帳戶「暫停沒送到」:帳戶後來真的停了(別處按的、或整台暫停)就收;還在交易就留著。按之前就停著的,要更新的暫停才算——平倉沒送到不能下一輪就不見
   for (const env of ["local", "cloud"]) { const no = { ok: false, error: "x", kind: "undelivered" }, H = (ms) => ({ halted: true, source: "web", at: (T0 + ms) / 1000 });
     const go = async (press, after) => { const w = world({ env, a2: press.a2, report: press.halt ? { halt: press.halt } : {}, reply: () => no }); await w.run("trAcctDo")(w.A("okx__a2"), press.cmd || "halt", { account: "okx__a2" });
-      const e = () => !!w.run("trAcctSay")(w.S, "okx__a2"), a = e(); w.run("trPendingCheck")(); const b = e(); w.adv(60000); after(w); w.run("trPendingCheck")(); return [a, b, e()]; };
+      const e = () => !!w.run("trAcctSay")(w.S, "okx__a2"), a = e(); w.run("trPendingCheck")(); const b = e(); w.adv(60000); w.report.reported_at = w.st.cloud.reported_at = w.now() / 1000; after(w); w.run("trPendingCheck")(); return [a, b, e()]; };
     const g = { own: await go({}, (w) => { w.raw("okx__a2").halt = H(30000); }), whole: await go({}, (w) => { w.report.halt = H(30000); }), other: await go({}, (w) => { w.raw("okx__a3").halt = H(30000); }),
       close: await go({ cmd: "close_all", a2: { halt: H(-60000) } }, () => {}), close2: await go({ cmd: "close_all", a2: { halt: H(-60000) } }, (w) => { w.raw("okx__a2").halt = H(30000); }), closeAll: await go({ cmd: "close_all", halt: H(-60000) }, () => {}) };
     ok(env + ":帳戶「暫停沒送到」後來真的停了就收(自己的、整台的);沒停、按之前就停著的留著;平倉停了也留著(R7.15)", J(g) === J({ own: [true, true, false], whole: [true, true, false], other: [true, true, true], close: [true, true, true], close2: [true, true, true], closeAll: [true, true, true] }), g); }
