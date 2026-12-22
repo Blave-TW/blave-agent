@@ -271,6 +271,14 @@ check(os.path.exists(cr.STATE_PATH), "2 the same folder again: the record stays"
 os.remove(cr.STATE_PATH)
 
 # ── 3. check ─────────────────────────────────────────────────────────────────
+# lots already on the account that Blave's book does not have (bought by hand before the setup)
+for held in (1, -2):
+    ACCOUNT.update(TMF=held)
+    out, err = send({"op": "check"})
+    check(err == "MISMATCH" and {"root": "TMF", "book": 0, "held": held} in ctl._LAST["check"]["rows"]
+          and not os.listdir(FOLDER) and send({"op": "start"})[1] is not None and route()["on"] is False,
+          f"3 {held:+d} lot on the account and none in Blave's book: MISMATCH, nothing written, 開始交給 CTPro refused",
+          (err, ctl._LAST.get("check"), os.listdir(FOLDER), route()))
 BOOK.update(TMF=2, MXF=-1)
 ACCOUNT.update(TMF=3, MXF=-1)
 out, err = send({"op": "check"})
