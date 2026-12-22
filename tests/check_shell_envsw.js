@@ -255,7 +255,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
     TR_BAGS.cloud = TR;
-    eval(fn("trPendState")); eval(fn("trAcctPendCheck")); eval(fn("trPendingCheck"));
+    eval(fn("trPendState")); eval(fn("trPauseProven")); eval(fn("trWholeDone")); eval(fn("trAcctPendCheck")); eval(fn("trPendingCheck"));
     trPendingCheck();
     ok("B-2 逾時:pending 與 reqIds 一起清,而且只說「結果不明」",
       TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "tr.cloud.cmdUnknown");
