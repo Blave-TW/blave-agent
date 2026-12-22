@@ -166,8 +166,8 @@ r = press(ws)
 check(r.returncode == 0 and left(ws, B) == 4 and sent(ws, B) == 1, "④ …再按一次照平", (r.returncode, left(ws, B), errs(ws)))
 
 # ── ⑤ booked, stopped before the mark came off: booked once ──
-DIE = [("manager/flatten.py", "            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n",
-        "            if os.path.exists('sim/die'):\n                os._exit(9)\n            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n")]
+DIE = [("manager/flatten.py", "            if venue_of(vid) == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n",
+        "            if os.path.exists('sim/die'):\n                os._exit(9)\n            if venue_of(vid) == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:\n")]
 ws = make(ALL, seed={B: 1, O: 1, A2: 1}, patch=DIE)
 put(ws, "sim/die", 1)
 press(ws, "--account", B)

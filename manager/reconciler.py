@@ -2626,18 +2626,19 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         # the record landed mid-round: the legs left in this round are not sent
         logging.info(f"[reconciler] {symbol}: machine restarted — not sent until 啟動下單")
         return False
-    if exchange == venue_traits.PRESIDENT and _president_login_stopped():
+    venue = venue_of(exchange)  # a book row no strategy holds carries the account id (`capital__a3`)
+    if venue == venue_traits.PRESIDENT and _president_login_stopped():
         # a 統一 login failed: nothing logs in until the user confirms it (lib/president_vault
         # STOP) — skip, not an order_error per leg; other venues' legs go on
         return False
-    if exchange == venue_traits.CAPITAL and _capital_login_stopped():
+    if venue == venue_traits.CAPITAL and _capital_login_stopped():
         # 群益 answered 300/307: nothing logs in with these credentials until the user re-enters
         # the password (lib/capital_vault BLOCK) — skip like 統一's stop, other venues go on
         return False
-    if _SINOPAC_ID and exchange == _SINOPAC_ID and _sinopac_login_stopped():
+    if _SINOPAC_ID and venue == _SINOPAC_ID and _sinopac_login_stopped():
         # the 永豐 worker stopped on a failed login: nothing can send until the user confirms one
         return False
-    if exchange == venue_traits.PRESIDENT and not _president_credentials_ready():
+    if venue == venue_traits.PRESIDENT and not _president_credentials_ready():
         # desktop, right after the daemon (re)started: the app hands the passwords over
         # within seconds and this reconciler is respawned with them — skip, not an error
         logging.info(f"[reconciler] {symbol}: 統一 credentials not handed over yet — skipped this round")

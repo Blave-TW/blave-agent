@@ -997,7 +997,7 @@ def _refuse_tw_futures(vid, key, exc):
     name = type(exc).__name__
     shut = ((name == "SessionClosed" or _SESSION_NOT_OPEN_RE.search(str(exc)))
             and venue_traits.has(venue_of(vid), "native_units")) or name == "PaperMarketClosed"
-    if not shut and name == "CapitalError" and vid == venue_traits.CAPITAL:
+    if not shut and name == "CapitalError" and venue_of(vid) == venue_traits.CAPITAL:
         try:
             from lib import tw_clock
             shut = tw_clock.queued_until() is not None   # outside the regular session, corrected clock
@@ -1199,7 +1199,7 @@ def _settle_marker(vid):
     """(ORDER_SETTLE_S, last_order_at) for a venue whose snapshot lags its sends, else None."""
     if not venue_traits.has(venue_of(vid), "snapshot_settle_wait"):
         return None
-    vault = importlib.import_module(f"lib.{vid}_vault")
+    vault = importlib.import_module(f"lib.{venue_of(vid)}_vault")
     if hasattr(vault, "last_order_at"):
         return vault.ORDER_SETTLE_S, vault.last_order_at
 
@@ -1758,7 +1758,7 @@ def _flatten():
                         continue
                     else:
                         size = min(size, float(led["size"]) / price)
-                held, until = (_capital_close_queued(key) if vid == venue_traits.CAPITAL
+                held, until = (_capital_close_queued(key) if venue_of(vid) == venue_traits.CAPITAL
                                else (False, None))
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
@@ -1843,8 +1843,8 @@ def _flatten():
                     kw = _user_close(order.close_position_partial)
                     if months_by_key is not None and _takes(order.close_position_partial, "book_months"):
                         kw["book_months"] = months_by_key.get(key, set())
-                    cap_base = _capital_base(key) if vid == venue_traits.CAPITAL else None
-                    sj_base = _sinopac_base(key) if vid == _SINOPAC else None
+                    cap_base = _capital_base(key) if venue_of(vid) == venue_traits.CAPITAL else None
+                    sj_base = _sinopac_base(key) if venue_of(vid) == _SINOPAC else None
                     pres_base = _president_base() if venue_of(vid) == venue_traits.PRESIDENT else None
                     _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
                     result = order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw)
@@ -1911,9 +1911,9 @@ def _flatten():
                 "legs": [leg],
                 **_marked(leg),
             })
-            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:
+            if venue_of(vid) == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:
                 _capital_park_close(key, side, int(round(float(size))), result, cap_base)
-            if vid == _SINOPAC and isinstance(result, dict) and not lots_row:
+            if venue_of(vid) == _SINOPAC and isinstance(result, dict) and not lots_row:
                 _sinopac_park_close(key, side, int(round(float(size))), result, sj_base)
             if venue_of(vid) == venue_traits.PRESIDENT and isinstance(result, dict) and not lots_row:
                 _president_park_close(key, side, int(round(float(size))), result, pres_base)
@@ -1929,7 +1929,7 @@ def _flatten():
                 # not reported yet — not known either way, unlike a fill short of the size
                 _note(vid, key, "unconfirmed" if status in ("sent", "unknown") and not float(got or 0)
                       else "partial" if float(got or 0) else "no_fill")
-                if vid == venue_traits.CAPITAL and status == "sent" and not float(got or 0):
+                if venue_of(vid) == venue_traits.CAPITAL and status == "sent" and not float(got or 0):
                     _CAP_QUEUED[key] = _capital_hold_until(time.time())
                 logging.error(f"[{vid}] {sym}: close not confirmed filled ({got}/{size})")
                 label = venue_traits.get(venue_of(vid), "label") or vid

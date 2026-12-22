@@ -957,6 +957,17 @@ check(ns["_refuse_tw_futures"]("president", "TXF", _bs) is True and len(recorded
       and "[order_reject:market_closed]" in recorded[-1][2]
       and noted == [("president", "TXF", "market_closed")] and replied == [("president", "TXF", _bs)],
       "統一 answered shut: a failure row, the reply noted (last_flatten.reply)", (recorded[-1:], replied))
+# 群益 sends no session code: its refusal while the table says shut is that shut market, an added account's too
+class CapitalError(RuntimeError):
+    pass
+_real_queued = tw_clock.queued_until
+for vid in ("capital", "capital__a3"):
+    tw_clock.queued_until = lambda now=None: 1.0
+    shut = ns["_refuse_tw_futures"](vid, "TXF", CapitalError("x"))
+    tw_clock.queued_until = lambda now=None: None
+    check(shut is True and recorded[-1][:2] == ("TXF", vid) and ns["_refuse_tw_futures"](vid, "TXF", CapitalError("x")) is None,
+          f"{vid}: a refusal is the shut market only while the session table says so", (shut, recorded[-1:]))
+tw_clock.queued_until = _real_queued
 from lib import order_paper as _opp  # noqa: E402
 noted.clear()
 check(ns["_refuse_tw_futures"]("paper", "2330@spot", _opp.PaperMarketClosed("x")) is True
