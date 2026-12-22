@@ -749,7 +749,9 @@ def hl_addresses():
     for agent, v in sorted(pub["keys"].items()):
         if isinstance(v, dict) and isinstance(v.get("account"), str):
             accounts[v["account"]] = {"main": v.get("main"), "agent": agent, "valid_until": v.get("valid_until")}
-    made = lambda rows, k: sorted(rows, key=lambda a: (rows[a].get(k) or 0) if isinstance(rows[a], dict) else 0)
+    def made(rows, k):   # a row without a usable time counts as the oldest: the report never fails on one
+        at = {a: r.get(k) if isinstance(r, dict) else None for a, r in rows.items()}
+        return sorted(at, key=lambda a: at[a] if type(at[a]) in (int, float) else 0)
     # keys, pending, retired, each oldest first (`retired` is appended to). The api keeps LOCAL_MAX, dropping from the
     # front past the bound ones — a pending one would go before an old retired one: the oldest retired go here instead
     live = [*made(pub["keys"], "valid_until"), *(a for a in made(pub["pending"], "created_at") if a not in pub["keys"])]

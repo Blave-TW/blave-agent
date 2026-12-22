@@ -509,6 +509,10 @@ big = hc.hl_addresses()["local"]
 check(len(big) == hc.HL_ADDRESSES_MAX == 64 and big[:4] == [_ad(998), _ad(999), _ad(3), _ad(2)]
       and big[4:] == [_ad(i) for i in range(160, 100, -1)],
       "A past 64 addresses the oldest retired go: every bound and pending one stays, in the order they were made", big)
+_big["pending"][_ad(4)] = {"created_at": "x"}
+_big["keys"][_ad(997)] = "not a row"
+check(hc.hl_addresses()["local"][:6] == [_ad(997), _ad(998), _ad(999), _ad(4), _ad(3), _ad(2)],
+      "A a row with no usable time counts as the oldest, the report still goes", hc.hl_addresses()["local"][:6])
 hc.read_public = _real_read
 
 import portfolio_reporter as pr  # noqa: E402
