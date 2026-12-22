@@ -13,7 +13,8 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     refusal from the bind's gates → refused with its code, .env unchanged, the key gone; wallet from confirm_now that is
     not data.user → WALLET_MISMATCH; a renewal whose data.user is another address → MAIN_CHANGED; the renewal takes the
     other name letter and retires the old key; a restart picks pending keys up (confirm_tick)
-  R revoke: the address goes to `retired`, nothing pending, the bound key untouched
+  R revoke: the address goes to `retired`, nothing pending, the bound key untouched; refused while a pending key of
+    the account or of a new connect ("new") has the same name
   U an unbind (credentials_remove) and an eviction (another venue bound over it) take the key out of the store
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
@@ -548,6 +549,35 @@ ROLES[A10] = ("agent", MAIN)
 hc.confirm_tick()
 check(env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + A10 and A10 in load(VAULT)["keys"],
       "U (bound again through connect on the now empty machine)", ACKS)
+
+# unbind, connect again, then revoke the old one (audit hl-api-026 P2-1): the new key waits under "new" with the old name
+_unbind = {"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}}
+cl.dispatch(_unbind)
+_old = load(PUBLIC)["revocable"]["hyperliquid"]
+r = keygen(account="new", n=21)
+A11 = r["agent_address"]
+check(r["agent_name"] == _old and load(PUBLIC)["pending"][A11]["account"] == "new",
+      "R (after an unbind the new connect waits under account new with the unbound wallet's name)", (r, _old))
+before = snap()
+r = keygen(account="hyperliquid", n=22, purpose="revoke")
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R connect, then revoke: a new connect waiting under the same name → refused, nothing made (P2-1)", r)
+_p = load(PUBLIC)
+_p["revocable"]["hyperliquid"] = _old[:-1] + "b"
+json.dump(_p, open(PUBLIC, "w"))
+r = keygen(account="hyperliquid", n=23, purpose="revoke")
+check(isinstance(r, dict) and r["agent_name"] == _old[:-1] + "b" and A11 in load(PUBLIC)["pending"],
+      "R …under another name the revoke still goes, the waiting connect untouched", r)
+_p = load(PUBLIC)
+_p["revocable"]["hyperliquid"] = _old
+json.dump(_p, open(PUBLIC, "w"))
+ROLES[A11] = ("agent", MAIN)
+hc.confirm_tick()
+before = snap()
+r = keygen(account="hyperliquid", n=24, purpose="revoke")
+check(A11 in load(VAULT)["keys"] and isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and snap() == before,
+      "R …and once that connect is bound the revoke is still refused", r)
+A10 = A11
 cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
 r = cl.dispatch({"cmd": "credentials", "args": {"env": {"BINANCE_API_KEY": "not-a-real-b", "BINANCE_SECRET_KEY": "s"}}})
 

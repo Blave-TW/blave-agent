@@ -361,13 +361,16 @@ def revoke_name(pub, account):
     last pending one that was refused or expired, or the one unbound or renewed away — never the one trading now.
     NO_ACCOUNT when there is none: nothing is revoked rather than the wrong wallet."""
     name = (pub.get("revocable") or {}).get(account)
-    # the bound one, and a pending one of the account under the same name (approved, not yet committed: R-3)
+    # the bound one, and a pending one under the same name (approved, not yet committed: R-3) — of this account, or of a
+    # connect made after an unbind, which waits under "new" (audit hl-api-026 P2-1)
     current = ({v.get("name") for v in pub["keys"].values() if v.get("account") == account}
-               | {m.get("name") for m in pub["pending"].values() if isinstance(m, dict) and m.get("account") == account})
+               | {m.get("name") for m in pub["pending"].values()
+                  if isinstance(m, dict) and m.get("account") in (account, "new")})
     if not isinstance(name, str) or not name:
         raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
     if name in current:
-        raise ValueError(f"NO_ACCOUNT: {name} is the API wallet {account} trades with now — not revoked")
+        raise ValueError(f"NO_ACCOUNT: {name} is the API wallet {account} trades with now, or one waiting to be "
+                         "approved — not revoked")
     return name
 
 
