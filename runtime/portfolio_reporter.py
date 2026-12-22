@@ -3094,6 +3094,10 @@ def build_report(reporter=None):
         # an added exchange account is not paused (Wei 12-21): it trades once given an amount, and its
         # trade_accounts row says `starting` until its reconciler's first beat. Absent = older runtime
         "can_add_unpaused": True,
+        # can_wait_account: `amounts {allocations, wait_account}` is taken — what the save gives that
+        # account waits for the next signal. An older runtime ignores the key and buys at once: the pages
+        # never send it without this, and the api refuses it
+        "can_wait_account": can_wait_account(),
         "downtime_pause": downtime_pause_view(cfg, last),
         # 策略管理 subtab: member figures, allocators, the last proposal and
         # the walk-forward job/result (see manager_view). can_manage keys the
@@ -3336,6 +3340,11 @@ def _workspace_has_signal_gate():
             return b"signal_gate" in f.read()
     except OSError:
         return False
+
+
+def can_wait_account():
+    """This machine takes accounts and its lib reads each account's own signal gate."""
+    return bool(runtime_caps()) and _workspace_has_signal_gate()
 
 
 def _workspace_can_wait_reduce():
