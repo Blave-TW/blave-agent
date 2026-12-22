@@ -12,6 +12,10 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **CTPro 設定:CTPro 裡沒有要交的商品就不開(spec ctpro-guide-review-2026-12-22 §6;配合 lib `ctpro_route`)**:`ctpro_local {op: start}` 多一個結果代碼 `PRODUCT`(`LIB_CODES`),帶 `prods`(只收 TXF／MXF／TMF),路徑不開;外殼停在第 3 步講是哪個商品。舊 lib 不回這個代碼。要跟外殼、lib 同一版出:舊 runtime 收到會當 `FAILED`。測試 `tests/check_ctpro_local.py` 4、6。
 - **CTPro 改回直接送單:還沒平掉的出場要用戶勾過才改(稽核 ctpro-shared-reads-2026-12-22 P2-2;配合 lib `ctpro_route`)**:`ctpro_local {op: back}` 遇到 CTPro 還沒平掉的出場回新代碼 `CONFIRM_OFF`(`LIB_CODES`),結果帶 `exits`(商品),路徑不動;外殼帶 `ctpro_off: true`(只收 `true`、只有 back 收)再送一次才改回。改回那一次在路徑檔記 `off_at: {券商: 時間}`,lib 的直接平倉等這之後才開始的讀數。舊 lib 不看第三個字、舊路徑檔沒有 `off_at`,都照舊。測試 `tests/check_ctpro_local.py` 5、6。
 
+## 1.1.202 — 2026-12-22
+
+- **加開的台灣券商帳戶被回報成沒綁、多一列幽靈帳戶(12-22 量到,uid 29026)**:永豐／群益／統一的金鑰名稱固定,`portfolio_reporter.account_ids` 直接拿 `.env` 的光 id 當帳戶,`trade_accounts` 變成 `sinopac`(bound true、沒心跳)加 `sinopac__a5`(bound false,頁面寫「連接失敗」)。改照 `accounts.json` 對到擁有它的帳戶(`_key_owner`,同 lib `owner_of` 與 `_account_rows`);手寫的 `SINOPAC__A3_*` 與零股時代留下的永豐金鑰(dormant)不再列成帳戶。只動回報,不動下單;單帳戶主機的回報不變。測試 `tests/check_tw_owner_bound.py`。
+
 ## 1.1.201 — 2026-12-22
 
 - **`portfolio_reporter` 回報永豐每日查帳次數**:`sinopac_connect.queries` 帶 `state/sinopac_query_count.json` 最近兩個台北日的 `{margin, positions}`(worker 隨根 VERSION 2026-12-21-x 開始計數;營業員規定一天超過 1,000 次關 API)。api 原樣存進 `agent:portfolio`,不需改 api;檔案不在就不帶。
