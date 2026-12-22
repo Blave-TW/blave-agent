@@ -10847,7 +10847,7 @@ msgstr "這個 Hyperliquid 帳戶已連在這台電腦的另一個帳戶。"
 
 # web hlc_err_no_account
 msgid "cx.hl.noAccount"
-msgstr "這個地址在 Hyperliquid 還沒有帳戶。先入金，或在錢包換成已入金的帳戶。"
+msgstr "Hyperliquid 查不到這個地址的資金。先入金，或在錢包換成已入金的帳戶。"
 
 # web hlc_refused_wallet
 msgid "cx.hl.wallet"

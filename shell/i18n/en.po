@@ -10764,7 +10764,7 @@ msgid "cx.hl.same"
 msgstr "This Hyperliquid account is already connected to another account on this computer."
 
 msgid "cx.hl.noAccount"
-msgstr "This address has no Hyperliquid account yet. Deposit first, or switch to a funded account in your wallet."
+msgstr "Hyperliquid shows no funds for this address. Deposit first, or switch to a funded account in your wallet."
 
 msgid "cx.hl.wallet"
 msgstr "The authorizing account isn’t the wallet connected on this page."
