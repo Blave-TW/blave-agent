@@ -1406,7 +1406,7 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 名字是切到那個帳戶的鈕:字自己截斷,熱區 44 由 ::before 往上下撐(截斷要 overflow:hidden,掛在裡層的 .tx) */
 .ar .nm { position: relative; max-width: 100%; padding: 0; font-size: var(--text-13); font-weight: 600; line-height: 20px; text-align: left; color: var(--ink); }
 .ar .nm::before { content: ""; position: absolute; inset: -12px auto -12px calc(-1 * var(--space-4)); width: max(100% + var(--space-8), 44px); }
-.ar .nm .tx { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar .nm .tx { display: block; white-space: normal; overflow-wrap: anywhere; }
 @media (hover: hover) {
   .ar .nm:hover { text-decoration: underline; text-underline-offset: 3px; }
 }

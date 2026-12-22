@@ -185,6 +185,7 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
     ok("必修 4:欄寬在 .at 一處,表頭、清單、每列都是 subgrid;鈕欄照最長的字", /grid-template-columns:[^;]*minmax\(112px, max-content\)/.test(r(".at")) && (css.match(/grid-template-columns: subgrid/g) || []).length >= 1 && /\.at-h,\s*\.at-l,\s*\.ar \{[^}]*grid-column: 1 \/ -1;[^}]*grid-template-columns: subgrid;/.test(css));
     ok("必修 4:鈕撐滿那一欄;支數整段不拆;點對齊狀態詞第一行", /display: grid/.test(r(".ar .c-act")) && /white-space: nowrap/.test(r(".ar :is(.n, .sg, .c-eq)")) && /align-items: start/.test(r(".ar .c-st")) && /margin-top: calc\(\(1lh - 6px\) \/ 2\)/.test(r(".ar .dot")));
     ok("必修 4:窄版清單不參與欄寬(最長的鈕不把整張表撐出畫面)", /@container acct-tbl \(max-width: 640px\)[^]*?\.at-l \{\s*display: block;\s*contain: inline-size;/.test(css));
+    ok("R7.17 第 11 條:帳戶名放不下就換行、不截斷", /white-space: normal; overflow-wrap: anywhere;/.test(r(".ar .nm .tx")) && !/ellipsis|nowrap|hidden/.test(r(".ar .nm .tx")));
     ok("必修 11:名字熱區寬至少 44", /width: max\(100% \+ var\(--space-8\), 44px\)/.test(r(".ar .nm::before"))); }
   { const w = world({ env: "cloud" }), segs = (xs) => { const n = w.run("trAcctMoneyNode")("x", xs); return byCls(n, "sg").map((g) => g.textContent + "/" + byCls(g, "mono").map((m) => m.textContent).join()); };
     ok("必修 11:「口」不進等寬字,一種單位一段", segs([{ n: "1", u: "口", lots: true }, { n: "900", u: "USDT", lots: false }]).join() === "1 口/1,900 USDT/900 USDT", segs([{ n: "1", u: "口", lots: true }])); }
