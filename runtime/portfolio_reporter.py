@@ -2132,6 +2132,24 @@ def _starting(a, bound, row, life, halt, lives, missing, machine_halted, stopped
     return 0 <= time.time() - added < HEARTBEAT_STALE_S
 
 
+def account_names(ids, listed):
+    """{id: the name accounts.json has, else the default: the exchange's, `OKX 2` when an account here has it, then
+    the lowest free number} — two accounts never report the same name. = lib/accounts.accounts()'s names."""
+    names = {a: r["name"][:20] for a in ids for r in [listed.get(a) or {}] if isinstance(r.get("name"), str) and r["name"]}
+    taken = {n.casefold() for n in names.values()}
+    for a in sorted(ids, key=lambda a: (int(a.rsplit("__a", 1)[1]) if "__a" in a else 1, a)):
+        if a in names:
+            continue
+        label, n = venue_traits.get(venue_traits.venue_of(a), "label") or venue_traits.venue_of(a), 1
+        name = label
+        while name.casefold() in taken:
+            n += 1
+            name = f"{label} {n}"
+        names[a] = name[:20]
+        taken.add(name.casefold())
+    return names
+
+
 def trade_accounts(vens, freeze=True, cfg=None, machine_halted=False, stopped=None):
     """[{id, venue, name, kind, bound, halt, heartbeat_at, alive, starting, account, account_guard, identity_hash,
     last_flatten}] on a machine with several exchange accounts; None on a machine with one.
@@ -2153,18 +2171,18 @@ def trade_accounts(vens, freeze=True, cfg=None, machine_halted=False, stopped=No
                   file=sys.stderr)
     out = []
     lives = {a: last_sign_of_life(_account_state(a)) for a in ids}
+    names = account_names(ids, listed)
     missing = _missing_accounts()
     for a, bound in ids.items():
         row = listed.get(a) or {}
         venue = venue_traits.venue_of(a)
-        name = row.get("name") if isinstance(row.get("name"), str) and row.get("name") else None
         st = _account_state(a)
         life = lives[a]
         book = books.get(a) if isinstance(books.get(a), dict) else {}
         halt = _account_halt(a, freeze)
         out.append({
             "id": a, "venue": venue,
-            "name": (name or venue_traits.get(venue_traits.venue_of(a), "label") or venue)[:20],
+            "name": names[a],
             "kind": row.get("kind") if row.get("kind") in ("normal", "lead") else "normal",
             "bound": bound,
             "halt": halt,

@@ -844,7 +844,7 @@ def _order_state(workspace, funded, scheduled=(), now=None):
         return "沒有策略設金額,不會照金額下單" + own
     paused, beats, labels = _account_pauses(workspace, os.path.join(st, "heartbeat", "reconciler"))
     if paused and len(paused) == len(beats):
-        return "每個交易所帳戶都已暫停(" + "、".join(paused) + ";要恢復由用戶按「啟動下單」或帳戶卡的「啟動這個帳戶」)"
+        return "每個交易所帳戶都已暫停(" + "、".join(paused) + ";要恢復由用戶按「啟動下單」或帳戶表那一列的「啟動下單」)"
     held = (";這幾個帳戶已暫停、不下單:" + "、".join(paused)) if paused else ""
     clock = now if now is not None else time.time()
 

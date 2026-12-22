@@ -1717,7 +1717,7 @@ class AccountSupervisors:
                     return []
                 try:
                     sup.restart_reconciler(why)
-                except Exception as e:   # the app's 啟動這個帳戶 reads `held: <id> <CODE>` (command_listener)
+                except Exception as e:   # the app's 「啟動下單」 on one account reads `held: <id> <CODE>` (command_listener)
                     if not self.multi():
                         raise
                     return [(account, _held_code(account, e))]

@@ -78,8 +78,8 @@ check(A.multi_account(), "2 two listed accounts: multi-account")
 a3 = A.add_account("okx")
 a4 = A.add_account("binance")
 check((a3, a4) == ("okx__a3", "binance__a4"), "1 one sequence for every venue: okx__a3, binance__a4", (a3, a4))
-check(A.accounts()["okx__a3"]["name"] == "OKX" and A.accounts()["binance__a4"]["name"] == "Binance 3",
-      "3 default names: OKX; the third Binance account Binance 3", A.accounts())
+check(A.accounts()["okx__a3"]["name"] == "OKX" and A.accounts()["binance__a4"]["name"] == "Binance 2",
+      "3 default names: OKX; the third Binance account takes the lowest free number (the second has its own name)", A.accounts())
 check(not A.ACCOUNT_RE.match("binance__a1000") and A.ACCOUNT_RE.match("abcdefghijklmnopqrst__a999")
       and A.venue_of("okx__a3") == "okx" and A.venue_of("okx") == "okx" and A.is_scoped("okx__a3")
       and not A.is_scoped("okx"), "1 the id rule and venue_of")

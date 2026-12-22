@@ -111,6 +111,21 @@ for v, keys in KEYS.items():
 case("7 dormant 永豐 keys beside two accounts: no row", BIN + BIN2 + KEYS["sinopac"], ["binance", "binance__a2"],
      {"binance": True, "binance__a2": True}, awake=False)
 
+# 8. names: unnamed accounts on one exchange never report the same one (design ma-manage-design-review §3.7), lib the same
+def names_case(label, listed, keyed, want):
+    write(".env", "".join(f"{a.upper()}_API_KEY=k\n{a.upper()}_SECRET_KEY=s\n" for a in keyed))
+    write("manager/accounts.json", {"v": 1, "next_seq": 99, "accounts": {a: {"venue": a.split("__")[0], "name": n} for a, n in listed.items()}})
+    got = {r["id"]: r["name"] for r in pr.trade_accounts(pr.venues()) or []}
+    lib = {a: r["name"] for a, r in accounts.accounts().items()}
+    check(got == lib == want, f"8 {label}", (got, lib))
+
+
+names_case("none listed: by age, a10 after a2", {}, ["okx", "okx__a2", "okx__a10"], {"okx": "OKX", "okx__a2": "OKX 2", "okx__a10": "OKX 3"})
+names_case("a name someone has is skipped (case ignored)", {"okx": "", "binance__a3": "okx 2"}, ["okx", "okx__a2", "binance__a3"],
+           {"okx": "OKX", "okx__a2": "OKX 3", "binance__a3": "okx 2"})
+names_case("the first one named by the user: the next takes the exchange's name", {"okx": "主帳"}, ["okx", "okx__a2"], {"okx": "主帳", "okx__a2": "OKX"})
+names_case("the first one gone: a stored name does not move", {"okx__a2": "OKX 2"}, ["okx__a2", "okx__a3"], {"okx__a2": "OKX 2", "okx__a3": "OKX"})
+
 shutil.rmtree(BASE, ignore_errors=True)
 print("FAILED" if fails else "all ok", fails or "")
 sys.exit(1 if fails else 0)
