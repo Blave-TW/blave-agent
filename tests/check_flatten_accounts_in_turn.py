@@ -126,8 +126,8 @@ def get(ws, rel, default=None):
         return default
 
 
-def press(ws, *argv, wait=True):
-    p = subprocess.Popen([sys.executable, "manager/flatten.py", *(argv or ("--close-id", "ca1"))], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws,
+def press(ws, *argv, wait=True, env=None):
+    p = subprocess.Popen([sys.executable, "manager/flatten.py", *(argv or ("--close-id", "ca1"))], cwd=ws, env={**ENV, **(env or {}), "BLAVE_AGENT_WORKSPACE": ws,
                          **({"BLAVE_ACCOUNT": argv[argv.index("--account") + 1]} if "--account" in argv else {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if not wait:
         return p
@@ -241,10 +241,14 @@ check(r.returncode == 0 and left(ws, O) == 0 and not errs(ws), "④ 上次平到
 
 # ── the legacy files two accounts share: the book, the parked orders, the pause, the one-time pass ──
 ws = make([B, O, "okx__a2"], seed={B: 1, O: 2, "okx__a2": 3})
+with open(os.path.join(ws, "manager/orders.jsonl"), "w") as f:   # each bought one more since the seed
+    for a, v in ((B, B), (O, O), ("okx__a2", O)):
+        f.write(json.dumps({"ts": "2026-12-01T00:00:00", "symbol": "BTCUSDT", "exchange": v, "account": a,
+                            "legs": [{"signed_diff": 100.0, "signed_qty": 1.0}]}) + "\n")
 r = press(ws)
 seed = get(ws, "manager/ledger_seed.json")["symbols"]
-check(r.returncode == 0 and (left(ws, B), left(ws, O), left(ws, "okx__a2")) == (4, 3, 2) and not errs(ws)
-      and all(seed[f"{v}|BTCUSDT"]["qty"] == 0 for v in (B, O, "okx__a2")), "⑤ 帳本:各家只平自己那份,用戶的留著", (r.returncode, seed, errs(ws), r.out[-500:]))
+check(r.returncode == 0 and (left(ws, B), left(ws, O), left(ws, "okx__a2")) == (3, 2, 1) and not errs(ws)
+      and all(seed[f"{v}|BTCUSDT"]["qty"] == 0 for v in (B, O, "okx__a2")), "⑤ 帳本:各家只平自己那份,用戶的留著", ([left(ws, a) for a in (B, O, "okx__a2")], r.returncode, seed, errs(ws), r.out[-500:]))
 ws = make([B, O, "okx__a2"], seed={B: 1, O: 2, "okx__a2": 3}, modes={B: {"mode": "reject"}})
 r = press(ws)
 seed = get(ws, "manager/ledger_seed.json")["symbols"]
@@ -257,6 +261,17 @@ rec = get(ws, "state/last_flatten.json")
 check(rec["accounts"][O]["ok"] is True and rec["accounts"]["okx__a2"]["ok"] is True and rec["accounts"][B]["ok"] is False and left(ws, O) == 0
       and [e.get("account") for e in errs(ws)] == [B] and "p1" in get(ws, "state/order_unconfirmed.json"),
       "⑤ 第一家有一筆結果不明的單:只算它的,第二家算平完", (rec, errs(ws)))
+SHORT = [("manager/flatten.py", "return 2 * (15.0 + float(LATE_REPORT_S))", "return 3.0")]
+for name, original, blamed in (("知道是哪家在交易", O, [O]), ("不知道是哪家", None, [B, O])):
+    ws = make([B, O, "okx__a2"], patch=SHORT)
+    if original:
+        put(ws, "manager/accounts.json", {"accounts": {original: {"name": "x", "kind": "normal"}}})
+    put(ws, "state/execution/inflight/ETHUSDT_market.json", {"key": "ETHUSDT#market", "style": "market", "signed_diff": 10.0, "started_ts": "2026-12-22T00:00:00+00:00"})
+    r = press(ws)
+    rec = get(ws, "state/last_flatten.json")
+    check(sorted(a for a, x in rec["accounts"].items() if not x["ok"]) == blamed and sorted({e.get("account") for e in errs(ws)}) == blamed
+          and not any(left(ws, a) for a in (B, O, "okx__a2")) and rec["done_at"] - rec["started_at"] < 4 * len(blamed) + 2,
+          f"⑤ 有一筆還在送的單卡住、{name}:只算到、只等到 {blamed},部位都平掉", (rec, errs(ws)))
 ws = make([B, O, "okx__a2"], modes={B: {"delay": 4}}, patch=[("lib/guard.py", "CLOSE_ALL_PASS_TTL_S = 120", "CLOSE_ALL_PASS_TTL_S = 2")])
 put(ws, "state/restart_stopped.json", {"at": time.time()})
 sys.path.insert(0, ROOT)
@@ -273,6 +288,22 @@ put(ws, f"state/accounts/{B}/HALT", {"ts": "2026-12-22T00:00:00+00:00", "reason"
 r = press(ws)
 check(get(ws, f"state/accounts/{B}/HALT")["reason"] == "own pause" and not os.path.exists(os.path.join(ws, f"state/accounts/{O}/HALT")) and left(ws, O) == 0,
       "⑤ 第一家自己的暫停不動、也不算到第二家", errs(ws))
+
+# ── from an agent turn, while another conversation is placing an order ──
+ws = make([B, O, "okx__a2"], patch=[("lib/guard.py", "TURN_MONEY_WAIT_S = 90", "TURN_MONEY_WAIT_S = 2")])
+TURN = {"BLAVE_TURN_INTERRUPT_FILE": os.path.join(ws, "state", "turn-b")}
+busy = subprocess.Popen([sys.executable, "-c", "import time\nfrom lib import guard\nguard.hold_turn_money()\nprint('held', flush=True)\ntime.sleep(60)"],
+                        cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_TURN_INTERRUPT_FILE": os.path.join(ws, "state", "turn-a")}, stdout=subprocess.PIPE, text=True)
+busy.stdout.readline()
+t0 = time.time()
+r = press(ws, env=TURN)
+check(r.returncode == 1 and len(errs(ws)) == 1 and "Another conversation" in errs(ws)[0]["error"] and time.time() - t0 < 5
+      and all(left(ws, a) == 5 for a in (B, O, "okx__a2")) and os.path.exists(os.path.join(ws, "state/HALT")),
+      "⑤ 對話裡叫的平倉、別的對話正在下單:只等一次、只有一列、下單先停著", (r.returncode, time.time() - t0, errs(ws)))
+busy.kill()
+busy.wait()
+r = press(ws, env=TURN)
+check(r.returncode == 0 and len(errs(ws)) == 1 and not any(left(ws, a) for a in (B, O, "okx__a2")), "⑤ …那個對話結束後再叫:全部平掉", (r.returncode, errs(ws), r.out[-400:]))
 
 # ── a run that falls over still leaves a result and a row ──
 for name, accts in (("單一帳戶", [B]), ("多帳戶", [B, O, "okx__a2"])):
@@ -294,5 +325,10 @@ with open(os.path.join(ROOT, "manager", "flatten.py"), encoding="utf-8") as f:
 with open(os.path.join(ROOT, "shell", "renderer", "trade.js"), encoding="utf-8") as f:
     page = re.search(r"const TR_STALE_MS = (\d+) \* 60 \* 1000", f.read())
 check(page and max_s + 30 <= int(page.group(1)) * 60, "⑦ 整台的上限比電腦版等平倉結果的時間短", (max_s, page and page.group(0)))
+with open(os.path.join(ROOT, "lib", "guard.py"), encoding="utf-8") as f:
+    turn_wait = int(re.search(r"(?m)^TURN_MONEY_WAIT_S = (\d+)", f.read()).group(1))
+with open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8") as f:
+    told = int(re.search(r"`manager/flatten\.py`: at least (\d+) ms", f.read()).group(1)) / 1000
+check(turn_wait + 90 + 3 * 25 < told - 15, "⑦ 對話裡平三個沒有編號的帳戶,最壞的等待也在規則給的時間內", (turn_wait, told))
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)

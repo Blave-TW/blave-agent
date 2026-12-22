@@ -1412,7 +1412,8 @@ def _flatten():
     elif not guard.halted():
         guard.trip_halt("close all positions", "flatten")
     guard.grant_halt_closes("flatten")
-    _wait_for_inflight(timeout_s=_inflight_wait_s())
+    if _markers_here():
+        _wait_for_inflight(timeout_s=_inflight_wait_s())
     closed = errors = 0
     # self_ledger scope (see module docstring): ON → close only the bot's own
     # SWAP book; the user's manual positions are untouched even here. Spot
@@ -1914,7 +1915,7 @@ def _flatten():
     # nobody knows yet either — the same row, so 全部平倉 never reads as flat over it
     try:
         from lib.execute import _INFLIGHT_DIR
-        for f in sorted(os.listdir(_INFLIGHT_DIR)):
+        for f in sorted(os.listdir(_INFLIGHT_DIR)) if _markers_here() else ():
             if f.endswith(".json"):
                 try:
                     with open(os.path.join(_INFLIGHT_DIR, f)) as fh:
@@ -2029,6 +2030,23 @@ def _accounts_beside():
     except Exception as e:   # not known: every row counts as this account's, never fewer
         logging.error(f"close-all: other accounts not read ({type(e).__name__}) — all parked orders count here")
         return frozenset()
+
+
+def _markers_here():
+    """Are the in-flight markers in this process's folder this account's? They name no account, and the accounts
+    without a number share the folder: they are the one's that trades here (its reconciler is the only one started,
+    lib/accounts.unrunnable), which is closed first. Not known which one: everyone's."""
+    others = _accounts_beside()
+    if not others:
+        return True
+    try:
+        from lib import accounts
+        account = os.environ.get("BLAVE_ACCOUNT")
+        unrun = set(accounts.unrunnable(sorted(others | {account})))
+    except Exception as e:
+        logging.error(f"close-all: the account trading here not read ({type(e).__name__}) — in-flight orders count here")
+        return True
+    return account not in unrun or not (others - unrun)
 
 
 # A machine-wide run ends within this. The pages give a close that wrote no result ten minutes before they say it
@@ -2170,6 +2188,19 @@ def flatten_accounts(account_ids, argv):
     (guard.relay_close_all_pass): no argument or variable carries it. Ends within FLATTEN_ALL_MAX_S. Returns
     True (every account flat), False, or ALREADY_RUNNING (every one already running)."""
     global _LOCK
+    if os.environ.get("BLAVE_TURN_INTERRUPT_FILE"):
+        # an agent turn: the wait for another turn's order is taken once, here — the accounts' flattens share the lock —
+        # and, as in flatten(), before any flatten lock. Orders stop first.
+        _stop_orders()
+        try:
+            guard.hold_turn_money()
+        except guard.TurnMoneyBusy as e:
+            logging.error(f"close-all: {e}")
+            _record_order_error("*", "*", f"close-all: {e}")
+            if REQUEST_ID is not None:
+                now = time.time()
+                _write_last(_outcome(False, now, now))
+            return False
     # one machine-wide run at a time, before anything is claimed or written: a second press finds it
     # taken and exits writing nothing (the one-account rule). Not state/flatten.lock: the legacy
     # account's own flatten holds that one.
