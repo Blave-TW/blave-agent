@@ -2183,11 +2183,11 @@ function trErrStamp(ts, nowMs) {
 /* 機器拒絕的格式 `CODE: 「資料夾名」中文句`(runtime command_listener 的 TYPE_B;同綁定錯誤的代碼慣例)→ { code, name }。
    \u300c / \u300d = 「 」。認不得回 null */
 const TR_REJECT_CODE_RE = /^(?:[A-Za-z]*Error:\s*)?([A-Z][A-Z0-9_]+): \u300c([A-Za-z0-9_-]{1,64})\u300d/;
-// 雲端主機正在更新(runtime ws_update.ERR_UPDATE_RUNNING):不點名策略的拒絕,啟動下單／重啟對帳器都會收到
-const TR_UPDATE_RUNNING_RE = /^(?:[A-Za-z]*Error:\s*)?UPDATE_RUNNING:/;
+// 不點名策略的拒絕:雲端主機正在更新(runtime ws_update.ERR_UPDATE_RUNNING;啟動下單／重啟對帳器都會收到)、整台啟動時錢包壞掉的帳戶暫停寫不進去(runtime _pause_dead_wallets)
+const TR_UPDATE_RUNNING_RE = /^(?:[A-Za-z]*Error:\s*)?(UPDATE_RUNNING|PAUSE_NOT_WRITTEN):/;
 function trRejectCode(err) {
   const s = String(err == null ? "" : err);
-  if (TR_UPDATE_RUNNING_RE.test(s)) return { code: "UPDATE_RUNNING", name: null, names: [], market: null, crypto: false, venueSymbol: null };
+  const un = TR_UPDATE_RUNNING_RE.exec(s); if (un) return { code: un[1], name: null, names: [], market: null, crypto: false, venueSymbol: null };
   const m = TR_REJECT_CODE_RE.exec(s); if (!m) return null;
   // runtime 可能一次點名好幾支(NEEDS_ROUTING:「a」、「b」…):全部收進 names,句子最多列三支
   const names = [m[2]], rest = s.slice(m.index + m[0].length), re = /^\u3001\u300c([A-Za-z0-9_-]{1,64})\u300d/;
@@ -4268,6 +4268,7 @@ function trDescSegs(vis, alc) { const keep = String(vis || "").split(" · ")[0];
 function trTwVenueName(id) { return id === "capital" ? t("cap.venue") : id === "sinopac" ? t("sp.venue") : t("pres.venue"); }   // 永豐要寫永豐,不要落到統一
 function trRejectSentence(rc) {
   if (rc.code === "UPDATE_RUNNING") return t("tr.cloud.updRunning");
+  if (rc.code === "PAUSE_NOT_WRITTEN") return t("tr.startRefused");
   // 點名好幾支時最多列三支,其餘「等 N 支」(句子裡的名字寫顯示名;引號在字串裡,多的那段接在引號外)
   const ns = (rc.names && rc.names.length ? rc.names : [rc.name]).map(trDisplay), name = ns.slice(0, 3).join(t("tr.rejNameSep")), more = ns.length > 3 ? t("tr.rejMore", { n: ns.length - 3 }) : "";
   if (rc.code === "TYPE_B") return t("tr.typeB.rejected", { name, more });
@@ -5634,7 +5635,7 @@ async function trSaveStart(S, o) {
   else {
     drop();
     // 只成功一半:機器明確拒絕就講它的原因;沒送到就講啟動那步沒送到(不接「什麼都沒有改變」——金額已經存了)
-    if (!fail) fail = !half ? trErrText(S, acct, res, "start") : trKindOf(res) === "rejected" ? t("tr.reroute.half", { why: trErrText(S, acct, res, "start") }) : t("tr.reroute.halfNotSent");
+    if (!fail) fail = !half ? trErrText(S, acct, res, "start") : (trRejectCode(res && res.error) || {}).code === "PAUSE_NOT_WRITTEN" ? t("tr.reroute.halfRefused") : trKindOf(res) === "rejected" ? t("tr.reroute.half", { why: trErrText(S, acct, res, "start") }) : t("tr.reroute.halfNotSent");
   }
   if (fail && open()) o.redraw({ err: fail });
   else if (fail) { trSlotAlert(S, acct, fail, "running"); if (!acct) trAlertCode(S, res); }

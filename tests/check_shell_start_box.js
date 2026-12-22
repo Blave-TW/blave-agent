@@ -55,7 +55,7 @@ function world(o) {
     // 頁首簡化:先存金額再啟動(trAskSaveStart／trSaveStart 從原文切出來跑;下面這幾支是它們碰到的周邊)
     trReuseGoes: (n) => !(o.noGo || {})[n],   // 沿用框的「這家下得了」(真的那支在 check_shell_a1_save.js 驗);預設下得了
     trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: (n) => ((o.zones || {})[n] !== undefined ? o.zones[n] : "USDT"), trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
-    trCanonSym: (x) => x, trTwFutCanon: (x) => x, trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""), trErrText: (S, acct, res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
+    trCanonSym: (x) => x, trTwFutCanon: (x) => x, trRejectCode: new Function(["TR_REJECT_CODE_RE", "TR_UPDATE_RUNNING_RE"].map((n) => new RegExp("^const " + n + " = [^\\n]*$", "m").exec(trade)[0]).join("\n") + "\n" + fn(trade, "trRejectCode") + "; return trRejectCode;")(), trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""), trErrText: (S, acct, res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
     alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => { env.painted = (env.painted || 0) + 1; }, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
     trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.vid || (o.money === "paper" ? "paper" : o.money ? "binance" : null)), trVenueLabel: (id) => id || "", 
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
@@ -706,6 +706,10 @@ async function snapRun() {
       await w.press(); await flush();
       const err = cls(w, "cf-err");
       ok("§3.4 只成功一半、機器明確拒絕:框底「金額已存，啟動沒有成功：{機器的原因}」", !!err && /^tr\.reroute\.half \{"why":"err:start:RuntimeError: BUSY"\}$/.test(err.textContent), err && err.textContent); }
+    { // 錢包壞掉的帳戶暫停寫不進去、整台拒收(設計 ma-manage R7.8):金額已經存了,整句換掉、不外包;沒存金額的那條路照 trSendError 的一句
+      const no = { ok: false, kind: "rejected", error: "RuntimeError: PAUSE_NOT_WRITTEN: hyperliquid__a2 cannot be kept paused (OSError) — not resuming; press start again in a few seconds" }, say = async (o) => { const w = rw({ ...o, reply: (cmd) => (cmd === "resume_wait" || cmd === "resume" ? no : { ok: true }) }); if (o.shut) { w.press(); w.M.delClose(false); await flush(); return w.env.alerts.map((a) => a[0]).filter(Boolean); } await w.press(); await flush(); const e = cls(w, "cf-err"); return [w.open(), e && e.textContent]; };
+      const g = [await say({}), await say({ shut: 1 })];
+      ok("R7.8 先存金額再啟動、整台被拒(PAUSE_NOT_WRITTEN):框底、關了框的頁首都只有「金額已存，但沒有啟動成功」那一句", J(g) === J([[true, "tr.reroute.halfRefused"], ["tr.reroute.halfRefused"]]), g); }
     { const rel = []; const w = rw({ reply: () => new Promise((r) => rel.push(r)) });
       w.press(); await flush();
       ok("§3.4 等待中:主鈕轉圈「啟動中…」、〔取消〕改〔關閉〕", w.okb.cls.has("is-busy") && /tr\.starting/.test(w.okb.textContent) && $("del-cancel").textContent === "set.close" && w.env.TR.pending && w.env.TR.pending.want === "running");

@@ -11072,6 +11072,12 @@ msgstr "A strategy's currency isn't set, so there's no total."
 msgid "tr.reroute.halfNotSent"
 msgstr "Amounts saved, but trading didn’t start: the command didn’t go through."
 
+msgid "tr.startRefused"
+msgstr "Trading didn’t start, and nothing changed. Try again."
+
+msgid "tr.reroute.halfRefused"
+msgstr "Amounts saved, but trading didn’t start. Try again."
+
 msgid "tr.startUnsure"
 msgstr "Not sure yet whether trading started."
 

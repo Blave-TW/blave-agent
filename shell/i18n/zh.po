@@ -11127,6 +11127,14 @@ msgstr "有策略幣別未定，算不出合計。"
 msgid "tr.reroute.halfNotSent"
 msgstr "金額已存，啟動沒有成功：指令沒有送到。"
 
+# 整台啟動被拒(PAUSE_NOT_WRITTEN):機器先替錢包壞掉的帳戶掛暫停,寫不進去就整台照舊停著;不講原因(設計 ma-manage R7.8)
+msgid "tr.startRefused"
+msgstr "沒有啟動成功，什麼都沒有改變。再按一次試試。"
+
+# 同上,金額已經先存好:整句換掉,不外包 tr.reroute.half
+msgid "tr.reroute.halfRefused"
+msgstr "金額已存，但沒有啟動成功。再按一次試試。"
+
 # 頁首原因那一段:啟動的回條等不到或結果不明、主機還沒在跑(Wei 12-14 裁示 B4);頁首照「啟動中…」繼續等
 msgid "tr.startUnsure"
 msgstr "還不確定有沒有啟動。"

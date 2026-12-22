@@ -154,9 +154,10 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
   const h = await host.send("halt", {});
   t("簽章的 halt → ack ok、HALT 檔出現", h.ok === true && fs.existsSync(path.join(WS, "state", "HALT")));
   // 暫停並關閉部位的事件列要分得出有沒有真的開始平倉:這個 workspace 沒有 manager/flatten.py,runtime 回 halted_only → closing false
-  { const uiFile = path.join(WS, "state", "ui_events.jsonl"), ca = await host.send("close_all", {});
+  { const uiFile = path.join(WS, "state", "ui_events.jsonl"), s1 = host.stopSeq({}), ca = await host.send("close_all", {}), lateC = await host.send("resume_wait", {}, { stops: s1 });
     const ev = host.events({ days: 1 }).filter((e) => e.type === "halt_close");
     t("close_all 只掛了暫停(halted_only):事件 halt_close 帶 closing false", ca.ok === true && ca.result === "close_all=halted_only" && ev.length === 1 && ev[0].closing === false);
+    t("等版本閘時按〔暫停並關閉部位〕:close_all 自己送出去(不降成一般暫停),後到的啟動不送", ca.ok === true && lateC.error === "SUPERSEDED");
     t("closeAllStarted:started / already_running(含重開停止的前綴)才算在平倉", closeAllStarted("close_all=started") && closeAllStarted("close_all=already_running")
       && closeAllStarted("close_all=restart_stopped:started") && ["close_all=halted_only", "close_all=halted_capital_manual", "close_all=restart_stopped:nothing_closed",
         "close_all=restart_stopped:capital_manual", "", null, undefined, { x: 1 }].every((r) => !closeAllStarted(r)));
