@@ -16,6 +16,9 @@ read schedule, with Shioaji faked; nothing logs in.
 5. Pre-send read: positions only, right before place_order; after a send one positions read starts
    ORDER_SETTLE_S after it (the reconciler's snapshot_caught_up).
 6. The connect flow's last step (runtime/sinopac_connect.run_finish) pressed ten times: no query more.
+7. A failed read past QUERY_SOFT (the shipped schedule, a virtual clock): FAIL_SOON_READS retries a minute apart, then
+   every 15 minutes; a good read starts them again, a re-login does not; at QUERY_CEIL nothing is retried. No exit goes
+   on a failed read.
 
 Run: cd blave-agent && .venv/bin/python tests/check_sinopac_query_budget.py
 """
@@ -144,6 +147,7 @@ account_sinopac._bound_key = lambda: w._KEY_FP
 tw_clock.entry_hold = lambda now=None: None
 tw_clock.skew = lambda now=None: None
 w.events.emit = lambda *a, **k: 1
+_SHIPPED = dict(vars(w))  # before this file's sub-second schedule (section 7 runs the shipped one)
 w.CONFIRM_POLL_S = w.CONTRACTS_POLL_S = 0.01
 acct = types.SimpleNamespace(account_id="F0001")
 
@@ -861,6 +865,101 @@ except RuntimeError as e:
 check(err is not None and "stale" in str(err), "…a worker that stopped restamping is still stale", err)
 write_aged(10, None, None)
 check(account_sinopac.get_positions({}).get("TXF") is not None, "…an older worker's snapshot (no poll_s) reads as before")
+
+
+
+# ── 7. a failed read past QUERY_SOFT ─────────────────────────────────────────
+class Clock:
+    """One virtual clock for the worker's loop: an afternoon in under a second."""
+    t = stop_at = 0.0
+    hook = None
+
+    def time(self):
+        return self.t
+
+    monotonic = time
+
+    def sleep(self, s):
+        self.t += max(s, 0.001)
+        self.hook and self.hook()
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+class Stop:
+    def is_set(self):
+        return clock.t >= clock.stop_at
+
+    def wait(self, s=0):
+        clock.sleep(s)
+        return self.is_set()
+
+    def set(self):
+        clock.stop_at = 0
+
+
+class NetApi(Api):
+    """Holds one lot; every read raises `err` inside `spans`."""
+
+    def __init__(self, spans, err):
+        super().__init__(positions=[(near(), 1)])
+        self.spans, self.err, self.reads = spans, err, []
+
+    def list_positions(self, acct, unit=None, timeout=None):
+        self.reads.append(clock.t)
+        if any(a <= clock.t < b for a, b in self.spans):
+            raise RuntimeError(self.err)
+        return super().list_positions(acct)
+
+
+vars(w).update(_SHIPPED)
+clock = Clock()
+w.time = account_sinopac.time = vault.time = clock
+w._STOP, w.WORKSPACE = Stop(), TMP
+w.REQUEST_CHECK_S = 5.0  # the loop's pace; what it reads is scheduled in minutes
+
+
+def failing(used, spans, err="timed out"):
+    """13:20 → 17:20 on 2026-12-22 (the night session opens at 15:00), `used` queries spent from 14:10 on; the reads
+    from the first one of `spans` on (the 15:10 one without any): (the gaps between them in seconds, their times)."""
+    reset_day()
+    w._SKEW.update(at=None, off=0.0)
+    clock.t, clock.hook = day_of(2026, 12, 22, 13, 20), None
+    clock.stop_at = clock.t + 4 * 3600
+    set_count(40, day="2026-12-22")
+    jump = []
+
+    def spend():
+        if not jump and clock.t >= day_of(2026, 12, 22, 14, 10):
+            jump.append(1)
+            set_count(used, day="2026-12-22")
+    clock.hook = spend
+    holder["api"] = api = NetApi(spans, err)
+    while w._serve(dict(_c)) == w.SESSION_LOST_EXIT and clock.t < clock.stop_at:
+        pass  # its supervisor starts it again
+    got = [t for t in api.reads if t >= (spans[0][0] if spans else day_of(2026, 12, 22, 15, 10))]
+    return [round(b - a) for a, b in zip(got, got[1:])], got
+
+
+def near_s(gaps, want):
+    return len(gaps) >= len(want) and all(abs(g - x) <= 25 for g, x in zip(gaps, want))
+
+
+past = w.QUERY_SOFT + 10
+t0 = failing(past, [])[1][0]
+gaps, _ = failing(past, [(t0 - 1, t0 + 5)])
+check(near_s(gaps, [60, 900]), f"{past} spent, one read fails: the next is a minute later, then the schedule", gaps)
+gaps, _ = failing(past, [(t0 - 1, t0 + 1700)])
+check(near_s(gaps, [60, 60, 60, 900, 900]), "…no answer for 28 minutes: three retries a minute apart, then every 15 minutes",
+      gaps)
+gaps, _ = failing(past, [(t0 - 1, t0 + 5), (t0 + 900, t0 + 1100)])
+check(near_s(gaps, [60, 900, 60, 60, 60]), "…a good read, then failing again: three more", gaps)
+gaps, _ = failing(past, [(t0 - 1, t0 + 5400)], err="SessionNotEstablished")
+check(len(gaps) >= 6 and sum(g < 600 for g in gaps[:6]) <= 4,
+      "…the session lost and logged in again while it lasts: not three more each time", gaps)
+gaps, got = failing(w.QUERY_CEIL - 4, [(day_of(2026, 12, 22, 14, 45), day_of(2026, 12, 22, 23, 0))])
+check(1 <= len(got) <= 2, "…at QUERY_CEIL the retries are refused", (gaps, len(got)))
 
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)

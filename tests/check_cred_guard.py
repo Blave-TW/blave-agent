@@ -121,6 +121,17 @@ t(f"④ state/execution 讀取:{len(EXEC_ALLOW)} 條放行,含 2>/dev/null、2>&
   not [c for c in EXEC_ALLOW if at.cred_bash_denied(c)], [c for c in EXEC_ALLOW if at.cred_bash_denied(c)])
 t("④ Edit(/state/execution/**) 在每個回合的 disallowed 裡", "Edit(/state/execution/**)" in at.PROTECTED_EDIT_RULES)
 
+# ── ⑤ 舊 workspace(0.2.7 前)還會讀的 credentials/ctpro_route.json:壞掉就擋下所有台灣券商的單,連平倉也擋 ──
+ROUTE_BLOCK = [r"cat ../credentials/ctpro_route.json", r"type C:\blave-agent\credentials\ctpro_route.json",
+               r"echo x > ../credentials/ctpro_route.json", r"cd ../credentials && echo x > ctpro_route.json",
+               r"cp tmp/x.json ../credentials/CTPRO_Route.json", r"rm ../credentials/ctpro_route.json",
+               r"Set-Content ..\credentials\ctpro_route.json 'x'",
+               r"python -c \"import json; json.dump({}, open('../credentials/ctpro_route.json','w'))\""]
+t("⑤ ctpro_route.json 的 Read + Edit 規則在每個回合的 disallowed 裡",
+  all(f"{tool}({anchor}/ctpro_route.json)" in rules for tool in ("Read", "Edit")))
+t(f"⑤ ctpro_route.json:{len(ROUTE_BLOCK)} 條讀／寫／刪都擋", not [c for c in ROUTE_BLOCK if not at.cred_bash_denied(c)],
+  [c for c in ROUTE_BLOCK if not at.cred_bash_denied(c)])
+
 # 原始碼裡出現的 <券商>_vault.json／<券商>.pfx／<券商>_pfx_key.json 都要擋,帶路徑與 cd 進去不帶路徑兩種;
 # 新券商的檔名進了 code、regex 沒跟上就紅。c.pfx 是群益暫存憑證,在 capital_stage/ 底下,歸 capital_stage 那條管
 CRED_NAME_RE = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*_vault\.json|[a-z][a-z0-9_]*\.pfx|[a-z][a-z0-9_]*_pfx_key\.json)\b",

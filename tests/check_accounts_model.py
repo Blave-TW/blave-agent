@@ -11,6 +11,8 @@
   5 p(): today's path for the legacy account and a process for none, state/accounts/<id>/… and
     manager/accounts/<id>/… for a scoped one, from BLAVE_ACCOUNT when no account is given
   6 a machine with one account: reading the model writes nothing, and it is not multi-account
+  7 accounts.json there but unreadable: check_listed raises (the desktop daemon keeps its last plan), the other readers
+    answer as for a missing one; missing is fine
 
 Run: cd blave-agent && .venv/bin/python tests/check_accounts_model.py
 """
@@ -148,6 +150,28 @@ check(A.p("state/stale_share.json") == "state/accounts/okx__a3/stale_share.json"
 os.environ.pop("BLAVE_ACCOUNT")
 check(refused(A.p, "/etc/x", "okx__a3") and refused(A.p, "strategies/x", "okx__a3") and refused(A.p, "state", "okx__a3"),
       "5 anything but a state/ or manager/ file path is refused for a scoped account")
+
+# ── 7. accounts.json there but unreadable ──
+def unreadable():
+    try:
+        A.check_listed()
+    except A.AccountsUnreadable:
+        return True
+    return False
+
+
+check(A.check_listed() is True, "7 a good accounts.json: check_listed passes")
+for text, what in (("{not json", "not JSON"), ("[]", "not an object"), ('{"accounts": []}', "`accounts` not an object")):
+    write(A.ACCOUNTS_PATH, text)
+    check(unreadable() and A._listed() == {} and A.owner_of("capital") == "capital",
+          f"7 accounts.json {what}: check_listed raises AccountsUnreadable; _listed {{}}, owner_of the bare id",
+          (unreadable(), A._listed()))
+real_json = A.load_json
+A.load_json = lambda *a, **k: (_ for _ in ()).throw(PermissionError("held by another program"))
+check(unreadable() and A._listed() == {}, "7 …one that cannot be opened: the same")
+A.load_json = real_json
+os.remove(A.ACCOUNTS_PATH)
+check(A.check_listed() is True and A._listed() == {}, "7 accounts.json missing: fine")
 
 os.chdir(ROOT)
 shutil.rmtree(BASE, ignore_errors=True)
