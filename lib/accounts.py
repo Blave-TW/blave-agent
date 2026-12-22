@@ -92,6 +92,17 @@ def parse_env(path=".env"):
     return env
 
 
+def env_unreadable(path=".env"):
+    """True when .env is there but cannot be read: parse_env answers {} for that, for no file and for an empty one."""
+    try:
+        read_retry(_read_lines, path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
 def _dotenv_raw():
     import dotenv  # python-dotenv's parse and its .env search, as the callers had it
     return dotenv.dotenv_values()

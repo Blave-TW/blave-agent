@@ -482,6 +482,20 @@ rec = read(ws, "state/last_flatten.json")
 check(r.returncode == 1 and rec.get("ok") is False and rec.get("done_at") and rec.get("msg")
       and not os.path.exists(os.path.join(ws, "manager/order_errors.json")),
       "九-3 several accounts once, none bound now: not ok, no order error", (r.returncode, rec, r.stderr[-300:]))
+OLD_KEYS = "".join(f"sinopac_{k}=old\n" for k in ("api_key", "secret_key"))   # 永豐's odd-lot era: no account of this machine (lib/accounts.asleep)
+ws = make_ws("oldkeys_only", env_text=OLD_KEYS)          # …several accounts once, only those keys left (十三-2)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})
+r = press()
+rec = read(ws, "state/last_flatten.json")
+check(r.returncode == 1 and rec.get("ok") is False and rec.get("done_at") and rec.get("accounts") is None
+      and not os.path.exists(os.path.join(ws, "manager/order_errors.json")),
+      "十三-2 only 永豐's old keys left: not ok, no order error", (r.returncode, rec, r.stderr[-300:]))
+ws = make_ws("oldkeys", env_text=ENV + OLD_KEYS)          # …beside real accounts (十三-1): its flatten took the
+r = press()                                               # original account's lock, and that one was not closed
+rec = read(ws, "state/last_flatten.json")
+check(set(rec["accounts"]) == set(ACCTS) and all(rec["accounts"].values()) and not os.path.exists(os.path.join(ws, "state/accounts/sinopac"))
+      and "sinopac" not in r.stdout.split("closing each:")[-1].splitlines()[0],
+      "十三-1 永豐's old keys beside the accounts: no flatten of their own, every account ran", (r.returncode, rec, r.stdout[-300:]))
 ws = make_ws("busy1")
 held = hold("state/flatten.lock")                           # one account's own flatten running (audit ma-ui-026 八-4)
 r = press()
@@ -490,8 +504,22 @@ ran = {a for a in ACCTS if os.path.exists(os.path.join(ws, f"state/accounts/{a}/
 check(r.returncode == 1 and ran == {"binance__a2", "okx__a3"} and rec["accounts"]["binance"] is None
       and [u["venue"] for u in rec["unclosed"] if u["why"] == "not_run"] == ["binance"],
       "八-4 …one account's only: the others' flattens run, that account gets no second one (not_run)", (r.returncode, ran, rec, r.stderr[-400:]))
+errs = read(ws, "manager/order_errors.json") if os.path.exists(os.path.join(ws, "manager/order_errors.json")) else []
+check([e["exchange"] for e in errs if "was not closed by this run" in e["error"]] == ["binance"],
+      "十三-1 …and the account this run did not close leaves an order error, that one only", errs)
 for fh in held:
     fh.close()
+ws = make_ws("dies")                                        # …and one whose flatten dies before its result, whatever the reason
+with open(os.path.join(ws, "manager/flatten.py")) as f:
+    src = f.read()
+with open(os.path.join(ws, "manager/flatten.py"), "w") as f:
+    f.write(src.replace('if __name__ == "__main__":\n', 'if __name__ == "__main__":\n    if "okx__a3" in sys.argv:\n        os._exit(9)\n', 1))
+r = press()
+rec = read(ws, "state/last_flatten.json")
+errs = read(ws, "manager/order_errors.json") if os.path.exists(os.path.join(ws, "manager/order_errors.json")) else []
+check(r.returncode == 1 and rec["accounts"]["okx__a3"] is None
+      and [e["exchange"] for e in errs if "was not closed by this run" in e["error"]] == ["okx__a3"],
+      "十三-1 an account's flatten that dies without a result: an order error for it", (r.returncode, rec, errs))
 
 # ── paper beside a crypto account, both ways (coexist spec §5.1 P; Wei 12-12) ──
 # The paper account trades through its real libs (lib/order_paper, lib/account_paper; prices frozen), its
