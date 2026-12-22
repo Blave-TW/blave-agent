@@ -827,6 +827,21 @@ def format_qty(env: dict, symbol: str, qty: float, price: float = None) -> str:
     return str(int(round(lots)))
 
 
+def _check_since_back():
+    """A close sized on a read from before the user switched 群益 back from CTPro may be a second one: sNewClose=2 opens the
+    other way (統一 / 永豐 refuse it in their snapshot_caught_up)."""
+    try:
+        from lib.ctpro_route import handed_back_at, settled_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
+        return
+    if handed_back_at("capital") is None:
+        return
+    from lib.account_capital import get_query_started_at
+    if not settled_since_back("capital", get_query_started_at()):
+        raise CapitalError("the 群益 snapshot was read before the switch back from CTPro settled — not closing on "
+                           "positions that may already have changed; retry shortly")
+
+
 def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
                            client_order_id: str = None):
     """Reduce-only close, order_TEMPLATE.py's contract. `symbol` here is the
@@ -841,6 +856,7 @@ def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
     lots = int(round(float(qty)))
     if lots < 1:
         raise ValueError(f"capital: {qty} lots is below the 1-lot minimum")
+    _check_since_back()
     result = place_futures_market_order(env, alias, action, lots, intent="reduce")
     got = float(result.get("fill_qty") or 0)
     if got > lots + 1e-9:

@@ -345,6 +345,13 @@ out, err = send({"op": "start"})
 ctl.subprocess.run, ctl._run_lib = real_run, real_inline
 check(err == "PRODUCT" and route()["on"] is False and ctl._LAST["start"]["prods"] == ["TMF"],
       "4 CTPro has no group of a product handed over: PRODUCT with the product, stays off", (err, ctl._LAST.get("start")))
+ctl.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout='{"code": "OK", "rows": [], "prods": ["TMF"]}', stderr="", returncode=0)
+ctl._run_lib = REAL_RUN_LIB
+out, err = send({"op": "start"})
+ctl.subprocess.run, ctl._run_lib = real_run, real_inline
+check(err is None and route()["on"] is True and ctl._LAST["start"]["code"] == "OK" and ctl._LAST["start"]["prods"] == ["TMF"],
+      "4 the lib only reminds: the route is on, the product still told to the app", (err, ctl._LAST.get("start")))
+json.dump({**route(), "on": False}, open(cr.ROUTE_PATH, "w"))
 out, err = send({"op": "start"})
 check(err is None and route()["on"] is True and RAN[-1] == "verify", "4 verified: the route is on", (err, route()))
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "ROUTE_ON", "4 the folder cannot move while on")
@@ -436,7 +443,7 @@ FLAT["lock"] = False
 # a close starting while the lib checked: the second look right before the write
 _lib0 = ctl._run_lib
 ctl._run_lib = lambda op, venue, *said: (FLAT.__setitem__("procs", True), _lib0(op, venue, *said))[1]
-out, err = send({"op": "back"})
+out, err = send({"op": "back", "ctpro_off": True})
 check(err == "FLATTEN_BUSY" and route()["on"] is True and ctl._LAST["back"]["code"] == "FLATTEN_BUSY",
       "5 a close started during back's lib check: FLATTEN_BUSY before the route write", (err, ctl._LAST.get("back")))
 ctl._run_lib, FLAT["procs"] = _lib0, False
@@ -462,6 +469,9 @@ json.dump({**route(), "on": True, "off_at": {"president": 5.0}}, open(cr.ROUTE_P
 json.dump(_state3, open(cr.STATE_PATH, "w"))
 open(os.path.join(FOLDER, "Blave_TMF.txt"), "w").write(_file3)
 out, err = send({"op": "back"})
+check(err == "CONFIRM_OFF" and route()["on"] is True and ctl._LAST["back"]["exits"] == [],
+      "5 back while only holding: CONFIRM_OFF too, no exit named, still on", (err, ctl._LAST["back"]))
+out, err = send({"op": "back", "ctpro_off": True})
 check(err is None and route()["on"] is False and not cr.routed("capital"), "5 back: the route off, Blave sends again", (err, route()))
 check(set(route()["off_at"]) == {"capital", "president"}, "5 …another broker's switch time stays", route())
 check(send({"op": "back"}) == ({"code": "OK", "on": False}, None) and ctl._LAST["back"]["code"] == "OK",

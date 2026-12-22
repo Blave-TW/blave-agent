@@ -204,6 +204,7 @@ def flat_all(venue):
 
 
 print("== F reads that began before the write")
+PRODUCT_BLOCKS = getattr(cr, "PRODUCT_BLOCKS", None)
 for v in VENUES:
     # F1 the auditor's scenario A: +1 written, CTPro filled it, the last read is from before the write
     setup(v, 0, 1, 40)
@@ -218,7 +219,7 @@ for v in VENUES:
           f"F2 {v}: …no new read comes: not confirmed (READ_FAILED), inside the runtime's 120 s", (got, clock.t - t0))
     setup(v, 1, 1, 9000)
     broker(v, [(-9500, 1)], 50)
-    got = back(v)
+    got = back(v, "ctpro-off")
     check(got == "OK" and W["asks"] == 0, f"F5 {v}: file = book = account on a read after the write: OK, no extra query", (got, W["asks"]))
     # F6 scenario B: 〔關閉部位〕 right after a fill the last read does not show; CTPro's switch is off, the lot stays
     setup(v, 0, 1, 40)
@@ -295,6 +296,7 @@ for v in VENUES:
         return got.get("code"), got.get("prods")
     broker(v, [], 5)
     mini = (ours, "MXF", "MTX01")
+    cr.PRODUCT_BLOCKS = True
     out = []
     for rows in ([mini], [mini, (theirs, "TMF", "TM2701")],
                  [mini, (ours, "TMF", "TM2701")], [mini, (ours, "", "TM2701")], [mini, (ours, "", "TMFA7")],
@@ -329,6 +331,17 @@ for v in VENUES:
     got += [start()]
     check(got == [("PRODUCT", ["TMF"])] + [("OK", None)] * 4,
           f"F20 {v}: stopped, put right, pressed again: goes on; a table torn, not one, or not there: goes on", got)
+    cr.PRODUCT_BLOCKS = PRODUCT_BLOCKS
+    rolls(mini)
+    got = [start()]
+    rolls(mini, (ours, "TMF", "TM2701"))
+    got += [start()]
+    miss, cr.products_missing = cr.products_missing, lambda *a: 1 / 0
+    got += [start()]
+    cr.products_missing = miss
+    check(PRODUCT_BLOCKS is False and got == [("OK", ["TMF"]), ("OK", None), ("OK", None)],
+          f"F21 {v}: as shipped it only reminds: the hand-over goes on and names the product; none when it is right, or when "
+          f"the look itself fails", got)
     cr.USER_SETTLEMENT_PATH = real
     # F17 the setup in a shut market: 統一 / 永豐 are logged out and read nothing until the next session — a read that began
     # after the last close is the account (nothing fills in between); one from inside the session is not
@@ -352,7 +365,12 @@ for v in VENUES:
         setup(v, book, file, 90)
         cr.churn_due = pace
         broker(v, [(-9000, book)], 5)
-        t0, got = clock.t, back(v)
+        if book:
+            got = (back(v), file_now())
+            check(got == ("CONFIRM_OFF", file), f"B0 {v}: book {book:+d}, file {file:+d}: lots held — asked for CTPro off "
+                  f"first, nothing written", got)
+            broker(v, [(-9000, book)], 5)
+        t0, got = clock.t, back(v, *(["ctpro-off"] if book else []))
         row = cr._load_state()["TMF"]
         check(got == "OK" and file_now() == row["target"] == book and W["last"] >= row["at"] + 20 and clock.t - t0 <= 60,
               f"B1 {v}: book {book:+d}, file {file:+d} not followed: the file back at the book, a read after that, then OK",
@@ -445,7 +463,19 @@ for v in VENUES:
           f"'still there' on the read in between", (got, clock.t - t0))
     setup(v, 2, 1, 90)
     broker(v, [(-9000, 2)], 5)
-    check((back(v), back(v, "ctpro-off")) == ("CONFIRM_OFF", "OK"), f"B11 {v}: a part exit is an exit")
+    r = cr._setup_cli(["back", v])
+    check((r["code"], r["exits"], back(v, "ctpro-off")) == ("CONFIRM_OFF", ["TMF"], "OK"), f"B11 {v}: a part exit is an exit", r)
+    # holding, nothing under way: CTPro left on would buy back what Blave closes
+    for lots in (1, -2):
+        setup(v, lots, lots, 9000)
+        broker(v, [(-9500, lots)], 5)
+        r = cr._setup_cli(["back", v])
+        got = (r["code"], r["exits"], back(v, "off"), back(v, "ctpro-off"), file_now())
+        check(got == ("CONFIRM_OFF", [], "CONFIRM_OFF", "OK", lots),
+              f"B14 {v}: file, book and account all {lots:+d}: asked for CTPro off too, no exit named", got)
+    setup(v, 0, 0, 9000)
+    broker(v, [], 5)
+    check(back(v) == "OK", f"B15 {v}: file, book and account all 0: nothing to tick")
 
 print("== D the first direct close after the switch back")
 from manager import reconciler as rec  # noqa: E402
@@ -455,6 +485,21 @@ fl.time = clock
 
 def route_off(venue, ago):
     json.dump({"venue": venue, "on": False, "folder": FOLDER, "off_at": {venue: clock.t - ago}}, open(cr.ROUTE_PATH, "w"))
+
+
+def spent():
+    raise RuntimeError("capital snapshot missing")
+
+
+def capital_lib():
+    """lib/order_capital's own close, past its check: what a script that calls it gets."""
+    place, order_capital.place_futures_market_order = order_capital.place_futures_market_order, lambda *a, **k: {"status": "filled", "fill_qty": a[3]}
+    try:
+        return order_capital.close_position_partial({}, CODE["capital"], "long", 1)["executed_qty"] == 1
+    except (order_capital.CapitalError, RuntimeError):
+        return False
+    finally:
+        order_capital.place_futures_market_order = place
 
 
 def direct(venue):
@@ -478,7 +523,7 @@ def direct(venue):
     return out
 
 
-from lib import order_president  # noqa: E402
+from lib import order_capital, order_president  # noqa: E402
 for v in VENUES:
     route_off(v, 5)
     broker(v, [(-9000, 1)], 10)
@@ -506,6 +551,27 @@ for v in VENUES:
     cs._wait_since_back(v, cs.Ctx(acct=ACCT[v], env={}))
     check(direct(v) == {"reconciler": True, "flatten": True} and clock.t == t0 and not W["asks"],
           f"D5 {v}: never on CTPro: nothing waits, nothing is asked", (direct(v), clock.t - t0, W["asks"]))
+    if v == "capital":
+        # 統一 and 永豐 hold a stale read back inside the lib (snapshot_caught_up); 群益's close does the same
+        broker(v, [(-9000, 1)], 10)
+        got = [capital_lib()]
+        route_off(v, 5)
+        got += [capital_lib()]
+        clock.sleep(60)
+        got += [capital_lib()]
+        began, account_capital.get_query_started_at = account_capital.get_query_started_at, lambda: spent()
+        got += [capital_lib()]   # no read at all
+        os.remove(cr.ROUTE_PATH)
+        got += [capital_lib()]
+        account_capital.get_query_started_at = began
+        broker(v, [(-9000, 1)], 10)
+        route_off(v, 5)
+        old = cr.settled_since_back
+        del cr.settled_since_back
+        got += [capital_lib()]
+        cr.settled_since_back = old
+        check(got == [True, False, True, False, True, True], f"D9 {v}: the lib's own close: never on CTPro goes, a read from "
+              f"before the switch is refused, one after it goes, no read is refused, an older lib/ctpro_route.py stops nothing", got)
     route_off("president" if v == "capital" else "capital", 5)
     check(cr.settled_since_back(v, clock.t - 9000), f"D6 {v}: another broker's switch is not this one's")
     route_off(v, -600)
@@ -543,7 +609,7 @@ for v in VENUES:
     st = cr._load_state()
     st["TMF"].update(at=clock.t + 600, source="reconciler")
     cr._save_state(st)
-    t0, got = clock.t, back(v)
+    t0, got = clock.t, back(v, "ctpro-off")
     check(got == "OK" and clock.t - t0 <= 60 and cr.written_at("TMF") <= clock.t, f"A3 {v}: the clock set back behind the write: "
           f"counted from now on, not until it catches up", (got, clock.t - t0))
     # the setup's last look before the route goes on
