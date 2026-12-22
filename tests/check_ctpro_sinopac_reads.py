@@ -11,6 +11,10 @@ poll (_ctpro_tamper_poll) run against one virtual clock; Shioaji and CTPro are f
      nothing is asked
   E  past QUERY_HARD (`maintenance: budget`) Blave cannot see the account: a new entry is refused with the direct path's
      words, an exit and the closes' 0 are still written
+  M  the user closes or adds lots in the broker's app, long after the last write: the round loop's own trigger, the real
+     claim, book and HALT — booked / halted within one read interval + 2 minutes, on two more reads; the day's count
+  C  the day's lines while CTPro sends: CTPro's own queries (assumed per hour) taken off 700 / 900 / 990; the read
+     interval is what is left of the day over what is left of the count; slower reads first, then entries, closes last
 
 Run: cd blave-agent && .venv/bin/python tests/check_ctpro_sinopac_reads.py
 """
@@ -170,7 +174,8 @@ cr.max_lots = lambda venue, root: 10
 cr.rolling = lambda root, t: False
 pf.max_lots = None
 BOOK = {}
-pf.ledger_positions = lambda venue=None: {k: {"side": "long" if n > 0 else "short", "size": float(abs(n))} for k, n in BOOK.items() if n}
+real_ledger = pf.ledger_positions
+stub_ledger = pf.ledger_positions = lambda venue=None: {k: {"side": "long" if n > 0 else "short", "size": float(abs(n))} for k, n in BOOK.items() if n}
 
 
 def at(h, m=0, day=22):
@@ -178,9 +183,11 @@ def at(h, m=0, day=22):
 
 
 FLAG_SEEN = [0]
+json.dump({"venue": "sinopac", "on": True, "folder": FOLDER}, open(cr.ROUTE_PATH, "w"))
+SOFT, HARD, CEIL, _ = w.limits(at(9))   # the day's lines while CTPro sends (section C)
 
 
-def run(start, hours, net, plan=(), route=True, used=0):
+def run(start, hours, net, plan=(), route=True, used=0, extra=None):
     """The worker from `start` for `hours`, the reconciler polling beside it. net(t): what the broker holds. plan:
     [(time, target[, base 0])] written for CTPro. Returns the Api (its reads and query count)."""
     clock.t, clock.stop_at, clock.polled = start, start + hours * 3600, 0.0
@@ -214,6 +221,7 @@ def run(start, hours, net, plan=(), route=True, used=0):
         n = len(rows())
         while len(ROW_AT) < n:
             ROW_AT.append(clock.t)
+        extra and extra()
     clock.hook = poll
     holder["api"] = api = Api(net)
     try:
@@ -251,7 +259,7 @@ for label, net, target in (("an entry, flat", 0, 1), ("an exit, held", 1, 0)):
     burst = [t for t in after if t <= T + 960]
     late = [t for t in after if t > T + 960]
     gap = min(b - a for a, b in zip(late, late[1:]))
-    check(len(burst) <= 16 and gap >= (w.POS_HOLD_S if net else w.POS_FLAT_S) - 10,
+    check(len(burst) <= 16 and gap >= w.POS_CTPRO_MIN_S - 10,
           f"P2 {label}: {len(burst)} reads in the 16 minutes after the write, then the schedule again (≥ {gap:.0f} s apart)",
           (len(burst), gap))
 T += 420   # not next to a scheduled read
@@ -259,10 +267,10 @@ api = run(at(8, 20), 3.5, lambda t: 1 if t >= T + 4 else 0, [(T, 1)])
 burst = [t - T for t in api.reads if T < t <= T + 290]
 check(1 <= len(burst) <= 2 and 20 <= burst[0] <= 90 and not rows(),
       f"P3 CTPro follows within 4 s: seen {burst[:1]} s after the write, {len(burst)} read(s) for it, no row", (burst, rows()))
-# past QUERY_SOFT (a read every 15 minutes, none asked): time by the clock, not one minute per read
-api = run(at(8, 50), 4, lambda t: 0, [(T, 1)], used=w.QUERY_SOFT + 1)
+# past the first line (a read every 15 minutes, none asked): time by the clock, not one minute per read
+api = run(at(8, 50), 4, lambda t: 0, [(T, 1)], used=SOFT + 1)
 p2, p1 = minutes(T)
-check(p1 is not None and p1 <= 32, f"P4 past QUERY_SOFT, never followed: P1 at {p1} min, inside two or three scheduled reads", (p2, p1))
+check(p1 is not None and p1 <= 32, f"P4 past the first line, never followed: P1 at {p1} min, inside two or three scheduled reads", (p2, p1))
 
 print("== D whole days")
 flat_day = run(at(0), 24, lambda t: 0, route=False)
@@ -272,20 +280,22 @@ h0 = (held_day.queries, FLAG_SEEN[0])
 check(f0 == (130, 0), "D1 not through CTPro, flat all day: the queries of a day unchanged, no early read asked", f0)
 check(h0 == (320, 0), "D2 not through CTPro, holding all day: unchanged too", h0)
 api = run(at(0), 24, lambda t: 1, [(at(0, 1), 1)])
-check(api.queries - h0[0] <= 2, "D3 through CTPro, holding all day, one target written and met: at most 2 more", (api.queries, h0[0]))
+check(api.queries <= SOFT + 2 and api.queries + w.CTPRO_QUERIES_PER_H * 19 <= 1000, "D3 through CTPro, holding all day, one target written and met: Blave's own stop at the first line, with CTPro's under 1,000",
+      (api.queries, h0[0]))
 every3 = [(at(0) + 60 + 180 * i, 1 + i % 2) for i in range(24 * 20)]
 worst = [run(at(0), 24, lambda t, n=n: n, every3).queries for n in (0, 5)]
+print(f"     through CTPro, holding all day: {api.queries} queries")
 print(f"     worst day, flat / held: {worst} queries (without CTPro {f0[0]} / {h0[0]})")
-check(w.QUERY_SOFT <= min(worst) and max(worst) < w.QUERY_HARD - 100, "D4 a new target every 3 minutes all day, never followed: asking stops at "
-      "QUERY_SOFT, the day stays under QUERY_HARD", worst)
-api = run(at(9), 1, lambda t: 0, [(at(9, 10), 1)], used=w.QUERY_SOFT + 1)
-check(FLAG_SEEN[0] == 0 and not [t for t in api.reads if at(9, 10) < t < at(9, 14)], "D5 past QUERY_SOFT: no early read asked", api.reads)
-api = run(at(9), 1, lambda t: 0, [(at(9, 10), 1, 1)], used=w.QUERY_HARD)   # a target already in the file
-check(FLAG_SEEN[0] == 0 and api.queries <= 4, "D6 past QUERY_HARD: none, the login's confirm reads only", api.queries)
+check(SOFT <= min(worst) and max(worst) < HARD - 100, "D4 a new target every 3 minutes all day, never followed: asking stops at "
+      "the first line, the day stays under the second", worst)
+api = run(at(9), 1, lambda t: 0, [(at(9, 10), 1)], used=SOFT + 1)
+check(FLAG_SEEN[0] == 0 and not [t for t in api.reads if at(9, 10) < t < at(9, 14)], "D5 past the first line: no early read asked", api.reads)
+api = run(at(9), 1, lambda t: 0, [(at(9, 10), 1, 1)], used=HARD)   # a target already in the file
+check(FLAG_SEEN[0] == 0 and api.queries <= 4, "D6 past the second: none, the login's confirm reads only", api.queries)
 
 check(getattr(cr, "REREAD_BELOW", None) == w.QUERY_SOFT, "D7 the ask stops where the worker slows down (QUERY_SOFT)")
 
-print("== E past QUERY_HARD")
+print("== E past the second line")
 
 
 def put(target, base, source="reconciler"):
@@ -305,29 +315,29 @@ def budget(used, held):
 
 
 WORDS = "Blave 沒送出這筆單：今天查永豐帳戶的次數快到永豐一天 1,000 次的上限，新倉先暫停到明天，平倉照常"
-m = budget(w.QUERY_HARD, 0)
+m = budget(HARD, 0)
 got = put(1, 0)
 check(m == "budget" and isinstance(got, str) and WORDS in got and not os.path.exists(cr.signal_path("TMF", FOLDER)),
       "E1 the worker reads the account no more today: a new entry is not written for CTPro, said as the direct path says it", (m, got))
 check(WORDS.split("：")[1] in open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read(),
       "E2 …the direct path's own sentence (sinopac_worker)")
-m = budget(w.QUERY_HARD, 2)
+m = budget(HARD, 2)
 got = (put(3, 2), put(1, 2), put(-1, 1), put(0, 1))
 check(m == "budget" and WORDS in str(got[0]) and got[1] == 1 and WORDS in str(got[2]) and got[3] == 0,
       "E3 …an add and a flip refused, an exit and 0 written", (m, got))
 got = []
 for src in cr.USER_CLOSES:
-    budget(w.QUERY_HARD, 2)
+    budget(HARD, 2)
     guard.trip_halt("test", "user")
     guard.grant_halt_closes(src)
     got.append(put(0, 2, src))
     guard.clear_halt("test")
 check(got == [0, 0], "E4 …〔關閉部位〕 and 全部平倉 write their 0", got)
-m = budget(w.QUERY_HARD - 30, 0)
+m = budget(HARD - 30, 0)
 got = put(1, 0)
 check(m is None and got == 1, "E5 before QUERY_HARD: an entry is written", (m, got))
 from manager import reconciler as _rc  # noqa: E402
-budget(w.QUERY_HARD, 0)
+budget(HARD, 0)
 clock.t = at(14)
 w._publish(w._PUB["snap"], None, None, clock.t)   # logged out between the sessions: `closed`, the day's count still spent
 got = put(1, 0)
@@ -340,7 +350,7 @@ clock.t = at(0, 5, 23)
 w._PUB["snap"] = None   # no restamp yet
 got = put(1, 0)
 check(got == 1, "E9 the next Taipei day, the worker's snapshot still yesterday's: not refused for yesterday's count", got)
-budget(w.QUERY_HARD, 0)
+budget(HARD, 0)
 pf.own_positions_only, _ctacct = (lambda cfg: True), _rc._ctpro_acct
 got = []
 for err in (lambda: _rc._ctpro_place("sinopac", "TMF", 1, False),
@@ -352,7 +362,7 @@ for err in (lambda: _rc._ctpro_place("sinopac", "TMF", 1, False),
         got.append(pf._reject_plain(e))
 check(got == [WORDS, WORDS], "E10 through the reconciler's own place: the row and notice read as the direct path's", got)
 check(getattr(cr, "ENTRY_READS_MAX", None) == w.QUERY_HARD, "E11 the count is the worker's QUERY_HARD")
-budget(w.QUERY_HARD, 0)
+budget(HARD, 0)
 os.remove(w.OUT_PATH)
 clock.t += 120
 got = None
@@ -362,6 +372,158 @@ try:
 except Exception as e:
     got = repr(e)
 check(got == 1, "E6 no snapshot (the worker is down) is not 'past the limit': the reconciler's own gates judge that", got)
+
+print("== M lots the user closes or adds by hand")
+MONTH = account_sinopac.contract_month(NEAR)
+pf.book_venue, pf.book_ready = (lambda: "sinopac"), (lambda cfg=None: True)
+pf.own_positions_only = lambda cfg: True
+wake = getattr(rc, "_ctpro_read_wake", lambda now: False)
+
+
+def by_hand(t0, before, after, hours=1.6, start=None, used=0):
+    """The account goes `before` → `after` at t0 with nothing written since the start. (minutes until the book followed,
+    until the HALT, reads after t0 until then, queries)."""
+    got, last = {}, [0.0]
+    start = start or t0 - 3600
+    halt0 = []
+
+    def round_():
+        if wake(clock.t) or clock.t - last[0] > rc.RECONCILE_EVERY_S:
+            last[0] = clock.t
+            try:
+                rc._sinopac_get_positions(claim=True)
+            except Exception as e:
+                got.setdefault("err", repr(e)) if isinstance(e, (TypeError, NameError, AttributeError)) else None
+        if clock.t > t0:
+            if cr.book_net((pf.ledger_positions("sinopac") or {}).get("TMF")) == after:
+                got.setdefault("book", clock.t)
+            if guard.halted():
+                got.setdefault("halt", clock.t)
+        elif guard.halted():
+            halt0.append(clock.t)
+    pf.ledger_positions, pf.time = real_ledger, clock
+    for p in ("manager/orders.jsonl", pf._ACCOUNT_SHORT_PATH):
+        os.path.exists(p) and os.remove(p)
+    pf._rebase_ledger_symbol("TMF", "sinopac", {MONTH: float(before)} if before else {})
+    rc._CTPRO_WOKEN = set()
+    try:
+        rc._CTPRO_RECOUNT = [None]
+        api = run(start, hours, lambda t: after if t >= t0 else before, [(start + 60, before, before)], used=used, extra=round_)
+    finally:
+        pf.ledger_positions, pf.time = stub_ledger, _time
+        guard.clear_halt("test")
+    seen = got.get("halt" if abs(after) > abs(before) else "book")
+    if halt0 or got.get("err"):
+        print("     !", halt0[:1], got.get("err"))
+    return (seen and round((seen - t0) / 60, 1), len([t for t in api.reads if t0 <= t <= (seen or 1e12)]), api)
+
+
+pace = lambda t: 0   # noqa: E731 — the count a day at the planned pace has spent by t
+if hasattr(w, "limits"):
+    json.dump({"venue": "sinopac", "on": True, "folder": FOLDER}, open(cr.ROUTE_PATH, "w"))
+    pace = lambda t: int(w.limits(t)[0] * (1 - w._session_left(t)[0] / w._session_left(t)[1]))  # noqa: E731
+for label, before, after in (("closed by hand, held", 1, 0), ("one of two closed by hand", 2, 1), ("a lot added, held", 1, 2),
+                             ("a lot opened by hand, flat", 0, 1)):
+    worst = [by_hand(at(10, m), before, after, start=at(8, 26), hours=2.6, used=pace(at(8, 26))) for m in (7, 9, 11)]
+    mins, reads = [x[0] for x in worst], [x[1] for x in worst]
+    check(None not in mins and max(mins) <= 7.5, f"M1 {label}: booked / HALT at {mins} min (≤ 7.5)", mins)
+    check(max(reads) <= 3, f"M2 …on {reads} reads: the first one off, two more", reads)
+t0 = at(16, 40)
+mins, n, api = by_hand(t0, 1, 2, start=at(14, 44), hours=6, used=pace(at(14, 44)))
+later = [t for t in api.reads if t > t0 + mins * 60 + 30] if mins else []
+check(mins and min(b - a for a, b in zip(later, later[1:])) >= getattr(w, "POS_CTPRO_MIN_S", 1e9) - 10,
+      "M3 halted and left as it is: no more early reads for it", later[:4])
+check("wake_due or ctpro_wake or _ctpro_read_wake(" in open(rc.__file__, encoding="utf-8").read()
+      and cr.REFRESH_CLOSE == w.REFRESH_CLOSE, "M4 the reconciler's own loop runs its round on that trigger; the flag's word is one")
+
+print("== C the day's lines while CTPro sends")
+json.dump({"venue": "sinopac", "on": True, "folder": FOLDER}, open(cr.ROUTE_PATH, "w"))
+R = w.CTPRO_QUERIES_PER_H
+share = R * 19   # Tue–Fri: 00:00–05:00, 08:45–13:45, 15:00–24:00
+check(w.limits(at(0)) == (700 - share, 900 - share, 990 - share, 1000) and w.limits(at(9))[:3] == w.limits(at(23, 59))[:3],
+      f"C1 all three lines down by CTPro's day ({R} an hour x 19 h), the same all day", (w.limits(at(0)), w.limits(at(23, 59))))
+check(w.limits(at(0, day=26))[0] == 700 - R * 5 and w.limits(at(0, day=21))[0] == 700 - R * 14,
+      "C2 a Saturday counts its 5 hours, a Monday its 14", (w.limits(at(0, day=26)), w.limits(at(0, day=21))))
+check(w.limits(at(12))[3] == 1000 - R * 8.25 and w.limits(at(23, 59))[3] >= w.limits(at(23, 59))[2],
+      "C3 a close's reads stop last: at 1,000 less what CTPro has used by now, not its whole day", w.limits(at(12)))
+e = [w.cadence(h, u, at(0, 0))[0] for h, u in ((True, 0), (False, 0), (True, w.limits(at(0))[0]), (True, w.limits(at(0))[1]))]
+check(w.POS_CTPRO_MIN_S <= e[0] <= w.POS_HOLD_S and e[1] <= w.POS_HOLD_S and e[2:] == [w.POS_SOFT_S, None],
+      "C4 the interval from what is left: held and flat no slower than 5 minutes at the planned pace, 15 minutes past the "
+      "first line, none past the second", e)
+check(w.cadence(True, 100, at(9))[0] < w.cadence(True, 200, at(9))[0] and w.cadence(True, 0, at(22))[0] == w.POS_CTPRO_MIN_S,
+      "C5 more spent, slower; much left near the end of the day: no faster than POS_CTPRO_MIN_S",
+      (w.cadence(True, 100, at(9)), w.cadence(True, 200, at(9)), w.cadence(True, 0, at(22))))
+was = w.CTPRO_QUERIES_PER_H
+w.CTPRO_QUERIES_PER_H = 200
+check(w.limits(at(0))[0] > 0 and w.limits(at(0))[1] >= 300, "C6 a rate that would take all of it: Blave keeps a share", w.limits(at(0)))
+w.CTPRO_QUERIES_PER_H = was
+stock = (w.QUERY_SOFT, w.QUERY_HARD, w.QUERY_CEIL, w.QUERY_STOP)
+got = []
+for route in ({"venue": "capital", "on": True}, {"venue": "sinopac", "on": False}, None, {"venue": "sinopac", "on": True, "x": 1}):
+    if route is None:
+        os.remove(cr.ROUTE_PATH)
+    else:
+        json.dump(route, open(cr.ROUTE_PATH, "w"))
+    got.append(w.limits(at(12)))
+check(got[:3] == [stock] * 3 and got[3] != stock, "C7 another broker's route, off, no route: 700 / 900 / 990 / 1,000", got)
+open(cr.ROUTE_PATH, "w").write("{broken")
+check(w.limits(at(12)) == got[3], "C8 a route file caught mid-write: the last answer stands", w.limits(at(12)))
+json.dump({"venue": "sinopac", "on": False, "off_at": {"sinopac": at(11)}}, open(cr.ROUTE_PATH, "w"))
+back = (w.limits(at(12)), w.limits(at(12, day=23)), w.cadence(True, 0, at(12)))
+check(back[0] == got[3] and back[1] == stock and back[2][0] == w.POS_HOLD_S,
+      "C9 switched back today: CTPro's queries still count today, the plain schedule; the next day the plain lines", back)
+soft, hard, ceil, stop = got[3]
+
+
+def lines_day(used, plan=(), t0=at(9), hours=0.6, net=lambda t: 0, flag=None):
+    api = run(t0, hours, net, plan, used=used, extra=flag)
+    return api, json.load(open(w.OUT_PATH))
+
+
+api, snap = lines_day(hard)
+got = put(1, 0)
+check(snap.get("maintenance") == "budget" and WORDS in str(got) and hard < w.QUERY_HARD,
+      f"C10 at the lowered line ({hard}): no scheduled read, a new entry refused in the same words", (snap.get("maintenance"), got))
+api, snap = lines_day(hard - 30)
+got = put(1, 0)
+check(got == 1 and snap.get("maintenance") is None, "C11 before it: written", got)
+seen = []
+
+
+def ask(close):
+    seen.clear()
+
+    def f():
+        if clock.t >= at(9, 20) and not seen:
+            seen.append(clock.t)
+            cr.request_refresh("sinopac", close=close)
+    return f
+
+
+n = [len([t for t in lines_day(hard + 20, flag=ask(c))[0].reads if t >= at(9, 20)]) for c in (True, False)]
+check(n == [1, 0], "C12 past it a close's own read is still made (the 0 confirmed), an ordinary ask is not", n)
+api, _ = lines_day(ceil - 4, flag=ask(True))   # the login's own four reads reach the third line
+check(len([t for t in api.reads if t >= at(9, 20)]) == 1, "C13 …past the third line too, up to the last one", api.reads)
+
+
+def back_at(t_off):
+    def f():
+        if t_off <= clock.t and json.load(open(cr.ROUTE_PATH)).get("on"):
+            json.dump({"venue": "sinopac", "on": False, "off_at": {"sinopac": clock.t}}, open(cr.ROUTE_PATH, "w"))
+    return f
+
+
+got = [[round(t - at(9, 20)) for t in lines_day(u, flag=back_at(at(9, 20)))[0].reads if t >= at(9, 20)] for u in (0, hard + 20)]
+check([g[:1] and 20 <= g[0] <= 35 for g in got] == [True, True] and min(got[0][1:] or [900]) >= 600 and len(got[1]) == 1,
+      "C14 switched back to Blave Direct: one read right after it settles, past the second line too (no direct close goes on "
+      "an older one)", got)
+json.dump({"venue": "sinopac", "on": True, "folder": FOLDER}, open(cr.ROUTE_PATH, "w"))
+open(w.COUNT_PATH, "w").write("{broken")
+w._COUNT.clear()
+clock.t = at(20)
+q = w.queries_today(clock.t)
+check(q["total"] == hard < w.limits(clock.t)[3], "C15 the count file unreadable: counted as the lowered line, a close still reads", q)
+os.remove(w.COUNT_PATH)
 
 print(f"\ncheck_ctpro_sinopac_reads: {red} FAILED" if red else "\ncheck_ctpro_sinopac_reads: all ok")
 sys.exit(1 if red else 0)

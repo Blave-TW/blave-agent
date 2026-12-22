@@ -137,7 +137,7 @@ for v in VENUES:
                                       else W["snap"])
     importlib.import_module(f"lib.order_{v}")._request_snapshot_refresh = ask
 account_sinopac._settled_snapshot = lambda: W["snap"]
-_real_request, cr.request_refresh = getattr(cr, "request_refresh", None), lambda venue: ask()
+_real_request, cr.request_refresh = getattr(cr, "request_refresh", None), lambda venue, close=False: ask()
 
 # ── the book and the rows ────────────────────────────────────────────────────
 BOOK, ZEROED, ROWS = {}, [], []

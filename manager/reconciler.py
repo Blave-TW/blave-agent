@@ -538,10 +538,21 @@ def _ctpro_tamper_poll():
 
 
 _CTPRO_REREAD_AT = [0.0]
+_CTPRO_RECOUNT = [None]   # the count already asked for: one ask per read of it
 
 
 def _ctpro_reread(ctpro_route, venue):
-    """Ask 永豐's worker for an early account read while CTPro has a fresh target to fill (lib/ctpro_route.reread_due)."""
+    """Ask 永豐's worker for an early account read: CTPro has a fresh target to fill (lib/ctpro_route.reread_due), or a
+    read did not match and the two that settle it are due (recount_due)."""
+    recount = getattr(ctpro_route, 'recount_due', None)   # a half-updated workspace's lib lacks it
+    try:
+        due_for = recount and recount(importlib.import_module(f"lib.account_{venue_of(venue)}"))
+        if due_for and due_for != _CTPRO_RECOUNT[0]:
+            _CTPRO_RECOUNT[0] = due_for
+            ctpro_route.request_refresh(venue)
+            return
+    except Exception as e:  # never the loop's reason to fail; the scheduled reads go on
+        logging.debug(f"[reconciler] CTPro recount read not asked ({type(e).__name__})")
     due = getattr(ctpro_route, 'reread_due', None)   # a half-updated workspace's lib lacks it
     now = time.time()
     if due is None or 0 <= now - _CTPRO_REREAD_AT[0] < ctpro_route.REREAD_EVERY_S:
@@ -933,6 +944,34 @@ def _ctpro_wake(now, fired):
         return False, set()
     ripe = {d for d in dues if d <= now} - fired
     return bool(ripe), (fired & set(dues)) | ripe
+
+
+_CTPRO_WOKEN = set()   # the (read, second look) a round already ran for
+
+
+def _ctpro_read_wake(now):
+    """永豐 through CTPro: run a round now — each new account read that is off Blave's book (the claim runs in rounds
+    only, and a heartbeat is 5 minutes: three reads a minute apart would still take a quarter of an hour), and once more
+    for the write-off's second look (lib/portfolio.note_account_short). A read at the book starts none."""
+    try:
+        from lib import ctpro_route
+        from lib import portfolio as pf
+        if not os.path.exists(ctpro_route.ROUTE_PATH) or not ctpro_route.book_on(_ctpro_acct(venue_traits.SINOPAC)):
+            return False
+        from lib import account_sinopac as acct
+        began = acct.get_query_started_at()
+        key = (began, any(pf.account_short_pending(r) for r in ctpro_route.ROOTS))
+        if key in _CTPRO_WOKEN:
+            return False
+        rows = ctpro_route.read_positions(acct, {})
+        ledger = pf.ledger_positions(_ctpro_acct(venue_traits.SINOPAC)) or {}
+        if all(ctpro_route.account_net(rows, r) == ctpro_route.book_net(ledger.get(r)) for r in ctpro_route.ROOTS):
+            return False
+    except Exception:  # unreadable now: the heartbeat round reads it and says so
+        return False
+    _CTPRO_WOKEN.clear()
+    _CTPRO_WOKEN.update({(began, False), key})
+    return True
 
 
 def _ctpro_place(venue, root, requested, reduce_only):
@@ -5021,7 +5060,7 @@ if __name__ == '__main__':
         if wake_due:
             _entry_wake_at = None  # an entry held for the session: its round at the open, not up to a heartbeat later
         ctpro_wake, _ctpro_fired = _ctpro_wake(time.time(), _ctpro_fired)
-        wake_due = wake_due or ctpro_wake
+        wake_due = wake_due or ctpro_wake or _ctpro_read_wake(time.time())
 
         if changed or force_next or heartbeat_due or wake_due:
             logging.info(f"State changed: {changed} — running reconciliation")

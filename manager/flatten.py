@@ -1104,12 +1104,8 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
             errors += 1
     if not written:
         return errors
-    try:
-        order = importlib.import_module(f"lib.order_{venue_of(vid)}")
-        refresh = getattr(order, "_request_snapshot_refresh", None)
-    except Exception:
-        refresh = None
-    left = ctpro_route.wait_flat(lambda: ctpro_route.read_account(acct, env), written, refresh=refresh)
+    left = ctpro_route.wait_flat(lambda: ctpro_route.read_account(acct, env), written,
+                                 refresh=lambda: ctpro_route.request_refresh(vid, close=True))
     for root in written:
         if root not in left:
             closed_symbols.add(root)

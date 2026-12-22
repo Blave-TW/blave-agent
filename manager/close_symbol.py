@@ -870,14 +870,11 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
         _record_order_error(root, venue, f"close_symbol: {root} 沒寫進 CTPro 的訊號檔，沒有平。")
         return NOT_WRITTEN if paused else FAILED
     print(f"{root}: CTPro told to hold 0 — waiting for the account")
-    try:
-        refresh = getattr(importlib.import_module(f"lib.order_{venue_of(venue)}"), "_request_snapshot_refresh", None)
-    except Exception:
-        refresh = None
     # paused: the HALT is what keeps the reconciler from writing the members' target back over this 0 —
     # lifted mid-wait (啟動下單 from the tray, an agent removing state/HALT), the wait ends and says so (audit S23)
     lifted = (lambda: not guard.halted()) if paused else None
-    left = ctpro_route.wait_flat(lambda: ctpro_route.read_account(acct, env), [root], refresh=refresh, stop=lifted,
+    left = ctpro_route.wait_flat(lambda: ctpro_route.read_account(acct, env), [root], stop=lifted,
+                                 refresh=lambda: ctpro_route.request_refresh(venue, close=True),
                                  grace_s=PAUSED_WAIT_S if paused else None)
     if root not in left:
         zero_ledger_symbols({root}, venue=venue)

@@ -262,7 +262,7 @@ def _gates(venue, root, base, target, source):
             _check_reads_left(venue, fields)
 
 
-ENTRY_READS_MAX = 900    # = sinopac_worker.QUERY_HARD
+ENTRY_READS_MAX = 900    # = sinopac_worker.QUERY_HARD; the snapshot's `hard` while CTPro sends (sinopac_worker.limits)
 
 
 def _check_reads_left(venue, fields):
@@ -276,7 +276,8 @@ def _check_reads_left(venue, fields):
     try:
         acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}")
         used = load_json(acct._SNAPSHOT, encoding="utf-8").get("queries") or {}
-        spent = used.get("date") == str(datetime.fromtimestamp(time.time(), TAIPEI).date()) and used["total"] >= ENTRY_READS_MAX
+        today = str(datetime.fromtimestamp(time.time(), TAIPEI).date())
+        spent = used.get("date") == today and used["total"] >= used.get("hard", ENTRY_READS_MAX)
     except Exception:
         return
     if spent:
@@ -1379,11 +1380,15 @@ def refresh_flag(venue):
     return os.path.join(_WS, "state", f"{venue_traits.venue_of(venue)}_refresh")
 
 
-def request_refresh(venue):
-    """Ask `venue`'s worker for an early read. It reads by its own rules: 永豐's daily query limits stay the worker's."""
+REFRESH_CLOSE = "close"   # = sinopac_worker.REFRESH_CLOSE
+
+
+def request_refresh(venue, close=False):
+    """Ask `venue`'s worker for an early read. It reads by its own rules: 永豐's daily query limits stay the worker's.
+    `close`: a close, or the way back to closing directly, waits for it — 永豐's worker makes that one last."""
     try:
-        with open(refresh_flag(venue), "w"):
-            pass
+        with open(refresh_flag(venue), "w", encoding="utf-8") as f:
+            f.write(REFRESH_CLOSE if close else "")
         os.utime(refresh_flag(venue), None)   # 群益 / 統一 time the read from the mtime
     except OSError:
         pass
@@ -1391,7 +1396,8 @@ def request_refresh(venue):
 
 REREAD_EVERY_S = 60       # an early read of the account at most this often …
 REREAD_FOR_S = 900        # … and only this long after a target was written: ≤ 15 of them per write
-REREAD_BELOW = 700        # … while the day is under this many queries (= the worker's QUERY_SOFT; 永豐 allows 1,000)
+REREAD_BELOW = 700        # … while the day is under this many queries (= the worker's QUERY_SOFT; the snapshot's
+                          # `soft` while CTPro sends, sinopac_worker.limits)
 
 
 def reread_due(venue, acct, env, now=None):
@@ -1403,8 +1409,9 @@ def reread_due(venue, acct, env, now=None):
     snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
     if not isinstance(snap, dict) or snap.get("maintenance") or not (snap.get("poll_s") or 0) > REREAD_EVERY_S:
         return False
-    used, began = (snap.get("queries") or {}).get("total"), snap.get("query_started_at")
-    if not isinstance(used, int) or used >= REREAD_BELOW or not isinstance(began, (int, float)) \
+    count, began = snap.get("queries") or {}, snap.get("query_started_at")
+    used = count.get("total")
+    if not isinstance(used, int) or used >= count.get("soft", REREAD_BELOW) or not isinstance(began, (int, float)) \
             or now - began < REREAD_EVERY_S:
         return False
     waiting = {r: x for r, x in _load_state().items() if r in ROOTS and isinstance(x, dict)
@@ -1416,6 +1423,32 @@ def reread_due(venue, acct, env, now=None):
         return True
     rows = read_positions(acct, env)
     return any(account_net(rows, r) != x["target"] for r, x in waiting.items())
+
+
+RECOUNT_FOR_S = 300       # a count still open this long after its first read is left to the schedule
+
+
+def recount_due(acct, now=None):
+    """(root, since, reads) of an odd read claim_step is counting that the next read is due for: the account did not match
+    once, and the ODD_READS over ODD_MIN_S that settle it are asked for now, not waited for at 永豐's 5–15 minutes. None:
+    nothing to ask, the last read is not judged yet, not 永豐 (no other snapshot has `queries`), or its day is spent."""
+    now = time.time() if now is None else now
+    snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else None
+    count = snap.get("queries") if isinstance(snap, dict) else None
+    if not isinstance(count, dict) or count.get("total", 0) >= count.get("hard", ENTRY_READS_MAX):
+        return None
+    began = float(snap.get("query_started_at") or 0)
+    for root, row in _load_state().items():
+        odd = row.get("odd") if root in ROOTS and isinstance(row, dict) else None
+        reads = odd.get("reads") if isinstance(odd, dict) else None
+        if not reads or began > reads[-1]:
+            continue
+        since = float(odd.get("since") or reads[0])
+        if len(reads) >= ODD_READS and reads[-1] - since >= ODD_MIN_S:
+            continue
+        if ODD_MIN_S * min(len(reads), ODD_READS - 1) / (ODD_READS - 1) <= now - since <= RECOUNT_FOR_S:
+            return root, since, len(reads)
+    return None
 
 
 def _shut_since(began):
@@ -1952,7 +1985,7 @@ def _current_account(venue, acct, env, op, leaving=(), until=None, after=None):
         ats = [start if op == "check" else written_at(r) for r in ROOTS]
         ats = [None if at is None else at - SETTLE_S for at in ats]   # no order of CTPro's to settle
     since = max((at for at in ats if at is not None), default=None)
-    ask, deadline = _asker(lambda: request_refresh(venue)), time.monotonic() + FRESH_WAIT_S
+    ask, deadline = _asker(lambda: request_refresh(venue, close=op == "back")), time.monotonic() + FRESH_WAIT_S
     deadline = deadline if until is None else min(deadline, until)
     while True:
         rows, began = read_account(acct, env)
@@ -2116,7 +2149,7 @@ def settled_since_back(venue, began):
 
 def wait_since_back(venue, acct, env):
     """manager/close_symbol before a direct close: waits up to FRESH_WAIT_S for that read, then NoFreshRead."""
-    ask, deadline = _asker(lambda: request_refresh(venue)), time.monotonic() + FRESH_WAIT_S
+    ask, deadline = _asker(lambda: request_refresh(venue, close=True)), time.monotonic() + FRESH_WAIT_S
     while handed_back_at(venue) is not None:
         began = read_account(acct, env)[1]
         if settled_since_back(venue, began):
