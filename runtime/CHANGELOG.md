@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **統一解除、換帳號時刪掉舊讀數(spec president-start-closed-window-2026-12-21 A 批;配合 blave-agent `lib/president_worker`)**:`drop_vault`、電腦版 `_local_cert` 換帳號(worker 停下之後、綁定成功才刪)、雲端 `_divert` 換帳號都刪 `state/president_account.json` 與 `state/president_probe.json`;同帳號重綁與綁定失敗不刪。新 lib 在收盤時段會把確認登入的讀數當第一份快照,所以這版 runtime 要先到或同時到,不能 lib 先到。測試 `tests/check_president_local.py` 3c、9,`tests/check_president_connect.py` 1、2。
+
 ## 1.1.201 — 2026-12-22
 
 - **`portfolio_reporter` 回報永豐每日查帳次數**:`sinopac_connect.queries` 帶 `state/sinopac_query_count.json` 最近兩個台北日的 `{margin, positions}`(worker 隨根 VERSION 2026-12-21-x 開始計數;營業員規定一天超過 1,000 次關 API)。api 原樣存進 `agent:portfolio`,不需改 api;檔案不在就不帶。
