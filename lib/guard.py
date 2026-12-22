@@ -279,9 +279,7 @@ def revoke_relayed_passes():
     for account, ts in list(_relayed.items()):
         path = f"state/accounts/{account}/close_all_pass.json"
         try:
-            with open(path) as f:
-                ours = json.load(f).get("ts") == ts
-            if ours:
+            if load_json(path).get("ts") == ts:
                 os.remove(path)
         except (OSError, ValueError, AttributeError):
             pass
