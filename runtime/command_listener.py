@@ -8025,6 +8025,13 @@ def _launch_flatten(prefix, argv=()):
                 pass
         _kick_when_flatten_exits(proc, _flatten_account(argv))
         return prefix + "started"
+    if platform.system() == "Windows":
+        # Start-Process opens the output files itself, and one account's flatten may still be writing its own when the
+        # whole machine's starts: a name each, or the second might not start (audit ma-ui-026 九-5). Not
+        # _flatten_account: it does not name the original account.
+        argv = list(argv)
+        own = argv[argv.index("--account") + 1] if "--account" in argv else "venues" if "--venues" in argv else None
+        log_path = os.path.join(WORKSPACE, "state", f"flatten.{own}.log") if own else log_path
     if platform.system() == "Windows" and _capital_admin_scope(argv):
         try:
             _launch_flatten_as_admin(argv, log_path, child_env)
@@ -8870,6 +8877,20 @@ def _halt_lift_audit(close_id):
     guard.audit("halt_cleared", source="close_then_unbind", close_id=close_id, why="market_closed")
 
 
+def _unbind_result(marker, last):
+    """The finished or running result this unbind waits for, or None. A plain close-all pressed before the tick read
+    it wrote its own record over it, with that verdict along as `prior` (flatten.py _carry_prior): then both have to
+    say flat — the later run closed the same book again and does no re-read of the account itself."""
+    rid = marker.get("request_id")
+    if not last or last.get("request_id") == rid:
+        return last or None
+    prior = last.get("prior")
+    if last.get("request_id") is not None or not isinstance(prior, dict) or prior.get("request_id") != rid:
+        return None
+    return {**last, "request_id": rid, "ok": last.get("ok") is True and prior.get("ok") is True,
+            "unconfirmed": [*(last.get("unconfirmed") or []), *(prior.get("unconfirmed") or [])]}
+
+
 def unbind_after_close_tick():
     """Advance a waiting close_then_unbind. Called from the command thread (cloud run(), desktop
     daemon loop), where the dispatch it shares cwd swaps with runs too. Cheap when nothing
@@ -8889,9 +8910,10 @@ def unbind_after_close_tick():
     acct = marker.get("account")   # one account's (_cmd_account_close_then_unbind): its own result and lock
     if acct:
         busy = lambda: _account_flatten_busy(acct)  # noqa: E731
-        reread = lambda: _small_doc(_account_last_flatten_path(acct))  # noqa: E731
+        reread = lambda: _unbind_result(marker, _small_doc(_account_last_flatten_path(acct)))  # noqa: E731
     else:
-        busy, reread = _flatten_already_running, _read_last_flatten
+        busy = _flatten_already_running
+        reread = lambda: _unbind_result(marker, _read_last_flatten())  # noqa: E731
     last = reread()
     if not last or last.get("request_id") != marker.get("request_id"):
         if now - float(marker.get("at") or 0) < _UNBIND_START_GRACE_S or flatten_running():

@@ -146,9 +146,19 @@ third.wait()
 
 # ── 4. alone, it runs to the end ───────────────────────────────────────────
 touched.clear()
+check(flatten.flatten() is False, "no exchange read at all: never reported as success (audit ma-ui-026 九-3)")
+touched.clear()
+flatten._LOCK = None
+# one venue, flat (the has_account / has_order probes are cwd-relative)
+flatten._read_env = lambda *a, **k: touched.append("env") or {"BINANCE_API_KEY": "not-a-real-key"}
+os.makedirs(os.path.join(WS, "lib"), exist_ok=True)
+for _f in ("account_binance.py", "order_binance.py"):
+    open(os.path.join(WS, "lib", _f), "w").close()
+_real_importlib = flatten.importlib
+flatten.importlib = types.SimpleNamespace(import_module=lambda name: types.SimpleNamespace(get_positions=lambda env: []))
 check(flatten.flatten() is True, "a lone flatten runs and reports success")
-# no venue bound → nothing to zero (the book is zeroed per venue); the work is the
-# env read and the in-flight wait, both after the lock
+flatten.importlib = _real_importlib
+# nothing open → nothing to zero; the work is the env read and the in-flight wait, both after the lock
 check("inflight" in touched and "env" in touched,
       f"...having actually done the work ({touched})")
 # 29026 2026-09-24: the closes were sold at 03:51:41 and the page showed them as

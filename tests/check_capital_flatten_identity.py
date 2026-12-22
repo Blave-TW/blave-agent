@@ -23,6 +23,7 @@ Run: cd blave-agent && python3 tests/check_capital_flatten_identity.py
 import ast
 import json
 import os
+import re
 import sys
 import tempfile
 import types
@@ -727,6 +728,17 @@ n_pop = len(popens)
 ack = cl._in_workspace(cl._cmd_close_all, {})
 check(ack == "close_all=started" and len(popens) == n_pop + 1 and "powershell" in popens[-1][0],
       f"the Administrator task refused: started as today instead (群益 then recorded manual) ({ack})")
+# two flattens at once on cloud Windows (one account's, then the whole machine's): Start-Process may not open a file
+# another one writes to, so each has its own (audit ma-ui-026 九-5)
+outs = []
+for argv in (("--account", "okx__a2", "--close-id", "ca1"), ("--account", "binance", "--close-id", "ca1"),
+             ("--venues", "okx", "--request-id", "r1", "--close-id", "ca1"), ("--close-id", "ca2")):
+    cl._launch_flatten("", argv)
+    outs.append(re.findall(r"-RedirectStandard(?:Output|Error) '([^']+)'", popens[-1][0][-1]))
+flat_outs = [o for pair in outs for o in pair]
+check(len(flat_outs) == 8 == len(set(flat_outs)) and all(os.path.dirname(o) == os.path.join(WS, "state") for o in flat_outs)
+      and outs[-1] == [os.path.join(WS, "state", "flatten.log") + e for e in (".out", ".err")],
+      f"cloud Windows: one account's, one venue's and the whole machine's flatten each write their own output files ({outs})")
 _cc.run_detached_as_administrator, _cc.drop_task = _real_run, _real_drop
 cl.platform.system, cl._log = _real_platform, _real_log
 pr.CAPITAL_ADMIN_FLATTEN_ON = False
