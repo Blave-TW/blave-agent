@@ -346,13 +346,12 @@ def _precheck(account, can_add=None):
     """The bind's refusals a machine can tell before a key exists (§3.9 B), so nothing is left on chain. Returns the
     main address a renewal must keep (None for a new account). `can_add`: the api says this user may hold more than
     one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one). Only true
-    passes on the desktop; on a cloud machine an entry without it, from an api before can_add, is left to the rest."""
+    passes; not there = no."""
     cl = _cl()
     rows = cl._account_rows()
     bound = {a for a, r in rows.items() if r.get("bound")}
     if account == "new":
-        if can_add is not True and (can_add is False or _local()) and {
-                a for a in bound if cl.venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
+        if can_add is not True and {a for a in bound if cl.venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
             raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
         if bound:
             if not cl._accounts_platform_open():
@@ -965,13 +964,22 @@ def _local_finish(agent, meta, phase, code=None):
     return dict(_LOCAL["done"][agent], phase=phase)
 
 
+def _bound_reply(pub, agent):
+    """Bound, with the account the public record has for this key; left out when it has none — the app deletes the
+    older key of the account it is told, so one is never guessed."""
+    row = pub["keys"].get(agent)
+    account = row.get("account") if isinstance(row, dict) else None
+    ok = isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)
+    return {"phase": "bound", "account": account} if ok else {"phase": "bound"}
+
+
 def _local_status(agent):
     pub = read_public()
     meta = pub["pending"].get(agent)
     if not isinstance(meta, dict):
         if agent in _LOCAL["done"]:
             return dict(_LOCAL["done"][agent])
-        return {"phase": "bound"} if agent in _LOCAL["vault"]["keys"] else {"phase": "expired"}
+        return _bound_reply(pub, agent) if agent in _LOCAL["vault"]["keys"] else {"phase": "expired"}
     entry = _read_vault()["pending"].get(agent)
     if not isinstance(entry, dict):   # the daemon restarted: its pending key is gone
         return _local_finish(agent, meta, "expired")
@@ -1035,16 +1043,22 @@ def _local_stored(agent):
             if agent not in read_public()["pending"]:
                 _discard_key(agent)
             return _local_finish(agent, meta, "refused", _refused_code(e))
-    account = (out.get("account") if isinstance(out, dict) else None) or (HL if meta.get("account") == "new"
-                                                                          else meta.get("account"))
-    _LOCAL["done"][agent] = {"phase": "bound", "account": account}
+    account = out.get("account") if isinstance(out, dict) else None
+    if account:
+        reply = {"phase": "bound", "account": account}
+    else:
+        try:
+            reply = _bound_reply(read_public(), agent)
+        except (OSError, ValueError):   # .env names it all the same: the respawn below still has to run
+            reply = {"phase": "bound"}
+    _LOCAL["done"][agent] = reply
     cb = _LOCAL["on_secrets"]
     if cb:
         try:   # a reconciler got its line at spawn: the new key needs a new one
-            cb(account)
+            cb(reply.get("account"))
         except Exception as e:
             cl._log(f"hyperliquid reconciler respawn failed ({type(e).__name__})")
-    return {"phase": "bound", "account": account}
+    return dict(reply)
 
 
 def _local_secrets(blobs):
