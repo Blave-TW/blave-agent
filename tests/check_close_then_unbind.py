@@ -684,11 +684,24 @@ for ledger in (False, True):
           and any("close-all" in str(e.get("error")) for e in errs) and os.path.exists(path("state", "HALT")),
           f"一個帳戶、金鑰檔讀不到(帳本 {ledger})→ ok=false、寫一筆下單錯誤、暫停留著 ({lf}, {errs})")
 
-# …the file reads and names no exchange: there is no position to speak of → ok false, but no order error (P1);
-#    a venue bound there and not read (keys without its libs) still is one
-for tag, text, want in (("沒綁任何交易所", "blave_api_key=not-a-real-key\nDATA_FRED_API_KEY=not-a-real-key\n", False),
-                        ("有綁、但沒有它的檔", "NOLIBX_API_KEY=not-a-real-key\n", True), ("金鑰檔不見了", None, True)):
-    setup([], False, {})
+# …no exchange here: there is no position to speak of → ok false, but no order error (P1). One bound here and not read
+#    (keys without its libs), or bound before and its keys gone, still is one (十三-2)
+KEY = "blave_api_key=not-a-real-key\n"
+for tag, text, bound, want in (
+        ("沒綁任何交易所", KEY + "DATA_FRED_API_KEY=not-a-real-key\n", None, False),
+        ("只有不是交易所的金鑰", KEY + "OPENAI_API_KEY=not-a-real-key\nFINMIND_API_KEY=not-a-real-key\n", None, False),
+        ("只有永豐零股時期的舊金鑰", KEY + "sinopac_api_key=old\nsinopac_secret_key=old\n", ["sinopac"], False),
+        ("從沒綁過、金鑰檔不存在", None, None, False), ("從沒綁過、金鑰檔是空的", "", None, False),
+        ("解除過、金鑰檔不存在", None, [], False),
+        ("有綁、但沒有它的檔", "NOLIBX_API_KEY=not-a-real-key\nNOLIBX_SECRET_KEY=not-a-real-secret\n", None, True),
+        ("綁過、金鑰檔不見了", None, ["fakex"], True), ("綁過、金鑰檔變空的", "", ["fakex"], True),
+        ("綁過、那家的金鑰不見了", KEY, ["fakex"], True), ("綁過(沒有綁定清單、有帳本)、金鑰檔不見了", None, "seed", True),
+        ("綁過(沒有綁定清單、有帳戶清單)、金鑰檔不見了", None, "accounts", True)):
+    setup([], bound == "seed", {})
+    if isinstance(bound, list):
+        json.dump({"ids": bound}, open(path("manager", "credentials.ui.json"), "w"))
+    elif bound == "accounts":
+        json.dump({"v": 1, "accounts": {"fakex": {"venue": "fakex"}}, "next_seq": 2}, open(path("manager", "accounts.json"), "w"))
     os.remove(path(".env"))
     if text is not None:
         open(path(".env"), "w").write(text)

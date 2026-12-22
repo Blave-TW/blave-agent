@@ -245,12 +245,39 @@ def _note(vid, key, why):
         _RUN["why"].setdefault((vid, key), why)
 
 
+def _asleep():
+    """Venues nothing here reads or trades: libs shipped but no account type verified, or keys older than the venue's
+    own bind (永豐's odd-lot era). The cwd is the workspace (set at import)."""
+    # getattr: a half-updated workspace's venue_traits has no dormant()
+    dormant = getattr(venue_traits, "dormant", None)
+    return dormant(os.getcwd()) if dormant else venue_traits.unverified()
+
+
+def _venue_expected(env):
+    """Not one exchange was read; is there one that should have been? One whose key pair is in `env` (the runtime's rule
+    of a bind: OPENAI_API_KEY alone is a service's), or one bound before whose keys are gone: the UI's bind manifest (an
+    unbind takes its row out); with no manifest, a ledger seed or the account list. A venue asleep here is none of them."""
+    names = {k.upper() for k in env}
+    seen = {v for v in _bound(env) if names & {f"{v.upper()}_{s}" for s in ("SECRET_KEY", "PASSWORD", "PASSPHRASE")}}
+    from lib.venue_wiring import _ui_bound_ids
+    before = _ui_bound_ids()
+    if before is None:
+        from lib import accounts
+        if os.path.exists("manager/ledger_seed.json"):
+            return True
+        before = set(accounts.accounts())
+    return bool((seen | before) - _asleep())
+
+
 def _record_none_read():
     """Not one exchange was read: the run is not ok. An order error (a P1 to the user) only when there may be positions:
-    .env gave nothing (unreadable reads as {}; a machine in use has at least Blave's own key there), an account was
-    named, or a key in it names a venue. No exchange bound = none to speak of."""
+    an account was named, .env is there but does not read, or an exchange should have been read (_venue_expected).
+    None bound — the desktop then has no .env at all — = none to speak of."""
+    from lib import accounts
+    unreadable = getattr(accounts, "env_unreadable", None)
     env = _read_env()
-    if not env or os.environ.get("BLAVE_ACCOUNT") or _bound(env):
+    # an older lib cannot tell an unreadable .env from none: written, as before
+    if os.environ.get("BLAVE_ACCOUNT") or (unreadable() if unreadable else not env) or _venue_expected(env):
         _record_order_error("*", "*", "close-all: no exchange account could be read — nothing was closed; "
                                       "check the positions at the exchanges")
     elif _RUN["first_err"] is None:
@@ -642,12 +669,8 @@ def _bound(env):
 
 
 def _venues(env):
-    # libs shipped but no account type verified, or keys older than the venue's own bind (永豐's
-    # odd-lot era): never traded here, so nothing to flatten (and its refusal must not fail the
-    # sweep of the venue that is). The cwd is the workspace (set at import).
-    # getattr: a half-updated workspace's venue_traits has no dormant()
-    dormant = getattr(venue_traits, "dormant", None)
-    vids = sorted(set(_bound(env)) - (dormant(os.getcwd()) if dormant else venue_traits.unverified()))
+    # an asleep venue has nothing to flatten, and its refusal must not fail the sweep of the venue that is
+    vids = sorted(set(_bound(env)) - _asleep())
     # a flatten for one exchange account: its venue is named by the account id, the key its book has
     # (lib.portfolio.book_venue) — every venue lib / trait lookup here takes venue_traits.venue_of
     account = os.environ.get("BLAVE_ACCOUNT")
@@ -1980,7 +2003,10 @@ def _several_accounts():
         return None
     if not accounts.multi_account():
         return None
-    return sorted(a for a, row in accounts.accounts().items() if row.get("bound"))
+    # 永豐's odd-lot-era keys (asleep) are nobody's account: a flatten for that bare id takes the original account's
+    # state/flatten.lock and may leave it unclosed (audit ma-ui-026 十三-1)
+    asleep = getattr(accounts, "asleep", lambda a: False)
+    return sorted(a for a, row in accounts.accounts().items() if row.get("bound") and not asleep(a))
 
 
 def flatten_accounts(account_ids, argv):
@@ -2037,7 +2063,12 @@ def flatten_accounts(account_ids, argv):
     logging.info(f"close-all: per-account results {codes}")
     ok = len(codes) == len(account_ids) and all(c == 0 for c in codes.values())
     # always a finished record: an account whose own flatten was already running is `not_run` in it
-    _write_last(_merged_outcome(account_ids, codes, started, ok))
+    merged = _merged_outcome(account_ids, codes, started, ok)
+    for a in sorted(a for a in codes if merged["accounts"].get(a) is None):
+        # no result of its own from this run, whatever the reason: said where the user looks (十三-1)
+        why = "another close of it was running" if codes[a] == EXIT_ALREADY_RUNNING else f"exit {codes[a]}"
+        _record_order_error("*", a, f"close-all: {a} was not closed by this run ({why}) — check its positions at the exchange")
+    _write_last(merged)
     if codes and len(codes) == len(account_ids) and all(c == EXIT_ALREADY_RUNNING for c in codes.values()):
         return ALREADY_RUNNING
     return ok
