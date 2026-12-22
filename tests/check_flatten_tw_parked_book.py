@@ -36,6 +36,8 @@ def world(vid, book, account):
             t = t.replace('"status": "filled"}', f'"status": "filled", "resolved_symbol": {contract!r}}}').replace('"status": "sent"}', f'"status": "sent", "resolved_symbol": {contract!r}}}')
             f.write(t + ("import re\nCAPITAL_FUT_RE = re.compile(r'^(MTX|TX|TM)(\\d{2})(0[1-9]|1[0-2])$')\n" if kind == "order" else ""))
     shutil.copy(os.path.join(ROOT, "manager", "reconciler.py"), os.path.join(ws, "manager"))
+    with open(os.path.join(ws, "lib", "tw_clock.py"), "a", encoding="utf-8") as f:   # in session, whatever hour this machine runs it at
+        f.write("\n\ndef queued_until(now=None):\n    return None\n")
     # 群益 closes only from a Windows logon: this machine passes for one
     path = os.path.join(ws, "manager", "flatten.py")
     with open(path, encoding="utf-8") as f:
