@@ -505,7 +505,7 @@ check(r.returncode == 1 and ran == {"binance__a2", "okx__a3"} and rec["accounts"
       and [u["venue"] for u in rec["unclosed"] if u["why"] == "not_run"] == ["binance"],
       "八-4 …one account's only: the others' flattens run, that account gets no second one (not_run)", (r.returncode, ran, rec, r.stderr[-400:]))
 errs = read(ws, "manager/order_errors.json") if os.path.exists(os.path.join(ws, "manager/order_errors.json")) else []
-check([e["exchange"] for e in errs if "was not closed by this run" in e["error"]] == ["binance"],
+check([(e["account"], e["exchange"]) for e in errs if "was not closed by this run" in e["error"]] == [("binance", "binance")],
       "十三-1 …and the account this run did not close leaves an order error, that one only", errs)
 for fh in held:
     fh.close()
@@ -518,7 +518,7 @@ r = press()
 rec = read(ws, "state/last_flatten.json")
 errs = read(ws, "manager/order_errors.json") if os.path.exists(os.path.join(ws, "manager/order_errors.json")) else []
 check(r.returncode == 1 and rec["accounts"]["okx__a3"] is None
-      and [e["exchange"] for e in errs if "was not closed by this run" in e["error"]] == ["okx__a3"],
+      and [(e["account"], e["exchange"]) for e in errs if "was not closed by this run" in e["error"]] == [("okx__a3", "okx")],
       "十三-1 an account's flatten that dies without a result: an order error for it", (r.returncode, rec, errs))
 
 # ── paper beside a crypto account, both ways (coexist spec §5.1 P; Wei 12-12) ──
