@@ -53,7 +53,7 @@ def reconcile_round(ws, account):
 
 def killed(m, **kw):
     """Three accounts each long 5, 1 of it the bot's; the first is stopped at its time limit in mode `m`."""
-    ws = make(ALL, modes={B: {"mode": m, **kw}}, max_s=7, seed={B: 1, O: 1, A2: 1})
+    ws = make(ALL, modes={B: {"mode": m, **kw}}, max_s=12, seed={B: 1, O: 1, A2: 1})
     r = press(ws)
     return ws, r
 
@@ -272,6 +272,34 @@ check(left(ws, O) == 5 and [e.get("account") for e in errs(ws)] == [O] and not o
 with open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8") as f:
     told = re.search(r"(\d+) ms on a machine with several exchange accounts", f.read())
 check(told and int(told.group(1)) / 1000 >= int(re.search(r"(?m)^FLATTEN_ALL_MAX_S = (\d+)", src).group(1)) + guard.TURN_MONEY_WAIT_S + 15, "⑪ 對話規則給多帳戶平倉的時間夠整台跑完", told)
+
+# ── ⑬ an account's time is over: nothing new leaves, an order already out is booked, nothing of it stays running ──
+ws = make(ALL, modes={B: {"mode": "slow_prep", "prep": 6.3}}, max_s=12, seed={B: 1, O: 1, A2: 1})
+r = press(ws)
+check(sent(ws, B) == 0 and left(ws, B) == 5 and not get(ws, PARK) and left(ws, O) == 4 and B in [e.get("account") for e in errs(ws)], "⑬ 時間到才要送的單不送,輪到下一家", (sent(ws, B), errs(ws), r.out[-500:]))
+ws = make(ALL, modes={B: {"mode": "slow_answer", "answer": 7}}, max_s=14, seed={B: 1, O: 1, A2: 1})
+r = press(ws)
+check(sent(ws, B) == 1 and left(ws, B) == 4 and book(ws, B) == {} and not get(ws, PARK) and left(ws, O) == 4 and r.returncode == 0,
+      "⑬ 時間到時送出去的那筆:等它回覆、記好帳才換下一家", (r.returncode, left(ws, B), book(ws, B), get(ws, PARK), errs(ws)))
+# Windows' venv launcher, acted out: a parent that only waits for the real python, and a taskkill
+tools = tempfile.mkdtemp(prefix="flat-tk-")
+with open(os.path.join(tools, "taskkill"), "w") as f:
+    f.write('#!/bin/sh\n# /T /F /PID <pid>\nt() { for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1"; }\nt "$4"\n')
+os.chmod(os.path.join(tools, "taskkill"), 0o755)
+ws = make(ALL, modes={B: {"mode": "slow_prep"}}, max_s=12, seed={B: 1, O: 1, A2: 1},
+          patch=[("manager/flatten.py", "    cmd = [sys.executable, os.path.abspath(__file__)", "    cmd = ['/bin/sh', '-c', '\"$0\" \"$@\"; exit $?', sys.executable, os.path.abspath(__file__)"),
+                 ("lib/collect.py", "        if os.name == \"nt\":\n            subprocess.run([\"taskkill\"", "        if True:\n            subprocess.run([\"taskkill\"")])
+r = press(ws, env={"PATH": tools + os.pathsep + os.environ["PATH"]})
+with open(os.path.join(ws, f"sim/{B}.json.pid")) as f:
+    pid = int(f.read())
+time.sleep(0.5)
+try:
+    os.kill(pid, 0)
+    alive = True
+    os.kill(pid, 9)
+except ProcessLookupError:
+    alive = False
+check(not alive and left(ws, O) == 4 and left(ws, B) == 5, "⑬ python 是啟動器時,真正平倉的那個也停掉,鎖放開、下一家照平", (alive, left(ws, O), errs(ws), r.out[-500:]))
 
 # ── ⑫ the pages do not show an order going out right now as unknown; one left behind they do ──
 sys.path.insert(0, os.path.join(ROOT, "runtime"))

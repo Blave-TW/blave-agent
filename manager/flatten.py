@@ -639,6 +639,9 @@ def _unknown_outcome(e, vid, sym, cid):
 # every order lib's name for our own order id, as its "order_attempt" audit carries it
 _CID_KEYS = ("client_order_id", "newClientOrderId", "clientOrderId", "clientOid", "clientId", "orderLinkId", "clOrdId", "text")
 _MARK = None   # the parked-order id of the order being sent now
+# An account another one waits behind: the machine-wide run stops this process soon after, so no order leaves past it.
+UNTIL_ENV = "BLAVE_FLATTEN_UNTIL"
+_TURN_ENDS = float(os.environ.get(UNTIL_ENV) or 0)
 
 
 def _arm_mark(vid, order, key, sym, sign, cost, spot=False, netted_exit=False):
@@ -656,6 +659,8 @@ def _arm_mark(vid, order, key, sym, sign, cost, spot=False, netted_exit=False):
         global _MARK
         if fields.get("intent") not in ("reduce", "entry"):
             return   # a cancel or a leverage change on the way
+        if _TURN_ENDS and time.time() >= _TURN_ENDS:
+            raise guard.Halted("this account's time in the machine-wide close is over — not sent")
         ours = next((str(fields[k]) for k in _CID_KEYS if fields.get(k)), None)
         manual = spot or not ours or not hasattr(order, "resolve_unknown_order")
         before = _MARK
@@ -2021,6 +2026,8 @@ def _markers_here():
 FLATTEN_ALL_MAX_S = 540
 # Between two looks at an account whose lock another flatten holds.
 FLATTEN_RETRY_S = 5
+# An account whose time is over with an order out: this long, at most, for its answer to be booked.
+FLATTEN_GRACE_S = 60
 PART_FLAG = "BLAVE_FLATTEN_PART"   # "1" on a flatten the machine-wide run started, after it stopped the machine
 _STDIN_FLAG_RE = re.compile(r"^BLAVE_[A-Z]+_STDIN$")
 _SECRETS = None   # (the daemon's line, how many vaults of a child read one) — this process's memory only
@@ -2082,15 +2089,49 @@ def _close_in_turn(group, argv, started, deadline, passes, stop, out):
         waiting = len(group) - i - 1
         limit = time.time() + (deadline - time.time()) / (waiting + 1)
         try:
-            out[account] = _close_account(account, argv, started, limit, bool(waiting), passes, stop)
+            out[account] = _close_account(account, argv, started, limit, waiting, passes, stop, deadline)
         except Exception as e:
             logging.error(f"close-all: {account}: {type(e).__name__}: {e}")
             out[account] = (None, f"not started: {type(e).__name__}")
 
 
-def _close_account(account, argv, started, limit, waiting, passes, stop):
-    """Run this account's own flatten until `limit` → (exit code or None, why). Still running then: stopped when another
-    account waits behind it (its lock goes with it), else left to finish. ALREADY_RUNNING: another flatten holds the lock
+def _order_out(account):
+    """Is an order of this account (one without a number) out, its answer not booked yet (_arm_mark)?"""
+    from lib.winreplace import load_json
+    try:
+        rows = load_json("state/order_unconfirmed.json", encoding="utf-8")
+        return any(r.get("sending") and r.get("venue") == account for r in rows.values())
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _end_turn(proc, account, grace):
+    """The account's time is over: from now on it sends nothing (UNTIL_ENV). An order already out gets `grace` to be
+    booked, then the process is stopped with all it started → its exit code when it ended by itself, else None."""
+    import subprocess
+    try:
+        first = min(1.0, grace)   # one sent in the last instant has its mark on file by then
+        try:
+            return proc.wait(timeout=first)
+        except subprocess.TimeoutExpired:
+            if _order_out(account):
+                return proc.wait(timeout=grace - first)
+    except subprocess.TimeoutExpired:
+        pass
+    logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
+    try:
+        # Windows: a venv's python.exe is a launcher, the flatten is its child: kill() alone leaves it closing, with the lock
+        from lib.collect import _kill_tree
+        _kill_tree(proc)
+    except ImportError:   # half-updated workspace
+        proc.kill()
+    proc.wait()
+    return None
+
+
+def _close_account(account, argv, started, limit, waiting, passes, stop, deadline):
+    """Run this account's own flatten until `limit` → (exit code or None, why). Still running then: ended (_end_turn)
+    when other accounts wait behind it (its lock goes with it), else left to finish. ALREADY_RUNNING: another flatten holds the lock
     — this account's own, whose result then counts, or that of an account sharing the lock, then this one tries again.
     passes: after a machine restart, each flatten gets its own one-time pass as it starts. stop: the file that stops the
     machine during this run (None: it could not be written)."""
@@ -2104,15 +2145,15 @@ def _close_account(account, argv, started, limit, waiting, passes, stop):
             return None, "trading was started again before its turn"
         if passes and not guard.relay_close_all_pass([account]):
             logging.error(f"close-all: no pass written for {account} — it is not closed")
-        proc = _start_flatten(argv, account, {**os.environ, "BLAVE_ACCOUNT": account, **({PART_FLAG: "1"} if stop else {})})
+        proc = _start_flatten(argv, account, {**os.environ, "BLAVE_ACCOUNT": account, **({PART_FLAG: "1"} if stop else {}),
+                                              **({UNTIL_ENV: repr(limit)} if waiting else {})})
         try:
             code = proc.wait(timeout=max(1.0, limit - time.time()))
         except subprocess.TimeoutExpired:
-            if waiting:
-                logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
-                proc.kill()
-                proc.wait()
-            return None, "no result in time"
+            # the grace is at most one share of the time left: the others still get theirs
+            code = _end_turn(proc, account, min(FLATTEN_GRACE_S, max(0.0, deadline - time.time()) / (waiting + 1))) if waiting else None
+            if code is None:
+                return None, "no result in time"
         if code != EXIT_ALREADY_RUNNING:
             return code, f"exit {code}"
         rec = _fresh_record(account, started)

@@ -1021,17 +1021,20 @@ _on_order_attempt = None
 def on_order_attempt(fn):
     """manager/flatten.py: `fn(fields)` runs at every "order_attempt" — the last thing each order lib does before
     the request leaves, its client order id in `fields` — and at "hl_resend": the same order again under a new id,
-    the first proven not to have landed. None takes it off."""
+    the first proven not to have landed. A Halted it raises stops the order; anything else is only logged. None
+    takes it off."""
     global _on_order_attempt
     _on_order_attempt = fn
 
 
 def audit(event, **fields):
     """Append one JSON line to state/audit.jsonl. NEVER raises (see module
-    docstring); returns True if the line was written."""
+    docstring), but for on_order_attempt's own stop; returns True if the line was written."""
     if event in ("order_attempt", "hl_resend") and _on_order_attempt is not None:
         try:
             _on_order_attempt(fields)
+        except Halted:
+            raise
         except Exception as e:
             logging.error(f"guard: the mark of an order being sent was not written: {e}")
     try:

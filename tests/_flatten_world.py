@@ -51,7 +51,8 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None, bo
     st = _st()
     mode = st.get("mode")
     if mode == "slow_prep":     # still reading prices and rules: nothing sent yet
-        time.sleep(300)
+        open(_path() + ".pid", "w").write(str(os.getpid()))
+        time.sleep(st.get("prep", 300))
     guard.audit("order_attempt", intent="reduce", symbol=symbol, clientOrderId="x-" + str(client_order_id))
     if mode == "lost":          # it left, the exchange never got it
         time.sleep(300)
@@ -63,6 +64,8 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None, bo
     _save(st)
     if mode == "reject":
         raise RuntimeError("rejected")
+    if mode == "slow_answer":
+        time.sleep(st["answer"])
     if mode == "filled_then_died":   # a power cut
         os._exit(9)
     if mode == "filled_no_answer":
