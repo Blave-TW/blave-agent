@@ -96,7 +96,7 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
   const st = (ph, err, quiet) => { S.set({ PH: Object.assign({ visible: true, signedIn: true, on: true, pending: false }, ph), PH_ERR: err || "", PH_QUIET: !!quiet, PH_PHONES: { ok: true, phones: [] } }); return S.phStatus(mk); };
   const s1 = st({ pending: true, sync: { error: true, total: 9, done: 2 } }, "ph.err"), s2 = st({ pending: true, sync: { error: true } }), s3 = st({ sync: { error: true, total: 48, done: 12 } }), s4 = st({ sync: { error: true } }), s5 = st({ sync: { running: true, total: 48, done: 12 } }), s6 = st({ sync: { running: true, total: 48, done: 13 } }, "", true), s7 = st({ sync: { synced: true } });
   ok("狀態槽一次一句(role=status):開啟失敗 > 待刪 > 同步失敗(有總數／沒總數,接〔重試〕)> 同步中 > 空;同步完成不留字", s1.textContent === "ph.err" && s2.textContent === "ph.pending"
-    && s3.textContent === 'ph.syncFail{"n":12,"m":48} ph.retry' && byId(s3, "ph-retry") && s4.textContent === "ph.syncFail0 ph.retry" && s5.textContent === 'ph.syncing{"n":12,"m":48}' && s7.hidden === true && s1.getAttribute("role") === "status");
+    && s3.textContent === 'ph.syncFail{"n":12,"m":48}ph.retry' && byId(s3, "ph-retry") && s4.textContent === "ph.syncFail0ph.retry" && s5.textContent === 'ph.syncing{"n":12,"m":48}' && s7.hidden === true && s1.getAttribute("role") === "status");
   ok("同步中數字變的那幾次不念(aria-live off),開始那一次照念", s6.getAttribute("aria-live") === "off" && s5.getAttribute("aria-live") === null);
   ok("needVerify 那一句與〔重新驗證〕拿掉(打開不再過驗證碼)", !st({ needVerify: true }).textContent && !/needVerify|ph-verify|phReverify/.test(app));
   const iso = (d, h, mi) => new Date(2026, 9, d, h, mi).toISOString();
@@ -119,18 +119,20 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
   ok("帳號還沒有手機:組內一句 ph.none,不出〔到網站撤銷〕(出口在 App)", byId(empty, "ph-msg").textContent === "ph.none" && !byId(empty, "ph-web") && !byCls(empty, "ph-list").length);
   // ── 方案閘(spec phone-chat-plan-gate-2026-12-21 §4.1,mockup 圖 5a–5c)──
   { const gate = (ph, o) => { S.set(Object.assign({ PH_ERR: "", PH_PHONES: null, PH: Object.assign({ visible: true, signedIn: true, on: false, pending: false, sync, plan: false }, ph) }, o)); return S.phBlock(mk); };
-    const lead = (b) => byId(b, "ph-status"), SAY = "ph.plan pbn.btn.view";
+    const lead = (b) => byId(b, "ph-status"), SAY = "ph.planpbn.btn.view";
     const a5 = gate({}), sw5 = byId(a5, "ph-sw"), l5 = lead(a5), go = byId(a5, "ph-plan-go");
     ok("5a 沒方案、關著:開關真 disabled、照關著;下面一句 ph.plan(priv-lead、role=status)接〔看方案〕;手機那一組不出", sw5.disabled === true && sw5.getAttribute("aria-checked") === "false" && sw5.classSet.has("off")
       && !!l5 && l5.classSet.has("priv-lead") && l5.hidden === false && l5.getAttribute("role") === "status" && l5.textContent === SAY && byCls(a5, "ph-grp").length === 0, l5 && l5.textContent);
     ok("5a〔看方案〕:btn-quiet 文字鈕、type=button", !!go && go.classSet.has("btn-quiet") && go.type === "button");
     cats.length = tracked3.length = 0; if (go) { go.blur = () => { doc.activeElement = null; }; go.focus(); go.listeners.click(); }
     ok("5a〔看方案〕按下:記 phone_plan_go(只送名字)、開 設定 › 帳號與方案、焦點留在設定框裡(先放掉再過 setFocusGuard)", cats.join() === "plan,guard:true" && tracked3.join() === "phone_plan_go", [cats, tracked3]); tracked3.length = 0;
+    ok("句子與〔看方案〕〔重試〕之間不塞空格字元,用樣式隔 8", /#ph-status \.btn-quiet, \.ph-msg \.btn-quiet \{ margin-inline-start: var\(--space-8\); \}/.test(css));
+    ok("開關停用時名稱跟著退 --ink-disabled(設定 › 連接 的兩顆;沒登入、沒方案同一條),tooltip 不動", /#set-connect \.sw-row:has\(\.sw:disabled\) \.set-tipl \{ color: var\(--ink-disabled\); \}/.test(css));
     const b5 = gate({ on: true }, { PH_PHONES: { ok: true, phones } });
     ok("5b 沒方案、原本開著、有手機:開關照開著、按得動;那一句照出;手機清單與〔到網站撤銷〕留著", byId(b5, "ph-sw").disabled === false && byId(b5, "ph-sw").getAttribute("aria-checked") === "true" && lead(b5).textContent === SAY && byCls(b5, "ph-row").length === 2 && !!byId(b5, "ph-web"));
     const c5 = gate({ on: true }, { PH_PHONES: { ok: true, phones: [] } });
     ok("5c 沒方案、開著、沒有手機:ph.none 不出、「帳號下的手機」整組不出;開關照開著、那一句照出", byCls(c5, "ph-grp").length === 0 && !byId(c5, "ph-msg") && byId(c5, "ph-sw").getAttribute("aria-checked") === "true" && lead(c5).textContent === SAY);
-    ok("5c 手機清單還沒讀到:先不出那一組(不閃一下標題);讀不到:照出重試", byCls(gate({ on: true }), "ph-grp").length === 0 && byId(gate({ on: true }, { PH_PHONES: { ok: false } }), "ph-msg").textContent === "ph.phonesFail ph.retry");
+    ok("5c 手機清單還沒讀到:先不出那一組(不閃一下標題);讀不到:照出重試", byCls(gate({ on: true }), "ph-grp").length === 0 && byId(gate({ on: true }, { PH_PHONES: { ok: false } }), "ph-msg").textContent === "ph.phonesFailph.retry");
     ok("槽的順序:沒方案排在開啟失敗、待刪、同步失敗、同步中前面", lead(gate({}, { PH_ERR: "ph.err" })).textContent === SAY && lead(gate({ pending: true })).textContent === SAY
       && lead(gate({ on: true, sync: { error: true, done: 1, total: 2 } })).textContent === SAY && lead(gate({ on: true, sync: { running: true, done: 1, total: 2 } })).textContent === SAY);
     const out = gate({ signedIn: false });
@@ -139,7 +141,7 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
     S.set({ PH: { visible: true, signedIn: true, on: true, pending: false, sync }, PH_ERR: "", PH_PHONES: { ok: true, phones: [] } }); }
   S.set({ PH_PHONES: { ok: false } });
   const lf = S.phBlock(mk);
-  ok("讀不到手機清單:組內訊息槽「讀不到手機清單。〔重試〕」,開關下面那一槽不受影響", byId(lf, "ph-msg").textContent === "ph.phonesFail ph.retry" && byId(lf, "ph-status").hidden === true);
+  ok("讀不到手機清單:組內訊息槽「讀不到手機清單。〔重試〕」,開關下面那一槽不受影響", byId(lf, "ph-msg").textContent === "ph.phonesFailph.retry" && byId(lf, "ph-status").hidden === true);
   ok("配對面板、QR、勾選、撤銷、最近操作與 qrcode-generator 都拿掉", !/phQr|phPairPanel|phPair\b|phGrant|phRevoke|phActs|qrcode|relayPairCode|relayGrant|relayRevoke|relayActions|PH_CODE|PH_ACTS|PH_KC/.test(app)
     && !html.includes("qrcode-generator") && !("qrcode-generator" in pkg.dependencies) && !/\.ph-pair|\.ph-code|\.ph-acts|ph-verify/.test(css) && /img-src 'self' data:/.test(html));
   ok("開啟框:三段一般內文、第一段 cf-lede(主墨);取消走 phCfDrop", /title: t\("ph\.cf\.title"\), lead: phCfLead\(\), lines: \[t\("ph\.cf\.2"\), t\("ph\.cf\.3"\)\], ok: t\("ph\.cf\.ok"\), stay: true, opener, onOk: \(\) => phSet\(true\), onCancel: phCfDrop/.test(fnOf(app, "phToggle"))

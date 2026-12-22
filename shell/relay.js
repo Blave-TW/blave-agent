@@ -176,7 +176,7 @@ function createRelay(opts) {
   let pending = [];          // 待送的 chunk(每段帶 session_id),照收到的順序
   let batchTimer = null, reporting = null, retryTimer = null, flushBackoff = BACKOFF_MIN_MS, pingTimer = null;
   let inflight = null;       // 在路上那一批:{ sids, p }(認領只等自己那條的)
-  let pairedEver, plan, srvOff = false;   // srvOff:api 那邊沒把這台記成開著
+  let pairedEver, plan;
   let acctGen = 0, signingOut = false;   // 登出換一次世代:之前在路上的回報、/relay/enabled 回來後都當上一個帳號的丟掉
   let authLost = false;   // 本機開著時 api 回 401(帳號被重設密碼／全部撤銷、或網站撤了這台):設定區因此收起,重新登入時照樣要講「關了」
   const tombstones = new Set();
@@ -220,7 +220,7 @@ function createRelay(opts) {
     const code = r && r.body && r.body.error_code;
     if (r && r.status === 403 && code === OFF_CODE) { dropMobile(); setFlag(false); }   // 總開關關:手機的都停、排隊的回 not_run、relay 停
     // 憑證失效或 api 說這台沒開:手機的回合一律停、排隊清空(再跑下去回報也送不到,手機會以為還在等)
-    if (r && (r.status === 401 || (r.status === 409 && code === NOT_ENABLED_CODE))) { dropMobile(); if (r.status === 409) { srvOffSet(true); reenable(); } }
+    if (r && (r.status === 401 || (r.status === 409 && code === NOT_ENABLED_CODE))) { dropMobile(); if (r.status === 409) reenable(); }
     if (r && r.status === 401 && load().on && !load().pendingDisable) authLost = true;
     return r || { status: 0, body: null };
   }
@@ -229,9 +229,6 @@ function createRelay(opts) {
   function pairedSet(v) { const n = typeof v === "boolean" ? v : undefined; if (pairedEver === n) return; pairedEver = n; changed(); }
   /* 帳號有沒有 Agent 方案(手機對話的方案閘,spec phone-chat-plan-gate-2026-12-21 §2.4)。缺席(api 讀不到方案)沿用上一次;undefined = 這個帳號還沒讀到過,當有 */
   function planSet(v) { if (plan === v) return; const was = plan !== false; plan = v; if (was !== (plan !== false)) changed(); }
-  // api 記著這台沒開而沒方案補打不了:本機那份開關留著(方案回來就補打恢復),畫面照關著
-  const lapsed = () => plan === false && srvOff;
-  function srvOffSet(v) { const was = lapsed(); srvOff = v; if (was !== lapsed()) changed(); }
   const planRefused = (r) => r.status === 403 && !!r.body && r.body.error_code === PLAN_CODE;
   function setFlag(v) { if (flag === v) return; flag = v; if (!v) stopPoll(); changed(); }
   const live = () => flag && load().on && !load().pendingDisable && !!creds() && !stopped;
@@ -245,7 +242,7 @@ function createRelay(opts) {
     } else if (!need && pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   }
   const track = (n) => { try { if (opts.track) opts.track(n); } catch (_) { /* 追蹤不擋 */ } };
-  /* api 那邊這台沒記成開著(換了 token、伺服器清過)而本機開著:補打 enable,30 秒內只打一次 */
+  /* api 那邊這台沒記成開著(換了 token、伺服器清過)而本機開著:補打 enable,30 秒內只打一次。沒方案不補打(一定被擋):開關照開著、關得掉,關掉照樣刪伺服器那份 */
   function reenable() {
     if (!load().on || load().pendingDisable || plan === false) return Promise.resolve(false);
     if (clock() - reenableAt < REENABLE_GAP_MS) return reenabling || Promise.resolve(false);   // 30 秒內同一次的結果
@@ -271,7 +268,7 @@ function createRelay(opts) {
     if (r.status !== 200 || !r.body) { pairedSet(undefined); setFlag(false); return false; }
     authLost = false;
     const mine = !!tok && tok === (creds() || {}).token && gen === acctGen && !signingOut;   // 不是 = 路上換了帳號或登出中:這份(prompt、plan)是上一個帳號的
-    if (mine) { if (typeof r.body.on === "boolean") srvOffSet(!r.body.on); if (typeof r.body.plan === "boolean") planSet(r.body.plan); }
+    if (mine && typeof r.body.plan === "boolean") planSet(r.body.plan);
     setFlag(r.body.enabled === true);
     if (mine) { pairedSet(r.body.paired_ever); askFrom(r.body); noticeFrom(r.body, markedAt); }
     if (flag && r.body.on === false) await reenable();
@@ -672,7 +669,6 @@ function createRelay(opts) {
         if (b && b.enabled === false) {
           for (const c of Array.isArray(b.controls) ? b.controls : []) control(c);   // 停止與撤回照收
           if (b.reason === "off") { setFlag(false); break; }
-          if (b.reason === "not_enabled") srvOffSet(true);
           // 這一次真的補打了 enable 而且成功才再輪一次;30 秒內打過(拿到的是上一次的結果)就停,不空轉
           if (b.reason === "not_enabled" && clock() - reenableAt >= REENABLE_GAP_MS && (await reenable())) continue;
           break;   // 打不開或認不得的 reason:停輪詢,等下一輪 tick 重新判斷(不空轉)
@@ -998,11 +994,10 @@ function createRelay(opts) {
     return tick().then(() => true);
   }
 
-  const shownOn = () => load().on && !lapsed();
   function state() {
     const s = load();
     const signedIn = !!creds();
-    return { visible: flag, on: shownOn(), plan: plan !== false, pending: s.pendingDisable, signedIn, pairedEver: signedIn ? pairedEver : undefined,
+    return { visible: flag, on: s.on, plan: plan !== false, pending: s.pendingDisable, signedIn, pairedEver: signedIn ? pairedEver : undefined,
       sync: { running: sync.running, done: sync.done, total: sync.total, error: sync.error, synced: s.synced },
       mobileTurns: active.size, queued: [...queue.values()].reduce((n, q) => n + q.length, 0), phoneSids: phoneSids(),
       ask: ask && flag && signedIn && !s.on && plan !== false ? { ...ask } : null,
@@ -1016,7 +1011,7 @@ function createRelay(opts) {
     return out;
   }
   return { start, tick, setOn, retry, signOut, quit, onTurn, image, sessionDeleted, state, phones, askShown, askNo, noticeShown, noticeClose, focusTick,
-    isOn: shownOn, isVisible: () => flag, authLost: () => authLost, mobileLive: () => active.size > 0,
+    isOn: () => load().on, isVisible: () => flag, authLost: () => authLost, mobileLive: () => active.size > 0,
     isMobile: (sid) => active.has(sid) || (queue.get(sid) || []).length > 0,
     claiming: (sid) => !!(active.get(sid) && active.get(sid).claiming),
     _internals: { route, control, flush, syncAll, queue, active } };

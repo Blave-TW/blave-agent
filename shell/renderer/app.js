@@ -952,7 +952,7 @@ async function phPhonesReload() { try { PH_PHONES = await window.blave.relayPhon
 // 「讀不到…。〔重試〕」這類句子:句子後面接一顆文字鈕
 function phRetryInto(el, text, onRetry, id) {
   const b = document.createElement("button"); b.className = "btn-quiet"; b.type = "button"; b.textContent = t("ph.retry"); if (id) b.id = id;
-  b.addEventListener("click", onRetry); el.append(text + " ", b); return el;
+  b.addEventListener("click", onRetry); el.append(text, b); return el;
 }
 // 唯讀一列:機型、最近使用。配對日期、最近操作、撤銷都在網站
 function phRow(mk, p) {
@@ -985,7 +985,7 @@ function phGroup(mk) {
 function phPlanLead(mk) {
   const p = mk("p", "priv-lead", t("ph.plan")), go = mk("button", "btn-quiet", t("pbn.btn.view")); p.id = "ph-status"; p.setAttribute("role", "status");
   go.type = "button"; go.id = "ph-plan-go"; go.addEventListener("click", () => { trackFeature("phone_plan_go"); go.blur(); setCat("plan"); setFocusGuard(); });   // 這顆鈕跟著這一類收起來:焦點先放掉,由 guard 給分類鈕
-  p.append(" ", go); return p;
+  p.append(go); return p;
 }
 // 那一句真的看得到才記,每天一次(跨重開)
 const PH_PLAN_SEEN_KEY = "ph_plan_seen_day";

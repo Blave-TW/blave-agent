@@ -882,7 +882,7 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
       const n = m.of(RL.EP.enable).length, d = m.of(RL.EP.disable).length; m.en({ on: true, plan: false }); await m.r.tick(); await wait(20);
       ok("14 原本開著、沒方案:不自動關(照樣開著、不打 disable)、輪詢照跑(停止與撤回還收得到)", m.r.state().on === true && m.r.isOn() === true && m.of(RL.EP.disable).length === d && m.of(RL.EP.poll).length >= 1 && m.of(RL.EP.enable).length === n);
       m.en({ on: false, plan: false }); await m.r.tick(); await m.r.tick();
-      ok("14 沒方案、api 那邊沒記成開著:不補打 enable,畫面照關著", m.of(RL.EP.enable).length === n && m.r.state().on === false && m.r.isOn() === false && m.of(RL.EP.disable).length === d, [m.of(RL.EP.enable).length - n, m.r.state().on]);
+      ok("14 沒方案、api 那邊沒記成開著:不補打 enable,畫面照開著(同 5b)", m.of(RL.EP.enable).length === n && m.r.state().on === true && m.r.isOn() === true && m.of(RL.EP.disable).length === d, [m.of(RL.EP.enable).length - n, m.r.state().on]);
       m.en({ on: false, plan: true }); await m.r.tick(); await wait(20);
       ok("14 方案回來:補打一次 enable、恢復開著(用戶沒有關過)", m.of(RL.EP.enable).length === n + 1 && m.r.state().on === true && m.r.isOn() === true, [m.of(RL.EP.enable).length - n, m.r.state().on]);
       await m.end(); }
@@ -890,14 +890,16 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
     for (const [nm, ans] of [["poll 409", NOTON], ["poll reason not_enabled", { status: 200, body: { enabled: false, reason: "not_enabled", messages: [], controls: [] } }]]) {
       const m = pr({ on: true, plan: true }); await m.r.tick(); await m.r.setOn(true); await wait(20); m.en({ on: true, plan: false }); await m.r.tick();
       const n = m.of(RL.EP.enable).length, p0 = m.of(RL.EP.poll).length; m.resp[RL.EP.poll] = ans; m.feed([], [], ans === NOTON ? {} : { enabled: false, reason: "not_enabled" }); await wait(60);
-      ok("14 沒方案、" + nm + ":不補打 enable、輪詢停下、畫面照關著", m.of(RL.EP.enable).length === n && m.of(RL.EP.poll).length - p0 <= 1 && m.r.state().on === false, [m.of(RL.EP.enable).length - n, m.of(RL.EP.poll).length - p0, m.r.state().on]);
+      ok("14 沒方案、" + nm + ":不補打 enable、輪詢停下、畫面照開著", m.of(RL.EP.enable).length === n && m.of(RL.EP.poll).length - p0 <= 1 && m.r.state().on === true, [m.of(RL.EP.enable).length - n, m.of(RL.EP.poll).length - p0, m.r.state().on]);
       await m.end(); }
     // 補打那一次才知道沒方案:之後每一輪(隔 2 分鐘,plan 缺席)都不再打
     { let T = 1e12; const m = pr({ on: true }, { now: () => T }); await m.r.tick(); await m.r.setOn(true); await wait(20);
       m.resp[RL.EP.enable] = NO; m.resp[RL.EP.poll] = NOTON; const n = m.of(RL.EP.enable).length, p0 = m.of(RL.EP.poll).length;
       m.en({ on: false }); for (let i = 0; i < 5; i++) { T += 120000; await m.r.tick(); await wait(10); }
       ok("14 補打收到 PLAN_REQUIRED:停,五輪只打過一次 enable、輪詢一輪最多一次", m.of(RL.EP.enable).length === n + 1 && m.of(RL.EP.poll).length - p0 <= 5, [m.of(RL.EP.enable).length - n, m.of(RL.EP.poll).length - p0]);
-      ok("14 補打收到 PLAN_REQUIRED:畫面 plan false、照關著;不打 disable(伺服器那份對話不刪)", m.r.state().plan === false && m.r.state().on === false && m.of(RL.EP.disable).length === 0);
+      ok("14 補打收到 PLAN_REQUIRED:畫面 plan false、照開著;不自己打 disable(伺服器那份對話不刪)", m.r.state().plan === false && m.r.state().on === true && m.r.isOn() === true && m.of(RL.EP.disable).length === 0);
+      const off = await m.r.setOn(false); T += 120000; await m.r.tick(); await wait(10);
+      ok("14 補打收到 PLAN_REQUIRED 之後:關得掉、伺服器那份照刪、之後不再補打", off.ok === true && off.pending === false && m.r.state().on === false && m.of(RL.EP.disable).length === 1 && m.of(RL.EP.enable).length === n + 1);
       await m.end(); }
     // 補打只認 403 PLAN_REQUIRED:別的失敗照舊(不改 plan、下一輪再試)
     { let T = 1e12; const m = pr({ on: true }, { now: () => T }); await m.r.tick(); await m.r.setOn(true); await wait(20);
