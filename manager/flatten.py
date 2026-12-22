@@ -418,8 +418,8 @@ _CAP_BASE = {}
 
 
 def _reconciler():
-    """manager/reconciler, loaded by file path as manager/seed_ledger does — only when a 群益
-    close has to be parked, so no other flatten pays for its import."""
+    """manager/reconciler, loaded by file path as manager/seed_ledger does — only for a 群益,
+    永豐 or 統一 close (its park and baseline), so no other flatten pays for its import."""
     global _RECONCILER
     if _RECONCILER is None:
         from lib import secret_imports  # from source: a planted __pycache__/reconciler.*.pyc never runs here
@@ -512,6 +512,48 @@ def _sinopac_park_close(key, side, lots, result, base):
     except Exception as e:
         logging.error(f"[sinopac] {key}: the close was not parked ({type(e).__name__}: {e})")
         return False
+
+
+# {month contract: signed lots} from the read before this run's first 統一 close, moved by this
+# run's fills (later reads lag them); False = that read failed
+_PRES_BASE = None
+
+
+def _president_base():
+    global _PRES_BASE
+    if _PRES_BASE is None:
+        try:
+            _PRES_BASE = _reconciler()._president_nets()
+        except Exception as e:  # the close still goes
+            logging.warning(f"[president] account read for the park baseline failed ({e})")
+            _PRES_BASE = False
+    return None if _PRES_BASE is False else dict(_PRES_BASE)
+
+
+def _president_park_close(key, side, lots, result, base):
+    """What this close did goes into 統一's park file (reconciler._president_park_unfilled), as the
+    reconciler's own sends do: lots with no fill reported wait there for the claim, and a fill
+    beside a parked order moves what the account should show — else the claim reads this fill as
+    the parked order's and takes its lots off the book a second time. Never raises."""
+    got = float(result.get("executed_qty") or 0)
+    pid = str(result.get("resolved_symbol") or "").strip().upper()
+    if got and isinstance(_PRES_BASE, dict):
+        _PRES_BASE[pid] = _PRES_BASE.get(pid, 0.0) + (-got if side == "long" else got)
+    try:
+        rec = _reconciler()
+        try:
+            parked = pid in rec._pending_sent(rec.PENDING_SENT_PATH)
+        except rec.PendingUnreadable:
+            parked = True   # _president_park_unfilled reports it
+        if not parked and got + 1e-9 >= lots:
+            return
+        if not pid or (base is None and not parked):
+            raise ValueError("no contract" if not pid else "no baseline")
+        rec._president_park_unfilled(
+            key, {"symbol": pid, "fill_qty": got, **{k: result.get(k) for k in ("status", "ack", "statuscode", "seq", "orderno")}},
+            -lots if side == "long" else lots, (base or {}).get(pid, 0.0))
+    except Exception as e:
+        logging.error(f"[president] {key}: the close was not parked ({type(e).__name__}: {e})")
 
 
 def _takes(fn, name):
@@ -1803,6 +1845,7 @@ def _flatten():
                         kw["book_months"] = months_by_key.get(key, set())
                     cap_base = _capital_base(key) if vid == venue_traits.CAPITAL else None
                     sj_base = _sinopac_base(key) if vid == _SINOPAC else None
+                    pres_base = _president_base() if venue_of(vid) == venue_traits.PRESIDENT else None
                     _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
                     result = order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw)
             except Exception as e:
@@ -1872,6 +1915,8 @@ def _flatten():
                 _capital_park_close(key, side, int(round(float(size))), result, cap_base)
             if vid == _SINOPAC and isinstance(result, dict) and not lots_row:
                 _sinopac_park_close(key, side, int(round(float(size))), result, sj_base)
+            if venue_of(vid) == venue_traits.PRESIDENT and isinstance(result, dict) and not lots_row:
+                _president_park_close(key, side, int(round(float(size))), result, pres_base)
             _drop_mark()
             if venue_traits.has(venue_of(vid), "close_needs_fill") and (
                     not isinstance(result, dict) or result.get("status") != "filled"

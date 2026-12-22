@@ -33,7 +33,7 @@ def world(vid, book, account):
     for kind, text in (("account", ACCOUNT), ("order", ORDER)):
         with open(os.path.join(ws, "lib", f"{kind}_{vid}.py"), "w") as f:
             t = text.format(vid=vid).split("def resolve_unknown_order")[0]
-            t = t.replace('"status": "filled"}', f'"status": "filled", "resolved_symbol": {contract!r}}}')
+            t = t.replace('"status": "filled"}', f'"status": "filled", "resolved_symbol": {contract!r}}}').replace('"status": "sent"}', f'"status": "sent", "resolved_symbol": {contract!r}}}')
             f.write(t + ("import re\nCAPITAL_FUT_RE = re.compile(r'^(MTX|TX|TM)(\\d{2})(0[1-9]|1[0-2])$')\n" if kind == "order" else ""))
     shutil.copy(os.path.join(ROOT, "manager", "reconciler.py"), os.path.join(ws, "manager"))
     # 群益 closes only from a Windows logon: this machine passes for one
@@ -43,7 +43,7 @@ def world(vid, book, account):
     assert src.count("def _capital_order_identity_ok():\n") == 1
     src = src.replace("def _capital_order_identity_ok():\n", "def _capital_order_identity_ok():\n    return True\n")
     nets = ("\n_real_reconciler = _reconciler\ndef _reconciler():\n    r = _real_reconciler()\n"
-            f"    r._capital_nets = r._sinopac_nets = lambda root=None: _sim_nets({vid!r})\n    return r\n"
+            f"    r._president_nets = r._capital_nets = r._sinopac_nets = lambda root=None: _sim_nets({vid!r})\n    return r\n"
             "def _sim_nets(vid):\n    import json\n"
             f"    return {{{contract!r}: float(json.load(open(f'sim/{{vid}}.json'))['positions'][{symbol!r}]['size'])}}\n")
     assert src.count('\nif __name__ == "__main__":') == 1
@@ -145,7 +145,7 @@ for vid in BROKERS:
     kept, after = book(ws, vid, env), claim(ws, vid, env)
     check(kept == {"TMF": 5.0} and after == [[], {}], f"{vid}:它是加開的帳戶時一樣", (kept, after))
 
-for vid in ("capital", "sinopac"):   # their close moves the parked row's own expectation (_capital_park_close)
+for vid in BROKERS:   # the close this run sends moves what the parked row expects (_capital_park_close and the like)
     ws = world(vid, 5, 3)
     park(ws, vid, -2, 5)
     r = press(ws)
@@ -153,6 +153,18 @@ for vid in ("capital", "sinopac"):   # their close moves the parked row's own ex
     after = claim(ws, vid)
     check(r.returncode == 0 and left == 0 and after == [[], {}],
           f"{vid}:策略先減 2 口沒回報,按平倉平掉剩下的 3 口:認領後帳本 0", (r.returncode, left, after, errs(ws), r.out[-500:]))
+
+    ws = world(vid, 5, 5)
+    park(ws, vid, -5, 5)
+    r = press(ws)
+    left, kept, after = get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"], book(ws, vid), claim(ws, vid)
+    check(r.returncode == 0 and left == 0 and kept == {} and after == [[], {}],
+          f"{vid}:策略的平倉 5 口沒回報、其實沒成交,按平倉平掉:認領不再扣一次,帳本 0", (r.returncode, left, kept, after, errs(ws), r.out[-500:]))
+    ws = world(vid, 5, 5)
+    put(ws, f"sim/{vid}.json", {**get(ws, f"sim/{vid}.json"), "mode": "sent_only"})
+    press(ws)
+    kept, after = book(ws, vid), claim(ws, vid)
+    check(kept == {"TMF": 5.0} and after == [[], {}], f"{vid}:按平倉那張自己沒回報、其實成交:認領後帳本 0", (kept, after))
 
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)

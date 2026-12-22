@@ -305,8 +305,8 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
   order goes out, so a slow login (up to 30 s) cannot eat the margin. Expect a close right after another order to be refused for ~20–22 s; retry, never force.
 - `status='filled'` only on a real match; `status='sent'` means no fill was seen in time;
   `status='unknown'` means the broker answered a status code the SDK does not define — none of
-  them is resubmitted; check the position first. The reconciler parks the unfilled lots
-  (`state/president_pending_sent.json`) and claims them from the next caught-up snapshot: account
+  them is resubmitted; check the position first. The reconciler parks the unfilled lots of its own
+  sends and of flatten's closes (`state/president_pending_sent.json`) and claims them from the next caught-up snapshot: account
   net moved by exactly those lots → booked (`late_fill_adopted`); unchanged → dropped; three
   distinct snapshots fitting neither → one `order_errors` row (P1) + HALT. No entry for that root
   goes out while lots are parked; closes still do. If the park record cannot be saved after a send,

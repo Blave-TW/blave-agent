@@ -13,6 +13,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **平倉單還沒有結果的標的,帳本不歸零(稽核 fix-028-close-followups-2026-12-23 P1-1,真錢;workspace `manager/flatten.py`、`lib/portfolio.py`)**:帳戶已空時整個帳本歸零,之後查到那筆成交又扣一次,帳本變反向、啟動下單後送出一張買單。現在那個標的留著等結果;別的地方(沖銷、`close_symbol`)把帳本歸零之後才查到更早送的平倉單,也不再扣(`portfolio._zeroed_since`)。測試 `tests/check_flatten_killed_mid_order.py` ①⑨。
 - **群益、統一、永豐也一樣(同稽核 R-1,真錢;workspace `manager/flatten.py` `_close_unclaimed`)**:它們沒收到回報的平倉單停在自己的 `state/*_pending_sent.json`,原本整台平倉沒看就歸零,認領後帳本變反向,策略要放空時不會送。現在認領得到的那筆還在,那個標的就不歸零;停放檔讀不到也不歸零。只扣得掉一部分的、開倉單照舊歸零。測試 `tests/check_flatten_tw_parked_book.py`。
 - **還有結果不明的平倉單時,台灣券商的帳本不改成帳戶的口數(同稽核複審第 3 題,真錢;`lib/portfolio.hand_wired_reduce_cap`)**:原本先改成帳戶的口數,之後查到那筆又扣一次,下一輪多買。測試 `tests/check_tw_reduce_cap_parked.py`。
+- **統一:策略的平倉沒回報、按平倉平掉之後,帳本不變反向(真錢;`manager/flatten.py` `_president_park_close`)**:平倉的成交跟群益、永豐一樣更新停放紀錄,認領不會把它當成停放那筆再扣一次;平倉自己沒回報的也停放、等認領。測試 `tests/check_flatten_tw_parked_book.py`。
 - **拿掉平倉標記時檔案正被讀,重試再刪(同稽核 P2-1,Windows;`lib/unconfirmed.py`)**:平倉結束前再試一次;還刪不掉、那筆已記帳的,不報成結果不明,下一輪對帳自己拿掉。測試同檔 ⑦。
 - **整台平倉輪到時間的帳戶:送完手上那筆才停,連同它的子行程一起停(workspace `manager/flatten.py`、`lib/guard.py`)**:Windows 的 venv `python.exe` 是啟動器,`kill()` 只停到它,真正平倉的子行程會繼續送單、握著鎖,下一家就平不到。現在時間一到那個帳戶不再送新單,已送出的最多等 60 秒把結果記好帳,再用 `lib/collect._kill_tree` 停整棵。測試同檔 ⑬(啟動器用 sh 與假 taskkill 模擬,Windows 上沒跑過)。
 - **電腦版兩個以上 Hyperliquid 帳戶,整台平倉每個都平(同稽核 P1-1)**:金鑰那一行由整台那支先讀完,再從 stdin 給每個帳戶的子程序,Hyperliquid 只給那個帳戶自己的;不進參數、環境變數、檔案與 log。原本共用一條 stdin,只有一個拿得到。測試同檔 ⑩。
