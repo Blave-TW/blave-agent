@@ -646,6 +646,8 @@ def s_halt_owner_and_shape(m):
         pass
     check(str(guard.halt_info().get("reason", "")).endswith(hl_sign.KEY_PLAIN_TAG),
           "a key-shape refusal pauses with a tag halt_release knows", guard.halt_info())
+    check(guard.halt_info().get("reason") == f"Hyperliquid (hyperliquid): {hl_sign.FORMAT_MSG} {hl_sign.KEY_PLAIN_TAG}",
+          "the reason starts with the account, as runtime/account_reader's (the pages' button reads it)", guard.halt_info())
     reset(m)
     from lib import accounts
     saved = accounts.current, accounts.multi_account, accounts.key_owners
@@ -662,6 +664,19 @@ def s_halt_owner_and_shape(m):
         check(os.path.exists(a2) and not os.path.exists(guard.HALT_PATH) and not guard.halted()
               and os.environ.get("BLAVE_ACCOUNT") is None,
               "a script with no BLAVE_ACCOUNT holding a2's key: only a2 is paused, not the machine")
+        check(json.load(open(a2))["reason"].startswith("Hyperliquid (hyperliquid__a2): "), "…the reason names a2")
+        os.remove(a2)
+        for cur, owners, head in ((lambda: "hyperliquid__a2", {"hyperliquid"}, "Hyperliquid (hyperliquid__a2): "),
+                                  (lambda: None, set(), "Hyperliquid: ")):
+            reset(m)
+            accounts.current, accounts.key_owners = cur, lambda venue, env, o=owners: o
+            REFUSE_SIGN.append(hl_sign.HlKeyRefused(hl_sign.AGENT_GONE_MSG, hl_sign.AGENT_GONE_TAG))
+            try:
+                m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+            except Exception:
+                pass
+            check(str(guard.halt_info().get("reason", "")).startswith(head),
+                  f"…this process's own account is named; one nobody can tell is not guessed ({head.strip()})", guard.halt_info())
     finally:
         accounts.current, accounts.multi_account, accounts.key_owners = saved
         guard.check_account = spy_check_account
@@ -1091,7 +1106,7 @@ MUTANTS = [
      'fam = "canceled"'),
     ("sent row after the POST", '    _sent_write(cloid, {', '    _late = ({'),
     ("HALT not tripped on refusal", '            guard.trip_halt(reason, "portfolio")', '            pass'),
-    ("tag cut off a long refusal", 'reason = f"Hyperliquid: {text}"[:299 - len(tag)] + f" {tag}"', 'reason = (f"Hyperliquid: {text} {tag}")[:300]'),
+    ("tag cut off a long refusal", 'reason = f"{who}: {text}"[:299 - len(tag)] + f" {tag}"', 'reason = (f"{who}: {text} {tag}")[:300]'),
     ("fills not paged", '        if len(rows) < FILLS_PAGE:\n            return out', '        return out'),
     ("too many pages returns a cut list", 'raise HyperliquidOrderError("Hyperliquid userFillsByTime: too many fill rows in the window")', 'return out'),
     ("next page skips the last millisecond", 'start = max(int(r.get("time") or 0) for r in rows)\n', 'start = max(int(r.get("time") or 0) for r in rows) + 1\n'),
