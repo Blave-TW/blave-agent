@@ -346,13 +346,12 @@ def _precheck(account, can_add=None):
     """The bind's refusals a machine can tell before a key exists (§3.9 B), so nothing is left on chain. Returns the
     main address a renewal must keep (None for a new account). `can_add`: the api says this user may hold more than
     one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one). Only true
-    passes on the desktop; on a cloud machine an entry without it, from an api before can_add, is left to the rest."""
+    passes; not there = no."""
     cl = _cl()
     rows = cl._account_rows()
     bound = {a for a, r in rows.items() if r.get("bound")}
     if account == "new":
-        if can_add is not True and (can_add is False or _local()) and {
-                a for a in bound if cl.venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
+        if can_add is not True and {a for a in bound if cl.venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
             raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
         if bound:
             if not cl._accounts_platform_open():

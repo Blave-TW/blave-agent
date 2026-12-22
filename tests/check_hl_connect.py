@@ -206,17 +206,15 @@ for label, keys in (("Binance", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"), ("
     with open(P(".env"), "wb") as fh:
         fh.write(_env + keys.encode())
     before = snap()
-    r = keygen(can_add=False)
-    check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:") and snap() == before,
-          f"K can_add false beside {label} → SINGLE_ONLY, nothing made", r)
-    got = {}
-    for v in (True, None):
-        try:
-            got[v] = hc._precheck("new", v)
-        except ValueError as e:
-            got[v] = str(e)
-    check(got == {True: None, None: None},
-          f"K …can_add true passes; a queue entry without it (an api from before) is left to the other gates", got)
+    for extra in ({"can_add": False}, {}, {"can_add": None}):
+        r = keygen(**extra)
+        check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:") and snap() == before,
+              f"K {extra or 'no can_add'} beside {label} → SINGLE_ONLY, nothing made", r)
+    try:
+        got = hc._precheck("new", True)
+    except ValueError as e:
+        got = e
+    check(got is None, "K …can_add true passes", got)
 hc.CAN_ADD_IGNORES, _ignores = frozenset({"paper"}), hc.CAN_ADD_IGNORES   # what one ruling on paper would change
 got = []
 for keys in (b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n", b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\nBINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"):
@@ -230,7 +228,8 @@ hc.CAN_ADD_IGNORES = _ignores
 check(got == [None, "SINGLE_ONLY"], "K CAN_ADD_IGNORES {paper}: paper alone no longer counts, a real one beside it does", got)
 with open(P(".env"), "wb") as fh:
     fh.write(_env)
-check(hc._precheck("new", False) is None, "K can_add false on a machine with no account: the first one is not an add")
+check(hc._precheck("new", False) is None and hc._precheck("new") is None,
+      "K can_add false or not there on a machine with no account: the first one is not an add")
 before = snap()
 r = keygen(can_add="true")
 check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before, "K can_add not a boolean → refused", r)
