@@ -146,6 +146,23 @@ except Exception as e:  # noqa: BLE001
 check(err is None and in_file() == 0 and book() == 1,
       f"L7 reconcile: a CTPro reduce is the file's target, not capped by an account read short of the book ({err})")
 
+# 等新訊號 (state/signal_gate.json; amounts wait_account): a key held by the gate leaves CTPro's file as it is
+pf._rebase_ledger_symbol("TMF", "capital", {"2027-02": 1.0})
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+cr.patch_judged("TMF", 1, {"span": None})
+account([("TM2702", 1)])
+TARGET[0] = 2.0
+plain, GATED = pf.aggregate_portfolio, [True]
+pf.aggregate_portfolio = lambda: {k: dict(v, gated=GATED[0]) for k, v in plain().items()}
+seen = []
+for GATED[0] in (True, False):
+    try:
+        pf.reconcile(get_positions_fn=lambda: rc._capital_get_positions(claim=True), place_order_fn=rc._capital_place_order)
+        seen.append(in_file())
+    except Exception as e:  # noqa: BLE001
+        seen.append(repr(e))
+check(seen == [1, 2], f"L8 reconcile: raised 1 → 2 while waiting, the file stays 1 (not 0, not 2); the wait over, 2 is written ({seen})")
+
 # ── O ──
 print("== O B_READY False")
 cr.B_READY = False

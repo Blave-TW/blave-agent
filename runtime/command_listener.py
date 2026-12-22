@@ -5714,7 +5714,7 @@ def _wait_account_arg(args):
     _known_account(acct)
     import portfolio_reporter  # same runtime dir
     if not portfolio_reporter.can_wait_account():
-        raise ValueError("WAIT_UNSUPPORTED: 這台機器的程式還不能等新訊號,這次什麼都沒改——請先更新")
+        raise ValueError("WAIT_ACCOUNT_UNSUPPORTED: 這台機器的程式還不能等新訊號,這次什麼都沒改——請先更新")
     rows = args["allocations"]
     if not isinstance(rows, dict) or not any(isinstance(r, dict) and acct in r for r in rows.values()):
         raise ValueError("bad wait_account: the account has no cell in allocations")

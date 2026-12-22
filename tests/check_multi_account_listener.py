@@ -504,6 +504,7 @@ check([o.get("account") for o in rep.get("orders") or []] == ["binance", "okx__a
 # H3 an added account before its reconciler's first beat (audit multi-account-manage B-4): heartbeat_at present and
 # null, alive false, starting true while the watchdog will start it; the report says it adds unpaused
 check(rep.get("can_add_unpaused") is True, "H3 the report carries can_add_unpaused: True", rep.get("can_add_unpaused"))
+check(rep.get("can_wait_account") is pr.can_wait_account(), "H3 the report carries can_wait_account", rep.get("can_wait_account"))
 check("heartbeat_at" in a4 and a4["heartbeat_at"] is None and a4.get("alive") is False and a4.get("starting") is False,
       "H3 no reconciler beating anywhere (no watchdog): heartbeat_at null (the key there), alive false, not starting",
       {k: a4.get(k) for k in ("heartbeat_at", "alive", "starting")})

@@ -677,8 +677,10 @@ except OSError:
 check(pr.write_runtime_caps(1) is True and pr.runtime_caps() == {"accounts": 1},
       "E the daemon writes runtime_caps.json; the report's caps.accounts is 1 while the handshake holds",
       pr.runtime_caps())
+check(pr.can_wait_account() is True, "E …and so is the report's can_wait_account (amounts wait_account), nothing stubbed")
 rp.LOCAL_HOST = Host(False)
 check(pr.runtime_caps() is None, "E …and gone from the report the moment it does not (a lib rolled back)")
+check(pr.can_wait_account() is False, "E …can_wait_account with it")
 rp.LOCAL_HOST = None
 
 # ── F. rename, the account read ──────────────────────────────────────────────

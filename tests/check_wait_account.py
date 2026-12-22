@@ -175,11 +175,11 @@ except ValueError as e:
     r = e
 check(str(r).startswith("wait_account goes with allocations") and tree() == before, "B the one-account shape: refused, not ignored", r)
 pr.runtime_caps = lambda: None
-refused("a machine that takes no account", "WAIT_UNSUPPORTED")
+refused("a machine that takes no account", "WAIT_ACCOUNT_UNSUPPORTED")
 pr.runtime_caps = lambda: {"accounts": 1}
 real_sg = pr._workspace_has_signal_gate
 pr._workspace_has_signal_gate = lambda: False
-refused("a lib without the gate", "WAIT_UNSUPPORTED")
+refused("a lib without the gate", "WAIT_ACCOUNT_UNSUPPORTED")
 check(pr.can_wait_account() is False, "B …and the report's can_wait_account is false")
 pr._workspace_has_signal_gate = real_sg
 check(pr.can_wait_account() is True, "B can_wait_account true on this lib")
