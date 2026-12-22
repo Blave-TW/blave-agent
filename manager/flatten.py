@@ -2280,7 +2280,8 @@ FLATTEN_ALL_MAX_S = 540
 FLATTEN_RETRY_S = 5
 # An account whose time is over with an order out: this long, at most, for its answer to be booked.
 FLATTEN_GRACE_S = 60
-# A stopped flatten is gone well within this; one that could not be stopped is not waited for any longer.
+# A stopped flatten is gone well within this; one that could not be stopped is not waited for any longer. While it
+# lives it keeps the lock the accounts without a number share: the next of them is not closed, and gets its row.
 FLATTEN_STOP_S = 10
 PART_FLAG = "BLAVE_FLATTEN_PART"   # "1" on a flatten the machine-wide run started, after it stopped the machine
 _STDIN_FLAG_RE = re.compile(r"^BLAVE_[A-Z]+_STDIN$")
@@ -2340,7 +2341,8 @@ def _whole_failed(e, started):
 def _close_in_turn(group, argv, started, deadline, passes, stop, out):
     """Close the accounts of `group` one after another → out[account] = (exit code or None, why). Accounts without a
     number share every legacy path, state/flatten.lock included, so only one of their flattens runs at a time; the time
-    left is split evenly over those still to go. Whatever happened to one, the next gets its turn."""
+    left is split evenly over those still to go. Whatever happened to one, the next gets its turn — which closes nothing
+    while one that could not be stopped (_end_turn) still holds the lock."""
     for i, account in enumerate(group):
         waiting = len(group) - i - 1
         limit = time.time() + (deadline - time.time()) / (waiting + 1)
@@ -2385,7 +2387,7 @@ def _end_turn(proc, account, grace, since):
     try:
         proc.wait(timeout=FLATTEN_STOP_S)
     except subprocess.TimeoutExpired:   # judged by the process, not by what kill() said
-        logging.error(f"close-all: {account}: no result in time, and it is still running — the next account goes on")
+        logging.error(f"close-all: {account}: no result in time, and it is still running — an account sharing its lock is not closed until it ends")
         return None, "no result in time, and it could not be stopped"
     logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
     return None, "no result in time"

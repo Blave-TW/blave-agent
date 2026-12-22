@@ -464,7 +464,7 @@ except ProcessLookupError:
 check(not alive and left(ws, O) == 4 and left(ws, B) == 5, "⑬ python 是啟動器時,真正平倉的那個也停掉,鎖放開、下一家照平", (alive, left(ws, O), errs(ws), r.out[-500:]))
 
 DENY = "\n\ndef _denied(self):\n    raise PermissionError(5, 'Access is denied')\n\n\nimport subprocess as _sp\n_sp.Popen.kill = _denied\n"
-ws = make(ALL, modes={B: {"mode": "slow_prep"}}, max_s=12, seed={B: 1, O: 1, A2: 1},
+ws = make(ALL, modes={B: {"mode": "slow_prep"}}, max_s=36, seed={B: 1, O: 1, A2: 1},
           patch=[("manager/flatten.py", "FLATTEN_RETRY_S = 1\n", "FLATTEN_RETRY_S = 1" + DENY)])
 r = press(ws, wait=False)   # not read to the end: the one still running holds its output open
 try:
@@ -482,6 +482,8 @@ why = [e["error"] for e in errs(ws) if e.get("account") == B and e["symbol"] == 
 r.communicate(timeout=60)
 check(alive and over and left(ws, A2) == 4 and sent(ws, B) == 0 and len(why) == 1 and "could not be stopped" in why[0] and get(ws, "state/last_flatten.json")["done_at"],
       "⑬ 停不掉的那一支:不無限等它,整台照樣收尾,那一家寫明還沒停", (alive, over, left(ws, A2), sent(ws, B), errs(ws)))
+check(over and sent(ws, O) == 0 and left(ws, O) == 5 and [(e["symbol"], "another close was still running" in e["error"]) for e in errs(ws) if e.get("account") == O] == [("*", True)],
+      "⑬ …它還抓著沒編號帳戶共用的那把鎖:下一個沒編號的不送單、部位留著、寫一列", (over, sent(ws, O), left(ws, O), errs(ws)))
 
 # ── ⑭ one process, several venues: the TW brokers after the exchanges ──
 got = flatten._venues({"CAPITAL_API_KEY": "a", "president_account": "1", "OKX_API_KEY": "a", "BINANCE_API_KEY": "a", "STOCKCOIN_API_KEY": "a"})
