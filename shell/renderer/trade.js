@@ -651,7 +651,7 @@ function trHeadSimple(r, done, scope) {
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
   if (!bh && done && (done.outcome === "kept" || done.outcome === "reset")) return null;
   if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason)) return null;
-  if (trHlUnreadAll(r, reason, scope)) return { text: t("tr.head.pausedAll"), tip, read: true };   // read:讀不到帳就是暫停的原因,前面也不接「串接失敗」
+  if (trHlUnreadAll(r, reason, scope)) return { text: t("tr.head.pausedAll"), tip, muted: trHlHaltId(reason) };   // muted:只有這個帳戶讀不到時,前面也不接「串接失敗」
   if (trHlHaltKey(r, reason)) return null;
   /* 整機暫停中頂列選了一個帳戶(scope = 清單那一列;頁首仍是整機層):這個帳戶自己 holds_all → 對它講停損也不執行(設計稽核 r3 R1) */
   if (scope && !r.__acct && scope.halt && scope.halt.halted === true && trHaltStopsAll(scope.halt)) return { text: t("tr.head.pausedAll"), tip };
@@ -4157,7 +4157,7 @@ function trStateParts(state) {
       // 對帳器活著)又讀得到時平倉停損照走,只寫「已暫停」(同網頁 9c4865fea oldUp);原因句接「一度讀不到，現在正常」或「讀不到{V}帳戶」
       const hr = !hs && !ask ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "", rd = !!rt && why.slice(-rt.length) === rt;
       const oldUp = rd && hr.up && !trHaltFreeze(r) && r.halt.holds_all !== true && trRecAlive(r);
-      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd || !!(hs && hs.read); } }
+      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; p.muted = hs ? hs.muted : null; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   // 帳戶視圖(trAcctLens):只有這個帳戶的對帳器停了,寫跟列上同一個詞;不寫「尚未啟動」
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(r.__acct ? (rec.heartbeat_at ? "macct.died" : "macct.diedNoT") : zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
@@ -4172,8 +4172,8 @@ function trStateParts(state) {
   // 讀帳失敗標在狀態行最前面(細節在 設定 分頁的帳戶段);頁面與暫停鈕照常在。頂列接短詞 cx.failShort(en 版 IP 會被省略號切掉)
   // 失敗而且下單程式沒在跑:整句換成帶出口的那一句(到「設定」),不把三個狀態串成一串(設計稽核 desktop-10-08 #7)
   // 讀帳類舊暫停那兩句本身就在講讀不讀得到:不接「串接失敗」(串接失敗暗示要自己修;spec halt-silent-b 網頁複看第 3 題)
-  const bad = !p.read && (trFailedIds(r).length > 0 || trKeyBad(TR.env));
-  if (bad && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
+  const bad = !p.read && (trFailedIds(r).some((id) => id !== p.muted) || trKeyBad(TR.env));
+  if (!p.read && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
   if (bad) { p.fail = t("cx.failShort"); p.bad = true; }
   return p;
 }
