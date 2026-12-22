@@ -965,13 +965,22 @@ def _local_finish(agent, meta, phase, code=None):
     return dict(_LOCAL["done"][agent], phase=phase)
 
 
+def _bound_reply(pub, agent):
+    """Bound, with the account the public record has for this key; left out when it has none — the app deletes the
+    older key of the account it is told, so one is never guessed."""
+    row = pub["keys"].get(agent)
+    account = row.get("account") if isinstance(row, dict) else None
+    ok = isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)
+    return {"phase": "bound", "account": account} if ok else {"phase": "bound"}
+
+
 def _local_status(agent):
     pub = read_public()
     meta = pub["pending"].get(agent)
     if not isinstance(meta, dict):
         if agent in _LOCAL["done"]:
             return dict(_LOCAL["done"][agent])
-        return {"phase": "bound"} if agent in _LOCAL["vault"]["keys"] else {"phase": "expired"}
+        return _bound_reply(pub, agent) if agent in _LOCAL["vault"]["keys"] else {"phase": "expired"}
     entry = _read_vault()["pending"].get(agent)
     if not isinstance(entry, dict):   # the daemon restarted: its pending key is gone
         return _local_finish(agent, meta, "expired")
@@ -1035,16 +1044,16 @@ def _local_stored(agent):
             if agent not in read_public()["pending"]:
                 _discard_key(agent)
             return _local_finish(agent, meta, "refused", _refused_code(e))
-    account = (out.get("account") if isinstance(out, dict) else None) or (HL if meta.get("account") == "new"
-                                                                          else meta.get("account"))
-    _LOCAL["done"][agent] = {"phase": "bound", "account": account}
+    account = out.get("account") if isinstance(out, dict) else None
+    reply = {"phase": "bound", "account": account} if account else _bound_reply(read_public(), agent)
+    _LOCAL["done"][agent] = reply
     cb = _LOCAL["on_secrets"]
     if cb:
         try:   # a reconciler got its line at spawn: the new key needs a new one
-            cb(account)
+            cb(reply.get("account"))
         except Exception as e:
             cl._log(f"hyperliquid reconciler respawn failed ({type(e).__name__})")
-    return {"phase": "bound", "account": account}
+    return dict(reply)
 
 
 def _local_secrets(blobs):

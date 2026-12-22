@@ -12,7 +12,9 @@ temporary workspace; the keygen child is real, Hyperliquid is a fake, the confir
     respawn hook gets the account; still no file with a key
   H the handover: secret_line / child_flags; local_daemon.secret_line_all carries the slot, owner_secret_line gives a
     Hyperliquid account its own key only; hyperliquid_local is LOCAL_ONLY and locked under a deploy lock
-  R secrets after a restart: a package whose marker .env holds is taken; one it does not, or a broken one, refused
+  R secrets after a restart: a package whose marker .env holds is taken; one it does not, or a broken one, refused;
+    status then answers bound with the account the public record has, never a guessed one
+  G the bound key is nowhere (no package either): a renewal makes a new one, binds it, and the signer signs with it
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_local.py
 """
@@ -379,6 +381,79 @@ check(r == {"secrets": 0, "refused": 1} and not hc._LOCAL["vault"]["keys"],
 r = run({"op": "secrets", "sealed": []})
 check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS"), "R an empty list → BAD_ARGS", r)
 check(not os.path.exists(VAULT) and not files_with(secret1), "R still no file holds the key")
+
+# the daemon restarted between .env and the answer: it remembers no result, the app handed the key back first. The app
+# deletes the older key of the account it is told, so the answer names the one the public record has, or none
+def _restart(keys):
+    hc._LOCAL["vault"], hc._LOCAL["done"] = {"v": 1, "keys": keys, "pending": {}}, {}
+
+
+_pub = json.load(open(PUBLIC))
+_pub["keys"] = {A1: _pub["keys"][A1]}
+for row, want in ((_pub["keys"][A1], {"phase": "bound", "account": "hyperliquid"}),
+                  (dict(_pub["keys"][A1], account="hyperliquid__a2"), {"phase": "bound", "account": "hyperliquid__a2"}),
+                  (dict(_pub["keys"][A1], account="new"), {"phase": "bound"}), (None, {"phase": "bound"})):
+    json.dump(dict(_pub, keys={A1: row} if row else {}), open(PUBLIC, "w"))
+    _restart({})
+    run({"op": "secrets", "sealed": [pkg]})
+    r = run({"op": "status", "agent_address": A1})
+    check(r == want, f"R status after the restart, public record says {(row or {}).get('account')} → {want}", r)
+json.dump(_pub, open(PUBLIC, "w"))
+
+# ── G the bound key is nowhere (spec §3.5: 續期): a renewal makes a new one and puts it in ─────────────────────────
+_restart({})
+del RESPAWN[:]
+hl_sign.use_local_secrets({})
+_env = env_lines()
+try:
+    hl_sign._resolve(_env, True)
+    _e = None
+except Exception as e:
+    _e = e
+check(isinstance(_e, hl_sign.HlKeyNotHandedOver) and _env["HYPERLIQUID_SECRET_KEY"] == "vault:" + A1,
+      "G .env names a key nobody has: not signed", _e)
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+G1 = r.get("agent_address") if isinstance(r, dict) else None
+check(isinstance(r, dict) and r["phase"] == "pending" and G1 != A1, "G renewal → a new key, waiting to be approved", r)
+ROLES[G1] = ("agent", MAIN)
+r = run({"op": "status", "agent_address": G1})
+gsecret = (hc._open_sealed(r["sealed"]) if isinstance(r, dict) and r.get("sealed") else {}).get("secret")
+r2 = run({"op": "stored", "agent_address": G1})
+check(r.get("phase") == "store" and r2 == {"phase": "bound", "account": "hyperliquid"} and RESPAWN == ["hyperliquid"]
+      and env_lines().get("HYPERLIQUID_SECRET_KEY") == "vault:" + G1 and env_lines().get("HYPERLIQUID_API_KEY") == MAIN,
+      "G approved, stored → bound, .env names the new key, the reconciler respawned", (r2, RESPAWN))
+_pub = json.load(open(PUBLIC))
+check(set(hc._LOCAL["vault"]["keys"]) == {G1} and set(_pub["keys"]) == {G1} and A1 in _pub["retired"],
+      "G …the lost one's address is retired, only the new one is on record")
+hl_sign.use_local_secrets(json.loads(hc.secret_line("hyperliquid")))
+_main, _kb = hl_sign._resolve(env_lines(), True)
+check(_main == MAIN and hl_sign.address_from_private_key(_kb) == G1, "G …and the signer signs with it")
+hl_sign._LOCAL = None
+r = run({"op": "secrets", "sealed": [pkg]})
+check(r == {"secrets": 0, "refused": 1} and set(hc._LOCAL["vault"]["keys"]) == {G1},
+      "G …the old key turning up later is refused", r)
+
+# stored: the write went through (account "new" became hyperliquid__a2) but the command failed after it
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+G2 = r["agent_address"]
+ROLES[G2] = ("agent", MAIN)
+run({"op": "status", "agent_address": G2})
+hc._write_public(lambda p: p["pending"][G2].update(account="new"))
+_real_cred = cl._cmd_credentials
+
+
+def _lands_then_fails(args, *a, **k):
+    hc.promote(G2, "hyperliquid__a2", MAIN)
+    with open(os.path.join(WS, ".env"), "a") as fh:
+        fh.write(f"HYPERLIQUID__A2_API_KEY={MAIN}\nHYPERLIQUID__A2_SECRET_KEY=vault:{G2}\n")
+    raise OSError("after the write")
+
+
+cl._cmd_credentials = _lands_then_fails
+r = run({"op": "stored", "agent_address": G2})
+cl._cmd_credentials = _real_cred
+check(r == {"phase": "bound", "account": "hyperliquid__a2"} and run({"op": "status", "agent_address": G2}) == r,
+      "T a commit that failed after .env was written → bound as the account on record, not a guess", r)
 
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

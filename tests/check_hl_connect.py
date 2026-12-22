@@ -17,6 +17,8 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
     the account or of a new connect ("new") has the same name, or another account has it under the same main address
     (`revocable` {account: {name, main}}; a main address not on record counts as the same)
   U an unbind (credentials_remove) and an eviction (another venue bound over it) take the key out of the store
+  G the bound key is gone from the store (five ways; the original account and an added one): the signer says 續期, a
+    renewal makes a new key, binds it, and the signer signs with it
   A hl_addresses: network, short, accounts {main, agent, valid_until}, local = keys + pending + retired; None with no
     Hyperliquid at all
 
@@ -703,6 +705,83 @@ r = cl.dispatch({"cmd": "credentials", "args": {"env": {"BINANCE_API_KEY": "not-
 vault, pub = load(VAULT), load(PUBLIC)
 check("HYPERLIQUID_SECRET_KEY" not in env_lines() and not vault["keys"] and not pub["keys"] and A10 in pub["retired"],
       "U eviction: another venue bound over Hyperliquid takes its key out of the store", r)
+
+# ── G the bound key is gone (hl_sign.VAULT_GONE_MSG says 續期): a renewal makes a new one and puts it in ───────────
+def _edit(path, fn):
+    d = load(path)
+    fn(d)
+    with open(path, "w") as fh:
+        json.dump(d, fh)
+
+
+def _gone_from_both(a):
+    _edit(VAULT, lambda d: d["keys"].pop(a))
+    _edit(PUBLIC, lambda d: d["keys"].pop(a))
+
+
+# the lib imported here is the repo's: its files are this workspace's
+hl_sign.VAULT, hl_sign.PUBLIC, hl_sign.ENV_PATH = VAULT, PUBLIC, P(".env")
+hl_sign.MISSING_PATH = P("state", "hl_key_missing.json")
+HALT = P("state", "HALT")
+N = 100
+for prefix in ("HYPERLIQUID", "HYPERLIQUID__A2"):
+    acct = prefix.lower()
+    two = acct != "hyperliquid"   # an added account beside another exchange: its own write path, nothing evicted
+    with open(P(".env"), "w") as fh:
+        fh.write("blave_api_key=data\n" + ("BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n" if two else ""))
+    if two:
+        with open(P("manager", "accounts.json"), "w") as fh:
+            json.dump({"accounts": {"binance": {"venue": "binance", "name": "B", "kind": "normal"},
+                                    acct: {"venue": "hyperliquid", "name": "H", "kind": "normal"}}, "seq": 2}, fh)
+        with open(P(".env"), "a") as fh:
+            fh.write(f"{prefix}_API_KEY={MAIN}\n{prefix}_SECRET_KEY=vault:{A3}\n")
+        _edit(PUBLIC, lambda d: d.update(keys={}, pending={}))
+        _edit(VAULT, lambda d: d.update(keys={}, pending={}))
+    N += 1
+    r = keygen(account=acct if two else "new", n=N)
+    ROLES[r["agent_address"]] = ("agent", MAIN)
+    hc.confirm_tick()
+    for label, lose in (("its entry", lambda a: _edit(VAULT, lambda d: d["keys"].pop(a))),
+                        ("another key under its address", lambda a: _edit(VAULT, lambda d: d["keys"][a].update(secret="0x" + "11" * 32))),
+                        ("the whole key file", lambda a: os.remove(VAULT)),
+                        ("its entry and its public row", _gone_from_both),
+                        ("both files", lambda a: (os.remove(VAULT), os.remove(PUBLIC)))):
+        old = env_lines()[prefix + "_SECRET_KEY"][6:]
+        assert old in load(VAULT)["keys"], (acct, label)
+        lose(old)
+        env = {"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + old}
+        said = []
+        for later in (0, hl_sign.MISSING_GRACE_S + 1):
+            hl_sign._now = lambda: time.time() + later
+            try:
+                hl_sign._resolve(env, True)
+            except Exception as e:
+                said.append(str(e))
+        hl_sign._now = time.time
+        with open(HALT, "w") as fh:   # what that refusal leaves behind
+            fh.write("x")
+        del ACKS[:]
+        N += 1
+        r = keygen(account=acct, n=N)
+        new = r.get("agent_address") if isinstance(r, dict) else None
+        check(len(said) == 2 and "續期" in said[1] and new not in (None, old) and new in load(VAULT)["pending"],
+              f"G {acct}, lost {label}: the signer says 續期, and a renewal makes a new key", (said, r))
+        ROLES[new] = ("agent", MAIN)
+        hc.confirm_tick()
+        e2 = env_lines()
+        env = {"HYPERLIQUID_API_KEY": e2.get(prefix + "_API_KEY"), "HYPERLIQUID_SECRET_KEY": e2.get(prefix + "_SECRET_KEY")}
+        try:
+            got = hl_sign._resolve(env, True)
+        except Exception as e:
+            got = (None, repr(e))
+        check([a[3] for a in ACKS] == [{"phase": "bound", "pending_id": pid(N), "account": acct, "agent_address": new}]
+              and env == {"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + new}
+              and got[0] == MAIN and isinstance(got[1], bytes) and hl_sign.address_from_private_key(got[1]) == new
+              and hl_sign.key_present(env) is True and set(load(VAULT)["keys"]) == {new} == set(load(PUBLIC)["keys"])
+              and load(PUBLIC)["keys"][new]["account"] == acct and ("BINANCE_API_KEY" in e2) == two,
+              "G …approved → bound, .env names it, the signer signs with it, the lost one is off both files", (ACKS, got, e2))
+        check(os.path.exists(HALT), "G …the halt stays for the user to lift")
+        os.remove(HALT)
 
 os.remove(PUBLIC)
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
