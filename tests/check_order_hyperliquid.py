@@ -147,7 +147,7 @@ class Fake:
         self.next_oid += 1
         tif = w["t"].get("limit", {}).get("tif")
         filled = not rest and tif != "Alo"
-        o = {"coin": "BTC" if w["a"] == 0 else "ETH", "oid": oid, "cloid": w.get("c"), "origSz": w["s"],
+        o = {"coin": ("BTC", "ETH", "OLD", "kPEPE")[w["a"]], "oid": oid, "cloid": w.get("c"), "origSz": w["s"],
              "sz": "0" if filled else w["s"], "limitPx": w["p"], "reduceOnly": w["r"], "timestamp": hl_block_ms(),
              "side": "B" if w["b"] else "A", "orderType": "Limit", "isTrigger": False}
         self.orders[oid] = {"order": o, "status": "filled" if filled else "open"}
@@ -164,7 +164,8 @@ class Fake:
         t = q["type"]
         if t == "meta":
             return {"universe": [{"name": "BTC", "szDecimals": 5}, {"name": "ETH", "szDecimals": 4},
-                                 {"name": "OLD", "szDecimals": 1, "isDelisted": True}]}
+                                 {"name": "OLD", "szDecimals": 1, "isDelisted": True},
+                                 {"name": "kPEPE", "szDecimals": 0}]}
         if t == "l2Book":
             return {"coin": q["coin"], "time": hl_block_ms() - 800,
                     "levels": [[{"px": "49990", "sz": "1", "n": 1}], [{"px": "50010", "sz": "1", "n": 1}]]}
@@ -311,6 +312,18 @@ def s_market_fill(m):
           "the account gate gets the env as written (mixed-case address unchanged)", ACCOUNT_CALLS[:1])
     check(m.place_market_order(ENV, "BTCUSDT", "long", 0.0001) is False and len(orders_sent()) == 1,
           "below $10 → False, nothing sent")
+
+
+def s_thousand_coin(m):
+    """1000PEPEUSDT is Hyperliquid's kPEPE (spec §4.2): the order goes to that asset, under that coin's name."""
+    reset(m)
+    names = {"1000PEPEUSDT": "kPEPE", "1000PEPE-USDT": "kPEPE", "BTCUSDT": "BTC", "1000USDT": "1000"}
+    got = {s: m.venue_symbol(s) for s in names}
+    check(got == names, "venue_symbol: 1000 + base → k + base, any other as it is", got)
+    r = m.place_market_order(ENV, "1000PEPEUSDT", "long", 3)
+    sent = orders_sent()
+    check(r and r["executed_qty"] == 3 and len(sent) == 1 and sent[0][1]["action"]["orders"][0]["a"] == 3,
+          "1000PEPEUSDT: a market order goes out on kPEPE's asset", (r, sent))
 
 
 def s_sent_before_post(m):
@@ -1004,7 +1017,7 @@ def s_nonce_paths(m):
     check(n == sorted(set(n)), "nonces strictly increase for one signer", n)
 
 
-SCENARIOS = [s_market_fill, s_sent_before_post, s_lost_noop_accepted, s_lost_landed_found, s_lost_duplicate_not_found,
+SCENARIOS = [s_market_fill, s_thousand_coin, s_sent_before_post, s_lost_noop_accepted, s_lost_landed_found, s_lost_duplicate_not_found,
              s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
              s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths,
              s_reduce_only, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
@@ -1052,6 +1065,7 @@ check("env=turn_env," in at and "{**os.environ, **options.env}" in at
 
 # ── mutants: each must turn at least one check red ────────────────────────────────────────────────────────────
 MUTANTS = [
+    ("1000 not turned into k", 'return "k" + base[4:] if base.startswith("1000") and len(base) > 4 else base', 'return base'),
     ("duplicate compared by prefix", 'if err == DUPLICATE_NONCE + str(nonce):', 'if err.startswith(DUPLICATE_NONCE):'),
     ("duplicate taken as a fill", 'found = _lookup_once(env, symbol, cloid)',
      'found = {"filled": {"totalSz": "0.001", "avgPx": "1", "oid": 1}}'),
