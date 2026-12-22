@@ -331,6 +331,17 @@ got, r = claims({"target": 1, "span": [1, 2], "at": 5000.0, "source": "reconcile
 check(got == ["adopt", "counting"], "C4 …on a read after it: over, a lot more is nobody's order (counted)", got)
 got, r = claims({"target": 1, "at": 5000.0, "source": "setup"}, 1, [(1, 4200.0)])
 check(got == ["idle"], "C5 nothing open: idle whatever the read's age", got)
+# the entry is in the book, only the settle has not passed (or the clock went back behind the write), and the user sells at
+# the broker: the account is short of the book — never "more than Blave asked for" and a HALT
+entry = {"target": 1, "span": [1, 1], "at": 5000.0, "source": "reconciler"}
+sold = [(0, 5060.0), (0, 5120.0), (0, 5180.0)]
+got, r = claims(entry, 0, [(1, 5010.0)] + sold)
+check(got == ["adopt", "counting", "counting", "short"], "C6 filled 10 s after the write, sold by hand before the next read: "
+      "short of the book, not unexplained", got)
+got, r = claims(dict(entry, at=9000.0), 0, [(1, 5010.0)] + sold)
+check(got == ["adopt", "counting", "counting", "short"], "C7 …the same with the clock set back behind the write", got)
+got, r = claims(dict(entry, span=[0, 1]), 1, sold)
+check(got == ["adopt", "wait", "wait"], "C8 …a segment that also wrote 0: CTPro's own close, as before", got)
 
 print("== S the market shut")
 

@@ -1434,7 +1434,9 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
       halted                    the same reading a HALT was tripped for"""
     target = row.get("target") if isinstance(row.get("target"), int) else book
     span = row.get("span") if isinstance(row.get("span"), list) and len(row.get("span")) == 2 else None
-    open_ = span is not None or target != book
+    # every target of the segment is the book's: nothing is in flight, only its settle has not passed — short of the book
+    # now is the user's own close, not CTPro's
+    open_ = target != book or (span is not None and span != [book, book])
     lo = min([book, target] + (span or []))
     hi = max([book, target] + (span or []))
     clear = {"odd": None, "halted_at": None, "reminded_at": None}
