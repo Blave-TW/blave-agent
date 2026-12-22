@@ -120,10 +120,25 @@ function world(o) {
       ok(env + " P2-1:選了這個帳戶 → 主鈕啟動中…(停用),旁邊〔暫停下單〕按得下去、重畫是同一顆;按完主鈕暫停中…、旁邊那顆收掉",
         on && !!s && w.boxes.length === n0 + 1 && J(w.cmds()) === J(["resume:okx__a2", "halt:okx__a2"]) && keep === s && g.textContent === "tr.stopping" && g.attrs["aria-disabled"] === "true" && !w.ids["tr-go-stop"], [on, !!s, w.cmds(), g.textContent]);
       w.S.scope = "okx__a3"; w.run("trPaintScopeBtn")(g); ok(env + " P2-1:切到別的帳戶 → 照常的主鈕,不帶別人的等待", g.textContent === "tr.stopKeep" && g.attrs["aria-disabled"] === "false", [g.textContent, g.attrs]); }
+    // 不是新增帳戶的指令被 MULTI_ACCOUNT_UNAVAILABLE 擋下:啟動、存金額＋啟動也講帳戶狀態剛變了
+    { const no = { ok: false, error: "MULTI_ACCOUNT_UNAVAILABLE", refused: "MULTI_ACCOUNT_UNAVAILABLE", kind: "undelivered" };
+      const w = world({ env, a2: H, reply: (c) => (c === "resume" ? no : null) }); w.start("okx__a2"); await w.tick();
+      const v = world({ env, reply: (c) => (c === "amounts" ? no : null) }); v.saveStart("okx__a2"); await v.tick();
+      ok(env + ":啟動、存金額被 MULTI_ACCOUNT_UNAVAILABLE 擋下 → 帳戶狀態剛變了", w.row("okx__a2").err === "macct.changed" && v.S.saveErr === "macct.changed", [w.row("okx__a2").err, v.S.saveErr]); }
+    { const no = { ok: false, error: "UNBIND_BUSY: okx__a3 is being removed", kind: "rejected" };
+      const w = world({ env, reply: (c) => (/^(credentials_remove|close_then_unbind)$/.test(c) ? no : null) });
+      await w.run("trUbKeep")(w.S, "okx__a2"); await w.tick(); const k = w.S.alertText; w.S.alertText = ""; await w.run("trUbClose")(w.S, "okx__a2", [], null, false); await w.tick();
+      ok(env + ":解除帳戶被擋下(另一個帳戶在解)→ 講是哪一個,不講一般失敗句", /^macct\.rej\.unbindBusy\{/.test(k) && /^macct\.rej\.unbindBusy\{/.test(w.S.alertText), [k, w.S.alertText]); }
+    { const w = world({ env, up: false, hold: ["amounts"] }); w.saveStart("okx__a2"); await w.tick(); w.$("del-scrim").hidden = true;
+      w.run("trUbClose")(w.S, "okx__a2", [], null, false); await w.tick(); w.held[0].go(); await w.tick();
+      ok(env + " P1-1:存檔在途時按平倉並解除 → 不送 resume", !w.cmds().some((c) => c.startsWith("resume")), w.cmds()); }
     // 失敗句:看著那個帳戶時頁首要看得到
     { const w = world({ env, reply: (c) => (c === "halt" ? { ok: false, error: "x", kind: "undelivered" } : null) }); w.S.scope = "okx__a2"; w.pause("okx__a2"); await w.tick();
       ok(env + ":看著這個帳戶、暫停失敗 → 頁首原因那一段講得到;回到全部帳戶只留在那一列", w.run("trHeadAlert(TR)") !== "" && ((w.S.scope = null), w.run("trHeadAlert(TR)") === ""), w.S.acctErr); }
   }
+  // 程式稽核 P3:解除框的「到{app} app 自己平」講交易所,不講帳戶暱稱或內部代號
+  { const w = world({ env: "local", a2: { name: "我的副帳" } }), v = w.run('[trUbApp("okx__a2"), trUbVenue("okx__a2"), trUbVenue("okx")]');
+    ok("解除框的交易所名:帳戶 id 進來也講交易所(OKX),不帶帳戶名", v[0] === v[2].trim() && v[1] === v[2] && !/副帳|__a/.test(v.join()), v); }
   // 存金額會不會送單:只看這個帳戶與整台的啟動等待
   { const w = world({ env: "local", a2: { halt: { halted: true, source: "web", at: 1 } } }); w.start("okx__a2"); await w.tick();
     const f = w.run("(id) => trLensRun({ id }, () => trStartPending(trPendHere(trReport())), () => null)");

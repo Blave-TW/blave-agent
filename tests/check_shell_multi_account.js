@@ -674,11 +674,12 @@ PENDING.push((async () => {
     res.v = await gated("MULTI_ACCOUNT_UNAVAILABLE", "halt", { account: "okx__a2" }); await F.trAcctDo(A, "halt", { account: "okx__a2" });
     const unav = T.acctErr.text, cx = CCM.interpretConnect(await gated("ACCOUNT_LIMIT", "credentials", { venue: "okx", account: "okx__a2" }, { OKX_API_KEY: "k".repeat(20) }), {});
     const other = await gated("bad account", "halt", { account: "okx__a2" });
-    ok("雲端被 api accounts.gate 擋下(真的 cloudcmd 串):帶 refused,列上講帳戶那句(macct.rej.unavailable),不講「沒送到、再按一次」;連接框那條 detail.refused 照帶;別的 400 原因不帶",
-      res.v.refused === "MULTI_ACCOUNT_UNAVAILABLE" && unav.indexOf("macct.rej.unavailable") === 0 && cx.code === "UNDELIVERED" && cx.detail.refused === "ACCOUNT_LIMIT" && trAcctRefuse(cx.detail.refused).code === "ACCOUNT_LIMIT"
+    ok("雲端被 api accounts.gate 擋下(真的 cloudcmd 串):帶 refused,暫停不是新增帳戶 → 列上講帳戶狀態剛變了(macct.changed),不講「沒送到、再按一次」;連接框那條 detail.refused 照帶;別的 400 原因不帶",
+      res.v.refused === "MULTI_ACCOUNT_UNAVAILABLE" && unav === "macct.changed" && cx.code === "UNDELIVERED" && cx.detail.refused === "ACCOUNT_LIMIT" && trAcctRefuse(cx.detail.refused).code === "ACCOUNT_LIMIT"
       && !("refused" in other) && /const acctWhy = CXF\.res\.detail \? CXF\.res\.detail\.refused \|\| CXF\.res\.detail\.error : "";/.test(cutF(src, "cxConnectCloud")), [res.v, unav, cx]);
   })().catch((e) => ok("帳戶動作測試沒丟例外 " + e.stack, false)));
 }
+ok("帳戶視圖的金額存失敗也走帳戶拒收句(trErrText 帶帳戶)", /ck \? t\(ck\) : trErrText\(S, poA, res, "save"\)/.test(cutF(src, "trCfOpen")));
 { const ub = cutF(src, "trUbKeep"), uc = cutF(src, "trUbClose"), un = cutF(src, "trUnbind");
   ok("帳戶解除沿用 trUnbind(設計稽核 M3、程式稽核 P1-4):帳戶 id 進來時標題換 macct.ubAsk*／namedTitle、沒部位用 macct.ubX0;多帳戶一律送帶 account 的 credentials_remove／close_then_unbind(含券商、雲端;P2-4、P2-8),clear_book 照 unbind_clears_book;成功記 macct_removed",
     /function trUnbind\(opener, acctId\)/.test(src) && /macct\.ubAsk1/.test(un) && /t\("macct\.ubX0", \{ name: an \}\)/.test(un) && /named\(trUbTitle\("tr\.ub\.closedTitle", p\.n\)\)/.test(un)

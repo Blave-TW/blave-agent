@@ -524,7 +524,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("S5 雲端連接走主行程的 cloudConnect,不叫本機的 binanceConnect / binanceIp", /window\.blave\.cloudConnect\(/.test(fn("cxConnectCloud")) && !/binanceConnect|binanceIp|binanceRecheck/.test(fn("cxConnectCloud"))
     && /if \(CXF\.env === "cloud"\) return;/.test(fn("cxIpLookup")));
   ok("S5 雲端的「重新測試」「解除綁定」按得動,走雲端指令、失敗文案帶 S.env", !/is-ro/.test(fn("trPaintSet")) && /rt\.addEventListener\("click", cxRetest\)/.test(fn("trPaintSet"))
-    && /cloud \? await trSend\(S, "retest_accounts", \{\}\)/.test(fn("cxRetest")) && /trSendError\(res, "unbind", S\.env\)/.test(fn("trUbKeep")) && /cloud \? await trSend\(S, "close_then_unbind", args\)/.test(fn("trUbClose")) && /t\(cloud \? "tr\.ub\.x0Cloud" : "tr\.ub\.x0"\)/.test(fn("trUnbind")));
+    && /cloud \? await trSend\(S, "retest_accounts", \{\}\)/.test(fn("cxRetest")) && /trErrText\(S, multi && id, res, "unbind"\)/.test(fn("trUbKeep")) && /cloud \? await trSend\(S, "close_then_unbind", args\)/.test(fn("trUbClose")) && /t\(cloud \? "tr\.ub\.x0Cloud" : "tr\.ub\.x0"\)/.test(fn("trUnbind")));
   { const ob = fn("trPaintOnboard"), S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
     ok("S5 雲端 noaccount:主鈕換回「連接交易所」(同一顆 #tr-connect);送出之後換成「已存到、等回報」那一態、沒有鈕",
       !/plan\.openWs/.test(ob) && /b\.id = "tr-connect"/.test(ob) && /const saved = TR\.env === "cloud" \? TR\.cxSaved : null, savedStale = trCxSavedStale\(saved, Date\.now\(\)\);/.test(ob) && /tr\.cloud\.cxSavedBn/.test(ob));

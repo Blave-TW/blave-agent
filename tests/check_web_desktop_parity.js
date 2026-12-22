@@ -1790,7 +1790,7 @@ for (const lang of ["zh", "en"]) {
     NO_ACCOUNT: ["macct.rej.goneC", "pfAcctRejGone"], NOT_MULTI_ACCOUNT: ["macct.rej.notMultiC", "pfAcctRejNotMulti"], MACHINE_HALTED: ["macct.rej.haltedC", "pfAcctRejHalted"], RESTART_STOPPED: ["macct.rej.restartC", "pfAcctRejRestart"],
     ONE_PER_MACHINE: ["macct.rej.oneC", "pfAcctRejOne"], OS_UNSUPPORTED: ["macct.rej.osC", "pfAcctRejOs"] };
   const ACCT_REFUSE_EXTRA = [["macct.rej.sameNoName", "pfAcctSameNoName"], ["macct.rej.unbindBusyAny", "pfAcctUnbindBusyAny"],   // 沒點名帳戶的那一句
-    ["macct.dupName", "pfAcctDupName"], ["macct.dupNameC", "pfAcctDupName"], ["macct.ubX0", "pfAcctUbX0"]];                   // 改名撞名(兩個視角各一句)、解除框(兩個視角共用一句)
+    ["macct.changed", "pfAcctChanged"], ["macct.dupName", "pfAcctDupName"], ["macct.dupNameC", "pfAcctDupName"], ["macct.ubX0", "pfAcctUbX0"]];                   // 改名撞名(兩個視角各一句)、解除框(兩個視角共用一句)
   const ACCT_REFUSE_DESK_ONLY = ["UPDATE_WORKSPACE", "INCOMPLETE_PAIR", "LIB_BROKEN", "REJECTED"];   // 本機金鑰閘與舊 workspace lib(網頁的新增走雲端連接框,不經這張表)
   const ACCT_REFUSE_DESK_ONLY_C = ["UPDATE_WORKSPACE"];   // 雲端主機的程式太舊 → 更新雲端主機(網頁的 _rej_update_app 講頁面太舊,沒有對應句)
   const PC = "本機視角:機器就是這台電腦", CL = "雲端視角 A 案:電腦版的「這台」會被讀成這台電腦,寫「雲端主機」", POLL = "電腦版自己輪詢,沒有頁面可重新整理";   // ubX0 兩邊已同一句(網頁 025 輪),不登記
@@ -1879,6 +1879,14 @@ for (const lang of ["zh", "en"]) {
   // 繞過兩張表、直接寫本機句的地方(雲端視角也會走到):一律照視角挑(例:帳戶不在了那句 macct.rej.gone／goneC)
   const direct = deskSrc.match(/t\("macct\.rej\.(?:unavailable|gone|notMulti|halted|restart|one|os)"/g); if (direct) bad.push("直接寫本機句、沒照視角挑:" + direct.join(","));
   if (!/TR\.env === "cloud" && Object\.prototype\.hasOwnProperty\.call\(TR_ACCT_REFUSE_KEY_C, rf\.code\) \? TR_ACCT_REFUSE_KEY_C\[rf\.code\] : TR_ACCT_REFUSE_KEY\[rf\.code\]/.test(deskSrc)) bad.push("拒收句沒照視角挑 TR_ACCT_REFUSE_KEY_C");
+  /* MULTI_ACCOUNT_UNAVAILABLE 兩個意思:新增帳戶 = 現在不能新增;其他帳戶指令 = 帳戶狀態剛變了。兩邊的函式各跑一次新增／不是新增 */
+  { const wFn = (() => { const i = web.indexOf("        const PF_ACCT_REFUSE_RE ="); return web.slice(i, web.indexOf("\n        }\n", i) + 11); })(), I18N = new Proxy({}, { get: (_, k) => k });
+    const wRun = new Function("I18N", "pfAcctById", "tplText", "pfAcctMax", "cxVenueFill", "cxVenueName", "pfAcctVenue", wFn + "; return pfAcctRefuse;")(I18N, () => null, (x) => x, () => 5, (x) => x, (x) => x, (x) => x);
+    const cutD = (n) => deskSrc.slice(deskSrc.indexOf("function " + n + "("), deskSrc.indexOf("\n}\n", deskSrc.indexOf("function " + n + "(")) + 3), reD = /^const TR_ACCT_REFUSE_RE = [^\n]*/m.exec(deskSrc)[0];
+    const dRun = (env) => new Function("TR", "t", "TR_ACCT_REFUSE_KEY", "TR_ACCT_REFUSE_KEY_C", "trReport", "trAcctList", "trTidyZh", "TR_ACCT_MAX", "trSendError", "TR_ACCT_ID_RE", reD + /^function trAcctRefuse\([^\n]*/m.exec(deskSrc)[0] + cutD("trAcctRefuseText") + "; return trAcctRefuseText;")({ env }, (k) => k, dKeyMap, dKeyMapC, () => ({}), () => [], (x) => x, 5, () => "GENERIC", /^x$/);
+    const E = "MULTI_ACCOUNT_UNAVAILABLE", w = [wRun(E, null, true).text, wRun(E, null).text, wRun(E, { id: "okx__a2" }, false).text], d = ["local", "cloud"].map((e) => ["add", "save", "start", "stop"].map((k) => dRun(e)({ ok: false, error: E }, k)));
+    if (JSON.stringify(w) !== JSON.stringify(["pfAcctUnavailable", "pfAcctChanged", "pfAcctChanged"]) || JSON.stringify(d) !== JSON.stringify([["macct.rej.unavailable", "macct.changed", "macct.changed", "macct.changed"], ["macct.rej.unavailableC", "macct.changed", "macct.changed", "macct.changed"]]))
+      bad.push(E + " 沒照是不是新增帳戶分兩句:" + JSON.stringify([w, d])); }
   const codes = Object.keys(dKeyMap);
   ok("多帳戶(設計稽核 M9／程式稽核 r2 N5):帳戶類拒收句兩個視角一碼一句同網頁 pfAcctRefuse(zh／en;只放過撇號,其餘 " + Object.keys(ACCT_REFUSE_SUB).length + " 句逐句登記;雲端句不講這台電腦;電腦版獨有本機 "
     + ACCT_REFUSE_DESK_ONLY.length + "／雲端 " + ACCT_REFUSE_DESK_ONLY_C.length + " 碼)",

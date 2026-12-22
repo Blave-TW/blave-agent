@@ -280,7 +280,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
        RECONCILER_ALIVE 不出句子、草稿留著(onBusy);別的拒絕照一般失敗(onFail、草稿留著);成功 onSaved、焦點不動。onOk 是 async:結果在檔尾 Promise.all 收 */
     const keepTR = ctx.TR, keepWith = ctx.trWith, keep$ = ctx.$;
     const stubs = { trSentBeforeOf: () => null, envJustMark() {}, envPaintLocalDots() {}, trPollSoon() {}, poPaintCfg() {}, trKindOf: () => "rejected", trCtErrKey: () => null,
-      trSendError: (r) => String((r && r.error) || "x"), trRejectCode: () => null, trExecState: () => "dead", clearTimeout, setTimeout };
+      trSendError: (r) => String((r && r.error) || "x"), trErrText: (S, acct, r) => String((r && r.error) || "x"), trRejectCode: () => null, trExecState: () => "dead", clearTimeout, setTimeout };
     const added = Object.keys(stubs).filter((k) => { const has = vm.runInContext("typeof " + k, ctx) !== "undefined"; if (!has) ctx[k] = stubs[k]; return !has; });
     const run = (res, o, h) => { const sent = [], calls = [], bag0 = bag({ binance: V }), focus = [], hk = h || {};
       bag0.api = { tradeSend: async (cmd, a) => { sent.push([cmd, JSON.parse(J(a))]); if (hk.during) hk.during(bag0); return res; }, tradeStatus: async () => bag0.st };

@@ -5237,7 +5237,7 @@ async function trSaveAcctStart(S, o) {
     if (b) return t("macct.waitTypeB", { name: trDisplay(b[1]) });
     if (/\bNO_SIGNAL_YET\b/.test(e)) return t("macct.noSignal");
     if (/\bWAIT_ACCOUNT_UNSUPPORTED\b|\bbad wait_account\b/.test(e)) return t("macct.changed");
-    return trAcctRefuse(e) ? trAcctRefuseText(x.res, "save") : trSendError(x.res, "save", S.env); };
+    return trErrText(S, id, x.res, "save"); };
   const lock = () => { if (!on[id]) return; $("del-body").querySelectorAll("input, button, select").forEach((x) => { x.disabled = true; }); $("del-cancel").textContent = t("set.close"); $("del-ok").textContent = t("tr.starting"); delOkBusy(true); };
   on[id] = true; if (ctx) ctx.acted = true;
   if (open()) lock();
@@ -5341,7 +5341,7 @@ async function trSaveStart(S, o) {
   else {
     drop();
     // 只成功一半:機器明確拒絕就講它的原因;沒送到就講啟動那步沒送到(不接「什麼都沒有改變」——金額已經存了)
-    if (!fail) fail = !half ? trSendError(res, "start", S.env) : trKindOf(res) === "rejected" ? t("tr.reroute.half", { why: trSendError(res, "start", S.env) }) : t("tr.reroute.halfNotSent");
+    if (!fail) fail = !half ? trErrText(S, acct, res, "start") : trKindOf(res) === "rejected" ? t("tr.reroute.half", { why: trErrText(S, acct, res, "start") }) : t("tr.reroute.halfNotSent");
   }
   if (fail && open()) o.redraw({ err: fail });
   else if (fail) { trSlotAlert(S, acct, fail, "running"); if (!acct) trAlertCode(S, res); }
@@ -7057,7 +7057,7 @@ function trCfOpen(o) {
         // 兩步存檔第一步成功、第二步出事:合約已換、口數停在換算值
         const ck = res && res.error ? trCtErrKey(res.error, trExecState(S.st) === "running") : null;
         const half = done > 0 && steps.length > 1 ? (() => { const n = Object.keys(ctAll).find((k) => steps[0].amounts[k] !== sending[k]); return n ? t("ct.half", { prod: t(TR_TXF_SPECS[ctAll[n]].prod), n: trFmt(steps[0].amounts[n]) }) : null; })() : null;
-        S.save = "failed"; S.saveErr = half || (ck ? t(ck) : trSendError(res, "save", S.env)); srSay(S.saveErr);
+        S.save = "failed"; S.saveErr = half || (ck ? t(ck) : trErrText(S, poA, res, "save")); srSay(S.saveErr);
         const rj = !half && !ck && res && res.error ? trRejectCode(res.error) : null;
         if (rj && rj.code === "STALE_BACKTEST") { S.saveStale = rj.name; trackFeature("save_stale"); }
         // 結果不明:同一份內容再按沿用同一顆 id;過了收斂窗口才算新的意圖(trPoll 到時清掉 reqIds.amounts)
@@ -7994,13 +7994,15 @@ function trAcctRows(r) {
   if (TR.acctErr && TR.acctErr.id === null) { const er = trEl("p", "pf-note err macct-err", TR.acctErr.text); er.setAttribute("role", "alert"); frag.appendChild(er); }
   return frag;
 }
-// 拒收原句 → 句子(帳戶類的碼照 TR_ACCT_REFUSE_KEY;其他照一般失敗句)。other = 拒收點名的另一個帳戶,有名字就帶
+/* 拒收原句 → 句子(帳戶類的碼照 TR_ACCT_REFUSE_KEY;其他照一般失敗句)。other = 拒收點名的另一個帳戶,有名字就帶。
+   kind "add" = 新增帳戶:主機沒有新的帳戶回報時任何帳戶指令都會收到 MULTI_ACCOUNT_UNAVAILABLE,不是新增就不講「不能新增帳戶」(= 網頁 pfAcctRefuse) */
 function trAcctRefuseText(res, kind) {
   const err = String((res && (res.refused || (res.detail && res.detail.refused) || res.error || (res.detail && (res.detail.error || res.detail.reason)))) || ""), rf = trAcctRefuse(err), r = trReport();
   if (!rf) return res && res.code === "INCOMPLETE_PAIR" ? t("macct.rej.pair") : res && res.code === "BAD_KEY_FORMAT" ? t("macct.rej.keyFormat") : trSendError(res, kind || "save", TR.env);
   // 點名的帳戶只認清單裡真的有的 id(原句的 other 可能是普通英文字:SAME_ACCOUNT: this…,程式稽核 P3)
   const known = !!rf.other && trAcctList(r).some((a) => a.id === rf.other), name = known ? trAcctName(r, rf.other, (v) => trVenueLabel(v, true)) : null;
   if (rf.other && !known && ["capital", "president", "sinopac", "paper"].concat(Object.keys(CX_VENUES)).indexOf(trAcctVenue(rf.other)) < 0) rf.other = null;
+  if (rf.code === "MULTI_ACCOUNT_UNAVAILABLE" && kind !== "add") return t("macct.changed");
   if (rf.code === "SAME_ACCOUNT" && !name) return t("macct.rej.sameNoName");
   if (rf.code === "UNBIND_BUSY" && !name) return t("macct.rej.unbindBusyAny");
   if ((rf.code === "ONE_PER_MACHINE" || rf.code === "OS_UNSUPPORTED") && !rf.other) return trSendError(res, kind || "save", TR.env);   // 沒點名哪一家:退回通用句,不印空的 {venue}(設計稽核 M10,同網頁)
@@ -8012,6 +8014,8 @@ function trAcctRefuseText(res, kind) {
 const TR_ACCT_REFUSE_KEY_C = { SINGLE_ONLY: "macct.rej.unavailableC", MULTI_ACCOUNT_UNAVAILABLE: "macct.rej.unavailableC", ACCOUNT_LIMIT: "macct.rej.limitC",
   NO_ACCOUNT: "macct.rej.goneC", NOT_MULTI_ACCOUNT: "macct.rej.notMultiC", MACHINE_HALTED: "macct.rej.haltedC", RESTART_STOPPED: "macct.rej.restartC",
   ONE_PER_MACHINE: "macct.rej.oneC", OS_UNSUPPORTED: "macct.rej.osC", UPDATE_WORKSPACE: "macct.rej.updateCloud" };
+// 指令失敗的句子:帶帳戶的先認帳戶那組拒收碼,整台照一般那組。S 是送出的那一袋(跨 await 之後 TR 可能換邊)
+function trErrText(S, acct, res, kind) { return acct ? trWith(S, () => trAcctRefuseText(res, kind)) : trSendError(res, kind, S.env); }
 // 新增被拒一律送 macct_refused(程式稽核 P2-3):帳戶類的碼照原句;主行程連接檢查的碼(金鑰被拒、讀不到淨值、權限)照碼歸類
 const TR_ACCT_KEY_CODE = { REJECTED: "REJECTED", TRADING_DISABLED: "REJECTED", IP_OR_KEY: "REJECTED", BAD_SECRET: "REJECTED", MODE_UNVERIFIED: "REJECTED",
   INCOMPLETE_PAIR: "INCOMPLETE_PAIR", BAD_KEY_FORMAT: "INCOMPLETE_PAIR", LIB_BROKEN: "LIB_BROKEN", NO_CHECK: "UPDATE_APP" };
@@ -8021,8 +8025,8 @@ function trAcctRefuseCode(res) {
 }
 function trAcctRefuseTrack(res) { trackEvent("macct_refused", { code: trAcctRefuseCode(res) }); }
 /* 新增／換金鑰框的失敗句:帳戶類拒收照 TR_ACCT_REFUSE_KEY;其他照單帳戶連接框那一套(cxChkText,同一組碼與字),不落「指令沒有送到」 */
-function trAcctKeyFail(res, venue) {
-  if (trAcctRefuse(String((res && (res.refused || (res.detail && res.detail.refused) || res.error || (res.detail && (res.detail.error || res.detail.reason)))) || ""))) return trAcctRefuseText(res, "save");
+function trAcctKeyFail(res, venue, add) {
+  if (trAcctRefuse(String((res && (res.refused || (res.detail && res.detail.refused) || res.error || (res.detail && (res.detail.error || res.detail.reason)))) || ""))) return trAcctRefuseText(res, add ? "add" : "save");
   const was = { venue: CXF.venue, env: CXF.env }; CXF.venue = venue; CXF.env = "local";
   try { return cxChkText(res || { code: "SEND_FAILED", detail: {} }); } finally { CXF.venue = was.venue; CXF.env = was.env; }
 }
@@ -8354,10 +8358,10 @@ function trUbKind(r, id) {
   if (trTwBroker(id) && ses && ses.open === false && r.txf_close_refuses !== true) return { kind: "closed", p, next: Number(ses.next_open) || null };
   return { kind: "ask", p };
 }
-// 券商 app 的名字(「到{app} app 自己平」):台灣兩家用短名,其餘同交易所名
-function trUbApp(id) { return id === "president" ? t("tr.ub.appPres") : id === CAPITAL ? t("tr.ub.appCap") : trVenueLabel(id, true); }
+// 收到的可能是帳戶 id(okx__a2),一律講交易所。券商 app 的名字(「到{app} app 自己平」):台灣兩家用短名,其餘同交易所名
+function trUbApp(acct) { const id = trAcctVenue(acct); return id === "president" ? t("tr.ub.appPres") : id === CAPITAL ? t("tr.ub.appCap") : trVenueLabel(id, true); }
 function trUbSay(key, vars) { return trTidyZh(t(key, vars)); }
-function trUbVenue(id) { return trPadLatin(trVenueLabel(id, true)); }
+function trUbVenue(acct) { return trPadLatin(trVenueLabel(trAcctVenue(acct), true)); }
 /* 部位清單(cf-rows),st(x) 回列尾狀態 { text, bad, done, spin } 或 null。超過 6 列只列 5 列 + 「還有 N 個」 */
 function trUbRowsEl(rows, at, st) {
   const f = document.createDocumentFragment();
@@ -8440,7 +8444,7 @@ async function trUbKeep(S, id) {
     : await S.api.tradeSend("credentials_remove", { env: trEnvNames(id), ...clear });
   S.unbinding = false; S.sig = {};
   // 失敗文案帶 S.env:跨 await 之後 TR 可能已經是另一邊,不帶會拿本機那組「這台電腦」的句子
-  if (!res || !res.ok) { trAlert(trSendError(res, "unbind", S.env), "noaccount", S); if (mine()) { trPaintSet(); $("tr-tab-set").focus(); } trPollSoon(1500); return; }
+  if (!res || !res.ok) { trAlert(trErrText(S, multi && id, res, "unbind"), "noaccount", S); if (mine()) { trPaintSet(); $("tr-tab-set").focus(); } trPollSoon(1500); return; }
   if (multi) trackEvent("macct_removed", { close: cloud ? "c_n" : "l_n" });
   trAlert("", null, S); S.edits = {};
   if (cloud) { S.cxPend = { what: "unbind", at: Date.now() }; if (mine()) { trPaintSet(); $("tr-tab-set").focus(); } trPollSoon(1500); return; }   // 雲端要等回報:那一列灰字
@@ -8456,6 +8460,7 @@ async function trUbClose(S, id, rows, at, retry) {
   if (TR === S && S.open) trPaintSet();
   const multi = trMulti(trReport());
   const args = { ...(multi ? { account: id } : { env: trEnvNames(id) }), request_id: rid, ...((trReport() || {}).unbind_clears_book === true ? { clear_book: true } : {}) }, cloud = S.env === "cloud";
+  trStopMark(S, "close_then_unbind", args);   // 這台電腦不經 trSend
   // 統一／群益(這台電腦):走主行程,它等機器真的解除了(回報裡那一家不見)才丟掉存的帳密
   const res = cloud || multi ? (cloud ? await trSend(S, "close_then_unbind", args) : await S.api.tradeSend("close_then_unbind", args))
     : id === "president" ? await window.blave.presidentUnbind({ close: true, requestId: rid })
@@ -8471,7 +8476,7 @@ async function trUbClose(S, id, rows, at, retry) {
   // 機器說平不了(休市／群益／舊 workspace):回到不給平倉的那個框,不當成錯誤
   if (state === "market_closed" || state === "capital_manual" || state === "unsupported") { trPollSoon(300); if (u.box) trUnbind(); return; }
   if (u.box) delClose(false);
-  trAlert(state === "flatten_busy" ? t("tr.ub.busy") : trSendError(res, "unbind", S.env) || t("tr.cmdFailed"), "noaccount", S);
+  trAlert(state === "flatten_busy" ? t("tr.ub.busy") : trErrText(S, multi && id, res, "unbind") || t("tr.cmdFailed"), "noaccount", S);
   if (TR === S && S.open) trPaintSet();
   trPollSoon(1500);
 }
@@ -10895,7 +10900,7 @@ async function cxConnectCloud() {
   const acctWhy = CXF.res.detail ? CXF.res.detail.refused || CXF.res.detail.error : "";
   if (acct && trAcctRefuse(String(acctWhy || ""))) {
     if (acct.kind === "add") trAcctRefuseTrack(Object.assign({}, CXF.res, { error: acctWhy }));
-    C.cx.err = trAcctRefuseText(Object.assign({}, CXF.res, { error: acctWhy }), "save"); CXF.res = null; srSay(C.cx.err); C.sig.cxm = null; cxModalPaint(); const g = $("cx-go"); if (g) g.focus(); return;
+    C.cx.err = trAcctRefuseText(Object.assign({}, CXF.res, { error: acctWhy }), acct.kind === "add" ? "add" : "save"); CXF.res = null; srSay(C.cx.err); C.sig.cxm = null; cxModalPaint(); const g = $("cx-go"); if (g) g.focus(); return;
   }
   CXF.kc = kcNext(kc0, CXF.res);
   if (CXF.kc) { CXF.res = null; srSay(kcSay(CXF.kc.view)); C.sig.cxm = null; cxModalPaint(); kcFocus(CXF.kc); return; }
@@ -10934,7 +10939,7 @@ async function cxConnectAcct() {
   if (r && r.ok) { cxForget(); return cxAcctDone(L, acct, venue, r, "local"); }
   if (isNew) trAcctRefuseTrack(r);
   if (r && r.code === "BAD_SECRET") CXF.secret = "";
-  L.cx.err = trAcctKeyFail(r, venue); srSay(L.cx.err); L.sig.cxm = null; cxModalPaint();
+  L.cx.err = trAcctKeyFail(r, venue, isNew); srSay(L.cx.err); L.sig.cxm = null; cxModalPaint();
   const f = $("cx-go"); if (f) f.focus();
 }
 /* 帳戶模式成功:換金鑰講一句;新增記 macct_added(kind 照實際交易所類別)、跳策略組合、範圍切到新帳戶、自動開〔選擇策略〕(Wei 12-17 裁 7B)。
