@@ -1980,12 +1980,29 @@ def _listed_accounts():
             and isinstance(a, str) and _ACCOUNT_ID_RE.match(a)}
 
 
+def _key_owner(vid, listed):
+    """The account a key pair found in .env as `vid` belongs to, None = nobody's. A TW broker keeps its fixed key
+    names whichever account owns them (sinopac_api_key): the one accounts.json lists for it, the newest when an
+    unbound one lingers, else the bare id; a hand-written SINOPAC__A3_* pair is no account's.
+    = lib/accounts.owner_of and command_listener._account_rows (tests/check_tw_owner_bound.py holds the three equal)."""
+    if not venue_traits.has(venue_traits.venue_of(vid), "hand_wired"):
+        return vid
+    if _SCOPED_ACCOUNT_RE.match(vid):
+        return None
+    ids = [a for a in listed if venue_traits.venue_of(a) == vid]
+    return max(ids, key=lambda a: int(a.rsplit("__a", 1)[1]) if "__a" in a else 1) if ids else vid
+
+
 def account_ids(vens):
     """{id: bound} on a machine with several exchange accounts — an added account's key in .env, or two
     listed; None on a machine with one."""
     listed = _listed_accounts()
-    keyed = {v for v, row in (vens or {}).items() if row.get("pair") and _ACCOUNT_ID_RE.match(v)
-             and (_SCOPED_ACCOUNT_RE.match(v) or row.get("order"))}
+    asleep = venue_traits.dormant(WORKSPACE)   # its left-over bare keys are nobody's account (lib/accounts.asleep)
+    keyed = set()
+    for v, row in (vens or {}).items():
+        a = _key_owner(v, listed) if row.get("pair") and _ACCOUNT_ID_RE.match(v) else None
+        if a and (_SCOPED_ACCOUNT_RE.match(a) or (row.get("order") and a not in asleep)):
+            keyed.add(a)
     if not any(_SCOPED_ACCOUNT_RE.match(v) for v in keyed) and len(listed) < 2:
         return None
     return {a: a in keyed for a in sorted(set(listed) | keyed)}
