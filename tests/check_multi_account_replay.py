@@ -189,6 +189,12 @@ def make_ws(name, lib_root=ROOT, env_text=None):
     return ws
 
 
+def said_twice(errs):
+    """Accounts with both a row of their own and the machine-wide run's: a failure is said once."""
+    late = {e.get("account") for e in errs if "was not closed by this run" in e["error"]}
+    return late & {e.get("account") for e in errs if e["error"].startswith("close-all:") and "was not closed by this run" not in e["error"]}
+
+
 def short_wait(ws):
     """This workspace's machine-wide close gives up on a held lock in seconds, not in FLATTEN_ALL_MAX_S."""
     p = os.path.join(ws, "manager/flatten.py")
@@ -517,7 +523,7 @@ check(r.returncode == 1 and ran == {"binance__a2", "okx__a3"} and rec["accounts"
       and [u["venue"] for u in rec["unclosed"] if u["why"] == "not_run"] == ["binance"],
       "八-4 …one account's lock held past the limit: the others' flattens run, that account's never does (not_run)", (r.returncode, ran, rec, r.stderr[-400:]))
 errs = read(ws, "manager/order_errors.json") if os.path.exists(os.path.join(ws, "manager/order_errors.json")) else []
-check([e["exchange"] for e in errs if "was not closed by this run" in e["error"] and e["account"] == "binance"] == ["binance"],
+check([e["exchange"] for e in errs if "was not closed by this run" in e["error"] and e["account"] == "binance"] == ["binance"] and not said_twice(errs),
       "十三-1 …and the account this run did not close leaves one order error", errs)
 for fh in held:
     fh.close()
@@ -530,7 +536,7 @@ r = press()
 rec = read(ws, "state/last_flatten.json")
 errs = read(ws, "manager/order_errors.json") if os.path.exists(os.path.join(ws, "manager/order_errors.json")) else []
 check(r.returncode == 1 and rec["accounts"]["okx__a3"] is None
-      and [e["exchange"] for e in errs if "was not closed by this run" in e["error"] and e["account"] == "okx__a3"] == ["okx"],
+      and [e["exchange"] for e in errs if "was not closed by this run" in e["error"] and e["account"] == "okx__a3"] == ["okx"] and not said_twice(errs),
       "十三-1 an account's flatten that dies without a result: an order error for it", (r.returncode, rec, errs))
 
 # ── paper beside a crypto account, both ways (coexist spec §5.1 P; Wei 12-12) ──
