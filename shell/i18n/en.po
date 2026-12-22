@@ -11480,6 +11480,27 @@ msgstr "Renew “{name}”"
 msgid "cx.hl.reconnectTitle"
 msgstr "Reconnect “{name}”"
 
+msgid "cx.hl.change"
+msgstr "Change Wallet"
+
+msgid "cx.hl.changeTitle"
+msgstr "Change Wallet for “{name}”"
+
+msgid "cx.hl.changeNoteLocal"
+msgstr "This main wallet key was stored on this computer, and it can withdraw all your funds. We suggest moving to a new wallet."
+
+msgid "cx.hl.changeNoteCloud"
+msgstr "This main wallet key was stored on this machine, and it can withdraw all your funds. We suggest moving to a new wallet."
+
+msgid "cx.hl.change1"
+msgstr "On Hyperliquid, close your positions and move your funds to a new wallet."
+
+msgid "cx.hl.change2"
+msgstr "Come back and press Disconnect to delete this key."
+
+msgid "cx.hl.change3"
+msgstr "Connect with the new wallet. Blave will store only an API wallet key, which can’t withdraw."
+
 msgid "cx.hl.otherCloud"
 msgstr "The cloud machine can hold only one account. Disconnect {name} first, then connect Hyperliquid."
 
@@ -11553,7 +11574,7 @@ msgid "tr.hl.haltGone"
 msgstr "Your Hyperliquid API wallet is no longer valid. New orders and closes can’t go out."
 
 msgid "tr.hl.haltMainKey"
-msgstr "A main wallet key is stored. Blave didn’t trade with it. Treat it as leaked."
+msgstr "A main wallet key is stored. Blave won’t use it for orders or closes."
 
 msgid "tr.hl.haltForeign"
 msgstr "This account didn’t authorize the API wallet. New orders and closes can’t go out."
@@ -12314,6 +12335,18 @@ msgstr "To close, use {venue}, or ask your agent to check why."
 
 msgid "tm.evProtectUnaligned"
 msgstr "The stop-loss / take-profit size on your {symbol} {side} on {venue} could not be aligned, so the exchange may reject it when it triggers."
+
+msgid "tm.evHaltHlGone"
+msgstr "Your Hyperliquid API wallet is no longer valid. New orders and closes can’t go out. Press Renew in Settings."
+
+msgid "tm.evHaltHlMainKey"
+msgstr "A main wallet key is stored. Blave won’t use it for orders or closes. We suggest moving to a new wallet. Press Change Wallet in Settings."
+
+msgid "tm.evHaltHlForeign"
+msgstr "This account didn’t authorize the API wallet. New orders and closes can’t go out. Press Reconnect in Settings."
+
+msgid "tm.evHaltHlPlain"
+msgstr "The API wallet’s key is stored in plain text. Blave didn’t trade with it. Press Reconnect in Settings."
 
 msgid "tm.evHaltUnconfirmedNote"
 msgstr "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."

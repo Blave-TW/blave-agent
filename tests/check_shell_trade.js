@@ -700,7 +700,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   ok("重開 app／重載:記憶體沒有這一筆但回報有這一家的等待紀錄 → 從回報接回 ④ 或 ⑤(清單退回現有部位)",
     /if \(!S\.ub\) \{[\s\S]*trUbMarker\(r, id\)[\s\S]*state: m\.held \? "fail" : "run"/.test(tick));
   ok("②→④ 不閃:平倉並解除與重新平倉的次鈕都 stay(原地換內容);confirmBox 的 alt.stay 不關框",
-    /alt: \{ label: t\("tr\.ub\.closeGo"\), danger: true, stay: true/.test(unb) && /alt: \{ label: t\("tr\.ub\.retryGo"\), danger: true, stay: true/.test(ubSrc)
+    /alt: \{ label: t\("tr\.ub\.closeGo"\), danger: true, stay: true/.test(unb) && /alt: trHlMain\(trReport\(\) \|\| \{\}, u\.id\) \? null : \{ label: t\("tr\.ub\.retryGo"\), danger: true, stay: true/.test(ubSrc)
     && /if \(delCtx && delCtx\.altStay\) \{ if \(go\) go\(\); return; \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8")));
   ok("④ 焦點在「平倉中…」;④⑤ 關框後焦點回頁面上的〔解除綁定〕(關框那一刻才找那顆鈕)",
     /focus: "del-ok"/.test(ubSrc) && (ubSrc.match(/opener: TR_UB_OPENER/g) || []).length === 2 && /const b = \$\("tr-unbind"\) \|\| \$\("tr-tab-set"\)/.test(src));

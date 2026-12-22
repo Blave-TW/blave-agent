@@ -433,6 +433,7 @@ for (const lang of ["zh", "en"]) {
 const HL_PAIRS = { "tr.hl.haltGone": "workspace_hl_halt_gone", "tr.hl.haltMainKey": "workspace_hl_halt_main_key", "tr.hl.haltForeign": "workspace_hl_halt_foreign", "tr.hl.haltPlain": "workspace_hl_halt_plain",
   "tr.hl.wallet": "workspace_hl_wallet", "tr.hl.untilUnknown": "workspace_hl_unknown", "tr.hl.gone": "workspace_hl_gone", "tr.hl.goneTip": "workspace_hl_gone_tip",
   "tr.hl.mainKey": "workspace_hl_st_main_key", "tr.hl.foreign": "workspace_hl_st_foreign", "tr.hl.plain": "workspace_hl_st_plain",
+  "cx.hl.change": "workspace_hl_change", "cx.hl.changeTitle": "workspace_hl_change_title", "cx.hl.changeNoteCloud": "workspace_hl_change_note", "cx.hl.change1": "workspace_hl_change_s1", "cx.hl.change2": "workspace_hl_change_s2", "cx.hl.change3": "workspace_hl_change_s3",
   "cx.hl.renew": "workspace_hl_renew", "cx.hl.reconnect": "workspace_hl_reconnect", "cx.hl.wait": "workspace_hl_wait", "cx.hl.reopen": "workspace_hl_reopen", "cx.replacePaperHl": "workspace_hl_replace_paper", "cx.hl.paperStays": "workspace_hl_paper_stays",
   "cx.hl.renewGo": "hlc_cta_renew", "cx.hl.updCloud": "hlc_keygen_update_ws", "cx.hl.updLocal": "hlc_keygen_update_local", "cx.hl.noKey": "hlc_keygen_unknown", "cx.hl.closed": "hlc_err_modes_closed",
   "cx.hl.notMain": "hlc_refused_not_main", "cx.hl.mode": "hlc_refused_mode", "cx.hl.mainChanged": "hlc_refused_main_changed", "cx.hl.wallet": "hlc_refused_wallet", "cx.hl.unknown": "hlc_refused_unknown", "cx.hl.noAccount": "hlc_err_no_account" };

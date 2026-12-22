@@ -131,6 +131,14 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("追蹤不了而整台暫停:halt 那則帶 unconfirmed,內文用專屬那句(有英文退路)", x.show.length === 1 && x.show[0].payload.unconfirmed === true
     && p1FromState(R({ halted: true, at: NOW - 5, source: "reconciler", reason: "3 strikes" }), { halt: 0, err: 0 }, NOW).show[0].payload.unconfirmed === false
     && src.includes("ev_halt_unconfirmed_n:")); }
+{ const tags = ["hl_agent_gone", "hl_main_key", "hl_agent_foreign", "hl_key_plain"], tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
+  const pay = (reason) => p1FromState(R({ halted: true, at: NOW - 5, source: "portfolio", reason }), { halt: 0, err: 0 }, NOW).show[0].payload;
+  t("Hyperliquid 錢包停單:內文換成那一種的原因與按哪顆鈕;別的原因照一般那句,原文不進 payload", tags.every((g) => pay("Hyperliquid (hyperliquid): 中文 [" + g + "]").hl === g && src.includes("ev_halt_" + g + "_n:") && tr.includes("ev_halt_" + g + "_n: t("))
+    && !("hl" in pay("3 strikes")) && !JSON.stringify(pay("Hyperliquid (hyperliquid): 中文 [hl_main_key]")).includes("中文")
+    && src.includes('e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]'));
+  const po = (l, k) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8").split('msgid "' + k + '"')[1].split("\n")[1];
+  t("…主錢包私鑰那句叫人換錢包,不叫人重新連接、不寫已外洩", /換到新錢包/.test(po("zh", "tm.evHaltHlMainKey")) && /按「換錢包」/.test(po("zh", "tm.evHaltHlMainKey")) && /Press Change Wallet in Settings\./.test(po("en", "tm.evHaltHlMainKey"))
+    && !["zh", "en"].some((l) => ["tm.evHaltHlMainKey", "tr.hl.haltMainKey"].some((k) => /外洩|leaked|重新連接|Reconnect/.test(po(l, k))))); }
 { const x = p1FromState(R({ halted: true, at: NOW - 5, source: "reconciler", reason: "[order_unconfirmed_unparked] BTCUSDT: unknown" }), { halt: 0, err: 0 }, NOW);
   t("追蹤不了而整台暫停:payload 帶標的(標題接「· BTCUSDT」)", x.show[0].payload.symbol === "BTCUSDT"); }
 { const x = p1FromState(R({ halted: false }, [{ ts: NOW - 9, symbol: "BTCUSDT", kind: "order_unconfirmed", manual: true, park_id: "manual:B:1" },

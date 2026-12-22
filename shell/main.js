@@ -5466,6 +5466,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_venue_login_blocked_capital_locked_n: "New orders and closes can't go out. Unlock it with Capital, then enter the trading password again on the auto-trading page.",
   ev_venue_login_blocked_sinopac: "SinoPac login stopped", ev_venue_login_blocked_sinopac_n_UNKNOWN: "SinoPac refused the sign-in without a reason. New orders and closes can't go out. Press Sign In Again on the auto-trading page.",
   ev_halt_unconfirmed_n: "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading.",
+  ev_halt_hl_agent_gone_n: "", ev_halt_hl_main_key_n: "", ev_halt_hl_agent_foreign_n: "", ev_halt_hl_key_plain_n: "",
   ev_halt_unexplained: "Position mismatch",
   ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press Pause and Close Positions again.",
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run.",
@@ -6315,7 +6316,8 @@ const p1Sec = (v) => {
 function p1HaltPayload(h) {
   const reason = String((h && h.reason) || ""), unconfirmed = /^\[order_unconfirmed_unparked\]/.test(reason);
   const m = unconfirmed ? /^\[order_unconfirmed_unparked\] (\S+?):/.exec(reason) : null;
-  return m ? { unconfirmed, symbol: m[1] } : { unconfirmed };
+  const hl = /\[(hl_agent_gone|hl_main_key|hl_agent_foreign|hl_key_plain)\]/.exec(reason);   // lib/hl_sign 的標記:內文講原因與按哪顆鈕
+  return Object.assign(m ? { unconfirmed, symbol: m[1] } : { unconfirmed }, hl ? { hl: hl[1] } : {});
 }
 // 拒單同一個交易所＋標的＋原因(＋有帶才算的帳戶)55 分鐘只叫一次(同 api agent_events.SPECS order_error 的 p1_cooldown_s／p1_cool_on):
 // order_errors 只留 5 列,失敗超過 5 檔時每輪都被擠成新 ts 的新列,水位線擋不住。原因去掉數字,換了原因的照叫
@@ -6555,6 +6557,7 @@ function p1Sync() {
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
       : e.type === "halt" && e.payload && e.payload.unconfirmed && tmLabels.ev_halt_unconfirmed_n ? tmLabels.ev_halt_unconfirmed_n
+      : e.type === "halt" && e.payload && e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]
       : capital && e.payload.reason === "LOCKED" && tmLabels.ev_venue_login_blocked_capital_locked_n ? tmLabels.ev_venue_login_blocked_capital_locked_n
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
       : mcr === "queued" ? (e.payload.until ? String(tmLabels.ev_manual_close_required_queued_n || "").replace("{at}", p1TwClock(e.payload.until))

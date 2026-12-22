@@ -1808,11 +1808,19 @@ function trHlWallet(r, id, now) {
   if (until <= now) return { kind: "gone" };
   return { kind: until - now > TR_HL_SOON_DAYS * TR_HL_DAY ? "ok" : "soon", until, days: Math.ceil((until - now) / TR_HL_DAY) };
 }
-/* 那顆鈕叫〔重新連接〕還是〔續期〕:存的是主錢包私鑰、不是這個帳戶授權的、明文,三種不是到期。讀帳 30 分鐘才問一次,停單原因的標記先到也算 */
+/* 那顆鈕叫〔重新連接〕還是〔續期〕:不是這個帳戶授權的、明文,兩種不是到期。讀帳 30 分鐘才問一次,停單原因的標記先到也算 */
 function trHlRe(r, id, now) {
   const w = trHlWallet(r, id, now), tag = trHlHalt(r, id);
-  return !!w && ["main_key", "foreign", "plain"].indexOf(w.kind) >= 0 || (!!tag && tag !== "hl_agent_gone");
+  return !!w && ["foreign", "plain"].indexOf(w.kind) >= 0 || tag === "hl_agent_foreign" || tag === "hl_key_plain";
 }
+/* 存的是主錢包私鑰:請用戶換錢包,不是重新連接(那只收原本那個主錢包;Wei 12-22)。查過的照帳戶讀數,還沒查到才看停單原因:
+   換好錢包後,停單原因要等按〔啟動下單〕才清(同網頁 blaveHl.mainKey) */
+function trHlMain(r, id) {
+  if (trAcctVenue(id) !== "hyperliquid") return false;
+  const w = ((((r && r.account) || {}).venues || {})[id] || {}).api_wallet, c = w && w.agent_check;
+  return c && c !== "unknown" ? c === "main_key" : trHlHalt(r, id) === "hl_main_key";
+}
+const trHlBtnKey = (r, id, now) => (trHlMain(r, id) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
 function trHlHalt(r, id) {
   const a = trAcctList(r).find((x) => x.id === id), own = a && a.halt && a.halt.halted ? trHlTag(a.halt.reason) : null, h = (r && r.halt) || {};
@@ -3394,6 +3402,7 @@ function trPushLabels() {
     ev_manual_close_required_lag: t("tm.evCloseLag"), ev_manual_close_required_lag_n: t("tm.evCloseLagNote"),
     ev_manual_close_required_queued: t("tm.evCloseQueued"), ev_manual_close_required_queued_n: t("tm.evCloseQueuedNote"),
     ev_manual_close_required_queued_soon_n: t("tm.evCloseQueuedSoonNote"),
+    ev_halt_hl_agent_gone_n: t("tm.evHaltHlGone"), ev_halt_hl_main_key_n: t("tm.evHaltHlMainKey"), ev_halt_hl_agent_foreign_n: t("tm.evHaltHlForeign"), ev_halt_hl_key_plain_n: t("tm.evHaltHlPlain"),
     ev_halt_unconfirmed_n: t("tm.evHaltUnconfirmedNote"),   // 大寫開頭、不帶標的(標題已帶「· 標的」)
     ev_halt_unexplained: t("tr.ov.evHaltUnexplained"),   // 帳戶對不上(halt.unexplained):標題「部位對不上 · 標的」,內文是機器那句原因
     ev_order_unconfirmed_close_all: t("tr.ov.evUnconfirmedCloseAll"), ev_order_unconfirmed_close_all_n: t("tr.ov.evUnconfirmedCloseAllNote"),
@@ -7744,8 +7753,8 @@ function trAcctRows(r) {
       const rekey = local ? CX_LOCAL_REAL.indexOf(a.venue) >= 0 && cxVenueOpen(a.venue) : Object.prototype.hasOwnProperty.call(CX_VENUES, a.venue) && cxVenueOpen(a.venue) && !cxCloudBehind(a.venue);
       // 出口照帳戶自己的狀態挑(整機暫停時狀態詞寫已暫停,但讀帳失敗、登入停了的出口照給;= 網頁 pfAcctReadBad 帶 own)
       const so = trAcctStateHere(r, a, true);
-      const wallet = !!(CX_VENUES[a.venue] || {}).wallet, re = wallet && trHlRe(r, a.id, Date.now()), dead = re || (wallet && (!!trHlHalt(r, a.id) || ["gone", "lost"].indexOf((trHlRowState(r, a.id) || {}).kind) >= 0));   // 錢包不能用了:重新測試救不回來
-      if (wallet && rekey && (dead || so !== "fail" || !legacyRow)) btn(re ? "cx.hl.reconnect" : "cx.hl.renew", "macct-rk-", (b) => cxHlOpen(b, a));
+      const wallet = !!(CX_VENUES[a.venue] || {}).wallet, fix = wallet ? trHlBtnKey(r, a.id, Date.now()) : null, dead = wallet && (fix !== "cx.hl.renew" || !!trHlHalt(r, a.id) || ["gone", "lost"].indexOf((trHlRowState(r, a.id) || {}).kind) >= 0);   // 錢包不能用了:重新測試救不回來
+      if (wallet && rekey && (dead || so !== "fail" || !legacyRow)) btn(fix, "macct-rk-", (b) => cxHlOpen(b, a));
       else if (legacyRow && so === "fail" && !tw) btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
       else if (tw && (so === "setup" || so === "fail")) btn(so === "setup" ? "cap.continue" : "tr.presRelogin", "macct-cont-", (b) => cxModalOpen(b, id0));
       else if (rekey) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
@@ -7850,15 +7859,15 @@ function trHlRow(r, id) {
   p.append(trEl("span", "", t("tr.hl.wallet")), v);
   return p;
 }
-const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlRe(r, id, Date.now())]);
-/* 自動暫停講了 API 錢包的原因,或這台電腦找不到私鑰(那時不會暫停,狀態句另講):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕(位置同〔重新登入〕)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
+const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlBtnKey(r, id, Date.now())]);
+/* 自動暫停講了 API 錢包的原因,或這台電腦找不到私鑰(那時不會暫停,狀態句另講):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕／〔換錢包〕(位置同〔重新登入〕;換好錢包、還沒按〔啟動下單〕就不出)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
 function trPaintHlBtn(state) {
   const r = trReport() || {}, sc = trScopeHeadAcct(), id = sc ? sc.id : trHlHaltId(r.halt && r.halt.reason) || trHlLostHere(r), bad = trHlLost().indexOf(id) >= 0, a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id) || null;
-  const on = HL_ON && !!state && !!id && (bad || (!!trHlHalt(r, id) && (state === "halted" || !!sc))) && !TR.pending && !(TR.env === "cloud" && cxCloudBehind(HYPERLIQUID)) && (TR.env !== "cloud" || envCloudKind(TR.st) === "running");
+  const on = HL_ON && !!state && !!id && (bad || (!!trHlHalt(r, id) && (trHlHalt(r, id) !== "hl_main_key" || trHlMain(r, id)) && (state === "halted" || !!sc))) && !TR.pending && !(TR.env === "cloud" && cxCloudBehind(HYPERLIQUID)) && (TR.env !== "cloud" || envCloudKind(TR.st) === "running");
   let b = $("tr-hl-go");
   if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } return; }
   if (!b) { b = trEl("button", "btn-out", ""); b.type = "button"; b.id = "tr-hl-go"; b.addEventListener("click", () => cxHlOpen(b, b._acct)); $("tr-act").insertBefore(b, $("tr-go")); }
-  b._acct = trMulti(r) ? a : null; b.textContent = t(trHlRe(r, id, Date.now()) ? "cx.hl.reconnect" : "cx.hl.renew");
+  b._acct = trMulti(r) ? a : null; b.textContent = t(trHlBtnKey(r, id, Date.now()));
 }
 /* 新增帳戶(a = null)或換這個帳戶的金鑰:開連接框的帳戶模式(設計稽核 M8;cxModalOpen 的 acct)——新增是交易所磚＋名稱欄,換金鑰停在那一家。
    送出在 cxConnectAcct(本機 acctAdd)／cxConnectCloud(雲端帶 account),成功接 cxAcctDone */
@@ -7933,7 +7942,7 @@ function trPaintSet() {
   }
   // Hyperliquid(兩個視角):單帳戶的〔續期〕,同一條連接流程、帶原本那個帳戶
   if (id === "hyperliquid" && HL_ON && !trMulti(r)) {
-    const k = trEl("button", "pf-act", t(trHlRe(r, id, Date.now()) ? "cx.hl.reconnect" : "cx.hl.renew")); k.type = "button"; k.id = "hl-renew";
+    const k = trEl("button", "pf-act", t(trHlBtnKey(r, id, Date.now()))); k.type = "button"; k.id = "hl-renew";
     k.disabled = !!TR.unbinding || unbindingClose; k.addEventListener("click", () => cxHlOpen(k, null));
     acts.appendChild(k);
   }
@@ -8145,7 +8154,8 @@ function trUbKind(r, id) {
   if (id === PAPER) return { kind: "paper" };
   const p = trUbPositions(r, id);
   if (p.n === 0) return { kind: "x0", p };
-  if (r.can_close_unbind !== true) return { kind: "cant", p, old: true };   // 舊 runtime:不給「看起來成功、其實沒平」的鈕
+  // 舊 runtime:不給「看起來成功、其實沒平」的鈕。存的是主錢包私鑰:Blave 不會用它簽單,平不掉(同網頁 ubMainKey)
+  if (r.can_close_unbind !== true || trHlMain(r, id)) return { kind: "cant", p, old: true };
   if (Array.isArray(r.close_unbind_manual) && r.close_unbind_manual.indexOf(id) >= 0) return { kind: "cant", p };
   const ses = r.txf_session;
   // 前端不自己算台指期時段;新 lib(txf_close_refuses)休市照樣給平倉鈕,平不了停在失敗態(Wei 11-15)
@@ -8351,7 +8361,7 @@ function trUbShow(S, opener) {
   // 重新平倉:群益自動新平倉對已平的部位再送一次會反手開新倉,有未確認的單就不給(機器端也擋)
   confirmBox(trUbMark({ title: n > 0 ? trUbTitle("tr.ub.failTitle", n) : t("tr.ub.failTitleN"), opener: TR_UB_OPENER, lead: rows.length ? trUbRowsEl(rows, null, st) : null, lines,
     ok: t("tr.ub.keepGo"), onOk: () => trUbKeep(S, u.id), onCancel,
-    alt: { label: t("tr.ub.retryGo"), danger: true, stay: true, disabled: hasUnconf, why: hasUnconf ? "ub-unconf" : null, onOk: () => trUbClose(S, u.id, u.rows, u.at, true) } }));
+    alt: trHlMain(trReport() || {}, u.id) ? null : { label: t("tr.ub.retryGo"), danger: true, stay: true, disabled: hasUnconf, why: hasUnconf ? "ub-unconf" : null, onOk: () => trUbClose(S, u.id, u.rows, u.at, true) } }));
   u.box = true;
 }
 
@@ -10032,7 +10042,8 @@ function cxModalOpen(opener, venue, onConnected, acct) {
   if (venue === "sinopac" && SINOPAC_LOCAL_ON && (!bound || real === "sinopac")) CXF.venue = venue;   // 〔繼續〕〔重新登入〕回永豐那一條(兩個視角)
   CXF.acct = cxAcctMode(acct); CXF.acctName = "";
   if (CXF.acct) { CXF.bound = CXF.acct.kind === "rekey"; CXF.paperBound = false; CXF.venue = CXF.bound ? trAcctVenue(CXF.acct.a.id) : null; }
-  CXF.hlRe = CXF.bound && CXF.venue === HYPERLIQUID && trHlRe(st && st.report, CXF.acct ? CXF.acct.a.id : HYPERLIQUID, Date.now());
+  const hlId = CXF.bound && CXF.venue === HYPERLIQUID ? (CXF.acct ? CXF.acct.a.id : HYPERLIQUID) : null;
+  CXF.hlRe = !!hlId && trHlRe(st && st.report, hlId, Date.now()); CXF.hlChg = !!hlId && trHlMain(st && st.report, hlId);
   trackFeature("cx_open");
   if (CXF.venue === CAPITAL && env === "cloud" && typeof capResume === "function") capResume();
   if (CXF.venue && CX_VENUES[CXF.venue] && !CX_VENUES[CXF.venue].wallet && env === "local" && CXF.ip === undefined) cxIpLookup();
@@ -10396,16 +10407,17 @@ function cxModalPaint() {
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
-  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : hl ? t(CXF.bound && !CXF.hlRe ? "cx.hl.renewGo" : "cx.hl.go") : CXF.bound ? t("cx.changeKey") : CXF.acct ? t("macct.addOk") : t("cx.connect");
+  const goLabel = kc ? t("cx.kc.ok") : L.cx.busy ? t("cx.connecting") : CXF.hlChg ? t("tr.unbind") : hl ? t(CXF.bound && !CXF.hlRe ? "cx.hl.renewGo" : "cx.hl.go") : CXF.bound ? t("cx.changeKey") : CXF.acct ? t("macct.addOk") : t("cx.connect");
   go.hidden = !kc && !picked;
   if (hl && CXF.hl) go.hidden = true;   // 等瀏覽器簽名那一態沒有主鈕
-  const hlTitle = CXF.hlRe ? "cx.hl.reconnectTitle" : "cx.hl.renewTitle";
-  $("cx-title").textContent = kc ? t("cx.kc.title") : CXF.acct ? (CXF.acct.kind === "add" ? t("macct.addTitle") : t(hl ? hlTitle : "macct.rekeyTitle", { name: CXF.acct.a.name })) : hl && CXF.bound ? t(hlTitle, { name: trVenueLabel(HYPERLIQUID, true) }) : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
+  const hlTitle = CXF.hlChg ? "cx.hl.changeTitle" : CXF.hlRe ? "cx.hl.reconnectTitle" : "cx.hl.renewTitle";
+  $("cx-cancel").textContent = t(CXF.hlChg ? "set.close" : "del.cancel");
+  $("cx-title").textContent = kc ? t("cx.kc.title") : CXF.acct ? (CXF.acct.kind === "add" ? t("macct.addTitle") : t(hl ? hlTitle : "macct.rekeyTitle", { name: CXF.acct.a.name })) : hl && CXF.bound ? (CXF.hlChg ? t("cx.hl.change") : t(hlTitle, { name: trVenueLabel(HYPERLIQUID, true) })) : t("cx.title");   // 框的名稱(aria-labelledby)跟著這一步換
   if (go.textContent.trim() !== goLabel || !!go.querySelector(".spin16") !== !!L.cx.busy) {
     go.textContent = "";
     if (L.cx.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
     go.append(goLabel);
-    if (hl && !kc && !L.cx.busy) go.append(" ", cxIcon("ext"));
+    if (hl && !kc && !L.cx.busy && !CXF.hlChg) go.append(" ", cxIcon("ext"));
   }
   go.setAttribute("aria-disabled", off ? "true" : "false"); go.classList.toggle("is-busy", !!L.cx.busy); go.classList.toggle("is-lock", !!kc && !kcReady(kc));
   if (blank) {   // 真 disabled:按了也沒有原因可講。焦點在鈕上時(連接失敗清了欄位)退到第一個空欄,不掉到 body
@@ -10421,7 +10433,7 @@ function cxModalPaint() {
   $("cx-env").hidden = !cloud; $("cx-env").textContent = cloud ? t("env.cloud") : "";
   // 這台電腦的統一／群益開通中、改選了別家:連上會把開通中那家擠掉(金鑰、憑證設定一起刪),鈕正上方先講(Wei 11-06)
   const wip = !cloud && picked ? cxSetupWip() : null, cancels = !!wip && venue !== wip;
-  $("cx-where").hidden = !(cloud && picked) && !cancels;
+  $("cx-where").hidden = CXF.hlChg || (!(cloud && picked) && !cancels);
   $("cx-where").textContent = cloud && picked ? t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText("real"), venue: trVenueLabel(venue, true) })
     : cancels ? trUbSay("cx.cancelSetup", { venue: trPadLatin(trVenueLabel(wip, true)) }) : "";
   $("cx-stops").hidden = !stops; $("cx-stops").textContent = stops ? t("cx.replacePaperRun") : "";
@@ -10443,6 +10455,7 @@ function cxModalPaint() {
     if (upcRingOn("cx-upd")) btnBusy(b, true);   // 刷新那一輪會重畫這個框:環照記號畫回來
     p.appendChild(b); box.appendChild(p);
   }
+  else if (CXF.hlChg) cxHlChgBody(box);
   else if (hl) cxHlBody(box, L, paperHl === "stays" ? "cx.hl.paperStays" : paperHl && !stops ? "cx.replacePaper" : null);
   else if (picked) {
     // 步驟 1:建金鑰(StockCoin 沒有那顆)、權限句;Binance 再接白名單那句與 IP。這台電腦的其他家被拒才帶(spec §4);
@@ -10508,6 +10521,18 @@ function cxModalPaint() {
 /* ── Hyperliquid:用錢包連接(spec hyperliquid-trading §3.8;主行程 hyperliquid_local.js)──
    沒有欄位:一句前提、一顆主鈕 → 機器產生 API 錢包、系統瀏覽器開簽章頁 → 框停在等待(可〔打開授權頁〕)。
    這台電腦的結果問主行程(hlState);雲端的結果在簽章頁與主機回報,第一次綁等回報出現那個帳戶就關框 */
+function cxHlChgBody(box) {
+  box.appendChild(trEl("p", "cx-hint is-ink2", t(CXF.env === "cloud" ? "cx.hl.changeNoteCloud" : "cx.hl.changeNoteLocal")));
+  const ol = trEl("ol", "pres-todo");
+  ["cx.hl.change1", "cx.hl.change2", "cx.hl.change3"].forEach((k) => ol.appendChild(trEl("li", "", t(k))));
+  box.appendChild(ol);
+}
+// 〔換錢包〕框的主鈕:接現有的解除流程(先關這框,解除框關掉時焦點回到開框的那顆鈕)
+function cxHlUnbind() {
+  if (ENV.cur !== CXF.env || $("cx-go").getAttribute("aria-disabled") === "true") return;
+  const o = cxOpener, id = CXF.acct ? CXF.acct.a.id : undefined;
+  cxModalClose(false); trUnbind(o, id);
+}
 function cxHlBody(box, L, paper) {   // paper = 「策略會留在模擬帳戶」「會取代模擬帳戶」那一句的 key;在跑時換成主鈕上方那句(cx-stops)
   if (!CXF.hl) {
     if (paper) box.appendChild(trEl("p", "cx-hint is-ink2", t(paper)));
@@ -10562,10 +10587,10 @@ function cxHlText(r) {
 const cxHlAccount = () => (CXF.acct ? (CXF.acct.kind === "rekey" ? CXF.acct.a.id : "new") : CXF.bound ? HYPERLIQUID : "new");
 const cxHlHave = (st) => JSON.stringify([trVenueIds(st && st.report).filter((v) => trAcctVenue(v) === HYPERLIQUID), trAcctList(st && st.report).map((a) => a.id).filter((v) => trAcctVenue(v) === HYPERLIQUID)]);
 const CXHL = { timer: null, had: "" };
-// 〔續期〕／〔重新連接〕:開框就直接送,不多按一下(同網頁);送不了的(主機沒在跑、程式太舊)停在表單
+// 〔續期〕／〔重新連接〕:開框就直接送,不多按一下(同網頁);〔換錢包〕停在框裡;送不了的(主機沒在跑、程式太舊)停在表單
 function cxHlOpen(opener, a) {
   if (a) trAcctKeyOpen(opener, a); else cxModalOpen(opener, HYPERLIQUID);
-  if (!$("cx-scrim").hidden && CXF.venue === HYPERLIQUID && CXF.bound && !(CXF.env === "cloud" && cxCloudBehind(HYPERLIQUID))) cxConnect();
+  if (!$("cx-scrim").hidden && CXF.venue === HYPERLIQUID && CXF.bound && !CXF.hlChg && !(CXF.env === "cloud" && cxCloudBehind(HYPERLIQUID))) cxConnect();
 }
 async function cxConnectHl() {
   const L = cxBag(), env = CXF.env, acct = CXF.acct, kc0 = CXF.kc;
@@ -10732,7 +10757,7 @@ async function cxConnect() {
   }
   if (CXF.venue === "president") { if (CXF.env === "local" && ENV.cur === "local" && !$("cx-scrim").hidden) return presPrimary(); return; }
   if (CXF.venue === "sinopac") { if (SINOPAC_LOCAL_ON && CXF.env === ENV.cur && !$("cx-scrim").hidden) return spPrimary(); return; }
-  if (CXF.venue === HYPERLIQUID) return $("cx-scrim").hidden ? undefined : cxConnectHl();
+  if (CXF.venue === HYPERLIQUID) return $("cx-scrim").hidden ? undefined : CXF.hlChg ? cxHlUnbind() : cxConnectHl();
   if (!CXF.kc && cxKeysBlank(CXF.venue)) return;
   if (CXF.env === "cloud") { if (!TR_BAGS.cloud.cx.busy && !$("cx-scrim").hidden && ENV.cur === "cloud" && (CXF.kc || !cxCloudBehind(CXF.venue))) return cxConnectCloud(); return; }
   const L = TR_BAGS.local;
