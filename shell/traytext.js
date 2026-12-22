@@ -168,10 +168,15 @@ function statusLine(tpl, line, labels) {
 }
 /* 狀態行尾的當日損益與成交筆數(spec retention-p1-2026-12-04 §5;本機與雲端那一行都接,Wei 12-04)。回 "" 或「 · 當日損益 +12.34 USDT · 成交 3 筆」。
    o.today = 總覽「當日損益」同一份({ pnl },daemon equity() / 雲端 overview 的 today),o.ccy = 那一份的計價幣;拿不到 → 那一欄不出,不寫 0。
-   o.report.orders = 交易歷史同一份來源:連好的交易所的單(同 trOrdersShown)、台北日今天、模擬也算;送出沒確認／確認沒成交不算;0 筆不出。
+   o.report.orders = 交易歷史同一份來源:連好的交易所的單(同 trOrdersShown;多帳戶照單上的帳戶,清單上每個帳戶的都算)、台北日今天、模擬也算;送出沒確認／確認沒成交不算;0 筆不出。
    格式同總覽卡(trStatCell):USDT 兩位、千分位;TWD 整數;取整後是 0 不帶號;負號 U+2212。雲端回報是不可信輸入:只收認得的形狀 */
 const TPE_DAY = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
 const tsMs = (ts) => { if (typeof ts === "number" && isFinite(ts)) return ts * 1000; if (typeof ts !== "string" || !ts) return null; const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z"); return isNaN(d.getTime()) ? null : d.getTime(); };
+// 多帳戶(= trade.js trAllAccts):清單上的帳戶 id;不是多帳戶、只有原本那個帳戶回 null
+function acctIds(r) {
+  const l = (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && typeof a.id === "string" && /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/.test(a.id)).map((a) => a.id);
+  return l.length > 1 || l.some((id) => /__a[0-9]{1,3}$/.test(id)) ? l : null;
+}
 function dayTail(o, labels, nowMs) {
   if (!o || !labels) return "";
   const parts = [], td = o.today && typeof o.today === "object" ? o.today.pnl : null, ccy = typeof o.ccy === "string" && /^[A-Za-z]{2,8}$/.test(o.ccy) ? o.ccy.toUpperCase() : null;
@@ -180,7 +185,8 @@ function dayTail(o, labels, nowMs) {
     parts.push(fmt(labels.stDayPnl, { v: sign + r.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp }) + " " + ccy }));
   }
   const r = o.report && typeof o.report === "object" ? o.report : {}, ids = r.venues && typeof r.venues === "object" ? Object.keys(r.venues).filter((k) => VENUE_ID.test(k) && venueReady(r.venues[k])) : [];
-  const day = TPE_DAY(nowMs), n = (Array.isArray(r.orders) ? r.orders : []).filter((x) => x && typeof x === "object" && (!x.exchange || ids.indexOf(String(x.exchange)) >= 0)
+  const accts = acctIds(r), here = (x) => (accts ? !(x.account || x.exchange) || accts.indexOf(String(x.account || x.exchange)) >= 0 : !x.exchange || ids.indexOf(String(x.exchange)) >= 0);
+  const day = TPE_DAY(nowMs), n = (Array.isArray(r.orders) ? r.orders : []).filter((x) => x && typeof x === "object" && here(x)
     && x.fill_state !== "unconfirmed" && x.fill_state !== "unfilled" && tsMs(x.ts) != null && TPE_DAY(tsMs(x.ts)) === day).length;
   if (n === 1 && labels.stFill) parts.push(labels.stFill);
   else if (n > 1 && labels.stFills) parts.push(fmt(labels.stFills, { n }));
