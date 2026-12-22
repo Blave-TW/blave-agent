@@ -448,7 +448,7 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
     && trHeadSimple(one, null, scopeHeld).text === "tr.head.pausedAll" && trHeadSimple(one, null, scopeOk).text === 'macct.head.pausedSome{"name":"幣安"}'
     && trHeadSimple(base, null).text === "tr.head.pausedKeep" && trExitsRun(base) === true, [trHeadSimple(one, null), trHeadSimple(two, null), trHeadSimple(base, null)]);
   const dark = hm(["binance__a3"]); dark.trade_accounts.forEach((a) => { a.account = { ok: false }; });
-  ok("R7.11:沒有一個帳戶讀得到、其中一個自己連平倉停損也停 → 整句「已暫停，停損也不執行」,不只點名那一個", trHeadSimple(dark, null).text === "tr.head.pausedAll" && trExitsRun(dark) === false, trHeadSimple(dark, null));
+  ok("R7.11:沒有一個帳戶讀得到、其中一個自己連平倉停損也停 → 整句「已暫停，停損也不執行」,不只點名那一個", [dark, Object.assign({}, dark, { halt: { halted: true, source: "command_listener", reason: "venue rebind okx" } })].every((x) => trHeadSimple(x, null).text === "tr.head.pausedAll") && trExitsRun(dark) === false, trHeadSimple(dark, null));
   // 設計稽核 r4 S1:剛新增、從沒啟動過的帳戶(account_added)不算「連平倉停損也停」——沒有部位要平
   const idle = (o) => { o.trade_accounts[2].halt = { halted: true, source: "account_added" }; return o; };
   const oneIdle = idle(hm(["binance__a3"])), onlyIdle = idle(mk("sinopac", { halted: true, source: "web" }));
