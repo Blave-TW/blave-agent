@@ -25,6 +25,7 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
   V the key file is there but not a JSON object (two accounts): a renewal or a connect sets it aside (0600, never over
     an earlier one) and makes a new key; the tick, a revoke, an unreadable one do not; the files set aside go once every
     bound account has its key, or none is bound
+  Y an unbind whose store did not read says the key is left; a later tick or unbind takes it out, never one .env names
   W another exchange bound between the keygen and the signature: can_add is asked again before .env is written →
     refused SINGLE_ONLY, the other exchange untouched, the approved wallet still to be revoked
   M only the paper account, off the list, a cloud machine: waiting, expired, refused or failed it stays as it is; bound,
@@ -1089,6 +1090,114 @@ with open(VAULT, "w") as fh:
     fh.write("{")
 r = renew("new", MAIN)
 check(isinstance(r, dict) and signs("HYPERLIQUID") == "ok" and not set_aside(), "V a first connect on a broken file goes through", r)
+
+# only the machine may read a set-aside file: its Windows ACL goes on before the rename, and no ACL = not set aside
+B1, B2 = two_accounts()
+junk, _acl, seen = broken_vault(), cl._env_acl, []
+cl._env_acl = lambda path: (seen.append((path == VAULT, os.path.exists(VAULT), set_aside())), _acl(path))[1] if path == VAULT else _acl(path)
+renew("hyperliquid", MAIN, tick=False)
+check(seen[:1] == [(True, True, [])] and len(set_aside()) == 1, "V the file's ACL is set before it is renamed", seen)
+
+
+def _no_acl(path):
+    if path == VAULT:
+        raise OSError("icacls failed")
+    return _acl(path)
+
+
+B1, B2 = two_accounts()
+for n in set_aside():
+    os.remove(os.path.join(CRED, n))
+junk = broken_vault()
+cl._env_acl = _no_acl
+r = renew("hyperliquid", MAIN, tick=False)
+cl._env_acl = _acl
+check(isinstance(r, Exception) and raw(VAULT) == junk and not set_aside(), "V …and when that fails the file stays where it is, the renewal refused", r)
+
+# ── Y an unbind that could not take the key out (audit hl-machine-026-b2 P3-3): said so, taken out by a later tick ─
+LEFT = "; broker files left: hyperliquid_key"
+UNBIND2 = {"cmd": "credentials_remove", "args": {"account": "hyperliquid__a2"}}
+
+
+@contextlib.contextmanager
+def unreadable(path):
+    """`path` in use by another program: neither read gets it."""
+    real = hc._load, hc.atomic_file.read_bytes
+
+    def load_(p, *a, **k):
+        if p == path:
+            raise PermissionError("in use")
+        return real[0](p, *a, **k)
+
+    def bytes_(p, *a, **k):
+        if p == path:
+            raise PermissionError("in use")
+        return real[1](p, *a, **k)
+    hc._load, hc.atomic_file.read_bytes = load_, bytes_
+    try:
+        yield
+    finally:
+        hc._load, hc.atomic_file.read_bytes = real
+
+
+for n in os.listdir(CRED):
+    os.remove(os.path.join(CRED, n))
+B1, B2 = two_accounts()
+r = cl.dispatch(UNBIND2)
+check(r == "credentials_remove account=hyperliquid__a2" and set(load(VAULT)["keys"]) == {B1}, "Y an unbind that went through says nothing more", r)
+for path in (PUBLIC, VAULT):
+    label = os.path.basename(path)
+    B1, B2 = two_accounts()
+    with unreadable(path):
+        r = cl.dispatch(UNBIND2)
+        hc.confirm_tick()
+    check(r == "credentials_remove account=hyperliquid__a2" + LEFT and set(load(VAULT)["keys"]) == {B1, B2},
+          f"Y {label} did not read: the key is still here, and the answer says so", (r, load(PUBLIC)))
+    hc.confirm_tick()
+    check(set(load(VAULT)["keys"]) == set(load(PUBLIC)["keys"]) == {B1} and B2 in load(PUBLIC)["retired"]
+          and load(PUBLIC)["revocable"]["hyperliquid__a2"]["main"] == MAIN2 and signs("HYPERLIQUID") == "ok",
+          "Y …the next tick takes it out, its wallet can be revoked, the other account signs", load(PUBLIC))
+    with unreadable(path):
+        r = cl.dispatch({"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}})
+    check(str(r).startswith("credentials_remove=") and str(r).endswith(LEFT) and B1 in load(VAULT)["keys"], f"Y {label}, the only account: the same", r)
+    hc.confirm_tick()
+    check(not load(VAULT)["keys"] and not load(PUBLIC)["keys"], "Y …and the same tick", load(PUBLIC))
+
+B1, B2 = two_accounts()
+r = renew("hyperliquid__a2", MAIN2, tick=False)   # waiting to be signed
+with unreadable(P(".env")):
+    r = cl.dispatch(UNBIND2)
+check(r.endswith(LEFT) and set(load(VAULT)["keys"]) == {B1, B2}, "Y .env did not read back: no key goes on a guess, and the answer says so", r)
+hc.confirm_tick()
+check(set(load(VAULT)["keys"]) == {B1}, "Y …the next tick takes it out", load(PUBLIC))
+
+B1, B2 = two_accounts()
+env = raw(P(".env"))
+with unreadable(PUBLIC):
+    cl.dispatch(UNBIND2)
+with open(P(".env"), "wb") as fh:   # bound again before the tick
+    fh.write(env)
+hc.confirm_tick()
+check(set(load(VAULT)["keys"]) == {B1, B2} and signs("HYPERLIQUID__A2") == "ok", "Y a key .env names again is not taken out", load(PUBLIC))
+
+B1, B2 = two_accounts()
+with unreadable(PUBLIC):
+    cl.dispatch(UNBIND2)
+hc._undropped.clear()   # the listener restarted
+hc.confirm_tick()
+check(set(load(VAULT)["keys"]) == {B1, B2}, "Y after a restart the tick alone takes no key out", load(PUBLIC))
+cl.dispatch({"cmd": "credentials_remove", "args": {"env": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"]}})
+check(not load(VAULT)["keys"] and not load(PUBLIC)["keys"] and {"hyperliquid", "hyperliquid__a2"} <= set(load(PUBLIC)["revocable"]),
+      "Y …the next unbind here does, each under its own account", load(PUBLIC))
+
+# a key with no public row that .env still names is an account trading here: another account's unbind leaves it
+B1, B2 = two_accounts()
+_doc = load(PUBLIC)
+del _doc["keys"][B1]
+write_public(json.dumps(_doc).encode())
+r = cl.dispatch(UNBIND2)
+check(set(load(VAULT)["keys"]) == {B1} and r == "credentials_remove account=hyperliquid__a2",
+      "Y the other account's key has no public row but .env names it: kept", (r, list(load(VAULT)["keys"]), B1, B2))
 
 # ── W another exchange bound while the signing page is open (audit hl-api-026 P2-4): asked again before .env ──────
 OKX = "OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n"

@@ -6505,10 +6505,12 @@ def _cmd_credentials_remove(args):
         _drop_ctpro_route(dropped_ids)
     except Exception as e:
         _log(f"ctpro route drop failed: {type(e).__name__}")
+    key_left = False
     for hl_id in sorted(i for i in dropped_ids if venue_traits.venue_of(i) == HL):
         try:   # its key leaves the store (spec hyperliquid §3.7); nothing here may skip the steps below
-            hyperliquid_connect.drop_account(hl_id)
+            key_left |= not hyperliquid_connect.drop_account(hl_id)
         except Exception as e:
+            key_left = True
             _log(f"hyperliquid key drop failed: {type(e).__name__}")
     # P1-2: unbind must shrink the bind manifest too, or an agent hand-writing
     # the SAME venue's keys back into .env after the unbind would still be in
@@ -6623,7 +6625,8 @@ def _cmd_credentials_remove(args):
     if marker and dropped_ids & set(marker.get("venues") or ()):
         _drop_unbind_marker()
 
-    return f"credentials_remove={removed}"  # count only — never the names' values
+    # count only — never the names' values
+    return f"credentials_remove={removed}" + ("; broker files left: hyperliquid_key" if key_left else "")
 
 
 def _purge_deployment_registry(entries):
@@ -8167,7 +8170,8 @@ def _remove_account(acct, clear_book):
     left = []
     if venue_traits.venue_of(acct) == HL:   # its key leaves the store (spec hyperliquid §3.7), as in an unbind
         try:
-            hyperliquid_connect.drop_account(acct)
+            if not hyperliquid_connect.drop_account(acct):
+                left.append("hyperliquid_key")
         except Exception as e:
             left.append("hyperliquid_key")
             _log(f"account {acct}: hyperliquid key not dropped ({type(e).__name__})")

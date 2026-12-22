@@ -545,5 +545,18 @@ for can_add, want in ((False, {"phase": "refused", "code": "SINGLE_ONLY", "accou
             got = json.load(fh)["revocable"].get("new")
         check(isinstance(got, dict) and str(got.get("name")).startswith("blave-"), "W …the approved wallet's name stays on record", got)
 
+# ── Y an unbind whose record did not read: the daemon's tick takes the key out later ───────────────────────────────
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write("blave_api_key=data\n")
+_real = hc._load
+hc._load = lambda path: (_ for _ in ()).throw(PermissionError("in use")) if path == PUBLIC else _real(path)
+r = hc.drop_account("hyperliquid__a2")
+hc._load = _real
+_kept = AW in hc._LOCAL["vault"]["keys"]
+hc.confirm_tick()
+with open(PUBLIC) as fh:
+    got = json.load(fh)["keys"]
+check(r is False and _kept and not got and not hc._LOCAL["vault"]["keys"], "Y not taken out → said so; the next tick does it", (r, _kept, got))
+
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
