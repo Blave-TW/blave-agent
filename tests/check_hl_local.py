@@ -3,7 +3,7 @@ hyperliquid_local {keygen, status, stored, secrets} in local mode, and local_dae
 temporary workspace; the keygen child is real, Hyperliquid is a fake, the confirmation child is stubbed; no network.
 
   L keygen: refused before any key exists — NOT_LOCAL off the desktop, BAD_ARGS, MODE_UNSUPPORTED (locked),
-    SEAL_UNAVAILABLE (no daemon secret); a bind keeps the key in memory only (no vault file anywhere), the public file
+    SEAL_UNAVAILABLE (no daemon secret), SINGLE_ONLY (beside another account without can_add true); a bind keeps the key in memory only (no vault file anywhere), the public file
     gets the pending row, short and network; the ack has no key
   S status: missing → pending, asked at most every 10 s; approved + confirmed → store with the key sealed (opens with
     this module's own info string only; another venue's seal does not open it) and .env still untouched; a renewal
@@ -136,6 +136,27 @@ r = run({"op": "keygen", "account": "new", "purpose": "bind"})
 check(isinstance(r, ValueError) and str(r).startswith("SEAL_UNAVAILABLE") and not os.path.exists(PUBLIC),
       "L no daemon secret to seal with → SEAL_UNAVAILABLE, nothing made", r)
 hc.set_seal_key("daemon-secret-for-this-test")
+# can_add (spec §26.2 f, Wei 2026-12-22): beside an account already here only on the api's word (account_status.can_add_local,
+# asked by the app's main process); not there = no. The other gates of an add are stubbed open.
+_gates = (cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib)
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = lambda: True, lambda v, rows: None, lambda: cl
+for keys in ("BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"):
+    with open(os.path.join(WS, ".env"), "w") as fh:
+        fh.write("blave_api_key=data\n" + keys)
+    for extra in ({}, {"can_add": False}, {"can_add": None}):
+        r = run({"op": "keygen", "account": "new", "purpose": "bind", **extra})
+        check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:") and not os.path.exists(PUBLIC)
+              and not hc._LOCAL["vault"]["pending"], f"L beside {keys[:7]}, {extra} → SINGLE_ONLY, nothing made", r)
+r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": 1})
+check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS") and not os.path.exists(PUBLIC),
+      "L can_add not a boolean → BAD_ARGS", r)
+r = run({"op": "keygen", "account": "new", "purpose": "bind", "can_add": True})
+check(isinstance(r, dict) and r["phase"] == "pending", "L can_add true beside another account → made", r)
+os.remove(PUBLIC)
+hc._LOCAL["vault"] = {"v": 1, "keys": {}, "pending": {}}
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = _gates
+with open(os.path.join(WS, ".env"), "w") as fh:
+    fh.write("blave_api_key=data\n")
 r = run({"op": "keygen", "account": "new", "purpose": "bind"})
 A1 = r.get("agent_address") if isinstance(r, dict) else None
 secret1 = hc._LOCAL["vault"]["pending"].get(A1, {}).get("secret") if A1 else None

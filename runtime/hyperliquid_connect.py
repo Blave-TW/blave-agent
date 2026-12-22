@@ -3,7 +3,7 @@ Hyperliquid connect, the host's half (spec hyperliquid-trading v13 §3.8, §3.9,
 API wallet; the user approves it with the main wallet on Blave's signing page; the machine confirms on Hyperliquid
 and binds through the same write path as any other bind.
 
-hyperliquid_keygen {account, pending_id, purpose, issued_at} — queued only by the api's connect entry (never in its
+hyperliquid_keygen {account, pending_id, purpose, issued_at, can_add?} — queued only by the api's connect entry (never in its
 WEB_ALLOWED / CLOUD_COMMANDS), cloud only (the desktop's app uses hyperliquid_local):
   - refused before a key exists, so nothing is in the store and nothing is on chain: EXPIRED (issued_at more than
     ISSUED_MAX_AGE_MS from this clock, or not newer than this account's pending one), SINGLE_ONLY / ACCOUNT_LIMIT /
@@ -304,8 +304,8 @@ def lib_ready(workspace=None):
 
 
 def _keygen_args(args):
-    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at"}:
-        raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at")
+    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add"}:
+        raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at, can_add")
     account, pid, purpose, issued = (args.get(k) for k in ("account", "pending_id", "purpose", "issued_at"))
     if not (account == "new" or isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)):
         raise ValueError("UNKNOWN: bad account")
@@ -315,7 +315,9 @@ def _keygen_args(args):
         raise ValueError("UNKNOWN: bad purpose")
     if type(issued) is not int or issued <= 0:
         raise ValueError("UNKNOWN: bad issued_at")
-    return account, pid, purpose, issued
+    if not (args.get("can_add") is None or isinstance(args["can_add"], bool)):
+        raise ValueError("UNKNOWN: bad can_add")
+    return account, pid, purpose, issued, args.get("can_add")
 
 
 def _bound_main(account):
@@ -335,13 +337,23 @@ def _bound_main(account):
     return None
 
 
-def _precheck(account):
+# exchanges whose account does not count as "one already here" for can_add. Wei has not ruled on paper: {"paper"} here
+# lets a machine with only the paper account add Hyperliquid beside it.
+CAN_ADD_IGNORES = frozenset()
+
+
+def _precheck(account, can_add=None):
     """The bind's refusals a machine can tell before a key exists (§3.9 B), so nothing is left on chain. Returns the
-    main address a renewal must keep (None for a new account)."""
+    main address a renewal must keep (None for a new account). `can_add`: the api says this user may hold more than
+    one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one). Only true
+    passes on the desktop; on a cloud machine an entry without it, from an api before can_add, is left to the rest."""
     cl = _cl()
     rows = cl._account_rows()
     bound = {a for a, r in rows.items() if r.get("bound")}
     if account == "new":
+        if can_add is not True and (can_add is False or _local()) and {
+                a for a in bound if cl.venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
+            raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
         if bound:
             if not cl._accounts_platform_open():
                 raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
@@ -406,7 +418,7 @@ def _mark_revocable(pub, account, name, *mains):
 def keygen(args, cmd_id):
     """The hyperliquid_keygen handler; the ack's result, or ValueError("<CODE>: …")."""
     cl = _cl()
-    account, pid, purpose, issued = _keygen_args(args)
+    account, pid, purpose, issued, can_add = _keygen_args(args)
     if not isinstance(cmd_id, str) or not cmd_id:
         raise ValueError("UNKNOWN: hyperliquid_keygen needs its command id (the final result goes back on it)")
     if cl._local_mode():
@@ -420,7 +432,7 @@ def keygen(args, cmd_id):
     if not lib_ready():
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the credential store yet — update blave "
                          "agent first")
-    renew_main = _precheck(account) if purpose == "bind" else None
+    renew_main = _precheck(account, can_add) if purpose == "bind" else None
     pub = read_public()
     if purpose == "revoke":
         name = revoke_name(pub, account)
@@ -786,7 +798,7 @@ def hl_addresses():
 # once approved and confirmed, hands the key to the app sealed (phase store) — .env is not written yet; stored → the
 # commit (the same write path, _hl_commit), the key becomes the bound one in memory; secrets → after a daemon
 # restart the app hands its stored keys back. Nothing here ever writes a key to a file.
-LOCAL_OPS = {"keygen": {"op", "account", "purpose"}, "status": {"op", "agent_address"},
+LOCAL_OPS = {"keygen": {"op", "account", "purpose", "can_add"}, "status": {"op", "agent_address"},
              "stored": {"op", "agent_address"}, "secrets": {"op", "sealed"}}
 STATUS_EVERY_S = 10
 SEALED_MAX = 8
@@ -880,7 +892,7 @@ def local_dispatch(args):
     if op not in LOCAL_OPS or set(args) - LOCAL_OPS[op]:
         raise ValueError("BAD_ARGS: unknown hyperliquid_local shape")
     if op == "keygen":
-        return _local_keygen(args.get("account"), args.get("purpose", "bind"))
+        return _local_keygen(args.get("account"), args.get("purpose", "bind"), args.get("can_add"))
     if op == "secrets":
         return _local_secrets(args.get("sealed"))
     agent = args.get("agent_address")
@@ -890,7 +902,7 @@ def local_dispatch(args):
     return _local_status(agent) if op == "status" else _local_stored(agent)
 
 
-def _local_keygen(account, purpose):
+def _local_keygen(account, purpose, can_add=None):
     cl = _cl()
     if not (account == "new" or isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)):
         raise ValueError("BAD_ARGS: bad account")
@@ -898,13 +910,15 @@ def _local_keygen(account, purpose):
         raise ValueError("REVOKE_ON_DESKTOP: revoke an API wallet from the cloud machine's connect page")
     if purpose != "bind":
         raise ValueError("BAD_ARGS: bad purpose")
+    if not (can_add is None or isinstance(can_add, bool)):
+        raise ValueError("BAD_ARGS: bad can_add")
     if not cl.venue_traits.verified_modes(HL) or HL.upper() not in cl.LOCAL_OPEN_VENUES:
         raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this computer yet — nothing was made")
     if not _LOCAL["key"]:
         raise ValueError("SEAL_UNAVAILABLE: this daemon cannot seal a key for the app")
     if not lib_ready():
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the app's handover yet — update first")
-    renew_main = _precheck(account) if purpose == "bind" else None
+    renew_main = _precheck(account, can_add) if purpose == "bind" else None
     pub = read_public()
     current = next((v.get("name") for v in pub["keys"].values() if v.get("account") == account), None)
     if purpose == "revoke" and current is None:

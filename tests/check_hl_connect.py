@@ -130,9 +130,9 @@ def now_ms():
     return int(time.time() * 1000)
 
 
-def keygen(account="new", n=1, purpose="bind", issued=None, cmd_id=None):
+def keygen(account="new", n=1, purpose="bind", issued=None, cmd_id=None, **extra):
     args = {"account": account, "pending_id": pid(n), "purpose": purpose,
-            "issued_at": now_ms() if issued is None else issued}
+            "issued_at": now_ms() if issued is None else issued, **extra}
     try:
         return cl.dispatch({"id": cmd_id or f"cmd{n}", "cmd": "hyperliquid_keygen", "args": args})
     except Exception as e:
@@ -193,6 +193,47 @@ os.environ["BLAVE_AGENT_LOCAL"] = "1"
 r = keygen()
 os.environ.pop("BLAVE_AGENT_LOCAL")
 check(isinstance(r, ValueError) and snap() == before, "K desktop: refused (the app makes it, hyperliquid_local)", r)
+
+# can_add (spec §26.2 b, Wei 2026-12-22: off the api's list, a second exchange account is refused until the first is
+# unbound). The other gates of an add are stubbed open: only this one decides here.
+_gates = (cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib)
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = lambda: True, lambda v, rows: None, lambda: cl
+_env = raw(P(".env"))
+for label, keys in (("Binance", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"), ("only the paper account", "PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n"),
+                    ("another Hyperliquid account", f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:{MAIN2}\n")):
+    with open(P(".env"), "wb") as fh:
+        fh.write(_env + keys.encode())
+    before = snap()
+    r = keygen(can_add=False)
+    check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY:") and snap() == before,
+          f"K can_add false beside {label} → SINGLE_ONLY, nothing made", r)
+    got = {}
+    for v in (True, None):
+        try:
+            got[v] = hc._precheck("new", v)
+        except ValueError as e:
+            got[v] = str(e)
+    check(got == {True: None, None: None},
+          f"K …can_add true passes; a queue entry without it (an api from before) is left to the other gates", got)
+hc.CAN_ADD_IGNORES, _ignores = frozenset({"paper"}), hc.CAN_ADD_IGNORES   # what one ruling on paper would change
+got = []
+for keys in (b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\n", b"PAPER_API_KEY=p\nPAPER_SECRET_KEY=p\nBINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n"):
+    with open(P(".env"), "wb") as fh:
+        fh.write(_env + keys)
+    try:
+        got.append(hc._precheck("new", False))
+    except ValueError as e:
+        got.append(str(e)[:11])
+hc.CAN_ADD_IGNORES = _ignores
+check(got == [None, "SINGLE_ONLY"], "K CAN_ADD_IGNORES {paper}: paper alone no longer counts, a real one beside it does", got)
+with open(P(".env"), "wb") as fh:
+    fh.write(_env)
+check(hc._precheck("new", False) is None, "K can_add false on a machine with no account: the first one is not an add")
+before = snap()
+r = keygen(can_add="true")
+check(isinstance(r, ValueError) and str(r).startswith("UNKNOWN:") and snap() == before, "K can_add not a boolean → refused", r)
+cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib = _gates
+before = snap()
 
 CHILD_OUT = []
 _real_run = cl.subprocess.run
@@ -280,7 +321,7 @@ check([a[3] for a in ACKS] == [{"phase": "bound", "pending_id": pid(4), "account
 
 # renewal: account bound, the other letter, data.user must be the same main address
 del ACKS[:]
-r = keygen(account="hyperliquid", n=5)
+r = keygen(account="hyperliquid", n=5, can_add=False)   # a renewal is not an add
 A4 = r["agent_address"]
 check(r.get("agent_name", "").endswith("-b") and load(PUBLIC)["pending"][A4].get("renew_main") == MAIN,
       "C renewal: the other name letter (b), the main address it must keep recorded", r)
