@@ -868,7 +868,7 @@ def _defer(venue, root, row, target, base, source, due, content):
     reconciler's (the close is the one that lands). Raises _Unsaved: a deferral not on record would
     never be written."""
     old = row.get("deferred") if isinstance(row.get("deferred"), dict) else {}
-    rec = None if source in USER_CLOSES else {"target": target, "base": base, "due": due, "source": source}
+    rec = None if source in USER_CLOSES + (TAKE_BACK,) else {"target": target, "base": base, "due": due, "source": source}
     if old.get("target") != target or old.get("due") != due or rec is None:
         try:
             _patch(root, deferred=rec)
@@ -955,15 +955,15 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
         return {"written": False, "content": content}
     shown = base if now is None else now
     hist = _hist(row) if _recorded(row, folder) else []
-    paced = source != TAKE_BACK   # nobody writes a deferral of it later, and CTPro holds the book already
-    if paced and shown and target and (shown > 0) != (target > 0):
+    # an entry taken back across 0 needs no 0 in between: CTPro holds the target already
+    if source != TAKE_BACK and shown and target and (shown > 0) != (target > 0):
         # a flip never lands in one write: 0 first, the other side once an entry from 0 is due
         due = churn_due(hist, shown, 0, _now())
         if due is not None:
             return _defer(venue, root, row, target, base, source, due, content)
         _write_locked(venue, root, 0, base, source, lots_cap, folder)
         return _write_locked(venue, root, target, base, source, lots_cap, folder)
-    due = churn_due(hist, shown, target, _now()) if paced and target != shown else None
+    due = churn_due(hist, shown, target, _now()) if target != shown else None
     if due is not None:
         return _defer(venue, root, row, target, base, source, due, content)
     # recoverable order: the target about to be written is on record first, so a writer killed after the
@@ -1844,15 +1844,16 @@ def portfolio_roots(venue):
     return [r for r in ROOTS if r in out]
 
 
-def _current_account(venue, acct, env, op, leaving=(), until=None):
+def _current_account(venue, acct, env, op, leaving=(), until=None, after=None):
     """The account for a lots check, from a read late enough for `op`: check — one that began after the check did (a lot
     the user traded since the last read); verify — after the setup wrote the files; back — SETTLE_S after the last write
-    CTPro acts on, GRACE_S (when 沒跟上 starts) for a product in `leaving`: its exit is not in the account yet. Asks the
-    worker and waits up to FRESH_WAIT_S, not past `until` (monotonic); then NoFreshRead."""
+    CTPro acts on, GRACE_S (when 沒跟上 starts) for a product in `leaving`: its exit is not in the account yet; with
+    `after`, one that began after that too. Asks the worker and waits up to FRESH_WAIT_S, not past `until` (monotonic);
+    then NoFreshRead."""
     start = time.time()
     if op == "back":
         ats = [at if at is None or r not in leaving else at + GRACE_S - SETTLE_S
-               for r, at in ((r, written_at(r, setup=False)) for r in ROOTS)]
+               for r, at in ((r, written_at(r, setup=False)) for r in ROOTS)] + [None if after is None else after - SETTLE_S]
     else:
         ats = [start if op == "check" else written_at(r) for r in ROOTS]
         ats = [None if at is None else at - SETTLE_S for at in ats]   # no order of CTPro's to settle
@@ -1870,7 +1871,7 @@ def _current_account(venue, acct, env, op, leaving=(), until=None):
         _sleep(2.0)
 
 
-def lots_check(venue, op="back", until=None):
+def lots_check(venue, op="back", until=None, after=None):
     """The setup's 核對口數 (spec §4 step 3) and 改回's: per product the portfolio trades or anything holds, Blave's book
     and the account (every contract month). Returns [{root, book, held}]; raises when the account or the book
     cannot be read, or the account was not read late enough (_current_account) — a failed read never passes."""
@@ -1889,7 +1890,7 @@ def lots_check(venue, op="back", until=None):
     except (OSError, ValueError) as e:
         raise RuntimeError(f"ctpro: Blave's record of the lot files cannot be read ({type(e).__name__})") from None
     rows = _current_account(venue, importlib.import_module(f"lib.account_{portfolio.venue_of(venue)}"),
-                            read_env(os.path.join(_WS, ".env")), op, leaving, until)
+                            read_env(os.path.join(_WS, ".env")), op, leaving, until, after)
     ledger = portfolio.ledger_positions(venue) or {}   # after the wait: a fill booked meanwhile is in it
     roots = set(portfolio_roots(venue))
     out = []
@@ -1980,16 +1981,27 @@ def _asks(book, intent):
 
 def _files_to_book(venue, roots, book):
     """改回 with an entry CTPro has not made: each file back at the book, so CTPro does not fill it after Blave took the
-    sending back. Only after a read late enough showed the account at the book (_setup_cli) — before it, a lot CTPro had
-    just filled would be sold by this write."""
+    sending back. Only right after a read showed the account at the book (_setup_cli) — a lot CTPro had filled meanwhile
+    would be sold by this write."""
     if not B_READY:
         raise RuntimeError("ctpro: writing CTPro targets is off (B_READY) — nothing written")
     if not routed(venue):
         raise RuntimeError(f"ctpro: {venue} is not routed to CTPro — nothing written")
+    if not polls_here(venue):   # as write_target: this process is another account of the broker
+        raise RoutedToCTPro(venue, roots[0])
     folder = _folder(load_route())
     for root in roots:
         with _root_lock(root):
-            _write_locked(venue, root, book.get(root, 0), book.get(root, 0), TAKE_BACK, None, folder)
+            res = _write_locked(venue, root, book.get(root, 0), book.get(root, 0), TAKE_BACK, None, folder)
+        if res.get("deferred"):
+            raise _Deferred(f"{root}: CTPro would count one change too many before {res['due']:.0f}")
+
+
+def _take_back_wait(roots, book):
+    """Seconds until CTPro may see each of these files change once more (churn_due: it switches a product off for good)."""
+    folder, state, now = _folder(load_route()), _load_state(), _now()
+    dues = [churn_due(_hist(state.get(r)), file_target(_current(r, folder)) or 0, book.get(r, 0), now) for r in roots]
+    return max([d - now for d in dues if d is not None], default=0.0)
 
 
 def handed_back_at(venue):
@@ -2103,7 +2115,17 @@ def _setup_cli(argv):
             if not _setup_paused(venue):
                 return {"code": "NOT_HALTED"}   # the agent can run this too, and this one writes
             try:
-                _files_to_book(venue, entries, book)
+                wait = _take_back_wait(entries, book)
+                if time.monotonic() + wait > until:
+                    raise _Deferred(f"CTPro may not see another change for {wait:.0f} s")
+                _sleep(wait)
+                # again, begun after this: what CTPro filled since the last read is not to be sold
+                rows = lots_check(venue, op=op, until=until, after=time.time())
+                if any(r["book"] != r["held"] for r in rows):
+                    return {"rows": rows, "code": "MISMATCH"}
+                _files_to_book(venue, entries, {r["root"]: r["book"] for r in rows})
+            except NoFreshRead:
+                raise
             except Exception as e:   # held open, or changed by someone else (guard.Halted): not taken back
                 return {"rows": rows, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
             rows = lots_check(venue, op=op, until=until)

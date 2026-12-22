@@ -305,16 +305,17 @@ for v in VENUES:
         check(got == "OK" and file_now() == row["target"] == book and W["last"] >= row["at"] + 20 and clock.t - t0 <= 60,
               f"B1 {v}: book {book:+d}, file {file:+d} not followed: the file back at the book, a read after that, then OK",
               (got, file_now(), row, W["last"], clock.t - t0))
-    setup(v, 0, 1, 90)
-    broker(v, [(3, 1)], 5)
-    got = back(v)
-    check(got == "MISMATCH" and file_now() == 0, f"B2 {v}: …CTPro fills it as the file is taken back: the read after shows the "
-                                                 f"lot — refused", (got, file_now()))
+    for fill, left in ((3, 1), (24, 0)):
+        setup(v, 0, 1, 90)
+        broker(v, [(fill, 1)], 5)
+        got = (back(v), file_now())
+        check(got == ("MISMATCH", left), f"B2 {v}: …CTPro fills it {fill} s after 改回 was pressed: refused, the lot shown"
+              + (" and the file left alone (a 0 would sell it)" if left else ""), got)
     setup(v, 0, 1, 90)
     broker(v, [], 5, alive=False)
     t0, got = clock.t, back(v)
-    check(got == "READ_FAILED" and clock.t - t0 < 110 and file_now() == 0, f"B3 {v}: …no read after it: not confirmed, inside 120 s",
-          (got, clock.t - t0))
+    check(got == "READ_FAILED" and clock.t - t0 < 110 and file_now() == 1, f"B3 {v}: …no new read: not confirmed, nothing written, "
+          f"inside 120 s", (got, clock.t - t0, file_now()))
     setup(v, 0, 1, 1)
     broker(v, [], 1)
     worker_live = worker_tick   # deaf to the asks: its first read comes 59 s in, and none after the file was taken back
@@ -342,6 +343,41 @@ for v in VENUES:
         f.write(cr.line("TMF", 3, 10))
     got = (back(v), file_now())
     check(got == ("FAILED", 1), f"B8 {v}: …the file changed by someone else: put back, not finished", got)
+    # CTPro switches a product off for good on its 3rd change inside 30 s: 0 → 2 → 1, then 改回 21 s later
+    for fills in ([], [(-1, 1)]):
+        setup(v, 0, 0, 600)
+        clock.t -= 25
+        guard.clear_halt("test")
+        cr.write_target(v, "TMF", 2, base=0, source="reconciler", lots_cap=10)
+        clock.t += 4
+        cr.write_target(v, "TMF", 1, base=0, source="reconciler", lots_cap=10)
+        clock.t += 21
+        guard.trip_halt("test", "user")
+        broker(v, [(5, n) for _, n in fills], 0)
+        t0, got = clock.t, back(v)
+        times = [t for t, _ in cr._load_state()["TMF"]["hist"]]
+        packed = any(b - a < 30 for a, b in zip(times, times[2:]))
+        check(got == ("MISMATCH" if fills else "OK") and not packed and clock.t - t0 < 110 and file_now() == (1 if fills else 0)
+              and not cr.deferred_dues(),
+              f"B12 {v}: …the file moved twice just before: taken back only when CTPro may see a 3rd change"
+              + (", and not at all once the account shows the lot it filled meanwhile" if fills else ""),
+              (got, [t - t0 for t in times], clock.t - t0, file_now(), cr.deferred_dues()))
+    setup(v, 0, 1, 25)
+    st = cr._load_state()
+    st["TMF"]["hist"] = [[clock.t + 5, 2], [clock.t + 9, 1]]   # changed again by the time the write comes
+    cr._save_state(st)
+    broker(v, [], 0)
+    wait, cr._take_back_wait = cr._take_back_wait, lambda *a: 0
+    got = (back(v), file_now(), cr.deferred_dues())
+    cr._take_back_wait = wait
+    check(got == ("FAILED", 1, []), f"B12b {v}: …the write itself keeps to it as well, and leaves no target for later", got)
+    # this process is another account of the same broker: not the one CTPro sends for
+    setup(v, 0, 1, 90)
+    broker(v, [], 5)
+    owner, cr.polls_here = cr.polls_here, lambda venue: False
+    got = (back(v), file_now())
+    cr.polls_here = owner
+    check(got == ("FAILED", 1), f"B13 {v}: …another account's process writes nothing", got)
     # an exit CTPro has not made
     for src in ("flatten", "close_symbol", "reconciler"):
         setup(v, 1, 0, 90, source=src)
@@ -422,6 +458,13 @@ for v in VENUES:
     check(cr.settled_since_back(v, clock.t - 9000), f"D6 {v}: another broker's switch is not this one's")
     route_off(v, -600)
     check(cr.settled_since_back(v, clock.t - 1), f"D7 {v}: a switch in the future (the clock was set back) holds nothing")
+    route_off(v, 5)
+    broker(v, [(-9000, 1)], 10)
+    old, waits = cr.settled_since_back, cr.wait_since_back
+    del cr.settled_since_back, cr.wait_since_back   # a half-updated workspace: the reads go on as before, no failed read
+    got = (direct(v), cs._wait_since_back(v, cs.Ctx(acct=ACCT[v], env={})))
+    cr.settled_since_back, cr.wait_since_back = old, waits
+    check(got == ({"reconciler": True, "flatten": True}, None), f"D8 {v}: an older lib/ctpro_route.py stops nothing", got)
 
 print("== A asking, clocks, the setup's second look")
 for v in ("capital", "president"):
