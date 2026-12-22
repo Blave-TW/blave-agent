@@ -11860,6 +11860,9 @@ msgid "ph.plan"
 msgstr "Phone chat needs a Blave Agent plan."
 
 msgid "ph.offRelogin"
+msgstr "Phone chat was turned off when you signed in again. Turn it back on in Settings › Connections."
+
+msgid "ph.offRelogin.plan"
 msgstr "Phone chat was turned off when you signed in again. The switch is in Settings › Connections."
 
 # 0.1.43 設定 › 連結 手機那一組的標籤(取代 ph.group):帳號下配對過的手機,唯讀(mockup-web-only-pairing-2026-11-02 §8)

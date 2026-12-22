@@ -269,9 +269,10 @@ function cmdLine(kind) {
 let HINT = null;
 /* 所有登入都走這裡:換 token 前手機對話是開著的(main.js startOAuth 照登出關掉了),登入完成那一刻講一句,不然他拿起手機才發現連不上 */
 async function oauthStart(lang, intent) {
+  const off = phNoPlan() ? "ph.offRelogin.plan" : "ph.offRelogin";   // 登入前讀:換 token 會把方案狀態清掉
   const r = await window.blave.startOAuth(lang, intent);
   if (typeof frAuthNew === "function") frAuthNew();   // 換了 token:首開的付款意圖作廢(可能換了帳號;renderer/firstrun.js)
-  if (r && r.phoneOff) setHint({ text: t("ph.offRelogin") });
+  if (r && r.phoneOff) { r.phoneOff = off; setHint({ text: t(off) }); }
   return r;
 }
 function setHint(h) {
@@ -924,6 +925,7 @@ function mvBlock(mk) {
 // lucide smartphone(線寬由 CSS 給 1.75):分頁上的手機記號、+N 選單列、「來自手機」標籤共用這一顆
 const PHONE_IC = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></svg>';
 let PH = null, PH_BUSY = false, PH_WAIT = null, PH_ERR = "", PH_PHONES = null, PH_QUIET = false, PH_ASKED = "";
+const phNoPlan = () => !!PH && PH.signedIn === true && PH.plan === false;   // 只有方案閘開著、這個帳號沒有方案時才會是 true;閘關著 api 一律回有
 async function phStateLoad() { try { PH = await window.blave.relayState(); } catch (_) { PH = null; } return PH; }
 async function phLoad() {
   await phStateLoad();
@@ -4905,7 +4907,7 @@ function blaveLoginFlow(card) {
       oauthPending = false; waitChanged(); hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
       mpInit("blave");                         // 失效期間型錄抓回來是空的
       // 手機對話被關掉那句:setHint 寫不到這張卡,人又正看著它,接在同一行(CJK 句號結尾直接接)
-      const okText = () => { const a = t("fault.authOk"); return lr && lr.phoneOff ? a + (/[。！？]$/.test(a) ? "" : " ") + t("ph.offRelogin") : a; };
+      const okText = () => { const a = t("fault.authOk"); return lr && lr.phoneOff ? a + (/[。！？]$/.test(a) ? "" : " ") + t(lr.phoneOff) : a; };
       card.set(sysLz(() => (resendState(card, okText))));
       acctPrecheck();
     } catch (e) {

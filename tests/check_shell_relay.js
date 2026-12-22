@@ -861,8 +861,8 @@ const row = (id, role, content, sec) => ({ id, role, content, created_at: sec ||
     await R3.quit(); }
   { const app2 = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8");
     ok("12 畫面:四個登入入口都走 oauthStart,原本開著才出 ph.offRelogin;登出框開著時多 acct.out.6", (app2.match(/await oauthStart\(/g) || []).length === 4 && !/window\.blave\.startOAuth\(/.test(app2.replace(/async function oauthStart[\s\S]*?\n\}/, ""))
-      && /const okText = \(\) => \{ const a = t\("fault\.authOk"\); return lr && lr\.phoneOff \? a \+ \(\/\[。！？\]\$\/\.test\(a\) \? "" : " "\) \+ t\("ph\.offRelogin"\) : a; \};\n      card\.set\(sysLz\(\(\) => \(resendState\(card, okText\)\)\)\);/.test(app2)
-      && /if \(r && r\.phoneOff\) setHint\(\{ text: t\("ph\.offRelogin"\) \}\);/.test(app2) && /mvOn \? \[t\("acct\.out\.5"\)\] : \[\], phShown\(\) && PH\.signedIn && PH\.on \? \[t\("acct\.out\.6"\)\] : \[\]/.test(app2)); }
+      && /const okText = \(\) => \{ const a = t\("fault\.authOk"\); return lr && lr\.phoneOff \? a \+ \(\/\[。！？\]\$\/\.test\(a\) \? "" : " "\) \+ t\(lr\.phoneOff\) : a; \};\n      card\.set\(sysLz\(\(\) => \(resendState\(card, okText\)\)\)\);/.test(app2)
+      && /const off = phNoPlan\(\) \? "ph\.offRelogin\.plan" : "ph\.offRelogin";[^\n]*\n  const r = await window\.blave\.startOAuth\(/.test(app2) && /if \(r && r\.phoneOff\) \{ r\.phoneOff = off; setHint\(\{ text: t\(off\) \}\); \}/.test(app2) && /mvOn \? \[t\("acct\.out\.5"\)\] : \[\], phShown\(\) && PH\.signedIn && PH\.on \? \[t\("acct\.out\.6"\)\] : \[\]/.test(app2)); }
 
   // ── 14 ── 手機對話的方案閘(spec phone-chat-plan-gate-2026-12-21 §2.4、§4.1):/relay/enabled 的 plan、/relay/enable 的 403 PLAN_REQUIRED
   await guard("14", async () => {
