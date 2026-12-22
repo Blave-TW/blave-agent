@@ -1969,8 +1969,7 @@ class Daemon:
         for n in names:
             p = os.path.join(self.ack_dir, n)
             try:
-                with open(p, encoding="utf-8") as f:
-                    doc = json.load(f)
+                doc = atomic_file.load_json(p, encoding="utf-8")
             except (OSError, ValueError):
                 continue
             if isinstance(doc, dict) and isinstance(doc.get("result"), dict) and "sealed" in doc["result"]:

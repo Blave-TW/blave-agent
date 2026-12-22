@@ -51,6 +51,7 @@ PENDING_TTL_S = 30 * 60      # > the api's 25-minute pending row (§3.9 C)
 LAST_LOOK_S = 35 * 60        # past this an approved key is still dropped (N5)
 CONFIRM_EVERY_S = 60
 VALID_MS = 180 * 86_400_000  # §18 item 12
+HL_ADDRESSES_MAX = 64        # = api openclaw/hyperliquid_connect.LOCAL_MAX (hl_addresses "local")
 REVOKE_VALID_MS = 15 * 60_000  # 【待 P6 ④】the shortest validUntil Hyperliquid takes is not measured yet
 # a commit refused for good (the key is dropped and the page told); anything else (UNKNOWN, Hyperliquid or the
 # confirmation child unreachable, .env unreadable) leaves the approved key pending for the next look until the TTL
@@ -748,7 +749,12 @@ def hl_addresses():
     for agent, v in sorted(pub["keys"].items()):
         if isinstance(v, dict) and isinstance(v.get("account"), str):
             accounts[v["account"]] = {"main": v.get("main"), "agent": agent, "valid_until": v.get("valid_until")}
-    local = sorted(set(pub["keys"]) | set(pub["pending"]) | set(pub["retired"]))
+    made = lambda rows, k: sorted(rows, key=lambda a: (rows[a].get(k) or 0) if isinstance(rows[a], dict) else 0)
+    # keys, pending, retired, each oldest first (`retired` is appended to). The api keeps LOCAL_MAX, dropping from the
+    # front past the bound ones — a pending one would go before an old retired one: the oldest retired go here instead
+    live = [*made(pub["keys"], "valid_until"), *(a for a in made(pub["pending"], "created_at") if a not in pub["keys"])]
+    old = [a for a in dict.fromkeys(pub["retired"]) if a not in live]
+    local = live + old[max(0, len(old) - max(0, HL_ADDRESSES_MAX - len(live))):]
     return {"network": network(), "short": pub.get("short"), "accounts": accounts, "local": local}
 
 

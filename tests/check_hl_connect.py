@@ -496,8 +496,20 @@ h = hc.hl_addresses()
 check(h["network"] == "mainnet" and h["short"] == pub["short"]
       and h["accounts"] == {"hyperliquid": {"main": MAIN, "agent": A6, "valid_until": pub["keys"][A6]["valid_until"]}}
       and set(h["local"]) == set(pub["keys"]) | set(pub["pending"]) | set(pub["retired"]) and A6 in h["local"]
-      and h["local"] == sorted(h["local"]),
-      "A hl_addresses: network, short, the account's main / agent / valid_until, local = keys + pending + retired", h)
+      and h["local"] == [*pub["keys"], *sorted(pub["pending"], key=lambda a: pub["pending"][a]["created_at"]), *pub["retired"]],
+      "A hl_addresses: network, short, the account's main / agent / valid_until, local = keys, pending, retired "
+      "(oldest first)", h)
+_real_read = hc.read_public
+_ad = lambda i: "0x" + format(i, "040x")
+_big = {"network": "mainnet", "short": "abc123", "keys": {_ad(999): {"account": "hyperliquid__a2", "main": MAIN, "valid_until": 9},
+                                                             _ad(998): {"account": "hyperliquid", "main": MAIN, "valid_until": 5}},
+        "pending": {_ad(2): {"created_at": 20}, _ad(3): {"created_at": 10}}, "retired": [_ad(i) for i in range(200, 100, -1)]}
+hc.read_public = lambda: json.loads(json.dumps(_big))
+big = hc.hl_addresses()["local"]
+check(len(big) == hc.HL_ADDRESSES_MAX == 64 and big[:4] == [_ad(998), _ad(999), _ad(3), _ad(2)]
+      and big[4:] == [_ad(i) for i in range(160, 100, -1)],
+      "A past 64 addresses the oldest retired go: every bound and pending one stays, in the order they were made", big)
+hc.read_public = _real_read
 
 import portfolio_reporter as pr  # noqa: E402
 check(pr.hyperliquid_connect.hl_addresses() == h and "hyperliquid_connect.hl_addresses()" in open(

@@ -1669,8 +1669,8 @@ def _local_key_gates(writing, env):
     on the desktop cannot come in by either. `writing` = the venue ids (upper case, standard key names
     — an added account's keys are checked before they are renamed to <VENUE>__A<n>_…). Raises = nothing
     written. Binance's own check (_binance_bind_check), 永豐's (sinopac_service.bind_gate) and
-    divert_credentials run in every mode and stay with the callers. Hyperliquid is not in
-    LOCAL_OPEN_VENUES: refused here until its bind check lands (spec: 前置條件). Once it is in, its gate is
+    divert_credentials run in every mode and stay with the callers. Hyperliquid is in
+    LOCAL_OPEN_VENUES only once a mode is verified (local_daemon): refused here before that. Once in, its gate is
     the callers' every-mode _hyperliquid_bind_check alone, never _local_real_key_gate: a main-wallet key must
     not reach an in-process account read before that check refuses it (hl-c-025 audit N2).
     Withdrawal permission is not gated (Wei 2026-10-15)."""
@@ -5137,7 +5137,7 @@ def _contracts_for_save(args, clean, prev_amounts, cfg):
 _TW_MARKETS = {"tw_index_futures": "台指期", "tw_stock_futures": "個股期貨", "tw_stock": "台股"}
 _VENUE_NAMES = {"binance": "Binance", "bingx": "BingX", "okx": "OKX", "bybit": "Bybit",
                 "gateio": "Gate.io", "stockcoin": "StockCoin", "bitget": "Bitget",
-                "bitunix": "Bitunix"}
+                "bitunix": "Bitunix", "hyperliquid": "Hyperliquid"}
 
 
 def _strategy_source(name):
