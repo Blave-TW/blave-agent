@@ -444,13 +444,14 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     const B = { "env-local": btn(), "env-cloud": btn() }, said = [];
     const ctx = vm.createContext({ JSON, Date, LANG: "zh", ENV: { cur: "local", seen: {}, cells: {}, said: {} }, TR: { st: {} }, $: (id) => B[id], t: (k, v) => v ? k + "(" + Object.values(v).join("|") + ")" : k,
       envIcon: () => ({}), trEl: () => ({ setAttribute() {} }), envName: (e) => e, envMoneyText: (m) => m, srSay: (x) => said.push(x), envCellMark: () => null,
-      envCellWords: (c) => ({ money: c.money ? "m" : null, state: c.word || null }), envHeadState: () => "halted", trTbText: () => (ctx.HAS ? ctx.TB : "") });
+      envCellWords: (c) => ({ money: c.money ? "m" : null, state: c.word || null }), envHeadState: () => "halted", trTbText: () => (ctx.HAS ? ctx.TB : ""), trAllLayer: () => !!ctx.ALL });
     vm.runInContext(fn("envPaintCell"), ctx);
     const paint = (env, c) => vm.runInContext("envPaintCell", ctx)(env, c);
     const cell = { money: "real", word: "env.st.autoPaused", sig: null };
     ctx.HAS = true; ctx.TB = "已暫停"; paint("local", cell); paint("cloud", cell);
     const onTip = B["env-local"].attrs["aria-label"], offTip = B["env-cloud"].attrs["aria-label"];
     ctx.TB = "串接失敗 · 已暫停"; paint("local", cell); const onTip2 = B["env-local"].attrs["aria-label"], onTitle2 = B["env-local"].title;
+    ctx.ALL = true; paint("local", cell); ok("多帳戶、全部帳戶的帳戶層:頂列不出狀態詞,那一格的 tooltip 照 envCell(跟只有另一邊時同一條)", !B["env-local"].attrs["aria-label"].includes("已暫停"), B["env-local"].attrs["aria-label"]); ctx.ALL = false;
     ctx.HAS = false; paint("local", { money: null, word: "env.st.signedOut", sig: null }); const noTb = B["env-local"].attrs["aria-label"];
     ok("S1 看得見那一格:aria-label 與 title 的狀態詞 = 頂列那句(含「串接失敗 · 」、頂列一變就重畫);另一格照 envCell 的詞;頂列沒詞時退回 envCell",
       onTip === "env.tip(local|real|已暫停)" && offTip === "env.tip(cloud|real|env.st.autoPaused)" && onTip2 === "env.tip(local|real|串接失敗 · 已暫停)" && onTitle2.indexOf(onTip2) === 0

@@ -83,5 +83,13 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     const all = hist(); w.S.scope = "okx__a2"; const one = hist();
     ok("交易歷史:全部帳戶寫帳戶名,看著一個帳戶寫交易所", all.slice().sort().join() === "OKX 副帳|ex is-acct,binance|ex is-acct", [all, one]);
     ok("交易歷史:看著一個帳戶不寫帳戶名", one.length === 1 && one.every((x) => !/is-acct/.test(x)), one); }
+  // 必修 4、11:一張表一個格線(表頭與每列同一組欄)、鈕撐滿、整段不拆、點對齊第一行、熱區寬至少 44、「口」用一般字
+  { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), r = (sel) => { const m = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}").exec(css); return m ? m[1].replace(/\s+/g, " ") : ""; };
+    ok("必修 4:欄寬在 .at 一處,表頭、清單、每列都是 subgrid;鈕欄照最長的字", /grid-template-columns:[^;]*minmax\(112px, max-content\)/.test(r(".at")) && (css.match(/grid-template-columns: subgrid/g) || []).length >= 1 && /\.at-h,\s*\.at-l,\s*\.ar \{[^}]*grid-column: 1 \/ -1;[^}]*grid-template-columns: subgrid;/.test(css));
+    ok("必修 4:鈕撐滿那一欄;支數整段不拆;點對齊狀態詞第一行", /display: grid/.test(r(".ar .c-act")) && /white-space: nowrap/.test(r(".ar :is(.n, .sg, .c-eq)")) && /align-items: start/.test(r(".ar .c-st")) && /margin-top: calc\(\(1lh - 6px\) \/ 2\)/.test(r(".ar .dot")));
+    ok("必修 4:窄版清單不參與欄寬(最長的鈕不把整張表撐出畫面)", /@container acct-tbl \(max-width: 640px\)[^]*?\.at-l \{\s*display: block;\s*contain: inline-size;/.test(css));
+    ok("必修 11:名字熱區寬至少 44", /width: max\(100% \+ var\(--space-8\), 44px\)/.test(r(".ar .nm::before"))); }
+  { const w = world({ env: "cloud" }), segs = (xs) => { const n = w.run("trAcctMoneyNode")("x", xs); return byCls(n, "sg").map((g) => g.textContent + "/" + byCls(g, "mono").map((m) => m.textContent).join()); };
+    ok("必修 11:「口」不進等寬字,一種單位一段", segs([{ n: "1", u: "口", lots: true }, { n: "900", u: "USDT", lots: false }]).join() === "1 口/1,900 USDT/900 USDT", segs([{ n: "1", u: "口", lots: true }])); }
   console.log(red ? "\n" + red + " FAIL" : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

@@ -5187,8 +5187,8 @@ function trReuseTotals(stored) {
     const key = lot ? "lots" : z, unit = lot ? t(trLotsKey(v, "tr.lotsUnit", "tr.lotUnit")) : z === TR_ZONE_UNKNOWN ? null : z;
     rows.push({ n, v, unit }); sums.set(key, (sums.get(key) || 0) + v);
   });
-  const text = [...sums.entries()].map(([k, v]) => trFmt(v) + " " + (k === "lots" ? t(trLotsKey(v, "tr.lotsUnit", "tr.lotUnit")) : k)).join(LANG === "zh" ? "、" : ", ");
-  return { ok: ok && rows.length > 0, text: ok ? text : "", rows };
+  const segs = [...sums.entries()].map(([k, v]) => ({ n: trFmt(v), u: k === "lots" ? t(trLotsKey(v, "tr.lotsUnit", "tr.lotUnit")) : k, lots: k === "lots" }));
+  return { ok: ok && rows.length > 0, text: ok ? segs.map((x) => x.n + " " + x.u).join(LANG === "zh" ? "、" : ", ") : "", segs, rows };
 }
 function trRerouted(S) { return !!S.rerouted && Date.now() - S.rerouted.at < 10 * 60000; }
 function trAskSaveStart(opener, st) {
@@ -8821,7 +8821,7 @@ function trAcctRowMoney(r, a) {
   return trLensRun({ id: a.id }, () => {
     const v = trReport() || {}, tot = trNoAmounts(v) ? null : trReuseTotals(trStored() || {}), n = tot ? tot.rows.length : 0;
     const e = trLiveEntry(v, trVenueId()), eq = trEqOk(e) ? trWithUnit(trUnit() === TR_TXF_CCY ? trTwd(trLiveTotal(e)) : trFmt2(trLiveTotal(e))) : null;
-    return { amt: n && tot.ok ? tot.text : "—", n: n && tot.ok ? t(n === 1 ? "macct.nStrat1" : "macct.nStrat", { n }) : null, eq: eq || "—" };
+    return { amt: n && tot.ok ? tot.text : "—", segs: n && tot.ok ? tot.segs : null, n: n && tot.ok ? t(n === 1 ? "macct.nStrat1" : "macct.nStrat", { n }) : null, eq: eq || "—" };
   }, () => ({ amt: "—", n: null, eq: "—" }));
 }
 // 自動暫停的原因短句(同事件列的說明);講不出來就不寫
@@ -8835,6 +8835,17 @@ function trHaltWhyShort(h) {
   const m = trHaltUnconfirmedSym(h);
   if (m !== null) return m ? t("macct.why.unconf", { sym: m }) : t("macct.why.unconfNosym");
   return h.source === "hang_watch" ? t("macct.why.hang") : "";
+}
+// 下單金額那一格:數字與幣別代碼等寬,「口」用一般字;一種單位一段,放不下整段換行(= 網頁 pfAcctMoneyNode)
+function trAcctMoneyNode(text, segs) {
+  const box = trEl("span", "mny");
+  if (!segs) { box.appendChild(trEl("span", "mono", text)); return box; }
+  segs.forEach((x, i) => {
+    if (i) box.append(LANG === "zh" ? "、" : ", ");
+    const g = box.appendChild(trEl("span", "sg")); g.appendChild(trEl("span", "mono", x.lots ? x.n : x.n + " " + x.u));
+    if (x.lots) g.append(" " + x.u);
+  });
+  return box;
 }
 function trAcctTbl(rows) {
   const box = trEl("div", "at"), head = box.appendChild(trEl("div", "at-h")), ul = trEl("ul", "at-l");
@@ -8850,10 +8861,10 @@ function trAcctTbl(rows) {
     const st = li.appendChild(trEl("div", "c-st is-" + d.dot)); st.appendChild(trEl("span", "dot")).setAttribute("aria-hidden", "true");
     st.appendChild(trEl("span", "w", d.w));
     if (d.why) { const w = st.appendChild(trEl("span", "why" + (d.err ? " err" : ""), d.why)); if (d.err) w.setAttribute("role", "alert"); }
-    const cell = (cls, label, text, n) => { const c = li.appendChild(trEl("div", cls)); c.append(trEl("span", "sr-only", label + " "), trEl("span", "mono", text)); if (n) c.appendChild(trEl("span", "n", " · " + n)); };
-    cell("c-amt", t("macct.col.amt"), d.m.amt, d.m.n); cell("c-eq", t("macct.col.eq"), d.m.eq, null);
+    const cell = (cls, label, text, n, segs) => { const c = li.appendChild(trEl("div", cls)); c.append(trEl("span", "sr-only", label + " "), trAcctMoneyNode(text, segs)); if (n) c.append(" ", trEl("span", "n", "· " + n)); };
+    cell("c-amt", t("macct.col.amt"), d.m.amt, d.m.n, d.m.segs); cell("c-eq", t("macct.col.eq"), d.m.eq, null);
     const meta = li.appendChild(trEl("div", "meta"));   // 窄欄把金額與權益併成一行
-    [[t("macct.col.amt"), d.m.amt, d.m.n], [t("macct.col.eq"), d.m.eq, null]].forEach((x) => { const g = meta.appendChild(trEl("span", "")); g.append(trEl("span", "k", x[0] + " "), trEl("span", "mono", x[1])); if (x[2]) g.appendChild(trEl("span", "k", " · " + x[2])); });
+    [[t("macct.col.amt"), d.m.amt, d.m.n, d.m.segs], [t("macct.col.eq"), d.m.eq, null]].forEach((x) => { const g = meta.appendChild(trEl("span", "")); g.append(trEl("span", "k", x[0] + " "), trAcctMoneyNode(x[1], x[3])); if (x[2]) g.append(" ", trEl("span", "k n", "· " + x[2])); });
     const act = li.appendChild(trEl("div", "c-act"));
     if (d.act !== "none") {
       const text = trAcctActText(d.act, false), b = act.appendChild(trEl("button", "at-go", text)); b.type = "button"; b.dataset.fk = "macct-act:" + d.id;
