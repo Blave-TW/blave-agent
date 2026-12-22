@@ -1033,7 +1033,7 @@ def run_finish(push=None):
     except Exception as e:
         _update("worker", status="failed", error=_code(e, "NSSM_FAILED"))
         raise
-    _update("worker", status="ok", error=None)
+    _update("worker", status="ok", error=None, ok_at=int(time.time()))   # ok_at outlives later failures (as president_connect)
     return {"worker": "ok"}
 
 

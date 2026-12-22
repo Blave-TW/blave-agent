@@ -964,7 +964,10 @@ _W_RETRY = {"ok": False, "waiting": "login_retry", "retry_at": time.time() + 60,
 code, took, wk = _finish_with([(0.1, _W_LOGIN), (0.3, _W_RETRY), (0.3, {"ok": True, "equity": 1.0})])
 check(code is None and wk.get("status") == "ok" and took >= 0.6,
       "8e 登入中, then a login retry, then a read: the finish waits them out and reads ok", (code, took, wk))
+check(isinstance(wk.get("ok_at"), int) and wk["ok_at"] == wk["at"], "8e …worker.ok_at = the moment it passed (as 統一, 群益)", wk)
+sc._update("worker", ok_at=1000)
 code, took, wk = _finish_with([(0.1, _W_LOGIN), (0.2, _W_RETRY)], wait_s=1.0)
+check(wk.get("ok_at") == 1000, "8e …a later finish that fails keeps it", wk)
 check(code == "WORKER_FAILED" and wk.get("status") == "failed" and took >= 1.0,
       "8e still logging in when the wait runs out: WORKER_FAILED only then (the user's 〔再試一次〕)", (code, took, wk))
 code, took, wk = _finish_with([(0.1, {"ok": False, "error": "KEY", "login_stopped": True})])
@@ -1145,6 +1148,7 @@ tick()
 check(worker_sec().get("status") == "ok" and worker_sec().get("error") is None and w.proc is _child
       and len(probe_calls) == _probes0 and state_files() == _files0,
       "8f tick: a good snapshot after the failure → ok, nothing asked of the worker", worker_sec())
+check(worker_sec().get("ok_at") == worker_sec()["at"], "8f …with ok_at, as a finish that passed itself", worker_sec())
 _kept = {}
 _at = failed()
 snap(_W_OK, _at - 1)
