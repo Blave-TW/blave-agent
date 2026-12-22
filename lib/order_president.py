@@ -351,8 +351,12 @@ def snapshot_caught_up(productid=None):
     from lib.account_president import get_query_started_at
     q = get_query_started_at()
     last = last_order_at(productid)
-    return ((not last or q >= last + president_vault.ORDER_SETTLE_S)
-            and (ctpro_route is None or ctpro_route.settled_since_back("president", q))), q, last
+    ok = not last or q >= last + president_vault.ORDER_SETTLE_S
+    try:
+        from lib.ctpro_route import settled_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
+        return ok, q, last
+    return ok and settled_since_back("president", q), q, last
 
 
 def _send_lock():

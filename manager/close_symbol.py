@@ -913,12 +913,12 @@ def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphras
 def _wait_since_back(venue, ctx):
     """Right after a switch back from CTPro the lots to close come from a read made after it (lib/ctpro_route)."""
     try:
-        from lib import ctpro_route
-    except ImportError:
+        from lib.ctpro_route import NoFreshRead, wait_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
         return
     try:
-        ctpro_route.wait_since_back(venue, ctx.acct, ctx.env)
-    except ctpro_route.NoFreshRead as e:
+        wait_since_back(venue, ctx.acct, ctx.env)
+    except NoFreshRead as e:
         raise Refused(f"{e} — nothing sent; try again in a minute")
 
 

@@ -975,10 +975,10 @@ def _settle_marker(vid):
 def _since_back(vid, began):
     """The read began after the user switched this broker back from CTPro (lib/ctpro_route.settled_since_back)."""
     try:
-        from lib import ctpro_route
-    except ImportError:
+        from lib.ctpro_route import settled_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
         return True
-    return ctpro_route.settled_since_back(vid, began)
+    return settled_since_back(vid, began)
 
 
 def _wait_snapshot_settled(vid, acct, wait_s=None, poll_s=2.0):

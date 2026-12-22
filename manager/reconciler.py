@@ -394,8 +394,11 @@ def _capital_check_snapshot_caught_up(query_started_at):
         raise CapitalCacheLagError(
             f"群益部位快取尚未跟上最近一次下單(快取查詢開始於 {query_started_at:.0f}"
             f",下單於 {last:.0f},需晚 {ORDER_SETTLE_S} 秒)—— 本輪跳過,等下一輪快取更新")
-    from lib import ctpro_route
-    if not ctpro_route.settled_since_back(venue_traits.CAPITAL, query_started_at):
+    try:
+        from lib.ctpro_route import settled_since_back
+    except ImportError:   # half-updated workspace: an older lib/ctpro_route.py, or none
+        return
+    if not settled_since_back(venue_traits.CAPITAL, query_started_at):
         raise CapitalCacheLagError("群益部位快取是改回 Blave 直接送單之前讀的—— 本輪跳過,等下一輪快取更新")
 
 
