@@ -777,15 +777,24 @@ def run_finish(push=None):
     if probe.get("state") != "ok" or probe.get("env") != "live":
         # a probe that passed on the test host says nothing about production access
         _refuse("PROBE_NOT_OK", "login has not passed on the production host yet")
-    _update("worker", status="running", error=None)
+    _update("worker", status="running", error=None, retry_at=None)
     if push:
         push()
     try:
         r = cc._run_quiet([_python(), _paths()["worker"], "--install"], FINISH_TIMEOUT_S, "install")
+        if r.returncode == MARKET_CLOSED_EXIT:
+            _refuse("MARKET_CLOSED", "the market is closed and there is no reading of the account to start from")
         if r.returncode != 0:
             _refuse("WORKER_FAILED", "the 統一 worker did not start with a good snapshot")
     except Exception as e:
-        _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"))
+        code, closed_until = cc._code(e, "WORKER_FAILED"), None
+        if code == "MARKET_CLOSED":
+            try:
+                closed_until = _closed_until(atomic_file.load_json(
+                    os.path.join(WORKSPACE, "state", "president_account.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        _update("worker", status="failed", error=code, retry_at=closed_until)
         raise
     _update("worker", status="ok", error=None, ok_at=int(time.time()))
     return {"worker": "ok"}
@@ -1478,6 +1487,20 @@ def _ready():
             print(f"[president_connect] account read kick failed ({type(e).__name__})", file=sys.stderr)
 
 
+MARKET_CLOSED_EXIT = 4       # = lib/president_worker.MARKET_CLOSED_EXIT
+START_LOGIN_S = 90           # kept for the login when the next window opens before _local_start gives up
+
+
+def _closed_until(snap):
+    """When the worker logs in next (epoch s), for the snapshot of a planned gap outside the trading windows
+    (lib/president_worker._planned_gap). None for any other snapshot: a login_retry carries the same
+    `retry_at`, and an older lib writes none."""
+    if not isinstance(snap, dict) or snap.get("ok") is True or snap.get("waiting") not in ("closed", "login", "account"):
+        return None
+    at = snap.get("retry_at")
+    return float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+
+
 def _local_start(push):
     st = read_status() or {}
     if current_env() != "live":
@@ -1485,11 +1508,12 @@ def _local_start(push):
     probe = st.get("probe") or {}
     if probe.get("state") != "ok" or probe.get("env") != "live":
         _refuse("PROBE_NOT_OK", "login has not passed on the production host yet")
-    _update("worker", status="running", error=None, wanted=True)
+    _update("worker", status="running", error=None, wanted=True, retry_at=None)
     if push:
         push()
     out = os.path.join(WORKSPACE, "state", "president_account.json")
     t0 = time.time()
+    closed_until = None
     try:
         _LOCAL["worker"].start()
         _LOCAL["worker"].kick_from = None  # the loop below kicks on the first good snapshot itself
@@ -1497,15 +1521,19 @@ def _local_start(push):
         while time.time() < deadline:
             try:
                 if os.path.getmtime(out) >= t0:
-                    if (atomic_file.load_json(out, encoding="utf-8") or {}).get("ok") is True:
+                    snap = atomic_file.load_json(out, encoding="utf-8") or {}
+                    if snap.get("ok") is True:
                         # ok_at outlives every later failure (_update merges; only a new
                         # certificate resets the section): the pages tell "never finished
                         # onboarding" from "onboarded, then the login failed" by it
                         _update("worker", status="ok", error=None, wanted=True, ok_at=int(time.time()))
                         _ready()
                         return {"worker": "ok"}
+                    closed_until = _closed_until(snap)
             except (OSError, ValueError, AttributeError):
                 pass
+            if closed_until and closed_until > deadline - START_LOGIN_S:
+                _refuse("MARKET_CLOSED", "the market is closed and there is no reading of the account to start from")
             p = _LOCAL["worker"].proc
             if p is not None and p.poll() == LOGIN_STOPPED_EXIT:
                 _refuse("LOGIN_FAILED", "the 統一 worker's login failed")
@@ -1513,7 +1541,9 @@ def _local_start(push):
         _refuse("WORKER_FAILED", "the 統一 worker wrote no good snapshot in time")
     except Exception as e:
         _LOCAL["worker"].stop("start failed")
-        _update("worker", status="failed", error=cc._code(e, "WORKER_FAILED"), wanted=False)
+        code = cc._code(e, "WORKER_FAILED")
+        _update("worker", status="failed", error=code, wanted=False,
+                retry_at=closed_until if code == "MARKET_CLOSED" else None)
         raise
 
 

@@ -798,6 +798,35 @@ check("10b the pair it holds → probe gets past the pair check (here it stops a
 pc.local_dispatch({"op": "start", "expect": node_seal(GOOD)}, D).run()
 check("10b the pair it holds → start runs", logins == ["start"], logins)
 pc.run_probe, pc.run_test_order, pc._local_start, pc._local_host = real_probe10, real_order10, real_start10, real_host10
+
+# 10c. 〔重新確認登入〕 pressed again and again: one real login. The worker section's MARKET_CLOSED stays, and the
+# answer is newer than it — the page goes by that order
+_pfx_was = os.path.exists(P["pfx"])
+_pfx_was or open(P["pfx"], "wb").close()
+pc._update(env="live")
+pc._update("worker", reset=True, status="failed", error="MARKET_CLOSED", wanted=False, retry_at=time.time() + 9e4)
+pc._LOCAL["secrets"]["live"] = True
+runs10, again, real_wr = [], [], pc._worker_run
+
+
+def _login_running(flag, timeout, what, argv=None):
+    runs10.append(flag)
+    for op_ in ("probe", "probe", "start", "probe"):   # the presses while it logs in
+        again.append(code_of(lambda: pc.local_dispatch({"op": op_, "expect": node_seal(GOOD)}, D).run()))
+    json.dump({"ok": False, "error": f"LoginError: {pv.LoginError('PASSWORD')}", "read_at": time.time() + 1}, open(P["probe"], "w"))
+    return 2
+
+
+pc._worker_run = _login_running
+_at = pc.read_status()["worker"]["at"]
+time.sleep(1.1)   # the section times are whole seconds
+pc.local_dispatch({"op": "probe", "expect": node_seal(GOOD)}, D).run()
+st10 = pc.read_status()
+check("10c a login running: every further press is BUSY, one broker login in all", runs10 == ["--once"] and again == ["BUSY"] * 4, (runs10, again))
+check("10c its answer (a wrong password) is newer than the MARKET_CLOSED it followed", st10["probe"]["state"] == "password"
+      and st10["probe"]["at"] > _at and st10["worker"]["error"] == "MARKET_CLOSED" and st10["worker"]["at"] == _at and st10["busy"] is None, st10)
+pc._worker_run = real_wr
+_pfx_was or os.remove(P["pfx"])
 pc._LOCAL["secrets"] = held_before
 check("10 president_local is local-only: not in the api's list, accepted by the daemon's parser",
       "president_local" in ld.LOCAL_ONLY and "president_local" not in ld.ALLOWED | ld.CLOUD_ONLY

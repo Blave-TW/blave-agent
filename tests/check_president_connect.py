@@ -351,6 +351,17 @@ check("4 finish runs --install", pc.run_finish() == {"worker": "ok"} and runs ==
 ANS = {"--install": 2}
 check("4 an install that did not get a good snapshot → WORKER_FAILED",
       refused(pc.run_finish, "WORKER_FAILED") is True and pc.read_status()["worker"]["error"] == "WORKER_FAILED")
+ANS = {"--install": 4}
+_snap = os.path.join(pc.WORKSPACE, "state", "president_account.json")
+json.dump({"ok": False, "waiting": "closed", "retry_at": 1794184200.0, "read_at": time.time()}, open(_snap, "w"))
+check("4 an install outside the trading windows with nothing to carry → MARKET_CLOSED and the next login's time",
+      refused(pc.run_finish, "MARKET_CLOSED") is True and pc.read_status()["worker"]["error"] == "MARKET_CLOSED"
+      and pc.read_status()["worker"]["retry_at"] == 1794184200.0, pc.read_status()["worker"])
+os.remove(_snap)
+check("4 …the snapshot gone → the same code without a time", refused(pc.run_finish, "MARKET_CLOSED") is True
+      and pc.read_status()["worker"]["retry_at"] is None)
+ANS = {"--install": 0}
+check("4 …the next good install clears the code", pc.run_finish() == {"worker": "ok"} and pc.read_status()["worker"]["error"] is None)
 
 import command_listener as cl  # noqa: E402
 import local_daemon  # noqa: E402

@@ -334,8 +334,8 @@ def _norm_holdings(raw):
 
 
 def _waiting(mod, entry):
-    """Optional lib hook (永豐 waiting_info): a failed read that is a login retry, not an outage —
-    `waiting` ("login_retry") and `retry_at` (epoch s) on the entry. Best-effort."""
+    """Optional lib hook (永豐, 統一 waiting_info): a failed read that is a login retry or a planned gap, not
+    an outage — `waiting` ("login_retry", "closed", …) and `retry_at` (epoch s) on the entry. Best-effort."""
     if not hasattr(mod, "waiting_info"):
         return
     try:

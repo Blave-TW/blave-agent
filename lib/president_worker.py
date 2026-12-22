@@ -159,6 +159,16 @@ else:  # half-updated workspace (an older lib/president_vault.py)
         return None
 
 
+def _planned_gap(label):
+    """The snapshot of a planned gap with nothing to carry. `retry_at`: the epoch second of the next login
+    (absent on a half-updated workspace: readers then wait as before)."""
+    # `waiting`: a planned gap, not a failed read — the reconciler skips the round
+    snap = {"ok": False, "error": f"統一期貨 {label} — no snapshot yet", "maintenance": label, "waiting": label}
+    if hasattr(president_vault, "next_window"):
+        snap["retry_at"] = president_vault.next_window().timestamp()
+    return snap
+
+
 def last_close(now=None):
     """The latest session close at or before `now`."""
     now = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
@@ -411,6 +421,7 @@ def _backoff_and_exit(error, no_account=None, first_at=None, error_class=None):
 
 
 LOGIN_STOPPED_EXIT = 3
+MARKET_CLOSED_EXIT = 4  # --install: the first snapshot is a planned gap (outside the trading windows)
 NO_ACCOUNT_STOP_AFTER = 3  # one empty account list can be an SDK hiccup; three in a row is the setup
 NO_ACCOUNT_WINDOW_S = 3600  # …within an hour of the first; an older run starts over at 1
 
@@ -491,6 +502,9 @@ def run_once():
     """Log in, read once, write state/president_probe.json, log out. Exit 0/2."""
     api = None
     try:
+        if maintenance() == "account":
+            # the login passes and the account cannot be read: the page would call that a wrong password
+            raise president_vault.LoginError("MAINTENANCE")
         api, actno = _login(explicit=True)
         snap = read_account(api, actno)
         _atomic_write(PROBE_PATH, dict(snap, read_at=time.time(), test_mode=api.test_mode))
@@ -546,9 +560,7 @@ def main():
                 if last_good:
                     _write_snapshot(dict(last_good, maintenance=label))
                 else:
-                    # `waiting`: a planned gap, not a failed read — the reconciler skips the round
-                    _write_snapshot({"ok": False, "error": f"統一期貨 {label} — no snapshot yet",
-                                     "maintenance": label, "waiting": label})
+                    _write_snapshot(_planned_gap(label))
                 _sleep_until_refresh()
                 continue
             if api is not None and held != window:
@@ -663,7 +675,8 @@ def install():
     """Install (or re-point) and start the service; wait for its first snapshot.
     LocalSystem, unlike 群益: Unitrade has no Windows-identity constraint. The
     interpreter is this one — the one `pip install unitrade` went into. Exit 0
-    with the snapshot's verdict printed, 2 on failure."""
+    with the snapshot's verdict printed, 2 on failure, MARKET_CLOSED_EXIT when the market is closed and
+    there is no reading to carry (the service stays and logs in at the next window)."""
     import shutil
     if os.name != "nt":
         _log("install: Windows only (v1)")
@@ -710,7 +723,9 @@ def install():
         if (snap.get("read_at") or 0) >= started:
             _log(f"install: service running, first snapshot ok={snap.get('ok')} "
                  f"error={snap.get('error')}")
-            return 0 if snap.get("ok") else 2
+            if snap.get("ok"):
+                return 0
+            return MARKET_CLOSED_EXIT if snap.get("waiting") in ("closed", "login", "account") else 2
     _log("install: service started but wrote no snapshot in time")
     return 2
 

@@ -186,6 +186,12 @@ check(pw.last_close(T(2026, 11, 9, 8, 0)) == T(2026, 11, 7, 5, 0)
       and pw.last_close(T(2026, 11, 5, 14, 10)) == T(2026, 11, 5, 13, 45),
       "last close: Monday 08:00 → Saturday 05:00; Thursday 14:10 → 13:45")
 
+_fortnight = minutes(T(2026, 11, 5, 0, 0), T(2026, 11, 19, 0, 0))
+_starts = [t for t in _fortnight if W(t) == t]
+bad = [(t, pv.next_window(t)) for t in _fortnight[:7 * 1440]
+       if pv.next_window(t) != next(s for s in _starts if s > t)]
+check(len(_starts) == 20 and not bad, "next_window: every minute of a week → the first window start after it", bad[:3])
+
 # ── 2/3. the 11-05 replay and a day's logins ────────────────────────────────
 r = run([T(2026, 11, 4, 14, 45), T(2026, 11, 5, 5, 10), T(2026, 11, 5, 5, 20), T(2026, 11, 5, 6, 30),
          T(2026, 11, 5, 7, 30, 30), T(2026, 11, 5, 8, 0), T(2026, 11, 5, 8, 30), T(2026, 11, 5, 8, 31)])
@@ -246,6 +252,90 @@ for label, snap_at, probe_, want in (("the 「確認登入」 reading is newer",
     r, sn = sunday(probe_, disk=dict(OLD, data_at=snap_at))
     check(r == ("ran", 0, None) and sn and all(s["ok"] is True and s["equity"] == want for s in sn),
           f"both on disk, {label}: equity {want:g} carried", (r, sn))
+# nothing to carry: the planned gap says when the next login is (the pages and _local_start read it)
+for at, label, nxt in ((T(2026, 11, 8, 10, 0), "closed", T(2026, 11, 9, 8, 30)), (T(2026, 11, 5, 14, 10), "closed", T(2026, 11, 5, 14, 45)),
+                       (T(2026, 11, 5, 5, 40), "login", T(2026, 11, 5, 8, 30)), (T(2026, 11, 5, 6, 30), "account", T(2026, 11, 5, 8, 30))):
+    r = run([at])
+    check(r == ("ran", 0, None) and SNAPS[-1]["waiting"] == label and SNAPS[-1].get("retry_at") == nxt.timestamp(),
+          f"nothing to carry at {at:%a %H:%M} ('{label}'): retry_at = {nxt:%a %H:%M}", SNAPS[-1:])
+_nw = pv.next_window
+del pv.next_window
+r = run([T(2026, 11, 8, 10, 0)])
+pv.next_window = _nw
+check(r == ("ran", 0, None) and SNAPS[-1]["waiting"] == "closed" and "retry_at" not in SNAPS[-1],
+      "half-updated workspace (an older president_vault): the same gap without retry_at, the worker keeps running", (r, SNAPS[-1:]))
+
+# 「確認登入」 in the account-query window: the login would pass and the read fail — never tried
+def confirm(at):
+    """→ (exit, logins, stop, the probe file) of one 「確認登入」."""
+    for p in (pv.STOP, pw.PROBE_PATH):
+        os.path.exists(p) and os.remove(p)
+    CLOCKS[:], LOGIN_SCRIPT[:], READS[:] = [at], [], []
+    n = FakeUnitrade.logins
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc_ = pw.run_once()
+    return rc_, FakeUnitrade.logins - n, pv.stopped(), json.load(open(pw.PROBE_PATH, encoding="utf-8"))
+
+
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+import president_connect as pc  # noqa: E402
+for at in (T(2026, 11, 5, 6, 0), T(2026, 11, 5, 7, 29), T(2026, 11, 8, 6, 30), T(2026, 11, 5, 5, 40)):
+    c = confirm(at)
+    check(c[:3] == (2, 0, None) and pc.probe_state(c[3], c[0]) == {"state": "maintenance"},
+          f"「確認登入」 at {at:%a %H:%M}: no login, no stop, the page's maintenance class", c)
+for at in (T(2026, 11, 5, 5, 55), T(2026, 11, 5, 7, 30)):
+    c = confirm(at)
+    check(c[:3] == (0, 1, None) and c[3]["ok"] is True, f"「確認登入」 at {at:%H:%M}: one login, as before", c[:3])
+
+# --install (cloud): the first snapshot decides the exit code
+import shutil  # noqa: E402
+_deploy, pw.DEPLOYMENTS_PATH = pw.DEPLOYMENTS_PATH, os.path.join(TMP, "state", "deployments.json")
+_nssm_was, _which, _osname = pw._nssm, shutil.which, os.name
+
+
+def install_exit(snap):
+    CLOCKS[:] = [T(2026, 11, 8, 10, 0)]
+    os.path.exists(pw.OUT_PATH) and os.remove(pw.OUT_PATH)
+
+    def nssm(*a, **k):
+        if a[0] == "start":
+            json.dump(dict(snap, read_at=pw.time.time()), open(pw.OUT_PATH, "w", encoding="utf-8"))
+        return 0
+    pw._nssm, shutil.which = nssm, lambda n: n
+    pw.os = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os) if not k.startswith("__")})
+    pw.os.name = "nt"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return pw.install()
+    finally:
+        pw.os, pw._nssm, shutil.which = os, _nssm_was, _which
+
+
+got = [install_exit(s) for s in ({"ok": True}, {"ok": False, "waiting": "closed"}, {"ok": False, "waiting": "login"},
+                                 {"ok": False, "waiting": "account"}, {"ok": False, "waiting": "login_retry"}, {"ok": False, "error": "x"})]
+check(got == [0, 4, 4, 4, 2, 2] and pw.MARKET_CLOSED_EXIT == 4 == pc.MARKET_CLOSED_EXIT and pw.LOGIN_STOPPED_EXIT != 4,
+      "--install: good 0, the three planned gaps 4 (= the runtime's constant), a login retry or a failed read 2", got)
+pw.DEPLOYMENTS_PATH = _deploy
+
+# the account entry the pages read (lib/account_president.waiting_info → runtime/account_reader)
+import account_reader as ar  # noqa: E402
+from lib import account_president as ap  # noqa: E402
+
+
+def entry_of(snap):
+    with open(ap._SNAPSHOT, "w", encoding="utf-8") as f:
+        json.dump(dict(snap, read_at=time.time()), f)
+    return ar.read_venue("president", {})
+
+
+for w, at in (("closed", 1794184200.0), ("login", 1794184200.0), ("account", 1794184200.0), ("login_retry", 1794184200.0), ("closed", None)):
+    e = entry_of(dict({"ok": False, "error": "x", "waiting": w}, **({"retry_at": at} if at else {})))
+    check(e["ok"] is False and e["positions"] is None and e["equity"] is None and e.get("waiting") == w and e.get("retry_at") == at,
+          f"account entry while '{w}'{'' if at else ' (no retry_at)'}: not read, positions None (never an empty book), waiting and retry_at on it", e)
+e = entry_of({"ok": False, "error": "president worker error"})
+check(e["ok"] is False and "waiting" not in e and ap.waiting_info() is None, "a failed read carries no `waiting`", e)
+os.remove(ap._SNAPSHOT)
+
 r = run([T(2026, 11, 8, 10, 0), T(2026, 11, 9, 8, 30)], probe=PROBE)
 check(r == ("ran", 1, None) and SNAPS[-1].get("equity") == 1.0 and SNAPS[-1].get("maintenance") is None,
       "…at Monday's 08:30 the worker logs in once and its own read replaces the carried one", (r, SNAPS[-1:]))

@@ -2085,7 +2085,10 @@ def _account_read(account_id, acct_json):
     err = e.get("error")
     return {"ok": bool(e.get("ok")), "equity": e.get("equity"), "currency": e.get("currency"),
             "positions": e.get("positions"), "read_at": doc.get("read_at"),
-            "error": err if isinstance(err, dict) else None}
+            "error": err if isinstance(err, dict) else None,
+            # why a read is not there yet (account_reader._waiting) and whether one ever passed: the pages tell
+            # 「等開盤」/「連接中…」 from a failed connection by them. None = the read did not say
+            "waiting": e.get("waiting"), "retry_at": e.get("retry_at"), "ever_ok": e.get("ever_ok")}
 
 
 def _missing_accounts():

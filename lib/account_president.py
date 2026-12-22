@@ -236,6 +236,19 @@ def waiting():
     return str(snap["waiting"])
 
 
+def waiting_info():
+    """{waiting, retry_at} for the account entry while waiting() (runtime/account_reader), else None.
+    retry_at: the epoch second of the next login."""
+    w = waiting()
+    if not w:
+        return None
+    try:
+        retry_at = float(load_json(_SNAPSHOT, encoding="utf-8").get("retry_at") or 0) or None
+    except (OSError, ValueError, AttributeError, TypeError):
+        retry_at = None
+    return {"waiting": w, "retry_at": retry_at}
+
+
 def get_snapshot_read_at() -> float:
     """Unix seconds of the worker's last snapshot write (same freshness/ok
     checks as get_positions)."""
