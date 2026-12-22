@@ -2641,6 +2641,10 @@ msgstr "「模」沒有勾"
 msgid "ctp.chk4"
 msgstr "{file} 有策略群組，倍數 1"
 
+# 檢查框第 4 項小字
+msgid "ctp.chk4sub"
+msgstr "「商品」欄：{list}"
+
 # 檢查框第 5 項(12-07 ct.chk.4)
 msgid "ctp.chk5"
 msgstr "「策略」頁的資料夾是 {dir}"
@@ -2977,13 +2981,41 @@ msgstr "每個群組先勾「模」，再按齒輪設商品。"
 msgid "ctp.cfg3warn"
 msgstr "沒勾「模」就設好商品，可能直接下真單。"
 
-# 第 3 步 ③ 小字(list = 每個檔選哪個商品)
-msgid "ctp.cfg3sub"
-msgstr "交易所 TAIFEX，{list}"
+# 第 3 步 ④ 有微台時({list} = 要改的檔)
+msgid "ctp.cfgProdTmf"
+msgstr "「商品代碼」預設是小台 MXF，部位是微台的 5 倍。{list}。"
 
-# 第 3 步 ③ 小字裡的一項
-msgid "ctp.cfgPick"
-msgstr "{file} 選{prod}"
+# 第 3 步 ④ 沒有微台、有大台時
+msgid "ctp.cfgProd"
+msgstr "「商品代碼」預設是小台 MXF。{list}。"
+
+# 第 3 步 ④ 只有小台時
+msgid "ctp.cfgProdMxf"
+msgstr "「商品代碼」用預設的小台 MXF"
+
+# 第 3 步 ④ {list} 的一筆
+msgid "ctp.cfgPick2"
+msgstr "{file} 要改成{prod} {code}"
+
+# 第 3 步 ④ 小字(有微台才出)
+msgid "ctp.cfgProdSub"
+msgstr "清單往下捲才看得到微台"
+
+# 第 3 步 ⑥ 回首頁核對
+msgid "ctp.cfgHome"
+msgstr "回首頁看「商品」欄：{list}"
+
+# 首頁核對 {list} 的一筆({pre} = 商品代碼字頭)
+msgid "ctp.cfgHomeItem"
+msgstr "{file} 是 {pre} 開頭"
+
+# 第 3 步 ⑥ 小字
+msgid "ctp.cfgHomeSub"
+msgstr "不對就按齒輪重選。"
+
+# 交出去前讀 CTPro 的換倉設定檔,裡面沒有這個商品的群組:停在第 3 步
+msgid "ctp.prodWrong"
+msgstr "CTPro 裡沒有{prod}的群組。按齒輪看「商品代碼」，要是 {code}。"
 
 # 第 3 步 ④
 msgid "ctp.cfg4"

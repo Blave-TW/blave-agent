@@ -58,7 +58,7 @@ SYNC_APP = {"My Drive": "Google Drive", "我的雲端硬碟": "Google Drive", "S
 # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES, except NOT_HALTED (the app shows it at once: the runtime's own refusal of
 # that name is never in the status, so the app must not wait for one)
 LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED", "FILE_STUCK", "NOT_OPEN",
-             "MULTI_ACCOUNT", "CONFIRM_OFF")
+             "MULTI_ACCOUNT", "CONFIRM_OFF", "PRODUCT")
 
 _busy = threading.Lock()
 _LAST = {}   # op → {code, rows, files, at}
@@ -289,8 +289,10 @@ def _run_lib(op, venue, *said):
     files = [f for f in d.get("files") or [] if f in tuple(f"Blave_{r}" for r in ROOTS)]
     # the Blave_*.txt the setup set aside (someone else wrote them): names only, the shape lib's quarantine matches
     exits = d.get("exits") if isinstance(d.get("exits"), list) else []   # CONFIRM_OFF: the products CTPro has not closed
+    prods = d.get("prods") if isinstance(d.get("prods"), list) else []
     return {"code": code, "rows": rows, "files": files, "moved": _names(d.get("moved")), "stuck": _names(d.get("stuck")),
-            "exits": [r for r in ROOTS if r in exits]}
+            "exits": [r for r in ROOTS if r in exits],
+            "prods": [r for r in ROOTS if r in prods]}   # PRODUCT: those no group in CTPro is set to
 
 
 def _names(v):

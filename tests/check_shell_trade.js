@@ -493,7 +493,11 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
       && L([CA("BTCUSDT", "binance")], P(), ctx([], false)).size === 0 && L([CA("BTCUSDT", "binance")], P("BTCUSDT")).size === 0);
     ok("平倉失敗:台指期那條腿的合約代碼轉回家族(TXFJ6 → TXF、群益 TM2610 → TMF);\"*\" 只認台灣期貨券商、而且還有台指期部位",
       G(L([CA("TXFJ6", "president")], P(), ctx(["TXF"], false)), "TXF") !== null && G(L([CA("TM2610", "capital")], P(), ctx(["TMF"], false)), "TMF") !== null
-      && G(L([CA("*", "capital")], P(), ctx(["TXF"], false)), "*") !== null && L([CA("*", "binance")], P(), ctx(["TXF"], false)).size === 0 && L([CA("*", "capital")], P(), ctx(["BTCUSDT"], false)).size === 0); }
+      && G(L([CA("*", "capital")], P(), ctx(["TXF"], false)), "*") !== null && L([CA("*", "binance")], P(), ctx(["TXF"], false)).size === 0 && L([CA("*", "capital")], P(), ctx(["BTCUSDT"], false)).size === 0);
+    const fill = (ex, sym, ts, q = 1) => ({ ts, exchange: ex, symbol: sym, legs: [{ executed_qty: q }] }), star = (o) => L([CA("*", "capital")], P(), Object.assign(ctx(["TMF"], false), { orders: [o] })).size;
+    ok("平倉失敗的 \"*\"(整家沒讀到):之後那家台灣期貨又成交過 → 是過去的事,暫停時不再冒出來;之前的成交、別家的、沒成交的不算(CTPro 實機 12-22)",
+      star(fill("capital", "TMF", "2026-09-22T05:00:18")) === 0 && star(fill("capital", "TM2701", "2026-09-22T05:00:18")) === 0
+      && star(fill("capital", "TMF", "2026-09-20T05:00:18")) === 1 && star(fill("president", "TMF", "2026-09-22T05:00:18")) === 1 && star(fill("capital", "TMF", "2026-09-22T05:00:18", 0)) === 1); }
   ok("接線:總訊號部位表吃 trLiveOrderErrs(每列各掛一筆、\"*\" 放表底);pending = 會觸發下單的列,口數列差 1 口也算(用 lot,不是 !gs);舊的單筆版本退場",
     /trLiveOrderErrs\(r\.order_errors, pending, \{ open: openSet, twOpen: /.test(src) && /if \(acts\) pending\.add\(sym\);/.test(src) && !/\(!gs && Math\.round/.test(src)
     && !/function trLiveOrderErr\(/.test(src) && /const host = rowOf\[key\];/.test(src));
