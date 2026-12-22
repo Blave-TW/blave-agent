@@ -161,31 +161,36 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
         const heads = byCls(show(w, "assets"), "acct-grp-h").map(title); ok(env + " 還沒讀過帳的帳戶:組標題還在、淨值「—」", heads.length === 3 && /^副帳\|OKX\|.*\|tr\.equity—$/.test(heads[2]), heads); }
       // 台幣帳戶(口數)跟 USDT 帳戶並列:欄頭不掛單位,每組自己寫;交易歷史每一筆照自己帳戶的幣
       { const TX = { ok: true, equity: 486200, currency: "TWD", positions: { TMF: { side: "long", size: 1 } }, holdings: [] };
-        const w = fleet(env, [{ id: "capital", name: "群益", amt: 1, live: TX, book: book(1, "TMF") }, A("okx__a2", "主帳", 1500)], { states: { t: { symbol: "TMF", position: 1, market: "tw" }, a: { symbol: "BTCUSDT", position: 1, market: "swap" } }, alloc: { t: { capital: 1 }, a: { okx__a2: 1500 } },
+        const w = fleet(env, [{ id: "capital", name: "群益", amt: 1, live: TX, book: book(1, "TMF") }, A("okx__a2", "主帳", 1500, { live: Object.assign(live(1500), { currency: "USD" }) })], { states: { t: { symbol: "TMF", position: 1, market: "tw" }, a: { symbol: "BTCUSDT", position: 1, market: "swap" } }, alloc: { t: { capital: 1 }, a: { okx__a2: 1500 } },
           report: { capital_connect: { worker: { status: "ok", ok_at: T1 - 60 } } }, orders: [buy(60, "okx", "okx__a2"), buy(70, "capital", "capital", { symbol: "TMF", signed_diff: 1, asset_spec: { type: "futures_contracts" } })] });
         const box = show(w, "pos"), x = lines(box), th = box.all().filter((n) => n.tagName === "TH").map((n) => n.textContent), log = show(w, "hist"), amt = byCls(log, "amt").map((n) => n.textContent), note = byCls(log, "unit-note").map((n) => n.textContent);
         ok(env + " 口數與 USDT 混著:欄頭不掛第一個帳戶的單位,單位寫在各組自己那一列", !/tr\.colUnit/.test(th[1]) && x.indexOf("tr.grpLots") > x.findIndex((l) => /^#群益/.test(l)) && x.indexOf("USDT") > x.findIndex((l) => /^#主帳/.test(l)), [th, x]);
         const own = lines(show(w, "pos", "okx__a2")), dust = w.report.account.venues.okx__a2.positions; ok(env + " 沒分到這個帳戶、也沒有部位的策略不列", x.filter((l) => /^BTCUSDT/.test(l)).length === 1 && x.filter((l) => /txfProd/.test(l)).length === 1 && !own.some((l) => /txfProd/.test(l)) && own.some((l) => /^BTCUSDT/.test(l)), [x, own]);
         w.report.config.allocations.b = { capital: 5 }; w.report.config.amounts.b = 5; w.report.states.b = { symbol: "ETHUSDT", position: 1, market: "swap" }; dust.ETHUSDT = long(40); w.report.trade_accounts[1].last_reconcile.ledger.ETHUSDT = { side: "long", size: 40 };
         const eth = lines(show(w, "pos", "okx__a2")).filter((l) => /^ETHUSDT/.test(l)); ok(env + " 沒分到這個帳戶但帳本上還有部位的照列,目標 0", eth.length === 1 && /^ETHUSDTtr\.mkt\.swap\|0\|\+40\|.40$/.test(eth[0]), eth);
-        ok(env + " 交易歷史:OKX 的單寫 USDT,不寫第一個帳戶的 TWD", amt.some((s) => /10USDT$/.test(s)) && !amt.some((s) => /TWD/.test(s)) && J(note) === J(['tr.unitNote{"c":"USDT"}']), [amt, note]);
-        w.report.orders.push(buy(80, "bybit", "bybit__a3")); w.report.trade_accounts.push({ id: "bybit__a3", name: "三", bound: true, halt: {}, alive: true, heartbeat_at: T1, account: { ok: true, equity: 1, currency: "USD" } }); w.report.account.venues.bybit__a3 = { ok: true, equity: 1, currency: "USD" };
+        ok(env + " 交易歷史:OKX 的單寫 OKX 帳戶的幣(USD,lib/account_okx.py),不寫第一個帳戶的 TWD", amt.some((s) => /10USD$/.test(s)) && !amt.some((s) => /TWD/.test(s)) && J(note) === J(['tr.unitNote{"c":"USD"}']), [amt, note]);
+        w.report.orders.push(buy(80, "bybit", "bybit__a3")); w.report.trade_accounts.push({ id: "bybit__a3", name: "三", bound: true, halt: {}, alive: true, heartbeat_at: T1, account: { ok: true, equity: 1, currency: "USDT" } }); w.report.account.venues.bybit__a3 = { ok: true, equity: 1, currency: "USDT" };
         const two = show(w, "hist"); ok(env + " 交易歷史:兩種幣時各寫各的,表下不寫單一的金額單位", J(byCls(two, "amt").map((n) => n.textContent).sort()) === J(["10USD", "10USDT", "1tr.lotUnit"]) && byCls(two, "unit-note").length === 0 && byCls(two, "multi-ccy").length === 1, byCls(two, "amt").map((n) => n.textContent)); }
       // 舊回報、只有一個帳戶、清單還沒帶:照舊的畫法,沒有分組
       { const one = (o) => { const w = fleet(env, [A("binance", "Binance", 500)], o); return w; }, plain = one(), old = one(), late = fleet(env, three()); old.report.trade_accounts = undefined; delete old.report.config.allocations; late.report.trade_accounts = undefined;
         const none = [plain, old, late].map((w) => ["pos", "assets"].map((k) => byCls(show(w, k), "acct-grp-h").length + "/" + w.$("tr-" + k).kids.length)); ok(env + " 只有一個帳戶、舊回報、清單還沒帶:不分組", none.every((x) => x.every((y) => /^0\/[1-9]/.test(y))), none); }
     } }
-  // 設定 › 下單方式:寫的要跟機器送的一樣(lib/execute.py:台灣期貨一律市價,其他照整台那一個設定)
+  // 設定 › 下單方式:寫的要跟機器送的一樣(lib/execute.py:台灣期貨一律市價,其他照整台那一個設定)。加開的 id 照回報(<交易所>__aN),不先轉好
   for (const env of ["cloud", "local"]) for (const tw of ["capital", "president"]) {
-    const RUN = (id) => ({ id, bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: true } }), ids = (l) => Object.fromEntries(l.map((id) => [id, /__a/.test(id) ? RAW : OWN]));
-    const sec = (list, eff, scope) => { const w = world({ env, report: { venues: ids(list), account: { ok: true, venues: Object.fromEntries(list.map((id) => [id, { ok: true, equity: 1 }])) }, trade_accounts: list.length > 1 ? list.map(RUN) : undefined, execution_effective: eff, config: { amounts: { a: 5 }, exchanges: { a: list[0] } } } });
-      w.S.scope = scope || null; const card = new w.El("div"); const at = w.run("trExecAt(trReport(), trVenueId())"); w.run("trExecSection")(card, w.run("trReport()"), ...at);
-      const sel = card.all().find((n) => n.tagName === "SELECT"); return { sel: sel ? sel.value + (sel.disabled ? " off" : "") + (sel.all().some((n) => n.value === "custom-ask") ? " ask" : "") : null, min: (card.all().find((n) => n.tagName === "INPUT") || {}).value || null, note: byCls(card, "tr-exec-note").map((n) => n.textContent).join() }; };
-    const T30 = { type: "twap", duration_min: 30 }, CH = { type: "chase" }, mix = [tw, "okx__a2"];
-    ok(env + " 下單方式、" + tw + "＋加密:全部帳戶寫存的值、可以改,下面照留台灣期貨那一句", J([sec(mix, T30), sec(mix, CH), sec(mix, { type: "market" })]) === J([{ sel: "twap ask", min: "30", note: "tr.exec.tw" }, { sel: "chase ask", min: null, note: "tr.exec.tw" }, { sel: "market ask", min: null, note: "tr.exec.tw" }]), [sec(mix, T30), sec(mix, CH)]);
-    ok(env + " 下單方式:看著加密帳戶寫存的值、可以改;看著 " + tw + " 是市價、停用", J([sec(mix, T30, "okx__a2"), sec(mix, T30, tw)]) === J([{ sel: "twap ask", min: "30", note: "" }, { sel: "market off", min: null, note: "tr.exec.tw" }]), [sec(mix, T30, "okx__a2"), sec(mix, T30, tw)]);
-    ok(env + " 下單方式:模擬是原本那個帳戶、另有 " + tw + " 也一樣", J(sec(["paper", tw], CH)) === J({ sel: "chase ask", min: null, note: "tr.exec.tw" }), sec(["paper", tw], CH));
-    ok(env + " 下單方式:全部是台灣期貨、單一帳戶照舊", J([sec([tw], T30), sec([tw, tw + "__a2"], T30), sec(["okx"], T30)]) === J([{ sel: null, min: null, note: "" }, { sel: null, min: null, note: "" }, { sel: "twap ask", min: "30", note: "" }]), [sec([tw], T30), sec([tw, tw + "__a2"], T30), sec(["okx"], T30)]);
+    const RUN = (id) => (typeof id === "string" ? { id, bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: true } } : id), ids = (l) => Object.fromEntries(l.filter((a) => a.bound !== false).map((a) => [a.id, /__a/.test(a.id) ? RAW : OWN]));
+    const mk = (list, eff, scope) => { const ta = list.map(RUN), w = world({ env, report: { venues: ids(ta), account: { ok: true, venues: Object.fromEntries(ta.map((a) => [a.id, { ok: true, equity: 1 }])) }, trade_accounts: list.length > 1 || /__a/.test(ta[0].id) ? ta : undefined, execution_effective: eff, config: { amounts: { a: 5 }, exchanges: { a: ta[0].id } } } });
+      w.S.scope = scope || null; return w; };
+    const sec = (...a) => { const w = mk(...a), card = new w.El("div"); w.run("trExecSection")(card, w.run("trReport()"), w.run("trVenueId()"));
+      const sel = card.all().find((n) => n.tagName === "SELECT"), inp = card.all().find((n) => n.tagName === "INPUT"), said = card.all().some((n) => n.textContent === "tr.exec.market" && /\btr-tipb\b/.test(n.className));
+      return [sel ? sel.value + (sel.disabled ? " off" : "") + (sel.all().some((n) => n.value === "custom-ask") ? " ask" : "") : said ? "plain" : null, (inp || {}).value || null, byCls(card, "tr-exec-note").map((n) => n.textContent).join()]; };
+    const T30 = { type: "twap", duration_min: 30 }, CH = { type: "chase" }, NOTE = "tr.exec.tw", PLAIN = ["plain", null, ""], mix = [tw, "okx__a2"], add = ["binance", tw + "__a2"], gone = (id) => ({ id, bound: false, halt: {} });
+    const same = (name, got, want) => ok(env + " 下單方式、" + tw + ":" + name, J(got) === J(want), got);
+    same("跟加密並存、全部帳戶寫存的值、可以改,下面照留台灣期貨那一句", [sec(mix, T30), sec(mix, CH), sec(mix, { type: "market" })], [["twap ask", "30", NOTE], ["chase ask", null, NOTE], ["market ask", null, NOTE]]);
+    same("原本加密、加開的是期貨商也一樣;模擬照加密", [sec(add, T30), sec(["paper", tw + "__a2"], CH), sec(["paper", tw], CH)], [["twap ask", "30", NOTE], ["chase ask", null, NOTE], ["chase ask", null, NOTE]]);
+    same("看著加密帳戶寫存的值、沒有那一句;看著期貨商寫文字「市價」、不畫選單", [sec(mix, T30, "okx__a2"), sec(mix, T30, tw), sec(add, T30, "binance"), sec(add, T30, tw + "__a2")], [["twap ask", "30", ""], PLAIN, ["twap ask", "30", ""], PLAIN]);
+    same("全部是台灣期貨(含只剩加開的那個)寫文字「市價」", [sec([tw], T30), sec([tw, tw + "__a2"], T30), sec([tw + "__a2"], T30)], [PLAIN, PLAIN, PLAIN]);
+    same("解除了的帳戶不算", [sec([gone("binance"), tw + "__a2"], T30), sec(["binance", gone(tw + "__a2")], T30)], [PLAIN, ["twap ask", "30", ""]]);
+    same("單一加密帳戶照舊", [sec(["okx"], T30)], [["twap ask", "30", ""]]);
   }
   // 設計複審 R3:出入金表窄版(內容寬 ≤700,R7.1)每筆兩行,帳戶併進來源那一格;R6:選單每個帳戶列有交易所圖
   { const css = require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), q = /@container ov-fl \(max-width: 700px\) \{\n([\s\S]*?)\n\}/.exec(css);
@@ -197,6 +202,7 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
     ok("必修 4:欄寬在 .at 一處,表頭、清單、每列都是 subgrid;鈕欄照最長的字", /grid-template-columns:[^;]*minmax\(112px, max-content\)/.test(r(".at")) && (css.match(/grid-template-columns: subgrid/g) || []).length >= 1 && /\.at-h,\s*\.at-l,\s*\.ar \{[^}]*grid-column: 1 \/ -1;[^}]*grid-template-columns: subgrid;/.test(css));
     ok("必修 4:鈕撐滿那一欄;支數整段不拆;點對齊狀態詞第一行", /display: grid/.test(r(".ar .c-act")) && /white-space: nowrap/.test(r(".ar :is(.n, .sg, .c-eq)")) && /align-items: start/.test(r(".ar .c-st")) && /margin-top: calc\(\(1lh - 6px\) \/ 2\)/.test(r(".ar .dot")));
     ok("必修 4:窄版清單不參與欄寬(最長的鈕不把整張表撐出畫面)", /@container acct-tbl \(max-width: 640px\)[^]*?\.at-l \{\s*display: block;\s*contain: inline-size;/.test(css));
+    ok("帳戶名的熱區補到 44 就停,換行的長名字不壓到上下列(同網頁)", /inset: min\(0px, \(100% - 44px\) \/ 2\) auto min\(0px, \(100% - 44px\) \/ 2\)/.test(r(".ar .nm::before")));
     ok("R7.17 第 11 條:帳戶名放不下就換行、不截斷", /white-space: normal; overflow-wrap: anywhere;/.test(r(".ar .nm .tx")) && !/ellipsis|nowrap|hidden/.test(r(".ar .nm .tx")));
     ok("必修 11:名字熱區寬至少 44", /width: max\(100% \+ var\(--space-8\), 44px\)/.test(r(".ar .nm::before"))); }
   { const w = world({ env: "cloud" }), segs = (xs) => { const n = w.run("trAcctMoneyNode")("x", xs); return byCls(n, "sg").map((g) => g.textContent + "/" + byCls(g, "mono").map((m) => m.textContent).join()); };

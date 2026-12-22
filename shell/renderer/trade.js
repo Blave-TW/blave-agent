@@ -4887,7 +4887,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
   // 兩個選項的機制說明收進〔細節〕,選項底下只講「現在會怎樣」(Wei 12-15 簡化稽核 #3);兩條提醒也收進去(#2)
   /* 整機框(多帳戶)混了台灣期貨券商、其他帳戶的下單方式又不是市價:兩種下法分開講(設計稽核 r3 §3,macct.catchDescMix);每家結果相同照原句 */
-  const other = wv.find((v) => !trTwBroker(v)), mix = !!other && wv.some(trTwBroker) && trExecCurrent(r, other) !== "market";
+  const other = wv.find((v) => !trTwBroker(v)) || wv[0], mix = !!other && wv.some(trTwBroker) && trExecCurrent(r, other) !== "market";
   const catchDesc = mix ? trTidyZh(t("macct.catchDescMix", { tw: trPadLatin(trWholeVenueText(r, true, trTwBroker, true)), how: trCatchHow(r, other) }))
     : t("tr.opt.catchDesc", { how: trCatchHow(r, whole && other ? other : trVenueId()) });
   if (canWait) notes.details[notes.details.length - 1].items.unshift(catchDesc,
@@ -8108,7 +8108,7 @@ function trPaintSet() {
   const waitLine = e ? trWaitLine(r, id) : null, waitSay = waitLine && trStateParts(envHeadState(TR.st, Date.now())).tail.indexOf(waitLine) < 0 ? waitLine : null;
   // 永豐(spec §1.3、§6.1):開通中 = 實心點＋「開通中」＋〔繼續〕;登入停了 = 紅記號＋「登入已停止」、下一行講原因;重試中 = 灰記號＋「重試登入中」、沒有鈕
   const spW = (typeof trSpWip === "function" && trSpWip(r, id)), spLogin = !spW && (typeof trSpLoginHeld === "function" && trSpLoginHeld(r, id)), spRetry = !spW && !spLogin && ((typeof trSpRetryAt === "function" ? trSpRetryAt(r, id) : null) !== null || wk === "retry" || wk === "wait");
-  if (!trShould("set", box, [trHlSig(r), headRelogin, wk, waitSay, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), trExecAt(r, id), TR.exec, !!TR.sending.execution, trAcctRowsSig(r), !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)]])) return;
+  if (!trShould("set", box, [trHlSig(r), headRelogin, wk, waitSay, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), trExecTw(r, id), TR.exec, !!TR.sending.execution, trAcctRowsSig(r), !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)]])) return;
   const hadFocus = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
   // 版面同網頁 .pfs(上限 640):帳戶一張卡、下單方式一張卡
@@ -8224,7 +8224,7 @@ function trPaintSet() {
     const p = trEl("p", "pf-note ub-held"), a = trEl("button", "btn-quiet hit44sq", t("tr.ub.failTitleN")); a.type = "button"; a.id = "tr-ub-held";
     a.addEventListener("click", () => trUnbind(a, ubAcct || undefined)); p.appendChild(a); rowSub(ubAcct).appendChild(p);
   }
-  trExecSection(card, r, ...trExecAt(r, id));
+  trExecSection(card, r, id);
   const back = hadFocus && $(hadFocus); if (back && !back.disabled) back.focus(); else if (hadFocus) $("tr-tab-set").focus();
 }
 /* ── 設定 › 下單方式:整個組合一種(0.1.26;機器端 runtime/exec_style.py)───────────────
@@ -8281,30 +8281,28 @@ function trSetRow(name, ctl) {
   ctl.forEach((x) => c.appendChild(x)); row.append(l, c); return row;
 }
 function trSetTip(text, tip) { const w = trEl("span", "pfs-tip"); w.appendChild(trTipLabel("pfs-tipb", text, tip)); return w; }
-/* 下單方式照哪個帳戶講(機器:台灣期貨一律市價,其他照整台那一個設定):看著一個帳戶 = 它的交易所;全部帳戶 = 有不是台灣期貨券商的就照那一家
-   (存的值、可以改),同時有台灣期貨券商時 tw = true(下面照留那一句);單帳戶照原本那一家。回 [id, tw] = trExecSection 後兩個參數 */
-function trExecAt(r, id) {
-  const a = trScopeAcct(r); if (a) return [a.venue, false];
-  const vs = trAllAccts(r) ? trAcctList(r).map((x) => x.venue) : [], other = vs.find((v) => !trTwBroker(v));
-  return other ? [other, vs.some(trTwBroker)] : [id, false];
+/* 這張設定管到的帳戶裡台灣期貨券商(機器一律市價):some = 有、every = 全部都是。多帳戶照帳戶清單的交易所(加開的 id 是 <交易所>__aN),
+   看著一個帳戶只算它、解除了的不算;單帳戶照原本那一家(= 網頁 buildExecSection) */
+function trExecTw(r, id) {
+  const a = trScopeAcct(r), vs = a ? [a.venue] : trMulti(r) ? trAcctList(r).filter((x) => x.bound !== false).map((x) => x.venue) : [id];
+  return { some: vs.some(trTwBroker), every: vs.length > 0 && vs.every(trTwBroker) };
 }
-function trExecSection(box, r, id, alsoTw) {
+function trExecSection(box, r, id) {
   const S = TR, stored = trExecStored(r);
   if (stored === null) { box.append(trSetRow(trEl("span", "pfs-name", t("tr.exec")), []), trEl("p", "pfs-msg", t("tr.exec.unread"))); return; }
   if (S.exec.edit != null && S.exec.edit === stored) S.exec.edit = null;   // 報告對上了
-  const tw = trTwBroker(id), cur = trExecCurrent(r, id);
+  const tw = trExecTw(r, id), cur = tw.every ? "market" : trExecCurrent(r, null);   // 其他帳戶照存著的值送
   const isTwap = cur.indexOf("twap:") === 0, busy = !!S.sending.execution;
-  const allTw = tw && trAcctList(r).every((a) => trTwBroker(a.venue));   // 沒得選:寫「市價」,原因收進提示;有加密帳戶時照畫停用的選單、原因寫出來
   // TWAP／限價追價的原理收進「下單方式」的 tooltip(稽核 W3)
-  const how = tw ? null : isTwap ? t("tr.exec.noteTwap") : cur === "chase" ? t("tr.exec.noteChase") : null;
+  const how = tw.every ? null : isTwap ? t("tr.exec.noteTwap") : cur === "chase" ? t("tr.exec.noteChase") : null;
   const name = trEl("span", "pfs-name", how ? undefined : t("tr.exec")), ctl = []; if (how) name.appendChild(trSetTip(t("tr.exec"), how));
   const w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-exec-sel";
   sel.setAttribute("aria-label", t("tr.exec"));
-  const opts = ["market", "twap", "chase"].concat(cur.indexOf("custom:") === 0 ? [cur] : [], tw ? [] : ["custom-ask"]);   // 統一／群益不列入口(同網頁)
+  const opts = ["market", "twap", "chase"].concat(cur.indexOf("custom:") === 0 ? [cur] : [], ["custom-ask"]);
   opts.forEach((k) => { const o = trEl("option", "", k === "market" ? t("tr.exec.market") : k === "twap" ? t("tr.exec.twap") : k === "chase" ? t("tr.exec.chase")
     : k === "custom-ask" ? t("tr.exec.customAsk") : t("tr.exec.custom", { module: k.slice(7) })); o.value = k; sel.appendChild(o); });
-  sel.value = isTwap ? "twap" : cur; sel.disabled = tw || busy;
-  w.appendChild(sel); ctl.push(allTw ? trSetTip(t("tr.exec.market"), t("tr.exec.tw")) : w);
+  sel.value = isTwap ? "twap" : cur; sel.disabled = busy;
+  w.appendChild(sel); ctl.push(tw.every ? trSetTip(t("tr.exec.market"), t("tr.exec.tw")) : w);   // 全部是台灣期貨券商:沒得選,寫「市價」、原因收進提示
   let min = null;
   if (isTwap) {
     min = trEl("input", "f-input txt"); min.id = "tr-exec-min"; min.type = "text"; min.inputMode = "numeric"; min.maxLength = 4;
@@ -8330,9 +8328,8 @@ function trExecSection(box, r, id, alsoTw) {
   else if (S.exec.err) { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"), sp = trEl("span", "", S.exec.err); m.setAttribute("aria-hidden", "true"); p.append(m, sp); const slot = trEl("div", "pfs-msg"); slot.appendChild(p); box.appendChild(slot);
     const tb = typeof teamErrBtn === "function" ? teamErrBtn(S.exec.err, () => { if (!S.execLast || S.sending.execution || ENV.cur !== S.env) return false; trExecSend(S.execLast); return true; }, trTeamReload, true) : null; if (tb) sp.append(" ", tb); }
   else if (S.env === "cloud" && S.exec.edit != null) box.appendChild(trEl("p", "pfs-msg", t("tr.cloud.pendRow")));
-  // 選單停用要講原因;其餘不掛說明行(設定分頁本身就是組合層級)
-  if (tw && !allTw) box.appendChild(trEl("p", "pfs-msg tr-exec-note", t("tr.exec.tw")));
-  if (alsoTw) box.appendChild(trEl("p", "pfs-msg tr-exec-note", t("tr.exec.tw")));
+  // 也有台灣期貨券商:那幾個帳戶不照選單;其餘不掛說明行(設定分頁本身就是組合層級)
+  if (tw.some && !tw.every) box.appendChild(trEl("p", "pfs-msg tr-exec-note", t("tr.exec.tw")));
 }
 /* 同網頁 chatAskCustomExec:框是空的才放那一句,已有草稿就不覆蓋、只聚焦;**不送出**。
    雲端視角也填本機聊天框(本機 agent 經 blave 工具去改雲端主機),絕不送進雲端——同 trErrAsk */
