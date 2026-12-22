@@ -1911,8 +1911,8 @@ function trHlNoSign(r, id) {
 // 這個帳戶的 API 錢包不能用了:重新測試救不回來,出口是 trHlBtnKey 那顆
 function trHlDead(r, a) {
   if (a.venue !== "hyperliquid") return false;
-  const w = trHlRowState(r, a.id), e = (((r && r.account) || {}).venues || {})[a.id], ok = !!e && !!e.api_wallet && e.api_wallet.agent_check === "ok";
-  return !!w && ["gone", "main_key", "foreign", "plain", "lost"].indexOf(w.kind) >= 0 || (!ok && !!trHlHalt(r, a.id));   // 查過是好的,舊的停單原因不算
+  const w = trHlRowState(r, a.id);
+  return !!w && ["gone", "main_key", "foreign", "plain", "lost"].indexOf(w.kind) >= 0 || trHlMain(r, a.id);   // 停單原因要按〔啟動下單〕才清:還沒查到結果時只有主錢包私鑰那種算(= 網頁 hlKeyBad)
 }
 const trHlBtnKey = (r, id, now) => (trHlMain(r, id) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
@@ -2502,6 +2502,8 @@ function trAcctRowView(st, a) {
   const waits = TR_ACCT_WAIT.indexOf(s) >= 0;
   if ((s === "run" || waits) && trAcctDead(r, a)) return view("unreach", "red", local ? "start" : "none");
   const blank = !funded && !trAcctHeld(v);
+  // 這台電腦找不到私鑰:在跑,但新單與停損都送不出去(同設定清單 trAcctStateHere)。列尾〔續期〕,〔暫停下單〕留在頁首
+  if (!blank && (s === "run" || waits) && typeof trHlLost === "function" && trHlLost().indexOf(a.id) >= 0) return view("fail", "red", "rekey", "pause");
   if (waits) return view(s, "none", blank ? "amt" : "pause");
   if (blank && !(s !== "run" && trAcctUnread(r, a))) return view("noamt", "hollow", "amt");
   if (s === "paused" || s === "idle") return view("paused", "grey", go);
@@ -9088,6 +9090,7 @@ function trAcctRowMoney(r, a) {
 // Hyperliquid 的 API 錢包停單先講那一句(= 頁首);再來讀不到帳先講金鑰,換好才換回可能已成交(設計稽核 §3.12;期貨商沒有金鑰,不寫這句)。同網頁 pfAcctWhy
 function trAcctWhy(a, word) {
   const hl = word === "auto" ? trHlHaltSay(trReport(), a) : ""; if (hl) return hl;
+  if (word === "fail" && trHlLost().indexOf(a.id) >= 0) return t("tr.hl.lost");
   if ((word === "fail" || trAcctUnread(trReport(), a)) && a.bound !== false && !trTwFutVenue(a.venue)) return t("macct.why.key");
   return word === "auto" ? trHaltWhyShort(a.halt || {}) : "";
 }
