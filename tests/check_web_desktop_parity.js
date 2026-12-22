@@ -239,6 +239,7 @@ const START_PAIRS = { "tr.start": "workspace_pf_start", "tr.opt.legend": "worksp
   "tr.opt.catchWill": "workspace_pf_catch_will", "tr.opt.catchWillMore": "workspace_pf_catch_will_more",
   // 讀到帳之前補齊停用的原因(Wei 裁定稽核 0158 R1)
   "tr.opt.catchNeedRead": "workspace_pf_opt_catch_need_read",
+  "tr.wait.at": "workspace_pf_wait_at", "tr.wait.open": "workspace_pf_wait_open", "pres.head.retry": "workspace_pres_head_retry",   // 等開盤那一行、統一重試登入那句
   // 0.1.60 等第一個訊號(spec add-then-start-0160 補記):取代 catchNeedSignal——正在算、1 分鐘逾時、〔重新整理〕
   "tr.opt.catchComputing": "workspace_pf_opt_catch_computing", "tr.opt.catchLate": "workspace_pf_opt_catch_late", "tr.opt.catchRetry": "workspace_pf_opt_catch_retry",
   // 0.1.60 加入並啟動下單(spec add-then-start-0160 A-1、A-3;表面表要求字串配對):金額框主鈕、取消啟動框後說明行兩句
@@ -1747,7 +1748,7 @@ for (const lang of ["zh", "en"]) {
     // 電腦版:從 trAcctRowView 往下收 trade.js 的函式與常數;收不到的(TR、別檔的東西)給樁
     const constDAll = (n) => { const m = new RegExp("^const (?:[^\\n]*, )?" + n + " = ", "m").exec(desk); if (!m) return "";
       const at = m.index + m[0].length; let d = 0; for (let k = at; k < desk.length; k++) { const c = desk[k]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; else if ((c === ";" || c === ",") && d === 0) return "const " + n + " = " + desk.slice(at, k) + ";"; } return ""; };
-    const D_GIVEN = { Date: FakeDate, TR: { env: "local", list: [{ name: "s1", symbol: "BTCUSDT" }, { name: "s2", symbol: "TXF" }], view: "tr", ct: { edits: {}, basis: {} }, edits: {} }, SINOPAC_LOCAL_ON: true, CAPL_LOCAL_ON: true, t: (k) => k, LANG: "zh", envCloudKind: () => "running",
+    const D_GIVEN = { Date: FakeDate, TR: { env: "local", list: [{ name: "s1", symbol: "BTCUSDT" }, { name: "s2", symbol: "TXF" }], view: "tr", ct: { edits: {}, basis: {} }, edits: {} }, TR_BAGS: { local: { st: {} } }, SINOPAC_LOCAL_ON: true, CAPL_LOCAL_ON: true, t: (k) => k, LANG: "zh", envCloudKind: () => "running",
       ...(() => { const sp = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "sinopac.js"), "utf8"), N = ["spWip", "spLoginStopped", "spRetryAt"];   // 永豐開通中、登入停了、重試中:真的那幾支
         return new Function('const SINOPAC = "sinopac";' + /const spSec = [^\n]*\n/.exec(sp)[0] + N.map((n) => { const i = sp.indexOf("function " + n + "("); if (i < 0) throw new Error("找不到 " + n); let d = 0; for (let k = sp.indexOf("{", sp.indexOf(")", i)); k < sp.length; k++) { if (sp[k] === "{") d++; else if (sp[k] === "}" && --d === 0) return sp.slice(i, k + 1); } }).join("\n") + "; return { spWip, spLoginStopped, spRetryAt };")(); })() };
     try { const seen = new Set(), fns = [], cs = [], q = ["trAcctRowView", "trAcctList"];

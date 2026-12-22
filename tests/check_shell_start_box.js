@@ -40,7 +40,7 @@ const REAL_NAMES = ["trCatchWhole", "trWholeEach", "trWholeAmounts", "trAlsoResu
 const REAL_SRC = (REAL_NAMES.map((n) => fn(trade, n)).join("\n") + "\n" + ["TR_ACCT_SCOPED_RE", "TR_ACCT_KEPT_SRC", "TR_ACCT_AUTO_SRC"].map((c) => (new RegExp("^const " + c + " = [^\\n]*", "m").exec(trade) || [""])[0]).join("\n"))
   .replace(new RegExp("\\b(" + REAL_NAMES.join("|") + ")\\b", "g"), "REAL_$1").replace(/\b(TR_ACCT_SCOPED_RE|TR_ACCT_KEPT_SRC|TR_ACCT_AUTO_SRC)\b/g, "REAL_$1");
 // 等開盤、重試登入、連接中(啟動框的「讀不到」不含這幾種)
-const WAIT_SRC = ["trPresWip", "trSpOpening", "trTwFirstRead", "trTwStopped", "trAcctWait"].map((n) => fn(trade, n)).join("\n") + "\nconst trAcctVenue = (id) => id.split('__')[0], trSpWip = () => false, trPresBooting = () => false, trCaplBooting = () => false, trSpBooting = () => false;\n"
+const WAIT_SRC = ["trPresWip", "trSpOpening", "trTwFirstRead", "trTwStopped", "trAcctWait", "trWaitOpenId"].map((n) => fn(trade, n)).join("\n") + "\nconst trAcctVenue = (id) => id.split('__')[0], trSpWip = () => false, trPresBooting = () => false, trCaplBooting = () => false, trSpBooting = () => false;\n"
   + ["TR_ACCT_WAIT", "TR_TW_FIRST_S", "trVenueWait"].map((c) => new RegExp("^const " + c + " = [^\\n]*", "m").exec(trade)[0]).join("\n");
 function world(o) {
   const sent = [], store = Object.assign({}, o.store);
@@ -349,6 +349,15 @@ async function snapRun() {
       ok("§3 兩家都綁、一家讀帳失敗:整個補齊停用、另一家的單也不列", cur()[0].input.disabled === true && !cur()[0].l && sel() === "wait"); }
     { const w = world({ money: "real", catch: ONE, report: { last_reconcile: { ts: 200, actual: {} }, account: { read_at: 100, venues: { binance: ERR } } } });
       ok("§3 讀帳失敗但對帳快照比它新(trBook 用快照、數字是對的;同 trCfBookBad):照列單、可預選", cur()[0].input.disabled === false && cur()[0].d.textContent === "tr.opt.catchNow" && sel() === "catch"); }
+    // 帳本還在(稽核 ma-ui-026 R-2):讀不到帳照樣停用補齊;台灣期貨商等開盤、重試登入時能選,預選等新訊號
+    const BOOK = { self_ledger: true, last_reconcile: { ts: 50, ledger: {} } }, WOK = { president_connect: { worker: { status: "ok", ok_at: 1 } } };
+    { const w = world({ money: "real", catch: ONE, t: (k, v) => (v && v.venue ? k + "|" + v.venue : k), report: { ...BOOK, account: { read_at: 100, venues: { binance: ERR } } } }), c = cur();
+      ok("R-2 帳本還在、讀不到帳:補齊停用、講哪一家,預選等新訊號", c[0].input.disabled === true && c[0].d.textContent === "tr.opt.catchReadErr| binance " && !c[0].l && sel() === "wait", c[0].d.textContent); }
+    for (const waiting of ["closed", "login_retry"]) {
+      const w = world({ money: "real", catch: ONE, report: { ...BOOK, ...WOK, account: { read_at: 100, venues: { president: { ...ERR, waiting } } } } }), c = cur();
+      ok("R-2 統一 " + waiting + "、帳本還在:補齊能選、列得出單,預選等新訊號", c[0].input.disabled === false && c[0].d.textContent === "tr.opt.catchNow" && sel() === "wait" && w.okb.textContent === "tr.startWait", [c[0].d.textContent, sel()]);
+      world({ money: "real", catch: ONE, report: { ...WOK, account: { read_at: 100, venues: { president: { ...ERR, waiting } } } } });
+      ok("R-2 統一 " + waiting + "、沒有帳本:停用,講讀到帳戶後才能補齊,不講讀不到", cur()[0].input.disabled === true && cur()[0].d.textContent === "tr.opt.catchNeedRead" && sel() === "wait", cur()[0].d.textContent); }
     { const w = world({ money: "real", catch: ONE, report: { account: { read_at: 100, venues: { binance: ERR, sinopac: LAG } } } });
       ok("§3 一家讀帳失敗、另一家等快照:講讀帳失敗(不會自己好的那個)、不轉圈", cur()[0].d.textContent === "tr.opt.catchReadErr" && !why(cur()[0]) && w.env.polls.length === 0); }
     // 統一等開盤／等下一次登入(waiting):不是連接失敗,所以不講「讀不到」;但部位一樣未知,補齊照舊停用、一張單都不列、硬按也送不出去

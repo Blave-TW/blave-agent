@@ -491,8 +491,18 @@ function trHaltMismatch(r) {
 }
 /* 下單結果不明、Blave 追蹤不了而整台暫停(lib/portfolio.UNPARKED_TAG 開頭的 HALT reason):回那個標的,不是就 null。
    英文 reason 不顯示,換成 tr.haltUnconfirmed / tr.ov.evHaltUnconfirmedNote */
+// execution_interrupted 的 keys 是記號名(「BTCUSDT#market(market), …」):用戶看標的
+function trHangKeys(keys) {
+  const out = [];
+  for (const k of String(keys || "").split(/,\s*/)) { const s = k.replace(/\(.*$/, "").split("#")[0].replace(/@spot$/, "").trim(); if (s && out.indexOf(s) < 0) out.push(s); }
+  return out.join(", ");
+}
+/* 送單執行到一半中斷(lib/execute.py reap_dead_inflight、TWAP 當掉,source execute)與成交沒寫進帳本(lib/portfolio.py)是同一類:可能已成交。
+   source portfolio 不能整個算:Hyperliquid 錢包失效也用它,那種沒有漏成交 */
 function trHaltUnconfirmedSym(h) {
-  const reason = String((h && h.reason) || "");
+  const reason = String((h && h.reason) || ""), src = h && h.source;
+  if (src === "execute") { const x = /died mid-flight \((.*)\) — /.exec(reason) || /^TWAP crashed mid-run for (\S+) — /.exec(reason); return x ? trHangKeys(x[1]) : ""; }
+  if (src === "portfolio" && /^orders\.jsonl write failed/.test(reason)) return "";
   if (!/^\[order_unconfirmed_unparked\]/.test(reason)) return null;
   const m = /^\[order_unconfirmed_unparked\] (\S+?):/.exec(reason);
   return m ? m[1].replace(/@spot$/, "") : "";   // "" = tagged, symbol unreadable → the nosym sentence
@@ -1897,6 +1907,10 @@ function trHlNoSign(r, id) {
   const tag = c && c !== "unknown" ? { main_key: "hl_main_key", plain: "hl_key_plain" }[c] : trHlHalt(r, id);
   return tag === "hl_main_key" || tag === "hl_key_plain" ? tag : null;
 }
+// 這個帳戶的 API 錢包不能用了:重新測試救不回來,出口是 trHlBtnKey 那顆
+function trHlDead(r, a) {
+  return a.venue === "hyperliquid" && (trHlBtnKey(r, a.id, Date.now()) !== "cx.hl.renew" || !!trHlHalt(r, a.id) || ["gone", "lost"].indexOf((trHlRowState(r, a.id) || {}).kind) >= 0);
+}
 const trHlBtnKey = (r, id, now) => (trHlMain(r, id) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
 function trHlHalt(r, id) {
@@ -2013,12 +2027,14 @@ function trFirstReadPending(r) { return !r.last_reconcile && !trVenueIds(r).some
 /* 部位還沒讀到:第一次讀帳前,或有一家正在等送單後的快照(永豐 SnapshotLag,trPosPending;同部位表 posPend、網頁 pfCatchUnread)。
    那段時間 trLivePositions 跳過這家,帳上會被當成 0:補齊會列出整筆、預選補齊,機器送的卻是快照跟上後的差額(稽核 release-0160-e 必修 1) */
 function trPosUnread(r) { return trFirstReadPending(r) || trVenueIds(r).some((id) => trPosPending(trLiveEntry(r, id))); }
-/* 讀帳失敗(不是等快照)的那一家:trLivePositions 跳過它,帳上會被當成 0、補齊列出整筆(spec 0162 a-start-catch §3)。
-   對帳快照比讀帳新、或對帳器用帳本在比時數字是對的,不算(trCfBookBad)。只給啟動框用;部位表、差額照舊。沒有 = null */
+/* 讀帳失敗(不是等快照)的那一家:帳本還在也算——讀部位失敗的那一輪對帳器不下單,列出來的單不會照樣送(spec 0162 a-start-catch §3)。
+   不算的:對帳快照比這次讀帳新(對帳器剛讀成功才會寫);台灣期貨商等開盤、重試登入,而且帳本還在。只給啟動框用;部位表、差額照舊。沒有 = null */
 function trPosErrId(r) {
-  if (!trCfBookBad(r)) return null;
-  return trVenueIds(r).find((id) => { const e = trLiveEntry(r, id); return !!e && e.ok === false && !trPosPending(e); }) || null;
+  const last = r.last_reconcile, book = r.self_ledger === true && !!last && !!last.ledger && typeof last.ledger === "object";
+  if (last && (trMs(last.ts) || 0) > (trMs(r.account && r.account.read_at) || 0)) return null;
+  return trVenueIds(r).find((id) => { const e = trLiveEntry(r, id); return !!e && e.ok === false && !trPosPending(e) && !(book && trWaitOpenId(r, id)); }) || null;
 }
+function trWaitOpenId(r, id) { const w = trVenueWait(r, id); return w === "wait" || w === "retry"; }
 // 啟動框的部位未知:還沒讀到、等快照、讀帳失敗。兩家都綁時有一家未知就整個不知道(補齊的 resume 整台一起動)
 function trPosUnknown(r) { return trPosUnread(r) || !!trPosErrId(r); }
 /* 拒單要掛哪幾筆:`order_errors` 是「最近 5 筆下單失敗」,機器端**從來不清**(lib/portfolio._record_order_error 只 append),
@@ -2450,7 +2466,7 @@ function trAcctExit(r, a) {
   const s = trAcctState(r, trAcctUnhalted(a), true), legacy = !TR_ACCT_SCOPED_RE.test(a.id), tw = legacy && trTwFutVenue(a.venue);
   if (s === "setup") return "cont";
   if (s === "fail" && tw) return "relogin";
-  return s === "fail" && legacy && a.bound !== false ? "retest" : "rekey";
+  return s === "fail" && legacy && a.bound !== false && !trHlDead(r, a) ? "retest" : "rekey";
 }
 // 帳本上還有策略部位,或有還沒結果的單:金額歸 0 之後正在平倉,照運作中給〔暫停下單〕。讀不到帳本當沒有(= 網頁 pfAcctHeld)
 function trAcctHeld(v) {
@@ -5189,13 +5205,14 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   // 路由還空著(只成功一半之後、回報還沒帶回路由):trCatchPlan 把沒路由的成員當 0 算、列出平倉單——不列(頁首簡化複稽)
   const plan0 = trUnrouted(r).length ? null : acct ? trCatchPlan(r) : trCatchWhole(r), will = plan0 ? plan0.text : null;
   /* 預選補齊(spec 0158-catchup-intro §1.3):補齊可選、讀過帳而且部位資料不超過 10 分鐘、算得出至少一筆單、訊號不是 Blave 關著時的舊訊號。
-     少一條就預選等新訊號。保護靠單攤在選項裡、主鈕寫明補齊、焦點停在取消(confirmBox 預設) */
+     少一條就預選等新訊號;台灣期貨商等開盤、重試登入時也是(還沒讀過帳,補齊只是能選)。保護靠單攤在選項裡、主鈕寫明補齊、焦點停在取消(confirmBox 預設) */
   // 整機多帳戶:資料夠新要每個會起來的帳戶都夠新
   const fr = acct ? null : trWholeEach(r, (x) => !!x && trBookFresh(x));
   const kind = trStartKind(r), read = trHasAccount(r) && !trPosUnknown(r), known = read && (fr ? fr.length > 0 && fr.every(Boolean) : trBookFresh(r));
   // changed(按下時單變了,§1.5):預選不動錢的「等新訊號」,補齊照樣可選、選了要重新按一次(canon confirm-modal ❌「兩個都不選＋主鈕停用」;
   // 雙擊的第二下由 armMs／dblGuard 擋,稽核 0158 M1,同網頁)。pre 記的是第一次開框時的預選(埋點 trade_started.pre),重畫不改
-  const preCatch = !changed && !refresh && !recomputing && known && !!plan0 && plan0.n > 0 && rkS !== "app";
+  const waitOpen = !!trStartAny(r, (x) => trVenueIds(x).some((id) => trWaitOpenId(x, id)));
+  const preCatch = !changed && !refresh && !recomputing && known && !waitOpen && !!plan0 && plan0.n > 0 && rkS !== "app";
   // 列不出要下哪些單(trCatchPlan 回 null):還沒讀到帳(第一次讀帳在等、沒連帳戶,R1),或讀到帳但訊號還沒算出來。
   // 補齊停用、講原因,算得出來後 trStartReadRefresh 重畫——補齊永遠只送畫面上列過的單
   const catchOff = recomputing || !plan0;
@@ -5435,11 +5452,13 @@ async function trSaveAcctStart(S, o) {
   }
   acct.onSaved(out.al); trackFeature("amt_start");
   const was = open();
-  try { S.st = await S.api.tradeStatus(); } catch (_) { }
-  /* 送 resume 前重看:存檔這段時間按過暫停(這裡送的看序號,選單列、手機按的看剛讀的狀態)就不送——resume 不分誰按的,一律清掉暫停。金額照樣存著 */
+  let reread = true;
+  try { S.st = await S.api.tradeStatus(); } catch (_) { reread = false; }
+  /* 送 resume 前重看(讀不到就不送,那一列講啟動沒送):存檔這段時間按過暫停(這裡送的看序號,選單列、手機按的看剛讀的狀態)就不送——resume 不分誰按的,一律清掉暫停。金額照樣存著 */
   const now = rep(), me = trAcctList(now).find((x) => x.id === id);
   const stopped = trStopSeq(S, id) !== seq || !!S.pending || !!(now.halt && now.halt.halted) || !!(me && me.halt && me.halt.halted);
   if (gated || stopped) { if (was) delClose(false); }
+  else if (!reread) { if (was) delClose(false); trSlotAlert(S, id, t("tr.reroute.halfNotSent"), "running"); }
   else await trSaveStart(S, { sending: null, half: true, cmd: o.cmd, how: o.how, acct: id, redraw: (x) => { delClose(false); trSlotAlert(S, id, x.err, "running"); } });   // 金額存好了、啟動沒成:收框,那一列講原因
   trPollSoon(800);
   // 收框後回總覽、全部帳戶,焦點落在這個帳戶的名字
@@ -5720,7 +5739,7 @@ function trBookFresh(r, nowMs) {
    resume_wait 把每條有金額策略的現在訊號記成基準,它的標的兩邊都不動,直到訊號方向再變——暫停中已經想平的部位就一直開著。
    標的範圍照機器端的 gate:有金額的策略碰到的每個標的(投資組合權重 0 的成分也算);還沒算出訊號的不算;差額過門檻的才算(同 trCatchPlan)。回幾檔 */
 function trWaitStranded(r) {
-  if (!trHasAccount(r) || trPosUnknown(r)) return 0;
+  if (!trHasAccount(r) || trPosUnread(r) || trCfBookBad(r)) return 0;
   const stored = trStored() || {}, st2 = poPartStates(stored, r.states || {}), contracts = trContracts();
   const target = trClientTargets(stored, st2, contracts), bk = trBook(r, target), gates = ((bk.last || {}).gates) || {};
   const keys = new Set(), notYet = new Set(), names = {}, add = (k, n) => { keys.add(k); (names[k] = names[k] || []).push(n); };
@@ -7950,7 +7969,8 @@ function trUbGateAcct(a) {
   return !!a && ((!!TR.ub && TR.ub.state === "run" && TR.ub.id === a.id) || (!!u && typeof u === "object" && u.held !== true));
 }
 const TR_ACCT_ACT_KEY = { pause: "tr.stopKeep", start: "tr.start", amt: "po.goAmounts", rekey: "cx.changeKey", retest: "cx.retest", cont: "cap.continue", relogin: "tr.presRelogin", confirm: "tr.acct.btn" };
-function trAcctActText(act, head) { return t(act === "amt" && head ? "tr.goCfgSet" : act === "retest" && TR.cx.retest ? "cx.retesting" : TR_ACCT_ACT_KEY[act]); }
+// a:Hyperliquid 沒有金鑰可換,同一個動作寫〔續期〕／〔重新連接〕／〔換錢包〕(trHlBtnKey)
+function trAcctActText(act, head, a) { return t(act === "rekey" && a.venue === HYPERLIQUID ? trHlBtnKey(trReport() || {}, a.id, Date.now()) : act === "amt" && head ? "tr.goCfgSet" : act === "retest" && TR.cx.retest ? "cx.retesting" : TR_ACCT_ACT_KEY[act]); }
 // 這一邊給不給換這家的金鑰(這台電腦照本機開放的交易所,雲端照雲端連接框那一份)
 function trAcctCanRekey(a) {
   return TR.env === "local" ? CX_LOCAL_REAL.indexOf(a.venue) >= 0 && cxVenueOpen(a.venue)
@@ -7977,7 +7997,7 @@ function trPaintScopeBtn(b) {
   trPaintCtpClose(false); trPaintNoAmt(null); trPaintGoCfg(null);
   const pc = $("tr-pres-continue"); if (pc) { if (document.activeElement === pc) $("tr-h").focus(); pc.remove(); }
   if (act === "none") { if (document.activeElement === b) $("tr-h").focus(); b.remove(); return true; }
-  b.dataset.scope = a.id; b.dataset.act = act; b.textContent = trAcctActText(act, true);
+  b.dataset.scope = a.id; b.dataset.act = act; b.textContent = trAcctActText(act, true, a);
   b.className = act === "pause" ? "btn-out" : "btn-fill"; b.hidden = false; b.disabled = false; b.removeAttribute("aria-describedby");
   const busy = trAcctBtnGate(b, a, act);
   b.classList.toggle("is-busy", busy);
@@ -8136,9 +8156,8 @@ function trAcctRows(r) {
       /* 原本那一列的出口搬進來(設計稽核 §3 版型 list):原本那個帳戶連接失敗給〔重新測試〕、券商開通中或登入停了給〔繼續〕／〔重新登入〕,取代〔換金鑰〕 */
       // 出口照帳戶自己的狀態挑,跟帳戶表列尾同一支(trAcctExit;整機暫停時讀帳失敗、登入停了的出口照給)
       const ex = trAcctExit(r, a);
-      // Hyperliquid 沒有金鑰可換:同一個位置放〔續期〕／〔重新連接〕／〔換錢包〕,排在 trAcctExit 前面;錢包不能用了,重新測試救不回來,也走這顆
-      const wallet = !!(CX_VENUES[a.venue] || {}).wallet, fix = wallet ? trHlBtnKey(r, a.id, Date.now()) : null, dead = wallet && (fix !== "cx.hl.renew" || !!trHlHalt(r, a.id) || ["gone", "lost"].indexOf((trHlRowState(r, a.id) || {}).kind) >= 0);
-      if (wallet && trAcctCanRekey(a) && (dead || ex !== "retest")) btn(fix, "macct-rk-", (b) => cxHlOpen(b, a));
+      // Hyperliquid 沒有金鑰可換:同一個位置放〔續期〕／〔重新連接〕／〔換錢包〕
+      if (ex === "rekey" && a.venue === HYPERLIQUID) { if (trAcctCanRekey(a)) btn(trHlBtnKey(r, a.id, Date.now()), "macct-rk-", (b) => cxHlOpen(b, a)); }
       else if (ex === "retest") btn(TR.cx.retest ? "cx.retesting" : "cx.retest", "macct-rt-", () => cxRetest());
       else if (ex === "cont" || ex === "relogin") btn(TR_ACCT_ACT_KEY[ex], "macct-cont-", (b) => cxModalOpen(b, a.venue));
       else if (trAcctCanRekey(a)) btn("cx.changeKey", "macct-rk-", (b) => trAcctKeyOpen(b, a));
@@ -8262,7 +8281,8 @@ const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filt
 /* 自動暫停講了 API 錢包的原因,或這台電腦找不到私鑰(那時不會暫停,狀態句另講):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕／〔換錢包〕(位置同〔重新登入〕;換好錢包、還沒按〔啟動下單〕就不出)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
 function trPaintHlBtn(state) {
   const r = trReport() || {}, sc = trScopeHeadAcct(), id = sc ? sc.id : trHlHaltId(r.halt && r.halt.reason) || trHlLostHere(r), bad = trHlLost().indexOf(id) >= 0, a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id) || null;
-  const on = HL_ON && !!state && !!id && (bad || (!!trHlHalt(r, id) && (trHlHalt(r, id) !== "hl_main_key" || trHlMain(r, id)) && (state === "halted" || !!sc))) && !TR.pending && !(TR.env === "cloud" && cxCloudBehind(HYPERLIQUID)) && (TR.env !== "cloud" || envCloudKind(TR.st) === "running");
+  const on = HL_ON && !!state && !!id && (bad || (!!trHlHalt(r, id) && (trHlHalt(r, id) !== "hl_main_key" || trHlMain(r, id)) && (state === "halted" || !!sc))) && !TR.pending && !(sc && a && trAcctActNow(a, true) === "rekey") && !(TR.env === "cloud" && cxCloudBehind(HYPERLIQUID)) && (TR.env !== "cloud" || envCloudKind(TR.st) === "running");
+  // 主鈕自己就是〔續期〕那一顆時(讀不到帳)不放第二顆
   let b = $("tr-hl-go");
   if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } return; }
   if (!b) { b = trEl("button", "btn-out", ""); b.type = "button"; b.id = "tr-hl-go"; b.addEventListener("click", () => cxHlOpen(b, b._acct)); $("tr-act").insertBefore(b, $("tr-go")); }
@@ -8557,7 +8577,7 @@ function trUbKind(r, id) {
   if (p.n === 0) return { kind: "x0", p };
   // 舊 runtime:不給「看起來成功、其實沒平」的鈕。主錢包私鑰、明文私鑰:Blave 不會用它簽單,平不掉(同網頁 ubMainKey)
   const no = trHlNoSign(r, id);
-  if (r.can_close_unbind !== true || no) return { kind: "cant", p, old: true, why: no === "hl_key_plain" ? "tr.hl.haltPlain" : null };
+  if (r.can_close_unbind !== true || no) return { kind: "cant", p, old: true, why: no ? TR_HL_HALT[no] : null };
   if (Array.isArray(r.close_unbind_manual) && r.close_unbind_manual.indexOf(id) >= 0) return { kind: "cant", p };
   const ses = r.txf_session;
   // 前端不自己算台指期時段;新 lib(txf_close_refuses)休市照樣給平倉鈕,平不了停在失敗態(Wei 11-15)
@@ -8973,7 +8993,7 @@ function trAcctTblRows(r) {
   return trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => {
     const v = trAcctRowView(TR.st, a), err = TR.acctErr && TR.acctErr.id === a.id ? TR.acctErr.text : null;
     const p = trSlot(TR, a.id), now = trAcctActNow(a, false), act = !layer || (now === "rekey" && !trAcctCanRekey(a)) ? "none" : now;
-    return { id: a.id, name: a.name, venue: a.venue, ven: trAcctVenShown(a), w: p ? t(trStartPending(p) ? "tr.starting" : "tr.stopping") : trAcctWord(v.word), dot: p ? "none" : v.dot, act, err, why: err || (p ? "" : trAcctWhy(a, v.word) || (v.word === "wait" && trWaitLine(trAcctLens(r, a.id) || r, a.venue)) || ""),
+    return { id: a.id, name: a.name, venue: a.venue, ven: trAcctVenShown(a), w: p ? t(trStartPending(p) ? "tr.starting" : "tr.stopping") : trAcctWord(v.word), dot: p ? "none" : v.dot, act, txt: act === "none" ? "" : trAcctActText(act, false, a), err, why: err || (p ? "" : trAcctWhy(a, v.word) || (v.word === "wait" && trWaitLine(trAcctLens(r, a.id) || r, a.venue)) || ""),
       m: trAcctRowMoney(r, a), busy: (!!p && !trStartPending(p)) || TR.acctBusy === a.id, ub: act === "start" && trUbGateAcct(a), rt: act === "retest" && !!TR.cx.retest };
   });
 }
@@ -9028,7 +9048,7 @@ function trAcctTbl(rows) {
     [[t("macct.col.amt"), d.m.amt, d.m.n, d.m.segs], [t("macct.col.eq"), d.m.eq, null]].forEach((x) => { const g = meta.appendChild(trEl("span", "")); g.append(trEl("span", "k", x[0] + " "), trAcctMoneyNode(x[1], x[3])); if (x[2]) g.append(" ", trEl("span", "k n", "· " + x[2])); });
     const act = li.appendChild(trEl("div", "c-act"));
     if (d.act !== "none") {
-      const text = trAcctActText(d.act, false), b = act.appendChild(trEl("button", "at-go", text)); b.type = "button"; b.dataset.fk = "macct-act:" + d.id;
+      const text = d.txt, b = act.appendChild(trEl("button", "at-go", text)); b.type = "button"; b.dataset.fk = "macct-act:" + d.id;
       b.setAttribute("aria-label", t("macct.rowAria", { btn: text, name: d.name }));
       if (d.busy || d.ub || d.rt) b.setAttribute("aria-disabled", "true");
       if (d.ub) b.title = t("tr.ub.runLine");
@@ -9057,6 +9077,7 @@ function trAcctAct(id, act, head) {
   else if (act === "amt") { trSetScope(id, () => trZGo("amt")); }
   else if (act === "retest") cxRetest();
   else if (act === "cont" || act === "relogin") cxModalOpen(op, a.venue);
+  else if (a.venue === HYPERLIQUID) cxHlOpen(op, a);
   else trAcctKeyOpen(op, a);
 }
 function trStatCell(label, value, cls, sub, tip, ccy) {
@@ -10075,12 +10096,6 @@ function trEvDataGate(body) {
   if (g.idle) b.dataset.signin = g.idle;   // 登入等待中畫成「取消等待」時,planLogin 收尾換回原字
   b.addEventListener("click", () => g.on());
   body.append(" ", b);
-}
-// execution_interrupted 的 keys 是記號名(「BTCUSDT#market(market), …」):用戶看標的
-function trHangKeys(keys) {
-  const out = [];
-  for (const k of String(keys || "").split(/,\s*/)) { const s = k.replace(/\(.*$/, "").split("#")[0].replace(/@spot$/, "").trim(); if (s && out.indexOf(s) < 0) out.push(s); }
-  return out.join(", ");
 }
 // 電腦睡了多久:未滿 1 小時「N 分鐘」,否則「N 小時 M 分」(M 是 0 省略),同 api notify machine_woke
 function trSleepText(minutes) {

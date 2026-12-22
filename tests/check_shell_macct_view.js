@@ -38,14 +38,25 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
   { const w = world({ env: "local", report: { trade_accounts: [{ id: "binance", bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000 }, { id: "president", bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: { ok: false, ever_ok: true, waiting: "closed", retry_at: T0 / 1000 + 600 } }],
         venues: { president: { credentials: true, pair: true, order: true, account: true } }, president_connect: { worker: { status: "ok", ok_at: 1 } }, account: { read_at: T0 / 1000, venues: {} } } });
     ok("等開盤:狀態詞", w.row("president").w === "tr.wait.st", w.row("president"));
+    { const row = w.row("president"); ok("等開盤:帳戶表第二行接「幾點自動連上」", /^tr\.wait\.at/.test(row.why), row); }
     ok("視圖裡的讀數帶 waiting、retry_at、ever_ok", J(w.run("trLensRun({ id: 'president' }, () => { const e = trLiveEntry(trReport(), 'president'); return [e.waiting, e.retry_at, e.ever_ok]; })")) === J(["closed", T0 / 1000 + 600, true])); }
   // 必修 3、13:帳戶表第二行;必修 8:整台啟動框「也會恢復」講是哪個帳戶、哪個商品(Wei 12-22)
   const un = (sym) => ({ halted: true, source: "reconciler", at: T0 / 1000 - 60, reason: "[order_unconfirmed_unparked]" + (sym ? " " + sym + ": 1 fill" : "") }), hang = { halted: true, source: "hang_watch", at: T0 / 1000 - 60 }, usr = { halted: true, source: "web", at: T0 / 1000 - 60 };
   const nokey = { account: { ok: false, error: "bad key" } };
+  // 機器真的會寫的原句(lib/execute.py、lib/portfolio.py),改了這裡要一起改
+  const auto = (source, reason) => ({ halted: true, source, at: T0 / 1000 - 60, reason });
+  const died = (k) => auto("execute", `an order or async execution died mid-flight (${k}) — ledger may be missing fills; verify positions before resuming`), twap = auto("execute", "TWAP crashed mid-run for ETHUSDT — its fills may be missing from the ledger; verify positions before resuming"),
+    nolog = auto("portfolio", "orders.jsonl write failed ([Errno 28] No space left on device) — the ledger just missed a real fill; verify positions before resuming"), hlGone = auto("portfolio", "Hyperliquid (okx__a2): API wallet no longer valid [hl_agent_gone]");
+  { const lib = (f) => require("fs").readFileSync(require("path").join(__dirname, "..", "lib", f), "utf8").replace(/"\s*\n\s*f?"/g, "");
+    ok("機器寫的原句還是這幾句", lib("execute.py").includes("an order or async execution died mid-flight ({labels}) — ledger may be missing fills") && lib("execute.py").includes("TWAP crashed mid-run for {symbol} — its fills") && lib("portfolio.py").includes("orders.jsonl write failed ({e}) — the ledger just missed")); }
   const why = (env, a2, whole) => world({ env, a2, report: whole ? { halt: { halted: true, source: "web", at: T0 / 1000 - 60 } } : {} }).row("okx__a2").why;
   for (const env of ["cloud", "local"]) {
     const got = { sym: why(env, { halt: un("BTCUSDT") }), nosym: why(env, { halt: un("") }), hang: why(env, { halt: hang }), key: why(env, nokey), autoKey: why(env, { halt: un("BTCUSDT"), ...nokey }), userKey: why(env, { halt: usr, ...nokey }), user: why(env, { halt: usr }), nobind: why(env, { bound: false }), run: why(env, {}), whole: why(env, { halt: un("BTCUSDT") }, true), wholeKey: why(env, nokey, true) };
     ok(env + " 必修 3:結果不明、反覆卡住都是短句", got.sym === 'macct.why.unconf{"sym":"BTCUSDT"}' && got.nosym === "macct.why.unconfNosym" && got.hang === "macct.why.hang", got);
+    { const w = (h) => why(env, { halt: h }), x = [w(died("BTCUSDT#market(market)")), w(died("BTCUSDT@spot#spot(twap), ETHUSDT#market(market)")), w(twap), w(nolog), w(hlGone)];
+      ok(env + " R-1:送單中斷講是哪個標的可能已成交,帳本漏寫不帶標的;Hyperliquid 錢包失效不寫可能已成交", J(x) === J(['macct.why.unconf{"sym":"BTCUSDT"}', 'macct.why.unconf{"sym":"BTCUSDT, ETHUSDT"}', 'macct.why.unconf{"sym":"ETHUSDT"}', "macct.why.unconfNosym", ""]), x);
+      const w2 = world({ env, a2: { name: "主帳", halt: died("BTCUSDT#market(market)") }, a3: { name: "副帳", halt: hlGone } }), li = w2.run("trAlsoResumes(trReport())").all().filter((n) => n.tagName === "LI").map((n) => n.textContent);
+      ok(env + " R-1:整台啟動框同一句", J(li) === J(['主帳macct.why.unconf{"sym":"BTCUSDT"}', "副帳macct.st.auto"]), li); }
     ok(env + " 必修 13:讀不到帳講讀不到這把金鑰,蓋過可能已成交;自己停的一樣;沒綁金鑰、在跑、自己停著讀得到的不寫", got.key === "macct.why.key" && got.autoKey === "macct.why.key" && got.userKey === "macct.why.key" && !got.user && !got.nobind && !got.run, got);
     ok(env + " 必修 10:整台暫停時原因還在", got.whole === got.sym && got.wholeKey === "macct.why.key", got);
     { const w = world({ env, a2: { name: "主帳", halt: un("BTCUSDT") }, a3: { name: "副帳", halt: hang } }), box = w.run("trAlsoResumes(trReport())"), li = box.all().filter((n) => n.tagName === "LI").map((n) => n.textContent);
@@ -62,6 +73,7 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
     { const x = head(env, { halt: hang }); ok(env + " 必修 7:自動暫停 → 頂列是已自動暫停,不是已暫停", x.top === "macct.st.auto" && x.desc === "tr.haltHangWatch", x); }
     { const x = head(env, { halt: un("BTCUSDT") }); ok(env + " §3.2:結果不明,帳戶自己那一句", x.top === "macct.st.auto" && x.desc === 'tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}', x); }
     { const x = head(env, { halt: un("") }); ok(env + " §3.2:結果不明、沒標的", x.desc === "tr.haltUnconfirmedAcctNosym", x); }
+    { const x = head(env, { halt: died("BTCUSDT#market(market)") }), y = head(env, { halt: nolog }), z = head(env, { halt: hlGone }); ok(env + " R-1:送單中斷、帳本漏寫的頁首也講可能已成交;Hyperliquid 照自己那句", x.desc === 'tr.haltUnconfirmedAcct{"sym":"BTCUSDT"}' && y.desc === "tr.haltUnconfirmedAcctNosym" && z.desc === "tr.hl.haltGone", [x, y, z]); }
     { const x = head(env, { halt: usr, ...nokey }); ok(env + " 必修 7+13:自己停著又讀不到帳", x.top === "tr.halted" && x.desc === "macct.why.key", x); }
     { const x = head(env, {}, { bare: true }); ok(env + " 必修 7:沒設金額 → 只寫未設金額,不寫執行中", x.top === "macct.st.noamt" && x.desc === "", x); }
     { const x = head(env, {}); ok(env + " 必修 7:在跑 → 運作中", x.top === "macct.st.run" && x.desc === "", x); }
@@ -87,6 +99,7 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
       ok(env + " §3.2:同一次事故併成一列;別的帳戶、別的標的、隔太久的照列", n([hangEv("BTCUSDT", "okx__a2"), ev("halt", 60, halt("okx__a2"))]) === 1 && n([hangEv("BTCUSDT", "binance"), ev("halt", 60, halt("okx__a2"))]) === 2
         && n([hangEv("ETHUSDT", "okx__a2"), ev("halt", 60, halt("okx__a2"))]) === 2 && n([hangEv("BTCUSDT", "okx__a2"), ev("halt", 2000, halt("okx__a2"))]) === 2
         && n([hangEv("BTCUSDT", null), ev("halt", 60, halt(null))]) === 2); }
+    { const x = list([hangEv("BTCUSDT#market(market)", "okx__a2"), ev("halt", 60, { source: "execute", reason: died("BTCUSDT#market(market)").reason, account: "okx__a2" })]); ok(env + " R-6:送單時卡住跟它掛的暫停是同一件,只列一列", x.length === 1, x); }
   }
   // 交易歷史:全部帳戶時最後一欄是帳戶名
   { const w = world({ env: "cloud" }), hist = () => { w.$("tr-hist").textContent = ""; w.S.sig = {}; w.S.tab = "hist"; const sc = w.run("trScopeTabAcct")(), p = w.run("trPaintHist"); if (sc) w.run("trLensRun")(sc, p, p); else p(); return byCls(w.$("tr-hist"), "ex").map((e) => e.textContent + "|" + e.className); };
