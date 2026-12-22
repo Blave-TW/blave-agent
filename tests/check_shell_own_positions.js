@@ -120,13 +120,24 @@ ok("字串表有兩個 key(策略外小標、表底說明)", /"tr\.unmanagedTag"
   ok("常駐程式死了／不知道:第一次讀帳與永豐那句都不出(沒人在讀)", ["dead", "unknown"].every((hs) => J(waitFoot(first, hs)) === "[]" && J(waitFoot(lag, hs)) === "[]"));
   ok("讀到帳了:沒有等待那一行", !waitFoot(report(false, null, {}, AMT), "running").some((f) => /cap\.s\.readRun|sp\.posPending/.test(f.text))); }
 // 台灣期貨商等開盤／等登入(帳戶讀數帶 waiting):部位是「讀不到」,不是 0——帳上與差額寫「—」、不列策略外、表底不加字;讀到了照舊有數字
-{ const st = { txf_a: { symbol: "TXF", position: 1, market: "tw" } };
-  const go = (entry) => { const r = report(false, null, {}, { txf_a: 1 }); r.states = st; r.venues = { president: { credentials: true, pair: true, order: true, account: true } }; r.account.venues = { president: entry };
+{ globalThis.SINOPAC_LOCAL_ON = true; globalThis.spWip = globalThis.spLoginStopped = () => false; globalThis.spRetryAt = () => null;
+  const st = { txf_a: { symbol: "TXF", position: 1, market: "tw" } };
+  const go = (entry, vid = "president") => { const r = report(false, null, {}, { txf_a: 1 }); r.states = st; r.venues = { [vid]: { credentials: true, pair: true, order: true, account: true } }; r.account.venues = { [vid]: entry };
     r.president_connect = { worker: { status: "ok", ok_at: 1 } }; r.last_reconcile.target = { TXF: 1 }; r.last_reconcile.actual = {};
     TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st, "trade")); return { rows: cells(box, 4).map((x) => x.map((c) => c.text)), foot: box.tags("div").filter((d) => /pf-foot|pf-wait/.test(d.className)).map((d) => d.textContent).join("|") }; };
   const read = go({ ok: true, equity: 1, currency: "TWD", positions: {} }), wait = ["closed", "login", "account", "login_retry"].map((w) => go({ ok: false, waiting: w, retry_at: 9e9, error: { msg: "x" } }));
   ok("讀到帳:TXF 那一列帳上、差額是數字", read.rows.length === 1 && read.rows[0].slice(2).every((x) => x !== "—"), read);
   ok("等開盤／等登入:帳上、差額都是「—」、不是 0,沒有策略外", wait.every((w) => w.rows.length === 1 && w.rows[0].slice(2).every((x) => x === "—")), wait);
+  // 已暫停、對帳器沒在跑時也一樣;永豐的每一種 waiting 都是沒讀到部位
+  { const keep = envHeadState, W = { ok: false, waiting: "closed", error: { msg: "x" } }; const got = ["halted", "dead", "unknown"].map((hs) => { envHeadState = () => hs; const g = go(W); envHeadState = keep; return g; });
+    ok("等開盤而且已暫停／沒在跑:照樣「—」不是 0", got.every((w) => w.rows.length === 1 && w.rows[0].slice(2).every((x) => x === "—")), got); }
+  ok("永豐 closed／login／login_retry／session／budget:都是「—」", ["closed", "login", "login_retry", "session", "budget"].every((w) => go({ ok: false, waiting: w, positions: null, error: { msg: "x" } }, "sinopac").rows[0].slice(2).every((x) => x === "—")));
+  // 同一台另外綁著讀得到的加密交易所:統一可能等整個週末,那幾列照畫數字,策略外也照列;只有台指期那列「—」
+  { const st3 = Object.assign({}, st, STATES), kind = trVenueKind; trVenueKind = () => null;
+    const mix = (pres) => { const r = report(true, { BTCUSDT: { side: "long", size: 50 } }, { BTCUSDT: { side: "long", size: 50 }, ETHUSDT: { side: "long", size: 30 } }, { txf_a: 1, btc_trend: 100 }); r.states = st3; r.venues.president = V.binance; r.account.venues.president = pres;
+      r.president_connect = { worker: { status: "ok", ok_at: 1 } }; TR.st.report = r; const box = new N("div"); box.appendChild(poSigTable(r, r.config.amounts, st3, "trade")); return cells(box, 4).map((x) => x.map((c) => c.text)); };
+    const m = mix({ ok: false, waiting: "closed", retry_at: 9e9, error: { msg: "x" } }), of = (k) => m.find((x) => x[0].startsWith(k)); trVenueKind = kind;
+    ok("加密＋統一等開盤:BTC 帳上、差額照畫,策略外的 ETH 照列,只有 TXF 是「—」", !!of("BTC") && of("BTC")[2].includes("50") && of("BTC")[3] !== "—" && !!of("ETH") && !!of("tr.txfProd.txf") && of("tr.txfProd.txf").slice(2).every((x) => x === "—"), m); }
   ok("等開盤／等登入:表底不加「讀取中」", wait.every((w) => !/readRun|posPending/.test(w.foot)), wait.map((w) => w.foot)); }
 console.log(red ? `\n${red} 項沒過` : "\n全部通過");
 process.exit(red ? 1 : 0);

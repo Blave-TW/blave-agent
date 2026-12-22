@@ -69,7 +69,8 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms || 0));
   ok("…只送一次", c.sent.join() === "probe,start", c.sent);
   now += 5000; c.setPC(base({ worker: { status: "failed", error: "MARKET_CLOSED", at: sec(), retry_at: TPE("2026-12-24T08:30:00") / 1000 }, probe: { status: "ok", state: "ok", env: "live", at: doneAt + 60 } }));
   c.poll(); c.poll(); await tick(20);
-  ok("最後一步又回休市 → 回到休市那句,不會繞圈重送", c.view() === "d-finish-closed" && c.sent.join() === "probe,start", c.sent);
+  // 走不太到:過了的確認登入就是下一次啟動的第一份讀數(tests/check_president_login_drop.py「MARKET_CLOSED → 「確認登入」 passed」);除非登入之後又跨過一次收盤才按
+  ok("最後一步又回休市 → 回到休市那句,不會自己繞圈重送", c.view() === "d-finish-closed" && c.sent.join() === "probe,start", c.sent);
 
   // 沒送出去、常駐程式不在
   c = make(); now = WED; c.setPC(base()); c.reply = () => ({ code: "FAILED" });

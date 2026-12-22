@@ -241,6 +241,12 @@ real_probe = json.load(open(pw.PROBE_PATH, encoding="utf-8"))
 r, sn = sunday(real_probe)
 check(rc == 0 and r == ("ran", 0, None) and all(s["ok"] is True and s["data_at"] == real_probe["data_at"] for s in sn),
       "…the same with the file 「確認登入」 (run_once) writes", (rc, r, sn))
+# 〔重新確認登入〕 after MARKET_CLOSED: the worker started right after it carries that reading, so the last step never answers
+# MARKET_CLOSED twice for one passed login — the user is not sent round to a second one
+CLOSED_SNAP = {"ok": False, "waiting": "closed", "retry_at": T(2026, 11, 9, 8, 30).timestamp()}
+r, sn = sunday(real_probe, disk=CLOSED_SNAP)
+check(r == ("ran", 0, None) and sn and all(x["ok"] is True and not x.get("waiting") for x in sn),
+      "MARKET_CLOSED → 「確認登入」 passed → the next start's first snapshot is ok, no second login", (r, sn))
 for label, bad_probe in (("read before the last close", dict(PROBE, data_at=after_close - 3600)),
                          ("the test host's", dict(PROBE, test_mode=True)),
                          ("logged in on the test host", dict(PROBE, live=False)),

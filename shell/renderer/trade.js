@@ -6988,11 +6988,12 @@ function poSigTable(r, stored, states, mode) {
   const firstRead = recon && trFirstReadPending(r);
   // 永豐剛送單、部位還在等回報(trPosPending):帳上與差額同樣寫「—」,表底講一句;不能畫成 0(會以為整筆還要下)
   const posPend = recon && !firstRead && trVenueIds(r).some((id) => trPosPending(trLiveEntry(r, id)));
-  // 還在等開盤／等登入的帳戶沒有部位讀數(帳戶讀數帶 waiting):同樣寫「—」,不是 0;表底不加字
-  const posNone = posPend || (recon && !firstRead && trVenueIds(r).some((id) => { const e = trLiveEntry(r, id); return !!e && e.ok === false && typeof e.waiting === "string"; }));
+  // 還在等開盤／等登入的帳戶(台灣期貨商才有 waiting)沒有部位讀數:台指期那幾列同樣寫「—」,不是 0;別家讀得到的列照畫(可能等整個週末)。表底不加字
+  const twNone = recon && !firstRead && trVenueIds(r).some((id) => { const e = trLiveEntry(r, id); return !!e && e.ok === false && typeof e.waiting === "string"; });
+  const posNone = (k) => posPend || (twNone && !!trTxfSpec(trCapitalCanon(k)));
   // Blave 帳本上有、已經沒有策略要的(對帳器會平掉):列成目標 0。帳上有、帳本沒有的(用戶自己的):區尾「策略外」,目標與差額「—」
   const extra = recon ? Object.keys(mine).filter((k) => mine[k] && !(k in target)) : [];
-  const outside = recon && !firstRead && !posNone ? Object.keys(bk.unmanaged).filter((k) => bk.unmanaged[k] && !/@spot$/.test(k) && !(k in target)) : [];   // 策略要的標的不另列「策略外」:那一列底下寫「另有手動 N」
+  const outside = recon && !firstRead ? Object.keys(bk.unmanaged).filter((k) => bk.unmanaged[k] && !posNone(k) && !/@spot$/.test(k) && !(k in target)) : [];   // 策略要的標的不另列「策略外」:那一列底下寫「另有手動 N」
   const waiting = Object.keys(stored).filter((n) => { const x = TR.list.find((y) => y.name === n) || {}, st = (states || {})[n];
     return x.portfolio === true && !(st && st.weights && typeof st.weights === "object") && !(TR.just && TR.just.removed && TR.just.removed[n] && Date.now() - TR.just.removed[n] < ENV_JUST_MS); });
   const fundedN = Object.keys(stored).filter((n) => stored[n] > 0).length, picked = Object.keys(stored).length > 0;
@@ -7087,7 +7088,7 @@ function poSigTable(r, stored, states, mode) {
     row.append(sc, tc);
     if (trade) {
       if (!covered(sym)) { const tip = !usNo(sym); row.append(dash(tip), dash(tip)); }
-      else if (firstRead || posNone) row.append(dash(false), dash(false));
+      else if (firstRead || posNone(sym)) row.append(dash(false), dash(false));
       else if (notYet) { row.append(trEl("td", "n", numText(lot, mine[sym] || 0))); const dd = row.appendChild(trEl("td", "n na", "—")); dd.title = t("tr.sigNotYet"); }
       else {
         // 沒回報這個標的 = 帳上就是 0:畫成「—」會把「差額正等著下單」這個最重要的事實藏掉
@@ -7124,7 +7125,7 @@ function poSigTable(r, stored, states, mode) {
     /* 只管自己的部位(帳本模式)時,同一標的帳戶比帳本多出來的是手動部位(Wei 10-14,同網頁 5d93c656):帳上、差額照舊只算策略那份,
        這一列底下多一行「另有手動 N」(tooltip:對帳不會動它)。交易所的均價／未實現／保證金是整個帳戶那一檔的,拆不出策略那份——
        細節行尾註明「含手動」,這一列也不進表底合計 */
-    if (trade && !firstRead && !posNone && covered(sym)) { const as = mine[sym] || 0, sh = {}; detRow(sym, tb, lot, as, trManualPart(r, sym, lot, bk, sh) || 0, sh.acct); }
+    if (trade && !firstRead && !posNone(sym) && covered(sym)) { const as = mine[sym] || 0, sh = {}; detRow(sym, tb, lot, as, trManualPart(r, sym, lot, bk, sh) || 0, sh.acct); }
     if (!trade && contribs[sym] && contribs[sym].length >= 2) trNetRows(sym, contribs[sym], sc, tb, lot, trZoneUnit(z), cols);
   }
   // 帳上不是 0 的列底下:均價 · 未實現 · 保證金(槓桿),只寫讀得到的那幾樣;一樣都沒有就不加這一行。未實現與保證金取整到元、未實現帶正負號(同網頁 pfFmtSignedAmt)
