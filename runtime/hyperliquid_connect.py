@@ -148,11 +148,20 @@ def _aside(path):
     return name
 
 
+def _env_text():
+    return atomic_file.read_bytes(os.path.join(os.path.dirname(_paths()["lock"]), ".env")).decode("utf-8", "replace")
+
+
+def _named(text):
+    """The API wallets .env names by a vault: marker, on any line."""
+    values = (l.partition("=")[2].strip().strip("\"'").lower() for l in text.splitlines())
+    return {v[6:] for v in values if v.startswith("vault:")}
+
+
 def _bound_rows():
     """{agent: row} of every Hyperliquid account .env binds by a marker; the name and expiry are not in .env."""
-    text = atomic_file.read_bytes(os.path.join(os.path.dirname(_paths()["lock"]), ".env")).decode("utf-8", "replace")
     pairs = {}
-    for line in text.splitlines():
+    for line in _env_text().splitlines():
         k, _, v = line.partition("=")
         m = _ENV_KEY_RE.fullmatch(k.strip())
         if m:
@@ -782,10 +791,12 @@ def _sweep_orphans():
 def confirm_tick():
     """Every pending key once, oldest first (listener start = picking up after a restart, §3.9 C); a broken public file
     is rebuilt first, and an unbind that left its key is finished, on the desktop too."""
+    global _looked
     _repair()
+    _looked = _looked or _find_undropped()
     for account in sorted(_undropped):
         try:
-            drop_account(account, pending=False)
+            drop_account(account, again=True)
         except Exception as e:
             _cl()._log(f"hyperliquid key not dropped ({type(e).__name__})")
     if _local():   # the desktop confirms on the app's status calls, and commits only after the app stored the key
@@ -868,11 +879,9 @@ def promote(agent, account, main):
 def _marker_bound(agent):
     """.env names vault:<agent> on some line. Unreadable counts as bound: a key is never taken back on a guess."""
     try:
-        text = atomic_file.read_bytes(os.path.join(os.path.dirname(_paths()["lock"]), ".env")).decode("utf-8", "replace")
+        return agent in _named(_env_text())
     except OSError:
         return True
-    want = "vault:" + agent
-    return any(l.partition("=")[2].strip().strip("\"'").lower() == want for l in text.splitlines())
 
 
 def _discard_key(agent, account):
@@ -920,6 +929,35 @@ def retire_old(agent, account, main):
 
 
 _undropped = set()   # accounts unbound here whose key could not be taken out: confirm_tick tries again
+_looked = False   # confirm_tick has once looked for the ones a restart forgot
+
+
+def _env_whole():
+    """.env's text, the ids it binds and the ones the bind list (manager/credentials.ui.json, written after every bind
+    and unbind) has. Raises when .env does not read, there is no list, or .env lacks an id on it: caught half written by
+    a program that takes no lock, or a bind or unbind still going. The caller holds .env.lock."""
+    cl = _cl()
+    text = _env_text()
+    ids, listed = {i.lower() for i in cl._venue_cred_ids(text.splitlines())}, cl._ui_manifest_ids()
+    if listed is None or not set(listed) <= ids:
+        raise ValueError(".env and the bind list do not agree")
+    return text, ids
+
+
+def _find_undropped():
+    """The first tick after a start: accounts the public file has a key for and nothing binds, an unbind cut off by the
+    restart. A key under an account that is bound (a renewal half way) is left to the next bind. False = look again."""
+    try:
+        with _cl()._env_lock():
+            keys = read_public()["keys"]
+            if keys:
+                text, ids = _env_whole()
+                named = _named(text)
+                _undropped.update(v["account"] for a, v in keys.items() if a not in named and isinstance(v, dict)
+                                  and isinstance(v.get("account"), str) and v["account"] not in ids)
+        return True
+    except Exception:
+        return False
 
 
 def _key_file_left():
@@ -935,20 +973,21 @@ def _key_file_left():
         return False
 
 
-def drop_account(account, keys=True, pending=True):
+def drop_account(account, keys=True, pending=True, again=False):
     """An unbind or an eviction of this Hyperliquid account (`keys`), after .env let it go: every key .env does not name
     leaves the store, its address goes to `retired`. `pending`: its pending keys are dropped and answered expired — also
     what a public credentials write on the account does (§3.9 C N5). False = a key may still be here (a file did not
-    read or write): confirm_tick tries again, and so does the next unbind."""
+    read or write): confirm_tick tries again, and so does the next unbind. `again` = confirm_tick's: this account's
+    bound keys and the ones with no public row only, and none unless .env is whole (audit hl-machine-026-b2 P3-5)."""
     if keys:
         _undropped.add(account)
-    left = not _drop_account(account, keys, pending)
+    left = not _drop_account(account, keys, pending and not again, again)
     if keys and not left:
         _undropped.discard(account)
     return not left
 
 
-def _drop_account(account, keys, pending):
+def _drop_account(account, keys, pending, again):
     cl = _cl()
     p = _paths()
     _repair()
@@ -966,9 +1005,11 @@ def _drop_account(account, keys, pending):
                 vault, pub = {"keys": {}} if broken else _read_vault(), read_public()
                 # .env has let this account go already; a public file rebuilt from it has no row for its key. Only under
                 # the lock: a key promote just moved here is named by .env before the lock is given up
-                _bound_rows()   # raises when .env does not read: no key goes on a guess, and this is not done
-                gone = sorted(a for a in {*vault["keys"], *pub["keys"]} if not _marker_bound(a))
-                mine = any((pub["keys"].get(a) or {}).get("account") == account for a in gone)
+                named = _named(_env_whole()[0] if again else _env_text())   # raises: no key goes on a guess, not done
+                whose = {a: v.get("account") for a, v in pub["keys"].items() if isinstance(v, dict)}
+                gone = sorted(a for a in {*vault["keys"], *pub["keys"]} if a not in named
+                              and (not again or whose.get(a, account) == account))
+                mine = any(whose.get(a) == account for a in gone)
                 for a in gone:
                     vault["keys"].pop(a, None)
                     v = pub["keys"].pop(a, None)
@@ -982,8 +1023,9 @@ def _drop_account(account, keys, pending):
         except Exception as e:
             cl._log(f"hyperliquid key not dropped ({type(e).__name__})")
             done = False
-        drop_set_aside(unbound=True)
-        done = done and not _key_file_left()
+        if done:
+            drop_set_aside(unbound=True)
+            done = not _key_file_left()
     if waiting:
         _drop_pending([a for a, _ in waiting], mark=not mine)   # the bound key is the approved one: a revoke is for it
         for a, m in waiting:
