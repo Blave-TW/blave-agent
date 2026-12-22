@@ -1033,7 +1033,7 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
 
 // ── 機器說平不了(close_then_unbind=…):解除框換成不能平倉那一態,還是原本那個帳戶(稽核 hl-api-shell-026-b2 P2-2)──
 { const NOWS = Date.now() / 1000, POS = { BTCUSDT: { side: "long", size: 0.01, mark_price: 100000 } }, sent = [], boxes = [], ctx = { v: "unsupported" };
-  const venue = (id, x) => Object.assign({ ok: true, equity: 100, positions: POS }, id.startsWith("hyperliquid") ? { api_wallet: { agent_check: x || "unknown" } } : {});
+  const venue = (id, x) => Object.assign({ ok: true, equity: 100, positions: POS }, id.startsWith("hyperliquid") ? { api_wallet: { agent_check: x || "unknown", checked_at: Date.now() / 1000 - 600 } } : {});
   const report = (ids, multi, x) => Object.assign({ can_close_unbind: true, close_unbind_manual: [], unbind_clears_book: true,
     venues: Object.fromEntries(ids.map((id) => [id, { credentials: true, pair: true, order: true, account: true }])),
     account: { read_at: NOWS, venues: Object.fromEntries(ids.map((id) => [id, venue(id, x)])) } },

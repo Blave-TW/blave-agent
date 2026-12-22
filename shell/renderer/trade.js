@@ -1887,8 +1887,17 @@ function trHlTag(text) { const m = /\[(hl_agent_gone|hl_main_key|hl_agent_foreig
 const TR_HL_DAY = 86400000, TR_HL_SOON_DAYS = 31;
 // 帳戶視圖(trAcctLens)的讀帳改用交易所當鍵:照那個帳戶自己的那一格
 function trHlEntry(r, id) { const vs = ((r && r.account) || {}).venues || {}; return vs[id] || (r && r.__acct === id ? vs[trAcctVenue(id)] : null) || null; }
-function trHlWallet(r, id, now) {
+/* 讀帳那支查到的答案;滿一天、時間在未來、沒帶時間 = 沒查到(門檻同機器 command_listener._hl_wallet_dead,整台啟動照它解不解暫停)。
+   checked_at 是主機的時鐘:這台的時鐘比較慢時,不晚於回報自己的時間就不算在未來 */
+function trHlAns(r, id, now) {
   const w = (trHlEntry(r, id) || {}).api_wallet; if (!w || typeof w !== "object") return null;
+  const at = w.checked_at, none = { agent_check: "unknown", valid_until: null };
+  if (typeof at !== "number" || !isFinite(at)) return none;
+  const age = Math.max((now == null ? Date.now() : now) / 1000, Number((r || {}).reported_at) || 0) - at;
+  return age >= 0 && age < 86400 ? w : none;
+}
+function trHlWallet(r, id, now) {
+  const w = trHlAns(r, id, now); if (!w) return null;
   const c = w.agent_check, until = Number.isInteger(w.valid_until) && w.valid_until > 0 ? w.valid_until : null;
   if (c === "main_key" || c === "foreign" || c === "plain" || c === "gone") return { kind: c };
   if (c !== "ok" && c !== "unknown") return null;
@@ -1903,11 +1912,11 @@ function trHlRe(r, id, now) {
 }
 /* 存的是主錢包私鑰:請用戶換錢包,不是重新連接(那只收原本那個主錢包;Wei 12-22)。查過的照帳戶讀數,還沒查到才看停單原因:
    換好錢包後,停單原因要等按〔啟動下單〕才清(同網頁 blaveHl.mainKey) */
-function trHlMain(r, id) { return trHlNoSign(r, id) === "hl_main_key"; }
+function trHlMain(r, id, now) { return trHlNoSign(r, id, now) === "hl_main_key"; }
 // Blave 不拿來簽單的私鑰(主錢包的、明文的;機器 can_close):哪一種,用停單原因的標記講;null = 簽得了或還不知道
-function trHlNoSign(r, id) {
+function trHlNoSign(r, id, now) {
   if (trAcctVenue(id) !== "hyperliquid") return null;
-  const w = (trHlEntry(r, id) || {}).api_wallet, c = w && w.agent_check;
+  const w = trHlAns(r, id, now), c = w && w.agent_check;
   const tag = c && c !== "unknown" ? { main_key: "hl_main_key", plain: "hl_key_plain" }[c] : trHlHalt(r, id);
   return tag === "hl_main_key" || tag === "hl_key_plain" ? tag : null;
 }
@@ -1917,7 +1926,7 @@ function trHlNoSign(r, id) {
 const TR_HL_KIND_TAG = { gone: "hl_agent_gone", main_key: "hl_main_key", foreign: "hl_agent_foreign", plain: "hl_key_plain" };
 function trHlKind(r, id, tag, unread) {
   if (trAcctVenue(id) !== "hyperliquid") return null;
-  const w = trHlRowState(r, id), c = ((trHlEntry(r, id) || {}).api_wallet || {}).agent_check, h = c && c !== "unknown" ? null : tag;
+  const w = trHlRowState(r, id), c = (trHlAns(r, id) || {}).agent_check, h = c && c !== "unknown" ? null : tag;
   if (w && (w.kind === "lost" || TR_HL_KIND_TAG[w.kind])) return w.kind;
   return h === "hl_main_key" ? "main_key" : unread ? "unread" : h ? "check" : null;
 }
@@ -1933,7 +1942,7 @@ function trHlHaltKey(r, reason) {
   if (k === "lost" && tag === "hl_main_key" && !trHlMain(r, id)) return null;   // 換過錢包了,那句不再是事實
   return !k ? null : k === "unread" ? "macct.why.unread" : k === "check" ? "macct.why.hlCheck" : TR_HL_HALT[TR_HL_KIND_TAG[k] || tag];
 }
-const trHlBtnKey = (r, id, now) => (trHlMain(r, id) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
+const trHlBtnKey = (r, id, now) => (trHlMain(r, id, now) ? "cx.hl.change" : trHlRe(r, id, now) ? "cx.hl.reconnect" : "cx.hl.renew");
 // 這個帳戶的 API 錢包把下單停住了 → 標記;整機的停單原因寫著是哪個帳戶「Hyperliquid (<id>): …」(runtime/account_reader)
 function trHlHalt(r, id) {
   const a = trAcctList(r).find((x) => x.id === id), own = a && a.halt && a.halt.halted ? trHlTag(a.halt.reason) : null, h = (r && r.halt) || {};
