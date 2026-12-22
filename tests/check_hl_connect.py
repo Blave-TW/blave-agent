@@ -1217,8 +1217,10 @@ paper(can_add=False)
 hc.atomic_file.replacing = _env_fails
 hc.confirm_tick()
 hc.atomic_file.replacing = real_replacing
-check(finals() == [("refused", "UNKNOWN", "new")] and bound() == ["paper"] and not load(VAULT)["keys"],
-      "M .env could not be written → the paper account is still the one here", (finals(), bound()))
+check(finals() == [("refused", "UNKNOWN", "new")] and bound() == ["paper"] and not load(VAULT)["keys"]
+      and load(CONFIG)["exchanges"] == {"s1": "paper"} and os.path.exists(HALT),
+      "M .env could not be written → the paper account is still the one here, its routing too; the pause set before the "
+      "write stays, as in any change of exchange", (finals(), bound(), os.path.exists(HALT)))
 new = paper(can_add=False)
 hc.confirm_tick()
 check(finals() == [("bound", None, "hyperliquid")] and bound() == ["hyperliquid"] and not any(k.startswith("PAPER") for k in env_lines())
