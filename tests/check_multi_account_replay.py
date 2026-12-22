@@ -22,6 +22,8 @@ fills (fake_exchange.json) — a process that reached another account's key woul
      the legacy account's share only
   ⑫  an account just added (no pause since runtime 1.1.200), never seeded, the user's positions on it: no order,
      with no `allocations` saved yet (one account → two) and with a 0 cell for it
+  ⑬  the real `amounts {allocations, wait_account}` command, then the reconcilers: the waiting account sends
+     nothing until the signal changes direction, the others trade the same save at once
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_replay.py
 """
@@ -31,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = sys.executable
@@ -524,6 +527,95 @@ for tag, alloc in (("one account → two (no allocations saved yet)", None),
           and position(ws, "binance__a2", "BTCUSDT") == 5.0 and position(ws, "okx__a3", "BTCUSDT") == -2.0,
           f"⑫ {tag}: no order on either added account, the user's positions untouched",
           ({a: v["calls"] for a, v in r.items()}, read(ws, "fake_exchange.json")))
+
+# ── ⑬ amounts {allocations, wait_account}: the command's own files, then each account's reconciler ──
+COMMAND = r'''
+import json, os, sys
+root, args = sys.argv[1], json.loads(sys.argv[2])
+sys.path.insert(0, os.path.join(root, "runtime"))
+import command_listener as cl, portfolio_reporter as pr
+cl._sync_strategy_crons = lambda names: None
+cl._venue_symbol_refusal = lambda *a: None
+cl._stale_backtest_refusal = lambda *a: None
+cl._wait_for_bar_available = lambda: True
+pr.can_wait_account = lambda: True
+try:
+    out = cl._cmd_amounts(args)
+except Exception as e:
+    out = f"{type(e).__name__}: {e}"
+print("ACK " + json.dumps(out))
+'''
+
+
+def save(ws, allocations, wait=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+    env.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_AGENT_WORKSPACE": ws})
+    r = subprocess.run([PY, "-c", COMMAND, ROOT, json.dumps({"allocations": allocations, **({"wait_account": wait} if wait else {})})],
+                       cwd=ws, env=env, capture_output=True, text=True, timeout=120)
+    line = next((l for l in r.stdout.splitlines() if l.startswith("ACK ")), None)
+    return json.loads(line[4:]) if line else r.stderr[-1500:]
+
+
+def member(ws, name, sym, pos):
+    signal(ws, name, sym, pos)
+    write(ws, f"strategies/{name}/strategy.py", f"# Type: A\nSYMBOL = '{sym}'\nINTERVAL = '1h'\n")
+
+
+GATE_A2 = "state/accounts/binance__a2/signal_gate.json"
+for tag, wait in (("waits", "binance__a2"), ("premise: without wait_account it catches up", None)):
+    ws = make_ws("r13" + ("a" if wait else "b"))
+    run(ws, "binance", "seed")
+    write(ws, "fake_exchange.json", {"A2KEY": {"BTCUSDT": 5.0}})   # the user's own position; A2 never seeded
+    member(ws, "btc_trend", "BTCUSDT", 1)
+    write(ws, "manager/portfolio_config.json", {"amounts": {"btc_trend": 300}, "exchanges": {"btc_trend": "binance"}})
+    run(ws, "binance", "round")
+    # the same save raises the legacy account (300 → 400) and gives A2 and A3 their first money
+    ack = save(ws, {"btc_trend": {"binance": 400, "binance__a2": 200, "okx__a3": 100}}, wait)
+    r = {a: run(ws, a, "round", rounds=3, all_rounds=True) for a in ACCTS}
+    check(position(ws, "binance", "BTCUSDT") == 4.0 and position(ws, "okx__a3", "BTCUSDT") == 1.0,
+          f"⑬ {tag}: the other two accounts trade the save at once", (ack, read(ws, "fake_exchange.json")))
+    if not wait:
+        check(position(ws, "binance__a2", "BTCUSDT") == 7.0, f"⑬ {tag}", (ack, read(ws, "fake_exchange.json")))
+        continue
+    check(isinstance(ack, dict) and ack.get("waiting") == ["btc_trend"] and not r["binance__a2"]["calls"]
+          and position(ws, "binance__a2", "BTCUSDT") == 5.0,
+          "⑬ A2 waits: three rounds, no order, the user's 5 untouched", (ack, r["binance__a2"]["calls"]))
+    check(read(ws, GATE_A2) == {"btc_trend": 1.0} and not os.path.exists(os.path.join(ws, "state/signal_gate.json"))
+          and not os.path.exists(os.path.join(ws, "state/accounts/okx__a3/signal_gate.json")), "⑬ only A2 has a gate")
+    member(ws, "btc_trend", "BTCUSDT", 0.8)   # same direction, resized: still no new signal
+    check(not run(ws, "binance__a2", "round", rounds=2, all_rounds=True)["calls"], "⑬ a resized signal is not a new one")
+    member(ws, "btc_trend", "BTCUSDT", -1)
+    r = {a: run(ws, a, "round") for a in ACCTS}
+    check(position(ws, "binance__a2", "BTCUSDT") == 3.0 and r["binance__a2"]["book"] == {"BTCUSDT": -2.0}
+          and read(ws, GATE_A2) == {}, "⑬ the signal flips: A2 enters its own 200 and the gate is gone",
+          (r["binance__a2"], read(ws, "fake_exchange.json")))
+    check(position(ws, "binance", "BTCUSDT") == -4.0 and position(ws, "okx__a3", "BTCUSDT") == -1.0,
+          "⑬ …the others flipped as ever", read(ws, "fake_exchange.json"))
+
+# a wait on A2 beside a target the lib already holds as stale: neither hold opens anything, and the wait outlives it
+ws = make_ws("r13c")
+run(ws, "binance", "seed")
+member(ws, "btc_trend", "BTCUSDT", 1)
+old = time.time() - 6 * 3600
+os.makedirs(os.path.join(ws, "manager/accounts/binance__a2"))   # the lib writes its snapshot there, never makes it
+os.utime(os.path.join(ws, "strategies/btc_trend/state.json"), (old, old))
+write(ws, "state/bar_wait/btc_trend.json", {"last_attempt_failed_at": time.time() - 60})
+write(ws, "manager/portfolio_config.json", {"amounts": {"btc_trend": 300}, "exchanges": {"btc_trend": "binance"}})
+ack = save(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}}, "binance__a2")
+stale = run(ws, "binance__a2", "round", rounds=2, all_rounds=True)
+snap = read(ws, "manager/accounts/binance__a2/last_reconcile.json")
+check(((snap.get("target") or {}).get("BTCUSDT") or {}).get("stale_target") == ["btc_trend"],
+      "⑬ premise: the target is held as stale", snap)
+member(ws, "btc_trend", "BTCUSDT", 1)     # computed again, same direction: not stale any more, still waiting
+fresh = run(ws, "binance__a2", "round", rounds=2, all_rounds=True)
+member(ws, "btc_trend", "BTCUSDT", 0)
+flat = run(ws, "binance__a2", "round", rounds=2, all_rounds=True)
+member(ws, "btc_trend", "BTCUSDT", 1)
+enters = run(ws, "binance__a2", "round")
+check(isinstance(ack, dict) and not (stale["calls"] or fresh["calls"] or flat["calls"])
+      and position(ws, "binance__a2", "BTCUSDT") == 2.0 and enters["calls"],
+      "⑬ beside a stale target: nothing while stale, recomputed or flat; the next entry is taken",
+      (ack, stale["calls"], fresh["calls"], flat["calls"], enters["calls"]))
 
 # ── ⑪ the old lib ──
 # The lib from before accounts, exported from the commit it was (the way tests/check_version_matrix.py takes its

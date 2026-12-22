@@ -132,9 +132,14 @@ function argsOk(cmd, a, trusted) {
   if (cmd === "close_then_unbind") return keys.every((k) => k === "env" || k === "request_id" || (k === "clear_book" && a.clear_book === true)) && Array.isArray(a.env) && a.env.length > 0 && a.env.length <= 16
     && a.env.every((n) => typeof n === "string" && REMOVABLE.has(n.toUpperCase())) && (a.request_id === undefined || (typeof a.request_id === "string" && ID_RE.test(a.request_id)));
   // 多帳戶存金額:只帶 allocations {策略: {帳戶 id: 金額}}(機器自己推 amounts／exchanges;= api _allocations_error,金額上限照這一層的 1e9)
+  // wait_account(選填):這個帳戶這次加上去的金額等新訊號才進場,要在 allocations 裡有格子。畫面看回報的 can_wait_account 才帶
   if (cmd === "amounts" && keys.indexOf("allocations") >= 0) {
     const al = a.allocations;
-    return keys.length === 1 && !!al && typeof al === "object" && !Array.isArray(al) && Object.keys(al).length >= 1 && Object.keys(al).length <= 200
+    const w = a.wait_account;
+    if (!keys.every((k) => k === "allocations" || k === "wait_account")) return false;
+    if (w !== undefined && !(typeof w === "string" && ACCT_ID_RE.test(w) && !!al && typeof al === "object"
+      && Object.values(al).some((r) => !!r && typeof r === "object" && Object.prototype.hasOwnProperty.call(r, w)))) return false;
+    return !!al && typeof al === "object" && !Array.isArray(al) && Object.keys(al).length >= 1 && Object.keys(al).length <= 200
       && Object.keys(al).every((n) => CONTRACT_NAME_RE.test(n) && al[n] && typeof al[n] === "object" && !Array.isArray(al[n]) && Object.keys(al[n]).length <= ACCT_MAX_PER
         && Object.keys(al[n]).every((id) => ACCT_ID_RE.test(id) && typeof al[n][id] === "number" && isFinite(al[n][id]) && al[n][id] >= 0 && al[n][id] <= 1e9));
   }

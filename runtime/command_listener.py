@@ -23,6 +23,7 @@ import json
 import contextlib
 import functools
 import hashlib
+import math
 import os
 import platform
 import re
@@ -5703,6 +5704,152 @@ def _allocations_save(raw):
     return amounts, exchanges, (cells if keep else None)
 
 
+def _wait_account_arg(args):
+    """`amounts {allocations, wait_account}`: the account id, or a refusal with nothing written."""
+    acct = _account_arg(args["wait_account"])
+    if "allocations" not in args or "amounts" in args or args.get("if_idle"):
+        raise ValueError("wait_account goes with allocations only")
+    if not _multi_account():
+        raise ValueError("NOT_MULTI_ACCOUNT: this machine has one exchange account")
+    _known_account(acct)
+    import portfolio_reporter  # same runtime dir
+    if not portfolio_reporter.can_wait_account():
+        raise ValueError("WAIT_ACCOUNT_UNSUPPORTED: 這台機器的程式還不能等新訊號,這次什麼都沒改——請先更新")
+    rows = args["allocations"]
+    if not isinstance(rows, dict) or not any(isinstance(r, dict) and acct in r for r in rows.values()):
+        raise ValueError("bad wait_account: the account has no cell in allocations")
+    return acct
+
+
+def _account_cells(doc, acct):
+    """{strategy: dollars} of one account in a config-shaped dict: an added account's `allocations` cells,
+    the original account's `amounts`. A cell that is not a number is 0."""
+    if _SCOPED_ARG_RE.fullmatch(acct):
+        rows = doc.get("allocations") if isinstance(doc.get("allocations"), dict) else {}
+        cells = {n: r.get(acct, 0) for n, r in rows.items() if isinstance(r, dict)}
+    else:
+        cells = doc.get("amounts") if isinstance(doc.get("amounts"), dict) else {}
+    out = {}
+    for n, v in cells.items():
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            f = 0.0
+        out[n] = f if math.isfinite(f) else 0.0
+    return out
+
+
+def _traded_config(cfg):
+    """What the reconcilers size from: the UI mirror when it is valid, else `cfg` (lib/portfolio.
+    load_portfolio_config). A mirror that cannot be opened refuses the save."""
+    try:
+        ui = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "amounts.ui.json"), encoding="utf-8")
+    except (FileNotFoundError, ValueError):
+        return cfg
+    except OSError as e:
+        raise RuntimeError("SAVE_FAILED: 設定檔暫時讀不到（檔案正被占用），這次什麼都沒改——"
+                           "請再存一次") from e
+    return ui if isinstance(ui, dict) and _mirror_valid(ui) else cfg
+
+
+def _wait_baseline(acct, want, before, joining):
+    """{strategy: the value its signal must change from} for what `wait_account` holds back: every cell of
+    the account this save raises. An account whose reconciler has not run yet has bought nothing, so there
+    every cell with money waits. A cell unchanged or lowered on a running account is left as it is: gated,
+    a lowered one would never reduce (its start would be the new amount), and a resent save would hold what
+    has entered since. Refused, nothing written: a Type B (it may order by itself, never through the
+    gate) and a strategy with no signal to wait from. For a joining strategy that includes a state.json from
+    before it left (_retire_prejoin_signals moves it): its next run would read as a new signal and buy."""
+    never_ran = reconciler_presence.last_sign_of_life(os.path.join(WORKSPACE, hang_watch.p("state", acct))) is None
+    names = sorted(n for n, v in want.items() if v > 0 and (never_ran or v > before.get(n, 0.0)))
+    typeb = [n for n in names if not _strategy_has_interval(n)]
+    if typeb:
+        raise ValueError(f"WAIT_TYPE_B: 「{typeb[0]}」沒有合法的 INTERVAL(Type B),不能等新訊號——"
+                         "這次什麼都沒改")
+    gate, missing, now = {}, [], time.time()
+    for n in names:
+        src = os.path.join(WORKSPACE, "strategies", n, "state.json")
+        try:
+            mtime = os.path.getmtime(src)
+            st = atomic_file.load_json(src)
+            value = float(st.get("rebalance_at") or 0) if isinstance(st.get("weights"), dict) \
+                else float(st.get("position", 0))
+        except FileNotFoundError:
+            missing.append(n)
+            continue
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            raise RuntimeError(f"SAVE_FAILED: 「{n}」的訊號檔暫時讀不到，這次什麼都沒改——請再存一次") from e
+        # not finite: json would carry it, but the gate compares signs and NaN never keeps one
+        if not math.isfinite(value) or (n in joining and not _prejoin_state_current(n, mtime, now)):
+            missing.append(n)
+            continue
+        gate[n] = value
+    if missing:
+        raise ValueError("NO_SIGNAL_YET: " + "、".join(f"「{n}」" for n in missing)
+                         + " 還沒有訊號可以等,這次什麼都沒改——先把金額設 0 存一次讓它開始計算,算好再存金額")
+    return gate
+
+
+def _write_wait_gate(acct, gate):
+    """Merge `gate` into the account's signal gate; returns the file as it was (_file_snapshot). Any failure
+    refuses the save: amounts without the gate would buy at once. The reconciler rewrites the file when it
+    lifts an entry (lib/portfolio, a read then a write), and one landing on ours would drop it — so where
+    entries were already waiting, ours are read back after that write has had time to land. A refusal here
+    puts the file back: ours left in it would hold a strategy already trading there."""
+    path, wrote = _gate_path(acct), False
+    try:
+        before = _file_snapshot(path)
+        for _ in range(3):
+            try:
+                have = atomic_file.load_json(path, encoding="utf-8")
+            except (FileNotFoundError, ValueError):
+                have = {}   # broken = the lib reads it as no gate
+            # the lib drops the whole file over one bad value: carry none along
+            have = {n: v for n, v in have.items() if isinstance(v, (int, float)) and not isinstance(v, bool)} \
+                if isinstance(have, dict) else {}
+            if all(have.get(n) == v for n, v in gate.items()):
+                return before
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with atomic_file.replacing(path) as f:
+                json.dump({**have, **gate}, f, indent=2)
+            wrote = True
+            if not have:
+                return before
+            time.sleep(WAIT_GATE_SETTLE_S)
+        have = atomic_file.load_json(path, encoding="utf-8")
+        if all(have.get(n) == v for n, v in gate.items()):
+            return before
+    except (OSError, ValueError, AttributeError) as e:
+        _log(f"wait gate of {acct} not written ({type(e).__name__}) — amounts not saved")
+    if wrote:
+        try:
+            _file_restore(path, before)
+        except Exception as e:
+            _log(f"wait gate of {acct} not put back ({type(e).__name__})")
+    raise RuntimeError("SAVE_FAILED: 等新訊號的紀錄寫不進去，這次什麼都沒改——請再存一次")
+
+
+WAIT_GATE_SETTLE_S = 0.2
+
+
+def _undo_wait_gate(acct, before, had, want, config_path):
+    """The save failed after its gate was written: the gate goes back, or a strategy already trading there
+    would wait for nothing. Kept when the new cells did land (a config that could not be rolled back) or
+    that cannot be told: waiting sends no order."""
+    try:
+        try:
+            cfg = atomic_file.load_json(config_path)
+        except FileNotFoundError:
+            cfg = {}
+        now = _account_cells(_traded_config(cfg if isinstance(cfg, dict) else {}), acct)
+        if any(now.get(n, 0.0) == v != had.get(n, 0.0) for n, v in want.items()):
+            _log(f"wait gate of {acct} kept: the failed save's amounts are on disk")
+            return
+        _file_restore(_gate_path(acct), before)
+    except Exception as e:
+        _log(f"wait gate of {acct} not put back ({type(e).__name__})")
+
+
 def _cmd_amounts(args):
     """策略下單金額 — the 下單設定 page's save button.
 
@@ -5732,12 +5879,18 @@ def _cmd_amounts(args):
     a strategy on other accounts only), every market rule runs once per (strategy, venue it trades on),
     and funding is judged on the sum. The old `{"amounts"}` shape is refused there (UPDATE_APP).
 
+    `wait_account: <id>` (with `allocations` only; spec multi-account-manage-2026-12-21 §4.2): what this save
+    gives that account waits for each strategy's next signal instead of catching up. Its signal gate is
+    written before the config, and a gate that cannot be written refuses the save (_wait_baseline,
+    _write_wait_gate). The other accounts trade the save as ever.
+
     `if_idle: true` (desktop auto-save after connecting, spec connect-autosave-2026-12-15 R1): with a
     reconciler alive (_route_first_bind's test) the save is refused RECONCILER_ALIVE and writes nothing.
     """
     if_idle = args.get("if_idle", False)
     if not isinstance(if_idle, bool):
         raise ValueError("if_idle must be true or false")
+    wait_acct = _wait_account_arg(args) if "wait_account" in args else None
     alloc_in = args.get("allocations") if "allocations" in args else None
     alloc_routes = allocations = None
     if "allocations" in args:
@@ -5843,6 +5996,7 @@ def _cmd_amounts(args):
         )
     if not isinstance(cfg, dict):
         raise RuntimeError("portfolio config unreadable (not a dict) — try again")
+    on_disk = dict(cfg)   # before this save replaces its keys (_traded_config)
     old_amounts = cfg.get("amounts") if isinstance(cfg.get("amounts"), dict) else {}
     old_routes = cfg.get("exchanges") if isinstance(cfg.get("exchanges"), dict) else {}
     # 下單方式 is pinned off the membership BEFORE it changes (a config from
@@ -5987,17 +6141,29 @@ def _cmd_amounts(args):
             prev_amt = 0.0
         if prev_amt <= 0:
             cfg["asset_specs"][k] = dict(spec)
-    if configured or not _traded_on_a_real_venue():
-        # the save that first writes `amounts` on a machine that has traded is the lib's
-        # adoption round: its strategies were running outside `amounts`, and hiding their
-        # targets then left the book empty and bought the held position again (MG-08)
-        _retire_prejoin_signals(joining)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    cfg["contracts"] = contracts
-    _save_amounts_all_or_nothing(
-        path, cfg, lambda: _record_rollovers(prev_contracts, contracts, clean, prev_amounts),
-        lambda: _write_ui_amounts_mirror(clean, cfg["exchanges"], contracts=contracts, strict=True,
-                                         allocations=allocations))
+    waiting, gate_before = {}, None
+    if wait_acct:   # the last refusals: read before anything below moves a state.json
+        want = _account_cells({"amounts": clean, "allocations": allocations}, wait_acct)
+        had = _account_cells(_traded_config(on_disk), wait_acct)
+        waiting = _wait_baseline(wait_acct, want, had, joining)
+    if waiting:
+        gate_before = _write_wait_gate(wait_acct, waiting)
+    try:
+        if configured or not _traded_on_a_real_venue():
+            # the save that first writes `amounts` on a machine that has traded is the lib's
+            # adoption round: its strategies were running outside `amounts`, and hiding their
+            # targets then left the book empty and bought the held position again (MG-08)
+            _retire_prejoin_signals(joining)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        cfg["contracts"] = contracts
+        _save_amounts_all_or_nothing(
+            path, cfg, lambda: _record_rollovers(prev_contracts, contracts, clean, prev_amounts),
+            lambda: _write_ui_amounts_mirror(clean, cfg["exchanges"], contracts=contracts, strict=True,
+                                             allocations=allocations))
+    except Exception:
+        if waiting:
+            _undo_wait_gate(wait_acct, gate_before, had, want, path)
+        raise
     # signal_gate 殘留清理:resume_wait 寫下的 baseline 只有在「訊號變動」時由
     # lib/portfolio 的 lift 路徑清掉,但金額歸 0 / 取消勾選的策略在 aggregate
     # 提前 continue,永遠走不到那條路——之後重新 fund 會拿作廢的 baseline 誤
@@ -6015,12 +6181,15 @@ def _cmd_amounts(args):
     gates = [(os.path.join(WORKSPACE_STATE, "signal_gate.json"), clean)] + [
         (_gate_path(a), {n: float(((allocations or {}).get(n) or {}).get(a) or 0) for n in clean})
         for a in _account_halt_dirs() if _SCOPED_ARG_RE.fullmatch(a)]
+    wait_path = os.path.normpath(_gate_path(wait_acct)) if waiting else None
     for gate_path, share in gates:
+        # what this save just made wait stays, newly funded or not
+        kept_waiting = waiting if os.path.normpath(gate_path) == wait_path else ()
         try:
             gate = atomic_file.load_json(gate_path, encoding="utf-8")
             if isinstance(gate, dict):
                 kept = {n: v for n, v in gate.items()
-                        if share.get(n, 0) > 0 and n not in newly_funded}
+                        if share.get(n, 0) > 0 and (n not in newly_funded or n in kept_waiting)}
                 if kept != gate:
                     with atomic_file.replacing(gate_path) as f:  # atomic, same convention as _cmd_resume_wait
                         json.dump(kept, f, indent=2)
@@ -6052,7 +6221,8 @@ def _cmd_amounts(args):
             except OSError as e:
                 _log(f"kickoff run failed for {n}: {type(e).__name__}")
     if allocations is not None:
-        return {"amounts": len(clean), "allocations": allocations}
+        return {"amounts": len(clean), "allocations": allocations,
+                **({"wait_account": wait_acct, "waiting": sorted(waiting)} if wait_acct else {})}
     return f"amounts={len(clean)}"
 
 

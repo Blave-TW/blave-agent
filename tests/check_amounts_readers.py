@@ -70,6 +70,8 @@ ALLOWED = {
                                                        "`exchanges` is the original account's route (§3.5)",
     ("runtime/command_listener.py", "_cmd_resume_wait"): "the lib/downtime branch only, never shipped "
                                                          "(_downtime_lib(optional=True) is None)",
+    ("runtime/command_listener.py", "_account_cells"): "one account's dollars, saved against being saved (wait_account): "
+        "the added accounts' cells are read in the same function",
     ("runtime/command_listener.py", "_signal_gate_baseline"): "the gate's members: the original account's route or "
                                                               "an added account's cell, dollars summed (§5.5)",
     ("runtime/command_listener.py", "_restart_reconciler"): "Windows service setup only; Windows has one account (§4.2)",

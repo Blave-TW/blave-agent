@@ -56,6 +56,12 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
       argsOk("amounts", { allocations: { trend: { binance: 500, okx__a2: 0 } } }) && !argsOk("amounts", { allocations: { trend: { binance: 1 } }, amounts: { trend: 1 } })
       && !argsOk("amounts", { allocations: {} }) && !argsOk("amounts", { allocations: { trend: { binance: -1 } } }) && !argsOk("amounts", { allocations: { trend: { binance: Infinity } } })
       && !argsOk("amounts", { allocations: { trend: { "BAD": 1 } } }) && !argsOk("amounts", { allocations: { "a.b": { binance: 1 } } }) && !argsOk("amounts", { allocations: { trend: { binance: 2e9 } } }));
+    t("amounts 的 wait_account:只跟 allocations 一起、合法 id、在 allocations 裡有格子",
+      argsOk("amounts", { allocations: { trend: { binance: 500, okx__a2: 100 } }, wait_account: "okx__a2" }) && argsOk("amounts", { allocations: { trend: { binance: 500 } }, wait_account: "binance" })
+      && !argsOk("amounts", { allocations: { trend: { binance: 500 } }, wait_account: "okx__a2" }) && !argsOk("amounts", { amounts: { trend: 1 }, wait_account: "binance" })
+      && [null, 5, "", "../x", "toString", ["binance"], true].every((w) => !argsOk("amounts", { allocations: { trend: { binance: 1 } }, wait_account: w }))
+      && !argsOk("amounts", { allocations: null, wait_account: "binance" }) && !argsOk("amounts", { allocations: { trend: null }, wait_account: "binance" })
+      && !argsOk("amounts", { allocations: { trend: { binance: 1 } }, wait_account: "binance", if_idle: true }));
     t("resume／resume_wait 收 accounts(1–32、不重複);halt、close_all 收一個 account;book_account_confirm 收 account 或 venue",
       argsOk("resume", { accounts: ["okx__a2"] }) && argsOk("resume_wait", { accounts: ["binance", "okx__a2"] }) && !argsOk("resume", { accounts: [] }) && !argsOk("resume", { accounts: ["a", "a"] })
       && !argsOk("resume", { account: "okx__a2" }) && argsOk("halt", { account: "okx__a2", reason: "desktop ui" }) && !argsOk("halt", { account: "x y" })
