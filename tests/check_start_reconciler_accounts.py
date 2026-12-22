@@ -23,6 +23,8 @@ logs its account and keeps a round marker open 2 s out of every 4.
      nothing recorded neither does (audit S2)
  12  an account added while every account runs: state/accounts_replan (the runtime's, on an add) makes the watchdog
      plan at once — the new account's reconciler starts in seconds, the file is removed, the others run on
+ 13  one account's reconciler killed by the hang watch (its record, then SIGKILL): only that account's loop starts
+     the next one, with no "System restarted" notice; the others keep their pid
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
 """
@@ -264,6 +266,27 @@ check(ok and not before and started and took < 8 and not os.path.exists(os.path.
       and starts(ws, "binance") == 1 and starts(ws, "binance__a2") == 1,
       "12 an account added: no start before the replan file (the check is 120 s out), then its reconciler in seconds, "
       "the file gone, the others not restarted", (ok, before, started, round(took, 1)))
+stop(p, ws, ALL)
+
+# 13. the hang watch's kill of one account (runtime/hang_watch.act: its record first, then SIGKILL)
+ws = make(THREE, "hang")
+set_version(ws, "1.1.200")
+write_caps(ws, "1.1.200")
+p = start(ws)
+ok = wait_for(lambda: all(running(ws, a) for a in ALL))
+pid = events(ws, "binance__a2")[-1]["pid"]
+rec = os.path.join(ws, "state", "accounts", "binance__a2", "execution", "hang_kill.json")
+os.makedirs(os.path.dirname(rec), exist_ok=True)
+with open(rec, "w") as f:
+    json.dump({"pid": pid, "at": time.time(), "halt": False}, f)
+os.kill(pid, signal.SIGKILL)
+again = wait_for(lambda: starts(ws, "binance__a2") == 2, 40)
+log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
+check(ok and again and starts(ws, "binance") == 1 and starts(ws, "okx__a3") == 1
+      and running(ws, "binance") and running(ws, "okx__a3"),
+      "13 one account killed hung: its loop alone starts the next one, the others run on",
+      {a: events(ws, a)[-2:] for a in ALL})
+check("[binance__a2] killed by the hang watch" in log, "13 …and no restart notice: the next reconciler sends its own", log[-400:])
 stop(p, ws, ALL)
 
 # 2–5. three accounts
