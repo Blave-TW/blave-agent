@@ -1309,6 +1309,11 @@ def read_since(began, since):
     return since is None or (began is not None and began >= since + SETTLE_S)
 
 
+def judges(began, since):
+    """A read that began at `began` says what the account holds now, for a file written at `since`."""
+    return read_since(began, since) or _shut_since(began)
+
+
 def written_at(root, setup=True):
     """When `root`'s file was last written, None when Blave has no record of a write; an unreadable record is "just now".
     setup=False: the setup's own write left out (it is the account's lots, CTPro sends nothing on it)."""
@@ -1358,7 +1363,8 @@ def request_refresh(venue):
 
 def _shut_since(began):
     """The market has been shut since before a read that began at `began`, by the weekly session table: nothing filled
-    after it. For the setup only — 統一 and 永豐 are logged out then and read nothing until the next session."""
+    after it, so it is the account now however late the file was written. 統一 and 永豐 are logged out then and read
+    nothing until the next session, after one read past 13:45."""
     if began is None or not market_shut():
         return False
     try:
@@ -1764,7 +1770,7 @@ def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None, stop=None):
     """Poll read() (read_account: the positions and when that read began) until every root in `roots` reads 0 lots, at
     most grace_s (GRACE_S; one read only while the market is shut — nothing fills then). Returns
     the roots still open ({root: lots}, or None: not known — the read failed, or none began after the root's file was
-    last written). stop(): checked before each read — true ends the wait at once with what is known (close_symbol's
+    last written, nor after the market shut). stop(): checked before each read — true ends the wait at once with what is known (close_symbol's
     paused close: HALT lifted)."""
     grace = 0 if market_shut() else (GRACE_S if grace_s is None else grace_s)
     deadline = time.monotonic() + grace
@@ -1778,7 +1784,7 @@ def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None, stop=None):
         began = None
         try:
             rows, began = read()
-            left = {r: account_net(rows, r) if read_since(began, since[r]) else None for r in roots}   # raises on a
+            left = {r: account_net(rows, r) if judges(began, since[r]) else None for r in roots}   # raises on a
             left = {r: n for r, n in left.items() if n != 0}                      # code it cannot place: not flat
         except Exception as e:
             logging.warning(f"ctpro: account read while waiting for the close failed ({type(e).__name__})")
@@ -1846,7 +1852,7 @@ def _current_account(venue, acct, env, op):
     ask, deadline = _asker(lambda: request_refresh(venue)), time.monotonic() + FRESH_WAIT_S
     while True:
         rows, began = read_account(acct, env)
-        if read_since(began, since) or (op != "back" and _shut_since(began)):
+        if judges(began, since):
             return rows
         if time.monotonic() >= deadline:
             raise NoFreshRead(f"ctpro: no {venue} account read began after the lot files were written")

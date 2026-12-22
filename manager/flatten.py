@@ -1062,7 +1062,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
             rows, began = ctpro_route.read_account(acct, env)
             # a product written after that read began: its 0 there proves nothing, it is tried too
             roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)
-                      or not ctpro_route.read_since(began, ctpro_route.written_at(r))}
+                      or not ctpro_route.judges(began, ctpro_route.written_at(r))}
         except Exception as e:
             logging.error(f"[{vid}] CTPro close-all: positions unread ({type(e).__name__})")
     errors, written = 0, []
