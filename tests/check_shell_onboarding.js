@@ -217,7 +217,7 @@ function rest() {
       addEventListener(e, fn) { this.on[e] = fn; } }; return n; };
     const run = (o) => {
       const log = [], C = { document: { createElement: mk }, CAPITAL: "capital", PAPER: "paper", BINANCE: "binance", PRES_LOCAL_ON: true, CAPL_LOCAL_ON: true, SINOPAC_LOCAL_ON: false,
-        HL_ON: !!o.hl, cxHlOther: () => null, CXF: { env: o.env || "local", venue: null, paperBound: !!o.paperBound, bound: false }, window: { blave: { platform: o.platform || "win32" } },
+        HL_ON: !!o.hl, cxHlOther: () => null, cxHlBeside: () => !!o.beside, CXF: { env: o.env || "local", venue: null, paperBound: !!o.paperBound, bound: false }, window: { blave: { platform: o.platform || "win32" } },
         t: (k) => k, trackFeature: (n) => log.push(n), cxForget() {}, cxModalPaint: () => log.push("paint"), cxIpLookup: () => log.push("ip"), cxFocusStart: () => log.push("focus"),
         cxVenuesFor: () => ["binance", "bingx", "okx"], trVenueLabel: (id) => id.toUpperCase(), $: () => null };
       vm.createContext(C);
@@ -237,7 +237,7 @@ function rest() {
     ok("③ 已綁模擬:磚上方一句 cx.replacePaper;Mac:台灣期貨標籤下是 cx.macTw、不出期貨磚",
       b.w.children[0].className === "cx-replace" && b.w.children[0].textContent === "cx.replacePaper" && b.flat.some((n) => n.className === "cx-macnote" && n.textContent === "cx.macTw")
       && !b.flat.some((n) => /cx-tile-(capital|president)/.test(n.id)));
-    ok("③ 已綁模擬而且列得出 Hyperliquid:那一句講 Hyperliquid 除外", run({ paperBound: true, hl: true }).w.children[0].textContent === "cx.replacePaperHl");
+    ok("③ 已綁模擬、Hyperliquid 連上後模擬留得下來:那一句講 Hyperliquid 除外;留不下來就是一般那句", run({ paperBound: true, hl: true, beside: true }).w.children[0].textContent === "cx.replacePaperHl" && run({ paperBound: true, hl: true }).w.children[0].textContent === "cx.replacePaper");
     const c = run({ busy: true });
     ok("③ 模擬送出中:磚停用", c.flat.filter((n) => n.className === "cx-tile").every((n) => n.disabled));
     // replace-paper A 案:綁著模擬、自動下單正在跑、選了一家 → 主鈕正上方 cx.replacePaperRun;沒在跑(暫停、停了、不知道)、還在磚、驗證碼那一步、沒綁模擬都不出
@@ -248,7 +248,7 @@ function rest() {
         && ["halted", "dead", "unknown", "loading", "unconfirmed", "setup", "noaccount", null].every((h) => X.cxStopsRun(true, true, false, h) === false)
         && X.cxStopsRun(true, false, false, "running") === false && X.cxStopsRun(true, true, true, "running") === false && X.cxStopsRun(false, true, false, "running") === false
         && /^function cxModalPaint\(\) \{\n(?:  \/\/[^\n]*\n)?[^\n]*\$\("cx-stops"\)\.hidden = true;\n  if \(CXF\.venue === CAPITAL/.test(paint)
-        && /const stops = cxStopsRun\(CXF\.paperBound && !hl, picked, !!kc, envHeadState\(L\.st, Date\.now\(\)\)\);\n  \$\("cx-stops"\)\.hidden = !stops; \$\("cx-stops"\)\.textContent = stops \? t\("cx\.replacePaperRun"\) : "";/.test(paint)
+        && /const stops = cxStopsRun\(CXF\.paperBound && \(!hl \|\| paperHl === "replaced"\), picked, !!kc, envHeadState\(L\.st, Date\.now\(\)\)\);/.test(paint) && /\n  \$\("cx-stops"\)\.hidden = !stops; \$\("cx-stops"\)\.textContent = stops \? t\("cx\.replacePaperRun"\) : "";/.test(paint)
         && /<span class="del-where" id="cx-stops" hidden><\/span>/.test(read(path.join(R, "index.html")))); }
     // 頭列(稽核 v052 建議 7):標題已是「連接群益期貨／連接統一期貨」的那幾步傳 noName,只留「換一家」;綁著又不講名字 → 頭列整個不出
     const head = (venue, noName, bound) => { const d = run({}); d.C.CXF.venue = venue; d.C.CXF.bound = bound; const w = d.C.cxVenueField(d.L, noName), h = w.children[0];

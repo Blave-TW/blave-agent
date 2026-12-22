@@ -39,12 +39,12 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
       setInterval: (f) => { S.ticks.push(f); return 1; }, clearInterval: () => { S.stopped = true; }, envCloudKind: () => o.kind || "running", kcReady: (k) => /^\d{6}$/.test(k.code), kcFocus: () => {}, kcSay: () => "kc",
       kcNext: (_k, r) => (r.code === "KEY_CHANGE_VERIFY" ? { code: "", view: {} } : null), trAcctRefuse: (x) => (/ACCOUNT_LIMIT|SINGLE_ONLY|SAME_ACCOUNT|UPDATE_WORKSPACE/.test(String(x)) ? { code: x } : null),
       trAcctRefuseText: (r) => "acct:" + r.error, trAcctRefuseTrack: (r) => S.refuse.push(r.error), trSendError: (r, _k, env) => env + ":" + r.kind, LANG: "zh", trVenueIds: (r) => (r && r.ids) || [], trAcctVenue: (x) => String(x).replace(/__a\d+$/, ""), trAcctList: (r) => (r && r.list) || [],
-      PAPER: "paper", TR_ACCT_API: { ok: o.canAdd === undefined ? true : o.canAdd }, capIsWindows: (r, c) => (c.win === undefined ? null : c.win), trUbSay: t, trUbVenue: (v) => v,
+      PAPER: "paper", TR_ACCT_MAX: 5, trMulti: (r) => !!(r && r.list), TR_ACCT_API: { ok: o.canAdd === undefined ? true : o.canAdd }, capIsWindows: (r, c) => (c.win === undefined ? null : c.win), trUbSay: t, trUbVenue: (v) => v,
       cxAcctDone: (_L, a, _v, r) => S.done.push(["acct", a.kind, r.account]), cxConnected: () => S.done.push(["one"]), cxModalClose: () => S.done.push(["closed"]), trPaint: () => {}, trPollSoon: () => {},
     };
     env.L = { cx: { busy: false }, sig: {}, st: env.TR_BAGS.cloud.st, api: { tradeSend: async () => ({ ok: true }) } }; env.TR_BAGS.local = env.L; env.TR_BAGS.cloud.sig = {}; env.cxBag = () => env.L;
-    const names = Object.keys(env), body = [/const CX_HL_TEXT = \{[\s\S]*?\};/.exec(src)[0], /const CX_HL_REFUSED = .*;/.exec(src)[0], /const cxHlAccount = .*;/.exec(src)[0], /const cxHlHave = .*;/.exec(src)[0], /const HL_PAPER_BLOCKS = .*;/.exec(src)[0], /const cxHlOtherText = .*;/.exec(src)[0], ...["cxHlOther", "cxHlText", "cxConnectHl", "cxHlTick", "cxHlDone"].map(cut)].join("\n");
-    Object.assign(S, env, new Function(...names, body + "\nreturn { other: cxHlOther, go: cxConnectHl, tick: cxHlTick, text: cxHlText };")(...names.map((n) => env[n])));
+    const names = Object.keys(env), body = [/const CX_HL_TEXT = \{[\s\S]*?\};/.exec(src)[0], /const CX_HL_REFUSED = .*;/.exec(src)[0], /const cxHlAccount = .*;/.exec(src)[0], /const cxHlHave = .*;/.exec(src)[0], /const cxHlWin = .*;/.exec(src)[0], /const cxHlHeld = .*;/.exec(src)[0], /const cxHlOtherText = .*;/.exec(src)[0], ...["trAcctCanAddCloud", "trAcctCanAddLocal", "cxHlBeside", "cxHlOther", "cxHlText", "cxConnectHl", "cxHlTick", "cxHlDone"].map(cut)].join("\n");
+    Object.assign(S, env, new Function(...names, body + "\nreturn { other: cxHlOther, beside: cxHlBeside, go: cxConnectHl, tick: cxHlTick, text: cxHlText };")(...names.map((n) => env[n])));
     return S;
   };
   { const S = box(); await S.go(); ok("② 第一次綁送 new;成功後框停在等待", J(S.calls) === J([{ env: "local", account: "new" }]) && S.CXF.hl === true && S.ticks.length === 1);
@@ -52,17 +52,27 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     await S.tick(); ok("② 還在等:不動", S.CXF.hl === true && !S.done.length);
     S.state = { phase: "bound", account: "hyperliquid" }; await S.tick(); ok("② 綁好:關框、講已連接", J(S.done) === J([["one"]])); }
   { // 只能連一個帳戶、已經連著別的:按之前就講先解除哪一家
-    const who = (env, ids, o = {}) => { const S = box({ cxf: { env, ...o.cxf }, report: { ids, list: o.list }, canAdd: o.local }); S.L.st = { report: { ids, list: o.list }, cloud: o.cloud }; return S.other(); };
+    const who = (env, ids, o = {}) => { const S = box({ cxf: { env, ...o.cxf }, report: { ids, list: o.list }, canAdd: o.local }); S.L.st = { report: { ids, list: o.list, caps: o.caps }, cloud: o.cloud }; return o.beside ? S.beside() : S.other(); };
     const no = { multi_account: { can_add: false, reason: "MULTI_ACCOUNT_UNAVAILABLE" } }, yes = { multi_account: { can_add: true, reason: null } };
     ok("② 雲端:名單外已連別家就擋,帶那一家(真的優先於模擬);名單內、沒連過、到上限、還沒問到不擋", who("cloud", ["binance"], { cloud: no }) === "binance" && who("cloud", ["paper", "sinopac"], { cloud: no }) === "sinopac" && who("cloud", [], { cloud: no, list: [{ id: "okx__a2" }] }) === "okx"
       && who("cloud", ["binance"], { cloud: yes }) === null && who("cloud", [], { cloud: no }) === null && who("cloud", ["binance"], { cloud: { multi_account: { can_add: false, reason: "ACCOUNT_LIMIT" } } }) === null && who("cloud", ["binance"], {}) === null);
     ok("② Windows 雲端主機:連著任何一個(含模擬)都擋,名單內也一樣;第一次連不擋", who("cloud", ["paper"], { cloud: { ...yes, win: true } }) === "paper" && who("cloud", ["binance"], { cloud: { ...yes, win: true } }) === "binance" && who("cloud", [], { cloud: { ...yes, win: true } }) === null);
-    ok("② 這台電腦照帳號名單;還沒問到不擋;只連著模擬先算(等 Wei 裁)", who("local", ["binance"], { local: false }) === "binance" && who("local", ["binance"], { local: true }) === null && who("local", ["binance"], { local: null }) === null && who("local", ["paper"], { local: false }) === "paper" && who("cloud", ["paper"], { cloud: yes }) === null);
+    ok("② 這台電腦照帳號名單;還沒問到不擋;只連著模擬不算(連上時取代)", who("local", ["binance"], { local: false }) === "binance" && who("local", ["binance"], { local: true }) === null && who("local", ["binance"], { local: null }) === null && who("local", ["paper"], { local: false }) === null && who("cloud", ["paper"], { cloud: no }) === null && who("cloud", ["paper"], { cloud: yes }) === null);
+    const B = (env, o) => who(env, ["paper"], { ...o, beside: true }), caps = { accounts: 1 };
+    ok("② 模擬帳戶留不留得下來:能有第二個帳戶才算;名單外、Windows、下單程式還開不了、沒問到都當會被取代",
+      B("cloud", { cloud: yes }) === true && B("local", { local: true, caps }) === true
+      && [B("cloud", { cloud: no }), B("cloud", { cloud: { ...yes, win: true } }), B("cloud", {}), B("local", { local: false, caps }), B("local", { local: null, caps }), B("local", { local: true })].every((x) => x === false));
     ok("② 續期不擋", who("cloud", ["hyperliquid"], { cloud: no, cxf: { bound: true } }) === null && who("local", ["hyperliquid__a2"], { local: false, cxf: { bound: true, acct: { kind: "rekey", a: { id: "hyperliquid__a2" } } } }) === null);
     const S = box({ cxf: { env: "cloud" } }); S.L.st = { report: { ids: ["okx"] } }; const L = box(); L.L.st = { report: { ids: ["okx"] } };
     ok("② 按了才被擋也是同一句", S.text({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "binance" } }) === 'cx.hl.otherCloud{"name":"binance"}' && S.text({ code: "OTHER_ACCOUNT_BOUND", detail: {} }) === 'cx.hl.otherCloud{"name":"okx"}' && L.text({ code: "SINGLE_ONLY" }) === 'cx.hl.otherLocal{"name":"okx"}');
     ok("② 被模擬帳戶擋:另一句,兩個視角各一", S.text({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "paper" } }).startsWith("cx.hl.otherCloudPaper") && L.text({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "paper" } }).startsWith("cx.hl.otherLocalPaper"));
-    const m = cut("cxModalPaint"), tl = cut("cxTiles"), bd = cut("cxHlBody"); ok("② 框:鎖主鈕、訊息槽出那一句;連不上時不說模擬帳戶會留著", /\|\| behind \|\| !!other \|\|/.test(m) && m.includes('other ? cxHlOtherText(other) :') && tl.includes('t(HL_ON && !cxHlOther() ? "cx.replacePaperHl" : "cx.replacePaper")') && bd.includes('CXF.paperBound && !CXF.bound && !cxHlOther()')); }
+    const P = box(); P.L.st = { report: { ids: ["paper", "okx"] } }; ok("② 去簽名時綁了別家,綁定前被拒:講那一家(真的優先於模擬)、接去哪裡撤;讀不到是哪一家照帳戶那組",
+      P.text({ code: "SINGLE_ONLY", refused: true, name: "blave-1" }) === 'cx.hl.otherLocal{"name":"okx"}cx.hl.revokeAt{"name":"blave-1"}' && box().text({ code: "SINGLE_ONLY", refused: true }) === "acct:SINGLE_ONLY");
+    const m = cut("cxModalPaint"), tl = cut("cxTiles"); ok("② 框:鎖主鈕、訊息槽出那一句;磚:留得下來或擋著才說 Hyperliquid 除外", /\|\| behind \|\| !!other \|\|/.test(m) && m.includes('other ? cxHlOtherText(other) :') && tl.includes('t(HL_ON && (cxHlOther() || cxHlBeside()) ? "cx.replacePaperHl" : "cx.replacePaper")'));
+    const paper = (o) => { const E = { hl: o.hl !== false, picked: true, kc: null, other: o.other || null, L: { st: null }, CXF: { paperBound: o.paper !== false, bound: false }, cxHlBeside: () => !!o.beside, envHeadState: () => o.head || "halted" }, i = m.indexOf("const paperHl = "), j = m.indexOf("const cip = ");
+      return new Function(...Object.keys(E), cut("cxStopsRun") + m.slice(i, j) + "return [" + /cxHlBody\(box, L, (.*)\);/.exec(m)[1] + ", stops];")(...Object.values(E)).join(); };
+    ok("② 框裡講模擬帳戶:留得下來一句;會被取代照其他交易所那句,自動下單在跑時換成主鈕上方那句", paper({ beside: true, head: "running" }) === "cx.hl.paperStays,false" && paper({}) === "cx.replacePaper,false" && paper({ head: "running" }) === ",true"
+      && paper({ other: "paper", head: "running" }) === ",false" && paper({ paper: false, head: "running" }) === ",false" && paper({ hl: false, head: "running" }) === ",true"); }
   { // 真的 cxCloudBehind:主機太舊才叫人更新;還沒對這個人開放時更新沒有用,不講太舊
     const behind = (cloud, id = "hyperliquid") => new Function("TR_BAGS", /const CX_CLOUD_CFG_GATED = .*;/.exec(src)[0] + "\n" + /const cxCloudBehind = .*;/.exec(src)[0] + "\nreturn cxCloudBehind(" + J(id) + ");")({ cloud: { st: cloud === undefined ? null : { cloud } } });
     const H = (s, o) => behind({ config_supports_hyperliquid: s, hyperliquid_open: o });
