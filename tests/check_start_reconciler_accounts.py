@@ -25,6 +25,9 @@ logs its account and keeps a round marker open 2 s out of every 4.
      plan at once — the new account's reconciler starts in seconds, the file is removed, the others run on
  13  one account's reconciler killed by the hang watch (its record, then SIGKILL): only that account's loop starts
      the next one, with no "System restarted" notice; the others keep their pid
+ 14  a removed account's reconciler that never answers TERM is killed after STOP_STUCK_S (= hang_watch.HANG_STALL_S),
+     not before, not while its progress stamp still moves nor under an update hold; the others run on, and an
+     account added meanwhile starts right after
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
 """
@@ -64,6 +67,10 @@ def log(ev, **kw):
 
 
 def term(*a):
+    if os.path.exists(f"{d}/{acct}.stuck"):
+        log("ignored")   # stands for one stuck inside a C call: its handler never ends it, and it runs nothing more
+        while True:
+            time.sleep(1)
     log("term", in_round=os.path.exists(rnd), halt=os.path.exists(f"state/accounts/{acct}/HALT"))
     sys.exit(0)
 
@@ -100,12 +107,12 @@ def set_version(ws, v):
         f.write(v + "\n")
 
 
-def start(ws, recheck="1", path_first=None):
+def start(ws, recheck="1", path_first=None, **more):
     env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
     env.update({"PATH": (path_first + os.pathsep if path_first else "") + os.path.dirname(sys.executable)
                 + os.pathsep + os.environ["PATH"],
                 "BLAVE_AGENT_HOME": os.path.dirname(ws), "BLAVECLAW_HOME": os.path.dirname(ws),
-                "BLAVE_ACCOUNTS_RECHECK_S": recheck})
+                "BLAVE_ACCOUNTS_RECHECK_S": recheck, **more})
     out = open(os.path.join(os.path.dirname(ws), "watchdog.log"), "w")
     return subprocess.Popen(["bash", "manager/start_reconciler.sh"], cwd=ws, env=env, stdout=out, stderr=out)
 
@@ -288,6 +295,68 @@ check(ok and again and starts(ws, "binance") == 1 and starts(ws, "okx__a3") == 1
       {a: events(ws, a)[-2:] for a in ALL})
 check("[binance__a2] killed by the hang watch" in log, "13 …and no restart notice: the next reconciler sends its own", log[-400:])
 stop(p, ws, ALL)
+
+# 14. a removed account whose reconciler never answers TERM
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+import hang_watch  # noqa: E402
+with open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8") as f:
+    check('STOP_STUCK_S="${BLAVE_STOP_STUCK_S:-%d}"' % hang_watch.HANG_STALL_S in f.read(),
+          "14 the limit is the hang watch's own")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+A2_ROWS = "BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
+for case in ("folder gone", "progress", "hold"):
+    ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n" + A2_ROWS + "BYBIT__A4_API_KEY=A4\n"
+              "BYBIT__A4_SECRET_KEY=A4S\n", "stuck_" + case.split()[0])
+    set_version(ws, "1.1.200")
+    write_caps(ws, "1.1.200")
+    p = start(ws, BLAVE_STOP_STUCK_S="6")
+    ok = wait_for(lambda: running(ws, "binance") and running(ws, "binance__a2") and running(ws, "bybit__a4"))
+    pid = events(ws, "binance__a2")[-1]["pid"]
+    own = os.path.join(ws, "state", "accounts", "binance__a2")
+    open(os.path.join(ws, "state", "fake_rec", "binance__a2.stuck"), "w").close()
+    stamp, hold = os.path.join(own, "heartbeat", "reconciler_progress"), os.path.join(own, "execution", "hold")
+    os.makedirs(os.path.dirname(stamp), exist_ok=True)
+    with open(stamp, "w") as f:
+        json.dump({"pid": pid}, f)
+    if case == "hold":
+        open(hold, "w").close()
+        os.utime(stamp, (1, 1))
+    with open(os.path.join(ws, ".env"), "w") as f:   # a2 out, a new account in
+        f.write("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBYBIT__A4_API_KEY=A4\nBYBIT__A4_SECRET_KEY=A4S\n"
+                "OKX__A5_API_KEY=A5\nOKX__A5_SECRET_KEY=A5S\nOKX__A5_PASSPHRASE=A5P\n")
+    told = wait_for(lambda: events(ws, "binance__a2")[-1]["ev"] == "ignored", 40)
+    t0 = time.time()
+    if case == "folder gone":
+        shutil.rmtree(own, ignore_errors=True)
+        time.sleep(3)
+        check(ok and told and alive(pid), "14 not killed before the limit")
+    else:
+        while time.time() - t0 < 14:   # well past the limit
+            if case == "progress":
+                os.utime(stamp)
+            time.sleep(0.5)
+        check(ok and told and alive(pid), f"14 past the limit, not killed: {case}")
+        os.utime(stamp, (1, 1))
+        if case == "hold":
+            os.remove(hold)
+    dead = wait_for(lambda: not alive(pid), 30)
+    added = wait_for(lambda: running(ws, "okx__a5"), 30)
+    check(dead and added and starts(ws, "binance") == 1 and starts(ws, "bybit__a4") == 1 and running(ws, "binance")
+          and running(ws, "bybit__a4") and starts(ws, "binance__a2") == 1,
+          f"14 {case}: then killed, not started again; the others run on and the account added meanwhile starts",
+          (dead, added, {a: events(ws, a)[-2:] for a in ("binance", "binance__a2", "bybit__a4", "okx__a5")}))
+    if alive(pid):
+        os.kill(pid, signal.SIGKILL)
+    stop(p, ws, ["binance", "bybit__a4", "okx__a5"])
 
 # 2–5. three accounts
 # 8. the marker only ever lands by rename: `mv` refused here, so it must never appear
