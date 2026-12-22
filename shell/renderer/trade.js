@@ -4488,6 +4488,15 @@ function trSlotAlert(S, acct, text, want, press) {
 function trAcctSay(S, id) { return (S.acctErrs || {})[id || ""] || null; }
 // press = 按下那一則(trPauseProven 要看)
 function trAcctSaySet(S, id, text, want, press) { const m = S.acctErrs = S.acctErrs || {}; if (text) m[id || ""] = Object.assign({}, press, { text, want: want || null }); else delete m[id || ""]; }
+/* 上一趟暫停、平倉的 request_id 用過了沒(prev = 那一趟送出的時間)。暫停重送無害:之後有更新的回報就換。
+   平倉重送不是無害的(manager/flatten.py SINGLE-FLIGHT:群益第二次會反手開倉):看到那一次平倉做完了(last_flatten)、現在又在下單才換 */
+function trStopIdSpent(S, cmd, args, prev) {
+  const r = (S.st && S.st.report) || {}, c = (S.st && S.st.cloud) || {}, t0 = prev + (c.server_time > 0 && c.fetched_at > 0 ? c.server_time * 1000 - c.fetched_at : 0);
+  if (cmd === "halt") return c.reported_at * 1000 > t0;
+  if (cmd !== "close_all" || (r.halt && r.halt.halted)) return false;
+  const id = args && args.account, x = id ? trAcctList(r).find((a) => a.id === id) : r, f = x && x.last_flatten, m = f && f.done_at ? /^ca(\d{13})$/.exec(f.close_id || "") : null;
+  return !!m && Number(m[1]) > t0 && !(x.halt && x.halt.halted);
+}
 /* 送一個指令,順便管兩件事。
    ① **同一顆指令同時只飛一趟**(稽核 B-3):暫停側的鈕永遠可按,所以 ack 窗(最長 20 秒)之內按第二次是正常操作。
       那時 `reqIds` 還沒寫進去(要等第一趟回來),再送一次會鑄出**第二顆** request_id,api 的去重完全沒機會生效——
@@ -4500,9 +4509,8 @@ async function trSend(S, cmd, args, intent, stops) {
   const key = trSendKey(cmd, args);
   trStopMark(S, cmd, args);
   if (S.sending[key]) return S.sending[key];
-  // 上一趟之後有更新的回報了(這段時間可能停過、又從別處啟動):暫停、平倉換一顆新的 id;主機一次只跑一支平倉,多排一則不會平兩次(七-1)
-  const sentAt = Date.now(), cs = (S.st && S.st.cloud) || {}, prev = (S.reqAt || {})[key];
-  if (prev && (cmd === "halt" || cmd === "close_all") && cs.reported_at * 1000 > prev + (cs.server_time > 0 && cs.fetched_at > 0 ? cs.server_time * 1000 - cs.fetched_at : 0)) delete S.reqIds[key];
+  // 回應掉了的那一次可能已經執行、又從別處啟動:再沿用同一顆 api 不會排(七-1)
+  const sentAt = Date.now(), prev = (S.reqAt || {})[key]; if (prev && S.reqIds[key] && trStopIdSpent(S, cmd, args, prev)) delete S.reqIds[key];
   const flight = (async () => {
     const res = await S.api.tradeSend(cmd, args, S.reqIds[key] || null, intent || null, stops);
     /* 每一個雲端寫入都開窗,不只存金額:halt / resume / close_all 的結果一樣只出現在下一份報告裡,

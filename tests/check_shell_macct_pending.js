@@ -169,9 +169,16 @@ const J = JSON.stringify;
         let n = 0; const w = world({ env: "cloud", reply: (c) => (c === cmd ? { ok: false, error: "OFFLINE", kind: "undelivered", requestId: "RID" + ++n } : null) });
         await press(w, id, cmd); await w.tick(); chk(w); w.adv(5000);
         if (how.startsWith("看到停了")) { put(w, id, H(3000)); rep(w); chk(w); if (Object.keys(w.S.reqIds).length) off.push([id, cmd, how, "收句時沒清", w.S.reqIds]); }
-        if (how.endsWith("這台啟動")) { w.start(id); await w.tick(); } else if (how.endsWith("別處啟動")) { put(w, id, {}); rep(w); chk(w); }
+        if (how.endsWith("這台啟動")) { w.start(id); await w.tick(); } else if (how.endsWith("別處啟動")) { put(w, id, {}); if (cmd === "close_all") (id ? w.raw(id) : w.report).last_flatten = { close_id: "ca" + (T0 + 1000), done_at: T0 / 1000 + 3 }; rep(w); chk(w); }
         await press(w, id, cmd); await w.tick(); const rid = w.sent.filter((x) => x[0] === cmd).map((x) => x[2]); if (J(rid) !== J([null, how === "馬上重按" ? "RID1" : null])) off.push([id, cmd, how, rid]); }
       ok("七-1 暫停／平倉的回應掉了:停過、或又啟動過(這台、別處)之後再按用新的 request_id;馬上重按沿用同一顆", !off.length, off); }
+    // 平倉重送不是無害的(manager/flatten.py SINGLE-FLIGHT:群益會反手開倉):只有新回報、那次平倉還沒做完、還停著、或做完的是更早那一次,都沿用同一顆
+    { const off = []; for (const skew of [0, 3600]) for (const id of [null, "okx__a2"]) for (const [why, lf, halted, fresh] of [["只有新回報", null, false, false], ["還沒做完", { close_id: 1000, done_at: null }, false, false], ["做完了還停著", { close_id: 1000, done_at: 4 }, true, false], ["更早那一次", { close_id: -9000, done_at: -5 }, false, false], ["做完了又在下單", { close_id: 1000, done_at: 4 }, false, true]]) {
+        let n = 0; const w = world({ env: "cloud", reply: (c) => (c === "close_all" ? { ok: false, error: "OFFLINE", kind: "undelivered", requestId: "RID" + ++n } : null) }), clock = () => { w.st.cloud.server_time = w.now() / 1000 + skew; w.st.cloud.fetched_at = w.now(); };
+        clock(); await press(w, id, "close_all"); await w.tick(); w.adv(30000); clock(); w.report.reported_at = w.st.cloud.reported_at = w.now() / 1000 + skew; if (halted) put(w, id, { halted: true, source: "web", at: T0 / 1000 + skew + 1 });
+        if (lf) (id ? w.raw(id) : w.report).last_flatten = { close_id: "ca" + (T0 + skew * 1000 + lf.close_id), done_at: lf.done_at && T0 / 1000 + skew + lf.done_at };
+        await press(w, id, "close_all"); await w.tick(); const rid = w.sent.map((x) => x[2]); if (J(rid) !== J([null, fresh ? null : "RID1"])) off.push([why, id, skew, rid]); }
+      ok("七-1 平倉只有「那一次做完了、現在又在下單」才換新的 id,其他重按都沿用", !off.length, off); }
     // 整台啟動連帳戶的也清、帳戶啟動連整台的也清;別的帳戶的留著
     { const go = async (acct) => { const w = world({ env: "cloud" }); Object.assign(w.S.reqIds, { close_all: "W", "close_all|okx__a2": "A", "close_all|okx__a3": "B", halt: "H" }); w.start(acct); await w.tick(); return Object.keys(w.S.reqIds).sort(); }, g = [await go(null), await go("okx__a2")];
       ok("七-1 送啟動時清掉暫停側的 request_id:整台連每個帳戶,帳戶連整台、不碰別的帳戶", J(g) === J([[], ["close_all|okx__a3"]]), g); }

@@ -158,7 +158,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     ok("renderer 的 ENV_CLOUD_CMDS 與主行程的 CLOUD_SHIPPED 逐項相等", Array.isArray(shipped) && JSON.stringify(ENV_CLOUD_CMDS) === JSON.stringify(shipped)); }
   /* 冪等(契約 §4):沒排進佇列的失敗與 ack 逾時之後再按 = 同一個意圖 → 沿用上一趟那顆 request_id;
      被接受 / 被主機拒絕 = 這一顆用完了,下一次換新的。不沿用的話,「429 其實前一次已經進去了」會變成 close_all 跑兩次。 */
-  { eval(fn("trStopMark")); eval("async " + fn("trSend"));
+  { eval(fn("trStopMark")); eval(fn("trStopIdSpent")); eval("async " + fn("trSend"));
     const rids = [], bag = { reqIds: {}, sending: {}, api: { tradeSend: async (cmd, args, rid) => { rids.push(rid); return reply; } } };
     let reply = { ok: false, error: "RATE_LIMITED", kind: "undelivered", requestId: "R1" };
     await trSend(bag, "close_all", {}); await trSend(bag, "close_all", {});
