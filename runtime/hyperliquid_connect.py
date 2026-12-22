@@ -381,8 +381,8 @@ def _one_main(*addresses):
 def revoke_name(pub, account):
     """The name a revoke approves a throwaway address under (§3.9 E, audit VK-1): the API wallet that is to go — the
     last pending one that was refused or expired, or the one unbound or renewed away — never one in use. NO_ACCOUNT
-    when there is none, or when approving that name could replace a key bound or waiting here: nothing is revoked
-    rather than the wrong wallet. Names are per main address (every first bind is -a), so another account's key, or a
+    when there is none; WALLET_IN_USE when approving that name could replace a key bound or waiting here (the page must
+    not send the user to remove it on Hyperliquid): nothing is revoked rather than the wrong wallet. Names are per main address (every first bind is -a), so another account's key, or a
     new connect's ("new"), counts only under the same main address; one not on record counts as the same.
     The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
     possible again (audit hl-machine-026 P2-2). The next bind, refusal or unbind of the account replaces it."""
@@ -398,14 +398,14 @@ def revoke_name(pub, account):
             continue
         other = row.get("account")
         if other == account:
-            raise ValueError(f"NO_ACCOUNT: {name} is the API wallet {account} trades with now, or one waiting to be "
+            raise ValueError(f"WALLET_IN_USE: {name} is the API wallet {account} trades with now, or one waiting to be "
                              "approved — not revoked")
         its = _one_main(row.get("main"), row.get("wallet"), row.get("renew_main"))
         if main is None or its is None:
-            raise ValueError(f"NO_ACCOUNT: {name} is also the name of {other}'s API wallet and a main address is not on "
-                             "record, so they cannot be told apart — not revoked, remove it on Hyperliquid")
+            raise ValueError(f"WALLET_IN_USE: {name} is also the name of {other}'s API wallet and a main address is not on "
+                             "record, so they cannot be told apart — not revoked")
         if main == its:
-            raise ValueError(f"NO_ACCOUNT: {name} is {other}'s API wallet now, under the same main address — not revoked")
+            raise ValueError(f"WALLET_IN_USE: {name} is {other}'s API wallet now, under the same main address — not revoked")
     return name
 
 

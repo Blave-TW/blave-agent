@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 撤銷多一個代碼 `WALLET_IN_USE`(稽核 hl-web-026)**:要撤的名字跟正在用或等簽名的那把同名、或主地址不明分不出來時回它;`NO_ACCOUNT` 只剩「沒有東西要撤」。原本兩種都回 `NO_ACCOUNT`,頁面會叫人去 Hyperliquid 自己撤,可能撤到正在用的那把。api `KEYGEN_CODES` 要同批認得,不認得會變成 `UNKNOWN`。測試 `tests/check_hl_connect.py` R。
 - **Hyperliquid 新增連接看 `can_add`(Wei 12-22:名單外的人只能有一個交易所帳戶,先解除原本那家;稽核 hl-machine-026 P2-3)**:`hyperliquid_keygen` 與電腦版 `hyperliquid_local {op: "keygen"}` 多收布林 `can_add`(名單在 api,機器不存)。新增(`account: "new"`)而且已經有綁著的帳戶時,電腦版不是 `true`(含沒帶)就在產生錢包前回 `SINGLE_ONLY`;雲端 `false` 才拒,沒帶(舊 api)照原本的檢查。只綁模擬帳戶現在也算(Wei 未裁,改 `CAN_ADD_IGNORES`)。續期、第一次綁不受影響。api 與電腦版外殼要同批帶 `can_add`。測試 `tests/check_hl_connect.py` K、`tests/check_hl_local.py` L。
 - **Hyperliquid 撤銷(稽核 hl-machine-026 P2-1、P2-2、P3)**:撤銷授權的有效期 15 分鐘 → 2 小時(簽章頁讓人簽到 25 分鐘,原本後 10 分鐘簽的一送出就過期;Hyperliquid 的真正下限待測試網量)。第一次連接被拒後的〔撤銷〕沒簽可以再按:產生撤銷地址時不再清 `revocable["new"]`,新增綁成才清。續期等簽名時解除綁定,記的是綁著的那把,不是還沒簽的那把。測試 `tests/check_hl_connect.py` C、R、U。
 - **Hyperliquid 先連接、後撤銷不再註銷新的那把(稽核 hl-api-026 P2-1)**:解除後重新連接,新的暫存掛在帳戶 `new` 底下、名字多半跟舊的一樣;`revoke_name` 原本只看同一個帳戶 id 的暫存,照樣放行,兩頁都簽就把剛綁好的註銷。現在 `new` 底下有同名暫存也拒(`NO_ACCOUNT`)。機器上還有別家時,新的那把會變成另一個帳戶(`hyperliquid__aN`),所以 `hyperliquid_public.json` 的 `revocable` 改存 `{帳戶: {name, main}}`:別的帳戶(已綁或暫存)同名、同主地址就拒;主地址不同照放(第一次綁都叫 `-a`);任一邊主地址不明就拒,原因寫在 ack 的句子。舊格式(只有名字)讀得進來,當主地址不明。測試 `tests/check_hl_connect.py` C、R、U。
