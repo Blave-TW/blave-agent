@@ -212,7 +212,7 @@ check(r == ("ran", 0, None) and SNAPS[-1].get("ok") is True and SNAPS[-1].get("m
 r = run([T(2026, 11, 8, 10, 0)], disk={"ok": True, "equity": 5.0, "positions": [], "data_at": after_close - 3600})
 check(r == ("ran", 0, None) and SNAPS[-1].get("ok") is False, "…a read from before that close is not carried", SNAPS[-1:])
 # connected on a Sunday: no snapshot, only the 「確認登入」 reading made minutes ago
-PROBE = {"ok": True, "equity": 7.0, "positions": [], "data_at": after_close + 60, "read_at": after_close + 61, "test_mode": False}
+PROBE = {"ok": True, "equity": 7.0, "positions": [], "data_at": after_close + 60, "read_at": after_close + 61, "test_mode": False, "live": True}
 OLD = {"ok": True, "equity": 5.0, "positions": []}
 SUNDAY = [T(2026, 11, 8, 10, 0), T(2026, 11, 8, 10, 1)]
 
@@ -225,22 +225,26 @@ def sunday(probe, disk=None):
 r, sn = sunday(PROBE)
 check(r == ("ran", 0, None) and len(sn) == 2 and all(s["ok"] is True and s["equity"] == 7.0 and s["maintenance"] == "closed" for s in sn),
       "connected on Sunday: the 「確認登入」 reading is the first snapshot, no login", (r, sn))
-check(all("test_mode" not in s for s in sn), "…written without `test_mode`, like the worker's own", sn)
-# the file run_once itself writes, the production host answering test_mode False
-_resolve = pv.resolve
+check(all("test_mode" not in s and "live" not in s for s in sn), "…written without `test_mode` / `live`, like the worker's own", sn)
+r, sn = sunday(dict(PROBE, test_mode=None))
+check(all(s["ok"] is True for s in sn) and len(sn) == 2, "…whatever the broker's test_mode reads, short of a literal true: the login's own host decides", sn)
+# the file run_once itself writes on the production host
+_resolve, _live = pv.resolve, pv.live
+pv.live = lambda: True
 pv.resolve = lambda _ignored=None: dict(_resolve(), url="https://viploginm.pfctrade.com", live=True)
 _init, FakeUnitrade.__init__ = FakeUnitrade.__init__, lambda self: setattr(self, "test_mode", False)
 CLOCKS[:] = [T(2026, 11, 8, 9, 58)]
 with contextlib.redirect_stdout(io.StringIO()):
     rc = pw.run_once()
-pv.resolve, FakeUnitrade.__init__ = _resolve, _init
+pv.resolve, pv.live, FakeUnitrade.__init__ = _resolve, _live, _init
 real_probe = json.load(open(pw.PROBE_PATH, encoding="utf-8"))
 r, sn = sunday(real_probe)
 check(rc == 0 and r == ("ran", 0, None) and all(s["ok"] is True and s["data_at"] == real_probe["data_at"] for s in sn),
       "…the same with the file 「確認登入」 (run_once) writes", (rc, r, sn))
 for label, bad_probe in (("read before the last close", dict(PROBE, data_at=after_close - 3600)),
                          ("the test host's", dict(PROBE, test_mode=True)),
-                         ("no test_mode in it", {k: v for k, v in PROBE.items() if k != "test_mode"}),
+                         ("logged in on the test host", dict(PROBE, live=False)),
+                         ("no `live` in it (an older lib's)", {k: v for k, v in PROBE.items() if k != "live"}),
                          ("a failed one", dict(PROBE, ok=False))):
     r, sn = sunday(bad_probe)
     check(r == ("ran", 0, None) and sn and all(s["ok"] is False and s["waiting"] == "closed" for s in sn),
@@ -252,6 +256,17 @@ for label, snap_at, probe_, want in (("the 「確認登入」 reading is newer",
     r, sn = sunday(probe_, disk=dict(OLD, data_at=snap_at))
     check(r == ("ran", 0, None) and sn and all(s["ok"] is True and s["equity"] == want for s in sn),
           f"both on disk, {label}: equity {want:g} carried", (r, sn))
+# a change of account across a close: the old service re-read the old account until the close, after the new one's 「確認登入」
+A, B = {"account_fp": "a" * 16}, {"account_fp": "b" * 16}
+for label, snap_, probe_, want in (("the old account's snapshot is newer", dict(OLD, data_at=after_close + 90, **A), dict(PROBE, **B), 7.0),
+                                   ("the same account, the snapshot is newer", dict(OLD, data_at=after_close + 90, **A), dict(PROBE, **A), 5.0),
+                                   ("the other account's reading is the test host's", dict(OLD, data_at=after_close + 90, **A), dict(PROBE, live=False, **B), 5.0),
+                                   ("no fingerprint on the snapshot", dict(OLD, data_at=after_close + 90), dict(PROBE, **B), 5.0)):
+    r, sn = sunday(probe_, disk=snap_)
+    check(r == ("ran", 0, None) and sn and all(s["ok"] is True and s["equity"] == want for s in sn), f"two accounts on disk, {label}: equity {want:g} carried", (r, sn))
+r, sn = sunday(dict(PROBE, data_at=after_close - 3600, **B), disk=dict(OLD, data_at=after_close + 90, **A))
+check(r == ("ran", 0, None) and sn and all(s["ok"] is False and s["waiting"] == "closed" for s in sn),
+      "…the new account's reading is from before the close: nothing carried, never the old account's", (r, sn))
 # nothing to carry: the planned gap says when the next login is (the pages and _local_start read it)
 for at, label, nxt in ((T(2026, 11, 8, 10, 0), "closed", T(2026, 11, 9, 8, 30)), (T(2026, 11, 5, 14, 10), "closed", T(2026, 11, 5, 14, 45)),
                        (T(2026, 11, 5, 5, 40), "login", T(2026, 11, 5, 8, 30)), (T(2026, 11, 5, 6, 30), "account", T(2026, 11, 5, 8, 30))):

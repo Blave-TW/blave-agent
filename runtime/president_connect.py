@@ -413,8 +413,8 @@ def drop_vault(names=None):
 def _drop_readings():
     """Another account from here on: the old one's snapshot and 「確認登入」 reading go, or a worker started
     after hours would carry them as the new account's. Desktop: after its worker stopped (a live one
-    writes the snapshot back every minute); a cloud service may still do that once — the new account's
-    「確認登入」 reading is newer and wins (lib/president_worker._carried_snapshot)."""
+    writes the snapshot back every minute); a cloud service may still do that until the next close — the
+    other account's 「確認登入」 reading wins then (lib/president_worker._carried_snapshot)."""
     p = _paths()
     for path in (p["snapshot"], p["probe"]):
         try:

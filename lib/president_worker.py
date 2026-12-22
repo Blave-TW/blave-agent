@@ -179,25 +179,28 @@ def last_close(now=None):
 
 
 def _production_probe(probe):
-    """A 「確認登入」 reading (run_once) of the production host. `test_mode` is what 統一's login answer
-    says, written as is: only a literal false counts — the test host's reading is never the account's."""
-    return probe.get("test_mode") is False
+    """A 「確認登入」 reading (run_once) of the production host: `live` is the host this lib logged in to,
+    `test_mode` what 統一's login answer says — the test host's reading is never the account's."""
+    return probe.get("live") is True and probe.get("test_mode") is not True
 
 
 def _carried_snapshot():
     """The last reading on disk when it was made after the last close (the market has not moved it
     since): a worker started after hours carries it instead of logging in. The worker's own snapshot, or
-    the 「確認登入」 reading on a machine connected after hours, which has no snapshot yet; the newer one
-    — after a change of account that is the new account's."""
+    the 「確認登入」 reading on a machine connected after hours, which has no snapshot yet; the newer one.
+    Two accounts: only the 「確認登入」 one — a cloud service still running at a change of account re-reads
+    the old one every minute, so its snapshot can be the newer."""
     found = []
-    for path, usable in ((OUT_PATH, lambda snap: True), (PROBE_PATH, _production_probe)):
+    for path, usable in ((PROBE_PATH, _production_probe), (OUT_PATH, lambda snap: True)):
         try:
             snap = load_json(path, encoding="utf-8")
         except (OSError, ValueError):
             continue
-        if (isinstance(snap, dict) and snap.get("ok") and not snap.get("login_stopped") and usable(snap)
-                and float(snap.get("data_at") or 0) >= last_close().timestamp()):
-            found.append({k: v for k, v in snap.items() if k != "test_mode"})
+        if isinstance(snap, dict) and snap.get("ok") and not snap.get("login_stopped") and usable(snap):
+            found.append({k: v for k, v in snap.items() if k not in ("test_mode", "live")})
+    if len(found) == 2 and all(s.get("account_fp") for s in found) and found[0]["account_fp"] != found[1]["account_fp"]:
+        found.pop()
+    found = [s for s in found if float(s.get("data_at") or 0) >= last_close().timestamp()]
     return max(found, key=lambda snap: float(snap["data_at"]), default=None)
 
 
@@ -505,9 +508,10 @@ def run_once():
         if maintenance() == "account":
             # the login passes and the account cannot be read: the page would call that a wrong password
             raise president_vault.LoginError("MAINTENANCE")
+        live = president_vault.live()  # = resolve()'s, the host _login picks
         api, actno = _login(explicit=True)
         snap = read_account(api, actno)
-        _atomic_write(PROBE_PATH, dict(snap, read_at=time.time(), test_mode=api.test_mode))
+        _atomic_write(PROBE_PATH, dict(snap, read_at=time.time(), test_mode=api.test_mode, live=live))
         _log(f"probe ok equity={snap['equity']} margin_error={snap['margin_error']} "
              f"positions={[(r['productid'], r['net']) for r in snap['positions']]}")
         return 0
