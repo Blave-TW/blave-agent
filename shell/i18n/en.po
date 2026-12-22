@@ -11439,7 +11439,7 @@ msgid "cx.hl.go"
 msgstr "Connect with Wallet"
 
 msgid "cx.hl.wait"
-msgstr "Authorize with your wallet in the browser…"
+msgstr "Sign with your wallet on the authorization page…"
 
 msgid "cx.hl.reopen"
 msgstr "Reopen"
@@ -11448,7 +11448,7 @@ msgid "cx.hl.renew"
 msgstr "Renew"
 
 msgid "cx.hl.login"
-msgstr "Sign in to Blave to connect Hyperliquid."
+msgstr "Log in to Blave to connect Hyperliquid."
 
 msgid "cx.hl.closed"
 msgstr "Hyperliquid connections aren’t open yet."
@@ -11467,6 +11467,87 @@ msgstr "The signing account isn’t the one already connected."
 
 msgid "cx.hl.unknown"
 msgstr "Blave didn’t connect to this API wallet."
+
+msgid "cx.hl.renewGo"
+msgstr "Renew with Wallet"
+
+msgid "cx.hl.reconnect"
+msgstr "Reconnect"
+
+msgid "cx.hl.renewTitle"
+msgstr "Renew “{name}”"
+
+msgid "cx.hl.reconnectTitle"
+msgstr "Reconnect “{name}”"
+
+msgid "cx.hl.paperStays"
+msgstr "Strategies stay on the paper account."
+
+msgid "cx.hl.updCloud"
+msgstr "Update your cloud machine first to use Hyperliquid."
+
+msgid "cx.hl.updLocal"
+msgstr "Update Blave first to use Hyperliquid."
+
+msgid "cx.hl.noKey"
+msgstr "Your machine couldn’t create an API wallet. Connect again."
+
+msgid "cx.hl.same"
+msgstr "This Hyperliquid account is already connected to another account on this computer."
+
+msgid "cx.hl.noAccount"
+msgstr "This address has no Hyperliquid account yet. Deposit first, or switch to a funded account in your wallet."
+
+msgid "cx.hl.wallet"
+msgstr "The authorizing account isn’t the wallet connected on this page."
+
+msgid "cx.hl.revokeAt"
+msgstr "Revoke {name} on Hyperliquid’s API page."
+
+msgid "cx.hl.revokeFrom"
+msgstr "On Hyperliquid’s API page, revoke {name} from the account that authorized it."
+
+msgid "cx.replacePaperHl"
+msgstr "A real account replaces the paper account, except Hyperliquid."
+
+msgid "tr.hl.wallet"
+msgstr "API Wallet"
+
+msgid "tr.hl.until"
+msgstr "Expires {date}"
+
+msgid "tr.hl.left"
+msgstr "Days left: {n} · Expires {date}"
+
+msgid "tr.hl.untilUnknown"
+msgstr "Expiry unknown"
+
+msgid "tr.hl.gone"
+msgstr "No longer valid"
+
+msgid "tr.hl.goneTip"
+msgstr "It expired, or a new wallet with the same name replaced it on Hyperliquid"
+
+msgid "tr.hl.mainKey"
+msgstr "Main wallet key stored"
+
+msgid "tr.hl.foreign"
+msgstr "Not authorized by this account"
+
+msgid "tr.hl.plain"
+msgstr "Key stored in plain text"
+
+msgid "tr.hl.haltGone"
+msgstr "Your Hyperliquid API wallet is no longer valid. New orders and closes can’t go out."
+
+msgid "tr.hl.haltMainKey"
+msgstr "A main wallet key is stored. Blave didn’t trade with it. Treat it as leaked."
+
+msgid "tr.hl.haltForeign"
+msgstr "This account didn’t authorize the API wallet. New orders and closes can’t go out."
+
+msgid "tr.hl.haltPlain"
+msgstr "The API wallet’s key is stored in plain text. Blave didn’t trade with it."
 
 # Mac: no futures tiles; this line sits under the "Taiwan futures" label
 msgid "cx.macTw"

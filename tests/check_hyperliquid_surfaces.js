@@ -38,11 +38,11 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
       window: { blave: { hlConnect: async (a) => { S.calls.push(a); if (o.during) o.during(S, env); return S.replies.shift(); }, hlState: async () => S.state } },
       setInterval: (f) => { S.ticks.push(f); return 1; }, clearInterval: () => { S.stopped = true; }, envCloudKind: () => o.kind || "running", kcReady: (k) => /^\d{6}$/.test(k.code), kcFocus: () => {}, kcSay: () => "kc",
       kcNext: (_k, r) => (r.code === "KEY_CHANGE_VERIFY" ? { code: "", view: {} } : null), trAcctRefuse: (x) => (/ACCOUNT_LIMIT|SINGLE_ONLY|SAME_ACCOUNT|UPDATE_WORKSPACE/.test(String(x)) ? { code: x } : null),
-      trAcctRefuseText: (r) => "acct:" + r.error, trAcctRefuseTrack: (r) => S.refuse.push(r.error), trSendError: (r) => "cloud:" + r.error, trVenueIds: (r) => (r && r.ids) || [], trAcctVenue: (x) => String(x).replace(/__a\d+$/, ""), trAcctList: (r) => (r && r.list) || [],
+      trAcctRefuseText: (r) => "acct:" + r.error, trAcctRefuseTrack: (r) => S.refuse.push(r.error), trSendError: (r, _k, env) => env + ":" + r.kind, LANG: "zh", trVenueIds: (r) => (r && r.ids) || [], trAcctVenue: (x) => String(x).replace(/__a\d+$/, ""), trAcctList: (r) => (r && r.list) || [],
       cxAcctDone: (_L, a, _v, r) => S.done.push(["acct", a.kind, r.account]), cxConnected: () => S.done.push(["one"]), cxModalClose: () => S.done.push(["closed"]), trPaint: () => {}, trPollSoon: () => {},
     };
     env.L = { cx: { busy: false }, sig: {}, st: env.TR_BAGS.cloud.st, api: { tradeSend: async () => ({ ok: true }) } }; env.TR_BAGS.local = env.L; env.TR_BAGS.cloud.sig = {}; env.cxBag = () => env.L;
-    const names = Object.keys(env), body = [/const CX_HL_TEXT = \{[\s\S]*?\};/.exec(src)[0], /const cxHlAccount = .*;/.exec(src)[0], /const cxHlHave = .*;/.exec(src)[0], ...["cxHlText", "cxConnectHl", "cxHlTick", "cxHlDone"].map(cut)].join("\n");
+    const names = Object.keys(env), body = [/const CX_HL_TEXT = \{[\s\S]*?\};/.exec(src)[0], /const CX_HL_REFUSED = .*;/.exec(src)[0], /const cxHlAccount = .*;/.exec(src)[0], /const cxHlHave = .*;/.exec(src)[0], ...["cxHlText", "cxConnectHl", "cxHlTick", "cxHlDone"].map(cut)].join("\n");
     Object.assign(S, env, new Function(...names, body + "\nreturn { go: cxConnectHl, tick: cxHlTick, text: cxHlText };")(...names.map((n) => env[n])));
     return S;
   };
@@ -61,7 +61,44 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
   { const S = box({ cxf: { env: "cloud" }, kind: "stopped" }); await S.go(); ok("② 雲端主機沒在跑:不送", !S.calls.length); }
   { const S = box({ cxf: { env: "cloud" } }); await S.go(); await S.tick(); ok("② 雲端:回報還沒出現就等", S.CXF.hl && !S.done.length); S.L.st.report.ids = ["hyperliquid"]; await S.tick(); ok("② 雲端:回報出現就關框", J(S.done) === J([["closed"]])); }
   { const S = box(), named = ["NO_SEAL", "SEAL_UNAVAILABLE", "NO_LOGIN", "UNAVAILABLE", "MODE_UNSUPPORTED", "DAEMON_DOWN", "UPDATE_WORKSPACE"];
-    ok("② 有名字的碼都有句子,不出原碼", named.every((c) => !S.text({ code: c }).startsWith("cx.sendFail"))); }
-  { const keys = new Set([...src.matchAll(/"(cx\.hl\.\w+)"/g)].map((x) => x[1])); for (const l of ["zh", "en"]) { const po = read("shell/i18n/" + l + ".po"); ok("② 字串 " + l + " 都有", keys.size >= 12 && [...keys].every((k) => po.includes('msgid "' + k + '"')), [...keys].filter((k) => !po.includes('msgid "' + k + '"'))); } }
+    ok("② 有名字的碼都有句子,不出原碼", named.every((c) => /^(cx|sp|acct)\b/.test(S.text({ code: c })) && !S.text({ code: c }).includes(c)), named.map((c) => S.text({ code: c })));
+    const odd = ["UNKNOWN", "REPLACED", "NETWORK_MISMATCH", "BAD_ARGS", "BUSY", "OFFLINE", "UNKNOWN_RESULT", "AUDIT_UNAVAILABLE", "DEPLOY_LOCKED", "BAD_RESPONSE", "SOMETHING_NEW"];
+    ok("② 其他的碼(含沒見過的)也不出原碼;不知道送到沒的不說沒送到", ["local", "cloud"].every((e) => { S.CXF.env = e; return odd.every((c) => !S.text({ code: c }).includes(c)); }) && S.text({ code: "UNKNOWN_RESULT" }) === "cloud:unknown" && !/sendFail/.test(cut("cxHlText")));
+    S.CXF.env = "local"; const lo = S.text({ code: "UPDATE_WORKSPACE" }), lr = S.text({ code: "X", detail: { refused: "UPDATE_WORKSPACE" } }); S.CXF.env = "cloud";
+    ok("② 程式太舊:這台電腦講更新 Blave、雲端講更新雲端主機", lo === "cx.hl.updLocal" && lr === lo && S.text({ code: "UPDATE_WORKSPACE" }) === "cx.hl.updCloud"); }
+  { const S = box(), R = (code, name) => S.text({ code, refused: true, name });
+    ok("② 簽完被拒:原因後面接去哪裡撤;不是同一個錢包簽的要用授權的那個帳戶", R("NO_ACCOUNT", "blave-1") === 'cx.hl.noAccountcx.hl.revokeAt{"name":"blave-1"}' && R("WALLET_MISMATCH", "blave-1") === 'cx.hl.walletcx.hl.revokeFrom{"name":"blave-1"}'
+      && R("NEW_CODE", "blave-1").startsWith("cx.hl.unknowncx.hl.revokeAt") && R("SAME_ACCOUNT") === "cx.hl.same", R("NO_ACCOUNT", "blave-1"));
+    await S.go(); S.state = { phase: "refused", code: "WALLET_MISMATCH", name: "blave-9" }; await S.tick(); ok("② 被拒時主行程給的名字進了那一句", S.said.pop().includes("blave-9")); }
+  // ── ③ 錢包狀態、停單原因、續期／重新連接 ──
+  { const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")), P = new Function("t", "LANG", pure + "\nreturn { trHlWallet, trHlRe, trHlHalt, trHlTag, trHeadSimple, trHaltReasonBase, trErrToken, TR_HL_HALT, TR_REJECT_TEXT };")(t, "zh");
+    const D = 86400000, NOW = 1800000000000, rep = (w, x) => ({ venues: { hyperliquid: {} }, account: { venues: { hyperliquid: { ok: true, api_wallet: w } } }, ...x }), W = (c, u) => { const w = P.trHlWallet(rep({ agent_check: c, valid_until: u }), "hyperliquid", NOW); return w && [w.kind, w.days || 0].join(); };
+    ok("③ 錢包:超過 31 天灰、31 天內倒數(無條件進位)、過了就是失效、沒有日期不猜", W("ok", NOW + 31 * D + 1) === "ok,32" && W("ok", NOW + 31 * D) === "soon,31" && W("unknown", NOW + 1) === "soon,1" && W("ok", NOW) === "gone,0" && W("ok", null) === "unknown,0" && W("gone", NOW + 90 * D) === "gone,0" && W("foreign", null) === "foreign,0");
+    ok("③ 還沒讀過、不認得的狀態:不出那一列", P.trHlWallet({}, "hyperliquid", NOW) === null && W("whatever", NOW + D) === null);
+    const re = (w, x) => P.trHlRe(rep(w, x), "hyperliquid", NOW), H = (tag, id = "hyperliquid") => ({ halt: { halted: true, source: "portfolio", reason: "Hyperliquid (" + id + "): 中文原因 [" + tag + "]" } });
+    ok("③ 主錢包私鑰、別人授權、明文叫重新連接;到期、快到期叫續期", ["main_key", "foreign", "plain"].every((c) => re({ agent_check: c }) === true) && ["gone", "ok", "unknown"].every((c) => re({ agent_check: c }) === false));
+    ok("③ 讀帳還沒更新、停單原因先到也算;gone 是續期;講的是別的帳戶就不算", re(null, H("hl_main_key")) && !re(null, H("hl_agent_gone")) && !re(null, H("hl_main_key", "hyperliquid__a2")));
+    const ma = { trade_accounts: [{ id: "okx", halt: {} }, { id: "hyperliquid__a2", halt: H("hl_key_plain", "hyperliquid__a2").halt }] };
+    ok("③ 多帳戶:看那個帳戶自己的暫停", P.trHlRe(ma, "hyperliquid__a2", NOW) === true && P.trHlHalt(ma, "okx") === null);
+    for (const [tag, key] of Object.entries(P.TR_HL_HALT)) {
+      const r = rep(null, { ...H(tag), config: { amounts: { a: 5 }, exchanges: { a: "hyperliquid" } } }), s = P.trHaltReasonBase(r);
+      ok("③ 停單原因 " + tag + ":講那一句,不出標記與原文;拒單同一句", P.trHeadSimple(r, null) === null && s === key && P.trErrToken("[order_reject:key_permission] x [" + tag + "]") === tag && P.TR_REJECT_TEXT[tag] === key, s);
+    }
+    ok("③ 事件列也換成那一句", /note = trHlTag\(d\.reason\) \? t\(TR_HL_HALT\[trHlTag\(d\.reason\)\]\)/.test(src) && /if \(trHlTag\(halt\.reason\)\) body\.append/.test(src)); }
+  { // 清單列:錢包壞掉時讀帳就算失敗也給續期／重新連接,不給救不回來的〔重新測試〕;沒壞、讀帳失敗照舊〔重新測試〕
+    const rows = cut("trAcctRows"), i = rows.indexOf("const wallet = "), j = rows.indexOf("else if (tw && "), run = (w, halt, re, so, venue = "hyperliquid") => { const log = []; new Function("CX_VENUES", "a", "r", "trHlRe", "trHlHalt", "trHlWallet", "rekey", "so", "legacyRow", "tw", "TR", "btn", "cxHlOpen", "cxRetest", rows.slice(i, j).replace(/\s+$/, ""))(
+      { hyperliquid: { wallet: true }, okx: {} }, { id: venue, venue }, {}, () => re, () => halt, () => w, true, so, true, false, { cx: {} }, (k) => log.push(k), () => {}, () => {}); return log.join(); };
+    ok("③ 清單列的鈕", run({ kind: "gone" }, null, false, "fail") === "cx.hl.renew" && run(null, "hl_key_plain", true, "fail") === "cx.hl.reconnect" && run({ kind: "ok" }, null, false, "run") === "cx.hl.renew" && run({ kind: "ok" }, null, false, "fail") === "cx.retest" && run(null, null, false, "fail", "okx") === "cx.retest"); }
+  { // 頁首那顆鈕、直接送出:原文切出來跑
+    const btn = (r, o = {}) => { const act = { kids: [], insertBefore(b) { this.kids.push(b); } }, E = { trReport: () => r, trScopeHeadAcct: () => o.sc || null, trAcctList: (x) => x.trade_accounts || [], trVenueLabel: (v) => v, HL_ON: o.on !== false, trHlHalt: (x, id) => (o.halt && o.halt[id]) || null, trHlHaltId: () => o.id || null,
+        TR: { env: o.env || "local", pending: null, st: {} }, cxCloudBehind: () => !!o.behind, HYPERLIQUID: "hyperliquid", envCloudKind: () => o.kind || "running", $: (id) => (id === "tr-act" ? act : null), document: {}, trEl: () => ({ addEventListener() {} }), cxHlOpen() {}, trMulti: (x) => !!x.trade_accounts, trHlRe: () => !!o.re, t };
+      new Function(...Object.keys(E), cut("trPaintHlBtn") + "; trPaintHlBtn(" + J(o.state === undefined ? "halted" : o.state) + ");")(...Object.values(E)); return act.kids[0] || null; };
+    const one = { id: "hyperliquid", halt: { hyperliquid: "x" } }, ma = { trade_accounts: [{ id: "hyperliquid__a2" }] }, sc = { sc: { id: "hyperliquid__a2" }, halt: { hyperliquid__a2: "x" } };
+    ok("③ 頁首:失效出〔續期〕、其他三種〔重新連接〕", btn({}, one).textContent === "cx.hl.renew" && btn({}, { ...one, re: true }).textContent === "cx.hl.reconnect");
+    ok("③ 頁首:選了帳戶、整機在跑也出,帶那個帳戶", (btn(ma, { ...sc, state: "running" }) || {})._acct === ma.trade_accounts[0]);
+    ok("③ 頁首:別的原因、閘門關著、雲端主機太舊或沒在跑、收掉時都不出", [btn({}, { id: "hyperliquid" }), btn({}, { ...one, on: false }), btn({}, { ...one, env: "cloud", behind: true }), btn({}, { ...one, env: "cloud", kind: "stopped" }), btn(ma, { ...sc, state: null })].every((x) => x === null));
+    const open = (cxf, behind) => { const log = []; new Function("trAcctKeyOpen", "cxModalOpen", "$", "CXF", "HYPERLIQUID", "cxCloudBehind", "cxConnect", "log", cut("cxHlOpen") + "; cxHlOpen(null, null);")(() => log.push("acct"), () => log.push("open"), () => ({ hidden: false }), cxf, "hyperliquid", () => !!behind, () => log.push("go"), log); return log.join(); };
+    ok("③ 按〔續期〕開框就送;雲端主機太舊、框停在別家時不送", open({ env: "local", venue: "hyperliquid", bound: true }) === "open,go" && open({ env: "cloud", venue: "hyperliquid", bound: true }, true) === "open" && open({ env: "local", venue: "okx", bound: true }) === "open"); }
+  { const keys = new Set([...src.matchAll(/"((?:cx|tr)\.hl\.\w+)"/g)].map((x) => x[1])); for (const l of ["zh", "en"]) { const po = read("shell/i18n/" + l + ".po"); ok("② 字串 " + l + " 都有", keys.size >= 36 && [...keys].every((k) => po.includes('msgid "' + k + '"')), [...keys].filter((k) => !po.includes('msgid "' + k + '"'))); } }
   console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

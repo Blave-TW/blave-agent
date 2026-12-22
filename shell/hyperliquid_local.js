@@ -120,9 +120,10 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
   function refused(r) {
     if (r.code) return { code: r.code, detail: {} };
     if (r.status === 403 && r.body.error_code === "UNAVAILABLE") return { code: "UNAVAILABLE", detail: {} };
-    const i = require("./cloudcmd").interpret(r.res);
+    const { interpret, teamRefusal } = require("./cloudcmd"), i = interpret(r.res);
     if (i.gate) return { code: i.code, detail: i.gate };
-    return { code: i.code, detail: Object.assign({}, i.refused ? { refused: i.refused } : {}, i.machineState ? { machineState: i.machineState } : {}) };
+    const team = teamRefusal({ ok: false, error: i.code, lock: i.lock });
+    return { code: i.code, detail: Object.assign({}, team ? { team } : {}, i.refused ? { refused: i.refused } : {}, i.machineState ? { machineState: i.machineState } : {}) };
   }
   const answer = (r) => (r.status === 200 && PID_RE.test(String(r.body.pending_id)) && (r.body.network === "mainnet" || r.body.network === "testnet")
     ? { pid: r.body.pending_id, net: r.body.network } : null);
@@ -147,7 +148,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
       if (mine !== seq) return { code: "REPLACED", detail: {} };
       if (!r || !r.ok) return { code: codeOf(r), detail: {} };
       if (!goodAck(r.result)) return { code: "UNKNOWN", detail: {} };
-      f = flow = { account, ack: r.result, agent: r.result.agent_address, madeAt: now(), phase: "gate", code: null, pid: null, net: r.result.network, bound: null };
+      f = flow = { account, ack: r.result, agent: r.result.agent_address, madeAt: now(), phase: "gate", code: null, pid: null, net: r.result.network, name: r.result.agent_name, bound: null };
     }
     f.lang = lang;
     const a = f.ack, hl = (report() || {}).hl_addresses, left = a.expires_in - Math.floor((now() - f.madeAt) / 1000);
@@ -228,8 +229,8 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
   }
   // 〔重新打開〕:同一筆待簽,網址不變
   function reopen(env) { const f = env === "cloud" ? cloud : flow; if (!f || !f.pid || (env !== "cloud" && f.phase !== "waiting")) return false; page(f); return true; }
-  // 這台電腦那一條走到哪(雲端的結果在簽章頁與主機回報)。畫面拿得到的只有這幾個:沒有地址、pending_id
-  const state = () => (flow ? { phase: flow.phase === "gate" ? "idle" : flow.phase, code: flow.code, account: flow.bound } : { phase: "idle", code: null, account: null });
+  // 這台電腦那一條走到哪(雲端的結果在簽章頁與主機回報)。畫面拿得到的只有這幾個(name = API 錢包的名字,被拒時講要撤哪一把):沒有地址、pending_id
+  const state = () => (flow ? { phase: flow.phase === "gate" ? "idle" : flow.phase, code: flow.code, account: flow.bound, name: flow.name } : { phase: "idle", code: null, account: null });
 
   // ── daemon 重起後補交 ──
   // 回報的 hl_addresses.accounts → { agent: 帳戶 id }

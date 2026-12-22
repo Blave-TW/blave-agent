@@ -18,6 +18,8 @@ const web = fs.readFileSync(wsPath, "utf8"), desk = fs.readFileSync(path.join(__
 const cx = /const CX_VENUES = \{([\s\S]*?)\};/.exec(desk), other = /const TR_VENUE_CCY_OTHER = (?:\{([^}]*)\}|Object\.assign\(\{([^}]*)\}, ([A-Z_]+) \? \{([^}]*)\} : \{\}\));/.exec(desk);
 const dt = {};
 if (cx) for (const m of cx[1].matchAll(/(\w+): \{([^}]*)\}/g)) { const c = /ccy: "(\w+)"/.exec(m[2]); if (c) dt[m[1]] = c[1]; }
+// Hyperliquid 的列在閘門打開時才加進 CX_VENUES(HL_ON):幣別照那一行
+{ const h = /CX_VENUES\[HYPERLIQUID\] = \{[^}]*?ccy: "(\w+)"/.exec(desk); if (h) dt.hyperliquid = h[1]; }
 const otherFlag = other && other[3] ? new RegExp("^const " + other[3] + " = (true|false);", "m").exec(desk) : null;
 const otherSrc = !other ? "" : other[1] !== undefined ? other[1] : other[2] + (otherFlag && otherFlag[1] === "true" ? "," + other[4] : "");
 for (const m of otherSrc.matchAll(/(\w+): "(\w+)"/g)) dt[m[1]] = m[2];
@@ -26,7 +28,7 @@ ok("電腦版 TR_VENUE_CCY_OTHER 讀得到(旗標寫法的旗標也讀得到)", 
 const wa = web.indexOf("const CX_VENUES = ["), wb = web.indexOf("\n        ];\n", wa), wt = {};
 if (wa >= 0 && wb > wa) for (const m of web.slice(wa, wb).matchAll(/\{\s*id: "(\w+)"[^{}]*?ccy: "(\w+)"/g)) wt[m[1]] = m[2];
 const sorted = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
-ok("幣別對照表兩邊同一份(十二個帳戶)", Object.keys(dt).length === 12 && sorted(dt) === sorted(wt), sorted(dt) + " vs " + sorted(wt));
+ok("幣別對照表兩邊同一份(十三個帳戶)", Object.keys(dt).length === 13 && sorted(dt) === sorted(wt), sorted(dt) + " vs " + sorted(wt));
 // 連接框案一(spec connect-account-plan1 §3、§2-1):「到 X 建金鑰」的網址(keyUrl)兩邊同值、沒有的那家兩邊都沒有;交易所磚的順序兩邊一樣
 { const dk = {}, wk = {}, dOrd = cx ? [...cx[1].matchAll(/(\w+): \{([^}]*)\}/g)].map((m) => m[1]) : [];
   if (cx) for (const m of cx[1].matchAll(/(\w+): \{([^}]*)\}/g)) { const u = /keyUrl: "([^"]+)"/.exec(m[2]); dk[m[1]] = u ? u[1] : null; }
@@ -426,6 +428,18 @@ for (const lang of ["zh", "en"]) {
   const bad = Object.entries(BITGET_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || typeof wp[w] !== "string" || dp[d] !== wp[w]);
   ok(`Bitget 換帳戶類型的暫停句／清單／事件列 ${lang} 兩邊逐字一致(${Object.keys(BITGET_PAIRS).length} 句)`, bad.length === 0,
     bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+}
+// Hyperliquid:停單原因、API 錢包列、續期／重新連接、簽章頁也會出現的錯誤句(specs/hl-web-design-review-2026-12-22.md §3;spec hyperliquid-trading §12)
+const HL_PAIRS = { "tr.hl.haltGone": "workspace_hl_halt_gone", "tr.hl.haltMainKey": "workspace_hl_halt_main_key", "tr.hl.haltForeign": "workspace_hl_halt_foreign", "tr.hl.haltPlain": "workspace_hl_halt_plain",
+  "tr.hl.wallet": "workspace_hl_wallet", "tr.hl.untilUnknown": "workspace_hl_unknown", "tr.hl.gone": "workspace_hl_gone", "tr.hl.goneTip": "workspace_hl_gone_tip",
+  "tr.hl.mainKey": "workspace_hl_st_main_key", "tr.hl.foreign": "workspace_hl_st_foreign", "tr.hl.plain": "workspace_hl_st_plain",
+  "cx.hl.renew": "workspace_hl_renew", "cx.hl.reconnect": "workspace_hl_reconnect", "cx.hl.wait": "workspace_hl_wait", "cx.replacePaperHl": "workspace_hl_replace_paper", "cx.hl.paperStays": "workspace_hl_paper_stays",
+  "cx.hl.renewGo": "hlc_cta_renew", "cx.hl.updCloud": "hlc_keygen_update_ws", "cx.hl.updLocal": "hlc_keygen_update_local", "cx.hl.noKey": "hlc_keygen_unknown", "cx.hl.closed": "hlc_err_modes_closed",
+  "cx.hl.notMain": "hlc_refused_not_main", "cx.hl.mode": "hlc_refused_mode", "cx.hl.mainChanged": "hlc_refused_main_changed", "cx.hl.wallet": "hlc_refused_wallet", "cx.hl.unknown": "hlc_refused_unknown", "cx.hl.noAccount": "hlc_err_no_account" };
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  const bad = Object.entries(HL_PAIRS).filter(([d, w]) => !dp[d] || !wp[w] || dp[d] !== wp[w].replace(/'/g, "’"));   // 撇號兩邊各照自己的字串檔慣例
+  ok(`Hyperliquid 兩邊同一句 ${lang} 逐字一致(${Object.keys(HL_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
 // 已暫停時帳戶對不上(halt.unexplained;designer halt-unexplained-copy-review-2026-11-07 §一):頁首兩句與事件列兩句 zh / en 逐字一致,任一邊沒有就紅
 const UNX_PAIRS = { "tr.haltUnexplained": "workspace_pf_halt_unx", "tr.haltUnexplainedNosym": "workspace_pf_halt_unx_nosym",

@@ -119,6 +119,7 @@ const rigs = [];
     ok("4 機器在產生前拒收:只回代號,不打 api", J(r) === J({ code: "SINGLE_ONLY", detail: {} }) && !R.posts.length);
     R.keygenErr = "ValueError: something " + key("7"); ok("4 看不懂的錯:UNKNOWN,原句不外傳", J(await R.connect()) === J({ code: "UNKNOWN", detail: {} })); }
   { const R = rig(); R.status = () => ({ phase: "refused", code: "NOT_MAIN_ACCOUNT" }); await R.connect();
+    ok("4 被拒時畫面拿得到 API 錢包的名字、拿不到地址", await R.phase("refused") && typeof R.hl.state().name === "string" && !!R.hl.state().name && !/0x[0-9a-f]{40}/i.test(JSON.stringify(R.hl.state())), R.hl.state());
     ok("4 簽完被拒:代號到畫面、也回報", await R.phase("refused") && R.hl.state().code === "NOT_MAIN_ACCOUNT" && await until(() => R.posts.length === 2) && R.posts[1][1].phase === "refused" && R.posts[1][1].code === "NOT_MAIN_ACCOUNT"); }
   { const R = rig(); R.status = () => R.store(); R.stored = () => ({ ok: true, result: { phase: "refused", code: "SAME_ACCOUNT" } }); await R.connect(); await R.phase("refused");
     ok("4 存了才被拒:那一把丟掉", !Object.keys(R.keys()).length); }

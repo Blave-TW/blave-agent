@@ -11501,18 +11501,18 @@ msgstr "要用電腦瀏覽器的錢包擴充，例如 MetaMask、Rabby。"
 msgid "cx.hl.go"
 msgstr "用錢包連接"
 
-# 按了之後框停在這裡等(草稿待設計師:網頁稿是「在新分頁用錢包授權…」)
+# 按了之後框停在這裡等(跟網頁同一句)
 msgid "cx.hl.wait"
-msgstr "在瀏覽器用錢包授權…"
+msgstr "到授權頁用錢包簽名…"
 
 msgid "cx.hl.reopen"
 msgstr "重新打開"
 
-# 設定 › 帳戶那一列的鈕與框標題
+# 設定 › 帳戶那一列、頁首自動暫停原因旁的鈕
 msgid "cx.hl.renew"
 msgstr "續期"
 
-# 這台電腦沒登入 Blave(草稿待設計師):簽章頁要登入同一個帳號
+# 這台電腦沒登入 Blave:簽章頁要登入同一個帳號
 msgid "cx.hl.login"
 msgstr "先登入 Blave，才能連接 Hyperliquid。"
 
@@ -11534,6 +11534,98 @@ msgstr "簽名的帳戶不是原本連接的帳戶。"
 
 msgid "cx.hl.unknown"
 msgstr "Blave 沒有接上這把 API 錢包。"
+
+# 續期時的主鈕(web hlc_cta_renew)
+msgid "cx.hl.renewGo"
+msgstr "用錢包續期"
+
+# 存的是主錢包私鑰、不是這個帳戶授權的、明文:同一顆鈕改叫這個
+msgid "cx.hl.reconnect"
+msgstr "重新連接"
+
+# 框標題;單帳戶的 name = Hyperliquid
+msgid "cx.hl.renewTitle"
+msgstr "續期「{name}」"
+
+msgid "cx.hl.reconnectTitle"
+msgstr "重新連接「{name}」"
+
+# 已綁模擬、選了 Hyperliquid
+msgid "cx.hl.paperStays"
+msgstr "策略會留在模擬帳戶。"
+
+msgid "cx.hl.updCloud"
+msgstr "先更新雲端主機，才能用 Hyperliquid。"
+
+msgid "cx.hl.updLocal"
+msgstr "先更新 Blave，才能用 Hyperliquid。"
+
+msgid "cx.hl.noKey"
+msgstr "主機沒能產生 API 錢包，請重新連接。"
+
+# web hlc_refused_same,「主機」換成「電腦」
+msgid "cx.hl.same"
+msgstr "這個 Hyperliquid 帳戶已連在這台電腦的另一個帳戶。"
+
+# web hlc_err_no_account
+msgid "cx.hl.noAccount"
+msgstr "這個地址在 Hyperliquid 還沒有帳戶。先入金，或在錢包換成已入金的帳戶。"
+
+# web hlc_refused_wallet
+msgid "cx.hl.wallet"
+msgstr "授權的帳戶不是這頁連接的錢包。"
+
+# 接在被拒的原因後面;name = API 錢包的名字
+msgid "cx.hl.revokeAt"
+msgstr "到 Hyperliquid 的 API 頁撤銷 {name}。"
+
+msgid "cx.hl.revokeFrom"
+msgstr "到 Hyperliquid 的 API 頁，用授權的那個帳戶撤銷 {name}。"
+
+# Hyperliquid 磚有出時取代 cx.replacePaper
+msgid "cx.replacePaperHl"
+msgstr "連上真實帳戶會取代模擬帳戶，Hyperliquid 除外。"
+
+# 設定 › 帳戶那一行(web workspace_hl_*)
+msgid "tr.hl.wallet"
+msgstr "API 錢包"
+
+msgid "tr.hl.until"
+msgstr "{date} 到期"
+
+msgid "tr.hl.left"
+msgstr "剩 {n} 天 · {date} 到期"
+
+msgid "tr.hl.untilUnknown"
+msgstr "到期日未知"
+
+msgid "tr.hl.gone"
+msgstr "已失效"
+
+msgid "tr.hl.goneTip"
+msgstr "到期，或在 Hyperliquid 換了同名的新錢包"
+
+msgid "tr.hl.mainKey"
+msgstr "存的是主錢包私鑰"
+
+msgid "tr.hl.foreign"
+msgstr "不是這個帳戶授權的"
+
+msgid "tr.hl.plain"
+msgstr "私鑰以明文存放"
+
+# 自動暫停的原因,跟網頁同一句;旁邊接〔續期〕或〔重新連接〕
+msgid "tr.hl.haltGone"
+msgstr "Hyperliquid 的 API 錢包已失效，新單與平倉都送不出去。"
+
+msgid "tr.hl.haltMainKey"
+msgstr "存的是主錢包私鑰，Blave 沒有用它下單。請把它當作已外洩。"
+
+msgid "tr.hl.haltForeign"
+msgstr "API 錢包不是這個帳戶授權的，新單與平倉都送不出去。"
+
+msgid "tr.hl.haltPlain"
+msgstr "API 錢包的私鑰以明文存放，Blave 沒有用它下單。"
 
 # Mac 不出期貨磚,「台灣期貨」標籤下這一句,後面接文字鈕 cx.macTwGo(spec p3-0160 §11)
 msgid "cx.macTw"
