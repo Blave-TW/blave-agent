@@ -787,7 +787,7 @@ def _bound(env):
 def _venues(env):
     # an asleep venue has nothing to flatten, and its refusal must not fail the sweep of the venue that is
     # the TW brokers last: their SDK logins and fill reports are the slow ones, and in one process nothing cuts them short
-    vids = sorted(set(_bound(env)) - _asleep(), key=lambda v: (bool(venue_traits.has(v, "hand_wired")), v))
+    vids = sorted(set(_bound(env)) - _asleep(), key=lambda v: (bool(venue_traits.has(venue_of(v), "hand_wired")), v))
     # a flatten for one exchange account: its venue is named by the account id, the key its book has
     # (lib.portfolio.book_venue) — every venue lib / trait lookup here takes venue_traits.venue_of
     account = os.environ.get("BLAVE_ACCOUNT")
