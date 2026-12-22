@@ -540,6 +540,10 @@ for can_add, want in ((False, {"phase": "refused", "code": "SINGLE_ONLY", "accou
     cl._accounts_platform_open = _open
     check(r == want and "OKX_API_KEY" in env_lines() and (AW in hc._LOCAL["vault"]["keys"]) == can_add
           and "HYPERLIQUID_SECRET_KEY" not in env_lines(), f"W can_add {can_add}, OKX bound meanwhile → {want['phase']}", r)
+    if not can_add:
+        with open(PUBLIC) as fh:
+            got = json.load(fh)["revocable"].get("new")
+        check(isinstance(got, dict) and str(got.get("name")).startswith("blave-"), "W …the approved wallet's name stays on record", got)
 
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
