@@ -485,6 +485,35 @@ try:
           f"park lock held elsewhere: the round sends nothing and ends after the timeout ({n} orders, {dt:.1f}s)")
 except Exception as e:
     check(False, f"park lock held elsewhere: the round raised {type(e).__name__}: {e}")
+import logging  # noqa: E402
+
+
+class Lines(logging.Handler):
+    def emit(self, r):
+        LINES.append((r.levelname, r.getMessage()))
+
+
+def lock_line():
+    """The level the round logs the held lock at."""
+    LINES.clear()
+    logging.getLogger().addHandler(tap)
+    try:
+        assert portfolio._settle_parked() is None
+    finally:
+        logging.getLogger().removeHandler(tap)
+    return [lv for lv, m in LINES if "held by another process" in m]
+
+
+LINES, tap, level = [], Lines(), logging.getLogger().level
+logging.getLogger().setLevel(logging.INFO)
+wait_s, unconfirmed._locked.__wrapped__.__defaults__ = unconfirmed._locked.__wrapped__.__defaults__, (0.2,)
+got = [lock_line()]
+guard.trip_halt("test", "user")
+got.append(lock_line())
+guard.clear_halt("test")
+unconfirmed._locked.__wrapped__.__defaults__ = wait_s
+logging.getLogger().setLevel(level)
+check(got == [["ERROR"], ["INFO"]], f"the lock held while paused (a close-all makes way for itself): INFO; while trading: ERROR ({got})")
 holder.kill()
 holder.wait()
 

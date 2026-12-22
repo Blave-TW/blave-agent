@@ -929,7 +929,9 @@ def _settle_parked(query=None, now=None, cancel=None):
     try:
         rows = _unconfirmed.load()
     except _unconfirmed.ParkUnreadable as e:
-        logging.error(f"[reconcile] {e} — no orders this round")
+        # a running close-all holds the lock and has paused trading first: this round has nothing to send
+        busy = guard.halted() and isinstance(e, getattr(_unconfirmed, "ParkBusy", ()))
+        (logging.info if busy else logging.error)(f"[reconcile] {e} — no orders this round")
         return None
     if not rows:
         return {k: float('inf') for k in waiting}
