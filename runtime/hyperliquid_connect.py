@@ -62,7 +62,7 @@ FINAL_REFUSALS = frozenset(("SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTE
                             "NO_ACCOUNT", "SINGLE_ONLY", "ACCOUNT_LIMIT", "ONE_PER_MACHINE", "OS_UNSUPPORTED",
                             "BAD_NAME", "USE_CONNECT_FLOW", "INCOMPLETE_PAIR", "BAD_FORMAT", "UPDATE_WORKSPACE",
                             "UPDATE_APP"))
-REFUSED_CODES = ("NO_ACCOUNT", "SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
+REFUSED_CODES = ("NO_ACCOUNT", "SINGLE_ONLY", "SAME_ACCOUNT", "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "MAIN_CHANGED", "WALLET_MISMATCH", "UNKNOWN")
 USE_CONNECT_FLOW = ("USE_CONNECT_FLOW: Hyperliquid 只能從連接框的〔用錢包連接〕綁定,沒有儲存 "
                     "(Hyperliquid binds through its connect flow only — not saved)")
 _ADDR_RE = re.compile(r"0x[0-9a-f]{40}")
@@ -120,6 +120,137 @@ def read_public():
 
 def _local():
     return os.environ.get("BLAVE_AGENT_LOCAL") == "1"
+
+
+_ENV_KEY_RE = re.compile(r"(HYPERLIQUID(?:__A[0-9]{1,3})?)_(API_KEY|SECRET_KEY)", re.IGNORECASE)
+
+
+def _broken(which):
+    """The bytes of the "public" or "vault" file when it was read and is not a JSON object; None when it is one, is
+    not there, or did not read this time (in use, permissions: never touched for that)."""
+    try:
+        data = atomic_file.read_bytes(_paths()[which])
+    except OSError:
+        return None
+    try:
+        return None if isinstance(json.loads(data.decode("utf-8")), dict) else data
+    except ValueError:
+        return data
+
+
+def _aside(path):
+    """A free name beside `path` for a broken file; the caller holds .env.lock, so no other writer takes it."""
+    base = f"{path}.corrupt-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(_now()))}"
+    name, n = base, 1
+    while os.path.lexists(name):
+        n += 1
+        name = f"{base}-{n}"
+    return name
+
+
+def _bound_rows():
+    """{agent: row} of every Hyperliquid account .env binds by a marker; the name and expiry are not in .env."""
+    text = atomic_file.read_bytes(os.path.join(os.path.dirname(_paths()["lock"]), ".env")).decode("utf-8", "replace")
+    pairs = {}
+    for line in text.splitlines():
+        k, _, v = line.partition("=")
+        m = _ENV_KEY_RE.fullmatch(k.strip())
+        if m:
+            pairs.setdefault(m.group(1).lower(), {})[m.group(2).upper()] = v.strip().strip("'\"").lower()
+    return {p["SECRET_KEY"][6:]: {"account": a, "main": _one_main(p.get("API_KEY")), "name": None, "valid_until": None}
+            for a, p in pairs.items()
+            if p.get("SECRET_KEY", "").startswith("vault:") and _ADDR_RE.fullmatch(p["SECRET_KEY"][6:])}
+
+
+def can_close(account):
+    """Whether .env binds this account by an API wallet: a plain key, and the main wallet's own, sign nothing
+    (lib/hl_sign), so no close can go out. Raises when .env cannot be read."""
+    return any(r["account"] == account and agent != r["main"] for agent, r in _bound_rows().items())
+
+
+def repair_public():
+    """A public file that is there but not a JSON object (a power cut, an edit by hand) stops every Hyperliquid account
+    here from signing, with no pause and no notice, and a renewal too: it is replaced by one built from .env, each
+    bound account's row and this process's network, so a key still in the store signs again without a renewal. The
+    broken file stays beside it. Lost with it: the short code, `retired`, `revocable`, connects waiting for a signature.
+    Raises when .env does not read or a write fails: nothing is replaced."""
+    if _broken("public") is None:
+        return False
+    cl = _cl()
+    path = _paths()["public"]
+    with cl._env_lock():
+        data = _broken("public")   # again under the lock: another writer may have replaced it
+        if data is None:
+            return False
+        pub = {"v": 1, "keys": _bound_rows(), "pending": {}, "retired": [], "network": network()}
+        _short(pub)
+        with os.fdopen(os.open(_aside(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600),
+                       "wb") as f:
+            f.write(data)
+        _write(path, pub, False)   # replaced, never missing in between: no file is not a broken one
+    cl._log(f"hyperliquid public file was not a JSON object ({len(data)} bytes): kept aside, rebuilt from .env with "
+            f"{len(pub['keys'])} account(s)")
+    if _LOCAL["on_secrets"] and _LOCAL["vault"]["keys"]:
+        try:   # a reconciler started meanwhile got no key: which one is its account's is in this file
+            _LOCAL["on_secrets"](None)
+        except Exception as e:
+            cl._log(f"hyperliquid reconciler respawn failed ({type(e).__name__})")
+    return True
+
+
+def set_aside_vault():
+    """The key file is there but is not a JSON object: none of its keys can be used, and no key can be made. Renamed
+    (never over an earlier one, still for the machine only), so the next key starts a new file; every other account
+    whose key was in it renews too. Only the user's renewal or connect calls this. Raises when it could not."""
+    if _local() or _broken("vault") is None:
+        return
+    cl = _cl()
+    path = _paths()["vault"]
+    with cl._env_lock():
+        if _broken("vault") is None:
+            return
+        if os.name != "nt":
+            os.chmod(path, 0o600)
+        cl._env_acl(path)
+        atomic_file.replace_retry(path, _aside(path))
+    cl._log("hyperliquid key file was not a JSON object: set aside, a new one starts")
+
+
+def drop_set_aside(unbound=False):
+    """The key files set aside may hold whole keys: deleted once nothing here could need them, every account .env
+    binds having its key in the store (or none bound). `unbound` (an unbind or an eviction): with no account left, a
+    broken key file nobody set aside goes too. Never raises."""
+    if _local():
+        return
+    cl = _cl()
+    path = _paths()["vault"]
+    prefix = os.path.basename(path) + ".corrupt-"
+    try:
+        if not (unbound and _broken("vault") is not None) and not any(n.startswith(prefix) for n in os.listdir(_paths()["cred"])):
+            return
+        with cl._env_lock():
+            bound = set(_bound_rows())
+            broken = _broken("vault") is not None
+            keys = {} if broken else _read_vault()["keys"]
+            if not bound <= {a for a, v in keys.items() if isinstance(v, dict) and isinstance(v.get("secret"), str)}:
+                return
+            for n in os.listdir(_paths()["cred"]):
+                if n.startswith(prefix):
+                    os.remove(os.path.join(_paths()["cred"], n))
+            if unbound and broken:   # bound is empty here
+                os.remove(path)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        cl._log(f"hyperliquid key files set aside not deleted ({type(e).__name__})")
+
+
+def _repair():
+    """repair_public, never raising: what follows reads the file and refuses by itself."""
+    try:
+        repair_public()
+    except Exception as e:
+        _cl()._log(f"hyperliquid public file not rebuilt ({type(e).__name__})")
 
 
 def _read_vault():
@@ -337,23 +468,48 @@ def _bound_main(account):
     return None
 
 
-# exchanges whose account does not count as "one already here" for can_add. Wei has not ruled on paper: {"paper"} here
-# lets a machine with only the paper account add Hyperliquid beside it.
-CAN_ADD_IGNORES = frozenset()
+# exchanges whose account a user off the list need not unbind first: on a Linux cloud machine that holds nothing else,
+# Hyperliquid takes its place (Wei 2026-12-22)
+CAN_ADD_IGNORES = frozenset(("paper",))
+
+
+def _admit_add(bound, can_add):
+    """A new connect where `bound` accounts are: False = it is added beside them (the api said this user may hold
+    several; or there is none), True = it takes the place of the paper account, SINGLE_ONLY otherwise. Asked before the
+    key is made and again before .env is written: what is bound may have changed while the user was at the signing page
+    (audit hl-api-026 P2-4)."""
+    cl = _cl()
+    if can_add is True or not bound:
+        return False
+    if {cl.venue_traits.venue_of(a) for a in bound} <= CAN_ADD_IGNORES and not _local() and cl._accounts_platform_open() \
+            and not cl._multi_account():
+        return True
+    raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
+
+
+def admit_commit(agent, bound, evicting=False):
+    """command_listener's flagged commit of a new account, `bound` = the accounts it would sit beside: True = it
+    replaces them (_admit_add). `evicting` = the write is about to take them out: only when that is what it does; one
+    bound since the commit looked stays, and the next look starts over."""
+    meta = read_public()["pending"].get(agent)
+    if not isinstance(meta, dict) or meta.get("account") != "new":
+        return False
+    replaces = _admit_add(bound, meta.get("can_add"))
+    if evicting and bound and not replaces:
+        raise ValueError("UNKNOWN: another exchange was bound just now — not saved this time")
+    return replaces
 
 
 def _precheck(account, can_add=None):
     """The bind's refusals a machine can tell before a key exists (§3.9 B), so nothing is left on chain. Returns the
     main address a renewal must keep (None for a new account). `can_add`: the api says this user may hold more than
-    one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one). Only true
-    passes; not there = no."""
+    one exchange account (its list, never kept here; Wei 2026-12-22: the others unbind the first one, unless it is the
+    paper account, which this one replaces). Only true passes; not there = no."""
     cl = _cl()
     rows = cl._account_rows()
     bound = {a for a, r in rows.items() if r.get("bound")}
     if account == "new":
-        if can_add is not True and {a for a in bound if cl.venue_traits.venue_of(a) not in CAN_ADD_IGNORES}:
-            raise ValueError("SINGLE_ONLY: this user keeps one exchange account — unbind the one here first")
-        if bound:
+        if bound and not _admit_add(bound, can_add):
             if not cl._accounts_platform_open():
                 raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
             why = cl._new_account_refusal(HL, rows)
@@ -379,39 +535,46 @@ def _one_main(*addresses):
 
 def revoke_name(pub, account):
     """The name a revoke approves a throwaway address under (§3.9 E, audit VK-1): the API wallet that is to go — the
-    last pending one that was refused or expired, or the one unbound or renewed away — never one in use. NO_ACCOUNT
-    when there is none; WALLET_IN_USE when approving that name could replace a key bound or waiting here (the page must
-    not send the user to remove it on Hyperliquid): nothing is revoked rather than the wrong wallet. Names are per main address (every first bind is -a), so another account's key, or a
-    new connect's ("new"), counts only under the same main address; one not on record counts as the same.
+    last pending one that was refused or expired, or the one unbound or renewed away — never one in use.
+    WALLET_IN_USE when a key bound or waiting here could be that wallet: nothing is revoked, and the page must not send
+    the user to remove it on Hyperliquid. NO_ACCOUNT, which does send them there, only when none here can be it.
+    Names are per main address (every first bind is -a), so another account's key, or a new connect's ("new"), counts
+    only under the same main address; one not on record counts as the same, and with no name on record any key does
+    (audit hl-web-026 R3-1). A bound key without a name (a rebuilt public file) was made under another short code: a
+    name recorded since is not its.
     The record stays after a revoke keygen: whether the user signed is not known here, and one left unsigned must be
     possible again (audit hl-machine-026 P2-2). The next bind, refusal or unbind of the account replaces it."""
     rec = (pub.get("revocable") or {}).get(account)
     if isinstance(rec, str):   # before the main address was kept
         rec = {"name": rec}
-    name = rec.get("name") if isinstance(rec, dict) else None
-    if not isinstance(name, str) or not name:
-        raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
+    rec = rec if isinstance(rec, dict) else {}
+    name = rec.get("name") if isinstance(rec.get("name"), str) and rec["name"] else None
     main = _one_main(rec.get("main"))
+    what = name or f"the wallet {account} had (its name is not on record)"
     for row in [*pub["keys"].values(), *pub["pending"].values()]:
-        if not isinstance(row, dict) or row.get("name") != name:
+        if not isinstance(row, dict) or name and row.get("name") != name:
             continue
         other = row.get("account")
         if other == account:
-            raise ValueError(f"WALLET_IN_USE: {name} is the API wallet {account} trades with now, or one waiting to be "
+            raise ValueError(f"WALLET_IN_USE: {what} may be the API wallet {account} trades with now, or one waiting to be "
                              "approved — not revoked")
         its = _one_main(row.get("main"), row.get("wallet"), row.get("renew_main"))
         if main is None or its is None:
-            raise ValueError(f"WALLET_IN_USE: {name} is also the name of {other}'s API wallet and a main address is not on "
+            raise ValueError(f"WALLET_IN_USE: {what} may be {other}'s API wallet: a main address is not on "
                              "record, so they cannot be told apart — not revoked")
         if main == its:
-            raise ValueError(f"WALLET_IN_USE: {name} is {other}'s API wallet now, under the same main address — not revoked")
+            raise ValueError(f"WALLET_IN_USE: {what} may be {other}'s API wallet now, under the same main address — not revoked")
+    if name is None:
+        raise ValueError(f"NO_ACCOUNT: no API wallet of {account} is waiting to be revoked here")
     return name
 
 
 def _mark_revocable(pub, account, name, *mains):
-    """`mains`: every main address known for that wallet; kept only when they agree (_one_main)."""
-    if isinstance(account, str) and isinstance(name, str) and name:
-        pub["revocable"] = dict(pub.get("revocable") or {}, **{account: {"name": name, "main": _one_main(*mains)}})
+    """`mains`: every main address known for that wallet; kept only when they agree (_one_main). A name not known (a
+    rebuilt public file) is kept as null: its main address still tells it from the keys in use."""
+    if isinstance(account, str):
+        pub["revocable"] = dict(pub.get("revocable") or {},
+                                **{account: {"name": name if isinstance(name, str) and name else None, "main": _one_main(*mains)}})
 
 
 def keygen(args, cmd_id):
@@ -432,6 +595,7 @@ def keygen(args, cmd_id):
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the credential store yet — update blave "
                          "agent first")
     renew_main = _precheck(account, can_add) if purpose == "bind" else None
+    _repair()
     pub = read_public()
     if purpose == "revoke":
         name = revoke_name(pub, account)
@@ -439,6 +603,11 @@ def keygen(args, cmd_id):
         mine = [(a, p) for a, p in pub["pending"].items() if p.get("account") == account]
         if any(not isinstance(p.get("issued_at"), int) or issued <= p["issued_at"] for _, p in mine):
             raise ValueError("EXPIRED: a newer connect for this account is already waiting")
+        try:
+            set_aside_vault()
+        except Exception as e:
+            raise ValueError(f"UNKNOWN: the key file is broken and could not be set aside ({type(e).__name__}) — "
+                             "nothing was stored") from None
         with _tick_lock:   # not settled twice at once by the confirm thread
             for a, p in mine:   # one pending key per account; the one replaced gets its last look (N7)
                 if settle(a, p, replaced=True) == "bound":
@@ -450,6 +619,8 @@ def keygen(args, cmd_id):
     valid_until = now_ms + (VALID_MS if purpose == "bind" else REVOKE_VALID_MS)
     meta = {"account": account, "name": name, "valid_until": valid_until, "created_at": _now(),
             "issued_at": issued, "pending_id": pid, "cmd_id": cmd_id}
+    if account == "new":
+        meta["can_add"] = can_add is True
     if renew_main:
         meta["renew_main"] = renew_main
     p = _paths()
@@ -568,7 +739,7 @@ def settle(agent, meta, replaced=False):
                         retire_old(agent, meta.get("account"), user)
                         _final(meta, agent, "bound")
                         return "bound"
-                    _discard_key(agent)
+                    _discard_key(agent, meta.get("account"))
                     _final(meta, agent, "refused", "UNKNOWN")
                     return "refused"
                 code = _refused_code(e)
@@ -609,7 +780,14 @@ def _sweep_orphans():
 
 
 def confirm_tick():
-    """Every pending key once, oldest first (listener start = picking up after a restart, §3.9 C)."""
+    """Every pending key once, oldest first (listener start = picking up after a restart, §3.9 C); a broken public file
+    is rebuilt first, and an unbind that left its key is finished, on the desktop too."""
+    _repair()
+    for account in sorted(_undropped):
+        try:
+            drop_account(account, pending=False)
+        except Exception as e:
+            _cl()._log(f"hyperliquid key not dropped ({type(e).__name__})")
     if _local():   # the desktop confirms on the app's status calls, and commits only after the app stored the key
         return
     with _tick_lock:
@@ -625,6 +803,7 @@ def confirm_tick():
                     settle(agent, meta)
                 except Exception as e:
                     _cl()._log(f"hyperliquid connect: settle failed ({type(e).__name__})")
+        drop_set_aside()
 
 
 def _loop():
@@ -635,7 +814,7 @@ def _loop():
 
 
 def start():
-    """The confirm thread (cloud). Started by command_listener.run."""
+    """The confirm thread. Started by command_listener.run and, for the public file's repair only, local_daemon."""
     threading.Thread(target=_loop, daemon=True, name="hl-connect").start()
 
 
@@ -696,15 +875,18 @@ def _marker_bound(agent):
     return any(l.partition("=")[2].strip().strip("\"'").lower() == want for l in text.splitlines())
 
 
-def _discard_key(agent):
-    """A key promote moved but .env never named: out of keys, into retired (best effort)."""
+def _discard_key(agent, account):
+    """A key promote moved but .env never named: out of keys, into retired, and what a revoke of `account` (the pending
+    row's, "new" for a first connect) is for: the user did approve it (best effort)."""
     cl = _cl()
     p = _paths()
     try:
         with cl._env_lock():
             vault, pub = _read_vault(), read_public()
             vault["keys"].pop(agent, None)
-            pub["keys"].pop(agent, None)
+            row = pub["keys"].pop(agent, None)
+            if isinstance(row, dict):
+                _mark_revocable(pub, account, row.get("name"), row.get("main"))
             pub["retired"] = [a for a in pub["retired"] if a != agent] + [agent]
             _save_vault(vault)
             _write(p["public"], pub, False)
@@ -737,36 +919,76 @@ def retire_old(agent, account, main):
         cl._log(f"hyperliquid old key not dropped ({type(e).__name__}) — the next bind clears it")
 
 
+_undropped = set()   # accounts unbound here whose key could not be taken out: confirm_tick tries again
+
+
+def _key_file_left():
+    """A key file that does not parse, or one set aside, is still here: it may hold a key that was unbound."""
+    if _local():
+        return False
+    if _broken("vault") is not None:
+        return True
+    name = os.path.basename(_paths()["vault"]) + ".corrupt-"
+    try:
+        return any(n.startswith(name) for n in os.listdir(_paths()["cred"]))
+    except FileNotFoundError:
+        return False
+
+
 def drop_account(account, keys=True, pending=True):
-    """An unbind or an eviction of this Hyperliquid account (`keys`): its key leaves the store, its address goes to
-    `retired`. `pending`: its pending keys are dropped and answered expired — also what a public credentials write on
-    the account does (§3.9 C N5)."""
+    """An unbind or an eviction of this Hyperliquid account (`keys`), after .env let it go: every key .env does not name
+    leaves the store, its address goes to `retired`. `pending`: its pending keys are dropped and answered expired — also
+    what a public credentials write on the account does (§3.9 C N5). False = a key may still be here (a file did not
+    read or write): confirm_tick tries again, and so does the next unbind."""
+    if keys:
+        _undropped.add(account)
+    left = not _drop_account(account, keys, pending)
+    if keys and not left:
+        _undropped.discard(account)
+    return not left
+
+
+def _drop_account(account, keys, pending):
     cl = _cl()
     p = _paths()
+    _repair()
     try:
         pub = read_public()
-    except (OSError, ValueError):
-        return
-    gone = [a for a, v in pub["keys"].items() if keys and v.get("account") == account]
+    except (OSError, ValueError) as e:
+        cl._log(f"hyperliquid key not dropped: public file unreadable ({type(e).__name__})")
+        return False
+    done, mine = True, False   # mine: this account's own bound key went
     waiting = [(a, m) for a, m in pub["pending"].items() if pending and m.get("account") == account]
-    if gone:
+    if keys:
         try:
             with cl._env_lock():
-                vault, pub = _read_vault(), read_public()
+                broken = _broken("vault") is not None   # its keys are out of reach: the account still leaves the record
+                vault, pub = {"keys": {}} if broken else _read_vault(), read_public()
+                # .env has let this account go already; a public file rebuilt from it has no row for its key. Only under
+                # the lock: a key promote just moved here is named by .env before the lock is given up
+                _bound_rows()   # raises when .env does not read: no key goes on a guess, and this is not done
+                gone = sorted(a for a in {*vault["keys"], *pub["keys"]} if not _marker_bound(a))
+                mine = any((pub["keys"].get(a) or {}).get("account") == account for a in gone)
                 for a in gone:
                     vault["keys"].pop(a, None)
                     v = pub["keys"].pop(a, None)
                     if isinstance(v, dict):
-                        _mark_revocable(pub, account, v.get("name"), v.get("main"))
-                pub["retired"] = [a for a in pub["retired"] if a not in gone] + gone
-                _save_vault(vault)
-                _write(p["public"], pub, False)
+                        _mark_revocable(pub, v.get("account"), v.get("name"), v.get("main"))
+                if gone:
+                    pub["retired"] = [a for a in pub["retired"] if a not in gone] + gone
+                    if not broken:
+                        _save_vault(vault)
+                    _write(p["public"], pub, False)
         except Exception as e:
             cl._log(f"hyperliquid key not dropped ({type(e).__name__})")
+            done = False
+        drop_set_aside(unbound=True)
+        done = done and not _key_file_left()
     if waiting:
-        _drop_pending([a for a, _ in waiting], mark=not gone)   # the bound key is the approved one: a revoke is for it
+        _drop_pending([a for a, _ in waiting], mark=not mine)   # the bound key is the approved one: a revoke is for it
         for a, m in waiting:
             _final(m, a, "expired")
+    return done
 
 
 def hl_addresses():
@@ -918,6 +1140,7 @@ def _local_keygen(account, purpose, can_add=None):
     if not lib_ready():
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the app's handover yet — update first")
     renew_main = _precheck(account, can_add) if purpose == "bind" else None
+    _repair()
     pub = read_public()
     current = next((v.get("name") for v in pub["keys"].values() if v.get("account") == account), None)
     if purpose == "revoke" and current is None:
@@ -938,6 +1161,8 @@ def _local_keygen(account, purpose, can_add=None):
     name = current if purpose == "revoke" else agent_name(short, current)
     valid_until = now_ms + (VALID_MS if purpose == "bind" else REVOKE_VALID_MS)
     meta = {"account": account, "name": name, "valid_until": valid_until, "created_at": _now()}
+    if account == "new":
+        meta["can_add"] = can_add is True
     if renew_main:
         meta["renew_main"] = renew_main
 
@@ -1041,7 +1266,7 @@ def _local_stored(agent):
             out = {}
         else:
             if agent not in read_public()["pending"]:
-                _discard_key(agent)
+                _discard_key(agent, meta.get("account"))
             return _local_finish(agent, meta, "refused", _refused_code(e))
     account = out.get("account") if isinstance(out, dict) else None
     if account:
