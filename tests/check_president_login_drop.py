@@ -7,7 +7,8 @@ re-login was refused (UNKNOWN) and every order stopped until the user pressed �
 
 1. Trading windows (Mon–Fri Taipei): 08:30–14:00 and 14:45–05:15; weekends none.
 2. Outside a window: logged out, the last snapshot carried as `maintenance` 'closed'; a
-   restart after hours carries the on-disk snapshot read after the last close.
+   restart after hours carries the on-disk snapshot read after the last close, or — a machine
+   connected after hours — the production 「確認登入」 reading; the newer of the two, 0 logins.
 3. Each window opens with one fresh login; a whole weekday is 2 logins (+1 for the night
    window carried in from the day before), Fri→Mon is 4.
 4. TIMEOUT (any: refused, read timeout, a hung login): the first in a row writes no stop and
@@ -138,12 +139,14 @@ def _tick():
 pw._sleep_until_refresh = _tick
 
 
-def run(clocks, logins=(), reads=(), keep_count=False, disk=None):
+def run(clocks, logins=(), reads=(), keep_count=False, disk=None, probe=None):
     """main() through `clocks` (one per loop pass) → (exit code or 'ran', logins made, stop kind)."""
-    for p in (pv.STOP, pw.BACKOFF_PATH, pw.OUT_PATH) + (() if keep_count else (pv._timeouts_path(),)):
+    for p in (pv.STOP, pw.BACKOFF_PATH, pw.OUT_PATH, pw.PROBE_PATH) + (() if keep_count else (pv._timeouts_path(),)):
         os.path.exists(p) and os.remove(p)
     if disk:
         json.dump(disk, open(pw.OUT_PATH, "w", encoding="utf-8"))
+    if probe:
+        json.dump(probe, open(pw.PROBE_PATH, "w", encoding="utf-8"))
     CLOCKS[:], LOGIN_SCRIPT[:], READS[:], SNAPS[:], NOTIFIED[:] = list(clocks), list(logins), list(reads), [], []
     n = FakeUnitrade.logins
     try:
@@ -202,6 +205,53 @@ check(r == ("ran", 0, None) and SNAPS[-1].get("ok") is True and SNAPS[-1].get("m
       "restart on Sunday: the snapshot read after Saturday's 05:00 close is carried, no login", (r, SNAPS[-1:]))
 r = run([T(2026, 11, 8, 10, 0)], disk={"ok": True, "equity": 5.0, "positions": [], "data_at": after_close - 3600})
 check(r == ("ran", 0, None) and SNAPS[-1].get("ok") is False, "…a read from before that close is not carried", SNAPS[-1:])
+# connected on a Sunday: no snapshot, only the 「確認登入」 reading made minutes ago
+PROBE = {"ok": True, "equity": 7.0, "positions": [], "data_at": after_close + 60, "read_at": after_close + 61, "test_mode": False}
+OLD = {"ok": True, "equity": 5.0, "positions": []}
+SUNDAY = [T(2026, 11, 8, 10, 0), T(2026, 11, 8, 10, 1)]
+
+
+def sunday(probe, disk=None):
+    """→ (outcome, the snapshots the worker wrote)."""
+    return run(SUNDAY, disk=disk, probe=probe), list(SNAPS)
+
+
+r, sn = sunday(PROBE)
+check(r == ("ran", 0, None) and len(sn) == 2 and all(s["ok"] is True and s["equity"] == 7.0 and s["maintenance"] == "closed" for s in sn),
+      "connected on Sunday: the 「確認登入」 reading is the first snapshot, no login", (r, sn))
+check(all("test_mode" not in s for s in sn), "…written without `test_mode`, like the worker's own", sn)
+# the file run_once itself writes, the production host answering test_mode False
+_resolve = pv.resolve
+pv.resolve = lambda _ignored=None: dict(_resolve(), url="https://viploginm.pfctrade.com", live=True)
+_init, FakeUnitrade.__init__ = FakeUnitrade.__init__, lambda self: setattr(self, "test_mode", False)
+CLOCKS[:] = [T(2026, 11, 8, 9, 58)]
+with contextlib.redirect_stdout(io.StringIO()):
+    rc = pw.run_once()
+pv.resolve, FakeUnitrade.__init__ = _resolve, _init
+real_probe = json.load(open(pw.PROBE_PATH, encoding="utf-8"))
+r, sn = sunday(real_probe)
+check(rc == 0 and r == ("ran", 0, None) and all(s["ok"] is True and s["data_at"] == real_probe["data_at"] for s in sn),
+      "…the same with the file 「確認登入」 (run_once) writes", (rc, r, sn))
+for label, bad_probe in (("read before the last close", dict(PROBE, data_at=after_close - 3600)),
+                         ("the test host's", dict(PROBE, test_mode=True)),
+                         ("no test_mode in it", {k: v for k, v in PROBE.items() if k != "test_mode"}),
+                         ("a failed one", dict(PROBE, ok=False))):
+    r, sn = sunday(bad_probe)
+    check(r == ("ran", 0, None) and sn and all(s["ok"] is False and s["waiting"] == "closed" for s in sn),
+          f"a 「確認登入」 reading not carried: {label}", (r, sn))
+for label, snap_at, probe_, want in (("the 「確認登入」 reading is newer", after_close + 30, PROBE, 7.0),
+                                     ("the snapshot is newer", after_close + 90, PROBE, 5.0),
+                                     ("the newer reading is the test host's", after_close + 30, dict(PROBE, test_mode=True), 5.0),
+                                     ("the snapshot is too old", after_close - 3600, PROBE, 7.0)):
+    r, sn = sunday(probe_, disk=dict(OLD, data_at=snap_at))
+    check(r == ("ran", 0, None) and sn and all(s["ok"] is True and s["equity"] == want for s in sn),
+          f"both on disk, {label}: equity {want:g} carried", (r, sn))
+r = run([T(2026, 11, 8, 10, 0), T(2026, 11, 9, 8, 30)], probe=PROBE)
+check(r == ("ran", 1, None) and SNAPS[-1].get("equity") == 1.0 and SNAPS[-1].get("maintenance") is None,
+      "…at Monday's 08:30 the worker logs in once and its own read replaces the carried one", (r, SNAPS[-1:]))
+r = run([T(2026, 11, 5, 10, 0)], probe=dict(PROBE, data_at=int(T(2026, 11, 5, 9, 58).timestamp())))
+check(r == ("ran", 1, None) and SNAPS[0].get("equity") == 1.0,
+      "connected inside a window: one login and a real read, as before", (r, SNAPS))
 
 # ── 4. TIMEOUT: one retry, the second in a row stops ────────────────────────
 r = run([T(2026, 11, 5, 8, 30), T(2026, 11, 5, 8, 32), T(2026, 11, 5, 8, 35, 1), T(2026, 11, 5, 8, 36)],

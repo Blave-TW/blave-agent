@@ -202,7 +202,10 @@ stop file — local only, the platform gets the class.
 **When the worker holds a session.** Only inside a trading window, Mon–Fri Taipei: 08:30–14:00
 (day session 08:45–13:45) and 14:45–05:15 (night 15:00–05:00, Friday's runs into Saturday). Each
 window opens with one fresh login at 08:30 / 14:45; outside it the worker is logged out and keeps
-the last read as the snapshot (`maintenance`: `closed`, or the broker window). No session crosses
+the last read as the snapshot (`maintenance`: `closed`, or the broker window). On a machine connected
+outside a window the first snapshot is the 「確認登入」 reading (`state/president_probe.json`, production
+host, read after the last close): no extra login, replaced by a real read when the next window opens.
+No session crosses
 統一's maintenance: on 2026-11-05 one held across 06:00–07:30 went stale and its 07:30 re-login was
 refused (`UNKNOWN`). Inside a window a read that fails gets one fresh login; if that read fails too,
 the worker backs off and writes `error_class` into the snapshot — `transient` for a refused query or a
