@@ -332,6 +332,45 @@ check(got == ["adopt", "counting"], "C4 …on a read after it: over, a lot more 
 got, r = claims({"target": 1, "at": 5000.0, "source": "setup"}, 1, [(1, 4200.0)])
 check(got == ["idle"], "C5 nothing open: idle whatever the read's age", got)
 
+print("== S the market shut")
+
+
+def shut_case(venue, book, file, held, read_at, wrote=(13, 30), now=(14, 20)):
+    """At `now`: the file written at `wrote`, the last read of the day at `read_at` with `held` lots."""
+    day = lambda hm: datetime(2026, 12, 22, *hm, tzinfo=tw.TAIPEI).timestamp()
+    clock.t = day(now)
+    setup(venue, book, file, clock.t - day(wrote))
+    broker(venue, [], 0, alive=False)
+    W["snap"] = snapshot(venue, held, day(read_at))
+
+
+open_at, cr.market_shut = clock.t, lambda: True
+for v in VENUES:
+    shut_case(v, 1, 1, 1, (13, 46))
+    got = cs.ctpro_close(v, "TMF", paused=True)
+    check(got == cs.QUEUED and ROWS and "帳上還有 +1 口" in ROWS[-1][1] and ROWS[-1][2].get("held_known") is not False,
+          f"S1 {v}: 〔關閉部位〕 after the close: queued, the row says the lot the 13:46 read shows", (got, ROWS[-1:]))
+    shut_case(v, 0, 1, 0, (13, 46))
+    got = cs.ctpro_close(v, "TMF", paused=True)
+    check(got == cs.OK and file_now() == 0, f"S2 {v}: …an entry CTPro had not filled at the close, flat at 13:46: closed", got)
+    shut_case(v, 1, 1, 1, (13, 46))
+    got = flat_all(v)
+    check(got == (set(), {"TMF"}) and "帳上還有 +1 口" in ROWS[-1][1], f"S3 {v}: 全部平倉 after the close: left open, the lot said", (got, ROWS[-1:]))
+    shut_case(v, 1, 0, 1, (13, 46), wrote=(14, 0))
+    got = back(v)
+    check(got == "OK", f"S4 {v}: 改回 after the close, an exit CTPro did not make (改由 Blave 直接平, as the queued row says)", got)
+    shut_case(v, 0, 1, 1, (13, 46), wrote=(13, 44))
+    got = back(v)
+    check(got == "MISMATCH", f"S5 {v}: …a fill at the close the book does not have: refused", got)
+    shut_case(v, 0, 1, 0, (13, 43), wrote=(13, 44))
+    got = (cs.ctpro_close(v, "TMF", paused=True), ROWS and ROWS[-1][2].get("held_known"), list(ZEROED))
+    check(got == (cs.QUEUED, False, []), f"S6 {v}: the last read from inside the session, before the write: not known", got)
+clock.t, cr.market_shut = open_at, lambda: False
+from lib import sinopac_worker as sw, president_worker as pw  # noqa: E402
+day_end = datetime(2026, 12, 22, 13, 45, tzinfo=tw.TAIPEI).timestamp()
+check(sw.CLOSE_READ_AFTER_S >= 20 and pw.DAY_WINDOW[1].hour == 14 and sw._closing_read_due("day", day_end + 61, day_end - 10),
+      "S7 both workers that log out do read after 13:45 first (永豐: its closing read 60 s after, 統一: polls to 14:00)")
+
 from lib import capital_vault, president_vault, sinopac_vault  # noqa: E402
 check({capital_vault.ORDER_SETTLE_S, president_vault.ORDER_SETTLE_S, sinopac_vault.ORDER_SETTLE_S} == {getattr(cr, "SETTLE_S", None)},
       "F18 the wait after a write is the TW order libs' own settle (ORDER_SETTLE_S)")

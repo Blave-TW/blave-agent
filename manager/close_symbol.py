@@ -839,7 +839,7 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
     try:
         rows, began = ctpro_route.read_account(acct, env)
         held = ctpro_route.account_net(rows, root)
-        current = ctpro_route.read_since(began, ctpro_route.written_at(root))
+        current = ctpro_route.judges(began, ctpro_route.written_at(root))
     except Exception as e:
         raise Refused(f"account read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
     book = ctpro_route.book_net((ledger_positions(venue) or {}).get(root))
