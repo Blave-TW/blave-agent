@@ -186,12 +186,13 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
     if (!f) {
       const mine = ++seq;
       flow = null;   // 同一個帳戶 daemon 只留一把;舊那條的輪詢看 seq 自己停
-      // 新增:帶上 api 的本機新增帳戶名單(account_status.can_add_local),已經綁著別的而且不是 true 時 daemon 回 SINGLE_ONLY;問不到當不是
-      const args = account === "new" ? { account, purpose: "bind", can_add: (await canAdd().catch(() => false)) === true } : { account, purpose: "bind" };
+      // 新增:帶上 api 的本機新增帳戶名單(account_status.can_add_local),已經綁著別的而且不是 true 時 daemon 回 SINGLE_ONLY;問不到(null)當不是
+      const can = account === "new" ? await canAdd().catch(() => null) : null;
+      const args = account === "new" ? { account, purpose: "bind", can_add: can === true } : { account, purpose: "bind" };
       if (mine !== seq) return { code: "REPLACED", detail: {} };
       const r = await send("keygen", args);
       if (mine !== seq) return { code: "REPLACED", detail: {} };
-      if (!r || !r.ok) return { code: codeOf(r), detail: {} };
+      if (!r || !r.ok) { const c = codeOf(r); return { code: c === "SINGLE_ONLY" && can === null ? "OFFLINE" : c, detail: {} }; }   // 名單沒問到:原因是連不上,不是只能連一個
       if (!goodAck(r.result)) return { code: "UNKNOWN", detail: {} };
       f = flow = { account, ack: r.result, agent: r.result.agent_address, madeAt: now(), phase: "gate", code: null, pid: null, net: r.result.network, name: r.result.agent_name, bound: null };
     }
@@ -210,6 +211,15 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
     page(f);
     return { code: "OK", detail: {} };
   }
+  // 綁好了收尾。沒說是哪個帳戶就不猜:猜錯會把別的帳戶的私鑰當成舊的丟掉。等回報列出來,等不到也收尾,由 settle 補記
+  function settleBound(f, account) {
+    const on = listed(report()), at = account || on[f.agent] || null;
+    if (!f.boundAt) f.boundAt = now();
+    if (!at && now() - f.boundAt < BOUND_WAIT_MS) return;
+    f.bound = at; miss.clear(); lost.forEach((id, a) => { if (id === at || a === f.agent) lost.delete(a); });
+    if (at) markBound(f.agent, at, on);
+    end(f, "bound");
+  }
   /* 一輪:問 daemon 現在怎樣;確認過就存、存好才送 stored。任何一步沒成就下一輪從 status 重來(daemon 會再給同一包) */
   async function step(f) {
     const run = started(), r = await send("status", { agent_address: f.agent });
@@ -224,19 +234,14 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
       if (!d || !d.ok || !d.result) return;
       s = d.result;
     }
-    // daemon 寫好 .env 之後、回條之前重啟過:它不記得這把,只回 expired。回報列著它 = 其實綁好了
-    if (s.phase === "expired") { const at = listed(report())[f.agent]; if (at) s = { phase: "bound", account: at }; }
+    // daemon 寫好 .env 之後、回條之前重啟過:它不記得這把,只回 expired。回報列著它(或它先前說過綁好)= 其實綁好了,
+    // 但它手上沒有私鑰:這裡不記成交過,由 resync 補交
+    if (s.phase === "expired" && (f.boundAt || listed(report())[f.agent])) return settleBound(f, null);
     // 交過 stored 的那把可能已經綁好、只是重啟後的回報還沒來:先等,不馬上說過期
     if (s.phase === "expired" && f.sentAt) { if (!f.goneAt) f.goneAt = now(); if (now() - f.goneAt < BOUND_WAIT_MS) return; }
     if (s.phase === "bound") {
       if (run !== null && run === started()) handed(run).took.add(f.agent);   // 這支 daemon 手上就有這一把
-      // 沒說是哪個帳戶就不猜:猜錯會把別的帳戶的私鑰當成舊的丟掉。等回報列出來,等不到也收尾,由 settle 補記
-      const on = listed(report()), at = ACCOUNT_RE.test(String(s.account)) ? s.account : on[f.agent] || null;
-      if (!f.boundAt) f.boundAt = now();
-      if (!at && now() - f.boundAt < BOUND_WAIT_MS) return;
-      f.bound = at; miss.clear(); lost.forEach((id, a) => { if (id === at || a === f.agent) lost.delete(a); });
-      if (at) markBound(f.agent, at, on);
-      end(f, "bound");
+      settleBound(f, ACCOUNT_RE.test(String(s.account)) ? s.account : null);
     } else if (s.phase === "refused") {
       dropKeys((a, v) => a === f.agent && !v.account);
       end(f, "refused", typeof s.code === "string" && /^[A-Z_]{3,40}$/.test(s.code) ? s.code : "UNKNOWN");
@@ -247,6 +252,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
       await new Promise((r) => { const tm = setTimeout(r, pollMs); if (tm.unref) tm.unref(); });
       if (f !== flow) return;
       await step(f);
+      if (f.phase === "waiting" && f.boundAt) settleBound(f, null);   // 說過綁好之後問不到了也要收尾
       if (f.phase === "waiting" && !f.boundAt && now() - f.madeAt > GIVE_UP_MS + (f.goneAt ? BOUND_WAIT_MS : 0)) end(f, "expired");
     }
     if (["bound", "refused", "expired"].indexOf(f.phase) < 0) return;
@@ -281,7 +287,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
     try { return await (a.env === "local" ? connectLocal : connectCloud)({ account: a.account, lang: a.lang, code: a.code }); }
     finally { busy = false; }
   }
-  // 〔重新打開〕:同一筆待簽,網址不變
+  // 〔打開授權頁〕:同一筆待簽,網址不變
   function reopen(env) { const f = env === "cloud" ? cloud : flow; if (!f || !f.pid || (env !== "cloud" && f.phase !== "waiting")) return false; page(f); return true; }
   // 這台電腦那一條走到哪(雲端的結果在簽章頁與主機回報)。畫面拿得到的只有這幾個(name = API 錢包的名字,被拒時講要撤哪一把):沒有地址、pending_id
   const state = () => (flow ? { phase: flow.phase === "gate" ? "idle" : flow.phase, code: flow.code, account: flow.bound, name: flow.name } : { phase: "idle", code: null, account: null });

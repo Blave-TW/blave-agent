@@ -3747,7 +3747,7 @@ function hyperliquid() {
     seal: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (v) => safeStorage.encryptString(v), decrypt: (b) => safeStorage.decryptString(b) },
     host: () => _tradeHost, apiBase: API_BASE, post: (u, b) => postJSON(u, b), creds: blaveCreds,
     open: (u) => { openExternalSafe(u); },
-    canAdd: async () => { const b = await accountStatus(); return !!b && b.can_add_local === true; },
+    canAdd: async () => { const b = await accountStatus(); return b ? b.can_add_local === true : null; },
     log: (m) => console.error("[trade]", m),
   });
   return _hyperliquid;

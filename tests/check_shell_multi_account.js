@@ -809,7 +809,7 @@ PENDING.push((async () => {
   ok("〔新增帳戶〕:這台電腦 trAcctCanAddLocal＋api 名單,雲端視角照 multi_account(trAcctCanAddCloud)", /return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\);/.test(cutF(src, "trAcctCanAdd"))
     && /if \(TR\.env === "cloud"\) return trAcctCanAddCloud\(r, TR\.st && TR\.st\.cloud, envCloudKind\(TR\.st\)\);/.test(cutF(src, "trAcctCanAdd"))
     && !/MACCT_CLOUD_ADD/.test(src)   // 雲端存 allocations 接好(F 第八刀)才拿掉這道
-    && /TR_ACCT_API\.ok = !!b && b\.can_add_local === true;/.test(src));
+    && /TR_ACCT_API\.ok = b \? b\.can_add_local === true : null;/.test(src));
   ok("版型選 list(設計稽核 12-19 §3),只限這台電腦", /const MACCT_SET_LAYOUT = "list";/.test(src)); }
 
 // ── 主行程 acct-add 與 binance_link 的 extra ──

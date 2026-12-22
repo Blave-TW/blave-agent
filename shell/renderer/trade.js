@@ -2768,8 +2768,9 @@ const HL_ON = HYPERLIQUID_VERIFIED_MODES.length > 0 || (typeof window !== "undef
 if (HL_ON) { CX_VENUES[HYPERLIQUID] = { label: "Hyperliquid", env: "HYPERLIQUID", ccy: "USDC", wallet: true }; CX_LOCAL_REAL.push(HYPERLIQUID); }
 /* 雲端主機的 workspace 太舊、lib 還沒開閘的交易所(api /cloud/state 的 config_supports_<id>,同網頁 configSupportsBitget):
    選了就講先更新主機程式、出〔更新雲端主機〕,主鈕停用。這台電腦的 lib 跟 app 同包,不看這個 */
-const CX_CLOUD_CFG_GATED = ["bitget", "bitunix"];
-const cxCloudBehind = (id) => CX_CLOUD_CFG_GATED.indexOf(id) >= 0 && ((TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) || {})["config_supports_" + id] !== true;
+const CX_CLOUD_CFG_GATED = ["bitget", "bitunix", "hyperliquid"];
+// Hyperliquid 那一欄 api 另外看人:還沒對這個人開放(hyperliquid_open false)也是 false,那時更新沒有用,不算太舊(按了由 api 回還沒開放;同網頁 hlShown)
+const cxCloudBehind = (id) => { const c = (TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) || {}; return CX_CLOUD_CFG_GATED.indexOf(id) >= 0 && c["config_supports_" + id] !== true && !(id === "hyperliquid" && c.hyperliquid_open === false); };
 const cxVenueOpen = (id) => !Array.isArray(CX_VENUES[id].modes) || CX_VENUES[id].modes.length > 0;
 const cxVenuesFor = (env) => Object.keys(CX_VENUES).filter((id) => cxVenueOpen(id) && (env === "cloud" || CX_LOCAL_REAL.indexOf(id) >= 0));
 /* 統一期貨入口:0.1.18 藏、統一行情(lib/president_quote 實盤 tick)驗過後開。關著時只藏連接框的下拉那一項,其餘(帳戶列、
@@ -7685,7 +7686,7 @@ const TR_ACCT_API = { at: 0, ok: null, busy: false };
 function trAcctApiOk() {
   if (!TR_ACCT_API.busy && Date.now() - TR_ACCT_API.at > 60000 && window.blave && typeof window.blave.accountStatus === "function") {
     TR_ACCT_API.busy = true;
-    Promise.resolve().then(() => window.blave.accountStatus()).then((b) => { TR_ACCT_API.ok = !!b && b.can_add_local === true; }, () => { TR_ACCT_API.ok = null; })
+    Promise.resolve().then(() => window.blave.accountStatus()).then((b) => { TR_ACCT_API.ok = b ? b.can_add_local === true : null; }, () => { TR_ACCT_API.ok = null; })
       .finally(() => { TR_ACCT_API.busy = false; TR_ACCT_API.at = Date.now(); if (TR.open && TR.view === "tr") trPaintSet(); });
   }
   return TR_ACCT_API.ok;
@@ -10503,7 +10504,7 @@ function cxModalPaint() {
   const back = hadId && $(hadId); if (back && !back.disabled) back.focus(); else if (hadId) cxFocusStart();
 }
 /* ── Hyperliquid:用錢包連接(spec hyperliquid-trading §3.8;主行程 hyperliquid_local.js)──
-   沒有欄位:一句前提、一顆主鈕 → 機器產生 API 錢包、系統瀏覽器開簽章頁 → 框停在等待(可〔重新打開〕)。
+   沒有欄位:一句前提、一顆主鈕 → 機器產生 API 錢包、系統瀏覽器開簽章頁 → 框停在等待(可〔打開授權頁〕)。
    這台電腦的結果問主行程(hlState);雲端的結果在簽章頁與主機回報,第一次綁等回報出現那個帳戶就關框 */
 function cxHlBody(box, L) {
   if (!CXF.hl) {

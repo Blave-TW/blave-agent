@@ -433,7 +433,7 @@ for (const lang of ["zh", "en"]) {
 const HL_PAIRS = { "tr.hl.haltGone": "workspace_hl_halt_gone", "tr.hl.haltMainKey": "workspace_hl_halt_main_key", "tr.hl.haltForeign": "workspace_hl_halt_foreign", "tr.hl.haltPlain": "workspace_hl_halt_plain",
   "tr.hl.wallet": "workspace_hl_wallet", "tr.hl.untilUnknown": "workspace_hl_unknown", "tr.hl.gone": "workspace_hl_gone", "tr.hl.goneTip": "workspace_hl_gone_tip",
   "tr.hl.mainKey": "workspace_hl_st_main_key", "tr.hl.foreign": "workspace_hl_st_foreign", "tr.hl.plain": "workspace_hl_st_plain",
-  "cx.hl.renew": "workspace_hl_renew", "cx.hl.reconnect": "workspace_hl_reconnect", "cx.hl.wait": "workspace_hl_wait", "cx.replacePaperHl": "workspace_hl_replace_paper", "cx.hl.paperStays": "workspace_hl_paper_stays",
+  "cx.hl.renew": "workspace_hl_renew", "cx.hl.reconnect": "workspace_hl_reconnect", "cx.hl.wait": "workspace_hl_wait", "cx.hl.reopen": "workspace_hl_reopen", "cx.replacePaperHl": "workspace_hl_replace_paper", "cx.hl.paperStays": "workspace_hl_paper_stays",
   "cx.hl.renewGo": "hlc_cta_renew", "cx.hl.updCloud": "hlc_keygen_update_ws", "cx.hl.updLocal": "hlc_keygen_update_local", "cx.hl.noKey": "hlc_keygen_unknown", "cx.hl.closed": "hlc_err_modes_closed",
   "cx.hl.notMain": "hlc_refused_not_main", "cx.hl.mode": "hlc_refused_mode", "cx.hl.mainChanged": "hlc_refused_main_changed", "cx.hl.wallet": "hlc_refused_wallet", "cx.hl.unknown": "hlc_refused_unknown", "cx.hl.noAccount": "hlc_err_no_account" };
 for (const lang of ["zh", "en"]) {
@@ -1512,7 +1512,11 @@ for (const lang of ["zh", "en"]) {
   ok("槓桿提示門檻兩邊同值(TR_LEV_HINT_MIN ↔ LEV_HINT_MIN)", !!dMin && !!wMin && dMin[1] === wMin[1], (dMin && dMin[1]) + " vs " + (wMin && wMin[1]));
   /* 加密所範圍:電腦版 trVenueKind === "crypto" = CX_VENUES 的鍵;網頁 pfLevCrypto = group crypto 且不是自訂(含 hidden 條目)。
      hidden 那幾家(kraken 等)沒有 lib/order_*.py、下不了單,不會有保證金拒單——比「下得了單的加密所」兩邊同一份,且含 bitunix */
-  const dIds = cx ? [...cx[1].matchAll(/(\w+): \{([^}]*)\}/g)].map((m) => m[1]).sort() : [];
+  const dIds = cx ? [...cx[1].matchAll(/(\w+): \{([^}]*)\}/g)].map((m) => m[1]) : [];
+  /* Hyperliquid 在閘門打開時才加進 CX_VENUES(HL_ON),照幣別那條算進來。預期是「兩邊都有」:lib/order_hyperliquid.py(int/026-hl)與
+     網頁那條(feat/026-hl-web)都進整合之後才綠;lib 不在這棵樹上時兩邊都不算它 */
+  if (/^if \(HL_ON\) \{ CX_VENUES\[HYPERLIQUID\] = /m.test(desk) && fs.existsSync(path.join(__dirname, "..", "lib", "order_hyperliquid.py"))) dIds.push("hyperliquid");
+  dIds.sort();
   const wCrypto = wa >= 0 && wb > wa ? [...web.slice(wa, wb).matchAll(/\{\s*id: "(\w+)", group: "crypto"([^{}]*)\}/g)].filter((m) => !/custom: true/.test(m[2])).map((m) => m[1]) : [];
   const orderable = (id) => fs.existsSync(path.join(__dirname, "..", "lib", "order_" + id + ".py"));
   const wTradable = wCrypto.filter(orderable).sort();

@@ -11442,7 +11442,7 @@ msgid "cx.hl.wait"
 msgstr "Sign with your wallet on the authorization page…"
 
 msgid "cx.hl.reopen"
-msgstr "Reopen"
+msgstr "Open Authorization Page"
 
 msgid "cx.hl.renew"
 msgstr "Renew"

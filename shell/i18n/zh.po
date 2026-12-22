@@ -11506,7 +11506,7 @@ msgid "cx.hl.wait"
 msgstr "到授權頁用錢包簽名…"
 
 msgid "cx.hl.reopen"
-msgstr "重新打開"
+msgstr "打開授權頁"
 
 # 設定 › 帳戶那一列、頁首自動暫停原因旁的鈕
 msgid "cx.hl.renew"
