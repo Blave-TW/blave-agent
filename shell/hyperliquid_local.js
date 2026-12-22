@@ -15,7 +15,12 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/, SECRET_RE = /^0x[0-9a-f]{64}$/, PID_RE = /^[
 const ACCOUNT_RE = /^hyperliquid(?:__a[0-9]{1,3})?$/, B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const POLL_MS = 10000;                 // = daemon 的 STATUS_EVERY_S:問得更密它也不會多查
 const GIVE_UP_MS = 37 * 60 * 1000;     // daemon 35 分鐘(LAST_LOOK_S)後一定回 expired;多兩分鐘等它
-const RESEND_EVERY_MS = 30000, UNBOUND_KEEP_MS = 24 * 3600 * 1000;
+const RESEND_EVERY_MS = 30000;
+const BROKEN_AFTER_MS = 30000, BROKEN_TRIES = 3;       // 解不開要連續這麼久、這麼多次才當成檔案真的壞掉
+const RECOVER_EVERY_MS = 600000;                       // 搬走的那幾份多久再試一次
+const STALE_MS = 24 * 3600 * 1000, STALE_SEEN_MS = 600000;   // 沒綁著的私鑰:一天沒列、而且這次開 app 看了十分鐘才清
+const LOST_AFTER_MS = 90000;                           // 綁著的那把 daemon 起來這麼久還沒拿到 = 不見了(中間送過三次)
+const BOUND_WAIT_MS = 120000;                          // 機器說綁好、沒說是哪個帳戶:最多等這麼久看回報
 const REPORT_TRIES = 6;
 
 // 簽章頁(web):網址只帶 pending_id 與網路;地址由 api 照登入的人給,頁面要登入同一個 Blave 帳號
@@ -56,42 +61,76 @@ function codeOf(r) {
 
 function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, now = Date.now, pollMs = POLL_MS, log = () => {} }) {
   const file = path.join(userData, "hyperliquid.bin");
-  let flow = null, cloud = null, seq = 0, cloudSeq = 0, handedAt = null, triedAt = 0, lost = [];
-  const gone = new Set();   // 平倉後解除:機器平完才自己刪,回報裡那個帳戶不見了才丟這裡存的
+  let flow = null, cloud = null, seq = 0, cloudSeq = 0;
+  let hand = { started: null, took: new Set(), tries: new Map(), at: -Infinity }, handing = false;   // 這次啟動的 daemon 收下了哪幾把
+  let recovered = { started: null, at: 0 };
+  const miss = new Map(), lost = new Map(), unlisted = new Map();   // agent → 從什麼時候開始沒交到 / { id } 不見了 / 這次開 app 從什麼時候開始沒列它
 
-  // ── 存 ── { [agent]: { secret, account(還沒確認綁好 = null), at } }
-  function load() {
-    let raw; try { raw = fs.readFileSync(file); } catch (e) { return e && e.code === "ENOENT" ? { ok: true, keys: {} } : { ok: false, keys: {} }; }
+  // ── 存 ── { [agent]: { secret, account(還沒確認綁好 = null), at, off?(從什麼時候起回報沒列它) } }
+  // 私鑰只有這一份:讀不到、這次解不開都不動原檔;真的壞掉(broken)才另存,而且不蓋掉之前另存的
+  let bad = null;   // 連續解不開 { since, n, corrupt }
+  function parse(raw) {
+    let text; try { text = seal.decrypt(raw); } catch (_) { return { why: "locked" }; }
     try {
-      const d = JSON.parse(seal.decrypt(raw)), keys = {};
-      if (d.kind !== "hyperliquid" || !d.keys || typeof d.keys !== "object") return { ok: false, keys: {} };
-      Object.keys(d.keys).forEach((a) => { const v = d.keys[a]; if (ADDR_RE.test(a) && v && SECRET_RE.test(v.secret)) keys[a] = { secret: v.secret, account: ACCOUNT_RE.test(String(v.account)) ? v.account : null, at: Number(v.at) || 0 }; });
-      return { ok: true, keys };
-    } catch (_) { return { ok: false, keys: {} }; }
+      const d = JSON.parse(text), keys = {};
+      if (d.kind !== "hyperliquid" || !d.keys || typeof d.keys !== "object") return { why: "corrupt" };
+      Object.keys(d.keys).forEach((a) => { const v = d.keys[a]; if (ADDR_RE.test(a) && v && SECRET_RE.test(v.secret)) keys[a] = { secret: v.secret, account: ACCOUNT_RE.test(String(v.account)) ? v.account : null, at: Number(v.at) || 0, ...(Number(v.off) > 0 ? { off: Number(v.off) } : {}) }; });
+      return { keys };
+    } catch (_) { return { why: "corrupt" }; }
   }
-  function save(keys) {
+  function load() {
+    let raw; try { raw = fs.readFileSync(file); } catch (e) { if (e && e.code === "ENOENT") { bad = null; return { ok: true, keys: {} }; } return { ok: false, keys: {} }; }
+    const p = parse(raw);
+    if (p.keys) { bad = null; return { ok: true, keys: p.keys }; }
+    bad = { since: bad ? bad.since : now(), n: (bad ? bad.n : 0) + 1, corrupt: p.why === "corrupt" };
+    return { ok: false, keys: {} };
+  }
+  // 檔案真的壞掉:解得開但內容不對;或連續解不開,而加密儲存本身是好的(現封現解一次)。讀檔失敗不算
+  function broken() {
+    if (!bad || (!bad.corrupt && (bad.n < BROKEN_TRIES || now() - bad.since < BROKEN_AFTER_MS))) return false;
+    try { return seal.available() && seal.decrypt(seal.encrypt("probe")) === "probe"; } catch (_) { return false; }
+  }
+  const asides = () => { try { return fs.readdirSync(userData).filter((f) => f.startsWith(path.basename(file) + ".unreadable")).map((f) => path.join(userData, f)); } catch (_) { return []; } };
+  function asideName() { const base = file + ".unreadable-" + now(); let f = base; for (let i = 1; fs.existsSync(f); i++) f = base + "-" + i; return f; }
+  function toDisk(f, flags, data) { const fd = fs.openSync(f, flags, 0o600); try { if (data) for (let i = 0; i < data.length;) i += fs.writeSync(fd, data, i); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
+  // aside = 舊檔壞了,另存再換:新的先寫好,寫不下去時舊檔還在原位
+  function save(keys, aside) {
     if (!seal.available()) throw new Error("NO_SEAL");
     const tmp = file + ".tmp";
     fs.mkdirSync(userData, { recursive: true });
-    fs.writeFileSync(tmp, seal.encrypt(JSON.stringify({ kind: "hyperliquid", v: 1, keys })), { mode: 0o600 });
+    toDisk(tmp, "w", seal.encrypt(JSON.stringify({ kind: "hyperliquid", v: 1, keys })));
+    if (aside) fs.renameSync(file, asideName());
     fs.renameSync(tmp, file);
+    if (process.platform !== "win32") try { toDisk(userData, "r"); } catch (_) { /* 有的檔案系統不給對資料夾做 */ }
   }
-  /* 存一把並讀回來比對;讀得回來才算存好。舊檔解不開(鑰匙圈重設)時先搬到旁邊再存:裡面可能還有別的帳戶的,不直接蓋掉 */
+  // 存一把並讀回來比對;讀得回來才算存好。舊檔這次讀不到就不存(下一輪再試):裡面還有別的帳戶的
   function keep(agent, secret) {
     try {
       const cur = load();
-      if (!cur.ok && !fs.existsSync(file + ".unreadable")) fs.renameSync(file, file + ".unreadable");
+      if (!cur.ok && !broken()) return false;
       const was = cur.keys[agent];
-      if (!was || was.secret !== secret) save({ ...cur.keys, [agent]: { secret, account: was ? was.account : null, at: now() } });
+      if (!was || was.secret !== secret) save({ ...cur.keys, [agent]: { secret, account: was ? was.account : null, at: now() } }, !cur.ok);
       const back = load();
       return back.ok && !!back.keys[agent] && back.keys[agent].secret === secret;
     } catch (_) { return false; }
   }
-  // 綁好:這把記上帳戶,同一個帳戶的舊那把丟掉(續期)
-  function markBound(agent, account) {
+  // 搬走的那幾份再試一次:解得開就把主檔沒有的合回來,讀回來都在才拿掉那一份
+  function recover() {
+    for (const f of asides()) {
+      let p; try { p = parse(fs.readFileSync(f)); } catch (_) { continue; }
+      const cur = load(); if (!p.keys || !cur.ok) continue;
+      const add = Object.keys(p.keys).filter((a) => !cur.keys[a]);
+      try {
+        if (add.length) save({ ...Object.fromEntries(add.map((a) => [a, { ...p.keys[a], off: undefined }])), ...cur.keys });
+        const back = load(); if (back.ok && Object.keys(p.keys).every((a) => back.keys[a])) fs.unlinkSync(f);
+      } catch (_) { /* 留著,下次再試 */ }
+    }
+  }
+  // 綁好:這把記上帳戶,同一個帳戶的舊那把丟掉(續期)。回報說舊那把其實是別的帳戶綁著的就留
+  function markBound(agent, account, on) {
     const cur = load(); if (!cur.ok || !cur.keys[agent] || !ACCOUNT_RE.test(String(account))) return;
     const keys = {};
-    Object.keys(cur.keys).forEach((a) => { if (a === agent) keys[a] = { ...cur.keys[a], account }; else if (cur.keys[a].account !== account) keys[a] = cur.keys[a]; });
+    Object.keys(cur.keys).forEach((a) => { if (a === agent) keys[a] = { ...cur.keys[a], account, off: undefined }; else if (cur.keys[a].account !== account || (on[a] && on[a] !== account)) keys[a] = cur.keys[a]; });
     try { save(keys); } catch (_) { /* 舊那把多留著:daemon 照 .env 標記只收對得上的 */ }
   }
   function dropKeys(pred) {
@@ -102,8 +141,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
     try { if (Object.keys(left).length) save(left); else fs.unlinkSync(file); } catch (_) { /* 留著的打不進 daemon */ }
   }
   /* 解除綁定(機器上的已經拿掉):account = 帳戶 id */
-  function forget(account) { gone.delete(account); dropKeys((_a, v) => v.account === account); }
-  function forgetWhenGone(account) { if (ACCOUNT_RE.test(String(account))) gone.add(account); }
+  function forget(account) { lost.forEach((id, a) => { if (id === account) lost.delete(a); }); dropKeys((_a, v) => v.account === account); }
 
   // ── 送 ──
   async function send(op, extra, timeoutMs) {
@@ -127,6 +165,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
   }
   const answer = (r) => (r.status === 200 && PID_RE.test(String(r.body.pending_id)) && (r.body.network === "mainnet" || r.body.network === "testnet")
     ? { pid: r.body.pending_id, net: r.body.network } : null);
+  const started = () => { const h = host(); try { return h ? h.status().startedAt : null; } catch (_) { return null; } };
   const report = () => { const h = host(); try { return (h && h.status().report) || null; } catch (_) { return null; } };
   const page = (f) => open(signUrl(f));
   const end = (f, phase, code) => { f.phase = phase; f.code = code || null; f.ack = null; };
@@ -139,6 +178,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
   /* 沒過驗證碼關卡的那一把還在 daemon 手上:帶碼重送沿用它,不再產生一把 */
   async function connectLocal({ account, lang, code }) {
     if (!seal.available()) return { code: "NO_SEAL", detail: {} };   // keygen 之前就擋:存不了的不產生
+    if (!load().ok && !broken()) return { code: "STORE_UNREADABLE", detail: {} };   // 存著別的帳戶私鑰的檔這次讀不到:簽了也存不進去
     if (!creds()) return { code: "NO_LOGIN", detail: {} };
     let f = flow && flow.phase === "gate" && flow.account === account && flow.ack && now() - flow.madeAt < flow.ack.expires_in * 1000 ? flow : null;
     if (!f) {
@@ -167,7 +207,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
   }
   /* 一輪:問 daemon 現在怎樣;確認過就存、存好才送 stored。任何一步沒成就下一輪從 status 重來(daemon 會再給同一包) */
   async function step(f) {
-    const r = await send("status", { agent_address: f.agent });
+    const run = started(), r = await send("status", { agent_address: f.agent });
     if (f !== flow || !r || !r.ok || !r.result) return;   // 沒問到:下一輪再問
     let s = r.result;
     if (s.phase === "store") {
@@ -181,8 +221,14 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
     // daemon 寫好 .env 之後、回條之前重啟過:它不記得這把,只回 expired。回報列著它 = 其實綁好了
     if (s.phase === "expired") { const at = listed(report())[f.agent]; if (at) s = { phase: "bound", account: at }; }
     if (s.phase === "bound") {
-      f.bound = ACCOUNT_RE.test(String(s.account)) ? s.account : ACCOUNT_RE.test(f.account) ? f.account : listed(report())[f.agent] || "hyperliquid";
-      markBound(f.agent, f.bound); end(f, "bound");
+      if (run !== null && run === started()) handed(run).took.add(f.agent);   // 這支 daemon 手上就有這一把
+      // 沒說是哪個帳戶就不猜:猜錯會把別的帳戶的私鑰當成舊的丟掉。等回報列出來,等不到也收尾,由 settle 補記
+      const on = listed(report()), at = ACCOUNT_RE.test(String(s.account)) ? s.account : on[f.agent] || null;
+      if (!f.boundAt) f.boundAt = now();
+      if (!at && now() - f.boundAt < BOUND_WAIT_MS) return;
+      f.bound = at; miss.clear(); lost.forEach((id, a) => { if (id === at || a === f.agent) lost.delete(a); });
+      if (at) markBound(f.agent, at, on);
+      end(f, "bound");
     } else if (s.phase === "refused") {
       dropKeys((a, v) => a === f.agent && !v.account);
       end(f, "refused", typeof s.code === "string" && /^[A-Z_]{3,40}$/.test(s.code) ? s.code : "UNKNOWN");
@@ -193,7 +239,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
       await new Promise((r) => { const tm = setTimeout(r, pollMs); if (tm.unref) tm.unref(); });
       if (f !== flow) return;
       await step(f);
-      if (f.phase === "waiting" && now() - f.madeAt > GIVE_UP_MS) end(f, "expired");
+      if (f.phase === "waiting" && !f.boundAt && now() - f.madeAt > GIVE_UP_MS) end(f, "expired");
     }
     if (["bound", "refused", "expired"].indexOf(f.phase) < 0) return;
     const body = Object.assign({ phase: f.phase, pending_id: f.pid, account: f.account, agent_address: f.agent }, f.phase === "refused" ? { code: f.code } : {});
@@ -239,36 +285,74 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, n
     if (acc && typeof acc === "object") Object.keys(acc).forEach((id) => { const a = acc[id] && acc[id].agent; if (ACCOUNT_RE.test(id) && ADDR_RE.test(String(a))) out[a] = id; });
     return out;
   }
-  function settle(r) {
-    const on = listed(r), cur = load();
-    if (cur.ok) Object.keys(cur.keys).forEach((a) => { if (!cur.keys[a].account && on[a]) markBound(a, on[a]); });
-    // 沒綁成的(簽了但存完就關 app):一天後、回報讀得到而且沒列它才丟
-    if (r && r.hl_addresses) dropKeys((a, v) => !v.account && !on[a] && !(flow && flow.agent === a) && now() - v.at > UNBOUND_KEEP_MS);
-    // 加出來的帳戶(__aN)不在 venues 裡,只有地址那欄看得出還在不在:那欄讀不到就不丟
-    if (gone.size && r && r.venues && typeof r.venues === "object")
-      for (const id of [...gone]) if ((r.hl_addresses || id === "hyperliquid") && !(r.venues[id] && r.venues[id].credentials) && Object.values(on).indexOf(id) < 0) forget(id);
-    // .env 綁著、這裡卻交不出私鑰(鑰匙圈重設、檔案不見):那個帳戶的單一張都送不出去
-    const have = load().keys, miss = Object.keys(on).filter((a) => !have[a]).map((a) => on[a]).sort();
-    if (miss.length && miss.join() !== lost.join()) log("hyperliquid: no stored key for " + miss.join(", "));
-    lost = miss;
+  // 回報說綁著的 Hyperliquid 帳戶(venues 是原本那個,加出來的在 trade_accounts)
+  function boundIds(r) {
+    const out = r.venues.hyperliquid && r.venues.hyperliquid.credentials ? ["hyperliquid"] : [];
+    (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).forEach((a) => { if (a && a.bound && ACCOUNT_RE.test(String(a.id))) out.push(a.id); });
+    return out;
   }
-  /* 主行程 5 秒叫一次:st = daemon 宿主的 status()。daemon 每次起來都是空手,一次啟動交一次;沒送成 30 秒後再送 */
+  function settle(r) {
+    const on = listed(r), cur = load(); if (!cur.ok) return;
+    Object.keys(cur.keys).forEach((a) => { if (on[a] && cur.keys[a].account !== on[a]) markBound(a, on[a], on); });
+    /* 沒綁著的私鑰(沒綁成、改綁別家、解除時這裡沒收到回覆):一條規則清。寧可多留:回報要讀得到地址與帳戶,
+       而且綁著的每個帳戶都列得出地址(公開紀錄不見時列不出來),連續一天沒列它 */
+    const sure = !!r && !r.error && !!r.hl_addresses && !!r.hl_addresses.accounts && !!r.venues && typeof r.venues === "object"
+      && boundIds(r).every((id) => Object.values(on).indexOf(id) >= 0);
+    const have = load(), t = now(); let dirty = false; if (!have.ok) return;
+    Object.keys(have.keys).forEach((a) => {
+      const v = have.keys[a];
+      if (on[a] || !sure || (flow && flow.agent === a && flow.phase === "waiting")) { unlisted.delete(a); if (v.off) { delete v.off; dirty = true; } return; }
+      if (!unlisted.has(a)) unlisted.set(a, t);
+      if (!v.off) { v.off = t; dirty = true; }
+    });
+    if (dirty) try { save(have.keys); } catch (_) { return; }
+    dropKeys((a, v) => !!v.off && t - v.off > STALE_MS && unlisted.has(a) && t - unlisted.get(a) > STALE_SEEN_MS);
+  }
+  const handed = (run) => { if (hand.started !== run) { hand = { started: run, took: new Set(), tries: new Map(), at: -Infinity }; miss.clear(); } return hand; };
+  /* .env 綁著、這次啟動的 daemon 一直沒拿到私鑰(這裡沒有、解不開、它不收都算):那個帳戶的單一張都送不出去 */
+  function watchLost(on, h) {
+    lost.forEach((_id, a) => { if (!on[a] || h.took.has(a)) lost.delete(a); });
+    Object.keys(on).forEach((a) => {
+      if (h.took.has(a)) { miss.delete(a); return; }
+      if (!miss.has(a)) miss.set(a, now());
+      if (now() - miss.get(a) < LOST_AFTER_MS || lost.has(a)) return;
+      lost.set(a, on[a]); log("hyperliquid: the engine has no key for " + on[a]);
+    });
+  }
+  /* 主行程 5 秒叫一次:st = daemon 宿主的 status()。daemon 每次起來都是空手,收下的不再送(每收一次它會重啟對帳器);
+     沒收下的 30 秒後一把一把重送。沒綁著的它本來就會拒,三次就停 */
   async function resync(st) {
-    if (!st || !st.alive) return null;
+    if (!st || !st.alive || handing) return null;
+    const mine = handed(st.startedAt), h = host();
+    if (recovered.started !== st.startedAt || now() - recovered.at > RECOVER_EVERY_MS) { recovered = { started: st.startedAt, at: now() }; recover(); }
     settle(st.report);
-    if (handedAt === st.startedAt || now() - triedAt < RESEND_EVERY_MS) return null;
-    const cur = load(), h = host(), on = listed(st.report), agents = Object.keys(cur.keys);
-    if (!agents.length || !h || typeof h.sealHyperliquid !== "function") return null;
-    triedAt = now();
-    agents.sort((x, y) => (on[y] ? 1 : 0) - (on[x] ? 1 : 0) || cur.keys[y].at - cur.keys[x].at);   // 綁著的先:一次最多八把
-    const sealed = agents.slice(0, SEALED_MAX).map((a) => h.sealHyperliquid({ agent: a, secret: cur.keys[a].secret })).filter(Boolean);
-    if (!sealed.length) return null;
-    const started = st.startedAt, r = await send("secrets", { sealed });
-    if (r && r.ok) handedAt = started;
-    return r && r.ok ? { code: "OK" } : { code: codeOf(r) };
+    const on = listed(st.report); watchLost(on, mine);
+    if (now() - mine.at < RESEND_EVERY_MS || !h || typeof h.sealHyperliquid !== "function") return null;
+    const keys = load().keys, due = Object.keys(keys).filter((a) => !mine.took.has(a) && (on[a] || (mine.tries.get(a) || 0) < 3)).sort((x, y) => keys[y].at - keys[x].at);
+    if (!due.length) return null;
+    const batches = [];
+    for (const group of [due.filter((a) => on[a]), due.filter((a) => !on[a])]) {
+      const fresh = group.filter((a) => !mine.tries.has(a));
+      for (let i = 0; i < fresh.length; i += SEALED_MAX) batches.push(fresh.slice(i, i + SEALED_MAX));
+      group.filter((a) => mine.tries.has(a)).forEach((a) => batches.push([a]));
+    }
+    mine.at = now(); handing = true; let code = "OK";
+    try {
+      for (const b of batches) {
+        const sealed = b.map((a) => h.sealHyperliquid({ agent: a, secret: keys[a].secret })).filter(Boolean);
+        if (sealed.length !== b.length) return { code: "DAEMON_DOWN" };
+        const r = await send("secrets", { sealed });
+        if (hand !== mine) return null;   // 中間 daemon 又重起:下一輪從頭
+        b.forEach((a) => mine.tries.set(a, (mine.tries.get(a) || 0) + 1));
+        if (r && r.ok && r.result && r.result.secrets === b.length) b.forEach((a) => mine.took.add(a));
+        else if (code === "OK" && (!r || !r.ok)) code = codeOf(r); else if (code === "OK" && b.some((a) => on[a])) code = "REFUSED";
+      }
+    } finally { handing = false; }
+    watchLost(on, mine);
+    return { code };
   }
 
-  return { connect, reopen, state, resync, forget, forgetWhenGone, keyLost: () => lost.slice(), _load: load, _flow: () => flow };
+  return { connect, reopen, state, resync, forget, keyLost: () => [...new Set(lost.values())].sort(), _load: load, _save: save, _flow: () => flow };
 }
 
 module.exports = { createHyperliquid, argsOk, sealFor, openFor, codeOf, signUrl, ACCOUNT_RE, SEALED_MAX, SEAL_INFO, SEAL_AAD, LOCAL_ENDPOINT, CLOUD_ENDPOINT };

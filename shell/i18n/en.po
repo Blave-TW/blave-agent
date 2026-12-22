@@ -11549,6 +11549,18 @@ msgstr "This account didn’t authorize the API wallet. New orders and closes ca
 msgid "tr.hl.haltPlain"
 msgstr "The API wallet’s key is stored in plain text. Blave didn’t trade with it."
 
+msgid "tr.hl.lost"
+msgstr "No key on this computer"
+
+msgid "tr.hl.lostHead"
+msgstr "This computer can’t get the API wallet key for “{name}”. New orders and closes can’t go out."
+
+msgid "tm.hlLostTitle"
+msgstr "Hyperliquid orders can’t go out"
+
+msgid "tm.hlLostBody"
+msgstr "This computer can’t get the API wallet key, so new orders and closes won’t go out. Open Blave and reconnect."
+
 # Mac: no futures tiles; this line sits under the "Taiwan futures" label
 msgid "cx.macTw"
 msgstr "Capital and President Futures need Windows."

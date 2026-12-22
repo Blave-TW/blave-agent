@@ -3656,7 +3656,7 @@ function tradeHost() {
     // 永豐(Mac 與 Windows):同一件事,旗標開才跑
     if (SINOPAC_LOCAL_ON) { const tm = setInterval(() => startStep("sinopac", spSync), 5000); if (tm.unref) tm.unref(); }
     // Hyperliquid:同一件事;不看開沒開放,綁過的機器一定要補交(沒存過就什麼都不送)
-    { const tm = setInterval(() => startStep("hyperliquid", () => { hyperliquid().resync(_tradeHost.status()).catch(() => {}); }), 5000); if (tm.unref) tm.unref(); }
+    { const tm = setInterval(() => startStep("hyperliquid", () => { hyperliquid().resync(_tradeHost.status()).catch(() => {}).then(hlLostNotify).catch(() => {}); }), 5000); if (tm.unref) tm.unref(); }
   }
   return _tradeHost;
 }
@@ -3751,11 +3751,10 @@ function hyperliquid() {
   });
   return _hyperliquid;
 }
-/* 解除綁定送成功了:丟掉這裡存的那一把。平倉後解除的等機器真的刪了才丟(hyperliquid_local settle) */
+/* 解除綁定、機器回報真的拿掉了:丟掉這裡存的那一把。回 0(它讀不到 .env)、平倉後才解除的都先留著,由 hyperliquid_local settle 清 */
 function hlUnbound(cmd, args, result) {
   const D = require("./daemon"), id = typeof args.account === "string" ? args.account : (Array.isArray(args.env) ? args.env : []).some((n) => /^hyperliquid_/i.test(n)) ? "hyperliquid" : null;
-  if (!id || D.acctVenue(id) !== "hyperliquid") return;
-  if (cmd === "credentials_remove") hyperliquid().forget(id); else if (D.CLOSING_RE.test(String(result || ""))) hyperliquid().forgetWhenGone(id);
+  if (id && D.acctVenue(id) === "hyperliquid" && cmd === "credentials_remove" && /^credentials_remove(?:=[1-9]| account=)/.test(String(result || ""))) hyperliquid().forget(id);
 }
 function spSync() {
   if (!_tradeHost) return;
@@ -4738,7 +4737,7 @@ app.whenReady().then(() => {
   handle("strategy-data-need", (_e, name) => strategyDataNeed(name), null);
   /* 本機交易:狀態是唯讀的檔案內容;指令由 daemon.js 簽章後寫進佇列(secret 不出主行程)。
      daemon 在引擎裝好之後才起(它要 workspace 與 venv),而且**不會自己啟動對帳器**——要用戶按「啟動下單」。 */
-  handle("trade-status", () => tradeHost().status());   // 頁首不再出〔解除暫停〕(Wei 12-15 裁示 8):不必再每輪掃策略資料夾判 selfOrdering
+  handle("trade-status", () => Object.assign({}, tradeHost().status(), { hlLost: hyperliquid().keyLost() }));   // 頁首不再出〔解除暫停〕(Wei 12-15 裁示 8):不必再每輪掃策略資料夾判 selfOrdering
   handle("trade-events", (_e, q) => tradeHost().events({ days: q && Number(q.days) }));
   handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && (q.days === "all" ? "all" : Number(q.days)) }));
   ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
@@ -5496,7 +5495,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   stLocal: "", stCloud: "", stOn: "", stPaused: "", stUnknown: "", stMayTrade: "", stLoginStopped: "", stReadFailing: "", stNotStarted: "", moneyPaper: "", moneyReal: "", venueCapital: "", venuePresident: "",
   stLocalOnly: "", noAccount: "", runningZ: "",   // 選單列這台電腦那一行沒在下單也講(0.1.9):「這台電腦：還沒連接交易所」、沒設金額的那一態
   // 重複提醒(remNotify;spec halt-silent-b §4)與句子裡的台灣期貨商短名:空的 = 還沒交字 = 不發
-  remHaltTitle: "", remHaltSince: "", remHaltWhy: "", remHaltUp: "", remHaltDown: "", remUnreachTitle: "", remUnreachBody: "", remUnreachBodyCap: "", remBackTitle: "",
+  remHaltTitle: "", remHaltSince: "", remHaltWhy: "", remHaltUp: "", remHaltDown: "", remUnreachTitle: "", remUnreachBody: "", remUnreachBodyCap: "", remBackTitle: "", hlLostTitle: "", hlLostBody: "",
   brokerCapital: "", brokerPresident: "", brokerSinopac: "",
   stDayPnl: "", stFills: "", stFill: "",   // 狀態行尾的當日損益與成交(TT.dayTail):字還沒交就不出那一欄
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
@@ -6602,6 +6601,20 @@ function remNotify(e, r) {
   remTrack(name);
   // N2、N3 是 P1(Wei 12-15 裁示 1):照 P1 亮 Dock 數字;接回不算
   if (e.type !== "unreach_back") { p1Badge++; if (app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; } }
+}
+/* 綁著的 Hyperliquid 帳戶,常駐程式一直拿不到私鑰(hyperliquid_local keyLost):新單與平倉都送不出去 = P1(spec hyperliquid-trading §3.9 D)。
+   只有這台電腦知道,不經平台;照 P1 不看前景、亮 Dock 數字。同一段講一次,重新連接好了再壞才再講;重開 app 還沒修好會再講一次 */
+const hlLostSaid = new Set();
+function hlLostNotify() {
+  const ids = hyperliquid().keyLost();
+  for (const id of [...hlLostSaid]) if (ids.indexOf(id) < 0) hlLostSaid.delete(id);
+  if (ids.every((id) => hlLostSaid.has(id)) || !tmLabels.hlLostTitle || !tmLabels.hlLostBody || !Notification.isSupported()) return;
+  ids.forEach((id) => hlLostSaid.add(id));
+  const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, tmLabels.hlLostTitle), body: tmLabels.hlLostBody });
+  p1Alive.add(n); const drop = () => p1Alive.delete(n);
+  n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 hyperliquid key");
+  n.show();
+  p1Badge++; if (app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
 }
 /* Binance 金鑰重查出事(binance_link 兩次確認之後才叫):P1 / P2 都走這條本機通知,跟 p1Sync 同一套呈現。只通知、不自動停單、不移除金鑰。
    {where} 由 renderer 交字時就填好(這裡的事件只會來自這台電腦);{ip} 只會是 binance_link 驗過的 IPv4。 */

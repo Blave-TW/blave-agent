@@ -1149,7 +1149,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(trZView("halted", appR({ reconciler: { alive: true }, daemon: { reconciler: { running: true } } }))) === J({ off: true, reason: "tr.startOffNoAmt" })
         && trHaltReasonText(appR({ account_guard: { book_hold: { venue: "binance", reason: "x", since: 1 } } }), null) === "tr.acct.reason"
         && trHaltReasonText(appR({ config: { amounts: { a: 100 } } }), null) === "tr.restartStoppedLocal" && !/selfOrdering|self_ordering/.test(src));
-      ok("接線:主行程的 trade-status 不再掃策略資料夾、不掛 selfOrdering", /handle\("trade-status", \(\) => tradeHost\(\)\.status\(\)\);/.test(mainSrc) && !/SELF_ORDER_RE|stratSelfOrdering|selfOrdCache/.test(mainSrc));
+      ok("接線:主行程的 trade-status 不再掃策略資料夾、不掛 selfOrdering", /handle\("trade-status", \(\) => Object\.assign\(\{\}, tradeHost\(\)\.status\(\), \{ hlLost: hyperliquid\(\)\.keyLost\(\) \}\)\);/.test(mainSrc) && !/SELF_ORDER_RE|stratSelfOrdering|selfOrdCache/.test(mainSrc));
       const safeLine = mainSrc.match(/^const SAFE_ID = ([^\n]*);$/m);
       ok("SAFE_ID 還是原本那條 id 白名單(逐字),拒收空白 / 換行 / 夾著 import 的字", !!safeLine && safeLine[1] === "/^[A-Za-z0-9][\\w.:\\/-]{0,127}$/"
         && (() => { const re = eval(safeLine[1]); return re.test("abc-1.2:x") && !re.test("a b") && !re.test("a\nb") && !re.test("from lib import execute") && !re.test("x|from lib import execute"); })()); } }

@@ -35,7 +35,7 @@ function rig(o = {}) {
     } };
   const enc = (v) => Buffer.from("X" + Buffer.from(v).toString("base64").split("").reverse().join(""));
   const hl = H.createHyperliquid({ userData: dir, apiBase: "https://api.test", pollMs: 1, now: () => R.clock, host: () => (R.noHost ? null : host),
-    seal: { available: () => R.canSeal, encrypt: (v) => { if (R.failWrite) throw new Error("x"); return enc(v); }, decrypt: (b) => { if (R.noDecrypt) throw new Error("x"); return Buffer.from(b.toString().slice(1).split("").reverse().join(""), "base64").toString(); } },
+    seal: { available: () => R.canSeal, encrypt: (v) => { if (R.failWrite) throw new Error("x"); return enc(v); }, decrypt: (b) => { if (R.noDecrypt || /^Xgarbage/.test(b.toString())) throw new Error("x"); return Buffer.from(b.toString().slice(1).split("").reverse().join(""), "base64").toString(); } },
     creds: () => (R.login ? { token: "tok", appSecret: "sec", who: "w" } : null), log: (m) => R.logs.push(m), open: (u) => R.opened.push(u),
     post: async (u, b) => { R.posts.push([u.replace("https://api.test", ""), b]); const r = R.api(u, b); if (!r) throw new Error("offline"); return r; } });
   R.hl = hl;
@@ -143,23 +143,106 @@ const rigs = [];
     R.secrets = () => ({ ok: true, result: { secrets: 1, refused: 0 } }); R.clock += 31000; ok("5 30 秒後補上", (await R.hl.resync(st())).code === "OK");
     R.clock += 31000; ok("5 同一次啟動只交一次;換一次啟動再交", await R.hl.resync(st()) === null && (await R.hl.resync(st({ startedAt: 6 }))).code === "OK" && R.order.length === 3);
     ok("5 私鑰都在:keyLost 空", !R.hl.keyLost().length);
-    R.hl.forgetWhenGone("hyperliquid"); await R.hl.resync(st()); ok("5 平倉後解除:回報還列著就留著", Object.keys(R.keys()).length === 1);
-    await R.hl.resync(st({ report: { error: "x" } })); ok("5 讀不到回報:留著", Object.keys(R.keys()).length === 1);
-    await R.hl.resync(st({ report: { venues: {} } })); ok("5 機器真的刪了才丟、檔案一起拿掉", !fs.existsSync(path.join(R.dir, "hyperliquid.bin")));
-    await R.hl.resync(st()); await R.hl.resync(st()); ok("5 .env 綁著、這裡沒有私鑰:看得出是哪個帳戶,log 只記一次", J(R.hl.keyLost()) === J(["hyperliquid"]) && R.logs.filter((m) => /no stored key/.test(m)).length === 1); }
-  { const R = rig(); R.status = () => R.store(); R.stored = () => ({ ok: true, result: { phase: "bound", account: "hyperliquid__a2" } }); await R.connect(); await R.phase("bound"); const id = R.hl.state().account, gone = (report) => R.hl.resync({ alive: true, startedAt: 7, report });
-    R.hl.forgetWhenGone(id); await gone({ venues: {} }); ok("5 加出來的帳戶平倉後解除:回報沒有地址那欄就不丟", id === "hyperliquid__a2" && Object.keys(R.keys()).length === 1, id);
-    await gone({ venues: {}, hl_addresses: { accounts: {} } }); ok("5 …地址那欄在、沒列它才丟", !Object.keys(R.keys()).length); }
-  { const C = require("../shell/daemon").CLOSING_RE; ok("5 平倉後解除:只有真的開始平倉才掛著等", ["started", "already_running", "restart_stopped:started"].every((x) => C.test("close_then_unbind=" + x)) && ["held", "market_closed", "unsupported", "flatten_busy", "not_bound"].every((x) => !C.test("close_then_unbind=" + x))
-    && /else if \(D\.CLOSING_RE\.test\(String\(result \|\| ""\)\)\) hyperliquid\(\)\.forgetWhenGone/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"))); }
+    const DAY = 86400000, later = async (o) => { await R.hl.resync(st(o)); R.clock += DAY + 1000; await R.hl.resync(st(o)); };
+    await later(); ok("5 回報還列著就留著", Object.keys(R.keys()).length === 1);
+    await later({ report: { error: "x" } }); ok("5 讀不到回報:留著", Object.keys(R.keys()).length === 1);
+    await later({ report: { venues: {}, hl_addresses: { accounts: {} } } }); ok("5 平倉後解除、機器真的拿掉了:一天後清,檔案一起拿掉", !fs.existsSync(path.join(R.dir, "hyperliquid.bin")));
+    const s7 = st({ startedAt: 7 }); await R.hl.resync(s7); R.clock += 91000; await R.hl.resync(s7); await R.hl.resync(s7); ok("5 .env 綁著、這裡沒有私鑰:看得出是哪個帳戶,log 只記一次", J(R.hl.keyLost()) === J(["hyperliquid"]) && R.logs.filter((m) => /has no key/.test(m)).length === 1, R.logs); }
   { const R = rig(); R.status = () => R.store(); await R.connect(); await R.phase("bound"); R.hl.forget("hyperliquid__a1"); ok("5 解除別的帳戶:不動這一把", Object.keys(R.keys()).length === 1); R.hl.forget("hyperliquid"); ok("5 解除這一個:丟掉", !Object.keys(R.keys()).length); }
   { const R = rig(); R.status = () => R.store(); await R.connect(); await R.phase("bound"); R.noDecrypt = true; const rep = { alive: true, startedAt: 9, report: { hl_addresses: { accounts: { hyperliquid: { agent: addr("a") } } } } };
-    R.order.length = 0; await R.hl.resync(rep); ok("5 檔案在、解不開:不送、不刪、看得出來", !R.order.length && J(R.hl.keyLost()) === J(["hyperliquid"]) && fs.existsSync(path.join(R.dir, "hyperliquid.bin")));
-    const before = fs.readFileSync(path.join(R.dir, "hyperliquid.bin")), aside = path.join(R.dir, "hyperliquid.bin.unreadable"); let n = 0; R.status = () => { if (++n === 4) R.noDecrypt = false; return R.store(); };
-    await R.connect({ account: "hyperliquid" }); ok("5 重新連接:解不開的舊檔搬到旁邊,重試幾次都不蓋掉", await R.phase("bound") && fs.readFileSync(aside).equals(before) && J(Object.keys(R.keys())) === J([addr("b")])); }
+    R.order.length = 0; await R.hl.resync(rep); R.clock += 91000; await R.hl.resync(rep); ok("5 檔案在、解不開:不送、不刪、看得出來", !R.order.length && J(R.hl.keyLost()) === J(["hyperliquid"]) && fs.existsSync(path.join(R.dir, "hyperliquid.bin")));
+  }
   { const R = rig(); R.status = () => R.store(); R.stored = () => { R.status = () => ({ phase: "expired" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await R.phase("expired"); await R.connect(); await R.phase("expired");
     R.clock += 25 * 3600000; const seen = { alive: true, startedAt: 3, report: { venues: {} } }; await R.hl.resync(seen); ok("5 沒綁成的:回報沒有地址那欄就不刪", R.keys()[addr("a")] !== undefined);
-    seen.report.hl_addresses = { accounts: {} }; await R.hl.resync(seen); ok("5 沒綁成的:一天後、回報沒列它才丟", R.keys()[addr("a")] === undefined, Object.keys(R.keys())); }
+    seen.report.hl_addresses = { accounts: {} }; await R.hl.resync(seen); R.clock += 25 * 3600000; await R.hl.resync(seen); ok("5 沒綁成的:一天後、回報沒列它才丟", R.keys()[addr("a")] === undefined, Object.keys(R.keys())); }
+
+  // ── 8 稽核 hl-shell-026-2026-12-22:綁著的私鑰不能不見、不見了要講 ──
+  const seed = (R, m) => { R.hl._save(Object.fromEntries(Object.entries(m).map(([a, [k, account]]) => [addr(a), { secret: key(k), account: account || null, at: R.clock }]))); };
+  const bin = (R) => path.join(R.dir, "hyperliquid.bin"), asides = (R) => fs.readdirSync(R.dir).filter((f) => f.startsWith("hyperliquid.bin.unreadable"));
+  const rep = (accounts, x) => ({ venues: Object.fromEntries(Object.keys(accounts).map((id) => [id, { credentials: true }])), hl_addresses: { accounts: Object.fromEntries(Object.entries(accounts).map(([id, a]) => [id, { agent: addr(a) }])) }, ...x });
+  const tick = (R, report, startedAt = 1) => { R.report = report; R.started = startedAt; return R.hl.resync({ alive: true, startedAt, report }); };
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"], e: ["5", "hyperliquid__a2"] }); const before = fs.readFileSync(bin(R));
+    R.status = () => R.store(); R.stored = () => ({ ok: true, result: { phase: "bound", account: "hyperliquid__a3" } }); let n = 0; const real = R.status; R.status = () => { R.noDecrypt = ++n === 1; return real(); };
+    await R.connect(); await until(() => n === 1); await R.phase("bound");
+    ok("8 解密失敗一次:這輪不存、原檔不動,下一輪接上;三個帳戶的都在", n >= 2 && !asides(R).length && J(Object.keys(R.keys()).sort()) === J([addr("a"), addr("d"), addr("e")]), [n, asides(R), Object.keys(R.keys())]);
+    ok("8 沒有搬走過", before.length > 0 && fs.existsSync(bin(R))); }
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"] }); const before = fs.readFileSync(bin(R)), rd = fs.readFileSync; R.status = () => R.store(); await R.connect();
+    fs.readFileSync = (f, ...x) => { if (f === bin(R)) { const e = new Error("busy"); e.code = "EBUSY"; throw e; } return rd(f, ...x); };
+    let refusedNew; try { R.clock += 40000; await sleep(40); R.clock += 40000; await sleep(40); refusedNew = await R.connect(); } finally { fs.readFileSync = rd; }
+    ok("8 檔案讀不到(別的程式占著):多久都不搬、不存、不送 stored", !asides(R).length && fs.readFileSync(bin(R)).equals(before) && !R.order.includes("stored"));
+    ok("8 …這時按連接:不產生錢包,講加密儲存不能用", refusedNew.code === "STORE_UNREADABLE" && R.order.filter((x) => x === "keygen").length === 1, refusedNew); }
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"] }); fs.writeFileSync(bin(R), "Xgarbage"); R.status = () => R.store();
+    const wait = async () => { for (let k = 0; k < 4; k++) { R.hl._load(); R.clock += 11000; } };
+    ok("8 解不開還不到三次、30 秒:先不當成壞掉", (await R.connect()).code === "STORE_UNREADABLE" && !asides(R).length);
+    await wait(); fs.writeFileSync(bin(R) + ".unreadable-" + R.clock, "Xgarbage0"); await R.connect(); await R.phase("bound"); const first = asides(R).map((f) => fs.readFileSync(path.join(R.dir, f), "utf8"));
+    fs.writeFileSync(bin(R), "Xgarbage2"); await wait(); await R.connect({ account: "hyperliquid" }); await R.phase("bound"); const all = asides(R).map((f) => fs.readFileSync(path.join(R.dir, f), "utf8")).sort();
+    ok("8 真的壞掉(連續解不開、加密儲存本身是好的)才另存;第二次用另一個檔名、不蓋前一份", J(first.sort()) === J(["Xgarbage", "Xgarbage0"]) && J(all) === J(["Xgarbage", "Xgarbage0", "Xgarbage2"]), all); }
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"] }); const before = fs.readFileSync(bin(R)); R.noDecrypt = true; for (let k = 0; k < 5; k++) { R.hl._load(); R.clock += 20000; }
+    R.status = () => R.store(); const r = await R.connect();
+    ok("8 加密儲存整個不能解(鑰匙圈鎖著):不算檔案壞掉,不搬、不產生錢包", r.code === "STORE_UNREADABLE" && !asides(R).length && fs.readFileSync(bin(R)).equals(before) && !R.order.length, r); }
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"] }); fs.writeFileSync(bin(R), "Xgarbage"); for (let k = 0; k < 4; k++) { R.hl._load(); R.clock += 11000; } R.failWrite = false;
+    const enc0 = R.failWrite; R.status = () => R.store(); await R.connect(); const rn = fs.renameSync; let broke = false; fs.renameSync = (a, b) => rn(a, b); const ws = fs.writeSync; fs.writeSync = () => { broke = true; throw new Error("ENOSPC"); };
+    try { await until(() => broke); await sleep(10); } finally { fs.writeSync = ws; fs.renameSync = rn; }
+    ok("8 新檔寫不下去時舊檔還在原位(先寫好新的才搬)", enc0 === false && broke && fs.existsSync(bin(R)) ); await R.phase("bound"); }
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"], e: ["5", "hyperliquid__a2"] }); fs.renameSync(bin(R), bin(R) + ".unreadable-1"); seed(R, { a: ["1", "hyperliquid__a3"], d: ["6", "hyperliquid"] });
+    await tick(R, rep({ hyperliquid: "d", hyperliquid__a2: "e", hyperliquid__a3: "a" }));
+    ok("8 搬走的那份後來解得開:缺的合回來、已經有的不蓋,確認寫好才拿掉那份", !asides(R).length && R.keys()[addr("e")].secret === key("5") && R.keys()[addr("d")].secret === key("6") && Object.keys(R.keys()).length === 3, Object.keys(R.keys()));
+    fs.writeFileSync(bin(R) + ".unreadable-2", "Xgarbage"); R.clock += 3600000; await tick(R, R.report, 2); ok("8 還解不開的那份留著", J(asides(R)) === J(["hyperliquid.bin.unreadable-2"])); }
+  { const R = rig(), log = [], fsy = fs.fsyncSync, rn = fs.renameSync; fs.fsyncSync = (fd) => { log.push("fsync"); return fsy(fd); }; fs.renameSync = (a, b) => { log.push("rename"); return rn(a, b); };
+    try { seed(R, { d: ["4", "hyperliquid"] }); } finally { fs.fsyncSync = fsy; fs.renameSync = rn; }
+    ok("8 存檔:改名前先寫進磁碟,改名後再對資料夾做一次(Windows 沒有這步)", J(log) === J(process.platform === "win32" ? ["fsync", "rename"] : ["fsync", "rename", "fsync"]), log); }
+
+  // P2-1
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"] }); R.report = rep({ hyperliquid: "d" }); R.status = () => R.store();
+    R.stored = () => { R.status = () => ({ phase: "bound" }); return { ok: false, error: "UNKNOWN_RESULT" }; }; await R.connect(); await until(() => R.order.filter((x) => x === "stored").length === 1); await sleep(30);
+    ok("8 機器說綁好、沒說是哪個帳戶:不猜,第一個帳戶的私鑰還在、新的先不記帳戶", !!R.keys()[addr("d")] && R.keys()[addr("d")].account === "hyperliquid" && R.keys()[addr("a")].account === null && R.hl.state().phase === "waiting", [R.keys()[addr("a")], R.hl.state()]);
+    R.report = rep({ hyperliquid: "d", hyperliquid__a2: "a" }); ok("8 …等回報列出來才記", await R.phase("bound") && R.hl.state().account === "hyperliquid__a2" && R.keys()[addr("a")].account === "hyperliquid__a2" && !!R.keys()[addr("d")]); }
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"] }); R.report = rep({ hyperliquid: "d" }); R.status = () => ({ phase: "bound" }); await R.connect(); await sleep(20); R.clock += 3 * 60000; await R.phase("bound");
+    ok("8 …回報一直沒列:照樣收尾,帳戶留空、不刪任何一把", R.hl.state().account === null && !!R.keys()[addr("d")]); }
+  { const R = rig(); seed(R, { a: ["1", "hyperliquid"], d: ["4", "hyperliquid"] }); await tick(R, rep({ hyperliquid: "d", hyperliquid__a2: "a" }));
+    const R2 = rig(); seed(R2, { d: ["4"], a: ["1", "hyperliquid"] }); await tick(R2, rep({ hyperliquid: "d", hyperliquid__a2: "a" }));
+    ok("8 記錯帳戶的照回報改正,兩把都留著", J(Object.values(R2.keys()).map((k) => k.account).sort()) === J(["hyperliquid", "hyperliquid__a2"]) && J(Object.values(R.keys()).map((k) => k.account).sort()) === J(["hyperliquid", "hyperliquid__a2"]), R.keys()); }
+
+  // P2-2
+  { const R = rig(); seed(R, { d: ["4", "hyperliquid"], e: ["5", "hyperliquid__a2"], f: ["6"] }); const sent = [], bad = new Set([addr("e"), addr("f")]), r0 = rep({ hyperliquid: "d", hyperliquid__a2: "e" });
+    R.secrets = (a) => { const got = a.sealed.map((b) => H.openFor(R.secret, b).agent); sent.push(got); const no = got.filter((x) => bad.has(x)).length; return { ok: true, result: { secrets: got.length - no, refused: no } }; };
+    await tick(R, r0); ok("8 綁著的跟沒綁成的分開交", J(sent) === J([[addr("d"), addr("e")], [addr("f")]]), sent); sent.length = 0;
+    await tick(R, r0); ok("8 被拒收:30 秒內不重送", !sent.length); R.clock += 31000; const x = await tick(R, r0);
+    ok("8 被拒收不算交完:30 秒後一把一把重送,看得出是哪一把", x.code === "REFUSED" && J(sent) === J([[addr("d")], [addr("e")], [addr("f")]]), [x, sent]); sent.length = 0;
+    bad.delete(addr("e")); R.clock += 31000; await tick(R, r0); ok("8 收過的不再送(每收一次會重啟對帳器)", J(sent) === J([[addr("e")], [addr("f")]]), sent); sent.length = 0;
+    for (let k = 0; k < 5; k++) { R.clock += 31000; await tick(R, r0); } ok("8 沒綁成的被拒三次就不再送", !sent.length, sent);
+    R.clock += 31000; bad.clear(); await tick(R, rep({ hyperliquid: "d", hyperliquid__a2: "e", hyperliquid__a3: "f" })); ok("8 …後來回報列出它就再送", J(sent) === J([[addr("f")]]), sent); }
+  { const R = rig(); R.status = () => R.store(); await R.connect(); await R.phase("bound"); R.order.length = 0; await tick(R, rep({ hyperliquid: "a" })); ok("8 剛綁好的 daemon 已經有:不再交一次", !R.order.length, R.order); await tick(R, R.report, 2); ok("8 …daemon 重啟後才交", J(R.order) === J(["secrets"])); }
+
+  // P1-2
+  { const R = rig(), r0 = rep({ hyperliquid: "d" }); await tick(R, r0); ok("8 剛起來:先不報", !R.hl.keyLost().length); R.clock += 60000; await tick(R, r0); ok("8 一分鐘:還不報", !R.hl.keyLost().length); R.clock += 31000; await tick(R, r0);
+    ok("8 綁著、這裡沒有私鑰超過 90 秒:報那個帳戶,log 一次", J(R.hl.keyLost()) === J(["hyperliquid"])); await tick(R, r0, 2); ok("8 daemon 重啟不會閃掉", J(R.hl.keyLost()) === J(["hyperliquid"]) && R.logs.filter((m) => /key/.test(m)).length === 1, R.logs);
+    R.clock += 95000; await tick(R, r0, 2); R.status = () => R.store(); await R.connect({ account: "hyperliquid" }); await R.phase("bound"); await tick(R, r0, 2); ok("8 重新連接好了:收掉(回報還是舊的那一份也一樣)", !R.hl.keyLost().length); }
+  { const R = rig(), r0 = rep({ hyperliquid: "d" }); seed(R, { d: ["4", "hyperliquid"] }); R.secrets = () => ({ ok: true, result: { secrets: 0, refused: 1 } }); for (let k = 0; k < 4; k++) { await tick(R, r0); R.clock += 31000; } await tick(R, r0);
+    ok("8 有私鑰、daemon 一直不收:一樣要報", J(R.hl.keyLost()) === J(["hyperliquid"])); R.secrets = () => ({ ok: true, result: { secrets: 1, refused: 0 } }); R.clock += 31000; await tick(R, r0); await tick(R, r0); ok("8 …收了就收掉", !R.hl.keyLost().length); }
+  { const R = rig(), r0 = rep({ hyperliquid: "d" }); seed(R, { d: ["4", "hyperliquid"] }); await tick(R, r0); R.clock += 200000; await tick(R, r0); ok("8 交好了的不報", !R.hl.keyLost().length); await tick(R, rep({}), 1); ok("8 解除了的不報", !R.hl.keyLost().length); }
+
+  { const main = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), i0 = main.indexOf("const hlLostSaid = "), body = main.slice(i0, main.indexOf("\n}\n", i0) + 2), shown = [], W = { ids: [], labels: {}, focus: true };
+    const go = new Function("hyperliquid", "tmLabels", "Notification", "TT", "p1Alive", "notifWatch", "showMain", "app", "BrowserWindow", "let p1Badge = 0;" + body + "; return hlLostNotify;")(() => ({ keyLost: () => W.ids }), W.labels,
+      Object.assign(function (o) { shown.push(o); this.on = () => {}; this.show = () => {}; }, { isSupported: () => true }), { notifTitle: (a, b) => a + b }, new Set(), () => {}, () => {}, {}, { getFocusedWindow: () => (W.focus ? {} : null) });
+    go(); W.ids = ["hyperliquid"]; go(); ok("8 通知:沒事不發;字還沒交過來先不發(之後補)", !shown.length); Object.assign(W.labels, { hlLostTitle: "T", hlLostBody: "B", notifPrefixLocal: "P:" }); go(); go();
+    ok("8 通知:視窗在前景也發(P1)、同一段只一次", J(shown) === J([{ title: "P:T", body: "B" }]), shown); W.ids = []; go(); W.ids = ["hyperliquid"]; go(); ok("8 通知:修好又壞再發一次", shown.length === 2);
+    ok("8 通知:每 5 秒那一輪接上、狀態交給畫面", /resync\(_tradeHost\.status\(\)\)\.catch\(\(\) => \{\}\)\.then\(hlLostNotify\)/.test(main) && /handle\("trade-status", [^\n]*hlLost: hyperliquid\(\)\.keyLost\(\)/.test(main)); }
+
+  // P2-3、P2-4
+  { const main = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), i0 = main.indexOf("function hlUnbound("), body = main.slice(i0, main.indexOf("\n}\n", i0) + 2);
+    const run = (cmd, args, result) => { const got = []; new Function("require", "hyperliquid", body + "; hlUnbound(" + [cmd, args, result].map((x) => J(x)).join() + ");")(() => D, () => ({ forget: (id) => got.push(id) })); return got.join(); }, one = { env: ["hyperliquid_api_key", "hyperliquid_secret_key"] };
+    ok("8 解除:機器真的拿掉了才丟私鑰;0、看不懂、平倉後解除都留著", run("credentials_remove", one, "credentials_remove=2") === "hyperliquid" && run("credentials_remove", { account: "hyperliquid__a2" }, "credentials_remove account=hyperliquid__a2; broker files left: x") === "hyperliquid__a2"
+      && run("credentials_remove", one, "credentials_remove=0") === "" && run("credentials_remove", one, undefined) === "" && run("close_then_unbind", one, "close_then_unbind=started") === "" && run("credentials_remove", { account: "okx" }, "credentials_remove account=okx") === ""); }
+  { const DAY = 86400000, R = rig(), none = { venues: { okx: { credentials: true } }, hl_addresses: { accounts: {} } }; seed(R, { d: ["4", "hyperliquid"] }); const n = () => Object.keys(R.keys()).length;
+    await tick(R, none); R.clock += DAY + 1000; await tick(R, rep({ hyperliquid: "d" })); await tick(R, none); ok("8 中間列過一次:重新算一天", n() === 1);
+    R.clock += DAY - 1000; await tick(R, none); ok("8 沒滿一天:留著", n() === 1); R.clock += 2000; await tick(R, none); ok("8 改綁別家、一天沒列它:清掉(不靠記憶體,重開 app 也算)", n() === 0); }
+  { const DAY = 86400000, R = rig(), none = { venues: {}, hl_addresses: { accounts: {} } }; seed(R, { d: ["4", "hyperliquid"], e: ["5", "hyperliquid__a2"] }); await tick(R, none);
+    const R2 = rig({ dir: R.dir }); R2.clock = R.clock + 2 * DAY; await tick(R2, none); ok("8 剛開 app 的第一份回報不算數", Object.keys(R2.keys()).length === 2); R2.clock += 11 * 60000; await tick(R2, none); ok("8 …開著十分鐘都沒列才清", !Object.keys(R2.keys()).length); }
+  { const DAY = 86400000, keepAll = async (name, report) => { const R = rig(); seed(R, { d: ["4", "hyperliquid"], e: ["5", "hyperliquid__a2"], f: ["6"] }); for (let k = 0; k < 4; k++) { await tick(R, report); R.clock += DAY; } ok("8 不清:" + name, Object.keys(R.keys()).length === 3, Object.keys(R.keys())); };
+    await keepAll("回報沒有地址那欄", { venues: {} }); await keepAll("讀不到回報", { error: "x", hl_addresses: { accounts: {} } }); await keepAll("沒有 venues", { hl_addresses: { accounts: {} } });
+    await keepAll("單帳戶綁著、地址那欄卻沒列(公開紀錄不見了)", { venues: { hyperliquid: { credentials: true } }, hl_addresses: { accounts: {} } });
+    await keepAll("加開的帳戶綁著、地址那欄卻沒列", { venues: {}, trade_accounts: [{ id: "hyperliquid__a2", bound: true }], hl_addresses: { accounts: {} } }); }
 
   // ── 6 ──
   { const R = rig(); let n = 0; R.api = () => (++n === 1 ? null : { status: 200, body: { pending_id: "c".repeat(32), network: "mainnet" } });

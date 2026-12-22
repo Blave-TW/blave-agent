@@ -525,10 +525,10 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   function sealPresident(obj) { return child && secret ? require("./president_local").sealFor(secret, obj) : null; }
   // 群益本機的封裝(shell/capital_local.sealFor):同一把 secret、另一組 info／AAD,統一的密文在群益那邊打不開
   function sealCapital(obj) { return child && secret ? require("./capital_local").sealFor(secret, obj) : null; }
-  // 永豐本機的封裝(shell/sinopac_local.sealFor):同一把 secret、自己的 info／AAD
   // Hyperliquid:daemon 封的私鑰在主行程打開、重起後再封回去;secret 不出這個檔
   function openHyperliquid(blob) { return child && secret ? require("./hyperliquid_local").openFor(secret, blob) : null; }
   function sealHyperliquid(obj) { return child && secret ? require("./hyperliquid_local").sealFor(secret, obj) : null; }
+  // 永豐本機的封裝(shell/sinopac_local.sealFor):同一把 secret、自己的 info／AAD
   function sealSinopac(obj) { return child && secret ? require("./sinopac_local").sealFor(secret, obj) : null; }
 
   // 統一／群益本機還有沒有部位(結束攔截、防睡眠用):讀不到時沿用最後一次讀成功的口數、並標成不確定(president_local.twHeld)
