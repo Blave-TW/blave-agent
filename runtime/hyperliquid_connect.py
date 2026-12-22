@@ -1045,7 +1045,13 @@ def _local_stored(agent):
                 _discard_key(agent)
             return _local_finish(agent, meta, "refused", _refused_code(e))
     account = out.get("account") if isinstance(out, dict) else None
-    reply = {"phase": "bound", "account": account} if account else _bound_reply(read_public(), agent)
+    if account:
+        reply = {"phase": "bound", "account": account}
+    else:
+        try:
+            reply = _bound_reply(read_public(), agent)
+        except (OSError, ValueError):   # .env names it all the same: the respawn below still has to run
+            reply = {"phase": "bound"}
     _LOCAL["done"][agent] = reply
     cb = _LOCAL["on_secrets"]
     if cb:

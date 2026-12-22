@@ -454,6 +454,30 @@ r = run({"op": "stored", "agent_address": G2})
 cl._cmd_credentials = _real_cred
 check(r == {"phase": "bound", "account": "hyperliquid__a2"} and run({"op": "status", "agent_address": G2}) == r,
       "T a commit that failed after .env was written → bound as the account on record, not a guess", r)
+# …and the record does not read right after it: still bound, no account named, every reconciler respawned
+r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
+G3 = r["agent_address"]
+ROLES[G3] = ("agent", MAIN)
+run({"op": "status", "agent_address": G3})
+_real_reply = hc._bound_reply
+
+
+def _reply_fails(pub, agent):
+    raise OSError("not read this time")
+
+
+def _lands_then_fails_3(args, *a, **k):
+    hc.promote(G3, "hyperliquid", MAIN)
+    with open(os.path.join(WS, ".env"), "a") as fh:
+        fh.write(f"HYPERLIQUID_SECRET_KEY=vault:{G3}\n")
+    raise OSError("after the write")
+
+
+cl._cmd_credentials, hc._bound_reply = _lands_then_fails_3, _reply_fails
+del RESPAWN[:]
+r = run({"op": "stored", "agent_address": G3})
+cl._cmd_credentials, hc._bound_reply = _real_cred, _real_reply
+check(r == {"phase": "bound"} and RESPAWN == [None], "T …the record not read → bound without an account, reconcilers respawned", (r, RESPAWN))
 
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
