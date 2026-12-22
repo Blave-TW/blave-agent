@@ -546,7 +546,10 @@ const EVENTS = {
     // 設定 › 帳號與方案「Blave 餘額」列〔管理自動儲值〕(spec auto-topup-reminder-2026-12-19 E4;renderer/app.js,api 白名單先上):開網站付款方式那一格。只帶名字
     "acct_topup_web",
     // 沒在下單的帳戶存金額,框裡選「儲存並啟動」(含等新訊號那個選項)
-    "amt_start"] },
+    "amt_start",
+    // 手機對話的方案閘(spec phone-chat-plan-gate-2026-12-21 §5;renderer/app.js,api 白名單先上):設定 › 連接「手機對話要 Blave Agent 方案。」真的看得到(每安裝每天一次)、
+    // 按那一句後面的〔看方案〕。只帶名字
+    "phone_plan_shown", "phone_plan_go"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

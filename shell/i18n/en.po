@@ -12712,6 +12712,10 @@ msgstr "The chats on Blave aren't deleted yet. They will be once you're back onl
 msgid "ph.err"
 msgstr "Couldn't turn it on. Check your connection and try again."
 
+# Settings › Connections: under the switch when the account has no Agent plan, followed by View Plan (pbn.btn.view). Same sentence as the website
+msgid "ph.plan"
+msgstr "Phone chat needs a Blave Agent plan."
+
 msgid "ph.offRelogin"
 msgstr "Phone chat was turned off when you signed in again. Turn it back on in Settings › Connections."
 

@@ -28,7 +28,7 @@ const { redact } = require("./redact");
 const { deviceOf } = require("./mobileview");
 
 const EP = {
-  enabled: "/oauth/desktop/relay/enabled",   // → { enabled, on, prompt, paired_notice, paired_ever }
+  enabled: "/oauth/desktop/relay/enabled",   // → { enabled, on, prompt, paired_notice, paired_ever, plan? }
   enable: "/oauth/desktop/relay/enable",     // → 200
   disable: "/oauth/desktop/relay/disable",   // 同時刪伺服器上這台的對話(§4.4)
   poll: "/oauth/desktop/relay/poll",         // + ver, restarting → { enabled, messages, controls, server_time } | { enabled:false, reason }
@@ -61,7 +61,7 @@ const PAIR_SRC = {
   },
 };
 const NOTICE_MORE_MAX = 99;
-const OFF_CODE = "APP_CHAT_OFF", NOT_ENABLED_CODE = "RELAY_NOT_ENABLED";
+const OFF_CODE = "APP_CHAT_OFF", NOT_ENABLED_CODE = "RELAY_NOT_ENABLED", PLAN_CODE = "PLAN_REQUIRED";
 const POLL_HOLD_MS = 25000, POLL_TIMEOUT_MS = 40000, REQUEST_TIMEOUT_MS = 10000, QUIT_TIMEOUT_MS = 3000;
 const FLAG_TICK_MS = 2 * 60 * 1000;
 const FOCUS_TICK_GAP_MS = 20000;   // 視窗取得焦點時加打的 /relay/enabled,同一台最快 20 秒一次(api 每台每分鐘 6 次)
@@ -176,7 +176,7 @@ function createRelay(opts) {
   let pending = [];          // 待送的 chunk(每段帶 session_id),照收到的順序
   let batchTimer = null, reporting = null, retryTimer = null, flushBackoff = BACKOFF_MIN_MS, pingTimer = null;
   let inflight = null;       // 在路上那一批:{ sids, p }(認領只等自己那條的)
-  let pairedEver;
+  let pairedEver, plan;
   let acctGen = 0, signingOut = false;   // 登出換一次世代:之前在路上的回報、/relay/enabled 回來後都當上一個帳號的丟掉
   let authLost = false;   // 本機開著時 api 回 401(帳號被重設密碼／全部撤銷、或網站撤了這台):設定區因此收起,重新登入時照樣要講「關了」
   const tombstones = new Set();
@@ -227,6 +227,9 @@ function createRelay(opts) {
   function changed() { try { if (opts.onChange) opts.onChange(state()); } catch (_) { /* 畫面壞掉不擋 */ } }
   // 帳號有沒有配對過手機(側欄提示格;含已撤銷,api app_devices 有任何一列)。只收布林,其餘 = 讀不到 = 畫面不畫手機那則
   function pairedSet(v) { const n = typeof v === "boolean" ? v : undefined; if (pairedEver === n) return; pairedEver = n; changed(); }
+  /* 帳號有沒有 Agent 方案(手機對話的方案閘,spec phone-chat-plan-gate-2026-12-21 §2.4)。缺席(api 讀不到方案)沿用上一次;undefined = 這個帳號還沒讀到過,當有 */
+  function planSet(v) { if (plan === v) return; const was = plan !== false; plan = v; if (was !== (plan !== false)) changed(); }
+  const planRefused = (r) => r.status === 403 && !!r.body && r.body.error_code === PLAN_CODE;
   function setFlag(v) { if (flag === v) return; flag = v; if (!v) stopPoll(); changed(); }
   const live = () => flag && load().on && !load().pendingDisable && !!creds() && !stopped;
   // 也通知畫面:分頁上的手機記號跟著每條對話的手機回合數(state().phoneSids)
@@ -239,13 +242,16 @@ function createRelay(opts) {
     } else if (!need && pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   }
   const track = (n) => { try { if (opts.track) opts.track(n); } catch (_) { /* 追蹤不擋 */ } };
-  /* api 那邊這台沒記成開著(換了 token、伺服器清過)而本機開著:補打 enable,30 秒內只打一次 */
+  /* api 那邊這台沒記成開著(換了 token、伺服器清過)而本機開著:補打 enable,30 秒內只打一次。沒方案不補打(一定被擋):開關照開著、關得掉,關掉照樣刪伺服器那份 */
   function reenable() {
-    if (!load().on || load().pendingDisable) return Promise.resolve(false);
+    if (!load().on || load().pendingDisable || plan === false) return Promise.resolve(false);
     if (clock() - reenableAt < REENABLE_GAP_MS) return reenabling || Promise.resolve(false);   // 30 秒內同一次的結果
     reenableAt = clock();
+    const gen = acctGen;
     reenabling = call(EP.enable).then((r) => {
-      if (r.status === 200) return true;
+      if (gen !== acctGen || signingOut) return false;   // 上一個帳號的結果
+      if (r.status === 200) { sync.error = false; return true; }   // 沒開著時被 409 擋下的同步不算失敗:tick 接著再試
+      if (planRefused(r)) planSet(false);
       log("relay: re-enable " + (r.status || "offline"));
       return false;
     });
@@ -257,12 +263,14 @@ function createRelay(opts) {
     if (seenSending) await seenSending.catch(() => {});
     const tok = (creds() || {}).token, gen = acctGen, markedAt = load().notice && load().notice.marked ? load().notice.id : null;
     const r = await call(EP.enabled);
-    if (r.noCreds) { pairedSet(undefined); setFlag(false); return false; }
+    if (r.noCreds) { pairedSet(undefined); planSet(undefined); setFlag(false); return false; }
     if (r.status === 429) return flag;   // 每台限流:總開關、開關、確認框都照上一次,下一輪再問
     if (r.status !== 200 || !r.body) { pairedSet(undefined); setFlag(false); return false; }
     authLost = false;
+    const mine = !!tok && tok === (creds() || {}).token && gen === acctGen && !signingOut;   // 不是 = 路上換了帳號或登出中:這份(prompt、plan)是上一個帳號的
+    if (mine && typeof r.body.plan === "boolean") planSet(r.body.plan);
     setFlag(r.body.enabled === true);
-    if (tok && tok === (creds() || {}).token && gen === acctGen && !signingOut) { pairedSet(r.body.paired_ever); askFrom(r.body); noticeFrom(r.body, markedAt); }   // 路上換了帳號或登出中:這份 prompt 是上一個帳號的
+    if (mine) { pairedSet(r.body.paired_ever); askFrom(r.body); noticeFrom(r.body, markedAt); }
     if (flag && r.body.on === false) await reenable();
     return flag;
   }
@@ -783,8 +791,10 @@ function createRelay(opts) {
         if (d.status !== 200 && d.status !== 401) return { ok: false, code: "OFFLINE" };
         s.pendingDisable = false; save();
       }
-      const r = await call(EP.enable);
+      const gen = acctGen, r = await call(EP.enable);
+      if (planRefused(r)) { if (gen === acctGen && !signingOut) planSet(false); return { ok: false, code: PLAN_CODE }; }
       if (r.status !== 200) return { ok: false, code: r.status ? "FAILED" : "OFFLINE" };
+      planSet(true);
       const was = s.on;
       // 從關打開:伺服器那份剛刪掉,待送的刪除作廢。本機本來就開著:伺服器那份還在,待送的刪除要送到、不重新同步
       s.on = true;
@@ -822,6 +832,7 @@ function createRelay(opts) {
   /* 登出:撤銷 token 之前叫(之後這對憑證就刪不了伺服器那份)。之後要再打開得重新確認 */
   async function signOut() {
     const s = load();
+    planSet(undefined);
     if (ask) { ask = null; changed(); }   // 換帳號不帶著上一個帳號的配對
     if (s.seenOut.length || s.notice) { s.seenOut = []; s.notice = null; save(); changed(); }   // 沒送到的 seen、還沒關的那一行都是上一個帳號的
     if (!s.on && !s.pendingDisable) { forgetReports(); return; }
@@ -976,9 +987,9 @@ function createRelay(opts) {
     s.notice = null; save(); changed();
     return true;
   }
-  /* 主視窗取得焦點:開關關著、已登入才加打,同一台 20 秒內只一次 */
+  /* 主視窗取得焦點:開關關著或沒方案(可能剛去開了方案回來)、已登入才加打,同一台 20 秒內只一次 */
   function focusTick() {
-    if (stopped || signingOut || load().on || !creds() || clock() - focusAt < FOCUS_TICK_GAP_MS) return Promise.resolve(false);
+    if (stopped || signingOut || (load().on && plan !== false) || !creds() || clock() - focusAt < FOCUS_TICK_GAP_MS) return Promise.resolve(false);
     focusAt = clock();
     return tick().then(() => true);
   }
@@ -986,10 +997,10 @@ function createRelay(opts) {
   function state() {
     const s = load();
     const signedIn = !!creds();
-    return { visible: flag, on: s.on, pending: s.pendingDisable, signedIn, pairedEver: signedIn ? pairedEver : undefined,
+    return { visible: flag, on: s.on, plan: plan !== false, pending: s.pendingDisable, signedIn, pairedEver: signedIn ? pairedEver : undefined,
       sync: { running: sync.running, done: sync.done, total: sync.total, error: sync.error, synced: s.synced },
       mobileTurns: active.size, queued: [...queue.values()].reduce((n, q) => n + q.length, 0), phoneSids: phoneSids(),
-      ask: ask && flag && signedIn && !s.on ? { ...ask } : null,
+      ask: ask && flag && signedIn && !s.on && plan !== false ? { ...ask } : null,
       notice: s.notice && flag && signedIn && s.on ? { id: s.notice.id, label: s.notice.label, platform: s.notice.platform, at: s.notice.at, more: s.notice.more } : null };
   }
   // 每條對話有幾句手機的話在跑或排隊(sid → 數);只有 sid 與數字,沒有內容

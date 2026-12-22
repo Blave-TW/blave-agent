@@ -48,9 +48,10 @@ const flush = () => new Promise((r) => setTimeout(r, 5));
 
 // ── §3.2 六條:全成立才出;各單獨拿掉一條都不出 ──
 t("§3.2 六條都成立 → 出", X.slotPhPlan(OK).draw === true);
+t("方案閘:plan true、沒帶(舊主行程)都照出", X.slotPhPlan({ ...OK, ph: { ...PHOK, plan: true } }).draw === true && X.slotPhPlan({ ...OK, ph: { ...PHOK, plan: undefined } }).draw === true);
 { const knock = [["1 沒登入(signedIn 不是 true)", { ph: { ...PHOK, signedIn: false } }], ["1 主行程讀不到(PH null)", { ph: null }], ["2 登入失效", { revoked: true }],
     ["3 總開關沒開", { ph: { ...PHOK, visible: false } }], ["4 配對過", { ph: { ...PHOK, pairedEver: true } }], ["4 paired_ever 讀不到當配對過", { ph: { ...PHOK, pairedEver: undefined } }],
-    ["5 側欄收合", { rail: true }], ["6 放不下四樣", { fits: false }]];
+    ["4b 沒有 Agent 方案(手機對話方案閘)", { ph: { ...PHOK, plan: false } }], ["5 側欄收合", { rail: true }], ["6 放不下四樣", { fits: false }]];
   for (const [name, o] of knock) t("§3.2 拿掉第 " + name + " → 不出", X.slotPhPlan({ ...OK, ...o }).draw === false, X.slotPhPlan({ ...OK, ...o }));
   t("§3.2 舊的冷卻、關閉次數、使用日、不畫表、每秒輪詢都不在了", !/COOL_DAYS|MAX_CLOSES|SEEN_DAYS|seenDays|closes|slotPhBlock|slotBlocks|csAnyTurn|setInterval/.test(src)); }
 

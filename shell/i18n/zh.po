@@ -12811,6 +12811,10 @@ msgstr "伺服器上的對話還沒刪掉，連上網路後會自動刪。"
 msgid "ph.err"
 msgstr "沒有開成，請檢查網路後再試。"
 
+# 設定 › 連接:沒有 Agent 方案時開關下面那一句,後面接〔看方案〕pbn.btn.view(網頁 設定 › 已配對的手機 同一句)
+msgid "ph.plan"
+msgstr "手機對話要 Blave Agent 方案。"
+
 msgid "ph.offRelogin"
 msgstr "重新登入後手機對話已關閉，要用請到 設定 › 連接 重新打開。"
 
