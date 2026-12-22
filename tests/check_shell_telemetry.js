@@ -998,6 +998,12 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     t("送出點:被帳戶確認擋下(result = held: …)時 trade_started 與 live_venue 都不記;result 是別的字照記",
       runAll({ ok: true, result: "held: binance awaits book_account_confirm" }, multi).length === 0 && runAll({ ok: true, result: "held: okx awaits book_account_confirm" }, { venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }).length === 0
       && runAll({ ok: true, result: "resumed" }, multi).join() === "trade_started,live_venue:binance,live_venue:okx" && runAll({ ok: true, result: "not held: x" }, multi).length === 3);
+    // 稽核 ma-ui-026 P3-5:沒有一個帳戶會起來(錢包壞的機器留著暫停 kept=,其他是用戶自己停的)就不是開始下單
+    { const A = (id, h, b) => ({ id, venue: id.split("__")[0], bound: b !== false, halt: h ? { halted: true, source: h } : { halted: false } }), HL = "hyperliquid__a2", M2 = (...a) => ({ venues: { binance: RD }, trade_accounts: a }), n = (res, ...a) => runAll({ ok: true, result: res }, M2(...a)).length;
+      t("送出點:一個帳戶都不會起來 → 兩個事件都不記;有一個會起來(本來就沒暫停、或這次解掉)照記;單帳戶照舊",
+        n("resumed_wait kept=" + HL, A("binance", "web"), A(HL, "portfolio")) === 0 && n("resumed kept=" + HL, A(HL)) === 0 && n("resumed", A("binance", "web")) === 0
+        && n("resumed kept=" + HL, A("binance"), A(HL, "portfolio")) > 0 && n("resumed accounts=binance kept=" + HL, A("binance", "reconciler"), A(HL, "portfolio")) > 0
+        && n("resumed kept=" + HL, A(HL, "portfolio"), A("okx__a3", null, false)) === 0 && runAll({ ok: true, result: "resumed" }, { venues: { binance: RD } }).length === 2); }
     t("送出點:指令沒成功、只有模擬都不送", run({ ok: false }, multi) === "" && run(null, multi) === "" && run({ ok: true }, { venues: { paper: RD } }) === "");
     // 頁首簡化(0373d56c)拿掉〔解除暫停〕與 intent "release" 例外:resume 一律是啟動;兩邊都不該再出現 "release" 這個 intent
     t("送出點:沒有「解除暫停」(intent=release)這條路、其他指令走不到這段;main.js 全檔只有這一處送 live_venue",

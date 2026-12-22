@@ -31,7 +31,7 @@ function world(o) {
     daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: true, running: o.up !== false }, okx__a3: { wanted: true, running: true } }, restart_account: true } }, o.report || {});
   const st = { alive: true, report, cloud: { kind: "running", ok: true, reported_at: T0 / 1000, server_time: T0 / 1000, fetched_at: T0 } };
   // hold(cmd):這一趟等測試放行(回條晚到)
-  const api = { tradeSend: (cmd, args) => { sent.push([cmd, args]); return new Promise((res) => { const go = (r) => res(r || { ok: true, result: {} }); if (o.hold && o.hold.includes(cmd)) held.push({ cmd, args, go }); else go(o.reply && o.reply(cmd, args)); }); }, tradeStatus: async () => st };
+  const api = { tradeSend: (cmd, args, ...rest) => { sent.push([cmd, args, ...rest]); return new Promise((res) => { const go = (r) => res(r || { ok: true, result: {} }); if (o.hold && o.hold.includes(cmd)) held.push({ cmd, args, go }); else go(o.reply && o.reply(cmd, args)); }); }, tradeStatus: async () => st };
   const stub = function () {};
   const base = { $, document: { createElement: (x) => new El(x), createDocumentFragment: () => new El("frag"), createTextNode: (x) => x, activeElement: null, addEventListener() {}, hasFocus: () => true, visibilityState: "visible", documentElement: new El("html"), querySelector: () => null, querySelectorAll: () => [] },
     window: { blave: { platform: "darwin" }, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) }, Date: Clock, t: (k, v) => k + (v ? J(v) : ""), LANG: "zh", module: undefined, exports: undefined,

@@ -637,6 +637,13 @@ function liveVenues(report, ready) {
   for (const a of Array.isArray(r.trade_accounts) ? r.trade_accounts : []) if (a && a.bound === true && typeof a.id === "string" && ACCOUNT_RE.test(a.id)) add(a.venue);
   return out;
 }
+/* 整台啟動送成功了,但沒有一個帳戶會起來(稽核 ma-ui-026 P3-5):本來就停著、這次也沒解掉(機器回條的 accounts=),或錢包壞了機器留著暫停(kept=)。
+   單帳戶、回報沒帶帳戶清單 → false */
+function startsNone(report, result) {
+  const l = (Array.isArray((report || {}).trade_accounts) ? report.trade_accounts : []).filter((a) => a && a.bound !== false);
+  const ids = (k) => ((new RegExp("\\b" + k + "=([a-z0-9_,]+)").exec(String(result || "")) || [])[1] || "").split(","), up = ids("accounts"), kept = ids("kept");
+  return l.length > 0 && !l.some((a) => up.indexOf(a.id) >= 0 || (kept.indexOf(a.id) < 0 && !(a.halt && a.halt.halted)));
+}
 /* ── trade_stopped(spec strategy-stop-reason-telemetry-2026-12-16 §2–§3)──
    單位是整台電腦的自動下單。runState 的 live = main.js tradeLive(st) 的真假(不在這裡重算)。由上往下第一個符合 */
 function runState(st, live) {
@@ -1040,4 +1047,4 @@ function sessionOpen(file) {
 const sessionClose = (file) => sessionMark(file, true);
 
 module.exports = { createTelemetry, EVENTS, EXTRA, MACCT_REFUSED_SHORT, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
-  liveVenues, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };
+  liveVenues, startsNone, runState, heartbeatLive, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

@@ -83,7 +83,7 @@ function world(o) {
   };
   const names = Object.keys(env);
   const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "btnBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${WAIT_SRC}\n${fn(trade, "trPosUnknown")}\n${["trStartKind", "trStartUnread", "trPosLagId", "trStartAny"].map((n) => fn(trade, n)).join("\n")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trBookReset")}\n${fn(trade, "trStartKeepToDetails")}\n${fn(trade, "trReuseTotals")}\n${fn(trade, "trLotsKey")}\n${(trade.match(/^const TR_ZONE_LOTS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
-${fn(trade, "trLensRun")}\n${REAL_SRC}\n${fn(trade, "trHeldAccts")}\n${fn(trade, "trRecRunningAcct")}\n${fn(trade, "trRestartArgs")}\n${["trPendState", "trSlot", "trSlotSet", "trSlotAlert", "trSendKey"].map((n) => fn(trade, n)).join("\n")}\n${/^const TR_ACCT_SCOPED_CMDS = [^\n]*/m.exec(trade)[0]}\nconst TR_ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/;\n
+${fn(trade, "trLensRun")}\n${REAL_SRC}\n${fn(trade, "trHeldAccts")}\n${fn(trade, "trRecRunningAcct")}\n${fn(trade, "trRestartArgs")}\n${["trPendState", "trSlot", "trSlotSet", "trAcctSaySet", "trSlotAlert", "trSendKey"].map((n) => fn(trade, n)).join("\n")}\n${/^const TR_ACCT_SCOPED_CMDS = [^\n]*/m.exec(trade)[0]}\nconst TR_ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/;\n
     const click = ${okClick};\n return { ${REAL_NAMES.map((n) => "REAL_" + n).join(", ")}, trAskSaveStart, trAskStart, trStartNotes, trStartReadRefresh, trStartWaitOn, trPosUnread, trPosUnknown, delClose, click, ctx: () => delCtx };`;
   const M = new Function(...names, body)(...names.map((k) => env[k])); env.M = M;
   env.unread = M.trPosUnknown;
@@ -850,6 +850,9 @@ async function snapRun() {
         ok("R7.6 …它讀不到帳、列不出單也不擋補齊", un.opts[0].input.disabled === false && un.opts[0].input.checked === true, un.opts.map((x) => x.input.disabled));
         const ok2 = mkw({ catch: cp, report: rp({ w: fine }) });
         ok("R7.6 …錢包是好的照舊:列在「也會恢復」,金額與單都算進去", J(gl(ok2)) === J(["macct.also海macct.st.auto"]) && ok2.body.kids.some((k) => k.textContent === 'PLAN:{"btc":800,"eth":700}') && /ETH 7/.test(ok2.opts[0].l.textContent), gl(ok2));
+        { const x = mkw({ report: { config: { amounts: { btc: 500 }, allocations: { btc: { binance: 500, okx__a2: 300 } } }, account: { venues: { binance: { ok: false, error: { stage: "get_equity", type: "Timeout" } }, okx__a2: { ok: true } } },
+            trade_accounts: [{ id: "binance", name: "主", bound: true, halt: { halted: true, source: "web", at: 2 } }, { id: "okx__a2", name: "副", bound: true, halt: {} }] }, catch: (r) => (r.__acct === "okx__a2" ? p2(4) : null) });
+          ok("P3-7 原本的帳戶讀不到、又是用戶自己暫停的:它不會啟動,不擋「讀到帳了沒」——照常預選補齊", x.opts[0].input.disabled === false && x.opts[0].input.checked === true, x.opts.map((o2) => [o2.input.disabled, o2.input.checked])); }
         const paused = { halted: true, source: "web", at: 2 }, none = () => mkw({ catch: cp, report: rp({ main: paused }) }), n1 = none();
         ok("R7.6 一個帳戶都不會恢復:〔啟動下單〕照樣能按;框裡只有「不會恢復」(自己暫停的一起列,照帳戶表的順序),不寫計畫句、不出選項、沒有其他說明", n1.open() && n1.okb.disabled === false && n1.okb.textContent === "tr.start" && n1.opts.length === 0 && txt(n1) === "macct.alsoNot主macct.alsoUser海macct.why.hlGone", txt(n1));
         await n1.press(); await new Promise((r) => setTimeout(r, 5));
@@ -887,9 +890,9 @@ async function snapRun() {
       ok("…第二個帳戶的單在按下那一刻變了:不送、框留著重畫", w2.sent.length === 0 && w2.open() && /賣出 ETH 9/.test((w2.body.all().find((n) => n.cls.has("cf-ords")) || { textContent: "" }).textContent), w2.sent);
     }
     { const w = mw({ acct: { id: "okx__a9", name: "沒了" } });
-      ok("…帳戶已經不在清單(視圖給不出):不開框、不退成整機框,清單講帳戶不在了、重畫", !w.open() && w.sent.length === 0 && w.env.TR.acctErr && w.env.TR.acctErr.text === "macct.rej.gone" && w.env.painted >= 1, [w.env.TR.acctErr, w.env.painted]); }
+      ok("…帳戶已經不在清單(視圖給不出):不開框、不退成整機框,清單講帳戶不在了、重畫", !w.open() && w.sent.length === 0 && ((w.env.TR.acctErrs || {})[""] || {}).text === "macct.rej.gone" && w.env.painted >= 1, [w.env.TR.acctErrs, w.env.painted]); }
     { const w = mw({ acct: { id: "okx__a9", name: "沒了" }, env: "cloud" });
-      ok("…雲端視角同一態講雲端主機(macct.rej.goneC,程式稽核 r2 N5),不講這台電腦", !w.open() && w.env.TR.acctErr && w.env.TR.acctErr.text === "macct.rej.goneC" && w.env.painted >= 1, [w.env.TR.acctErr, w.env.painted]); }
+      ok("…雲端視角同一態講雲端主機(macct.rej.goneC,程式稽核 r2 N5),不講這台電腦", !w.open() && ((w.env.TR.acctErrs || {})[""] || {}).text === "macct.rej.goneC" && w.env.painted >= 1, [w.env.TR.acctErrs, w.env.painted]); }
   }
   console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });

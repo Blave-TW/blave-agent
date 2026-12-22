@@ -1652,7 +1652,6 @@ msgstr "連接失敗"
 msgid "cx.failStopped"
 msgstr "連接失敗，下單程式沒在跑。到「設定」處理。"
 
-# Binance 重查判定 IP_CHANGED 時標題下狀態行用的那句(頂列仍是短詞 cx.failShort)(其他 reason 仍是 cx.failShort);{ip} = binance_link 驗過的 IPv4
 msgid "cx.sendFail"
 msgstr "連接沒有完成（{err}）。再按一次試試。"
 
@@ -11134,6 +11133,14 @@ msgstr "沒有啟動成功，什麼都沒有改變。再按一次試試。"
 # 同上,金額已經先存好:整句換掉,不外包 tr.reroute.half
 msgid "tr.reroute.halfRefused"
 msgstr "金額已存，但沒有啟動成功。再按一次試試。"
+
+# 送出啟動前又按了暫停(SUPERSEDED):只在啟動框裡寫,關了框頁首不留字(設計 ma-manage R7.10)
+msgid "tr.startPaused"
+msgstr "剛才按了暫停，這次沒有啟動。"
+
+# 同上,金額已經先存好:整句換掉
+msgid "tr.reroute.halfPaused"
+msgstr "金額已存，但剛才按了暫停，沒有啟動。"
 
 # 頁首原因那一段:啟動的回條等不到或結果不明、主機還沒在跑(Wei 12-14 裁示 B4);頁首照「啟動中…」繼續等
 msgid "tr.startUnsure"
