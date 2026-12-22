@@ -363,7 +363,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       && /\$\("del-env"\)\.hidden = true; \$\("del-where"\)\.hidden = true; \$\("del-modal"\)\.querySelector\("\.modal-head"\)\.classList\.remove\("cloud"\); \$\("del-cancel"\)\.hidden = false;/.test(app2.slice(app2.indexOf("function delClose"))));
     ok("雲端的框:灰標題列 + 「雲端」記號 + 錢記號 + 鈕上方的目的地那一行;暫停與啟動都經過同一支",
       /o\.env = "cloud"; o\.mark = envMoneyText\(money\) \|\| null; o\.markKind = money \|\| null;/.test(fn("trCloudBox"))
-      && /t\("tr\.cloud\.footWhere", \{ where: t\("env\.cloud"\), money: envMoneyText\(money\), venue: ven \}\)/.test(fn("trCloudBox")) && /const ven = trMulti\(r\) && !r\.__acct && trAcctList\(r\)\.length \? o\.ven \|\| trWholeVenueText\(r\) : trVenueLabel\(id, true\);/.test(fn("trCloudBox"))
+      && /t\("tr\.cloud\.footWhere", \{ where: t\("env\.cloud"\), money: envMoneyText\(money\), venue: ven \}\)/.test(fn("trCloudBox")) && /const ven = trMulti\(r\) && !r\.__acct && trAcctList\(r\)\.length \? \(o\.ven != null \? o\.ven : trWholeVenueText\(r\)\) : trVenueLabel\(id, true\);/.test(fn("trCloudBox"))
       && /confirmBox\(trCloudBox\(\{/.test(fn("trAskStop")) && /confirmBox\(trCloudBox\(Object\.assign\(\{/.test(fn("trAskStart"))
       && /if \(TR\.env !== "cloud"\) return o;/.test(fn("trCloudBox"))); }
   { // QA 0158 P2-3:共用確認框的 title(呼叫端開框後設的全文 tooltip)開框、關框都清掉;rAF 晚到(背景視窗節流)不替已關的框掛 open

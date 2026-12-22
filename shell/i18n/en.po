@@ -16398,6 +16398,9 @@ msgstr "Also resumes"
 msgid "macct.alsoNot"
 msgstr "Won't resume"
 
+msgid "macct.alsoUser"
+msgstr "Paused by you"
+
 msgid "macct.why.unconf"
 msgstr "{sym} may have filled"
 

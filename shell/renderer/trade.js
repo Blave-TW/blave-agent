@@ -2619,6 +2619,11 @@ function trAcctLens(r, id) {
 }
 // 整機〔啟動下單〕會起來的帳戶(= 網頁 pfWholeStartIn):連著的,而且沒暫停、或暫停會被整機啟動一起解掉
 function trWholeStartIn(a) { return !!a && a.bound !== false && (!(a.halt && a.halt.halted) || trAcctWholeLifts(a)); }
+// 用戶自己按停的帳戶(整台啟動照留);剛新增的不是他按的(= 網頁 pfAcctUserPaused)
+function trAcctUserPaused(a) {
+  const h = (a && a.halt) || {};
+  return a.bound !== false && !a.derived && h.halted === true && h.source !== "account_added" && (h.user === true || h.user_paused === true || TR_ACCT_KEPT_SRC.indexOf(h.source) !== -1);
+}
 /* 整台啟動框(ma-manage-design-review R7.6;= 網頁):API 錢包確定不能用的 Hyperliquid 帳戶(trHlDead)啟動後也下不了單,機器也不解它的自動暫停
    → 不算進計畫與補齊單,列在「不會恢復」。只管那個框;能不能按〔啟動下單〕照 trWholeStartIn */
 function trWholeGo(r) { return (a) => trWholeStartIn(a) && !trHlDead(r, a); }
@@ -5026,7 +5031,7 @@ function trCloudBox(o) {
   if (TR.env !== "cloud") return o;
   const id = trVenueId(), money = envMoney(TR.st), r = trReport();
   // 整機層(多帳戶,分類表 C):框腳列每個會起來的帳戶的交易所,不只原本那個(trWhereTidy 收掉空段)
-  const ven = trMulti(r) && !r.__acct && trAcctList(r).length ? o.ven || trWholeVenueText(r) : trVenueLabel(id, true);
+  const ven = trMulti(r) && !r.__acct && trAcctList(r).length ? (o.ven != null ? o.ven : trWholeVenueText(r)) : trVenueLabel(id, true);
   o.env = "cloud"; o.mark = envMoneyText(money) || null; o.markKind = money || null;
   o.footWhere = trWhereTidy(t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText(money), venue: ven }));
   return o;
@@ -5281,8 +5286,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   if (!acct && trWholeNone(r)) {
     if ((changed || refresh) && delCtx && delCtx.startBox) delCtx.acted = true;
     TR.startUnread = null;
-    const dc0 = trDeferredCloseLine(r);   // 啟動會取消還在等開盤的平倉:照講
-    confirmBox(trCloudBox({ title: title0, mark: paper ? t("tr.mode.paper") : real ? t("tr.mode.real") : null, markKind: real ? "real" : "paper", opener, lines: dc0 ? [dc0] : [], extra: trAlsoNode(r),
+    confirmBox(trCloudBox({ title: title0, mark: paper ? t("tr.mode.paper") : real ? t("tr.mode.real") : null, markKind: real ? "real" : "paper", opener, lines: [], extra: trAlsoNode(r), ven: "",
       stay: true, tail: changed ? t("tr.opt.catchChanged") : null, armMs: changed || refresh ? TR_CHANGED_ARM_MS : 0, dblGuard: true, ok: t("tr.start"),
       onCancel: () => { if (typeof spStartClosed === "function") spStartClosed(); },
       onOk: () => { if (!trWholeNone(trReport() || {})) { trAskStart(opener, true, true); return; }
@@ -5835,9 +5839,11 @@ function trAlsoBox(label, rows, whyOf) {
   box.appendChild(ul);
   return box;
 }
-// 「也會恢復」下面接「不會恢復」(trWholeStay,原因一律寫錢包);都沒有就 null
+/* 「也會恢復」下面接「不會恢復」(trWholeStay,寫錢包原因);都沒有就 null。有「不會恢復」才連用戶自己暫停的一起列(照帳戶表的順序):
+   跟著整台停的那幾列也寫「已暫停」,漏了會以為它跟著起來(R7.7) */
 function trAlsoNode(r) {
-  const l = [trAlsoResumes(r), trAlsoBox("macct.alsoNot", trWholeStay(r), (a) => trHlWhy(r, a))].filter(Boolean);
+  const stay = trWholeStay(r).map((a) => a.id), rows = stay.length ? trAcctList(r, (v) => trVenueLabel(v, true)).filter((a) => stay.indexOf(a.id) >= 0 || trAcctUserPaused(a)) : [];
+  const l = [trAlsoResumes(r), trAlsoBox("macct.alsoNot", rows, (a) => (stay.indexOf(a.id) >= 0 ? trHlWhy(r, a) : t("macct.alsoUser")))].filter(Boolean);
   if (l.length < 2) return l[0] || null;
   const f = document.createDocumentFragment(); f.append(...l); return f;
 }

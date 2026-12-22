@@ -36,7 +36,7 @@ Object.defineProperty(El.prototype, "id", { get() { return this._id; }, set(v) {
 let CLOCK = 1_800_000_000_000; class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [CLOCK])); } static now() { return CLOCK; } }
 
 // 整機多帳戶那幾支真的(改名 REAL_*,不蓋掉 world 給的假的;trCatchPlan、trLensRun、trReport 照 world 的)
-const REAL_NAMES = ["trCatchWhole", "trWholeEach", "trWholeAmounts", "trAlsoResumes", "trAlsoBox", "trAlsoNode", "trWholeGo", "trWholeStay", "trWholeNone", "trHlDead", "trHlKind", "trHlRowState", "trHlWallet", "trHlAns", "trHlEntry", "trHlLost", "trHlHalt", "trHlTag", "trHlHaltId", "trHaltWhyShort", "trHaltUnconfirmedSym", "trHlWhy", "trCatchRowsNode", "trAcctLens", "trAcctFillNames", "trAcctList", "trWholeStartIn", "trAcctWholeLifts", "trAllocCol", "trAllocNames", "trAcctLegacy", "trAcctNameClean", "trAcctVenue", "trAcctSeq", "trAcctName", "trWholeLenses", "trWholeVenues", "trWholeVenueText", "trAcctStartKind"];
+const REAL_NAMES = ["trCatchWhole", "trWholeEach", "trWholeAmounts", "trAlsoResumes", "trAlsoBox", "trAlsoNode", "trWholeGo", "trWholeStay", "trWholeNone", "trAcctUserPaused", "trHlDead", "trHlKind", "trHlRowState", "trHlWallet", "trHlAns", "trHlEntry", "trHlLost", "trHlHalt", "trHlTag", "trHlHaltId", "trHaltWhyShort", "trHaltUnconfirmedSym", "trHlWhy", "trCatchRowsNode", "trAcctLens", "trAcctFillNames", "trAcctList", "trWholeStartIn", "trAcctWholeLifts", "trAllocCol", "trAllocNames", "trAcctLegacy", "trAcctNameClean", "trAcctVenue", "trAcctSeq", "trAcctName", "trWholeLenses", "trWholeVenues", "trWholeVenueText", "trAcctStartKind"];
 const REAL_SRC = (REAL_NAMES.map((n) => fn(trade, n)).join("\n") + "\n" + ["TR_ACCT_SCOPED_RE", "TR_ACCT_KEPT_SRC", "TR_ACCT_AUTO_SRC", "TR_HL_DAY", "TR_HL_KIND_TAG"].map((c) => (new RegExp("^const " + c + " = [^\\n]*", "m").exec(trade) || [""])[0]).join("\n"))
   .replace(new RegExp("\\b(" + REAL_NAMES.join("|") + ")\\b", "g"), "REAL_$1").replace(/\b(TR_ACCT_SCOPED_RE|TR_ACCT_KEPT_SRC|TR_ACCT_AUTO_SRC)\b/g, "REAL_$1");
 // 等開盤、重試登入、連接中(啟動框的「讀不到」不含這幾種)
@@ -61,7 +61,7 @@ function world(o) {
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
     trPlanLine: (m) => { const v = typeof o.plan === "function" ? o.plan(m, env.asSaved) : o.plan; return Array.isArray(v) ? v : v ? [v] : []; },   // 計畫句回要放進框的幾行(spec display-ccy §4.6;真的那支在 check_shell_display_ccy_amounts.js 驗)
     asSaved: false, trAsSaved: (f) => { const was = env.asSaved; env.asSaved = true; try { return f(); } finally { env.asSaved = was; } }, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : typeof env.catchPlan === "function" ? env.catchPlan(r) : env.catchPlan), // 整機多帳戶(o.whole):這五支換成真的(REAL_*,下面從原文切出來改名;單帳戶照舊)
-    trCatchWhole: (r) => (o.whole ? env.M.REAL_trCatchWhole(r) : env.trCatchPlan(r)), trAlsoNode: (r) => (o.whole ? env.M.REAL_trAlsoNode(r) : null), trWholeNone: (r) => !!o.whole && env.M.REAL_trWholeNone(r), TR_BAGS: { local: { st: null } }, trAcctUnread: () => false,   // 讀不讀得到在 check_web_desktop_parity 的共用樣本驗
+    trCatchWhole: (r) => (o.whole ? env.M.REAL_trCatchWhole(r) : env.trCatchPlan(r)), trAlsoNode: (r) => (o.whole ? env.M.REAL_trAlsoNode(r) : null), trWholeNone: (r) => !!o.whole && env.M.REAL_trWholeNone(r), TR_BAGS: { local: { st: null } }, trAcctUnread: () => false, trAcctList: (...x) => env.M.REAL_trAcctList(...x),   // 讀不讀得到在 check_web_desktop_parity 的共用樣本驗
     trCatchRowsNode: (w) => (o.whole ? env.M.REAL_trCatchRowsNode(w) : null),
     trWholeEach: (r, f) => (o.whole ? env.M.REAL_trWholeEach(r, f) : null), trWholeVenues: (...x) => env.M.REAL_trWholeVenues(...x), trWholeVenueText: (...x) => env.M.REAL_trWholeVenueText(...x), trWholeAmounts: (r) => (o.whole ? env.M.REAL_trWholeAmounts(r) : env.trStored()),
     // 帳戶範圍(M2):真的 trLensRun 換 TR.st.report;視圖由 o.lens(r, id) 給(真的 trAcctLens 在 check_shell_multi_account.js 驗)
@@ -847,12 +847,14 @@ async function snapRun() {
         const ok2 = mkw({ catch: cp, report: rp({ w: fine }) });
         ok("R7.6 …錢包是好的照舊:列在「也會恢復」,金額與單都算進去", J(gl(ok2)) === J(["macct.also海macct.st.auto"]) && ok2.body.kids.some((k) => k.textContent === 'PLAN:{"btc":800,"eth":700}') && /ETH 7/.test(ok2.opts[0].l.textContent), gl(ok2));
         const paused = { halted: true, source: "web", at: 2 }, none = () => mkw({ catch: cp, report: rp({ main: paused }) }), n1 = none();
-        ok("R7.6 一個帳戶都不會恢復:〔啟動下單〕照樣能按;框裡只有「不會恢復」,不寫計畫句、不出選項、沒有其他說明", n1.open() && n1.okb.disabled === false && n1.okb.textContent === "tr.start" && n1.opts.length === 0 && txt(n1) === "macct.alsoNot海macct.why.hlGone", txt(n1));
+        ok("R7.6 一個帳戶都不會恢復:〔啟動下單〕照樣能按;框裡只有「不會恢復」(自己暫停的一起列,照帳戶表的順序),不寫計畫句、不出選項、沒有其他說明", n1.open() && n1.okb.disabled === false && n1.okb.textContent === "tr.start" && n1.opts.length === 0 && txt(n1) === "macct.alsoNot主macct.alsoUser海macct.why.hlGone", txt(n1));
         await n1.press(); await new Promise((r) => setTimeout(r, 5));
         ok("R7.6 …按下送等新訊號(解掉整台的暫停、不補單)", J(n1.sent) === J(["resume_wait"]) && J(n1.env.hows) === J(["start:wait:wait"]), [n1.sent, n1.env.hows]);
         const n2 = none(); n2.env.TR.st = { report: Object.assign({}, n2.env.TR.st.report, { account: { venues: { binance: { ok: true }, [HL2]: fine } } }) }; await n2.press(); await new Promise((r) => setTimeout(r, 5));
         ok("R7.6 …按下那一刻錢包已經修好:不送,換回一般的框(列在「也會恢復」、講單變了)", n2.sent.length === 0 && n2.open() && /macct\.also海/.test($("del-body").textContent) && /tr\.opt\.catchChanged/.test($("del-body").textContent), [n2.sent, $("del-body").textContent.slice(0, 200)]);
-        ok("R7.6 …啟動會取消還在等開盤的平倉,那句照講", txt(mkw({ catch: cp, report: Object.assign(rp({ main: paused }), { deferred_close: ["TXF"] }) })) === "tr.deferTxfCancelmacct.alsoNot海macct.why.hlGone");
+        ok("R7.7 …只剩這一塊時不寫等開盤平倉那句(後半是改照策略下單);一般的框照講", !/deferTxf/.test(txt(mkw({ catch: cp, report: Object.assign(rp({ main: paused }), { deferred_close: ["TXF"] }) }))) && /tr\.deferTxfCancel/.test(txt(mkw({ catch: cp, report: Object.assign(rp({}), { deferred_close: ["TXF"] }) }))));
+        const foot = (x) => { mkw(Object.assign({ catch: cp, env: "cloud" }, x)); return $("del-where").textContent; };
+        ok("R7.7 …雲端:只剩這一塊時框腳不寫交易所;一般的框只寫會起來的那幾家", /"venue":""/.test(foot({ report: rp({ main: paused }) })) && /"venue":"binance"/.test(foot({ report: rp({}) })), [foot({ report: rp({ main: paused }) }), foot({ report: rp({}) })]);
         const n3 = mkw({ catch: cp, report: Object.assign(rp({ main: paused }), { can_wait_start: false }) }); await n3.press(); await new Promise((r) => setTimeout(r, 5));
         ok("R7.6 …舊機沒有等新訊號:送 resume", J(n3.sent) === J(["resume"]), n3.sent); }
       // 有一個帳戶讀不到帳:整台補齊列不出單,原因要講讀不到,不能說在算訊號(會轉滿 1 分鐘再講錯一次)
