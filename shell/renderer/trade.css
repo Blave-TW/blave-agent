@@ -610,8 +610,9 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 @media (hover: hover) { .ov-fl-edit:hover { color: var(--ink); border-color: var(--ink-3); } }
 .ov-fl-tbl td.ed { width: 1%; text-align: right; }
 .ov-fl-tbl td.acct { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
-/* 內容寬 ≤600:每筆兩行(日期、類型、金額/帳戶 · 來源、編輯),不橫捲;還是 <table>,表頭收進讀屏文字(= 網頁 .fl-tbl 窄版)。
-   切在 600:英文、有編輯那一欄、帳戶名長的時候要近 600 才放得下 */
+/* 601–700 英文帳戶名長時六欄排不下:來源欄讓位截斷(全文在 title),不橫捲 */
+@container ov-fl (max-width: 700px) { .ov-fl-tbl.is-multi td.src { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; } }
+/* 內容寬 ≤600:每筆兩行(日期、類型、金額/帳戶 · 來源、編輯),不橫捲;還是 <table>,表頭收進讀屏文字(= 網頁 .fl-tbl 窄版) */
 @container ov-fl (max-width: 600px) {
   .ov-fl-tbl { margin-right: calc(-1 * var(--space-8)); }
   .ov-fl-tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -624,7 +625,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .ov-fl-tbl td.day { grid-area: day; }
   .ov-fl-tbl td.type { grid-area: type; }
   .ov-fl-tbl td.amt { grid-area: amt; justify-content: flex-end; }
-  .ov-fl-tbl td.src { grid-area: src; display: block; min-width: 0; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }
+  .ov-fl-tbl td.src, .ov-fl-tbl.is-multi td.src { grid-area: src; display: block; width: auto; min-width: 0; max-width: none; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }
   .ov-fl-tbl.is-multi td.src::before { content: attr(data-acct) " · "; }
   .ov-fl-tbl td.ed { grid-area: ed; width: auto; justify-content: flex-end; }
   .ov-fl-tbl td:is(.acct, .rest) { display: none; }

@@ -9678,7 +9678,7 @@ function trOvFlows() {
     const am = trEl("td", "num amt" + (a.muted ? " muted" : ""));
     const ms = trFlMoney(a.v, r.currency, true, true); am.append(ms == null ? "—" : ms); if (ms != null && r.currency) am.appendChild(trEl("span", "ccy", r.currency));
     tr.appendChild(am);
-    const sc = trEl("td", "src", t(trFlowSrcKey(r)) + (st ? " · " + t(st) : "")); if (multi) sc.dataset.acct = acct;   // 窄版併成「帳戶 · 來源」
+    const sc = trEl("td", "src", t(trFlowSrcKey(r)) + (st ? " · " + t(st) : "")); sc.title = (multi ? acct + " · " : "") + sc.textContent; if (multi) sc.dataset.acct = acct;   // 窄版併成「帳戶 · 來源」
     tr.appendChild(sc);
     if (editable) {
       const ec = trEl("td", "ed");
