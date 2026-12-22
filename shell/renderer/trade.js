@@ -3968,6 +3968,8 @@ function trFlatSince(p, r, a) {
 }
 // 主機回了、但這一次沒有起平倉(close_all= 後面不是 started;以後新增的值也算)。沒有回覆、或回覆裡沒有 close_all= 不算
 function trCloseNot(p) { const m = p && p.cmd === "close_all" ? /^close_all=(?:restart_stopped:)?(.*)$/.exec(String(p.result || "")) : null; return !!m && m[1] !== "started"; }
+// 結果已經知道了:雲端也只等 60 秒(從按下算),不等 TR_CONFIRM_CLOUD_MS(ma-manage R7.17 第 7 條)
+function trCloseNotWait(p) { p.until = Math.min(p.until, p.at + TR_CONFIRM_MS); }
 // 回條之後的回報寫著還在下單(時間同 repAfterAck)
 function trTradingAfter(p, a) {
   const st = trWholeSt(TR), cloud = TR.env === "cloud", rep = cloud ? ((TR.st && TR.st.cloud) || {}).reported_at : trWholeReport().reported_at, off = (x) => !!(x.halt && x.halt.halted);
@@ -4103,7 +4105,7 @@ async function trRun(want, steps, cmd) {
   if (want === "halted" && res && !res.ok && trKindOf(res) === "unknown") mine.maybe = true;
   if (trCloseMissed(mine.cmd, res)) { trAlert(t("tr.ov.evCloseAllFailAny"), "halted", S); S.alertPress = mine; }
   // 主機回了、沒有起平倉:回覆晚到也記;之後這裡又按過啟動就不寫。什麼時候寫看 trStopText,所以不走 trAlert(它會當場唸出來)
-  if (res && res.ok && trCloseNot({ cmd: mine.cmd, result: res.result }) && trStartSeq(S, null) === starts) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result;
+  if (res && res.ok && trCloseNot({ cmd: mine.cmd, result: res.result }) && trStartSeq(S, null) === starts) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result; trCloseNotWait(mine);
     Object.assign(S, { heldPart: false, alertText: t("tr.ov.evCloseAllFailAny"), alertWant: "halted", alertSrc: "cmd", alertCode: null, alertPress: mine }); }
   if (S.pending !== mine) {
     if (mine.cmd === "close_all" && !(res && res.ok)) { trAlert(trSendError(res, "stop", S.env), "halted", S); S.alertPress = mine; }
@@ -7933,7 +7935,7 @@ async function trAcctDo(a, cmd, args, after) {
   const err = (want) => trAcctSaySet(S, a ? a.id : null, trAcctRefuseText(res, stop ? "stop" : "save"), want, want && mine);
   if (res && res.ok) {
     // 常駐程式沒在跑時的暫停只排進佇列(只信本機):沒有東西在交易,不必等
-    if (stop) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result; if (trCloseMissed(cmd, res) || (trCloseNot(mine) && trStartSeq(S, a.id) === starts)) trAcctSaySet(S, a.id, t("tr.ov.evCloseAllFailAny"), "halted", mine); if (S.env === "local" && res.result && res.result.queued && trSlot(S, a.id) === mine) trSlotSet(S, a.id, null); }
+    if (stop) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result; const not = trCloseNot(mine) && trStartSeq(S, a.id) === starts; if (not) trCloseNotWait(mine); if (trCloseMissed(cmd, res) || not) trAcctSaySet(S, a.id, t("tr.ov.evCloseAllFailAny"), "halted", mine); if (S.env === "local" && res.result && res.result.queued && trSlot(S, a.id) === mine) trSlotSet(S, a.id, null); }
     if (after) after(res);
   } else if (!stop) err();
   else {
