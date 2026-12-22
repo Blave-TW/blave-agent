@@ -99,6 +99,7 @@ TRAITS = {
         "snapshot_settle_wait": True,
         "reference": "references/capital-broker.md",
         "label": "群益",
+        "account_name": "群益期貨",  # an unnamed account's name when it is not the label: what the pages call it
     },
     SINOPAC: {
         "auto_wire": False,

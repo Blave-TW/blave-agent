@@ -130,6 +130,15 @@ for acct, landed, who in (("binance__a2", True, None), ("binance__a2", False, "�
             check("BTCUSDT, ETHUSDT 的成交可能沒記進帳本" in told[0] and "#market" not in told[0] and "其他帳戶照常下單" in told[0]
                   and {"binance__a2": "按「帶單 A」（Binance）那", "binance__a3": "按 Binance 2 那", "binance": "按 Binance 那"}[acct]
                   + "一列的「啟動下單」" in told[0] and "啟動這個帳戶" not in told[0], f"19b …symbols cleaned, that account alone ({told})")
+# a Chinese default name meets the sentence without a space; one that ends in a digit has it on that side only
+_fake_accounts = _accounts.accounts
+for acct, name, head, row in (("sinopac__a3", "永豐期貨", "🚨 永豐期貨已自動暫停", "按永豐期貨那一列"), ("capital", "群益期貨", "🚨 群益期貨已自動暫停", "按群益期貨那一列"),
+                              ("capital", "群益", "🚨 群益已自動暫停", "按群益那一列"), ("sinopac__a3", "永豐期貨 2", "🚨 永豐期貨 2 已自動暫停", "按永豐期貨 2 那一列"),
+                              ("okx", "OKX", "🚨 OKX 已自動暫停", "按 OKX 那一列")):
+    _accounts.accounts = lambda acct=acct, name=name: {acct: {"name": name}}
+    msg = execute._account_interrupted_msg(acct, ["TXF#market"])
+    check(msg.startswith(head) and row in msg, f"19b {name}: spaces only beside letters and digits ({msg})")
+_accounts.accounts = _fake_accounts
 # …and a TWAP whose own thread crashed mid-run
 real_run, real_err = execute.run_twap, portfolio._record_order_error
 execute.run_twap = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))

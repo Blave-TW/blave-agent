@@ -125,6 +125,9 @@ names_case("a name someone has is skipped (case ignored)", {"okx": "", "binance_
            {"okx": "OKX", "okx__a2": "OKX 3", "binance__a3": "okx 2"})
 names_case("the first one named by the user: the next takes the exchange's name", {"okx": "主帳"}, ["okx", "okx__a2"], {"okx": "主帳", "okx__a2": "OKX"})
 names_case("the first one gone: a stored name does not move", {"okx__a2": "OKX 2"}, ["okx__a2", "okx__a3"], {"okx__a2": "OKX 2", "okx__a3": "OKX"})
+_tw = {"capital": "群益期貨", "president": "統一期貨", "sinopac": "永豐期貨"}   # = the pages' cap.venue / pres.venue / sp.venue
+got = pr.account_names(["okx", *_tw], {})
+check({a: got[a] for a in _tw} == {a: accounts.default_name(a, {}) for a in _tw} == _tw, "8 台灣券商: the name the pages write, runtime and lib", got)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("FAILED" if fails else "all ok", fails or "")
