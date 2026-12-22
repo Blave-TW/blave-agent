@@ -754,7 +754,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .ex.is-acct { max-width: 96px; }
   .pf-log-row .ex.is-acct { display: block; }
   .pf-log { grid-template-columns: max-content max-content max-content max-content max-content; }   /* .ex 收起來,少一欄 */
-  .pf-log.has-acct { grid-template-columns: max-content max-content max-content max-content max-content max-content; }
+  .pf-log.has-acct { grid-template-columns: max-content max-content max-content max-content max-content minmax(0, max-content); }   /* 帳戶名放不下用…,不被表的右緣切掉 */
 }
 /* app.js 的 MAIN_MIN = 480:現行設定下這一段不會觸發,留著當保險(哪天中欄下限調低才用得到) */
 @container (max-width: 400px) {
@@ -1403,9 +1403,9 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .ar + .ar { box-shadow: inset 0 1px 0 var(--border-hairline); }
 .ar .c-name { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .ar .nmw { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
-/* 名字是切到那個帳戶的鈕:字自己截斷,熱區 44 由 ::before 往上下撐(截斷要 overflow:hidden,掛在裡層的 .tx) */
+/* 名字是切到那個帳戶的鈕:放不下就換行、不截斷(名字相近的兩個帳戶截成一樣,旁邊就是〔暫停下單〕);熱區由 ::before 補到 44,本身夠高就不多撐,相鄰兩列不重疊 */
 .ar .nm { position: relative; max-width: 100%; padding: 0; font-size: var(--text-13); font-weight: 600; line-height: 20px; text-align: left; color: var(--ink); }
-.ar .nm::before { content: ""; position: absolute; inset: -12px auto -12px calc(-1 * var(--space-4)); width: max(100% + var(--space-8), 44px); }
+.ar .nm::before { content: ""; position: absolute; inset: min(0px, (100% - 44px) / 2) auto min(0px, (100% - 44px) / 2) calc(-1 * var(--space-4)); width: max(100% + var(--space-8), 44px); }
 .ar .nm .tx { display: block; white-space: normal; overflow-wrap: anywhere; }
 @media (hover: hover) {
   .ar .nm:hover { text-decoration: underline; text-underline-offset: 3px; }
