@@ -246,8 +246,19 @@ def _note(vid, key, why):
 
 
 def _record_none_read():
-    _record_order_error("*", "*", "close-all: no exchange account could be read (.env unreadable, or no key in it) — "
-                                  "nothing was closed; check the positions at the exchanges")
+    """Not one exchange was read: the run is not ok. An order error (a P1 to the user) only when there may be positions:
+    .env could not be read, an account was named, or a key in it names a venue. No exchange bound = none to speak of."""
+    try:
+        with open(".env", encoding="utf-8", errors="replace") as f:
+            f.read()
+        bound = bool(os.environ.get("BLAVE_ACCOUNT") or _bound(_read_env()))
+    except OSError:
+        bound = True
+    if bound:
+        _record_order_error("*", "*", "close-all: no exchange account could be read — nothing was closed; "
+                                      "check the positions at the exchanges")
+    elif _RUN["first_err"] is None:
+        _RUN["first_err"] = "no exchange is bound — nothing to close"
 
 
 def _last_record():
@@ -616,7 +627,8 @@ def _read_env(path=".env"):
     return read_env(path)
 
 
-def _venues(env):
+def _bound(env):
+    """Every venue a key in `env` names, tradable here or not."""
     out = []
     for k in env:
         own = venue_traits.cred_env(k)  # 統一 is bound by president_account, not *_API_KEY
@@ -630,12 +642,16 @@ def _venues(env):
         if not m or m.group(1).upper() in _RESERVED or m.group(1).upper().startswith("DATA_"):
             continue
         out.append(m.group(1).lower())
+    return out
+
+
+def _venues(env):
     # libs shipped but no account type verified, or keys older than the venue's own bind (永豐's
     # odd-lot era): never traded here, so nothing to flatten (and its refusal must not fail the
     # sweep of the venue that is). The cwd is the workspace (set at import).
     # getattr: a half-updated workspace's venue_traits has no dormant()
     dormant = getattr(venue_traits, "dormant", None)
-    vids = sorted(set(out) - (dormant(os.getcwd()) if dormant else venue_traits.unverified()))
+    vids = sorted(set(_bound(env)) - (dormant(os.getcwd()) if dormant else venue_traits.unverified()))
     # a flatten for one exchange account: its venue is named by the account id, the key its book has
     # (lib.portfolio.book_venue) — every venue lib / trait lookup here takes venue_traits.venue_of
     account = os.environ.get("BLAVE_ACCOUNT")
@@ -1994,7 +2010,7 @@ def flatten_accounts(account_ids, argv):
             logging.error(f"close-all: no pass written for {missing} — those accounts are not closed")
     elif not guard.halted():
         guard.trip_halt("close all positions", "flatten")
-    if not account_ids:   # .env not read, or no key in it: which accounts hold positions is not known
+    if not account_ids:
         _record_none_read()
         now = time.time()
         _write_last(_outcome(False, now, now))
