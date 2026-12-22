@@ -326,6 +326,32 @@ check(got == [0, 0], "E4 …〔關閉部位〕 and 全部平倉 write their 0", 
 m = budget(w.QUERY_HARD - 30, 0)
 got = put(1, 0)
 check(m is None and got == 1, "E5 before QUERY_HARD: an entry is written", (m, got))
+from manager import reconciler as _rc  # noqa: E402
+budget(w.QUERY_HARD, 0)
+clock.t = at(14)
+w._publish(w._PUB["snap"], None, None, clock.t)   # logged out between the sessions: `closed`, the day's count still spent
+got = put(1, 0)
+check(account_sinopac._read_snapshot().get("maintenance") == "closed" and WORDS in str(got),
+      "E7 between the sessions, the count spent: refused too (CTPro would fill it at 15:00, unseen until midnight)", got)
+w._publish({"ok": False, "waiting": "budget", "positions": [], "error": "x"}, "night", None, clock.t)
+got = put(1, 0)
+check(WORDS in str(got), "E8 …and while the worker only says it waits (no good read)", got)
+clock.t = at(0, 5, 23)
+w._PUB["snap"] = None   # no restamp yet
+got = put(1, 0)
+check(got == 1, "E9 the next Taipei day, the worker's snapshot still yesterday's: not refused for yesterday's count", got)
+budget(w.QUERY_HARD, 0)
+pf.own_positions_only, _ctacct = (lambda cfg: True), _rc._ctpro_acct
+got = []
+for err in (lambda: _rc._ctpro_place("sinopac", "TMF", 1, False),
+            lambda: (_ for _ in ()).throw(order_sinopac.SinopacError(WORDS))):
+    try:
+        err()
+        got.append("written")
+    except Exception as e:
+        got.append(pf._reject_plain(e))
+check(got == [WORDS, WORDS], "E10 through the reconciler's own place: the row and notice read as the direct path's", got)
+check(getattr(cr, "ENTRY_READS_MAX", None) == w.QUERY_HARD, "E11 the count is the worker's QUERY_HARD")
 budget(w.QUERY_HARD, 0)
 os.remove(w.OUT_PATH)
 clock.t += 120

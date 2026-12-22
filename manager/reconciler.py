@@ -551,6 +551,7 @@ def _ctpro_reread(ctpro_route, venue):
             _CTPRO_REREAD_AT[0] = now
             ctpro_route.request_refresh(venue)
     except Exception as e:  # never the loop's reason to fail; the scheduled reads go on
+        _CTPRO_REREAD_AT[0] = now   # said once a minute, not every poll
         logging.warning(f"[reconciler] CTPro early account read not asked ({type(e).__name__})")
 
 

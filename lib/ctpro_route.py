@@ -262,14 +262,21 @@ def _gates(venue, root, base, target, source):
             _check_reads_left(venue, fields)
 
 
+ENTRY_READS_MAX = 900    # = sinopac_worker.QUERY_HARD
+
+
 def _check_reads_left(venue, fields):
-    """永豐's worker reads the account no more today (past its QUERY_HARD, snapshot `maintenance` "budget"): Blave would
-    not see what CTPro does with a new entry, and the direct path refuses one too, in these words (sinopac_worker.
-    execute). An unreadable snapshot is not that: the round's own checks judge it."""
+    """Today's account queries are at the worker's QUERY_HARD (永豐 only: no other snapshot has `queries`): it reads the
+    account no more until midnight, so Blave would not see what CTPro does with a new entry. The direct path refuses one
+    by the same count, in these words (sinopac_worker.execute). The file itself, not _read_snapshot: the count holds
+    while the worker is logged out or waiting too. No file, or yesterday's: the round's own checks judge that."""
     import importlib
+    from datetime import datetime
+    from lib.president_contracts import TAIPEI
     try:
         acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}")
-        spent = acct._read_snapshot().get("maintenance") == "budget"
+        used = load_json(acct._SNAPSHOT, encoding="utf-8").get("queries") or {}
+        spent = used.get("date") == str(datetime.fromtimestamp(time.time(), TAIPEI).date()) and used["total"] >= ENTRY_READS_MAX
     except Exception:
         return
     if spent:
