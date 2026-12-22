@@ -10,7 +10,7 @@ Workspace: `binance` (legacy, uid B1) bound; accounts are added through the comm
   B  halt {account}; resume (whole machine) lifts the machine's HALT, the automatic account pauses and an
      account_added pause left by a runtime before 1.1.200 — never the user's (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
   W  the whole-machine start leaves a Hyperliquid account paused whose API wallet is known not to sign (design
-     ma-manage-design-review-2026-12-22 R7.6): account.json `api_wallet`, only while it is about the wallet bound now
+     ma-manage-design-review-2026-12-22 R7.6): the page's rule on account.json `api_wallet`
   C  close_all {account}: its own pause and `flatten.py --account <id>`, never state/HALT; refused restart-stopped
   D  amounts {allocations}: amounts / exchanges derived, allocations written; one account left → no allocations;
      the old shape refused on several accounts; an unknown account refused
@@ -428,14 +428,13 @@ look("gone")
 start()
 check(paused() and read(*HLHALT) == FILLED, "W a possible fill on a wallet that is gone: stays paused, its reason as written", read(*HLHALT))
 
-# renewed: the answer on file is the old wallet's until the reader runs, and an account that is good is not held by it
+# renewed: the answer on file is the old wallet's until the reader runs (it asks at once: another address). The page
+# goes by the same answer and lists no order for the account, so none may be sent; it is not held longer than that
 fresh_hl()
 look("gone")
 bind_hl("vault:" + W2)
 r = start(60)
-check(not paused() and "kept=" not in str(r), "W renewed, not asked yet: the old wallet's answer holds nothing", r)
-look("gone", 61)
-check(paused(), "W …and if the new one is no good either, the reader's next run pauses it")
+check(paused() and f"kept={HL}" in str(r), "W renewed, the reader has not run: as on the page, stays paused", r)
 fresh_hl()
 look("gone")
 bind_hl("vault:" + W2)
@@ -464,8 +463,7 @@ check(paused(), "W the main wallet's key, asked again and not reached: the pause
 for word, stays in (("gone", False), ("foreign", False), ("plain", False), ("main_key", True)):
     for label, lose in (("never asked", lambda: None), ("Hyperliquid not reached", lambda: look(None, 5)),
                         ("account.json does not read", lambda: open(P("manager", "account.json"), "w").close()),
-                        ("api_wallet of another shape", lambda: write("manager/account.json", {"venues": {HL: {"api_wallet": "gone"}}})),
-                        ("the reader's record is gone", lambda: (look(word), os.remove(P("manager", "hl_wallet_check.json"))))):
+                        ("api_wallet of another shape", lambda: write("manager/account.json", {"venues": {HL: {"api_wallet": "gone"}}}))):
         fresh_hl(halt={"source": "portfolio", "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG[word]}"})
         lose()
         r = start(60)
@@ -496,6 +494,16 @@ write(f"state/accounts/{HL}/USER_PAUSE", {"source": "web", "at": 1})
 look("gone")
 r = start(60)
 check(paused() and "kept=" not in str(r), "W the user's own pause: kept as before, not named as the wallet's", r)
+HL = "hyperliquid"   # the original account: bare key names, its own folder all the same
+HLHALT = ("state", "accounts", HL, "HALT")
+fresh_hl()
+with open(P(".env"), "w") as fh:
+    fh.write(_env + f"HYPERLIQUID_API_KEY=0xabc\nHYPERLIQUID_SECRET_KEY=vault:{W1}\n")
+write("/".join(HLHALT), {"source": "portfolio", "ts": "t0", "reason": f"Hyperliquid ({HL}): x {TAG['gone']}"})
+for word, stays in (("gone", True), ("ok", False)):
+    write("manager/account.json", {"venues": {HL: {"api_wallet": {"agent_check": word, "valid_until": None, "checked_at": W0}}}})
+    r = start(60)
+    check(paused() is stays and (f"kept={HL}" in str(r)) is stays, f"W the original account, {word}: {'stays paused' if stays else 'starts'}", r)
 write("state/accounts/okx__a3/HALT", FILLED)
 write("manager/account.json", {"venues": {"okx__a3": {"api_wallet": {"agent_check": "gone", "checked_at": W0}}}})
 start()

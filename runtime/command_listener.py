@@ -834,33 +834,23 @@ _HL_ANSWER_MAX_AGE_S = 86400
 def _hl_wallet_dead(acct):
     """This paused Hyperliquid account's API wallet is known not to sign: a start would only show it trading while no
     exit or stop can go out, until the reader asks again (up to 30 minutes; design ma-manage-design-review-2026-12-22
-    R7.6). The page's rule on the same `api_wallet`: refused, or past its valid_until; with no answer, only a pause that
-    names the main wallet's own key. No answer = not reached, unreadable, or not about the wallet bound now
-    (_hl_wallet_answer): the pause goes, as before — the reader asks within a minute or so and pauses it again."""
+    R7.6). The page's rule, on the same `api_wallet` of account.json — the start box lists no order for an account it
+    says stays paused, so this must not start one: refused, or past its valid_until; with no answer (never asked, not
+    reached, unreadable), only a pause that names the main wallet's own key. Just renewed, the old wallet's answer
+    counts until the reader's next run, as on the page. An answer a day old is none: no reader has run since (it asks
+    every 30 minutes), and an account that is good by now must not be held by it for good."""
     if venue_traits.venue_of(acct) != "hyperliquid":
         return False
-    w = _hl_wallet_answer(acct)
-    if w:
-        until = w.get("valid_until")
-        return w.get("agent_check") in _HL_WALLET_DEAD or type(until) is int and 0 < until <= _clock() * 1000
-    return "[hl_main_key]" in str((_account_halt_info(acct) or {}).get("reason"))
-
-
-def _hl_wallet_answer(acct):
-    """account.json's `api_wallet` of the account when it is an answer about the API wallet .env binds now, else None.
-    Its address is only in the reader's own record (manager/hl_wallet_check.json, never reported), which keeps every
-    answer but "unknown": the same checked_at there = the same answer. After a renewal the old wallet's answer stays in
-    both files until the reader runs, and must not hold the new one. Older than a day: no reader has run since (it
-    asks every 30 minutes) — an account that is good by now must not be held by it for good."""
     try:
         w = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "account.json"))["venues"][acct]["api_wallet"]
-        kept = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "hl_wallet_check.json"))[acct]
-        if (w["checked_at"] == kept["checked_at"] and 0 <= _clock() - w["checked_at"] < _HL_ANSWER_MAX_AGE_S
-                and kept.get("agent") == hyperliquid_connect.bound_wallet(acct)):
-            return w
+        check, until = w.get("agent_check"), w.get("valid_until")
+        if not 0 <= _clock() - w["checked_at"] < _HL_ANSWER_MAX_AGE_S:
+            check = until = None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    return None
+        check = until = None
+    if check in _HL_WALLET_DEAD or type(until) is int and 0 < until <= _clock() * 1000:
+        return True
+    return check != "ok" and "[hl_main_key]" in str((_account_halt_info(acct) or {}).get("reason"))
 
 
 def _auto_paused(acct):
