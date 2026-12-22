@@ -1255,6 +1255,11 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .macct-row .macct-acts { grid-column: -2 / -1; justify-self: end; align-items: center; gap: var(--space-8); margin-left: var(--space-8); }
 .macct-row .macct-err, .macct-sub { grid-column: 1 / -1; margin: var(--space-4) 0 0; }
 .macct-sub .plan-err { margin-top: var(--space-4); }
+/* API 錢包列:標籤灰字,值照狀態;對齊名稱左緣 */
+.hl-wallet { margin: var(--space-4) 0 0; }
+.hl-wallet .v { margin-left: var(--space-8); }
+.hl-wallet .v.soon { color: var(--ink); }
+.hl-wallet .v.bad { color: var(--color-redText); }
 .macct-sub:empty { display: none; }   /* 沒有原因句時不佔高度(設計稽核 r2 N9) */
 @container tr-set (max-width: 560px) {
   .macct-list { display: block; }

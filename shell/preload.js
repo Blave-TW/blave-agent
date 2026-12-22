@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld("blave", {
   attachNameMax: Number(((process.argv || []).find((a) => a.indexOf("--blave-attach-name-max=") === 0) || "").split("=")[1]) || 0,
   hiddenBoot: (process.argv || []).includes("--blave-hidden-boot"),   // 隱藏重開的頁(renderer/hidden-boot.js)
   onHiddenBootShown: (fn) => ipcRenderer.on("hidden-boot-shown", () => fn()),
+  hlTestnet: (process.argv || []).includes("--blave-hl-testnet"),   // 開發版接 Hyperliquid 測試網(main.js HL_TESTNET)
   platform: process.platform,   // app.js 掛到 <html data-platform>:Windows 的捲軸樣式只認這個記號
   detectAgents: () => ipcRenderer.invoke("detect-agents"),
   saveConnection: (choice) => ipcRenderer.invoke("save-connection", choice),
@@ -248,6 +249,10 @@ contextBridge.exposeInMainWorld("blave", {
   // 新增帳戶／換加開帳戶的金鑰(多帳戶;main.js acct-add):金鑰只經過這一次
   acctAdd: (a) => ipcRenderer.invoke("acct-add", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, account: a && a.account, name: a && a.name }),
   venueConnect: (a) => ipcRenderer.invoke("venue-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase }),
+  // Hyperliquid(hyperliquid_local.js):私鑰不經過畫面,回應只有代號與帳戶 id
+  hlConnect: (a) => ipcRenderer.invoke("hl-connect", { env: a && a.env, account: a && a.account, keyChangeCode: a && a.keyChangeCode }),
+  hlState: () => ipcRenderer.invoke("hl-state"),
+  hlReopen: (env) => ipcRenderer.invoke("hl-reopen", env),
   onBinanceState: (fn) => ipcRenderer.on("binance-state", (_e, st) => fn(st)),
   onOpenSession: (fn) => ipcRenderer.on("open-session", (_e, id) => fn(typeof id === "string" ? id : "")),   // 點了回合結束的系統通知
   onReplySound: (fn) => ipcRenderer.on("reply-sound", () => fn()),   // 回合結束、視窗不在前面、提示音開著:主行程叫畫面響那一聲
