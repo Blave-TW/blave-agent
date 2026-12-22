@@ -173,6 +173,8 @@ if os.environ.get("BLAVE_ACCOUNT") and _several_here():
 CAPITAL_PENDING_PATH = "state/capital_pending_sent.json"
 CAPITAL_QUEUED_HOLD_S = 16 * 60
 CAPITAL_SETTLE_S = 20   # = lib/capital_vault.ORDER_SETTLE_S
+SINOPAC_PENDING_PATH = "state/sinopac_pending_sent.json"   # = manager/reconciler.SINOPAC_PENDING_PATH
+SINOPAC_SETTLE_S = 20   # = lib/sinopac_vault.ORDER_SETTLE_S
 # 群益 closes 群益 took without a fill report: key -> until when another close must not go out —
 # CAPITAL_QUEUED_HOLD_S after the send, or past the next open plus settle when it went out of
 # session (queued to the open, as the reconciler's queued_until). Carried in LAST_PATH
@@ -406,6 +408,26 @@ def _capital_close_queued(key, now=None):
             continue
     if key in _CAP_QUEUED:
         until = max(until, _CAP_QUEUED[key])
+    return (True, until) if until > now else (False, None)
+
+
+def _sinopac_close_queued(key, now=None):
+    """(held, until): a 永豐 close of `key` sent before the open, its outcome not known, may sit
+    queued to the open: whether 永豐 refuses a second one beside it is not known. Held to that open
+    plus settle, as the reconciler's _row_queued; one sent in session holds nothing here. Park file
+    unreadable: held only while the market is shut (waiting for the open costs nothing)."""
+    now = time.time() if now is None else now
+    until = 0.0
+    try:
+        for l in (_park_rows(SINOPAC_PENDING_PATH).get(key) or {}).get("legs") or []:
+            if l.get("intent") == "reduce" and l.get("broker_ack") and l.get("queued_until"):
+                until = max(until, float(l["queued_until"]) + SINOPAC_SETTLE_S)
+    except (OSError, ValueError, TypeError, AttributeError):
+        try:
+            from lib import tw_clock
+            until = float(tw_clock.queued_until(now) or 0) + SINOPAC_SETTLE_S
+        except Exception:
+            return False, None
     return (True, until) if until > now else (False, None)
 
 
@@ -1759,6 +1781,7 @@ def _flatten():
                     else:
                         size = min(size, float(led["size"]) / price)
                 held, until = (_capital_close_queued(key) if venue_of(vid) == venue_traits.CAPITAL
+                               else _sinopac_close_queued(key) if venue_of(vid) == _SINOPAC
                                else (False, None))
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
@@ -1767,8 +1790,9 @@ def _flatten():
                     at = (datetime.fromtimestamp(until, _TAIPEI).strftime("%H:%M") if until else None)
                     logging.warning(f"[{vid}] {key}: an earlier close is not reported yet — not sent "
                                     f"again{f' before {at}' if at else ''}")
-                    _record_order_error(key, vid, f"close-all: 群益上一筆平倉還在等回報，"
-                                                  f"{f'{at} 後再按' if at else '過幾分鐘再按'}，或到群益下單軟體看過委託再平。",
+                    label = venue_traits.get(venue_of(vid), "label") or vid
+                    _record_order_error(key, vid, f"close-all: {label}上一筆平倉還在等回報，"
+                                                  f"{f'{at} 後再按' if at else '過幾分鐘再按'}，或到{label}下單軟體看過委託再平。",
                                         extra={"kind": "manual_close_required", "symbols": key,
                                                "reason": "queued",
                                                **({"until": int(until)} if until else {})})
