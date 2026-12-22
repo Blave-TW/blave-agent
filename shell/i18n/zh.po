@@ -13744,7 +13744,7 @@ msgstr "永豐期貨還沒開放，幾分鐘後再試一次。"
 
 # 整框:主機回 WORKER_RUNNING(下單程式已登入或在重試,同一組身分證一次只登入一個)
 msgid "sp.err.workerOn"
-msgstr "永豐下單程式正在連線，等一分鐘再按。"
+msgstr "永豐下單程式正在用這組登入，現在不能做這一步。關掉這個框，看帳戶的狀態。"
 
 # 整框、回表單:主機回 NOT_BOUND(金鑰或憑證不在主機上)
 msgid "sp.err.notBound"

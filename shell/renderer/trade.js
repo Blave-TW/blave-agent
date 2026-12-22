@@ -2473,7 +2473,7 @@ function trAcctLens(r, id) {
   if (!mh.halted) v.halt = Object.assign({ freeze: mh.freeze }, a.halt || { halted: false });
   if (a.account_guard !== undefined) v.account_guard = a.account_guard;
   const accVen = (r.account && r.account.venues) || {}, ac = a.account;
-  const live = accVen[id] || (ac ? { ok: ac.ok, equity: ac.equity, currency: ac.currency, positions: ac.positions, holdings: ac.holdings, error: ac.error } : null);
+  const live = accVen[id] || (ac ? { ok: ac.ok, equity: ac.equity, currency: ac.currency, positions: ac.positions, holdings: ac.holdings, error: ac.error, waiting: ac.waiting, retry_at: ac.retry_at, ever_ok: ac.ever_ok } : null);
   v.account = r.account || ac ? Object.assign({}, r.account || { read_at: ac && ac.read_at }, { venues: live ? { [ven]: live } : {} }) : r.account;
   const vs = r.venues || {}, cred = vs[id] || (a.bound !== false ? { credentials: true, pair: true } : null);
   /* 讀帳還沒回來(回報有 account.venues、卻沒有這個帳戶那一格,帳戶列也沒 account):照網頁 pfHasAccount 當還沒連上(noaccount);
@@ -8854,7 +8854,7 @@ function trAcctTblRows(r) {
   return trAcctList(r, (v) => trVenueLabel(v, true)).map((a) => {
     const v = trAcctRowView(TR.st, a), err = TR.acctErr && TR.acctErr.id === a.id ? TR.acctErr.text : null;
     const p = trSlot(TR, a.id), now = trAcctActNow(a, false), act = !layer || (now === "rekey" && !trAcctCanRekey(a)) ? "none" : now;
-    return { id: a.id, name: a.name, venue: a.venue, ven: trAcctVenShown(a), w: p ? t(trStartPending(p) ? "tr.starting" : "tr.stopping") : trAcctWord(v.word), dot: p ? "none" : v.dot, act, err, why: err || (p ? "" : trAcctWhy(a, v.word)),
+    return { id: a.id, name: a.name, venue: a.venue, ven: trAcctVenShown(a), w: p ? t(trStartPending(p) ? "tr.starting" : "tr.stopping") : trAcctWord(v.word), dot: p ? "none" : v.dot, act, err, why: err || (p ? "" : trAcctWhy(a, v.word) || (v.word === "wait" && typeof trWaitLine === "function" ? trWaitLine(r, a.id) || "" : "")),
       m: trAcctRowMoney(r, a), busy: (!!p && !trStartPending(p)) || TR.acctBusy === a.id, ub: act === "start" && trUbGateAcct(a), rt: act === "retest" && !!TR.cx.retest };
   });
 }

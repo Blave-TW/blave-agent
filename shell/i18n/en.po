@@ -13671,7 +13671,7 @@ msgstr "SinoPac futures isn’t open yet. Try again in a few minutes."
 
 # 整框:主機回 WORKER_RUNNING(下單程式已登入或在重試,同一組身分證一次只登入一個)
 msgid "sp.err.workerOn"
-msgstr "The SinoPac order program is connecting. Wait a minute, then try again."
+msgstr "The SinoPac order program is using this login, so this step can’t run now. Close this window and check the account’s status."
 
 # 整框、回表單:主機回 NOT_BOUND(金鑰或憑證不在主機上)
 msgid "sp.err.notBound"
