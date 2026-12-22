@@ -255,12 +255,15 @@ function trTwFirstRead(r, v, e, now) {
   const w = ((r || {})[v + "_connect"] || {}).worker || {}, at = typeof w.ok_at === "number" ? w.ok_at : w.at;
   return w.status === "ok" && typeof at === "number" && now / 1000 - at < TR_TW_FIRST_S;
 }
+// 下單程式停了(最後一步失敗、登入停了):留下的快照還帶 waiting,但沒有人會自己連上 → 不講等開盤、不講重試登入中(spec president-start-closed-window 附)
+function trTwStopped(r, v) { const c = (r || {})[v + "_connect"] || {}; return (c.worker || {}).status === "failed" || (!!c.login_stop && typeof c.login_stop === "object"); }
 function trAcctWait(r, id, e) {
   const v = trAcctVenue(id);
   if (!e || e.ok !== false) return null;
   const lr = v === "sinopac" ? ((r || {}).sinopac_connect || {}).login_retry : null;
-  if (TR_WAIT_OPEN[v] && (e.waiting === "login_retry" || (lr && typeof lr === "object"))) return "retry";
-  if ((TR_WAIT_OPEN[v] || []).indexOf(e.waiting) >= 0) return "wait";
+  const live = !!TR_WAIT_OPEN[v] && !trTwStopped(r, v);
+  if (live && (e.waiting === "login_retry" || (lr && typeof lr === "object"))) return "retry";
+  if (live && TR_WAIT_OPEN[v].indexOf(e.waiting) >= 0) return "wait";
   const now = Date.now();
   if (v === "sinopac" && trSpOpening((r || {}).sinopac_connect, e, ((r || {}).account || {}).read_at, now)) return "connecting";
   // 雲端的統一、群益:開通走完 15 分鐘內第一次還沒讀到是連接中(設計稽核 §3.11);下面重開 Blave 的寬限只講這台電腦
