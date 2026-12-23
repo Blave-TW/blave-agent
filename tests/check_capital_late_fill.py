@@ -172,14 +172,20 @@ rec.clear()
 reconciler._capital_sent_at.clear()
 os.makedirs("state", exist_ok=True)
 open(reconciler.CAPITAL_PENDING_PATH, "w").write("{not json")
+reconciler._park_seen[reconciler.CAPITAL_PENDING_PATH] = {}   # nothing was parked when it last read
 oc.place_futures_market_order = lambda env, sym, action, lots, intent: {"status": "sent", "fill_qty": 0.0, "seq_no": "0000000000010", "symbol": "TM0000"}
 try:
     reconciler._capital_place_order("TMF", -2, {"type": "futures_contracts"}, reduce_only=True)
 finally:
     oc.place_futures_market_order = place
     os.remove(reconciler.CAPITAL_PENDING_PATH)
+    reconciler._unparked.clear()
+    for _n in os.listdir("state"):
+        if _n.endswith(".unparked"):
+            os.remove(os.path.join("state", _n))
 sent_rows = [r for r in rec if "0000000000010" in r[2]]
-check(len(sent_rows) == 1 and "不用自己補單" not in sent_rows[0][2] and "核對這筆" in sent_rows[0][2] and "平倉照常" in sent_rows[0][2],
+check(len(sent_rows) == 1 and "不用自己補單" not in sent_rows[0][2] and "核對這筆" in sent_rows[0][2] and sent_rows[0][3].get("close_waits") is True and "TMF 新倉先停，下一筆平倉可能晚點送" in sent_rows[0][2]
+      and "平倉照常" not in sent_rows[0][2],
       f"park file unreadable: the row tells the user to check this order, never 'no hand re-entry' ({rec})")
 
 # a halted row and a fill that leaves nothing unfilled beside it: the row keeps its lots and baseline

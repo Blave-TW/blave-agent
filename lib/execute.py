@@ -51,8 +51,31 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
 # ---------------------------------------------------------------------------
 
 def load_state(strategy_name):
+    """The strategy's state.json, or None when there is none — or it cannot be parsed, is not an
+    object, or has a field of the wrong type (lib.portfolio._state_unreadable: `{"position": "long"}`):
+    the tick then computes from this bar's signal and writes it back, so a broken file mends itself
+    (spec reconciler-bad-files §1.3). A read error (a file held open past load_json's retry) still
+    raises: it is gone by the next tick."""
     path = f'strategies/{strategy_name}/state.json'
-    return load_json(path) if os.path.exists(path) else None
+    if not os.path.exists(path):
+        return None
+    try:
+        state = load_json(path)
+    except ValueError as e:
+        logging.warning(f"{path} cannot be parsed ({e}) — computed from this bar and written again")
+        return None
+    if not isinstance(state, dict):
+        logging.warning(f"{path} is not an object — computed from this bar and written again")
+        return None
+    try:
+        from lib.portfolio import _state_unreadable
+    except ImportError:  # half-updated workspace: the shape check alone
+        return state
+    why = _state_unreadable(state)
+    if why:
+        logging.warning(f"{path}: {why} — computed from this bar and written again")
+        return None
+    return state
 
 
 def save_state(strategy_name, state):
@@ -1158,6 +1181,11 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
     try:
         placed = auto_place_order(symbol, signed, asset_spec, reduce_only, exchange,
                                   contributors=contributors, **kw)
+        bad = _not_numbers(placed, ("avg_price", "executed_qty", "book_qty", "netted_qty"))
+        if bad:
+            # what this slice filled, or at what price, is not a number: the slice's outcome is unknown
+            from lib.unconfirmed import OrderOutcomeUnknown
+            raise OrderOutcomeUnknown(f"the fill's {', '.join(bad)} is not a number")
         if (isinstance(placed, dict) and float(placed.get("executed_qty") or 0) > 0
                 and not float(placed.get("avg_price") or 0)):
             placed = _with_price(symbol, placed)
@@ -1177,6 +1205,22 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
             why["stop"] = "unknown"
         stop.set()
         raise RuntimeError(f"order outcome unknown — {got}, stopping execution") from e
+
+
+def _not_numbers(reply, fields):
+    """The `fields` of an order reply that are there and not a finite number."""
+    out = []
+    for f in fields:
+        v = reply.get(f) if isinstance(reply, dict) else None
+        if v is None:
+            continue
+        try:
+            ok = math.isfinite(float(v))
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            out.append(f)
+    return out
 
 
 def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_seen,
@@ -1272,6 +1316,14 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
     halted=True (or the stop's reason, _CHASE_STOPS): the user's 暫停, a machine-restart stop or
     an account hold stopped it; a zero fill then is that stop, not an order error."""
     from lib.portfolio import _append_reconciler_log, _record_order_error
+    bad = _not_numbers({"filled_usd": filled_usd, "vwap": vwap, "filled_base": filled_base,
+                        "netted_qty": netted_qty}, ("filled_usd", "vwap", "filled_base", "netted_qty"))
+    if bad:
+        # what filled is not known: never booked as it reads (a NaN replayed reads the symbol as flat
+        # and the next round buys it again) — parked as manual + HALT for the user to tell
+        _park_unknown_fill(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors,
+                           f"{style}: the fill's {', '.join(bad)} is not a number")
+        return
     # files reach a machine one at a time: beside a lib.portfolio from before
     # the quantity book this must still log the fill exactly as it used to
     try:
@@ -1279,9 +1331,15 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         book_on = _own_only()
     except Exception:
         book_on = False
+
+    def _writeoff():
+        try:
+            apply_ledger_writeoff(symbol, writeoff, execution=style)
+        except Exception as e:   # the seed locked or broken: the fill is logged, the next round closes what is left
+            logging.error(f"[execute] {symbol} {style}: write-off not saved ({type(e).__name__}: {e})")
     if filled_usd <= 0:
         if book_on and writeoff and reduce_only:
-            apply_ledger_writeoff(symbol, writeoff, execution=style)
+            _writeoff()
             return
         if below_min:
             logging.info(f"[execute] {symbol} {style}: nothing the venue would "
@@ -1333,7 +1391,20 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         entry["failed"] = True  # partial — the residual re-reconciles
     _append_reconciler_log(entry)
     if book_on and writeoff and reduce_only:
-        apply_ledger_writeoff(symbol, writeoff, execution=style)
+        _writeoff()
+
+
+def _park_unknown_fill(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors, msg):
+    """An execution's fill that cannot be booked: parked as manual (no ids to look it up by) + HALT
+    (lib.portfolio.park_or_halt); without lib/unconfirmed, the HALT alone."""
+    logging.error(f"[execute] {symbol} {msg} — not booked; parked until the user says what filled")
+    try:
+        from lib.unconfirmed import OrderOutcomeUnknown
+    except ImportError:
+        guard.trip_halt(f"{symbol}: {msg} — check the position, tell the agent what filled"[:200], "execute")
+        return
+    from lib.portfolio import park_or_halt
+    park_or_halt(symbol, exchange, OrderOutcomeUnknown(msg), signed_diff, reduce_only, asset_spec, contributors)
 
 
 _TWAP_STOPS = {"halt": "state/HALT set", "restart": "machine restarted",
@@ -1528,8 +1599,10 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
 
     def _known(st):
         """Both the order's end and its fill are certain. A fill with no price is not (nothing
-        can be booked from it), nor is "filled" with no quantity."""
+        can be booked from it), nor is "filled" with no quantity, nor a number that is not one."""
         if st["status"] not in ("filled", "canceled"):
+            return False
+        if not all(math.isfinite(float(st[k] or 0)) for k in ("executed_qty", "avg_price", "book_qty") if k in st):
             return False
         if st["executed_qty"] > 0:
             return st["avg_price"] > 0

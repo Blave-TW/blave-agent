@@ -13,6 +13,7 @@ if __name__ == "__main__" and not __package__:
     _imports = runpy.run_path(os.path.join(_WS, "lib", "secret_imports.py"))
     _imports["install"](_WS, _imports["SCRIPT_SIBLINGS"])
 
+import contextlib, copy, functools, threading
 import hashlib, importlib, json, logging, re, time
 from pathlib import Path
 
@@ -785,10 +786,13 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     action = 'buy' if signed_diff > 0 else 'sell'
     intent = 'reduce' if reduce_only else 'entry'
     root = str(symbol).upper()
+    unread = False
     try:
-        row = _pending_sent(CAPITAL_PENDING_PATH).get(root)
+        row = _parked(CAPITAL_PENDING_PATH).get(root)
     except PendingUnreadable as e:
-        # unknown whether lots are parked: entries wait, closes go — but for a row held here
+        # unknown whether lots are parked: entries wait, closes go — but for a row held here, or a send that may
+        # still fill (_unread_close_held)
+        unread = True
         row = _rows_outside(CAPITAL_PENDING_PATH).get(root) or {'legs': []}
         _note_capital_pending_unreadable(root, e)
     if reduce_only and any(l.get('queued_until') or (l.get('broker_ack') and l.get('intent') == 'reduce')
@@ -799,6 +803,8 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         # QUEUED_HOLD_S): a stop is late by that much when only the report was lost (Wei 11-05, D3)
         logging.info(f"[reconciler/capital] {root}: close of {lots} waits — the close sent before is "
                      f"not reported yet and may be queued at the broker")
+        return False
+    if reduce_only and unread and _unread_close_held(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, signed_diff):
         return False
     if reduce_only and (_tw_close_held(root, venue_traits.CAPITAL)
                         or _tw_halt_close_held(root, venue_traits.CAPITAL)):
@@ -825,6 +831,10 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     except Exception as e:  # a close still goes; a 'sent' below then parks with no baseline
         logging.warning(f"[reconciler/capital] {root}: account read for the park baseline failed ({e})")
         base = None
+    if reduce_only and unread:
+        lots = _less_unread_filled(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, signed_diff, lots, base)
+        if not lots:
+            return False
     env = _dotenv_env()
     # the Read-Your-Writes mark is written by the order lib, around the send
     try:
@@ -851,8 +861,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         # sent again by the signal; a lot closed by hand reads as no fill. Only the HALT path needs a hand
         if not parked:
             # nothing will claim this send: "booked by itself, no hand re-entry" would not hold
-            msg = (f"群益收了 {symbol} {lots - got:g} 口（序號 {result.get('seq_no') or '?'}），還沒回報成交，"
-                   f"{CAPITAL_UNPARKED_WORDS}。{symbol} 新倉先停，平倉照常。到群益下單軟體核對這筆。")
+            msg = _unparked_words(venue_traits.CAPITAL, symbol, lots - got, reduce_only, result.get('seq_no') or '?')
         elif result.get('status') == 'sent' and reduce_only:
             # the close gate above holds the next close on this row until the claim settles it
             msg = (f"群益收了 {symbol} {lots} 口平倉（序號 {result.get('seq_no') or '?'}），還沒回報成交。"
@@ -866,7 +875,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
                    f"沒成交會照訊號再送，不用自己補單。")
         if result.get('error'):
             msg += f"（{result['error']}）"
-        extra = {'kind': KIND_NO_REPORT}
+        extra = {'kind': KIND_NO_REPORT, **({'close_waits': True} if reduce_only and (not parked or result.get('status') == 'sent') else {})}   # the pages say the next close may wait
         if isinstance(park_id, str):
             extra['park_id'] = park_id  # the claim releases this row (lib.portfolio.mark_park_released)
         elif not parked:
@@ -891,12 +900,12 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
     seq = result.get('seq_no') or '?'
     if _en():
         # the api keeps 200 characters of a halt reason (_halt_words): the seq stays in audit and log
-        msg = (f"Capital reported {got:g} lots filled on {symbol}, {lots} sent. Not booked. All trading "
-               f"paused, closes and stops too. Check {symbol} in the Capital app. Blave won't handle any "
+        msg = (f"Capital reported {got:g} lots filled on {symbol}, {lots} sent. Not booked. {_paused_words(True)[1]}, "
+               f"closes and stops too. Check {symbol} in the Capital app. Blave won't handle any "
                f"difference. Then press Start Trading.")
     else:
         msg = (f"群益回報 {symbol} 成交 {got:g} 口，比送出的 {lots} 口多（序號 {seq}）。Blave 沒有記這筆。"
-               f"自動下單已全部暫停，平倉與停損也不會送。到群益下單軟體核對 {symbol} 部位，"
+               f"{_paused_words(True)[0]}，平倉與停損也不會送。到群益 app 核對 {symbol} 部位，"
                f"差額 Blave 不會處理。之後再按「啟動下單」。")
     guard.audit('order_overfill_refused', venue=venue_traits.CAPITAL, symbol=root, lots=lots, fill_qty=got,
                 seq_no=result.get('seq_no'))
@@ -916,6 +925,57 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
                           f"check {root} in the Capital app before releasing the HALT")
 
 
+# ── the park files' lock ───────────────────────────────────────────────────────
+_park_locks = {}   # {park file: the thread that holds its lock in this process}
+_park_lock_missed = set()   # the park files whose lock a park in progress did not get
+_claims_missed = {}   # {park file: the claims in a row that did not get its lock}
+CLAIMS_MISSED_MAX = 3   # then it is as a file that does not read: its rows hold a close QUEUED_HOLD_S and no longer, and a row says so
+
+
+@contextlib.contextmanager
+def _park_lock(path):
+    """The park file is read, changed and saved by one process at a time (全部平倉 is another): held from the read to the last save.
+    Entered again by the thread that has it. OSError past 5 s."""
+    from lib import portfolio
+    me = threading.get_ident()
+    if _park_locks.get(path) == me:
+        yield
+        return
+    with portfolio._file_lock(f"{path}.lock", 5):
+        _park_locks[path] = me
+        try:
+            yield
+        finally:
+            del _park_locks[path]
+
+
+def _one_at_a_time(name, claim=False):
+    """A park or a claim of the park file named `name` here, under its lock. Not had: a claim waits for the next round (CLAIMS_MISSED_MAX
+    of them), a park goes the way of a file that does not read (_note_unparked) — the order is out."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(*a, **k):
+            path = globals()[name]
+            with contextlib.ExitStack() as held:
+                try:
+                    held.enter_context(_park_lock(path))
+                    _claims_missed.pop(path, None)
+                except TimeoutError as e:
+                    logging.warning(f"[reconciler] {path}: another process has it ({type(e).__name__}: {e}) — "
+                                    f"{'claimed next round' if claim else 'noted beside it'}")
+                    if claim:
+                        _claims_missed[path] = _claims_missed.get(path, 0) + 1
+                        if _claims_missed[path] < CLAIMS_MISSED_MAX:
+                            return None
+                    _park_lock_missed.add(path)
+                    held.callback(_park_lock_missed.discard, path)
+                except OSError as e:   # no lock to be had here (a full disk): as before there was one, never a claim skipped for good
+                    logging.warning(f"[reconciler] {path}.lock: {type(e).__name__}: {e} — going on without it")
+                return fn(*a, **k)
+        return run
+    return wrap
+
+
 # ── 群益 parked sends ─────────────────────────────────────────────────────────
 # The 統一 park (below) for 群益: a send that came back short or 'sent' (no fill row in
 # confirm_timeout + LATE_REPORT_S) may still fill — pre-open it sits queued to the open.
@@ -923,7 +983,8 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
 # root (a 'sent' only names the alias, not the month) with every month's account net the
 # book now expects; each round's read claims it: exactly one month moved by the parked lots →
 # booked in that month; nothing moved → not taken, dropped (held past the open when sent
-# outside the session); anything else → PENDING_SENT_MAX_READS reads, then P1 + HALT.
+# outside the session); anything else → PENDING_SENT_MAX_READS reads, then P1 + HALT, and a
+# close is booked by what the account did move (_unexplained_park).
 # A later fill on the root while a row is parked moves the row's expectation with it.
 CAPITAL_PENDING_PATH = 'state/capital_pending_sent.json'
 _capital_sent_at = {}  # root → when this process last sent on it
@@ -988,43 +1049,50 @@ def _note_capital_pending_unreadable(root, err):
     _capital_pending_unreadable_noted = True
     from lib.portfolio import _record_order_error
     _record_order_error(root or 'TXF/MXF/TMF', venue_traits.CAPITAL,
-                        "群益待確認的單讀不到紀錄。新倉先暫停，平倉照常。重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+                        _hold_words(venue_traits.CAPITAL, _unread_rows(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, 0.0)),
                         extra={'kind': KIND_TW_HOLD})
 
 
-def _capital_park(root, result, requested, base, intent=None, halted=False):
+@_one_at_a_time('CAPITAL_PENDING_PATH')
+def _capital_park(root, result, requested, base, intent=None, halted=False, sent=None):
     """`requested` signed lots, `base` {contract: net} read before the send (None: unknown —
     the row can then only end in the PENDING_SENT_MAX_READS HALT). The unfilled part is parked;
     a fill on a root already parked moves the row's expectation. Returns the row's park id (None:
-    no row), False = the park file could not be read, so nothing claims this send later.
+    no row), False = the park file could not be read, so nothing claims this send before it reads again (_parked, which
+    then calls this with `sent`).
     halted=True: the send already tripped HALT — the claim adopts or clears it, never re-trips."""
     filled = float(result.get('fill_qty') or 0) * (1 if requested > 0 else -1)
     unfilled = requested - filled
     code = str(result.get('symbol') or '').strip().upper()
     key = f"capital:{root}"
     try:
-        pending = _pending_sent(CAPITAL_PENDING_PATH)
+        pending = _pending_sent(CAPITAL_PENDING_PATH) if sent else _parked(CAPITAL_PENDING_PATH)
     except PendingUnreadable as e:
+        if sent:
+            raise
         guard.audit('order_unfilled_unparked', venue=venue_traits.CAPITAL, symbol=root, lots=unfilled,
                     error=str(e))
+        _note_unparked(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, root, requested, result, None if base is None else dict(base), intent, halted)
         _note_capital_pending_unreadable(root, e)
         return False
     row = pending.get(root)
+    if sent and row is not None:
+        row['replayed'] = [*(row.get('replayed') or []), sent[0]]   # saved with what this send changes (_put_back)
     booked = _row_booked(key, row) if row is not None else False
     if booked:
         old_id = _park_id(key, row)
         guard.audit('late_fill_already_booked', venue=venue_traits.CAPITAL, symbol=root,
                     lots=row.get('lots'), park_id=old_id)
-        from lib import portfolio
-        portfolio.mark_park_released(old_id, True)
+        _release_park(row, old_id, True)
         row = None
     elif booked is None:
         _halt_unknown_booked(root, root, row, venue_traits.CAPITAL, key)
     if not unfilled and (row is None or row.get('halted')):
         # a halted row keeps its lots and baseline (as 統一's): the user is sorting it out
-        return None if row is None else _park_id(key, row)
+        return _drop_rest(pending, root, _save_capital_pending, CAPITAL_PENDING_PATH, venue_traits.CAPITAL, code, filled) if (row or {}).get('rest') else row and _park_id(key, row)
     if row is None or row.pop('halted', None):
         row = {'root': root, 'lots': 0.0, 'legs': (row or {}).get('legs', []), 'reads': [],
+               **({'told': row['told']} if (row or {}).get('told') else {}),
                'months_expected': None if base is None else dict(base)}
     exp = row.get('months_expected')
     if exp is not None and filled:
@@ -1036,13 +1104,13 @@ def _capital_park(root, result, requested, base, intent=None, halted=False):
     row['lots'] = float(row['lots']) + unfilled
     row['reads'] = []
     if unfilled:
-        leg = {'at': time.time(), 'lots': unfilled, 'status': result.get('status'),
+        at, queued = sent or (time.time(), _queued_until())
+        leg = {'at': at, 'lots': unfilled, 'status': result.get('status'),
                'seq_no': result.get('seq_no'), 'orderno': result.get('seq_no'), 'intent': intent}
         if result.get('status') == 'sent':
             # lib/order_capital returns 'sent' only after ncode 0 and a sequence number: 群益 took
             # it and reported nothing — 統一's 0000, held the same QUEUED_HOLD_S (_row_queued)
             leg['broker_ack'] = True
-        queued = _queued_until()
         if queued:
             leg['queued_until'] = queued
         row['legs'].append(leg)
@@ -1057,14 +1125,18 @@ def _capital_park(root, result, requested, base, intent=None, halted=False):
     return _park_id(key, row)
 
 
+@_one_at_a_time('CAPITAL_PENDING_PATH', claim=True)
 def _capital_claim_pending(started):
     """_president_claim_pending for 群益's rows (see the block comment above)."""
     global _entry_wake_at
     try:
-        pending = _pending_sent(CAPITAL_PENDING_PATH)
+        pending = _parked(CAPITAL_PENDING_PATH)
     except PendingUnreadable as e:
         _note_capital_pending_unreadable(None, e)
+        _tell_filled(CAPITAL_PENDING_PATH, venue_traits.CAPITAL)
         return
+    _book_filled_records(pending, CAPITAL_PENDING_PATH, venue_traits.CAPITAL,
+                         lambda: _save_claimed(pending, venue_traits.CAPITAL, path=CAPITAL_PENDING_PATH, save=_save_capital_pending))
     if not pending:
         _flush_settled(pending, CAPITAL_PENDING_PATH, _save_capital_pending)
         _capital_release_orphan_rows(set())
@@ -1086,24 +1158,26 @@ def _capital_claim_pending(started):
             codes = {c for c in nets if _capital_root(c) == root} | set(exp)
             moved = {c: nets.get(c, 0.0) - float(exp.get(c, 0.0)) for c in codes}
             moved = {c: d for c, d in moved.items() if abs(d) > 1e-9}
+            moved = _moved_in_book(root, venue_traits.CAPITAL, row, moved)
         one = next(iter(moved.values())) if moved and len(moved) == 1 else None
         lots, legs = _claimed_part(row, one, nets.get(next(iter(moved)), 0.0) if one is not None else None, started)
         expected = sum(float(v) for v in exp.values()) if isinstance(exp, dict) else None
-        net = sum(v for c, v in nets.items() if _capital_root(c) == root)
+        now = {c: v for c, v in nets.items() if _capital_root(c) == root}
+        net = sum(now.values())
         seqs = [str(l['seq_no']) for l in legs if l.get('seq_no')]
         if park_id in booked:
             del pending[root]
             save()
             guard.audit('late_fill_already_booked', venue=venue_traits.CAPITAL, symbol=root, lots=lots,
                         park_id=park_id)
-            portfolio.mark_park_released(park_id, True)
+            _release_park(row, park_id, True)
         elif one is not None and abs(one - lots) < 1e-9:
             contract = next(iter(moved))
             took = _book_late_fill_or_halt('群益', root, venue_traits.CAPITAL, contract, lots, park_id, seqs)
             del pending[root]
             save()
             # dropped after reset: the lots did fill, they are the user's now (not in the book)
-            portfolio.mark_park_released(park_id, True)
+            _release_park(row, park_id, True)
             if took is None:  # sent before an unbind emptied this book: the user's now, not booked
                 guard.audit('late_fill_dropped_after_reset', venue=venue_traits.CAPITAL, symbol=root,
                             contract=contract, lots=lots, legs=row['legs'], park_id=park_id)
@@ -1112,6 +1186,8 @@ def _capital_claim_pending(started):
                             lots=lots, legs=row['legs'], park_id=park_id)
                 logging.warning(f"[reconciler/capital] {root}: the account shows the {lots:+g} lots in "
                                 f"{contract} the order reported no fill for — booked, not re-sent")
+        elif moved == {} and row.get('rest') and guard.halted():
+            continue  # what is left of a close booked in part (_unexplained_park): its fill may still come
         elif moved == {} and _row_queued(row, started, ORDER_SETTLE_S):
             wake = _row_queued(row, started, ORDER_SETTLE_S) + 1
             _entry_wake_at = wake if _entry_wake_at is None else min(_entry_wake_at, wake)
@@ -1121,9 +1197,12 @@ def _capital_claim_pending(started):
             save()
             guard.audit('unfilled_order_cleared', venue=venue_traits.CAPITAL, symbol=root, lots=lots,
                         legs=row['legs'])
-            portfolio.mark_park_released(park_id, False)
+            _release_park(row, park_id, False)
             logging.info(f"[reconciler/capital] {root}: the {lots:+g} lots did not fill (account "
                          f"unchanged) — cleared, the next diff may send again")
+        elif row.get('rest') and one is not None and _rest_moved(pending, root, root, venue_traits.CAPITAL, next(iter(moved)),
+                                                                 one, park_id, seqs, {'months_expected': now}, started):
+            save()
         elif row.get('halted'):
             if guard.halted():
                 continue
@@ -1131,7 +1210,7 @@ def _capital_claim_pending(started):
             save()
             guard.audit('parked_order_dropped', venue=venue_traits.CAPITAL, symbol=root, lots=lots,
                         legs=row['legs'])
-            portfolio.mark_park_released(park_id, False)
+            _release_park(row, park_id, False)
             logging.warning(f"[reconciler/capital] {root}: HALT cleared with {lots:+g} parked lots still "
                             f"unexplained — dropped as the user's; entries resume")
         else:
@@ -1142,10 +1221,8 @@ def _capital_claim_pending(started):
                 logging.warning(f"[reconciler/capital] {root}: account {net:+g} does not explain the "
                                 f"{lots:+g} parked lots ({len(reads)}/{PENDING_SENT_MAX_READS} reads)")
                 continue
-            before = f"{expected:g} 口" if expected is not None else "不明"
-            msg = _halt_words('群益', '群益下單軟體', root, lots, len(reads), before, f"{net:g} 口")
-            _park_unexplained(msg, root, venue_traits.CAPITAL, park_id)
-            row['halted'] = True
+            _unexplained_park(pending, root, root, venue_traits.CAPITAL, next(iter(moved)) if one is not None else None,
+                              one, lots, expected, net, park_id, seqs, {'months_expected': now})
             save()
     _save_claimed(pending, venue_traits.CAPITAL, end_of_round=True, path=CAPITAL_PENDING_PATH,
                   save=_save_capital_pending)
@@ -1243,11 +1320,12 @@ class PresidentCacheLagError(CapitalCacheLagError):
 # book_late_fill, one orders.jsonl line); net = expected → the IOC was not
 # taken, dropped; anything else → the account changed in a way the order does
 # not explain. Entries for that root wait while lots are parked (closes still
-# go — snapshot-checked in the lib). After PENDING_SENT_MAX_READS distinct
-# snapshots without a claim the user is told (order_errors row = P1 下單失敗 on
-# the platform) and HALT is tripped; the row stays, marked `halted`, until the
-# user clears HALT — by then the lots are theirs (the message says to flatten
-# them in the app first), like any lots the book does not hold.
+# go — snapshot-checked in the lib — unless the user holds lots of that contract
+# too: _president_close_waits). After PENDING_SENT_MAX_READS distinct
+# snapshots without a claim HALT is tripped (its reason is the user's P1). A close:
+# what the account did move by is booked, down to a flat book, and the row is gone
+# (_unexplained_park). Anything else: the row stays, marked `halted`, until the
+# user clears HALT — by then the lots are theirs, like any lots the book does not hold.
 # The match is against the raw account net of that one contract, so the
 # self_ledger known gap (references/president-broker.md) has a new face here: a
 # manual order in the SAME contract while lots are parked is read as the bot's
@@ -1361,7 +1439,443 @@ def _pending_sent(path=PENDING_SENT_PATH):
         raise PendingUnreadable(f"{president_vault.park_side(path)} does not parse ({e})") from e
     rows.held = frozenset(k for k, v in out.items() if rows.get(k) is v)
     rows.seen, rows.main = frozenset(out), main
+    _park_seen[path] = copy.deepcopy(dict(rows))
     return rows
+
+
+# {park file: {key: row}} as this process last read or saved it: while the file does not read, they stand for it (_unread_rows)
+_park_seen = {}
+# {park file: {small file: send}} the sends the park file could not take, as this process wrote them (_note_unparked)
+_unparked = {}
+_unparked_back = set()   # the small files whose send this process has put back into the park file (_parked)
+_sent_before = {}   # {park file: when the last order there went out, as this process first needed it}: its own sends it knows
+
+
+# what a park call reads of an order's result, and all of it the small file keeps: no key, no account, no strategy
+_UNPARKED_RESULT = ('symbol', 'fill_qty', 'status', 'statuscode', 'ack', 'broker_ack', 'seq', 'seq_no', 'ordno', 'orderno', 'intent')
+
+
+def _note_unparked(path, venue, key, root, requested, result, base, intent=None, halted=False):
+    """The park file does not read and an order just went out: a small file of its own keeps what the park call needs, so a restart
+    puts it back too (_parked). One per send: 全部平倉 is another process and writes them as well. A fill too: it moves what the
+    account should show. Refused as well → this process only, and a restart forgets it. Never raises: the order is out."""
+    from lib import president_vault
+    at = time.time()
+    send = {'venue': venue, 'key': key, 'root': root, 'at': at, 'queued_until': _queued_until(), 'requested': requested,
+            'result': {k: result[k] for k in _UNPARKED_RESULT if result.get(k) is not None},
+            'base': base, 'intent': intent, 'halted': halted}
+    name = f"{path}.{int(at * 1e6)}-{os.getpid()}{getattr(president_vault, 'UNPARKED', '.unparked')}"
+    _unparked.setdefault(path, {})[name] = send
+    try:
+        president_vault.replace_json(name, send)
+        send['saved'] = True   # from here the file says whether it is still to be put back: another process may do it
+    except Exception as e:
+        guard.audit('order_unparked_unsaved', venue=venue, symbol=root, error=f"{type(e).__name__}: {e}")
+        logging.error(f"[reconciler/{venue}] {name} not saved ({type(e).__name__}: {e}) — the send is kept in this process only "
+                      f"(a restart forgets it)")
+
+
+def _unparked_sends(path):
+    """([(small file, send)] still to be put back, oldest first; the small files that do not read). OSError: not known."""
+    from lib import president_vault
+    mine, sends, unread = _unparked.get(path) or {}, [], []
+    names = set(getattr(president_vault, 'unparked_files', lambda p: [])(path))   # a half-updated lib
+    for name in sorted(names | {n for n, s in mine.items() if not s.get('saved')}):
+        try:
+            send = mine.get(name) or president_vault.park_layer(name)
+            if send is not None:   # None: put back by another process since
+                float(send['at']), float(send['requested']), send['key'], send['root'], _PARKS[send['venue']], dict(send['result'])
+                sends.append((name, send))
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            logging.error(f"[reconciler] {name} does not read ({type(e).__name__}: {e})")
+            unread.append(name)
+    return sends, unread
+
+
+def _unparked_lots(send):
+    """(signed lots not filled, signed lots filled) of a send."""
+    filled = float(send['result'].get('fill_qty') or 0) * (1 if send['requested'] > 0 else -1)
+    return send['requested'] - filled, filled
+
+
+def _parked(path):
+    """_pending_sent with the sends the park file could not take (_note_unparked) put back first, as if it had taken them then: the
+    claim settles them, and an entry that filled is not bought again. Each once, a kill in between and 全部平倉 beside this
+    process included: the row names the sends put back into it (`replayed`, saved with them), the small file goes only once the row is
+    in a file, and nothing is claimed before it is gone. A close sent before a close-all zeroed the book has nothing left to
+    take off. One that cannot be put back → PendingUnreadable: held like all of them, tried again at the next read."""
+    if path in _park_lock_missed or _claims_missed.get(path, 0) >= CLAIMS_MISSED_MAX:
+        raise PendingUnreadable(f"{path}: another process is changing it")
+    rows = _pending_sent(path)
+    try:
+        if not any(_unparked_sends(path)):
+            return rows
+        with _park_lock(path):
+            sends, unread = _unparked_sends(path)
+            if unread:
+                raise ValueError(f"{', '.join(unread)} does not read")
+            rows = _pending_sent(path)
+            for name, send in sends:
+                if name not in _unparked_back:
+                    _put_back(path, send, rows.get(send['key']) or {})
+                    _unparked_back.add(name)
+                    rows = _pending_sent(path)
+                if send['key'] in (_park_unsaved.get(path) or {}):
+                    continue   # the row is in this process only: the small file outlives it
+                try:
+                    read_retry(os.remove, name)
+                except FileNotFoundError:
+                    pass
+                (_unparked.get(path) or {}).pop(name, None)
+    except PendingUnreadable:
+        raise
+    except Exception as e:
+        raise PendingUnreadable(f"{path}: a send is not back in it ({type(e).__name__}: {e})") from e
+    return rows
+
+
+def _put_back(path, send, row):
+    from lib import portfolio
+    at, venue, root, (unfilled, _) = send['at'], send['venue'], send['root'], _unparked_lots(send)
+    if at in (row.get('replayed') or []) or any(l.get('at') == at for l in row.get('legs') or []):
+        return   # killed before the small file was gone
+    if portfolio._sent_before_reset(venue, at):
+        guard.audit('order_unparked_dropped_reset', venue=venue, symbol=root, lots=unfilled)
+        return
+    if unfilled and portfolio._zeroed_since(root, {'reduce_only': send['intent'] == 'reduce', 'parked_at': at, 'venue': venue}):
+        guard.audit('order_unparked_dropped_zeroed', venue=venue, symbol=root, lots=unfilled)
+        return
+    pid = _PARKS[venue](send, (at, send['queued_until']))
+    if unfilled and isinstance(pid, str):
+        getattr(portfolio, 'name_unparked_rows', lambda *a: None)(pid, root, venue, at)   # a half-updated lib
+
+
+_PARKS = {
+    venue_traits.CAPITAL: lambda s, sent: _capital_park(s['root'], s['result'], s['requested'], s['base'], s['intent'], s['halted'], sent),
+    getattr(venue_traits, 'SINOPAC', None): lambda s, sent: _sinopac_park(s['root'], s['result'], s['requested'], s['base'], s['intent'],
+                                                                         s['halted'], sent),
+    venue_traits.PRESIDENT: lambda s, sent: _president_park_unfilled(s['root'], s['result'], s['requested'], s['base'], sent)}
+
+
+def _last_order_at(venue):
+    import importlib
+    vault = importlib.import_module(f'lib.{venue_of(venue)}_vault')   # 統一 keeps its marker in the order lib
+    at = getattr(vault, 'last_order_at', None) or importlib.import_module(f'lib.order_{venue_of(venue)}').last_order_at
+    return float(at())
+
+
+def _last_order_before(path, venue):
+    """_last_order_at; not known (its marker does not read either: raises, or answers "just now"), no later than that marker and
+    the park files were last written. Never the moment of asking: each 全部平倉 is a new process, and would wait anew."""
+    import importlib
+    from lib import president_vault
+    asked, at = time.time(), None
+    try:
+        at = _last_order_at(venue)
+        if at < asked:
+            return at
+    except Exception as e:
+        logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
+    vid = venue_of(venue)
+    files, wrote = [path, president_vault.park_side(path)], []
+    try:
+        for lib in (f'lib.{vid}_vault', f'lib.order_{vid}'):
+            files.append(getattr(importlib.import_module(lib), 'LAST_ORDER_PATH', None))
+        files += getattr(president_vault, 'unparked_files', lambda p: [])(path)
+        for f in filter(None, files):
+            try:
+                wrote.append(os.stat(f).st_mtime)
+            except FileNotFoundError:
+                pass
+    except Exception as e:
+        logging.warning(f"[reconciler/{venue}] {path}: nor when it was written ({type(e).__name__}: {e})")
+        return asked
+    return min(asked, max(wrote, default=asked))
+
+
+def _unread_known(path, venue, root, lots):
+    """{key: row} of `root` (None: of any) while the park file does not tell of them: what it held when it last read, and the sends
+    it could not take. Never read since this process started: what is parked is not known, so the last order sent there before
+    counts as a close (`lots`) without a report ('?')."""
+    seen = _park_seen.get(path)
+    try:
+        sends, unread = _unparked_sends(path)
+    except OSError:
+        sends, unread = [(n, s) for n, s in (_unparked.get(path) or {}).items()], [path]
+    if seen is None or unread:
+        if path not in _sent_before:
+            _sent_before[path] = _last_order_before(path, venue)
+        last = _sent_before[path]
+        seen = {**(seen or {}), '?': {'root': root, 'lots': lots, 'legs': [
+            {'at': last, 'lots': lots, 'status': 'sent', 'broker_ack': True, 'intent': 'reduce'}]}}
+    rows = dict(seen)
+    for name, s in sends:
+        old, res, (left, filled) = rows.get(s['key']) or {}, s['result'], _unparked_lots(s)
+        if name in _unparked_back:
+            continue   # `seen` has it
+        legs = [{'at': s['at'], 'lots': left, 'queued_until': s['queued_until'], 'intent': s['intent'], 'status': res.get('status'),
+                 'statuscode': res.get('statuscode'),
+                 'broker_ack': res.get('status') == 'sent' if s['venue'] == venue_traits.CAPITAL else bool(res.get('broker_ack'))}] if left else []
+        what, base = 'months_expected' if s['base'] is None or isinstance(s['base'], dict) else 'net_expected', old
+        if what not in old:
+            base = {what: s['base']}
+        exp = base[what]   # what the account should show with no fill but the reported ones, as the parks keep it
+        if filled and exp is not None:
+            code = str(res.get('symbol') or '').strip().upper()
+            exp = {**exp, code: float(exp.get(code) or 0) + filled} if isinstance(exp, dict) else float(exp) + filled
+        rows[s['key']] = {'root': s['root'], **old, what: exp, 'lots': float(old.get('lots') or 0) + left, 'legs': (old.get('legs') or []) + legs}
+    return {k: r for k, r in rows.items() if root is None or r.get('root') == root}
+
+
+def _unread_rows(path, venue, root, lots):
+    """_unread_known's rows that may still fill at the broker. Each for as long as a send without a report waits (_row_queued) and
+    no longer: nothing claims a row here."""
+    now = time.time()
+    return {k: r for k, r in _unread_known(path, venue, root, lots).items() if _row_queued(r, now)}
+
+
+FILLED = '.filled'
+_filled_seen = {}   # {park file: its _filled_records as this process last read or changed them}
+
+
+def _filled_records(path):
+    """{key: {root, contract, lots (signed), ats, park_id, told}}: the closes counted as filled without a report (_unread_filled),
+    kept in one file beside the park file: a restart and 全部平倉 (another process) go by them too, whatever the user has traded
+    there since. Gone once the claim has booked them (_book_filled_records). A record that does not read: as this process knows it."""
+    from lib import president_vault
+    mine = _filled_seen.setdefault(path, {})
+    try:
+        disk = president_vault.park_layer(path + FILLED) or {}
+        for key, r in disk.items():
+            r = {'root': str(r['root']), 'contract': str(r['contract']), 'lots': float(r['lots']), 'ats': [float(a) for a in r['ats']],
+                 'park_id': str(r['park_id']), 'told': float(r.get('told') or 0)}
+            old = mine.get(key)
+            if old is None or abs(r['lots']) > abs(old['lots']) or (r['lots'] == old['lots'] and r['told'] > old['told']):
+                mine[key] = r
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logging.error(f"[reconciler] {path + FILLED} does not read ({type(e).__name__}: {e})")
+        return mine
+    if mine != disk:
+        _save_filled(path)
+    return mine
+
+
+def _save_filled(path):
+    """False: refused — kept in this process, tried again at every look; until then another process has only the account to go
+    by (_unread_filled)."""
+    from lib import president_vault
+    try:
+        with _park_lock(path):
+            if _filled_seen.get(path):
+                president_vault.replace_json(path + FILLED, _filled_seen[path])
+            else:
+                read_retry(os.remove, path + FILLED)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        logging.error(f"[reconciler] {path + FILLED} not saved ({type(e).__name__}: {e}) — kept in this process only")
+        return False
+    return True
+
+
+def _unread_filled(path, venue, root, lots, nets, rows=None):
+    """How many lots of `root` the closes sent and never reported took off the account while the park file does not tell: one
+    contract month is short by just what was sent, all of it or its last order alone (_claimed_part), or by more than all of it:
+    the user closed there as well. They count as filled from then on (_filled_records) — sent again they would be the user's own.
+    Only the months the bot's book holds are looked at. 0.0 whenever that is not what the account (`nets`) shows, or it cannot be
+    told. `rows`: the park file does read and these are its rows, not claimed yet: compared the same, nothing noted — the claim's."""
+    known, seen, found = _unread_known(path, venue, root, lots) if rows is None else rows, _filled_records(path), {}
+    in_book = _in_book_months(venue, root) if nets is not None else None
+    for key, row in known.items() if nets is not None else ():
+        legs, one = row.get('legs') or [], 'net_expected' in row
+        exp, park = {key: row['net_expected']} if one else row.get('months_expected'), key if one else f'{venue}:{key}'
+        if key == '?' or row.get('root') != root or exp is None or not legs or row.get('halted') or any(float(l.get('lots') or 0) * lots <= 0 for l in legs) \
+                or _row_booked(park, row) is not False:
+            continue
+        moved = {c: d for c in (exp if one else {*exp, *nets})
+                 if in_book(c) and abs(d := float(nets.get(c) or 0) - float(exp.get(c) or 0)) > 1e-9}
+        if len(moved) != 1:
+            continue
+        (contract, d), sent = next(iter(moved.items())), float(row['lots'])
+        n = next((float(n) for n in (sent, legs[-1]['lots']) if abs(d - float(n)) < 1e-9), sent if d * sent > 0 and abs(d) > abs(sent) else 0.0)
+        if rows is not None:
+            found[key] = abs(n)
+            continue
+        old = seen.get(key) if set((seen.get(key) or {}).get('ats') or ()) & {l.get('at') for l in legs} else None
+        if n and (old is None or abs(n) > abs(old['lots'])):
+            seen[key] = {'root': row['root'], 'contract': contract, 'lots': n, 'ats': [l['at'] for l in legs],
+                         'park_id': _park_id(park, row), 'told': old['told'] if old else 0.0}
+            _save_filled(path)
+    for r in _filled_of(path, root, lots, known, rows is not None):
+        found[r['key']] = max(found.get(r['key'], 0.0), abs(r['lots']))
+    return sum(found.values())
+
+
+def _in_book_months(venue, root):
+    """Is this contract in a month the bot's book of `root` holds? Always, for a book without months or with a guessed one."""
+    from lib import portfolio
+    book, month = portfolio.ledger_positions(venue).get(root) or {}, portfolio._contract_month_fn(venue)
+    if not book.get('months') or book.get('months_guess') or not month:
+        return lambda c: True
+    return lambda c: month(c) in book['months']
+
+
+def _filled_of(path, root, lots, known, known_all=False):
+    """The records of `root` on the side of `lots` (None, 0: any) that still stand: not booked, and for the row parked under that key now (`known`;
+    none there: still one, unless `known_all`)."""
+    from lib import portfolio
+    out = []
+    for key, r in _filled_seen.get(path, {}).items():
+        row = known.get(key)
+        if root in (None, r['root']) and (not lots or r['lots'] * lots > 0) and (not known_all if row is None else set(r['ats']) & {l.get('at') for l in row.get('legs') or []}):
+            try:
+                if portfolio.late_fill_booked(r['park_id']):
+                    continue
+            except OSError:
+                pass   # not known: never sent again for that
+            out.append({**r, 'key': key})
+    return out
+
+
+def _tell_filled(path, venue, root=None, lots=0):
+    """One order_errors row per close counted as filled: released once the claim has booked it (its park id). Said once the row is
+    written; not written → again at the next look, each round the park file does not read."""
+    from lib import portfolio
+    _filled_records(path)   # after a restart too
+    for r in _filled_of(path, root, lots, {}):
+        if abs(r['lots']) > r['told'] and getattr(portfolio, 'tell_close_seen_filled', lambda *a: True)(r['root'], venue, r['park_id']):   # a half-updated lib
+            guard.audit('close_seen_filled', venue=venue, symbol=r['root'], lots=abs(r['lots']), park_id=r['park_id'])
+            _filled_seen[path][r['key']]['told'] = abs(r['lots'])
+            _save_filled(path)
+
+
+def _filled_to_tell(path, root, lots):
+    """全部平倉 says it itself: (the park id for its row, was that order said before)."""
+    rows = _filled_of(path, root, lots, {})
+    return rows[-1]['park_id'] if rows else None, all(r['told'] >= abs(r['lots']) for r in rows)
+
+
+def _filled_told(path, root, lots):
+    """…and its row is written."""
+    for r in _filled_of(path, root, lots, {}):
+        _filled_seen[path][r['key']]['told'] = abs(r['lots'])
+    _save_filled(path)
+
+
+def _less_unread_filled(path, venue, root, signed_diff, lots, nets):
+    """`lots` of a close about to go, less what an unreported one before it already closed (_unread_filled); 0 = nothing to send.
+    What the account is short of the book is off `lots` already (portfolio.hand_wired_reduce_cap): not taken off twice. The user
+    is asked to look at that order, once each."""
+    from lib import portfolio
+    gone = _unread_filled(path, venue, root, signed_diff, nets)
+    if not gone:
+        return lots
+    book, in_book, side = float((portfolio.ledger_positions(venue).get(root) or {}).get('qty') or 0), _in_book_months(venue, root), \
+        -1 if signed_diff > 0 else 1
+    held = sum(float(n) for c, n in (nets or {}).items() if in_book(c) and (venue != venue_traits.PRESIDENT or c[:len(root)] == root)) * side
+    left = max(0, int(round(lots - max(0.0, gone - max(0.0, book - max(0.0, held)))))) if nets is not None else max(0, int(round(lots - gone)))
+    logging.warning(f"[reconciler/{venue}] {root}: the account is {gone:g} short by the close sent before — counted as filled, "
+                    f"{left} of {lots} sent")
+    _tell_filled(path, venue, root, signed_diff)
+    if not left:
+        _closes_deferred.add(root)
+    return left
+
+
+def _book_filled_records(pending, path, venue, save):
+    """The park file reads again: a parked close counted as filled (_filled_records) is booked as that, by what was seen then. The
+    user was told so and may have closed those lots since, or bought there: the account of now does not tell. Its orders leave
+    the row, one sent since stays parked. A record without a row (settled, dropped with a zeroed book) goes."""
+    from lib import portfolio
+    seen = _filled_records(path)
+    for key, r in list(seen.items()):
+        row = pending.get(key)
+        ats = {l.get('at') for l in (row or {}).get('legs') or []}
+        if not ats & set(r['ats']):
+            portfolio.mark_park_released(r['park_id'], False)
+        else:
+            legs = [l for l in row['legs'] if l.get('at') in r['ats']]
+            nos = [str(l.get('orderno') or l.get('seq_no')) for l in legs if l.get('orderno') or l.get('seq_no')]
+            _book_late_fill_or_halt(_VENUE_WORDS[venue][0], row['root'], venue, r['contract'], r['lots'], r['park_id'], nos)
+            rest = [l for l in row['legs'] if l.get('at') not in r['ats']]
+            if rest:
+                row.update(legs=rest, lots=sum(float(l['lots']) for l in rest), reads=[])
+                if 'net_expected' in row:
+                    row['net_expected'] = float(row['net_expected']) + r['lots']
+                elif isinstance(row.get('months_expected'), dict):
+                    row['months_expected'] = {**row['months_expected'], r['contract']:
+                                              float(row['months_expected'].get(r['contract']) or 0) + r['lots']}
+            else:
+                del pending[key]
+            if not save():
+                return   # the record stays with the row: the next round comes here again, and books by its id once
+            guard.audit('late_fill_adopted', venue=venue, symbol=row['root'], contract=r['contract'], lots=r['lots'], legs=legs,
+                        park_id=r['park_id'], seen=True)
+            if rest:
+                portfolio.mark_park_released(r['park_id'], True)
+            else:
+                _release_park(row, r['park_id'], True)
+        del seen[key]
+        _save_filled(path)
+
+
+def _close_may_be_out(rows):
+    return any(l.get('queued_until') or (l.get('broker_ack') and l.get('intent') == 'reduce')
+               for r in rows.values() for l in r.get('legs') or [])
+
+
+def _unread_close_held(path, venue, root, lots):
+    """True = this 群益 / 永豐 close waits for the one sent before, which the park file does not tell of: the rule of a
+    parked one (Wei 11-05, D3), at most QUEUED_HOLD_S, or past the open for one sent before it."""
+    rows = _unread_rows(path, venue, root, lots)
+    if not _close_may_be_out(rows):
+        return False
+    until = max(_row_queued(r, time.time()) or 0.0 for r in rows.values())
+    _closes_deferred.add(root)   # a flip's entry waits with it
+    _wake_at(until)
+    logging.warning(f"[reconciler/{venue}] {root}: close of {abs(lots):g} waits up to {until - time.time():.0f} s — one sent before "
+                    f"may still fill, and {path} does not tell of it")
+    return True
+
+
+def _hold_words(venue, rows, saved=True):
+    """The tw_entry_hold row of a park file that does not read, or refuses its saves (`saved` False): the next close may wait with
+    the entries when one sent before may be among `rows` (designer 028-money-strings-2026-12-23 §5.7.1). Blave is started again
+    by hand on the desktop only."""
+    from lib.portfolio import _machine_lang
+    zh = _VENUE_WORDS.get(venue, ('', ''))[0]
+    cn, en, wait, m = _VENUE_CN.get(zh, zh), _VENUE_EN.get(zh, (zh, ''))[0], _close_may_be_out(rows), QUEUED_HOLD_S // 60
+    here = os.environ.get('BLAVE_AGENT_LOCAL') == '1'
+    return {
+        'zh': f"{zh}待確認的單{'讀不到' if saved else '存不進'}紀錄。新倉先暫停，"
+              + (f"下一筆平倉可能晚點送，盤中最多 {m} 分鐘。要自己平，先看{zh}的委託。" if wait else "平倉照常。")
+              + ("重新開啟 Blave，還是這樣就寫信到 info@blave.org。" if here else "一直這樣就寫信到 info@blave.org。"),
+        'cn': f"{cn}待确认的单{'读不到' if saved else '存不进'}记录。新仓先暂停，"
+              + (f"下一笔平仓可能晚点送，盘中最多 {m} 分钟。要自己平，先看{cn}的委托。" if wait else "平仓照常。")
+              + ("重新打开 Blave，还是这样就写信到 info@blave.org。" if here else "一直这样就写信到 info@blave.org。"),
+        'en': f"Unconfirmed {en} orders can't be {'read' if saved else 'saved'}. "
+              + (f"Entries on hold; the next close may wait up to {m} min, or until the open. Check open orders before closing. "
+                 + ("Restart Blave, or email info@blave.org." if here else "If this continues, email info@blave.org.") if wait else
+                 "New entries are on hold, closes still run. " + ("Restart Blave. If it continues, email info@blave.org." if here
+                                                                 else "If this continues, email info@blave.org."))}[_machine_lang()]
+
+
+def _unparked_words(venue, sym, lots, reduce_only, seq=None):
+    """A send the broker took that is not in the park record (designer 028-money-strings-2026-12-23 §5.7.2)."""
+    from lib.portfolio import _machine_lang
+    zh, m = _VENUE_WORDS[venue][0], QUEUED_HOLD_S // 60
+    cn, en, no = _VENUE_CN.get(zh, zh), _VENUE_EN[zh][0], (f"（序號 {seq}）", f"（序号 {seq}）", f" (no. {seq})") if seq else ("", "", "")
+    if reduce_only:
+        return {'zh': f"{zh}收了 {sym} {lots:g} 口平倉{no[0]}，還沒回報成交，{CAPITAL_UNPARKED_WORDS}。{sym} 新倉先停，下一筆平倉可能晚點送，"
+                      f"盤中最多 {m} 分鐘。要自己平，先到{zh} app 核對這筆。",
+                'cn': f"{cn}收了 {sym} {lots:g} 口平仓{no[1]}，还没回报成交，Blave 记不进待确认记录。{sym} 新仓先停，下一笔平仓可能晚点送，"
+                      f"盘中最多 {m} 分钟。要自己平，先到{cn} app 核对这笔。",
+                'en': f"{en} took a close of {lots:g} {sym}{no[2]}, no fill reported, not recorded. Entries on hold; the next close may "
+                      f"wait up to {m} min, or until the open. Check this order before closing yourself."}[_machine_lang()]
+    return {'zh': f"{zh}收了 {sym} {lots:g} 口{no[0]}，還沒回報成交，{CAPITAL_UNPARKED_WORDS}。{sym} 新倉先停，平倉照常。到{zh} app 核對這筆。",
+            'cn': f"{cn}收了 {sym} {lots:g} 口{no[1]}，还没回报成交，Blave 记不进待确认记录。{sym} 新仓先停，平仓照常。到{cn} app 核对这笔。",
+            'en': f"{en} took {lots:g} {sym}{no[2]}, no fill reported, and Blave couldn't record it. {sym} entries are on hold, closes "
+                  f"still run. Check this order in the {en} app."}[_machine_lang()]
 
 
 # {path: {key: row | settled mark}} what neither the park file nor its side file took (full disk): only
@@ -1390,12 +1904,13 @@ def _keep_outside(path, pending, key=None):
     of those the claim has settled a mark naming the older row the park file still holds under
     that key — read again, that row is booked as a late fill. No such row in the park file → no
     mark. A settled row the park file alone held is left to it: the next round settles the same
-    row again (a booked one by its park id).
+    row again (a booked one by its park id). A kept rest (_book_seen) has replaced such a row: it goes too.
     The side file refused too (full disk) → kept in this process."""
     from lib import president_vault
     mem = _park_unsaved.get(path) or {}
     held = (set(getattr(pending, 'held', ())) | {key}
-            | {k for k, v in mem.items() if not president_vault.park_is_settled(v)})
+            | {k for k, v in mem.items() if not president_vault.park_is_settled(v)}
+            | {k for k, r in pending.items() if r.get('rest')})
     seen = set(getattr(pending, 'seen', ())) | set(mem)
     main = getattr(pending, 'main', {})
     marks = {k: president_vault.park_settled(main[k]) for k in seen if k not in pending and k in main}
@@ -1433,6 +1948,7 @@ def _drop_side(path):
 def _save_park_file(path, pending):
     from lib import president_vault
     president_vault.replace_json(path, pending)
+    _park_seen[path] = copy.deepcopy(dict(pending))
     _park_unsaved.pop(path, None)  # `pending` held every row of this path: all in the file now
     _drop_side(path)
 
@@ -1505,7 +2021,7 @@ def _note_pending_unreadable(sym, err):
     from lib.portfolio import _record_order_error
     # never "remove the file": it holds sends that may have filled — removed, they go out again
     _record_order_error(sym or 'TXF/MXF/TMF', venue_traits.PRESIDENT,
-                        "統一待確認的單讀不到紀錄。新倉先暫停，平倉照常。重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+                        _hold_words(venue_traits.PRESIDENT, _unread_rows(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym, 0.0)),
                         extra={'kind': KIND_TW_HOLD})
 
 
@@ -1523,31 +2039,40 @@ def _president_nets():
     return nets
 
 
-def _president_park_unfilled(sym, leg, requested, net_before):
+@_one_at_a_time('PENDING_SENT_PATH')
+def _president_park_unfilled(sym, leg, requested, net_before, sent=None):
     """`requested` signed lots asked for, `net_before` the contract's account net
     before the send; what did not fill is parked against the net the book expects."""
     filled = float(leg.get('fill_qty') or 0) * (1 if requested > 0 else -1)
     unfilled = requested - filled
     pid = leg.get('symbol')
     try:
-        pending = _pending_sent()
+        pending = _pending_sent() if sent else _parked(PENDING_SENT_PATH)
     except PendingUnreadable as e:
+        if sent:
+            raise
         # the file already blocks every entry; nothing is written over it
         guard.audit('order_unfilled_unparked', venue=venue_traits.PRESIDENT, symbol=sym, contract=pid,
                     lots=unfilled, error=str(e))
+        _note_unparked(PENDING_SENT_PATH, venue_traits.PRESIDENT, pid, sym, requested, leg, float(net_before), leg.get('intent'))
         _note_pending_unreadable(sym, e)
         return
     row = pending.get(pid)
+    if sent and row is not None:
+        row['replayed'] = [*(row.get('replayed') or []), sent[0]]   # saved with what this send changes (_put_back)
     booked = _row_booked(pid, row) if row is not None else False
     if booked:
         # a claim booked this row but its save was refused: the row is done, and merging
         # this leg into it would drop the leg with it next round (the id is in the book)
         guard.audit('late_fill_already_booked', venue=venue_traits.PRESIDENT, symbol=sym, contract=pid,
                     lots=row.get('lots'), park_id=_park_id(pid, row))
+        _release_park(row, _park_id(pid, row), True)
         row = None
     elif booked is None:
         _halt_unknown_booked(sym, pid, row)
     if not unfilled and (row is None or row.get('halted')):
+        if (row or {}).get('rest'):
+            _drop_rest(pending, pid, _save_pending_sent, PENDING_SENT_PATH, venue_traits.PRESIDENT, pid, filled)
         return
     row = row or {'root': sym, 'productid': pid, 'lots': 0.0,
                   'net_expected': float(net_before), 'legs': [], 'reads': []}
@@ -1556,6 +2081,7 @@ def _president_park_unfilled(sym, leg, requested, net_before):
         # the old baseline is the one three snapshots already failed to explain: the
         # new leg is matched from this snapshot's net, the old lots stay in `legs` only
         row.update(lots=0.0, net_expected=float(net_before))
+        row.pop('rest', None)
     row['net_expected'] += filled
     row['lots'] += unfilled
     row['reads'] = []
@@ -1565,13 +2091,10 @@ def _president_park_unfilled(sym, leg, requested, net_before):
         pending[pid] = row
         _park_saved(_save_pending_sent, PENDING_SENT_PATH, pending, pid, venue_traits.PRESIDENT, sym)
         return
-    sent = {'at': time.time(), 'lots': unfilled, 'status': leg.get('status'),
-            'ack': leg.get('ack'), 'statuscode': leg.get('statuscode'), 'seq': leg.get('seq'),
-            'orderno': leg.get('orderno')}
-    queued = _queued_until()
-    if queued:
-        sent['queued_until'] = queued
-    row['legs'].append(sent)
+    at, queued = sent or (time.time(), _queued_until())
+    row['legs'].append({'at': at, 'lots': unfilled, 'status': leg.get('status'),
+                        'ack': leg.get('ack'), 'statuscode': leg.get('statuscode'), 'seq': leg.get('seq'),
+                        'orderno': leg.get('orderno'), **({'queued_until': queued} if queued else {})})
     pending[pid] = row
     if not _park_saved(_save_pending_sent, PENDING_SENT_PATH, pending, pid, venue_traits.PRESIDENT, sym):
         return
@@ -1579,6 +2102,7 @@ def _president_park_unfilled(sym, leg, requested, net_before):
                 lots=unfilled, status=leg.get('status'), orderno=leg.get('orderno'), rebased=rebased)
     logging.warning(f"[reconciler/president] {pid}: {unfilled:+g} lots reported no fill in time — "
                     f"parked; no {sym} entry until a snapshot claims it")
+    return _park_id(pid, row)
 
 
 def _queued_until():
@@ -1652,10 +2176,11 @@ KIND_NO_REPORT = 'order_unconfirmed'    # 群益 took it and has not reported th
 KIND_TW_HOLD = 'tw_entry_hold'          # the parked-send record unreadable or unsaved: entries held, closes go
 KIND_CLOCK_UNCHECKED = 'tw_clock_unchecked'  # clock not measured (or past SKEW_MAX_S): closes on this machine's clock
 # (the HALTs below write no row: HALT is a full freeze and the platform's halt P1 carries its reason)
-_VENUE_WORDS = {venue_traits.PRESIDENT: ('統一', '統一 app '), venue_traits.CAPITAL: ('群益', '群益下單軟體'),
+_VENUE_WORDS = {venue_traits.PRESIDENT: ('統一', '統一 app '), venue_traits.CAPITAL: ('群益', '群益 app '),
                 getattr(venue_traits, 'SINOPAC', None): ('永豐', '永豐 app ')}
 
 
+_VENUE_CN = {'統一': '统一', '群益': '群益', '永豐': '永丰'}
 _VENUE_EN = {'統一': ('President', 'the President app'), '群益': ('Capital', 'the Capital app'),
              '永豐': ('SinoPac', 'the SinoPac app')}
 
@@ -1665,22 +2190,41 @@ def _en():
     return _machine_lang() == 'en'
 
 
-def _halt_words(name, app, what, lots, reads, before, now):
+def _paused_words(trip=False):
+    """(zh, en) of what stopped, by the file the pause is on (`trip`: is about to be written to): one account's own,
+    or the whole machine's (designer close-rows-review §1)."""
+    try:
+        path = guard.halt_on_file() if guard.halted() and not trip else guard.halt_file()
+    except AttributeError:   # a half-updated workspace's guard: state/HALT is all it has
+        path = guard.HALT_PATH
+    return ("自動下單已全部暫停", "All trading paused") if path == guard.HALT_PATH else ("這個帳戶已暫停下單", "Account paused")
+
+
+def _halt_words(name, app, what, lots, reads, before, now, left=None):
     """The HALT a parked send ends in (both venues). HALT is a full freeze (lib/guard): no entry,
     no close, no stop goes out until 〔啟動下單〕 (or 〔解除暫停〕, the Z-state button). The reason is the platform's halt P1, so it says so.
-    After it the lots are the user's (dropped from the park, the book unchanged), so it never says
-    "close it if filled": the send is most often a close, and a filled close leaves nothing to close —
-    the user checks the position and owns the difference (designer halt-unexplained-copy-review §一).
-    The book still counts the lots from before the send: a close pressed before that check can take the user's own."""
+    After it the lots are the user's (dropped from the park), so it never says "close it if filled": the send is
+    most often a close, and a filled close leaves nothing to close — the user checks the position and owns the
+    difference (designer halt-unexplained-copy-review §一).
+    `left`: the lots the book holds now that the account's move is booked as this close (_seen_close); None: the
+    book still counts what it did before the send, and a close pressed before the check can take the user's own.
+    Sentences: designer close-rows-review §1."""
+    zh_paused, en_paused = _paused_words()
     if _en():
         en = _VENUE_EN[name][0]
-        # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): the steps must fit
-        return (f"{en} {what}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, no fill report, not booked. All trading paused, "
-                f"closes and stops too. Check its app before closing again; Blave won't handle any difference. Then press Start Trading.")
+        # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): 統一, a full contract and three digits is exactly 200.
+        # past that, the product alone (TXFA7 → TXF; the pause's `symbol` field keeps the month): fits up to five digits
+        book, end = ((", not in Blave's records", f"Check {en} before closing or pressing Start Trading. Any difference is yours to fix.")
+                     if left is None else
+                     ("", f"Blave now counts {left:g}; the rest is yours and Blave won't touch it. Check {en}, then press Start Trading."))
+        text = lambda w: (f"{en} {w}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown{book}. {en_paused}, "
+                          f"closes and stops too. {end}")
+        return text(what) if len(text(what)) <= 200 else text(what[:3])
     return (f"{name} {what} {'買' if lots > 0 else '賣'} {abs(lots):g} 口沒回報成交，帳戶讀了 {reads} 次都對不上"
-            f"（送單前 {before}、現在 {now}）。自動下單已全部暫停，平倉與停損也不會送。"
-            f"帳本仍算原本的口數，核對前先別按「暫停並關閉部位」。到{app}核對 {what} 部位，"
-            f"差額 Blave 不會處理。之後再按「啟動下單」。")
+            f"（送單前 {before}、現在 {now}）。{zh_paused}，平倉與停損也不會送。"
+            + (f"Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。到{app}核對 {what} 部位，差額 Blave 不會處理。之後再按「啟動下單」。"
+               if left is None else
+               f"Blave 的紀錄改成 {left:g} 口，帳戶裡其餘的算你自己的，Blave 不會動。到{app}核對後，再按「啟動下單」。"))
 
 
 def _park_unexplained(msg, symbol, venue, park_id):
@@ -1691,25 +2235,172 @@ def _park_unexplained(msg, symbol, venue, park_id):
     HALT's `unexplained` list instead (lib/guard.annotate_halt), from which the platform raises the same
     halt P1 once per park id. No order_errors row: its order_unconfirmed copy says closes go on and the
     result follows by itself, both untrue under HALT (canon notifications.md)."""
+    # which account and symbol, for the pages
+    account = os.environ.get('BLAVE_ACCOUNT')
+    where = {'park_id': park_id, 'venue': venue, 'symbol': symbol, **({'account': account} if account else {})}
     if guard.halted():
         annotate = getattr(guard, 'annotate_halt', None)  # a half-updated workspace's guard lacks it
-        noted = bool(annotate and annotate({'park_id': park_id, 'venue': venue, 'symbol': symbol,
-                                            'at': time.time(), 'reason': msg}))
+        noted = bool(annotate and annotate({**where, 'at': time.time(), 'reason': msg}))
         guard.audit('park_unexplained_under_halt', venue=venue, symbol=symbol, park_id=park_id,
                     halt_source=(guard.halt_info() or {}).get('source'), reason=msg, noted=noted)
         logging.error(f"[reconciler/{venue}] {symbol}: {msg} — HALT already on, kept as it is"
                       f"{'' if noted else ' (not noted on it: no P1 from the platform)'}")
         return
-    guard.trip_halt(msg, 'reconciler')
+    try:   # not in `unexplained`: the platform would raise a second P1 from it
+        guard.trip_halt(msg, 'reconciler', park_mismatch=where)
+    except TypeError:  # a guard from before trip_halt took extra fields
+        guard.trip_halt(msg, 'reconciler')
+
+
+def _release_park(row, park_id, filled):
+    """mark_park_released for a settled `row`, and for the orders booked in part it is the rest of (`told`)."""
+    from lib import portfolio
+    portfolio.mark_park_released(park_id, filled)
+    for pid in row.get('told') or []:
+        portfolio.mark_park_released(pid, True)
+
+
+def _closing_legs(row, sign):
+    """The legs of `row` that trade the way of `sign`."""
+    legs = [l for l in row.get('legs') or [] if l.get('lots')]
+    if abs(sum(float(l['lots']) for l in legs) - float(row['lots'])) > 1e-9:   # the legs of an older, already dropped row are kept
+        legs = [{'lots': float(row['lots'])}]
+    return [l for l in legs if float(l['lots']) * sign > 0]
+
+
+def _seen_close(root, venue, contract, moved, row, park_id):
+    """(signed lots, lots the book holds after them) the account moved by, as the parked close: at most what was sent
+    and what the book holds. None: not a close, no one contract moved that way, a month the bot does not hold (the
+    user's), or sent before the book was reset. An unreadable book raises."""
+    from lib import portfolio
+    book = portfolio.ledger_positions(venue).get(root) or {}
+    held = float(book.get('qty') or 0) * (-1 if book.get('side') == 'short' else 1)
+    if not moved or held * moved >= 0 or portfolio._sent_before_reset(venue, park_id.rsplit('@', 1)[-1]):
+        return None
+    month = portfolio._contract_month_fn(venue)
+    if book.get('months') and not book.get('months_guess') and month and month(contract) not in book['months']:
+        return None
+    got = min(abs(moved), abs(held), sum(abs(float(l['lots'])) for l in _closing_legs(row, -held)))
+    return (got if moved > 0 else -got, abs(held) - got) if got > 1e-9 else None
+
+
+def _moved_in_book(root, venue, row, moved):
+    """`moved` of a parked close without the months the bot's book does not hold: the user traded those at the same
+    time (audit fix-028-book-on-mismatch P2-3). As it is when only one month moved, for a parked entry, on a guessed
+    or unreadable book, and when none of the book's months moved. A kept rest (_unexplained_park) stands as long as
+    trading is paused: for it one month alone is checked too, and none of the book's means it did not move."""
+    from lib import portfolio
+    try:
+        book = portfolio.ledger_positions(venue).get(root) or {}
+        month, side = portfolio._contract_month_fn(venue), -1 if book.get('side') == 'short' else 1
+        rest = bool(row.get('rest'))
+        if not moved or (len(moved) < 2 and not rest) or not book.get('months') or book.get('months_guess') or not month \
+                or any(float(l['lots']) * side > 0 for l in row['legs']):
+            return moved
+        own = {c: d for c, d in moved.items() if month(c) in book['months']}
+        return own if own or rest else moved
+    except Exception as e:
+        logging.error(f"[reconciler/{venue}] {root}: the book's months are unreadable ({type(e).__name__}: {e})")
+        return moved
+
+
+def _drop_rest(pending, key, save, path, venue, contract, filled):
+    """A close sent since filled in full: it closed the lots the kept rest (_unexplained_park) stood for. Refused by the
+    park file, the row stays but expects that fill: else the claim reads it as the rest's and books it again."""
+    row = pending.pop(key)
+    _release_park(row, _park_id(key, row), True)
+    try:
+        save(pending)
+    except OSError:
+        if 'net_expected' in row:
+            row['net_expected'] += filled
+        else:
+            row['months_expected'][contract] = row['months_expected'].get(contract, 0.0) + filled
+        pending[key] = row
+        _park_saved(save, path, pending, key, venue, key)
+
+
+def _unexplained_park(pending, key, root, venue, contract, moved, lots, expected, net, park_id, ordernos, base):
+    """The last read of a parked row the account does not explain (`moved` = how one `contract` moved, None: not one):
+    HALT, and what the account moved by is booked as the parked close, the row gone — the book kept at its old
+    lots would close the user's own of that month once trading starts (Wei 12-23: the account decides; the user's
+    own close cannot be told from ours, so the bot's lots may be what is left to them). HALT first: killed in
+    between, the row is still there and this runs again; a booked one is never seen here (its park id). Anything
+    not booked keeps its row, halted until the user starts trading. So does what the close still lacks, up to what
+    the book holds (`rest`, against `base`, the account now): the broker may fill it while trading is paused, and
+    start would then close those lots again, out of the user's own. With no broker_ack or statuscode: once started,
+    an unmoved account drops it at once. `hold_until`: how long 全部平倉 does not send beside it (flatten._close_held)."""
+    row, (name, app) = pending[key], _VENUE_WORDS[venue]
+    try:
+        seen, readable = _seen_close(root, venue, contract, moved, row, park_id), True
+    except Exception as e:
+        logging.error(f"[reconciler/{venue}] {key}: the book is unreadable ({type(e).__name__}: {e}) — read again next round")
+        seen, readable = None, False
+    before = f"{expected:g} 口" if expected is not None else "不明"
+    _park_unexplained(_halt_words(name, app, key, lots, len(row['reads']), before, f"{net:g} 口", seen and seen[1]),
+                      key, venue, park_id)
+    if seen:
+        _book_seen(pending, key, root, venue, contract, moved, seen, park_id, ordernos, base)
+    elif readable:
+        row['halted'] = True
+
+
+def _book_seen(pending, key, root, venue, contract, moved, seen, park_id, ordernos, base):
+    """Books `seen` (_seen_close) as the parked close pending[key]; what it still lacks stays as its `rest` while trading is
+    paused. Its order_errors row is released with that rest: until then the order is not done (`told`)."""
+    from lib import portfolio
+    row = pending[key]
+    _book_late_fill_or_halt(_VENUE_WORDS[venue][0], root, venue, contract, seen[0], park_id, ordernos)
+    left = min(sum(abs(float(l['lots'])) for l in _closing_legs(row, moved)) - abs(seen[0]), seen[1])
+    del pending[key]
+    if left > 1e-9 and guard.halted():
+        now = time.time()
+        # an order whose outcome was never known (status unknown) may be out as long as one only acknowledged
+        out = {'legs': [{**l, 'status': 'sent'} if l.get('broker_ack') else l for l in row['legs']]}
+        pending[key] = {**{k: row[k] for k in ('root', 'productid') if k in row}, **base, 'reads': [], 'halted': True, 'rest': True,
+                        'lots': left if moved > 0 else -left, 'hold_until': row.get('hold_until') or _row_queued(out, now),
+                        'told': [*(row.get('told') or []), park_id],
+                        'legs': [{'at': now, 'lots': left if moved > 0 else -left, 'intent': 'reduce'}]}
+    else:
+        _release_park(row, park_id, True)
+    note = getattr(portfolio, 'note_book_change', None)   # a half-updated workspace's lib lacks it
+    if note and guard.halted():
+        note(venue, root, 'long' if moved < 0 else 'short', seen[1] + abs(seen[0]), seen[1], 'close_seen')
+    guard.audit('mismatch_booked', venue=venue, symbol=root, contract=contract, lots=seen[0], left=seen[1],
+                parked=row['lots'], legs=row['legs'], park_id=park_id, waiting=max(left, 0.0))
+    logging.warning(f"[reconciler/{venue}] {key}: the account moved {moved:+g} against {float(row['lots']):+g} parked — "
+                    f"{seen[0]:+g} booked, the book holds {seen[1]:g}")
+
+
+def _rest_moved(pending, key, root, venue, contract, moved, park_id, ordernos, base, started):
+    """A kept rest, and the account moved, not by just its lots: the user traded that month beside the broker's late fill.
+    As when trading stopped (Wei 12-23), what it moved by comes off the book, at most the rest. Less than the rest waits
+    PENDING_SENT_MAX_READS reads while paused: more of the fill may be on its way. False = not settled here."""
+    row = pending[key]
+    try:
+        seen = _seen_close(root, venue, contract, moved, row, park_id)
+    except Exception as e:
+        logging.error(f"[reconciler/{venue}] {key}: the book is unreadable ({type(e).__name__}: {e}) — read again next round")
+        return True
+    if not seen:
+        return False
+    if guard.halted() and abs(moved) < abs(float(row['lots'])) - 1e-9:
+        reads = row.setdefault('reads', [])
+        if started not in reads:
+            reads.append(started)
+        if len(reads) < PENDING_SENT_MAX_READS:
+            return True
+    _book_seen(pending, key, root, venue, contract, moved, seen, park_id, ordernos, base)
+    return True
 
 
 def _unverified_words(venue, pid):
     name, app = _VENUE_WORDS[venue]
     if _en():
         en, en_app = _VENUE_EN[name]
-        return (f"{en} {pid}: an order with no fill report may not be booked. All trading paused, closes and "
+        return (f"{en} {pid}: an order with no fill report may not be booked. {_paused_words(True)[1]}, closes and "
                 f"stops too. Check the {pid} position in {en_app}, then press Start Trading.")
-    return (f"{name} {pid} 有一筆沒回報成交，Blave 確認不了它記帳了沒。自動下單已全部暫停，平倉與停損也不會送。"
+    return (f"{name} {pid} 有一筆沒回報成交，Blave 確認不了它記帳了沒。{_paused_words(True)[0]}，平倉與停損也不會送。"
             f"到{app}核對 {pid} 部位，再按「啟動下單」。")
 
 
@@ -1764,9 +2455,8 @@ def _save_claimed(pending, venue, end_of_round=False, path=PENDING_SENT_PATH, sa
             from lib import portfolio
             logging.error(f"[reconciler/{venue}] {path} refused {n} rounds in a row — another program "
                           f"(an antivirus scan) may hold it")
-            portfolio._record_order_error('TXF/MXF/TMF', venue,
-                                          f"{_VENUE_WORDS.get(venue, ('', ''))[0]}待確認的單存不進紀錄。新倉先暫停，平倉照常。"
-                                          f"重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+            # the rows the file still holds are what the next close is judged by
+            portfolio._record_order_error('TXF/MXF/TMF', venue, _hold_words(venue, getattr(pending, 'main', {}), saved=False),
                                           extra={'kind': KIND_TW_HOLD})
         return False
 
@@ -1787,10 +2477,10 @@ def _book_late_fill_or_halt(name, root, venue, contract, lots, park_id, ordernos
     except Exception as e:
         # HALT is a full freeze; the row stays, so the round after 解除暫停 books it (once, by its park id)
         if _en():
-            msg = (f"{_VENUE_EN.get(name, (name,))[0]} {contract}: a late {abs(lots):g}-lot fill wasn't recorded. All "
-                   f"trading paused, closes and stops too. Check {root}, then press Start Trading; Blave records it next round.")
+            msg = (f"{_VENUE_EN.get(name, (name,))[0]} {contract}: a late {abs(lots):g}-lot fill wasn't recorded. "
+                   f"{_paused_words(True)[1]}, closes and stops too. Check {root}, then press Start Trading; Blave records it next round.")
         else:
-            msg = (f"{name} {contract} 有 {abs(lots):g} 口晚到的成交記不進帳本。自動下單已全部暫停，平倉與停損也不會送。"
+            msg = (f"{name} {contract} 有 {abs(lots):g} 口晚到的成交記不進帳本。{_paused_words(True)[0]}，平倉與停損也不會送。"
                    f"核對 {root} 部位後按「啟動下單」，Blave 下一輪會再記一次。")
         logging.error(f"[reconciler/{venue}] {contract}: late fill of {lots:+g} lots not booked "
                       f"({type(e).__name__}: {e}) — HALT, the park row is kept")
@@ -1802,6 +2492,7 @@ def _book_late_fill_or_halt(name, root, venue, contract, lots, park_id, ordernos
         raise
 
 
+@_one_at_a_time('PENDING_SENT_PATH', claim=True)
 def _president_claim_pending(started):
     """Match every parked order against the snapshot whose read started at
     `started` (already caught up with the last send). A matched row is booked
@@ -1811,10 +2502,12 @@ def _president_claim_pending(started):
     silently lost. A booking failure HALTs (_book_late_fill_or_halt)."""
     global _entry_wake_at
     try:
-        pending = _pending_sent()
+        pending = _parked(PENDING_SENT_PATH)
     except PendingUnreadable as e:
         _note_pending_unreadable(None, e)
+        _tell_filled(PENDING_SENT_PATH, venue_traits.PRESIDENT)
         return
+    _book_filled_records(pending, PENDING_SENT_PATH, venue_traits.PRESIDENT, lambda: _save_claimed(pending, venue_traits.PRESIDENT))
     if not pending:
         _flush_settled(pending, PENDING_SENT_PATH, _save_pending_sent)
         return
@@ -1849,11 +2542,13 @@ def _president_claim_pending(started):
             _save_claimed(pending, venue_traits.PRESIDENT)
             guard.audit('late_fill_already_booked', venue=venue_traits.PRESIDENT, symbol=root,
                         contract=pid, lots=lots, park_id=park_id)
+            _release_park(row, park_id, True)
             logging.info(f"[reconciler/president] {pid}: park {park_id} is already in the book — row dropped")
         elif abs(net - (expected + lots)) < 1e-9:
             took = _book_late_fill_or_halt('統一', root, venue_traits.PRESIDENT, pid, lots, park_id, _row_ordernos({'legs': legs}))
             del pending[pid]
             _save_claimed(pending, venue_traits.PRESIDENT)
+            _release_park(row, park_id, True)
             if took is None:  # sent before an unbind emptied this book: the user's now, not booked
                 guard.audit('late_fill_dropped_after_reset', venue=venue_traits.PRESIDENT, symbol=root,
                             contract=pid, lots=lots, legs=row['legs'], park_id=park_id)
@@ -1862,6 +2557,8 @@ def _president_claim_pending(started):
                             lots=lots, legs=row['legs'], park_id=park_id)
                 logging.warning(f"[reconciler/president] {pid}: the account shows the {lots:+g} lots the "
                                 f"order reported no fill for — booked, not re-sent")
+        elif abs(net - expected) < 1e-9 and row.get('rest') and guard.halted():
+            continue  # as 群益's
         elif abs(net - expected) < 1e-9 and _row_queued(row, started):
             wake = _row_queued(row, started) + 1
             _entry_wake_at = wake if _entry_wake_at is None else min(_entry_wake_at, wake)
@@ -1872,8 +2569,12 @@ def _president_claim_pending(started):
             _save_claimed(pending, venue_traits.PRESIDENT)
             guard.audit('unfilled_order_cleared', venue=venue_traits.PRESIDENT, symbol=root,
                         contract=pid, lots=lots, legs=row['legs'])
+            _release_park(row, park_id, False)
             logging.info(f"[reconciler/president] {pid}: the {lots:+g} lots did not fill (account "
                          f"unchanged) — cleared, the next diff may send again")
+        elif row.get('rest') and _rest_moved(pending, pid, root, venue_traits.PRESIDENT, pid, net - expected, park_id,
+                                             _row_ordernos(row), {'net_expected': net}, started):
+            _save_claimed(pending, venue_traits.PRESIDENT)
         elif row.get('halted'):
             if guard.halted():
                 continue  # still waiting for the user; the account may yet match above
@@ -1882,6 +2583,7 @@ def _president_claim_pending(started):
             _save_claimed(pending, venue_traits.PRESIDENT)
             guard.audit('parked_order_dropped', venue=venue_traits.PRESIDENT, symbol=root,
                         contract=pid, lots=lots, legs=row['legs'])
+            _release_park(row, park_id, False)
             logging.warning(f"[reconciler/president] {pid}: HALT cleared with {lots:+g} parked lots "
                             f"still unexplained — dropped as the user's; entries resume")
         else:
@@ -1893,9 +2595,8 @@ def _president_claim_pending(started):
                                 f"{expected:+g} nor {expected + lots:+g} ({len(reads)}/"
                                 f"{PENDING_SENT_MAX_READS} reads) — {root} entries still wait")
                 continue
-            msg = _halt_words('統一', '統一 app ', pid, lots, len(reads), f"{expected:g} 口", f"{net:g} 口")
-            _park_unexplained(msg, pid, venue_traits.PRESIDENT, park_id)
-            row['halted'] = True
+            _unexplained_park(pending, pid, root, venue_traits.PRESIDENT, pid, net - expected, lots, expected, net,
+                              park_id, _row_ordernos(row), {'net_expected': net})
             _save_claimed(pending, venue_traits.PRESIDENT)
     _save_claimed(pending, venue_traits.PRESIDENT, end_of_round=True)
 
@@ -1929,6 +2630,33 @@ def _president_get_positions(claim=False):
             for sym, p in raw.items()}
 
 
+def _president_close_waits(sym, signed_diff, rows, nets):
+    """A close of the same side is parked (`rows`) and that contract holds lots beside the bot's: before that send
+    (net_expected; not known: any month of it) or now."""
+    from lib import portfolio
+    book = float((portfolio.ledger_positions(venue_traits.PRESIDENT).get(sym) or {}).get('qty') or 0)
+    return bool(book) and any(
+        any(float(l.get('lots') or 0) * signed_diff > 0 for l in r.get('legs') or [])
+        and max(abs(float(r['net_expected'])) if r.get('net_expected') is not None else
+                max((abs(float(n)) for c, n in nets.items() if str(c).startswith(sym)), default=0.0),
+                abs(float(nets.get(pid) or 0))) > book + 1e-9 for pid, r in rows)
+
+
+_president_told = set()   # park ids whose wait was said
+
+
+def _note_president_wait(sym, signed_diff, rows):
+    """Audit only (.claude/docs/notifications.md: 統一 writes no order_errors row for a parked order): the next close is
+    held for one 統一 took and has not reported, once per parked row."""
+    for pid, row in rows:
+        park_id = _park_id(pid, row)
+        if park_id in _president_told or float(row['lots']) * signed_diff <= 0 or not _row_queued(row, time.time()):
+            continue
+        _president_told.add(park_id)
+        guard.audit('close_waits_for_report', venue=venue_traits.PRESIDENT, symbol=sym, contract=pid,
+                    lots=row['lots'], park_id=park_id, until=_row_queued(row, time.time()))
+
+
 def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
     """signed_diff in LOTS (> 0 buy), round-half-up like Capital. reconcile()
     already split the diff by the BOOK (references/manager.md § self_ledger):
@@ -1953,20 +2681,27 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
     owned = book_months(venue_traits.PRESIDENT)
     months = None if owned is None else owned.get(sym, set())
     try:
-        rows = [(pid, r) for pid, r in _pending_sent().items() if r.get('root') == sym]
-        parked = [pid for pid, _r in rows]
+        rows = [(pid, r) for pid, r in _parked(PENDING_SENT_PATH).items() if r.get('root') == sym]
+        parked, unread = [pid for pid, _r in rows], False
     except PendingUnreadable as e:
-        # unknown whether lots are parked: entries wait, closes go — but for the rows held here
+        # unknown whether lots are parked: entries wait, closes go — but for the rows held here and what may still fill
+        unread = True
         rows = [(pid, r) for pid, r in _rows_outside(PENDING_SENT_PATH).items()
                 if r.get('root') == sym]
         parked = [pid for pid, _r in rows] or ['?']
         _note_pending_unreadable(sym, e)
+    if reduce_only and unread:
+        more = _unread_rows(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym, signed_diff)
+        if more:
+            _wake_at(max(_row_queued(r, time.time()) or 0.0 for r in more.values()))
+        rows += [(pid, r) for pid, r in more.items() if pid not in dict(rows)]
     # until a snapshot started past the open settles the row (the claim drops or books it)
     queued = any(l.get('queued_until') for _pid, r in rows for l in r.get('legs') or [])
     if reduce_only and queued:
         # the close sent before the open is still queued there: another is refused 9868
         logging.info(f"[reconciler/president] {sym}: close of {lots} waits — the one sent before "
                      f"the open is queued at the broker")
+        _closes_deferred.add(sym)
         return False
     if reduce_only and (_tw_close_held(sym, venue_traits.PRESIDENT)
                         or _tw_halt_close_held(sym, venue_traits.PRESIDENT)):
@@ -2012,6 +2747,18 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
                          f"caught up with the last order")
         return False
     net_before = _president_nets()
+    if reduce_only and _president_close_waits(sym, signed_diff, rows, net_before):
+        # 統一 refuses a close beyond the lots held, but not one that takes the user's own of the month: with some
+        # there, the close sent before is claimed first. With none, a second one goes at once, as ever
+        logging.info(f"[reconciler/president] {sym}: close of {lots} waits — the one sent before is not claimed "
+                     f"yet and the account holds more than the book")
+        _note_president_wait(sym, signed_diff, rows)
+        _closes_deferred.add(sym)
+        return False
+    if reduce_only and unread:
+        lots = _less_unread_filled(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym, signed_diff, lots, net_before)
+        if not lots:
+            return False
     session_closed = getattr(order_president, 'SessionClosed', ())
     if reduce_only:
         try:
@@ -2062,8 +2809,9 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
         logging.warning(f"[reconciler/president] {sym}: broker status {leg.get('ack')!r} "
                         f"not defined by the SDK — not resent")
     requested = lots if action == 'buy' else -lots
-    if float(leg.get('fill_qty') or 0) < lots or leg.get('symbol') in dict(rows):
-        _president_park_unfilled(sym, leg, requested, net_before.get(leg.get('symbol'), 0))
+    if float(leg.get('fill_qty') or 0) < lots or leg.get('symbol') in dict(rows) or unread:
+        _president_park_unfilled(sym, dict(leg, intent='reduce' if reduce_only else 'entry'), requested,
+                                 net_before.get(leg.get('symbol'), 0))
     return {
         'avg_price':       float(leg.get('avg_fill_price') or 0.0),
         'executed_qty':    float(leg.get('fill_qty') or 0),
@@ -2159,41 +2907,47 @@ def _note_sinopac_pending_unreadable(root, err):
     _sinopac_pending_unreadable_noted = True
     from lib.portfolio import _record_order_error
     _record_order_error(root or 'TXF/MXF/TMF', venue_traits.SINOPAC,
-                        "永豐待確認的單讀不到紀錄。新倉先暫停，平倉照常。重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+                        _hold_words(venue_traits.SINOPAC, _unread_rows(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, root, 0.0)),
                         extra={'kind': KIND_TW_HOLD})
 
 
-def _sinopac_park(root, result, requested, base, intent=None, halted=False):
+@_one_at_a_time('SINOPAC_PENDING_PATH')
+def _sinopac_park(root, result, requested, base, intent=None, halted=False, sent=None):
     """_capital_park for 永豐 (same rule, its own file): `result` {'fill_qty', 'status', 'symbol'
     (month code or None), 'broker_ack'}, `base` {month: net} read before the send (None: unknown).
     Returns the row's park id, None (no row) or False (the park file unreadable: nothing claims
-    this send later)."""
+    this send before it reads again)."""
     filled = float(result.get('fill_qty') or 0) * (1 if requested > 0 else -1)
     unfilled = requested - filled
     code = str(result.get('symbol') or '').strip().upper()
     key = f"{venue_traits.SINOPAC}:{root}"
     try:
-        pending = _pending_sent(SINOPAC_PENDING_PATH)
+        pending = _pending_sent(SINOPAC_PENDING_PATH) if sent else _parked(SINOPAC_PENDING_PATH)
     except PendingUnreadable as e:
+        if sent:
+            raise
         guard.audit('order_unfilled_unparked', venue=venue_traits.SINOPAC, symbol=root, lots=unfilled,
                     error=str(e))
+        _note_unparked(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, root, root, requested, result, None if base is None else dict(base), intent, halted)
         _note_sinopac_pending_unreadable(root, e)
         return False
     row = pending.get(root)
+    if sent and row is not None:
+        row['replayed'] = [*(row.get('replayed') or []), sent[0]]   # saved with what this send changes (_put_back)
     booked = _row_booked(key, row) if row is not None else False
     if booked:
         old_id = _park_id(key, row)
         guard.audit('late_fill_already_booked', venue=venue_traits.SINOPAC, symbol=root,
                     lots=row.get('lots'), park_id=old_id)
-        from lib import portfolio
-        portfolio.mark_park_released(old_id, True)
+        _release_park(row, old_id, True)
         row = None
     elif booked is None:
         _halt_unknown_booked(root, root, row, venue_traits.SINOPAC, key)
     if not unfilled and (row is None or row.get('halted')):
-        return None if row is None else _park_id(key, row)
+        return _drop_rest(pending, root, _save_sinopac_pending, SINOPAC_PENDING_PATH, venue_traits.SINOPAC, code, filled) if (row or {}).get('rest') else row and _park_id(key, row)
     if row is None or row.pop('halted', None):
         row = {'root': root, 'lots': 0.0, 'legs': (row or {}).get('legs', []), 'reads': [],
+               **({'told': row['told']} if (row or {}).get('told') else {}),
                'months_expected': None if base is None else dict(base)}
     exp = row.get('months_expected')
     if exp is not None and filled:
@@ -2205,11 +2959,11 @@ def _sinopac_park(root, result, requested, base, intent=None, halted=False):
     row['lots'] = float(row['lots']) + unfilled
     row['reads'] = []
     if unfilled:
-        leg = {'at': time.time(), 'lots': unfilled, 'status': result.get('status'),
+        at, queued = sent or (time.time(), _queued_until())
+        leg = {'at': at, 'lots': unfilled, 'status': result.get('status'),
                'contract': code or None, 'orderno': result.get('ordno') or None, 'intent': intent}
         if result.get('broker_ack'):
             leg['broker_ack'] = True  # held QUEUED_HOLD_S like 統一's 0000 (_row_queued)
-        queued = _queued_until()
         if queued:
             leg['queued_until'] = queued
         row['legs'].append(leg)
@@ -2224,16 +2978,20 @@ def _sinopac_park(root, result, requested, base, intent=None, halted=False):
     return _park_id(key, row)
 
 
+@_one_at_a_time('SINOPAC_PENDING_PATH', claim=True)
 def _sinopac_claim_pending(started):
     """_capital_claim_pending for 永豐's rows: exactly one month moved by the parked lots → booked
     there; nothing moved → not taken, cleared (held past the open / QUEUED_HOLD_S when 永豐 took
     it unreported); anything else → PENDING_SENT_MAX_READS reads, then HALT."""
     global _entry_wake_at
     try:
-        pending = _pending_sent(SINOPAC_PENDING_PATH)
+        pending = _parked(SINOPAC_PENDING_PATH)
     except PendingUnreadable as e:
         _note_sinopac_pending_unreadable(None, e)
+        _tell_filled(SINOPAC_PENDING_PATH, venue_traits.SINOPAC)
         return
+    _book_filled_records(pending, SINOPAC_PENDING_PATH, venue_traits.SINOPAC,
+                         lambda: _save_claimed(pending, venue_traits.SINOPAC, path=SINOPAC_PENDING_PATH, save=_save_sinopac_pending))
     if not pending:
         _flush_settled(pending, SINOPAC_PENDING_PATH, _save_sinopac_pending)
         return
@@ -2254,24 +3012,26 @@ def _sinopac_claim_pending(started):
             codes = {c for c in nets if _sinopac_root(c) == root} | set(exp)
             moved = {c: nets.get(c, 0.0) - float(exp.get(c, 0.0)) for c in codes}
             moved = {c: d for c, d in moved.items() if abs(d) > 1e-9}
+            moved = _moved_in_book(root, venue_traits.SINOPAC, row, moved)
         one = next(iter(moved.values())) if moved and len(moved) == 1 else None
         lots, legs = _claimed_part(row, one, nets.get(next(iter(moved)), 0.0) if one is not None else None, started)
         expected = sum(float(v) for v in exp.values()) if isinstance(exp, dict) else None
-        net = sum(v for c, v in nets.items() if _sinopac_root(c) == root)
+        now = {c: v for c, v in nets.items() if _sinopac_root(c) == root}
+        net = sum(now.values())
         ordernos = [str(l['orderno']) for l in legs if l.get('orderno')]
         if park_id in booked:
             del pending[root]
             save()
             guard.audit('late_fill_already_booked', venue=venue_traits.SINOPAC, symbol=root, lots=lots,
                         park_id=park_id)
-            portfolio.mark_park_released(park_id, True)
+            _release_park(row, park_id, True)
         elif one is not None and abs(one - lots) < 1e-9:
             contract = next(iter(moved))
             took = _book_late_fill_or_halt('永豐', root, venue_traits.SINOPAC, contract, lots, park_id,
                                            ordernos)
             del pending[root]
             save()
-            portfolio.mark_park_released(park_id, True)
+            _release_park(row, park_id, True)
             if took is None:  # sent before an unbind emptied this book: the user's now, not booked
                 guard.audit('late_fill_dropped_after_reset', venue=venue_traits.SINOPAC, symbol=root,
                             contract=contract, lots=lots, legs=row['legs'], park_id=park_id)
@@ -2280,6 +3040,8 @@ def _sinopac_claim_pending(started):
                             lots=lots, legs=row['legs'], park_id=park_id)
                 logging.warning(f"[reconciler/sinopac] {root}: the account shows the {lots:+g} lots in "
                                 f"{contract} the order reported no fill for — booked, not re-sent")
+        elif moved == {} and row.get('rest') and guard.halted():
+            continue  # as 群益's
         elif moved == {} and _row_queued(row, started, ORDER_SETTLE_S):
             wake = _row_queued(row, started, ORDER_SETTLE_S) + 1
             _entry_wake_at = wake if _entry_wake_at is None else min(_entry_wake_at, wake)
@@ -2292,9 +3054,12 @@ def _sinopac_claim_pending(started):
             save()
             guard.audit('unfilled_order_cleared', venue=venue_traits.SINOPAC, symbol=root, lots=lots,
                         legs=row['legs'])
-            portfolio.mark_park_released(park_id, False)
+            _release_park(row, park_id, False)
             logging.info(f"[reconciler/sinopac] {root}: the {lots:+g} lots did not fill (account "
                          f"unchanged) — cleared, the next diff may send again")
+        elif row.get('rest') and one is not None and _rest_moved(pending, root, root, venue_traits.SINOPAC, next(iter(moved)),
+                                                                 one, park_id, ordernos, {'months_expected': now}, started):
+            save()
         elif row.get('halted'):
             if guard.halted():
                 continue
@@ -2302,7 +3067,7 @@ def _sinopac_claim_pending(started):
             save()
             guard.audit('parked_order_dropped', venue=venue_traits.SINOPAC, symbol=root, lots=lots,
                         legs=row['legs'])
-            portfolio.mark_park_released(park_id, False)
+            _release_park(row, park_id, False)
             logging.warning(f"[reconciler/sinopac] {root}: HALT cleared with {lots:+g} parked lots still "
                             f"unexplained — dropped as the user's; entries resume")
         else:
@@ -2313,10 +3078,8 @@ def _sinopac_claim_pending(started):
                 logging.warning(f"[reconciler/sinopac] {root}: account {net:+g} does not explain the "
                                 f"{lots:+g} parked lots ({len(reads)}/{PENDING_SENT_MAX_READS} reads)")
                 continue
-            before = f"{expected:g} 口" if expected is not None else "不明"
-            msg = _halt_words('永豐', '永豐 app ', root, lots, len(reads), before, f"{net:g} 口")
-            _park_unexplained(msg, root, venue_traits.SINOPAC, park_id)
-            row['halted'] = True
+            _unexplained_park(pending, root, root, venue_traits.SINOPAC, next(iter(moved)) if one is not None else None,
+                              one, lots, expected, net, park_id, ordernos, {'months_expected': now})
             save()
     _save_claimed(pending, venue_traits.SINOPAC, end_of_round=True, path=SINOPAC_PENDING_PATH,
                   save=_save_sinopac_pending)
@@ -2373,10 +3136,12 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     intent = 'reduce' if reduce_only else 'entry'
     owned = book_months(venue_traits.SINOPAC)  # the worker leaves the user's own months alone
     months = None if owned is None else owned.get(sym, set())
+    unread = False
     try:
-        row = _pending_sent(SINOPAC_PENDING_PATH).get(sym)
+        row = _parked(SINOPAC_PENDING_PATH).get(sym)
     except PendingUnreadable as e:
-        # unknown whether lots are parked: entries wait, closes go — but for a row held here
+        # as 群益's (_capital_place_order)
+        unread = True
         row = _rows_outside(SINOPAC_PENDING_PATH).get(sym) or {'legs': []}
         _note_sinopac_pending_unreadable(sym, e)
     if reduce_only and any(l.get('queued_until') or (l.get('broker_ack') and l.get('intent') == 'reduce')
@@ -2385,6 +3150,8 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         # and would send a second Cover beside it
         logging.info(f"[reconciler/sinopac] {sym}: close of {lots} waits — the close sent before is "
                      f"not reported yet and may be queued at the broker")
+        return False
+    if reduce_only and unread and _unread_close_held(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, sym, signed_diff):
         return False
     if reduce_only and (_tw_close_held(sym, venue_traits.SINOPAC)
                         or _tw_halt_close_held(sym, venue_traits.SINOPAC)):
@@ -2415,6 +3182,10 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     except Exception as e:  # a close still goes; a park then has no baseline (as 群益's)
         logging.warning(f"[reconciler/sinopac] {sym}: account read for the park baseline failed ({e})")
         base = None
+    if reduce_only and unread:
+        lots = _less_unread_filled(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, sym, signed_diff, lots, base)
+        if not lots:
+            return False
     requested = lots if action == 'buy' else -lots
     try:
         result = order_sinopac.place_futures_market_order({}, sym, action, lots, intent,
@@ -2441,11 +3212,11 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     got = float(result.get('fill_qty') or 0)
     if got > lots + 1e-9:
         if _en():
-            msg = (f"SinoPac reported {got:g} lots filled on {sym}, {lots} sent. Not booked. All trading "
-                   f"paused, closes and stops too. Check {sym} in the SinoPac app. Blave won't handle any "
+            msg = (f"SinoPac reported {got:g} lots filled on {sym}, {lots} sent. Not booked. {_paused_words(True)[1]}, "
+                   f"closes and stops too. Check {sym} in the SinoPac app. Blave won't handle any "
                    f"difference. Then press Start Trading.")
         else:
-            msg = (f"永豐回報 {sym} 成交 {got:g} 口，比送出的 {lots} 口多。Blave 沒有記這筆。自動下單已全部暫停，"
+            msg = (f"永豐回報 {sym} 成交 {got:g} 口，比送出的 {lots} 口多。Blave 沒有記這筆。{_paused_words(True)[0]}，"
                    f"平倉與停損也不會送。到永豐 app 核對 {sym} 部位，差額 Blave 不會處理。之後再按「啟動下單」。")
         guard.audit('order_overfill_refused', venue=venue_traits.SINOPAC, symbol=sym, lots=lots, fill_qty=got)
         try:
@@ -2468,8 +3239,7 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         # P1 (notifications.md 下單失敗 row, kind order_unconfirmed): the claim settles it
         from lib.portfolio import _record_order_error
         if park_id is False:
-            msg = (f"永豐收了 {sym} {lots - got:g} 口，還沒回報成交，Blave 記不進待確認紀錄。"
-                   f"{sym} 新倉先停，平倉照常。到永豐 app 核對這筆。")
+            msg = _unparked_words(venue_traits.SINOPAC, sym, lots - got, reduce_only)
         elif got:
             msg = (f"永豐只回報成交 {got:g}／{lots} 口。另外 {lots - got:g} 口有成交會自動記帳，"
                    f"沒成交會照訊號再送，不用自己補單。")
@@ -2479,7 +3249,7 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         else:
             msg = (f"永豐收了 {sym} {lots} 口，還沒回報成交。{sym} 新倉先停，平倉照常。"
                    f"有成交會自動記帳，沒成交會照訊號再送，不用自己補單。")
-        extra = {'kind': KIND_NO_REPORT}
+        extra = {'kind': KIND_NO_REPORT, **({'close_waits': True} if reduce_only else {})}   # the pages say the next close may wait
         if isinstance(park_id, str):
             extra['park_id'] = park_id
         elif park_id is False:
@@ -2797,7 +3567,7 @@ def _halt(reason, message, retrip=False, notify=True):
         if not retrip or info.get('source') != 'reconciler':
             return False
         # a close-all pressed on this pause (runtime command_listener._close_all) keeps its press id:
-        # the page pairs it with last_flatten.close_id
+        # the page pairs it with last_flatten.close_id (the orders still to be checked: guard.trip_halt keeps them)
         keep = {k: info[k] for k in ('close_id', 'already_halted') if k in info}
     global _recovered_pending
     _recovered_pending = None  # this HALT is the notice: no 'trading resumed' for the outage before it

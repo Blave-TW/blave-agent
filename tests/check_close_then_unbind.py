@@ -365,14 +365,18 @@ for ledger in (False, True):
                 dict(h, unexplained=[{"park_id": "p1"}]),                        # an unexplained fill annotated on it
                 dict(h, mismatch={"venue": "president"})]
     RUN_FLATTEN["v"] = True
-    for i in range(6):
+    for i in range(7):
         setup(["president"], ledger, {"president": 2}, {"president": "shut"})
         IN_SESSION["v"] = False
         send("president")
         IN_SESSION["v"] = True
         own = json.load(open(path("state", "HALT")))
-        bad = _foreign(own)[i]
-        json.dump(bad, open(path("state", "HALT"), "w"))
+        if i < 6:
+            bad = _foreign(own)[i]
+            json.dump(bad, open(path("state", "HALT"), "w"))
+        else:   # 暫停 pressed meanwhile, through the real lib/guard: another HALT, never "already paused, not written"
+            cl._in_workspace(lambda: __import__("lib.guard", fromlist=["trip_halt"]).trip_halt("user request", "web"))
+            bad = json.load(open(path("state", "HALT")))
         tick()
         check(os.path.exists(path("state", "HALT")) and json.load(open(path("state", "HALT"))) == bad
               and (marker() or {}).get("held") is True and not (marker() or {}).get("halt_lifted"),

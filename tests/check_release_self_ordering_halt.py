@@ -180,6 +180,8 @@ HELD = (    # (label, source, reason, extra fields, the refusal's words)
      "outcome is unknown"),
     ("Z17 the user's pause with an unexplained park noted on it", "web", "user request", {"unexplained": [{"park_id": "p1"}]},
      "outcome is unknown"),
+    ("Z17b the reconciler's own pause, the order named on it", "reconciler", ZH_UNEXPLAINED,
+     {"park_mismatch": {"park_id": "p1", "venue": "capital", "symbol": "TXF"}}, "outcome is unknown"),
     ("Z18 positions differ after a Bitget account switch", "reconciler", "[bitget-mode] positions differ", {"mismatch": {"kind": "x"}},
      "account needs checking"),
     ("Z19 the same, from a guard without extra fields (words only)", "reconciler",
@@ -391,8 +393,10 @@ check(any(e.get("fields") == ["unconfirmed"] for e in events() if e["event"] == 
       "B15b guard.trip_halt's audit line names the fields the HALT carried")
 case(halt=None)
 guard.trip_halt("user request", "web", unexplained=[{"park_id": "p1"}])   # a park noted on the user's pause
-guard.trip_halt("user request", "web")                                    # rewritten by a second press: gone
-refused_cleanly("B15e the note is gone from the HALT, its trip line still names the field", "earlier one")
+guard.trip_halt("user request", "web")                                    # rewritten by a second press: kept (lib/guard)
+refused_cleanly("B15e a second press keeps the note on the HALT", "a parked order the account did not explain")
+write("state/HALT", USER_HALT)                                            # by a guard from before that: gone
+refused_cleanly("B15f the note is gone from the HALT, its trip line still names the field", "earlier one")
 case(halt=None)
 guard.trip_halt("failed orders x5", "agent")
 guard.trip_halt("user request", "web")
@@ -663,6 +667,15 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("lib/execute.py", "'execute'", "f'{symbol}: chase order {oid} outcome unknown and not parked'", ()):
         (TEXT, ["BTCUSDT: chase order 1 outcome unknown and not parked"]),
     ("lib/portfolio.py", "'reconciler'", "reason[:200]", ("unconfirmed",)): (TEXT, ["binance timeout"]),
+    # a line of orders.jsonl that cannot be read; a strategy whose state cannot be read and is held nowhere; a fill
+    # whose quantity is not a number, in a half-updated workspace
+    ("lib/portfolio.py", "'reconciler'", "_BAD_LINE_REASON[_machine_lang()]", ()):
+        (TEXT, ["成交紀錄有一行讀不懂", "One line of the fill log can't be read"]),
+    ("lib/portfolio.py", "'reconciler'", "_unplaced_reason(unplaced)", ()): (TEXT, ["策略 x 的 state.json 讀不懂", "Strategy x: its"]),
+    ("lib/portfolio.py", "'reconciler'", "f'{msg} — check the position, tell the agent what filled'[:200]", ()):
+        (TEXT, ["the fill's executed_qty is not a number"]),
+    ("lib/execute.py", "'execute'", "f'{symbol}: {msg} — check the position, tell the agent what filled'[:200]", ()):
+        (TEXT, ["BTCUSDT: twap: the fill's vwap is not a number"]),
     ("lib/portfolio.py", "'portfolio'", "f'orders.jsonl write failed ({e}) — the ledger just missed a real fill; verify "
      "positions before resuming'", ()): (TEXT, ["orders.jsonl write failed"]),
     # Hyperliquid API wallet gone / a main key / a foreign agent (spec hyperliquid v10 §3.5): source portfolio is held,
@@ -676,6 +689,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
      "check the position, tell the agent what filled\"[:200]", ("unconfirmed",)): (TEXT, ["x"]),
     ("manager/flatten.py", "'flatten'", "'close all positions'", ()): (LIFT, ["close all positions"]),
     ("manager/reconciler.py", "'reconciler'", "msg", ()): (TEXT, [ZH_UNEXPLAINED, ZH_OVERFILL, EN_OVERFILL, ZH_LATE, EN_LATE]),
+    ("manager/reconciler.py", "'reconciler'", "msg", ("park_mismatch",)): (TEXT, [ZH_UNEXPLAINED]),
     ("manager/reconciler.py", "'reconciler'", "reason", ("**keep",)): (LIFT, [   # _halt: key rejected, read errors —
         "the exchange rejected the API key (binance -2015)",                   # its account trips leave
         "5 consecutive position-read errors the bot could not read"]),         # venue_account.json pending / book_hold
@@ -719,7 +733,7 @@ real = []
 for lang in ("zh", "en"):
     rec._en = (lambda lang=lang: lang == "en")
     real += [rec._unverified_words(venue_traits.SINOPAC, "TXF"),
-             rec._halt_words("群益", "群益下單軟體", "TXF", 1, 3, "0 口", "1 口")]
+             rec._halt_words("群益", "群益 app ", "TXF", 1, 3, "0 口", "1 口")]
 for text in real:
     check(halt_release._pause_refusal({"ts": "t", "source": "reconciler", "reason": text}) is not None,
           f"S3 the reconciler's own outcome-unknown words are refused ({text[:50]!r})")

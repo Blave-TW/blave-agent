@@ -321,9 +321,9 @@ import lib.portfolio as _pf  # noqa: E402
 _real_lang = _pf._machine_lang
 for lang in ("zh", "en"):
     _pf._machine_lang = lambda _l=lang: _l
-    texts = {"words": reconciler._halt_words("群益", "群益下單軟體", "TXF", 2, 3, "0 口", "2 口"),
-             # the longest each broker writes: a full contract, a two-digit account
-             "words_president": reconciler._halt_words("統一", "統一 app ", "TXFA7", -10, 3, "10 口", "5 口"),
+    texts = {"words": reconciler._halt_words("群益", "群益 app ", "TXF", 2, 3, "0 口", "2 口"),
+             # the longest there is: 統一, a full contract, three digits
+             "words_president": reconciler._halt_words("統一", "統一 app ", "TXFA7", -100, 3, "100 口", "50 口"),
              "words_sinopac": reconciler._halt_words("永豐", "永豐 app ", "TXF", -10, 3, "10 口", "5 口")}
     n_rows = len(errors())
     tripped = []
@@ -348,10 +348,51 @@ for lang in ("zh", "en"):
     # the api keeps 200 characters of a halt reason (TG / email): the steps at the end must survive it
     check(all(0 < len(t) <= 200 for t in texts.values()) and all(("「啟動下單」" in t and "解除暫停" not in t) if lang == "zh" else ("Start Trading" in t and "release pause" not in t.lower()) for t in texts.values())
           and (("核對 TXF 部位，差額 Blave 不會處理" in texts["words"] and "平掉" not in texts["words"]) if lang == "zh"
-               else ("won't handle any difference" in texts["words"] and "close it there" not in texts["words"]))
-          and all(("帳本仍算原本的口數，核對前先別按「暫停並關閉部位」。" in t) if lang == "zh"
-                  else ("not booked" in t and "before closing again" in t) for t in unexplained),
+               else ("Any difference is yours to fix." in texts["words"] and "close it there" not in texts["words"]))
+          and all(("Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" in t) if lang == "zh"
+                  else ("fill unknown, not in Blave's records" in t and "before closing or pressing Start Trading" in t) for t in unexplained)
+          and (texts["words_president"], len(texts["words_president"])) == {
+              "zh": ("統一 TXFA7 賣 100 口沒回報成交，帳戶讀了 3 次都對不上（送單前 100 口、現在 50 口）。自動下單已全部暫停，平倉與停損也不會送。"
+                     "Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。到統一 app 核對 TXFA7 部位，差額 Blave 不會處理。之後再按「啟動下單」。", 149),
+              "en": ("President TXFA7: 100-lot sell, fill unknown, not in Blave's records. All trading paused, closes and stops too. "
+                     "Check President before closing or pressing Start Trading. Any difference is yours to fix.", 200)}[lang],
           f"{lang}: every HALT reason fits the api's 200 characters, the steps included; the unexplained one never says to close it (designer 11-07), and says the book did not change: no close before checking (audit fix-028-final §1) ({ {k: len(v) for k, v in texts.items()} })")
+# past three digits only 統一's full contract overruns the 200: it is cut to its product, the sentence is the approved one word for word
+_pf._machine_lang = lambda: "en"
+_long = {(n, w, k): reconciler._halt_words(n, "app", w, -k, 3, "0", "0")
+         for n, w in (("統一", "TXFA7"), ("群益", "TXF"), ("永豐", "TXF")) for k in (999, 1000, 99999)}
+check(all(len(t) <= 200 and t.endswith("Any difference is yours to fix.") for t in _long.values())
+      and _long["統一", "TXFA7", 999].startswith("President TXFA7: 999-lot sell, ")
+      and all(_long["統一", "TXFA7", k] == _long["統一", "TXFA7", 999].replace("TXFA7: 999", f"TXF: {k}") for k in (1000, 99999)),
+      f"en: four and five digits fit the 200 too, nothing cut off ({ {k: len(t) for k, t in _long.items()} })")
+# a close booked by what the account moved (left = the book after it), one account's own pause: the same limit
+_file = reconciler.guard.halt_file
+for lang in ("zh", "en"):
+    _pf._machine_lang = lambda _l=lang: _l
+    for path, whole in ((reconciler.guard.HALT_PATH, True), ("state/accounts/president__a3/HALT", False)):
+        reconciler.guard.halt_file = lambda _p=path: _p
+        said = [reconciler._halt_words("統一", "統一 app ", "TXFA7", -k, 3, "100 口", "50 口", left) for k in (100, 99999) for left in (None, 0, k)]
+        tripped = []
+        real_trip, reconciler.guard.trip_halt = reconciler.guard.trip_halt, lambda reason, source, **k: tripped.append(reason)
+        real_book, _pf.book_late_fill = _pf.book_late_fill, lambda *a, **k: (_ for _ in ()).throw(PermissionError("locked"))
+        reconciler._halt_unknown_booked("TXF", "TXFL6", {"legs": [{"at": 1}]}, "president")
+        try:
+            reconciler._book_late_fill_or_halt("統一", "TXF", "president", "TXFL6", 1, "TXFL6@1")
+        except PermissionError:
+            pass
+        reconciler.guard.trip_halt, _pf.book_late_fill = real_trip, real_book
+        zh, en = ("自動下單已全部暫停，平倉與停損也不會送。", "All trading paused, closes and stops too.") if whole else ("這個帳戶已暫停下單，平倉與停損也不會送。", "Account paused, closes and stops too.")
+        check(len(tripped) == 2 and all((zh if lang == "zh" else en) in t and len(t) <= 200 for t in said + tripped)
+              and all((("Blave 的紀錄改成" in t, "沒算進這筆" in t) if lang == "zh" else ("Blave now counts" in t, "not in Blave's records" in t)) == (bool(i % 3), not i % 3)
+                      for i, t in enumerate(said)),
+              f"{lang}, {'the whole machine' if whole else 'one account'} paused: the reasons name which one, the book after a booked close, and fit the 200 ({[len(t) for t in said + tripped]})", said + tripped)
+        whole_words = {("zh", True): "統一 TXFA7 賣 5 口沒回報成交，帳戶讀了 3 次都對不上（送單前 10 口、現在 5 口）。自動下單已全部暫停，平倉與停損也不會送。Blave 的紀錄改成 0 口，帳戶裡其餘的算你自己的，Blave 不會動。到統一 app 核對後，再按「啟動下單」。",
+                       ("zh", False): "統一 TXFA7 賣 5 口沒回報成交，帳戶讀了 3 次都對不上（送單前 10 口、現在 5 口）。這個帳戶已暫停下單，平倉與停損也不會送。Blave 的紀錄改成 0 口，帳戶裡其餘的算你自己的，Blave 不會動。到統一 app 核對後，再按「啟動下單」。",
+                       ("en", True): "President TXFA7: 5-lot sell, fill unknown. All trading paused, closes and stops too. Blave now counts 0; the rest is yours and Blave won't touch it. Check President, then press Start Trading.",
+                       ("en", False): "President TXFA7: 5-lot sell, fill unknown. Account paused, closes and stops too. Blave now counts 0; the rest is yours and Blave won't touch it. Check President, then press Start Trading."}
+        got = reconciler._halt_words("統一", "統一 app ", "TXFA7", -5, 3, "10 口", "5 口", 0)
+        check(got == whole_words[lang, whole], f"{lang}, {'the whole machine' if whole else 'one account'}: a booked close, the approved sentence word for word (close-rows-review §1)", got)
+reconciler.guard.halt_file = _file
 _pf._machine_lang = _real_lang
 
 # ── 7. under HALT nothing goes out: the two non-HALT tw_entry_hold sources write no row then ──────

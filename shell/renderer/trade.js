@@ -3317,6 +3317,8 @@ function trPushLabels() {
     ev_order_unconfirmed: t("tr.ov.evUnconfirmed"), ev_order_unconfirmed_n: t("tm.evUnconfirmedNote"),
     ev_clock_skew_hold: t("tr.ov.evClockHold"), ev_clock_skew_hold_n: t("tm.evClockHoldNote"),
     ev_tw_entry_hold: t("tr.ov.evTwHold"), ev_tw_entry_hold_n: t("tm.evTwHoldNote"),
+    ev_position_left_open: t("tm.evLeftOpen"), ev_order_records_unread: t("tm.evRecordsUnread"), ev_hand_close_broken: t("tm.evHandCloseBroken"), ev_close_book_unclear: t("tm.evCloseMayRemain"), ev_close_seen_filled: t("tm.evCloseSeenFilled"), ev_hand_close_unread: t("tm.evHandCloseUnread"),   // 內文是列上機器寫的那句(p1FromState say)
+    ev_order_unconfirmed_close_waits_n: t("tr.err.unconfirmedCloseWaits"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),
     ev_tw_clock_unchecked_far_halt_n: t("tm.evClockUncheckedFarHaltNote"),
@@ -7742,7 +7744,7 @@ function poSigTable(r, stored, states, mode, seen) {
     errLines.push({ lev, loud });
     const unx = cd || bsc ? null : trUnxMode(r, le), say = cd || bsc ? null : trCloseRowText(le, Date.now(), unx);
     const plain = say ? say.line : lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? (unx === "here" ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")   // close_all 優先(同網頁)
-      : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] || TR_OWN_WORDS.includes(le.kind) ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
+      : le.manual === true ? "tr.err.unconfirmedManual" : le.close_waits === true ? "tr.err.unconfirmedCloseWaits" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] || TR_OWN_WORDS.includes(le.kind) ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     // 平倉沒做成、現在就要處理的也是紅字,時間照留;不併進 loud(那是「這張單會再送」,還會帶到合計列底下那段的顏色)
     const line = trEl("span", loud ? "pf-note err" : say && say.red ? "pf-note err past" : "pf-note past");
     if (say && say.tip) line.title = say.tip;
@@ -10779,7 +10781,7 @@ function trOvEvents(r, z) {
       if (e.kind === "order_unconfirmed") {   // 停車的單(lib/portfolio):原文不進畫面,講後果
         if (e.close_all === true) { body.appendChild(trEl("span", "err", t("tr.ov.evUnconfirmedCloseAll"))); tail(t(unx ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")); return; }
         body.appendChild(trEl("span", "err", t(e.stuck === true ? "tr.ov.evUnconfirmedStuck" : "tr.ov.evUnconfirmed")));
-        tail(t(e.stuck === true ? "tr.ov.evUnconfirmedStuckNote" : "tr.ov.evUnconfirmedNote"));
+        tail(t(e.stuck === true ? "tr.ov.evUnconfirmedStuckNote" : e.close_waits === true ? "tr.err.unconfirmedCloseWaits" : "tr.ov.evUnconfirmedNote"));
         return;
       }
       if (TR_OWN_WORDS.includes(e.kind) && raw) { body.append(trEl("span", "", raw.slice(0, 300)), " ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); return; }

@@ -465,6 +465,10 @@ with open("manager/orders.jsonl", "a") as f:
 portfolio.book_unconfirmed(KEY, {"signed_diff": 1.0, "venue": "paper", "key": KEY}, 1.0, 1.0,
                            source="venue", pid="AFTERCUT")
 check(any(x.get("unconfirmed_park_id") == "AFTERCUT" for x in booked()), "a truncated orders.jsonl line is skipped")
+# that line alone pauses the machine at the next round (check_order_log_torn): taken out, the rest is about a trading one
+whole = [x for x in open("manager/orders.jsonl") if '"CUT\n' not in x]
+with open("manager/orders.jsonl", "w") as f:
+    f.writelines(whole)
 
 # another process holds the park lock (a 全部平倉): the round gives up after LOCK_TIMEOUT_S,
 # sends nothing, and does not hang or raise

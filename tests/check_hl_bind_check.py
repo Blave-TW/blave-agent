@@ -240,6 +240,15 @@ check(pos[0]["symbol"] == "BTCUSDT" and pos[0]["side"] == "short" and pos[0]["si
       and abs(pos[0]["mark_price"] - 61000) < 1e-6 and pos[0]["leverage"] == 20 and pos[0]["margin"] == 30.5
       and pos[1]["symbol"] == "1000PEPEUSDT" and len(pos) == 2,
       "B positions: canonical symbols (kPEPE → 1000PEPEUSDT), signed size → side, mark = value / size, flat dropped", pos)
+for mode, ntl, want in ((m, n, w) for m in ("disabled", "unifiedAccount", "portfolioMargin")
+                        for n, w in (("610", "raise"), ("0.0", []), (None, []))):
+    f = fake(userAbstraction=mode, clearinghouseState={"marginSummary": {"accountValue": "1", **({"totalNtlPos": ntl} if ntl else {})}, "assetPositions": []})
+    try:
+        got = A.get_positions(pair())
+    except A.HyperliquidError:
+        got = "raise"
+    check(got == want, f"B {mode}: no position listed, totalNtlPos {ntl}: " + ("not read as flat" if want else "flat"), got)
+f = fake(clearinghouseState=STATE, spotClearinghouseState=SPOT)
 hold = A.get_holdings(pair())
 check([h["asset"] for h in hold] == ["USDC", "PURR"] and hold[1]["usdt_value"] is None,
       "B holdings: spot coins with a balance, USDC at face value, others unpriced (never hidden)", hold)

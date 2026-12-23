@@ -202,7 +202,7 @@ def told(until, hold):
 run_flatten(True)
 q = queued_rows()
 check(("capital", "TM2610") not in closes and ("binance", "BTCUSDT") in closes and q
-      and told(q[0][3].get("until"), _t0.time() - 120 + HOLD) and "後再按" in q[0][2] and "看過委託再平" in q[0][2],
+      and told(q[0][3].get("until"), _t0.time() - 120 + HOLD) and "看過委託再平" in q[0][2],
       f"the reconciler's unreported close 2 min ago: not sent again, one 'queued' row with when to press again ({errors})")
 last = json.load(open(flatten.LAST_PATH))
 check("TMF" not in last.get("unconfirmed", []) and any(u.get("key") == "TMF" and u.get("why") == "queued"
@@ -589,7 +589,8 @@ POS["capital"] = {"TM2610": {"side": "long", "size": 1}, "TX2610": {"side": "lon
 _real_cfg, _real_ledger = lp.load_portfolio_config, lp.ledger_positions
 _real_seed = lp._load_ledger_seed
 lp.load_portfolio_config = lambda: {"self_ledger": True}
-lp._load_ledger_seed = lambda: {"seeded_at": "2026-01-01T00:00:00", "symbols": {}}
+lp._load_ledger_seed = lambda: {"seeded_at": "2026-01-01T00:00:00", "symbols": {}, "account_seeded_at": {},
+                                "awaiting_baseline": []}
 os.remove(ERR_PATH)  # each check below must see the row IT wrote
 lp.ledger_positions = lambda *a: {"TMF": {"side": "long"}, "MXF": {"side": "short"},
                                "BTCUSDT": {"side": "long"}}

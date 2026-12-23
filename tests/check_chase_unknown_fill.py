@@ -20,6 +20,7 @@ One-symbol toolkits on lib.execute._chase_thread:
   K11 an added account's id: parked under it, and asked of that venue's lib
   K13 Bybit / Bitget: the read-back of an accepted post-only order fails → still handed over by its
       id (raising left it resting, tracked by nobody)
+  K14 a filled quantity or price that is not a finite number (audit fix-028-hand-close-ledger-seed C4) → parked, not nothing filled
   K12 the re-reads end inside the time 全部平倉 waits for a running chase
 Each venue's own lookup of a parked limit order, part-filled then cancelled:
   V1  perp ×8 (Hyperliquid: R1) and spot ×5: its filled part and price; still open → unknown; a spot buy net of its fee
@@ -272,6 +273,13 @@ reset()
 d = Desk(fill=("all",), after=unpriced_for(ALWAYS))
 chase(d, usd=-100.0, reduce_only=True, rate=90.0)
 held(d, "K3 a close counted at the book's rate", usd=-100.0)
+
+# K14
+for field, bad in (("executed_qty", float("nan")), ("avg_price", float("inf"))):
+    reset()
+    d = Desk(after=lambda i, row: {**row, field: bad})
+    chase(d)
+    held(d, f"K14 {field} = {bad}")
 
 # K4
 reset()

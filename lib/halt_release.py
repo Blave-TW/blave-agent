@@ -14,6 +14,7 @@ Run from the workspace root:
 Exit 1 with one `REFUSED: …` line when it will not.
 """
 import json
+import math
 import os
 import re
 import sys
@@ -47,6 +48,7 @@ _HALT_KEYS = frozenset(("ts", "reason", "source", "close_id", "already_halted", 
 #   states are read from their own files below too; these are the words the pause itself carries.
 _HELD_FIELDS = {   # a field on the HALT (or named in its halt_tripped line)
     "unexplained": "an order's outcome is unknown (a parked order the account did not explain)",
+    "park_mismatch": "an order's outcome is unknown (a parked order the account did not explain)",
     "unconfirmed": "an order's outcome is unknown",
     "mismatch": "positions differ after an exchange account switch — the account needs checking",
 }
@@ -301,12 +303,16 @@ def _blave_can_trade(refusals):
             refusals.append("the reconciler reads the whole account (self_ledger false): "
                             "it would close positions it did not open")
         # every account's dollars summed, then each added account alone (a +100 / -100 pair sums to 0);
-        # an amount that is not a number raises
+        # an amount that is not a number reads NaN (portfolio._amount_value)
         accounts = sorted({a for r in (cfg.get("allocations") or {}).values() if isinstance(r, dict) for a in r})
-        funded = {n for n, v in portfolio.strategy_amounts(cfg).items() if v != 0}
+        amounts = dict(portfolio.strategy_amounts(cfg))
         for acct in accounts:
-            funded |= {f"{n}@{acct}" for n, v in portfolio.strategy_amounts(
-                portfolio.account_config(cfg, acct)).items() if v != 0}
+            amounts.update({f"{n}@{acct}": v for n, v in portfolio.strategy_amounts(
+                portfolio.account_config(cfg, acct)).items()})
+        unread = sorted(n for n, v in amounts.items() if not math.isfinite(v))
+        if unread:
+            refusals.append(f"Blave's amount of {', '.join(unread[:10])} could not be read")
+        funded = {n for n, v in amounts.items() if v != 0 and n not in unread}
         if funded:
             refusals.append(f"Blave strategies have an amount: {', '.join(sorted(funded)[:10])}")
         seed = portfolio._load_ledger_seed()

@@ -53,7 +53,7 @@ t("通知標題:反覆卡住代入帳戶名,其他照 head", /const title = hang
   t("…接線:標題代入帳戶名、內文走 _acct_n、60 秒節流照帳戶分",
     /const variant = hang \? [^\n]*\n\s*: hangAcct \? \(e\.payload\.cause === "hang" \? "_hang_acct" : "_acct"\) : star \? "_star" : mcr/.test(src)
     && /const hang = !hangAcct && e\.type === "execution_interrupted"/.test(src)
-    && /const throttle = e\.type \+ \(hangAcct \? ":" \+ e\.payload\.account : /.test(src));
+    && /const throttle = e\.type \+ \(said \? [^?]*: hangAcct \? ":" \+ e\.payload\.account : /.test(src));
 }
 { // 門檻:main.js、trade.js、api 三份同一個數字(UNREACHABLE_P1_MIN)
   const num = (s, re) => { const m = re.exec(s); return m ? Number(m[1]) : null; };
@@ -131,6 +131,47 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
     a.length === 1 && a[0].type === "tw_clock_unchecked" && a[0].payload.clock === "unmeasured" && b[0].payload.clock === "far"
     && c[0].payload.clock === "far_halt" && !("clock" in d[0].payload) && !("error" in a[0].payload)
     && P1_TYPES.includes("tw_clock_unchecked") && !P1_EVENT_TYPES.includes("tw_clock_unchecked"));
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled"];
+    const shown = K.map((kind) => st1([{ ts: NOW - 4, symbol: kind === "position_left_open" ? "BTCUSDT" : kind.startsWith("close_") ? "TMF" : "*", exchange: "okx", kind, error: "close-all: 那一句" }])[0] || { payload: {} });
+    t("帳本與紀錄那五種:自成型別、不叫下單失敗;symbol 是 * 的標題不帶標的;內文照機器那句、不帶 close-all",
+      shown.map((e) => e.type).join() === K.join() && shown.map((e) => e.payload.symbol).join() === "BTCUSDT,*,*,TMF,TMF" && /e\.payload\.symbol !== "\*" \?/.test(src)
+      && shown.map((e) => e.payload.say).join() === "那一句,那一句,那一句,那一句,那一句" && K.every((k) => P1_TYPES.includes(k) && !P1_EVENT_TYPES.includes(k)));
+    // 讀不到手動平倉紀錄:名單有標的才叫(P1);空的只停新倉,模擬帳戶都不叫
+    const hu = (symbols, exchange = "okx") => st1([{ ts: NOW - 4, symbol: "*", exchange, kind: "hand_close_unread", ...(symbols === undefined ? {} : { symbols }), error: "那一句" }]);
+    t("hand_close_unread:有標的叫自己的型別、內文照機器那句;名單空的、模擬帳戶不叫", hu("BTCUSDT,TMF").length === 1 && hu("BTCUSDT@spot")[0].type === "hand_close_unread" && hu("BTCUSDT")[0].payload.say === "那一句"
+      && P1_TYPES.includes("hand_close_unread") && !P1_EVENT_TYPES.includes("hand_close_unread") && ![hu(undefined), hu(""), hu(" , "), hu("BTCUSDT", "paper")].some((x) => x.length));
+    const sf = (o) => st1([{ ts: NOW - 4, symbol: "TMF", exchange: "sinopac", kind: "close_seen_filled", error: "close-all: 那一句", ...o }]).length;
+    t("當作成交的平倉:再按全部平倉那列(silent)不叫;結果不明、讀不到下單紀錄帶 silent 照叫(同 api);每一筆都叫,不進 60 秒節流", sf() === 1 && sf({ silent: true }) === 0
+      && ["order_unconfirmed", "order_records_unread"].every((kind) => st1([{ ts: NOW - 4, symbol: "TMF", kind, silent: true, error: "x" }]).length === 1) && /if \(e\.type !== "close_seen_filled" && Date\.now\(\) - \(p1LastShown\[throttle\]/.test(src));
+    // 跑真的 p1Sync:60 秒節流照帳戶分,沒帶帳戶的照交易所
+    { const body = src.slice(src.indexOf("function p1Sync()"), src.indexOf("\n/* 重複提醒那三則的字")), ci = src.indexOf("function p1CloseAcct("), cutClose = src.slice(ci, src.indexOf("\n}\n", ci) + 2).replace('require("./daemon")', "D0");
+      const all = (rows, accts) => { const out = [], N = Object.assign(function (x) { out.push(x); return { on() {}, show() {} }; }, { isSupported: () => true });
+        const _tradeHost = { status: () => ({ alive: true, report: { halt: { halted: false }, events: [], order_errors: rows, ...(accts ? { trade_accounts: accts } : {}) } }) }, tmLabels = Object.fromEntries(P1_SAY_KINDS.map((k) => ["ev_" + k, "標題"])), uiLang = "zh", p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set(), app = {}, BrowserWindow = {}, p1StratLabel = null;
+        const Date = class extends globalThis.Date { static now() { return NOW * 1000; } }, Notification = N, p1Save = () => {}, p1Remind = () => ({ show: [], rem: {} }), p1RemindEvents = p1Remind, remLabelsIn = () => false, remNotify = () => {}, notifWatch = () => {}, showMain = () => {}, tradePaperOnly = () => false, venueName = String, p1HangAcct = () => "", D0 = require("../shell/daemon.js"), remVenue = TT.venueLabel;
+        const p1CloseAcct = eval("(" + cutClose + ")");
+        let p1Marks = { id: 0, halt: 0, err: 0, unx: [], rem: {} }, p1Badge = 0;
+        eval(body + "\np1Sync();"); return out; };
+      const go = (rows) => all(rows).map((x) => x.body).join(), titles = (rows, accts) => all(rows, accts).map((x) => x.title.replace(/^.*?標題/, "標題"));
+      const W = (kind, exchange, account, error, ago = 4) => ({ ts: NOW - ago, symbol: "*", exchange, kind, symbols: "BTCUSDT", error, ...(account ? { account } : {}) });
+      const K = P1_SAY_KINDS.filter((k) => k !== "close_seen_filled");
+      t("兩個帳戶同一分鐘都讀不到:各叫一則(同一家兩個帳戶、沒帶帳戶的兩家);同一個帳戶 60 秒內還是一則", K.length === 5 && K.every((k) => go([W(k, "okx", "okx", "甲"), W(k, "okx", "okx__a2", "乙")]) === "甲,乙"
+        && go([W(k, "okx", null, "甲"), W(k, "binance", null, "乙")]) === "甲,乙" && go([W(k, "okx", "okx__a2", "甲"), W(k, "okx", "okx__a2", "乙", 3)]) === "甲"));
+      const AC = [{ id: "okx", name: "主力" }, { id: "okx__a2", name: "波段" }, { id: "binance", name: "Binance" }], L = (symbol, account, exchange = "okx") => ({ ...W("position_left_open", exchange, account, symbol + " 那句"), symbol });
+      const eq = (m, got, want) => t(m + (JSON.stringify(got) === JSON.stringify(want) ? "" : " " + JSON.stringify(got)), JSON.stringify(got) === JSON.stringify(want));
+      eq("多帳戶:標題接帳戶名,有標的再接標的;名字就是交易所名的不接", titles([W("order_records_unread", "okx", "okx", "甲"), W("order_records_unread", "okx", "okx__a2", "甲"), L("BTCUSDT", "okx__a2"), L("ETHUSDT", "binance", "binance")], AC),
+        ["標題 · 主力", "標題 · 波段", "標題 · 波段 · BTCUSDT", "標題 · ETHUSDT"]);
+      eq("…單帳戶(沒有清單、清單只有一個、列沒帶帳戶)不變", [titles([L("BTCUSDT", "okx")]), titles([L("BTCUSDT")], [AC[0]]), titles([W("order_records_unread", "okx", null, "甲")], [AC[0]])], [["標題 · BTCUSDT"], ["標題 · BTCUSDT"], ["標題"]]);
+      const five = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "ADAUSDT", "XRPUSDT"];
+      eq("同一個帳戶、同一分鐘好幾個標的沒平到:每個標的各一則(檔案最多 5 列);同一個標的 60 秒內一則", [titles(five.map((x) => L(x, "okx"))).length, titles([L("BTCUSDT", "okx"), L("BTCUSDT", "okx")]).length, titles([L("BTCUSDT"), L("ETHUSDT")].map((x) => ({ ...x, kind: "close_book_unclear" }))).length], [5, 1, 2]);
+      t("…一輪最多 5 則的依據還在:拒單以外的列只留 5 列", /^ORDER_ERROR_ROWS = 5\b/m.test(fs.readFileSync(path.join(__dirname, "..", "lib", "portfolio.py"), "utf8"))); }
+    { const S = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
+      t("…標題照設計師 §10.2,英文備用同字", S.zh["tm.evHandCloseUnread"] === "部分標的的平倉與停損先不送" && S.en["tm.evHandCloseUnread"] === "Some exits and stops on hold" && src.includes('ev_hand_close_unread: "Some exits and stops on hold"')
+        && fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8").includes('ev_hand_close_unread: t("tm.evHandCloseUnread")')); }
+    t("讀不到誰在等新訊號(P2)、帳本分不清楚(silent)不叫", !st1([{ ts: NOW - 4, symbol: "*", kind: "signal_gate_unread", error: "x" }, { ts: NOW - 3, symbol: "TMF", kind: "book_unclear", silent: true, error: "x" }]).length);
+    const cw = st1([{ ts: NOW - 4, symbol: "TMF", kind: "order_unconfirmed", close_waits: true, error: "x" }, { ts: NOW - 3, symbol: "TMF", kind: "order_unconfirmed", error: "x" }]);
+    t("平倉還沒回報(close_waits):內文換另一句,沒帶的照舊", cw.length === 2 && cw[0].payload.close_waits === true && !("close_waits" in cw[1].payload)
+      && /!variant && e\.payload && e\.payload\.close_waits && tmLabels\.ev_order_unconfirmed_close_waits_n/.test(src)
+      && !/ev_order_unconfirmed_close_waits_n: "[^"]*closes still run/.test(src) && !/ev_tw_entry_hold_n: "[^"]*closes still run/.test(src)); }
   const other = st1([{ ts: NOW - 4, symbol: "TMF", kind: "tw_entry_hold", error: "x", clock: "far" }]);
   t("…別的型別不帶 clock、沒有冷卻 key", other.length === 1 && !("clock" in other[0].payload) && other[0].cool === null);
   const k = a[0].cool, k3 = st1([U({ clock: "far", error: "這台電腦的時鐘快了約 4 小時。" })])[0].cool;
@@ -289,8 +330,8 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("…模擬帳戶照舊不叫", p1FromState(R({ halted: false }, [{ ts: NOW - 5, symbol: "*", exchange: "paper", error: "close-all: x" }]), { halt: 0, err: 0 }, NOW).show.length === 0);
   const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), n = src.slice(src.indexOf("    const star = "), src.indexOf("    p1Alive.add(n); const drop"));
   const shown = (e) => { let o = null; const L = { ev_order_error: "REJ", ev_order_error_n: "rej", ev_order_error_star: "CLOSE", ev_order_error_star_n: "close" };
-    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "protectVariant", "P1_AMR_REASONS", "venueName", "hangAcct", "p1CloseAcct", "r", "for (const _ of [0]) {" + n + "}")(e,
-      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, () => "", [], (x) => x, "", () => "", {}); return o; };
+    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "protectVariant", "P1_AMR_REASONS", "venueName", "hangAcct", "p1CloseAcct", "P1_SAY_KINDS", "r", "for (const _ of [0]) {" + n + "}")(e,
+      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, () => "", [], (x) => x, "", () => "", P1_SAY_KINDS, {}); return o; };
   const a = shown({ type: "order_error", payload: { symbol: "*", star: true } }), b = shown({ type: "order_error", payload: { symbol: "TMF" } });
   t("系統通知:自己的標題與內文、標題不帶 *;一般拒單照舊", a.title === "CLOSE" && a.body === "close" && b.title === "REJ · TMF" && b.body === "rej");
   // 重開後停住:接了 Hyperliquid(混了別家、加開的帳戶都算)不講「交易所上的停損單照常有效」;模擬＋加開的 Hyperliquid 也是這句,不是模擬那句
@@ -370,6 +411,9 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   x = st([E({ exchange: "paper", kind: "order_unconfirmed", ts: NOW - 7 }), E({ exchange: "paper", kind: "manual_close_required", reason: "x", ts: NOW - 6 }), E({})]);
   t("模擬帳戶帶 kind 的列照舊各自的型別(order_unconfirmed 照叫;manual_close 認不得退回拒單 → 模擬不叫);真帳戶拒單照叫",
     x.show.map((e) => e.type + "/" + e.payload.symbol).join() === "order_unconfirmed/2330@spot,order_error/2330@spot");
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled"], of = (exchange) => st(K.map((kind) => E({ kind, exchange, error: "x" })));
+    const p = of("paper"), real = of("okx");
+    t("模擬帳戶的帳本與紀錄那幾型都不叫,水位線照推;真帳戶照叫", !p.show.length && p.err === NOW - 5 && real.show.map((e) => e.type).join() === K.join()); }
   t("沒有 exchange 的舊列照叫(分不出模擬或真帳戶)", st([E({ exchange: undefined })]).show.length === 1);
   const k0 = st([E({})]).show[0].cool;
   // 機器端連 3 次才發(lib/portfolio._RejectBackoff):沒到通知點與擠出重寫的列帶 silent,本機不叫、水位線照推;

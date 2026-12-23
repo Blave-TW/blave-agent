@@ -5453,7 +5453,14 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Check your orders in your broker app before closing there.",
   ev_manual_close_required_no_fill_n: "The position is still open. Close it in your broker app.",
   ev_close_unconfirmed: "{broker} close not reported yet", ev_close_unconfirmed_n: "Check your orders in your broker app before closing there.",
-  ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
+  ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "Closes still go out, but the next one may be delayed. Open Blave to see what to check.",
+  ev_position_left_open: "A position may be left open", ev_position_left_open_n: "The {symbol} signal has exited, but the account still holds some, maybe a missed fill. Blave won’t close it. If you didn’t open it, close it in your exchange or broker app.",
+  ev_order_records_unread: "Order records unreadable, no orders sent", ev_order_records_unread_n: "Order records can’t be read, so nothing is sent, including exits and stops. To close, check orders in your exchange or broker app first. If this continues, email info@blave.org.",
+  ev_hand_close_broken: "Exits may close your own position", ev_hand_close_broken_n: "The record of what you closed yourself is broken, so an exit may close your own position. Compare your positions. If they don’t match, pause trading and email info@blave.org.",
+  ev_close_book_unclear: "May still be open", ev_close_book_unclear_n: "The book may be missing a fill, so this symbol may not be fully closed. Check your exchange or broker app and close anything left that you didn’t open.",
+  ev_hand_close_unread: "Some exits and stops on hold", ev_hand_close_unread_n: "Blave can’t tell if you already closed some symbols. If not, check orders in your exchange or broker app, then close there. No new entries. If this continues, email info@blave.org.",
+  ev_close_seen_filled: "Last close counted as filled", ev_close_seen_filled_n: "The account fell by that size with no report, so it won’t be sent again. In your broker app, check if that order filled. If unfilled, close that size there.",
+  ev_order_unconfirmed_close_waits_n: "This close may have filled. Check open orders before closing yourself. The next close may wait up to 16 minutes, or until the open.",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_far_n: "The trading computer's clock is over an hour off. New positions are paused, and closes wait until it shows the market open. Turn on automatic time to resume.",
@@ -6186,9 +6193,10 @@ function cloudConnectArgs(a) {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "accounts_runtime_missing", "hl_vault_deposit"];   // 全部十六型(標籤用)
-// order_unconfirmed、台指期那三種(manager/reconciler KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
-const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"];
+  "accounts_runtime_missing", "hl_vault_deposit", "position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled", "hand_close_unread"];   // 全部二十二型(標籤用)
+// order_unconfirmed、台指期那三種、帳本與紀錄那六種(manager/reconciler、lib/portfolio、manager/flatten 的 KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
+const P1_SAY_KINDS = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled", "hand_close_unread"];
+const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"].concat(P1_SAY_KINDS);
 // accounts_runtime_missing 的 reason(runtime/portfolio_reporter):runtime = lib 不夠新或握手不成立、unset = 對帳器沒帶帳戶退 78、venue = 這台跑不了那家
 const P1_AMR_REASONS = ["runtime", "unset", "venue"];
 // 時鐘量不到那型的情境(列上的 clock,manager/reconciler):內文照它選三句之一(far 才講新倉暫停),同 api _CLOCK_UNCHECKED_EN
@@ -6200,7 +6208,8 @@ const p1CloseDeferred = (e) => e.kind === "market_closed_deferred" || e.kind ===
   || (e.kind == null && P1_DEFER_CANCEL_RE.test(String(e.error || "")));
 /* order_errors 裡不叫 P1 的另一種列:broker_session_closed = 統一回休市、等下一個時段再送(manager/reconciler KIND_BROKER_SHUT,目前 P3)——
    只認統一(同 api agent_overview._error_events),別家帶這個 kind 照舊叫拒單。全部平倉休市平不了是一般拒單列,照叫 */
-const p1Quiet = (e) => e.kind === "broker_session_closed" && e.exchange === "president";
+// signal_gate_unread(讀不到誰在等新訊號、新倉先停)是 P2:只在畫面;hand_close_unread 名單是空的也只停新倉(同 api hand_unread_names、renderer trBookKind)
+const p1Quiet = (e) => (e.kind === "broker_session_closed" && e.exchange === "president") || e.kind === "signal_gate_unread" || (e.kind === "hand_close_unread" && !/[^\s,]/.test(String(e.symbols || "")));
 /* 台指期三家的平倉沒做成是哪一種:同 renderer trCloseCase、api notify.close_case(三份逐格比:tests/check_shell_p1_notify.js、check_web_desktop_parity.js) */
 const p1TwAt = (v) => typeof v === "number" && v > 0 && v < 4102444800;
 function p1CloseCase(kind, d) {
@@ -6379,14 +6388,22 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       if (mc && mc.quiet) continue;
       // 模擬帳戶的拒單、休市被拒且這次暫停已撤回(halt_lifted)的列是 P2(api level_for),本機不叫、只進事件列;帶 kind 的那幾型照舊 P1
       if (type === "order_error" && (e.exchange === "paper" || e.halt_lifted === true)) continue;
-      // silent 只認拒單(同 api):機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
-      if (type === "order_error" && e.silent === true) continue;
+      // 模擬帳戶的帳本與紀錄那四型也不叫(同 api _PAPER_LEVEL,Wei 12-23):沒有真錢,只留畫面那一列。order_unconfirmed 照叫:
+      // 換綁後路由沒清掉的舊機器,真錢的單會標成 paper(稽核 paper-notify-level-a8643439-2026-12-23 P2-1)
+      if (e.exchange === "paper" && P1_SAY_KINDS.indexOf(type) >= 0) continue;
+      // silent 只認拒單與當作成交的平倉(同 api):機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
+      // 當作成交的平倉一筆單只叫一次,再按全部平倉那列也帶
+      if ((type === "order_error" || type === "close_seen_filled") && e.silent === true) continue;
       const strategies = Array.isArray(e.strategies) ? e.strategies.filter((x) => typeof x === "string" && x).slice(0, 10) : [];
       const unx = ((mc && mc.reason !== "identity") || (type === "order_error" && p1CloseStar(e)) || (type === "order_unconfirmed" && e.close_all === true)) && p1Unx(r, e);
       // 帶 since 的是機器自己判過「該發」的那列(第 3 次、24 小時提醒):不再套本機冷卻,否則第 3 次會被
       // 舊機器每小時一列時代的 3300 秒吃掉
       out.show.push({ type, ts, cool: type === "order_error" && typeof e.since === "string" ? null : p1CoolKey(type, e),
-        payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
+        payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(type === "order_unconfirmed" && e.close_waits === true ? { close_waits: true } : {}),
+          // 帳本與紀錄那四種:內文就是機器寫的那句(設計師定稿,跟畫面同一句),沒有才用標籤
+          ...(P1_SAY_KINDS.indexOf(type) >= 0 && typeof e.error === "string" ? { say: e.error.replace(/^close-all:\s*/, "").slice(0, 200) } : {}),
+          ...(P1_SAY_KINDS.indexOf(type) >= 0 ? { account: p1Str(e.account) || p1Str(e.exchange) } : {}),   // 60 秒節流照帳戶分:兩個帳戶同一分鐘都讀不到,各叫一則
+          ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
           ...((mc || p1CloseStar(e)) && typeof e.account === "string" && e.account ? { account: e.account } : {}),
           ...(unx ? { unxAt: String(e.exchange || "").replace(/^\*$|__a\d{1,3}$/, "") } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
@@ -6538,12 +6555,14 @@ function p1Sync() {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star:" + (e.payload.account || "") : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" + (e.payload.account ? ":" + e.payload.account : "") : e.payload && e.payload.broker ? ":" + (e.payload.account || e.payload.broker) + ":" + e.payload.reason : e.type === "hl_vault_deposit" && e.payload ? ":" + (e.payload.account || "") + ":" + (e.payload.tx || "") : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1;一次按平倉好幾家各寫一列,每一家都要叫;金庫每一筆都要叫
-    if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
+    // 帳本與紀錄那六型照帳戶與標的分,不然第二個沒平掉的標的不叫;一輪最多 5 則(order_errors 拒單以外只留 5 列,lib/portfolio.ORDER_ERROR_ROWS)
+    const said = P1_SAY_KINDS.indexOf(e.type) >= 0 && !!e.payload;
+    const throttle = e.type + (said ? ":" + e.payload.account + ":" + e.payload.symbol : hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star:" + (e.payload.account || "") : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" + (e.payload.account ? ":" + e.payload.account : "") : e.payload && e.payload.broker ? ":" + (e.payload.account || e.payload.broker) + ":" + e.payload.reason : e.type === "hl_vault_deposit" && e.payload ? ":" + (e.payload.account || "") + ":" + (e.payload.tx || "") : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1;一次按平倉好幾家各寫一列,每一家都要叫;金庫每一筆都要叫
+    if (e.type !== "close_seen_filled" && Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;   // 當作成交的平倉每一筆都要叫(028-money-strings §9.1)
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
     const star = e.type === "order_error" && !!e.payload && e.payload.star === true;
-    const sym = !star && e.payload && typeof e.payload.symbol === "string" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
+    const sym = !star && e.payload && typeof e.payload.symbol === "string" && e.payload.symbol !== "*" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
     if (!Notification.isSupported()) continue;
     // 這裡的事件全部來自這台電腦的狀態檔:標題第一個詞講是哪一邊(雲端的通知之後由它自己的來源加 notifPrefixCloud)
     const closeAll = e.type === "order_unconfirmed" && e.payload && e.payload.close_all === true;
@@ -6570,6 +6589,8 @@ function p1Sync() {
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
       : e.payload && typeof e.payload.unxAt === "string" ? p1UnxNote(e.payload, closeAll)
+      : e.payload && e.payload.say ? e.payload.say
+      : e.type === "order_unconfirmed" && !variant && e.payload && e.payload.close_waits && tmLabels.ev_order_unconfirmed_close_waits_n ? tmLabels.ev_order_unconfirmed_close_waits_n
       : e.type === "halt" && e.payload && e.payload.unconfirmed && tmLabels.ev_halt_unconfirmed_n ? tmLabels.ev_halt_unconfirmed_n
       : e.type === "halt" && e.payload && e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]
       : capital && e.payload.reason === "LOCKED" && tmLabels.ev_venue_login_blocked_capital_locked_n ? tmLabels.ev_venue_login_blocked_capital_locked_n
@@ -6581,7 +6602,8 @@ function p1Sync() {
       : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]
       : vault && p1Usdc((e.payload || {}).usdc) === null ? tmLabels.ev_hl_vault_deposit_no_amt_n
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
-    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym || vaultAcct ? " · " + (sym || vaultAcct) : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
+    const sayAcct = P1_SAY_KINDS.indexOf(e.type) >= 0 && e.payload && Array.isArray(r.trade_accounts) && r.trade_accounts.length > 1 ? p1CloseAcct(e.payload, r) : "";   // 多帳戶才接帳戶名,同金庫存入那則
+    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sayAcct ? " · " + sayAcct : "") + (sym || vaultAcct ? " · " + (sym || vaultAcct) : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type);
     if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);

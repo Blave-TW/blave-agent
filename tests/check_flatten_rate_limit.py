@@ -11,6 +11,8 @@ urllib, a clock that only moves when something sleeps. No network, nothing signe
   - 啟動下單 pressed during a wait: nothing more is sent, at that venue or the next, and each is reported as not closed;
     a machine-restart stop (no HALT) still counts as paused, and so does the pause of this one account
   - a clock set back does not make it wait longer
+  - the plain order that gives the user a netted position back waits the same, before it and inside it, each try under a
+    pass of its own; contract rules that cannot be read leave a row, and the rest is still closed
   - any other failure of a lookup, and every other venue's 429 whatever it looks like: one try, no wait, the same row
 
 Run: cd blave-agent && .venv/bin/python tests/check_flatten_rate_limit.py
@@ -82,11 +84,16 @@ hl_sign.sign_action = sign
 SENT, HELD, FAIL = [], [0.05], {}   # FAIL: request kind → failures still to give (exceptions), the last one for good
 
 
+answers, BOOK = {}, {}   # request kind → its reply, venue → its book, where a case has its own
+
+
 def answer(kind, body):
     if kind in FAIL and FAIL[kind]:
         e = FAIL[kind][0] if len(FAIL[kind]) == 1 and FAIL.get("forever") else FAIL[kind].pop(0)
         if e is not None:
             raise e
+    if kind in answers:
+        return answers[kind](body)
     if kind == "order":
         w = body["action"]["orders"][0]
         HELD[0] -= float(w["s"])
@@ -170,6 +177,7 @@ def run(*venues, turn=False, request_id=None, forever=False, **fail):
     for v in venues:
         ENV.update({f"{v.upper()}_API_KEY": MAIN, f"{v.upper()}_SECRET_KEY": "vault:" + AGENT})
         LEDGER[v] = {"BTCUSDT": {"side": "long", "size": 3000.0, "qty": 0.05, "venue": v}}
+    LEDGER.update(BOOK)
     flatten._RUN.clear()
     flatten._RUN.update(unconfirmed=set(), why={}, err={}, reply={}, first_err=None, venues=[])
     flatten._LOCK, flatten.REQUEST_ID = None, request_id
@@ -408,6 +416,103 @@ def restarted():
     json.dump({"reason": "machine_restart"}, open(real_guard.RESTART_STOP_PATH, "w"))
     json.dump({"ts": real_time()}, open(real_guard._close_all_pass_path(), "w"))
 
+
+# ── the user holds BTC the other way: Blave's 0.05 long was netted into it, and is given back by a plain order ──
+def netted_run(look=None, order=(), user=None, own=-0.05, **fail):
+    """BTC: the account is 0.05 short, the book 0.05 long, all of it netted; ETH 0.5 long is Blave's own.
+    order: what each order POST raises (None: taken). user: what they buy of BTC while the first wait is on. Returns (ok, orders as (coin, side, size, reduce only))."""
+    plain, at = dict(answers), {"szi": {"BTC": own, "ETH": 0.5}}
+    tries, got = list(order), []
+
+    def place(body):
+        e = tries.pop(0) if tries else None
+        w = body["action"]["orders"][0]
+        coin = ("BTC", "ETH")[w["a"]]
+        got.append((coin, "buy" if w["b"] else "sell", float(w["s"]), w["r"]))
+        if e is not None:
+            raise e
+        at["szi"][coin] += float(w["s"]) * (1 if w["b"] else -1)
+        return {"status": "ok", "response": {"type": "order", "data": {"statuses": [{"filled": {"totalSz": w["s"], "avgPx": "60000", "oid": 7}}]}}}
+
+    answers.update(order=place,
+                   meta=lambda body: {"universe": [{"name": "BTC", "szDecimals": 5}, {"name": "ETH", "szDecimals": 4}]},
+                   clearinghouseState=lambda body: {"marginSummary": {"accountValue": "100"}, "assetPositions": [
+                       {"position": {"coin": c, "szi": str(q), "entryPx": "60000", "positionValue": str(abs(q) * 60000)}}
+                       for c, q in at["szi"].items() if q]})
+    BOOK["hyperliquid"] = {"BTCUSDT": {"side": "long", "size": 3000.0, "qty": 0.05, "netted": 0.05, "venue": "hyperliquid"},
+                           "ETHUSDT": {"side": "long", "size": 30000.0, "qty": 0.5, "venue": "hyperliquid"}}
+
+    def trades():
+        if user and len(naps) == 1:
+            at["szi"]["BTC"] = round(at["szi"]["BTC"] + user, 9)
+
+    try:
+        ok = real_run("hyperliquid", look=look or trades, **fail)
+    except Exception as e:   # the whole close stopped part-way
+        ok, got = False, [*got, repr(e)]
+    finally:
+        answers.clear()
+        answers.update(plain)
+        BOOK.clear()
+    return ok, got, {c: round(q, 9) for c, q in at["szi"].items()}
+
+
+RESTORE, ETH = ("BTC", "sell", 0.05, False), ("ETH", "sell", 0.5, True)
+BACK = {"BTC": -0.1, "ETH": 0.0}
+ok, got, held = netted_run()
+check(ok and got == [RESTORE, ETH] and held == BACK and not naps and not errors, "a netted restore, no limit met: the user's position is back, the other is closed",
+      (ok, got, held, naps, errors))
+READS = SENT[:SENT.index("order")].count("clearinghouseState")   # before the first order
+for kind, what in (("meta", "contract rules, asked before it"), ("l2Book", "price, asked inside it")):
+    for n in (1, 2):
+        ok, got, held = netted_run(**{kind: limited(n)})
+        check(ok and got == [RESTORE, ETH] and held == BACK and naps == [10] * n and not errors,
+              f"429 {'once' if n == 1 else 'twice'} on the {what}: waited out, given back with one order, the other closed", (ok, got, held, naps, errors))
+passes = lambda: sum(json.loads(r).get("event") == "netted_restore" for r in open(real_guard.AUDIT_PATH))  # noqa: E731
+before = passes()
+ok, got, held = netted_run(order=limited(1), l2Book=[None] + limited(1))
+check(ok and got == [RESTORE, RESTORE, ETH] and held == BACK and naps == [10] and not errors,
+      "429 on the restore's send, proven not taken, then on the new price: given back once", (ok, got, held, naps, errors))
+check(passes() == before + 2, "…each try under a pass of its own", passes() - before)
+ok, got, held = netted_run(order=limited(1), noop=limited(1))
+check(not ok and got == [RESTORE, ETH] and [p[:2] for p in parked] == [("BTCUSDT", "hyperliquid")] and not naps,
+      "429 on the restore's send and on the noop: outcome unknown → parked, not sent again", (ok, got, parked, naps))
+ROW = "close-all: 還原被淨額的部位失敗: "
+for kind, e, what in (("meta", limited(), "429 to the end on the contract rules"), ("l2Book", limited(), "429 to the end on the price")):
+    ok, got, held = netted_run(forever=True, **{kind: e})
+    check(not ok and not got and sum(naps) <= 60 and [x[0] for x in errors].count("BTCUSDT") == 1 and next(x for x in errors if x[0] == "BTCUSDT")[2].startswith(ROW)
+          and any(x[0] == "ETHUSDT" for x in errors) and not zeroed, f"{what}: a row for each, both books stay", (ok, got, naps, errors, zeroed))
+ok, got, held = netted_run(meta=[urllib.error.HTTPError("u", 500, "x", {}, None)])
+check(not ok and got == [ETH] and not naps and [x[0] for x in errors] == ["BTCUSDT"] and errors[0][2].startswith(ROW)
+      and ("hyperliquid", "BTCUSDT") not in zeroed and ("hyperliquid", "ETHUSDT") in zeroed,
+      "contract rules that cannot be read: a row, the user's book stays, the other is closed all the same", (ok, got, naps, errors, zeroed))
+# the user trades that symbol while the wait is on: what is given back is sized by what is there now (audit fix-028-ledger-seed-r2 P2)
+for kind, n in (("meta", 1), ("l2Book", 1), ("l2Book", 2)):
+    ok, got, held = netted_run(user=0.05, **{kind: limited(n)})
+    check(ok and got == [ETH] and held == {"BTC": 0.0, "ETH": 0.0} and ("hyperliquid", "BTCUSDT") in zeroed and not errors and not parked,
+          f"closed by the user during the wait ({kind}, {n}): not opened again, the book goes with it", (ok, got, held, errors, zeroed))
+    ok, got, held = netted_run(user=0.02, **{kind: limited(n)})
+    check(got == [("BTC", "sell", 0.03, False), ETH] and held["BTC"] == -0.06, f"part of it closed by the user ({kind}, {n}): no more than what is there",
+          (ok, got, held, errors))
+    ok, got, held = netted_run(user=0.08, **{kind: limited(n)})
+    check(("BTC", "sell", 0.05, False) not in got and held["BTC"] >= 0, f"turned to the bot's side by the user ({kind}, {n}): no plain order", (ok, got, held, errors))
+ok, got, held = netted_run(user=-0.05, l2Book=limited(1))
+check(ok and got == [RESTORE, ETH] and held["BTC"] == -0.15 and not errors, "added to by the user: the bot's share only", (ok, got, held, errors))
+for e, what in ((urllib.error.HTTPError("u", 500, "x", {}, None), "HTTP 500"), (TimeoutError("t"), "a timeout"), (ValueError("bad json"), "bad JSON")):
+    for kind in ("meta", "l2Book"):
+        ok, got, held = netted_run(user=0.05, clearinghouseState=[None] * READS + [e], **{kind: limited(1)})
+        check(not ok and got == [ETH] and [x[0] for x in errors] == ["BTCUSDT"] and errors[0][2].startswith(ROW) and not parked
+              and ("hyperliquid", "BTCUSDT") not in zeroed, f"the account cannot be read after the wait on {kind} ({what}): not sent, one row, the book stays",
+              (ok, got, held, errors, zeroed, parked))
+ok, got, held = netted_run(user=0.05, l2Book=limited(1), clearinghouseState=[None] * READS + limited(1))
+check(ok and got == [ETH] and naps == [10, 10] and not errors, "that read over the limit too: waited out in the same 60 s, then not sent", (ok, got, naps, errors))
+ok, got, held = netted_run(user=0.05, order=limited(1), l2Book=[None] + limited(1))
+check(ok and got == [RESTORE, ETH] and held["BTC"] == 0.0 and naps == [10] and not errors and not parked,
+      "429 on the send, proven not taken, then on the new price, closed by the user in that wait: not sent again", (ok, got, held, naps, errors, parked))
+for kind in ("meta", "l2Book"):
+    ok, got, held = netted_run(look=resume, **{kind: limited(1)})
+    check(not ok and not got and naps == [10] and errors and all(map(resumed_row, errors)), f"啟動下單 while that wait is on ({kind}): nothing is sent",
+          (ok, got, naps, errors))
 
 restarted()
 ok = real_run("hyperliquid", restarted=True, l2Book=limited(2))

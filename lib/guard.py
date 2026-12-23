@@ -640,16 +640,43 @@ def halt_info():
         return {"reason": "HALT file present but unreadable"}
 
 
+UNEXPLAINED_MAX = 5
+
+
+def _still_to_check(path):
+    """{"unexplained": [...]} of the HALT about to be rewritten, {} with none: the orders the user has yet to check
+    outlive a new reason. Its own `park_mismatch` becomes one of them, under that pause's time and words (annotate_halt's
+    shape): left as it is, the pages would read the new pause as the mismatch. Never raises: an old file that cannot be
+    read must not keep the machine from halting."""
+    try:
+        old = load_json(path)
+        rows = [r for r in old["unexplained"] if isinstance(r, dict)] if isinstance(old.get("unexplained"), list) else []
+        was = old.get("park_mismatch")
+        if isinstance(was, dict) and was.get("park_id") and was["park_id"] not in [r.get("park_id") for r in rows]:
+            try:
+                at = datetime.fromisoformat(old["ts"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                at = None
+            rows.insert(0, {**was, "at": at, "reason": str(old.get("reason") or "")[:200]})
+        return {"unexplained": rows[-UNEXPLAINED_MAX:]} if rows else {}
+    except Exception:
+        return {}
+
+
 def trip_halt(reason, source, **extra):
     """Set the kill switch. source: who tripped it — 'user' / 'healthcheck' /
     a strategy name. `extra`: more fields for the pages (lib/account_bitget's
-    `mismatch`), carried as is by runtime portfolio_reporter.halt_state. The
+    `mismatch`), carried as is by runtime portfolio_reporter.halt_state. A HALT
+    already on is always replaced (close-and-unbind lifts only the HALT it wrote
+    itself: the user's 暫停 over it must be another one), but the orders it says
+    are still to be checked stay (_still_to_check; `extra` wins). The
     in-memory flag is set FIRST so this process is
     halted even if the file write below fails (full disk); the write failure
     still propagates so callers know the halt did not persist machine-wide."""
     global _halt_flag
     _halt_flag = True
     path = halt_file()
+    extra = {**_still_to_check(path), **extra}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -660,11 +687,8 @@ def trip_halt(reason, source, **extra):
           **({"fields": sorted(extra)} if extra else {}))   # what the HALT carried (lib/halt_release reads it)
 
 
-UNEXPLAINED_MAX = 5
-
-
 def annotate_halt(item):
-    """Add `item` ({park_id, venue, symbol, at, reason}) to the HALT already on, under `unexplained` —
+    """Add `item` ({park_id, venue, symbol, at, reason, account?}) to the HALT already on, under `unexplained` —
     ts, reason and source untouched: whoever set it (the user's stop) keeps it, and the platform raises a
     halt P1 per new park_id from this list (api agent_overview). One entry per park_id, the newest
     UNEXPLAINED_MAX kept. Never creates a HALT; False when there is none or it cannot be rewritten."""

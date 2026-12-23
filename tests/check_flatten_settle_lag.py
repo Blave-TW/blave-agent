@@ -110,12 +110,12 @@ t("_flatten:每家先 _wait_snapshot_settled 才讀部位;沒跟上 → 記一�
   body.index("_wait_snapshot_settled(vid, acct, wait_s=") < body.index("acct.get_positions(env")
   and "except _SnapshotLag as e:" in body and body.index("except _SnapshotLag as e:") < body.index("except Exception as e:\n            logging.error(f\"[{vid}] get_positions failed"))
 lag_blk = body[body.index("except _SnapshotLag as e:"):body.index("except Exception as e:\n            logging.error(f\"[{vid}] get_positions failed")]
-t("…那一列講清楚為什麼沒平(還沒讀到最新的部位)、一分鐘後再按,整輪算有錯、不清帳本", "還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」" in lag_blk and "errors += 1" in lag_blk and "sweep_ok = False" in lag_blk and "continue" in lag_blk)
+t("…那一列講清楚為什麼沒平(還沒讀到最新的部位)、到券商 app 看過委託再平,整輪算有錯、不清帳本", "還沒讀到最新的部位，這次沒有平倉。到券商 app 看過委託再平。" in lag_blk and "errors += 1" in lag_blk and "sweep_ok = False" in lag_blk and "continue" in lag_blk)
 t("…那一列帶 kind manual_close_required(P1,notifications canon)、symbols 是這家帳本的 key、reason snapshot_lag;這家帳本的 key 進 unclosed",
   '{"kind": "manual_close_required", "symbols": keys, "reason": "snapshot_lag"}' in lag_blk and 'keys = ",".join(sorted(ledger)) if ledger else ""' in lag_blk
   and "unclosed |= set(ledger)" in lag_blk)
 import re  # noqa: E402
-msg = re.search(r'"close-all: 還沒讀到[\s\S]*?check orders at the broker\."', lag_blk)
+msg = re.search(r'"close-all: 還沒讀到[\s\S]*?before closing there\."', lag_blk)
 t("…給用戶看的字中英都有、沒有 epoch 原始數字(數字只在 log)", bool(msg) and "not closed: the latest positions have not been read yet" in msg.group(0) and not re.search(r"\d{6,}|\{e\}", msg.group(0)), msg and msg.group(0)[:80])
 t("…整列存得下(存檔切 200 字)", bool(msg) and len("".join(re.findall(r'"([^"]*)"', msg.group(0)))) <= 200)
 a0 = Acct([now - 5])

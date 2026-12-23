@@ -1004,7 +1004,10 @@ def _cmd_account_rename(args):
 
 def _cmd_halt(args):
     """args.account: that account's pause only (multi-account machine). On a machine with one account
-    its pause is the machine's: state/HALT, as without it."""
+    its pause is the machine's: state/HALT, as without it. An automatic pause already on stays as written — its
+    reason, ts and what the user has to check (`mismatch`, park_mismatch, unexplained; as _close_all) — with this
+    press added; one the user's own press wrote is replaced: a close-and-unbind lifts the HALT it wrote itself,
+    and this pause must outlive that (_lift_own_halt)."""
     from lib.guard import trip_halt
 
     if "account" in args:
@@ -1014,9 +1017,10 @@ def _cmd_halt(args):
             return _cmd_account_halt(acct, args.get("reason") or "user request")
         if multi is None:   # cannot tell whose it is: a stop never fails — the whole machine stops
             _log(f"halt {acct}: .env unreadable — the whole machine is paused instead")
-            if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
-                _mark_halt_press(already_halted=True)   # paused already: kept as written (as _close_all)
-                return "halted"
+    if _machine_halt().get("source") not in (None, "web") and _mark_halt_press(already_halted=True):
+        _guard_audit("pause_pressed", source="web", reason=args.get("reason") or "user request")
+        return "halted"
+    # not paused, unreadable, or started again in between: the stop still lands
     trip_halt(args.get("reason") or "user request", "web")
     return "halted"
 
@@ -5009,9 +5013,18 @@ _PARK_FILES = ("president_pending_sent.json", "capital_pending_sent.json", "sino
 
 def _pending_sent_roots():
     """Roots with 統一 / 群益 / 永豐 lots parked unclaimed (each broker's park file and its side
-    file, the rows a refused save left out of it — lib/president_vault.park_side);
-    None = any of the files is there but unreadable."""
-    roots = set()
+    file, the rows a refused save left out of it — lib/president_vault.park_side), each with whether
+    only 啟動下單 ends it (`rest`: what a close booked in part lacks, manager/reconciler._book_seen);
+    None = any of the files is there but unreadable, or a send is still to be put back into one
+    (lib/president_vault.unparked_files)."""
+    roots = {}
+    try:
+        if any(n.endswith(".unparked") for n in os.listdir(WORKSPACE_STATE)):
+            return None
+    except FileNotFoundError:
+        return roots
+    except OSError:
+        return None
     for name in [f + side for f in _PARK_FILES for side in ("", ".unsaved")]:
         try:
             rows = atomic_file.load_json(os.path.join(WORKSPACE_STATE, name), encoding="utf-8")
@@ -5022,7 +5035,9 @@ def _pending_sent_roots():
         if not isinstance(rows, dict):
             return None
         # a side-file entry with no root is a settled mark, not a parked row
-        roots |= {r["root"] for r in rows.values() if isinstance(r, dict) and r.get("root")}
+        for r in rows.values():
+            if isinstance(r, dict) and r.get("root"):
+                roots[r["root"]] = roots.get(r["root"], True) and r.get("rest") is True
     return roots
 
 
@@ -5245,7 +5260,10 @@ def _contracts_for_save(args, clean, prev_amounts, cfg):
                              "請等它進場後再換")
     parked = _pending_sent_roots()
     for k in sorted(rolling):
-        if parked is None or keys_of(k) & parked:
+        hit = None if parked is None else [parked[r] for r in keys_of(k) if r in parked]
+        if hit and all(hit):
+            raise ValueError(f"CONTRACT_HALTED: 「{k}」的合約有平倉只成交一部分，下單已停止。先啟動下單再換")
+        if hit is None or hit:
             raise ValueError(f"CONTRACT_PARKED: 「{k}」的合約還有券商未回報成交的委託,"
                              "請等對帳確認後再換")
     return out
@@ -7846,19 +7864,23 @@ def _close_all(label, argv=(), out=None):
 
 
 def _mark_halt_press(**fields):
-    """Add this close_all press's fields (close_id / already_halted) to the HALT on, nothing else
-    rewritten. Never creates a HALT; best effort, as _mark_halt_closing."""
+    """Add this press's fields (close_id / already_halted) to the HALT on, nothing else
+    rewritten. Never creates a HALT; best effort, as _mark_halt_closing. True when a HALT carries them."""
     path = os.path.join(WORKSPACE_STATE, "HALT")
     try:
         info = atomic_file.load_json(path)
-        if not isinstance(info, dict) or all(info.get(k) == v for k, v in fields.items()):
-            return
+        if not isinstance(info, dict):
+            return False
+        if all(info.get(k) == v for k, v in fields.items()):
+            return True
         info.update(fields)
         if os.path.exists(path):  # a resume in between removed it: never re-create the HALT
             with atomic_file.replacing(path) as f:
                 json.dump(info, f)
+            return True
     except (OSError, ValueError) as e:
-        _log(f"close_all: HALT press mark failed: {type(e).__name__}: {e}")
+        _log(f"HALT press mark failed: {type(e).__name__}: {e}")
+    return False
 
 
 # close_all acks that mean a flatten is working (the shell's daemon.closeAllStarted reads the same)

@@ -622,5 +622,23 @@ check(_seen[0] == [dict(_u, reason=_u["reason"][:200])]
       and [r["park_id"] for r in _seen[1]] == ["p2", "p3", "p4", "p5", "p6"] and _seen[2:] == ["absent", "absent"],
       f"F9 halt_state carries unexplained parks with a park_id, newest 5, reason ≤ 200 ({_seen[1:]})")
 
+# 對帳器自己掛的暫停帶著對不上的那筆(park_mismatch):整台與單一帳戶的 HALT 都帶出,形狀不對的不帶,截長
+_ap = os.path.join(pr.WORKSPACE_STATE, "accounts", "capital__a3", "HALT")
+os.makedirs(os.path.dirname(_ap), exist_ok=True)
+_had = open(_hp).read() if os.path.exists(_hp) else None
+_p = {"park_id": "capital:TMF@1.5", "venue": "capital", "symbol": "TMF"}
+_seen = []
+for _v in (_p, {**_p, "account": "capital__a3", "x": 1}, {**_p, "symbol": 5, "park_id": "p" * 99}, {"venue": "", "symbol": "TMF"}, "junk", None):
+    for _path in (_hp, _ap):
+        open(_path, "w").write(json.dumps({"reason": "x", "source": "reconciler", "park_mismatch": _v}))
+    _seen.append((pr.halt_state(hb=1, last={}).get("park_mismatch", "absent"), pr._account_halt("capital__a3", True).get("park_mismatch", "absent")))
+os.remove(_ap)
+if _had is None:
+    os.remove(_hp)
+else:
+    open(_hp, "w").write(_had)
+check([a for a, _b in _seen] == [_p, {**_p, "account": "capital__a3"}, {**_p, "symbol": None, "park_id": "p" * 80}] + ["absent"] * 3
+      and all(a == b for a, b in _seen), f"F10 halt_state and an account's halt carry park_mismatch ({_seen})")
+
 print(f"\ncheck_halt_freeze: {red} FAILED" if red else "\ncheck_halt_freeze: all ok")
 sys.exit(1 if red else 0)

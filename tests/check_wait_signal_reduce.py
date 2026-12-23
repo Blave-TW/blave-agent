@@ -1030,6 +1030,67 @@ for self_ledger in (True, False):
     calls = v.round()
     check(halted == [] and calls == [], f"{tag} amount lowered under HALT: not chased after it clears ({halted}, {calls})")
 
+    # who waits cannot be read (audit fix-028-hand-close-ledger-seed C1): nothing is opened, closes go out
+    LOAD = portfolio.load_json
+
+    def locked(path, **kw):
+        if path == portfolio._SIGNAL_GATE_PATH:
+            raise PermissionError(13, "locked")
+        return LOAD(path, **kw)
+
+    for how in ("locked", "broken", "a list"):
+        v = run(one("s", 1.0), {"s": 1.0}, {}, self_ledger)
+        v.round()
+        if how == "locked":
+            portfolio.load_json = locked
+        else:
+            open("state/signal_gate.json", "w").write("{" if how == "broken" else "[]")
+        before = [open(f"state/{n}").read() for n in ("signal_gate.json", "signal_gate_books.json", "signal_gate_amounts.json") if os.path.exists(f"state/{n}")]
+        calls = v.round() + v.round()
+        after = [open(f"state/{n}").read() for n in ("signal_gate.json", "signal_gate_books.json", "signal_gate_amounts.json") if os.path.exists(f"state/{n}")]
+        check(calls == [] and before == after, f"{tag} signal_gate.json {how}: the waiting strategy is not bought, the wait's files stay as they are ({calls}, {before == after})")
+        v.held[B] = 1500.0
+        if v.book is not None:
+            v.book[B] = 1500.0
+        # held 1500 against a target of 1000 is no order while it waits: once sold it is not bought back. At most
+        # _GATE_UNREAD_MAX_S, for a stop may be among what is held; the entries until it reads
+        ahead, clock = [0], time.time
+        portfolio.time.time = lambda: clock() + ahead[0]
+        calls = v.round()
+        ahead[0] = portfolio._GATE_UNREAD_MAX_S - 10
+        calls += v.round()
+        check(calls == [], f"{tag} …{how}: no close either, up to {portfolio._GATE_UNREAD_MAX_S} s ({calls})")
+        ahead[0] = portfolio._GATE_UNREAD_MAX_S + 10
+        calls = v.round()
+        check(calls == [(B, -500.0, True)], f"{tag} …{how}: past it a close goes out ({calls})")
+        v.held[B] = 500.0
+        if v.book is not None:
+            v.book[B] = 500.0
+        calls = v.round()
+        said = [(r["symbol"], r["error"][:4], r.get("released")) for r in json.load(open("manager/order_errors.json")) if r.get("kind") == "signal_gate_unread"]
+        portfolio.time.time, portfolio.load_json = clock, LOAD
+        check(calls == [], f"{tag} …{how}: …an entry does not ({calls})")
+        check(said == [("*", "新倉先停", None)], f"{tag} …{how}: one row for the account once closes go ({said})")
+    # one round: the waiting strategy's reduce never goes, another strategy's exit goes with the next round
+    v = run({"s": (1.0, {}), "n": (0, {"symbol": "ETHUSDT"})}, {"s": 1.0}, {B: 1500.0, "ETHUSDT": 700.0}, self_ledger)
+    portfolio.load_json = locked
+    seen = [v.round()]
+    portfolio.load_json = LOAD
+    seen += [v.round(), v.round()]
+    check(seen == [[], [("ETHUSDT", -700.0, True)], []], f"{tag} signal_gate.json locked for one round: nothing in it, then the exit of the one that does not wait ({seen})")
+    portfolio.load_json = locked
+    v.round()
+    first = portfolio._signal_gate_unread
+    portfolio.load_json = LOAD
+    v.round()
+    check(first and portfolio._signal_gate_unread is None, f"{tag} …the wait is counted from each time it stops reading")
+    v = run(one("s", 1.0), {"s": 1.0}, {}, self_ledger)
+    open("state/signal_gate.json", "w").write('{"s": "x", "gone": "y"}')
+    calls = v.round()
+    check(calls == [] and gate_file() == {"s": 1.0, "gone": None}, f"{tag} one value is not a number: that strategy still waits, from the signal of now ({calls}, {gate_file()})")
+    sig("s", -1.0)
+    check(v.round() == [(B, -1000.0, False)] and "s" not in gate_file(), f"{tag} …and trades at its next new signal")
+
 # old snapshots' readers only know `gated`: a held row stays gated, a reducing row does not
 row = {"side": "short", "size": 500.0}
 check(portfolio._wait_reduces(row, {"side": "short", "size": 600.0}) is True, "short 500 vs 600: reduces")

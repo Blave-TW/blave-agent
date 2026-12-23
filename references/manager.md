@@ -126,7 +126,7 @@ A good read ends the outage. `CapitalCacheLagError` (capital's Read-Your-Writes 
 
 **Account guard** (what "halt on any failure" used to protect): an empty positions read after the key moved to another account makes `reconcile()` re-buy the whole target. So at three moments — reconciler start (the web's start-trading button restarts it), the first good read after any failed read, and any change of the venue credentials in `.env` (compared as an in-memory hash, never stored) — the read must pass before anything trades that round: (a) previous actual (`manager/last_reconcile.json`) non-empty AND current target non-empty AND this read empty → HALT; (b) every crypto venue: the exchange account id differs from the one the bot's book was built on → that venue's book is reset first, then HALT (paper: the reset only — a paper rebind is always the user's own act); an id that cannot be read after a key change, with the bot's book open there → HALT and hold (see *Which account a book belongs to* under self_ledger). A trip is stored as `pending` in `state/venue_account.json` and the reconciler places nothing — reduce legs included — while HALT stands; clearing HALT resumes, and never brings an old account's book back. The reconciler never clears a HALT; only the user resumes.
 
-**「等新訊號」 (`resume_wait`, `state/signal_gate.json`):** a waiting strategy's key gets no catch-up order. The gate lifts for good when the signal changes direction (0 included). Until then only reduces go out, never an add or a flip, judged on the book the round diffs against: a gated strategy that shrank since the start — its signal at least 10% under the value recorded at the start (`WAIT_REDUCE_MIN_SHRINK`; compared with the start, not the last round), or its amount lowered below the amount at the start (`state/signal_gate_amounts.json`) — reduces the key toward the target and the gate stays; more exposure than at the start (signal or amount) waits and holds the key. The reduce is kept per waiting strategy (`state/signal_gate_books.json`): each one may release its own shrink since its start (start amount × recorded signal → amount × signal now), less what was already released for it; the key's cap is the sum. What filled is booked to the strategies with room left (this round's own fills at once; a later fall of the book too, a growth never), so a shrink released once never goes out again, whatever the book or the other members do. When a strategy's start is re-recorded (its amount at a new reconciler process or under HALT, its signal at another 啟動，等新訊號), its part held stays: only its shrink after that is released, and a shrink it had not released by then counts as used (Wei 12-06); the other strategies keep theirs. A release that fills late (async, a late fill) is still booked to its strategy even if that strategy is back within 10% or reads NaN by then. If several waiting strategies have a release still out, each counts a late fill as its own — sells less, never twice. Any fall of the book that is not this round's own fill (a late or async fill, a hand cut) is booked once in total to this round's room, whether or not its order went out; each strategy that still has an earlier release out also books the fall less what it already took through this round's room, up to that earlier release. Known limit: the snapshot written in the round that released does not yet count that round's own fill, so the save dialog opened before the next round may show that reduce again; the next round does not send it. Known limits, both only ever selling less: in account-read mode a cut the user makes by hand is booked as released to the waiting strategies that still had room this round (once in total, shared among them), and each strategy with an earlier release still out books it again for itself; and a release that fills late can be booked to another waiting strategy whose room was held this round, which then sells less until the key stops waiting. Known limit (account-read mode only, `self_ledger: false`): the book there is quantity × mark price, so a price drop is booked as released and never given back — a strategy may then release less than its shrink. If the file is unreadable it is kept as `signal_gate_books.json.corrupt-<time>` (each one kept) and every key waiting then releases nothing more until it stops waiting; if it cannot be read for a moment (locked) that round releases nothing and the record stays; a malformed entry does that to its own key only. To recover such a key now, press 啟動並補齊部位 (it stops waiting and trades to the target); the next 啟動，等新訊號 starts it clean: another strategy's own reduce on a waiting key is NOT released, and another waiting strategy's surplus (an amount lowered while stopped) is not chased; a key whose gated strategies have not shrunk holds as is, whatever the others do. The start amounts start over in a new reconciler process (啟動下單 restarts it) and under HALT, so an amount changed while stopped is never chased. Anything else holding the key holds it as is (a NaN signal, an unrouted member, a Type C gate, a first-signal wait). Log: `signal-gated (waiting for a new signal)` names held keys, `its signal shrank — reduces` the reducing ones. The snapshot's target row carries `wait_reduce: true`; a waiting contributor carries `wait_position` and `wait_amount` (its start). On a machine with several exchange accounts the amounts save can start the wait too (`amounts {allocations, wait_account}`): only what that save raises on that account waits, in the account's own `state/accounts/<id>/signal_gate.json`; the other accounts trade the save at once.
+**「等新訊號」 (`resume_wait`, `state/signal_gate.json`):** a waiting strategy's key gets no catch-up order. A file that is there but cannot be read does not say who waits: the reconciler sends nothing for the account, and after 120 s of it closes only (a stop may be among them), entries still held until it reads (audit `signal_gate_unreadable`; once closes go, one row in `manager/order_errors.json`, kind `signal_gate_unread`); either start button writes it again. 全部平倉 and `close_symbol.py` do not read it. The gate lifts for good when the signal changes direction (0 included). Until then only reduces go out, never an add or a flip, judged on the book the round diffs against: a gated strategy that shrank since the start — its signal at least 10% under the value recorded at the start (`WAIT_REDUCE_MIN_SHRINK`; compared with the start, not the last round), or its amount lowered below the amount at the start (`state/signal_gate_amounts.json`) — reduces the key toward the target and the gate stays; more exposure than at the start (signal or amount) waits and holds the key. The reduce is kept per waiting strategy (`state/signal_gate_books.json`): each one may release its own shrink since its start (start amount × recorded signal → amount × signal now), less what was already released for it; the key's cap is the sum. What filled is booked to the strategies with room left (this round's own fills at once; a later fall of the book too, a growth never), so a shrink released once never goes out again, whatever the book or the other members do. When a strategy's start is re-recorded (its amount at a new reconciler process or under HALT, its signal at another 啟動，等新訊號), its part held stays: only its shrink after that is released, and a shrink it had not released by then counts as used (Wei 12-06); the other strategies keep theirs. A release that fills late (async, a late fill) is still booked to its strategy even if that strategy is back within 10% or reads NaN by then. If several waiting strategies have a release still out, each counts a late fill as its own — sells less, never twice. Any fall of the book that is not this round's own fill (a late or async fill, a hand cut) is booked once in total to this round's room, whether or not its order went out; each strategy that still has an earlier release out also books the fall less what it already took through this round's room, up to that earlier release. Known limit: the snapshot written in the round that released does not yet count that round's own fill, so the save dialog opened before the next round may show that reduce again; the next round does not send it. Known limits, both only ever selling less: in account-read mode a cut the user makes by hand is booked as released to the waiting strategies that still had room this round (once in total, shared among them), and each strategy with an earlier release still out books it again for itself; and a release that fills late can be booked to another waiting strategy whose room was held this round, which then sells less until the key stops waiting. Known limit (account-read mode only, `self_ledger: false`): the book there is quantity × mark price, so a price drop is booked as released and never given back — a strategy may then release less than its shrink. If the file is unreadable it is kept as `signal_gate_books.json.corrupt-<time>` (each one kept) and every key waiting then releases nothing more until it stops waiting; if it cannot be read for a moment (locked) that round releases nothing and the record stays; a malformed entry does that to its own key only. To recover such a key now, press 啟動並補齊部位 (it stops waiting and trades to the target); the next 啟動，等新訊號 starts it clean: another strategy's own reduce on a waiting key is NOT released, and another waiting strategy's surplus (an amount lowered while stopped) is not chased; a key whose gated strategies have not shrunk holds as is, whatever the others do. The start amounts start over in a new reconciler process (啟動下單 restarts it) and under HALT, so an amount changed while stopped is never chased. Anything else holding the key holds it as is (a NaN signal, an unrouted member, a Type C gate, a first-signal wait, a member whose state.json or amount cannot be read). Log: `signal-gated (waiting for a new signal)` names held keys, `its signal shrank — reduces` the reducing ones. The snapshot's target row carries `wait_reduce: true`; a waiting contributor carries `wait_position` and `wait_amount` (its start). On a machine with several exchange accounts the amounts save can start the wait too (`amounts {allocations, wait_account}`): only what that save raises on that account waits, in the account's own `state/accounts/<id>/signal_gate.json`; the other accounts trade the save at once.
 
 **A rejected order is not re-sent every round** (`lib/portfolio._RejectBackoff`, `state/execution/reject_backoff.json`). Keyed by exchange + symbol + leg (entry / reduce) + reason (digits ignored). An entry leg the venue refused waits 5 min, 15 min, 1 h, then 6 h each time; while it waits its `manager/order_errors.json` row carries `next_retry_at` (epoch seconds) and the log says `held — rejected for the same reason`. A reason without an `[order_reject:<kind>]` token is sent 3 rounds in a row before the wait starts. Reduce / close legs, `key_permission` and `market_closed` never wait. An exception with a true `no_backoff` (Hyperliquid in an account mode Blave does not trade: the user changes it back there) waits 4 min each time, from the first, and never longer. The wait ends at once when the user saves order settings, presses 啟動下單 (any round under HALT), binds a new key (`.env` rewritten) or switches exchange, when the target turns around or the leg is no longer wanted, and when the leg goes through; a new reason starts at step one. The user is told only once a key has failed 3 times in a row, once more 24 h after that (how long, how many times; both rows carry `since` and `count`, the second `reminder`), then not again until the reason changes or the leg goes through. An entry leg counts per reason; a reduce / close leg counts every failure whatever the reason and is told once per reason not told yet. The one market order TWAP sends for its remainder (slices under the venue minimum) is counted here too, by the next round; a TWAP whose slices all fail is recorded every time (`no slices filled`). At most 5 notices go out per 5 minutes (the file keeps 5 rows; silent rows are dropped first) — the rest are told at their next failure. Rows written before the notice carry `silent`. The count survives a restart; a key with no failure for 24 h is forgotten and counts from zero. An entry in the file with a value that cannot be (a retry time beyond 6 h, a time in the future) is dropped and the leg sent. When a user asks why an order is not being retried, read `next_retry_at` and the reason; if they want it sent now, saving the order settings does that.
 
@@ -205,7 +205,7 @@ start, on every credentials change, and in close-all before it sells anything:
   flag (an older page) the book is kept. Binding another venue over it never
   empties it, flag or not: seed `venue_reset`, its
   `venue_account` and migration `pending` dropped, its parked unconfirmed
-  orders released, 統一/群益/永豐 `*_pending_sent.json` and its `.unsaved` side file deleted, and the last
+  orders released, 統一/群益/永豐 `*_pending_sent.json` with its `.unsaved`, `.filled` and `.unparked` files deleted, and the last
   snapshot (`manager/last_reconcile.json`) removed. Whatever stays on the
   account is the user's — bound back, even to the same account, those
   positions are manual and a strategy may open its own on top. Other venues'
@@ -335,6 +335,18 @@ the machine migrates. What was adopted is one `ledger_baseline` line in
 `state/audit.jsonl` — show it when the user asks what the bot considers its
 own. If the user says the split is wrong, reseed by hand (below).
 
+**One seed file, every account's baseline.** `manager/ledger_seed.json` is shared by the
+machine's exchange accounts; writing one account's baseline replaces that account's rows only.
+`account_seeded_at` `{account: ts}` is where such an account's book starts; an account not in it
+starts at `seeded_at`. A machine with one account has `seeded_at` only. If the file is lost or does
+not parse, the first account to run sets it aside as `ledger_seed.json.corrupt`, writes its own
+baseline and lists the other accounts that ever filled in `awaiting_baseline`: each takes its own (it
+adopts what it holds, never buys it again) and leaves the list; until then its book is not read at
+all and close-all says so. A venue bound beside that no reconciler runs for stays on it until
+`manager/seed_ledger.py --account <id>`. An account that never filled has nothing of the bot's: it starts at zero. A file that is only locked is never replaced: the
+round sends nothing and reads it again; after 10 minutes one order error says so (check the file's
+owner and permissions — never delete the file).
+
 **A member without its first signal.** A funded, routed strategy in `amounts` with no
 `state.json` yet (it just joined — the runtime moved its old one to `state.json.prejoin` — or
 it has never computed) leaves what it replaces on the book until it writes one: swapping a
@@ -390,7 +402,7 @@ expected bar is still missing, counts as just failed; an intraday 台指期 stra
 past `TARGET_STALE_FLOOR_S` of session time whatever its `INTERVAL`. One error at the start of a closed market or a late bar stops counting after the recency
 window; the one case left by design is a single error while the next bar is still missing on a
 target already past the age limit (after a long holiday), held for at most that window. Type B is
-not judged. In the round a key's member goes stale, its share is fixed at what the book holds
+not judged by age (an unreadable state.json is, whatever the type — next paragraph). In the round a key's member goes stale, its share is fixed at what the book holds
 beyond the other members' targets of the PREVIOUS round (`state/stale_share.json`, kept across
 restarts); after that the share only shrinks — toward the member's own target, and toward the
 whole key's book when that is smaller (a hand close, a partial fill, a mark drop) — and never
@@ -413,6 +425,8 @@ lift it). Fix the failing run (its `strategy_failed` alert carries the error), o
 old data — wait for the bars to come in (`bar_stale` / `data_gap_exposed` say they are late) — never
 hand-write a `state.json` to make it trade.
 
+**A member whose `state.json` or amount cannot be read is held the same way** (`lib/portfolio._unreadable_members`). Unreadable: the file cannot be read after the retry, does not parse, is empty, is not an object, or has a field of the wrong type (`symbol` not text, `position` or a Type C weight not a number; a NaN `position` stays a NaN signal, a missing `symbol` stays skipped). Or its amount (in an account's process, its `allocations` cell) is not a number ≥ 0 — it is never read as 0; but with such an amount and a readable flat signal (position 0, every weight 0) the target is 0 whatever the amount, so it closes. Such a funded, routed member keeps the share it had, whatever its type and whatever the file's age: on every key it contributed to in the previous snapshot it contributes that same value, marked stale, so its share only shrinks and the other members on the key trade. A key only its SYMBOL / UNIVERSE / backtest preview or its open contract rollover names holds what the book has there beyond the others' targets this round (same side, at most the book). Its contract rollover never finishes while it is unreadable: the old contract is not closed, the new one not entered. With a previous snapshot that gives it no share and no other key, it is skipped (logged). Before the baseline is written, the baseline's own wait decides its coins (see the migration above), no HALT. With no previous snapshot (a new install, an unreadable `manager/last_reconcile.json`) and no key to go by, where it holds cannot be told: on a book that has its baseline (or in account-read mode) the reconciler HALTs (the account's own HALT on a machine with several accounts) with a reason naming the strategy — never over a HALT already on — and the snapshot carries `unreadable_unplaced`, so the rounds after HALT again until the file is fixed. Unfunded (amount 0, or not a member of this account): skipped with one log line, nothing held, nothing told; at amount 0 its position closes as ever. Unrouted: the unrouted hold, as before. The snapshot row carries `stale_target`, `stale_held` and `state_unreadable: [strategy]` or `amount_unreadable: [strategy]`; its contributor row `unreadable: "state"` / `"amount"`. The `target_stale` event (P2) goes out once it has stayed unreadable `STATE_UNREADABLE_NOTIFY_ROUNDS` (3) rounds in a row and at least a minute since it first read unreadable (`STATE_UNREADABLE_NOTIFY_S`) — a file locked for a moment is not news; audit `target_stale` carries `cause: state_unreadable` / `amount_unreadable`, and `target_fresh` `why: readable` follows when it reads again. It lifts in the first round the file reads again, and that round follows the signal it reads. The live tick mends a file that does not parse, is empty or is not an object: `lib.execute.load_state` reads it as none, so the tick computes this bar's signal and writes it back. A field of the wrong type is mended the same way. Should the tick still not mend it, the agent fixes or deletes that `state.json` — the member then waits for its first signal like a new one (at most `FIRST_SIGNAL_WAIT_MAX_S`, 2 h) and is reconciled without it after that. Never hand-write one.
+
 **A spot row without a quantity** (a seed from before quantities, a fill with
 no `executed_qty`) is written off the first time the reconciler builds the
 book: one order error saying so, one `ledger_writeoff` audit line, the coins
@@ -427,8 +441,13 @@ blocks the next entry and is never sold.
    fresh-start seed below treats everything on the account as the USER's; a
    live bot position at seed time becomes the user's, and the bot then
    re-buys its full target ON TOP of it — doubled exposure.
-2. `python3 manager/seed_ledger.py` — ONE TIME, default (fresh-start) mode:
-   the bot's book starts at ZERO and everything currently on the account is
+2. `python3 manager/seed_ledger.py` — ONE TIME, default (fresh-start) mode.
+   On a machine with several exchange accounts add `--account <id>` (the ids in
+   `manager/accounts.json`; without it the script refuses): only that account's
+   book is replaced, the others keep theirs. A seed file that cannot be read is
+   never written over — the script refuses; the reconciler replaces a broken one
+   within two rounds, run it again then.
+   The bot's book starts at ZERO and everything currently on the account is
    the user's. This is the correct mode for the feature's target user (holds
    manual positions, wants the bot to leave them alone).
    `--absorb` (adopt the account's current positions as bot-owned) is ONLY
@@ -600,7 +619,56 @@ fill could silently go missing from the book now fail loud instead:
   reap_dead_inflight`, wired in `manager/reconciler.py` startup) instead of
   silently re-buying fills the log never received;
 - a failed `manager/orders.jsonl` append under `self_ledger` trips HALT (the
-  file IS the book there; in account-read mode it stays best-effort);
+  file IS the book there; in account-read mode it stays best-effort). A write that stopped
+  halfway is taken back; a tail left without its newline is ended before the next line goes in;
+- a line of `manager/orders.jsonl` that cannot be read, since this account's baseline, may be a
+  fill the book misses: HALT, once per line and account (audit `order_log_unreadable`, the lines
+  answered in `state/order_log_bad_lines.json`, an added account's under `state/accounts/<id>/`).
+  The user compares the positions, then presses 啟動下單. Before anything is sent, the book takes the
+  missed fill from the account (audit `ledger_fill_restored`): what it holds, less what it held beside
+  the book before that order (`state/book_check.json`, noted every round). What cannot be told from the
+  user's own holds that symbol's entries, one row in `manager/order_errors.json` (audit
+  `entry_held_book_unclear`, the row's `kind` is `book_unclear`); closes of what the book has still go out. It ends when the signal exits, the account no longer
+  holds more than the book, or that symbol's book restarts. A signal that exits with lots still there: one row of
+  `kind: position_left_open` (a notice goes out) — Blave does not close them; the user closes what is not theirs. Never edit or delete the line. A fill the
+  failed append above took back whole is put right the same way. 全部平倉 pressed meanwhile puts the book
+  right first and closes that; a symbol whose own part cannot be told is not closed, one row says so.
+  Limits: when nothing was noted before that order (an update, over 6 h off) a missed exit is sent again
+  after the start; a fill put back forgets what it had netted into the user's opposite position;
+- a fill reported with a quantity that is not a finite number (NaN, inf, text) — from
+  `place_order`, a TWAP / chase / custom slice or its finish, `close_symbol`, `flatten` — is
+  never booked as read: the order is parked as manual (no ids to look it up by) and HALT is
+  tripped (the account's own on a machine with several), so its symbol stays held after
+  啟動下單 until `unconfirmed.resolve()` books what the user read off the venue. A parked
+  order read back with such a number stays parked; `resolve()`, `book_unconfirmed` and a late
+  fill refuse one. A fill price that is not a number is booked as no price (the amount sent,
+  or the mark). `orders.jsonl` takes no leg with a non-finite number — the append refuses it
+  like a failed write — and an order whose size is not a finite number is never sent (logged,
+  audit `order_size_not_finite`);
+- a 統一 / 群益 / 永豐 park file that cannot be read: entries wait until it reads, and a close waits for one sent before it
+  that may still fill, as it does for a parked one — 16 minutes after that send at most, or the open plus 20 s for one
+  sent before it (統一: only with the user's own lots in that contract). The reconciler goes by what the file held when it
+  last read and what it could not add since; after a restart, by the last order sent to that broker. Once the file reads,
+  the sends it could not take go back into it before anything else (`manager/reconciler._parked`), each once, and are
+  settled like any parked order. Until then each is a small file beside it (`<park file>.<sent>-<pid>.unparked`: that
+  order's number, send time, lots, contract, broker status and the lots the account held before it), so a restart puts
+  it back too, and one that close-all sent; while one is there the park record counts as unreadable. Close-all goes by
+  the same small files and the same 16 minutes (row `manual_close_required`, reason `queued` with `until`; before the
+  open `no_record`). Never delete, edit or move one. Before a second close goes, both read the account: one contract
+  month the book holds short by what the unreported close asked for, or by more, = it filled, and those lots are not sent
+  again; another month is the user's. Close-all compares the same way while the park file reads and the claim has not run
+  (no row, not a failure: the claim books them). Three claims in a row that do not get `<park file>.lock` = a park file that
+  does not read. The time of the last send not to be read either: when the park files and that marker were last written. That is
+  kept in `<park file>.filled` (contract, lots, send times), so a restart and close-all go by it whatever the user trades
+  there afterwards; once the park file reads, the claim books those lots by it and deletes it. One `close_seen_filled` row
+  per order, noted as said once the row is written, asks the user to check it and, if it did not fill, to close that many lots; it is released when the lots are booked.
+  Lots the user closed by hand in that number read the same. `.filled` refused by the disk: this process remembers and
+  tries again each round, any other goes by the account alone (short by that much or more). An account that cannot be read, or
+  a send with no account read before it, leaves it as before: the close goes. Gaps, all with the user's own lots in the same
+  month: that one; `.filled` refused, then a restart after the user bought there or traded a second month; and a small file
+  that could not be written either (a full disk) with a restart before the park file reads (an entry that filled is bought
+  again). The row in
+  `manager/order_errors.json` asks the user to check the order at the broker;
 - a 統一 / 群益 / 永豐 send whose park record (`state/*_pending_sent.json`) cannot be saved: the row
   goes to the park file's side file (`<park file>.unsaved`) and HALT is tripped; a restart reads it
   back, and the next save the park file takes merges it in and removes the side file. Until the
@@ -665,6 +733,40 @@ a capital-routed leg's `signed_diff` and `executed_qty` are both LOTS (see
 count, and the hand-wired capital path places exactly the orders it did before
 the quantity book (pinned in `tests/check_self_ledger_qty.py`). Not yet live-tested on a capital account — verify on the first
 real capital `self_ledger` deployment.
+
+**A position the user closed by hand after a close-all that failed** cannot be seen as a short read when they hold
+their own of the same symbol (the account still holds as much as the book). When 全部平倉 leaves a swap or TW futures position
+open, what the account holds beside the book is noted (`state/hand_close.json` `watch.own`; a venue it could not read is
+noted at the first read under the pause). While trading stays paused, whatever the account loses on that side comes off
+the book, at most all of it (the account down to that amount): two reads at least 60 s apart, by the smaller loss of the
+two, a part at the same average cost (`lib/portfolio.settle_hand_closes`, audit `ledger_writeoff`, "closed by hand after a
+close-all …", `partial` and `left` on a part), and the report's `halt.book_changes` lists it for the start dialog. The user
+may have closed their own lots instead; that cannot be told apart, and the rule takes them as the bot's. A liquidation or a
+broker's forced close looks the same. The book is left alone when:
+- the account could not be read, or came back between the two reads;
+- it is spot, or an order of the bot's is still parked on the symbol;
+- the account held less than the book when the close failed (netted against the user's opposite position);
+- only a part is gone and the book is in more than one contract month, its month is a guess, or its entry netted into the
+  user's opposite position: which lots they were is not known;
+- a swap lost under 0.5% of the bot's quantity: some venues' sizes are worked out from the value.
+
+A file there but not to be read is never written over, and sends nothing for 2 minutes. Then the closes and stops of the
+symbols it did not have when it last read go again; entries, and every order of the symbols it had, wait until it reads (one
+row, kind `hand_close_unread`, with those `symbols` if any). That list is kept in `state/hand_close_last.json` with the time
+it stopped reading, so a restart neither forgets it nor starts the 2 minutes over. Not known which symbols it had — neither
+file reads, or it was written or a close-all ran since that read: nothing is sent, exits and stops included, and from the
+second round in a row one row says so (kind `order_records_unread`, the same for `state/order_unconfirmed.json`). Both come
+again every 2 hours (`hand_close_unread` without symbols once), released once it reads. 全部平倉 still closes nothing while
+it does not read. A broken one is set aside as
+`state/hand_close.json.corrupt-<time>` and nothing counts as noted (kind `hand_close_broken`, with something in the book):
+the book may then count lots the user already closed. You cannot correct one symbol's book: never edit the seed or reseed
+for it; have the user pause trading and write to info@blave.org. A correction that cannot be saved (disk full) holds
+every order of that symbol until it can.
+
+If trading starts before this is settled, that symbol sends nothing, adds included, until a read made after the start (2
+minutes at most; 15 once one read showed lots gone); two reads 5 s apart settle it then. 全部平倉 pressed again closes only
+what is left of the bot's. For a 群益 book whose month is a guess the user's own is noted by the reconciler's first read
+under the pause, not by 全部平倉.
 
 **Hand-wired reduce legs (群益, 統一) are capped at the account**
 (`lib/portfolio.py::hand_wired_reduce_cap`, inside `reconcile()` so a hand-edited reconciler
@@ -1026,7 +1128,8 @@ three is ignored. Rules:
   force and the lib on disk lacks the marker; a funded switch already in force is refused only on positive
   evidence of old code), `CONTRACT_EXPOSURE_MISMATCH`, `CONTRACT_HALTED` (HALT set and the code
   that trades cannot freeze a rollover — an older lib), `CONTRACT_GATED` (a strategy on either contract waits for a new
-  signal), `CONTRACT_PARKED` (統一 / 群益 / 永豐 lots parked on either contract, or a park file unreadable) —
+  signal), `CONTRACT_PARKED` (統一 / 群益 / 永豐 lots parked on either contract, or a park file unreadable; when all that is
+  parked is the `rest` of a close booked in part, `CONTRACT_HALTED`: only 啟動下單 ends it) —
   the last three whenever the new amount is above 0 —, `NOT_TXF_FAMILY`, `CONTRACT_TYPE`
   (Type B/C), `BAD_CONTRACT`.
   A `CONTRACT_PARKED` that waiting does not end: the park file's name says whose it is
