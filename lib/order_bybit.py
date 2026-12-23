@@ -951,13 +951,18 @@ def get_open_orders(env: dict, symbol: str = None) -> list:
     LINEAR ONLY, deliberately: the orphan sweep runs on the perp side, and spot
     has no position to protect. If a spot sweep is ever added it needs the same
     stopOrderType filter with category='spot' — do not reuse this one by
-    swapping the category and calling it done."""
+    swapping the category and calling it done.
+
+    Every page or an exception (Bybit answers 20 rows unless asked, at most 50, the TP/SL
+    rows dropped below included). The sweep only logs a failed read and trading goes on."""
+    from lib import account_bybit
     params = {"category": "linear"}
     if symbol:
         params["symbol"] = _linear(env, symbol)
     else:
         params["settleCoin"] = "USDT"
-    rows = _request(env, "GET", "/v5/order/realtime", params).get("list") or []
+    rows = account_bybit.all_pages(lambda q: _request(env, "GET", "/v5/order/realtime", q),
+                                   params, 50, lambda r: r.get("orderId"))
     return [{
         "order_id": r.get("orderId"),
         "client_order_id": r.get("orderLinkId"),
