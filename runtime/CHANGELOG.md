@@ -35,6 +35,9 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **電腦版兩個以上 Hyperliquid 帳戶,整台平倉每個都平(同稽核 P1-1)**:金鑰那一行由整台那支先讀完,再從 stdin 給每個帳戶的子程序,Hyperliquid 只給那個帳戶自己的;不進參數、環境變數、檔案與 log。原本共用一條 stdin,只有一個拿得到。測試同檔 ⑩。
 - **整台平倉的小修(同稽核 P3-1、P3-2、P3-3、P3-5)**:沒用掉的一次性通行結束時刪掉;過了總時限不再起下一家;下一家正要起來時按〔啟動下單〕就不平、不再暫停它;`agent_turn.parallel_rule` 多帳戶平倉的時間給 660000 ms。測試同檔 ⑪。
 - **平倉沒做成的那幾列不再叫人再按平倉,改請用戶到券商 app 平掉(Wei 12-23 裁;設計 close-rows-review-2026-12-23 §7.5、§1;`manager/flatten.py`、`manager/reconciler.py` `_halt_words`)**:`kind`、`reason`、`open`、`until` 照舊。停住時帳本照帳戶扣過的那句換成定案句(中英文、只停一個帳戶);群益一律寫「群益 app」,舊的身分登不進那兩句除外(api、網頁照字比對)。
+- **台灣券商平倉停住時只看到部分成交,停住中券商才補上的也記得到(稽核 fix-028-book-on-mismatch-2026-12-23 P2-1,真錢;workspace `manager/reconciler.py` `_unexplained_park`、`_drop_rest`,`manager/flatten.py` `_rest_hold`)**:原本記完看到的口數就刪掉停放列,後來補的那幾口沒人認,啟動後平到用戶的。現在剩下的(最多到帳本剩的口數)留成一列 `rest`,停住中帳戶剛好再動那個數就補記,啟動後沒動就拿掉、當輪照送;停住中再按平倉,送出後 16 分鐘內不送第二張,寫 `reason: queued`。行為改變:停住後停放檔不再一定是空的。
+- **統一的平倉在等前一張認領時,寫一列告訴用戶(同稽核 P2-2;`manager/reconciler.py` `_note_president_wait`)**:跟永豐同一句、同一個 `kind: order_unconfirmed` 帶 `park_id`,真的在等才寫、一張只寫一次;統一認領時補上解除。
+- **群益、永豐:平倉沒回報時用戶同時動了別的月份,帳本照扣(同稽核 P2-3,真錢;`manager/reconciler.py` `_moved_in_book`)**:先只看帳本持有的月份。月份是猜的、開倉單照舊。測試都在 `tests/check_flatten_tw_parked_book.py`。
 
 ## 1.1.204 — 2026-12-23
 

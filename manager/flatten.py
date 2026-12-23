@@ -493,11 +493,27 @@ def _president_close_queued(key, side, now=None, book=None):
     return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
+def _rest_hold(venue, key):
+    """Until when what is left of a close booked in part (reconciler._unexplained_park) may still fill, or None."""
+    import lib.portfolio as _pf
+    path = getattr(_pf, "_PENDING_SENT_PATHS", {}).get(venue)
+    try:
+        until = [float(r["hold_until"]) for k, r in (_park_rows(path).items() if path else ())
+                 if r.get("rest") and r.get("hold_until") and (r.get("root") or k) == key]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None   # unreadable: each broker's own rule says so
+    return max(until) if until and max(until) > time.time() else None
+
+
 def _close_held(vid, key, side, book=None):
     """(held, until, why): is an earlier close of `key` still out, so that a second one must not go beside it (`book`: the
     lots the bot's book holds of it, None = no book). why, for a
-    hold with none out: "ended" (the broker said the parked one is over, its row stays till the open) or "unreadable"."""
+    hold with none out: "ended" (the broker said the parked one is over, its row stays till the open) or "unreadable";
+    "rest": the parked one was booked in part (_rest_hold)."""
     venue = venue_of(vid)
+    rest = _rest_hold(venue, key)
+    if rest:
+        return True, rest, "rest"
     if venue == venue_traits.CAPITAL:
         held, until = _capital_close_queued(key)
         unread = _unreadable_hold(time.time()) if held and until is None else (False,)
@@ -563,7 +579,7 @@ def _held_row(vid, key, until, why=None):
     if opening:
         return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 前不要自己平倉，之後部位還在，再到{broker} app 平掉。",
                 {**extra, "open": _shown(opening, now), "until": at})
-    if venue_of(vid) == _SINOPAC:
+    if venue_of(vid) == _SINOPAC and why != "rest":
         return (f"close-all: 沒替{broker}平倉：還沒讀到最新的部位。到{broker} app 看過委託再平。",
                 {**extra, "reason": "snapshot_lag"})
     return (f"close-all: 沒替{broker}平倉：上一筆平倉還在等回報。到{broker} app 看過委託再平。",

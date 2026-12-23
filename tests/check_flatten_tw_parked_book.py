@@ -169,6 +169,10 @@ for vid in BROKERS:   # the close this run sends moves what the parked row expec
     kept, after = book(ws, vid), claim(ws, vid)
     check(kept == {"TMF": 5.0} and after == [[], {}], f"{vid}:按平倉那張自己沒回報、其實成交:認領後帳本 0", (kept, after))
 
+def path_of(vid):
+    return f"state/{vid}_pending_sent.json"
+
+
 def account(ws, vid, size):
     put(ws, f"sim/{vid}.json", {"positions": {BROKERS[vid][1]: {"side": "long", "size": size}}})
 
@@ -204,8 +208,10 @@ for vid in BROKERS:   # two closes with no report, and the account moved by one 
     account(ws, vid, 2)
     after = claim(ws, vid, rounds=3)
     why = (get(ws, "state/HALT") or {}).get("reason", "")
-    check(after == [[], {"TMF": 2.0}] and "Blave 的紀錄改成 2 口" in why,
-          f"{vid}:…帳戶動的口數兩種都對不上:停住,帳本照帳戶動的 3 口扣(Wei 12-23)", (after, why))
+    row = next(iter((get(ws, path_of(vid)) or {}).values()), {})
+    check(after == [[BROKERS[vid][0] if vid == "president" else "TMF"], {"TMF": 2.0}] and "Blave 的紀錄改成 2 口" in why
+          and [row.get("lots"), row.get("rest"), row.get("halted"), len(row.get("legs", []))] == [-2.0, True, True, 1] and not {"broker_ack", "statuscode", "status"} & set(row["legs"][0]),
+          f"{vid}:…帳戶動的口數兩種都對不上:停住,帳本照帳戶動的 3 口扣(Wei 12-23),還可能成交的 2 口留成一列", (after, why, row))
 
     ws = world(vid, 5, 10)   # the user holds 5 of the month too, and closes 5 by hand; neither of ours filled
     park(ws, vid, -5, 10)
@@ -306,6 +312,50 @@ for vid in BROKERS:
         _, got = play(vid, "plan.append((3, False)); target[0] = 0; rounds(1); guard.trip_halt('user request', 'web')\nprint(json.dumps([sent, low[0]]))", 10, added, again=True)
         check(got == [[[-5], 7.0], 7, {"TMF": 5.0}], f"{who}:…還沒認領就按平倉:先不送,用戶的 5 口還在", got)
 
+    # a close of 5 the account shows 3 of when it stops: the last 2 stay parked, for the broker to fill while trading is paused
+    # (audit fix-028-book-on-mismatch P2-1)
+    PART = "parked = lambda: [r['lots'] for r in rec._pending_sent(p._PENDING_SENT_PATHS[vid]).values()]\nplan.append((3, False)); target[0] = 0; rounds(6)\n"
+    for added in (False, True):
+        who = f"{vid}{'(加開的帳戶)' if added else ''}"
+        _, got = play(vid, PART + "a = [guard.halted(), held(), parked()]; move(-2); rounds(1); b = [held(), parked()]\n"
+                      "start(); rounds(3)\nprint(json.dumps([a, b, acct(), held(), sent, low[0]]))", 10, added)
+        check(got == [[True, 2.0, [-2.0]], [0.0, []], 5.0, 0.0, [-5], 5.0], f"{who}:停住時只看到 3 口、停住中券商補上 2 口:補記,啟動後用戶的 5 口還在", got)
+    _, got = play(vid, PART + "move(-1); rounds(2); a = [held(), parked()]; move(-1); rounds(1)\nprint(json.dumps([a, held(), parked()]))", 10)
+    check(got == [[2.0, [-2.0]], 0.0, []], f"{vid}:…分兩次補:動滿 2 口才記", got)
+    _, got = play(vid, PART + "start(); rounds(1); a = [parked(), list(sent), acct()]; rounds(2)\nprint(json.dumps([a, held(), acct()]))", 10)
+    check(got == [[[], [-5, -2], 5.0], 0.0, 5.0], f"{vid}:…沒有補:啟動後第一輪就拿掉、馬上送剩下的 2 口,不多等", got)
+    _, got = play(vid, PART + "start(); move(-7); rounds(1)\nprint(json.dumps([parked(), sent]))", 10)
+    check(got == [[], [-5]], f"{vid}:…啟動後帳戶動的口數對不上:當成用戶的,那列拿掉", got)
+
+    ws, got = play(vid, PART + "print(json.dumps(acct()))", 10, again=True)
+    row = (get(ws, "manager/order_errors.json") or [{}])[-1]
+    name = {"president": "統一", "capital": "群益", "sinopac": "永豐"}[vid]
+    check(got == [7.0, 7, {"TMF": 2.0}] and (row.get("error"), row.get("reason")) == (f"close-all: 沒替{name}平倉：上一筆平倉還在等回報。到{name} app 看過委託再平。", "queued"),
+          f"{vid}:…停住中馬上再按平倉:不送第二張,說上一筆還在等回報", (got, row))
+    ws, got = play(vid, PART + "path = p._PENDING_SENT_PATHS[vid]; d = json.load(open(path))\nfor r in d.values(): r['hold_until'] = 1\njson.dump(d, open(path, 'w'))\nprint(json.dumps(acct()))", 10, again=True)
+    after = [claim(ws, vid), get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"]]
+    check(got == [7.0, 5, {}] and after == [[[], {}], 5], f"{vid}:…過了等待時間再按:平掉剩下的 2 口,那列拿掉,不會再扣一次", (got, after))
+
+    # the user trades another month of the product in the same minutes (P2-3)
+    con, other = BROKERS[vid][0], {"TMFK6": "TMFL6", "TM2611": "TM2612"}[BROKERS[vid][0]]
+    TWO = (f"x = [2.0]; rec._president_nets = rec._capital_nets = rec._sinopac_nets = lambda root=None: {{contract: acct(), {other!r}: x[0]}}\n"
+           f"p._contract_month_fn = lambda v: lambda code: code[-2:]\nreal_book = p.ledger_positions\nGUESS = False\n"
+           f"p.ledger_positions = lambda *a, **k_: {{k: dict(b, months={{{con[-2:]!r}: b['qty']}}, months_guess=GUESS) for k, b in real_book(*a, **k_).items()}}\n"
+           "two = lambda: (rounds(1), move(-moved), x.__setitem__(0, 3.0), rounds(4))\n"
+           "plan.append((0, False)); target[0] = 0; moved = 5\n")
+    _, got = play(vid, TWO + "two(); print(json.dumps([guard.halted(), held(), acct(), sent]))", 10)
+    check(got == [False, 0.0, 5.0, [-5]], f"{vid}:平倉 5 口成交沒回報、用戶同時買了別的月份:照記,不停住", got)
+    _, got = play(vid, TWO + "moved = 3; two(); a = [guard.halted(), held()]; start(); rounds(2); print(json.dumps([a, held(), acct(), sent]))", 10)
+    check(got == [[True, 2.0], 0.0, 5.0, [-5, -2]], f"{vid}:…只成交 3 口:停住時帳本 2,用戶的 5 口還在", got)
+    if vid != "president":   # 統一 parks each month by itself
+        _, got = play(vid, TWO + "GUESS = True; moved = 3; two(); print(json.dumps([guard.halted(), held()]))", 10)
+        check(got == [True, 5.0], f"{vid}:…帳本的月份是猜的:照舊停住、不記", got)
+        got = run(world(vid, 5, 5), vid, "p._contract_month_fn = lambda v: lambda code: code[-2:]\n"
+                  f"p.ledger_positions = lambda v: {{'TMF': {{'side': 'long', 'qty': 5.0, 'months': {{{con[-2:]!r}: 5.0}}}}}}\n"
+                  f"f = lambda legs, moved: sorted(rec._moved_in_book('TMF', {vid!r}, {{'legs': [{{'lots': l}} for l in legs]}}, moved))\n"
+                  f"print(json.dumps([f([-5], {{{con!r}: -5, {other!r}: 1}}), f([3], {{{con!r}: 3, {other!r}: 1}}), f([-5], {{{other!r}: -5}}), f([-5], {{{other!r}: 1, 'TMZ1': 1}})]))")
+        check(got == [[con], [con, other], [other], ["TMZ1", other] if "TMZ1" < other else [other, "TMZ1"]], f"{vid}:…開倉單、只有別的月份在動:照舊", got)
+
     _, got = play(vid, "plan.append((3, False)); target[0] = 0; rounds(2)\nprint(json.dumps([sent, acct()]))", 5)
     check(got == ([[-5, -2], 0.0] if vid == "president" else [[-5], 2.0]),
           f"{vid}:用戶沒有自己的口數時{'照舊下一輪馬上送剩下的' if vid == 'president' else '照舊等認領'}", got)
@@ -329,6 +379,20 @@ for vid in BROKERS:
               f"    out.append(rec._seen_close('TMF', {vid!r}, contract, moved, {{'lots': sum(legs), 'legs': [{{'lots': l}} for l in legs]}}, 'x@%s' % time.time()))\n"
               "print(json.dumps(out))")
     check(got == [c[-1] for c in cases], f"{vid}:記多少:" + "、".join(c[0] for c in cases), got)
+
+# 統一 holds the next close while the user has lots of the month: said once, ended by the claim (audit P2-2)
+SAID = "統一收了 TMF 5 口平倉，還沒回報成交。TMF 新倉和下一筆平倉先停，最多等 16 分鐘。有成交會自動記帳，沒成交會照訊號再送，不用自己補單。"
+NOTES = "notes = lambda: [[r['error'], r.get('kind'), bool(r.get('park_id')), r.get('released'), r.get('filled')] for r in (json.load(open('manager/order_errors.json')) if __import__('os').path.exists('manager/order_errors.json') else [])]\nplan.append((0, False)); target[0] = 0; rounds(1); first = notes(); "
+for added in (False, True):
+    who = "president" + ("(加開的帳戶)" if added else "")
+    ws, got = play("president", NOTES + "rounds(5); held_ = notes(); move(-5); rounds(1)\nprint(json.dumps([first, held_, notes(), sent, held()]))", 10, added)
+    row = [SAID, "order_unconfirmed", True]
+    check(got == [[], [row + [None, None]], [row + [True, True]], [-5], 0.0] and ((get(ws, "manager/order_errors.json") or [{}])[0].get("account") == ("president__a3" if added else None)),
+          f"{who}:平倉沒回報、用戶也有口數:真的在等才寫一列,五輪只寫一次;成交後解除", got)
+_, got = play("president", NOTES + "rounds(15); a = [len(notes()), len(sent)]; rounds(3)\nprint(json.dumps([a, notes()[0][3:], sent, held(), acct()]))", 10)
+check(got == [[1, 1], [True, False], [-5, -5], 0.0, 5.0], "president:…一直沒成交:等滿 16 分鐘後解除、照訊號再送", got)
+_, got = play("president", NOTES + "rounds(3)\nprint(json.dumps([notes(), sent]))", 5)
+check(got == [[], [-5, -5]], "president:…用戶沒有自己的口數:不等、不寫", got)
 
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)
