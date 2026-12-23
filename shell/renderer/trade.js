@@ -3949,7 +3949,7 @@ function trSendError(res, kind, env) {
       if (m === "none") return t("tr.cloud.noMachine"); }
     if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");
     if (e === "TEAM_HOST_ACCESS_LOST") return t("team.accessLost");   // 成員已經不能操作這台團隊主機(api 不排隊)
-    if (e === "NOT_TEAM_OWNER") return t("team.ownerOnly");   // Hyperliquid 只有主機擁有者能連接、續期、解除(api 不排隊)
+    if (e === "NOT_TEAM_OWNER") return t("team.ownerOnly");   // Hyperliquid 只有建立者能連接、續期、解除(api 不排隊)
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
     if (e === "AUDIT_UNAVAILABLE") return t("tr.cloud.notSent");
     if (k === "unknown") return t("tr.cloud.cmdUnknown");
@@ -5352,8 +5352,9 @@ async function trSaveAcctStart(S, o) {
   if (st) {
     on[id] = true; if (open()) lock();
     let end; try { end = await trSigSettle(S, Object.assign({}, st, { open: () => true, owner, seq })); } finally { delete on[id]; }
-    if (end === "changed" || end === "late") {   // 金額存了、補齊沒送:帶閘存的現在是等新訊號,沒帶閘的照原本那句
-      const e = t(gate ? "tr.start.heldWait" : "tr.reroute.half", { why: t(end === "changed" ? "tr.opt.catchChanged" : "tr.opt.catchLate") });
+    if (end === "changed" || end === "late") {   // 金額存了、補齊沒送:帶閘存的現在是等新訊號,沒帶閘的、停著的(等的這段時間機器自己停)照原本那句
+      const off = trHaltedNow(rep(), { account: id }) || (trRestartStopped(rep()) && !trRestartUnconfirmed(rep()));
+      const e = t(gate && !off ? "tr.start.heldWait" : "tr.reroute.half", { why: t(end === "changed" ? "tr.opt.catchChanged" : "tr.opt.catchLate") });
       if (end === "changed") trackFeature("start_catch_chg");
       // 重畫的框照回報上的金額列單:剛存的還沒回報到就不重畫(會寫成沒有要補的單),收框、那一列講
       const col = trAllocCol(rep().config || {}, id, trAcctLegacy(rep()));
@@ -10136,7 +10137,7 @@ function trHaltedNow(r, e) {
   if (!r) return false;
   if (r.__acct ? r.__mhalt === true : !!(r.halt && r.halt.halted)) return true;
   const id = e.account || r.__acct || e.exchange;
-  return (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).some((a) => !!a && a.id === id && !!(a.halt && a.halt.halted));
+  return trAcctList(r).some((a) => a.id === id && !!(a.halt && a.halt.halted));
 }
 // 部位表那一行的顏色:現在就要人處理的紅字(過了可以再按的時間也算),還在等時間的、模擬帳戶的灰字(designer close-rows-review §2)
 function trCloseRed(e, nowMs) {

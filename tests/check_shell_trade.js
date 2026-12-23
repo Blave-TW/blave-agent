@@ -2782,7 +2782,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       setAttribute(k, v) { this.attrs[k] = v; }, on: {}, addEventListener(e, f) { this.on = Object.assign({}, this.on, { [e]: f }); }, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
     const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
     const hist = node("div");
-    const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), body: node("body"), addEventListener() {} }, window: { addEventListener() {} }, Date, Math, JSON, Array, Object, Number, String, isFinite, console,
+    const ctx = vm.createContext({ trScopeAcct: () => null, document: { createElement: node, createDocumentFragment: () => node("#frag"), body: node("body"), addEventListener() {} }, window: { addEventListener() {} }, Date, Math, JSON, Array, Object, Number, String, isFinite, console,
       $: (id) => (id === "tr-hist" ? hist : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: {}, PAPER: "paper", trShould: () => true, trUnit: () => "TWD", trSetTab: (tab, focus) => { ctx.tabbed = [tab, focus]; } });
     // 事件列的策略段(trEvStrat 與名稱規則),0.1.46
     const labels = src.slice(src.indexOf("/* 事件列上的策略名稱"), src.indexOf("\n\n/* ── 開/關視圖")).replace(/^const /gm, "var ");

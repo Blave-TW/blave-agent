@@ -13420,7 +13420,7 @@ msgid "tr.opt.catchAfter"
 msgstr "Calculated after you start"
 
 msgid "tr.start.heldWait"
-msgstr "Amounts saved. This account waits for a new signal for now. {why}"
+msgstr "Amounts saved, but the catch-up orders weren't sent. No orders until a new signal. {why}"
 
 msgid "tr.start.bookChange"
 msgstr "{sym}: your account holds less, so Blave’s record changed from {from} to {to}."
@@ -15274,7 +15274,7 @@ msgid "team.accessLost"
 msgstr "You can no longer operate this team machine, so this wasn't sent."
 
 msgid "team.ownerOnly"
-msgstr "Only the machine's owner can do this."
+msgstr "Only the team creator can change the Hyperliquid connection."
 
 msgid "team.err.hasPending"
 msgstr "You have a request waiting for approval. Cancel it first."

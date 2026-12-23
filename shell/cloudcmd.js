@@ -60,7 +60,7 @@ const KIND = {
   TOKEN_ROTATING: "undelivered",
   // 團隊主機的成員已經不能操作這台(移除、代付關掉、方案結束;api desktop_auth._write_host):不排隊,確定沒送出
   TEAM_HOST_ACCESS_LOST: "undelivered",
-  // 團隊主機的 Hyperliquid 只有擁有者能連接、續期、解除,成員改綁別家擠掉它也算(api openclaw/hyperliquid_connect.owner_only):不排隊,確定沒送出
+  // 團隊主機的 Hyperliquid 只有建立者能連接、續期、解除,成員改綁別家擠掉它也算(api openclaw/hyperliquid_connect.owner_only):不排隊,確定沒送出
   NOT_TEAM_OWNER: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
