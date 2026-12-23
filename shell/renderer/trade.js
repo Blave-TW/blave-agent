@@ -3510,7 +3510,7 @@ function trCloudOwnerCheck(C) {
     C.sent = null; C.sentAcct = null; C.allocInflight = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.notAppliedAcct = null; C.save = null; C.saveAcct = null; C.saveStray = false; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
     // 上一個人的過場與在途那一趟也不是這個人的:不清的話,B 按的暫停會併進 A 那一趟(trSend 單飛)而根本沒送出(稽核 M2)
     C.pending = null; C.pendBy = {}; C.acctErrs = {}; C.sending = {}; C.ub = null; C.exec = { edit: null, err: null, raw: null }; C.cxSaved = null; C.cxPend = null; C.spCx = null; C.spGo = null; C.spErr = null; C.spAdded = null; trAlert("", null, C);
-    C.poGone = null; C.ubKeep = null;
+    C.poGone = null; C.ubKeep = null; C.ownPaused = null;
     C.just = { picked: {}, removed: {} };   // 呼吸點 5 分鐘樂觀標記也是上一個人的
     CDEL.gone.clear(); CDEL.busy.clear(); CDEL.ids = {};   // 上一個人的刪除在途 / 壓抑不是這個人的
     // 落點也是上一個人的:A 落歡迎頁之後換成正在下單的 B,要重判成自動下單頁(稽核 v030 P1-1)
@@ -4075,9 +4075,10 @@ function trSendError(res, kind, env) {
       if (m === "starting") return t("tr.cloud.startingNow");
       if (m === "none") return t("tr.cloud.noMachine"); }
     if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");
-    /* 失去團隊主機的存取(api 不排隊)。畫面已經退回他自己那台時,在下單的是那一台:照「換過主機」那一組講,不叫他去找建立者 */
-    if (e === "TEAM_HOST_ACCESS_LOST") { const own = String(trOwnerEp(TR_BAGS.cloud) || "").split("|").length < 2;
-      return t(kind === "stop" ? (own ? "own.hostStop" : "own.teamStop") : !own ? "team.accessLost" : kind === "save" ? "own.hostSave" : "own.host"); }
+    /* 失去團隊主機的存取(api 不排隊)。畫面已經退回他自己那台時,這裡只能暫停(api 放行的只有 halt),其他去網頁;不叫他去找建立者。讀不到是誰的主機 = 分不出是哪一種 */
+    if (e === "TEAM_HOST_ACCESS_LOST") { const c = ((TR_BAGS.cloud || {}).st || {}).cloud, ep = trOwnerEp(TR_BAGS.cloud), own = String(ep).split("|").length < 2;
+      if (ep == null || (c && c.team_host_unread)) return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");
+      return t(kind === "stop" ? (own ? "own.selfStop" : "own.teamStop") : !own ? "team.accessLost" : kind === "save" ? "own.selfSave" : "own.self"); }
     if (e === "OWNER_CHANGED") return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");   // 換了人或換了主機:主行程沒送;只有代號,分不出是哪一種
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
     if (e === "AUDIT_UNAVAILABLE") return t("tr.cloud.notSent");
@@ -4100,8 +4101,21 @@ function trTeamReload() {
   trPollSoon(0);
   if (TR === S) trPaint();
 }
+/* 失去團隊主機存取的人停了他自己那台(trSend 的回應帶 ownHost):看到機器真的停了,頁首才接一句講停的是哪一台。
+   S.ownPaused = { p 按下那一則, ep 是誰, on };不再停著、換了人或主機就收 */
+function trOwnPausedMark(S, p, ep, res, name) { if (res && res.ownHost === true && (res.ok || trKindOf(res) === "unknown")) S.ownPaused = { p, ep, name: name || null, on: false }; }
+function trOwnPausedCheck() {
+  const S = TR, o = S.ownPaused; if (!o) return;
+  if (o.ep !== trOwnerEp(S)) { S.ownPaused = null; return; }
+  if (["loading", "unknown"].indexOf(trPendState(S.st, null)) >= 0) return;
+  const done = o.p.acct ? trAcctPendDone(o.p.acct, o.p) || trWholeHaltSince(o.p) : trWholeDone("halted", o.p);
+  if (o.on && !done) S.ownPaused = null;
+  else if (!o.on && done) { o.on = true; srSay(trOwnPausedText(S)); }
+}
+function trOwnPausedText(S) { const o = S.ownPaused; return !o || !o.on || o.ep !== trOwnerEp(S) ? "" : o.p.acct ? t("own.selfPausedAcct", { name: o.name }) : t("own.selfPaused"); }
 function trPendingCheck() {
   const state = trExecState(TR.st), cloud = TR.env === "cloud";
+  trOwnPausedCheck();
   // 平倉停了就換 request_id(同暫停),那句另看證據(trWholeClear)
   if (TR.alertWant && trWholeDone(TR.alertWant, TR.alertPress)) { trDropStopIds(TR.reqIds, null); if (!(TR.alertPress && TR.alertPress.cmd === "close_all")) trAlert(""); }
   trWholeClear();
@@ -4334,14 +4348,15 @@ async function trRun(want, steps, cmd) {
   S.pending = { want, cmd: cmd || null, at: Date.now(), until: Date.now() + (S.env === "cloud" ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS), over: want === "halted" ? trOver(S.pending, ...Object.values(S.pendBy || {})) : [] };
   if (want === "halted") Object.assign(S.pending, trHaltSnap(S.st));
   if (want === "halted") Object.keys(S.pendBy || {}).forEach((id) => { if (S.pendBy[id].want === "running") trClearRunIds(S.reqIds, id); trSlotSet(S, id, null); });   // 整台暫停蓋掉每個帳戶在等的
-  const mine = S.pending, starts = trStartSeq(S, null);   // 跨 await 抓住自己那一顆意圖(同 N8 的規矩,層級從「袋」下到「意圖」)
-  trAlert("", null, S); trPaint();
+  const mine = S.pending, ep = trOwnerEp(S), starts = trStartSeq(S, null);   // 跨 await 抓住自己那一顆意圖(同 N8 的規矩,層級從「袋」下到「意圖」)
+  trAlert("", null, S); S.ownPaused = null; trPaint();
   let res = null;
   // 每一步之前看自己是不是已經被暫停蓋掉:蓋掉了就不再送下一步(本機啟動的 restart_reconciler)——多一個沒人要的指令,
   // 而且「暫停」之後緊接著冒出「對帳器重新啟動」的事件,讀起來像暫停沒生效
   for (const step of steps) { if (S.pending !== mine) break; res = await step(S); if (!res || !res.ok || trHeldVenue(res)) break; }
   if (trNotOwner(res)) { if (S.pending === mine) S.pending = null; trPaint(); return; }   // 沒送出,trSend 講過了
   const kind = want === "halted" ? "stop" : "start";
+  if (want === "halted" && (S.pending === mine || !S.pending) && trStartSeq(S, null) === starts) trOwnPausedMark(S, mine, ep, res);   // 回報比回條先到時過場已經收掉
   /* 已經被更新的那一次意圖取代了(暫停側可重入:第二次按會蓋掉這一顆),或早就收斂清掉了:結果不歸我寫。
      不守的話,先回來的那一趟會把**還在飛的那一次**的過場態清掉,並寫出「暫停沒送到、去交易所撤 key」——
      而它其實正要執行。
@@ -4485,7 +4500,8 @@ function trPaintHeadText() {
   const vis = quiet ? stale : tbState && hp.top && !(trTbUnsure() && state !== "unconfirmed") ? [hp.fail, hp.tail, stale].filter(Boolean).join(" · ") : full;   // 頂列退成「讀不到狀態」時狀態詞沒講過,不去;「可能仍在下單」頂列照講(trTbText),照去
   // 頁首送出的指令失敗(讀不到雲端那一則除外,它另起一行):只換「· 原因」那一段,狀態詞與後果照留(設計實作審查必改 1、對照表 #6)
   const alc = trHeadAlert(TR_BAGS[ENV.cur]);
-  const desc = $("tr-desc"); desc.textContent = ""; desc.hidden = !vis && (quiet || !!full) && !alc;   // 本來就空(Z 霧開著)照舊留空行
+  const ownP = ro && !alc ? trOwnPausedText(TR) : "";
+  const desc = $("tr-desc"); desc.textContent = ""; desc.hidden = !vis && (quiet || !!full) && !alc && !ownP;   // 本來就空(Z 霧開著)照舊留空行
   // 異常停止那一句:tr.diedLead 那一段加重;前面若有「串接失敗 · 」、後面接「最後更新」就不拆
   const pendH = trPendHere(trReport());
   const died = !quiet && state === "dead" && !pendH && !trHostDown(TR.st, Date.now()) && trDeadKind(trReport()) === "died";
@@ -4513,6 +4529,7 @@ function trPaintHeadText() {
   desc.appendChild(tx); desc.title = quiet ? vis : full;   // 單行截斷,全文放 title
   // 不改決定的說明掛在狀態句上(spec trade-header-simplify §2-4:title＋可聚焦);會停下的保護(停損不執行)照舊寫在句子裡
   // 虛線只畫在句首的狀態詞「已暫停」上(設計複看必改 2);句首不是它就只掛 title
+  if (ownP) { tx.append((vis ? " · " : "") + ownP); desc.title = [desc.title, ownP].filter(Boolean).join(" · "); }
   if (hp.tip && !pendH && !quiet) { const hw = t("tr.halted"), f0 = tx.firstChild;
     if (f0 && f0.nodeType === 3 && f0.nodeValue.indexOf(hw) === 0) { const s0 = trEl("span", "has-tip", hw); s0.title = hp.tip; s0.tabIndex = 0; f0.nodeValue = f0.nodeValue.slice(hw.length); tx.insertBefore(s0, f0); }
     else tx.title = hp.tip; }
@@ -4521,7 +4538,7 @@ function trPaintHeadText() {
   /* 狀態句換行。**Z 一律換行**:標頭改成三列之後這一行跨滿寬,沒有 .wrap 的狀態會被截成一行、而且看起來很正常——
      被藏掉的正是「部位現在沒有人在管」那半句(設計師在 V2b 點名的陷阱)。running + Z 與「尚未啟動下單 · 最後執行」
      這兩種以前沒有 .wrap,現在靠 trNoAmounts 一起接住 */
-  desc.classList.toggle("wrap", !!alc || !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport()))
+  desc.classList.toggle("wrap", !!alc || !!ownP || !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport()))
     || trReadFailRun(state, trReport()));   // 重試中那句帶後果(停損也不執行),不能被省略號吃掉   // 帶出口 / 原因行的句子不截(已暫停的原因行常駐,不可以被省略號吃掉)
   // 狀態變了講一次(輪詢每幾秒重畫,不能每次都講)
   if (TR.lastSaid !== null && TR.lastSaid !== text && text && TR.open && TR.view !== "po" && state !== "loading") srSay(text);
@@ -8347,12 +8364,13 @@ async function trAcctDo(a, cmd, args, after) {
   const S = TR, stop = !!a && (cmd === "halt" || cmd === "close_all"), old = stop ? trSlot(S, a.id) : null;
   if (old && old.want === "halted" && old.cmd === cmd) return null;
   const me = stop ? trAcctList(trReport()).find((x) => x.id === a.id) : null, mine = stop ? { want: "halted", cmd, acct: a.id, at: Date.now(), until: Date.now() + (S.env === "cloud" ? TR_CONFIRM_CLOUD_MS : TR_CONFIRM_MS), was: !me || !!me.derived || !!(me.halt && me.halt.halted), wasAll: trHaltSnap(S.st).was, over: trOver(old, S.pending) } : null;
-  if (stop) { trSlotSet(S, a.id, mine); trWholeOff(S, a.id); } else S.acctBusy = a ? a.id : "add";
+  if (stop) { trSlotSet(S, a.id, mine); trWholeOff(S, a.id); S.ownPaused = null; } else S.acctBusy = a ? a.id : "add";
   trAcctSaySet(S, null, ""); if (a) trAcctSaySet(S, a.id, ""); S.sig.set = null; trPaintSet(); if (stop) trPaint();
-  const starts = trStartSeq(S, a && a.id);
+  const ep = trOwnerEp(S), starts = trStartSeq(S, a && a.id);
   let res = null; try { res = await trSend(S, cmd, args); } catch (_) { res = null; }
   if (!stop) S.acctBusy = null;
   if (trNotOwner(res)) { if (stop && trSlot(S, a.id) === mine) trSlotSet(S, a.id, null); S.sig.set = null; if (TR === S) trPaint(); return res; }   // 沒送出,trSend 講過了
+  if (stop && [mine, null].indexOf(trSlot(S, a.id) || null) >= 0 && trStartSeq(S, a.id) === starts) trOwnPausedMark(S, mine, ep, res, a.name);
   const err = (want) => trAcctSaySet(S, a ? a.id : null, trAcctRefuseText(res, stop ? "stop" : "save"), want, want && mine);
   if (res && res.ok) {
     // 常駐程式沒在跑時的暫停只排進佇列(只信本機):沒有東西在交易,不必等

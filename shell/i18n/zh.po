@@ -15915,6 +15915,21 @@ msgstr "雲端主機換過了，這次沒有送出。你自己那台可能還在
 msgid "own.hostSave"
 msgstr "雲端主機換過了，改動沒有儲存。"
 
+msgid "own.selfPaused"
+msgstr "已暫停你自己的雲端主機。團隊主機沒有停，要停就請建立者處理。"
+
+msgid "own.selfPausedAcct"
+msgstr "已暫停你自己雲端主機的「{name}」。團隊主機沒有停，要停就請建立者處理。"
+
+msgid "own.self"
+msgstr "現在是你自己的雲端主機，這裡只能暫停，這次沒有送出。到網頁工作頁操作。"
+
+msgid "own.selfSave"
+msgstr "現在是你自己的雲端主機，這裡只能暫停，改動沒有儲存。到網頁工作頁設定。"
+
+msgid "own.selfStop"
+msgstr "現在是你自己的雲端主機，這裡只能暫停，這次沒有送出。它可能還在下單，到網頁工作頁再按一次。"
+
 msgid "own.teamStop"
 msgstr "你已經不能操作原本的團隊主機，這次沒有送出。它可能還在下單，請建立者處理。"
 

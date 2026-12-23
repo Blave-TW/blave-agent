@@ -104,7 +104,7 @@ function interpret(res) {
   if (s === 503 && b.error_code === "KEY_CHANGE_CHECK_UNAVAILABLE") return { code: "KEY_CHANGE_CHECK_UNAVAILABLE" };
   if (s >= 500) return { code: "OFFLINE" };
   if (s === 200 && b.status === "queued" && typeof b.id === "string" && REQUEST_ID_RE.test(b.id))
-    return { code: "QUEUED", id: b.id, duplicate: b.duplicate === true };
+    return Object.assign({ code: "QUEUED", id: b.id, duplicate: b.duplicate === true }, b.own_host === true ? { ownHost: true } : {});   // 失去團隊主機存取、停的是他自己那台(api own_host)
   if (s >= 200 && s < 300) return { code: "UNKNOWN_RESULT" };   // 2xx 但看不懂:可能已經排進去了,不能說沒送到
   return { code: "BAD_RESPONSE" };
 }
@@ -227,7 +227,7 @@ function createCloudCmd(opts) {
     }
 
     // 排進去了:從這裡開始,任何問不到都是「結果不明」,不是「沒送到」
-    const id = r.id, duplicate = r.duplicate;
+    const id = r.id, duplicate = r.duplicate, own = r.ownHost ? { ownHost: true } : {};
     const deadline = now() + ((sendOpts && sendOpts.ackWindowMs) || ACK_WINDOW_MS);
     let wait = ACK_FIRST_MS;
     for (;;) {
@@ -241,12 +241,12 @@ function createCloudCmd(opts) {
       if (!ours(mine, me)) return dropped(true);   // 要回結果了才比對現在是誰
       const a = interpretAck(ackRes);
       if (a.state === "DONE")
-        return a.ok ? Object.assign({ ok: true, result: a.result, requestId, id, duplicate }, a.configVersion != null ? { configVersion: a.configVersion } : {})
-          : { ok: false, error: a.error, kind: "rejected", requestId, id, duplicate };
+        return a.ok ? Object.assign({ ok: true, result: a.result, requestId, id, duplicate }, own, a.configVersion != null ? { configVersion: a.configVersion } : {})
+          : Object.assign({ ok: false, error: a.error, kind: "rejected", requestId, id, duplicate }, own);
       if (a.state === "STOP") break;
       wait = Math.min(Math.round(wait * ACK_FACTOR), ACK_MAX_MS);
     }
-    return { ok: false, error: "UNKNOWN_RESULT", kind: KIND.UNKNOWN_RESULT, requestId, id, duplicate };
+    return Object.assign({ ok: false, error: "UNKNOWN_RESULT", kind: KIND.UNKNOWN_RESULT, requestId, id, duplicate }, own);
   }
 
   /* 拉回取檔(api /oauth/desktop/cloud/strategy_export):strategy_export 的 ack 回 ok 之後,用同一個佇列 id 拿機器交上來的 *.py。

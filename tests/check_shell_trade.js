@@ -770,7 +770,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   var trSendError = (res, kind) => kind + ":" + trErrorKind(res && res.error);
   var trAcctList = () => [];
   for (const n of ["trPendState", "trOver", "trCloseSaid", "trCloseMissed", "trCloseNot", "trHaltSnap"]) eval(src.slice(src.indexOf("\nfunction " + n + "("), src.indexOf("\n}", src.indexOf("\nfunction " + n + "(")) + 2).replace("\nfunction " + n, n + " = function"));
-  var trNotOwner = eval("(" + /^function trNotOwner[^\n]*/m.exec(src)[0] + ")");
+  var trNotOwner = eval("(" + /^function trNotOwner[^\n]*/m.exec(src)[0] + ")"), trOwnerEp = eval("(" + /^function trOwnerEp[^\n]*/m.exec(src)[0] + ")"), trOwnPausedMark = eval("(" + /^function trOwnPausedMark[^\n]*/m.exec(src)[0] + ")");
   eval(src.slice(c0, c1).replace("async function trRun", "trRun = async function"));
   let sent = 0, seenPending = null; const rels = [];
   const slow = () => { sent++; seenPending = TR.pending && TR.pending.want; return new Promise((r) => { rels.push(r); }); };
@@ -1759,7 +1759,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     { /* 陷阱的行為版:把 trPaintHead 裡那個 wrap 判斷式逐字切出來,對每一種 Z 狀態真的算一次。
          只比 regex 的話,改成 `trNoAmounts(r) && false` 之類照樣綠 */
       const expr = head.slice(head.indexOf('desc.classList.toggle("wrap", ') + 'desc.classList.toggle("wrap", '.length, head.indexOf(");   //", head.indexOf('desc.classList.toggle("wrap", '))).replace(/\);\s*$/, "");
-      const wrap = new Function("state", "ro", "died", "failStop", "TR", "trReport", "trHostDown", "trNoAmounts", "trNoAccountStopped", "alc", "tail", "return " + expr + ";");   // tail = 全部帳戶時的頁首句尾(這裡沒有)   // alc = 頁首指令失敗那一句(這裡沒有)   // failStop = 串接失敗停著(desktop-10-08 #7),這裡一律 false
+      const wrap = new Function("state", "ro", "died", "failStop", "TR", "trReport", "trHostDown", "trNoAmounts", "trNoAccountStopped", "alc", "tail", "ownP", "return " + expr + ";");   // ownP = 停的是自己那台那一句(這裡沒有)   // tail = 全部帳戶時的頁首句尾(這裡沒有)   // alc = 頁首指令失敗那一句(這裡沒有)   // failStop = 串接失敗停著(desktop-10-08 #7),這裡一律 false
       const Vw = { paper: { credentials: true, pair: true, order: true, account: true } };
       const zCases = [["Z+主機重開", { venues: Vw, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }],
         ["Z+自動暫停", { venues: Vw, config: { amounts: {} }, halt: { halted: true, source: "reconciler" }, reconciler: { alive: true } }],
@@ -3691,7 +3691,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const headP = (fnC("trPaintHeadText") + fnC("trPaintHead"));
     ok("trPaintHead:看得到的那一段 = fail + tail + 最後更新(頂列講了那個詞才去);去完沒字才 hidden(本來就空的照舊);title 與讀屏用整句;頂列與切換器那格同一支 trTbText",
       /const vis = quiet \? stale : tbState && hp\.top && !\(trTbUnsure\(\) && state !== "unconfirmed"\) \? \[hp\.fail, hp\.tail, stale\]\.filter\(Boolean\)\.join\(" · "\) : full;/.test(headP) && /tbState = quiet \? "" : trTbText\(state, hp\);/.test(headP)
-      && /const tb = on && !trAllLayer\(\) \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && \(quiet \|\| !!full\) && !alc;/.test(headP)
+      && /const tb = on && !trAllLayer\(\) \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && \(quiet \|\| !!full\) && !alc && !ownP;/.test(headP)
       && /desc\.appendChild\(tx\); desc\.title = quiet \? vis : full;/.test(headP) && /srSay\(text\)/.test(headP) && /else tx\.textContent = vis;/.test(headP)
       && headP.indexOf("const vis =") < headP.indexOf("desc.textContent = \"\"") && !/trShortState|trStateText/.test(headP)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

@@ -15778,6 +15778,21 @@ msgstr "The cloud machine changed, so nothing was sent. Your own machine may sti
 msgid "own.hostSave"
 msgstr "The cloud machine changed, so nothing was saved."
 
+msgid "own.selfPaused"
+msgstr "Your own cloud machine is paused. The team machine isn’t. To pause it, ask the team creator."
+
+msgid "own.selfPausedAcct"
+msgstr "{name} on your own cloud machine is paused. The team machine isn’t. To pause it, ask the team creator."
+
+msgid "own.self"
+msgstr "This is your own cloud machine now, and you can only pause it here. Nothing was sent. Use the web workspace."
+
+msgid "own.selfSave"
+msgstr "This is your own cloud machine now, and you can only pause it here. Nothing was saved. Set amounts in the web workspace."
+
+msgid "own.selfStop"
+msgstr "This is your own cloud machine now, and you can only pause it here. Nothing was sent. It may still be trading. Press again in the web workspace."
+
 msgid "own.teamStop"
 msgstr "You can no longer operate the previous team machine, so this wasn’t sent. It may still be trading. Ask the team creator to stop it."
 

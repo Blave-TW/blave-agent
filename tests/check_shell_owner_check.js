@@ -122,9 +122,25 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
   for (const seen of [true, false]) { let p = null; p = page({ reply: () => { if (seen) p.host(); return { ok: false, error: "OWNER_CHANGED", kind: "undelivered" }; } }); await p.w.run("trUbClose")(p.S, "binance", [], null, false); await tick(); const now = p.told() || p.head();
     ok("平倉並解除,主行程沒送" + (seen ? "" : "(分不出是哪一種)") + " → 「平倉中」的框收掉、講原本那台可能還在下單", now === (seen ? "own.hostStop" : "own.anyStop") && (!p.box() || p.box().single) && p.S.ub === null, [now, p.box() && p.box().title, p.S.ub]); }
   { const p = page(), E = (e, kind) => p.w.run("trSendError")({ error: e, kind: "undelivered" }, kind, "cloud");
-    const own = ["stop", "save", "start"].map((k) => E("TEAM_HOST_ACCESS_LOST", k)); p.host();
-    ok("失去團隊存取:畫面已經是他自己那台 → 講自己那台可能還在下單、去網頁停,不叫他找建立者", J(own) === J(["own.hostStop", "own.hostSave", "own.host"]), own);
+    const say = () => ["stop", "save", "start"].map((k) => E("TEAM_HOST_ACCESS_LOST", k)), own = say(); p.w.st.cloud.team_host_unread = true; const odd = say(); p.w.st.cloud.team_host_unread = false; const e0 = p.w.st.cloud.epoch; p.w.st.cloud.epoch = null; const none = say(); p.w.st.cloud.epoch = e0; p.host();
+    ok("失去團隊存取:畫面已經是他自己那台 → 講這裡只能暫停、其他去網頁,不叫他找建立者", J(own) === J(["own.selfStop", "own.selfSave", "own.self"]), own);
+    ok("…讀不到是誰的主機(看不懂團隊那一欄、還沒有信封)→ 用分不出是哪一種的句子,不當成自己那台", J(odd) === J(["own.anyStop", "own.anySave", "own.any"]) && J(none) === J(odd), [odd, none]);
     ok("只拿得到代號時:暫停與平倉、存金額、其他各一句(畫面還是團隊主機)", J([E("OWNER_CHANGED", "stop"), E("OWNER_CHANGED", "save"), E("OWNER_CHANGED", "connect"), E("TEAM_HOST_ACCESS_LOST", "stop"), E("TEAM_HOST_ACCESS_LOST", "start")]) === J(["own.anyStop", "own.anySave", "own.any", "own.teamStop", "team.accessLost"])); }
+  // 失去團隊存取的人停自己那台(api own_host):機器確認停了,頁首才講停的是哪一台
+  { const OWN = { ok: true, result: {}, ownHost: true }, head = (p) => { p.w.run("trPaintHeadText()"); return p.w.$("tr-desc").textContent; }, stopped = (p) => { p.w.report.halt = { halted: true, source: "web", at: new Date(p.w.now() + 1000).toISOString() }; };
+    const run = async (o, acct, reply) => { const p = page(Object.assign({}, o, { reply: () => reply })); p.w.run("trAskStop")(null, acct ? p.w.A(acct) : undefined); await p.press(p.box()); await p.poll(); const early = head(p);
+      if (acct) p.w.report.trade_accounts.find((x) => x.id === acct).halt = { halted: true, source: "web", at: new Date(p.w.now() + 1000).toISOString() }; else stopped(p); p.w.adv(5000); p.w.st.cloud.reported_at = p.w.now() / 1000; await p.poll(); const said = head(p); return { p, early, said }; };
+    const a = await run({}, null, OWN); ok("暫停自己那台:還沒確認停了不講;停了頁首講「自己的停了、團隊的沒停」,不跳框、不是紅字", !/own\.self/.test(a.early) && /own\.selfPaused$/.test(a.said) && !a.p.box() && a.p.head() === "" && J(a.p.cmds()) === J(["halt"]), [a.early, a.said, a.p.head()]);
+    a.p.w.report.halt = {}; await a.p.poll(); ok("…後來又在下單了 → 那一句收掉", !/own\.self/.test(head(a.p)), head(a.p));
+    const b = await run({}, null, { ok: true, result: {} }); ok("平常暫停自己的主機 → 不出那一句", !/own\.self/.test(b.said), b.said);
+    const u = await run({}, null, { ok: false, error: "UNKNOWN_RESULT", kind: "unknown", ownHost: true }); ok("回條沒等到、回報說停了 → 一樣講", /own\.selfPaused$/.test(u.said), u.said);
+    const c = await run({ multi: true }, "okx__a2", OWN); ok("只停一個帳戶 → 講是自己那台的哪個帳戶,不講整台停了", !/own\.self/.test(c.early) && /own\.selfPausedAcct/.test(c.said) && c.said.includes("okx__a2"), [c.early, c.said]);
+    const d = await run({}, null, OWN); d.p.host(); await d.p.poll(); ok("…接著畫面換到團隊主機 → 那一句不留在別台上", !/own\.self/.test(head(d.p)) && !d.p.S.ownPaused, head(d.p));
+    const q = page({ hold: ["halt"] }); q.w.run("trAskStop")(null); q.press(q.box()); await tick(); q.host(); await q.poll(); q.w.held[0].go(OWN); await tick(); stopped(q); await q.poll(); ok("等回條時畫面換到團隊主機、那台剛好也停著 → 不講停的是自己那台", !/own\.self/.test(head(q)), head(q)); }
+  { const C = require(path.join(SH, "cloudcmd.js")), Q = (b) => C.interpret({ status: 200, body: Object.assign({ status: "queued", id: "a".repeat(32) }, b) });
+    ok("api 的 own_host 只認 true;沒帶就沒有這一欄", Q({ own_host: true }).ownHost === true && !("ownHost" in Q({ own_host: 1 })) && !("ownHost" in Q({})), [Q({ own_host: true }), Q({})]);
+    ok("host_owner:看不懂團隊那一欄不可以講 self(講了就停得到自己那台)", CL.hostClaimOf({ code: "OK", team_host: null, team_host_unread: true }) === null && CL.hostClaimOf({ code: "OK", team_host: null, team_host_unread: false }) === "self" && CL.hostClaimOf(null) === null
+      && CL.interpret({ status: 200, body: { machine: { state: "running" }, team_host: { role: "??" } } }).team_host_unread === true && CL.interpret({ status: 200, body: { machine: { state: "running" } } }).team_host_unread === false); }
   // 別的框開著:不蓋掉它,寫在頁首
   { const p = page(); p.w.run("trAskStop")(null); const x = p.box(); p.w.run("confirmBox")({ title: "other", lines: [], onOk() {} }); p.host(); x.onOk(); await tick(); await p.poll();
     ok("講的時候別的框開著 → 不蓋掉,寫在頁首", p.box().title === "other" && p.head() === "own.hostStop" && p.w.sent.length === 0, [p.box().title, p.head()]); }

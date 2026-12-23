@@ -145,6 +145,7 @@ function interpret(res) {
     max_turns: maxTurnsOf(b.turn_limits),
     // 團隊主機(spec team-shared-host-mvp §8;api desktop_team.cloud_state_fields,只在團隊主機上帶):單人主機兩欄都是 null
     team_host: teamHostOf(b.team_host),
+    team_host_unread: b.team_host != null && !teamHostOf(b.team_host),   // 帶了卻看不懂:不可以當成他自己那台(hostClaimOf 不帶、畫面用分不出是哪一種的句子)
     deploy_lock: deployLockOf(b.deploy_lock),
   };
 }
@@ -157,8 +158,9 @@ const TEAM_CV_RE = /^[0-9a-f]{1,64}$/;
    送指令時畫面帶著它、主行程拿現在的比(isOwner)。renderer/trade.js trOwnerKey 是同一條算式(tests/check_shell_owner_check.js 比對) */
 const ownerKeyOf = (c) => (c.team_host && c.team_host.role === "member" ? c.epoch + "|u" + (c.team_host.owner_uid || "") : c.epoch);
 /* 寫入時隨 body 帶的 host_owner:畫面以為在操作哪一台(api desktop_auth._host_moved 比,不是現在這台就回 409 HOST_CHANGED)。
-   信封要到下一輪輪詢才換,人在伺服器那邊換了團隊的那一段只有 api 知道。說不準(還沒有信封、擁有者讀不到)= null、不帶,api 照舊放行:不能因為說不準就讓暫停送不出去 */
-const hostClaimOf = (s) => (!s || s.code !== "OK" ? null : s.team_host && s.team_host.role === "member" ? s.team_host.owner_uid : "self");
+   信封要到下一輪輪詢才換,人在伺服器那邊換了團隊的那一段只有 api 知道。說不準(還沒有信封、擁有者讀不到)= null、不帶,api 照舊放行:不能因為說不準就讓暫停送不出去。
+   "self" 另有一個作用:失去團隊主機存取的人只有帶著它才停得了自己那台,所以說不準時一定不能講 "self" */
+const hostClaimOf = (s) => (!s || s.code !== "OK" || s.team_host_unread ? null : s.team_host && s.team_host.role === "member" ? s.team_host.owner_uid : "self");
 function teamHostOf(v) {
   if (!v || typeof v !== "object" || Array.isArray(v) || ["owner", "member"].indexOf(v.role) < 0) return null;
   return { role: v.role, owner_name: teamName(v.owner_name), owner_uid: Number.isInteger(v.owner_uid) && v.owner_uid > 0 ? v.owner_uid : null,
