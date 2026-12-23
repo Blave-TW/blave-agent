@@ -9,6 +9,9 @@ strategy to another venue, and never takes the report down (稽核 v029-028bugs 
   4. the save (R3-LIST1: Binance + paper bound, btc → binance, b2 hand-edited to ["paper"]):
      refused BAD_ROUTE naming b2, mirror and config untouched, the reconciler still routes b2
      to paper — never inherited onto Binance.
+  5. why the agent may delete a broken entry only with exactly one exchange connected
+     (references/manager.md › BAD_ROUTE): with two, the next save moves b2 to Binance; with one, it stays.
+  6. a Windows machine's reconciler restart reads the routes past a broken one (config only; the page's file is fine).
 
 Run: cd blave-agent && .venv/bin/python tests/check_save_routing.py
 """
@@ -112,6 +115,40 @@ try:
           f"4 …the reconciler still routes b2 to paper, btc to binance ({ {k: v.get('exchange') for k, v in t.items()} })")
     sr4 = save_routing.report(json.load(open(CONFIG)), WS)
     check(sr4["routes"] == {"btc": "binance", "b2": ""}, f"4 …the report previews b2 as no route ({sr4})")
+
+    # ── 5. the broken entry deleted, then a save: two exchanges connected, then one ──
+    for ids, btc, lands in ((["binance", "paper"], "binance", "binance"), (["paper"], "paper", "paper")):
+        open(os.path.join(WS, ".env"), "w").write("".join(
+            f"{v.upper()}_API_KEY={v}\n{v.upper()}_SECRET_KEY={v}\n" for v in ids))
+        json.dump({"ids": ids}, open(os.path.join(WS, "manager", "credentials.ui.json"), "w"))
+        json.dump({"amounts": mirror["amounts"], "exchanges": {"btc": btc, "b2": "paper"}}, open(MIRROR, "w"))
+        json.dump({"amounts": mirror["amounts"], "exchanges": {"btc": btc}}, open(CONFIG, "w"))
+        cl._cmd_amounts({"amounts": {"btc": 500, "b2": 300}})
+        got = [json.load(open(p))["exchanges"] for p in (CONFIG, MIRROR)]
+        check(got == [{"btc": btc, "b2": lands}] * 2,
+              f"5 connected {ids}: after the delete and a save, b2 goes to {lands} ({got})")
+    rule = open(os.path.join(ROOT, "references", "manager.md"), encoding="utf-8").read()
+    check("only when `manager/credentials.ui.json` › `ids` lists exactly one exchange" in rule,
+          "5 …and the rule says exactly one exchange")
+
+    # ── 6. Windows restart ──
+    cfg6 = json.load(open(CONFIG))
+    ran, keep = [], (cl.platform.system, cl.subprocess.run, cl._child_kw, cl._register_reconciler_deployment)
+    cl.platform.system, cl._child_kw = (lambda: "Windows"), (lambda: {})
+    cl._register_reconciler_deployment = lambda **kw: None
+    cl.subprocess.run = lambda cmd, **kw: ran.append(cmd) or cl.subprocess.CompletedProcess(cmd, 0, "", "")
+    try:
+        for broken in (["paper"], {"id": "paper"}, 7):
+            ran.clear()
+            json.dump(dict(cfg6, exchanges={"btc": "paper", "b2": broken}), open(CONFIG, "w"))
+            try:
+                r = cl._restart_reconciler({})
+            except Exception as e:
+                r = repr(e)
+            check(r == "reconciler restarted" and ran[-1:] == [["nssm", "start", "blaveclaw-reconciler"]],
+                  f"6 a route that is {broken!r}: the service still starts ({r})")
+    finally:
+        cl.platform.system, cl.subprocess.run, cl._child_kw, cl._register_reconciler_deployment = keep
 finally:
     shutil.rmtree(BASE, ignore_errors=True)
 

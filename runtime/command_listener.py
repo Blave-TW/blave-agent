@@ -1142,7 +1142,7 @@ def _routing_block():
     bad = sorted(str(n) for n, v in routes.items() if v is not None and not isinstance(v, str))
     if bad:
         return ("BAD_ROUTE: " + "、".join(f"「{n}」" for n in bad)
-                + " 的交易所設定壞了(不是交易所代號),沒有啟動;請 agent 修好 manager/portfolio_config.json 的 exchanges")
+                + " 的交易所設定壞了(不是交易所代號),沒有啟動;請 agent 照 references/manager.md 的 BAD_ROUTE 處理")
     # the NOT_TXF shape (`CODE: 「name」…`, every name listed) — the pages match the first
     return ("NEEDS_ROUTING: " + "、".join(f"「{n}」" for n in missing)
             + " 還沒有對應的交易所——請先到策略組合存一次下單設定,再啟動下單")
@@ -6244,7 +6244,7 @@ def _cmd_amounts(args):
         if isinstance(cfg.get("exchanges"), dict) and alloc_routes is None else []
     if bad:
         raise ValueError("BAD_ROUTE: " + "、".join(f"「{k}」" for k in sorted(map(str, bad)))
-                         + " 的交易所設定壞了(不是交易所代號),沒有儲存;請 agent 修好 manager/portfolio_config.json 的 exchanges")
+                         + " 的交易所設定壞了(不是交易所代號),沒有儲存;請 agent 照 references/manager.md 的 BAD_ROUTE 處理")
     if alloc_routes is not None:
         cfg["exchanges"] = alloc_routes
         if allocations is not None:
@@ -7332,7 +7332,7 @@ def _restart_reconciler(args):
     if platform.system() == "Windows":
         try:
             cfg = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
-            routed = set((cfg.get("exchanges") or {}).values())
+            routed = {v for v in (cfg.get("exchanges") or {}).values() if isinstance(v, str)}
         except (OSError, ValueError):
             routed = set()
         # Resolved once, up front, so the Administrator-identity fix applies
