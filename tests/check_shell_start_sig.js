@@ -58,6 +58,7 @@ const item = (status, more) => ({ items: { a: Object.assign({ status, at: T - 30
     ok("留著的舊檔(updated_at 沒變)不算出來了", (await run({ st: { had: { a: 5 } } }, land))[0] === "late");
     ok("舊檔沒有 updated_at、也沒變 → 不算;換了就算", J([(await run({ st: { had: { a: undefined } } }, (r) => { r.states.a = { symbol: "B" }; }))[0], (await run({ st: { had: { a: undefined } } }, land))[0]]) === J(["late", "same"]));
     ok("帳戶範圍:金額還沒落地就再等", J([(await run({ st: { acct: { id: "okx__a2" } } }, land))[0], (await run({ st: { acct: { id: "okx__a2" } } }, (r) => { land(r); r.config = { allocations: { okx__a2: { a: 100 } } }; }))[0]]) === J(["late", "same"]));
+    ok("先用 0 存一次的那種(zero):金額本來就是 0,不等它落地", (await run({ st: { acct: { id: "okx__a2" }, zero: true } }, land))[0] === "same");
     ok("關框 → closed;換人、又按了暫停 → gone", J([(await run({ shut: true }, land))[0], (await run({ moved: true }, land))[0], (await run({ stopped: true }, land))[0]]) === J(["closed", "gone", "gone"])); }
   { const A = (a) => D.argsOk("signal_preview", a);
     ok("這台電腦的白名單:剛好 names、1–20 支、不重複、名字合規", D.UI_COMMANDS.has("signal_preview") && A({ names: ["a", "b-1"] }) && !A({}) && !A({ names: [] }) && !A({ names: "a" }) && !A({ names: ["a", "a"] }) && !A({ names: ["../x"] }) && !A({ names: ["a"], x: 1 }) && !A({ names: Array.from({ length: 21 }, (_, i) => "s" + i) }));

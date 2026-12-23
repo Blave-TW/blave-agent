@@ -5001,7 +5001,7 @@ async function trSigSettle(S, o) {
     if (!trSameOwner(S, o.owner) || trStopSeq(S, id) !== o.seq) return "gone";
     if (!o.open()) return "closed";
     const r = (S.st && S.st.report) || {}, col = id ? trAllocCol(r.config || {}, id, trAcctLegacy(r)) : null;
-    if (o.used.every((n) => { const s = trSigLive(r, n); return s && (!(n in o.had) || s.updated_at !== o.had[n]) && (!col || col[n] > 0); })) {
+    if (o.used.every((n) => { const s = trSigLive(r, n); return s && (!(n in o.had) || s.updated_at !== o.had[n]) && (!col || o.zero || col[n] > 0); })) {
       const p = trWith(S, o.live);
       if (p) return trCatchSame(p, o.plan) ? "same" : "changed";
     }
@@ -5172,13 +5172,16 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     // 單裡有先算的訊號:等真的訊號出來、單沒變才送(存金額那個框關掉也照走完,同它存檔途中)。存金額那個框由 trSaveAcctStart 存完再等
     const bare = acct ? { id: acct.id, name: acct.name } : null;
     const live = () => trLensRun(bare, () => (bare ? trCatchPlan(trReport() || {}, true) : trCatchWhole(trReport() || {}, true)), () => null);
-    const o = { acct: bare, used, had: trSigHad(trReport() || {}, used), plan: p2, live, seq: trStopSeq(TR, bare ? bare.id : null), owner: acct && acct.owner !== undefined ? acct.owner : trOwnerEp(TR) };
-    if (acct && acct.save) { go("resume", how, Object.assign(o, { redraw: (e) => { if (delCtx) delCtx.acted = true; trAskStart(opener, true, false, pre, true, null, e, bare); } })); return; }
-    trSettleStart(TR, o, (end) => {
-      if (end === "same") { go("resume", how); return; }
+    // 沒送出的兩種(單變了、等不到):框照最新的回報重畫,什麼都沒啟動
+    const again = (end) => {
       if (end === "changed") { trackFeature("start_catch_chg"); trAskStart(opener, true, true, pre, undefined, undefined, undefined, acct); return; }
       if (delCtx) delCtx.acted = true;
       trAskStart(opener, true, false, pre, true, null, t("tr.opt.catchLate"), acct);
+    };
+    const o = { acct: bare, used, had: trSigHad(trReport() || {}, used), plan: p2, live, seq: trStopSeq(TR, bare ? bare.id : null), owner: acct && acct.owner !== undefined ? acct.owner : trOwnerEp(TR) };
+    if (acct && acct.save) { go("resume", how, Object.assign(o, { again, draft: () => trLensRun({ id: acct.id, name: acct.name, save: acct.save }, () => trCatchPlan(trReport() || {}, true), () => null), redraw: (e) => { if (delCtx) delCtx.acted = true; trAskStart(opener, true, false, pre, true, null, e, bare); } })); return; }
+    trSettleStart(TR, o, (end) => {
+      if (end === "same") go("resume", how); else again(end);
     });
   };
   redraw();
@@ -5346,17 +5349,27 @@ async function trSaveAcctStart(S, o) {
   const lock = () => { if (!on[id]) return; $("del-body").querySelectorAll("input, button, select").forEach((x) => { x.disabled = true; }); $("del-cancel").textContent = t("set.close"); $("del-ok").textContent = t("tr.starting"); delOkBusy(true); };
   on[id] = true; if (ctx) ctx.acted = true;
   if (open()) lock();
-  let out = null, left = false;
+  let out = null, left = false, checked = false, end0 = null;
+  const zero = () => { const had = trAllocCol(rep().config || {}, acct.id, trAcctLegacy(rep())), z = {}; Object.keys(acct.save).forEach((n) => { z[n] = had[n] > 0 ? had[n] : 0; }); return z; };
+  const warming = () => { const p = trEl("p", "cf-block", t("macct.warm")); p.setAttribute("role", "status"); $("del-body").appendChild(p); $("del-cancel").textContent = t("del.cancel"); };
   try {
     out = await send(acct.save, gate);
-    if (!out.ok && gate && !gated && /\bWAIT_TYPE_B\b|\bWAIT_ACCOUNT_UNSUPPORTED\b|\bbad wait_account\b/.test(String((out.res && out.res.error) || ""))) { gate = false; out = await send(acct.save, false); }   // 這份組合不能等新訊號:照原本的補齊存
+    /* 這份組合不能帶著等新訊號的閘存(有 Type B、舊主機):這個帳戶沒停著,不帶閘一存就下單,先算的訊號還沒核對過。先用 0 存一次讓它開始算,
+       真的訊號出來、單跟框上一樣才存金額;不一樣、等不到就重畫,金額還是 0 */
+    if (!out.ok && gate && !gated && /\bWAIT_TYPE_B\b|\bWAIT_ACCOUNT_UNSUPPORTED\b|\bbad wait_account\b/.test(String((out.res && out.res.error) || ""))) {
+      gate = false; if (open()) warming();
+      const z = await send(zero(), false);
+      if (!z.ok) out = z;
+      else {
+        end0 = await trSigSettle(S, Object.assign({}, st, { live: st.draft, zero: true, open, owner, seq }));
+        if (end0 === "same" && open()) { lock(); out = await send(acct.save, false); checked = true; } else left = !open();
+      }
+    }
     if (!out.ok && gate && /\bNO_SIGNAL_YET\b/.test(String((out.res && out.res.error) || "")) && open()) {
       const names = trSignalNames(out.res.error), until = Date.now() + TR_CONFIRM_CLOUD_MS;
-      const p = trEl("p", "cf-block", t("macct.warm")); p.setAttribute("role", "status"); $("del-body").appendChild(p); $("del-cancel").textContent = t("del.cancel");
-      const had = trAllocCol(rep().config || {}, acct.id, trAcctLegacy(rep())), zero = {};
-      Object.keys(acct.save).forEach((n) => { zero[n] = had[n] > 0 ? had[n] : 0; });
+      warming();
       let tried = Date.now();
-      const z = await send(zero, false);
+      const z = await send(zero(), false);
       if (!z.ok) out = z;
       else for (;;) {
         await wait(TR_WARM_POLL_MS);
@@ -5375,6 +5388,8 @@ async function trSaveAcctStart(S, o) {
     }
   } finally { delete on[id]; }
   if (!trSameOwner(S, owner)) { if (open()) delClose(false); if (out.signin) trSigninGone(S); return; }   // 換了人:框是上一個人的,收掉;存過了也不啟動他的主機
+  if (end0 === "gone") { if (open()) delClose(false); trPaint(); trPollSoon(800); return; }   // 等的時候又按了暫停:金額還是 0,不存
+  if ((end0 === "changed" || end0 === "late") && open()) { st.again(end0); trPollSoon(800); return; }
   // 沒存成:框開著寫框底,關了寫在策略組合的儲存列(草稿還在那裡)
   if (!out.ok) {
     const e = left ? t("macct.warmLeft", { name: acct.name }) : why(out);
@@ -5382,7 +5397,7 @@ async function trSaveAcctStart(S, o) {
     S.save = "failed"; S.saveErr = e; S.sig.cfg = null; srSay(e); trPaint(); if (TR === S && S.open && S.view === "po") poPaintCfg(); trPollSoon(800); return;
   }
   acct.onSaved(out.al); trackFeature("amt_start");
-  if (st) {
+  if (st && !checked) {
     on[id] = true; if (open()) lock();
     let end; try { end = await trSigSettle(S, Object.assign({}, st, { open: () => true, owner, seq })); } finally { delete on[id]; }
     if (end === "changed" || end === "late") {   // 金額存了、補齊沒送:帶閘存的現在是等新訊號,沒帶閘的、停著的(等的這段時間機器自己停)照原本那句
