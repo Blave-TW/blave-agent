@@ -5011,6 +5011,8 @@ const STRINGS = {
     "macct.unbindNoSave": "“{name}” is disconnecting. Changes can’t be saved.",
     "macct.changedSave": "The account’s status just changed, so nothing was saved. Try again.",
     "macct.changedBox": "The account’s status just changed, so this can’t be saved. Close this and try again.",
+    "macct.movedSave": "The saved amounts just changed, so this wasn’t saved. Check them and press again.",
+    "macct.movedBox": "The saved amounts just changed, so this wasn’t saved. Close this, check them, and save again.",
     "macct.changed": "The account’s status just changed, so nothing was sent. Press again.",
   },
   zh: {
@@ -10019,6 +10021,8 @@ const STRINGS = {
     "macct.unbindNoSave": "「{name}」正在解除連接，不能儲存。",
     "macct.changedSave": "帳戶狀態剛變了，沒有儲存。再試一次。",
     "macct.changedBox": "帳戶狀態剛變了，不能儲存。關掉這個框再試一次。",
+    "macct.movedSave": "已存的金額剛變了，這次沒有儲存。看過再按一次。",
+    "macct.movedBox": "已存的金額剛變了，這次沒有儲存。關掉這個框，看過再存一次。",
     "macct.changed": "帳戶狀態剛變了，這次沒有送出。再按一次。",
   },
 };

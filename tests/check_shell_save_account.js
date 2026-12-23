@@ -253,8 +253,8 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
       ok(T + ":已經落地之後,別處又改回舊值 → 照別處改的,不拿存過的那份蓋掉", v === String(was) && k.btc(a) === was, [v, a]); }
     { const k = await K({ env, single }), p = k.p; p.type("123", "tw"); await k.rep(300); const stale = p.cell().value; p.cell("tw").blur(); p.save().click(); const b = p.box(); await (p.press(), p.w.tick()); const h = p.w.held[0];
       ok(T + ":正在打 tw 時別處改了 btc(表沒重畫)→ 按儲存帶的是現在的 btc", stale === String(was) && !!b && !!h && k.btc(h.args) === 300, [stale, !!b, h && h.args]); }
-    { const k = await K({ env, single }), p = k.p; p.type("123", "tw"); p.leave(); p.cell("tw").blur && k.blur(); p.save().click(); await k.rep(300); p.press(); await p.w.tick(); const none = p.w.held.length === 0, again = !!p.box() && p.w.$("del-body").textContent.includes("macct.changedSave"); p.press(); await p.w.tick(); const h = p.w.held[0];
-      ok(T + ":框開著時別處改了 btc → 這一下不送、換成現在的重開並講一句;再按才送,帶現在的 btc", none && again && !!h && k.btc(h.args) === 300, [none, again, h && h.args]); } }
+    { const k = await K({ env, single }), p = k.p; p.type("123", "tw"); p.leave(); p.cell("tw").blur && k.blur(); p.save().click(); const b0 = p.box(); await k.rep(300); p.press(); await p.w.tick(); const none = p.w.held.length === 0, again = !!p.box() && p.w.$("del-body").textContent.includes("macct.movedSave") && p.box().armMs === 600 && p.box().dblGuard === true && !b0.armMs && b0.dblGuard === true; p.press(); await p.w.tick(); const h = p.w.held[0];
+      ok(T + ":框開著時別處改了 btc → 這一下不送、換成現在的重開並講一句(重開的框擋連點的第二下);再按才送,帶現在的 btc", none && again && !!h && k.btc(h.args) === 300, [none, again, h && h.args]); } }
   // 等新訊號啟動、策略還沒有訊號:先存 0 再存真的金額。回報停在 0 那一份不算別處改的
   for (const env of ["cloud", "local"]) { let n = 0; const p = page(env, { a2: 0, reply: (cmd) => (cmd === "amounts" && !n++ ? { ok: false, error: "NO_SIGNAL_YET: 「btc」", kind: "rejected" } : { ok: true, result: {} }) });
     p.w.run("(f) => { setTimeout = f; }")((f, ms) => { if (ms === 2000) { p.w.adv(5000); setImmediate(f); } return 0; }); p.type("700"); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); await p.box().choices.find((x) => x.id === "wait").onOk(); await p.w.tick();
@@ -266,7 +266,7 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     if (how === "gone") p.S.picked = new Set(["btc"]); p.S.sig.cfg = null; p.paint();
     p.w.run("(f) => { setTimeout = f; }")((f, ms) => { if (ms === 2000) { p.w.adv(5000); const z = p.amounts()[1]; if (z && w0 === null) { w0 = 1; Object.keys(z.allocations).forEach((k) => { al[k][A2] = z.allocations[k][A2]; }); if (how.endsWith("other")) al.tw[A2] = 9; } setImmediate(f); } return 0; });
     p.type("700"); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); await p.box().choices.find((x) => x.id === "wait").onOk(); await p.w.tick(); const cols = p.amounts().map((x) => [x.allocations.btc[A2], x.allocations.tw[A2]]), body = p.w.$("del-body").textContent;
-    if (how.endsWith("other")) ok(env + ":等新訊號的時候別處改了別支的金額" + ({ "prev+other": "(更早那筆還在等回報)", "prevNo+other": "(更早那筆主機還沒套用)" }[how] || "") + " → 最後那次不送、不寫回去,框裡講一句", cols.length === 2 && al.tw[A2] === 9 && /macct\.changedBox/.test(body), [cols, al.tw[A2], body.slice(-80)]);
+    if (how.endsWith("other")) ok(env + ":等新訊號的時候別處改了別支的金額" + ({ "prev+other": "(更早那筆還在等回報)", "prevNo+other": "(更早那筆主機還沒套用)" }[how] || "") + " → 最後那次不送、不寫回去,框裡講一句", cols.length === 2 && al.tw[A2] === 9 && /macct\.movedBox/.test(body), [cols, al.tw[A2], body.slice(-80)]);
     else ok(env + ":等新訊號、" + (how === "gone" ? "這次一起移出別支" : "更早存的那一筆還在等回報") + " → 沒有別處改,最後那次照送", cols.length === 3 && cols[2][0] === 700 && cols[2][1] === (how === "gone" ? 0 : 1), [cols, body.slice(-80)]); }
   // 回條晚到:換了主機、在新主機又存同一個帳戶,上一台那筆的回條才回來 → 不准寫進新這一筆(新的被拒之後會拿上一台的金額當底稿)
   for (const single of [true, false]) { const p = page("cloud", { hold: ["amounts"], single, at: single ? null : undefined }), blur = () => p.w.run("(i) => { document.activeElement = i; }")(null); p.w.st.cloud.epoch = 1; p.w.st.cloud.code = "OK"; await p.poll();
@@ -275,7 +275,7 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     p.type("123", "tw"); p.leave(); blur(); p.save().click(); p.press(); await p.w.tick(); const h = p.w.held[2], sent = h && (single ? h.args.amounts.btc : h.args.allocations.btc[A2]), want = single ? 3000 : 1000;
     ok("換主機" + (single ? "(單帳戶)" : "(多帳戶)") + ":上一台的回條在新這一筆等回覆時才到、新這一筆被拒 → 底稿是新這台的,存別支不帶上一台的金額", !f && v === String(want) && sent === want, [f, v, sent]); }
   { const p = page("local", { a2: 0 }); p.type("700"); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.w.report.config.allocations.tw[A2] = 9; await p.box().choices.find((x) => x.id === "wait").onOk(); await p.w.tick();
-    ok("「儲存並啟動」框開著時別處改了這個帳戶別支的金額 → 不送,講關掉再試", p.amounts().length === 0 && /macct\.changedBox/.test(p.w.$("del-body").textContent), [p.amounts(), p.w.$("del-body").textContent.slice(-80)]); }
+    ok("「儲存並啟動」框開著時別處改了這個帳戶別支的金額 → 不送,講關掉再試", p.amounts().length === 0 && /macct\.movedBox/.test(p.w.$("del-body").textContent), [p.amounts(), p.w.$("del-body").textContent.slice(-80)]); }
   // ── 正在存時換帳戶:送的就是這份草稿、沒再改 → 不問(設計 028-identity-guard-strings §4.1)──
   for (const env of ["cloud", "local"]) for (const how of ["沒再改", "又改過", "結果不明"]) { const p = page(env, { hold: ["amounts"] }); p.type("700"); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.press(); await p.w.tick();
     if (how === "又改過") p.S.edits.tw = 5; if (how === "結果不明") { p.w.held[0].go(UNK); await p.w.tick(); }

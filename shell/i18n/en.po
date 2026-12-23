@@ -15802,5 +15802,11 @@ msgstr "The account’s status just changed, so nothing was saved. Try again."
 msgid "macct.changedBox"
 msgstr "The account’s status just changed, so this can’t be saved. Close this and try again."
 
+msgid "macct.movedSave"
+msgstr "The saved amounts just changed, so this wasn’t saved. Check them and press again."
+
+msgid "macct.movedBox"
+msgstr "The saved amounts just changed, so this wasn’t saved. Close this, check them, and save again."
+
 msgid "macct.changed"
 msgstr "The account’s status just changed, so nothing was sent. Press again."

@@ -15939,5 +15939,11 @@ msgstr "帳戶狀態剛變了，沒有儲存。再試一次。"
 msgid "macct.changedBox"
 msgstr "帳戶狀態剛變了，不能儲存。關掉這個框再試一次。"
 
+msgid "macct.movedSave"
+msgstr "已存的金額剛變了，這次沒有儲存。看過再按一次。"
+
+msgid "macct.movedBox"
+msgstr "已存的金額剛變了，這次沒有儲存。關掉這個框，看過再存一次。"
+
 msgid "macct.changed"
 msgstr "帳戶狀態剛變了，這次沒有送出。再按一次。"

@@ -5334,7 +5334,7 @@ async function trSaveAcctStart(S, o) {
   let base = acct.stored;   // 每一次送之前比的底稿:開框那一份;暖機存過 0 之後是存進去的那一份
   const send = async (col, waitAcct) => {
     if (!trSameOwner(S, owner)) return { ok: false, signin: true };
-    if (!trPoElsewhere(S, id) && trWith(S, () => trBaseMoved(base, true))) return { ok: false, text: t("macct.changedBox") };   // 開框之後別支在別處改了:照開框那份送會寫回去
+    if (!trPoElsewhere(S, id) && trWith(S, () => trBaseMoved(base, true))) return { ok: false, moved: true };   // 開框之後別支在別處改了:照開框那份送會寫回去
     if (!trAcctIn(rep(), id)) return { ok: false, text: t(trAcctGone(rep(), id) ? "macct.goneUnsaved" : "macct.changed", { name: acct.name }) };
     const busy = trAllocBusy(S, acct.id, Date.now());
     if (busy) return { ok: false, text: t("macct.allocPending", { name: trAcctName(rep(), busy, (v) => trVenueLabel(v, true)) }) };
@@ -5346,7 +5346,7 @@ async function trSaveAcctStart(S, o) {
     if (trNotOwner(res)) return { ok: false, signin: true };
     return { ok: !!(res && res.ok), res, al };
   };
-  const why = (x) => { if (x.text) return x.text; const e = String((x.res && x.res.error) || ""), b = /\bWAIT_TYPE_B: 「([^」]+)」/.exec(e);
+  const why = (x) => { if (x.moved) return t(open() ? "macct.movedBox" : "macct.movedSave"); if (x.text) return x.text; const e = String((x.res && x.res.error) || ""), b = /\bWAIT_TYPE_B: 「([^」]+)」/.exec(e);
     if (b) return t("macct.waitTypeB", { name: trDisplay(b[1]) });
     if (/\bNO_SIGNAL_YET\b/.test(e)) return t("macct.noSignal");
     if (/\bWAIT_ACCOUNT_UNSUPPORTED\b|\bbad wait_account\b/.test(e)) return t("macct.changed");
@@ -7208,6 +7208,7 @@ function trCfOpen(o) {
   const box = trCloudBox({
     own: false, title: cf.title, mark: cf.firing ? t(trCfPaperOnly() ? "tr.mode.paper" : "tr.mode.real") : null, markKind: trCfPaperOnly() ? "paper" : "real", lines: [], extra: frag,
     okDisabled: blocked || inOff(), ok: okText(cf.firing), opener, link, focus: inp ? "cf-in" : null,
+    armMs: opt.err ? TR_CHANGED_ARM_MS : 0, dblGuard: true,   // 帶著原因重開的框:連點的第二下不算(同啟動框),不然沒看就存了
     onCancel: () => { TR_CF.cur = null; cancel(); }, wrapTitle: !!acctName,
     onOk: async () => {
       TR_CF.cur = null;
@@ -7232,7 +7233,7 @@ function trCfOpen(o) {
       if (allocBusy) { if (S.save !== "saving") S.save = "failed"; S.saveErrAcct = acct; S.saveErr = t("macct.allocPending", { name: trWith(S, () => trAcctName(trReport(), allocBusy, (v) => trVenueLabel(v, true))) }); srSay(S.saveErr); repaint(); failOut(); return; }
       // 框開著時別支在別處改了:照框裡那份送會寫回去。不送,換成現在的重開一次給人看
       if (onS(() => trBaseMoved(stored))) { repaint(); if (opt.auto) { if (typeof opt.onSkip === "function") opt.onSkip(); return; }
-        if (TR === S) trCfOpen(Object.assign({}, opt, fresh(), { owner, err: t("macct.changedSave") }, inp ? { input: Object.assign({}, inp, { initial: iv.raw, ct: iv.ct }) } : {})); return; }
+        if (TR === S) trCfOpen(Object.assign({}, opt, fresh(), { owner, err: t("macct.movedSave") }, inp ? { input: Object.assign({}, inp, { initial: iv.raw, ct: iv.ct }) } : {})); return; }
       S.saveStale = null;   // 存檔被 STALE_BACKTEST 擋下的那一支(儲存列那句後面接〔請 agent 重跑〕);每次按儲存重來
       if (ctPending && !ctAll) { S.save = "failed"; S.saveErr = t(trCtErrKey("CONTRACT_SWITCH_UNSUPPORTED", trExecState(S.st) === "running")); repaint(); failOut(); return; }
       // 雲端存完、報告還沒對上:換合約的存檔一律擋(底稿那一份還沒被主機確認,換算基準不可信;稽核 P0-1)
