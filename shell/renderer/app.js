@@ -3427,6 +3427,7 @@ function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra
   } else if (details && details.length) more(details, t("cf.more"));
   const pre = choices && choices.find((c) => c.checked && !c.disabled);
   $("del-ok").textContent = pre ? pre.ok : ok; $("del-ok").disabled = !!okDisabled || !!(choices && !pre);
+  $("del-ok").classList.toggle("is-lock", !!armMs); if (armMs) $("del-ok").setAttribute("aria-disabled", "true"); else $("del-ok").removeAttribute("aria-disabled");
   // okWhy = 停用的主鈕為什麼按不了(lines 裡的那一句):讀屏停在鈕上時唸得到
   if (okDisabled && okWhy && $("del-ok-why")) $("del-ok").setAttribute("aria-describedby", "del-ok-why"); else $("del-ok").removeAttribute("aria-describedby");
   $("del-modal").querySelector(".modal-head").classList.toggle("cloud", env === "cloud");
@@ -3444,6 +3445,8 @@ function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra
   $("del-modal").classList.toggle("has-choices", !!choices);
   // armMs:開框(重畫)後這麼久內主鈕的點擊不算;dblGuard:雙擊的第二下(e.detail > 1)一律不算——啟動下單框「單變了」重畫用(稽核 0158 M1,同網頁 armAt)
   delCtx = { custom: true, armAt: armMs ? Date.now() + armMs : 0, dblGuard: !!dblGuard, stay, onOk: choices ? (pre ? pre.onOk : null) : onOk, onAlt: alt && alt.onOk, altStay: !!(alt && alt.stay), onLink: link && link.onClick, linkStay: !!(link && link.stay), opener, onCancel };
+  // armMs 這段時間主鈕畫成停用,點了沒反應才看得出原因(designer sp-head-account §5);停用條件(okDisabled、沒選選項)照舊歸 disabled 管。已經在等待態(is-busy)的停用不歸這裡
+  if (armMs) { const c = delCtx, b = $("del-ok"); setTimeout(() => { if (delCtx !== c) return; b.classList.remove("is-lock"); if (!b.classList.contains("is-busy")) b.removeAttribute("aria-disabled"); }, armMs); }
   $("view-ws").inert = true; $("set-scrim").inert = true; $("lai-scrim").inert = true;   // 疊在「用你自己的 AI」上面時(回合中按〔使用〕):底下那層也鎖
   // single:只有一顆鈕(「知道了」那種:沒有要取消的事)。焦點給它;Esc / 框外 / ✕ 照舊關
   $("del-cancel").hidden = !!single;
@@ -3468,7 +3471,7 @@ function delClose(deleted) {
   const c = delCtx; delCtx = null;
   if (c && c.onCancel && !c.acted) c.onCancel();   // 取消 / ✕ / Esc / 框外 / 被程式收掉都算沒按主鈕
   // 下一個用這個框的人(刪對話)不該看到上一個的第二顆鈕、也不該看到上一個的「雲端」記號
-  $("del-alt").hidden = true; $("del-alt").disabled = false; $("del-alt").removeAttribute("aria-describedby"); $("del-link").hidden = true; $("del-mark").hidden = true; $("del-modal").classList.remove("has-alt", "has-choices"); $("del-ok").disabled = false; $("del-ok").removeAttribute("aria-describedby");
+  $("del-alt").hidden = true; $("del-alt").disabled = false; $("del-alt").removeAttribute("aria-describedby"); $("del-link").hidden = true; $("del-mark").hidden = true; $("del-modal").classList.remove("has-alt", "has-choices"); $("del-ok").disabled = false; $("del-ok").removeAttribute("aria-describedby"); $("del-ok").classList.remove("is-lock"); $("del-ok").removeAttribute("aria-disabled");
   $("del-title").removeAttribute("title"); $("del-env").hidden = true; $("del-where").hidden = true; $("del-modal").querySelector(".modal-head").classList.remove("cloud"); $("del-cancel").hidden = false; $("del-cancel").textContent = t("del.cancel");
   if (deleted) $("cs-search").focus();
   else if (c && c.opener && c.opener.isConnected) c.opener.focus();
