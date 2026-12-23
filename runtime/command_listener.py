@@ -11056,7 +11056,7 @@ def _signal_not_run(name):
         why = strategy_transfer.preview_refusal(atomic_file.read_bytes(os.path.join(sdir, "strategy.py")), (sdir, WORKSPACE))
         return why or next((f"{f} mentions an order" for f, p in _strategy_inputs(sdir) if f.endswith(".py")
                             and strategy_transfer.ORDERS_RE.search(atomic_file.read_bytes(p).decode("utf-8", "replace"))), "")
-    except OSError:
+    except (OSError, RecursionError):   # RecursionError: an expression nested past what the check walks
         return "unreadable"
 
 

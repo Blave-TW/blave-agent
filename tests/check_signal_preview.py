@@ -292,7 +292,7 @@ for why, src in {
     "bare lib": IN("import lib"), "a file in lib/": IN("from lib.my_orders import go"), "a file beside it": IN("import helper"),
     "relative": IN("from . import helper"),
     # the top level does something
-    "a call": HEAD + "print('x')\n" + DEFS + MAIN, "a constant that calls": HEAD + "X = max(1, 2)\n" + DEFS + MAIN,
+    "a call": HEAD + "print('x')\n" + DEFS + MAIN, "a constant that calls": HEAD + "X = fetch_kline('BTCUSDT')\n" + DEFS + MAIN,
     "a loop": HEAD + "for i in (1,):\n    pass\n" + DEFS + MAIN, "try": HEAD + "try:\n    X = 1\nexcept ValueError:\n    pass\n" + DEFS + MAIN,
     "a class": HEAD + "class A:\n    x = open('f')\n" + DEFS + MAIN, "a decorator": HEAD + DEFS.replace("def fetch", "@go\ndef fetch") + MAIN,
     "a default that calls": HEAD + DEFS.replace("n=N", "n=open('f')") + MAIN,
@@ -308,6 +308,49 @@ for why, src in {
     "no run": HEAD + DEFS, "empty": "", "not python": "def (", "null": "x = 1\0",
 }.items():
     check(preview_refusal(src) != "", f"W not run: {why}")
+# the two calls that pass, each in one shape
+PATH = "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent.parent.parent))\n"
+RUN = DEFS + MAIN
+for why, src in {
+    "the templates' sys.path line": PATH + HEAD + RUN, "max of constants": HEAD + "A, B = 3, 5\nW = max(A * 2, B, N + 1)\n" + RUN,
+    "a list without repeats": HEAD + "U = ['a', 'b', 'a']\nU = list(dict.fromkeys(U))\n" + RUN,
+    "tuple(range)": HEAD + "M = tuple(range(1, 13))\n" + RUN, "a keyword": HEAD + "S = sorted((3, 1), reverse=True)\n" + RUN,
+}.items():
+    check(preview_refusal(src) == "", f"W run: {why}", preview_refusal(src))
+for why, src in {
+    # one step off the sys.path line
+    "append": PATH.replace("insert(0, ", "append("), "another index": PATH.replace("insert(0", "insert(1"),
+    "one parent more": PATH.replace(".parent)", ".parent.parent)"), "one parent less": PATH.replace(".parent.parent.parent", ".parent.parent"),
+    "a literal path": PATH.replace("str(Path(__file__).parent.parent.parent)", "'/tmp/x'"),
+    "resolve()": PATH.replace("Path(__file__)", "Path(__file__).resolve()"), "another file": PATH.replace("__file__", "SYMBOL"),
+    "without str": PATH.replace("str(Path(__file__).parent.parent.parent)", "Path(__file__).parent.parent.parent"),
+    "an extra argument": PATH.replace("parent))\n", "parent), 1)\n"), "its value kept": PATH.replace("sys.path.insert", "X = sys.path.insert"),
+    "another sys": PATH.replace("import sys", "import pathlib as sys"), "another Path": PATH.replace("import Path", "import PurePath as Path"),
+    "Path set": PATH.replace("sys.path.insert", "Path = 1\nsys.path.insert"), "its own str": PATH + "def str(x):\n    return x\n",
+    "its own __file__": PATH.replace("sys.path.insert", "__file__ = '/tmp/a/b/c/d'\nsys.path.insert"),
+    "sys.path set": PATH + "sys.path = []\n", "sys.path[0] set": PATH + "sys.path[0] = 'x'\n",
+}.items():
+    check(preview_refusal(src + HEAD + RUN) != "", f"W not run: sys.path, {why}")
+for why, line in {
+    # one step off a constant made by a builtin
+    "a function's result": "X = max(np.max((1, 2)), 3)", "a method": "X = 'a,b'.split(',')", "an attribute": "X = max(np.pi, 3)",
+    "a name nobody set": "X = max(Q, 3)", "a function passed": "def f(x):\n    return x\nX = max((1, 2), key=f)",
+    "a lambda": "X = max((1, 2), key=lambda x: x)", "a comprehension": "X = list(i for i in (1, 2))", "a list comprehension": "X = [int(i) for i in (1,)]",
+    "a constant holding a function": "F = [fetch_kline]\nX = list(F)", "a constant replaced by an import": "A = 1\nfrom numpy import pi as A\nX = max(A, 1)",
+    "set later": "X = max(A, 1)\nA = 2", "** unpacked": "D = {'a': 1}\nX = dict(**D)", "* unpacked": "D = (1, 2)\nX = max(*D)",
+    "no assignment": "max(1, 2)", "its own max": "X = max(1, 2)\ndef max(*a):\n    return a", "max set": "max = 1\nX = min(max(1, 2), 3)",
+    "max imported": "from numpy import max\nX = max(1, 2)", "dict set": "dict = 1\nX = dict.fromkeys((1, 2))", "a star import": "from numpy import *",
+    "a subscript": "D = (max, 1)\nX = D[0](1, 2)", "map": "X = list(map(int, ('1',)))", "type": "X = type('A', (), {})", "str": "X = str(1)",
+    **{f: f"X = {f}('1')" for f in ("open", "eval", "exec", "compile", "__import__", "input", "print", "vars", "breakpoint")},
+    "getattr": "X = getattr(np, 'pi')", "open inside": "X = len(open('f'))", "an annotation that calls": "X: max(1, 2) = 1",
+    "a walrus": "X = max((Y := 1), 2)", "a conditional": "X = max(1 if N else 2, 3)", "an f-string": "X = len(f'{N}')",
+}.items():
+    check(preview_refusal(HEAD + line + "\n" + RUN) != "", f"W not run: constant, {why}")
+check(preview_refusal(HEAD + DEFS + MAIN.replace("    run(", "    try:\n        s = make_sender()\n    except Exception:\n        s = print\n    run(")) != "",
+      "W not run: a try around make_sender()")
+at = WS / "strategies" / "x"
+check(preview_refusal(PATH + HEAD + RUN, (str(at), str(WS))) == "" and preview_refusal(PATH + HEAD + RUN, (str(at / "deeper"), str(WS))) != ""
+      and preview_refusal(PATH + HEAD + RUN, (str(Path(BASE) / "elsewhere" / "x"), str(WS))) != "", "W the sys.path line must land on the workspace")
 shadow = Path(BASE) / "shadow"
 shadow.mkdir()
 check(preview_refusal(HEAD + DEFS + MAIN, (str(shadow), str(WS))) == "", "W the workspace's own lib/ is no stand-in")
@@ -315,14 +358,11 @@ for f in ("numpy.py", "lib"):
     (shadow / f).mkdir()
     check(preview_refusal(HEAD + DEFS + MAIN, (str(shadow), str(WS))) != "", f"W a {f} beside the strategy stands in for the package")
     (shadow / f).rmdir()
-# Every shipped file starts with a sys.path line, so none is run under the strict rule. Pinned so that
-# whoever changes the rule or the templates sees what the pages do for a new strategy.
+# Pinned so that whoever changes the rule or the templates sees what the pages do for a new strategy.
 shipped = sorted(Path(ROOT).glob("strategies/TEMPLATE_*.py")) + sorted(Path(ROOT).glob("examples/*/strategy.py"))
-SYS_PATH = "sys.path.insert(0, str(Path(__file__).parent.parent.parent))\n"
-strict = [str(f) for f in shipped if not preview_refusal(f.read_text(encoding="utf-8"))]
-but = [f for f in shipped if not preview_refusal(f.read_text(encoding="utf-8").replace(SYS_PATH, ""))]
-check(len(shipped) == 10 and strict == [] and len(but) == 8, "W shipped files: 0 of 10 run, 8 of 10 but for their sys.path line",
-      (len(shipped), strict, [str(f) for f in but]))
+held = {f.parent.name: preview_refusal(f.read_text(encoding="utf-8"), (str(at), str(WS))) for f in shipped}
+held = {k: v for k, v in held.items() if v}
+check(len(shipped) == 10 and list(held) == ["twstock_momentum"], "W shipped files: all run but one, which wraps make_sender() in a try", held)
 check(not any(ORDERS_RE.search(f.read_text(encoding="utf-8")) for f in shipped), "W …none is caught by the order scan")
 
 # ── S / R: real clock, real subprocess, daily bars ──────────────────────────────────────────
