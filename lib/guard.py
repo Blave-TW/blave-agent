@@ -174,6 +174,12 @@ def arm_restore(symbol, direction, qty, reduce_only=False):
         p["armed"] = True
 
 
+def restore_armed():
+    """The order about to go out is the netted restore this thread opened: a close, though not reduce-only."""
+    p = getattr(_restore, "pass_", None)
+    return bool(p and p["armed"] and not p["spent"])
+
+
 def entry_blocked():
     """HALT blocks an entry order — except the one armed netted restore (which
     check_restart_stop lets this far only inside a close pass)."""

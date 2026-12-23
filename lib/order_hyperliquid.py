@@ -931,6 +931,20 @@ def _close_too_small(e, reduce_only):
     return reduce_only and e.kind is not None and e.kind == getattr(reject_token, "BELOW_MIN_SIZE", None)
 
 
+def check_entry(env):
+    """Raises when no entry can go out now. lib/execute asks before it starts a TWAP / chase / custom execution."""
+    acct._require_mode(env)
+
+
+def _mode_gate(env, reduce_only):
+    """First of all, before anything is signed: an entry only in a mode Blave trades. A close goes out in any mode: no
+    order carries one. A netted restore (lib/guard) is a close too, the one that cannot be reduce-only."""
+    if reduce_only or getattr(guard, "restore_armed", lambda: False)():
+        _locked()
+    else:
+        check_entry(env)
+
+
 def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce_only=False):
     """Confirmed market order (an IOC at the mid ± MARKET_SLIPPAGE). qty is BASE coin; direction is the position's,
     with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry, or a
@@ -939,7 +953,7 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
-    acct._require_mode(env)  # first: an unverified account mode signs nothing
+    _mode_gate(env, reduce_only)
     asset, coin, szd = _asset(symbol)
     q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
@@ -988,7 +1002,7 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
     a close of part of the position) or no leg to close → False."""
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
-    acct._require_mode(env)
+    _mode_gate(env, reduce_only)
     asset, coin, szd = _asset(symbol)
     q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
