@@ -589,7 +589,7 @@ function spPaint() {
   else box.appendChild(spRows(view, sc));
   const slot = trEl("div", ""); slot.setAttribute("role", "status"); box.appendChild(slot);
   // 團隊主機的拒收(部署鎖、版本)、換憑證中、已不能操作:沿用雲端那組句子(capMsgText → trSendError);其餘沒送到照舊通用句
-  const tmMsg = SP.msg && SP.msg.code === "UNDELIVERED" && (SP.msg.team || /^(TOKEN_ROTATING|TEAM_HOST_ACCESS_LOST|DEPLOY_LOCKED)$/.test(SP.msg.error || "")) && typeof capMsgText === "function" ? capMsgText(SP.msg) : null;
+  const tmMsg = SP.msg && SP.msg.code === "UNDELIVERED" && (SP.msg.team || /^(TOKEN_ROTATING|TEAM_HOST_ACCESS_LOST|NOT_TEAM_OWNER|DEPLOY_LOCKED)$/.test(SP.msg.error || "")) && typeof capMsgText === "function" ? capMsgText(SP.msg) : null;
   const m = spDown() ? t("side.stopped") : tmMsg && view === "f" ? tmMsg : SP.msg && view === "f" && spMsgPlace(SP.msg, SP.capw) === "frame" ? t(SP_FRAME_ERR[SP.msg.code] || "pres.err.generic")
     : SP.msg && view !== "f" && SP_FRAME_ERR[SP.msg.code] ? t(SP_FRAME_ERR[SP.msg.code]) : null;
   if (m) slot.appendChild(capErr(m, !spDown() && SP.msg && SP.msg.code === "BUSY"));

@@ -11760,7 +11760,10 @@ msgid "tr.ov.evUnconfirmedReleasedCloseAllFilled"
 msgstr "It filled and is in the book. To close it, use your exchange or broker app."
 
 msgid "tr.ov.evUnconfirmedReleasedCloseAllNone"
-msgstr "It did not fill. Nothing else to do."
+msgstr "It did not fill."
+
+msgid "tr.ov.evUnconfirmedReleasedCloseAllOpen"
+msgstr "It did not fill, so the position is still open. Close it in your exchange or broker app."
 
 msgid "tr.ov.evUnconfirmedInterruptedNote"
 msgstr "See “Previous execution interrupted”."
@@ -13376,6 +13379,12 @@ msgstr "Catch-up is available after the account is read."
 
 msgid "tr.opt.catchComputing"
 msgstr "Computing signals…"
+
+msgid "tr.opt.catchAfter"
+msgstr "Calculated after you start"
+
+msgid "tr.start.bookChange"
+msgstr "{sym}: your account holds less, so Blave’s record changed from {from} to {to}."
 
 msgid "tr.opt.catchLate"
 msgstr "No signal after 1 minute."
@@ -15224,6 +15233,9 @@ msgstr "This app is out of date. Update and try again."
 # api 409 TEAM_HOST_ACCESS_LOST(移除、代付關掉、方案結束後再按;稽核 P2-2):工程先寫,待設計師核
 msgid "team.accessLost"
 msgstr "You can no longer operate this team machine, so this wasn't sent."
+
+msgid "team.ownerOnly"
+msgstr "Only the machine's owner can do this."
 
 msgid "team.err.hasPending"
 msgstr "You have a request waiting for approval. Cancel it first."

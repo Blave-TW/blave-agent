@@ -3948,6 +3948,7 @@ function trSendError(res, kind, env) {
       if (m === "none") return t("tr.cloud.noMachine"); }
     if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");
     if (e === "TEAM_HOST_ACCESS_LOST") return t("team.accessLost");   // 成員已經不能操作這台團隊主機(api 不排隊)
+    if (e === "NOT_TEAM_OWNER") return t("team.ownerOnly");   // Hyperliquid 只有主機擁有者能連接、續期、解除(api 不排隊)
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
     if (e === "AUDIT_UNAVAILABLE") return t("tr.cloud.notSent");
     if (k === "unknown") return t("tr.cloud.cmdUnknown");
@@ -5029,7 +5030,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   const pre = pre0 || (preCatch ? "catch" : "wait");
   const sw = acct ? null : trWholeEach(r, (x) => (x ? trWaitStranded(x) : 0)), stranded = sw ? sw.reduce((a, b) => a + (b || 0), 0) : trWaitStranded(r);
   // 照什麼、多少錢下單(設計 A6):跟自動下單 › 部位表底合計同一個格式(trPlanTotal),讀已存配置
-  const plan = trPlanLine(acct ? trStored() : trWholeAmounts(r)), dc = trDeferredCloseLine(r), dcl = dc ? [dc] : [];
+  const plan = trPlanLine(acct ? trStored() : trWholeAmounts(r)), dc = trDeferredCloseLine(r), dcl = trBookChangeLines(r).concat(dc ? [dc] : []);
   // 原地重畫(單變了、讀到帳、等訊號逾時、重新整理)不算取消:不讓 cfSupersede 叫舊框的 onCancel
   const redraw = () => { if ((changed || refresh) && delCtx && delCtx.startBox) delCtx.acted = true; };
   const onCancel = () => { if (typeof spStartClosed === "function") spStartClosed(); if (acct && acct.onCancel) acct.onCancel(); };
@@ -5134,6 +5135,7 @@ function trAskSaveStart(opener, st) {
     const asSaved = trRerouted(S);
     lines.push(...(asSaved ? trAsSaved(() => trPlanLine(stored)) : trPlanLine(stored)));
   }
+  lines.push(...trBookChangeLines(r));
   const dc = trDeferredCloseLine(r); if (dc) lines.push(dc);
   lines.push(t("tr.reuse.waitOnly"));
   const paper = trIsPaper(), real = envMoney(TR.st) === "real";
@@ -5486,6 +5488,42 @@ function trWholeAmounts(r) {
   return out;
 }
 // 補齊單一筆一列、前面帳戶名固定寬(canon confirm-modal › 多帳戶主機;= 網頁 pfCatchRowsNode)
+/* 停著時帳戶上的部位少了、Blave 帳本跟著改的那幾檔(halt.book_changes,{venue, symbol, side, from, to, unit, account?};designer close-rows-review §9.5):
+   補齊會列出要買幾口,這幾句講為什麼。整台的框 = 整機那份＋各帳戶自己暫停的那份,只列這次會起來的帳戶、前面帶帳戶名(同補齊清單);
+   兩份會列到同一筆,照帳戶＋標的＋方向去重(原本那個帳戶的列沒帶 account,它的 id 就是交易所名)。看著一個帳戶的框只列它的。改前改後一樣的不列。
+   回 [{ who, sym, from, to, unit }](= 網頁 pfBookChanges) */
+function trBookChanges(r) {
+  const own = r && r.__acct, list = r && !own && trMulti(r) ? trAcctList(r, (v) => trVenueLabel(v, true)).filter(trWholeGo(r)) : null, seen = new Set(), out = [];
+  const add = (halt, id) => (halt && Array.isArray(halt.book_changes) ? halt.book_changes : []).forEach((c) => {
+    if (!c || typeof c.symbol !== "string" || !c.symbol || typeof c.from !== "number" || typeof c.to !== "number" || c.from === c.to) return;
+    const acct = id || c.account || c.venue, a = list ? list.find((x) => x.id === acct) : null;
+    if (list && !a) return;
+    const key = acct + "|" + c.symbol + "|" + c.side;
+    if (seen.has(key)) return;
+    seen.add(key); out.push({ who: a ? a.name : null, sym: c.symbol, from: c.from, to: c.to, unit: c.unit });
+  });
+  const h = (r || {}).halt;
+  if (list) { add(h, null); list.forEach((a) => add(a.halt, a.id)); return out; }
+  // 整台停著時,一個帳戶的視圖拿到的是整機那份:只留這個帳戶的
+  add(own && h && Array.isArray(h.book_changes) ? { book_changes: h.book_changes.filter((c) => c && (c.account || c.venue) === own) } : h, own || null);
+  if (own) add((trAcctList(r).find((a) => a.id === own) || {}).halt, own);
+  return out;
+}
+// 計畫句下面的節點陣列(沒有就空):一檔一列,最多三列,其餘「和另外 N 檔」
+function trBookChangeLines(r) {
+  const rows = trBookChanges(r); if (!rows.length) return [];
+  const box = trEl("span", "cf-ords");
+  rows.slice(0, 3).forEach((x) => {
+    const key = trCanonSym(x.sym), base = key.replace(/@spot$/i, ""), spec = trTxfSpec(base);
+    const amt = (v) => (x.unit === "lots" ? v.toLocaleString("en-US") + " " + t(trLotsKey(v, "tr.lotsUnit", "tr.lotUnit")) : trQtyFmt(v) + " " + trShortSym(base));
+    const line = trEl("span", "cf-ord"); if (x.who) { const who = trEl("span", "who", x.who); who.title = x.who; line.appendChild(who); }
+    // 「從 5 口改成 0 口」:兩邊都是漢字的那格空格拿掉
+    line.appendChild(trEl("span", "t", t("tr.start.bookChange", { sym: spec ? t(spec.prod) : base, from: amt(x.from), to: amt(x.to) }).replace(/([\u3400-\u9fff]) (?=[\u3400-\u9fff])/g, "$1")));
+    box.appendChild(line);
+  });
+  if (rows.length > 3) box.appendChild(trEl("span", "cf-ord more", t("tr.opt.catchMore", { n: rows.length - 3 })));
+  return [box];
+}
 function trCatchRowsNode(w) {
   const box = trEl("span", "cf-opt-l cf-ords");
   w.rows.forEach((x) => { const line = trEl("span", "cf-ord"), who = trEl("span", "who", x.who); who.title = x.who; line.append(who, trEl("span", "t", x.text)); box.appendChild(line); });
@@ -10465,7 +10503,7 @@ function trOvEvents(r, z) {
       if (e.kind === "order_unconfirmed" && e.released === true) {   // 查到結果、解除了:P3 列(標題一般字、說明灰),講結果
         if (e.interrupted === true) { body.appendChild(trEl("span", "", t("tr.ov.evUnconfirmedCloseAll"))); tail(t("tr.ov.evUnconfirmedInterruptedNote")); return; }
         body.appendChild(trEl("span", "", t("tr.ov.evUnconfirmedReleased")));
-        tail(t(e.close_all === true ? (e.filled === true ? (unx ? "tr.ov.evUnxFilled" : "tr.ov.evUnconfirmedReleasedCloseAllFilled") : "tr.ov.evUnconfirmedReleasedCloseAllNone")
+        tail(t(e.close_all === true ? (e.filled === true ? (unx ? "tr.ov.evUnxFilled" : "tr.ov.evUnconfirmedReleasedCloseAllFilled") : e.still_open === true ? "tr.ov.evUnconfirmedReleasedCloseAllOpen" : "tr.ov.evUnconfirmedReleasedCloseAllNone")
           : e.filled === true ? "tr.ov.evUnconfirmedReleasedFilled" : "tr.ov.evUnconfirmedReleasedNone"));
         return;
       }

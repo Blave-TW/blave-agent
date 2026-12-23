@@ -11862,7 +11862,11 @@ msgid "tr.ov.evUnconfirmedReleasedCloseAllFilled"
 msgstr "這筆單已成交、已記進帳本。要全平，到交易所或券商 app 平掉。"
 
 msgid "tr.ov.evUnconfirmedReleasedCloseAllNone"
-msgstr "這筆單沒有成交，不用再處理。"
+msgstr "這筆單沒有成交。"
+
+# 同上,下單還停著、部位還在(列上 still_open)
+msgid "tr.ov.evUnconfirmedReleasedCloseAllOpen"
+msgstr "這筆單沒有成交，部位還在。到交易所或券商 app 平掉。"
 
 msgid "tr.ov.evUnconfirmedInterruptedNote"
 msgstr "改看「前次執行中斷」那則。"
@@ -13482,6 +13486,14 @@ msgstr "讀到帳戶後才能補齊。"
 # 啟動框〔補齊部位〕讀到帳、訊號還沒算出來:框開著時 2 秒讀一次、最多 1 分鐘(前面有轉圈;spec add-then-start-0160 補記)
 msgid "tr.opt.catchComputing"
 msgstr "正在算訊號…"
+
+# 啟動框〔補齊部位〕:主機不會先算、策略還沒存過,按下啟動才開始算(不轉圈)
+msgid "tr.opt.catchAfter"
+msgstr "按下啟動後才算"
+
+# 啟動框計畫句下面:停著時用戶自己平掉、Blave 帳本跟著改(halt.book_changes;designer close-rows-review §9.5);{from}、{to} 帶單位
+msgid "tr.start.bookChange"
+msgstr "{sym}：帳戶上的部位少了，Blave 的紀錄從 {from} 改成 {to}。"
 
 # 等了 1 分鐘還沒算出來:後面接〔重新整理〕(tr.opt.catchRetry)。原因待後端給,先只寫現況
 msgid "tr.opt.catchLate"
@@ -15360,6 +15372,10 @@ msgstr "電腦版版本太舊，更新後再試。"
 # api 409 TEAM_HOST_ACCESS_LOST(移除、代付關掉、方案結束後再按;稽核 P2-2):工程先寫,待設計師核
 msgid "team.accessLost"
 msgstr "你已經不能操作這台團隊主機，這一步沒有送出。"
+
+# api 403 NOT_TEAM_OWNER:團隊主機的 Hyperliquid 只有擁有者能連接、續期、撤銷、解除。字先用著,待設計師
+msgid "team.ownerOnly"
+msgstr "只有主機擁有者能操作。"
 
 msgid "team.err.hasPending"
 msgstr "你有一筆申請在等確認，先取消再建立。"
