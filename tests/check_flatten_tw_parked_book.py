@@ -725,6 +725,35 @@ for vid in BROKERS:
     rows = [e for e in errs(ws) if e.get("symbol") == "TMF" and e.get("unparked")]
     check(vid != "capital" or rows and all(e.get("park_id") for e in rows), f"{vid}:…它那一列補上停放編號", errs(ws))
 
+# a claim and 全部平倉 at the same moment: what the other process parks or puts back while the claim is between its read and its save
+# stays (audit fix-028-ledger-seed-final P3-2). One waits for the other; past 5 s the park is noted beside the file
+OTHER = """
+import subprocess, os
+real, child = p._booked_park_ids, []
+def meanwhile(*a, **k):   # the claim has read the file and has not saved it
+    if not child:
+        child.append(subprocess.Popen([sys.executable, "-c", CODE])); time.sleep(WAIT)
+        STUCK and child[0].wait()
+    return real(*a, **k)
+p._booked_park_ids = meanwhile
+move(-5); getattr(rec, "_" + vid + "_claim_pending")(T[0]); child[0].wait()
+beside = small()
+rows = rec._parked(PATH)
+print(json.dumps([sorted(r["root"] for r in rows.values()), held(), beside, small()]))
+"""
+for vid in BROKERS:
+    con = BROKERS[vid][0].replace("TM2", "MTX2").replace("TMF", "MXF")
+    leg = {"fill_qty": 0.0, "status": "sent", "statuscode": "0000", "broker_ack": True, "seq_no": "9", "orderno": "9", "symbol": con}
+    call = (f"rec._president_park_unfilled('MXF', {leg!r}, -2.0, 4.0)" if vid == "president" else f"rec._{vid}_park('MXF', {leg!r}, -2.0, {{{con!r}: 4.0}}, 'reduce')")
+    code = "import sys\nsys.path[:0] = ['.', 'manager']\nimport reconciler as rec\n"
+    for how, stuck, beside in (("停放", False, 0), ("停放、等不到檔案", True, 1), ("補回小檔", False, 0)):
+        if how == "補回小檔":   # its park could not take it, and its next read puts it back
+            child = code + f"real = rec._pending_sent\ndef no(*a): raise rec.PendingUnreadable('x')\nrec._pending_sent = no\n{call}\nrec._pending_sent = real\nrec._parked({path_of(vid)!r})"
+        else:
+            child = code + call
+        ws, got = play(vid, BAD + f"rounds(1); target[0] = 0; plan.append((0, False)); rounds(1)\nCODE, WAIT, STUCK = {child!r}, 1.5, {stuck}\n" + OTHER, 10)
+        check(got == [["MXF"], 0.0, beside, 0], f"{vid}:認領到一半,全部平倉那邊{how}另一張:認領的記進帳本,那一張還在", got)
+
 # a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses comes off the
 # book, up to all of it (Wei 12-23)
 HAND = ("A = importlib.import_module('lib.account_' + vid); at = [None]; A.get_query_started_at = lambda: at[0] or T[0]\n"

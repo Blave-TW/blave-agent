@@ -13,7 +13,7 @@ if __name__ == "__main__" and not __package__:
     _imports = runpy.run_path(os.path.join(_WS, "lib", "secret_imports.py"))
     _imports["install"](_WS, _imports["SCRIPT_SIBLINGS"])
 
-import copy
+import contextlib, copy, functools, threading
 import hashlib, importlib, json, logging, re, time
 from pathlib import Path
 
@@ -925,6 +925,50 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
                           f"check {root} in the Capital app before releasing the HALT")
 
 
+# ── the park files' lock ───────────────────────────────────────────────────────
+_park_locks = {}   # {park file: the thread that holds its lock in this process}
+_park_lock_missed = set()   # the park files whose lock a park in progress did not get
+
+
+@contextlib.contextmanager
+def _park_lock(path):
+    """The park file is read, changed and saved by one process at a time (全部平倉 is another): held from the read to the last save.
+    Entered again by the thread that has it. OSError past 5 s."""
+    from lib import portfolio
+    me = threading.get_ident()
+    if _park_locks.get(path) == me:
+        yield
+        return
+    with portfolio._file_lock(f"{path}.lock", 5):
+        _park_locks[path] = me
+        try:
+            yield
+        finally:
+            del _park_locks[path]
+
+
+def _one_at_a_time(name, claim=False):
+    """A park or a claim of the park file named `name` here, under its lock. Not had: a claim waits for the next round, a park
+    goes the way of a file that does not read (_note_unparked) — the order is out."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(*a, **k):
+            path = globals()[name]
+            with contextlib.ExitStack() as held:
+                try:
+                    held.enter_context(_park_lock(path))
+                except OSError as e:
+                    logging.warning(f"[reconciler] {path}: another process has it ({type(e).__name__}: {e}) — "
+                                    f"{'claimed next round' if claim else 'noted beside it'}")
+                    if claim:
+                        return None
+                    _park_lock_missed.add(path)
+                    held.callback(_park_lock_missed.discard, path)
+                return fn(*a, **k)
+        return run
+    return wrap
+
+
 # ── 群益 parked sends ─────────────────────────────────────────────────────────
 # The 統一 park (below) for 群益: a send that came back short or 'sent' (no fill row in
 # confirm_timeout + LATE_REPORT_S) may still fill — pre-open it sits queued to the open.
@@ -1002,6 +1046,7 @@ def _note_capital_pending_unreadable(root, err):
                         extra={'kind': KIND_TW_HOLD})
 
 
+@_one_at_a_time('CAPITAL_PENDING_PATH')
 def _capital_park(root, result, requested, base, intent=None, halted=False, sent=None):
     """`requested` signed lots, `base` {contract: net} read before the send (None: unknown —
     the row can then only end in the PENDING_SENT_MAX_READS HALT). The unfilled part is parked;
@@ -1073,6 +1118,7 @@ def _capital_park(root, result, requested, base, intent=None, halted=False, sent
     return _park_id(key, row)
 
 
+@_one_at_a_time('CAPITAL_PENDING_PATH', claim=True)
 def _capital_claim_pending(started):
     """_president_claim_pending for 群益's rows (see the block comment above)."""
     global _entry_wake_at
@@ -1449,12 +1495,13 @@ def _parked(path):
     process included: the row names the sends put back into it (`replayed`, saved with them), the small file goes only once the row is
     in a file, and nothing is claimed before it is gone. A close sent before a close-all zeroed the book has nothing left to
     take off. One that cannot be put back → PendingUnreadable: held like all of them, tried again at the next read."""
-    from lib import portfolio
+    if path in _park_lock_missed:
+        raise PendingUnreadable(f"{path}: another process is changing it")
     rows = _pending_sent(path)
     try:
         if not any(_unparked_sends(path)):
             return rows
-        with portfolio._file_lock(f"{path}.lock", 5):
+        with _park_lock(path):
             sends, unread = _unparked_sends(path)
             if unread:
                 raise ValueError(f"{', '.join(unread)} does not read")
@@ -1815,6 +1862,7 @@ def _president_nets():
     return nets
 
 
+@_one_at_a_time('PENDING_SENT_PATH')
 def _president_park_unfilled(sym, leg, requested, net_before, sent=None):
     """`requested` signed lots asked for, `net_before` the contract's account net
     before the send; what did not fill is parked against the net the book expects."""
@@ -2267,6 +2315,7 @@ def _book_late_fill_or_halt(name, root, venue, contract, lots, park_id, ordernos
         raise
 
 
+@_one_at_a_time('PENDING_SENT_PATH', claim=True)
 def _president_claim_pending(started):
     """Match every parked order against the snapshot whose read started at
     `started` (already caught up with the last send). A matched row is booked
@@ -2683,6 +2732,7 @@ def _note_sinopac_pending_unreadable(root, err):
                         extra={'kind': KIND_TW_HOLD})
 
 
+@_one_at_a_time('SINOPAC_PENDING_PATH')
 def _sinopac_park(root, result, requested, base, intent=None, halted=False, sent=None):
     """_capital_park for 永豐 (same rule, its own file): `result` {'fill_qty', 'status', 'symbol'
     (month code or None), 'broker_ack'}, `base` {month: net} read before the send (None: unknown).
@@ -2749,6 +2799,7 @@ def _sinopac_park(root, result, requested, base, intent=None, halted=False, sent
     return _park_id(key, row)
 
 
+@_one_at_a_time('SINOPAC_PENDING_PATH', claim=True)
 def _sinopac_claim_pending(started):
     """_capital_claim_pending for 永豐's rows: exactly one month moved by the parked lots → booked
     there; nothing moved → not taken, cleared (held past the open / QUEUED_HOLD_S when 永豐 took
