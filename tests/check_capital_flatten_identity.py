@@ -103,7 +103,7 @@ _lp0.book_ready = lambda config=None: True  # the book cases below have a baseli
 WAITS = []
 flatten._wait_for_inflight = lambda *a, **k: WAITS.append(k) or []
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None,
-                                      restart_stopped=lambda: False,
+                                      restart_stopped=lambda: False, HALT_PATH="state/HALT", RESTART_STOP_PATH="state/reconciler_stopped.json", halt_on_file=lambda: "state/HALT",
                                       grant_halt_closes=lambda *a: None,
                                       hold_turn_money=lambda: None, TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 EXTRA_ENV = {}

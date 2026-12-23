@@ -386,6 +386,13 @@ def _main_refusal(main):
         return _refuse("UNKNOWN")
     if MODE_WORDS.get(raw) not in VERIFIED_MODES:
         return _refuse("MODE_UNSUPPORTED")
+    if MODE_WORDS[raw] == "standard":   # called standard, answering as a unified one: get_equity could not read it
+        try:
+            _, st = _spot_state({"HYPERLIQUID_API_KEY": main})
+        except HyperliquidError:
+            return _refuse("UNKNOWN")
+        if UNIFIED_KEY in st:
+            return _refuse("MODE_UNSUPPORTED")
     return None
 
 

@@ -540,6 +540,15 @@ def s_close_too_small(m):
             except m.HyperliquidOrderError:
                 got = "raised"
             check(got is want if want is False else got == want, f"{name} {'close' if ro else 'entry'}, {how}: {want}", got)
+        for side, held in (("long", "0.01"), ("short", "-0.01")):
+            for qty, whole in ((0.0001, False), (0.0001, True), (0.0003, False)):   # about $5, $5, $15
+                reset(m)
+                FAKE.positions = [{"position": {"coin": "BTC", "szi": ("-" if side == "short" else "") + str(qty) if whole else held}}]
+                got = (m.place_market_order(ENV, "BTCUSDT", side, qty, reduce_only=True) if name == "market" else
+                       m.place_limit_order(ENV, "BTCUSDT", side, qty, 50000, reduce_only=True))
+                goes = whole or qty == 0.0003
+                check(bool(got) is goes and len(orders_sent()) == (1 if goes else 0),
+                      f"{name} close of {qty} BTC {side}, {'all' if whole else 'part'} of it: {'sent' if goes else 'False, not signed'}", got)
 
 
 def s_reduce_only(m):
@@ -1135,7 +1144,10 @@ MUTANTS = [
     ("no regate before a resend", '        regate(why)\n', '\n'),
     ("builder kept on resend", 'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder, builder_dropped = None, True',
      'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder_dropped = True'),
-    ("reduce cap removed", 'q = min(q, _floor(leg, szd))', 'pass'),
+    ("reduce cap removed", 'q, whole = min(q, _floor(leg, szd)), q >= leg', 'whole = q >= leg'),
+    ("a small part is signed", 'if reduce_only and not whole and max(', 'if False and max('),
+    ("the whole of a small position refused", 'if reduce_only and not whole and max(', 'if reduce_only and max('),
+    ("a small part is signed, limit", 'if not whole and float(q) * float(px) < MIN_NOTIONAL', 'if not reduce_only and float(q) * float(px) < MIN_NOTIONAL'),
     ("reduce direction sign", 'leg = held if direction == "long" else -held', 'leg = abs(held)'),
     ("wire without reduce-only", '"sz": float(o["sz"]), "reduce_only": o["reduce_only"],', '"sz": float(o["sz"]), "reduce_only": False,'),
     ("too low taken as accepted", 'if err.startswith(NONCE_TOO_LOW):\n        return "low"', 'if err.startswith(NONCE_TOO_LOW):\n        return "accepted"'),

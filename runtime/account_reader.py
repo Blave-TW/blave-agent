@@ -334,11 +334,51 @@ def _read_hl_vault_state():
 
 
 def _write_hl_vault_state(state):
+    """True when it is on disk."""
     try:
         with atomic_file.replacing(HL_VAULT_PATH) as f:
             json.dump(state, f)
+        return True
     except OSError as e:
         _log(f"Hyperliquid vault watch state not written ({type(e).__name__})")
+        return False
+
+
+@contextlib.contextmanager
+def _hl_vault_turn():
+    """True for the one reader looking at the vault deposits now; False for another one meanwhile (the timer's run and a
+    手動重測): both would read the same cursor and tell the same deposit."""
+    with contextlib.ExitStack() as stack:
+        try:
+            fh = stack.enter_context(atomic_file.open_truncate(HL_VAULT_PATH + ".lock", "w"))
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mine = True
+        except OSError:
+            mine = False
+        yield mine
+
+
+def _hl_vault_looks(accts, keep, deadline):
+    """Every Hyperliquid account's look, [(account, env, several)], the last thing a run does: up to 10 s each while
+    Hyperliquid does not answer, so account.json and the rest are written and reported first, and a run past its
+    deadline leaves the looks to the next one."""
+    if not accts and not os.path.exists(HL_VAULT_PATH):   # no Hyperliquid here: no file
+        return
+    with _hl_vault_turn() as mine:
+        state = _read_hl_vault_state() if mine else None
+        if state is None:
+            return
+        for acct, env, several in accts:
+            if deadline is not None and time.monotonic() >= deadline:
+                _log("Hyperliquid vault deposits: out of time, asked on the next run")
+                break
+            _hl_vault_watch(acct, env, state, int(time.time()), several=several)
+        _write_hl_vault_state({a: state[a] for a in keep if a in state})
 
 
 def _hl_vault_watch(acct, env, state, now, several=False):
@@ -364,18 +404,22 @@ def _hl_vault_watch(acct, env, state, now, several=False):
             if cursor is not None:
                 state[acct] = {"id": own, "cursor": cursor, "checked_at": now}
             return
+        looked = {"id": own, "cursor": seen, "checked_at": now}
         if rows:
+            # the progress goes down first: with a state file that cannot be written, the same deposit would be told
+            # again every run
+            if not _write_hl_vault_state({**state, acct: looked}):
+                return
             top = max(rows, key=lambda r: r["usdc"] or 0)
             payload = {"venue": "hyperliquid", "count": len(rows), "vault": top["vault"], "tx": top["tx"],
                        "usdc": None if any(r["usdc"] is None for r in rows) else round(sum(r["usdc"] for r in rows), 2)}
             if several:
                 payload["account"] = acct
             if events.append("hl_vault_deposit", payload, ts=max(r["ts"] for r in rows) / 1000) is None:
+                _write_hl_vault_state(state)
                 return
             _log(f"{acct}: {len(rows)} Hyperliquid vault deposit(s) — event written")
-        state[acct] = {"id": own, "cursor": seen, "checked_at": now}
-        if rows:
-            _write_hl_vault_state(state)   # now, not at the end of the run: a run cut short does not tell it twice
+        state[acct] = looked
     except Exception as e:
         _log(f"{acct}: Hyperliquid vault watch failed ({type(e).__name__})")
 
@@ -701,14 +745,14 @@ def main():
     venues = _owned_elsewhere(_venues(env), scoped)
     flow_state = _read_flow_state()  # _pull_flows mutates in place (cursor + window)
     ever_ok = _read_ever_ok()
-    hl_state, hl_vaults = _read_hl_wallet_state(), _read_hl_vault_state()
+    hl_state, hl_accts = _read_hl_wallet_state(), []
     out = {"read_at": int(time.time()), "venues": {}}
     deadline = time.monotonic() + RUN_BUDGET_S if _run_budget() else None
     for vid in venues:
         entry = _read_budgeted(vid, env, deadline, flow_state)
         if vid == "hyperliquid":
             entry["api_wallet"] = _hl_wallet(vid, env, hl_state, int(time.time()))
-            _hl_vault_watch(vid, env, hl_vaults, int(time.time()), several=bool(scoped))
+            hl_accts.append((vid, env, bool(scoped)))
         if entry["ok"]:
             ever_ok[vid] = True  # one-way ratchet — never reset back to False
         entry["ever_ok"] = ever_ok.get(vid, False)
@@ -736,7 +780,7 @@ def main():
         entry = _read_budgeted(vid, view, deadline, flow_state, key=acct)
         if vid == "hyperliquid":
             entry["api_wallet"] = _hl_wallet(acct, view, hl_state, int(time.time()))
-            _hl_vault_watch(acct, view, hl_vaults, int(time.time()), several=True)
+            hl_accts.append((acct, view, True))
         if entry["ok"]:
             ever_ok[acct] = True
         entry["ever_ok"] = ever_ok.get(acct, False)
@@ -758,12 +802,11 @@ def main():
                 json.dump({a: hl_state[a] for a in keep if a in hl_state}, f)
     except OSError as e:
         _log(f"Hyperliquid wallet check state not written ({type(e).__name__})")
-    if hl_vaults is not None and (hl_vaults or os.path.exists(HL_VAULT_PATH)):
-        _write_hl_vault_state({a: hl_vaults[a] for a in keep if a in hl_vaults})
     _log(f"wrote {len(venues)} venue(s)" + (f", {len(scoped)} added account(s)" if scoped else ""))
     # Kick only after all durable writes (account.json, flow_state, ever_ok) have landed —
     # this blocking best-effort push must never risk a systemd SIGTERM eating a cursor/ratchet.
     _kick_portfolio_reporter()  # don't wait on the .path unit — it misses this inode swap
+    _hl_vault_looks(hl_accts, keep, deadline)
 
 
 if __name__ == "__main__":

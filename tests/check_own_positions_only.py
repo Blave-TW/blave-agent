@@ -653,7 +653,7 @@ flatten._read_env = lambda path=".env": dict(ENVS)
 flatten._record_order_error = lambda *a, **k: FERR.append(a)
 flatten._wait_for_inflight = lambda *a, **k: []
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None,
-                                      restart_stopped=lambda: False,
+                                      restart_stopped=lambda: False, HALT_PATH="state/HALT", RESTART_STOP_PATH="state/reconciler_stopped.json", halt_on_file=lambda: "state/HALT",
                                       grant_halt_closes=lambda *a: None,
                                       hold_turn_money=lambda: None, TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 

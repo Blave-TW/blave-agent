@@ -896,14 +896,15 @@ def _order_fees(env, oid, around_ms, attempts=3):
 
 
 def _sized(env, coin, szd, direction, qty, reduce_only):
-    q = _floor(qty, szd)
+    """(size to send, True when it closes the whole position); (None, False) = nothing to send."""
+    q, whole = _floor(qty, szd), False
     if reduce_only:
         held = _held(env, coin)
         leg = held if direction == "long" else -held
         if leg <= 0:
-            return None
-        q = min(q, _floor(leg, szd))
-    return q if q > 0 else None
+            return None, False
+        q, whole = min(q, _floor(leg, szd)), q >= leg
+    return (q, whole) if q > 0 else (None, False)
 
 
 def _close_too_small(e, reduce_only):
@@ -913,15 +914,15 @@ def _close_too_small(e, reduce_only):
 
 def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce_only=False):
     """Confirmed market order (an IOC at the mid ± MARKET_SLIPPAGE). qty is BASE coin; direction is the position's,
-    with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry), a close
-    Hyperliquid refuses as under $10, or no leg to close → False. Returns {'avg_price','executed_qty','commission',
+    with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry, or a
+    close of part of the position) or no leg to close → False. Returns {'avg_price','executed_qty','commission',
     'order_id','builder_fee'} as Hyperliquid reports them; an IOC that matched nothing raises."""
     guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
     acct._require_mode(env)  # first: an unverified account mode signs nothing
     asset, coin, szd = _asset(symbol)
-    q = _sized(env, coin, szd, direction, qty, reduce_only)
+    q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
         return False
     buy = (direction == "long") != bool(reduce_only)
@@ -935,6 +936,8 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     mid_value = float(q) * float(px) / (1 + MARKET_SLIPPAGE if buy else 1 - MARKET_SLIPPAGE)
     if not reduce_only and mid_value < MIN_NOTIONAL:
         return False
+    if reduce_only and not whole and max(mid_value, float(q) * float(px)) < MIN_NOTIONAL:
+        return False  # Hyperliquid refuses it: not signed, not sent
     o = {"asset": asset, "coin": coin, "is_buy": buy, "px": px, "sz": q, "reduce_only": bool(reduce_only),
          "order_type": {"limit": {"tif": "Ioc"}}}
     cid = str(client_order_id) if client_order_id else _new_cid()
@@ -962,18 +965,18 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None):
 def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, reduce_only=False,
                       time_in_force="GTC", post_only=False):
     """Limit order, UNCONFIRMED (it may rest): {'order_id', 'client_order_id', 'status'}. post_only=True → Alo;
-    one that would cross comes back {'status': 'post_only_rejected'}. Below $10 at the limit price (an entry), a
-    close Hyperliquid refuses as under $10, or no leg to close → False."""
+    one that would cross comes back {'status': 'post_only_rejected'}. Below $10 at the limit price (an entry, or
+    a close of part of the position) or no leg to close → False."""
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
     acct._require_mode(env)
     asset, coin, szd = _asset(symbol)
-    q = _sized(env, coin, szd, direction, qty, reduce_only)
+    q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
         return False
     buy = (direction == "long") != bool(reduce_only)
     px = format_price(price, szd, up=not buy)  # a passive price never rounds into the book
-    if not reduce_only and float(q) * float(px) < MIN_NOTIONAL:
+    if not whole and float(q) * float(px) < MIN_NOTIONAL:
         return False
     tif = "Alo" if post_only else {"GTC": "Gtc", "IOC": "Ioc", "ALO": "Alo"}.get(str(time_in_force).upper())
     if not tif:

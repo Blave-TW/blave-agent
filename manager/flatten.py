@@ -501,7 +501,7 @@ def _takes(fn, name):
 RATE_LIMIT_MAX_S = 60.0
 RATE_LIMIT_GAP_S = 10.0
 # _flatten sets it per run. end (time.monotonic): an agent turn's settle_end
-_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False}
+_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False, "pauses": {}}
 # the row says it in its field too, {"reason": "resumed"}: the user's own doing, not a close that failed
 RESUMED = "沒有平倉：中途按了「啟動下單」。 / Not closed: trading was started midway."
 
@@ -510,11 +510,27 @@ class _Resumed(RuntimeError):
     pass
 
 
+def _pauses():
+    """{file: when it was put on} of the pauses this process is under. The files, not guard.halted(): a pause this process
+    put on itself stays on in its own memory."""
+    from lib.winreplace import load_json
+    out = {}
+    for path in (guard.HALT_PATH, guard.RESTART_STOP_PATH, guard.halt_on_file()):
+        if os.path.exists(path):
+            try:
+                rec = load_json(path)
+                out[path] = rec.get("ts") or rec.get("at")
+            except (OSError, ValueError, AttributeError):
+                out[path] = None
+    return out
+
+
 def _resumed():
-    """After a wait: has the user pressed 啟動下單 meanwhile? From then on this run sends nothing more, at any venue. The
-    files, not guard.halted(): a pause this process put on itself stays on in its own memory."""
-    if _RATE_LIMIT["waited"] and not (os.path.exists(guard.halt_on_file()) or guard.restart_stopped()):
-        _RATE_LIMIT["resumed"] = True
+    """After a wait: has the user pressed 啟動下單 meanwhile? From then on this run sends nothing more, at any venue. Paused
+    again since counts too: the strategies ran in between, so what this run read before the wait may be gone."""
+    if _RATE_LIMIT["waited"] and not _RATE_LIMIT["resumed"]:
+        now = _pauses()
+        _RATE_LIMIT["resumed"] = not any(p in now and now[p] == at for p, at in _RATE_LIMIT["pauses"].items())
     return _RATE_LIMIT["resumed"]
 
 
@@ -1496,7 +1512,7 @@ def _flatten():
     # one settle-wait budget for the whole run when this is an agent turn (TURN_SETTLE_BUDGET_S); None = per venue
     settle_end = time.time() + TURN_SETTLE_BUDGET_S if os.environ.get("BLAVE_TURN_INTERRUPT_FILE") else None
     _RATE_LIMIT.update(left=RATE_LIMIT_MAX_S, end=time.monotonic() + settle_end - time.time() if settle_end else None,
-                       waited=False, resumed=False)
+                       waited=False, resumed=False, pauses=_pauses())
     for vid in _venues(env):
         if SCOPE is not None and vid not in SCOPE and venue_of(vid) not in SCOPE:
             continue
@@ -1789,6 +1805,9 @@ def _flatten():
                 logging.error(f"[{vid}] {sym}: close of {size} not taken — still open")
                 _record_order_error(key, vid, "close-all: " + (
                     "這筆平倉沒有成交，部位還在。跟 agent 說要平倉。" if venue_of(vid) == "paper"
+                    # the same part is refused in their app too: only a close of $10 or more goes through
+                    else "部位還在，Hyperliquid 不收低於 10 美元的部分平倉。到官網至少平 10 美元，會動到你自己的部位。"
+                    if venue_of(vid) == "hyperliquid"
                     else f"{label} 這筆平倉沒有成交，部位還在。到 {label} app 平掉。"))
                 errors += 1
                 unclosed.add(key)

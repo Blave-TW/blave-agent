@@ -493,7 +493,7 @@ lp.claim_unvenued_rows = lambda: None
 HALTED = [False]
 flatten.guard = types.SimpleNamespace(
     halted=lambda: HALTED[0], trip_halt=lambda *a: HALTED.__setitem__(0, True),
-    restart_stopped=lambda: False, grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
+    restart_stopped=lambda: False, HALT_PATH="state/HALT", RESTART_STOP_PATH="state/reconciler_stopped.json", halt_on_file=lambda: "state/HALT", grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
     TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": {"sinopac_api_key": "k", "sinopac_secret_key": "s"}
 tw_clock.skew = tw_clock.gross_skew = lambda now=None: 0.0   # measured: _tw_clock_probe asks nothing

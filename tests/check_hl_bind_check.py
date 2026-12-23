@@ -65,7 +65,8 @@ class Info:
 
     def __init__(self, **by_type):
         self.by_type = {"agent_role": {"role": "agent", "data": {"user": MAIN}}, "main_role": {"role": "user"},
-                        "userAbstraction": "disabled", **by_type}
+                        "userAbstraction": "disabled",
+                        "spotClearinghouseState": {"balances": []}, **by_type}
         self.calls = []
 
     def __call__(self, url, payload, timeout):
@@ -107,9 +108,9 @@ with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
 A.VERIFIED_MODES = frozenset({"standard"})
 f = fake()
 check(A.bind_check(pair()) is None, "A a main account's own API wallet, standard mode verified → bind")
-check([p["type"] for _, p in f.calls] == ["userRole", "userRole", "userAbstraction"]
+check([p["type"] for _, p in f.calls] == ["userRole", "userRole", "userAbstraction", "spotClearinghouseState"]
       and all(u == "https://api.hyperliquid.xyz/info" for u, _ in f.calls),
-      "A …asks userRole of the key's address, userRole and userAbstraction of the main address, mainnet", f.calls)
+      "A …asks userRole of the key's address, userRole, userAbstraction and the spot state of the main address, mainnet", f.calls)
 check(A.bind_check(pair(main=MAIN.upper().replace("0X", "0x"), upper=False)) is None,
       "A …key names and the address in any case")
 
@@ -173,6 +174,11 @@ for raw, verified, want in (("unifiedAccount", {"standard"}, "MODE_UNSUPPORTED")
     out = A.bind_check(pair())
     check(code(out) == want, f"A mode {str(raw)[:20]} with verified {sorted(verified)} → {want}", out)
 A.VERIFIED_MODES = frozenset({"standard"})
+for raw in ("default", "disabled"):
+    for spot, want in (({"balances": [], A.UNIFIED_KEY: []}, "MODE_UNSUPPORTED"), ({"x": 1}, "UNKNOWN"), (TimeoutError("t"), "UNKNOWN")):
+        fake(userAbstraction=raw, spotClearinghouseState=spot)
+        out = A.bind_check(pair())
+        check(code(out) == want, f"A {raw}, the spot state {'as a unified account answers' if want != 'UNKNOWN' else str(spot)[:20]} → {want}", out)
 
 f = fake()
 hl_sign._verify(MAIN, bytes.fromhex(KEY[2:]), True, True)   # a pass cached by an earlier signature
@@ -183,9 +189,9 @@ check(code(A.bind_check(pair())) == "AGENT_MISSING", "A a pass hl_sign cached ea
 f = fake()
 check(A.confirm_check(marked()) is None, "A2 confirm_check: the marker's address is this main's API wallet, standard → pass")
 check([p for _, p in f.calls] == [{"type": "userRole", "user": AGENT}, {"type": "userRole", "user": MAIN},
-                                  {"type": "userAbstraction", "user": MAIN}],
+                                  {"type": "userAbstraction", "user": MAIN}, {"type": "spotClearinghouseState", "user": MAIN}],
       "A2 …asks userRole of the marker's address, then the main address — no key anywhere", f.calls)
-check(A.confirm_check(marked()) is None and len(f.calls) == 6, "A2 …asks afresh every time (nothing cached)", len(f.calls))
+check(A.confirm_check(marked()) is None and len(f.calls) == 8, "A2 …asks afresh every time (nothing cached)", len(f.calls))
 for label, env in (("a plain key (the flag never takes one)", pair()), ("a marker without an address", pair(key="vault:")),
                    ("a short main address", marked(main="0x12"))):
     f = fake()

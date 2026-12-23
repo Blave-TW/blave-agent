@@ -22,6 +22,7 @@ if "--root" in sys.argv:
 MAIN = "0x" + "ab" * 20
 MINE = 0.01   # BTC the user holds beside the bot's
 SAID = "close-all: {0} 這筆平倉沒有成交，部位還在。到 {0} app 平掉。"
+SAID_HL = "close-all: 部位還在，Hyperliquid 不收低於 10 美元的部分平倉。到官網至少平 10 美元，會動到你自己的部位。"
 
 
 def read(path, default):
@@ -206,30 +207,30 @@ def run(what):
 
 OFF = "below the venue minimum"
 r = run({"user": True, "from": 1, "to": 0})
-check(r["held"] == 0.00013 and len(r["sent"]) == 1 and r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and r["pos"] == round(MINE + 0.00013, 8),
-      "exit: tried once in 5 rounds, the book written off, no error row, the account untouched", r)
+check(r["held"] == 0.00013 and not r["sent"] and r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and r["pos"] == round(MINE + 0.00013, 8),
+      "exit: nothing signed or sent in 5 rounds, the book written off, no error row, the account untouched", r)
 r = run({"user": True, "from": 1, "to": 0, "style": {"type": "chase"}})
-check(r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and len(r["sent"]) == 2 and r["sent"][0][2] == "Alo",
-      "exit by chase: the limit and the market both refused, written off, no error row", r)
+check(r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and not r["sent"],
+      "exit by chase: nothing sent, written off, no error row", r)
 TWAP = {"type": "twap", "duration_min": 4}
 for user in (True, False):   # a slice under $10 is not the whole book: the rest goes out in one order, nothing is written off
     r = run({"user": user, "from": 1, "to": 0, "usd": 60, "px": 45000.0, "rounds": 2, "style": TWAP})
-    check([abs(s[0]) for s in r["sent"]] == [0.0002, 0.0006] and r["book"] == {} and not r["offs"] and not r["errors"] and r["pos"] == (MINE if user else 0),
-          f"TWAP exit of 60 USDC, slices refused{', the user holds it too' if user else ''}: closed at market, none written off", r)
+    check([abs(s[0]) for s in r["sent"]] == [0.0006] and r["book"] == {} and not r["offs"] and not r["errors"] and r["pos"] == (MINE if user else 0),
+          f"TWAP exit of 60 USDC, slices too small{', the user holds it too' if user else ''}: closed at market, none written off", r)
 r = run({"user": True, "from": 1, "to": 0, "style": TWAP})
-check(r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and len(r["sent"]) <= 2, "TWAP exit, all of it under $10: written off, no error row", r)
+check(r["book"] == {} and r["offs"] == [OFF] and not r["errors"] and not r["sent"], "TWAP exit, all of it under $10: written off, no error row", r)
 r = run({"user": True, "from": 1, "to": -1})
-check(len(r["sent"]) == 2 and r["sent"][1][1] is False and r["book"].get("BTCUSDT", 0) < 0 and r["offs"] == [OFF] and not r["errors"],
+check(len(r["sent"]) == 1 and r["sent"][0][1] is False and r["book"].get("BTCUSDT", 0) < 0 and r["offs"] == [OFF] and not r["errors"],
       "flip: the old side written off, the new side goes out", r)
 r = run({"user": True, "from": 2, "to": 1, "rounds": 3})
-check(len(r["sent"]) == 3 and r["book"] == {"BTCUSDT": 0.00025} and not r["offs"] and not r["errors"], "shrink: the position stays, no error row", r)
+check(not r["sent"] and r["book"] == {"BTCUSDT": 0.00025} and not r["offs"] and not r["errors"], "shrink: nothing sent round after round, the position stays, no error row", r)
 r = run({"user": False, "from": 1, "to": 0})
 check(len(r["sent"]) == 1 and r["pos"] == 0 and r["book"] == {} and len(r["log"]) == 1 and not r["offs"], "the whole position, no one else's: closes under $10", r)
 r = run({"user": True, "from": 1, "presses": 2})
 check(r["flat"] is False and r["book"] == {"BTCUSDT": 0.00013} and not r["log"] and r["pos"] == round(MINE + 0.00013, 8),
       "暫停並關閉部位: not flat, the book kept, no fill logged", r)
-check([e["error"] for e in r["errors"]] == [SAID.format("Hyperliquid")] * 2, "…each press says the position is still open", r["errors"])
-check(not any(r["parked"].values()), "…and the mark of the answered send is gone", r["parked"])
+check([e["error"] for e in r["errors"]] == [SAID_HL] * 2, "…each press says the position is still open, and what closes it", r["errors"])
+check(not any(r["parked"].values()), "…and nothing is left parked", r["parked"])
 
 LABEL = {"bybit": "Bybit", "binance": "Binance", "bitget": "Bitget", "okx": "OKX", "gateio": "Gate.io", "bitunix": "Bitunix", "stockcoin": "StockCoin", "bingx": "BingX"}
 for vid, label in LABEL.items():

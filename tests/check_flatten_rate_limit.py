@@ -131,7 +131,8 @@ lp.book_account_check = lambda env, vid: ("ok", "")
 lp.park_or_halt = lambda key, vid, u, *a, **k: parked.append((key, vid, u.client_order_id))
 real_guard = flatten.guard
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False,
-                                      grant_halt_closes=lambda *a: None, halt_on_file=lambda: BASE, hold_turn_money=lambda: None,
+                                      grant_halt_closes=lambda *a: None, halt_on_file=lambda: BASE, HALT_PATH=BASE,
+                                      RESTART_STOP_PATH="state/reconciler_stopped.json", hold_turn_money=lambda: None,
                                       TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": dict(ENV)
 other = {"calls": [], "read": None, "close": None}
@@ -317,13 +318,33 @@ got = []
 for files in ((one,), (HALT,), ()):
     for f in files:
         open(f, "w").close()
-    flatten._RATE_LIMIT.update(waited=True, resumed=False)
+    flatten._RATE_LIMIT.update(waited=True, resumed=False, pauses={one: None, HALT: None})
     got.append(flatten._resumed())
     for f in files:
         os.remove(f)
 os.environ.pop("BLAVE_ACCOUNT")
 flatten._RATE_LIMIT.update(waited=False, resumed=False)
 check(got == [False, False, True], "one account of several: its own pause or the machine's keeps it going, neither stops it", got)
+
+
+def pause_again():   # 啟動下單, then 暫停 once more, both inside one wait
+    resume()
+    json.dump({"ts": "later", "source": "user"}, open(HALT, "w"))
+
+
+ok = real_run("hyperliquid", look=pause_again, l2Book=limited(1))
+check(left_open(ok) and not SENT.count("order") and resumed_row(errors[0]),
+      "started and paused again during the wait: the sizes read before it are not sent", (ok, SENT, errors))
+resume()
+same = {"ts": "t0", "source": "user"}
+json.dump(same, open(HALT, "w"))
+flatten._RATE_LIMIT.update(waited=True, resumed=False, pauses=flatten._pauses())
+json.dump({**same, "unexplained": [{"park_id": "x"}]}, open(HALT, "w"))   # lib/guard.annotate_halt: the same pause
+got = [flatten._resumed()]
+json.dump({**same, "ts": "t1"}, open(HALT, "w"))
+got.append(flatten._resumed())
+flatten._RATE_LIMIT.update(waited=False, resumed=False, pauses={})
+check(got == [False, True], "a note added to the pause is still that pause; a later one is not", got)
 
 
 def restarted():

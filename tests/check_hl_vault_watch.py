@@ -4,9 +4,11 @@ hyperliquid-trading v13 §9, Wei 12-21). Ledger rows are shaped as read off publ
   A lib.account_hyperliquid.vault_deposits: starts at Hyperliquid's own time; only vaultDeposit rows after the cursor;
     the cursor goes to the last row, whatever its type; a bad row hides nothing; failures raise
   B runtime/account_reader._hl_vault_watch: nothing on the first look, one event per look with deposits, never twice,
-    every 5 minutes; a failed look or an unwritten event is made up for later; another main address starts over;
+    every 5 minutes; a failed look or an unwritten event is made up for later; progress that cannot be written: not
+    told; another main address starts over;
     no pause, no main address in the event
-  C main(): bound accounts only, the state file goes with the account
+  C main(): bound accounts only, the state file goes with the account; the looks come after every file is written and
+    reported, stop at the run's deadline, and one reader looks at a time
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_vault_watch.py
 """
@@ -133,6 +135,13 @@ check(len(events()) == 1, "B Hyperliquid not reached: nothing told")
 real, ar.events.append = ar.events.append, lambda *a, **k: None
 ar._hl_vault_watch("hyperliquid", ENV, state, T0 + 1200)
 ar.events.append = real
+with open(ar.HL_VAULT_PATH, encoding="utf-8") as f:
+    check(json.load(f) == state, "B the event not written: the progress on disk goes back too")
+write, ar._write_hl_vault_state = ar._write_hl_vault_state, lambda st: False
+for _ in range(3):
+    ar._hl_vault_watch("hyperliquid", ENV, state, T0 + 1200)
+ar._write_hl_vault_state = write
+check(len(events()) == 1, "B the progress cannot be written: not told, instead of told every run", events()[1:])
 ar._hl_vault_watch("hyperliquid", ENV, state, T0 + 1260)
 check(len(events()) == 2 and events()[-1]["payload"]["usdc"] is None and events()[-1]["payload"]["count"] == 1,
       "B …nor the event written: the next look tells the deposit made meanwhile", events()[1:])
@@ -174,6 +183,28 @@ ONE = f"HYPERLIQUID_API_KEY={MAIN}\nHYPERLIQUID_SECRET_KEY=vault:0x{'1a' * 20}\n
 os.remove(ar.HL_VAULT_PATH)
 kept = run(ONE + f"HYPERLIQUID__A2_API_KEY={OTHER}\nHYPERLIQUID__A2_SECRET_KEY=vault:0x{'2b' * 20}\n")
 check(set(kept) == {"hyperliquid", "hyperliquid__a2"} and len(SENT) == 2, "C each bound account has its own cursor", kept)
+order, LIB = [], A.vault_deposits
+A.vault_deposits = lambda env, cur: order.append(("look", os.path.exists(ar.OUT_PATH), os.path.exists(ar.HL_WALLET_PATH))) or ([], 1)
+ar._kick_portfolio_reporter = lambda: order.append("report")
+for p in (ar.OUT_PATH, ar.HL_WALLET_PATH, ar.HL_VAULT_PATH):
+    os.path.exists(p) and os.remove(p)
+run(ONE)
+check(order == ["report", ("look", True, True)], "C account.json and the wallet state are written and reported before Hyperliquid is asked", order)
+os.remove(ar.HL_VAULT_PATH)
+clock, ar.time.monotonic = ar.time.monotonic, lambda: 100.0
+del order[:]
+ar._hl_vault_looks([("hyperliquid", ENV, False)], ["hyperliquid"], 100.0)
+check(order == [], "C past the run's deadline: left to the next run", order)
+ar._hl_vault_looks([("hyperliquid", ENV, False)], ["hyperliquid"], 100.1)
+check(len(order) == 1, "C …time left: asked", order)
+ar.time.monotonic = clock
+os.remove(ar.HL_VAULT_PATH)
+with ar._hl_vault_turn() as first:
+    ar._hl_vault_looks([("hyperliquid", ENV, False)], ["hyperliquid"], None)
+    check(first and len(order) == 1, "C another reader looking now (手動重測): this one leaves it", order)
+ar._hl_vault_looks([("hyperliquid", ENV, False)], ["hyperliquid"], None)
+check(len(order) == 2, "C …and it is free again afterwards", order)
+A.vault_deposits, ar._kick_portfolio_reporter = LIB, lambda: None
 kept = run("OKX_API_KEY=not-a-real-o\nOKX_SECRET_KEY=not-a-real-s\nOKX_PASSPHRASE=not-a-real-p\n")
 check(kept == {} and SENT == [], "C unbound: its cursor goes, so a later bind starts at that moment", (kept, SENT))
 ar.venue_traits.dormant = dormant
