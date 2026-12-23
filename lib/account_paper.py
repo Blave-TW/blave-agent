@@ -40,7 +40,7 @@ def get_account_id(env: dict) -> str:
 
 def get_positions(env: dict) -> list:
     """[{'symbol', 'side', 'size', 'mark_price', 'entry_price', 'unrealized_pnl',
-    'margin', 'leverage'[, 'unit', 'contract_value']}, ...] — canonical symbols,
+    'margin', 'leverage', 'quote_ccy'[, 'unit', 'contract_value']}, ...] — canonical symbols,
     one net row per symbol; [] if flat. `size` is base units, or LOTS on a row
     carrying unit "contracts" (a futures_contracts / shares strategy —
     order_paper.place_contract_market_order).
@@ -61,7 +61,7 @@ def get_positions(env: dict) -> list:
         priced = p.get("priced", True)
         row = {"symbol": p["symbol"], "side": p["side"], "size": size, "mark_price": mark,
                "mark_estimated": not priced, "entry_price": None, "unrealized_pnl": None,
-               "margin": None, "leverage": None}
+               "margin": None, "leverage": None, "quote_ccy": p.get("quote_ccy") or "USD"}
         if contracts:
             row.update(unit="contracts", contract_value=cv)
         try:
