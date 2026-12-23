@@ -589,7 +589,8 @@ POS["capital"] = {"TM2610": {"side": "long", "size": 1}, "TX2610": {"side": "lon
 _real_cfg, _real_ledger = lp.load_portfolio_config, lp.ledger_positions
 _real_seed = lp._load_ledger_seed
 lp.load_portfolio_config = lambda: {"self_ledger": True}
-lp._load_ledger_seed = lambda: {"seeded_at": "2026-01-01T00:00:00", "symbols": {}}
+lp._load_ledger_seed = lambda: {"seeded_at": "2026-01-01T00:00:00", "symbols": {}, "account_seeded_at": {},
+                                "awaiting_baseline": []}
 os.remove(ERR_PATH)  # each check below must see the row IT wrote
 lp.ledger_positions = lambda *a: {"TMF": {"side": "long"}, "MXF": {"side": "short"},
                                "BTCUSDT": {"side": "long"}}

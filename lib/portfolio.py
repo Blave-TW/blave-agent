@@ -4273,7 +4273,7 @@ _LEFT_OPEN = {
     'zh': "{symbol} 的訊號出場了，帳戶裡還有部位。可能是漏記的那筆，Blave 不會平。到交易所或券商 app 看，不是你開的就自己平掉。",
     'cn': "{symbol} 的信号出场了，账户里还有部位。可能是漏记的那笔，Blave 不会平。到交易所或券商 app 看，不是你开的就自己平掉。",
     'en': "The {symbol} signal has exited, but the account still holds some. It may be the fill that was missed, and Blave won't "
-          "close it. Check your exchange or broker app, and close it if you didn't open it."}
+          "close it. Check your exchange or broker, and close it if you didn't open it."}
 
 
 def _tell_left_open(symbol, venue):

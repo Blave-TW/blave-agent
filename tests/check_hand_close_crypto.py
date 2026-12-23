@@ -4,12 +4,13 @@ all of it (lib/portfolio.settle_hand_closes; Wei 12-23). The TW brokers are in c
 The real manager/flatten.py, portfolio.reconcile and venue_wiring on a fake Binance (tests/_flatten_world.py), no network."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _flatten_world import ENV, errs, get, make, press, put  # noqa: E402
+from _flatten_world import ENV, ROOT, errs, get, make, press, put  # noqa: E402
 
 fails = 0
 
@@ -150,7 +151,7 @@ _, got = failed(READ + "move(-5); a = text(); start(); target[0] = 0; p.load_jso
                 "print(json.dumps([b, sent, held(), acct()]))")
 check(got == [[[], True], [], 0.0, 5.003], "紀錄讀不到:整輪不送、檔案不動,讀得到了就扣掉", got)
 SAID = "said = lambda kind: [[r['symbol'], r['error'][:12], r.get('silent'), r.get('released')] for r in json.load(open('manager/order_errors.json')) if r.get('kind') == kind] if os.path.exists('manager/order_errors.json') else []\n"
-NONE = "讀不到下單紀錄，什麼單"
+NONE = "讀不到下單紀錄，什麼單都"
 _, got = failed(READ + SAID + "start(); p.load_json = locked; rounds(1); a = said('order_records_unread'); rounds(1); b = said('order_records_unread'); rounds(3); c = len(said('order_records_unread'))\n"
                 "rounds(1, 7200); d = len(said('order_records_unread')); p.load_json = load; rounds(1); print(json.dumps([a, b, c, d, said('order_records_unread')]))")
 check(got == [[], [["*", NONE, None, None]], 1, 2, [["*", NONE, None, True]] * 2], "…寫一列給用戶看:第二輪才寫,兩小時再說一次,讀得到就收掉", got)
@@ -244,6 +245,7 @@ for body, user, noted, want, who in (
 
 # every sentence whole in the three languages: the file cuts at 200 characters, the close-all prefix among them
 ws = make(["binance"], seed={"binance": 5})
+shutil.copy(os.path.join(ROOT, "manager", "reconciler.py"), os.path.join(ws, "manager"))
 out = subprocess.run([sys.executable, "-c", "import json, sys\nsys.path[:0] = ['.', 'manager']\nimport flatten as f, reconciler as rec, lib.portfolio as p\n"
                       "close = {'x': {'legs': [{'queued_until': 1}]}}\nsay = {k: {l: 'close-all: ' + t for l, t in v.items()} for k, v in f._CLOSE_SAY.items()}\nsay.update(p._ACCOUNT_SAY)\n"
                       "for v in ('capital', 'president', 'sinopac'):\n    say[v] = {}\n    for lang in ('zh', 'cn', 'en'):\n        p._machine_lang = lambda: lang\n        say[v][lang] = rec._hold_words(v, close)\n"

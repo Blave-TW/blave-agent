@@ -56,6 +56,7 @@ flatten._record_order_error = lambda sym, vid, err, extra=None: errors.append((s
 flatten._append_reconciler_log = lambda row: rows.append(row)
 flatten.zero_ledger_symbols = lambda syms, venue=None: zeroed.update(syms)
 flatten._kick_reconciler = lambda: None
+flatten._asleep = lambda: frozenset()   # reads .env
 flatten._wait_for_inflight = lambda *a, **k: []
 lp.park_or_halt = lambda key, vid, err, signed, reduce_only, **kw: parks.append((key, vid, err)) or "halted"
 CFG = {"self_ledger": True}
@@ -69,6 +70,7 @@ lp.book_account_check = lambda env, vid: ("ok", "")
 flatten.guard = types.SimpleNamespace(
     halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False,
     grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
+    HALT_PATH=os.path.join(BASE, "HALT"), AUDIT_PATH=os.path.join(BASE, "audit.jsonl"), account_halted=lambda a: False,   # flatten._pauses
     TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": {"BINANCE_API_KEY": "x", "BINANCE_SECRET_KEY": "x"}
 real_binance.get_contract_rules = lambda env, sym: {"active": True, "step": "0.00100000", "min_qty": 0.001,
