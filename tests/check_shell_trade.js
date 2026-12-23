@@ -1089,7 +1089,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const haltApp = { alive: true, report: { venues: Vp, config: { amounts: { a: 100 } }, halt: { halted: true, at: 1, source: "desktop ui" }, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
       const fn2 = (n) => src.slice(src.indexOf("function " + n + "("), src.indexOf("\nfunction ", src.indexOf("function " + n + "(") + 1));
       var TR = { env: "local", st: haltApp, pending: null }, trReport = () => TR.st.report, t = (k) => k, trStamp = () => "—", envHeadWord = () => null, trKeyBad = () => false;
-      eval(STATE_FNS.map(fn2).join("\n") + STATE_SHIM); eval(fn2("trFailStopped")); eval(fn2("trHaltReasonText")); eval(fn2("trHeadSimple")); eval(fn2("trHaltReasonBase")); eval(fn2("trHaltUnexplained")); eval(fn2("trUnxVenue"));
+      eval(STATE_FNS.map(fn2).join("\n") + STATE_SHIM); eval(fn2("trFailStopped")); eval(fn2("trHaltReasonText")); eval(fn2("trHeadSimple")); eval(fn2("trHaltReasonBase")); eval(fn2("trHaltUnexplained")); eval(fn2("trHaltPark")); eval(fn2("trUnxVenue"));
       ok("HALT + Blave 結束再打開:kind = app、狀態 halted、狀態行是 Blave 重開那條(不是 HALT 的「平倉照常」)",
         trRestartKind(haltApp.report) === "app" && trExecState(haltApp) === "halted" && trStateText("halted") === "tr.halted · tr.restartStoppedLocal");
       eval(fn2("trHaltMismatch"));
@@ -1124,6 +1124,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok("帳戶對不上:沒有 unexplained、壞資料、沒暫停照舊",
           trHaltReasonText(ux([]), null) === base && trHaltReasonText(ux([null, { park_id: "" }, "x"]), null) === base
           && trHaltUnexplained({ halted: false, unexplained: [U("a")] }).length === 0);
+        // 還在下單時發現對不上、機器自己掛的暫停:halt.park_mismatch 一個物件,時間與原因用暫停的;跟 unexplained 可能同時有
+        { const pm = { park_id: null, venue: "president", symbol: "TMFK6" }, H = { halted: true, at: "A", reason: "R", park_mismatch: pm };
+          ok("halt.park_mismatch 當成對不上那幾筆的一筆;兩個同時有都列,啟動了、形狀不對都不算", JSON.stringify(trHaltUnexplained(H)) === JSON.stringify([{ ...pm, at: "A", reason: "R" }])
+            && trHaltUnexplained({ ...H, unexplained: [U("a")] }).length === 2 && trHaltUnexplained({ ...H, halted: false }).length === 0 && trHaltUnexplained({ ...H, park_mismatch: [pm] }).length === 0 && trHaltUnexplained({ ...H, park_mismatch: { venue: 1 } }).length === 0); }
         const zr = ux([U("capital:TMF@1", "capital", "TMF")], { config: { amounts: { a: 0 } } }), zv = trZView("halted", zr);
         let asked = 0; const zText = trHaltReasonText(zr, null, () => { asked++; return "tr.goCfgSet"; });
         // r2 稽核 M7:{btn} 由呼叫端交進來(trHeadBtn,跟頁首畫鈕同一份判斷;四態在 check_shell_trade_header.js),這裡不自己判;沒有對不上就不算
@@ -1266,7 +1270,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       /const bsc = le\.kind === "broker_session_closed";/.test(src) && /bsc \? t\("tr\.ov\.evBrokerShut"\)/.test(src)
       && /if \(!closeAll && !bsc\) \{ const b = trEl\("button", "btn-quiet tr-err-ask"/.test(src)
       && /if \(e\.kind === "broker_session_closed"\) \{ body\.appendChild\(trEl\("span", "", t\("tr\.ov\.evBrokerShut"\)\)\);/.test(src));
-    ok("B2 總訊號部位表的下單失敗:unconfirmed 也是紅字的現在式(不降成灰的「上次」);字照網頁「下單失敗:{err}」,不再重寫標的", /const loud = !closeAll && !bsc && trErrLoud\(le, hs, TR\.startAt, r\.last_reconcile\);/.test(src) && /const line = trEl\("span", loud \? "pf-note err" : "pf-note past"\);/.test(src)
+    ok("B2 總訊號部位表的下單失敗:unconfirmed 也是紅字的現在式(不降成灰的「上次」);字照網頁「下單失敗:{err}」,不再重寫標的", /const loud = !closeAll && !bsc && trErrLoud\(le, hs, TR\.startAt, r\.last_reconcile\);/.test(src) && /const line = trEl\("span", loud \? "pf-note err" : say && say\.red \? "pf-note err past" : "pf-note past"\);/.test(src)
       && /line\.append\(plain \|\| \(loud \? t\("po\.orderFailedRow", \{ err: trOrderErrRaw\(err\) \}\) : t\("po\.orderFailedLast", \{ err: trOrderErrRaw\(err\) \}\)\)\);/.test(src)
       && trErrLoud({ ts: "2026-09-21T14:26:00" }, "unconfirmed", 0, { ts: "2026-09-21T14:25:59" }) === true && trErrLoud({ ts: "2026-09-21T14:26:00" }, "halted", 0, null) === false);
     ok("不亮綠點:切換器那一格只在 running 才亮(unconfirmed 不借用 running)", /out\.run = state === "running" && /.test(src) && trExecState(C0({ gated: false })) !== "running"); }
@@ -1387,8 +1391,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /const TR_BROKER_KEY = \{ capital: "tr\.ov\.brokerCapital", president: "tr\.ov\.brokerPresident", sinopac: "tr\.ov\.brokerSinopac", touchance: "tr\.ov\.brokerTouchance" \};/.test(src) 
       && /Object\.prototype\.hasOwnProperty\.call\(TR_BROKER_KEY, d\.exchange\) \? TR_BROKER_KEY\[d\.exchange\] : "tr\.ov\.brokerOther"/.test(src));
     ok("…整句與 api notify.py _MANUAL_CLOSE_SNAPSHOT_LAG 逐字同(去掉 🚨、{broker_zh} → {broker});券商短名同 _VENUE_NAMES",
-      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
-      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
+      SZ.zh["tr.ov.evManualCloseLag"].replace("{again}", SZ.zh["tr.closeAgainBtn"]) === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
+      && SZ.en["tr.ov.evManualCloseLag"].replace("{again}", SZ.en["tr.closeAgainBtn"]) === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
       && SZ.zh["tr.ov.brokerCapital"] === "群益" && SZ.zh["tr.ov.brokerPresident"] === "統一" && SZ.en["tr.ov.brokerCapital"] === "Capital" && SZ.en["tr.ov.brokerPresident"] === "President" && SZ.zh["tr.ov.brokerOther"] === "這家券商" && SZ.en["tr.ov.brokerOther"] === "your broker"); }
   { // 設計稽核可後修 §3-1:雲端的投資組合策略那句講真話;L3:框開著時變成讀不到設定 → 送出前再擋一次;L2:=absent 講明
     ok("order-copy #12 沒撥過款的投資組合策略:金額表那一列講「要先更新」(雲端 tr.typeCHost、本機 tr.typeC),tr.cloud.typeC 退役", /if \(locked\) first\.appendChild\(trEl\("span", "pf-note", cloud \? t\("tr\.typeCHost"\) : t\("tr\.typeC"\)\)\);/.test(src) && !/tr\.cloud\.typeC/.test(src));

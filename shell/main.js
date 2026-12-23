@@ -5384,7 +5384,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   updateReady: "Restart to finish updating", restarting: "Restarting…",
   ev_halt: "Trading was paused automatically", ev_halt_n: "No orders at all — exits and stops won’t run. Open Blave to check.",
   ev_order_error: "Order failed", ev_order_error_n: "The exchange rejected an order. Open Blave to check.",
-  ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Open Blave and press “Pause and Close Positions” again.",
+  ev_order_error_star_acct: "The close on {broker} didn’t finish",
+  ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Open Blave and press “{again}” again.",
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
   ev_execution_interrupted_acct: "{name} auto-paused", ev_execution_interrupted_acct_n: "Order interrupted; fills on {keys} may be missing, so check the exchange first. This account stopped trading; the others keep going.",
@@ -5430,17 +5431,17 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_halt_hl_main_key_n: "A main wallet key is stored. Blave won't use it for orders or closes. We suggest moving to a new wallet. Press Change Wallet in Settings.",
   ev_halt_hl_agent_foreign_n: "This account didn't authorize the API wallet. New orders and closes can't go out. Press Reconnect in Settings.",
   ev_halt_hl_key_plain_n: "The API wallet's key is stored in plain text. Blave didn't trade with it. Press Reconnect in Settings.",
-  ev_halt_unexplained: "Position mismatch",
-  ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press Pause and Close Positions again.",
+  ev_halt_unexplained: "Position mismatch", ev_halt_unexplained_acct: "{broker} position mismatch",
+  ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press {again} again.",
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run.",
   ev_clock_skew_hold: "TAIEX futures entries paused", ev_clock_skew_hold_n: "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it.",
   ev_manual_close_required: "Capital positions still open", ev_manual_close_required_n: "This computer can't sign in to Capital's order API. Close them in Capital's trading software.",
-  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there.",
-  ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
-  ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders at your broker before closing there.",
-  ev_manual_close_required_no_fill_n: "The position is still open. Press “Pause and Close Positions” again, or close at your broker.",
-  ev_close_unconfirmed: "{broker} close not reported yet", ev_close_unconfirmed_n: "Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
-  ev_close_unconfirmed_soon_n: "Press “Pause and Close Positions” again in a minute, or check your orders at your broker before closing there.",
+  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “{again}” again, or check your orders at your broker before closing there.",
+  ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “{again}” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
+  ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “{again}” again in a few minutes, or check your orders at your broker before closing there.",
+  ev_manual_close_required_no_fill_n: "The position is still open. Press “{again}” again, or close at your broker.",
+  ev_close_unconfirmed: "{broker} close not reported yet", ev_close_unconfirmed_n: "Press “{again}” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
+  ev_close_unconfirmed_soon_n: "Press “{again}” again in a minute, or check your orders at your broker before closing there.",
   ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
@@ -5464,6 +5465,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   movePauseFirst: "", movePauseFirstBody: "", moveClosingBody: "", moveClosingUnsureBody: "", moveJobBody: "", moveWaitEngine: "", moveTurn: "", moveFail: "",   // 同一種提示框:在下單、全部平倉中、長工作在跑(幾個 Body 是 detail)、引擎還在裝、按了「移」之後回合開始、搬移失敗;空的 = 不跳,只留 log
   pauseLocal: "", quitCloudNote: "", notifPrefixLocal: "", notifPrefixCloud: "",
   rc_await: "", rc_fail: "", rc_doneEmpty: "", rc_awaitEmpty: "", rc_failEmpty: "", ...Object.fromEntries(Object.keys(MENU_EN).map((k) => [k, ""])) };
+for (const k in tmLabels) tmLabels[k] = tmLabels[k].split("{again}").join("Pause and Close Positions");   // 同 tr.closeAgainBtn(shell/i18n/en.po)
 const TT = require("./traytext");
 const { planRestart, movePlan, moveNeedsAuth, moveAuthReason, appLocation } = require("./updater");
 let uiLang = null, appMenuKey = "";   // renderer 交過來之前用系統語系猜(app.getLocale() 要等 ready 之後才有值,所以用的時候才算)
@@ -6240,6 +6242,20 @@ function p1HangAcct(e, r) {
   const a = (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).find((x) => x && x.id === id);
   return a && D.acctNameOk(a.name) ? a.name : remVenue(D.acctVenue(id));
 }
+/* 平倉沒做成那幾列(p1ManualClose、整家沒平成)的帳戶名:多帳戶時標題的券商名換成它(designer close-rows-review §3);
+   單帳戶、沒有名字、名字就是券商名 → "",照舊寫券商名 */
+function p1CloseAcct(p, r) {
+  const D = require("./daemon"), a = p && p.account ? (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).find((x) => x && x.id === p.account) : null;
+  if (!a || !D.acctNameOk(a.name)) return "";
+  const v = D.acctVenue(a.id), low = a.name.toLowerCase();
+  return [remVenue(v), TT.venueLabel(v), venueName(v)].some((n) => typeof n === "string" && n.toLowerCase() === low) ? "" : a.name;
+}
+// 帶帳戶名的標題:mcr = p1ManualClose 的 reason,null = 整家沒平成;unexplained = 只停了那個帳戶、又對不上。沒寫券商的那句(快照落後)借同一個意思、有寫的那句
+function p1CloseHead(mcr, who, unexplained) {
+  const h = unexplained ? tmLabels.ev_halt_unexplained_acct : mcr === null ? tmLabels.ev_order_error_star_acct : mcr === "no_report" || mcr === "no_report_soon" ? tmLabels.ev_close_unconfirmed
+    : mcr === "identity" ? String(tmLabels.ev_manual_close_required || "").replace(remVenue("capital"), "{broker}") : tmLabels.ev_manual_close_required_queued;
+  return String(h || "").replace("{broker}", () => who + (uiLang === "zh" && /[\x21-\x7e]$/.test(who) ? " " : ""));   // 英數結尾的名字跟中文之間空一格
+}
 // protect_not_resized 的 PROTECT_P1 reason 照 P1 亮紅點(同 api level_for);其他 reason 照 P2
 const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && PROTECT_P1.indexOf(e.payload.reason) >= 0);
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
@@ -6260,7 +6276,7 @@ const HALT_AUTO_SOURCES = ["reconciler", "portfolio", "close_symbol"];
 const notifiedPath = () => path.join(app.getPath("userData"), "p1-notified.json");
 let p1Marks = undefined, p1Badge = 0; const p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set();   // p1Alive:Notification 沒人持有會被 GC,click 就不觸發
 const p1Num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
-const P1_UNX_KEEP = 20;   // 記住發過的 park_id 數(HALT 檔最多帶 5 筆,lib/guard.UNEXPLAINED_MAX)
+const P1_UNX_KEEP = 60;   // 記住發過的 park_id 數:要裝得下同時還掛著的(整台與每個帳戶各最多 5 筆,lib/guard.UNEXPLAINED_MAX;最多 5 個帳戶)
 const p1Ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(-P1_UNX_KEEP) : null);
 function p1Load() { try { const j = JSON.parse(fs.readFileSync(notifiedPath(), "utf8")); return { id: p1Num(j.id), halt: p1Num(j.halt), err: p1Num(j.err), unx: p1Ids(j.unx), rem: remClean(j.rem) }; } catch (_) { return { id: null, halt: null, err: null, unx: null, rem: remClean(null) }; } }
 function p1Save(m) { try { fs.writeFileSync(notifiedPath(), JSON.stringify(m), { mode: 0o600 }); } catch (_) { /* 最壞=重開後同一則再發一次 */ } }
@@ -6308,13 +6324,15 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
   // HALT 已在(多半是用戶自己按的)時停放單帳戶讀 3 次對不上:對帳器不改 HALT 的來源與原因,記進 halt.unexplained
   // (lib/guard.annotate_halt)。每個 park_id 一則 halt,同 api agent_overview 的 halt P1;unx = 發過的 park_id
   const seen = mark.unx || [], unx = seen.slice();
-  for (const u of h && h.halted && Array.isArray(h.unexplained) ? h.unexplained : []) {
+  // 只停一個帳戶之後才對不上的,記在那個帳戶自己的 halt(trade_accounts[].halt,同一個形狀):同一則,標題帶帳戶
+  const accts = (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter((a) => a && typeof a.id === "string" && a.id);
+  for (const [u, account] of [[h, ""], ...accts.map((a) => [a.halt, a.id])].flatMap(([x, id]) => (x && x.halted && Array.isArray(x.unexplained) ? x.unexplained : []).map((y) => [y, id]))) {
     if (!u || typeof u.park_id !== "string" || !u.park_id || unx.indexOf(u.park_id) >= 0) continue;
     unx.push(u.park_id);
     const uat = p1Sec(u.at);
     if ((mark.unx != null || mark.halt != null) && nowS - uat <= 900)   // 升級前的紀錄沒有 unx:看 halt 水位線,不必等下一輪
       out.show.push({ type: "halt", ts: uat, payload: { unexplained: true, reason: typeof u.reason === "string" ? u.reason.slice(0, 200) : "",
-        symbol: typeof u.symbol === "string" ? u.symbol : "" } });
+        symbol: typeof u.symbol === "string" ? u.symbol : "", ...(account ? { account, venue: String(u.venue || "") } : {}) } });
   }
   out.unx = unx.slice(-P1_UNX_KEEP);
   let top = mark.err == null ? -1 : mark.err;
@@ -6335,6 +6353,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       // 舊機器每小時一列時代的 3300 秒吃掉
       out.show.push({ type, ts, cool: type === "order_error" && typeof e.since === "string" ? null : p1CoolKey(type, e),
         payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
+          ...((mc || p1CloseStar(e)) && typeof e.account === "string" && e.account ? { account: e.account } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
     }
   }
@@ -6484,7 +6503,7 @@ function p1Sync() {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.payload && e.payload.broker ? ":" + e.payload.broker + ":" + e.payload.reason : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1;一次按平倉好幾家各寫一列,每一家都要叫
+    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star:" + (e.payload.account || "") : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" + (e.payload.account ? ":" + e.payload.account : "") : e.payload && e.payload.broker ? ":" + (e.payload.account || e.payload.broker) + ":" + e.payload.reason : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1;一次按平倉好幾家各寫一列,每一家都要叫
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
@@ -6508,8 +6527,9 @@ function p1Sync() {
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : star ? "_star" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" || mcr === "no_fill" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
+    const who = mcr || star ? p1CloseAcct(e.payload, r) : unexplained && e.payload.account ? p1CloseAcct(e.payload, r) || remVenue(e.payload.venue) : "";
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
-    const title = hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : mcr ? head.replace("{broker}", () => remVenue(e.payload.broker)) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
+    const title = hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : who ? p1CloseHead(star ? null : mcr, who, unexplained) : mcr ? head.replace("{broker}", () => remVenue(e.payload.broker)) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason

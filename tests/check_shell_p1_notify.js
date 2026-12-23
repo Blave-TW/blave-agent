@@ -190,19 +190,20 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
 // 平倉沒做成每一種 × 每一家(tests/_close_rows.js):跑真的 p1Sync,字取 strings.js(畫面交給主行程的那一份)。只有盤中部位還開著的才叫
 { const CR = require("./_close_rows.js"), RD = path.join(__dirname, "..", "shell", "renderer"), tr = fs.readFileSync(path.join(RD, "trade.js"), "utf8");
   const STR = new Function(fs.readFileSync(path.join(RD, "strings.js"), "utf8") + "; return STRINGS;")();
-  const body = src.slice(src.indexOf("function p1Sync()"), src.indexOf("\n/* 重複提醒那三則的字")), rem = /const remVenue = [\s\S]*?;\n/.exec(src)[0];
-  const say = (lang, rows) => { const out = [], L = { notifPrefixLocal: "", remHaltTitle: "" };
-    for (const m of tr.matchAll(/\b((?:ev_(?:manual_close_required|close_unconfirmed|order_error)\w*)|broker(?:Capital|President|Sinopac)): t\("([^"]+)"\)/g)) L[m[1]] = STR[lang][m[2]];
+  for (const l of Object.values(STR)) for (const k in l) l[k] = l[k].split("{again}").join(l["tr.closeAgainBtn"]);   // 同 i18n.js 的 t()
+  const body = src.slice(src.indexOf("function p1Sync()"), src.indexOf("\n/* 重複提醒那三則的字")), rem = /const remVenue = [\s\S]*?;\n/.exec(src)[0] + src.slice(src.indexOf("function p1CloseAcct("), src.indexOf("// protect_not_resized 的 PROTECT_P1 reason")).replace(/require\("\.\/daemon"\)/g, "D0.DAEMON");
+  const say = (lang, rows, accts, rep) => { const out = [], L = { notifPrefixLocal: "", remHaltTitle: "" };
+    for (const m of tr.matchAll(/\b((?:ev_(?:manual_close_required|close_unconfirmed|order_error|halt_unexplained)\w*)|broker(?:Capital|President|Sinopac)): t\("([^"]+)"\)/g)) L[m[1]] = STR[lang][m[2]];
     const T0 = CR.OPEN * 1000 - 299000; class D extends Date { static now() { return T0; } }
     const N = Object.assign(function (x) { out.push(x); return { on() {}, show() {} }; }, { isSupported: () => true });
-    new Function("Notification", "tmLabels", "uiLang", "rows", "Date", "D0", `
-      const _tradeHost = { status: () => ({ alive: true, report: { venues: {}, events: [], order_errors: rows, halt: { halted: false } } }) }, app = {}, BrowserWindow = {};
+    new Function("Notification", "tmLabels", "uiLang", "rows", "Date", "D0", "accts", "rep", `
+      const _tradeHost = { status: () => ({ alive: true, report: { venues: {}, events: [], trade_accounts: accts, order_errors: rows, halt: { halted: false }, ...rep } }) }, app = {}, BrowserWindow = {};
       let p1Marks = { id: 0, halt: 0, err: 0, unx: [], rem: {} }, p1Badge = 0; const p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set();
-      const p1Save = () => {}, p1Remind = () => ({ show: [], rem: {} }), p1RemindEvents = () => ({ show: [], rem: {} }), remLabelsIn = () => true, remNotify = () => {}, notifWatch = () => {}, showMain = () => {}, tradePaperOnly = () => false, p1StratLabel = null, venueName = (x) => x;
+      const p1Save = () => {}, p1Remind = () => ({ show: [], rem: {} }), p1RemindEvents = () => ({ show: [], rem: {} }), remLabelsIn = () => true, remNotify = () => {}, notifWatch = () => {}, showMain = () => {}, tradePaperOnly = () => false, p1StratLabel = null, venueName = (x) => ({ capital: "群益期貨", sinopac: "永豐期貨" }[x] || x);
       ${rem}\n${body}\np1Sync();`.replace(/^/, "const { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct, protectVariant, p1Fill, p1WithStrat, p1TwClock, P1_AMR_REASONS, TT } = D0;"))(N, L, lang, rows, D,
-      { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n) => n, p1WithStrat: (_s, n) => n, p1TwClock, P1_AMR_REASONS, TT });
+      { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n) => n, p1WithStrat: (_s, n) => n, p1TwClock, P1_AMR_REASONS, TT, DAEMON: require("../shell/daemon.js") }, accts, rep);
     return out; };
-  const BR = { zh: { capital: "群益", president: "統一", sinopac: "永豐" }, en: { capital: "Capital", president: "President", sinopac: "SinoPac" } }, P = { zh: "「暫停並關閉部位」", en: "“Pause and Close Positions”" };
+  const BR = { zh: { capital: "群益", president: "統一", sinopac: "永豐" }, en: { capital: "Capital", president: "President", sinopac: "SinoPac" } }, P = { zh: `「${STR.zh["tr.closeAgainBtn"]}」`, en: `“${STR.en["tr.closeAgainBtn"]}”` };
   const Q = { zh: ["{b}部位這次沒平倉", "上一筆平倉還在等回報。"], en: ["{b} positions not closed", "The last close is not reported yet. "] }, CK = { zh: "，或到券商看過委託再平。", en: ", or check your orders at your broker before closing there." };
   const WANT = { zh: { C1: ["{b}平倉還沒回報", `15:11 後再按${P.zh}${CK.zh}`], C2: ["{b}平倉還沒回報", `一分鐘後再按${P.zh}${CK.zh}`], G2: [Q.zh[0], `部位還在。再按一次${P.zh}，或到券商平倉。`],
       D1: [Q.zh[0], `${Q.zh[1]}15:11 後再按${P.zh}${CK.zh}`], "D1 沒有時間": [Q.zh[0], `${Q.zh[1]}過幾分鐘再按${P.zh}${CK.zh}`], D2: ["部位這次沒平倉", `還沒讀到最新的部位。一分鐘後再按${P.zh}${CK.zh}`] },
@@ -217,7 +218,30 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   if (bad.length) console.log(bad.join("\n"));
   const G2 = CR.ROWS.filter((r) => r.name === "G2").map((r) => r.row), C2 = CR.ROWS.filter((r) => r.name === "C2").map((r) => r.row);
   t("一次按平倉幾家各寫一列:每一家都叫;同一家同一個原因 60 秒內只叫一次", say("zh", [...G2, ...C2]).length === 5 && say("zh", [G2[0], { ...G2[0], symbol: "TXF" }]).length === 1);
-  const def = src.slice(src.indexOf("let tmLabels = {"), src.indexOf("\n};", src.indexOf("let tmLabels = {")));   // 英文退路跟 en 那一份逐字同
+  // 多帳戶(designer close-rows-review §3):標題的券商名換成帳戶名、內文不變,同一家兩個帳戶同一分鐘各叫一則;名字就是券商名、沒取名、單帳戶照舊寫券商名
+  { const AC = [{ id: "sinopac", name: "主力" }, { id: "sinopac__a2", name: "Main 2" }, { id: "capital", name: "群益期貨" }, { id: "president", name: "" }], C = (a, o = {}) => ({ ...C2[0], exchange: a.replace(/__a\d+$/, ""), account: a, ...o });
+    const T = (lang, rows, ac = AC) => say(lang, rows, ac).map((n) => n.title), star = (a) => ({ ts: C2[0].ts, symbol: "*", exchange: a.replace(/__a\d+$/, ""), account: a, error: "close-all: x" });
+    const D2 = CR.ROWS.find((r) => r.id === "D2 sinopac").row, ID = CR.ROWS.find((r) => r.id === "身分 capital").row;
+    const eq = (m, got, want) => t(m, JSON.stringify(got) === JSON.stringify(want), got);
+    eq("多帳戶:同一家兩個帳戶、同一個原因、同一分鐘 → 兩則,標題各寫帳戶名", T("zh", [C("sinopac"), C("sinopac__a2")]), ["主力平倉還沒回報 · TMF", "Main 2 平倉還沒回報 · TMF"]);
+    eq("…英文", T("en", [C("sinopac"), C("sinopac__a2")]), ["主力 close not reported yet · TMF", "Main 2 close not reported yet · TMF"]);
+    eq("…名字就是券商名、沒取名:寫券商名", T("zh", [C("capital"), C("president")]), ["群益平倉還沒回報 · TMF", "統一平倉還沒回報 · TMF"]);
+    eq("…單帳戶(沒有 trade_accounts)照舊", T("zh", [C("sinopac")], null), ["永豐平倉還沒回報 · TMF"]);
+    eq("…同一個帳戶 60 秒內同一個原因還是一則", T("zh", [C("sinopac"), C("sinopac", { symbol: "TXF" })]).length, 1);
+    eq("…快照落後、整家沒平成也寫是哪個帳戶", T("zh", [{ ...D2, account: "sinopac" }, star("sinopac"), star("sinopac__a2")]), ["主力部位這次沒平倉 · TMF", "主力的平倉沒有完成", "Main 2 的平倉沒有完成"]);
+    eq("…登不進群益", T("zh", [{ ...ID, account: "capital" }], [{ id: "capital", name: "長線" }]), ["長線部位未平倉 · TMF"]);
+    eq("…內文不變", say("zh", [C("sinopac")], AC)[0].body, say("zh", [C("sinopac")])[0].body); }
+  // 只停了一個帳戶之後才對不上(trade_accounts[].halt.unexplained):同一則,標題帶帳戶名;兩個帳戶同一分鐘各一則,同一筆不重發
+  { const at = new Date((NOW - 30) * 1000).toISOString(), H = (...p) => ({ halted: true, at, source: "web", unexplained: p.map((x) => ({ park_id: x, venue: "sinopac", symbol: "TMF", at: NOW - 30, reason: "機器那句" })) });
+    const rep = (accts, h) => ({ halt: h || { halted: false }, trade_accounts: accts }), base = { halt: 1, err: 1, unx: [] };
+    const two = rep([{ id: "sinopac", name: "主力", halt: H("a") }, { id: "sinopac__a2", name: "", halt: H("b") }, { id: "capital", halt: { halted: false, unexplained: H("c").unexplained } }]), s = p1FromState(two, base, NOW);
+    t("只停一個帳戶之後才對不上:每個帳戶一則、帶帳戶;沒在停的不算;整台那層照舊不帶帳戶", JSON.stringify(s.show.map((e) => [e.type, e.payload.account, e.payload.symbol])) === JSON.stringify([["halt", "sinopac", "TMF"], ["halt", "sinopac__a2", "TMF"]]) && s.unx.join() === "a,b"
+      && !("account" in p1FromState(rep([], H("z")), base, NOW).show.slice(-1)[0].payload), JSON.stringify(s));
+    t("…發過的不重發;整台與帳戶兩層都掛同一筆只發一則", p1FromState(two, { ...base, unx: s.unx }, NOW).show.length === 0 && p1FromState(rep([{ id: "sinopac", halt: H("a") }], H("a")), base, NOW).show.filter((e) => e.payload.unexplained).length === 1);
+    const shown = say("zh", null, two.trade_accounts, two);
+    t("…標題:帳戶名,沒取名寫券商;內文是機器那句", JSON.stringify(shown) === JSON.stringify([{ title: "主力部位對不上 · TMF", body: "機器那句" }, { title: "永豐部位對不上 · TMF", body: "機器那句" }]), JSON.stringify(shown));
+    t("…英文", say("en", null, two.trade_accounts, two).map((n) => n.title).join() === "主力 position mismatch · TMF,SinoPac position mismatch · TMF"); }
+  const def = src.slice(src.indexOf("let tmLabels = {"), src.indexOf("\n};", src.indexOf("let tmLabels = {"))).split("{again}").join((/^for \(const k in tmLabels\).*join\("([^"]+)"\);/m.exec(src) || [])[1]);   // 英文退路跟 en 那一份逐字同
   const lab = [...tr.matchAll(/\b(ev_(?:manual_close_required_(?:lag|queued|no_fill)|close_unconfirmed)\w*): t\("([^"]+)"\)/g)];
   t("…英文退路跟字串表逐字同(" + lab.length + " 句)", lab.length === 9 && lab.every((m) => def.includes(`${m[1]}: ${JSON.stringify(STR.en[m[2]])}`))); }
 // 整家沒平成那列(symbol *、close-all、沒有 kind):不說「交易所拒絕了這筆單」
@@ -228,11 +252,11 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("…模擬帳戶照舊不叫", p1FromState(R({ halted: false }, [{ ts: NOW - 5, symbol: "*", exchange: "paper", error: "close-all: x" }]), { halt: 0, err: 0 }, NOW).show.length === 0);
   const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), n = src.slice(src.indexOf("    const star = "), src.indexOf("    p1Alive.add(n); const drop"));
   const shown = (e) => { let o = null; const L = { ev_order_error: "REJ", ev_order_error_n: "rej", ev_order_error_star: "CLOSE", ev_order_error_star_n: "close" };
-    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "p1TwClock", "protectVariant", "P1_AMR_REASONS", "venueName", "hangAcct", "for (const _ of [0]) {" + n + "}")(e,
-      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, null, () => "", [], (x) => x, ""); return o; };
+    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "p1TwClock", "protectVariant", "P1_AMR_REASONS", "venueName", "hangAcct", "p1CloseAcct", "r", "for (const _ of [0]) {" + n + "}")(e,
+      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, null, () => "", [], (x) => x, "", () => "", {}); return o; };
   const a = shown({ type: "order_error", payload: { symbol: "*", star: true } }), b = shown({ type: "order_error", payload: { symbol: "TMF" } });
   t("系統通知:自己的標題與內文、標題不帶 *;一般拒單照舊", a.title === "CLOSE" && a.body === "close" && b.title === "REJ · TMF" && b.body === "rej");
-  t("…畫面交字、英文退路都有", ["ev_order_error_star:", "ev_order_error_star_n:"].every((k) => tr.includes(k) && src.includes(k))); }
+  t("…畫面交字、英文退路都有", ["ev_order_error_star:", "ev_order_error_star_n:", "ev_order_error_star_acct:"].every((k) => tr.includes(k) && src.includes(k))); }
 // — HALT 已在(用戶按的)時停放單帳戶讀 3 次對不上:HALT 檔的 unexplained 出現新 park_id → 一則 halt,每個 park_id 一次 —
 { const U = (id, ago = 20, extra = {}) => ({ park_id: id, venue: "capital", symbol: "TMF", at: NOW - ago, reason: "群益 TMF 賣 2 口沒回報成交，帳戶讀了 3 次都對不上。", ...extra });
   const userHalt = (unx) => R({ halted: true, at: NOW - 600, source: "web", reason: "用戶按了全部平倉", ...(unx ? { unexplained: unx } : {}) });
@@ -257,7 +281,7 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("unexplained:超過 15 分鐘的只記不發", p1FromState(userHalt([U("old", 2000)]), base, NOW).show.length === 0);
   t("unexplained:沒有 HALT(halted false)時不看", p1FromState(R({ halted: false, unexplained: [U("z")] }), base, NOW).show.length === 0);
   t("unexplained:壞資料不炸、不記", (() => { const y = p1FromState(userHalt([null, "x", { park_id: "" }, { park_id: 3 }]), base, NOW); return y.show.length === 0 && y.unx.length === 0; })());
-  t("unexplained:記住的 id 有上限", p1FromState(userHalt([U("n")]), { ...base, unx: Array.from({ length: 25 }, (_, i) => "p" + i) }, NOW).unx.length === P1_UNX_KEEP);
+  t("unexplained:記住的 id 有上限", p1FromState(userHalt([U("n")]), { ...base, unx: Array.from({ length: P1_UNX_KEEP + 5 }, (_, i) => "p" + i) }, NOW).unx.length === P1_UNX_KEEP);
   t("unexplained:p1-notified.json 存讀 unx", /unx: p1Ids\(j\.unx\)/.test(src) && /unx: stt\.unx/.test(src) && p1Ids(["a", 3, ""]).join() === "a" && p1Ids(undefined) === null);
   t("unexplained:通知標題是帳戶對不上(ev_halt_unexplained),內文是機器的原因句;不借主機重開那句;節流跟自動 HALT 分開",
     /const head = \(unexplained && tmLabels\.ev_halt_unexplained\) \|\|/.test(src) && /const note = unexplained \? e\.payload\.reason/.test(src)

@@ -54,10 +54,10 @@ function paint(report, st = {}) {
   vm.runInContext((st.realErrText ? ["trOrderErrText"] : []).concat(["trLivePositions", "trClientTargets", "trGateSide", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl"]).map(cut).join("\n").replace(/^const /gm, "var "), ctx);
   vm.runInContext(cutBlock("const TR_EV_P1 = [", "\nfunction trOvEvents(").replace(/^const /gm, "var ") + "\nvar CX_VENUES = {}, PAPER = 'paper';", ctx);
   const frag = vm.runInContext("poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx);   // 0.1.24 A 案:帳上、差額、拒單在自動下單 › 部位
-  const all = flat(frag), errRow = all.find((n) => n.cls === "pf-note err"), pastRow = all.find((n) => n.cls === "pf-note past"), gateRow = all.find((n) => /(^| )hold( |$)/.test(n.cls));   // 0.1.24 A 案:門檻說明是灰色差額格的 tooltip
+  const all = flat(frag), errRow = all.find((n) => n.cls === "pf-note err" || n.cls === "pf-note err past"), pastRow = all.find((n) => n.cls === "pf-note past"), gateRow = all.find((n) => /(^| )hold( |$)/.test(n.cls));   // 0.1.24 A 案:門檻說明是灰色差額格的 tooltip
   const holds = all.filter((n) => /(^| )hold( |$)/.test(n.cls)).length;
   const stamp = pastRow ? (pastRow.kids.find((k) => k.tag === "span" && k.cls === "ts mono") || {}).text || null : null;
-  return { tip: pastRow ? pastRow.title || null : null, red: errRow ? errRow.textContent : null, past: pastRow ? pastRow.textContent : null, stamp, holds, foot: gateRow ? gateRow.title || null : null };
+  return { tip: (pastRow || errRow || {}).title || null, red: errRow ? errRow.textContent : null, past: pastRow ? pastRow.textContent : null, stamp, holds, foot: gateRow ? gateRow.title || null : null };
 }
 
 const ERR = { ts: "2026-09-21T14:26:00", symbol: "BTCUSDT", exchange: "binance", error: "order rejected: gross notional 110000 exceeds 10x paper equity 9945" };
@@ -180,11 +180,11 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
 // ⑨ 平倉沒做成:一句人話,前面沒有「上次下單失敗：」,不印原文
 { const row = (o) => paint({ ...lots(3, 3, "cap"), halt: HALT, order_errors: [{ ts: "2026-09-21T14:26:00", symbol: "TXF", symbols: "TXF", exchange: "capital", error: "close-all: RAW", ...o }] });
   const lag = row({ kind: "manual_close_required", reason: "snapshot_lag" }), idn = row({ kind: "manual_close_required", reason: "identity" }), star = row({ symbol: "*", symbols: undefined });
-  t("⑨ 部位表:快照落後、身分走事件列同一句", /tr\.ov\.evManualCloseLag\{"broker":"tr\.ov\.brokerCapital"\}$/.test(lag.past || "") && /tr\.ov\.evManualClose — tr\.ov\.evManualCloseNote$/.test(idn.past || ""));
-  t("⑨ 部位表底:整家沒平成兩句接著放、原文留在滑鼠提示", /tr\.ov\.evCloseAllFailtr\.ov\.evCloseAllFailDo$/.test(star.past || "") && star.tip === "RAW");
-  t("⑨ 都沒有「上次下單失敗：」與原文", [lag, idn, star].every((p) => p.past && !/orderFailed|RAW/.test(p.past)));
+  t("⑨ 部位表:快照落後、身分走事件列同一句", /tr\.ov\.evManualCloseLag\{"broker":"tr\.ov\.brokerCapital"\}$/.test(lag.red || "") && /tr\.ov\.evManualClose — tr\.ov\.evManualCloseNote$/.test(idn.red || ""));
+  t("⑨ 部位表底:整家沒平成兩句接著放、原文留在滑鼠提示", /tr\.ov\.evCloseAllFailtr\.ov\.evCloseAllFailDo$/.test(star.red || "") && star.tip === "RAW");
+  t("⑨ 都沒有「上次下單失敗：」與原文", [lag, idn, star].every((p) => p.red && !p.past && !/orderFailed|RAW/.test(p.red)));
   // 每一種 × 每一家(tests/_close_rows.js):句子裡的時間到之前是自己那一句,過了、部位還開著換成「平倉沒有完成」;沒講時間的不換
-  const CR = require("./_close_rows.js"), SAY = (r, now) => paint({ ...lots(3, 3, "cap"), halt: HALT, order_errors: [{ ...r.row, symbol: "TXF", symbols: "TXF" }] }, { now }).past || "";
+  const CR = require("./_close_rows.js"), SAY = (r, now) => { const p = paint({ ...lots(3, 3, "cap"), halt: HALT, order_errors: [{ ...r.row, symbol: "TXF", symbols: "TXF" }] }, { now }); return p.past || p.red || ""; };
   const tx = src.slice(src.indexOf("const TR_CLOSE_CASE = {")), KEY = new Function(tx.slice(0, tx.indexOf("};") + 2) + "\nreturn TR_CLOSE_CASE;")(), OLD = { queued: "evManualCloseQueued", snapshot_lag: "evManualCloseLag", identity: "evManualClose" };
   const BR = { capital: "Capital", president: "President", sinopac: "Sinopac" }, FAIL = /tr\.ov\.evCloseAllFailtr\.ov\.evCloseAllFailDo$/;
   const rows = CR.ROWS.filter((r) => Object.keys(BR).includes(r.row.exchange)), before = CR.AT * 1000 - 1, after = CR.AT * 1000;
@@ -201,7 +201,7 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   const badG = known.filter((r) => [0, 3].some((tg) => [before, after].some((n) => { const p = GONE(r, tg, n); return p.past !== null || p.red !== null; })));
   t("⑨ 帳上已經沒有部位 → 每一種 × 每一家(" + known.length + " 格)都不掛", known.length > 0 && badG.length === 0);
   if (badG.length) console.log(badG.map((r) => r.id + ": " + JSON.stringify(GONE(r, 3, before))).join("\n"));
-  t("⑨ …那一刻到了要重畫:兩張部位表的指紋都帶 trCloseLapsed", (src.match(/\[trErrStamp\(e\.last_at \|\| e\.ts, now\), trCloseLapsed\(e, now\)\]/g) || []).length === 2);
+  t("⑨ …那一刻到了要重畫:兩張部位表的指紋都帶 trCloseLapsed", (src.match(/\[trErrStamp\(e\.last_at \|\| e\.ts, now\), trCloseLapsed\(e, now\)(?:, trUnxMode\(r, e\))?\]/g) || []).length === 2);
   t("⑨ 一般拒單照舊", LAST(paint(crypto(30000, 20000, { halt: HALT })))); }
 
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
