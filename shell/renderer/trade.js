@@ -6191,7 +6191,7 @@ function poCfgStates(r) {
 function trPaintPos(peek) {
   const box = $("tr-pos"), r = trReport() || {}, now = Date.now(), fog = trZNow(envHeadState(TR.st, now)).fog;
   const errs = Array.isArray(r.order_errors) ? r.order_errors : [];
-  if (errs.some(trCloseNotFilled)) trCloseEvLoad();
+  if (errs.some(trCloseSelf)) trCloseEvLoad();
   const stamps = errs.map((e) => e && typeof e === "object" ? [trErrStamp(e.last_at || e.ts, now), trCloseLapsed(e, now), trUnxMode(r, e), trCloseRowGone(e)] : null);
   const data = [TR.env, TR.list, r.account, r.last_reconcile, r.self_ledger, r.config, r.states, r.order_errors, stamps, r.quote_ccy, r.signals_frozen, r.can_trade_portfolio,
     trEquity(), trUnit(), trTxfPrice(), trFxView(), trExecState(TR.st), envHeadState(TR.st, now), TR.startAt || 0, !!TR.noAmtLink, !!TR.zBridge, fog, TR_TWN.v];
@@ -7989,8 +7989,8 @@ function poSigTable(r, stored, states, mode, seen) {
     const lev = !cd && !bsc && !closeAll && le.kind !== "order_unconfirmed" && !TR_TW_NOTICE[le.kind] && !TR_OWN_WORDS.includes(le.kind) && le.leg === "entry" && trLevMarginRow(trOrderErrParse(err, le), le);
     errLines.push({ lev, loud });
     const unx = cd || bsc ? null : trUnxMode(r, le), say = cd || bsc ? null : trBookRow(le, running) || trCloseRowText(le, Date.now(), unx);
-    const plain = say ? say.line : lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? (unx === "here" ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")   // close_all 優先(同網頁)
-      : le.manual === true ? "tr.err.unconfirmedManual" : le.close_waits === true ? "tr.err.unconfirmedCloseWaits" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] || TR_OWN_WORDS.includes(le.kind) ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
+    const plain = say ? say.line : lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? (unx === "here" || trCloseRowGone(le) ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")   // close_all 優先(同網頁)
+      : le.manual === true ? "tr.err.unconfirmedManual" : le.close_waits === true ? "tr.err.unconfirmedCloseWaits" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] || TR_OWN_WORDS.includes(le.kind) ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le, trCloseShut(le) && trCloseRowGone(le)).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     // 平倉沒做成、現在就要處理的也是紅字,時間照留;不併進 loud(那是「這張單會再送」,還會帶到合計列底下那段的顏色)
     const line = trEl("span", loud ? "pf-note err" : say && say.red ? "pf-note err past" : "pf-note past");
     if (say && say.tip) line.title = say.tip;
@@ -9337,7 +9337,7 @@ function trPaintOver() {
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
   const one = trMulti(r) && !!trScopeAcct(r);
-  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), trExpiredSig(), r.events, r.order_errors, (Array.isArray(r.order_errors) ? r.order_errors : []).map(trCloseRowGone), z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
+  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), trExpiredSig(), trCloseFactSig(), r.events, r.order_errors, (Array.isArray(r.order_errors) ? r.order_errors : []).map(trCloseRowGone), z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -10316,7 +10316,7 @@ function trFlPop(row, anchor) {
 }
 // 機器側事件 → 兩段字(標題、後果註解)。白名單:不認得的型別不畫
 // 拒單原文 → 在地化的那一句;比不到就照舊 tr.orderFailed(原文是不可信輸入:截長、走 textContent)
-function trOrderErrText(sym, err, row) {
+function trOrderErrText(sym, err, row, gone) {   // gone = 休市被拒的平倉不再叫用戶自己平(trCloseShut)
   const p = trOrderErrParse(err, row);
   if (p && p.kind === "paperLev") return t("tr.err.paperLev", { sym, gross: trFmt(p.gross), cap: trFmt(p.cap), x: p.x, c: trCcy() });
   if (p && p.kind === "paperBroke") return t("tr.err.paperBroke", { sym });
@@ -10324,6 +10324,7 @@ function trOrderErrText(sym, err, row) {
   if (p && p.kind === "gateio_price_deviated") return t("tr.err.gateDeviated", { sym });
   // 平倉並解除被休市拒、這次的暫停撤回了(列上 halt_lifted,manager/flatten._record_refusals):策略照跑,不講「沒有停損」
   if (p && p.kind === "market_closed" && row && row.halt_lifted === true) return t("tr.err.marketClosedRun", { sym });
+  if (p && p.kind === "market_closed" && gone) return t("tr.err.marketClosedThen", { sym });
   if (trLevMarginRow(p, row)) return t("tr.err.marginLev", { sym, venue: trVenueLabel(row.exchange, true) });
   if (p && Object.prototype.hasOwnProperty.call(TR_REJECT_TEXT, p.kind)) return t(TR_REJECT_TEXT[p.kind], { sym });
   return t("tr.orderFailed", { sym, err: String(err == null ? "" : err).slice(0, 200) });
@@ -10442,7 +10443,7 @@ function trManualCloseSame(ev, e) {
   const d = trEvPayload(ev), ms = trMs(e.ts);
   const syms = (x) => [...new Set(String(x.symbols || "").split(",").map((s) => s.trim()).filter(Boolean))].sort().join();
   const same = (x, at) => { const c = trCloseCase(e.kind, x), pre = c && x.open != null;
-    if (["no_report", "no_fill"].indexOf(c) >= 0) return x.reason + Math.floor(at / 1000);
+    if (["no_report", "no_fill"].indexOf(c) >= 0) return x.reason + Math.round(at / 1000);   // 平台存整秒、會進位
     return JSON.stringify([c === "ended" ? "no_fill" : x.reason == null ? "identity" : x.reason, pre ? x.open : new Date(at + 8 * 3600000).toISOString().slice(0, 10)]); };
   const acct = (x) => x.account || x.exchange;   // 沒帶帳戶的是原本那個,id 就是交易所名;同一家兩個帳戶不是同一則
   return ms != null && d.exchange === e.exchange && acct(d) === acct(e) && syms(d) === syms(e) && same(d, ev.ts * 1000) === same(e, ms);
@@ -10483,9 +10484,32 @@ function trCloseSeenMs(e) {
     return d && d.still_open === true && d.exchange === e.exchange && d.symbol === e.symbol && (d.account || "") === (e.account || "") && ev.ts * 1000 >= sent ? Math.max(ms, ev.ts * 1000) : ms;
   }, 0);
 }
-// 查到結果的平倉單(兩種)不再叫用戶自己平、只講結果;總覽與部位的重畫指紋也看它
+/* 平倉沒做成、叫用戶自己到 app 平掉的那幾種,之後啟動過就只講事實,用現成的句子;不是這幾種回 null(「看過委託再平」的不在內)。
+   查到沒成交的寫「這筆單沒有成交。」;這次沒送的照對不上帳時的事實句;身分那種只留標題。事件列與部位表共用,同網頁 pfCloseFactSay */
+const TR_CLOSE_FACT = { no_fill: "tr.ov.evUnconfirmedReleasedCloseAllNone", no_fill_open: "tr.ov.evUnconfirmedReleasedCloseAllNone", ended: "tr.ov.evUnxEnded", queued_open: "tr.ov.evUnxWaitOpen", no_record: "tr.ov.evUnxNoRecord" };
+function trCloseFactSay(kind, d) {
+  if (kind !== "manual_close_required") return null;
+  const c = trCloseCase(kind, d); if (!c && (d.reason === "snapshot_lag" || d.reason === "queued")) return null;
+  return t(c ? TR_CLOSE_FACT[c] : "tr.ov.evManualClose", { broker: c ? t(TR_BROKER_KEY[d.exchange]) : "", at: trTwHm(d.until) });
+}
+// 休市被拒、叫用戶開盤後自己平的那一列(manager/flatten._refuse_tw_futures)。halt_lifted 那句本來就沒停著,不算。同網頁 pfCloseShut
+function trCloseShut(e) { return !!e && e.kind == null && e.symbol !== "*" && e.halt_lifted !== true && (trOrderErrParse(e.error, e) || {}).kind === "market_closed"; }
+// 句子裡有「到 app 平掉」的列:上面那幾種、事後查到沒成交的、休市被拒的,加「沒有一起平倉」那一列(結果不明的單)與過了時間會換成「平倉沒有完成」的(wait_open)
+function trCloseSelf(e) {
+  return !!e && (trCloseNotFilled(e) || (e.kind === "order_unconfirmed" && e.close_all === true) || trCloseFactSay(e.kind, e) !== null || trCloseShut(e) || (e.kind === "close_unconfirmed" && e.reason === "wait_open"));
+}
+// 機器那一列的時間(重複失敗只更新 last_at)。平台的事件存整秒、會進位,最多比實際晚半秒:補上,不然這一列之前的暫停會被當成之後又按。同網頁 pfCloseRowAt
+function trCloseRowAt(e) { const at = trMs(e.last_at || e.ts); return at > 0 ? at + 500 : 0; }
+/* 平台那一則是什麼時候知道的 = 它自己的時間(同網頁 ovCloseRowMs)。平台存整秒、會四捨五入:補到那一秒的尾巴,不然同一秒按下的那次平倉會被當成之後又按。
+   開盤前那幾種同一盤只留一則、身分那種一天一則:停著時再按一次只有機器多一列,看最新那一列的時間 */
+function trCloseRowMs(ev) {
+  const errs = trWholeReport().order_errors, ms = ev.ts * 1000 + 999;
+  return (Array.isArray(errs) ? errs : []).reduce((m, e) => { const at = e && e.kind === ev.type ? trCloseRowAt(e) : 0; return at > m && trManualCloseSame(ev, e) ? at : m; }, ms);
+}
+// 不再叫用戶自己平、只講事實或結果;總覽與部位的重畫指紋也看它。不是事後查到的列,寫下的時候就知道結果了:看列自己的時間
 function trCloseRowGone(e) {
-  return trCloseNotFilled(e) ? trCloseActGone(e, trCloseSeenMs(e)) : !!e && e.released === true && e.close_all === true && trCloseActGone(e, trMs(e.released_at));
+  if (trCloseNotFilled(e)) return trCloseActGone(e, trCloseSeenMs(e));
+  return trCloseSelf(e) && e.released !== true ? trCloseActGone(e, trCloseRowAt(e)) : !!e && e.released === true && e.close_all === true && trCloseActGone(e, trMs(e.released_at));
 }
 // 現在有沒有停著:整台,或這一列那個帳戶(同網頁 pfHaltedNow)
 function trHaltedNow(r, e) {
@@ -10507,14 +10531,17 @@ function trCloseRowText(e, nowMs, unx) {
   // 該收掉的只講沒有成交,不退回「還沒回報」那句:已經查到了
   if (nowMs != null && unx !== "here" && trCloseNotFilled(e)) { const gone = trCloseRowGone(e), s = t(gone ? "tr.ov.evUnconfirmedReleasedCloseAllNone" : "tr.ov.evUnconfirmedReleasedCloseAllOpen"); return { head: s, note: null, code: null, tip: null, red: !gone, line: s }; }
   const mode = nowMs == null || unx === "here" ? unx : null;
-  const raw = String(e.error || e.message || ""), lapsed = nowMs != null && trCloseLapsed(e, nowMs);
-  if (!lapsed && trManualCloseKnown(e)) { const [head, note, , , code] = trEventText(e.kind, e, null, mode), more = nowMs != null && trUnxSay(e.kind, e, mode); return { head, note, code, tip: null, red: nowMs != null && trCloseRed(e, nowMs), line: head + (note ? " — " + note : "") + (more && more[1] ? (LANG === "zh" ? "" : " ") + more[1] : "") }; }
+  const raw = String(e.error || e.message || ""), late = nowMs != null && trCloseLapsed(e, nowMs);
+  // 等開盤與讀不到紀錄的還不知道結果:時間過了照舊換成「平倉沒有完成」;該收掉的(over)只留那一句,不叫他去平
+  const plain = !trUnxSay(e.kind, e, mode) && trCloseFactSay(e.kind, e) !== null && !(late && ["queued_open", "no_record"].includes(trCloseCase(e.kind, e))) && trCloseRowGone(e), lapsed = late && !plain;
+  if (!lapsed && trManualCloseKnown(e)) { const [head, note, , , code] = trEventText(e.kind, e, null, mode, plain ? trCloseRowAt(e) : null), more = nowMs != null && trUnxSay(e.kind, e, mode); return { head, note, code, tip: null, plain, red: nowMs != null && !plain && trCloseRed(e, nowMs), line: head + (note ? " — " + note : "") + (more && more[1] ? (LANG === "zh" ? "" : " ") + more[1] : "") }; }
   if (!lapsed && (e.kind != null || e.symbol !== "*" || !TR_CLOSE_STAR_RE.test(raw) || trCloseDeferred(e, false))) return null;
   const id = String(e.exchange || "").replace(/__a\d{1,3}$/, "");
   const v = Object.prototype.hasOwnProperty.call(TR_BROKER_KEY, id) || Object.prototype.hasOwnProperty.call(CX_VENUES, id) ? trReadVenue(id) : null;
   const say = (k) => (v ? trVenueFill(t(k), v) : t(k + "Any")), head = say("tr.ov.evCloseAllFail");
-  const note = mode ? (nowMs == null ? null : say("tr.ov.evUnxCheck")) : id === "paper" ? t("tr.ov.evCloseAllFailDoPaper") : say("tr.ov.evCloseAllFailDo");
-  return { head, note, code: null, tip: lapsed ? null : trOrderErrRaw(raw), red: nowMs != null && trCloseRed(e, nowMs), line: head + (note ? (LANG === "zh" ? "" : " ") + note : "") };
+  const over = lapsed && !mode && trCloseRowGone(e);
+  const note = over ? null : mode ? (nowMs == null ? null : say("tr.ov.evUnxCheck")) : id === "paper" ? t("tr.ov.evCloseAllFailDoPaper") : say("tr.ov.evCloseAllFailDo");
+  return { head, note, code: null, tip: lapsed ? null : trOrderErrRaw(raw), red: nowMs != null && !over && trCloseRed(e, nowMs), line: head + (note ? (LANG === "zh" ? "" : " ") + note : "") };
 }
 /* 這次暫停之後有平倉沒做成、而且那個部位讀回來還開著(designer close-rows-review §7.1):頁首與帳戶表那一列接「還有部位沒平掉」,平掉就消失。
    讀不到部位、有對不上(頁首已經叫人先核對)→ false。order_errors 不會清:暫停之前的失敗不算。r = 單帳戶回報或帳戶視圖;整機回報 = 有一個帳戶成立就算。同網頁 pfCloseLeft */
@@ -10711,9 +10738,10 @@ function trCloseActGone(d, ms) {
   if (!(ms > 0)) return true;
   const r = trWholeReport(), id = d.account || d.exchange, mine = id && id !== "*" ? [id] : null;   // * 不知道是哪個帳戶:任一個停著就算停著
   if (trExpiredPaused(mine || trAcctList(r).map((a) => a.id)) !== true) return true;
-  // 已經停著時再按「暫停並關閉部位」不會有新的暫停事件(雲端),只換暫停上的 close_id
-  const press = (h) => { const m = /^ca(\d{13})$/.exec((h && h.close_id) || ""); return !!m && Number(m[1]) > ms; };
-  if (press(r.halt) || (mine && press((trAcctList(r).find((a) => a.id === id) || {}).halt))) return true;
+  // 已經停著時再按「暫停並關閉部位」不會有新的暫停事件(雲端),只換暫停上的 close_id。對別家按「平倉並解除」也會換整台那個,
+  // 所以要那次平倉的紀錄(last_flatten,同一個 close_id)真的包含這個帳戶;對不上或讀不到就當沒按過
+  const recs = [r].concat(mine ? [trAcctList(r).find((a) => a.id === id) || {}] : []);
+  if (recs.some((h) => { const press = (h.halt || {}).close_id, m = /^ca(\d{13})$/.exec(press || ""); return !!m && Number(m[1]) > ms && recs.some((x) => { const f = x.last_flatten || {}; return f.close_id === press && Array.isArray(f.venues) && f.venues.includes(id); }); })) return true;
   const still = trStoppedSince(mine, ms);
   if (!TR.ov || !TR.ov.uiAt) return !still;
   if (trCloseAgain(ms, mine)) return true;
@@ -10724,6 +10752,10 @@ function trCloseActGone(d, ms) {
     if (ev.type === "halt" || ev.type === "halt_close") return d.filled === true && x.unexplained !== true && (!at || (!!mine && at === id));
     return (ev.type === "resume" || ev.type === "resume_wait") && (!at || !mine || at === id);
   });
+}
+// 平台那幾則平倉沒做成的,現在是不是只講事實(總覽的重畫指紋)
+function trCloseFactSig() {
+  return (Array.isArray(TR.ov.ui) ? TR.ov.ui : []).filter((ev) => ev && trCloseFactSay(ev.type, trEvPayload(ev)) !== null).map((ev) => trCloseActGone(trEvPayload(ev), trCloseRowMs(ev)));
 }
 // 平倉過期那列的說明;原因在標題的提示。〔暫停並關閉部位〕過期時平台把暫停照送,一律講已暫停;〔平倉並解除〕沒有連帶暫停,看現在有沒有停
 function trExpiredNote(d, x, what, ms) {
@@ -10737,7 +10769,7 @@ function trExpiredNote(d, x, what, ms) {
 function trExpiredSig() {
   return (Array.isArray(TR.ov.ui) ? TR.ov.ui : []).filter((ev) => ev && ev.type === "command_expired" && ev.data && trExpired(ev.data).close).map((ev) => trExpiredNote(ev.data, trExpired(ev.data), "", ev.ts * 1000));
 }
-function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平倉沒做成那幾列用;ms = 事件時間,只有指令過期那列用
+function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平倉沒做成那幾列用;ms = 事件時間,只有指令過期與平倉沒做成那幾列用
   const v = { venue: trVenueLabel(String(d.venue || ""), true), minutes: d.minutes };
   const lv = trEvLevel(type, d), str = (x) => (typeof x === "string" ? x : "");
   const out = (head, note, tip, code, tail) => [head, note == null ? null : note, lv, tip || null, code || null, tail || null, null];
@@ -10860,6 +10892,8 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
   if (type === "manual_close_required" || type === "close_unconfirmed") {
     const syms = String(d.symbols || "").split(",").map((x) => x.trim()).filter(Boolean).join(", "), cc = trCloseCase(type, d), ux = trUnxSay(type, d, unx);
     if (ux) return out(ux[0], null, null, syms);
+    const fact = ms == null ? null : trCloseFactSay(type, d);
+    if (fact !== null && trCloseActGone(d, ms)) { const o = out(fact, null, null, syms); o[2] = 3; o.plain = true; return o; }   // 之後啟動過:一般字,蓋過平台的級別
     if (cc) return out(t(TR_CLOSE_CASE[cc][1], { broker: t(TR_BROKER_KEY[d.exchange]), open: trTwHm(d.open), at: trTwHm(d.until) }), null, null, syms);
     if (type === "close_unconfirmed") return null;
     if (d.reason === "snapshot_lag") {
@@ -11063,9 +11097,9 @@ function trOvEvents(r, z) {
     else if (ev.type === "machine_restart_stopped") { const txt = trEventText(ev.type, d); if (txt) [head, note, lv, tip, code, tail] = txt; lastRun = "halt"; }
     // 雲端格式(欄位在 data)才是平台記的「被解除」(P2);這台電腦記的那筆是用戶自己按的,一般字
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
-    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label), trUnxMode(r, d), ev.ts * 1000), r, failLatest); if (txt) { [head, note, lv, tip, code, tail, strat, pre] = txt; fx = txt; } }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
+    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label), trUnxMode(r, d), ev.type === "manual_close_required" ? trCloseRowMs(ev) : ev.ts * 1000), r, failLatest); if (txt) { [head, note, lv, tip, code, tail, strat, pre] = txt; fx = txt; } }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
-    push(ev.ts * 1000, (body) => { trEvBody(body, head, note, fx && fx.recovered ? lv : trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre); if (fx && fx.ask) trEvFailAskBtn(body, ev, d, strat); }, d, null, ev.type);
+    push(ev.ts * 1000, (body) => { trEvBody(body, head, note, fx && (fx.recovered || fx.plain) ? lv : trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre); if (fx && fx.ask) trEvFailAskBtn(body, ev, d, strat); }, d, null, ev.type);
   });
   // 目前的 HALT(狀態檔的現況):畫面上按的那一次已經在上面了,兩分鐘內的同一件事不重複列;自動暫停、聊天裡的暫停只有這裡看得到
   const halt = r.halt || {}, haltMs = trMs(halt.at), haltAcct = r.__acct && !r.__mhalt ? r.__acct : "";   // 帳戶視圖上的 halt 是這個帳戶自己的;整台停著時是整台的。畫面按的那筆(daemon uiEvent)沒記帳戶,照舊只比時間
@@ -11103,7 +11137,7 @@ function trOvEvents(r, z) {
         return;
       }
       if (e.kind === "order_unconfirmed") {   // 停車的單(lib/portfolio):原文不進畫面,講後果
-        if (e.close_all === true) { body.appendChild(trEl("span", "err", t("tr.ov.evUnconfirmedCloseAll"))); tail(t(unx ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")); return; }
+        if (e.close_all === true) { body.appendChild(trEl("span", "err", t("tr.ov.evUnconfirmedCloseAll"))); tail(t(unx || gone ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")); return; }
         body.appendChild(trEl("span", "err", t(e.stuck === true ? "tr.ov.evUnconfirmedStuck" : "tr.ov.evUnconfirmed")));
         tail(t(e.stuck === true ? "tr.ov.evUnconfirmedStuckNote" : e.close_waits === true ? "tr.err.unconfirmedCloseWaits" : "tr.ov.evUnconfirmedNote"));
         return;
@@ -11128,11 +11162,12 @@ function trOvEvents(r, z) {
         body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evResumedMidwayNote"))); return;
       }
       const say = trCloseRowText(e, null, unx);
-      if (say) { trEvBody(body, say.head, say.note, trEvLevel(e.kind || "order_error", e), say.tip, e.count, say.code); return; }
-      body.appendChild(trEl("span", trEvClass(trEvLevel("order_error", e)), t("tr.ov.evErr")));
+      if (say) { trEvBody(body, say.head, say.note, say.plain ? 3 : trEvLevel(e.kind || "order_error", e), say.tip, e.count, say.code); return; }
+      const shut = trCloseShut(e) && gone;   // 休市被拒、之後啟動過:一般字
+      body.appendChild(trEl("span", shut ? "" : trEvClass(trEvLevel("order_error", e)), t("tr.ov.evErr")));
       trEvCount(body, e.count);   // lib/portfolio._record_order_error 同標的同原因併成一列、累加 count
       if (strat) body.append(" ", strat);
-      if (trOrderErrParse(raw, e)) body.append(" ", trEl("span", "dim", "— " + trOrderErrText(twn ? sym + " " + twn : sym, raw, e)));   // 認得的原因:整句在地化(句子自己帶標的;台股帶名字)
+      if (trOrderErrParse(raw, e)) body.append(" ", trEl("span", "dim", "— " + trOrderErrText(twn ? sym + " " + twn : sym, raw, e, shut)));   // 認得的原因:整句在地化(句子自己帶標的;台股帶名字)
       else { body.append(" ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); body.append(" ", trEl("span", "dim", "— " + raw.slice(0, 160))); }
     }, null, e, e.kind || "order_error");
   });

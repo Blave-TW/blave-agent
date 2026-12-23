@@ -1881,6 +1881,9 @@ msgstr "{sym} not placed: the exchange refused a reduce-only order; its position
 msgid "tr.err.marketClosed"
 msgstr "{sym} not closed: the market is shut. The position stays open with no stop until you close it after the open."
 
+msgid "tr.err.marketClosedThen"
+msgstr "{sym} not closed: the market was shut."
+
 msgid "tr.err.marketClosedRun"
 msgstr "{sym} not closed: the market is shut. The position and the connection stay until you close it after the open."
 

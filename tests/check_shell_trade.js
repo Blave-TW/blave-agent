@@ -2154,7 +2154,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const box = node("div");
     const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set,
       $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "en", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trackFeature: () => {} });
-    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trExpiredSig = () => []; trCloseRowGone = () => false; trCvEscWire = () => {};", ctx);
+    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trExpiredSig = () => []; trCloseFactSig = () => []; trCloseRowGone = () => false; trCvEscWire = () => {};", ctx);
     // 有一支策略設了金額:這一段測的是一般總覽;還沒選策略／金額全 0 的總覽另在 check_shell_autotrade_empty.js
     const REPORT = { venues: { binance: { credentials: true, pair: true, order: true, account: true } }, account: { venues: { binance: { ok: true, equity: 1234.5, currency: "USDT" } } }, config: { amounts: { s1: 100 } } };
     // at = 現在:畫的時候不再去讀(讀是另外測);還沒讀過那一態給一個永遠不回的 api
@@ -2928,7 +2928,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       { // 平倉沒做成的列:不印機器原文
         const MC = (o) => ({ ts: now - 20, symbol: "MXF,TMF", symbols: "MXF,TMF", exchange: "capital", kind: "manual_close_required", reason: "snapshot_lag", error: "close-all: RAW", ...o });
         const ST = (ex, o) => ({ ts: now - 20, symbol: "*", exchange: ex, error: "close-all: get_positions failed: RAW", ...o });
-        const evOf = (env, ui, ...errs) => { ctx.TR = { env, st: { report: { order_errors: errs } }, list: [], ov: { days: 7, ui, uiErr: false } }; ctx.CX_VENUES = { binance: { label: "Binance" } };
+        const evOf = (env, ui, ...errs) => { ctx.TR = { env, st: { report: { halt: { halted: true }, order_errors: errs } }, list: [], ov: { days: 7, ui, uiAt: 1, uiErr: false } }; ctx.CX_VENUES = { binance: { label: "Binance" } };
           return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids[r.kids.length - 1], n = flat(b).find((x) => x.className === "dim"); return { t: b.textContent.trim(), tip: n ? n.title : "", cls: b.kids[0].className }; }); };
         const lag = evOf("local", [], MC())[0], que = evOf("local", [], MC({ reason: "queued", until: 1793899200 }))[0], idn = evOf("local", [], MC({ reason: "identity" }))[0];
         ok("這台電腦:快照落後、排隊、身分三種走 trEventText 那一句,紅字、帶標的,不印原文",

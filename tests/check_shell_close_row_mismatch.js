@@ -24,8 +24,8 @@ const build = (lang) => new Function("DICT", "LANG", "TR_CLOSE_STAR_RE", "CX_VEN
   "const t = (k, v) => { let s = DICT[LANG][k]; if (s === undefined) throw new Error('沒有這個字串 ' + k); for (const [a, b] of Object.entries(v || {})) s = s.split('{' + a + '}').join(b == null ? '' : String(b)); return s; };\n"
   + cutC("const TR_BROKER_KEY", "\n") + "\n" + cutC("const TR_CLOSE_CASE", "// epoch 秒") + cutF("trTwHm") + cutF("trCloseCase") + cutF("trCloseLapsed") + cutF("trManualCloseKnown") + cutF("trHaltUnexplained") + cutF("trHaltPark")
   + cutC("const TR_ACCT_SCOPED_RE", "\n") + "\n" + cutF("trAcctVenue") + cutF("trReadVenue") + cutF("trVenueTpl") + cutF("trVenueFill") + trade.slice(a, b)
-  + "const trEventText = (type, d, s, unx) => { const out = (h, n, tip, code) => [h, n, 1, tip, code]; const trEvPayloadOnly = 0;" + cutC('  if (type === "manual_close_required" || type === "close_unconfirmed") {', '  if (type === "downtime_paused")') + "return null; };\n"
-  + "let GONE = false; trCloseRowGone = () => GONE; return { trUnxRows, trUnxMode, trUnxSay, trCloseRowText, trCloseRed, trEventText, gone: (x) => { GONE = x; } };")(DICT, lang, /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/, { binance: 1 }, (x) => x, () => null, (v) => ({ binance: "Binance" }[v] || v), () => 1);
+  + "const trEventText = (type, d, s, unx, ms) => { const out = (h, n, tip, code) => [h, n, 1, tip, code], trCloseActGone = () => GONE; const trEvPayloadOnly = 0;" + cutC('  if (type === "manual_close_required" || type === "close_unconfirmed") {', '  if (type === "downtime_paused")') + "return null; };\n"
+  + "const trMs = () => 1; let GONE = false; trCloseRowGone = () => GONE; return { trUnxRows, trUnxMode, trUnxSay, trCloseRowText, trCloseRed, trEventText, gone: (x) => { GONE = x; } };")(DICT, lang, /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/, { binance: 1 }, (x) => x, () => null, (v) => ({ binance: "Binance" }[v] || v), () => 1);
 const halt = (...v) => ({ halt: { halted: true, unexplained: v.map((x, i) => ({ park_id: "p" + i, venue: x, symbol: "TMF" })) } });
 for (const lang of ["zh", "en"]) {
   const F = build(lang), at = "15:11", before = (CR.AT - 60) * 1000, after = (CR.AT + 60) * 1000;
@@ -63,7 +63,7 @@ t("判斷只有一份:部位表與兩處事件列都走 trUnxMode", (trade.match
 t("對不上晚到也要重畫:部位表的指紋帶 trUnxMode、總覽的指紋帶各帳戶的 unexplained", /trCloseLapsed\(e, now\), trUnxMode\(r, e\), trCloseRowGone\(e\)\]/.test(cutF("trPaintPos")) && /r\.halt, \(r\.trade_accounts \|\| \[\]\)\.map\(\(a\) => trHaltUnexplained/.test(cutF("trPaintOver")), "");
 
 // ③ 真的報告畫整張部位表:字、顏色、時間
-const show = (r, now, h) => H.paint({ ...r.report, halt: h || r.report.halt }, { now });
+const show = (r, now, h) => H.paint({ ...r.report, halt: h || r.report.halt }, { now, ov: { ui: [], uiAt: 1 } });   // 事件載到了、沒有啟動過:機器自己停住的那種 halt.at 比列晚,要看事件才知道一直停著
 const text = (r, p) => said(p.past || p.red).replace(HM, "").replace(/ ?\{venue\}(?: (?!app))?/g, U.B.zh[r.venue]);   // paint 的 t() 不填值;真的填法在 ① 比過
 // 同一家同時有「等開盤」列與整家沒平成的 * 列(manager/flatten:舊的 * 列還掛著,或送出後那個帳戶逾時):單還在排,不可以有一句直接叫他去平
 { const base = FIX.find((r) => !r.report.halt.park_mismatch).report, calm = { halted: true }, zh = build("zh"), ms = (s) => new Date(s * 1000).toISOString().replace("Z", "000");
@@ -166,7 +166,7 @@ const LATE = [];
 { const T = 1793926800, MS = T * 1000, S = { env: "cloud", open: true, tab: "pos", st: {}, ov: {}, sig: {} }, paints = [];
   const F = new Function("TR", "trPaintTab", "const trWholeReport = () => TR.st.report, trMulti = (r) => !!r.trade_accounts, trAcctList = (r) => r.trade_accounts || [], TR_EV_DAYS = 90;\n" + cutF("trMs")
     + cutC("const TR_EXP_CMD", "function trExpired(") + "const t = (k) => k, trAcctNameClean = (x) => x, LANG = 'zh';\n" + cutF("trExpired") + cutC("const trExpiredAccts", "\n") + "\n" + cutF("trRestartStopped") + cutF("trExpiredScope") + cutF("trExpiredPaused") + cutF("trCloseAgain") + cutF("trStoppedSince") + cutF("trCloseActGone")
-    + cutC("const TR_CLOSE_ALL_REASON", "\n") + "\n" + cutF("trHaltCloses") + cutF("trHaltNow") + cutF("trHaltIsNow") + cutC("const trEvPayload", "\n") + "\n" + cutF("trCloseSeenMs") + "const trCloseCase = () => 'x';\n" + cutF("trCloseNotFilled") + cutF("trCloseRowGone") + cutF("trLoadEvents") + cutF("trEvOld") + cutF("trCloseEvLoad")
+    + cutC("const TR_CLOSE_ALL_REASON", "\n") + "\n" + cutF("trHaltCloses") + cutF("trHaltNow") + cutF("trHaltIsNow") + cutC("const trEvPayload", "\n") + "\n" + cutF("trCloseSeenMs") + "const trCloseCase = () => 'x', trCloseFactSay = () => null, trCloseShut = () => false;\n" + cutF("trCloseSelf") + cutF("trCloseRowAt") + cutF("trCloseNotFilled") + cutF("trCloseRowGone") + cutF("trLoadEvents") + cutF("trEvOld") + cutF("trCloseEvLoad")
     + "return { trCloseRowGone, trCloseActGone, trCloseEvLoad, trLoadEvents, trEvOld };")(S, () => paints.push(1));
   const REP = (whole, ...off) => ({ halt: { halted: whole }, trade_accounts: ["okx", "okx__a2"].map((id) => ({ id, halt: { halted: off.includes(id) } })) }), GO = REP(false), OFF = REP(true);
   const TW = { kind: "close_unconfirmed", still_open: true, still_open_at: MS, exchange: "okx", symbol: "X", ts: T - 600 }, RL = { kind: "order_unconfirmed", released: true, close_all: true, released_at: new Date(MS).toISOString().replace("Z", ""), exchange: "okx", symbol: "X", ts: T - 600 };
@@ -176,8 +176,8 @@ const LATE = [];
   t("①現在沒停、停的是別的帳戶、讀不到 → 收掉(⑤ 讀不到時照寫,預設相反)", all([gone([], GO), gone([], REP(false, "okx__a2")), gone([], {}), gone([], { ...GO, trade_accounts: [{ id: "okx" }] })], true));
   for (const [n, type, data] of [["又平過", "halt", CL], ["這台電腦記的又平過", "halt_close", {}], ["又過期", "command_expired", { commands: ["close_all"] }], ["解除連接", "venue_disconnected", { venue: "okx" }]])
     t("②之後" + n + " → 收掉;別的帳戶、這列之前的不算", all([gone([at(type, "okx", 60, data)]), gone([at(type, null, 60, data)])], true) && all([gone([at(type, "okx__a2", 60, data)]), gone([at(type, null, -60, data)])], false));
-  t("②停著時又按一次:看暫停上的 close_id;同一次的(查到之前)、別的帳戶的不算", gone([], { ...OFF, halt: { halted: true, close_id: id(60) } }) && gone([], { ...OFF, trade_accounts: [{ id: "okx", halt: { halted: true, close_id: id(60) } }] })
-    && !gone([at("halt", null, -90, CL)], { ...OFF, halt: { halted: true, closing: true, close_id: id(-90) } }) && !gone([], { ...OFF, trade_accounts: [{ id: "okx__a2", halt: { halted: true, close_id: id(60) } }] }));
+  t("②停著時又按一次:看暫停上的 close_id;同一次的(查到之前)、別的帳戶的不算", gone([], { ...OFF, last_flatten: { close_id: id(60), venues: ["okx"] }, halt: { halted: true, close_id: id(60) } }) && gone([], { ...OFF, trade_accounts: [{ id: "okx", last_flatten: { close_id: id(60), venues: ["okx"] }, halt: { halted: true, close_id: id(60) } }] })
+    && !gone([at("halt", null, -90, CL)], { ...OFF, halt: { halted: true, closing: true, close_id: id(-90) } }) && !gone([], { ...OFF, trade_accounts: [{ id: "okx__a2", last_flatten: { close_id: id(60), venues: ["okx__a2"] }, halt: { halted: true, close_id: id(60) } }] }));
   for (const go of ["resume", "resume_wait"]) t("③之後啟動過(" + go + "),又暫停也不回來;別的帳戶、這列之前的不算", all([gone([at(go), at("halt", null, 90)]), gone([at(go, "okx"), at("halt", "okx", 90)])], true) && all([gone([at(go, "okx__a2")]), gone([at(go, null, -60)])], false));
   t("交易所 *:任一個帳戶停著就算;全沒停、任一個啟動過 → 收掉;只有整台的平倉才算又平過", all([gone([], REP(false, "okx__a2"), { exchange: "*" }), gone([at("halt", "okx__a2", 60, CL)], OFF, { exchange: "*" })], false) && all([gone([], GO, { exchange: "*" }), gone([at("resume", "okx__a2")], OFF, { exchange: "*" }), gone([at("halt", null, 60, CL)], OFF, { exchange: "*" })], true));
   t("沒有查到的時間、事件沒載到或讀不到 → 收掉", all([gone([], OFF, { still_open_at: undefined, released_at: undefined }), gone([], OFF, {}, { uiAt: 0 }), gone([], OFF, {}, { uiAt: 0, uiErr: true })], true));
@@ -213,7 +213,7 @@ const LATE = [];
     ["有成交、一直停著,別的層又暫停", false, { h: -60 }, [["halt", "okx", 90]], true],
   ];
   { const rep = (p, press) => { const h = (k) => !(k in p) ? { halted: false } : { halted: true, at: p[k] === "" ? null : new Date((T + p[k]) * 1000).toISOString().replace("Z", "000+00:00") };
-      return { halt: { ...h("h"), ...(press == null ? {} : { close_id: id(press) }) }, trade_accounts: [{ id: "okx", halt: h("a") }, { id: "okx__a2", halt: h("b") }] }; };
+      return { last_flatten: press == null ? null : { close_id: id(press), venues: ["okx", "okx__a2"] }, halt: { ...h("h"), ...(press == null ? {} : { close_id: id(press) }) }, trade_accounts: [{ id: "okx", halt: h("a") }, { id: "okx__a2", halt: h("b") }] }; };
     const was = (x, ov) => { S.st = { report: rep(x[2], x[5]) }; S.ov = ov; return F.trCloseActGone({ ...RL, filled: !!x[4] }, MS); }, evs = (x, local) => (x[3] || []).map((e) => { const y = at(e[0], e[1], e[2], e[3]); return local ? { ts: y.ts, type: y.type, ...y.data } : y; });
     for (const x of STOP) { const want = x[1], tag = "停多久:" + x[0] + " → " + (want ? "收掉" : "留著");
       if (x[3]) t(tag + "(平台、這台電腦兩種格式)", was(x, { ui: evs(x), uiAt: 1 }) === want && was(x, { ui: evs(x, true), uiAt: 1 }) === want);
@@ -241,7 +241,59 @@ const LATE = [];
       const x = (gone, o, unx) => { G.gone(gone); const y = G.trCloseRowText({ ...c.row, ...o }, ms, unx); return [y.line, y.red].join("|"); }, S = { still_open: true };
       t(lang + " " + c.id + " " + when + ":收掉 → 只講沒有成交、一般字;還停著 → 到 app 平;對不上、不是 true → 不變", x(true, S) === NONE + "|false" && x(false, S) === OPEN + "|true" && x(true, S, "other") === NONE + "|false"
         && [true, false].every((g) => x(g, S, "here") === x(g, {}, "here") && [1, false].every((v) => x(g, { still_open: v }) === x(g, {}))) && ![NONE, OPEN].includes(x(true, {}).split("|")[0]), x(true, S) + " / " + x(false, S)); } }
-  t("畫部位表時有這種列才載", /if \(errs\.some\(trCloseNotFilled\)\) trCloseEvLoad\(\);/.test(cutF("trPaintPos")) && /map\(trCloseRowGone\)/.test(cutF("trPaintOver")));
+  // 平倉沒做成、叫他自己平的那幾種(tests/_close_act.js,網頁同一份):整支 trade.js 真的跑,事件列(雲端走平台事件、這台電腦走機器的列)與部位表那一行
+  { const { world, T0 } = require("./_macct_world.js"), ACT = require("./_close_act.js"), T1 = T0 / 1000 - 600, isoAt = (s) => new Date((T1 + s) * 1000).toISOString().replace("Z", "");
+    const headOnly = (p) => p.line.startsWith("tr.ov.evCloseAllFail") && !/evCloseAllFailDo|evUnxCheck/.test(p.line);
+    const KEY = (k) => "tr.ov.e" + k.slice(3), byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
+    const run = (env, v, c, rows, evs, unx) => { const id = (x) => ACT.acct(c, v, x), h = (k) => (!(k in c[2]) ? { halted: false } : { halted: true, source: "web", at: c[2][k] === "" ? null : isoAt(c[2][k]) }), OWN = { credentials: true, pair: true, order: true, account: true };
+      const w = world({ env, report: { halt: { ...h("h"), ...(c[4] == null ? {} : { close_id: ACT.press(c[4], T1) }), ...unx }, venues: c[7] ? { [v]: OWN, okx: OWN } : { [v]: OWN }, ...ACT.flat(c, v, T1), trade_accounts: c[7] ? undefined : [v, v + "__a2"].map((x, i) => ({ id: x, name: x, venue: v, bound: true, halt: h(i ? "b" : "a"), account: { ok: true } })), order_errors: rows } });
+      const ui = c[3].map(([type, x, sec, data]) => ({ type, ts: T1 + sec, data: { ...data, ...(id(x) ? { account: id(x) } : {}) } })).concat(evs || []); w.S.ov.ui = env === "cloud" ? ui : ui.map((e) => ({ type: e.type, ts: e.ts, ...e.data })); w.S.ov.uiAt = 1;
+      const list = byCls(w.run("trOvEvents")(w.run("trReport")(), false), "ev-row").map((x) => byCls(x, "body")[0]).filter((b) => /tr\.ov\.ev(Close|Unx|ManualClose|Unconfirmed)/.test(b.textContent)).map((b) => ({ text: b.textContent, lv: b.kids[0].cls.has("err") ? 1 : b.kids[0].cls.has("hl") ? 2 : 3 }));
+      return { list, pos: (e, now, unx) => w.run("trCloseRowText")(e, now, unx || null), sig: w.run("trCloseFactSig")().concat(rows.map((e) => w.run("trCloseRowGone")(e))) }; };
+    for (const [name, v, d, once, key, lv, again] of ACT.KINDS(T1)) { const data = { ...d, exchange: v, symbols: "TMF" }, mk = (o, sec) => ({ ...data, symbol: "TMF", error: "close-all: RAW", ts: isoAt(sec), ...o }), ev = { type: d.kind, ts: T1, level: "P" + lv, data }, own = KEY(key), rest = (s) => s.slice(own.length);
+      const told = (s) => s.startsWith(own) && !/Note/.test(s) && /^(\{[^}]*\})? TMF$/.test(rest(s));
+      for (const c of ACT.CASES) { const more = (c[5] || []).map(([sec, o]) => mk({ ...(again ? { reason: again } : {}), ...o, ...(o && o.account ? { account: v + "__a2" } : {}) }, sec)), want = Array.isArray(c[1]) ? c[1][once ? 0 : 1] : c[1], rows = [mk({}, 0.4)].concat(more), tag = name + " " + v + ":" + c[0] + " → " + (want ? "收掉" : "留著");
+        const good = (x) => !!x && (want ? told(x.text) && x.lv === 3 : !told(x.text) && x.lv === lv), cl = run("cloud", v, c, rows, [ev]), a = cl.list[cl.list.length - 1];
+        t(tag + " 雲端事件列", good(a) && (!!c[5] || cl.list.length === 1) && cl.sig[0] === want, JSON.stringify([cl.list, cl.sig]));
+        if (c[5]) continue;
+        const lo = run("local", v, c, rows); t(tag + " 這台電腦的事件列", lo.list.length === 1 && good(lo.list[0]), JSON.stringify(lo.list));
+        const p = lo.pos(rows[0], T0); t(tag + " 部位表", want ? p.line.startsWith(own) && !/Note/.test(p.line) && p.red === false : !(p.line.startsWith(own) && !/Note/.test(p.line)) && p.red === (lv === 1), JSON.stringify(p)); }
+      for (const x of [v, v === "capital" ? "president" : "capital"]) { const unx = { unexplained: [{ park_id: "p", venue: x, symbol: "TMF", at: T1 }] }, two = [7, 0].map((i) => run("cloud", v, ACT.CASES[i], [mk({}, 0.4)], [ev], unx).list.filter((y) => !/HaltUnexplained/.test(y.text))); t(name + " " + v + ":" + x + " 對不上 → 照對不上的寫法,不受影響;本來就沒有另一種寫法的(群益登不進 API)照收", two.every((y) => y.length === 1) && (d.reason === "identity" ? told(two[0][0].text) && two[0][0].lv === 3 && /Note/.test(two[1][0].text) && two[1][0].lv === 1 : JSON.stringify(two[0]) === JSON.stringify(two[1])), JSON.stringify(two)); }
+      { const y = [3, 0].map((i) => run("cloud", v, ACT.CASES[i], [], [ev]).list); t(name + " " + v + ":機器那一列已經被擠掉,同一秒按下的那次平倉也不算又按", JSON.stringify(y[0]) === JSON.stringify(y[1]) && y[0].length === 1 && y[0][0].lv === lv, JSON.stringify(y)); }
+      { const y = [7, 0].map((i) => run("local", v, ACT.CASES[i], [mk({}, 0.4)]).pos(mk({}, 0.4), T0, "here")); t(name + " " + v + ":對不上的部位表那一行,照對不上的寫法", d.reason === "identity" ? y[0].line.startsWith(own) && !/Note/.test(y[0].line) && !y[0].red && /Note/.test(y[1].line) : y[0].line === y[1].line && y[0].red === y[1].red, JSON.stringify(y)); }
+      if (d.until) { const p = run("local", v, ACT.CASES[7], [mk({}, 0.4)]).pos(mk({}, 0.4), (d.until + 60) * 1000); t(name + " " + v + ":啟動過、又停,時間也過了", !p.red && (d.reason === "queued" || d.reason === "no_record" ? headOnly(p) : p.line.startsWith(own)), JSON.stringify(p)); }
+      { const p = run("local", v, ACT.CASES[0], []).pos(mk({ ts: undefined }, 0.4), T0); t(name + " " + v + ":那一列沒有時間 → 收掉", p.line.startsWith(own) && !/Note/.test(p.line) && !p.red, JSON.stringify(p)); }
+      // 平台存整秒、會進位;同一筆只畫一列
+      for (const [say, want, at, sec, ets, press] of ACT.HALF) { const c = ["", want, { h: at }, [["halt", null, press, ACT.CASES[3][3][0][3]]]], rows = [mk({}, sec)], a = run("cloud", v, c, rows, [{ ...ev, ts: T1 + ets }]), b = run("local", v, c, rows), p = b.pos(rows[0], T0);
+        t(name + " " + v + ":" + say, a.list.length === 1 && b.list.length === 1 && told(a.list[0].text) === want && told(b.list[0].text) === want && (p.line.startsWith(own) && !/Note/.test(p.line)) === want && a.sig.every((x) => x === want), JSON.stringify([a.list, b.list, p])); } }
+    // 過了時間才換句的都一樣:每一個情境、停在對不上的不動
+    for (const [v, d] of [["sinopac", { reason: "wait_open", accepted: true }], ["president", { reason: "wait_open" }], ["capital", { reason: "wait_open" }]]) {
+      const e = { kind: "close_unconfirmed", exchange: v, symbol: "TMF", symbols: "TMF", error: "x", ts: isoAt(0.4), open: T1 + 3000, until: T1 + 3660, ...d }, at = (c, sec, unx) => run("local", v, c, [e]).pos(e, (T1 + sec) * 1000, unx), first = at(ACT.CASES[0], 60), full = at(ACT.CASES[0], 3700);
+      t("等開盤 " + v + ":停著、時間過了 → 整句紅字", full.red && /evCloseAllFailDo/.test(full.line), JSON.stringify(full));
+      for (const c of ACT.CASES.filter((x) => !x[5])) { const p = at(c, 3700), q = at(c, 60); t("等開盤 " + v + " 時間過了:" + c[0], (c[1] ? headOnly(p) && !p.red : p.line === full.line && p.red) && q.line === first.line && q.red === first.red && run("local", v, c, [e]).sig[0] === c[1], JSON.stringify([p, q])); }
+      const two = [7, 0].map((i) => at(ACT.CASES[i], 3700, "here")); t("等開盤 " + v + ":對不上帳的不動", two[0].line === two[1].line && two[0].red && /evUnxCheck/.test(two[0].line), JSON.stringify(two)); }
+    // 休市被拒(沒有 kind,認 token):電腦版兩個視角都從機器的列畫,一次一列;停著又按一次 → 舊的收、新的留
+    { const shutOf = (env, v, c, rows, evs) => { const id = (x) => ACT.acct(c, v, x), h = (k) => (!(k in c[2]) ? { halted: false } : { halted: true, source: "web", at: c[2][k] === "" ? null : isoAt(c[2][k]) }), OWN = { credentials: true, pair: true, order: true, account: true };
+        const w = world({ env, report: { halt: { ...h("h"), ...(c[4] == null ? {} : { close_id: ACT.press(c[4], T1) }) }, venues: c[7] ? { [v]: OWN, okx: OWN } : { [v]: OWN }, ...ACT.flat(c, v, T1), trade_accounts: c[7] ? undefined : [v, v + "__a2"].map((x, i) => ({ id: x, name: x, venue: v, bound: true, halt: h(i ? "b" : "a"), account: { ok: true } })), order_errors: rows } });
+        const ui = c[3].map(([type, x, sec, data]) => ({ type, ts: T1 + sec, data: { ...data, ...(id(x) ? { account: id(x) } : {}) } })).concat(evs || []); w.S.ov.ui = env === "cloud" ? ui : ui.map((e) => ({ type: e.type, ts: e.ts, ...e.data })); w.S.ov.uiAt = 1;
+        const list = byCls(w.run("trOvEvents")(w.run("trReport")(), false), "ev-row").map((x) => byCls(x, "body")[0]).filter((b) => /tr\.err\.marketClosed/.test(b.textContent)).map((b) => ({ text: b.textContent, lv: b.kids[0].cls.has("err") ? 1 : b.kids[0].cls.has("hl") ? 2 : 3 }));
+        return { list, gone: rows.map((e) => w.run("trCloseRowGone")(e)), self: rows.map((e) => w.run("trCloseSelf")(e)), shut: rows.map((e) => w.run("trCloseShut")(e)), say: (e, g) => w.run("trOrderErrText")("", e.error, e, g) }; };
+      const good = (x, want) => !!x && /tr\.err\.marketClosedThen/.test(x.text) === want && x.lv === (want ? 3 : 1);
+      for (const v of ["president", "capital", "sinopac"]) { const mk = (sec, o) => ({ ...ACT.SHUT, exchange: v, ts: isoAt(sec), ...o }), ev = (ts) => ({ type: "order_error", ts: T1 + ts, level: "P1", data: { ...ACT.SHUT, exchange: v } });
+        for (const env of ["cloud", "local"]) {
+          for (const c of ACT.CASES) { const want = Array.isArray(c[1]) ? c[1][1] : c[1], more = (c[5] || []).map(([sec, o]) => mk(sec, o && o.account ? { account: v + "__a2" } : o && o.symbols ? { symbol: "TXF" } : {})), x = shutOf(env, v, c, [mk(0.4)].concat(more), [ev(0)]), old = x.list[x.list.length - 1];
+            t("休市被拒 " + env + " " + v + ":" + c[0], x.list.length === 1 + more.length && good(old, want) && x.gone[0] === want && (c[0] !== ACT.CASES[13][0] || good(x.list[0], false)), JSON.stringify(x)); }
+          for (const [say, want, at, sec, , press] of ACT.HALF) { const x = shutOf(env, v, ["", want, { h: at }, [["halt", null, press, ACT.CASES[3][3][0][3]]]], [mk(sec)]); t("休市被拒 " + env + " " + v + ":" + say, x.list.length === 1 && good(x.list[0], want) && x.gone[0] === want, JSON.stringify(x)); }
+          { const x = shutOf(env, v, ACT.CASES[13], [mk(0.4, { last_at: isoAt(63.4) })]); t("休市被拒 " + env + " " + v + ":同一列只更新 last_at → 看 last_at", good(x.list[0], false) && x.gone[0] === false, JSON.stringify(x)); }
+          { const l = mk(0.4, { halt_lifted: true }), x = shutOf(env, v, ACT.CASES[7], [l]); t("休市被拒 " + env + " " + v + ":halt_lifted 那句不動", x.list.length === 1 && /marketClosedRun/.test(x.list[0].text) && x.list[0].lv === 1 && !x.self[0] && x.say(l, true).startsWith("tr.err.marketClosedRun"), JSON.stringify(x)); } } }
+      { const e = { ...ACT.SHUT, exchange: "president", symbol: "*", ts: isoAt(0.4) }, x = shutOf("local", "president", ACT.CASES[7], [e]); t("休市被拒,整家的(*)不算這一種", x.shut[0] === false && x.self[0] === false, JSON.stringify(x)); }
+      t("休市被拒:部位表那一行也看同一個判斷", /trOrderErrText\("", err, le, trCloseShut\(le\) && trCloseRowGone\(le\)\)/.test(cutF("poSigTable")), ""); }
+    const u = { exchange: "sinopac", symbol: "TMF", close_all: true, park_id: "p", kind: "order_unconfirmed", error: "x", ts: isoAt(0.4) };
+    for (const c of ACT.CASES.filter((x) => !x[5])) for (const env of ["cloud", "local"]) { const x = run(env, "sinopac", c, [u]); t("沒有一起平倉 " + env + ":" + c[0], x.list.length === 1 && x.list[0].lv === 1 && x.list[0].text.endsWith("— " + (c[1] ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")) && x.sig[0] === c[1], JSON.stringify(x.list)); }
+    for (const [v, d] of ACT.LOOK) { const data = { ...d, exchange: v, symbols: "TMF" }, ev = { type: d.kind, ts: T1, level: "P1", data }, two = [4, 0].map((i) => run("cloud", v, ACT.CASES[i], [], [ev]).list); t("看過委託再平的(" + d.reason + "):啟動過也不換", JSON.stringify(two[0]) === JSON.stringify(two[1]) && two[0].length === 1 && two[0][0].lv === 1, JSON.stringify(two)); }
+    t("部位表的「沒有一起平倉」也看同一個判斷;總覽的指紋帶平台那幾則", /unx === "here" \|\| trCloseRowGone\(le\) \? "tr\.ov\.evUnxUnconfirmed"/.test(cutF("poSigTable")) && /trExpiredSig\(\), trCloseFactSig\(\)/.test(cutF("trPaintOver")), "");
+  }
+  t("畫部位表時有這種列才載", /if \(errs\.some\(trCloseSelf\)\) trCloseEvLoad\(\);/.test(cutF("trPaintPos")) && /map\(trCloseRowGone\)/.test(cutF("trPaintOver")));
 }
 Promise.all(LATE).then(() => {
 t("真的有撞到的格子(" + hit + ")", hit === 52, String(hit));

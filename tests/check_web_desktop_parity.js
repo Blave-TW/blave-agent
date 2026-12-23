@@ -302,7 +302,7 @@ print(json.dumps(dict(cases=[N["close_case"](r["kind"], r) for r in rows], known
   level=E["_CLOSE_CASE_LEVEL"], copy=N["_CLOSE_CASE_COPY"], lag=N["_MANUAL_CLOSE_SNAPSHOT_LAG"])))`;
   const run = cp.spawnSync("python3", ["-I", "-c", PY, apiDir], { input: JSON.stringify(CR.ROWS.map((r) => r.row)), encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   let A = null; try { A = JSON.parse(run.stdout); } catch (_) { /* 下面記成紅 */ }
-  for (const f of ["_close_unx.js", "fixtures/close_rows_mismatch.json"]) { const body = (d) => { try { return fs.readFileSync(path.join(d, "tests", f), "utf8"); } catch (_) { return null; } };
+  for (const f of ["_close_unx.js", "_close_act.js", "fixtures/close_rows_mismatch.json"]) { const body = (d) => { try { return fs.readFileSync(path.join(d, "tests", f), "utf8"); } catch (_) { return null; } };
     ok("帳戶對不上:兩個 repo 的 tests/" + f + " 是同一份", body(path.join(__dirname, "..")) !== null && body(path.join(__dirname, "..")) === body(webDir), ""); }
   ok("平倉沒做成:讀得到 api 的 close_case、級別表與文案(設 BLAVE_API_DIR 指到有這幾種的 api)", !!A, String(run.stderr || run.error || "").trim().split("\n").slice(-1)[0]);
   if (A) {
@@ -410,7 +410,7 @@ for (const lang of ["zh", "en"]) {
 // 拒單 token market_closed 的白話句(網頁不帶標的:去掉開頭 {sym} 、首字大寫後比),兩邊同批上線,任一邊沒有也算紅。
 // 停止框／啟動框的台指期句兩邊都拿掉了(字串刪了才拿掉配對)
 const TXF_FAIL_PAIRS = { "tr.ov.evBrokerShut": "workspace_ov_ev_broker_session_closed", "tr.err.marketClosed": "workspace_pf_err_market_closed",
-  "tr.err.marketClosedRun": "workspace_pf_err_market_closed_run" };
+  "tr.err.marketClosedRun": "workspace_pf_err_market_closed_run", "tr.err.marketClosedThen": "workspace_pf_err_market_closed_then" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const norm = (v) => typeof v === "string" ? v.trim().replace(/%\((\w+)\)s/g, "{$1}").replace(/^\{sym\} /, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : v;
