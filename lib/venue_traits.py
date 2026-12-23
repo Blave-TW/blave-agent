@@ -163,13 +163,14 @@ TRAITS = {
         "native_kline": "fetch_bitunix_kline",
     },
     # Hyperliquid (spec hyperliquid-trading v9 §4.2, §4.3, §5.2): main-dex USDC perps, one-way only. verified_modes
-    # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), filled only when the
-    # real-account runs (§15) pass; empty = locked: no surface, every bind refused (a valid pair gets
-    # MODE_UNSUPPORTED from lib/account_hyperliquid.bind_check after its /info questions), no read, nothing signed. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
+    # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), one only once its
+    # real-account runs (§15) passed; an account in another mode is refused at the connect (MODE_UNSUPPORTED). Empty =
+    # locked: no surface, every bind refused, no read, nothing signed. Same day as the api's HL_CONNECT_OPEN and the
+    # shell's two lists. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
     # (kPEPE = 1000PEPEUSDT; kNEIRO has no Binance match): the Binance name gate stays on, and an entry whose mark is
     # more than binance_price_band from Binance's is refused (spec §4.2: a same-name other coin, a 1000× unit).
     "hyperliquid": {
-        "verified_modes": (),
+        "verified_modes": ("standard",),
         "reference": "references/exchange-connect.md",
         "label": "Hyperliquid",
         "instrument_class": None,
@@ -254,8 +255,8 @@ def venues(trait, value=True):
 
 
 # A Hyperliquid testnet machine (BLAVE_HL_TESTNET=1 in the process environment = lib/hl_sign.IS_MAINNET False; set
-# only in Wei's test machines' service settings) trades these account modes; mainnet keeps the row's own cell, empty
-# until the real-account runs pass (Wei 2026-12-21). tests/check_hl_contract.py pins mainnet to the row.
+# only in Wei's test machines' service settings) trades these account modes; mainnet keeps the row's own cell
+# (Wei 2026-12-21). tests/check_hl_contract.py pins mainnet to the row.
 TESTNET_MODES = {"hyperliquid": ("standard", "unified")}
 # read once, at import — the same moment lib/hl_sign reads IS_MAINNET: a switch set later in the process opens nothing
 # (audit hl-v-vk V2-1)
@@ -271,7 +272,7 @@ def verified_modes(venue):
     return tuple(row.get("verified_modes") or ())
 
 
-# Mainnet for the people on the api's list alone, while the row above stays empty for everyone (Wei 2026-12-23). The
+# Used only while the row above is empty (it is not now): mainnet for the people on the api's list alone (Wei 2026-12-23). The
 # list is api code (openclaw/hyperliquid_connect.HL_MAINNET_UIDS); nothing here names a person or reads a switch. What
 # opens a machine is its own connect record: runtime/hyperliquid_connect.keygen makes a mainnet key only when the api's
 # command says so, and the record holding one (bound or waiting to be approved) is what every process asks. Unbound =

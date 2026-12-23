@@ -9,7 +9,7 @@
      has it, and nothing when it does not
   ③ the names lib/order_hyperliquid (D) uses beyond the contract are still there under these names
   ④ Wei 2026-12-21: a testnet machine opens standard + unified (lib and runtime venue_traits, account_hyperliquid);
-     mainnet keeps the row's own cell, empty — whatever the switch's other values
+     mainnet opens the row's own cell, standard — whatever the switch's other values
   ⑤ check_network: keys made on one network (credentials/hyperliquid_public.json "network") are never asked about or
      signed for by a process on the other one — HlSignUnverified / an info_failed read, no request, no pause
 
@@ -90,16 +90,17 @@ check(got.get("info") == TESTNET + "/info", "① …account_hyperliquid.INFO_URL
 check(got.get("urls") == [TESTNET + "/info"], "① …its reads, the wallet check and the bind check ask the testnet host only", got)
 m = got.get("modes") or {}
 check(m.get("lib") == ["standard", "unified"] and m.get("runtime") == ["standard", "unified"]
-      and m.get("acct") == ["standard", "unified"] and m.get("unverified") is False and m.get("row") == [],
-      "④ testnet: verified modes standard + unified (lib, runtime copy, account_hyperliquid); the row itself stays ()",
+      and m.get("acct") == ["standard", "unified"] and m.get("unverified") is False and m.get("row") == ["standard"],
+      "④ testnet: verified modes standard + unified (lib, runtime copy, account_hyperliquid); the row itself does not change",
       m)
 for value in (None, "0", "true", ""):
     got = probe(value)
     check(got.get("hl") is True and got.get("acct") is True and got.get("info") == MAINNET + "/info"
           and got.get("urls") == [MAINNET + "/info"], f"① BLAVE_HL_TESTNET={value!r} → mainnet", got)
     m = got.get("modes") or {}
-    check(m.get("lib") == m.get("runtime") == m.get("acct") == m.get("row") == [] and m.get("unverified") is True,
-          f"④ mainnet (BLAVE_HL_TESTNET={value!r}): Hyperliquid's verified modes are the row's own, empty — locked", m)
+    check(m.get("lib") == m.get("runtime") == m.get("acct") == m.get("row") == ["standard"]
+          and m.get("unverified") is False,
+          f"④ mainnet (BLAVE_HL_TESTNET={value!r}): Hyperliquid's verified modes are the row's own, standard only", m)
 check(all((probe(v).get("modes") or {}).get("other") == (probe(None).get("modes") or {}).get("other") for v in ("1",)),
       "④ the testnet switch touches Hyperliquid only (another venue's modes unchanged)")
 
@@ -123,9 +124,9 @@ try:
     _o = json.loads(_r.stdout.strip().splitlines()[-1])
 except (ValueError, IndexError):
     _o = {"error": _r.stderr[-300:]}
-check(_o.get("hl") is True and _o.get("acct") is True and _o.get("modes") == [] and _o.get("rvt") == []
-      and _o.get("lvt") == [] and _o.get("lvt_unverified") is True,
-      "④b the switch set after hl_sign / venue_traits were imported: still mainnet, Hyperliquid still locked", _o)
+check(_o.get("hl") is True and _o.get("acct") is True and _o.get("modes") == _o.get("rvt")
+      == _o.get("lvt") == ["standard"] and _o.get("lvt_unverified") is False,
+      "④b the switch set after hl_sign / venue_traits were imported: still mainnet, still standard only", _o)
 
 # ② the children
 sys.path.insert(0, os.path.join(ROOT, "runtime"))

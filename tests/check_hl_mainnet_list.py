@@ -1,5 +1,6 @@
-"""Hyperliquid mainnet opened for the people on the api's list only (Wei 2026-12-23): lib and runtime ship to every
-machine, and only one whose connect record holds a mainnet key opens. A temporary workspace whose lib is the repo's; the
+"""Hyperliquid mainnet for the people on the api's list only (Wei 2026-12-23): how it works while the row is closed to
+everyone. The shipped row is open (tests/check_hl_contract.py ④), so this runs on copies of venue_traits with it closed
+again — what closing it would leave. Only a machine whose connect record holds a mainnet key opens. A temporary workspace whose lib is the repo's; the
 keygen child is real; Hyperliquid is a fake; no network.
 
   U a machine off the list (no record; one with nothing in it; a testnet one on a mainnet process; keys unbound):
@@ -12,14 +13,13 @@ keygen child is real; Hyperliquid is a fake; no network.
     the record starts over; one wallet is another account on testnet, so the book does not carry over
   X a record that does not read or does not say (no network, cells of the wrong shape): still this machine's account
     while .env holds its key, closed without one
-  D the desktop stays closed, whatever the record says: listed_modes, LOCAL_OPEN_VENUES, its keygen, the shell's lists
+  D the desktop stays closed, whatever the record says: listed_modes, LOCAL_OPEN_VENUES, its keygen
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_mainnet_list.py
 """
 import contextlib
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -35,10 +35,21 @@ for d in (os.path.join(WS, "manager"), os.path.join(WS, "state"), os.path.join(W
 for n in os.listdir(os.path.join(ROOT, "lib")):
     if n != "__pycache__":
         os.symlink(os.path.join(ROOT, "lib", n), os.path.join(WS, "lib", n))
+RT_CLOSED = os.path.join(BASE, "runtime_closed")
+os.makedirs(RT_CLOSED)
+OPEN_ROW, CLOSED_ROW = '    "hyperliquid": {\n        "verified_modes": ("standard",),', '    "hyperliquid": {\n        "verified_modes": (),'
+for src_dir, to in (("lib", os.path.join(WS, "lib")), ("runtime", RT_CLOSED)):
+    with open(os.path.join(ROOT, src_dir, "venue_traits.py"), encoding="utf-8") as fh:
+        text = fh.read()
+    assert text.count(OPEN_ROW) == 1, src_dir
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(to, "venue_traits.py"))   # the symlink, not the repo's file
+    with open(os.path.join(to, "venue_traits.py"), "w", encoding="utf-8") as fh:
+        fh.write(text.replace(OPEN_ROW, CLOSED_ROW))
 os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": WS, "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE})
 for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_HL_STDIN", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE", "BLAVE_HL_TESTNET"):
     os.environ.pop(k, None)
-sys.path[:0] = [WS, os.path.join(ROOT, "runtime")]
+sys.path[:0] = [RT_CLOSED, WS, os.path.join(ROOT, "runtime")]
 os.chdir(WS)
 
 
@@ -284,9 +295,6 @@ def src(*p):
 
 check('({"HYPERLIQUID"} if cl.venue_traits.verified_modes("hyperliquid") else set())' in src("runtime", "local_daemon.py")
       and "listed_modes" not in src("runtime", "local_daemon.py"), "D the daemon opens it by the row alone")
-for f in (("shell", "cloudcmd.js"), ("shell", "renderer", "trade.js")):
-    m = re.search(r"HYPERLIQUID_VERIFIED_MODES = \[(.*?)\]", src(*f))
-    check(m and m.group(1).strip() == "", f"D {f[-1]}: the desktop lists no Hyperliquid, for its own machine or a cloud one")
 
 # ── R unbind ─────────────────────────────────────────────────────────────────────────────────────────────────
 hc._drop_pending([r2 for r2 in json.loads(good)["pending"]])

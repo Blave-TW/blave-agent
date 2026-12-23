@@ -177,6 +177,7 @@ check(set(kept) == {"hyperliquid", "hyperliquid__a2"} and len(SENT) == 2, "C eac
 kept = run("OKX_API_KEY=not-a-real-o\nOKX_SECRET_KEY=not-a-real-s\nOKX_PASSPHRASE=not-a-real-p\n")
 check(kept == {} and SENT == [], "C unbound: its cursor goes, so a later bind starts at that moment", (kept, SENT))
 ar.venue_traits.dormant = dormant
+ar.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
 kept = run(ONE)
 check(kept == {} and SENT == [], "C locked (verified_modes empty, not on the list): never asked", (kept, SENT))
 

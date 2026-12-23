@@ -484,13 +484,15 @@ def _keygen_args(args):
 def _refuse_locked(net):
     """`net` = the network the api says this person is on (None: it does not say). Mainnet with the row empty opens on
     the api's word alone, every time a key is made: a machine already holding one renews only while its owner is on the
-    list. The workspace lib must know the gate too, or a wallet approved now could never bind."""
+    list. The workspace lib must know the gate too, or a wallet approved now could never bind: this runtime reaches a
+    machine before the lib that opens mainnet does."""
     cl = _cl()
     if net is not None and net != network():
         raise ValueError(f"NETWORK_MISMATCH: this machine is on Hyperliquid's {network()} — nothing was made")
-    if cl.venue_traits.verified_modes(HL):
+    opened = cl.venue_traits.verified_modes(HL)
+    if opened and network() == "testnet":
         return
-    if net != "mainnet":
+    if not opened and net != "mainnet":
         # locked (mainnet before H): a key approved now could never bind — none is made (Wei 2026-12-21)
         raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this machine yet — nothing was made")
     try:

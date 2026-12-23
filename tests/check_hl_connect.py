@@ -41,6 +41,7 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
 Run: cd blave-agent && .venv/bin/python tests/check_hl_connect.py
 """
 import contextlib
+import io
 import json
 import os
 import socket
@@ -74,7 +75,7 @@ import command_listener as cl  # noqa: E402
 import hyperliquid_connect as hc  # noqa: E402
 from lib import hl_sign  # noqa: E402
 
-# opened (what H does): while verified_modes is empty Hyperliquid is dormant, its bare id is nobody's account
+# the row as shipped, set here so the cases below can close and reopen it
 cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
 cl._workspace_python = lambda: sys.executable
 cl._sync_strategy_crons = lambda names: None
@@ -195,6 +196,12 @@ r = keygen()
 cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
 check(isinstance(r, ValueError) and str(r).startswith("MODE_UNSUPPORTED:") and snap() == before,
       "K Hyperliquid locked (verified_modes empty, mainnet before H) → MODE_UNSUPPORTED, no key made", r)
+VT_LIB = os.path.join(WS, "lib", "venue_traits.py")
+hc.open = lambda p, *a, **k: io.StringIO("TRAITS = {}") if str(p) == VT_LIB else open(p, *a, **k)
+r = keygen()
+del hc.open
+check(isinstance(r, ValueError) and str(r).startswith("UPDATE_WORKSPACE:") and snap() == before,
+      "K open in this runtime, the workspace lib from before the gate → UPDATE_WORKSPACE, no key made", r)
 cl.venue_traits._TESTNET = True   # = a process started with BLAVE_HL_TESTNET=1 (read at import)
 cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
 check(cl.venue_traits.verified_modes("hyperliquid") == ("standard", "unified"),

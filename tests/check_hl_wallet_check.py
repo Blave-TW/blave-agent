@@ -214,6 +214,7 @@ ar.main()
 check(not os.path.exists(P("manager", "hl_wallet_check.json")) and ASKED == [],
       "③ a machine with no Hyperliquid writes no wallet file and asks nothing")
 ar.venue_traits.dormant = real_dormant
+ar.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
 reset(ONE)
 ar.main()
 check(ASKED == [] and "hyperliquid" not in json.load(open(P("manager", "account.json")))["venues"],
