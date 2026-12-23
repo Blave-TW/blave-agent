@@ -10750,7 +10750,7 @@ msgstr "連上後模擬帳戶停止，自動下單先暫停。"
 
 # 交易所磚選了 Hyperliquid:名字下面一句前提(設計稿 hyperliquid-connect-mockup-2026-12-19 做法二)
 msgid "cx.hl.note"
-msgstr "要用電腦瀏覽器的錢包擴充，例如 MetaMask、Rabby。"
+msgstr "要用電腦瀏覽器的 MetaMask 擴充。"
 
 # 主鈕,後面接外開圖示
 msgid "cx.hl.go"

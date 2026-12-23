@@ -10684,7 +10684,7 @@ msgid "cx.replacePaperRun"
 msgstr "Connecting stops the paper account and pauses auto-trading."
 
 msgid "cx.hl.note"
-msgstr "You need a wallet extension in a desktop browser, such as MetaMask or Rabby."
+msgstr "You need the MetaMask extension in a desktop browser."
 
 msgid "cx.hl.go"
 msgstr "Connect with Wallet"
