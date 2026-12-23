@@ -81,7 +81,7 @@ const EV_PAIRS = {
   // Hyperliquid API 錢包到期、存進金庫、平倉途中按了啟動下單(designer close-rows-review-2026-12-23 §9)
   evCertSoon: "cert_soon", evCertSoonNote: "cert_soon_note", evCertExpired: "cert_expired", evCertExpiredNote: "cert_expired_note",
   // 主機離線超過 15 分鐘,指令沒有執行(designer 028-money-strings-2026-12-23 §1)
-  evExpClose: "exp_close", evExpCloseNote: "exp_close_note", evExpCloseDo: "exp_close_do", evExpUnbindNote: "exp_unbind_note", evExpUnbindDo: "exp_unbind_do", evExpPausedNote: "exp_paused_note", evExpAlso: "exp_also", evExpWhy: "exp_why",
+  evExpClose: "exp_close", evExpCloseNote: "exp_close_note", evExpUnbindNote: "exp_unbind_note", evExpUnbindPausedNote: "exp_unbind_paused_note", evExpPausedNote: "exp_paused_note", evExpAlso: "exp_also", evExpWhy: "exp_why",
   evExpOp: "exp_op", evExpOpNote: "exp_op_note", evExpOpNoteBare: "exp_op_note_bare", evExpExec: "exp_exec",
   evHlVault: "hl_vault", evHlVaultNote: "hl_vault_note", evHlVaultNoteNoAmt: "hl_vault_note_no_amt", evHlVaultTip: "hl_vault_tip", evResumedMidwayNote: "resumed_midway_note",
   evReportRejected: "report_rejected",
