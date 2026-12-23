@@ -207,12 +207,13 @@ app.whenReady().then(async () => {
     ok("③ Mac 磚下的〔改用雲端主機〕(" + (hr.fixture ? "SINOPAC_LOCAL_ON 關著,用同 class 搭的那份" : "真的永豐磚") + "):點磚最底排像素回傳那塊磚、不是連結;熱區 44 高、上緣剛好接磚底;磚到這行 12",
       hr.inTile > 0 && hr.bad.length === 0 && hr.hitH === 44 && hr.linkJustBelow && hr.gap === 12, hr); }
   await js(`(() => { cxModalClose(false); window.__platform = "win32"; cxModalOpen(null, null); })()`); await wait(150);
-  { // 開戶連結(spec exchange-signup-links §3 A2):熱區 44×44、互不重疊,上下都不壓到磚。加密貨幣排前面、台指期用戶(台灣期貨排前面)各量一次
+  { // 開戶連結(spec exchange-signup-links §3 A2):熱區 44×44、字兩側點到自己那顆,上下都不壓到磚。加密貨幣排前面、台指期用戶(台灣期貨排前面)各量一次
     const none = await js(`!document.querySelector("#cx-body .cx-signup, #cx-body .cx-grph")`);
     await run(`window.__over.signupLinks = async () => [{ venue: "okx", url: "https://okx.com/join/T" }, { venue: "bybit", url: "https://partner.bybit.com/b/T" }, { venue: "bingx", url: "https://bingx.com/invite/T/" }]`);
     const probe = () => js(`(() => { const row = document.querySelector("#cx-body .cx-signup"); if (!row) return null; row.scrollIntoView({ block: "center" });
       const bs = [...row.querySelectorAll("button")], tl = [...document.querySelectorAll("#cx-body .cx-tile")], bad = [], hit = bs.map((b) => { const p = getComputedStyle(b, "::before"); return [parseFloat(p.width), parseFloat(p.height)]; });
-      for (const b of bs) { const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2; for (const y of [r.top - 14, r.top, (r.top + r.bottom) / 2, r.bottom + 4]) { const e = document.elementFromPoint(x, y); if (!e || e.closest("button") !== b) bad.push([b.id, Math.round(y - r.top)]); } }
+      for (const b of bs) { const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2; for (const y of [r.top - 14, r.top, (r.top + r.bottom) / 2, r.bottom + 4]) { const e = document.elementFromPoint(x, y); if (!e || e.closest("button") !== b) bad.push([b.id, Math.round(y - r.top)]); }
+        for (const x2 of [r.left - 2, r.right + 2]) { const e = document.elementFromPoint(x2, (r.top + r.bottom) / 2); if (!e || e.closest("button") !== b) bad.push([b.id, "邊", Math.round(x2 - r.left)]); } }
       for (const e of tl) { const r = e.getBoundingClientRect(); for (let x = r.left + 8; x < r.right - 8; x += 4) for (const y of [r.top + 1, r.bottom - 1]) { const g = document.elementFromPoint(x, y); if (g && g.closest(".cx-signup")) bad.push([e.id, Math.round(x)]); } }
       return { bad, hit, text: row.firstChild.textContent + bs.map((b) => b.textContent).join(), first: !!row.parentNode.previousElementSibling }; })()`);
     const got = {}, mkt0 = await js(`MKT.v`);
@@ -223,9 +224,11 @@ app.whenReady().then(async () => {
     await run(`window.__calls.length = 0`); await js(`$("cx-su-bybit").click()`);
     const c = await js(`window.__calls`);
     ok("③ 點開戶連結:開那個網址、記 cx_signup、留在磚那一步", c.some((x) => x[0] === "openExternal" && x[1][0] === "https://partner.bybit.com/b/T") && J(c).includes("cx_signup") && (await js(`CXF.venue === null`)), c);
-    await js(`$("cx-su-okx").focus()`);
+    w.webContents.debugger.attach("1.3"); await w.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });   // 不顯示的視窗沒有焦點,:focus-visible 不會成立(同 check_shell_esc.js)
+    await js(`$("cx-su-okx").focus({ focusVisible: true })`); await wait(60);
     const tip = () => js(`getComputedStyle($("cx-su-tip")).display`), shown = await tip(); await js(`tipEsc()`);
     ok("③ 鍵盤停在連結上出提示,Esc 收掉", shown === "block" && (await tip()) === "none", shown);
+    await w.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }); w.webContents.debugger.detach();
     await pick("okx"); ok("③ 選了交易所:那一行不在", await js(`!document.querySelector("#cx-body .cx-signup")`));
     await run(`delete window.__over.signupLinks`); await js(`(() => { cxModalClose(false); MKT.v = ${J(mkt0)}; cxModalOpen(null, null); })()`); await wait(150); }
   // 這台電腦的「台灣期貨」組(Windows):群益本機受 CAPL_LOCAL_ON 管、統一受 PRES_LOCAL_ON 管(群益在前,同 mockup);兩個都關時那一組整個不出
