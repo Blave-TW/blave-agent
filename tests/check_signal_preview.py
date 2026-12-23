@@ -13,6 +13,7 @@
      functions and a last run(...); what the shipped templates and examples need beyond that is pinned.
   R  the command for real (a subprocess): ack, dedupe, skips, error codes, the report rows, live state
      and scheduler files untouched; an older lib is never run; a file changed while it waited or ran.
+  F  the write itself (_write_first_states): beside a tick, killed on the way, a file or link already there.
 
 No network, no order. Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_signal_preview.py
 """
@@ -23,8 +24,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 from datetime import datetime, timedelta, timezone
@@ -535,7 +538,7 @@ out = cl._cmd_amounts({"allocations": ALLOC, "wait_account": "binance"})
 gate = json.loads((WS / "state" / "signal_gate.json").read_text())
 check(out.get("waiting") == ["s1"] and gate == {"s1": 0.75} and read("s1") == {"position": 0.75, "symbol": "BTCUSDT"},
       "S one save: amount, first state and the gate from it — no 0 first", (out, gate, read("s1")))
-check(not path("s1", "state.json.first").exists(), "S no temporary file left")
+check(not [p.name for p in path("s1").parent.iterdir() if ".tmp" in p.name or p.name.endswith(".first")], "S no temporary file left")
 check(cl._just_saved[1] == (), "S its first signal is in: nothing left for the scheduler's late start", cl._just_saved)
 fresh()
 path("s1", "backtest_state.json").unlink()
@@ -615,6 +618,117 @@ for hold in ("_signals_frozen", "_downtime_pending"):
     setattr(cl, hold, lambda: True)
     check(cl._first_states(["s1"]) == {}, f"S {hold}: left to the scheduler")
     setattr(cl, hold, real)
+
+# ── F: writing a first state.json ──────────────────────────────────────────────────────────
+MINE, TICK = {"position": 0.75, "symbol": "BTCUSDT"}, {"position": 0.1, "symbol": "BTCUSDT"}
+sf = path("f1", "state.json")
+real_link = os.link
+
+
+def folder():
+    """An empty strategy folder."""
+    shutil.rmtree(sf.parent, ignore_errors=True)
+    sf.parent.mkdir(parents=True)
+
+
+def tick():
+    """The scheduler's write (lib/execute.save_state): its own temp, then replaced over state.json."""
+    t = sf.with_name("state.json.tmp")
+    t.write_text(json.dumps(TICK))
+    os.replace(t, sf)
+
+
+def names():
+    return sorted(p.name for p in sf.parent.iterdir())
+
+
+folder()
+made = cl._write_first_states({"f1": MINE})
+check(read("f1") == MINE and list(made) == [str(sf)] and names() == ["state.json"], "F written once, nothing else in the folder", names())
+check(cl._write_first_states({"f1": TICK}) == {} and read("f1") == MINE and names() == ["state.json"], "F one that is there is kept")
+cl._undo_first_states(made)
+check(names() == [], "F taken back when the save fails", names())
+
+# at the same time as the scheduler
+for when in ("before", "after"):
+    def link(src, dst, _when=when, **k):
+        if _when == "before":
+            tick()
+        real_link(src, dst, **k)
+        if _when == "after":
+            tick()
+    folder()
+    os.link = link
+    try:
+        made = cl._write_first_states({"f1": MINE})
+    finally:
+        os.link = real_link
+    kept = read("f1") == TICK
+    cl._undo_first_states(made)
+    check(kept and sf.exists() and read("f1") == TICK and names() == ["state.json"],
+          f"F a tick right {when} the link: its file stays, a failed save does not take it back", names())
+lost = 0
+for _ in range(300):
+    folder()
+    gate_ = threading.Barrier(2)
+    th = threading.Thread(target=lambda: (gate_.wait(), tick()))
+    th.start()
+    gate_.wait()
+    made = cl._write_first_states({"f1": MINE})
+    th.join()
+    cl._undo_first_states(made)
+    lost += not sf.exists() or read("f1") != TICK or names() != ["state.json"]
+check(lost == 0, "F 300 rounds beside a tick: the scheduler's file is the one left, every time", lost)
+
+# killed on the way
+for when in ("before", "after"):
+    folder()
+    r = subprocess.run([sys.executable, "-c", (
+        "import os, sys\nsys.path[:0] = [%r, %r]\nimport command_listener as cl\nreal = os.link\n"
+        "def link(a, b, **k):\n    if %r == 'after':\n        real(a, b, **k)\n    os._exit(9)\n"
+        "os.link = link\ncl._write_first_states({'f1': %r})\n") % (os.path.join(ROOT, "runtime"), str(WS), when, MINE)],
+        cwd=WS, env={**os.environ, "BLAVE_AGENT_WORKSPACE": str(WS)}, capture_output=True, text=True)
+    left = [n for n in names() if n != "state.json"]
+    check(r.returncode == 9 and sf.exists() == (when == "after") and (not sf.exists() or read("f1") == MINE) and len(left) == 1,
+          f"F killed {when} the link: state.json is whole or not there", (r.returncode, names(), r.stderr[-200:]))
+    check(not [p for p, _ in cl._strategy_inputs(str(sf.parent))], "F …what it left is no input of the strategy", left)
+    if when == "before":
+        check(cl._write_first_states({"f1": MINE}) and read("f1") == MINE, "F …the next save writes it")
+    for n in left:
+        os.utime(sf.with_name(n), (time.time() - 3600,) * 2)
+    cl.atomic_file.sweep_runtime_temps(str(WS), str(WS / "state"))
+    check(names() == ["state.json"] and read("f1") == MINE, "F …and the next start clears it", names())
+
+# something is there already
+out_ = Path(BASE) / "outside.txt"
+for what in ("file", "link", "dangling link"):
+    folder()
+    out_.write_text("theirs")
+    side, gone = sf.with_name("state.json.first"), Path(BASE) / "nowhere.txt"
+    if what == "file":
+        side.write_text("theirs")
+    else:
+        os.symlink(out_ if what == "link" else gone, side)
+    cl._write_first_states({"f1": MINE})
+    check(read("f1") == MINE and not sf.is_symlink() and out_.read_text() == "theirs" and not gone.exists() and os.path.lexists(side)
+          and (what != "file" or side.read_text() == "theirs"), f"F a {what} beside it: untouched", names())
+    folder()
+    if what == "file":
+        sf.write_text("theirs")
+    else:
+        os.symlink(out_ if what == "link" else gone, sf)
+    was = os.lstat(sf).st_ino
+    cl._undo_first_states(cl._write_first_states({"f1": MINE}))
+    check(os.lstat(sf).st_ino == was and out_.read_text() == "theirs" and not gone.exists() and names() == ["state.json"],
+          f"F state.json is a {what}: not written, not followed, not removed", names())
+folder()
+real_hex = cl.atomic_file.secrets.token_hex
+cl.atomic_file.secrets.token_hex = lambda n=None: "0" * 12
+try:
+    os.symlink(out_, sf.with_name(".state.json.000000000000.tmp"))
+    check(cl._write_first_states({"f1": MINE}) == {} and out_.read_text() == "theirs" and not sf.exists(), "F a link under the temporary name: left to the scheduler")
+finally:
+    cl.atomic_file.secrets.token_hex = real_hex
 
 print(f"\n{'FAILED: ' + str(fails) if fails else 'all passed'}")
 shutil.rmtree(BASE, ignore_errors=True)

@@ -231,11 +231,16 @@ def sweep_runtime_temps(workspace, state_dir):
     """At runtime start: the directories the runtime replaces files in, plus the .env temps
     (shell and runtime) at the workspace root. <base>/credentials holds the vault temps — a
     killed bind leaves a plaintext password there; a directory this identity cannot list
-    (an ACL) is skipped like a missing one."""
+    (an ACL) is skipped like a missing one. Each strategy's folder too: a first state.json, a run's cost."""
     n = sweep_stale(workspace, only=".env")
+    try:
+        with os.scandir(os.path.join(workspace, "strategies")) as it:
+            strategies = [e.path for e in it if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        strategies = []
     for d in (workspace, os.path.join(workspace, "manager"), os.path.join(workspace, "state"),
               os.path.join(workspace, "state", "heartbeat"), os.path.join(workspace, "reports"),
-              state_dir, os.path.join(os.path.dirname(os.path.abspath(workspace)), "credentials")):
+              state_dir, os.path.join(os.path.dirname(os.path.abspath(workspace)), "credentials"), *strategies):
         n += sweep_stale(d)
     return n
 

@@ -11190,23 +11190,21 @@ def _write_first_states(states):
     hard link fails on an existing name on every OS we run. Not written = the scheduler's first tick
     writes it, as before. Returns {path: (inode, mtime_ns)} of what was created (_undo_first_states)."""
     made = {}
+
+    def link_new(tmp, path):
+        s = os.stat(tmp)   # not `path` after the link: a tick may have replaced it by then, and that one is not ours
+        os.link(tmp, path)
+        made[path] = (s.st_ino, s.st_mtime_ns)
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
     for name, st in states.items():
         path = os.path.join(WORKSPACE, "strategies", name, "state.json")
-        tmp = f"{path}.first"
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            with atomic_file.replacing(path, encoding="utf-8", replace=link_new) as f:
                 json.dump(st, f, indent=2)
-            os.link(tmp, path)
-            s = os.stat(path)
-            made[path] = (s.st_ino, s.st_mtime_ns)
             _log(f"first signal of {name} taken from its preview")
         except OSError as e:
             _log(f"first signal of {name} left to the scheduler ({type(e).__name__})")
-        finally:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
     return made
 
 
