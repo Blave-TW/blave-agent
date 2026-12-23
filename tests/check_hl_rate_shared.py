@@ -7,6 +7,7 @@ processes on a real lock file, no network.
   - a request sent again after a 429 is counted again, and so is `meta`
   - waiting holds nothing: another process gets the lock meanwhile. A holder that was killed blocks nobody; one that
     hangs, a file that does not read, a folder that cannot be written → the bars still come, on this process's own count
+    (the same 310 / 600), and the hung lock is not waited for again at every request
   - a clock set back does not keep weight on the record for longer than a minute
   - an order, a close and an account read never look at the budget: they go out with it used up and its lock held
   - every other fetcher behind _retry_get: the same requests, waits and error as before, no budget file
@@ -15,7 +16,6 @@ Run: cd blave-agent && .venv/bin/python tests/check_hl_rate_shared.py
 """
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -60,8 +60,10 @@ _n = [0]
 
 
 def new_budget():
+    """The real budget, its numbers included, on a file of its own."""
     _n[0] += 1
-    D._HL_LIMITER = D._MachineBudget(BASE / f"state{_n[0]}" / "hyperliquid_kline_weight.json", 600, 310, 60)
+    D._HL_LIMITER._path = BASE / f"state{_n[0]}" / "hyperliquid_kline_weight.json"
+    D._HL_LIMITER._own, D._HL_LIMITER._busy_until = [], 0
     return D._HL_LIMITER._path
 
 
@@ -76,7 +78,7 @@ sys.path.insert(0, {ROOT!r})
 os.environ["MPLBACKEND"] = "Agg"
 import lib.data as D
 from pathlib import Path
-D._HL_LIMITER = D._MachineBudget(Path(sys.argv[1]), 600, 310, 60)
+D._HL_LIMITER._path = Path(sys.argv[1])
 class R:
     status_code = 200
     def json(self): return []
@@ -117,6 +119,8 @@ report = together(path, {"BLAVE_MODE": "live", "BLAVE_SCHEDULED_RUN": "1"})
 check(report == [0], "a scheduled report waits with them", report)
 live = together(path, {"BLAVE_MODE": "live"}, {"BLAVE_MODE": "live"})
 check(sum(live) == 206 and backtests + sum(live) <= 600, "live ticks go on at once, to 600 for the machine", live)
+left_over = together(path, {"BLAVE_MODE": "live"})
+check(left_over == [0], "…and wait there too", left_over)
 print(f"     measured: two backtests {backtests}, then two live ticks {sum(live)} more, before any of them waits")
 
 # ── 429 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -200,14 +204,35 @@ check(not waiting.is_alive() and on_record(path) == 50, "…and goes on by itsel
 
 path = new_budget()
 p = holder(path)
-os.kill(p.pid, signal.SIGKILL)
+p.kill()
 p.wait()
 s = took(lambda: D._HL_LIMITER.acquire(50))
 check(s < 2 and on_record(path) == 50, "a holder killed with the lock in its hands blocks nobody", s)
 p = holder(path)
-D._HL_LIMITER.LOCK_WAIT_S = 0.3
+D._HL_LIMITER.LOCK_WAIT_S = 0.5
+
+
+def own():
+    return sum(w for _, w in D._HL_LIMITER._own)
+
+
 s = took(lambda: D._HL_LIMITER.acquire(50))
-check(0.3 <= s < 3 and len(D._HL_LIMITER._alone._calls) == 50, "one that hangs: this process goes on by its own count", s)
+check(0.5 <= s < 3 and own() == 50, "one that hangs: this process goes on by its own count", (s, own()))
+s = took(lambda: [D._HL_LIMITER.acquire(50) for _ in range(5)])
+check(s < 0.4 and own() == 300, "…the next requests do not wait for its lock again", (s, own()))
+short = threading.Thread(target=D._HL_LIMITER.acquire, args=(50,), daemon=True)
+short.start()
+short.join(1)
+os.environ["BLAVE_MODE"] = "live"
+s = took(lambda: D._HL_LIMITER.acquire(103))
+os.environ.pop("BLAVE_MODE")
+check(short.is_alive() and s < 0.4 and own() == 403, "…a backtest stops at 310 there too, a live tick goes on", (s, own()))
+D._HL_LIMITER._own = []   # as if the minute were over: the waiting one ends
+short.join(8)
+soon, D._HL_LIMITER._busy_until = D._HL_LIMITER._busy_until - time.monotonic(), 0
+s = took(lambda: D._HL_LIMITER.acquire(50))
+check(not short.is_alive() and 0 < soon <= 60 and 0.5 <= s < 3, "…a minute later the lock is waited for once more", s)
+D._HL_LIMITER._busy_until = 0
 
 # ── orders, closes and account reads, the budget used up and its lock still held ─────────────────────────────────
 from lib import account_hyperliquid as A, guard, hl_sign, order_hyperliquid as O  # noqa: E402
@@ -262,13 +287,13 @@ for text in ("", "{", '{"a": 1}', "[1, 2]", "[[1]]"):
 path = new_budget()
 path.parent.write_text("a file where the folder should be")
 s = took(lambda: D._HL_LIMITER.acquire(50))
-check(s < 2 and len(D._HL_LIMITER._alone._calls) == 50, "nowhere to write it: this process's own count", s)
+check(s < 2 and own() == 50, "nowhere to write it: this process's own count", s)
 path = new_budget()
 real_try = guard._try_lock
 del guard._try_lock
 D._HL_LIMITER.acquire(50)
 guard._try_lock = real_try
-check(len(D._HL_LIMITER._alone._calls) == 50, "an older lib/guard: this process's own count")
+check(own() == 50, "an older lib/guard: this process's own count")
 
 # ── everyone else behind _retry_get ──────────────────────────────────────────────────────────────────────────────
 path = new_budget()

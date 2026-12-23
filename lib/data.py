@@ -60,59 +60,67 @@ class _MachineBudget:
     limit counts them together. A live tick may bring the total to `cap`, everything else (backtest, scan, report) only
     to `background_cap`, so a tick never waits for a backtest. The file's OS lock (lib/guard._try_lock: flock / msvcrt)
     is held to read and write the sum, never while waiting, and the OS drops it when its holder dies. Lock not to be had
-    in LOCK_WAIT_S, file not writable, older lib/guard → this process counts for itself, as every other limiter here."""
+    in LOCK_WAIT_S, file not writable, older lib/guard → this process counts for itself, to the same two limits; the
+    next LOCK_AGAIN_S it only looks whether the lock is free, without waiting for it."""
     LOCK_WAIT_S = 5
+    LOCK_AGAIN_S = 60
 
     def __init__(self, path, cap, background_cap, period):
         self._path, self._cap, self._background_cap, self._period = path, cap, background_cap, period
-        self._alone = _RateLimiter(cap, period)
+        self._own, self._own_lock, self._busy_until = [], threading.Lock(), 0
+
+    def _room(self, spent, weight, cap):
+        """(the record as it is now, 0 with `weight` added to it / the seconds until there may be room)."""
+        now, wait = time.time(), 0
+        # min: a clock set back must not leave weight on the record for longer than a period
+        spent = sorted([min(t, now), w] for t, w in spent if now - t < self._period)
+        over = sum(w for _, w in spent) + weight - cap
+        for t, w in spent:
+            if over <= 0:
+                break
+            over, wait = over - w, t + self._period - now
+        return spent + ([] if wait else [[now, weight]]), wait
 
     def _take(self, weight, cap):
         """0 = there was room and `weight` is on the record; else the seconds until there may be."""
         from lib import guard
         os.makedirs(self._path.parent, exist_ok=True)
         with open(f'{self._path}.lock', 'a+') as fh:
-            deadline = time.monotonic() + self.LOCK_WAIT_S
+            start = time.monotonic()
             while not guard._try_lock(fh.fileno()):
-                if time.monotonic() >= deadline:
+                if start < self._busy_until:
+                    raise TimeoutError(f'{self._path.name} lock still busy')
+                if time.monotonic() - start >= self.LOCK_WAIT_S:
+                    self._busy_until = time.monotonic() + self.LOCK_AGAIN_S
                     raise TimeoutError(f'{self._path.name} lock busy')
                 time.sleep(0.02)
-            now = time.time()
             try:
-                # min: a clock set back must not leave weight on the record for longer than a period
-                spent = [[min(float(t), now), float(w)] for t, w in json.loads(_read_text(self._path, encoding='utf-8'))]
+                spent = [[float(t), float(w)] for t, w in json.loads(_read_text(self._path, encoding='utf-8'))]
             except (FileNotFoundError, ValueError, TypeError):
                 spent = []
-            spent = sorted(r for r in spent if now - r[0] < self._period)
-            over = sum(w for _, w in spent) + weight - cap
-            wait = 0
-            if spent and over > 0:
-                for t, w in spent:
-                    over, wait = over - w, t + self._period - now
-                    if over <= 0:
-                        break
-            else:
-                spent.append([now, weight])
+            spent, wait = self._room(spent, weight, cap)
             tmp = self._path.with_name(self._path.name + '.tmp')
             tmp.write_text(json.dumps(spent))
             _winreplace.atomic_replace(tmp, self._path)
         return wait
 
     def acquire(self, weight):
-        cap, told = self._cap if _us_live_tick() else self._background_cap, False
-        try:
-            while True:
+        cap, told, warned = self._cap if _us_live_tick() else self._background_cap, False, False
+        while True:
+            try:
                 wait = self._take(weight, cap)
-                if not wait:
-                    return
-                if wait >= 5 and not told:
-                    print(f'  {self._path.stem}: this machine used its request budget — waiting {wait:.0f}s')
-                    told = True
-                time.sleep(min(wait + 0.05, 5))   # 5: a clock set meanwhile is noticed
-        except (OSError, ImportError, AttributeError) as e:
-            logging.warning(f'{self._path.name} not usable ({type(e).__name__}): counting for this process only')
-        for _ in range(weight):
-            self._alone.acquire()
+            except (OSError, ImportError, AttributeError) as e:
+                if not warned:
+                    logging.warning(f'{self._path.name} not usable ({type(e).__name__}): counting for this process only')
+                    warned = True
+                with self._own_lock:
+                    self._own, wait = self._room(self._own, weight, cap)
+            if not wait:
+                return
+            if wait >= 5 and not told:
+                print(f'  {self._path.stem}: this machine used its request budget — waiting {wait:.0f}s')
+                told = True
+            time.sleep(min(wait + 0.05, 5))   # 5: a clock set meanwhile is noticed
 
 
 # Overridable so the desktop build (free software, user's own machine) can point
@@ -1836,8 +1844,11 @@ _HL_INTERVALS = {
 # Weight per IP is 1200 / minute, shared with every order the machine sends; candleSnapshot is
 # 20 plus more per 60 candles returned, budgeted here as 1 per 60 — and only half the minute, for
 # every process on the machine together: orders and closes never look at this budget, the other half
-# is theirs. Backtests stop at 310 (three pages of 5,000 bars, 103 each); a live tick (new bars of one
-# symbol: about 21, `meta` 20) has the rest to itself. A retried request (429) is counted again.
+# is theirs. Backtests stop at 310 (three pages of 5,000 bars, 103 each), ticks counted, so 290 is left for ticks. A tick
+# weighs 40 (1h) to 64 (1min, late in the UTC day): `meta` 20 and the bars since midnight, once — the strategy's own
+# process reads what wait_for_bar's check just cached, `meta` and the bars again only when the new bar has no trade yet.
+# All at the same minute without waiting: seven 1h strategies while backtests use their 310, fifteen without them
+# (1min: four and nine). A retried request (429) is counted again.
 _HL_KEEP = 5000
 _HL_LIMITER = _MachineBudget(Path(__file__).parent.parent / 'state' / 'hyperliquid_kline_weight.json', 600, 310, 60)
 _hl_universe = {}
