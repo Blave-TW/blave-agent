@@ -99,6 +99,12 @@ const UHALT = { halt: Object.assign({ user: true }, HALT.halt) };   // 用戶自
   { const w = page({ a2: HALT }); w.S.spGo = { name: "btc", at: T0, chain: true }; w.$("rp").hidden = false;
     w.run("spGoCheck")(w.S);
     ok("接著開啟動框:選到的帳戶暫停中不自動開(別的帳戶在跑也一樣)", w.S.spGo === null && w.boxes.length === 0 && w.whole.length === 0, { g: w.S.spGo, n: w.boxes.length }); }
+  /* 放不下時先縮帳戶名(到 48);動作槽自己一列時不縮(designer sp-head-account §8-3) */
+  { const src = fs.readFileSync(path.join(R, "portfolio.js"), "utf8"), body = src.slice(src.indexOf("function spAcctFit() {"), src.indexOf("if (typeof ResizeObserver", src.indexOf("function spAcctFit() {")));
+    const fit = (top, over) => { const x = { style: { maxWidth: "48px" }, parentElement: { getBoundingClientRect: () => ({ top }) }, getBoundingClientRect: () => ({ width: 160 }) };
+      new Function("document", "$", body + "spAcctFit();")({ querySelector: () => x }, () => ({ scrollWidth: 200 + over, clientWidth: 200, getBoundingClientRect: () => ({ bottom: 32 }) })); return x.style.maxWidth; };
+    const got = [fit(0, 40), fit(0, 400), fit(0, 0), fit(32, 40), fit(60, 400)];
+    ok("帳戶名:同一列放不下先縮它(最少 48),放得下不動;動作槽自己一列不縮", J(got) === J(["120px", "48px", "", "", ""]), got); }
   /* 帳戶表那一份 fixture 逐列跑:「自動下單中」跟策略組合頁那個記號同一個判準;按得下去的鈕,帳戶那一層都接得住(不會按了沒反應);
      sp = 頁頭落在哪一態,網頁 tests/check_sp_acct.js 讀同一份(sp_web 是只有網頁不同的那幾列) */
   { const FX = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "macct_row_states.json"), "utf8"), (k, v) => { const m = typeof v === "string" && /^now([+-]\d+)$/.exec(v); return m ? T0 / 1000 + Number(m[1]) : v; });

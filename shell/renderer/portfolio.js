@@ -313,7 +313,8 @@ function spPaintOther(text) {
 // 放不下時先縮帳戶名(到 48),再縮策略名
 function spAcctFit() {
   const x = document.querySelector("#rp-act .sp-acct"), n = $("rp-name"); if (!x || !n) return;
-  x.style.maxWidth = ""; const over = n.scrollWidth - n.clientWidth;
+  x.style.maxWidth = ""; if (x.parentElement.getBoundingClientRect().top >= n.getBoundingClientRect().bottom) return;   // 動作槽自己一列:縮了也幫不到策略名
+  const over = n.scrollWidth - n.clientWidth;
   if (over > 0) x.style.maxWidth = Math.max(48, Math.floor(x.getBoundingClientRect().width - over)) + "px";
 }
 if (typeof ResizeObserver === "function" && typeof document !== "undefined" && document.getElementById("rp-act")) new ResizeObserver(spAcctFit).observe(document.getElementById("rp-act").parentElement);
