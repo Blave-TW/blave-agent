@@ -57,14 +57,18 @@ def run(body, bound="binance"):
     return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-900:]
 
 
-for leg, setup, order, n in (("買進", "", ["long", False], 2), ("平倉", "held[0] = 5; target[0] = 0; ", ["long", True], 1)):   # an entry waits for a second round
-    got = run(setup + "reply[0] = unknown('binance'); rounds(%d); print(json.dumps([sent, rows(), [r['venue'] for r in unconfirmed.load().values()]]))" % n)
-    check(got == [[order], [["binance", "order_unconfirmed"]], ["binance"]], f"{leg}結果不明:真的送到 Binance,那列寫 binance、不寫 paper", got)
-    got = run(setup + "reply[0] = {'executed_qty': float('nan'), 'avg_price': 100.0, 'status': 'filled'}; rounds(%d)\n"
-              "print(json.dumps([sent, rows(), [r['venue'] for r in unconfirmed.load().values()]]))" % n)
-    check(got == [[order], [["binance", "order_unconfirmed"]], ["binance"]], f"{leg}成交數字讀不懂(錯誤不帶交易所):那列與停放紀錄都寫 binance", got)
-    got = run(setup + "reply[0] = RuntimeError('insufficient margin'); rounds(3); print(json.dumps([len(sent), rows()]))")
-    check(isinstance(got, list) and got[0] >= 1 and got[1] and all(r == ["binance", None] for r in got[1]), f"{leg}被拒:每一列都寫 binance", got)
+# a buy never goes out on such a route (lib/venue_wiring.route_gate): nothing to park, and its own row names the venue too
+for say, r in (("結果不明", "unknown('binance')"), ("被拒", "RuntimeError('insufficient margin')")):
+    got = run(f"reply[0] = {r}; rounds(3); print(json.dumps([sent, rows(), len(unconfirmed.load())]))")
+    check(got == [[], [["binance", None]], 0], f"買進({say}):設定還指到模擬就不送、不停放,那列寫 binance", got)
+setup = "held[0] = 5; target[0] = 0; "
+got = run(setup + "reply[0] = unknown('binance'); rounds(1); print(json.dumps([sent, rows(), [r['venue'] for r in unconfirmed.load().values()]]))")
+check(got == [[["long", True]], [["binance", "order_unconfirmed"]], ["binance"]], "平倉結果不明:真的送到 Binance,那列寫 binance、不寫 paper", got)
+got = run(setup + "reply[0] = {'executed_qty': float('nan'), 'avg_price': 100.0, 'status': 'filled'}; rounds(1)\n"
+          "print(json.dumps([sent, rows(), [r['venue'] for r in unconfirmed.load().values()]]))")
+check(got == [[["long", True]], [["binance", "order_unconfirmed"]], ["binance"]], "平倉成交數字讀不懂(錯誤不帶交易所):那列與停放紀錄都寫 binance", got)
+got = run(setup + "reply[0] = RuntimeError('insufficient margin'); rounds(3); print(json.dumps([len(sent), rows()]))")
+check(isinstance(got, list) and got[0] >= 1 and got[1] and all(r == ["binance", None] for r in got[1]), "平倉被拒:每一列都寫 binance", got)
 SAY = "p._record_order_error('BTCUSDT', 'paper', 'twap: no slices filled'); "
 check(run(SAY + "print(json.dumps(rows()))") == [["binance", None]], "TWAP／追價直接寫的列也一樣(lib/execute)")
 check(run(SAY + "print(json.dumps(rows()))", bound="paper") == [["paper", None]], "真的綁模擬:照寫 paper")

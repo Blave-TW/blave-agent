@@ -386,6 +386,8 @@ EXEMPT = [
      'env', '.env read by its only replacer, or a loud failure'),
     ('runtime/capital_connect.py', 'admin_password', 'p["admin_pw"]',
      'vault', 'credential / cert: PermissionError means ACL and must surface at once'),
+    ('runtime/strategy_transfer.py', '_modules_in', 'path',
+     'code', 'lib source, asked which of its names are modules; a failed read = the strategy is not run early (command_listener._signal_not_run)'),
     ('runtime/capital_connect.py', 'lib_supports_vault', 'os.path.join(lib, name)',
      'code', 'workspace lib source probe'),
     ('runtime/capital_connect.py', 'open_envelope', 'path', 'vault', 'credential envelope'),
