@@ -502,7 +502,12 @@ RATE_LIMIT_MAX_S = 60.0
 RATE_LIMIT_GAP_S = 10.0
 # _flatten sets it per run. end (time.monotonic): an agent turn's settle_end
 _RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False}
-RESUMED = "平倉中途已重新啟動下單，這裡沒有平"
+# the row says it in its field too, {"reason": "resumed"}: the user's own doing, not a close that failed
+RESUMED = "沒有平倉：中途按了「啟動下單」。 / Not closed: trading was started midway."
+
+
+class _Resumed(RuntimeError):
+    pass
 
 
 def _resumed():
@@ -516,7 +521,15 @@ def _resumed():
 def _still_paused():
     """Right before the sends _past_rate_limit does not wrap: lots, spot, a netted restore."""
     if _resumed():
-        raise RuntimeError(RESUMED)
+        raise _Resumed(RESUMED)
+
+
+def _record_not_closed(key, vid, e, text):
+    """The row of a close, or a venue, given up on `e`."""
+    if isinstance(e, _Resumed):
+        _note(vid, key, "resumed")
+        return _record_order_error(key, vid, f"close-all: {RESUMED}", {"reason": "resumed"})
+    return _record_order_error(key, vid, text)
 
 
 def _past_rate_limit(vid, call):
@@ -828,7 +841,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
                 continue
             logging.error(f"[{vid}] close-all spot {sym} failed: {e}")
             _note_reply(vid, f"{sym}@spot", e)
-            _record_order_error(sym, vid, f"close-all spot: {e}")
+            _record_not_closed(sym, vid, e, f"close-all spot: {e}")
             errors += 1
             continue
         if result is False:
@@ -996,7 +1009,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
                 continue
             logging.error(f"[{vid}] restoring the netted {sym} failed: {e}")
             _note_reply(vid, key, e)
-            _record_order_error(key, vid, f"close-all: 還原被淨額的部位失敗: {e}")
+            _record_not_closed(key, vid, e, f"close-all: 還原被淨額的部位失敗: {e}")
             unclosed.add(key)
             errors += 1
             continue
@@ -1538,7 +1551,7 @@ def _flatten():
             continue
         except Exception as e:
             logging.error(f"[{vid}] get_positions failed: {e}")
-            _record_order_error("*", vid, f"close-all: get_positions failed: {e}")
+            _record_not_closed("*", vid, e, f"close-all: get_positions failed: {e}")
             errors += 1
             sweep_ok = False
             continue
@@ -1760,7 +1773,7 @@ def _flatten():
                 logging.error(f"[{vid}] close {p.get('symbol')} failed: {e}")
                 if sym:
                     _note_reply(vid, _book_key(vid, sym), e)
-                _record_order_error(_book_key(vid, sym) if sym else "?", vid, f"close-all: {e}")
+                _record_not_closed(_book_key(vid, sym) if sym else "?", vid, e, f"close-all: {e}")
                 errors += 1
                 if sym:
                     unclosed.add(_book_key(vid, sym))
@@ -2063,7 +2076,7 @@ def _close_account(account, argv, started, limit, waiting, passes, stop):
         if stop and not any(os.path.exists(x) for x in (stop, guard.HALT_PATH)) and not guard.account_halted(account):
             # the user pressed 啟動下單 while this one waited its turn: closing now would undo that and pause it again
             logging.error(f"close-all: {account}: trading was started again before its turn — not closed")
-            return None, "trading was started again before its turn"
+            return None, RESUMED
         if passes and not guard.relay_close_all_pass([account]):
             logging.error(f"close-all: no pass written for {account} — it is not closed")
         proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), *argv, "--account", account],
@@ -2145,8 +2158,11 @@ def _record_unclosed(account_ids, results, merged, started):
             told.add(a)
             # the row its own flatten writes: the venue, and the account beside it. symbol "*" and the close-all: prefix
             # are what the pages and the notification word it from (「平倉沒有完成，部位可能還在。」); this text is their tooltip
-            _record_order_error("*", venue_of(a), f"close-all: this account was not closed by this run ({open_[a][1]}) — "
-                                "check its positions at the exchange", {"account": a})
+            why = open_[a][1]
+            _record_order_error("*", venue_of(a), *(
+                (f"close-all: {RESUMED}", {"account": a, "reason": "resumed"}) if why == RESUMED else
+                (f"close-all: this account was not closed by this run ({why}) — check its positions at the exchange",
+                 {"account": a})))
 
 
 def flatten_accounts(account_ids, argv):

@@ -117,7 +117,7 @@ flatten.LOCK_PATH, flatten.LAST_PATH = os.path.join(BASE, "flatten.lock"), os.pa
 lp._SEED_LOCK_PATH = os.path.join(BASE, "ledger_seed.lock")
 errors, zeroed, parked, LEDGER, ENV = [], set(), [], {}, {}
 real_record = flatten._record_order_error
-flatten._pf_record_order_error = lambda sym, vid, err, extra=None, **k: errors.append((sym, vid, err))
+flatten._pf_record_order_error = lambda sym, vid, err, extra=None, **k: errors.append((sym, vid, err, extra))
 flatten._append_reconciler_log = lambda row: None
 flatten.zero_ledger_symbols = lambda syms, venue=None: zeroed.update((venue, s) for s in syms)
 flatten._kick_reconciler = lambda: None
@@ -256,6 +256,10 @@ def real_run(*venues, look=None, **kw):
         during.clear()
 
 
+def resumed_row(e):
+    return e[2] == "close-all: " + flatten.RESUMED and e[3] == {"reason": "resumed"}
+
+
 def resume():   # what 啟動下單 does, from another process
     for f in (HALT, real_guard.RESTART_STOP_PATH):
         if os.path.exists(f):
@@ -271,13 +275,13 @@ ok = real_run("hyperliquid", **again)
 check(ok and HELD[0] == 0 and SENT.count("order") == 2 and not errors,
       "real guard, the send proven not taken, 429 on the new price: closed once", (ok, HELD, SENT, errors))
 ok = real_run("hyperliquid", look=resume, **{"order": limited(1), "l2Book": [None] + limited(1)})
-check(left_open(ok) and SENT.count("order") == 1 and HELD[0] == 0.05 and naps == [10] and flatten.RESUMED in errors[0][2],
+check(left_open(ok) and SENT.count("order") == 1 and HELD[0] == 0.05 and naps == [10] and resumed_row(errors[0]),
       "…啟動下單 during that wait: not sent again, reported", (ok, SENT, naps, errors))
 
 for kind in ("clearinghouseState", "l2Book"):
     ok = real_run("hyperliquid", "okx", look=resume, **{kind: limited(1)})
     check(left_open(ok) and left_open(ok, "okx") and "order" not in SENT and not {"close"} & set(other["calls"]) and naps == [10]
-          and not zeroed and all(flatten.RESUMED in e[2] for e in errors),
+          and not zeroed and all(map(resumed_row, errors)),
           f"啟動下單 while the wait is on ({kind}): nothing is sent here or at the next venue, both reported, both books stay",
           (ok, SENT, other["calls"], naps, zeroed, errors))
 
@@ -296,14 +300,14 @@ SENDS = types.SimpleNamespace(
     place_spot_market_order=lambda *a, **k: other["calls"].append("spot"),
     get_spot_balances=lambda env: {"BTC": 0.05}, get_spot_price=lambda env, sym: 60000.0)
 flatten._flatten_spot("okx", SENDS, dict(ENV), {"BTCUSDT": {"side": "long", "qty": 0.05, "size": 3000.0}})
-check(not other["calls"] and flatten.RESUMED in errors[-1][2], "…nor any spot sale of this run", (other["calls"], errors))
+check(not other["calls"] and resumed_row(errors[-1]), "…nor any spot sale of this run", (other["calls"], errors))
 SENDS = types.SimpleNamespace(place_market_order=lambda *a, **k: other["calls"].append("restore"), format_qty=lambda *a: "1")
 import lib.venue_wiring as vw  # noqa: E402
 one_way, vw._net_position_mode = vw._net_position_mode, lambda *a: True
 flatten._restore_netted("okx", SENDS, dict(ENV), [{"symbol": "BTCUSDT", "side": "short", "size": 0.05}],
                         {"BTCUSDT": {"side": "long", "qty": 0.05, "size": 3000.0, "netted": 0.05}}, set(), set())
 vw._net_position_mode = one_way
-check(not other["calls"] and flatten.RESUMED in errors[-1][2], "…nor a netted restore", (other["calls"], errors))
+check(not other["calls"] and resumed_row(errors[-1]), "…nor a netted restore", (other["calls"], errors))
 
 resume()
 one = real_guard.account_halt_path("hyperliquid__a2")
@@ -350,5 +354,22 @@ except KeyboardInterrupt:
     ok = True
 urllib.request.urlopen, set_back[0] = transport, 0
 check(left_open(ok) and sum(naps) <= 60, "the clock set back during a request: 60 s of waiting all the same", naps)
+
+# ── several accounts: 啟動下單 while one waits its turn ──
+errors.clear()
+out = {}
+own_halt, real_guard.account_halted = real_guard.account_halted, lambda a: False
+resume()
+flatten._close_in_turn(["hyperliquid__a2"], [], real_time(), real_time() + 60, False, os.path.join(BASE, "gone"), out)
+real_guard.account_halted = own_halt
+flatten._record_unclosed(["hyperliquid__a2"], out, {"accounts": {}}, real_time())
+check(out["hyperliquid__a2"] == (None, flatten.RESUMED) and errors
+      and all(e[:3] == ("*", "hyperliquid", "close-all: " + flatten.RESUMED)
+              and e[3] == {"account": "hyperliquid__a2", "reason": "resumed"} for e in errors),
+      "an account whose turn comes after 啟動下單: not closed, the same row", (out, errors))
+errors.clear()
+flatten._record_unclosed(["hyperliquid__a2"], {"hyperliquid__a2": (None, "not started: OSError")}, {"accounts": {}}, real_time())
+check(errors and "not started: OSError" in errors[0][2] and errors[0][3] == {"account": "hyperliquid__a2"},
+      "…any other reason keeps its own row", errors)
 print("FAILED" if fails else "all ok")
 sys.exit(1 if fails else 0)
