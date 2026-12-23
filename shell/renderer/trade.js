@@ -4070,10 +4070,8 @@ function trAcctPendCheck(id) {
 // 指令的失敗句:整台寫頁首,帳戶寫它自己那一列(看著它時頁首也畫,trHeadAlert)
 function trSlotAlert(S, acct, text, want, press) {
   if (!acct) { trAlert(text, want || null, S); return; }
-  const was = (trAcctSay(S, acct) || {}).text;
   trAcctSaySet(S, acct, text, want, press);
   if (S.sig) S.sig.set = null;
-  if (text && text !== was && S === TR) srSay(text);
 }
 // 帳戶的失敗句每個帳戶一份(= 網頁 pfFailBy),操作一個不洗掉別的;不屬於哪一列的(新增、帳戶不在了)放 "",下一次操作任一列就收
 function trAcctSay(S, id) { return (S.acctErrs || {})[id || ""] || null; }
@@ -8510,7 +8508,7 @@ function trUnbind(opener, acctId, refused) {
 /* 解除的結果寫在哪(稽核 ma-ui-026 八-2):多帳戶只動那個帳戶自己的句子,別的帳戶的「暫停沒送到」留著;單帳戶照舊寫頁首 */
 function trUbTell(S, multi, id, text) {
   if (!multi) { trAlert(text, text ? "noaccount" : null, S); return; }
-  trAcctSaySet(S, id, text, null); if (!text) trWholeOff(S, id); else if (S === TR) srSay(text);
+  trAcctSaySet(S, id, text, null); if (!text) trWholeOff(S, id);
   if (!S.alertPress) trAlert("", null, S);
 }
 async function trUbKeep(S, id) {
@@ -8800,7 +8798,9 @@ function trAcctTbl(rows) {
   const box = trEl("div", "at"), tbl = box.appendChild(trEl("div", "at-t")), head = tbl.appendChild(trEl("div", "at-h")), ul = tbl.appendChild(trEl("ul", "at-l"));
   box.id = "macct-tbl"; head.setAttribute("aria-hidden", "true"); ul.setAttribute("aria-label", t("macct.listLabel"));
   [["h-nm", "macct.scopeLabel"], ["h-st", "macct.col.state"], ["h-amt r", "macct.col.amt"], ["h-eq r", "macct.col.eq"]].forEach(([c, k]) => head.appendChild(trEl("span", c, t(k))));
+  const was = TR.rowSaid || {}, said = TR.rowSaid = {}, fresh = [];
   rows.forEach((d) => {
+    if (d.err) { said[d.id] = d.err; if (was[d.id] !== d.err && !fresh.includes(d.err)) fresh.push(d.err); }
     const li = ul.appendChild(trEl("li", "ar")), name = li.appendChild(trEl("div", "c-name"));
     name.appendChild(trAcctLogo(d.venue));
     const nmw = name.appendChild(trEl("span", "nmw")), nm = nmw.appendChild(trEl("button", "nm")); nm.type = "button"; nm.dataset.fk = "macct-nm:" + d.id; nm.title = d.name;
@@ -8808,7 +8808,7 @@ function trAcctTbl(rows) {
     if (d.ven) nmw.appendChild(trEl("span", "sub", d.ven));
     const st = li.appendChild(trEl("div", "c-st is-" + d.dot)); st.appendChild(trEl("span", "dot")).setAttribute("aria-hidden", "true");
     st.appendChild(trEl("div", "tx", !d.err && d.why ? d.w + " · " + d.why : d.w));
-    if (d.err) li.appendChild(trEl("div", "err", d.err));   // 唸由 trSlotAlert 唸一次:表會重畫,掛 role=alert 每次都再唸
+    if (d.err) li.appendChild(trEl("div", "err", d.err));
     const mny = li.appendChild(trEl("div", "money")), cell = (cls, k, text, segs) => { const c = mny.appendChild(trEl("div", cls)); c.append(trEl("span", "k", t(k) + " "), trAcctMoneyNode(text, segs)); };   // 欄名(.k)看得見的只有表頭沒寫到的那種排法,其餘留給讀屏
     cell("c-eq", "macct.col.eq", d.m.eq, null); if (!d.m.none) cell("c-amt", "macct.amtShort", d.m.amt, d.m.segs);
     const act = li.appendChild(trEl("div", "c-act"));
@@ -8821,6 +8821,7 @@ function trAcctTbl(rows) {
       b.addEventListener("click", () => { if (b.getAttribute("aria-disabled") !== "true") trAcctAct(d.id, d.act, null); });
     }
   });
+  if (fresh.length) srSay(fresh.join(LANG === "zh" ? "" : " "));   // 表會重畫:掛 role=alert 每次都再唸,所以只唸這次新出現的句子
   return box;
 }
 // 列尾開的框沒有固定的觸發控件(表會重畫):關框時找同一列的鈕,換字、不見了就回這一列的名字
