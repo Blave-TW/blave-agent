@@ -712,6 +712,16 @@ for (const lang of ["zh", "en"]) {
   const API_EVENT_KINDS = ["clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"], twm = /const TR_TW_NOTICE = \{([^}]*)\}/.exec(desk);
   for (const m of (twm ? twm[1] : "").matchAll(/([a-z_]+):/g)) if (API_EVENT_KINDS.includes(m[1]) && /TR_TW_NOTICE\[e\.kind\]/.test(rows)) dSet.add(m[1]);
   const wSet = types(seg(web, "function ovEventRow(", "\n        function "));
+  // 帳本那五種:兩邊都查表,不寫 `type ===`。級別、部位表的句子與紅不紅、事件列怎麼拆,逐種比
+  { let D = null, W = null, err = ""; const K = ["order_records_unread", "signal_gate_unread", "hand_close_broken", "close_book_unclear", "position_left_open"];
+    const wf = (n) => seg(web, "        function " + n + "(", "\n        }\n") + "\n        }\n", df = (n) => { const i = desk.indexOf("function " + n + "("), nl = desk.indexOf("\n", i), one = desk.slice(i, nl); return /\}\s*$/.test(one) ? one : desk.slice(i, desk.indexOf("\n}", i) + 2); };
+    try { D = new Function((/^const TR_ACCT_SCOPED_RE = .*$/m.exec(desk) || [""])[0] + "\n" + (/^const TR_BOOK_KIND = .*$/m.exec(desk) || [""])[0] + "\n" + ["trAcctVenue", "trBookLevel", "trBookRow"].map(df).join("\n") + "\nreturn { keys: Object.keys(TR_BOOK_KIND), of: (e, live) => { const r = trBookRow(e, live); return [trBookLevel(e.kind, e.exchange), r.line, r.red, r.head, r.note || '']; } };")();
+      W = new Function("I18N", (/^        const PF_ACCT_SCOPED_RE = .*$/m.exec(web) || [""])[0] + "\n" + ["pfAcctVenue", "pfCloseAllBody", "pfBookKind", "pfBookLevel", "pfBookSay", "pfBookSplit"].map(wf).join("\n") + "const pfOrderErrLine = (function () { const pfCloseDeferred = function () { return null; };\n" + wf("pfOrderErrLine").replace(/^\s*function pfOrderErrLine/, "return function") + "})();\nreturn { has: (k) => !!pfBookKind(k), of: (e, live) => { const s = pfBookSplit(pfBookSay(e.error)), l = pfOrderErrLine(e, live); return [pfBookLevel(e.kind, e.exchange), l.text, /err/.test(l.cls), s.head, s.note]; } };")({});
+    } catch (e) { err = e.message; }
+    const SAY = ["讀不到下單紀錄，什麼單都先不送。要平倉，到券商 app 再平。", "close-all: This symbol wasn't closed. In your app, close 2330.TW.", "一句而已。", "no stop"], off = [];
+    if (D && W) for (const kind of K) for (const exchange of ["binance", "okx__a2", "paper", "paper__a2"]) for (const live of [false, true]) for (const error of SAY) { const e = { kind, exchange, symbol: "*", error }, a = JSON.stringify(D.of(e, live)), b = JSON.stringify(W.of(e, live)); if (a !== b) off.push(kind + " " + exchange + " " + live + ":" + a + " vs " + b); }
+    ok("帳本那五種(order_errors 的 kind):級別、部位表那句與紅不紅、事件列的標題與說明兩邊一致", !!D && !!W && JSON.stringify(D.keys) === JSON.stringify(K) && K.every(W.has) && !off.length, err + off.slice(0, 4).join(" | "));
+    if (/trBookRow\(e\)/.test(rows)) K.forEach((k) => dSet.add(k)); if (/pfBookKind\(type\)/.test(seg(web, "function ovEventRow(", "\n        function "))) K.forEach((k) => wSet.add(k)); }
   const DESK_ONLY = new Set(["halt_close", "resume_wait", "downtime_paused", "accounts_runtime_missing"]);   // accounts_runtime_missing:電腦版 F 第二刀先畫,網頁 ovEventRow 由主 session 另案補(補上後這一項拿掉)
   const onlyD = [...dSet].filter((x) => !wSet.has(x) && !DESK_ONLY.has(x)), onlyW = [...wSet].filter((x) => !dSet.has(x));
   ok(`事件型別集合兩邊一致(電腦版 ${dSet.size}、網頁 ${wSet.size})`, wSet.size > 20 && !onlyD.length && !onlyW.length,

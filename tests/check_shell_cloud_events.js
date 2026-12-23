@@ -16,7 +16,8 @@ const t = (key, vars) => { seen.push(key); return vars ? key + "|" + JSON.string
 const trVenueLabel = (id) => id || "";
 const cut = (from, to) => { const i = src.indexOf(from), j = src.indexOf(to, i); if (i < 0 || j < 0) throw new Error("找不到標記:" + from); return src.slice(i, j); };
 var LANG = "en";
-eval(cut("const TR_EV_P1 = [", "\nfunction trOvEvents(").replace(/^const /gm, "var "));
+const BOOK = cut("const TR_BOOK_KIND = {", "\n/* ") + "\n";   // 帳本那五種的級別,trEvLevel 要用
+eval((BOOK + cut("const TR_EV_P1 = [", "\nfunction trOvEvents(")).replace(/^const /gm, "var "));
 eval(cut("function trReadVenue(", "\n// 重試中那一句"));   // 讀不到滿 30 分那句的交易所名(短名)與 zh 空格
 
 const J0 = JSON.stringify;
@@ -97,7 +98,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
 
 // 群益讀不到 ≥150 分的說明:本機、雲端都不叫人「重開 Blave」(設計真畫面複看第 1 條)
 { const STR = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const STRINGS =/m, "return"))();
-  const body = cut("const TR_EV_P1 = [", "\nfunction trEvBody(").replace(/^const /gm, "var ");
+  const body = (BOOK + cut("const TR_EV_P1 = [", "\nfunction trEvBody(")).replace(/^const /gm, "var ");
   const note = (lang, env) => new Function("t", "trVenueLabel", "TR", "LANG", body + "\n" + cut("function trReadVenue(", "\n// 重試中那一句") + "\nreturn trEventText;")(
     (k, v) => { let s = STR[lang][k] || k; for (const x in v || {}) s = s.split("{" + x + "}").join(v[x]); return s; }, (x) => x, { env }, lang)(
     "exchange_unreachable", { venue: "capital", minutes: 300 })[1];
@@ -121,7 +122,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
 // 值缺整句不出:用一份帶佔位的 t(上面的假 t 沒有 {x} 佔位)
 { const real = { "tr.ov.evMachineSilentNote": "{minutes} m", "tr.ov.evDiskFullNote": "{disk_pct} d", "tr.ov.evMemLowNote": "{mem_avail}/{mem_total}", "tr.ov.evReportRejectedNote": "at {field}", k: "a {x} b {y}" };
   const tt = (key, vars) => { let s = real[key] || key; if (vars) for (const k in vars) s = s.split("{" + k + "}").join(vars[k]); return s; };
-  const W = new Function("t", "trVenueLabel", cut("const TR_EV_P1 = [", "\nfunction trEvBody(").replace(/^const /gm, "var ") + "\nreturn { trEventText, trEvNote };")(tt, (x) => x);
+  const W = new Function("t", "trVenueLabel", (BOOK + cut("const TR_EV_P1 = [", "\nfunction trEvBody(")).replace(/^const /gm, "var ") + "\nreturn { trEventText, trEvNote };")(tt, (x) => x);
   ok("trEvNote:值齊才出、缺一個(null/空字串)就 null", W.trEvNote("k", { x: 1, y: 2 }) === "a 1 b 2" && W.trEvNote("k", { x: 1 }) === null && W.trEvNote("k", { x: 1, y: "" }) === null);
   const E2 = (ty, d) => W.trEventText(ty, d)[1];
   ok("machine_silent / disk_full / memory_low / report_rejected:值缺就不出說明(同網頁 evNote)",

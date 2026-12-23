@@ -91,7 +91,7 @@ for (const r of FIX) {
 }
 function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + "return trCloseCase;")()(e.kind, e) || e.reason; }
 // ④ 帳戶(§3):同一家兩個帳戶不是同一則;沒帶帳戶的事件對回原本那個帳戶
-{ const S = new Function(cutC("const TR_CLOSE_CASE", "// epoch 秒") + cutF("trTwHm") + cutF("trCloseCase") + cutF("trManualCloseSame") + cutC("const TR_ACCT_SCOPED_RE", "\n") + "\n" + cutF("trAcctVenue") + cutC("const TR_EV_ACCT_TYPES", "\n") + "\n" + cutF("trEvLegacyAcct")
+{ const S = new Function(cutC("const TR_CLOSE_CASE", "// epoch 秒") + cutF("trTwHm") + cutF("trCloseCase") + cutF("trManualCloseSame") + cutC("const TR_ACCT_SCOPED_RE", "\n") + "\n" + cutF("trAcctVenue") + cutC("const TR_BOOK_KIND", "\n") + "\n" + cutC("const TR_EV_ACCT_TYPES", "\n") + "\n" + cutF("trEvLegacyAcct")
     + "const trEvPayload = (ev) => ev.data, trMs = (x) => Date.parse(x + 'Z'), trAcctList = (r) => r.list; return { trManualCloseSame, trEvLegacyAcct };")();
   const row = CR.ROWS.find((r) => r.id === "C2 sinopac").row, ev = (o) => ({ type: row.kind, ts: Date.parse(CR.PRESSED + "Z") / 1000, data: { ...row, ...o } }), same = (x, y) => S.trManualCloseSame(ev(x), { ...row, ...y });
   { const at = (sec, r) => ({ type: r.kind, ts: Date.parse(CR.PRESSED + "Z") / 1000 + sec, data: r }), lag = CR.ROWS.find((x) => x.id === "D2 capital").row;

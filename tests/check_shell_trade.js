@@ -492,6 +492,17 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     ok("台灣期貨整家沒平成(\"*\")也照最後一次失敗比", L([{ ts: "2026-12-22T10:20:00", last_at: "2026-12-22T11:20:00", symbol: "*", exchange: "capital", error: "close-all: flatten failed" }], P(), { open: new Set(["TMF"]), twOpen: true, running: false, orders: [{ ts: "2026-12-22T10:30:00", symbol: "TMF", exchange: "capital", legs: [{ executed_qty: 1 }] }] }).size === 1); }
   ok("壞輸入不拋:不是陣列 / 列裡不是物件 / 沒有 symbol", L(null, P("BTCUSDT")).size === 0 && L(undefined, P("BTCUSDT")).size === 0 && L([null, 5, "x"], P("BTCUSDT")).size === 0
     && L([E(undefined, "b")], P("BTCUSDT")).size === 0 && L([E("BTCUSDT", "b")], null).size === 0);
+  { // 帳本那五種(lib/portfolio、manager/flatten):整個帳戶的各佔一行放表底;另外兩種看帳戶上還有沒有部位,不看差額(同網頁 check_pf_order_err.js)
+    const say = "讀不到下單紀錄，什麼單都先不送。要平倉，到交易所或券商 app 看過委託再平。", K = ["order_records_unread", "signal_gate_unread", "hand_close_broken", "close_book_unclear", "position_left_open"];
+    const R = (kind, o) => ({ ts: "2026-12-23T01:00:00", symbol: /unclear|left/.test(kind) ? "BTCUSDT" : "*", exchange: "binance", kind, error: (kind === "close_book_unclear" ? "close-all: " : "") + say, ...o });
+    const keys = (rows, o = {}, ...p) => [...L(rows, P(...p), { open: new Set(o.open || []), held: new Set(o.held || []), running: !!o.running, orders: [] }).keys()].sort().join();
+    const reds = (live, o) => K.map((k) => (trBookRow(R(k, o), live).red ? 1 : 0)).join("");
+    ok("帳本那五種:整個帳戶的沒有差額也掛,一種一行、一個帳戶一行;讀回來(released)就收掉", keys([R(K[0]), R(K[1]), R(K[0], { ts: "2026-12-23T03:00:00" })]) === "*order_records_unread|binance,*signal_gate_unread|binance"
+      && keys([R(K[0], { exchange: "okx" }), R(K[0], { exchange: "okx", account: "okx__a2" })]) === "*order_records_unread|okx,*order_records_unread|okx__a2" && keys([R(K[0], { released: true })]) === "");
+    ok("…自己平掉的紀錄壞了:帳本還有部位才掛;可能有部位沒平到:帳戶還有才掛,跟差額無關", keys([R(K[2])]) === "" && keys([R(K[2])], { open: ["ETHUSDT"] }) === "*hand_close_broken|binance" && keys([R(K[4])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[4])], {}, "BTCUSDT") === "");
+    ok("…平倉後帳本不確定:帳本是 0、帳戶還有就掛;下單中不掛;一般平倉失敗照舊只看帳本", keys([R(K[3])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[3])], { held: ["BTCUSDT"], running: true }) === "" && keys([R(K[3])]) === "" && keys([E("BTCUSDT", "close-all: x")], { held: ["BTCUSDT"] }) === "");
+    ok("…印機器原句(close-all: 拿掉);停著時只有要用戶自己去平的兩種紅,模擬都不紅", K.every((k) => trBookRow(R(k)).line === say) && reds(false) === "00011" && reds(true) === "10111" && reds(true, { exchange: "paper" }) === "00000" && reds(true, { exchange: "paper__a2" }) === "00000", [reds(false), reds(true)]);
+    ok("…不降成「上次下單失敗」、不問 agent;別的列、沒帶原句不歸它", K.every((k) => !trErrLoud(R(k), "running", 0, null) && TR_OWN_WORDS.includes(k)) && trBookRow(E("BTCUSDT", "x")) === null && trBookRow(R(K[0], { error: "" })) === null && trBookRow(null) === null); }
   { const CA = (sym, ex) => ({ ts: "2026-09-21T14:26:00", symbol: sym, exchange: ex, error: "close-all: flatten failed" });
     const ctx = (open, running) => ({ open: new Set(open), twOpen: open.some((k) => /^(TXF|MXF|TMF)$/.test(k)), running });
     ok("平倉失敗(close-all:)例外:不看欠單;只在沒在跑、而且該列實際不是 0 時掛;沒給 ctx 一律不掛",
@@ -2856,6 +2867,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const rows = paintEv({ order_errors: [{ ts: now - 5, symbol: "BTCUSDT", exchange: "binance", kind: "book_unclear", silent: true, error: said }] }).filter((n) => n.className === "ev-row").map((r) => r.kids.find((k) => k.className === "body"));
         ok("book_unclear 事件列只印機器原句加標的,沒有「下單失敗」、不是紅字", rows.length === 1 && rows[0].textContent === said + " BTCUSDT" && !flat(rows[0]).some((n) => n.className === "err"), J(rows.map((b) => b.textContent)));
         ok("book_unclear 部位表印原句,不套「下單失敗：」", /TR_TW_NOTICE\[le\.kind\] \|\| TR_OWN_WORDS\.includes\(le\.kind\) \? err\.slice\(0, 300\)/.test(src)); }
+      { // 帳本那五種:第一句當標題(顏色照級別)、其餘當說明;整個帳戶的不印 *,自己帶標的的不重複
+        const show = (kind, error, o) => { const b = paintEv({ order_errors: [{ ts: now - 5, symbol: "*", exchange: "binance", kind, error, ...o }] }).filter((n) => n.className === "ev-row")[0].kids.find((k) => k.className === "body"); return b.kids[0].className + "|" + b.textContent; };
+        const S = { symbol: "BTCUSDT@spot" }, got = [show("order_records_unread", "讀不到下單紀錄。寫信來。"), show("signal_gate_unread", "On hold. Pause, then start."), show("hand_close_broken", "紀錄壞了。先核對部位。"), show("close_book_unclear", "close-all: 沒有平倉。平掉不是你開的部位。", S), show("position_left_open", "BTCUSDT 的訊號出場了。自己平掉。", S), show("order_records_unread", "讀不到。", { exchange: "paper" }), show("position_left_open", "x", { ...S, exchange: "paper" })];
+        ok("帳本那五種的事件列:標題、標的、說明與顏色", J(got) === J(["err|讀不到下單紀錄 — 寫信來。", "hl|On hold — Pause, then start.", "err|紀錄壞了 — 先核對部位。", "err|沒有平倉 BTCUSDT — 平掉不是你開的部位。", "err|BTCUSDT 的訊號出場了 — 自己平掉。", "hl|讀不到。", "|x"]), got); }
       { // 雲端主機離線超過 15 分鐘,指令沒有執行(designer 028-money-strings §1);句子跟網頁逐字比在 check_web_desktop_parity.js
         const CE = (commands, o) => ({ type: "command_expired", data: { commands, pressed_at: now - 1000, ...o } });
         const show = (evs, rep = {}) => paintEv({ ...rep, events: evs.map((e, i) => ({ id: i + 1, ts: now - 1 - i, ...e })) }).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids.find((k) => k.className === "body"); return [b.kids[0].className, b.textContent, (flat(b).find((n) => n.className === "dim") || {}).title || ""]; });
