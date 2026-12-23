@@ -498,6 +498,8 @@ def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
     """Last few order failures, for the workspace page — a reconciler that
     fails silently in a tmux log is indistinguishable from one that never
     tried (measured UX complaint). Best-effort; keeps the newest 5.
+    No lock on the file, on purpose: two processes writing in the same instant can lose one row of a notice, never an
+    order or the book; a rejection comes back next round, and a machine-wide close writes its missing rows at the end.
     `extra` adds fields (e.g. kind/symbols for the platform to route on).
     repeat=True (a throttled repeat, _order_error_fresh): the newest row of this
     symbol + exchange + reason gets last_at and count instead of a new row; none (pushed out of
@@ -881,9 +883,15 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
     if pid in _booked_park_ids():
         logging.info(f"[reconcile] parked {key} {pid} already in the book — not booked again")
         return
+    if _zeroed_since(key, entry):
+        logging.info(f"[reconcile] parked {key} {pid} was sent before the book of {key} was zeroed — not booked")
+        guard.audit('order_unconfirmed_dropped_zeroed', symbol=key, park_id=pid, venue=entry.get('venue'))
+        return
     sign = (float(entry['sign']) if entry.get('sign') in (1, -1)
             else 1.0 if float(entry.get('signed_diff') or 0) >= 0 else -1.0)
-    leg = {'signed_diff': round(sign * qty * price, 2), 'reduce_only': bool(entry.get('reduce_only')),
+    lots = venue_traits.has(venue_of(entry.get('venue')), 'native_units')   # a lots book counts lots, not a notional
+    leg = {'signed_diff': sign * qty if lots else round(sign * qty * price, 2),
+           'reduce_only': bool(entry.get('reduce_only')),
            'fill_price': price, 'executed_qty': qty, 'exchange': entry.get('venue'),
            'signed_qty': sign * qty}
     if float(entry.get('netted_room') or 0) > 0:
@@ -898,6 +906,35 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
         'unconfirmed_park_id': pid, 'resolved_by': source}, strict=True)
     guard.audit('order_unconfirmed_booked', symbol=key, park_id=pid,
                 executed_qty=qty, avg_price=price, source=source)
+
+
+def _zeroed_since(key, entry):
+    """A close sent before its symbol's book was zeroed (a close-all, a write-off, close_symbol) has nothing left to
+    take off: booked on top it would turn the book to the other side, and the next round would trade it back. An entry
+    has: its fill is the bot's position whenever it is found. Only a zero row: one re-based to what is left (a
+    settled month gone) still holds what this close sold."""
+    if not entry.get('reduce_only') or not entry.get('parked_at'):
+        return False
+    seed = _load_ledger_seed()
+    row = seed['symbols'].get(_seed_key(key, _book_key(entry.get('venue')))) or {}
+    if row.get('size') or row.get('qty'):
+        return False
+    cutoff = row.get('ts') or seed['seeded_at']
+    return bool(cutoff) and datetime.utcfromtimestamp(float(entry['parked_at'])) <= datetime.fromisoformat(str(cutoff))
+
+
+def _other_accounts_park(entry):
+    """A parked order of another account without a number: those share state/order_unconfirmed.json. This process has
+    no key to ask about it, and its symbol is not held here. Everything else in the file is this one's: rows with no
+    venue, a venue that is no account's (hand-wired), and every row when the accounts cannot be read."""
+    account, venue = os.environ.get('BLAVE_ACCOUNT'), entry.get('venue') if isinstance(entry, dict) else None
+    if not account or not venue or venue_of(account) != account or venue == account:
+        return False
+    try:
+        from lib import accounts
+        return bool((accounts.accounts().get(venue) or {}).get('bound'))
+    except Exception:
+        return False
 
 
 def _settle_parked(query=None, now=None, cancel=None):
@@ -942,9 +979,15 @@ def _settle_parked(query=None, now=None, cancel=None):
         return abs(float(entry.get('signed_diff') or 0)) if entry.get('reduce_only') else 0.0
 
     for pid, entry in rows.items():
+        if _other_accounts_park(entry):
+            continue
         key = entry.get('key') if isinstance(entry, dict) else None
         counted = False
         try:
+            if entry.get('sending') and pid in _booked_park_ids():
+                # manager/flatten booked it and could not take its mark off
+                _unconfirmed.release(pid)
+                continue
             res = None if entry.get('manual') else query(entry)
             if res is None and entry.get('limit') and not entry.get('manual') and cancel(entry):
                 # a limit that may still rest (chase post): pulled, then read to its end
@@ -2911,7 +2954,7 @@ def _rebase_ledger_symbol(symbol, venue, months, qty=None):
 
 
 def hand_wired_reduce_cap(symbol, sub_diff, book_signed, account_row, venue=_CURRENT,
-                          book_row=None):
+                          book_row=None, parked_close=0.0):
     """(signed lots to send, writeoff reason | None) for a self_ledger reduce
     leg on a hand-wired venue (lib.venue_traits: 群益, 統一). Neither refuses a
     close larger than what is held the way a crypto reduce-only order is
@@ -2944,7 +2987,13 @@ def hand_wired_reduce_cap(symbol, sub_diff, book_signed, account_row, venue=_CUR
     in the SAME month (fewer lots than are really there) cannot be told from
     a manual close and is rebased to — the reconciler's snapshot_caught_up
     gate keeps a post-order snapshot out of here. Lives here, not in the
-    reconciler's blocks, so a hand-edited reconciler still gets it."""
+    reconciler's blocks, so a hand-edited reconciler still gets it.
+
+    `parked_close`: the lots of a parked close of this symbol whose outcome is
+    unknown (lib/unconfirmed). It may be why the account is short, and it is
+    booked once known: corrected here first, the book would lose those lots
+    twice and the next round buy them back. So the book is left as it is. (The
+    caller holds those lots back from the leg, so it is never a full close.)"""
     owned, want = abs(book_signed), abs(sub_diff)
     row = account_row or {}
     side = 'long' if book_signed > 0 else 'short'
@@ -2960,7 +3009,7 @@ def hand_wired_reduce_cap(symbol, sub_diff, book_signed, account_row, venue=_CUR
             if confirmed:
                 _note_months_mismatch(symbol, venue, book_signed, held, *mismatch)
             return 0.0, None
-        if confirmed:
+        if confirmed and not parked_close:
             _rebase_to_account(symbol, venue, book_signed, held, row,
                                'account short of the book on a partial reduce')
     elif confirmed and short:
@@ -5955,7 +6004,8 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                     and venue_traits.has(venue_of(order.get('exchange') or ledger_venue), 'hand_wired')):
                 capped, cap_writeoff = hand_wired_reduce_cap(
                     symbol, sub_diff, a_signed, actual.get(symbol),
-                    venue=order.get('exchange') or ledger_venue, book_row=a)
+                    venue=order.get('exchange') or ledger_venue, book_row=a,
+                    parked_close=(parked or {}).get(symbol, 0.0))
                 if abs(capped) < 0.5:  # the hand-wired place_order's half-lot gate
                     if cap_writeoff:
                         apply_ledger_writeoff(symbol, cap_writeoff)

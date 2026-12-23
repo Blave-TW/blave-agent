@@ -365,6 +365,20 @@ def s_lost_noop_accepted(m):
     check(noops_sent() and noops_sent()[0][1]["nonce"] == n1, "the noop reuses the lost order's nonce")
     check(any(e.get("event") == "hl_resend" and e.get("reason") == "noop_accepted" for e in audit_events()),
           "audit hl_resend noop_accepted")
+    # manager/flatten.py's mark: written before each send, under the id resolve_unknown_order will ask for
+    for script in ([], ["lose_before"]):
+        reset(m)
+        FAKE.script = list(script)
+        marks = []
+        guard.on_order_attempt(lambda f: marks.append((f.get("client_order_id"), f.get("intent"), len(orders_sent()))))
+        try:
+            m.place_market_order(ENV, "BTCUSDT", "long", 0.001, client_order_id="flat20261222150000123456")
+        finally:
+            guard.on_order_attempt(None)
+        posted = [x[1]["action"]["orders"][0]["c"] for x in orders_sent()]
+        check(len(posted) == len(script) + 1 and [m.cloid_of(c) for c, _i, _n in marks] == posted
+              and [n for _c, _i, n in marks] == list(range(len(posted))),
+              f"each send is announced first, under the id it is posted with ({len(posted)})", (marks, posted))
 
 
 def s_lost_landed_found(m):

@@ -2207,6 +2207,7 @@ def p(rel, account_id):
 
 
 _UNCONFIRMED_MAX = 20
+_SENDING_S = 60   # a close going out right now (lib/unconfirmed `sending`): unknown only once it should have an answer
 
 
 def _order_unconfirmed(state_dir):
@@ -2220,7 +2221,8 @@ def _order_unconfirmed(state_dir):
         return None
     out = [{"park_id": str(pid)[:80], "key": e.get("key"), "venue_symbol": e.get("venue_symbol"),
             "parked_at": e.get("parked_at"), "manual": bool(e.get("manual"))}
-           for pid, e in rows.items() if isinstance(e, dict)]
+           for pid, e in rows.items() if isinstance(e, dict)
+           and not (e.get("sending") and time.time() - float(e.get("parked_at") or 0) < _SENDING_S)]
     out.sort(key=lambda r: r["parked_at"] if isinstance(r["parked_at"], (int, float)) else 0)
     return out[-_UNCONFIRMED_MAX:]
 

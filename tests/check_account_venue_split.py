@@ -9,7 +9,8 @@ take accounts.venue_of(x).
 
 The same for the tables keyed by a bare venue id (coexist spec §2.2 (2): _HAND_WIRED, _CLAIMS,
 _dormant_venues(), portfolio._PENDING_SENT_PATHS): a lookup by a variable takes
-venue_of(x) — a TW broker's account id `sinopac__a2` would miss its row.
+venue_of(x) — a TW broker's account id `sinopac__a2` would miss its row. So does comparing a name that can
+hold an account id (ACCOUNT_NAMES) with a broker's constant, and building its lib/<venue>_vault name.
 
 Batch A measures and stops it growing: UNWRAPPED is today's count per file — more is red, fewer is red
 too (lower it with the change). Batches B and C take it to zero; runtime/ has its own copy of venue_of
@@ -52,7 +53,8 @@ def lookups(src):
             head = "".join(v.value for v in n.values if isinstance(v, ast.Constant) and isinstance(v.value, str))
             first = n.values[0] if n.values else None
             if (isinstance(first, ast.Constant) and isinstance(first.value, str)
-                    and first.value.endswith(("lib.order_", "lib.account_", "lib/order_", "lib/account_"))):
+                    and (first.value.endswith(("lib.order_", "lib.account_", "lib/order_", "lib/account_"))
+                         or (first.value.endswith("lib.") and getattr(n.values[-1], "value", None) == "_vault"))):
                 expr = next((v.value for v in n.values if isinstance(v, ast.FormattedValue)), None)
                 if expr is not None and not isinstance(expr, ast.Constant) and not _venue_of(expr):
                     out.append((n.lineno, head))
@@ -70,7 +72,23 @@ def lookups(src):
         if (isinstance(n, ast.Compare) and any(isinstance(o, (ast.In, ast.NotIn)) for o in n.ops)
                 and any(_bare_table(c) for c in n.comparators) and _account_blind(n.left)):
             out.append((n.lineno, f"in {next(_bare_table(c) for c in n.comparators if _bare_table(c))}"))
+        if isinstance(n, ast.Compare):
+            sides = [n.left, *n.comparators]
+            if any(isinstance(s, ast.Name) and s.id in ACCOUNT_NAMES for s in sides) and any(map(_tw_constant, sides)):
+                out.append((n.lineno, "compared with a TW broker's id"))
     return out
+
+
+ACCOUNT_NAMES = ("vid", "exchange", "account", "acct")
+_TW = ("CAPITAL", "PRESIDENT", "SINOPAC")
+
+
+def _tw_constant(node):
+    if isinstance(node, (ast.Tuple, ast.Set, ast.List)):
+        return any(map(_tw_constant, node.elts))
+    return ((isinstance(node, ast.Attribute) and node.attr in _TW)
+            or (isinstance(node, ast.Name) and node.id.lstrip("_").removesuffix("_ID") in _TW)
+            or (isinstance(node, ast.Constant) and node.value in ("capital", "president", "sinopac")))
 
 
 BARE_TABLES = ("_HAND_WIRED", "_CLAIMS", "_PENDING_SENT_PATHS", "_dormant_venues")
@@ -121,6 +139,11 @@ SNIPPETS = [
     ('venue_traits.has(venue_of(a), "perp")\n', 0),
     ('venue_traits.get("capital", "label")\n', 0),
     ('os.path.isfile(f"lib/account_{vid}.py")\n', 1),
+    ('importlib.import_module(f"lib.{vid}_vault")\n', 1),
+    ('importlib.import_module(f"lib.{venue_of(vid)}_vault")\n', 0),
+    ('x = vid == venue_traits.CAPITAL\n', 1),
+    ('x = exchange in (venue_traits.CAPITAL, _SINOPAC_ID)\n', 1),
+    ('x = venue_of(vid) == _SINOPAC\n', 0),
 ]
 for src, want in SNIPPETS:
     check(len(lookups(src)) == want, f"scanner: {src.strip()} → {want}", lookups(src))

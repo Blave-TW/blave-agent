@@ -439,7 +439,6 @@ check(r.get("share") == [{"book_cap": 2.0}, 2.0],
       "not the legacy one (3)", r.get("share"))
 
 # ── audit B R-P2-2 / R3-P2: a second machine-wide press writes nothing; accounts already closing are not_run ──
-import fcntl  # noqa: E402
 ws = make_ws("busy")
 env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
 # manager/flatten.py itself is run here, with the real exchange libs: their HTTPS goes to a closed local port
@@ -452,9 +451,21 @@ def hold(*rels):
     for rel in rels:
         os.makedirs(os.path.dirname(os.path.join(ws, rel)), exist_ok=True)
         fh = open(os.path.join(ws, rel), "a+")
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.name == "nt":   # as manager/flatten._singleflight takes it
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         out.append(fh)
     return out
+
+
+def readable(path, yes):
+    if os.name == "nt":   # chmod 0 only makes it read-only there: Everyone is denied reading it
+        subprocess.run(["icacls", path, *(["/remove:d", "*S-1-1-0"] if yes else ["/deny", "*S-1-1-0:(RD)"])], check=True, capture_output=True)
+    else:
+        os.chmod(path, 0o600 if yes else 0)
 
 
 def press():
@@ -484,9 +495,9 @@ for fh in held:
 # nothing read as an account (.env unreadable): nothing was closed, and the record says so (audit ma-ui-026 九-3)
 ws = make_ws("noenv")
 amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})   # several accounts, known without .env
-os.chmod(os.path.join(ws, ".env"), 0)
+readable(os.path.join(ws, ".env"), False)
 r = press()
-os.chmod(os.path.join(ws, ".env"), 0o600)
+readable(os.path.join(ws, ".env"), True)
 rec, errs = (read(ws, rel) if os.path.exists(os.path.join(ws, rel)) else None
              for rel in ("state/last_flatten.json", "manager/order_errors.json"))
 check(r.returncode == 1 and rec and rec.get("ok") is False and rec.get("done_at") and rec.get("msg") and rec.get("close_id") == "now"
@@ -698,7 +709,7 @@ check(isinstance(ack, dict) and not (stale["calls"] or fresh["calls"] or flat["c
 # old lib): a stand-in made from today's files would carry today's allocations handling, the very thing ⑪ checks
 # the old one lacks. A copy without that history (a shallow clone, an export) says SKIP for ⑪ instead of failing.
 OLD_REF = "2a6a2c70"
-have = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{OLD_REF}^{{commit}}"], capture_output=True).returncode == 0
+have = bool(shutil.which("git")) and subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{OLD_REF}^{{commit}}"], capture_output=True).returncode == 0
 if not have:
     print(f"SKIP ⑪ the lib from before accounts: commit {OLD_REF} is not in this copy's history")
 else:

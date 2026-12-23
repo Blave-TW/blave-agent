@@ -8,6 +8,24 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **綁兩家、沒新增帳戶的機器,整台平倉台灣券商排最後(workspace `manager/flatten.py` `_venues`)**:同一個行程照順序平,原本照字母,群益會排在 Hyperliquid、OKX 前面,登入或等回報慢就拖住後面。測試 `tests/check_flatten_killed_mid_order.py` ⑭。
+- **平倉送出後、記帳前被停掉的單,下一次先查清楚再動(稽核 ma-ui-026-2026-12-22 十六 P2-1,真錢;workspace `manager/flatten.py`、`lib/`)**:整台平倉停掉超時那家時單可能剛成交,帳本還寫著有,再按一次會賣到用戶自己的部位。現在每張平倉單送出前一刻(`guard.audit("order_attempt")`)先寫進 `state/order_unconfirmed.json`(`sending: true`),記完帳才拿掉(Hyperliquid 自動重送時跟著換成新單號);留下來的,下一次平倉與對帳都先拿單號去問交易所。現貨、群益、統一、永豐查不到單號,那個標的留著等用戶看過部位。沒有編號的帳戶不再查、不再扣住別家的那筆(`portfolio._settle_parked`);新增的帳戶結果不明的平倉單也會扣住(原本交易所名對不上帳戶 id,再按會重送)。`portfolio_reporter._order_unconfirmed` 60 秒內的 `sending` 不報。測試 `tests/check_flatten_killed_mid_order.py`。
+- **平倉單還沒有結果的標的,帳本不歸零(稽核 fix-028-close-followups-2026-12-23 P1-1,真錢;workspace `manager/flatten.py`、`lib/portfolio.py`)**:整台平倉那條已在 1.1.204;這裡補上別的地方(沖銷、`close_symbol`)把帳本歸零之後才查到更早送的平倉單,也不再扣(`portfolio._zeroed_since`)。測試 `tests/check_flatten_killed_mid_order.py` ①⑨。
+- **群益、統一、永豐也一樣(同稽核 R-1,真錢;workspace `manager/flatten.py` `_close_unclaimed`)**:它們沒收到回報的平倉單停在自己的 `state/*_pending_sent.json`,原本整台平倉沒看就歸零,認領後帳本變反向,策略要放空時不會送。現在認領得到的那筆還在,那個標的就不歸零;停放檔讀不到也不歸零。只扣得掉一部分的、開倉單照舊歸零。測試 `tests/check_flatten_tw_parked_book.py`。
+- **還有結果不明的平倉單時,台灣券商的帳本不改成帳戶的口數(同稽核複審第 3 題,真錢;`lib/portfolio.hand_wired_reduce_cap`)**:原本先改成帳戶的口數,之後查到那筆又扣一次,下一輪多買。測試 `tests/check_tw_reduce_cap_parked.py`。
+- **加開的群益、統一、永豐帳戶,整台平倉平得掉(真錢;workspace `manager/flatten.py`、`manager/reconciler.py`)**:原本照帳戶編號找 `lib.capital__a3_vault`,找不到就當成部位還沒讀到,一張都不送、只寫一列要用戶自己平。現在照交易所查;群益、永豐沒回報的平倉也照記,群益再按不重送;沒有策略持有的帳本列,登入停住時對帳不送單。測試 `tests/check_flatten_tw_added_account.py`,寫死的比對由 `tests/check_account_venue_split.py` 掃。
+- **統一:策略的平倉沒回報、按平倉平掉之後,帳本不變反向(真錢;`manager/flatten.py` `_president_park_close`)**:平倉的成交跟群益、永豐一樣更新停放紀錄,認領不會把它當成停放那筆再扣一次;平倉自己沒回報的也停放、等認領。測試 `tests/check_flatten_tw_parked_book.py`。
+- **永豐開盤前按過平倉、結果還不知道,開盤前再按不送第二張(稽核 fix-028-close-followups-2026-12-23,真錢;workspace `manager/flatten.py` `_sinopac_close_queued`)**:第一張可能排到開盤才成交,第二張永豐收不收不知道,最壞變反向。等到開盤加 20 秒,那筆照原本的對帳認領;沒送到的開盤後再按就平。盤中照舊。測試 `tests/check_flatten_sinopac_preopen.py`。
+- **統一開盤前也擋;永豐盤中等對帳讀過一次(同稽核,真錢;workspace `manager/flatten.py`、`manager/reconciler.py`)**:統一開盤前的平倉還沒結果,再按不送第二張,盤中不等。永豐盤中那筆還沒結果時,等對帳在它之後讀到帳戶沒變(停放列的 `unmoved_at`)就放行,最多等 1 分鐘。測試同檔。
+- **台灣券商平倉沒結果的那幾列換成設計師的句子(spec close-preopen-copy-2026-12-23 §4;`manager/flatten.py` `_held_row`、`_no_report_row`)**:第一次按是新的 `kind: close_unconfirmed`,`reason` 分 `wait_open`(開盤前,帶 `open`、`until`、`accepted`)與 `no_report`(盤中);再按是 `manual_close_required`,`queued` 開盤前多帶 `open`,永豐盤中用 `snapshot_lag`。`open`、`until` 是整分鐘、照校正過的鐘,`until` 進到下一分鐘。**api、網頁、電腦版要先認得,不認得的會當成「交易所拒單」發 P1。** 測試同檔。
+- **平倉沒做成多分三種(同稽核 P3-1,spec close-preopen-copy-2026-12-23 E、F、G;`manager/flatten.py` `_held_row`、`_no_fill_row`)**:都是 `kind: manual_close_required`。`ended`＝開盤前又按、前一筆券商已回報結束沒成交(永豐、統一);`no_record`＝開盤前按、停放檔讀不到(三家,群益原本說「上一筆還在等回報」);`no_fill`＝按下去券商馬上回報沒成交、0 口(永豐、統一)。開盤前的都帶 `open`、`until`,盤中的 `no_fill` 不帶。統一只有 0002 算結束,0001 照「還沒回報」。**api、網頁、電腦版、App 要先認得。** 測試同檔。
+- **兩張平倉都沒回報、只成交最後一張,帳本不再留口數、也不停住(同稽核 P2-1,真錢;`manager/reconciler.py` `_claimed_part`、`manager/flatten.py` `_close_unclaimed`)**:以前只認「帳戶動的口數等於兩張合計」,第三次讀數就停住,啟動後帳本一直寫著已經沒有的部位。現在第三次讀數時也認「剛好等於最後一張、而且那個月份歸零」,照帳戶記帳;還有剩(可能是用戶自己的部位,分不出平掉的是誰的)照舊停住並通知;群益、統一、永豐同一條。測試 `tests/check_flatten_tw_parked_book.py`。
+- **整台平倉停掉逾時的那一家,只停那一支、照行程在不在判斷(win-test-7 實測;`manager/flatten.py` `_end_turn`)**:Windows 停掉 venv 啟動器,真正平倉的那支會一起停,它自己不再開別的行程,不必 `taskkill /T`(全停了也可能回 255、128)。停不掉時最多等 10 秒,那一列寫明「could not be stopped」,以前會一直等。有編號的帳戶照平;沒編號的共用一把鎖,停不掉的那支結束前,下一家不送單、部位留著、寫一列。測試 `tests/check_flatten_killed_mid_order.py`;`tests/check_multi_account_replay.py` 改成 Windows 也能跑。
+- **拿掉平倉標記時檔案正被讀,重試再刪(同稽核 P2-1,Windows;`lib/unconfirmed.py`)**:平倉結束前再試一次;還刪不掉、那筆已記帳的,不報成結果不明,下一輪對帳自己拿掉。測試同檔 ⑦。
+- **整台平倉輪到時間的帳戶:送完手上那筆才停,連同它的子行程一起停(workspace `manager/flatten.py`、`lib/guard.py`)**:Windows 的 venv `python.exe` 是啟動器,`kill()` 只停到它,真正平倉的子行程會繼續送單、握著鎖,下一家就平不到。現在時間一到那個帳戶不再送新單,已送出的最多等 60 秒把結果記好帳,再用 `lib/collect._kill_tree` 停整棵。測試同檔 ⑬(啟動器用 sh 與假 taskkill 模擬,Windows 上沒跑過)。
+- **電腦版兩個以上 Hyperliquid 帳戶,整台平倉每個都平(同稽核 P1-1)**:金鑰那一行由整台那支先讀完,再從 stdin 給每個帳戶的子程序,Hyperliquid 只給那個帳戶自己的;不進參數、環境變數、檔案與 log。原本共用一條 stdin,只有一個拿得到。測試同檔 ⑩。
+- **整台平倉的小修(同稽核 P3-1、P3-2、P3-3、P3-5)**:沒用掉的一次性通行結束時刪掉;過了總時限不再起下一家;下一家正要起來時按〔啟動下單〕就不平、不再暫停它;`agent_turn.parallel_rule` 多帳戶平倉的時間給 660000 ms。測試同檔 ⑪。
+
 ## 1.1.204 — 2026-12-23
 
 - **Type A 對單純持有改比 Sharpe(Wei 12-23)**:跟基準比的那句不算在「挑 3–4 個數字」內;首開那輪的提示寫明單一標的看 Sharpe。句型與「輸」的定義在 workspace `references/lib.md`,聊天圖標題在 `lib/runner.py`,跟同一版 workspace 一起出。

@@ -270,6 +270,22 @@ def _close_all_pass_path():
     return f"state/accounts/{account}/close_all_pass.json" if several else CLOSE_ALL_PASS_PATH
 
 
+_relayed = {}   # {account: the ts of the pass this process wrote it}
+
+
+def revoke_relayed_passes():
+    """End of manager/flatten.py's machine-wide run: a pass it handed out and no flatten took (that account's lock was
+    held throughout) goes, so nothing uses it later. One the user's own press wrote since is not ours: left."""
+    for account, ts in list(_relayed.items()):
+        path = f"state/accounts/{account}/close_all_pass.json"
+        try:
+            if load_json(path).get("ts") == ts:
+                os.remove(path)
+        except (OSError, ValueError, AttributeError):
+            pass
+        del _relayed[account]
+
+
 def relay_close_all_pass(account_ids):
     """manager/flatten.py's machine-wide run, after its claim_close_all_pass(): one pass per account, right
     before that account's flatten starts. Returns the ids written; none without a claimed machine pass in this process."""
@@ -283,9 +299,11 @@ def relay_close_all_pass(account_ids):
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             tmp = f"{path}.{os.getpid()}.tmp"
+            ts = time.time()
             with open(tmp, "w") as f:
-                json.dump({"ts": time.time()}, f)
+                json.dump({"ts": ts}, f)
             atomic_replace(tmp, path)
+            _relayed[account] = ts
             done.append(account)
         except OSError as e:
             logging.error(f"guard: close-all pass for {account} not written: {e}")
@@ -997,9 +1015,28 @@ def _unmark_money_process(path):
         pass
 
 
+_on_order_attempt = None
+
+
+def on_order_attempt(fn):
+    """manager/flatten.py: `fn(fields)` runs at every "order_attempt" — the last thing each order lib does before
+    the request leaves, its client order id in `fields` — and at "hl_resend": the same order again under a new id,
+    the first proven not to have landed. A Halted it raises stops the order; anything else is only logged. None
+    takes it off."""
+    global _on_order_attempt
+    _on_order_attempt = fn
+
+
 def audit(event, **fields):
     """Append one JSON line to state/audit.jsonl. NEVER raises (see module
-    docstring); returns True if the line was written."""
+    docstring), but for on_order_attempt's own stop; returns True if the line was written."""
+    if event in ("order_attempt", "hl_resend") and _on_order_attempt is not None:
+        try:
+            _on_order_attempt(fields)
+        except Halted:
+            raise
+        except Exception as e:
+            logging.error(f"guard: the mark of an order being sent was not written: {e}")
     try:
         os.makedirs(os.path.dirname(AUDIT_PATH), exist_ok=True)
         record = {"ts": _now(), "event": event, **fields}

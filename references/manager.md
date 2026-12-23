@@ -777,8 +777,10 @@ close everything.
 (including sub-minimum dust left behind — still "as flat as it gets") and
 calls `lib.portfolio.zero_ledger_symbols(closed_symbols)` once at the end,
 resetting exactly those symbols' ledger baseline to flat, timestamped now.
-A symbol with a close of unknown outcome (`lib/unconfirmed`) keeps its row until
-that outcome is known.
+A symbol with a close of unknown outcome (`lib/unconfirmed`, or a TW broker's
+`state/*_pending_sent.json`) keeps its row until
+that outcome is known; a close sent before a symbol's row was zeroed is never
+booked on top of the zero.
 Every other symbol's seed and accumulated history is untouched — this is a
 per-symbol operation (`manager/ledger_seed.json` stores a `{'size', 'qty',
 'ts'}` row per symbol — `size` is the USD cost, the name predates `qty` — not

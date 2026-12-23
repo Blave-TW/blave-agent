@@ -490,6 +490,7 @@ def _send(sess, send_fn, fields):
     """Common send path: ncode check, audit, return the 13-digit seq_no."""
     guard.check_restart_stop(fields["intent"], fields)  # backstop; the place_* check first
     guard.check_hand_wired_account("capital", fields["intent"], fields)
+    guard.audit("order_attempt", **fields)
     msg, ncode = send_fn()
     if ncode != 0:
         err = sess.center.SKCenterLib_GetReturnCodeMessage(ncode)

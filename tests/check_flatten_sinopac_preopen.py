@@ -1,0 +1,336 @@
+"""「暫停並關閉部位」 pressed again before the open: a 永豐 or 統一 close that has not reported may be queued to the open, so a
+second one is not sent beside it; after the open the reconciler's claim settles it, and one that never got there can be
+closed. In session 永豐 waits for the reconciler's next read of the account, 統一 for nothing, and 群益 is as it was.
+
+The real manager/flatten.py, lib/portfolio, lib/<broker>_vault and reconciler; only lib/account_<broker>.py,
+lib/order_<broker>.py and the session clock are fakes, on an account holding 5 lots. Self-contained, no network."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BROKERS = {"capital": ("TM2611", "TM2611", "capital_api_key=1\ncapital_password=2\n"),
+           "sinopac": ("TMF", "TMFK6", "sinopac_api_key=1\nsinopac_secret_key=2\n"),
+           "president": ("TMF", "TMFK6", "president_account=1\npresident_password=2\n")}
+ACCOUNT = '''
+import json, time
+def get_positions(env, book_months=None):
+    n = json.load(open("sim.json"))["size"]
+    return [{{"symbol": "{symbol}", "side": "long", "size": n, "mark_price": 100.0}}] if n else []
+def get_account_id(env):
+    return "1"
+def get_query_started_at():
+    return time.time() + 100
+def snapshot_caught_up():
+    return True, 0.0, 0.0
+'''
+ORDER = '''
+import json, re
+CAPITAL_FUT_RE = re.compile(r"^(MTX|TX|TM)(\\d{{2}})(0[1-9]|1[0-2])$")
+ROOTS = FUT_ROOTS = ("TXF", "MXF", "TMF")
+class SessionClosed(RuntimeError):
+    pass
+class EntryDeferred(RuntimeError):
+    pass
+SnapshotNotSettled = OrderNotConfirmed = EntryDeferred
+def last_order_at(productid=None):
+    return 0.0
+def snapshot_caught_up(productid=None):
+    return True, 0.0, 0.0
+def format_qty(env, symbol, qty, price=None):
+    return str(qty)
+def _close(qty):
+    """mode: None = filled and reported (before the open: taken, no report, queued); nosend = no report, never got there;
+    cancelled = no fill, and the broker said so; reduced = 統一 0001, not an end; unknown = it never answered."""
+    st = json.load(open("sim.json"))
+    st["sent"] += 1
+    if st["mode"] is None and st["shut"]:
+        st["queue"].append(float(qty))
+    elif st["mode"] is None:
+        st["size"] -= float(qty)
+    json.dump(st, open("sim.json", "w"))
+    try:
+        from lib.{venue}_vault import mark_order_sent
+        mark_order_sent()
+    except ImportError:   # 統一 keeps its marker in the order lib
+        pass
+    if st["mode"] is None and not st["shut"]:
+        return float(qty), "filled", "Filled"
+    if st["mode"] == "unknown":
+        return 0.0, "unknown", None
+    return 0.0, "sent", {{"cancelled": "Cancelled", "reduced": "Reduced"}}.get(st["mode"], "Submitted")
+def close_position_partial(env, symbol, direction, qty, client_order_id=None, book_months=None):
+    got, status, broker = _close(qty)
+    return {{"executed_qty": got, "avg_price": 100.0, "status": status, "broker_status": broker, "statuscode": {{"Submitted": "0000", "Cancelled": "0002", "Reduced": "0001"}}.get(broker), "resolved_symbol": "{contract}"}}
+'''
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE")}
+base = tempfile.mkdtemp(prefix="flat-sj-preopen-", dir=os.environ.get("SCRATCHPAD") or None)
+ENV.update(BLAVE_AGENT_HOME=base, BLAVECLAW_HOME=base, BLAVE_CLOCK_PROBE="0", https_proxy="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9")
+fails = 0
+
+
+def check(ok, msg, detail=None):
+    global fails
+    print(("ok   " if ok else "FAIL ") + msg + ("" if ok else f"  {str(detail)[-700:]}"))
+    fails += 0 if ok else 1
+
+
+def put(ws, rel, doc):
+    os.makedirs(os.path.dirname(os.path.join(ws, rel)), exist_ok=True)
+    with open(os.path.join(ws, rel), "w") as f:
+        json.dump(doc, f)
+
+
+def get(ws, rel):
+    try:
+        with open(os.path.join(ws, rel)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def world(venue, mode, shut):
+    symbol, contract, env = BROKERS[venue]
+    ws = tempfile.mkdtemp(dir=base)
+    for d in ("manager", "state"):
+        os.makedirs(os.path.join(ws, d))
+    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(os.path.join(ROOT, "manager", "reconciler.py"), os.path.join(ws, "manager"))
+    for kind, text in (("account", ACCOUNT), ("order", ORDER)):
+        with open(os.path.join(ws, "lib", f"{kind}_{venue}.py"), "w") as f:
+            f.write(text.format(symbol=symbol, contract=contract, venue=venue))
+    with open(os.path.join(ws, "lib", "tw_clock.py"), "a", encoding="utf-8") as f:   # the hour is the case's, not this machine's
+        f.write("\n\ndef queued_until(now=None):\n    import json\n"
+                "    return time.time() + 600 if json.load(open('sim.json'))['shut'] else None\n")
+    with open(os.path.join(ROOT, "manager", "flatten.py"), encoding="utf-8") as f:
+        src = f.read()
+    # 群益 closes only from a Windows logon, this machine passes for one; the park baseline is the fake's position
+    for a, b in (("def _capital_order_identity_ok():\n", "def _capital_order_identity_ok():\n    return True\n"),
+                 ('\nif __name__ == "__main__":', "\n_real_reconciler = _reconciler\ndef _reconciler():\n    r = _real_reconciler()\n"
+                  f"    r._president_nets = r._capital_nets = r._sinopac_nets = lambda root=None: {{{contract!r}: float(json.load(open('sim.json'))['size'])}}\n"
+                  "    return r\n\nif __name__ == \"__main__\":")):
+        assert src.count(a) == 1, a
+        src = src.replace(a, b)
+    with open(os.path.join(ws, "manager", "flatten.py"), "w", encoding="utf-8") as f:
+        f.write(src)
+    with open(os.path.join(ws, ".env"), "w") as f:
+        f.write("blave_api_key=x\n" + env)
+    put(ws, "state/sinopac_futures_enabled.json", {"at": 1})
+    put(ws, "manager/credentials.ui.json", {"ids": [venue]})
+    put(ws, "manager/portfolio_config.json", {"self_ledger": True, "exchanges": {}})
+    put(ws, "manager/ledger_seed.json", {"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {
+        f"{venue}|TMF": {"size": 5.0, "qty": 5.0, "venue": venue, "symbol": "TMF", "ts": "2026-11-01T00:00:00"}}})
+    put(ws, "sim.json", {"size": 5.0, "sent": 0, "mode": mode, "shut": shut, "queue": []})
+    return ws
+
+
+NETS = """
+import json, sys, time
+sys.path[:0] = ['.', 'manager']
+import reconciler as r, lib.portfolio as p
+def nets(root=None):
+    n = json.load(open('sim.json'))['size']
+    return {%r: float(n)} if n else {}
+r._president_nets = r._capital_nets = r._sinopac_nets = nets
+"""
+
+
+def opened(ws, venue):
+    """The open and 20 seconds more: what was queued has filled, the parked legs are that much older."""
+    st = get(ws, "sim.json")
+    put(ws, "sim.json", {**st, "size": st["size"] - sum(st["queue"]), "queue": [], "mode": None, "shut": False})
+    path = f"state/{venue}_pending_sent.json"
+    rows = get(ws, path) or {}
+    for row in rows.values():
+        for leg in row["legs"]:
+            leg["at"] -= 1300
+            if leg.get("queued_until"):
+                leg["queued_until"] -= 1300
+    put(ws, path, rows)
+    last = get(ws, 'state/last_flatten.json') or {}   # 群益's own hold is carried there
+    put(ws, 'state/last_flatten.json', {**last, "capital_hold_until": {k: v - 1300 for k, v in (last.get("capital_hold_until") or {}).items()}})
+
+
+def claim(ws, venue):
+    """The reconciler's claim on a read after the open: [account, orders sent, the bot's book, rows still parked]."""
+    r = run(ws, ["-c", NETS % BROKERS[venue][1] + f"r._{venue}_claim_pending(time.time() + 1)\n"
+                 "st = json.load(open('sim.json'))\n"
+                 f"print(json.dumps([st['size'], st['sent'], {{k: v['qty'] for k, v in p.ledger_positions({venue!r}).items() if v.get('qty')}}, "
+                 f"sorted(json.load(open('state/{venue}_pending_sent.json')))]))"])
+    return json.loads(r.stdout.splitlines()[-1]) if r.returncode == 0 else r.stderr[-600:]
+
+
+def run(ws, argv):
+    return subprocess.run([sys.executable, *argv], cwd=ws, capture_output=True, text=True, timeout=150, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws})
+
+
+def press(ws, n):
+    return run(ws, ["manager/flatten.py", "--close-id", f"c{n}"])
+
+
+def sent(ws):
+    return get(ws, "sim.json")["sent"]
+
+
+def said(ws, kind, reason, text, **want):
+    """The newest row: its kind, reason, sentence, and the open / until it was given (None: absent)."""
+    row = (get(ws, "manager/order_errors.json") or [{}])[-1]
+    hm = lambda t: time.strftime("%H:%M", time.gmtime(t + 8 * 3600))
+    full = "close-all: " + text.format(open=hm(row.get("open") or 0), at=hm(row.get("until") or 0))
+    ok = (row.get("kind"), row.get("reason"), row.get("error"), row.get("symbols")) == (kind, reason, full, "TMF")
+    for k in ("open", "until", "accepted"):
+        ok = ok and (row.get(k) is None if want.get(k) is None else want[k](row.get(k)))
+    return ok, row
+
+
+def soon(lo, hi):
+    """A whole minute between lo and hi seconds from now."""
+    return lambda t: isinstance(t, int) and t % 60 == 0 and lo <= t - time.time() <= hi
+
+
+OPEN = {"open": soon(530, 610)}   # the fake open is 10 minutes off, shown to the minute it falls in
+NAME = {"capital": "群益", "sinopac": "永豐", "president": "統一"}
+
+
+def first(ws, venue, accepted):
+    head = "{b}已收到平倉單，{{open}} 開盤後才知道有沒有成交。" if accepted else "平倉單已送出，{{open}} 開盤後才知道{b}有沒有成交。"
+    ok, row = said(ws, "close_unconfirmed", "wait_open", head.format(b=NAME[venue]) + "{at} 前不要再按，也不要自己平倉。", **OPEN,
+                   until=AT[venue], accepted=lambda x: x is accepted)
+    return ok, f"{venue}:開盤前第一次,{'券商收下' if accepted else '券商沒回覆'}:開盤時間與可以再按的時間", row
+
+
+AT = {"capital": soon(950, 1025), "sinopac": soon(610, 685), "president": soon(610, 685)}   # 群益: 16 minutes from the send is the later
+for venue in BROKERS:
+    ws = world(venue, None, True)
+    press(ws, 1)
+    check(*first(ws, venue, True))
+    r = press(ws, 2)
+    n = sent(ws)
+    check(*[(ok, f"{venue}:第二次說沒有再送、在等開盤、幾點後再按", row) for ok, row in [said(
+        ws, "manual_close_required", "queued", f"這次沒有再送：{NAME[venue]}上一筆平倉還在等開盤。{{at}} 後部位還在，再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])]][0])
+    opened(ws, venue)
+    got = claim(ws, venue)
+    check(n == 1 and r.returncode == 1 and got == [0.0, 1, {}, []], f"{venue}:開盤前按兩次,只送一張;開盤後部位 0、帳本 0", (n, r.returncode, got))
+
+    ws = world(venue, "nosend", True)
+    press(ws, 1)
+    press(ws, 2)
+    n = sent(ws)
+    opened(ws, venue)
+    r = press(ws, 3)
+    got = claim(ws, venue)
+    check(n == 1 and r.returncode == 0 and got == [0.0, 2, {}, []], f"{venue}:第一張其實沒送到,開盤後再按平得掉、帳本 0", (n, r.returncode, got, get(ws, "manager/order_errors.json")))
+
+    ws = world(venue, None, False)
+    r = press(ws, 1)
+    check(r.returncode == 0 and get(ws, "sim.json")["size"] == 0 and sent(ws) == 1 and not get(ws, f"state/{venue}_pending_sent.json"),
+          f"{venue}:盤中平倉照舊", (r.returncode, get(ws, "sim.json")))
+
+ws = world("president", "nosend", False)
+press(ws, 1)
+ok, row = said(ws, "close_unconfirmed", "no_report", "統一還沒回報平倉有沒有成交。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。")
+check(ok, "president:盤中沒回報:一分鐘後再按", row)
+put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
+r = press(ws, 2)
+check(r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0, "president:盤中沒回報,再按照送", (r.returncode, get(ws, "sim.json")))
+
+# 永豐 in session: held until the reconciler has read the account after the send
+for read in (True, False):
+    ws = world("sinopac", "nosend", False)
+    press(ws, 1)
+    ok, row = said(ws, "close_unconfirmed", "no_report", "永豐還沒回報平倉有沒有成交。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。")
+    check(ok, "sinopac:盤中沒回報:一分鐘後再按", row)
+    put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
+    r = press(ws, 2)
+    ok, row = said(ws, "manual_close_required", "snapshot_lag", "沒替永豐平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。")
+    check(ok and r.returncode == 1 and sent(ws) == 1, "sinopac:盤中沒回報,馬上再按先不送", (r.returncode, get(ws, "sim.json"), row))
+    if read:
+        got = claim(ws, "sinopac")
+        check(got == [5.0, 1, {"TMF": 5.0}, ["TMF"]], "sinopac:對帳讀過、部位沒變,那筆還停著", got)
+    else:   # no reconciler: only the time passes
+        rows = get(ws, "state/sinopac_pending_sent.json")
+        rows["TMF"]["legs"][0]["at"] -= 61
+        put(ws, "state/sinopac_pending_sent.json", rows)
+    r = press(ws, 3)
+    check(r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0,
+          f"sinopac:{'對帳讀過、部位沒變' if read else '沒有對帳在跑,滿 1 分鐘'},再按就平", (r.returncode, get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
+
+ws = world("sinopac", "nosend", False)   # a second unreported close: the read before it says nothing about it
+press(ws, 1)
+claim(ws, "sinopac")
+time.sleep(1.1)
+press(ws, 2)
+press(ws, 3)
+check(sent(ws) == 2, "sinopac:第二張也沒回報,要等它之後的那次讀數", get(ws, "sim.json"))
+
+ws = world("capital", "nosend", False)
+press(ws, 1)
+ok, row = said(ws, "close_unconfirmed", "no_report", "群益還沒回報平倉有沒有成交。{at} 後再按「暫停並關閉部位」，或到券商看過委託再平。", until=soon(950, 1025))
+check(ok, "capital:盤中沒回報:幾點後再按", row)
+press(ws, 2)
+ok, row = said(ws, "manual_close_required", "queued", "群益上一筆平倉還在等回報，{at} 後再按，或到群益下單軟體看過委託再平。", until=soon(950, 1025))
+check(ok and sent(ws) == 1, "capital:盤中再按,照舊那句", (get(ws, "sim.json"), row))
+
+for venue in ("sinopac", "president"):   # the broker never answered: the same wait, the sentence does not say it has the order
+    ws = world(venue, "unknown", True)
+    press(ws, 1)
+    check(*first(ws, venue, False))
+    press(ws, 2)
+    check(sent(ws) == 1, f"{venue}:開盤前沒收到回覆的那張也扣住第二張", get(ws, "sim.json"))
+
+ws = world("sinopac", None, True)   # this machine's clock is 4 minutes fast: the times told are the real ones
+with open(os.path.join(ws, "lib", "tw_clock.py"), "a", encoding="utf-8") as f:
+    f.write("\n\ndef skew(now=None):\n    return 240\n")
+press(ws, 1)
+row = get(ws, "manager/order_errors.json")[-1]
+check(soon(290, 370)(row.get("open")) and soon(370, 445)(row.get("until")), "sinopac:電腦的鐘快 4 分鐘,列上寫的是實際時間", row)
+
+for venue in ("sinopac", "president"):
+    ws = world(venue, "cancelled", True)
+    press(ws, 1)
+    plain, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。{{at}} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])
+    check(plain, f"{venue}:開盤前第一次按、券商馬上回報沒有成交:說沒成交、幾點後再按", row)
+    put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
+    press(ws, 2)
+    n = sent(ws)
+    ok, row = said(ws, "manual_close_required", "ended", f"這次沒有再送：{NAME[venue]}上一筆平倉沒有成交，部位還在。{{at}} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])
+    check(ok, f"{venue}:…再按時說上一筆沒有成交、幾點後再按", row)
+    opened(ws, venue)
+    press(ws, 3)
+    got = claim(ws, venue)
+    check(plain and n == 1 and got == [0.0, 2, {}, []], f"{venue}:開盤前那張券商回刪單,一樣等到開盤再送(停放的那列開盤前不會清掉),帳本 0", (plain, n, got))
+
+for venue in ("sinopac", "president"):
+    ws = world(venue, "cancelled", False)
+    press(ws, 1)
+    ok, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。再按一次「暫停並關閉部位」，或到券商平倉。")
+    put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
+    r = press(ws, 2)
+    check(ok and r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0, f"{venue}:盤中券商馬上回報沒有成交:說沒成交、再按就送", (row, r.returncode, get(ws, "sim.json")))
+
+ws = world("president", "reduced", True)   # 0001: the broker has not said it is over
+press(ws, 1)
+check(*first(ws, "president", True))
+
+for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("president", True, 0), ("president", False, 1), ("capital", True, 0), ("capital", False, 0)):
+    ws = world(venue, None, shut)
+    with open(os.path.join(ws, f"state/{venue}_pending_sent.json"), "w") as f:
+        f.write("{")
+    press(ws, 1)
+    check(sent(ws) == want, f"{venue}:停放檔讀不到,{'開盤前先不送' if shut else '盤中照送' if want else '盤中照舊不送'}", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
+    if shut:
+        ok, row = said(ws, "manual_close_required", "no_record", f"沒替{NAME[venue]}平倉：讀不到先前的下單紀錄。先不要自己平倉，{{at}} 後再按一次「暫停並關閉部位」。",
+                       **OPEN, until=soon(610, 685))
+        check(ok, f"{venue}:…說紀錄讀不到、幾點後再按,不說上一筆在等", row)
+    elif venue == "capital":
+        ok, row = said(ws, "manual_close_required", "queued", "群益上一筆平倉還在等回報，過幾分鐘再按，或到群益下單軟體看過委託再平。")
+        check(ok, "capital:…盤中讀不到,照舊那句", row)
+
+shutil.rmtree(base, True)
+print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
+sys.exit(1 if fails else 0)

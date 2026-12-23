@@ -173,6 +173,13 @@ if os.environ.get("BLAVE_ACCOUNT") and _several_here():
 CAPITAL_PENDING_PATH = "state/capital_pending_sent.json"
 CAPITAL_QUEUED_HOLD_S = 16 * 60
 CAPITAL_SETTLE_S = 20   # = lib/capital_vault.ORDER_SETTLE_S
+SINOPAC_PENDING_PATH = "state/sinopac_pending_sent.json"   # = manager/reconciler.SINOPAC_PENDING_PATH
+SINOPAC_SETTLE_S = 20   # = lib/sinopac_vault.ORDER_SETTLE_S
+# the reconciler is kicked when a flatten ends and reads the account ORDER_SETTLE_S after the send: this ends the wait without
+# one, and is what the row's 「一分鐘後再按」 rests on
+SINOPAC_READ_WAIT_S = 60
+PRESIDENT_PENDING_PATH = "state/president_pending_sent.json"   # = manager/reconciler.PENDING_SENT_PATH
+PRESIDENT_SETTLE_S = 20   # = lib/president_vault.ORDER_SETTLE_S
 # 群益 closes 群益 took without a fill report: key -> until when another close must not go out —
 # CAPITAL_QUEUED_HOLD_S after the send, or past the next open plus settle when it went out of
 # session (queued to the open, as the reconciler's queued_until). Carried in LAST_PATH
@@ -342,18 +349,47 @@ def _capital_hold_until(sent_at):
     return max(until, float(queued) + CAPITAL_SETTLE_S) if queued else until
 
 
-def _capital_parked():
-    """群益's parked rows, the side file a refused save leaves laid over the park file
+def _park_rows(path):
+    """A TW broker's parked rows, the side file a refused save leaves laid over the park file
     (lib/president_vault.park_rows); a half-updated workspace's lib reads the park file alone."""
     from lib import president_vault
     rows = getattr(president_vault, "park_rows", None)
     if rows is not None:
-        return rows(CAPITAL_PENDING_PATH)
+        return rows(path)
     from lib.winreplace import load_json
     try:
-        return load_json(CAPITAL_PENDING_PATH, encoding="utf-8") or {}
+        return load_json(path, encoding="utf-8") or {}
     except FileNotFoundError:
         return {}
+
+
+def _capital_parked():
+    return _park_rows(CAPITAL_PENDING_PATH)
+
+
+def _close_unclaimed(vid, keys):
+    """The `keys` of a TW broker whose book row a parked close is still to come off: the
+    reconciler's claim books it once the account shows it (book_late_fill), so a row zeroed before
+    that turns into the reverse position. Only a parked order that would leave its contract month
+    flat, all of the row or its last one alone (reconciler._claimed_part) — which is how this run
+    found or left the account; any other row cannot be claimed against it. An unreadable park
+    file: all of them (what it holds is unknown)."""
+    import lib.portfolio as _pf
+    path = getattr(_pf, "_PENDING_SENT_PATHS", {}).get(venue_of(vid))
+    if not path or not keys:
+        return set()
+    waiting = set()
+    try:
+        for k, row in _park_rows(path).items():
+            expected = row.get("months_expected") or {}   # 統一's row is one contract, the others' one root
+            nets = [row["net_expected"]] if "net_expected" in row else expected.values()
+            parts = [row["lots"], *(l["lots"] for l in (row.get("legs") or [])[-1:])]
+            if any(n and abs(float(n) + float(lots)) < 1e-9 for n in nets for lots in parts):
+                waiting.add(row.get("root") or k)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logging.error(f"[{vid}] parked orders unreadable ({type(e).__name__}) — the book is not zeroed")
+        return set(keys)
+    return waiting & set(keys)
 
 
 def _capital_close_queued(key, now=None):
@@ -382,6 +418,181 @@ def _capital_close_queued(key, now=None):
     return (True, until) if until > now else (False, None)
 
 
+def _next_open(now):
+    """The open an order sent `now` may be queued to; None in session or with no clock to ask."""
+    try:
+        from lib import tw_clock
+        return tw_clock.queued_until(now)
+    except Exception:
+        return None
+
+
+def _unreadable_hold(now):
+    """What is parked cannot be read: held only while the market is shut (waiting for the open costs nothing)."""
+    at = _next_open(now)
+    return (True, float(at) + SINOPAC_SETTLE_S, "unreadable") if at else (False, None, None)
+
+
+def _sinopac_close_queued(key, now=None):
+    """(held, until, why, as _close_held): a 永豐 close of `key` that did not fill. Sent before the open it may
+    sit queued: whether 永豐 refuses a second one beside it is not known, so held to that open plus settle, as the
+    reconciler's own gate and _row_queued — a canceled one too: its row stays parked till then, and a second
+    one's fill could not be told from it. Sent in session, outcome not known: held until the reconciler has read the account after it
+    and seen it unmoved (the row's `unmoved_at`), SINOPAC_READ_WAIT_S at most (no reconciler running)."""
+    now = time.time() if now is None else now
+    until, out = 0.0, False
+    try:
+        row = _park_rows(SINOPAC_PENDING_PATH).get(key) or {}
+        for l in row.get("legs") or []:
+            if l.get("intent") != "reduce":
+                continue
+            if l.get("queued_until"):
+                until = max(until, float(l["queued_until"]) + SINOPAC_SETTLE_S)
+                out = out or l.get("status") == "unknown" or bool(l.get("broker_ack"))
+            elif l.get("broker_ack") and float(row.get("unmoved_at") or 0) <= float(l["at"]):
+                until, out = max(until, float(l["at"]) + SINOPAC_READ_WAIT_S), True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return _unreadable_hold(now)
+    return (True, until, None if out else "ended") if until > now else (False, None, None)
+
+
+_PRESIDENT_CANCELED = "0002"   # lib/order_president._CANCELED: the one code that ends an order with no fill; 0001 does not
+
+
+def _outcome_open(result):
+    """The broker took this close and has not said how it ended."""
+    if not isinstance(result, dict) or float(result.get("executed_qty") or 0):
+        return False
+    return result.get("status") == "unknown" or (
+        result.get("status") == "sent" and result.get("broker_status") not in _SJ_FINAL
+        and result.get("statuscode") != _PRESIDENT_CANCELED)
+
+
+def _president_close_queued(key, side, now=None):
+    """(held, until, why, as _close_held): a 統一 order that closes `key`'s `side`, sent before the open and not
+    filled: held to that open plus settle, a canceled one too (_sinopac_close_queued). 統一 refuses a close beyond the lots held
+    (9868) but not one that takes the user's own lots of the month. In session nothing is held."""
+    now = time.time() if now is None else now
+    until, out = 0.0, False
+    try:
+        for row in _park_rows(PRESIDENT_PENDING_PATH).values():
+            for l in (row.get("legs") or []) if row.get("root") == key else []:
+                if l.get("queued_until") and (float(l["lots"]) < 0) == (side == "long"):
+                    until, out = max(until, float(l["queued_until"]) + PRESIDENT_SETTLE_S), out or _outcome_open(l)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return _unreadable_hold(now)
+    return (True, until, None if out else "ended") if until > now else (False, None, None)
+
+
+def _close_held(vid, key, side):
+    """(held, until, why): is an earlier close of `key` still out, so that a second one must not go beside it. why, for a
+    hold with none out: "ended" (the broker said the parked one is over, its row stays till the open) or "unreadable"."""
+    venue = venue_of(vid)
+    if venue == venue_traits.CAPITAL:
+        held, until = _capital_close_queued(key)
+        unread = _unreadable_hold(time.time()) if held and until is None else (False,)
+        return unread if unread[0] else (held, until, None)
+    if venue == _SINOPAC:
+        return _sinopac_close_queued(key)
+    if venue == venue_traits.PRESIDENT:
+        return _president_close_queued(key, side)
+    return False, None, None
+
+
+def _waits_open(until, now):
+    """The open a hold to `until` waits for, or None: in session, or a hold that ends before it."""
+    at = _next_open(now)
+    return at if at and until and until > at else None
+
+
+def _shown(at, now, up=False):
+    """Machine epoch -> the epoch of the minute the user is told, on the real clock; `up` for a time to press
+    again (08:45:20 reads 08:46, or pressing on time would still be held)."""
+    try:
+        from lib import tw_clock
+        at -= tw_clock.skew(now) or 0
+    except Exception:
+        pass
+    return int(-(-at // 60) if up else at // 60) * 60
+
+
+def _hm(at):
+    return datetime.fromtimestamp(at, _TAIPEI).strftime("%H:%M")
+
+
+def _broker(vid):
+    """群益 / 統一 / 永豐, the name the pages use inside a sentence."""
+    return (venue_traits.get(venue_of(vid), "label") or vid).replace("期貨", "")
+
+
+# The rows of a TW close that is out or held back, for the pages and the platform to word by (kind, reason): the sentences are
+# the designer's (close-preopen-copy-2026-12-23 §1), the level of each is decided there, never here.
+#   close_unconfirmed / wait_open       sent before the open: open, until, accepted (False: the broker never answered)
+#   close_unconfirmed / no_report       sent in session: until when it is known
+#   manual_close_required / queued      not sent, one is out: until; with `open` it is waiting for that open
+#   manual_close_required / snapshot_lag  not sent, no read of the account since the one that is out (永豐 in session)
+#   manual_close_required / ended       not sent before the open, the last one is over with no fill: open, until
+#   manual_close_required / no_record   not sent before the open, the park file cannot be read: open, until
+#   manual_close_required / no_fill     sent, and the broker said at once it is over with no fill: open, until before the open
+KIND_UNCONFIRMED = "close_unconfirmed"
+
+
+def _held_row(vid, key, until, why=None):
+    now, broker = time.time(), _broker(vid)
+    extra = {"kind": "manual_close_required", "symbols": key, "reason": "queued"}
+    at = _shown(until, now, up=True) if until else None
+    opening = _waits_open(until, now)
+    if opening and why == "unreadable":
+        return (f"close-all: 沒替{broker}平倉：讀不到先前的下單紀錄。先不要自己平倉，{_hm(at)} 後再按一次「暫停並關閉部位」。",
+                {**extra, "reason": "no_record", "open": _shown(opening, now), "until": at})
+    if opening and why == "ended":
+        return (f"close-all: 這次沒有再送：{broker}上一筆平倉沒有成交，部位還在。{_hm(at)} 後再按一次「暫停並關閉部位」。",
+                {**extra, "reason": "ended", "open": _shown(opening, now), "until": at})
+    if opening:
+        return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 後部位還在，再按一次「暫停並關閉部位」。",
+                {**extra, "open": _shown(opening, now), "until": at})
+    if venue_of(vid) == _SINOPAC:
+        return (f"close-all: 沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。",
+                {**extra, "reason": "snapshot_lag"})
+    label = venue_traits.get(venue_of(vid), "label") or vid
+    return (f"close-all: {label}上一筆平倉還在等回報，{f'{_hm(at)} 後再按' if at else '過幾分鐘再按'}，或到{label}下單軟體看過委託再平。",
+            {**extra, **({"until": at} if at else {})})
+
+
+def _no_report_row(vid, key, side, result):
+    """The row of a close the broker has not reported, asked after it was parked: what it says about pressing
+    again is what _close_held will do. None: before the open with nothing holding a second one back."""
+    now, broker = time.time(), _broker(vid)
+    held, until, _why = _close_held(vid, key, side)
+    at = _shown(until, now, up=True) if held and until else None
+    opening = _waits_open(until, now) if held else None
+    extra = {"kind": KIND_UNCONFIRMED, "symbols": key}
+    if opening:
+        accepted, open_at = result.get("status") == "sent", _shown(opening, now)
+        head = (f"{broker}已收到平倉單，{_hm(open_at)} 開盤後才知道有沒有成交。" if accepted
+                else f"平倉單已送出，{_hm(open_at)} 開盤後才知道{broker}有沒有成交。")
+        return (f"close-all: {head}{_hm(at)} 前不要再按，也不要自己平倉。",
+                {**extra, "reason": "wait_open", "open": open_at, "until": at, "accepted": accepted})
+    if _next_open(now):
+        return None
+    timed = at if venue_of(vid) == venue_traits.CAPITAL else None
+    return (f"close-all: {broker}還沒回報平倉有沒有成交。{f'{_hm(timed)} 後' if timed else '一分鐘後'}再按「暫停並關閉部位」，或到券商看過委託再平。",
+            {**extra, "reason": "no_report", **({"until": timed} if timed else {})})
+
+
+def _no_fill_row(vid, key, side):
+    """The row of a close the broker said is over with nothing filled: before the open, when a second one will be sent."""
+    now, broker = time.time(), _broker(vid)
+    held, until, _why = _close_held(vid, key, side)
+    opening = _waits_open(until, now) if held else None
+    extra = {"kind": "manual_close_required", "symbols": key, "reason": "no_fill"}
+    head = f"close-all: {broker}這筆平倉沒有成交，部位還在。"
+    if not opening:
+        return f"{head}再按一次「暫停並關閉部位」，或到券商平倉。", extra
+    at = _shown(until, now, up=True)
+    return f"{head}{_hm(at)} 後再按一次「暫停並關閉部位」。", {**extra, "open": _shown(opening, now), "until": at}
+
+
 _RECONCILER = None
 # root -> {contract: signed lots} the account holds as far as this run knows: the worker read
 # taken before this run's first 群益 close on the root, moved by this run's fills since (the
@@ -391,8 +602,8 @@ _CAP_BASE = {}
 
 
 def _reconciler():
-    """manager/reconciler, loaded by file path as manager/seed_ledger does — only when a 群益
-    close has to be parked, so no other flatten pays for its import."""
+    """manager/reconciler, loaded by file path as manager/seed_ledger does — only for a 群益,
+    永豐 or 統一 close (its park and baseline), so no other flatten pays for its import."""
     global _RECONCILER
     if _RECONCILER is None:
         from lib import secret_imports  # from source: a planted __pycache__/reconciler.*.pyc never runs here
@@ -485,6 +696,48 @@ def _sinopac_park_close(key, side, lots, result, base):
     except Exception as e:
         logging.error(f"[sinopac] {key}: the close was not parked ({type(e).__name__}: {e})")
         return False
+
+
+# {month contract: signed lots} from the read before this run's first 統一 close, moved by this
+# run's fills (later reads lag them); False = that read failed
+_PRES_BASE = None
+
+
+def _president_base():
+    global _PRES_BASE
+    if _PRES_BASE is None:
+        try:
+            _PRES_BASE = _reconciler()._president_nets()
+        except Exception as e:  # the close still goes
+            logging.warning(f"[president] account read for the park baseline failed ({e})")
+            _PRES_BASE = False
+    return None if _PRES_BASE is False else dict(_PRES_BASE)
+
+
+def _president_park_close(key, side, lots, result, base):
+    """What this close did goes into 統一's park file (reconciler._president_park_unfilled), as the
+    reconciler's own sends do: lots with no fill reported wait there for the claim, and a fill
+    beside a parked order moves what the account should show — else the claim reads this fill as
+    the parked order's and takes its lots off the book a second time. Never raises."""
+    got = float(result.get("executed_qty") or 0)
+    pid = str(result.get("resolved_symbol") or "").strip().upper()
+    if got and isinstance(_PRES_BASE, dict):
+        _PRES_BASE[pid] = _PRES_BASE.get(pid, 0.0) + (-got if side == "long" else got)
+    try:
+        rec = _reconciler()
+        try:
+            parked = pid in rec._pending_sent(rec.PENDING_SENT_PATH)
+        except rec.PendingUnreadable:
+            parked = True   # _president_park_unfilled reports it
+        if not parked and got + 1e-9 >= lots:
+            return
+        if not pid or (base is None and not parked):
+            raise ValueError("no contract" if not pid else "no baseline")
+        rec._president_park_unfilled(
+            key, {"symbol": pid, "fill_qty": got, **{k: result.get(k) for k in ("status", "ack", "statuscode", "seq", "orderno")}},
+            -lots if side == "long" else lots, (base or {}).get(pid, 0.0))
+    except Exception as e:
+        logging.error(f"[president] {key}: the close was not parked ({type(e).__name__}: {e})")
 
 
 def _takes(fn, name):
@@ -636,6 +889,83 @@ def _unknown_outcome(e, vid, sym, cid):
     return wrap(e, vid, sym, cid) if wrap else None
 
 
+# every order lib's name for our own order id, as its "order_attempt" audit carries it
+_CID_KEYS = ("client_order_id", "newClientOrderId", "clientOrderId", "clientOid", "clientId", "orderLinkId", "clOrdId", "text")
+_MARK = None   # the parked-order id of the order being sent now
+_ANSWERED = set()   # marks of answered orders that could not be taken off: tried again at the end
+# An account another one waits behind: the machine-wide run stops this process soon after, so no order leaves past it.
+UNTIL_ENV = "BLAVE_FLATTEN_UNTIL"
+_TURN_ENDS = float(os.environ.get(UNTIL_ENV) or 0)
+
+
+def _arm_mark(vid, order, key, sym, sign, cost, spot=False, netted_exit=False):
+    """Until _drop_mark(): the order this process sends goes into the parked-order file right before it leaves. Killed
+    before its fill is booked (the machine-wide run's time limit, a power cut), the next run and the reconciler ask the
+    exchange for it first; without it the book still holds what was sold, and the next close sells the user's own.
+    An order the exchange cannot be asked about (spot, the TW brokers) is parked as manual: its symbol is left alone
+    until the user has read the position."""
+    import lib.portfolio as _pf
+    u, arm = getattr(_pf, "_unconfirmed", None), getattr(guard, "on_order_attempt", None)
+    if arm is None or not hasattr(u, "release_sending") or venue_of(vid) == "paper":
+        return   # half-updated workspace; a paper fill is this machine's own file
+
+    def mark(fields):
+        global _MARK
+        if fields.get("intent") not in ("reduce", "entry"):
+            return   # a cancel or a leverage change on the way
+        if _TURN_ENDS and time.time() >= _TURN_ENDS:
+            raise guard.Halted("this account's time in the machine-wide close is over — not sent")
+        ours = next((str(fields[k]) for k in _CID_KEYS if fields.get(k)), None)
+        manual = spot or not ours or not hasattr(order, "resolve_unknown_order")
+        before = _MARK
+        _MARK = u.park(key, u.OrderOutcomeUnknown("the process sending this close stopped before its answer was booked",
+                                                  venue=venue_of(vid), venue_symbol=sym, client_order_id=ours),
+                       sign * abs(cost), True, sign=sign, manual=manual, venue=venue_of(vid), netted_exit=netted_exit,
+                       sending=True)
+        if before and before != _MARK:
+            u.release_sending(before)   # the same close going out again: the first try was refused, or never landed
+    arm(mark)
+
+
+def _drop_mark():
+    """The order's answer is booked, or it was refused, or parked as an unknown outcome of its own."""
+    global _MARK
+    if hasattr(guard, "on_order_attempt"):
+        guard.on_order_attempt(None)
+    pid, _MARK = _MARK, None
+    if pid is None:
+        return
+    try:
+        import lib.portfolio as _pf
+        _pf._unconfirmed.release_sending(pid)
+    except Exception as e:   # tried again at the end (_drop_answered); still there next time, the book has its id
+        _ANSWERED.add(pid)
+        logging.error(f"close-all: the mark {pid} of an answered order was not taken off ({type(e).__name__}: {e})")
+
+
+def _drop_answered():
+    """The marks _drop_mark could not take off, once more → the ones still there whose fill is in the book: no order of
+    unknown outcome, the next round takes them off. One not booked (refused) holds its symbol: it is said."""
+    import lib.portfolio as _pf
+    if not _ANSWERED:
+        return set()
+    for pid in sorted(_ANSWERED):
+        try:
+            _pf._unconfirmed.release_sending(pid)
+        except Exception as e:
+            logging.error(f"close-all: the mark {pid} stays on file ({type(e).__name__}: {e})")
+    try:
+        return _ANSWERED & _pf._booked_park_ids()
+    except OSError:
+        return set()
+
+
+def _marked(leg):
+    """The mark's id on the order's row in the book: an order both booked and still marked is never booked twice. Not
+    on a row that booked no fill (sent, not reported yet): what the mark stands for is still to be booked."""
+    return {"unconfirmed_park_id": _MARK} if _MARK and leg.get("signed_qty", leg.get("signed_diff")) else {}
+
+
 def _book_cost(row, qty, fallback):
     """The book's cost of `qty` base of a ledger row — what a parked close takes off the book
     (lib/portfolio._settle_parked holds it back from the next reduce). Not the mark notional:
@@ -682,7 +1012,8 @@ def _bound(env):
 
 def _venues(env):
     # an asleep venue has nothing to flatten, and its refusal must not fail the sweep of the venue that is
-    vids = sorted(set(_bound(env)) - _asleep())
+    # the TW brokers last: their SDK logins and fill reports are the slow ones, and in one process nothing cuts them short
+    vids = sorted(set(_bound(env)) - _asleep(), key=lambda v: (bool(venue_traits.has(venue_of(v), "hand_wired")), v))
     # a flatten for one exchange account: its venue is named by the account id, the key its book has
     # (lib.portfolio.book_venue) — every venue lib / trait lookup here takes venue_traits.venue_of
     account = os.environ.get("BLAVE_ACCOUNT")
@@ -754,6 +1085,8 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             continue
         try:
             cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
+            _arm_mark(vid, order, f"{sym}@spot", sym, -1,
+                      _book_cost(book.get(sym) if book is not None else None, amt, usd), spot=True)
             result = order.place_spot_market_order(env, sym, "sell", base_qty=amt,
                                                    client_order_id=cid, **_user_close(order.place_spot_market_order))
         except Exception as e:
@@ -763,10 +1096,12 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
                 import lib.portfolio as _pf
                 cost = _book_cost(book.get(sym) if book is not None else None, amt, usd)
                 _pf.park_or_halt(f"{sym}@spot", vid, u, -cost, True, sign=-1)
+                _drop_mark()
                 unclosed.add(f"{sym}@spot")
                 _note(vid, f"{sym}@spot", "unconfirmed")
                 errors += 1
                 continue
+            _drop_mark()
             if _refuse_tw_futures(vid, f"{sym}@spot", e):
                 unclosed.add(f"{sym}@spot")
                 errors += 1
@@ -777,6 +1112,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             errors += 1
             continue
         if result is False:
+            _drop_mark()
             logging.info(f"[{vid}] {sym} spot {amt} below sell minimum — dust left")
             closed_symbols.add(f"{sym}@spot")  # dust is still "as flat as it gets"
             continue
@@ -797,7 +1133,9 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             "asset_spec": None,
             "contributors": [],
             "legs": [leg],
+            **_marked(leg),
         })
+        _drop_mark()
         got = result.get("executed_qty")
         if got is not None and float(got) + max(1e-12, amt * 1e-9) < amt:
             logging.error(f"[{vid}] {sym} spot: sold {got}/{amt} — the rest stays the bot's")
@@ -843,7 +1181,7 @@ def _refuse_tw_futures(vid, key, exc):
     name = type(exc).__name__
     shut = ((name == "SessionClosed" or _SESSION_NOT_OPEN_RE.search(str(exc)))
             and venue_traits.has(venue_of(vid), "native_units")) or name == "PaperMarketClosed"
-    if not shut and name == "CapitalError" and vid == venue_traits.CAPITAL:
+    if not shut and name == "CapitalError" and venue_of(vid) == venue_traits.CAPITAL:
         try:
             from lib import tw_clock
             shut = tw_clock.queued_until() is not None   # outside the regular session, corrected clock
@@ -923,6 +1261,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
                 logging.error(f"[{vid}] {sym}: netted share {qty} not restored — {e}")
             continue
         cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
+        _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, _book_cost(row, qty, 0), netted_exit=True)
         try:
             with guard.netted_restore(sym, other, qty, "flatten"):
                 result = order.place_market_order(env, sym, other, qty, client_order_id=cid,
@@ -934,10 +1273,12 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
                 u.netted_exit = True  # booked as the netted exit it is (venue_wiring._netted_exit)
                 sign = -1 if side == "long" else 1
                 _pf.park_or_halt(key, vid, u, sign * _book_cost(row, qty, 0), True, sign=sign)
+                _drop_mark()
                 unclosed.add(key)
                 _note(vid, key, "unconfirmed")
                 errors += 1
                 continue
+            _drop_mark()
             logging.error(f"[{vid}] restoring the netted {sym} failed: {e}")
             _note_reply(vid, key, e)
             _record_order_error(key, vid, f"close-all: 還原被淨額的部位失敗: {e}")
@@ -953,7 +1294,8 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             "contributors": [],
             "legs": [{"signed_diff": round(sign * got * price, 2), "reduce_only": False,
                       "exchange": venue_of(vid), "fill_price": price, "executed_qty": got,
-                      "signed_qty": sign * got, "netted_exit": True}]})
+                      "signed_qty": sign * got, "netted_exit": True}], **_marked({"signed_qty": got})})
+        _drop_mark()
         # the rest of the book row (not netted) is closed by the normal pass; only a
         # row that was wholly netted is done here
         if got + 1e-12 < qty:
@@ -1041,7 +1383,7 @@ def _settle_marker(vid):
     """(ORDER_SETTLE_S, last_order_at) for a venue whose snapshot lags its sends, else None."""
     if not venue_traits.has(venue_of(vid), "snapshot_settle_wait"):
         return None
-    vault = importlib.import_module(f"lib.{vid}_vault")
+    vault = importlib.import_module(f"lib.{venue_of(vid)}_vault")
     if hasattr(vault, "last_order_at"):
         return vault.ORDER_SETTLE_S, vault.last_order_at
 
@@ -1314,6 +1656,11 @@ def _flatten():
             logging.info("close-all: restart stop without a close-all pass — nothing closed")
             return False
     elif not guard.halted():
+        if os.environ.get(PART_FLAG) == "1":
+            # the machine-wide run stopped the machine before it started this one: the user pressed 啟動下單 since
+            _RUN["first_err"] = "trading was started again before its turn"
+            logging.error("close-all: trading was started again before this account's turn — not closed")
+            return False
         guard.trip_halt("close all positions", "flatten")
     guard.grant_halt_closes("flatten")
     if _markers_here():
@@ -1351,7 +1698,8 @@ def _flatten():
             parked_held[(None, k)] = v
 
     def _held(vid, key):
-        return parked_held.get((vid, key), 0.0) + parked_held.get((None, key), 0.0)
+        # an order lib names its venue, not the account: in an added account's own file both are this account
+        return sum(parked_held.get((v, key), 0.0) for v in {vid, venue_of(vid), None})
     cfg = load_portfolio_config()
     own = _pf.own_positions_only(cfg) if hasattr(_pf, "own_positions_only") else cfg.get("self_ledger")
     per_venue = hasattr(_pf, "book_ready")  # a lib whose book is kept per venue
@@ -1471,9 +1819,9 @@ def _flatten():
                 for k in ledger:
                     _note(vid, k, "snapshot_lag")
             _record_order_error(keys or "*", vid,
-                                "close-all: 還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」，或到券商平倉。 / "
+                                "close-all: 還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。 / "
                                 "not closed: the latest positions have not been read yet. Press Pause and Close Positions "
-                                "again in a minute, or close at the broker.",
+                                "again in a minute, or check orders at the broker.",
                                 {"kind": "manual_close_required", "symbols": keys, "reason": "snapshot_lag"})
             errors += 1
             sweep_ok = False
@@ -1594,20 +1942,13 @@ def _flatten():
                         continue
                     else:
                         size = min(size, float(led["size"]) / price)
-                held, until = (_capital_close_queued(key) if vid == venue_traits.CAPITAL
-                               else (False, None))
+                held, until, hold_why = _close_held(vid, key, side)
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
                     unclosed.add(key)
                     _note(vid, key, "queued")
-                    at = (datetime.fromtimestamp(until, _TAIPEI).strftime("%H:%M") if until else None)
-                    logging.warning(f"[{vid}] {key}: an earlier close is not reported yet — not sent "
-                                    f"again{f' before {at}' if at else ''}")
-                    _record_order_error(key, vid, f"close-all: 群益上一筆平倉還在等回報，"
-                                                  f"{f'{at} 後再按' if at else '過幾分鐘再按'}，或到群益下單軟體看過委託再平。",
-                                        extra={"kind": "manual_close_required", "symbols": key,
-                                               "reason": "queued",
-                                               **({"until": int(until)} if until else {})})
+                    logging.warning(f"[{vid}] {key}: an earlier close is not reported yet — not sent again")
+                    _record_order_error(key, vid, *_held_row(vid, key, until, hold_why))
                     errors += 1
                     continue
                 held_back = _held(vid, key)
@@ -1645,6 +1986,7 @@ def _flatten():
                 # close would be refused, or sized wrong
                 lots_row = p.get("unit") == "contracts" and not venue_traits.has(venue_of(vid), "lots_close_partial")
                 cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
+                cost = _book_cost(ledger.get(key) if ledger is not None else None, size, size * price)
                 if lots_row:
                     if not hasattr(order, "place_contract_market_order"):
                         raise RuntimeError(f"{sym}: a lots position, and lib.order_{vid} has no "
@@ -1654,6 +1996,7 @@ def _flatten():
                         logging.info(f"[{vid}] {sym} {side}: under one lot — nothing to close")
                         closed_symbols.add(key)
                         continue
+                    _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
                     result = order.place_contract_market_order(
                         env, sym, side, int(size), p.get("contract_value") or 1.0,
                         client_order_id=cid, reduce_only=True, **_user_close(order.place_contract_market_order))
@@ -1677,8 +2020,10 @@ def _flatten():
                     kw = _user_close(order.close_position_partial)
                     if months_by_key is not None and _takes(order.close_position_partial, "book_months"):
                         kw["book_months"] = months_by_key.get(key, set())
-                    cap_base = _capital_base(key) if vid == venue_traits.CAPITAL else None
-                    sj_base = _sinopac_base(key) if vid == _SINOPAC else None
+                    cap_base = _capital_base(key) if venue_of(vid) == venue_traits.CAPITAL else None
+                    sj_base = _sinopac_base(key) if venue_of(vid) == _SINOPAC else None
+                    pres_base = _president_base() if venue_of(vid) == venue_traits.PRESIDENT else None
+                    _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
                     result = order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw)
             except Exception as e:
                 u = _unknown_outcome(e, vid, sym, cid) if sym else None
@@ -1689,10 +2034,12 @@ def _flatten():
                     _pf.park_or_halt(_book_key(vid, sym), vid, u,
                                      (-1.0 if side == "long" else 1.0) * cost,
                                      True, sign=-1 if side == "long" else 1)
+                    _drop_mark()
                     unclosed.add(_book_key(vid, sym))
                     _note(vid, _book_key(vid, sym), "unconfirmed")
                     errors += 1
                     continue
+                _drop_mark()
                 if sym and _refuse_tw_futures(vid, _book_key(vid, sym), e):
                     unclosed.add(_book_key(vid, sym))
                     errors += 1
@@ -1739,11 +2086,15 @@ def _flatten():
                 "asset_spec": None,
                 "contributors": [],
                 "legs": [leg],
+                **_marked(leg),
             })
-            if vid == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:
+            if venue_of(vid) == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:
                 _capital_park_close(key, side, int(round(float(size))), result, cap_base)
-            if vid == _SINOPAC and isinstance(result, dict) and not lots_row:
+            if venue_of(vid) == _SINOPAC and isinstance(result, dict) and not lots_row:
                 _sinopac_park_close(key, side, int(round(float(size))), result, sj_base)
+            if venue_of(vid) == venue_traits.PRESIDENT and isinstance(result, dict) and not lots_row:
+                _president_park_close(key, side, int(round(float(size))), result, pres_base)
+            _drop_mark()
             if venue_traits.has(venue_of(vid), "close_needs_fill") and (
                     not isinstance(result, dict) or result.get("status") != "filled"
                     or float(result.get("executed_qty") or 0) + 1e-9 < size):
@@ -1755,12 +2106,17 @@ def _flatten():
                 # not reported yet — not known either way, unlike a fill short of the size
                 _note(vid, key, "unconfirmed" if status in ("sent", "unknown") and not float(got or 0)
                       else "partial" if float(got or 0) else "no_fill")
-                if vid == venue_traits.CAPITAL and status == "sent" and not float(got or 0):
+                if venue_of(vid) == venue_traits.CAPITAL and status == "sent" and not float(got or 0):
                     _CAP_QUEUED[key] = _capital_hold_until(time.time())
                 logging.error(f"[{vid}] {sym}: close not confirmed filled ({got}/{size})")
                 label = venue_traits.get(venue_of(vid), "label") or vid
-                _record_order_error(key, vid, f"close-all: {label}平倉未確認成交({got or 0}/{size:g} 口),"
-                                              f"請到{label}下單軟體確認部位")
+                said = None
+                if tw_lots and _outcome_open(result):
+                    said = _no_report_row(vid, key, side, result)
+                elif tw_lots and status == "sent" and not float(got or 0):
+                    said = _no_fill_row(vid, key, side)
+                _record_order_error(key, vid, *(said or (
+                    f"close-all: {label}平倉未確認成交({got or 0}/{size:g} 口),請到{label}下單軟體確認部位",)))
                 errors += 1
                 unclosed.add(key)
                 continue
@@ -1788,19 +2144,22 @@ def _flatten():
             done |= {k for k in swept_by.get(vid, set())
                      if not any((v, k) in parked_held for v in (vid, venue_of(vid), None))}
         # a key with one row closed and another left open is still open
+        done -= unclosed_by[vid]
+        done -= _close_unclaimed(vid, done)
         if per_venue:
-            zero_ledger_symbols(done - unclosed_by[vid], venue=vid)
+            zero_ledger_symbols(done, venue=vid)
         else:
-            zero_ledger_symbols(done - unclosed_by[vid])
+            zero_ledger_symbols(done)
     # no settle here: flatten() holds the park lock (see there), so what was parked after the
     # opening settle is still parked now — its fill, if any, is booked only after this run.
     # One row per order left out (designer v034 UX P1-2): close_all marks the 「沒有一起平倉」
     # kind; park_id / inflight_id let it end in place once the order is known.
     left = []   # (key, venue, {"park_id": …} or {"inflight_id": …})
+    booked = _drop_answered()
     try:
         others = _accounts_beside()
         for pid, e in _pf._unconfirmed.read_held().items():
-            if e.get("key") and e.get("venue") not in others:
+            if e.get("key") and e.get("venue") not in others and not (pid in booked and e.get("sending")):
                 left.append((e["key"], e.get("venue"), {"park_id": pid}))
     except Exception:
         left = [(k, None, {}) for k in sorted(parked_before or {}) if k]
@@ -1947,6 +2306,51 @@ def _markers_here():
 FLATTEN_ALL_MAX_S = 540
 # Between two looks at an account whose lock another flatten holds.
 FLATTEN_RETRY_S = 5
+# An account whose time is over with an order out: this long, at most, for its answer to be booked.
+FLATTEN_GRACE_S = 60
+# A stopped flatten is gone well within this; one that could not be stopped is not waited for any longer. While it
+# lives it keeps the lock the accounts without a number share: the next of them is not closed, and gets its row.
+FLATTEN_STOP_S = 10
+PART_FLAG = "BLAVE_FLATTEN_PART"   # "1" on a flatten the machine-wide run started, after it stopped the machine
+_STDIN_FLAG_RE = re.compile(r"^BLAVE_[A-Z]+_STDIN$")
+_SECRETS = None   # (the daemon's line, how many vaults of a child read one) — this process's memory only
+
+
+def _take_secrets():
+    """Desktop: the daemon hands the credentials over on stdin, one line per flagged vault, the same line each time.
+    The accounts' flattens would share that pipe and take each other's: this run reads it, and each gets its own."""
+    global _SECRETS
+    flags = [k for k, v in os.environ.items() if v == "1" and _STDIN_FLAG_RE.match(k)]
+    if not flags:
+        return
+    from lib.president_vault import read_stdin_line
+    try:
+        d = json.loads(read_stdin_line() or "{}")
+    except (OSError, ValueError):
+        d = {}
+    _SECRETS = (d if isinstance(d, dict) else {}, len(flags))
+
+
+def _start_flatten(argv, account, env):
+    import subprocess
+    cmd = [sys.executable, os.path.abspath(__file__), *argv, "--account", account]
+    if _SECRETS is None:
+        return subprocess.Popen(cmd, env=env)
+    lines, held, venue = _SECRETS[1], {}, venue_of(account)
+    for slot, v in _SECRETS[0].items():   # each account only its own, as runtime/local_daemon.owner_secret_line
+        if isinstance(v, dict):   # {API wallet address: its key} of every account: those this one's .env rows name
+            from lib import accounts
+            own = " ".join(map(str, accounts.account_env(accounts.parse_env(), account).values())).lower()
+            held[slot] = {a: k for a, k in v.items() if str(a).lower() in own}
+        elif slot.startswith(f"{venue}_") or (slot == "live" and venue == venue_traits.PRESIDENT):
+            held[slot] = v
+    proc = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE)
+    try:
+        proc.stdin.write((json.dumps(held) + "\n").encode("utf-8") * lines)
+        proc.stdin.close()
+    except OSError:   # it ended already: its exit says so
+        pass
+    return proc
 
 
 def _stop_orders():
@@ -1965,41 +2369,85 @@ def _whole_failed(e, started):
 def _close_in_turn(group, argv, started, deadline, passes, stop, out):
     """Close the accounts of `group` one after another → out[account] = (exit code or None, why). Accounts without a
     number share every legacy path, state/flatten.lock included, so only one of their flattens runs at a time; the time
-    left is split evenly over those still to go. Whatever happened to one, the next gets its turn."""
+    left is split evenly over those still to go. Whatever happened to one, the next gets its turn — which closes nothing
+    while one that could not be stopped (_end_turn) still holds the lock."""
     for i, account in enumerate(group):
         waiting = len(group) - i - 1
-        limit = time.time() + max(1.0, (deadline - time.time()) / (waiting + 1))
+        limit = time.time() + (deadline - time.time()) / (waiting + 1)
         try:
-            out[account] = _close_account(account, argv, started, limit, bool(waiting), passes, stop)
+            out[account] = _close_account(account, argv, started, limit, waiting, passes, stop, deadline)
         except Exception as e:
             logging.error(f"close-all: {account}: {type(e).__name__}: {e}")
             out[account] = (None, f"not started: {type(e).__name__}")
 
 
-def _close_account(account, argv, started, limit, waiting, passes, stop):
-    """Run this account's own flatten until `limit` → (exit code or None, why). Still running then: stopped when another
-    account waits behind it (its lock goes with it), else left to finish. ALREADY_RUNNING: another flatten holds the lock
+def _order_out(account, since):
+    """Is an order out, its answer not booked yet (_arm_mark), of `account`, whose turn began at `since`? Accounts
+    without a number share the file and take turns, so one written since then is its own."""
+    from lib.winreplace import load_json
+    try:
+        rows = load_json(p("state/order_unconfirmed.json", account), encoding="utf-8")
+        return any(r.get("sending") and float(r.get("parked_at") or 0) >= since for r in rows.values())
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def _end_turn(proc, account, grace, since):
+    """The account's time is over: from now on it sends nothing (UNTIL_ENV). An order already out gets `grace` to be
+    booked, then the process is stopped → (its exit code when it ended by itself, else None, why)."""
+    import subprocess
+    try:
+        first = min(1.0, grace)   # one sent in the last instant has its mark on file by then
+        try:
+            code = proc.wait(timeout=first)
+        except subprocess.TimeoutExpired:
+            if not _order_out(account, since):
+                raise
+            code = proc.wait(timeout=grace - first)
+        return code, f"exit {code}"
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        # Windows: a venv's python.exe is a launcher; the flatten it runs goes with it, and that one starts nothing of its own
+        proc.kill()
+    except OSError as e:
+        logging.error(f"close-all: {account}: stop refused ({type(e).__name__})")
+    try:
+        proc.wait(timeout=FLATTEN_STOP_S)
+    except subprocess.TimeoutExpired:   # judged by the process, not by what kill() said
+        logging.error(f"close-all: {account}: no result in time, and it is still running — an account sharing its lock is not closed until it ends")
+        return None, "no result in time, and it could not be stopped"
+    logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
+    return None, "no result in time"
+
+
+def _close_account(account, argv, started, limit, waiting, passes, stop, deadline):
+    """Run this account's own flatten until `limit` → (exit code or None, why). Still running then: ended (_end_turn)
+    when other accounts wait behind it (its lock goes with it), else left to finish. ALREADY_RUNNING: another flatten holds the lock
     — this account's own, whose result then counts, or that of an account sharing the lock, then this one tries again.
     passes: after a machine restart, each flatten gets its own one-time pass as it starts. stop: the file that stops the
     machine during this run (None: it could not be written)."""
     import subprocess
     while True:
+        if time.time() >= limit:   # the computer slept through the run: nothing new starts after its time
+            return None, "no time left"
         if stop and not any(os.path.exists(x) for x in (stop, guard.HALT_PATH)) and not guard.account_halted(account):
             # the user pressed 啟動下單 while this one waited its turn: closing now would undo that and pause it again
             logging.error(f"close-all: {account}: trading was started again before its turn — not closed")
             return None, "trading was started again before its turn"
         if passes and not guard.relay_close_all_pass([account]):
             logging.error(f"close-all: no pass written for {account} — it is not closed")
-        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), *argv, "--account", account],
-                                env={**os.environ, "BLAVE_ACCOUNT": account})
+        since = time.time()
+        proc = _start_flatten(argv, account, {**os.environ, "BLAVE_ACCOUNT": account, **({PART_FLAG: "1"} if stop else {}),
+                                              **({UNTIL_ENV: repr(limit)} if waiting else {})})
         try:
             code = proc.wait(timeout=max(1.0, limit - time.time()))
         except subprocess.TimeoutExpired:
-            if waiting:
-                logging.error(f"close-all: {account}: no result in time — stopped, the next account goes on")
-                proc.kill()
-                proc.wait()
-            return None, "no result in time"
+            # the grace is at most one share of the time left: the others still get theirs
+            code, why = _end_turn(proc, account, min(FLATTEN_GRACE_S, max(0.0, deadline - time.time()) / (waiting + 1)),
+                                  since) if waiting else (None, "no result in time")
+            if code is None:
+                return None, why
         if code != EXIT_ALREADY_RUNNING:
             return code, f"exit {code}"
         rec = _fresh_record(account, started)
@@ -2131,6 +2579,7 @@ def flatten_accounts(account_ids, argv):
     groups = ([bare] if bare else []) + [[a] for a in account_ids if venue_of(a) != a]
     stop = guard.RESTART_STOP_PATH if restarted else guard.HALT_PATH
     stop = stop if os.path.exists(stop) else None
+    _take_secrets()
     results = {}
     turns = [threading.Thread(target=_close_in_turn, args=(g, argv, started, started + FLATTEN_ALL_MAX_S, restarted, stop, results),
                               daemon=True) for g in groups]
@@ -2138,6 +2587,7 @@ def flatten_accounts(account_ids, argv):
         t.start()
     for t in turns:
         t.join()
+    getattr(guard, "revoke_relayed_passes", lambda: None)()
     logging.info(f"close-all: per-account results {results}")
     ok = all((results.get(a) or (None,))[0] == 0 for a in account_ids)
     # always a finished record: an account with no result of its own from this run is `not_run` in it

@@ -193,10 +193,15 @@ def queued_rows():
 
 
 park(_t0.time() - 120)
+def told(until, hold):
+    """The row gives the hold's end as a whole minute, never one before it (pressing on time must go through)."""
+    return isinstance(until, int) and until % 60 == 0 and hold - 5 <= until < hold + 65
+
+
 run_flatten(True)
 q = queued_rows()
 check(("capital", "TM2610") not in closes and ("binance", "BTCUSDT") in closes and q
-      and abs(q[0][3].get("until", 0) - (_t0.time() - 120 + HOLD)) < 5 and "後再按" in q[0][2] and "看過委託再平" in q[0][2],
+      and told(q[0][3].get("until"), _t0.time() - 120 + HOLD) and "後再按" in q[0][2] and "看過委託再平" in q[0][2],
       f"the reconciler's unreported close 2 min ago: not sent again, one 'queued' row with when to press again ({errors})")
 last = json.load(open(flatten.LAST_PATH))
 check("TMF" not in last.get("unconfirmed", []) and any(u.get("key") == "TMF" and u.get("why") == "queued"
@@ -245,7 +250,7 @@ held, until = flatten._capital_close_queued("TMF", now=_t0.time() + 20 * 60)
 check(held and abs(until - (OPEN + flatten.CAPITAL_SETTLE_S)) < 2, "N-4: 20 min later (before the open) still held, until the open")
 run_flatten(True, keep_last=True)
 q = queued_rows()
-check(("capital", "TM2610") not in closes and q and abs(q[0][3].get("until", 0) - (OPEN + flatten.CAPITAL_SETTLE_S)) < 2,
+check(("capital", "TM2610") not in closes and q and told(q[0][3].get("until"), OPEN + flatten.CAPITAL_SETTLE_S),
       f"N-4: the held row's until is the open, not 16 min after the send ({q[:1]})")
 # back to "in session" for the cases below
 _twc.queued_until = lambda now=None: None
@@ -349,7 +354,7 @@ run_flatten(True, dict(BOOK, TMF={"side": "long", "size": 440000.0, "legacy": Tr
 check("TMF" not in zeroed and ("capital", "TM2610") not in closes,
       f"self_ledger: legacy row + no mark price → not sent, TMF kept ({sorted(zeroed)})")
 run_flatten(True, BOOK, close={"TM2610": "sent"})
-check("TMF" not in zeroed and any("未確認成交" in e[2] for e in errors),
+check("TMF" not in zeroed and any("群益還沒回報平倉有沒有成交" in e[2] and e[3].get("reason") == "no_report" for e in errors),
       f"self_ledger: 群益 close 'sent' with 0 filled → not booked flat ({sorted(zeroed)})")
 run_flatten(True, BOOK, close={"TM2610": "partial"})
 check("TMF" not in zeroed and any("未確認成交" in e[2] for e in errors),
