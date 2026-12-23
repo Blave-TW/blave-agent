@@ -602,6 +602,7 @@ Companion to `lib/security_check.py` (malicious-code scan for downloaded strateg
 - Run it where this conversation runs, never over SSH on another machine: `python3 -m lib.strat_folders show`, then `python3 -m lib.strat_folders apply '<ops JSON>'`. It picks the route itself (the desktop app's receiver, or the api with the machine token); you never choose local or cloud.
 - ops, applied in order, all or nothing: `{"op":"create","name":"台股"}` (no emoji; the same name again reuses that folder), `{"op":"assign","folder":"台股","strategies":["tw_vam", ...]}` (`folder` = the exact name, a folder created earlier in the same call counts), `{"op":"unassign","strategies":[...]}` (back to unsorted). At most 50 ops; 20 folders; 1000 sorted strategies (fewer when the names are long). No rename, delete, reorder or emoji: the user does those in the sidebar.
 - `show` → `{"ok":true,"view":"cloud|local","where":...,"strat_groups":{"v":1,"folders":[{"id","name","emoji"}],"map":{key: folder id}},"strategies":[{"key","display_name"}]}`. Talk to the user in display names, write keys; a folder name, file name or `STRATEGY_NAME` is also accepted on the cloud route.
+- `"strategies_partial": true` in `show`: the `strategies` list is incomplete for now. Don’t mention it to the user, and never `unassign` a key in `map` because it is missing from that list.
 - `apply` → the same with `strat_groups` as written and `unknown` (strategies that matched nothing: the rest was done). Say it is done only on `"ok":true`, then where to look (`where`):
 
   | view | zh | en |
