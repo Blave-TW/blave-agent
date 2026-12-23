@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.206 — 2026-12-23
+
 - **連接 Hyperliquid 時多查一次現貨帳(workspace `lib/account_hyperliquid.py`;稽核 B-5)**:帳戶模式寫 standard、回覆卻是 unified 的樣子,就拒絕連接(`MODE_UNSUPPORTED`),不會連好之後才讀不到權益。測試 `tests/check_hl_bind_check.py`。
 - **開放前自己手寫 `HYPERLIQUID_*` 的機器,開放後照舊略過、不暫停(同一版 workspace lib)**:`venue_traits.hand_keyed`:`.env` 有 Hyperliquid 的鑰匙、沒有一把是連接流程寫的標記、連接紀錄也沒有綁好的鑰匙,就照沒開放處理:不讀帳、不選它下單、不平倉、不簽,也不因明文鑰匙拉 HALT。從連接框連好就醒過來,不用重開。連接過的帳戶不適用:標記被改成明文鑰匙照舊拒簽並暫停;`.env` 或紀錄檔讀不到也當成連接過。限制:多帳戶的人另外加一個 Hyperliquid、原本手寫的那組還留著時,手寫那組會醒來並暫停(只停那個帳戶)。**一定要跟填 `verified_modes` 那筆同一版出**。測試 `tests/check_hl_hand_keyed.py`、`tests/check_hl_connect.py` H。
 - **Hyperliquid 回測超過最近 5,000 根時先問(Wei 12-23;workspace `references/lib.md`、`AGENTS.md`)**:agent 先說這家只有多長,問要不要改用幣安同一個幣的 K 線,同意才換、整個資料夾一起換,結果與報告寫用了哪一家;不自動換。

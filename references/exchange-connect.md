@@ -290,7 +290,8 @@ do not assume casing or invent names.
   judged only when the strategy runs, and does nothing while the machine is off or cannot reach Hyperliquid. Say this
   before a strategy with a stop goes live there, and whenever the user asks for a stop; never say a stop is on the
   exchange.
-- **Limit chase and TWAP have not been run on this venue yet** — say so if the user picks one.
+- **Limit chase is off here**: an order set to chase goes out at market instead. Say so before the user picks it. TWAP has
+  not been run on this venue yet — say so too.
 - **The API wallet expires 180 days after it is approved.** After that new orders and closes both fail. The user renews
   it on a computer, in the Auto trading settings (「續期」 / Renew). It cannot withdraw, but whoever
   holds its key can move the money into a vault, so the account should hold only what the user trades.
