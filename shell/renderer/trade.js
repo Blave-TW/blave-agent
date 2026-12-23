@@ -4901,10 +4901,10 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     twMix: whole && !wv.every(trTwBroker) && wv.some(trTwBroker) ? trPadLatin(trWholeVenueText(r, true, trTwBroker, true)) : "", stop: trStopKind(whole ? wv : trStopVens(r, acct)), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
   // 兩個選項的機制說明收進〔細節〕,選項底下只講「現在會怎樣」(Wei 12-15 簡化稽核 #3);兩條提醒也收進去(#2)
-  /* 整機框(多帳戶)混了台灣期貨券商、其他帳戶的下單方式又不是市價:兩種下法分開講(設計稽核 r3 §3,macct.catchDescMix);每家結果相同照原句 */
-  const other = wv.find((v) => !trTwBroker(v)) || wv[0], mix = !!other && wv.some(trTwBroker) && trExecCurrent(r, other) !== "market";
-  const catchDesc = mix ? trTidyZh(t("macct.catchDescMix", { tw: trPadLatin(trWholeVenueText(r, true, trTwBroker, true)), how: trCatchHow(r, other) }))
-    : t("tr.opt.catchDesc", { how: trCatchHow(r, whole && other ? other : trVenueId()) });
+  /* 整機框(多帳戶)有的帳戶一律市價(台灣期貨券商;限價追價時的 Hyperliquid)、其他帳戶不是:兩種下法分開講(設計稽核 r3 §3,macct.catchDescMix);每家結果相同照原句 */
+  const atMkt = (v) => trExecAt(r, v) === "market", other = wv.find((v) => !atMkt(v)), mix = !!other && wv.some(atMkt);
+  const catchDesc = mix ? trTidyZh(t("macct.catchDescMix", { tw: trPadLatin(trWholeVenueText(r, true, atMkt, true)), how: trCatchHow(r, other) }))
+    : t("tr.opt.catchDesc", { how: trCatchHow(r, whole ? other || wv[0] : trVenueId()) });
   if (canWait) notes.details[notes.details.length - 1].items.unshift(catchDesc,
     t(r.can_wait_reduce === true ? "tr.opt.waitDesc" : "tr.opt.waitDescOld"));
   trStartKeepToDetails(notes);
@@ -8285,9 +8285,14 @@ function trExecStored(r) {
 }
 // 現在生效的下單方式:台灣期貨券商一律市價(帳戶視圖還沒讀到帳時 id 是 null,照那個帳戶的交易所);其餘是送出中的那個 → 報告的(讀不到設定時當市價,同網頁 execCurrent)
 function trExecCurrent(r, id) { return trTwBroker(id || (r && r.__acct && trAcctVenue(r.__acct))) ? "market" : TR.exec.edit != null ? TR.exec.edit : trExecStored(r) || "market"; }
+// 送到這一家實際的下法:Hyperliquid 還不能限價追價,機器改送市價(lib/execute.py CHASE_OFF;那邊拿掉時這裡、trExecTw 的 hl 與 tr.exec.chaseHl 一起拿掉)
+function trExecAt(r, id) {
+  const k = trExecCurrent(r, id);
+  return k === "chase" && trAcctVenue(id || (r && r.__acct) || "") === "hyperliquid" ? "market" : k;
+}
 // 啟動框「補齊部位」說明的「怎麼下」(spec portfolio-help-icon §4):跟設定分頁同一個值
 function trCatchHow(r, id = trVenueId()) {
-  const k = trExecCurrent(r, id);
+  const k = trExecAt(r, id);
   if (k.indexOf("twap:") === 0) return t("tr.opt.catchHow.twap", { min: k.slice(5) });
   if (k === "chase") return t("tr.opt.catchHow.chase");
   if (k.indexOf("custom:") === 0) return t("tr.opt.catchHow.custom", { module: k.slice(7) });
@@ -8300,11 +8305,11 @@ function trSetRow(name, ctl) {
   ctl.forEach((x) => c.appendChild(x)); row.append(l, c); return row;
 }
 function trSetTip(text, tip) { const w = trEl("span", "pfs-tip"); w.appendChild(trTipLabel("pfs-tipb", text, tip)); return w; }
-/* 這張設定管到的帳戶裡台灣期貨券商(機器一律市價):some = 有、every = 全部都是。多帳戶照帳戶清單的交易所(加開的 id 是 <交易所>__aN),
+/* 這張設定管到的帳戶裡台灣期貨券商(機器一律市價):some = 有、every = 全部都是;hl = 有 Hyperliquid、noChase = 沒有一個帳戶真的會限價追價。多帳戶照帳戶清單的交易所(加開的 id 是 <交易所>__aN),
    看著一個帳戶只算它、解除了的不算;單帳戶照原本那一家(= 網頁 buildExecSection) */
 function trExecTw(r, id) {
   const a = trScopeAcct(r), vs = a ? [a.venue] : trMulti(r) ? trAcctList(r).filter((x) => x.bound !== false).map((x) => x.venue) : [id];
-  return { some: vs.some(trTwBroker), every: vs.length > 0 && vs.every(trTwBroker) };
+  return { some: vs.some(trTwBroker), every: vs.length > 0 && vs.every(trTwBroker), hl: vs.indexOf("hyperliquid") >= 0, noChase: vs.every((v) => v === "hyperliquid" || trTwBroker(v)) };
 }
 function trExecSection(box, r, id) {
   const S = TR, stored = trExecStored(r);
@@ -8313,7 +8318,7 @@ function trExecSection(box, r, id) {
   const tw = trExecTw(r, id), cur = tw.every ? "market" : trExecCurrent(r, null);   // 其他帳戶照存著的值送
   const isTwap = cur.indexOf("twap:") === 0, busy = !!S.sending.execution;
   // TWAP／限價追價的原理收進「下單方式」的 tooltip(稽核 W3)
-  const how = tw.every ? null : isTwap ? t("tr.exec.noteTwap") : cur === "chase" ? t("tr.exec.noteChase") : null;
+  const how = tw.every ? null : isTwap ? t("tr.exec.noteTwap") : cur === "chase" && !tw.noChase ? t("tr.exec.noteChase") : null;
   const name = trEl("span", "pfs-name", how ? undefined : t("tr.exec")), ctl = []; if (how) name.appendChild(trSetTip(t("tr.exec"), how));
   const w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-exec-sel";
   sel.setAttribute("aria-label", t("tr.exec"));
@@ -8321,6 +8326,7 @@ function trExecSection(box, r, id) {
   opts.forEach((k) => { const o = trEl("option", "", k === "market" ? t("tr.exec.market") : k === "twap" ? t("tr.exec.twap") : k === "chase" ? t("tr.exec.chase")
     : k === "custom-ask" ? t("tr.exec.customAsk") : t("tr.exec.custom", { module: k.slice(7) })); o.value = k; sel.appendChild(o); });
   sel.value = isTwap ? "twap" : cur; sel.disabled = busy;
+  const chaseHl = cur === "chase" && tw.hl; if (chaseHl) sel.setAttribute("aria-describedby", "tr-exec-hl");
   w.appendChild(sel); ctl.push(tw.every ? trSetTip(t("tr.exec.market"), t("tr.exec.tw")) : w);   // 全部是台灣期貨券商:沒得選,寫「市價」、原因收進提示
   let min = null;
   if (isTwap) {
@@ -8347,6 +8353,7 @@ function trExecSection(box, r, id) {
   else if (S.exec.err) { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"), sp = trEl("span", "", S.exec.err); m.setAttribute("aria-hidden", "true"); p.append(m, sp); const slot = trEl("div", "pfs-msg"); slot.appendChild(p); box.appendChild(slot);
     const tb = typeof teamErrBtn === "function" ? teamErrBtn(S.exec.err, () => { if (!S.execLast || S.sending.execution || ENV.cur !== S.env) return false; trExecSend(S.execLast); return true; }, trTeamReload, true) : null; if (tb) sp.append(" ", tb); }
   else if (S.env === "cloud" && S.exec.edit != null) box.appendChild(trEl("p", "pfs-msg", t("tr.cloud.pendRow")));
+  if (chaseHl) { const p = trEl("p", "pfs-msg tr-exec-note", t("tr.exec.chaseHl")); p.id = "tr-exec-hl"; box.appendChild(p); }
   // 也有台灣期貨券商:那幾個帳戶不照選單;其餘不掛說明行(設定分頁本身就是組合層級)
   if (tw.some && !tw.every) box.appendChild(trEl("p", "pfs-msg tr-exec-note", t("tr.exec.tw")));
 }

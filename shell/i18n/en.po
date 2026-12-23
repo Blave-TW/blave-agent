@@ -2461,6 +2461,10 @@ msgstr "TWAP splits an order into small slices executed at market over the windo
 msgid "tr.exec.noteChase"
 msgstr "Chase limit places a limit order that follows the book, usually filling at a better price than market; if it can't catch up it switches to a market order to guarantee the fill."
 
+# 選了限價追價、範圍裡有 Hyperliquid 時,列名下面那一行
+msgid "tr.exec.chaseHl"
+msgstr "Hyperliquid orders go out at market instead."
+
 msgid "tr.exec.tw"
 msgstr "Taiwan futures orders always go out at market."
 

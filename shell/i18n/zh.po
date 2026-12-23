@@ -2486,6 +2486,10 @@ msgstr "TWAP 會把單拆成小份，在時間窗內分批市價執行。單量�
 msgid "tr.exec.noteChase"
 msgstr "限價追價會掛限價單跟著盤口移動，成交價通常比市價單好，追不到會自動轉市價保證成交。"
 
+# 選了限價追價、範圍裡有 Hyperliquid 時,列名下面那一行
+msgid "tr.exec.chaseHl"
+msgstr "Hyperliquid 會改用市價下單。"
+
 msgid "tr.exec.tw"
 msgstr "台灣期貨一律以市價下單。"
 
