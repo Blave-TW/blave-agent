@@ -3,11 +3,13 @@ Hyperliquid connect, the host's half (spec hyperliquid-trading v13 §3.8, §3.9,
 API wallet; the user approves it with the main wallet on Blave's signing page; the machine confirms on Hyperliquid
 and binds through the same write path as any other bind.
 
-hyperliquid_keygen {account, pending_id, purpose, issued_at, can_add?} — queued only by the api's connect entry (never in its
+hyperliquid_keygen {account, pending_id, purpose, issued_at, can_add?, network?} — queued only by the api's connect entry (never in its
 WEB_ALLOWED / CLOUD_COMMANDS), cloud only (the desktop's app uses hyperliquid_local):
   - refused before a key exists, so nothing is in the store and nothing is on chain: EXPIRED (issued_at more than
     ISSUED_MAX_AGE_MS from this clock, or not newer than this account's pending one), SINGLE_ONLY / ACCOUNT_LIMIT /
-    the add's other refusals, NO_ACCOUNT, MODE_UNSUPPORTED (Hyperliquid locked here: verified_modes empty),
+    the add's other refusals, NO_ACCOUNT, MODE_UNSUPPORTED (Hyperliquid locked here: verified_modes empty
+    and the command does not say network "mainnet", which the api does only for the people on its mainnet list),
+    NETWORK_MISMATCH (this machine is on the other network than the command says, or still holds its keys),
     UPDATE_WORKSPACE (the workspace lib cannot sign from the store), UNKNOWN;
     DEPLOY_LOCKED is team_host's.
   - bind: a `python -I` child of the workspace interpreter draws the key, writes it into the store's pending area
@@ -19,9 +21,11 @@ pending key: userRole(agent) is an agent → commit; still missing → wait unti
 is committed even if approved. A key is dropped only after one last look (settle). The final result goes back as a
 second ack on the keygen's own command id: {"phase": "bound" | "refused" | "expired", "pending_id", "account",
 "agent_address", "code"?}.
-commit(agent) never takes a main address from its caller: data.user of userRole(agent) is the main address, the env is
-built here, and command_listener._cmd_credentials(…, _hl_commit=agent) runs every gate a bind runs; the move from
-pending to keys (promote) is its last step before .env is written, under the same lock.
+commit(agent, user): `user` is data.user of the look settle just took, never a page's or a command's word, and the bind
+check asks Hyperliquid again right before the write (lib/account_hyperliquid.confirm_check: agent is an API wallet of
+user), so a wrong one binds nothing. The env is built here, and command_listener._cmd_credentials(…, _hl_commit=agent)
+runs every gate a bind runs; the move from pending to keys (promote) is its last step before .env is written, under the
+same lock.
 
 Files (both in <base>/credentials, every write under <workspace>/.env.lock, replaced whole):
   hyperliquid_vault.json (lib/hl_sign.VAULT, 0600 / SYSTEM + Administrators): {"v": 1, "keys": {agent: {"secret",
@@ -449,9 +453,10 @@ def lib_ready(workspace=None):
 
 
 def _keygen_args(args):
-    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add", "main_address", "agent_name"}:
+    if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add", "main_address", "agent_name",
+                                                      "network"}:
         raise ValueError("UNKNOWN: hyperliquid_keygen takes account, pending_id, purpose, issued_at, can_add, main_address, "
-                         "agent_name")
+                         "agent_name, network")
     account, pid, purpose, issued = (args.get(k) for k in ("account", "pending_id", "purpose", "issued_at"))
     if not (account == "new" or isinstance(account, str) and _ACCOUNT_RE.fullmatch(account)):
         raise ValueError("UNKNOWN: bad account")
@@ -471,7 +476,45 @@ def _keygen_args(args):
     wanted = args.get("agent_name")
     if wanted is not None and not (purpose == "revoke" and isinstance(wanted, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", wanted)):
         raise ValueError("UNKNOWN: bad agent_name")
-    return account, pid, purpose, issued, args.get("can_add"), signer, wanted
+    if args.get("network") not in (None, "mainnet", "testnet"):
+        raise ValueError("UNKNOWN: bad network")
+    return account, pid, purpose, issued, args.get("can_add"), signer, wanted, args.get("network")
+
+
+def _refuse_locked(net):
+    """`net` = the network the api says this person is on (None: it does not say). Mainnet with the row empty opens on
+    the api's word alone, every time a key is made: a machine already holding one renews only while its owner is on the
+    list. The workspace lib must know the gate too, or a wallet approved now could never bind."""
+    cl = _cl()
+    if net is not None and net != network():
+        raise ValueError(f"NETWORK_MISMATCH: this machine is on Hyperliquid's {network()} — nothing was made")
+    if cl.venue_traits.verified_modes(HL):
+        return
+    if net != "mainnet":
+        # locked (mainnet before H): a key approved now could never bind — none is made (Wei 2026-12-21)
+        raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this machine yet — nothing was made")
+    try:
+        with open(os.path.join(cl.WORKSPACE, "lib", "venue_traits.py"), encoding="utf-8") as f:
+            ready = "def listed_modes(" in f.read()
+    except OSError:
+        ready = False
+    if not ready:
+        raise ValueError("UPDATE_WORKSPACE: the workspace lib does not open Hyperliquid here yet — update blave agent first")
+
+
+def _one_network(pub, purpose):
+    """Keys, names and addresses of the other network never sit beside this one's (Wei 2026-12-23). Keys still here, or
+    a revoke (its wallet is on the other network): refused. A new connect with none left starts the record over."""
+    if pub.get("network") in (None, network()):
+        return
+    if purpose == "revoke" or pub["keys"] or pub["pending"]:
+        raise ValueError(f"NETWORK_MISMATCH: this machine's Hyperliquid keys are {pub['network']}, it is on {network()} "
+                         "now — nothing was made")
+
+    def change(p):
+        p["retired"], p["network"] = [], network()
+        p.pop("revocable", None)
+    _write_public(change)
 
 
 def _bound_main(account):
@@ -629,7 +672,7 @@ def _mark_revocable(pub, account, name, *mains):
 def keygen(args, cmd_id):
     """The hyperliquid_keygen handler; the ack's result, or ValueError("<CODE>: …")."""
     cl = _cl()
-    account, pid, purpose, issued, can_add, signer, wanted = _keygen_args(args)
+    account, pid, purpose, issued, can_add, signer, wanted, net = _keygen_args(args)
     if not isinstance(cmd_id, str) or not cmd_id:
         raise ValueError("UNKNOWN: hyperliquid_keygen needs its command id (the final result goes back on it)")
     if cl._local_mode():
@@ -637,14 +680,13 @@ def keygen(args, cmd_id):
     now_ms = int(_now() * 1000)
     if abs(now_ms - issued) > ISSUED_MAX_AGE_MS:
         raise ValueError("EXPIRED: this connect is older than 90 seconds (or the clocks disagree) — press connect again")
-    if not cl.venue_traits.verified_modes(HL):
-        # locked (mainnet before H): a key approved now could never bind — none is made (Wei 2026-12-21)
-        raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this machine yet — nothing was made")
+    _refuse_locked(net)
     if not lib_ready():
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the credential store yet — update blave "
                          "agent first")
     renew_main = _precheck(account, can_add) if purpose == "bind" else None
     _repair()
+    _one_network(read_public(), purpose)
     pub = read_public()
     if purpose == "revoke":
         name = revoke_name(pub, account, signer, wanted)
@@ -682,7 +724,8 @@ def keygen(args, cmd_id):
         raise ValueError(f"UNKNOWN: the API wallet could not be made ({type(e).__name__}) — nothing was stored") from None
     if not (isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):
         raise ValueError("UNKNOWN: the API wallet could not be made — nothing was stored")
-    _wake.set()
+    # the confirm thread is not woken: nobody can have approved an address made just now (a look is 60 of the 1,200
+    # weight a minute an IP gets); the page's confirm_now wakes it
     return {"phase": "pending", "pending_id": pid, "account": account, "agent_address": agent, "agent_name": name,
             "valid_until": valid_until, "expires_in": PENDING_TTL_S if purpose == "bind" else 0,
             "network": network(), "short": short}
@@ -778,7 +821,7 @@ def settle(agent, meta, replaced=False):
             code = "MAIN_CHANGED"
         else:
             try:
-                out = commit(agent)
+                out = commit(agent, user)
             except Exception as e:
                 first = str(e).split(":", 1)[0].strip() if isinstance(e, ValueError) else None
                 still = agent in read_public()["pending"]
@@ -870,17 +913,15 @@ def start():
     threading.Thread(target=_loop, daemon=True, name="hl-connect").start()
 
 
-def commit(agent):
-    """Bind a pending key (§3.9 B). The main address is data.user of userRole(agent), never a caller's; the env is
-    built here; command_listener runs every gate a bind runs, then promote() right before .env is written."""
+def commit(agent, user):
+    """Bind a pending key (§3.9 B). `user` = the main address Hyperliquid named in settle's look at this agent; the env
+    is built here; command_listener runs every gate a bind runs — the bind check asks userRole(agent) again and refuses
+    another main address's — then promote() right before .env is written."""
     cl = _cl()
     agent = agent.lower() if isinstance(agent, str) else agent
     meta = read_public()["pending"].get(agent)
     if not isinstance(meta, dict):
         raise ValueError(USE_CONNECT_FLOW)
-    role, user = _user_role(agent)
-    if role != "agent" or not user:
-        raise ValueError("UNKNOWN: this API wallet is not approved on Hyperliquid — not saved")
     env = {"HYPERLIQUID_API_KEY": user, "HYPERLIQUID_SECRET_KEY": "vault:" + agent}
     return cl._in_workspace(cl._cmd_credentials, {"env": env, "venue": HL, "account": meta.get("account")},
                             _channel=True, _hl_commit=agent)
@@ -1110,7 +1151,7 @@ def hl_addresses():
 # restart the app hands its stored keys back. Nothing here ever writes a key to a file.
 LOCAL_OPS = {"keygen": {"op", "account", "purpose", "can_add"}, "status": {"op", "agent_address"},
              "stored": {"op", "agent_address"}, "secrets": {"op", "sealed"}}
-STATUS_EVERY_S = 10
+STATUS_EVERY_S = 30   # one userRole is 60 of the 1,200 weight a minute an IP gets, shared with the reads and orders here
 SEALED_MAX = 8
 _SEAL_INFO = b"blave-hl-seal-v1"
 _SEAL_AAD = b"blave-hl-v1"

@@ -15,6 +15,7 @@ Transport note: REST polling per tick. If a venue ever needs to be more
 real-time, replace the writer for that venue with a websocket daemon writing
 THE SAME account.json — reporter/backend/web never change.
 """
+import contextlib
 import importlib
 import json
 import math
@@ -435,6 +436,15 @@ def read_venue(vid, env, flow_state=None, key=None):
     except Exception as e:
         entry["error"] = _err("import", e)
         return entry
+    try:   # optional (Hyperliquid): what this one pass's reads may ask the venue once between them
+        once = mod.one_read()
+    except Exception:
+        once = None
+    with once if isinstance(once, contextlib.AbstractContextManager) else contextlib.nullcontext():
+        return _read_with(mod, vid, env, entry, flow_state, key)
+
+
+def _read_with(mod, vid, env, entry, flow_state, key):
     try:
         eq = mod.get_equity(env)
         entry["equity"] = _finite(eq["equity"])

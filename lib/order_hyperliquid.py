@@ -187,7 +187,7 @@ def _info(payload):
 
 
 def _main(env):
-    return acct.get_account_id(env)
+    return acct._address(env)
 
 
 # ── symbols, rules, prices ─────────────────────────────────────────────────────────────────────────────────────

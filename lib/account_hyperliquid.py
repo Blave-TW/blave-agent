@@ -13,14 +13,15 @@ to derive the API wallet's address from its key and to ask userRole about it.
   【待 T3】): a read in unified mode raises, loudly, instead of guessing.
 - No get_flows: which ledger delta types are external deposits / withdrawals is T12's (spec §4.4); the account
   reader treats a lib without get_flows as "no flows sent".
-- get_account_id is the main address in lower case (spec §3.2 S3): the multi-account SAME_ACCOUNT comparison and the
-  account guard read it.
+- get_account_id is the main address in lower case, "mainnet:" before it on mainnet (spec §3.2 S3): the multi-account
+  SAME_ACCOUNT comparison and the account guard read it. It is compared, never shown or asked about: that is _address.
 
 bind_check(env) is what runtime/command_listener._hyperliquid_bind_check runs in a child process (the workspace
 interpreter: the listener's own venv has no lib on its path). It returns None (bind) or "<CODE>: <text>" (refuse);
 no key value is ever in the text.
 """
 
+import contextlib
 import re
 
 from lib import hl_sign
@@ -38,10 +39,12 @@ VENUE = "hyperliquid"
 IS_MAINNET = hl_sign.IS_MAINNET   # spec v13 §26.2 a: one switch; a testnet account must never read mainnet
 INFO_URL = (hl_sign.MAINNET_API_URL if IS_MAINNET else hl_sign.TESTNET_API_URL) + "/info"
 CURRENCY = "USDC"
-# testnet modes only for a process whose own switch says testnet (audit hl-v-vk V2-1): on mainnet the row's cell alone
+# testnet modes only for a process whose own switch says testnet (audit hl-v-vk V2-1): on mainnet the row's cell, or
+# what a machine on the api's mainnet list holds (venue_traits.listed_modes)
 VERIFIED_MODES = (frozenset() if venue_traits is None
                   else frozenset(venue_traits.verified_modes(VENUE)) if not IS_MAINNET
-                  else frozenset(venue_traits.TRAITS.get(VENUE, {}).get("verified_modes") or ()))
+                  else frozenset(venue_traits.TRAITS.get(VENUE, {}).get("verified_modes")
+                                 or getattr(venue_traits, "listed_modes", lambda v: ())(VENUE)))
 MODE_WORDS = {"disabled": "standard", "unifiedAccount": "unified"}
 _ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 _KEY_NAMES = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")
@@ -91,8 +94,11 @@ def _opt(v):
 
 
 def get_account_id(env: dict) -> str:
-    """The main account address, lower case (spec §3.2 S3)."""
-    return _address(env)
+    """The main account address, lower case (spec §3.2 S3), marked on mainnet: the same wallet is another account
+    there, so a machine that changes network starts its book over (lib/portfolio.book_account_check) instead of taking
+    testnet positions for real ones. Testnet's stays the bare address, as workspaces up to 2026-12-23-b recorded it. Never
+    change the mark once a mainnet account is bound: another id empties its book."""
+    return "mainnet:" + _address(env) if IS_MAINNET else _address(env)
 
 
 def account_mode(env):
@@ -107,6 +113,33 @@ def _require_mode(env):
     mode = account_mode(env)
     if mode not in VERIFIED_MODES:
         raise HyperliquidError(f"Hyperliquid account mode {str(mode)[:30]!r} is not verified for Blave yet", UNVERIFIED)
+    return mode
+
+
+_round = None   # {main address: its verified mode} inside one_read(); None outside
+
+
+@contextlib.contextmanager
+def one_read():
+    """One pass of the account reader (runtime/account_reader.read_venue): equity, positions and holdings ask the
+    account mode once between them (20 of the 1,200 weight a minute an IP gets). Only a verified answer is kept, and
+    only until the block ends; _require_mode itself, which every order runs, always asks."""
+    global _round
+    _round = {}
+    try:
+        yield
+    finally:
+        _round = None
+
+
+def _read_mode(env):
+    """_require_mode for the reads below."""
+    main = _address(env)
+    if _round is not None and main in _round:
+        return _round[main]
+    mode = _require_mode(env)
+    if _round is not None:
+        _round[main] = mode
     return mode
 
 
@@ -129,7 +162,7 @@ def _spot_balances(env):
 def get_equity(env: dict) -> dict:
     """{'equity': the main perp dex's accountValue, 'currency': 'USDC', 'accounts': {'perp', 'spot'}} (standard mode).
     accounts.spot is the spot wallet's USDC only; other spot coins are in get_holdings."""
-    if _require_mode(env) != "standard":
+    if _read_mode(env) != "standard":
         raise HyperliquidError("Hyperliquid unified-account equity is not implemented yet (spec §4.3, T3)",
                                "not_implemented")
     equity = _num(_state(env)["marginSummary"].get("accountValue"))
@@ -147,7 +180,7 @@ def canonical_symbol(coin):
 
 
 def get_positions(env: dict) -> list:
-    _require_mode(env)
+    _read_mode(env)
     out = []
     for row in _state(env)["assetPositions"]:
         p = row.get("position") if isinstance(row, dict) else None
@@ -170,7 +203,7 @@ def get_positions(env: dict) -> list:
 
 def get_holdings(env: dict) -> list:
     """Spot wallet coins, display only. USDC at face value; other coins carry usdt_value None (no price read here)."""
-    _require_mode(env)
+    _read_mode(env)
     out = []
     for r in _spot_balances(env):
         amount = _opt(r.get("total"))

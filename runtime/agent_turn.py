@@ -239,7 +239,8 @@ CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "cre
 # ctpro_route.json: nothing in this repo reads it, but a workspace from before 0.2.7's does — a file there that does not
 # parse refuses every order of every TW broker, closes included. Same reason and same end as FROZEN_CODE below: remove
 # once every workspace in the fleet is past 0.2.7 (here and in CRED_BASH_DENY_RE).
-CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**", "ctpro_route.json")
+CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**", "ctpro_route.json",
+                           "hyperliquid_public.json")   # which network's keys are here: what opens Hyperliquid on a listed machine
 CREDENTIAL_RULES = [f"{tool}({_abs_rule_path(CREDENTIALS_DIR)}/{g})"
                     for tool in ("Read", "Edit") for g in CREDENTIAL_SECRET_GLOBS]
 PROTECTED_EDIT_RULES.extend(CREDENTIAL_RULES)
@@ -1811,7 +1812,7 @@ CRED_BASH_DENY_RE = re.compile(
     r"|\b(?:president|sinopac)\.pfx\b"
     r"|\bcapital_stage\b|\bpresident_logs\b"
     r"|(?:credentials|creden~\d)[\\/]+[^\s;&|'\"`<>]*(?:[*?\[]|~\d|\.pfx\b)"
-    r"|\bctpro_route\.json\b"  # see CREDENTIAL_SECRET_GLOBS
+    r"|\bctpro_route\.json\b|\bhyperliquid_public\.json\b"  # see CREDENTIAL_SECRET_GLOBS
     , re.IGNORECASE)
 CRED_BASH_DENY_REASON = (
     "Refused by the Blave runtime — the broker vaults, certificates, upload keys, the 統一 SDK logs "

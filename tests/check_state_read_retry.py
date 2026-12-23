@@ -134,6 +134,20 @@ EXEMPT = [
     ('lib/hl_sign.py', 'check_network', 'PUBLIC',
      'failclosed', "credentials/hyperliquid_public.json's network: a failed read is HlSignUnverified (nothing asked or "
      "signed this round, retried next)"),
+    ('lib/venue_traits.py', '_mainnet_held', '_connect_record()',
+     'failclosed', "credentials/hyperliquid_public.json, whether this machine holds a mainnet key: there but unread "
+     "keeps a bound account this machine's for the round, and hl_sign.check_network asks and signs nothing meanwhile"),
+    ('lib/venue_traits.py', '_key_bound', 'os.path.join(_workspace(), ".env")',
+     'failclosed', ".env, asked only when that record cannot tell: there but unread counts as a bound key, the account "
+     "stays this machine's for the round"),
+    ('runtime/venue_traits.py', '_mainnet_held', '_connect_record()',
+     'failclosed', "credentials/hyperliquid_public.json, whether this machine holds a mainnet key: there but unread "
+     "keeps a bound account this machine's for the round, and hl_sign.check_network asks and signs nothing meanwhile"),
+    ('runtime/venue_traits.py', '_key_bound', 'os.path.join(_workspace(), ".env")',
+     'failclosed', ".env, asked only when that record cannot tell: there but unread counts as a bound key, the account "
+     "stays this machine's for the round"),
+    ('runtime/hyperliquid_connect.py', '_refuse_locked', 'os.path.join(cl.WORKSPACE, "lib", "venue_traits.py")',
+     'failclosed', "the workspace lib's source, asked whether it knows the gate: unread → UPDATE_WORKSPACE, no key made"),
     ('lib/hl_sign.py', '_missing_doc', 'MISSING_PATH',
      'cache', "state/hl_key_missing.json, the first-miss stamps: a failed read stamps again from now — gone comes "
      "later, never earlier"),
