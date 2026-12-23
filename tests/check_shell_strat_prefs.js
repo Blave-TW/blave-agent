@@ -98,7 +98,7 @@ try {
     /\.strat-wrap:has\(\.cs-del\.is-armed\) \.strat-flagbtn \{ opacity: 0; pointer-events: none; \}/.test(css) && /\.strat-wrap:has\(\.cs-del\.is-armed\) \.cs-del \{ opacity: 1; pointer-events: auto; \}/.test(css)
     && /\.strat-wrap:not\(:has\(\.cs-del:not\(:disabled\)\)\) \.strat-flagbtn \{ right: var\(--space-6\); \}/.test(css)
     && /\.strat-wrap:is\(:hover, :has\(:focus-visible\), \.flag-open\):where\(:has\(\.strat-flagbtn\)\) \.strat-row \{ padding-right: 40px; \}/.test(css) && /:where\(:has\(\.strat-flagbtn\):has\(\.cs-del:not\(:disabled\)\)\) \.strat-row \{ padding-right: 64px; \}/.test(css)
-    && /\n\.strat-wrap:is\(:hover, :has\(:focus-visible\)\):where\(:has\(\.cs-del:not\(:disabled\)\)\) \.strat-row \{ padding-right: 72px; \}/.test(css) && /\n\.strat-list \.strat-wrap \{ touch-action: none; \}/.test(css)
+    && /\n\.strat-wrap:is\(:hover, :has\(:focus-visible\)\):where\(:has\(\.cs-del:not\(:disabled\)\)\) \.strat-row \{ padding-right: 72px; \}/.test(css)
     && /\.strat-wrap\[data-flag\]::before \{[^}]*width: 2px; height: 16px;/.test(css) && /\.strat-wrap\.dragging \.strat-row \{[^}]*box-shadow: var\(--shadow-overlay\)/.test(css) && !/rgba\(0, ?0, ?0, ?\.45\)/.test(css));
   ok("④ tokens.css 有旗標三色(只有它可以寫 hex)、app.css 沒有寫死 hex", /--color-flag-1: #c79a3e;\s*\n\s*--color-flag-2: #8ad2e2;\s*\n\s*--color-flag-3: #8d68d4;/.test(tokens) && !/#[0-9a-f]{3,6}\b/i.test(css.split("\n").filter((l) => /flag|swcell|strat-wrap/.test(l)).join("\n")));
   const paint = cutFn(trSrc, "envPaintSide");
@@ -133,6 +133,11 @@ try {
     && /RP\.list = await window\.blave\.listStrategies\(\);\n\s*if \(typeof sfApplyOrder === "function"\) RP\.list = sfApplyOrder\(RP\.list, SF\.order\);/.test(refresh)
     && /wrap\.append\(b\);\n\s*if \(typeof sfRowActions === "function"\) sfRowActions\(wrap, b, x\);[^\n]*\n\s*wrap\.append\(del\);/.test(refresh) && /if \(typeof SF !== "undefined" && SF\.justDragged\) return;/.test(refresh)
     && /if \(r === true\) \{ if \(typeof sfForget === "function"\) sfForget\(x\.name\);/.test(refresh));
+  { const press = (pointerType) => { const box = { addEventListener: (t, f) => { box[t] = f; } }, row = { parentElement: box, closest: (s) => (s === ".strat-wrap" ? row : null) }, SF = { dragPointer: null }; let on = false;
+      new Function("SF", "document", "window", "requestAnimationFrame", "box", cutFn(sfSrc, "sfBindDrag") + "\nsfBindDrag(box, {});")(SF, { body: {}, addEventListener() {}, removeEventListener() {} }, { addEventListener: (t) => { if (t === "pointermove") on = true; }, removeEventListener() {} }, () => 0, box);
+      box.pointerdown({ button: 0, pointerType, pointerId: 1, clientX: 0, clientY: 0, target: row }); return on || SF.dragPointer !== null; };
+    const got = ["mouse", "pen", "touch"].map(press);
+    ok("④ 拖拉排序:滑鼠、觸控筆起手,手指不起手;列不設 touch-action,手指滑得動清單", got.join() === "true,true,false" && !/\.strat-(wrap|row|list)[^{}]*\{[^}]*touch-action/.test(css), got); }
   const before2 = cutFn(sfSrc, "sfBeforeRebuild");
   ok("④ sfBeforeRebuild:收面板、等偏好讀好、拖拉中或資料夾編輯列開著等 waiters;拖完(含 pointercancel、Esc)都 resolve,兩件事都結束才放",
     /sfPopClose\(false\)/.test(before2) && /sfReady\(\)/.test(before2) && /SF\.dragActive \|\| sgEditing\(\) \? new Promise\(\(r\) => SF\.waiters\.push\(r\)\)/.test(before2)

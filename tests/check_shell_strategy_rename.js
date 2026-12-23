@@ -71,7 +71,7 @@ ok("④ 用到的 key 兩語都有", keys.every((k) => S.en[k] && S.zh[k]), keys
 ok("④ {c}／{name} 佔位在兩語都在", S.zh["strat.nameBad"].includes("{c}") && S.en["strat.nameBad"].includes("{c}") && S.en["strat.menu"].includes("{name}") && S.zh["strat.renamed"].includes("{name}"));
 const flags = read(path.join(R, "stratflags.js")), build = fnOf(flags, "sfPopBuild");
 ok("④ 選單順序:旗標 — 改名、移除旗標、送上雲端／拉回、移到資料夾 — 移到垃圾桶(最多兩條線:搬家與移到資料夾上面都沒有線)", /sfPop\.append\(d1, rn, rm, ho, moves, d2, del, why\)/.test(build) && !/const dm = sep\(\)/.test(build) && !/const dh = sep\(\)/.test(build) && /hidden = !\(canRn \|\| cur \|\| hoDir \|\| mv\)/.test(fnOf(flags, "sfPopOpen")));
-// 旗標鈕開的只有色塊、〔改名〕與「移除旗標」;送上雲端／拉回、移到資料夾只在右鍵(Wei 12-10)。真的 sfPopBuild + sfPopOpen 跑在假 DOM 上,照畫面順序列出看得到的項
+// 旗標鈕開的只有色塊與「移除旗標」;改名、送上雲端／拉回、移到資料夾只在右鍵。真的 sfPopBuild + sfPopOpen 跑在假 DOM 上,照畫面順序列出看得到的項
 { const mk = (tag) => { const e = { tagName: tag, cls: new Set(), dataset: {}, attrs: {}, hidden: false, children: [], style: {}, id: "",
     get className() { return [...this.cls].join(" "); }, set className(v) { this.cls = new Set(String(v).split(/\s+/).filter(Boolean)); },
     get textContent() { return this._t || ""; }, set textContent(v) { this._t = v; this.children = []; },
@@ -99,17 +99,18 @@ ok("④ 選單順序:旗標 — 改名、移除旗標、送上雲端／拉回、
   const local = Object.assign(P.SF_LOCAL, { flags: () => ({ f: 2 }), delLabel: () => "del" });
   const wrap = deco(mk("div")), cs = deco(mk("button")); cs.cls.add("cs-del"); wrap.appendChild(cs);
   P.open(wrap, mk("button"), { name: "f" }, true, local);
-  const ctxItems = shown(P.pop());
+  const ctxItems = shown(P.pop()), ctxLabel = P.pop().getAttribute("aria-label");
   P.open(wrap, mk("button"), { name: "f" }, false, local);
-  const flagItems = shown(P.pop()), stale = buttons().filter((b) => !b.hidden && !b.cls.has("swcell") && !["strat.rename", "side.flagRemove", "del"].includes(b.textContent));
-  ok("④ 旗標鈕開的:只有三個色塊、一條線、〔改名〕、「移除旗標」", JSON.stringify(flagItems) === JSON.stringify(["swatch", "swatch", "swatch", "—", "strat.rename", "side.flagRemove"]), flagItems);
+  const flagItems = shown(P.pop()), stale = buttons().filter((b) => !b.hidden && !b.cls.has("swcell") && !["side.flagRemove"].includes(b.textContent));
+  ok("④ 旗標鈕開的:只有三個色塊、一條線、「移除旗標」", JSON.stringify(flagItems) === JSON.stringify(["swatch", "swatch", "swatch", "—", "side.flagRemove"]), flagItems);
+  ok("④ 面板的名字:旗標鈕開的叫「設定旗標」,右鍵開的叫「… 的選項」", P.pop().getAttribute("aria-label") === "side.flagSet" && ctxLabel === "strat.menu", [P.pop().getAttribute("aria-label"), ctxLabel]);
   ok("④ 旗標鈕開的:上次右鍵填的「移到…」清掉了,方向鍵(不看父層 hidden)走不到它們", stale.length === 0, stale.map((b) => b.textContent));
   ok("④ 右鍵照舊:送上雲端、移到資料夾、移到垃圾桶都在", JSON.stringify(ctxItems) === JSON.stringify(["swatch", "swatch", "swatch", "—", "strat.rename", "side.flagRemove", "ho.up.btn", "sg.moveTo", "—", "del"]), ctxItems);
   env.srnAvailable = () => false; local.flags = () => ({});
   const P2 = new Function(...Object.keys(env), src)(...Object.values(env)); Object.assign(P2.SF_LOCAL, local);
   P2.open(wrap, mk("button"), { name: "f" }, false, P2.SF_LOCAL);
   const bare = shown(P2.pop());
-  ok("④ 旗標鈕開的、沒旗標又不能改名:只剩色塊,線一起收", JSON.stringify(bare) === JSON.stringify(["swatch", "swatch", "swatch"]), bare);
+  ok("④ 旗標鈕開的、沒旗標:只剩色塊,線一起收", JSON.stringify(bare) === JSON.stringify(["swatch", "swatch", "swatch"]), bare);
   P2.open(wrap, mk("button"), { name: "f" }, true, P2.SF_LOCAL);
   const ctxBare = shown(P2.pop());
   ok("④ 右鍵開的、沒旗標又不能改名:底下還有送上雲端與移到資料夾,第一條線照出", JSON.stringify(ctxBare) === JSON.stringify(["swatch", "swatch", "swatch", "—", "ho.up.btn", "sg.moveTo", "—", "del"]), ctxBare);
@@ -123,7 +124,17 @@ ok("④ 選單順序:旗標 — 改名、移除旗標、送上雲端／拉回、
   P4.open(wrap, mk("button"), { name: "f" }, true, P4.SF_LOCAL);
   const hoOnly = shown(P4.pop());
   ok("④ 右鍵開的、底下只有送上雲端:第一條線照出", JSON.stringify(hoOnly) === JSON.stringify(["swatch", "swatch", "swatch", "—", "ho.up.btn", "—", "del"]), hoOnly); }
-ok("④ 選單 aria-label 用 strat.menu", /t\("strat\.menu", \{ name: x\.displayName \|\| x\.name \}\)/.test(fnOf(flags, "sfPopText")));
+ok("④ 右鍵選單 aria-label 用 strat.menu", /t\("strat\.menu", \{ name: x\.displayName \|\| x\.name \}\)/.test(fnOf(flags, "sfPopText")));
+// 鍵盤打開右鍵選單:macOS 的 Shift+F10 不發 contextmenu。真的 sfRowActions 掛在假的列上,看開的是不是完整選單
+{ const on = {}, calls = [];
+  const el = () => ({ dataset: {}, setAttribute() {}, appendChild() {}, addEventListener() {} });
+  const wrap = Object.assign(el(), { addEventListener: (t, f) => { on[t] = f; } }), SF = { dragActive: false };
+  new Function("SF", "SF_LOCAL", "document", "t", "sfFlagMeta", "stratTip", "sfIcon", "sfPopOpen", fnOf(flags, "sfRowActions") + "\nreturn sfRowActions;")(SF, { flags: () => ({}) }, { createElement: el }, (k) => k, () => {}, () => "", el, (w, fb, x, ctx) => calls.push(ctx))(wrap, el(), { name: "f" });
+  const key = (o) => { let p = false; on.keydown(Object.assign({ preventDefault: () => { p = true; } }, o)); return p; };
+  const hit = [key({ key: "F10", shiftKey: true }), key({ key: "ContextMenu" })], miss = [key({ key: "F10" }), key({ key: "Enter" })];
+  ok("④ 列上 Shift+F10、選單鍵開右鍵那張;別的鍵不管", JSON.stringify([hit, miss, calls]) === JSON.stringify([[true, true], [false, false], [true, true]]), [hit, miss, calls]);
+  SF.dragActive = true; key({ key: "ContextMenu" });
+  ok("④ 拖拉中不開", calls.length === 2, calls); }
 ok("④ 停用 = aria-disabled、按了只念原因不開編輯列;機器不會改名就不出", /rn\.getAttribute\("aria-disabled"\) === "true"\) \{ if \(why\.textContent && typeof srSay === "function"\) srSay\(why\.textContent\); return; \}/.test(build) && /rn\.hidden = !canRn/.test(fnOf(flags, "sfPopOpen")));
 // 停用一定講原因(Wei 11-06:回合中別支的〔改名〕也灰,滑過去沒說為什麼):srnLockKey 回哪一句,選單項 title 與 sr-only #sf-rn-why 就寫那一句
 { const K = new Function("busyOn", "RP", "RPC", fnOf(rn, "srnLockKey") + "return srnLockKey;");
