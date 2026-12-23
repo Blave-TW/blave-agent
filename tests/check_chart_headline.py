@@ -1,7 +1,8 @@
 """The chart that goes into the chat: a three-line heading on a temp copy (spec clarify-form-v2-2026-12-16 A).
 
-  - line 2, four kinds: single symbol vs buy-and-hold, portfolio vs a named benchmark (BTCUSDT → BTC),
-    portfolio vs random portfolios, no benchmark; whole percents, thousands separators, a real minus, −0.4 → 0%
+  - line 2, four kinds: single symbol vs buy-and-hold on Sharpe (total return when a Sharpe is missing or it never
+    traded), portfolio vs a named benchmark (BTCUSDT → BTC), portfolio vs random portfolios, no benchmark;
+    whole percents, thousands separators, a real minus, −0.4 → 0%, −0.004 → 0.00; the widest one is not cut
   - line 1, five cases in order: closing rerun (PUSH_CHART) / untouched library install / new version /
     same-code rerun / no version number
   - language: BLAVE_UI_LANG zh / cn → Chinese, other → English, unset → Chinese; runtime ui_lang_env
@@ -18,6 +19,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import warnings
@@ -48,17 +50,30 @@ def check(cond, msg, detail=""):
 
 
 H = runner._chart_headline
-A = {"Total Return [%]": 126.4, "Benchmark Return [%]": 412.2}
+A = {"Total Return [%]": 662.4, "Benchmark Return [%]": 819.2, "Sharpe Ratio": 0.8712, "Benchmark Sharpe Ratio": 0.8, "Trades": 48}
+A_OLD = {"Total Return [%]": 126.4, "Benchmark Return [%]": 412.2, "Sharpe Ratio": 0.87}   # before Benchmark Sharpe Ratio existed
 
 # ── line 2 ──
-check(H(A, 1, "new", "breakout", zh=True) == ("第 1 版，還沒檢查完", "總報酬 126%，單純持有 412%", "breakout"),
-      "single symbol, zh: the spec's example, three lines")
-check(H(A, 1, "new", "breakout", zh=False)[:2] == ("v1, checks not finished", "Return 126%, buy and hold 412%"), "…and in English")
-C_BH = {"Total Return [%]": 126.0, "benchmark_bh": {"ret_pct": 410.4, "symbol": "0050"}}
-check(H(C_BH, 2, "plain", "rot", zh=True)[1] == "總報酬 126%，單純持有 0050 410%", "portfolio vs a named benchmark")
+check(H(A, 1, "new", "breakout", zh=True) == ("第 1 版，還沒檢查完", "Sharpe 0.87，單純持有 0.80", "breakout"),
+      "single symbol, zh: Sharpe vs buy-and-hold's Sharpe, three lines")
+check(H(A, 1, "new", "breakout", zh=False)[:2] == ("v1, checks not finished", "Sharpe 0.87, buy and hold 0.80"), "…and in English")
+check(H(A_OLD, 1, "new", "x", zh=True)[1] == "總報酬 126%，單純持有 412%"
+      and H(A_OLD, 1, "new", "x", zh=False)[1] == "Return 126%, buy and hold 412%", "no Benchmark Sharpe Ratio (older file): the total return line")
+check(all(H({**A, k: v}, 1, "new", "x", zh=True)[1] == "總報酬 662%，單純持有 819%"
+          for k in ("Sharpe Ratio", "Benchmark Sharpe Ratio") for v in (None, float("nan"), float("inf"))),
+      "either Sharpe None / NaN / inf: the total return line")
+check(H({**A, "Sharpe Ratio": -1.234, "Benchmark Sharpe Ratio": -0.3}, 1, "new", "x", zh=True)[1] == "Sharpe −1.23，單純持有 −0.30",
+      "negative Sharpe with U+2212, two decimals")
+check(H({**A, "Sharpe Ratio": -0.004, "Benchmark Sharpe Ratio": -0.0049}, 1, "new", "x", zh=False)[1] == "Sharpe 0.00, buy and hold 0.00",
+      "−0.004 is 0.00, not −0.00")
+check(H({**A, "Sharpe Ratio": 0.0}, 1, "new", "x", zh=True)[1] == "Sharpe 0.00，單純持有 0.80", "a measured 0.0 is a value, not a missing one")
+check(H({**A, "Total Return [%]": 0.0, "Sharpe Ratio": 0.0, "Trades": 0}, 1, "new", "x", zh=True)[1] == "總報酬 0%，單純持有 819%",
+      "never traded: the total return line, not a Sharpe of 0.00")
+C_BH = {"Total Return [%]": 126.0, "Sharpe Ratio": 1.1, "Trades": 30, "benchmark_bh": {"ret_pct": 410.4, "symbol": "0050", "sharpe_ratio": 0.9}}
+check(H(C_BH, 2, "plain", "rot", zh=True)[1] == "總報酬 126%，單純持有 0050 410%", "portfolio vs a named benchmark: total return, its Sharpes stay out")
 check(H({"Total Return [%]": 5, "benchmark_bh": {"ret_pct": 7, "symbol": "BTCUSDT"}}, 2, "plain", "x", zh=False)[1]
       == "Return 5%, buy and hold BTC 7%", "BTCUSDT is written BTC")
-C_RND = {"Total Return [%]": 126.0, "benchmark_strategy_ret_pct": 62.3}
+C_RND = {"Total Return [%]": 126.0, "Sharpe Ratio": 1.1, "Trades": 30, "benchmark_strategy_ret_pct": 62.3, "benchmark_strategy_sharpe_pct": 70.0}
 check(H(C_RND, 1, "new", "rot", zh=True)[1] == "總報酬 126%，贏過 62% 的隨機組合"
       and H(C_RND, 1, "new", "rot", zh=False)[1] == "Return 126%, beat 62% of random portfolios", "portfolio vs random portfolios")
 check(H({"Total Return [%]": 126.0}, 1, "new", "x", zh=True)[1] == "總報酬 126%", "no benchmark: the return alone")
@@ -130,9 +145,10 @@ saved_png = str(SRC.parent / "pnl.png")
 backtest("# v1\nMCPT = False\n")
 check(len(draws) == 2 and draws[0] == (saved_png, None), "pnl.png is drawn first, with no heading (plain title kept)", draws)
 push = draws[1][0] if len(draws) == 2 else ""
+_st = json.loads((SRC.parent / "stats.json").read_text(encoding="utf-8"))
+want_line = f"Sharpe {_st['Sharpe Ratio']:.2f}，單純持有 {_st['Benchmark Sharpe Ratio']:.2f}".replace("-", "−")
 check(len(draws) == 2 and Path(push).name == "pnl.png" and Path(push).parent != SRC.parent
-      and draws[1][1] == ("第 1 版，還沒檢查完", draws[1][1][1], NAME) and draws[1][1][1].startswith("總報酬 ")
-      and "，單純持有 " in draws[1][1][1], "first backtest: the pushed copy is a temp pnl.png with 「第 1 版，還沒檢查完」", draws)
+      and draws[1][1] == ("第 1 版，還沒檢查完", want_line, NAME) and re.fullmatch(r"Sharpe −?\d+\.\d\d，單純持有 −?\d+\.\d\d", want_line), "first backtest: the pushed copy is a temp pnl.png with 「第 1 版，還沒檢查完」", draws)
 check(pushes == [(push, True)] and tg == [push] and not Path(push).parent.exists(),
       "the chat and Telegram get that same copy; its folder is gone after the run", (pushes, tg))
 
@@ -141,7 +157,7 @@ check(len(draws) == 2 and draws[1][1][0] == "第 1 版", "same code again: 「�
 backtest("# v2\nMCPT = False\n")
 check(len(draws) == 2 and draws[1][1][0] == "第 2 版，還沒檢查完", "edited code: a new version, 「第 2 版，還沒檢查完」", draws)
 backtest("# v2\nMCPT = False\n", {"BLAVE_UI_LANG": "en"})
-check(len(draws) == 2 and draws[1][1][0] == "v2" and draws[1][1][1].startswith("Return "), "BLAVE_UI_LANG=en → English", draws)
+check(len(draws) == 2 and draws[1][1][0] == "v2" and re.fullmatch(r"Sharpe −?\d+\.\d\d, buy and hold −?\d+\.\d\d", draws[1][1][1]), "BLAVE_UI_LANG=en → English", draws)
 backtest("# v2\nMCPT = False\n", {"BLAVE_UI_LANG": "cn"})
 check(len(draws) == 2 and draws[1][1][0] == "第 2 版", "BLAVE_UI_LANG=cn → Chinese", draws)
 
@@ -283,6 +299,15 @@ fig, ax = plt.subplots(figsize=(14, 8))
 analysis._draw_headline(fig, ax, (None, "總報酬 1%", "x"))
 check(len(fig.texts) == 2, "no first line → two lines")
 plt.close(fig)
+
+# two-digit negative Sharpes on both sides, wider than any real run
+W = {**A, "Sharpe Ratio": -12.34, "Benchmark Sharpe Ratio": -12.34}
+for zh in (True, False):
+    want = H(W, 123, "new", "x", zh=zh)
+    fig, ax = plt.subplots(figsize=(14, 8))
+    analysis._draw_headline(fig, ax, want)
+    check([t.get_text() for t in fig.texts] == list(want), f"widest Sharpe line {'zh' if zh else 'en'}: drawn whole, not cut", [t.get_text() for t in fig.texts])
+    plt.close(fig)
 
 _real_draw = analysis._draw_headline
 analysis._draw_headline = lambda *a: (_ for _ in ()).throw(RuntimeError("font"))

@@ -1266,9 +1266,9 @@ def _send_best_effort(send_fn, arg):
 
 
 # ── The chart that goes into the chat (spec clarify-form-v2-2026-12-16 A) ─────
-# A second drawing of pnl.png with a three-line heading: version and status, total return against
-# buy-and-hold, the strategy code. pnl.png itself keeps the plain title — it is also the web's
-# backtest-tab picture and the listing image.
+# A second drawing of pnl.png with a three-line heading: version and status, the numbers against
+# buy-and-hold (Type A: Sharpe, Type C: total return), the strategy code. pnl.png itself keeps the
+# plain title — it is also the web's backtest-tab picture and the listing image.
 
 def _chart_zh():
     lang = (os.environ.get(UI_LANG_ENV) or '').strip().lower()
@@ -1279,6 +1279,12 @@ def _pct_text(x):
     """126.4 → '126%', 12345 → '12,345%', −3.6 → '−4%' (a real minus); −0.4 → '0%'."""
     r = int(round(float(x)))
     return f"{'−' if r < 0 else ''}{abs(r):,}%"
+
+
+def _ratio_text(x):
+    """0.874 → '0.87', −0.3 → '−0.30' (a real minus); −0.004 → '0.00'."""
+    r = round(float(x), 2)
+    return f"{'−' if r < 0 else ''}{abs(r):.2f}"
 
 
 def _finite(x):
@@ -1340,7 +1346,12 @@ def _chart_headline(stats, ver, state, title, zh=None):
     if _finite(ret):
         second = (f"總報酬 {_pct_text(ret)}" if zh else f"Return {_pct_text(ret)}")
         bh = stats.get('benchmark_bh')
-        if 'Benchmark Return [%]' in stats:
+        sh, bsh = stats.get('Sharpe Ratio'), stats.get('Benchmark Sharpe Ratio')
+        if ('Benchmark Return [%]' in stats and 'benchmark_bh' not in stats and _finite(sh) and _finite(bsh)
+                and stats.get('Trades') != 0):   # 0 trades: its Sharpe 0.0 is a placeholder, 0% is a fact
+            second = (f"Sharpe {_ratio_text(sh)}，單純持有 {_ratio_text(bsh)}" if zh
+                      else f"Sharpe {_ratio_text(sh)}, buy and hold {_ratio_text(bsh)}")
+        elif 'Benchmark Return [%]' in stats:
             b = stats.get('Benchmark Return [%]')
             if _finite(b):
                 second += (f"，單純持有 {_pct_text(b)}" if zh else f", buy and hold {_pct_text(b)}")
