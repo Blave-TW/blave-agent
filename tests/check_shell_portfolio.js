@@ -102,7 +102,7 @@ ok("manage_optimize / manage_backtest 形狀:剛好三欄、成員 1–64 不重
 ok("優化是 Deferred(腳本最長 120 秒才 ack):等 ack 給 150 秒,其餘照舊 20 秒", /const CMD_TIMEOUT_MS = \{ manage_optimize: 150000(?:, rename_strategy: 90000)? \};/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "daemon.js"), "utf8"))
   && /timeoutMs = CMD_TIMEOUT_MS\[cmd\] \|\| 20000/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "daemon.js"), "utf8")));
 ok("雲端視角也送得出優化三個指令:沒有雲端停用鈕,ENV_CLOUD_CMDS 依序接上 manage_*", !/mgCloudOff|mg\.cloudOff/.test(psrc)
-  && /ENV_CLOUD_CMDS = \[[^\]]*"stats_refresh", "manage_optimize", "manage_backtest", "manage_cancel"(?:, "rename_strategy")?, "workspace_update"\]/.test(src));
+  && /ENV_CLOUD_CMDS = \[[^\]]*"stats_refresh", "signal_preview", "manage_optimize", "manage_backtest", "manage_cancel"(?:, "rename_strategy")?, "workspace_update"\]/.test(src));
 ok("雲端的優化 ack 窗同本機那份 150 秒(其餘照舊 20 秒)", /ackWindowMs: require\("\.\/daemon"\)\.CMD_TIMEOUT_MS\[cmd\]/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"))
   && /now\(\) \+ \(\(sendOpts && sendOpts\.ackWindowMs\) \|\| ACK_WINDOW_MS\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "cloudcmd.js"), "utf8")));
 
@@ -152,9 +152,10 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
     "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTwLotsText", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
     "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-    "trTwHm", "trCloseCase", "trCloseLapsed", "trManualCloseKnown", "trHaltUnexplained", "trHaltPark", "trUnxRows", "trUnxMode", "trUnxSay", "trCloseRed", "trCloseRowText", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trNotOwner", "trPoElsewhere", "trPoSameAcct", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trLensRun", "trCatchWhole", "trWholeEach", "trWholeAmounts", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+    "trTwHm", "trCloseCase", "trCloseLapsed", "trManualCloseKnown", "trHaltUnexplained", "trHaltPark", "trUnxRows", "trUnxMode", "trUnxSay", "trCloseNotFilled", "trHaltedNow", "trCloseRed", "trCloseRowText", "trPaintPosCell", "trAmountTable", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trNotOwner", "trPoElsewhere", "trPoSameAcct", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trLensRun", "trCatchWhole", "trWholeEach", "trWholeAmounts", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
   // 部位頁合計列的槓桿提示與倍數泡(leverage-hint SPEC §3.3／§3.5):曝光、泡的狀態與接線那一段整塊切(不在純邏輯段;IntersectionObserver 在 vm 裡沒有 = 不送)
   vm.runInContext(src.slice(src.indexOf("/* 提醒曝光(feature_used"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), ctx);
+  vm.runInContext(src.slice(src.indexOf("const TR_SIG_OK_S"), src.indexOf("/* 補齊單裡有先算的訊號時,送 resume 前")).replace(/^const /gm, "var "), ctx);   // 補齊單用的訊號(行為在 check_shell_start_sig.js)
   const V = { credentials: true, pair: true, order: true, account: true };
   const bag = (venues, extra) => ({ env: "local", listLoaded: true, picked: null, sent: null, save: null, edits: { btc: 600 }, bad: {}, raw: {}, sig: {}, ct: { edits: {}, basis: {}, sent: null }, just: null,
     list: [{ name: "btc", displayName: "BTC", hasBacktest: true, symbol: "BTCUSDT" }, { name: "tw", displayName: "TW", hasBacktest: true, symbol: "2330" }],
@@ -575,7 +576,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   // 第 8 列:補齊會送出的單(取自部位表的差額)
   { ctx.TR = bag({ binance: V }); ctx.TR.st.report.account.read_at = Math.floor(Date.now() / 1000);
     const w = vm.runInContext("TR = this.TR; ((trCatchPlan(TR.st.report) || {}).text || null)", ctx);
-    ok("補齊說明:BTC 目標 500、帳上 400 → 「會買進 BTCUSDT 100 USDT」;台股(交易所不交易)不列", /tr\.opt\.catchWill \{"side":"tr\.opt\.buy","sym":" BTCUSDT","n":"100 USDT"\}/.test(w) && !/2330/.test(w), w);
+    ok("補齊說明:BTC 目標 500、帳上 400 → 「會買進 BTC 100 USDT」(標的不寫計價幣,同網頁);台股(交易所不交易)不列", /tr\.opt\.catchWill \{"side":"tr\.opt\.buy","sym":" BTC","n":"100 USDT"\}/.test(w) && !/2330/.test(w), w);
     ctx.TR.st.report.config.amounts.btc = 400;   // 目標 = 帳上:差額 0 → 不講會送什麼單(沒有單)
     ok("補齊說明:差額為 0(目標 400、帳上 400)→ 不出「會買進…」;有差額時才出", vm.runInContext("((trCatchPlan(TR.st.report) || {}).text || null)", ctx) === null);
     { const none = vm.runInContext("JSON.stringify(trCatchPlan(TR.st.report))", ctx); ctx.TR.st.report.config.amounts.btc = 500;
@@ -583,7 +584,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       const unknown = vm.runInContext("trCatchPlan(Object.assign({}, TR.st.report, { venues: {} }))", ctx);
       // spec 0158-catchup-intro §1.3:預選補齊要分得出「沒有單」和「不知道」
       ok("trCatchPlan:讀過帳沒有單 → { text: null, n: 0, key: \"\" };有一筆 → n = 1、key 是「方向標的 數量」(不含股名,同網頁);沒連交易所(不知道)→ null",
-        none === '{"text":null,"n":0,"key":"","items":[]}' && JSON.stringify(one.items) === '[{"k":"+BTCUSDT","q":100,"exact":false}]' && !!one && one.n === 1 && /tr\.opt\.catchWill/.test(one.text) && one.key === "+BTCUSDT 100 USDT" && unknown === null, [none, one, unknown]); }
+        none === '{"text":null,"n":0,"key":"","items":[],"used":[]}' && JSON.stringify(one.items) === '[{"k":"+BTCUSDT","q":100,"exact":false}]' && !!one && one.n === 1 && /tr\.opt\.catchWill/.test(one.text) && one.key === "+BTCUSDT 100 USDT" && unknown === null, [none, one, unknown]); }
     /* 多帳戶 F M2／P1-4:真的 trAcctLens＋trCatchPlan＋trBook。兩個 Binance 帳戶,帳本與金額不同:帳戶框的單是那個帳戶的差額(不是原本那個帳戶的帳本),
        整機框兩個帳戶各一列、計畫句的金額是兩欄加總 */
     { const keep = ctx.TR; ctx.TR = bag({ binance: V, binance__a2: { credentials: true, pair: true, order: false, account: false } }); const rp = ctx.TR.st.report, now = Math.floor(Date.now() / 1000);
@@ -595,8 +596,8 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       const a2 = vm.runInContext("TR = this.TR; trLensRun({ id: 'binance__a2', name: '副' }, () => trCatchPlan(trReport()))", ctx);
       const a1 = vm.runInContext("trLensRun({ id: 'binance', name: '主' }, () => trCatchPlan(trReport()))", ctx);
       const whole = vm.runInContext("trCatchWhole(TR.st.report)", ctx), amts = vm.runInContext("JSON.stringify(trWholeAmounts(TR.st.report))", ctx), back = vm.runInContext("TR.st.report === this.TR.st.report && !TR.st.report.__acct", ctx);
-      ok("M2 帳戶框(真的 trAcctLens＋trCatchPlan):加開帳戶目標 300、它自己的帳本 100 → 買進 BTCUSDT 200 USDT;原本那個帳戶 500 − 400 → 100(各用各的帳本與那一欄)",
-        !!a2 && /"sym":" BTCUSDT","n":"200 USDT"/.test(a2.text) && a2.n === 1 && !!a1 && /"sym":" BTCUSDT","n":"100 USDT"/.test(a1.text), [a2 && a2.text, a1 && a1.text]);
+      ok("M2 帳戶框(真的 trAcctLens＋trCatchPlan):加開帳戶目標 300、它自己的帳本 100 → 買進 BTC 200 USDT;原本那個帳戶 500 − 400 → 100(各用各的帳本與那一欄)",
+        !!a2 && /"sym":" BTC","n":"200 USDT"/.test(a2.text) && a2.n === 1 && !!a1 && /"sym":" BTC","n":"100 USDT"/.test(a1.text), [a2 && a2.text, a1 && a1.text]);
       ok("P1-4 整機框:兩個帳戶各一列(帳戶名在前)、計畫句金額是兩欄加總、跑完報告換回原本那份",
         !!whole && whole.who === true && whole.n === 2 && J(whole.rows.map((x) => x.who)) === J(["主", "副"]) && /100 USDT/.test(whole.rows[0].text) && /200 USDT/.test(whole.rows[1].text)
         && amts === J({ btc: 800, tw: 0 }) && back === true, [whole, amts]);
@@ -612,7 +613,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       rp.account.venues.capital = { ok: true, equity: 2000000, currency: "TWD", positions: {} };
       const two = vm.runInContext("TR = this.TR; trCatchPlan(TR.st.report)", ctx); ctx.TR = keep; vm.runInContext("TR = this.TR;", ctx);
       ok("補齊說明同綁 Binance＋群益:台指期那腿(路由到群益)照列 2 口;SOLUSDC 寫 USDC、BTCUSDT 寫 USDT,不一律寫帳戶幣",
-        !!two && /"sym":" tr\.txfProd\.txf","n":"2 tr\.lotsUnit"/.test(two.text + two.bare) && /"sym":" SOLUSDC","n":"800 USDC"/.test(two.text) && /"sym":" BTCUSDT","n":"100 USDT"/.test(two.text) && two.n === 3, two && two.text); }
+        !!two && /"sym":" tr\.txfProd\.txf","n":"2 tr\.lotsUnit"/.test(two.text + two.bare) && /"sym":" SOL","n":"800 USDC"/.test(two.text) && /"sym":" BTC","n":"100 USDT"/.test(two.text) && two.n === 3, two && two.text); }
     /* 稽核 catch-plan-fix 12-16 P2-1／P2-2:逐檔看路由、只在帳上的看持有那家;幣別判不出就不寫單位(複稽 P3-7,同網頁;不是排第一的那家、也不是下到那家的帳戶幣) */
     { const keep = ctx.TR, V2 = V;
       const cp = (venues, acct, list, amounts, ex, states, qc) => { ctx.TR = bag(Object.fromEntries(venues.map((v) => [v, V2])));
@@ -669,7 +670,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       ctx.TR.st.report.account.venues = { paper: { ok: true, equity: 10000, currency: "USDT", positions: {} } };
       const pw = vm.runInContext("TR = this.TR; ((trCatchPlan(TR.st.report) || {}).text || null)", ctx) || "";
       ok("補齊說明(模擬交易台股):2330 寫「100,000 TWD」、BTC 寫 USDT,不把台股標成 USDT",
-        /"sym":" 2330","n":"100,000 TWD"/.test(pw) && /"sym":" BTCUSDT","n":"500 USDT"/.test(pw) && !/"sym":" 2330","n":"[^"]*USDT"/.test(pw), pw); }
+        /"sym":" 2330","n":"100,000 TWD"/.test(pw) && /"sym":" BTC","n":"500 USDT"/.test(pw) && !/"sym":" 2330","n":"[^"]*USDT"/.test(pw), pw); }
     // 實機 integ2 10-18:台股寫「代號 名字」、模擬盤照股數(同策略組合表那一格);休市時補一句「開盤後第一輪才成交」,開盤中不補;crypto 那筆不受影響
     { const PV = { paper: V }; ctx.TR = bag(PV, { can_paper_twstock: true }); const rp = ctx.TR.st.report;
       rp.account.venues = { paper: { ok: true, equity: 10000, currency: "USDT", positions: {} } }; rp.config.exchanges = { btc: "paper", tw: "paper" };
@@ -679,7 +680,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       const sat = at(Date.UTC(2026, 9, 17, 3, 0)), mon = at(Date.UTC(2026, 9, 19, 2, 0)), monLate = at(Date.UTC(2026, 9, 19, 6, 0));
       vm.runInContext("TR_TWN.names = null;", ctx);
       ok("補齊說明(模擬交易台股):「買進 2330 台積電 97 股」(100,000 ÷ 1,030 捨去,同部位表);週六與 14:00 補休市句,週一 10:00 不補",
-        sat.includes(J({ side: "tr.opt.buy", sym: " 2330 台積電", n: "po.twShares " + J({ n: "97" }) })) && /"sym":" BTCUSDT","n":"500 USDT"/.test(sat)
+        sat.includes(J({ side: "tr.opt.buy", sym: " 2330 台積電", n: "po.twShares " + J({ n: "97" }) })) && /"sym":" BTC","n":"500 USDT"/.test(sat)
         && /tr\.opt\.catchTwClosed$/.test(sat) && /tr\.opt\.catchTwClosed$/.test(monLate) && !/catchTwClosed/.test(mon), J([sat, mon, monLate]));
       // 設計稽核 0158 S2／S3:「會」只寫第一筆(其餘 catchWillMore);zh 句號後接休市句不墊空格,en 才墊
       { const lang = vm.runInContext("LANG", ctx), parts = sat.split(lang === "zh" ? "、" : "; ");
@@ -691,8 +692,8 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       ctx.TR.list[1] = { name: "tw", displayName: "TW", hasBacktest: true, portfolio: true, universe: ["1101", "2317", "2330", "2454"] };
       const sat4 = at(Date.UTC(2026, 9, 17, 3, 0)), mon4 = at(Date.UTC(2026, 9, 19, 2, 0));
       const firstSym = (w) => (/"sym":"([^"]*)"/.exec(w) || [])[1];
-      ok("F8 補齊說明:休市時 BTCUSDT(現在會成交)排第一、四檔台股在後(第四檔進「另外 N 檔」);開盤中照代號排,1101 第一",
-        firstSym(sat4) === " BTCUSDT" && /tr\.opt\.catchMore \{"n":2\}/.test(sat4) && firstSym(mon4) === " 1101" && /BTCUSDT/.test(mon4) === false,
+      ok("F8 補齊說明:休市時 BTC(現在會成交)排第一、四檔台股在後(第四檔進「另外 N 檔」);開盤中照代號排,1101 第一",
+        firstSym(sat4) === " BTC" && /tr\.opt\.catchMore \{"n":2\}/.test(sat4) && firstSym(mon4) === " 1101" && /BTC/.test(mon4) === false,
         J([sat4, mon4])); }
     ok("台股時段(台北):週一到週五 09:00–13:30;週末、08:59、13:30 都算休市", vm.runInContext("[trTwSessionOpen(Date.UTC(2026,9,19,1,0)), trTwSessionOpen(Date.UTC(2026,9,19,5,29)), trTwSessionOpen(Date.UTC(2026,9,19,5,30)), trTwSessionOpen(Date.UTC(2026,9,19,0,59)), trTwSessionOpen(Date.UTC(2026,9,17,2,0)), trTwSessionOpen(Date.UTC(2026,9,18,2,0))].join()", ctx) === "true,true,false,false,false,false");
     ok("台股時段:機器回報今天休市(tw_trading_day.trading false,國定假日)→ 休市;別天的、true、沒有這欄 → 照時鐘", vm.runInContext("[trTwSessionOpen(Date.UTC(2026,9,19,2,0), { date: '2026-10-19', trading: false }), trTwSessionOpen(Date.UTC(2026,9,19,2,0), { date: '2026-10-18', trading: false }), trTwSessionOpen(Date.UTC(2026,9,19,2,0), { date: '2026-10-19', trading: true }), trTwSessionOpen(Date.UTC(2026,9,19,2,0), null)].join()", ctx) === "false,true,true,true");

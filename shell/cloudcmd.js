@@ -62,6 +62,8 @@ const KIND = {
   TEAM_HOST_ACCESS_LOST: "undelivered",
   // 畫面那一份已經不是現在這個人、這台主機(sendOpts.guard 在 POST 之前擋,或 api 回 HOST_CHANGED):確定沒送出
   OWNER_CHANGED: "undelivered",
+  // 團隊主機的 Hyperliquid 只有建立者能連接、續期、解除,成員改綁別家擠掉它也算(api openclaw/hyperliquid_connect.owner_only):不排隊,確定沒送出
+  NOT_TEAM_OWNER: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
   VERIFY_LOCKED: "undelivered", KEY_CHANGE_CHECK_UNAVAILABLE: "undelivered",
@@ -96,6 +98,7 @@ function interpret(res) {
   // 409 = 主機沒在跑(`update` 已收掉;更新送的是 workspace_update,api 那兩個 update 專用的 409 碰不到)
   if (s === 409) return { code: "MACHINE_NOT_RUNNING", machineState: MACHINE_STATES.indexOf(b.machine_state) >= 0 ? b.machine_state : null };
   if (s === 403 && KEY_GATE_403.indexOf(b.error_code) >= 0) return { code: b.error_code, gate: keyGate(b) };
+  if (s === 403 && b.error_code === "NOT_TEAM_OWNER") return { code: "NOT_TEAM_OWNER" };
   if (s === 429 && b.error_code === "VERIFY_LOCKED") return { code: "VERIFY_LOCKED", gate: keyGate(b) };
   if (s === 429) return { code: "RATE_LIMITED" };
   if (s === 413) return { code: "BODY_TOO_LARGE" };

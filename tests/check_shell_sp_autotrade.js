@@ -62,6 +62,10 @@ if (!process.versions.electron) {
   row("已連接・尚未啟動:〔啟動下單〕(走 trGoClick)", {}, "start", { key: "tr.start", kind: "fill", act: "go" }, { note: null });
   row("換金鑰後(book_hold):鈕字「確認帳戶」(acct 態,同 web)", { goKey: "tr.acct.btn" }, "acct", { key: "tr.acct.btn", kind: "fill", act: "go" });
   row("帳本上還有部位(tr.startOnBook):原因句照畫、鈕照可按", { goNote: { key: "tr.startOnBook", vars: { n: "3 口" } } }, "start", { key: "tr.start", kind: "fill", act: "go" }, { note: { key: "tr.startOnBook", vars: { n: "3 口" } } });
+  row("帳戶表寫「沒有在下單」、判準還說會下單:照寫,不出「自動下單中」", { firing: true, dead: true }, "noTrade", { key: "tr.s.notTrading", kind: "link", act: "tr" }, { mark: false });
+  row("帳戶表寫「沒有在下單」、沒有鈕可按:一樣;沒寫的停用", { idle: true, dead: true }, "noTrade", { key: "tr.s.notTrading", kind: "link", act: "tr" });
+  row("沒在下單、也沒有〔啟動下單〕可按:停用", { idle: true }, "unread", { key: "sp.btn", kind: "fill", act: null, off: true });
+  row("整台啟動帶不起選到的帳戶:描邊〔到自動下單〕,不給〔啟動下單〕;指令通道不通也按得到", { toAuto: true, goOff: true }, "toAuto", { key: "wc.goTrade", kind: "out", act: "tr" }, { note: null });
   row("指令通道不通:〔啟動下單〕停用", { goOff: true }, "start", { key: "tr.start", kind: "fill", act: "go", off: true });
   ok("① SP_HEAD 每一態都有測試列(新增一態沒有測試就紅)", !!ctx.SP_HEAD && Object.keys(ctx.SP_HEAD).every((k) => seen.has(k)), J([...Object.keys(ctx.SP_HEAD || {})].filter((k) => !seen.has(k))));
 
@@ -72,8 +76,8 @@ if (!process.versions.electron) {
     && goClick.indexOf("trHaltInFlight") < goClick.indexOf("trAcctAsk(trReport())") && goClick.indexOf("trAcctAsk(trReport())") < goClick.indexOf("trBtnLocked(TR.pending, stopSide)")
     && goClick.indexOf("trBtnLocked(TR.pending, stopSide)") < goClick.indexOf("trAskStart(b)") && /trAskAccount\(b\); return "acct";/.test(goClick) && /trAskStop\(b\); return "stop";/.test(goClick));
   ok("② #tr-go 與策略頁〔啟動下單〕走同一支 trGoClick;策略頁不直接叫 trAskStart", /b\.addEventListener\("click", \(\) => trGoClick\(b\)\);/.test(tr)
-    && /if \(act === "go"\) \{ if \(trGoClick\(b\) === "start"\) trackFeature\("sp_start_opened"\); return; \}/.test(po) && !/trAskStart\(/.test(po));
-  ok("② 自動下單頁與策略頁的鈕字／鎖用同一個判定 trGoView", /const gv = trGoView\(state, trReport\(\), TR\.pending, Date\.now\(\)\)/.test(fnOf(tr, "trPaintHead")) && /gv = trGoView\(state, r, S\.pending, now\)/.test(po));
+    && /if \(act === "go"\) \{ if \(spStart\(v, b\) === "start"\) trackFeature\("sp_start_opened"\); return; \}/.test(po) && /if \(!v\.acctAct\) return trGoClick\(b\);/.test(fnOf(po, "spStart")) && !/trAskStart\(/.test(po));
+  ok("② 自動下單頁與策略頁的鈕字／鎖用同一個判定 trGoView", /const gv = trGoView\(state, trReport\(\), TR\.pending, Date\.now\(\)\)/.test(fnOf(tr, "trPaintHead")) && /gv = trGoView\(state, r, pend, now\)/.test(po) && /pend = trPendHere\(r\)/.test(po));
   const cxOpen = fnOf(tr, "cxModalOpen"), cxClose = fnOf(tr, "cxModalClose");
   ok("② onConnected 過了兩道早退才記;cxModalClose(true) 叫一次、false 收掉旗標;設旗標只有 cxModalClose 一處",
     cxOpen.indexOf("CXW.cb = ") > cxOpen.indexOf('envCloudKind(TR_BAGS.cloud.st) !== "running") return;') && /if \(connected === true && cb\) cb\(\); else if \(!connected && TR_BAGS\[CXF\.env\]\) TR_BAGS\[CXF\.env\]\.spCx = null;/.test(cxClose)
@@ -84,7 +88,7 @@ if (!process.versions.electron) {
     && /now - w\.at < TR_CX_SAVED_MS/.test(fnOf(po, "spCxOn")));
   ok("② 接連接框前那一刻重讀 venue:有帳戶永遠不開(這條路不換綁)", /if \(S !== TR_BAGS\[ENV\.cur\] \|\| trWith\(S, \(\) => trVenueIds\(trReport\(\)\)\.length > 0\)\) return;/.test(fnOf(po, "spCxOpen")));
   ok("② 「自動下單中・模擬／真錢」:策略頁頭與策略組合頁 #po-live 用同一個判準 trCfPaperOnly(只綁模擬才寫模擬)",
-    /const paper = trCfPaperOnly\(\);/.test(fnOf(po, "poPaint")) && /paper: v\.mark \? trCfPaperOnly\(\) : null/.test(fnOf(po, "spView")) && !/trIsPaper\(\)/.test(fnOf(po, "poPaint")));
+    /const paper = trCfPaperOnly\(\);/.test(fnOf(po, "poPaint")) && /paper: v\.mark \? trCfPaperOnly\(\) : null/.test(fnOf(po, "spViewAt")) && !/trIsPaper\(\)/.test(fnOf(po, "poPaint")));
   const css = fs.readFileSync(path.join(R, "app.css"), "utf8");
   ok("② 雲朵 tooltip 時機(canon 頂列互動 ⑥):hover 停 --motion-tooltip-delay 才出、鍵盤 focus 立刻出、觸控不出;Esc 走 data-tip-off",
     /\.rp-ic:hover:not\(\[data-tip-off\]\) \+ \.tip \{ visibility: visible; opacity: 1; transition-delay: var\(--motion-tooltip-delay\); \}/.test(css)
@@ -101,7 +105,7 @@ if (!process.versions.electron) {
   // ── ②b 0.1.60「加入並啟動下單」(spec add-then-start-0160 A):金額框存完接不接啟動框只看鈕上寫了沒;接的那一條只能走 trGoClick(啟動框),
   //      不直送任何指令;取消之後說明行講「已加進策略組合，還沒開始下單。」
   {
-    const sv = fnOf(po, "spView"), cfo = fnOf(tr, "trCfOpen");
+    const sv = fnOf(po, "spViewAt"), cfo = fnOf(tr, "trCfOpen");
     ok("②b addStart 用 spHead 同一張表判:假設已配會落在可按的〔啟動下單〕、而且不是暫停中(不另寫一套)",
       /if \(v\.st === "add"\) \{ const h = spHead\(Object\.assign\(\{\}, x, \{ configured: true \}\)\);\n\s*v\.addStart = h\.st === "start" && !!h\.btn && !h\.btn\.off && h\.btn\.key === "tr\.start" && trExecState\(S\.st\) !== "halted"; \}/.test(sv));
     // 用真的 spHead 跑一次 A-1 那張表:這支沒配時,換成已配會是哪一態
@@ -115,8 +119,8 @@ if (!process.versions.electron) {
     ok("②b 存完回報 chain = 按下去那一刻鈕上寫的是「加入並啟動下單」(沒在組合、沒送單、addStart)",
       /opt\.onSaved\(sending, stored, addNew && !firedAt && !!inp\.addStart\);/.test(cfo) && /addStart: !!now\.addStart \}/.test(fnOf(po, "spAmt"))
       && /onSaved: \(_s, _st, chain\) => \{ spAfterSave\(S, name, v\.market, chain\);/.test(fnOf(po, "spAmt")));
-    const chainSrc = fnOf(po, "spAfterSave") + fnOf(po, "spGoCheck") + fnOf(po, "spStartClosed");
-    ok("②b 真錢確認不可跳過:接著開的那條只走 trGoClick(→ 啟動框),這幾支沒有任何直送指令", /trGoClick\(\$\("rp-go"\)\)/.test(chainSrc)
+    const chainSrc = fnOf(po, "spAfterSave") + fnOf(po, "spGoCheck") + fnOf(po, "spStart") + fnOf(po, "spStartClosed");
+    ok("②b 真錢確認不可跳過:接著開的那條只走 trGoClick(→ 啟動框),這幾支沒有任何直送指令", /spStart\(v, \$\("rp-go"\)\)/.test(chainSrc)
       && !/trSend|tradeSend|trRun|trAskStart|resume|restart_reconciler/.test(chainSrc));
     // 真的 spAfterSave／spGoCheck 跑在替身上
     const run = (o) => {
@@ -127,7 +131,7 @@ if (!process.versions.electron) {
         trExecState: () => (o.halted ? "halted" : "running"), trGoClick: () => { W.go.push("trGoClick"); return "start"; }, trackFeature: (n) => W.feats.push(n), hoPaint: () => { W.painted++; },
         Date: { now: () => W.now } };
       const names = Object.keys(env);
-      const M = new Function(...names, fnOf(po, "spAfterSave") + "\n" + fnOf(po, "spStartClosed") + "\n" + fnOf(po, "spGoCheck") + "\nreturn { spAfterSave, spGoCheck, spStartClosed };")(...names.map((k) => env[k]));
+      const M = new Function(...names, fnOf(po, "spAfterSave") + "\n" + fnOf(po, "spStart") + "\n" + fnOf(po, "spStartClosed") + "\n" + fnOf(po, "spGoCheck") + "\nreturn { spAfterSave, spGoCheck, spStartClosed };")(...names.map((k) => env[k]));
       return { W, M };
     };
     { const { W, M } = run({}); M.spAfterSave(W.S, "btc", "crypto", true);

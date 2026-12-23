@@ -282,7 +282,7 @@ process.on("exit", (c) => { if (!done && c === 0) { console.log("FAIL  測試沒
       ok("沒連交易所也開框(儲存金額);什麼都沒變直接存;沒綁但存不進去(壞值)開框講原因、不送",
         noVenue.box && noVenue.direct === 0 && noVenue.title === "tr.cf.title" && !nothing.box && nothing.direct === 1 && blockedNoVenue.box && blockedNoVenue.direct === 0 && blockedNoVenue.block, J([noVenue, nothing, blockedNoVenue]));
       ok("trMayFire 與 trExecState 同一套狀態:running / unconfirmed / 單純 HALT / 剛按啟動;框的判準 trCfFiring = trMayFire 去掉暫停中(剛按啟動除外:HALT 馬上要解除)", ["running", "unconfirmed"].every((s) => /s === "running" \|\| s === "unconfirmed"/.test(cutF(src, "trMayFire")))
-        && /trStartPending\(pending\)/.test(cutF(src, "trMayFire")) && /trMayFire\(S\.st, pendH\)/.test(cutF(src, "trCfOpen")) && /return trMayFire\(st, pending\) && \(trExecState\(st\) !== "halted" \|\| trStartPending\(pending\)\);/.test(cutF(src, "trCfFiring")));
+        && /trStartPending\(pending\)/.test(cutF(src, "trMayFire")) && /stP = trPoSt\(S\), pendH = trPendHere\(stP && stP\.report\), mayFire = trMayFire\(stP, pendH\)/.test(cutF(src, "trCfOpen")) && /return trMayFire\(st, pending\) && \(trExecState\(st\) !== "halted" \|\| trStartPending\(pending\)\);/.test(cutF(src, "trCfFiring")));
       /* 兩區(USDT 四列 + 台股 Type C 一列 TWD):表頭寫兩個單位、每列數字後面帶自己的單位;不再有區小計與合計 */
       const two = cf({}, { tw: true }), sub = (flat(ctx.BOX.extra).find((n) => n.className === "cf-sub") || {}).textContent;
       ok("兩區:表頭「目標有變的 N 檔(USDT、TWD)」;每列帶自己的單位(單位看撐這檔的策略,不被別支的 TWD 帶走);沒有區標題列與合計", /^tr\.cf\.capChanges \{"n":"\d","ccy":"(USDT、TWD|TWD、USDT)"\}$/.test(sub || "")

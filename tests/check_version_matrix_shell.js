@@ -88,7 +88,7 @@ const lineOf = (src, re) => { const m = re.exec(src); return m ? src.slice(0, m.
   const m = /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args, null, undefined, owner\) : await trSend\(S, o\.cmd, args, o\.how, stops\);\n\s*mine\.never = [^\n]*\n\s*if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && slot\(\) === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.exec(trade);
   const ss = trade.slice(trade.indexOf("async function trSaveStart("), trade.indexOf("\n}\n", trade.indexOf("async function trSaveStart(")));
   ok("V5-03", "電腦版的雲端啟動只送 resume / resume_wait 一個指令(trade.js:" + lineOf(trade, /res = cloud \? await trSend\(S, o\.cmd/) + ");restart_reconciler 在 trSaveStart 只出現在 !cloud 那一行",
-    !!m && (ss.match(/"restart_reconciler"/g) || []).length === 1 && /go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); if \(acct && acct\.save\) return trSaveAcctStart\(TR, [^\n]*\n\s*return trSaveStart\(TR,/.test(trade));
+    !!m && (ss.match(/"restart_reconciler"/g) || []).length === 1 && /go = \(cmd, how, settle\) => \{ TR\.startAt = Date\.now\(\); if \(acct && acct\.save\) return trSaveAcctStart\(TR, [^\n]*\n\s*return trSaveStart\(TR,/.test(trade));
   const shipped = /const CLOUD_SHIPPED = \[([^\]]+)\]/.exec(main);
   ok("V5-03", "主行程也不放行 restart_reconciler 上雲端(CLOUD_SHIPPED)", !!shipped && !/restart_reconciler/.test(shipped[1]));
   var TR = { st: { alive: true, report: null } };

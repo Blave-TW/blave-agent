@@ -58,6 +58,9 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     && C.interpret({ status: 409, body: { error_code: "EVICT_PENDING" } }).code === "EVICT_PENDING" && C.interpret({ status: 409, body: { error_code: "MACHINE_NOT_RUNNING", machine_state: "starting" } }).machineState === "starting"
     && C.interpret({ status: 409, body: { error_code: "<x>" } }).code === "BAD_RESPONSE"
     && /if \(e === "TEAM_HOST_ACCESS_LOST"\) \{ const c = [^\n]*\n[^\n]*\n\s*return t\(kind === "stop" && !\(own && trOwnHalted\(acct\)\) \? \(own \? "own\.selfStop" : "own\.teamStop"\) : !own \? "team\.accessLost" : kind === "save" \? "own\.selfSave" : "own\.self"\); \}/.test(read(path.join(R, "trade.js"))));
+  // 團隊主機的 Hyperliquid 只有擁有者能操作(api feat/028-hl-owner-only-api)
+  t("403 NOT_TEAM_OWNER 照碼、算沒送出、有自己的句子", C.interpret({ status: 403, body: { error_code: "NOT_TEAM_OWNER" } }).code === "NOT_TEAM_OWNER" && C.KIND.NOT_TEAM_OWNER === "undelivered"
+    && /NOT_TEAM_OWNER[^\n]*t\("team\.ownerOnly"\)/.test(read(path.join(R, "trade.js"))) && !!STR.zh["team.ownerOnly"] && !!STR.en["team.ownerOnly"]);
   // 稽核 P2-3:連接交易所、群益／永豐開通也認團隊拒收(api 409 與機器拒收句),畫面照碼出字
   { const apiLock = { ok: false, error: "DEPLOY_LOCKED", kind: "undelivered", lock: { name: "小明", owner: false, min: 3 } }, mLock = { ok: false, kind: "rejected", error: 'RuntimeError: DEPLOY_LOCKED: "小明" 正在操作，請稍後再試（約 3 分鐘後自動放開）' };
     const c1 = C.interpretConnect(apiLock, {}), c2 = C.interpretConnect(mLock, {}), CC = require(path.join(SHELL, "cloud_capital.js"));

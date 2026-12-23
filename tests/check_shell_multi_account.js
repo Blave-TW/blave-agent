@@ -1001,16 +1001,17 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
 }
 
 // ── 存金額＋啟動的送出(spec multi-account-manage §4.2;真的跑 trSaveAcctStart):等新訊號不送 resume;還沒算過訊號先存 0,中途關框就不設金額 ──
-{ const run = async (replies, cmd, opt) => { const o0 = opt || {}, sent = [], dom = {}, log = { saved: 0, half: null, redraw: null, feat: [] }, S = { env: "local", open: true, view: "po", sig: {}, st: null, reqFor: {}, reqIds: {} };
+{ const run = async (replies, cmd, opt) => { const o0 = opt || {}, sent = [], dom = {}, log = { saved: 0, half: null, redraw: null, feat: [], base: [] }, S = Object.assign({ env: "local", open: true, view: "po", sig: {}, st: null, reqFor: {}, reqIds: {} }, o0.S);
     const rep = { trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {} }], config: { amounts: { a: 5, b: 0 }, allocations: { a: { binance: 5, okx__a2: 3 }, b: {} } }, states: {} };
+    Object.assign(rep, o0.rep);
     S.st = { alive: true, report: rep }; S.api = { tradeSend: async (c, args) => { sent.push([c, J(args)]); return replies.shift() || { ok: true }; }, tradeStatus: async () => { if (o0.lost) throw new Error("no status"); if (o0.closeAt && sent.length >= o0.closeAt) $("del-scrim").hidden = true; else rep.states = { a: {}, b: {} }; return S.st; } };
     const el = () => ({ hidden: false, textContent: "", kids: [], appendChild(k) { this.kids.push(k); }, setAttribute() {}, querySelectorAll: () => [], focus() {} }), $ = (id) => dom[id] || (dom[id] = el());
     let now = 0; const clock = class extends Date { static now() { return now; } }, tick = (fn, ms) => { now += ms; setImmediate(fn); };
-    const env = { TR: S, delCtx: {}, $, Date: clock, setTimeout: tick, trAllocBusy: () => null, trAllocSend() {}, trAllocAck() {}, trWith: (_S, f) => f(), trBaseMoved: () => false, trDraftSig: () => "d", trAllocWith, trAllocCol, trAcctList, trAcctIn, trAcctGone, trOwnerEp, trSameOwner, trPoElsewhere: () => false, trAcctLegacy, trAcctName: () => "x", trVenueLabel: (v) => v, trAllocKey: () => "k", trSend: async () => ({ ok: true }), trKindOf: () => "refused", trDisplay: (n) => n, t: globalThis.t,
+    const env = { TR: S, delCtx: {}, $, Date: clock, setTimeout: tick, trAllocBusy: () => null, trAllocSend() {}, trAllocAck() {}, trWith: (_S, f) => f(), trBaseMoved: (b) => { log.base.push(b); return false; }, trDraftSig: () => "d", trAllocWith, trAllocCol, trAcctList, trAcctIn, trAcctGone, trOwnerEp, trSameOwner, trPoElsewhere: () => false, trAcctLegacy, trAcctName: () => "x", trVenueLabel: (v) => v, trAllocKey: () => "k", trSend: async (_S, c, args) => S.api.tradeSend(c, args), trKindOf: () => "refused", trDisplay: (n) => n, t: globalThis.t,
       trAcctRefuse: () => null, trAcctRefuseText: () => "", trSendError: (r) => "ERR " + r.error, delOkBusy() {}, trEl: (tag, c, x) => ({ x, setAttribute() {} }), TR_CONFIRM_CLOUD_MS: 180000, TR_WARM_READY_MS: 4000, TR_WARM_RETRY_MS: 20000, TR_WARM_POLL_MS: 2000, srSay() {}, trPaint() {}, poPaintCfg() {}, trPollSoon() {},
-      trackFeature: (n) => log.feat.push(n), delClose() { $("del-scrim").hidden = true; }, trSaveStart: async (_S, o) => { log.half = [o.cmd, o.acct, o.half]; }, trAlert() {}, trSetScope() {}, trOpen: async () => {}, trAcctRowOpener: el, trSlotAlert: (_S, id, text, want) => { log.alert = [id, text, want]; } };
-    const f = new Function(...Object.keys(env), ["trNotOwner", "trSignalNames", "trSignalReady", "trStopSeq"].map((n) => cutF(src, n)).join("\n") + "async " + cutF(src, "trSaveAcctStart") + "; return trSaveAcctStart;")(...Object.values(env));
-    await f(S, { cmd, how: "h", acct: { id: "okx__a2", name: "副", stored: { a: 3, b: 0 }, save: { a: 30, b: 7 }, onSaved: () => { log.saved++; } }, redraw: (x) => { log.redraw = x.err; } });
+      trackFeature: (n) => log.feat.push(n), delClose() { $("del-scrim").hidden = true; }, trSaveStart: async (_S, o) => { log.half = [o.cmd, o.acct, o.half]; }, trAlert() {}, trSetScope() {}, trOpen: async () => {}, trAcctRowOpener: el, trSlotAlert: (_S, id, text, want) => { log.alert = [id, text, want]; }, trSigSettle: async (_S, q) => { log.zero = (log.zero || []).concat(!!q.zero); if (o0.settle.shut) $("del-scrim").hidden = true; return o0.settle.end; } };
+    const f = new Function(...Object.keys(env), ["trNotOwner", "trSignalNames", "trSignalReady", "trStopSeq", "trHaltedNow", "trRestartStopped", "trRestartUnconfirmed"].map((n) => cutF(src, n)).join("\n") + "async " + cutF(src, "trSaveAcctStart") + "; return trSaveAcctStart;")(...Object.values(env));
+    await f(S, { cmd, how: "h", acct: { id: "okx__a2", name: "副", stored: o0.stored || { a: 3, b: 0 }, save: o0.save || { a: 30, b: 7 }, onSaved: () => { log.saved++; } }, settle: o0.settle ? { used: o0.settle.used, redraw: (e) => { log.settle = e; }, again: (e) => { log.again = e; } } : null, redraw: (x) => { log.redraw = x.err; } });
     return { sent, log, S }; };
   const al = (a, b) => ({ a: { binance: 5, okx__a2: a }, b: { okx__a2: b } }), am = (v, w) => ["amounts", J(Object.assign({ allocations: v }, w ? { wait_account: "okx__a2" } : {}))];
   const NOSIG = () => ({ ok: false, error: "NO_SIGNAL_YET: 「b」" });
@@ -1022,6 +1023,27 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     ok("…等的時候關框:不再送,金額沒設上;儲存列講明(macct.warmLeft)、不算存好", J(q.sent) === J([am(al(30, 7), true), am(al(3, 0))]) && q.log.saved === 0 && q.S.save === "failed" && /^macct\.warmLeft/.test(q.S.saveErr) && q.log.half === null, [q.sent, q.S.saveErr]);
     ok("…存好後重讀狀態失敗:不送啟動(別處可能剛按了暫停),收框、那一列講啟動沒送", J(l.sent) === J([am(al(30, 7))]) && l.log.half === null && l.log.saved === 1 && J(l.log.alert) === J(["okx__a2", "tr.reroute.halfNotSent", "running"]), l);
     ok("…主機不支援、被拒:框留著講原因,不啟動", u.log.redraw === "macct.changed" && u.sent.length === 1 && u.log.half === null && u.log.saved === 0, u.log);
+    // 補齊單裡有先算的訊號(trSigSettle 的四種結果;真的等那一段在 check_shell_start_sig.js)
+    const st = (end, used, replies, rep) => run(replies || [], "resume", { settle: { end, used: used || ["a"] }, rep }), gone = J(["okx__a2", 'tr.start.heldWait{"why":"tr.opt.catchLate"}', "running"]);
+    const s1 = await st("same"), s2 = await st("changed"), s3 = await st("late", ["b"]), TB = () => [{ ok: false, error: "WAIT_TYPE_B: 「a」" }, { ok: true }, { ok: true }], s4 = await st("changed", null, TB()), s5 = await st("late", null, TB()), s6 = await st("same", null, TB()), s7 = await st("gone", null, TB()), s8 = await run(TB(), "resume", { settle: { end: "same", used: ["a"], shut: true } });
+    ok("先算的訊號:帶著等新訊號的閘存,核對一樣才送啟動", J(s1.sent) === J([am(al(30, 7), true)]) && J(s1.log.half) === J(["resume", "okx__a2", true]), s1);
+    ok("…單變了:不送啟動,框重畫、講金額存了先等新訊號", s2.log.half === null && s2.log.settle === 'tr.start.heldWait{"why":"tr.opt.catchChanged"}' && !s2.log.alert, s2.log);
+    ok("…等不到、剛存的金額還沒回報到:不重畫(會寫成沒有要補的單),收框、那一列講", s3.log.half === null && s3.log.settle === undefined && J(s3.log.alert) === gone, s3.log);
+    // 組合裡有 Type B(不能帶閘存):先用 0 存、核對過才存金額;沒核對過的一律不存(這個帳戶沒停著,一存就下單)
+    const tb0 = [am(al(30, 7), true), am(al(3, 0))];
+    ok("…不能帶閘存:單變了、等不到都只存 0,框照最新的重畫,不說金額已存", [[s4, "changed"], [s5, "late"]].every(([x, e]) => J(x.sent) === J(tb0) && x.log.again === e && !x.log.settle && x.log.saved === 0 && x.log.half === null && J(x.log.zero) === "[true]"), [s4, s5]);
+    ok("…不能帶閘存:核對一樣才不帶閘存金額,接著送啟動,不再等第二次", J(s6.sent) === J(tb0.concat([am(al(30, 7))])) && J(s6.log.half) === J(["resume", "okx__a2", true]) && s6.log.saved === 1 && J(s6.log.zero) === "[true]", s6);
+    ok("…不能帶閘存:等的時候又按了暫停、關了框都不存金額", J([s7.sent, s8.sent]) === J([tb0, tb0]) && s7.log.half === null && s8.log.half === null && /^macct\.warmLeft/.test(s8.S.saveErr), [s7, s8]);
+    // 回報還停在上一筆之前(a 剛從 3 改成 300):先存 0 那一筆照開框那一份送,別支不寫回舊值;之後的底稿是存進去的那一份,上一筆的記號也清掉(兩條路同一支)
+    globalThis.trOwnerKey = eval("(" + cutF(src, "trOwnerKey") + ")");   // 雲端那份才用到,不在純邏輯那一塊
+    const stale = (replies, cmd, x) => run(replies, cmd, { stored: { a: 300, b: 0 }, save: { a: 300, b: 7 }, S: { env: "cloud", sent: { a: 300 }, sentAcct: "okx__a2", notApplied: { a: 300 }, notAppliedAcct: "okx__a2" }, ...x });
+    const o1 = await stale(TB(), "resume", { settle: { end: "same", used: ["a"] } }), o2 = await stale([NOSIG(), { ok: true }, { ok: true }], "resume_wait"), b0 = { a: 300, b: 0 };
+    ok("…回報比開框時舊:先存 0 不把別支寫回舊值(有 Type B、還沒算過訊號兩條都是)", J(o1.sent) === J([am(al(300, 7), true), am(al(300, 0)), am(al(300, 7))]) && J(o2.sent) === J([am(al(300, 7), true), am(al(300, 0)), am(al(300, 7), true)]), [o1.sent, o2.sent]);
+    ok("…存完 0 之後:底稿換成存進去的那一份,上一筆的「已送出」「主機還沒套用」不留", [o1, o2].every((x) => J(x.log.base) === J([b0, b0, b0]) && x.log.base[2] !== x.log.base[0] && x.S.sent === null && x.S.sentAcct === null && x.S.notApplied === null && x.S.notAppliedAcct === null), [o1.log.base, o1.S.sent, o2.S.notApplied]);
+    // 等的這段時間機器自己停了:有新訊號也不會下單,不說「有新訊號才下單」。只看這個帳戶與整台;重開後沒確認停住的還在下單
+    const hd = { halted: true }, two = (b, a) => ({ trade_accounts: [{ id: "binance", bound: true, halt: b }, { id: "okx__a2", bound: true, halt: a }] }), rs = (x) => ({ reconciler: { stopped: { reason: "machine_restart", ...x } } });
+    const half = []; for (const r of [{ halt: hd }, two({}, hd), rs({}), two(hd, {}), rs({ gated: false })]) { const x = await st("changed", null, null, r), y = await st("late", ["b"], null, r); half.push([x.log.settle, (y.log.alert || [])[1]].map((s) => /^tr\.reroute\.half\{/.test(s)), x.log.half); }
+    ok("…等的時候停住了:照「金額已存，啟動沒有成功」講,不送啟動;別的帳戶停著、重開後還在下單的照舊", J(half) === J([[true, true], null, [true, true], null, [true, true], null, [false, false], null, [false, false], null]), half);
   })()); }
 
 // ── 機器說平不了(close_then_unbind=…):解除框換成不能平倉那一態,還是原本那個帳戶(稽核 hl-api-shell-026-b2 P2-2)──

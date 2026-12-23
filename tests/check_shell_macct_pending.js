@@ -301,13 +301,13 @@ const J = JSON.stringify;
         resumed_but: { ok: false, error: "RuntimeError: resumed, but the reconciler did not start: x", kind: "rejected" }, unknown: { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" } };
       for (const skew of [0, 3600, -3600]) for (const c of FX) { const w = world({ env: "cloud", hold: ["resume", "halt", "close_all"] }), P = T0 + 10000, at = (x) => P / 1000 + skew + x, clock = () => { w.st.cloud.server_time = w.now() / 1000 + skew; w.st.cloud.fetched_at = w.now(); };
         const GATED = { alive: false, heartbeat_at: at(-900), stopped: { reason: "machine_restart", at: at(-900), gated: true } }, UP = w.report.reconciler; w.report.daemon = {};
-        if (c.before === "restart") w.report.reconciler = GATED; else w.report.halt = { halted: true, source: "web", at: at(-60), close_id: "ca" + Math.round(at(-60) * 1000) };
+        if (c.before === "restart") w.report.reconciler = GATED; else w.report.halt = Object.assign({ halted: true, source: "web", at: at(-60), close_id: "ca" + Math.round(at(-60) * 1000) }, c.report.marked_before ? { already_halted: true } : {});
         clock(); w.start(null); await w.tick(); w.adv(10000); clock(); press(w, null, c.press.cmd); await w.tick(); const [st, ps] = w.held;
         if (c.press.ack_after != null) { w.adv(c.press.ack_after * 1000); ps.go(); } else ps.go(NO); await w.tick(); st.go(R[c.press.start]); await w.tick();
         const r = c.report; w.adv(P + r.at_after * 1000 - w.now()); clock(); w.st.cloud.reported_at = w.report.reported_at = at(r.at_after); w.report.reconciler = r.restart_stopped ? GATED : UP;
-        w.report.halt = r.halted ? Object.assign({ halted: true, source: "web", at: at(r.halt_at_after) }, r.close_id_after == null ? {} : { close_id: "ca" + Math.round(at(r.close_id_after) * 1000) }) : { halted: false };
+        w.report.halt = r.halted ? Object.assign({ halted: true, source: "web", at: at(r.halt_at_after) }, r.close_id_after == null ? {} : { close_id: "ca" + Math.round(at(r.close_id_after) * 1000) }, r.marked ? { already_halted: true } : {}) : { halted: false };
         chk(w); const p0 = w.S.alertPress, got = !w.S.pending && (c.press.cmd === "close_all" && p0 ? w.run("trPauseProven")(p0, w.report.halt, true, w.run("trPendState")(w.st, null) === "halted") : !say(w)); if (got !== c.proven) off.push([c.name, skew, got, w.S.alertText]); }
-      ok("暫停算不算成功(共用樣本 " + FX.length + " 筆 × 時鐘差)", FX.length === 20 && !off.length, off); }
+      ok("暫停算不算成功(共用樣本 " + FX.length + " 筆 × 時鐘差)", FX.length === 24 && !off.length, off); }
     // 每個帳戶都自己停著時,舊回報不能當成「帳戶都停了」:按下時讀不到回報、或整台的暫停還沒解(啟動還沒生效)
     { const own = { halt: H(-60000) }, go = async (whole, blind) => { const w = world({ env: "local", hold: ["resume"], a2: own, a3: own, report: { halt: whole ? H(-60000) : {} }, reply: () => NO }); w.raw("binance").halt = H(-60000);
         w.start(null); await w.tick(); const old = w.st.report; if (blind) w.st.report = { error: "x" }; await press(w, null, "halt"); await w.tick(); w.st.report = old; chk(w); return say(w); }, g = [await go(false, true), await go(true, false), await go(false, false)];

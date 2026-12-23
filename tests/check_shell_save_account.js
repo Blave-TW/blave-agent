@@ -89,6 +89,26 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
   }
   { const p = page("cloud"); p.type("700"); p.leave(); p.w.st.cloud.epoch = 1; await p.poll(); p.w.st.cloud.epoch = 2; p.drop(A2); await p.poll();
     ok("雲端換了帳號 → 不拿上一個人的帳戶名講話", !p.S.poGone, p.S.poGone); }
+  // ── 會不會送單看的是選到的那個帳戶,不是整台:標題旁「自動下單中」、草稿列「存了就會下單」、存金額框的標題 ──
+  { const fs = require("fs"), po = fs.readFileSync(require("path").join(__dirname, "../shell/renderer/portfolio.js"), "utf8"), i = po.indexOf("function poPaint() {"), fn = po.slice(i, po.indexOf("\n}\n", i) + 2);
+    const PAUSED = { halted: true, source: "web" }, live = (p) => { p.w.run("(s) => { PO = { wired: true }; (0, eval); poPaintNow = eval('(' + s + ')'); }")(fn); p.w.run("poPaintNow()"); return !p.w.$("po-live").hidden; };
+    const see = (env, o, prep) => { const p = page(env, o); if (prep) prep(p); const l = live(p), will = p.w.run('trCfWillOrder("btc", null, {})'); p.type("700"); p.leave(); p.save().click(); const ti = p.w.$("del-title").textContent; return [l, will, /titleFire/.test(ti), /saveWarnHalted/.test(p.w.$("del-body").textContent)]; };
+    for (const env of ["cloud", "local"]) {
+      const halt = (id, h) => (p) => { p.w.raw(id).halt = h || PAUSED; };
+      ok(env + ":選到的帳戶已暫停、別的帳戶在跑 → 不寫自動下單中,框是儲存金額、講減碼平倉照走", J(see(env, { at: A2 }, halt(A2))) === "[false,false,false,true]", see(env, { at: A2 }, halt(A2)));
+      ok(env + ":…那個暫停連平倉都停 → 不講減碼平倉照走", J(see(env, { at: A2 }, halt(A2, Object.assign({ freeze: true }, PAUSED)))) === "[false,false,false,false]", see(env, { at: A2 }, halt(A2, Object.assign({ freeze: true }, PAUSED))));
+      { const p = page(env, { at: A2 }); p.w.run("(on) => { trAcctIdle = () => on; }")(true); const l = live(p), idle = !p.w.$("po-idle").hidden, will = p.w.run('trCfWillOrder("btc", null, {})'); p.w.run("(on) => { trAcctIdle = () => on; }")(false);
+        ok(env + ":選到的帳戶在帳戶表寫「沒有在下單」→ 標題旁照寫、不出「自動下單中」;存金額框照舊當會送單", J([l, idle, will, live(p), !p.w.$("po-idle").hidden]) === "[false,true,true,true,false]", [l, idle, will]); }
+      ok(env + ":選到的帳戶在跑、別的帳戶暫停 → 照寫、儲存並下單", J(see(env, { at: "binance" }, halt(A2))) === "[true,true,true,false]" && J(see(env, { at: A2 }, halt("binance"))) === "[true,true,true,false]", see(env, { at: A2 }, halt("binance")));
+      ok(env + ":選到的帳戶剛按啟動(指令在途)→ 算會送單", J(see(env, { at: A2 }, (p) => { halt(A2)(p); p.S.pendBy = { [A2]: { want: "running", until: T0 + 60000 } }; }).slice(0, 3)) === "[true,true,true]");
+      ok(env + ":整台暫停 → 哪個帳戶都不算", J(see(env, { at: A2 }, (p) => { p.w.report.halt = PAUSED; }).slice(0, 3)) === "[false,false,false]");
+      ok(env + ":單帳戶照舊:在跑 → 照寫;暫停 → 不寫", J(see(env, { single: true, at: null })) === "[true,true,true,false]" && J(see(env, { single: true, at: null }, (p) => { p.w.report.halt = PAUSED; }).slice(0, 3)) === "[false,false,false]", [see(env, { single: true, at: null })]);
+      { // 原本那個帳戶是模擬、加開的是真錢(加開帳戶的 order 是 false,進不了 trVenueIds):記號照選到的那個帳戶寫
+        const mode = (at) => { const p = page(env, { at }), r = p.w.report; r.venues.paper = r.venues.binance; delete r.venues.binance; r.trade_accounts[0].id = "paper"; Object.values(r.config.allocations).forEach((c) => { c.paper = c.binance; delete c.binance; }); r.account.venues.paper = r.account.venues.binance;
+          r.venues[A2] = { credentials: true, pair: true, order: false, account: false }; r.config.exchanges = { btc: "paper", tw: "paper" }; live(p); p.S.sig.cfg = null; p.paint(); p.type("700"); p.leave(); p.save().click(); return [p.w.$("po-live").className, p.box().markKind]; };
+        const got = [mode(A2), mode("paper")]; ok(env + ":模擬帳戶和加開的真錢帳戶並存 → 標題旁與存金額框的記號都照選到的那個帳戶寫(整份回報有一個真錢,雲端的框也不把模擬帳戶標成真錢)", J(got) === J([["mode real", "real"], ["mode paper", "paper"]]), got); }
+      { const p = page(env), had = () => p.S.sig.cfg, a = had(); p.w.raw(A2).halt = PAUSED; p.paint(); ok(env + ":帳戶暫停後金額表會重畫(草稿列那一句跟著換)", had() !== a); }
+    } }
   // ── 回報沒帶帳戶清單(P2-1),從已存的金額也推不出正在看的 okx__a2 ──
   const derive = (p) => { const r = p.w.report, ta = r.trade_accounts, al = JSON.parse(J(r.config.allocations)); p.back = () => { r.trade_accounts = ta; r.config.allocations = al; }; delete r.trade_accounts; Object.values(r.config.allocations).forEach((c) => { delete c[A2]; }); };
   for (const env of ["cloud", "local"]) {

@@ -5178,7 +5178,7 @@ msgid "tr.ov.evCloseAllFailDoPaper"
 msgstr "Ask your agent to close them."
 
 msgid "tr.ov.evManualCloseQueued"
-msgstr "Not closed on {broker}: the last close there is not reported yet. Check your orders in {broker}’s app before closing there."
+msgstr "Not closed on {broker}: the last order’s result isn’t confirmed yet. Check your orders in {broker}’s app before closing there."
 
 msgid "tr.ov.evCloseWaitOpen"
 msgstr "{broker} has the close order, but you won’t know if it filled until the {open} open (Taiwan time). Don’t press again or close the position yourself before {at}."
@@ -5215,7 +5215,7 @@ msgid "tr.ov.evUnxNoReport"
 msgstr "{broker} hasn’t reported whether the close filled."
 
 msgid "tr.ov.evUnxQueued"
-msgstr "Not closed on {broker}: the last close there is not reported yet."
+msgstr "Not closed on {broker}: the last order’s result isn’t confirmed yet."
 
 msgid "tr.ov.evUnxLag"
 msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet."
@@ -11559,20 +11559,20 @@ msgid "tr.ov.evUnconfirmedStuck"
 msgstr "Order outcome still unknown"
 
 msgid "tr.ov.evUnconfirmedNote"
-msgstr "This order may have filled — don't place it again yourself. New entries on this symbol are paused, closes still run, and it resumes once the result is found."
+msgstr "This order may have filled, so don't place it again yourself. Until the result is found, new entries on this symbol are paused and this order won't be resent."
 
 msgid "tr.ov.evUnconfirmedStuckNote"
-msgstr "Still no result, so new entries on this symbol stay paused. Check the exchange, tell your agent how much filled, and don't place it again yourself."
+msgstr "Still no result, so new entries on this symbol stay paused and this order won't be resent. Tell your agent how much filled, and don't place it again yourself."
 
 msgid "tm.evUnconfirmedNote"
-msgstr "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run."
+msgstr "This order may have filled, so don't place it again yourself. Until the result is found, new entries on this symbol are paused and this order won't be resent."
 
 # 群益、永豐的平倉單還沒回報(列上 close_waits):下一筆平倉在等,不能說平倉照常。部位列、事件列、通知同一句
 msgid "tr.err.unconfirmedCloseWaits"
 msgstr "This close may have filled. Check open orders before closing yourself. The next close may wait up to 16 minutes, or until the open."
 
 msgid "tr.err.unconfirmed"
-msgstr "Outcome unknown — it may have filled; don't place it again yourself. New entries on this symbol are paused; closes still run."
+msgstr "The outcome is unknown and it may have filled, so don't place it again yourself. Until the result is found, new entries on this symbol are paused and this order won't be resent."
 
 msgid "tr.ov.evStratOne"
 msgstr "strategy {name}"
@@ -11837,7 +11837,7 @@ msgid "tm.evCloseQueued"
 msgstr "{broker} positions not closed"
 
 msgid "tm.evCloseQueuedNote"
-msgstr "The last close is not reported yet. Check your orders in your broker app before closing there."
+msgstr "The last order’s result isn’t confirmed yet. Check your orders in your broker app before closing there."
 
 msgid "tm.evCloseNoReport"
 msgstr "{broker} close not reported yet"
@@ -11858,7 +11858,10 @@ msgid "tr.ov.evUnconfirmedReleasedCloseAllFilled"
 msgstr "It filled and is in the book. To close it, use your exchange or broker app."
 
 msgid "tr.ov.evUnconfirmedReleasedCloseAllNone"
-msgstr "It did not fill. Nothing else to do."
+msgstr "It did not fill."
+
+msgid "tr.ov.evUnconfirmedReleasedCloseAllOpen"
+msgstr "It did not fill, so the position is still open. Close it in your exchange or broker app."
 
 msgid "tr.ov.evUnconfirmedInterruptedNote"
 msgstr "See “Previous execution interrupted”."
@@ -13475,6 +13478,15 @@ msgstr "Catch-up is available after the account is read."
 msgid "tr.opt.catchComputing"
 msgstr "Computing signals…"
 
+msgid "tr.opt.catchAfter"
+msgstr "Calculated after you start"
+
+msgid "tr.start.heldWait"
+msgstr "Amounts saved, but the catch-up orders weren't sent. No orders until a new signal. {why}"
+
+msgid "tr.start.bookChange"
+msgstr "{sym}: your account holds less, so Blave’s record changed from {from} to {to}."
+
 msgid "tr.opt.catchLate"
 msgstr "No signal after 1 minute."
 
@@ -13523,6 +13535,15 @@ msgstr "Added to Portfolio. Not trading yet."
 
 msgid "sp.addedHalted"
 msgstr "Added to Portfolio. Trading is paused."
+
+msgid "sp.otherOne"
+msgstr "“{name}” is trading this strategy."
+
+msgid "sp.otherMany"
+msgstr "{n} other accounts are trading this strategy."
+
+msgid "sp.fail"
+msgstr "Connection failed. Fix it under Settings."
 
 msgid "sp.oosFail"
 msgstr "Failed out-of-sample validation."
@@ -15327,6 +15348,9 @@ msgstr "This app is out of date. Update and try again."
 msgid "team.accessLost"
 msgstr "You can no longer operate this team machine, so this wasn't sent."
 
+msgid "team.ownerOnly"
+msgstr "Only the team creator can change the Hyperliquid connection."
+
 msgid "team.err.hasPending"
 msgstr "You have a request waiting for approval. Cancel it first."
 
@@ -15900,6 +15924,9 @@ msgstr "The sign-in or cloud machine changed, so nothing was sent. The previous 
 
 msgid "own.anySave"
 msgstr "The sign-in or cloud machine changed, so nothing was saved."
+
+msgid "macct.unreadSave"
+msgstr "“{name}” couldn’t be read. You can save once this page updates."
 
 msgid "macct.goneUnsaved"
 msgstr "“{name}” was disconnected. Changes weren’t saved."

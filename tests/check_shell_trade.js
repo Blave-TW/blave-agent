@@ -494,6 +494,26 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     ok("台灣期貨整家沒平成(\"*\")也照最後一次失敗比", L([{ ts: "2026-12-22T10:20:00", last_at: "2026-12-22T11:20:00", symbol: "*", exchange: "capital", error: "close-all: flatten failed" }], P(), { open: new Set(["TMF"]), twOpen: true, running: false, orders: [{ ts: "2026-12-22T10:30:00", symbol: "TMF", exchange: "capital", legs: [{ executed_qty: 1 }] }] }).size === 1); }
   ok("壞輸入不拋:不是陣列 / 列裡不是物件 / 沒有 symbol", L(null, P("BTCUSDT")).size === 0 && L(undefined, P("BTCUSDT")).size === 0 && L([null, 5, "x"], P("BTCUSDT")).size === 0
     && L([E(undefined, "b")], P("BTCUSDT")).size === 0 && L([E("BTCUSDT", "b")], null).size === 0);
+  { // 帳本那幾種(lib/portfolio、manager/flatten):整個帳戶的各佔一行放表底;另外兩種看帳戶上還有沒有部位,不看差額(同網頁 check_pf_order_err.js)
+    const say = "讀不到下單紀錄，什麼單都先不送。要平倉，到交易所或券商 app 看過委託再平。", K = ["order_records_unread", "signal_gate_unread", "hand_close_broken", "close_book_unclear", "position_left_open"];
+    const R = (kind, o) => ({ ts: "2026-12-23T01:00:00", symbol: /unclear|left/.test(kind) ? "BTCUSDT" : "*", exchange: "binance", kind, error: (kind === "close_book_unclear" ? "close-all: " : "") + say, ...o });
+    const keys = (rows, o = {}, ...p) => [...L(rows, P(...p), { open: new Set(o.open || []), held: new Set(o.held || []), running: !!o.running, orders: [] }).keys()].sort().join();
+    const reds = (live, o) => K.map((k) => (trBookRow(R(k, o), live).red ? 1 : 0)).join("");
+    ok("帳本那五種:整個帳戶的沒有差額也掛,一種一行、一個帳戶一行;讀回來(released)就收掉", keys([R(K[0]), R(K[1]), R(K[0], { ts: "2026-12-23T03:00:00" })]) === "*order_records_unread|binance,*signal_gate_unread|binance"
+      && keys([R(K[0], { exchange: "okx" }), R(K[0], { exchange: "okx", account: "okx__a2" })]) === "*order_records_unread|okx,*order_records_unread|okx__a2" && keys([R(K[0], { released: true })]) === "");
+    ok("…自己平掉的紀錄壞了:帳本還有部位才掛;可能有部位沒平到:帳戶還有才掛,跟差額無關", keys([R(K[2])]) === "" && keys([R(K[2])], { open: ["ETHUSDT"] }) === "*hand_close_broken|binance" && keys([R(K[4])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[4])], {}, "BTCUSDT") === "");
+    ok("…平倉後帳本不確定:帳本是 0、帳戶還有就掛;下單中不掛;一般平倉失敗照舊只看帳本", keys([R(K[3])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[3])], { held: ["BTCUSDT"], running: true }) === "" && keys([R(K[3])]) === "" && keys([E("BTCUSDT", "close-all: x")], { held: ["BTCUSDT"] }) === "");
+    ok("…印機器原句(close-all: 拿掉);停著時只有要用戶自己去平的兩種紅,模擬都不紅", K.every((k) => trBookRow(R(k)).line === say) && reds(false) === "00011" && reds(true) === "10111" && reds(true, { exchange: "paper" }) === "00000" && reds(true, { exchange: "paper__a2" }) === "00000", [reds(false), reds(true)]);
+    /* 當作成交(close_seen_filled):帳戶上還有這個標的就留著,下單中、之後又有成交都一樣,等機器標 released;全部平倉寫的那列前面多一段 close-all: */
+    { const S = (o) => ({ ts: "2026-12-24T01:00:00", symbol: "TMF", exchange: "sinopac", kind: "close_seen_filled", error: "TMF 上一筆平倉當作成交，不會再送。到券商 app 看那筆委託。", ...o }), CA = { error: "close-all: TMF 上一筆平倉當作成交，不會再送。" };
+      const k = (o, c) => [...L([S(o)], P(), { open: new Set(), held: new Set(["TMF"]), running: false, orders: [], ...c }).keys()].join(), fill = { orders: [{ ts: "2026-12-24T02:00:00", symbol: "TMF", exchange: "sinopac", legs: [{ executed_qty: 1 }] }] };
+      ok("當作成交:帳戶上還有就留著(停著、下單中、之後有成交、全部平倉寫的都一樣);帳戶沒有了、released 就收掉", k() === "TMF" && k(CA, { running: true }) === "TMF" && k({}, fill) === "TMF" && k(CA, fill) === "TMF" && k({}, { held: new Set() }) === "" && k({ released: true }) === "");
+      ok("…停著也紅、句子自己帶標的,後面不再接代號", trBookRow(S(), false).red === true && trBookRow(S()).code === null && trBookRow(S()).head === "TMF 上一筆平倉當作成交，不會再送"); }
+    /* 讀不到手動平倉紀錄滿 2 分鐘(hand_close_unread):點名了標的是 P1,名單空的只停新倉、P2;機器的列是陣列,api 的事件是逗號字串 */
+    { const H = (symbols, exchange = "binance") => ({ kind: "hand_close_unread", symbol: "*", exchange, symbols, error: "部分標的的平倉與停損先不送：讀不到先前的平倉紀錄。新倉也全部先停。" }), lv = (s, x) => trBookLevel("hand_close_unread", H(s, x));
+      ok("手動平倉紀錄讀不到:有標的 P1、空的 P2、模擬都是 P2", J([lv(["TMF"]), lv("TMF,BTCUSDT@spot"), lv([]), lv(""), lv(undefined), lv(","), lv([null]), lv(["TMF"], "paper"), lv([], "paper__a2")]) === "[1,1,2,2,2,2,2,2,2]", [lv(["TMF"]), lv([null])]);
+      ok("…標題切在冒號,其餘當說明;下單中有標的才紅,停著不紅", J([trBookRow(H(["TMF"]), true), trBookRow(H(["TMF"]), false), trBookRow(H([]), true)].map((x) => [x.head, x.note.slice(0, 11), x.code, x.red])) === J([["部分標的的平倉與停損先不送", "讀不到先前的平倉紀錄。", null, true], ["部分標的的平倉與停損先不送", "讀不到先前的平倉紀錄。", null, false], ["部分標的的平倉與停損先不送", "讀不到先前的平倉紀錄。", null, false]])); }
+    ok("…不降成「上次下單失敗」、不問 agent;別的列、沒帶原句不歸它", K.every((k) => !trErrLoud(R(k), "running", 0, null) && TR_OWN_WORDS.includes(k)) && trBookRow(E("BTCUSDT", "x")) === null && trBookRow(R(K[0], { error: "" })) === null && trBookRow(null) === null); }
   { const CA = (sym, ex) => ({ ts: "2026-09-21T14:26:00", symbol: sym, exchange: ex, error: "close-all: flatten failed" });
     const ctx = (open, running) => ({ open: new Set(open), twOpen: open.some((k) => /^(TXF|MXF|TMF)$/.test(k)), running });
     ok("平倉失敗(close-all:)例外:不看欠單;只在沒在跑、而且該列實際不是 0 時掛;沒給 ctx 一律不掛",
@@ -1273,7 +1293,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /else if \(ucAt >= 0\) tx\.append\(vis\.slice\(0, ucAt\), trEl\("span", "danger", ucReason\), vis\.slice\(ucAt \+ ucReason\.length\)\);/.test(head) && !/ucCut/.test(head));
     // 0.1.24(desktop-portfolio-spec §3.5):雲端在跑那一行粗體 lead 與 idle / lag 兩句退場,只剩一句 saveWarn;unconfirmed 照 trMayFire 算在下單
     ok("B1 存金額確認框:unconfirmed 也算在下單(trMayFire 收 unconfirmed;框裡只剩「儲存後可能立即下單。」一句)",
-      /const pendH = trPendHere\(trReport\(\)\), mayFire = trMayFire\(S\.st, pendH\)/.test(fn3("trCfOpen")) && /s === "running" \|\| s === "unconfirmed"/.test(fn3("trMayFire")) && !/saveLive|saveIdle|saveLag/.test(fn3("trCfOpen")));
+      /const stP = trPoSt\(S\), pendH = trPendHere\(stP && stP\.report\), mayFire = trMayFire\(stP, pendH\)/.test(fn3("trCfOpen")) && /s === "running" \|\| s === "unconfirmed"/.test(fn3("trMayFire")) && !/saveLive|saveIdle|saveLag/.test(fn3("trCfOpen")));
     // 統一回覆休市(kind broker_session_closed,api P3):部位表灰字照機器原句、不問 agent;事件列一般字、不掛「下單失敗」
     // design review M8:照 kind 組句(tr.ov.evBrokerShut),不印機器原句(en 介面會整句中文)
     ok("broker_session_closed:部位表不紅、不放「請 agent 查原因」;事件列一般字;兩處都照 kind 組句、不印原句",
@@ -1587,9 +1607,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       // 0.1.58 R1:停用條件多了「還沒讀到帳」,原因句重算中優先
       && /const catchOff = recomputing \|\| !plan0;/.test(start)
       // 0.1.62(spec 0162 a-start-catch §2–3):重算中 → 讀帳失敗 → 等交易所回報部位 → 還沒讀到帳 → 等訊號,原因句各一種
-      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: trUnrouted\(r\)\.length \? t\("tr\.opt\.catchAfterSave"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trStartAny\(r, trPosErrId\)\) \}\)\)\n\s*: posWait \? waitWhy\(t\("sp\.posPending"\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \|\| kind === "read" \? t\("tr\.opt\.catchNeedRead"\) : sigFail \? trStartFailWhy\(sigFail\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
+      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: trUnrouted\(r\)\.length \? t\("tr\.opt\.catchAfterSave"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trStartAny\(r, trPosErrId\)\) \}\)\)\n\s*: posWait \? waitWhy\(t\("sp\.posPending"\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \|\| kind === "read" \? t\("tr\.opt\.catchNeedRead"\) : sigFail \? trStartFailWhy\(sigFail\) : sigAfter \? t\("tr\.opt\.catchAfter"\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
       // 0.1.71 留存 P1 §1:等訊號時有策略在報錯 → 講是哪支＋鈕,不轉圈(行為在 check_shell_start_box.js)
-      && /const sigFail = sigWait \? trStartFail\(r\) : null;/.test(start)
+      && /const sigFail = sigWait \? trStartFail\(r\) : null, sigAfter = sigWait && !sigFail && trSigAfter\(r\);/.test(start)
       // 0.1.60 讀到帳、等訊號:轉圈＋正在算、1 分鐘後逾時句＋〔重新整理〕;0.1.62 等快照同一套(行為在 check_shell_start_box.js)
       && /const sigWait = kind === "sig" && !plan0, posWait = kind === "lag";/.test(start) && /const kind = trStartKind\(r\), read = rd && rd\.length \? rd\.every\(Boolean\) : okRead\(r\),/.test(start) && /const okRead = \(x\) => !!x && trHasAccount\(x\) && !trPosUnknown\(x\),/.test(start)
       && /disabled: catchOff, why: catchWhy, ok: t\("tr\.startCatchUp"\), onOk: \(\) => catchUp\("catch"\) \},/.test(start)
@@ -1645,7 +1665,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // 淨值快照(確認框倍數跟表上一致)隨確認框不再列合計與淨值倍數退場(0.1.27,canon 確認 modal):倍數在自動下單 › 部位的合計列
     ok("確認框不再算淨值倍數:trShownEquity／TR.eqShown 退場", !/trShownEquity|eqShown/.test(src) && /const zt = trZoneSum\(am, eq, /.test(src)); }
   { // 0.0.3 實機:按下啟動之後,啟動前的失敗不再講成現在式
-    ok("按下啟動記時間(表底紅字只給這之後的失敗);框裡等 ack(trSaveStart,頁首簡化 §3.4)", /const go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); if \(acct && acct\.save\) return trSaveAcctStart\(TR, [^\n]*\n\s*return trSaveStart\(TR, \{ sending: null, cmd, how, acct: acct \? acct\.id : null, redraw:/.test(fnS("trAskStart")));
+    ok("按下啟動記時間(表底紅字只給這之後的失敗);框裡等 ack(trSaveStart,頁首簡化 §3.4)", /const go = \(cmd, how, settle\) => \{ TR\.startAt = Date\.now\(\); if \(acct && acct\.save\) return trSaveAcctStart\(TR, [^\n]*\n\s*return trSaveStart\(TR, \{ sending: null, cmd, how, acct: acct \? acct\.id : null, redraw:/.test(fnS("trAskStart")));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
     ok("本機重開的啟動框那一句(zh / en):講 Blave 關著時訊號沒有更新,不講「暫停期間照常更新」", /msgid "tr\.opt\.catchStale"\nmsgstr "Blave 關著時訊號沒更新，/.test(po("zh")) && /msgid "tr\.opt\.catchStale"\nmsgstr "Signals didn’t update while Blave was closed/.test(po("en"))
       && /msgid "po\.orderFailedLast"\nmsgstr "上次下單失敗：\{err\}"/.test(po("zh")) && !/msgid "tr\.orderFailedLastWhy"/.test(po("zh"))); }   // 0.1.24:列下面那句不帶標的(同網頁)
@@ -2793,7 +2813,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       setAttribute(k, v) { this.attrs[k] = v; }, on: {}, addEventListener(e, f) { this.on = Object.assign({}, this.on, { [e]: f }); }, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
     const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
     const hist = node("div");
-    const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), body: node("body"), addEventListener() {} }, window: { addEventListener() {} }, Date, Math, JSON, Array, Object, Number, String, isFinite, console,
+    const ctx = vm.createContext({ trScopeAcct: () => null, document: { createElement: node, createDocumentFragment: () => node("#frag"), body: node("body"), addEventListener() {} }, window: { addEventListener() {} }, Date, Math, JSON, Array, Object, Number, String, isFinite, console,
       $: (id) => (id === "tr-hist" ? hist : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", CX_VENUES: {}, PAPER: "paper", trShould: () => true, trUnit: () => "TWD", trSetTab: (tab, focus) => { ctx.tabbed = [tab, focus]; } });
     // 事件列的策略段(trEvStrat 與名稱規則),0.1.46
     const labels = src.slice(src.indexOf("/* 事件列上的策略名稱"), src.indexOf("\n\n/* ── 開/關視圖")).replace(/^const /gm, "var ");
@@ -2856,11 +2876,23 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           days = ["zh", "en"].map((l) => { ctx.t = (k, v) => Object.entries(v || {}).reduce((s, [n, x]) => s.split("{" + n + "}").join(x), STR[l][k]); return vm.runInContext("[trTwDay(" + JAN20 + "), trTwDay(null), trTwDay(1e20), trTwDay('x')].join('|')", ctx); }); ctx.t = T0;
         ok("到期日照台灣那一天(中英文各自的寫法);讀不出來整句不出", J(days) === J(["1 月 20 日|||", "Jan 20|||"]), J(days));
         ok("金庫金額:整數不帶小數、有小數兩位、不到一分與不是數字當讀不到", vm.runInContext("[500, 1234.5, 0.004, 0, null, '5', NaN].map((x) => String(trHlUsdc(x))).join()", ctx) === "500,1,234.50,null,null,null,null,null"); }
+      { // 台灣券商的平倉單查到沒成交、部位還在(close_unconfirmed 補 still_open,沒有 released)
+        const CU = { ts: now - 50, symbol: "TMF", symbols: "TMF", exchange: "president", kind: "close_unconfirmed", reason: "no_report", error: "x" };
+        const H = { halt: { halted: true } }, show = (o, rep = H) => paintEv({ ...rep, order_errors: [{ ...CU, ...o }] }).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids.find((k) => k.className === "body"); return [b.kids[0].className, b.textContent]; })[0];
+        const got = show({ still_open: true }), old = show({}), odd = show({ still_open: 1 });
+        ok("close_unconfirmed 帶 still_open:事件列講查到沒成交、部位還在(紅字);沒帶或不是 true 照舊", got[0] === "err" && /^tr\.ov\.evUnconfirmedReleased TMF.*— tr\.ov\.evUnconfirmedReleasedCloseAllOpen$/.test(got[1]) && !/evUnconfirmedReleased/.test(old[1]) && J(odd) === J(old), J([got, old]));
+        ok("…又在下單了、停的是別的帳戶 → 照舊;只停那個帳戶也算", !/evUnconfirmedReleased/.test(show({ still_open: true }, {})[1]) && !/evUnconfirmedReleased/.test(show({ still_open: true }, { trade_accounts: [{ id: "okx", halt: { halted: true } }] })[1])
+          && /CloseAllOpen$/.test(show({ still_open: true }, { trade_accounts: [{ id: "president", halt: { halted: true } }] })[1]));
+        ok("…部位表那一行同一句、紅字;帳戶對不上照舊先核對", vm.runInContext("(() => { const e = " + J({ ...CU, still_open: true }) + ", h = { halt: { halted: true } }, a = trCloseRowText(e, Date.now(), null, h), b = trCloseRowText(e, Date.now(), 'here', h), c = trCloseRowText(e, Date.now(), null, {}); return a.red === true && a.line === 'tr.ov.evUnconfirmedReleasedCloseAllOpen' && b.line !== a.line && c.line !== a.line; })()", ctx)); }
       { // 帳本分不清楚、先不開新倉(kind book_unclear):機器自己的整句,不是下單失敗
         const said = "暫時不開新倉，到這個訊號出場為止。成交紀錄有一行讀不懂，可能漏記一筆。";
         const rows = paintEv({ order_errors: [{ ts: now - 5, symbol: "BTCUSDT", exchange: "binance", kind: "book_unclear", silent: true, error: said }] }).filter((n) => n.className === "ev-row").map((r) => r.kids.find((k) => k.className === "body"));
         ok("book_unclear 事件列只印機器原句加標的,沒有「下單失敗」、不是紅字", rows.length === 1 && rows[0].textContent === said + " BTCUSDT" && !flat(rows[0]).some((n) => n.className === "err"), J(rows.map((b) => b.textContent)));
         ok("book_unclear 部位表印原句,不套「下單失敗：」", /TR_TW_NOTICE\[le\.kind\] \|\| TR_OWN_WORDS\.includes\(le\.kind\) \? err\.slice\(0, 300\)/.test(src)); }
+      { // 帳本那五種:第一句當標題(顏色照級別)、其餘當說明;整個帳戶的不印 *,自己帶標的的不重複
+        const show = (kind, error, o) => { const b = paintEv({ order_errors: [{ ts: now - 5, symbol: "*", exchange: "binance", kind, error, ...o }] }).filter((n) => n.className === "ev-row")[0].kids.find((k) => k.className === "body"); return b.kids[0].className + "|" + b.textContent; };
+        const S = { symbol: "BTCUSDT@spot" }, got = [show("order_records_unread", "讀不到下單紀錄。寫信來。"), show("signal_gate_unread", "On hold. Pause, then start."), show("hand_close_broken", "紀錄壞了。先核對部位。"), show("close_book_unclear", "close-all: 沒有平倉。平掉不是你開的部位。", S), show("position_left_open", "BTCUSDT 的訊號出場了。自己平掉。", S), show("order_records_unread", "讀不到。", { exchange: "paper" }), show("position_left_open", "x", { ...S, exchange: "paper" })];
+        ok("帳本那五種的事件列:標題、標的、說明與顏色", J(got) === J(["err|讀不到下單紀錄 — 寫信來。", "hl|On hold — Pause, then start.", "err|紀錄壞了 — 先核對部位。", "err|沒有平倉 BTCUSDT — 平掉不是你開的部位。", "err|BTCUSDT 的訊號出場了 — 自己平掉。", "hl|讀不到。", "|x"]), got); }
       { // 雲端主機離線超過 15 分鐘,指令沒有執行(designer 028-money-strings §1);句子跟網頁逐字比在 check_web_desktop_parity.js
         const CE = (commands, o) => ({ type: "command_expired", data: { commands, pressed_at: now - 1000, ...o } });
         const show = (evs, rep = {}) => paintEv({ ...rep, events: evs.map((e, i) => ({ id: i + 1, ts: now - 1 - i, ...e })) }).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids.find((k) => k.className === "body"); return [b.kids[0].className, b.textContent, (flat(b).find((n) => n.className === "dim") || {}).title || ""]; });
@@ -3548,7 +3580,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const count = (v) => (v.match(/[\u4e00-\u9fff]/g) || []).length + (v.match(/\{[a-z_]+\}|[A-Za-z0-9]+/g) || []).length;
       const KEYS = ["tr.haltUnconfirmed", "tr.haltUnconfirmedNosym", "tr.ov.evHaltUnconfirmedNote", "tr.ov.evHaltUnconfirmedNoteNosym", "tm.evHaltUnconfirmedNote",
         "tr.ov.evUnconfirmedStuckNote", "tr.ov.evUnconfirmedCloseAllNote", "tr.ov.evUnconfirmedReleasedCloseAllFilled",
-        "tr.ov.evUnconfirmedReleasedCloseAllNone", "tr.err.unconfirmedManual", "tr.ov.evUnconfirmedNote", "tr.err.unconfirmed"];
+        "tr.ov.evUnconfirmedReleasedCloseAllNone", "tr.ov.evUnconfirmedReleasedCloseAllOpen", "tr.err.unconfirmedManual", "tr.ov.evUnconfirmedNote", "tr.err.unconfirmed"];
       const bad = KEYS.filter((k) => { const v = val(k); return v == null || v.split("。").filter(Boolean).length > 2 || count(v) > 40; });
       ok("下單結果不明這批的字:每條 ≤2 句、≤40 字", !bad.length);
       ok("stuck 那句與 manual 部位表那句都有「不要手動補單」;全部平倉那句講「不要自己下單」",

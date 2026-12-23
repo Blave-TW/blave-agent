@@ -24,7 +24,7 @@ const sends = [];
 const poCfg = { querySelectorAll: (sel) => (sel === ".amt-in" ? ["a", "z", "new1"].map((n) => ({ dataset: { amt: n }, offsetParent: {}, disabled: false, focus() { ctx.FOCUSED = "amt:" + n; } })) : []) };
 const ctx = vm.createContext({ document: { createElement: node, createElementNS: (_ns, tag) => node(tag), createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console, setTimeout, clearTimeout,
   $: (id) => (id === "ps-list" ? psList : id === "po-cfg" ? poCfg : { focus() {}, hidden: false }), t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), LANG: "zh", PAPER: "paper", BINANCE: "binance", CX_VENUES: { binance: { label: "Binance" } },
-  srSay() {}, trIsPaper: () => false, trCfPaperOnly: () => false, trackFeature() {}, trPollSoon() {}, envPaintLocalDots() {}, ENV: { sig: {} }, psClose() {}, psRefocus() { ctx.FOCUSED = "pick-btn"; }, mgSetMembers() {},
+  srSay() {}, trSigAsk(_S, names) { ctx.ASKED = names; }, trIsPaper: () => false, trCfPaperOnly: () => false, trackFeature() {}, trPollSoon() {}, envPaintLocalDots() {}, ENV: { sig: {} }, psClose() {}, psRefocus() { ctx.FOCUSED = "pick-btn"; }, mgSetMembers() {},
   PAINTS: 0, poPaintCfg() { ctx.PAINTS++; }, confirmBox(o) { ctx.BOX = o; }, trCloudBox: (o) => o, trWith: (S, f) => f(), TR_STALE_MS: 600000 });
 ctx.psMode = "amounts";
 vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; }", ctx);
@@ -62,6 +62,7 @@ const save = async (f) => { ctx.BOX = null; btn(f, "save").on.click(); if (ctx.B
   // ① 確定後不寫入
   { const S = fresh(); S.save = "saved";
     pick(["a", "z", "new1"]);
+    ok("① 只請主機先算新勾的那支", J(ctx.ASKED) === J(["new1"]), J(ctx.ASKED));
     const f = table(), b = bar(f);
     ok("① 勾 new1 按確定:不送任何指令,主機設定檔不變", sends.length === 0 && J(S.st.report.config.amounts) === J({ a: 500, z: 0 }), J(sends));
     ok("① 表上照列 new1、可以填金額;儲存列出現(還原 + 儲存),「已儲存」那行收掉", vm.runInContext("trNames()", ctx).indexOf("new1") >= 0 && f.some((n) => n.className === "amt-in" && !n.disabled && /^NEW1 — /.test(n.attrs["aria-label"] || ""))

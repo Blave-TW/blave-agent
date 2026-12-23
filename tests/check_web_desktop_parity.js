@@ -608,6 +608,9 @@ const UNCONFIRMED_PAIRS = {
   "tr.ov.evUnconfirmedCloseAllNote": "workspace_ov_ev_unconfirmed_close_all_note",
   "tr.ov.evUnconfirmedReleasedCloseAllFilled": "workspace_ov_ev_unconfirmed_released_close_all_filled",
   "tr.ov.evUnconfirmedReleasedCloseAllNone": "workspace_ov_ev_unconfirmed_released_close_all_none",
+  "tr.ov.evUnconfirmedReleasedCloseAllOpen": "workspace_ov_ev_unconfirmed_released_close_all_none_open",
+  // 啟動框先算訊號、改用帳戶內的帳那句、團隊主機只有擁有者能操作(0.2.8)
+  "tr.opt.catchAfter": "workspace_pf_opt_catch_after", "tr.start.heldWait": "workspace_pf_start_held_wait", "tr.start.bookChange": "workspace_pf_book_change", "team.ownerOnly": "hlc_err_owner",
   "tr.ov.evUnconfirmedInterruptedNote": "workspace_ov_ev_unconfirmed_interrupted_note",
   "tr.err.unconfirmedManual": "workspace_pf_err_unconfirmed_manual",
   "tr.haltUnconfirmedNosym": "workspace_pf_halt_unconfirmed_nosym" };
@@ -728,6 +731,16 @@ for (const lang of ["zh", "en"]) {
   const API_EVENT_KINDS = ["clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"], twm = /const TR_TW_NOTICE = \{([^}]*)\}/.exec(desk);
   for (const m of (twm ? twm[1] : "").matchAll(/([a-z_]+):/g)) if (API_EVENT_KINDS.includes(m[1]) && /TR_TW_NOTICE\[e\.kind\]/.test(rows)) dSet.add(m[1]);
   const wSet = types(seg(web, "function ovEventRow(", "\n        function "));
+  // 帳本那七種:兩邊都查表,不寫 `type ===`。級別、部位表的句子與紅不紅、事件列怎麼拆,逐種比
+  { let D = null, W = null, err = ""; const K = ["order_records_unread", "signal_gate_unread", "hand_close_broken", "close_book_unclear", "position_left_open", "close_seen_filled", "hand_close_unread"];
+    const wf = (n) => seg(web, "        function " + n + "(", "\n        }\n") + "\n        }\n", df = (n) => { const i = desk.indexOf("function " + n + "("), nl = desk.indexOf("\n", i), one = desk.slice(i, nl); return /\}\s*$/.test(one) ? one : desk.slice(i, desk.indexOf("\n}", i) + 2); };
+    try { D = new Function((/^const TR_ACCT_SCOPED_RE = .*$/m.exec(desk) || [""])[0] + "\n" + (/^const TR_BOOK_KIND = .*$/m.exec(desk) || [""])[0] + "\n" + (/^const TR_BOOK_SELF = .*$/m.exec(desk) || [""])[0] + "\n" + ["trAcctVenue", "trBookKind", "trBookLevel", "trBookRow"].map(df).join("\n") + "\nreturn { keys: Object.keys(TR_BOOK_KIND), of: (e, live) => { const r = trBookRow(e, live); return [trBookLevel(e.kind, e), r.line, r.red, r.head, r.note || '', r.code === null]; } };")();
+      W = new Function("I18N", (/^        const PF_ACCT_SCOPED_RE = .*$/m.exec(web) || [""])[0] + "\n" + ["pfAcctVenue", "pfCloseAllBody", "pfBookKind", "pfBookSelf", "pfBookLevel", "pfBookSay", "pfBookSplit"].map(wf).join("\n") + "const pfOrderErrLine = (function () { const pfCloseDeferred = function () { return null; };\n" + wf("pfOrderErrLine").replace(/^\s*function pfOrderErrLine/, "return function") + "})();\nreturn { has: (k) => !!pfBookKind(k), of: (e, live) => { const s = pfBookSplit(pfBookSay(e.error)), l = pfOrderErrLine(e, live); return [pfBookLevel(e.kind, e), l.text, /err/.test(l.cls), s.head, s.note, pfBookSelf(e.kind)]; } };")({});
+    } catch (e) { err = e.message; }
+    const SAY = ["讀不到下單紀錄，什麼單都先不送。要平倉，到券商 app 再平。", "close-all: This symbol wasn't closed. In your app, close 2330.TW.", "一句而已。", "no stop", "部分標的先不送：讀不到。再平。", "Some exits on hold: can't tell. If not, at 13:45 close."], off = [];
+    if (D && W) for (const kind of K) for (const exchange of ["binance", "okx__a2", "paper", "paper__a2"]) for (const live of [false, true]) for (const error of SAY) for (const symbols of kind === "hand_close_unread" ? [["TMF"], "TMF", [], "", undefined] : [undefined]) { const e = { kind, exchange, symbol: "BTCUSDT", error, symbols }, a = JSON.stringify(D.of(e, live)), b = JSON.stringify(W.of(e, live)); if (a !== b) off.push(kind + " " + exchange + " " + live + ":" + a + " vs " + b); }
+    ok("帳本那七種(order_errors 的 kind):級別、部位表那句與紅不紅、事件列的標題與說明兩邊一致", !!D && !!W && JSON.stringify(D.keys) === JSON.stringify(K) && K.every(W.has) && !off.length, err + off.slice(0, 4).join(" | "));
+    if (/trBookRow\(e\)/.test(rows)) K.forEach((k) => dSet.add(k)); if (/pfBookKind\(type\)/.test(seg(web, "function ovEventRow(", "\n        function "))) K.forEach((k) => wSet.add(k)); }
   const DESK_ONLY = new Set(["halt_close", "resume_wait", "downtime_paused", "accounts_runtime_missing"]);   // accounts_runtime_missing:電腦版 F 第二刀先畫,網頁 ovEventRow 由主 session 另案補(補上後這一項拿掉)
   const onlyD = [...dSet].filter((x) => !wSet.has(x) && !DESK_ONLY.has(x)), onlyW = [...wSet].filter((x) => !dSet.has(x));
   ok(`事件型別集合兩邊一致(電腦版 ${dSet.size}、網頁 ${wSet.size})`, wSet.size > 20 && !onlyD.length && !onlyW.length,
@@ -1210,7 +1223,7 @@ for (const lang of ["zh", "en"]) {
     // 動態槽:電腦版 "$base" ＝ 網頁 "base";"$go"(#tr-go 同一個鈕字)＝ 網頁 pfStart;"$off"(選擇策略框那一列的原因)＝ 網頁 "lock";
     // fail 態的原因句 "$fail" ＝ 網頁 "fail"(各自自動下單頁那一句,開頭「串接失敗」逐字比,出口見 CELL_EXEMPT);
     // start 態的原因句 "$go"(帳本上還有 Blave 部位時的 tr.startOnBook)＝ 網頁 "onBook"(pfStartOnBook),兩句逐字比
-    const btnText = (d, w) => d.key === "$base" ? (w === "base" && dT("sp.btn") === wT("pfNav") && dT("po.add") === wT("poAdd"))
+    const btnText = (d, w) => d.key === "$base" ? (w === "base" && dT("sp.btn") === wT("spAuto") && dT("po.add") === wT("poAdd"))
       : d.key === "$go" ? (w === "pfStart" && dT("tr.start") === wT("pfStart")) : !!dT(d.key) && dT(d.key) === wT(w);
     const noteOk = (d, w) => d === "$fail" ? w === "fail" && !!dT("cx.failShort") && dT("cx.failShort") === wT("pfConnectFailedShort") && dT("cx.failStopped").indexOf(dT("cx.failShort")) === 0 && dT("cx.failStopped") === wT("pfConnectFailedShort") + "，" + wT("pfVenueGoFix")
       : d === "$off" ? w === "lock" : d === "$go" ? w === "onBook" && !!dT("tr.startOnBook") && dT("tr.startOnBook") === wT("pfStartOnBook") : !!d && !!w && dT(d) === wT(w);
@@ -1220,6 +1233,7 @@ for (const lang of ["zh", "en"]) {
       const cells = {
         btn: !!db === !!w.btn && (!db || btnText(db, w.btn)),
         out: !db || (db.kind === "out") === !!w.out,
+        link: !db || (db.kind === "link") === !!w.link,
         off: !db || !!db.off === !!w.off,
         act: !db || (!!db.act) === (!!w.act),
         mark: !!d.mark === !!w.mark,
@@ -1233,9 +1247,12 @@ for (const lang of ["zh", "en"]) {
       && !!dT("tr.startOnBook") && dT("tr.startOnBook") === wT("pfStartOnBook"), dT("tr.startOnBook") + " vs " + wT("pfStartOnBook"));
     ok("策略頁頭:記號同一句(電腦版 po.live、網頁 poLive)", !!dT("po.live") && dT("po.live") === wT("poLive"), dT("po.live") + " vs " + wT("poLive"));
     // 判準層的豁免(表上看不到,驗兩邊的原文還是那樣)
-    const spv = (() => { const i = hoSrc.length ? fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8") : ""; const a = i.indexOf("function spView("); return a < 0 ? "" : i.slice(a, i.indexOf("\nfunction ", a + 1)); })();
+    const spv = (() => { const i = hoSrc.length ? fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8") : ""; const a = i.indexOf("function spView("); return a < 0 ? "" : i.slice(a, i.indexOf("\n// 說明下一行", a + 1)); })();
     ok("策略頁頭豁免 1 還成立:串接失敗兩邊都落 fail,但判準不同——網頁是 pfKeyRejected 或「綁著、pfExecState 說 noaccount」(下單程式在不在跑都算);電腦版是 trFailStopped(讀帳失敗或金鑰被拒,而且下單程式沒在跑)。下單程式還在跑時電腦版留在原本那一態(在跑照出記號),策略頁不另外講,串接失敗由中欄頂列講——對帳器還在下單時把頁首換成停用的鈕,等於藏起它在跑",
-      /if \(pfKeyRejected\(\)\) return "fail";/.test(web) && /if \(pfVenueIds\(\)\.length > 0 && pfExecState\(\) === "noaccount"\) return "fail";/.test(web) && /const failStop = hasAcct && trFailStopped\(state, r\);/.test(spv) && !/cxFailWord|go: "tr"/.test(spv));
+      /if \(!ax && pfKeyRejected\(\)\) return "fail";/.test(web) && /: pfVenueIds\(\)\.length > 0 && pfExecState\(\) === "noaccount"\) return "fail";/.test(web) && /const failStop = hasAcct && \(!ax \? trFailStopped\(state, r\) :/.test(spv) && /act \? SP_ACCT_FAIL\.includes\(act\) && !fires/.test(spv) && !/cxFailWord|go: "tr"/.test(spv));
+    // 多帳戶:兩邊都講策略組合選到的那個帳戶、鈕也只動它;帳戶那一列要到設定處理的是同一組
+    { const L = (s) => (/const SP_ACCT_FAIL = (\[[^\]]*\]);/.exec(s) || [])[1], poSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8");
+      ok("策略頁頭多帳戶:兩邊都用策略組合那個帳戶,要到設定處理的那組一樣", !!L(web) && L(web) === L(poSrc) && /const id = pfPoAcctId\(\);/.test(web) && /id = trPoAcct\(r0\);/.test(spv), L(web) + " vs " + L(poSrc)); }
     ok("策略頁頭豁免還成立:fail.note 兩邊出口不同(電腦版到「設定」、網頁到策略組合),開頭「連接失敗」同字", D.fail && D.fail.note === "$fail" && W.fail && W.fail.note === "fail" && dT("cx.failShort") === wT("pfConnectFailedShort")
       && dT("cx.failStopped") !== wT("pfConnectFailedShort") + "，" + wT("pfVenueGoFix"), CELL_EXEMPT["fail.note"]);
     ok("策略頁頭豁免 2 還成立:網頁的連接中多認「串接中且沒卡住」(真實交易所要 agent 現場建 order_／account_,常超過 3 分鐘);電腦版只認自己的旗標",

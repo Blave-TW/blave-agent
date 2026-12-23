@@ -175,6 +175,7 @@ async function poOpen(tab, focus) {
   S.sig = {};
   envShowMain();
   trackFeature("portfolio_open");
+  if (S.poTab === "cfg") trSigAsk(S, trNames());
   trPaint();
   if (focus) $("po-h").focus();
   trPollSoon(0);
@@ -214,38 +215,73 @@ function spOffNote(S, name, r) {
 function spView(cloud) {
   const S = TR_BAGS[cloud ? "cloud" : "local"], B = cloud ? RPC : RP;
   if (!B || !B.name || !B.data || B.data.pending) return null;
+  /* 多帳戶:頁頭講的是策略組合正在看的那個帳戶(trPoAcct),整份判斷都在它的視圖上算;鈕動的、金額存的也是它。
+     能一個帳戶一個帳戶動時(trScopeLayer,要用整機回報判),鈕照帳戶表那一列的 headAct,跟自動下單頁選了那個帳戶時同一顆;
+     整機層的事(整台暫停、重開停住、下單程式全沒在跑)照舊走整台。剛新增、回報還沒帶到的帳戶:讀不到 */
   return trWith(S, () => {
-    const name = B.name, d = B.data, r = trReport(), now = Date.now(), state = envHeadState(S.st, now);
-    const market = spMarket(r, name, d), base = trBase(), configured = !!base && Number(base[name]) > 0;
-    const ids = trVenueIds(r), hasAcct = trHasAccount(r), gv = trGoView(state, r, S.pending, now);
-    // 讀不到:不知道現況、設定讀不到、存檔在途、雲端存完等回報、雲端停機、啟動／暫停在途與過場鎖、綁兩家(UI 綁不到,runtime 存了路由也是空的)
-    const unread = state === "loading" || state === "unknown" || (cloud && !(S.st && S.st.alive)) || trCfgUnread(r) || trStored() === null
-      || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || ids.length > 1;
-    const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
-    const setup = state === "setup", routeDirty = hasAcct && !setup && ids.length === 1 && trRouteDirty(r);
-    /* 串接失敗、下單程式沒在跑(trFailStopped:讀帳失敗或金鑰被拒,同自動下單頁那一句的判準):fail 態,主鈕停用、說明行講自動下單頁那句,
-       「設定」做成連結(到自動下單 › 設定分頁)。金鑰被拒排在鎖住／沒配之前(同 web:不會自己過去,先處理);讀帳失敗排在連接中之後 */
-    const failStop = hasAcct && trFailStopped(state, r);
-    const usable = state === "unknown" ? !!(S.st && S.st.alive) : cloud ? envCloudKind(S.st) === "running" : trChannelUp(S.st);
-    const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, locked: !!(row && row.locked), configured,
-      setup, presContinue: setup && S.env === "local" && (ids[0] === "president" || CAPL_LOCAL_ON), connecting: spCxOn(S, now), hasAcct, routeDirty,
-      failKey: failStop && trKeyBad(S.env), failRead: failStop, failNote: failStop ? { key: "cx.failStopped", go: "set" } : null,
-      unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: trCfFiring(S.st, S.pending) && hasAcct, goKey: gv.key, goOff: !usable,
-      offNote: gv.zv.off ? spOffNote(S, name, r || {}) : null, goNote: !gv.zv.off && gv.zv.reason ? { key: gv.zv.reason, vars: gv.zv.book ? { n: trBookQty(gv.zv.book) } : null } : null };
-    const v = spHead(x);
-    /* 金額框主鈕寫不寫「加入並啟動下單」(spec add-then-start-0160 A-1):假設這支已經配了,頁頭會落在可按的〔啟動下單〕、而且不是暫停中。
-       同一張表判,不另寫一套;存完接不接啟動框只看這個(spAfterSave) */
-    if (v.st === "add") { const h = spHead(Object.assign({}, x, { configured: true }));
-      v.addStart = h.st === "start" && !!h.btn && !h.btn.off && h.btn.key === "tr.start" && trExecState(S.st) !== "halted"; }
-    if (v.st === "route" && S.spErr) v.note = { text: S.spErr, err: true };   // 〔儲存〕直送失敗:沒有框可重開,原因換在這一行(錯誤色,同框裡那句)
-    if (S.spSaved && S.spSaved.name === name && now - S.spSaved.at < SP_SAVED_MS) v.saved = true;   // spSavedPaint:另一段畫,不蓋掉說明句
-    /* 這次從金額框加進來、還沒開始下單(A-3):頁頭在〔啟動下單〕那一態才講;原因句(goNote)優先、啟動框開著時不講(框關掉才是給錯過的人看的)。
-       換到別支或開始下單就收(離開策略頁在 poAddSync 收) */
-    const ad = S.spAdded;
-    if (ad && (ad.name !== name || v.st === "running")) S.spAdded = null;
-    else if (ad && ad.show && !v.note && v.st === "start" && $("del-scrim").hidden) v.note = { key: trExecState(S.st) === "halted" ? "sp.addedHalted" : "sp.addedIdle", ink: true };
-    return Object.assign(v, { name, env: S.env, market, paper: v.mark ? trCfPaperOnly() : null });
+    if (S.st && S.st.whole) { const l = S.st; S.st = l.whole; try { return spView(cloud); } finally { S.st = l; } }   // 帳戶範圍的框裡叫到的:換回整機回報再算
+    const r0 = trReport(), id = trPoAcct(r0);
+    if (!id) return spViewAt(S, B, cloud, null);
+    const a = trAcctList(r0).find((x) => x.id === id && !x.derived) || null;
+    const act0 = a && trScopeLayer(r0) ? trAcctActNow(a, true) : null, act = act0 === "start" && trUbGateAcct(a) ? "none" : act0;   // 正在平倉後解除的帳戶不給啟動(同帳戶表那顆); 進視圖之前算:視圖裡 trScopeLayer 一律 false
+    const whole = act ? null : trGoView(envHeadState(S.st, Date.now()), r0, S.pending, Date.now());   // 走整台時,鈕字與鎖照整台那顆(trGoClick 看的是整機回報)
+    // 別的帳戶正在用這支下單(判準同「自動下單中」記號,換到那個帳戶的視圖裡算):選到的帳戶沒在跑時講,免得看起來沒在跑又加一次(designer sp-head-account §2)
+    const list = trAcctList(r0, (v) => trVenueLabel(v, true)).filter((x) => !x.derived);
+    const others = a ? list.filter((x) => x.id !== id && x.bound !== false && !trAcctIdle(S.st, x) && trLensRun({ id: x.id }, () => trCfFiring(TR.st, trPendHere(trReport())) && trHasAccount(trReport()) && Number((trStored() || {})[B.name]) > 0, () => false)).map((x) => x.name) : [];
+    const nm = list.length > 1 ? (list.find((x) => x.id === id) || {}).name || null : null;
+    return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole, back: !!a && trWholeGo(r0)(a), dead: trAcctIdle(S.st, a), nm, others }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
   });
+}
+// 帳戶表那一列寫「沒有在下單」(讀持倉滿 30 分讀不到、心跳停了)
+function trAcctIdle(st, a) {
+  return !!a && trAcctRowView(st, a).word === "unreach";
+}
+const SP_ACCT_ON = ["add", "locked", "setup", "setupWait", "fail", "off", "running", "acct", "start", "unsaved", "route", "toAuto", "noTrade"];
+const SP_ACCT_FAIL = ["retest", "rekey", "relogin"];   // 帳戶那一列要用戶到設定處理的(trAcctExit)
+/* ax = null(單帳戶)或 { id, a 帳戶那一列(null = 讀不到), act 那一列頁首的鈕(null = 走整台), whole 走整台時那顆的 trGoView, back 整台啟動時這個帳戶會不會跟著起來(同整台啟動框的篩法),
+   dead 帳戶表那一列寫「沒有在下單」:頁頭照寫,不寫「自動下單中」,原因與處理在自動下單頁,
+   nm 帳戶名(兩個帳戶以上才有), others 正在用這支下單的別的帳戶 } */
+function spViewAt(S, B, cloud, ax) {
+  const name = B.name, d = B.data, r = trReport(), now = Date.now(), state = envHeadState(S.st, now), pend = trPendHere(r), act = ax && ax.act;
+  const market = spMarket(r, name, d), base = trBase(), configured = !!base && Number(base[name]) > 0;
+  const ids = trVenueIds(r), hasAcct = trHasAccount(r) || !!ax, gv = trGoView(state, r, pend, now);
+  const fires = trCfFiring(S.st, pend) && hasAcct;   // 同策略組合頁那個「自動下單中」的判準(trPoFires)
+  // 讀不到:不知道現況、設定讀不到、存檔在途、雲端存完等回報、雲端停機、啟動／暫停在途與過場鎖、綁兩家(UI 綁不到,runtime 存了路由也是空的)
+  const unread = state === "loading" || state === "unknown" || (cloud && !(S.st && S.st.alive)) || trCfgUnread(r) || trStored() === null
+    || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a);
+  const idle = configured && !fires && (act === "none" || act === "pause" || (ax && ax.back && ax.whole && ax.whole.key === "tr.stop"));   // 那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回;整台那顆是〔暫停下單〕時也不拿來用)
+  const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
+  const setup = state === "setup" || act === "cont", routeDirty = !ax && hasAcct && !setup && ids.length === 1 && trRouteDirty(r);   // 多帳戶的路由由機器從分欄推,沒有要用戶存的
+  /* 串接失敗、下單程式沒在跑(trFailStopped:讀帳失敗或金鑰被拒,同自動下單頁那一句的判準):fail 態,主鈕停用、說明行講自動下單頁那句,
+     「設定」做成連結(到自動下單 › 設定分頁)。金鑰被拒排在鎖住／沒配之前(同 web:不會自己過去,先處理);讀帳失敗排在連接中之後 */
+  // 多帳戶:金鑰被解除的帳戶也算,讀帳失敗但還在下單的不算(照出記號);幣安金鑰檢查(trKeyBad)只算原本那個幣安帳戶的,不拖別家下水
+  const keyBad = trKeyBad(S.env) && (!ax || ax.id === "binance");
+  const prog = !!ax && trRecRunningAcct(S.st, ax.id);   // prog:下單程式還在跑(只是暫停),不能講「下單程式沒在跑」
+  const failStop = hasAcct && (!ax ? trFailStopped(state, r) : !!ax.a && ax.a.bound === false ? true : act ? SP_ACCT_FAIL.includes(act) && !fires
+    : !!ax.a && (keyBad || trFailedIds(r).length > 0) && (state === "dead" || (state === "halted" && !trRecRunning(TR.st))));
+  const usable = state === "unknown" ? !!(S.st && S.st.alive) : cloud ? envCloudKind(S.st) === "running" : trChannelUp(S.st);
+  const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, idle, dead: !!ax && ax.dead, locked: !!(row && row.locked), configured,
+    setup, presContinue: act === "cont" || setup && S.env === "local" && (ids[0] === "president" || CAPL_LOCAL_ON), connecting: spCxOn(S, now), hasAcct, routeDirty,
+    failKey: failStop && keyBad, failRead: failStop, failNote: failStop ? { key: prog ? "sp.fail" : "cx.failStopped", go: "set" } : null,
+    unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: fires, toAuto: !!ax && !act && !ax.back, goKey: act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable,
+    offNote: gv.zv.off ? spOffNote(S, name, r || {}) : null, goNote: !gv.zv.off && gv.zv.reason ? { key: gv.zv.reason, vars: gv.zv.book ? { n: trBookQty(gv.zv.book) } : null } : null };
+  const v = spHead(x);
+  /* 金額框主鈕寫不寫「加入並啟動下單」(spec add-then-start-0160 A-1):假設這支已經配了,頁頭會落在可按的〔啟動下單〕、而且不是暫停中。
+     同一張表判,不另寫一套;存完接不接啟動框只看這個(spAfterSave) */
+  if (v.st === "add") { const h = spHead(Object.assign({}, x, { configured: true }));
+    v.addStart = h.st === "start" && !!h.btn && !h.btn.off && h.btn.key === "tr.start" && trExecState(S.st) !== "halted"; }
+  if (v.st === "route" && S.spErr) v.note = { text: S.spErr, err: true };   // 〔儲存〕直送失敗:沒有框可重開,原因換在這一行(錯誤色,同框裡那句)
+  if (S.spSaved && S.spSaved.name === name && now - S.spSaved.at < SP_SAVED_MS) v.saved = true;   // spSavedPaint:另一段畫,不蓋掉說明句
+  /* 這次從金額框加進來、還沒開始下單(A-3):頁頭在〔啟動下單〕那一態才講;原因句(goNote)優先、啟動框開著時不講(框關掉才是給錯過的人看的)。
+     換到別支或開始下單就收(離開策略頁在 poAddSync 收) */
+  const ad = S.spAdded;
+  if (ad && (ad.name !== name || v.st === "running")) S.spAdded = null;
+  else if (ad && ad.show && !v.note && v.st === "start" && $("del-scrim").hidden) v.note = { key: trExecState(S.st) === "halted" ? "sp.addedHalted" : "sp.addedIdle", ink: true };
+  // 動作槽最左邊的帳戶名:鈕動的是整台時寫「全部帳戶」;不能下單、讀不到的不寫。說明下一行的另一句見 spView
+  const whole = !act && (v.st === "start" || v.st === "acct"), oth = ax && ax.others && !["none", "us", "fx", "running"].includes(v.st) ? ax.others : [];
+  v.acctName = ax && ax.nm && SP_ACCT_ON.includes(v.st) ? (whole ? t("macct.all") : ax.nm) : null;
+  v.other = !oth.length ? null : oth.length === 1 ? t("sp.otherOne", { name: oth[0] }) : t("sp.otherMany", { n: oth.length });
+  return Object.assign(v, { name, env: S.env, market, paper: v.mark ? trCfPaperOnly() : null }, ax ? { acct: ax.id, acctAct: act, halted: trExecState(S.st) === "halted" } : null);
 }
 // 說明下一行(#rp-ho-note,同送上雲端回報那一格):整句原因;句子裡的「策略組合」做成文字鈕(同自動下單頁的原因行)
 function spPaintNote(note) {
@@ -256,7 +292,9 @@ function spPaintNote(note) {
   const text = note.text != null ? note.text : t(note.key, note.vars || undefined), word = t("po.nav"), at = note.text != null || note.key === "sp.unsaved" || note.ink ? -1 : text.toLowerCase().indexOf(word.toLowerCase());
   // fail 態:句子裡的「設定」做成連結,到自動下單 › 設定分頁(帳戶與金鑰在那裡)
   if (note.go === "set") { const w = t("tr.tab.set"), i = text.indexOf(w);
-    if (i >= 0) { const g = trEl("button", "btn-quiet", w); g.type = "button"; g.addEventListener("click", () => trOpen("set")); n.append(text.slice(0, i), g, text.slice(i + w.length)); return; } }
+    const g = trEl("button", "btn-quiet", w); g.type = "button"; g.addEventListener("click", () => trOpen("set"));
+    if (i >= 0) n.append(text.slice(0, i), g, text.slice(i + w.length)); else n.append(text, " ", g);
+    return; }
   // 團隊主機的拒收(讀不到存檔版本、版本衝突):句子講「重新載入後再改」,旁邊就要有〔重新載入〕(同儲存列與確認框,renderer/team.js teamErrBtn)。
   // 這裡沒有框可重開,不給〔強制放開〕(again = null)
   if (note.err && note.text != null && typeof teamErrBtn === "function") {
@@ -267,9 +305,23 @@ function spPaintNote(note) {
   const a = trEl("button", "btn-quiet", text.slice(at, at + word.length)); a.type = "button"; a.addEventListener("click", () => poOpen("cfg", true));
   n.append(text.slice(0, at), a, text.slice(at + word.length));
 }
+// 接在原因句後面的另一句(別的帳戶正在用這支下單)
+function spPaintOther(text) {
+  const n = $("rp-ho-note"); if (!n || !text) return;
+  n.append((n.hidden || LANG === "zh" ? "" : " ") + text); n.hidden = false;
+}
+// 放不下時先縮帳戶名(到 48),再縮策略名
+function spAcctFit() {
+  const x = document.querySelector("#rp-act .sp-acct"), n = $("rp-name"); if (!x || !n) return;
+  x.style.maxWidth = ""; if (x.parentElement.getBoundingClientRect().top >= n.getBoundingClientRect().bottom) return;   // 動作槽自己一列:縮了也幫不到策略名
+  const over = n.scrollWidth - n.clientWidth;
+  if (over > 0) x.style.maxWidth = Math.max(48, Math.floor(x.getBoundingClientRect().width - over)) + "px";
+}
+if (typeof ResizeObserver === "function" && typeof document !== "undefined" && document.getElementById("rp-act")) new ResizeObserver(spAcctFit).observe(document.getElementById("rp-act").parentElement);
 function spPaintSaved(on) { const n = $("rp-saved"); if (!n) return; n.hidden = !on; n.textContent = on ? t("tr.saved") : ""; }
 // 狀態詞／記號／主鈕。主鈕節點沿用(keep):確認框、連接框關掉要把焦點還給它
 function spPaintAct(act, v, keep) {
+  if (v.acctName) { const a = trEl("span", "rp-status sp-acct", v.acctName); a.title = v.acctName; act.appendChild(a); }
   if (v.word) {
     const w = trEl("span", "rp-status", t(v.word));
     // 原因句:title 給滑鼠、aria-describedby 給讀屏(同一句),可聚焦才鍵盤看得到;不另在說明行放一句(canon strategy-report › 狀態詞)
@@ -280,9 +332,15 @@ function spPaintAct(act, v, keep) {
   if (!v.btn) return;
   const b = keep || trEl("button", "");
   if (!keep) { b.type = "button"; b.id = "rp-go"; b.addEventListener("click", () => spGo(b)); }
-  b.className = v.btn.kind === "out" ? "btn-out" : "btn-fill"; b.textContent = t(v.btn.key); b.disabled = !!v.btn.off;
+  b.className = v.btn.kind === "link" ? "btn-quiet hit44sq sp-idle" : v.btn.kind === "out" ? "btn-out" : "btn-fill"; b.textContent = t(v.btn.key); b.disabled = !!v.btn.off;
   b.dataset.act = v.btn.act || ""; b.dataset.name = v.name;
   act.appendChild(b);
+}
+// 〔啟動下單〕／〔確認帳戶〕:頁頭講的是哪個帳戶就動哪個(spView);整台的照舊走 trGoClick。回 "start" = 開了啟動框那一條
+function spStart(v, b) {
+  if (!v.acctAct) return trGoClick(b);
+  trAcctAct(v.acct, v.acctAct, b);
+  return v.acctAct;
 }
 // 按主鈕:按下去那一刻再判一次(輪詢可能剛換了態),照新的那一態做
 async function spGo(b) {
@@ -292,10 +350,11 @@ async function spGo(b) {
   if (act === "amt") return spAmt(S, v, b);
   if (act === "pick") return trZGo("pick", b);   // 鎖住:不開金額框,到選擇策略框,原因在那一列(同 poAdd)
   if (act === "cx") return spCxOpen(S, b, v.name);
-  if (act === "go") { if (trGoClick(b) === "start") trackFeature("sp_start_opened"); return; }
+  if (act === "go") { if (spStart(v, b) === "start") trackFeature("sp_start_opened"); return; }
   if (act === "route") return spRoute(S, b);
   if (act === "po") return poOpen("cfg", true);
-  if (act === "pres") return cxModalOpen(b, trVenueIds(trReport())[0]);   // 同 #tr-pres-continue
+  if (act === "tr") return trOpen();
+  if (act === "pres") return cxModalOpen(b, v.acct ? trAcctVenue(v.acct) : trVenueIds(trReport())[0]);   // 同 #tr-pres-continue
 }
 /* 〔自動下單〕／〔加到策略組合〕:開有輸入格的金額框(trCfOpen o.input)。清單先重讀(剛裝好的那支才找得到;鎖不鎖、標的與幣別都看它),
    讀完再判一次鎖。框腳「到策略組合」= 關框、把已填的金額帶成草稿(poAdd);台股沒有這顆 */
@@ -307,6 +366,7 @@ async function spAmt(S, v, b) {
   if (now.st !== "add") return;
   // 多帳戶:不開金額框,帶去策略組合(那裡一次一個帳戶、頁首寫著帳戶名),同網頁 spAmtBox 的 pfMulti 那條;策略頁不知道要存哪個帳戶
   if (trMulti(trReport())) return spToPo(S, v.name, null);
+  trSigAsk(S, [v.name]);
   const name = v.name, tw = v.market === "tw", base = trBase() || {}, x = TR.list.find((y) => y.name === name) || {}, cloud = S.env === "cloud", head0 = spHeadSig(now);
   trCfOpen({ stored: base, opener: b, from: "sp", track: tw ? "po_add_saved" : "sp_amt_saved", oosFail: spOosFail(cloud ? RPC : RP, name),
     input: { name, initial: Number(base[name]) > 0 ? trFmt(Number(base[name])) : "", kind: trRowTxfNew(name) ? "lots" : "amount", oneLeg: !tw && !x.portfolio, tw, addStart: !!now.addStart },
@@ -314,7 +374,7 @@ async function spAmt(S, v, b) {
   if (TR_CF.cur && TR_CF.cur.ctx === delCtx && !$("del-scrim").hidden) trackFeature(tw ? "po_add" : "sp_auto_open");
 }
 // 頁首動作槽「看起來是哪一態」:存完跟存前一樣才需要另外講「已儲存」
-function spHeadSig(v) { return v ? JSON.stringify([v.st, v.word, v.btn && v.btn.key, v.mark, v.paper]) : ""; }
+function spHeadSig(v) { return v ? JSON.stringify([v.st, v.word, v.btn && v.btn.key, v.mark, v.paper, v.acctName]) : ""; }
 /* 存完當場重畫頁首(暫停中變〔啟動下單〕、在跑換記號),重畫後的狀態本身就是回饋;頁首什麼都沒變(例如在跑時只改金額)才講「已儲存」4 秒
    (spec p3-0160 §4b;電腦版沒有 toast 元件。設計師裁定:接在說明句後面自成一段 role=status、--ink-2,不蓋掉說明句,收起不做動畫) */
 function spSavedPaint(S, name, head0) {
@@ -491,7 +551,7 @@ function spCxCheck() {
   if (w) {
     const r = trReport();
     if (!spCxOn(S, now)) S.spCx = null;
-    else if (r && trHasAccount(r)) { S.spCx = null; if (trUnrouted(r).length === 0 && trCfPaperOnly() && !trCfFiring(S.st, S.pending)) S.spGo = { name: w.name, at: now }; }
+    else if (r && trHasAccount(r)) { S.spCx = null; if (trUnrouted(r).length === 0 && trCfPaperOnly() && !trPoFires()) S.spGo = { name: w.name, at: now }; }
   }
   spGoCheck(S);
 }
@@ -507,11 +567,11 @@ function spGoCheck(S) {
   if (v.st === "running") { drop(); return; }
   // 暫停中(HALT)不自動開:暫停是用戶自己的決定,不替他再問一次要不要恢復;〔啟動下單〕就在原位(設計稽核 sp-autotrade §4-2,Wei 照建議)。
   // 首綁不會觸發 HALT(runtime 只有換綁才 trip_halt),正常的模擬首綁照開
-  if (trWith(S, () => trExecState(S.st)) === "halted") { drop(); return; }
+  if (v.acct ? v.halted : trWith(S, () => trExecState(S.st)) === "halted") { drop(); return; }
   if (v.st !== "start" || !v.btn || v.btn.off || v.btn.key !== "tr.start") return;
   drop();
   // 從金額框接著開的另記 sp_start_chained;sp_start_opened 只記按頁首鈕開的(spec add-then-start-0160 埋點)
-  if (trWith(S, () => trGoClick($("rp-go"))) === "start") trackFeature(g.chain ? "sp_start_chained" : "sp_start_opened");
+  if (trWith(S, () => spStart(v, $("rp-go"))) === "start") trackFeature(g.chain ? "sp_start_chained" : "sp_start_opened");
 }
 /* 按「加到策略組合」:只建草稿(同選擇策略框按確定,psApply)——這支勾進表、金額空著、游標在金額格,**不送任何指令寫設定**;
    不存就離開 = 組合沒變。唯一副作用:這支沒有最新那一根的預覽就請機器背景重算(stats_refresh,F2;同碼不定版),儲存框要它換算股數。
@@ -537,17 +597,21 @@ async function poAdd(S, name, inPo) {
   let locked = false;
   if (!inPo) trWith(S, () => {
     if (trPickOff()) return;
-    const r = trReport() || {}, names = trNames();
-    const row = trPickRows(S.list, names, r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
-    if (!row || row.locked) { locked = true; return; }
-    const sel = new Set(names); sel.add(name);
-    S.picked = trSetEq(sel, trNamesOf(null)) ? null : sel;
+    const r = trReport() || {}, id = trPoAcct(r);
+    // 草稿是加進策略組合那個帳戶的表:多帳戶時整機的設定只列得到原本那個帳戶的,少列的會被當成要移出
+    const cur = () => { const names = trNames(), v = trReport() || {};
+      return { names, base: trNamesOf(null), row: trPickRows(S.list, names, v.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name) }; };
+    const c = id ? trLensRun({ id }, cur, cur) : cur();
+    if (!c.row || c.row.locked) { locked = true; return; }
+    const sel = new Set(c.names); sel.add(name);
+    S.picked = trSetEq(sel, c.base) ? null : sel;
     if (S.save === "saved") { clearTimeout(S.saveTimer); S.save = null; }
     (S.a1 = S.a1 || new Set()).add(name);   // 存成功時記 po_add_saved
     if (S.raw && S.edits[name] == null) S.raw[name] = "";   // 金額空著(§1-2):等用戶填,存成 0 也照框走
     if (S.flash) S.flash[name] = Date.now();
     const pv = trPvOf(r, name);
     if (trPvHost(r) && !(pv && pv.latest)) trPvRequest(S, name);
+    trSigAsk(S, [name]);
   });
   await poOpen("cfg");
   if (TR !== S || S.view !== "po") return;
@@ -569,11 +633,13 @@ async function poPick(amt) {
 function poSetTab(tab, focus) {
   if (PO_TABS.indexOf(tab) < 0) return;
   TR.poTab = tab; TR.sig.cfg = null; TR.sig.opt = null;
+  if (tab === "cfg") trSigAsk(TR, trNames());
   if (typeof ctMenuClose === "function") ctMenuClose(false);
   poPaint();
   if (focus) $("po-tab-" + tab).focus();
 }
 function poWire() {
+  $("po-idle").addEventListener("click", () => trOpen());
   $("po-tabs").addEventListener("click", (e) => { const b = e.target.closest(".main-tab"); if (b) poSetTab(b.dataset.tab); });
   $("po-tabs").addEventListener("keydown", (e) => {
     const i = PO_TABS.indexOf(TR.poTab), j = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? PO_TABS.length - 1 : -1;
@@ -588,8 +654,10 @@ function poWire() {
 // trade.js trPaint 在 TR.view === "po" 時叫:分頁列等報告到了才出(載入態沒有分頁可看);兩個分頁各自畫
 function poPaint() {
   if (!PO.wired) { PO.wired = true; poWire(); }
-  // 頁首常駐「自動下單中・模擬／真錢」:存金額會送單的時候(同存金額框的判準 trCfFiring;spec F4)。只綁模擬才寫模擬(trCfPaperOnly,同策略頁頭的記號)
-  const lv = $("po-live"), fire = trCfFiring(TR.st, trPendHere(trReport())) && trHasAccount(trReport());
+  // 頁首常駐「自動下單中・模擬／真錢」:看的那個帳戶存金額會送單的時候(trPoFires,同存金額框的判準;spec F4)。只綁模擬才寫模擬(trCfPaperOnly,同策略頁頭的記號)
+  // 帳戶表寫「沒有在下單」的帳戶照寫,不出記號,按了到自動下單頁。存金額框照舊看 trPoFires(存了照樣可能送單)
+  const lv = $("po-live"), pid = trPoAcctHere(), dead = !!pid && trAcctIdle(TR.st, trAcctList(trReport()).find((x) => x.id === pid)), fire = trPoFires() && !dead;
+  $("po-idle").hidden = !dead;
   lv.hidden = !fire;
   if (fire) { const paper = trCfPaperOnly(); lv.className = "mode " + (paper ? "paper" : "real"); lv.textContent = t("po.live", { mode: t(paper ? "tr.mode.paper" : "tr.mode.real") }); }
   if (!TR.poTab) TR.poTab = "cfg";

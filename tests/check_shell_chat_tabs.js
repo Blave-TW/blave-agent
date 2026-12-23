@@ -153,7 +153,7 @@ const ANY = [   // 任何回合(機器層級的鎖;busyOn() = csAnyTurn())
 const LOCAL = [   // 同名但不是回合狀態
   ["app.js", /function phasesPaint\(ol, rows, now, running\)|\[running, rows\.map|tm && running && r\.start|running && i === rows\.length - 1/, "phasesPaint 的參數"],
   ["portfolio.js", /running/, "跑回測的工作狀態(區域變數)"],
-  ["trade.js", /function trCtErrKey\(err, running\)|return running \? "ct\.errUpdate"|running = hs === "running"|acts && running \?|trLiveOrderErrs\([^\n]*running, orders|function trCloseTag\(old, now, running, held\)|return running && old > 0/, "下單程式在跑(參數／區域變數)"],
+  ["trade.js", /function trCtErrKey\(err, running\)|return running \? "ct\.errUpdate"|running = hs === "running"|acts && running \?|trLiveOrderErrs\([^\n]*running, orders|trBookRow\(le, running\)|function trCloseTag\(old, now, running, held\)|return running && old > 0/, "下單程式在跑(參數／區域變數)"],
 ];
 const hits = [];
 for (const f of fs.readdirSync(R).filter((n) => n.endsWith(".js") && n !== "strings.js").sort()) {

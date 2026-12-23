@@ -42,9 +42,9 @@ function hoFreeName(id, taken) {
   return null;
 }
 /* 策略頁頭的動作槽(spec strategy-page-autotrade §4):「狀態 → 鈕態」常數表,web 工作頁照同一張表做(cross-surface-parity 規則三)。
-   btn = 主鈕 { key, kind: 填色 fill／描邊 out, act, off: 真 disabled }:key "$base" = 看市場(加密、台指期「自動下單」,台股「加到策略組合」),
+   btn = 主鈕 { key, kind: 填色 fill／描邊 out／文字鈕 link, act, off: 真 disabled }:key "$base" = 看市場(加密、台指期「自動下單」,台股「加到策略組合」),
    "$go" = 自動下單頁 #tr-go 同一個鈕字(trGoView:啟動下單／確認帳戶…);word = 鈕旁 ≤6 字的狀態詞;tip = 狀態詞沒有補救動作、用戶會問為什麼時的原因句(掛在狀態詞上,canon strategy-report);note = 說明下一行的整句原因;
-   mark = 只放「自動下單中・模擬／真錢」記號。態的名字與 web 工作頁 workspace.html 的 SP_HEAD 同一份(tests/check_web_desktop_parity.js 逐態比對)。act:amt 開金額框、pick 到選擇策略框、cx 開連接框、go 走 trGoClick、route 〔儲存〕直送、po 到策略組合、pres 統一的〔繼續〕 */
+   mark = 只放「自動下單中・模擬／真錢」記號。態的名字與 web 工作頁 workspace.html 的 SP_HEAD 同一份(tests/check_web_desktop_parity.js 逐態比對)。act:amt 開金額框、pick 到選擇策略框、cx 開連接框、go 走 trGoClick、route 〔儲存〕直送、po 到策略組合、pres 統一的〔繼續〕、tr 到自動下單頁 */
 const SP_HEAD = {
   none: { btn: null },
   us: { btn: null, word: "tr.mkt.noAuto", tip: "sp.usWhy" },
@@ -64,15 +64,17 @@ const SP_HEAD = {
   running: { btn: null, mark: true },
   acct: { btn: { key: "tr.acct.btn", kind: "fill", act: "go" } },
   start: { btn: { key: "$go", kind: "fill", act: "go" }, note: "$go" },
+  toAuto: { btn: { key: "wc.goTrade", kind: "out", act: "tr" } },
+  noTrade: { btn: { key: "tr.s.notTrading", kind: "link", act: "tr" } },
 };
 /* §4 的優先序(同時命中取前者):沒回測／Type B → 美股／外匯 → 讀不到 → 金鑰被拒(fail)→ 鎖住 → 沒配(含統一開通中沒配)→ 統一開通中已配 → 連接中 → 讀帳失敗(fail)→
    沒接帳戶 → 有帳戶沒路由 → 綁的那家下不了 → 在跑 → 已連接・尚未啟動／暫停中。重綁後 halted＋路由空落「沒路由」(HALT 那列要路由齊);
    setup＋路由空落統一那列(〔繼續〕才是出口)。x 全是算好的值(portfolio.js spCtx),這裡不碰 DOM、不讀全域 */
 function spHead(x) {
-  const st = x.noBt || x.typeB ? "none" : x.market === "us" ? "us" : x.market === "fx" ? "fx" : x.unread ? "unread" : x.failKey ? "fail" : x.locked && !x.configured ? "locked"
+  const st = x.noBt || x.typeB ? "none" : x.market === "us" ? "us" : x.market === "fx" ? "fx" : x.unread ? "unread" : x.idle ? (x.dead ? "noTrade" : "unread") : x.failKey ? "fail" : x.locked && !x.configured ? "locked"
     : !x.configured ? "add" : x.setup ? (x.presContinue ? "setup" : "setupWait") : x.connecting ? "connecting" : x.failRead ? "fail"
     : !x.hasAcct ? (x.market === "tw" ? "twNoAcct" : "noAcct") : x.routeDirty ? (x.unsaved ? "unsaved" : "route")
-    : x.zvOff ? "off" : x.firing ? "running" : x.goKey === "tr.acct.btn" ? "acct" : "start";
+    : x.zvOff ? "off" : x.firing ? (x.dead ? "noTrade" : "running") : x.goKey === "tr.acct.btn" ? "acct" : x.toAuto ? "toAuto" : "start";
   const d = SP_HEAD[st], b = d.btn ? Object.assign({}, d.btn) : null;
   if (b && b.key === "$base") b.key = x.market === "tw" ? "po.add" : "sp.btn";
   if (b && b.key === "$go") b.key = x.goKey || "tr.start";
@@ -191,7 +193,7 @@ function hoPaint() {
   const had = act.contains(document.activeElement) ? document.activeElement.id : null, ho0 = $("rp-ho");
   const keep = { go: $("rp-go"), ho: ho0 && ho0.dataset.dir === dir ? ho0 : null };   // 換了視角(送上雲端 ↔ 拉回)就重建,不沿用另一個方向的節點
   act.hidden = !has || verHide; act.textContent = "";
-  if (typeof spPaintNote === "function") spPaintNote(act.hidden ? null : sv && sv.note);
+  if (typeof spPaintNote === "function") { spPaintNote(act.hidden ? null : sv && sv.note); if (!act.hidden && sv) spPaintOther(sv.other); }
   if (typeof spPaintSaved === "function") spPaintSaved(!act.hidden && !!(sv && sv.saved));
   // 搬家那一行最後畫:那一格的優先序是搬家 ＞ 主鈕原因句(spPaintNote 剛寫的)＞ 停機句
   if (act.hidden) { hoJobPaint(); if (had) $("rp-name").focus(); return; }
@@ -209,6 +211,7 @@ function hoPaint() {
     hoBusy();
   }
   hoJobPaint();
+  if (sv && sv.acctName) spAcctFit();
   if (had) { const n = $(had); if (n && act.contains(n) && !n.disabled) n.focus(); else $("rp-name").focus(); }
 }
 
