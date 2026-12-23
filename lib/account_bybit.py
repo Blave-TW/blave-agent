@@ -272,6 +272,12 @@ def linear_rows(env):
     return rows
 
 
+def _next_cursor(res):
+    """The next page's cursor as it will leave — requests rewrites %2D and %7E on the way out, and
+    the signature would cover another string (10004, taken for a rejected key). "" = none."""
+    return quote(unquote(res.get("nextPageCursor") or ""), safe="")
+
+
 def all_pages(fetch, params, limit, key):
     """Every row of a v5 cursor list, or an exception — never a part. fetch(params) → the
     reply's `result`; key(row) = the row's identity, the later page's row kept. Bybit answers
@@ -287,9 +293,7 @@ def all_pages(fetch, params, limit, key):
         page = {key(r): r for r in res.get("list") or []}
         new = page.keys() - rows.keys()
         rows.update(page)
-        # requests rewrites %2D or %7E on the way out: sent as it will leave, or the signature
-        # covers another string (10004, taken for a rejected key)
-        cursor = quote(unquote(res.get("nextPageCursor") or ""), safe="")
+        cursor = _next_cursor(res)
         if not cursor or not new:
             return list(rows.values())
         if cursor in sent:
@@ -400,7 +404,7 @@ def _flow_pages(env, path, params):
         for r in rows:
             yield r
         seen += len(rows)
-        cursor = res.get("nextPageCursor") or ""
+        cursor = _next_cursor(res)
         if not cursor or not rows or seen > 5000:
             return
 
