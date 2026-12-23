@@ -3303,16 +3303,13 @@ msgid "tr.ov.evExpClose"
 msgstr "Close not carried out"
 
 msgid "tr.ov.evExpCloseNote"
-msgstr "Positions may still be open, and this did not pause trading."
-
-msgid "tr.ov.evExpCloseDo"
-msgstr "If you still want to close them, press “Pause and Close Positions” again in Auto Trading, or use your exchange or broker app if you don’t see it."
+msgstr "Positions may still be open, and trading isn't paused. Press “Pause and Close Positions” again, or use your exchange or broker app."
 
 msgid "tr.ov.evExpUnbindNote"
-msgstr "Positions may still be open, the account is still connected, and this did not pause trading."
+msgstr "Positions may still be open, and trading isn't paused. In Settings, press Disconnect again and choose “Close and disconnect”."
 
-msgid "tr.ov.evExpUnbindDo"
-msgstr "If you still want to close them, go to Settings in Auto Trading, press Disconnect, then choose “Close and disconnect”."
+msgid "tr.ov.evExpUnbindPausedNote"
+msgstr "Positions may still be open. In Settings, press Disconnect again and choose “Close and disconnect”."
 
 msgid "tr.ov.evExpPausedNote"
 msgstr "Positions may still be open, but trading is paused, so Blave won’t close them. Close them in your exchange or broker app."

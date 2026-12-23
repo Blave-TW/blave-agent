@@ -10013,13 +10013,13 @@ function trExpired(d) {
   const close = cmds.find((c) => c === "close_all" || c === "close_then_unbind") || null;
   return { close, what: cmds.filter((c) => c !== close).map((c) => (typeof c === "string" && Object.prototype.hasOwnProperty.call(TR_EXP_CMD, c) ? t(TR_EXP_CMD[c]) : null)).filter((x, i, a) => x && a.indexOf(x) === i) };
 }
-// 平倉過期那列的說明:暫停中按不到〔暫停並關閉部位〕,改請用戶到交易所或券商平
+// 平倉過期那列的說明:看現在有沒有暫停,一種一句(暫停中按不到〔暫停並關閉部位〕,改請用戶到交易所或券商平);原因在標題的提示
 function trExpiredNote(d, x, r, what) {
   if (!x.close) return what ? t("tr.ov.evExpOpNote", { what }) : t("tr.ov.evExpOpNoteBare");
   const raw = (TR.st && TR.st.whole && TR.st.whole.report) || r || {}, a = typeof d.account === "string" && d.account ? trAcctList(raw).find((y) => y.id === d.account) : null;
   const paused = !!(raw.halt && raw.halt.halted) || !!(a && a.halt && a.halt.halted);
-  const parts = ["tr.ov.evExpWhy"].concat(x.close === "close_then_unbind" ? ["tr.ov.evExpUnbindNote", "tr.ov.evExpUnbindDo"] : paused ? ["tr.ov.evExpPausedNote"] : ["tr.ov.evExpCloseNote", "tr.ov.evExpCloseDo"]).map((k) => t(k));
-  return parts.concat(what ? [t("tr.ov.evExpAlso", { what })] : []).join(LANG === "zh" ? "" : " ");
+  const note = t(x.close === "close_then_unbind" ? (paused ? "tr.ov.evExpUnbindPausedNote" : "tr.ov.evExpUnbindNote") : paused ? "tr.ov.evExpPausedNote" : "tr.ov.evExpCloseNote");
+  return [note].concat(what ? [t("tr.ov.evExpAlso", { what })] : []).join(LANG === "zh" ? "" : " ");
 }
 function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒做成那幾列用
   const v = { venue: trVenueLabel(String(d.venue || ""), true), minutes: d.minutes };
@@ -10177,7 +10177,7 @@ function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒
     return d.stage === "expired" ? out(t("tr.ov.evCertExpired"), t("tr.ov.evCertExpiredNote")) : out(t("tr.ov.evCertSoon"), trEvNote("tr.ov.evCertSoonNote", { date: trTwDay(d.not_after) }));
   if (type === "command_expired") {
     const x = trExpired(d), what = x.what.join(LANG === "zh" ? "、" : ", ");
-    return out(t(x.close ? "tr.ov.evExpClose" : "tr.ov.evExpOp"), trExpiredNote(d, x, trReport(), what));
+    return out(t(x.close ? "tr.ov.evExpClose" : "tr.ov.evExpOp"), trExpiredNote(d, x, trReport(), what), x.close ? t("tr.ov.evExpWhy") : null);
   }
   // 有錢從 Hyperliquid 帳戶存進金庫(§9.2):讀不到金額(機器帶 null)只留後句;金庫地址放提示,用戶靠它認是不是自己存的
   if (type === "hl_vault_deposit") {

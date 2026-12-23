@@ -102,12 +102,12 @@ function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + 
     L(["sinopac", "capital"], { exchange: "capital" }, "tw_entry_hold") === "capital" && L(two, { exchange: "sinopac" }, "close_unconfirmed") === "sinopac" && L(two, { exchange: "sinopac" }, "tw_entry_hold") === ""
     && L(two, { exchange: "*" }, "order_error") === "" && L(two, {}, "halt") === "" && L(["sinopac__a2"], { exchange: "sinopac" }, "order_error") === "", ""); }
 // ③ 叫人按「暫停並關閉部位」的條件(停住時沒有那顆鈕;等開盤那則推播說的是不要再按):
-//   沒停的那則可以叫他按,但同一則一定要有「沒有這顆鈕就去交易所或券商平」;停著的那則一個字都不提那顆鈕,直接請他去平。
+//   沒停的那則可以叫他按,但同一則一定要有「或到交易所或券商平」;停著的那則一個字都不提那顆鈕,直接請他去平。
 //   列上的「這些也沒有執行:…」只列名字、不加引號,不算叫人按
-{ const OUT = { zh: "沒有這顆鈕就到交易所或券商 app 平掉", en: "or use your exchange or broker app if you don’t see it" }, APP = { zh: "到交易所或券商 app 平掉", en: "in your exchange or broker app" };
+{ const OUT = { zh: "，或到交易所或券商 app 平掉", en: ", or use your exchange or broker app" }, APP = { zh: "到交易所或券商 app 平掉", en: "in your exchange or broker app" };
   const expRow = (D, lang, rep, d) => new Function("DICT", "LANG", "TR", "d", "const t = (k, v) => { let s = DICT[LANG][k]; if (s === undefined) throw new Error('沒有這個字串 ' + k); for (const [a, b] of Object.entries(v || {})) s = s.split('{' + a + '}').join(String(b)); return s; };\n"
     + "const type = 'command_expired', out = (h, n) => h + ' — ' + n, trReport = () => TR.st.report, trAcctList = (r) => r.trade_accounts || [];\n"
-    + cutC("const TR_EXP_CMD", "function trExpired(") + cutF("trExpired") + cutF("trExpiredNote") + cutC('  if (type === "command_expired") {', "  // 有錢從 Hyperliquid"))(D, lang, { st: { report: rep } }, d);
+    + cutC("const TR_EXP_CMD", "function trExpired(") + cutF("trExpired") + cutF("trExpiredNote") + cutC('  if (type === "command_expired") {\n', "  // 有錢從 Hyperliquid"))(D, lang, { st: { report: rep } }, d);
   const RUN = { halt: { halted: false }, trade_accounts: [{ id: "okx" }, { id: "okx__a2", halt: { halted: true } }] }, ALL = { ...RUN, halt: { halted: true } };
   // 回違反的那幾則:ask = 叫人按卻沒有出口;paused = 停著的那則提到那顆鈕、或沒請他去平
   const broken = (D) => { const ask = [], paused = [];
@@ -119,12 +119,12 @@ function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + 
       } }
     return { ask, paused }; };
   const now = broken(DICT);
-  t("事件字串叫人按「暫停並關閉部位」時,同一則一定有沒有這顆鈕的出口", !now.ask.length, now.ask.join(" | "));
+  t("事件字串叫人按「暫停並關閉部位」時,同一則一定有到交易所或券商平的出口", !now.ask.length, now.ask.join(" | "));
   t("停著的那則一個字都不提那顆鈕,請他去交易所或券商平", !now.paused.length, now.paused.join(" | "));
   // 反例:改壞字串、走同一條路,對應的那一半要抓得到
   const swap = (lang, k, f) => broken({ ...DICT, [lang]: { ...DICT[lang], [k]: f(DICT[lang][k] || "") } });
-  for (const [lang, cut, tell] of [["zh", "，沒有這顆鈕就到交易所或券商 app 平掉", "還要平倉，就再按一次「暫停並關閉部位」。"], ["en", ", or use your exchange or broker app if you don’t see it", "Press “Pause and Close Positions” again."]]) {
-    const a = swap(lang, "tr.ov.evExpCloseDo", (s) => s.replace(cut, "")), b = swap(lang, "tr.ov.evExpPausedNote", (s) => s + DICT[lang]["tr.ov.evExpCloseDo"]), c = swap(lang, "tr.ov.evExpPausedNote", (s) => s + DICT[lang]["tr.stopFlat"]), d = swap(lang, "tr.ov.evAnyOther", () => tell);
+  for (const [lang, cut, tell] of [["zh", OUT.zh, "還要平倉，就再按一次「暫停並關閉部位」。"], ["en", OUT.en, "Press “Pause and Close Positions” again."]]) {
+    const a = swap(lang, "tr.ov.evExpCloseNote", (s) => s.replace(cut, "")), b = swap(lang, "tr.ov.evExpPausedNote", (s) => s + DICT[lang]["tr.ov.evExpCloseNote"]), c = swap(lang, "tr.ov.evExpPausedNote", (s) => s + DICT[lang]["tr.stopFlat"]), d = swap(lang, "tr.ov.evAnyOther", () => tell);
     t("反例 " + lang + ":拿掉出口 → 第一半紅", a.ask.length > 0 && !a.paused.length, JSON.stringify(a));
     t("反例 " + lang + ":停著的那則叫他再按,就算帶出口 → 第二半紅", b.paused.length > 0 && !b.ask.length, JSON.stringify(b));
     t("反例 " + lang + ":停著的那則只提到鈕名 → 第二半紅", c.paused.length > 0, JSON.stringify(c));
