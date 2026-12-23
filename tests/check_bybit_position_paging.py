@@ -5,6 +5,8 @@ moves positions; the real account_bybit, order_bybit, venue_wiring, portfolio an
 
 Run: cd blave-agent && .venv/bin/python tests/check_bybit_position_paging.py
 """
+import hashlib
+import hmac
 import importlib.util
 import json
 import logging
@@ -52,6 +54,12 @@ def check(cond, msg):
 ENV = {"BYBIT_API_KEY": "k", "BYBIT_SECRET_KEY": "s"}
 POS, ORDERS, PAGES = {}, {}, []
 PAGE2 = [None]      # what the second page answers instead, when set
+# The page after the last row. Recorded replies carry a cursor beside a single row; what the next page answers is not
+# documented, so each of these has to read as "that was all" (rows again?, cursor: None / the same / another; list).
+TAILS = {"no cursor at all": None, "empty, no cursor": (False, None), "empty, the same cursor": (False, "same"),
+         "list null": "null", "result empty": "bare", "the rows again, the same cursor": (True, "same"),
+         "the rows again, no cursor": (True, None), "the rows again, another cursor": (True, "other")}
+TAIL = [None]
 
 
 class Resp:
@@ -67,23 +75,50 @@ class Resp:
             raise requests.exceptions.HTTPError(f"HTTP {self.status_code}", response=self)
 
 
+
+def sent_query(url, headers):
+    """The query as requests puts it on the wire — None when that is not what was signed."""
+    q = urlparse(requests.Request("GET", url).prepare().url).query
+    want = hmac.new(b"s", (headers["X-BAPI-TIMESTAMP"] + "k" + headers["X-BAPI-RECV-WINDOW"] + q).encode(),
+                    hashlib.sha256).hexdigest()
+    return {k: v[0] for k, v in parse_qs(q).items()} if headers["X-BAPI-SIGN"] == want else None
+
+
+def cursor_of(at):
+    return f"p%2D{at}%7Ex%3A1"   # requests sends %2D and %7E decoded
+
+
 def bybit(method, url, headers=None, data=None, timeout=None):
     assert (headers or {}).get("referer") == "Ue001036", "broker attribution missing"
     u = urlparse(url)
-    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    q = {}
+    if method == "GET":
+        q = sent_query(url, headers)
+        if q is None:
+            return Resp(code=10004)
     if u.path == "/v5/position/list":
         rows = [(q["symbol"], POS.get(q["symbol"], 0))] if "symbol" in q else [x for x in POS.items() if x[1]]
-        size, at = int(q.get("limit", 20)), int(q.get("cursor", 0))
+        size, at = int(q.get("limit", 20)), int(q["cursor"][2:].split("~")[0]) if "cursor" in q else 0
         assert 1 <= size <= 200, "limit outside Bybit's 1-200"
+        tail = TAILS[TAIL[0]]
         if "symbol" not in q:
             PAGES.append(at)
             if at and PAGE2[0] is not None:
                 if isinstance(PAGE2[0], Exception):
                     raise PAGE2[0]
                 return PAGE2[0]
-        return Resp({"list": [{"symbol": s, "size": str(n), "side": "Buy" if n else "", "markPrice": "100",
-                               "positionIdx": 0} for s, n in rows[at:at + size]],
-                     "nextPageCursor": str(at + size) if at + size < len(rows) else ""})
+        again = None
+        if at >= len(rows) and rows:
+            if tail in ("null", "bare"):
+                return Resp({"list": None, "nextPageCursor": ""} if tail == "null" else {})
+            if not tail[0]:
+                return Resp({"list": [], "nextPageCursor": cursor_of(at) if tail[1] else ""})
+            again, at = at, (len(rows) - 1) // size * size
+        page = [{"symbol": s, "size": str(n), "side": "Buy" if n else "", "markPrice": "100", "positionIdx": 0}
+                for s, n in rows[at:at + size]]
+        more = page and (at + size < len(rows) or tail is not None)
+        nxt = at + size if again is None else {None: 0, "same": again, "other": again + 1}[tail[1]]
+        return Resp({"list": page, "nextPageCursor": cursor_of(nxt) if more and nxt else ""})
     if u.path == "/v5/order/create":
         b = json.loads(data)
         POS[b["symbol"]] = POS.get(b["symbol"], 0) + float(b["qty"]) * (1 if b["side"] == "Buy" else -1)
@@ -125,23 +160,59 @@ def read():
 
 
 # ── every row ────────────────────────────────────────────────────────────────
-for n, pages in ((0, 1), (20, 1), (21, 1), (200, 1), (201, 2), (405, 3)):
-    hold(n)
+for TAIL[0] in TAILS:
+    for n in (0, 1, 20, 21, 200, 201, 405):
+        hold(n)
+        got = read()
+        if TAIL[0] == "result empty" and n == 200:
+            check(isinstance(got, Exception), "then result empty after a full page: more may be due — raises")
+            continue
+        want = max(1, -(-n // 200)) + (TAIL[0] != "no cursor at all" and n > 0)
+        check(isinstance(got, list) and {p["symbol"] for p in got} == set(POS) and len(got) == n and len(PAGES) == want,
+              f"then {TAIL[0]}: {n} positions, each read once, {want} request(s) "
+              f"({got if isinstance(got, Exception) else len(got)}, {PAGES})")
+    hold(1)
+    POS["C001USDT"] = 0.7
+    try:
+        got = venue_wiring.auto_get_positions()
+    except Exception as e:
+        got = e
+    check(got == {"C001USDT": {"side": "long", "size": 70.0}}, f"then {TAIL[0]}: one position of 70 USD reads as 70 ({got})")
+TAIL[0] = "empty, no cursor"
+
+# ── no position: [] and null are flat; a reply without a list is not ─────────
+hold(0)
+real = requests.request
+for name, result, flat in (("[]", {"list": []}, True), ("null", {"list": None}, True), ("no list", {}, False)):
+    requests.request = lambda *a, _r=result, **k: Resp(_r)
     got = read()
-    check(isinstance(got, list) and {p["symbol"] for p in got} == set(POS) and len(got) == n and len(PAGES) == pages,
-          f"{n} positions: all read in {pages} page(s) ({got if isinstance(got, Exception) else len(got)}, {PAGES})")
+    check(got == [] if flat else isinstance(got, Exception) and ab.classify(got) == venue_errors.TRANSIENT,
+          f"no position, list {name}: {'flat' if flat else 'a failed read'} ({got!r})")
+requests.request = real
+
+
+def raw(sym, size):
+    return {"symbol": sym, "size": str(size), "side": "Buy", "markPrice": "100", "positionIdx": 0}
+
+
+hold(201)
+PAGE2[0] = Resp({"list": [raw("C200USDT", 6), raw("C201USDT", 5)], "nextPageCursor": ""})
+got = {p["symbol"]: p["size"] for p in read()}
+check(len(got) == 201 and got["C200USDT"] == 6, f"a row on two pages: once, the later page's ({len(got)}, {got['C200USDT']})")
 
 # ── a later page that fails: the read fails, never a part of it ──────────────
-hold(201)
-for name, answer in (("rate limited (10006)", Resp(code=10006)), ("HTTP 502", Resp(status=502)),
-                     ("read timeout", requests.exceptions.ReadTimeout("slow")), ("no list in it", Resp({})),
-                     ("the same cursor again", Resp({"list": [], "nextPageCursor": "200"}))):
-    PAGE2[0] = answer
-    PAGES.clear()
-    got = read()
-    check(isinstance(got, Exception) and not isinstance(got, AssertionError) and len(PAGES) < 5
-          and ab.classify(got) == venue_errors.TRANSIENT,
-          f"page 2 {name}: raises, a transient read failure ({type(got).__name__}, {len(PAGES)} pages)")
+for n in (1, 201):
+    hold(n)
+    for name, answer in (("rate limited (10006)", Resp(code=10006)), ("HTTP 502", Resp(status=502)),
+                         ("read timeout", requests.exceptions.ReadTimeout("slow")),
+                         ("new rows, the same cursor", Resp({"list": [raw("NEWUSDT", 1)], "nextPageCursor": cursor_of(200)}))):
+        PAGE2[0] = answer
+        PAGES.clear()
+        got = read()
+        check(isinstance(got, Exception) and not isinstance(got, AssertionError) and len(PAGES) == 2
+              and ab.classify(got) == venue_errors.TRANSIENT,
+              f"{n} positions, page 2 {name}: raises, a transient read failure ({type(got).__name__}, {len(PAGES)} pages)")
+PAGE2[0] = Resp(code=10006)
 
 # ── the close-all ────────────────────────────────────────────────────────────
 json.dump({"amounts": {}, "exchanges": {}}, open("manager/portfolio_config.json", "w"))

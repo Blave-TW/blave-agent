@@ -26,6 +26,7 @@ import json
 import math
 import os
 import time
+from urllib.parse import quote, unquote
 
 import requests
 
@@ -271,24 +272,30 @@ def linear_rows(env):
     return rows
 
 
-def _position_pages(env):
-    """Every USDT-perp row of the account, the user's own included. Bybit answers 20 a page
-    unless asked (limit 1–200). All pages or an exception, never a part: a row left out reads
-    as flat — a close-all skips it and zeroes its book, an entry buys it twice."""
-    rows, cursor, seen = [], "", set()
+def all_pages(fetch, params, limit, key):
+    """Every row of a v5 cursor list, or an exception — never a part. fetch(params) → the
+    reply's `result`; key(row) = the row's identity, the later page's row kept. Bybit answers
+    20 rows a page unless asked. A cursor does not mean there is more — recorded replies carry
+    one beside a single row — and what the page after the last answers is not documented: a
+    page with no new row is the end, whatever its cursor. Never stop at a page shorter than
+    `limit` instead: nothing says Bybit fills them."""
+    rows, sent, params = {}, set(), dict(params, limit=limit)
     while True:
-        res = _request(env, "GET", "/v5/position/list",
-                       {"category": "linear", "settleCoin": "USDT", "limit": 200,
-                        **({"cursor": cursor} if cursor else {})})
-        if not isinstance(res.get("list"), list):
-            raise requests.exceptions.ConnectionError("bybit position/list: a page without a list")
-        rows += res["list"]
-        cursor = res.get("nextPageCursor") or ""
-        if not cursor:
-            return rows
-        if cursor in seen:
-            raise requests.exceptions.ConnectionError("bybit position/list: the same page cursor twice")
-        seen.add(cursor)
+        res = fetch(params)
+        if "list" not in res and len(rows) % limit == 0:  # nothing read yet, or more was due
+            raise requests.exceptions.ConnectionError("bybit: a page without a list")
+        page = {key(r): r for r in res.get("list") or []}
+        new = page.keys() - rows.keys()
+        rows.update(page)
+        # requests rewrites %2D or %7E on the way out: sent as it will leave, or the signature
+        # covers another string (10004, taken for a rejected key)
+        cursor = quote(unquote(res.get("nextPageCursor") or ""), safe="")
+        if not cursor or not new:
+            return list(rows.values())
+        if cursor in sent:
+            raise requests.exceptions.ConnectionError("bybit: new rows under a cursor already followed")
+        sent.add(cursor)
+        params["cursor"] = cursor
 
 
 def get_positions(env: dict) -> list:
@@ -297,7 +304,11 @@ def get_positions(env: dict) -> list:
     unrealized_pnl / margin (positionIM, initial margin; "" on a portfolio-
     margin account → None) / leverage, each float or None
     (account_TEMPLATE.get_positions)."""
-    rows = _position_pages(env)
+    # the user's own rows count towards a page too; one left out reads as flat — a close-all
+    # skips it and zeroes its book, an entry buys it twice
+    rows = all_pages(lambda q: _request(env, "GET", "/v5/position/list", q),
+                     {"category": "linear", "settleCoin": "USDT"}, 200,
+                     lambda r: (r.get("symbol"), r.get("positionIdx")))
     positions = []
     linear = None
     for p in rows:
