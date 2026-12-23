@@ -91,7 +91,7 @@ When the user asks about leverage or target volatility:
 
 ## portfolio_config.json — Exchange Routing
 
-`manager.py` writes `weights` and `leverage`. The `"exchanges"` dict is the venue binding — the user's own hands (AGENTS.md › Deployment redline): it is written when the user binds a venue and saves 下單設定 on the 自動下單 page, never by you, even when asked; to move a strategy to another exchange, walk the user through `references/portfolio-steps.md`. What it looks like, for reading only:
+`manager.py` writes `weights` and `leverage`. The `"exchanges"` dict is the venue binding — the user's own hands (AGENTS.md › Deployment redline): it is written when the user binds a venue and saves 下單設定 on the 自動下單 page, never by you, even when asked (one repair: a `BAD_ROUTE` refusal, below); to move a strategy to another exchange, walk the user through `references/portfolio-steps.md`. What it looks like, for reading only:
 
 ```json
 {
@@ -104,7 +104,8 @@ When the user asks about leverage or target volatility:
 
 - Exchange routing is **not** in the strategy file — strategy files have no `EXCHANGE` field.
 - Strategies missing from `"exchanges"` are silently skipped by the reconciler.
-- A label naming an exchange with no key pair in `.env` is stale (a rebind that could not clear it). 啟動下單 is refused `NEEDS_ROUTING`, and `lib/venue_wiring.route_gate` refuses every new entry on it — in `order_errors`, told to the user like any refused order — while closes still go out on the bound exchange; a flip therefore closes and stays flat. The user saves 下單設定 once and both lift. Do not edit the label.
+- A label naming an exchange with no key pair in `.env` is stale (a rebind that could not clear it). 啟動下單 is refused `NEEDS_ROUTING`, and `lib/venue_wiring.route_gate` refuses every new entry on it — in `order_errors`, told to the user like any refused order — while closes still go out on the bound exchange; a flip therefore closes and stays flat. Not on a Taiwan broker (President, Capital, SinoPac): with a stale label its closes cannot be sent either (`no officially-supported venue bound`). The user saves 下單設定 once and both lift. Do not edit the label.
+- `BAD_ROUTE` (啟動下單 or a save refused; the page says to ask you to fix it): a value in `portfolio_config.json` › `"exchanges"` is not a string (a list, dict, number or boolean), and a save is refused too until it is gone. The one edit of `"exchanges"` you may make: delete the entries whose value is not a string and not null. Never write a venue id there, change or delete a string value, or touch `manager/amounts.ui.json` or `amounts`. Then tell the user which strategies they were and which exchange is connected now — the save sends them there — and to check the amounts in 策略組合, save once and press 啟動下單 themselves. No such entry in the file: change nothing; the user saves once.
 - The same strategy is pointed at a different exchange by the user rebinding it on the page — never by editing this file.
 - Valid values: any string the `place_order()` implementation in `reconciler.py` recognises (e.g. `"okx"`, `"taifex"`).
 

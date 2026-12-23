@@ -103,6 +103,8 @@ def start_until_on(w):
         r = w.start()
         if isinstance(r, str) and r.startswith("resumed"):
             break
+    if w.cl._local_mode():
+        w.sup["running"] = True   # the desktop's own daemon keeps it running, not the supervisor
     return w.check(isinstance(r, str) and r.startswith("resumed"), f"started ({r})")
 
 
@@ -162,7 +164,7 @@ def _start_refused(w, how, local):
     mirror = json.load(open("manager/amounts.ui.json"))
     w.eq(mirror["exchanges"], {"a1": "paper"}, "…and the route the reconciler reads still says paper")
     w.check(w.halted(), "the rebind's pause is on")
-    if how != "died_first":   # there the manifest is old too, and no venue is read as bound
+    if how != "died_first":
         w.eq(w.vw.detect_venue(env), "okx", "the reconciler would trade on okx")
     for i in (1, 2):
         r = w.start()
@@ -170,7 +172,10 @@ def _start_refused(w, how, local):
                 f"start {i} without saving: refused ({r})")
         w.check(w.halted(), f"start {i}: still paused")
         w.sup["running"] = True   # a reconciler that runs anyway
-        rounds(w, 2)
+        if how == "died_first":   # the manifest is old too: no venue is read as bound
+            w.eq([w.round(), w.round()], ["idle", "idle"], "the reconciler idles")
+        else:
+            rounds(w, 2)
         w.sup["running"] = False
     r = w.start(wait=True)
     w.check(isinstance(r, RuntimeError) and str(r).startswith("NEEDS_ROUTING"), f"start and wait: refused too ({r})")
@@ -232,6 +237,49 @@ def start_not_blocked(w):
             "half a key pair is not bound")
     for broken in (["okx"], {"id": "okx"}, 7, True):
         w.check(str(asked(pair("okx"), {"a1": broken})).startswith("BAD_ROUTE"), f"a route that is {broken!r}: BAD_ROUTE")
+    r = asked(pair("okx"), {"a1": ["okx"]}, allocations={"a1": {"okx": 1000}})
+    w.check(str(r).startswith("NEEDS_ROUTING"), f"several accounts: a save writes every route anew ({r})")
+
+
+@case
+def broken_route_ways_out(w):
+    """BAD_ROUTE at the start means a save is refused too, and the entry has to go first (references/manager.md);
+    one the save can repair says NEEDS_ROUTING. Each way out ends with the strategy trading."""
+    cfg, ui = "manager/portfolio_config.json", "manager/amounts.ui.json"
+
+    def put(path, label):
+        doc = json.load(open(path))
+        if label is None:
+            doc["exchanges"].pop("a1")
+        else:
+            doc["exchanges"]["a1"] = label
+        json.dump(doc, open(path, "w"))
+    x = on_okx(w, position=0)
+    for broken in (["okx"], {"id": "okx"}, 7):
+        w.cmd("halt", reason="user")
+        put(ui, broken)
+        r = w.start()
+        w.check(str(r).startswith("NEEDS_ROUTING") and w.halted(), f"{broken!r} in the mirror only: save once ({r})")
+        r = w.amounts(a1=1000)
+        w.eq((isinstance(r, Exception), json.load(open(ui))["exchanges"]), (False, {"a1": "okx"}), f"…and the save repairs it ({r})")
+        start_until_on(w)
+        w.cmd("halt", reason="user")
+        put(ui, broken)
+        put(cfg, broken)
+        r = w.start()
+        w.check(str(r).startswith("BAD_ROUTE") and "「a1」" in str(r) and w.halted(), f"{broken!r} in both: refused ({r})")
+        r = w.amounts(a1=1000)
+        w.check(str(r).startswith("BAD_ROUTE"), f"…and a save is refused too ({r})")
+        put(cfg, None)
+        r = w.start()
+        w.check(str(r).startswith("NEEDS_ROUTING") and w.halted(), f"the entry deleted: still not started, save once ({r})")
+        r = w.amounts(a1=1000)
+        w.check(not isinstance(r, Exception), f"…the save passes ({r})")
+        w.eq([json.load(open(p))["exchanges"] for p in (cfg, ui)], [{"a1": "okx"}] * 2, "…and routes it in both files")
+        start_until_on(w)
+    w.sig("a1", 1)
+    rounds(w)
+    w.eq(x.orders, [("long", 0.02, False)], "it trades")
 
 
 @case
@@ -248,7 +296,7 @@ def env_unreadable(w):
     cl.atomic_file.read_bytes = locked
     r = w.start()
     cl.atomic_file.read_bytes = real
-    w.check(isinstance(r, RuntimeError) and "could not read .env" in str(r) and "NEEDS_ROUTING" not in str(r), f"{r}")
+    w.check(isinstance(r, RuntimeError) and str(r).startswith("ENV_UNREADABLE: could not read .env"), f"{r}")
     w.check(w.halted(), "still paused")
     start_until_on(w)
 
@@ -295,6 +343,51 @@ def flip_closes_and_stays_flat(w):
     w.check(bool(rows(w)), "…and the reason is in order_errors")
 
 
+def _flip_async(w, spec):
+    """long → short on a stale route, executed in a background thread: the close runs to the end, and the round
+    after it (flat, short still wanted) opens nothing."""
+    x = on_okx(w)
+    real, styles = w.ex._launch, []
+
+    def launch(key, style, target, args, diff, reduce_only, deadline_s):
+        styles.append((style, reduce_only))
+        return real(key, style, target, args, diff, reduce_only, deadline_s)
+    w.ex._launch = launch
+    resting = {}
+
+    def place(usd, px, cid, buy, sold=0.0):
+        qty = round(abs(usd) / px, 8)
+        x.market({}, B, "short" if buy else "long", qty, cid, reduce_only=True)
+        resting["o"] = {"status": "filled", "orig_qty": qty, "executed_qty": qty, "avg_price": px}
+        return {"order_id": "9", "status": "open"}
+    w.vw.auto_limit_toolkit = lambda sym, reduce_only=False: {
+        "venue": "okx", "bbo": lambda: (PX, PX), "unit_cost": lambda buy: PX, "netted_room": lambda buy: 0.0,
+        "place": place, "status": lambda oid: resting["o"], "cancel": lambda oid: {"status": "gone"}}
+    r = w.cmd("execution", execution={"a1": spec})
+    w.check(not isinstance(r, Exception), f"style saved ({r})")
+    route("a1", "paper")
+    w.sig("a1", -1)
+    rounds(w, 5)
+    w.check(bool(styles) and all(ro for _, ro in styles) and str(styles[0][0]).startswith(spec["type"]),
+            f"only the close was launched, as {spec['type']} ({styles})")
+    w.eq((x.pos[B], {o[2] for o in x.orders[1:]}, round(sum(o[1] for o in x.orders[1:]), 8)), (0.0, {True}, 0.02),
+         "closed in full, no opening order")
+    w.eq(w.book(venue="okx"), {}, "the book is flat too")
+    n = len(x.orders)
+    rounds(w, 3)
+    w.check(len(x.orders) == n and bool(rows(w)), "…and it stays flat, the reason in order_errors")
+
+
+@case
+def flip_twap(w):
+    _flip_async(w, {"type": "twap", "duration_min": 5})
+
+
+@case
+def flip_chase(w):
+    _flip_async(w, {"type": "chase"})
+
+
 @case
 def paper_amounts_never_open(w):
     """The incident itself with layer 1 gone: the pause lifted some other way."""
@@ -306,7 +399,10 @@ def paper_amounts_never_open(w):
     w.cl._ack_bind_reset()
     w.guard.clear_halt("test")
     w.boot()
+    w.check("account guard" in w.round() and w.halted(), "the empty account trips the account guard first")
+    w.guard.clear_halt("test")
     rounds(w, 5)
+    w.check(bool(rows(w)), "past it too, the entry is refused for its route")
     w.eq(x.orders, [], "0 orders on okx")
 
 

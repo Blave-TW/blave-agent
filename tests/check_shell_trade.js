@@ -2443,6 +2443,12 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const tw = se("ValueError: MARKET_VENUE: 「grid」是台股策略,binance 是加密貨幣交易所、下不了——請改綁台灣期貨商,或取消勾選後再儲存", "save", env);
         const st = se("RuntimeError: NEEDS_ROUTING: 「a」 還沒有對應的交易所——請先到策略組合存一次下單設定,再啟動下單", "start", env);
         ok(`啟動被拒(${env}):NEEDS_ROUTING 走 trSendError 翻成 tr.needsRouting.rejected(按啟動下單時那一句)`, /^tr\.needsRouting\.rejected /.test(st), st);
+        // 啟動被拒(設計 hl-followup-strings §6):名字解析不出來就不點名;BAD_ROUTE 講沒有啟動,不講沒有儲存;讀不到 .env 有代碼,不把英文原句丟給用戶
+        const stBad = "RuntimeError: BAD_ROUTE: 「b2」、「b3」 的交易所設定壞了(不是交易所代號),沒有啟動;請 agent 修好 manager/portfolio_config.json 的 exchanges";
+        const sts = [se("RuntimeError: NEEDS_ROUTING: 「a」、「b 2」 還沒有對應的交易所", "start", env), se(stBad, "start", env), se(stBad.replace("b3", "b 3"), "start", env),
+          se("RuntimeError: ENV_UNREADABLE: could not read .env (PermissionError) — trading not started; try again", "start", env)];
+        ok(`啟動被拒(${env}):NEEDS_ROUTING 不點名、BAD_ROUTE 點名與不點名、ENV_UNREADABLE 各一句`, J(sts) === J(["tr.needsRouting.rejectedAny",
+          'tr.badRoute.startRejected {"name":"b2tr.rejNameSepb3","more":""}', "tr.badRoute.startRejectedAny", "tr.startRefused"]), J(sts));
         // runtime _cmd_amounts BAD_ROUTE(exchanges 裡的值不是交易所代號):原句只有中文、帶 manager/ 路徑——一碼一句,不落 trRejectText
         const br = se("ValueError: BAD_ROUTE: 「b2」、「b3」 的交易所設定壞了(不是交易所代號),沒有儲存;請 agent 修好 manager/portfolio_config.json 的 exchanges", "save", env);
         ok(`存檔被拒(${env}):BAD_ROUTE → tr.badRoute.rejected,兩支都點名、不帶原句與路徑`, br === 'tr.badRoute.rejected {"name":"b2tr.rejNameSepb3","more":""}', br);

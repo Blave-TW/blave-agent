@@ -10175,7 +10175,7 @@ msgid "tr.marketVenue.rejected"
 msgstr "「{name}」{more}的市場這家交易所下不了：台指期只能用{president}或{capital}，加密只能用加密交易所。到「選擇策略」取消勾選後再儲存。"
 
 msgid "tr.startOffNoRoute"
-msgstr "先到策略組合存一次下單設定，策略才會下到目前連接的帳戶。"
+msgstr "有策略還沒對應到現在的交易所。到策略組合確認金額，存一次再啟動下單。"
 
 # 頁首狀態句(spec trade-header-simplify §7):已暫停、停損也不跑(凍結、下單程式沒在跑、重新連接後);鈕是〔啟動下單〕
 msgid "tr.head.pausedAll"
@@ -10288,7 +10288,10 @@ msgid "tr.routeSave"
 msgstr "按儲存，策略就下到目前連接的帳戶。"
 
 msgid "tr.needsRouting.rejected"
-msgstr "「{name}」{more}還沒有對應的交易所：先到策略組合存一次下單設定，再啟動下單。"
+msgstr "「{name}」{more}還沒對應到現在的交易所。到策略組合確認金額，存一次再啟動下單。"
+
+msgid "tr.needsRouting.rejectedAny"
+msgstr "有策略還沒對應到現在的交易所。到策略組合確認金額，存一次再啟動下單。"
 
 # runtime 存檔拒絕 BAD_ROUTE(exchanges 裡那支的值不是交易所代號):trade.js trRejectSentence
 msgid "tr.badRoute.rejected"
@@ -10297,6 +10300,13 @@ msgstr "「{name}」{more}的交易所設定壞了，沒有儲存。請 agent �
 # 同上,但點名的那支不是合格的策略名(解析不出名字)
 msgid "tr.badRoute.rejectedAny"
 msgstr "有策略的交易所設定壞了，沒有儲存。請 agent 修好它。"
+
+# runtime 啟動被拒 BAD_ROUTE:沒有啟動,不是沒有儲存(點名、不點名)
+msgid "tr.badRoute.startRejected"
+msgstr "「{name}」{more}的交易所設定壞了，沒有啟動。請 agent 修好它。"
+
+msgid "tr.badRoute.startRejectedAny"
+msgstr "有策略的交易所設定壞了，沒有啟動。請 agent 修好它。"
 
 msgid "tr.haltUnbound"
 msgstr "解除連接時自動暫停：不開新倉，平倉與停損停利照常執行。"

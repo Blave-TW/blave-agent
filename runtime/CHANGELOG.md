@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **換帳戶後舊路由沒清掉,不能啟動,也不進新倉(真錢;spec stale-route-guard)**:模擬換成真實帳戶時,金鑰先寫、舊路由最後才清;清失敗(磁碟滿、檔案被占用、程式中途死掉)又沒重存金額就啟動,會用模擬的金額下真單。① `_routing_block`:成員的路由指到 `.env` 沒有成對金鑰的那一家也算缺路由,回 `NEEDS_ROUTING`,存一次下單設定就解開;路由不是字串回 `BAD_ROUTE`;`.env` 讀不到就不啟動,請用戶再試一次。② workspace `lib/venue_wiring.route_gate`(市價、TWAP、追價都經過):加倉拒絕並記成下單錯誤,減倉照送現在綁的那一家;反手先平、不開反向。原本只警告、照送。③ 電腦版 `trUnrouted` 同一個判法,而且不自動沿用替別家設的金額。④ 回報加 `start_checks_route`(runtime 與 workspace 兩半都到位才是 true)。測試 `tests/check_stale_route_guard.py`、`tests/check_shell_portfolio.js`。
+- **換帳戶後舊路由沒清掉,不能啟動,也不進新倉(真錢;spec stale-route-guard)**:模擬換成真實帳戶時,金鑰先寫、舊路由最後才清;清失敗(磁碟滿、檔案被占用、程式中途死掉)又沒重存金額就啟動,會用模擬的金額下真單。① `_routing_block`:成員的路由指到 `.env` 沒有成對金鑰的那一家也算缺路由,回 `NEEDS_ROUTING`,存一次下單設定就解開;只有存檔也會被拒時(`portfolio_config.json` 的路由不是字串)才回 `BAD_ROUTE`,agent 刪掉那筆、用戶再存一次;`.env` 讀不到回 `ENV_UNREADABLE`,不啟動,請用戶再試一次。② workspace `lib/venue_wiring.route_gate`(市價、TWAP、追價都經過):加倉拒絕並記成下單錯誤,減倉照送現在綁的那一家;反手先平、不開反向。原本只警告、照送。③ 電腦版 `trUnrouted` 同一個判法,而且不自動沿用替別家設的金額。④ 回報加 `start_checks_route`(runtime 與 workspace 兩半都到位才是 true)。測試 `tests/check_stale_route_guard.py`、`tests/check_shell_portfolio.js`。
 
 ## 1.1.206 — 2026-12-23
 

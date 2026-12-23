@@ -10139,7 +10139,7 @@ msgid "tr.marketVenue.rejected"
 msgstr "“{name}”{more}: this exchange can’t trade its market. Taiwan index futures need {president} or {capital}; crypto needs a crypto exchange. Uncheck it in Pick Strategies, then save."
 
 msgid "tr.startOffNoRoute"
-msgstr "Save your order settings once in Portfolio first, so your strategies trade on the linked account."
+msgstr "A strategy isn’t set to your current exchange yet. Check the amounts in Portfolio, save once, then start trading."
 
 msgid "tr.head.pausedAll"
 msgstr "Paused, stops won't run either"
@@ -10228,7 +10228,10 @@ msgid "tr.routeSave"
 msgstr "Save to route your strategies to the linked account."
 
 msgid "tr.needsRouting.rejected"
-msgstr "“{name}”{more} has no exchange yet. Save the order settings once in Portfolio, then start trading."
+msgstr "“{name}”{more} isn’t set to your current exchange yet. Check the amount in Portfolio, save once, then start trading."
+
+msgid "tr.needsRouting.rejectedAny"
+msgstr "A strategy isn’t set to your current exchange yet. Check the amounts in Portfolio, save once, then start trading."
 
 # runtime 存檔拒絕 BAD_ROUTE(exchanges 裡那支的值不是交易所代號):trade.js trRejectSentence
 msgid "tr.badRoute.rejected"
@@ -10237,6 +10240,13 @@ msgstr "“{name}”{more} has a broken exchange setting, so nothing was saved. 
 # 同上,但點名的那支不是合格的策略名(解析不出名字)
 msgid "tr.badRoute.rejectedAny"
 msgstr "A strategy has a broken exchange setting, so nothing was saved. Ask the agent to fix it."
+
+# runtime 啟動被拒 BAD_ROUTE:沒有啟動,不是沒有儲存(點名、不點名)
+msgid "tr.badRoute.startRejected"
+msgstr "“{name}”{more} has a broken exchange setting, so trading didn’t start. Ask the agent to fix it."
+
+msgid "tr.badRoute.startRejectedAny"
+msgstr "A strategy has a broken exchange setting, so trading didn’t start. Ask the agent to fix it."
 
 msgid "tr.haltUnbound"
 msgstr "Paused automatically when the exchange was disconnected: no new positions; closes and stops still run."

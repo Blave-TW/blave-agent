@@ -711,8 +711,8 @@ def route_gate(symbol, exchange, reduce_only=False):
                         f"official venue — closing on {vid}")
         return
     old = "模擬帳戶" if label == "paper" else _label(label)
-    raise RuntimeError(f"{split_key(symbol)[0]} 的下單設定還指到 {old}，現在連接的是 {_label(vid)}，"
-                       f"先不進新倉，出場照常。到策略組合存一次下單設定就會恢復")
+    raise RuntimeError(f"{split_key(symbol)[0]} 的下單設定還指到 {old}，現在連接的是 {_label(vid)}。"
+                       f"先不進新倉，出場照常。到策略組合確認金額，存一次就恢復。")
 
 
 def instrument_gate(symbol, reduce_only=False, contributors=None):

@@ -1103,13 +1103,14 @@ def _routing_block():
     must save first. The UI mirror's routing is what the reconciler uses when it exists.
     "Bound" is the .env pair alone, compared whole: save_routing.bound_ids also asks the bind
     manifest, which a Hyperliquid connect writes last. An unreadable .env refuses: not a reason
-    to save again."""
+    to save again. BAD_ROUTE only where that save would be refused too (_cmd_amounts: a route in
+    portfolio_config.json that is no string): the agent takes the entry out, then the user saves."""
     try:
         text = atomic_file.read_bytes(os.path.join(WORKSPACE, ".env")).decode("utf-8", "replace")
     except FileNotFoundError:
         return None
     except OSError as e:
-        return f"could not read .env ({type(e).__name__}) — trading not started; try again"
+        return f"ENV_UNREADABLE: could not read .env ({type(e).__name__}) — trading not started; try again"
     bound = {i.lower() for i in _venue_cred_ids(text.splitlines())}
     if not bound:
         return None
@@ -1133,14 +1134,15 @@ def _routing_block():
     # — and one 下單設定 save routes them all
     own = [name for name in sorted(amounts)
            if not any(_SCOPED_ARG_RE.fullmatch(str(a)) for a in (alloc.get(name) or {}))]
-    # a route that is not a string: saving again is refused too (_cmd_amounts BAD_ROUTE)
-    bad = [name for name in own if exchanges.get(name) and not isinstance(exchanges[name], str)]
+    missing = [name for name in own if not isinstance(exchanges.get(name), str)
+               or exchanges[name].strip().lower() not in bound]
+    if not missing:
+        return None
+    routes = cfg.get("exchanges") if isinstance(cfg.get("exchanges"), dict) and not alloc else {}
+    bad = sorted(str(n) for n, v in routes.items() if v is not None and not isinstance(v, str))
     if bad:
         return ("BAD_ROUTE: " + "、".join(f"「{n}」" for n in bad)
                 + " 的交易所設定壞了(不是交易所代號),沒有啟動;請 agent 修好 manager/portfolio_config.json 的 exchanges")
-    missing = [name for name in own if (exchanges.get(name) or "").strip().lower() not in bound]
-    if not missing:
-        return None
     # the NOT_TXF shape (`CODE: 「name」…`, every name listed) — the pages match the first
     return ("NEEDS_ROUTING: " + "、".join(f"「{n}」" for n in missing)
             + " 還沒有對應的交易所——請先到策略組合存一次下單設定,再啟動下單")
