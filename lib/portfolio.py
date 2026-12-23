@@ -3155,9 +3155,84 @@ _HAND_CLOSE_PAUSED_S = 60
 _HAND_CLOSE_PAUSED_MAX_S = 3600   # 永豐's worker reads a flat account every 900 s (sinopac_worker.POS_FLAT_S)
 _HAND_CLOSE_PART_MIN = 0.005  # a swap's size can be worked out from its value (account_okx, account_gateio): less gone is noise
 _BOOK_CHANGES_MAX = 20
+# Which symbols it had when it last read or was saved, for while it does not read (_hand_close_names): {symbols, of (the file it
+# was), closed (the close-all that had run by then), since (when it stopped reading, None = it reads)}
+_HAND_CLOSE_LAST_PATH = p('state/hand_close_last.json')
+_HAND_CLOSE_UNREAD_S = 120   # how long the closes of the other symbols wait for it (Wei 12-24), as _GATE_UNREAD_MAX_S
+_hand_close_last = None
+
+
+def _file_stamp(path):
+    """What tells a file from the next one written there; None = no file. A permission does not change it. Raises OSError."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return [st.st_mtime_ns, st.st_size, st.st_ino]
+
+
+def _close_all_stamp():
+    account = os.environ.get('BLAVE_ACCOUNT') or None
+    return [_file_stamp(x) for x in (p('state/last_flatten.json'), f'state/accounts/{account}/last_flatten.json')]
+
+
+def _load_hand_close_last():
+    try:
+        last = load_json(_HAND_CLOSE_LAST_PATH)
+        return {'symbols': [str(s) for s in last['symbols']], 'of': last['of'], 'closed': last['closed'], 'since': _num(last.get('since'))}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def _note_hand_close_last(new):
+    """Kept in this process, and in a file for the next one: refused there, a restart holds everything as if never read."""
+    global _hand_close_last
+    if new == (_hand_close_last or _load_hand_close_last()):
+        _hand_close_last = new
+        return
+    _hand_close_last = new
+    try:
+        os.makedirs(os.path.dirname(_HAND_CLOSE_LAST_PATH), exist_ok=True)
+        tmp = f'{_HAND_CLOSE_LAST_PATH}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(new, f)
+        atomic_replace(tmp, _HAND_CLOSE_LAST_PATH)
+    except OSError as e:
+        logging.warning(f'[ledger] {_HAND_CLOSE_LAST_PATH} not saved ({type(e).__name__}: {e})')
 
 
 def _load_hand_close():
+    """_read_hand_close, and what it was is noted for while it does not read."""
+    try:
+        of, closed = _file_stamp(_HAND_CLOSE_PATH), _close_all_stamp()   # before the read: written meanwhile = not that one
+    except OSError:
+        of = closed = 'unknown'
+    try:
+        watch, changes = _read_hand_close()
+    except OSError:
+        last, now = _hand_close_last or _load_hand_close_last(), time.time()
+        if last and (last['since'] is None or last['since'] > now):
+            _note_hand_close_last({**last, 'since': now})
+        raise
+    if of is not None or _hand_close_last or os.path.exists(_HAND_CLOSE_LAST_PATH):
+        _note_hand_close_last({'symbols': sorted({str(r.get('symbol')) for r in watch.values()}), 'of': of, 'closed': closed, 'since': None})
+    return watch, changes
+
+
+def _hand_close_names():
+    """While hand_close.json does not read: (the symbols it had, since when it has not read). None = not known: never read, written
+    since by another process, or a close-all ran since, whose own symbols it could not note there."""
+    try:
+        now = [_file_stamp(_HAND_CLOSE_PATH), _close_all_stamp()]
+    except OSError:
+        return None
+    for last in (_hand_close_last, _load_hand_close_last()):
+        if last and last['since'] is not None and [last['of'], last['closed']] == now and now[0] is not None:
+            return set(last['symbols']), last['since']
+    return None
+
+
+def _read_hand_close():
     """(watch, changes); no file = nothing noted. There and not to be read: raises OSError, so nothing is sent by it and
     nothing written over it. Broken: set aside as .corrupt-<time>, then as if nothing was noted."""
     global _hand_close_broke
@@ -3183,7 +3258,9 @@ def _save_hand_close(watch, changes):
     tmp = f'{_HAND_CLOSE_PATH}.{os.getpid()}.tmp'
     with open(tmp, 'w') as f:
         json.dump({'watch': watch, 'changes': changes[-_BOOK_CHANGES_MAX:]}, f, indent=2)
+    of = _file_stamp(tmp)
     atomic_replace(tmp, _HAND_CLOSE_PATH)
+    _note_hand_close_last({'symbols': sorted({str(r.get('symbol')) for r in watch.values()}), 'of': of, 'closed': _close_all_stamp(), 'since': None})
 
 
 @contextmanager
@@ -4347,6 +4424,7 @@ def _tell_book_unclear(symbol, venue):
 KIND_RECORDS_UNREAD = 'order_records_unread'
 KIND_GATE_UNREAD = 'signal_gate_unread'
 KIND_HAND_CLOSE_BROKEN = 'hand_close_broken'
+KIND_HAND_UNREAD = 'hand_close_unread'
 _ACCOUNT_SAY = {
     KIND_RECORDS_UNREAD: {
         'zh': "讀不到下單紀錄，什麼單都先不送，平倉與停損也不會送。要平倉，到交易所或券商 app 看過委託再平。一直這樣就寫信到 info@blave.org。",
@@ -4363,6 +4441,44 @@ _ACCOUNT_SAY = {
         'cn': "你自己平掉的记录坏了，账本可能多记，策略出场时可能平到你的部位。先核对部位，对不上就暂停下单，写信到 info@blave.org。",
         'en': "The record of what you closed yourself is broken, so an exit may close your own position. Compare your positions. If "
               "they don't match, pause trading and email info@blave.org."}}
+# hand_close_unread (028-money-strings §10): with none on the list / with the symbols that send no close either, the account's / a paper one's
+_HAND_UNREAD_NONE = {
+    'zh': "新倉先停，平倉照送：讀不到先前的平倉紀錄。不用自己平倉。一直這樣就寫信到 info@blave.org。",
+    'cn': "新仓先停，平仓照送：读不到先前的平仓记录。不用自己平仓。一直这样就写信到 info@blave.org。",
+    'en': "New entries on hold, exits still run: can't read the record of earlier closes. You don't need to close anything yourself. "
+          "If this continues, email info@blave.org."}
+_HAND_UNREAD_SAY = {
+    'zh': "部分標的的平倉與停損先不送：讀不到先前的平倉紀錄，分不出 {symbols} 你平掉了沒。還沒平的話，到交易所或券商 app 看過委託再平。"
+          "新倉也全部先停，其他標的照常平倉。一直這樣就寫信到 info@blave.org。",
+    'cn': "部分标的的平仓与止损先不送：读不到先前的平仓记录，分不出 {symbols} 你平掉了没。还没平的话，到交易所或券商 app 看过委托再平。"
+          "新仓也全部先停，其他标的照常平仓。一直这样就写信到 info@blave.org。",
+    'en': "Some exits and stops on hold: can't tell if you closed {symbols}. If not, check orders in your exchange or broker app, then "
+          "close. No new entries. If it lasts, email info@blave.org."}
+_HAND_UNREAD_SAY_PAPER = {
+    'zh': "部分標的的平倉與停損先不送：讀不到先前的平倉紀錄，分不出 {symbols} 平掉了沒。模擬帳戶的新倉也全部先停，其他標的照常平倉。"
+          "沒恢復就寫信到 info@blave.org。",
+    'cn': "部分标的的平仓与止损先不送：读不到先前的平仓记录，分不出 {symbols} 平掉了没。模拟账户的新仓也全部先停，其他标的照常平仓。"
+          "没恢复就写信到 info@blave.org。",
+    'en': "Some exits and stops on hold: can't tell if {symbols} closed. No new entries on your paper account. Other symbols still close. "
+          "If it continues, email info@blave.org."}
+
+
+def _hand_unread_words(symbols, paper):
+    """Names 3 symbols (2 in English) and how many there are, fewer when the sentence would not fit the 200 characters a row keeps."""
+    lang = _machine_lang()
+    names = list(dict.fromkeys(s.replace('@spot', '') for s in symbols))
+    if not names:
+        return _HAND_UNREAD_NONE[lang]
+    for n in range(min(len(names), 2 if lang == 'en' else 3), 0, -1):
+        said, more = (', ' if lang == 'en' else '、').join(names[:n]), len(names) - n
+        if more:
+            said += f' and {more} more' if lang == 'en' else f' 等 {len(names)} {"个" if lang == "cn" else "個"}'
+        text = (_HAND_UNREAD_SAY_PAPER if paper else _HAND_UNREAD_SAY)[lang].replace('{symbols} ' if more and lang != 'en' else '{symbols}', said)
+        if len(text) <= 200:
+            break
+    return text
+
+
 _PAPER_SAY = {KIND_RECORDS_UNREAD: {   # no exchange or broker to look at
     'zh': "讀不到下單紀錄，模擬帳戶什麼單都先不送，平倉與停損也不送。沒恢復就寫信到 info@blave.org。",
     'cn': "读不到下单记录，模拟账户什么单都先不送，平仓与停损也不送。没恢复就写信到 info@blave.org。",
@@ -4372,7 +4488,7 @@ _UNREAD_REPEAT_S = 7200   # as exchange_unreachable (manager/reconciler.UNREACHA
 _unread_rounds = {}       # {kind: [rounds in a row it did not read, when that was last said]}
 
 
-def _note_unread(kind, unread, say=True, repeat=False):
+def _note_unread(kind, unread, say=True, repeat=False, symbols=()):
     """The account's row for a file its rounds go by: from the second round in a row it does not read (a file being replaced
     is not said), once, or with `repeat` every _UNREAD_REPEAT_S; released once it reads. `say` False: counted, not said."""
     rounds, told = _unread_rounds.get(kind) or [None, None]
@@ -4385,8 +4501,11 @@ def _note_unread(kind, unread, say=True, repeat=False):
     rounds, now = (rounds or 0) + 1, time.time()
     if say and rounds > 1 and (told is None or repeat and now - told >= _UNREAD_REPEAT_S):
         venue = book_venue()
-        words = _PAPER_SAY.get(kind) if venue_of(venue or '') == 'paper' else None
-        _record_order_error('*', venue, (words or _ACCOUNT_SAY[kind])[_machine_lang()], extra={'kind': kind})
+        paper = venue_of(venue or '') == 'paper'
+        words = _PAPER_SAY.get(kind) if paper else None
+        _record_order_error('*', venue, _hand_unread_words(list(symbols), paper) if kind == KIND_HAND_UNREAD
+                            else (words or _ACCOUNT_SAY[kind])[_machine_lang()],
+                            extra={'kind': kind, **({'symbols': ','.join(symbols)} if symbols else {})})
         told = now
     _unread_rounds[kind] = [rounds, told]
 
@@ -7168,6 +7287,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     pending_keys = set()
     hand_hold = set()   # settle_hand_closes, _settle_book_check
     hand_unread = False
+    hand_names = None   # _hand_close_names, while it does not read
     unclear = set()     # _settle_book_check
     if own_only and not book_ready(config):
         # Never replay an unseeded book (audit P1-6: the ENTIRE orders.jsonl
@@ -7205,9 +7325,12 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         settle_expired_months(actual)
         try:
             settle_hand_closes(actual, parked, halted_at_start, hold=hand_hold)
-        except OSError as e:   # what the user closed is not known: nothing is sent, as with the park file (parked None)
-            hand_unread = True
-            logging.error(f"[reconcile] {_HAND_CLOSE_PATH} unreadable ({type(e).__name__}: {e}) — no orders this round")
+        except OSError as e:
+            # what the user closed is not known: nothing is sent, as with the park file (parked None). With the symbols it had
+            # known, the others' closes go after _HAND_CLOSE_UNREAD_S
+            hand_unread, hand_names = True, _hand_close_names()
+            hold = "no orders this round" if hand_names is None else f"only closes go, none of {sorted(hand_names[0])}"
+            logging.error(f"[reconcile] {_HAND_CLOSE_PATH} unreadable ({type(e).__name__}: {e}) — {hold}")
         except Exception as e:   # the book stays as it is
             logging.error(f"[reconcile] hand closes not settled ({type(e).__name__}: {e})")
         tell_hand_close_broken()
@@ -7429,11 +7552,15 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         _unconfigured_logged = False
     if needs_baseline is not None:
         orders = []
-    if parked is None or hand_unread:
+    if parked is None or hand_unread and hand_names is None:
         orders = []
+    hand_wait = hand_names is not None and time.time() - hand_names[1] < _HAND_CLOSE_UNREAD_S
     say = not (read_only or halted_at_start or guard.halted())   # the pause says it all
     if hand_unread or parked is not None or _park_busy['since'] is None:   # busy: a close-all holds the file
-        _note_unread(KIND_RECORDS_UNREAD, parked is None or hand_unread, say, repeat=True)
+        _note_unread(KIND_RECORDS_UNREAD, parked is None or hand_unread and hand_names is None, say, repeat=True)
+    if hand_names is None or parked is not None:   # nothing goes: the row above says it
+        _note_unread(KIND_HAND_UNREAD, hand_names is not None, say and not hand_wait, repeat=bool(hand_names and hand_names[0]),
+                     symbols=sorted(hand_names[0]) if hand_names else ())
     # "exits still run" is true once they do (_GATE_UNREAD_MAX_S)
     _note_unread(KIND_GATE_UNREAD, _signal_gate_unread is not None, say and not _gate_closes_wait())
     parked = parked or {}
@@ -7666,6 +7793,13 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                 failed = True
                 break
 
+            if hand_names is not None and (not reduce_only or hand_wait or symbol in hand_names[0]):
+                logging.warning(f"[reconcile] {symbol} {'close' if reduce_only else 'entry'} {sub_diff:+g} held — "
+                                f"{_HAND_CLOSE_PATH} cannot be read")
+                if reduce_only and symbol not in hand_names[0]:
+                    _kick_again(ledger_venue, read=False)   # a round soon, not at the next heartbeat
+                failed = True
+                break
             if symbol in hand_hold:   # an add too: it would hide what the user closed from the next read
                 logging.warning(f"[reconcile] {symbol} {'close' if reduce_only else 'entry'} {sub_diff:+g} waits — the user may "
                                 f"have closed the bot's position by hand while paused; the account is being read again")

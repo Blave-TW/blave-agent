@@ -46,7 +46,7 @@ CLASSES = [
               r"|state/first_signal_wait\.json|state/stale_share\.json|state/protect_legs\.json"
               r"|state/order_unconfirmed\.(json|lock)|state/execution/(inflight|round|kick|hold|hang_kill\.json"
               r"|hang_kills\.json|wake\.json|reject_backoff\.json)|manager/twap/|state/ledger_account_short\.json"
-              r"|state/hand_close\.(json|lock)|state/order_log_bad_lines\.json|state/book_check\.json"
+              r"|state/hand_close(_last)?\.(json|lock)|state/order_log_bad_lines\.json|state/book_check\.json"
               r"|state/venue_reset_todo\.json|state/last_flatten\.json|state/flatten\.(lock|log)|state/bitunix_tpsl"
               r"|state/hyperliquid_sent\.(json|lock)"
               r"|state/stockcoin_(rejected|stops|stop_successors\.json)|state/bitget_account_mode\.json"

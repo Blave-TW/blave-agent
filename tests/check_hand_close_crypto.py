@@ -179,6 +179,67 @@ check(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"] == 5.003 and g
       "…讀不到時再按全部平倉:那個標的不送,寫一列,檔案不動", errs(ws))
 
 # a full disk: what is known in memory still holds the symbol (audit fix-028-hand-close-ledger-seed A1)
+# …with the symbols it had known (Wei 12-24): after 2 minutes the others' closes go; entries and the listed ones still wait. BTC is on
+# the list (the close-all left it open), ETH is not
+TWO = READ + SAID + """
+p._rebase_ledger_symbol('ETHUSDT', 'binance', None, qty=2.0, cost=200.0)
+s = json.load(open(simf)); s['positions']['ETHUSDT'] = {'side': 'long', 'size': 3.0}; json.dump(s, open(simf, 'w'))
+size = lambda sym: float(json.load(open(simf))['positions'][sym]['size'])
+def place(env, sym, direction, qty, client_order_id=None, reduce_only=False):
+    s = json.load(open(simf)); q = min(qty, s['positions'][sym]['size']) if reduce_only else qty
+    s['positions'][sym]['size'] = round(s['positions'][sym]['size'] + (-q if reduce_only else q), 9); json.dump(s, open(simf, 'w'))
+    sent.append([sym[:3], round(-q if reduce_only else q, 9)]); return {'executed_qty': q, 'avg_price': 100.0, 'status': 'filled'}
+O.place_market_order = place
+want = {'BTCUSDT': 5, 'ETHUSDT': 2}
+p.aggregate_portfolio = lambda *a, **k: {k: {'side': 'long', 'size': v * 100.0, 'exchange': 'binance', 'contributors': []} for k, v in want.items() if v}
+kicks = []; p._kick_again = lambda *a, **k: kicks.append(1)
+def rounds(n, dt=30):
+    for _ in range(n):
+        T[0] += dt; p.time.time = lambda: T[0]
+        p.reconcile(lambda: {k: {'side': 'long', 'size': size(k) * 100.0} for k in want}, w.auto_place_order, threshold=10)
+def out(**new): want.update(new)
+kinds = lambda: [[r['kind'], r.get('symbols'), r.get('released')] for r in json.load(open('manager/order_errors.json')) if r.get('kind') in ('order_records_unread', 'hand_close_unread')] if os.path.exists('manager/order_errors.json') else []
+"""
+KEEP = "rounds(1); start(); p.load_json = locked; "   # a round under the pause: it was read
+_, got = failed(TWO + KEEP + "out(BTCUSDT=0, ETHUSDT=0); rounds(4); a = [list(sent), kinds(), len(kicks) > 0]; rounds(1); b = [list(sent), kinds()]; rounds(20); c = [list(sent), kinds()]\n"
+                "p.load_json = load; rounds(6); print(json.dumps([a, b, c, sent, kinds(), size('BTCUSDT'), size('ETHUSDT')]))")
+check(got == [[[], [], True], [[["ETH", -2.0]], [["hand_close_unread", "BTCUSDT", None]]], [[["ETH", -2.0]], [["hand_close_unread", "BTCUSDT", None]]],
+              [["ETH", -2.0], ["BTC", -5.0]], [["hand_close_unread", "BTCUSDT", True]], 5.003, 1.0],
+      "讀不到、上次讀到過名單:2 分鐘內都不送也不寫列;之後名單外的平倉照送、名單內的不送,寫一列;讀得到就全部恢復、那列收掉", got)
+_, got = failed(TWO + KEEP + "out(ETHUSDT=4); rounds(20); a = list(sent); out(ETHUSDT=1); rounds(1); p.load_json = load; b = list(sent); rounds(1); print(json.dumps([a, b, size('ETHUSDT')]))")
+check(got == [[], [["ETH", -1.0]], 2.0], "…加碼一直不送,減倉照送", got)
+_, got = failed(TWO + KEEP + "out(ETHUSDT=0); rounds(2); p.load_json = load; out(ETHUSDT=2); rounds(1); p.load_json = locked; out(ETHUSDT=0); rounds(4); a = list(sent); rounds(1); print(json.dumps([a, sent]))")
+check(got == [[], [["ETH", -2.0]]], "…中間讀到過就重算 2 分鐘", got)
+_, got = failed(TWO + "start(); p.load_json = locked; out(ETHUSDT=0); rounds(20); print(json.dumps([sent, kinds()]))")
+check(got == [[], [["order_records_unread", None, None]]], "…全部平倉之後沒有一輪讀到過:不知道有哪些標的,都不送,照舊寫讀不到紀錄", got)
+_, got = failed(TWO + KEEP + "rounds(1); os.utime('state/last_flatten.json', ns=(1, 1)); out(ETHUSDT=0); rounds(20); print(json.dumps([sent, kinds()]))")
+check(got == [[], [["order_records_unread", None, None]]], "…讀不到的時候又按過全部平倉:它沒平成的記不進名單,都不送", got)
+_, got = failed(TWO + KEEP + "rounds(1); s = open(f).read(); open(f, 'w').write(s + ' '); out(ETHUSDT=0); rounds(20); print(json.dumps([sent, kinds()]))")
+check(got == [[], [["order_records_unread", None, None]]], "…讀不到之後又被改寫過:上次的名單不算數,都不送", got)
+_, got = failed(TWO + "rounds(1); p.watch_hand_closes('binance', {}, ['BTCUSDT']); rounds(1); start(); p.load_json = locked; out(BTCUSDT=0, ETHUSDT=5); rounds(20); print(json.dumps([sent, kinds(), [r['error'] for r in json.load(open('manager/order_errors.json'))][-1][:9]]))")
+check(got == [[["BTC", -5.0]], [["hand_close_unread", None, None]], "新倉先停，平倉照送"], "…名單是空的:平倉都照送,只停新倉,那列不帶標的", got)
+
+
+def restarted(first, then, broke=""):
+    """`first`, then a new process that never read the file."""
+    ws, _ = failed(TWO + KEEP + first + "\nprint(json.dumps(T[0]))")
+    r = subprocess.run([sys.executable, "-c", HEAD + TWO.replace("p._rebase_ledger_symbol(", "(lambda *a, **k: 0)(").replace("s['positions']['ETHUSDT'] = {'side': 'long', 'size': 3.0}", "0")
+                        + f"T[0] = {_ if isinstance(_, float) else 0}; p.load_json = locked\n" + broke + then], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
+    return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-900:]
+
+
+SHOW = "\nprint(json.dumps([a, sent, kinds()]))"
+got = restarted("rounds(3)", "out(BTCUSDT=0, ETHUSDT=0); rounds(1); a = list(sent); rounds(3)" + SHOW)
+check(got == [[], [["ETH", -2.0]], [["hand_close_unread", "BTCUSDT", None]]], "…重開後照上次的名單,2 分鐘從第一次讀不到算起、不重算", got)
+got = restarted("rounds(3)", "out(ETHUSDT=0); rounds(20); a = 0" + SHOW, "os.remove(p._HAND_CLOSE_LAST_PATH)\n")
+check(got == [0, [], [["order_records_unread", None, None]]], "…重開後兩份都讀不到:都不送,照舊寫讀不到紀錄", got)
+FIVE, LONG = "['A@spot', 'A', 'B', 'C', 'D', 'E']", "['1000000MOGUSDT%d' % i for i in range(12)]"
+for lang, names, words in (("zh", FIVE, "分不出 A、B、C 等 5 個你平掉了沒。"), ("cn", FIVE, "分不出 A、B、C 等 5 个你平掉了没。"), ("en", FIVE, "you closed A, B and 3 more. If not"),
+                           ("zh", "['BTCUSDT', 'ETHUSDT']", "分不出 BTCUSDT、ETHUSDT 你平掉了沒。"), ("en", LONG, "you closed 1000000MOGUSDT0 and 11 more. If not"),
+                           ("zh", LONG, "分不出 1000000MOGUSDT0、1000000MOGUSDT1、1000000MOGUSDT2 等 12 個你平掉了沒。")):
+    _, got = failed(f"open('state/reply_lang', 'w').write('{lang}'); print(json.dumps([p._hand_unread_words({names}, x) for x in (False, True)]))")
+    check(isinstance(got, list) and words in got[0] and all(len(x) <= 200 and "{" not in x and x.rstrip(".。").endswith("info@blave.org") for x in got)
+          and "app" in got[0] and "app" not in got[1], f"…{lang} 的句子:點名中文最多三個、英文兩個,放不下再少一個,句尾完整;模擬帳戶不叫人去交易所", got)
 NOSAVE = "def full(*a, **k): raise OSError(28, 'full')\nreal, seed = p._save_hand_close, p._save_ledger_seed\n"
 _, got = failed(NOSAVE + "move(-5); p._save_hand_close = full; start(); target[0] = 0; rounds(1); a = list(sent); rounds(3)\nprint(json.dumps([a, sent, held(), acct()]))")
 check(got == [[], [], 0.0, 5.003], "進度存不了檔,平掉就按啟動:第一輪不送平倉,讀到兩次照扣,不動用戶的", got)

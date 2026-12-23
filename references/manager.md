@@ -750,9 +750,14 @@ broker's forced close looks the same. The book is left alone when:
   user's opposite position: which lots they were is not known;
 - a swap lost under 0.5% of the bot's quantity: some venues' sizes are worked out from the value.
 
-A file there but not to be read sends nothing that round, exits and stops included, and is never written over: from the
-second round in a row one row in `manager/order_errors.json` says so, again every 2 hours (kind `order_records_unread`, the
-same for `state/order_unconfirmed.json`), released once it reads. A broken one is set aside as
+A file there but not to be read is never written over, and sends nothing for 2 minutes. Then the closes and stops of the
+symbols it did not have when it last read go again; entries, and every order of the symbols it had, wait until it reads (one
+row, kind `hand_close_unread`, with those `symbols` if any). That list is kept in `state/hand_close_last.json` with the time
+it stopped reading, so a restart neither forgets it nor starts the 2 minutes over. Not known which symbols it had — neither
+file reads, or it was written or a close-all ran since that read: nothing is sent, exits and stops included, and from the
+second round in a row one row says so (kind `order_records_unread`, the same for `state/order_unconfirmed.json`). Both come
+again every 2 hours (`hand_close_unread` without symbols once), released once it reads. 全部平倉 still closes nothing while
+it does not read. A broken one is set aside as
 `state/hand_close.json.corrupt-<time>` and nothing counts as noted (kind `hand_close_broken`, with something in the book):
 the book may then count lots the user already closed. You cannot correct one symbol's book: never edit the seed or reseed
 for it; have the user pause trading and write to info@blave.org. A correction that cannot be saved (disk full) holds
