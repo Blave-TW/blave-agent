@@ -3738,7 +3738,7 @@ _BAD_LINE_REASON = {
 # A fill missing from the book, after 啟動下單: an entry would be bought a second time, an exit sold a second time — out
 # of the user's own when they hold the same symbol. The account tells what was missed when what it held beside the book
 # before that order is known, so every round notes it.
-# {"beside": {symbol: {own, diff}} | None, "lines": [sha1], "rows": {symbol: {own, left, px, at, found, diff?, live?, read?, told?}}}
+# {"beside": {symbol: {own, diff}} | None, "lines": [sha1], "rows": {symbol: {own, left, px, at, found, diff?, same?, live?, read?, told?}}}
 # `beside`: what the account held beside the book as the last round began, and the order that round sent (none kept while
 # one is out: a parked or running order leaves the row before it). None = never noted (an update).
 # `rows`: a symbol the unread line may be of. `diff` is there until a read begun after the line was found has said what the
@@ -3840,7 +3840,7 @@ def _note_missing_fill(lines, venue, target):
                 named[m.group(1)] = {'BUY': 1e-9, 'SELL': -1e-9}.get(act and act.group(1), 0.0)
             every = every or bool(part.strip() and not m)
     keys = set(named) | {k for k, v in (last or {}).items() if v['diff']}
-    if last is None and every:
+    if every:   # it may be of any symbol (a close of another process): one the account agrees with drops out by itself
         keys |= set(target or {}) | set(ledger_book(venue))
     for k in keys - set(doc['rows']):
         seen = {'own': None, 'diff': 0.0} if last is None else last.get(k) or {'own': 0.0, 'diff': 0.0}
@@ -3850,16 +3850,17 @@ def _note_missing_fill(lines, venue, target):
     _save_book_check(before)
 
 
-def _look_for_fill(row, b, target_row, held_row, held, at, venue, lots):
+def _look_for_fill(row, b, target_row, held_row, held, at, venue, lots, halted):
     """What the bot has of a symbol by the account, once, from a read begun after the line was found. True = the book has
-    all of it: said only by a read _ACCOUNT_SHORT_MIN_S later, an account can answer a moment behind its fill."""
+    all of it: only two reads that far apart say so (as settle_hand_closes) — an account can answer a moment behind its
+    fill, or with nothing by mistake."""
     if held is None or at < row['found']:
         return False
     qty, cost = float(b.get('qty') or 0), float(b.get('cost') or 0)
     if row['own'] is not None and not b.get('legacy'):
         left = held - float(row['own'])
         if _same_qty(left, qty, lots):
-            return at - row['found'] >= _ACCOUNT_SHORT_MIN_S
+            return at - row.setdefault('same', at) >= (_HAND_CLOSE_PAUSED_S if halted else _ACCOUNT_SHORT_MIN_S)
         left = 0.0 if _same_qty(left, 0.0, lots) else float(f'{left:.12g}')
         size = float((held_row or {}).get('size') or 0)
         px = 1.0 if native_units((target_row or {}).get('asset_spec'), venue, actual=held_row) else \
@@ -3903,7 +3904,7 @@ def _settle_book_check(target, actual, parked, halted, venue):
         if k in parked:
             continue   # its entries are held already; its fill is still to be booked
         held = _account_qty(k, actual, venue)
-        if 'diff' in row and _look_for_fill(row, b, (target or {}).get(k), (actual or {}).get(k), held, at, venue, lots):
+        if 'diff' in row and _look_for_fill(row, b, (target or {}).get(k), (actual or {}).get(k), held, at, venue, lots, halted):
             del rows[k]
             continue
         if not b and not want and row['left'] is None and 'diff' not in row:
@@ -3994,7 +3995,8 @@ def _tell_book_unclear(symbol, venue):
     row['told'] = True
     _save_book_check(before)
     guard.audit('entry_held_book_unclear', symbol=symbol, venue=venue)
-    _record_order_error(symbol, venue, _BOOK_UNCLEAR[_machine_lang()])
+    # silent: the page shows it; the platform has no words for it and would send it as an order the exchange refused
+    _record_order_error(symbol, venue, _BOOK_UNCLEAR[_machine_lang()], extra={'silent': True})
 
 
 def _write_bad_lines(known):

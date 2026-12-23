@@ -146,16 +146,26 @@ r = w.run(ws, None, WRITER)
 check(r["result"] == [[], []], "④ a line another process is still writing is waited for", r)
 
 # ── ⑤ the line was a fill of the bot's: after 啟動下單 the book takes it from the account, nothing is sent twice ──
-def missed(steps, own=0, two=False, pause="", start="rounds(2)", keep=True, cut=45, restart=True):
+WIRED = """import lib.venue_wiring as vw, lib.account_binance as ab
+ab.get_positions = lambda env, **k: [{"symbol": "BTC-USDT", "side": "long" if acct() > 0 else "short", "size": abs(acct()) / PX, "mark_price": PX}] if acct() else []
+def rounds(n):
+    for _ in range(n): pf.reconcile(vw.auto_get_positions, place)
+"""
+
+
+def missed(steps, own=0, two=False, pause="", start="rounds(2)", keep=True, cut=45, restart=True, wired=False, find="rounds(1)"):
     """`steps` = the positions (or [good, two]) the rounds before saw; the last one's fill is cut. Then the stop, `pause`,
-    啟動下單, `start`. Returns what was sent after the cut, the account, the book, the stop's reason, the workspace."""
+    啟動下單, `start`. `wired`: the position read of a real exchange (lib/venue_wiring).
+    Returns what was sent after the cut, the account, the book, the stop's reason, the workspace."""
     ws = w.make(accounts=ONE)
     if two:
         w.put(ws, "manager/portfolio_config.json", {"amounts": {"good": 100, "two": 60}, "exchanges": {"good": "binance", "two": "binance"}, "asset_specs": {}})
     w.put(ws, "acct_binance.json", own)
     code = "def pos(v):\n    for n, x in zip(('good', 'two'), v if isinstance(v, list) else [v]):\n        os.makedirs(f'strategies/{n}', exist_ok=True); json.dump({'symbol': 'BTCUSDT', 'position': x}, open(f'strategies/{n}/state.json', 'w'))\n"
+    head = WIRED if wired else ""
+    code = head + code
     code += "".join(f"pos({s!r}); rounds(2)\n" for s in steps[:-1]) + f"pos({steps[-1]!r}); real = pf._append_reconciler_log; torn({cut}); rounds(1); pf._append_reconciler_log = real\n"
-    after = f"rounds(1)\nreason = (guard.halt_info() or {{}}).get('reason')\n{pause}\n"
+    after = f"{find}\nreason = (guard.halt_info() or {{}}).get('reason')\n{pause}\n"
     go = f"resume()\n{start}\n"
     if not restart:
         r = w.run(ws, None, code + "sent.clear()\n" + after + go + "result = reason")
@@ -166,8 +176,8 @@ def missed(steps, own=0, two=False, pause="", start="rounds(2)", keep=True, cut=
             os.remove(os.path.join(ws, "state/book_check.json"))
         except FileNotFoundError:
             pass
-    a = w.run(ws, None, after + "result = reason")
-    r = w.run(ws, None, go)
+    a = w.run(ws, None, head + after + "result = reason")
+    r = w.run(ws, None, head + go)
     return a["sent"] + r["sent"], r["acct"], r["book"], a["result"], ws
 
 
@@ -186,6 +196,12 @@ for restart in (True, False):
         check(got[:3] == ([100.0], own + 100, {"BTCUSDT": 100.0}), f"⑤ … the next signal is bought in full ({who})", got)
 got = missed([1], 300, cut=110)
 check(got[:3] == ([], 400, {"BTCUSDT": 100.0}), "⑤ the line still names its symbol: the same", got)
+for steps, own, book in (([1], 300, 100.0), ([1, 0], 300, None)):
+    got = missed(steps, own, wired=True)
+    check(got[:3] == ([], own + (book or 0), {"BTCUSDT": book} if book else {}), f"⑤ {steps} through the real exchange read (value × mark, a dashed symbol): the same", got)
+# the account answers "no position" by mistake while it is stopped
+got = missed([1], 0, find="pf._ACCOUNT_SHORT_MIN_S = 0; v = acct(); move(-v); rounds(2); move(v); rounds(1)")
+check(got[:3] == ([], 100, {"BTCUSDT": 100.0}), "⑤ two empty reads by mistake as the line is found: the entry is not taken for never filled", got)
 # two strategies on one symbol
 for steps, book, name in (([[1, 1]], 160.0, "both enter"), ([[1, 0], [1, 1]], 160.0, "the second enters"), ([[1, 1], [1, 0]], 100.0, "one exits, the other stays"),
                           ([[1, 1], [0, 0]], None, "both exit"), ([[1, 0], [-1, 0]], -100.0, "a flip")):
@@ -233,6 +249,14 @@ log(ws, '{"ts": "2026-12-23T00:00:00", "action": "BUY", "symbol": "ETHUSDT", "si
 w.run(ws, None, "rounds(1); move(70)")
 r = w.run(ws, None, "resume()\nrounds(2)")
 check(r["sent"] == [] and r["book"] == {"BTCUSDT": 100.0}, "⑥ the line names another symbol: this one's book is left as it is", r)
+# a line that names nothing, not of the round's own order (another process wrote it): the account no longer adds up
+ws = w.make(accounts=ONE)
+w.put(ws, "acct_binance.json", 300)
+w.run(ws, None, "rounds(3)")
+w.put(ws, "manager/portfolio_config.json", {"amounts": {"good": 200}, "exchanges": {"good": "binance"}, "asset_specs": {}})
+w.run(ws, None, "move(80)\nopen('manager/orders.jsonl', 'ab').write(b'\\0' * 40)\nrounds(1)")
+r = w.run(ws, None, "resume()\nrounds(2)")
+check(r["sent"] == [] and said(ws) == ["BTCUSDT"], "⑥ a line of zeros, 80 more on the account than before: no entry, one row", (r, said(ws)))
 for lang, word in (("cn", "读不懂"), ("en", "can't be read")):
     ws = w.make(accounts=ONE)
     w.put(ws, "state/reply_lang", lang)

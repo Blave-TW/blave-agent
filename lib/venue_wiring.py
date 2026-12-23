@@ -833,7 +833,7 @@ def auto_get_positions():
         if sym in contracts:
             out[sym]["unit"] = "contracts"
         if sym in base:
-            READ_QTY[sym] = (out[sym]["size"], base[sym])
+            READ_QTY[sym.replace("-", "").upper()] = (out[sym]["size"], base[sym])
 
     if hasattr(order, "get_spot_balances"):
         balances = None
