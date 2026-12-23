@@ -838,8 +838,9 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .cx-step:has(> .cx-step-b > .fld:first-child) .no { line-height: normal; }
 .cx-step-b { min-width: 0; }
 .cx-step-b > .fld:first-child, .cx-step-b > .cx-kp { margin-top: 0; }
-.cx-kp .btn-out, #sp-sign { display: inline-flex; align-items: center; gap: var(--space-6); }
-.cx-kp .ic-ext, #sp-sign .ic-ext { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* 外連記號(.ic)是 display: block,鈕不排成 flex 的話會自己掉到下一行、超出鈕外:帶 cxIcon("ext") 的鈕都要列在這兩條 */
+.cx-kp .btn-out, #sp-sign, #cx-go:has(> .ic-ext) { display: inline-flex; align-items: center; gap: var(--space-6); }
+.cx-kp .ic-ext, #sp-sign .ic-ext, #cx-go .ic-ext { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .cx-hint.is-ink2 { margin-top: var(--space-8); color: var(--ink-2); }
 .cx-step-b > .cx-hint.is-ink2:first-child { margin-top: var(--space-6); }
 /* 「金鑰只存在這台電腦。」:整句是提示泡的觸發點(.mp-tip + .tip,app.css);泡寬照內容、上限 260 */

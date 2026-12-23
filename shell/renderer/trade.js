@@ -11323,7 +11323,7 @@ function cxModalPaint() {
     go.textContent = "";
     if (L.cx.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
     go.append(goLabel);
-    if (hl && !kc && !L.cx.busy && !CXF.hlChg) go.append(" ", cxIcon("ext"));
+    if (hl && !kc && !L.cx.busy && !CXF.hlChg) go.append(cxIcon("ext"));
   }
   go.setAttribute("aria-disabled", off ? "true" : "false"); go.classList.toggle("is-busy", !!L.cx.busy); go.classList.toggle("is-lock", !!kc && !kcReady(kc));
   if (blank) {   // 真 disabled:按了也沒有原因可講。焦點在鈕上時(連接失敗清了欄位)退到第一個空欄,不掉到 body
