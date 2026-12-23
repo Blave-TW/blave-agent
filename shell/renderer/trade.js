@@ -11177,11 +11177,11 @@ function cxSignupRow() {
   const p = trEl("p", "cx-signup"), ln = trEl("span", "ln"), tip = trEl("span", "tip", t("cx.signup.tip"));
   tip.id = "cx-su-tip"; tip.setAttribute("role", "tooltip");
   CX_SU.links.forEach(({ venue, url }) => {
-    const name = trVenueLabel(venue), b = trEl("button", "btn-quiet", name);
-    b.type = "button"; b.id = "cx-su-" + venue;
-    b.setAttribute("aria-label", t("cx.signup.open", { venue: name })); b.setAttribute("aria-describedby", tip.id);
-    b.addEventListener("click", () => { trackFeature("cx_signup"); window.blave.openExternal(url); });
-    ln.appendChild(b);
+    const name = trVenueLabel(venue), suBtn = trEl("button", "btn-quiet", name);
+    suBtn.type = "button"; suBtn.id = "cx-su-" + venue;
+    suBtn.setAttribute("aria-label", t("cx.signup.open", { venue: name })); suBtn.setAttribute("aria-describedby", tip.id);
+    suBtn.addEventListener("click", () => { trackFeature("cx_signup"); window.blave.openExternal(url); });
+    ln.appendChild(suBtn);
   });
   p.append(trEl("span", "", t("cx.signup.lead")), ln, tip);
   return p;
