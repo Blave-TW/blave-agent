@@ -8615,6 +8615,34 @@ def txf_settlement_mask(index):
     return mask
 
 
+def _txf_roll_bars(index):
+    """Positions of the bars whose open carries a TXF roll: per settlement, the first bar from
+    the 15:00 session on. Not simply "the bar after txf_settlement_mask's": below 60m the expiring
+    month still prints a 13:30 bar in between, and so do bars labelled at their close. And not
+    every mark is a roll — of two in one month (a postponed settlement keeps the Wednesday's own
+    mark) only the later is, and a settlement before the first bar has none (the mask then marks
+    the first day)."""
+    if not len(index):
+        return []
+    loc = (index.tz_localize('UTC') if index.tz is None else index).tz_convert('Asia/Taipei')
+    # no 08:xx label = bars labelled at their close (references/strategy-code.md txf_4h): the
+    # settlement day's last one is 14:00; labelled at the open, 14:00 is already the night's first
+    day_end = 14 if (loc.hour == 8).any() else 15
+    marks = {(loc[i].year, loc[i].month): i
+             for i in np.flatnonzero(txf_settlement_mask(index).to_numpy())}
+    out = []
+    for (y, m), i in marks.items():
+        wed = 15 + (2 - pd.Timestamp(y, m, 15).weekday()) % 7
+        if pd.Timestamp(y, m, wed, 14, tz='Asia/Taipei') <= loc[0]:
+            continue
+        q = i + 1
+        while q < len(loc) and loc[q].date() == loc[i].date() and loc[q].hour < day_end:
+            q += 1
+        if q < len(loc):
+            out.append(q)
+    return out
+
+
 def _trader_day_cache_path(trader_id, date_str):
     """cache/twstock_broker_trader_<trader_id>/<date>.parquet"""
     d = _CACHE_DIR / f'twstock_broker_trader_{trader_id}'

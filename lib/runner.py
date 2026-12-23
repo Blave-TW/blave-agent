@@ -2925,6 +2925,28 @@ def _pick_benchmark(close_df, strategy_name, interval, hdrs):
     return None
 
 
+def _txf_roll_bars_of(config, index, src):
+    """lib.data._txf_roll_bars for a strategy trading TXF / MXF / TMF, else None. `src` = the
+    strategy file's bytes: TMF is a US ETF too, told apart by the price fetcher, as lib.costs does."""
+    try:
+        from lib.costs import us_members
+        from lib.data import _price_fetcher_scan, _txf_roll_bars
+        from lib.paper_data import _norm, _txf_family
+    except ImportError:   # half-updated workspace
+        return None
+    sym = config.get('SYMBOL')
+    code = _norm(str(sym or '').split('@')[0])
+    if not _txf_family(code):
+        return None
+    try:
+        us = us_members(_price_fetcher_scan(src), [sym]) if src is not None else code == 'TMF'
+    except (ValueError, SyntaxError):
+        us = code == 'TMF'   # source unread: cannot tell it from the ETF
+    if us:
+        return None
+    return _txf_roll_bars(index)
+
+
 def _bh_benchmark(close_df, symbol, kind, fetch_close, adjusted):
     """(stats['benchmark_bh'], its per-bar equity for pnl.png); None when the benchmark cannot
     be fetched or starts after the first bar — the key stays, since
@@ -3282,9 +3304,14 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         total_ret  = float(np.prod(1 + np.nan_to_num(pf_ret)) - 1) * 100
         mdd        = -abs(mdd_raw) * 100  # drawdown is a loss from peak → always ≤ 0
         bench_ret  = (close_v[-1] / close_v[0] - 1) * 100
+        bench_r    = np.concatenate([[0.0], np.diff(close_v) / close_v[:-1]])
+        roll       = _txf_roll_bars_of(config, df.index, src0)
+        if roll:   # a roll is a new contract's price, not a return of holding
+            bench_r[roll] = close_v[roll] / open_v[roll] - 1
+            bench_ret     = (float(np.prod(1 + bench_r)) - 1) * 100
         # Same-symbol buy-and-hold Sharpe on the same bars: the auto-iterate stop rule compares risk-adjusted
         # (lib/iterate.good_enough); return alone is beaten by raising exposure
-        bench_sharpe = compute_stats(np.concatenate([[0.0], np.diff(close_v) / close_v[:-1]]), df.index)[0]
+        bench_sharpe = compute_stats(bench_r, df.index)[0]
         total_fees = float(tc_daily.sum()) * 100
         n_trades   = count_trades(delta_w)
 
@@ -3358,7 +3385,8 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         print(f"  Position changes: {n_trades} (an entry and an exit count once each)  Round trips: {n_round}")
         if d_dates:
             print(f"  Benchmark {config.get('SYMBOL') or ''} buy & hold: {bench_ret:.2f}%  "
-                  f"({d_dates[0]} → {d_dates[-1]}, first to last bar computed)")
+                  f"({d_dates[0]} → {d_dates[-1]}, first to last bar computed"
+                  f"{f'; {len(roll)} monthly roll gaps left out' if roll else ''})")
         if n_trades == 0:
             print("  ⚠️ WARNING: 0 trades — the entry condition never fired; "
                   "all stats are meaningless. Check thresholds against the data's actual range.")
@@ -3409,6 +3437,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                  'Total Return [%]':     _v(total_ret),
                  'Benchmark Return [%]': _v(bench_ret),
                  'Benchmark Sharpe Ratio': _v(bench_sharpe),
+                 **({} if roll is None else {'Rolls Left Out': len(roll)}),   # absent on TXF = an older file, gaps still in
                  'Max Drawdown [%]':     _v(mdd),
                  'Sharpe Ratio':         _v(sharpe),
                  'Sortino Ratio':        _v(sortino),
