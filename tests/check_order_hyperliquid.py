@@ -1174,6 +1174,11 @@ check(named == SENDERS and src.count('_post("/exchange"') == 3, "/exchange is po
 check(not bare, "every reply of /exchange goes through _wallet_check", bare)
 check(posters(src + '\ndef sneak(b):\n    return _post("/exchange", b)\n') == (SENDERS | {"sneak"}, {"sneak"})
       and posters(src + '\nPATH = "/exchange"\n')[0] == SENDERS | {""}, "…a fourth poster, an unchecked reply and the path under a name are each seen")
+REACH = re.compile(r"order_hyperliquid(\.| import .*)(_post|_wallet_check|_send_order)\b")
+check(REACH.search("lib.order_hyperliquid._post(") and REACH.search("from lib.order_hyperliquid import BASE, _post"), "…the pattern below sees both ways in")
+others = [f"{d}/{f}" for d in ("lib", "manager", "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d)))
+          if f.endswith(".py") and f != "order_hyperliquid.py" and REACH.search(open(os.path.join(ROOT, d, f), encoding="utf-8").read())]
+check(not others, "no other module reaches the send to /exchange", others)
 check("time.time()" not in re.sub(r"_new_cid\(\):.*?\n\n", "", src, flags=re.S),
       "no wall clock outside the client id stamp")
 
