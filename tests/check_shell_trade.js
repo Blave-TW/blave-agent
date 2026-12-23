@@ -2127,7 +2127,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const box = node("div");
     const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set,
       $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "en", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trackFeature: () => {} });
-    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trCvEscWire = () => {};", ctx);
+    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trExpiredSig = () => []; trCvEscWire = () => {};", ctx);
     // 有一支策略設了金額:這一段測的是一般總覽;還沒選策略／金額全 0 的總覽另在 check_shell_autotrade_empty.js
     const REPORT = { venues: { binance: { credentials: true, pair: true, order: true, account: true } }, account: { venues: { binance: { ok: true, equity: 1234.5, currency: "USDT" } } }, config: { amounts: { s1: 100 } } };
     // at = 現在:畫的時候不再去讀(讀是另外測);還沒讀過那一態給一個永遠不回的 api
@@ -2857,11 +2857,12 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
             ["", OP + "Bare", ""], ["", OP + "Bare", ""], ["err", "tr.ov.evExpClose — tr.ov.evExpPausedNote" + also("tr.start、tr.cf.title"), WHY]]),
           J(show([CE(["amounts"]), CE(["x"]), CE(["close_all", "resume", "amounts"])])));
         ok("指令過期:暫停中沒有那顆鈕,改請用戶到交易所平;平倉並解除照叫他按,不說沒有暫停", J(show([CE(["close_all"]), CE(["close_then_unbind"])], { halt: { halted: true } }).map((x) => x[1])) === J(["tr.ov.evExpClose — tr.ov.evExpPausedNote", "tr.ov.evExpClose — tr.ov.evExpUnbindPausedNote"])); }
-      { // 之後啟動過就只留標題,原因提示掛在標題上;看著一個帳戶時別的事件不畫,判斷照樣看全部(整台的啟動)
-        const at = (s, type, data) => ({ id: s, ts: now - s, type, data: data || {} }), EXP = at(60, "command_expired", { commands: ["close_all"], account: "okx" });
-        const row = (ui, rep = {}) => paintEv(rep, 7, { ui }).filter((n) => n.className === "ev-row").map((x) => x.kids.find((k) => k.className === "body")).find((b) => /evExpClose/.test(b.textContent));
-        const done = row([EXP, at(30, "resume")]), other = row([EXP, at(30, "resume", { account: "bybit" })]), mine = row([EXP, at(30, "resume")], { __acct: "okx" });
-        ok("平倉過期之後啟動過:只留標題,提示在標題上;別的帳戶啟動不算", [done, mine].every((b) => b.textContent === "tr.ov.evExpClose" && b.kids[0].title === "tr.ov.evExpWhy") && other.textContent === "tr.ov.evExpClose — tr.ov.evExpPausedNote" && !other.kids[0].title, J([done, mine, other].map((b) => b && b.textContent))); }
+      { // 已經沒停(之後啟動過)就只留標題,原因提示掛在標題上;停著就照講。看著一個帳戶時別的事件不畫,判斷照樣看整台的回報與全部事件
+        const at = (s, type, data) => ({ id: s, ts: now - s, type, data: data || {} }), EXP = at(600, "command_expired", { commands: ["close_all"], account: "okx" });
+        const row = (ui, rep) => paintEv({ reported_at: now, ...rep }, 7, { ui }).filter((n) => n.className === "ev-row").map((x) => x.kids.find((k) => k.className === "body")).find((b) => /evExpClose/.test(b.textContent));
+        const off = { halt: { halted: true } }, go = { halt: { halted: false } }, unbound = at(30, "venue_disconnected", { venue: "okx" });
+        const done = [row([EXP], go), row([EXP], { ...go, __acct: "okx" }), row([EXP, unbound], off)], still = [row([EXP], off), row([EXP], {}), row([EXP], { ...go, reported_at: now - 590 })];
+        ok("平倉過期、已經沒停或解除了:只留標題,提示在標題上;還停著、讀不到、回報還太早照講", done.every((b) => b.textContent === "tr.ov.evExpClose" && b.kids[0].title === "tr.ov.evExpWhy") && still.every((b) => b.textContent === "tr.ov.evExpClose — tr.ov.evExpPausedNote" && !b.kids[0].title), J(done.concat(still).map((b) => b && b.textContent))); }
       { // Y3:模擬拒單是 P2(api level_for),事件列標題強調色、不是紅;真帳戶照舊紅
         const pe = paintEv({ order_errors: [{ ts: now - 20, symbol: "2330@spot", exchange: "paper", error: "boom" }, { ts: now - 19, symbol: "BTCUSDT", exchange: "binance", error: "boom" }] });
         const heads = pe.filter((n) => n.textContent === "tr.ov.evErr" && n.tag === "span").map((n) => n.className);

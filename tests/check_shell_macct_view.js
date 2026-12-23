@@ -133,6 +133,12 @@ const RAW = { credentials: true, pair: true, order: false, account: false }, OWN
       const see = (id) => { S.scope = id; w.run("trPaintOver")(); const box = w.$("tr-over"); return { ex: byCls(box, "ev-row").map((x) => (byCls(x, "ex")[0] || {}).textContent || ""), fills: byCls(box, "ev-fills").length }; };
       const all = see(null), two = see("okx__a2"), three = see("okx__a3");
       ok(env + " 必修 9:總覽看著一個帳戶 → 別的帳戶的事件、下單失敗、成交筆數都不算進來,也不寫帳戶名;整台的照列", all.ex.length === 4 && all.ex.filter(Boolean).length === 3 && all.fills === 1 && J(two) === J({ ex: ["", ""], fills: 0 }) && J(three) === J({ ex: ["", "", ""], fills: 1 }), [all, two, three]); }
+    // 平倉過期那列:別的都沒變,只有某個帳戶停了沒有、或回報滿 2 分鐘變了,總覽也要重畫(兩種檢視)
+    if (env === "cloud") for (const scope of [null, "okx__a2"]) { const w = world({ env }), S = w.S, r = w.run("trReport")(), a2 = r.trade_accounts.find((x) => x.id === "okx__a2");
+      S.scope = scope; S.ov.ui = [ev("command_expired", 600, { commands: ["close_all"], account: "okx__a2", account_name: "副帳" })]; S.ov.curve = { code: "OK", curve: [] }; S.ov.at = T0; S.api.tradeEquity = () => new Promise(() => {}); r.halt = { halted: false };
+      const see = (halted, rep) => { a2.halt = { halted }; S.st.cloud = Object.assign({}, S.st.cloud, { reported_at: T1 - rep }); w.run("trPaintOver")(); return byCls(w.$("tr-over"), "ev-row").map((x) => /evExpPausedNote/.test(byCls(x, "body")[0].textContent)); };
+      const got = [see(true, 0), see(false, 0), see(true, 0), see(false, 590), see(false, 0)];
+      ok("平倉過期那列" + (scope ? "(看著那個帳戶)" : "") + ":停了沒有、回報跨過 2 分鐘,都會重畫", J(got) === J([[true], [false], [true], [true], [false]]), got); }
     { const x = list([ev("halt", 60, halt("okx__a2"))], { scope: "okx__a2" }); ok(env + " 必修 9:看著一個帳戶 → 不寫帳戶名", x.length >= 1 && x.every((y) => y.ex === null), x); }
     const hangEv = (sym, acct) => ev("execution_interrupted", 50, { cause: "hang", keys: sym, ...(acct ? { account: acct } : {}) });
     { const n = (evs) => list(evs).length;

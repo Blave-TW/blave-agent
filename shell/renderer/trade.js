@@ -8722,7 +8722,7 @@ function trPaintOver() {
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
   const one = trMulti(r) && !!trScopeAcct(r);
-  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
+  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), trExpiredSig(), r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -10018,33 +10018,46 @@ function trExpired(d) {
   return { close, what };
 }
 const trExpiredAccts = (d, cmd) => (Array.isArray(d.command_accounts) ? d.command_accounts : []).filter((x) => x && x.cmd === cmd);
-// 過期的平倉是哪個帳戶的;"" = 整台,或說不準
-function trExpiredAcct(d) {
-  const one = trExpiredAccts(d, trExpired(d).close);
-  return (typeof d.account === "string" && d.account) || (one.length === 1 && one[0].account) || "";
+// 過期的平倉是哪幾個帳戶的;null = 整台
+function trExpiredScope(d) {
+  const ids = trExpiredAccts(d, trExpired(d).close).map((x) => x.account).filter(Boolean);
+  return typeof d.account === "string" && d.account ? [d.account] : ids.length ? ids : null;
 }
-/* 這列之後,範圍重疊的帳戶(同一個,或其中一邊是整台)已經啟動下單、又平過一次(含又過期一次)、或解除連接:部位是新的,不再叫他去平(§10.1)。
-   單純的暫停不算,過期後補做的就是它。看全部事件,不看畫面上篩過帳戶的那份。ms = 這列的時間 */
+// 這個範圍現在停著嗎:整台停著、主機重開後停住、或那個帳戶自己停著都算;讀不到 = null
+function trExpiredPaused(ids) {
+  const r = trWholeReport(), of = (h) => (h && typeof h.halted === "boolean" ? h.halted : null), list = ids && trMulti(r) ? trAcctList(r) : null;
+  const all = [of(r.halt)].concat(list ? ids.map((id) => of((list.find((a) => a.id === id) || {}).halt)) : []);
+  return all.includes(true) || trRestartStopped(r) ? true : all.includes(null) ? null : false;
+}
+/* 平倉過期那列要不要只留標題(designer 028-identity-guard-strings §10.1;同網頁 ovExpiredDone)。ms = 這列的時間。
+   ① 之後同一個範圍又平過一次、又過期一次、或解除連接 → 是。那次動作要蓋得住這列:整台那列要整台的才算;單帳戶主機的解除連接不帶帳戶,算整台。看全部事件,不看篩過帳戶的那份
+   ② 〔暫停並關閉部位〕過期時平台補做暫停:現在沒停 = 之後啟動過,部位可能是新開的 → 是。停著或讀不到就照講,之後又暫停時那句會回來(刻意的:那時確實停著,句子也是先看委託)。
+     回報比這列晚不到 2 分鐘時,補做的暫停可能還沒報上來,先照講。〔平倉並解除〕沒有連帶暫停,只看 ① */
+const TR_EXP_SETTLE_MS = 2 * 60 * 1000;
 function trExpiredDone(d, ms) {
-  const r = trWholeReport(), mine = trExpiredAcct(d);
-  return (Array.isArray(TR.ov && TR.ov.ui) ? TR.ov.ui : []).some((ev) => {
+  const mine = trExpiredScope(d), covers = (ids) => !ids || (!!mine && mine.every((id) => ids.includes(id)));
+  const again = (Array.isArray(TR.ov && TR.ov.ui) ? TR.ov.ui : []).some((ev) => {
     if (!ev || !(ev.ts * 1000 > ms)) return false;
-    const e = ev.data && typeof ev.data === "object" ? ev.data : ev, again = ev.type === "command_expired" && !!trExpired(e).close;
-    const id = again ? trExpiredAcct(e) : e.account || (ev.type === "venue_disconnected" && e.venue) || "";
-    if (mine && id && mine !== id) return false;
-    if (again || ev.type === "resume" || ev.type === "resume_wait" || ev.type === "venue_disconnected") return true;
-    return (ev.type === "halt" || ev.type === "halt_close") && trHaltCloses(ev.type, trHaltNow(ev, e, id ? trAcctList(r).find((a) => a.id === id) : r));
+    const e = ev.data && typeof ev.data === "object" ? ev.data : ev, own = e.account ? [e.account] : null, r = trWholeReport();
+    if (ev.type === "command_expired") return !!trExpired(e).close && covers(trExpiredScope(e));
+    if (ev.type === "venue_disconnected") return covers(own || (mine ? [e.venue] : null));
+    return (ev.type === "halt" || ev.type === "halt_close") && covers(own) && trHaltCloses(ev.type, trHaltNow(ev, e, own ? trAcctList(r).find((a) => a.id === e.account) : r));
   });
+  if (again || trExpired(d).close !== "close_all") return again;
+  const rep = TR.env === "cloud" ? ((TR.st && TR.st.cloud) || {}).reported_at : trWholeReport().reported_at;
+  return rep * 1000 >= ms + TR_EXP_SETTLE_MS && trExpiredPaused(mine) === false;
 }
 // 平倉過期那列的說明;原因在標題的提示。〔暫停並關閉部位〕過期時平台把暫停照送,一律講已暫停;〔平倉並解除〕沒有連帶暫停,看現在有沒有停
-function trExpiredNote(d, x, r, what, ms) {
+function trExpiredNote(d, x, what, ms) {
   if (!x.close) return what ? t("tr.ov.evExpOpNote", { what }) : t("tr.ov.evExpOpNoteBare");
   const also = what ? [t("tr.ov.evExpAlso", { what })] : [];
   if (trExpiredDone(d, ms)) return also[0] || null;
-  const raw = (TR.st && TR.st.whole && TR.st.whole.report) || r || {}, a = typeof d.account === "string" && d.account ? trAcctList(raw).find((y) => y.id === d.account) : null;
-  const paused = !!(raw.halt && raw.halt.halted) || !!(a && a.halt && a.halt.halted);
-  const note = t(x.close === "close_then_unbind" ? (paused ? "tr.ov.evExpUnbindPausedNote" : "tr.ov.evExpUnbindNote") : "tr.ov.evExpPausedNote");
+  const note = t(x.close === "close_all" ? "tr.ov.evExpPausedNote" : trExpiredPaused(trExpiredScope(d)) ? "tr.ov.evExpUnbindPausedNote" : "tr.ov.evExpUnbindNote");
   return [note].concat(also).join(LANG === "zh" ? "" : " ");
+}
+// 進總覽的重畫指紋:停了沒有、回報跨過 2 分鐘,都會換掉那列的字
+function trExpiredSig() {
+  return (Array.isArray(TR.ov.ui) ? TR.ov.ui : []).filter((ev) => ev && ev.type === "command_expired" && ev.data && trExpired(ev.data).close).map((ev) => trExpiredNote(ev.data, trExpired(ev.data), "", ev.ts * 1000));
 }
 function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平倉沒做成那幾列用;ms = 事件時間,只有指令過期那列用
   const v = { venue: trVenueLabel(String(d.venue || ""), true), minutes: d.minutes };
@@ -10202,7 +10215,7 @@ function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平�
     return d.stage === "expired" ? out(t("tr.ov.evCertExpired"), t("tr.ov.evCertExpiredNote")) : out(t("tr.ov.evCertSoon"), trEvNote("tr.ov.evCertSoonNote", { date: trTwDay(d.not_after) }));
   if (type === "command_expired") {
     const x = trExpired(d), what = x.what.join(LANG === "zh" ? "、" : ", ");
-    return out(t(x.close ? "tr.ov.evExpClose" : "tr.ov.evExpOp"), trExpiredNote(d, x, trReport(), what, ms), x.close ? t("tr.ov.evExpWhy") : null);
+    return out(t(x.close ? "tr.ov.evExpClose" : "tr.ov.evExpOp"), trExpiredNote(d, x, what, ms), x.close ? t("tr.ov.evExpWhy") : null);
   }
   // 有錢從 Hyperliquid 帳戶存進金庫(§9.2):讀不到金額(機器帶 null)只留後句;金庫地址放提示,用戶靠它認是不是自己存的
   if (type === "hl_vault_deposit") {
