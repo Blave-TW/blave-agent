@@ -17,7 +17,7 @@ function page(o) {
   if (o.single) { delete w.report.trade_accounts; delete w.report.venues[A2]; delete w.report.venues.okx__a3; delete w.report.config.allocations; }
   const put = (n, src) => w.run(`${n} = ${src}`);
   ["spView", "spViewAt", "trAcctIdle", "spStart", "spGoCheck", "spStartClosed"].forEach((n) => put(n, fn(po, n)));
-  put("spHead", fn(ho, "spHead")); put("SP_HEAD", grab(ho, /^const SP_HEAD = \{[\s\S]*?\n\};/m).replace(/^const SP_HEAD = |;$/g, "")); put("SP_ACCT_FAIL", grab(po, /^const SP_ACCT_FAIL = (\[.*?\]);/m).replace(/^const SP_ACCT_FAIL = |;$/g, ""));
+  put("spHead", fn(ho, "spHead")); put("SP_HEAD", grab(ho, /^const SP_HEAD = \{[\s\S]*?\n\};/m).replace(/^const SP_HEAD = |;$/g, "")); put("SP_ACCT_ON", grab(po, /^const SP_ACCT_ON = (\[.*?\]);/m).replace(/^const SP_ACCT_ON = |;$/g, "")); put("SP_ACCT_FAIL", grab(po, /^const SP_ACCT_FAIL = (\[.*?\]);/m).replace(/^const SP_ACCT_FAIL = |;$/g, ""));
   w.whole = []; w.feats = [];
   w.run("(o) => { trGoClick = o.go; trackFeature = o.feat; }")({ go: () => { w.whole.push("trGoClick"); return "start"; }, feat: (n) => w.feats.push(n) });
   w.run(`RP = RPC = { name: "btc", data: { stats: {} } }; SP_SAVED_MS = 1500; spMarket = () => "crypto"; spCxOn = () => false; spOffNote = () => null; xpIsTypeB = () => false; hoPaint = () => {};
@@ -60,6 +60,13 @@ const UHALT = { halt: Object.assign({ user: true }, HALT.halt) };   // 用戶自
     { const w = page({ env, report: { halt: { halted: true, source: "user_web", at: T0 / 1000 - 60 } } });
       ok(`${tag}:整台暫停 → 〔啟動下單〕走整台那顆`, w.head() === "start:tr.start" && w.v().acctAct === null, w.v());
       w.go(); ok(`${tag}:整台暫停按下去叫 trGoClick`, w.whole.length === 1 && w.boxes.length === 0, { whole: w.whole, n: w.boxes.length }); }
+    /* 頁頭講的是哪個帳戶、別的帳戶有沒有在跑這支(designer sp-head-account §1、§2) */
+    { const say = (o) => { const w = page(Object.assign({ env, a3: { bound: false, account: { ok: false } } }, o)), v = w.v(); return [v.st, v.acctName, v.other]; }, B = { alloc: { [A2]: 0 } };
+      const x = say(B), y = say(Object.assign({ at: "binance" }, B)), z = say({ a2: HALT }), all = say({ report: { halt: { halted: true, source: "user_web", at: T0 / 1000 - 60 } } }), one = say({ single: true, at: null });
+      ok(`${tag}:策略在 A 跑、選到 B → B 的名字、〔自動下單〕、說明下一行講別的帳戶正在用這支`, x[0] === "add" && x[1] && x[1] !== y[1] && /sp\.otherOne|正在用這支|is trading/.test(x[2]) && x[2].includes(y[1]), [x, y]);
+      ok(`${tag}:…選回 A → A 的名字、「自動下單中」,不出那句`, y[0] === "running" && y[2] === null, y);
+      ok(`${tag}:B 自己暫停、A 在跑 → 〔啟動下單〕寫 B;整台暫停 → 寫「全部帳戶」、不出那句`, z[0] === "start" && z[1] === x[1] && !!z[2] && all[0] === "start" && all[1] !== x[1] && /macct\.all|全部帳戶|All Accounts/.test(all[1]) && all[2] === null, [z, all]);
+      ok(`${tag}:單帳戶都不寫`, !one[1] && !one[2], one); }
     { const w = page({ env, a2: UHALT, report: { halt: { halted: true, source: "user_web", at: T0 / 1000 - 60 } } });
       ok(`${tag}:整台暫停、選到的帳戶是用戶自己按停的(整台啟動帶不起來)→ 不給〔啟動下單〕,給到自動下單頁的出口`, w.head() === "toAuto:wc.goTrade" && w.v().btn.act === "tr", w.v());
       w.run("(id) => { __S.poAcct = id; }")("binance");
@@ -71,7 +78,7 @@ const UHALT = { halt: Object.assign({ user: true }, HALT.halt) };   // 用戶自
     { const w = page({ env, a2: { account: { ok: false } }, report: { account: { ok: true, venues: { binance: { ok: true, equity: 10 }, [A2]: { ok: false, error: "x" }, okx__a3: { ok: true, equity: 30 } } } } });
       ok(`${tag}:選到的帳戶讀帳失敗、還在下單 → 記號照出,不藏起它在跑`, w.head() === "running", w.head());
       Object.assign(w.raw(A2), HALT);
-      ok(`${tag}:讀帳失敗而且停著 → fail;程式還在跑就不講「下單程式沒在跑」`, w.head() === "fail:sp.btn:off" && w.v().note.key === "cx.failShort", [w.head(), w.v().note]);
+      ok(`${tag}:讀帳失敗而且停著 → fail;程式還在跑就不講「下單程式沒在跑」`, w.head() === "fail:sp.btn:off" && w.v().note.key === "sp.fail", [w.head(), w.v().note]);
       w.run("(id) => { __S.poAcct = id; }")("binance");
       ok(`${tag}:別的帳戶讀帳失敗不影響選到的`, w.head() === "running", w.head()); }
     { const w = page({ env, a2: Object.assign({ account_guard: { book_hold: { why: "rebind", ask: true } } }, HALT) });

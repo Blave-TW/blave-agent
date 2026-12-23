@@ -13596,6 +13596,17 @@ msgstr "已加進策略組合，還沒開始下單。"
 msgid "sp.addedHalted"
 msgstr "已加進策略組合，下單暫停中。"
 
+# 策略頁頭:選到的帳戶沒在跑這支、別的帳戶在跑(同網頁 workspace_sp_other_one／_many)
+msgid "sp.otherOne"
+msgstr "「{name}」正在用這支策略下單。"
+
+msgid "sp.otherMany"
+msgstr "另外 {n} 個帳戶正在用這支策略下單。"
+
+# 策略頁頭:連接失敗、下單程式還在跑;「設定」是連結
+msgid "sp.fail"
+msgstr "連接失敗。到「設定」處理。"
+
 # 策略頁金額框輸入格下:這支目前版的樣本外效率落在門檻下才出(沒跑過、過時不出)。只講事實、不寫建議(canon confirm-modal)
 msgid "sp.oosFail"
 msgstr "樣本外驗證沒過。"

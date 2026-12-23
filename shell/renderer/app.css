@@ -688,11 +688,13 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
 .rp-head > .rp-saved, .rp-head > .rp-ho-note, .rp-head > .rp-ho-acts, .rp-head > .rp-ho-cmp { flex: 0 0 100%; min-width: 0; }
 .rp-head .txt { flex: 1; min-width: 0; }
 /* 狀態詞／記號／主鈕／雲朵 icon 鈕共用一條中線(記號 20、狀態詞 12px 不貼頂;spec strategy-page-autotrade 附錄 A.3-2) */
-.rp-head .act { flex: none; display: flex; align-items: center; gap: var(--space-8); }
+.rp-head .act { flex: none; display: flex; align-items: center; gap: var(--space-8); min-height: 32px; max-width: 100%; }   /* 只有記號(20 高)時也跟策略名同一條中線 */
 /* 鈕旁的狀態詞(還沒連接帳戶、不能自動下單、開通中):6 字以內,整句原因放說明下一行(#rp-ho-note) */
 .rp-status { flex: none; font-size: 12px; line-height: 1.5; color: var(--ink-2); white-space: nowrap; }
 .rp-status.has-tip { cursor: help; text-decoration: underline dotted var(--color-greyLightMedium); text-underline-offset: 3px; }
 [data-theme="dark"] .rp-status.has-tip { text-decoration-color: var(--ink-3); }
+/* 多帳戶:動作槽講的是哪個帳戶。不受狀態詞 6 字限制;放不下時先縮它(spAcctFit) */
+.rp-status.sp-acct { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 /* 多帳戶:選到的帳戶「沒有在下單」(策略頁動作槽、策略組合標題旁同一顆),按了到自動下單頁。要被讀到的那一階 */
 .btn-quiet.sp-idle { color: var(--ink-2); white-space: nowrap; }
 .btn-quiet.sp-idle:hover { color: var(--ink); }

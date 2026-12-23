@@ -13474,6 +13474,15 @@ msgstr "Added to Portfolio. Not trading yet."
 msgid "sp.addedHalted"
 msgstr "Added to Portfolio. Trading is paused."
 
+msgid "sp.otherOne"
+msgstr "“{name}” is trading this strategy."
+
+msgid "sp.otherMany"
+msgstr "{n} other accounts are trading this strategy."
+
+msgid "sp.fail"
+msgstr "Connection failed. Fix it under Settings."
+
 msgid "sp.oosFail"
 msgstr "Failed out-of-sample validation."
 

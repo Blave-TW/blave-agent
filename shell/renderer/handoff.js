@@ -193,7 +193,7 @@ function hoPaint() {
   const had = act.contains(document.activeElement) ? document.activeElement.id : null, ho0 = $("rp-ho");
   const keep = { go: $("rp-go"), ho: ho0 && ho0.dataset.dir === dir ? ho0 : null };   // 換了視角(送上雲端 ↔ 拉回)就重建,不沿用另一個方向的節點
   act.hidden = !has || verHide; act.textContent = "";
-  if (typeof spPaintNote === "function") spPaintNote(act.hidden ? null : sv && sv.note);
+  if (typeof spPaintNote === "function") { spPaintNote(act.hidden ? null : sv && sv.note); if (!act.hidden && sv) spPaintOther(sv.other); }
   if (typeof spPaintSaved === "function") spPaintSaved(!act.hidden && !!(sv && sv.saved));
   // 搬家那一行最後畫:那一格的優先序是搬家 ＞ 主鈕原因句(spPaintNote 剛寫的)＞ 停機句
   if (act.hidden) { hoJobPaint(); if (had) $("rp-name").focus(); return; }
@@ -211,6 +211,7 @@ function hoPaint() {
     hoBusy();
   }
   hoJobPaint();
+  if (sv && sv.acctName) spAcctFit();
   if (had) { const n = $(had); if (n && act.contains(n) && !n.disabled) n.focus(); else $("rp-name").focus(); }
 }
 
