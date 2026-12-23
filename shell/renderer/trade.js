@@ -7263,7 +7263,9 @@ function trCfOpen(o) {
     } });
     return;
   }
-  const box = trCloudBox({
+  // 記號與框腳的交易所照要存的那個帳戶(多帳戶時整份回報有一個真錢就算真錢,會把模擬帳戶的框標成真錢);帳戶還沒進清單就照整份
+  const inAcct = (o) => (acct ? trLensRun({ id: acct }, () => trCloudBox(o), () => trCloudBox(o)) : trCloudBox(o));
+  const box = inAcct({
     title: cf.title, mark: cf.firing ? t(trCfPaperOnly() ? "tr.mode.paper" : "tr.mode.real") : null, markKind: trCfPaperOnly() ? "paper" : "real", lines: [], extra: frag,
     okDisabled: blocked || inOff(), ok: okText(cf.firing), opener, link, focus: inp ? "cf-in" : null,
     onCancel: () => { TR_CF.cur = null; cancel(); }, wrapTitle: !!acctName,
