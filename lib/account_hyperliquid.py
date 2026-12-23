@@ -6,9 +6,12 @@ it must be the MAIN address (an API wallet's address reads as empty). Nothing he
 to derive the API wallet's address from its key and to ask userRole about it.
 
 - Main-database USDC perps only (dex ""). HIP-3 dexes, vaults, staking, HyperEVM are not read.
-- Account modes (userAbstraction): "disabled" is standard, "unifiedAccount" is unified. "default",
-  "portfolioMargin", "dexAbstraction" are not mapped (spec §4.3, T3 decides "default"). VERIFIED_MODES (lib/venue_traits'
+- Account modes (userAbstraction): "disabled" and "default" (no mode ever chosen) are standard, "unifiedAccount" is
+  unified. "portfolioMargin", "dexAbstraction" are not mapped (spec §4.3). VERIFIED_MODES (lib/venue_traits'
   hyperliquid row) is THE gate: a mode not in it refuses the bind and every read. Empty = nothing is read.
+- "default" is not documented; measured 2026-12-23 on public accounts (11 mainnet, 16 testnet): margin on the perp side,
+  spot apart, as "disabled". If that ever changes, get_equity raises instead of reading a unified account as a standard
+  one: only a unified account's spot reply carries UNIFIED_KEY.
 - Equity: standard = the main dex's marginSummary.accountValue. Unified equity is not implemented (spec §4.3
   【待 T3】): a read in unified mode raises, loudly, instead of guessing.
 - No get_flows: which ledger delta types are external deposits / withdrawals is T12's (spec §4.4); the account
@@ -45,7 +48,8 @@ VERIFIED_MODES = (frozenset() if venue_traits is None
                   else frozenset(venue_traits.verified_modes(VENUE)) if not IS_MAINNET
                   else frozenset(venue_traits.TRAITS.get(VENUE, {}).get("verified_modes")
                                  or getattr(venue_traits, "listed_modes", lambda v: ())(VENUE)))
-MODE_WORDS = {"disabled": "standard", "unifiedAccount": "unified"}
+MODE_WORDS = {"disabled": "standard", "default": "standard", "unifiedAccount": "unified"}
+UNIFIED_KEY = "tokenToAvailableAfterMaintenance"   # in every unified spot reply (also an empty account's), in no standard one
 _ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 _KEY_NAMES = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")
 
@@ -151,12 +155,13 @@ def _state(env):
     return st
 
 
-def _spot_balances(env):
+def _spot_state(env):
+    """(the balance rows, the whole reply)."""
     st = _info({"type": "spotClearinghouseState", "user": _address(env)})
     rows = st.get("balances") if isinstance(st, dict) else None
     if not isinstance(rows, list):
         raise HyperliquidError("Hyperliquid's spotClearinghouseState reply could not be read", "unreadable")
-    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("coin"), str)]
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("coin"), str)], st
 
 
 def get_equity(env: dict) -> dict:
@@ -166,7 +171,10 @@ def get_equity(env: dict) -> dict:
         raise HyperliquidError("Hyperliquid unified-account equity is not implemented yet (spec §4.3, T3)",
                                "not_implemented")
     equity = _num(_state(env)["marginSummary"].get("accountValue"))
-    spot = sum(_num(r.get("total")) for r in _spot_balances(env) if r["coin"] == CURRENCY)
+    rows, st = _spot_state(env)
+    if UNIFIED_KEY in st:   # the money is on the spot side: accountValue is not this account's equity
+        raise HyperliquidError("Hyperliquid calls this account standard but answers as for a unified one", "unreadable")
+    spot = sum(_num(r.get("total")) for r in rows if r["coin"] == CURRENCY)
     return {"equity": equity, "currency": "USDC", "accounts": {"perp": equity, "spot": spot}}
 
 
@@ -205,7 +213,7 @@ def get_holdings(env: dict) -> list:
     """Spot wallet coins, display only. USDC at face value; other coins carry usdt_value None (no price read here)."""
     _read_mode(env)
     out = []
-    for r in _spot_balances(env):
+    for r in _spot_state(env)[0]:
         amount = _opt(r.get("total"))
         if not amount:
             continue

@@ -163,7 +163,8 @@ for label, reply in (("timeout", TimeoutError("timed out")), ("unreadable", "use
     check(code(out) == "UNKNOWN", f"A the main address's userRole {label} → UNKNOWN", out)
 
 for raw, verified, want in (("unifiedAccount", {"standard"}, "MODE_UNSUPPORTED"), ("unifiedAccount", {"standard", "unified"}, None),
-                            ("default", {"standard", "unified"}, "MODE_UNSUPPORTED"),
+                            ("default", {"standard"}, None), ("default", {"unified"}, "MODE_UNSUPPORTED"),
+                            ("dexAbstraction", {"standard", "unified"}, "MODE_UNSUPPORTED"),
                             ("portfolioMargin", {"standard", "unified"}, "MODE_UNSUPPORTED"),
                             ("disabled", set(), "MODE_UNSUPPORTED"), ({"x": 1}, {"standard"}, "UNKNOWN"),
                             (TimeoutError("t"), {"standard"}, "UNKNOWN")):
@@ -236,7 +237,17 @@ check(pos[0]["symbol"] == "BTCUSDT" and pos[0]["side"] == "short" and pos[0]["si
 hold = A.get_holdings(pair())
 check([h["asset"] for h in hold] == ["USDC", "PURR"] and hold[1]["usdt_value"] is None,
       "B holdings: spot coins with a balance, USDC at face value, others unpriced (never hidden)", hold)
-for raw in ("unifiedAccount", "default"):
+UNI = {"balances": SPOT["balances"], "tokenToAvailableAfterMaintenance": [[0, "14.0"]]}
+f = fake(userAbstraction="default", clearinghouseState=STATE, spotClearinghouseState=SPOT)
+check(A.get_equity(pair()) == eq, 'B "default" (no mode ever chosen) reads as standard')
+for raw in ("disabled", "default"):
+    f = fake(userAbstraction=raw, clearinghouseState={**STATE, "marginSummary": {"accountValue": "0.0"}}, spotClearinghouseState=UNI)
+    try:
+        got = A.get_equity(pair())
+    except A.HyperliquidError as e:
+        got = e.code
+    check(got == "unreadable", f"B {raw} but the spot reply is a unified account's → an error, never the perp side's 0", got)
+for raw in ("unifiedAccount", "portfolioMargin"):
     f = fake(userAbstraction=raw, clearinghouseState=STATE, spotClearinghouseState=SPOT)
     try:
         A.get_equity(pair())
