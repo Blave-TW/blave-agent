@@ -1147,11 +1147,35 @@ for word in ("batchModify", "batch_modify", '"modify"', "updateIsolatedMargin", 
 for word in ("HYPERLIQUID_SECRET_KEY", "_resolve", "_vault_secret", "hyperliquid_vault", "_take_local_line",
              "_read_plain", "use_local_secrets"):
     check(word not in src, f"the order lib never reads a key ({word})")
-posts = {getattr(n, "name", "") for n in __import__("ast").walk(__import__("ast").parse(src))
-         if isinstance(n, __import__("ast").FunctionDef) and '_post("/exchange"' in __import__("ast").get_source_segment(src, n)
-         and not any(isinstance(c, __import__("ast").FunctionDef) and c is not n for c in __import__("ast").walk(n))}
-check(posts == {"_noop", "_send_order", "cancel_order"}, "/exchange is posted only from _noop, _send_order, cancel_order",
-      posts)
+
+
+def exchange_users(text):
+    """(functions whose code names "/exchange", functions that touch _exchange), by top-level definition; "" = module level."""
+    import ast
+    named, used = set(), set()
+    for top in ast.parse(text).body:
+        docs = {id(n.body[0].value) for n in ast.walk(top) if isinstance(n, (ast.FunctionDef, ast.ClassDef))
+                and isinstance(n.body[0], ast.Expr)} | ({id(top.value)} if isinstance(top, ast.Expr) else set())
+        for n in ast.walk(top):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and "/exchange" in n.value and id(n) not in docs:
+                named.add(getattr(top, "name", ""))
+            if (isinstance(n, ast.Name) and n.id == "_exchange") or (isinstance(n, ast.Constant) and n.value == "_exchange"):
+                used.add(getattr(top, "name", ""))
+    return named, used
+
+
+SENDERS = {"_noop", "_send_order", "cancel_order"}
+named, used = exchange_users(src)
+check(named == {"_exchange"}, "/exchange is posted only from _exchange", named)
+check(used == SENDERS, "_exchange is called only from _noop, _send_order, cancel_order", used)
+check(exchange_users(src + '\ndef sneak(b):\n    return _post("/exchange", b)\n')[0] == {"_exchange", "sneak"}
+      and exchange_users(src + '\ndef sneak(e, b):\n    return _exchange(e, b)\n')[1] == SENDERS | {"sneak"}
+      and exchange_users(src + '\nsend = _exchange\n')[1] == SENDERS | {""},
+      "…a second poster, a fourth caller and an alias are each seen")
+others = [f"{d}/{f}" for d in ("lib", "manager", "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d)))
+          if f.endswith(".py") and f != "order_hyperliquid.py"
+          and re.search(r"order_hyperliquid(\.| import .*)_exchange\b", open(os.path.join(ROOT, d, f), encoding="utf-8").read())]
+check(not others, "no other module reaches _exchange", others)
 check("time.time()" not in re.sub(r"_new_cid\(\):.*?\n\n", "", src, flags=re.S),
       "no wall clock outside the client id stamp")
 
