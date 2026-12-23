@@ -319,6 +319,7 @@ def _hl_wallet(acct, env, state, now):
 # holds the key, and the user may have made the deposit.
 HL_VAULT_CHECK_S = 300
 HL_VAULT_PATH = os.path.join(WORKSPACE, "manager", "hl_vault_watch.json")
+HL_VAULT_LOCK = os.path.join(WORKSPACE, "state", "hl_vault_watch.lock")
 
 
 def _read_hl_vault_state():
@@ -350,7 +351,8 @@ def _hl_vault_turn():
     手動重測): both would read the same cursor and tell the same deposit."""
     with contextlib.ExitStack() as stack:
         try:
-            fh = stack.enter_context(atomic_file.open_truncate(HL_VAULT_PATH + ".lock", "w"))
+            os.makedirs(os.path.dirname(HL_VAULT_LOCK), exist_ok=True)
+            fh = stack.enter_context(atomic_file.open_truncate(HL_VAULT_LOCK, "w"))
             if os.name == "nt":
                 import msvcrt
                 msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
