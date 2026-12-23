@@ -29,7 +29,7 @@ let GEN = 0;
 const DOM = { "del-title": node("h6"), "del-ok": node("button"), "del-mark": node("span"), "del-scrim": node("div"), "cx-scrim": Object.assign(node("div"), { hidden: true }), "po-cfg": { querySelectorAll: () => [] }, "po-h": node("h5"), "rp": node("div") };
 const ctx = vm.createContext({ document: { createElement: node, createElementNS: (_ns, tag) => node(tag), createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, Promise, isFinite, console, setTimeout, clearTimeout,
   $: (id) => DOM[id] || { focus() {}, hidden: false }, t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), LANG: "zh", PAPER: "paper", BINANCE: "binance", CX_VENUES: { binance: { label: "Binance" } },
-  srSay() {}, trackFeature(n) { feats.push(n); }, trPollSoon() {}, envPaintLocalDots() {}, ENV: { sig: {}, cur: "local" }, psClose() {}, psRefocus() {}, mgSetMembers() {}, poPaintCfg() {},
+  srSay() {}, trSigAsk(_S, names) { ctx.ASKED = names; }, trackFeature(n) { feats.push(n); }, trPollSoon() {}, envPaintLocalDots() {}, ENV: { sig: {}, cur: "local" }, psClose() {}, psRefocus() {}, mgSetMembers() {}, poPaintCfg() {},
   confirmBox(o) { ctx.BOX = o; ctx.delCtx = { box: o }; DOM["del-scrim"].hidden = false; }, trCloudBox: (o) => o, TR_STALE_MS: 600000, ENV_JUST_MS: 300000, delCtx: null });
 vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; } function trSendError(res) { return 'rejected:' + (res && res.error); } function trKindOf() { return 'rejected'; } function trErrText(S, acct, res) { return trSendError(res); }", ctx);
 const pure = block("/* ── 純邏輯(", "/* ── 純邏輯到此") + block("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此");
@@ -666,6 +666,7 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     await vm.runInContext("poAdd(TR, 'n5', false)", ctx); await tick();
     ok("④ 按 A1:草稿勾進(picked 多 n5)、金額格空著、不送 amounts;沒有預覽 → 只對這支送 stats_refresh;記 po_add",
       S.picked && S.picked.has("n5") && S.raw.n5 === "" && !sends.some((x) => x.cmd === "amounts") && J(sends.filter((x) => x.cmd === "stats_refresh").map((x) => x.args)) === J([{ names: ["n5"] }]) && feats.includes("po_add") && S.a1.has("n5"), J({ sends, feats }));
+    ok("④ 勾進來就請主機先算這支的訊號", J(ctx.ASKED) === J(["n5"]), J(ctx.ASKED));
     S.edits.n5 = 100000; S.st.report.backtest_previews = { n5: pv5(true) };
     const f = open(); await f.box.onOk(); await tick();
     ok("④ 從 A1 進來的草稿存成功:記 po_add_saved;沒在跑不記 po_save_orders", feats.includes("po_add_saved") && !feats.includes("po_save_orders") && feats.includes("portfolio_save"), J(feats)); }

@@ -5374,6 +5374,7 @@ async function trSaveAcctStart(S, o) {
 /* 沒有要存金額的啟動框:按下補齊、單裡有先算的訊號,先等真的訊號(trSigSettle)。什麼都還沒送,〔取消〕照常;done 收 "same"／"changed"／"late" */
 async function trSettleStart(S, o, done) {
   const ctx = delCtx, open = () => !!ctx && delCtx === ctx && !$("del-scrim").hidden;
+  if (!ctx || ctx.busy) return; ctx.busy = true;
   $("del-body").querySelectorAll("input, button, select").forEach((x) => { x.disabled = true; }); $("del-ok").textContent = t("tr.starting"); delOkBusy(true);
   const end = await trSigSettle(S, Object.assign({}, o, { open }));
   if (end === "gone") { if (open()) delClose(false); return; }
