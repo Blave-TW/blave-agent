@@ -970,7 +970,8 @@ for (const lang of ["zh", "en"]) {
   if (W) {
     ok("資料夾 emoji:網頁 strat_folders.js SG_EMOJI 與 api / 電腦版逐字同一份", W.SG_EMOJI === EMO_SPEC, W.SG_EMOJI);
     ok("資料夾:網頁也沒有建市場資料夾(等 web 同批拿掉)", !W.MARKETS && !W.marketPlan, Object.keys(W.MARKETS || {}).join());
-    ok("資料夾上限:網頁資料夾 20、名稱 20、id 形狀同電腦版;map 網頁還是 200(放寬另一批)", W.FOLDERS_MAX === 20 && W.NAME_MAX === 20 && W.MAP_MAX === 200 && String(W.ID_RE) === "/^f[0-9a-z]{6,12}$/", JSON.stringify([W.FOLDERS_MAX, W.NAME_MAX, W.MAP_MAX, String(W.ID_RE)]));
+    const mMax = Number((/^const STRAT_PREFS_MAX = (\d+)/m.exec(sgMain) || [])[1]);   // 電腦版這個數上面已跟 api 比過
+    ok("資料夾上限:網頁資料夾 20、名稱 20、歸屬筆數與 id 形狀同電腦版", W.FOLDERS_MAX === 20 && W.NAME_MAX === 20 && mMax > 0 && W.MAP_MAX === mMax && String(W.ID_RE) === "/^f[0-9a-z]{6,12}$/", JSON.stringify([W.FOLDERS_MAX, W.NAME_MAX, W.MAP_MAX, mMax, String(W.ID_RE)]));
   }
   // 同一份測資跑兩邊的 sgBuild(want = 每組 [資料夾 id 或 null(未分類), 名字…])
   if (fs.existsSync(wVec)) {
