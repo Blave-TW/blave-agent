@@ -11482,20 +11482,53 @@ msgstr "Closes still go out, but the next one may be delayed. Open Blave to see 
 msgid "tm.evLeftOpen"
 msgstr "A position may be left open"
 
+msgid "tm.evLeftOpenNote"
+msgstr "The {symbol} signal has exited, but the account still holds some, maybe a missed fill. Blave won’t close it."
+
+msgid "tm.evLeftOpenNoteDo"
+msgstr "If you didn’t open it, close it in your exchange or broker app."
+
 msgid "tm.evRecordsUnread"
 msgstr "Order records unreadable, no orders sent"
+
+msgid "tm.evRecordsUnreadNote"
+msgstr "Order records can’t be read, so nothing is sent, including exits and stops."
+
+msgid "tm.evRecordsUnreadNoteDo"
+msgstr "To close, check orders in your exchange or broker app first. If this continues, email info@blave.org."
 
 msgid "tm.evHandCloseBroken"
 msgstr "Exits may close your own position"
 
+msgid "tm.evHandCloseBrokenNote"
+msgstr "The record of what you closed yourself is broken, so an exit may close your own position."
+
+msgid "tm.evHandCloseBrokenNoteDo"
+msgstr "Compare your positions. If they don’t match, pause trading and email info@blave.org."
+
 msgid "tm.evCloseMayRemain"
 msgstr "May still be open"
+
+msgid "tm.evCloseMayRemainNote"
+msgstr "The book may be missing a fill, so this symbol may not be fully closed. Check your exchange or broker app and close anything left that you didn’t open."
 
 msgid "tm.evCloseSeenFilled"
 msgstr "Last close counted as filled"
 
+msgid "tm.evCloseSeenFilledNote"
+msgstr "The account fell by that size with no report, so it won’t be sent again."
+
+msgid "tm.evCloseSeenFilledNoteDo"
+msgstr "In your broker app, check if that order filled. If unfilled, close that size there."
+
 msgid "tm.evHandCloseUnread"
 msgstr "Some exits and stops on hold"
+
+msgid "tm.evHandCloseUnreadNote"
+msgstr "Blave can’t tell if you already closed some symbols. If not, check orders in your exchange or broker app, then close there."
+
+msgid "tm.evHandCloseUnreadNoteDo"
+msgstr "No new entries. If this continues, email info@blave.org."
 
 msgid "tm.evClockHoldNote"
 msgstr "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it."

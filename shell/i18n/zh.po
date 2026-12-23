@@ -11584,20 +11584,53 @@ msgstr "平倉會照送，但可能晚一點。打開 Blave 看要核對什麼�
 msgid "tm.evLeftOpen"
 msgstr "可能有部位沒平到"
 
+msgid "tm.evLeftOpenNote"
+msgstr "{symbol} 的訊號出場了，帳戶裡還有部位。可能是漏記的那筆，Blave 不會平。"
+
+msgid "tm.evLeftOpenNoteDo"
+msgstr "到交易所或券商 app 看，不是你開的就自己平掉。"
+
 msgid "tm.evRecordsUnread"
 msgstr "讀不到下單紀錄，什麼單都先不送"
+
+msgid "tm.evRecordsUnreadNote"
+msgstr "讀不到下單紀錄，什麼單都先不送，平倉與停損也不會送。"
+
+msgid "tm.evRecordsUnreadNoteDo"
+msgstr "要平倉，到交易所或券商 app 看過委託再平。一直這樣就寫信到 info@blave.org。"
 
 msgid "tm.evHandCloseBroken"
 msgstr "策略出場可能平到你的部位"
 
+msgid "tm.evHandCloseBrokenNote"
+msgstr "你自己平掉的紀錄壞了，帳本可能多記，策略出場時可能平到你的部位。"
+
+msgid "tm.evHandCloseBrokenNoteDo"
+msgstr "先核對部位，對不上就暫停下單，寫信到 info@blave.org。"
+
 msgid "tm.evCloseMayRemain"
 msgstr "可能還有部位"
+
+msgid "tm.evCloseMayRemainNote"
+msgstr "帳本可能少記一筆，這個標的可能沒平完。到交易所或券商 app 核對，剩下不是你開的就平掉。"
 
 msgid "tm.evCloseSeenFilled"
 msgstr "上一筆平倉當作成交"
 
+msgid "tm.evCloseSeenFilledNote"
+msgstr "上一筆平倉當作成交，不會再送。帳戶剛好少了同樣口數，但沒收到回報。"
+
+msgid "tm.evCloseSeenFilledNoteDo"
+msgstr "到券商 app 看那筆委託有沒有成交，沒成交就自己平掉那幾口。"
+
 msgid "tm.evHandCloseUnread"
 msgstr "部分標的的平倉與停損先不送"
+
+msgid "tm.evHandCloseUnreadNote"
+msgstr "分不出有些標的你平掉了沒。還沒平的話，到交易所或券商 app 看過委託再平。"
+
+msgid "tm.evHandCloseUnreadNoteDo"
+msgstr "新倉也全部先停。一直這樣就寫信到 info@blave.org。"
 
 msgid "tm.evClockHoldNote"
 msgstr "這台電腦的時鐘不準，台指期新倉先暫停，平倉照常。打開 Blave 看怎麼恢復。"

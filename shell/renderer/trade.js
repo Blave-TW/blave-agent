@@ -3359,7 +3359,8 @@ function trPushLabels() {
     ev_order_unconfirmed: t("tr.ov.evUnconfirmed"), ev_order_unconfirmed_n: t("tm.evUnconfirmedNote"),
     ev_clock_skew_hold: t("tr.ov.evClockHold"), ev_clock_skew_hold_n: t("tm.evClockHoldNote"),
     ev_tw_entry_hold: t("tr.ov.evTwHold"), ev_tw_entry_hold_n: t("tm.evTwHoldNote"),
-    ev_position_left_open: t("tm.evLeftOpen"), ev_order_records_unread: t("tm.evRecordsUnread"), ev_hand_close_broken: t("tm.evHandCloseBroken"), ev_close_book_unclear: t("tm.evCloseMayRemain"), ev_close_seen_filled: t("tm.evCloseSeenFilled"), ev_hand_close_unread: t("tm.evHandCloseUnread"),   // 內文是列上機器寫的那句(p1FromState say)
+    ev_position_left_open: t("tm.evLeftOpen"), ev_order_records_unread: t("tm.evRecordsUnread"), ev_hand_close_broken: t("tm.evHandCloseBroken"), ev_close_book_unclear: t("tm.evCloseMayRemain"), ev_close_seen_filled: t("tm.evCloseSeenFilled"), ev_hand_close_unread: t("tm.evHandCloseUnread"),   // 內文是列上機器寫的那句(p1FromState say);沒寫才用下面的
+    ev_position_left_open_n: pn([t("tm.evLeftOpenNote"), t("tm.evLeftOpenNoteDo")]), ev_order_records_unread_n: pn([t("tm.evRecordsUnreadNote"), t("tm.evRecordsUnreadNoteDo")]), ev_hand_close_broken_n: pn([t("tm.evHandCloseBrokenNote"), t("tm.evHandCloseBrokenNoteDo")]), ev_close_book_unclear_n: t("tm.evCloseMayRemainNote"), ev_close_seen_filled_n: pn([t("tm.evCloseSeenFilledNote"), t("tm.evCloseSeenFilledNoteDo")]), ev_hand_close_unread_n: pn([t("tm.evHandCloseUnreadNote"), t("tm.evHandCloseUnreadNoteDo")]),
     ev_order_unconfirmed_close_waits_n: t("tr.err.unconfirmedCloseWaits"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),
@@ -11437,11 +11438,11 @@ function cxSignupRow() {
   const p = trEl("p", "cx-signup"), ln = trEl("span", "ln"), tip = trEl("span", "tip", t("cx.signup.tip"));
   tip.id = "cx-su-tip"; tip.setAttribute("role", "tooltip");
   CX_SU.links.forEach(({ venue, url }) => {
-    const name = trVenueLabel(venue), b = trEl("button", "btn-quiet", name);
-    b.type = "button"; b.id = "cx-su-" + venue;
-    b.setAttribute("aria-label", t("cx.signup.open", { venue: name })); b.setAttribute("aria-describedby", tip.id);
-    b.addEventListener("click", () => { trackFeature("cx_signup"); window.blave.openExternal(url); });
-    ln.appendChild(b);
+    const name = trVenueLabel(venue), signBtn = trEl("button", "btn-quiet", name);
+    signBtn.type = "button"; signBtn.id = "cx-su-" + venue;
+    signBtn.setAttribute("aria-label", t("cx.signup.open", { venue: name })); signBtn.setAttribute("aria-describedby", tip.id);
+    signBtn.addEventListener("click", () => { trackFeature("cx_signup"); window.blave.openExternal(url); });
+    ln.appendChild(signBtn);
   });
   p.append(trEl("span", "", t("cx.signup.lead")), ln, tip);
   return p;
