@@ -80,7 +80,7 @@ class _MachineBudget:
             now = time.time()
             try:
                 # min: a clock set back must not leave weight on the record for longer than a period
-                spent = [[min(float(t), now), float(w)] for t, w in json.loads(self._path.read_text())]
+                spent = [[min(float(t), now), float(w)] for t, w in json.loads(_read_text(self._path, encoding='utf-8'))]
             except (FileNotFoundError, ValueError, TypeError):
                 spent = []
             spent = sorted(r for r in spent if now - r[0] < self._period)
