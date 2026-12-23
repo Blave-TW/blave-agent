@@ -147,8 +147,8 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     // 事件那一支有自己的最小間隔(它不共用狀態輪詢那組):每次問之前先把假時鐘推過那個間隔
     const ask = (d) => { tick(EVENTS_MIN_GAP_MS); return h.events(d); };
     const res0 = await h.events(30), out = res0.events;
-    t("事件:POST 到契約的路徑,body 只有兩顆憑證 + days", evCalls.length === 1 && evCalls[0].u === "https://x" + EVENTS_ENDPOINT
-      && JSON.stringify(Object.keys(evCalls[0].b).sort()) === '["app_secret","days","token"]' && evCalls[0].b.days === 30);
+    t("事件:POST 到契約的路徑,body 只有兩顆憑證 + days + close_rows(認得平倉沒做成的新型別)", evCalls.length === 1 && evCalls[0].u === "https://x" + EVENTS_ENDPOINT
+      && JSON.stringify(Object.keys(evCalls[0].b).sort()) === '["app_secret","close_rows","days","token"]' && evCalls[0].b.days === 30 && evCalls[0].b.close_rows === 1);
     // ts 的單位是**秒**(api 的 agent_overview._epoch;畫面 ev.ts * 1000):這裡原樣往上交,不縮放
     t("事件:讀到了就是 OK;壞的列濾掉,欄位整成 { ts, type, data },ts 原樣是秒", res0.code === "OK" && out.length === 3 && out[0].ts === 120 && out[0].type === "desktop_action" && out[0].data.action === "halt" && out[2].type === "resume" && JSON.stringify(out[2].data) === "{}");
     // 「真的沒有事件」是 OK + 空陣列,跟「讀不到」不是同一件事(畫面各講各的話)
@@ -294,7 +294,11 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
   { const r = interpretOverview({ status: 200, body: ovBody() }, "USDT");
     t("曲線:形狀對成這台電腦那一份(equity_usdt → equity、壞點濾掉、today 只留 pnl / start_equity、unrealized null、baseline_ts)",
       r.code === "OK" && r.curve.curve.length === 4 && r.curve.curve[0].equity === 1000 && r.curve.curve[0].ts === 100 && r.curve.currency === "USDT" && r.curve.baseline_ts === 100
-      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && !("anomalies" in r.curve));
+      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && interpretOverview({ status: 200, body: ovBody({ unrealized_usdt: -3.5 }) }, "USDT").curve.unrealized === null && !("anomalies" in r.curve));
+    // spec empty-no-sentences §3:now／total 照收;舊 api 沒帶、或形狀不對就不帶 total(不可以變成 0,整塊績效會消失)
+    { const ov = (o) => interpretOverview({ status: 200, body: ovBody(o) }, "USDT").curve, n = ov({ total: 1, now: { ts: 11000, equity_usdt: 2040 } });
+      t("曲線:now／total 照收(equity_usdt → equity);舊 api 或形狀不對 → 沒有 total 這一欄、now null", n.total === 1 && JSON.stringify(n.now) === '{"ts":11000,"equity":2040,"basis":"equity"}' && ov({ total: 0, now: null }).total === 0
+        && [{}, { total: null }, { total: "2" }, { total: -1 }, { total: 1.5 }].every((o) => !("total" in ov(o))) && [{}, { now: null }, { now: { ts: 11000, equity_usdt: null } }, { now: { ts: "x", equity_usdt: 1 } }, { now: 5 }].every((o) => ov(o).now === null), JSON.stringify(n)); }
     // spec overview-perf-and-flows C-7.1(Wei 裁權益畫整段):資金異動不再換 basis 切段,記號改由組合績效那一份標
     t("曲線:權益畫整段,資金異動不換 basis(一律 equity;api 的異動清單不轉,記號讀組合績效那一份)", r.curve.curve.map((p) => p.basis).join() === "equity,equity,equity,equity");
     t("曲線:今天的損益跨過資金異動時 api 回 null → today null(畫「—」,不是 0)", interpretOverview({ status: 200, body: ovBody({ today: { start_ts: 100, start_equity: 1000, net_flows: 0, pnl: null } }) }, "USDT").curve.today === null
@@ -422,6 +426,7 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     t("這台電腦的績效:缺計價幣(api 會 400)、venue 不合、沒有裝置代號 → 不打、算讀不到", bad.concat([noDev]).every((x) => x.code === "UNREACH") && calls.length === n);
     tick(EVENTS_MIN_GAP_MS); await h.performance("all", "USDT"); await h.overview("all", "USDT");
     t("「全部」:績效端點送字串 all;曲線端點不認 all,照舊夾(壞值 → 30)", calls[n].b.days === "all" && calls[n + 1].b.days === 30);
+    reply = { status: 200, body: { machine: { state: "running" }, portfolio: { config: {} }, portfolio_stale: false, strategies_summary: [] } }; tick(MIN_GAP_MS); await h.refresh(true);   // 畫面手上有一份:自己的主機
     calls.length = 0; reply = { status: 422, body: { error_code: "OTHER_VENUE_LOCKED", blocked_by: "paper" } };
     const w1 = await h.flowWrite("local", "mark", { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 5, since: 1700000000, device: "evil" });
     t("寫入:local 打 /local/flow_mark、帶主行程的 device 與 since;錯誤碼回給畫面", calls.length === 1 && calls[0].u === "https://x" + FLOW_ENDPOINTS.local.mark && calls[0].b.device === dev && calls[0].b.since === 1700000000
@@ -429,14 +434,15 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     reply = { status: 200, body: { ok: true } };
     const w2 = await h.flowWrite("cloud", "unmark", { venue: "president", day: "2026-12-10" });
     t("寫入:cloud 撤銷打 /cloud/flow_unmark,不帶 device", calls[1].u === "https://x" + FLOW_ENDPOINTS.cloud.unmark && !("device" in calls[1].b) && w2.ok === true);
+    t("寫入:cloud 帶畫面以為的那台(host_owner),這台電腦那一側不帶", calls[1].b.host_owner === "self" && !("host_owner" in calls[0].b));
     const w3 = await h.flowWrite("cloud", "mark", { venue: "president", day: "bad" }); creds = null; const w4 = await h.flowWrite("cloud", "unmark", { venue: "president", day: "2026-12-10" });
     t("寫入:body 不合 → BAD_REQUEST、沒登入 → NO_LOGIN,都不打", w3.code === "BAD_REQUEST" && w4.code === "NO_LOGIN" && calls.length === 2); }
   t("main.js:local-performance／flow-write 走 handle();cloud host 的 device 用 mobileview 的裝置代號;preload 暴露兩支",
     /\n  handle\("local-performance", \(_e, q\) => cloudHost\(\)\.localPerformance\(q && typeof q === "object" \? q : \{\}\), \{ code: "UNREACH", perf: null \}\);/.test(mainSrc)
-    && /\n  handle\("flow-write", \(_e, side, op, q\) => cloudHost\(\)\.flowWrite\(side, op, q\), \{ ok: false, code: "FAIL" \}\);/.test(mainSrc)
+    && /\n  handle\("flow-write", \(_e, side, op, q, owner\) => \(side === "cloud" && !cloudHost\(\)\.isOwner\(owner\) \? lostOwner\(\{ ok: false, code: "OWNER_CHANGED" \}\) : cloudHost\(\)\.flowWrite\(side, op, q\)\.then\(\(r\) => \(r\.code === "OWNER_CHANGED" \? lostOwner\(r\) : r\)\)\), \{ ok: false, code: "FAIL" \}\);/.test(mainSrc)
     && /device: \(\) => require\("\.\/mobileview"\)\.deviceOf\(tm\(\)\.installId\(\)\),/.test(mainSrc)
     && /localPerformance: \(q\) => ipcRenderer\.invoke\("local-performance", q\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
-    && /flowWrite: \(side, op, q\) => ipcRenderer\.invoke\("flow-write", side, op, q\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")));
+    && /flowWrite: \(side, op, q, owner\) => ipcRenderer\.invoke\("flow-write", side, op, q, owner\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")));
   { const pfCalls = []; let pfCreds = { token: "acct-P", appSecret: "appsec-P" }, pfReply = { status: 200, body: pfBody() };
     const slept = []; const pfTimer = (fn, ms) => { slept.push(ms); clock += ms; fn(); return 0; };
     const h = createCloudHost({ apiBase: "https://x", getCreds: () => pfCreds, post: async (u, b) => { pfCalls.push({ u, b }); if (pfReply instanceof Error) throw pfReply; return pfReply; }, now: () => clock, setTimer: pfTimer, clearTimer: () => {} });
@@ -446,6 +452,12 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     // 跟權益曲線各自一份在途 / 節流(同一個 readDetail 做法):曲線剛打過不擋績效,績效自己的最小間隔照等
     { const n = pfCalls.length; pfReply = { status: 200, body: ovBody() }; const o = await h.overview(7, "USDT"); pfReply = { status: 200, body: pfBody() }; slept.length = 0; const p = await h.performance(7, "USDT");
       t("績效與曲線各自節流:曲線剛打過,績效不被擋、但自己等滿間隔", o.code === "OK" && p.code === "OK" && pfCalls.length === n + 2 && slept.join() === String(EVENTS_MIN_GAP_MS)); }
+    // 換帳號那一刻上一個人的請求還沒回來:新的人自己打一趟,不共用上一個人那一支(共用的話主行程會因為換了人回讀不到,要等 60 秒)
+    { let who = { token: "acct-A", appSecret: "a" }, go = []; const sent = [];
+      const x = createCloudHost({ apiBase: "https://x", getCreds: () => who, post: (u, b) => { sent.push(b.token); return b.token === "acct-A" ? new Promise((r) => go.push(r)) : Promise.resolve({ status: 200, body: ovBody() }); }, now: () => clock, setTimer: pfTimer, clearTimer: () => {} });
+      tick(EVENTS_MIN_GAP_MS); const a1 = x.overview(7, "USDT"), a2 = x.overview(7, "USDT"); who = { token: "acct-B", appSecret: "b" }; x.reset(); const b1 = x.overview(7, "USDT");
+      await new Promise((r) => setImmediate(r)); go.forEach((f) => f({ status: 200, body: ovBody() })); const [ra, , rb] = await Promise.all([a1, a2, b1]);
+      t("換帳號:上一個人還在途時,新的人自己打一趟、讀得到;上一個人那一支照舊回讀不到、同一個人才共用", sent.join() === "acct-A,acct-B" && rb.code === "OK" && ra.code === "UNREACH", JSON.stringify([sent, ra.code, rb.code])); }
     for (const bad of [{ status: 401, body: {} }, { status: 500, body: {} }, new Error("offline")]) { pfReply = bad; tick(EVENTS_MIN_GAP_MS); const r = await h.performance(7, "USDT");
       t("績效:讀不到 → UNREACH(不是空的六格),不拋(" + (bad instanceof Error ? "連不上" : bad.status) + ")", r.code === "UNREACH" && r.perf === null); }
     pfReply = { status: 200, body: pfBody() };

@@ -81,13 +81,13 @@ function credSecrets(a) {
   return { secrets: { capital_api_key: id, capital_password: pw } };
 }
 
-/* opts:{ send(cmd, args, secrets) → cloudCmd.send 的回傳, pick() → Promise<string|null>(選到的路徑), readFile(path) → Buffer,
+/* opts:{ send(cmd, args, secrets, sendOpts, owner) → cloudCmd.send 的回傳(owner = 開框時那一份是誰的哪一台,main.js ownedSend 比對), pick() → Promise<string|null>(選到的路徑), readFile(path) → Buffer,
           stat(path) → { size }, basename(path), after() 每次送完叫(main.js 拿來要一份新狀態) } */
 function createCapital(opts) {
   let picked = null;   // { buf, name }:只在這裡,不往外交
   const after = () => { try { if (opts.after) opts.after(); } catch (_) { /* 狀態刷新失敗不影響回傳 */ } };
   const forget = () => { if (picked && picked.buf) picked.buf.fill(0); picked = null; };
-  const send = async (cmd, args, secrets, sendOpts) => { let r = null; try { r = await opts.send(cmd, args, secrets || null, sendOpts); } catch (_) { /* 當沒送到 */ } after(); return r; };
+  const send = async (owner, cmd, args, secrets, sendOpts) => { let r = null; try { r = await opts.send(cmd, args, secrets || null, sendOpts, owner); } catch (_) { /* 當沒送到 */ } after(); return r; };
 
   async function pickPfx() {
     let p = null; try { p = await opts.pick(); } catch (_) { return { code: "PICK_FAILED" }; }
@@ -104,43 +104,43 @@ function createCapital(opts) {
   }
 
   /* a.keyChangeCode / a.lang:改金鑰驗證碼(cloudcmd 只收 6 碼、zh / en);每次叫都是新的 request_id */
-  async function saveCreds(a) {
+  async function saveCreds(a, owner) {
     const built = credSecrets(a);
     if (built.error) return { code: built.error };
-    const r = await send("credentials", { venue: "capital" }, built.secrets, { keyChangeCode: a.keyChangeCode, lang: a.lang });
+    const r = await send(owner, "credentials", { venue: "capital" }, built.secrets, { keyChangeCode: a.keyChangeCode, lang: a.lang });
     built.secrets.capital_password = ""; built.secrets = null;
     const out = interpret(r);
     // credentials 在主機上是同步寫檔:回條沒到就是不知道寫了沒(畫面講「沒回應」,不當成功)
     return out.code === "SENT" ? { code: "UNKNOWN_RESULT" } : out;
   }
 
-  async function step(name) {
+  async function step(name, owner) {
     if (!Object.prototype.hasOwnProperty.call(STEPS, name)) return { code: "BAD_ARGS" };
     const [cmd, args] = STEPS[name];
-    return interpret(await send(cmd, args));
+    return interpret(await send(owner, cmd, args));
   }
 
   /* 公鑰 → 封裝 → capital_pfx。KEY_EXPIRED 是主機當場拒收(鑰匙逾時或被新的作廢):自動重要一把、只重試一次。
      password 在這裡用完就不留;pfx 的 buffer 留到 forget(),匯出密碼打錯時不必重選檔 */
-  async function upload(password) {
+  async function upload(password, owner) {
     if (!picked) return { code: "NO_FILE" };
     if (typeof password !== "string" || !password || password.length > 256 || /[\r\n]/.test(password)) return { code: "BAD_PASSWORD" };
     for (let attempt = 0; attempt < 2; attempt++) {
-      const k = interpret(await send("capital_pfx_key", {}));
+      const k = interpret(await send(owner, "capital_pfx_key", {}));
       if (k.code === "SENT") return { code: "KEY_TIMEOUT" };   // 同步指令 20 秒沒回:主機沒在聽
       if (k.code !== "OK") return k;
       const res = k.result || {};
       if (!KEY_ID_RE.test(String(res.key_id || "")) || res.alg !== ALG || typeof res.spki !== "string") return { code: "KEY_INVALID" };
       let envelope;
       try { envelope = seal(res.spki, res.key_id, picked.buf, password); } catch (_) { return { code: "KEY_INVALID" }; }
-      const u = interpret(await send("capital_pfx", { key_id: res.key_id, envelope }));
+      const u = interpret(await send(owner, "capital_pfx", { key_id: res.key_id, envelope }));
       if (u.code === "KEY_EXPIRED" && attempt === 0) continue;
       return u;
     }
     return { code: "KEY_EXPIRED" };
   }
 
-  async function unbind() { return interpret(await send("credentials_remove", { env: ENV_NAMES.slice() })); }
+  async function unbind(owner) { return interpret(await send(owner, "credentials_remove", { env: ENV_NAMES.slice() })); }
 
   return { pickPfx, saveCreds, step, upload, unbind, forget, hasFile: () => !!picked };
 }

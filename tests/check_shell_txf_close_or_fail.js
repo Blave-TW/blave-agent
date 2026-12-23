@@ -46,6 +46,7 @@ ok("拒單 token market_closed 換 tr.err.marketClosed", /market_closed: "tr\.er
 // 部位表掛不掛(trLiveOrderErrs)與原文退路(trOrderErrRaw):列照 lib/portfolio._record_order_error 實際存進 order_errors.json 的樣子
 // (flatten 傳「close-all: [order_reject:market_closed] …」,存檔時 token 搬到最前面;rel-0155 跑一次 _record_order_error 取得)
 { const L = new Function([line(/^const TR_CAPITAL_PREFIX = .*$/m), line(/^const TR_CLOSE_ALL_RE = .*$/m),
+    /^const trCloseResumed = .*$/m.exec(trade)[0],
     ...["trCanonSym", "trCanonKey", "trCapitalCanon", "trTwFutCanon", "trTwFutVenue", "trMs", "trIsCloseAll", "trRowAcct", "trLiveOrderErrs", "trOrderErrRaw"].map(fn),
     "return { trLiveOrderErrs, trOrderErrRaw, trIsCloseAll };"].join("\n"))();
   const STORED = [
@@ -118,7 +119,7 @@ ok("拒單 token market_closed 換 tr.err.marketClosed", /market_closed: "tr\.er
     "tr.ov.evKeptFut", "tr.ov.evKeptNote", "tr.ov.evKeptNoteRel", "tr.ov.evKeptClockNote", "tr.ov.evKeptClockFarNote", "tr.cloud.ov.evKeptClockNote", "tr.cloud.ov.evKeptClockFarNote",
     "tr.closePos", "tr.closeTitle", "tm.txfOpenKept2", "tr.ov.evTxfOpenKept", "tr.ov.evCloseFromPaused"];
   ok("拿掉的句子兩語都不在", GONE.every((k) => g(zh, k) === undefined && g(en, k) === undefined), GONE.filter((k) => g(zh, k) !== undefined || g(en, k) !== undefined));
-  const SIX = ["tr.ov.evManualCloseLag", "tr.ov.evManualCloseQueued", "tr.ov.evManualCloseQueuedSoon", "tm.evCloseLagNote", "tm.evCloseQueuedNote", "tm.evCloseQueuedSoonNote"];
-  ok("六句手動平倉點名停止框那顆「暫停並關閉部位」", SIX.every((k) => g(zh, k).indexOf("「暫停並關閉部位」") >= 0 && g(en, k).indexOf("“Pause and Close Positions”") >= 0), SIX.map((k) => g(zh, k)));
-  ok("結果不明的全部平倉那句仍點名停止框那顆", g(zh, "tr.ov.evUnconfirmedCloseAllNote").indexOf("暫停並關閉部位") >= 0); }
+  // 停住時畫面上沒有「暫停並關閉部位」:請用戶到券商 app 平(designer close-rows-review §7)
+  const APP = ["tr.ov.evManualCloseLag", "tr.ov.evManualCloseQueued", "tm.evCloseLagNote", "tm.evCloseQueuedNote", "tr.ov.evUnconfirmedCloseAllNote", "tr.ov.evUnconfirmedReleasedCloseAllFilled"];
+  ok("手動平倉與結果不明那六句請用戶到 app 平,不點名停住時沒有的那顆鈕", APP.every((k) => / app /.test(g(zh, k)) && / app/.test(g(en, k)) && g(zh, k).indexOf("暫停並關閉部位") < 0 && !/Pause and Close/.test(g(en, k))), APP.map((k) => g(zh, k))); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

@@ -163,7 +163,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
     const { interpret, teamRefusal } = require("./cloudcmd"), i = interpret(r.res);
     if (i.gate) return { code: i.code, detail: i.gate };
     const team = teamRefusal({ ok: false, error: i.code, lock: i.lock });
-    return { code: i.code, detail: Object.assign({}, team ? { team } : {}, i.refused ? { refused: i.refused } : {}, i.machineState ? { machineState: i.machineState } : {}) };
+    return { code: i.code, detail: Object.assign({}, team ? { team } : {}, i.refused ? { refused: i.refused } : {}, i.moved ? { moved: true } : {}, i.machineState ? { machineState: i.machineState } : {}) };
   }
   const answer = (r) => (r.status === 200 && PID_RE.test(String(r.body.pending_id)) && (r.body.network === "mainnet" || r.body.network === "testnet")
     ? { pid: r.body.pending_id, net: r.body.network } : null);
@@ -265,12 +265,16 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
   }
 
   // ── 替雲端主機 ──
-  async function connectCloud({ account, lang, code }) {
+  // host:畫面以為在操作哪一台(cloud.js hostClaim)。guard:按下時那一份還是不是現在這個人、這台主機(main.js 帶 cloud.js isOwner)。第一次送之前不符 = 沒送;重問之前不符 = 不再問,照沒收到回應講(第一次可能到了)
+  async function connectCloud({ account, lang, code, guard, host: seen }) {
     if (!creds()) return { code: "NO_LOGIN", detail: {} };
+    const moved = () => !guard || !guard();
+    if (moved()) return { code: "OWNER_CHANGED", detail: {} };
     const mine = ++cloudSeq; cloud = null;
     const body = { request_id: crypto.randomBytes(16).toString("hex"), account, lang }; if (code) body.key_change_code = code;
+    const h = seen ? seen() : null; if (h != null) body.host_owner = h;
     let r = await api(CLOUD_ENDPOINT, body);
-    if (r.status === 0 && !r.code) r = await api(CLOUD_ENDPOINT, body);   // 沒收到回應:同一顆 request_id 再問一次,api 認得就回同一筆,不會多排一把
+    if (r.status === 0 && !r.code && !moved()) { const again = await api(CLOUD_ENDPOINT, body); if (again.body.error_code !== "HOST_CHANGED") r = again; }   // 沒收到回應:同一顆 request_id 再問一次,api 認得就回同一筆,不會多排一把;重問才說主機換了,同樣照沒收到回應講
     if (mine !== cloudSeq) return { code: "REPLACED", detail: {} };
     const got = answer(r);
     if (!got) return refused(r);
@@ -284,7 +288,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
     if (!a || (a.env !== "local" && a.env !== "cloud") || !(a.account === "new" || ACCOUNT_RE.test(String(a.account)))) return { code: "BAD_ARGS", detail: {} };
     if (busy) return { code: "BUSY", detail: {} };
     busy = true;
-    try { return await (a.env === "local" ? connectLocal : connectCloud)({ account: a.account, lang: a.lang, code: a.code }); }
+    try { return await (a.env === "local" ? connectLocal : connectCloud)({ account: a.account, lang: a.lang, code: a.code, guard: a.guard, host: a.host }); }
     finally { busy = false; }
   }
   // 〔打開授權頁〕:同一筆待簽,網址不變

@@ -750,9 +750,6 @@ msgstr "這支策略沒有回測資料。"
 msgid "tr.empty"
 msgstr "這支策略沒有進出場紀錄。"
 
-msgid "tr.emptyPf"
-msgstr "組合策略每次再平衡調的是一籃子標的的權重，沒有逐筆進出場紀錄。成交次數在「回測數據」。"
-
 msgid "tr.chartError"
 msgstr "圖表畫不出來，下方的進出場紀錄仍可查看。"
 
@@ -1810,7 +1807,7 @@ msgid "tr.unknown"
 msgstr "讀不到這台電腦的下單狀態"
 
 msgid "tr.unknownBody"
-msgstr "這一輪讀不到下單狀態，所以帳戶與部位暫時顯示不出來，過幾秒會再試。"
+msgstr "讀不到下單狀態，稍後會再試。"
 
 msgid "tr.unknownStop"
 msgstr "下單機可能還在跑。要停的話，按上面的「暫停下單」。"
@@ -2332,7 +2329,7 @@ msgid "tr.amountAria"
 msgstr "金額（{ccy}）"
 
 msgid "tr.noStrategies"
-msgstr "還沒有可以下單的策略。先請 agent 做一支，回測完就能設金額。"
+msgstr "還沒有可以下單的策略。"
 
 # 配置表上存了必被拒(US_SYMBOL)的美股訊號列:金額格鎖住,沒存過的這一列存檔時不送(trade.js trUsSaveRefused)
 msgid "tr.usLockNew"
@@ -2735,6 +2732,12 @@ msgstr "總權益"
 msgid "tr.ov.equityTip"
 msgstr "全帳戶合計，含未實現損益。"
 
+msgid "tr.ov.unreal"
+msgstr "未實現（合約持倉）"
+
+msgid "tr.ov.unrealTip"
+msgstr "現貨持幣的損益反映在當日損益"
+
 msgid "tr.ov.day"
 msgstr "當日損益"
 
@@ -2750,31 +2753,38 @@ msgstr "累積損益"
 msgid "tr.ov.rangeAll"
 msgstr "全部"
 
-msgid "tr.ov.empty"
-msgstr "還沒有帳戶淨值紀錄。連上交易所後，每整點記一次，電腦版要開著。"
-
-# 雲端視角的權益空狀態(trade.js trPaintOver);本機那句要 Blave 開著,雲端是主機自己記
-msgid "tr.ov.emptyCloud"
-msgstr "還沒有帳戶淨值紀錄。連上交易所後，主機每整點記一次。"
-
-# 只有一筆、畫不出線(trade.js trPaintOver);本機／雲端各一句,後半同 empty／emptyCloud
+# 這個區間一筆都沒有、更早有(trade.js trOvCurve);置中、跟圖同高
 msgid "tr.ov.emptyBaseline"
-msgstr "紀錄還不夠畫曲線，要兩筆。每整點記一次，電腦版要開著。"
+msgstr "這段期間沒有紀錄。"
 
-msgid "tr.ov.emptyBaselineCloud"
-msgstr "紀錄還不夠畫曲線，要兩筆。主機每整點記一次。"
+# 標題提示:紀錄還不到兩筆時,多久記一次收在這裡(本機要電腦版開著,雲端是主機自己記)
+msgid "tr.ov.recTip"
+msgstr "每整點記一次，電腦版要開著。"
+
+msgid "tr.ov.recTipCloud"
+msgstr "主機每整點記一次。"
+
+# 圖右下角與讀數卡:這一點是現在的權益,不是紀錄
+msgid "tr.ov.now"
+msgstr "現在"
+
+msgid "tr.ov.curveAriaNow"
+msgstr "權益曲線，{d} 的 {a} 到現在的 {b}"
+
+msgid "tr.ov.curveAriaOne"
+msgstr "權益曲線，只有一筆，{d} 是 {a}"
 
 msgid "tr.ov.basisNote"
 msgstr "這之前的點只算下單錢包，之後是全帳戶合計。兩段不相連。"
 
 msgid "tr.ov.curveUnreach"
-msgstr "現在讀不到雲端的權益紀錄，稍後會再試。這不代表沒有紀錄。"
+msgstr "現在讀不到雲端的權益紀錄，稍後會再試。"
 
 msgid "tr.ov.perf.label"
 msgstr "組合績效"
 
 msgid "tr.ov.perf.gating"
-msgstr "資料累積中"
+msgstr "—"
 
 msgid "tr.ov.perf.cum"
 msgstr "累積報酬"
@@ -2933,11 +2943,8 @@ msgstr "{d}還沒有出現回撤，沒有東西可以拿來除。"
 msgid "tr.ov.perf.login"
 msgstr "登入看績效"
 
-msgid "tr.ov.perf.goSettings"
-msgstr "去設定"
-
-msgid "tr.ov.perf.uploadOff"
-msgstr "上傳關著，這台電腦的績效算不出來。"
+msgid "tr.ov.perf.uploadOn"
+msgstr "開啟上傳看績效"
 
 msgid "tr.ov.perfUnreachLocal"
 msgstr "現在讀不到組合績效，稍後會再試。"
@@ -3305,6 +3312,36 @@ msgstr "報告「{title}」上傳失敗"
 msgid "tr.ov.evMemLowNote"
 msgstr "{mem_total} 只剩 {mem_avail}，程序可能被系統砍掉"
 
+msgid "tr.ov.evCertSoon"
+msgstr "API 錢包快到期"
+
+msgid "tr.ov.evCertSoonNote"
+msgstr "{date}到期，到設定按「續期」"
+
+msgid "tr.ov.twDay"
+msgstr "{m} 月 {d} 日"
+
+msgid "tr.ov.evCertExpired"
+msgstr "API 錢包已到期"
+
+msgid "tr.ov.evCertExpiredNote"
+msgstr "新單與平倉都送不出去，到設定按「續期」"
+
+msgid "tr.ov.evHlVault"
+msgstr "有錢存進 Hyperliquid 金庫"
+
+msgid "tr.ov.evHlVaultNote"
+msgstr "{usdc} USDC。不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包"
+
+msgid "tr.ov.evHlVaultNoteNoAmt"
+msgstr "不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包"
+
+msgid "tr.ov.evHlVaultTip"
+msgstr "金庫 {vault}"
+
+msgid "tr.ov.evResumedMidwayNote"
+msgstr "中途按了「啟動下單」"
+
 msgid "tr.ov.evMemLow"
 msgstr "主機記憶體快用完"
 
@@ -3485,7 +3522,7 @@ msgid "tr.ov.evRecovered"
 msgstr "已恢復"
 
 msgid "tr.ov.evUnreach"
-msgstr "現在讀不到雲端的事件紀錄，稍後會再試。這不代表這段期間沒有發生事情。"
+msgstr "現在讀不到雲端的事件紀錄，稍後會再試。"
 
 # ── trade:end ──
 
@@ -3737,9 +3774,6 @@ msgstr "雲端主機已停機。"
 
 msgid "wc.goTrade"
 msgstr "到自動下單"
-
-msgid "side.cloud.emptyReady"
-msgstr "主機已經開好了。策略送上來之後，會列在這裡。"
 
 msgid "env.empty.starting"
 msgstr "雲端主機啟動中，通常 1 分鐘左右。"
@@ -5006,10 +5040,10 @@ msgid "sg.e.1F388"
 msgstr "氣球"
 
 msgid "rp.noBt"
-msgstr "這一支還沒有回測結果，所以只看得到程式碼。要看數字，可以請右邊的 agent 跑一次回測。"
+msgstr "還沒有回測，可以請 agent 跑一次。"
 
 msgid "rp.noBtB"
-msgstr "警示、選股、網格這類策略不做回測，所以只看得到程式碼。"
+msgstr "這類策略不做回測。"
 
 msgid "rp.missKey.one"
 msgstr "缺 {a} 的金鑰，回測跑不起來。"
@@ -5098,26 +5132,92 @@ msgstr "請在群益下單軟體手動平倉"
 # 全部平倉跳過這家是因為還沒讀到夠新的部位(剛送過單;manual_close_required reason snapshot_lag;群益、統一都會發;
 # 字同 api openclaw/notify.py _MANUAL_CLOSE_SNAPSHOT_LAG(券商名同 _VENUE_NAMES 短名),web workspace_ov_ev_manual_close_lag;整句一則,不拆說明,與 api 逐字同);{broker} 照下面對照表
 msgid "tr.ov.evManualCloseLag"
-msgstr "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
+msgstr "沒替{broker}平倉：還沒讀到最新的部位。到{broker} app 看過委託再平。"
 
 # 整家沒平成(order_errors 的 symbol "*"、close-all 開頭、沒有 kind):前一句標題、後一句說明,部位表底兩句接著放;api notify.py _CLOSE_ALL_FAILED 逐字同。{venue} 走 trVenueFill(漢字名拿掉空格);認不得交易所或模擬用 Any
 msgid "tr.ov.evCloseAllFail"
 msgstr "{venue} 的平倉沒有完成，部位可能還在。"
 
 msgid "tr.ov.evCloseAllFailDo"
-msgstr "再按一次「暫停並關閉部位」，或到 {venue} 平倉。"
+msgstr "到 {venue} app 看過委託再平。"
 
 msgid "tr.ov.evCloseAllFailAny"
 msgstr "平倉沒有完成，部位可能還在。"
 
 msgid "tr.ov.evCloseAllFailDoAny"
-msgstr "再按一次「暫停並關閉部位」，或自己手動平倉。"
+msgstr "到交易所或券商 app 看過委託再平。"
+
+# 模擬帳戶的整家沒平成:沒有 app 可以去平
+msgid "tr.ov.evCloseAllFailDoPaper"
+msgstr "跟 agent 說要平倉。"
 
 msgid "tr.ov.evManualCloseQueued"
-msgstr "沒替{broker}平倉：上一筆平倉還在等回報。{at} 後再按「暫停並關閉部位」，或到券商看過委託再平。"
+msgstr "沒替{broker}平倉：上一筆平倉還在等回報。到{broker} app 看過委託再平。"
 
-msgid "tr.ov.evManualCloseQueuedSoon"
-msgstr "沒替{broker}平倉：上一筆平倉還在等回報。過幾分鐘再按「暫停並關閉部位」，或到券商看過委託再平。"
+# 台指期三家的平倉沒做成,一種一句(trCloseCase;spec close-preopen-copy §1):整句同網頁 workspace_ov_ev_close_*;{open} 那一盤開盤、{at} 可以再按的時間,都是台灣時間
+msgid "tr.ov.evCloseWaitOpen"
+msgstr "{broker}已收到平倉單，{open} 開盤後才知道有沒有成交。{at} 前不要再按，也不要自己平倉。"
+
+msgid "tr.ov.evCloseWaitOpenUnknown"
+msgstr "平倉單已送出，{open} 開盤後才知道{broker}有沒有成交。{at} 前不要再按，也不要自己平倉。"
+
+msgid "tr.ov.evCloseWaitOpenAgain"
+msgstr "這次沒有再送：{broker}上一筆平倉還在等開盤。{at} 前不要自己平倉，之後部位還在，再到{broker} app 平掉。"
+
+msgid "tr.ov.evCloseNoReport"
+msgstr "{broker}還沒回報平倉有沒有成交。到{broker} app 看過委託再平。"
+
+msgid "tr.ov.evCloseEndedAgain"
+msgstr "這次沒有再送：{broker}上一筆平倉沒有成交，部位還在。{open} 開盤後到{broker} app 平掉。"
+
+msgid "tr.ov.evCloseNoRecord"
+msgstr "沒替{broker}平倉：讀不到先前的下單紀錄。{at} 前不要自己平倉，之後部位還在，再到{broker} app 平掉。"
+
+msgid "tr.ov.evCloseNoFillOpen"
+msgstr "{broker}這筆平倉沒有成交，部位還在。{open} 開盤後到{broker} app 平掉。"
+
+msgid "tr.ov.evCloseNoFill"
+msgstr "{broker}這筆平倉沒有成交，部位還在。到{broker} app 平掉。"
+
+# 帳戶跟 Blave 的紀錄對不上時(trUnxMode),平倉沒做成的列不叫人再按:事實一句＋去哪核對一句,事件列只用事實;整句定案在 designer close-rows-review-2026-12-23 §1,同網頁 workspace_ov_ev_unx_*。{venue} 走 trVenueFill
+msgid "tr.ov.evUnxWaitOpen"
+msgstr "這次沒有再送：{broker}上一筆平倉還在等開盤。{at} 前不要自己平倉。"
+
+msgid "tr.ov.evUnxNoRecord"
+msgstr "沒替{broker}平倉：讀不到先前的下單紀錄。{at} 前不要自己平倉。"
+
+msgid "tr.ov.evUnxNoReport"
+msgstr "{broker}還沒回報平倉有沒有成交。"
+
+msgid "tr.ov.evUnxQueued"
+msgstr "沒替{broker}平倉：上一筆平倉還在等回報。"
+
+msgid "tr.ov.evUnxLag"
+msgstr "沒替{broker}平倉：還沒讀到最新的部位。"
+
+msgid "tr.ov.evUnxEnded"
+msgstr "這次沒有再送：{broker}上一筆平倉沒有成交。"
+
+msgid "tr.ov.evUnxEndedOpen"
+msgstr "這次沒有再送：{broker}上一筆平倉沒有成交，部位還在。"
+
+msgid "tr.ov.evUnxNoFill"
+msgstr "{broker}這筆平倉沒有成交。"
+
+msgid "tr.ov.evUnxNoFillOpen"
+msgstr "{broker}這筆平倉沒有成交，部位還在。"
+
+msgid "tr.ov.evUnxCheck"
+msgstr "先到 {venue} 核對。"
+
+msgid "tr.ov.evUnxCheckAny"
+msgstr "先核對帳戶。"
+
+msgid "tr.ov.evUnxUnconfirmed"
+msgstr "有一筆單結果不明，不在這次平倉裡。不要自己下單，告訴 agent 成交多少。"
+
+msgid "tr.ov.evUnxFilled"
+msgstr "這筆單已成交、已記進帳本。"
 
 msgid "tr.ov.brokerCapital"
 msgstr "群益"
@@ -5522,7 +5622,7 @@ msgid "tr.pick.gone"
 msgstr "已不存在，取消勾選可移除"
 
 msgid "tr.pick.noneChosen"
-msgstr "還沒有選策略。按「選擇策略」把要下單的策略加進來。"
+msgstr "還沒有選策略。"
 
 msgid "rob.metaScan"
 msgstr "掃描"
@@ -8255,7 +8355,7 @@ msgid "shl.goneCloud"
 msgstr "原報告已因儲存上限被移除，公開版本仍有效。"
 
 msgid "shl.empty"
-msgstr "目前沒有公開中的報告。要公開，打開一份報告按「分享」。"
+msgstr "目前沒有公開中的報告。"
 
 msgid "shl.loadFail"
 msgstr "讀不到公開連結，請檢查網路後再試。"
@@ -9902,7 +10002,7 @@ msgid "mg.shortTip"
 msgstr "歷史 {n} 天 ≤ 回看 {l} 天，無法回測"
 
 msgid "mg.single"
-msgstr "僅 {n} 檔策略，無法對比隨機組合，回測已停用"
+msgstr "選兩支以上才能回測。"
 
 msgid "mg.singleTip"
 msgstr "僅 1 檔策略，無法對比隨機組合"
@@ -10191,6 +10291,10 @@ msgstr "到策略組合設定"
 # 暫停但平倉停損照走(舊 lib 的自動暫停、不凍結的手動暫停)
 msgid "tr.head.pausedKeep"
 msgstr "已暫停 · 不開新倉，平倉停損照常"
+
+# 暫停中有平倉沒做成的列、那個部位讀回來還開著(trCloseLeft):接在狀態詞後面;帳戶表那一列也用
+msgid "tr.head.leftOpen"
+msgstr "還有部位沒平掉"
 
 # 換金鑰後要回答是不是同一個帳戶;鈕是〔確認帳戶〕
 msgid "tr.head.acct"
@@ -11715,32 +11819,50 @@ msgid "tm.evCloseLag"
 msgstr "部位這次沒平倉"
 
 msgid "tm.evCloseLagNote"
-msgstr "還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
+msgstr "還沒讀到最新的部位。到券商 app 看過委託再平。"
 
 # 整家沒平成的系統通知(不是交易所拒單)
 msgid "tm.evCloseAllFail"
 msgstr "平倉沒有完成"
 
+msgid "tm.evHaltUnexplainedAcct"
+msgstr "{broker}部位對不上"
+
+msgid "tm.evCloseAllFailAcct"
+msgstr "{broker}的平倉沒有完成"
+
 msgid "tm.evCloseAllFailNote"
-msgstr "部位可能還在。打開 Blave，再按一次「暫停並關閉部位」。"
+msgstr "部位可能還在。到交易所或券商 app 看過委託再平。"
+
+msgid "tm.evHlVaultNote"
+msgstr "{usdc} USDC。不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包。"
+
+msgid "tm.evHlVaultNoteNoAmt"
+msgstr "不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包。"
 
 msgid "tm.evCloseQueued"
-msgstr "群益部位這次沒平倉"
+msgstr "{broker}部位這次沒平倉"
 
 msgid "tm.evCloseQueuedNote"
-msgstr "上一筆平倉還在等回報。{at} 後再按「暫停並關閉部位」，或到群益下單軟體看過委託再平。"
+msgstr "上一筆平倉還在等回報。到券商 app 看過委託再平。"
 
-msgid "tm.evCloseQueuedSoonNote"
-msgstr "上一筆平倉還在等回報。過幾分鐘再按「暫停並關閉部位」，或到群益下單軟體看過委託再平。"
+msgid "tm.evCloseNoReport"
+msgstr "{broker}平倉還沒回報"
+
+msgid "tm.evCloseNoReportNote"
+msgstr "到券商 app 看過委託再平。"
+
+msgid "tm.evCloseNoFillNote"
+msgstr "部位還在。到券商 app 平掉。"
 
 msgid "tr.ov.evUnconfirmedCloseAll"
 msgstr "沒有一起平倉"
 
 msgid "tr.ov.evUnconfirmedCloseAllNote"
-msgstr "有一筆單結果不明，不在這次平倉裡。不要自己下單，告訴 agent 成交多少再按「暫停並關閉部位」。"
+msgstr "有一筆單結果不明，不在這次平倉裡。不要自己下單，先告訴 agent 成交多少，再到交易所或券商 app 平掉。"
 
 msgid "tr.ov.evUnconfirmedReleasedCloseAllFilled"
-msgstr "這筆單已成交、已記進帳本。要全平，再按「暫停並關閉部位」。"
+msgstr "這筆單已成交、已記進帳本。要全平，到交易所或券商 app 平掉。"
 
 msgid "tr.ov.evUnconfirmedReleasedCloseAllNone"
 msgstr "這筆單沒有成交，不用再處理。"
@@ -15774,6 +15896,69 @@ msgstr "補齊部位時，正在等新訊號的帳戶也會一起補。"
 
 msgid "macct.waitTypeB"
 msgstr "「{name}」沒有固定的執行週期，不能等新訊號。先取消勾選再存。"
+
+msgid "macct.signinChanged"
+msgstr "Blave 的登入換過了，改動沒有儲存。"
+
+msgid "own.signin"
+msgstr "Blave 的登入換過了，這次沒有送出。"
+
+msgid "own.signinStop"
+msgstr "Blave 的登入換過了，這次沒有送出。原本的帳號可能還在下單，登回去再按一次。"
+
+msgid "own.host"
+msgstr "雲端主機換過了，這次沒有送出。"
+
+msgid "own.hostStop"
+msgstr "雲端主機換過了，這次沒有送出。你自己那台可能還在下單，到網頁工作頁再按一次。"
+
+msgid "own.hostSave"
+msgstr "雲端主機換過了，改動沒有儲存。"
+
+msgid "own.selfPaused"
+msgstr "已暫停你自己的雲端主機。這次沒有動到團隊主機，要停就請建立者處理。"
+
+msgid "own.selfPausedAcct"
+msgstr "已暫停你自己雲端主機上的「{name}」。這次沒有動到團隊主機，要停就請建立者處理。"
+
+msgid "own.self"
+msgstr "現在是你自己的雲端主機，這裡只能暫停，這次沒有送出。到網頁工作頁操作。"
+
+msgid "own.selfSave"
+msgstr "現在是你自己的雲端主機，這裡只能暫停，改動沒有儲存。到網頁工作頁設定。"
+
+msgid "own.selfStop"
+msgstr "現在是你自己的雲端主機，這裡只能暫停，這次沒有送出。它可能還在下單，到網頁工作頁再按一次。"
+
+msgid "own.teamStop"
+msgstr "你已經不能操作原本的團隊主機，這次沒有送出。它可能還在下單，請建立者處理。"
+
+msgid "own.any"
+msgstr "登入或雲端主機換過了，這次沒有送出。"
+
+msgid "own.anyStop"
+msgstr "登入或雲端主機換過了，這次沒有送出。原本那台可能還在下單，先去確認。"
+
+msgid "own.anySave"
+msgstr "登入或雲端主機換過了，改動沒有儲存。"
+
+msgid "macct.goneUnsaved"
+msgstr "「{name}」已解除連接，改動沒有儲存。"
+
+msgid "macct.unbindNoSave"
+msgstr "「{name}」正在解除連接，不能儲存。"
+
+msgid "macct.changedSave"
+msgstr "帳戶狀態剛變了，沒有儲存。再試一次。"
+
+msgid "macct.changedBox"
+msgstr "帳戶狀態剛變了，不能儲存。關掉這個框再試一次。"
+
+msgid "macct.movedSave"
+msgstr "已存的金額剛變了，這次沒有儲存。看過再按一次。"
+
+msgid "macct.movedBox"
+msgstr "已存的金額剛變了，這次沒有儲存。關掉這個框，看過再存一次。"
 
 msgid "macct.changed"
 msgstr "帳戶狀態剛變了，這次沒有送出。再按一次。"

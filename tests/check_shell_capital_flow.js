@@ -42,7 +42,7 @@ app.whenReady().then(async () => {
   const run = (s) => w.webContents.executeJavaScript("(() => { " + s + "; return 0; })()", true);   // 賦值成函式的那幾行:回傳值不能跨 IPC
   const S = Math.floor(Date.now() / 1000);
   // 雲端視角、主機運行中;輪詢停掉(狀態由測試直接換)
-  const setState = (report) => js(`(() => { TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", machine: { state: "running", public_ip: "203.0.113.9", os_type: "windows" }, strategies: [] }, report: ${J(report)} }; capPaint(); })()`);
+  const setState = (report) => js(`(() => { TR_BAGS.cloud.epoch = 7; TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", epoch: 7, machine: { state: "running", public_ip: "203.0.113.9", os_type: "windows" }, strategies: [] }, report: ${J(report)} }; capPaint(); })()`);
   await js(`(() => { trPollSoon = () => {}; trPoll = async () => {}; if (ENV.cur !== "cloud") envSwitch("cloud"); })()`);
   const open = async (report, venue) => { await setState(report); await js(`(() => { if (!$("cx-scrim").hidden) cxModalClose(false); window.__calls = []; cxModalOpen(null, ${J(venue || null)}); if (${J(!venue)}) $("cx-tile-capital").click(); })()`); await wait(100); };
   const view = () => js(`CAP.view`);
@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
   // ③ 過渡期:帳密存成功、setup 回 NOT_CAPABLE
   await run(`window.__over.capitalCreds = async () => ({ code: "OK" }); window.__over.capitalStep = async () => ({ code: "NOT_CAPABLE" });`);
   await js(`$("cx-go").click()`); await wait(150);
-  ok("② 先存帳密(ID 與密碼原樣交主行程、第三個參數只帶 lang、第一趟沒有 keyChangeCode)再送 setup", J(await calls("capitalCreds")) === J([["A123456789", "tr-secret-pw", { lang: await js(`LANG`) }]]) && J(await calls("capitalStep")) === J([["setup"]]));
+  ok("② 先存帳密(ID 與密碼原樣交主行程、第三個參數只帶 lang、第一趟沒有 keyChangeCode)再送 setup", J(await calls("capitalCreds")) === J([["A123456789", "tr-secret-pw", { lang: await js(`LANG`) }, 7]]) && J(await calls("capitalStep")) === J([["setup", 7]]));
   ok("② 送出後 DOM 與畫面狀態裡都沒有交易密碼", !(await js(`document.body.innerHTML.includes("tr-secret-pw") || [...document.querySelectorAll("input")].some((i) => i.value === "tr-secret-pw") || CAP.pw === "tr-secret-pw"`)));
   ok("③ 主機不認得 capital_* → 交給 agent 那一態(三步 + 主鈕)", (await view()) === "c-handoff" && (await js(`$("cx-go").textContent.trim()`)) === (await t("cap.ho.go")));
   await run(`window.__sent = null; window.submitMessage = async (m, o) => { window.__sent = [m, o]; return true; };`);
@@ -88,14 +88,14 @@ app.whenReady().then(async () => {
   ok("④ 選好檔(只有檔名)+ 密碼 → 上傳鈕可按", (await text()).indexOf("A123456789.pfx") >= 0 && (await js(`$("cap-upload").getAttribute("aria-disabled")`)) === "false");
   await run(`window.__over.capitalUpload = async () => ({ code: "SENT" });`);
   await click("cap-upload"); await wait(50);
-  ok("④ 上傳送的是匯出密碼;送出後欄位清空、進「匯入中」、記 cap_pfx_upload", J(await calls("capitalUpload")) === J([["export-pw"]]) && (await view()) === "c-importing" && !(await js(`CAP.ppw`))
+  ok("④ 上傳送的是匯出密碼;送出後欄位清空、進「匯入中」、記 cap_pfx_upload", J(await calls("capitalUpload")) === J([["export-pw", 7]]) && (await view()) === "c-importing" && !(await js(`CAP.ppw`))
     && (await calls("trackFeature")).some((c) => c[0] === "cap_pfx_upload"));
   await setState({ platform: "Windows", venues: VEN, capital_connect: cc({ updated_at: S + 5, busy: "capital_pfx", cert: { status: "ok", at: S + 5, not_after: "2027-09-26T15:59:59Z" }, probe: { status: "running", at: S + 5 } }) });
   ok("④ 回報:匯入完、確認帳密中 → c-probe(憑證列轉圈)", (await view()) === "c-probe");
   await run(`window.__calls = []; window.__over.capitalStep = async () => ({ code: "SENT" });`);
   await setState({ platform: "Windows", venues: VEN, capital_connect: cc({ updated_at: S + 20, cert: { status: "ok", at: S + 5, not_after: "2027-09-26T15:59:59Z" }, probe: { status: "ok", at: S + 20, state: "ok", code: 0, futures: true, securities: true } }) });
   await wait(50); await setState({ platform: "Windows", venues: VEN, capital_connect: cc({ updated_at: S + 20, cert: { status: "ok", at: S + 5, not_after: "2027-09-26T15:59:59Z" }, probe: { status: "ok", at: S + 20, state: "ok", code: 0, futures: true, securities: true } }) });
-  ok("④ 帳密確認通過 → 自動送 finish,只送一次", J(await calls("capitalStep")) === J([["finish"]]) && (await view()) === "c-finish");
+  ok("④ 帳密確認通過 → 自動送 finish,只送一次", J(await calls("capitalStep")) === J([["finish", 7]]) && (await view()) === "c-finish");
   await setState({ platform: "Windows", venues: VEN, capital_connect: cc({ updated_at: S + 40, cert: { status: "ok", at: S + 5, not_after: "2027-09-26T15:59:59Z" }, probe: { status: "ok", at: S + 20, state: "ok", code: 0, futures: false, securities: true }, worker: { status: "ok", at: S + 40 } }) });
   ok("④ 下單程式起來 → 完成(只讀到證券:期貨那列「—」+ 另簽一句)、主鈕是「完成」、記 cap_ready",
     (await view()) === "c-done-ts" && (await text()).indexOf(await t("cap.tfMissing")) >= 0 && (await js(`$("cx-go").textContent.trim()`)) === (await t("cap.finish"))
@@ -112,14 +112,14 @@ app.whenReady().then(async () => {
   ok("⑥ 307 → c-pw-locked,只有「我已解鎖」", (await view()) === "c-pw-locked" && (await js(`!!$("cap-unlock") && !$("cap-id")`)));
   await run(`window.__over.capitalStep = async (n) => (n === "unlock" ? { code: "PW_RECHECK_NEEDED" } : { code: "SENT" });`);
   await click("cap-unlock"); await wait(50);
-  ok("⑥ 送的是 unlock;主機拒絕 → 只剩重填帳密(兩欄)+ 改密碼那一句", J(await calls("capitalStep")) === J([["unlock"]]) && (await view()) === "c-pw-change"
+  ok("⑥ 送的是 unlock;主機拒絕 → 只剩重填帳密(兩欄)+ 改密碼那一句", J(await calls("capitalStep")) === J([["unlock", 7]]) && (await view()) === "c-pw-change"
     && (await js(`!!$("cap-id") && !!$("cap-pw")`)) && (await text()).indexOf(await t("cap.err.pwChange")) >= 0);
   ok("⑥ 一列只有一個紅記號:密碼的錯在欄下(紅字、沒有第二個短劃)", (await js(`[...document.querySelectorAll("#cx-body .cap-step")].every((li) => li.querySelectorAll(".fault-mark").length <= 1)`))
     && (await js(`$("cap-pw-err") && $("cap-pw-err").textContent`)) === (await t("cap.err.pwChange")));
   ok("⑦ vault:true → 重填時有「帳密存在哪?」,展開是 Wei 拍板那句", (await js(`!!$("cap-store-q")`)) && (await js(`$("cap-store").textContent`)) === (await t("cap.storeCloud")));
   await run(`window.__calls = []; window.__over.capitalCreds = async () => ({ code: "OK" });`);
   await fill({ "cap-id": "A123456789", "cap-pw": "new-pw" }); await click("cap-recheck"); await wait(80);
-  ok("⑥ 重填 → 先存帳密再確認一次(probe)", J(await calls("capitalCreds")) === J([["A123456789", "new-pw", { lang: await js(`LANG`) }]]) && J(await calls("capitalStep")) === J([["probe"]]));
+  ok("⑥ 重填 → 先存帳密再確認一次(probe)", J(await calls("capitalCreds")) === J([["A123456789", "new-pw", { lang: await js(`LANG`) }, 7]]) && J(await calls("capitalStep")) === J([["probe", 7]]));
 
   for (const vault of [false, null]) {   // 帳密還在 .env(舊 workspace / 寫不進獨立檔):那一句不能講
     await open({ platform: "Windows", venues: VEN, capital_connect: cc({ vault, cert: { status: "ok", at: S - 9 }, probe: { status: "failed", at: S, state: "pw_wrong", code: 300 } }) }, "capital");
@@ -135,11 +135,11 @@ app.whenReady().then(async () => {
   await open({ platform: "Windows", venues: {}, capital_connect: DONE });
   await run(`window.__calls = []; window.__over.capitalCreds = async () => ({ code: "OK" }); window.__over.capitalStep = async () => ({ code: "SENT" });`);
   await fill({ "cap-id": "A123456789", "cap-pw": "new-pw" }); await js(`$("cx-go").click()`); await wait(120);
-  ok("S-1 重綁:setup 已 ok → 送 probe(不是 finish)、畫面在確認帳密,不是已連接", J(await calls("capitalStep")) === J([["probe"]]) && (await view()) === "c-probe");
+  ok("S-1 重綁:setup 已 ok → 送 probe(不是 finish)、畫面在確認帳密,不是已連接", J(await calls("capitalStep")) === J([["probe", 7]]) && (await view()) === "c-probe");
   await setState({ platform: "Windows", venues: VEN, capital_connect: Object.assign({}, DONE, { updated_at: S + 1 }) }); await wait(50);
-  ok("S-1 回報動了但 probe 還是舊的 → c-probe-idle,沒有自動送 finish", (await view()) === "c-probe-idle" && J(await calls("capitalStep")) === J([["probe"]]));
+  ok("S-1 回報動了但 probe 還是舊的 → c-probe-idle,沒有自動送 finish", (await view()) === "c-probe-idle" && J(await calls("capitalStep")) === J([["probe", 7]]));
   await setState({ platform: "Windows", venues: VEN, capital_connect: Object.assign({}, DONE, { updated_at: S + 30, probe: { status: "ok", at: S + 30, state: "ok", code: 0, futures: true, securities: true } }) }); await wait(50);
-  ok("S-1 新的 probe ok → 送 finish(重起下單程式吃新帳密)", J(await calls("capitalStep")) === J([["probe"], ["finish"]]) && (await view()) === "c-finish");
+  ok("S-1 新的 probe ok → 送 finish(重起下單程式吃新帳密)", J(await calls("capitalStep")) === J([["probe", 7], ["finish", 7]]) && (await view()) === "c-finish");
   // 稽核 S-4:開框時已經完成的,不重記 cap_ready / cap_setup_done
   await open({ platform: "Windows", venues: VEN, capital_connect: DONE }, "capital");
   ok("S-4 已完成的框再打開:c-done,不記 cap_ready / cap_setup_done", (await view()) === "c-done" && !(await calls("trackFeature")).some((c) => c[0] === "cap_ready" || c[0] === "cap_setup_done"));
@@ -149,7 +149,7 @@ app.whenReady().then(async () => {
   await click("cap-unlock"); await wait(50);
   await run(`CAP.sent.at = Date.now() - 120000; CAP.sig = null; capPaint();`); await wait(50);
   await js(`(() => { const b = [...document.querySelectorAll("#cx-body .btn-out")].find((x) => x.textContent === t("cap.tryAgain")); if (b) b.click(); return !!b; })()`); await wait(50);
-  ok("S-2 解鎖逾時的「再試一次」送 probe,after_unlock 只送過一次", J(await calls("capitalStep")) === J([["unlock"], ["probe"]]));
+  ok("S-2 解鎖逾時的「再試一次」送 probe,after_unlock 只送過一次", J(await calls("capitalStep")) === J([["unlock", 7], ["probe", 7]]));
 
   // 設計稽核(電腦版):身分證明碼、停滯態一個記號、揭露句在鈕之後、檢核先下載再查、完成值「已開通」
   await open({ platform: "Windows", venues: {} });

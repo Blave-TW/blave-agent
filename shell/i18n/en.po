@@ -735,9 +735,6 @@ msgstr "No backtest data for this strategy."
 msgid "tr.empty"
 msgstr "This strategy has no entries or exits."
 
-msgid "tr.emptyPf"
-msgstr "A portfolio strategy shifts the weights of a basket at each rebalance, so there is no trade-by-trade record. The number of trades is under Backtest."
-
 msgid "tr.chartError"
 msgstr "Couldn't draw the chart. The entries and exits below are still available."
 
@@ -1794,7 +1791,7 @@ msgid "tr.unknown"
 msgstr "Can't read the trading status on this computer"
 
 msgid "tr.unknownBody"
-msgstr "The trading status couldn’t be read this round, so the account and positions can’t be shown for now. It will try again in a few seconds."
+msgstr "Can’t read the trading status right now; this will retry shortly."
 
 msgid "tr.unknownStop"
 msgstr " The order engine may still be running; to stop it, press Pause Trading above."
@@ -2308,7 +2305,7 @@ msgid "tr.amountAria"
 msgstr "Amount ({ccy})"
 
 msgid "tr.noStrategies"
-msgstr "No strategy is ready to trade yet. Ask the agent for one — once it has a backtest you can give it a size."
+msgstr "No strategy is ready to trade yet."
 
 # 配置表上存了必被拒(US_SYMBOL)的美股訊號列:金額格鎖住,沒存過的這一列存檔時不送(trade.js trUsSaveRefused)
 msgid "tr.usLockNew"
@@ -2710,6 +2707,12 @@ msgstr "Total equity"
 msgid "tr.ov.equityTip"
 msgstr "All accounts combined, incl. unrealized PnL."
 
+msgid "tr.ov.unreal"
+msgstr "Unrealized (futures)"
+
+msgid "tr.ov.unrealTip"
+msgstr "PnL on spot holdings is reflected in Today's PnL"
+
 msgid "tr.ov.day"
 msgstr "Today's PnL"
 
@@ -2725,31 +2728,38 @@ msgstr "Cumulative PnL"
 msgid "tr.ov.rangeAll"
 msgstr "All"
 
-msgid "tr.ov.empty"
-msgstr "No account equity records yet. Once an exchange is connected, a reading is taken every hour, on the hour, while the app is open."
-
-# 雲端視角的權益空狀態(trade.js trPaintOver);本機那句要 Blave 開著,雲端是主機自己記
-msgid "tr.ov.emptyCloud"
-msgstr "No account equity records yet. Once an exchange is connected, the server takes a reading every hour, on the hour."
-
-# 只有一筆、畫不出線(trade.js trPaintOver);本機／雲端各一句,後半同 empty／emptyCloud
+# 這個區間一筆都沒有、更早有(trade.js trOvCurve);置中、跟圖同高
 msgid "tr.ov.emptyBaseline"
-msgstr "The curve needs two records. A reading is taken every hour, on the hour, while the app is open."
+msgstr "No records in this range."
 
-msgid "tr.ov.emptyBaselineCloud"
-msgstr "The curve needs two records. The server takes a reading every hour, on the hour."
+# 標題提示:紀錄還不到兩筆時,多久記一次收在這裡(本機要電腦版開著,雲端是主機自己記)
+msgid "tr.ov.recTip"
+msgstr "Recorded every hour, on the hour, while the app is open."
+
+msgid "tr.ov.recTipCloud"
+msgstr "The server takes a reading every hour, on the hour."
+
+# 圖右下角與讀數卡:這一點是現在的權益,不是紀錄
+msgid "tr.ov.now"
+msgstr "Now"
+
+msgid "tr.ov.curveAriaNow"
+msgstr "Equity curve, {a} on {d} to {b} now"
+
+msgid "tr.ov.curveAriaOne"
+msgstr "Equity curve, one record: {a} on {d}"
 
 msgid "tr.ov.basisNote"
 msgstr "Earlier points count only the trading wallet; later ones the whole account. The two parts aren’t joined."
 
 msgid "tr.ov.curveUnreach"
-msgstr "Can’t read the cloud’s equity records right now; this will retry shortly. It does not mean there are none."
+msgstr "Can’t read the cloud’s equity records right now; this will retry shortly."
 
 msgid "tr.ov.perf.label"
 msgstr "Portfolio performance"
 
 msgid "tr.ov.perf.gating"
-msgstr "Accumulating data"
+msgstr "—"
 
 msgid "tr.ov.perf.cum"
 msgstr "Cumulative return"
@@ -2908,11 +2918,8 @@ msgstr "{d} There hasn’t been a drawdown yet, so there’s nothing to divide b
 msgid "tr.ov.perf.login"
 msgstr "Log In to See Performance"
 
-msgid "tr.ov.perf.goSettings"
-msgstr "Open Settings"
-
-msgid "tr.ov.perf.uploadOff"
-msgstr "Upload is off, so this computer’s performance can’t be calculated."
+msgid "tr.ov.perf.uploadOn"
+msgstr "Turn On Upload"
 
 msgid "tr.ov.perfUnreachLocal"
 msgstr "Can’t read portfolio performance right now. This will retry shortly."
@@ -3280,6 +3287,36 @@ msgstr "Report “{title}” failed to upload"
 msgid "tr.ov.evMemLowNote"
 msgstr "{mem_avail} free of {mem_total}; the OS may kill processes"
 
+msgid "tr.ov.evCertSoon"
+msgstr "API wallet expires soon"
+
+msgid "tr.ov.evCertSoonNote"
+msgstr "expires {date}, press Renew in Settings"
+
+msgid "tr.ov.twDay"
+msgstr "{mon} {d}"
+
+msgid "tr.ov.evCertExpired"
+msgstr "API wallet expired"
+
+msgid "tr.ov.evCertExpiredNote"
+msgstr "new orders and closes can’t go out, press Renew in Settings"
+
+msgid "tr.ov.evHlVault"
+msgstr "Hyperliquid vault deposit"
+
+msgid "tr.ov.evHlVaultNote"
+msgstr "{usdc} USDC. If this wasn’t you, revoke the API wallet on Hyperliquid now"
+
+msgid "tr.ov.evHlVaultNoteNoAmt"
+msgstr "if this wasn’t you, revoke the API wallet on Hyperliquid now"
+
+msgid "tr.ov.evHlVaultTip"
+msgstr "Vault {vault}"
+
+msgid "tr.ov.evResumedMidwayNote"
+msgstr "trading was started midway"
+
 msgid "tr.ov.evMemLow"
 msgstr "Server nearly out of memory"
 
@@ -3460,7 +3497,7 @@ msgid "tr.ov.evRecovered"
 msgstr "recovered"
 
 msgid "tr.ov.evUnreach"
-msgstr "Can’t read the cloud’s event log right now; this will retry shortly. It does not mean nothing happened."
+msgstr "Can’t read the cloud’s event log right now; this will retry shortly."
 
 # ── trade:end ──
 
@@ -3710,9 +3747,6 @@ msgstr "Cloud machine stopped."
 
 msgid "wc.goTrade"
 msgstr "Go to Auto Trading"
-
-msgid "side.cloud.emptyReady"
-msgstr "Your machine is up. Strategies you send here will be listed."
 
 msgid "env.empty.starting"
 msgstr "The cloud machine is starting, usually about a minute."
@@ -4978,10 +5012,10 @@ msgid "sg.e.1F388"
 msgstr "Balloon"
 
 msgid "rp.noBt"
-msgstr "This strategy has no backtest results yet, so only the code is shown. To see the numbers, ask the agent on the right to run a backtest."
+msgstr "No backtest yet. Ask the agent to run one."
 
 msgid "rp.noBtB"
-msgstr "Alerts, screeners, grids and similar strategies aren’t backtested, so only the code is shown."
+msgstr "This type isn’t backtested."
 
 msgid "rp.missKey.one"
 msgstr "Missing the {a} key, so the backtest can’t run."
@@ -5070,26 +5104,91 @@ msgstr "close them in Capital’s trading software"
 # 全部平倉跳過這家是因為還沒讀到夠新的部位(剛送過單;manual_close_required reason snapshot_lag;群益、統一都會發;
 # 字同 api openclaw/notify.py _MANUAL_CLOSE_SNAPSHOT_LAG(券商名同 _VENUE_NAMES 短名),web workspace_ov_ev_manual_close_lag;整句一則,不拆說明,與 api 逐字同);{broker} 照下面對照表
 msgid "tr.ov.evManualCloseLag"
-msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker."
+msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet. Check your orders in {broker}’s app before closing there."
 
 # 整家沒平成(order_errors 的 symbol "*"、close-all 開頭、沒有 kind):前一句標題、後一句說明,部位表底兩句接著放;api notify.py _CLOSE_ALL_FAILED 逐字同。{venue} 走 trVenueFill(漢字名拿掉空格);認不得交易所或模擬用 Any
 msgid "tr.ov.evCloseAllFail"
 msgstr "The close on {venue} didn’t finish. Positions may still be open."
 
 msgid "tr.ov.evCloseAllFailDo"
-msgstr "Press “Pause and Close Positions” again, or close at {venue}."
+msgstr "Check your orders in {venue}’s app before closing there."
 
 msgid "tr.ov.evCloseAllFailAny"
 msgstr "The close didn’t finish. Positions may still be open."
 
 msgid "tr.ov.evCloseAllFailDoAny"
-msgstr "Press “Pause and Close Positions” again, or close them yourself."
+msgstr "Check your orders in your exchange or broker app before closing there."
+
+# 模擬帳戶的整家沒平成:沒有 app 可以去平
+msgid "tr.ov.evCloseAllFailDoPaper"
+msgstr "Ask your agent to close them."
 
 msgid "tr.ov.evManualCloseQueued"
-msgstr "Not closed on {broker}: the last close there is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there."
+msgstr "Not closed on {broker}: the last close there is not reported yet. Check your orders in {broker}’s app before closing there."
 
-msgid "tr.ov.evManualCloseQueuedSoon"
-msgstr "Not closed on {broker}: the last close there is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders at your broker before closing there."
+msgid "tr.ov.evCloseWaitOpen"
+msgstr "{broker} has the close order, but you won’t know if it filled until the {open} open (Taiwan time). Don’t press again or close the position yourself before {at}."
+
+msgid "tr.ov.evCloseWaitOpenUnknown"
+msgstr "The close order was sent, but you won’t know if {broker} filled it until the {open} open (Taiwan time). Don’t press again or close the position yourself before {at}."
+
+msgid "tr.ov.evCloseWaitOpenAgain"
+msgstr "Not sent again: the last close on {broker} is waiting for the open. Don’t close it yourself before {at} (Taiwan time). If it’s still open after that, close it in {broker}’s app."
+
+msgid "tr.ov.evCloseNoReport"
+msgstr "{broker} hasn’t reported whether the close filled. Check your orders in {broker}’s app before closing there."
+
+msgid "tr.ov.evCloseEndedAgain"
+msgstr "Not sent again: the last close on {broker} didn’t fill, so the position is still open. After the {open} open (Taiwan time), close it in {broker}’s app."
+
+msgid "tr.ov.evCloseNoRecord"
+msgstr "Not closed on {broker}: Blave can’t read its record of earlier orders. Don’t close the position yourself before {at} (Taiwan time). If it’s still open after that, close it in {broker}’s app."
+
+msgid "tr.ov.evCloseNoFillOpen"
+msgstr "The close on {broker} didn’t fill, so the position is still open. After the {open} open (Taiwan time), close it in {broker}’s app."
+
+msgid "tr.ov.evCloseNoFill"
+msgstr "The close on {broker} didn’t fill, so the position is still open. Close it in {broker}’s app."
+
+# The account does not match Blave's records (trUnxMode): the fact, then where to check; the event row keeps only the fact. Same as web workspace_ov_ev_unx_*
+msgid "tr.ov.evUnxWaitOpen"
+msgstr "Not sent again: the last close on {broker} is waiting for the open. Don’t close the position yourself before {at} (Taiwan time)."
+
+msgid "tr.ov.evUnxNoRecord"
+msgstr "Not closed on {broker}: Blave can’t read its record of earlier orders. Don’t close the position yourself before {at} (Taiwan time)."
+
+msgid "tr.ov.evUnxNoReport"
+msgstr "{broker} hasn’t reported whether the close filled."
+
+msgid "tr.ov.evUnxQueued"
+msgstr "Not closed on {broker}: the last close there is not reported yet."
+
+msgid "tr.ov.evUnxLag"
+msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet."
+
+msgid "tr.ov.evUnxEnded"
+msgstr "Not sent again: the last close on {broker} didn’t fill."
+
+msgid "tr.ov.evUnxEndedOpen"
+msgstr "Not sent again: the last close on {broker} didn’t fill, so the position is still open."
+
+msgid "tr.ov.evUnxNoFill"
+msgstr "The close on {broker} didn’t fill."
+
+msgid "tr.ov.evUnxNoFillOpen"
+msgstr "The close on {broker} didn’t fill, so the position is still open."
+
+msgid "tr.ov.evUnxCheck"
+msgstr "Check at {venue} first."
+
+msgid "tr.ov.evUnxCheckAny"
+msgstr "Check your account first."
+
+msgid "tr.ov.evUnxUnconfirmed"
+msgstr "An order here has an unknown outcome and was left out of this close. Don’t trade it yourself: tell your agent how much filled."
+
+msgid "tr.ov.evUnxFilled"
+msgstr "It filled and is in the book."
 
 msgid "tr.ov.brokerCapital"
 msgstr "Capital"
@@ -5493,7 +5592,7 @@ msgid "tr.pick.gone"
 msgstr "no longer on this computer — uncheck to remove"
 
 msgid "tr.pick.noneChosen"
-msgstr "No strategies picked yet. Use Pick Strategies to add the ones you want to trade."
+msgstr "No strategies picked yet."
 
 msgid "rob.metaScan"
 msgstr "scan"
@@ -8223,7 +8322,7 @@ msgid "shl.goneCloud"
 msgstr "The original report was removed by the storage limit; the public version is still live."
 
 msgid "shl.empty"
-msgstr "No public reports right now. To publish one, open a report and choose Share."
+msgstr "No public reports right now."
 
 msgid "shl.loadFail"
 msgstr "Couldn't load your public links. Check your connection and try again."
@@ -9866,7 +9965,7 @@ msgid "mg.shortTip"
 msgstr "{n} days of history ≤ lookback {l} days — cannot backtest"
 
 msgid "mg.single"
-msgstr "Only {n} strategy — nothing to compare against random portfolios; backtest disabled"
+msgstr "Pick at least two strategies to backtest."
 
 msgid "mg.singleTip"
 msgstr "Only 1 strategy — nothing to compare against random portfolios"
@@ -10152,6 +10251,10 @@ msgstr "Set Up in Portfolio"
 
 msgid "tr.head.pausedKeep"
 msgstr "Paused · No new positions; exits and stops still run"
+
+# 暫停中有平倉沒做成的列、那個部位讀回來還開著(trCloseLeft):接在狀態詞後面;帳戶表那一列也用
+msgid "tr.head.leftOpen"
+msgstr "Positions still open"
 
 msgid "tr.head.acct"
 msgstr "Paused, stops won't run either · Can’t tell if this is the same account"
@@ -11614,32 +11717,50 @@ msgid "tm.evCloseLag"
 msgstr "Positions not closed"
 
 msgid "tm.evCloseLagNote"
-msgstr "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker."
+msgstr "Blave hasn’t read the latest positions yet. Check your orders in your broker app before closing there."
 
 # 整家沒平成的系統通知(不是交易所拒單)
 msgid "tm.evCloseAllFail"
 msgstr "The close didn’t finish"
 
+msgid "tm.evHaltUnexplainedAcct"
+msgstr "{broker} position mismatch"
+
+msgid "tm.evCloseAllFailAcct"
+msgstr "The close on {broker} didn’t finish"
+
 msgid "tm.evCloseAllFailNote"
-msgstr "Positions may still be open. Open Blave and press “Pause and Close Positions” again."
+msgstr "Positions may still be open. Check your orders in your exchange or broker app before closing there."
+
+msgid "tm.evHlVaultNote"
+msgstr "{usdc} USDC. If this wasn’t you, revoke the API wallet on Hyperliquid now."
+
+msgid "tm.evHlVaultNoteNoAmt"
+msgstr "If this wasn’t you, revoke the API wallet on Hyperliquid now."
 
 msgid "tm.evCloseQueued"
-msgstr "Capital positions not closed"
+msgstr "{broker} positions not closed"
 
 msgid "tm.evCloseQueuedNote"
-msgstr "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders in Capital's trading software before closing there."
+msgstr "The last close is not reported yet. Check your orders in your broker app before closing there."
 
-msgid "tm.evCloseQueuedSoonNote"
-msgstr "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders in Capital's trading software before closing there."
+msgid "tm.evCloseNoReport"
+msgstr "{broker} close not reported yet"
+
+msgid "tm.evCloseNoReportNote"
+msgstr "Check your orders in your broker app before closing there."
+
+msgid "tm.evCloseNoFillNote"
+msgstr "The position is still open. Close it in your broker app."
 
 msgid "tr.ov.evUnconfirmedCloseAll"
 msgstr "Not closed with the rest"
 
 msgid "tr.ov.evUnconfirmedCloseAllNote"
-msgstr "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press Pause and Close Positions again."
+msgstr "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled first, then close what's left in your exchange or broker app."
 
 msgid "tr.ov.evUnconfirmedReleasedCloseAllFilled"
-msgstr "It filled and is in the book. To close it, press Pause and Close Positions again."
+msgstr "It filled and is in the book. To close it, use your exchange or broker app."
 
 msgid "tr.ov.evUnconfirmedReleasedCloseAllNone"
 msgstr "It did not fill. Nothing else to do."
@@ -15638,6 +15759,69 @@ msgstr "Catching up also catches up accounts that are waiting for a new signal."
 
 msgid "macct.waitTypeB"
 msgstr "“{name}” has no fixed run interval, so it can’t wait for a new signal. Uncheck it, then save."
+
+msgid "macct.signinChanged"
+msgstr "The Blave sign-in changed, so nothing was saved."
+
+msgid "own.signin"
+msgstr "The Blave sign-in changed, so nothing was sent."
+
+msgid "own.signinStop"
+msgstr "The Blave sign-in changed, so nothing was sent. The previous account may still be trading. Sign back in to it and press again."
+
+msgid "own.host"
+msgstr "The cloud machine changed, so nothing was sent."
+
+msgid "own.hostStop"
+msgstr "The cloud machine changed, so nothing was sent. Your own machine may still be trading. Press again in the web workspace."
+
+msgid "own.hostSave"
+msgstr "The cloud machine changed, so nothing was saved."
+
+msgid "own.selfPaused"
+msgstr "Your own cloud machine is paused. The team machine wasn’t changed. To pause it, ask the team creator."
+
+msgid "own.selfPausedAcct"
+msgstr "“{name}” on your own cloud machine is paused. The team machine wasn’t changed. To pause it, ask the team creator."
+
+msgid "own.self"
+msgstr "This is your own cloud machine now, and you can only pause it here. Nothing was sent. Use the web workspace."
+
+msgid "own.selfSave"
+msgstr "This is your own cloud machine now, and you can only pause it here. Nothing was saved. Set amounts in the web workspace."
+
+msgid "own.selfStop"
+msgstr "This is your own cloud machine now, and you can only pause it here. Nothing was sent. It may still be trading. Press again in the web workspace."
+
+msgid "own.teamStop"
+msgstr "You can no longer operate the previous team machine, so this wasn’t sent. It may still be trading. Ask the team creator to stop it."
+
+msgid "own.any"
+msgstr "The sign-in or cloud machine changed, so nothing was sent."
+
+msgid "own.anyStop"
+msgstr "The sign-in or cloud machine changed, so nothing was sent. The previous machine may still be trading, so check it first."
+
+msgid "own.anySave"
+msgstr "The sign-in or cloud machine changed, so nothing was saved."
+
+msgid "macct.goneUnsaved"
+msgstr "“{name}” was disconnected. Changes weren’t saved."
+
+msgid "macct.unbindNoSave"
+msgstr "“{name}” is disconnecting. Changes can’t be saved."
+
+msgid "macct.changedSave"
+msgstr "The account’s status just changed, so nothing was saved. Try again."
+
+msgid "macct.changedBox"
+msgstr "The account’s status just changed, so this can’t be saved. Close this and try again."
+
+msgid "macct.movedSave"
+msgstr "The saved amounts just changed, so this wasn’t saved. Check them and press again."
+
+msgid "macct.movedBox"
+msgstr "The saved amounts just changed, so this wasn’t saved. Close this, check them, and save again."
 
 msgid "macct.changed"
 msgstr "The account’s status just changed, so nothing was sent. Press again."

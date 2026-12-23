@@ -31,10 +31,10 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   const sp = (q) => h.setStratPrefs(q && typeof q === "object" && !Array.isArray(q) ? { ...q, epoch: h.snapshot().epoch } : q);
   reply = (b) => ({ status: 200, body: { status: "ok", ...(b.strat_flags ? { strat_flags: b.strat_flags } : {}), ...(b.strat_order ? { strat_order: b.strat_order } : {}) } });
   let r = await sp({ strat_flags: { b: 3 } });
-  ok("① 只送 strat_flags 一鍵 + token / app_secret(沒有 base_currency、沒有 strat_order)", r.ok === true && posts.length === 1 && J(Object.keys(posts[0]).sort()) === J(["app_secret", "strat_flags", "token"]) && J(posts[0].strat_flags) === J({ b: 3 }), J({ r, posts }));
+  ok("① 只送 strat_flags 一鍵 + token / app_secret + 畫面以為的那台 host_owner(沒有 base_currency、沒有 strat_order)", r.ok === true && posts.length === 1 && J(Object.keys(posts[0]).sort()) === J(["app_secret", "host_owner", "strat_flags", "token"]) && posts[0].host_owner === "self" && J(posts[0].strat_flags) === J({ b: 3 }), J({ r, posts }));
   ok("① 成功:snapshot 的 strat_flags 換上、strat_order 不動", J(h.snapshot().strat_flags) === J({ b: 3 }) && J(h.snapshot().strat_order) === J(["a", "b"]), J(h.snapshot()));
   r = await sp({ strat_order: ["b", "a"] });
-  ok("① 只送 strat_order 一鍵", r.ok && J(Object.keys(posts[1]).sort()) === J(["app_secret", "strat_order", "token"]) && J(h.snapshot().strat_order) === J(["b", "a"]), J(posts[1]));
+  ok("① 只送 strat_order 一鍵", r.ok && J(Object.keys(posts[1]).sort()) === J(["app_secret", "host_owner", "strat_order", "token"]) && J(h.snapshot().strat_order) === J(["b", "a"]), J(posts[1]));
   const n0 = posts.length;
   const bad = [await sp({ strat_flags: { a: 9 } }), await sp({ strat_order: ["a", 3] }), await sp({ strat_flags: [1] }), await sp(null), await sp({ base_currency: "TWD" })];
   ok("① 壞形狀(旗標 9、名字非字串、flags 是陣列、null、只帶幣別)→ BAD,不打 api", bad.every((x) => x.ok === false && x.code === "BAD") && posts.length === n0, J(bad));
@@ -89,13 +89,24 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     ok("① epoch 對不上 / 沒帶 epoch / 鑰匙圈換人但信封還是上一個人的 → NO_LOGIN,不打 api", [e1, e2, e3].every((x) => x.code === "NO_LOGIN") && pp.length === n1, J([e1, e2, e3]));
   }
 
+  { // 同一次登入、換了主機(團隊):畫面那一份是上一台的 → 不打;api 說不是這台(HOST_CHANGED)→ 沒寫、馬上重抓信封
+    let team = null, states = 0, rep = () => ({ status: 200, body: { status: "ok", strat_order: ["a"] } }); const pp = [];
+    const g = createCloudHost({ apiBase: "https://x", getCreds: () => ({ token: "t", appSecret: "s", who: "u1" }), now: () => Date.now(), setTimer: () => 0, clearTimer: () => {},
+      post: async (url, body) => { if (url.endsWith(PREFS_ENDPOINT)) { pp.push(body); return rep(); } states++; return env({ team_host: team }); } });
+    const key = () => require(path.join(SHELL, "cloud.js")).ownerKeyOf(g.snapshot()), put = (owner) => g.setStratPrefs({ strat_order: ["a"], epoch: g.snapshot().epoch, owner });
+    await g.refresh(true); const own = key(); team = { role: "member", owner_uid: 5, owner_name: "X" }; await g.refresh(true);
+    const old = await put(own), n = pp.length, cur = await put(key());
+    ok("① 換到團隊主機後,上一台的順序不送;這一台的照送、帶擁有者的 uid", old.code === "NO_LOGIN" && n === 0 && cur.ok && pp.length === 1 && pp[0].host_owner === 5, J([old, cur, pp]));
+    rep = () => ({ status: 409, body: { error_code: "HOST_CHANGED" } }); team = null; const s0 = states, r = await put(key()); await new Promise((res) => setTimeout(res, 0));
+    ok("① api 說主機換了 → 不算寫進去、不補送,信封馬上重抓", r.ok === false && r.code === "REJECTED" && states === s0 + 1 && key() === own, J([r, states - s0, key()])); }
+
   // ── ② renderer 覆蓋層 ──
   const timers = [], sent = [], epochs = []; let answer = { ok: true, code: "OK" };
   const ctx = {
     console, JSON, Object, Promise, Date,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     $: () => ({}), t: (k) => k, sfPopClose: () => {},
-    window: { blave: { cloudStratPrefsSet: (p) => { const c = JSON.parse(J(p)); epochs.push(c.epoch); delete c.epoch; sent.push(c); return typeof answer === "function" ? answer() : Promise.resolve(answer); } } },
+    window: { blave: { cloudStratPrefsSet: (p) => { const c = JSON.parse(J(p)); epochs.push(c.epoch); delete c.epoch; delete c.owner; sent.push(c); return typeof answer === "function" ? answer() : Promise.resolve(answer); } } },
   };
   vm.runInNewContext([
     "const SF = { dragActive: false, waiters: [], popStore: null };",
@@ -110,6 +121,11 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   let snap = { epoch: 1, fetched_at: 100, strat_order: ["b", "a"], strat_flags: { a: 1 } };
   let p = ctx.prefs(snap);
   const OF = (x) => J({ order: x.order, flags: x.flags });
+  { // 同一次登入、換了主機:上一台的覆蓋與還沒送的都丟掉;信封暫時不是 OK 時不丟
+    ctx.trOwnerKey = (c) => (c.team_host ? c.epoch + "|u" + c.team_host.owner_uid : c.epoch); const own = { ...snap, code: "OK" }, team = { ...own, strat_order: ["t1"], strat_flags: {}, team_host: { role: "member", owner_uid: 5 } };
+    ctx.prefs(own); ctx.SF_CLOUD.setFlag("b", 2); const kept = ctx.prefs({ ...own }), soft = ctx.prefs({ epoch: 1, code: "OFFLINE" }), dirty = ctx.SFC.dirty.size, now = ctx.prefs(team); await flush();
+    ok("② 換了主機(同一次登入):上一台的旗標不畫到這一台、也不送出去;沒換、或信封讀不到時照留", kept.flags.b === 2 && soft.flags.b === 2 && dirty === 1 && J(now.flags) === "{}" && J(now.order) === J(["t1"]) && sent.length === 0 && ctx.SFC.owner === "1|u5", J([kept, soft, dirty, now, sent, ctx.SFC.owner]));
+    delete ctx.trOwnerKey; ctx.SFC.owner = null; ctx.SFC.over = {}; timers.length = 0; p = ctx.prefs(snap); }
   // 清單讀不全、歸屬超過 200 筆:不截斷、不送資料夾,其他鍵照送;清單齊了才修剪送出
   { const big = {}; for (let i = 0; i < 205; i++) big["s" + i] = "f1"; ctx.prefs({ epoch: 1, fetched_at: 90, strat_groups: { v: 1, folders: [{ id: "f1", name: "A", emoji: null }], map: {} } });
     ctx.SFC.names = null; ctx.SF_CLOUD.setGroups({ v: 1, folders: [{ id: "f1", name: "A", emoji: null }], map: big }); ctx.SF_CLOUD.moved(["s1"]); await flush();
@@ -171,7 +187,7 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
       process: { platform: "darwin", argv: [] }, console });
     api.cloudStratPrefsSet({ strat_order: ["a"], strat_flags: { a: 1 }, epoch: 4, token: "x", app_secret: "y", base_currency: "TWD" });
     api.cloudStratPrefsSet({ strat_groups: { v: 1, folders: [], map: {} }, epoch: 4 });
-    ok("④ preload 只轉 strat_order / strat_flags / strat_groups / epoch 四個鍵到 cloud-strat-prefs", calls.length === 2 && calls[0][0] === "cloud-strat-prefs" && J(Object.keys(calls[0][1]).sort()) === J(["epoch", "strat_flags", "strat_groups", "strat_order"])
+    ok("④ preload 只轉 strat_order / strat_flags / strat_groups / epoch / owner 五個鍵到 cloud-strat-prefs", calls.length === 2 && calls[0][0] === "cloud-strat-prefs" && J(Object.keys(calls[0][1]).sort()) === J(["epoch", "owner", "strat_flags", "strat_groups", "strat_order"])
       && J(calls[1][1].strat_groups) === '{"v":1,"folders":[],"map":{}}', J(calls)); }
   // ── ⑤ 資料夾 ──
   {
@@ -183,7 +199,7 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     const sg = (q) => k.setStratPrefs({ ...q, epoch: k.snapshot().epoch });
     rep = (b) => ({ status: 200, body: { status: "ok", ...(b.strat_groups ? { strat_groups: { ...b.strat_groups, map: {} } } : {}) } });
     let r = await sg({ strat_groups: GR() });
-    ok("⑤ 新 api:只送 strat_groups 一鍵(不認得的 emoji 原樣送,權威在 api);snapshot 換成 api 回的清過值", r.ok === true && !r.groupsOff && J(Object.keys(pp[0]).sort()) === J(["app_secret", "strat_groups", "token"])
+    ok("⑤ 新 api:只送 strat_groups 一鍵(不認得的 emoji 原樣送,權威在 api);snapshot 換成 api 回的清過值", r.ok === true && !r.groupsOff && J(Object.keys(pp[0]).sort()) === J(["app_secret", "host_owner", "strat_groups", "token"])
       && pp[0].strat_groups.folders[0].emoji === "🪙" && J(k.snapshot().strat_groups.map) === "{}", J({ r, s: k.snapshot().strat_groups }));
     const n0 = pp.length;
     const bad = [await sg({ strat_groups: { v: 1, folders: [{ id: "fok0001", name: "x", emoji: "123456789" }], map: {} } }), await sg({ strat_groups: { v: 2, folders: [], map: {} } }), await sg({ strat_groups: { folders: "x", map: {} } })];

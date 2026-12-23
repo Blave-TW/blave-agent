@@ -112,11 +112,14 @@ const SF_LOCAL = {
 /* ── 雲端 tab:api 狀態信封的 strat_order / strat_flags 上面疊一層記憶體覆蓋(SFC.over)。
    本機剛改的值在寫回成功、而且主行程那份信封已經換上(值相同,或之後又抓過一次)之前都以覆蓋為準——
    否則下一次重畫會讀到舊信封、旗標跳回去。寫失敗 / 舊 api 不收:覆蓋留到換帳號為止(fail-soft)。 */
-const SFC = { epoch: undefined, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, held: false, groupsRev: 0 };
+const SFC = { epoch: undefined, owner: null, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, held: false, groupsRev: 0 };
 const SFC_KEYS = { order: "strat_order", flags: "strat_flags", groups: "strat_groups" };
 function sfCloudPrefs(snap) {
   const ep = snap ? snap.epoch : undefined;
-  if (typeof ep === "number" && ep !== SFC.epoch) { SFC.epoch = ep; SFC.over = {}; SFC.syncedAt = {}; SFC.dirty.clear(); clearTimeout(SFC.timer); }   // 換人 / 登出:上一個人的覆蓋不能帶過去
+  // 同一次登入、換了主機(加入或離開團隊):上一台的覆蓋與還沒送的也不能帶過去。信封不是 OK 時看不出是哪一台,留著原本的
+  const own = snap && snap.code === "OK" && typeof trOwnerKey === "function" ? trOwnerKey(snap) : null;
+  if (typeof ep === "number" && (ep !== SFC.epoch || (own != null && SFC.owner != null && own !== SFC.owner))) { SFC.epoch = ep; SFC.owner = null; SFC.over = {}; SFC.syncedAt = {}; SFC.dirty.clear(); clearTimeout(SFC.timer); }   // 換人 / 登出:上一個人的覆蓋不能帶過去
+  if (own != null) SFC.owner = own;
   const api = { order: snap && Array.isArray(snap.strat_order) ? snap.strat_order : [], flags: snap && snap.strat_flags && typeof snap.strat_flags === "object" && !Array.isArray(snap.strat_flags) ? snap.strat_flags : {},
     groups: snap && snap.strat_groups && Array.isArray(snap.strat_groups.folders) ? snap.strat_groups : { v: 1, folders: [], map: {} } };
   for (const k of Object.keys(SFC_KEYS)) {
@@ -146,7 +149,7 @@ function sfCloudTrim(k, v) {
 }
 // 回 promise:resolve 成主行程的回覆(沒送或換了人 = null),agent 寫入前的 begin 要等它
 function sfCloudFlush(retry) {
-  const p = { epoch: SFC.epoch }, sent = {}, ep = SFC.epoch;
+  const p = { epoch: SFC.epoch, owner: SFC.owner }, sent = {}, ep = SFC.epoch;
   // 清單讀不全、歸屬超過 200 筆:截斷會吃掉真的歸屬,這包不送資料夾,留著等下一次寫入(那時清單齊了才修剪)
   const held = !SFC.names && SFC.dirty.has("groups") && Object.keys(SFC.over.groups.map || {}).length > 200;
   SFC.dirty.forEach((k) => { if (held && k === "groups") return; sent[k] = SFC.over[k]; p[SFC_KEYS[k]] = sfCloudTrim(k, SFC.over[k]); });

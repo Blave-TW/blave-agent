@@ -154,9 +154,6 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
   .cv-ce h3 { font-size: 26px; }
   .cv-card { padding: var(--space-16); }
 }
-.side-gate { margin: var(--space-12) 0 0; }
-.side-gate[hidden] { display: none; }
-html.ws-sc .side-gate { display: none; }
 @media (prefers-reduced-motion: reduce) { .cv-st .dot.busy { animation: none; } }
 /* 雲端連接之後「已存到、等回報」那一句(S5 §4.1):同開通頁的呼吸點 */
 .cx-saved { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
@@ -467,7 +464,7 @@ html.ws-sc .side-gate { display: none; }
 .ov-stats .stat { position: relative; background: var(--bg-body); padding: var(--space-12) var(--space-16); min-width: 0; }
 .ov-stats .stat:first-child { border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
 .ov-stats .stat:last-child { border-radius: 0 var(--radius-lg) var(--radius-lg) 0; }
-.ov-stats .stat.hero, .ov-stats .stat.wide { grid-column: span 2; }   /* 本機沒有「未實現」這個數字:兩格各佔一半 */
+.ov-stats .stat.hero, .ov-stats .stat.wide { grid-column: span 2; }   /* 本機沒有「未實現」這個數字:兩格各佔一半;雲端三格,後兩格(.half)各四分之一 */
 /* 雲端第一刀只有權益一格:佔滿,不留半邊空灰塊(選擇器多一階:要贏過窄欄那組 first/last-child 的圓角) */
 .bt-stats.ov-stats > .stat:only-child { grid-column: 1 / -1; border-radius: var(--radius-lg); }
 .ov-stats .sl { font-weight: 600; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -489,7 +486,7 @@ html.ws-sc .side-gate { display: none; }
 .ov-stats .sv:has(> .sg + .sg) { white-space: normal; }   /* 幣別不同時一段一段折,不出格子 */
 .ov-stats .acct-excl { margin-left: var(--space-8); font-size: 12px; font-weight: 400; color: var(--ink-3); }
 .ov-stats .sub { margin-top: var(--space-4); font-size: 11px; color: var(--ink-3); }
-/* 組合績效六格(照網頁 .perf-stats):3 欄兩列,角落由 cell 自己收;gating = 小一號 muted sans「資料累積中」(不是壞值),
+/* 組合績效六格(照網頁 .perf-stats):3 欄兩列,角落由 cell 自己收;還沒有數字的格是缺值「—」(.na),
    est = 真數字、只降到 muted(排在 .pos/.neg 之後,同特異度靠順序蓋掉漲跌色;不用 .na 的 greyDark,深色底上不到 AA) */
 .bt-stats.ov-stats.perf-stats { grid-template-columns: repeat(3, 1fr); }
 .perf-stats .stat, .perf-stats .stat:first-child, .perf-stats .stat:last-child { border-radius: 0; }
@@ -506,7 +503,6 @@ html.ws-sc .side-gate { display: none; }
   .perf-stats .stat:nth-child(3n) .tip { left: 0; right: auto; }
   .perf-stats .stat:nth-child(6) .tip { left: auto; right: 0; }
 }
-.ov-stats .sv.gating { font-size: 13px; font-weight: 500; font-family: var(--font-sans); color: var(--color-greyMedium); }
 .ov-stats .sv.est { color: var(--color-greyMedium); }
 /* 曲線模式與區間:兩排 segment(配方在 app.css) */
 .ov-modes, .ov-ranges { display: inline-flex; align-items: center; gap: 0; }
@@ -517,10 +513,10 @@ html.ws-sc .side-gate { display: none; }
 /* ---- 總覽改版(spec overview-perf-and-flows-2026-12-16 C、D 部):六格副字、更多指標、回撤圖、記號鈕、月報酬、出入金表、小框 ---- */
 .perf-stats .sub { min-height: 1lh; }   /* 每格都留一行副字的高度(沒有副字的格留空),六格才等高 */
 .ov-stats .sv .dunit, .ov-mi .sv .dunit { font-family: var(--font-sans); font-weight: 400; }   /* 「18 天」:數字 mono、「天」sans */
-/* 〔登入看績效〕〔去設定〕〔新增〕:外觀照 .pf-act 現值(約 26 高、有邊框),熱區補到 44(::before 上下各溢出 10,有邊框多 1) */
+/* 〔登入看績效〕〔開啟上傳看績效〕〔新增〕:外觀照 .pf-act 現值(約 26 高、有邊框),熱區補到 44(::before 上下各溢出 10,有邊框多 1) */
 .pf-act.ov-hit { position: relative; }
 .pf-act.ov-hit::before { content: ""; position: absolute; inset: -11px -8px; }   /* 有邊框:上下各多溢出 1 才到 44(設計稽核 D1) */
-.pf-state.ov-off { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-8) var(--space-12); }
+.trv .ov-none { display: grid; place-items: center; height: clamp(240px, 22cqi, 400px); padding: 0; }   /* 這段期間沒有紀錄:高度同 .ov-canvas(兩邊一起改),切區間時底下不跳 */
 .ov-since { font-size: 12px; color: var(--ink-3); position: relative; }
 .ov-since::before { content: ""; position: absolute; inset: -19px -4px -7px; }   /* 熱區 44:往上長(往下會被六格 .stat 蓋住,設計複驗量到 40) */
 .ov-since + .tip { left: auto; right: 0; width: max-content; max-width: 260px; }
@@ -545,7 +541,7 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .ov-mi .sv.pos { color: var(--color-greenText); }
 .ov-mi .sv.neg { color: var(--color-redText); }
 .ov-mi .sv.est { color: var(--color-greyMedium); }
-.ov-mi .sv.gating { font-size: 13px; font-weight: 500; font-family: var(--font-sans); color: var(--color-greyMedium); }
+.ov-mi .sv.na { color: var(--ink-disabled); }
 /* 回撤圖:緊貼主圖、同一個外框,外觀高固定 96(名稱 22 + 繪圖 52 + 日期 22) */
 .ov-dd { display: block; width: 100%; height: 96px; }
 /* 資金異動記號鈕(D-3):貼圖頂、線的右側 4;高 20、熱區 44(上下各溢出 13、左右各 4);底色蓋住後面的線 */
@@ -722,6 +718,8 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
   .bt-stats.ov-stats:not(.perf-stats) { grid-template-columns: repeat(2, 1fr); }
   .ov-stats:where(:not(.perf-stats)) .stat:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
   .ov-stats:where(:not(.perf-stats)) .stat:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+  .ov-stats .stat.half { border-radius: 0 0 0 var(--radius-lg); }
+  .ov-stats .stat.half:last-child { border-radius: 0 0 var(--radius-lg) 0; }
 }
 @container (max-width: 520px) {
   .ov-more-grid { padding-left: 0; padding-right: 0; }   /* 「更多指標」展開區:≤520 左右內距歸零(C-4) */
@@ -1145,9 +1143,9 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .mg-beats { font-size: 12px; color: var(--ink-3); }
 .mg-stat .tip { width: max-content; max-width: 260px; }
 .mg-stat:last-child .tip { left: auto; right: 0; }
-.mg-refnote { margin: 0 0 var(--space-16); font-size: 12px; color: var(--ink-3); }
 .mg-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-16); margin: var(--space-12) 0; }
 .mg-stat .sl { font-size: 11px; line-height: 1.5; color: var(--ink-3); }   /* 釘死:normal 隨字體變,中文 label 行盒比英文高,會把該格值行往下推 */
+.mg-stat .sl .tr-tipb { font-size: inherit; line-height: inherit; }
 .mg-stat .sv { margin-top: var(--space-4); font: 600 16px/1.1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
 .mg-stat .sv.buy { color: var(--color-greenText); }   /* 通用的 .buy／.sell 特異度比 .mg-stat .sv 低,會被那條的 var(--ink) 蓋掉,這裡要寫到同一層 */
 .mg-stat .sv.sell { color: var(--color-redText); }
@@ -1423,6 +1421,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .ar .is-hollow .dot { background: transparent; box-shadow: inset 0 0 0 1px var(--ink-3); }
 .ar .is-none .dot { visibility: hidden; }
 .ar .c-st .w { color: var(--ink-2); }
+/* 中文狀態詞放不下時斷在「·」後面,不拆詞 */
+.ar .c-st .w:is(:lang(zh), :lang(cn)) { word-break: keep-all; overflow-wrap: anywhere; }
 .ar :is(.is-run, .is-red) .w { color: var(--ink); }
 .ar .c-st .why { grid-column: 2; font-size: var(--text-12); line-height: 1.5; color: var(--ink-2); }
 .ar .c-st .why.err { color: var(--color-redText); }

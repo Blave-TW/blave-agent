@@ -241,7 +241,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     const W = { v: 1, folders: [{ id: "fz0000001", name: "台股", emoji: null }], map: { c1: "fz0000001" } };
     reply = () => ({ status: 200, body: { status: "ok", strat_groups: W } });
     const e0 = emits, r = await h.applyGroupOps([{ op: "create", name: "台股" }], ["c1"], T + 5000);
-    ok("⑥ body 只帶 token、app_secret、strat_groups_ops、strat_groups_known;逾時 = deadline 剩下的", J(Object.keys(posts[0].body).sort()) === J(["app_secret", "strat_groups_known", "strat_groups_ops", "token"]) && posts[0].x && posts[0].x.timeout === 5000, J(posts[0]));
+    ok("⑥ body 只帶 token、app_secret、strat_groups_ops、strat_groups_known、host_owner(舊 api 不認得、不影響);逾時 = deadline 剩下的", J(Object.keys(posts[0].body).sort()) === J(["app_secret", "host_owner", "strat_groups_known", "strat_groups_ops", "token"]) && posts[0].x && posts[0].x.timeout === 5000, J(posts[0]));
     ok("⑥ 成功:回清過的整包、快照換上、推一次", r.ok === true && J(r.strat_groups) === J(W) && J(h.snapshot().strat_groups) === J(W) && emits === e0 + 1, J(r));
     await h.applyGroupOps([{ op: "create", name: "x" }], null, T + 5000);
     ok("⑥ known 是 null → 不帶 strat_groups_known", !("strat_groups_known" in posts[1].body));
@@ -277,7 +277,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
   { // 主行程等 begin 時不佔 prefsChain:畫面 begin 的 flush 經 setStratPrefs 進同一條鏈,要能在 1.5 秒內回來
     const posts = [];
     const env = { status: 200, body: { machine: { state: "running" }, portfolio: { config: {} }, portfolio_stale: false, strategies_summary: [{ name: "c1" }], strat_groups: { v: 1, folders: [], map: {} } } };
-    const post = async (url, body) => { if (url.endsWith(PREFS_ENDPOINT)) { posts.push(Object.keys(body).filter((x) => x !== "token" && x !== "app_secret").join()); return { status: 200, body: { status: "ok", ...(body.strat_groups_ops ? { strat_groups: { v: 1, folders: [], map: {} } } : {}), ...(body.strat_order ? { strat_order: body.strat_order } : {}) } }; } return env; };
+    const post = async (url, body) => { if (url.endsWith(PREFS_ENDPOINT)) { posts.push(Object.keys(body).filter((x) => x !== "token" && x !== "app_secret" && x !== "host_owner").join()); return { status: 200, body: { status: "ok", ...(body.strat_groups_ops ? { strat_groups: { v: 1, folders: [], map: {} } } : {}), ...(body.strat_order ? { strat_order: body.strat_order } : {}) } }; } return env; };
     const h = createCloudHost({ apiBase: "https://x", getCreds: () => ({ token: "t", appSecret: "s", who: "u" }), post, setTimer: () => 0, clearTimer: () => {} });
     await h.refresh(true);
     const { agent } = rig({ turns: { [S1]: { phase: "running", view: "cloud" } }, cloud: { refresh: () => h.refresh(true), applyGroupOps: (o, k, d) => h.applyGroupOps(o, k, d) },

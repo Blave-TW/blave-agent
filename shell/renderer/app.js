@@ -908,11 +908,9 @@ function mvBlock(mk) {
   sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", on ? "true" : "false"); sw.setAttribute("aria-labelledby", "mv-l"); sw.setAttribute("aria-describedby", "mv-tip");
   sw.disabled = out; sw.addEventListener("click", mvToggle);
   row.append(sw); wrap.append(row);
+  if (out) return wrap;   // 沒登入那一句在兩個開關上面,只出一次(connectPaint)
   const lead = mk("p", "priv-lead");
-  if (out) {
-    lead.append(t("mv.leadOut"));
-    const go = mk("button", "btn-quiet", t("mv.goLogin")); go.type = "button"; go.addEventListener("click", () => setCat("plan")); lead.append(go);
-  } else if (!on) {
+  if (!on) {
     if (!MV.pending) return wrap;   // 關著沒有說明;只有伺服器上的資料還沒刪成時要講
     lead.textContent = t("mv.leadPending");
   } else { wrap.append(mvQr(mk)); return wrap; }
@@ -1141,10 +1139,7 @@ function phBlock(mk) {
   sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", on ? "true" : "false"); sw.setAttribute("aria-labelledby", "ph-l"); sw.setAttribute("aria-describedby", "ph-tip");
   sw.disabled = out || (planless && !on); sw.addEventListener("click", phToggle);
   row.append(sw); wrap.append(row);
-  if (out) {
-    const lead = mk("p", "priv-lead", t("mv.leadOut")), go = mk("button", "btn-quiet", t("mv.goLogin")); go.type = "button"; go.addEventListener("click", () => setCat("plan")); lead.append(go);
-    wrap.append(lead); return wrap;
-  }
+  if (out) return wrap;   // 同 mvBlock:沒登入那一句在 connectPaint
   wrap.append(planless ? phPlanLead(mk) : phStatus(mk));
   // 主開關關著時整組不出。沒方案時有手機(或清單讀不到、要給重試)才出:配對不了,不叫人去配對
   if (on && (!planless || (PH_PHONES && (!PH_PHONES.ok || PH_PHONES.phones.length)))) wrap.append(phGroup(mk));
@@ -1226,13 +1221,19 @@ function connectCatSync() {
   b.hidden = !mvShown() && !phShown();   // 手機查看與手機對話各有自己的旗標,有一個開就要這一類
   if (b.hidden && b.getAttribute("aria-current") === "true") setCat("display");
 }
+function connectOutLead(mk) {
+  const lead = mk("p", "priv-lead", t("mv.leadOut")), go = mk("button", "btn-quiet", t("mv.goLogin")); go.type = "button";
+  go.addEventListener("click", () => setCat("plan")); lead.append(go); return lead;
+}
 function connectPaint() {
   const box = $("set-connect"); if (!box) return;
   const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const had = box.contains(document.activeElement), fid = had && document.activeElement.id;   // 整塊重畫:焦點照 id 還回去(開關、配對、各列的鈕都有 id)
   box.textContent = "";
-  const mv = mvBlock(mk); if (mv) box.append(mv);
-  const ph = phBlock(mk); if (ph) box.append(ph);   // 手機查看在上、手機對話在下;組間 32 不畫線
+  const mv = mvBlock(mk), ph = phBlock(mk);
+  if ((mv && !MV.signedIn) || (ph && !PH.signedIn)) box.append(connectOutLead(mk));   // 沒登入:兩個開關都停用,原因在上面講一次
+  if (mv) box.append(mv);
+  if (ph) box.append(ph);   // 手機查看在上、手機對話在下;組間 32 不畫線
   if (had) { const f = [fid && $(fid), $("ph-sw"), $("ph-plan-go"), $("mv-sw")].find((x) => x && !x.disabled); if (f) f.focus(); }
   phPlanTrack();
   setFocusGuard();
@@ -1604,9 +1605,9 @@ async function upCloudUpdate(opener, o) {
   if (cv && lv) { lead = document.createElement("p"); lead.className = "cf-lede"; upRich(lead, "up.cf.lede", { cv, lv }, { mono: ["cv", "lv"] }); }
   else lines.unshift(t("up.cf.ledeBare"));
   done();
-  confirmBox({ title: t("up.cf.title"), lead, lines,
+  confirmBox(trOwned({ title: t("up.cf.title"), lead, lines,
     details: [{ items: ["up.cf.d1", "up.cf.d2", "up.cf.d3", "up.cf.d4", "up.cf.d5"].map((k) => t(k)) }], ok: t("up.cf.ok"),
-    opener: opener || $("set-upc-btn"), env: "cloud", footWhere: upCloudWhere(cst), onOk: () => { upCloudSend(opener); }, onCancel: () => { trackFeature("cloud_upd_cancel"); } });
+    opener: opener || $("set-upc-btn"), env: "cloud", footWhere: upCloudWhere(cst), onOk: () => { upCloudSend(opener); }, onCancel: () => { trackFeature("cloud_upd_cancel"); } }));
 }
 function upCloudAnchor(opener) { return opener && opener.isConnected ? opener.closest(".set-up-row") || opener : $("set-upc"); }
 // 按鈕下那一格(同回合擋路那一句的位置):text null = 收掉
@@ -1637,7 +1638,7 @@ async function upCloudDirect(c, cst, now, opener) {
     session: { startAt: now, fromCv: c.config_version || null, nv: c.latest_config_version || null, direct: true, prevTs: prev ? prev.ts : null, sawApplying: false } });
   upCloudSay(null, opener); upPaint();
   let res = null;
-  try { res = await window.blave.cloudSend("workspace_update", {}, null); } catch (_) { res = null; }
+  try { res = await window.blave.cloudSend("workspace_update", {}, null, null, trOwnerKey(c)); } catch (_) { res = null; }
   const e = res && res.error ? String(res.error) : "";
   if (res && res.ok) trackFeature("cloud_upd_ok");
   else if (!/UPDATE_RUNNING/.test(e)) {
@@ -3358,6 +3359,8 @@ function delOkBusy(on) {
   btnBusy($("del-ok"), on);
   if (on) $("del-modal").setAttribute("aria-busy", "true"); else $("del-modal").removeAttribute("aria-busy");
 }
+// armMs 那段時間主鈕先畫成停用,點了沒反應才看得懂;不動 disabled(那是「能不能送」,開框的人自己在改)
+function delOkArm(on) { const b = $("del-ok"); b.classList.toggle("is-lock", on); if (on) b.setAttribute("aria-disabled", "true"); else if (!b.classList.contains("is-busy")) b.removeAttribute("aria-disabled"); }
 // 任一顆文字鈕的等待中(btn-fill／btn-quiet／btn-out 的 .is-busy 長相在 trade.css):環在字前、字不換、aria-disabled
 function btnBusy(b, on) {
   const label = b.textContent.trim();
@@ -3370,7 +3373,7 @@ function btnBusy(b, on) {
 // note:常駐說明縮成一行＋〔細節〕點開的小卡(mockup 03 A 版),小卡只放 details 裡帶 items 的那幾條;帶 text 的那一組(哪些部位算 Blave 的)
 // 留在收合的 <details>、summary 用它的 label(跟網頁同一份);沒有 note 才把全部塞進 <details>。
 // 小卡用點的不用 hover(裡面有連結);攤在那一行下面,流內、不用浮層 token;Esc 先收小卡再收框(escTop)
-function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra, okDisabled, okWhy, env, footWhere, lead, single, cancel, choices, choicesLabel, keep, details, detailsOpen, onCancel, focus, link, stay, note, wrapTitle, sections, tail, armMs, dblGuard }) {
+function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra, okDisabled, okWhy, env, footWhere, lead, single, cancel, choices, choicesLabel, keep, details, detailsOpen, onCancel, focus, link, stay, note, wrapTitle, sections, tail, armMs, dblGuard, owned }) {
   cfSupersede();
   delOkBusy(false);
   const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -3442,7 +3445,8 @@ function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra
   $("del-modal").classList.toggle("has-alt", !!alt);
   $("del-modal").classList.toggle("has-choices", !!choices);
   // armMs:開框(重畫)後這麼久內主鈕的點擊不算;dblGuard:雙擊的第二下(e.detail > 1)一律不算——啟動下單框「單變了」重畫用(稽核 0158 M1,同網頁 armAt)
-  delCtx = { custom: true, armAt: armMs ? Date.now() + armMs : 0, dblGuard: !!dblGuard, stay, onOk: choices ? (pre ? pre.onOk : null) : onOk, onAlt: alt && alt.onOk, altStay: !!(alt && alt.stay), onLink: link && link.onClick, linkStay: !!(link && link.stay), opener, onCancel };
+  delCtx = { custom: true, armAt: armMs ? Date.now() + armMs : 0, dblGuard: !!dblGuard, stay, onOk: choices ? (pre ? pre.onOk : null) : onOk, onAlt: alt && alt.onOk, altStay: !!(alt && alt.stay), onLink: link && link.onClick, linkStay: !!(link && link.stay), opener, onCancel, owned };   // owned:這個框是誰的哪一台雲端主機(trade.js trOwned)
+  delOkArm(!!armMs); if (armMs) { const c = delCtx; setTimeout(() => { if (delCtx === c) delOkArm(false); }, armMs); }
   $("view-ws").inert = true; $("set-scrim").inert = true; $("lai-scrim").inert = true;   // 疊在「用你自己的 AI」上面時(回合中按〔使用〕):底下那層也鎖
   // single:只有一顆鈕(「知道了」那種:沒有要取消的事)。焦點給它;Esc / 框外 / ✕ 照舊關
   $("del-cancel").hidden = !!single;
@@ -3461,7 +3465,7 @@ function cfPopEsc() {
 function delClose(deleted) {
   const sc = $("del-scrim"); if (sc.hidden || sc.dataset.lock) return;   // lock:策略庫購買扣款在路上(library.js libPurchase),Esc / ✕ / 框外都不關
   sc.classList.remove("open"); sc.hidden = true;
-  delOkBusy(false);
+  delOkBusy(false); delOkArm(false);
   $("set-scrim").inert = false; $("lai-scrim").inert = false;
   $("view-ws").inert = laiOn();   // 確認框疊在「用你自己的 AI」上面:關掉確認框,工作頁仍歸那個框鎖著
   const c = delCtx; delCtx = null;
@@ -6449,8 +6453,8 @@ const paneSt = { side: { w: PANES.side.def, want: PANES.side.def, off: false }, 
 function paneWant(key) { const p = PANES[key], v = paneSt[key].want; return v != null ? v : p.auto ? p.auto(window.innerWidth) : p.def; }
 /* 兩欄夾寬跑兩輪:第一輪算側欄時用的是聊天欄舊的寬,視窗一次縮很多(離開全螢幕)時側欄會被多夾;第二輪照兩邊的新寬重夾,側欄拿回原寬 */
 function panesFit(skip) { for (let i = 0; i < 2; i++) Object.keys(PANES).forEach((k) => { if (!skip(k)) paneSt[k].w = paneClamp(k, paneWant(k)); }); }
-/* 系統代收側欄(設計師裁定 0.1.60 #7):雲端視角沒有主機時左欄沒有東西可列,收成細軌(齒輪、帳號留著)。
-   不寫進用戶的收合偏好(paneSt.side.off 不動、不存);切回本機或主機開好就回到他原本的樣子 */
+/* 系統代收側欄(設計師裁定 0.1.60 #7):雲端視角還沒放行(沒主機、或有一支等著送上來)時左欄沒有東西可列,收成細軌(齒輪、帳號留著)。
+   不寫進用戶的收合偏好(paneSt.side.off 不動、不存);切回本機或放行之後就回到他原本的樣子 */
 let paneSideAuto = false;
 function paneOff(key) { return paneSt[key].off || (key === "side" && paneSideAuto); }
 /* 狀態一換就照新的側欄寬把兩欄各夾一次:代收時視窗縮過,結束時側欄回原寬,中欄不能被擠到 480 以下(複稽 c) */

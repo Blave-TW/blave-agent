@@ -19,7 +19,7 @@ if (!process.versions.electron) {
     "mg.fogNew": ["有回測完成的策略才能優化。", "Optimizing needs backtested strategies."],
     "tr.pick.empty": ["還沒有回測完成的策略。", "No backtested strategies yet."],
     "tr.fogPosNew": ["有回測完成的策略才能下單。", "Trading needs a backtested strategy."],
-    "tr.noStrategies": ["還沒有可以下單的策略。先請 agent 做一支，回測完就能設金額。", null],
+    "tr.noStrategies": ["還沒有可以下單的策略。", "No strategy is ready to trade yet."],
     "tr.noAccount": ["還沒連接下單帳戶", "No trading account connected"],
     "tr.fogConnect": ["連上帳戶，策略就能自動下單。", "Connect an account and your strategies can trade on their own."],
     "tr.cloud.fogConnect": ["雲端主機要自己連一次帳戶，連上就能自動下單。", "The cloud machine needs its own account. Once connected, strategies can trade on their own."],

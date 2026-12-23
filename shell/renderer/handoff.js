@@ -318,13 +318,14 @@ function hoAsk(dir, id, opener) {
   extra.appendChild(mk("p", "cf-note", t(HO_NOTE[tb][dir === "up" ? 0 : 1])));
   const name = hoLabel(id, dir === "up" ? RP.list : envCloudList(srcSt));
   const title = dir === "up" ? t("ho.up.title", { id: name }) : t("ho.down.title", { id: name });
-  confirmBox({
-    title, lines: [], extra, ok: dir === "up" ? t("ho.ok.up") : t("ho.ok.down"), opener,
+  const own = trOwnerEp(TR_BAGS.cloud);
+  confirmBox(trOwned({
+    title, lines: [], extra, ownAny: true, ok: dir === "up" ? t("ho.ok.up") : t("ho.ok.down"), opener,
     onOk: () => {
       const again = hoBlocked(dir, id); if (again) { hoTellBlocked(again); return; }   // 框開著的期間已經按過一次
-      hoRun(dir, id, to, tb === "B", B0 && B0.name === id ? B0.data : null);
+      hoRun(dir, id, to, tb === "B", B0 && B0.name === id ? B0.data : null, own);
     },
-  });
+  }));
   $("del-title").title = title;                                         // 標題單行截尾,全文放 title
 }
 /* ── 直接搬:送出、等目的地跑完、畫結果 ──
@@ -342,11 +343,12 @@ const HO_REFUSED = { LOOKAHEAD: (v) => t("ho.why.refused.LOOKAHEAD", v), END_PIN
 function hoWhy(tr) { const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k); return tr.err === "REFUSED" && own(HO_REFUSED, tr.refused) ? HO_REFUSED[tr.refused]() : (own(HO_WHY, tr.err) ? HO_WHY[tr.err] : HO_WHY.EXIT)(); }
 // 完成句 = 存到哪 + 比較結論(一句);period 優先(開始或結束不同時先講)
 const HO_DONE = { match: (v) => t("ho.done.match", v), differs: (v) => t("ho.done.differs", v), period: (v) => t("ho.done.period", v), nosrc: (v) => t("ho.done.nosrc", v), none: (v) => t("ho.done.none", v) };
-async function hoRun(dir, id, to, typeB, srcData) {
-  const key = dir + ":" + id, job = { dir, id, to, typeB, phase: "send", src: srcData && srcData.stats ? srcData.stats : null, missing: [], left: [], cmpOpen: false, t0: Date.now() };
+// own = 開框時雲端那一份是誰的哪一台:對不上主行程不送(OWNER_CHANGED),結果也不拿新的那一台的同名策略來看
+async function hoRun(dir, id, to, typeB, srcData, own) {
+  const key = dir + ":" + id, job = { dir, id, to, typeB, phase: "send", src: srcData && srcData.stats ? srcData.stats : null, missing: [], left: [], cmpOpen: false, t0: Date.now(), own };
   HO.jobs.set(key, job); hoJobPaint();
   let r = null;
-  try { r = dir === "up" ? await window.blave.transferUp(id, to) : await window.blave.transferDown(id, to); } catch (_) { r = null; }
+  try { r = dir === "up" ? await window.blave.transferUp(id, to, undefined, own) : await window.blave.transferDown(id, to, own); } catch (_) { r = null; }
   if (HO.jobs.get(key) !== job) return;
   if (!r || !r.ok) { job.phase = r && r.kind === "unknown" ? "unknown" : "fail"; job.err = hoErr(r); job.res = r; hoJobPaint(); return; }
   trackFeature(dir === "up" ? "handoff_cloud" : "handoff_pull");   // ack 成功才算用過
@@ -373,6 +375,7 @@ async function hoPoll(job) {
   while (HO.jobs.get(key) === job && (job.phase === "run" || job.phase === "keys")) {
     await new Promise((r) => setTimeout(r, HO_POLL_MS));
     if (HO.jobs.get(key) !== job) return;
+    if (job.dir === "up" && !trSameOwner(TR_BAGS.cloud, job.own)) { HO.jobs.delete(key); hoJobPaint(); return; }
     let d = null;
     try {
       if (job.dir === "up") { const r = await window.blave.cloudStrategy(job.dest); d = r && r.code === "OK" ? r.strategy : null; }

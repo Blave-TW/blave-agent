@@ -127,11 +127,11 @@ const mkStrat = (name, files) => { const d = path.join(SD, name); fs.mkdirSync(d
 
   // ── ⑨ main.js 接線 ──
   const mainSrc = fs.readFileSync(path.join(ROOT, "shell", "main.js"), "utf8"), pre = fs.readFileSync(path.join(ROOT, "shell", "preload.js"), "utf8");
-  t("main.js:transfer-up／transfer-down 兩支,旗標與名字閘門先擋;拉回交 daemon 一律 trusted", /handle\("transfer-up", async \(_e, name, to, requestId\) => \{\n\s*if \(!cloudHandoffOn\(\) \|\| !xfName\(name\)/.test(mainSrc)
-    && /handle\("transfer-down", async \(_e, name, to\) => \{\n\s*if \(!cloudHandoffOn\(\) \|\| !xfName\(name\)/.test(mainSrc) && /daemonSend: \(args\) => tradeHost\(\)\.send\("strategy_import", args, \{ trusted: true, timeoutMs: 60000 \}\)/.test(mainSrc)
+  t("main.js:transfer-up／transfer-down 兩支,旗標與名字閘門先擋;拉回交 daemon 一律 trusted", /handle\("transfer-up", async \(_e, name, to, requestId, owner\) => \{\n\s*if \(!cloudHandoffOn\(\) \|\| !xfName\(name\)/.test(mainSrc)
+    && /handle\("transfer-down", async \(_e, name, to, owner\) => \{\n\s*if \(!cloudHandoffOn\(\) \|\| !xfName\(name\)/.test(mainSrc) && /daemonSend: \(args\) => tradeHost\(\)\.send\("strategy_import", args, \{ trusted: true, timeoutMs: 60000 \}\)/.test(mainSrc)
     && /fetchExport: \(id\) => cloudCmd\(\)\.fetchExport\(id\)/.test(mainSrc));
   t("cloud-send 照舊拒收 strategy_import／strategy_export(只走 transfer-*)", !/CLOUD_SHIPPED = \[[^\]]*strategy_(import|export)/.test(mainSrc));
-  t("preload 只給名字、目標名、requestId", /transferUp: \(name, to, requestId\) => ipcRenderer\.invoke\("transfer-up", name, to, requestId\)/.test(pre) && /transferDown: \(name, to\) => ipcRenderer\.invoke\("transfer-down", name, to\)/.test(pre));
+  t("preload 只給名字、目標名、requestId、是誰的哪一台;兩支都用帶比對的那個送", (mainSrc.match(/\n(?: +ws: WS,)? +send: ownedSend\(owner\),/g) || []).length === 2 && /transferUp: \(name, to, requestId, owner\) => ipcRenderer\.invoke\("transfer-up", name, to, requestId, owner\)/.test(pre) && /transferDown: \(name, to, owner\) => ipcRenderer\.invoke\("transfer-down", name, to, owner\)/.test(pre));
   t("回合帶 --handoff-card(手機來的、旗標關的不帶)", /\.\.\.\(rec\.origin === "mobile" \|\| !cloudHandoffOn\(\) \? \[\] : \["--handoff-card"\]\)/.test(mainSrc));
 
   // ── ⑩ 對真的 local_daemon 送一次暫存匯入 ──

@@ -33,11 +33,11 @@ const ctx = vm.createContext({ document: { createElement: node, createElementNS:
   confirmBox(o) { ctx.BOX = o; ctx.delCtx = { box: o }; DOM["del-scrim"].hidden = false; }, trCloudBox: (o) => o, TR_STALE_MS: 600000, ENV_JUST_MS: 300000, delCtx: null });
 vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; } function trSendError(res) { return 'rejected:' + (res && res.error); } function trKindOf() { return 'rejected'; } function trErrText(S, acct, res) { return trSendError(res); }", ctx);
 const pure = block("/* ── 純邏輯(", "/* ── 純邏輯到此") + block("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此");
-const consts = (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var ");
-vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
+const consts = ["TR_CF", "TR_CHANGED_ARM_MS"].map((n) => (new RegExp("^const " + n + " = [^\\n]*\\n", "m").exec(src) || [""])[0].replace(/^const /, "var ")).join("");
+vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSeq = 0, psMode = 'amounts', psToAmt = false;\n" + ["trEl", "trFmt", "trFmt2", "trFmtPrice", "trReport", "trContracts", "trStored", "trBase", "trBaseMoved", "trAcctColHere", "trColHere", "trSentHere", "trNotAppliedHere", "trNamesOf", "trNames",
   "trListNames", "trDisplay", "trPickOff", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trTwNamesWant", "trTwName", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty",
   "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-  "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trCtCloseTag", "trCfOpen", "trLivePositions", "trBook", "poPartStates", "trTxfPrice", "trGateSide", "trTradesSym", "trSentBeforeOf", "trWith", "trIsPaper", "trCfPaperOnly",
+  "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity", "trCtCloseTag", "trNotOwner", "trPoElsewhere", "trPoSameAcct", "trCfOpen", "trLivePositions", "trBook", "poPartStates", "trTxfPrice", "trGateSide", "trTradesSym", "trSentBeforeOf", "trSentPrior", "trSentRepOf", "trWith", "trIsPaper", "trCfPaperOnly",
   "trCfBookBad", "trBlankNew", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfFlat", "trCfLongOnly", "trCfRows", "trCfTick", "trPvRequest", "trCtErrKey", "trManualPart", "trPosDetail", "trTwClosedKeys", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(n)).join("\n")
   + "\n" + cutF("trCfField") + "\n" + ["poAdd"].map((n) => cutF(n, psrc)).join("\n"), ctx);
 
@@ -74,7 +74,7 @@ function bag(o) {
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 // 開框;回 { title, ok, mark, okDisabled, rows: [文字…], notes: [{cls,text}], direct }
 function open(S) {
-  vm.runInContext("trCfOpen(Object.assign({ names: trNames(), stored: trBase(), opener: null }, this.CFX || {}))", ctx);
+  vm.runInContext("trCfOpen(Object.assign({ names: trNames(), stored: trBase(), acct: trPoAcctHere(), opener: null }, this.CFX || {}))", ctx);
   const b = ctx.BOX; if (!b) return { direct: true };
   const all = flat(b.extra), rows = all.filter((n) => /^cf-row( |$)/.test(n.className)).map((n) => n.textContent);
   const f = { title: b.title, ok: b.ok, mark: b.mark, okDisabled: !!b.okDisabled, rows, cap: (all.find((n) => n.className === "cf-sub") || {}).textContent || "", wait: all.some((n) => n.className === "cf-wait"),
@@ -156,7 +156,7 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     ok("§4 別的拒絕:不記、不埋", S.saveStale == null && !feats.includes("save_stale"), J({ s: S.saveStale, feats }));
     const pa = cutF("trAmountTable");
     ok("§4 儲存列:失敗那句後面,saveStale 有值、機器不會自己重跑(沒有 can_auto_backtest)才接 trRerunAskBtn(save_stale_ask,不收任何框);團隊主機的拒收再接 teamErrBtn(開關關著回 null)",
-      /if \(TR\.save === "failed"\) \{ const tx = bar\.appendChild\(trEl\("span", "txt err", TR\.saveErr \|\| t\("tr\.cmdFailed"\)\)\);\n\s*if \(TR\.saveStale && !trAutoFor\(TR, Date\.now\(\)\)\) tx\.append\(LANG === "zh" \? "" : " ", trRerunAskBtn\(TR\.saveStale, false\)\);[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*const tb = typeof teamErrBtn === "function" \? teamErrBtn\(TR\.saveErr, [\s\S]{0,600}?, trTeamReload\) : null; if \(tb\) tx\.append\(" ", tb\); \}/.test(pa)); }
+      /if \(TR\.save === "failed" \|\| \(TR\.save === "saving" && TR\.saveErr && TR\.saveErrAcct === acct\)\) \{ const tx = bar\.appendChild\(trEl\("span", "txt err", TR\.saveErr \|\| t\("tr\.cmdFailed"\)\)\);\n\s*if \(TR\.saveStale && !trAutoFor\(TR, Date\.now\(\)\)\) tx\.append\(LANG === "zh" \? "" : " ", trRerunAskBtn\(TR\.saveStale, false\)\);[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*const tb = typeof teamErrBtn === "function" \? teamErrBtn\(TR\.saveErr, [\s\S]{0,600}?, trTeamReload\) : null; if \(tb\) tx\.append\(" ", tb\); \}/.test(pa)); }
   // ── 空的新列不算加入(Wei 11-02,全流程報告):儲存時略過,不寫進 amounts、不寫 0;框裡不算進列與 N 支
   { const S = bag({ picked: ["btc", "tw", "n5"], edits: { btc: 600 } }); const f = open(); await f.box.onOk(); await tick();
     const am = sends.filter((x) => x.cmd === "amounts").pop();

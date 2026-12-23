@@ -45,9 +45,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
      沒有 UI 在用的指令不該是「renderer 被攻破就打得通」的面(稽核 S-2)。 */
   const CMDS = ["halt", "close_all", "resume", "resume_wait", "amounts", "delete_strategy", "credentials_remove", "retest_accounts"];
   const sent = []; for (const c of CMDS) sent.push(await C.tradeSend(c, { reason: "x" }));
-  ok("雲端:白名單內的指令都經過主行程的 cloudSend(帶 cmd / args / requestId,第四個是團隊主機的存檔版本:開關關著、單人主機都是 null),回傳原樣往上交",
+  ok("雲端:白名單內的指令都經過主行程的 cloudSend(帶 cmd / args / requestId,第四個是團隊主機的存檔版本:開關關著、單人主機都是 null;第五個是誰的哪一台),回傳原樣往上交",
     sent.every((r) => r && r.ok === true) && sendCalls.length === CMDS.length
-    && sendCalls.map((a) => a[0]).join() === CMDS.join() && sendCalls.every((a) => a.length === 4 && JSON.stringify(a[1]) === '{"reason":"x"}' && a[2] === null && a[3] === null) && touched.length === 0);
+    && sendCalls.map((a) => a[0]).join() === CMDS.join() && sendCalls.every((a) => a.length === 5 && JSON.stringify(a[1]) === '{"reason":"x"}' && a[2] === null && a[3] === null) && touched.length === 0);
   const bad = []; for (const c of ["credentials", "", "halt2", null, "strategy_delete", "update", "restart_reconciler"]) bad.push(await C.tradeSend(c, {}));
   ok("雲端:白名單外的指令(含 credentials:金鑰只走 cloud-connect)回 NOT_ALLOWED / undelivered,而且一次都沒碰到 cloudSend",
     bad.every((r) => r && r.ok === false && r.error === "NOT_ALLOWED" && trKindOf(r) === "undelivered")
@@ -79,8 +79,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       const got = []; for (const b of [null, { code: "UNREACH", perf: null }, { code: "OK", perf: {} }]) { lpReply = b; got.push(await envApi("local", lh).tradePerformance({ days: 7 })); }
       ok("這台電腦:組合績效讀不到 → { code: UNREACH }(不是 null、不退回本機推算)", got.every((r) => r && r.code === "UNREACH" && !r.metrics) && touched.length === 0); }
     { const fw = []; const fh = { flowWrite: async (...a) => { fw.push(a); return { ok: true }; } };
-      await envApi("local", fh).flowSend("mark", { venue: "president" }); await envApi("cloud", fh).flowSend("unmark", { venue: "president" });
-      ok("手動調整出入金:兩個視角都直送主行程的 flowWrite(local／cloud 由視角定,不經 tradeSend)", JSON.stringify(fw) === '[["local","mark",{"venue":"president"}],["cloud","unmark",{"venue":"president"}]]' && sendCalls.length === CMDS.length + 1); }
+      await envApi("local", fh).flowSend("mark", { venue: "president" }); await envApi("cloud", fh).flowSend("unmark", { venue: "president" }, "1|u5");
+      ok("手動調整出入金:兩個視角都直送主行程的 flowWrite(local／cloud 由視角定,不經 tradeSend)", JSON.stringify(fw) === '[["local","mark",{"venue":"president"}],["cloud","unmark",{"venue":"president"},"1|u5"]]' && sendCalls.length === CMDS.length + 1); }
     { const n = ovCalls.length; await C.tradeEquity({ days: "all", currency: "USDT" });
       ok("雲端:「全部」的權益曲線送 90(曲線端點不認 all)", JSON.stringify(ovCalls[n]) === '{"days":90,"currency":"USDT"}'); } }
   { const lq = await envApi("local", { tradeEquity: async () => null }).tradeEquity({ days: 30 });
@@ -202,10 +202,11 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
         !!re && ("../../etc/x" + "-2026-09-22T01:02:03.000Z").replace(re, "_").indexOf("/") < 0 && "1.1.80-2026".replace(re, "_") === "1.1.80-2026"); }
     // 契約 ①:cloudcmd.js 不是 secrets 的信任邊界,閘門在這裡——第三個參數永遠是 null,renderer 塞不進金鑰
     ok("main.js:cloud-send 拒收 secrets(送進 cloudcmd 的第三個參數寫死 null)",
-      /cloudCmd\(\)\.send\(cmd, (?:args[^,]*|Object\.assign\(\{\}, argsSafe, cv\)), null, \{ requestId: rid, ackWindowMs: require\("\.\/daemon"\)\.CMD_TIMEOUT_MS\[cmd\] \}\)/.test(h) && !/secret/i.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
-    ok("main.js:機器收下了才叫一次 refresh(true);preload 只多暴露 cloudSend 一支(第四個參數 configVersion 只是一個數字,主行程只在 amounts／execution 收)",
+      /await ownedSend\(owner\)\(cmd, Object\.assign\(\{\}, argsSafe, cv\), null, \{ requestId: rid, ackWindowMs: require\("\.\/daemon"\)\.CMD_TIMEOUT_MS\[cmd\] \}\);/.test(h)
+      && /cloudCmd\(\)\.send\(cmd, args, secrets, Object\.assign\(\{\}, o, \{ guard: \(\) => cloudHost\(\)\.isOwner\(owner\), host: \(\) => cloudHost\(\)\.hostClaim\(\) \}\)\)/.test(mainSrc) && !/secret/i.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
+    ok("main.js:機器收下了才叫一次 refresh(true);preload 只多暴露 cloudSend 一支(第四個參數 configVersion 只是一個數字,主行程只在 amounts／execution 收;第五個是誰的哪一台)",
       /if \(r && r\.ok\) \{ cloudHost\(\)\.start\(\); cloudHost\(\)\.refresh\(true\)\.catch\(\(\) => \{\}\); \}/.test(h)
-      && /cloudSend: \(cmd, args, requestId, configVersion\) => ipcRenderer\.invoke\("cloud-send", cmd, args, requestId, configVersion\)/.test(pre)); }
+      && /cloudSend: \(cmd, args, requestId, configVersion, owner\) => ipcRenderer\.invoke\("cloud-send", cmd, args, requestId, configVersion, owner\)/.test(pre)); }
   /* 失敗的五種話。409 是**真的沒送出**(api 不排隊、不記稽核):不可沿用本機 daemon 沒跑時 halt 那個「已排隊」,
      也不可沿用本機那組寫死「這台電腦」的句子。已停機不出紅字——整頁會被下一份 state 換成停機態。 */
   { globalThis.t = (k) => k; eval(fn("trSendError"));
@@ -257,7 +258,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
     TR_BAGS.cloud = TR;
-    eval(fn("trPendState")); eval(fn("trPauseProven")); eval(fn("trPressMs")); eval(fn("trWholeSt")); eval(fn("trWholeReport")); eval(fn("trRepAfter")); eval(fn("trPauseSeen")); eval(fn("trWholeDone")); eval(fn("trWholeAllStopped")); eval(fn("trWholeClear")); eval(fn("trCloseSaid")); eval(fn("trAcctSay")); eval(fn("trDropStopIds")); eval(fn("trAcctPendCheck")); eval(fn("trPendingCheck"));
+    eval(fn("trPendState")); eval(fn("trPauseProven")); eval(fn("trPressMs")); eval(fn("trWholeSt")); eval(fn("trWholeReport")); eval(fn("trRepAfter")); eval(fn("trPauseSeen")); eval(fn("trWholeDone")); eval(fn("trWholeAllStopped")); eval(fn("trWholeClear")); eval(fn("trCloseSaid")); eval(fn("trAcctSay")); eval(fn("trDropStopIds")); eval(fn("trAcctPendCheck")); eval(fn("trOwnPausedCheck")); eval(fn("trPendingCheck"));
     trPendingCheck();
     ok("B-2 逾時:pending 與 reqIds 一起清,而且只說「結果不明」",
       TR.pending === null && Object.keys(TR.reqIds).length === 0 && TR.alertText === "tr.cloud.cmdUnknown");
@@ -327,7 +328,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   /* 雲端啟動**不順帶送 restart_reconciler**(規格 §4.2-2):那份報告可能是一分鐘前的,照它判等於瞎猜——
      多吃一格速率桶、多一筆稽核。本機那條不動。 */
   ok("啟動(trSaveStart):雲端只送 resume / resume_wait;這台電腦照舊視 trRecAll(單帳戶 = trRecRunning;多帳戶 = 每一支都在跑)補 restart_reconciler",
-    /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args\) : await trSend\(S, o\.cmd, args, o\.how, stops\);/.test(fn("trSaveStart"))
+    /const args = o\.acct \? \{ accounts: \[o\.acct\] \} : \{\};\n\s*res = cloud \? await trSend\(S, o\.cmd, args, null, undefined, owner\) : await trSend\(S, o\.cmd, args, o\.how, stops\);/.test(fn("trSaveStart"))
     && /if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && !trHeldAccts\(res\) && slot\(\) === mine && !\(o\.acct \? trRecRunningAcct\(S\.st, o\.acct\) : trRecAll\(S\.st\)\)\) res = await trSend\(S, "restart_reconciler", trRestartArgs\(S\.st, o\.acct\)\);/.test(fn("trSaveStart")));
   /* 緊急停止不可以被自己的過場態鎖住(規格 §1.3,Wei 拍板):前一個指令還在路上不是「不能停」的理由。
      重複送 halt 是安全的(api 有自己的速率桶、本機 daemon 沒跑時照樣排隊 daemon.js:149,而且重試沿用同一顆 request_id)。
@@ -360,7 +361,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // 寫進雲端的確認框要標明目的地(規格 §5:刻意講三次);本機不給那兩個參數,框逐位元組不變
   { const app2 = fs.readFileSync(path.join(R, "app.js"), "utf8"), html2 = fs.readFileSync(path.join(R, "index.html"), "utf8");
     ok("confirmBox 有 env / footWhere / lead 三個選用參數,DOM 兩個槽在,關框時一起收掉",
-      /function confirmBox\(\{ title, lines, ok, onOk, opener, alt, mark, markKind, extra, okDisabled, okWhy, env, footWhere, lead, single, cancel, choices, choicesLabel, keep, details, detailsOpen, onCancel, focus, link, stay, note, wrapTitle, sections, tail, armMs, dblGuard \}\)/.test(app2)
+      /function confirmBox\(\{ title, lines, ok, onOk, opener, alt, mark, markKind, extra, okDisabled, okWhy, env, footWhere, lead, single, cancel, choices, choicesLabel, keep, details, detailsOpen, onCancel, focus, link, stay, note, wrapTitle, sections, tail, armMs, dblGuard, owned \}\)/.test(app2)
       && /<span class="envm" id="del-env" hidden><\/span>/.test(html2) && /<span class="del-where" id="del-where" hidden><\/span>/.test(html2)
       && /\$\("del-env"\)\.hidden = true; \$\("del-where"\)\.hidden = true; \$\("del-modal"\)\.querySelector\("\.modal-head"\)\.classList\.remove\("cloud"\); \$\("del-cancel"\)\.hidden = false;/.test(app2.slice(app2.indexOf("function delClose"))));
     ok("雲端的框:灰標題列 + 「雲端」記號 + 錢記號 + 鈕上方的目的地那一行;暫停與啟動都經過同一支",
@@ -430,7 +431,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("電腦版 agent 在雲端主機按的急停(desktop-agent)同 agent:三處 env.st.agentPaused,紅記號與 sig 照舊",
     cell("cloud", cloudSt(okc("running"), rep(dAgentH))) === "real,false,bad,env.st.agentPaused" && envCell("cloud", cloudSt(okc("running"), rep(dAgentH))).sig === "halt:t2"
     && [cloudSt(okc("running"), rep(dAgentH)), { alive: true, report: rep(dAgentH) }].every(same) && envHeadWord("halted", cloudSt(okc("running"), rep(dAgentH))) === "env.st.agentPaused");
-  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /const hw = envHeadWord\(state, TR\.st\), w = ask \? t\("env\.st\.autoPaused"\) : done \|\| rk \|\| \(hw !== "env\.st\.autoPaused" && hw !== "env\.st\.agentPaused"\) \? t\("tr\.halted"\) : t\(hw\);\n[^\n]*\n\s*const hs = trHeadSimple\(r, TR\.acctDone, r\.__acct \? null : trScopeAcct\(r\)\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\);/.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
+  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /const hw = envHeadWord\(state, TR\.st\), w = ask \? t\("env\.st\.autoPaused"\) : done \|\| rk \|\| \(hw !== "env\.st\.autoPaused" && hw !== "env\.st\.agentPaused"\) \? t\("tr\.halted"\) : t\(hw\);\n[^\n]*\n\s*const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\);/.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
   ok("側欄頂不再寫「雲端 / 這台電腦」(Wei):DOM、CSS、程式、字串都沒有 envhead 與「主機運行中」", !/envhead/.test(html + code + fs.readFileSync(path.join(R, "trade.css"), "utf8")) && !/side\.cloud\.(running|headAria|stopped)/.test(code + fs.readFileSync(path.join(R, "strings.js"), "utf8")));
   const cellSrc = fn("envPaintCell");
   ok("A 格內不再放錢記號與狀態詞(只 append 圖示與一個記號);詞進 title 與 aria-label", (cellSrc.match(/b\.appendChild\(/g) || []).length === 2 && !/"mode |"w"|"w /.test(cellSrc) && /b\.title = tip \+/.test(cellSrc) && /setAttribute\("aria-label", tip\)/.test(cellSrc) && /aria-keyshortcuts/.test(cellSrc));
@@ -560,9 +561,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("開通頁重用已上線的流程:登入 planLogin、重登 planRelogin、啟動 planAsk(花錢的確認框);這裡不直接碰 planStart / startOAuth / confirmBox", /planLogin/.test(ep) && /planRelogin/.test(ep) && /t\("plan\.start"\), planAsk,/.test(ep) && !/planStart|startOAuth|confirmBox\(|planGo/.test(ep + fn("envPlanChanged")));
   ok("價格不寫死:右上只放日期標籤(不擺價格,v3 的價在付款框);拿不到月價啟動鈕 disabled", /const c = envOpenCard\(view, pv, v, planMo\(\), err\)/.test(ep) && /if \(c\.tag\) right\.appendChild/.test(ep) && /main\.disabled = !planPriceOk\(v\);/.test(ep) && !/[0-9]{2,}\s*(TWD|USD)/.test(ep + fn("envOpenCard")));
   ok("查帳號 / 公開價目有間隔(查不到時不空轉)", /Date\.now\(\) - \(ENV\.askedAt \|\| 0\) > 30000/.test(ep));
-  ok("側欄那一格只剩「準備好了」那一態:沒有主機 / 啟動中 / 讀不到都不寫字(Wei 09-23 刪 emptyGate);舊空態兩個 key 照舊不在",
-    /<p class="pf-state side-gate" id="side-gate" hidden><\/p>/.test(html) && /const sg = \$\("side-gate"\); sg\.hidden = !ready;/.test(code)
-    && !/emptyGate/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + code + html)
+  ok("側欄每一態都不寫字,含「準備好了」(Wei 09-23 刪 emptyGate;spec empty-no-sentences §4 第 10 條);舊空態兩個 key 照舊不在",
+    !/side-gate/.test(html + code)
+    && !/emptyGate|emptyReady/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + code + html)
     && !/"env\.empty\.(p1|plan)"/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + code));
 
   // ── 最低版本閘 / 交給主行程的字 ──

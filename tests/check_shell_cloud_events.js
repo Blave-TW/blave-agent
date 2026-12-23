@@ -147,7 +147,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
 // ui 那一段(會碰 DOM,只驗寫法)
 { const loop = cut("const ui = (Array.isArray(TR.ov.ui)", "// 目前的 HALT");
   ok("ui:平台格式的欄位包在 data 裡,這台電腦那一份在最外層——兩邊同一支迴圈", /const d = ev\.data && typeof ev\.data === "object" \? ev\.data : ev;/.test(loop) && /String\(d\.venue \|\| ""\)/.test(loop));
-  ok("ui:認不得的型別交給 trEventText(雲端才有的 desktop_action / 交易所連不上…),還是認不得就不畫", /else \{ const txt = trEvFailRow\(ev, d, trEventText\(ev\.type, d, trEvStrat\(d\.strategy, ev\.strategy_label\)\), r, failLatest\); if \(txt\) \{ \[head, note, lv, tip, code, tail, strat, pre\] = txt; fx = txt; \} \}/.test(loop) && /if \(!head\) return;/.test(loop));
+  ok("ui:認不得的型別交給 trEventText(雲端才有的 desktop_action / 交易所連不上…),還是認不得就不畫", /else \{ const txt = trEvFailRow\(ev, d, trEventText\(ev\.type, d, trEvStrat\(d\.strategy, ev\.strategy_label\), trUnxMode\(r, d\)\), r, failLatest\); if \(txt\) \{ \[head, note, lv, tip, code, tail, strat, pre\] = txt; fx = txt; \} \}/.test(loop) && /if \(!head\) return;/.test(loop));
   ok("ui:halt 誰按的看 source(鏡射平台的 _HALT_AUTO_SOURCES);沒有 source = 人按的", /lv = trEvLevel\(ev\.type, d\); const closes = lv !== 1 && trHaltCloses\(ev\.type, trHaltNow\(ev, d, r\)\); head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto" : closes \? "tr\.ov\.evHaltClose" : d\.by === "phone" \? "tr\.ov\.evHaltPhone" : "tr\.ov\.evHalt"\)/.test(loop));
   // 0.1.28 Wei 實測:按「暫停並關閉部位」事件只寫「已暫停下單」。這台電腦的 halt_close 看 daemon 記的 closing;
   // 雲端 halt 與現在的 HALT 看 runtime 判完才寫的 closing(稽核 B-3),沒有這欄(舊 runtime)才退回寫死的 reason
@@ -162,7 +162,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
   // 稽核 r2 P2-2／r3 P3-1、P3-3:雲端 halt 事件對到現在這筆 HALT 的規則(同網頁 ovHaltCloses)——ts 與 halt.at 差 ≤1 秒、reason 相同;
   // 對到時 closing 先看報告現在的值,對不上照事件自己的(再退回 reason)。這台電腦記的那筆(欄位在最外層)不動
   { const fnOf = (n) => { const i = src.indexOf("function " + n + "("); let k = src.indexOf("{", i), dep = 0; for (; k < src.length; k++) { if (src[k] === "{") dep++; else if (src[k] === "}" && --dep === 0) break; } return src.slice(i, k + 1); };
-    const H = {}; new Function("H", fnOf("trMs") + "\n" + fnOf("trHaltNow") + "\nH.trMs = trMs; H.trHaltNow = trHaltNow;")(H);
+    const H = {}; new Function("H", fnOf("trMs") + "\n" + fnOf("trHaltIsNow") + "\n" + fnOf("trHaltNow") + "\nH.trMs = trMs; H.trHaltNow = trHaltNow;")(H);
     const T = 1792600000, at = (x) => new Date(x * 1000).toISOString(), CA = "close all positions";
     const ev = (ts, data) => ({ ts, type: "halt", data }), cur = (x, closing, reason = CA) => ({ halted: true, at: at(x), reason, source: "web", closing });
     const decide = (e, r) => trHaltCloses("halt", H.trHaltNow(e, e.data, { halt: r }));
@@ -260,10 +260,10 @@ ok("trEvApiLevel:P1/P2/P3 → 1/2/3;缺、小寫、P4、數字、非物件 → n
 /* 讀不到 ≠ 沒有事件(這條是硬規則:畫面不可以替資料說「這段期間什麼都沒發生」)。
    三態:讀到了有事件 / 讀到了真的沒有 / 讀不到——各畫各的。 */
 { const load = cut("async function trLoadCurve(", "function trCurvePoints(");
-  ok("讀不到:catch 也記成 uiErr(不是靜靜給一個空清單),不往上拋", /catch \(_\) \{ if \(S\.ov\.days !== days\) return; S\.ov\.ui = \[\]; S\.ov\.uiErr = true; \}/.test(load) && /S\.ov\.uiErr = !ev \|\| ev\.code !== "OK";/.test(load));
+  ok("讀不到:catch 也記成 uiErr(不是靜靜給一個空清單),不往上拋", /catch \(_\) \{ if \(stale\(\)\) return; S\.ov\.ui = \[\]; S\.ov\.uiErr = true; \}/.test(load) && /S\.ov\.uiErr = !ev \|\| ev\.code !== "OK";/.test(load));
   const ev = cut("  if (TR.ov.uiErr) frag.appendChild", "  rows.sort(");
   ok("讀不到:畫既有語氣的那一句(pf-state,沒有新元件 / 新 token),而且**不**畫「這段期間沒有事件」",
-    /frag\.appendChild\(trEl\("div", "pf-state", t\("tr\.ov\.evUnreach"\)\)\);/.test(ev) && /if \(!rows\.length\) \{ if \(!TR\.ov\.uiErr\) frag\.appendChild\(trEl\("div", "pf-state", t\("tr\.ov\.evEmpty"\)\)\); return frag; \}/.test(ev));
+    /frag\.appendChild\(trEl\("div", "pf-state", t\("tr\.ov\.evUnreach"\)\)\);/.test(ev) && /if \(!rows\.length\) \{ if \(!TR\.ov\.uiErr\) frag\.appendChild\(trEl\("div", "pf-state", t\(!TR\.ov\.curve && !TR\.ov\.curveErr \? "tr\.loading" : "tr\.ov\.evEmpty"\)\)\); return frag; \}/.test(ev));
   ok("讀不到:報告來源(下單 / HALT / 下單失敗)仍照列——那一句加在清單上面,不取代清單", ev.indexOf("evUnreach") < ev.indexOf("rows.length"));
   ok("重畫判準吃得到 uiErr(讀不到 → 讀到了要重畫)", /TR\.ov\.ui, TR\.ov\.uiErr,/.test(src) && /ui: \[\], uiErr: false,/.test(src));
   // ui 與 uiErr 是一組:登出 / 換帳號清掉上一個人的清單時,那個「讀不到」也要一起清(不然新帳號第一幀掛著上一個人的錯)
@@ -282,10 +282,10 @@ ok("trEvApiLevel:P1/P2/P3 → 1/2/3;缺、小寫、P4、數字、非物件 → n
 // 事件列「部位對不上」＋標的(mono,雲端從 park_id 拆)＋「— 先到{venue}核對」,tooltip 是機器原因句;雲端畫過的 park_id 狀態檔那份不再畫
 { const loop = cut("const ui = (Array.isArray(TR.ov.ui)", "// 目前的 HALT"), local = cut("// 標題「部位對不上」", "trUnconfirmedRows(r.order_errors).forEach");
   ok("事件列:雲端 halt 帶 unexplained → 部位對不上、P1、代號是 park_id 拆出的標的、說明帶券商、tooltip 是原因句;排在一般 halt 分支之前",
-    /if \(ev\.type === "halt" && d\.unexplained === true\) \{ head = t\("tr\.ov\.evHaltUnexplained"\); lv = 1; code = trUnxSym\(d\) \|\| null; note = t\("tr\.ov\.evHaltUnexplainedNote", \{ venue: trUnxVenue\(d\) \}\); tip = typeof d\.reason === "string"/.test(loop)
-    && /unxSeen\.add/.test(loop) && loop.indexOf("d.unexplained === true") < loop.indexOf('else if (ev.type === "halt" || ev.type === "halt_close")'));
+    /if \(ev\.type === "halt" && \(d\.unexplained === true \|\| parkH\)\) \{ const u = parkH \? trHaltPark\(parkH\) : d; head = t\("tr\.ov\.evHaltUnexplained"\); lv = 1; code = trUnxSym\(u\) \|\| null; note = t\("tr\.ov\.evHaltUnexplainedNote", \{ venue: trUnxVenue\(u\) \}\); tip = typeof d\.reason === "string"/.test(loop)
+    && /unxSeen\.add/.test(loop) && loop.indexOf("(d.unexplained === true") < loop.indexOf('else if (ev.type === "halt" || ev.type === "halt_close")'));
   ok("事件列:本機從 halt.unexplained 畫(trEvBody 同一套:P1、標的、說明、tooltip),跳過雲端已畫的 park_id",
-    /trHaltUnexplained\(halt\)\.filter\(\(u\) => !unxSeen\.has\(u\.park_id\)\)/.test(local) && /push\(trMs\(u\.at\), \(body\) => trEvBody\(body, t\("tr\.ov\.evHaltUnexplained"\)/.test(local)
+    /trHaltUnexplained\(h\)\.filter\(\(u\) => !unxSeen\.has\(u\.park_id\)\)/.test(local) && /unxRows\(halt\); if \(!r\.__acct\)/.test(local) && /push\(trMs\(u\.at\), \(body\) => trEvBody\(body, t\("tr\.ov\.evHaltUnexplained"\)/.test(local)
     && /t\("tr\.ov\.evHaltUnexplainedNote", \{ venue: trUnxVenue\(u\) \}\), 1, typeof u\.reason === "string"/.test(local) && /trUnxSym\(u\) \|\| null/.test(local));
   const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
   const keys = { "tr.haltUnexplained": ["{venue}", "{symbols}"], "tr.haltUnexplainedNosym": ["{venue}"], "tr.haltUnexplainedDo": ["{btn}"],

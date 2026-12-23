@@ -455,9 +455,10 @@ function verRestoreAsk() {
   if (side === "cloud" && !VER.canRestoreInPlace(S.data)) { verNeedUpdate(side, B, n); return; }
   const c = verBoxCtx(side, B);
   // 沒回測過的修改會先另存:事前不知道檔案有沒有被改過,所以每次都講(Wei 拍板 Q1)
-  confirmBox({ title: t("ver.rsTitle", { v: "v" + n }), lines: [t("ver.rsB1", { v: "v" + n }), t("ver.rsB2", { v: "v" + n, cur: "v" + cur })],
+  const box = { title: t("ver.rsTitle", { v: "v" + n }), lines: [t("ver.rsB1", { v: "v" + n }), t("ver.rsB2", { v: "v" + n, cur: "v" + cur })],
     extra: verEl("p", "cf-note", t("ver.rsNote")), ok: t("ver.rsOk"), opener: c.opener, env: c.env, footWhere: c.footWhere,
-    onOk: () => { if (verRestoreLocked(S, B, n)) return; verDoRestore(side, B.name, n, cur, false); } });   // 框開著的期間回合可能碰到這支
+    onOk: () => { if (verRestoreLocked(S, B, n)) return; verDoRestore(side, B.name, n, cur, false); } };   // 框開著的期間回合可能碰到這支
+  confirmBox(side === "cloud" ? trOwned(box) : box);
 }
 // 「再跑一次」(沒完成時):同一條指令、同一個 {name, n};按下當下切回重跑中。不記埋點(spec §11)。回 true = 指令送出了
 // 雲端主機的 lib 太舊 → 同還原那一條出更新框、不送(主機換回舊 lib 時,留著的 rerun.json 還會畫出這顆鈕)

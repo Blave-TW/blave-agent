@@ -22,7 +22,7 @@ if (!process.versions.electron) {
     ok(`① ${fn}:開關名稱仍由 aria-labelledby 指到 ${id}-l、說明指到 ${id}-tip`, fnSrc(fn).includes(`sw.setAttribute("aria-labelledby", "${id}-l"); sw.setAttribute("aria-describedby", "${id}-tip");`));
   }
   ok("① CSS:手機查看的 label 是泡泡的定位基準(.mv .sw-l relative)", /(^|\n)[^{\n]*\.mv \.sw-l[^{\n]*\{ position: relative; \}/.test(css));
-  ok("① CSS:連結頁第一列的泡泡往下長", css.includes("#set-connect > :first-child .sw-l > .tip { bottom: auto; top: calc(100% + 6px); }"));
+  ok("① CSS:連結頁第一列(上面有沒登入那一句時也算)的泡泡往下長", css.includes("#set-connect > :is(:first-child, .priv-lead + *) .sw-l > .tip { bottom: auto; top: calc(100% + 6px); }"));
   const bin = GATE.bin(SHELL, "②");
   if (!bin) { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blave-conntip-"));
@@ -46,8 +46,10 @@ const CASES = [
   ["手機查看開著", { visible: true, signedIn: true, on: true, name: "Mac" }],
   ["手機查看關著", { visible: true, signedIn: true, on: false }],
   ["手機查看不出(手機對話是第一列)", { visible: false }],
+  ["沒登入(那一句在兩個開關上面)", { visible: true, signedIn: false, on: false }, { signedIn: false }],
+  ["沒登入、只有手機對話", { visible: false }, { signedIn: false }],
 ];
-const PAINT = (mv) => `(() => { MV = ${JSON.stringify(mv)}; PH = { visible: true, signedIn: true, on: false, pending: false, sync: ${JSON.stringify(SYNC)} };
+const PAINT = (mv, ph) => `(() => { MV = ${JSON.stringify(mv)}; PH = ${JSON.stringify({ visible: true, signedIn: true, on: false, pending: false, sync: SYNC, ...ph })};
   const sc = $("set-scrim"); sc.hidden = false; sc.classList.add("open");
   $("set-modal").querySelectorAll(".set-pane").forEach((p) => { p.hidden = p.id !== "set-connect"; });
   connectPaint();
@@ -60,7 +62,7 @@ const PAINT = (mv) => `(() => { MV = ${JSON.stringify(mv)}; PH = { visible: true
     let hits = 0; const h = () => { hits++; }; sw.addEventListener("click", h, true); lbl.click(); lbl.querySelector(".set-tipl").click(); sw.removeEventListener("click", h, true);
     const name = sw.getAttribute("aria-labelledby");
     labels.push({ id: sw.id, control: lbl.control ? lbl.control.id : null, swLabels: sw.labels.length, hits, named: !!document.getElementById(name) && lbl.contains(document.getElementById(name)) }); });
-  return { tips: out, labels }; })()`;
+  return { tips: out, labels, leads: document.querySelectorAll("#set-connect > .priv-lead").length, says: document.getElementById("set-connect").textContent.split(t("mv.leadOut")).length - 1 }; })()`;
 
 app.whenReady().then(async () => {
   const pre = path.join(app.getPath("userData"), "stub.js"); fs.writeFileSync(pre, STUB);
@@ -70,13 +72,16 @@ app.whenReady().then(async () => {
   const js = (s) => w.webContents.executeJavaScript(s, true);
   for (const lang of ["zh", "en"]) {
     await js(`setLang("${lang}")`);
-    for (const [name, mv] of CASES) {
-      const res = await js(PAINT(mv));
+    for (const [name, mv, ph] of CASES) {
+      const res = await js(PAINT(mv, ph));
       const want = mv.visible ? 2 : 1;
       ok(`② ${lang} ${name}:${res.tips.length} 顆泡泡都在 .set-content 裡(${res.tips.map((x) => x.id + " " + x.top + "–" + x.bottom).join(",")};框 ${res.tips[0] && res.tips[0].cTop}–${res.tips[0] && res.tips[0].cBottom})`,
         res.tips.length === want && res.tips.every((x) => x.inside), JSON.stringify(res.tips));
       ok(`② ${lang} ${name}:label 沒有 control、開關沒有 labels,點名稱開關收不到 click;名稱 span 在 label 裡`,
         res.labels.length === want && res.labels.every((x) => x.control === null && x.swLabels === 0 && x.hits === 0 && x.named), JSON.stringify(res.labels));
+      const out = !!(ph && ph.signedIn === false);
+      ok(`② ${lang} ${name}:「登入後才能用」整頁${out ? "只出一次,在開關上面" : "不出"}`,
+        res.says === (out ? 1 : 0) && res.leads === (out ? 1 : 0), JSON.stringify({ says: res.says, leads: res.leads }));
     }
   }
   process.exit(red ? 1 : 0);

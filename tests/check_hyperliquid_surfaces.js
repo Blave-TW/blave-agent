@@ -39,7 +39,7 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
       window: { blave: { hlConnect: async (a) => { S.calls.push(a); if (o.during) o.during(S, env); return S.replies.shift(); }, hlState: async () => S.state } },
       setInterval: (f) => { S.ticks.push(f); return 1; }, clearInterval: () => { S.stopped = true; }, envCloudKind: () => o.kind || "running", kcReady: (k) => /^\d{6}$/.test(k.code), kcFocus: () => {}, kcSay: () => "kc",
       kcNext: (_k, r) => (r.code === "KEY_CHANGE_VERIFY" ? { code: "", view: {} } : null), trAcctRefuse: (x) => (/ACCOUNT_LIMIT|SINGLE_ONLY|SAME_ACCOUNT|UPDATE_WORKSPACE/.test(String(x)) ? { code: x } : null),
-      trAcctRefuseText: (r) => "acct:" + r.error, trAcctRefuseTrack: (r) => S.refuse.push(r.error), trSendError: (r, _k, env) => env + ":" + r.kind, LANG: "zh", trVenueIds: (r) => (r && r.ids) || [], trAcctVenue: (x) => String(x).replace(/__a\d+$/, ""), trAcctList: (r) => (r && r.list) || [],
+      cxLost: (r) => { if (r && r.code === "OWNER_CHANGED") S.lost = true; return !!S.lost; }, trOwnerEp: (L) => L.own, trAcctRefuseText: (r) => "acct:" + r.error, trAcctRefuseTrack: (r) => S.refuse.push(r.error), trSendError: (r, _k, env) => env + ":" + r.kind, LANG: "zh", trVenueIds: (r) => (r && r.ids) || [], trAcctVenue: (x) => String(x).replace(/__a\d+$/, ""), trAcctList: (r) => (r && r.list) || [],
       PAPER: "paper", TR_ACCT_MAX: 5, trMulti: (r) => !!(r && r.list), TR_ACCT_API: { ok: o.canAdd === undefined ? true : o.canAdd }, capIsWindows: (r, c) => (c.win === undefined ? null : c.win), trUbSay: t, trUbVenue: (v) => v,
       cxAcctDone: (_L, a, _v, r) => S.done.push(["acct", a.kind, r.account]), cxConnected: () => S.done.push(["one"]), cxModalClose: () => S.done.push(["closed"]), trPaint: () => {}, trPollSoon: () => {},
     };
@@ -52,6 +52,9 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     await S.go(); ok("② 等的時候再按不會再產生一把", S.calls.length === 1);
     await S.tick(); ok("② 還在等:不動", S.CXF.hl === true && !S.done.length);
     S.state = { phase: "bound", account: "hyperliquid" }; await S.tick(); ok("② 綁好:關框、講已連接", J(S.done) === J([["one"]])); }
+  { const S = box({ cxf: { env: "cloud", own: "1|u5" }, kind: "running" }); S.L.own = "1|u5"; await S.go(); S.L.own = 1; S.L.st = { report: { ids: ["hyperliquid"] } }; await S.tick(); const wrong = S.done.length; S.L.own = "1|u5"; await S.tick();
+    ok("② 雲端:帶開框時那一台;等的時候換了主機,別台的回報不算連上", S.calls[0].owner === "1|u5" && wrong === 0 && S.done.length === 1, [S.calls, wrong, S.done]);
+    const L = box({ cxf: { env: "cloud", own: 1 }, replies: [{ code: "OWNER_CHANGED", detail: {} }] }); await L.go(); ok("② 雲端:主行程沒送 → 交給 cxLost 收框講一句,不進等待、不留結果", L.lost === true && !L.CXF.hl && L.CXF.res === null && !L.ticks.length); }
   { // 只能連一個帳戶、已經連著別的:按之前就講先解除哪一家
     const who = (env, ids, o = {}) => { const S = box({ cxf: { env, ...o.cxf }, report: { ids, list: o.list }, canAdd: o.local }); S.L.st = { report: { ids, list: o.list, caps: o.caps }, cloud: o.cloud }; return o.ask ? S[o.ask]() : S.other(); };
     const no = { multi_account: { can_add: false, reason: "MULTI_ACCOUNT_UNAVAILABLE" } }, yes = { multi_account: { can_add: true, reason: null } };

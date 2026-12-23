@@ -145,6 +145,7 @@ function interpret(res) {
     max_turns: maxTurnsOf(b.turn_limits),
     // 團隊主機(spec team-shared-host-mvp §8;api desktop_team.cloud_state_fields,只在團隊主機上帶):單人主機兩欄都是 null
     team_host: teamHostOf(b.team_host),
+    team_host_unread: b.team_host != null && !teamHostOf(b.team_host),   // 帶了卻看不懂:不可以當成他自己那台(hostClaimOf 不帶、畫面用分不出是哪一種的句子)
     deploy_lock: deployLockOf(b.deploy_lock),
   };
 }
@@ -153,6 +154,13 @@ const teamName = (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 2
 // 團隊的存檔版本 = 機器設定內容的雜湊(runtime team_host.config_hash,16 位 hex;api 的 deploy_lock.config_version_ok 收 1–64 位)。
 // 不是整數、不能比大小:原樣帶著,存檔時送回去。讀不到 = null(畫面不送存檔,講讀不到並給〔重新載入〕)
 const TEAM_CV_RE = /^[0-9a-f]{1,64}$/;
+/* 畫面上這一份是誰的哪一台:同一次登入 = epoch;操作別人的團隊主機時再加那台的擁有者(加入、離開團隊會換主機,epoch 不變)。
+   送指令時畫面帶著它、主行程拿現在的比(isOwner)。renderer/trade.js trOwnerKey 是同一條算式(tests/check_shell_owner_check.js 比對) */
+const ownerKeyOf = (c) => (c.team_host && c.team_host.role === "member" ? c.epoch + "|u" + (c.team_host.owner_uid || "") : c.epoch);
+/* 寫入時隨 body 帶的 host_owner:畫面以為在操作哪一台(api desktop_auth._host_moved 比,不是現在這台就回 409 HOST_CHANGED)。
+   信封要到下一輪輪詢才換,人在伺服器那邊換了團隊的那一段只有 api 知道。說不準(還沒有信封、擁有者讀不到)= null、不帶,api 照舊放行:不能因為說不準就讓暫停送不出去。
+   "self" 另有一個作用:失去團隊主機存取的人只有帶著它才停得了自己那台,所以說不準時一定不能講 "self" */
+const hostClaimOf = (s) => (!s || s.code !== "OK" || s.team_host_unread ? null : s.team_host && s.team_host.role === "member" ? s.team_host.owner_uid : "self");
 function teamHostOf(v) {
   if (!v || typeof v !== "object" || Array.isArray(v) || ["owner", "member"].indexOf(v.role) < 0) return null;
   return { role: v.role, owner_name: teamName(v.owner_name), owner_uid: Number.isInteger(v.owner_uid) && v.owner_uid > 0 ? v.owner_uid : null,
@@ -281,7 +289,10 @@ function interpretOverview(res, currency) {
     .map((p) => ({ ts: p.ts, equity: p.equity_usdt, basis: "equity" }));
   const td = o.today && typeof o.today === "object" ? o.today : null;
   const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity } : null;
-  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null } };
+  // total(起算點之後的總筆數)、now(現在的權益):舊 api 沒有 total 就不帶這一欄,畫面照舊畫;不可以補 0,會讓整塊績效消失
+  const nw = o.now && typeof o.now === "object" && num(o.now.ts) != null && num(o.now.equity_usdt) != null ? { ts: o.now.ts, equity: o.now.equity_usdt, basis: "equity" } : null;
+  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null, now: nw,
+    ...(Number.isInteger(o.total) && o.total >= 0 ? { total: o.total } : {}) } };
 }
 
 /* 組合績效的回應 → { code, perf }(純函式;雲端與「這台電腦」兩側共用這一份白名單)。只有 200 + `performance.metrics` 物件
@@ -341,6 +352,7 @@ function interpretFlowWrite(res) {
   const b = res.body && typeof res.body === "object" ? res.body : {};
   if (res.status === 200 && b.ok === true) return { ok: true };
   if (res.status === 429) return { ok: false, code: "RATE_LIMITED" };
+  if (res.status === 409 && b.error_code === "HOST_CHANGED") return { ok: false, code: "OWNER_CHANGED", moved: true };   // 同 cloudcmd.interpret
   const code = typeof b.error_code === "string" && /^[A-Z0-9_]{1,40}$/.test(b.error_code) ? b.error_code : "FAIL";
   const out = { ok: false, code };
   if (typeof b.blocked_by === "string" && VENUE_RE.test(b.blocked_by)) out.blocked_by = b.blocked_by;
@@ -435,7 +447,7 @@ function createCloudHost(opts) {
       const d = allowAll && days === "all" ? "all" : Math.max(1, Math.min(Math.floor(Number(days) > 0 ? Number(days) : 30), 90));
       const ccy = typeof currency === "string" && /^[A-Za-z]{2,8}$/.test(currency) ? currency.toUpperCase() : null;
       const more = extra && typeof extra === "object" ? extra : {};
-      const mine = d + "|" + (ccy || "") + "|" + JSON.stringify(more);
+      const mine = epoch + "|" + d + "|" + (ccy || "") + "|" + JSON.stringify(more);   // 換了人就是另一支:不共用上一個人還在途的那一趟
       while (inflight) { if (key === mine) return inflight; await inflight.catch(() => {}); }
       key = mine;
       inflight = (async () => {
@@ -478,6 +490,8 @@ function createCloudHost(opts) {
   const localPerf = readDetail(LOCAL_PERFORMANCE_ENDPOINT, interpretPerformance, PERF_UNREACHABLE, true);
 
   let prefsChain = Promise.resolve();
+  const claim = () => { const h = hostClaimOf(snap); return h == null ? {} : { host_owner: h }; };
+  const hostMoved = (res) => !!res && res.status === 409 && !!res.body && res.body.error_code === "HOST_CHANGED";
   async function sendStratPrefs(p) {
     const body = {};
     if (p && Array.isArray(p.strat_order) && p.strat_order.length <= 200 && p.strat_order.every((n) => typeof n === "string" && n && n.length <= 200)) body.strat_order = p.strat_order;
@@ -489,14 +503,15 @@ function createCloudHost(opts) {
     let c = null; try { c = opts.getCreds(); } catch (_) { /* Keychain 讀不到:當成沒登入 */ }
     const tok = c && c.token ? c.token : null;
     if (!tok || !c.appSecret) return { ok: false, code: "NO_LOGIN" };
-    if (p.epoch !== epoch || (owner !== null && owner !== whoOf(c))) return { ok: false, code: "NO_LOGIN" };
+    if (p.epoch !== epoch || (p.owner != null && p.owner !== ownerKeyOf({ epoch, team_host: snap.team_host })) || (owner !== null && owner !== whoOf(c))) return { ok: false, code: "NO_LOGIN" };
     if (stratPrefsOff === whoOf(c)) return { ok: false, code: "UNSUPPORTED" };
     // 這個帳號的 api 還不收資料夾:只拿掉 groups,順序與旗標照寫;資料夾留在畫面的記憶體到換帳號
     if (groupsPrefsOff === whoOf(c)) { delete body.strat_groups; if (!Object.keys(body).length) return { ok: false, code: "UNSUPPORTED" }; }
     let res = null;
-    try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, ...body }); } catch (_) { /* 連不上 */ }
+    try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, ...body, ...claim() }); } catch (_) { /* 連不上 */ }
     let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
     if (whoOf(cur) !== whoOf(c)) return { ok: false, code: "NO_LOGIN" };
+    if (hostMoved(res)) refresh(true).catch(() => {});   // 不是這台了、沒寫:現在就換信封,畫面丟掉上一台的覆蓋
     /* 舊 api 兩種反應(spec §3 舊 api):只帶 groups → 400 BAD_CURRENCY(它看不到任何認得的欄);帶了順序或旗標 → 200、靜默丟掉 groups、回應沒有 strat_groups。
        兩種都只關資料夾寫回、不必重送。順序或旗標也被 BAD_CURRENCY 擋 = 更舊、連那兩欄都不收的 api,照舊整個關掉 */
     if (res && res.status === 400 && res.body && res.body.error_code === "BAD_CURRENCY") {
@@ -531,7 +546,7 @@ function createCloudHost(opts) {
     const ms = typeof deadline === "number" ? deadline - now() : 20000;
     if (ms <= 0) return { ok: false, code: "TIMEOUT" };
     let res = null;
-    try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, strat_groups_ops: ops, ...(known ? { strat_groups_known: known } : {}) }, { timeout: ms }); } catch (_) { /* 連不上 */ }
+    try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, strat_groups_ops: ops, ...(known ? { strat_groups_known: known } : {}), ...claim() }, { timeout: ms }); } catch (_) { /* 連不上 */ }
     let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
     if (whoOf(cur) !== whoOf(c)) return { ok: false, code: "NO_LOGIN" };
     if (!res) return { ok: false, code: "FAIL" };
@@ -550,6 +565,8 @@ function createCloudHost(opts) {
     // 版本也要推:看這台電腦時畫面 60 秒才問一次,「關於」那一行要跟上主機回報的版本
     s.config_version, s.latest_config_version, s.config_supports_wf, s.config_supports_exec_test, s.can_exec_test, s.config_supports_bitget, s.config_supports_bitunix, s.config_supports_hyperliquid, s.hyperliquid_open,
     // 側欄偏好改了(在網頁拖過 / 掛了旗標)也要推,不然要等別的欄位變
+    // 換了主機要馬上推:畫面拿它收掉上一台的草稿與確認框
+    s.team_host && s.team_host.role === "member" ? s.team_host.owner_uid || "?" : null,
     JSON.stringify(s.strat_order || null), JSON.stringify(s.strat_flags || null), JSON.stringify(s.strat_groups || null),
     // 信封的 currency 換了(網頁設定改了偏好)要推:優化分頁舊存檔定幣讀它
     s.currency].join("|");
@@ -613,6 +630,12 @@ function createCloudHost(opts) {
     status() { const s = publicSnapshot(), report = s.report || null; delete s.report; const alive = !!snap.alive && fresh();
       return { alive, running: snap.code === "OK" && snap.machine.state === "running", report, lastExit: null, restarts: 0, cloud: { ...s, alive } }; },
     snapshot: publicSnapshot,
+    // 寫入前問:key(畫面那時的 ownerKeyOf)是不是現在這個人、這台主機。鑰匙圈已換人但信封還沒換也算不是(同 sendStratPrefs);讀不到鑰匙圈不算換人
+    isOwner(key) {
+      let c = null; try { c = opts.getCreds(); } catch (_) { /* 讀不到 */ }
+      return key === ownerKeyOf({ epoch, team_host: snap.team_host }) && (owner === null || whoOf(c) === null || owner === whoOf(c));
+    },
+    hostClaim: () => hostClaimOf(snap),
     /* 事件清單(點擊驅動:畫面問一次打一次)。跟狀態輪詢是兩個速率桶,所以不共用上面那組 inflight / 退讓。
        手上不留一份:不寫進這個閉包、不進 snapshot()、當然也不落地——直接回給呼叫端(同檔頭第 10 行)。
        **不碰 gen / owner**:動了的話,在途的那一輪狀態輪詢回來會對不上世代、把自己丟掉。
@@ -630,7 +653,7 @@ function createCloudHost(opts) {
       const d = Math.max(1, Math.min(Math.floor(Number(days) > 0 ? Number(days) : 30), 90));
       evInflight = (async () => {
         let res = null;
-        try { res = await opts.post(opts.apiBase + EVENTS_ENDPOINT, { token: tok, app_secret: c.appSecret, days: d }); } catch (_) { /* 連不上 */ }
+        try { res = await opts.post(opts.apiBase + EVENTS_ENDPOINT, { token: tok, app_secret: c.appSecret, days: d, close_rows: 1 }); } catch (_) { /* 連不上 */ }
         let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
         if (whoOf(cur) !== whoOf(c)) return UNREACHABLE();
         return interpretEvents(res);
@@ -661,7 +684,7 @@ function createCloudHost(opts) {
       let c = null; try { c = opts.getCreds(); } catch (_) { /* Keychain 讀不到:當成沒登入 */ }
       if (!c || !c.token || !c.appSecret) return { ok: false, code: "NO_LOGIN" };
       let res = null;
-      try { res = await opts.post(opts.apiBase + FLOW_ENDPOINTS[side][op], { token: c.token, app_secret: c.appSecret, ...body }); } catch (_) { /* 連不上 */ }
+      try { res = await opts.post(opts.apiBase + FLOW_ENDPOINTS[side][op], { token: c.token, app_secret: c.appSecret, ...body, ...(side === "cloud" ? claim() : {}) }); } catch (_) { /* 連不上 */ }
       let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
       if (whoOf(cur) !== whoOf(c)) return { ok: false, code: "NO_LOGIN" };
       return interpretFlowWrite(res);
@@ -742,6 +765,6 @@ function createCloudHost(opts) {
   };
 }
 
-module.exports = { TEAM_CV_RE, PREFS_ENDPOINT, createCloudHost, interpret, interpretEvents, interpretStrategy, interpretStrategyLite, interpretOverview, interpretPerformance, interpretFlowWrite, flowBody, LOCAL_PERFORMANCE_ENDPOINT, FLOW_ENDPOINTS, interpretReports, interpretReport, interpretImage,
+module.exports = { TEAM_CV_RE, ownerKeyOf, hostClaimOf, PREFS_ENDPOINT, createCloudHost, interpret, interpretEvents, interpretStrategy, interpretStrategyLite, interpretOverview, interpretPerformance, interpretFlowWrite, flowBody, LOCAL_PERFORMANCE_ENDPOINT, FLOW_ENDPOINTS, interpretReports, interpretReport, interpretImage,
   interpretVersion, interpretVersionCompare, VERSION_ENDPOINT, interpretChart, CHART_ENDPOINT, logicOf,
   ENDPOINT, EVENTS_ENDPOINT, STRATEGY_ENDPOINT, OVERVIEW_ENDPOINT, PERFORMANCE_ENDPOINT, REPORTS_ENDPOINT, REPORT_ENDPOINT, IMAGE_ENDPOINT, REPORTS_MAX, EVENTS_MAX, EVENTS_MIN_GAP_MS, POLL_FOREGROUND_MS, POLL_BACKGROUND_MS, BACKOFF_MS, MIN_GAP_MS };

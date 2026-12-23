@@ -165,7 +165,7 @@ function mgJobKey(j) { return j ? JSON.stringify([j.started_at === undefined ? n
 /* ── 頁面殼:開／關、分頁、霧 ───────────────────────────────── */
 const PO_TABS = ["cfg", "opt"];
 async function poOpen(tab, focus) {
-  const S = TR;
+  const S = TR; if (!(S.open && S.view === "po")) trPoLeft(S);   // 從別頁回來:念過的那一句收掉
   if (S.env === "local") await stratSelect(null); else if (typeof rpCloudSelect === "function") await rpCloudSelect(null);
   if (typeof libLeave === "function") libLeave(S.env);
   if (typeof rptLeave === "function") rptLeave(S.env);
@@ -1136,7 +1136,7 @@ function mgWarns() {
     no.addEventListener("click", () => { G.shortDismissed = true; mgPaint(); });
     acts.appendChild(no); box.appendChild(acts); frag.appendChild(box);
   }
-  if (mgMembers().length === 1 && !mgBlocked()) { const box = trEl("div", "mg-warn"); box.appendChild(trEl("p", "", t("mg.single", { n: 1 }))); frag.appendChild(box); }
+  if (mgMembers().length === 1 && !mgBlocked()) { const box = trEl("div", "mg-warn"); box.appendChild(trEl("p", "", t("mg.single"))); frag.appendChild(box); }
   return frag;
 }
 function mgOptSig() { return JSON.stringify(mgArgs()); }
@@ -1487,7 +1487,7 @@ function mgApplyWhy(d, quoteMissing, changed, reread) {
     return unk.length ? trUnknownWhyKey(unk, (trReport() || {}).states) : "mg.applyWhyQuote";
   }
   if (d.eff === null) return !d.gap || d.gap === "mg.needSize" ? "mg.needFund" : d.gap;   // 照頁面上那三格的順序講缺哪一格:投入資金 → 口徑 → 目標值
-  if (TR.save && TR.save !== "failed") return "tr.saving";
+  if (TR.save && TR.save !== "failed") return trSaveHere(TR) ? "tr.saving" : "mg.applyWhyWait";
   if (!TR.listLoaded || (TR.env === "cloud" && !(TR.st && TR.st.alive))) return "mg.applyWhyWait";
   if (!changed) return "mg.applyWhySame";
   if (reread) return "mg.unitReread";
@@ -1553,13 +1553,14 @@ function mgFxWhy() {
 }
 // 套用金額:建議寫進配置分頁的未儲存值,走同一個確認框與 amounts(trCfOpen);取消就把未儲存值還原
 function mgApply(opener) {
+  trPoGone();   // 草稿是已解除的帳戶的就先丟掉,不併進這次套用
   const S = TR, G = mgBag(S);
   if (!mgProposal() || (S.save && S.save !== "failed") || trCfgUnread(trReport()) || !mgSameAsAmounts() || mgUnitReread()) return;   // 改讀成不等值的幣:鈕已停用,這裡是第二道
   const d = mpsRows();
   if (d.eff === null || d.rows.some((r) => (r.spec ? r.lots === null : r.native === null))) return;   // 缺報價時台期列 lots、匯率失效時其他列 native 是 null,不能把「未知」送成 0;防線不只靠按鈕 disabled
   const payload = mpsAmountsPayload(d), names = Object.keys(payload);
   if (!names.length) return;   // 零成員的 payload 是 {} = 清空整個組合,不送
-  const stored = trStored() || {}, before = Object.assign({}, S.edits), beforeCt = Object.assign({}, S.ct.edits), beforeBasis = Object.assign({}, S.ct.basis);
+  const stored = trBase() || {}, before = Object.assign({}, S.edits), beforeCt = Object.assign({}, S.ct.edits), beforeBasis = Object.assign({}, S.ct.basis);
   names.forEach((n) => {
     if (payload[n] !== (stored[n] || 0)) S.edits[n] = payload[n]; else delete S.edits[n];
     if (!trCtStored(n)) return;
@@ -1567,7 +1568,7 @@ function mgApply(opener) {
     delete S.ct.basis[n];
   });
   trackFeature("mg_apply");
-  trCfOpen({ names: trNames(), stored: trBase(), opener, source: "optimize", fxConv: mpsConvAny(d),
+  trCfOpen({ names: trNames(), stored: trBase(), opener, source: "optimize", fxConv: mpsConvAny(d), acct: trPoAcctHere(),
     onCancel: () => { S.edits = before; S.ct.edits = beforeCt; S.ct.basis = beforeBasis; S.sig.cfg = null; },
     // 存成功就回配置分頁,剛改的金額格閃一下;優化自己換的合約交回配置(存著的就是它了)
     onSaved: (sending, was) => { Object.keys(sending).forEach((n) => { if (sending[n] !== (was[n] || 0)) S.flash[n] = Date.now(); }); G.ctEdits = {}; if (TR === S && S.view === "po") poSetTab("cfg"); } });
@@ -1606,10 +1607,12 @@ function mgBacktestSec() {
   // 每個指標各自的「贏過 X% 隨機」(Wei 10-15),附期間注記的參考值、不是判決;舊 workspace 只有 Sharpe 那一個
   const beats = mgBeatsOf(rb), ov = bt.overlap && typeof bt.overlap === "object" ? bt.overlap : null;
   const win = ov && typeof ov.start === "string" && typeof ov.eval_days === "number" ? (LANG === "zh" ? "" : " ") + t("mg.beatsNote", { s: ov.start, n: ov.eval_days }) : "";
-  if (!beats.ret && !beats.sharpe && !beats.mdd && ov) frag.appendChild(trEl("p", "mg-refnote", t("mg.beatsNone")));
+  const none = !beats.ret && !beats.sharpe && !beats.mdd && !!ov;   // 三個「贏過」都算不出來:原因在總報酬那一格的提示,不另出一段
   const grid = trEl("div", "mg-stats");
   const stat = (label, v, cls, k) => {
-    const c = trEl("div", "mg-stat"); c.append(trEl("div", "sl", label), trEl("div", "sv" + (v === null ? " na" : cls ? " " + cls : ""), v === null ? "—" : v));
+    const c = trEl("div", "mg-stat"), sl = trEl("div", "sl", none && k === "ret" ? "" : label);
+    if (none && k === "ret") sl.appendChild(trTipLabel("", label, t("mg.beatsNone")));
+    c.append(sl, trEl("div", "sv" + (v === null ? " na" : cls ? " " + cls : ""), v === null ? "—" : v));
     if (beats[k]) {
       const b = trEl("div", "mg-stat-beat"), lab = trTipLabel("mg-beats", t("mg.beats", { p: beats[k] }), t({ ret: "mg.beatsTip.ret", sharpe: "mg.beatsTip.sharpe", mdd: "mg.beatsTip.mdd" }[k]) + win);
       lab.firstChild.dataset.fk = "tip:mg-beat-" + k;   // 三格可能同字(都贏過 85%):重畫後焦點要回到同一格

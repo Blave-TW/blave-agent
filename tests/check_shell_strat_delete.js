@@ -28,7 +28,7 @@ ok("組合成員:都沒有 = false;config 讀不到 = null(交給機器裁決)",
 
 // ── 雲端:送出與三桶(原文;行為由上面的純函式與 cloudcmd 的三桶保證)──
 { const run = fnOf(trSrc, "cdelRun");
-  ok("request_id 以名字為單位:沒送到沿用同一顆、被拒換新的、結果不明留著", /S\.api\.tradeSend\("delete_strategy", \{ name \}, CDEL\.ids\[name\] \|\| null\)/.test(run)
+  ok("request_id 以名字為單位:沒送到沿用同一顆、被拒換新的、結果不明留著", /S\.api\.tradeSend\("delete_strategy", \{ name \}, CDEL\.ids\[name\] \|\| null, null, undefined, own\)/.test(run)
     && /if \(k === "rejected"\) \{\s*delete CDEL\.ids\[name\];/.test(run) && /\/\/ 沒送到[^\n]*\n\s*if \(res && typeof res\.requestId === "string"\) CDEL\.ids\[name\] = res\.requestId;/.test(run));
   ok("機器回「還在組合裡」→ 重開擋下那一態;成功 → 壓抑 + 選中那支收掉", /\/remove it there first\/\.test\(err\)/.test(run) && /CDEL\.gone\.set\(name, Date\.now\(\)\)/.test(run) && /RPC\.name === name[^\n]*rpCloudSelect\(null\)/.test(run));
   const side = fnOf(trSrc, "envPaintSide");

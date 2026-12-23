@@ -42,6 +42,9 @@ const charts = { ".ov-canvas": clampOf(trade, ".ov-canvas"), ".mg-canvas": clamp
 ok("3 三張主要的圖高度是 clamp(下限 px, cqi, 上限 px):下限同原本固定高(240／220／320)、上限 ≤ 440、上限 > 下限",
   charts[".ov-canvas"] && charts[".ov-canvas"][0] === 240 && charts[".mg-canvas"] && charts[".mg-canvas"][0] === 220 && charts[".bt-canvas"] && charts[".bt-canvas"][0] === 320
   && Object.values(charts).every((c) => c && c[2] <= 440 && c[2] > c[0] && c[1] >= 15 && c[1] <= 30), JSON.stringify(charts));
+// 「這段期間沒有紀錄」那一塊跟圖同高:改圖高忘了它,按區間鈕時底下會跳
+{ const h = (sel) => (/height:\s*([^;]+);/.exec(rule(trade, sel) || "") || [])[1];
+  ok("3 .ov-none 跟 .ov-canvas 同高", !!h(".ov-canvas") && h(".trv .ov-none") === h(".ov-canvas"), JSON.stringify([h(".ov-canvas"), h(".trv .ov-none")])); }
 // cqi 要有量的對象:.ov-canvas 在 .trv 裡、.bt-canvas 在 .bt 裡,兩個都是 inline-size container;.mg-canvas 至少有中欄 .pane-main
 ok("3 cqi 量得到欄寬:.trv、.bt 是 inline-size container,中欄 .pane-main 也是", /\.trv \{[^}]*container-type: inline-size;/.test(trade) && /\.bt \{[^}]*container-type: inline-size;/.test(bt)
   && /\.pane-main \{[^}]*container: main \/ inline-size;/.test(css("browser.css")));

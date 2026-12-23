@@ -60,6 +60,8 @@ const KIND = {
   TOKEN_ROTATING: "undelivered",
   // 團隊主機的成員已經不能操作這台(移除、代付關掉、方案結束;api desktop_auth._write_host):不排隊,確定沒送出
   TEAM_HOST_ACCESS_LOST: "undelivered",
+  // 畫面那一份已經不是現在這個人、這台主機(sendOpts.guard 在 POST 之前擋,或 api 回 HOST_CHANGED):確定沒送出
+  OWNER_CHANGED: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
   VERIFY_LOCKED: "undelivered", KEY_CHANGE_CHECK_UNAVAILABLE: "undelivered",
@@ -87,6 +89,8 @@ function interpret(res) {
   if (s === 409 && b.error_code === "DEPLOY_LOCKED") return { code: "DEPLOY_LOCKED", lock: lockOf(b) };
   if (s === 409 && b.error_code === "TOKEN_ROTATING") return { code: "TOKEN_ROTATING" };   // 不是主機沒在跑:舊憑證還有效,換完前不收金鑰
   if (s === 409 && b.error_code === "TEAM_HOST_ACCESS_LOST") return { code: "TEAM_HOST_ACCESS_LOST" };
+  // 畫面以為的那台已經不是現在這台(body 的 host_owner;api desktop_auth._host_moved):api 沒排,跟主行程自己擋下的同一個代號。moved = 手上的信封是舊的
+  if (s === 409 && b.error_code === "HOST_CHANGED") return { code: "OWNER_CHANGED", moved: true };
   // 別的 409 碼照碼往上交(沒送出),不吞成主機沒在跑;只有 MACHINE_NOT_RUNNING 或沒帶碼的才是下面那條
   if (s === 409 && b.error_code && b.error_code !== "MACHINE_NOT_RUNNING") return { code: /^[A-Z][A-Z0-9_]{1,48}$/.test(b.error_code) ? b.error_code : "BAD_RESPONSE" };
   // 409 = 主機沒在跑(`update` 已收掉;更新送的是 workspace_update,api 那兩個 update 專用的 409 碰不到)
@@ -100,7 +104,7 @@ function interpret(res) {
   if (s === 503 && b.error_code === "KEY_CHANGE_CHECK_UNAVAILABLE") return { code: "KEY_CHANGE_CHECK_UNAVAILABLE" };
   if (s >= 500) return { code: "OFFLINE" };
   if (s === 200 && b.status === "queued" && typeof b.id === "string" && REQUEST_ID_RE.test(b.id))
-    return { code: "QUEUED", id: b.id, duplicate: b.duplicate === true };
+    return Object.assign({ code: "QUEUED", id: b.id, duplicate: b.duplicate === true }, b.own_host === true ? { ownHost: true } : {});   // 失去團隊主機存取、停的是他自己那台(api own_host)
   if (s >= 200 && s < 300) return { code: "UNKNOWN_RESULT" };   // 2xx 但看不懂:可能已經排進去了,不能說沒送到
   return { code: "BAD_RESPONSE" };
 }
@@ -172,7 +176,8 @@ function createCloudCmd(opts) {
        args    — 形狀見契約 §2(api 端 `_cloud_command_args` 再驗一次);沒有就給 {}
        secrets — **只有 SECRET_CMDS(credentials、strategy_import 的資料來源金鑰)會被放進 body 的頂層 `secrets`**;別的指令帶了一律丟掉
                  (api 對非 credentials 帶 secrets 是 400,而呼叫端傳錯不該讓金鑰白跑一趟網路)
-       opts    — { requestId, ackWindowMs, keyChangeCode, lang }:requestId 重試時把上一趟回傳的那顆原樣傳回來(冪等);
+       opts    — { requestId, ackWindowMs, keyChangeCode, lang, guard, host }:guard 在輪到自己、POST 之前才問,回 false 就不送(OWNER_CHANGED);
+                 host 緊接著問(cloud.js hostClaim),回 null 就不帶 host_owner;requestId 重試時把上一趟回傳的那顆原樣傳回來(冪等);
                  ackWindowMs 給 ack 晚到的指令(manage_optimize 跑完腳本才 ack),沒給就是 ACK_WINDOW_MS;
                  keyChangeCode / lang 只隨 KEY_GATE_CMDS(credentials、sinopac_pfx;改金鑰驗證碼、驗證信的語言)。帶碼重送要**換一顆** requestId:
                  關卡擋下時 api 沒佔那顆,但碼對了之後才是真正的那一次送出
@@ -197,6 +202,8 @@ function createCloudCmd(opts) {
     // 排在前一個 POST 後面(檔頭)。排隊的時候登出 / 換人了 = 不打上線,確定沒送出
     const turn = chain.then(async () => {
       if (mine !== gen) return { skipped: true };
+      if (sendOpts && sendOpts.guard && !sendOpts.guard()) return { refused: true };
+      const seen = sendOpts && sendOpts.host ? sendOpts.host() : null; if (seen != null) body.host_owner = seen;
       let res = null;
       try { res = await opts.post(opts.apiBase + ENDPOINT, body); } catch (_) { /* 連不上 */ }
       return { res };
@@ -204,6 +211,7 @@ function createCloudCmd(opts) {
     chain = turn.then(() => {}, () => {});
     const got = await turn;
     if (got.skipped) return dropped(false);
+    if (got.refused) return { ok: false, error: "OWNER_CHANGED", kind: KIND.OWNER_CHANGED, requestId };
     const res = got.res;
     // 先看回應再判要不要丟(interpret 是純函式、不帶機密,重排安全)。排隊那一段的 await 已經由 skipped 處理(那時確定沒上線);
     // 走到這裡的一定是請求已經打上線的——api 已經回了 queued 卻說「沒送到」,用戶會去重按一次全部平倉
@@ -212,13 +220,14 @@ function createCloudCmd(opts) {
     if (r.code !== "QUEUED") {
       const out = { ok: false, error: r.code, kind: KIND[r.code] || "undelivered", requestId, machineState: r.machineState || null };
       if (r.gate) out.gate = r.gate;
+      if (r.moved) out.moved = true;
       if (r.lock) out.lock = r.lock;
       if (r.refused) out.refused = r.refused;
       return out;
     }
 
     // 排進去了:從這裡開始,任何問不到都是「結果不明」,不是「沒送到」
-    const id = r.id, duplicate = r.duplicate;
+    const id = r.id, duplicate = r.duplicate, own = r.ownHost ? { ownHost: true } : {};
     const deadline = now() + ((sendOpts && sendOpts.ackWindowMs) || ACK_WINDOW_MS);
     let wait = ACK_FIRST_MS;
     for (;;) {
@@ -232,12 +241,12 @@ function createCloudCmd(opts) {
       if (!ours(mine, me)) return dropped(true);   // 要回結果了才比對現在是誰
       const a = interpretAck(ackRes);
       if (a.state === "DONE")
-        return a.ok ? Object.assign({ ok: true, result: a.result, requestId, id, duplicate }, a.configVersion != null ? { configVersion: a.configVersion } : {})
-          : { ok: false, error: a.error, kind: "rejected", requestId, id, duplicate };
+        return a.ok ? Object.assign({ ok: true, result: a.result, requestId, id, duplicate }, own, a.configVersion != null ? { configVersion: a.configVersion } : {})
+          : Object.assign({ ok: false, error: a.error, kind: "rejected", requestId, id, duplicate }, own);
       if (a.state === "STOP") break;
       wait = Math.min(Math.round(wait * ACK_FACTOR), ACK_MAX_MS);
     }
-    return { ok: false, error: "UNKNOWN_RESULT", kind: KIND.UNKNOWN_RESULT, requestId, id, duplicate };
+    return Object.assign({ ok: false, error: "UNKNOWN_RESULT", kind: KIND.UNKNOWN_RESULT, requestId, id, duplicate }, own);
   }
 
   /* 拉回取檔(api /oauth/desktop/cloud/strategy_export):strategy_export 的 ack 回 ok 之後,用同一個佇列 id 拿機器交上來的 *.py。

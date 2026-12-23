@@ -13,12 +13,12 @@ var ENV = { cloudDirty: false };
 const TR_BAGS = { cloud: { st: null } };
 let cloudSt = null, running = false, sent = [], boxes = [], checks = 0, refreshes = 0;
 const trPoll = async () => { ENV.cloudDirty = false; TR_BAGS.cloud.st = cloudSt; };
-let cloudSends = [], cloudRes = { ok: true, result: "started" };
+let cloudOwn = [], cloudSends = [], cloudRes = { ok: true, result: "started" };
 const window = { blave: { updateCheck: () => { checks++; return Promise.resolve(true); }, cloudRefresh: () => { refreshes++; return Promise.resolve(); },
-  cloudSend: (cmd, args, rid) => { cloudSends.push([cmd, args, rid]); return Promise.resolve(cloudRes); } } };
+  cloudSend: (cmd, args, rid, _cv, own) => { cloudSends.push([cmd, args, rid]); cloudOwn.push(own); return Promise.resolve(cloudRes); } } };
 const trSendError = (res) => "send:" + (res && res.error);   // trade.js 那支(行為在 check_shell_trade.js);這裡只看有沒有交給它
 const submitMessage = async (msg, o) => { sent.push([msg, o]); running = true; return true; };
-const confirmBox = (o) => { boxes.push(o); };
+const confirmBox = (o) => { boxes.push(o); }, trOwned = (o) => Object.assign(o, { owned: true }), trOwnerKey = (c) => "own:" + (c && c.epoch);   // 真的在 check_shell_owner_check.js
 let tracked = []; const trackFeature = (n) => { tracked.push(n); };
 const envCloudKind = (st) => (st && st.kind) || "loading";
 // 下單狀態用 trade.js 的真 trExecState(稽核 P1:mock 成 st.exec 時看不到「過期回報」那條路)
@@ -110,7 +110,7 @@ const reset = (s) => { cloudSt = s; TR_BAGS.cloud.st = s; running = false; sent 
 
   { const dc = cut(src, "delClose") || "";
     ok("確認框的 onCancel:只在沒按主鈕 / 第二動作鈕就收掉時叫(取消、✕、Esc、框外、被程式收掉);主鈕與第二動作鈕先記 acted", /if \(c && c\.onCancel && !c\.acted\) c\.onCancel\(\);/.test(dc)
-      && /delCtx\.acted = true; delClose\(false\); go\(\); return; \}/.test(src) && /if \(delCtx\) delCtx\.acted = true; delClose\(false\); if \(go\) go\(\);/.test(src) && /opener, onCancel \};/.test(cut(src, "confirmBox") || "")); }
+      && /delCtx\.acted = true; delClose\(false\); go\(\); return; \}/.test(src) && /if \(delCtx\) delCtx\.acted = true; delClose\(false\); if \(go\) go\(\);/.test(src) && /opener, onCancel, owned \};/.test(cut(src, "confirmBox") || "")); }
   { const V = require("vm").runInNewContext(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const STRINGS/m, "var STRINGS") + "\nSTRINGS");
     // 設計師 D 版 spec §3(.claude/output/designer/desktop-cloud-update-modal-2026-10-08/spec.md)逐字;d4 的反引號不進 textContent。
     // 0.1.60 lede／ledeBare／d3 照 spec cloud-workspace-update-command-0160 §5.2 改(不再在聊天跑、不預告去向)
@@ -142,7 +142,7 @@ const reset = (s) => { cloudSt = s; TR_BAGS.cloud.st = s; running = false; sent 
       if (boxes[0] && typeof boxes[0].onOk === "function") boxes[0].onOk(); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
     await go(D("running", { state: "done", outcome: "updated", to: "2026-10-04-c", ts: 77 }));
     ok("直接指令:確認框照舊,按下後送 cloudSend(\"workspace_update\", {}),不送任何訊息、不開回合;記 open + ok(ack ok)",
-      boxes.length === 1 && JSON.stringify(cloudSends) === '[["workspace_update",{},null]]' && sent.length === 0 && JSON.stringify(tracked) === '["cloud_upd_open","cloud_upd_ok"]');
+      boxes.length === 1 && JSON.stringify(cloudSends) === '[["workspace_update",{},null]]' && boxes[0].owned === true && /^own:/.test(cloudOwn[0]) && sent.length === 0 && JSON.stringify(tracked) === '["cloud_upd_open","cloud_upd_ok"]');
     ok("…session.direct,prevTs = 按下當下報告裡那一份的 ts(M8);不記 cloudSid(沒有回合)", !!UPD.session && UPD.session.direct === true && UPD.session.prevTs === 77 && UPD.cloudSid === null && UPD.wuResult === null);
     reset(D("halted")); told.length = 0; running = true; cloudSends = []; cloudRes = { ok: true }; await upCloudUpdate(); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
     ok("直接指令:對著雲端的回合在跑也不擋(不開回合,也不重開 bridge);halted → 不問直接送", told.length === 0 && JSON.stringify(cloudSends) === '[["workspace_update",{},null]]' && sent.length === 0);
