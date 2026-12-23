@@ -155,7 +155,8 @@ def lib_child(vid):
         order.format_qty = lambda env, s, q, price=None: f"{q:.5f}"
         order.get_position_mode = lambda env: "oneway"
         order._position_side = lambda env, d: "BOTH"
-        order._request = refuse(order.BinanceError(-4164, "notional", "order"))
+        # below _request, which writes "order_attempt": flatten.py marks the send there, and the refusal must take it off
+        order._send = refuse(order.BinanceError(-4164, "notional", "order"))
     elif vid == "bitget":
         order.format_qty = lambda env, s, q, price=None: f"{q:.5f}"
         order.get_contract_rules = lambda env, s: {"step": "0.00001", "min_qty": 0.00001, "min_notional": 5.0}
