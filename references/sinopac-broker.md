@@ -302,7 +302,8 @@ workspace whose `lib/venue_traits.py` lacks `"futures"` for SinoPac refuses with
   close is parked, flatten sends no second one: sent before the open, until that open plus 20 s (an
   `order_errors` row, reason `queued`, with `open` and `until`; reason `ended` when the parked one
   is over with no fill, `no_record` when the park record is unreadable); in session, until the reconciler has
-  read the account after it and seen it unmoved, one minute at most (reason `snapshot_lag`).
+  read the account after it and seen it unmoved, one minute at most (reason `snapshot_lag`); with the park record
+  unreadable, 16 minutes after that send at most (reason `queued` with `until`).
 - SinoPac documents no "market closed" code. A refusal SinoPac itself gave to an order that was
   sent, while the weekly session table says the market is shut, raises `SessionClosed` with
   `from_broker` True (its message is SinoPac's own text); the close-all page shows it as closed

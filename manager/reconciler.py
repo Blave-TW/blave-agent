@@ -957,13 +957,15 @@ def _one_at_a_time(name, claim=False):
             with contextlib.ExitStack() as held:
                 try:
                     held.enter_context(_park_lock(path))
-                except OSError as e:
+                except TimeoutError as e:
                     logging.warning(f"[reconciler] {path}: another process has it ({type(e).__name__}: {e}) — "
                                     f"{'claimed next round' if claim else 'noted beside it'}")
                     if claim:
                         return None
                     _park_lock_missed.add(path)
                     held.callback(_park_lock_missed.discard, path)
+                except OSError as e:   # no lock to be had here (a full disk): as before there was one, never a claim skipped for good
+                    logging.warning(f"[reconciler] {path}.lock: {type(e).__name__}: {e} — going on without it")
                 return fn(*a, **k)
         return run
     return wrap
@@ -1612,11 +1614,14 @@ def _unread_filled(path, venue, root, lots, nets):
                 or _row_booked(key if one else f'{venue}:{key}', row) is not False:
             continue
         moved = [d for c in (exp if one else {*exp, *nets}) if abs(d := float(nets.get(c) or 0) - float(exp.get(c) or 0)) > 1e-9]
+        sent = (path, key, legs[0].get('at'))
         if len(moved) == 1 and any(abs(moved[0] - float(n)) < 1e-9 for n in (row['lots'], legs[-1]['lots'])):
-            got += abs(moved[0])
+            _filled_seen[sent] = max(abs(moved[0]), _filled_seen.get(sent, 0.0))
+        got += _filled_seen.get(sent, 0.0)
     return got
 
 
+_filled_seen = {}   # {(park file, key, first send): lots}: once seen it stays filled, whatever the user trades there after
 _filled_told = set()   # (broker, root) said since this process started
 
 

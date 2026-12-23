@@ -638,6 +638,8 @@ for vid in BROKERS:
     check(got == [[-2], 8.0, 5.0, []], f"{vid}:…訊號只減 2 口、那 2 口成交了:不再送,不說訊號出場", got)
     _, got = play(vid, BAD + MISS % 0 + "plan.append((0, False)); rounds(17); a = list(sent); move(-5); rounds(25)\nprint(json.dumps([a, sent, acct(), low[0]]))", 10)
     check(got == [[-5, -5], [-5, -5], 5.0, 5.0], f"{vid}:…兩張都沒回報、其中一張成交:不送第三張", got)
+    _, got = play(vid, BAD + MISS % 0 + "rounds(3); move(-5); rounds(16); move(1); rounds(20)\nprint(json.dumps([sent, acct()]))", 10)
+    check(got == [[-5], 6.0], f"{vid}:…看到成交之後,用戶自己又買 1 口:照樣不再送", got)
     # not that: as before
     _, got = play(vid, BAD + MISS % 0 + "rounds(3); move(-3); rounds(25)\nprint(json.dumps(sent))", 10)
     check(got == [-5, -5], f"{vid}:…帳戶少的口數不是上一筆的:照舊等滿就送", got)
@@ -753,6 +755,9 @@ for vid in BROKERS:
             child = code + call
         ws, got = play(vid, BAD + f"rounds(1); target[0] = 0; plan.append((0, False)); rounds(1)\nCODE, WAIT, STUCK = {child!r}, 1.5, {stuck}\n" + OTHER, 10)
         check(got == [["MXF"], 0.0, beside, 0], f"{vid}:認領到一半,全部平倉那邊{how}另一張:認領的記進帳本,那一張還在", got)
+    _, got = play(vid, BAD + "rounds(1); target[0] = 0; plan.append((0, False)); rounds(1)\nlock = p._file_lock\ndef no(path, s):\n    if path.startswith(PATH): raise PermissionError('read-only')\n    return lock(path, s)\n"
+                  f"p._file_lock = no; move(-5); getattr(rec, '_' + vid + '_claim_pending')(T[0]); a = [legs(), small()]\n{call.replace('MXF', 'TXF')}\nprint(json.dumps([a, legs(), small()]))", 10)
+    check(got == [[0, 0], 1, 0], f"{vid}:鎖檔開不了:照舊認領、照舊停放,不會一直不認領", got)
 
 # a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses comes off the
 # book, up to all of it (Wei 12-23)
