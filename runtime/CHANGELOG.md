@@ -11,6 +11,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **電腦版等用戶簽名時,每 30 秒才問一次 Hyperliquid(原本 10 秒)**:`hyperliquid_connect.STATUS_EVERY_S`。等待中每分鐘權重 360 → 120(官方每個 IP 每分鐘 1,200),簽完最多多等 20 秒。外殼照舊每 10 秒問 daemon,舊版外殼一樣生效。測試 `tests/check_hl_query_weight.py` D、`tests/check_hl_local.py` S。
 - **雲端主機連接 Hyperliquid 時少查兩次 `userRole`(權重 320 → 200)**:剛產生的錢包不立刻去查(還不可能有人簽過);確認過之後 `commit` 不再自己重問一次,主地址用 `settle` 剛問到的。存檔前 `confirm_check` 重問的那三題(錢包、主地址、帳戶模式)照舊,對不上就不寫。測試 `tests/check_hl_query_weight.py` H。
 - **Hyperliquid 讀帳,同一輪只問一次帳戶模式(每帳戶每分鐘權重 68 → 28)**:`account_reader.read_venue` 在 workspace lib 有 `one_read` 時包一層,權益、部位、現貨共用剛問到、已驗證的那個模式,出了這一輪就忘掉;問不到或沒開放的模式照舊報錯,不留。下單前的模式檢查(`_require_mode`)每次都重問。lib 還沒更新的機器照舊問三次。測試 `tests/check_hl_query_weight.py` R。
+- **Hyperliquid 主網只開給 api 名單上的人(Wei 12-23)**:`hyperliquid_keygen` 多收選填的 `network`。主網沒對所有人開的時候(`verified_modes` 空),只有 api 帶 `network: "mainnet"` 才產生錢包,每次續期都要;沒帶照舊 `MODE_UNSUPPORTED`,workspace lib 還不認得這個做法回 `UPDATE_WORKSPACE`。有主網錢包(等簽名或已綁)的那台才開(`venue_traits.listed_modes`,只收 standard),解除連接就關回去;電腦版一律不開。測試網與主網不混:主機在另一個網路、或還留著另一個網路的錢包,回 `NETWORK_MISMATCH`、什麼都不產生;都清掉了再連,紀錄從頭開始。agent 不能讀寫 `credentials/hyperliquid_public.json`。名單外的機器行為不變。跟 workspace VERSION 2026-12-23-c 一起出,api 先上。測試 `tests/check_hl_mainnet_list.py`(新)。
 
 ## 1.1.204 — 2026-12-23
 

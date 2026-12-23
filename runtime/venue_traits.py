@@ -73,6 +73,7 @@ Protective orders, read by lib.venue_wiring.resize_protection:
                      close / auto_size, Full) leave it out
 """
 
+import json
 import os
 import re
 
@@ -270,11 +271,50 @@ def verified_modes(venue):
     return tuple(row.get("verified_modes") or ())
 
 
+# Mainnet for the people on the api's list alone, while the row above stays empty for everyone (Wei 2026-12-23). The
+# list is api code (openclaw/hyperliquid_connect.HL_MAINNET_UIDS); nothing here names a person or reads a switch. What
+# opens a machine is its own connect record: runtime/hyperliquid_connect.keygen makes a mainnet key only when the api's
+# command says so, and the record holding one (bound or waiting to be approved) is what every process asks. Unbound =
+# closed again. Never on a testnet process or the desktop. The people are added and removed in
+# the api; closing one machine is unbinding its account.
+LISTED_MODES = {"hyperliquid": ("standard",)}
+
+
+def _connect_record():
+    """hyperliquid_public.json: = lib/hl_sign.PUBLIC from the workspace's copy, = runtime/hyperliquid_connect._paths()
+    from the runtime's."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    ws = (os.path.dirname(here) if os.path.basename(here) == "lib"
+          else os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace"))
+    return os.path.join(os.path.dirname(ws), "credentials", "hyperliquid_public.json")
+
+
+def listed_modes(venue):
+    """LISTED_MODES when this machine holds a mainnet key the api's list let it make, else (). A record that is there
+    but does not read counts as holding one: closing would make a bound account look unbound for a round, and nothing is
+    asked or signed meanwhile (lib/hl_sign.check_network refuses the same record)."""
+    if not (isinstance(venue, str) and venue in LISTED_MODES) or _TESTNET \
+            or os.environ.get("BLAVE_AGENT_LOCAL") == "1" or os.environ.get("BLAVE_HL_STDIN") == "1":
+        return ()
+    try:
+        with open(_connect_record(), encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return ()
+    except (OSError, ValueError):
+        return LISTED_MODES[venue]
+    if not isinstance(doc, dict):
+        return LISTED_MODES[venue]
+    held = any(isinstance(doc.get(k), dict) and doc[k] for k in ("keys", "pending"))
+    return LISTED_MODES[venue] if held and doc.get("network") == "mainnet" else ()
+
+
 def unverified():
     """Venue ids that declare verified_modes and have none yet: kept off every surface. A
     venue without the cell (every venue that shipped verified, an agent-written lib)
-    is not in it."""
-    return frozenset(v for v, t in TRAITS.items() if "verified_modes" in t and not verified_modes(v))
+    is not in it, nor one this machine was let in to (listed_modes)."""
+    return frozenset(v for v, t in TRAITS.items()
+                     if "verified_modes" in t and not verified_modes(v) and not listed_modes(v))
 
 
 def dormant(workspace):
