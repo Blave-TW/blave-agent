@@ -1,6 +1,6 @@
 /* 側欄策略改名(spec .claude/output/designer/spec-strategy-rename-2026-11-05;參照面 = 電腦版,網頁工作頁照這份)。
    在 stratgroups.js 之後載入(用 SF_* / SG / sgEditEnd / sfFlushWaiters / busyOn / confirmBox / stratRefresh / TR_BAGS)。
-   旗標面板的〔改名〕→ 那一列原地換成名稱框,做法同資料夾改名:Enter／失焦存、Esc 取消、空字串等於取消、不合規則時框紅、Enter 不送。
+   右鍵選單的〔改名〕→ 那一列原地換成名稱框,做法同資料夾改名:Enter／失焦存、Esc 取消、空字串等於取消、不合規則時框紅、Enter 不送。
    兩個視角都走機器的 rename_strategy(runtime → lib.strategy.rename):規則、改寫 DISPLAY_NAME、版本 hash 都只有那一份實作,
    本機視角不在主行程寫檔(spec §5 原寫主行程寫;改走 daemon 是為了跟回測共用版本鎖、用 ast 判「一行字串」,同一支策略兩個視角結果一樣)。
    開著時 SRN.edit 跟 SG.editing 一樣擋住三條重建路(stratflags.js sgEditing)。 */

@@ -276,8 +276,10 @@ function sfRowActions(wrap, btn, x, store) {
     sfPopOpen(wrap, fb, x, false, sc);
   });
   wrap.appendChild(fb);
-  // 右鍵:同一個面板,另出送上雲端／拉回、移到資料夾與底部一條「移到垃圾桶」(= 把該列的 ✕ 武裝並 focus 到它,之後照兩段式刪除走)
-  wrap.addEventListener("contextmenu", (e) => { e.preventDefault(); if (SF.dragActive) return; sfPopOpen(wrap, fb, x, true, sc); });
+  // 右鍵:同一個面板,另出改名、送上雲端／拉回、移到資料夾與底部一條「移到垃圾桶」(= 把該列的 ✕ 武裝並 focus 到它,之後照兩段式刪除走)
+  const menu = (e) => { e.preventDefault(); if (SF.dragActive) return; sfPopOpen(wrap, fb, x, true, sc); };
+  wrap.addEventListener("contextmenu", menu);
+  wrap.addEventListener("keydown", (e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) menu(e); });   // macOS 的 Shift+F10 不發 contextmenu,鍵盤自己接
 }
 function sfSetFlag(name, id, store) {
   const sc = store || SF_LOCAL, next = sfFlagId(id);
@@ -330,7 +332,7 @@ function sfPopBuild() {
     if (!x.classList.contains("is-armed")) x.click();   // app.js armedDelete:第一下 = 武裝成「移到垃圾桶？」
     x.focus();
   });
-  // 第一條線分開「選顏色」與「對這支做事」(改名、移除旗標;右鍵另有送上雲端／拉回、移到資料夾);底下都不出時連線一起收。
+  // 第一條線分開「選顏色」與「對這支做事」(移除旗標;右鍵另有改名、送上雲端／拉回、移到資料夾);底下都不出時連線一起收。
   // 最多兩條線(spec strategy-rename §2):搬家那一項併進這一組、不另畫線
   const d1 = sep(); d1.dataset.d1 = "1"; rm.dataset.rm = "1";
   // 送上雲端／拉回這台電腦(handoff.js hoMenuDir／hoGo;spec strategy-transfer-desktop §1):畫不出就不出
@@ -356,18 +358,19 @@ function sfPopBuild() {
   document.body.appendChild(sfPop);
 }
 // 字在每次開啟時填(換語言不必重建面板)
-function sfPopText(sc, x) {
-  sfPop.setAttribute("aria-label", t("strat.menu", { name: x.displayName || x.name }));
+function sfPopText(sc, x, ctx) {
+  sfPop.setAttribute("aria-label", ctx ? t("strat.menu", { name: x.displayName || x.name }) : t("side.flagSet"));
   sfPop.querySelector(".item[data-rn]").textContent = t("strat.rename");
   sfPop.querySelectorAll(".swcell").forEach((c) => { const n = t(SF_COLORS[Number(c.dataset.flag)]); c.setAttribute("aria-label", n); c.querySelector(".tip").textContent = n; });
   sfPop.querySelector(".item[data-rm]").textContent = t("side.flagRemove");
   sfPop.querySelector(".item[data-ctx]").textContent = (sc || SF_LOCAL).delLabel();
 }
+// ctx = 右鍵(或選單鍵)開的完整選單;旗標鈕開的只有色塊與「移除旗標」
 function sfPopOpen(wrap, anchor, x, ctx, store) {
   const sc = store || SF_LOCAL;
   if (!sfPop) sfPopBuild();
   sfPopClose(false);   // 換列重開:先收上一個
-  sfPopText(sc, x);
+  sfPopText(sc, x, ctx);
   const del = wrap.querySelector(".cs-del"), showDel = !!ctx && !!del && !del.disabled;   // 回合中 ✕ 收起,刪除那條也不給
   sfPop.querySelectorAll("[data-ctx]").forEach((n) => { n.hidden = !showDel; });
   SF.popWrap = wrap; SF.popReturn = anchor; SF.popX = x; SF.popStore = sc;
@@ -381,7 +384,7 @@ function sfPopOpen(wrap, anchor, x, ctx, store) {
   const mvBox = sfPop.querySelector(".sg-moves"); mvBox.textContent = "";
   const mv = !!ctx && typeof sgMoveFill === "function" && sgMoveFill(mvBox, wrap, x, sc);
   sfPop.querySelectorAll("[data-mv]").forEach((n) => { n.hidden = !mv; });
-  const rn = sfPop.querySelector(".item[data-rn]"), canRn = typeof srnAvailable === "function" && srnAvailable(x);
+  const rn = sfPop.querySelector(".item[data-rn]"), canRn = !!ctx && typeof srnAvailable === "function" && srnAvailable(x);
   rn.hidden = !canRn;
   const rnWhy = canRn && typeof srnLockKey === "function" ? srnLockKey(sc, x) : null;
   if (rnWhy) { rn.setAttribute("aria-disabled", "true"); rn.title = t(rnWhy); rn.setAttribute("aria-describedby", "sf-rn-why"); }
