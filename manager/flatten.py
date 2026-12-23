@@ -463,8 +463,8 @@ def _unreadable_hold(venue, path, key, side, now):
 
 def _unread_gone(vid, key, side):
     """(the bot's lots a close sent before took off the account with no report, for its row: (the park id of that close, said
-    before, what to call once the row is written)): they count as filled (reconciler._unread_filled) — closing them again takes the user's. No row (None) when the park
-    file reads: the claim books them, nothing is wrong. (0.0, None) when not known."""
+    before, what to call once the row is written)): they count as filled (reconciler._unread_filled) — closing them again takes
+    the user's. No row (None) when the park file reads: the claim books them, nothing is wrong. (0.0, None) when not known."""
     venue = venue_of(vid)
     path = {venue_traits.CAPITAL: CAPITAL_PENDING_PATH, _SINOPAC: SINOPAC_PENDING_PATH, venue_traits.PRESIDENT: PRESIDENT_PENDING_PATH}.get(venue)
     if not path:

@@ -1578,16 +1578,16 @@ def _last_order_before(path, venue):
         logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
     vid = venue_of(venue)
     files, wrote = [path, president_vault.park_side(path)], []
-    for lib in (f'lib.{vid}_vault', f'lib.order_{vid}'):
-        files.append(getattr(importlib.import_module(lib), 'LAST_ORDER_PATH', None))
     try:
+        for lib in (f'lib.{vid}_vault', f'lib.order_{vid}'):
+            files.append(getattr(importlib.import_module(lib), 'LAST_ORDER_PATH', None))
         files += getattr(president_vault, 'unparked_files', lambda p: [])(path)
         for f in filter(None, files):
             try:
                 wrote.append(os.stat(f).st_mtime)
             except FileNotFoundError:
                 pass
-    except OSError as e:
+    except Exception as e:
         logging.warning(f"[reconciler/{venue}] {path}: nor when it was written ({type(e).__name__}: {e})")
         return asked
     return min(asked, max(wrote, default=asked))
