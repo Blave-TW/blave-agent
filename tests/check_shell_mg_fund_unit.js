@@ -20,7 +20,7 @@ function world(src, o) {
     mgBag: () => G, mgSave: () => ctx.saves.push(J(G.sizing)), mpsProp: () => o.prop || null, mgMembers: () => o.members || (o.prop ? o.prop.members : []), trZoneOf: (n) => o.Z[n],
     trVenueId: () => S.venue, trUnit: () => S.acct, trFxView: () => ({ base: S.base, fx: S.fx }), trTxfPrice: () => S.px, trCtStored: (n) => (o.Z[n] === "lots" ? "TXF" : null), trRowTxf: () => null,
     mpsLev: () => 1, mpsSizeGap: () => null, mpsNoSeriesKey: () => "sz.shortMdd", mgProposal: () => o.prop || null, trCfgUnread: () => false, mgSameAsAmounts: () => true, trReport: () => ({}), trStored: () => o.stored || {},
-    trNames: () => Object.keys(o.stored || {}), trBase: () => o.stored || {}, trackFeature: () => {}, trCfOpen: (x) => ctx.opens.push(x), poSetTab: () => {}, mgFxWhy: () => "mg.applyWhyFx", trUnknownWhyKey: () => "tr.ccyMixed",
+    trNames: () => Object.keys(o.stored || {}), trBase: () => o.stored || {}, trPoGone: () => false, trackFeature: () => {}, trCfOpen: (x) => ctx.opens.push(x), poSetTab: () => {}, mgFxWhy: () => "mg.applyWhyFx", trUnknownWhyKey: () => "tr.ccyMixed",
     $: (id) => ctx.EL[id] || null, EL: {} });
   vm.runInContext("function mgCt(n) { return trCtStored(n); } function mgSpec(n) { const c = mgCt(n); return c ? TR_TXF_SPECS[c] : null; }\n"
     + TRADE.map((n) => cutF(tsrc, n)).join("\n") + "\n" + MG.map((n) => { try { return cutF(src, n); } catch (_) { return ""; } }).join("\n") + "\n" + ((src.match(/^const MG_USDISH = [^\n]*\n/m) || [""])[0]).replace(/^const /, "var "), ctx);

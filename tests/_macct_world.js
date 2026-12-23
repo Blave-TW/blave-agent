@@ -1,4 +1,4 @@
-// 多帳戶測試共用的假環境:整支 trade.js 真的跑起來,只換掉送指令、讀狀態、確認框與時鐘。給 check_shell_macct_pending.js、check_shell_macct_view.js。
+// 多帳戶測試共用的假環境:整支 trade.js 真的跑起來,只換掉送指令、讀狀態、確認框與時鐘。給 check_shell_macct_pending.js、check_shell_macct_view.js、check_shell_save_account.js(o.po:策略組合那張表也真的畫)。
 const fs = require("fs"), path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
 const J = JSON.stringify, T0 = 1_800_000_000_000;
@@ -45,7 +45,7 @@ function world(o) {
   const cloud = o.env === "cloud"; ids.__ = null; $("del-scrim").hidden = true;
   env.__api = api; env.__st = st;
   run(`__S = TR_BAGS.${cloud ? "cloud" : "local"}; TR = __S; ENV.cur = "${cloud ? "cloud" : "local"}"; __S.api = __api; __S.st = __st; __S.open = true; __S.view = "tr"; __S.tab = "over";
-    envCloudKind = () => "running"; trPaint = () => {}; trPaintSet = () => {}; trPollSoon = () => {}; poPaintCfg = () => {}; trOpen = async () => {}; trKeyBad = () => false; trLoadStrategies = async () => {};`);
+    envCloudKind = () => "running"; trPaint = () => {}; trPaintSet = () => {}; trPollSoon = () => {}; ${o.po ? "" : "poPaintCfg = () => {};"} trOpen = async () => {}; trKeyBad = () => false; trLoadStrategies = async () => {};`);
   const S = run("__S"), tick = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
   const A = (id) => run("trAcctList(trReport(), (v) => v)").find((x) => x.id === id), raw = (id) => report.trade_accounts.find((x) => x.id === id);
   return { run, S, st, report, boxes, sent, held, tick, A, raw, $, ids, El, cmds: () => sent.map((x) => x[0] + (x[1].account ? ":" + x[1].account : x[1].accounts ? ":" + x[1].accounts : "")),

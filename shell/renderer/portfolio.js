@@ -1553,6 +1553,7 @@ function mgFxWhy() {
 }
 // 套用金額:建議寫進配置分頁的未儲存值,走同一個確認框與 amounts(trCfOpen);取消就把未儲存值還原
 function mgApply(opener) {
+  trPoGone();   // 草稿是已解除的帳戶的就先丟掉,不併進這次套用
   const S = TR, G = mgBag(S);
   if (!mgProposal() || (S.save && S.save !== "failed") || trCfgUnread(trReport()) || !mgSameAsAmounts() || mgUnitReread()) return;   // 改讀成不等值的幣:鈕已停用,這裡是第二道
   const d = mpsRows();

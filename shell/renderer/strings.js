@@ -4996,6 +4996,7 @@ const STRINGS = {
     "macct.warmLeft": "Amounts for “{name}” aren’t set yet.",
     "macct.catchClears": "Catching up also catches up accounts that are waiting for a new signal.",
     "macct.waitTypeB": "“{name}” has no fixed run interval, so it can’t wait for a new signal. Uncheck it, then save.",
+    "macct.goneUnsaved": "“{name}” was disconnected, so your amount changes weren’t saved.",
     "macct.changed": "The account’s status just changed, so nothing was sent. Press again.",
   },
   zh: {
@@ -9989,6 +9990,7 @@ const STRINGS = {
     "macct.warmLeft": "「{name}」的金額還沒設。",
     "macct.catchClears": "補齊部位時，正在等新訊號的帳戶也會一起補。",
     "macct.waitTypeB": "「{name}」沒有固定的執行週期，不能等新訊號。先取消勾選再存。",
+    "macct.goneUnsaved": "「{name}」已解除連接，剛才改的金額沒有儲存。",
     "macct.changed": "帳戶狀態剛變了，這次沒有送出。再按一次。",
   },
 };
