@@ -10873,7 +10873,7 @@ msgid "cx.hl.notMain"
 msgstr "This isn’t a main account address."
 
 msgid "cx.hl.mode"
-msgstr "Blave only supports Standard mode. Switch on Hyperliquid, then connect."
+msgstr "Blave doesn’t support this account’s mode. Set Account Type to Manual on Hyperliquid, then connect."
 
 msgid "cx.hl.mainChanged"
 msgstr "The signing account isn’t the one already connected."
@@ -11528,10 +11528,10 @@ msgid "tm.evHandCloseUnread"
 msgstr "Some exits and stops on hold"
 
 msgid "tm.evHandCloseUnreadNote"
-msgstr "Blave can’t tell if you already closed some symbols. If not, check orders in your exchange or broker app, then close there."
+msgstr "Blave can’t tell if you already closed some symbols."
 
 msgid "tm.evHandCloseUnreadNoteDo"
-msgstr "No new entries. If this continues, email info@blave.org."
+msgstr "If not, check orders in your exchange or broker app, then close there. No new entries. If this continues, email info@blave.org."
 
 msgid "tm.evClockHoldNote"
 msgstr "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it."
@@ -15960,9 +15960,6 @@ msgstr "The sign-in or cloud machine changed, so nothing was sent. The previous 
 
 msgid "own.anySave"
 msgstr "The sign-in or cloud machine changed, so nothing was saved."
-
-msgid "macct.unreadSave"
-msgstr "“{name}” couldn’t be read. You can save once this page updates."
 
 msgid "macct.goneUnsaved"
 msgstr "“{name}” was disconnected. Changes weren’t saved."

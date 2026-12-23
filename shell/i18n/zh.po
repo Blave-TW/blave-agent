@@ -10946,7 +10946,7 @@ msgid "cx.hl.notMain"
 msgstr "這不是主帳戶的地址。"
 
 msgid "cx.hl.mode"
-msgstr "Blave 只支援 Standard 模式。到 Hyperliquid 換好再連接。"
+msgstr "Blave 不支援這個帳戶的模式。到 Hyperliquid 把 Account Type 換成 Manual（手動）再連接。"
 
 msgid "cx.hl.mainChanged"
 msgstr "簽名的帳戶不是原本連接的帳戶。"
@@ -11621,7 +11621,7 @@ msgid "tm.evCloseSeenFilled"
 msgstr "上一筆平倉當作成交"
 
 msgid "tm.evCloseSeenFilledNote"
-msgstr "上一筆平倉當作成交，不會再送。帳戶剛好少了同樣口數，但沒收到回報。"
+msgstr "帳戶剛好少了同樣口數，但沒收到回報，所以不會再送。"
 
 msgid "tm.evCloseSeenFilledNoteDo"
 msgstr "到券商 app 看那筆委託有沒有成交，沒成交就自己平掉那幾口。"
@@ -11630,10 +11630,10 @@ msgid "tm.evHandCloseUnread"
 msgstr "部分標的的平倉與停損先不送"
 
 msgid "tm.evHandCloseUnreadNote"
-msgstr "分不出有些標的你平掉了沒。還沒平的話，到交易所或券商 app 看過委託再平。"
+msgstr "讀不到先前的平倉紀錄，有些標的分不出你平掉了沒。"
 
 msgid "tm.evHandCloseUnreadNoteDo"
-msgstr "新倉也全部先停。一直這樣就寫信到 info@blave.org。"
+msgstr "還沒平的話，到交易所或券商 app 看過委託再平。新倉也全部先停。一直這樣就寫信到 info@blave.org。"
 
 msgid "tm.evClockHoldNote"
 msgstr "這台電腦的時鐘不準，台指期新倉先暫停，平倉照常。打開 Blave 看怎麼恢復。"
@@ -16105,9 +16105,6 @@ msgstr "登入或雲端主機換過了，這次沒有送出。原本那台可能
 
 msgid "own.anySave"
 msgstr "登入或雲端主機換過了，改動沒有儲存。"
-
-msgid "macct.unreadSave"
-msgstr "讀不到「{name}」的狀態，這一頁更新後就能存。"
 
 msgid "macct.goneUnsaved"
 msgstr "「{name}」已解除連接，改動沒有儲存。"
