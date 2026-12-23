@@ -5431,6 +5431,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_halt_hl_main_key_n: "A main wallet key is stored. Blave won't use it for orders or closes. We suggest moving to a new wallet. Press Change Wallet in Settings.",
   ev_halt_hl_agent_foreign_n: "This account didn't authorize the API wallet. New orders and closes can't go out. Press Reconnect in Settings.",
   ev_halt_hl_key_plain_n: "The API wallet's key is stored in plain text. Blave didn't trade with it. Press Reconnect in Settings.",
+  ev_unx_check: "Check at {venue} first.", ev_unx_check_any: "Check your account first.", ev_unx_orders: "To close it, check your orders at your broker first.", ev_unx_broker: "To close it, use your broker.",
+  ev_unx_fail: "Check at {venue} before closing there.", ev_unx_unconfirmed: "An order here has an unknown outcome and was left out of this close. Don’t trade it yourself: tell your agent how much filled.",
   ev_halt_unexplained: "Position mismatch", ev_halt_unexplained_acct: "{broker} position mismatch",
   ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press {again} again.",
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run.",
@@ -6256,6 +6258,11 @@ function p1CloseHead(mcr, who, unexplained) {
     : mcr === "identity" ? String(tmLabels.ev_manual_close_required || "").replace(remVenue("capital"), "{broker}") : tmLabels.ev_manual_close_required_queued;
   return String(h || "").replace("{broker}", () => who + (uiLang === "zh" && /[\x21-\x7e]$/.test(who) ? " " : ""));   // 英數結尾的名字跟中文之間空一格
 }
+// 對不上時的內文(p1UnxMode;同畫面那幾句、api _CLOSE_RECHECK_COPY):對不上那家先去核對,別家去券商平
+function p1UnxNote(p, star, closeAll) {
+  const at = (k) => TT.venueFill(tmLabels[k], remVenue(p.unxAt), uiLang === "zh");
+  return closeAll ? tmLabels.ev_unx_unconfirmed : !p.unxAt ? tmLabels.ev_unx_check_any : p.unx === "here" ? at("ev_unx_check") : star ? at("ev_unx_fail") : p.reason === "no_fill" ? tmLabels.ev_unx_broker : tmLabels.ev_unx_orders;
+}
 // protect_not_resized 的 PROTECT_P1 reason 照 P1 亮紅點(同 api level_for);其他 reason 照 P2
 const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && PROTECT_P1.indexOf(e.payload.reason) >= 0);
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
@@ -6313,6 +6320,15 @@ function p1CoolStamp(seen, key, nowMs) {
   for (const k of Object.keys(seen)) if (!p1Cooling(seen, k, nowMs)) delete seen[k];
   seen[key] = nowMs;
 }
+/* 帳戶對不上時,平倉沒做成的通知不叫人再按平倉(統一、永豐會照舊口數再送一張)。判法同 renderer trUnxMode、api agent_overview._recheck:
+   整台暫停 = 每個帳戶的對不上都算,只停一個帳戶 = 只看它自己的;→ "here" 對不上的那一家、"other" 同一個暫停裡的別家、null 照舊 */
+function p1UnxMode(r, e) {
+  const ven = (x) => String(x || "").replace(/__a\d{1,3}$/, ""), accts = (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).filter(Boolean);
+  const of = (h) => (h && h.halted ? (Array.isArray(h.unexplained) ? h.unexplained : []).filter((u) => u && typeof u.park_id === "string" && u.park_id)
+    .concat(h.park_mismatch && typeof h.park_mismatch.venue === "string" && h.park_mismatch.venue ? [h.park_mismatch] : []) : []);
+  const own = accts.filter((a) => (r.halt && r.halt.halted) || a.id === (e.account || e.exchange)), rows = [r && r.halt, ...own.map((a) => a.halt)].flatMap(of), v = ven(e.exchange);
+  return !rows.length ? null : !v || v === "*" || rows.some((u) => ven(u.venue) === v || ["capital", "president", "sinopac"].indexOf(ven(u.venue)) < 0) ? "here" : "other";
+}
 function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔現況推導。mark = { halt, err, unx }(null = 第一次,只記不發)
   const out = { halt: mark.halt, err: mark.err, unx: mark.unx, show: [] }, h = r && r.halt;
   const at = h && h.halted ? p1Sec(h.at) : NaN;
@@ -6349,11 +6365,13 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       // silent 只認拒單(同 api):機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
       if (type === "order_error" && e.silent === true) continue;
       const strategies = Array.isArray(e.strategies) ? e.strategies.filter((x) => typeof x === "string" && x).slice(0, 10) : [];
+      const unx = (mc && mc.reason !== "identity") || (type === "order_error" && p1CloseStar(e)) || (type === "order_unconfirmed" && e.close_all === true) ? p1UnxMode(r, e) : null;
       // 帶 since 的是機器自己判過「該發」的那列(第 3 次、24 小時提醒):不再套本機冷卻,否則第 3 次會被
       // 舊機器每小時一列時代的 3300 秒吃掉
       out.show.push({ type, ts, cool: type === "order_error" && typeof e.since === "string" ? null : p1CoolKey(type, e),
         payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
           ...((mc || p1CloseStar(e)) && typeof e.account === "string" && e.account ? { account: e.account } : {}),
+          ...(unx ? { unx, unxAt: String(e.exchange || "").replace(/^\*$|__a\d{1,3}$/, "") } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
     }
   }
@@ -6533,6 +6551,7 @@ function p1Sync() {
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
+      : e.payload && e.payload.unx ? p1UnxNote(e.payload, star, closeAll)
       : e.type === "halt" && e.payload && e.payload.unconfirmed && tmLabels.ev_halt_unconfirmed_n ? tmLabels.ev_halt_unconfirmed_n
       : e.type === "halt" && e.payload && e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]
       : capital && e.payload.reason === "LOCKED" && tmLabels.ev_venue_login_blocked_capital_locked_n ? tmLabels.ev_venue_login_blocked_capital_locked_n

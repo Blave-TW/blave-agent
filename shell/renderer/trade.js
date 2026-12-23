@@ -3217,6 +3217,8 @@ function trPushLabels() {
     ev_halt_hl_agent_gone_n: t("tm.evHaltHlGone"), ev_halt_hl_main_key_n: t("tm.evHaltHlMainKey"), ev_halt_hl_agent_foreign_n: t("tm.evHaltHlForeign"), ev_halt_hl_key_plain_n: t("tm.evHaltHlPlain"),
     ev_halt_unconfirmed_n: t("tm.evHaltUnconfirmedNote"),   // 大寫開頭、不帶標的(標題已帶「· 標的」)
     ev_halt_unexplained_acct: t("tm.evHaltUnexplainedAcct"),   // 只停了一個帳戶:標題寫是哪一個
+    ev_unx_check: t("tr.ov.evUnxCheck"), ev_unx_check_any: t("tr.ov.evUnxCheckAny"), ev_unx_orders: t("tr.ov.evUnxOrders"), ev_unx_broker: t("tr.ov.evUnxBroker"),   // 對不上時換的內文(p1UnxNote)
+    ev_unx_fail: t("tr.ov.evUnxFail"), ev_unx_unconfirmed: t("tr.ov.evUnxUnconfirmed"),
     ev_halt_unexplained: t("tr.ov.evHaltUnexplained"),   // 帳戶對不上(halt.unexplained):標題「部位對不上 · 標的」,內文是機器那句原因
     ev_order_unconfirmed_close_all: t("tr.ov.evUnconfirmedCloseAll"), ev_order_unconfirmed_close_all_n: t("tr.ov.evUnconfirmedCloseAllNote"),
     ev_order_unconfirmed_stuck: t("tr.ov.evUnconfirmedStuck"), ev_order_unconfirmed_stuck_n: t("tr.ov.evUnconfirmedStuckNote"),
