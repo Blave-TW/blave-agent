@@ -104,8 +104,8 @@ for value in (None, "0", "true", ""):
           f"④ mainnet (BLAVE_HL_TESTNET={value!r}): Hyperliquid's verified modes are the row's own, standard only", m)
 for flag in ("BLAVE_AGENT_LOCAL", "BLAVE_HL_STDIN"):
     m = probe(None, **{flag: "1"}).get("modes") or {}
-    check(m.get("lib") == m.get("runtime") == m.get("acct") == m.get("row") == [] and m.get("unverified") is True
-          and m.get("other"), f"④ the desktop ({flag}=1): Hyperliquid stays locked on mainnet, nothing else does", m)
+    check(m.get("lib") == m.get("runtime") == m.get("acct") == m.get("row") == ["standard"] and m.get("unverified") is False
+          and m.get("other"), f"④ the desktop ({flag}=1): the same row, open in standard only", m)
 m = probe("1", BLAVE_AGENT_LOCAL="1").get("modes") or {}
 check(m.get("lib") == m.get("runtime") == m.get("acct") == ["standard", "unified"], "④ …a testnet desktop still trades", m)
 check(all((probe(v).get("modes") or {}).get("other") == (probe(None).get("modes") or {}).get("other") for v in ("1",)),

@@ -452,6 +452,20 @@ def lib_ready(workspace=None):
     return "def key_present(" in sign and "def address_from_private_key(" in sign and "def confirm_check(" in acct
 
 
+def _lib_open_local():
+    """The workspace lib opens Hyperliquid on this computer too: the app (this runtime with it) updates before the
+    workspace does, and a wallet approved on chain could then not bind (the row empty, or emptied on the desktop)."""
+    if network() == "testnet":
+        return True
+    try:
+        with open(os.path.join(_cl().WORKSPACE, "lib", "venue_traits.py"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    return bool(re.search(r'"hyperliquid": \{\s*"verified_modes": \("standard",', text)) \
+        and 'TRAITS["hyperliquid"]["verified_modes"] = ()' not in text
+
+
 def _keygen_args(args):
     if not isinstance(args, dict) or set(args) - {"account", "pending_id", "purpose", "issued_at", "can_add", "main_address", "agent_name",
                                                       "network"}:
@@ -1269,7 +1283,7 @@ def _local_keygen(account, purpose, can_add=None):
         raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this computer yet — nothing was made")
     if not _LOCAL["key"]:
         raise ValueError("SEAL_UNAVAILABLE: this daemon cannot seal a key for the app")
-    if not lib_ready():
+    if not (lib_ready() and _lib_open_local()):
         raise ValueError("UPDATE_WORKSPACE: the workspace lib cannot sign from the app's handover yet — update first")
     renew_main = _precheck(account, can_add) if purpose == "bind" else None
     _repair()

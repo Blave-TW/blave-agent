@@ -8,6 +8,9 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Hyperliquid 主網在電腦版開放(standard 帳戶模式;跟電腦版 0.2.8 同一次)**:`venue_traits` 拿掉電腦版程序讀到空清單那三行,跟 workspace lib 那份同一次。**跟外殼兩份清單(`shell/cloudcmd.js`、`shell/renderer/trade.js`)、api 的 `HL_DESKTOP_OPEN` 一起出**:api 沒開時連接框回「還沒開放連接」。測試 `tests/check_hl_contract.py` ④、`tests/check_hyperliquid_surfaces.js` ①。
+- **電腦版連 Hyperliquid 前先看 workspace lib 開了沒(`hyperliquid_connect._lib_open_local`)**:app 更新後 runtime 是新的、workspace 可能還是舊的,那份 lib 在電腦版上仍鎖著。原本會先產生錢包、讓用戶在鏈上授權,綁定才被拒(`MODE_UNSUPPORTED`);現在產生錢包之前就回 `UPDATE_WORKSPACE`。測試網不看。測試 `tests/check_hl_local.py` L。
+
 ## 1.1.206 — 2026-12-23
 
 - **Hyperliquid 查不到的單、成交紀錄又不齊,不再先記少的(真錢;workspace `lib/order_hyperliquid.py` `_short_fills`;稽核 rel-hl-cloud P2)**:送出紀錄多記一欄原量 `sz`。用單號查不到、成交紀錄加起來小於原量時先不記帳、也不重送:改用成交紀錄上的 `oid` 再查一次,查得到就照那張單自己的量(紀錄補不齊最多等到過期後 5 分鐘);還是查不到就停放,照舊 1 小時後提醒、由 agent 帶用戶核對後 `resolve()`,滿兩天才照成交紀錄記。舊的送出紀錄沒有這欄,照原本的做法。測試 `tests/check_order_hyperliquid.py`、`tests/check_chase_unknown_fill.py` R5。

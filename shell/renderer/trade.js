@@ -2953,8 +2953,8 @@ const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", ke
   bitunix: { label: "Bitunix", env: "BITUNIX", ccy: "USDT", modes: BITUNIX_VERIFIED_MODES, keyUrl: "https://www.bitunix.com/account/api-management" } };
 const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"];
 /* Hyperliquid(用錢包連接,沒有金鑰欄):= cloudcmd.HYPERLIQUID_VERIFIED_MODES = lib/venue_traits.py hyperliquid 列(tests/check_hyperliquid_surfaces.js 釘住)。
-   空 = 還沒開,磚、幣別都不列;翻開只改這個常數與 cloudcmd 那份(網頁同一次);跟網頁比磚的測試只讀上面的字面表,這一家要另外對。開發版接測試網時照開(preload hlTestnet) */
-const HYPERLIQUID = "hyperliquid", HYPERLIQUID_VERIFIED_MODES = [];
+   空 = 磚、幣別都不列;改這個常數就連 cloudcmd 那份一起改;跟網頁比磚的測試只讀上面的字面表,這一家要另外對。開發版接測試網時照開(preload hlTestnet) */
+const HYPERLIQUID = "hyperliquid", HYPERLIQUID_VERIFIED_MODES = ["standard"];
 const HL_ON = HYPERLIQUID_VERIFIED_MODES.length > 0 || (typeof window !== "undefined" && !!window.blave && window.blave.hlTestnet === true);
 if (HL_ON) { CX_VENUES[HYPERLIQUID] = { label: "Hyperliquid", env: "HYPERLIQUID", ccy: "USDC", wallet: true }; CX_LOCAL_REAL.push(HYPERLIQUID); }
 /* 雲端主機的 workspace 太舊、lib 還沒開閘的交易所(api /cloud/state 的 config_supports_<id>,同網頁 configSupportsBitget):

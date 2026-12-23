@@ -20,6 +20,7 @@ temporary workspace; the keygen child is real, Hyperliquid is a fake, the confir
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_local.py
 """
+import io
 import json
 import os
 import socket
@@ -140,6 +141,20 @@ r = run({"op": "keygen", "account": "new", "purpose": "bind"})
 check(isinstance(r, ValueError) and str(r).startswith("SEAL_UNAVAILABLE") and not os.path.exists(PUBLIC),
       "L no daemon secret to seal with → SEAL_UNAVAILABLE, nothing made", r)
 hc.set_seal_key("daemon-secret-for-this-test")
+# the app (this runtime) updated, the workspace not yet: its lib is still locked here → refused before a wallet is made
+VT_LIB = os.path.join(WS, "lib", "venue_traits.py")
+with open(VT_LIB, encoding="utf-8") as fh:
+    _vt = fh.read()
+for why, text in (("0.2.7's, emptied on the desktop", _vt + '\nif os.environ.get("BLAVE_AGENT_LOCAL") == "1":\n    TRAITS["hyperliquid"]["verified_modes"] = ()\n'),
+                  ("older, the row empty", _vt.replace('"verified_modes": ("standard",)', '"verified_modes": ()')),
+                  ("without the row", "TRAITS = {}")):
+    check(text != _vt, "L …the old lib differs")
+    hc.open = lambda p, *a, _t=text, **k: io.StringIO(_t) if str(p) == VT_LIB else open(p, *a, **k)
+    r = run({"op": "keygen", "account": "new", "purpose": "bind"})
+    del hc.open
+    check(isinstance(r, ValueError) and str(r).startswith("UPDATE_WORKSPACE:") and not os.path.exists(PUBLIC),
+          f"L workspace lib {why} → UPDATE_WORKSPACE, nothing made", r)
+check(hc._lib_open_local(), "L this repo's lib opens the desktop")
 # can_add (spec §26.2 f, Wei 2026-12-22): beside an account already here only on the api's word (account_status.can_add_local,
 # asked by the app's main process); not there = no. The other gates of an add are stubbed open.
 _gates = (cl._accounts_platform_open, cl._new_account_refusal, cl._accounts_lib)

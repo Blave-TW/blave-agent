@@ -13,7 +13,7 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
   // ── ① 閘門 ──
   const m = /const HYPERLIQUID = "hyperliquid", HYPERLIQUID_VERIFIED_MODES = (\[[^\]\n]*\]);/.exec(src);
   ok("① trade.js 與 cloudcmd.js 同值", !!m && J(JSON.parse(m[1])) === J(CC.HYPERLIQUID_VERIFIED_MODES));
-  // 比的是電腦版程序讀到的值(BLAVE_AGENT_LOCAL=1):雲端主機先開,電腦版跟這兩份清單同一次開
+  // 比的是電腦版程序讀到的值(BLAVE_AGENT_LOCAL=1)
   for (const f of ["lib", "runtime"]) {
     const env = { ...process.env, BLAVE_AGENT_LOCAL: "1", PYTHONDONTWRITEBYTECODE: "1" }; delete env.BLAVE_HL_TESTNET;
     const got = JSON.parse(execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sys,json;sys.path.insert(0,sys.argv[1]);import venue_traits as v;print(json.dumps(list(v.verified_modes('hyperliquid'))))", path.join(ROOT, f)], { env, encoding: "utf8" }));
@@ -22,7 +22,7 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
   const t = (k, v) => k + (v ? J(v) : "");
   const tables = (testnet) => new Function("window", "t", table.replace(/^const /gm, "var ") + "\n" + cut("trEnvNames") + cut("trVenueLabel") + "return { local: cxVenuesFor('local'), cloud: cxVenuesFor('cloud'), names: trEnvNames('hyperliquid'), label: trVenueLabel('hyperliquid'), ccy: trVenueCcy('hyperliquid') };")(testnet === null ? undefined : { blave: { hlTestnet: testnet } }, t);
   const open = CC.HYPERLIQUID_VERIFIED_MODES.length > 0, off = tables(false), on = tables(true);
-  ok("① 還沒開:兩個視角都不列;解除綁定的名字拿得到", off.local.includes("hyperliquid") === open && off.cloud.includes("hyperliquid") === open && J(off.names) === J(["hyperliquid_api_key", "hyperliquid_secret_key"]) && off.label === "Hyperliquid");
+  ok("① 清單有值兩個視角都列、空的都不列;解除綁定的名字拿得到", off.local.includes("hyperliquid") === open && off.cloud.includes("hyperliquid") === open && J(off.names) === J(["hyperliquid_api_key", "hyperliquid_secret_key"]) && off.label === "Hyperliquid");
   ok("① 開發版接測試網:兩個視角都列在最後、USDC", on.local[on.local.length - 1] === "hyperliquid" && on.cloud[on.cloud.length - 1] === "hyperliquid" && on.ccy === "USDC");
   ok("① 測試網只有開發版、只看啟動的環境;常駐程式與對話回合帶同一份", /const HL_TESTNET = !app\.isPackaged && process\.env\.BLAVE_HL_TESTNET === "1";/.test(main) && /^if \(HL_TESTNET\) PY_ENV\.BLAVE_HL_TESTNET = "1";$/m.test(main));
   { const i = main.indexOf('handle("hl-connect"'), b = main.slice(i, main.indexOf("}, hlDenied);", i));

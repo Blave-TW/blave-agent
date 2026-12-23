@@ -60,6 +60,10 @@ if cx:
     for vid, body in re.findall(r"(\w+): \{([^}]*)\}", cx.group(1)):
         m = re.search(r'ccy: "(\w+)"', body)
         table[vid] = m.group(1) if m else None
+# Hyperliquid binds with a wallet, not a key pair: added to CX_VENUES by its own line, behind its own gate
+hl = re.search(r'CX_VENUES\[HYPERLIQUID\] = \{[^}]*ccy: "(\w+)"', src)
+if hl and re.search(r'HYPERLIQUID_VERIFIED_MODES = \["', src):
+    table["hyperliquid"] = hl.group(1)
 if other:
     table.update(dict(re.findall(r'(\w+): "(\w+)"', other.group(1))))
     table.update({v: c for v, c in gated.items() if v in libs})
