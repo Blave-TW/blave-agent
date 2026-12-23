@@ -30,6 +30,10 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **整台平倉的小修(同稽核 P3-1、P3-2、P3-3、P3-5)**:沒用掉的一次性通行結束時刪掉;過了總時限不再起下一家;下一家正要起來時按〔啟動下單〕就不平、不再暫停它;`agent_turn.parallel_rule` 多帳戶平倉的時間給 660000 ms。測試同檔 ⑪。
 - **Hyperliquid 主網在電腦版開放(standard 帳戶模式;跟電腦版 0.2.8 同一次)**:`venue_traits` 拿掉電腦版程序讀到空清單那三行,跟 workspace lib 那份同一次。**跟外殼兩份清單(`shell/cloudcmd.js`、`shell/renderer/trade.js`)、api 的 `HL_DESKTOP_OPEN` 一起出**:api 沒開時連接框回「還沒開放連接」。測試 `tests/check_hl_contract.py` ④、`tests/check_hyperliquid_surfaces.js` ①。
 - **電腦版連 Hyperliquid 前先看 workspace lib 開了沒(`hyperliquid_connect._lib_open_local`)**:app 更新後 runtime 是新的、workspace 可能還是舊的,那份 lib 在電腦版上仍鎖著。原本會先產生錢包、讓用戶在鏈上授權,綁定才被拒(`MODE_UNSUPPORTED`);現在產生錢包之前就回 `UPDATE_WORKSPACE`。測試網不看。測試 `tests/check_hl_local.py` L。
+- **從 agent 列的新策略點子挑一個,不再 pin(spec agent-iterate-honesty-2026-12-23 §2;workspace `AGENTS.md`、`references/strategy-ideas.md`)**:`_ITER_PIN_RULE` 補例外「從你列的新策略點子裡挑一個也不 pin,除非他自己加條件」;挑的是用戶自己策略的改良建議,照舊 pin。以前這種場會 pin,收場留第 1 版;按停止也會放回第 1 版,現在停在當時的檔案:改到一半的碼,背景會自動回測,成功就變成目前版本(第 1 版還在版本清單)。runtime 與 workspace 只到一邊時兩句話不一致,可能照舊 pin,不會壞。
+- **回覆不再把 agent 補的數字說成「你給的規則」(workspace `references/lib.md`、`lib/iterate.py` 收場那行同一句)**:`_ITER_PIN_RULE` 補一句。用戶只說「回測 BTC 日線均線交叉」、20/50 是 agent 選的,回覆卻寫「你給的規則 20/50 我原樣保留」(0.2.7 實機)。用戶給的包含打的、貼的、連結、附檔、表單選的、他原有策略或偏好檔裡的。只改說法;點名了指標就 pin 的規則不變。
+- **建議規則講明:自動迭代流程裡的參數掃描照跑(同 spec §4-4)**:`_SUGGEST_RULE` 那條只管 agent 主動提的建議。
+- **`auto_iter` chunk 多選填 `scanned`、`pinned`(0／1;同 spec §5)**:來自 lib close-turn 的 JSON,舊 lib 沒有 `scanned` 就不帶。舊 api 忽略多的欄位;api 先上才記得到。電腦版外殼不讀這兩欄。
 
 ## 1.1.206 — 2026-12-23
 

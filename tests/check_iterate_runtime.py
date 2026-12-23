@@ -64,6 +64,34 @@ ok("rule in both sinks (TG too) only with a ledger; tier and limit in it", lambd
     "基本額度" in bp(iterate={"tier": "basic", "max_rounds": 1}) and "完整額度" in bp(suggest_directive=True, iterate={"tier": "full", "max_rounds": 10})
     and "10 輪" in bp(iterate={"tier": "full", "max_rounds": 10}) and "自動迭代" not in bp() and "自動檢查" not in bp(), ""))
 SRC = open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").read()
+
+
+def _doc(*p):
+    return open(os.path.join(ROOT, *p), encoding="utf-8").read()
+
+
+def _new_values_only():
+    # new parameter values only = Adopt: one backtest, then stop; every doc the agent reads says the same
+    runs = next(l for l in _doc("AGENTS.md").splitlines() if l.startswith("- **When the flow runs:**"))
+    lib = _doc("references", "lib.md")
+    adopt = lib[lib.index("- **Adopt** — "):lib.index("- **Rescan** — ")]
+    fork = next(l for l in _doc("references", "marketplace.md").splitlines() if l.startswith("6. **A fork is a draft"))
+    got = {
+        "AGENTS": "or only new parameter values (`lib.md` › *Adopt*)" in runs,
+        "adopt: typed counts, one run, stop": all(w in adopt for w in (
+            "typed (「改成 1.5, 1」", "run the backtest once", "report the new stats, stop", "no scan", "no logic change",
+            "no `lib.iterate.finish`", "no walk-forward")),
+        "adopt: a funded strategy is forked": "Amount > 0 in the order settings → never in place:** fork first" in adopt,
+        "adopt: several sets": "never call it the best" in adopt and "then `lib.iterate.finish(name)` before replying" in adopt,
+        "adopt: tuning still iterates": "They also ask to tune" in adopt and "the Iteration Brakes flow runs as usual" in adopt,
+        "lib.md: nothing is picked on the web": "the user picks on the web" not in lib,
+        "marketplace": "a logic change the user asks for starts the Iteration Brakes flow" in fork and "like any logic change" not in fork,
+        "strategy-code": "The user is not satisfied → iterate" in _doc("references", "strategy-code.md"),
+    }
+    return all(got.values()), got
+
+
+ok("only new parameter values (typed or picked): one backtest then stop, in every doc that says when to iterate", _new_values_only)
 ok("both build_prompt call sites pass iterate=iter_led", lambda: (lambda calls: (
     len(calls) == 2 and all("iterate=iter_led" in c for c in calls), calls))(re.findall(r"prompt = build_prompt\((.*?)\)\n", SRC, re.S)))
 ok("the turn id is the ledger's (one id, written before the prompt)", lambda: (
@@ -105,7 +133,8 @@ def _close():
         returncode, stderr = 0, ""
         stdout = "  Iteration finished …\n" + json.dumps([{"tier": "full", "stop": "good", "rounds": 4, "pinned": 1,
                                                           "name": "btc_ma", "restored": 3},
-                                                         {"tier": "basic", "stop": "done", "rounds": 1, "pinned": 0},
+                                                         {"tier": "basic", "stop": "done", "rounds": 1, "pinned": 0, "scanned": 1},
+                                                         {"tier": "basic", "stop": "done", "rounds": 0, "pinned": True, "scanned": 2},
                                                          {"tier": "evil", "stop": "done", "rounds": 1}])
 
     real = at.subprocess.run
@@ -122,7 +151,9 @@ def _close():
     for line in out.getvalue().splitlines():
         if line.startswith("@@BLAVE@@"):
             sent.append(json.loads(line[9:]))
-    want = [{"type": "auto_iter", "done": "full.good", "rounds": "4_6"}, {"type": "auto_iter", "done": "basic.done", "rounds": "1"}]
+    want = [{"type": "auto_iter", "done": "full.good", "rounds": "4_6", "pinned": 1},   # an older lib: no `scanned`
+            {"type": "auto_iter", "done": "basic.done", "rounds": "1", "scanned": 1, "pinned": 0},
+            {"type": "auto_iter", "done": "basic.done", "rounds": "0"}]   # anything but 0 / 1 is left out
     return (got == want and [{k: v for k, v in c.items() if k != "session_id"} for c in sent] == want
             and seen["argv"][1:] == ["-m", "lib.iterate", "close-turn", "cd" * 8, "user"]
             and seen["kw"]["cwd"] == at.WORKSPACE and seen["kw"]["env"]["BLAVE_TURN_ID"] == "cd" * 8
@@ -130,6 +161,13 @@ def _close():
 
 
 ok("turn end: lib closes the turn's sessions; one auto_iter chunk each (bucketed, unknown values dropped)", _close)
+ok("pin rule: an idea picked from the agent's own list is not pinned unless the user adds a condition (AGENTS.md says the same)",
+   lambda: ("從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin" in at._ITER_PIN_RULE
+            and "nor a new strategy you listed, unless they add a condition" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+ok("pin rule: a number the agent filled in is never called the user's rule (lib.md says the same)",
+   lambda: ("只有用戶自己給的(打的、貼的、連結、附檔、表單選的、他原有策略或偏好檔裡的)才叫「你給的」" in at._ITER_PIN_RULE and "你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的" in at._ITER_PIN_RULE
+            and "Only what the user gave is theirs: typed, pasted, linked, attached, picked in a form, or already in their strategy or preferences." in open(os.path.join(ROOT, "references", "lib.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+ok("suggestion rule: the flow's own parameter scan is not a suggestion", lambda: ("自動迭代流程裡的參數掃描照跑" in at._SUGGEST_RULE, ""))
 ok("no ledger → no close, nothing sent", lambda: (at.iterate_turn_end(local, "99" * 8, "done", {}) == [], ""))
 
 

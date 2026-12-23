@@ -103,6 +103,15 @@ https://jesse.trade/strategies/…
 I'd test 1 first: its rules are the most complete and need no extra parameters. Reply with a number to start the backtest.
 </example>
 
+## After the user picks one
+
+The user takes a new strategy you found and listed in this conversation: an answer button, its number, its name, 「下一個」 / "the next one". Build and backtest it; the automatic iteration runs as usual.
+
+- **No `lib.iterate pin`:** the rules are the source's, not the user's, so a better round may become current. Pin only when the user adds a condition of their own to the pick (another interval or symbol, long only, a number), links a page, pastes code, or states rules, an indicator or a data series. With 「幫我優化」 never.
+- **An improvement you suggested for a strategy the user already has is not this case**, picked the same way (「第 2 個」): it is their strategy → `lib.iterate pin` as before, and none of the rules below apply.
+- **The reply follows the version number `finish` prints.** Never call it the best version. First sentence: that version against its benchmark. Next sentence: which version holds the source's original rules, its Sharpe, and what was changed since. The version kept is the source's own → leave that second sentence out.
+- **Call them the source's rules**, never "your rules" / 「你給的規則」. A number you added, or one from the user's preference file (e.g. a 30% volatility target) → say who set it.
+
 ## Fit check
 
 Every rule's data must exist in `lib/data.py` (crypto: Binance USDT-M klines, funding, OI, Blave indicators, liquidations `fetch_liquidation`, Fear & Greed `fetch_fear_greed`, CME COT `fetch_cme_cot` — long/short ratio `fetch_long_short_ratio_coin` and CVD `fetch_cvd_coin` hold only 7 days, too short to backtest, while Binance spot vs perp CVD `fetch_cvd_spot_perp` goes back to 2021 and can be backtested; TW stocks: adjusted prices, institutional flows, PER, dividends, monthly revenue, financial ratios, shareholding, margin trading `fetch_twstock_margin` / market-wide `fetch_twmarket_margin`, broker branches `fetch_twstock_broker_net`, attention / disposition stocks `fetch_twstock_alerts`; TAIFEX incl. put/call ratio `fetch_twfutures_pcr`; US stocks / ETFs `fetch_usstock_price`). Not there (on-chain) → pick another idea; never deliver one that cannot be backtested.

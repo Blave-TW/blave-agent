@@ -65,6 +65,11 @@ ok("AGENTS.md pin 那句:清單與「先查」例外逐字相同,含 plain price
    and "No lookup when " + GAVE in agents, pin_line[:200])
 ok("AGENTS.md pin 那句:用戶同時說要優化就不 pin(Wei 12-19 裁 W-1)",
    "not when they also ask to tune it" in pin_line and "幫我優化" in pin_line, pin_line[:300])
+ok("AGENTS.md pin 那句:從 agent 列的點子挑一個不 pin,加了條件才 pin;strategy-ideas.md 有那一節",
+   "nor a new strategy you listed, unless they add a condition" in pin_line and "## After the user picks one" in ideas
+   and "No `lib.iterate pin`" in ideas, pin_line[:300])
+ok("strategy-ideas.md:挑的是用戶自己策略的改良建議,照舊 pin",
+   "An improvement you suggested for a strategy the user already has is not this case" in ideas)
 ok("strategy-ideas.md Not for 帶同一句 plain prices or candles", PLAIN in next((l for l in ideas.splitlines() if l.startswith("- **Not for:**")), ""))
 ok("strategy-ideas.md Where:雲端每個引擎都上網查(spec canary-1196 §5,5-1 裁要查)",
    "cloud: WebSearch and WebFetch on every engine, DeepSeek included" in ideas and "no search tool" not in ideas)

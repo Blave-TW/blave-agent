@@ -37,7 +37,8 @@ PLOT_SERIES = {"SMA fast": ("SMA_F", {"overlay": True}), "SMA slow": ("SMA_S", {
 
 
 # ── indicators ────────────────────────────────────────────────────────────────
-# Called by fetch_data (normal run) and scan.py (param scan) with different params.
+# Called by fetch_data (normal run) and scan.py (param scan) with different params
+# (references/strategy-code.md › Scanning indicator lengths).
 def _add_indicators(df, param1, param2):
     df = df.copy()
     # df['SMA_F'] = df['Close'].rolling(param1).mean()

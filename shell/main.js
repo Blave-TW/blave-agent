@@ -1945,7 +1945,7 @@ function libRestoreInPlace(ws) {
   libRestoreCache.set(p, { key, ok });
   return ok;
 }
-// = runtime strategy_reporter.lib_renames:lib 的 code_hash 不算 DISPLAY_NAME、restore 保留名字、rename() 在。沒有就不出〔改名〕
+// = runtime strategy_reporter.lib_renames:lib 的 code_hash 不算 DISPLAY_NAME、restore 保留用戶改過的名字、rename() 在。沒有就不出〔改名〕
 const libRenamesCache = new Map();
 function libRenames(ws) {
   const p = path.join(ws, "lib", "strategy.py");

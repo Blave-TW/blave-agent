@@ -2461,8 +2461,8 @@ _ITER_PIN_RE = re.compile(rb"^def pin\(", re.M)
 # 判準 = AGENTS.md › Iteration Brakes 的 pin 那條(括號裡逐條對應;tests/check_iterate_runtime.py 拿兩邊比)。
 # 表單答案:ma、ch 算指標,other(「其他」)不算;Wei 裁 W-1:同時要調就不 pin
 _ITER_PIN_RULE = ("用戶給了規則、指標或資料序列(單純價格或 K 線不算;表單的策略類型答「其他」以外的都算;"
-                  "他同時要你調,「幫我優化」「調好一點」,就不 pin)→ 第一次回測前先 `python3 -m lib.iterate pin <name>`,"
-                  "那一版不論怎麼收場都留作目前版本。")
+                  "他同時要你調,「幫我優化」「調好一點」,就不 pin;從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin)→ 第一次回測前先 `python3 -m lib.iterate pin <name>`,"
+                  "那一版不論怎麼收場都留作目前版本。回覆只有用戶自己給的(打的、貼的、連結、附檔、表單選的、他原有策略或偏好檔裡的)才叫「你給的」;你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的。")
 
 
 def _iterate_pin_on():
@@ -2762,6 +2762,8 @@ def iterate_turn_end(sink, turn_id, stop, env):
             continue
         chunk = {"type": "auto_iter", "done": f"{tier}.{st}",
                  "rounds": "0" if n <= 0 else "1" if n == 1 else "2_3" if n <= 3 else "4_6" if n <= 6 else "7_10"}
+        # an older workspace lib prints no `scanned`; `type is int`: True == 1
+        chunk.update((k, x[k]) for k in ("scanned", "pinned") if type(x.get(k)) is int and x[k] in (0, 1))
         out.append(chunk)
         if isinstance(sink, WebSink):
             sink._send(dict(chunk))   # _send stamps session_id in place
@@ -3221,7 +3223,7 @@ _SUGGEST_RULE = (
     "  ‧ 用戶還在迭代 → 只給一個優化方向（見下），不提部署\n"
     "  ‧ 結論是不建議用 → 不提部署。訊號站不住（MCPT p-value > 0.05，Type A 回測已自動算、不要建議「跑 MCPT」；"
     "或你說訊號不成立）→ 只提換訊號（「幫〈標的〉換一種進場訊號」）；**禁止**提在同一個訊號上加東西（濾網、調參數、掃參數、vol targeting 都算，參數是手挑的也一樣）——那是在沒優勢的訊號上硬拉"
-    "（只管你主動提的建議；用戶自己要求的照做，見 AGENTS.md）；"
+    "（只管你主動提的建議；用戶自己要求的照做，見 AGENTS.md）（自動迭代流程裡的參數掃描照跑，不受這條限制）；"
     "其他原因 → 挑一個針對它的優化方向\n"
     "- 策略組合裡已有兩支以上策略 → 「幫我跑一次組合優化」或「跑移動窗格回測」\n"
     "- 已在模擬盤上（上線現況有金額、模擬帳戶已連接）且穩定跑一段時間、執行無異常 → 不再提「加進策略組合」，依標的分："
