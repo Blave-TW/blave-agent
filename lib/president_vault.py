@@ -377,6 +377,20 @@ def park_side(path):
     return path + ".unsaved"
 
 
+UNPARKED = ".unparked"
+
+
+def unparked_files(path):
+    """The sends the park file `path` could not take while it did not read, oldest first: one small file each beside it
+    (manager/reconciler._note_unparked). Raises OSError when the folder cannot be listed."""
+    d, base = os.path.split(path)
+    try:
+        names = os.listdir(d or ".")
+    except FileNotFoundError:
+        return []
+    return [os.path.join(d, n) for n in sorted(names) if n.startswith(base + ".") and n.endswith(UNPARKED)]
+
+
 def _first_sent(row):
     legs = row.get("legs") if isinstance(row, dict) else None
     return legs[0].get("at") if legs and isinstance(legs[0], dict) else None
@@ -429,7 +443,10 @@ def park_layer(path):
 
 def park_rows(path):
     """The parked rows as a process other than the reconciler reads them (flatten): the park
-    file with its side file laid over it. OSError / ValueError when either does not read."""
+    file with its side file laid over it. OSError / ValueError when either does not read, or when a send is still to be
+    put back into them (unparked_files): what is parked is not known before that."""
+    if unparked_files(path):
+        raise ValueError(f"{path}: sends it could not take are not back in it yet")
     return park_merge(park_layer(path) or {}, park_layer(park_side(path)) or {})
 
 

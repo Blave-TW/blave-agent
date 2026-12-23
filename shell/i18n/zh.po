@@ -11401,7 +11401,17 @@ msgid "tr.ov.evTwHold"
 msgstr "台指期新倉暫停"
 
 msgid "tm.evTwHoldNote"
-msgstr "台指期新倉暫停，平倉照常。打開 Blave 看要核對什麼。"
+msgstr "平倉會照送，但可能晚一點。打開 Blave 看要核對什麼。"
+
+# 紀錄讀不到、帳本可能不對、出場後可能沒平到(order_errors 帶 kind):本機通知的標題;內文是機器寫的那句,跟畫面同一句
+msgid "tm.evLeftOpen"
+msgstr "可能有部位沒平到"
+
+msgid "tm.evRecordsUnread"
+msgstr "讀不到下單紀錄"
+
+msgid "tm.evHandCloseBroken"
+msgstr "你自己平掉的紀錄壞了"
 
 msgid "tm.evClockHoldNote"
 msgstr "這台電腦的時鐘不準，台指期新倉先暫停，平倉照常。打開 Blave 看怎麼恢復。"
@@ -11472,6 +11482,10 @@ msgstr "還是查不到結果，這個標的仍暫停開倉。請核對交易所
 
 msgid "tm.evUnconfirmedNote"
 msgstr "這筆單可能已經成交，不要手動補單。這個標的暫停開倉，平倉照常。"
+
+# 群益、永豐的平倉單還沒回報(列上 close_waits):下一筆平倉在等,不能說平倉照常。部位列、事件列、通知同一句
+msgid "tr.err.unconfirmedCloseWaits"
+msgstr "這筆平倉可能已經成交，要自己平先看委託。下一筆平倉可能晚點送，盤中最多 16 分鐘。"
 
 msgid "tr.err.unconfirmed"
 msgstr "結果不明，可能已經成交，不要手動補單。這個標的暫停開倉，平倉照常。"

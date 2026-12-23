@@ -5438,7 +5438,12 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker.",
   ev_manual_close_required_queued: "Capital positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders in Capital's trading software before closing there.",
   ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders in Capital's trading software before closing there.",
-  ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
+  ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "Closes still go out, but the next one may be delayed. Open Blave to see what to check.",
+  ev_position_left_open: "A position may be left open", ev_position_left_open_n: "The {symbol} signal has exited, but the account still holds some. It may be the fill that was missed, and Blave won’t close it. Check your exchange or broker app, and close it if you didn’t open it.",
+  ev_order_records_unread: "Order records can’t be read", ev_order_records_unread_n: "Order records can’t be read, so nothing is sent, including exits and stops. To close, check orders in your exchange or broker app first. If this continues, email info@blave.org.",
+  ev_hand_close_broken: "The record of what you closed yourself is broken", ev_hand_close_broken_n: "The record of what you closed yourself is broken, so an exit may close your own position. Compare your positions. If they don’t match, pause trading and email info@blave.org.",
+  ev_close_book_unclear: "The close didn’t finish", ev_close_book_unclear_n: "The book may be missing a fill, so this symbol may not be fully closed. Check your exchange or broker app and close anything left that you didn’t open.",
+  ev_order_unconfirmed_close_waits_n: "This close may have filled. Check open orders before closing yourself. The next close may wait up to 16 minutes, or until the open.",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_far_n: "The trading computer's clock is over an hour off. New positions are paused, and closes wait until it shows the market open. Turn on automatic time to resume.",
@@ -6166,9 +6171,10 @@ function cloudConnectArgs(a) {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "accounts_runtime_missing"];   // 全部十五型(標籤用)
-// order_unconfirmed、台指期那三種(manager/reconciler KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
-const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"];
+  "accounts_runtime_missing", "position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"];   // 全部十九型(標籤用)
+// order_unconfirmed、台指期那三種、帳本與紀錄那四種(manager/reconciler、lib/portfolio、manager/flatten 的 KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
+const P1_SAY_KINDS = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"];
+const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"].concat(P1_SAY_KINDS);
 // accounts_runtime_missing 的 reason(runtime/portfolio_reporter):runtime = lib 不夠新或握手不成立、unset = 對帳器沒帶帳戶退 78、venue = 這台跑不了那家
 const P1_AMR_REASONS = ["runtime", "unset", "venue"];
 // 時鐘量不到那型的情境(列上的 clock,manager/reconciler):內文照它選三句之一(far 才講新倉暫停),同 api _CLOCK_UNCHECKED_EN
@@ -6180,7 +6186,8 @@ const p1CloseDeferred = (e) => e.kind === "market_closed_deferred" || e.kind ===
   || (e.kind == null && P1_DEFER_CANCEL_RE.test(String(e.error || "")));
 /* order_errors 裡不叫 P1 的另一種列:broker_session_closed = 統一回休市、等下一個時段再送(manager/reconciler KIND_BROKER_SHUT,目前 P3)——
    只認統一(同 api agent_overview._error_events),別家帶這個 kind 照舊叫拒單。全部平倉休市平不了是一般拒單列,照叫 */
-const p1Quiet = (e) => e.kind === "broker_session_closed" && e.exchange === "president";
+// signal_gate_unread(讀不到誰在等新訊號、新倉先停)是 P2:只在畫面
+const p1Quiet = (e) => (e.kind === "broker_session_closed" && e.exchange === "president") || e.kind === "signal_gate_unread";
 // 全部平倉刻意沒送單的那列(manager/flatten):同 api agent_overview 的分流,認得的券商＋原因才叫 manual_close_required,
 // 其他照舊當拒單。reason 選標題:identity(或沒帶)身分登不進、snapshot_lag 快照落後、queued 上一筆平倉還在等回報
 // 整家沒平成的那列(symbol "*"、close-all 開頭、沒有 kind;manager/flatten):不是交易所拒單,通知用自己的標題與內文。同 renderer trCloseRowText
@@ -6313,7 +6320,10 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       // 帶 since 的是機器自己判過「該發」的那列(第 3 次、24 小時提醒):不再套本機冷卻,否則第 3 次會被
       // 舊機器每小時一列時代的 3300 秒吃掉
       out.show.push({ type, ts, cool: type === "order_error" && typeof e.since === "string" ? null : p1CoolKey(type, e),
-        payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
+        payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(type === "order_unconfirmed" && e.close_waits === true ? { close_waits: true } : {}),
+          // 帳本與紀錄那四種:內文就是機器寫的那句(設計師定稿,跟畫面同一句),沒有才用標籤
+          ...(P1_SAY_KINDS.indexOf(type) >= 0 && typeof e.error === "string" ? { say: e.error.replace(/^close-all:\s*/, "").slice(0, 200) } : {}),
+          ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
     }
   }
@@ -6468,7 +6478,7 @@ function p1Sync() {
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
     const star = e.type === "order_error" && !!e.payload && e.payload.star === true;
-    const sym = !star && e.payload && typeof e.payload.symbol === "string" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
+    const sym = !star && e.payload && typeof e.payload.symbol === "string" && e.payload.symbol !== "*" ? e.payload.symbol.replace(/@spot$/, "").slice(0, 24) : "";
     if (!Notification.isSupported()) continue;
     // 這裡的事件全部來自這台電腦的狀態檔:標題第一個詞講是哪一邊(雲端的通知之後由它自己的來源加 notifPrefixCloud)
     const closeAll = e.type === "order_unconfirmed" && e.payload && e.payload.close_all === true;
@@ -6492,6 +6502,8 @@ function p1Sync() {
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
+      : e.payload && e.payload.say ? e.payload.say
+      : e.type === "order_unconfirmed" && !variant && e.payload && e.payload.close_waits && tmLabels.ev_order_unconfirmed_close_waits_n ? tmLabels.ev_order_unconfirmed_close_waits_n
       : e.type === "halt" && e.payload && e.payload.unconfirmed && tmLabels.ev_halt_unconfirmed_n ? tmLabels.ev_halt_unconfirmed_n
       : e.type === "halt" && e.payload && e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]
       : capital && e.payload.reason === "LOCKED" && tmLabels.ev_venue_login_blocked_capital_locked_n ? tmLabels.ev_venue_login_blocked_capital_locked_n

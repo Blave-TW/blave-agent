@@ -259,11 +259,24 @@ def said(ws):
     and no word that says everything of the bot's is closed."""
     rows_ = json.loads(w.raw(ws, "manager/order_errors.json") or b"[]")
     return [r["symbol"] for r in rows_ if "暫時不開新倉" in r["error"] and r.get("kind") == "book_unclear"
-            and r.get("silent") is True and "平倉照送" not in r["error"] and r["error"].endswith("就自己平掉。")]
+            and r.get("silent") is True and "平倉照送" not in r["error"] and r["error"].endswith("可能漏記一筆。")]
+
+
+def left(ws):
+    """The symbols told of as maybe left open after the exit: a P1 (no `silent`)."""
+    return [r["symbol"] for r in json.loads(w.raw(ws, "manager/order_errors.json") or b"[]") if r.get("kind") == "position_left_open"
+            and "silent" not in r and r["error"].startswith(r["symbol"] + " 的訊號出場了")]
 
 
 got = missed([1], 300, keep=False, start="rounds(4)")
-check(got[:3] == ([], 400, {}) and said(got[4]) == ["BTCUSDT"], "⑥ nothing noted before the line (an update), the account holds more than the book: no entry, one row", (got, said(got[4])))
+check(got[:3] == ([], 400, {}) and said(got[4]) == ["BTCUSDT"] and left(got[4]) == [], "⑥ nothing noted before the line (an update), the account holds more than the book: no entry, one row", (got, said(got[4])))
+OUT = "json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w'))"
+got = missed([1], 300, keep=False, start=f"rounds(4); {OUT}; rounds(6, 60)")
+check(got[:3] == ([], 400, {}) and left(got[4]) == ["BTCUSDT"], "⑥ … the signal went out and the lots are still there: said once, nothing sold", (got, left(got[4])))
+got = missed([1], 300, keep=False, start=f"rounds(4); move(-400); {OUT}; rounds(6, 60)")
+check(got[:3] == ([], 0, {}) and left(got[4]) == [], "⑥ … nothing left on the account by then: not said", (got, left(got[4])))
+got = missed([1], 300, keep=False, start=f"{OUT}; rounds(6, 60)")
+check(left(got[4]) == [], "⑥ … out before any entry was held, the user's own not known: not said (they looked before the start)", (got, left(got[4])))
 got = missed([1], 300, keep=False, start=BACK)
 check(got[:3] == ([100.0], 500, {"BTCUSDT": 100.0}), "⑥ … the signal went out and came back: trades again", got)
 FLIP = "rounds(4); json.dump({'symbol': 'BTCUSDT', 'position': -1}, open('strategies/good/state.json', 'w')); rounds(4)"
@@ -280,7 +293,7 @@ os.remove(os.path.join(ws, "state/book_check.json"))
 log(ws, HALF)
 w.rounds(ws, None, 1)
 r = w.run(ws, None, "resume()\nrounds(2)\n" + BACK.split("; ", 1)[1])
-check(r["sent"] == [-100.0, 100.0] and r["acct"] == 400 and said(ws) == [], "⑥ a book that is right: its exit and the next entry go out, nothing said", (r, said(ws)))
+check(r["sent"] == [-100.0, 100.0] and r["acct"] == 400 and said(ws) == left(ws) == [], "⑥ a book that is right: its exit and the next entry go out, nothing said", (r, said(ws), left(ws)))
 ws = w.make(accounts=ONE)
 w.put(ws, "acct_binance.json", 300)
 w.run(ws, None, "rounds(2)")
@@ -296,9 +309,17 @@ w.put(ws, "manager/portfolio_config.json", {"amounts": {"good": 200}, "exchanges
 w.run(ws, None, "move(80)\nopen('manager/orders.jsonl', 'ab').write(b'\\0' * 40)\nrounds(1)")
 r = w.run(ws, None, "resume()\nrounds(3, 10)")
 check(r["sent"] == [] and said(ws) == ["BTCUSDT"], "⑥ a line of zeros, 80 more on the account than before: no entry, one row", (r, said(ws)))
+r = w.run(ws, None, f"{OUT}; rounds(6, 60)")
+check(r["sent"] == [-100.0] and r["acct"] == 380 and left(ws) == ["BTCUSDT"], "⑥ … its exit closes the book's 100, the 80 stay: said once", (r, left(ws)))
+# the signal went out while it was stopped, before anything was held: the user's own is known, so what is left over is too
+ws = w.make(accounts=ONE)
+w.put(ws, "acct_binance.json", 300)
+w.run(ws, None, "rounds(3)")
+w.run(ws, None, f"move(80)\nopen('manager/orders.jsonl', 'ab').write(b'\\0' * 40)\nrounds(1); {OUT}; rounds(2)")
+r = w.run(ws, None, "resume()\nrounds(6, 60)")
+check(r["sent"] == [-100.0] and r["acct"] == 380 and left(ws) == ["BTCUSDT"], "⑥ … out while it was stopped: the same", (r, left(ws)))
 # …the user's own is known and the account now holds less than theirs and the book: what is gone is the bot's (audit B3)
 ZEROS = "open('manager/orders.jsonl', 'ab').write(b'\\0' * 40)\nmove(-160)\nrounds(3, 60)"
-OUT = "json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w'))"
 ws = w.make(accounts=ONE)
 w.put(ws, "acct_binance.json", 300)
 w.run(ws, None, "rounds(3)\n" + ZEROS)
@@ -322,7 +343,7 @@ ws = w.make(accounts=ONE)
 r = w.run(ws, None, "rounds(2); f = 'state/book_check.json'; d = json.load(open(f)); d['rows']['ETHUSDT'] = pf._new_check_row('ETHUSDT', -5.0)\n"
           "json.dump(d, open(f + '.x', 'w')); os.replace(f + '.x', f); result = sorted(pf._load_book_check()['rows'])")
 check(r["result"] == ["ETHUSDT"], "⑤b a row 全部平倉 or close_symbol added while the reconciler runs: taken in", r)
-for lang, word, held in (("cn", "读不懂", "就自己平掉。"), ("en", "can't be read", "that you didn't open.")):
+for lang, word, held in (("cn", "读不懂", "可能漏记一笔。"), ("en", "can't be read", "a fill may be missing.")):
     ws = w.make(accounts=ONE)
     w.put(ws, "state/reply_lang", lang)
     w.put(ws, "acct_binance.json", 300)

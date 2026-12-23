@@ -180,8 +180,11 @@ finally:
     oc.place_futures_market_order = place
     os.remove(reconciler.CAPITAL_PENDING_PATH)
     reconciler._unparked.clear()
+    for _n in os.listdir("state"):
+        if _n.endswith(".unparked"):
+            os.remove(os.path.join("state", _n))
 sent_rows = [r for r in rec if "0000000000010" in r[2]]
-check(len(sent_rows) == 1 and "不用自己補單" not in sent_rows[0][2] and "核對這筆" in sent_rows[0][2] and "TMF 新倉和下一筆平倉先停" in sent_rows[0][2]
+check(len(sent_rows) == 1 and "不用自己補單" not in sent_rows[0][2] and "核對這筆" in sent_rows[0][2] and sent_rows[0][3].get("close_waits") is True and "TMF 新倉先停，下一筆平倉可能晚點送" in sent_rows[0][2]
       and "平倉照常" not in sent_rows[0][2],
       f"park file unreadable: the row tells the user to check this order, never 'no hand re-entry' ({rec})")
 

@@ -205,7 +205,7 @@ start, on every credentials change, and in close-all before it sells anything:
   flag (an older page) the book is kept. Binding another venue over it never
   empties it, flag or not: seed `venue_reset`, its
   `venue_account` and migration `pending` dropped, its parked unconfirmed
-  orders released, 統一/群益/永豐 `*_pending_sent.json` and its `.unsaved` side file deleted, and the last
+  orders released, 統一/群益/永豐 `*_pending_sent.json` with its `.unsaved` and `.unparked` files deleted, and the last
   snapshot (`manager/last_reconcile.json`) removed. Whatever stays on the
   account is the user's — bound back, even to the same account, those
   positions are manual and a strategy may open its own on top. Other venues'
@@ -629,7 +629,8 @@ fill could silently go missing from the book now fail loud instead:
   the book before that order (`state/book_check.json`, noted every round). What cannot be told from the
   user's own holds that symbol's entries, one row in `manager/order_errors.json` (audit
   `entry_held_book_unclear`, the row's `kind` is `book_unclear`); closes of what the book has still go out. It ends when the signal exits, the account no longer
-  holds more than the book, or that symbol's book restarts. Never edit or delete the line. A fill the
+  holds more than the book, or that symbol's book restarts. A signal that exits with lots still there: one row of
+  `kind: position_left_open` (a notice goes out) — Blave does not close them; the user closes what is not theirs. Never edit or delete the line. A fill the
   failed append above took back whole is put right the same way. 全部平倉 pressed meanwhile puts the book
   right first and closes that; a symbol whose own part cannot be told is not closed, one row says so.
   Limits: when nothing was noted before that order (an update, over 6 h off) a missed exit is sent again
@@ -649,10 +650,13 @@ fill could silently go missing from the book now fail loud instead:
   sent before it (統一: only with the user's own lots in that contract). The reconciler goes by what the file held when it
   last read and what it could not add since; after a restart, by the last order sent to that broker. Once the file reads,
   the sends it could not take go back into it before anything else (`manager/reconciler._parked`), each once, and are
-  settled like any parked order. Two gaps: a file that never reads again (a close that filled late and the user's own lots
-  in the same month: the close sent after the wait takes the user's), and a restart before it reads (only this process
-  knew of the send: an entry that filled is bought again). The row in `manager/order_errors.json` asks the user to check
-  the order at the broker;
+  settled like any parked order. Until then each is a small file beside it (`<park file>.<sent>-<pid>.unparked`: that
+  order's number, send time, lots, contract, broker status and the lots the account held before it), so a restart puts
+  it back too, and one that close-all sent; while one is there the park record counts as unreadable. Never delete, edit
+  or move one. Two gaps: a file that never reads again (a close that filled late and the user's own lots in the same
+  month: the close sent after the wait takes the user's), and a small file that could not be written either (a full
+  disk) with a restart before the park file reads (an entry that filled is bought again). The row in
+  `manager/order_errors.json` asks the user to check the order at the broker;
 - a 統一 / 群益 / 永豐 send whose park record (`state/*_pending_sent.json`) cannot be saved: the row
   goes to the park file's side file (`<park file>.unsaved`) and HALT is tripped; a restart reads it
   back, and the next save the park file takes merges it in and removes the side file. Until the

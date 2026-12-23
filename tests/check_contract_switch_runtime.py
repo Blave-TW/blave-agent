@@ -254,6 +254,11 @@ for venue, PARK in PARKS.items():
     refused("CONTRACT_PARKED", *SWITCH, f"{venue} lots parked in the side file only")
     open(SIDE, "w").write("{not json")
     refused("CONTRACT_PARKED", *SWITCH, f"{venue} side file unreadable")
+    json.dump({}, open(SIDE, "w"))
+    SMALL = PARK + ".1-2.unparked"   # a send the park file could not take (lib/president_vault.unparked_files)
+    json.dump({"root": "TXF"}, open(SMALL, "w"))
+    refused("CONTRACT_PARKED", *SWITCH, f"{venue} a send not back in the park file yet")
+    os.remove(SMALL)
     # a settled mark (lib/president_vault.park_settled) is not a parked row: it names no root
     json.dump({old_key: {"settled": 1795000000.5}, new_key: {"settled": 1795000001.5}}, open(SIDE, "w"))
     err = save(*SWITCH)

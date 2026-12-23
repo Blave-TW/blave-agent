@@ -443,6 +443,14 @@ def bad_at_send():   # the file reads when the next order is decided and not whe
         O.place_futures_market_order = real; bad(); return real(*a, **k)
     O.place_futures_market_order = once
 def legs(): return sum(len(r["legs"]) for r in rec._pending_sent(PATH).values())
+def small(): return len([n for n in os.listdir("state") if n.endswith(".unparked")])
+def killed_putting_back():   # the park file has the send, the small file is not gone yet
+    real = rec.read_retry
+    def die(f, *a, **k):
+        if str(a[0]).endswith(".unparked"):
+            print(json.dumps([sent, legs(), small()])); sys.stdout.flush(); os._exit(0)
+        return real(f, *a, **k)
+    rec.read_retry = die
 def said(): return [e["error"] for e in json.load(open("manager/order_errors.json"))] if os.path.exists("manager/order_errors.json") else []
 import os
 p.aggregate_portfolio = lambda *a, **k: {"TMF": {"side": "long" if target[0] > 0 else "short", "size": float(abs(target[0])), "asset_spec": {"type": "futures_contracts"}, "exchange": name, "contributors": []}} if target[0] else {}
@@ -465,16 +473,40 @@ for vid in BROKERS:
 for vid in ("capital", "sinopac"):
     _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(4); move(-5); rounds(20)\nprint(json.dumps([sent, acct(), held(), low[0]]))", 5)
     check(got == [[-5], 0.0, 0.0, 0.0], f"{vid}:…晚幾分鐘才成交:不再送,不會變成反向", got)
-    _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(2)\nprint(json.dumps(said()))", 5)
-    check(sum("記不進待確認紀錄。TMF 新倉和下一筆平倉先停。" in e for e in got) == 1, f"{vid}:…那一列照實說下一筆平倉也先停", got)
+    _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(2)\nrows = json.load(open('manager/order_errors.json'))\n"
+                  "print(json.dumps([said(), [r.get('close_waits') for r in rows if r['kind'] == 'order_unconfirmed']]))", 5)
+    check(sum("記不進待確認紀錄。TMF 新倉先停，下一筆平倉可能晚點送，盤中最多 16 分鐘。" in e for e in got[0]) == 1 and got[1] == [True],
+          f"{vid}:…那一列照實說下一筆平倉可能晚點送,頁面看 close_waits", got)
+    _, got = play(vid, BAD + "rounds(1); target[0] = 8; plan.append((0, False)); rounds(1); a = [r.get('close_waits') for r in json.load(open('manager/order_errors.json'))]\n"
+                  "os.remove('manager/order_errors.json'); rounds(20); target[0] = 0; plan.append((0, False)); rounds(1)\n"
+                  "print(json.dumps([a, [r.get('close_waits') for r in json.load(open('manager/order_errors.json'))]]))", 5)
+    check(got == [[None], [True]], f"{vid}:紀錄正常時平倉沒回報也帶 close_waits,買進的不帶", got)
 _, got = play("president", BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(2)\nprint(json.dumps([sent, acct()]))", 5)
 check(got == [[-5, -5], 0.0], "president:…用戶沒有自己的口數時照舊下一輪就送(多平的統一會拒絕)", got)
+
+# every sentence of the park record: whole in the 200 characters the file keeps, and 重新開啟 Blave only where the user can
+got = run(world("capital", 5, 5), "capital", """
+import os
+from lib import venue_traits as V
+out, waits = [], {'x': {'legs': [{'queued_until': 1}]}}
+for lang in ('zh', 'cn', 'en'):
+    open('state/reply_lang', 'w').write(lang)
+    for venue in (V.PRESIDENT, V.CAPITAL, V.SINOPAC):
+        if venue != V.PRESIDENT: out += [[lang, 'unparked', rec._unparked_words(venue, 'TMF', 12, close, '0000000000010' if venue == V.CAPITAL else None)] for close in (True, False)]
+        for local in ('1', ''):
+            os.environ['BLAVE_AGENT_LOCAL'] = local
+            out += [[lang, local, rec._hold_words(venue, rows, saved)] for rows in ({}, waits) for saved in (True, False)]
+    out += [[lang, 'left', p._LEFT_OPEN[lang].replace('{symbol}', 'M' * 16)], [lang, 'unclear', p._BOOK_UNCLEAR[lang]]]
+print(json.dumps(out))""")
+AGAIN = {"zh": "重新開啟", "cn": "重新打开", "en": "Restart Blave"}
+check(isinstance(got, list) and len(got) == 90 and all(len(t) <= 200 for _, _, t in got), "待確認紀錄的每一句都在 200 字內", [t for _, _, t in got if len(t) > 200] if isinstance(got, list) else got)
+check(isinstance(got, list) and all((AGAIN[l] in t) == (w == "1") for l, w, t in got), "只有電腦版叫人重新開啟 Blave,雲端不講", got)
 
 # the file reads again: what this process sent meanwhile goes back into it, once, and is settled like any parked order
 MISS = "rounds(1); bad_at_send(); target[0] = %d; plan.append((0, False)); rounds(1); "
 for vid in BROKERS:
     rows = "[[r.get('released'), r.get('filled')] for r in json.load(open('manager/order_errors.json')) if r.get('unparked')]"
-    _, got = play(vid, BAD + MISS % 8 + f"move(3); rounds(2); a = [list(sent), held()]; good(); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs(), {rows}]))", 10)
+    _, got = play(vid, "T[0] -= 3600\n" + BAD + MISS % 8 + f"move(3); rounds(2); a = [list(sent), held()]; good(); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs(), {rows}]))", 10)
     check(got == [[[3], 5.0], [3], 13.0, 8.0, 0, [] if vid == "president" else [[True, True]]], f"{vid}:買 3 口沒回報、紀錄正好讀不到,晚點成交了:讀得到後記進帳本,不再買,那一列收掉", got)
     _, got = play(vid, BAD + MISS % 8 + "good(); rounds(10); a = [list(sent), legs()]; rounds(8)\nprint(json.dumps([a, sent, acct(), held(), legs()]))", 10)
     check(got == [[[3], 1], [3, 3], 13.0, 8.0, 0], f"{vid}:…其實沒成交:等滿 16 分鐘才照訊號再買一次", got)
@@ -502,6 +534,74 @@ for vid in BROKERS:
     again = run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {vid!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS + BAD +
                 "T[0] += 300; target[0] = 8; rounds(1); a = [list(sent), legs()]; move(3); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs()]))")
     check(got == [[3], 1] and again == [[[], 1], [], 13.0, 8.0, 0], f"{vid}:補回去之後重開:紀錄裡只有一筆,成交了只記一次,不再買", (got, again))
+
+# started again while the file does not read: what was sent and not noted is in small files beside it, and goes back once
+for vid in BROKERS:
+    def again(ws, body, later=300):
+        return run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {vid!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS + BAD + f"T[0] += {later}; " + body)
+
+    BUY = BAD + MISS % 8 + "print(json.dumps([sent, small()]))"
+    SOLD = BAD + MISS % 0 + "print(json.dumps([sent, small()]))"
+    ws, got = play(vid, BUY, 10)
+    keep = get(ws, "state/" + next(n for n in os.listdir(os.path.join(ws, "state")) if n.endswith(".unparked")))
+    check(got == [[3], 1] and set(keep) == {"venue", "key", "root", "at", "queued_until", "requested", "result", "base", "intent", "halted"}
+          and not set(keep["result"]) - {"symbol", "fill_qty", "status", "statuscode", "ack", "broker_ack", "seq", "seq_no", "ordno", "orderno", "intent"},
+          f"{vid}:記不進去的那張另存一個小檔,只有那張單的事", (got, keep))
+    got = again(ws, "target[0] = 8; rounds(2); a = [list(sent), held(), small()]; move(3); os.remove(PATH); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs(), small()]))")
+    check(got == [[[], 5.0, 1], [], 13.0, 8.0, 0, 0], f"{vid}:…讀到之前就重開,晚點成交了:讀得到後記進帳本,不再買,小檔清掉", got)
+
+    ws, _ = play(vid, BUY, 10)
+    got = again(ws, "target[0] = 8; os.remove(PATH); rounds(8); a = [list(sent), legs(), small()]; rounds(10)\nprint(json.dumps([a, sent, acct(), held(), legs()]))")
+    check(got == [[[], 1, 0], [3], 13.0, 8.0, 0], f"{vid}:…其實沒成交:從送出那時算滿 16 分鐘才再買一次", got)
+
+    ws, _ = play(vid, SOLD, 10)
+    got = again(ws, "target[0] = 0; rounds(5); move(-5); os.remove(PATH); rounds(20)\nprint(json.dumps([sent, acct(), held(), low[0], small()]))")
+    check(got == [[], 5.0, 0.0, 5.0, 0], f"{vid}:…平倉一樣:重開後不再平,用戶的 5 口還在", got)
+
+    # killed between the two: the park file and the small file both have it
+    ws, _ = play(vid, BUY, 10)
+    one = again(ws, "target[0] = 8; os.remove(PATH); killed_putting_back(); rounds(1)")
+    got = again(ws, "target[0] = 8; rounds(2); a = [legs(), small()]; move(3); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs()]))", 400)
+    check(one == [[], 1, 1] and got == [[1, 0], [], 13.0, 8.0, 0], f"{vid}:補到一半被關掉、兩份都在:只算一次", (one, got))
+
+    # …and the send that was killed had filled beside a parked one: it has no leg of its own to be known by
+    ws, one = play(vid, BAD + MISS % 0 + "rounds(17); print(json.dumps([sent, small()]))", 10)
+    two = again(ws, "os.remove(PATH); target[0] = 0\nreal = rec._put_back\ndef second(path, send, row):\n    real(path, send, row)\n    if row: killed_putting_back()\n"
+                "rec._put_back = second; rounds(1)", 1200)
+    got = again(ws, "target[0] = 0; rounds(6)\nprint(json.dumps([sent, acct(), held(), legs(), small(), guard.halted()]))", 1300)
+    check(one == [[-5, -5], 2] and two == [[], 1, 1] and got == [[], 5.0, 0.0, 0, 0, False], f"{vid}:…補的那張是已成交的:帳戶該有的口數只動一次", (one, two, got))
+
+    # the small file cannot be written: this process still knows, as before
+    _, got = play(vid, BAD + "from lib import president_vault as V\nreal = V.replace_json\ndef no(path, obj):\n    if str(path).endswith('.unparked'): raise PermissionError('locked')\n    real(path, obj)\nV.replace_json = no\n"
+                  + MISS % 8 + "a = [small(), list(sent)]; move(3); rounds(2); good(); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs()]))", 10)
+    check(got == [[0, [3]], [3], 13.0, 8.0, 0], f"{vid}:小檔也寫不進去:沒重開就照樣補回去", got)
+
+    # …it does not read: held, not forgotten
+    ws, _ = play(vid, BUY, 10)
+    got = again(ws, "target[0] = 8; os.remove(PATH)\nfor n in os.listdir('state'):\n    if n.endswith('.unparked'): open('state/' + n, 'w').write('{')\n"
+                "rounds(20)\nprint(json.dumps([sent, held(), small(), any('讀不到紀錄' in e for e in said())]))")
+    check(got == [[], 5.0, 1, True], f"{vid}:小檔壞了:新倉一直停,講出來,檔案留著", got)
+
+    # an unbind emptied the book since: not put back
+    ws, _ = play(vid, SOLD, 10)
+    got = again(ws, "os.remove(PATH); real = p._venue_reset_at; p._venue_reset_at = lambda v: p.datetime.utcfromtimestamp(T[0]); getattr(rec, '_' + vid + '_claim_pending')(T[0])\nprint(json.dumps([legs(), small()]))")
+    check(got == [0, 0], f"{vid}:之後解除綁定過:不補回去,小檔清掉", got)
+
+    # 全部平倉 sent it, in a process that is gone: the reconciler puts it back
+    ws = world(vid, 5, 10)
+    put(ws, f"sim/{vid}.json", {**get(ws, f"sim/{vid}.json"), "mode": "sent_only"})
+    with open(os.path.join(ws, "lib", f"order_{vid}.py"), "a") as f:
+        f.write(f"\n_close = close_position_partial\ndef close_position_partial(*a, **k):\n    open({path_of(vid)!r}, 'w').write('{{')\n    return _close(*a, **k)\n")
+    r = press(ws)
+    small = lambda: len([n for n in os.listdir(os.path.join(ws, "state")) if n.endswith(".unparked")])
+    was = [get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"], book(ws, vid), small()]
+    os.remove(os.path.join(ws, path_of(vid)))
+    kept = book(ws, vid)
+    after = claim(ws, vid)
+    check(was == [5, {"TMF": 5.0}, 1] and kept == {"TMF": 5.0} and after == [[], {}] and small() == 0,
+          f"{vid}:按平倉那張記不進去、那支程式已經結束:帳本先不歸零,對帳補回去、認領後帳本 0", (was, kept, after, small(), errs(ws), r.out[-400:]))
+    rows = [e for e in errs(ws) if e.get("symbol") == "TMF" and e.get("unparked")]
+    check(vid != "capital" or rows and all(e.get("park_id") for e in rows), f"{vid}:…它那一列補上停放編號", errs(ws))
 
 # a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses comes off the
 # book, up to all of it (Wei 12-23)

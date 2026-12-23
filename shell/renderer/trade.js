@@ -3200,6 +3200,8 @@ function trPushLabels() {
     ev_order_unconfirmed: t("tr.ov.evUnconfirmed"), ev_order_unconfirmed_n: t("tm.evUnconfirmedNote"),
     ev_clock_skew_hold: t("tr.ov.evClockHold"), ev_clock_skew_hold_n: t("tm.evClockHoldNote"),
     ev_tw_entry_hold: t("tr.ov.evTwHold"), ev_tw_entry_hold_n: t("tm.evTwHoldNote"),
+    ev_position_left_open: t("tm.evLeftOpen"), ev_order_records_unread: t("tm.evRecordsUnread"), ev_hand_close_broken: t("tm.evHandCloseBroken"), ev_close_book_unclear: t("tm.evCloseAllFail"),   // 內文是列上機器寫的那句(p1FromState say)
+    ev_order_unconfirmed_close_waits_n: t("tr.err.unconfirmedCloseWaits"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),
     ev_tw_clock_unchecked_far_halt_n: t("tm.evClockUncheckedFarHaltNote"),
@@ -7377,7 +7379,7 @@ function poSigTable(r, stored, states, mode, seen) {
     errLines.push({ lev, loud });
     const say = cd || bsc ? null : trCloseRowText(le);
     const plain = say ? say.line : lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? "tr.ov.evUnconfirmedCloseAllNote"   // close_all 優先(同網頁)
-      : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
+      : le.manual === true ? "tr.err.unconfirmedManual" : le.close_waits === true ? "tr.err.unconfirmedCloseWaits" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     const line = trEl("span", loud ? "pf-note err" : "pf-note past");
     if (say && say.tip) line.title = say.tip;
     // 節流中的重複失敗只更新那一列的 last_at／count(4647a2e):時間寫最後一次失敗(trLiveOrderErrs 比成交也看它)
@@ -10188,7 +10190,7 @@ function trOvEvents(r, z) {
       if (e.kind === "order_unconfirmed") {   // 停車的單(lib/portfolio):原文不進畫面,講後果
         if (e.close_all === true) { body.appendChild(trEl("span", "err", t("tr.ov.evUnconfirmedCloseAll"))); tail(t("tr.ov.evUnconfirmedCloseAllNote")); return; }
         body.appendChild(trEl("span", "err", t(e.stuck === true ? "tr.ov.evUnconfirmedStuck" : "tr.ov.evUnconfirmed")));
-        tail(t(e.stuck === true ? "tr.ov.evUnconfirmedStuckNote" : "tr.ov.evUnconfirmedNote"));
+        tail(t(e.stuck === true ? "tr.ov.evUnconfirmedStuckNote" : e.close_waits === true ? "tr.err.unconfirmedCloseWaits" : "tr.ov.evUnconfirmedNote"));
         return;
       }
       if (TR_TW_NOTICE[e.kind]) { body.appendChild(trEl("span", "err", t(TR_TW_NOTICE[e.kind]))); tail(raw.slice(0, 300)); return; }

@@ -1877,7 +1877,13 @@ def _finish_venue_reset(venue):
                     left.append(f"park {pid} not released ({type(e).__name__})")
     sent = _PENDING_SENT_PATHS.get(venue_of(venue))
     # with its side file (lib/president_vault.park_side): left behind, its rows are read as parked
-    for path in (sent, sent + '.unsaved') if sent else ():
+    from lib import president_vault
+    try:
+        small = president_vault.unparked_files(sent) if sent else []   # the sends it could not take
+    except OSError as e:
+        small = []
+        left.append(f"{sent}: sends beside it not listed ({type(e).__name__})")
+    for path in (sent, sent + '.unsaved', *small) if sent else ():
         try:
             _read_retry(os.remove, path)
         except FileNotFoundError:
@@ -4053,12 +4059,14 @@ def _settle_book_check(target, actual, parked, halted, venue, hold, entries):
     """Started after a fill the book may miss: before anything is sent, the book takes what the account says (_bot_part).
     Adds to `hold` the symbols that send nothing this round, to `entries` those whose entries are held: not told apart, the
     account holds more than the book on the target's side — until that is gone, the strategy is out, or the book of that
-    symbol restarts. A book that refuses the write holds its symbol as long."""
+    symbol restarts. A book that refuses the write holds its symbol as long. The strategy out and more on the account than the
+    book closes: said once (_tell_left_open)."""
     doc, now = _load_book_check(), time.time()
     if not doc['rows'] or parked is None:
         return
     before, rows, lots = json.dumps(doc, sort_keys=True), doc['rows'], venue_traits.has(venue_of(venue), 'hand_wired')
     seed, book, at, parks = _load_ledger_seed(), ledger_book(venue), _read_started_at(venue), _tw_parked_roots(venue)
+    left_open = []
     for k, row in list(rows.items()):
         b, want = book.get(k) or {}, _row_signed((target or {}).get(k))
         qty = float(b.get('qty') or 0)
@@ -4080,8 +4088,10 @@ def _settle_book_check(target, actual, parked, halted, venue, hold, entries):
                                             _HAND_CLOSE_PAUSED_S if halted else _ACCOUNT_SHORT_MIN_S):
             del rows[k]
             continue
-        if not b and not want and row['left'] is None and 'diff' not in row:
-            del rows[k]   # nothing of the bot's to close, nothing to buy
+        idle = not b and not want and row['left'] is None and 'diff' not in row   # nothing of the bot's to close, nothing to buy
+        known = row['own'] is not None or row.get('told')   # else what is there may be the user's, and right after a pause they looked
+        if idle and not known:
+            del rows[k]
             continue
         if halted:
             continue
@@ -4112,15 +4122,22 @@ def _settle_book_check(target, actual, parked, halted, venue, hold, entries):
             if now - row['live'] < _HAND_CLOSE_LIVE_S:
                 hold.add(k)
                 _kick_again(venue, read=False)
+            elif idle:
+                del rows[k]
             else:
                 entries.add(k)
             continue
         more = held - float(row['own'] or 0.0) - qty
-        if _same_qty(more + qty, qty, lots) or more * want <= 0:
+        same = _same_qty(more + qty, qty, lots)
+        if same or more * want <= 0:
             del rows[k]   # nothing on the account an entry could have been, or the strategy is out
+            if known and not same and not _same_qty(held, 0.0, lots) and more * (qty or more) > 0:
+                left_open.append(k)
         else:
             entries.add(k)
     _save_book_check(before)
+    for k in left_open:   # once: its row is gone
+        _tell_left_open(k, venue)
 
 
 def _book_restarted(symbol, row, seed, venue):
@@ -4246,13 +4263,23 @@ def _restore_fill(symbol, venue, b, bot, row, held_row):
 
 
 KIND_BOOK_UNCLEAR = 'book_unclear'   # not an order the exchange refused: the pages print the sentence as it is
-_BOOK_UNCLEAR = {   # the file keeps 200 characters
-    'zh': "暫時不開新倉，到這個訊號出場為止。成交紀錄有一行讀不懂，可能漏記一筆。"
-          "出場後，漏記的那筆會留在帳戶裡，Blave 不會平。這個標的剩下不是你開的，就自己平掉。",
-    'cn': "暂时不开新仓，到这个信号出场为止。成交记录有一行读不懂，可能漏记一笔。"
-          "出场后，漏记的那笔会留在账户里，Blave 不会平。这个标的剩下不是你开的，就自己平掉。",
-    'en': "No new entries until this signal exits: a fill log line can't be read. After the exit, Blave won't close a fill it "
-          "missed. Close anything left of this symbol that you didn't open."}
+_BOOK_UNCLEAR = {
+    'zh': "暫時不開新倉，到這個訊號出場為止。成交紀錄有一行讀不懂，可能漏記一筆。",
+    'cn': "暂时不开新仓，到这个信号出场为止。成交记录有一行读不懂，可能漏记一笔。",
+    'en': "No new entries until this signal exits: a fill log line can't be read, so a fill may be missing."}
+# …and when it has: real money nobody looks after (Wei 12-23: a P1; the words are the designer's, 028-money-strings §3.4)
+KIND_LEFT_OPEN = 'position_left_open'
+_LEFT_OPEN = {
+    'zh': "{symbol} 的訊號出場了，帳戶裡還有部位。可能是漏記的那筆，Blave 不會平。到交易所或券商 app 看，不是你開的就自己平掉。",
+    'cn': "{symbol} 的信号出场了，账户里还有部位。可能是漏记的那笔，Blave 不会平。到交易所或券商 app 看，不是你开的就自己平掉。",
+    'en': "The {symbol} signal has exited, but the account still holds some. It may be the fill that was missed, and Blave won't "
+          "close it. Check your exchange or broker app, and close it if you didn't open it."}
+
+
+def _tell_left_open(symbol, venue):
+    guard.audit('position_left_open', symbol=symbol, venue=venue)
+    _record_order_error(symbol, venue, _LEFT_OPEN[_machine_lang()].replace('{symbol}', symbol.replace('@spot', '')[:16]),
+                        extra={'kind': KIND_LEFT_OPEN})
 
 
 def _tell_book_unclear(symbol, venue):

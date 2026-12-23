@@ -131,6 +131,16 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
     a.length === 1 && a[0].type === "tw_clock_unchecked" && a[0].payload.clock === "unmeasured" && b[0].payload.clock === "far"
     && c[0].payload.clock === "far_halt" && !("clock" in d[0].payload) && !("error" in a[0].payload)
     && P1_TYPES.includes("tw_clock_unchecked") && !P1_EVENT_TYPES.includes("tw_clock_unchecked"));
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"];
+    const shown = K.map((kind) => st1([{ ts: NOW - 4, symbol: kind === "position_left_open" ? "BTCUSDT" : kind === "close_book_unclear" ? "TMF" : "*", exchange: "okx", kind, error: "close-all: 那一句" }])[0] || { payload: {} });
+    t("帳本與紀錄那四種:自成型別、不叫下單失敗;symbol 是 * 的標題不帶標的;內文照機器那句、不帶 close-all",
+      shown.map((e) => e.type).join() === K.join() && shown.map((e) => e.payload.symbol).join() === "BTCUSDT,*,*,TMF" && /e\.payload\.symbol !== "\*" \?/.test(src)
+      && shown.map((e) => e.payload.say).join() === "那一句,那一句,那一句,那一句" && K.every((k) => P1_TYPES.includes(k) && !P1_EVENT_TYPES.includes(k)));
+    t("讀不到誰在等新訊號(P2)、帳本分不清楚(silent)不叫", !st1([{ ts: NOW - 4, symbol: "*", kind: "signal_gate_unread", error: "x" }, { ts: NOW - 3, symbol: "TMF", kind: "book_unclear", silent: true, error: "x" }]).length);
+    const cw = st1([{ ts: NOW - 4, symbol: "TMF", kind: "order_unconfirmed", close_waits: true, error: "x" }, { ts: NOW - 3, symbol: "TMF", kind: "order_unconfirmed", error: "x" }]);
+    t("平倉還沒回報(close_waits):內文換另一句,沒帶的照舊", cw.length === 2 && cw[0].payload.close_waits === true && !("close_waits" in cw[1].payload)
+      && /!variant && e\.payload && e\.payload\.close_waits && tmLabels\.ev_order_unconfirmed_close_waits_n/.test(src)
+      && !/ev_order_unconfirmed_close_waits_n: "[^"]*closes still run/.test(src) && !/ev_tw_entry_hold_n: "[^"]*closes still run/.test(src)); }
   const other = st1([{ ts: NOW - 4, symbol: "TMF", kind: "tw_entry_hold", error: "x", clock: "far" }]);
   t("…別的型別不帶 clock、沒有冷卻 key", other.length === 1 && !("clock" in other[0].payload) && other[0].cool === null);
   const k = a[0].cool, k3 = st1([U({ clock: "far", error: "這台電腦的時鐘快了約 4 小時。" })])[0].cool;

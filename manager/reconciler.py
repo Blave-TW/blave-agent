@@ -857,9 +857,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         # sent again by the signal; a lot closed by hand reads as no fill. Only the HALT path needs a hand
         if not parked:
             # nothing will claim this send: "booked by itself, no hand re-entry" would not hold
-            msg = (f"群益收了 {symbol} {lots - got:g} 口（序號 {result.get('seq_no') or '?'}），還沒回報成交，"
-                   f"{CAPITAL_UNPARKED_WORDS}。{symbol} {'新倉和下一筆平倉先停' if reduce_only else '新倉先停，平倉照常'}。"
-                   f"到群益 app 核對這筆{'，要平倉先看委託' if reduce_only else ''}。")
+            msg = _unparked_words(venue_traits.CAPITAL, symbol, lots - got, reduce_only, result.get('seq_no') or '?')
         elif result.get('status') == 'sent' and reduce_only:
             # the close gate above holds the next close on this row until the claim settles it
             msg = (f"群益收了 {symbol} {lots} 口平倉（序號 {result.get('seq_no') or '?'}），還沒回報成交。"
@@ -873,7 +871,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
                    f"沒成交會照訊號再送，不用自己補單。")
         if result.get('error'):
             msg += f"（{result['error']}）"
-        extra = {'kind': KIND_NO_REPORT}
+        extra = {'kind': KIND_NO_REPORT, **({'close_waits': True} if reduce_only and (not parked or result.get('status') == 'sent') else {})}   # the pages say the next close may wait
         if isinstance(park_id, str):
             extra['park_id'] = park_id  # the claim releases this row (lib.portfolio.mark_park_released)
         elif not parked:
@@ -1018,13 +1016,12 @@ def _capital_park(root, result, requested, base, intent=None, halted=False, sent
             raise
         guard.audit('order_unfilled_unparked', venue=venue_traits.CAPITAL, symbol=root, lots=unfilled,
                     error=str(e))
-        base = None if base is None else dict(base)
-        _note_unparked(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, root, unfilled, {
-            'status': result.get('status'), 'broker_ack': result.get('status') == 'sent', 'intent': intent},
-            lambda sent: _capital_park(root, result, requested, base, intent, halted, sent))
+        _note_unparked(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, root, requested, result, None if base is None else dict(base), intent, halted)
         _note_capital_pending_unreadable(root, e)
         return False
     row = pending.get(root)
+    if sent and row is not None:
+        row['replayed'] = [*(row.get('replayed') or []), sent[0]]   # saved with what this send changes (_put_back)
     booked = _row_booked(key, row) if row is not None else False
     if booked:
         old_id = _park_id(key, row)
@@ -1388,46 +1385,116 @@ def _pending_sent(path=PENDING_SENT_PATH):
 
 # {park file: {key: row}} as this process last read or saved it: while the file does not read, they stand for it (_unread_rows)
 _park_seen = {}
-# {park file: [(key, row, park)]} what this process sent while the file did not read, in order: `row` stands for it meanwhile
-# (_unread_rows), `park` puts it into the file once that reads (_parked). Fills too: they move what the account should show
+# {park file: {small file: send}} the sends the park file could not take, as this process wrote them (_note_unparked)
 _unparked = {}
+_unparked_back = set()   # the small files whose send this process has put back into the park file (_parked)
 _PROCESS_AT = time.time()
 _sent_before = {}   # {park file: when the last order there went out, as this process first needed it}: its own sends it knows
 
 
-def _note_unparked(path, venue, key, root, lots, leg, park, **row):
-    """`park(sent)`: the park call the unreadable file refused, `sent` = when its order went out and until when it may queue."""
-    sent = time.time(), _queued_until()
-    legs = [{'at': sent[0], 'lots': lots, 'queued_until': sent[1], **leg}] if lots else []
-    _unparked.setdefault(path, []).append((venue, key, {**row, 'root': root, 'lots': lots, 'legs': legs}, lambda: park(sent)))
+# what a park call reads of an order's result, and all of it the small file keeps: no key, no account, no strategy
+_UNPARKED_RESULT = ('symbol', 'fill_qty', 'status', 'statuscode', 'ack', 'broker_ack', 'seq', 'seq_no', 'ordno', 'orderno', 'intent')
+
+
+def _note_unparked(path, venue, key, root, requested, result, base, intent=None, halted=False):
+    """The park file does not read and an order just went out: a small file of its own keeps what the park call needs, so a restart
+    puts it back too (_parked). One per send: 全部平倉 is another process and writes them as well. A fill too: it moves what the
+    account should show. Refused as well → this process only, and a restart forgets it. Never raises: the order is out."""
+    from lib import president_vault
+    at = time.time()
+    send = {'venue': venue, 'key': key, 'root': root, 'at': at, 'queued_until': _queued_until(), 'requested': requested,
+            'result': {k: result[k] for k in _UNPARKED_RESULT if result.get(k) is not None},
+            'base': base, 'intent': intent, 'halted': halted}
+    name = f"{path}.{int(at * 1e6)}-{os.getpid()}{getattr(president_vault, 'UNPARKED', '.unparked')}"
+    _unparked.setdefault(path, {})[name] = send
+    try:
+        president_vault.replace_json(name, send)
+        send['saved'] = True   # from here the file says whether it is still to be put back: another process may do it
+    except Exception as e:
+        guard.audit('order_unparked_unsaved', venue=venue, symbol=root, error=f"{type(e).__name__}: {e}")
+        logging.error(f"[reconciler/{venue}] {name} not saved ({type(e).__name__}: {e}) — the send is kept in this process only "
+                      f"(a restart forgets it)")
+
+
+def _unparked_sends(path):
+    """([(small file, send)] still to be put back, oldest first; the small files that do not read). OSError: not known."""
+    from lib import president_vault
+    mine, sends, unread = _unparked.get(path) or {}, [], []
+    names = set(getattr(president_vault, 'unparked_files', lambda p: [])(path))   # a half-updated lib
+    for name in sorted(names | {n for n, s in mine.items() if not s.get('saved')}):
+        try:
+            send = mine.get(name) or president_vault.park_layer(name)
+            if send is not None:   # None: put back by another process since
+                float(send['at']), float(send['requested']), send['key'], send['root'], _PARKS[send['venue']], dict(send['result'])
+                sends.append((name, send))
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            logging.error(f"[reconciler] {name} does not read ({type(e).__name__}: {e})")
+            unread.append(name)
+    return sends, unread
+
+
+def _unparked_lots(send):
+    """(signed lots not filled, signed lots filled) of a send."""
+    filled = float(send['result'].get('fill_qty') or 0) * (1 if send['requested'] > 0 else -1)
+    return send['requested'] - filled, filled
 
 
 def _parked(path):
-    """_pending_sent with what _note_unparked holds put back first, as if the file had taken it then: the claim settles it, and an
-    entry that filled is not bought again. Each once: off the list when the park file or its side file has it, never when
-    the row already names its send. A close sent before a close-all zeroed the book has nothing left to take off. One that
-    cannot be put back → PendingUnreadable: held like all of them, tried again at the next read."""
+    """_pending_sent with the sends the park file could not take (_note_unparked) put back first, as if it had taken them then: the
+    claim settles them, and an entry that filled is not bought again. Each once, a kill in between and 全部平倉 beside this
+    process included: the row names the sends put back into it (`replayed`, saved with them), the small file goes only once the row is
+    in a file, and nothing is claimed before it is gone. A close sent before a close-all zeroed the book has nothing left to
+    take off. One that cannot be put back → PendingUnreadable: held like all of them, tried again at the next read."""
     from lib import portfolio
     rows = _pending_sent(path)
-    while _unparked.get(path):
-        venue, key, row, park = _unparked[path][0]
-        try:
-            leg = next(iter(row['legs']), {})
-            pid = None
-            if not leg or all(l.get('at') != leg['at'] for l in (rows.get(key) or {}).get('legs') or []):
-                if leg and portfolio._zeroed_since(row['root'], {'reduce_only': leg.get('intent') == 'reduce', 'parked_at': leg['at'], 'venue': venue}):
-                    guard.audit('order_unparked_dropped_zeroed', venue=venue, symbol=row['root'], lots=row['lots'])
-                else:
-                    pid = park()
-        except PendingUnreadable:
-            raise
-        except Exception as e:
-            raise PendingUnreadable(f"{path}: a send of {key} is not back in it ({type(e).__name__}: {e})") from e
-        _unparked[path].pop(0)
-        if leg and isinstance(pid, str):
-            getattr(portfolio, 'name_unparked_rows', lambda *a: None)(pid, row['root'], venue, leg['at'])   # a half-updated lib
-        rows = _pending_sent(path)
+    try:
+        if not any(_unparked_sends(path)):
+            return rows
+        with portfolio._file_lock(f"{path}.lock", 5):
+            sends, unread = _unparked_sends(path)
+            if unread:
+                raise ValueError(f"{', '.join(unread)} does not read")
+            rows = _pending_sent(path)
+            for name, send in sends:
+                if name not in _unparked_back:
+                    _put_back(path, send, rows.get(send['key']) or {})
+                    _unparked_back.add(name)
+                    rows = _pending_sent(path)
+                if send['key'] in (_park_unsaved.get(path) or {}):
+                    continue   # the row is in this process only: the small file outlives it
+                try:
+                    read_retry(os.remove, name)
+                except FileNotFoundError:
+                    pass
+                (_unparked.get(path) or {}).pop(name, None)
+    except PendingUnreadable:
+        raise
+    except Exception as e:
+        raise PendingUnreadable(f"{path}: a send is not back in it ({type(e).__name__}: {e})") from e
     return rows
+
+
+def _put_back(path, send, row):
+    from lib import portfolio
+    at, venue, root, (unfilled, _) = send['at'], send['venue'], send['root'], _unparked_lots(send)
+    if at in (row.get('replayed') or []) or any(l.get('at') == at for l in row.get('legs') or []):
+        return   # killed before the small file was gone
+    if portfolio._sent_before_reset(venue, at):
+        guard.audit('order_unparked_dropped_reset', venue=venue, symbol=root, lots=unfilled)
+        return
+    if unfilled and portfolio._zeroed_since(root, {'reduce_only': send['intent'] == 'reduce', 'parked_at': at, 'venue': venue}):
+        guard.audit('order_unparked_dropped_zeroed', venue=venue, symbol=root, lots=unfilled)
+        return
+    pid = _PARKS[venue](send, (at, send['queued_until']))
+    if unfilled and isinstance(pid, str):
+        getattr(portfolio, 'name_unparked_rows', lambda *a: None)(pid, root, venue, at)   # a half-updated lib
+
+
+_PARKS = {
+    venue_traits.CAPITAL: lambda s, sent: _capital_park(s['root'], s['result'], s['requested'], s['base'], s['intent'], s['halted'], sent),
+    getattr(venue_traits, 'SINOPAC', None): lambda s, sent: _sinopac_park(s['root'], s['result'], s['requested'], s['base'], s['intent'],
+                                                                         s['halted'], sent),
+    venue_traits.PRESIDENT: lambda s, sent: _president_park_unfilled(s['root'], s['result'], s['requested'], s['base'], sent)}
 
 
 def _last_order_at(venue):
@@ -1443,7 +1510,11 @@ def _unread_rows(path, venue, root, lots):
     no longer: nothing claims a row here. Never read since this process started: what is parked is not known, so the last
     order sent there before counts as a close (`lots`) without a report."""
     seen = _park_seen.get(path)
-    if seen is None:
+    try:
+        sends, unread = _unparked_sends(path)
+    except OSError:
+        sends, unread = [(n, s) for n, s in (_unparked.get(path) or {}).items()], [path]
+    if seen is None or unread:
         try:
             if path not in _sent_before:
                 _sent_before[path] = _last_order_at(venue)
@@ -1451,12 +1522,18 @@ def _unread_rows(path, venue, root, lots):
         except Exception as e:
             last = _PROCESS_AT
             logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
-        seen = {'?': {'root': root, 'lots': lots, 'legs': [
+        seen = {**(seen or {}), '?': {'root': root, 'lots': lots, 'legs': [
             {'at': last, 'lots': lots, 'status': 'sent', 'broker_ack': True, 'intent': 'reduce'}]}}
     rows = dict(seen)
-    for _venue, key, row, _park in _unparked.get(path) or []:
-        old = rows.get(key) or {}
-        rows[key] = {**row, **old, 'lots': float(old.get('lots') or 0) + row['lots'], 'legs': (old.get('legs') or []) + row['legs']}
+    for name, s in sends:
+        old, res, (left, filled) = rows.get(s['key']) or {}, s['result'], _unparked_lots(s)
+        if name in _unparked_back:
+            continue   # `seen` has it
+        legs = [{'at': s['at'], 'lots': left, 'queued_until': s['queued_until'], 'intent': s['intent'], 'status': res.get('status'),
+                 'statuscode': res.get('statuscode'),
+                 'broker_ack': res.get('status') == 'sent' if s['venue'] == venue_traits.CAPITAL else bool(res.get('broker_ack'))}] if left else []
+        rows[s['key']] = {'root': s['root'], **({} if isinstance(s['base'], dict) or s['base'] is None else {'net_expected': float(s['base']) + filled}),
+                          **old, 'lots': float(old.get('lots') or 0) + left, 'legs': (old.get('legs') or []) + legs}
     now = time.time()
     return {k: r for k, r in rows.items() if (root is None or r.get('root') == root) and _row_queued(r, now)}
 
@@ -1481,19 +1558,43 @@ def _unread_close_held(path, venue, root, lots):
 
 
 def _hold_words(venue, rows, saved=True):
-    """The tw_entry_hold row of a park file that does not read, or refuses its saves (`saved` False): the next close waits with the
-    entries when one sent before may be among `rows` (designer 028-money-strings-2026-12-23 §5.7)."""
+    """The tw_entry_hold row of a park file that does not read, or refuses its saves (`saved` False): the next close may wait with
+    the entries when one sent before may be among `rows` (designer 028-money-strings-2026-12-23 §5.7.1). Blave is started again
+    by hand on the desktop only."""
     from lib.portfolio import _machine_lang
     zh = _VENUE_WORDS.get(venue, ('', ''))[0]
-    head = f"{zh}待確認的單{'讀不到紀錄' if saved else '存不進紀錄'}。"
-    if not _close_may_be_out(rows):
-        return f"{head}新倉先暫停，平倉照常。重新開啟 Blave；還是這樣，寫信到 info@blave.org。"
-    cn, en = _VENUE_CN.get(zh, zh), _VENUE_EN.get(zh, (zh, ''))[0]
-    return {'cn': f"{cn}待确认的单读不到记录。新仓和下一笔平仓先停，要平仓就到{cn} app 看过委托再平。重新打开 Blave；还是这样，写信到 info@blave.org。",
-            'en': f"Unconfirmed {en} orders can't be read. New entries and the next close are on hold. To close, check orders in the {en} "
-                  f"app first. Restart Blave. If it continues, email info@blave.org.",
-            }.get(_machine_lang() if saved else 'zh',
-                  f"{head}新倉和下一筆平倉先停，要平倉就到{zh} app 看過委託再平。重新開啟 Blave；還是這樣，寫信到 info@blave.org。")
+    cn, en, wait, m = _VENUE_CN.get(zh, zh), _VENUE_EN.get(zh, (zh, ''))[0], _close_may_be_out(rows), QUEUED_HOLD_S // 60
+    here = os.environ.get('BLAVE_AGENT_LOCAL') == '1'
+    return {
+        'zh': f"{zh}待確認的單{'讀不到' if saved else '存不進'}紀錄。新倉先暫停，"
+              + (f"下一筆平倉可能晚點送，盤中最多 {m} 分鐘。要自己平，先看{zh}的委託。" if wait else "平倉照常。")
+              + ("重新開啟 Blave，還是這樣就寫信到 info@blave.org。" if here else "一直這樣就寫信到 info@blave.org。"),
+        'cn': f"{cn}待确认的单{'读不到' if saved else '存不进'}记录。新仓先暂停，"
+              + (f"下一笔平仓可能晚点送，盘中最多 {m} 分钟。要自己平，先看{cn}的委托。" if wait else "平仓照常。")
+              + ("重新打开 Blave，还是这样就写信到 info@blave.org。" if here else "一直这样就写信到 info@blave.org。"),
+        'en': f"Unconfirmed {en} orders can't be {'read' if saved else 'saved'}. "
+              + (f"Entries on hold; the next close may wait up to {m} min, or until the open. Check open orders before closing. "
+                 + ("Restart Blave, or email info@blave.org." if here else "If this continues, email info@blave.org.") if wait else
+                 "New entries are on hold, closes still run. " + ("Restart Blave. If it continues, email info@blave.org." if here
+                                                                 else "If this continues, email info@blave.org."))}[_machine_lang()]
+
+
+def _unparked_words(venue, sym, lots, reduce_only, seq=None):
+    """A send the broker took that is not in the park record (designer 028-money-strings-2026-12-23 §5.7.2)."""
+    from lib.portfolio import _machine_lang
+    zh, m = _VENUE_WORDS[venue][0], QUEUED_HOLD_S // 60
+    cn, en, no = _VENUE_CN.get(zh, zh), _VENUE_EN[zh][0], (f"（序號 {seq}）", f"（序号 {seq}）", f" (no. {seq})") if seq else ("", "", "")
+    if reduce_only:
+        return {'zh': f"{zh}收了 {sym} {lots:g} 口平倉{no[0]}，還沒回報成交，{CAPITAL_UNPARKED_WORDS}。{sym} 新倉先停，下一筆平倉可能晚點送，"
+                      f"盤中最多 {m} 分鐘。要自己平，先到{zh} app 核對這筆。",
+                'cn': f"{cn}收了 {sym} {lots:g} 口平仓{no[1]}，还没回报成交，Blave 记不进待确认记录。{sym} 新仓先停，下一笔平仓可能晚点送，"
+                      f"盘中最多 {m} 分钟。要自己平，先到{cn} app 核对这笔。",
+                'en': f"{en} took a close of {lots:g} {sym}{no[2]}, no fill reported, not recorded. Entries on hold; the next close may "
+                      f"wait up to {m} min, or until the open. Check this order before closing yourself."}[_machine_lang()]
+    return {'zh': f"{zh}收了 {sym} {lots:g} 口{no[0]}，還沒回報成交，{CAPITAL_UNPARKED_WORDS}。{sym} 新倉先停，平倉照常。到{zh} app 核對這筆。",
+            'cn': f"{cn}收了 {sym} {lots:g} 口{no[1]}，还没回报成交，Blave 记不进待确认记录。{sym} 新仓先停，平仓照常。到{cn} app 核对这笔。",
+            'en': f"{en} took {lots:g} {sym}{no[2]}, no fill reported, and Blave couldn't record it. {sym} entries are on hold, closes "
+                  f"still run. Check this order in the {en} app."}[_machine_lang()]
 
 
 # {path: {key: row | settled mark}} what neither the park file nor its side file took (full disk): only
@@ -1671,13 +1772,12 @@ def _president_park_unfilled(sym, leg, requested, net_before, sent=None):
         # the file already blocks every entry; nothing is written over it
         guard.audit('order_unfilled_unparked', venue=venue_traits.PRESIDENT, symbol=sym, contract=pid,
                     lots=unfilled, error=str(e))
-        _note_unparked(PENDING_SENT_PATH, venue_traits.PRESIDENT, pid, sym, unfilled,
-                       {'status': leg.get('status'), 'statuscode': leg.get('statuscode'), 'intent': leg.get('intent')},
-                       lambda sent: _president_park_unfilled(sym, leg, requested, net_before, sent),
-                       net_expected=float(net_before) + filled)
+        _note_unparked(PENDING_SENT_PATH, venue_traits.PRESIDENT, pid, sym, requested, leg, float(net_before), leg.get('intent'))
         _note_pending_unreadable(sym, e)
         return
     row = pending.get(pid)
+    if sent and row is not None:
+        row['replayed'] = [*(row.get('replayed') or []), sent[0]]   # saved with what this send changes (_put_back)
     booked = _row_booked(pid, row) if row is not None else False
     if booked:
         # a claim booked this row but its save was refused: the row is done, and merging
@@ -1720,6 +1820,7 @@ def _president_park_unfilled(sym, leg, requested, net_before, sent=None):
                 lots=unfilled, status=leg.get('status'), orderno=leg.get('orderno'), rebased=rebased)
     logging.warning(f"[reconciler/president] {pid}: {unfilled:+g} lots reported no fill in time — "
                     f"parked; no {sym} entry until a snapshot claims it")
+    return _park_id(pid, row)
 
 
 def _queued_until():
@@ -2537,13 +2638,12 @@ def _sinopac_park(root, result, requested, base, intent=None, halted=False, sent
             raise
         guard.audit('order_unfilled_unparked', venue=venue_traits.SINOPAC, symbol=root, lots=unfilled,
                     error=str(e))
-        base = None if base is None else dict(base)
-        _note_unparked(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, root, root, unfilled, {
-            'status': result.get('status'), 'broker_ack': bool(result.get('broker_ack')), 'intent': intent},
-            lambda sent: _sinopac_park(root, result, requested, base, intent, halted, sent))
+        _note_unparked(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, root, root, requested, result, None if base is None else dict(base), intent, halted)
         _note_sinopac_pending_unreadable(root, e)
         return False
     row = pending.get(root)
+    if sent and row is not None:
+        row['replayed'] = [*(row.get('replayed') or []), sent[0]]   # saved with what this send changes (_put_back)
     booked = _row_booked(key, row) if row is not None else False
     if booked:
         old_id = _park_id(key, row)
@@ -2841,9 +2941,7 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         # P1 (notifications.md 下單失敗 row, kind order_unconfirmed): the claim settles it
         from lib.portfolio import _record_order_error
         if park_id is False:
-            msg = (f"永豐收了 {sym} {lots - got:g} 口，還沒回報成交，Blave 記不進待確認紀錄。"
-                   f"{sym} {'新倉和下一筆平倉先停' if reduce_only else '新倉先停，平倉照常'}。"
-                   f"到永豐 app 核對這筆{'，要平倉先看委託' if reduce_only else ''}。")
+            msg = _unparked_words(venue_traits.SINOPAC, sym, lots - got, reduce_only)
         elif got:
             msg = (f"永豐只回報成交 {got:g}／{lots} 口。另外 {lots - got:g} 口有成交會自動記帳，"
                    f"沒成交會照訊號再送，不用自己補單。")
@@ -2853,7 +2951,7 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         else:
             msg = (f"永豐收了 {sym} {lots} 口，還沒回報成交。{sym} 新倉先停，平倉照常。"
                    f"有成交會自動記帳，沒成交會照訊號再送，不用自己補單。")
-        extra = {'kind': KIND_NO_REPORT}
+        extra = {'kind': KIND_NO_REPORT, **({'close_waits': True} if reduce_only else {})}   # the pages say the next close may wait
         if isinstance(park_id, str):
             extra['park_id'] = park_id
         elif park_id is False:

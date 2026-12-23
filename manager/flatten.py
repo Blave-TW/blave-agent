@@ -812,7 +812,7 @@ def _sinopac_park_close(key, side, lots, result, base):
         rec = _reconciler()
         if got + 1e-9 >= lots:
             try:
-                if key not in rec._pending_sent(rec.SINOPAC_PENDING_PATH):
+                if key not in rec._parked(rec.SINOPAC_PENDING_PATH):
                     return None   # filled, and no parked row whose expectation it moves
             except rec.PendingUnreadable:
                 pass  # _sinopac_park reports it
@@ -853,7 +853,7 @@ def _president_park_close(key, side, lots, result, base):
     try:
         rec = _reconciler()
         try:
-            parked = pid in rec._pending_sent(rec.PENDING_SENT_PATH)
+            parked = pid in rec._parked(rec.PENDING_SENT_PATH)
         except rec.PendingUnreadable:
             parked = True   # _president_park_unfilled reports it
         if not parked and got + 1e-9 >= lots:
@@ -861,9 +861,12 @@ def _president_park_close(key, side, lots, result, base):
         if not pid or (base is None and not parked):
             raise ValueError("no contract" if not pid else "no baseline")
         rec._president_park_unfilled(
-            key, {"symbol": pid, "fill_qty": got, **{k: result.get(k) for k in ("status", "ack", "statuscode", "seq", "orderno")}},
+            key, {"symbol": pid, "fill_qty": got, "intent": "reduce", **{k: result.get(k) for k in ("status", "ack", "statuscode", "seq", "orderno")}},
             -lots if side == "long" else lots, (base or {}).get(pid, 0.0))
-        row = rec._pending_sent(rec.PENDING_SENT_PATH).get(pid)
+        try:
+            row = rec._pending_sent(rec.PENDING_SENT_PATH).get(pid)
+        except rec.PendingUnreadable:
+            return False
         return row and rec._park_id(pid, row)
     except Exception as e:
         logging.error(f"[president] {key}: the close was not parked ({type(e).__name__}: {e})")
@@ -2425,6 +2428,8 @@ def _flatten():
                     said = _no_report_row(vid, key, side, result, book_lots)
                     if said and isinstance(park, str):
                         said[1]["park_id"] = park   # its claim writes still_open (lib.portfolio.mark_park_released)
+                    elif said and park is False:
+                        said[1]["unparked"] = True   # its park id comes with the park file (reconciler._put_back)
                 elif tw_lots and status == "sent" and not float(got or 0):
                     said = _no_fill_row(vid, key, side)
                 _record_order_error(key, vid, *(said or (

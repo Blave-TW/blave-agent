@@ -5011,8 +5011,16 @@ def _pending_sent_roots():
     """Roots with 統一 / 群益 / 永豐 lots parked unclaimed (each broker's park file and its side
     file, the rows a refused save left out of it — lib/president_vault.park_side), each with whether
     only 啟動下單 ends it (`rest`: what a close booked in part lacks, manager/reconciler._book_seen);
-    None = any of the files is there but unreadable."""
+    None = any of the files is there but unreadable, or a send is still to be put back into one
+    (lib/president_vault.unparked_files)."""
     roots = {}
+    try:
+        if any(n.endswith(".unparked") for n in os.listdir(WORKSPACE_STATE)):
+            return None
+    except FileNotFoundError:
+        return roots
+    except OSError:
+        return None
     for name in [f + side for f in _PARK_FILES for side in ("", ".unsaved")]:
         try:
             rows = atomic_file.load_json(os.path.join(WORKSPACE_STATE, name), encoding="utf-8")

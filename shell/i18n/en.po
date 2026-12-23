@@ -11301,7 +11301,17 @@ msgid "tr.ov.evTwHold"
 msgstr "New Taiwan futures positions paused"
 
 msgid "tm.evTwHoldNote"
-msgstr "TAIEX futures entries are paused; closes still run. Open Blave to see what to check."
+msgstr "Closes still go out, but the next one may be delayed. Open Blave to see what to check."
+
+# 紀錄讀不到、帳本可能不對、出場後可能沒平到(order_errors 帶 kind):本機通知的標題;內文是機器寫的那句,跟畫面同一句
+msgid "tm.evLeftOpen"
+msgstr "A position may be left open"
+
+msgid "tm.evRecordsUnread"
+msgstr "Order records can’t be read"
+
+msgid "tm.evHandCloseBroken"
+msgstr "The record of what you closed yourself is broken"
 
 msgid "tm.evClockHoldNote"
 msgstr "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it."
@@ -11372,6 +11382,10 @@ msgstr "Still no result, so new entries on this symbol stay paused. Check the ex
 
 msgid "tm.evUnconfirmedNote"
 msgstr "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run."
+
+# 群益、永豐的平倉單還沒回報(列上 close_waits):下一筆平倉在等,不能說平倉照常。部位列、事件列、通知同一句
+msgid "tr.err.unconfirmedCloseWaits"
+msgstr "This close may have filled. Check open orders before closing yourself. The next close may wait up to 16 minutes, or until the open."
 
 msgid "tr.err.unconfirmed"
 msgstr "Outcome unknown — it may have filled; don't place it again yourself. New entries on this symbol are paused; closes still run."
