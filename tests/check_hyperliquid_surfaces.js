@@ -97,7 +97,9 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     const odd = ["UNKNOWN", "REPLACED", "NETWORK_MISMATCH", "BAD_ARGS", "BUSY", "OFFLINE", "UNKNOWN_RESULT", "AUDIT_UNAVAILABLE", "DEPLOY_LOCKED", "BAD_RESPONSE", "SOMETHING_NEW"];
     ok("② 其他的碼(含沒見過的)也不出原碼;不知道送到沒的不說沒送到", ["local", "cloud"].every((e) => { S.CXF.env = e; return odd.every((c) => !S.text({ code: c }).includes(c)); }) && S.text({ code: "UNKNOWN_RESULT" }) === "cloud:unknown" && !/sendFail/.test(cut("cxHlText")));
     S.CXF.env = "local"; const lo = S.text({ code: "UPDATE_WORKSPACE" }), lr = S.text({ code: "X", detail: { refused: "UPDATE_WORKSPACE" } }); S.CXF.env = "cloud";
-    ok("② 程式太舊:這台電腦講更新 Blave、雲端講更新雲端主機", lo === "cx.hl.updLocal" && lr === lo && S.text({ code: "UPDATE_WORKSPACE" }) === "cx.hl.updCloud"); }
+    ok("② 程式太舊:這台電腦講更新 Blave、雲端講更新雲端主機", lo === "cx.hl.updLocal" && lr === lo && S.text({ code: "UPDATE_WORKSPACE" }) === "cx.hl.updCloud");
+    const mc = [S.text({ code: "MODE_UNSUPPORTED" }), S.text({ code: "X", detail: { refused: "MODE_UNSUPPORTED" } }), S.text({ code: "UNAVAILABLE" })]; S.CXF.env = "local";
+    ok("② 主機還鎖著(沒產生錢包):雲端是程式太舊、講先更新;這台電腦與 api 還沒開講還沒開放", J([...mc, S.text({ code: "MODE_UNSUPPORTED" })]) === J(["cx.hl.updCloud", "cx.hl.updCloud", "cx.hl.closed", "cx.hl.closed"]), mc); }
   { const S = box(), R = (code, name) => S.text({ code, refused: true, name });
     ok("② 簽完被拒:原因後面接去哪裡撤;不是同一個錢包簽的要用授權的那個帳戶", R("NO_ACCOUNT", "blave-1") === 'cx.hl.noAccountcx.hl.revokeAt{"name":"blave-1"}' && R("WALLET_MISMATCH", "blave-1") === 'cx.hl.walletcx.hl.revokeFrom{"name":"blave-1"}'
       && R("NEW_CODE", "blave-1").startsWith("cx.hl.unknowncx.hl.revokeAt") && R("SAME_ACCOUNT") === "cx.hl.same", R("NO_ACCOUNT", "blave-1"));

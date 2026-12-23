@@ -10766,7 +10766,7 @@ msgid "cx.hl.notMain"
 msgstr "這不是主帳戶的地址。"
 
 msgid "cx.hl.mode"
-msgstr "這個帳戶的模式 Blave 還不支援。"
+msgstr "Blave 只支援 Standard 模式。到 Hyperliquid 換好再連接。"
 
 msgid "cx.hl.mainChanged"
 msgstr "簽名的帳戶不是原本連接的帳戶。"

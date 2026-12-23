@@ -10847,6 +10847,7 @@ function cxHlText(r) {
   }
   if (c === "OTHER_ACCOUNT_BOUND" && d.venue) return cxHlOtherText(d.venue);
   if ((d.refused || c) === "SINGLE_ONLY" || c === "OTHER_ACCOUNT_BOUND") { const v = cxHlHeld(); if (v) return cxHlOtherText(v); }
+  if ((d.refused || c) === "MODE_UNSUPPORTED" && CXF.env === "cloud") return t("cx.hl.updCloud");   // 那台主機的程式還鎖著(太舊),更新了才有
   if ((d.refused || c) === "UPDATE_WORKSPACE") return t(CXF.env === "cloud" ? "cx.hl.updCloud" : "cx.hl.updLocal");
   if (Object.prototype.hasOwnProperty.call(CX_HL_TEXT, c)) return t(CX_HL_TEXT[c]);
   if (trAcctRefuse(d.refused || c)) return trAcctRefuseText({ error: d.refused || c }, "save");
