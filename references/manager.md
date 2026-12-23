@@ -628,7 +628,7 @@ fill could silently go missing from the book now fail loud instead:
   missed fill from the account (audit `ledger_fill_restored`): what it holds, less what it held beside
   the book before that order (`state/book_check.json`, noted every round). What cannot be told from the
   user's own holds that symbol's entries, one row in `manager/order_errors.json` (audit
-  `entry_held_book_unclear`, the row's `kind` too); closes of what the book has still go out. It ends when the signal exits, the account no longer
+  `entry_held_book_unclear`, the row's `kind` is `book_unclear`); closes of what the book has still go out. It ends when the signal exits, the account no longer
   holds more than the book, or that symbol's book restarts. Never edit or delete the line. A fill the
   failed append above took back whole is put right the same way. 全部平倉 pressed meanwhile puts the book
   right first and closes that; a symbol whose own part cannot be told is not closed, one row says so.

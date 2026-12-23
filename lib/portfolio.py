@@ -4221,7 +4221,7 @@ def _restore_fill(symbol, venue, b, bot, row, held_row):
     guard.audit('ledger_fill_restored', symbol=symbol, venue=venue, before=qty, after=bot, own=row['own'], seen=row['left'])
 
 
-KIND_BOOK_UNCLEAR = 'entry_held_book_unclear'   # not an order the exchange refused: the pages print the sentence as it is
+KIND_BOOK_UNCLEAR = 'book_unclear'   # not an order the exchange refused: the pages print the sentence as it is
 _BOOK_UNCLEAR = {   # the file keeps 200 characters
     'zh': "暫時不開新倉，到這個訊號出場為止。成交紀錄有一行讀不懂，可能漏記一筆。"
           "出場後，漏記的那筆會留在帳戶裡，Blave 不會平。這個標的剩下不是你開的，就自己平掉。",

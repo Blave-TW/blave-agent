@@ -258,7 +258,7 @@ def said(ws):
     """Its rows: of their own kind (the pages print them as they are, not as an order that failed), nothing sent for them,
     and no word that says everything of the bot's is closed."""
     rows_ = json.loads(w.raw(ws, "manager/order_errors.json") or b"[]")
-    return [r["symbol"] for r in rows_ if "暫時不開新倉" in r["error"] and r.get("kind") == "entry_held_book_unclear"
+    return [r["symbol"] for r in rows_ if "暫時不開新倉" in r["error"] and r.get("kind") == "book_unclear"
             and r.get("silent") is True and "平倉照送" not in r["error"] and r["error"].endswith("就自己平掉。")]
 
 
@@ -329,7 +329,7 @@ for lang, word, held in (("cn", "读不懂", "就自己平掉。"), ("en", "can'
     log(ws, HALF)
     check(word in str(w.rounds(ws, None, 1)["halt"]), f"② {lang}: it stops there too", lang)
     w.run(ws, None, "resume(); rounds(4)")
-    errors = [r["error"] for r in json.loads(w.raw(ws, "manager/order_errors.json") or b"[]") if r.get("kind") == "entry_held_book_unclear"]
+    errors = [r["error"] for r in json.loads(w.raw(ws, "manager/order_errors.json") or b"[]") if r.get("kind") == "book_unclear"]
     check(len(errors) == 1 and errors[0].endswith(held), f"⑥ {lang}: the held entry's row is whole (the file keeps 200 characters)", errors)
 
 print(f"\n{fails} failure(s)")
