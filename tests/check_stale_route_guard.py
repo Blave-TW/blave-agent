@@ -353,6 +353,70 @@ def labels(w):
 
 
 @case
+def added_account(w):
+    """An added account's own process: its route is its venue, whatever the saved `exchanges` says
+    (lib/portfolio.account_config), so the gate never stops it."""
+    open(".env", "w").write("BINANCE_API_KEY=x\nBINANCE_SECRET_KEY=y\n"
+                            "OKX__A2_API_KEY=x\nOKX__A2_SECRET_KEY=y\nOKX__A2_PASSPHRASE=z\n")
+    doc = {"amounts": {"a1": 0}, "exchanges": {"a1": "binance"}, "allocations": {"a1": {"okx__a2": 500}}}
+    for path in ("manager/portfolio_config.json", "manager/amounts.ui.json"):
+        json.dump(doc, open(path, "w"))
+    w.eq(w.cl._routing_block(), None, "the start is not held")
+    code = ("from lib import portfolio, venue_wiring as vw\n"
+            "label = portfolio.load_portfolio_config()['exchanges']['a1']\n"
+            "vw.route_gate('BTCUSDT', label)\n"
+            "try:\n    vw.route_gate('BTCUSDT', 'paper')\n    stale = 'sent'\n"
+            "except RuntimeError:\n    stale = 'refused'\n"
+            "print(label, vw.detect_venue(vw.read_env()), stale)\n")
+    for account, want in (("okx__a2", "okx okx refused"), ("binance", "binance binance refused")):
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "BLAVE_ACCOUNT": account, "PYTHONPATH": w.ws + os.pathsep + os.environ["PYTHONPATH"]})
+        w.eq(r.stdout.strip(), want, f"{account}: its own entry passes ({r.stderr[-300:]})")
+
+
+@case
+def real_bind_names(w):
+    """The label a save writes and the pair the start reads are the same id, under each venue's real key names."""
+    from lib import venue_traits
+    names = {"hyperliquid": ["HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"], "okx": list(sandbox.OKX_KEYS),
+             "paper": sandbox.PAPER_KEYS}
+    for vid, row in venue_traits.TRAITS.items():
+        if row.get("cred_env"):
+            names[vid] = list(row["cred_env"])
+    names.setdefault("capital", ["CAPITAL_API_KEY", "CAPITAL_PASSWORD"])
+    w.check({"president", "sinopac", "capital"} <= set(names), f"the TW brokers are here: {sorted(names)}")
+    import save_routing
+    for vid, keys in sorted(names.items()):
+        open(".env", "w").write("".join(f"{k}=x\n" for k in keys))
+        kept, default = save_routing.plan({"a1": ""}, save_routing.bound_ids(w.ws))
+        w.eq(default, vid, f"{vid}: what a save routes to")
+        for path in ("manager/portfolio_config.json", "manager/amounts.ui.json"):
+            json.dump({"amounts": {"a1": 100}, "exchanges": {"a1": default}}, open(path, "w"))
+        w.eq(w.cl._routing_block(), None, f"{vid}: …and the start takes it")
+
+
+@case
+def reboot_keeps_the_rebind_pause(w):
+    """A reboot's own reconnect never asks _routing_block: the rebind's pause must still be there."""
+    sandbox._long(w)
+    x = Okx(w)
+    undo = _break(w, "both")
+    w.cmd("credentials", env=sandbox.OKX_KEYS)
+    undo()
+    cl = w.cl
+    with open(cl.BOOT_RECORD, "w") as f:
+        f.write("boot-1")
+    cl._boot_marker = lambda: "boot-2"
+    cl._downtime_write_stamp(time.time() - 5)
+    cl._machine_restart_check()
+    w.check("rebind" in str((w.halt_info() or {}).get("reason")), f"still the rebind's pause ({w.halt_info()})")
+    w.boot()
+    for _ in range(3):
+        w.round()
+    w.eq(x.orders, [], "0 orders on okx")
+
+
+@case
 def halt_release_no_way_round(w):
     """lib/halt_release keeps refusing while Blave has an amount or a position (it never reads the routes)."""
     from lib import halt_release
