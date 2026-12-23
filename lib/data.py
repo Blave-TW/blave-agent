@@ -1875,11 +1875,14 @@ def _fetch_hyperliquid_kline_raw(coin, interval, start, end):
     step_ms = int(pd.Timedelta(interval).total_seconds() * 1000)
     to_ms = lambda s: int((datetime.strptime(s, '%Y-%m-%d') - _EPOCH).total_seconds() * 1000)
     start_ms = to_ms(start)
-    end_ms = to_ms(end) if end else int(
-        (datetime.now(timezone.utc).replace(tzinfo=None) - _EPOCH).total_seconds() * 1000)
+    # the cache asks to tomorrow: asked for as is, every fetch would end with a request for bars still to come
+    end_ms = int((datetime.now(timezone.utc).replace(tzinfo=None) - _EPOCH).total_seconds() * 1000)
+    if end:
+        end_ms = min(end_ms, to_ms(end))
 
     bars, cursor_ms = {}, start_ms
-    while cursor_ms < end_ms:
+    # after the first reply, only for a bar that has closed: the forming one alone is not worth a request
+    while cursor_ms + (step_ms if bars else 1) <= end_ms:
         weight = 20 + min(_HL_KEEP, (end_ms - cursor_ms) // step_ms + 1) // 60
         page = _retry_get(_HL_INFO, _method='post', json={'type': 'candleSnapshot', 'req': {
             'coin': coin, 'interval': hl_interval, 'startTime': cursor_ms, 'endTime': end_ms - 1,
@@ -1917,13 +1920,23 @@ def fetch_hyperliquid_kline(symbol, interval, start, end):
     with a hole (e.g. a 1min cache left alone longer than 3.5 days) keeps it; both are logged once
     per process — say so wherever the result is reported. No '6h' / '3d' / '1w'.
     """
-    coin = _hl_coin(symbol)
-    sym = normalize_symbol(symbol)
-    df = _extend_cache_monthly(
-        'hyperliquid_kline', {'symbol': sym, 'period': interval},
-        lambda s, e: _fetch_hyperliquid_kline_raw(coin, interval, s, e),
-        start, end,
+    coin = sym = normalize_symbol(symbol)
+    now, df, params = pd.Timestamp.now(tz='UTC'), None, {'symbol': sym, 'period': interval}
+    cached = lambda **k: _extend_cache_monthly(
+        'hyperliquid_kline', params,
+        lambda s, e: _fetch_hyperliquid_kline_raw(_hl_coin(symbol), interval, s, e),
+        start, end, **k,
     )
+    # A live tick fetches twice, wait_for_bar's check and then the strategy's own process, and strategies share symbols:
+    # the cached bars do when the one forming now is among them. Every bar before it then came in a reply sent after that
+    # bar closed (a fetch re-reads the whole day of the last cached bar), and the forming one is dropped below.
+    if _closed_bars_only and not end and _monthly_cache_dir('hyperliquid_kline', params).exists():
+        df = cached(present_fresh_after=datetime.min)
+        if df.empty or df.index[-1] < now.tz_localize(None).floor(interval):
+            df = None   # just closed, or nobody has traded since: ask
+    if df is None:
+        coin, now = _hl_coin(symbol), None
+        df = cached()
     if (sym, interval, _ymd(start)) not in _hl_noted:
         _hl_noted.add((sym, interval, _ymd(start)))
         idx = pd.DatetimeIndex(df.index)
@@ -1937,7 +1950,7 @@ def fetch_hyperliquid_kline(symbol, interval, start, end):
         if holes:
             logging.warning(f"Hyperliquid {coin} {interval}: {len(holes)} hole(s) in the series, first after "
                             f"{pd.Timestamp(holes[0][0], unit='ms'):%Y-%m-%d %H:%M} UTC")
-    return _drop_forming_bar(_sanity_check_ohlc(df, f'{coin} {interval} hyperliquid_kline'), interval)
+    return _drop_forming_bar(_sanity_check_ohlc(df, f'{coin} {interval} hyperliquid_kline'), interval, now)
 
 
 # ── BYO kline source: Binance fapi, no key ────────────────────────────────────
