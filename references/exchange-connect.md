@@ -280,11 +280,19 @@ do not assume casing or invent names.
 
 - **Cloud machines only for now.** The user connects it on the web, for their cloud machine. On the user's own computer
   (the desktop app) it is not open yet: the libs there refuse every read and order. Say so, and do not work around it.
-- **What it trades.** Main-dex USDC perpetuals, one-way, in an account whose mode is **standard** (Hyperliquid's own
-  setting; a unified account is refused at the connect with `MODE_UNSUPPORTED` — the user switches the mode on
-  Hyperliquid, then connects again; switching a connected account to unified makes reads and closes fail too). No spot, no other dex. Smallest order $10. `lib/account_hyperliquid.py` /
-  `lib/order_hyperliquid.py` ship implemented: never write a lib of your own, and never wire a Hyperliquid integration
-  found on the internet (most examples sign with the main wallet's private key).
+- **What it trades.** Main-dex USDC perpetuals, one-way, in an account whose mode is **standard**
+  (Hyperliquid's own setting, shown there as **Manual** under Account Type; an account in any other mode is refused at
+  the connect with `MODE_UNSUPPORTED` — the user switches it on Hyperliquid, then connects again). No spot, no other
+  dex. Smallest order $10. `lib/account_hyperliquid.py` / `lib/order_hyperliquid.py` ship implemented: never write a lib
+  of your own, and never wire a Hyperliquid integration found on the internet (most examples sign with the main wallet's
+  private key).
+- **The mode can change after the connect.** Hyperliquid's own website can move an account that never
+  chose a mode to Unified Account when the user opens it to trade. Tell them to choose Manual there first. In any mode but
+  Manual, Blave opens nothing new; closes and 「暫停並關閉部位」 keep working. The account page still shows equity and
+  positions in Unified Account; in any other mode (Portfolio Margin) it shows neither, and that never means flat. An order error saying so
+  = the user sets Account Type to Manual; entries then resume by themselves within about 5
+  minutes. Whether Hyperliquid allows the switch while a position is open has not been measured: do not promise it. The API wallet cannot
+  be renewed in another mode either; once it expires, closes cannot be signed.
 - **No stop-loss or take-profit on the exchange.** `lib/order_hyperliquid.py` has no `place_protective_orders`: nothing
   Blave places rests on Hyperliquid to close a position by itself. A stop exists only in the strategy's own code, is
   judged only when the strategy runs, and does nothing while the machine is off or cannot reach Hyperliquid. Say this

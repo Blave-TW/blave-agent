@@ -188,13 +188,20 @@ def left_open(ok, vid="hyperliquid"):
 
 ok = run("hyperliquid")
 check(ok and SENT.count("order") == 1 and not naps and not errors, "no limit met: closed, no wait", (ok, SENT, naps, errors))
-for kind, what in (("clearinghouseState", "positions read"), ("userAbstraction", "account mode"), ("meta", "contract rules"),
+for kind, what in (("clearinghouseState", "positions read"), ("meta", "contract rules"),
                    ("l2Book", "order book"), ("userRole", "key check before signing")):
     ok = run("hyperliquid", **{kind: limited(2)})
     check(ok and SENT.count("order") == 1 and naps == [10, 10] and not errors and ("hyperliquid", "BTCUSDT") in zeroed,
           f"429 twice on the {what}: closed after 20 s, one order", (ok, SENT.count("order"), naps, errors))
-ok = run("hyperliquid", request_id="r1", userAbstraction=[None, None] + limited(1))
-check(SENT.count("order") == 1 and naps[:1] == [10], "429 on the re-read an unbind waits for: read again", (naps, errors))
+ok = run("hyperliquid", forever=True, userAbstraction=limited())
+check(ok and SENT.count("order") == 1 and not naps and not errors and "userAbstraction" not in SENT,
+      "429 to the end on the account mode: a close never asks it, closed with no wait", (ok, SENT, naps, errors))
+run("hyperliquid", request_id="r1")
+before, plain = SENT[:SENT.index("order")].count("clearinghouseState"), SENT.count("clearinghouseState")
+check(plain > before, "an unbind reads the position again after the order", SENT)
+ok = run("hyperliquid", request_id="r1", clearinghouseState=[None] * before + limited(1))   # the first read after it
+check(SENT.count("order") == 1 and SENT.count("clearinghouseState") == plain + 1 and naps[:1] == [10], "429 on the re-read an unbind waits for: read again",
+      (SENT, naps, errors))
 
 for kind in ("clearinghouseState", "l2Book"):
     ok = run("hyperliquid", forever=True, **{kind: limited()})

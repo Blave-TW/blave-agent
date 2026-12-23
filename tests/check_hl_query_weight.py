@@ -358,7 +358,7 @@ ar.read_venue("hyperliquid", ENV1)
 check(modes_asked() == 2, "R the next read asks it again", SENT)
 for _ in range(2):   # the reconciler's and flatten's path: no reader pass around it
     A.get_positions(ENV1)
-check(modes_asked() == 4, "R get_positions on its own asks every time, also right after a read", SENT)
+check(modes_asked() == 2, "R get_positions never asks the mode: a position is read, and closed, in any of them", SENT)
 real_one = getattr(A, "one_read", None)
 for label, stub in (("a lib without it", None), ("one that raises", lambda: 1 / 0), ("one that is something else", lambda: 7)):
     if stub is None:
@@ -369,11 +369,11 @@ for label, stub in (("a lib without it", None), ("one that raises", lambda: 1 / 
 A.one_read = real_one
 
 fresh(local=False)
-MODES[MAIN2] = "unifiedAccount"
+MODES[MAIN2] = "portfolioMargin"
 one, two = ar.read_venue("hyperliquid", ENV1), ar.read_venue("hyperliquid", ENV2, key="hyperliquid__a2")
 check(one["ok"] and not two["ok"] and two["equity"] is None and two["positions"] is None
       and (modes_asked(MAIN), modes_asked(MAIN2)) == (1, 1),
-      "R two accounts, the second in a mode not verified: its own answer, an error and no figures", (one, two))
+      "R two accounts, the second in a mode whose balance we cannot read: its own answer, an error and no figures", (one, two))
 MODES.clear()
 del SENT[:]
 ar.read_venue("hyperliquid", ENV1), ar.read_venue("hyperliquid", ENV2, key="hyperliquid__a2")
@@ -392,6 +392,7 @@ check(ar.read_venue("hyperliquid", ENV1)["ok"], "R …and the next read asks afr
 # the account changes mode right after a read, in the same process: neither order goes out
 MODES[MAIN] = "unifiedAccount"
 for label, send in (("market", lambda: O.place_market_order(ENV1, "BTCUSDT", "long", 0.01)),
+                    ("TWAP", lambda: O.check_entry(ENV1)),
                     ("limit", lambda: O.place_limit_order(ENV1, "BTCUSDT", "long", 0.01, 50000))):
     del SENT[:]
     try:

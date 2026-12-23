@@ -579,10 +579,9 @@ def _post_action(env, action, nonce, expires_after):
     return {"action": action, "nonce": nonce, "signature": sig, "expiresAfter": expires_after}
 
 
-def _exchange(env, body):
-    """POST a signed action. A wallet that went after this process verified it (a pass lasts the process) shows only
-    here: asked again, and the account paused when it is confirmed gone. The reply goes back as it came."""
-    reply = _post("/exchange", body)
+def _wallet_check(env, reply):
+    """/exchange's reply, as it came. A wallet that went after this process verified it (a pass lasts the process) shows
+    only here: asked again, and the account paused when it is confirmed gone."""
     err = reply.get("response") if isinstance(reply, dict) and reply.get("status") == "err" else None
     if isinstance(err, str) and WALLET_NOT_EXIST.search(err):
         try:
@@ -616,7 +615,7 @@ def _noop(env, nonce, coin):
     try:
         _account_gates(env, "cancel", {"intent": "cancel", "action": "noop", "nonce": nonce})
         body = _post_action(env, hl_sign.noop_action(), nonce, hl_now(coin) + NOOP_EXPIRES_MS)
-        reply = _exchange(env, body)
+        reply = _wallet_check(env, _post("/exchange", body))
         err = _outer_err(reply)
     except hl_sign.HlKeyRefused:
         raise
@@ -679,10 +678,10 @@ def _wire(o, cloid):
          "order_type": o["order_type"], "cloid": hl_sign.Cloid.from_str(cloid)}, o["asset"])
 
 
-def _submit(env, symbol, o, cid, reprice=None):
+def _submit(env, symbol, o, cid, reprice=None, restore=False):
     """Send ONE order through the gates and the transport. o = {asset, coin, is_buy, px, sz, reduce_only,
     order_type}. Returns (status dict, cid actually sent): {"filled": {...}} or {"resting": {...}}. Raises
-    HyperliquidOrderError on a refusal, OrderNotConfirmed when the outcome is not known."""
+    HyperliquidOrderError on a refusal, OrderNotConfirmed when the outcome is not known. restore: a netted restore."""
     _locked()
     probe = {"type": "order", "orders": [_wire(o, cloid_of(cid))]}
     intent = _intent(probe)
@@ -713,6 +712,13 @@ def _submit(env, symbol, o, cid, reprice=None):
             guard.audit("hl_resend_halted", reason=why, client_order_id=cid, **fields)
             _sent_drop(cloid_of(cid))  # proven not to land: nothing left to settle
             raise
+        if intent == "entry" and not restore:
+            try:
+                check_entry(env)   # the mode can have changed since the first send
+            except Exception as e:
+                guard.audit("order_error", error=str(e)[:200], reason=why, client_order_id=cid, **fields)
+                _sent_drop(cloid_of(cid))
+                raise
 
     def resend(why):
         nonlocal cid, stale
@@ -827,7 +833,7 @@ def _send_order(env, action, cloid, o, signer, replaces=None):
     if replaces:
         _sent_drop(replaces)
     try:
-        reply = _exchange(env, body)
+        reply = _wallet_check(env, _post("/exchange", body))
         _outer_err(reply)
     except Exception as e:
         raise _Lost(nonce, expires_after, e) from None
@@ -932,15 +938,29 @@ def _close_too_small(e, reduce_only):
     return reduce_only and e.kind is not None and e.kind == getattr(reject_token, "BELOW_MIN_SIZE", None)
 
 
+def check_entry(env):
+    """Raises when no entry can go out now. lib/execute asks before it starts a TWAP / chase / custom execution."""
+    acct._require_mode(env)
+
+
+def _mode_gate(env, reduce_only):
+    """First of all, before anything is signed: an entry only in a mode Blave trades. A close goes out in any mode: no
+    order carries one."""
+    if reduce_only:
+        _locked()
+    else:
+        check_entry(env)
+
+
 def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce_only=False):
     """Confirmed market order (an IOC at the mid ± MARKET_SLIPPAGE). qty is BASE coin; direction is the position's,
     with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry, or a
     close of part of the position) or no leg to close → False. Returns {'avg_price','executed_qty','commission',
     'order_id','builder_fee'} as Hyperliquid reports them; an IOC that matched nothing raises."""
-    guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
+    restore = guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
-    acct._require_mode(env)  # first: an unverified account mode signs nothing
+    _mode_gate(env, reduce_only or restore is True)   # a netted restore is a close, the one that cannot be reduce-only
     asset, coin, szd = _asset(symbol)
     q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
@@ -963,7 +983,7 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     cid = str(client_order_id) if client_order_id else _new_cid()
     sent_at = hl_now(coin)
     try:
-        s, cid = _submit(env, symbol, o, cid, reprice=price)
+        s, cid = _submit(env, symbol, o, cid, reprice=price, restore=restore is True)
     except HyperliquidOrderError as e:
         if _close_too_small(e, reduce_only):
             return False
@@ -989,7 +1009,7 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
     a close of part of the position) or no leg to close → False."""
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
-    acct._require_mode(env)
+    _mode_gate(env, reduce_only)
     asset, coin, szd = _asset(symbol)
     q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
@@ -1127,7 +1147,7 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
     _account_gates(env, "cancel", fields)
     signer = _signer(env)
     body = _post_action(env, action, _next_nonce(signer, coin), hl_now(coin) + EXPIRES_MS)
-    reply = _exchange(env, body)
+    reply = _wallet_check(env, _post("/exchange", body))
     err = _outer_err(reply)
     if err is not None:
         raise HyperliquidOrderError(f"Hyperliquid refused the cancel of {order_id or client_order_id}: {err}")

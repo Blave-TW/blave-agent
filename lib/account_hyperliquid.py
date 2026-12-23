@@ -8,7 +8,10 @@ to derive the API wallet's address from its key and to ask userRole about it.
 - Main-database USDC perps only (dex ""). HIP-3 dexes, vaults, staking, HyperEVM are not read.
 - Account modes (userAbstraction): "disabled" and "default" (no mode ever chosen) are standard, "unifiedAccount" is
   unified. "portfolioMargin", "dexAbstraction" are not mapped (spec §4.3). VERIFIED_MODES (lib/venue_traits'
-  hyperliquid row) is THE gate: a mode not in it refuses the bind and every read. Empty = nothing is read.
+  hyperliquid row) is THE gate: empty = nothing is read or signed; a mode not in it refuses the bind and every entry.
+  Positions are read and closes go out in any mode (Wei 2026-12-23): Hyperliquid's website can move an account that
+  never chose a mode to unified, and Blave's position there has no stop on the exchange. clearinghouseState lists the main
+  dex's positions the same way in every mode (measured on public unified and portfolio-margin accounts).
 - "default" is not documented; measured 2026-12-23 on public accounts (11 mainnet, 16 testnet): margin on the perp side,
   spot apart, as "disabled". If that ever changes, get_equity raises instead of reading a unified account as a standard
   one: only a unified account's spot reply carries UNIFIED_KEY.
@@ -63,8 +66,8 @@ _UNKNOWN = {UNVERIFIED, "unreadable"}
 
 
 class HyperliquidError(Exception):
-    """code: info_failed (network / HTTP), unreadable (a reply we cannot read), unverified (the account mode is not
-    in VERIFIED_MODES) — classify() reads it. rate_limited: Hyperliquid answered 429."""
+    """code: info_failed (network / HTTP), unreadable (a reply we cannot read), unverified (locked here, or an account
+    mode Blave does not take) — classify() reads it. rate_limited: Hyperliquid answered 429."""
 
     def __init__(self, msg, code, rate_limited=False):
         super().__init__(msg)
@@ -120,21 +123,53 @@ def account_mode(env):
     return MODE_WORDS.get(raw, raw)
 
 
+def _require_open():
+    """This machine may read and trade Hyperliquid at all, whatever the account's mode."""
+    if not VERIFIED_MODES:
+        raise HyperliquidError("Hyperliquid is not verified for Blave yet (venue_traits verified_modes empty)", UNVERIFIED)
+
+
+# shown to the user as it is; manager/order_errors.json keeps 200 characters
+_ENTRY_REFUSED = {
+    "zh": ("Hyperliquid 帳戶現在是 {mode} 模式", "Hyperliquid 帳戶不是 Manual 模式",
+           "，Blave 先不開新倉，平倉照常。到 Hyperliquid 把 Account Type 換成 Manual（手動），才會再開新倉。"),
+    "cn": ("Hyperliquid 账户现在是 {mode} 模式", "Hyperliquid 账户不是 Manual 模式",
+           "，Blave 先不开新仓，平仓照常。到 Hyperliquid 把账户类型（Account Type）换成手动（Manual），才会再开新仓。"),
+    "en": ("Your Hyperliquid account is in {mode} mode", "Your Hyperliquid account isn't in Manual mode",
+           ", so Blave opens no new positions. Closes still run. On Hyperliquid, set Account Type to Manual to open positions again."),
+}
+_MODE_NAMES = {"unified": "Unified", "portfolioMargin": "Portfolio Margin"}
+
+
+def _entry_refused(mode):
+    try:
+        from lib.portfolio import _machine_lang
+        words = _ENTRY_REFUSED[_machine_lang()]
+    except Exception:  # noqa: BLE001 — an entry is refused all the same
+        words = _ENTRY_REFUSED["zh"]
+    named, other, rest = words
+    e = HyperliquidError((named.format(mode=_MODE_NAMES[mode]) if mode in _MODE_NAMES else other) + rest, UNVERIFIED)
+    e.no_backoff = True   # lib/portfolio._RejectBackoff: tried again every few minutes, never less often
+    return e
+
+
 def _require_mode(env):
+    """Before an ENTRY: the account is in a mode Blave trades. A close never asks."""
+    _require_open()
     mode = account_mode(env)
     if mode not in VERIFIED_MODES:
-        raise HyperliquidError(f"Hyperliquid account mode {str(mode)[:30]!r} is not verified for Blave yet", UNVERIFIED)
+        raise _entry_refused(mode)
     return mode
 
 
-_round = None   # {main address: its verified mode} inside one_read(); None outside
+_round = None   # {main address: its mode} inside one_read(); None outside
 
 
 @contextlib.contextmanager
 def one_read():
-    """One pass of the account reader (runtime/account_reader.read_venue): equity, positions and holdings ask the
-    account mode once between them (20 of the 1,200 weight a minute an IP gets). Only a verified answer is kept, and
-    only until the block ends; _require_mode itself, which every order runs, always asks."""
+    """One pass of the account reader (runtime/account_reader.read_venue): equity and holdings ask the account mode
+    once between them (20 of the 1,200 weight a minute an IP gets). Only a mode we know is kept, and only until the
+    block ends; _require_mode itself, which every entry runs, always asks."""
     global _round
     _round = {}
     try:
@@ -144,11 +179,15 @@ def one_read():
 
 
 def _read_mode(env):
-    """_require_mode for the reads below."""
+    """The mode the money below is read by: standard or unified, open for entries or not. Another mode's balance is not
+    known where to read, so it raises."""
+    _require_open()
     main = _address(env)
     if _round is not None and main in _round:
         return _round[main]
-    mode = _require_mode(env)
+    mode = account_mode(env)
+    if mode not in MODE_WORDS.values():
+        raise HyperliquidError(f"Hyperliquid account mode {str(mode)[:30]!r}: its balance is not one we can read", UNVERIFIED)
     if _round is not None:
         _round[main] = mode
     return mode
@@ -185,7 +224,7 @@ def _unified_usdc(rows, st):
 def get_equity(env: dict) -> dict:
     """{'equity', 'currency': 'USDC', 'accounts'}. standard: the main perp dex's accountValue, accounts {'perp', 'spot'}
     (spot = the spot wallet's USDC only; other spot coins are in get_holdings). unified: the one USDC balance, accounts
-    {'unified'}."""
+    {'unified'}. Shown to the user only: no order is sized from it."""
     if _read_mode(env) == "unified":
         equity = _unified_usdc(*_spot_state(env))
         return {"equity": equity, "currency": "USDC", "accounts": {"unified": equity}}
@@ -207,7 +246,8 @@ def canonical_symbol(coin):
 
 
 def get_positions(env: dict) -> list:
-    _read_mode(env)
+    """In any account mode: a position that can be read can be closed."""
+    _require_open()
     out = []
     for row in _state(env)["assetPositions"]:
         p = row.get("position") if isinstance(row, dict) else None

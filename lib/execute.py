@@ -238,6 +238,7 @@ def run_twap(
         except Exception as e:
             record["error"] = str(e)
             consec_err += 1
+            refused = getattr(e, "no_backoff", None) is True   # the user puts it right at the venue: no slice will go
             logging.error(f"TWAP slice {i+1}/{n_slices} error: {e}")
             _notify(f"TWAP {i+1}/{n_slices} ERROR: {e}")
         else:
@@ -253,6 +254,9 @@ def run_twap(
         # 3 consecutive failed slices = the venue is rejecting this order shape
         # (halt, minimum, dead key) — the remaining slices would fail the same
         # way and each one costs a Telegram; stop and let reconcile re-diff.
+        if consec_err and refused:
+            aborted = True   # told by the line above and the summary
+            break
         if consec_err >= 3:
             aborted = True
             abort_msg = f"TWAP aborted: {consec_err} consecutive slice failures"
@@ -874,6 +878,17 @@ def _fallback_market(symbol, reason, signed_diff, asset_spec, reduce_only, excha
                             contributors=contributors)
 
 
+def _check_entry():
+    """Raises what the bound venue's order lib refuses every entry with now (check_entry; a lib without one = no such
+    refusal). The market path does not need it: its one order is refused by itself."""
+    from lib.venue_wiring import detect_venue, read_env
+    env = read_env()
+    vid = detect_venue(env)
+    fn = getattr(importlib.import_module(f"lib.order_{venue_of(vid)}"), "check_entry", None) if vid else None
+    if fn:
+        fn(env)
+
+
 def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                    exchange=None, contributors=None):
     """Reconciler place_order entry point for auto-wired venues.
@@ -972,6 +987,10 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     if stype == "market":
         return auto_place_order(symbol, signed_diff, asset_spec, reduce_only, exchange,
                                 contributors=contributors)
+
+    # as above, for a refusal the account itself is the reason of: before a thread, or a notice of a style, per round
+    if not reduce_only:
+        _check_entry()
 
     if stype == "twap":
         try:

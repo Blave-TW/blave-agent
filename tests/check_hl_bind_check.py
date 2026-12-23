@@ -253,14 +253,20 @@ for raw in ("disabled", "default"):
     except A.HyperliquidError as e:
         got = e.code
     check(got == "unreadable", f"B {raw} but the spot reply is a unified account's → an error, never the perp side's 0", got)
-for raw in ("unifiedAccount", "portfolioMargin"):
-    f = fake(userAbstraction=raw, clearinghouseState=STATE, spotClearinghouseState=SPOT)
+for raw, equity in (("unifiedAccount", UNI["balances"][0]["total"]), ("portfolioMargin", A.UNVERIFIED), ("dexAbstraction", A.UNVERIFIED)):
+    f = fake(userAbstraction=raw, clearinghouseState=STATE, spotClearinghouseState=UNI)
     try:
-        A.get_equity(pair())
-        got = None
+        got = A.get_equity(pair())["equity"]
     except A.HyperliquidError as e:
         got = e.code
-    check(got == A.UNVERIFIED, f"B a read in an unverified mode ({raw}) refuses", got)
+    check(got == (equity if equity == A.UNVERIFIED else float(equity)) and A.get_positions(pair()) == pos,
+          f"B {raw}, no entries taken: equity {equity}, the positions read as in standard", got)
+    try:
+        A._require_mode(pair())
+        got = None
+    except A.HyperliquidError as e:
+        got = (e.code, getattr(e, "no_backoff", None))
+    check(got == (A.UNVERIFIED, True), f"B …{raw}: an entry is refused", got)
 A.VERIFIED_MODES = frozenset({"standard", "unified"})
 # shapes read off public unified accounts (mainnet, 2026-12-23); the perp side's accountValue is not the equity there
 UNI_USDC = {"coin": "USDC", "token": 0, "hold": "43837.217297", "total": "106787.474965", "entryNtl": "0.0"}

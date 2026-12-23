@@ -1149,33 +1149,36 @@ for word in ("HYPERLIQUID_SECRET_KEY", "_resolve", "_vault_secret", "hyperliquid
     check(word not in src, f"the order lib never reads a key ({word})")
 
 
-def exchange_users(text):
-    """(functions whose code names "/exchange", functions that touch _exchange), by top-level definition; "" = module level."""
+def posters(text):
+    """(functions whose code names "/exchange", the ones among them where it is not `_wallet_check(env, _post("/exchange",
+    …))`), by top-level definition; "" = module level."""
     import ast
-    named, used = set(), set()
+    named, bare = set(), set()
     for top in ast.parse(text).body:
         docs = {id(n.body[0].value) for n in ast.walk(top) if isinstance(n, (ast.FunctionDef, ast.ClassDef))
                 and isinstance(n.body[0], ast.Expr)} | ({id(top.value)} if isinstance(top, ast.Expr) else set())
+        checked = {id(c.args[1].args[0]) for c in ast.walk(top) if isinstance(c, ast.Call) and len(c.args) == 2
+                   and getattr(c.func, "id", "") == "_wallet_check" and isinstance(c.args[1], ast.Call)
+                   and getattr(c.args[1].func, "id", "") == "_post" and c.args[1].args}
         for n in ast.walk(top):
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and "/exchange" in n.value and id(n) not in docs:
                 named.add(getattr(top, "name", ""))
-            if (isinstance(n, ast.Name) and n.id == "_exchange") or (isinstance(n, ast.Constant) and n.value == "_exchange"):
-                used.add(getattr(top, "name", ""))
-    return named, used
+                if id(n) not in checked:
+                    bare.add(getattr(top, "name", ""))
+    return named, bare
 
 
 SENDERS = {"_noop", "_send_order", "cancel_order"}
-named, used = exchange_users(src)
-check(named == {"_exchange"}, "/exchange is posted only from _exchange", named)
-check(used == SENDERS, "_exchange is called only from _noop, _send_order, cancel_order", used)
-check(exchange_users(src + '\ndef sneak(b):\n    return _post("/exchange", b)\n')[0] == {"_exchange", "sneak"}
-      and exchange_users(src + '\ndef sneak(e, b):\n    return _exchange(e, b)\n')[1] == SENDERS | {"sneak"}
-      and exchange_users(src + '\nsend = _exchange\n')[1] == SENDERS | {""},
-      "…a second poster, a fourth caller and an alias are each seen")
+named, bare = posters(src)
+check(named == SENDERS and src.count('_post("/exchange"') == 3, "/exchange is posted only from _noop, _send_order, cancel_order, once each", named)
+check(not bare, "every reply of /exchange goes through _wallet_check", bare)
+check(posters(src + '\ndef sneak(b):\n    return _post("/exchange", b)\n') == (SENDERS | {"sneak"}, {"sneak"})
+      and posters(src + '\nPATH = "/exchange"\n')[0] == SENDERS | {""}, "…a fourth poster, an unchecked reply and the path under a name are each seen")
+REACH = re.compile(r"order_hyperliquid(\.| import .*)(_post|_wallet_check|_send_order)\b")
+check(REACH.search("lib.order_hyperliquid._post(") and REACH.search("from lib.order_hyperliquid import BASE, _post"), "…the pattern below sees both ways in")
 others = [f"{d}/{f}" for d in ("lib", "manager", "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d)))
-          if f.endswith(".py") and f != "order_hyperliquid.py"
-          and re.search(r"order_hyperliquid(\.| import .*)_exchange\b", open(os.path.join(ROOT, d, f), encoding="utf-8").read())]
-check(not others, "no other module reaches _exchange", others)
+          if f.endswith(".py") and f != "order_hyperliquid.py" and REACH.search(open(os.path.join(ROOT, d, f), encoding="utf-8").read())]
+check(not others, "no other module reaches the send to /exchange", others)
 check("time.time()" not in re.sub(r"_new_cid\(\):.*?\n\n", "", src, flags=re.S),
       "no wall clock outside the client id stamp")
 

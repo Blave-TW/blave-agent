@@ -30,6 +30,7 @@ class Venue:
         self.oid, self.tid, self.skew_ms = 100, 1, 0
         self.exchange, self.info_calls, self.signed = [], [], []
         self.signer, self.main = AGENT, MAIN
+        self.mode = "disabled"     # userAbstraction: the account's mode, "unifiedAccount" after the user changes it
         self.script = []           # per order action: None | "drop" (never arrived) | "lose" (landed, no answer) | "expire_lost"
         self.noops = []            # per noop: None | "drop"
         self.limited = None        # callable(action) → True: refused by the address limit
@@ -158,7 +159,10 @@ class Venue:
         if t == "metaAndAssetCtxs":
             return [{}, [{"markPx": str(mid[c])} for c in self.coins]]
         if t == "userAbstraction":
-            return "disabled"
+            return self.mode
+        if t == "spotClearinghouseState":
+            return {"balances": [{"coin": "USDC", "token": 0, "total": "300", "hold": "0"}],
+                    **({} if self.mode in ("disabled", "default") else {"tokenToAvailableAfterMaintenance": [[0, "300"]]})}
         if t == "clearinghouseState":
             return {"marginSummary": {"accountValue": "300"}, "assetPositions": [
                 {"position": {"coin": c, "szi": f"{s:.10g}", "entryPx": str(mid[c]), "positionValue": str(abs(s) * mid[c]),
