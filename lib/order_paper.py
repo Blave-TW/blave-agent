@@ -1202,6 +1202,8 @@ def get_order(env, symbol, order_id):
 
 def cancel_order(env, symbol, order_id=None, client_order_id=None):
     """Idempotent-safe: open→canceled; filled/canceled/unknown→already_gone."""
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("cancel", {"symbol": symbol})
     with _txn(env) as led:
         _settle(env, led)
         o = _find_order(led, order_id=order_id, client_order_id=client_order_id)
@@ -1263,6 +1265,8 @@ def get_open_algo_orders(env, symbol=None):
 
 def cancel_protective_orders(env, symbol):
     sym = str(symbol).upper()
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("cancel", {"symbol": sym})
     with _txn(env) as led:
         return {"removed": led["protective"].pop(sym, None) is not None}
 

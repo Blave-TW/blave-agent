@@ -11045,15 +11045,19 @@ def _strategy_inputs(sdir):
     return sorted(out)
 
 
-def _signal_orders_itself(name):
-    """A strategy file that sends orders or runs programs by itself (strategy_transfer.ORDERS_RE). lib/guard
-    refuses every lib order in a preview run, but not a request the file builds: never run before the user
-    saves an amount. A mention in a comment counts too, and only costs the early signal. Unreadable = True."""
+def _signal_not_run(name):
+    """Why `name` is never run before the user saves an amount, "" when it may be. lib/guard refuses every lib
+    order in a preview run, but not a request the file builds: strategy.py must be nothing but imports,
+    constants, functions and run(...) (strategy_transfer.preview_refusal), and no .py in its folder may
+    mention sending an order or running a program (ORDERS_RE; a comment counts, and only costs the early
+    signal). Unreadable = not run."""
+    sdir = os.path.join(WORKSPACE, "strategies", name)
     try:
-        return any(strategy_transfer.ORDERS_RE.search(atomic_file.read_bytes(p).decode("utf-8", "replace"))
-                   for f, p in _strategy_inputs(os.path.join(WORKSPACE, "strategies", name)) if f.endswith(".py"))
+        why = strategy_transfer.preview_refusal(atomic_file.read_bytes(os.path.join(sdir, "strategy.py")), (sdir, WORKSPACE))
+        return why or next((f"{f} mentions an order" for f, p in _strategy_inputs(sdir) if f.endswith(".py")
+                            and strategy_transfer.ORDERS_RE.search(atomic_file.read_bytes(p).decode("utf-8", "replace"))), "")
     except OSError:
-        return True
+        return "unreadable"
 
 
 def _signal_basis(name):
@@ -11194,6 +11198,9 @@ def _run_signal_preview(name):
     script = os.path.join("strategies", name, "strategy.py")
     for last in (False, True):
         basis, started = _signal_basis(name), int(time.time())
+        why = _signal_not_run(name)   # again: the file may have changed while this one waited its turn
+        if why:
+            raise RuntimeError(f"NO_PREVIEW: {why}")
         env = _strategy_subprocess_env("live", **{SIGNAL_PREVIEW_ENV: basis, "PYTHONPATH": WORKSPACE})
         rc, out, err, _s, _peak = _run_measured(name, [_workspace_python(), script], env,
                                                 SIGNAL_PREVIEW_TIMEOUT_S, low=True)
@@ -11201,7 +11208,11 @@ def _run_signal_preview(name):
             raise RuntimeError(f"TIMEOUT: not computed within {SIGNAL_PREVIEW_TIMEOUT_S}s")
         sig = _signal_file(name).get("signal") or {}
         if sig.get("basis") == basis and (sig.get("at") or 0) >= started:
-            return   # what the file does after run() (an order lib/guard refused) does not undo its signal
+            if _signal_basis(name) == basis:
+                return
+            if last:   # its files changed during the run, or it rewrites them itself: the save would not take it
+                raise RuntimeError("NO_PREVIEW: its files changed during the run")
+            continue
         last_words = (err.strip() or out.strip())[-4000:]   # the exception's name may be far from the end
         if rc != 0 and "FeedNotPublished" not in last_words:
             code = "NO_PREVIEW" if "UsStockNotHere" in last_words else _classify_rerun(last_words)
@@ -11252,7 +11263,7 @@ def _cmd_signal_preview(args):
     already in flight; how it goes is `signal_preview.items` in the portfolio report. `ready`: nothing
     to compute — a deployed strategy's live signal, or a preview the save would take now. Codes:
     UPDATE_WORKSPACE (this lib would run it as a real tick), NOT_RUNNABLE (a Type B's run IS trading, and a
-    Type A/C file that sends orders itself would too, _signal_orders_itself),
+    Type A/C file that does more than compute could too, _signal_not_run),
     NO_PREVIEW (forex prices: backtest only)."""
     import portfolio_reporter as pr  # same runtime dir
     names = _signal_preview_args(args)
@@ -11272,7 +11283,7 @@ def _cmd_signal_preview(args):
             started.append(name)
         elif name in deployed and os.path.isfile(os.path.join(WORKSPACE, "strategies", name, "state.json")):
             ready.append(name)
-        elif _signal_orders_itself(name):
+        elif _signal_not_run(name):
             skipped[name] = "NOT_RUNNABLE"
         elif _signal_state(name) is not None:
             _signal_mark(name, "ok")

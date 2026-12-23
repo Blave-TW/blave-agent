@@ -60,6 +60,14 @@ ORDERS_RE = re.compile(
     r"lib\.(order_|execute)|from\s+lib\s+import\s+[^\n]*\b(order_|execute)|(place|create|submit|send|new|cancel|amend)_?order"
     r"|ccxt|shioaji|requests\.(post|put|delete|request)|\.(post|put|delete)\(|method\s*=\s*[\"'](POST|PUT|DELETE)"
     r"|subprocess|os\.system|importlib|__import__|\b(exec|eval)\(", re.I)
+# What a strategy file may import and still be run before any amount is saved (`preview_refusal`): the lib
+# modules a strategy computes with (= lib/venue_wiring._LIB_OK) and packages that place no order. An exchange
+# SDK, an HTTP client or a module of the machine's own is none of these.
+_PREVIEW_LIB = frozenset({"data", "runner", "strategy", "exits", "costs", "param_scan", "validation",
+                          "notify", "walk_forward", "analysis"})
+_PREVIEW_PKGS = frozenset({"__future__", "sys", "pathlib", "math", "statistics", "datetime", "time", "zoneinfo",
+                           "calendar", "json", "re", "typing", "collections", "itertools", "functools",
+                           "dataclasses", "warnings", "numpy", "pandas", "scipy", "sklearn", "statsmodels"})
 _CJK_RE = re.compile("[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 _TYPE_RE = re.compile(r"^#\s*Type:\s*([ABC])\b", re.M | re.ASCII)   # = strategy_reporter._TYPE_RE
 
@@ -263,6 +271,77 @@ def strategy_type(text):
     if m:
         return m.group(1)
     return "A" if re.search(r"^def\s+compute_signals\s*\(", text, re.M) else "B"
+
+
+def preview_refusal(src, folders=()):
+    """Why `src` (a strategy.py, bytes or str) is not run before the user saves an amount; "" = it may be.
+    Its top level may only import (_PREVIEW_LIB, _PREVIEW_PKGS; anywhere in the file), set plain names to
+    values that call nothing, define functions, and end in lib.runner's run(...), under `if __name__ ==
+    "__main__":` or not. Anything else — a class, a loop, a call — is refused rather than judged: the
+    scheduler computes it later. `folders`: where a file could stand in for an imported package."""
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return "unreadable"
+    run_from_lib, roots = False, set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                root, _, rest = a.name.partition(".")
+                if root not in _PREVIEW_PKGS and not (root == "lib" and rest in _PREVIEW_LIB):
+                    return f"imports {a.name}"
+                roots.add(root)
+            if any((a.asname or a.name) == "run" for a in n.names):
+                return "another run"
+        elif isinstance(n, ast.ImportFrom):
+            root, _, rest = (n.module or "").partition(".")
+            if n.level or not (root in _PREVIEW_PKGS or root == "lib" and (
+                    rest in _PREVIEW_LIB if rest else all(a.name in _PREVIEW_LIB for a in n.names))):
+                return f"imports {'.' * n.level}{n.module or ''}"
+            roots.add(root)
+            for a in n.names:
+                if (a.asname or a.name) == "run":
+                    if (n.module, a.name) != ("lib.runner", "run"):
+                        return "another run"
+                    run_from_lib = True
+        elif (getattr(n, "name", None) == "run" and not isinstance(n, ast.alias)) or (isinstance(n, ast.Name) and n.id == "run"
+                                                   and not isinstance(n.ctx, ast.Load)):
+            return "another run"
+    if any(os.path.exists(os.path.join(d, r + ext)) for d in folders for r in roots for ext in ("", ".py")
+           if r != "lib" or d == folders[0]):
+        return "a file named like a package it imports"
+
+    def calls(*nodes):
+        return any(isinstance(c, ast.Call) for v in nodes if v is not None for c in ast.walk(v))
+
+    body = list(tree.body)
+    last = body[-1] if body else None
+    if isinstance(last, ast.If) and not last.orelse and ast.dump(last.test) == _MAIN_TEST:
+        body[-1:] = last.body
+    end = body.pop() if body else None
+    for n in body:
+        if isinstance(n, (ast.Import, ast.ImportFrom, ast.Pass)) or (
+                isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)):
+            continue
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            names = [x for t in targets for x in (t.elts if isinstance(t, ast.Tuple) else [t])]
+            if all(isinstance(x, ast.Name) for x in names) and not calls(n.value, getattr(n, "annotation", None)):
+                continue
+        elif isinstance(n, ast.FunctionDef) and not n.decorator_list and not calls(n.args, n.returns):
+            continue
+        return f"line {n.lineno} runs at the top level"
+    call = end.value if isinstance(end, ast.Expr) and isinstance(end.value, ast.Call) else None
+    if not run_from_lib or call is None or not (isinstance(call.func, ast.Name) and call.func.id == "run"):
+        return "does not end in run(...)"
+    for a in call.args + [k.value for k in call.keywords]:
+        if calls(a) and not (isinstance(a, ast.Call) and not a.args and not a.keywords
+                             and isinstance(a.func, ast.Name) and a.func.id in ("locals", "globals", "make_sender")):
+            return "run(...) is given another call"
+    return ""
+
+
+_MAIN_TEST = ast.dump(ast.parse("__name__ == '__main__'", mode="eval").body)
 
 
 def order_scan(files):

@@ -13,6 +13,15 @@ def _one_account_path(path, account=None):
 
 
 p = getattr(guard, "p", None) or _one_account_path
+
+
+def _keep_in_preview(what):
+    """Every write of the bot's own records starts here: a signal_preview run (lib/guard.refuse_in_preview)
+    changes none of them, whoever calls."""
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview(what)
+
+
 def _one_account_venue_of():
     if os.environ.get("BLAVE_ACCOUNT"):
         raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
@@ -63,6 +72,7 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
 
 
 def _append_reconciler_log(order, strict=False):
+    _keep_in_preview('a fill record')
     guard.mark_money_process()  # writes the ledger: Stop in the chat never kills this process (lib/guard)
     # Best-effort in account-read mode: a full disk (measured on the fleet)
     # must not abort the reconcile loop mid-round — the order already
@@ -581,6 +591,7 @@ def _order_errors_for_update(path):
     """The rows to append to; None = there but unreadable, write nothing (the platform diffs
     this file for its P1 notice). Not JSON / not a list: set aside as <path>.corrupt, start
     over — skipping would silence every later failure."""
+    _keep_in_preview('an order notice')
     try:
         rows = load_json(path)
     except FileNotFoundError:
@@ -1600,6 +1611,7 @@ def _read_reset_todo():
 
 
 def _write_reset_todo(todo):
+    _keep_in_preview('a book reset')
     if not todo:
         try:
             _read_retry(os.remove, _RESET_TODO_PATH)
@@ -1687,7 +1699,7 @@ def _settle_reset_todo(venue):
     seed's venue_reset is a reset that never committed: dropped, nothing cleaned; the seed
     unreadable keeps it."""
     venue = _book_key(venue)
-    if not os.path.exists(_RESET_TODO_PATH):
+    if not os.path.exists(_RESET_TODO_PATH) or getattr(guard, "previewing", lambda: False)():
         return
     try:
         at = _read_reset_todo().get(venue)
@@ -1780,6 +1792,7 @@ def book_ready(config=None):
 
 
 def _save_ledger_seed(seed):
+    _keep_in_preview('the book')
     guard.mark_money_process()  # writes the ledger: Stop in the chat never kills this process (lib/guard)
     # tmp+replace (same convention as lib/guard.py, manager/reconciler.py's
     # last-order marker): flatten() writes this file while the reconciler's
@@ -2756,6 +2769,7 @@ def _load_account_short():
 
 
 def _save_account_short(pending):
+    _keep_in_preview('the book')
     try:
         os.makedirs(os.path.dirname(_ACCOUNT_SHORT_PATH), exist_ok=True)
         tmp = _ACCOUNT_SHORT_PATH + '.tmp'
@@ -3123,6 +3137,7 @@ def _load_signal_gate():
 
 
 def _save_signal_gate(gate):
+    _keep_in_preview('a signal wait')
     try:
         os.makedirs(os.path.dirname(_SIGNAL_GATE_PATH), exist_ok=True)
         tmp = _SIGNAL_GATE_PATH + '.tmp'
@@ -3171,6 +3186,7 @@ def _load_dict(path):
 
 
 def _write_dict(path, d):
+    _keep_in_preview('a signal wait')
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + '.tmp'
@@ -3236,6 +3252,7 @@ def _wait_book(members, fell):
 
 
 def _wait_write(keep):
+    _keep_in_preview('a signal wait')
     os.makedirs(os.path.dirname(_GATE_BOOKS_PATH), exist_ok=True)
     tmp = _GATE_BOOKS_PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
@@ -4223,6 +4240,7 @@ def _stale_held_names():
 
 
 def _stale_share_save(book):
+    _keep_in_preview('a hold')
     global _stale_share_unsaved, _stale_share_last
     try:
         os.makedirs(os.path.dirname(_STALE_SHARE_PATH), exist_ok=True)
@@ -4362,6 +4380,7 @@ def _first_signal_book():
 
 
 def _first_signal_save(book):
+    _keep_in_preview('a signal wait')
     global _first_signal_unsaved
     try:
         os.makedirs(os.path.dirname(_FIRST_SIGNAL_WAIT_PATH), exist_ok=True)
@@ -5467,6 +5486,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     persistent failure (bad key, insufficient margin) into a poll-interval
     retry storm — failures instead wait for the next state change / heartbeat.
     """
+    _keep_in_preview('a reconcile')
     config  = load_portfolio_config()
     msgs    = config.get('messages', {})
 

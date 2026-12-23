@@ -1329,7 +1329,8 @@ def sign_stock_agreement(env, *, user_consented):
     manager/ or runtime/ calls this)."""
     if user_consented is not True:
         raise PermissionError("sign_stock_agreement needs user_consented=True — ask the user first")
-    guard.refuse_in_preview("agreement")
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("agreement")
     got = _send("POST", "/fapi/v1/stock/contract", env, plain_text=True)
     if got != "SUCCESS":
         raise BinanceError("N/A", f"unexpected reply {str(got)[:120]!r}", "/fapi/v1/stock/contract")

@@ -9,8 +9,10 @@
   S  the save: writes state.json only for a strategy that has none, never over one (also one landing
      between the check and the write), not while the scheduler is held; a refused save leaves nothing;
      wait_account takes it as the baseline in place of NO_SIGNAL_YET.
+  W  which strategy files are run at all (strategy_transfer.preview_refusal): only imports, constants,
+     functions and a last run(...); what the shipped templates and examples need beyond that is pinned.
   R  the command for real (a subprocess): ack, dedupe, skips, error codes, the report rows, live state
-     and scheduler files untouched; an older lib is never run.
+     and scheduler files untouched; an older lib is never run; a file changed while it waited or ran.
 
 No network, no order. Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_signal_preview.py
 """
@@ -270,6 +272,59 @@ path("tw_60m", "backtest_state.json").write_text(json.dumps(
         path("tw_60m", "strategy.py").read_bytes()), signal=dict(good["signal"], basis=cl._signal_basis("tw_60m")))))
 check(cl._signal_state("tw_60m", epoch) is None, "C a Taiwan intraday bar: cannot be told newest, the scheduler computes it")
 
+# ── W ──────────────────────────────────────────────────────────────────────────────────────
+from strategy_transfer import ORDERS_RE, preview_refusal  # noqa: E402
+
+HEAD = "import numpy as np\nfrom lib.data import fetch_kline\nfrom lib.notify import make_sender\nSYMBOL = 'BTCUSDT'\nN: int = 20\n"
+DEFS = "def fetch_data(h, n=N):\n    return fetch_kline(SYMBOL)\ndef compute_signals(d):\n    return d\n"
+MAIN = "if __name__ == '__main__':\n    from lib.runner import run\n    run(locals(), fetch_data, compute_signals, make_sender())\n"
+check(preview_refusal(HEAD + DEFS + MAIN) == "", "W imports, constants, functions, run(...)", preview_refusal(HEAD + DEFS + MAIN))
+check(preview_refusal(HEAD + DEFS + "from lib.runner import run\nrun(globals(), fetch_data, compute_signals)\n") == "", "W run(...) without the main block")
+IN = lambda line: HEAD + DEFS.replace("    return d\n", f"    {line}\n    return d\n") + MAIN  # noqa: E731
+for why, src in {
+    # what the order scan does not see (recheck P2-2)
+    "urlopen with a body": IN("from urllib.request import Request, urlopen; urlopen(Request('http://x', data=b'1'))"),
+    "http.client": IN("import http.client"), "httpx": IN("import httpx"), "a session": IN("import requests"),
+    "an exchange SDK": IN("from hyperliquid.exchange import Exchange"), "os.popen": IN("import os"),
+    "websocket": IN("import websocket"), "manager": IN("from manager import flatten"),
+    "lib.portfolio": IN("from lib import portfolio"), "lib.portfolio 2": IN("import lib.portfolio as x"),
+    "lib.unconfirmed": IN("from lib.unconfirmed import resolve"), "lib.guard": IN("from lib import data, guard"),
+    "bare lib": IN("import lib"), "a file in lib/": IN("from lib.my_orders import go"), "a file beside it": IN("import helper"),
+    "relative": IN("from . import helper"),
+    # the top level does something
+    "a call": HEAD + "print('x')\n" + DEFS + MAIN, "a constant that calls": HEAD + "X = max(1, 2)\n" + DEFS + MAIN,
+    "a loop": HEAD + "for i in (1,):\n    pass\n" + DEFS + MAIN, "try": HEAD + "try:\n    X = 1\nexcept ValueError:\n    pass\n" + DEFS + MAIN,
+    "a class": HEAD + "class A:\n    x = open('f')\n" + DEFS + MAIN, "a decorator": HEAD + DEFS.replace("def fetch", "@go\ndef fetch") + MAIN,
+    "a default that calls": HEAD + DEFS.replace("n=N", "n=open('f')") + MAIN,
+    "an attribute set": HEAD + "np.x = 1\n" + DEFS + MAIN, "del": HEAD + "del SYMBOL\n" + DEFS + MAIN,
+    "after run": HEAD + DEFS + MAIN + "    print(1)\n", "after main": HEAD + DEFS + MAIN + "print(1)\n",
+    "before run": HEAD + DEFS + MAIN.replace("    run(", "    print(1)\n    run("),
+    "main with else": HEAD + DEFS + MAIN + "else:\n    print(1)\n", "another test": HEAD + DEFS + MAIN.replace("'__main__'", "'x'"),
+    "run given a call": HEAD + DEFS + MAIN.replace("make_sender()", "open('f')"),
+    "run given a call inside": HEAD + DEFS + MAIN.replace("make_sender()", "[make_sender(), open('f')]"),
+    # not lib.runner's run
+    "its own run": HEAD + DEFS + "def run(*a):\n    pass\n" + MAIN, "run set": HEAD + "run = SYMBOL\n" + DEFS + MAIN,
+    "run elsewhere": HEAD + DEFS + MAIN.replace("lib.runner", "lib.strategy"), "another as run": HEAD + DEFS + MAIN.replace("import run", "import mcpt as run"),
+    "no run": HEAD + DEFS, "empty": "", "not python": "def (", "null": "x = 1\0",
+}.items():
+    check(preview_refusal(src) != "", f"W not run: {why}")
+shadow = Path(BASE) / "shadow"
+shadow.mkdir()
+check(preview_refusal(HEAD + DEFS + MAIN, (str(shadow), str(WS))) == "", "W the workspace's own lib/ is no stand-in")
+for f in ("numpy.py", "lib"):
+    (shadow / f).mkdir()
+    check(preview_refusal(HEAD + DEFS + MAIN, (str(shadow), str(WS))) != "", f"W a {f} beside the strategy stands in for the package")
+    (shadow / f).rmdir()
+# Every shipped file starts with a sys.path line, so none is run under the strict rule. Pinned so that
+# whoever changes the rule or the templates sees what the pages do for a new strategy.
+shipped = sorted(Path(ROOT).glob("strategies/TEMPLATE_*.py")) + sorted(Path(ROOT).glob("examples/*/strategy.py"))
+SYS_PATH = "sys.path.insert(0, str(Path(__file__).parent.parent.parent))\n"
+strict = [str(f) for f in shipped if not preview_refusal(f.read_text(encoding="utf-8"))]
+but = [f for f in shipped if not preview_refusal(f.read_text(encoding="utf-8").replace(SYS_PATH, ""))]
+check(len(shipped) == 10 and strict == [] and len(but) == 8, "W shipped files: 0 of 10 run, 8 of 10 but for their sys.path line",
+      (len(shipped), strict, [str(f) for f in but]))
+check(not any(ORDERS_RE.search(f.read_text(encoding="utf-8")) for f in shipped), "W …none is caught by the order scan")
+
 # ── S / R: real clock, real subprocess, daily bars ──────────────────────────────────────────
 for sub in ("strategies", "state"):
     shutil.rmtree(WS / sub)
@@ -322,7 +377,7 @@ strat("typeb")
 strat("direct")    # a Type A file that posts an order itself: lib/guard never sees it
 path("direct", "strategy.py").write_text(path("direct", "strategy.py").read_text()
                                          + "    open('DIRECT_RAN', 'w').close()\n    import requests; requests.post('http://127.0.0.1:9')\n")
-strat("vialib")    # …and one through a helper this check does not read: lib/guard refuses it
+strat("vialib")    # …and one through a helper of the machine's own in lib/: its import is enough
 (WS / "lib" / "my_orders.py").write_text(
     "from lib import order_paper, notify\ndef go():\n    open('VIALIB_RAN', 'w').close()\n    notify.make_sender()('sent')\n"
     "    order_paper.place_market_order({}, 'BTCUSDT', 'long', 1)\n    open('VIALIB_ORDERED', 'w').close()\n")
@@ -334,15 +389,13 @@ path("live1").write_text('{"position": 1.0, "symbol": "BTCUSDT"}')
 (WS / "manager" / "portfolio_config.json").write_text(json.dumps({"amounts": {"live1": 0}, "exchanges": {}}))
 live_before = (path("live1").read_bytes(), os.stat(path("live1")).st_mtime_ns)
 ack = cl._cmd_signal_preview({"names": ["ok1", "late", "boom", "nodata", "typeb", "fx", "live1", "direct", "vialib"]})
-check(ack == {"started": ["ok1", "late", "boom", "nodata", "vialib"], "ready": ["live1"],
-              "skipped": {"typeb": "NOT_RUNNABLE", "fx": "NO_PREVIEW", "direct": "NOT_RUNNABLE"}}, "R ack: started / ready / skipped", ack)
+check(ack == {"started": ["ok1", "late", "boom", "nodata"], "ready": ["live1"],
+              "skipped": {"typeb": "NOT_RUNNABLE", "fx": "NO_PREVIEW", "direct": "NOT_RUNNABLE", "vialib": "NOT_RUNNABLE"}},
+      "R ack: started / ready / skipped", ack)
 again = cl._cmd_signal_preview({"names": ["late"]})
 check(again["started"] == ["late"], "R asked again while in flight: one run", again)
 got = settle()
-check(got.pop("vialib") == ("ok", None) and (WS / "VIALIB_RAN").exists() and not (WS / "VIALIB_ORDERED").exists()
-      and not list(WS.glob("manager/paper*")) and not list(WS.glob("state/paper*")),
-      "R an order placed after run() is refused; the signal computed before it stands")
-check(not (WS / "DIRECT_RAN").exists(), "R a file that sends its own request is not run")
+check(not (WS / "DIRECT_RAN").exists() and not (WS / "VIALIB_RAN").exists(), "R a file that sends its own order is not run")
 check(got == {"ok1": ("ok", None), "late": ("failed", "BAR_NOT_READY"), "boom": ("failed", "EXIT"), "nodata": ("failed", "DATA")},
       "R each strategy's own outcome", got)
 check(any(p.get("ok1") == "ok" and p.get("late") in ("queued", "running", "failed") for p in PUSHES), "R a report after each one, not at the end")
@@ -372,6 +425,33 @@ pr.SIGNAL_PREVIEW.clear()
 old = cl._cmd_signal_preview({"names": ["ok1"]})
 check(old["skipped"] == {"ok1": "UPDATE_WORKSPACE"} and not pr.SIGNAL_PREVIEW, "R an older lib is never run (it would write state.json)", old)
 (WS / "lib" / "runner.py").write_bytes(lib_runner)
+lib_guard = (WS / "lib" / "guard.py").read_bytes()
+(WS / "lib" / "guard.py").write_bytes(lib_guard.replace(b"def refuse_in_preview(", b"def _x("))
+old = cl._cmd_signal_preview({"names": ["ok1"]})
+check(old["skipped"] == {"ok1": "UPDATE_WORKSPACE"} and not pr.SIGNAL_PREVIEW, "R …nor a new runner beside an older guard (it lets orders through)", old)
+(WS / "lib" / "guard.py").write_bytes(lib_guard)
+# the file changed between the ack and its turn: read again right before the run
+strat("swap")
+real_acquire = cl._SIGNAL_SLOTS.acquire_shared
+
+
+def swapped(name, mb):
+    path("swap", "strategy.py").write_text(path("swap", "strategy.py").read_text() + "open('SWAP_RAN', 'w').close()\n")
+    return real_acquire(name, mb)
+
+
+cl._SIGNAL_SLOTS.acquire_shared = swapped
+ack = cl._cmd_signal_preview({"names": ["swap"]})
+got = settle().get("swap")
+cl._SIGNAL_SLOTS.acquire_shared = real_acquire
+check(ack["started"] == ["swap"] and got == ("failed", "NO_PREVIEW") and not (WS / "SWAP_RAN").exists(),
+      "R changed while it waited its turn: not run", (ack, got))
+# …and one that rewrites a file of its own in each run: never "ok", the save would not take it
+strat("selfwrite", extra="import time, pathlib; pathlib.Path(__file__).with_name('p.txt').write_text(str(time.time()))")
+cl._cmd_signal_preview({"names": ["selfwrite"]})
+got = settle().get("selfwrite")
+check(got == ("failed", "NO_PREVIEW") and cl._signal_state("selfwrite") is None, "R its files changed during the run: not ok", got)
+pr.SIGNAL_PREVIEW.clear()
 
 
 def fresh(name="s1"):

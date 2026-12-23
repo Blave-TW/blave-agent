@@ -486,6 +486,63 @@ check(not left and not sent, "signal_preview: guard, the two sends beside it, li
 check(not execute.list_inflight() and not os.path.exists(os.path.join("manager", "twap")),
       "signal_preview: a refused execution leaves no marker and no TWAP log")
 
+# …the paper account's two cancels, which pass no other gate, and every write of the bot's own records and pauses
+from pathlib import Path  # noqa: E402
+
+from lib import order_paper, portfolio, unconfirmed  # noqa: E402
+
+WRITES = {
+    "paper cancel": lambda: order_paper.cancel_order({}, "BTCUSDT", order_id="P1"),
+    "paper spot cancel": lambda: order_paper.cancel_spot_order({}, "BTCUSDT", order_id="P1"),
+    "paper SL/TP cancel": lambda: order_paper.cancel_protective_orders({}, "BTCUSDT"),
+    "zero_ledger_symbols": lambda: portfolio.zero_ledger_symbols(["BTCUSDT"], venue="binance"),
+    "seed_ledger": lambda: portfolio.seed_ledger(lambda: {}, venue="binance"),
+    "reset_venue_book": lambda: portfolio.reset_venue_book("binance", "test"),
+    "orders.jsonl": lambda: portfolio._append_reconciler_log({"symbol": "BTCUSDT"}),
+    "order_errors.json": lambda: portfolio._order_errors_for_update("manager/order_errors.json"),
+    "account short": lambda: portfolio._save_account_short({"a": 1}),
+    "signal gate": lambda: portfolio._save_signal_gate({"s": 1}),
+    "gate amounts": lambda: portfolio._write_dict(portfolio._GATE_AMOUNTS_PATH, {"s": 1}),
+    "gate books": lambda: portfolio._wait_write({"s": 1}),
+    "stale share": lambda: portfolio._stale_share_save({"s": 1}),
+    "first signal": lambda: portfolio._first_signal_save({"s": 1}),
+    "reconcile": lambda: portfolio.reconcile(lambda: {}, lambda *a, **k: True),
+    "park": lambda: unconfirmed.release("p1"),
+    "unpark all": lambda: unconfirmed._write({}),
+    "trip_halt": lambda: guard.trip_halt("r", "s"), "clear_halt": lambda: guard.clear_halt("s"),
+    "annotate_halt": lambda: guard.annotate_halt({"park_id": "x"}),
+    "trip_halt_for": lambda: guard.trip_halt_for("s", "r", "s"), "clear_halt_for": lambda: guard.clear_halt_for("s", "s"),
+    "close-all pass": guard.claim_close_all_pass,
+}
+
+
+def kept():   # locks, and the marks of a process that may move money, are not records
+    return {str(f): f.read_bytes() for d in ("manager", "state") for f in Path(d).rglob("*")
+            if f.is_file() and f.suffix != ".lock" and "money_pids" not in f.parts}
+
+
+Path("manager").mkdir(exist_ok=True)
+Path("state").mkdir(exist_ok=True)
+PAUSE, SCOPED, PARKED = Path(guard.HALT_PATH), Path(guard.halt_path_for("s")), Path(unconfirmed.PATH)
+had = {f: f.read_bytes() if f.exists() else None for f in (PAUSE, SCOPED, PARKED)}
+for f in had:
+    f.write_text('{"p1": {"key": "BTCUSDT"}, "reason": "user", "source": "user"}')
+before, flag, went = kept(), guard._halt_flag, []
+os.environ[guard.SIGNAL_PREVIEW_ENV] = "x"
+for who, go in WRITES.items():
+    try:
+        go()
+        went.append(who)
+    except guard.Halted:
+        pass
+portfolio._record_order_error("BTCUSDT", "binance", "x")   # best-effort: it swallows the refusal
+del os.environ[guard.SIGNAL_PREVIEW_ENV]
+check(not went, "signal_preview: the book, parked orders, waits, pauses and paper cancels all refuse", went)
+check(kept() == before and guard._halt_flag == flag, "signal_preview: …and no record or pause changed",
+      sorted(set(kept()) ^ set(before)))
+for f, raw in had.items():
+    f.write_bytes(raw) if raw is not None else f.unlink()
+
 # Capital: the one Send path
 import lib.order_capital as capital  # noqa: E402
 

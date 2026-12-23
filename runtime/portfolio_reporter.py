@@ -1680,10 +1680,13 @@ def contract_override_broken(hb=None, last=None):
 
 
 def can_preview_signal():
-    """The workspace lib stops a signal_preview run before the save (lib/runner.SIGNAL_PREVIEW_ENV):
-    an older one ignores the variable, runs an ordinary live tick and writes state.json."""
+    """The workspace lib stops a signal_preview run before the save (lib/runner.SIGNAL_PREVIEW_ENV) and refuses
+    its orders (lib/guard.refuse_in_preview): an older runner ignores the variable, runs an ordinary live tick
+    and writes state.json; an older guard lets an order through. Both, or no preview."""
+    lib = os.path.join(WORKSPACE, "lib")
     try:
-        return b"def _write_signal_preview(" in atomic_file.read_bytes(os.path.join(WORKSPACE, "lib", "runner.py"))
+        return b"def _write_signal_preview(" in atomic_file.read_bytes(os.path.join(lib, "runner.py")) \
+            and b"def refuse_in_preview(" in atomic_file.read_bytes(os.path.join(lib, "guard.py"))
     except OSError:
         return False
 

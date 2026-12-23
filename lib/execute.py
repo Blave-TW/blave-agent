@@ -179,7 +179,8 @@ def run_twap(
     then compare slippage_bps across runs with different duration_min / n_slices.
     """
     from lib import guard
-    guard.refuse_in_preview("TWAP", {"symbol": symbol})   # its slices may not go through lib/order_*
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("TWAP", {"symbol": symbol})   # its slices may not go through lib/order_*
     guard.hold_turn_money()   # an agent turn's TWAP: wait for another turn's orders before the first slice (no-op elsewhere)
     log_path = os.path.join(_TWAP_DIR, f"{twap_key}.jsonl")
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -888,7 +889,8 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     from lib import guard
     from lib.venue_wiring import auto_place_order, instrument_gate
 
-    guard.refuse_in_preview("order", {"symbol": symbol})   # before a thread, a marker or a park is made for it
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("order", {"symbol": symbol})   # before a thread, a marker or a park is made for it
     key = str(symbol)
     new_sign = 1 if signed_diff > 0 else -1
     abandoned = False
