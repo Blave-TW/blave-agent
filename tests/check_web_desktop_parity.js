@@ -1228,7 +1228,7 @@ for (const lang of ["zh", "en"]) {
     // 判準層的豁免(表上看不到,驗兩邊的原文還是那樣)
     const spv = (() => { const i = hoSrc.length ? fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8") : ""; const a = i.indexOf("function spView("); return a < 0 ? "" : i.slice(a, i.indexOf("\n// 說明下一行", a + 1)); })();
     ok("策略頁頭豁免 1 還成立:串接失敗兩邊都落 fail,但判準不同——網頁是 pfKeyRejected 或「綁著、pfExecState 說 noaccount」(下單程式在不在跑都算);電腦版是 trFailStopped(讀帳失敗或金鑰被拒,而且下單程式沒在跑)。下單程式還在跑時電腦版留在原本那一態(在跑照出記號),策略頁不另外講,串接失敗由中欄頂列講——對帳器還在下單時把頁首換成停用的鈕,等於藏起它在跑",
-      /if \(pfKeyRejected\(\)\) return "fail";/.test(web) && /: pfVenueIds\(\)\.length > 0 && pfExecState\(\) === "noaccount"\) return "fail";/.test(web) && /const failStop = hasAcct && \(!ax \? trFailStopped\(state, r\) :/.test(spv) && /act \? SP_ACCT_FAIL\.includes\(act\) && !fires/.test(spv) && !/cxFailWord|go: "tr"/.test(spv));
+      /if \(!ax && pfKeyRejected\(\)\) return "fail";/.test(web) && /: pfVenueIds\(\)\.length > 0 && pfExecState\(\) === "noaccount"\) return "fail";/.test(web) && /const failStop = hasAcct && \(!ax \? trFailStopped\(state, r\) :/.test(spv) && /act \? SP_ACCT_FAIL\.includes\(act\) && !fires/.test(spv) && !/cxFailWord|go: "tr"/.test(spv));
     // 多帳戶:兩邊都講策略組合選到的那個帳戶、鈕也只動它;帳戶那一列要到設定處理的是同一組
     { const L = (s) => (/const SP_ACCT_FAIL = (\[[^\]]*\]);/.exec(s) || [])[1], poSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8");
       ok("策略頁頭多帳戶:兩邊都用策略組合那個帳戶,要到設定處理的那組一樣", !!L(web) && L(web) === L(poSrc) && /const id = pfPoAcctId\(\);/.test(web) && /id = trPoAcct\(r0\);/.test(spv), L(web) + " vs " + L(poSrc)); }

@@ -133,7 +133,7 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
       trEl: (tag, cls, txt) => ({ tag, cls, txt, kids: [], dataset: {}, setAttribute() {}, appendChild(x) { this.kids.push(x); return x; }, append() {} }),
       psRow: (r) => ({ row: r.name }), mgMembers: () => [], psOpener: null, psMode: "", Map, Set, JSON, Object, Number, Promise, Error,
       poOpen: async (tab) => { log.push("poOpen:" + tab); L.view = "po"; L.open = true; }, trFocusFirstAmt: () => log.push("focusAmt"),
-      trWith: (b, f) => f(), trSetEq: (a, b) => a.size === b.size && [...a].every((x) => b.has(x)), trNamesOf: () => [], trPvOf: () => null, trPvHost: () => false, poPaintCfg() {}, trackA1: null };
+      trWith: (b, f) => f(), trSetEq: (a, b) => a.size === b.size && [...a].every((x) => b.has(x)), trNamesOf: () => [], trPoAcct: () => null, trPvOf: () => null, trPvHost: () => false, poPaintCfg() {}, trackA1: null };
     els["po-cfg"] = el("po-cfg"); els["po-h"] = el("po-h");
     vm.createContext(C);
     vm.runInContext(cutFn(trade, "trPickRows") + "\n" + cutFn(trade, "trStaleBacktest") + "\n" + cutFn(trade, "psAmountRows") + "\n" + ["trPoAcctHere", "trPoVenue", "trPoUnit", "trPoEquity"].map((n) => cutFn(trade, n)).join("\n") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutFn(trade, "trLoadStrategies") + "\nvar psLoading = false, psOpener = null, psMode = '';\nvar psOpen = async " + cutFn(trade, "psOpen").replace(/^function psOpen/, "function")

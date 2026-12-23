@@ -19,7 +19,7 @@ function page(o) {
   w.whole = []; w.feats = [];
   w.run("(o) => { trGoClick = o.go; trackFeature = o.feat; }")({ go: () => { w.whole.push("trGoClick"); return "start"; }, feat: (n) => w.feats.push(n) });
   w.run(`RP = RPC = { name: "btc", data: { stats: {} } }; SP_SAVED_MS = 1500; spMarket = () => "crypto"; spCxOn = () => false; spOffNote = () => null; xpIsTypeB = () => false; hoPaint = () => {};
-    trKeyBad = () => ${!!o.keyBad}; trPresWip = trCapWip = trSpWip = () => null; trCloudListOk = () => true; presFirstGate = undefined; $("cx-scrim").hidden = $("ps-scrim").hidden = true;
+    trKeyBad = () => ${!!o.keyBad}; ${o.real ? "" : "trPresWip = trCapWip = trSpWip = () => null;"} trCloudListOk = () => true; presFirstGate = undefined; $("cx-scrim").hidden = $("ps-scrim").hidden = true;
     __S.view = ${J(o.view || "tr")}; __S.listLoaded = true; __S.poAcct = ${J(o.at === undefined ? A2 : o.at)}; __S.poNew = ${J(o.fresh || null)}; __S.list = [{ name: "btc", displayName: "btc", hasBacktest: true, symbol: "BTCUSDT", market: "swap", universe: [] }];`);
   w.run("(boxes) => { confirmBox = (b) => { boxes.push(b); delCtx = { box: b }; }; }")(w.boxes);
   w.v = () => w.run("spView")(o.env === "cloud");
@@ -42,6 +42,17 @@ const HALT = { halt: { halted: true, source: "user_macct_a", at: T0 / 1000 - 60 
       ok(`${tag}:都在跑 → 「自動下單中」(以前多帳戶一律讀不到)`, w.head() === "running", w.head());
       w.report.config.allocations.btc[A2] = 0;
       ok(`${tag}:這個帳戶沒配這支(別的有配)→ 〔自動下單〕,鈕跟存進去的是同一個帳戶`, w.head() === "add:sp.btn" && w.v().acct === A2, w.v()); }
+    /* 真的按下去:spGo → spAmt → spToPo → poAdd → 策略組合,看那個帳戶的表有沒有這支;eth 只有選到的帳戶有(整機的 amounts 沒列到),不能被當成要移出 */
+    for (const [name, alloc] of [["btc", { [A2]: 0 }], ["btc", { [A2]: undefined }], ["sol", {}]]) { const w = page({ env }), al = w.report.config.allocations; Object.assign(al.btc, alloc); if (name === "btc" && alloc[A2] === undefined) delete al.btc[A2]; al.eth = { [A2]: 70 };
+      ["spGo", "spAmt", "spToPo", "poAdd"].forEach((n) => w.run(`${n} = ${fn(po, n)}`));
+      w.run(`__S.list.push({ name: "eth", displayName: "eth", hasBacktest: true, symbol: "ETHUSDT" }, { name: "sol", displayName: "sol", hasBacktest: true, symbol: "SOLUSDT" }); RP.name = ${J(name)}; __S.edits = {}; __S.raw = {}; trPickOff = () => false; trLoadStrategies = async () => {}; poOpen = async () => { TR.view = "po"; }; $("po-cfg").querySelectorAll = () => []; $("po-h").focus = () => {};`);
+      const v = w.v(); await w.run("spGo")({ disabled: false, dataset: { act: "amt", name } }); await w.tick();
+      const names = w.run("trWith")(w.S, () => w.run("trNames()"));
+      ok(`${tag}:按〔自動下單〕加進選到的那個帳戶的表,它原本的策略還在(${name === "sol" ? "哪個帳戶都沒有這支" : alloc[A2] === undefined ? "分欄沒有這個帳戶" : "0"})`, v.st === "add" && w.S.view === "po" && w.run("trWith")(w.S, () => w.run("trPoAcct(trReport())")) === A2 && names.includes(name) && names.includes("btc") && names.includes("eth"), { v: v.st, view: w.S.view, names }); }
+    { const w = page({ env, a2: HALT }), whole = w.S.st; w.run("trWith")(w.S, () => w.run("trLensRun")({ id: A2 }, () => { w.inLens = w.head(); }));
+      ok(`${tag}:在帳戶範圍的框裡重畫頁頭,算出來一樣`, w.inLens === "start:tr.start" && w.S.st === whole, w.inLens); }
+    { const w = page({ env: "local", a2: HALT, up: false }); w.raw(A2).account = { ok: false }; w.report.account.venues[A2] = { ok: false, error: "x" };
+      ok("讀帳失敗、下單程式也沒在跑 → 講「下單程式沒在跑」", w.v().st === "fail" && w.v().note.key === "cx.failStopped", w.v()); }
     { const w = page({ env, report: { halt: { halted: true, source: "user_web", at: T0 / 1000 - 60 } } });
       ok(`${tag}:整台暫停 → 〔啟動下單〕走整台那顆`, w.head() === "start:tr.start" && w.v().acctAct === null, w.v());
       w.go(); ok(`${tag}:整台暫停按下去叫 trGoClick`, w.whole.length === 1 && w.boxes.length === 0, { whole: w.whole, n: w.boxes.length }); }
@@ -53,10 +64,10 @@ const HALT = { halt: { halted: true, source: "user_macct_a", at: T0 / 1000 - 60 
       ok(`${tag}:讀帳失敗而且停著 → fail;程式還在跑就不講「下單程式沒在跑」`, w.head() === "fail:sp.btn:off" && w.v().note.key === "cx.failShort", [w.head(), w.v().note]);
       w.run("(id) => { __S.poAcct = id; }")("binance");
       ok(`${tag}:別的帳戶讀帳失敗不影響選到的`, w.head() === "running", w.head()); }
-    { const w = page({ env, a2: { account_guard: { book_hold: { why: "rebind", ask: true } } } });
+    { const w = page({ env, a2: Object.assign({ account_guard: { book_hold: { why: "rebind", ask: true } } }, HALT) });
       ok(`${tag}:選到的帳戶要確認帳戶 → 〔確認帳戶〕`, w.head() === "acct:tr.acct.btn", w.head());
       w.go(); await w.tick(); ok(`${tag}:〔確認帳戶〕只問那一個`, w.whole.length === 0 && w.v().acctAct === "confirm", { whole: w.whole, v: w.v() }); }
-    { const w = page({ env, a2: { account_guard: { book_hold: { why: "unread", ask: false } } } });
+    { const w = page({ env, a2: Object.assign({ account_guard: { book_hold: { why: "unread", ask: false } } }, HALT) });
       ok(`${tag}:要確認但還沒問題可問 → 停用,不給按了沒反應的鈕`, w.head() === "unread:sp.btn:off", w.head()); }
     { const w = page({ env, a2: HALT }); w.run("() => { trUbGateAcct = () => true; }")();
       ok(`${tag}:正在平倉後解除的帳戶 → 停用,不給啟動`, w.head() === "unread:sp.btn:off", w.head()); }
@@ -71,5 +82,23 @@ const HALT = { halt: { halted: true, source: "user_macct_a", at: T0 / 1000 - 60 
   { const w = page({ a2: HALT }); w.S.spGo = { name: "btc", at: T0, chain: true }; w.$("rp").hidden = false;
     w.run("spGoCheck")(w.S);
     ok("接著開啟動框:選到的帳戶暫停中不自動開(別的帳戶在跑也一樣)", w.S.spGo === null && w.boxes.length === 0 && w.whole.length === 0, { g: w.S.spGo, n: w.boxes.length }); }
+  /* 帳戶表那一份 fixture 逐列跑:「自動下單中」跟策略組合頁那個記號同一個判準;按得下去的鈕,帳戶那一層都接得住(不會按了沒反應);
+     sp = 頁頭落在哪一態,網頁 tests/check_sp_acct.js 讀同一份(sp_web 是只有網頁不同的那幾列) */
+  { const FX = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "macct_row_states.json"), "utf8"), (k, v) => { const m = typeof v === "string" && /^now([+-]\d+)$/.exec(v); return m ? T0 / 1000 + Number(m[1]) : v; });
+    const bad = [], sino = fs.readFileSync(path.join(R, "sinopac.js"), "utf8"), SINO = [["spSec", grab(sino, /^const spSec = (.*);$/m).replace(/^const spSec = |;$/g, "")]].concat(["spWip", "spLoginStopped", "spRetryAt"].map((n) => [n, (() => { const i = sino.indexOf("function " + n + "("), e = sino.indexOf("\n", i), one = sino.slice(i, e); return /\}\s*$/.test(one) ? one : fn(sino, n); })()]));
+    FX.forEach((row) => {
+      const al = row.report.config.allocations, name = Object.keys(al).find((n) => al[n][row.account_id] > 0) || "s1", w = page({ env: row.desk_only ? "local" : "cloud", at: row.account_id, real: true });
+      Object.keys(w.report).forEach((k) => { delete w.report[k]; }); Object.assign(w.report, row.report, row.desk_only || {});
+      w.run(`RP.name = ${J(name)}; __S.list = [{ name: "s1", displayName: "s1", hasBacktest: true, symbol: "BTCUSDT" }, { name: "s2", displayName: "s2", hasBacktest: true, symbol: "TXF" }];`);
+      SINO.forEach(([n, s]) => w.run(`${n} = ${s}`));
+      const v = w.v(), fires = w.run("trWith")(w.S, () => w.run("trPoFires()")), layer = w.run("trWith")(w.S, () => w.run("trScopeLayer(trReport())")), now = w.run("trWith")(w.S, () => w.run(`trAcctActNow(trAcctList(trReport()).find((a) => a.id === ${J(row.account_id)}), true)`));
+      const why = [];
+      if (process.env.SHOW) console.log([row.name, "act=" + now, "fires=" + fires, "layer=" + layer, "sp=" + v.st, "d=" + (v.btn && !v.btn.off ? v.btn.act : "-")].join(" | "));
+      if (v.st === "running" ? !fires : fires && !["add", "setup", "unread"].includes(v.st)) why.push("記號 " + v.st + " fires=" + fires);
+      if (v.btn && !v.btn.off && v.btn.act === "go" && layer && v.acctAct !== now) why.push("按了沒反應 " + v.acctAct + " " + now);
+      if (v.st !== row.sp) why.push("sp " + v.st + " want " + row.sp);
+      if (why.length) bad.push(row.name + ":" + why.join(","));
+    });
+    ok("帳戶表 fixture 逐列(" + FX.length + "):記號、按得下去的鈕、落在哪一態", !bad.length, bad); }
   console.log(red ? `\n${red} FAIL` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();

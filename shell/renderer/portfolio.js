@@ -219,6 +219,7 @@ function spView(cloud) {
      能一個帳戶一個帳戶動時(trScopeLayer,要用整機回報判),鈕照帳戶表那一列的 headAct,跟自動下單頁選了那個帳戶時同一顆;
      整機層的事(整台暫停、重開停住、下單程式全沒在跑)照舊走整台。剛新增、回報還沒帶到的帳戶:讀不到 */
   return trWith(S, () => {
+    if (S.st && S.st.whole) { const l = S.st; S.st = l.whole; try { return spView(cloud); } finally { S.st = l; } }   // 帳戶範圍的框裡叫到的:換回整機回報再算
     const r0 = trReport(), id = trPoAcct(r0);
     if (!id) return spViewAt(S, B, cloud, null);
     const a = trAcctList(r0).find((x) => x.id === id && !x.derived) || null;
@@ -227,29 +228,30 @@ function spView(cloud) {
     return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
   });
 }
-const SP_ACCT_FAIL = ["retest", "rekey", "relogin", "cont"];   // 帳戶那一列要用戶到設定處理的(trAcctExit)
+const SP_ACCT_FAIL = ["retest", "rekey", "relogin"];   // 帳戶那一列要用戶到設定處理的(trAcctExit)
 // ax = null(單帳戶)或 { id, a 帳戶那一列(null = 讀不到), act 那一列頁首的鈕(null = 走整台), whole 走整台時那顆的 trGoView }
 function spViewAt(S, B, cloud, ax) {
   const name = B.name, d = B.data, r = trReport(), now = Date.now(), state = envHeadState(S.st, now), pend = trPendHere(r), act = ax && ax.act;
   const market = spMarket(r, name, d), base = trBase(), configured = !!base && Number(base[name]) > 0;
   const ids = trVenueIds(r), hasAcct = trHasAccount(r) || !!ax, gv = trGoView(state, r, pend, now);
+  const fires = trCfFiring(S.st, pend) && hasAcct;   // 同策略組合頁那個「自動下單中」的判準(trPoFires)
   // 讀不到:不知道現況、設定讀不到、存檔在途、雲端存完等回報、雲端停機、啟動／暫停在途與過場鎖、綁兩家(UI 綁不到,runtime 存了路由也是空的)
   const unread = state === "loading" || state === "unknown" || (cloud && !(S.st && S.st.alive)) || trCfgUnread(r) || trStored() === null
-    || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a) || (act === "none" && configured);
+    || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a) || (configured && !fires && (act === "none" || act === "pause"));   // 後面那條:那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回)
   const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
-  const setup = state === "setup", routeDirty = !ax && hasAcct && !setup && ids.length === 1 && trRouteDirty(r);   // 多帳戶的路由由機器從分欄推,沒有要用戶存的
+  const setup = state === "setup" || act === "cont", routeDirty = !ax && hasAcct && !setup && ids.length === 1 && trRouteDirty(r);   // 多帳戶的路由由機器從分欄推,沒有要用戶存的
   /* 串接失敗、下單程式沒在跑(trFailStopped:讀帳失敗或金鑰被拒,同自動下單頁那一句的判準):fail 態,主鈕停用、說明行講自動下單頁那句,
      「設定」做成連結(到自動下單 › 設定分頁)。金鑰被拒排在鎖住／沒配之前(同 web:不會自己過去,先處理);讀帳失敗排在連接中之後 */
   // 多帳戶:金鑰被解除的帳戶也算,讀帳失敗但還在下單的不算(照出記號);幣安金鑰檢查(trKeyBad)只算原本那個幣安帳戶的,不拖別家下水
   const keyBad = trKeyBad(S.env) && (!ax || ax.id === "binance");
-  const fires = trCfFiring(S.st, pend) && hasAcct, prog = !!ax && trRecRunningAcct(S.st, ax.id);   // prog:下單程式還在跑(只是暫停),不能講「下單程式沒在跑」
+  const prog = !!ax && trRecRunningAcct(S.st, ax.id);   // prog:下單程式還在跑(只是暫停),不能講「下單程式沒在跑」
   const failStop = hasAcct && (!ax ? trFailStopped(state, r) : !!ax.a && ax.a.bound === false ? true : act ? SP_ACCT_FAIL.includes(act) && !fires
     : !!ax.a && (keyBad || trFailedIds(r).length > 0) && (state === "dead" || (state === "halted" && !trRecRunning(TR.st))));
   const usable = state === "unknown" ? !!(S.st && S.st.alive) : cloud ? envCloudKind(S.st) === "running" : trChannelUp(S.st);
   const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, locked: !!(row && row.locked), configured,
-    setup, presContinue: setup && S.env === "local" && (ids[0] === "president" || CAPL_LOCAL_ON), connecting: spCxOn(S, now), hasAcct, routeDirty,
+    setup, presContinue: act === "cont" || setup && S.env === "local" && (ids[0] === "president" || CAPL_LOCAL_ON), connecting: spCxOn(S, now), hasAcct, routeDirty,
     failKey: failStop && keyBad, failRead: failStop, failNote: failStop ? { key: prog ? "cx.failShort" : "cx.failStopped", go: "set" } : null,
-    unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: act && act !== "amt" && !SP_ACCT_FAIL.includes(act) ? act === "pause" : fires, goKey: act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable,
+    unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: fires, goKey: act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable,
     offNote: gv.zv.off ? spOffNote(S, name, r || {}) : null, goNote: !gv.zv.off && gv.zv.reason ? { key: gv.zv.reason, vars: gv.zv.book ? { n: trBookQty(gv.zv.book) } : null } : null };
   const v = spHead(x);
   /* 金額框主鈕寫不寫「加入並啟動下單」(spec add-then-start-0160 A-1):假設這支已經配了,頁頭會落在可按的〔啟動下單〕、而且不是暫停中。
@@ -564,11 +566,14 @@ async function poAdd(S, name, inPo) {
   let locked = false;
   if (!inPo) trWith(S, () => {
     if (trPickOff()) return;
-    const r = trReport() || {}, names = trNames();
-    const row = trPickRows(S.list, names, r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
-    if (!row || row.locked) { locked = true; return; }
-    const sel = new Set(names); sel.add(name);
-    S.picked = trSetEq(sel, trNamesOf(null)) ? null : sel;
+    const r = trReport() || {}, id = trPoAcct(r);
+    // 草稿是加進策略組合那個帳戶的表:多帳戶時整機的設定只列得到原本那個帳戶的,少列的會被當成要移出
+    const cur = () => { const names = trNames(), v = trReport() || {};
+      return { names, base: trNamesOf(null), row: trPickRows(S.list, names, v.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name) }; };
+    const c = id ? trLensRun({ id }, cur, cur) : cur();
+    if (!c.row || c.row.locked) { locked = true; return; }
+    const sel = new Set(c.names); sel.add(name);
+    S.picked = trSetEq(sel, c.base) ? null : sel;
     if (S.save === "saved") { clearTimeout(S.saveTimer); S.save = null; }
     (S.a1 = S.a1 || new Set()).add(name);   // 存成功時記 po_add_saved
     if (S.raw && S.edits[name] == null) S.raw[name] = "";   // 金額空著(§1-2):等用戶填,存成 0 也照框走
