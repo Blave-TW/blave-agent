@@ -167,13 +167,20 @@ function sfCloudFlush(retry) {
     return r;
   }, () => null);
 }
-const SF_WHY_MS = 8000;
-/* api 說太多、沒存的那幾欄(只有送出之後沒再改過的才到這裡):覆蓋拿掉、畫面退回存著的,在「策略」標題下講一聲(同網頁工作頁的 toast,同一句) */
+const SF_WHY_MS = 6000;
+// 側欄底部那一句(index.html #sf-why,跟「回合中按更新」同一個位置):空字串 = 收掉。滑鼠停在上面先不收
+function sfWhy(text) {
+  const p = $("sf-why");
+  clearTimeout(SFC.whyTimer); p.onmouseleave = null;
+  p.textContent = text;
+  if (!text) return;
+  busyQuiet($("up-pill-why"));   // 同一個位置只留新的一句(反過來在 app.js upPillBusy)
+  SFC.whyTimer = setTimeout(() => { if (p.matches(":hover")) p.onmouseleave = () => sfWhy(""); else sfWhy(""); }, SF_WHY_MS);
+}
+/* api 說太多、沒存的那幾欄(只有旗標與資料夾會;送出之後沒再改過的才到這裡):覆蓋拿掉、畫面退回存著的,講一聲(網頁工作頁是 toast,同一句) */
 function sfCloudRefused(keys) {
   keys.forEach((k) => { delete SFC.over[k]; delete SFC.syncedAt[k]; if (k === "groups") SFC.groupsRev++; });
-  const p = busySlot("sf-why", $("strat-head"));
-  p.textContent = t("tr.fl.err.fail"); p.hidden = false;
-  clearTimeout(SFC.whyTimer); SFC.whyTimer = setTimeout(() => busyQuiet(p), SF_WHY_MS);
+  sfWhy(t("side.prefsFull"));
   if (typeof ENV !== "undefined") { if (ENV.sig) ENV.sig.side = null; ENV.cloudDirty = true; }
   if (typeof trPollSoon === "function") trPollSoon(0);
 }
