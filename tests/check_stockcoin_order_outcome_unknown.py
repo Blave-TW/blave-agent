@@ -388,16 +388,35 @@ wire(ACCEPTED, NOT_FOUND, history=[], trades=[{"orderId": "777", "price": "999",
 check(query() is None and not [c for c in CALLS if "trades" in c["path"]],
       "-2013 with only a client id: fills (which carry no client id) are not matched")
 
-# ── outside this batch: limit / STOP unknowns are not parked as market orders ─
+# ── a limit order is parked the same way; a STOP is not ─
 sc.format_price = lambda env, symbol, price, side="BUY": "180"
 wire(requests.exceptions.ReadTimeout("t"), NOT_FOUND)
 try:
     sc.place_limit_order(ENV, "NVDAUSDT", "long", 0.0005, 180, client_order_id="rc3")
     check(False, "limit POST unknown must raise")
+except sc.OrderNotConfirmed as e:
+    check(len(posts()) == 1 and e.parkable() and e.client_order_id == "rc3" and e.venue_symbol == "NVDAUSDT",
+          "limit POST read timeout, not found: sent once, parkable under its clientOrderId")
+for label, answer in (("408", Resp(408, None, "Request Timeout")), ("-1007", Resp(400, {"code": -1007, "msg": "t"})),
+                      ("-1141 duplicate", Resp(400, {"code": -1141, "msg": "Duplicate clientOrderId"})),
+                      ("a 2xx that is not JSON", Resp(200, None, "<html>")), ("no orderId", Resp(200, {"symbol": "x"}))):
+    wire(answer, NOT_FOUND)
+    try:
+        sc.place_limit_order(ENV, "NVDAUSDT", "long", 0.0005, 180, client_order_id="rc3")
+        check(False, f"limit POST answered {label} must raise")
+    except sc.OrderNotConfirmed as e:
+        check(len(posts()) == 1 and e.parkable(), f"limit POST answered {label}, not found: sent once, parkable")
+wire(requests.exceptions.ReadTimeout("t"), Resp(200, row(status="NEW", executed="0", avg="0", oid="9009", cid="rc3")))
+got = sc.place_limit_order(ENV, "NVDAUSDT", "long", 0.0005, 180, client_order_id="rc3")
+check(got["order_id"] == "9009" and len(posts()) == 1, "limit POST read timeout, found by its clientOrderId: that order")
+wire(Resp(400, {"code": -2010, "msg": "insufficient balance"}), NOT_FOUND)
+try:
+    sc.place_limit_order(ENV, "NVDAUSDT", "long", 0.0005, 180, client_order_id="rc3")
+    check(False, "a refused limit POST must raise")
 except sc.OrderNotConfirmed:
-    check(False, "a limit order is not parked as a market order")
-except requests.exceptions.ReadTimeout:
-    check(len(posts()) == 1, "limit POST read timeout, not found: sent once, raises as before")
+    check(False, "a refused limit order is a rejection, not an unknown outcome")
+except sc.StockcoinError:
+    check(len(posts()) == 1, "a refused limit order stays a rejection")
 wire(Resp(502, None, "Bad Gateway"), NOT_FOUND)
 try:
     sc.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170.0)
