@@ -230,8 +230,10 @@ for (const lang of ["zh", "en"]) {
   { const fn = (s, head, end) => { const i = s.indexOf(head); return i < 0 ? "" : s.slice(i, s.indexOf(end, i) + end.length); }, dict = nfy.slice(nfy.indexOf("_COMMAND_EXPIRED_CLOSE = {"), nfy.indexOf("\n}\n", nfy.indexOf("_COMMAND_EXPIRED_CLOSE = {")));
     const want = (dict.match(/^    "([a-z_]+)": \(/gm) || []).map((x) => x.match(/"(.+)"/)[1]), any = "new Proxy({}, { get: () => 'x' })";
     const dx = new Function("t", "LANG", "trAcctNameClean", fn(desk, "const TR_EXP_CMD = {", "};") + "\n" + fn(desk, "const trExpiredAccts", "\n") + fn(desk, "function trExpired(", "\n}\n") + "return trExpired;")(() => "x", "zh", (x) => x);
-    const wx = new Function("I18N", fn(web, "function ovExpired(", "\n        }\n") + "return ovExpired;")(new Function("return " + any)()), both = [want, want.slice().reverse()];
+    const wx = new Function("I18N", "IS_CJK", ["ovExpired", "ovExpiredAccts", "pfAcctNameClean", "pfUnitParen"].map((n) => fn(web, "function " + n + "(", "\n        }\n")).join("") + "return ovExpired;")(new Function("return " + any)(), true), both = [want, want.slice().reverse()];
     ok("兩種平倉一起過期,兩種順序:電腦版、網頁都跟 api 用同一個", want.length === 2 && /next\(\(c for c in _COMMAND_EXPIRED_CLOSE if c in/.test(nfy) && both.every((c) => dx({ commands: c }).close === want[0] && wx({ commands: c }).close === want[0]), JSON.stringify([want, both.map((c) => [dx({ commands: c }).close, wx({ commands: c }).close])]));
+    const two = { commands: ["close_all", "close_then_unbind", "resume"], command_accounts: [{ cmd: "close_then_unbind", account: "okx__a2", name: "短線" }] };
+    ok("一起過期的別的操作寫是哪個帳戶,兩邊同字", JSON.stringify(dx(two).what) === '["x（短線）","x"]' && JSON.stringify(wx(two).what) === JSON.stringify(dx(two).what), JSON.stringify([dx(two).what, wx(two).what]));
     const flat = dict.replace(/"\n\s*"/g, "");
     ok("暫停並關閉部位過期:出口那半句電腦版同 api", [dz, de].every((d) => flat.includes(d["tr.ov.evExpPausedNote"].split(d === dz ? "Blave 不會平。" : "won’t close them. ")[1])), dz["tr.ov.evExpPausedNote"]); }
   const lvOf = (ty) => (new RegExp('"' + ty + '": \\{"level": (P\\d)').exec(evs) || [])[1], inList = (s, name, ty) => s.slice(s.indexOf("const " + name + " = ["), s.indexOf("];", s.indexOf("const " + name + " = ["))).includes('"' + ty + '"');
