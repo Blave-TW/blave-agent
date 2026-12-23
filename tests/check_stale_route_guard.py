@@ -87,6 +87,14 @@ def rows(w):
     return [r for r in w.order_errors() if "先不進新倉" in str(r.get("error"))]
 
 
+def says(w, wrong, sym=B, now="OKX"):
+    """The refusal's sentence: the old exchange by name, or, for a route that is no text, that the setting is broken."""
+    old = f"下單設定還指到 {'模擬帳戶' if wrong == 'paper' else wrong}" if isinstance(wrong, str) else "交易所設定壞了"
+    want = f"{sym} 的{old}，現在連接的是 {now}。先不進新倉，出場照常。到策略組合確認金額，存一次就恢復。"
+    got = [r["error"] for r in rows(w)][-1:]
+    w.eq(got, [want], f"{wrong!r}: the sentence")
+
+
 def route(name, label, **more):
     """The route on disk, both files, as a clearing that failed leaves it."""
     for path in ("manager/portfolio_config.json", "manager/amounts.ui.json"):
@@ -370,6 +378,7 @@ def _broken_route_still_exits(w, broken):
     w.sig("a1", 2)
     rounds(w)
     w.eq(x.orders[n:], [], "an add is not sent")
+    says(w, broken)
     for position in (0.5, 0):
         w.sig("a1", position)
         rounds(w)
@@ -447,6 +456,7 @@ def _shared_symbol(w, first, later):
         rounds(w)
         w.eq(x.orders[n + 2:], [], f"{wrong!r}: from flat, no new position")
         w.check(bool(rows(w)), f"{wrong!r}: …and the reason is in order_errors")
+        says(w, wrong)
         _config(w, a1="okx")
         w.sig("a1", 1)
         rounds(w)
@@ -518,6 +528,7 @@ def _shared_symbol_tw(w, venue):
         signal(a1=1, b1=2)
         w.eq(sent[n:], [], f"{venue}, a1 {wrong!r}: b1 adds — not sent")
         w.check(bool(rows(w)), f"{venue}, a1 {wrong!r}: …and the reason is in order_errors")
+        says(w, wrong, "TXF", w.vw._label(venue))
         n = len(sent)
         signal(a1=0.5, b1=1)
         w.eq(sent[n:], [("sell", 1, "reduce")], f"{venue}, a1 {wrong!r}: a shrink is sent")
@@ -802,6 +813,14 @@ def labels(w):
     for label in ("paper", "bybit", "okx__a2", "mexc"):
         w.eq((entry(okx, label), entry(okx, label, reduce_only=True)), ("refused", "sent"),
              f"okx bound, label {label!r}: entry refused, close sent")
+    for broken in (["okx"], {"id": "okx"}, 7, True):
+        w.eq((entry(okx, broken), entry(okx, broken, reduce_only=True)), ("refused", "sent"), f"okx bound, route {broken!r}")
+        try:
+            w.vw.auto_place_order(B, 1000.0, exchange=broken)
+            err = None
+        except RuntimeError as e:
+            err = str(e)
+        w.check(str(err).startswith("BTCUSDT 的交易所設定壞了，現在連接的是 OKX。"), f"…the market path says so too ({err})")
     w.eq(entry(okx + bybit, "bybit"), "sent", "two bound: left to auto_place_order's own refusal")
 
 

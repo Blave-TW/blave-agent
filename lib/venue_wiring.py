@@ -735,7 +735,11 @@ def route_gate(symbol, exchange, reduce_only=False, contributors=None, venue=Non
     if contributors and not reduce_only:
         saved = load_portfolio_config().get("exchanges") or {}
         routes += [saved.get(c.get("strategy")) for c in contributors if isinstance(c, dict)]
-    labels = [x for x in dict.fromkeys(str(r or "").strip().lower() for r in routes) if x]
+    labels = {}   # label -> its route is no text (hand-edited): never printed
+    for r in routes:
+        x = str(r or "").strip().lower()
+        if x:
+            labels.setdefault(x, not isinstance(r, str))
     if not labels:
         return
     env = read_env()
@@ -743,7 +747,7 @@ def route_gate(symbol, exchange, reduce_only=False, contributors=None, venue=Non
     if vid is None:
         return
     bound = {vid, *official_venues(env)}
-    label = next((x for x in labels if x not in bound), None)
+    label = next((x for x, broken in labels.items() if broken or x not in bound), None)
     if label is None:
         return
     if reduce_only:
@@ -751,7 +755,8 @@ def route_gate(symbol, exchange, reduce_only=False, contributors=None, venue=Non
                         f"official venue — closing on {vid}")
         return
     old = "模擬帳戶" if label == "paper" else _label(label)
-    raise RuntimeError(f"{split_key(symbol)[0]} 的下單設定還指到 {old}，現在連接的是 {_label(vid)}。"
+    wrong = "交易所設定壞了" if labels[label] else f"下單設定還指到 {old}"
+    raise RuntimeError(f"{split_key(symbol)[0]} 的{wrong}，現在連接的是 {_label(vid)}。"
                        f"先不進新倉，出場照常。到策略組合確認金額，存一次就恢復。")
 
 
@@ -1999,8 +2004,8 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     vid = detect_venue(env)
     if vid is None:
         _no_venue()
+    route_gate(symbol, exchange, reduce_only, contributors)   # as it is on file: it tells a broken route by its type
     exchange = str(exchange or "").strip().lower()
-    route_gate(symbol, exchange, reduce_only, contributors)
     # Native-unit rows (lib.portfolio.NATIVE_UNIT_TYPES — spelled out here so
     # this file still imports beside an older lib/portfolio.py) carry lots or
     # shares in signed_diff; everything below sizes account currency at the
