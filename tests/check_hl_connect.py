@@ -41,6 +41,7 @@ is a fake (userRole by address), the confirmation child is stubbed (tests/check_
 Run: cd blave-agent && .venv/bin/python tests/check_hl_connect.py
 """
 import contextlib
+import io
 import json
 import os
 import socket
@@ -74,7 +75,7 @@ import command_listener as cl  # noqa: E402
 import hyperliquid_connect as hc  # noqa: E402
 from lib import hl_sign  # noqa: E402
 
-# opened (what H does): while verified_modes is empty Hyperliquid is dormant, its bare id is nobody's account
+# the row as shipped, set here so the cases below can close and reopen it
 cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
 cl._workspace_python = lambda: sys.executable
 cl._sync_strategy_crons = lambda names: None
@@ -195,6 +196,12 @@ r = keygen()
 cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ("standard",)
 check(isinstance(r, ValueError) and str(r).startswith("MODE_UNSUPPORTED:") and snap() == before,
       "K Hyperliquid locked (verified_modes empty, mainnet before H) → MODE_UNSUPPORTED, no key made", r)
+VT_LIB = os.path.join(WS, "lib", "venue_traits.py")
+hc.open = lambda p, *a, **k: io.StringIO("TRAITS = {}") if str(p) == VT_LIB else open(p, *a, **k)
+r = keygen()
+del hc.open
+check(isinstance(r, ValueError) and str(r).startswith("UPDATE_WORKSPACE:") and snap() == before,
+      "K open in this runtime, the workspace lib from before the gate → UPDATE_WORKSPACE, no key made", r)
 cl.venue_traits._TESTNET = True   # = a process started with BLAVE_HL_TESTNET=1 (read at import)
 cl.venue_traits.TRAITS["hyperliquid"]["verified_modes"] = ()
 check(cl.venue_traits.verified_modes("hyperliquid") == ("standard", "unified"),
@@ -420,9 +427,10 @@ check([(a[3]["phase"], a[3].get("code")) for a in ACKS if a[0] == "cmd13"] == [(
 check((load(PUBLIC).get("revocable") or {}).get("hyperliquid", {}).get("name") == r["agent_name"], "C …the approved one is what a revoke is for",
       (load(PUBLIC).get("revocable"), r))
 
-# a commit straight from a script is the same gate: not pending → refused; the flag never takes a caller's main
+# a commit straight from a script is the same gate: not pending → refused (a main address that is not the approver's:
+# tests/check_hl_query_weight.py H, with the real confirmation)
 try:
-    hc.commit("0x" + "9" * 40)
+    hc.commit("0x" + "9" * 40, MAIN)
     r = None
 except ValueError as e:
     r = e
@@ -1782,6 +1790,16 @@ for _n, _f in _stubs.items():
     setattr(cl, _n, _f)
 with contextlib.suppress(FileNotFoundError):
     os.remove(UNBIND_MARK)
+# keys written by hand before Hyperliquid was open: nobody's account until the connect replaces them (venue_traits.hand_keyed)
+machine(f"HYPERLIQUID_API_KEY={MAIN2}\nHYPERLIQUID_SECRET_KEY={PLAIN}\n")
+check(bound() == [], "H keys by hand: no account here", bound())
+new = connect(can_add=False)
+check(isinstance(new, str) and bound() == [] and "hyperliquid" in cl.venue_traits.dormant(P()), "H …nor while the connect waits", (new, bound()))
+hc.confirm_tick()
+check(finals() == [("bound", None, "hyperliquid")] and env_lines()["HYPERLIQUID_API_KEY"] == MAIN and not files_with(PLAIN)
+      and signs("HYPERLIQUID") == "ok" and bound() == ["hyperliquid"] and "hyperliquid" not in cl.venue_traits.dormant(P())
+      and not os.path.exists(HALT), "H connected: the old key is replaced, the account trades, nothing paused",
+      (finals(), bound(), files_with(PLAIN), os.path.exists(HALT)))
 machine()
 check(hc.hl_addresses() is None, "A no Hyperliquid file at all → hl_addresses None (the report leaves it out)")
 

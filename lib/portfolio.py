@@ -258,6 +258,9 @@ def _order_error_fresh(symbol, error, leg='entry', now=None):
 # - an entry leg is not sent again before 5 min, 15 min, 1 h, then every 6 h; a reduce / close
 #   leg is sent every round (an exit that cannot get out is worse than the noise);
 # - a reason without an [order_reject:<kind>] token gets 3 sends a round apart before that;
+# - an exception with a true `no_backoff` (something the user puts right at the venue) waits
+#   REJECT_STEADY_WAIT_S from its first time on and never longer: under the 5-min heartbeat, so the
+#   leg goes out within a heartbeat of the user's change, and rounds in between ask the venue nothing;
 # - the user is told once a key has failed 3 times in a row (not the first time: a one-off refusal
 #   is noise), once more 24 h after that (how long, how many times), then not until the reason
 #   changes or the leg goes through; a key quiet for 24 h is forgotten and counts from zero again.
@@ -272,6 +275,7 @@ def _order_error_fresh(symbol, error, leg='entry', now=None):
 # holds nothing back — and nothing here may stop the round.
 REJECT_BACKOFF_PATH = p('state/execution/reject_backoff.json')
 REJECT_BACKOFF_STEPS_S = (300, 900, 3600, 21600)
+REJECT_STEADY_WAIT_S = 240
 REJECT_UNTAGGED_FREE = 3
 REJECT_REMIND_AFTER_S = 86400
 REJECT_NOTIFY_AFTER = 3
@@ -341,6 +345,34 @@ def _reject_entry_sane(e, now):
         return False
     told = e.get('told', [])
     return isinstance(told, list) and all(isinstance(t, str) for t in told)
+
+
+def _book_rejection(backoff, symbol, exchange, e, signed_diff, reduce_only, names):
+    """Count one rejection, write its row; the notice to send ((key, default, kwargs)), or None."""
+    leg = 'reduce' if reduce_only else 'entry'
+    notice, seen = backoff.fail(exchange, symbol, leg, e, 1 if signed_diff > 0 else -1, backoff=not reduce_only)
+    extra = {'strategies': names} if names else {}
+    hours = int((seen['last_at'] - seen['first_at']) // 3600)
+    if notice:
+        extra.update(count=seen['count'],
+                     since=datetime.utcfromtimestamp(seen['first_at']).isoformat(),
+                     **({'reminder': True} if notice == 'reminder' else {}))
+    if not reduce_only:
+        extra['next_retry_at'] = seen.get('next_retry_at')
+    extra['_reject_leg'] = leg
+    _record_order_error(symbol, exchange, e, extra=extra, repeat=notice is None)
+    if notice == 'first':
+        logging.error(f"order error {symbol}: {e}")
+        return ('order_error', '⚠️ Order failed {symbol}: {error}', {'symbol': symbol, 'error': _reject_plain(e)})
+    if notice == 'reminder':
+        logging.error(f"order error {symbol}: still failing after {hours}h, {seen['count']} times: {e}")
+        return ('order_error_reminder', '⚠️ Order still failing {symbol} ({hours}h, {count} times): {error}',
+                {'symbol': symbol, 'error': _reject_plain(e), 'hours': hours, 'count': seen['count']})
+    if seen.get('notified_at') is None:
+        logging.warning(f"order error {symbol}: {e} — {seen['count']} in a row, told at {REJECT_NOTIFY_AFTER}")
+    else:
+        logging.debug(f"order error {symbol}: same reason again, already notified")
+    return None
 
 
 class _RejectBackoff:
@@ -438,7 +470,9 @@ class _RejectBackoff:
             e['reminded'] = True
             notice = 'reminder'
         token = re.match(r'\[order_reject:([a-z_]+)\]', _reject_front(error))
-        if backoff and not (token and token.group(1) in _REJECT_NO_BACKOFF):
+        if backoff and getattr(error, 'no_backoff', None) is True:
+            e['sign'], e['next_retry_at'] = sign, int(self.now + REJECT_STEADY_WAIT_S)
+        elif backoff and not (token and token.group(1) in _REJECT_NO_BACKOFF):
             e['streak'] = int(e.get('streak') or 0) + 1
             e['sign'] = sign
             step = e['streak'] - (0 if token else REJECT_UNTAGGED_FREE - 1)
@@ -483,6 +517,31 @@ class _RejectBackoff:
             self.dirty = False
         except (OSError, TypeError, ValueError) as e:
             logging.warning(f'{REJECT_BACKOFF_PATH} not written: {e}')
+
+
+# (symbol, exchange, error or None = it filled, signed_diff, reduce_only, contributors): how TWAP
+# executions ended, counted by the next round — REJECT_BACKOFF_PATH has one writer, the round
+_async_results = []
+
+
+def queue_async_result(symbol, exchange, error, signed_diff, reduce_only, contributors=None):
+    _async_results.append((symbol, exchange, error, signed_diff, reduce_only, contributors))
+
+
+def _count_async_results(backoff):
+    """Count what _async_results holds; the notices to send."""
+    out = []
+    while _async_results:
+        symbol, exchange, error, signed_diff, reduce_only, contributors = _async_results.pop(0)
+        try:
+            if error is None:
+                backoff.went_through(exchange, symbol, 'reduce' if reduce_only else 'entry')
+                continue
+            out.append(_book_rejection(backoff, symbol, exchange, error, signed_diff, reduce_only,
+                                       _strategy_names(contributors)))
+        except Exception as e:  # noqa: BLE001 — never stops a round
+            logging.warning(f'[reconcile] {symbol}: async result not counted ({type(e).__name__}: {e})')
+    return [n for n in out if n]
 
 
 def _reject_plain(error):
@@ -5501,6 +5560,8 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # clean round follows within one poll tick — the cost is one round's delay.
     halted_at_start = guard.halted()
     backoff = _RejectBackoff(halted_at_start)
+    for key, default, kw in _count_async_results(backoff):
+        _notify(key, default, **kw)
     # an order the venue took without a known outcome holds its symbol's entries, never the round
     parked = _settle_parked()
 
@@ -6076,36 +6137,9 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                         keep_marker = True
                     failed = True
                     break
-                notice, seen = backoff.fail(order.get('exchange'), symbol,
-                                            'reduce' if reduce_only else 'entry', e,
-                                            1 if sub_diff > 0 else -1, backoff=not reduce_only)
-                extra = {'strategies': names} if names else {}
-                hours = int((seen['last_at'] - seen['first_at']) // 3600)
-                if notice:
-                    extra.update(count=seen['count'],
-                                 since=datetime.utcfromtimestamp(seen['first_at']).isoformat(),
-                                 **({'reminder': True} if notice == 'reminder' else {}))
-                if not reduce_only:
-                    extra['next_retry_at'] = seen.get('next_retry_at')
-                extra['_reject_leg'] = 'reduce' if reduce_only else 'entry'
-                _record_order_error(symbol, order.get('exchange'), e, extra=extra,
-                                    repeat=notice is None)
-                if notice == 'first':
-                    logging.error(f"order error {symbol}: {e}")
-                    notices.append(('order_error', '⚠️ Order failed {symbol}: {error}',
-                                    {'symbol': symbol, 'error': _reject_plain(e)}))
-                elif notice == 'reminder':
-                    logging.error(f"order error {symbol}: still failing after {hours}h, "
-                                  f"{seen['count']} times: {e}")
-                    notices.append(('order_error_reminder',
-                                    '⚠️ Order still failing {symbol} ({hours}h, {count} times): {error}',
-                                    {'symbol': symbol, 'error': _reject_plain(e), 'hours': hours,
-                                     'count': seen['count']}))
-                elif seen.get('notified_at') is None:
-                    logging.warning(f"order error {symbol}: {e} — {seen['count']} in a row, told at "
-                                    f"{REJECT_NOTIFY_AFTER}")
-                else:
-                    logging.debug(f"order error {symbol}: same reason again, already notified")
+                told = _book_rejection(backoff, symbol, order.get('exchange'), e, sub_diff, reduce_only, names)
+                if told:
+                    notices.append(told)
                 failed = True
                 break
 

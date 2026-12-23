@@ -165,13 +165,15 @@ class netted_restore:
 def arm_restore(symbol, direction, qty, reduce_only=False):
     """An order lib's place_market_order, about to send (symbol, direction =
     the position it builds, qty in the caller's units): arms this thread's open
-    pass when the order is exactly the restore it was opened for."""
+    pass when the order is exactly the restore it was opened for. True = it is, and
+    the first one: a pass arms once."""
     p = getattr(_restore, "pass_", None)
-    if not p or p["spent"] or reduce_only:
+    if not p or p["armed"] or p["spent"] or reduce_only:
         return
     if (_canon_symbol(symbol) == _canon_symbol(p["symbol"]) and direction == p["direction"]
             and 0 < float(qty) <= p["qty"] * (1 + 1e-9) + 1e-12):
         p["armed"] = True
+        return True
 
 
 def entry_blocked():

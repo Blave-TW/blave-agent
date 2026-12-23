@@ -137,15 +137,39 @@ _APPEND = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
            | getattr(os, "O_BINARY", 0))
 
 
-def open_append(path, mode="ab", **open_kw):
-    """`open(path, "a"/"ab")` that refuses a symlink at `path` (O_NOFOLLOW; Windows has no
-    such flag, and a file symlink there needs a privilege). Usable as Popen stdout."""
-    fd = os.open(path, _APPEND, 0o666)
+def _fdopen(fd, mode, open_kw):
     try:
         return os.fdopen(fd, mode, **open_kw)
     except BaseException:
         os.close(fd)
         raise
+
+
+def _win_append_fd(path):
+    """O_APPEND on Windows is the C runtime's: it seeks, then writes, and a child given the handle as its stdout does not
+    even seek, so two processes on one log write over each other. A handle that may append but not write (FILE_GENERIC_WRITE
+    less FILE_WRITE_DATA) makes the system put every write at the end, the children's too."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    handle = create(os.fspath(path), 0x120116 & ~0x2, 0x3, None, 4, 0x80, None)   # share read|write, OPEN_ALWAYS, NORMAL
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return msvcrt.open_osfhandle(handle, _APPEND)
+
+
+def open_append(path, mode="ab", **open_kw):
+    """`open(path, "a"/"ab")` that refuses a symlink at `path` (O_NOFOLLOW; Windows has no
+    such flag, and a file symlink there needs a privilege). Usable as Popen stdout, by several processes at once."""
+    if os.name == "nt":
+        try:
+            return _fdopen(_win_append_fd(path), mode, open_kw)
+        except OSError:   # a close-all is started with this file as its log: the way before is better than not starting
+            pass
+    return _fdopen(os.open(path, _APPEND, 0o666), mode, open_kw)
 
 
 def append_line(path, text, encoding="utf-8"):

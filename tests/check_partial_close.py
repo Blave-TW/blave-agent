@@ -50,7 +50,7 @@ flatten._read_env = lambda path=".env": {"OKX_API_KEY": "x", "OKX_SECRET_KEY": "
 flatten._wait_for_inflight = lambda *a, **k: []
 flatten._record_order_error = lambda *a, **k: ERRS.append(a)
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None,
-                                      restart_stopped=lambda: False,
+                                      restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl",
                                       grant_halt_closes=lambda *a: None,
                                       hold_turn_money=lambda: None, TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 # the close fills above the entry's 70000: a book reduced by the fill's notional (the

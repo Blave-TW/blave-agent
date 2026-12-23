@@ -76,6 +76,9 @@ class Runaway(BaseException):
     """A mutant looping on the venue: escapes the lib's own except Exception."""
 
 
+REFUSED = {"too_small": "Order must have minimum value of $10. asset=0", "would_increase": "Reduce only order would increase position. asset=0"}
+
+
 class Fake:
     def __init__(self):
         self.seen = set()          # (signer, nonce) the API server has received
@@ -132,6 +135,8 @@ class Fake:
                 else:
                     out.append({"error": "Order was never placed, already canceled, or filled. asset=0"})
             return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": out}}}
+        if how in REFUSED:
+            return {"status": "ok", "response": {"type": "order", "data": {"statuses": [{"error": REFUSED[how]}]}}}
         if how == "builder_err" or (a.get("builder") and self.max_builder_fee < a["builder"]["f"]):
             reply = {"status": "ok", "response": {"type": "order", "data": {"statuses": [
                 {"error": "Builder fee has not been approved."}]}}}
@@ -289,7 +294,7 @@ def park(m, cid, exp_offset=0):
     """A sent-file row as a lost order leaves it, and the order itself unknown to the fake."""
     now = hl_block_ms()
     row = {"nonce": now - 5, "expires_after": now + 60_000 + exp_offset, "asset": 0, "coin": "BTC",
-           "signer": AGENT, "sent_hl": now - 1000}
+           "signer": AGENT, "sent_hl": now - 1000, "sz": "0.001"}
     m._sent_update(lambda d: d.__setitem__(m.cloid_of(cid), row))
     return row
 
@@ -338,8 +343,8 @@ def s_sent_before_post(m):
     m._post = spy
     m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
     row = next(iter(seen_row[0].values()), {}) if seen_row and seen_row[0] else {}
-    check(row.get("signer") == AGENT and row.get("nonce") == SIGNED[0][1] and row.get("expires_after", 0) > row.get("nonce", 0),
-          "sent row (nonce, expires_after, signer) is written before the order POST", row)
+    check(row.get("signer") == AGENT and row.get("nonce") == SIGNED[0][1] and row.get("expires_after", 0) > row.get("nonce", 0)
+          and float(row.get("sz", 0)) == 0.001, "sent row (nonce, expires_after, signer, size) is written before the order POST", row)
     reset(m)
     m._post = real
     m.SENT_PATH, keep = os.path.join("nodir", "x", "\0bad"), m.SENT_PATH
@@ -534,6 +539,30 @@ def s_restart_stop(m):
         check(m._noop(ENV, 1, "BTC") in ("accepted", "used"), "restart record: a noop (intent cancel) still goes out")
     finally:
         os.remove(guard.RESTART_STOP_PATH)
+
+
+def s_close_too_small(m):
+    """Hyperliquid refuses part of a position under $10: a close answers False, an entry raises; another refusal raises."""
+    for name, place in (("market", lambda ro: m.place_market_order(ENV, "BTCUSDT", "long", 0.001, reduce_only=ro)),
+                        ("limit", lambda ro: m.place_limit_order(ENV, "BTCUSDT", "long", 0.001, 50000, reduce_only=ro))):
+        for how, ro, want in (("too_small", True, False), ("too_small", False, "raised"), ("would_increase", True, "raised")):
+            reset(m)
+            FAKE.positions = [{"position": {"coin": "BTC", "szi": "0.01"}}]
+            FAKE.script = [how]
+            try:
+                got = place(ro)
+            except m.HyperliquidOrderError:
+                got = "raised"
+            check(got is want if want is False else got == want, f"{name} {'close' if ro else 'entry'}, {how}: {want}", got)
+        for side, held in (("long", "0.01"), ("short", "-0.01")):
+            for qty, whole in ((0.0001, False), (0.0001, True), (0.0003, False)):   # about $5, $5, $15
+                reset(m)
+                FAKE.positions = [{"position": {"coin": "BTC", "szi": ("-" if side == "short" else "") + str(qty) if whole else held}}]
+                got = (m.place_market_order(ENV, "BTCUSDT", side, qty, reduce_only=True) if name == "market" else
+                       m.place_limit_order(ENV, "BTCUSDT", side, qty, 50000, reduce_only=True))
+                goes = whole or qty == 0.0003
+                check(bool(got) is goes and len(orders_sent()) == (1 if goes else 0),
+                      f"{name} close of {qty} BTC {side}, {'all' if whole else 'part'} of it: {'sent' if goes else 'False, not signed'}", got)
 
 
 def s_reduce_only(m):
@@ -900,7 +929,8 @@ def s_resolve_a_b(m):
     for raw, executed, want in (("iocCancelRejected", "0", (0, 0)), ("minTradeNtlRejected", "0", (0, 0)),
                                 ("marginCanceled", "0.0004", (0.0004, 50000.0)), ("canceled", "0", (0, 0)),
                                 ("weirdNewStatus", "0", None), ("open", "0", None),
-                                ("scheduledCancel", "0", (0, 0)), ("filled", "nofills", None)):
+                                ("scheduledCancel", "0", (0, 0)), ("filled", "nofills", None),
+                                ("filled", "0.0004", (0.0004, 50000.0)), ("filled", "0", None)):
         reset(m)
         FAKE.orders[oid] = {"order": {"coin": "BTC", "oid": oid, "cloid": None, "origSz": "0.001",
                                       "sz": "0" if executed == "nofills" else str(round(0.001 - float(executed), 8)),
@@ -921,6 +951,61 @@ def s_resolve_a_b(m):
     got = m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid, parked_at=CLOCK.wall - 10 ** 6)
     check(got == (0.001, 50100.0) and m._sent_load() == {},
           "resolve b: unknownOid → fills by cloid around the SEND time (not parked_at)", got)
+
+
+def s_resolve_short_fills(m):
+    """No order under the cloid and fill rows that add up to less than was sent: never booked as found."""
+    cid = "rc261221000000000013"
+
+    def start(*sizes, sent="0.001", side=None):
+        reset(m)
+        clear_audit()
+        row = park(m, cid)
+        if sent is None:   # written by a lib from before the size was kept
+            m._sent_update(lambda doc: doc[m.cloid_of(cid)].pop("sz"))
+        for i, sz in enumerate(sizes):
+            FAKE.fills.append({"oid": 77, "cloid": m.cloid_of(cid), "sz": sz, "px": "50100", "time": row["sent_hl"] + 2000 + i, "tid": i})
+        FAKE.seen.add((AGENT, row["nonce"]))
+
+    def ask(**kw):
+        return m.resolve_unknown_order(ENV, "BTCUSDT", client_order_id=cid, **kw)
+    start("0.0004")
+    got = [ask()]
+    for _ in range(4):
+        advance(31)
+        got.append(ask())
+    check(got == [None] * 5 and m._sent_load() and not noops_sent(), "rows short: unknown, the row kept, nothing signed", got)
+    FAKE.fills.append({"oid": 77, "cloid": m.cloid_of(cid), "sz": "0.0006", "px": "50200", "time": m._sent_load()[m.cloid_of(cid)]["sent_hl"] + 2100, "tid": 9})
+    got = ask()
+    check(got == (0.001, 50160.0) and m._sent_load() == {}, "…the missing row arrives: booked whole, once", got)
+    start("0.0004")
+    got = []
+    for wait in (400, 3600, 86_400, 86_400 - 4500):   # past every other deadline, up to 8 minutes before two days
+        advance(wait)
+        got.append(ask())
+    check(got == [None] * 4 and m._sent_load() and not noops_sent(), "rows short all along: held for two days, the agent's resolve() is the way out", got)
+    advance(600)
+    got = ask()
+    check(got == (0.0004, 50100.0) and m._sent_load() == {} and not noops_sent(), "…then what the rows say, never (0, 0)", got)
+    check(any(e.get("event") == "hl_park_short_fills" for e in audit_events()), "…audited")
+
+    def known(status, left):
+        FAKE.orders[77] = {"order": {"coin": "BTC", "oid": 77, "cloid": None, "origSz": "0.001", "sz": left, "timestamp": hl_block_ms()}, "status": status}
+    start("0.0004")
+    known("filled", "0.0006")
+    check(ask() == (0.0004, 50100.0), "the oid on the rows finds the order: a part fill is settled at once")
+    start("0.0004")
+    known("filled", "0")
+    check(ask() is None, "…the order says more than the rows: unknown")
+    advance(400)
+    got = ask()
+    check(got == (0.001, 50100.0), "…for 300 s at most, then the order's own amount at the rows' price", got)
+    start("0.0004")
+    known("open", "0.0006")
+    advance(400)
+    check(ask() is None, "…still resting: unknown, however late")
+    start("0.0004", sent=None)
+    check(ask() == (0.0004, 50100.0), "a sent row without the size: the rows as found, as before")
 
 
 def s_resolve_c_d(m):
@@ -1047,9 +1132,9 @@ def s_nonce_paths(m):
 
 
 SCENARIOS = [s_market_fill, s_thousand_coin, s_sent_before_post, s_lost_noop_accepted, s_lost_landed_found, s_lost_duplicate_not_found,
-             s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
+             s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b, s_resolve_short_fills,
              s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths,
-             s_reduce_only, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
+             s_reduce_only, s_close_too_small, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
              s_halt_owner_and_shape, s_locked_first, s_price_gate, s_network_switch, s_ledger_and_symbols,
              s_fills_paging, s_network_record, s_long_refusal_keeps_tag, s_resolve_locked, s_instrument_gate]
 
@@ -1076,11 +1161,38 @@ for word in ("batchModify", "batch_modify", '"modify"', "updateIsolatedMargin", 
 for word in ("HYPERLIQUID_SECRET_KEY", "_resolve", "_vault_secret", "hyperliquid_vault", "_take_local_line",
              "_read_plain", "use_local_secrets"):
     check(word not in src, f"the order lib never reads a key ({word})")
-posts = {getattr(n, "name", "") for n in __import__("ast").walk(__import__("ast").parse(src))
-         if isinstance(n, __import__("ast").FunctionDef) and '_post("/exchange"' in __import__("ast").get_source_segment(src, n)
-         and not any(isinstance(c, __import__("ast").FunctionDef) and c is not n for c in __import__("ast").walk(n))}
-check(posts == {"_noop", "_send_order", "cancel_order"}, "/exchange is posted only from _noop, _send_order, cancel_order",
-      posts)
+
+
+def posters(text):
+    """(functions whose code names "/exchange", the ones among them where it is not `_wallet_check(env, _post("/exchange",
+    …))`), by top-level definition; "" = module level."""
+    import ast
+    named, bare = set(), set()
+    for top in ast.parse(text).body:
+        docs = {id(n.body[0].value) for n in ast.walk(top) if isinstance(n, (ast.FunctionDef, ast.ClassDef))
+                and isinstance(n.body[0], ast.Expr)} | ({id(top.value)} if isinstance(top, ast.Expr) else set())
+        checked = {id(c.args[1].args[0]) for c in ast.walk(top) if isinstance(c, ast.Call) and len(c.args) == 2
+                   and getattr(c.func, "id", "") == "_wallet_check" and isinstance(c.args[1], ast.Call)
+                   and getattr(c.args[1].func, "id", "") == "_post" and c.args[1].args}
+        for n in ast.walk(top):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and "/exchange" in n.value and id(n) not in docs:
+                named.add(getattr(top, "name", ""))
+                if id(n) not in checked:
+                    bare.add(getattr(top, "name", ""))
+    return named, bare
+
+
+SENDERS = {"_noop", "_send_order", "cancel_order"}
+named, bare = posters(src)
+check(named == SENDERS and src.count('_post("/exchange"') == 3, "/exchange is posted only from _noop, _send_order, cancel_order, once each", named)
+check(not bare, "every reply of /exchange goes through _wallet_check", bare)
+check(posters(src + '\ndef sneak(b):\n    return _post("/exchange", b)\n') == (SENDERS | {"sneak"}, {"sneak"})
+      and posters(src + '\nPATH = "/exchange"\n')[0] == SENDERS | {""}, "…a fourth poster, an unchecked reply and the path under a name are each seen")
+REACH = re.compile(r"order_hyperliquid(\.| import .*)(_post|_wallet_check|_send_order)\b")
+check(REACH.search("lib.order_hyperliquid._post(") and REACH.search("from lib.order_hyperliquid import BASE, _post"), "…the pattern below sees both ways in")
+others = [f"{d}/{f}" for d in ("lib", "manager", "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d)))
+          if f.endswith(".py") and f != "order_hyperliquid.py" and REACH.search(open(os.path.join(ROOT, d, f), encoding="utf-8").read())]
+check(not others, "no other module reaches the send to /exchange", others)
 check("time.time()" not in re.sub(r"_new_cid\(\):.*?\n\n", "", src, flags=re.S),
       "no wall clock outside the client id stamp")
 
@@ -1111,9 +1223,17 @@ MUTANTS = [
      "return _anchor[0] + int((time.time() - _anchor[1]) * 1000)"),
     ("noop2 before +10 s", 'now_hl >= exp + NOOP2_AFTER_MS', 'now_hl >= exp'),
     ("noop2 every call", 'and (not tried or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
-    ("Canceled read as no fill", 'executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left',
-     'executed = orig if fam in ("filled", "open") else Decimal(0)'),
-    ("Canceled fills not cross-checked", 'if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9"):', 'if False:'),
+    ("Canceled read as no fill", 'executed = Decimal(0) if fam == "rejected" else orig - left',
+     'executed = orig - left if fam in ("filled", "open") else Decimal(0)'),
+    ("a part fill read as whole", 'executed = Decimal(0) if fam == "rejected" else orig - left',
+     'executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left'),
+    ("Canceled fills not cross-checked", 'if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9") and not rows_short_ok:', 'if False:'),
+    ("short fill rows booked", 'if sent is not None and Decimal(str(qty)) < sent', 'if False and Decimal(str(qty)) < sent'),
+    ("short fill rows never end", 'return _sum_fills(rows)[:2] if now_hl > int(row["sent_hl"]) + SENT_KEEP_MS else None', 'return None'),
+    ("short fill rows booked once late", 'if now_hl > int(row["sent_hl"]) + SENT_KEEP_MS else None', 'if now_hl > int(row["expires_after"]) + RELEASE_AFTER_MS else None'),
+    ("the size not kept with the sent row", '"sent_hl": sent_hl, "sz": str(o["sz"])}', '"sent_hl": sent_hl}'),
+    ("the order's own amount not asked", 'if not order_id and rows[0].get("oid") is not None:', 'if False:'),
+    ("a resting order settled by its rows", 'if o is not None and o["status"] == "open":\n            return None\n        if o is not None and o["executed_qty"]', 'if o is not None and o["executed_qty"]'),
     ("unverified still signs a noop", 'if not acct.VERIFIED_MODES:', 'if False:'),
     ("c starves d", 'and not (tried and now_hl > exp + RELEASE_AFTER_MS)', ''),
     ("unknown status guessed", 'raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")',
@@ -1129,7 +1249,10 @@ MUTANTS = [
     ("no regate before a resend", '        regate(why)\n', '\n'),
     ("builder kept on resend", 'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder, builder_dropped = None, True',
      'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder_dropped = True'),
-    ("reduce cap removed", 'q = min(q, _floor(leg, szd))', 'pass'),
+    ("reduce cap removed", 'q, whole = min(q, _floor(leg, szd)), q >= leg', 'whole = q >= leg'),
+    ("a small part is signed", 'if reduce_only and not whole and max(', 'if False and max('),
+    ("the whole of a small position refused", 'if reduce_only and not whole and max(', 'if reduce_only and max('),
+    ("a small part is signed, limit", 'if not whole and float(q) * float(px) < MIN_NOTIONAL', 'if not reduce_only and float(q) * float(px) < MIN_NOTIONAL'),
     ("reduce direction sign", 'leg = held if direction == "long" else -held', 'leg = abs(held)'),
     ("wire without reduce-only", '"sz": float(o["sz"]), "reduce_only": o["reduce_only"],', '"sz": float(o["sz"]), "reduce_only": False,'),
     ("too low taken as accepted", 'if err.startswith(NONCE_TOO_LOW):\n        return "low"', 'if err.startswith(NONCE_TOO_LOW):\n        return "accepted"'),
@@ -1145,6 +1268,8 @@ MUTANTS = [
     ("key-shape pause untagged", 'tag = getattr(e, "tag", None) or hl_sign.KEY_PLAIN_TAG', 'tag = getattr(e, "tag", None) or ""'),
     ("old row dropped before the resend's", 'stale = cloid_of(cid)  # its row', '_sent_drop(cloid_of(cid)); stale = None  # its row'),
     ("lock read after the signer", '    _locked()\n    fields = {"symbol": symbol, "order_id"', '    fields = {"symbol": symbol, "order_id"'),
+    ("any refused close is False", 'return reduce_only and e.kind is not None and e.kind == getattr(reject_token, "BELOW_MIN_SIZE", None)', 'return reduce_only'),
+    ("a small entry is False too", 'return reduce_only and e.kind is not None', 'return e.kind is not None'),
     ("nonce lock per account", 'return NONCE_LOCK.format(signer)', 'return p(NONCE_LOCK.format(signer))'),
     ("cancel by cloid with an oid", 'if order_id:\n        action = hl_sign.cancel_action', 'if False:\n        action = hl_sign.cancel_action'),
     ("cloid without zero padding", 'return "rc%018d" % n', 'return "rc%d" % n'),

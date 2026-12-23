@@ -753,6 +753,104 @@ def _takes(fn, name):
     return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
+# Hyperliquid's request limit is per minute and per IP, everything on the machine together: a close that met it (HTTP 429
+# before anything was sent) goes out once the minute has moved on. The waits of one run add up to this at most, the tries
+# that ran into the limit included; the venues and accounts after it wait that much longer (FLATTEN_ALL_MAX_S is 540).
+RATE_LIMIT_MAX_S = 60.0
+RATE_LIMIT_GAP_S = 10.0
+# _flatten sets it per run. end (time.monotonic): an agent turn's settle_end
+_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False, "pauses": (set(), 0)}
+# the row says it in its field too, {"reason": "resumed"}: the user's own doing, not a close that failed
+RESUMED = "沒有平倉：中途按了「啟動下單」。 / Not closed: trading was started midway."
+
+
+class _Resumed(RuntimeError):
+    pass
+
+
+def _pauses():
+    """(whose pauses this process is under: None = the machine's, else its account; the size of the audit log now)."""
+    acct = os.environ.get("BLAVE_ACCOUNT") or None
+    held = ({None} if os.path.exists(guard.HALT_PATH) else set()) | ({acct} if acct and guard.account_halted(acct) else set())
+    try:
+        return held, os.path.getsize(guard.AUDIT_PATH)
+    except OSError:
+        return held, 0
+
+
+def _started_since(held, size):
+    """Did 啟動下單 lift every pause in `held` after the audit log was `size` long? By its halt_cleared lines, not by the
+    pause file: an automatic pause, or a second press of the close, writes a pause that stayed on all along anew."""
+    mine, gone = {None, os.environ.get("BLAVE_ACCOUNT") or None}, set()
+    try:
+        with open(guard.AUDIT_PATH, "rb") as f:
+            f.seek(size)
+            for line in f:
+                try:
+                    e = json.loads(line) if b"halt_cleared" in line else {}
+                except ValueError:
+                    continue
+                # account_promoted: an account's pause carried over to the machine's, nothing started
+                if e.get("event") == "halt_cleared" and not e.get("scope") and e.get("source") != "account_promoted":
+                    gone.add(e.get("account"))
+    except OSError:
+        return False
+    return bool(gone & mine) and held <= gone
+
+
+def _resumed():
+    """After a wait: has the user pressed 啟動下單 meanwhile? From then on this run sends nothing more, at any venue. Paused
+    again since counts too: the strategies ran in between, so what this run read before the wait may be gone. The files,
+    not guard.halted(): a pause this process put on itself stays on in its own memory."""
+    if _RATE_LIMIT["waited"] and not _RATE_LIMIT["resumed"] and not guard.restart_stopped():
+        _RATE_LIMIT["resumed"] = not os.path.exists(guard.halt_on_file()) or _started_since(*_RATE_LIMIT["pauses"])
+    return _RATE_LIMIT["resumed"]
+
+
+def _still_paused():
+    """Right before the sends _past_rate_limit does not wrap: lots, spot, a netted restore."""
+    if _resumed():
+        raise _Resumed(RESUMED)
+
+
+def _record_not_closed(key, vid, e, text):
+    """The row of a close, or a venue, given up on `e`."""
+    if isinstance(e, _Resumed):
+        _note(vid, key, "resumed")
+        return _record_order_error(key, vid, f"close-all: {RESUMED}", {"reason": "resumed"})
+    return _record_order_error(key, vid, text)
+
+
+def _past_rate_limit(vid, call):
+    """call(); again after a wait while it raises an error with rate_limited True, which only the Hyperliquid libs set,
+    for lookups before a send. Every other error, and every other venue's 429, goes straight through."""
+    while True:
+        _still_paused()
+        at = time.monotonic()
+        try:
+            return call()
+        except Exception as e:
+            if getattr(e, "rate_limited", False) is not True:
+                raise
+            _RATE_LIMIT["left"] -= time.monotonic() - at + RATE_LIMIT_GAP_S
+            if _RATE_LIMIT["left"] < 0 or (_RATE_LIMIT["end"] is not None
+                                           and time.monotonic() + RATE_LIMIT_GAP_S > _RATE_LIMIT["end"]):
+                raise
+            logging.warning(f"[{vid}] over the request limit ({e}) — trying again in {RATE_LIMIT_GAP_S:.0f}s")
+        time.sleep(RATE_LIMIT_GAP_S)
+        _RATE_LIMIT["waited"] = True
+
+
+def _still_held(acct, env, vid, key, side):
+    """Does the account still hold `key` on `side`? A read that fails says yes: never told closed on a guess."""
+    try:
+        return any(_book_key(vid, p.get("symbol")) == key and p.get("side") == side and float(p.get("size") or 0) > 0
+                   for p in acct.get_positions(env))
+    except Exception as e:
+        logging.warning(f"[{vid}] {key}: positions not re-read after a close that was not taken: {e}")
+        return True
+
+
 def _user_close(fn):
     """{"user_close": True} for an order call that names it (lib/order_paper: a TW stock closes now
     at the last price, session or not — Wei 11-15), else {}. Named only: a **kwargs lib could
@@ -1090,6 +1188,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             continue
         try:
             cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
+            _still_paused()
             _arm_mark(vid, order, f"{sym}@spot", sym, -1,
                       _book_cost(book.get(sym) if book is not None else None, amt, usd), spot=True)
             result = order.place_spot_market_order(env, sym, "sell", base_qty=amt,
@@ -1113,7 +1212,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
                 continue
             logging.error(f"[{vid}] close-all spot {sym} failed: {e}")
             _note_reply(vid, f"{sym}@spot", e)
-            _record_order_error(sym, vid, f"close-all spot: {e}")
+            _record_not_closed(sym, vid, e, f"close-all spot: {e}")
             errors += 1
             continue
         if result is False:
@@ -1268,6 +1367,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
         cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
         _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, _book_cost(row, qty, 0), netted_exit=True)
         try:
+            _still_paused()
             with guard.netted_restore(sym, other, qty, "flatten"):
                 result = order.place_market_order(env, sym, other, qty, client_order_id=cid,
                                                   reduce_only=False)
@@ -1286,7 +1386,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             _drop_mark()
             logging.error(f"[{vid}] restoring the netted {sym} failed: {e}")
             _note_reply(vid, key, e)
-            _record_order_error(key, vid, f"close-all: 還原被淨額的部位失敗: {e}")
+            _record_not_closed(key, vid, e, f"close-all: 還原被淨額的部位失敗: {e}")
             unclosed.add(key)
             errors += 1
             continue
@@ -1614,7 +1714,7 @@ def _verify_flat(env, settle_end):
                 _wait_snapshot_settled(vid, acct, wait_s=None if settle_end is None
                                        else max(0.0, settle_end - time.time()))
                 rows = (acct.get_positions(env, book_months=months) if months is not None
-                        else acct.get_positions(env))
+                        else _past_rate_limit(vid, lambda: acct.get_positions(env)))
                 if own:
                     book = ledger_positions(vid) if per_venue else ledger_positions()
                     left = {k for k, r in book.items()
@@ -1779,6 +1879,8 @@ def _flatten():
     sweep_ok = True
     # one settle-wait budget for the whole run when this is an agent turn (TURN_SETTLE_BUDGET_S); None = per venue
     settle_end = time.time() + TURN_SETTLE_BUDGET_S if os.environ.get("BLAVE_TURN_INTERRUPT_FILE") else None
+    _RATE_LIMIT.update(left=RATE_LIMIT_MAX_S, end=time.monotonic() + settle_end - time.time() if settle_end else None,
+                       waited=False, resumed=False, pauses=_pauses())
     for vid in _venues(env):
         if SCOPE is not None and vid not in SCOPE and venue_of(vid) not in SCOPE:
             continue
@@ -1809,7 +1911,7 @@ def _flatten():
                 positions = acct.get_positions(env, book_months=months_by_key)
             else:
                 months_by_key = None
-                positions = acct.get_positions(env)
+                positions = _past_rate_limit(vid, lambda: acct.get_positions(env))
             if _empty_read_untrusted(acct, positions, ledger):
                 raise RuntimeError("the broker answered 查無資料 for positions while the bot's book holds "
                                    f"{','.join(sorted(ledger))} — not treated as closed")
@@ -1833,7 +1935,7 @@ def _flatten():
             continue
         except Exception as e:
             logging.error(f"[{vid}] get_positions failed: {e}")
-            _record_order_error("*", vid, f"close-all: get_positions failed: {e}")
+            _record_not_closed("*", vid, e, f"close-all: get_positions failed: {e}")
             errors += 1
             sweep_ok = False
             continue
@@ -2001,6 +2103,7 @@ def _flatten():
                         logging.info(f"[{vid}] {sym} {side}: under one lot — nothing to close")
                         closed_symbols.add(key)
                         continue
+                    _still_paused()
                     _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
                     result = order.place_contract_market_order(
                         env, sym, side, int(size), p.get("contract_value") or 1.0,
@@ -2013,7 +2116,7 @@ def _flatten():
                         # position would be left behind as "dust" (audit S2). A
                         # venue that does reject the close reports it as a visible
                         # error below, not a silent leave.
-                        order.format_qty(env, sym, size)
+                        _past_rate_limit(vid, lambda: order.format_qty(env, sym, size))
                     except ValueError as e:
                         # only a confirmed below-minimum is dust: a suspended / delisting contract raises
                         # ValueError too, and booking it flat would let close_then_unbind drop its keys
@@ -2029,7 +2132,8 @@ def _flatten():
                     sj_base = _sinopac_base(key) if venue_of(vid) == _SINOPAC else None
                     pres_base = _president_base() if venue_of(vid) == venue_traits.PRESIDENT else None
                     _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
-                    result = order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw)
+                    result = _past_rate_limit(
+                        vid, lambda: order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw))
             except Exception as e:
                 u = _unknown_outcome(e, vid, sym, cid) if sym else None
                 if u is not None:
@@ -2052,10 +2156,30 @@ def _flatten():
                 logging.error(f"[{vid}] close {p.get('symbol')} failed: {e}")
                 if sym:
                     _note_reply(vid, _book_key(vid, sym), e)
-                _record_order_error(_book_key(vid, sym) if sym else "?", vid, f"close-all: {e}")
+                _record_not_closed(_book_key(vid, sym) if sym else "?", vid, e, f"close-all: {e}")
                 errors += 1
                 if sym:
                     unclosed.add(_book_key(vid, sym))
+                continue
+            if result is False:
+                _drop_mark()
+                # nothing filled: a close this small is not taken (Bybit under $5, Hyperliquid a part under $10), or the
+                # leg went between the read and the send. A size under the venue's step never gets here (format_qty above)
+                if not _still_held(acct, env, vid, key, side):
+                    logging.info(f"[{vid}] {sym} {side}: gone before the close — nothing sent")
+                    closed_symbols.add(key)
+                    continue
+                label = venue_traits.get(venue_of(vid), "label") or vid
+                part_min = venue_traits.get(venue_of(vid), "part_close_min")
+                logging.error(f"[{vid}] {sym}: close of {size} not taken — still open")
+                _record_order_error(key, vid, "close-all: " + (
+                    "這筆平倉沒有成交，部位還在。跟 agent 說要平倉。" if venue_of(vid) == "paper"
+                    else f"部位還在，{label} 不收低於 {part_min} 美元的部分平倉。到官網至少平 {part_min} 美元，會動到你自己的部位。"
+                    if part_min
+                    else f"{label} 這筆平倉沒有成交，部位還在。到 {label} app 平掉。"))
+                errors += 1
+                unclosed.add(key)
+                _note(vid, key, "no_fill")
                 continue
             # what the venue actually filled: a canceled-with-fill close (OKX
             # _confirm returns those) is a partial close, and its remainder is
@@ -2439,7 +2563,7 @@ def _close_account(account, argv, started, limit, waiting, passes, stop, deadlin
         if stop and not any(os.path.exists(x) for x in (stop, guard.HALT_PATH)) and not guard.account_halted(account):
             # the user pressed 啟動下單 while this one waited its turn: closing now would undo that and pause it again
             logging.error(f"close-all: {account}: trading was started again before its turn — not closed")
-            return None, "trading was started again before its turn"
+            return None, RESUMED
         if passes and not guard.relay_close_all_pass([account]):
             logging.error(f"close-all: no pass written for {account} — it is not closed")
         since = time.time()
@@ -2522,8 +2646,11 @@ def _record_unclosed(account_ids, results, merged, started):
             told.add(a)
             # the row its own flatten writes: the venue, and the account beside it. symbol "*" and the close-all: prefix
             # are what the pages and the notification word it from (「平倉沒有完成，部位可能還在。」); this text is their tooltip
-            _record_order_error("*", venue_of(a), f"close-all: this account was not closed by this run ({open_[a][1]}) — "
-                                "check its positions at the exchange", {"account": a})
+            why = open_[a][1]
+            _record_order_error("*", venue_of(a), *(
+                (f"close-all: {RESUMED}", {"account": a, "reason": "resumed"}) if why == RESUMED else
+                (f"close-all: this account was not closed by this run ({why}) — check its positions at the exchange",
+                 {"account": a})))
 
 
 def flatten_accounts(account_ids, argv):

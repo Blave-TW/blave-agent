@@ -238,6 +238,7 @@ def run_twap(
         except Exception as e:
             record["error"] = str(e)
             consec_err += 1
+            refused = getattr(e, "no_backoff", None) is True   # the user puts it right at the venue: no slice will go
             logging.error(f"TWAP slice {i+1}/{n_slices} error: {e}")
             _notify(f"TWAP {i+1}/{n_slices} ERROR: {e}")
         else:
@@ -253,6 +254,9 @@ def run_twap(
         # 3 consecutive failed slices = the venue is rejecting this order shape
         # (halt, minimum, dead key) — the remaining slices would fail the same
         # way and each one costs a Telegram; stop and let reconcile re-diff.
+        if consec_err and refused:
+            aborted = True   # told by the line above and the summary
+            break
         if consec_err >= 3:
             aborted = True
             abort_msg = f"TWAP aborted: {consec_err} consecutive slice failures"
@@ -874,6 +878,17 @@ def _fallback_market(symbol, reason, signed_diff, asset_spec, reduce_only, excha
                             contributors=contributors)
 
 
+def _check_entry():
+    """Raises what the bound venue's order lib refuses every entry with now (check_entry; a lib without one = no such
+    refusal). The market path does not need it: its one order is refused by itself."""
+    from lib.venue_wiring import detect_venue, read_env
+    env = read_env()
+    vid = detect_venue(env)
+    fn = getattr(importlib.import_module(f"lib.order_{venue_of(vid)}"), "check_entry", None) if vid else None
+    if fn:
+        fn(env)
+
+
 def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                    exchange=None, contributors=None):
     """Reconciler place_order entry point for auto-wired venues.
@@ -973,6 +988,10 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         return auto_place_order(symbol, signed_diff, asset_spec, reduce_only, exchange,
                                 contributors=contributors)
 
+    # as above, for a refusal the account itself is the reason of: before a thread, or a notice of a style, per round
+    if not reduce_only:
+        _check_entry()
+
     if stype == "twap":
         try:
             duration_min = min(max(int(spec.get("duration_min")), 1), 1440)
@@ -999,6 +1018,11 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         if tools is None:
             return _fallback_market(symbol, "venue has no limit layer yet",
                                     signed_diff, asset_spec, reduce_only, exchange, contributors)
+        off = getattr(importlib.import_module(f"lib.order_{venue_of(tools['venue'])}"),
+                      "CHASE_OFF", None)
+        if off:
+            return _fallback_market(symbol, off, signed_diff, asset_spec, reduce_only, exchange,
+                                    contributors)
         return _launch(key, "chase", _chase_thread,
                        (symbol, signed_diff, asset_spec, reduce_only, exchange,
                         contributors, tools),
@@ -1096,16 +1120,48 @@ def _account_held(exchange):
     return bool(venue) and guard.account_held(str(venue).lower())
 
 
+def _with_price(symbol, placed):
+    """A market order that came back filled without its price: asked again for a few seconds. Still
+    none → OrderOutcomeUnknown under its order id — booked from the venue's answer once it has one,
+    never read as not filled."""
+    from lib import venue_wiring
+    from lib.portfolio import split_key
+    from lib.unconfirmed import OrderOutcomeUnknown
+    sym, market = split_key(symbol)
+    venue, oid = placed.get("exchange"), str(placed.get("order_id") or "") or None
+    entry = {"key": symbol, "venue": venue, "venue_symbol": sym, "order_id": oid, "limit": True}
+    give_up = time.monotonic() + _FILL_READ_MAX_S
+    for gap in _FILL_READ_GAPS_S if oid else ():
+        if time.monotonic() + gap > give_up:
+            break
+        time.sleep(gap)
+        qty, price = venue_wiring.query_parked_order(entry) or (0, 0)
+        if qty > 0 and price > 0:
+            # a spot buy's answer is net of its fee: placed carries both quantities already
+            return {**placed, "avg_price": price, **({} if market == "spot" else {"executed_qty": qty})}
+    e = OrderOutcomeUnknown(
+        f"{venue} {sym} order {oid or '(no id)'} filled {placed['executed_qty']}, its price could not be "
+        f"read — check the position, do not resubmit", venue=venue, venue_symbol=sym, order_id=oid)
+    e.netted_room = float(placed.get("netted_qty") or 0)
+    e.netted_exit = bool(placed.get("netted_exit"))
+    e.unpriced = True
+    raise e
+
+
 def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributors, stop,
                    why=None, **kw):
     """auto_place_order for the async styles. An order whose outcome is unknown
-    (lib/unconfirmed.OrderOutcomeUnknown) is parked — or HALTs when it cannot be — and the
-    whole execution stops: treating it as a failed slice would book it as unfilled and the
-    completion re-diff would send it again (audit v034 P1-2)."""
+    (lib/unconfirmed.OrderOutcomeUnknown; filled, but its price not readable: _with_price) is
+    parked — or HALTs when it cannot be — and the whole execution stops: treating it as a failed
+    slice would book it as unfilled and the completion re-diff would send it again (audit v034 P1-2)."""
     from lib.venue_wiring import auto_place_order
     try:
-        return auto_place_order(symbol, signed, asset_spec, reduce_only, exchange,
-                                contributors=contributors, **kw)
+        placed = auto_place_order(symbol, signed, asset_spec, reduce_only, exchange,
+                                  contributors=contributors, **kw)
+        if (isinstance(placed, dict) and float(placed.get("executed_qty") or 0) > 0
+                and not float(placed.get("avg_price") or 0)):
+            placed = _with_price(symbol, placed)
+        return placed
     except Exception as e:
         try:
             from lib.unconfirmed import OrderOutcomeUnknown
@@ -1114,7 +1170,9 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
         if not isinstance(e, OrderOutcomeUnknown):
             raise
         from lib.portfolio import park_or_halt
-        got = park_or_halt(symbol, exchange, e, signed, reduce_only, asset_spec, contributors)
+        # limit=True: looked up by its order id where it was sent (a spot order on the spot side)
+        got = park_or_halt(symbol, exchange, e, signed, reduce_only, asset_spec, contributors,
+                           **({"limit": True} if getattr(e, "unpriced", False) else {}))
         if why is not None:
             why["stop"] = "unknown"
         stop.set()
@@ -1172,8 +1230,8 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
             stop.set()
             raise RuntimeError("slice below exchange minimum — stopping execution")
         price = float(placed.get("avg_price") or 0)
-        if not price:
-            raise RuntimeError(f"venue returned no fill price: {placed}")
+        if not price:   # _place_or_park: only an order that filled nothing comes back without one
+            raise RuntimeError(f"venue filled nothing: {placed}")
         venue_seen["id"] = placed.get("exchange") or venue_seen["id"]
         base = float(placed.get("executed_qty") or 0)
         # the book gets the coins that moved (a spot buy's fee comes out of the coin)
@@ -1278,6 +1336,22 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         apply_ledger_writeoff(symbol, writeoff, execution=style)
 
 
+_TWAP_STOPS = {"halt": "state/HALT set", "restart": "machine restarted",
+               "account_hold": "exchange account unconfirmed", "unknown": "order outcome unknown"}
+
+
+def _queue_result(symbol, exchange, error, signed_diff, reduce_only, contributors=None):
+    """How the execution ended, for the next round's rejection count (3 in a row = one notice)."""
+    try:
+        from lib.portfolio import queue_async_result
+    except ImportError:  # files reach a machine one at a time
+        if error is not None:
+            from lib.portfolio import _record_order_error
+            _record_order_error(symbol, exchange, error)
+        return
+    queue_async_result(symbol, exchange, error, signed_diff, reduce_only, contributors)
+
+
 def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                  contributors, duration_min, n_slices, stop):
     from lib.venue_wiring import auto_place_order
@@ -1305,9 +1379,21 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         # remainder instead of an abort/re-dispatch loop that never converges.
         remaining = total - filled
         if why.get("stop") == "below_min" and remaining > _RESIDUAL_USD:
-            placed = _place_or_park(symbol, remaining if signed_diff > 0 else -remaining,
-                                    asset_spec, reduce_only, exchange, contributors, stop, why,
-                                    **_sold_kw(venue_seen))
+            from lib import guard
+            try:
+                placed = _place_or_park(symbol, remaining if signed_diff > 0 else -remaining,
+                                        asset_spec, reduce_only, exchange, contributors, stop, why,
+                                        **_sold_kw(venue_seen))
+            except guard.Halted as e:
+                placed, why["stop"] = None, "halt"
+                logging.info(f"[execute] {key} {style}: remainder not sent ({e})")
+            except Exception as e:
+                # the slices' fills are still booked below; parked = its row is the notice
+                placed = None
+                if why.get("stop") != "unknown":
+                    why["stop"] = "error"
+                    logging.error(f"[execute] {key} {style}: remainder failed ({e})")
+                    _queue_result(symbol, exchange, e, signed_diff, reduce_only, contributors)
             if isinstance(placed, dict):
                 if placed.get("writeoff"):
                     venue_seen["writeoff"] = placed["writeoff"]
@@ -1325,12 +1411,15 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                        f"remainder ${usd:,.2f} filled at market")
             # placed False = even one market order is under the minimum:
             # nothing to do, stay quiet (matches the market path's semantics)
+        if filled > 0 and why.get("stop") not in ("error", "unknown"):
+            _queue_result(symbol, exchange, None, signed_diff, reduce_only)
         _finish(symbol, signed_diff, asset_spec, reduce_only, venue_seen["id"],
                 contributors, style, filled, vwap, aborted,
                 below_min=why.get("stop") == "below_min",
+                already_reported=why.get("stop") == "error",
                 filled_base=venue_seen.get("base"), writeoff=venue_seen.get("writeoff"),
                 netted_qty=venue_seen.get("netted", 0.0),
-                halted="order outcome unknown" if why.get("stop") == "unknown" else False)
+                halted=_TWAP_STOPS.get(why.get("stop"), False))
     except Exception as e:
         logging.error(f"[execute] {key} {style} crashed: {e}")
         from lib.portfolio import _record_order_error
@@ -1379,6 +1468,10 @@ _CHASE_POLL_S = 1.0        # status/BBO re-check cadence while a limit rests
 _HALT_POLL_S = 0.05
 _CHASE_TIMEOUT_S = 45.0    # total chase window; the remainder then goes market
 _CHASE_MAX_REPLACES = 20   # cancel-replace budget (thin books re-quote fast)
+# an ended order whose fill does not read yet: read again after each gap, within MAX_S, then
+# parked. Short on purpose: 全部平倉 waits 30 s for a running chase (manager/flatten)
+_FILL_READ_GAPS_S = (0.5, 1.0, 2.0, 4.0)
+_FILL_READ_MAX_S = 10.0
 
 
 def _rest_wait(stop, seconds):
@@ -1433,22 +1526,65 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
     active_oid = None       # resting order, if the thread dies mid-flight
     cancel_uncertain = False
 
-    def _account(oid):
-        """Post-cancel/fill accounting for one resting order. Best-effort: an
-        unreadable status must not skip registry cleanup — it costs one order's
-        fill in the log, and the reconcile re-diff trues the position up."""
-        try:
-            st = tools["status"](oid)
-        except Exception as e:
-            logging.warning(f"[execute] {key} chase status read failed ({e}) — "
-                            f"order {oid} unaccounted")
-            return 0.0
-        filled_usd = st["executed_qty"] * (rate or st["avg_price"] or 0)
-        if filled_usd > 0:
-            fills.append({"fill_price": st["avg_price"], "fill_qty": filled_usd,
+    def _known(st):
+        """Both the order's end and its fill are certain. A fill with no price is not (nothing
+        can be booked from it), nor is "filled" with no quantity."""
+        if st["status"] not in ("filled", "canceled"):
+            return False
+        if st["executed_qty"] > 0:
+            return st["avg_price"] > 0
+        return st["status"] == "canceled"
+
+    def _count(st):
+        if st["executed_qty"] > 0:
+            fills.append({"fill_price": st["avg_price"],
+                          "fill_qty": st["executed_qty"] * (rate or st["avg_price"]),
                           "base": st["executed_qty"],
                           "book": st.get("book_qty", st["executed_qty"])})
-        return filled_usd
+
+    def _account(oid):
+        """Count what an ended order filled. False = still not known after _FILL_READ_*: never
+        read as nothing filled — under self_ledger no later round corrects the book, so the
+        same amount would be bought again."""
+        give_up = time.monotonic() + _FILL_READ_MAX_S
+        for gap in (0.0, *_FILL_READ_GAPS_S):
+            if time.monotonic() + gap > give_up:
+                break
+            time.sleep(gap)
+            try:
+                st = tools["status"](oid)
+                if _known(st):
+                    _count(st)
+                    return True
+                got = f"{st['status']}, {st['executed_qty']:g} at {st['avg_price']:g}"
+            except Exception as e:
+                got = e
+            logging.warning(f"[execute] {key} chase: order {oid} fill not known yet ({got})")
+        return False
+
+    def _park_order(oid, why):
+        """An order of ours whose end or fill is not known: parked under its order id (the
+        record its fill is booked from), and the chase ends — no re-post, no market remainder,
+        no kick."""
+        nonlocal reason, aborted, cancel_uncertain
+        reason, aborted, cancel_uncertain = _UNKNOWN_STOP, True, True
+        stop.set()
+        venue = tools.get("venue") or exchange
+        try:
+            from lib.portfolio import park_or_halt, split_key
+            from lib.unconfirmed import OrderOutcomeUnknown
+            sym = split_key(symbol)[0]
+            e = OrderOutcomeUnknown(
+                f"{venue} {sym} order {oid}: {why} — it may have filled; check the position, "
+                f"do not resubmit", venue=venue, venue_symbol=sym, order_id=str(oid) if oid else None)
+            if is_entry:
+                e.netted_room = max(0.0, room - sum(f["base"] for f in fills))
+            got = park_or_halt(symbol, venue, e, remaining if buy else -remaining, reduce_only,
+                               asset_spec, contributors, limit=True)
+            logging.warning(f"[execute] {key} chase: order {oid} {why} — {got}")
+        except Exception as pe:
+            logging.error(f"[execute] {key} chase: order {oid} {why}, not parked ({pe})")
+            guard.trip_halt(f"{symbol}: chase order {oid} outcome unknown and not parked", "execute")
 
     _CANCEL_GONE = ("already_gone", "gone", "canceled", "cancelled",
                     "order_not_found", "order_finished", "order_closed",
@@ -1500,6 +1636,21 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             except Exception as e:
                 logging.warning(f"[execute] {key} chase status read failed ({e})")
             time.sleep(1.0)
+        return False
+
+    def _settle(oid):
+        """End one resting order: cancelled, confirmed, its fill counted → True; else parked."""
+        nonlocal active_oid
+        if not _retire(oid):
+            _park_order(oid, "its cancel is not confirmed")
+            notify(f"⚠️ {symbol}: chase could not confirm its resting order was cancelled — "
+                   f"not re-posting until its outcome is known")
+        elif not _account(oid):
+            _park_order(oid, "ended, but what it filled could not be read")
+        else:
+            active_oid = None
+            return True
+        active_oid = None
         return False
 
     try:
@@ -1566,34 +1717,26 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     stop.set()  # cancelled right below; a cancel is not an order
                     reason = "exchange account unconfirmed"
                     break
-                st = tools["status"](oid)
-                if st["status"] in ("filled", "canceled"):
-                    # canceled = venue-side (expiry/ADL) — account either way,
-                    # from the row we already hold (a re-read that fails would
-                    # silently drop a KNOWN fill)
-                    filled_usd = st["executed_qty"] * (rate or st["avg_price"] or 0)
-                    if filled_usd > 0:
-                        fills.append({"fill_price": st["avg_price"],
-                                      "fill_qty": filled_usd,
-                                      "base": st["executed_qty"],
-                                      "book": st.get("book_qty", st["executed_qty"])})
-                    active_oid = oid = None
+                try:
+                    st = tools["status"](oid)
+                    nbid, nask = tools["bbo"]()
+                except Exception as e:
+                    # one failed read ends nothing: asked again next poll, settled at the deadline
+                    logging.warning(f"[execute] {key} chase: poll of order {oid} failed ({e})")
+                    continue
+                if _known(st):
+                    # canceled = venue-side (expiry/ADL) — counted either way, from
+                    # the row we already hold
+                    _count(st)
+                    active_oid = None
                     break
-                nbid, nask = tools["bbo"]()
+                if st["status"] in ("filled", "canceled"):
+                    break  # ended, its fill not known yet — _settle reads it again
                 if (nbid if buy else nask) != px:
                     break  # price moved — cancel and re-post at the new top
-            if oid is not None:
-                if not _retire(oid):
-                    cancel_uncertain = True
-                    aborted = True
-                    reason = "cancel unconfirmed — a resting order may remain"
-                    stop.set()
-                    notify(f"⚠️ {symbol}: chase could not confirm its resting order "
-                           f"was cancelled — not re-posting; restart the reconciler "
-                           f"to sweep it if it lingers")
+            if active_oid is not None:
+                if not _settle(oid):
                     break
-                _account(oid)
-                active_oid = None
                 replaces += 1
             remaining = max(0.0, total - sum(f["fill_qty"] for f in fills))
 
@@ -1622,7 +1765,7 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     seen["writeoff"] = placed["writeoff"]
                 price = float(placed.get("avg_price") or 0)
                 qty = float(placed.get("executed_qty") or 0)
-                if price and qty:
+                if qty:
                     fills.append({"fill_price": price, "base": qty,
                                   "book": float(placed.get("book_qty", qty)),
                                   "fill_qty": qty * float(placed.get("unit_cost") or price)})
@@ -1653,12 +1796,7 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             reason = "state/HALT set"
         logging.info(f"[execute] {key} chase stopped: {reason} ({e})")
         if active_oid is not None:
-            if _retire(active_oid):
-                _account(active_oid)
-            else:
-                cancel_uncertain = True
-                notify(f"⚠️ {symbol}: chase could not confirm its resting order "
-                       f"was cancelled — restart the reconciler to sweep it if it lingers")
+            _settle(active_oid)
         filled = sum(f["fill_qty"] for f in fills)
         if filled > 0:
             vwap = round(sum(f["fill_price"] * f["fill_qty"] for f in fills) / filled, 8)
@@ -1668,23 +1806,9 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         crashed = True
         logging.error(f"[execute] {key} chase crashed: {e}")
         if active_oid is not None:
-            # dying with a resting order: one best-effort retire now beats
-            # waiting for the next reconciler restart's sweep. An UNCONFIRMED
-            # retire must set cancel_uncertain — otherwise the finally kick
-            # re-dispatches a new chase beside an order of unknown fate (the
-            # exact double-fill the main-loop guard exists to prevent).
-            try:
-                if not _retire(active_oid):
-                    cancel_uncertain = True
-                    notify(f"⚠️ {symbol}: chase crashed and could not confirm its "
-                           f"resting order was cancelled — restart the reconciler "
-                           f"to sweep it if it lingers")
-            except Exception as retire_err:
-                logging.warning(f"[execute] {key} crash-path retire raised: {retire_err}")
-                cancel_uncertain = True
-                notify(f"⚠️ {symbol}: chase crashed and could not confirm its "
-                       f"resting order was cancelled — restart the reconciler "
-                       f"to sweep it if it lingers")
+            # dying with a resting order: ended and counted like any other, or parked —
+            # its fill must reach the book before the next round re-dispatches
+            _settle(active_oid)
         from lib.portfolio import _record_order_error
         _record_order_error(symbol, tools.get("venue"), e)
         notify(f"⚠️ Chase execution error {symbol}: {e}")

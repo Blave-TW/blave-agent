@@ -227,9 +227,8 @@ def _request(env, method, path, params=None, body=None, retries=3):
         )
     guard.audit("order_attempt", **fields)
     b = body or {}
-    # linear market orders only: limit and spot POSTs keep the resend-with-orderLinkId transport
-    placing = (path == "/v5/order/create" and b.get("category") == "linear"
-               and b.get("orderType") == "Market")
+    # market orders only: limit POSTs keep the resend-with-orderLinkId transport
+    placing = path == "/v5/order/create" and b.get("orderType") == "Market"
     try:
         data = _send(env, method, path, params, body, retries, no_resend=placing)
     except _SendUnknown as e:
@@ -238,7 +237,7 @@ def _request(env, method, path, params=None, body=None, retries=3):
         # one read-only look by orderLinkId: an order that landed goes on to the confirm poll
         # instead of a park; one not visible yet is parked — never sent again either way
         try:
-            row = _find_order_row(env, "linear", {"orderLinkId": cid}, b.get("symbol")) if cid else None
+            row = _find_order_row(env, b["category"], {"orderLinkId": cid}, b.get("symbol")) if cid else None
         except Exception:
             row = None
         if row and row.get("orderId"):
@@ -246,8 +245,8 @@ def _request(env, method, path, params=None, body=None, retries=3):
             return {"orderId": row["orderId"], "orderLinkId": cid}
         err = OrderNotConfirmed(
             f"bybit order {cid} sent, no answer ({e}) — it may have filled; check the position, "
-            f"do not resubmit", venue="bybit", venue_symbol=b.get("symbol"),
-            client_order_id=cid)
+            f"do not resubmit", venue="bybit" if b["category"] == "linear" else None,
+            venue_symbol=b.get("symbol"), client_order_id=cid)
         err.audited = True
         raise err from e
     except Exception as e:
@@ -272,7 +271,7 @@ def _never_sent(e):
 
 
 def _send(env, method, path, params=None, body=None, retries=3, no_resend=False):
-    """no_resend (linear market order POSTs): once the request may have reached Bybit it is
+    """no_resend (market order POSTs): once the request may have reached Bybit it is
     never sent again — a dropped connection, a read timeout, a body cut mid-transfer, a 5xx,
     a 2xx that is not JSON or a SEND_UNKNOWN_CODES answer raises _SendUnknown. Only a connect
     timeout or a socket that never opened (refused, DNS), 10002 (refused at authentication,
@@ -313,7 +312,7 @@ def _send(env, method, path, params=None, body=None, retries=3, no_resend=False)
             if no_resend and not isinstance(e, requests.exceptions.ConnectTimeout) \
                     and not _never_sent(e):
                 raise _SendUnknown(f"{type(e).__name__}: {str(e)[:120]}") from e
-            # A limit / spot POST whose response died may still have landed.
+            # A limit POST whose response died may still have landed.
             # Bybit's orderLinkId dedup is permanent (110072 even after fill,
             # measured), so a resend carrying the same orderLinkId is answered
             # 110072 and resolved below rather than placed twice.
@@ -769,6 +768,16 @@ def get_spot_price(env: dict, symbol: str) -> float:
     return float(t["lastPrice"])
 
 
+def _post_only_refused(env, category, oid):
+    """Did Bybit cancel this accepted post-only order for crossing? A failed read is not a failed
+    placement: the order exists, and raising here would leave it resting with nobody tracking it."""
+    try:
+        row = _find_order_row(env, category, {"orderId": oid}) or {}
+    except Exception:
+        return False
+    return str(row.get("rejectReason") or "").lower() == _POST_ONLY_REJECT
+
+
 def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
                       price: float, client_order_id: str = None,
                       reduce_only: bool = False, time_in_force: str = "GTC",
@@ -801,15 +810,8 @@ def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
     oid = res["orderId"]
-    if post_only:
-        rows = (_request(env, "GET", "/v5/order/realtime",
-                         {"category": "linear", "orderId": oid}).get("list") or [])
-        if not rows:
-            rows = (_request(env, "GET", "/v5/order/history",
-                             {"category": "linear", "orderId": oid}).get("list") or [])
-        row = rows[0] if rows else {}
-        if str(row.get("rejectReason") or "").lower() == _POST_ONLY_REJECT:
-            return {"status": "post_only_rejected", "order_id": oid}
+    if post_only and _post_only_refused(env, "linear", oid):
+        return {"status": "post_only_rejected", "order_id": oid}
     return {"order_id": oid, "status": "open"}
 
 
@@ -823,8 +825,8 @@ def get_order(env: dict, symbol: str, order_id: str) -> dict:
         rows = (_request(env, "GET", "/v5/order/history",
                          {"category": "linear", "orderId": order_id}).get("list") or [])
     if not rows:
-        return {"status": "canceled", "orig_qty": 0.0, "executed_qty": 0.0,
-                "avg_price": 0.0}
+        # not listed is not "ended with no fill": the caller would send the same order again
+        raise BybitError(f"bybit {symbol}: order {order_id} is in neither realtime nor history")
     row = rows[0]
     raw = str(row.get("orderStatus") or "").lower()
     status = "filled" if raw in _FILLED else ("canceled" if raw in _GONE else "open")
@@ -951,13 +953,19 @@ def get_open_orders(env: dict, symbol: str = None) -> list:
     LINEAR ONLY, deliberately: the orphan sweep runs on the perp side, and spot
     has no position to protect. If a spot sweep is ever added it needs the same
     stopOrderType filter with category='spot' — do not reuse this one by
-    swapping the category and calling it done."""
+    swapping the category and calling it done.
+
+    Every page or an exception (Bybit answers 20 rows unless asked, at most 50, the TP/SL
+    rows dropped below included). The sweep only logs a failed read and trading goes on;
+    manager/close_symbol.py reads it too, and refuses the close when it fails beforehand."""
+    from lib import account_bybit
     params = {"category": "linear"}
     if symbol:
         params["symbol"] = _linear(env, symbol)
     else:
         params["settleCoin"] = "USDT"
-    rows = _request(env, "GET", "/v5/order/realtime", params).get("list") or []
+    rows = account_bybit.all_pages(lambda q: _request(env, "GET", "/v5/order/realtime", q),
+                                   params, 50, lambda r: r.get("orderId"))
     return [{
         "order_id": r.get("orderId"),
         "client_order_id": r.get("orderLinkId"),
@@ -1057,6 +1065,9 @@ def place_spot_market_order(env: dict, symbol: str, side: str,
     if client_order_id:
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
+    if not res.get("orderId"):
+        raise OrderNotConfirmed(f"bybit spot order {client_order_id} accepted without an orderId ({res}) — "
+                                f"it may have filled; do not resubmit", client_order_id=client_order_id)
     row = _confirm(env, symbol, res["orderId"], category="spot")
     if str(row.get("orderStatus") or "").lower() in _GONE and \
             float(row.get("cumExecQty") or 0) == 0:
@@ -1083,14 +1094,8 @@ def place_spot_limit_order(env: dict, symbol: str, side: str, base_qty: float,
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
     oid = res["orderId"]
-    if post_only:
-        rows = (_request(env, "GET", "/v5/order/realtime",
-                         {"category": "spot", "orderId": oid}).get("list") or [])
-        if not rows:
-            rows = (_request(env, "GET", "/v5/order/history",
-                             {"category": "spot", "orderId": oid}).get("list") or [])
-        if rows and str(rows[0].get("rejectReason") or "").lower() == _POST_ONLY_REJECT:
-            return {"status": "post_only_rejected", "order_id": oid}
+    if post_only and _post_only_refused(env, "spot", oid):
+        return {"status": "post_only_rejected", "order_id": oid}
     return {"order_id": oid, "status": "open"}
 
 
@@ -1101,8 +1106,8 @@ def get_spot_order(env: dict, symbol: str, order_id: str) -> dict:
         rows = (_request(env, "GET", "/v5/order/history",
                          {"category": "spot", "orderId": order_id}).get("list") or [])
     if not rows:
-        return {"status": "canceled", "orig_qty": 0.0, "executed_qty": 0.0,
-                "avg_price": 0.0}
+        # not listed is not "ended with no fill": the caller would send the same order again
+        raise BybitError(f"bybit {symbol}: order {order_id} is in neither realtime nor history")
     row = rows[0]
     raw = str(row.get("orderStatus") or "").lower()
     status = "filled" if raw in _FILLED else ("canceled" if raw in _GONE else "open")
