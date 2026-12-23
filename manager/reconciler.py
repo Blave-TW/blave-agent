@@ -1504,11 +1504,10 @@ def _last_order_at(venue):
     return float(at())
 
 
-def _unread_rows(path, venue, root, lots):
-    """{key: row} of `root` (None: of any) that may still fill at the broker while the park file does not read: what it held
-    when it last did, and the sends it could not take. Each for as long as a send without a report waits (_row_queued) and
-    no longer: nothing claims a row here. Never read since this process started: what is parked is not known, so the last
-    order sent there before counts as a close (`lots`) without a report."""
+def _unread_known(path, venue, root, lots):
+    """{key: row} of `root` (None: of any) while the park file does not tell of them: what it held when it last read, and the sends
+    it could not take. Never read since this process started: what is parked is not known, so the last order sent there before
+    counts as a close (`lots`) without a report ('?')."""
     seen = _park_seen.get(path)
     try:
         sends, unread = _unparked_sends(path)
@@ -1534,8 +1533,14 @@ def _unread_rows(path, venue, root, lots):
                  'broker_ack': res.get('status') == 'sent' if s['venue'] == venue_traits.CAPITAL else bool(res.get('broker_ack'))}] if left else []
         rows[s['key']] = {'root': s['root'], **({} if isinstance(s['base'], dict) or s['base'] is None else {'net_expected': float(s['base']) + filled}),
                           **old, 'lots': float(old.get('lots') or 0) + left, 'legs': (old.get('legs') or []) + legs}
+    return {k: r for k, r in rows.items() if root is None or r.get('root') == root}
+
+
+def _unread_rows(path, venue, root, lots):
+    """_unread_known's rows that may still fill at the broker. Each for as long as a send without a report waits (_row_queued) and
+    no longer: nothing claims a row here."""
     now = time.time()
-    return {k: r for k, r in rows.items() if (root is None or r.get('root') == root) and _row_queued(r, now)}
+    return {k: r for k, r in _unread_known(path, venue, root, lots).items() if _row_queued(r, now)}
 
 
 def _close_may_be_out(rows):

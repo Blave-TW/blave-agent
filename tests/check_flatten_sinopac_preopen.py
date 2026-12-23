@@ -336,19 +336,21 @@ ws = world("president", "reduced", True)   # 0001: the broker has not said it is
 press(ws, 1)
 check(*first(ws, "president", True))
 
-for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("president", True, 0), ("president", False, 1), ("capital", True, 0), ("capital", False, 0)):
+for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("president", True, 0), ("president", False, 1), ("capital", True, 0), ("capital", False, 1), ("capital", None, 0)):
     ws = world(venue, None, shut)
+    if shut is None:   # 群益 took an order 3 minutes ago: a close, for all that is known
+        put(ws, "state/capital_last_order_at", time.time() - 180)
     with open(os.path.join(ws, f"state/{venue}_pending_sent.json"), "w") as f:
         f.write("{")
     press(ws, 1)
-    check(sent(ws) == want, f"{venue}:停放檔讀不到,{'開盤前先不送' if shut else '盤中照送' if want else '盤中照舊不送'}", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
+    check(sent(ws) == want, f"{venue}:停放檔讀不到,{'開盤前先不送' if shut else '盤中照送' if want else '盤中 3 分鐘前送過單:先不送'}", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
     if shut:
         ok, row = said(ws, "manual_close_required", "no_record", f"沒替{NAME[venue]}平倉：讀不到先前的下單紀錄。{{at}} 前不要自己平倉，之後部位還在，再到{NAME[venue]} app 平掉。",
                        **OPEN, until=soon(610, 685))
         check(ok, f"{venue}:…說紀錄讀不到、幾點後再按,不說上一筆在等", row)
-    elif venue == "capital":
-        ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆平倉還在等回報。到群益 app 看過委託再平。")
-        check(ok, "capital:…盤中讀不到,照舊那句", row)
+    elif not want:
+        ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆平倉還在等回報。到群益 app 看過委託再平。", until=soon(720, 845))
+        check(ok, "capital:…盤中讀不到,照舊那句,帶幾點後再按", row)
 
 ws = world("capital", None, True)   # the file cannot be read, and an earlier flatten's own hold ends later than the open's
 with open(os.path.join(ws, "state/capital_pending_sent.json"), "w") as f:

@@ -428,13 +428,40 @@ def _next_open(now):
         return None
 
 
-def _unreadable_hold(now):
-    """What is parked cannot be read: held only while the market is shut (waiting for the open costs nothing)."""
+def _unreadable_hold(venue, path, key, side, now):
+    """The park file does not tell what is parked: (held, until, why, as _close_held) by the reconciler's own rule for that
+    (reconciler._unread_known: what does read, and the sends beside it) — a close not reported holds this one CAPITAL_QUEUED_HOLD_S
+    from its send, or to the open it was sent before. In a shut market held to the open whatever is known."""
     at = _next_open(now)
-    return (True, float(at) + SINOPAC_SETTLE_S, "unreadable") if at else (False, None, None)
+    until, why, sign = float(at) + SINOPAC_SETTLE_S if at else 0.0, "unreadable", -1.0 if side == "long" else 1.0
+    try:
+        rec = _reconciler()
+        try:
+            rec._pending_sent(path)   # it reads, and only a send waits beside it
+        except rec.PendingUnreadable:
+            pass
+        rows = rec._unread_known(path, venue, key, sign)
+        beyond = venue != venue_traits.PRESIDENT or rec._president_close_waits(key, sign, rows.items(), rec._president_nets())
+        for k, row in rows.items():
+            for l in row.get("legs") or []:
+                if float(l.get("lots") or 0) * sign <= 0:
+                    continue
+                if l.get("queued_until"):
+                    t = float(l["queued_until"]) + SINOPAC_SETTLE_S
+                elif beyond and (_outcome_open(l) if venue == venue_traits.PRESIDENT else l.get("broker_ack")):
+                    t = float(l["at"]) + CAPITAL_QUEUED_HOLD_S
+                else:
+                    continue
+                if t > now:
+                    until, why = max(until, t), "unreadable" if k == "?" and why == "unreadable" else None
+    except Exception as e:   # half-updated workspace, a read that failed: 群益 has no other guard against a second close
+        logging.error(f"[{venue}] {key}: what is parked is not known ({type(e).__name__}: {e})")
+        if venue == venue_traits.CAPITAL and not at:
+            return True, None, None
+    return (True, until, why if at else "out") if until > now else (False, None, None)
 
 
-def _sinopac_close_queued(key, now=None):
+def _sinopac_close_queued(key, side, now=None):
     """(held, until, why, as _close_held): a 永豐 close of `key` that did not fill. Sent before the open it may
     sit queued: whether 永豐 refuses a second one beside it is not known, so held to that open plus settle, as the
     reconciler's own gate and _row_queued — a canceled one too: its row stays parked till then, and a second
@@ -453,7 +480,7 @@ def _sinopac_close_queued(key, now=None):
             elif l.get("broker_ack") and float(row.get("unmoved_at") or 0) <= float(l["at"]):
                 until, out = max(until, float(l["at"]) + SINOPAC_READ_WAIT_S), True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return _unreadable_hold(now)
+        return _unreadable_hold(_SINOPAC, SINOPAC_PENDING_PATH, key, side, now)
     return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
@@ -490,7 +517,7 @@ def _president_close_queued(key, side, now=None, book=None):
                 elif book and _outcome_open(l) and abs(float(row["net_expected"])) > float(book) + 1e-9:
                     until, out = max(until, float(l["at"]) + CAPITAL_QUEUED_HOLD_S), True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return _unreadable_hold(now)
+        return _unreadable_hold(venue_traits.PRESIDENT, PRESIDENT_PENDING_PATH, key, side, now)
     return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
@@ -609,19 +636,22 @@ def _close_held(vid, key, side, book=None):
     """(held, until, why): is an earlier close of `key` still out, so that a second one must not go beside it (`book`: the
     lots the bot's book holds of it, None = no book). why, for a
     hold with none out: "ended" (the broker said the parked one is over, its row stays till the open) or "unreadable";
-    "rest": the parked one was booked in part (_rest_hold)."""
+    "rest": the parked one was booked in part (_rest_hold); "out": in session, the park file does not tell (_unreadable_hold)."""
     venue = venue_of(vid)
     rest = _rest_hold(venue, key)
     if rest:
         return True, rest, "rest"
     if venue == venue_traits.CAPITAL:
         held, until = _capital_close_queued(key)
-        unread = _unreadable_hold(time.time()) if held and until is None else (False,)
-        if unread[0]:   # this run's own hold (_CAP_QUEUED) can end after the open's: the later one is told
-            return True, max(unread[1], _CAP_QUEUED.get(key, 0)), unread[2]
+        if held and until is None:
+            now, own = time.time(), _CAP_QUEUED.get(key, 0)
+            held, until, why = _unreadable_hold(venue, CAPITAL_PENDING_PATH, key, side, now)
+            if own > now and (until or not held):   # an earlier run's own hold can end after it: the later one is told
+                return True, max(until or 0, own), why
+            return held, until, why
         return held, until, None
     if venue == _SINOPAC:
-        return _sinopac_close_queued(key)
+        return _sinopac_close_queued(key, side)
     if venue == venue_traits.PRESIDENT:
         return _president_close_queued(key, side, book=book)
     return False, None, None
@@ -679,7 +709,7 @@ def _held_row(vid, key, until, why=None):
     if opening:
         return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 前不要自己平倉，之後部位還在，再到{broker} app 平掉。",
                 {**extra, "open": _shown(opening, now), "until": at})
-    if venue_of(vid) == _SINOPAC and why != "rest":
+    if venue_of(vid) == _SINOPAC and why not in ("rest", "out"):
         return (f"close-all: 沒替{broker}平倉：還沒讀到最新的部位。到{broker} app 看過委託再平。",
                 {**extra, "reason": "snapshot_lag"})
     return (f"close-all: 沒替{broker}平倉：上一筆平倉還在等回報。到{broker} app 看過委託再平。",

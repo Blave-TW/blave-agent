@@ -652,8 +652,9 @@ fill could silently go missing from the book now fail loud instead:
   the sends it could not take go back into it before anything else (`manager/reconciler._parked`), each once, and are
   settled like any parked order. Until then each is a small file beside it (`<park file>.<sent>-<pid>.unparked`: that
   order's number, send time, lots, contract, broker status and the lots the account held before it), so a restart puts
-  it back too, and one that close-all sent; while one is there the park record counts as unreadable. Never delete, edit
-  or move one. Two gaps: a file that never reads again (a close that filled late and the user's own lots in the same
+  it back too, and one that close-all sent; while one is there the park record counts as unreadable. Close-all goes by
+  the same small files and the same 16 minutes (row `manual_close_required`, reason `queued` with `until`; before the
+  open `no_record`). Never delete, edit or move one. Two gaps: a file that never reads again (a close that filled late and the user's own lots in the same
   month: the close sent after the wait takes the user's), and a small file that could not be written either (a full
   disk) with a restart before the park file reads (an entry that filled is bought again). The row in
   `manager/order_errors.json` asks the user to check the order at the broker;

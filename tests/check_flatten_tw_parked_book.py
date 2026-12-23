@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -539,6 +540,82 @@ for vid in BROKERS:
     again = run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {vid!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS + BAD +
                 "T[0] += 300; target[0] = 8; rounds(1); a = [list(sent), legs()]; move(3); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs()]))")
     check(got == [[3], 1] and again == [[[], 1], [], 13.0, 8.0, 0], f"{vid}:補回去之後重開:紀錄裡只有一筆,成交了只記一次,不再買", (got, again))
+
+# 全部平倉 while the park file does not tell what is out: the close it could not take holds the next one 16 minutes from its send, as
+# the reconciler does (audit fix-028-ledger-seed-final P2, P3-1)
+QUEUED = "上一筆平倉還在等回報"
+NOW_SENT = BAD + MISS % 0 + "print(json.dumps([sent, small()]))"
+LAST = "\nimport json as _j, os as _o, time as _t\ndef last_order_at(*a):\n    return float(open('sim/last_at').read()) if _o.path.exists('sim/last_at') else 0.0\n" \
+       "_close = close_position_partial\ndef close_position_partial(*a, **k):\n    open('sim/last_at', 'w').write(str(_t.time()))\n    return _close(*a, **k)\n"
+
+
+def last_sent(ws, vid, ago):   # the broker's own marker of its last order; the order lib writes it as it sends
+    with open(os.path.join(ws, "lib", f"order_{vid}.py"), "a") as f:
+        f.write(LAST)
+    vault = os.path.join(ws, "lib", f"{vid}_vault.py")
+    os.path.islink(vault) and os.remove(vault)
+    with open(os.path.join(ROOT, "lib", f"{vid}_vault.py"), encoding="utf-8") as f:
+        text = f.read()
+    with open(vault, "w", encoding="utf-8") as f:
+        f.write(text + ("" if vid == "president" else f"\ndef last_order_at():\n    from lib.order_{vid} import last_order_at as at\n    return at()\n"))
+    put(ws, "sim/last_at", time.time() - ago)
+
+
+for vid in BROKERS:
+    app = {"capital": "群益", "president": "統一", "sinopac": "永豐"}[vid]
+    for reads in (False, True):   # the file still bad, or good again before the reconciler has put the send back
+        who = f"{vid}:平倉沒回報、只留在小檔,按平倉({'紀錄已讀得到、對帳還沒補回去' if reads else '紀錄讀不到'})"
+        for ago, size, kept in ((0, 10, 5.0), (20 * 60, 5, None)):
+            ws, out = play(vid, f"T[0] -= {ago}\n" + NOW_SENT, 10)
+            last_sent(ws, vid, ago)
+            if reads:
+                os.remove(os.path.join(ws, path_of(vid)))
+            r = press(ws)
+            left, row = get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"], (errs(ws) or [{}])[-1]
+            if not ago:
+                check(out == [[-5], 1] and left == size and book(ws, vid) == {"TMF": kept} and r.returncode and f"沒替{app}平倉：{QUEUED}" in row.get("error", "") and row.get("reason") == "queued"
+                      and 0 < row.get("until", 0) - time.time() < 19 * 60, f"{who}:不再送,說上一筆還在等、幾點後再按", (out, left, book(ws, vid), row, r.out[-400:]))
+            else:
+                check(out == [[-5], 1] and left == size, f"{who}:過了 16 分鐘照送", (out, left, row, r.out[-400:]))
+    for ago, size in ((180, 10), (17 * 60, 5)):
+        ws = world(vid, 5, 10)
+        last_sent(ws, vid, ago)
+        with open(os.path.join(ws, path_of(vid)), "w") as f:
+            f.write("{")
+        r = press(ws)
+        left = get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"]
+        check(left == size, f"{vid}:紀錄讀不到、也沒有小檔,最後一張單在 {ago // 60} 分鐘前:{'先不送' if size == 10 else '照送'}", (left, errs(ws), r.out[-400:]))
+    # what this run itself sends is no order of before: a second symbol does not wait for the first
+    ws, mxf = world(vid, 5, 10), {"capital": "MTX2611"}.get(vid, "MXF")
+    last_sent(ws, vid, 17 * 60)
+    seed, sim = get(ws, "manager/ledger_seed.json"), get(ws, f"sim/{vid}.json")
+    seed["symbols"][f"{vid}|MXF"] = {**seed["symbols"][f"{vid}|TMF"], "symbol": "MXF"}
+    sim["positions"][mxf] = {"side": "long", "size": 10}
+    put(ws, "manager/ledger_seed.json", seed)
+    put(ws, f"sim/{vid}.json", sim)
+    with open(os.path.join(ws, path_of(vid)), "w") as f:
+        f.write("{")
+    r = press(ws)
+    left = {k: v["size"] for k, v in get(ws, f"sim/{vid}.json")["positions"].items()}
+    check(left == {BROKERS[vid][1]: 5, mxf: 5}, f"{vid}:…兩個標的一起平:自己剛送的那張不會擋住下一個", (left, errs(ws), r.out[-400:]))
+    # both filled after all, 16 minutes apart: the account is 5 short, and so is the book once the first is put back; 啟動下單 buys them back
+    if vid != "president":   # its broker refuses more than is held
+        ws, _ = play(vid, "T[0] -= 1500\n" + NOW_SENT, 5)
+        press(ws)
+        sim = get(ws, f"sim/{vid}.json")
+        kept, sim["positions"][BROKERS[vid][1]]["size"] = sim["positions"][BROKERS[vid][1]]["size"], -5
+        put(ws, f"sim/{vid}.json", sim)
+        os.remove(os.path.join(ws, path_of(vid)))
+        got = run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {vid!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS +
+                  "bk = lambda: [(b := p.ledger_positions(name).get('TMF') or {}).get('side'), b.get('qty') or 0.0]\n"
+                  "real = p.reconcile\ndef signed(read, *a, **k): return real(lambda: {'TMF': {'side': 'long' if acct() > 0 else 'short', 'size': abs(acct())}} if acct() else {}, *a, **k)\n"
+                  "p.reconcile = signed; target[0] = 0; rounds(4); a = [bk(), acct(), list(sent)]; start(); rounds(6)\nprint(json.dumps([a, bk()[1], acct(), sent]))")
+        check(kept == 0 and got == [[["short", 5.0], -5.0, []], 0.0, 0.0, [5]], f"{vid}:…兩張後來都成交、帳戶真的變反向 5 口:帳本也是反向 5 口,按啟動買回 5 口,兩邊都歸零", (kept, got))
+    if vid == "president":
+        play_ws, _ = play(vid, NOW_SENT, 5)
+        last_sent(play_ws, vid, 0)
+        press(play_ws)
+        check(get(play_ws, f"sim/{vid}.json")["positions"]["TMF"]["size"] == 0, "president:…用戶沒有自己的口數:照送(多平的統一會拒絕)")
 
 # started again while the file does not read: what was sent and not noted is in small files beside it, and goes back once
 for vid in BROKERS:
