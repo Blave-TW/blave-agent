@@ -11501,16 +11501,16 @@ msgid "tr.ov.evUnconfirmedStuck"
 msgstr "Order outcome still unknown"
 
 msgid "tr.ov.evUnconfirmedNote"
-msgstr "This order may have filled — don't place it again yourself. New entries on this symbol are paused, closes still run, and it resumes once the result is found."
+msgstr "This order may have filled, so don't place it again yourself. Until the result is found, new entries on this symbol are paused and this order won't be resent."
 
 msgid "tr.ov.evUnconfirmedStuckNote"
-msgstr "Still no result, so new entries on this symbol stay paused. Check the exchange, tell your agent how much filled, and don't place it again yourself."
+msgstr "Still no result, so new entries on this symbol stay paused and this order won't be resent. Tell your agent how much filled, and don't place it again yourself."
 
 msgid "tm.evUnconfirmedNote"
-msgstr "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run."
+msgstr "This order may have filled, so don't place it again yourself. Until the result is found, new entries on this symbol are paused and this order won't be resent."
 
 msgid "tr.err.unconfirmed"
-msgstr "Outcome unknown — it may have filled; don't place it again yourself. New entries on this symbol are paused; closes still run."
+msgstr "The outcome is unknown and it may have filled, so don't place it again yourself. Until the result is found, new entries on this symbol are paused and this order won't be resent."
 
 msgid "tr.ov.evStratOne"
 msgstr "strategy {name}"

@@ -621,12 +621,12 @@ def _machine_lang():
 
 _UNCONFIRMED_TG = {
     'zh': ('🚨 下單結果不明：{strategy}{symbol}（{exchange}）。這筆單可能已經成交。'
-           '這個標的暫停開倉，平倉照常，查到結果自動接續。請先到交易所核對部位，不要手動補單。'),
+           '查到結果前，這個標的暫停開倉，這筆也不重送。請先到交易所核對部位，不要手動補單。'),
     'cn': ('🚨 下单结果不明：{strategy}{symbol}（{exchange}）。这笔单可能已经成交。'
-           '这个标的暂停开仓，平仓照常，查到结果自动接续。请先到交易所核对部位，不要手动补单。'),
+           '查到结果前，这个标的暂停开仓，这笔也不重送。请先到交易所核对部位，不要手动补单。'),
     'en': ("🚨 Order outcome unknown — {symbol} on {exchange}{strategy_en}. This order may have filled. "
-            "New entries on this symbol are paused (closes still run) and resume once the result is "
-            "found. Check your position on the exchange and don't place it again yourself."),
+            "Until the result is found, new entries on this symbol are paused and this order won't be "
+            "resent. Check your position on the exchange and don't place it again yourself."),
 }
 
 
