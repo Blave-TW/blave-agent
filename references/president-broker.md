@@ -314,11 +314,12 @@ print(r["status"], r["symbol"], r["fill_qty"], r["ack"])
   `mismatch_booked`): the reason names what the book holds now, and the rest of the account is the user's. If it was the
   user who closed by hand, the bot's lots are left to them, and a signal still in buys again after Start
   Trading. What that close still lacks (at most what the book holds) stays parked while trading is paused
-  (`rest: true` in the park file): the account moving by exactly those lots books them too, and Start Trading
+  (`rest: true` in the park file): the account moving by those lots books them too, moving the same way by another
+  number books what it moved by (at most the rest; fewer lots only after 3 reads), and Start Trading
   with the account unmoved drops it. Until 16 minutes after the send, flatten sends no close beside it (reason `queued`).
   No entry for that root goes out while lots are parked. Closes still do, with two exceptions. With lots of the user's own in
   that contract, another close waits for the claim (16 minutes at most; flatten: reason `queued` with `until`; the
-  reconciler: one `order_unconfirmed` row, released by the claim).
+  reconciler: audit `close_waits_for_report`, no `order_errors` row).
   Beside a close sent before the open that is not reported yet, another waits for that open plus 20 s (flatten writes an `order_errors` row, reason `queued`,
   with `open` and `until`; reason `ended` when the parked one is over with no fill, `no_record` when the park
   record is unreadable). If the park record cannot be saved after a send,

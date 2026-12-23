@@ -666,6 +666,17 @@ count, and the hand-wired capital path places exactly the orders it did before
 the quantity book (pinned in `tests/check_self_ledger_qty.py`). Not yet live-tested on a capital account — verify on the first
 real capital `self_ledger` deployment.
 
+**A position the user closed by hand after a close-all that failed** cannot be seen as a short read when they hold
+their own of the same symbol (the account still holds as much as the book). When 全部平倉 leaves a swap or TW futures position
+open, what the account holds beside the book is noted (`state/hand_close.json` `watch.own`; a venue it could not read is
+noted at the first read under the pause). While trading stays paused, the account coming down to that amount on that
+side means all of the bot's is gone: two reads at least 5 s apart, then the book goes to 0
+(`lib/portfolio.settle_hand_closes`, audit `ledger_writeoff`, "closed by hand after a close-all …") and the report's
+`halt.book_changes` lists it for the start dialog. The user may have closed their own lots instead; that cannot be told
+apart, and the rule takes them as the bot's. Not touched: a smaller drop, an unreadable account, spot, an order of the bot's
+still parked on the symbol, an account that held less than the book. A liquidation or a broker's forced close looks the same. If trading starts before this is settled, that
+symbol's closes wait for a read made after the start (2 minutes at most; 15 once one read showed the bot's lots gone).
+
 **Hand-wired reduce legs (群益, 統一) are capped at the account**
 (`lib/portfolio.py::hand_wired_reduce_cap`, inside `reconcile()` so a hand-edited reconciler
 gets it too). 群益 orders go out with `sNewClose=2` (auto new/close), which never refuses a sell
@@ -1026,7 +1037,8 @@ three is ignored. Rules:
   force and the lib on disk lacks the marker; a funded switch already in force is refused only on positive
   evidence of old code), `CONTRACT_EXPOSURE_MISMATCH`, `CONTRACT_HALTED` (HALT set and the code
   that trades cannot freeze a rollover — an older lib), `CONTRACT_GATED` (a strategy on either contract waits for a new
-  signal), `CONTRACT_PARKED` (統一 / 群益 / 永豐 lots parked on either contract, or a park file unreadable) —
+  signal), `CONTRACT_PARKED` (統一 / 群益 / 永豐 lots parked on either contract, or a park file unreadable; when all that is
+  parked is the `rest` of a close booked in part, `CONTRACT_HALTED`: only 啟動下單 ends it) —
   the last three whenever the new amount is above 0 —, `NOT_TXF_FAMILY`, `CONTRACT_TYPE`
   (Type B/C), `BAD_CONTRACT`.
   A `CONTRACT_PARKED` that waiting does not end: the park file's name says whose it is

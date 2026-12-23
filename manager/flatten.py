@@ -493,6 +493,60 @@ def _president_close_queued(key, side, now=None, book=None):
     return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
+def _marker_closes(key, signed_diff, books, own):
+    """{"reduce_only": …} of an order in flight, by the book it trades on (its marker names only the side); {} = not known."""
+    import lib.portfolio as _pf
+    if not own or not books or not signed_diff:
+        return {}
+    try:
+        sides = {r["side"] for vid in books for k, r in _pf.ledger_positions(vid).items() if k == key and r.get("size")}
+    except Exception:
+        return {}
+    return {"reduce_only": (float(signed_diff) < 0) == ("long" in sides)} if len(sides) == 1 else {} if sides else {"reduce_only": False}
+
+
+def _own_beside(vid, ledger, positions, out, months=None, month_of=None):
+    """{key: lots the account holds beside the bot's on that side} into `out`, for the rows the book has a quantity of.
+    `months` ({key: the book's contract months}, 群益: its read brings every month): another month is no part of it, as
+    in the reconciler's read — counted here, the bot's own lots would look closed there."""
+    held = {}
+    for p in positions or []:
+        try:
+            sym = str(p.get("symbol") or "").replace("-", "").upper()
+            k = (_book_key(vid, sym), p.get("side"))
+            if month_of and (months or {}).get(k[0]) is not None and month_of(sym) not in months[k[0]]:
+                continue
+            held[k] = held.get(k, 0.0) + float(p.get("size") or 0)
+        except (TypeError, ValueError, AttributeError):
+            continue
+    for k, led in ledger.items():
+        if led.get("qty") and not led.get("legacy"):
+            out[k] = held.get((k, led.get("side")), 0.0) - float(led["qty"])
+
+
+def _closed_by_hand(vid, key, side, held, qty):
+    import lib.portfolio as _pf
+    if not hasattr(_pf, "closed_by_hand") or not _pf.closed_by_hand(vid, key, side, held, qty):   # an older lib: no such record
+        return False
+    _pf.note_book_change(vid, key, side, qty, 0.0, "closed_by_hand")
+    return True
+
+
+def _watch_hand_closes(vid, book, closed, unclosed, own):
+    """What this run left open goes on portfolio's watch (settle_hand_closes): the user is told to close it at the
+    broker. `own` None = the positions were not read, so every row of the book is still open."""
+    import lib.portfolio as _pf
+    if not hasattr(_pf, "watch_hand_closes"):
+        return
+    try:
+        rows = _pf.ledger_positions(vid) if book else {}
+        still = set(book) if own is None else set(unclosed) & set(book)
+        _pf.watch_hand_closes(vid, {k: (rows[k]["side"], (own or {}).get(k)) for k in still
+                                    if (rows.get(k) or {}).get("qty") and not rows[k].get("legacy")}, set(closed) - still)
+    except Exception as e:
+        logging.warning(f"[{vid}] what is left open was not noted ({type(e).__name__}: {e})")
+
+
 def _rest_hold(venue, key):
     """Until when what is left of a close booked in part (reconciler._unexplained_park) may still fill, or None."""
     import lib.portfolio as _pf
@@ -1793,6 +1847,7 @@ def _flatten():
     # then try to "correct" — right after the user asked to close everything.
     # per venue (the book is): {vid: keys}
     closed_by, unclosed_by, swept_by = {}, {}, {}
+    own_by = {}   # {vid: {key: what the account holds beside the book}}, as read before anything was sent
     # bot book keys whose position is still open after this run (skipped or
     # failed) — the end-of-run ledger sweep must not zero them, or 啟動下單
     # re-buys the whole target on top of the position that is still there
@@ -1865,6 +1920,9 @@ def _flatten():
         if isinstance(positions, dict):
             positions = [{"symbol": k, **(v if isinstance(v, dict) else {})}
                          for k, v in positions.items()]
+        if ledger:
+            _own_beside(vid, ledger, positions, own_by.setdefault(vid, {}),
+                        _book_months(vid, ledger) if months_by_key is None else None, getattr(acct, "contract_month", None))
         if positions and not has_order:
             logging.error(f"[{vid}] HAS POSITIONS but no lib/order_{vid}.py — cannot flatten")
             _record_order_error("*", vid, f"close-all: positions exist but no order_{vid} lib")
@@ -1974,12 +2032,18 @@ def _flatten():
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
                     unclosed.add(key)
+                    own_by.get(vid, {}).pop(key, None)   # as below: the reconciler reads it once that one is settled
                     _note(vid, key, "queued")
                     logging.warning(f"[{vid}] {key}: an earlier close is not reported yet — not sent again")
                     _record_order_error(key, vid, *_held_row(vid, key, until, hold_why))
                     errors += 1
                     continue
                 held_back = _held(vid, key)
+                beside = own_by.get(vid, {}).get(key)
+                if not held_back and book_lots and beside is not None and _closed_by_hand(vid, key, side, beside + float(book_lots), float(book_lots)):
+                    logging.warning(f"[{vid}] {key}: closed by hand since the last close-all — nothing of the bot's left to close")
+                    closed_symbols.add(key)
+                    continue
                 if held_back:
                     # a close of unknown outcome is parked on it: only the rest is closed —
                     # resending the parked part could take the user's own position too
@@ -1992,6 +2056,7 @@ def _flatten():
                                    else float(led["size"]) / price)
                         size = min(float(p.get("size", 0)), bot_qty * share)
                     size = float(f"{size:.12g}")
+                    own_by.get(vid, {}).pop(key, None)   # that close may have filled: not known what is the user's
                     unclosed.add(key)  # its book keeps describing the parked part
                     _note(vid, key, "unconfirmed")
                     logging.warning(f"[{vid}] {key}: a close of unknown outcome is parked — "
@@ -2160,6 +2225,7 @@ def _flatten():
             closed_symbols.add(key)
             logging.info(f"[{vid}] closed {side} {sym} ({size})")
     for vid in closed_by:
+        _watch_hand_closes(vid, swept_by.get(vid, set()), closed_by[vid], unclosed_by[vid], own_by.get(vid))
         done = set(closed_by[vid])
         if sweep_ok:
             # flatten's contract is "the bot's book is empty afterwards" — zero
@@ -2188,7 +2254,7 @@ def _flatten():
         others = _accounts_beside()
         for pid, e in _pf._unconfirmed.read_held().items():
             if e.get("key") and e.get("venue") not in others and not (pid in booked and e.get("sending")):
-                left.append((e["key"], e.get("venue"), {"park_id": pid}))
+                left.append((e["key"], e.get("venue"), {"park_id": pid, "reduce_only": bool(e.get("reduce_only"))}))
     except Exception:
         left = [(k, None, {}) for k in sorted(parked_before or {}) if k]
     # an order still in flight (its marker survived _wait_for_inflight) may have an outcome
@@ -2199,11 +2265,12 @@ def _flatten():
             if f.endswith(".json"):
                 try:
                     with open(os.path.join(_INFLIGHT_DIR, f)) as fh:
-                        mk = str(json.load(fh).get("key") or "").split("#")[0]
+                        doc = json.load(fh)
+                    mk = str(doc.get("key") or "").split("#")[0]
                 except (OSError, ValueError):
                     continue
                 if mk:
-                    left.append((mk, None, {"inflight_id": f[:-5]}))
+                    left.append((mk, None, {"inflight_id": f[:-5], **_marker_closes(mk, doc.get("signed_diff"), swept_by, own)}))
     except (ImportError, OSError):
         pass
     for key, venue, ident in left:

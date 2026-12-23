@@ -36,9 +36,14 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **整台平倉的小修(同稽核 P3-1、P3-2、P3-3、P3-5)**:沒用掉的一次性通行結束時刪掉;過了總時限不再起下一家;下一家正要起來時按〔啟動下單〕就不平、不再暫停它;`agent_turn.parallel_rule` 多帳戶平倉的時間給 660000 ms。測試同檔 ⑪。
 - **平倉沒做成的那幾列不再叫人再按平倉,改請用戶到券商 app 平掉(Wei 12-23 裁;設計 close-rows-review-2026-12-23 §7.5、§1;`manager/flatten.py`、`manager/reconciler.py` `_halt_words`)**:`kind`、`reason`、`open`、`until` 照舊。停住時帳本照帳戶扣過的那句換成定案句(中英文、只停一個帳戶);群益一律寫「群益 app」,舊的身分登不進那兩句除外(api、網頁照字比對)。
 - **台灣券商平倉停住時只看到部分成交,停住中券商才補上的也記得到(稽核 fix-028-book-on-mismatch-2026-12-23 P2-1,真錢;workspace `manager/reconciler.py` `_unexplained_park`、`_drop_rest`,`manager/flatten.py` `_rest_hold`)**:原本記完看到的口數就刪掉停放列,後來補的那幾口沒人認,啟動後平到用戶的。現在剩下的(最多到帳本剩的口數)留成一列 `rest`,停住中帳戶剛好再動那個數就補記,啟動後沒動就拿掉、當輪照送;停住中再按平倉,送出後 16 分鐘內不送第二張,寫 `reason: queued`。行為改變:停住後停放檔不再一定是空的。
-- **統一的平倉在等前一張認領時,寫一列告訴用戶(同稽核 P2-2;`manager/reconciler.py` `_note_president_wait`)**:跟永豐同一句、同一個 `kind: order_unconfirmed` 帶 `park_id`,真的在等才寫、一張只寫一次;統一認領時補上解除。
+- **統一的平倉在等前一張認領時,記一筆 audit `close_waits_for_report`(`manager/reconciler.py` `_note_president_wait`)**:一張只記一次。不寫 `order_errors`、不發通知,跟 canon `notifications.md` 一致。
 - **群益、永豐:平倉沒回報時用戶同時動了別的月份,帳本照扣(同稽核 P2-3,真錢;`manager/reconciler.py` `_moved_in_book`)**:先只看帳本持有的月份。月份是猜的、開倉單照舊。測試都在 `tests/check_flatten_tw_parked_book.py`。
 - **群益、永豐:停住中等補成交時,用戶平掉自己另一個月份,不再當成補成交(稽核 fix-028-manual-close-book P2-1,真錢;`manager/reconciler.py` `_moved_in_book`)**:剩下的那列(`rest`)會留到啟動,期間只有一個月份在動也要是帳本持有的月份才算。原本口數剛好一樣就記帳,Blave 那幾口啟動後沒人平。統一照合約記,不受影響。測試 `tests/check_flatten_tw_parked_book.py`。
+- **平倉沒做成又停住,用戶自己平掉的從帳本扣(Wei 12-23 裁,真錢;workspace `lib/portfolio.py` `settle_hand_closes`、`manager/flatten.py` `_watch_hand_closes`)**:用戶自己同標的也有部位時,原本帳本不動,策略出場會平到用戶的。平倉沒做成時記下帳戶比帳本多幾口(`state/hand_close.json`),停住中同一邊少到只剩那個數就把帳本歸零,要讀到兩次;不夠、讀不到、現貨都不動。平掉就馬上按啟動時,那個標的的平倉先等讀到新的部位。
+- **回報多 `halt.book_changes`(整台與 `trade_accounts[].halt`;`runtime/portfolio_reporter.py` `_all_book_changes`)**:停住中沒有成交回報、照帳戶改過的帳本,`[{venue, symbol, side, from, to, unit, at, why, account?}]`,給啟動框寫「紀錄改成幾口」。`unit` 是 `lots` 或 `base`,`why` 是 `closed_by_hand` 或 `close_seen`(台灣券商對不上時照扣的)。啟動後清掉,沒有就不帶。
+- **`order_errors` 裡 `close_all` 那列多 `reduce_only` 與 `still_open`(`manager/flatten.py`、`lib/portfolio.py` `_still_open`)**:`reduce_only` true 是平倉單、false 是開倉單,分不出來就不帶。`still_open: true` 在解除那一刻寫:平倉單查到沒成交、下單還停著、部位讀回來還在;其他情況不帶。測試 `tests/check_hand_close_crypto.py`、`tests/check_flatten_tw_parked_book.py`。
+- **停住中等補成交,帳戶動的口數對不上也照帳戶扣(稽核 fix-028-manual-close-book P2-3,真錢;`manager/reconciler.py` `_rest_moved`、`_book_seen`,三家)**:補成交碰上用戶自己平同月份,原本啟動後會賣到用戶的。現在同方向就扣,最多扣到剩的口數;動得比剩的少,讀滿三次才扣。
+- **同一份稽核的 P3(`manager/reconciler.py`、`runtime/command_listener.py`)**:停住那一刻停放檔寫不進去,剩的那列改存旁檔,不再不見;只成交一部分的單,補完或啟動後才標已成交;永豐查不到結果的單停住後也等 16 分鐘才讓平倉再送;停住中換合約只被這種列擋住時回 `CONTRACT_HALTED`(頁面寫「啟動下單後才能換合約」)。測試 `tests/check_flatten_tw_parked_book.py`、`tests/check_contract_switch_runtime.py`。
 
 ## 1.1.204 — 2026-12-23
 

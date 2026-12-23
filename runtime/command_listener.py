@@ -5009,9 +5009,10 @@ _PARK_FILES = ("president_pending_sent.json", "capital_pending_sent.json", "sino
 
 def _pending_sent_roots():
     """Roots with 統一 / 群益 / 永豐 lots parked unclaimed (each broker's park file and its side
-    file, the rows a refused save left out of it — lib/president_vault.park_side);
+    file, the rows a refused save left out of it — lib/president_vault.park_side), each with whether
+    only 啟動下單 ends it (`rest`: what a close booked in part lacks, manager/reconciler._book_seen);
     None = any of the files is there but unreadable."""
-    roots = set()
+    roots = {}
     for name in [f + side for f in _PARK_FILES for side in ("", ".unsaved")]:
         try:
             rows = atomic_file.load_json(os.path.join(WORKSPACE_STATE, name), encoding="utf-8")
@@ -5022,7 +5023,9 @@ def _pending_sent_roots():
         if not isinstance(rows, dict):
             return None
         # a side-file entry with no root is a settled mark, not a parked row
-        roots |= {r["root"] for r in rows.values() if isinstance(r, dict) and r.get("root")}
+        for r in rows.values():
+            if isinstance(r, dict) and r.get("root"):
+                roots[r["root"]] = roots.get(r["root"], True) and r.get("rest") is True
     return roots
 
 
@@ -5245,7 +5248,10 @@ def _contracts_for_save(args, clean, prev_amounts, cfg):
                              "請等它進場後再換")
     parked = _pending_sent_roots()
     for k in sorted(rolling):
-        if parked is None or keys_of(k) & parked:
+        hit = None if parked is None else [parked[r] for r in keys_of(k) if r in parked]
+        if hit and all(hit):
+            raise ValueError(f"CONTRACT_HALTED: 「{k}」的合約有平倉只成交一部分，下單已停止。先啟動下單再換")
+        if hit is None or hit:
             raise ValueError(f"CONTRACT_PARKED: 「{k}」的合約還有券商未回報成交的委託,"
                              "請等對帳確認後再換")
     return out

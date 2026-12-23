@@ -1802,7 +1802,7 @@ def halt_state(hb=None, last=None):
         **({"already_halted": info["already_halted"]} if isinstance(info.get("already_halted"), bool) else {}),
         **({"mismatch": mismatch} if mismatch else {}),
         **({"unexplained": unexplained} if unexplained else {}),
-        **_halt_park_mismatch(info),
+        **_halt_park_mismatch(info), **_all_book_changes(),
         **_halt_read_kind(info.get("reason")),
         "blocked": _halt_denials(info.get("ts")),
         # true = no Blave order of any kind, closes and exits included: every
@@ -1861,6 +1861,37 @@ def _halt_park_mismatch(info):
     cut = lambda k, n: m[k][:n] if isinstance(m.get(k), str) and m[k] else None
     return {"park_mismatch": {"park_id": cut("park_id", 80), "venue": cut("venue", 32), "symbol": cut("symbol", 40),
                               **({"account": cut("account", 32)} if cut("account", 32) else {})}}
+
+
+def _all_book_changes():
+    """The machine's pause stands over every account: the changes of each (`account` = the added one's id)."""
+    base = os.path.join(WORKSPACE_STATE, "accounts")
+    try:
+        added = sorted(a for a in os.listdir(base) if os.path.exists(os.path.join(base, a, "hand_close.json")))
+    except OSError:
+        added = []
+    out = _book_changes_of(WORKSPACE_STATE).get("book_changes", [])
+    for a in added:
+        out += _book_changes_of(os.path.join(base, a), a).get("book_changes", [])
+    return {"book_changes": out[:20]} if out else {}
+
+
+def _book_changes_of(state_dir, account=None):
+    """{"book_changes": [{venue, symbol, side, from, to, unit, at, why, account?}]}: what trading paused took off the
+    book by the account's own numbers, no order having reported it (lib/portfolio.note_book_change), for the start
+    dialog. from / to: "lots" or "base" units. why: closed_by_hand | close_seen. Absent when there is none."""
+    doc = _read_json(os.path.join(state_dir, "hand_close.json"), {})
+    out = []
+    for r in (doc.get("changes") if isinstance(doc, dict) and isinstance(doc.get("changes"), list) else [])[-20:]:
+        if not isinstance(r, dict) or not all(isinstance(r.get(k), str) and r[k] for k in ("venue", "symbol")):
+            continue
+        a, b = _halt_num(r.get("from")), _halt_num(r.get("to"))
+        if a is None or b is None or r.get("side") not in ("long", "short"):
+            continue
+        out.append({"venue": r["venue"].split("__")[0][:32], "symbol": r["symbol"][:40], "side": r["side"], "from": a, "to": b,
+                    "unit": "lots" if r.get("unit") == "lots" else "base", "at": _halt_num(r.get("at")),
+                    "why": r["why"][:32] if isinstance(r.get("why"), str) else None, **({"account": account} if account else {})})
+    return {"book_changes": out} if out else {}
 
 
 def _halt_mismatch(m):
@@ -2089,7 +2120,8 @@ def _account_halt(account_id, freeze):
             "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None,
             # the machine's pause it takes over had its notice (command_listener._pause_dead_wallets): no second one
             **({"told": True} if info.get("told") is True else {}),
-            **({"unexplained": unexplained} if unexplained else {}), **_halt_park_mismatch(info)}
+            **({"unexplained": unexplained} if unexplained else {}), **_halt_park_mismatch(info),
+            **_book_changes_of(_account_state(account_id), account_id)}
 
 
 def _account_read(account_id, acct_json):
