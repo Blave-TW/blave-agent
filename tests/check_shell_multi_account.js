@@ -781,7 +781,7 @@ ok("帳戶視圖的金額存失敗也走帳戶拒收句(trErrText 帶帳戶)", /
       && /account: a && a\.account, name: a && a\.name \}\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")), bad); }
   const tg = cutF(src, "trPaintAcctTrig"), ms = cutF(src, "trAcctMenuShow");
   ok("N4 策略組合頁沒有第二個帳戶選單(頁頭 select 拿掉);頂列觸發器在策略組合頁寫看著的帳戶、選單不列「全部帳戶」(= 網頁 pfAcctTrigger(false)),選了走 trSetScope(換 poAcct、有草稿先問、macct_scope)",
-    !/poAcctPick|poAcctSwitch|"po-acct"/.test(src) && /a = po \? list\.find\(\(x\) => x\.id === trPoAcct\(r\)\) \|\| null : trScopeAcct\(r\)/.test(tg)
+    !/poAcctPick|poAcctSwitch|"po-acct"/.test(src) && /lost = po && trPoUnread\(TR, r\), a = lost \? \{ id: TR\.poSeen\.id, name: TR\.poSeen\.name, venue: trAcctVenue\(TR\.poSeen\.id\) \} : po \? list\.find\(\(x\) => x\.id === trPoAcct\(r\)\) \|\| null : trScopeAcct\(r\)/.test(tg)
     && /if \(!po\) \{ item\(t\("macct\.all"\)/.test(ms) && /\(\) => trSetScope\(a\.id\), a\.venue\)/.test(ms)
     && /trackEvent\("macct_scope", \{ to: S\.env === "cloud" \? \(id \? "c_one" : "c_all"\) : \(id \? "l_one" : "l_all"\) \}\)/.test(cutF(src, "trSetScope")));
   ok("〔新增帳戶〕:這台電腦 trAcctCanAddLocal＋api 名單,雲端視角照 multi_account(trAcctCanAddCloud)", /return TR\.env === "local" && trAcctCanAddLocal\(r, trAcctApiOk\(\)\);/.test(cutF(src, "trAcctCanAdd"))

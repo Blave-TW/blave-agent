@@ -1946,7 +1946,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const pos = fnS("trAmountTable");
     const cellF = fnS("trPaintPosCell");
     ok("§2-3b 等回報時部位格不畫「—」(那是「策略沒有部位」的意思),部位是 0 時改畫待回報記號;表下常駐一句說明",
-      /if \(zero && f\.sentOn\) \{ td\.appendChild\(trEl\("span", "amt-dash"\)\); return; \}/.test(cellF) && (cellF.match(/textContent = "—"/g) || []).length === 1 && /if \(f\.notYet\) \{[^\n]*td\.textContent = "—"; td\.title = t\("tr\.sigNotYet"\); return; \}/.test(cellF)   // 唯一的「—」是訊號還沒算出來(post-connect-flow 第 7 列,帶 tooltip),不是等回報
+      /if \(zero && f\.sentOn\) \{ td\.appendChild\(trEl\("span", "amt-dash"\)\); return; \}/.test(cellF) && (cellF.match(/textContent = "—"/g) || []).length === 2 && /if \(f\.unread\) \{ td\.className = "n pos na" \+ pc; td\.textContent = "—"; return; \}/.test(cellF) && /if \(f\.notYet\) \{[^\n]*td\.textContent = "—"; td\.title = t\("tr\.sigNotYet"\); return; \}/.test(cellF)   // 只有兩種「—」:訊號還沒算出來(post-connect-flow 第 7 列,帶 tooltip)、回報沒帶帳戶清單(不知道是誰的部位);都不是等回報
       && /if \(sentOn\) frag\.appendChild\(trEl\("div", "pf-foot", t\("tr\.cloud\.pendTarget"\)\)\);/.test(pos)); }
   { /* 動作後的爆發輪詢窗(§2-4:真正的止血)。窗是**時間**不是條件——報告永遠不來也會到期,
        到期回到誠實的等待畫面,不會一直轉。這裡把兩個純函式真的跑一遍。 */
