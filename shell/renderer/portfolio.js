@@ -308,6 +308,7 @@ async function spAmt(S, v, b) {
   if (now.st !== "add") return;
   // 多帳戶:不開金額框,帶去策略組合(那裡一次一個帳戶、頁首寫著帳戶名),同網頁 spAmtBox 的 pfMulti 那條;策略頁不知道要存哪個帳戶
   if (trMulti(trReport())) return spToPo(S, v.name, null);
+  trSigAsk(S, [v.name]);
   const name = v.name, tw = v.market === "tw", base = trBase() || {}, x = TR.list.find((y) => y.name === name) || {}, cloud = S.env === "cloud", head0 = spHeadSig(now);
   trCfOpen({ stored: base, opener: b, from: "sp", track: tw ? "po_add_saved" : "sp_amt_saved", oosFail: spOosFail(cloud ? RPC : RP, name),
     input: { name, initial: Number(base[name]) > 0 ? trFmt(Number(base[name])) : "", kind: trRowTxfNew(name) ? "lots" : "amount", oneLeg: !tw && !x.portfolio, tw, addStart: !!now.addStart },
