@@ -24,7 +24,7 @@ ok("trMulti:trade_accounts 非空陣列、或設定有 allocations 才算;空陣
   && !trMulti({ trade_accounts: [] }) && !trMulti({}) && !trMulti(null) && !trMulti({ config: { allocations: {} } }) && !trMulti({ trade_accounts: "x" }));
 ok("七處「多帳戶就不做」都改叫 trMulti,沒有殘留只看 Array.isArray 的判斷",
   !/Array\.isArray\(r\.trade_accounts\)/.test(src.replace(cutF(src, "trMulti"), "").replace(cutF(src, "trAcctList"), "").replace(cutF(src, "trHasAccount"), "").replace(cutF(src, "trAllAcctsPaused"), ""))
-  && ["trHeadSimple", "trReroute", "trBookReset", "trSetupZ", "trRefillGo", "trCfgCxDraft"].every((n) => /trMulti\(r\)/.test(cutF(src, n)))
+  && ["trStopVens", "trReroute", "trBookReset", "trSetupZ", "trRefillGo", "trCfgCxDraft"].every((n) => /trMulti\(r\)/.test(cutF(src, n)))
   && /multi: trMulti\(r\),/.test(fs.readFileSync(path.join(R, "portfolio.js"), "utf8")));
 
 // ── 清單與狀態 ──
@@ -622,8 +622,8 @@ PENDING.push((async () => {
     trPaintSet() {}, trPaint() {}, trPollSoon() {}, trReport: () => REP.v, t: globalThis.t, trAcctRefuse, TR_ACCT_REFUSE_KEY, TR_ACCT_MAX, trAcctName, trAcctVenue, trAcctList,
     trVenueLabel: (v) => v, trSendError: () => "GENERIC", trAcctNameClean, trTidyZh: (x) => x, trPadLatin: (x) => x, CX_VENUES: { okx: {} },
     trHaltSnap: () => ({ was: false }), trHaltFreeze: () => false, trIsPaper: () => false, trStartPending: () => false, trackFeature() {}, trCloudBox: (o) => o, trNoAmounts: () => false,
-    trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun: (...a) => { env.ran = a; }, trAcctStateHere, trMulti, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; }, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, trKindOf: (r) => (r && r.kind) || "rejected" };
-  const F = new Function(...Object.keys(env), ["trOver", "trWholeOff", "trStartSeq", "trCloseSaid", "trCloseMissed", "trCloseNot", "trAcctRefuseText", "trAcctSay", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
+    trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trExStopSay, LANG: "zh", trRun: (...a) => { env.ran = a; }, trAcctStateHere, trMulti, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; }, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, trKindOf: (r) => (r && r.kind) || "rejected" };
+  const F = new Function(...Object.keys(env), ["trOver", "trWholeOff", "trStartSeq", "trCloseSaid", "trCloseMissed", "trCloseNot", "trAcctRefuseText", "trAcctSay", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trFreezeLead", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
     + "; return { trAcctDo, trAcctRename, trAskStop, trAcctStart };")(...Object.values(env));
   const A = { id: "okx__a2", name: "副", venue: "okx" };
   PENDING.push((async () => {
@@ -644,11 +644,17 @@ PENDING.push((async () => {
       REP.v = self; F.trAskStop(null); const w1 = boxes[n0];
       REP.v = Object.assign({}, self, { trade_accounts: undefined }); F.trAskStop(null); const w0 = boxes[n0 + 1];
       REP.v = Object.assign({}, self, { can_flatten: false }); env.trHaltFreeze = () => true;
-      const F2 = new Function(...Object.keys(env), ["trAskStop", "trStopAllLines"].map((n) => cutF(src, n)).join("\n") + "; return { trAskStop };")(...Object.values(env));
-      F2.trAskStop(null); const wf = boxes[n0 + 2]; env.trHaltFreeze = () => false; REP.v = self;
+      const F2 = new Function(...Object.keys(env), ["trAskStop", "trFreezeLead", "trStopAllLines", "trSlot", "trPendHere"].map((n) => cutF(src, n)).join("\n") + "; return { trAskStop };")(...Object.values(env));
+      F2.trAskStop(null); const wf = boxes[n0 + 2];
+      // 凍結的第一段接停損單那句:整台算每個連著的帳戶,帳戶框只算那一個
+      const at = (l, acct) => { REP.v = Object.assign({}, self, { trade_accounts: l.map((id) => ({ id, name: id, bound: true, halt: {} })) }); F2.trAskStop(null, acct); return boxes[boxes.length - 1].lines; };
+      const two = ["hyperliquid", "okx__a2"], L = "tr.stopChoiceSelfFreeze", got = [at(two), at(two, { id: "hyperliquid", name: "H" }), at(two, A), at(["sinopac"])];
+      ok("凍結的暫停框:Hyperliquid＋OKX 整台用混合那句、看 Hyperliquid 帳戶用它自己那句、看 OKX 用原本那句、只有台灣期貨不接",
+        J(got.map((x) => x[0])) === J([L + "tr.head.stopTipHlMix", L + "tr.head.stopTipHl", L + "tr.head.stopTip", L]) && got[1][1] === L + "2", got);
+      env.trHaltFreeze = () => false; REP.v = self;
       ok("整機暫停框(多帳戶、只平自己那組):「暫停並關閉部位」講所有帳戶(canon confirm-modal;= 網頁 allSelf);單帳戶照舊一句;凍結又平不了倉時不出第二句",
         J(w1.lines) === J(["macct.stopLead", "macct.stopAllSelf2", "tr.closeAllWarn2"]) && w1.title === "tr.stop" && w1.ok === "tr.stopKeep"
-        && J(w0.lines) === J(["tr.stopChoiceSelf", "tr.closeAllWarn2"]) && J(wf.lines) === J(["tr.stopChoiceSelfFreeze", "tr.closeAllWarn2"]), [w1.lines, w0.lines, wf.lines]);
+        && J(w0.lines) === J(["tr.stopChoiceSelf", "tr.closeAllWarn2"]) && J(wf.lines) === J(["tr.stopChoiceSelfFreezetr.head.stopTip", "tr.closeAllWarn2"]), [w1.lines, w0.lines, wf.lines]);
       boxes.length = n0; }
     F.trAcctStart("OPENER", A);
     // 框本身(計畫句、補齊單、按下時重算、送 resume／resume_wait {accounts}、被 hold 補 restart_reconciler)在 check_shell_start_box.js 跑真的 trAskStart

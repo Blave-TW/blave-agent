@@ -5419,6 +5419,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_execution_stuck: "Execution is stuck", ev_execution_stuck_n: "Later orders for this symbol are waiting on it.",
   ev_machine_restart_stopped: "Machine restarted — trading paused", ev_machine_restart_stopped_n: "No orders are going out — nothing is managing your positions, and exits and stops won't run. Press Start Trading to resume.",
   ev_machine_restart_stopped_paper_n: "Nothing is managing your paper positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume.",
+  ev_machine_restart_stopped_hl_n: "Nothing is managing your positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume.",
   ev_venue_stops_missing: "Bitget positions without a stop-loss", ev_venue_stops_missing_n: "After the account switch some positions have no stop-loss on Bitget. Trading continues; Blave won’t re-place them.",
   ev_data_gap_exposed: "No new bars, open position not managed", ev_data_gap_exposed_n: "The signal is stuck on the last bar, so the strategy won't adjust its open position. Check the position.",
   ev_venue_login_blocked: "President login stopped", ev_venue_login_blocked_n: "New orders and closes can't go out. Press Sign In Again on the auto-trading page.",
@@ -5556,6 +5557,11 @@ function tradeLive(st = _tradeHost ? _tradeHost.status() : null) {
 function tradePaperOnly(st = _tradeHost ? _tradeHost.status() : null) {
   const v = (st && st.report && st.report.venues) || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
   return ids.length > 0 && ids.every((id) => id === "paper");
+}
+// 接了 Hyperliquid(含混了別家、加開的帳戶):Blave 沒在那裡掛停損單,通知不講「交易所上的停損單照常有效」
+function tradeHasHl(st = _tradeHost ? _tradeHost.status() : null) {
+  const r = (st && st.report) || {}, v = r.venues || {};
+  return Object.keys(v).some((id) => id === "hyperliquid" && venueReady(v[id])) || TT.addedBound(r).indexOf("hyperliquid") >= 0;
 }
 function tradeMaybeLive(st = _tradeHost ? _tradeHost.status() : null) {
   const live = tradeLive(st);
@@ -6498,6 +6504,7 @@ function p1Sync() {
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
       : mcr === "queued" ? (e.payload.until ? String(tmLabels.ev_manual_close_required_queued_n || "").replace("{at}", p1TwClock(e.payload.until))
         : tmLabels.ev_manual_close_required_queued_soon_n)
+      : e.type === "machine_restart_stopped" && tradeHasHl() && tmLabels.ev_machine_restart_stopped_hl_n ? tmLabels.ev_machine_restart_stopped_hl_n
       // 模擬帳戶重開停住:沒有交易所,不講「交易所上的停損單照常有效」(spec retention-p1 §6.1)
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
       : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]

@@ -446,6 +446,15 @@ for (const lang of ["zh", "en"]) {
   const bad = Object.entries(HL_PAIRS).filter(([d, w]) => !dp[d] || !wp[w] || dp[d] !== wp[w].replace(/'/g, "’"));   // 撇號兩邊各照自己的字串檔慣例
   ok(`Hyperliquid 兩邊同一句 ${lang} 逐字一致(${Object.keys(HL_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
+// Hyperliquid 沒掛停損單那兩句(網頁在 fix/hl-open-followups):網頁還沒有就只記 NOTE,有了就必須逐字一致
+const HL_STOP_PAIRS = { "tr.head.stopTipHl": "workspace_pf_no_stop_hl", "tr.head.stopTipHlMix": "workspace_pf_no_stop_hl_mix" };
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  const absent = Object.values(HL_STOP_PAIRS).filter((w) => typeof wp[w] !== "string");
+  if (absent.length) console.log(`NOTE  Hyperliquid 停損單 ${lang}:網頁還沒有 ${absent.join(", ")}(上了之後這裡會逐字比)`);
+  const bad = Object.entries(HL_STOP_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || (typeof wp[w] === "string" && dp[d] !== wp[w]));
+  ok(`Hyperliquid 停損單 ${lang}:電腦版有,網頁有的那幾句逐字一致(${Object.keys(HL_STOP_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+}
 // 已暫停時帳戶對不上(halt.unexplained;designer halt-unexplained-copy-review-2026-11-07 §一):頁首兩句與事件列兩句 zh / en 逐字一致,任一邊沒有就紅
 const UNX_PAIRS = { "tr.haltUnexplained": "workspace_pf_halt_unx", "tr.haltUnexplainedNosym": "workspace_pf_halt_unx_nosym",
   "tr.haltUnexplainedDo": "workspace_pf_halt_unx_do", "tr.ov.evHaltUnexplained": "workspace_ov_ev_halt_unx", "tr.ov.evHaltUnexplainedNote": "workspace_ov_ev_halt_unx_note" };

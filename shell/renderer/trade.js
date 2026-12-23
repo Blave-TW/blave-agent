@@ -551,12 +551,24 @@ function trPausedSomeText(r) {
   if (held.length === list.filter((a) => a.bound !== false).length) return t("tr.head.pausedAll");
   return held.length === 1 ? t("macct.head.pausedSome", { name: held[0].name }) : t("macct.head.pausedSomeN", { n: held.length });
 }
+/* 暫停時停損單那句(= 網頁 pfExStopSay;頁首提示、暫停框、啟動框、系統通知都照這個分類):模擬、台灣期貨沒有交易所端停損單,
+   Blave 也不在 Hyperliquid 掛停損單。"hl" 只有 Hyperliquid、"hlMix" 還接了別家、"ex" 只有別家、null 不出。一家都沒連照通用那句 */
+function trStopKind(vids) {
+  const real = vids.filter((v) => v !== "paper" && !trTwFutVenue(v)), hl = real.indexOf("hyperliquid") >= 0, other = real.some((v) => v !== "hyperliquid");
+  return hl ? (other ? "hlMix" : "hl") : other || !vids.length ? "ex" : null;
+}
+// 範圍裡的交易所:看著一個帳戶(scope = 清單那一列,或帳戶視圖)只算那一個;整機層算每個連著的帳戶;單帳戶主機算綁著的每一家
+function trStopVens(r, scope) {
+  const one = scope ? scope.id : r && r.__acct, l = !one && trMulti(r) ? trAcctList(r) : [];
+  return one ? [trAcctVenue(one)] : l.length ? l.filter((a) => a.bound !== false).map((a) => a.venue) : trVenueIds(r);
+}
+function trExStopSay(r, scope) {
+  const k = trStopKind(trStopVens(r, scope));
+  return k ? t(k === "hl" ? "tr.head.stopTipHl" : k === "hlMix" ? "tr.head.stopTipHlMix" : "tr.head.stopTip") : null;
+}
 function trHeadSimple(r, done, scope) {
   const h = r && r.halt; if (!h || !h.halted || trRestartUnconfirmed(r) || trHaltUnexplained(h).length) return null;
-  // 模擬、台灣期貨券商沒有交易所端停損單。整機層(多帳戶)看每個連著的帳戶,有一家有就出(程式稽核 r2 N6 分類表 C;原本只看原本那個帳戶,永豐當原本帳戶時加密帳戶的停損提示不見)
-  const vids = trMulti(r) && !r.__acct && trAcctList(r).length ? trAcctList(r).filter((a) => a.bound !== false).map((a) => a.venue) : [trVenueIds(r)[0]];
-  const tip = vids.some((v) => v !== "paper" && !trTwFutVenue(v)) ? t("tr.head.stopTip") : null,
-        reason = String(h.reason || ""), z = trNoAmounts(r), sz = trSetupZ(r), rk = trRestartKind(r);
+  const tip = trExStopSay(r, scope), reason = String(h.reason || ""), z = trNoAmounts(r), sz = trSetupZ(r), rk = trRestartKind(r);
   const bh = trBookHold(r);
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
   if (!bh && done && (done.outcome === "kept" || done.outcome === "reset")) return null;
@@ -3187,7 +3199,7 @@ function trPushLabels() {
     dur_min: t("tr.ov.durMin", { m: "{m}" }), dur_hour: t("tr.ov.durHour", { h: "{h}" }), dur_hour_min: t("tr.ov.durHourMin", { h: "{h}", m: "{m}" }),
     ev_execution_fallback_market: t("tr.ov.evExecFallback"), ev_execution_fallback_market_n: t("tr.ov.evExecFallbackNote"),
     ev_execution_stuck: t("tr.ov.evExecStuck"), ev_execution_stuck_n: t("tr.ov.evExecStuckNote"),
-    ev_machine_restart_stopped: t("tr.ov.evRestartStopped"), ev_machine_restart_stopped_n: t("tm.evRestartStoppedNote"), ev_machine_restart_stopped_paper_n: t("tm.evRestartStoppedNotePaper"),
+    ev_machine_restart_stopped: t("tr.ov.evRestartStopped"), ev_machine_restart_stopped_n: t("tm.evRestartStoppedNote"), ev_machine_restart_stopped_paper_n: t("tm.evRestartStoppedNotePaper"), ev_machine_restart_stopped_hl_n: t("tm.evRestartStoppedNoteHl"),
     ev_venue_stops_missing: t("tm.evBitgetNoStop"), ev_venue_stops_missing_n: t("tr.ov.evBitgetNoStopNote"),
     ev_data_gap_exposed: t("tr.ov.evDataGap"), ev_data_gap_exposed_n: t("tm.evDataGapNote"),
     ev_venue_login_blocked: t("tr.ov.evPresStopped"), ev_venue_login_blocked_n: t("tr.ov.evPresStoppedNote"),
@@ -4644,7 +4656,7 @@ function trStopAfterStartLead() {
 function trAskStop(opener, acct) {
   const r = trReport() || {}, freeze = trHaltFreeze(r), choice = (trIsPaper() ? "tr.stopChoicePaper" : r.self_ledger === true ? "tr.stopChoiceSelf" : "tr.stopChoice") + (freeze ? "Freeze" : "");
   if (acct) {
-    const named = choice === "tr.stopChoice" ? [t("macct.stopLead"), t("macct.stopNamed", { name: acct.name })] : [t(choice), ...(freeze ? [t(choice + "2")] : [])];
+    const named = choice === "tr.stopChoice" ? [t("macct.stopLead"), t("macct.stopNamed", { name: acct.name })] : freeze ? [trFreezeLead(r, choice, acct), t(choice + "2")] : [t(choice)];
     const cl = TR.env === "cloud", starting = trStartPending(trPendHere(r)), go = (close) => { trackEvent("macct_pause", { close: close ? (cl ? "c_y" : "l_y") : (cl ? "c_n" : "l_n") }); trAcctDo(acct, close ? "close_all" : "halt", close ? { account: acct.id } : { account: acct.id, reason: "desktop ui" }); };
     if (starting) trackFeature("trade_stop_start");
     confirmBox(trCloudBox({ title: t("macct.pauseTitle", { name: acct.name }), lead: starting ? trStopAfterStartLead() : null, mark: trIsPaper() ? t("tr.mode.paper") : null, opener,
@@ -4665,11 +4677,13 @@ function trAskStop(opener, acct) {
     alt: r.can_flatten === true ? { label: t("tr.stopFlat"), danger: true, onOk: () => trRun("halted", [(S) => trSend(S, "close_all", {})], "close_all") } : null,
   }));
 }
+// 凍結時的第一段:暫停期間不送單＋停損單那句(trExStopSay),同一段(= 網頁 pfAskHalt)
+function trFreezeLead(r, choice, scope) { return [t(choice), trExStopSay(r, scope)].filter(Boolean).join(LANG === "zh" ? "" : " "); }
 /* 整機暫停框的選句。多帳戶(只平自己那組的機器,真錢):「暫停並關閉部位」講所有帳戶(canon confirm-modal › 暫停框(多帳戶主機);
    同網頁 allSelf:pfAcctStopAllSelf＋pfAcctStopAllSelfFreeze2,凍結時第二句只在平得了倉時出) */
 function trStopAllLines(r, choice, freeze) {
-  if (trMulti(r) && choice.indexOf("tr.stopChoiceSelf") === 0) return [freeze ? t(choice) : t("macct.stopLead")].concat(!freeze || r.can_flatten === true ? [t("macct.stopAllSelf2")] : []);
-  return [t(choice), ...(freeze ? [t(choice + "2")] : [])];
+  if (trMulti(r) && choice.indexOf("tr.stopChoiceSelf") === 0) return [freeze ? trFreezeLead(r, choice) : t("macct.stopLead")].concat(!freeze || r.can_flatten === true ? [t("macct.stopAllSelf2")] : []);
+  return freeze ? [trFreezeLead(r, choice), t(choice + "2")] : [t(choice)];
 }
 // 中文句子裡夾英文名(Binance)前後要空一格;英文句子本來就有空格
 // 頭尾各自看:開頭是英文字就前面墊、結尾是英文字就後面墊(「永豐期貨、Binance」只墊後面;copy 第 13 條,設計稽核 r3 R2)
@@ -4715,7 +4729,8 @@ function trStartNotes(o) {
     const a = o.awake ? "a" : "";
     items.push(t(o.awake && o.win ? "tr.means.1aWin" : "tr.means.1" + a), o.paper ? t("tr.means.2p" + a) : trTidyZh(t("tr.means.2" + a, { venue: o.venue })), t("tr.means.3"));
     // 台灣期貨券商(群益／統一)沒有券商端停損單型(lib/order_president place_stop_order 是 NotImplementedError):「建議掛上」那句在那裡是假的
-    if (o.real) items.push(o.tw ? trTidyZh(t("tr.means.twStop", { venue: o.venue })) : t("tr.means.4"));
+    if (o.real) items.push(o.tw ? trTidyZh(t("tr.means.twStop", { venue: o.venue })) : t(o.stop === "hl" ? "tr.means.hlStop" : "tr.means.4"));
+    if (o.real && !o.tw && o.stop === "hlMix") items.push(t("tr.means.hlStop"));   // 混了別家:交易所停損單那句照留,Hyperliquid 另講一列
     if (o.real && !o.tw && o.twMix) items.push(trTidyZh(t("tr.means.twStop", { venue: o.twMix })));   // 整機框混了台灣期貨券商:只點名那幾家沒有券商端停損單(設計稽核 r3 R2)
     if (o.pres) items.push(t("tr.means.presNight"));   // 台指期夜盤也會下單、電腦要一直開著
   }
@@ -4883,7 +4898,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   const wv = !acct && trMulti(r) && !r.__acct ? trWholeVenues(r, true) : [], whole = wv.length > 0;
   const recomputing = trRecomputing(r), rkS = trRestartKind(r);
   const notes = trStartNotes({ awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : whole ? trPadLatin(trWholeVenueText(r, true, null, true)) : trPadLatin(trVenueLabel(trVenueId(), true)), tw: whole ? wv.every(trTwBroker) : trTwBroker(trVenueId()),
-    twMix: whole && !wv.every(trTwBroker) && wv.some(trTwBroker) ? trPadLatin(trWholeVenueText(r, true, trTwBroker, true)) : "", pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
+    twMix: whole && !wv.every(trTwBroker) && wv.some(trTwBroker) ? trPadLatin(trWholeVenueText(r, true, trTwBroker, true)) : "", stop: trStopKind(whole ? wv : trStopVens(r, acct)), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
   // 兩個選項的機制說明收進〔細節〕,選項底下只講「現在會怎樣」(Wei 12-15 簡化稽核 #3);兩條提醒也收進去(#2)
   /* 整機框(多帳戶)混了台灣期貨券商、其他帳戶的下單方式又不是市價:兩種下法分開講(設計稽核 r3 §3,macct.catchDescMix);每家結果相同照原句 */
@@ -5046,7 +5061,7 @@ function trAskSaveStart(opener, st) {
   const dc = trDeferredCloseLine(r); if (dc) lines.push(dc);
   lines.push(t("tr.reuse.waitOnly"));
   const paper = trIsPaper(), real = envMoney(TR.st) === "real";
-  const notes = trStartNotes({ awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
+  const notes = trStartNotes({ awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), stop: trStopKind(trStopVens(r)), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());
   trStartKeepToDetails(notes);
   const onCancel = () => { if (typeof spStartClosed === "function") spStartClosed(); };

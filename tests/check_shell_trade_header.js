@@ -79,6 +79,19 @@ ok("其餘各態照舊(null):重開停住、帳戶對不上(unexplained)、Bitge
     hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, { venue: "binance", outcome: "kept" })].every((x) => x === null));
 ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
 
+// ── 停損單那句照範圍裡接了哪幾家(= 網頁 pfExStopSay)──
+{ const ven = (...l) => ({ venues: Object.fromEntries(l.map((v) => [v, V.binance])) }), multi = (l, x) => Object.assign({ venues: {}, trade_accounts: l.map((id) => (typeof id === "string" ? { id, bound: true, halt: {} } : id)) }, x);
+  const EX = "tr.head.stopTip", HL = "tr.head.stopTipHl", MIX = "tr.head.stopTipHlMix", gone = (id) => ({ id, bound: false, halt: {} });
+  const cases = [["只有 Hyperliquid", ven("hyperliquid"), null, HL], ["Hyperliquid＋OKX", ven("okx", "hyperliquid"), null, MIX], ["排第一的不是 Hyperliquid 也算到", ven("binance", "hyperliquid"), null, MIX],
+    ["Hyperliquid＋統一:統一沒有券商端停損單,不寫「其他交易所的照常有效」", ven("hyperliquid", "president"), null, HL], ["Hyperliquid＋模擬", ven("hyperliquid", "paper"), null, HL], ["只有別家", ven("okx"), null, EX],
+    ["只有台灣期貨", ven("president"), null, null], ["只有模擬", ven("paper"), null, null], ["一家都沒連:照舊通用那句", ven(), null, EX],
+    ["加開的 Hyperliquid", multi(["hyperliquid", "hyperliquid__a2"]), null, HL], ["多帳戶混了別家", multi(["okx", "hyperliquid__a2"]), null, MIX], ["解除了的別家不算", multi([gone("okx"), "hyperliquid__a2"]), null, HL], ["解除了的 Hyperliquid 不算", multi(["okx", gone("hyperliquid__a2")]), null, EX],
+    ["永豐＋Hyperliquid", multi(["sinopac", "hyperliquid__a2"]), null, HL], ["看著 Hyperliquid 那個帳戶", multi(["okx", "hyperliquid__a2"]), { id: "hyperliquid__a2" }, HL], ["看著 OKX 那個帳戶", multi(["okx", "hyperliquid__a2"]), { id: "okx" }, EX],
+    ["帳戶視圖(還沒讀到帳也認得交易所)", multi(["okx", "hyperliquid__a2"], { __acct: "hyperliquid__a2" }), null, HL], ["帳戶視圖是永豐", multi(["sinopac", "hyperliquid__a2"], { __acct: "sinopac" }), null, null]];
+  const bad = cases.filter(([, r, sc, want]) => trExStopSay(r, sc) !== want).map(([n, r, sc, want]) => [n, trExStopSay(r, sc), want]);
+  ok("停損單那句:只有 Hyperliquid／混了別家／只有別家;台灣期貨與模擬不出;看著一個帳戶只算那一個", !bad.length, bad);
+  ok("頁首的提示就是這一句", hs(ven("hyperliquid")).tip === HL && hs(ven("okx", "hyperliquid")).tip === MIX && hs(ven("president")).tip === null && hs({ venues: {} }).tip === EX); }
+
 // ── trZView:頁首不再出〔解除暫停〕(Wei 12-15 裁示 8)──
 { const zr = { venues: V, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, states: {}, halt: { halted: true, source: "desktop" } };
   ok("Z + 暫停:不出〔解除暫停〕(有沒有 selfOrdering／self_ordering 都一樣),原因照 Z 那句;沒有交易所的重開停止(B0)也不出(設計簡化複看 §1)",
@@ -188,13 +201,13 @@ ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照�
 { const zh = S.slice(S.indexOf("\n  zh: {")), en = S.slice(S.indexOf("\n  en: {"), S.indexOf("\n  zh: {"));
   const g = (blk, k) => (blk.match(new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"')) || [])[1];
   const ZH = { "tr.head.pausedAll": "已暫停，停損也不執行", "tr.head.pausedKeep": "已暫停 · 不開新倉，平倉停損照常", "tr.head.needAmt": "要先設定金額",
-    "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.stopTip": "交易所上的停損單照常有效。", "env.st.autoPaused": "已暫停",
+    "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.stopTip": "交易所上的停損單照常有效。", "tr.head.stopTipHl": "Blave 沒在 Hyperliquid 掛停損單。", "tr.head.stopTipHlMix": "Blave 沒在 Hyperliquid 掛停損單，其他交易所的照常有效。", "env.st.autoPaused": "已暫停",
     "tr.reroute.halfNotSent": "金額已存，啟動沒有成功：指令沒有送到。", "tr.opt.catchBookReset": "解除連接時清過帳本，算不出要補的單。", "tr.startUnsure": "還不確定有沒有啟動。",
     "tr.goCfgSet": "到策略組合設定", "tr.reroute.half": "金額已存，啟動沒有成功：{why}", "tr.reuse.plan": "沿用解除連接前的金額，合計 {total}，下到{venue}。", "tr.reuse.toPo": "到策略組合改",
     "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "訊號換方向前不下單", "tr.opt.catchNoneNow": "現在沒有要補的單", "tr.head.noVenue": "已暫停 · 還沒連接交易所" };
   const GONE = ["tr.opt.catchNone", "tr.opt.noOrdersNow", "minv.release", "tr.release", "tr.releaseClose", "tr.releasing", "tr.releaseHint", "tr.relTitle", "tr.relBody", "tr.relAuto", "tr.relSelfCode", "tr.relNotNow", "tr.relCloseGo",
     "tr.relX1Title", "tr.relX1TitleN", "tr.relX1Lead", "tr.relX1BodyN", "tr.relX2Title", "tr.relX2TitleN", "tr.relX2Lead", "tr.relX2BodyN", "tr.reuse.planN", "tr.reuse.saved", "tr.reuse.edit", "tr.reuse.stack", "tr.setup.zero", "tr.setup.ok", "tr.head.selfOnly", "tr.head.pausedAllZ", "tr.head.refill", "tr.head.refillRoute", "tr.restartStoppedLocalZH", "tr.startOffNoAmtRelease", "tr.startOffNoAmtReleaseClose"];
-  ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && g(en, "tr.head.needAmt") === "Set amounts first" && g(en, "tr.reuse.toPo") === "Edit in Portfolio"
+  ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && g(en, "tr.head.stopTipHl") === "Blave places no stop orders on Hyperliquid." && g(en, "tr.head.stopTipHlMix") === "Blave places no stop orders on Hyperliquid. Those on other exchanges stay active." && g(en, "tr.head.needAmt") === "Set amounts first" && g(en, "tr.reuse.toPo") === "Edit in Portfolio"
     && g(en, "tr.reuse.plan") === "Using your amounts from before you disconnected: {total} in total, on {venue}." && g(en, "tr.reuse.waitOnly") === "No orders now. Trading starts on the next signal."
     && g(en, "tr.opt.catchNow") === "Now: {orders}" && g(en, "tr.opt.waitNow") === "No orders until the signal flips"
     && g(en, "tr.opt.catchNoneNow") === "Nothing to catch up on now" && g(en, "tr.head.pausedAll") === "Paused, stops won't run either"

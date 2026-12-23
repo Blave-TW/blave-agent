@@ -1919,7 +1919,7 @@ msgid "tr.stopChoiceSelf"
 msgstr "平倉與停損停利照常執行。「暫停並關閉部位」只平自動下單建立的部位，你手動開的單不動。"
 
 msgid "tr.stopChoiceSelfFreeze"
-msgstr "暫停期間什麼單都不送，平倉與停損停利也不執行。交易所上的停損單照常有效。"
+msgstr "暫停期間什麼單都不送，平倉與停損停利也不執行。"
 
 msgid "tr.stopChoiceSelfFreeze2"
 msgstr "「暫停並關閉部位」只平自動下單建立的部位，你手動開的單不動。"
@@ -1928,7 +1928,7 @@ msgid "tr.stopChoice"
 msgstr "平倉與停損停利照常執行。「暫停並關閉部位」會市價平掉帳戶上所有部位，含你手動開的單。"
 
 msgid "tr.stopChoiceFreeze"
-msgstr "暫停期間什麼單都不送，平倉與停損停利也不執行。交易所上的停損單照常有效。"
+msgstr "暫停期間什麼單都不送，平倉與停損停利也不執行。"
 
 msgid "tr.stopChoiceFreeze2"
 msgstr "「暫停並關閉部位」會市價平掉帳戶上所有部位，含你手動開的單。"
@@ -2036,6 +2036,10 @@ msgstr "重開 Blave 後要再按「啟動下單」。"
 
 msgid "tr.means.4"
 msgstr "交易所的停損單不受影響，建議掛上。"
+
+# 啟動框〔細節〕:Hyperliquid 沒有 Blave 掛的停損單
+msgid "tr.means.hlStop"
+msgstr "Blave 沒在 Hyperliquid 掛停損單，電腦睡著時部位沒保護。"
 
 msgid "tr.means.twStop"
 msgstr "{venue}沒有券商端停損單，電腦睡著時部位沒保護。"
@@ -10201,6 +10205,14 @@ msgstr "已暫停，停損也不執行 · 認不出是不是原來的帳戶"
 msgid "tr.head.stopTip"
 msgstr "交易所上的停損單照常有效。"
 
+# 暫停時停損單那句:範圍裡只有 Hyperliquid(字同網頁 workspace_pf_no_stop_hl)
+msgid "tr.head.stopTipHl"
+msgstr "Blave 沒在 Hyperliquid 掛停損單。"
+
+# 同上,還接了別家交易所(字同網頁 workspace_pf_no_stop_hl_mix)
+msgid "tr.head.stopTipHlMix"
+msgstr "Blave 沒在 Hyperliquid 掛停損單，其他交易所的照常有效。"
+
 # 執行中,頂列狀態詞的 tooltip:上次對帳時間(不寫在狀態列,spec §6)
 msgid "tr.head.recTip"
 msgstr "上次對帳 {t}"
@@ -14862,6 +14874,10 @@ msgstr "「暫停並關閉部位」會平掉模擬帳戶的所有部位。"
 # §6.1 本機 P1 系統通知「重開後停住」,只連模擬帳戶時(不講交易所上的停損單)
 msgid "tm.evRestartStoppedNotePaper"
 msgstr "模擬部位沒人在管，平倉與停損都不執行。到「自動下單」按「啟動下單」繼續。"
+
+# 本機 P1 系統通知「重開後停住」,接了 Hyperliquid 時(不講交易所上的停損單)
+msgid "tm.evRestartStoppedNoteHl"
+msgstr "部位沒人在管，平倉與停損都不執行。到「自動下單」按「啟動下單」繼續。"
 
 # §6.2 解除連接時暫停、現在已重新連接(報告裡有連好的交易所):過去式那組。解除暫停的鈕就在頁首,不寫動作
 msgid "tr.haltUnboundBack"
