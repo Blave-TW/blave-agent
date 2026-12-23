@@ -2162,6 +2162,12 @@ function trStratTab(x) { return x && x.portfolio ? "bt" : "tr"; }
    已存的照 live(r.states),沒有 live 的也退回預覽。都沒有 = 算不出,這支不進表,表下一句講是哪一支、為什麼。 */
 // 暫停中(HALT)一律走「儲存金額」框、不列單(§7-2):暫停語意改成完全凍結另案處理,上線前沿用 tr.saveWarnHalted 那句
 // 剛按啟動(HALT 馬上要解除)算會送單:框寫「儲存並下單」,不照暫停中的「儲存金額」
+/* 策略組合看的那個帳戶的狀態(標題旁的記號、存金額框、草稿列):多帳戶時換成帳戶視圖,別的帳戶在跑不算它在跑;
+   單帳戶、回報還沒帶到這個帳戶(剛新增)照整機。pending 用 trPendHere(這一份的 report) */
+function trPoSt(S) {
+  const r = S.st && S.st.report, id = r && !r.__acct && typeof trPoAcct === "function" ? trPoAcct(r) : null, v = id ? trAcctLens(r, id) : null;
+  return v ? Object.assign({}, S.st, { report: v }) : S.st;
+}
 function trCfFiring(st, pending) { return trMayFire(st, pending) && (trExecState(st) !== "halted" || trStartPending(pending)); }
 // 一支策略撐的標的(部位表的 key):訊號／預覽的權重或 SYMBOL,沒有就退清單的 UNIVERSE／SYMBOL;判不出回 null
 function trCfSymsOf(n, s, contracts) {
@@ -2173,10 +2179,12 @@ function trCfSymsOf(n, s, contracts) {
   if (sym) return [key(trEffSym(n, sym, contracts))];
   return Array.isArray(x.universe) && x.universe.length ? x.universe.map(key) : null;
 }
+// 這一刻存金額會不會送單(看的那個帳戶)。標題旁的記號、草稿列與金額表的重畫簽章共用
+function trPoFires() { const st = trPoSt(TR), r = st && st.report; return trCfFiring(st, trPendHere(r)) && trHasAccount(r || {}); }
 /* 存了這支,下單程式會不會替它送單:在跑(不是暫停中)、有連交易所、它至少有一個標的這家下得了;標的判不出算會。
    草稿列「存了就會下單」與存金額框的標題(金額有變的那支會下單就寫「儲存並下單」)共用這一條 */
 function trCfWillOrder(n, s, contracts) {
-  if (!trCfFiring(TR.st, trPendHere(trReport())) || !trHasAccount(trReport() || {})) return false;
+  if (!trPoFires()) return false;
   const syms = trCfSymsOf(n, s, contracts), r = trReport() || {}, vk = trSavedKinds(TR_AS_SAVED ? [n] : [], r)[0];
   if (!syms) return !trUsNoAuto(r, null, [n]);
   return syms.some((k) => trTradesSym(vk, k) && !trUsNoAuto(r, k, [n]));
@@ -5876,7 +5884,7 @@ function poPaintCfg() {
   const names = trNames(), stored = trBase(), states = poCfgStates(r);
   // 灰字的時間戳滿 24 小時才帶日期:dead 時快照凍住、app 一直開著,沒有別的資料會變——每一筆失敗的時間戳本身進簽章,跨過那一刻才會重畫
   const now = Date.now(), stamps = (Array.isArray(r.order_errors) ? r.order_errors : []).map((e) => e && typeof e === "object" ? [trErrStamp(e.last_at || e.ts, now), trCloseLapsed(e, now)] : null);
-  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trPoEquity(), trPoUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
+  const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trPoEquity(), trPoUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), trPoFires(), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
     trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trPoVenue(), r.config, trCfgCxDraft(), trPoAcct(r), TR.poGone ? [TR.poGone, $("del-scrim").hidden] : null, trOwnerEp(TR), trPoAcct(r) ? [trPoUnbinding(trPoAcct(r)), trPoStray(trPoAcct(r))] : null, TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
@@ -6972,7 +6980,7 @@ function trCfOpen(o) {
   const sendingNow = () => { const v = ivVal(); return Object.assign({}, stored, { [inp.name]: v == null ? Number(stored[inp.name]) || 0 : v }); };
   // 換合約的判讀(trCt / trCtPayload / trRowTxfNew)讀 TR.ct.edits:有輸入格時換成只有框裡那一支的選擇,策略組合頁那份不算進來
   const ctView = (f) => { if (!inp) return f(); const keep = S.ct; S.ct = Object.assign({}, keep, { edits: iv.ct ? { [inp.name]: iv.ct } : {} }); try { return f(); } finally { S.ct = keep; } };
-  const pendH = trPendHere(trReport()), mayFire = trMayFire(S.st, pendH), old = (n) => Number(stored[n]) || 0;
+  const stP = trPoSt(S), pendH = trPendHere(stP && stP.report), mayFire = trMayFire(stP, pendH), old = (n) => Number(stored[n]) || 0;
   /* 從策略頁開、這支還沒在策略組合裡:標題＝主鈕講「加到策略組合／加入並下單」,不然用戶不知道金額存去哪(canon confirm-modal;spec p3-0160 §4b) */
   const addNew = !!inp && sp && !(inp.name in stored);
   /* 開框那一刻沒在跑、沒暫停、下得了(spView addStart):講「加入並啟動下單」,存完接著開啟動框(spec add-then-start-0160 A-1;承諾跟行為綁在一起:
@@ -7046,7 +7054,7 @@ function trCfOpen(o) {
   { const fv = trFxView(); if (fv.cached && Date.now() - fv.cached > 7 * 86400000 && (paperCashKey || (opt.source === "optimize" && opt.fxConv === true))) extra.appendChild(trEl("p", "cf-note", t("tr.fxOld", { d: new Date(fv.cached).toISOString().slice(0, 10) }))); }
   // 暫停中(HALT,下單程式在跑):不開新倉,但減碼與平倉存了就會執行(§7-2),標題「儲存金額」藏住這件事,要講。
   // 凍結(halt.freeze)時什麼都不送,標題已經講完,不出句(稽核 0.1.27 batch2);那句減碼平倉照走在凍結時是假話。剛按啟動也不出
-  const pausedNow = trExecState(S.st) === "halted" && !trStartPending(pendH), frozen = pausedNow && trHaltFreeze(S.st && S.st.report);
+  const pausedNow = trExecState(stP) === "halted" && !trStartPending(pendH), frozen = pausedNow && trHaltFreeze(stP && stP.report);
   haltNote = !blocked && mayFire && pausedNow && !frozen;
   if (haltNote) extra.appendChild(trEl("p", "cf-note", t("tr.saveWarnHalted")));
   // 上一次從策略頁存失敗(重開的這個框):原因放框底,主鈕可以再按
@@ -7066,7 +7074,7 @@ function trCfOpen(o) {
   /* 框開著時 trCfTick 可能在另一個視角是 TR 的時候叫進來:那時借 trWith 換過去算。
      tick = 新報告到了:表不補畫(預覽晚到也不換上,版面不在游標底下跳),只有會不會送單翻面時才整個重畫——標題要跟著講「下單」 */
   const paintBody = (tick) => (TR === S ? (f) => f() : (f) => trWith(S, f))(() => ctView(() => trAsSaved(() => {
-    const r = trReport() || {}, firing = trCfFiring(S.st, trPendHere(trReport())), recon = trHasAccount(r);
+    const r = trReport() || {}, sP = trPoSt(S), firing = trCfFiring(sP, trPendHere(sP && sP.report)), recon = trHasAccount(r);
     const ctBefore = trContracts(), ctAfter = Object.assign({}, ctBefore, ctAll || {});
     const tgt0 = trClientTargets(sending, poPartStates(sending, r.states || {}), ctAfter);
     const bk = recon ? trBook(r, tgt0) : null, last = bk ? bk.last : null;
