@@ -2701,7 +2701,7 @@ function envApi(env, host) {
     tradePerformance: async (q) => { const pf = await host.cloudPerformance(q);
       return pf && pf.code === "OK" && pf.perf && pf.perf.metrics ? { code: "OK", ...pf.perf } : { code: "UNREACH" }; },
     // 手動調整出入金:寫主機擁有者的標記(團隊成員也能寫,api 蓋操作者);不經 tradeSend(那是機器指令)
-    flowSend: (op, q) => host.flowWrite("cloud", op, q),
+    flowSend: (op, q, owner) => host.flowWrite("cloud", op, q, owner),
     // 讀不到(401 / 429 / 5xx / 連不上 / 壞回應 / 主行程拒絕)就說讀不到,**不可以**當成「這段期間沒有事件」
     tradeEvents: async (q) => { const ev = await host.cloudEvents(q);
       return ev && ev.code === "OK" && Array.isArray(ev.events) ? { code: "OK", events: ev.events } : { code: "UNREACH", events: [] }; },
@@ -3395,40 +3395,49 @@ function trPollSoon(ms) { clearTimeout(TRP.timer); TRP.timer = setTimeout(trPoll
 // 換了人或換了主機、這次沒送:上一份的東西先丟(同輪詢那一道),儲存列講一句。was = 那張表、那個框是誰的哪一台
 function trSigninGone(S, was) {
   if (S.epoch != null && S.epoch !== trOwnerEp(S)) trCloudOwnerCheck(S);
-  trPoSay(S, trGoneSaveText(S, was, "macct.changedSave")); if (TR === S && S.open && S.view === "po") poPaintCfg();
+  trPoSay(S, trOwnerText(S, was, "save")); if (TR === S && S.open && S.view === "po") poPaintCfg();
 }
-// 同一次登入、只是主機換了
-function trHostMoved(S, was) { const ep = trOwnerEp(S); return was != null && ep != null && was !== ep && String(was).split("|")[0] === String(ep).split("|")[0]; }
-function trGoneSaveText(S, was, moved) { return t(trHostMoved(S, was) ? moved : "macct.signinChanged"); }
+/* 這一次沒送的那一句。先比登入(「|」前面那段),一樣再看原本是不是別人的團隊主機(換到別隊的也算);主行程擋下、重讀之後還是原本那一份 = 分不出是哪一種。
+   kind:"stop" = 暫停與平倉(原本那台可能還在下單,要講去哪裡停)、"save" = 存金額(不叫人再試:再試會存進新的那台)、其他動作不帶 */
+function trOwnerText(S, was, kind) {
+  const ep = trOwnerEp(S), from = String(was).split("|"), stop = kind === "stop", save = kind === "save";
+  if (was == null || ep == null || was === ep) return t(save ? "own.anySave" : stop ? "own.anyStop" : "own.any");
+  if (from[0] !== String(ep).split("|")[0]) return t(save ? "macct.signinChanged" : stop ? "own.signinStop" : "own.signin");
+  if (save) return t("own.hostSave");
+  return from.length > 1 ? t(stop ? "own.teamStop" : "team.accessLost") : t(stop ? "own.hostStop" : "own.host");
+}
 /* 雲端的確認框記住開框那一刻是誰的哪一台:按下時已經不是就不送、收框、講一句(trOwnerRefuse);框開著時換了由 trCloudOwnerCheck 收。
-   say "po" = 講在策略組合的儲存列;sent = 框開著是在等已經送出的那一則,收掉就好、不講沒送出。
+   ownSay "po" = 講在策略組合的儲存列;ownSent = 框開著是在等已經送出的那一則,收掉就好、不講沒送出;
+   ownStop = 這個框(或這一顆)是暫停、平倉;ownAny = 在這台電腦那一邊也開得起來的框(送上雲端)。
    存金額框不走這裡(own: false):它留著框、框裡講、主鈕停用(trCfOpen) */
 function trOwned(o) {
-  const S = TR_BAGS.cloud, own = trOwnerEp(S), wrap = (x) => (x && x.onOk ? Object.assign({}, x, { onOk: gate(x.onOk) }) : x);
-  const gate = (f) => () => (trSameOwner(S, own) ? f() : trOwnerRefuse(S, own, o.owned));
-  o.owned = { own, title: o.title, say: o.ownSay || null, sent: !!o.ownSent }; delete o.ownSay; delete o.ownSent;
+  const S = TR_BAGS.cloud, own = trOwnerEp(S), wrap = (x) => (x && x.onOk ? Object.assign({}, x, { onOk: gate(x.onOk, x.ownStop) }) : x);
+  const gate = (f, stop) => () => (trSameOwner(S, own) ? f() : trOwnerRefuse(S, own, stop ? Object.assign({}, o.owned, { kind: "stop" }) : o.owned));
+  o.owned = { own, title: o.title, say: o.ownSay || null, sent: !!o.ownSent, kind: o.ownStop ? "stop" : null, any: !!o.ownAny };
+  delete o.ownSay; delete o.ownSent; delete o.ownStop; delete o.ownAny;
   if (o.onOk) o.onOk = gate(o.onOk);
   if (o.alt) o.alt = wrap(o.alt);
   if (o.choices) o.choices = o.choices.map(wrap);
   return o;
 }
-// 開著的框不是現在這個人、這台主機的了:收掉。還沒按過就講一句;回 true = 講了
+// 開著的框(確認框、連接框、出入金那個小框)不是現在這個人、這台主機的了:收掉。還沒按過就講一句;回 true = 講了
 function trOwnedDrop(S) {
-  const c = typeof delCtx !== "undefined" ? delCtx : null, w = c && c.owned;
-  if (!w || w.own === trOwnerEp(S)) return false;
-  const quiet = w.sent || c.acted;
-  delClose(false);
-  if (quiet) return false;
-  trOwnerTell(S, w.own, w); return true;
+  const other = cxOwnedDrop(S) || trFlOwnedDrop(S), c = typeof delCtx !== "undefined" ? delCtx : null, w = c && c.owned;
+  if (w && w.own !== trOwnerEp(S)) {
+    const quiet = w.sent || c.acted;
+    delClose(false);
+    if (!quiet) { trOwnerTell(S, w.own, w); return true; }
+  }
+  if (!other) return false;
+  trOwnerTell(S, other.own, other); return true;
 }
 /* 這一次沒有送出:一定要看得到(暫停、全部平倉按了沒送,機器還在交易)。換人之後可能不在自動下單頁,所以用一個只有「知道了」的框;
-   別的框開著時退到頁首那一句 */
+   別的框開著時退到頁首那一句。w = { title, say, kind, any }(trOwned) */
 function trOwnerTell(S, was, w) {
-  if (w && w.say === "po") { trPoSay(S, trGoneSaveText(S, was, "macct.changedSave")); if (TR === S && S.open && S.view === "po") poPaintCfg(); return; }
-  const c = S.st && S.st.cloud, left = trHostMoved(S, was) && /\|u/.test(String(was)) && !(c && c.team_host && c.team_host.role === "member");
-  const text = t(left ? "team.accessLost" : "macct.changed");
-  if (typeof delCtx !== "undefined" && delCtx || ENV.cur !== "cloud" || !$("cx-scrim").hidden) { trAlert(text, null, S); if (ENV.cur !== "cloud") srSay(text); return; }
-  confirmBox({ title: (w && w.title) || t("env.cloud"), lines: [text], ok: t("cdel.gotIt"), single: true, env: "cloud", onOk: () => {} });
+  if (w && w.say === "po") { trPoSay(S, trOwnerText(S, was, "save")); if (TR === S && S.open && S.view === "po") poPaintCfg(); return; }
+  const text = trOwnerText(S, was, w && w.kind);
+  if (typeof delCtx !== "undefined" && delCtx || (ENV.cur !== "cloud" && !(w && w.any)) || !$("cx-scrim").hidden) { trAlert(text, null, S); if (ENV.cur !== "cloud") srSay(text); return; }
+  confirmBox({ title: (w && w.title) || t("env.cloud"), lines: [text], ok: t("cdel.gotIt"), single: true, env: ENV.cur === "cloud" ? "cloud" : undefined, onOk: () => {} });
 }
 // 主行程先看到換了、沒送:重讀一次再照上面講
 async function trOwnerLost(S, own, w) { try { S.st = await S.api.tradeStatus(); } catch (_) { } trOwnerRefuse(S, own, w); }
@@ -4008,8 +4017,8 @@ function trSendError(res, kind, env) {
       if (m === "starting") return t("tr.cloud.startingNow");
       if (m === "none") return t("tr.cloud.noMachine"); }
     if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");
-    if (e === "TEAM_HOST_ACCESS_LOST") return t("team.accessLost");   // 成員已經不能操作這台團隊主機(api 不排隊)
-    if (e === "OWNER_CHANGED") return t(kind === "save" ? "macct.changedSave" : "macct.changed");   // 換了人或換了主機:主行程沒送
+    if (e === "TEAM_HOST_ACCESS_LOST") return t(kind === "stop" ? "own.teamStop" : "team.accessLost");   // 成員已經不能操作這台團隊主機(api 不排隊)
+    if (e === "OWNER_CHANGED") return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");   // 換了人或換了主機:主行程沒送;只有代號,分不出是哪一種
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
     if (e === "AUDIT_UNAVAILABLE") return t("tr.cloud.notSent");
     if (k === "unknown") return t("tr.cloud.cmdUnknown");
@@ -4220,7 +4229,8 @@ function trStopIdSpent(S, cmd, args, prev) {
    ③ owner = 這一則是看著誰的哪一台按的(跨 await 才送的要帶開框那一刻的;沒帶 = 現在畫面上這一份)。不是同一份就不送、講一句,回 OWNER_CHANGED。
       存金額的那一句由呼叫端講在儲存列 */
 async function trSend(S, cmd, args, intent, stops, owner) {
-  const own = owner === undefined ? trOwnerEp(S) : owner, cloud = S.env === "cloud", tell = () => { if (cmd !== "amounts") trOwnerRefuse(S, own, null); };
+  const own = owner === undefined ? trOwnerEp(S) : owner, cloud = S.env === "cloud", stop = cmd === "halt" || cmd === "close_all" || cmd === "close_then_unbind";
+  const what = () => (stop ? { kind: "stop", title: t(cmd === "close_then_unbind" ? "tr.unbind" : "tr.stop") } : null), tell = () => { if (cmd !== "amounts") trOwnerRefuse(S, own, what()); };
   if (cloud && !trSameOwner(S, own)) { tell(); return { ok: false, error: "OWNER_CHANGED", kind: "undelivered" }; }
   const post = (c, a, id, i) => (cloud ? S.api.tradeSend(c, a, id, i, stops, own) : S.api.tradeSend(c, a, id, i, stops));
   const key = trSendKey(cmd, args);
@@ -4239,7 +4249,7 @@ async function trSend(S, cmd, args, intent, stops, owner) {
       res = cmd === "halt" ? again || res : again && again.ok ? { ok: true, duplicate: true } : Object.assign({}, again, { duplicate: true });
     }
     // 主行程先看到換了:畫面跟著重讀、把上一份丟掉
-    if (cloud && trNotOwner(res)) { if (cmd === "amounts") { try { S.st = await S.api.tradeStatus(); } catch (_) { } } else await trOwnerLost(S, own, null); return res; }
+    if (cloud && trNotOwner(res)) { if (cmd === "amounts") { try { S.st = await S.api.tradeStatus(); } catch (_) { } } else await trOwnerLost(S, own, what()); return res; }
     // 等回條時換了人或換了主機:編號不記到新的那一份(新主機的平倉沿用它,api 只回重複、不排)
     if (cloud && !trSameOwner(S, own)) return res;
     /* 每一個雲端寫入都開窗,不只存金額:halt / resume / close_all 的結果一樣只出現在下一份報告裡,
@@ -4811,14 +4821,14 @@ function trAskStop(opener, acct) {
     const named = choice === "tr.stopChoice" ? [t("macct.stopLead"), t("macct.stopNamed", { name: acct.name })] : [t(choice), ...(freeze ? [t(choice + "2")] : [])];
     const cl = TR.env === "cloud", starting = trStartPending(trPendHere(r)), go = (close) => { trackEvent("macct_pause", { close: close ? (cl ? "c_y" : "l_y") : (cl ? "c_n" : "l_n") }); trAcctDo(acct, close ? "close_all" : "halt", close ? { account: acct.id } : { account: acct.id, reason: "desktop ui" }); };
     if (starting) trackFeature("trade_stop_start");
-    confirmBox(trCloudBox({ title: t("macct.pauseTitle", { name: acct.name }), lead: starting ? trStopAfterStartLead() : null, mark: trIsPaper() ? t("tr.mode.paper") : null, opener,
+    confirmBox(trCloudBox({ title: t("macct.pauseTitle", { name: acct.name }), ownStop: true, lead: starting ? trStopAfterStartLead() : null, mark: trIsPaper() ? t("tr.mode.paper") : null, opener,
       lines: named.concat([t(trNoAmounts(r) ? "tr.closeAllWarn2Z" : "tr.closeAllWarn2")]), ok: t("tr.stopKeep"), onOk: () => go(false),
       alt: r.can_flatten === true ? { label: t("tr.stopFlat"), danger: true, onOk: () => go(true) } : null }));
     return;
   }
   if (trStartPending(TR.pending)) trackFeature("trade_stop_start");
   confirmBox(trCloudBox({
-    title: t("tr.stop"), mark: trIsPaper() ? t("tr.mode.paper") : null, opener,
+    title: t("tr.stop"), ownStop: true, mark: trIsPaper() ? t("tr.mode.paper") : null, opener,
     lead: trStartPending(TR.pending) ? trStopAfterStartLead() : null,
     // 重開沒停住(C):沒有啟動鈕,「之後按啟動下單」要先更新(audit S1)
     // 凍結時選句只講暫停期間不送單,「暫停並關閉部位」那句另起一行(<選句>2)
@@ -6865,7 +6875,7 @@ function trCfOpen(o) {
   const acct = opt.acct === undefined ? trPoAcctHere() : opt.acct, onS = (f) => (TR === S ? f() : trWith(S, f)), owner = opt.owner === undefined ? trOwnerEp(S) : opt.owner, sameOwner = () => trSameOwner(S, owner);
   const sameAcct = () => sameOwner() && onS(() => trPoSameAcct(trReport(), acct, trPoAcctHere()) && !(S.view === "po" && trPoUnread(TR, trReport())));
   const acctName = !acct ? null : onS(() => trPoName(TR, trReport(), acct));
-  const gone = () => !!acct && onS(() => trAcctGone(trReport(), acct)), goneText = (other) => (!sameOwner() ? trGoneSaveText(S, owner, other) : gone() ? t("macct.goneUnsaved", { name: acctName }) : t(other));
+  const gone = () => !!acct && onS(() => trAcctGone(trReport(), acct)), goneText = (other) => (!sameOwner() ? trOwnerText(S, owner, "save") : gone() ? t("macct.goneUnsaved", { name: acctName }) : t(other));
   // 取消時把草稿放回去(優化的套用金額):帳戶已經不是那個就不放
   const cancel = () => { if (opt.onCancel && sameAcct()) opt.onCancel(); };
   // 沒送出去、框裡也還沒講過:解除了、換了人 → 草稿已丟,儲存列留一句(paintBar 念);其他(回報這一份沒帶清單)→ 草稿留著、可以再按
@@ -8710,7 +8720,7 @@ function trUnbind(opener, acctId, refused) {
     title: an ? (p.n == null ? t("macct.ubAskN", { name: an }) : p.n === 1 ? t("macct.ubAsk1", { name: an }) : t("macct.ubAsk", { name: an, n: p.n })) : trUbTitle("tr.ub.askTitle", p.n), opener, lead,
     lines: head.concat([t(r.self_ledger === true ? "tr.ub.closeSelf" : "tr.ub.closeAll"), trUbSay(r.unbind_clears_book === true ? "tr.ub.keep" : "tr.ub.keepAskOld", { venue })]),
     // stay:按了不關框,原地換成「平倉中」(設計稽核 M7)
-    alt: { label: t("tr.ub.closeGo"), danger: true, stay: true, onOk: () => trUbClose(S, id, p.rows || [], p.at, false) },
+    alt: { label: t("tr.ub.closeGo"), danger: true, stay: true, ownStop: true, onOk: () => trUbClose(S, id, p.rows || [], p.at, false) },
   }, keep)));
 }
 // 自己處理並解除 = 原本的解除綁定(credentials_remove,機器清掉這一家的帳本);停在平倉失敗時選它,機器順手清掉等著的那一筆
@@ -8721,7 +8731,7 @@ function trUbTell(S, multi, id, text) {
   if (!S.alertPress) trAlert("", null, S);
 }
 async function trUbKeep(S, id) {
-  const mine = () => TR === S && S.open, cloud = S.env === "cloud";
+  const mine = () => TR === S && S.open, cloud = S.env === "cloud", own = trOwnerEp(S);
   trackFeature("unbind_keep");
   S.ub = null; S.unbinding = true; if (mine()) trPaintSet();
   // 統一(這台電腦):機器上的五行與憑證先拿掉,成功了主行程才丟掉它存的帳密(presidentUnbind)
@@ -8731,11 +8741,12 @@ async function trUbKeep(S, id) {
   if (multi) S.ubKeep = { id, at: Date.now() };
   // 多帳戶:一律帶 account(舊形狀機器回 UPDATE_APP;台灣券商也走這條,程式稽核 P2-4、P2-8)
   const res = multi ? (cloud ? await trSend(S, "credentials_remove", acctArgs) : await S.api.tradeSend("credentials_remove", acctArgs))
-    : cloud && id === CAPITAL ? await capUnbindSend() : cloud ? await trSend(S, "credentials_remove", { env: trEnvNames(id), ...clear })
+    : cloud && id === CAPITAL ? await capUnbindSend(S, own) : cloud ? await trSend(S, "credentials_remove", { env: trEnvNames(id), ...clear })
     : id === "president" ? await window.blave.presidentUnbind() : id === CAPITAL ? await window.blave.caplUnbind()
     : id === "sinopac" ? await window.blave.sinopacUnbind()
     : await S.api.tradeSend("credentials_remove", { env: trEnvNames(id), ...clear });
   S.unbinding = false; S.sig = {};
+  if (cloud && !trSameOwner(S, own)) { S.ubKeep = null; if (mine()) trPaintSet(); return; }   // 等回條時換了人或換了主機:結果不寫到新的那一份(沒送出的那一句已經講了)
   // 失敗文案帶 S.env:跨 await 之後 TR 可能已經是另一邊,不帶會拿本機那組「這台電腦」的句子
   if (!res || !res.ok) { S.ubKeep = null; if (!trNotOwner(res)) trUbTell(S, multi, id, trErrText(S, multi && id, res, "unbind")); if (mine()) { trPaintSet(); $("tr-tab-set").focus(); } trPollSoon(1500); return; }
   if (multi) trackEvent("macct_removed", { close: cloud ? "c_n" : "l_n" });
@@ -8770,7 +8781,8 @@ async function trUbClose(S, id, rows, at, retry) {
   // 機器說平不了(休市／群益／舊 workspace／Hyperliquid 的私鑰不能簽單):回到同一個帳戶、不給平倉的那個框,不當成錯誤
   if (state === "market_closed" || state === "capital_manual" || state === "unsupported") { trPollSoon(300); if (u.box) trUnbind(TR_UB_OPENER, multi ? id : null, state); return; }
   if (u.box) delClose(false);
-  trUbTell(S, multi, id, state === "flatten_busy" ? t("tr.ub.busy") : trErrText(S, multi && id, res, "unbind") || t("tr.cmdFailed"));
+  const away = trNotOwner(res) || (res && res.error === "TEAM_HOST_ACCESS_LOST");   // 不是這台的了:平倉也沒送,講原本那台可能還在下單
+  trUbTell(S, multi, id, state === "flatten_busy" ? t("tr.ub.busy") : trErrText(S, multi && id, res, away ? "stop" : "unbind") || t("tr.cmdFailed"));
   if (TR === S && S.open) trPaintSet();
   trPollSoon(1500);
 }
@@ -8843,7 +8855,7 @@ function trUbShow(S, opener) {
   // 重新平倉:群益自動新平倉對已平的部位再送一次會反手開新倉,有未確認的單就不給(機器端也擋)
   confirmBox(trUbMark({ title: n > 0 ? trUbTitle("tr.ub.failTitle", n) : t("tr.ub.failTitleN"), opener: TR_UB_OPENER, lead: rows.length ? trUbRowsEl(rows, null, st) : null, lines,
     ok: t("tr.ub.keepGo"), onOk: () => trUbKeep(S, u.id), onCancel,
-    alt: trHlNoSign(trReport() || {}, u.id) ? null : { label: t("tr.ub.retryGo"), danger: true, stay: true, disabled: hasUnconf, why: hasUnconf ? "ub-unconf" : null, onOk: () => trUbClose(S, u.id, u.rows, u.at, true) } }));
+    alt: trHlNoSign(trReport() || {}, u.id) ? null : { label: t("tr.ub.retryGo"), danger: true, stay: true, ownStop: true, disabled: hasUnconf, why: hasUnconf ? "ub-unconf" : null, onOk: () => trUbClose(S, u.id, u.rows, u.at, true) } }));
   u.box = true;
 }
 
@@ -9738,6 +9750,11 @@ function trFlPopClose(keepFocus, noPaint) {
   if (!noPaint && TR === st.S) trPaintOver();
   if (!keepFocus && st.S.ov.focusFk && st.anchor && st.anchor.isConnected) { st.anchor.focus(); st.S.ov.focusFk = null; }
 }
+// 小框開著時換了人或換了主機:收掉;沒在存的回 { own, title } 給 trOwnedDrop 講一句
+function trFlOwnedDrop(S) {
+  const st = trFlPopSt; if (!st || st.S !== S || st.own === trOwnerEp(S)) return null;
+  trFlPopClose(true, true); return st.busy ? null : { own: st.own, title: st.title };
+}
 function trFlPlace(el, anchor) {
   const r = anchor.getBoundingClientRect(), over = $("tr-over"), col = over ? over.getBoundingClientRect() : { right: window.innerWidth };
   const w = el.offsetWidth, h = el.offsetHeight, vv = window.visualViewport, vh = vv ? vv.height : window.innerHeight;
@@ -9771,7 +9788,7 @@ function trFlPop(row, anchor) {
   const S = TR, P = S.ov.perf || {}, multi = trFlMulti(), kind = row ? trFlowPopKind(row) : "add";
   const el = trEl("div", "ov-pop"); el.setAttribute("role", "dialog");
   const fk = anchor.dataset.fk || "";
-  const st = trFlPopSt = { el, anchor, fk, S, busy: false, outside: null };
+  const st = trFlPopSt = { el, anchor, fk, S, own: trOwnerEp(S), title: t("tr.fl.title"), busy: false, outside: null };
   const errEl = trEl("p", "ov-pop-err"); errEl.setAttribute("role", "alert");
   const btn = (txt, cls, on) => { const b = trEl("button", cls, txt); b.type = "button"; b.addEventListener("click", on); return b; };
   const close = () => trFlPopClose(false);
@@ -9782,8 +9799,9 @@ function trFlPop(row, anchor) {
     if (st.busy) return;
     st.busy = true; el.setAttribute("aria-busy", "true"); execs.forEach((b) => { b.disabled = true; }); errEl.textContent = "";
     let res = null;
-    try { res = await S.api.flowSend(op, { ...body, since: trOvSince(S) }); } catch (_) { res = null; }
+    try { res = await S.api.flowSend(op, { ...body, since: trOvSince(S) }, st.own); } catch (_) { res = null; }
     const open = trFlPopSt === st;   // 存檔中按了取消／Esc:寫入照樣可能成功
+    if (res && res.code === "OWNER_CHANGED") { if (open) trFlPopClose(true, true); trOwnerLost(S, st.own, { title: st.title }); return; }
     if (res && res.ok) {   // 成功就記、就重讀,不管框還在不在(稽核 P2-2);框已經關了就不搶焦點
       track();
       if (open) { S.ov.focusFk = { fk, final: false }; trFlPopClose(true); }
@@ -10685,7 +10703,7 @@ function cxModalOpen(opener, venue, onConnected, acct) {
   if (acct != null && !cxAcctMode(acct)) return;   // 帶了帳戶模式卻不合規:不開(落回一般模式會鎖在第一家、送不帶帳戶的金鑰)
   if (env === "cloud" && envCloudKind(TR_BAGS.cloud.st) !== "running") return;
   CXW.cb = typeof onConnected === "function" ? onConnected : null;
-  CXF.env = env;
+  CXF.env = env; CXF.own = env === "cloud" ? trOwnerEp(TR_BAGS.cloud) : null;   // 這個框是替誰的哪一台開的:送的每一則都帶,換了就收框(cxOwnedDrop)
   const L = cxBag(); L.cx = { busy: false, err: null, retest: false };
   cxOpener = opener || null; cxForget();
   // 綁著真實帳戶(開通中的統一／群益不算):停在那一家、沒有「換一家」(格 7)。綁著模擬不鎖:磚照出,連上真實帳戶直接取代(格 3)
@@ -10735,6 +10753,22 @@ function cxModalClose(connected) {
   else if (o && o.id === "rp-go" && $("rp-name").offsetParent) $("rp-name").focus();
   else if (connected === true && typeof cfgAutoStay === "function" && cfgAutoStay()) cfgAutoFocusBar();   // 配置頁草稿連的:留在配置頁,焦點落儲存列(不跳側欄)
   else $("tr-nav").focus();
+}
+// 連接框開著時換了人或換了主機:收掉(欄位一起清)。還沒送過 → 回 { own, title } 給 trOwnedDrop 講一句;在等已經送出的 → 只收框,主行程沒送的由 cxLost 講
+function cxOwnedDrop(S) {
+  if ($("cx-scrim").hidden || CXF.env !== "cloud" || CXF.own === trOwnerEp(S)) return null;
+  const w = { own: CXF.own, title: $("cx-title").textContent };
+  const sent = (S.cx && S.cx.busy) || CXF.hl || (typeof CAP !== "undefined" && (CAP.busy || CAP.sent)) || (typeof SP !== "undefined" && (SP.busy || SP.awaitCert || SP.sent));
+  cxModalClose(false);
+  return sent ? null : w;
+}
+/* 連接框(一般、Hyperliquid、群益、永豐)的這一趟主行程沒送:框收掉、講一句。回 true = 到此為止。
+   要排在「框關了就不寫結果」那一道之前問:輪詢可能已經先把框收掉了,那樣就沒有人講沒送出 */
+function cxLost(r, own) {
+  if (!r || !(trNotOwner(r) || r.code === "OWNER_CHANGED" || trNotOwner(r.detail))) return false;
+  const open = !$("cx-scrim").hidden && CXF.env === "cloud" && CXF.own === own, title = open ? $("cx-title").textContent : t("cx.title");
+  if (open) cxModalClose(false);
+  trOwnerLost(TR_BAGS.cloud, own, { title }); return true;
 }
 // 打開表單(選到 Binance)就查一次對外 IP;表單開著期間不自動重查。查不到不擋表單
 async function cxIpLookup() {
@@ -11252,18 +11286,18 @@ function cxHlOpen(opener, a) {
   if (!$("cx-scrim").hidden && CXF.venue === HYPERLIQUID && CXF.bound && !CXF.hlChg && !(CXF.env === "cloud" && cxCloudBehind(HYPERLIQUID))) cxConnect();
 }
 async function cxConnectHl() {
-  const L = cxBag(), env = CXF.env, acct = CXF.acct, kc0 = CXF.kc;
+  const L = cxBag(), env = CXF.env, acct = CXF.acct, kc0 = CXF.kc, own = CXF.own;
   if (L.cx.busy || CXF.hl || ENV.cur !== env || (kc0 && !kcReady(kc0)) || (env === "cloud" && envCloudKind(TR_BAGS.cloud.st) !== "running")) return;
-  const had = cxHlHave(L.st), account = cxHlAccount(), mine = () => !$("cx-scrim").hidden && CXF.env === env && CXF.venue === HYPERLIQUID && CXF.acct === acct;
+  const had = cxHlHave(L.st), account = cxHlAccount(), mine = () => !$("cx-scrim").hidden && CXF.env === env && CXF.venue === HYPERLIQUID && CXF.acct === acct && CXF.own === own;
   L.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
-  const go = (code) => window.blave.hlConnect({ env, account, keyChangeCode: code || undefined });
+  const go = (code) => window.blave.hlConnect({ env, account, keyChangeCode: code || undefined, owner: own });
   let r = null, expired = false;
   try {
     r = await go(kc0 && kc0.code);
     if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await go(null); }
   } catch (_) { }
   L.cx.busy = false;
-  if (!mine()) return;
+  if (cxLost(r, own) || !mine()) return;
   L.sig.cxm = null;
   if (kc0 && CXF.kc !== kc0 && !(r && r.code === "OK")) return cxModalPaint();   // 送碼途中退回了表單:沒過的結果不上畫面
   CXF.res = Object.assign({ detail: {} }, r && typeof r.code === "string" ? r : { code: "UNKNOWN" }, { expired });
@@ -11280,7 +11314,7 @@ async function cxHlTick() {
   if ($("cx-scrim").hidden || CXF.venue !== HYPERLIQUID || !CXF.hl) { clearInterval(CXHL.timer); return; }
   const env = CXF.env, acct = CXF.acct, L = cxBag();
   if (env === "cloud") {   // 續期看不出來(帳戶本來就在):框留著,結果看簽章頁
-    if (cxHlHave(L.st) !== CXHL.had) cxHlDone(acct, null, env);
+    if (CXF.own === trOwnerEp(L) && cxHlHave(L.st) !== CXHL.had) cxHlDone(acct, null, env);
     return;
   }
   let s = null; try { s = await window.blave.hlState(); } catch (_) { }
@@ -11363,19 +11397,20 @@ async function cxConnectCloud() {
   if (envCloudKind(C.st) !== "running") { cxModalPaint(); return; }
   const kc0 = CXF.kc;
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):主鈕停用,Enter 也不能用空欄位重送金鑰
-  const venue = CXF.venue, acct = CXF.acct;
+  const venue = CXF.venue, acct = CXF.acct, own = CXF.own;
   if (acct && venue === PAPER) return;
   C.cx = { busy: true, err: null, retest: false }; CXF.res = null; cxModalPaint();
   // 帳戶模式(M8):驗證碼前後兩趟都帶同一個 account(與新增的名稱);開框那一刻定,不在途中換
   const acctArgs = acct ? Object.assign({ account: acct.kind === "add" ? "new" : acct.a.id }, acct.kind === "add" ? { name: trAcctNameClean(CXF.acctName) || trAcctDefaultName((C.st || {}).report, venue) } : {}) : {};
   // 每一趟主行程都鑄新的 request_id(關卡擋下時 api 沒佔那顆);碼過期 = 不帶碼再送一次,讓 api 寄新的一組
-  const go = (code) => window.blave.cloudConnect(Object.assign(venue === PAPER ? { venue: "paper" } : { venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase }, acctArgs, { keyChangeCode: code || undefined, lang: LANG }));
+  const go = (code) => window.blave.cloudConnect(Object.assign(venue === PAPER ? { venue: "paper" } : { venue, apiKey: CXF.apiKey, secret: CXF.secret, passphrase: CXF.passphrase }, acctArgs, { keyChangeCode: code || undefined, lang: LANG }), own);
   let r = null, expired = false;
   try {
     r = await go(kc0 && kc0.code);
     if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await go(null); }
   } catch (_) { }
   C.cx.busy = false;
+  if (cxLost(r, own) || CXF.own !== own) return;   // 後者:換了人或換了主機之後又開了新的框,這一趟的結果跟它無關(也不清它的欄位)
   if ($("cx-scrim").hidden || CXF.env !== "cloud" || CXF.acct !== acct) { cxForget(); return; }   // 等的時候用戶關了框(或關了又開成別的帳戶模式):結果不上畫面(寫進去的話下一份報告會帶出已連接)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(金鑰已經存了)
   if (kc0 && CXF.kc !== kc0 && !(r && r.ok)) { C.sig.cxm = null; cxModalPaint(); return; }

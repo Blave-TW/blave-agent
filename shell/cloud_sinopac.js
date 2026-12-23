@@ -28,12 +28,12 @@ function seal(spkiB64, keyId, body) {
   } finally { aes.fill(0); pt.fill(0); }
 }
 
-/* opts:{ send(cmd, args, secrets, sendOpts) → cloudCmd.send 的回傳, pick() → Promise<string|null>, readFile(path) → Buffer, stat(path) → { size }, after() } */
+/* opts:{ send(cmd, args, secrets, sendOpts, owner) → cloudCmd.send 的回傳(owner 同 cloud_capital.js), pick() → Promise<string|null>, readFile(path) → Buffer, stat(path) → { size }, after() } */
 function createSinopacCloud(opts) {
   let picked = null;   // Buffer:只在這裡
   const after = () => { try { if (opts.after) opts.after(); } catch (_) { /* 狀態刷新失敗不影響回傳 */ } };
   const forget = () => { if (picked) picked.fill(0); picked = null; return true; };
-  const send = async (cmd, args, sendOpts) => { let r = null; try { r = await opts.send(cmd, args, null, sendOpts); } catch (_) { /* 當沒送到 */ } after(); return r; };
+  const send = async (owner, cmd, args, sendOpts) => { let r = null; try { r = await opts.send(cmd, args, null, sendOpts, owner); } catch (_) { /* 當沒送到 */ } after(); return r; };
 
   async function pick() {
     let p = null; try { p = await opts.pick(); } catch (_) { return { code: "READ_FAILED" }; }
@@ -52,7 +52,7 @@ function createSinopacCloud(opts) {
      KEY_EXPIRED:自動重要一把、只重試一次。欄位在這裡用完就不留。
      a.keyChangeCode / a.lang:改金鑰驗證碼,只隨 sinopac_pfx(api 關卡擋的是它)。帶碼那趟過了關卡碼就用掉了,
      重試再帶回 KEY_CHANGE_CODE_EXPIRED,畫面照過期處理:不帶碼整包再送一次(同 renderer/capital.js capSaveCreds) */
-  async function upload(a) {
+  async function upload(a, owner) {
     const o = a || {}, apiKey = typeof o.apiKey === "string" ? o.apiKey.trim() : "", secret = typeof o.secret === "string" ? o.secret.trim() : "";
     const personId = typeof o.personId === "string" ? o.personId.trim().toUpperCase() : "", caPw = typeof o.caPassword === "string" ? o.caPassword : "";
     if (!KEY_RE.test(apiKey) || !KEY_RE.test(secret)) return { code: "BAD_KEY" };
@@ -61,7 +61,7 @@ function createSinopacCloud(opts) {
     if (!picked) return { code: "NO_PFX" };
     const gate = { keyChangeCode: o.keyChangeCode, lang: o.lang };
     for (let attempt = 0; attempt < 2; attempt++) {
-      const k = CCAP.interpret(await send("sinopac_pfx_key", {}));
+      const k = CCAP.interpret(await send(owner, "sinopac_pfx_key", {}));
       if (k.code === "SENT") return { code: "KEY_TIMEOUT" };
       if (k.code !== "OK") return k;
       const res = k.result || {};
@@ -69,14 +69,14 @@ function createSinopacCloud(opts) {
       let envelope;
       try { envelope = seal(res.spki, res.key_id, { pfx: picked.toString("base64"), api_key: apiKey, secret_key: secret, person_id: personId, ca_password: caPw }); }
       catch (_) { return { code: "KEY_INVALID" }; }
-      const u = CCAP.interpret(await send("sinopac_pfx", { key_id: res.key_id, envelope }, gate));
+      const u = CCAP.interpret(await send(owner, "sinopac_pfx", { key_id: res.key_id, envelope }, gate));
       if (u.code === "KEY_EXPIRED" && attempt === 0) continue;
       return Object.assign(u, { fromPfx: true });   // 這一趟到過 api 的改金鑰關卡(拿公鑰那一步的失敗沒有)
     }
   }
-  async function step(name) {
+  async function step(name, owner) {
     if (!Object.prototype.hasOwnProperty.call(STEPS, name)) return { code: "BAD_ARGS" };
-    return CCAP.interpret(await send(STEPS[name], {}));
+    return CCAP.interpret(await send(owner, STEPS[name], {}));
   }
   return { pick, upload, step, forget, hasFile: () => !!picked };
 }

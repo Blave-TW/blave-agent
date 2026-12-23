@@ -40,7 +40,7 @@ function world() {
   const nodes = {};
   const ctx = { console, Map, Set, Math, JSON, Promise, Object, Array, String, Number, Intl, Date: DateF, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setInterval: () => 1, clearInterval: () => {},
     window: { blave }, LANG: "zh", t: (k) => k, trackFeature: () => {}, ENV: { burst: null }, trBurstBump: () => null, TR_BURST_MS: 30000, TR_BURST_MAX_MS: 90000, trPollSoon: () => {},
-    TR_BAGS: { local: { st: { running: true, report: {} } }, cloud: { st: { report: {} } } }, envCloudKind: () => "running", CXF: { venue: null, env: null },
+    TR_BAGS: { local: { st: { running: true, report: {} } }, cloud: { st: { report: {} } } }, envCloudKind: () => "running", CXF: { venue: null, env: null }, cxLost: () => false, trSameOwner: () => true,
     kcReady: () => true, kcNext: () => null, srSay: () => {}, $: (id) => (nodes[id] = nodes[id] || el()), trEl: () => el(), btnBusy: () => {},
     confirmBox: (o) => { boxes.push(o); ctx.delCtx = o; }, delOkBusy: () => {}, delClose: () => { ctx.delCtx = null; boxes.push("closed"); }, delCtx: null,
     SINOPAC_LOCAL_ON: true, CAPL_LOCAL_ON: true };
@@ -192,6 +192,11 @@ async function runButton(label, o) {
   { const w = world(); vm.runInContext("PRES.phase = 'flow';", w.ctx); w.replies.presidentStep = { code: "SECRETS_STALE", ms: 300 };
     vm.runInContext("presStep('probe')", w.ctx); await w.clock.advance(1000);
     ok("P4 回條是換畫面的碼(SECRETS_STALE):環收了照現況回選憑證", vm.runInContext("PRES.recert", w.ctx) === true && !w.ctx.waitBusy("pres")); }
+  // 送到雲端主機的每一步都帶開框時那一台;被擋下、或等的時候換了,下一步都不接著送
+  for (const how of ["被擋下", "等的時候換了", "沒換"]) { const w = world(), lost = []; let given = null; w.ctx.cxLost = (r, own) => { lost.push([r && r.code, own]); return !!r && r.code === "UNDELIVERED"; }; w.ctx.trSameOwner = (_S, own) => { given = own; return how !== "等的時候換了"; };
+    w.replies.capitalCreds = { code: how === "被擋下" ? "UNDELIVERED" : "OK", ms: 10 }; w.replies.capitalStep = { code: "SENT", ms: 10 };
+    vm.runInContext("CXF.own = '1|u5'; CAP.phase = 'flow'; CAP.id = 'A123456789'; CAP.pw = 'pw'; capSaveCreds(() => capStep('setup'))", w.ctx); await w.clock.advance(2000);
+    ok("雲端群益存帳密:" + how + (how === "沒換" ? " → 接著裝元件" : " → 不接著裝元件"), w.ipc.filter((n) => n === "capitalStep").length === (how === "沒換" ? 1 : 0) && lost[0][1] === "1|u5" && (how === "被擋下" || given === "1|u5"), [w.ipc, lost, given]); }
   { const w = world(); vm.runInContext("CAP.phase = 'flow';", w.ctx); w.replies.capitalStep = { code: "NOT_CAPABLE", ms: 300 };
     vm.runInContext("capStep('setup')", w.ctx); await w.clock.advance(1000);
     ok("CC2 回條是換畫面的碼(NOT_CAPABLE):環收了照現況交給 agent", vm.runInContext("CAP.notCapable", w.ctx) === true && !w.ctx.waitBusy("cap")); }

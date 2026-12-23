@@ -174,13 +174,13 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     { const p = await go(["amounts"]); p.box().choices.find((x) => x.id !== "wait").onOk(); await p.w.tick(); p.w.held[0].go(); await p.w.tick();
       ok("…沒換人 → 存完照常送啟動", p.w.sent.some((x) => x[0] === "resume"), p.w.sent.map((x) => x[0])); } }
   // ── 同一個人換了主機(加入、離開團隊;epoch 不變):帳戶編號、策略名一樣,也不能把上一台的金額存過去 ──
-  { const TEAM = { role: "member", owner_uid: 5, owner_name: "X", team_config_version: "ab" }, MOVED = "macct.changedSave";
+  { const TEAM = { role: "member", owner_uid: 5, owner_name: "X", team_config_version: "ab" }, MOVED = "own.hostSave";
     const toTeam = (p, single) => { const c = p.w.report.config; p.w.st.cloud.team_host = TEAM; Object.assign(c, single ? { amounts: { btc: 3000, tw: 40000 } } : { amounts: { btc: 3000, tw: 40000 }, allocations: { btc: { binance: 3000, [A2]: 1000, okx__a3: 0 }, tw: { binance: 40000, [A2]: 0, okx__a3: 0 } } }); };
     const open = async (o) => { const p = page("cloud", o); p.w.st.cloud.epoch = 1; p.w.st.cloud.code = "OK"; await p.poll(); p.type("700"); p.leave(); return p; };
     for (const single of [true, false]) { const o = { single, at: single ? null : "binance" }, tag = single ? "(單帳戶)" : "(多帳戶)";
       { const p = await open(o); toTeam(p, single); await p.poll();
         ok("換主機" + tag + ":只有草稿 → 清掉,表照新的這台畫", clean(p.S) && p.cell().value === "3,000" && p.bar() === "", [p.S.edits, p.cell().value, p.bar()]); }
-      for (const polled of [false, true]) { const p = await open(o); p.save().click(); toTeam(p, single); if (polled) await p.poll(); const off = p.w.$("del-ok").disabled, said = p.w.$("del-body").textContent.includes("macct.changedBox"); const b = p.box(); p.w.run("delClose()"); await b.onOk(); await p.w.tick();
+      for (const polled of [false, true]) { const p = await open(o); p.save().click(); toTeam(p, single); if (polled) await p.poll(); const off = p.w.$("del-ok").disabled, said = p.w.$("del-body").textContent.includes(MOVED); const b = p.box(); p.w.run("delClose()"); await b.onOk(); await p.w.tick();
         ok("換主機" + tag + ":存金額框開著" + (polled ? "、輪詢過 → 框裡講、主鈕停用,硬按也不送" : "、還沒輪詢就按 → 不送、儲存列講一句"), p.amounts().length === 0 && clean(p.S) && (polled ? off && said : p.bar() === MOVED), [off, said, p.amounts(), p.bar()]); }
       { const p = await open(o); toTeam(p, single); await p.poll(); p.type("3100"); p.leave(); p.save().click(); await p.press(); const a = p.amounts()[0];
         ok("換主機" + tag + ":換完才改 → 照常送,帶著新的那台", !!a && (single ? a.amounts.btc : a.allocations.btc.binance) === 3100 && p.w.sent[0][5] === "1|u5", p.w.sent); } }

@@ -282,8 +282,8 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
   { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
     const h = (mainSrc.match(/\n  handle\("cloud-connect"[\s\S]*?\n  \}, cxDenied\);/) || [""])[0];
     t("main.js:cloud-connect 走 handle()(只收自家頁面)、送的是 credentials + connectSecrets 的 secrets、每次新的 request_id(不帶第四個參數)、不跑本機 Binance 檢查",
-      h.length > 100 && /const args = cloudConnectArgs\(a\);\n    if \(!args\) return \{ ok: false, code: "BAD_ARGS", detail: \{\} \};/.test(h) && /cloudCmd\(\)\.send\("credentials", args, built\.secrets, \{ keyChangeCode: code, lang: a && a\.lang \}\);/.test(h) && !/binanceLink|binance_check|requestId/.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""))
-      && /cloudConnect: \(a\) => ipcRenderer\.invoke\("cloud-connect", \{ venue: a && a\.venue, apiKey: a && a\.apiKey, secret: a && a\.secret, passphrase: a && a\.passphrase, keyChangeCode: a && a\.keyChangeCode, lang: a && a\.lang, account: a && a\.account, name: a && a\.name \}\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))); }
+      h.length > 100 && /const args = cloudConnectArgs\(a\);\n    if \(!args\) return \{ ok: false, code: "BAD_ARGS", detail: \{\} \};/.test(h) && /ownedSend\(owner\)\("credentials", args, built\.secrets, \{ keyChangeCode: code, lang: a && a\.lang \}\);/.test(h) && !/binanceLink|binance_check|requestId/.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""))
+      && /cloudConnect: \(a, owner\) => ipcRenderer\.invoke\("cloud-connect", \{ venue: a && a\.venue, apiKey: a && a\.apiKey, secret: a && a\.secret, passphrase: a && a\.passphrase, keyChangeCode: a && a\.keyChangeCode, lang: a && a\.lang, account: a && a\.account, name: a && a\.name \}, owner\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))); }
 
   // ── 改金鑰驗證碼關卡(api app_auth.key_change_gate):403 / 429 的代號與明細、帶碼重送換一顆 request_id ──
   { const UNTIL = "2026-10-31T08:00:00+00:00";
@@ -326,10 +326,10 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     const w4 = world({ ackRes: ackDone() });
     await w4.cmd.send("sinopac_pfx", {}, null, { keyChangeCode: "12345x", lang: "fr" });
     t("關卡:sinopac_pfx 形狀不對的碼、不認得的語言不送", !("key_change_code" in w4.posts[0].b) && !("lang" in w4.posts[0].b));
-    const spH = (/handle\("sinopac-cloud-upload", \(_e, a\) => \{[\s\S]*?\n    \}, spDenied\);/.exec(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) || [""])[0];
+    const spH = (/handle\("sinopac-cloud-upload", \(_e, a, owner\) => \{[\s\S]*?\n    \}, spDenied\);/.exec(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) || [""])[0];
     t("主行程 sinopac-cloud-upload:碼先過 KEY_CHANGE_CODE_RE 才往下交,lang 原樣給 cloudcmd 再驗",
       /const CC = require\("\.\/cloudcmd"\);/.test(spH) && /const code = CC\.KEY_CHANGE_CODE_RE\.test\(s\("keyChangeCode"\)\) \? s\("keyChangeCode"\) : null;/.test(spH)
-      && /keyChangeCode: code, lang: s\("lang"\) \}\)/.test(spH));
+      && /keyChangeCode: code, lang: s\("lang"\) \}, owner\)/.test(spH));
     const CCap = require("../shell/cloud_capital.js");
     const cap = CCap.createCapital({ send: async () => r1 });
     const sc = await cap.saveCreds({ id: "A123456789", pw: "pw1234" });
@@ -338,7 +338,7 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     await cap2.saveCreds({ id: "A123456789", pw: "pw1234", keyChangeCode: "654321", lang: "en" });
     const mainSrc2 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
     t("雲端群益:碼與語言交給 cloudCmd.send 的第四個參數(cloudcmd 再驗形狀、鑄新的 request_id)", seen && seen.keyChangeCode === "654321" && seen.lang === "en"
-      && /send: \(cmd, args, secrets, o\) => cloudCmd\(\)\.send\(cmd, cmd === "credentials_remove" \? \{ \.\.\.args, \.\.\.clearBookArg\(cloudHost\(\)\) \} : args, secrets, o\)/.test(mainSrc2)); }
+      && /send: \(cmd, args, secrets, o, owner\) => ownedSend\(owner\)\(cmd, cmd === "credentials_remove" \? \{ \.\.\.args, \.\.\.clearBookArg\(cloudHost\(\)\) \} : args, secrets, o\)/.test(mainSrc2)); }
 
   // ── 畫面:驗證碼那一步的狀態機(trade.js kcView／kcNext／kcStatusText,連接框與雲端群益共用)與雲端群益送出流程(capital.js capSaveCreds)──
   { const rd = (f) => fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", f), "utf8");
@@ -373,6 +373,7 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     // capSaveCreds:錯碼留在這一步重輸、過期不帶碼再送一次、每趟都經主行程(主行程鑄新的 request_id)、通過送 ok、then 記在這一步給「確認」用
     const q = [], calls = [], said = []; let CAP = { kc: { code: "", view: sent }, id: "A123456789", pw: "pw", busy: false, msg: null };
     const window = { blave: { capitalCreds: async (id, pw, o) => { calls.push(o.keyChangeCode || null); return q.shift(); } } };   // eslint-disable-line no-unused-vars
+    const CXF = { own: 1 }, TR_BAGS = { cloud: {} }, cxLost = () => false, trSameOwner = () => true;   // eslint-disable-line no-unused-vars -- 換人那幾條在 check_shell_owner_check.js
     const capDown = () => false, capCC = () => null, capPaint = () => {}, kcFocus = () => {}, capTrack = () => {}, srSay = (x) => said.push(x), kcSay = (v) => v.status || v.err;   // eslint-disable-line no-unused-vars
     const LANG = "zh", kcNext = K.kcNext, kcReady = K.kcReady;   // eslint-disable-line no-unused-vars
     const capSaveCreds = eval("(" + fn(rd("capital.js"), "capSaveCreds") + ")");

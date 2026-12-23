@@ -102,7 +102,7 @@ contextBridge.exposeInMainWorld("blave", {
   cloudOverview: (q) => ipcRenderer.invoke("cloud-overview", q),
   cloudPerformance: (q) => ipcRenderer.invoke("cloud-performance", q),
   localPerformance: (q) => ipcRenderer.invoke("local-performance", q),
-  flowWrite: (side, op, q) => ipcRenderer.invoke("flow-write", side, op, q),
+  flowWrite: (side, op, q, owner) => ipcRenderer.invoke("flow-write", side, op, q, owner),
   cloudStrategy: (name) => ipcRenderer.invoke("cloud-strategy", { name }),
   cloudStrategyLite: (name) => ipcRenderer.invoke("cloud-strategy-lite", { name }),
   // 雲端的報告清單 / 本體(renderer/reports.js):主行程打 api、圖換成 data URI 才交過來;force = 送出「新增報告」後的輪詢,跳過 5 分鐘快取
@@ -122,17 +122,17 @@ contextBridge.exposeInMainWorld("blave", {
   cloudSend: (cmd, args, requestId, configVersion, owner) => ipcRenderer.invoke("cloud-send", cmd, args, requestId, configVersion, owner),   // owner:trade.js trOwnerKey
   team: (op, fields) => ipcRenderer.invoke("team", op, fields),   // 團隊頁(主行程 shell/team.js):{ ok, body } 或 { ok:false, code, quote?, reason?, cause? }
   // 送上雲端／拉回這台電腦(shell/transfer.js):只給策略資料夾名與提議的新名字;檔與金鑰由主行程讀,這裡拿不到
-  transferUp: (name, to, requestId) => ipcRenderer.invoke("transfer-up", name, to, requestId),
+  transferUp: (name, to, requestId, owner) => ipcRenderer.invoke("transfer-up", name, to, requestId, owner),
   transferUpCheck: (name) => ipcRenderer.invoke("transfer-up-check", name),
-  transferDown: (name, to) => ipcRenderer.invoke("transfer-down", name, to),
+  transferDown: (name, to, owner) => ipcRenderer.invoke("transfer-down", name, to, owner),
   // 雲端連交易所:金鑰只走這一支(cloud-send 拒收 credentials);回應只有 { ok, code, detail },沒有金鑰值
-  cloudConnect: (a) => ipcRenderer.invoke("cloud-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, keyChangeCode: a && a.keyChangeCode, lang: a && a.lang, account: a && a.account, name: a && a.name }),
+  cloudConnect: (a, owner) => ipcRenderer.invoke("cloud-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, keyChangeCode: a && a.keyChangeCode, lang: a && a.lang, account: a && a.account, name: a && a.name }, owner),
   // 雲端群益開通(cloud_capital.js):憑證檔由主行程開對話框讀進記憶體,這裡只拿得到檔名與代號
   capitalPick: () => ipcRenderer.invoke("capital-pick"),
-  capitalCreds: (id, pw, o) => ipcRenderer.invoke("capital-creds", { id, pw, keyChangeCode: o && o.keyChangeCode, lang: o && o.lang }),
-  capitalStep: (name) => ipcRenderer.invoke("capital-step", name),
-  capitalUpload: (pw) => ipcRenderer.invoke("capital-upload", pw),
-  capitalUnbind: () => ipcRenderer.invoke("capital-unbind"),
+  capitalCreds: (id, pw, o, owner) => ipcRenderer.invoke("capital-creds", { id, pw, keyChangeCode: o && o.keyChangeCode, lang: o && o.lang }, owner),
+  capitalStep: (name, owner) => ipcRenderer.invoke("capital-step", name, owner),
+  capitalUpload: (pw, owner) => ipcRenderer.invoke("capital-upload", pw, owner),
+  capitalUnbind: (owner) => ipcRenderer.invoke("capital-unbind", owner),
   capitalForget: () => ipcRenderer.invoke("capital-forget"),
   // 統一本機開通(president_local.js):密碼送進主行程一次,這裡拿得回來的只有代號、張數、到期日、帳號
   presidentInfo: () => ipcRenderer.invoke("president-info"),
@@ -168,8 +168,8 @@ contextBridge.exposeInMainWorld("blave", {
   sinopacUnbind: (o) => ipcRenderer.invoke("sinopac-unbind", o || {}),
   // 雲端主機的永豐開通(cloud_sinopac.js):同上,只回代號
   sinopacCloudPick: () => ipcRenderer.invoke("sinopac-cloud-pick"),
-  sinopacCloudUpload: (a) => ipcRenderer.invoke("sinopac-cloud-upload", a || {}),
-  sinopacCloudStep: (name) => ipcRenderer.invoke("sinopac-cloud-step", name),
+  sinopacCloudUpload: (a, owner) => ipcRenderer.invoke("sinopac-cloud-upload", a || {}, owner),
+  sinopacCloudStep: (name, owner) => ipcRenderer.invoke("sinopac-cloud-step", name, owner),
   // 最低版本閘:{ blocked, min, current, checked_at };被擋時 trade-send 的啟動類回 UPDATE_REQUIRED、send-message 回 { blocked: "UPDATE_REQUIRED" }
   minVersionState: () => ipcRenderer.invoke("min-version-state"),
   onMinVersionState: (fn) => ipcRenderer.on("min-version-state", (_e, st) => fn(st)),
@@ -244,7 +244,7 @@ contextBridge.exposeInMainWorld("blave", {
   acctAdd: (a) => ipcRenderer.invoke("acct-add", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, account: a && a.account, name: a && a.name }),
   venueConnect: (a) => ipcRenderer.invoke("venue-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase }),
   // Hyperliquid(hyperliquid_local.js):私鑰不經過畫面,回應只有代號與帳戶 id
-  hlConnect: (a) => ipcRenderer.invoke("hl-connect", { env: a && a.env, account: a && a.account, keyChangeCode: a && a.keyChangeCode }),
+  hlConnect: (a) => ipcRenderer.invoke("hl-connect", { env: a && a.env, account: a && a.account, keyChangeCode: a && a.keyChangeCode, owner: a && a.owner }),
   hlState: () => ipcRenderer.invoke("hl-state"),
   hlReopen: (env) => ipcRenderer.invoke("hl-reopen", env),
   onBinanceState: (fn) => ipcRenderer.on("binance-state", (_e, st) => fn(st)),

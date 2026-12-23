@@ -113,7 +113,7 @@ function gate(st) {
       const block = main.slice(main.indexOf("  const xfDenied = "), main.indexOf('  handle("transfer-down"'));
       let sent = 0;
       const req = (m) => (m === "./transfer" ? { NAME_RE: /^[a-z0-9_]{1,40}$/, up: async () => { sent++; return { ok: true }; } } : m === "./cloudcmd" ? { REQUEST_ID_RE: /^x$/ } : {});
-      new Function("handle", "cloudHandoffOn", "userData", "require", "WS", "fs", "path", "stratDataSources", "cloudCmd", "tm", "cloudHost", "USER_DATA_ON", block)(
+      new Function("handle", "cloudHandoffOn", "userData", "require", "WS", "fs", "path", "stratDataSources", "ownedSend", "tm", "cloudHost", "USER_DATA_ON", block)(
         handle, () => on, { usesLocalData: (n) => uses.includes(n) }, req, "/ws", { readFileSync: () => "" }, path, () => [], () => ({}), () => ({ track() {} }), () => ({ start() {}, refresh: async () => {} }), udOn);
       return { reg, sent: () => sent };
     };

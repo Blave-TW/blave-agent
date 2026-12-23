@@ -135,7 +135,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       const calls = [];
       const req = (m) => (m === "./transfer" ? { NAME_RE: require("../shell/transfer").NAME_RE, up: async (deps, n, to) => { calls.push([n, to]); return ok ? { ok: true, result: { dest: n, run: "backtest" }, missing: [] } : { ok: false, error: "MACHINE_NOT_RUNNING", kind: "undelivered" }; } }
         : m === "./cloudcmd" ? { REQUEST_ID_RE: /^[A-Za-z0-9_-]{16,64}$/ } : require("../shell/" + m.slice(2)));
-      const ctx = { cloudHandoffOn: () => flag, tm: () => x.tm, cloudHost: () => ({ start() {}, refresh: () => Promise.resolve() }), cloudCmd: () => ({}), require: req,
+      const ctx = { cloudHandoffOn: () => flag, tm: () => x.tm, cloudHost: () => ({ start() {}, refresh: () => Promise.resolve() }), ownedSend: () => async () => ({}), require: req,
         WS: "/nonexistent", fs, path, stratDataSources: () => [], xfDenied: { ok: false, error: "NOT_ALLOWED" }, xfName: (n) => typeof n === "string" && req("./transfer").NAME_RE.test(n),
         xfUsesUserData: () => false, xfUserDataRefusal: { ok: false, error: "USES_USERDATA", kind: "local" } };   // 0.1.70 用到手動資料的擋法另有 check_shell_userdata_gates.js
       new Function("ctx", "with (ctx) { const handle = (_n, f) => { ctx.handler = f; }; " + upBody + " }")(ctx);

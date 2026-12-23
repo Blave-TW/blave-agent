@@ -1,6 +1,7 @@
 // 送到雲端主機的指令都帶「開框那一刻是誰的哪一台」,對不上就不送、收框、看得到一句(安全稽核 r14 P1-1 複核;真錢)。
 //   ① cloud.js:換人、換主機都認得出來;畫面 trade.js 是同一條算式  ② cloudcmd.js:輪到自己、POST 之前才比  ③ main.js cloud-send 接起來跑
 //   ④ 畫面:暫停、全部平倉、啟動、解除、刪策略的框  ⑤ 主行程先看到換了  ⑥ 等回條時換了
+//   ⑦ 連交易所(一般、Hyperliquid、群益、永豐)、送上雲端／拉回、出入金:主行程每一條都比  ⑧ 連接框、送上雲端的框、出入金小框:換了就收
 //   存金額那幾個框與「存 A 的回覆晚到,不動 B」在 check_shell_save_account.js
 // 跑法:node tests/check_shell_owner_check.js
 const fs = require("fs"), path = require("path"), SH = path.join(__dirname, "..", "shell");
@@ -10,13 +11,22 @@ const TEAM = (uid) => ({ role: "member", owner_uid: uid, owner_name: "X", team_c
 const tick = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 
 function mainWorld() {
-  const m = { who: "a", team: null, posts: [], pushes: 0, gate: null };
+  const m = { who: "a", team: null, posts: [], urls: [], pushes: 0, gate: null };
   const creds = () => (m.who ? { token: "t" + m.who, appSecret: "s", who: m.who } : null);
-  m.host = CL.createCloudHost({ apiBase: "", getCreds: creds, setTimer: () => 0, clearTimer() {}, onChange: () => { m.pushes++; }, post: async () => { if (m.stateGate) await m.stateGate; return { status: 200, body: { machine: { state: "running" }, portfolio: { config: {} }, portfolio_stale: false, strategies_summary: [], team_host: m.team } }; } });
+  m.host = CL.createCloudHost({ apiBase: "", getCreds: creds, setTimer: () => 0, clearTimer() {}, onChange: () => { m.pushes++; }, post: async (u) => { m.urls.push(u); if (m.stateGate) await m.stateGate; return { status: 200, body: { machine: { state: "running" }, portfolio: { config: {} }, portfolio_stale: false, strategies_summary: [], team_host: m.team } }; } });
   m.cmd = CC.createCloudCmd({ apiBase: "", getCreds: creds, setTimer: (f) => { f(); return 0; }, post: async (u, b) => { if (u.endsWith("/ack")) return { status: 200, body: { status: "done", ok: true, result: {} } }; m.posts.push([b.token, b.cmd]); if (m.gate) await m.gate; return { status: 200, body: { status: "queued", id: "q".repeat(32) } }; } });
-  const src = fs.readFileSync(path.join(SH, "main.js"), "utf8"), i = src.indexOf("  const cloudDenied = {"), end = "  }, cloudDenied);\n", body = src.slice(i, src.indexOf(end, i) + end.length);
-  let h = null; new Function("handle", "require", "cloudCmd", "cloudHost", "TEAM_ON", body)((_n, f) => { h = f; }, (x) => require(path.join(SH, x)), () => m.cmd, () => m.host, true);
-  m.send = (cmd, args, own) => h(null, cmd, args || {}, null, null, own); m.key = () => CL.ownerKeyOf(m.host.snapshot());
+  // main.js 的原文:比對那一個送出口 + 每一條會送到雲端主機的 handle。檔案、對話框、策略檔、Hyperliquid 的網路那一段用假的
+  const src = fs.readFileSync(path.join(SH, "main.js"), "utf8"), cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error("main.js 找不到 " + a); return src.slice(i, j + b.length); };
+  const body = [cut("function cloudConnectArgs(", "\n}\n"), cut("  const lostOwner = ", "\n  };\n"), cut('  handle("flow-write"', "\n"), cut("  const cloudDenied = {", "  }, cloudDenied);\n"), cut('  handle("transfer-up", ', "}, xfDenied);\n"), cut('  handle("transfer-down"', "}, xfDenied);\n"),
+    cut('  handle("cloud-connect"', "}, cxDenied);\n"), cut("    const spCloud = () =>", 'handle("sinopac-cloud-step", (_e, name, owner) => spCloud().step(String(name || ""), owner), spDenied);\n'), cut('  handle("hl-connect"', "}, hlDenied);\n"), cut("  const capital = () =>", 'handle("capital-unbind", (_e, owner) => capital().unbind(owner), capDenied);\n')].join("\n");
+  const h = {}, denied = { ok: false, code: "NOT_ALLOWED" }, xfer = { up: (d) => d.send("strategy_import", {}, null, {}), down: (d) => d.send("strategy_export", {}, null, {}) };
+  const env = { handle: (n, f) => { h[n] = f; }, require: (x) => (x === "./transfer" ? xfer : require(path.join(SH, x))), cloudCmd: () => m.cmd, cloudHost: () => m.host, TEAM_ON: true, xfDenied: denied, cxDenied: denied, spDenied: denied, hlDenied: denied, capDenied: denied, _spCloud: null, _capital: null,
+    cloudHandoffOn: () => true, xfName: () => true, xfUsesUserData: () => false, WS: "/none", tm: () => ({ track() {} }), stratDataSources: () => [], tradeHost: () => ({}), clearBookArg: () => ({}), siteLang: () => "zh", hlOpen: () => true,
+    hyperliquid: () => ({ connect: async (a) => { if (a.env !== "cloud" || a.guard()) { m.posts.push(["hl", a.env]); return { code: "OK" }; } return { code: "OWNER_CHANGED" }; } }),
+    app: { getPath: () => "/d" }, BrowserWindow: { getAllWindows: () => [null] }, dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ["/d/a.pfx"] }) }, path, fs: { statSync: () => ({ size: 5 }), readFileSync: () => Buffer.from("PFXv1") } };
+  new Function(...Object.keys(env), body.replace("const capDenied = { code: \"NOT_ALLOWED\" };", ""))(...Object.values(env));
+  m.call = (name, ...a) => h[name](null, ...a);
+  m.send = (cmd, args, own) => m.call("cloud-send", cmd, args || {}, null, null, own); m.key = () => CL.ownerKeyOf(m.host.snapshot());
   return m;
 }
 // 畫面:單帳戶(multi = 三個帳戶)。看得到的那一句 = 「知道了」框或頁首
@@ -32,7 +42,7 @@ function page(o) {
   const box = () => { const c = w.run("delCtx"); return c && c.box; };
   // 同真的共用框:stay 的框按了不收,其他先收再叫;alt.stay 同
   const press = async (x, stay) => { const c = w.run("delCtx"); if (!stay) { c.acted = true; w.run("delClose()"); } x.onOk(); await tick(); };
-  return { w, S: w.S, box, press, poll: async () => { w.run("ENV.cloudDirty = true; trPoll()"); await tick(); }, person: () => { w.st.cloud.epoch = 2; }, host: () => { w.st.cloud.team_host = o.team ? null : TEAM(5); },
+  return { w, S: w.S, box, press, poll: async () => { w.run("ENV.cloudDirty = true; trPoll()"); await tick(); }, person: () => { w.st.cloud.epoch = 2; }, other: () => { w.st.cloud.team_host = TEAM(6); }, host: () => { w.st.cloud.team_host = o.team ? null : TEAM(5); },
     told: () => { const b = box(); return b && b.single ? b.lines.join() : ""; }, head: () => w.S.alertText, cmds: () => w.sent.map((x) => x[0]) };
 }
 
@@ -69,19 +79,23 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     "解除": [{}, (p) => { p.w.run("trUnbind")(null); return p.box(); }, ["credentials_remove"]],
     "刪策略": [{}, (p) => { p.S.st.report.config.amounts = {}; p.S.st.report.config.exchanges = {}; p.w.run("cdelAsk")({ name: "btc", displayName: "btc" }, null); return p.box(); }, ["delete_strategy"]],
   };
+  // 換了人 / 自己的 → 團隊的 / 團隊的 → 自己的 / 團隊的 → 另一個團隊的。暫停與平倉多講一句原本那台可能還在下單
+  const HOWS = [["person"], ["host"], ["host", TEAM(5)], ["other", TEAM(5)]], stops = (name) => /暫停|平倉/.test(name);
+  const SAY = (how, team, stop) => (how === "person" ? "own.signin" + (stop ? "Stop" : "") : team ? (stop ? "own.teamStop" : "team.accessLost") : "own.host" + (stop ? "Stop" : ""));
+  const CHG = (how, team) => (how === "person" ? "換了人" : how === "other" ? "換到另一個團隊的主機" : team ? "失去團隊主機、換回自己的" : "換到團隊主機");
   for (const [name, [o, open, cmds, stay]] of Object.entries(BOX)) {
     { const p = page(o), x = open(p); await p.poll(); const still = !!p.box() && !p.box().single; await p.press(x, stay);
       ok(name + ":沒換 → 框留著、照送,帶著是誰的", still && J(p.cmds()) === J(cmds) && p.w.sent.every((s) => s[5] === 1) && p.told() === "", [still, p.w.sent, p.told()]); }
-    for (const [how, team] of [["person"], ["host"], ["host", TEAM(5)]]) for (const polled of [false, true]) {
+    for (const [how, team] of HOWS) for (const polled of [false, true]) {
       const p = page(Object.assign({ team }, o)), x = open(p), old = p.box(); p[how]();
       if (polled) await p.poll(); const shut = p.box() !== old, said = p.told(); if (polled) { x.onOk(); await tick(); } else await p.press(x, stay);
-      const want = team ? "team.accessLost" : "macct.changed", now = p.told(); await p.poll();
-      ok(name + ":" + (how === "person" ? "換了人" : team ? "失去團隊主機、換回自己的" : "換到團隊主機") + (polled ? "、輪詢過 → 框收掉、講沒送出;舊的鈕再按也不送" : "、還沒輪詢就按 → 不送、收框、講沒送出") + ",下一輪還看得到",
+      const want = SAY(how, team, stops(name)), now = p.told(); await p.poll();
+      ok(name + ":" + CHG(how, team) + (polled ? "、輪詢過 → 框收掉、講沒送出;舊的鈕再按也不送" : "、還沒輪詢就按 → 不送、收框、講沒送出") + ",下一輪還看得到",
         p.w.sent.length === 0 && (!polled || (shut && said === want)) && now === want && p.told() === want && !p.S.pending && !Object.keys(p.S.pendBy || {}).length, [p.w.sent, shut, said, now, p.told(), p.S.pending]); }
   }
   // ── ⑤ 主行程先看到換了 ──
-  for (const [name, [o, open, cmds, stay]] of Object.entries(BOX)) { let p = null; p = page(Object.assign({}, o, { reply: () => { p.person(); return { ok: false, error: "OWNER_CHANGED", kind: "undelivered" }; } })); const x = open(p); await p.press(x, stay); const now = p.told(); await p.poll();
-    ok(name + ":畫面還不知道、主行程沒送 → 講沒送出,下一輪還看得到,過場收掉", J(p.cmds()) === J(cmds) && now === "macct.changed" && p.told() === "macct.changed" && !p.S.pending && !p.S.unbinding && !Object.keys(p.S.pendBy || {}).length && !p.w.run("CDEL.busy.size"), [p.cmds(), now, p.told(), p.S.pending]); }
+  for (const [name, [o, open, cmds, stay]] of Object.entries(BOX)) for (const seen of [true, false]) { let p = null; p = page(Object.assign({}, o, { reply: () => { if (seen) p.person(); return { ok: false, error: "OWNER_CHANGED", kind: "undelivered" }; } })); const x = open(p); await p.press(x, stay); const now = p.told(), want = (seen ? "own.signin" : "own.any") + (stops(name) ? "Stop" : ""); await p.poll();
+    ok(name + ":畫面還不知道、主行程沒送" + (seen ? "" : ",重讀還是原本那一份 → 兩種都講") + " → 講沒送出,下一輪還看得到,過場收掉", J(p.cmds()) === J(cmds) && now === want && p.told() === want && !p.S.pending && !p.S.unbinding && !Object.keys(p.S.pendBy || {}).length && !p.w.run("CDEL.busy.size"), [p.cmds(), now, p.told(), p.S.pending]); }
   // ── ⑥ 等回條時換了 ──
   { const p = page({ hold: ["close_all"] }); p.w.run("trAskStop")(null); await p.press(p.box().alt); p.host(); await p.poll(); const quiet = p.told(); p.w.held[0].go({ ok: false, error: "UNKNOWN_RESULT", kind: "unknown", requestId: "RID-A" }); await tick(); const ids = J(p.S.reqIds);
     p.w.run("trAskStop")(null); p.press(p.box().alt); await tick(); const s = p.w.sent[1];
@@ -94,9 +108,47 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     ok("沿用金額啟動:存金額在途時換了主機 → 啟動不送", J(p.cmds()) === J(["amounts"]) && !p.S.pending, [p.cmds(), p.S.pending]); }
   { const p = page({ hold: ["close_then_unbind"] }); p.w.run("trUbClose")(p.S, "binance", [], null, false); await tick(); const running = p.box().title === "tr.ub.runTitle"; p.host(); await p.poll();
     ok("平倉並解除已經送出、框在等 → 換了主機就收框,不說沒送出", running && !p.box() && p.S.ub === null && p.head() === "", [running, p.box() && p.box().lines, p.S.ub, p.head()]); }
+  for (const seen of [true, false]) { let p = null; p = page({ reply: () => { if (seen) p.host(); return { ok: false, error: "OWNER_CHANGED", kind: "undelivered" }; } }); await p.w.run("trUbClose")(p.S, "binance", [], null, false); await tick(); const now = p.told() || p.head();
+    ok("平倉並解除,主行程沒送" + (seen ? "" : "(分不出是哪一種)") + " → 「平倉中」的框收掉、講原本那台可能還在下單", now === (seen ? "own.hostStop" : "own.anyStop") && (!p.box() || p.box().single) && p.S.ub === null, [now, p.box() && p.box().title, p.S.ub]); }
+  { const p = page(), E = (e, kind) => p.w.run("trSendError")({ error: e, kind: "undelivered" }, kind, "cloud");
+    ok("只拿得到代號時:暫停與平倉、存金額、其他各一句", J([E("OWNER_CHANGED", "stop"), E("OWNER_CHANGED", "save"), E("OWNER_CHANGED", "connect"), E("TEAM_HOST_ACCESS_LOST", "stop"), E("TEAM_HOST_ACCESS_LOST", "start")]) === J(["own.anyStop", "own.anySave", "own.any", "own.teamStop", "team.accessLost"])); }
   // 別的框開著:不蓋掉它,寫在頁首
   { const p = page(); p.w.run("trAskStop")(null); const x = p.box(); p.w.run("confirmBox")({ title: "other", lines: [], onOk() {} }); p.host(); x.onOk(); await tick(); await p.poll();
-    ok("講的時候別的框開著 → 不蓋掉,寫在頁首", p.box().title === "other" && p.head() === "macct.changed" && p.w.sent.length === 0, [p.box().title, p.head()]); }
+    ok("講的時候別的框開著 → 不蓋掉,寫在頁首", p.box().title === "other" && p.head() === "own.hostStop" && p.w.sent.length === 0, [p.box().title, p.head()]); }
+  // ── ⑦ 其他會送到雲端主機的每一條 ──
+  { const K = "k".repeat(24), CH = { "連交易所": ["cloud-connect", [{ venue: "okx", apiKey: K, secret: K, passphrase: "pass" }]], "Hyperliquid": ["hl-connect"], "群益存帳密": ["capital-creds", [{ id: "A123456789", pw: "pw1234" }]], "群益的一步": ["capital-step", ["setup"]], "群益匯憑證": ["capital-upload", ["pw"], "capital-pick"], "群益解除": ["capital-unbind", []],
+      "永豐送憑證": ["sinopac-cloud-upload", [{ apiKey: K, secret: K, personId: "A123456789", caPassword: "" }], "sinopac-cloud-pick"], "永豐的一步": ["sinopac-cloud-step", ["probe"]], "送上雲端": ["transfer-up", ["btc", null, null]], "拉回這台電腦": ["transfer-down", ["btc", null]], "出入金": ["flow-write", ["cloud", "unmark", { venue: "president", day: "2026-12-10" }]] };
+    const go = (m, [ch, a, pick], own) => (pick ? m.call(pick) : Promise.resolve()).then(() => (ch === "hl-connect" ? m.call(ch, { env: "cloud", account: "new", owner: own }) : m.call(ch, ...a, own)));
+    const hits = (m) => m.posts.length + m.urls.filter((u) => /flow/.test(u)).length, lost = (r) => [r.code, r.error, r.detail && r.detail.error].includes("OWNER_CHANGED");
+    for (const [name, c] of Object.entries(CH)) { const m = mainWorld(); await m.host.refresh(true); const own = m.key(), a = await go(m, c, own), n = hits(m); m.team = TEAM(5); await m.host.refresh(true); const b = await go(m, c, own), t5 = m.key(); m.who = "b"; const d = await go(m, c, t5), e = await go(m, c, undefined); await tick(); const left = m.host.snapshot().epoch;
+      ok(name + ":同一個人、同一台才送;換了主機、鑰匙圈換了人、沒帶 → 一次都不送、回 OWNER_CHANGED,而且馬上丟掉上一份", n > 0 && !lost(a) && hits(m) === n && [b, d, e].every(lost) && left !== Number(String(t5).split("|")[0]), [n, hits(m), a, b, d, e]); }
+    { const m = mainWorld(); await m.host.refresh(true); const own = m.key(); let n = 0; const real = m.host.isOwner; m.host.isOwner = (k) => ++n < 2 && real(k); await m.call("sinopac-cloud-pick"); const { publicKey } = require("crypto").generateKeyPairSync("rsa", { modulusLength: 2048 }), spki = publicKey.export({ type: "spki", format: "der" }).toString("base64");
+      const post = m.cmd.send; m.cmd.send = async (cmd, args, sx, o) => { const r = await post(cmd, args, sx, o); return r.ok && cmd === "sinopac_pfx_key" ? { ok: true, result: { key_id: "0".repeat(32), alg: "RSA-OAEP-256+A256GCM", spki } } : r; };
+      const r = await m.call("sinopac-cloud-upload", { apiKey: K, secret: K, personId: "A123456789", caPassword: "" }, own); ok("永豐:拿完公鑰才換主機 → 憑證那一包不送", J(m.posts.map((x) => x[1])) === J(["sinopac_pfx_key"]) && lost(r), [m.posts, r]); }
+    { const m = mainWorld(); await m.host.refresh(true); await m.call("flow-write", "local", "unmark", {}, undefined); await m.call("hl-connect", { env: "local", account: "new" }); ok("這台電腦那一邊不比", J(m.posts) === J([["hl", "local"]]), m.posts); }
+    const pre = fs.readFileSync(path.join(SH, "preload.js"), "utf8"), rd = (f) => fs.readFileSync(path.join(SH, "renderer", f), "utf8"), cap = rd("capital.js"), sp = rd("sinopac.js");
+    ok("preload 每一條都把是誰的哪一台帶過去", ["flow-write", "transfer-up", "transfer-down", "cloud-connect", "capital-creds", "capital-step", "capital-upload", "capital-unbind", "sinopac-cloud-upload", "sinopac-cloud-step"].every((c) => new RegExp('\\(([^)\\n]*, )?owner\\) => ipcRenderer\\.invoke\\("' + c + '"[^\\n]*owner\\)').test(pre)) && /invoke\("hl-connect", [^\n]*owner: a && a\.owner/.test(pre));
+    ok("群益、永豐送的每一步都帶開框時那一台(不是現在的)", /capitalCreds\([^\n]*, own\);/.test(cap) && /capitalStep\(name, own\)/.test(cap) && /capitalUpload\(CAP\.ppw, own\)/.test(cap) && /capitalUnbind\(own\)/.test(cap) && /sinopacCloudUpload\([^\n]*, own\);/.test(sp) && /sinopacCloudStep\(name, own\)/.test(sp)
+      && (cap.match(/own = CXF\.own/g) || []).length === 3 && (sp.match(/own = CXF\.own/g) || []).length === 2); }
+  // ── ⑧ 連接框、送上雲端的框、出入金小框 ──
+  const cx = (o) => { const p = page(o); p.S.st.report.venues = {}; p.calls = []; p.gate = null; p.reply = { ok: true, code: "OK", detail: {} }; p.shut = [];
+    p.w.run("window").blave.cloudConnect = async (a, own) => { p.calls.push([a.venue, own]); if (p.gate) await p.gate; if (p.during) p.during(); return p.reply; };
+    p.w.run('trClosed => { cxModalPaint = () => {}; capForget = presForget = caplForget = spForget = () => {}; const real = cxModalClose; cxModalClose = (x) => { trClosed.push(x); real(x); }; cxModalOpen(null); $("cx-title").textContent = "cx.title"; CXF.venue = "okx"; CXF.apiKey = CXF.secret = CXF.passphrase = "k"; }')(p.shut);
+    p.open = () => !p.w.$("cx-scrim").hidden; p.go = async () => { const r = p.w.run("cxConnectCloud")(); await tick(); return r; }; return p; };
+  { const p = cx(); await p.poll(); const still = p.open(); await p.go(); ok("連接框:沒換 → 框留著、送出去帶著是誰的,成功才關框", still && J(p.calls) === J([["okx", 1]]) && !p.open() && J(p.shut) === J([true]) && p.told() === "", [still, p.calls, p.shut, p.told()]); }
+  for (const [how, team] of HOWS) { const p = cx({ team }); p[how](); await p.poll(); const now = p.told(); await p.poll();
+    ok("連接框開著:" + CHG(how, team) + " → 收框、填到一半的金鑰清掉、講沒送出,下一輪還看得到", !p.open() && p.w.run("CXF.apiKey + CXF.secret") === "" && now === SAY(how, team) && p.told() === now && p.box().title === "cx.title" && !p.calls.length && J(p.shut) === J([false]), [p.open(), now, p.told(), p.shut]); }
+  for (const seen of [true, false]) { const p = cx(); p.reply = { ok: false, code: "UNDELIVERED", detail: { error: "OWNER_CHANGED", kind: "undelivered" } }; p.during = () => { if (seen) p.host(); }; await p.go(); const now = p.told(); await p.poll();
+    ok("連接框按了、主行程沒送" + (seen ? "" : ",重讀還是原本那一份") + " → 收框、講一句", !p.open() && now === (seen ? "own.host" : "own.any") && p.told() === now && J(p.shut) === J([false]), [p.open(), now, p.told(), p.shut]); }
+  for (const lost of [true, false]) { const p = cx(); let go; p.gate = new Promise((r) => { go = r; }); p.reply = lost ? { ok: false, code: "UNDELIVERED", detail: { error: "OWNER_CHANGED", kind: "undelivered" } } : { ok: true, code: "OK", detail: {} }; p.w.run("cxConnectCloud")(); await tick(); p.person(); await p.poll(); const quiet = !p.open() && p.told() === "";
+    p.w.run("cxModalOpen")(null); go(); await tick(); const mine = p.open();
+    ok("連接框送出後還在等時換了人 → 框先收、不說沒送出;" + (lost ? "主行程說沒送,才講" : "舊的那一趟成功,不把新開的框當成連上了、不記到新的這個人"), quiet && mine && p.S.cxSaved == null && (lost ? (p.told() || p.head()) === "own.signin" : p.told() === "" && p.head() === "") && J(p.shut) === J([false]), [quiet, mine, p.S.cxSaved, p.told(), p.head(), p.shut]); }
+  for (const polled of [false, true]) { const p = page(); let ran = 0; p.w.run("ENV").cur = "local"; p.w.run("confirmBox")(p.w.run("trOwned")({ title: "ho", lines: [], ownAny: true, onOk: () => { ran++; } })); const x = p.box(); p.host(); if (polled) await p.poll(); else await p.press(x);
+    ok("人在這台電腦那一邊,送上雲端的框開著時換了主機" + (polled ? "、輪詢過" : "、還沒輪詢就按") + " → 不送、收框,看得到一句", ran === 0 && p.told() === "own.host" && p.box().title === "ho" && p.box().env === undefined, [ran, p.told(), p.box()]); }
+  for (const busy of [false, true]) { const p = page(); let gone = 0; p.w.run("document").removeEventListener = () => {}; p.w.run("(x) => { trFlPopSt = x; }")({ S: p.S, own: 1, title: "tr.fl.title", busy, el: { remove: () => { gone++; }, isConnected: true }, anchor: null }); await p.poll(); const still = gone === 0; p.person(); await p.poll();
+    ok("出入金小框開著時換了人 → 收掉" + (busy ? ",已經送出的不說沒送出" : "、講一句"), still && gone === 1 && p.told() === (busy ? "" : "own.signin"), [still, gone, p.told()]); }
+  { const ho = fs.readFileSync(path.join(SH, "renderer", "handoff.js"), "utf8"), tr = fs.readFileSync(path.join(SH, "renderer", "trade.js"), "utf8");
+    ok("送上雲端／拉回:記開框那一刻的,按確認時帶下去;出入金小框記開的那一刻", /const own = trOwnerEp\(TR_BAGS\.cloud\);\n  confirmBox\(trOwned\(\{\n[^\n]*ownAny: true,/.test(ho) && /hoRun\(dir, id, to, tb === "B", [^\n]*, own\);/.test(ho) && /trFlPopSt = \{ el, anchor, fk, S, own: trOwnerEp\(S\),/.test(tr) && /flowSend\(op, \{ [^\n]* \}, st\.own\)/.test(tr)); }
   // ── 換了主機:上一台的草稿、選到一半的下單方式都丟掉 ──
   { const p = page(); p.S.edits = { btc: 700 }; p.S.exec = { edit: "twap", err: null, raw: "7" }; await p.poll(); const kept = J(p.S.edits); p.host(); await p.poll();
     ok("沒換時草稿不動;換了主機就丟掉", kept === J({ btc: 700 }) && J(p.S.edits) === "{}" && p.S.exec.edit === null && p.S.exec.raw === null, [kept, p.S.edits, p.S.exec]); }

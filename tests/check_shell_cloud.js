@@ -437,10 +437,10 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     t("寫入:body 不合 → BAD_REQUEST、沒登入 → NO_LOGIN,都不打", w3.code === "BAD_REQUEST" && w4.code === "NO_LOGIN" && calls.length === 2); }
   t("main.js:local-performance／flow-write 走 handle();cloud host 的 device 用 mobileview 的裝置代號;preload 暴露兩支",
     /\n  handle\("local-performance", \(_e, q\) => cloudHost\(\)\.localPerformance\(q && typeof q === "object" \? q : \{\}\), \{ code: "UNREACH", perf: null \}\);/.test(mainSrc)
-    && /\n  handle\("flow-write", \(_e, side, op, q\) => cloudHost\(\)\.flowWrite\(side, op, q\), \{ ok: false, code: "FAIL" \}\);/.test(mainSrc)
+    && /\n  handle\("flow-write", \(_e, side, op, q, owner\) => \(side === "cloud" && !cloudHost\(\)\.isOwner\(owner\) \? lostOwner\(\{ ok: false, code: "OWNER_CHANGED" \}\) : cloudHost\(\)\.flowWrite\(side, op, q\)\), \{ ok: false, code: "FAIL" \}\);/.test(mainSrc)
     && /device: \(\) => require\("\.\/mobileview"\)\.deviceOf\(tm\(\)\.installId\(\)\),/.test(mainSrc)
     && /localPerformance: \(q\) => ipcRenderer\.invoke\("local-performance", q\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
-    && /flowWrite: \(side, op, q\) => ipcRenderer\.invoke\("flow-write", side, op, q\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")));
+    && /flowWrite: \(side, op, q, owner\) => ipcRenderer\.invoke\("flow-write", side, op, q, owner\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")));
   { const pfCalls = []; let pfCreds = { token: "acct-P", appSecret: "appsec-P" }, pfReply = { status: 200, body: pfBody() };
     const slept = []; const pfTimer = (fn, ms) => { slept.push(ms); clock += ms; fn(); return 0; };
     const h = createCloudHost({ apiBase: "https://x", getCreds: () => pfCreds, post: async (u, b) => { pfCalls.push({ u, b }); if (pfReply instanceof Error) throw pfReply; return pfReply; }, now: () => clock, setTimer: pfTimer, clearTimer: () => {} });

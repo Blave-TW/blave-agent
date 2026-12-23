@@ -248,7 +248,7 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   ok("trPaintOver:登入／上傳開關換了就把 at 歸零(不等 60 秒);小框開著不重畫;重畫判準吃 gate／更多指標／出入金表展開／選中",
     /const auth = trOvAuthSig\(\); if \(TR\.ov\.auth !== auth\) \{ TR\.ov\.auth = auth; TR\.ov\.at = 0; \}/.test(po) && /if \(trFlPopOpen\(\)\) return;/.test(po) && /TR\.ov\.gate, TR\.ov\.more, TR\.ov\.flOpen, TR\.ov\.sel,/.test(po));
   ok("寫入:小框存檔走 S.api.flowSend 並帶本機起算點(雲端由主行程丟掉);成功就記埋點、重讀績效,存檔中關了框也一樣(稽核 P2-2),只是不搶焦點",
-    /res = await S\.api\.flowSend\(op, \{ \.\.\.body, since: trOvSince\(S\) \}\);/.test(src) && /if \(res && res\.ok\) \{[^\n]*\n\s*track\(\);\n\s*if \(open\) \{ S\.ov\.focusFk = \{ fk, final: false \}; trFlPopClose\(true\); \}\n\s*S\.ov\.at = Date\.now\(\); S\.sig\.over = null;/.test(src)
+    /res = await S\.api\.flowSend\(op, \{ \.\.\.body, since: trOvSince\(S\) \}, st\.own\);/.test(src) && /if \(res && res\.ok\) \{[^\n]*\n\s*track\(\);\n\s*if \(open\) \{ S\.ov\.focusFk = \{ fk, final: false \}; trFlPopClose\(true\); \}\n\s*S\.ov\.at = Date\.now\(\); S\.sig\.over = null;/.test(src)
     && src.indexOf("if (res && res.ok) {") < src.indexOf("    if (!open) return;"));
   ok("點框外關框:點的是記號／日期／編輯／新增時交給它自己的 click(不先重畫把它換掉,稽核 P2-1);點列先收框;離開總覽、換邊收框",
     /tg\.closest\("\.ov-mk, \.ov-fl-day, \.ov-fl-edit, \.ov-fl-add"\)\)\) return; close\(\);/.test(src) && /function trFlPick\(id\) \{\n\s*if \(trFlPopOpen\(\)\) trFlPopClose\(true, true\);/.test(src)

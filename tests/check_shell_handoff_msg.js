@@ -140,10 +140,10 @@ t("頁首那顆先問 HO.on:關著就不畫;拉回還要雲端看得到現況", 
 t("hoAsk 的順序(規格 §2;0.1.37 起回合中不再擋,另開分頁送):別的框開著 / 選字中 → 不動作;雲端沒在運行 → 切過去不開框", (() => {
   const i = src.indexOf("function hoAsk("), body = src.slice(i, src.indexOf("\n}", i)).replace(/\/\/.*$/gm, "");
   const o = (re) => body.search(re);
-  return o(/typeof running/) < 0 && o(/envCanSwitch\(\)/) > 0 && o(/envSwitchGuarded\("cloud"\)\) HO\.pending = \{ id \};/) > o(/envCanSwitch\(\)/) && o(/confirmBox\(\{/) > o(/envSwitchGuarded\("cloud"\)\) HO\.pending = \{ id \};/); })());
+  return o(/typeof running/) < 0 && o(/envCanSwitch\(\)/) > 0 && o(/envSwitchGuarded\("cloud"\)\) HO\.pending = \{ id \};/) > o(/envCanSwitch\(\)/) && o(/confirmBox\(trOwned\(\{/) > o(/envSwitchGuarded\("cloud"\)\) HO\.pending = \{ id \};/); })());
 t("雲端沒在運行的六種都走同一條(envCloudKind 不是 running,或逾 1 小時沒同步)", /function hoCloudLive\(\) \{ const st = TR_BAGS\.cloud\.st; return envCloudKind\(st\) === "running" && envHeadState\(st, Date\.now\(\)\) !== "unknown"; \}/.test(src));
 t("按確認 = app 直接搬(hoRun → transferUp／transferDown):不送話給 agent、不碰輸入框的草稿、不展開聊天欄", /hoRun\(dir, id, to, tb === "B", /.test(src)
-  && /window\.blave\.transferUp\(id, to\)/.test(src) && /window\.blave\.transferDown\(id, to\)/.test(src) && !/\$\("ta"\)|csSendAway|submitMessage\(|paneToggle\(/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")));
+  && /window\.blave\.transferUp\(id, to, undefined, own\)/.test(src) && /window\.blave\.transferDown\(id, to, own\)/.test(src) && !/\$\("ta"\)|csSendAway|submitMessage\(|paneToggle\(/.test(src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")));
 // 設計稽核必修 1:spPaintNote(主鈕原因句)會清那一格,搬家那一行要在 hoPaint 的兩個出口都最後畫
 { const hp = cutFn("hoPaint"), sp = hp.indexOf("spPaintNote(");
   t("進度畫在來源那一支的頁:hoPaint 兩個出口都在 spPaintNote 之後才畫搬家那一行(優先序 搬家 ＞ 原因句 ＞ 停機句)", sp > 0
@@ -365,12 +365,12 @@ t("確認框那句依方向拆:up 講「在雲端重跑一次回測」、down �
       const m = /^\[data-k="(\w+)"\]$/.exec(q); return m ? all(n).find((k) => k.dataset && k.dataset.k === m[1]) || null : null; } };
     Object.defineProperty(n, "className", { value: "", writable: true }); return n; };
   const btns = (n) => n.kids.filter((k) => typeof k === "object" && k.tag === "button").map((k) => k.textContent);
-  const flow = async ({ dir = "up", ack, polls = [], typeB = false, src = null, goSwitch = false, refreshThrows = false, typing = false, focusInput = false }) => {
+  const flow = async ({ dir = "up", ack, polls = [], typeB = false, src = null, goSwitch = false, refreshThrows = false, typing = false, focusInput = false, moved = false }) => {
     const note = el("p"), acts = el("div"), cmp = el("div"), feats = [], polled = [], went = [], reloaded = [];
-    const c = { HO: { on: true, pending: null, jobs: new Map(), cards: new Map() }, HO_ID_RE: ctx.HO_ID_RE, ENV: { cur: dir === "up" ? "local" : "cloud" }, RP: { name: "momo", list: [] }, RPC: { name: "momo" },
+    const sent = [], c = { TR_BAGS: { cloud: {} }, trSameOwner: () => !(moved && polled.length), HO: { on: true, pending: null, jobs: new Map(), cards: new Map() }, HO_ID_RE: ctx.HO_ID_RE, ENV: { cur: dir === "up" ? "local" : "cloud" }, RP: { name: "momo", list: [] }, RPC: { name: "momo" },
       $: (id) => ({ "rp-ho-note": note, "rp-ho-acts": acts, "rp-ho-cmp": cmp, ta: { value: typing ? "還沒送出的字" : "  " } })[id] || null, document: { createElement: el, activeElement: focusInput ? { tagName: "INPUT" } : { tagName: "BUTTON" } }, t: (k, v) => k + (v ? JSON.stringify(v) : ""), LANG: "zh", trackFeature: (f) => feats.push(f),
       stratRefresh: async () => { if (refreshThrows) throw new Error("x"); }, fmtDur: new Function("return " + /function fmtDur\(sec\) \{[\s\S]*?\n\}/.exec(appSrc)[0])(), setTimeout: (fn) => setImmediate(fn), trSendError: () => "SEND", hasData: () => false, hasToken: false, acct: null, rpGoDataSrc: () => {}, hoGoDest: (j) => { went.push(j.dest); if (goSwitch) { c.ENV.cur = "local"; c.RP.name = j.dest; c.RP.tab = "code"; } }, stratReload: (n) => reloaded.push([n, c.RP.tab]),
-      window: { blave: { transferUp: async () => ack, transferDown: async () => ack,
+      window: { blave: { transferUp: async (...a) => { sent.push(a); return ack; }, transferDown: async (...a) => { sent.push(a); return ack; },
         cloudStrategy: async () => { polled.push(1); return { code: "OK", strategy: polls.length ? polls.shift() : null }; },
         loadStrategy: async () => { polled.push(1); return polls.length ? polls.shift() : null; } } } };
     c.Date = Date;
@@ -378,9 +378,9 @@ t("確認框那句依方向拆:up 講「在雲端重跑一次回測」、down �
     vm.createContext(c);
     vm.runInContext(block.replace(/^const /gm, "var ") + "\n" + ["hoRun", "hoPoll", "hoWhy", "hoJobOwns", "hoJobView", "hoJobPaint", "hoCmpTable"].map((n) => (n === "hoRun" || n === "hoPoll" ? "async " : "") + cutFn(n)).join("\n")
       + "\n" + src_consts, c);
-    await c.hoRun(dir, "momo", "momo_2", typeB, src);
+    await c.hoRun(dir, "momo", "momo_2", typeB, src, "1|u5");
     for (let i = 0; i < 20 && ["run", "send"].includes((c.HO.jobs.get(dir + ":momo") || {}).phase); i++) await new Promise((r) => setImmediate(r));
-    return { c, note, acts, cmp, job: c.HO.jobs.get(dir + ":momo"), txt: note.textContent, btns: btns(acts), feats, polled: polled.length, went, reloaded };
+    return { c, note, acts, cmp, job: c.HO.jobs.get(dir + ":momo"), txt: note.textContent, btns: btns(acts), feats, polled: polled.length, went, reloaded, sent };
   };
   const src_consts = ["HO_POLL_MS", "HO_K", "HO_WHY", "HO_REFUSED", "HO_DONE"].map((n) => { const i = src.indexOf("const " + n + " = "); let d = 0, k = src.indexOf("=", i) + 1;
     for (; k < src.length; k++) { const ch = src[k]; if ("{[(".includes(ch)) d++; else if ("}])".includes(ch)) d--; else if (ch === ";" && d === 0) break; } return "var " + src.slice(i + 6, k + 1); }).join("\n");
@@ -389,6 +389,9 @@ t("確認框那句依方向拆:up 講「在雲端重跑一次回測」、down �
     polls: [null, { transfer: { kind: "backtest", status: "running" } }, { stats: Object.assign({}, S, { "Total Return [%]": 9 }) }], src: { stats: S } });
   t("送上雲端:ack 成功記 handoff_cloud → 等到雲端回測跑完(先 null、再 running)→ done;一致時一句(存到哪＋結論),不帶「資料來源不同」", f.job.phase === "done" && f.job.dst["Total Return [%]"] === 9 && f.feats.join() === "handoff_cloud"
     && f.polled === 3 && /^ho\.done\.match\{"dest":"momo_2","to":"momo_2","at":"ho\.at\.up"\}$/.test(f.txt) && !/ho\.cmp\.noise/.test(f.txt), f.txt);
+  { const up = f.sent, dn = (await flow({ dir: "down", ack: null })).sent; t("兩個方向都把開框時是誰的哪一台帶給主行程", J(up) === J([["momo", "momo_2", null, "1|u5"]]) && J(dn) === J([["momo", "momo_2", "1|u5"]]), J([up, dn])); }
+  { const g = await flow({ moved: true, ack: { ok: true, result: { dest: "momo_2", run: "backtest", type: "A" }, missing: [] }, polls: [null, { stats: S }] });
+    t("送上雲端之後換了人或換了主機:不再去讀(同名的會是另一台的),這一行收掉", g.polled === 1 && !g.job, [g.polled, g.job]); }
   t("鈕在句子後面的非 live 容器(設計稽核必修 3):看兩邊數字、到雲端看、收起;句子裡沒有鈕", f.btns.join() === "ho.cmp.show,ho.goDest.up,ho.dismiss" && !f.note.kids.some((k) => k.tag === "button") && !f.acts.hidden);
   { const tg = f.acts.querySelector('[data-k="cmp"]'), w0 = f.note.writes;
     t("並排表在 hidden 容器,〔看兩邊數字〕帶 aria-controls/aria-expanded;按了只開合表格,句子不重寫", f.cmp.hidden && tg.attrs["aria-controls"] === "rp-ho-cmp" && tg.attrs["aria-expanded"] === "false" && f.cmp.kids[0].tag === "table"

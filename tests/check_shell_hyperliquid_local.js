@@ -39,7 +39,7 @@ function rig(o = {}) {
     creds: () => (R.login ? { token: "tok", appSecret: "sec", who: "w" } : null), log: (m) => R.logs.push(m), open: (u) => R.opened.push(u),
     post: async (u, b) => { R.posts.push([u.replace("https://api.test", ""), b]); const r = R.api(u, b); if (!r) throw new Error("offline"); return r; } });
   R.hl = hl;
-  R.connect = async (a) => { const r = await hl.connect({ env: "local", account: "new", lang: "zh", ...a }); R.outs.push(r); return r; };
+  R.connect = async (a) => { const r = await hl.connect({ env: "local", account: "new", lang: "zh", guard: () => true, ...a }); R.outs.push(r); return r; };
   R.phase = (p) => until(() => { const s = hl.state(); R.outs.push(s); return s.phase === p; });
   R.store = () => ({ phase: "store", sealed: H.sealFor(R.secret, { agent: R.agent(), secret: R.key() }) });
   R.keys = () => hl._load().keys;
@@ -276,6 +276,8 @@ const rigs = [];
     const r = await R.connect({ env: "cloud", account: "hyperliquid__a2", lang: "en" });
     ok("6 雲端:不碰這台電腦的 daemon、開頁、沒回應就用同一顆 request_id 再問", r.code === "OK" && !R.order.length && R.posts.length === 2 && R.posts[0][0] === "/oauth/desktop/hyperliquid/connect" && R.posts[0][1].request_id === R.posts[1][1].request_id
       && R.opened[0] === "https://blave.org/agent/en/hyperliquid/connect?p=" + "c".repeat(32) + "&net=mainnet" && R.hl.reopen("cloud") && R.opened.length === 2, R.opened);
+    { const Q = rig(), no = await Q.connect({ env: "cloud", guard: () => false }), none = await Q.connect({ env: "cloud", guard: undefined }), first = Q.posts.length; let k = 0; Q.api = () => null; const mid = await Q.connect({ env: "cloud", guard: () => ++k === 1 });
+      ok("6 不是開框時那個人、那台主機(或沒帶)→ 一次都不送;第一次送出沒回應後才換的 → 不再問、照沒收到回應講,不說沒送出", no.code === "OWNER_CHANGED" && none.code === "OWNER_CHANGED" && first === 0 && Q.posts.length === 1 && mid.code !== "OWNER_CHANGED" && mid.code !== "OK", [no, none, first, Q.posts.length, mid]); }
     ok("6 body 只有契約那幾欄", J(Object.keys(R.posts[0][1]).sort()) === J(["account", "app_secret", "lang", "request_id", "token"]));
     R.api = () => ({ status: 409, body: { error_code: "MACHINE_NOT_RUNNING", machine_state: "starting" } }); const x = await R.connect({ env: "cloud" }); ok("6 主機沒在跑:代號與狀態", x.code === "MACHINE_NOT_RUNNING" && x.detail.machineState === "starting" && R.hl.reopen("cloud") === false, x);
     R.api = () => ({ status: 400, body: { error_code: "BAD_COMMAND", error: "ACCOUNT_LIMIT" } }); ok("6 帳戶滿了:帶 refused", (await R.connect({ env: "cloud" })).detail.refused === "ACCOUNT_LIMIT"); }

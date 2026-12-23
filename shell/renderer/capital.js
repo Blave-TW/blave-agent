@@ -131,10 +131,11 @@ function capResume() {
 /* held = 在途記號已由外層立好(重新確認:存帳密 → 確認帳密),這裡不重立、最後一段回來由這裡收 */
 async function capStep(name, held) {
   if ((CAP.busy && !held) || capDown()) { if (held) { waitDrop("cap"); CAP.pendStep = null; capPaint(); } return; }   // 外層立的記號這裡收,不留著轉
-  const cc = capCC(), me = CAP;
+  const cc = capCC(), me = CAP, own = CXF.own;
   if (!held || !waitBusy("cap")) { CAP.pendStep = name; waitBegin("cap", capPaint); }
   CAP.busy = true; CAP.msg = null; capPaint();
-  let r = null; try { r = await window.blave.capitalStep(name); } catch (_) { }
+  let r = null; try { r = await window.blave.capitalStep(name, own); } catch (_) { }
+  if (cxLost(r, own)) return;
   if (CAP !== me) return;
   await waitEnd("cap"); if (CAP !== me) return;
   CAP.busy = false; CAP.pendStep = null;
@@ -161,15 +162,16 @@ async function capSaveCreds(then, held) {
   const before = capCC(), upd = before ? before.updated_at || 0 : null;
   // 改金鑰驗證碼(同連接框,trade.js kcNext):關卡擋下 → 框換成驗證碼那一步,主鈕「確認」用同一個 then 再送。
   // 每次送都是新的 request_id;碼過期 = 不帶碼再送一次,讓 api 寄新的一組
-  const kc0 = CAP.kc;
+  const kc0 = CAP.kc, own = CXF.own;
   if (kc0 && !kcReady(kc0)) return false;
   CAP.busy = true; CAP.msg = null; capPaint();
-  const send = (code) => window.blave.capitalCreds(CAP.id, CAP.pw, { keyChangeCode: code || undefined, lang: LANG });
+  const send = (code) => window.blave.capitalCreds(CAP.id, CAP.pw, { keyChangeCode: code || undefined, lang: LANG }, own);
   let r = null, expired = false;
   try {
     r = await send(kc0 && kc0.code);
     if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await send(null); }
   } catch (_) { }
+  if (cxLost(r, own) || !trSameOwner(TR_BAGS.cloud, own)) return false;   // 等的時候換了人或換了主機:下一步不接著送到新的那一台
   // 重新確認那一列(held):沒存成就在這裡收環再寫結果;存成了環留著,接著確認帳密(capStep held)回來才收
   if (held && !(r && r.code === "OK")) { const me = CAP; await waitEnd("cap"); if (CAP !== me) return false; CAP.pendStep = null; }
   CAP.busy = false;
@@ -216,9 +218,10 @@ async function capPick() {
 }
 async function capUpload() {
   if (CAP.busy || capDown() || !CAP.file || !CAP.ppw) return;
-  const cc = capCC(), me = CAP;
+  const cc = capCC(), me = CAP, own = CXF.own;
   CAP.busy = true; CAP.msg = null; CAP.pendStep = "pfx"; waitBegin("cap", capPaint); capPaint();   // 出環後沿用「匯入中…」那一列
-  let r = null; try { r = await window.blave.capitalUpload(CAP.ppw); } catch (_) { }
+  let r = null; try { r = await window.blave.capitalUpload(CAP.ppw, own); } catch (_) { }
+  if (cxLost(r, own)) return;
   if (CAP !== me) return;
   await waitEnd("cap"); if (CAP !== me) return;
   CAP.busy = false; CAP.pendStep = null;
@@ -600,8 +603,9 @@ function capKcBack() {
   if (f) f.focus();
 }
 // 設定 › 帳戶 的解除綁定(群益的兩個名字由主行程決定)→ trade.js trSendError 認得的形狀
-async function capUnbindSend() {
-  let r = null; try { r = await window.blave.capitalUnbind(); } catch (_) { }
+async function capUnbindSend(S, own) {
+  let r = null; try { r = await window.blave.capitalUnbind(own); } catch (_) { }
+  if (trNotOwner(r)) await trOwnerLost(S, own, { title: t("tr.unbind") });
   const c = r && r.code;
   if (c === "OK") return { ok: true };
   if (c === "SENT") return { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" };

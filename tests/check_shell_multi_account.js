@@ -714,7 +714,7 @@ ok("帳戶視圖的金額存失敗也走帳戶拒收句(trErrText 帶帳戶)", /
       cxModalClose: (c) => { E.calls.push(["close", c]); E.CXF.acct = null; }, trPollSoon() {}, trPaint() {}, trackEvent: (e, p) => E.tracked.push([e, p]), trackFeature() {}, t: globalThis.t,
       poOpen: () => { E.calls.push("poOpen"); E.TRref.v.view = "po"; }, psOpen: () => E.calls.push("psOpen"), setTimeout: (f) => f(), cxAcctKind: KD,
       envCloudKind: () => "running", kcReady: (kc) => !!kc && /^\d{6}$/.test(kc.code || ""), kcNext: () => null, kcSay: () => "", kcFocus() {}, cxChkText: (r) => "CHK:" + r.code, CX_BAD_FIELD: {},
-      ENV: { burst: 0 }, trBurstBump: () => 0, TR_BURST_MS: 1, TR_BURST_MAX_MS: 1, trVenueLabel: (v) => v,
+      ENV: { burst: 0 }, trBurstBump: () => 0, TR_BURST_MS: 1, TR_BURST_MAX_MS: 1, trVenueLabel: (v) => v, cxLost: () => false,
       window: { blave: { acctAdd: async (a) => { E.calls.push(["acctAdd", a]); return E.reply.shift(); }, cloudConnect: async (a) => { E.calls.push(["cloudConnect", a]); return E.reply.shift(); } } } };
     Object.defineProperty(g, "TR", { get: () => E.TRref.v, enumerable: true });
     const names = Object.keys(g); E.F = new Function(...names, cxSrc + "; return { cxConnectAcct, cxAcctDone, cxConnectCloud };")(...names.map((k) => g[k]));
@@ -776,7 +776,7 @@ ok("帳戶視圖的金額存失敗也走帳戶拒收句(trErrText 帶帳戶)", /
     const bad = cases.filter(([a, want]) => J(A(a)) !== J(want));
     const h = (() => { const i = main.indexOf('handle("cloud-connect"'); return main.slice(i, main.indexOf("}, cxDenied);", i)); })();
     ok("主行程 cloud-connect 自己驗帳戶參數(cloudConnectArgs = api _account_args_error):沒帶 = {}(舊呼叫照過);new 才帶名字、名字要已清過;換金鑰要同一家;模擬、壞 id 擋;id 與名字規則用 daemon.js 那份",
-      !bad.length && h.indexOf("cloudConnectArgs(a)") >= 0 && h.indexOf("cloudConnectArgs(a)") < h.indexOf("connectSecrets") && /send\("credentials", args, built\.secrets/.test(h)
+      !bad.length && h.indexOf("cloudConnectArgs(a)") >= 0 && h.indexOf("cloudConnectArgs(a)") < h.indexOf("connectSecrets") && /ownedSend\(owner\)\("credentials", args, built\.secrets/.test(h)
       && /D\.ACCT_ID_RE\.test\(a\.account\) && D\.acctVenue\(a\.account\) === venue/.test(cfa) && /D\.acctNameOk\(a\.name\)/.test(cfa) && !/\[a-z0-9\]\{2,20\}\(\?:__a/.test(main)
       && /account: a && a\.account, name: a && a\.name \}\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")), bad); }
   const tg = cutF(src, "trPaintAcctTrig"), ms = cutF(src, "trAcctMenuShow");
@@ -1026,10 +1026,10 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     account: { read_at: NOWS, venues: Object.fromEntries(ids.map((id) => [id, venue(id, x)])) } },
     multi ? { trade_accounts: ids.map((id) => ({ id, name: "名" + id, bound: true, halt: {} })) } : {});
   const T = { env: "local", open: true, ub: null, sig: {}, edits: {}, st: {}, reqIds: {}, api: { tradeSend: async (cmd, args) => { sent.push([cmd, args]); return { ok: true, result: cmd === "close_then_unbind" ? "close_then_unbind=" + ctx.v : "ok" }; } } };
-  const env = { TR: T, trReport: () => T.st.report, trVenueId: () => trVenueIds(T.st.report)[0], trSendKey: (c, a) => c + "|" + (a.account || ""), trVenueLabel: (v) => trAcctVenue(v), trPadLatin: (x) => x, trTidyZh: (x) => x, trLiveEntry, trMs, trReleaseRows, trUbRowsEl: (rows) => ({ rows }),
+  const env = { TR: T, trOwnerEp, trSameOwner, trReport: () => T.st.report, trVenueId: () => trVenueIds(T.st.report)[0], trSendKey: (c, a) => c + "|" + (a.account || ""), trVenueLabel: (v) => trAcctVenue(v), trPadLatin: (x) => x, trTidyZh: (x) => x, trLiveEntry, trMs, trReleaseRows, trUbRowsEl: (rows) => ({ rows }),
     trMulti, trAcctName, trAcctVenue, trHlNoSign, TR_HL_HALT: { hl_main_key: "tr.hl.haltMainKey", hl_key_plain: "tr.hl.haltPlain" }, trTwBroker: (id) => id === "president", trRelTime: () => "08:45", TR_UB_OPENER: { back: 1 }, CAPITAL: "capital", PAPER: "paper", TR_STALE_MS: 600000,
     confirmBox: (o) => { boxes.push(o); }, trUbMark: (o) => o, trUbShow: (S) => { S.ub.box = true; }, trEnvNames: (id) => [id.toUpperCase() + "_KEY"], trackEvent() {}, trackFeature() {}, trPaintSet() {}, trPollSoon() {}, trAlert() {}, trSendError: () => "", delClose() {}, $: () => ({ focus() {} }), window: { blave: {} } };
-  const F = new Function(...Object.keys(env), ["trUbPositions", "trUbKind", "trUbTitle", "trUbSay", "trUbVenue", "trUbApp", "trUnbind", "trStopMark", "trUbTell", "trAcctSaySet", "trWholeOff"].map((n) => cutF(src, n)).join("\n")
+  const F = new Function(...Object.keys(env), ["trNotOwner", "trUbPositions", "trUbKind", "trUbTitle", "trUbSay", "trUbVenue", "trUbApp", "trUnbind", "trStopMark", "trUbTell", "trAcctSaySet", "trWholeOff"].map((n) => cutF(src, n)).join("\n")
     + "\n" + ["trUbKeep", "trUbClose"].map((n) => "async " + cutF(src, n)).join("\n") + "\nreturn { trUnbind, trUbClose, trUbKind };")(...Object.values(env));
   // 開框 → 按〔平倉並解除〕→ 機器回 v → 重開的框按主鈕;回 [第一個框, 重開的框, 主鈕送出的]
   const go = async (r, id, v) => { T.st.report = r; T.ub = null; boxes.length = sent.length = 0; ctx.v = v; F.trUnbind({}, id);

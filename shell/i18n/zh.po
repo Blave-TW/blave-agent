@@ -15897,6 +15897,33 @@ msgstr "「{name}」沒有固定的執行週期，不能等新訊號。先取消
 msgid "macct.signinChanged"
 msgstr "Blave 的登入換過了，改動沒有儲存。"
 
+msgid "own.signin"
+msgstr "Blave 的登入換過了，這次沒有送出。"
+
+msgid "own.signinStop"
+msgstr "Blave 的登入換過了，這次沒有送出。原本的帳號可能還在下單，登回去再按一次。"
+
+msgid "own.host"
+msgstr "雲端主機換過了，這次沒有送出。"
+
+msgid "own.hostStop"
+msgstr "雲端主機換過了，這次沒有送出。你自己那台可能還在下單，到網頁工作頁再按一次。"
+
+msgid "own.hostSave"
+msgstr "雲端主機換過了，改動沒有儲存。"
+
+msgid "own.teamStop"
+msgstr "你已經不能操作原本的團隊主機，這次沒有送出。它可能還在下單，請建立者處理。"
+
+msgid "own.any"
+msgstr "登入或雲端主機換過了，這次沒有送出。"
+
+msgid "own.anyStop"
+msgstr "登入或雲端主機換過了，這次沒有送出。原本那台可能還在下單，先去確認。"
+
+msgid "own.anySave"
+msgstr "登入或雲端主機換過了，改動沒有儲存。"
+
 msgid "macct.unreadSave"
 msgstr "讀不到「{name}」的狀態，這一頁更新後就能存。"
 

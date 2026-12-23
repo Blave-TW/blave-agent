@@ -79,8 +79,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       const got = []; for (const b of [null, { code: "UNREACH", perf: null }, { code: "OK", perf: {} }]) { lpReply = b; got.push(await envApi("local", lh).tradePerformance({ days: 7 })); }
       ok("這台電腦:組合績效讀不到 → { code: UNREACH }(不是 null、不退回本機推算)", got.every((r) => r && r.code === "UNREACH" && !r.metrics) && touched.length === 0); }
     { const fw = []; const fh = { flowWrite: async (...a) => { fw.push(a); return { ok: true }; } };
-      await envApi("local", fh).flowSend("mark", { venue: "president" }); await envApi("cloud", fh).flowSend("unmark", { venue: "president" });
-      ok("手動調整出入金:兩個視角都直送主行程的 flowWrite(local／cloud 由視角定,不經 tradeSend)", JSON.stringify(fw) === '[["local","mark",{"venue":"president"}],["cloud","unmark",{"venue":"president"}]]' && sendCalls.length === CMDS.length + 1); }
+      await envApi("local", fh).flowSend("mark", { venue: "president" }); await envApi("cloud", fh).flowSend("unmark", { venue: "president" }, "1|u5");
+      ok("手動調整出入金:兩個視角都直送主行程的 flowWrite(local／cloud 由視角定,不經 tradeSend)", JSON.stringify(fw) === '[["local","mark",{"venue":"president"}],["cloud","unmark",{"venue":"president"},"1|u5"]]' && sendCalls.length === CMDS.length + 1); }
     { const n = ovCalls.length; await C.tradeEquity({ days: "all", currency: "USDT" });
       ok("雲端:「全部」的權益曲線送 90(曲線端點不認 all)", JSON.stringify(ovCalls[n]) === '{"days":90,"currency":"USDT"}'); } }
   { const lq = await envApi("local", { tradeEquity: async () => null }).tradeEquity({ days: 30 });

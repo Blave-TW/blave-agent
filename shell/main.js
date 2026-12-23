@@ -4747,6 +4747,13 @@ app.whenReady().then(() => {
   // 懶啟動:第一次有人要雲端狀態才開始輪詢。refresh 有最小間隔,renderer 寫壞的迴圈打不爆帳號的速率桶
   ipcMain.handle("cloud-status", (e) => { if (!fromOurPage(e)) return null; cloudHost().start(); return cloudHost().status(); });
   ipcMain.handle("cloud-refresh", (e) => { if (!fromOurPage(e)) return null; cloudHost().start(); return cloudHost().refresh().then(() => cloudHost().status()); });
+  /* 送到雲端主機的每一條都比「畫面(框是開的那一刻)那一份是誰的哪一台」,在輪到它、POST 之前才比;對不上、沒帶都不送(cloud.js isOwner)。
+     鑰匙圈換了人、信封還沒換時叫輪詢現在就換掉,畫面接著重讀 */
+  const lostOwner = (r) => { cloudHost().refresh(true).catch(() => {}); return r; };
+  const ownedSend = (owner) => async (cmd, args, secrets, o) => {
+    const r = await cloudCmd().send(cmd, args, secrets, Object.assign({}, o, { guard: () => cloudHost().isOwner(owner) }));
+    return r && r.error === "OWNER_CHANGED" ? lostOwner(r) : r;
+  };
   // 雲端的事件清單:點擊驅動的另一支(另一個速率桶),不啟動輪詢、不留在主行程、不落地。
   // 回 { code: "OK" | "UNREACH", events }——讀不到與「真的沒有事件」是兩件事,畫面要講得出是哪一種
   handle("cloud-events", (_e, q) => cloudHost().events(q && q.days), { code: "UNREACH", events: [] });
@@ -4755,7 +4762,7 @@ app.whenReady().then(() => {
   handle("cloud-overview", (_e, q) => cloudHost().overview(q && q.days, q && q.currency), { code: "UNREACH", curve: null });
   handle("cloud-performance", (_e, q) => cloudHost().performance(q && q.days, q && q.currency), { code: "UNREACH", perf: null });
   handle("local-performance", (_e, q) => cloudHost().localPerformance(q && typeof q === "object" ? q : {}), { code: "UNREACH", perf: null });
-  handle("flow-write", (_e, side, op, q) => cloudHost().flowWrite(side, op, q), { ok: false, code: "FAIL" });
+  handle("flow-write", (_e, side, op, q, owner) => (side === "cloud" && !cloudHost().isOwner(owner) ? lostOwner({ ok: false, code: "OWNER_CHANGED" }) : cloudHost().flowWrite(side, op, q)), { ok: false, code: "FAIL" });
   // 雲端單支策略的報告(側欄點一支打一次;同事件清單:不留在主行程、不落地)。回 { code: "OK" | "UNREACH", strategy }——OK + null = 雲端現在沒有這一份
   handle("cloud-strategy", (_e, q) => cloudHost().strategy(q && q.name), { code: "UNREACH", strategy: null });
   // 同一支的輕量版:只回 { name, perf }(portfolio.js 等更新績效的輪詢用)
@@ -4793,7 +4800,6 @@ app.whenReady().then(() => {
   // 沒有 update:它開雲端 agent 回合(Wei 09-22),已收掉;更新雲端主機走 workspace_update 直接指令,不開任何回合。
   // 沒有 restart_reconciler:主機重開後對帳器停著的情況,機器端的 resume / resume_wait 自己會把它起來(command_listener._start_after_restart_stop)
   const CLOUD_SHIPPED = ["halt", "close_all", "resume", "resume_wait", "amounts", "execution", "delete_strategy", "credentials_remove", "close_then_unbind", "retest_accounts", "book_account_confirm", "version_restore", "stats_refresh", "manage_optimize", "manage_backtest", "manage_cancel", "rename_strategy", "workspace_update"];
-  // owner = 畫面(確認框是開框那一刻)那一份是誰的哪一台;對不上、沒帶都不送(cloud.js isOwner)
   handle("cloud-send", async (_e, cmd, args, requestId, configVersion, owner) => {
     if (typeof cmd !== "string" || cmd === "credentials" || !(require("./daemon").UI_COMMANDS.has(cmd) || CLOUD_ONLY.indexOf(cmd) >= 0) || CLOUD_SHIPPED.indexOf(cmd) < 0) return cloudDenied;
     const rid = typeof requestId === "string" && require("./cloudcmd").REQUEST_ID_RE.test(requestId) ? requestId : null;
@@ -4803,8 +4809,7 @@ app.whenReady().then(() => {
     // 團隊主機的存檔版本(spec §6.1 M7):畫面給它看到的那一份回報的 team_config_version,只隨 amounts／execution 帶(形狀驗過之後才加,daemon.argsOk 不認這個鍵)。
     // 參數名是 team_config_version(機器端與 L2 同名):api 的 config_version 是 workspace VERSION,不能混用
     const cv = TEAM_ON && require("./cloudcmd").TEAM_VERSIONED.indexOf(cmd) >= 0 && typeof configVersion === "string" && require("./cloud").TEAM_CV_RE.test(configVersion) ? { team_config_version: configVersion } : {};
-    const r = await cloudCmd().send(cmd, Object.assign({}, argsSafe, cv), null, { requestId: rid, ackWindowMs: require("./daemon").CMD_TIMEOUT_MS[cmd], guard: () => cloudHost().isOwner(owner) });
-    if (r && r.error === "OWNER_CHANGED") cloudHost().refresh(true).catch(() => {});   // 鑰匙圈換了人、信封還沒換:叫它現在就換掉,畫面接著重讀
+    const r = await ownedSend(owner)(cmd, Object.assign({}, argsSafe, cv), null, { requestId: rid, ackWindowMs: require("./daemon").CMD_TIMEOUT_MS[cmd] });
     // 團隊主機的拒收(部署鎖、版本、要先更新):認出來的碼另外帶 team,畫面照碼出字(cloudcmd.teamRefusal)
     if (TEAM_ON && r && !r.ok) { const tf = require("./cloudcmd").teamRefusal(r); if (tf) r.team = tf; }
     // 機器收下了:立刻要一份新狀態(refresh 自己有節流)。不等它——回應不該被多一趟網路拖住
@@ -4824,29 +4829,29 @@ app.whenReady().then(() => {
   const xfUsesUserData = (n) => { if (!USER_DATA_ON) return false; try { return !!userData && userData.usesLocalData(n); } catch (_) { return false; } };
   const xfUserDataRefusal = { ok: false, error: "USES_USERDATA", kind: "local" };
   handle("transfer-up-check", (_e, name) => (cloudHandoffOn() && xfName(name) && xfUsesUserData(name) ? xfUserDataRefusal : { ok: true }), xfDenied);   // 開確認框之前先問
-  handle("transfer-up", async (_e, name, to, requestId) => {
+  handle("transfer-up", async (_e, name, to, requestId, owner) => {
     if (!cloudHandoffOn() || !xfName(name) || (to != null && !xfName(to))) return xfDenied;
     if (xfUsesUserData(name)) return xfUserDataRefusal;   // 框開著的期間才加上的也擋(畫面那一道只是先講)
     const rid = typeof requestId === "string" && require("./cloudcmd").REQUEST_ID_RE.test(requestId) ? requestId : undefined;
     const r = await require("./transfer").up({
       ws: WS, readEnv: () => fs.readFileSync(path.join(WS, ".env"), "utf8"),
       sources: (n) => stratDataSources(path.join(WS, "strategies", n)), ds: require("./datasrc"),
-      send: (cmd, args, secrets, opts) => cloudCmd().send(cmd, args, secrets, opts),
+      send: ownedSend(owner),
     }, name, to, rid);
     if (r && r.ok) { tm().track("cloud_started"); cloudHost().start(); cloudHost().refresh(true).catch(() => {}); }
     return r;
   }, xfDenied);
-  handle("transfer-down", async (_e, name, to) => {
+  handle("transfer-down", async (_e, name, to, owner) => {
     if (!cloudHandoffOn() || !xfName(name) || (to != null && !xfName(to))) return xfDenied;
     return require("./transfer").down({
-      ws: WS, send: (cmd, args, secrets, opts) => cloudCmd().send(cmd, args, secrets, opts),
+      ws: WS, send: ownedSend(owner),
       fetchExport: (id) => cloudCmd().fetchExport(id),
       daemonSend: (args) => tradeHost().send("strategy_import", args, { trusted: true, timeoutMs: 60000 }),   // 只能寫一支新策略:不設金額、不排程
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     }, name, to);
   }, xfDenied);
   const cxDenied = { ok: false, code: "NOT_ALLOWED", detail: {} };
-  handle("cloud-connect", async (_e, a) => {
+  handle("cloud-connect", async (_e, a, owner) => {
     const CC = require("./cloudcmd");
     const args = cloudConnectArgs(a);
     if (!args) return { ok: false, code: "BAD_ARGS", detail: {} };
@@ -4854,7 +4859,7 @@ app.whenReady().then(() => {
     if (built.error) return { ok: false, code: built.error, detail: {} };
     // 改金鑰驗證碼(api key_change_gate):帶碼重送也走這裡,不沿用上一趟的 request_id(send 自己鑄新的)
     const code = a && typeof a.keyChangeCode === "string" && CC.KEY_CHANGE_CODE_RE.test(a.keyChangeCode) ? a.keyChangeCode : null;
-    const r = await cloudCmd().send("credentials", args, built.secrets, { keyChangeCode: code, lang: a && a.lang });
+    const r = await ownedSend(owner)("credentials", args, built.secrets, { keyChangeCode: code, lang: a && a.lang });
     const out = CC.interpretConnect(r, built.secrets);
     if (out.ok && args.account) out.account = r && r.result && typeof r.result === "object" && typeof r.result.account === "string" && require("./daemon").ACCT_ID_RE.test(r.result.account) ? r.result.account : null;
     if (out.ok) { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); }
@@ -4893,21 +4898,21 @@ app.whenReady().then(() => {
     /* 雲端主機的永豐開通(cloud_sinopac.js):欄位與憑證檔只在這個行程封裝(主機一次性公鑰),回給畫面的只有代號。
        送完不管結果都要一份新狀態:長步驟的結果在主機回報的 sinopac_connect 裡 */
     const spCloud = () => _spCloud || (_spCloud = require("./cloud_sinopac").createSinopacCloud({
-      send: (cmd, args, secrets, o) => cloudCmd().send(cmd, args, secrets, o),
+      send: (cmd, args, secrets, o, owner) => ownedSend(owner)(cmd, args, secrets, o),
       pick: async () => { const w = BrowserWindow.getAllWindows()[0]; let dl; try { dl = app.getPath("downloads"); } catch (_) { dl = undefined; }
         const r = await dialog.showOpenDialog(w, { defaultPath: dl, properties: ["openFile"], filters: [{ name: "PFX", extensions: ["pfx"] }] }); return r.canceled ? null : r.filePaths[0]; },
       stat: (p) => fs.statSync(p), readFile: (p) => fs.readFileSync(p),
       after: () => { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); },
     }));
     handle("sinopac-cloud-pick", () => spCloud().pick(), spDenied);
-    handle("sinopac-cloud-upload", (_e, a) => {
+    handle("sinopac-cloud-upload", (_e, a, owner) => {
       const CC = require("./cloudcmd");
       const s = (k) => (a && typeof a[k] === "string" ? a[k] : "");
       // 改金鑰驗證碼:同 cloud-connect,形狀不對的碼不帶(cloudcmd 再驗一次、每趟鑄新的 request_id)
       const code = CC.KEY_CHANGE_CODE_RE.test(s("keyChangeCode")) ? s("keyChangeCode") : null;
-      return spCloud().upload({ apiKey: s("apiKey"), secret: s("secret"), personId: s("personId"), caPassword: s("caPassword"), keyChangeCode: code, lang: s("lang") });
+      return spCloud().upload({ apiKey: s("apiKey"), secret: s("secret"), personId: s("personId"), caPassword: s("caPassword"), keyChangeCode: code, lang: s("lang") }, owner);
     }, spDenied);
-    handle("sinopac-cloud-step", (_e, name) => spCloud().step(String(name || "")), spDenied);
+    handle("sinopac-cloud-step", (_e, name, owner) => spCloud().step(String(name || ""), owner), spDenied);
   }
   // 永豐解除連接在旗標外(安全方向):機器上的五行、憑證、停止檔先拿掉(runtime sinopac_service.drop,同時停 worker),成功了才丟這裡存的那組
   handle("sinopac-unbind", async (_e, o) => {
@@ -4931,10 +4936,10 @@ app.whenReady().then(() => {
     if (!hlOpen()) return { code: "MODE_UNSUPPORTED", detail: {} };
     const o = a && typeof a === "object" ? a : {}, cloud = o.env === "cloud";
     if (cloud && !cloudHandoffOn()) return hlDenied;
-    const r = await hyperliquid().connect({ env: cloud ? "cloud" : "local", account: o.account, lang: siteLang(),
+    const r = await hyperliquid().connect({ env: cloud ? "cloud" : "local", account: o.account, lang: siteLang(), guard: () => cloudHost().isOwner(o.owner),
       code: typeof o.keyChangeCode === "string" && require("./cloudcmd").KEY_CHANGE_CODE_RE.test(o.keyChangeCode) ? o.keyChangeCode : null });
     if (cloud && r.code === "OK") { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); }
-    return r;
+    return r.code === "OWNER_CHANGED" ? lostOwner(r) : r;
   }, hlDenied);
   handle("hl-state", () => hyperliquid().state(), { phase: "idle", code: null, account: null });
   handle("hl-reopen", (_e, env) => hyperliquid().reopen(env === "cloud" ? "cloud" : "local"), false);
@@ -4969,17 +4974,17 @@ app.whenReady().then(() => {
   /* 雲端主機的群益開通(cloud_capital.js;畫面 renderer/capital.js)。pfx 與匯出密碼只在這個行程裡封裝,renderer 只拿得到檔名與代號;
      指令只收固定那幾步。送完不管結果都要一份新狀態:長步驟的結果在主機回報的 capital_connect 裡,不在回條裡 */
   const capital = () => _capital || (_capital = require("./cloud_capital").createCapital({
-    send: (cmd, args, secrets, o) => cloudCmd().send(cmd, cmd === "credentials_remove" ? { ...args, ...clearBookArg(cloudHost()) } : args, secrets, o),
+    send: (cmd, args, secrets, o, owner) => ownedSend(owner)(cmd, cmd === "credentials_remove" ? { ...args, ...clearBookArg(cloudHost()) } : args, secrets, o),
     pick: async () => { const w = BrowserWindow.getAllWindows()[0]; const r = await dialog.showOpenDialog(w, { properties: ["openFile"], filters: [{ name: "PFX", extensions: ["pfx", "p12"] }] }); return r.canceled ? null : r.filePaths[0]; },
     stat: (p) => fs.statSync(p), readFile: (p) => fs.readFileSync(p), basename: (p) => path.basename(p),
     after: () => { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); },
   }));
   const capDenied = { code: "NOT_ALLOWED" };
   handle("capital-pick", () => capital().pickPfx(), capDenied);
-  handle("capital-creds", (_e, a) => capital().saveCreds({ id: a && a.id, pw: a && a.pw, keyChangeCode: a && typeof a.keyChangeCode === "string" ? a.keyChangeCode : null, lang: a && a.lang }), capDenied);
-  handle("capital-step", (_e, name) => capital().step(String(name || "")), capDenied);
-  handle("capital-upload", (_e, pw) => capital().upload(pw), capDenied);
-  handle("capital-unbind", () => capital().unbind(), capDenied);
+  handle("capital-creds", (_e, a, owner) => capital().saveCreds({ id: a && a.id, pw: a && a.pw, keyChangeCode: a && typeof a.keyChangeCode === "string" ? a.keyChangeCode : null, lang: a && a.lang }, owner), capDenied);
+  handle("capital-step", (_e, name, owner) => capital().step(String(name || ""), owner), capDenied);
+  handle("capital-upload", (_e, pw, owner) => capital().upload(pw, owner), capDenied);
+  handle("capital-unbind", (_e, owner) => capital().unbind(owner), capDenied);
   handle("capital-forget", () => { if (_capital) _capital.forget(); return true; }, false);
   // 統一本機開通(president_local.js):回給畫面的只有代號、張數、到期日、帳號(不是秘密);密碼送進來一次、拿不回去
   const presDenied = { code: "NOT_ALLOWED" };

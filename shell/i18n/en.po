@@ -15760,6 +15760,33 @@ msgstr "“{name}” has no fixed run interval, so it can’t wait for a new sig
 msgid "macct.signinChanged"
 msgstr "The Blave sign-in changed, so nothing was saved."
 
+msgid "own.signin"
+msgstr "The Blave sign-in changed, so nothing was sent."
+
+msgid "own.signinStop"
+msgstr "The Blave sign-in changed, so nothing was sent. The previous account may still be trading. Sign back in to it and press again."
+
+msgid "own.host"
+msgstr "The cloud machine changed, so nothing was sent."
+
+msgid "own.hostStop"
+msgstr "The cloud machine changed, so nothing was sent. Your own machine may still be trading. Press again in the web workspace."
+
+msgid "own.hostSave"
+msgstr "The cloud machine changed, so nothing was saved."
+
+msgid "own.teamStop"
+msgstr "You can no longer operate the previous team machine, so this wasn’t sent. It may still be trading. Ask the team creator to stop it."
+
+msgid "own.any"
+msgstr "The sign-in or cloud machine changed, so nothing was sent."
+
+msgid "own.anyStop"
+msgstr "The sign-in or cloud machine changed, so nothing was sent. The previous machine may still be trading, so check it first."
+
+msgid "own.anySave"
+msgstr "The sign-in or cloud machine changed, so nothing was saved."
+
 msgid "macct.unreadSave"
 msgstr "“{name}” couldn’t be read. You can save once this page updates."
 

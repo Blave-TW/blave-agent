@@ -227,7 +227,7 @@ async function spPick() {
 async function spcGo() {
   if (SP.busy || spDown() || !spFormReady(SP, SP.info)) return;
   // 等回應的時候關框(spForget 換掉 SP)再開:結果屬於上一個框,不寫進新開的(同網頁 sinoGen)
-  const me = SP, kc0 = SP.kc;
+  const me = SP, kc0 = SP.kc, own = CXF.own;
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):Enter 也不能用空欄位重送
   SP.busy = true; SP.msg = null; spPaint();
   const a = SP.fix === "cert" ? { apiKey: null, secret: null, personId: null } : { apiKey: SP.apiKey.trim(), secret: SP.secret.trim(), personId: SP.fix === "key" ? null : SP.id.trim().toUpperCase() };
@@ -236,15 +236,15 @@ async function spcGo() {
   let r = null, expired = false;
   // 雲端每一包都要整組(主機那一端不沿用):改金鑰時身分證、憑證密碼要重填,檔案在同一個框裡留著。
   // 改金鑰驗證碼(同 capital.js capSaveCreds):每趟都是新的 request_id;碼過期 = 不帶碼整包再送一次,讓 api 寄新的一組
-  const up = (code) => window.blave.sinopacCloudUpload({ apiKey: SP.apiKey, secret: SP.secret, personId: SP.id, caPassword: SP.capw ? SP.caPw : "", keyChangeCode: code || undefined, lang: LANG });
+  const up = (code) => window.blave.sinopacCloudUpload({ apiKey: SP.apiKey, secret: SP.secret, personId: SP.id, caPassword: SP.capw ? SP.caPw : "", keyChangeCode: code || undefined, lang: LANG }, own);
   try {
     if (spCloud()) {
       r = await up(kc0 && kc0.code);
-      if (SP !== me) return;
+      if (cxLost(r, own) || SP !== me) return;
       if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await up(null); }
     } else r = await window.blave.sinopacBind(a);
   } catch (_) { }
-  if (SP !== me) return;
+  if (cxLost(r, own) || SP !== me) return;
   const sent = !!r && (r.code === "OK" || r.code === "SENT");
   if ($("cx-scrim").hidden) { SP.busy = false; return; }   // 等的時候關了框:結果不上畫面(雲端收下的那一包,下一份回報照樣帶出來)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(那一包已經進佇列)
@@ -278,10 +278,10 @@ async function spcGo() {
 }
 async function spStep(name) {
   if (SP.busy || spDown()) return;
-  const sc = spSC(), me = SP;
+  const sc = spSC(), me = SP, own = CXF.own;
   SP.busy = true; SP.msg = null; SP.pendStep = name; waitBegin("sp", spPaint); spPaint();
-  let r = null; try { r = await (spCloud() ? window.blave.sinopacCloudStep(name) : window.blave.sinopacStep(name)); } catch (_) { }
-  if (SP !== me) return;
+  let r = null; try { r = await (spCloud() ? window.blave.sinopacCloudStep(name, own) : window.blave.sinopacStep(name)); } catch (_) { }
+  if (cxLost(r, own) || SP !== me) return;
   await waitEnd("sp"); if (SP !== me) return;   // 出環過就補滿 300ms 才寫結果
   SP.busy = false; SP.pendStep = null;
   const code = r && r.code;
