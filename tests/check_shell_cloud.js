@@ -292,9 +292,11 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     today: { start_ts: 100, start_equity: 1000, net_flows: 0, pnl: 12.5 },
     currency: "USDT", anomalies: [{ ts: 7300, note: "flow_detected" }, { ts: "x", note: "flow_detected" }, null], baseline_ts: 100, unrealized_usdt: null, ...o } });
   { const r = interpretOverview({ status: 200, body: ovBody() }, "USDT");
-    t("曲線:形狀對成這台電腦那一份(equity_usdt → equity、壞點濾掉、today 只留 pnl / start_equity、unrealized null、baseline_ts)",
+    t("曲線:形狀對成這台電腦那一份(equity_usdt → equity、壞點濾掉、today 只留 pnl / start_equity、baseline_ts)",
       r.code === "OK" && r.curve.curve.length === 4 && r.curve.curve[0].equity === 1000 && r.curve.curve[0].ts === 100 && r.curve.currency === "USDT" && r.curve.baseline_ts === 100
-      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && interpretOverview({ status: 200, body: ovBody({ unrealized_usdt: -3.5 }) }, "USDT").curve.unrealized === null && !("anomalies" in r.curve));
+      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && !("anomalies" in r.curve));
+    { const un = (v) => interpretOverview({ status: 200, body: ovBody({ unrealized_usdt: v }) }, "USDT").curve;   // undefined = 沒有這個欄位
+      t("曲線:未實現 數字(含 0)照傳、null 照傳(畫「—」)、沒有這一欄或不是數字就不帶(不畫)", un(-3.5).unrealized === -3.5 && un(0).unrealized === 0 && "unrealized" in un(null) && un(null).unrealized === null && [undefined, "3", {}, true].every((v) => !("unrealized" in un(v)))); }
     // spec empty-no-sentences §3:now／total 照收;舊 api 沒帶、或形狀不對就不帶 total(不可以變成 0,整塊績效會消失)
     { const ov = (o) => interpretOverview({ status: 200, body: ovBody(o) }, "USDT").curve, n = ov({ total: 1, now: { ts: 11000, equity_usdt: 2040 } });
       t("曲線:now／total 照收(equity_usdt → equity);舊 api 或形狀不對 → 沒有 total 這一欄、now null", n.total === 1 && JSON.stringify(n.now) === '{"ts":11000,"equity":2040,"basis":"equity"}' && ov({ total: 0, now: null }).total === 0

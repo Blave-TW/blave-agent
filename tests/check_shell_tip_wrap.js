@@ -19,6 +19,7 @@ if (!process.versions.electron) {
   const narrow = (trade.match(/@container \(max-width: 520px\) \{[\s\S]*?\n\}/) || [""])[0];
   ok("① 3 欄:第 3 欄往左長;2 欄:第 3 欄改回往右、第 2 欄往左長(2n 排在 3n 之後)", /\.perf-stats \.stat:nth-child\(3n\) \.tip \{ left: auto; right: 0; \}/.test(trade)
     && /\.perf-stats \.stat:nth-child\(3n\) \.tip \{ left: 0; right: auto; \}\n\s*\.perf-stats \.stat:nth-child\(2n\) \.tip \{ left: auto; right: 0; \}/.test(narrow));
+  ok("① 總覽第三格(未實現)靠右:泡泡往左長", /\.ov-stats \.stat\.half:last-child \.tip \{ left: auto; right: 0; \}/.test(trade));
   const bin = GATE.bin(SHELL, "②");
   if (!bin) { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); }
   // 暫存的 userData 由這一層開、這一層收:Electron 關閉時還會往 userData 寫檔,子行程自己刪過也會再長回來
@@ -67,13 +68,14 @@ app.whenReady().then(async () => {
   for (const W of [1024, 1280]) {
     w.setContentSize(W, 820); await wait(400);
     for (const lang of ["zh", "en"]) {
-      for (const st of ["ok", "accumulating"]) {
+      for (const st of ["ok", "accumulating"]) for (const un of [undefined, null, -123456.78]) {   // 未實現:沒有這一欄兩格、null(「—」)與有數字三格
         const res = await js(`(() => { setLang("${lang}"); $("main-empty").hidden = true; $("rp").hidden = true; $("tr").hidden = false;
-          const box = $("tr-over"); box.hidden = false; box.textContent = ""; TR.env = "cloud"; TR.ov.gate = "on"; TR.ov.more = true; TR.ov.perf = ${JSON.stringify(PERF(st))}; TR.ov.perfErr = false; TR.ov.curve = { curve: [] };
+          const box = $("tr-over"); box.hidden = false; box.textContent = ""; TR.env = "cloud"; TR.ov.gate = "on"; TR.ov.more = true; TR.ov.perf = ${JSON.stringify(PERF(st))}; TR.ov.perfErr = false; TR.ov.curve = { curve: [], currency: "USDT", unrealized: ${un === undefined ? "undefined" : JSON.stringify(un)} };
           box.append(trOvStats(), trOvPerf(), trSec(trTipLabel("label", t("tr.strategies"), t("tr.zeroMeansOff"))), trSec(trTipLabel("label", t("tr.exchPositions"), t("tr.threshold"))));
-          return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done({ cols: getComputedStyle(box.querySelector(".perf-stats")).gridTemplateColumns.split(" ").length, more: box.querySelectorAll(".ov-mi").length, m: ${MEASURE}("#tr-over .tip") })))); })()`);   // 等兩格:更多指標的泡泡方向排好之後才量
+          return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done({ cols: getComputedStyle(box.querySelector(".perf-stats")).gridTemplateColumns.split(" ").length, more: box.querySelectorAll(".ov-mi").length, top: box.querySelectorAll(".ov-stats:not(.perf-stats) > .stat").length, m: ${MEASURE}("#tr-over .tip") })))); })()`);   // 等兩格:更多指標的泡泡方向排好之後才量
         ok(`② ${W} ${lang} 總覽(${st}):六格加更多指標七格都畫出來、泡泡 ≥ 15 顆(兩個區段標籤另算)`, res.more === 7 && res.m.length >= 15, JSON.stringify({ more: res.more, n: res.m.length }));
-        judge(`${W} ${lang} 總覽(組合績效 ${res.cols} 欄、更多指標展開、${st})`, res.m);
+        ok(`② ${W} ${lang} 總覽(${st}):未實現 ${un}:${un === undefined ? "兩格" : "三格"}`, res.top === (un === undefined ? 2 : 3), res.top);
+        judge(`${W} ${lang} 總覽(未實現 ${un}、組合績效 ${res.cols} 欄、更多指標展開、${st})`, res.m);
       }
       judge(`${W} ${lang} 策略頁回測指標`, await js(`(() => { $("tr").hidden = true; $("rp").hidden = false; const b = $("rp-bt"); b.hidden = false; b.textContent = "";
         window.BlaveReport.renderBacktest(b, ${JSON.stringify(BT)}); return ${MEASURE}("#rp-bt .tip"); })()`));

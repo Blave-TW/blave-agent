@@ -481,7 +481,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     return out;
   }
   /* 給畫面的形狀(renderer/trade.js 的 trLoadCurve):curve 只含最後一次 reset 之後、現在這個帳戶的點。
-     today = 今天(本地時間)第一個可用基準到現在的損益;unrealized 本機帳戶讀取器沒有這一欄 → null,畫面顯示「—」。
+     today = 今天(本地時間)第一個可用基準到現在的損益;本機帳戶讀取器沒有未實現,不帶 unrealized,畫面不畫那一格。
      total = 起算點之後的總筆數(裁區間之前);now = 現在的權益,畫面在區間只有一筆時拿來當線的終點,不寫進紀錄檔。
      now 要跟紀錄同一種算法,對不上或讀不到就是 null:硬接會畫出假的漲跌(spec empty-no-sentences §3) */
   const EQ_NOW_MAX_S = 360;   // 帳戶每分鐘讀一次(runtime local_daemon.ACCOUNT_EVERY_S);超過就是連幾輪都沒讀到,不能叫「現在」
@@ -507,7 +507,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     const live = st.alive && acc && !acc.partial && typeof readAt === "number" && nowS - readAt <= EQ_NOW_MAX_S && (!total || (fresh && eqBasis(pts[total - 1]) === acc.basis));
     const d = days === "all" ? 3660 : Number(days) > 0 ? Math.min(Number(days), 3660) : 90;   // "all" = 總覽「全部」(全歷史)
     pts = pts.filter((r) => r.ts >= Date.now() / 1000 - d * 86400);
-    return { curve: pts.map((r) => ({ ts: r.ts, equity: r.equity, basis: eqBasis(r) })), currency: (acc && acc.currency) || "USDT", baseline_ts: baseline, today, unrealized: null,
+    return { curve: pts.map((r) => ({ ts: r.ts, equity: r.equity, basis: eqBasis(r) })), currency: (acc && acc.currency) || "USDT", baseline_ts: baseline, today,
       total, now: live ? { ts: nowS, equity: acc.equity, basis: acc.basis } : null };
   }
 

@@ -277,6 +277,7 @@ function interpretVersionCompare(res) {
    trade.js 換一個來源就能畫。api 的 `equity_usdt` 是舊欄名,值已折成回應頂層 `currency`;`today.pnl` 跨過資金異動時 api 回 null。
    basis:這台電腦用它標「口徑換過」(曲線在那裡斷開);雲端沒有口徑,一律 "equity"。api 的 `anomalies` 不轉:
    資金異動記號讀組合績效那一份(spec overview-perf-and-flows C-7.1)。
+   unrealized:數字照傳、null 照傳(有帳戶讀不到,畫「—」);沒有這一欄或不是數字就不帶,畫面不畫那一格。
    `currency` = 畫面釘住的計價幣(帳戶回報的幣別):api 折不出那一幣(fx 表沒有)會退回別的幣、如實寫在回應裡,
    那份數字跟畫面上的單位對不起來 → 當讀不到,不畫錯單位的數字。 */
 function interpretOverview(res, currency) {
@@ -293,7 +294,8 @@ function interpretOverview(res, currency) {
   const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity } : null;
   // total(起算點之後的總筆數)、now(現在的權益):舊 api 沒有 total 就不帶這一欄,畫面照舊畫;不可以補 0,會讓整塊績效消失
   const nw = o.now && typeof o.now === "object" && num(o.now.ts) != null && num(o.now.equity_usdt) != null ? { ts: o.now.ts, equity: o.now.equity_usdt, basis: "equity" } : null;
-  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null, now: nw,
+  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, now: nw,
+    ...(o.unrealized_usdt === null || num(o.unrealized_usdt) != null ? { unrealized: o.unrealized_usdt } : {}),
     ...(Number.isInteger(o.total) && o.total >= 0 ? { total: o.total } : {}) } };
 }
 

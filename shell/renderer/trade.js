@@ -9234,7 +9234,7 @@ function trUbShow(S, opener) {
    tradeEquity:這台電腦 = 宿主(daemon.js)在 app 開著時每個整點記一筆(依「這次綁定」切段);雲端 = 平台每小時的快照
    (主行程 cloudOverview → /cloud/overview,同網頁工作頁 GET /openclaw/agent/overview 那一份);
    tradeEvents:這台電腦 = 宿主記的暫停/恢復/連接/解除,雲端 = 平台的事件流(主行程 cloudEvents → /cloud/events)。
-   兩邊都沒有「未實現損益」這個數字,所以 PnL 條只有兩格(設計師裁定 8:MVP 只少不改;數字有了再放回第三格)。
+   「未實現損益」只有雲端有,有帶這一欄才有第三格(trOvUnreal);這台電腦維持兩格。
    tradePerformance:組合績效 + 回撤圖 + 月報酬 + 出入金表 + 平台算好的累積損益曲線(雲端 cloudPerformance → /cloud/performance,同網頁
    GET /openclaw/agent/performance;這台電腦 localPerformance → /local/performance,上傳到平台的那一台、那一所)。累積損益只讀平台那條
    (跳變跳過、接著算),讀不到就說讀不到,不本機推算(spec overview-perf-and-flows-2026-12-16 A-6)。 */
@@ -9251,12 +9251,13 @@ async function trLoadCurve(again) {
   const S = TR, ov = S.ov, days = trOvDays(S), picked = ov.days, cloud = S.env === "cloud", stale = () => S.ov !== ov || ov.days !== picked;
   if (cloud) S.ov.gate = "on";
   // 計價幣釘住帳戶回報的那一個(雲端 api 會折成用戶在網頁選的幣;不釘的話曲線跟上面的總權益單位對不起來)
-  // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種
+  // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種。未實現有這一欄才留成 null(畫「—」),不然那格會消失再出現(同網頁 loadOvPart)
+  const lost = () => ({ curve: [], ...((ov.curve || {}).unrealized !== undefined ? { unrealized: null } : {}) });
   try { const cv = await S.api.tradeEquity({ days, currency: trWith(S, trUnit) }); if (stale()) return;   // 等的期間切了區間或換了帳號:這份是舊的
     const good = !!cv && cv.code === "OK";
-    S.ov.curve = good ? cv : { curve: [] }; S.ov.curveErr = !good;
+    S.ov.curve = good ? cv : lost(); S.ov.curveErr = !good;
     if (good) S.ov.total = Number.isInteger(cv.total) && cv.total >= 0 ? cv.total : null; }
-  catch (_) { if (stale()) return; S.ov.curve = { curve: [] }; S.ov.curveErr = true; }
+  catch (_) { if (stale()) return; S.ov.curve = lost(); S.ov.curveErr = true; }
   if (trOvDays(S) !== days && !again) return trLoadCurve(true);   // 筆數跨過兩筆:該看的區間換了,重抓一次
   /* 組合績效:雲端照打。這台電腦先看能不能打(未登入、平台旗標關、上傳關著都不打,spec C-8.1),能打才帶 venue 與本機權益的
      起算點(since = 本機曲線的 baseline_ts,daemon 在裁區間之前算,切區間不變;標記也送同一個值)去問平台那一份 */
@@ -9465,8 +9466,9 @@ function trEquitySegs(sv, segs) {
     sv.appendChild(sg);
   });
 }
-// 這個資料來源有沒有「未實現」:只有平台算得出來,這台電腦的帳戶讀取器沒有這一欄,不擺一格永遠的「—」
-function trOvHasUnreal() { return TR.env === "cloud"; }
+// 「未實現」那格(同網頁 ovUnrealVal):數字 → 畫;null = 有這個數字但這次加不齊(有帳戶讀不到)→ 畫「—」;沒帶這一欄(這台電腦、舊 api)或不是數字 → undefined,不畫這一格。
+// 數字是整台的,看著一個帳戶時不拿來講
+function trOvUnreal(one) { const v = (TR.ov.curve || {}).unrealized; return !one && (v === null || (typeof v === "number" && isFinite(v))) ? v : undefined; }
 function trOvStats() {
   const grid = trEl("div", "bt-stats ov-stats"), cv = TR.ov.curve || {};
   const e = trOvEquity(), one = trMulti(trReport()) && !!trScopeAcct(trReport());
@@ -9478,9 +9480,9 @@ function trOvStats() {
   const today = !one && cv.today && typeof cv.today === "object" ? cv.today : {};   // 當日損益是整台的:看著一個帳戶時不拿來講
   const dp = typeof today.pnl === "number" && isFinite(today.pnl) ? today.pnl : null;
   const pct = dp != null && typeof today.start_equity === "number" && today.start_equity > 0 ? (dp / today.start_equity) * 100 : null;
-  const unreal = trOvHasUnreal();
-  grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true, half: unreal }, pct == null ? null : trPct(pct)));
-  if (unreal) { const u = !one && typeof cv.unrealized === "number" ? cv.unrealized : null; grid.appendChild(trStatCell(t("tr.ov.unreal"), u, { signed: true, half: true }, null, u == null && !one ? t("tr.ov.unrealTip") : null)); }
+  const unreal = trOvUnreal(one);
+  grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true, half: unreal !== undefined }, pct == null ? null : trPct(pct)));
+  if (unreal !== undefined) grid.appendChild(trStatCell(t("tr.ov.unreal"), unreal, { signed: true, half: true }, null, t("tr.ov.unrealTip")));
   return grid;
 }
 /* 組合績效(照網頁 buildOvPerf;spec overview-perf-and-flows C 部):六格 + 「更多指標」、表面只有指標名 + 數字 + 一行副字,

@@ -464,7 +464,7 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .ov-stats .stat { position: relative; background: var(--bg-body); padding: var(--space-12) var(--space-16); min-width: 0; }
 .ov-stats .stat:first-child { border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
 .ov-stats .stat:last-child { border-radius: 0 var(--radius-lg) var(--radius-lg) 0; }
-.ov-stats .stat.hero, .ov-stats .stat.wide { grid-column: span 2; }   /* 本機沒有「未實現」這個數字:兩格各佔一半;雲端三格,後兩格(.half)各四分之一 */
+.ov-stats .stat.hero, .ov-stats .stat.wide { grid-column: span 2; }   /* 沒有「未實現」這一欄:兩格各佔一半;有就三格,後兩格(.half)各四分之一 */
 /* 雲端第一刀只有權益一格:佔滿,不留半邊空灰塊(選擇器多一階:要贏過窄欄那組 first/last-child 的圓角) */
 .bt-stats.ov-stats > .stat:only-child { grid-column: 1 / -1; border-radius: var(--radius-lg); }
 .ov-stats .sl { font-weight: 600; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -474,6 +474,7 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
    3 欄的第 3 欄往左長,免得撞到條的右緣 */
 .ov-stats .sl-tip .tip { width: max-content; max-width: 260px; }
 .perf-stats .stat:nth-child(3n) .tip { left: auto; right: 0; }
+.ov-stats .stat.half:last-child .tip { left: auto; right: 0; }   /* 未實現那格靠右:往左長,不被面板右緣裁掉 */
 .ov-stats .sv { margin-top: var(--space-6); font: 600 16px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.1; white-space: nowrap; }
 .ov-stats .stat.hero .sv { font-size: 32px; }
 .ov-stats .sv.pos { color: var(--color-greenText); }
