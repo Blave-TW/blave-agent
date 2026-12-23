@@ -1032,7 +1032,8 @@ def place_spot_market_order(env, symbol, side, base_qty=None, quote_qty=None,
         raise
     ord_id = (rows[0] if rows else {}).get("ordId")
     if not ord_id:
-        raise OKXError("N/A", f"spot order response missing ordId: {rows}", "trade/order")
+        raise OrderNotConfirmed(f"spot order {client_order_id} accepted without an ordId ({rows}) — it may "
+                                f"have filled; do not resubmit", client_order_id=client_order_id)
     return _confirm(env, symbol, ord_id, get_spot_order, timeout=confirm_timeout)
 
 

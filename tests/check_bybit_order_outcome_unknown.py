@@ -14,7 +14,7 @@ still retried; a plain rejection is still BybitError; a poll that fails througho
 OrderNotConfirmed with the order id; resolve_unknown_order through
 venue_wiring.query_parked_order reads a fill / a no-fill by orderLinkId or orderId (realtime,
 then history, then the executions around the park) and keeps an order Bybit cannot find
-unknown; limit and spot POSTs keep the resend-with-orderLinkId transport; every request carries
+unknown; limit POSTs keep the resend-with-orderLinkId transport; every request carries
 referer Ue001036.
 
 Run: cd blave-agent && .venv/bin/python tests/check_bybit_order_outcome_unknown.py
@@ -407,7 +407,7 @@ check(bb.resolve_unknown_order(ENV, "BTCUSDT", client_order_id="rc1") is None,
 check(bb.resolve_unknown_order(ENV, "BTCUSDT") is None, "resolve: no id at all → None")
 check(not CALLS["POST"], "resolve sends no POST")
 
-# ── outside this batch: limit and spot keep the resend-with-orderLinkId transport ─
+# ── outside this batch: limit orders keep the resend-with-orderLinkId transport ───
 wire([requests.exceptions.ConnectionError("reset"), bybit(code=110072, msg="OrderLinkedID is duplicate")],
      [rows(order_row("New", oid="91", link="rc3"))])
 got = bb.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 67000, client_order_id="rc3")

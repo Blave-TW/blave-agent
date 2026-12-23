@@ -1101,16 +1101,48 @@ def _account_held(exchange):
     return bool(venue) and guard.account_held(str(venue).lower())
 
 
+def _with_price(symbol, placed):
+    """A market order that came back filled without its price: asked again for a few seconds. Still
+    none → OrderOutcomeUnknown under its order id — booked from the venue's answer once it has one,
+    never read as not filled."""
+    from lib import venue_wiring
+    from lib.portfolio import split_key
+    from lib.unconfirmed import OrderOutcomeUnknown
+    sym, market = split_key(symbol)
+    venue, oid = placed.get("exchange"), str(placed.get("order_id") or "") or None
+    entry = {"key": symbol, "venue": venue, "venue_symbol": sym, "order_id": oid, "limit": True}
+    give_up = time.monotonic() + _FILL_READ_MAX_S
+    for gap in _FILL_READ_GAPS_S if oid else ():
+        if time.monotonic() + gap > give_up:
+            break
+        time.sleep(gap)
+        qty, price = venue_wiring.query_parked_order(entry) or (0, 0)
+        if qty > 0 and price > 0:
+            # a spot buy's answer is net of its fee: placed carries both quantities already
+            return {**placed, "avg_price": price, **({} if market == "spot" else {"executed_qty": qty})}
+    e = OrderOutcomeUnknown(
+        f"{venue} {sym} order {oid or '(no id)'} filled {placed['executed_qty']}, its price could not be "
+        f"read — check the position, do not resubmit", venue=venue, venue_symbol=sym, order_id=oid)
+    e.netted_room = float(placed.get("netted_qty") or 0)
+    e.netted_exit = bool(placed.get("netted_exit"))
+    e.unpriced = True
+    raise e
+
+
 def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributors, stop,
                    why=None, **kw):
     """auto_place_order for the async styles. An order whose outcome is unknown
-    (lib/unconfirmed.OrderOutcomeUnknown) is parked — or HALTs when it cannot be — and the
-    whole execution stops: treating it as a failed slice would book it as unfilled and the
-    completion re-diff would send it again (audit v034 P1-2)."""
+    (lib/unconfirmed.OrderOutcomeUnknown; filled, but its price not readable: _with_price) is
+    parked — or HALTs when it cannot be — and the whole execution stops: treating it as a failed
+    slice would book it as unfilled and the completion re-diff would send it again (audit v034 P1-2)."""
     from lib.venue_wiring import auto_place_order
     try:
-        return auto_place_order(symbol, signed, asset_spec, reduce_only, exchange,
-                                contributors=contributors, **kw)
+        placed = auto_place_order(symbol, signed, asset_spec, reduce_only, exchange,
+                                  contributors=contributors, **kw)
+        if (isinstance(placed, dict) and float(placed.get("executed_qty") or 0) > 0
+                and not float(placed.get("avg_price") or 0)):
+            placed = _with_price(symbol, placed)
+        return placed
     except Exception as e:
         try:
             from lib.unconfirmed import OrderOutcomeUnknown
@@ -1119,7 +1151,9 @@ def _place_or_park(symbol, signed, asset_spec, reduce_only, exchange, contributo
         if not isinstance(e, OrderOutcomeUnknown):
             raise
         from lib.portfolio import park_or_halt
-        got = park_or_halt(symbol, exchange, e, signed, reduce_only, asset_spec, contributors)
+        # limit=True: looked up by its order id where it was sent (a spot order on the spot side)
+        got = park_or_halt(symbol, exchange, e, signed, reduce_only, asset_spec, contributors,
+                           **({"limit": True} if getattr(e, "unpriced", False) else {}))
         if why is not None:
             why["stop"] = "unknown"
         stop.set()
@@ -1177,8 +1211,8 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
             stop.set()
             raise RuntimeError("slice below exchange minimum — stopping execution")
         price = float(placed.get("avg_price") or 0)
-        if not price:
-            raise RuntimeError(f"venue returned no fill price: {placed}")
+        if not price:   # _place_or_park: only an order that filled nothing comes back without one
+            raise RuntimeError(f"venue filled nothing: {placed}")
         venue_seen["id"] = placed.get("exchange") or venue_seen["id"]
         base = float(placed.get("executed_qty") or 0)
         # the book gets the coins that moved (a spot buy's fee comes out of the coin)
@@ -1283,6 +1317,22 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         apply_ledger_writeoff(symbol, writeoff, execution=style)
 
 
+_TWAP_STOPS = {"halt": "state/HALT set", "restart": "machine restarted",
+               "account_hold": "exchange account unconfirmed", "unknown": "order outcome unknown"}
+
+
+def _queue_result(symbol, exchange, error, signed_diff, reduce_only, contributors=None):
+    """How the execution ended, for the next round's rejection count (3 in a row = one notice)."""
+    try:
+        from lib.portfolio import queue_async_result
+    except ImportError:  # files reach a machine one at a time
+        if error is not None:
+            from lib.portfolio import _record_order_error
+            _record_order_error(symbol, exchange, error)
+        return
+    queue_async_result(symbol, exchange, error, signed_diff, reduce_only, contributors)
+
+
 def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                  contributors, duration_min, n_slices, stop):
     from lib.venue_wiring import auto_place_order
@@ -1310,9 +1360,21 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         # remainder instead of an abort/re-dispatch loop that never converges.
         remaining = total - filled
         if why.get("stop") == "below_min" and remaining > _RESIDUAL_USD:
-            placed = _place_or_park(symbol, remaining if signed_diff > 0 else -remaining,
-                                    asset_spec, reduce_only, exchange, contributors, stop, why,
-                                    **_sold_kw(venue_seen))
+            from lib import guard
+            try:
+                placed = _place_or_park(symbol, remaining if signed_diff > 0 else -remaining,
+                                        asset_spec, reduce_only, exchange, contributors, stop, why,
+                                        **_sold_kw(venue_seen))
+            except guard.Halted as e:
+                placed, why["stop"] = None, "halt"
+                logging.info(f"[execute] {key} {style}: remainder not sent ({e})")
+            except Exception as e:
+                # the slices' fills are still booked below; parked = its row is the notice
+                placed = None
+                if why.get("stop") != "unknown":
+                    why["stop"] = "error"
+                    logging.error(f"[execute] {key} {style}: remainder failed ({e})")
+                    _queue_result(symbol, exchange, e, signed_diff, reduce_only, contributors)
             if isinstance(placed, dict):
                 if placed.get("writeoff"):
                     venue_seen["writeoff"] = placed["writeoff"]
@@ -1330,12 +1392,15 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                        f"remainder ${usd:,.2f} filled at market")
             # placed False = even one market order is under the minimum:
             # nothing to do, stay quiet (matches the market path's semantics)
+        if filled > 0 and why.get("stop") not in ("error", "unknown"):
+            _queue_result(symbol, exchange, None, signed_diff, reduce_only)
         _finish(symbol, signed_diff, asset_spec, reduce_only, venue_seen["id"],
                 contributors, style, filled, vwap, aborted,
                 below_min=why.get("stop") == "below_min",
+                already_reported=why.get("stop") == "error",
                 filled_base=venue_seen.get("base"), writeoff=venue_seen.get("writeoff"),
                 netted_qty=venue_seen.get("netted", 0.0),
-                halted="order outcome unknown" if why.get("stop") == "unknown" else False)
+                halted=_TWAP_STOPS.get(why.get("stop"), False))
     except Exception as e:
         logging.error(f"[execute] {key} {style} crashed: {e}")
         from lib.portfolio import _record_order_error
@@ -1681,9 +1746,7 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     seen["writeoff"] = placed["writeoff"]
                 price = float(placed.get("avg_price") or 0)
                 qty = float(placed.get("executed_qty") or 0)
-                if qty and not price:
-                    _park_order(placed.get("order_id"), "filled, but its price could not be read")
-                elif qty:
+                if qty:
                     fills.append({"fill_price": price, "base": qty,
                                   "book": float(placed.get("book_qty", qty)),
                                   "fill_qty": qty * float(placed.get("unit_cost") or price)})
