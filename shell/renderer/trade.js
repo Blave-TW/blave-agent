@@ -4918,7 +4918,8 @@ function trSigKind(r, n) {
   if (!it) return rest;
   if (it.status === "ok") {
     const pv = r.backtest_previews && typeof r.backtest_previews === "object" ? r.backtest_previews[n] : null;
-    return pv && pv.latest === true && Number(r.reported_at) - it.at <= TR_SIG_OK_S && !trNoSignalYet(n) && trPvOf(r, n) ? "ok" : rest;
+    const now = Number(r.reported_at) || Number(((TR.st || {}).cloud || {}).reported_at) || Date.now() / 1000;   // 主機自己的鐘
+    return pv && pv.latest === true && now - it.at <= TR_SIG_OK_S && !trNoSignalYet(n) && trPvOf(r, n) ? "ok" : rest;
   }
   return it.status === "failed" && (it.err === "DATA" || it.err === "TIMEOUT" || it.err === "EXIT") ? "fail" : rest;
 }
