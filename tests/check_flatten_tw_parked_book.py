@@ -433,7 +433,16 @@ for vid in BROKERS:
 # what goes then never opens the other side
 BAD = '''
 PATH = p._PENDING_SENT_PATHS[vid]
-def bad(): open(PATH, "w").write("{")
+kept = [None]
+def bad():
+    kept[0] = open(PATH).read() if os.path.exists(PATH) else None; open(PATH, "w").write("{")
+def good(): os.remove(PATH) if kept[0] is None else open(PATH, "w").write(kept[0])
+def bad_at_send():   # the file reads when the next order is decided and not when it is noted
+    real = O.place_futures_market_order
+    def once(*a, **k):
+        O.place_futures_market_order = real; bad(); return real(*a, **k)
+    O.place_futures_market_order = once
+def legs(): return sum(len(r["legs"]) for r in rec._pending_sent(PATH).values())
 def said(): return [e["error"] for e in json.load(open("manager/order_errors.json"))] if os.path.exists("manager/order_errors.json") else []
 import os
 p.aggregate_portfolio = lambda *a, **k: {"TMF": {"side": "long" if target[0] > 0 else "short", "size": float(abs(target[0])), "asset_spec": {"type": "futures_contracts"}, "exchange": name, "contributors": []}} if target[0] else {}
@@ -447,8 +456,8 @@ for vid in BROKERS:
         check(got == [[-5], [-5, -5], left, 0.0], f"{vid}:平倉沒回報、待確認紀錄{how},其實沒成交:下一筆平倉等滿 16 分鐘才送,只送一次", got)
         _, got = play(vid, BAD + "rounds(1); " + when + "; target[0] = -3; rounds(15)\nprint(json.dumps(sent))", lots)
         check(got == [-5], f"{vid}:…訊號同時反手:平倉在等,反向的新倉也不送", got)
-    _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(1); os.remove(PATH); rounds(14); a = list(sent); rounds(3)\nprint(json.dumps([a, sent, acct()]))", lots)
-    check(got == [[-5], [-5, -5], left], f"{vid}:…紀錄中途又讀得到,裡面沒有那張單:照樣等滿", got)
+    _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(1); good(); rounds(14); a = list(sent); rounds(3)\nprint(json.dumps([a, sent, acct()]))", lots)
+    check(got == [[-5], [-5, -5], left], f"{vid}:…紀錄中途又讀得到:補記回去,一樣等滿、沒成交才再送一次", got)
     # started again: what was parked is not known, the last order sent there is
     for ago, wait in ((0, True), (17 * 60, False)):
         _, got = play(vid, BAD + f"bad(); rec._last_order_at = lambda v, at=T[0] - {ago}: at; target[0] = 0; rounds(14); a = list(sent); rounds(4)\nprint(json.dumps([a, sent, acct(), held()]))", lots)
@@ -460,6 +469,39 @@ for vid in ("capital", "sinopac"):
     check(sum("記不進待確認紀錄。TMF 新倉和下一筆平倉先停。" in e for e in got) == 1, f"{vid}:…那一列照實說下一筆平倉也先停", got)
 _, got = play("president", BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(2)\nprint(json.dumps([sent, acct()]))", 5)
 check(got == [[-5, -5], 0.0], "president:…用戶沒有自己的口數時照舊下一輪就送(多平的統一會拒絕)", got)
+
+# the file reads again: what this process sent meanwhile goes back into it, once, and is settled like any parked order
+MISS = "rounds(1); bad_at_send(); target[0] = %d; plan.append((0, False)); rounds(1); "
+for vid in BROKERS:
+    rows = "[[r.get('released'), r.get('filled')] for r in json.load(open('manager/order_errors.json')) if r.get('unparked')]"
+    _, got = play(vid, BAD + MISS % 8 + f"move(3); rounds(2); a = [list(sent), held()]; good(); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs(), {rows}]))", 10)
+    check(got == [[[3], 5.0], [3], 13.0, 8.0, 0, [] if vid == "president" else [[True, True]]], f"{vid}:買 3 口沒回報、紀錄正好讀不到,晚點成交了:讀得到後記進帳本,不再買,那一列收掉", got)
+    _, got = play(vid, BAD + MISS % 8 + "good(); rounds(10); a = [list(sent), legs()]; rounds(8)\nprint(json.dumps([a, sent, acct(), held(), legs()]))", 10)
+    check(got == [[[3], 1], [3, 3], 13.0, 8.0, 0], f"{vid}:…其實沒成交:等滿 16 分鐘才照訊號再買一次", got)
+    _, got = play(vid, BAD + MISS % 0 + "rounds(3); move(-5); good(); rounds(20)\nprint(json.dumps([sent, acct(), held(), low[0]]))", 10)
+    check(got == [[-5], 5.0, 0.0, 5.0], f"{vid}:平倉一樣:晚點成交、讀得到後記進帳本,不再平,用戶的 5 口還在", got)
+    _, got = play(vid, BAD + MISS % 0 + "rounds(17); a = list(sent); good(); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), low[0], legs()]))", 10)
+    check(got == [[-5, -5], [-5, -5], 5.0, 0.0, 5.0, 0], f"{vid}:…等滿後再送的那張有回報:讀得到後不會再扣一次", got)
+    _, got = play(vid, BAD + MISS % 3 + "move(-2); rounds(4); good(); rounds(4)\nprint(json.dumps([sent, acct(), held()]))", 5)
+    check(got == [[-2], 3.0, 3.0], f"{vid}:…只平一部分、帳戶已經少了:讀不到時不先改帳本,讀得到後扣一次", got)
+    _, got = play(vid, "T[0] -= 3600\n" + BAD + MISS % 0 + "move(-5); p.zero_ledger_symbols({'TMF'}, venue=vid); good(); rounds(4)\nprint(json.dumps([sent, acct(), held()]))", 10)
+    check(got == [[-5], 5.0, 0.0], f"{vid}:…全部平倉先把帳本歸零了:不再扣,帳本不變反向", got)
+
+    # it cannot be put back: nothing goes that would go beside it
+    for goal, one, end in ((8, [3], [13.0, 8.0]), (0, [-5], [5.0, 0.0])):
+        who = f"{vid}:{'買進' if goal else '平倉'}那張補不回去"
+        _, got = play(vid, BAD + MISS % goal + "real = p._zeroed_since\ndef no(*a, **k): raise PermissionError('locked')\np._zeroed_since = no; good(); rounds(5); a = list(sent)\n"
+                      "p._zeroed_since = real; move(%d); rounds(4)\nprint(json.dumps([a, sent, acct(), held()]))" % one[0], 10)
+        check(got == [one, one, *end], f"{who}(讀不到帳本的起點):照停放處理,補得回去才認領", got)
+        _, got = play(vid, BAD + MISS % goal + "real = rec._save_park_file\ndef no(*a, **k): raise PermissionError('locked')\nrec._save_park_file = no; good(); rounds(3); a = [guard.halted(), list(sent), legs()]\n"
+                      "rec._save_park_file = real; start(); move(%d); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs()]))" % one[0], 10)
+        check(got == [[True, one, 1], one, *end, 0], f"{who}(檔案不給寫):停住,留在旁邊那個檔,之後記一次", got)
+
+    # started again after it is back: in the file once, booked once
+    ws, got = play(vid, BAD + MISS % 8 + "good(); rounds(2)\nprint(json.dumps([sent, legs()]))", 10)
+    again = run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {vid!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS + BAD +
+                "T[0] += 300; target[0] = 8; rounds(1); a = [list(sent), legs()]; move(3); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs()]))")
+    check(got == [[3], 1] and again == [[[], 1], [], 13.0, 8.0, 0], f"{vid}:補回去之後重開:紀錄裡只有一筆,成交了只記一次,不再買", (got, again))
 
 # a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses comes off the
 # book, up to all of it (Wei 12-23)

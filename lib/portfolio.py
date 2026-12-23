@@ -945,6 +945,28 @@ def mark_park_released(pid, filled):
         logging.warning(f'failed to mark park {pid} released: {e}')
 
 
+def name_unparked_rows(pid, symbol, venue, since):
+    """The park record took a send it could not take when it went out (epoch `since`): its order_errors row, written
+    without a park id, gets `pid`, so mark_park_released finds it. Best-effort."""
+    try:
+        path = 'manager/order_errors.json'
+        rows = _order_errors_for_update(path)
+        after = datetime.utcfromtimestamp(since).isoformat()
+        hit = [r for r in rows or [] if isinstance(r, dict) and r.get('unparked') and not r.get('park_id')
+               and r.get('symbol') == symbol and r.get('exchange') == venue_of(venue)
+               and r.get('account') == (os.environ.get('BLAVE_ACCOUNT') or None) and str(r.get('ts') or '') >= after]
+        if not hit:
+            return
+        for r in hit:
+            r['park_id'] = pid
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(_keep_order_error_rows(rows), f, indent=2)
+        atomic_replace(tmp, path)
+    except Exception as e:
+        logging.warning(f'failed to name the rows of park {pid}: {e}')
+
+
 def mark_rows_released(pick):
     """mark_park_released for rows with no park id: pick(row) → None (leave it) or its
     `filled`. Best-effort."""
@@ -3604,7 +3626,7 @@ def hand_wired_reduce_cap(symbol, sub_diff, book_signed, account_row, venue=_CUR
             if confirmed:
                 _note_months_mismatch(symbol, venue, book_signed, held, *mismatch)
             return 0.0, None
-        if confirmed and not parked_close:
+        if confirmed and not parked_close and _tw_parked_roots(venue) is not None:   # unreadable: as a parked close
             _rebase_to_account(symbol, venue, book_signed, held, row,
                                'account short of the book on a partial reduce')
     elif confirmed and short:

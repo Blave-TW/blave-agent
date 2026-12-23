@@ -647,9 +647,12 @@ fill could silently go missing from the book now fail loud instead:
 - a 統一 / 群益 / 永豐 park file that cannot be read: entries wait until it reads, and a close waits for one sent before it
   that may still fill, as it does for a parked one — 16 minutes after that send at most, or the open plus 20 s for one
   sent before it (統一: only with the user's own lots in that contract). The reconciler goes by what the file held when it
-  last read and what it could not add since; after a restart, by the last order sent to that broker. Nothing books such a
-  send: when it filled late and the user holds lots of the same month, the close sent after the wait takes the user's —
-  the row in `manager/order_errors.json` asks them to check the order at the broker;
+  last read and what it could not add since; after a restart, by the last order sent to that broker. Once the file reads,
+  the sends it could not take go back into it before anything else (`manager/reconciler._parked`), each once, and are
+  settled like any parked order. Two gaps: a file that never reads again (a close that filled late and the user's own lots
+  in the same month: the close sent after the wait takes the user's), and a restart before it reads (only this process
+  knew of the send: an entry that filled is bought again). The row in `manager/order_errors.json` asks the user to check
+  the order at the broker;
 - a 統一 / 群益 / 永豐 send whose park record (`state/*_pending_sent.json`) cannot be saved: the row
   goes to the park file's side file (`<park file>.unsaved`) and HALT is tripped; a restart reads it
   back, and the next save the park file takes merges it in and removes the side file. Until the

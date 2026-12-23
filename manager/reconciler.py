@@ -788,7 +788,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     root = str(symbol).upper()
     unread = False
     try:
-        row = _pending_sent(CAPITAL_PENDING_PATH).get(root)
+        row = _parked(CAPITAL_PENDING_PATH).get(root)
     except PendingUnreadable as e:
         # unknown whether lots are parked: entries wait, closes go — but for a row held here, or a send that may
         # still fill (_unread_close_held)
@@ -804,7 +804,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         logging.info(f"[reconciler/capital] {root}: close of {lots} waits — the close sent before is "
                      f"not reported yet and may be queued at the broker")
         return False
-    if reduce_only and _unread_close_held(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, signed_diff, unread):
+    if reduce_only and unread and _unread_close_held(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, signed_diff):
         return False
     if reduce_only and (_tw_close_held(root, venue_traits.CAPITAL)
                         or _tw_halt_close_held(root, venue_traits.CAPITAL)):
@@ -1000,24 +1000,28 @@ def _note_capital_pending_unreadable(root, err):
                         extra={'kind': KIND_TW_HOLD})
 
 
-def _capital_park(root, result, requested, base, intent=None, halted=False):
+def _capital_park(root, result, requested, base, intent=None, halted=False, sent=None):
     """`requested` signed lots, `base` {contract: net} read before the send (None: unknown —
     the row can then only end in the PENDING_SENT_MAX_READS HALT). The unfilled part is parked;
     a fill on a root already parked moves the row's expectation. Returns the row's park id (None:
-    no row), False = the park file could not be read, so nothing claims this send later.
+    no row), False = the park file could not be read, so nothing claims this send before it reads again (_parked, which
+    then calls this with `sent`).
     halted=True: the send already tripped HALT — the claim adopts or clears it, never re-trips."""
     filled = float(result.get('fill_qty') or 0) * (1 if requested > 0 else -1)
     unfilled = requested - filled
     code = str(result.get('symbol') or '').strip().upper()
     key = f"capital:{root}"
     try:
-        pending = _pending_sent(CAPITAL_PENDING_PATH)
+        pending = _pending_sent(CAPITAL_PENDING_PATH) if sent else _parked(CAPITAL_PENDING_PATH)
     except PendingUnreadable as e:
+        if sent:
+            raise
         guard.audit('order_unfilled_unparked', venue=venue_traits.CAPITAL, symbol=root, lots=unfilled,
                     error=str(e))
-        if unfilled:
-            _note_unparked(CAPITAL_PENDING_PATH, root, root, unfilled, {
-                'status': result.get('status'), 'broker_ack': result.get('status') == 'sent', 'intent': intent})
+        base = None if base is None else dict(base)
+        _note_unparked(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, root, unfilled, {
+            'status': result.get('status'), 'broker_ack': result.get('status') == 'sent', 'intent': intent},
+            lambda sent: _capital_park(root, result, requested, base, intent, halted, sent))
         _note_capital_pending_unreadable(root, e)
         return False
     row = pending.get(root)
@@ -1047,13 +1051,13 @@ def _capital_park(root, result, requested, base, intent=None, halted=False):
     row['lots'] = float(row['lots']) + unfilled
     row['reads'] = []
     if unfilled:
-        leg = {'at': time.time(), 'lots': unfilled, 'status': result.get('status'),
+        at, queued = sent or (time.time(), _queued_until())
+        leg = {'at': at, 'lots': unfilled, 'status': result.get('status'),
                'seq_no': result.get('seq_no'), 'orderno': result.get('seq_no'), 'intent': intent}
         if result.get('status') == 'sent':
             # lib/order_capital returns 'sent' only after ncode 0 and a sequence number: 群益 took
             # it and reported nothing — 統一's 0000, held the same QUEUED_HOLD_S (_row_queued)
             leg['broker_ack'] = True
-        queued = _queued_until()
         if queued:
             leg['queued_until'] = queued
         row['legs'].append(leg)
@@ -1072,7 +1076,7 @@ def _capital_claim_pending(started):
     """_president_claim_pending for 群益's rows (see the block comment above)."""
     global _entry_wake_at
     try:
-        pending = _pending_sent(CAPITAL_PENDING_PATH)
+        pending = _parked(CAPITAL_PENDING_PATH)
     except PendingUnreadable as e:
         _note_capital_pending_unreadable(None, e)
         return
@@ -1384,16 +1388,46 @@ def _pending_sent(path=PENDING_SENT_PATH):
 
 # {park file: {key: row}} as this process last read or saved it: while the file does not read, they stand for it (_unread_rows)
 _park_seen = {}
-# {park file: {key: row}} sends the file could not take because it did not read: nothing claims them, also once it reads again
+# {park file: [(key, row, park)]} what this process sent while the file did not read, in order: `row` stands for it meanwhile
+# (_unread_rows), `park` puts it into the file once that reads (_parked). Fills too: they move what the account should show
 _unparked = {}
 _PROCESS_AT = time.time()
 _sent_before = {}   # {park file: when the last order there went out, as this process first needed it}: its own sends it knows
 
 
-def _note_unparked(path, key, root, lots, leg, **row):
-    r = _unparked.setdefault(path, {}).setdefault(key, {'root': root, 'lots': 0.0, 'legs': [], **row})
-    r['lots'] += lots
-    r['legs'].append({'at': time.time(), 'lots': lots, 'queued_until': _queued_until(), **leg})
+def _note_unparked(path, venue, key, root, lots, leg, park, **row):
+    """`park(sent)`: the park call the unreadable file refused, `sent` = when its order went out and until when it may queue."""
+    sent = time.time(), _queued_until()
+    legs = [{'at': sent[0], 'lots': lots, 'queued_until': sent[1], **leg}] if lots else []
+    _unparked.setdefault(path, []).append((venue, key, {**row, 'root': root, 'lots': lots, 'legs': legs}, lambda: park(sent)))
+
+
+def _parked(path):
+    """_pending_sent with what _note_unparked holds put back first, as if the file had taken it then: the claim settles it, and an
+    entry that filled is not bought again. Each once: off the list when the park file or its side file has it, never when
+    the row already names its send. A close sent before a close-all zeroed the book has nothing left to take off. One that
+    cannot be put back → PendingUnreadable: held like all of them, tried again at the next read."""
+    from lib import portfolio
+    rows = _pending_sent(path)
+    while _unparked.get(path):
+        venue, key, row, park = _unparked[path][0]
+        try:
+            leg = next(iter(row['legs']), {})
+            pid = None
+            if not leg or all(l.get('at') != leg['at'] for l in (rows.get(key) or {}).get('legs') or []):
+                if leg and portfolio._zeroed_since(row['root'], {'reduce_only': leg.get('intent') == 'reduce', 'parked_at': leg['at'], 'venue': venue}):
+                    guard.audit('order_unparked_dropped_zeroed', venue=venue, symbol=row['root'], lots=row['lots'])
+                else:
+                    pid = park()
+        except PendingUnreadable:
+            raise
+        except Exception as e:
+            raise PendingUnreadable(f"{path}: a send of {key} is not back in it ({type(e).__name__}: {e})") from e
+        _unparked[path].pop(0)
+        if leg and isinstance(pid, str):
+            getattr(portfolio, 'name_unparked_rows', lambda *a: None)(pid, row['root'], venue, leg['at'])   # a half-updated lib
+        rows = _pending_sent(path)
+    return rows
 
 
 def _last_order_at(venue):
@@ -1403,25 +1437,26 @@ def _last_order_at(venue):
     return float(at())
 
 
-def _unread_rows(path, venue, root, lots, unread):
-    """{key: row} of `root` (None: of any) that the park file does not tell of and that may still fill at the broker: the sends
-    it could not take, and while it does not read (`unread`) what it held when it last did. Each for as long as a send without
-    a report waits (_row_queued) and no longer: nothing claims a row here. Never read since this process started: what is
-    parked is not known, so the last order sent there before counts as a close (`lots`) without a report."""
-    rows = dict(_unparked.get(path) or {})
-    if unread:
-        seen = _park_seen.get(path)
-        if seen is None:
-            try:
-                if path not in _sent_before:
-                    _sent_before[path] = _last_order_at(venue)
-                last = _sent_before[path]
-            except Exception as e:
-                last = _PROCESS_AT
-                logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
-            seen = {'?': {'root': root, 'lots': lots, 'legs': [
-                {'at': last, 'lots': lots, 'status': 'sent', 'broker_ack': True, 'intent': 'reduce'}]}}
-        rows = {**seen, **rows}
+def _unread_rows(path, venue, root, lots):
+    """{key: row} of `root` (None: of any) that may still fill at the broker while the park file does not read: what it held
+    when it last did, and the sends it could not take. Each for as long as a send without a report waits (_row_queued) and
+    no longer: nothing claims a row here. Never read since this process started: what is parked is not known, so the last
+    order sent there before counts as a close (`lots`) without a report."""
+    seen = _park_seen.get(path)
+    if seen is None:
+        try:
+            if path not in _sent_before:
+                _sent_before[path] = _last_order_at(venue)
+            last = _sent_before[path]
+        except Exception as e:
+            last = _PROCESS_AT
+            logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
+        seen = {'?': {'root': root, 'lots': lots, 'legs': [
+            {'at': last, 'lots': lots, 'status': 'sent', 'broker_ack': True, 'intent': 'reduce'}]}}
+    rows = dict(seen)
+    for _venue, key, row, _park in _unparked.get(path) or []:
+        old = rows.get(key) or {}
+        rows[key] = {**row, **old, 'lots': float(old.get('lots') or 0) + row['lots'], 'legs': (old.get('legs') or []) + row['legs']}
     now = time.time()
     return {k: r for k, r in rows.items() if (root is None or r.get('root') == root) and _row_queued(r, now)}
 
@@ -1431,10 +1466,10 @@ def _close_may_be_out(rows):
                for r in rows.values() for l in r.get('legs') or [])
 
 
-def _unread_close_held(path, venue, root, lots, unread):
+def _unread_close_held(path, venue, root, lots):
     """True = this 群益 / 永豐 close waits for the one sent before, which the park file does not tell of: the rule of a
     parked one (Wei 11-05, D3), at most QUEUED_HOLD_S, or past the open for one sent before it."""
-    rows = _unread_rows(path, venue, root, lots, unread)
+    rows = _unread_rows(path, venue, root, lots)
     if not _close_may_be_out(rows):
         return False
     until = max(_row_queued(r, time.time()) or 0.0 for r in rows.values())
@@ -1447,7 +1482,7 @@ def _unread_close_held(path, venue, root, lots, unread):
 
 def _unread_words(path, venue, root):
     """What the unreadable-file row says of the orders held."""
-    if _close_may_be_out(_unread_rows(path, venue, root, 0.0, True)):
+    if _close_may_be_out(_unread_rows(path, venue, root, 0.0)):
         return f"{root or 'TXF/MXF/TMF'} 新倉和下一筆平倉先停"
     return "新倉先暫停，平倉照常"
 
@@ -1613,21 +1648,24 @@ def _president_nets():
     return nets
 
 
-def _president_park_unfilled(sym, leg, requested, net_before):
+def _president_park_unfilled(sym, leg, requested, net_before, sent=None):
     """`requested` signed lots asked for, `net_before` the contract's account net
     before the send; what did not fill is parked against the net the book expects."""
     filled = float(leg.get('fill_qty') or 0) * (1 if requested > 0 else -1)
     unfilled = requested - filled
     pid = leg.get('symbol')
     try:
-        pending = _pending_sent()
+        pending = _pending_sent() if sent else _parked(PENDING_SENT_PATH)
     except PendingUnreadable as e:
+        if sent:
+            raise
         # the file already blocks every entry; nothing is written over it
         guard.audit('order_unfilled_unparked', venue=venue_traits.PRESIDENT, symbol=sym, contract=pid,
                     lots=unfilled, error=str(e))
-        if unfilled:
-            _note_unparked(PENDING_SENT_PATH, pid, sym, unfilled, {'status': leg.get('status'), 'statuscode': leg.get('statuscode')},
-                           net_expected=float(net_before) + filled)
+        _note_unparked(PENDING_SENT_PATH, venue_traits.PRESIDENT, pid, sym, unfilled,
+                       {'status': leg.get('status'), 'statuscode': leg.get('statuscode'), 'intent': leg.get('intent')},
+                       lambda sent: _president_park_unfilled(sym, leg, requested, net_before, sent),
+                       net_expected=float(net_before) + filled)
         _note_pending_unreadable(sym, e)
         return
     row = pending.get(pid)
@@ -1662,13 +1700,10 @@ def _president_park_unfilled(sym, leg, requested, net_before):
         pending[pid] = row
         _park_saved(_save_pending_sent, PENDING_SENT_PATH, pending, pid, venue_traits.PRESIDENT, sym)
         return
-    sent = {'at': time.time(), 'lots': unfilled, 'status': leg.get('status'),
-            'ack': leg.get('ack'), 'statuscode': leg.get('statuscode'), 'seq': leg.get('seq'),
-            'orderno': leg.get('orderno')}
-    queued = _queued_until()
-    if queued:
-        sent['queued_until'] = queued
-    row['legs'].append(sent)
+    at, queued = sent or (time.time(), _queued_until())
+    row['legs'].append({'at': at, 'lots': unfilled, 'status': leg.get('status'),
+                        'ack': leg.get('ack'), 'statuscode': leg.get('statuscode'), 'seq': leg.get('seq'),
+                        'orderno': leg.get('orderno'), **({'queued_until': queued} if queued else {})})
     pending[pid] = row
     if not _park_saved(_save_pending_sent, PENDING_SENT_PATH, pending, pid, venue_traits.PRESIDENT, sym):
         return
@@ -2074,7 +2109,7 @@ def _president_claim_pending(started):
     silently lost. A booking failure HALTs (_book_late_fill_or_halt)."""
     global _entry_wake_at
     try:
-        pending = _pending_sent()
+        pending = _parked(PENDING_SENT_PATH)
     except PendingUnreadable as e:
         _note_pending_unreadable(None, e)
         return
@@ -2251,7 +2286,7 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
     owned = book_months(venue_traits.PRESIDENT)
     months = None if owned is None else owned.get(sym, set())
     try:
-        rows = [(pid, r) for pid, r in _pending_sent().items() if r.get('root') == sym]
+        rows = [(pid, r) for pid, r in _parked(PENDING_SENT_PATH).items() if r.get('root') == sym]
         parked, unread = [pid for pid, _r in rows], False
     except PendingUnreadable as e:
         # unknown whether lots are parked: entries wait, closes go — but for the rows held here and what may still fill
@@ -2260,8 +2295,8 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
                 if r.get('root') == sym]
         parked = [pid for pid, _r in rows] or ['?']
         _note_pending_unreadable(sym, e)
-    if reduce_only:
-        more = _unread_rows(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym, signed_diff, unread)
+    if reduce_only and unread:
+        more = _unread_rows(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym, signed_diff)
         if more:
             _wake_at(max(_row_queued(r, time.time()) or 0.0 for r in more.values()))
         rows += [(pid, r) for pid, r in more.items() if pid not in dict(rows)]
@@ -2375,8 +2410,9 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
         logging.warning(f"[reconciler/president] {sym}: broker status {leg.get('ack')!r} "
                         f"not defined by the SDK — not resent")
     requested = lots if action == 'buy' else -lots
-    if float(leg.get('fill_qty') or 0) < lots or leg.get('symbol') in dict(rows):
-        _president_park_unfilled(sym, leg, requested, net_before.get(leg.get('symbol'), 0))
+    if float(leg.get('fill_qty') or 0) < lots or leg.get('symbol') in dict(rows) or unread:
+        _president_park_unfilled(sym, dict(leg, intent='reduce' if reduce_only else 'entry'), requested,
+                                 net_before.get(leg.get('symbol'), 0))
     return {
         'avg_price':       float(leg.get('avg_fill_price') or 0.0),
         'executed_qty':    float(leg.get('fill_qty') or 0),
@@ -2476,23 +2512,26 @@ def _note_sinopac_pending_unreadable(root, err):
                         extra={'kind': KIND_TW_HOLD})
 
 
-def _sinopac_park(root, result, requested, base, intent=None, halted=False):
+def _sinopac_park(root, result, requested, base, intent=None, halted=False, sent=None):
     """_capital_park for 永豐 (same rule, its own file): `result` {'fill_qty', 'status', 'symbol'
     (month code or None), 'broker_ack'}, `base` {month: net} read before the send (None: unknown).
     Returns the row's park id, None (no row) or False (the park file unreadable: nothing claims
-    this send later)."""
+    this send before it reads again)."""
     filled = float(result.get('fill_qty') or 0) * (1 if requested > 0 else -1)
     unfilled = requested - filled
     code = str(result.get('symbol') or '').strip().upper()
     key = f"{venue_traits.SINOPAC}:{root}"
     try:
-        pending = _pending_sent(SINOPAC_PENDING_PATH)
+        pending = _pending_sent(SINOPAC_PENDING_PATH) if sent else _parked(SINOPAC_PENDING_PATH)
     except PendingUnreadable as e:
+        if sent:
+            raise
         guard.audit('order_unfilled_unparked', venue=venue_traits.SINOPAC, symbol=root, lots=unfilled,
                     error=str(e))
-        if unfilled:
-            _note_unparked(SINOPAC_PENDING_PATH, root, root, unfilled, {
-                'status': result.get('status'), 'broker_ack': bool(result.get('broker_ack')), 'intent': intent})
+        base = None if base is None else dict(base)
+        _note_unparked(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, root, root, unfilled, {
+            'status': result.get('status'), 'broker_ack': bool(result.get('broker_ack')), 'intent': intent},
+            lambda sent: _sinopac_park(root, result, requested, base, intent, halted, sent))
         _note_sinopac_pending_unreadable(root, e)
         return False
     row = pending.get(root)
@@ -2521,11 +2560,11 @@ def _sinopac_park(root, result, requested, base, intent=None, halted=False):
     row['lots'] = float(row['lots']) + unfilled
     row['reads'] = []
     if unfilled:
-        leg = {'at': time.time(), 'lots': unfilled, 'status': result.get('status'),
+        at, queued = sent or (time.time(), _queued_until())
+        leg = {'at': at, 'lots': unfilled, 'status': result.get('status'),
                'contract': code or None, 'orderno': result.get('ordno') or None, 'intent': intent}
         if result.get('broker_ack'):
             leg['broker_ack'] = True  # held QUEUED_HOLD_S like 統一's 0000 (_row_queued)
-        queued = _queued_until()
         if queued:
             leg['queued_until'] = queued
         row['legs'].append(leg)
@@ -2546,7 +2585,7 @@ def _sinopac_claim_pending(started):
     it unreported); anything else → PENDING_SENT_MAX_READS reads, then HALT."""
     global _entry_wake_at
     try:
-        pending = _pending_sent(SINOPAC_PENDING_PATH)
+        pending = _parked(SINOPAC_PENDING_PATH)
     except PendingUnreadable as e:
         _note_sinopac_pending_unreadable(None, e)
         return
@@ -2696,7 +2735,7 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     months = None if owned is None else owned.get(sym, set())
     unread = False
     try:
-        row = _pending_sent(SINOPAC_PENDING_PATH).get(sym)
+        row = _parked(SINOPAC_PENDING_PATH).get(sym)
     except PendingUnreadable as e:
         # as 群益's (_capital_place_order)
         unread = True
@@ -2709,7 +2748,7 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         logging.info(f"[reconciler/sinopac] {sym}: close of {lots} waits — the close sent before is "
                      f"not reported yet and may be queued at the broker")
         return False
-    if reduce_only and _unread_close_held(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, sym, signed_diff, unread):
+    if reduce_only and unread and _unread_close_held(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, sym, signed_diff):
         return False
     if reduce_only and (_tw_close_held(sym, venue_traits.SINOPAC)
                         or _tw_halt_close_held(sym, venue_traits.SINOPAC)):
