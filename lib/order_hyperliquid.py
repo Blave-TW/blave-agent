@@ -8,7 +8,7 @@ Hyperliquid order calls; import from here.
 
 LAYERS SHIPPED HERE: the reconciler's four fixed names, get_mark_price, get_position_mode (always one-way),
 resolve_unknown_order (parked orders); the limit layer (place_limit_order / get_bbo / get_order / cancel_order /
-get_open_orders). Not here yet: stop-loss / take-profit (place_protective_orders and the rest wait on T9). The pre-entry
+get_open_orders); 限價追價 is switched off by CHASE_OFF below. Not here yet: stop-loss / take-profit (place_protective_orders and the rest wait on T9). The pre-entry
 price comparison with Binance (spec §4.2) is lib.venue_wiring.instrument_gate's (venue_traits binance_price_band).
 
 Broker attribution: the builder code (spec §6) — {"b": BUILDER_ADDRESS, "f": BUILDER_FEE_TENTHS_BP} on an order
@@ -81,6 +81,10 @@ VENUE = "hyperliquid"
 EXPIRES_MS = 60_000
 NOOP_EXPIRES_MS = 20_000
 ANCHOR_TTL_S = 600
+# 限價追價 off, open to everyone or not: a chase on Hyperliquid goes out as a market order and the user is told
+# (lib.execute.dispatch_order). One resting order polled each second spends about 5/3 of the 1200 a minute one IP gets
+# (fake exchange, 20 s with a partial fill). Remove it only once those reads are cut and the chase ran on a real account.
+CHASE_OFF = "limit chase is not open on Hyperliquid yet"
 MARKET_SLIPPAGE = 0.05
 MIN_NOTIONAL = 10.0
 RULES_TTL_S = 3600

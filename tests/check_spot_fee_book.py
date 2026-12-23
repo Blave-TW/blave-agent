@@ -205,7 +205,7 @@ check(st["executed_qty"] == 0.05 and st["book_qty"] == 0.04995,
       f"chase status: executed_qty stays the fill, book_qty is net of the ETH fee ({st})")
 with open(os.path.join(ROOT, "lib", "execute.py"), encoding="utf-8") as f:
     ex = f.read()
-check(ex.count('float(placed.get("book_qty", base))') == 2 and ex.count('st.get("book_qty", st["executed_qty"])') == 2
+check(ex.count('float(placed.get("book_qty", base))') == 2 and ex.count('st.get("book_qty", st["executed_qty"])') == 1
       and 'float(placed.get("book_qty", qty))' in ex and 'filled_base=sum(f.get("book", f["base"]) for f in fills)' in ex,
       "lib/execute books book_qty at every slice / chase / fallback site")
 

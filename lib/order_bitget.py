@@ -983,7 +983,12 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
         raise
     oid = (placed or {}).get("orderId")
     if post_only:
-        o = get_order(env, symbol, order_id=oid, client_order_id=None if oid else cid)
+        try:
+            o = get_order(env, symbol, order_id=oid, client_order_id=None if oid else cid)
+        except Exception:
+            if not oid:
+                raise
+            o = {"order_id": oid, "status": "open"}  # accepted: its caller tracks it by this id
         oid = o["order_id"] or oid
         if o["status"] == "canceled":
             return {"status": "post_only_rejected", "order_id": oid}

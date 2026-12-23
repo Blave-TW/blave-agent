@@ -769,6 +769,16 @@ def get_spot_price(env: dict, symbol: str) -> float:
     return float(t["lastPrice"])
 
 
+def _post_only_refused(env, category, oid):
+    """Did Bybit cancel this accepted post-only order for crossing? A failed read is not a failed
+    placement: the order exists, and raising here would leave it resting with nobody tracking it."""
+    try:
+        row = _find_order_row(env, category, {"orderId": oid}) or {}
+    except Exception:
+        return False
+    return str(row.get("rejectReason") or "").lower() == _POST_ONLY_REJECT
+
+
 def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
                       price: float, client_order_id: str = None,
                       reduce_only: bool = False, time_in_force: str = "GTC",
@@ -801,15 +811,8 @@ def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
     oid = res["orderId"]
-    if post_only:
-        rows = (_request(env, "GET", "/v5/order/realtime",
-                         {"category": "linear", "orderId": oid}).get("list") or [])
-        if not rows:
-            rows = (_request(env, "GET", "/v5/order/history",
-                             {"category": "linear", "orderId": oid}).get("list") or [])
-        row = rows[0] if rows else {}
-        if str(row.get("rejectReason") or "").lower() == _POST_ONLY_REJECT:
-            return {"status": "post_only_rejected", "order_id": oid}
+    if post_only and _post_only_refused(env, "linear", oid):
+        return {"status": "post_only_rejected", "order_id": oid}
     return {"order_id": oid, "status": "open"}
 
 
@@ -823,8 +826,8 @@ def get_order(env: dict, symbol: str, order_id: str) -> dict:
         rows = (_request(env, "GET", "/v5/order/history",
                          {"category": "linear", "orderId": order_id}).get("list") or [])
     if not rows:
-        return {"status": "canceled", "orig_qty": 0.0, "executed_qty": 0.0,
-                "avg_price": 0.0}
+        # not listed is not "ended with no fill": the caller would send the same order again
+        raise BybitError(f"bybit {symbol}: order {order_id} is in neither realtime nor history")
     row = rows[0]
     raw = str(row.get("orderStatus") or "").lower()
     status = "filled" if raw in _FILLED else ("canceled" if raw in _GONE else "open")
@@ -1089,14 +1092,8 @@ def place_spot_limit_order(env: dict, symbol: str, side: str, base_qty: float,
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
     oid = res["orderId"]
-    if post_only:
-        rows = (_request(env, "GET", "/v5/order/realtime",
-                         {"category": "spot", "orderId": oid}).get("list") or [])
-        if not rows:
-            rows = (_request(env, "GET", "/v5/order/history",
-                             {"category": "spot", "orderId": oid}).get("list") or [])
-        if rows and str(rows[0].get("rejectReason") or "").lower() == _POST_ONLY_REJECT:
-            return {"status": "post_only_rejected", "order_id": oid}
+    if post_only and _post_only_refused(env, "spot", oid):
+        return {"status": "post_only_rejected", "order_id": oid}
     return {"order_id": oid, "status": "open"}
 
 
@@ -1107,8 +1104,8 @@ def get_spot_order(env: dict, symbol: str, order_id: str) -> dict:
         rows = (_request(env, "GET", "/v5/order/history",
                          {"category": "spot", "orderId": order_id}).get("list") or [])
     if not rows:
-        return {"status": "canceled", "orig_qty": 0.0, "executed_qty": 0.0,
-                "avg_price": 0.0}
+        # not listed is not "ended with no fill": the caller would send the same order again
+        raise BybitError(f"bybit {symbol}: order {order_id} is in neither realtime nor history")
     row = rows[0]
     raw = str(row.get("orderStatus") or "").lower()
     status = "filled" if raw in _FILLED else ("canceled" if raw in _GONE else "open")

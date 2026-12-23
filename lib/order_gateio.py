@@ -1036,6 +1036,8 @@ def get_spot_order(env, symbol, order_id):
         raise GateioError("N/A", f"spot order query missing status: {list(o)}", "orders")
     avg = float(o.get("avg_deal_price", 0) or 0)
     quote_filled = float(o.get("filled_total", 0) or 0)
+    if quote_filled > 0 and avg <= 0:
+        raise GateioError("N/A", f"spot order {order_id} filled {quote_filled} with no price yet", "orders")
     executed = quote_filled / avg if avg > 0 else 0.0
     amt = float(o.get("amount", 0) or 0)
     if o.get("type") == "market" and o.get("side") == "buy":
