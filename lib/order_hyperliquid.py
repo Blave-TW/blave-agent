@@ -1034,9 +1034,12 @@ def _order_status(env, symbol, order_id=None, cloid=None):
         raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")
     out_oid = str(o.get("oid") or "")
     fills = None
-    executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left
-    if fam == "canceled" and executed > 0:
-        # the filled part is the order's own number; its fill rows only price it, and must add up to it
+    executed = Decimal(0) if fam == "rejected" else orig - left
+    if fam == "filled" and executed <= 0:
+        raise HyperliquidOrderError(f"Hyperliquid order {out_oid}: filled, but none of it reads as filled — not settled yet")
+    if fam in ("filled", "canceled") and executed > 0:
+        # "filled" is also what an IOC that filled in part ends as, the rest still in sz (testnet). The filled part is
+        # the order's own number; its fill rows only price it, and must add up to it
         start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
         end = int(status_ms) + 60_000 if isinstance(status_ms, int) else None
         fills = _sum_fills([r for r in _fills(env, start, end) if str(r.get("oid")) == out_oid])

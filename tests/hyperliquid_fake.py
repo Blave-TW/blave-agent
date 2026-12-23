@@ -117,8 +117,7 @@ class Venue:
         if take:
             self.fill(oid, take, self.ask[coin] if buy else self.bid[coin])
         if o["status"] == "filled" or (take and tif == "Ioc"):
-            if o["status"] == "open":
-                o["status"] = "canceled"
+            o["status"] = "filled"   # a part fill too, the rest left in sz (testnet)
             got = [f for f in self.fill_rows if f["oid"] == oid]
             return {"filled": {"totalSz": f"{sum(float(f['sz']) for f in got):.10g}", "avgPx": got[0]["px"], "oid": oid, "cloid": w.get("c")}}
         if tif == "Ioc":
