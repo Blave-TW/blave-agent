@@ -5604,7 +5604,7 @@ function trCatchPlan(r, liveOnly) {
     if (sh === 0) return;   // 不足 1 股:模擬盤整股成交,這一筆不會下
     const n = spec ? trLotsFmt(Math.abs(d)) + " " + t(trLotsKey(Math.abs(d), "tr.lotsUnit", "tr.lotUnit"))
       : sh != null ? t(sh === 1 ? "po.twShare" : "po.twShares", { n: trFmt(sh) }) : trFmt(Math.round(Math.abs(d))) + (u ? " " + u : "");
-    const twn = twStock ? trTwName(sym0) : "", lab = spec ? t(spec.prod) : twn ? sym0 + " " + twn : sym0;
+    const twn = twStock ? trTwName(sym0) : "", lab = spec ? t(spec.prod) : twn ? sym0 + " " + twn : trShortSym(sym0);   // 只有顯示的字去掉計價幣(後面的數字已經帶幣別);keys、items 照舊比全代號
     if (twStock) anyTw = true;
     (twStock && twShut ? later : out).push({ side: t(d > 0 ? "tr.opt.buy" : "tr.opt.sell"), sym: (LANG === "zh" && /^[\x21-\x7e]/.test(lab) ? " " : "") + lab, n });
     keys.push((d > 0 ? "+" : "-") + sym + " " + n);   // 方向＋標的＋數量,不含股名(股名晚到會讓同一份單的那句字不同,同網頁 pfCatchWill)
