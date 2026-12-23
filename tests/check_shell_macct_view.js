@@ -8,8 +8,24 @@ const byCls = (n, c) => n.all().filter((x) => x.cls.has(c));
 const RAW = { credentials: true, pair: true, order: false, account: false }, OWN = { credentials: true, pair: true, order: true, account: true }, ADDED = { okx__a2: RAW, okx__a3: RAW };
 
 (async () => {
+  const V = (x) => ({ read_at: T0 / 1000, venues: x });
+  // 帳戶對不上時平倉沒做成的列(designer close-rows-review §1):整張部位表真的畫,只停一個帳戶只換它的;整台暫停每個帳戶都換。還在下單的帳戶照舊不掛
+  { const at = T0 / 1000, SY = { sinopac: "TMF", sinopac__a2: "MXF", capital: "TXF" }, M = { halted: true, at: new Date(T0 - 60000).toISOString(), source: "web", unexplained: [{ park_id: "sinopac:MXF@1", venue: "sinopac", symbol: "MXF", at: at - 50, reason: "x" }] };
+    const E = (id, x) => ({ ts: new Date(T0 - 40000).toISOString(), exchange: id.replace(/__a2$/, ""), ...(id.endsWith("__a2") ? { account: id } : {}), symbol: SY[id], symbols: SY[id], error: "close-all: x", ...x }), NR = { kind: "close_unconfirmed", reason: "no_report" };
+    const P = (id) => ({ [SY[id]]: { side: "long", size: 2, exchange: id } }), ids = Object.keys(SY);
+    const rep = (top, second) => ({ halt: top, venues: { sinopac: OWN, capital: OWN }, account: V(Object.fromEntries(ids.map((id) => [id, { ok: true, equity: 1, currency: "TWD", positions: P(id) }]))), states: Object.fromEntries(ids.map((id, i) => ["s" + i, { symbol: SY[id], position: 1, market: "swap", updated_at: at }])),
+      config: { self_ledger: true, amounts: {}, exchanges: {}, allocations: Object.fromEntries(ids.map((id, i) => ["s" + i, { [id]: 2 }])) }, daemon: { reconcilers: Object.fromEntries(ids.map((id) => [id, { wanted: true, running: true }])), restart_account: true },
+      trade_accounts: ids.map((id) => ({ id, name: id, venue: id.replace(/__a2$/, ""), bound: true, halt: id === "sinopac__a2" && second ? second : { halted: false }, alive: true, heartbeat_at: at, account: { ok: true, positions: P(id) }, last_reconcile: { ts: at, target: P(id), actual: P(id), ledger: P(id), orders: [] } })),
+      order_errors: [E("sinopac", NR), E("sinopac__a2", NR), E("capital", { kind: "manual_close_required", reason: "snapshot_lag" })] });
+    const see = (env, r, scope) => { const w = world({ env, report: rep(...r) }); w.S.scope = scope || null; w.S.tab = "pos"; w.S.list = ids.map((_, i) => ({ name: "s" + i, displayName: "s" + i, symbol: SY[ids[i]] })); const go = w.run("trPaintTab"); scope ? w.run("trLensRun")({ id: scope }, go) : go(); return byCls(w.$("tr-pos"), "pf-note").map((n) => n.textContent.replace(/^[\d: ]+/, "")).filter((x) => /tr\.ov\.ev/.test(x)).sort(); };
+    const has = (g, ...re) => g.length === re.length && re.every((x) => g.some((y) => x.test(y))), HERE = /evUnxNoReport.*evUnxCheck/, OTHER = /evUnxLag.*evUnxOrders/;
+    for (const env of ["cloud", "local"]) {
+      const g = { all: see(env, [M]), a2: see(env, [M], "sinopac__a2"), cap: see(env, [M], "capital"), one: see(env, [{ halted: false }, M]), oneA2: see(env, [{ halted: false }, M], "sinopac__a2"), oneA1: see(env, [{ halted: false }, M], "sinopac") };
+      ok(env + " 對不上、整台暫停:三個帳戶的列都換句,別家是別家那句;各帳戶視圖同一句", has(g.all, HERE, HERE, OTHER) && has(g.a2, HERE) && has(g.cap, OTHER), g);
+      ok(env + " 對不上、只停一個帳戶:只有它的列、換句;別的帳戶不掛", has(g.one, HERE) && has(g.oneA2, HERE) && has(g.oneA1), g);
+    } }
   // 必修 1:總覽的總權益
-  const V = (x) => ({ read_at: T0 / 1000, venues: x }), eq = (v, c) => ({ ok: true, equity: v, currency: c || "USDT" }), bad = { ok: false, error: "x" };
+  const eq = (v, c) => ({ ok: true, equity: v, currency: c || "USDT" }), bad = { ok: false, error: "x" };
   const over = (env, venues, o) => {
     const ta = (id, x) => Object.assign({ id, name: { binance: "幣安", okx__a2: "主帳", okx__a3: "副帳" }[id], bound: true, halt: {}, alive: true, heartbeat_at: T0 / 1000, account: venues[id] || null }, x || {});
     const w = world({ env, report: Object.assign({ account: V(venues), trade_accounts: [ta("okx__a2"), ta("binance"), ta("okx__a3")], venues: { binance: { credentials: true, pair: true, order: true, account: true }, ...ADDED } }, (o || {}).report) });
