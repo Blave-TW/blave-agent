@@ -1675,9 +1675,12 @@ def _halt_words(name, app, what, lots, reads, before, now):
     Sentences: designer close-rows-review §1."""
     if _en():
         en = _VENUE_EN[name][0]
-        # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): 統一, a full contract and three digits is exactly 200
-        return (f"{en} {what}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown, not in Blave's records. All trading "
-                f"paused, closes and stops too. Check {en} before closing or pressing Start Trading. Any difference is yours to fix.")
+        # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): 統一, a full contract and three digits is exactly 200.
+        # past that, the product alone (TXFA7 → TXF; the pause's `symbol` field keeps the month): fits up to five digits
+        text = lambda w: (
+            f"{en} {w}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown, not in Blave's records. All trading "
+            f"paused, closes and stops too. Check {en} before closing or pressing Start Trading. Any difference is yours to fix.")
+        return text(what) if len(text(what)) <= 200 else text(what[:3])
     return (f"{name} {what} {'買' if lots > 0 else '賣'} {abs(lots):g} 口沒回報成交，帳戶讀了 {reads} 次都對不上"
             f"（送單前 {before}、現在 {now}）。自動下單已全部暫停，平倉與停損也不會送。"
             f"Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。到{app}核對 {what} 部位，"

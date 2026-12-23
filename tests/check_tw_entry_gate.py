@@ -357,6 +357,14 @@ for lang in ("zh", "en"):
               "en": ("President TXFA7: 100-lot sell, fill unknown, not in Blave's records. All trading paused, closes and stops too. "
                      "Check President before closing or pressing Start Trading. Any difference is yours to fix.", 200)}[lang],
           f"{lang}: every HALT reason fits the api's 200 characters, the steps included; the unexplained one never says to close it (designer 11-07), and says the book did not change: no close before checking (audit fix-028-final §1) ({ {k: len(v) for k, v in texts.items()} })")
+# past three digits only 統一's full contract overruns the 200: it is cut to its product, the sentence is the approved one word for word
+_pf._machine_lang = lambda: "en"
+_long = {(n, w, k): reconciler._halt_words(n, "app", w, -k, 3, "0", "0")
+         for n, w in (("統一", "TXFA7"), ("群益", "TXF"), ("永豐", "TXF")) for k in (999, 1000, 99999)}
+check(all(len(t) <= 200 and t.endswith("Any difference is yours to fix.") for t in _long.values())
+      and _long["統一", "TXFA7", 999].startswith("President TXFA7: 999-lot sell, ")
+      and all(_long["統一", "TXFA7", k] == _long["統一", "TXFA7", 999].replace("TXFA7: 999", f"TXF: {k}") for k in (1000, 99999)),
+      f"en: four and five digits fit the 200 too, nothing cut off ({ {k: len(t) for k, t in _long.items()} })")
 _pf._machine_lang = _real_lang
 
 # ── 7. under HALT nothing goes out: the two non-HALT tw_entry_hold sources write no row then ──────

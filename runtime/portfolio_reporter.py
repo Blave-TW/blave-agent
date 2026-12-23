@@ -2073,6 +2073,7 @@ def _account_halt(account_id, freeze):
         return {"halted": False, "freeze": freeze}
     info = _read_json(path, {}) or {}
     info = info if isinstance(info, dict) else {}
+    unexplained = _halt_unexplained(info.get("unexplained"))   # found while this account was already paused
     # the user paused it: the machine's 啟動下單 leaves it on (= command_listener._user_paused: the
     # account_added mark of an account added before 1.1.200 is not the user's, that start lifts it). Remove the
     # account_added case when no cloud report carries halt.source == "account_added" (spec §4.3 item 8)
@@ -2086,7 +2087,8 @@ def _account_halt(account_id, freeze):
             "reason": str(info["reason"])[:300] if isinstance(info.get("reason"), str) else None,
             "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None,
             # the machine's pause it takes over had its notice (command_listener._pause_dead_wallets): no second one
-            **({"told": True} if info.get("told") is True else {}), **_halt_park_mismatch(info)}
+            **({"told": True} if info.get("told") is True else {}),
+            **({"unexplained": unexplained} if unexplained else {}), **_halt_park_mismatch(info)}
 
 
 def _account_read(account_id, acct_json):

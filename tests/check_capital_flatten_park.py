@@ -248,7 +248,37 @@ check((guard.halt_info() or {}).get("reason") == "m", "a guard from before trip_
 guard.clear_halt("test")
 guard.clear_halt("test")
 
-# 9. lib/guard.annotate_halt: never creates a HALT, one entry per park id, newest five
+# 10. the account was already paused on its own: its process notes the order on that account's file, state/HALT stays off, and the
+#     report's trade_accounts[].halt carries it in the shape the whole machine's halt has
+os.environ.setdefault("BLAVE_AGENT_WORKSPACE", os.getcwd())
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+import portfolio_reporter as pr  # noqa: E402
+pr.WORKSPACE_STATE = os.path.join(os.getcwd(), "state")
+_ap = guard.account_halt_path("capital__a3")
+os.makedirs(os.path.dirname(_ap), exist_ok=True)
+_paused = {"ts": "2026-12-23T10:00:00", "reason": "用戶按了停止", "source": "web"}
+with open(_ap, "w") as f:
+    json.dump(_paused, f)
+_before = pr._account_halt("capital__a3", True)
+os.environ["BLAVE_ACCOUNT"] = "capital__a3"
+try:
+    rec._park_unexplained("m" * 300, "TMF", "capital", "capital:TMF@5")
+finally:
+    del os.environ["BLAVE_ACCOUNT"]
+_after, _whole_off = pr._account_halt("capital__a3", True), not os.path.exists(guard.HALT_PATH)
+with open(_ap) as f:
+    _rows = json.load(f)["unexplained"]
+os.remove(_ap)
+with open(guard.HALT_PATH, "w") as f:
+    json.dump({**_paused, "unexplained": _rows}, f)
+_whole = pr.halt_state(hb=1, last={})
+os.remove(guard.HALT_PATH)
+_u = _after.pop("unexplained", None)
+check(_whole_off and "unexplained" not in _before and _after == _before and _u == _whole.get("unexplained")
+      and [(u["park_id"], u["venue"], u["symbol"], len(u["reason"])) for u in _u or []] == [("capital:TMF@5", "capital", "TMF", 200)],
+      f"an account paused by the user, then an order its account does not explain: the report says so on that account, the rest unchanged ({_u})")
+
+# 11. lib/guard.annotate_halt: never creates a HALT, one entry per park id, newest five
 check(guard.annotate_halt({"park_id": "x"}) is False and not os.path.exists(guard.HALT_PATH),
       "annotate_halt with no HALT on: False, no HALT created")
 guard.trip_halt("用戶按了停止", "web")
