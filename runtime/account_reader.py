@@ -511,7 +511,8 @@ def _unrealized_total(vid, raw, currency):
     row here) and paper stocks, TW and US.
     Only the contracts this machine reads: what an account lib does not ask for is neither here nor a None — Bybit
     settled in anything but USDT, Binance coin-margined, OKX dated futures and options, Bitget and Gate.io beyond
-    their USDT futures, Hyperliquid beyond its main dex."""
+    their USDT futures, Hyperliquid beyond its main dex, and at the three TW brokers any future or option their lib does
+    not read."""
     paper, total = venue_traits.venue_of(vid) == "paper", {}
     for sym, p in raw.items() if isinstance(raw, dict) else ((None, r) for r in raw or []):
         if not isinstance(p, dict):
