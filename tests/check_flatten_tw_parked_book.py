@@ -211,7 +211,7 @@ for vid in BROKERS:   # two closes with no report, and the account moved by one 
     account(ws, vid, 5)
     after = claim(ws, vid, rounds=3)
     why = (get(ws, "state/HALT") or {}).get("reason", "")
-    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and "帳本仍算原本的口數，核對前先別按「暫停並關閉部位」。" in why,
+    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and "Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" in why,
           f"{vid}:…用戶同月份也有 5 口、自己平掉 5 口:分不出是誰的,照舊停住,帳本不動,說核對前先別再按平倉", (after, why))
 
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))

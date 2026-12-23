@@ -1671,15 +1671,16 @@ def _halt_words(name, app, what, lots, reads, before, now):
     After it the lots are the user's (dropped from the park, the book unchanged), so it never says
     "close it if filled": the send is most often a close, and a filled close leaves nothing to close —
     the user checks the position and owns the difference (designer halt-unexplained-copy-review §一).
-    The book still counts the lots from before the send: a close pressed before that check can take the user's own."""
+    The book still counts the lots from before the send: a close pressed before that check can take the user's own.
+    Sentences: designer close-rows-review §1."""
     if _en():
         en = _VENUE_EN[name][0]
-        # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): the steps must fit
-        return (f"{en} {what}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, no fill report, not booked. All trading paused, "
-                f"closes and stops too. Check its app before closing again; Blave won't handle any difference. Then press Start Trading.")
+        # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): 統一, a full contract and three digits is exactly 200
+        return (f"{en} {what}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown, not in Blave's records. All trading "
+                f"paused, closes and stops too. Check {en} before closing or pressing Start Trading. Any difference is yours to fix.")
     return (f"{name} {what} {'買' if lots > 0 else '賣'} {abs(lots):g} 口沒回報成交，帳戶讀了 {reads} 次都對不上"
             f"（送單前 {before}、現在 {now}）。自動下單已全部暫停，平倉與停損也不會送。"
-            f"帳本仍算原本的口數，核對前先別按「暫停並關閉部位」。到{app}核對 {what} 部位，"
+            f"Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。到{app}核對 {what} 部位，"
             f"差額 Blave 不會處理。之後再按「啟動下單」。")
 
 

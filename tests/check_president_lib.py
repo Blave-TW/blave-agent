@@ -1385,7 +1385,7 @@ try:
     n_err, halts = park_then_escalate()
     e = guard.halt_info() or {}
     check(guard.halted() and len(errors()) == n_err and "TMFJ6" in e.get("reason", "")
-          and "差額 Blave 不會處理" in e.get("reason", "") and "帳本仍算原本的口數，核對前先別按「暫停並關閉部位」。" in e.get("reason", "") and "平掉" not in e.get("reason", "") and full_freeze_reason(e.get("reason", "")) and len(audits("halt_tripped")) == halts + 1
+          and "差額 Blave 不會處理" in e.get("reason", "") and "Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" in e.get("reason", "") and "平掉" not in e.get("reason", "") and full_freeze_reason(e.get("reason", "")) and len(audits("halt_tripped")) == halts + 1
           and audits("halt_tripped")[-1]["source"] == "reconciler" and pending()["TMFJ6"].get("halted") is True,
           "the third distinct snapshot that fits neither: HALT by the reconciler (its reason the P1: a full freeze, "
           "check the position, the difference is the user's (never flatten it), 啟動下單), no order_errors row beside it, the row kept as halted", e)

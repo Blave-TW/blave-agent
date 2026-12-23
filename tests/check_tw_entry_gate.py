@@ -322,8 +322,8 @@ _real_lang = _pf._machine_lang
 for lang in ("zh", "en"):
     _pf._machine_lang = lambda _l=lang: _l
     texts = {"words": reconciler._halt_words("群益", "群益下單軟體", "TXF", 2, 3, "0 口", "2 口"),
-             # the longest each broker writes: a full contract, a two-digit account
-             "words_president": reconciler._halt_words("統一", "統一 app ", "TXFA7", -10, 3, "10 口", "5 口"),
+             # the longest there is: 統一, a full contract, three digits
+             "words_president": reconciler._halt_words("統一", "統一 app ", "TXFA7", -100, 3, "100 口", "50 口"),
              "words_sinopac": reconciler._halt_words("永豐", "永豐 app ", "TXF", -10, 3, "10 口", "5 口")}
     n_rows = len(errors())
     tripped = []
@@ -348,9 +348,14 @@ for lang in ("zh", "en"):
     # the api keeps 200 characters of a halt reason (TG / email): the steps at the end must survive it
     check(all(0 < len(t) <= 200 for t in texts.values()) and all(("「啟動下單」" in t and "解除暫停" not in t) if lang == "zh" else ("Start Trading" in t and "release pause" not in t.lower()) for t in texts.values())
           and (("核對 TXF 部位，差額 Blave 不會處理" in texts["words"] and "平掉" not in texts["words"]) if lang == "zh"
-               else ("won't handle any difference" in texts["words"] and "close it there" not in texts["words"]))
-          and all(("帳本仍算原本的口數，核對前先別按「暫停並關閉部位」。" in t) if lang == "zh"
-                  else ("not booked" in t and "before closing again" in t) for t in unexplained),
+               else ("Any difference is yours to fix." in texts["words"] and "close it there" not in texts["words"]))
+          and all(("Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" in t) if lang == "zh"
+                  else ("fill unknown, not in Blave's records" in t and "before closing or pressing Start Trading" in t) for t in unexplained)
+          and (texts["words_president"], len(texts["words_president"])) == {
+              "zh": ("統一 TXFA7 賣 100 口沒回報成交，帳戶讀了 3 次都對不上（送單前 100 口、現在 50 口）。自動下單已全部暫停，平倉與停損也不會送。"
+                     "Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。到統一 app 核對 TXFA7 部位，差額 Blave 不會處理。之後再按「啟動下單」。", 149),
+              "en": ("President TXFA7: 100-lot sell, fill unknown, not in Blave's records. All trading paused, closes and stops too. "
+                     "Check President before closing or pressing Start Trading. Any difference is yours to fix.", 200)}[lang],
           f"{lang}: every HALT reason fits the api's 200 characters, the steps included; the unexplained one never says to close it (designer 11-07), and says the book did not change: no close before checking (audit fix-028-final §1) ({ {k: len(v) for k, v in texts.items()} })")
 _pf._machine_lang = _real_lang
 
