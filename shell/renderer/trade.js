@@ -9234,7 +9234,7 @@ function trUbShow(S, opener) {
    tradeEquity:這台電腦 = 宿主(daemon.js)在 app 開著時每個整點記一筆(依「這次綁定」切段);雲端 = 平台每小時的快照
    (主行程 cloudOverview → /cloud/overview,同網頁工作頁 GET /openclaw/agent/overview 那一份);
    tradeEvents:這台電腦 = 宿主記的暫停/恢復/連接/解除,雲端 = 平台的事件流(主行程 cloudEvents → /cloud/events)。
-   兩邊都沒有「未實現損益」這個數字,所以 PnL 條只有兩格(設計師裁定 8:MVP 只少不改;數字有了再放回第三格)。
+   「未實現損益」兩邊現在都給 null,PnL 條只有兩格;給了數字才有第三格(trOvUnreal)。
    tradePerformance:組合績效 + 回撤圖 + 月報酬 + 出入金表 + 平台算好的累積損益曲線(雲端 cloudPerformance → /cloud/performance,同網頁
    GET /openclaw/agent/performance;這台電腦 localPerformance → /local/performance,上傳到平台的那一台、那一所)。累積損益只讀平台那條
    (跳變跳過、接著算),讀不到就說讀不到,不本機推算(spec overview-perf-and-flows-2026-12-16 A-6)。 */
@@ -9465,8 +9465,8 @@ function trEquitySegs(sv, segs) {
     sv.appendChild(sg);
   });
 }
-// 這個資料來源有沒有「未實現」:只有平台算得出來,這台電腦的帳戶讀取器沒有這一欄,不擺一格永遠的「—」
-function trOvHasUnreal() { return TR.env === "cloud"; }
+// 「未實現」那格:來源給數字才有這一格,沒給就不擺一格永遠的「—」(同網頁 ovUnrealVal)。數字是整台的,看著一個帳戶時不拿來講
+function trOvUnreal(one) { const v = (TR.ov.curve || {}).unrealized; return !one && typeof v === "number" && isFinite(v) ? v : null; }
 function trOvStats() {
   const grid = trEl("div", "bt-stats ov-stats"), cv = TR.ov.curve || {};
   const e = trOvEquity(), one = trMulti(trReport()) && !!trScopeAcct(trReport());
@@ -9478,9 +9478,9 @@ function trOvStats() {
   const today = !one && cv.today && typeof cv.today === "object" ? cv.today : {};   // 當日損益是整台的:看著一個帳戶時不拿來講
   const dp = typeof today.pnl === "number" && isFinite(today.pnl) ? today.pnl : null;
   const pct = dp != null && typeof today.start_equity === "number" && today.start_equity > 0 ? (dp / today.start_equity) * 100 : null;
-  const unreal = trOvHasUnreal();
-  grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true, half: unreal }, pct == null ? null : trPct(pct)));
-  if (unreal) { const u = !one && typeof cv.unrealized === "number" ? cv.unrealized : null; grid.appendChild(trStatCell(t("tr.ov.unreal"), u, { signed: true, half: true }, null, u == null && !one ? t("tr.ov.unrealTip") : null)); }
+  const unreal = trOvUnreal(one);
+  grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true, half: unreal != null }, pct == null ? null : trPct(pct)));
+  if (unreal != null) grid.appendChild(trStatCell(t("tr.ov.unreal"), unreal, { signed: true, half: true }, null, t("tr.ov.unrealTip")));
   return grid;
 }
 /* 組合績效(照網頁 buildOvPerf;spec overview-perf-and-flows C 部):六格 + 「更多指標」、表面只有指標名 + 數字 + 一行副字,

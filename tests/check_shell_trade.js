@@ -2175,9 +2175,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const foots = (all) => cls(all, "pf-foot").map((n) => n.textContent), states = (all) => cls(all, "pf-state").map((n) => n.textContent);
     const dayCell = (all) => { const c = cls(all, "stat"); return c.length === 2 || c.length === 3 ? cls(flat(c[1]), "sv")[0] : null; };
     { const un = (env, unrealized, o) => { const all = paint(Object.assign(bag(env, { curve: { ...CLOUD, unrealized } }), o)), c = cls(all, "stat"); return { n: c.length, half: c.filter((x) => /\bhalf\b/.test(x.className)).length, sv: c[2] && cls(flat(c[2]), "sv")[0], tip: !!c[2] && cls(flat(c[2]), "sl-tip").length }; };
-      const a = un("cloud", -3.5), b = un("cloud", null), z = un("cloud", 0), l = un("local", null);
-      ok("雲端第三格「未實現（合約持倉）」:負數紅、0 不帶號;平台沒給(null)畫「—」、名稱掛說明;這台電腦沒有這一格(平台才算得出來)", a.n === 3 && a.half === 2 && a.sv.textContent === "-3.50USDT" && a.sv.className.includes("neg") && !a.tip
-        && b.n === 3 && b.sv.textContent === "—" && b.sv.className.includes("na") && b.tip === 1 && z.sv.textContent === "0.00USDT" && l.n === 2 && l.half === 0, J([a, b, z, l])); }
+      const a = un("cloud", -3.5), z = un("cloud", 0), none = [un("cloud", null), un("cloud", undefined), un("cloud", NaN), un("cloud", "3"), un("local", null)];
+      ok("第三格「未實現（合約持倉）」給數字才有:負數紅、0 不帶號、名稱掛說明", a.n === 3 && a.half === 2 && a.sv.textContent === "-3.50USDT" && a.sv.className.includes("neg") && a.tip === 1 && z.n === 3 && z.sv.textContent === "0.00USDT", J([a, z]));
+      ok("沒給數字:不畫這一格,維持兩格各半,不擺「—」", none.every((x) => x.n === 2 && x.half === 0), J(none));
+      ok("看著一個帳戶:數字是整台的,不畫", vm.runInContext("(() => { const T = TR; TR = { ov: { curve: { unrealized: 5 } } }; const r = [trOvUnreal(true), trOvUnreal(false)]; TR = T; return r.join(); })()", ctx) === ",5"); }
     { const all = paint(bag("cloud", { curve: CLOUD }));
       const cv = canvasOf(all), day = dayCell(all);
       // spec overview-perf-and-flows C-7.1(Wei 裁):權益畫整段,資金異動不再只畫最後一段、圖下不再有那一句(記號代替)
