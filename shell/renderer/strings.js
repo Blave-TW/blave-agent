@@ -6077,7 +6077,7 @@ const STRINGS = {
     "tr.ov.evCertExpired": "API 錢包已到期",
     "tr.ov.evCertExpiredNote": "新單與平倉都送不出去，到設定按「續期」",
     "tr.ov.evExpClose": "平倉沒有執行",
-    "tr.ov.evExpUnbindNote": "部位可能還在，也沒有暫停下單。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。",
+    "tr.ov.evExpUnbindNote": "部位可能還在，也沒暫停下單。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。",
     "tr.ov.evExpUnbindPausedNote": "部位可能還在。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。",
     "tr.ov.evExpPausedNote": "部位可能還在，但下單已暫停，Blave 不會平。到交易所或券商 app 看過委託再平。",
     "tr.ov.evExpWhy": "主機超過 15 分鐘沒有回應，之後也不會補做。",

@@ -3329,7 +3329,7 @@ msgid "tr.ov.evExpClose"
 msgstr "平倉沒有執行"
 
 msgid "tr.ov.evExpUnbindNote"
-msgstr "部位可能還在，也沒有暫停下單。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。"
+msgstr "部位可能還在，也沒暫停下單。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。"
 
 msgid "tr.ov.evExpUnbindPausedNote"
 msgstr "部位可能還在。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。"

@@ -119,11 +119,11 @@ function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + 
   const cases = (D) => { const bad = [];
     for (const lang of ["zh", "en"]) for (const rep of [RUN, ALL]) for (const account of [undefined, "okx", "okx__a2"]) {
       for (const commands of [[CA], [CA, "amounts"], [CA, CU], [CU, CA]]) { const r = row(D, lang, rep, { commands, account }, [], 60); if (!r.note.includes(PAUSED[lang]) || r.note.includes(D[lang]["tr.stopFlat"]) || U.bareClose(r.note)) bad.push(r.note); }
-      const r = row(D, lang, rep, { commands: [CU], account }), idle = rep === RUN && account !== "okx__a2", said = /沒有暫停下單|isn’t paused/.test(r.note);
+      const r = row(D, lang, rep, { commands: [CU], account }), idle = rep === RUN && account !== "okx__a2", said = /沒暫停下單|isn’t paused/.test(r.note);
       if (U.bareClose(r.note) || !/看過委託|Check your orders/.test(r.note) || said !== idle) bad.push(r.note); }
     return bad; };
   t("暫停並關閉部位過期:不看現在有沒有暫停,都說已暫停、看過委託再平,兩種平倉一起過期(兩種順序)也是;平倉並解除先看委託,只有現在沒停才說沒有暫停", !cases(DICT).length, cases(DICT).join(" | "));
-  for (const [k, from, to] of [["evExpPausedNote", "看過委託再平", "平掉"], ["evExpUnbindNote", "先到交易所或券商 app 看過委託，再", ""], ["evExpUnbindPausedNote", "部位可能還在", "部位可能還在，也沒有暫停下單"]])
+  for (const [k, from, to] of [["evExpPausedNote", "看過委託再平", "平掉"], ["evExpUnbindNote", "先到交易所或券商 app 看過委託，再", ""], ["evExpUnbindPausedNote", "部位可能還在", "部位可能還在，也沒暫停下單"]])
     t("反例 " + k + " → 紅", DICT.zh["tr.ov." + k].includes(from) && cases({ ...DICT, zh: { ...DICT.zh, ["tr.ov." + k]: DICT.zh["tr.ov." + k].replace(from, to) } }).length > 0, "");
   const at = (type, data, sec) => ({ type, ts: MS / 1000 + (sec == null ? 60 : sec), data: data || {} }), note = (d, ui, rep, late) => row(DICT, "zh", rep || OFF, d, ui, late).note, one = { commands: [CA], account: "okx" }, all = { commands: [CA] }, unbind = { commands: [CU], account: "okx" };
   // ① 之後同一個範圍又平過、又過期、解除連接。停著也一樣(OFF)
