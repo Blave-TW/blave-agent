@@ -9251,12 +9251,13 @@ async function trLoadCurve(again) {
   const S = TR, ov = S.ov, days = trOvDays(S), picked = ov.days, cloud = S.env === "cloud", stale = () => S.ov !== ov || ov.days !== picked;
   if (cloud) S.ov.gate = "on";
   // 計價幣釘住帳戶回報的那一個(雲端 api 會折成用戶在網頁選的幣;不釘的話曲線跟上面的總權益單位對不起來)
-  // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種
+  // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種。未實現有這一欄才留成 null(畫「—」),不然那格會消失再出現(同網頁 loadOvPart)
+  const lost = () => ({ curve: [], ...((ov.curve || {}).unrealized !== undefined ? { unrealized: null } : {}) });
   try { const cv = await S.api.tradeEquity({ days, currency: trWith(S, trUnit) }); if (stale()) return;   // 等的期間切了區間或換了帳號:這份是舊的
     const good = !!cv && cv.code === "OK";
-    S.ov.curve = good ? cv : { curve: [] }; S.ov.curveErr = !good;
+    S.ov.curve = good ? cv : lost(); S.ov.curveErr = !good;
     if (good) S.ov.total = Number.isInteger(cv.total) && cv.total >= 0 ? cv.total : null; }
-  catch (_) { if (stale()) return; S.ov.curve = { curve: [] }; S.ov.curveErr = true; }
+  catch (_) { if (stale()) return; S.ov.curve = lost(); S.ov.curveErr = true; }
   if (trOvDays(S) !== days && !again) return trLoadCurve(true);   // 筆數跨過兩筆:該看的區間換了,重抓一次
   /* 組合績效:雲端照打。這台電腦先看能不能打(未登入、平台旗標關、上傳關著都不打,spec C-8.1),能打才帶 venue 與本機權益的
      起算點(since = 本機曲線的 baseline_ts,daemon 在裁區間之前算,切區間不變;標記也送同一個值)去問平台那一份 */

@@ -2263,6 +2263,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && o2.perf === null && o2.perfErr === true && o3.perf === null && o3.perfErr === true);
       const o5 = await load({ tradeEquity: okApi.tradeEquity, tradePerformance: async () => null, tradeEvents: okApi.tradeEvents });
       ok("trLoadCurve:雲端的 tradePerformance 回 null → 讀不到(perf null、perfErr true);這台電腦的幾態另在 check_shell_ov_perf.js", o5.perf === null && o5.perfErr === true);
+      { const keep = async (prev, tradeEquity) => { const b = bag("cloud", {}); b.ov.curve = prev; b.api = { ...okApi, tradeEquity }; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return "unrealized" in b.ov.curve ? b.ov.curve.unrealized : "沒有"; }, thr = async () => { throw new Error("x"); }, un = async () => ({ code: "UNREACH", curve: [] });
+        const got = []; for (const f of [thr, un]) for (const prev of [{ curve: [], unrealized: 5 }, { curve: [], unrealized: null }, { curve: [] }, null]) got.push(await keep(prev, f));
+        ok("未實現:重抓失敗 → 有這一欄的留成 null(畫「—」,不讓那格消失),本來就沒有的不冒出來", J(got) === J([null, null, "沒有", "沒有", null, null, "沒有", "沒有"]), J(got)); }
       const o4 = await (async () => { const b = bag("cloud", {}); b.api = { tradeEquity: async () => { b.ov.days = 7; return CLOUD; }, tradePerformance: okApi.tradePerformance, tradeEvents: okApi.tradeEvents }; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return b.ov; })();
       const o6 = await (async () => { const b = bag("cloud", {}), fresh = { ...b.ov, curve: null, total: null }; b.api = { ...okApi, tradeEquity: async () => { b.ov = fresh; return { ...CLOUD, total: 1 }; } }; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return b.ov; })();
       ok("trLoadCurve:等回應的期間換了帳號 → 上一個人的曲線與筆數不寫進新的那一份", o6.curve === null && o6.total === null, J(o6));
