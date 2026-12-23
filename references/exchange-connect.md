@@ -153,7 +153,9 @@ do not assume casing or invent names.
      another status (`'cancel_accepted'`) so the chase confirms it through `get_order`.
    - `get_order(env, symbol, order_id)` — MUST include `orig_qty` alongside
      `executed_qty` / `avg_price` / `status` (partial-fill accounting needs the
-     original size, not just the filled part).
+     original size, not just the filled part). An order it cannot find RAISES, never
+     reads as canceled with nothing filled; a fill whose price is not there yet returns
+     `avg_price` 0. The chase reads either again for a few seconds, then parks the order.
    - `get_bbo(env, symbol)` → `{'bid': float, 'ask': float}` — real top-of-book,
      never mark/last price (several venues' tickers already carry bid/ask fields —
      read them; do not substitute `get_mark_price`).

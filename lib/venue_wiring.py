@@ -1836,6 +1836,8 @@ def query_parked_order(entry):
     venue, sym, oid = entry.get("venue"), entry.get("venue_symbol"), entry.get("order_id")
     try:
         order = importlib.import_module(f"lib.order_{venue_of(venue)}")
+        if entry.get("limit") and str(entry.get("key") or "").endswith("@spot"):
+            return _spot_parked_outcome(order, venue, sym, entry)
         if hasattr(order, "resolve_unknown_order"):
             return order.resolve_unknown_order(read_env(), sym, order_id=oid,
                                                client_order_id=entry.get("client_order_id"),
@@ -1850,17 +1852,46 @@ def query_parked_order(entry):
         return None
 
 
+def _spot_parked_outcome(order, venue, sym, entry):
+    """query_parked_order for an order a spot chase parked (limit; a hand-written place_order may
+    trade perps under a spot key, and parks without it): the venue lib's resolve_unknown_order asks
+    its perp side, so the spot order row is read by its id (none = unknown). A buy's quantity is net
+    of its fee, as every spot fill is booked (spot_book_qty)."""
+    oid = entry.get("order_id")
+    if not oid:
+        return None
+    env = read_env()
+    row = order.get_spot_order(env, sym, oid)
+    st = _norm_order(row)
+    qty, price = st["executed_qty"], st["avg_price"]
+    if qty <= 0:
+        return (0.0, 0.0) if st["status"] == "canceled" else None
+    if st["status"] not in ("filled", "canceled") or price <= 0:
+        return None
+    if entry.get("sign") == -1:
+        return qty, price
+    if row.get("commission") is None and hasattr(order, "get_spot_fill_fees"):
+        try:
+            row = {**row, "commissions": order.get_spot_fill_fees(env, sym, oid)}
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {sym}: fill fees unreadable ({e})")
+    return spot_book_qty(venue_of(venue), sym, "buy", row)[0], price
+
+
 def cancel_parked_order(entry):
     """Cancel a parked limit order that may still rest (lib/unconfirmed limit=True), by its
     order id or our client id. True = the venue took the cancel (or said it is gone): its end
     is then read by query_parked_order. False on any failure — retried next round."""
     venue, sym = entry.get("venue"), entry.get("venue_symbol")
     oid, cid = entry.get("order_id"), entry.get("client_order_id")
-    if str(entry.get("key") or "").endswith("@spot"):
-        return False  # no spot limit is parked with a venue yet; its cancel is cancel_spot_order
+    spot = str(entry.get("key") or "").endswith("@spot")
     try:
         order = importlib.import_module(f"lib.order_{venue_of(venue)}")
-        if oid:
+        if spot and oid:
+            order.cancel_spot_order(read_env(), sym, oid)
+        elif spot:
+            return False
+        elif oid:
             order.cancel_order(read_env(), sym, order_id=oid)
         elif cid and _takes_kw(order.cancel_order, "client_order_id"):
             order.cancel_order(read_env(), sym, client_order_id=cid)
