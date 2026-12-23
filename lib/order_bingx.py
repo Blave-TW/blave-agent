@@ -264,7 +264,7 @@ def _request(method, path, env, params=None, signed=True, retries=3):
         )
 
     guard.audit("order_attempt", **fields)
-    # spot limit POSTs keep the old transport
+    # spot limit POSTs are still resent (to the fallback domain) on a dropped connection
     swap = path == "/openApi/swap/v2/trade/order"
     placing = method == "POST" and (swap or (path == "/openApi/spot/v1/trade/order"
                                              and (params or {}).get("type") == "MARKET"))

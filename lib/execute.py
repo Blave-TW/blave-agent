@@ -1317,6 +1317,22 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         apply_ledger_writeoff(symbol, writeoff, execution=style)
 
 
+_TWAP_STOPS = {"halt": "state/HALT set", "restart": "machine restarted",
+               "account_hold": "exchange account unconfirmed", "unknown": "order outcome unknown"}
+
+
+def _queue_result(symbol, exchange, error, signed_diff, reduce_only, contributors=None):
+    """How the execution ended, for the next round's rejection count (3 in a row = one notice)."""
+    try:
+        from lib.portfolio import queue_async_result
+    except ImportError:  # files reach a machine one at a time
+        if error is not None:
+            from lib.portfolio import _record_order_error
+            _record_order_error(symbol, exchange, error)
+        return
+    queue_async_result(symbol, exchange, error, signed_diff, reduce_only, contributors)
+
+
 def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                  contributors, duration_min, n_slices, stop):
     from lib.venue_wiring import auto_place_order
@@ -1358,9 +1374,7 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                 if why.get("stop") != "unknown":
                     why["stop"] = "error"
                     logging.error(f"[execute] {key} {style}: remainder failed ({e})")
-                    from lib.portfolio import _record_order_error
-                    _record_order_error(symbol, venue_seen["id"], e)
-                    notify(f"⚠️ TWAP execution error {symbol}: {e}")
+                    _queue_result(symbol, exchange, e, signed_diff, reduce_only, contributors)
             if isinstance(placed, dict):
                 if placed.get("writeoff"):
                     venue_seen["writeoff"] = placed["writeoff"]
@@ -1378,13 +1392,15 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                        f"remainder ${usd:,.2f} filled at market")
             # placed False = even one market order is under the minimum:
             # nothing to do, stay quiet (matches the market path's semantics)
+        if filled > 0 and why.get("stop") not in ("error", "unknown"):
+            _queue_result(symbol, exchange, None, signed_diff, reduce_only)
         _finish(symbol, signed_diff, asset_spec, reduce_only, venue_seen["id"],
                 contributors, style, filled, vwap, aborted,
                 below_min=why.get("stop") == "below_min",
                 already_reported=why.get("stop") == "error",
                 filled_base=venue_seen.get("base"), writeoff=venue_seen.get("writeoff"),
                 netted_qty=venue_seen.get("netted", 0.0),
-                halted="order outcome unknown" if why.get("stop") == "unknown" else False)
+                halted=_TWAP_STOPS.get(why.get("stop"), False))
     except Exception as e:
         logging.error(f"[execute] {key} {style} crashed: {e}")
         from lib.portfolio import _record_order_error

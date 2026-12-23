@@ -11,11 +11,14 @@ One-symbol runs on lib.execute._twap_thread / _custom_thread over a made-up acco
   T5  slices under the venue minimum, the one market order for the remainder: priced late, never,
       not answered, rejected, refused by 暫停 → the earlier slices are booked in every case
   T6  a slice that filled nothing is a failed slice, the run goes on
+  T7  暫停, a restart or an account hold before anything filled is not an order error
 Whole rounds, portfolio.reconcile to order_binance, only HTTP faked:
   R1  one slice of the entry / of the exit answers without a price for 2 / 10 reads, or its answer is
       lost (taken / not taken): account = book = target, the exit leaves the user's own part alone
   R2  the process dies after two slices → the next start HALTs, no order goes out
   R3  the marker that says so cannot be written → no entry starts; a close still goes out
+  R4  the market order for the remainder is refused round after round: one notice at the 3rd in a row,
+      an entry waits longer each time, a close is asked for every round; a fill ends the count
 Spot market orders, HTTP faked, five venues:
   V1  no answer to the order → outcome unknown, sent once
   V2  the reads after it fail: a few → its fill, all → outcome unknown
@@ -124,7 +127,10 @@ def reset(usd=0, style=None):
     execute._inflight.clear()
     for m in execute.list_inflight():
         execute._remove_inflight_marker(m["key"])
-    for p in ("manager/order_errors.json", "manager/orders.jsonl", unconfirmed.PATH, "state/execution/kick"):
+    getattr(portfolio, "_async_results", []).clear()
+    portfolio._reject_mem = None
+    for p in ("manager/order_errors.json", "manager/orders.jsonl", unconfirmed.PATH, "state/execution/kick",
+              portfolio.REJECT_BACKOFF_PATH):
         if os.path.exists(p):
             os.remove(p)
     notes.clear()
@@ -264,6 +270,8 @@ for how in ("unpriced", "lost"):
 reset()
 a = Account({3: "below", 4: "rejected"})
 twap(a)
+if hasattr(portfolio, "_count_async_results"):   # the next round's first step
+    portfolio._count_async_results(portfolio._RejectBackoff(False))
 check(booked() == a.held == 2.0 and not guard.halted() and len(errors()) == 1
       and "refused" in errors()[0]["error"],
       f"T5 remainder rejected: the slices are booked, one order error, no HALT "
@@ -279,6 +287,21 @@ a = Account({2: "nothing"})
 twap(a)
 check(a.n == 4 and booked() == a.held == 3.0 and not parked(),
       f"T6 a slice that filled nothing: the others go on ({a.n}, {booked()} of {a.held})")
+
+for name, where, stop_it, says in (
+        ("暫停 between slices", guard, {"halted": lambda: True}, {}),
+        ("a restart", guard, {"restart_stopped": lambda: True}, {}),
+        ("an account hold", execute, {"_account_held": lambda ex: True}, {}),
+        ("暫停 at the remainder", guard, {}, {1: "below", 2: "halted"})):
+    reset()
+    saved = {k: getattr(where, k) for k in stop_it}
+    for k, x in stop_it.items():
+        setattr(where, k, x)
+    a = Account(says)
+    twap(a)
+    for k, x in saved.items():
+        setattr(where, k, x)
+    check(a.held == 0 and not errors() and not rows(), f"T7 {name}: no order error ({errors()})")
 
 venue_wiring.auto_place_order, venue_wiring.query_parked_order = real_auto, real_query
 
@@ -453,6 +476,38 @@ try:
 finally:
     execute._write_inflight_marker = real_marker
 check(v.pos == 0 == book(), f"R3 a close goes out without one ({v.pos}, {book()})")
+
+for leg in ("entry", "close"):
+    v = Binance()
+    wire(v.handle)
+    reset(usd=400)
+    if leg == "close":
+        rounds(2)
+        target(0, {"type": "twap", "duration_min": 4})
+    notes.clear()
+    refused, let = [], [False]
+
+    def place(symbol, signed, *args, **kw):
+        if let[0]:
+            return real_auto(symbol, signed, *args, **kw)
+        if abs(signed) < 399:
+            return False
+        refused.append(signed)
+        raise RuntimeError("margin is not enough")
+    venue_wiring.auto_place_order = place
+    rounds(8)
+    told = [n for n in notes if "margin is not enough" in n]
+    loud = [e for e in errors() if not e.get("silent")]
+    check(len(told) == len(loud) == 1 and not guard.halted(),
+          f"R4 {leg}: {len(refused)} refused in 8 rounds, one notice ({notes}, {errors()})")
+    check(len(refused) < 8 if leg == "entry" else len(refused) == 8,
+          f"R4 {leg}: {'waits longer each time' if leg == 'entry' else 'asked for every round'} ({len(refused)})")
+    let[0] = True
+    rounds(30)
+    check(v.pos == book() == (4.0 if leg == "entry" else 0), f"R4 {leg}: accepted at last ({v.pos}, {book()})")
+    legs = json.load(open(portfolio.REJECT_BACKOFF_PATH))["legs"]
+    check(not legs, f"R4 {leg}: a fill ends the count ({legs})")
+venue_wiring.auto_place_order = real_auto
 portfolio.time = real_time
 
 # ── spot market orders ────────────────────────────────────────────────────────
