@@ -568,6 +568,8 @@ EXEMPT = [
     ('runtime/president_connect.py', '_read_vault', '_paths()["vault"]',
      'vault', 'credential / cert: PermissionError means ACL and must surface at once'),
     ('runtime/president_connect.py', 'lib_supports_vault', 'path', 'code', 'workspace lib source probe'),
+    ('runtime/hyperliquid_connect.py', '_lib_open_local', 'os.path.join(_cl().WORKSPACE, "lib", "venue_traits.py")', 'code',
+     'workspace lib source probe (keygen refuses UPDATE_WORKSPACE on a failed read, the next connect reads again)'),
     ('runtime/hyperliquid_connect.py', 'lib_ready', 'os.path.join(lib, "hl_sign.py")', 'code',
      'workspace lib source probe (keygen refuses UPDATE_WORKSPACE on a failed read, the next connect reads again)'),
     ('runtime/hyperliquid_connect.py', 'lib_ready', 'os.path.join(lib, "account_hyperliquid.py")', 'code',

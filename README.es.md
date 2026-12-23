@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 - **Todas tus estrategias en una sola app.** Backtest, operaciones, barrido de parámetros y versiones de cada una.
 - **Cada estrategia nueva, revisada igual.** Control de look-ahead, p-valor MCPT (un solo activo), meseta de parámetros y walk-forward.
 - **Comisiones reales por defecto.** Una comisión de 0 genera un aviso.
-- **Trading automático ya conectado.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, Hyperliquid (por ahora solo en máquinas en la nube) y futuros sobre índices de Taiwán: SinoPac Futures en Mac y Windows; Capital Futures y President Futures en Windows.
+- **Trading automático ya conectado.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, Hyperliquid y futuros sobre índices de Taiwán: SinoPac Futures en Mac y Windows; Capital Futures y President Futures en Windows.
 - **Paper trading.** Sin claves.
 - **Ideas de la web.** El agente lee unos pocos sitios y trae tres que puedes probar.
 - **Elige tu IA.** Claude Code, Codex, una clave de DeepSeek o Blave AI.

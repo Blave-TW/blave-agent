@@ -10818,7 +10818,7 @@ msgid "cx.hl.notMain"
 msgstr "This isn’t a main account address."
 
 msgid "cx.hl.mode"
-msgstr "Blave doesn’t support this account mode yet."
+msgstr "Blave only supports Standard mode. Switch on Hyperliquid, then connect."
 
 msgid "cx.hl.mainChanged"
 msgstr "The signing account isn’t the one already connected."

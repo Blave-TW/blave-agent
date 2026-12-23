@@ -297,9 +297,9 @@ const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
 const CONNECT_VENUES = { binance: { env: "BINANCE" }, okx: { env: "OKX", pass: true }, bingx: { env: "BINGX" }, gateio: { env: "GATEIO" }, bybit: { env: "BYBIT" }, stockcoin: { env: "STOCKCOIN" },
   bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES }, bitunix: { env: "BITUNIX", modes: BITUNIX_VERIFIED_MODES } };
 /* Hyperliquid(spec hyperliquid-trading §3.8:用錢包連接,沒有貼金鑰這條路):= lib/venue_traits.py hyperliquid 列的 verified_modes。
-   空 = 主網還沒開,連接框不列(跟 lib、trade.js 那份同一次翻開);不進 CONNECT_VENUES,進了就多出貼金鑰那條路。
+   跟 lib、trade.js 那份同一次改;空 = 連接框不列。不進 CONNECT_VENUES,進了就多出貼金鑰那條路。
    測試網:開發版從終端機帶 BLAVE_HL_TESTNET=1 啟動才開(main.js HL_TESTNET),打包版不認 */
-const HYPERLIQUID_VERIFIED_MODES = [];
+const HYPERLIQUID_VERIFIED_MODES = ["standard"];
 // 帶 modes 的那家(真帳只驗了部分帳戶類型)= 空清單時整家關著
 const venueOpen = (v) => !!v && (!Array.isArray(v.modes) || v.modes.length > 0);
 const KEY_SHAPE = /^[\x21-\x7e]{4,256}$/, PASS_SHAPE = /^[^\r\n]{1,256}$/;

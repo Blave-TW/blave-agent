@@ -167,8 +167,9 @@ TRAITS = {
     # Hyperliquid (spec hyperliquid-trading v9 §4.2, §4.3, §5.2): main-dex USDC perps, one-way only. verified_modes
     # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), one only once its
     # real-account runs (§15) passed; an account in another mode is refused at the connect (MODE_UNSUPPORTED). Empty =
-    # locked: no surface, every bind refused, no read, nothing signed (still so on the desktop, below). Same day as the
-    # api's HL_CONNECT_OPEN. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
+    # locked: no surface, every bind refused, no read, nothing signed. The shell's two lists (cloudcmd.js,
+    # trade.js) hold the same value; the api's switches are HL_CONNECT_OPEN and HL_DESKTOP_OPEN. Bound from the connect
+    # box only (§3.6). k-prefixed coins are 1000×
     # (kPEPE = 1000PEPEUSDT; kNEIRO has no Binance match): the Binance name gate stays on, and an entry whose mark is
     # more than binance_price_band from Binance's is refused (spec §4.2: a same-name other coin, a 1000× unit).
     "hyperliquid": {
@@ -264,10 +265,6 @@ TESTNET_MODES = {"hyperliquid": ("standard", "unified")}
 # read once, at import — the same moment lib/hl_sign reads IS_MAINNET: a switch set later in the process opens nothing
 # (audit hl-v-vk V2-1)
 _TESTNET = os.environ.get("BLAVE_HL_TESTNET") == "1"
-# The desktop opens with its own release, together with the shell's two lists (Wei 2026-12-23: cloud first). Until then
-# the row is empty in every process there; delete these lines in that release.
-if os.environ.get("BLAVE_AGENT_LOCAL") == "1" or os.environ.get("BLAVE_HL_STDIN") == "1":
-    TRAITS["hyperliquid"]["verified_modes"] = ()
 
 
 def verified_modes(venue):

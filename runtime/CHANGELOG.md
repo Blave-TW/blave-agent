@@ -28,6 +28,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **整台平倉輪到時間的帳戶:送完手上那筆才停,連同它的子行程一起停(workspace `manager/flatten.py`、`lib/guard.py`)**:Windows 的 venv `python.exe` 是啟動器,`kill()` 只停到它,真正平倉的子行程會繼續送單、握著鎖,下一家就平不到。現在時間一到那個帳戶不再送新單,已送出的最多等 60 秒把結果記好帳,再用 `lib/collect._kill_tree` 停整棵。測試同檔 ⑬(啟動器用 sh 與假 taskkill 模擬,Windows 上沒跑過)。
 - **電腦版兩個以上 Hyperliquid 帳戶,整台平倉每個都平(同稽核 P1-1)**:金鑰那一行由整台那支先讀完,再從 stdin 給每個帳戶的子程序,Hyperliquid 只給那個帳戶自己的;不進參數、環境變數、檔案與 log。原本共用一條 stdin,只有一個拿得到。測試同檔 ⑩。
 - **整台平倉的小修(同稽核 P3-1、P3-2、P3-3、P3-5)**:沒用掉的一次性通行結束時刪掉;過了總時限不再起下一家;下一家正要起來時按〔啟動下單〕就不平、不再暫停它;`agent_turn.parallel_rule` 多帳戶平倉的時間給 660000 ms。測試同檔 ⑪。
+- **Hyperliquid 主網在電腦版開放(standard 帳戶模式;跟電腦版 0.2.8 同一次)**:`venue_traits` 拿掉電腦版程序讀到空清單那三行,跟 workspace lib 那份同一次。**跟外殼兩份清單(`shell/cloudcmd.js`、`shell/renderer/trade.js`)、api 的 `HL_DESKTOP_OPEN` 一起出**:api 沒開時連接框回「還沒開放連接」。測試 `tests/check_hl_contract.py` ④、`tests/check_hyperliquid_surfaces.js` ①。
+- **電腦版連 Hyperliquid 前先看 workspace lib 開了沒(`hyperliquid_connect._lib_open_local`)**:app 更新後 runtime 是新的、workspace 可能還是舊的,那份 lib 在電腦版上仍鎖著。原本會先產生錢包、讓用戶在鏈上授權,綁定才被拒(`MODE_UNSUPPORTED`);現在產生錢包之前就回 `UPDATE_WORKSPACE`。測試網不看。測試 `tests/check_hl_local.py` L。
 
 ## 1.1.206 — 2026-12-23
 
