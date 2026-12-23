@@ -459,7 +459,7 @@ const SF_EDGE = 44, SF_SCROLL_MAX = 8;   // 靠邊自動捲動:進入上下緣 4
 function sfBindDrag(box, sc) {
   const finish = () => { SF.dragActive = false; document.body.classList.remove("is-dragging"); sfFlushWaiters(); };
   box.addEventListener("pointerdown", (e) => {
-    if (SF.dragPointer !== null || e.button !== 0) return;   // 已有一輪在途(含門檻前)
+    if (SF.dragPointer !== null || e.button !== 0 || e.pointerType === "touch") return;   // 已有一輪在途(含門檻前);手指按在列上是捲動,移到資料夾走選單
     const row = e.target.closest(".strat-wrap");
     if (!row || row.parentElement !== box) return;
     if (e.target.closest(".cs-del, .strat-flagbtn")) return;   // 鈕上起手不算

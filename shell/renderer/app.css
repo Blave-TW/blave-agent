@@ -1706,9 +1706,8 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 
 /* ── 策略列的列尾雙鈕 + 旗標 + 拖拉(spec desktop-strat-flags;視覺照雲端工作頁 workspace.css 同一套)──
    .strat-wrap 外包一層給絕對定位的鈕當基準;左 12px 是旗標的軌(色條住這裡,hover / 選中的填色在 .strat-row 上、從軌右側開始,
-   色條與填色永不相碰;策略列因此比上方導覽項內縮 12,web 已接受的巢狀縮排)。整列即拖拉把手:touch-action none 才不會變成捲動 */
+   色條與填色永不相碰;策略列因此比上方導覽項內縮 12,web 已接受的巢狀縮排)。整列即拖拉把手,只認滑鼠與觸控筆;手指是捲動,所以不設 touch-action */
 .strat-wrap { padding-left: var(--space-12); }
-.strat-list .strat-wrap { touch-action: none; }   /* 兩份清單都綁拖拉(整列即把手) */
 .strat-wrap:is(:hover, :has(:focus-visible)) .strat-row { background: color-mix(in srgb, var(--surface-card) 50%, transparent); color: var(--ink); }
 /* 沒有旗標鈕的列:hover 時名字讓出 ✕ 的位置——只在真的有 ✕ 時讓(回合中 ✕ 收起,不留空白截名字)。
    條件包在 :where 裡不加權重,下面武裝那條才蓋得過它 */
