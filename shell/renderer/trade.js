@@ -8698,11 +8698,11 @@ function trPaintOver() {
 }
 /* 總覽最上面的帳戶表(spec multi-account-manage §2.2;= 網頁 pfAcctTbl):一列一個帳戶、各自一顆鈕。
    先算成純資料(進 trShould 的指紋),再畫;內容沒變不動節點,重畫時 data-fk 把焦點還給同一顆 */
-const TR_ACCT_LOGO = ["binance", "bingx", "okx", "gateio", "bybit", "bitget", "sinopac", "president", "capital", "hyperliquid"];
-// 交易所圖;沒有圖的(模擬)留一樣寬的空位
+const TR_ACCT_LOGO = ["binance", "bingx", "okx", "gateio", "bybit", "bitget", "sinopac", "president", "capital", "hyperliquid", "paper"];
+// 交易所圖(模擬用 Blave 的記號,同網頁);沒有圖的(自訂交易所)留一樣寬的空位
 function trAcctLogo(venue) {
   if (TR_ACCT_LOGO.indexOf(venue) < 0) return trEl("span", "acct-logo-gap");
-  const im = trEl("img", "acct-logo"); im.src = "img/venues/" + venue + ".png"; im.alt = ""; return im;
+  const im = trEl("img", "acct-logo"); im.src = "img/venues/" + venue + (venue === "paper" ? ".svg" : ".png"); im.alt = ""; return im;
 }
 function trAcctTblRows(r) {
   const layer = trScopeLayer(r);
