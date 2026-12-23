@@ -582,6 +582,9 @@ const UNCONFIRMED_PAIRS = {
   "tr.ov.evUnconfirmedCloseAllNote": "workspace_ov_ev_unconfirmed_close_all_note",
   "tr.ov.evUnconfirmedReleasedCloseAllFilled": "workspace_ov_ev_unconfirmed_released_close_all_filled",
   "tr.ov.evUnconfirmedReleasedCloseAllNone": "workspace_ov_ev_unconfirmed_released_close_all_none",
+  "tr.ov.evUnconfirmedReleasedCloseAllOpen": "workspace_ov_ev_unconfirmed_released_close_all_none_open",
+  // 啟動框先算訊號、改用帳戶內的帳那句、團隊主機只有擁有者能操作(0.2.8)
+  "tr.opt.catchAfter": "workspace_pf_opt_catch_after", "tr.start.heldWait": "workspace_pf_start_held_wait", "tr.start.bookChange": "workspace_pf_book_change", "team.ownerOnly": "hlc_err_owner",
   "tr.ov.evUnconfirmedInterruptedNote": "workspace_ov_ev_unconfirmed_interrupted_note",
   "tr.err.unconfirmedManual": "workspace_pf_err_unconfirmed_manual",
   "tr.haltUnconfirmedNosym": "workspace_pf_halt_unconfirmed_nosym" };
