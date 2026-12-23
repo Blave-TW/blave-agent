@@ -26,6 +26,7 @@ import os
 import sys
 import tempfile
 import types
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -33,7 +34,7 @@ sys.path.insert(0, os.path.join(ROOT, "runtime"))
 os.chdir(tempfile.mkdtemp(prefix="pos-detail-"))  # guard's state/ lands here
 
 from lib import (account_binance, account_bingx, account_bybit, account_capital,  # noqa: E402
-                 account_gateio, account_okx, account_paper, account_president)
+                 account_gateio, account_okx, account_paper, account_president, account_sinopac)
 import account_reader  # noqa: E402
 from lib import stock_perps  # noqa: E402
 # every symbol here is a coin; the real binance_class GETs Binance exchangeInfo (and then
@@ -223,6 +224,7 @@ PRES = [
     {"root": "TMF", "productid": "TMFK6", "net": 1, "avg_cost_buy": 22100.0,
      "avg_cost_sell": 22000.0, "floating_pnl": 0.0, "point_value": 10},
 ]
+_bot_position_rows = account_president.bot_position_rows
 account_president.bot_position_rows = lambda now=None, book_months=None: PRES
 pr = account_president.get_positions({})
 check(close(pr["TXF"]["entry_price"], 22150.0) and pr["TXF"]["productid"] == "TXFK6"
@@ -326,11 +328,43 @@ for bad in (None, float("nan"), "", True):
 check(total_of([leg(5.0), {"symbol": "X", "side": "long", "size": 1.0, "mark_price": 1.0}])[0] is None, "a row without the key: None")
 check(total_of([leg(2.0), leg(3.0, "BTCUSDC")])[0] == {"USDT": 2.0, "USDC": 3.0}, "a USDC-settled contract is in USDC")
 check(total_of([leg(2.0)], "USD")[0] == {"USDT": 2.0}, "OKX: the account is in USD, its USDT swaps in USDT")
+check(total_of([leg(2.0, "BTCUSDT_260327")])[0] == {"USDT": 2.0}, "a quarterly contract settles in USDT")
+for odd in ("ETHBTC", "BTCUSD1", "BTCU", "BTCUSD", "BTCUSD_260327", "USDTBTC"):
+    check(all(total_of([leg(10.0), leg(-0.05, odd)], c)[0] is None for c in ("USDT", "USD")),
+          f"{odd} does not say it settles in USDT / USDC: None, not added up as USDT")
 check(total_of([leg(2.0)], "USDC")[0] == {"USDC": 2.0}, "Hyperliquid: BTCUSDT is our name, the money is USDC")
 check(all(total_of([leg(2.0)], c)[0] is None and total_of([], c)[0] == {} for c in (None, "VST")), "a currency the platform does not fold: None with a position")
 TW = {"TXF": {"side": "long", "size": 1.0, "unrealized_pnl": None}}
 check(total_of(TW, "TWD")[0] is None and total_of({}, "TWD")[0] == {}, "a TW broker: None with a position, {} when flat")
 check(total_of({"TXF": {"side": None, "size": 0, "unrealized_pnl": None}}, "TWD")[0] == {}, "a size-0 row is not a position")
+# a TW broker's lib leaves rows out of get_positions: its {} is a flat only when the worker's snapshot is one too
+account_president.bot_position_rows = _bot_position_rows
+MONTHS = account_president._contracts
+NOV = datetime(2026, 11, 2, 12, 0, tzinfo=MONTHS.TAIPEI)   # TXFK6 is the bot's month, TXFL6 is not, TXFJ6 is settled
+_bot_rows = MONTHS.bot_rows
+
+
+def tw_total(mod, vid, rows):
+    was = mod._read_snapshot
+    mod._read_snapshot = lambda: {"positions": rows, "listed": {"TXF": ["TXFK6", "TXFL6"]}, "query_started_at": 9e9}
+    MONTHS.bot_rows = lambda held, listed=None, now=None, months=None, **kw: _bot_rows(held, listed, NOV, months, **kw)
+    try:
+        return total_of(mod.get_positions({}), "TWD", vid=vid, _read_snapshot=mod._read_snapshot,
+                        **({} if vid == "capital" else {"split_position_rows": mod.split_position_rows}))[0]
+    finally:
+        mod._read_snapshot, MONTHS.bot_rows = was, _bot_rows
+
+
+for want, held in (({}, []), ({}, [("L6", 0)]), (None, [("L6", 1)]), ({}, [("J6", 1)]), (None, [("J6", 1), ("L6", -1)]),
+                   (None, [("K6", 1)])):
+    held = [{"root": "TXF", "productid": f"TXF{m}", "net": n} for m, n in held]
+    for mod, vid in ((account_sinopac, "sinopac"), (account_president, "president")):
+        got = tw_total(mod, vid, held)
+        check(got == want, f"{vid}: {[(r['productid'], r['net']) for r in held]} → {want} ({got})")
+for want, held in (({}, []), ({}, [("buy", 0.0)]), (None, [("buy", 2.0), ("sell", 2.0)])):
+    got = tw_total(account_capital, "capital", [{"symbol": "TX2611", "side": x, "lots": n} for x, n in held])
+    check(got == want, f"capital: {held} → {want} ({got})")
+check(total_of({}, "TWD", vid="president", _read_snapshot=lambda: 1 / 0)[0] is None, "the snapshot gone meanwhile: None, not {}")
 old_held, account_reader._no_data_held = account_reader._no_data_held, lambda vid: True
 try:
     check(total_of({}, "TWD", positions_from_no_data=lambda: True)[0] is None, "a flat that is not to be trusted: None, not {}")
@@ -340,6 +374,12 @@ PAPER = [leg(10.0, quote_ccy="USD"), leg(6400.0, "TXF", unit="contracts", contra
          leg(-3200.0, "2330", quote_ccy="TWD"), leg(None, "0050", quote_ccy="TWD")]
 got = total_of(PAPER, vid="paper")[0]
 check(got == {"USDT": 10.0, "TWD": 6400.0}, f"paper: each row's currency on its own, TW stocks left out ({got})")
+os.makedirs("strategies/us")
+open("strategies/us/strategy.py", "w").write(
+    'SYMBOL = "AAPL"\ndef fetch_data(hdrs):\n    return fetch_usstock_price("AAPL", "2020-01-01")\n')
+check(total_of([leg(10.0, quote_ccy="USD"), leg(100.0, "AAPL", quote_ccy="USD")], vid="paper")[0] == {"USDT": 10.0}
+      and total_of([leg(100.0, "AAPL", quote_ccy="USD")], vid="paper")[0] == {}, "paper: a US stock is left out, as a TW one")
+check(total_of([leg(3.0, "AAPLUSDT", quote_ccy="USD")], vid="paper")[0] == {"USDT": 3.0}, "…its perpetual is a contract")
 account_paper._paper.snapshot = lambda env: {"positions": [
     {"symbol": "BTCUSDT", "side": "long", "size": 0.1, "entry_price": 100.0, "mark_price": 200.0, "priced": True},
     {"symbol": "TXF", "side": "short", "size": 2.0, "entry_price": 20100.0, "mark_price": 20000.0, "priced": True,
