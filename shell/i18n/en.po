@@ -15802,5 +15802,23 @@ msgstr "Catching up also catches up accounts that are waiting for a new signal."
 msgid "macct.waitTypeB"
 msgstr "“{name}” has no fixed run interval, so it can’t wait for a new signal. Uncheck it, then save."
 
+msgid "macct.signinChanged"
+msgstr "The Blave sign-in changed, so nothing was saved."
+
+msgid "macct.unreadSave"
+msgstr "“{name}” couldn’t be read. You can save once this page updates."
+
+msgid "macct.goneUnsaved"
+msgstr "“{name}” was disconnected. Changes weren’t saved."
+
+msgid "macct.unbindNoSave"
+msgstr "“{name}” is disconnecting. Changes can’t be saved."
+
+msgid "macct.changedSave"
+msgstr "The account’s status just changed, so nothing was saved. Try again."
+
+msgid "macct.changedBox"
+msgstr "The account’s status just changed, so this can’t be saved. Close this and try again."
+
 msgid "macct.changed"
 msgstr "The account’s status just changed, so nothing was sent. Press again."

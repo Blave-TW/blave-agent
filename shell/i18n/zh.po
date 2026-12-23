@@ -15945,5 +15945,23 @@ msgstr "補齊部位時，正在等新訊號的帳戶也會一起補。"
 msgid "macct.waitTypeB"
 msgstr "「{name}」沒有固定的執行週期，不能等新訊號。先取消勾選再存。"
 
+msgid "macct.signinChanged"
+msgstr "Blave 的登入換過了，改動沒有儲存。"
+
+msgid "macct.unreadSave"
+msgstr "讀不到「{name}」的狀態，這一頁更新後就能存。"
+
+msgid "macct.goneUnsaved"
+msgstr "「{name}」已解除連接，改動沒有儲存。"
+
+msgid "macct.unbindNoSave"
+msgstr "「{name}」正在解除連接，不能儲存。"
+
+msgid "macct.changedSave"
+msgstr "帳戶狀態剛變了，沒有儲存。再試一次。"
+
+msgid "macct.changedBox"
+msgstr "帳戶狀態剛變了，不能儲存。關掉這個框再試一次。"
+
 msgid "macct.changed"
 msgstr "帳戶狀態剛變了，這次沒有送出。再按一次。"
