@@ -935,7 +935,7 @@ def _resumed():
 
 
 def _still_paused():
-    """Right before the sends _past_rate_limit does not wrap: lots, spot, a netted restore."""
+    """Right before the sends _past_rate_limit does not wrap: lots, spot."""
     if _resumed():
         raise _Resumed(RESUMED)
 
@@ -1508,20 +1508,29 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             if qty <= 0:
                 continue
         try:
-            order.format_qty(env, sym, qty)
+            _past_rate_limit(vid, lambda: order.format_qty(env, sym, qty))
         except ValueError as e:
             if _BELOW_MIN_RE.search(str(e)):
                 logging.info(f"[{vid}] {sym}: netted share {qty} below minimum — left")
             else:
                 logging.error(f"[{vid}] {sym}: netted share {qty} not restored — {e}")
             continue
+        except Exception as e:   # this row only: the account's other positions are still closed
+            logging.error(f"[{vid}] restoring the netted {sym} failed: {e}")
+            _note_reply(vid, key, e)
+            _record_not_closed(key, vid, e, f"close-all: 還原被淨額的部位失敗: {e}")
+            unclosed.add(key)
+            errors += 1
+            continue
         cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
         _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, _book_cost(row, qty, 0), netted_exit=True)
-        try:
-            _still_paused()
+
+        def give_back():   # a pass of its own each try: one lets a single order through
             with guard.netted_restore(sym, other, qty, "flatten"):
-                result = order.place_market_order(env, sym, other, qty, client_order_id=cid,
-                                                  reduce_only=False)
+                return order.place_market_order(env, sym, other, qty, client_order_id=cid, reduce_only=False)
+
+        try:
+            result = _past_rate_limit(vid, give_back)
             _raise_if_fill_unknown(result)
         except Exception as e:
             u = _unknown_outcome(e, vid, sym, cid)
