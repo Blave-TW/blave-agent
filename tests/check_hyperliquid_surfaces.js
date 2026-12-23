@@ -34,7 +34,7 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     const S = { calls: [], said: [], done: [], refuse: [], ticks: [], hidden: false, replies: o.replies || [{ code: "OK", detail: {} }], state: { phase: "waiting" } };
     const env = {
       HYPERLIQUID: "hyperliquid", CXF: { env: "local", venue: "hyperliquid", acct: null, bound: false, kc: null, hl: false, res: null, ...o.cxf }, CXHL: { timer: null, had: "" }, ENV: { cur: (o.cxf && o.cxf.env) || "local" },
-      TR_BAGS: { cloud: { st: { report: o.report || {} } } }, TR: { env: "local" }, t, $: (id) => (id === "cx-scrim" ? { get hidden() { return S.hidden; } } : { focus() {} }), srSay: (x) => S.said.push(x), cxModalPaint: () => {}, trackFeature: () => {},
+      TR_BAGS: { cloud: { st: { report: o.report || {} } } }, TR: { env: "local" }, t, $: (id) => (id === "cx-scrim" ? { get hidden() { return S.hidden; } } : { focus() { S.at = id; } }), document: { querySelector: (q) => (/cx-upd/.test(q) && S.old && S.old(env.CXF.res) ? { focus() { S.at = "upd"; } } : null) }, srSay: (x) => S.said.push(x), cxModalPaint: () => {}, trackFeature: () => {},
       window: { blave: { hlConnect: async (a) => { S.calls.push(a); if (o.during) o.during(S, env); return S.replies.shift(); }, hlState: async () => S.state } },
       setInterval: (f) => { S.ticks.push(f); return 1; }, clearInterval: () => { S.stopped = true; }, envCloudKind: () => o.kind || "running", kcReady: (k) => /^\d{6}$/.test(k.code), kcFocus: () => {}, kcSay: () => "kc",
       kcNext: (_k, r) => (r.code === "KEY_CHANGE_VERIFY" ? { code: "", view: {} } : null), trAcctRefuse: (x) => (/ACCOUNT_LIMIT|SINGLE_ONLY|SAME_ACCOUNT|UPDATE_WORKSPACE/.test(String(x)) ? { code: x } : null),
@@ -43,8 +43,8 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
       cxAcctDone: (_L, a, _v, r) => S.done.push(["acct", a.kind, r.account]), cxConnected: () => S.done.push(["one"]), cxModalClose: () => S.done.push(["closed"]), trPaint: () => {}, trPollSoon: () => {},
     };
     env.L = { cx: { busy: false }, sig: {}, st: env.TR_BAGS.cloud.st, api: { tradeSend: async () => ({ ok: true }) } }; env.TR_BAGS.local = env.L; env.TR_BAGS.cloud.sig = {}; env.cxBag = () => env.L;
-    const names = Object.keys(env), body = [/const CX_HL_TEXT = \{[\s\S]*?\};/.exec(src)[0], /const CX_HL_REFUSED = .*;/.exec(src)[0], /const cxHlAccount = .*;/.exec(src)[0], /const cxHlHave = .*;/.exec(src)[0], /const cxHlWin = .*;/.exec(src)[0], /const cxHlReplaces = .*;/.exec(src)[0], /const cxHlHeld = .*;/.exec(src)[0], /const cxHlOtherText = .*;/.exec(src)[0], ...["trAcctCanAddCloud", "trAcctCanAddLocal", "cxHlBeside", "cxHlOther", "cxHlText", "cxConnectHl", "cxHlTick", "cxHlDone"].map(cut)].join("\n");
-    Object.assign(S, env, new Function(...names, body + "\nreturn { other: cxHlOther, beside: cxHlBeside, replaces: cxHlReplaces, go: cxConnectHl, tick: cxHlTick, text: cxHlText };")(...names.map((n) => env[n])));
+    const names = Object.keys(env), body = [/const CX_HL_TEXT = \{[\s\S]*?\};/.exec(src)[0], /const CX_HL_REFUSED = .*;/.exec(src)[0], /const cxHlAccount = .*;/.exec(src)[0], /const cxHlHave = .*;/.exec(src)[0], /const cxHlWin = .*;/.exec(src)[0], /const cxHlReplaces = .*;/.exec(src)[0], /const cxHlHeld = .*;/.exec(src)[0], /const cxHlOtherText = .*;/.exec(src)[0], /const cxHlOld = .*;/.exec(src)[0], /const cxHlCloudVer = .*;/.exec(src)[0], ...["trAcctCanAddCloud", "trAcctCanAddLocal", "cxHlBeside", "cxHlOther", "cxHlText", "cxConnectHl", "cxHlTick", "cxHlDone"].map(cut)].join("\n");
+    Object.assign(S, env, new Function(...names, body + "\nreturn { other: cxHlOther, beside: cxHlBeside, replaces: cxHlReplaces, go: cxConnectHl, tick: cxHlTick, text: cxHlText, old: cxHlOld };")(...names.map((n) => env[n])));
     return S;
   };
   { const S = box(); await S.go(); ok("② 第一次綁送 new;成功後框停在等待", J(S.calls) === J([{ env: "local", account: "new" }]) && S.CXF.hl === true && S.ticks.length === 1);
@@ -80,7 +80,8 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     const H = (s, o) => behind({ config_supports_hyperliquid: s, hyperliquid_open: o });
     ok("② 雲端主機太舊", H(false, true) === true && H(true, true) === false && H(false, null) === true && H(false, false) === false && behind(undefined) === true);
     ok("② …Bitget、Bitunix 照舊,別家不看", behind({ config_supports_bitget: false, hyperliquid_open: false }, "bitget") === true && behind({ config_supports_bitunix: true }, "bitunix") === false && behind({}, "okx") === false);
-    const m = cut("cxModalPaint"); ok("② …框裡講先更新雲端主機、給更新鈕、鎖主鈕", /if \(behind\) \{[\s\S]{0,260}?hl \? t\("cx\.hl\.updCloud"\)[\s\S]{0,260}?upCloudUpdate\(b\)/.test(m) && /const behind = cloud && picked && !kc && cxCloudBehind\(venue\);/.test(m)); }
+    const m = cut("cxModalPaint"); ok("② …框裡講先更新雲端主機、給更新鈕、鎖主鈕", /if \(behind\) \{[\s\S]{0,260}?hl \? t\("cx\.hl\.updCloud"\)[\s\S]{0,260}?upCloudUpdate\(b\)/.test(m) && /behind = \(cloud && picked && !kc && cxCloudBehind\(venue\)\) \|\| old;/.test(m));
+    ok("② …按了才被說太舊:同一態、不另寫一行錯誤;主機版本換了就不算數", /const old = hl && !kc && cxHlOld\(CXF\.res\), behind = /.test(m) && /down \? t\("side\.stopped"\) : old \? null : other/.test(m) && /if \(hl && cxHlOld\(CXF\.res\) && CXF\.res\.ver !== cxHlCloudVer\(\)\) CXF\.res = null;/.test(m)); }
   { const S = box({ cxf: { bound: true } }); await S.go(); ok("② 續期送原本那個帳戶", S.calls[0].account === "hyperliquid"); }
   { const S = box({ cxf: { acct: { kind: "rekey", a: { id: "hyperliquid__a2" } }, bound: true } }); await S.go(); S.state = { phase: "bound", account: "hyperliquid__a2" }; await S.tick(); ok("② 多帳戶續期送那個 id", S.calls[0].account === "hyperliquid__a2" && J(S.done) === J([["acct", "rekey", "hyperliquid__a2"]])); }
   { const S = box(); await S.go(); S.state = { phase: "expired" }; await S.tick(); ok("② 過期:回到表單、講過期", S.CXF.hl === false && S.said.pop() === "cx.hl.expired" && S.stopped === true); }
@@ -88,6 +89,10 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
   { const S = box({ cxf: { acct: { kind: "add" } }, replies: [{ code: "ACCOUNT_LIMIT", detail: {} }] }); await S.go(); ok("② 新增被拒:帳戶那組的句子、記 macct_refused", S.said.pop() === "acct:ACCOUNT_LIMIT" && J(S.refuse) === J(["ACCOUNT_LIMIT"]) && S.CXF.hl === false); }
   { const S = box({ replies: [{ code: "KEY_CHANGE_VERIFY", detail: {} }, { code: "KEY_CHANGE_CODE_EXPIRED", detail: {} }, { code: "KEY_CHANGE_VERIFY", detail: {} }] }); await S.go(); ok("② 關卡:換到驗證碼那一步", !!S.CXF.kc);
     await S.go(); ok("② 碼沒滿不送", S.calls.length === 1); S.CXF.kc.code = "123456"; await S.go(); ok("② 碼過期:不帶碼再要一組", S.calls.length === 3 && S.calls[1].keyChangeCode === "123456" && S.calls[2].keyChangeCode === undefined && S.CXF.kc.code === ""); }
+  { // 旗標說夠新、按了主機才說太舊(多帳戶加開、續期):雲端給更新鈕、焦點在它;這台電腦、別的拒絕照舊一句話
+    const no = async (cxf, r) => { const S = box({ cxf, replies: [r] }); S.L.st.cloud = { config_version: "1.2.3" }; await S.go(); return [!!S.old(S.CXF.res), S.at, S.CXF.res.ver || null, S.said.pop()]; }, add = { acct: { kind: "add" } };
+    const g = [await no({ env: "cloud", ...add }, { code: "REJECTED", detail: { refused: "UPDATE_WORKSPACE" } }), await no({ env: "cloud", bound: true }, { code: "UPDATE_WORKSPACE", detail: {} }), await no({ env: "local", ...add }, { code: "UPDATE_WORKSPACE", detail: {} }), await no({ env: "cloud", ...add }, { code: "ACCOUNT_LIMIT", detail: {} })];
+    ok("② 雲端按了才被說主機太舊:給更新鈕、記下那時的版本;這台電腦與別的拒絕不給", J(g) === J([[true, "upd", "1.2.3", "cx.hl.updCloud"], [true, "upd", "1.2.3", "cx.hl.updCloud"], [false, "cx-go", null, "cx.hl.updLocal"], [false, "cx-go", null, "acct:ACCOUNT_LIMIT"]]), g); }
   { const S = box({ during: (x) => { x.hidden = true; } }); await S.go(); ok("② 等的時候關了框:結果不上畫面", S.CXF.hl === false && !S.ticks.length); }
   { const S = box({ cxf: { env: "cloud" }, kind: "stopped" }); await S.go(); ok("② 雲端主機沒在跑:不送", !S.calls.length); }
   { const S = box({ cxf: { env: "cloud" } }); await S.go(); await S.tick(); ok("② 雲端:回報還沒出現就等", S.CXF.hl && !S.done.length); S.L.st.report.ids = ["hyperliquid"]; await S.tick(); ok("② 雲端:回報出現就關框", J(S.done) === J([["closed"]])); }

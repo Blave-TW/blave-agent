@@ -11226,7 +11226,8 @@ function cxModalPaint() {
   const down = cloud && envCloudKind(TR_BAGS.cloud.st) !== "running";
   // picked = 選了一家交易所(磚那一態與模擬送出那一下都不是)
   const venue = CXF.venue, picked = !!venue && venue !== PAPER, locked = !cloud && Date.now() < CXF.lockUntil, hl = venue === HYPERLIQUID, kc = cloud || hl ? CXF.kc : null;
-  const behind = cloud && picked && !kc && cxCloudBehind(venue);
+  if (hl && cxHlOld(CXF.res) && CXF.res.ver !== cxHlCloudVer()) CXF.res = null;   // 主機更新完了:那次的拒絕不算數,回到可以按
+  const old = hl && !kc && cxHlOld(CXF.res), behind = (cloud && picked && !kc && cxCloudBehind(venue)) || old;
   const blank = !kc && !L.cx.busy && picked && (behind || cxKeysBlank(venue));
   const other = hl && !kc && !behind ? cxHlOther() : null;
   const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || !!other || (!!kc && !kcReady(kc));
@@ -11333,7 +11334,7 @@ function cxModalPaint() {
     box.appendChild(s2);
   }
   const slot = trEl("div", ""); slot.setAttribute("role", "status"); box.appendChild(slot);
-  const msg = down ? t("side.stopped") : other ? cxHlOtherText(other) : (picked || (cloud && venue === PAPER)) && CXF.res ? (hl ? cxHlText(CXF.res) : cxChkText(CXF.res)) : L.cx.err;
+  const msg = down ? t("side.stopped") : old ? null : other ? cxHlOtherText(other) : (picked || (cloud && venue === PAPER)) && CXF.res ? (hl ? cxHlText(CXF.res) : cxChkText(CXF.res)) : L.cx.err;
   const calm = !down && CXF.res && (cloud ? cxCalm(CXF.res) : (CXF.res.code === "RATE_LIMITED" && venue === BINANCE) || cxGateSlow(CXF.res));
   if (msg) {
     const p = trEl("p", "plan-err" + (calm ? " is-calm" : "")), m = trEl("span", "fault-mark"), s = trEl("span", "", msg);
@@ -11402,6 +11403,9 @@ const CX_HL_TEXT = { NO_SEAL: "sp.err.noSeal", SEAL_UNAVAILABLE: "sp.err.noSeal"
   DAEMON_DOWN: "cx.down", TIMEOUT: "cx.chk.engineTimeout", RATE_LIMITED: "tr.cloud.tooSoon", UNKNOWN: "cx.hl.noKey", BAD_ARGS: "cx.hl.noKey", REPLACED: "cx.hl.noKey", DUPLICATE: "cx.hl.noKey", NETWORK_MISMATCH: "cx.hl.noKey" };
 // 簽完名才被拒(只有這台電腦這一條會回):鏈上已經授權,原因後面接去哪裡撤
 const CX_HL_REFUSED = { MODE_UNSUPPORTED: "cx.hl.mode", NOT_MAIN_ACCOUNT: "cx.hl.notMain", MAIN_CHANGED: "cx.hl.mainChanged", SAME_ACCOUNT: "cx.hl.same", NO_ACCOUNT: "cx.hl.noAccount", WALLET_MISMATCH: "cx.hl.wallet" };
+// 雲端:開框時旗標說夠新(旗標整台主機一個,已連著的版本夠續期、不夠再加一個),按了才被主機說太舊。跟開框就知道太舊同一態:給〔立即更新〕、主鈕停用(同網頁 hlOld)
+const cxHlOld = (r) => CXF.env === "cloud" && CXF.venue === HYPERLIQUID && !!r && !r.refused && ((r.detail || {}).refused || r.code) === "UPDATE_WORKSPACE";
+const cxHlCloudVer = () => ((TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) || {}).config_version || null;
 function cxHlText(r) {
   const c = (r && r.code) || "UNKNOWN", d = (r && r.detail) || {};
   if (r && r.refused) {
@@ -11448,7 +11452,8 @@ async function cxConnectHl() {
     clearInterval(CXHL.timer); CXHL.timer = setInterval(cxHlTick, 2000); return;
   }
   if (acct && acct.kind === "add") trAcctRefuseTrack({ error: CXF.res.detail.refused || CXF.res.code });
-  srSay(cxHlText(CXF.res)); cxModalPaint(); $("cx-go").focus();
+  if (cxHlOld(CXF.res)) CXF.res.ver = cxHlCloudVer();
+  srSay(cxHlText(CXF.res)); cxModalPaint(); (document.querySelector('#cx-body [data-fk="cx-upd"]') || $("cx-go")).focus();
 }
 async function cxHlTick() {
   if ($("cx-scrim").hidden || CXF.venue !== HYPERLIQUID || !CXF.hl) { clearInterval(CXHL.timer); return; }
