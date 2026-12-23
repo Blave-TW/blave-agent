@@ -264,10 +264,8 @@ def _request(method, path, env, params=None, signed=True, retries=3):
         )
 
     guard.audit("order_attempt", **fields)
-    # spot limit POSTs are still resent (to the fallback domain) on a dropped connection
     swap = path == "/openApi/swap/v2/trade/order"
-    placing = method == "POST" and (swap or (path == "/openApi/spot/v1/trade/order"
-                                             and (params or {}).get("type") == "MARKET"))
+    placing = method == "POST" and (swap or path == "/openApi/spot/v1/trade/order")
     try:
         data = _send(method, path, env, params, signed, retries, no_resend=placing)
     except _SendUnknown as e:
@@ -287,7 +285,7 @@ def _request(method, path, env, params=None, signed=True, retries=3):
 
 
 def _send(method, path, env, params=None, signed=True, retries=3, no_resend=False):
-    """no_resend (swap order and spot market order POSTs): once the request may have reached
+    """no_resend (order POSTs, swap and spot): once the request may have reached
     BingX it is never sent again — not to the fallback domain, not on a later attempt. A dropped
     connection, a read timeout, a body cut mid-transfer, a 5xx, a 2xx that is not JSON or a
     SEND_UNKNOWN_CODES answer raises _SendUnknown. Only a connect timeout or a socket that never
@@ -677,7 +675,9 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
             return {"status": "post_only_rejected"}
         raise
     if not order.get("orderId"):
-        raise BingXError("N/A", f"limit order response missing orderId: {order}", "trade/order")
+        raise OrderNotConfirmed(f"limit order {client_order_id} accepted without an orderId ({order}) — it may "
+                                f"rest or have filled; do not resubmit", venue="bingx", venue_symbol=symbol,
+                                client_order_id=client_order_id)
     order["order_id"] = order["orderId"]
     return order
 
@@ -1288,8 +1288,8 @@ def place_spot_limit_order(env, symbol, side, base_qty, price, client_order_id=N
         raise
     order = data if isinstance(data, dict) else {}
     if not order.get("orderId"):
-        raise BingXError("N/A", f"spot limit response missing orderId: {list(order)}",
-                         "trade/order")
+        raise OrderNotConfirmed(f"spot limit order {client_order_id} accepted without an orderId ({list(order)}) "
+                                f"— it may rest or have filled; do not resubmit", client_order_id=client_order_id)
     order["orderId"] = str(order["orderId"])
     order["order_id"] = order["orderId"]
     return order

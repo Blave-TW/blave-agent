@@ -150,13 +150,13 @@ except ImportError:  # half-updated workspace: not parkable, reported as an orde
 class OrderNotConfirmed(_OutcomeUnknown):
     """An order Bybit took, or may have taken, whose outcome is not known: no usable
     answer to the POST, or no terminal state read before the confirm timeout. It may
-    have filled — query it, never resubmit. A linear market order carries venue /
+    have filled, or still rest — query it, never resubmit. A linear order carries venue /
     venue_symbol (canonical) / order_id or orderLinkId so lib/portfolio can park it;
-    a spot order carries no venue (not parkable: a spot market order HALTs)."""
+    a spot order carries its ids only (lib/venue_wiring adds the venue: _spot_unknown)."""
 
 
 class _SendUnknown(Exception):
-    """A linear market order POST whose outcome is unknown; _request turns it into
+    """An order POST whose outcome is unknown; _request turns it into
     OrderNotConfirmed carrying the orderLinkId."""
 
 
@@ -227,8 +227,7 @@ def _request(env, method, path, params=None, body=None, retries=3):
         )
     guard.audit("order_attempt", **fields)
     b = body or {}
-    # market orders only: limit POSTs keep the resend-with-orderLinkId transport
-    placing = path == "/v5/order/create" and b.get("orderType") == "Market"
+    placing = path == "/v5/order/create"
     try:
         data = _send(env, method, path, params, body, retries, no_resend=placing)
     except _SendUnknown as e:
@@ -271,7 +270,7 @@ def _never_sent(e):
 
 
 def _send(env, method, path, params=None, body=None, retries=3, no_resend=False):
-    """no_resend (market order POSTs): once the request may have reached Bybit it is
+    """no_resend (order POSTs): once the request may have reached Bybit it is
     never sent again — a dropped connection, a read timeout, a body cut mid-transfer, a 5xx,
     a 2xx that is not JSON or a SEND_UNKNOWN_CODES answer raises _SendUnknown. Only a connect
     timeout or a socket that never opened (refused, DNS), 10002 (refused at authentication,
@@ -312,10 +311,7 @@ def _send(env, method, path, params=None, body=None, retries=3, no_resend=False)
             if no_resend and not isinstance(e, requests.exceptions.ConnectTimeout) \
                     and not _never_sent(e):
                 raise _SendUnknown(f"{type(e).__name__}: {str(e)[:120]}") from e
-            # A limit POST whose response died may still have landed.
-            # Bybit's orderLinkId dedup is permanent (110072 even after fill,
-            # measured), so a resend carrying the same orderLinkId is answered
-            # 110072 and resolved below rather than placed twice.
+            # what is left here: reads, cancels, settings, and an order POST that never left
             if method.upper() == "POST" and not (body or {}).get("orderLinkId"):
                 raise
             last_err = e
@@ -778,6 +774,16 @@ def _post_only_refused(env, category, oid):
     return str(row.get("rejectReason") or "").lower() == _POST_ONLY_REJECT
 
 
+def _limit_id(res, body, venue=None):
+    """The orderId of an accepted limit order; none = Bybit took it and it may rest."""
+    if not res.get("orderId"):
+        cid = body.get("orderLinkId")
+        raise OrderNotConfirmed(f"bybit limit order {cid} accepted without an orderId ({res}) — it may rest or "
+                                f"have filled; do not resubmit", venue=venue, venue_symbol=body["symbol"],
+                                client_order_id=cid)
+    return res["orderId"]
+
+
 def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
                       price: float, client_order_id: str = None,
                       reduce_only: bool = False, time_in_force: str = "GTC",
@@ -809,7 +815,7 @@ def place_limit_order(env: dict, symbol: str, direction: str, qty: float,
     if client_order_id:
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
-    oid = res["orderId"]
+    oid = _limit_id(res, body, "bybit")
     if post_only and _post_only_refused(env, "linear", oid):
         return {"status": "post_only_rejected", "order_id": oid}
     return {"order_id": oid, "status": "open"}
@@ -1093,27 +1099,27 @@ def place_spot_limit_order(env: dict, symbol: str, side: str, base_qty: float,
     if client_order_id:
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
-    oid = res["orderId"]
+    oid = _limit_id(res, body)
     if post_only and _post_only_refused(env, "spot", oid):
         return {"status": "post_only_rejected", "order_id": oid}
     return {"order_id": oid, "status": "open"}
 
 
-def get_spot_order(env: dict, symbol: str, order_id: str) -> dict:
-    rows = (_request(env, "GET", "/v5/order/realtime",
-                     {"category": "spot", "orderId": order_id}).get("list") or [])
-    if not rows:
-        rows = (_request(env, "GET", "/v5/order/history",
-                         {"category": "spot", "orderId": order_id}).get("list") or [])
-    if not rows:
+def get_spot_order(env: dict, symbol: str, order_id: str = None, client_order_id: str = None) -> dict:
+    """By orderId, or by our orderLinkId."""
+    if not order_id and not client_order_id:
+        raise ValueError("get_spot_order needs order_id or client_order_id")
+    row = _find_order_row(env, "spot", {"orderId": order_id} if order_id else {"orderLinkId": client_order_id})
+    if not row:
         # not listed is not "ended with no fill": the caller would send the same order again
-        raise BybitError(f"bybit {symbol}: order {order_id} is in neither realtime nor history")
-    row = rows[0]
+        raise BybitError(f"bybit {symbol}: order {order_id or client_order_id} is in neither realtime nor history")
     raw = str(row.get("orderStatus") or "").lower()
     status = "filled" if raw in _FILLED else ("canceled" if raw in _GONE else "open")
     avg = row.get("avgPrice")
     return {
         "status": status,
+        "order_id": row.get("orderId"),
+        "client_order_id": row.get("orderLinkId") or "",
         "orig_qty": float(row.get("qty") or 0),
         "executed_qty": float(row.get("cumExecQty") or 0),
         "avg_price": float(avg) if avg not in (None, "") else 0.0,

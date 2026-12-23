@@ -14,7 +14,7 @@ still retried; a plain rejection is still BybitError; a poll that fails througho
 OrderNotConfirmed with the order id; resolve_unknown_order through
 venue_wiring.query_parked_order reads a fill / a no-fill by orderLinkId or orderId (realtime,
 then history, then the executions around the park) and keeps an order Bybit cannot find
-unknown; limit POSTs keep the resend-with-orderLinkId transport; every request carries
+unknown; limit POSTs, linear and spot, go through the same transport; every request carries
 referer Ue001036.
 
 Run: cd blave-agent && .venv/bin/python tests/check_bybit_order_outcome_unknown.py
@@ -407,20 +407,28 @@ check(bb.resolve_unknown_order(ENV, "BTCUSDT", client_order_id="rc1") is None,
 check(bb.resolve_unknown_order(ENV, "BTCUSDT") is None, "resolve: no id at all → None")
 check(not CALLS["POST"], "resolve sends no POST")
 
-# ── outside this batch: limit orders keep the resend-with-orderLinkId transport ───
-wire([requests.exceptions.ConnectionError("reset"), bybit(code=110072, msg="OrderLinkedID is duplicate")],
+# ── limit orders, linear and spot: the same transport ───────────────────────────
+for label, ans in (("dropped connection", requests.exceptions.ConnectionError("reset")),
+                   ("read timeout", requests.exceptions.ReadTimeout("t")), ("answer without an orderId", bybit({}))):
+    for name, venue, go in (
+            ("limit", "bybit", lambda: bb.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 67000, client_order_id="rc3")),
+            ("spot limit", None, lambda: bb.place_spot_limit_order(ENV, "BTCUSDT", "buy", 0.01, 67000,
+                                                                   client_order_id="rc3"))):
+        wire([ans], [rows()])
+        try:
+            go()
+            check(False, f"{name}, {label}: must raise")
+        except bb.OrderNotConfirmed as e:
+            check(len(CALLS["POST"]) == 1 and e.client_order_id == "rc3" and e.venue == venue
+                  and e.venue_symbol == "BTCUSDT", f"{name}, {label}: sent once, unknown under its orderLinkId")
+wire([requests.exceptions.ConnectionError("reset")], [rows(order_row("New", oid="91", link="rc3"))])
+got = bb.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 67000, client_order_id="rc3")
+check(len(CALLS["POST"]) == 1 and got["order_id"] == "91", f"limit: Bybit lists it → that order, sent once ({got})")
+wire([requests.exceptions.ConnectTimeout("t"), bybit(code=110072, msg="OrderLinkedID is duplicate")],
      [rows(order_row("New", oid="91", link="rc3"))])
 got = bb.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 67000, client_order_id="rc3")
 check(len(CALLS["POST"]) == 2 and got["order_id"] == "91",
-      f"limit: a dropped connection is resent with the same orderLinkId, 110072 resolved to the order ({got})")
-wire([requests.exceptions.ReadTimeout("t")], [FILLED])
-try:
-    bb.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 67000, client_order_id="rc3")
-    check(False, "limit read timeout must raise")
-except bb.OrderNotConfirmed:
-    check(False, "limit read timeout: not parked by this batch")
-except requests.exceptions.ReadTimeout:
-    check(len(CALLS["POST"]) == 1, "limit read timeout: raised as before, sent once")
+      f"limit: a POST that never left is sent again, 110072 → the order already taken ({got})")
 wire([ACCEPTED], [requests.exceptions.ReadTimeout("t")])
 try:
     bb.place_spot_market_order(ENV, "BTCUSDT", "buy", quote_qty=10, client_order_id="rc4")

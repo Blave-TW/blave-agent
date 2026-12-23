@@ -282,6 +282,14 @@ def _takes_kw(fn, name):
         return False
 
 
+def _spot_unknown(e, vid, sym, order):
+    """Let a spot order's lib/unconfirmed.OrderOutcomeUnknown be parked when its order can be read again on
+    the spot side (_parked_spot_row): by the venue's id, or by ours where get_spot_order takes it. Else it
+    keeps no venue: it HALTs."""
+    known = e.order_id or e.client_order_id and _takes_kw(order.get_spot_order, "client_order_id")
+    e.venue, e.venue_symbol = (vid, sym) if known else (None, None)
+
+
 def _placing(vid, sym, cid, fn, *args, **kw):
     """fn(*args, **kw), an order call. A lib whose OrderNotConfirmed does not derive from
     lib/unconfirmed.OrderOutcomeUnknown yet would read as a rejection and be sent again
@@ -1267,9 +1275,14 @@ def auto_limit_toolkit(symbol, reduce_only=False):
                                    owned, held)
                     if base_qty <= 0:
                         return False
-            res = order.place_spot_limit_order(
-                env, sym, "buy" if _buy else "sell", base_qty, price,
-                client_order_id=cid or _cid(), post_only=True)
+            try:
+                res = order.place_spot_limit_order(
+                    env, sym, "buy" if _buy else "sell", base_qty, price,
+                    client_order_id=cid or _cid(), post_only=True)
+            except Exception as e:
+                if hasattr(e, "parkable"):  # lib/unconfirmed.OrderOutcomeUnknown
+                    _spot_unknown(e, vid, sym, order)
+                raise
             if isinstance(res, dict) and res.get("order_id") is not None:
                 sides[str(res["order_id"])] = "buy" if _buy else "sell"
             return res
@@ -1854,16 +1867,28 @@ def query_parked_order(entry):
         return None
 
 
+def _parked_spot_row(order, env, sym, entry):
+    """The spot order row of a parked order, by the venue's id, else by ours (it must be the row's
+    own). None = not known; a venue that does not list it raises."""
+    oid, cid = entry.get("order_id"), entry.get("client_order_id")
+    if oid:
+        return order.get_spot_order(env, sym, oid)
+    if not cid or not _takes_kw(order.get_spot_order, "client_order_id"):
+        return None
+    row = order.get_spot_order(env, sym, client_order_id=cid)
+    return row if row.get("order_id") and row.get("client_order_id") == cid else None
+
+
 def _spot_parked_outcome(order, venue, sym, entry):
     """query_parked_order for an order a spot chase parked (limit; a hand-written place_order may
     trade perps under a spot key, and parks without it): the venue lib's resolve_unknown_order asks
-    its perp side, so the spot order row is read by its id (none = unknown). A buy's quantity is net
-    of its fee, as every spot fill is booked (spot_book_qty)."""
-    oid = entry.get("order_id")
-    if not oid:
-        return None
+    its perp side, so the spot order row is read (_parked_spot_row; none = unknown). A buy's quantity
+    is net of its fee, as every spot fill is booked (spot_book_qty)."""
     env = read_env()
-    row = order.get_spot_order(env, sym, oid)
+    row = _parked_spot_row(order, env, sym, entry)
+    if row is None:
+        return None
+    oid = entry.get("order_id") or row["order_id"]
     st = _norm_order(row)
     qty, price = st["executed_qty"], st["avg_price"]
     if qty <= 0:
@@ -1891,6 +1916,8 @@ def cancel_parked_order(entry):
         order = importlib.import_module(f"lib.order_{venue_of(venue)}")
         if spot and oid:
             order.cancel_spot_order(read_env(), sym, oid)
+        elif spot and cid and _takes_kw(order.cancel_spot_order, "client_order_id"):
+            order.cancel_spot_order(read_env(), sym, client_order_id=cid)
         elif spot:
             return False
         elif oid:
