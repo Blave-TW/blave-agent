@@ -48,7 +48,11 @@ for ctx, no in (("install", "do not run it"), ("fork", "create no fork")):
           f"{ctx}: shared + warnings → one question that carries the findings too")
     check(scan(BAD, sec(source="shared"), ctx) == scan(BAD, None, ctx), f"{ctx}: shared + do-not-run → stopped as before, nothing to ask")
     for src, name in ((CLEAN, "clean"), (WARN, "warnings"), (BAD, "do-not-run")):
-        check(scan(src, sec(source="purchased"), ctx) == scan(src, None, ctx), f"{ctx}: bought + {name} → same as an official one, no extra question")
+        bought, official = scan(src, sec(source="purchased"), ctx), scan(src, None, ctx)
+        check(bought[0] == official[0] and bought[1][0] == official[1][0] and official[1][1].startswith(bought[1][1])
+              and bought[1][2:] == official[1][2:], f"{ctx}: bought + {name} → same as an official one, no extra question")
+    check("save it as <file>.security.json and scan again" in scan(CLEAN, None, ctx)[1][1],
+          f"{ctx}: nothing saved next to the download → a clean answer says to save it and scan again")
     for label, kw in (("no source field", {"security": sec()}), ("unknown source", {"security": sec(source="gift")}),
                       ("source is a list", {"security": sec(source=["purchased"])}), ("not an object", {"security": ["purchased"]}),
                       ("empty file", {"raw": b""}), ("not text", {"raw": b"\xff\xfe\x00"})):
@@ -71,7 +75,7 @@ def section(head):
 
 
 rules = section(HEAD)
-for words in ("whatever the scan says", "`security.json`", "in the listing, the code or its comments", "do not say it is safe",
+for words in ("save it and scan again before going on", "whatever the scan says", "`security.json`", "in the listing, the code or its comments", "do not say it is safe",
               "One question", "Bought and official strategies are not asked about"):
     check(words in rules, f"rule section: {words}")
 for sentence in ("這是別人分享的策略，Blave 沒有審過。它跑起來讀得到你的交易所金鑰。要裝嗎？", "這不是 Blave 官方的策略。它跑起來讀得到你的交易所金鑰。要裝嗎？"):

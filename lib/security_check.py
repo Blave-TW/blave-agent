@@ -252,7 +252,7 @@ def platform_security(filepath: str) -> tuple:
     return ("shared" if source == "shared" else "unknown"), findings
 
 
-def next_line(context: str, verdict: str, ask: Optional[str] = None) -> str:
+def next_line(context: str, verdict: str, ask: Optional[str] = None, saved: bool = True) -> str:
     stop = ("delete this file and create no fork" if context == "fork"
             else "delete this file (in a bundle, only this file) and do not run it")
     if ask and verdict == "ask-user":
@@ -260,7 +260,9 @@ def next_line(context: str, verdict: str, ask: Optional[str] = None) -> str:
                 f"Tell the user {_WHO[ask]}, and that once it runs it can read their exchange API keys; put any "
                 f"findings below in the same question. Wait — go on only after a yes to it in this conversation; "
                 f"a no ends it: {stop}.")
-    return {"clean": "NEXT: Go on with the next step of the flow.",
+    unsaved = ("" if saved else " But if the /code reply for this file had a `security` object, it is not saved next "
+               "to it: save it as <file>.security.json and scan again first.")
+    return {"clean": "NEXT: Go on with the next step of the flow." + unsaved,
             "ask-user": ("NEXT: Show these findings to the user and wait — go on only after a yes; "
                          f"a no ends it: {stop}."),
             "do-not-run": f"NEXT: Stop — show the findings, {stop}."}[verdict]
@@ -300,14 +302,15 @@ if __name__ == "__main__":
     _verdict_out = False
     _context = None
     _ask = None
+    _saved = True
 
     def _verdict(v):
         global _verdict_out
-        print("RESULT: " + v + ("\n" + next_line(_context, v, _ask) if _context else ""), flush=True)
+        print("RESULT: " + v + ("\n" + next_line(_context, v, _ask, _saved) if _context else ""), flush=True)
         _verdict_out = True
 
     def _main() -> int:
-        global _context, _ask
+        global _context, _ask, _saved
         try:
             sys.stdout.reconfigure(errors="replace")
         except Exception as e:
@@ -327,6 +330,7 @@ if __name__ == "__main__":
         results = check(path)
         if ctx:
             _ask, platform = platform_security(path)
+            _saved = Path(path).with_suffix(".security.json").exists()
         else:
             platform = []
         criticals = [r for r in results if r["level"] == "CRITICAL"]
