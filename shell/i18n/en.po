@@ -4287,7 +4287,7 @@ msgid "priv.fine"
 msgstr "Records are kept for 25 months. Anything that can’t be sent is dropped, and nothing in the app depends on it."
 
 msgid "priv.kept"
-msgstr "While signed in, only an “off” value is sent, to stop reminder emails. Earlier records are kept for 25 months."
+msgstr "While signed in, “off” and the app version are still sent, to stop reminder emails and check which features you can use. Earlier records are kept for 25 months."
 
 msgid "about.id"
 msgstr "Installation ID"
