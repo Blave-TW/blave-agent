@@ -171,7 +171,7 @@ The flow is FORK → EDIT → DEPLOY → SWITCH:
    name that carries a version is *Forking from a version* below, where
    `{name}_v{n}` says which version the code came from.)
 3. Backtest the fork; show the result next to the original's current stats.
-   Not satisfied → iterate (AGENTS.md › Iteration Brakes, by tier) or discard the
+   The user is not satisfied → iterate (AGENTS.md › Iteration Brakes, by tier) or discard the
    fork; the live strategy was never touched.
 4. **Have the user pick the fork into 下單設定 (amount 0) BEFORE switching** and confirm one run
    has written `strategies/<fork>/state.json`. A funded strategy with no

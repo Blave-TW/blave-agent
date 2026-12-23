@@ -64,6 +64,34 @@ ok("rule in both sinks (TG too) only with a ledger; tier and limit in it", lambd
     "基本額度" in bp(iterate={"tier": "basic", "max_rounds": 1}) and "完整額度" in bp(suggest_directive=True, iterate={"tier": "full", "max_rounds": 10})
     and "10 輪" in bp(iterate={"tier": "full", "max_rounds": 10}) and "自動迭代" not in bp() and "自動檢查" not in bp(), ""))
 SRC = open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").read()
+
+
+def _doc(*p):
+    return open(os.path.join(ROOT, *p), encoding="utf-8").read()
+
+
+def _new_values_only():
+    # new parameter values only = Adopt: one backtest, then stop; every doc the agent reads says the same
+    runs = next(l for l in _doc("AGENTS.md").splitlines() if l.startswith("- **When the flow runs:**"))
+    lib = _doc("references", "lib.md")
+    adopt = lib[lib.index("- **Adopt** — "):lib.index("- **Rescan** — ")]
+    fork = next(l for l in _doc("references", "marketplace.md").splitlines() if l.startswith("6. **A fork is a draft"))
+    got = {
+        "AGENTS": "or only new parameter values (`lib.md` › *Adopt*)" in runs,
+        "adopt: typed counts, one run, stop": all(w in adopt for w in (
+            "typed (「改成 1.5, 1」", "run the backtest once", "report the new stats, stop", "no scan", "no logic change",
+            "no `lib.iterate.finish`", "no walk-forward")),
+        "adopt: a funded strategy is forked": "Amount > 0 in the order settings → never in place:** fork first" in adopt,
+        "adopt: several sets": "never call it the best" in adopt and "then `lib.iterate.finish(name)` before replying" in adopt,
+        "adopt: tuning still iterates": "They also ask to tune" in adopt and "the Iteration Brakes flow runs as usual" in adopt,
+        "lib.md: nothing is picked on the web": "the user picks on the web" not in lib,
+        "marketplace": "a logic change the user asks for starts the Iteration Brakes flow" in fork and "like any logic change" not in fork,
+        "strategy-code": "The user is not satisfied → iterate" in _doc("references", "strategy-code.md"),
+    }
+    return all(got.values()), got
+
+
+ok("only new parameter values (typed or picked): one backtest then stop, in every doc that says when to iterate", _new_values_only)
 ok("both build_prompt call sites pass iterate=iter_led", lambda: (lambda calls: (
     len(calls) == 2 and all("iterate=iter_led" in c for c in calls), calls))(re.findall(r"prompt = build_prompt\((.*?)\)\n", SRC, re.S)))
 ok("the turn id is the ledger's (one id, written before the prompt)", lambda: (
