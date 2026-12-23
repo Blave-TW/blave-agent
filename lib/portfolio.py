@@ -647,7 +647,8 @@ def order_venue(exchange, error=None):
             return seen
         # as routed: none, an added account's id, a TW broker, a venue the user wired (no official lib)
         if not isinstance(exchange, str) or not exchange or venue_of(exchange) != exchange \
-                or venue_traits.has(exchange, 'hand_wired') or not os.path.isfile(f'lib/order_{exchange}.py'):
+                or venue_traits.has(venue_of(exchange), 'hand_wired') \
+                or not os.path.isfile(f'lib/order_{venue_of(exchange)}.py'):
             return exchange
         from lib.venue_wiring import detect_venue, hand_wired_venue, official_venues, read_env
         env = read_env()
@@ -1062,12 +1063,12 @@ def _hand_wired_held(venue, symbol, b, told_at):
     """Lots of the book's month a TW broker's account holds on the bot's side, by its worker's snapshot. None = not known:
     the book's month is a guess, or the read began before the close told at `told_at` (UTC, order_errors) had settled."""
     import importlib
-    v, months = venue_of(venue), set(b.get('months') or {})
+    months = set(b.get('months') or {})
     if not months or b.get('months_guess'):
         return None
-    acct = importlib.import_module(f'lib.account_{v}')
-    if venue_traits.has(v, 'resolved_contracts'):   # 群益: a row per contract
-        code, net = importlib.import_module(f'lib.order_{v}').CAPITAL_FUT_RE, 0.0
+    acct = importlib.import_module(f'lib.account_{venue_of(venue)}')
+    if venue_traits.has(venue_of(venue), 'resolved_contracts'):   # 群益: a row per contract
+        code, net = importlib.import_module(f'lib.order_{venue_of(venue)}').CAPITAL_FUT_RE, 0.0
         for c, row in acct.get_positions({}).items():
             m = code.match(c)
             if m and {'TX': 'TXF', 'MTX': 'MXF', 'TM': 'TMF'}[m.group(1)] == symbol and acct.contract_month(c) in months:
@@ -1077,7 +1078,7 @@ def _hand_wired_held(venue, symbol, b, told_at):
         now = acct.get_positions({}, book_months={symbol: months})
     held, at = _hand_close_read(venue, symbol, b['side'], now)
     settled = datetime.fromisoformat(told_at).replace(tzinfo=timezone.utc).timestamp() \
-        + importlib.import_module(f'lib.{v}_vault').ORDER_SETTLE_S
+        + importlib.import_module(f'lib.{venue_of(venue)}_vault').ORDER_SETTLE_S
     return held if at >= settled else None
 
 
@@ -4452,14 +4453,13 @@ def book_check_for_close(venue, env, parked=()):
 def _held_now(venue, env, spot):
     """symbol → (signed quantity on the account, read now, every contract month of a TW root; its mark). None = not known."""
     import importlib
-    v = venue_of(venue)
-    acct, net, marks = importlib.import_module(f'lib.account_{v}'), {}, {}
+    acct, net, marks = importlib.import_module(f'lib.account_{venue_of(venue)}'), {}, {}
     if hasattr(acct, 'position_rows'):   # 統一, 永豐
         for r in acct.position_rows():
             net[r['root']] = net.get(r['root'], 0.0) + float(r['net'])
     else:
         rows = acct.get_positions(env)
-        by_lots = venue_traits.has(v, 'hand_wired')
+        by_lots = venue_traits.has(venue_of(venue), 'hand_wired')
         for r in rows if isinstance(rows, list) else [{'symbol': k, **(x or {})} for k, x in rows.items()]:
             k = str(r.get('symbol') or '').replace('-', '').upper()
             k = _capital_root(k) or k if by_lots else k
@@ -4470,7 +4470,7 @@ def _held_now(venue, env, spot):
         return lambda k: (None, None)
     if spot:
         from lib.venue_wiring import _spot_base
-        coins = importlib.import_module(f'lib.order_{v}').get_spot_balances(env)
+        coins = importlib.import_module(f'lib.order_{venue_of(venue)}').get_spot_balances(env)
         wallet = lambda k: float(coins.get(_spot_base(split_key(k)[0]), 0.0))   # noqa: E731
     return lambda k: (wallet(k), None) if k.endswith('@spot') else (net.get(k, 0.0), marks.get(k))
 

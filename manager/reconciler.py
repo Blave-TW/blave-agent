@@ -1576,10 +1576,10 @@ def _last_order_before(path, venue):
             return at
     except Exception as e:
         logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
-    vid = venue_of(venue)
     files, wrote = [path, president_vault.park_side(path)], []
     try:
-        for lib in (importlib.import_module(f'lib.{vid}_vault'), importlib.import_module(f'lib.order_{vid}')):
+        for lib in (importlib.import_module(f'lib.{venue_of(venue)}_vault'),
+                    importlib.import_module(f'lib.order_{venue_of(venue)}')):
             files.append(getattr(lib, 'LAST_ORDER_PATH', None))
         files += getattr(president_vault, 'unparked_files', lambda p: [])(path)
         for f in filter(None, files):
