@@ -1260,8 +1260,10 @@ for (const lang of ["zh", "en"]) {
     ok("MG_WHY_FIX 兩邊同一份:每條原因去哪、聚焦哪格、連結字與換句(電腦版另有登入兩條)", off.length === 0 && mapped.length === 3 && !mapped.some(([, v]) => v.go === "size") && WHY_DESK_ONLY.every((k) => dFix[k] && dFix[k].go === "login"), off.join()); }
   const dWhy = cutLit(pfSrc, /function mgApplyWhy\(d, quoteMissing, changed, reread\) \{[\s\S]*?\n\}/), wWhy = cutLit(web, /function mgApplyWhyKey\(f\) \{[\s\S]*?\n\s*\}/);
   ok("原因優先序兩邊都切得出來", !!dWhy && !!wWhy);
-  if (dWhy && wWhy) { const wF = new Function(wWhy + "\nreturn mgApplyWhyKey;")(), bad = [];
-    const dF = (f) => new Function("trCfgUnread", "trReport", "trStored", "mgSameAsAmounts", "mgFxWhy", "trUnknownWhyKey", "TR", dWhy + "\nreturn mgApplyWhy;")(() => f.cfgUnread, () => ({}), () => ({}), () => !f.diffSet, () => "mg.applyWhyFx", () => "UNK", { save: f.saving ? "saving" : null, listLoaded: true, env: "local" })(
+  const dHere = cutLit(desk, /^function trSaveHere\(S\) \{.*\}$/m);   // 用真的那支;這裡只有一個帳戶,不會問到 trPoElsewhere
+  ok("電腦版 trSaveHere 切得出來", !!dHere);
+  if (dWhy && wWhy && dHere) { const wF = new Function(wWhy + "\nreturn mgApplyWhyKey;")(), bad = [];
+    const dF = (f) => new Function("trCfgUnread", "trReport", "trStored", "mgSameAsAmounts", "mgFxWhy", "trUnknownWhyKey", "TR", "trPoElsewhere", dHere + "\n" + dWhy + "\nreturn mgApplyWhy;")(() => f.cfgUnread, () => ({}), () => ({}), () => !f.diffSet, () => "mg.applyWhyFx", () => "UNK", { save: f.saving ? "saving" : null, listLoaded: true, env: "local" }, () => false)(
       { eff: f.noSize ? null : 1, gap: f.gap, rows: f.quoteMissing ? (f.fxMissing ? [{ fxMissing: true }] : f.unitUnknown ? [{ money: 1, native: null, name: "x" }] : []) : [] }, f.quoteMissing, !f.same, f.reread ? { a: "TWD", b: "USDT" } : null);
     // reread(display-ccy §5.3,存檔的幣被改讀):排在現有原因之後,鈕本來會亮(建議金額跟目前不同)時才輪到它;沒改讀時那一格是「跟目前一樣」
     const FLAGS = ["cfgUnread", "diffSet", "quoteMissing", "fxMissing", "unitUnknown", "noSize", "saving", "reread"];
