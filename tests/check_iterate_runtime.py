@@ -133,7 +133,8 @@ def _close():
         returncode, stderr = 0, ""
         stdout = "  Iteration finished …\n" + json.dumps([{"tier": "full", "stop": "good", "rounds": 4, "pinned": 1,
                                                           "name": "btc_ma", "restored": 3},
-                                                         {"tier": "basic", "stop": "done", "rounds": 1, "pinned": 0},
+                                                         {"tier": "basic", "stop": "done", "rounds": 1, "pinned": 0, "scanned": 1},
+                                                         {"tier": "basic", "stop": "done", "rounds": 0, "pinned": True, "scanned": 2},
                                                          {"tier": "evil", "stop": "done", "rounds": 1}])
 
     real = at.subprocess.run
@@ -150,7 +151,9 @@ def _close():
     for line in out.getvalue().splitlines():
         if line.startswith("@@BLAVE@@"):
             sent.append(json.loads(line[9:]))
-    want = [{"type": "auto_iter", "done": "full.good", "rounds": "4_6"}, {"type": "auto_iter", "done": "basic.done", "rounds": "1"}]
+    want = [{"type": "auto_iter", "done": "full.good", "rounds": "4_6", "pinned": 1},   # an older lib: no `scanned`
+            {"type": "auto_iter", "done": "basic.done", "rounds": "1", "scanned": 1, "pinned": 0},
+            {"type": "auto_iter", "done": "basic.done", "rounds": "0"}]   # anything but 0 / 1 is left out
     return (got == want and [{k: v for k, v in c.items() if k != "session_id"} for c in sent] == want
             and seen["argv"][1:] == ["-m", "lib.iterate", "close-turn", "cd" * 8, "user"]
             and seen["kw"]["cwd"] == at.WORKSPACE and seen["kw"]["env"]["BLAVE_TURN_ID"] == "cd" * 8
@@ -158,6 +161,10 @@ def _close():
 
 
 ok("turn end: lib closes the turn's sessions; one auto_iter chunk each (bucketed, unknown values dropped)", _close)
+ok("pin rule: an idea picked from the agent's own list is not pinned unless the user adds a condition (AGENTS.md says the same)",
+   lambda: ("從你列的點子裡挑一個也不 pin,除非他自己加條件" in at._ITER_PIN_RULE
+            and "nor an idea you listed, unless they add a condition" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+ok("suggestion rule: the flow's own parameter scan is not a suggestion", lambda: ("自動迭代流程裡的參數掃描照跑" in at._SUGGEST_RULE, ""))
 ok("no ledger → no close, nothing sent", lambda: (at.iterate_turn_end(local, "99" * 8, "done", {}) == [], ""))
 
 

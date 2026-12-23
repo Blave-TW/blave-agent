@@ -96,8 +96,8 @@ plot_heatmap(grid1, entry_vals, exit_vals, best1,
 # Round 2 — WINDOW × ZSCORE_WIN, thresholds pinned at the round-1 plateau
 # ════════════════════════════════════════════════════════════════════════════
 # Integer axes (bar counts): step ≥ 1, cells are int, anchored on the file's values.
-window_vals = nice_grid(3, 15, n=7, current=s.WINDOW, integer=True)          # 3, 5, …, 15
-zwin_vals   = nice_grid(60, 240, n=7, current=s.ZSCORE_WIN, integer=True)    # 45, 70, …, 245
+window_vals = nice_grid(3, 15, n=7, current=s.WINDOW, integer=True, floor=1)          # 3, 5, …, 15
+zwin_vals   = nice_grid(60, 240, n=7, current=s.ZSCORE_WIN, integer=True, floor=2)    # 45, 70, …, 245
 print(f"\nWINDOW 候選 ({len(window_vals)}): {window_vals}")
 print(f"ZSCORE_WIN 候選 ({len(zwin_vals)}): {zwin_vals}")
 

@@ -21,8 +21,8 @@ print(f"資料載入: {time.time()-t0:.1f}s  ({len(base_df):,} bars)\n")
 # 每軸 10 格、步長是有交易意義的 K 棒數(10 / 20 根),100 組合幾秒掃完;
 # 步長再細,相鄰格只差雜訊、鄰域平均就退化成單格。nice_grid 錨在檔案目前的常數,
 # 目前值一定是格點(web 才標得出「你在這裡」);integer=True 輸出整數 K 棒數。
-fast_vals = nice_grid(5,  95,  n=10, current=s.SMA_FAST, integer=True)   # 5, 15, 25, ..., 95
-slow_vals = nice_grid(20, 200, n=10, current=s.SMA_SLOW, integer=True)   # 20, 40, 60, ..., 200
+fast_vals = nice_grid(5,  95,  n=10, current=s.SMA_FAST, integer=True, floor=1)   # 5, 15, 25, ..., 95
+slow_vals = nice_grid(20, 200, n=10, current=s.SMA_SLOW, integer=True, floor=1)   # 20, 40, 60, ..., 200
 
 # ── 參數掃描 ──────────────────────────────────────────────────────────────────
 # 穩健點落在網格邊緣 → 往那側沿同步長延伸 5 格重掃,直到不在邊緣(全部算同一次掃描)。

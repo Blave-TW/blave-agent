@@ -6,7 +6,7 @@ NOTE: This guide covers **Type A (Signal Strategy)** and **Type C (Portfolio Str
 
 This file is ~80 KB: read one section by its line range (`Read` with `offset` / `limit`, or `sed -n 'a,bp'`) — never the whole file piped to `head` (a result over the output limit is cut to a preview, and the read is wasted). Every rule below still applies; this only says what to read first.
 
-**A new strategy whose folder name already exists:** `test -e strategies/<name>/stats.json || test -d strategies/<name>/versions` succeeds → it has a backtest: pick another name, never write over it; only a `strategy.py` that was never backtested → carry on in it and say so in one clause of the reply.
+**A new strategy whose folder name already exists:** `test -e strategies/<name>/stats.json || test -e strategies/<name>/versions/index.json` succeeds → it has a backtest: pick another name, never write over it; only a `strategy.py` that was never backtested → carry on in it and say so in one clause of the reply.
 
 **Only a market, symbol, style, investor or paper from the user — no rule, indicator or data series?** Look the method up first: `references/strategy-ideas.md` › *Looking up a method before building*.
 
@@ -141,7 +141,11 @@ stop: 進場價下方 2 倍 ATR(14)
 
 Always set `DISPLAY_NAME`, `DESCRIPTION` and `LOGIC` when creating a strategy — the workspace shows the technical id only as a fallback when the names are missing, and shows no 策略邏輯 at all without `LOGIC`. A `LOGIC` with no prefixed line is shown as one block of text; prefer the prefixes. Type B strategies (no entry/exit signal) may leave it `""`.
 
-**Renaming is not an edit.** Keep `DISPLAY_NAME` one plain line at the top level — `DISPLAY_NAME = "…"`, no expression, no second assignment — because the workspace's 改名 rewrites exactly that line, and the version hash leaves it out: changing only the name mints no new version and raises no file-changed notice on a live strategy, so a rename (yours or the user's) is safe on a funded strategy. The user may rename a strategy in the sidebar between your turns: reread `DISPLAY_NAME` from the file before quoting or rewriting it, never put back the name you remember. Restoring a version keeps the current name.
+**Renaming is not an edit.** Keep `DISPLAY_NAME` one plain line at the top level — `DISPLAY_NAME = "…"`, no expression, no second assignment — because the workspace's 改名 rewrites exactly that line, and the version hash leaves it out: changing only the name mints no new version and raises no file-changed notice on a live strategy, so a rename (yours or the user's) is safe on a funded strategy. The user may rename a strategy in the sidebar between your turns: reread `DISPLAY_NAME` from the file before quoting or rewriting it, never put back the name you remember.
+
+**Restoring a version** (the version menu, `restore()`, the end of an automatic iteration): a strategy the user renamed keeps the user's name, except over a version backtested after that rename under another name, which shows its own; never renamed → every version shows its own name.
+
+**The user asks you in chat to rename a strategy** → `python3 -c "from lib.strategy import rename; print(rename('<name>', '<new name>'))"`, never an edit of the file: that is what records the name as the user's. Refused → say why in plain words: `DUPLICATE` another strategy has that name; `BAD_NAME` too long or a character it cannot hold: offer one that fits; `JOB_RUNNING` a backtest of it is running: try again after it; `NOT_LITERAL` that line cannot be rewritten: make it one plain line first. Names you choose yourself go straight into the file, never through `rename`: it would record them as the user's.
 
 **Keep the words true to the code.** `DESCRIPTION` is the subtitle of the strategy page, `LOGIC` is the rule list under it, and the header comment (`# Signal:` and the like) is what the next reader trusts. When you change a parameter that either of them states as a number (a threshold, a window, a symbol list), change it there in the same edit — measured on the desktop: `THRESHOLD_PCT` went from 0.03 to 0.05 while `DESCRIPTION` and the header still said 0.03%, so the page described a strategy that no longer existed. Same for a fork: its `DESCRIPTION` and `LOGIC` describe the fork. Editing `LOGIC` is an edit like any other: the next backtest mints a new version, and a live strategy shows the file-changed notice.
 
@@ -621,6 +625,26 @@ Dead zones now behave correctly: a long is **held** through `(sell_th, buy_th)` 
 **Grid size — three principles** (Pardo's plateau-search practice / industry convention): **10–20 values per axis** (the `nice_grid` / `percentile_thresholds` defaults: ≈ 15 → 100–400 combos — scan time is linear in combos × bars × the cost of ONE `compute_signals` call: vectorized signals (`hysteresis`, rolling/where/ffill) run 100–400 cells in ≤ 10 s on any bar count, 40×40 on two years of 5-min bars in ~45 s; a per-bar Python loop inside `compute_signals` costs ~0.5 s per cell on 390k bars (minutes per grid) — vectorize before widening the grid, never the other way round); **the step must have trading meaning** (whole bars for windows, a threshold move a trader would notice — a finer step makes neighbours differ by noise and the plateau's neighbourhood mean degenerate into a single cell); **coarse first, then fine** (zoom a second scan into the plateau's neighbourhood only if it needs resolving). 40 per axis is the hard cap.
 
 **Plateau on a grid border → extend that side and rescan until it is interior, then `write_scan`.** A border cell's neighbourhood is truncated and the real optimum may lie outside the range. `scan_until_interior` does the loop: each round adds 5 cells beyond the border at the same step (an axis at 40 is coarsened to the next nice step instead), rescans only the new cells and finds the plateau again. It stops at an interior plateau, at a physical bound you pass (`row_floor` / `col_floor=1` for bar counts, a ceil for a bounded threshold), after 6 extensions, or when the next rescan would push the whole scan past 5 minutes. Write the grid it returns with `evaluated=r['evaluated']`. All rounds are the same scan and the same step under the Iteration Brakes. Interior → adopt that pair; still on the border → report it as such and let the user choose (`references/lib.md` › *Parameter scan workflow*).
+
+**Scanning indicator lengths.** A `compute_signals(df)` without parameters, on indicators `fetch_data` already computed (the `TEMPLATE_A.py` shape), scans and walk-forwards through a wrapper. Never tell the user the tool cannot vary them.
+
+```python
+# Type A only. A Type C's compute_signals(data, …) already takes its constants: scan it directly.
+df = s.fetch_data(hdrs)
+f  = lambda d, fast, slow: s.compute_signals(s._add_indicators(d, fast, slow))
+ok = lambda fast, slow: fast < slow      # required: the default keeps only row > col
+wu = lambda rows, cols: max(cols)        # the longest window on the axes
+r  = scan_until_interior(df, f, fast_vals, slow_vals, row_param='fast', col_param='slow', fee=fee_of(s),
+                         valid_fn=ok, warmup=wu, current=(s.EMA_FAST, s.EMA_SLOW), row_floor=1, col_floor=1)
+# write_scan(…, row_param='EMA_FAST', col_param='EMA_SLOW'): the constant names, not the kwargs
+# after finish: run_walk_forward(df, f, …, row_kw='fast', col_kw='slow', valid_fn=ok, warmup=wu)
+```
+
+- Axes: `nice_grid(…, integer=True, floor=1)` (*Grid size* above).
+- `_add_indicators` fetches nothing, drops no rows and never writes over a column it reads.
+- Check once before scanning: `f(df, s.EMA_FAST, s.EMA_SLOW).equals(s.compute_signals(df))`. Not equal → no scan until it is.
+- Without `valid_fn` only the cells with fast above slow are scanned, and the result still reads `interior`.
+- A constant used only inside `compute_signals` does not move in this wrapper: its whole axis scores the same. In a new strategy give it a parameter (`def compute_signals(df, mult=BAND_MULT)`); in one already written, make that edit in the same backtest that adopts the scanned values, not in a round of its own.
 
 **Scanning four thresholds — scan each side independently, two heatmaps.**
 

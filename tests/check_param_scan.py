@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import pandas as pd
 from lib.param_scan import (find_plateau, write_scan, _locate, nice_grid, nice_step, percentile_thresholds,
-                            on_edge, extend_axis, SCAN_MAX_AXIS, GRID_N, EDGE_EXTEND)
+                            on_edge, extend_axis, scan_until_interior, SCAN_MAX_AXIS, GRID_N, EDGE_EXTEND)
 import lib.validation as V
 
 fails = 0
@@ -444,5 +444,47 @@ with tempfile.TemporaryDirectory() as _wd:
         _err = str(e)
 check(_err is not None and _err.startswith("run_walk_forward:") and "_none=0" in _err,
       f"run_walk_forward 共用同一個檢查 → {_err!r}")
+
+# ── nice_grid floor(spec agent-iterate-honesty-2026-12-23 §4-3)──
+g = nice_grid(5, 95, n=10, current=9, integer=True)
+gf = nice_grid(5, 95, n=10, current=9, integer=True, floor=1)
+check(min(g) < 1 and gf == [v for v in g if v >= 1] and 9 in gf, f"floor=1:只丟小於 1 的格,其他逐格相同 {g} → {gf}")
+check(nice_grid(0, 1, 11, current=0.5, floor=0.2) == [v for v in nice_grid(0, 1, 11, current=0.5) if v >= 0.2], "小數軸:剛好等於 floor 的格留著")
+try:
+    nice_grid(5, 95, current=1, integer=True, floor=2); check(False, "current 小於 floor 要 raise")
+except ValueError as e:
+    check("floor" in str(e), "current 小於 floor 要 raise")
+
+# ── references/strategy-code.md › Scanning indicator lengths:那段程式照抄能跑 ──
+import types
+_n = 9000
+_c = pd.Series(100 * np.exp(np.cumsum(np.random.default_rng(1).normal(0, .01, _n) + .004 * np.sin(np.arange(_n) / 60))),
+               index=pd.date_range("2023-01-01", periods=_n, freq="h"))
+
+
+def _ai(d, f=9, sl=21):
+    d = d.copy()
+    d["f"], d["s"] = (d.Close.ewm(span=x, adjust=False).mean() for x in (f, sl))
+    return d
+
+
+s = types.SimpleNamespace(EMA_FAST=9, EMA_SLOW=21, _add_indicators=_ai,
+                          compute_signals=lambda d: pd.Series(np.where(d.f > d.s, 1., -1.), index=d.index),
+                          fetch_data=lambda h: _ai(pd.DataFrame({"Open": _c, "High": _c * 1.001, "Low": _c * .999, "Close": _c, "Volume": 1.})))
+_md = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references", "strategy-code.md"), encoding="utf-8").read()
+_code = _md.split("**Scanning indicator lengths.**")[1].split("```python\n")[1].split("```")[0]
+_ns = {"s": s, "hdrs": None, "scan_until_interior": scan_until_interior, "fee_of": lambda m: .0005,
+       "fast_vals": nice_grid(5, 45, n=5, current=9, integer=True, floor=1), "slow_vals": nice_grid(15, 95, n=5, current=21, integer=True, floor=1)}
+exec(_code, _ns)
+_r = _ns["r"]
+_i, _j = _r["row_vals"].index(9), _r["col_vals"].index(21)
+_g = np.array(_r["grid"], dtype=float)
+check(_ns["f"](_ns["df"], 9, 21).equals(s.compute_signals(_ns["df"])), "掃描用的包裝在目前參數下跟策略的訊號完全相同")
+check(np.isfinite(_g[_i, _j]) and all(np.isfinite(_g[i, j]) == (r < c) for i, r in enumerate(_r["row_vals"]) for j, c in enumerate(_r["col_vals"])),
+      "快 < 慢的格(含目前那格)都有分數,其他格沒有")
+with tempfile.TemporaryDirectory() as _wd:
+    run_walk_forward(_ns["df"], _ns["f"], _ns["fast_vals"], _ns["slow_vals"], _wd, "EMA_FAST", "EMA_SLOW", fee=.0005,
+                     row_kw="fast", col_kw="slow", valid_fn=_ns["ok"], warmup=_ns["wu"])
+    check(os.path.isfile(os.path.join(_wd, "wf.json")), "walk-forward 用同一個包裝跑得完")
 
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)

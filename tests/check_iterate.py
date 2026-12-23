@@ -13,6 +13,8 @@ audit M1, M2, S1–S6, S11, S12). Real runner backtests in a temp workspace; the
   - pinned (spec canary-1196 §1-A): round 0 stays current on finish (both tiers), Stop (restore, no rerun, an iterate_pin_restore
     version event, `restored` on the close-turn line), a fault (restore, else pin_missed); a dead session: file untouched
   - the Iteration line carries the stop rule with the numbers, the rounds / minutes left and, on round 0, the scan hint
+  - no scan yet this turn: the later rounds' Iteration line and finish say so (a scan before the session counts);
+    finish puts the version's own DISPLAY_NAME back, the user's when they renamed it (spec agent-iterate-honesty-2026-12-23)
   - finish restores an untested edit and skips the rerun when the exec test is there; no second session after finish
   - exposure is measured inside iterate (empty / NaN weights never fail the run or block every round)
   - finish putting a version back pushes that version's chart into the chat last, and so does finish's exec-test
@@ -215,7 +217,7 @@ cur7 = strategy.load_index(NAME)["current"]
 SRC.write_text("# stop 2, edited, never run\nMCPT = False\n", encoding="utf-8")
 reruns.clear()
 out, printed = closed(T7, "user")
-check(out == [{"tier": "full", "stop": "user", "rounds": 1, "pinned": 0}] and printed == out and state()["open"] is None and reruns == []
+check(out == [{"tier": "full", "stop": "user", "rounds": 1, "pinned": 0, "scanned": 0}] and printed == out and state()["open"] is None and reruns == []
       and strategy.load_index(NAME)["current"] == cur7 and SRC.read_text().startswith("# stop 2"),
       "close_turn after Stop: closed as it stands — no revert, no quiet rerun, the file untouched (audit 0.1.59 M1)",
       (out, reruns, strategy.load_index(NAME)["current"], cur7))
@@ -243,7 +245,7 @@ st_json["exec_test"] = {"code_hash": strategy.code_hash(SRC.read_bytes()), "lags
 stats_path.write_text(json.dumps(st_json))
 reruns.clear()
 out, _ = closed(T8, "done")
-check(out == [{"tier": "full", "stop": "done", "rounds": 0, "pinned": 0}] and reruns == [],
+check(out == [{"tier": "full", "stop": "done", "rounds": 0, "pinned": 0, "scanned": 1}] and reruns == [],
       "close-out (finish): stats.json already has the 成交測試 block for this code → no rerun (audit 0.1.59 B-4)", (out, reruns))
 
 # ── B-3: finish puts an edit nobody backtested back to the current version ──
@@ -800,7 +802,7 @@ ev = (events() or [{}])[-1]
 check(cur_of(P4) == r0 and code_of(P4).startswith(f"# {P4} r0") and reruns == [] and not (WS / "strategies" / P4 / "stats.json").exists(),
       "pinned + Stop: round 0's code back and current = round 0, no rerun (stats.json moved aside until one)",
       (cur_of(P4), r0, reruns))
-check(printed == [{"tier": "full", "stop": "user", "rounds": 2, "pinned": 1, "name": P4, "restored": r0}] and printed == out,
+check(printed == [{"tier": "full", "stop": "user", "rounds": 2, "pinned": 1, "scanned": 0, "name": P4, "restored": r0}] and printed == out,
       "close-turn's line is still a list; the restored session adds name and restored", printed)
 check(set(ev) == {"at", "name", "n", "prev", "backed_up", "kind"} and ev["kind"] == "iterate_pin_restore"
       and ev["name"] == P4 and ev["n"] == r0 and ev["prev"] == r2 and ev["backed_up"] is True and ev["at"] >= t_before,
@@ -896,7 +898,7 @@ r0b = cur_of(P4b)
 it.note_params(P4b, 4)   # a scan: the flow is running, no round minted
 out, printed = closed(T_P4b, "user")
 check(cur_of(P4b) == r0b and (WS / "strategies" / P4b / "stats.json").exists() and not any(e["name"] == P4b for e in events())
-      and printed == [{"tier": "full", "stop": "user", "rounds": 0, "pinned": 1}],
+      and printed == [{"tier": "full", "stop": "user", "rounds": 0, "pinned": 1, "scanned": 1}],
       "pinned Stop with round 0 still current and the file unchanged: stats.json stays, no event, no restored", printed)
 
 # fault: finish raises → round 0 restored anyway; restore failing as well → pin_missed
@@ -1073,6 +1075,85 @@ check(g == "good enough needs ≥ 80% of random portfolios on Sharpe and on retu
 check(it._left({"max_rounds": 1}, 1) == "0 round(s) left", "basic (no deadline): rounds only, no minutes")
 g = it._gap({"Sharpe Ratio": 0.8, "Total Return [%]": 30.0, "benchmark_bh": None})
 check("benchmark" in g and "unavailable" in g and "MCPT" not in g, "2-C Type C with benchmark_bh null: the benchmark is the reason, not MCPT", g)
+
+# ── honest about the scan (spec agent-iterate-honesty-2026-12-23 §4-1, §5) ──
+HINT, NONE_RAN = "no parameter scan yet this turn", "No parameter scan ran this turn."
+S1 = "scan_none"
+r0, r1, r2, out0 = three_rounds(S1, "f1" * 8, do_pin=False)
+_, o = pa_backtest(S1, f"# {S1} r3\nMCPT = False\n", period=38)
+check(HINT not in out0 and HINT in o and "parameter scan is next" not in o, "full, no scan: rounds after round 0 carry the reminder", (out0, o))
+o = finish_out(S1)
+check(NONE_RAN in o and pst(S1)["last"]["scanned"] == 0 and "so far: 4 (a p-value is not adjusted for picking among them). Out-of-sample" in o,
+      "finish says no scan ran, and that a p-value is not adjusted for the 4 sets tried", o)
+S2 = "scan_first"
+ledger("f2" * 8, "full", 10, deadline=time.time() + 600)
+(WS / "strategies" / S2).mkdir()
+it.note_params(S2, 120)   # a scan before the first backtest: no session is open yet
+pa_backtest(S2, f"# {S2} r0\nMCPT = False\n", period=40)
+_, o = pa_backtest(S2, f"# {S2} r1\nMCPT = False\n", period=46)
+check(not pst(S2)["open"].get("scanned") and HINT not in o, "a scan before the session opened counts: no reminder", o)
+b = io.StringIO()
+with contextlib.redirect_stdout(b):
+    out = it.close_turn("f2" * 8, "done")
+o = b.getvalue()
+check(NONE_RAN not in o and "122 (a p-value is not adjusted for picking among them). Out-of-sample" in o and out[0]["scanned"] == 1
+      and json.loads(o.strip().splitlines()[-1]) == out, "…nor in finish, telemetry scanned 1, the JSON is still the last line; the p-value note", (o, out))
+S3 = "scan_nextturn"
+three_rounds(S3, "f3" * 8, do_pin=False)
+it.note_params(S3, 9)
+finish_out(S3)
+ledger("f4" * 8, "full", 10, deadline=time.time() + 600)
+pa_backtest(S3, f"# {S3} r5\nMCPT = False\n", period=52)
+check(HINT in pa_backtest(S3, f"# {S3} r6\nMCPT = False\n", period=54)[1] and NONE_RAN in finish_out(S3), "last turn's scan does not count for this turn")
+S4 = "scan_basic"
+ledger("f6" * 8, "basic", 1)
+pa_backtest(S4, f"# {S4} r3\nMCPT = False\n", period=52)
+check(HINT not in pa_backtest(S4, f"# {S4} r4\nMCPT = False\n", period=54)[1], "basic: no reminder")
+finish_out(S4)
+S5 = "scan_last_round"
+ledger("f7" * 8, "full", 1, deadline=time.time() + 600)
+pa_backtest(S5, f"# {S5} r0\nMCPT = False\n", period=40)
+check(HINT not in pa_backtest(S5, f"# {S5} r1\nMCPT = False\n", period=46)[1], "no round left: no reminder")
+finish_out(S5)
+b = io.StringIO()
+with contextlib.redirect_stdout(b):
+    it.finish(S5)
+check(NONE_RAN not in b.getvalue(), "finish without a session says nothing about scanning", b.getvalue())
+
+
+# ── finish and the name (same spec §3): r0 多空, r1 只做多 ──
+def shown(name):
+    return strategy.literal_name(code_of(name))
+
+
+def named(name, tid, best, user=None, do_pin=False):
+    """r0 and r1 under different names → (current, name) after finish. `best`: 0 / 1."""
+    ledger(tid, "full", 10, deadline=time.time() + 600)
+    if do_pin:
+        pin_out(name)
+    ns = []
+    for i, (disp, period) in enumerate((("多空", 40), ("只做多", 46))):
+        pa_backtest(name, f'# {name} r{i}\nDISPLAY_NAME = "{disp}"\nMCPT = False\n', period=period)
+        ns.append(cur_of(name))
+    if user:
+        os.environ.pop("BLAVE_TURN_ID")   # the sidebar, not the turn
+        for k, fd in list(runner._held_backtest_locks.items()):
+            os.close(fd)
+            del runner._held_backtest_locks[k]
+        strategy.rename(name, user)
+        os.environ["BLAVE_TURN_ID"] = tid
+    set_best(name, ns[best])
+    at_rerun = []
+    it._quiet_rerun = lambda nm, chart=False: at_rerun.append(shown(nm))
+    finish_out(name)
+    it._quiet_rerun = lambda nm, chart=False: reruns.append(nm)
+    return cur_of(name) == ns[0 if do_pin else best], shown(name), at_rerun, len(strategy.load_index(name)["items"])
+
+
+check(named("nm_back", "a1" * 8, 0) == (True, "多空", ["多空"], 2), "finish puts r0 back: r0's own name, already there when the rerun starts, no new version")
+check(named("nm_pin", "a2" * 8, 1, do_pin=True) == (True, "多空", ["多空"], 2), "…a pinned session too")
+check(named("nm_keep", "a3" * 8, 1) == (True, "只做多", ["只做多"], 2), "finish keeps r1: r1's name")
+check(named("nm_user", "a4" * 8, 0, user="我的") == (True, "我的", ["我的"], 2), "the user renamed it meanwhile: their name stays on the version put back")
 
 print()
 print("ALL PASS" if not fails else f"{fails} FAILED")

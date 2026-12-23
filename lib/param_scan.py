@@ -80,7 +80,7 @@ def _coarser(step, integer=False):
     return int(round(nxt)) if integer else float(nxt)
 
 
-def nice_grid(lo, hi, n=GRID_N, current=0.0, integer=False, step=None, max_axis=SCAN_MAX_AXIS):
+def nice_grid(lo, hi, n=GRID_N, current=0.0, integer=False, step=None, max_axis=SCAN_MAX_AXIS, floor=None):
     """
     Build one scan axis whose cells are `current + k*step` (k integer) — so the
     strategy's current value is ALWAYS a grid cell and every neighbour sits a clean
@@ -107,6 +107,9 @@ def nice_grid(lo, hi, n=GRID_N, current=0.0, integer=False, step=None, max_axis=
                an integer axis raises on a non-integer step rather than truncating it).
     max_axis : cap on the axis length (api limit 40) — a finer step is coarsened until
                the axis fits, never truncated (truncating would drop `current` or the ends).
+    floor    : the smallest value the parameter can take (1 for a bar count, 2 for a window that
+               must exceed 1): cells below it are dropped, `current` below it raises. The lattice
+               rounds outward from `current`, so a bar-count axis can otherwise start at 0 or -1.
 
     Returns
     -------
@@ -116,6 +119,8 @@ def nice_grid(lo, hi, n=GRID_N, current=0.0, integer=False, step=None, max_axis=
         raise ValueError(f"nice_grid: lo/hi/current must be finite, got {lo}, {hi}, {current}")
     if integer and not float(current).is_integer():
         raise ValueError(f"nice_grid: integer axis but current={current} is not an integer")
+    if floor is not None and current < floor:
+        raise ValueError(f"nice_grid: current={current} is below floor={floor}")
     lo, hi = min(lo, hi, current), max(lo, hi, current)
     if step is None:
         step = nice_step(hi - lo, n, integer)
@@ -133,6 +138,8 @@ def nice_grid(lo, hi, n=GRID_N, current=0.0, integer=False, step=None, max_axis=
         if k_hi - k_lo + 1 <= max_axis:
             break
         step = _coarser(step, integer)
+    if floor is not None:
+        k_lo = max(k_lo, int(np.ceil((floor - current) / step - 1e-9)))
     if integer:
         return [int(round(current + k * step)) for k in range(k_lo, k_hi + 1)]
     # + 0.0 turns a -0.0 cell (current=0.25, k=-1, step 0.25) into 0.0 — the web shows the

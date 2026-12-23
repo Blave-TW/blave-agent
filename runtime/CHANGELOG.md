@@ -8,6 +8,10 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **從 agent 列的點子挑一個,不再 pin(spec agent-iterate-honesty-2026-12-23 §2;workspace `AGENTS.md`、`references/strategy-ideas.md`)**:`_ITER_PIN_RULE` 補例外「從你列的點子裡挑一個也不 pin,除非他自己加條件」。以前這種場會 pin,收場留第 1 版;按停止也會放回第 1 版,現在停在最後一輪。runtime 與 workspace 只到一邊時兩句話不一致,可能照舊 pin,不會壞。
+- **建議規則講明:自動迭代流程裡的參數掃描照跑(同 spec §4-4)**:`_SUGGEST_RULE` 那條只管 agent 主動提的建議。
+- **`auto_iter` chunk 多選填 `scanned`、`pinned`(0／1;同 spec §5)**:來自 lib close-turn 的 JSON,舊 lib 沒有 `scanned` 就不帶。舊 api 忽略多的欄位;api 先上才記得到。電腦版外殼不讀這兩欄。
+
 ## 1.1.206 — 2026-12-23
 
 - **Hyperliquid 查不到的單、成交紀錄又不齊,不再先記少的(真錢;workspace `lib/order_hyperliquid.py` `_short_fills`;稽核 rel-hl-cloud P2)**:送出紀錄多記一欄原量 `sz`。用單號查不到、成交紀錄加起來小於原量時先不記帳、也不重送:改用成交紀錄上的 `oid` 再查一次,查得到就照那張單自己的量(紀錄補不齊最多等到過期後 5 分鐘);還是查不到就停放,照舊 1 小時後提醒、由 agent 帶用戶核對後 `resolve()`,滿兩天才照成交紀錄記。舊的送出紀錄沒有這欄,照原本的做法。測試 `tests/check_order_hyperliquid.py`、`tests/check_chase_unknown_fill.py` R5。

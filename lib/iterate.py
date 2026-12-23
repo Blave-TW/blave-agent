@@ -176,7 +176,7 @@ def _summary(op, stop, st, pin_missed=False):
             "best": best, "stop": stop if stop in STOPS else "done",
             "params_evaluated": st.get("params_evaluated", 0), "closed": int(time.time()), "pinned": pinned,
             "best_changed": best if pinned and best is not None and best != _round0(op) else None,
-            "pin_missed": bool(pinned and pin_missed),
+            "pin_missed": bool(pinned and pin_missed), "scanned": int(_scanned(st, op)),
             # open.rounds trimmed to the verdict fields: the runtime sends a closed session's unsent iter_round from it
             "round_log": [{k: r[k] for k in ("n", "kept", "eligible", "floor") if k in r}
                           for r in op.get("rounds") or [] if isinstance(r, dict)]}
@@ -378,9 +378,19 @@ def after_backtest(name, src, stats, version, weights=None):
               + ("" if best and best["good"] else f"; {(best or {}).get('gap') or rnd['gap']}")
               + f"; {_left(op, k)}"
               + (f"; pinned: the user's v{_round0(op)} stays current" if op.get("pinned") and k else "")
-              + ("; if the flow runs, the parameter scan is next" if not k else ""))
+              + ("; if the flow runs, the parameter scan is next" if not k else SCAN_HINT if _scan_due(st, op, k, best) else ""))
     except Exception as e:
         logging.warning("iterate: after_backtest skipped: %s", e)
+
+
+SCAN_HINT = ("; no parameter scan yet this turn: run it before finish, unless AGENTS.md lets you skip it (over ~5 minutes, "
+             "only a backtest was asked, only new parameter values were given) or nothing is tunable")
+
+
+def _scan_due(st, op, k, best):
+    """The later rounds' scan reminder: full tier, best round not good enough yet, a round and time left."""
+    return (op.get("tier") == "full" and not (best and best["good"]) and k < op.get("max_rounds", 0)
+            and not (op.get("deadline") and time.time() > op["deadline"]) and not _scanned(st, op))
 
 
 def _gap(stats):
@@ -491,6 +501,12 @@ def flag_backtest(why):
             _write(path, led)
 
 
+def _scanned(st, op):
+    """A parameter scan ran this turn. scan_turn: a scan before the first changed-code backtest comes
+    before the session opens, so op["scanned"] misses it."""
+    return bool(op.get("scanned") or st.get("scan_turn") == op.get("turn"))
+
+
 def _running(op):
     """The flow is running on this session: a round past the baseline, or a parameter scan. A baseline alone is
     what every changed-code backtest opens (an Adopt prompt, a library install as is, "just backtest it"):
@@ -518,6 +534,8 @@ def note_params(name, n):
         st = _load(name)
         st["params_evaluated"] += n
         t, op = turn(), st["open"]
+        if t:
+            st["scan_turn"] = t["turn"]
         if t and op and op.get("turn") == t["turn"]:
             op["scanned"] = True
         _write(_state_path(name), st)
@@ -546,7 +564,7 @@ def _quiet_rerun(name, chart=False):
 
 def revert_to(name, n, chart=True):
     """Audit S4: version n's code back into strategy.py (lib.strategy.restore: refuses a funded strategy,
-    keeps the display name, current → n) and a quiet rerun so stats.json, the chart and the exec test are
+    v<n>'s own name unless the user renamed it, current → n) and a quiet rerun so stats.json, the chart and the exec test are
     v<n>'s. Not a round, mints nothing. scan.json is kept: it was scanned on this session's code.
     `chart`: the rerun pushes v<n>'s chart into the chat — the chat's last chart is the round put aside,
     the reply reports v<n>. close_turn passes False: by then the reply is already written."""
@@ -696,8 +714,13 @@ def finish(name, stop=None, chart=True):
               "Out-of-sample validation may run now, once.")
     else:
         print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s), final version v{final}, "
-              f"stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}. "
-              "Out-of-sample validation may run now, once.")
+              f"stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}"
+              + (" (a p-value is not adjusted for picking among them)" if st["params_evaluated"] > 1 else "")
+              + ". Out-of-sample validation may run now, once.")
+    if op and not _scanned(st, op):
+        print("  No parameter scan ran this turn. If the reply mentions it, give the real reason (over ~5 minutes, nothing "
+              "tunable, not needed). Never say the tool cannot vary the parameters: references/strategy-code.md › "
+              "Scanning indicator lengths.")
     if floor_back:
         print(f"  v{cur} put back: its return fell below the best round's (v{best}) and trails the benchmark")
     return last
@@ -774,7 +797,7 @@ def close_turn(tid, stop):
     (audit M2): every session that turn left open is finished with `stop` — a stopped turn's closed as it
     stands (pinned: round 0 restored, no rerun), a baseline-only one dropped (_running). Prints one JSON line,
     still a list (the runtime reads it so): this turn's sessions as [{"tier", "stop", "rounds"}] for the
-    auto_iter_* telemetry, each with "pinned" 0/1; a session whose round 0 came back without a fresh stats.json adds
+    auto_iter_* telemetry, each with "pinned" and "scanned" 0/1; a session whose round 0 came back without a fresh stats.json adds
     "name" and "restored": n (runtime 1.1.198 reruns it; older runtimes read only the first three keys)."""
     os.environ["BLAVE_TURN_ID"] = tid
     led = _read(_ledger_path(tid)) or {}
@@ -821,7 +844,7 @@ def close_turn(tid, stop):
         last = _load(name).get("last") or {}
         if last.get("turn") == tid:
             item = {"tier": last.get("tier"), "stop": last.get("stop"), "rounds": last.get("rounds", 0),
-                    "pinned": 1 if last.get("pinned") else 0}
+                    "pinned": 1 if last.get("pinned") else 0, "scanned": 1 if last.get("scanned") else 0}
             if restored is not None:
                 item.update({"name": name, "restored": restored})
             out.append(item)
