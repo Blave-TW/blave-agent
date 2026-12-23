@@ -9,6 +9,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 ## Unreleased
 
 - **換帳戶後舊路由沒清掉,不能啟動,也不進新倉(真錢;spec stale-route-guard)**:模擬換成真實帳戶時,金鑰先寫、舊路由最後才清;清失敗(磁碟滿、檔案被占用、程式中途死掉)又沒重存金額就啟動,會用模擬的金額下真單。① `_routing_block`:成員的路由指到 `.env` 沒有成對金鑰的那一家也算缺路由,回 `NEEDS_ROUTING`,存一次下單設定就解開;只有存檔也會被拒時(`portfolio_config.json` 的路由不是字串)才回 `BAD_ROUTE`,agent 刪掉那筆、用戶再存一次;`.env` 讀不到回 `ENV_UNREADABLE`,不啟動,請用戶再試一次。② workspace `lib/venue_wiring.route_gate`(市價、TWAP、追價都經過):加倉拒絕並記成下單錯誤,減倉照送現在綁的那一家;反手先平、不開反向。原本只警告、照送。③ 電腦版 `trUnrouted` 同一個判法,而且不自動沿用替別家設的金額。④ 回報加 `start_checks_route`(runtime 與 workspace 兩半都到位才是 true)。測試 `tests/check_stale_route_guard.py`、`tests/check_shell_portfolio.js`。
+- **`secret_code.SECRET_CODE_FILES` 加 `lib/strategy_names.py`**:同一版 workspace 的 `lib/portfolio.py` 寫「進出場都先不送」那句要用策略名稱,拿得到券商密碼的下單程式因此會載入它,agent 不能改。測試 `tests/check_secret_code_graph.py`。
 - **路由設定被手改成清單或物件時,換綁不再做到一半就停(`_cmd_credentials`)**:原本新金鑰已經寫進去,清舊路由時丟 `TypeError`,指令回失敗,其他策略的舊路由與舊帳戶的憑證庫都沒清。現在壞的那筆當成沒有路由、原樣留著,其他照清;啟動與存檔照舊回 `BAD_ROUTE` 點名它。測試 `tests/check_stale_route_guard.py` `rebind_past_a_broken_route`。
 - **`BAD_ROUTE` 的原句改成「請 agent 照 references/manager.md 的 BAD_ROUTE 處理」**(原本「修好 … 的 exchanges」,agent 可能直接填一家交易所);畫面照代碼出字,用戶看到的不變。同一版 workspace 的規則縮成:剛好連著一家交易所才准刪那一筆——連著兩家時,刪掉後下一次存檔會把策略換到另一家(可能是真錢)。Windows 雲端重開下單程式時,設定檔裡有清單或物件不再丟 `TypeError`、起不來。測試 `tests/check_save_routing.py` 5、6。
 

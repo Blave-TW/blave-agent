@@ -463,8 +463,89 @@ for _first, _later in (("a1", "b1"), ("b1", "a1")):
     CASES[f"shared_symbol_{_first}_first"] = lambda w, f=_first, l=_later: _shared_symbol(w, f, l)
 
 
+def _shared_symbol_tw(w, venue):
+    """The same on a Taiwan broker, through the reconciler's own order body for it; only the broker lib's send, its
+    snapshot and the session clock are faked. b1's route is right and is read first."""
+    import importlib
+    rec, pf = w.rec, w.pf
+    keys = {"capital": "capital_api_key=\ncapital_password=x\n",
+            "president": "president_account=x\npresident_password=y\n",
+            "sinopac": "sinopac_api_key=x\nsinopac_secret_key=y\n"}[venue]
+    open(".env", "w").write(keys)
+    json.dump({"ids": [venue]}, open("manager/credentials.ui.json", "w"))
+    open("state/sinopac_futures_enabled.json", "w").write("{}")
+    json.dump({"amounts": {"b1": 2, "a1": 2}, "exchanges": {"b1": venue, "a1": venue}, "self_ledger": False,
+               "asset_specs": {n: {"type": "futures_contracts"} for n in ("a1", "b1")}},
+              open("manager/portfolio_config.json", "w"))
+    if os.path.exists("manager/amounts.ui.json"):
+        os.remove("manager/amounts.ui.json")
+    held, sent = {"TXF": 0.0}, []
+    lib = importlib.import_module(f"lib.order_{venue}")
+
+    def place(env, sym, action, lots, intent, **kw):
+        held["TXF"] += lots if action == "buy" else -lots
+        sent.append((action, lots, intent))
+        return {"status": "filled", "fill_qty": lots, "avg_fill_price": 20000.0, "symbol": "TXFA7", "seq_no": "1"}
+    lib.place_futures_market_order = place
+    lib.snapshot_caught_up = lambda *a, **kw: (True, 0, 0)
+    for name in ("_tw_close_held", "_tw_halt_close_held", "_tw_entry_held", "_president_login_stopped",
+                 "_capital_login_stopped", "_sinopac_login_stopped"):
+        setattr(rec, name, lambda *a, **kw: False)
+    for name in ("_president_credentials_ready", "_capital_read_after_send"):
+        setattr(rec, name, lambda *a, **kw: True)
+    for name in ("_capital_nets", "_president_nets", "_sinopac_nets"):
+        setattr(rec, name, lambda *a, **kw: {})
+    rec._sinopac_acct = lambda: lib
+    states = {}
+    pf.load_all_states = lambda: {n: dict(states[n]) for n in ("b1", "a1")}   # b1 is read first
+
+    def signal(**positions):
+        for n, position in positions.items():
+            states[n] = {"symbol": "TXF", "position": position, "size": 1}
+        for _ in range(3):
+            pf.reconcile(get_positions_fn=lambda: {"TXF": {
+                "side": "long" if held["TXF"] > 0 else "short" if held["TXF"] < 0 else None,
+                "size": abs(held["TXF"]), "exchange": venue}} if held["TXF"] else {},
+                place_order_fn=rec.place_order, threshold=rec._symbol_threshold, send_telegram_fn=w.tg.append)
+    signal(a1=1, b1=1)
+    w.eq((sent, held["TXF"]), ([("buy", 4, "entry")], 4), f"{venue}: both good, 4 lots bought")
+    for wrong in (["x"], {"id": venue}, 7, "paper"):
+        _config(w, a1=wrong)
+        w.eq(pf.aggregate_portfolio()["TXF"]["exchange"], venue, "the order carries b1's route")
+        n = len(sent)
+        signal(a1=2)
+        w.eq(sent[n:], [], f"{venue}, a1 {wrong!r}: a1 adds — not sent")
+        signal(a1=1, b1=2)
+        w.eq(sent[n:], [], f"{venue}, a1 {wrong!r}: b1 adds — not sent")
+        w.check(bool(rows(w)), f"{venue}, a1 {wrong!r}: …and the reason is in order_errors")
+        n = len(sent)
+        signal(a1=0.5, b1=1)
+        w.eq(sent[n:], [("sell", 1, "reduce")], f"{venue}, a1 {wrong!r}: a shrink is sent")
+        signal(a1=0, b1=0)
+        w.eq((sent[n + 1:], held["TXF"]), ([("sell", 3, "reduce")], 0), f"{venue}, a1 {wrong!r}: the exit is sent")
+        _config(w, a1=venue)
+        signal(a1=1, b1=1)
+        w.eq(held["TXF"], 4, f"{venue}: a1 repaired, entries are back")
+    _config(w, a1=["x"])
+    n = len(sent)
+    signal(a1=-1, b1=-1)
+    w.eq((sent[n:], held["TXF"]), ([("sell", 4, "reduce")], 0), f"{venue}: a flip closes and stays flat")
+    gate = w.vw.__dict__.pop("route_gate")
+    signal(a1=1, b1=1)
+    w.eq(held["TXF"], 4, f"{venue}: beside an older lib with no route_gate, entries go on as before")
+    w.vw.route_gate = gate
+
+
+for _venue in ("capital", "president", "sinopac"):
+    CASES[f"shared_symbol_{_venue}"] = lambda w, v=_venue: _shared_symbol_tw(w, v)
+
+
 def _held_rows(w):
     return [r for r in w.order_errors() if "交易所設定壞了" in str(r.get("error"))]
+
+
+def _held_told(w):
+    return [m for m in w.tg if "交易所設定壞了" in str(m)]
 
 
 def _two_exchanges(w, other, listed, own_only, broken):
@@ -498,11 +579,11 @@ def _two_exchanges(w, other, listed, own_only, broken):
         doc = json.load(open("manager/portfolio_config.json"))
         doc["self_ledger"] = False
         json.dump(doc, open("manager/portfolio_config.json", "w"))
-    n, before = len(x.orders), dict(x.pos)
-    for i in (1, 2, 3):   # a row at once, the notice at the third round in a row, as any refused order
+    n, before, t_told = len(x.orders), dict(x.pos), t[0]
+    for i in (1, 2, 3):   # exits are held too: told at the first round, not the third
         w.round()
         t[0] += 300
-        w.eq([bool(r.get("silent")) for r in _held_rows(w)], [True] if i < 3 else [True, False], f"round {i}: its rows")
+        w.eq(([bool(r.get("silent")) for r in _held_rows(w)], len(_held_told(w))), ([False], 1), f"round {i}: told once")
     for position in (2, 0.5, 0, 1):
         w.sig("a1", position)
         for _ in range(3):
@@ -512,7 +593,17 @@ def _two_exchanges(w, other, listed, own_only, broken):
     loud = [r for r in _held_rows(w) if not r.get("silent")]
     w.eq(len(loud), 1, f"one row for the user ({_held_rows(w)})")
     w.check(bool(loud) and "a1" in loud[0]["error"], "…it names the strategy")
-    w.eq(len([m for m in w.tg if "交易所設定壞了" in str(m)]), 1, f"…and one message ({w.tg[-3:]})")
+    w.eq(len(_held_told(w)), 1, f"…and one message ({w.tg[-3:]})")
+    w.check(bool(loud) and loud[0]["error"].startswith("什麼單都先不送，平倉與停損也不送：「a1」") and loud[0].get("since")
+            and "reminder" not in loud[0], f"…saying nothing is sent, due by the machine's own word ({loud})")
+    for hours, n_told in ((23, 1), (25, 2), (47, 2), (50, 3), (75, 4)):
+        t[0] = t_told + hours * 3600
+        w.round()
+        w.eq(len(_held_told(w)), n_told, f"{hours} h on: told {n_told} times")
+    w.boot()
+    w.round()
+    w.eq(len(_held_told(w)), 4, "a restarted reconciler does not tell it again")
+    w.eq((x.orders[n:], x.pos, sent), ([], before, []), "still 0 orders")
     w.check(not w.halted(), "not paused")
     w.eq([e for e in w.tg if "這一輪沒跑完" in str(e)], [], "no failed round")
     if other == "binance" and own_only:
@@ -520,6 +611,9 @@ def _two_exchanges(w, other, listed, own_only, broken):
         w.sig("a1", 0)
         rounds(w)
         w.eq((x.orders[n:], sent), ([("long", 0.02, True)], []), "the route repaired: the exit goes out on okx only")
+        _config(w, a1=broken)
+        w.round()
+        w.eq(len(_held_told(w)), 5, "broken again: news again, at once")
 
 
 for _other in ("binance", "capital"):
@@ -540,9 +634,37 @@ def two_exchanges_neighbour_goes_on(w):
     n = len(x.orders)
     w.sig("a1", 0)
     w.sig("b1", 0)
+    rounds(w, 1)
+    w.eq(len(_held_told(w)), 1, "told at the first round")
+    w.check(_held_told(w)[0].startswith("🚨 「a1」的單都先不送，平倉與停損也不送："), f"…about a1 only ({_held_told(w)})")
     rounds(w)
     w.eq((x.orders[n:], x.pos), ([("long", 0.02, True)], {B: 0.02, "ETHUSDT": 0.0}), "b1 exits, a1's symbol is held")
     w.eq(len([r for r in _held_rows(w) if not r.get("silent")]), 1, "…and the user is told")
+
+
+@case
+def held_words(w):
+    """The row in each language: display names, 200 characters at most with the end kept, printed as is."""
+    import re
+    pf = w.pf
+    ends = {"zh": "再請 agent 處理。", "cn": "再请 agent 处理。", "en": "Then ask your agent."}
+    for lang, end in ends.items():
+        pf._machine_lang = lambda la=lang: la
+        for named in ("趨勢", "策" * 40, "W" * 40):
+            for i in range(5):
+                os.makedirs(f"strategies/s{i}", exist_ok=True)
+                open(f"strategies/s{i}/strategy.py", "w", encoding="utf-8").write(f'DISPLAY_NAME = "{named[:-1]}{i}"\n')
+            for k in (1, 2, 5):
+                for everything in (False, True):
+                    text = pf._route_held_words([f"s{i}" for i in range(k)], everything)
+                    w.check(len(text) <= 200 and text.endswith(end) and "{" not in text and named[:1] in text
+                            and not re.match(r"\[order_reject:|close-all|[A-Z][A-Z0-9_]+:", text)
+                            and not re.search("BAD_ROUTE|references/|route", text), f"{lang} {k} {everything}: {len(text)} {text}")
+    pf._machine_lang = lambda: "en"
+    w.check(pf._route_held_words(["x1", "x2", "x3"], True).startswith("No orders are going out, stops included: the exchange "
+            "settings for “x1” and 2 more are broken."), "English names one")
+    pf._machine_lang = lambda: "zh"
+    w.check(pf._route_held_words(["x1", "x2", "x3"], False).startswith("「x1」、「x2」等 3 支的單"), "no display name: the code")
 
 
 @case

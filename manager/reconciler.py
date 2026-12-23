@@ -2657,6 +2657,13 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         return False
     try:
         if venue_traits.has(venue_of(exchange), 'hand_wired'):
+            if not reduce_only:
+                try:
+                    from lib.venue_wiring import route_gate
+                except ImportError:  # an older lib/: no route check, as before
+                    route_gate = None
+                if route_gate:
+                    route_gate(symbol, exchange, False, contributors, venue=venue_of(exchange))
             return _hand_wired_impl(exchange)[1](symbol, signed_diff, asset_spec=asset_spec,
                                                  reduce_only=reduce_only)
         from lib.execute import dispatch_order

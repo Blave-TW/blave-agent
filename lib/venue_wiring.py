@@ -720,7 +720,7 @@ def _price_gate(env, vid, sym, band):
                                f"超過 {band:.0%}，可能不是同一個幣或單位不同（例如 1000 倍），已擋下進場"))
 
 
-def route_gate(symbol, exchange, reduce_only=False, contributors=None):
+def route_gate(symbol, exchange, reduce_only=False, contributors=None, venue=None):
     """Refuse an ENTRY whose routing label names a venue that is not bound here. The label goes
     stale when a rebind could not clear the routes (a full disk, a locked file, a crash between
     the keys and the config): the amounts were set for the previous account — often paper — and
@@ -729,7 +729,8 @@ def route_gate(symbol, exchange, reduce_only=False, contributors=None):
     the bound venue; a label that is bound too is auto_place_order's two-venue refusal. The
     label is compared whole, never split at `__aN`: a save does not write an account id there.
     Strategies on one symbol go out as one order under the first one's label, so an entry is
-    judged on the route of every one of `contributors` too."""
+    judged on the route of every one of `contributors` too. `venue` = where the order goes when
+    detect_venue cannot say: a TW broker, sent by the reconciler's own block."""
     routes = [exchange]
     if contributors and not reduce_only:
         saved = load_portfolio_config().get("exchanges") or {}
@@ -738,7 +739,7 @@ def route_gate(symbol, exchange, reduce_only=False, contributors=None):
     if not labels:
         return
     env = read_env()
-    vid = detect_venue(env)
+    vid = venue or detect_venue(env)
     if vid is None:
         return
     bound = {vid, *official_venues(env)}

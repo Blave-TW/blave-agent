@@ -62,9 +62,10 @@ ALLOWED = {
     ("runtime/agent_turn.py", "_trading_amounts"): "adds every account's allocations (the runtime cannot import lib)",
     ("runtime/command_listener.py", "_cmd_amounts"): "the writer (§3.5)",
     ("runtime/command_listener.py", "_mirror_members"): "the writer's mirror",
-    ("runtime/command_listener.py", "_clear_evicted_in_ui_mirror"): "a writer (§3.5 S8)",
+    ("runtime/command_listener.py", "_without_routes_to"): "empties the routes to an evicted venue in a copy, for the two writers "
+                                                           "that call it (_clear_evicted_in_ui_mirror, _cmd_credentials): the "
+                                                           "legacy route only, as they did (§3.6)",
     ("runtime/command_listener.py", "_cmd_delete_strategy"): "a writer (§3.5 S8)",
-    ("runtime/command_listener.py", "_cmd_credentials"): "a writer: the bind's re-routing (§3.6)",
     ("runtime/command_listener.py", "_route_first_bind"): "a writer: the first bind's routing",
     ("runtime/command_listener.py", "_routing_block"): "a member with an added account's cell is routed there; "
                                                        "`exchanges` is the original account's route (§3.5)",

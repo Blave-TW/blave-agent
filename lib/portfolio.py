@@ -448,6 +448,30 @@ class _RejectBackoff:
         self.save()
         return notice, e
 
+    def held(self, reason):
+        """Entries AND exits are held for `reason` this round: told at once, not at the third time as a refused
+        order, then every 24 h while it lasts. → (notice, entry) as fail()."""
+        k = self._key('*', '*', 'held')
+        try:
+            self.seen.add(k)
+            e = self.legs.get(k)
+            if not isinstance(e, dict) or e.get('reason') != reason or e.get('notified_at') is None:
+                e = self.legs[k] = {'reason': reason, 'first_at': self.now, 'count': 0, 'notified_at': self.now}
+                notice = 'first'
+            else:
+                notice = 'reminder' if self.now - e['notified_at'] >= REJECT_REMIND_AFTER_S else None
+                if notice:
+                    e['notified_at'] = self.now
+            e['count'] = int(e['count']) + 1
+            e['last_at'] = self.now
+            self.dirty = True
+            self.save()
+            return notice, e
+        except Exception as e:  # noqa: BLE001
+            logging.warning(f'reject backoff held: {type(e).__name__}: {e}')
+            self.legs.pop(k, None)
+            return 'first', {'count': 1, 'first_at': self.now, 'last_at': self.now}
+
     def went_through(self, exchange, symbol, leg):
         try:
             k = self._key(exchange, symbol, leg)
@@ -598,6 +622,47 @@ def _strategy_names(contributors, cap=10):
     """The strategies behind a netted order — their file names, for the order notices."""
     names = [c.get('strategy') for c in contributors or [] if isinstance(c, dict)]
     return list(dict.fromkeys(n for n in names if isinstance(n, str) and n))[:cap]
+
+
+# designer 028-money-strings §11.4: (one strategy, several) per language and reach. An order_errors row prints as is
+# only while it does not start with an [order_reject:…] token or "close-all:" (api notify, desktop, web)
+_ROUTE_HELD = {
+    ('zh', False): ('{names}的單都先不送，平倉與停損也不送：交易所設定壞了，分不出要送去哪一家。同標的的其他策略也一樣。'
+                    '要平倉，到交易所或券商 app 看過委託再平。再請 agent 處理。',) * 2,
+    ('zh', True): ('什麼單都先不送，平倉與停損也不送：{names}的交易所設定壞了，分不出要送去哪一家。'
+                   '要平倉，到交易所或券商 app 看過委託再平。再請 agent 處理。',) * 2,
+    ('cn', False): ('{names}的单都先不送，平仓与止损也不送：交易所设置坏了，分不出要送去哪一家。同标的的其他策略也一样。'
+                    '要平仓，到交易所或券商 app 看过委托再平。再请 agent 处理。',) * 2,
+    ('cn', True): ('什么单都先不送，平仓与止损也不送：{names}的交易所设置坏了，分不出要送去哪一家。'
+                   '要平仓，到交易所或券商 app 看过委托再平。再请 agent 处理。',) * 2,
+    ('en', False): tuple('No orders for {names} or others on the same symbol, stops included: ' + x + ' broken. To close, check '
+                         'orders in your exchange or broker app first. Then ask your agent.'
+                         for x in ('its exchange setting is', 'their exchange settings are')),
+    ('en', True): tuple('No orders are going out, stops included: the exchange ' + x + ' broken. To close, check '
+                        'orders in your exchange or broker app first. Then ask your agent.'
+                        for x in ('setting for {names} is', 'settings for {names} are')),
+}
+
+
+def _route_held_words(codes, everything):
+    """The sentence for strategies whose exchange setting cannot be told: display names, two (English: one) and
+    the count when there are more; too long for the row's 200 characters = one name fewer, then a cut name, never the end of the sentence."""
+    try:
+        from lib.strategy_names import label
+    except ImportError:
+        label = str
+    lang, names = _machine_lang(), [label(c) for c in codes]
+    text = _ROUTE_HELD[lang, everything][len(names) > 1]
+    left, right = '「」' if lang == 'zh' else '“”'
+
+    def said(shown):
+        quoted, more = [f'{left}{n}{right}' for n in shown], len(names) - len(shown)
+        if lang == 'en':
+            return f"{', '.join(quoted)} and {more} more" if more else ' and '.join(quoted)
+        return '、'.join(quoted) + (f"等 {len(names)} 支" if more else '')
+    first = names[:1] if lang == 'en' and len(names) > 2 else names[:2]
+    options = [first, names[:1]] + [[names[0][:n] + '…'] for n in range(len(names[0]) - 1, 0, -1)]
+    return next((t for t in (text.replace('{names}', said(o)) for o in options) if len(t) <= 200), text)
 
 
 def _outcome_unknown(error):
@@ -5482,19 +5547,19 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         unknown = guessed or [n for n in unknown if n in (config.get('amounts') or {})]
         if unknown:
             keys = sorted(k for k, v in target.items() if set(v.get('unrouted') or ()) & set(unknown))
-            symbol = ','.join(keys) or '*'
-            why = (f"{'、'.join(f'「{n}」' for n in unknown[:2])}{f' 等 {len(unknown)} 支' if len(unknown) > 2 else ''} 的交易所設定壞了，分不出是哪一家，進場和出場都先不送。"
-                   "部位請到交易所看，再請 Blave AI 照 references/manager.md 的 BAD_ROUTE 處理。")
-            notice, seen = backoff.fail('*', symbol, 'entry', why, 1, backoff=False)
-            _record_order_error(symbol, '*', why, repeat=notice is None,
-                                extra={'strategies': unknown[:10], '_reject_leg': 'entry',
-                                       **({'count': seen['count'],
-                                           'since': datetime.utcfromtimestamp(seen['first_at']).isoformat()} if notice else {}),
-                                       **({'reminder': True} if notice == 'reminder' else {})})
+            symbol, why = ','.join(keys) or '*', _route_held_words(unknown, bool(guessed))
+            notice, seen = backoff.held(f"{'all' if guessed else 'part'}: {', '.join(unknown)}")
+            # `since` = the machine decided this one is due: the platform and the desktop add no cooldown.
+            # No `reminder`: that wording says it is the last one. No `strategies`: the sentence names them
+            _record_order_error(symbol, None, why, repeat=notice is None, extra={
+                'count': seen['count'], 'since': datetime.utcfromtimestamp(seen['first_at']).isoformat()} if notice else None)
             if notice:
-                _notify('order_error', '⚠️ Order failed {symbol}: {error}', symbol=symbol, error=why)
+                _notify('order_routes_held', '🚨 {error}', symbol=symbol, error=why)
+            logging.error(f"[reconcile] BAD_ROUTE (references/manager.md): {unknown} — "
+                          f"{'nothing read or sent' if guessed else f'{symbol} held'}")
+        else:
+            backoff.went_through('*', '*', 'held')   # broken again later is news again
         if guessed:
-            logging.error(f"[reconcile] routes of {unknown} unreadable, more than one exchange here — nothing read or sent")
             return []
     actual = get_positions_fn()
     # Defense in depth: target keys are canonical (dashless uppercase) since
