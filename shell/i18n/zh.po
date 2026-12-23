@@ -3318,6 +3318,9 @@ msgstr "API 錢包快到期"
 msgid "tr.ov.evCertSoonNote"
 msgstr "{date}到期，到設定按「續期」"
 
+msgid "tr.ov.twDay"
+msgstr "{m} 月 {d} 日"
+
 msgid "tr.ov.evCertExpired"
 msgstr "API 錢包已到期"
 

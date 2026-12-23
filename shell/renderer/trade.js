@@ -3142,7 +3142,7 @@ const trMD = (d) => tr2(d.getMonth() + 1) + "/" + tr2(d.getDate());
 function trTwDay(ms) {
   if (typeof ms !== "number" || !isFinite(ms) || ms <= 0 || isNaN(new Date(ms).getTime())) return null;
   const d = new Date(ms + 8 * 3600000);
-  return LANG === "zh" ? d.getUTCMonth() + 1 + " 月 " + d.getUTCDate() + " 日" : new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(d);
+  return t("tr.ov.twDay", { m: d.getUTCMonth() + 1, d: d.getUTCDate(), mon: new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" }).format(d) });
 }
 function trStamp(ts) { const ms = trMs(ts); if (ms == null) return "—"; const d = new Date(ms); return trMD(d) + " " + tr2(d.getHours()) + ":" + tr2(d.getMinutes()); }
 function trHM(ms) { const d = new Date(ms); return tr2(d.getHours()) + ":" + tr2(d.getMinutes()); }

@@ -2844,7 +2844,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           ["err", "tr.ov.evCertExpired — tr.ov.evCertExpiredNote", ""], ["hl", got[3] && got[3][1], ""],
           ["", "tr.ov.evUnconfirmedCloseAll — tr.ov.evResumedMidwayNote", ""], ["", "tr.ov.evUnconfirmedCloseAll BTCUSDT — tr.ov.evResumedMidwayNote", ""]])
           && /^tr\.ov\.evCertSoon/.test(got[3][1]) && got[6][0] === "err", J(got));
-        ok("到期日照台灣那一天;讀不出來整句不出", vm.runInContext("[trTwDay(" + JAN20 + "), trTwDay(null), trTwDay(1e20), trTwDay('x')].join('|')", ctx) === "1 月 20 日|||");
+        const T0 = ctx.t, STR = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")(),
+          days = ["zh", "en"].map((l) => { ctx.t = (k, v) => Object.entries(v || {}).reduce((s, [n, x]) => s.split("{" + n + "}").join(x), STR[l][k]); return vm.runInContext("[trTwDay(" + JAN20 + "), trTwDay(null), trTwDay(1e20), trTwDay('x')].join('|')", ctx); }); ctx.t = T0;
+        ok("到期日照台灣那一天(中英文各自的寫法);讀不出來整句不出", J(days) === J(["1 月 20 日|||", "Jan 20|||"]), J(days));
         ok("金庫金額:整數不帶小數、有小數兩位、不到一分與不是數字當讀不到", vm.runInContext("[500, 1234.5, 0.004, 0, null, '5', NaN].map((x) => String(trHlUsdc(x))).join()", ctx) === "500,1,234.50,null,null,null,null,null"); }
       { // Y3:模擬拒單是 P2(api level_for),事件列標題強調色、不是紅;真帳戶照舊紅
         const pe = paintEv({ order_errors: [{ ts: now - 20, symbol: "2330@spot", exchange: "paper", error: "boom" }, { ts: now - 19, symbol: "BTCUSDT", exchange: "binance", error: "boom" }] });

@@ -3293,6 +3293,9 @@ msgstr "API wallet expires soon"
 msgid "tr.ov.evCertSoonNote"
 msgstr "expires {date}, press Renew in Settings"
 
+msgid "tr.ov.twDay"
+msgstr "{mon} {d}"
+
 msgid "tr.ov.evCertExpired"
 msgstr "API wallet expired"
 
