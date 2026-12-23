@@ -3066,8 +3066,8 @@ const trMD = (d) => tr2(d.getMonth() + 1) + "/" + tr2(d.getDate());
 // 到期日:台灣那一天(同 api notify date_zh、網頁 ovTwDay);收 epoch 毫秒,讀不出來回 null
 function trTwDay(ms) {
   if (typeof ms !== "number" || !isFinite(ms) || ms <= 0 || isNaN(new Date(ms).getTime())) return null;
-  const d = new Date(ms + 8 * 3600000);
-  return LANG === "zh" ? d.getUTCMonth() + 1 + " 月 " + d.getUTCDate() + " 日" : new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(d);
+  const s = new Intl.DateTimeFormat(LANG === "zh" ? "zh-TW" : "en-US", { month: "short", day: "numeric", timeZone: "Asia/Taipei" }).format(new Date(ms));
+  return LANG === "zh" ? s.replace(/\d+/g, " $& ").trim() : s;   // 中文數字前後空一格,同 api date_zh
 }
 function trStamp(ts) { const ms = trMs(ts); if (ms == null) return "—"; const d = new Date(ms); return trMD(d) + " " + tr2(d.getHours()) + ":" + tr2(d.getMinutes()); }
 function trHM(ms) { const d = new Date(ms); return tr2(d.getHours()) + ":" + tr2(d.getMinutes()); }
@@ -8755,13 +8755,14 @@ function trAcctTblRows(r) {
       m: trAcctRowMoney(r, a), busy: (!!p && !trStartPending(p)) || TR.acctBusy === a.id, ub: act === "start" && trUbGateAcct(a), rt: act === "retest" && !!TR.cx.retest };
   });
 }
-/* 會下單的金額合計與支數、權益:都在這個帳戶的視圖上算,不換算幣別(口數寫「N 口」,幣別混用並列);沒有能下的金額、讀不到寫「—」 */
+/* 會下單的金額合計、權益:都在這個帳戶的視圖上算,不換算幣別(口數寫「N 口」,幣別混用並列);讀不到寫「—」。
+   none = 讀得到、確定沒設金額:狀態已經寫「未設金額」,金額那格留白 */
 function trAcctRowMoney(r, a) {
   return trLensRun({ id: a.id }, () => {
-    const v = trReport() || {}, tot = trNoAmounts(v) ? null : trReuseTotals(trStored() || {}), n = tot ? tot.rows.length : 0;
+    const v = trReport() || {}, no = trNoAmounts(v), tot = no ? null : trReuseTotals(trStored() || {}), n = tot ? tot.rows.length : 0;
     const e = trLiveEntry(v, trVenueId()), eq = trEqOk(e) ? trWithUnit(trUnit() === TR_TXF_CCY ? trTwd(trLiveTotal(e)) : trFmt2(trLiveTotal(e))) : null;
-    return { amt: n && tot.ok ? tot.text : "—", segs: n && tot.ok ? tot.segs : null, n: n && tot.ok ? t(n === 1 ? "macct.nStrat1" : "macct.nStrat", { n }) : null, eq: eq || "—" };
-  }, () => ({ amt: "—", n: null, eq: "—" }));
+    return { amt: n && tot.ok ? tot.text : "—", segs: n && tot.ok ? tot.segs : null, none: no && !trCfgUnread(v), eq: eq || "—" };
+  }, () => ({ amt: "—", eq: "—" }));
 }
 /* Hyperliquid 帳戶的原因短句(帳戶表第二行、整台啟動框;= 網頁 pfHlWhy):哪一種照 trHlKind。word = 那一列的狀態詞 */
 function trHlWhy(r, a, word) {
@@ -8785,7 +8786,7 @@ function trHaltWhyShort(h) {
 // 下單金額那一格:數字與幣別代碼等寬,「口」用一般字;一種單位一段,放不下整段換行(= 網頁 pfAcctMoneyNode)
 function trAcctMoneyNode(text, segs) {
   const box = trEl("span", "mny");
-  if (!segs) { box.appendChild(trEl("span", "mono", text)); return box; }
+  if (!segs) { box.appendChild(trEl("span", text === "—" ? "mono na" : "mono", text)); return box; }
   segs.forEach((x, i) => {
     if (i) box.append(LANG === "zh" ? "、" : ", ");
     const g = box.appendChild(trEl("span", "sg")); g.appendChild(trEl("span", "mono", x.lots ? x.n : x.n + " " + x.u));
@@ -8794,9 +8795,9 @@ function trAcctMoneyNode(text, segs) {
   return box;
 }
 function trAcctTbl(rows) {
-  const box = trEl("div", "at"), head = box.appendChild(trEl("div", "at-h")), ul = trEl("ul", "at-l");
+  const box = trEl("div", "at"), tbl = box.appendChild(trEl("div", "at-t")), head = tbl.appendChild(trEl("div", "at-h")), ul = tbl.appendChild(trEl("ul", "at-l"));
   box.id = "macct-tbl"; head.setAttribute("aria-hidden", "true"); ul.setAttribute("aria-label", t("macct.listLabel"));
-  [t("macct.scopeLabel"), t("macct.col.state"), t("macct.col.amt"), t("macct.col.eq")].forEach((x, i) => head.appendChild(trEl("span", i === 3 ? "r" : "", x)));
+  [["h-nm", "macct.scopeLabel"], ["h-st", "macct.col.state"], ["h-amt r", "macct.col.amt"], ["h-eq r", "macct.col.eq"]].forEach(([c, k]) => head.appendChild(trEl("span", c, t(k))));
   rows.forEach((d) => {
     const li = ul.appendChild(trEl("li", "ar")), name = li.appendChild(trEl("div", "c-name"));
     name.appendChild(trAcctLogo(d.venue));
@@ -8804,12 +8805,10 @@ function trAcctTbl(rows) {
     nm.appendChild(trEl("span", "tx", d.name)); nm.addEventListener("click", () => { trSetScope(d.id); const tg = $("tr-acct-trig"); if (tg && $("del-scrim").hidden) tg.focus(); });
     if (d.ven) nmw.appendChild(trEl("span", "sub", d.ven));
     const st = li.appendChild(trEl("div", "c-st is-" + d.dot)); st.appendChild(trEl("span", "dot")).setAttribute("aria-hidden", "true");
-    st.appendChild(trEl("span", "w", d.w));
-    if (d.why) { const w = st.appendChild(trEl("span", "why" + (d.err ? " err" : ""), d.why)); if (d.err) w.setAttribute("role", "alert"); }
-    const cell = (cls, label, text, n, segs) => { const c = li.appendChild(trEl("div", cls)); c.append(trEl("span", "sr-only", label + " "), trAcctMoneyNode(text, segs)); if (n) c.append(" ", trEl("span", "n", "· " + n)); };
-    cell("c-amt", t("macct.col.amt"), d.m.amt, d.m.n, d.m.segs); cell("c-eq", t("macct.col.eq"), d.m.eq, null);
-    const meta = li.appendChild(trEl("div", "meta"));   // 窄欄把金額與權益併成一行
-    [[t("macct.col.amt"), d.m.amt, d.m.n, d.m.segs], [t("macct.col.eq"), d.m.eq, null]].forEach((x) => { const g = meta.appendChild(trEl("span", "")); g.append(trEl("span", "k", x[0] + " "), trAcctMoneyNode(x[1], x[3])); if (x[2]) g.append(" ", trEl("span", "k n", "· " + x[2])); });
+    const tx = st.appendChild(trEl("div", "tx", !d.err && d.why ? d.w + " · " + d.why : d.w));
+    if (d.err) tx.appendChild(trEl("span", "err", d.err)).setAttribute("role", "alert");
+    const mny = li.appendChild(trEl("div", "money")), cell = (cls, k, text, segs) => { const c = mny.appendChild(trEl("div", cls)); c.append(trEl("span", "k", t(k) + " "), trAcctMoneyNode(text, segs)); };   // 欄名(.k)看得見的只有表頭沒寫到的那種排法,其餘留給讀屏
+    cell("c-eq", "macct.col.eq", d.m.eq, null); if (!d.m.none) cell("c-amt", "macct.amtShort", d.m.amt, d.m.segs);
     const act = li.appendChild(trEl("div", "c-act"));
     if (d.act !== "none") {
       const text = d.txt, b = act.appendChild(trEl("button", "at-go", text)); b.type = "button"; b.dataset.fk = "macct-act:" + d.id;
@@ -8820,7 +8819,7 @@ function trAcctTbl(rows) {
       b.addEventListener("click", () => { if (b.getAttribute("aria-disabled") !== "true") trAcctAct(d.id, d.act, null); });
     }
   });
-  box.appendChild(ul); return box;
+  return box;
 }
 // 列尾開的框沒有固定的觸發控件(表會重畫):關框時找同一列的鈕,換字、不見了就回這一列的名字
 function trAcctRowOpener(id) {

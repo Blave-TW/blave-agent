@@ -15733,11 +15733,8 @@ msgstr "excl. “{name}”"
 msgid "macct.eqExclN"
 msgstr "excl. {n} accounts"
 
-msgid "macct.nStrat"
-msgstr "{n} strategies"
-
-msgid "macct.nStrat1"
-msgstr "1 strategy"
+msgid "macct.amtShort"
+msgstr "Amount"
 
 msgid "macct.rowAria"
 msgstr "{btn} “{name}”"

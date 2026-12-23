@@ -15870,11 +15870,8 @@ msgstr "不含「{name}」"
 msgid "macct.eqExclN"
 msgstr "不含 {n} 個帳戶"
 
-msgid "macct.nStrat"
-msgstr "{n} 支"
-
-msgid "macct.nStrat1"
-msgstr "1 支"
+msgid "macct.amtShort"
+msgstr "下單"
 
 msgid "macct.rowAria"
 msgstr "{btn}「{name}」"
