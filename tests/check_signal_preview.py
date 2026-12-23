@@ -21,6 +21,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -358,6 +359,26 @@ for f in ("numpy.py", "lib"):
     (shadow / f).mkdir()
     check(preview_refusal(HEAD + DEFS + MAIN, (str(shadow), str(WS))) != "", f"W a {f} beside the strategy stands in for the package")
     (shadow / f).rmdir()
+# a name taken from a lib module is a function, a class or a value; a package is imported directly
+VIA = lambda line, use="0": preview_refusal(IN(f"{line}; x = {use}"), (str(at), str(WS)))  # noqa: E731
+for why, line, use in (
+    ("a function", "from lib.data import fetch_kline as f", "f('BTCUSDT')"), ("a module's function", "from lib import data", "data.fetch_kline('BTCUSDT')"),
+    ("a module by another name", "import lib.exits as ex", "ex.apply_exits"), ("a module by its full name", "import lib.costs", "lib.costs.fee_for"),
+    ("pandas' own names", "import pandas as pd", "pd.api.types, np.random"), ("two modules", "from lib import costs, exits", "(costs.x, exits.y)"),
+):
+    check(VIA(line, use) == "", f"W run: {why} of lib", VIA(line, use))
+for why, line, use in (
+    ("imported from it", "from lib.data import json", "0"), ("…by another name", "from lib.notify import json as j", "0"),
+    ("…one the list has", "from lib.data import pd", "0"), ("…another lib module", "from lib.data import _winreplace", "0"),
+    ("read off it", "from lib import data", "data.json"), ("…by another name", "import lib.data as d", "d.json"),
+    ("…by its full name", "import lib.data", "lib.data.json"), ("the module handed on", "from lib import data", "[data]"),
+    ("…by its full name", "import lib.data", "[lib.data]"), ("lib handed on", "import lib.data", "[lib]"),
+    ("another lib module off lib", "import lib.data", "lib.portfolio"), ("its namespace", "from lib import data", "data.__dict__"),
+):
+    check(VIA(line, use) != "", f"W not run: a package of lib's, {why}")
+check(all(ORDERS_RE.search(t) for t in ("sys.modules", "from sys import modules")) and not ORDERS_RE.search("sys.path  # modules"), "W the loaded modules are in the word scan")
+doc = re.search(r"^ORDERS = (re\.compile\(.*?re\.I\))$", Path(ROOT, "references", "cloud-handoff.md").read_text(encoding="utf-8"), re.M | re.S)
+check(doc and eval(doc.group(1), {"re": re}).pattern == ORDERS_RE.pattern, "W the word scan is the one references/cloud-handoff.md gives")
 # Pinned so that whoever changes the rule or the templates sees what the pages do for a new strategy.
 shipped = sorted(Path(ROOT).glob("strategies/TEMPLATE_*.py")) + sorted(Path(ROOT).glob("examples/*/strategy.py"))
 held = {f.parent.name: preview_refusal(f.read_text(encoding="utf-8"), (str(at), str(WS))) for f in shipped}

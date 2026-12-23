@@ -12,6 +12,7 @@ this side checks them again — the trust boundary is the machine.
 
 import ast
 import base64
+import functools
 import hashlib
 import io
 import json
@@ -59,7 +60,7 @@ _DATA_VALUE_RE = re.compile(r"[\x21-\x7e]{1,512}")
 ORDERS_RE = re.compile(
     r"lib\.(order_|execute)|from\s+lib\s+import\s+[^\n]*\b(order_|execute)|(place|create|submit|send|new|cancel|amend)_?order"
     r"|ccxt|shioaji|requests\.(post|put|delete|request)|\.(post|put|delete)\(|method\s*=\s*[\"'](POST|PUT|DELETE)"
-    r"|subprocess|os\.system|importlib|__import__|\b(exec|eval)\(", re.I)
+    r"|subprocess|os\.system|importlib|__import__|\b(exec|eval)\(|sys\.modules|from\s+sys\s+import\s+[^\n]*\bmodules\b", re.I)
 # What a strategy file may import and still be run before any amount is saved (`preview_refusal`): the lib
 # modules a strategy computes with (= lib/venue_wiring._LIB_OK) and packages that place no order. An exchange
 # SDK, an HTTP client or a module of the machine's own is none of these.
@@ -273,6 +274,67 @@ def strategy_type(text):
     return "A" if re.search(r"^def\s+compute_signals\s*\(", text, re.M) else "B"
 
 
+def _lib_packages(workspace, mod):
+    """The names in lib/<mod>.py that are modules: the packages and lib modules it imports for itself."""
+    path = os.path.join(workspace, "lib", mod + ".py")
+    st = os.stat(path)
+    return _modules_in(path, st.st_mtime_ns, st.st_size)
+
+
+@functools.lru_cache(maxsize=32)   # one command checks many strategies, and lib/data.py is slow to parse
+def _modules_in(path, _mtime_ns, _size):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        todo, out = list(ast.parse(fh.read()).body), set()
+    while todo:
+        n = todo.pop()
+        if isinstance(n, ast.Import):
+            out.update(a.asname or a.name.partition(".")[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module == "lib":
+            out.update(a.asname or a.name for a in n.names)
+        elif not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            todo += [c for c in ast.iter_child_nodes(n) if isinstance(c, (ast.stmt, ast.ExceptHandler))]
+    return frozenset(out)
+
+
+def _past_the_list(tree, bound, workspace):
+    """Which module `tree` takes out of a _PREVIEW_LIB module (a strategy imports a package directly, where
+    _PREVIEW_PKGS judges it), or that it uses a lib module as a plain value; "" = neither. A function or a class
+    passes wherever lib got it from."""
+    cache, bases = {}, set()
+
+    def own(mod, name):
+        if mod not in cache:
+            try:
+                cache[mod] = _lib_packages(workspace, mod)
+            except FileNotFoundError:   # an older workspace: the import fails by itself
+                cache[mod] = set()
+        return name not in cache[mod] and not name.startswith("__")
+
+    def module(n):
+        """The lib module `n` stands for ("" = lib itself), or None."""
+        if isinstance(n, ast.Name):
+            names = bound.get(n.id, ())
+            return next((v[4:] for v in names if v.startswith("lib.") and v[4:] in _PREVIEW_LIB),
+                        "" if n.id == "lib" and any(k.startswith("lib.") for k in bound) else None)
+        if isinstance(n, ast.Attribute) and module(n.value) == "" and n.attr in _PREVIEW_LIB:
+            return n.attr
+        return None
+    nodes = list(ast.walk(tree))
+    for n in nodes:
+        if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("lib."):
+            for a in n.names:
+                if not own(n.module[4:], a.name):
+                    return f"imports {a.name} by way of {n.module}"
+        elif isinstance(n, ast.Attribute):
+            mod = module(n.value)
+            bases.add(id(n.value))
+            if mod and not own(mod, n.attr) or mod == "" and n.attr not in _PREVIEW_LIB:
+                return f"uses {n.attr} by way of lib{'.' if mod else ''}{mod}"
+    if any(module(n) is not None and id(n) not in bases for n in nodes):
+        return "uses a lib module as a value"
+    return ""
+
+
 def preview_refusal(src, folders=()):
     """Why `src` (a strategy.py, bytes or str) is not run before the user saves an amount; "" = it may be.
     Its top level may only import (_PREVIEW_LIB, _PREVIEW_PKGS; anywhere in the file), set plain names to
@@ -280,7 +342,8 @@ def preview_refusal(src, folders=()):
     "__main__":` or not. Two calls pass in one fixed shape each: the templates' own sys.path line, and a
     constant made by a _PREVIEW_CALLS builtin from literals and constants set above it the same way. Anything
     else — a class, a loop, another call — is refused rather than judged: the scheduler computes it later.
-    `folders` = (the strategy's folder, the workspace): where a file could stand in for an imported package."""
+    `folders` = (the strategy's folder, the workspace): where a file could stand in for an imported package,
+    and whose lib/ says which names in a lib module are modules (_past_the_list)."""
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -322,6 +385,12 @@ def preview_refusal(src, folders=()):
     if any(os.path.exists(os.path.join(d, r + ext)) for d in folders for r in roots for ext in ("", ".py")
            if r != "lib" or d == folders[0]):
         return "a file named like a package it imports"
+    try:
+        past = _past_the_list(tree, bound, folders[1]) if folders else ""
+    except (SyntaxError, ValueError):
+        past = "lib/ unreadable"
+    if past:
+        return past
 
     def calls(*nodes):
         return any(isinstance(c, ast.Call) for v in nodes if v is not None for c in ast.walk(v))
