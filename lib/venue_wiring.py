@@ -224,7 +224,7 @@ def hand_wired_venue():
         return v
     routed = venue_traits.hand_wired_routed(
         venue_of(v) for v in (load_portfolio_config().get("exchanges") or {}).values()
-        if venue_of(v) not in asleep)
+        if isinstance(v, str) and venue_of(v) not in asleep)   # a hand-edited list / dict must not stop the round: its closes too
     bound = sorted({venue_of(v) for v in (_ui_bound_ids() or ())
                     if venue_traits.has(venue_of(v), "hand_wired") and venue_of(v) not in asleep})
     if not bound or routed in bound:

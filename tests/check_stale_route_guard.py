@@ -355,6 +355,27 @@ def entry_refused_close_sent(w):
     w.eq(x.orders[3:], [("long", 0.02, False)], "entries are back at the next round, no backoff left over")
 
 
+def _broken_route_still_exits(w, broken):
+    """A route hand-edited into a list, dict or number on a machine without amounts.ui.json (the mirror would hand the
+    reconciler strings): the rounds still run, so a shrink and an exit go out; an entry waits for the save."""
+    x = on_okx(w)
+    os.remove("manager/amounts.ui.json")
+    doc = json.load(open("manager/portfolio_config.json"))
+    doc["exchanges"]["a1"] = broken
+    json.dump(doc, open("manager/portfolio_config.json", "w"))
+    w.sig("a1", 2)
+    rounds(w)
+    w.eq(x.orders[1:], [], "an add is not sent")
+    for position in (0.5, 0):
+        w.sig("a1", position)
+        rounds(w)
+    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.01, True)] * 2, 0.0), "the shrink and the exit go out")
+
+
+for _name, _broken in (("list", ["okx"]), ("dict", {"id": "okx"}), ("number", 7), ("bool", True)):
+    CASES[f"broken_route_still_exits_{_name}"] = lambda w, b=_broken: _broken_route_still_exits(w, b)
+
+
 @case
 def flip_closes_and_stays_flat(w):
     x = on_okx(w)
