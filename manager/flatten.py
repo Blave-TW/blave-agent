@@ -949,6 +949,10 @@ class _Resumed(RuntimeError):
     pass
 
 
+class _NotReRead(RuntimeError):
+    """The positions could not be read again after a wait."""
+
+
 def _pauses():
     """(whose pauses this process is under: None = the machine's, else its account; the size of the audit log now)."""
     acct = os.environ.get("BLAVE_ACCOUNT") or None
@@ -1521,7 +1525,7 @@ def _record_refusals():
 
 
 def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed,
-                    parked_held=None):
+                    parked_held=None, reread=None, waits_left=None):
     """Close-all's twin of lib.venue_wiring._netted_exit: a book row whose side
     the account does not show, while the account holds the other side on a
     one-way venue, is the bot's entry netted into the user's position. The
@@ -1529,18 +1533,38 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
     quantity (never more), which restores the user's position — HALT lets
     exactly that order through (lib.guard.netted_restore). Without a recorded
     netted amount nothing is sent here: the row is left to the normal pass,
-    which leaves an account row that isn't the bot's alone. Returns (closed, errors)."""
+    which leaves an account row that isn't the bot's alone. A plain order opens whatever is not there to
+    close: once a wait for the request limit has passed since `positions` were read (`waits_left`: what was left of
+    it then), they are read again (`reread`) and the share taken anew. Returns (closed, errors)."""
     try:
         from lib.venue_wiring import _net_position_mode
     except ImportError:
         return 0, 0
     closed = errors = 0
-    held = {}
-    for p in positions:
-        sym = (p.get("symbol") or "").replace("-", "").upper()
-        if p.get("side") in ("long", "short"):
-            held.setdefault(sym, {}).setdefault(p["side"], 0.0)
-            held[sym][p["side"]] += float(p.get("size") or 0)
+
+    def by_side(rows):
+        out = {}
+        for p in rows:
+            sym = (p.get("symbol") or "").replace("-", "").upper()
+            if p.get("side") in ("long", "short"):
+                out.setdefault(sym, {}).setdefault(p["side"], 0.0)
+                out[sym][p["side"]] += float(p.get("size") or 0)
+        return out
+
+    held = by_side(positions)
+
+    def now_held():
+        nonlocal held, waits_left
+        if reread is not None and _RATE_LIMIT["left"] != waits_left:
+            try:
+                held = by_side(reread())
+            except Exception as e:
+                if getattr(e, "rate_limited", False) is True:
+                    raise
+                raise _NotReRead(f"positions not read again after a wait: {type(e).__name__}: {e}") from e
+            waits_left = _RATE_LIMIT["left"]
+        return held
+
     for key, row in ledger.items():
         netted = float(row.get("netted") or 0)
         if netted <= 0 or row.get("legacy"):
@@ -1552,17 +1576,26 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             continue
         if _net_position_mode(order, vid, env, sym) is not True:
             continue
-        qty = float(f"{min(netted, float(row.get('qty') or 0), h[other]):.12g}")
+        qty, part = 0.0, 1.0
         held_back = parked_held(key) if parked_held else 0.0
         if held_back:
             # a close of unknown outcome is parked on this row: only what it leaves is restored
-            qty = float(f"{qty * _unparked_share(row.get('size'), held_back):.12g}")
+            part = _unparked_share(row.get('size'), held_back)
             unclosed.add(key)
             _note(vid, key, "unconfirmed")
-            if qty <= 0:
-                continue
+
+        def share():
+            h = now_held().get(sym, {})
+            return 0.0 if h.get(side) else float(f"{min(netted, float(row.get('qty') or 0), h.get(other) or 0.0) * part:.12g}")
+
+        def sized():
+            nonlocal qty
+            qty = share()
+            if qty > 0:
+                order.format_qty(env, sym, qty)
+
         try:
-            _past_rate_limit(vid, lambda: order.format_qty(env, sym, qty))
+            _past_rate_limit(vid, sized)
         except ValueError as e:
             if _BELOW_MIN_RE.search(str(e)):
                 logging.info(f"[{vid}] {sym}: netted share {qty} below minimum — left")
@@ -1576,18 +1609,25 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             unclosed.add(key)
             errors += 1
             continue
+        if qty <= 0:
+            continue
         cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
-        _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, _book_cost(row, qty, 0), netted_exit=True)
 
         def give_back():   # a pass of its own each try: one lets a single order through
+            nonlocal qty
+            qty = share()
+            if qty <= 0:
+                return None
+            _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, _book_cost(row, qty, 0), netted_exit=True)
             with guard.netted_restore(sym, other, qty, "flatten"):
                 return order.place_market_order(env, sym, other, qty, client_order_id=cid, reduce_only=False)
 
         try:
             result = _past_rate_limit(vid, give_back)
-            _raise_if_fill_unknown(result)
+            if qty > 0:
+                _raise_if_fill_unknown(result)
         except Exception as e:
-            u = _unknown_outcome(e, vid, sym, cid)
+            u = None if isinstance(e, _NotReRead) else _unknown_outcome(e, vid, sym, cid)
             if u is not None:
                 import lib.portfolio as _pf
                 u.netted_exit = True  # booked as the netted exit it is (venue_wiring._netted_exit)
@@ -1604,6 +1644,10 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             _record_not_closed(key, vid, e, f"close-all: 還原被淨額的部位失敗: {e}")
             unclosed.add(key)
             errors += 1
+            continue
+        if qty <= 0:
+            _drop_mark()
+            logging.info(f"[{vid}] {sym}: nothing left of the {other} position to give back after the wait — not sent")
             continue
         got = float((result or {}).get("executed_qty") or 0) if isinstance(result, dict) else 0.0
         price = (_number(result.get("avg_price")) or 0.0) if isinstance(result, dict) else 0.0
@@ -2138,6 +2182,7 @@ def _flatten():
                 raise RuntimeError("the broker answered 查無資料 for positions while the bot's book holds "
                                    f"{','.join(sorted(ledger))} — not treated as closed")
             _RUN.setdefault("read", {})[vid] = (acct, months_by_key, ledger is not None)
+            waits_left = _RATE_LIMIT["left"]
         except _SnapshotLag as e:
             logging.error(f"[{vid}] position snapshot has not caught up with the last order: {e} — not closed")
             # a deliberate skip with positions possibly still open = P1 (.claude/docs/notifications.md,
@@ -2224,7 +2269,7 @@ def _flatten():
             # the bot's netted share (a one-way account merged its entry into the
             # user's opposite position): give the user their position back first
             c3, e3 = _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed,
-                                     lambda k, vid=vid: _held(vid, k))
+                                     lambda k, vid=vid: _held(vid, k), lambda: acct.get_positions(env), waits_left)
             closed += c3
             errors += e3
         for p in positions:
