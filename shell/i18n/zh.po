@@ -4311,6 +4311,15 @@ msgstr "建立 API 金鑰時自己設的那組，不是 {venue} 的登入密碼�
 msgid "cx.group.crypto"
 msgstr "加密貨幣"
 
+msgid "cx.signup.lead"
+msgstr "沒有帳戶？用合作連結開戶："
+
+msgid "cx.signup.open"
+msgstr "到 {venue} 開戶（在瀏覽器開啟）"
+
+msgid "cx.signup.tip"
+msgstr "Blave 可能獲得回饋。"
+
 msgid "cx.ip.copied"
 msgstr "已複製"
 

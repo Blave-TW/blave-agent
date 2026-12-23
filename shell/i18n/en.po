@@ -4284,6 +4284,15 @@ msgstr "The one you set when creating the API key, not your {venue} login passwo
 msgid "cx.group.crypto"
 msgstr "Crypto"
 
+msgid "cx.signup.lead"
+msgstr "No account? Sign up via partner link:"
+
+msgid "cx.signup.open"
+msgstr "Sign up on {venue} (opens in your browser)"
+
+msgid "cx.signup.tip"
+msgstr "Blave may receive a commission."
+
 msgid "cx.ip.copied"
 msgstr "Copied"
 

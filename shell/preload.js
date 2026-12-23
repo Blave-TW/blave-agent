@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld("blave", {
   introSeen: () => ipcRenderer.invoke("intro-seen"),
   firstRunInfo: () => ipcRenderer.invoke("first-run-info"),   // 首開:{ fresh, turn, contract, ver, layout, flag } 或 null(讀不到,不出卡)
   firstRunConf: () => ipcRenderer.invoke("first-run-conf"),   // public_tiers 的 desktop.first_run(驗過)或 null(問不到)
+  signupLinks: () => ipcRenderer.invoke("signup-links"),   // 連接框的開戶連結 [{ venue, url }];問不到 = []
   firstRunSet: (p) => ipcRenderer.invoke("first-run-set", p && "firstLayout" in p ? { firstLayout: p.firstLayout } : { firstRun: p ? p.firstRun : undefined }),   // 一次寫一格
   stratPrefs: () => ipcRenderer.invoke("strat-prefs"),
   stratPrefsSet: (p) => ipcRenderer.invoke("strat-prefs-set", { stratOrder: p && p.stratOrder, stratFlags: p && p.stratFlags, stratGroups: p && p.stratGroups, stratGroupsCollapsed: p && p.stratGroupsCollapsed }),

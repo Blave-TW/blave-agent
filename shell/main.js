@@ -5208,6 +5208,7 @@ app.whenReady().then(() => {
   handle("intro-seen", () => introSeenSet(), false);
   handle("first-run-info", () => firstRunInfo(), null);
   handle("first-run-conf", () => firstRunConf().catch(() => null), null);
+  handle("signup-links", async () => require("./signuplinks").linksOf(await publicTiers(false)), []);
   handle("first-run-set", (_e, p) => firstRunSet(p), false);
   handle("main-market", () => mainMkt().get(), { v: null, src: null, ask: false });
   handle("main-market-set", (_e, p) => mainMktSet(p), { v: null, src: null, ask: false });

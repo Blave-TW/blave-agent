@@ -1,7 +1,7 @@
 // 「連接交易所」多開 OKX / BingX / Gate.io / Bybit(Wei 09-23,0.0.5)、StockCoin(0.1.28)。三層各驗一次:
 //   ① daemon.js 的 trusted 白名單:每一家剛好一整組才收(OKX 三個、其他兩個),半組 / 混兩家 / renderer 那條路都不收;解除綁定拿得掉
 //   ② renderer 的名字表(trade.js CX_VENUES / trEnvNames / trVenueLabel)跟主行程那份(cloudcmd.venueEnvNames)同一組
-//   ③ 真的開連接框(隨包 Electron + 真的 index.html,window.blave 換成假的):兩個視角都列九家;OKX、Bitget 多一格 Passphrase;
+//   ③ 真的開連接框(隨包 Electron + 真的 index.html,window.blave 換成假的):兩個視角都列每一家;OKX、Bitget 多一格 Passphrase;
 //      送出去的形狀;送完 / 關框後畫面不留金鑰;本機成功 = 「串接成功:讀得到帳戶」(不說交易權限已確認),失敗講那一家的原因
 // 金鑰全是 not-a-real-*。跑法:node tests/check_shell_connect_venues.js(找不到 shell/node_modules 的 Electron,③ 就 SKIP)
 const path = require("path"), fs = require("fs");
@@ -11,6 +11,9 @@ const GATE = require("./_electron_gate");
 const tradeSrc = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8"), presFlag = tradeSrc.match(/^const PRES_LOCAL_ON = (true|false);$/m), presOn = !!presFlag && presFlag[1] === "true";
 const caplFlag = tradeSrc.match(/^const CAPL_LOCAL_ON = (true|false);$/m), caplOn = !!caplFlag && caplFlag[1] === "true";
 const spFlag = tradeSrc.match(/^const SINOPAC_LOCAL_ON = (true|false);$/m), spOn = !!spFlag && spFlag[1] === "true";
+// 磚的順序同網頁(Hyperliquid 沒開時後面往前補)
+const NAMES = { okx: "OKX", binance: "Binance", hyperliquid: "Hyperliquid", bybit: "Bybit", bingx: "BingX", gateio: "Gate.io", bitget: "Bitget", stockcoin: "StockCoin", bitunix: "Bitunix" };
+const TILES = Object.keys(NAMES).filter((v) => v !== "hyperliquid" || require("../shell/cloudcmd").HYPERLIQUID_VERIFIED_MODES.length > 0);
 let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) { red++; if (got !== undefined) console.log("      實際:" + (typeof got === "string" ? got : JSON.stringify(got))); } };
 const J = JSON.stringify;
 
@@ -76,7 +79,7 @@ if (!process.versions.electron) (async () => {
   ok("② 名字表 = 主行程貼金鑰那份,加上用錢包連的 Hyperliquid(不在貼金鑰那份)", J(Object.keys(CX_VENUES).sort()) === J([...Object.keys(CC.CONNECT_VENUES), "hyperliquid"].sort()) && !("hyperliquid" in CC.CONNECT_VENUES) && CX_VENUES.okx.pass === true && !CX_VENUES.bybit.pass);
   ok("② 提領不再檢查(Wei 2026-10-15):沒有任何一家帶 noWdCheck,renderer 也不再提 cx.note.wdUnchecked", Object.keys(CX_VENUES).every((v) => !("noWdCheck" in CX_VENUES[v])) && !/noWdCheck|wdUnchecked|WITHDRAW_ENABLED/.test(src));
   ok("② 顯示名:Gate.io / OKX / BingX / StockCoin(首字大寫會寫錯)", trVenueLabel("gateio") === "Gate.io" && trVenueLabel("okx") === "OKX" && trVenueLabel("bingx") === "BingX" && trVenueLabel("stockcoin") === "StockCoin" && trVenueLabel("bitunix") === "Bitunix" && trVenueLabel("paper", true) === "cx.paperShort");
-  ok("② 兩個視角都列九家,磚的順序同網頁與 landing(runtime 已在電腦版開放 Binance 以外這七家,寫入前讀一次帳戶;Bitget 0.1.29 經典帳戶;Bitunix 0.1.68;Hyperliquid 0.2.8)", J(cxVenuesFor("local")) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "hyperliquid"]) && J(cxVenuesFor("cloud")) === J(cxVenuesFor("local")));
+  ok("② 兩個視角都列每一家,磚的順序同網頁(runtime 已在電腦版開放 Binance 以外這七家,寫入前讀一次帳戶;Bitget 0.1.29 經典帳戶;Bitunix 0.1.68)", J(cxVenuesFor("local")) === J(TILES) && J(cxVenuesFor("cloud")) === J(cxVenuesFor("local")));
 
   // ── ③ 交給 Electron ──
   const bin = GATE.bin(SHELL, "③");
@@ -118,12 +121,12 @@ app.whenReady().then(async () => {
     if (ENV.cur !== "cloud") envSwitch("cloud"); cxModalOpen(null, null), (($m) => { if ($m && !$m.checked) { $m.checked = true; $m.dispatchEvent(new Event("change")); } })($("cx-mode-real")); })()`);
   await wait(150);
   const cloudOpts = await tiles();
-  ok("③ 雲端視角(不預選、沒有主鈕;模擬在框腳):九塊磚(Binance / BingX / OKX / Gate.io / Bybit / Bitget / StockCoin / Bitunix / Hyperliquid)+ 台灣期貨那一組的群益(renderer/capital.js)" + (spOn ? "、永豐排最後" : ";SINOPAC_LOCAL_ON 關著 → 沒有永豐"),
-    J(cloudOpts) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "hyperliquid", "capital"].concat(spOn ? ["sinopac"] : [])) && (await js(`$("cx-go").hidden && !$("cx-paper").hidden && document.activeElement === $("cx-tile-binance")`)));
+  ok("③ 雲端視角(不預選、沒有主鈕;模擬在框腳):每一家交易所的磚(OKX 起頭、焦點在它)+ 台灣期貨那一組的群益(renderer/capital.js)" + (spOn ? "、永豐排最後" : ";SINOPAC_LOCAL_ON 關著 → 沒有永豐"),
+    J(cloudOpts) === J(TILES.concat("capital", spOn ? ["sinopac"] : [])) && (await js(`$("cx-go").hidden && !$("cx-paper").hidden && document.activeElement === $("cx-tile-okx")`)));
   const labels = await js(`[...document.querySelectorAll("#cx-body .cx-tile .n")].map((n) => n.textContent)`);
   const groups = await js(`[...document.querySelectorAll("#cx-body .cx-grp")].map((g) => g.textContent)`);
   const capL = await js(`[t("cap.venue"), t("cap.group.tw"), t("sp.venue")]`);
-  ok("③ 磚上是交易所的正式名字;群益" + (spOn ? "、永豐" : "") + "(字串表的名字)在自己那一組", J(labels) === J(["Binance", "BingX", "OKX", "Gate.io", "Bybit", "Bitget", "StockCoin", "Bitunix", capL[0]].concat(spOn ? [capL[2]] : []))
+  ok("③ 磚上是交易所的正式名字;群益" + (spOn ? "、永豐" : "") + "(字串表的名字)在自己那一組", J(labels) === J(TILES.map((v) => NAMES[v]).concat(capL[0], spOn ? [capL[2]] : []))
     && groups.length === 2 && groups[1] === capL[1] && capL[0] !== "cap.venue" && (!spOn || capL[2] !== "sp.venue"));
   const byVenue = {};
   for (const v of ["okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"]) { await pick(v); byVenue[v] = await fields(); }
@@ -182,7 +185,7 @@ app.whenReady().then(async () => {
   // 這台電腦
   await js(`(() => { window.__platform = "darwin"; window.__over.binanceIp = async () => "198.51.100.7"; envSwitch("local"); TR_BAGS.local.st = { alive: true, report: { venues: {} } }; cxModalOpen(null, null); })()`);
   await wait(150);
-  ok("③ 這台電腦是 Mac:九塊加密貨幣磚" + (spOn ? ",台灣期貨那組只有永豐、磚下講 cx.macTw" : ",台灣期貨那組不出磚、原位講 cx.macTw"), J(await tiles()) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "hyperliquid"].concat(spOn ? ["sinopac"] : []))
+  ok("③ 這台電腦是 Mac:每一家加密貨幣磚" + (spOn ? ",台灣期貨那組只有永豐、磚下講 cx.macTw" : ",台灣期貨那組不出磚、原位講 cx.macTw"), J(await tiles()) === J(TILES.concat(spOn ? ["sinopac"] : []))
     && J(await js(`[...document.querySelectorAll("#cx-body .cx-grp")].map((g) => g.textContent)`)) === J(await js(`[t("cx.group.crypto"), t("cap.group.tw")]`))
     && (await js(`(() => { const n = document.querySelector("#cx-body .cx-macnote"), b = n && n.querySelector("button"), live = typeof p3Live === "function" && p3Live();
       return !!n && n.firstChild.nodeValue === t("cx.macTw") && (live ? !!b && b.textContent === t("cx.macTwGo") && n.textContent === t("cx.macTw") + t("cx.macTwGo") : !b && n.textContent === t("cx.macTw")); })()`)));
@@ -204,9 +207,33 @@ app.whenReady().then(async () => {
     ok("③ Mac 磚下的〔改用雲端主機〕(" + (hr.fixture ? "SINOPAC_LOCAL_ON 關著,用同 class 搭的那份" : "真的永豐磚") + "):點磚最底排像素回傳那塊磚、不是連結;熱區 44 高、上緣剛好接磚底;磚到這行 12",
       hr.inTile > 0 && hr.bad.length === 0 && hr.hitH === 44 && hr.linkJustBelow && hr.gap === 12, hr); }
   await js(`(() => { cxModalClose(false); window.__platform = "win32"; cxModalOpen(null, null); })()`); await wait(150);
+  { // 開戶連結(spec exchange-signup-links §3 A2):熱區 44×44、字兩側點到自己那顆,上下都不壓到磚。加密貨幣排前面、台指期用戶(台灣期貨排前面)各量一次
+    const none = await js(`!document.querySelector("#cx-body .cx-signup, #cx-body .cx-grph")`);
+    await run(`window.__over.signupLinks = async () => [{ venue: "okx", url: "https://okx.com/join/T" }, { venue: "bybit", url: "https://partner.bybit.com/b/T" }, { venue: "bingx", url: "https://bingx.com/invite/T/" }]`);
+    const probe = () => js(`(() => { const row = document.querySelector("#cx-body .cx-signup"); if (!row) return null; row.scrollIntoView({ block: "center" });
+      const bs = [...row.querySelectorAll("button")], tl = [...document.querySelectorAll("#cx-body .cx-tile")], bad = [], hit = bs.map((b) => { const p = getComputedStyle(b, "::before"); return [parseFloat(p.width), parseFloat(p.height)]; });
+      for (const b of bs) { const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2; for (const y of [r.top - 14, r.top, (r.top + r.bottom) / 2, r.bottom + 4]) { const e = document.elementFromPoint(x, y); if (!e || e.closest("button") !== b) bad.push([b.id, Math.round(y - r.top)]); }
+        for (const x2 of [r.left - 2, r.right + 2]) { const e = document.elementFromPoint(x2, (r.top + r.bottom) / 2); if (!e || e.closest("button") !== b) bad.push([b.id, "邊", Math.round(x2 - r.left)]); } }
+      for (const e of tl) { const r = e.getBoundingClientRect(); for (let x = r.left + 8; x < r.right - 8; x += 4) for (const y of [r.top + 1, r.bottom - 1]) { const g = document.elementFromPoint(x, y); if (g && g.closest(".cx-signup")) bad.push([e.id, Math.round(x)]); } }
+      return { bad, hit, text: row.firstChild.textContent + bs.map((b) => b.textContent).join(), first: !!row.parentNode.previousElementSibling }; })()`);
+    const got = {}, mkt0 = await js(`MKT.v`);
+    for (const mkt of ["crypto", "txf"]) { await js(`(() => { cxModalClose(false); MKT.v = ${J(mkt)}; cxModalOpen(null, null); })()`); await wait(150); got[mkt] = await probe(); }
+    const lead = await js(`t("cx.signup.lead")`);
+    ok("③ 開戶連結:沒有名單整行不出;有名單時三家一行、熱區 44×44、不壓到磚(台灣期貨排前面也一樣)", none && got.crypto && !got.crypto.first && got.txf && got.txf.first === (presOn || caplOn || spOn)
+      && Object.values(got).every((g) => !g.bad.length && g.hit.every(([w, h]) => w >= 44 && Math.abs(h - 44) < 0.6) && g.text === lead + "OKX,Bybit,BingX"), got);
+    await run(`window.__calls.length = 0`); await js(`$("cx-su-bybit").click()`);
+    const c = await js(`window.__calls`);
+    ok("③ 點開戶連結:開那個網址、記 cx_signup、留在磚那一步", c.some((x) => x[0] === "openExternal" && x[1][0] === "https://partner.bybit.com/b/T") && J(c).includes("cx_signup") && (await js(`CXF.venue === null`)), c);
+    w.webContents.debugger.attach("1.3"); await w.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });   // 不顯示的視窗沒有焦點,:focus-visible 不會成立(同 check_shell_esc.js)
+    await js(`$("cx-su-okx").focus({ focusVisible: true })`); await wait(60);
+    const tip = () => js(`getComputedStyle($("cx-su-tip")).display`), shown = await tip(); await js(`tipEsc()`);
+    ok("③ 鍵盤停在連結上出提示,Esc 收掉", shown === "block" && (await tip()) === "none", shown);
+    await w.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }); w.webContents.debugger.detach();
+    await pick("okx"); ok("③ 選了交易所:那一行不在", await js(`!document.querySelector("#cx-body .cx-signup")`));
+    await run(`delete window.__over.signupLinks`); await js(`(() => { cxModalClose(false); MKT.v = ${J(mkt0)}; cxModalOpen(null, null); })()`); await wait(150); }
   // 這台電腦的「台灣期貨」組(Windows):群益本機受 CAPL_LOCAL_ON 管、統一受 PRES_LOCAL_ON 管(群益在前,同 mockup);兩個都關時那一組整個不出
-  ok("③ 這台電腦(Windows):九塊磚" + (presOn ? " + 台灣期貨有統一" : ";PRES_LOCAL_ON 關著 → 沒有統一") + (caplOn ? "、群益本機" : "(CAPL_LOCAL_ON 關著 → 沒有群益)") + (spOn ? "、永豐排最後" : "(SINOPAC_LOCAL_ON 關著 → 沒有永豐)"),
-    J(await tiles()) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix", "hyperliquid"].concat(caplOn ? ["capital"] : [], presOn ? ["president"] : [], spOn ? ["sinopac"] : []))
+  ok("③ 這台電腦(Windows):每一家的磚" + (presOn ? " + 台灣期貨有統一" : ";PRES_LOCAL_ON 關著 → 沒有統一") + (caplOn ? "、群益本機" : "(CAPL_LOCAL_ON 關著 → 沒有群益)") + (spOn ? "、永豐排最後" : "(SINOPAC_LOCAL_ON 關著 → 沒有永豐)"),
+    J(await tiles()) === J(TILES.concat(caplOn ? ["capital"] : [], presOn ? ["president"] : [], spOn ? ["sinopac"] : []))
     && !(await js(`!!document.querySelector("#cx-body .cx-macnote")`))
     && J(await js(`[...document.querySelectorAll("#cx-body .cx-grp")].map((g) => g.textContent)`)) === J(await js(presOn || caplOn || spOn ? `[t("cx.group.crypto"), t("cap.group.tw")]` : `[t("cx.group.crypto")]`)));
   if (caplOn) {

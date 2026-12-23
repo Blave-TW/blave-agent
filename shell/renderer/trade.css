@@ -788,6 +788,20 @@ details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after
 .cx-replace { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
 .cx-grp { margin: var(--space-16) 0 var(--space-6); font-size: 12px; line-height: 1.5; color: var(--ink-3); }
 .cx-pick > .cx-grp:first-child { margin-top: 0; }
+/* 加密貨幣組名右邊的「沒有帳戶？」開戶連結;沒有名單時沒有這一層,組名照上面那條 */
+.cx-grph { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-12); margin: var(--space-16) 0 var(--space-6); }
+.cx-grph:first-child { margin-top: 0; }
+.cx-grph > .cx-grp { margin: 0 auto 0 0; }
+.cx-signup { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-6); margin: 0; font-size: 12px; line-height: 22px; color: var(--ink-3); }
+.cx-signup .ln { display: inline-flex; gap: var(--space-16); white-space: nowrap; }
+.cx-signup .btn-quiet { font-size: inherit; line-height: inherit; }
+/* 熱區 44:往上長、往下只到磚的上緣(.cx-body .btn-quiet::before 那條置中會蓋進磚,點磚上緣會開瀏覽器) */
+.cx-body .cx-signup .btn-quiet::before { top: calc(-1 * var(--space-16)); bottom: calc(-1 * var(--space-6)); height: auto; width: max(44px, calc(100% + 12px)); transform: translateX(-50%); }
+.cx-body .cx-signup .btn-quiet:first-child::before { margin-left: -4px; }   /* 第一個字短:往左借 4,不壓到隔壁 */
+.cx-signup .tip { left: auto; right: 0; top: calc(100% + var(--space-6)); bottom: auto; width: max-content; max-width: 260px; pointer-events: none; }
+.cx-signup:has(.btn-quiet:focus-visible:not([data-tip-off])) .tip { display: block; }
+@media (hover: hover) { .cx-signup:has(.btn-quiet:hover:not([data-tip-off])) .tip { display: block; } }
+@media (max-width: 560px) { .cx-signup { flex-basis: 100%; } .cx-signup .tip { left: 0; right: auto; } }
 /* 段內 6／8／12、段與段之間 16;句與連結的間距由 column-gap 給(中英一致),窄寬時連結整顆換行靠左(spec mac-tw-row-0160) */
 .cx-macnote { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-8); row-gap: var(--space-4); font-size: 12px; line-height: 1.6; color: var(--ink-2); text-wrap: pretty; }
 .cx-macnote .btn-quiet { line-height: inherit; }
