@@ -1413,7 +1413,9 @@ def _unread_rows(path, venue, root, lots, unread):
         seen = _park_seen.get(path)
         if seen is None:
             try:
-                last = _sent_before[path] = _sent_before.get(path) or _last_order_at(venue)
+                if path not in _sent_before:
+                    _sent_before[path] = _last_order_at(venue)
+                last = _sent_before[path]
             except Exception as e:
                 last = _PROCESS_AT
                 logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
