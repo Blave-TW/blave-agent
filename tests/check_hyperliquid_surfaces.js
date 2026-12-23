@@ -73,6 +73,7 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     ok("② 續期不擋", who("cloud", ["hyperliquid"], { cloud: no, cxf: { bound: true } }) === null && who("local", ["hyperliquid__a2"], { local: false, cxf: { bound: true, acct: { kind: "rekey", a: { id: "hyperliquid__a2" } } } }) === null);
     const S = box({ cxf: { env: "cloud" } }); S.L.st = { report: { ids: ["okx"] } }; const L = box(); L.L.st = { report: { ids: ["okx"] } };
     ok("② 按了才被擋也是同一句", S.text({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "binance" } }) === 'cx.hl.otherCloud{"name":"binance"}' && S.text({ code: "OTHER_ACCOUNT_BOUND", detail: {} }) === 'cx.hl.otherCloud{"name":"okx"}' && L.text({ code: "SINGLE_ONLY" }) === 'cx.hl.otherLocal{"name":"okx"}');
+    ok("② 帳號沒有信箱:兩個視角同一句", S.text({ code: "EMAIL_REQUIRED", detail: {} }) === "cx.hl.noEmail" && L.text({ code: "EMAIL_REQUIRED", detail: {} }) === "cx.hl.noEmail");
     ok("② 被模擬帳戶擋:另一句,兩個視角各一", S.text({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "paper" } }).startsWith("cx.hl.otherCloudPaper") && L.text({ code: "OTHER_ACCOUNT_BOUND", detail: { venue: "paper" } }).startsWith("cx.hl.otherLocalPaper"));
     const P = box(); P.L.st = { report: { ids: ["paper", "okx"] } }; ok("② 去簽名時綁了別家,綁定前被拒:講那一家(真的優先於模擬)、接去哪裡撤;讀不到是哪一家照帳戶那組",
       P.text({ code: "SINGLE_ONLY", refused: true, name: "blave-1" }) === 'cx.hl.otherLocal{"name":"okx"}cx.hl.revokeAt{"name":"blave-1"}' && box().text({ code: "SINGLE_ONLY", refused: true }) === "acct:SINGLE_ONLY");

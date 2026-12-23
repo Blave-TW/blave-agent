@@ -10860,6 +10860,9 @@ msgstr "Renew"
 msgid "cx.hl.login"
 msgstr "Log in to Blave to connect Hyperliquid."
 
+msgid "cx.hl.noEmail"
+msgstr "This account has no email, so it can’t connect to Hyperliquid. Contact info@blave.org."
+
 msgid "cx.hl.closed"
 msgstr "Hyperliquid connections aren’t open yet."
 
