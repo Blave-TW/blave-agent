@@ -108,6 +108,7 @@ check("save to `.py` and run with `python3`" not in mk and "save to `strategies/
 missing = mk[mk.index("If execution fails with `ImportError`"):].split("\n\n")[0]
 check('`"shared"`, absent or any other value but `"purchased"` → never write that file' in missing and "which module is missing" in missing and "Do not re-run" in missing,
       "a shared strategy with a module missing: named to the user, never written")
+check("not sure where it came from → treat it as shared" in missing, "a strategy of unknown origin counts as shared")
 check("tmp/<filename>.security.json" in mk[mk.index("9. **Leave nothing of the download"):].split("\n")[0], "cleanup covers the saved file")
 
 print("all ok" if not fails else "FAILED")
