@@ -2283,10 +2283,15 @@ def _flatten():
         # a key with one row closed and another left open is still open
         done -= unclosed_by[vid]
         done -= _close_unclaimed(vid, done)
-        if per_venue:
-            zero_ledger_symbols(done, venue=vid)
-        else:
-            zero_ledger_symbols(done)
+        try:
+            if per_venue:
+                zero_ledger_symbols(done, venue=vid)
+            else:
+                zero_ledger_symbols(done)
+        except Exception as e:   # the seed locked or broken: the closes are in the log; the other venues go on
+            errors += 1
+            logging.error(f"close-all: {vid} book of {sorted(done)} not zeroed ({type(e).__name__}: {e})")
+            _record_order_error("*", vid, f"close-all: the book was not zeroed: {e}")
     # no settle here: flatten() holds the park lock (see there), so what was parked after the
     # opening settle is still parked now — its fill, if any, is booked only after this run.
     # One row per order left out (designer v034 UX P1-2): close_all marks the 「沒有一起平倉」

@@ -809,7 +809,12 @@ def run_close(ctx, dry_run=False):
                                                         f"{float(got):g} / {size:g})")
                     ok = False
                 else:
-                    zero_ledger_symbols({sym})
+                    try:
+                        zero_ledger_symbols({sym})
+                    except Exception as e:   # the seed locked or broken: the close itself is logged
+                        print(f"WARNING: {sym} closed, but Blave's book was not zeroed ({type(e).__name__}: {e})")
+                        _record_order_error(sym, ctx.venue, f"close_symbol: the book was not zeroed: {e}")
+                        ok = False
 
     try:
         rows, regular, algo = read_state(ctx, "after")

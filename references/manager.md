@@ -335,6 +335,16 @@ the machine migrates. What was adopted is one `ledger_baseline` line in
 `state/audit.jsonl` — show it when the user asks what the bot considers its
 own. If the user says the split is wrong, reseed by hand (below).
 
+**One seed file, every account's baseline.** `manager/ledger_seed.json` is shared by the
+machine's exchange accounts; writing one account's baseline replaces that account's rows only.
+`account_seeded_at` `{account: ts}` is where such an account's book starts; an account not in it
+starts at `seeded_at`. A machine with one account has `seeded_at` only. If the file is lost or does
+not parse, the first account to run sets it aside as `ledger_seed.json.corrupt`, writes its own
+baseline and lists the other accounts that ever filled in `awaiting_baseline`: each takes its own (it
+adopts what it holds, never buys it again) and leaves the list; until then its book is not read at
+all and close-all says so. An account that never filled has nothing of the bot's: it starts at zero. A file that is only locked is never replaced: the
+round sends nothing and reads it again.
+
 **A member without its first signal.** A funded, routed strategy in `amounts` with no
 `state.json` yet (it just joined — the runtime moved its old one to `state.json.prejoin` — or
 it has never computed) leaves what it replaces on the book until it writes one: swapping a
@@ -429,8 +439,13 @@ blocks the next entry and is never sold.
    fresh-start seed below treats everything on the account as the USER's; a
    live bot position at seed time becomes the user's, and the bot then
    re-buys its full target ON TOP of it — doubled exposure.
-2. `python3 manager/seed_ledger.py` — ONE TIME, default (fresh-start) mode:
-   the bot's book starts at ZERO and everything currently on the account is
+2. `python3 manager/seed_ledger.py` — ONE TIME, default (fresh-start) mode.
+   On a machine with several exchange accounts add `--account <id>` (the ids in
+   `manager/accounts.json`; without it the script refuses): only that account's
+   book is replaced, the others keep theirs. A seed file that cannot be read is
+   never written over — the script refuses; the reconciler replaces a broken one
+   within two rounds, run it again then.
+   The bot's book starts at ZERO and everything currently on the account is
    the user's. This is the correct mode for the feature's target user (holds
    manual positions, wants the bot to leave them alone).
    `--absorb` (adopt the account's current positions as bot-owned) is ONLY
@@ -602,7 +617,14 @@ fill could silently go missing from the book now fail loud instead:
   reap_dead_inflight`, wired in `manager/reconciler.py` startup) instead of
   silently re-buying fills the log never received;
 - a failed `manager/orders.jsonl` append under `self_ledger` trips HALT (the
-  file IS the book there; in account-read mode it stays best-effort);
+  file IS the book there; in account-read mode it stays best-effort). A write that stopped
+  halfway is taken back; a tail left without its newline is ended before the next line goes in;
+- a line of `manager/orders.jsonl` that cannot be read, since this account's baseline, may be a
+  fill the book misses: HALT, once per line and account (audit `order_log_unreadable`, the lines
+  answered in `state/order_log_bad_lines.json`, an added account's under `state/accounts/<id>/`).
+  Compare the position on the exchange with Blave's before pressing 啟動下單 — what the book misses
+  is bought again: if the exchange holds more of the bot's than Blave shows, the user closes the
+  difference there first. Never edit or delete the line;
 - a fill reported with a quantity that is not a finite number (NaN, inf, text) — from
   `place_order`, a TWAP / chase / custom slice or its finish, `close_symbol`, `flatten` — is
   never booked as read: the order is parked as manual (no ids to look it up by) and HALT is

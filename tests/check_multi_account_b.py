@@ -555,6 +555,7 @@ EXEMPT = {
     "_hand_close_read": "both callers resolve", "_hand_wired_held": "only from _still_open, which resolves", "_kick_again": "only from settle_hand_closes",
     "_settle_hand_row": "only from settle_hand_closes", "_take_off_book": "only from settle_hand_closes",
     "_tw_parked_roots": "only from settle_hand_closes; a park file by venue_of",
+    "_restart_book": "its three callers resolve", "_check_order_log": "_bad_line_counts resolves",
 }
 psrc = open(os.path.join(ROOT, "lib", "portfolio.py"), encoding="utf-8").read()
 loose = []

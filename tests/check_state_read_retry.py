@@ -193,6 +193,7 @@ EXEMPT = [
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('lib/portfolio.py', '_fill_venues', '_ORDERS_LOG_PATH', 'append', 'append-only log, never replaced'),
     ('lib/portfolio.py', '_ledger_walk', '_ORDERS_LOG_PATH', 'append', 'append-only log, never replaced'),
+    ('lib/portfolio.py', '_bad_order_lines._read', '_ORDERS_LOG_PATH', 'append', 'append-only log, never replaced'),
     ('lib/portfolio.py', '_strategy_source', "f'strategies/{name}/strategy.py'",
      'code', 'code / doc / VERSION text, not a state file'),
     ('lib/portfolio.py', '_ui_event_due', '_UI_EVENT_STAMP_PATH',

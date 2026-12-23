@@ -84,8 +84,8 @@ def _append_reconciler_log(order, strict=False):
         account = os.environ.get('BLAVE_ACCOUNT')
         if account and 'account' not in entry:
             entry['account'] = account  # one book per exchange account (_ledger_walk); none = the legacy one
-        with _orders_log_lock(), open(_ORDERS_LOG_PATH, 'a') as f:
-            f.write(json.dumps(entry) + '\n')
+        with _orders_log_lock():
+            _append_line(_ORDERS_LOG_PATH, json.dumps(entry))
     except (OSError, TimeoutError, _NonFiniteLeg) as e:
         logging.error(f"orders.jsonl append failed: {e}")
         try:
@@ -106,6 +106,28 @@ def _append_reconciler_log(order, strict=False):
         if strict:
             # a parked order's fill (book_unconfirmed): the park row is its only other record —
             # the caller keeps it parked instead of releasing it into a book that never got it
+            raise
+
+
+def _append_line(path, line):
+    """`line` in whole, on a line of its own, or not at all. A tail without its newline (a process killed or the power
+    cut in the middle of a write) is ended first: the next fill glued to it reads as neither. A write that fails halfway
+    (disk full) is taken back; raises."""
+    with open(path, 'a+b', buffering=0) as f:
+        size = f.seek(0, os.SEEK_END)
+        data = (line + '\n').encode('utf-8')
+        if size:
+            f.seek(size - 1)
+            if f.read(1) != b'\n':
+                data = b'\n' + data
+        try:
+            while data:
+                data = data[f.write(data):]
+        except OSError:
+            try:
+                f.truncate(size)
+            except OSError:
+                pass  # the half line stays: _check_order_log
             raise
 
 
@@ -946,7 +968,7 @@ def _booked_park_ids(field='unconfirmed_park_id'):
     'late_fill_park_id': the reconciler's hand-wired parks). An unreadable file raises."""
     out = set()
     try:
-        with open(_ORDERS_LOG_PATH) as f:
+        with open(_ORDERS_LOG_PATH, encoding='utf-8', errors='replace') as f:
             for ln in f:
                 if f'"{field}"' not in ln:
                     continue
@@ -1018,14 +1040,14 @@ def _zeroed_since(key, entry):
     """A close sent before its symbol's book was zeroed (a close-all, a write-off, close_symbol) has nothing left to
     take off: booked on top it would turn the book to the other side, and the next round would trade it back. An entry
     has: its fill is the bot's position whenever it is found. Only a zero row: one re-based to what is left (a
-    settled month gone) still holds what this close sold."""
+    settled month gone) still holds what this close sold. Raises when the seed cannot be read: the order stays parked."""
     if not entry.get('reduce_only') or not entry.get('parked_at'):
         return False
     seed = _load_ledger_seed()
     row = seed['symbols'].get(_seed_key(key, _book_key(entry.get('venue')))) or {}
     if row.get('size') or row.get('qty'):
         return False
-    cutoff = row.get('ts') or seed['seeded_at']
+    cutoff = row.get('ts') or _seed_cutoff(seed, _book_key(entry.get('venue')))
     return bool(cutoff) and datetime.utcfromtimestamp(float(entry['parked_at'])) <= datetime.fromisoformat(str(cutoff))
 
 
@@ -1219,6 +1241,15 @@ def _seed_rmw(fn):
     return run
 
 
+class LedgerSeedBroken(ValueError):
+    """manager/ledger_seed.json is there and cannot be parsed. Only _auto_baseline replaces it (set aside as .corrupt)."""
+
+
+def _no_seed():
+    return {'seeded_at': '', 'own_only_basis': None, 'account_seeded_at': {}, 'awaiting_baseline': [],
+            'symbols': {}, 'pending': {}, 'venue_reset': {}, 'venue_account': {}}
+
+
 def _load_ledger_seed():
     """{'seeded_at': iso_str, 'symbols': {symbol: {'size': signed_float,
     'qty': signed_float|None, 'ts': iso_str}}} — 'size' is the signed USD cost
@@ -1231,19 +1262,26 @@ def _load_ledger_seed():
     2026-08-20: without this, a flat-account seed summed the box's prior
     test-trade history into a phantom position). A per-symbol 'ts'
     (zero_ledger_symbols) overrides the global cutoff for that symbol.
-    Corrupt/missing file reads as no seed at all: every entry in orders.jsonl
-    counts, from the start of the file.
+    A missing file reads as no seed at all: every entry in orders.jsonl
+    counts, from the start of the file. One that is there and cannot be read raises (OSError:
+    locked; LedgerSeedBroken: not a seed) — read as empty, a writer would save it back empty and a
+    reader would replay the whole history as the bot's position.
+
+    One file for every exchange account of the machine. `account_seeded_at` {account: ts} = the
+    cutoff of an account whose baseline was written again beside others' (_with_baseline); an account
+    not in it is cut at `seeded_at`. `awaiting_baseline` [account] = the file was lost and another
+    account's baseline is in it: these have filled, `seeded_at` does not cover them, and each takes
+    its own (_covered).
+    Neither is there on a machine with one account.
 
     Rows are per VENUE (2026-09-23): key "<venue>|<symbol>" with a 'venue'
     field. A key without a venue is a row from before that and applies to every
     venue. `own_only_basis` = this baseline was written for the own-positions
     rule (by this lib, never by the runtime or an older lib) — see book_ready()."""
-    empty = {'seeded_at': '', 'own_only_basis': None, 'symbols': {}, 'pending': {},
-             'venue_reset': {}, 'venue_account': {}}
     try:
         raw = load_json(_LEDGER_SEED_PATH)
         if not isinstance(raw, dict):
-            return empty
+            raise ValueError('not an object')
         rows = {}
         for k, v in (raw.get('symbols') or {}).items():
             venue = v.get('venue') or None
@@ -1258,8 +1296,12 @@ def _load_ledger_seed():
         pending = raw.get('pending')
         resets = raw.get('venue_reset')
         accounts = raw.get('venue_account')
+        own_cut = raw.get('account_seeded_at')
         return {'seeded_at': str(raw.get('seeded_at') or ''),
                 'own_only_basis': raw.get('own_only_basis'),
+                'account_seeded_at': ({str(k): str(v) for k, v in own_cut.items() if v}
+                                      if isinstance(own_cut, dict) else {}),
+                'awaiting_baseline': [str(a) for a in raw.get('awaiting_baseline') or []],
                 'symbols': rows,
                 'pending': pending if isinstance(pending, dict) else {},
                 # {venue: ts}: that venue's book restarts at ts (another account
@@ -1270,12 +1312,63 @@ def _load_ledger_seed():
                 # (book_account_check)
                 'venue_account': ({str(k): v for k, v in accounts.items() if isinstance(v, dict)}
                                   if isinstance(accounts, dict) else {})}
-    except (OSError, ValueError, AttributeError):
-        return empty
+    except FileNotFoundError:
+        return _no_seed()
+    except (ValueError, TypeError, AttributeError) as e:
+        raise LedgerSeedBroken(f"{_LEDGER_SEED_PATH} cannot be parsed ({type(e).__name__})") from None
 
 
 def _seed_key(symbol, venue):
     return f"{venue}|{symbol}" if venue else symbol
+
+
+def _seed_cutoff(seed, venue):
+    """Where `venue`'s book starts: its own baseline's time, else the machine's."""
+    return seed['account_seeded_at'].get(_book_key(venue)) or seed['seeded_at']
+
+
+def _covered(seed, venue):
+    """Is there a cutoff that says anything about `venue`'s book? False only after the file was lost and another
+    account wrote its baseline first: what `venue` holds is not in it."""
+    return _book_key(venue) not in seed['awaiting_baseline']
+
+
+def _with_baseline(seed, venue, rows, pending, now):
+    """`seed` with `venue`'s part replaced by a baseline taken now; every other account's rows, cutoff and
+    waiting symbols stay. A machine with one account keeps the one `seeded_at`. Raises when the order log cannot be
+    read: whose book there is besides this one is told by it."""
+    venue = _book_key(venue)
+    filled = set().union(*_fill_venues(strict=True).values()) if venue else set()   # no venue: one book across all
+    others = {r['venue'] for r in seed['symbols'].values()} | set(seed['account_seeded_at']) | filled
+    others |= {str(k).split('|', 1)[0] for k in seed['pending'] if '|' in str(k)}
+    others -= {None, '?', venue}
+    doc = {**seed, 'symbols': {}, 'pending': {}}
+    if venue and others:
+        doc['symbols'] = {k: r for k, r in seed['symbols'].items() if r['venue'] != venue}
+        doc['pending'] = {k: v for k, v in seed['pending'].items() if not str(k).startswith(f"{venue}|")}
+        doc['account_seeded_at'] = {**seed['account_seeded_at'], venue: now}
+        doc['awaiting_baseline'] = [a for a in seed['awaiting_baseline'] if a != venue]
+        if not seed['seeded_at']:
+            # no baseline here (a lost file): an account that filled may hold what this one cannot tell. One that
+            # never did has nothing of the bot's: it starts here, what is on it is the user's
+            doc.update(seeded_at=now, own_only_basis=1,
+                       awaiting_baseline=sorted(filled - set(doc['account_seeded_at'])))
+    else:
+        doc.update(seeded_at=now, own_only_basis=1, account_seeded_at={}, awaiting_baseline=[])
+    doc['symbols'].update(rows)
+    doc['pending'].update(pending)
+    return doc
+
+
+def _restart_book(seed, venue, now):
+    """`venue`'s book restarts empty at `now` (an unbind, another account bound), in place. A symbol still waiting to
+    be migrated would adopt the NEW account's holding; and an account a lost seed left without a baseline has one now:
+    nothing, never what is found on the account when it is bound again."""
+    seed['venue_reset'] = {**seed['venue_reset'], venue: now}
+    seed['pending'] = {k: v for k, v in seed['pending'].items() if not str(k).startswith(f"{venue}|")}
+    if not _covered(seed, venue):
+        seed['account_seeded_at'] = {**seed['account_seeded_at'], venue: now}
+        seed['awaiting_baseline'] = [a for a in seed['awaiting_baseline'] if a != venue]
 
 
 _CURRENT = object()  # "the venue this machine trades on" — see book_venue()
@@ -1502,6 +1595,8 @@ def _read_account_id(venue, env):
 
 
 def _venue_book_open(venue):
+    if not _covered(_load_ledger_seed(), venue):
+        return True   # its rows went with the file: not known to be empty
     return any(float(r.get('size') or 0) or float(r.get('qty') or 0)
                for r in (ledger_positions(venue) or {}).values())
 
@@ -1547,7 +1642,14 @@ def book_account_check(env=None, venue=_CURRENT, account=_CURRENT):
 
 def _book_account_decide(venue, env, uid, err, transient):
     fp = _creds_fp(env, venue)
-    seed = _load_ledger_seed()
+    try:
+        seed = _load_ledger_seed()
+    except LedgerSeedBroken as e:
+        # no record to compare with, and nothing is written over the broken file: the first round's
+        # baseline replaces it, the check after that records the account
+        return 'ok', f"{venue} account id not recorded: {e}"
+    except OSError as e:
+        return 'transient', f"{venue}: {_LEDGER_SEED_PATH} cannot be read now ({type(e).__name__})"
     accounts = dict(seed.get('venue_account') or {})
     rec = accounts.get(venue)
     now = datetime.utcnow().isoformat()
@@ -1565,10 +1667,7 @@ def _book_account_decide(venue, env, uid, err, transient):
         if verdict != 'unreadable':
             new = {'id': uid, 'fp': fp, 'at': now}
             if verdict == 'reset':
-                seed['venue_reset'] = {**(seed.get('venue_reset') or {}), venue: now}
-                # a symbol still waiting to be migrated would adopt the NEW account's holding
-                seed['pending'] = {k: v for k, v in (seed.get('pending') or {}).items()
-                                   if not str(k).startswith(f"{venue}|")}
+                _restart_book(seed, venue, now)
                 guard.audit("book_reset", venue=venue, reason="account_changed")
             if verdict == 'reset' or rec is None or rec.get('id') != uid or rec.get('fp') != fp:
                 accounts[venue] = new
@@ -1680,9 +1779,7 @@ def book_account_confirm(venue, same, env=None):
                            'answer': answer}
         outcome = 'kept'
     else:
-        seed['venue_reset'] = {**(seed.get('venue_reset') or {}), venue: now}
-        seed['pending'] = {k: v for k, v in (seed.get('pending') or {}).items()
-                           if not str(k).startswith(f"{venue}|")}
+        _restart_book(seed, venue, now)
         accounts[venue] = {'id': uid, 'fp': fp, 'at': now, 'answer': answer}
         outcome = 'reset'
     seed['venue_account'] = accounts
@@ -1845,24 +1942,12 @@ def reset_venue_book(venue, reason):
     if not venue:
         raise ValueError('reset_venue_book needs a venue')
     with _seed_lock():
-        try:
-            raw = load_json(_LEDGER_SEED_PATH)
-        except FileNotFoundError:
-            raw = {}
-        if not isinstance(raw, dict):
-            raise ValueError(f"{_LEDGER_SEED_PATH} is not a JSON object")
-        seed = _load_ledger_seed()
-        kept = ('seeded_at', 'own_only_basis', 'symbols', 'venue_reset', 'venue_account')
-        if any(raw.get(k) for k in kept) and not any(seed.get(k) for k in kept):
-            # _load_ledger_seed's empty fallback: saving it would wipe every venue's book
-            raise ValueError(f"{_LEDGER_SEED_PATH} unreadable")
+        seed = _load_ledger_seed()  # unreadable raises
         now = datetime.utcnow().isoformat()
         todo = _read_reset_todo()
         todo[venue] = now
         _write_reset_todo(todo)  # owed before the reset counts; a reset that never lands drops it
-        seed['venue_reset'] = {**(seed.get('venue_reset') or {}), venue: now}
-        seed['pending'] = {k: v for k, v in (seed.get('pending') or {}).items()
-                           if not str(k).startswith(f"{venue}|")}
+        _restart_book(seed, venue, now)
         accounts = dict(seed.get('venue_account') or {})
         accounts.pop(venue, None)
         seed['venue_account'] = accounts
@@ -1876,14 +1961,21 @@ def reset_venue_book(venue, reason):
 
 
 def book_ready(config=None):
-    """The book has a baseline the own-positions rule can trust: written by this
+    """This account's book has a baseline the own-positions rule can trust: written by this
     lib (`own_only_basis`), or a machine that was already on the book
     (`"self_ledger": true`, whose seed the runtime or seed_ledger.py wrote).
     A bare `seeded_at` is not enough: a newer runtime writes one on a full
     unbind beside an older lib that keeps trading the whole account, and those
-    fills are not the bot's book."""
-    seed = _load_ledger_seed()
-    if not seed['seeded_at']:
+    fills are not the bot's book. False too while the seed cannot be read, and for an
+    account a lost seed left without its own (_covered)."""
+    try:
+        seed = _load_ledger_seed()
+    except (OSError, ValueError):
+        return False
+    venue = book_venue()
+    if venue in seed['account_seeded_at']:
+        return True
+    if not seed['seeded_at'] or not _covered(seed, venue):
         return False
     cfg = load_portfolio_config() if config is None else config
     return seed.get('own_only_basis') == 1 or (cfg or {}).get('self_ledger') is True
@@ -1903,6 +1995,10 @@ def _save_ledger_seed(seed):
                        for k, r in (seed.get('symbols') or {}).items()}}
     if seed.get('own_only_basis') is not None:
         out['own_only_basis'] = seed['own_only_basis']
+    if seed.get('account_seeded_at'):
+        out['account_seeded_at'] = seed['account_seeded_at']
+    if seed.get('awaiting_baseline'):
+        out['awaiting_baseline'] = seed['awaiting_baseline']
     if seed.get('pending'):
         out['pending'] = seed['pending']
     if seed.get('venue_reset'):
@@ -1977,20 +2073,23 @@ def _bound_venues(venue):
         return {venue}
 
 
-def _fill_venues():
-    """{symbol: {exchange, …}} over every fill logged in orders.jsonl."""
+def _fill_venues(strict=False):
+    """{symbol: {exchange, …}} over every fill logged in orders.jsonl. strict: raises when it cannot be read."""
     out = {}
     try:
-        with open(_ORDERS_LOG_PATH) as f:
+        with open(_ORDERS_LOG_PATH, encoding='utf-8', errors='replace') as f:
             for line in f:
                 try:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get('symbol') and (e.get('account') or e.get('exchange')):
+                if isinstance(e, dict) and e.get('symbol') and (e.get('account') or e.get('exchange')):
                     out.setdefault(e['symbol'], set()).add(e.get('account') or e['exchange'])
-    except OSError:
+    except FileNotFoundError:
         pass
+    except OSError:
+        if strict:
+            raise
     return out
 
 
@@ -2014,9 +2113,10 @@ def seed_ledger(get_positions_fn, absorb=False, get_qty_fn=None, venue=_CURRENT)
     the bot will later trade them away. get_positions_fn is only called in
     this mode.
 
-    Either mode REPLACES THE WHOLE FILE and forgets every fill recorded
-    before now — a deliberate, explicit action, never called automatically by
-    reconcile(). To reset only SOME symbols (e.g. after a flatten), use
+    Either mode replaces THIS ACCOUNT's whole book and forgets every fill of it
+    recorded before now — a deliberate, explicit action, never called automatically by
+    reconcile(); the machine's other accounts keep theirs. A seed file that cannot be
+    read raises and nothing is written. To reset only SOME symbols (e.g. after a flatten), use
     zero_ledger_symbols() instead.
 
     get_qty_fn (absorb only): () -> {symbol: signed base qty}. An absorbed
@@ -2051,10 +2151,7 @@ def seed_ledger(get_positions_fn, absorb=False, get_qty_fn=None, venue=_CURRENT)
     # here on are still that account's (book_account_check); so does each venue's
     # last reset (_sent_before_reset)
     with _seed_lock():
-        prev = _load_ledger_seed()
-        _save_ledger_seed({'seeded_at': now, 'own_only_basis': 1, 'symbols': symbols,
-                           'venue_account': prev['venue_account'],
-                           'venue_reset': prev['venue_reset']})
+        _save_ledger_seed(_with_baseline(_load_ledger_seed(), venue, symbols, {}, now))
     return {v['symbol']: v['size'] for v in symbols.values()}
 
 
@@ -2071,6 +2168,7 @@ def zero_ledger_symbols(symbols, venue=_CURRENT):
     (creates a zeroed entry) for a symbol with no prior seed. Safe to call even
     when self_ledger is currently off — the seed file just sits unused until
     it's turned on, and by then this IS the correct baseline.
+    Raises, nothing written, when the seed is there and cannot be read.
     """
     guard.mark_money_process()  # writes the ledger: Stop in the chat never kills this process (lib/guard)
     if not symbols:
@@ -2290,12 +2388,22 @@ def _auto_baseline(target, actual, config, fallback=False):
     symbol whose inputs are fine is decided as above; a symbol whose quantity
     can't be read, and an unreadable strategy's position, are left to the user
     (never guessed as the bot's), recorded in the audit line and one order
-    error."""
+    error.
+
+    Only this account's part of the seed is written (_with_baseline). A file that
+    cannot be parsed is set aside as .corrupt; one that cannot be read (locked) is
+    left alone and the round waits."""
     global _baseline_seen
 
     def wait(reason, symbols=(), **kw):
         return {'reason': reason, 'symbols': list(symbols), **kw}
 
+    try:
+        _load_ledger_seed()
+    except LedgerSeedBroken:
+        pass
+    except OSError as e:   # locked: the baseline may be there
+        return wait('error', error=f"{_LEDGER_SEED_PATH}: {type(e).__name__}")
     try:
         from lib.execute import list_inflight
         if list_inflight():
@@ -2338,16 +2446,17 @@ def _auto_baseline(target, actual, config, fallback=False):
                 continue
             if row:
                 rows[_seed_key(k, venue)] = row
-        doc = {'seeded_at': now, 'own_only_basis': 1, 'symbols': rows}
-        if pending:
-            doc['pending'] = {_seed_key(k, venue): {'strategy': n, 'since': now}
-                              for k, n in pending.items()}
+        waiting = {_seed_key(k, venue): {'strategy': n, 'since': now} for k, n in pending.items()}
         with _seed_lock():
-            # which account each venue's book belongs to, and when it was last reset, outlive the
-            # baseline (book_account_check, _sent_before_reset)
-            prev = _load_ledger_seed()
-            doc['venue_account'] = prev['venue_account']
-            doc['venue_reset'] = prev['venue_reset']
+            if book_ready(config):
+                return wait('confirming')   # it reads again, with this account's baseline in it
+            try:
+                doc = _with_baseline(_load_ledger_seed(), venue, rows, waiting, now)
+            except LedgerSeedBroken as e:
+                doc = _with_baseline(_no_seed(), venue, rows, waiting, now)
+                logging.error(f"[ledger] {e} — set aside as .corrupt; {venue} takes a new baseline")
+                guard.audit('ledger_seed_corrupt', venue=venue, kept=_LEDGER_SEED_PATH + '.corrupt')
+                atomic_replace(_LEDGER_SEED_PATH, _LEDGER_SEED_PATH + '.corrupt')
             _save_ledger_seed(doc)
     except _BaselineWait as e:
         return wait(e.reason, [e.symbol])
@@ -2562,11 +2671,16 @@ def _ledger_walk(venue=_CURRENT):
     venue = _resolve_venue(venue)
     if venue:
         _settle_reset_todo(venue)
+    if venue and not _covered(seed, venue):
+        raise RuntimeError(f"{venue} has no baseline yet (the ledger seed was lost)")
     reset_at = seed.get('venue_reset', {}).get(venue, '') if venue else ''
+    seeded_at = _seed_cutoff(seed, venue)
     base = {}
     for srow in seed['symbols'].values():
         if venue is not None and srow['venue'] not in (None, venue):
             continue
+        if srow['venue'] is None and srow['ts'] < seed['account_seeded_at'].get(venue, ''):
+            continue  # this account's baseline was taken after it
         if reset_at and srow['ts'] <= reset_at:
             continue  # written for the account that was bound here before
         prev = base.get(srow['symbol'])
@@ -2610,7 +2724,7 @@ def _ledger_walk(venue=_CURRENT):
             _note(symbol, legacy='qty and cost on opposite sides')
 
     try:
-        with open(_ORDERS_LOG_PATH) as f:
+        with open(_ORDERS_LOG_PATH, encoding='utf-8', errors='replace') as f:
             lines = f.readlines()
     except FileNotFoundError:
         lines = []  # brand-new machine: no fills yet, legitimately empty
@@ -2628,8 +2742,8 @@ def _ledger_walk(venue=_CURRENT):
         try:
             entry = json.loads(line)
         except ValueError:
-            continue
-        symbol = entry.get('symbol')
+            continue  # said, and trading stopped, by reconcile (_check_order_log)
+        symbol = entry.get('symbol') if isinstance(entry, dict) else None
         if not symbol:
             continue
         # entries at/before this symbol's cutoff are already inside its
@@ -2641,7 +2755,7 @@ def _ledger_walk(venue=_CURRENT):
             continue  # another venue's (or exchange account's) fill: never this book's position
         if reset_at and str(entry.get('ts') or '') <= reset_at:
             continue  # the previous account's fill on this venue
-        cutoff = base.get(symbol, {}).get('ts') or seed['seeded_at']
+        cutoff = base.get(symbol, {}).get('ts') or seeded_at
         if cutoff and str(entry.get('ts') or '') <= cutoff:
             continue
         for leg in entry.get('legs') or []:
@@ -3504,6 +3618,114 @@ def _rebase_to_account(symbol, venue, book_signed, held, row, reason):
     guard.audit('ledger_writeoff', symbol=symbol, reason=reason, partial=True, venue=venue,
                 qty=book_signed - signed, cost=book_signed - signed,
                 short_first=datetime.utcfromtimestamp(short['first']).isoformat() if short else None)
+
+
+_BAD_LINES_PATH = p('state/order_log_bad_lines.json')   # sha1 of the lines this account was stopped for
+_bad_lines = {'stat': None, 'rows': []}
+_bad_lines_seen = set()
+
+
+def _bad_order_lines():
+    """[(line, ts of the next row that reads)] of the orders.jsonl lines that are not a row. Read again only when the
+    file changed; a last line still being written (another account's process) is read again under the append lock."""
+    try:
+        st = os.stat(_ORDERS_LOG_PATH)
+    except FileNotFoundError:
+        return []
+    if _bad_lines['stat'] == (st.st_mtime_ns, st.st_size):
+        return _bad_lines['rows']
+
+    def _read():
+        with open(_ORDERS_LOG_PATH, encoding='utf-8', errors='replace') as f:
+            lines = f.read().split('\n')
+        rows, waiting = [], []
+        for n, line in enumerate(lines):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+                ts = str(entry.get('ts') or '')
+            except (ValueError, AttributeError):
+                waiting.append((line.strip(), n == len(lines) - 1))
+                continue
+            rows += [(raw, ts) for raw, _ in waiting]
+            waiting = []
+        return rows + [(raw, '') for raw, _ in waiting], any(last for _, last in waiting)
+
+    rows, tail = _read()
+    if tail:
+        with _orders_log_lock():
+            rows, _ = _read()
+    _bad_lines.update(stat=(st.st_mtime_ns, st.st_size), rows=rows)
+    return rows
+
+
+def _bad_line_counts(line, next_ts, seed, venue):
+    """May `line` hold a fill of `venue`'s book since its baseline? Yes unless what can still be read of it says
+    another account, or a time the book does not count from. Two rows can be glued in one line: each is asked."""
+    venue = _book_key(venue)
+
+    def _of(part, field):
+        m = re.search(r'"%s": "([^"]+)"' % field, part)
+        return m.group(1) if m else None
+
+    for part in re.split(r'(?=\{"ts": ")', line):
+        if not part.strip():
+            continue
+        account, exchange, symbol = _of(part, 'account'), _of(part, 'exchange'), _of(part, 'symbol')
+        if (account and account != venue) or (exchange and exchange not in (venue, venue_of(venue))):
+            continue
+        row = seed['symbols'].get(_seed_key(symbol, venue)) or {}
+        cutoff = max(row.get('ts') or _seed_cutoff(seed, venue), seed['venue_reset'].get(venue, ''))
+        at = _of(part, 'ts') or next_ts
+        if not (at and cutoff and at <= cutoff):
+            return True
+    return False
+
+
+def _check_order_log(venue):
+    """Each round, before the book is read: an orders.jsonl line that is not a row is a fill nobody can tell the size
+    of, so nothing is guessed — HALT, as for a fill whose quantity is unknown (_fill_qty_unknown) or that could not be
+    written (_append_reconciler_log). Once per line and account: 啟動下單 after the user compared the positions is the
+    answer, kept over a restart. Never over a HALT already on (it is asked after that one). Raises when the log or the
+    seed cannot be read: the round sends nothing."""
+    if not venue:
+        return
+    seed = _load_ledger_seed()
+    bad = {hashlib.sha1(line.encode('utf-8', 'replace')).hexdigest()
+           for line, next_ts in _bad_order_lines() if _bad_line_counts(line, next_ts, seed, venue)}
+    bad -= _bad_lines_seen
+    if bad:
+        try:
+            known = load_json(_BAD_LINES_PATH)
+        except (OSError, ValueError):
+            known = []
+        _bad_lines_seen.update(known if isinstance(known, list) else [])
+        bad -= _bad_lines_seen
+    if not bad or guard.halted():
+        return
+    guard.audit('order_log_unreadable', venue=venue, lines=len(bad))
+    logging.error(f"[ledger] orders.jsonl: {len(bad)} line(s) cannot be read — the book may miss a fill; HALT")
+    _bad_lines_seen.update(bad)
+    try:
+        guard.trip_halt(_BAD_LINE_REASON[_machine_lang()], 'reconciler')
+        _write_bad_lines(sorted(_bad_lines_seen))
+    except Exception as e:  # the in-memory flag is set first (lib/guard); asked again after a restart
+        logging.error(f"[ledger] order log HALT or its record not saved: {type(e).__name__}: {e}")
+
+
+_BAD_LINE_REASON = {
+    'zh': "成交紀錄有一行讀不懂，帳本可能漏了一筆成交，自動下單已暫停。"
+          "請先核對交易所的實際部位，再按「啟動下單」。",
+    'en': "One line of the fill log can't be read, so the book may be missing a fill and trading is paused. "
+          "Check your actual positions at the exchange, then press Start Trading."}
+
+
+def _write_bad_lines(known):
+    os.makedirs(os.path.dirname(_BAD_LINES_PATH), exist_ok=True)
+    with open(_BAD_LINES_PATH + '.tmp', 'w') as f:
+        json.dump(known, f)
+    atomic_replace(_BAD_LINES_PATH + '.tmp', _BAD_LINES_PATH)
 
 
 def _report_ledger_adoption():
@@ -6236,6 +6458,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
             logging.warning(f"[ledger] pending baseline read failed ({e})")
             pending_keys = _pending_symbols(None)
     if own_only and needs_baseline is None:
+        _check_order_log(book_venue())
         _report_ledger_adoption()
         settle_expired_months(actual)
         try:

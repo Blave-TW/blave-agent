@@ -21,17 +21,48 @@ Two modes:
       manual positions into the bot's book and the bot will later trade them
       away — when unsure, do not use this mode.
 
-Re-running (either mode) REPLACES the baseline and forgets every fill
-recorded before now — never run this routinely or on a schedule.
+  --account <id>
+      Which exchange account's book, on a machine with several (required
+      there). Only that account's book is replaced.
+
+Re-running (either mode) REPLACES the account's baseline and forgets every
+fill of it recorded before now — never run this routinely or on a schedule.
 """
 import argparse
 import importlib.util
+import os
+import re
 import sys
 from pathlib import Path
+
+# set before any lib module computes its per-account paths (manager/close_symbol.py)
+_acct_args = ([i for i, a in enumerate(sys.argv) if i and (a == "--account" or a.startswith("--account="))]
+              if __name__ == "__main__" else [])
+if _acct_args:
+    _i = _acct_args[0]
+    _acct = (sys.argv[_i].split("=", 1)[1] if "=" in sys.argv[_i]
+             else sys.argv[_i + 1] if _i + 1 < len(sys.argv) else "")
+    if len(_acct_args) > 1 or not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"seed_ledger: --account needs one account id, got {_acct!r}\n")
+        sys.exit(2)
+    os.environ["BLAVE_ACCOUNT"] = _acct
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from lib.portfolio import seed_ledger
+
+
+def _account_refusal():
+    """Why this run must not go on, or None: a machine with several accounts must be told which one."""
+    from lib import accounts
+    bound = sorted(a for a, r in accounts.accounts().items() if r["bound"])
+    asked = os.environ.get("BLAVE_ACCOUNT")
+    if asked and asked not in bound:
+        return f"{asked} is not bound here (bound: {', '.join(bound) or 'none'})"
+    if not asked and accounts.multi_account():
+        return (f"this machine has several exchange accounts — name the one to reseed: "
+                f"--account <id> ({', '.join(bound) or 'none bound'})")
+    return None
 
 
 def _load_reconciler():
@@ -52,7 +83,15 @@ if __name__ == '__main__':
     ap.add_argument('--absorb', action='store_true',
                     help="adopt the account's CURRENT positions as bot-owned "
                          "(bot-only accounts ONLY — see module docstring)")
+    ap.add_argument('--account', help="the exchange account to reseed, on a machine with several")
     args = ap.parse_args()
+    if args.account and args.account != os.environ.get("BLAVE_ACCOUNT"):   # an abbreviation (--acc)
+        ap.error("--account must be written out in full")
+
+    refusal = _account_refusal()
+    if refusal:
+        print(f"REFUSED: {refusal}. Nothing was changed.")
+        sys.exit(1)
 
     # Seeding while a TWAP/chase/custom execution is in flight double-counts
     # its fills (the snapshot absorbs partial fills that _finish() later logs
@@ -64,6 +103,15 @@ if __name__ == '__main__':
         print(f"REFUSED: async execution(s) in flight: {labels}\n"
               f"Wait for them to finish (or stop the reconciler and let them "
               f"drain), then run this again.")
+        sys.exit(1)
+
+    # a seed that cannot be read is never written over
+    from lib.portfolio import _load_ledger_seed
+    try:
+        _load_ledger_seed()
+    except (OSError, ValueError) as e:
+        print(f"REFUSED: {e}. Nothing was changed. The reconciler replaces a broken file with a new "
+              f"baseline in its next rounds — run this again after that.")
         sys.exit(1)
 
     _reconciler = _load_reconciler()

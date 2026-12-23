@@ -1274,9 +1274,15 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         book_on = _own_only()
     except Exception:
         book_on = False
+
+    def _writeoff():
+        try:
+            apply_ledger_writeoff(symbol, writeoff, execution=style)
+        except Exception as e:   # the seed locked or broken: the fill is logged, the next round closes what is left
+            logging.error(f"[execute] {symbol} {style}: write-off not saved ({type(e).__name__}: {e})")
     if filled_usd <= 0:
         if book_on and writeoff and reduce_only:
-            apply_ledger_writeoff(symbol, writeoff, execution=style)
+            _writeoff()
             return
         if below_min:
             logging.info(f"[execute] {symbol} {style}: nothing the venue would "
@@ -1328,7 +1334,7 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
         entry["failed"] = True  # partial — the residual re-reconciles
     _append_reconciler_log(entry)
     if book_on and writeoff and reduce_only:
-        apply_ledger_writeoff(symbol, writeoff, execution=style)
+        _writeoff()
 
 
 def _park_unknown_fill(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors, msg):
