@@ -210,8 +210,9 @@ for vid in BROKERS:   # two closes with no report, and the account moved by one 
     park(ws, vid, -5, 10)
     account(ws, vid, 5)
     after = claim(ws, vid, rounds=3)
-    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and os.path.exists(os.path.join(ws, "state/HALT")),
-          f"{vid}:…用戶同月份也有 5 口、自己平掉 5 口:分不出是誰的,照舊停住,帳本不動", after)
+    why = (get(ws, "state/HALT") or {}).get("reason", "")
+    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and "帳本仍算原本的口數，核對前先別按「暫停並關閉部位」。" in why,
+          f"{vid}:…用戶同月份也有 5 口、自己平掉 5 口:分不出是誰的,照舊停住,帳本不動,說核對前先別再按平倉", (after, why))
 
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)
