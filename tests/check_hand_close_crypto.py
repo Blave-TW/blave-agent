@@ -143,6 +143,18 @@ for body, want, who in (("{'ETHUSDT': ('long', 1.0)}", ["binance|BTCUSDT", "bina
 _, got = failed("p._HAND_CLOSE_LOCK_WAIT_S = 0.1\nwith p._hand_close_edit():\n    p.note_book_change('binance', 'BTCUSDT', 'long', 5.0, 0.0, 'closed_by_hand')\nprint(json.dumps(changes()))")
 check(got == [], "檔案被另一支鎖住:等不到就不寫,不丟例外", got)
 
+# a full disk: what is known in memory still holds the symbol (audit fix-028-hand-close-ledger-seed A1)
+NOSAVE = "def full(*a, **k): raise OSError(28, 'full')\nreal, seed = p._save_hand_close, p._save_ledger_seed\n"
+_, got = failed(NOSAVE + "move(-5); p._save_hand_close = full; start(); target[0] = 0; rounds(1); a = list(sent); rounds(3)\nprint(json.dumps([a, sent, held(), acct()]))")
+check(got == [[], [], 0.0, 5.003], "進度存不了檔,平掉就按啟動:第一輪不送平倉,讀到兩次照扣,不動用戶的", got)
+_, got = failed(NOSAVE + "p._save_hand_close = full; start(); target[0] = 8; rounds(2)\nprint(json.dumps([sent, held()]))")
+check(got == [[3.0], 8.0], "…用戶沒去平:照送,不會一直等", got)
+_, got = failed(NOSAVE + "move(-5); p._save_hand_close = p._save_ledger_seed = full; start(); target[0] = 0; rounds(20); a = [list(sent), held()]\n"
+                "p._save_hand_close, p._save_ledger_seed = real, seed; rounds(3); print(json.dumps([a, sent, held(), acct()]))")
+check(got == [[[], 5.0], [], 0.0, 5.003], "帳本也存不了:扣成之前那個標的都不送,存得了就扣掉", got)
+_, got = failed(NOSAVE + "p._save_hand_close = full; move(-5); rounds(3); a = held(); p._save_hand_close = real; rounds(2); print(json.dumps([a, held(), changes()]))")
+check(got == [5.0, 0.0, [ROW]], "停住時記不了啟動框那列:帳先不扣,記得了才扣", got)
+
 # the row of an order left out of a close-all says whether it was a close
 ws, _ = failed("print(1)", mode="unknown")
 rows = [r.get("reduce_only") for r in errs(ws) if r.get("close_all")]

@@ -2967,7 +2967,7 @@ def left_by_hand(venue, symbol, b, held):
 def note_book_change(venue, symbol, side, before, after, why):
     """The book of `symbol` changes while trading is paused, without an order's report: for the start dialog (the report's
     halt.book_changes). One row per symbol, from what it was when paused to what it is now (settle_hand_closes keeps it so).
-    Never raises: it says what was done to the book, and the book is what counts."""
+    Never raises (False = not saved): it says what was done to the book, and the book is what counts."""
     venue = _resolve_venue(venue)
     try:
         with _hand_close_edit() as (_, changes):
@@ -2977,8 +2977,10 @@ def note_book_change(venue, symbol, side, before, after, why):
                        'unit': 'lots' if venue_traits.has(venue_of(venue), 'hand_wired') else 'base'}
                 changes.append(row)
             row.update({'to': float(after), 'at': time.time(), 'why': why})
+        return True
     except OSError as e:
         logging.warning(f'[ledger] {symbol}: the change to its book was not noted ({type(e).__name__}: {e})')
+        return False
 
 
 def _hand_close_read(venue, symbol, side, actual):
@@ -3012,38 +3014,61 @@ def _kick_again(venue, read=True):
         logging.warning(f'[ledger] second read not asked for ({type(e).__name__}: {e})')
 
 
-def settle_hand_closes(actual, parked, halted, venue=_CURRENT):
+_hand_close_unsaved = {}   # {key: (the row on disk, the row it should be, None = gone)}: what a full disk refused
+
+
+def settle_hand_closes(actual, parked, halted, venue=_CURRENT, hold=None):
     """Each round, before the book is diffed: what the user closed by hand after a close-all that failed comes off the
     book (_HAND_CLOSE_PATH). Two reads apart, as every correction by an account read, and what both show gone. Returns the
     symbols that send nothing this round: started, and what is left of the bot's lots is not known yet. A symbol waits
-    _HAND_CLOSE_LIVE_S at most for a first read, _ACCOUNT_SHORT_MAX_S once one showed lots gone."""
+    _HAND_CLOSE_LIVE_S at most for a first read, _ACCOUNT_SHORT_MAX_S once one showed lots gone, and as long as the book
+    refuses the write. Added to `hold` as they are found: a caller that catches an error here still has them."""
     watch, changes = _load_hand_close()
+    hold = set() if hold is None else hold
     if not watch and not changes:
-        return set()
-    venue, now, hold = _resolve_venue(venue), time.time(), set()
+        return hold
+    venue, now = _resolve_venue(venue), time.time()
     if venue is None or parked is None:   # None: the park file is unreadable, the round trades nothing
         return hold
     book = ledger_positions(venue)
     if changes:
-        with _hand_close_edit() as (_, changes):
-            for c in changes:   # a fill reported since, or another close-all, moved the book on
-                b = book.get(c.get('symbol')) or {}
-                if c.get('venue') == venue:
-                    c['to'] = float(b.get('qty') or 0) if b.get('side') == c.get('side') else 0.0
-            # `to` back at `from`: noted, and the process died before the book was written — it is noted again below
-            changes[:] = [c for c in changes if halted and c.get('to') != c.get('from')]
+        try:
+            with _hand_close_edit() as (_, changes):
+                for c in changes:   # a fill reported since, or another close-all, moved the book on
+                    b = book.get(c.get('symbol')) or {}
+                    if c.get('venue') == venue:
+                        c['to'] = float(b.get('qty') or 0) if b.get('side') == c.get('side') else 0.0
+                # `to` back at `from`: noted, and the process died before the book was written — it is noted again below
+                changes[:] = [c for c in changes if halted and c.get('to') != c.get('from')]
+        except OSError as e:
+            logging.warning(f'[ledger] the start dialog keeps the last book changes ({type(e).__name__}: {e})')
     parks = _tw_parked_roots(venue) if watch else set()
-    for k, old in watch.items():
-        row = {**old, **({'short': list(old['short'])} if old.get('short') else {})}
-        kept = _settle_hand_row(row, venue, book.get(row.get('symbol')) or {}, actual, parked, parks, halted, now, hold)
-        if not kept or row != old:
+    for k in set(_hand_close_unsaved) - set(watch):
+        del _hand_close_unsaved[k]
+    for k, disk in watch.items():
+        was, old = _hand_close_unsaved.pop(k, (None, None))
+        old = disk if was != disk else old   # a close-all wrote it since: its row stands
+        row, kept = None, False
+        if old is not None:
+            row, kept = {**old, **({'short': list(old['short'])} if old.get('short') else {})}, True
+            try:
+                kept = _settle_hand_row(row, venue, book.get(row.get('symbol')) or {}, actual, parked, parks, halted, now, hold)
+            except OSError as e:   # the book as it stands is known to be too large
+                hold.add(row.get('symbol'))
+                logging.error(f"[ledger] {row.get('symbol')}: what the user closed is not off the book ({type(e).__name__}: "
+                              f"{e}) — nothing sent on it until it is")
+        if kept and row == disk:
+            continue
+        try:
             with _hand_close_edit() as (rows, _):
-                if rows.get(k) != old:
-                    continue   # a close-all wrote it since: its row stands
-                if kept:
-                    rows[k] = row
-                else:
-                    del rows[k]
+                if rows.get(k) == disk:
+                    if kept:
+                        rows[k] = row
+                    else:
+                        del rows[k]
+        except OSError as e:   # this process goes on with what it holds
+            _hand_close_unsaved[k] = (disk, row if kept else None)
+            logging.warning(f'[ledger] {k}: hand close progress not saved ({type(e).__name__}: {e})')
     return hold
 
 
@@ -3095,8 +3120,9 @@ def _settle_hand_row(row, venue, b, actual, parked, parks, halted, now, hold):
         return True
     left = _hand_left(b, own, short[2], lots)
     if left is not None:
-        if halted:
-            note_book_change(venue, symbol, side, qty, left, 'closed_by_hand')   # first: a crash after it is made good next round
+        # noted first: a crash after it is made good next round. Not noted = not taken off yet either
+        if halted and not note_book_change(venue, symbol, side, qty, left, 'closed_by_hand'):
+            return True
         _take_off_book(symbol, venue, b, left, own=own, held=short[2], halted=bool(halted),
                        short_first=datetime.utcfromtimestamp(short[0]).isoformat(),
                        short_last=datetime.utcfromtimestamp(short[1]).isoformat())
@@ -5905,7 +5931,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         _report_ledger_adoption()
         settle_expired_months(actual)
         try:
-            hand_hold = settle_hand_closes(actual, parked, halted_at_start)
+            settle_hand_closes(actual, parked, halted_at_start, hold=hand_hold)
         except Exception as e:   # the book stays as it is
             logging.error(f"[reconcile] hand closes not settled ({type(e).__name__}: {e})")
         ledger = {_canon_key(k): v for k, v in (ledger_positions() or {}).items()}
