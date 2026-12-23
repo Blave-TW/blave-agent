@@ -47,7 +47,7 @@ do not assume casing or invent names.
    accounts, cross and isolated margin; market, limit and SL/TP layers; no spot; chase / TWAP not yet run on
    this venue), Hyperliquid (`lib/account_hyperliquid.py` + `lib/order_hyperliquid.py` — main-dex
    USDC perps, standard account mode only, one-way; market and limit; no exchange-side stop-loss / take-profit, no
-   spot; cloud machines only for now; connected with a wallet, never with a pasted key; see "Hyperliquid" below), Paper trading
+   spot; connected with a wallet, never with a pasted key; see "Hyperliquid" below), Paper trading
    (`lib/account_paper.py` + `lib/order_paper.py` — simulated venue, no keys;
    the web handoff for it needs only rule 5 plus one sentence on how fills
    are priced, see `references/lib.md`) and SinoPac
@@ -278,8 +278,9 @@ do not assume casing or invent names.
 
 ## Hyperliquid
 
-- **Cloud machines only for now.** The user connects it on the web, for their cloud machine. On the user's own computer
-  (the desktop app) it is not open yet: the libs there refuse every read and order. Say so, and do not work around it.
+- **Where it connects.** The 連接交易所 box: on the web for a cloud machine, in the desktop app for this computer or the
+  cloud machine. The box in the app needs Blave 0.2.8 or newer; an older one does not list Hyperliquid — tell the user
+  to update the app. Either way they approve it with MetaMask in a computer's browser.
 - **What it trades.** Main-dex USDC perpetuals, one-way, in an account whose mode is **standard** (Hyperliquid's own
   setting; a unified account is refused at the connect with `MODE_UNSUPPORTED` — the user switches the mode on
   Hyperliquid, then connects again; switching a connected account to unified makes reads and closes fail too). No spot, no other dex. Smallest order $10. `lib/account_hyperliquid.py` /
@@ -287,7 +288,8 @@ do not assume casing or invent names.
   found on the internet (most examples sign with the main wallet's private key).
 - **No stop-loss or take-profit on the exchange.** `lib/order_hyperliquid.py` has no `place_protective_orders`: nothing
   Blave places rests on Hyperliquid to close a position by itself. A stop exists only in the strategy's own code, is
-  judged only when the strategy runs, and does nothing while the machine is off or cannot reach Hyperliquid. Say this
+  judged only when the strategy runs, and does nothing while the machine is off, the computer is asleep, or Hyperliquid
+  cannot be reached. Say this
   before a strategy with a stop goes live there, and whenever the user asks for a stop; never say a stop is on the
   exchange.
 - **Limit chase is off here**: an order set to chase goes out at market instead. Say so before the user picks it. TWAP
@@ -295,8 +297,8 @@ do not assume casing or invent names.
 - **The API wallet expires 180 days after it is approved.** After that new orders and closes both fail. The user renews
   it on a computer, in the Auto trading settings (「續期」 / Renew). It cannot withdraw, but whoever
   holds its key can move the money into a vault, so the account should hold only what the user trades.
-- **Never bound from chat.** Hyperliquid is bound only from the 連接交易所 box on the web
-  (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat,
+- **Never bound from chat.** Hyperliquid is bound only from the 連接交易所 box on the web or in the
+  desktop app (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat,
   do not repeat it, write it to any file, or keep it in memory; reply: 「Hyperliquid 只能從連接框綁。如果那是主錢包私鑰，
   請當作已經外洩，把錢移到新錢包。」 / "Hyperliquid is connected only from the connect box. If that was your main
   wallet's private key, treat it as leaked and move the funds to a new wallet."
