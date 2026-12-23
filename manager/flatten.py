@@ -508,7 +508,8 @@ def _marker_closes(key, signed_diff, books, own):
 def _own_beside(vid, ledger, positions, out, months=None, month_of=None):
     """{key: lots the account holds beside the bot's on that side} into `out`, for the rows the book has a quantity of.
     `months` ({key: the book's contract months}, 群益: its read brings every month): another month is no part of it, as
-    in the reconciler's read — counted here, the bot's own lots would look closed there."""
+    in the reconciler's read — counted here, the bot's own lots would look closed there. A book whose month is a guess
+    is left out: the reconciler nets every month of it, longs against shorts, and notes its own first read instead."""
     held = {}
     for p in positions or []:
         try:
@@ -520,16 +521,20 @@ def _own_beside(vid, ledger, positions, out, months=None, month_of=None):
         except (TypeError, ValueError, AttributeError):
             continue
     for k, led in ledger.items():
+        if month_of and months is not None and months.get(k) is None:
+            continue
         if led.get("qty") and not led.get("legacy"):
             out[k] = held.get((k, led.get("side")), 0.0) - float(led["qty"])
 
 
-def _closed_by_hand(vid, key, side, held, qty):
+def _left_by_hand(vid, key, led, held):
+    """What is left of the bot's book row `led` once what the user closed by hand since the last close-all is off it; its
+    whole quantity when nothing says so."""
     import lib.portfolio as _pf
-    if not hasattr(_pf, "closed_by_hand") or not _pf.closed_by_hand(vid, key, side, held, qty):   # an older lib: no such record
-        return False
-    _pf.note_book_change(vid, key, side, qty, 0.0, "closed_by_hand")
-    return True
+    left = _pf.left_by_hand(vid, key, led, held) if hasattr(_pf, "left_by_hand") else None   # an older lib: no such record
+    if left == 0:
+        _pf.note_book_change(vid, key, led["side"], float(led["qty"]), 0.0, "closed_by_hand")
+    return float(led["qty"]) if left is None else left
 
 
 def _watch_hand_closes(vid, book, closed, unclosed, own):
@@ -2040,10 +2045,15 @@ def _flatten():
                     continue
                 held_back = _held(vid, key)
                 beside = own_by.get(vid, {}).get(key)
-                if not held_back and book_lots and beside is not None and _closed_by_hand(vid, key, side, beside + float(book_lots), float(book_lots)):
-                    logging.warning(f"[{vid}] {key}: closed by hand since the last close-all — nothing of the bot's left to close")
-                    closed_symbols.add(key)
-                    continue
+                if not held_back and book_lots and beside is not None:
+                    left = _left_by_hand(vid, key, ledger[key], beside + float(book_lots))
+                    if not left:
+                        logging.warning(f"[{vid}] {key}: closed by hand since the last close-all — nothing of the bot's left to close")
+                        closed_symbols.add(key)
+                        continue
+                    if left < float(book_lots):   # the rest of the book is gone from the account: more would close the user's own
+                        logging.warning(f"[{vid}] {key}: {left:g} of {float(book_lots):g} left since the last close-all, the rest closed by hand")
+                        size = min(size, left)
                 if held_back:
                     # a close of unknown outcome is parked on it: only the rest is closed —
                     # resending the parked part could take the user's own position too

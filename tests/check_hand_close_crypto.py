@@ -1,5 +1,5 @@
-"""A close-all an exchange refused, the user told to close it there: what the account loses comes off the bot's book once
-it is all of the bot's (lib/portfolio.settle_hand_closes; Wei 12-23). The TW brokers are in check_flatten_tw_parked_book.
+"""A close-all an exchange refused, the user told to close it there: what the account loses comes off the bot's book, up to
+all of it (lib/portfolio.settle_hand_closes; Wei 12-23). The TW brokers are in check_flatten_tw_parked_book.
 
 The real manager/flatten.py, portfolio.reconcile and venue_wiring on a fake Binance (tests/_flatten_world.py), no network."""
 import json
@@ -42,9 +42,9 @@ O.place_market_order = place
 w.instrument_gate = lambda *a, **k: None
 target = [5]
 p.aggregate_portfolio = lambda *a, **k: {"BTCUSDT": {"side": "long", "size": target[0] * 100.0, "exchange": "binance", "contributors": []}} if target[0] else {}
-def rounds(n):
+def rounds(n, dt=60):
     for _ in range(n):
-        T[0] += 60; p.time.time = lambda: T[0]
+        T[0] += dt; p.time.time = lambda: T[0]
         p.reconcile(lambda: {"BTCUSDT": {"side": "long", "size": acct() * 100.0}} if acct() else {}, w.auto_place_order, threshold=10)
 def held(): return (p.ledger_positions("binance").get("BTCUSDT") or {}).get("qty") or 0.0
 def start(): guard.clear_halt("web")
@@ -73,8 +73,37 @@ for mode in ("reject", "unread"):
     _, got = failed("rounds(1); move(-5); rounds(1); a = held(); rounds(1); b = [held(), changes()]; start(); target[0] = 0; rounds(3)\n"
                     "print(json.dumps([a, b, sent, acct(), held(), changes()]))", mode=mode)
     check(got == [5.0, [0.0, [ROW]], [], 5.003, 0.0, []], f"平倉{'被拒' if mode == 'reject' else '整家讀不到'},用戶自己平掉 5:讀到兩次才扣,啟動後不動用戶的", got)
-_, got = failed("move(-4.999); rounds(4); a = [held(), changes()]; start(); target[0] = 0; rounds(1); print(json.dumps([a, sent]))")
-check(got == [[5.0, []], [-5.0]], "少平一點點(不夠 Blave 那筆):不動", got)
+# a part of it (Wei 12-23: the book follows what the account really lost)
+PART = ["BTCUSDT", 5.0, 2.0, "long", "base", "closed_by_hand"]
+_, got = failed("rounds(1); move(-3); rounds(1); a = held(); rounds(1); b = [held(), changes(), round(p.ledger_positions('binance')['BTCUSDT']['size'], 6)]\n"
+                "start(); target[0] = 0; rounds(2); print(json.dumps([a, b, sent, acct(), held()]))")
+check(got == [5.0, [2.0, [PART], 200.0], [-2.0], 5.003, 0.0], "用戶只平掉 3:讀到兩次照扣 3、成本照比例,啟動後只平剩下的 2", got)
+_, got = failed("move(-4.999); rounds(4); print(json.dumps([held(), changes()]))")
+check(got == [0.001, [[*PART[:2], 0.001, *PART[3:]]]], "平到只剩 0.001:剩多少記多少", got)
+_, got = failed("move(-3); rounds(3); a = held(); move(-2); rounds(2); print(json.dumps([a, held(), changes()]))")
+check(got == [2.0, 0.0, [ROW]], "平兩次(3、2):各扣一次,啟動框那列從 5 到 0", got)
+_, got = failed("move(-3); rounds(1); move(-2); rounds(1); a = held(); rounds(2); print(json.dumps([a, held()]))")
+check(got == [2.0, 0.0], "兩次讀到的不一樣:先扣兩次都少的那 3,再少的要再讀兩次", got)
+_, got = failed("move(-0.02); rounds(4); print(json.dumps([held(), changes()]))")
+check(got == [5.0, []], "只少 0.4%(有的交易所口數是用金額換算的):不動", got)
+_, got = failed("move(-3); start(); target[0] = 0; rounds(1); a = list(sent); rounds(1); print(json.dumps([a, sent, acct(), held()]))")
+check(got == [[], [-2.0], 5.003, 0.0], "平掉 3 就馬上按啟動:第一次讀到先不送,第二次扣帳後只平 2", got)
+_, got = failed("move(-8); rounds(4); start(); target[0] = 0; rounds(2); print(json.dumps([held(), changes(), sent, acct()]))")
+check(got == [0.0, [], [], 2.003], "用戶連自己的也平掉 3:最多扣到 0", got)
+
+# an exchange that answers "no positions" by mistake while paused
+EMPTY = ("real, kicks = A.get_positions, []\nkick = p._kick_again; p._kick_again = lambda *a, **k: kicks.append(1) or kick(*a, **k)\n"
+         "rounds(1); A.get_positions = lambda env, **k: []; rounds(2, 20); A.get_positions = real; rounds(2)\n")
+_, got = failed(EMPTY + "a = [held(), changes(), len(kicks)]; start(); rounds(2); print(json.dumps([a, sent, acct()]))")
+check(got == [[5.0, [], 0], [], 10.003], "停住時交易所連兩次誤回沒有部位(隔 20 秒)又恢復:帳本不動、不催下一輪,啟動後不多買", got)
+_, got = failed("real = A.get_positions\nfor n in range(3):\n    A.get_positions = lambda env, **k: []\n    rounds(1); A.get_positions = real; rounds(1)\nprint(json.dumps([held(), changes()]))")
+check(got == [5.0, []], "誤回一次、恢復、又誤回:不算連續,不動", got)
+
+# started before it is settled: an add waits too, or the next read takes it for the bot's lots
+_, got = failed("move(-5); start(); target[0] = 8; rounds(1); a = list(sent); rounds(2); target[0] = 0; rounds(2); print(json.dumps([a, sent, acct(), held()]))")
+check(got == [[], [8.0, -8.0], 5.003, 0.0], "平掉就馬上按啟動、同時目標變大:加碼先等,扣完帳才買,出場不動用戶的", got)
+_, got = failed("start(); target[0] = 8; rounds(1); print(json.dumps(sent))")
+check(got == [3.0], "用戶沒去平:啟動後第一輪照加碼", got)
 _, got = failed("move(-5); start(); target[0] = 0; rounds(1); a = list(sent); rounds(2); print(json.dumps([a, sent, acct(), held()]))")
 check(got == [[], [], 5.003, 0.0], "平掉就馬上按啟動:第一次讀到先不送,第二次扣帳", got)
 _, got = failed("start(); target[0] = 0; rounds(1); print(json.dumps([sent, held()]))")
@@ -90,9 +119,29 @@ _, got = failed(BOTH + "rounds(1); short[0] = 0.0; rounds(4); a = held(); move(-
 check(got == [5.0, 0.0], "雙向持倉:平掉另一邊不扣,平掉同一邊才扣", got)
 _, got = failed("s = json.load(open(simf)); s['positions']['BTCUSDT'] = {'side': 'short', 'size': 2.0}; json.dump(s, open(simf, 'w')); print(json.dumps(p._load_hand_close()[0]))", user=-2)
 check(got == {}, "單向帳戶跟用戶反向的部位互抵過(帳戶比帳本少):不記、不扣", got)
+ws, got = failed("rounds(1); move(-3); print(json.dumps(acct()))", again=True)
+check(abs(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"] - 5.003) < 1e-9 and get(ws, "sim/binance.json").get("sent", 0) == 2
+      and all(not v["qty"] for v in get(ws, "manager/ledger_seed.json")["symbols"].values()), "平掉 3 後又按平倉:只平剩下的 2,帳本 0", (get(ws, "sim/binance.json"), get(ws, "manager/ledger_seed.json")))
 ws, got = failed("rounds(1); move(-5); print(json.dumps(acct()))", again=True)
 check(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"] == 5.003 and get(ws, "sim/binance.json").get("sent", 0) == 1
       and all(not v["qty"] for v in get(ws, "manager/ledger_seed.json")["symbols"].values()), "平掉後又按平倉:不送,帳本 0", (get(ws, "sim/binance.json"), get(ws, "manager/ledger_seed.json")))
+
+# the note comes before the book, and both writers of the file keep each other's rows
+_, got = failed("import os\nreal = p.zero_ledger_symbols\ndef die(*a, **k):\n    real(*a, **k); print(json.dumps([held(), changes()]), flush=True); os._exit(0)\n"
+                "p.zero_ledger_symbols = die\nrounds(1); move(-5); rounds(4)")
+check(got == [0.0, [ROW]], "扣完帳就當掉:啟動框那列已經寫好", got)
+_, got = failed("real = p.zero_ledger_symbols\ndef no(*a, **k): raise OSError('disk full')\np.zero_ledger_symbols = no; move(-5); rounds(3); a = held()\n"
+                "p.zero_ledger_symbols = real; rounds(1); print(json.dumps([a, held(), changes()]))")
+check(got == [5.0, 0.0, [ROW]], "寫好那列、帳還沒扣成:下一輪補扣,仍是一列 5 到 0", got)
+_, got = failed("p._save_hand_close({}, [{'venue': 'binance', 'symbol': 'BTCUSDT', 'side': 'long', 'from': 5.0, 'to': 0.0, 'unit': 'base', 'at': 1, 'why': 'closed_by_hand'}])\n"
+                "rounds(1); print(json.dumps([held(), changes()]))")
+check(got == [5.0, []], "寫好那列就當掉、帳本其實沒動:那列拿掉", got)
+for body, want, who in (("{'ETHUSDT': ('long', 1.0)}", ["binance|BTCUSDT", "binance|ETHUSDT"], "多記一列"), ("{}, ['BTCUSDT']", [], "平掉了、拿掉那列")):
+    _, got = failed("real = A.get_positions\ndef read(env, **k):\n    p.watch_hand_closes('binance', %s); return real(env)\n"
+                    "rounds(1); move(-5); A.get_positions = read; rounds(1); print(json.dumps(sorted(p._load_hand_close()[0])))" % body)
+    check(got == want, f"對帳器讀帳戶時,平倉那支{who}:不被蓋掉", got)
+_, got = failed("p._HAND_CLOSE_LOCK_WAIT_S = 0.1\nwith p._hand_close_edit():\n    p.note_book_change('binance', 'BTCUSDT', 'long', 5.0, 0.0, 'closed_by_hand')\nprint(json.dumps(changes()))")
+check(got == [], "檔案被另一支鎖住:等不到就不寫,不丟例外", got)
 
 # the row of an order left out of a close-all says whether it was a close
 ws, _ = failed("print(1)", mode="unknown")

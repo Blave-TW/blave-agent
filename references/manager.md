@@ -669,13 +669,23 @@ real capital `self_ledger` deployment.
 **A position the user closed by hand after a close-all that failed** cannot be seen as a short read when they hold
 their own of the same symbol (the account still holds as much as the book). When 全部平倉 leaves a swap or TW futures position
 open, what the account holds beside the book is noted (`state/hand_close.json` `watch.own`; a venue it could not read is
-noted at the first read under the pause). While trading stays paused, the account coming down to that amount on that
-side means all of the bot's is gone: two reads at least 5 s apart, then the book goes to 0
-(`lib/portfolio.settle_hand_closes`, audit `ledger_writeoff`, "closed by hand after a close-all …") and the report's
-`halt.book_changes` lists it for the start dialog. The user may have closed their own lots instead; that cannot be told
-apart, and the rule takes them as the bot's. Not touched: a smaller drop, an unreadable account, spot, an order of the bot's
-still parked on the symbol, an account that held less than the book. A liquidation or a broker's forced close looks the same. If trading starts before this is settled, that
-symbol's closes wait for a read made after the start (2 minutes at most; 15 once one read showed the bot's lots gone).
+noted at the first read under the pause). While trading stays paused, whatever the account loses on that side comes off
+the book, at most all of it (the account down to that amount): two reads at least 60 s apart, by the smaller loss of the
+two, a part at the same average cost (`lib/portfolio.settle_hand_closes`, audit `ledger_writeoff`, "closed by hand after a
+close-all …", `partial` and `left` on a part), and the report's `halt.book_changes` lists it for the start dialog. The user
+may have closed their own lots instead; that cannot be told apart, and the rule takes them as the bot's. A liquidation or a
+broker's forced close looks the same. The book is left alone when:
+- the account could not be read, or came back between the two reads;
+- it is spot, or an order of the bot's is still parked on the symbol;
+- the account held less than the book when the close failed (netted against the user's opposite position);
+- only a part is gone and the book is in more than one contract month, its month is a guess, or its entry netted into the
+  user's opposite position: which lots they were is not known;
+- a swap lost under 0.5% of the bot's quantity: some venues' sizes are worked out from the value.
+
+If trading starts before this is settled, that symbol sends nothing, adds included, until a read made after the start (2
+minutes at most; 15 once one read showed lots gone); two reads 5 s apart settle it then. 全部平倉 pressed again closes only
+what is left of the bot's. For a 群益 book whose month is a guess the user's own is noted by the reconciler's first read
+under the pause, not by 全部平倉.
 
 **Hand-wired reduce legs (群益, 統一) are capped at the account**
 (`lib/portfolio.py::hand_wired_reduce_cap`, inside `reconcile()` so a hand-edited reconciler

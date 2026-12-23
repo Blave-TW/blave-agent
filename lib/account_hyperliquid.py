@@ -148,8 +148,11 @@ def canonical_symbol(coin):
 
 def get_positions(env: dict) -> list:
     _require_mode(env)
-    out = []
-    for row in _state(env)["assetPositions"]:
+    out, st = [], _state(env)
+    if not st["assetPositions"] and _opt(st["marginSummary"].get("totalNtlPos")):
+        # one reply, two answers: read as flat, the bot's position would be bought again
+        raise HyperliquidError("Hyperliquid listed no position while its margin summary holds one", "unreadable")
+    for row in st["assetPositions"]:
         p = row.get("position") if isinstance(row, dict) else None
         if not isinstance(p, dict) or not isinstance(p.get("coin"), str):
             raise HyperliquidError("a Hyperliquid position row could not be read", "unreadable")

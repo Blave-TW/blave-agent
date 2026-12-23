@@ -110,13 +110,12 @@ _ORDERS_LOG_LOCK_WAIT_S = 30
 
 
 @contextmanager
-def _orders_log_lock():
-    """One reconciler per exchange account appends to the one orders.jsonl: each line goes in whole,
-    under this lock across processes (a long row is more than one write)."""
-    os.makedirs(os.path.dirname(_ORDERS_LOG_LOCK_PATH), exist_ok=True)
-    fh = open(_ORDERS_LOG_LOCK_PATH, 'a+')
+def _file_lock(path, wait_s):
+    """A lock across processes (flock / msvcrt). Not re-entrant. Raises TimeoutError past `wait_s`."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fh = open(path, 'a+')
     try:
-        deadline = time.time() + _ORDERS_LOG_LOCK_WAIT_S
+        deadline = time.monotonic() + wait_s
         while True:
             try:
                 if _fcntl is not None:
@@ -126,13 +125,18 @@ def _orders_log_lock():
                     _msvcrt.locking(fh.fileno(), _msvcrt.LK_NBLCK, 1)
                 break
             except OSError:
-                if time.time() >= deadline:
-                    raise TimeoutError(f"{_ORDERS_LOG_LOCK_PATH} held by another process past "
-                                       f"{_ORDERS_LOG_LOCK_WAIT_S}s")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"{path} held by another process past {wait_s}s")
                 time.sleep(0.01)
         yield
     finally:
         fh.close()  # closing drops the lock
+
+
+def _orders_log_lock():
+    """One reconciler per exchange account appends to the one orders.jsonl: each line goes in whole,
+    under this lock across processes (a long row is more than one write)."""
+    return _file_lock(_ORDERS_LOG_LOCK_PATH, _ORDERS_LOG_LOCK_WAIT_S)
 
 
 def _notify_best_effort(msg):
@@ -816,7 +820,7 @@ def _still_open(field, ids):
             venue, symbol = _resolve_venue(r['exchange'] if r.get('exchange') not in (None, '*') else _CURRENT), r['symbol']
             b = ledger_positions(venue).get(symbol) or {}
             held = b.get('qty') and venue_wiring._held_base(venue_wiring.read_env(), venue, split_key(symbol)[0], b['side'])
-            if held and not closed_by_hand(venue, symbol, b['side'], held, float(b['qty'])):
+            if held and left_by_hand(venue, symbol, b, held) != 0:
                 out.add(symbol)
     except Exception as e:
         logging.warning(f'whether {ids} is still open is not known ({type(e).__name__}: {e})')
@@ -2832,13 +2836,21 @@ def account_short_pending(symbol):
 
 # A close-all that did not close a position: the pages send the user to the exchange to close it, and nothing else would
 # take those lots off the book — beside the user's own of that symbol, the strategy's next exit would then sell the
-# user's (Wei 12-23: what the account loses is the bot's, once it is all of the bot's).
+# user's (Wei 12-23: what the account loses comes off the bot's book, up to all of it).
 # {"watch": {"<venue>|<symbol>": {venue, symbol, side, own, at, short?, live?}}, "changes": [...]}, this account's own.
 # `own` = what the account held beside the book when the close failed; None = could not be read, taken at the first read
-# under the pause. A fill of the bot's moves account and book alike, so `own` stays what the user holds: the account down
-# to it means all of the bot's is gone. Swaps and TW futures only: a coin leaves a wallet in other ways too.
+# under the pause. A fill of the bot's moves account and book alike, so `own` stays what the user holds, and the account
+# less `own` is what is left of the bot's. `short` = [first read, last read, the most any of them showed held].
+# Swaps and TW futures only: a coin leaves a wallet in other ways too.
 _HAND_CLOSE_PATH = p('state/hand_close.json')
-_HAND_CLOSE_LIVE_S = 120      # started with no read since: how long that symbol's closes wait for one
+_HAND_CLOSE_LOCK_PATH = p('state/hand_close.lock')
+_HAND_CLOSE_LOCK_WAIT_S = 10
+_HAND_CLOSE_LIVE_S = 120      # started with no read since: how long that symbol's orders wait for one
+# While paused nothing waits for the second read, and a book taken to 0 by an exchange that answered "no positions" by
+# mistake is bought again after the start: the reads are further apart, and no round is asked for.
+_HAND_CLOSE_PAUSED_S = 60
+_HAND_CLOSE_PAUSED_MAX_S = 3600   # 永豐's worker reads a flat account every 900 s (sinopac_worker.POS_FLAT_S)
+_HAND_CLOSE_PART_MIN = 0.005  # a swap's size can be worked out from its value (account_okx, account_gateio): less gone is noise
 _BOOK_CHANGES_MAX = 20
 
 
@@ -2854,59 +2866,88 @@ def _load_hand_close():
 
 
 def _save_hand_close(watch, changes):
-    try:
-        os.makedirs(os.path.dirname(_HAND_CLOSE_PATH), exist_ok=True)
-        tmp = f'{_HAND_CLOSE_PATH}.{os.getpid()}.tmp'
-        with open(tmp, 'w') as f:
-            json.dump({'watch': watch, 'changes': changes[-_BOOK_CHANGES_MAX:]}, f, indent=2)
-        atomic_replace(tmp, _HAND_CLOSE_PATH)
-    except OSError as e:
-        logging.warning(f'hand_close persist failed: {e}')
+    os.makedirs(os.path.dirname(_HAND_CLOSE_PATH), exist_ok=True)
+    tmp = f'{_HAND_CLOSE_PATH}.{os.getpid()}.tmp'
+    with open(tmp, 'w') as f:
+        json.dump({'watch': watch, 'changes': changes[-_BOOK_CHANGES_MAX:]}, f, indent=2)
+    atomic_replace(tmp, _HAND_CLOSE_PATH)
+
+
+@contextmanager
+def _hand_close_edit():
+    """(watch, changes) to change in place, saved on the way out: 全部平倉 and the reconciler both write the file. Held for
+    the edit alone — no other lock is taken and no account is read inside. Raises OSError (TimeoutError too)."""
+    with _file_lock(_HAND_CLOSE_LOCK_PATH, _HAND_CLOSE_LOCK_WAIT_S):
+        watch, changes = _load_hand_close()
+        before = json.dumps([watch, changes], sort_keys=True)
+        yield watch, changes
+        if json.dumps([watch, changes], sort_keys=True) != before:
+            _save_hand_close(watch, changes)
 
 
 def _reached(held, own, qty):
     return held <= own + max(1e-9, 1e-6 * qty)
 
 
+def _hand_left(b, own, held, lots):
+    """What is left of the bot's book row `b` when the account holds `held` and the user's own is `own`. None = the book
+    stays: nothing is gone, less than a read can be wrong by, or part of it is and whose cannot be told (contract months
+    guessed or more than one, an entry that netted into the user's opposite position)."""
+    qty = float(b.get('qty') or 0)
+    if _reached(held, own, qty):
+        return 0.0
+    left = held - own
+    if qty - left <= max(1e-9, (1e-6 if lots else _HAND_CLOSE_PART_MIN) * qty):
+        return None
+    if b.get('netted') or b.get('months_guess') or len(b.get('months') or {}) > 1:
+        return None
+    # 7.003 - 5.003 is 2.0000000000000004, and one like it just under a step is floored a whole step down by an order lib
+    return round(left, max(0, 11 - len(str(int(held)))))
+
+
 def watch_hand_closes(venue, open_rows, closed=()):
     """manager/flatten, at the end of a run: {symbol: (side, own or None)} the run left open, and the symbols it closed.
     A row from an earlier press of the same pause keeps its `own`: the user may have closed some since."""
     venue = _resolve_venue(venue)
-    watch, changes = _load_hand_close()
-    before = json.dumps(watch, sort_keys=True)
-    for symbol in closed:
-        watch.pop(f'{venue}|{symbol}', None)
-    for symbol, (side, own) in open_rows.items():
-        k = f'{venue}|{symbol}'
-        old = watch.get(k) or {}
-        if old.get('side') == side and old.get('own') is not None:
-            continue
-        if own is not None and own < -1e-9:   # the account held less than the book: whose is left is not known
-            watch.pop(k, None)
-        elif not symbol.endswith('@spot'):
-            watch[k] = {'venue': venue, 'symbol': symbol, 'side': side, 'own': own, 'at': time.time()}
-    if json.dumps(watch, sort_keys=True) != before:
-        _save_hand_close(watch, changes)
+    with _hand_close_edit() as (watch, _):
+        for symbol in closed:
+            watch.pop(f'{venue}|{symbol}', None)
+        for symbol, (side, own) in open_rows.items():
+            k = f'{venue}|{symbol}'
+            old = watch.get(k) or {}
+            if old.get('side') == side and old.get('own') is not None:
+                continue
+            if own is not None and own < -1e-9:   # the account held less than the book: whose is left is not known
+                watch.pop(k, None)
+            elif not symbol.endswith('@spot'):
+                watch[k] = {'venue': venue, 'symbol': symbol, 'side': side, 'own': own, 'at': time.time()}
 
 
-def closed_by_hand(venue, symbol, side, held, qty):
-    """The account holds no more than the user's own did when an earlier close-all failed: nothing of the bot's is left."""
-    row = _load_hand_close()[0].get(f'{_resolve_venue(venue)}|{symbol}') or {}
-    return row.get('side') == side and row.get('own') is not None and _reached(held, float(row['own']), qty)
+def left_by_hand(venue, symbol, b, held):
+    """What is left of the bot's book row `b` when the account holds `held`, by what an earlier close-all that failed
+    noted as the user's own (_hand_left). None = no such record, or the book stands."""
+    venue = _resolve_venue(venue)
+    row = _load_hand_close()[0].get(f'{venue}|{symbol}') or {}
+    if row.get('side') != b.get('side') or row.get('own') is None:
+        return None
+    return _hand_left(b, float(row['own']), held, venue_traits.has(venue_of(venue), 'hand_wired'))
 
 
 def note_book_change(venue, symbol, side, before, after, why):
-    """The book of `symbol` changed while trading is paused, without an order's report: for the start dialog (the report's
-    halt.book_changes). One row per symbol, from what it was when paused to what it is now (settle_hand_closes keeps it so)."""
+    """The book of `symbol` changes while trading is paused, without an order's report: for the start dialog (the report's
+    halt.book_changes). One row per symbol, from what it was when paused to what it is now (settle_hand_closes keeps it so).
+    Never raises: it says what was done to the book, and the book is what counts."""
     venue = _resolve_venue(venue)
-    watch, changes = _load_hand_close()
-    row = next((c for c in changes if (c.get('venue'), c.get('symbol'), c.get('side')) == (venue, symbol, side)), None)
-    if row is None:
-        row = {'venue': venue, 'symbol': symbol, 'side': side, 'from': float(before),
-               'unit': 'lots' if venue_traits.has(venue_of(venue), 'hand_wired') else 'base'}
-        changes.append(row)
-    row.update({'to': float(after), 'at': time.time(), 'why': why})
-    _save_hand_close(watch, changes)
+    try:
+        with _hand_close_edit() as (_, changes):
+            row = next((c for c in changes if (c.get('venue'), c.get('symbol'), c.get('side')) == (venue, symbol, side)), None)
+            if row is None:
+                row = {'venue': venue, 'symbol': symbol, 'side': side, 'from': float(before),
+                       'unit': 'lots' if venue_traits.has(venue_of(venue), 'hand_wired') else 'base'}
+                changes.append(row)
+            row.update({'to': float(after), 'at': time.time(), 'why': why})
+    except OSError as e:
+        logging.warning(f'[ledger] {symbol}: the change to its book was not noted ({type(e).__name__}: {e})')
 
 
 def _hand_close_read(venue, symbol, side, actual):
@@ -2928,13 +2969,13 @@ def _hand_close_read(venue, symbol, side, actual):
     return venue_wiring._held_base(venue_wiring.read_env(), venue, split_key(symbol)[0], side), at
 
 
-def _kick_again(venue):
-    """Another round, on another read, within seconds."""
+def _kick_again(venue, read=True):
+    """Another round within seconds, on another read (`read`: a TW broker's worker is asked for one)."""
     import importlib
     try:
         from lib.execute import _touch_kick
         _touch_kick()
-        if venue_traits.has(venue_of(venue), 'hand_wired'):
+        if read and venue_traits.has(venue_of(venue), 'hand_wired'):
             importlib.import_module(f'lib.order_{venue_of(venue)}')._request_snapshot_refresh()
     except Exception as e:
         logging.warning(f'[ledger] second read not asked for ({type(e).__name__}: {e})')
@@ -2942,75 +2983,114 @@ def _kick_again(venue):
 
 def settle_hand_closes(actual, parked, halted, venue=_CURRENT):
     """Each round, before the book is diffed: what the user closed by hand after a close-all that failed comes off the
-    book (_HAND_CLOSE_PATH). Two reads _ACCOUNT_SHORT_MIN_S apart, as every correction by an account read. Returns the
-    symbols whose closes must wait this round: started, and whether the bot's lots are still there is not known yet."""
+    book (_HAND_CLOSE_PATH). Two reads apart, as every correction by an account read, and what both show gone. Returns the
+    symbols that send nothing this round: started, and what is left of the bot's lots is not known yet. A symbol waits
+    _HAND_CLOSE_LIVE_S at most for a first read, _ACCOUNT_SHORT_MAX_S once one showed lots gone."""
     watch, changes = _load_hand_close()
     if not watch and not changes:
         return set()
     venue, now, hold = _resolve_venue(venue), time.time(), set()
     if venue is None or parked is None:   # None: the park file is unreadable, the round trades nothing
         return hold
-    before = json.dumps([watch, changes], sort_keys=True)
     book = ledger_positions(venue)
-    changes = [c for c in changes if halted]
-    for c in changes:   # a fill reported since, or another close-all, moved the book on
-        b = book.get(c.get('symbol')) or {}
-        if c.get('venue') == venue:
-            c['to'] = float(b.get('qty') or 0) if b.get('side') == c.get('side') else 0.0
+    if changes:
+        with _hand_close_edit() as (_, changes):
+            for c in changes:   # a fill reported since, or another close-all, moved the book on
+                b = book.get(c.get('symbol')) or {}
+                if c.get('venue') == venue:
+                    c['to'] = float(b.get('qty') or 0) if b.get('side') == c.get('side') else 0.0
+            # `to` back at `from`: noted, and the process died before the book was written — it is noted again below
+            changes[:] = [c for c in changes if halted and c.get('to') != c.get('from')]
     parks = _tw_parked_roots(venue) if watch else set()
-    for k, row in list(watch.items()):
-        symbol, side, b = row.get('symbol'), row.get('side'), book.get(row.get('symbol')) or {}
-        qty = float(b.get('qty') or 0)
-        if row.get('venue') != venue:
-            if not halted:
-                del watch[k]
-            continue
-        if not qty or b.get('legacy') or b.get('side') != side:
-            del watch[k]
-            continue
-        if parks is None or symbol in parks or symbol in (parked or {}):
-            continue   # an order of the bot's is not settled: its claim comes first
-        live = row.pop('live', None) and None if halted else row.setdefault('live', now)
-        if live == now and venue_traits.has(venue_of(venue), 'hand_wired'):
-            _kick_again(venue)   # its snapshot may be minutes old
-        held, at = _hand_close_read(venue, symbol, side, actual)
-        if held is not None and live and at < live:
-            held = None   # a snapshot from before the start: the user may have closed since
-        if held is None:
-            if live and row.get('own') is None:
-                del watch[k]
-            elif live and now - live < (_ACCOUNT_SHORT_MAX_S if row.get('short') else _HAND_CLOSE_LIVE_S):
-                hold.add(symbol)
-            continue   # past that its closes go on; the watch stands until the account is read
-        if row.get('own') is None:
-            row['own'] = held - qty
-            if live or row['own'] < -1e-9:
-                del watch[k]
-            continue
-        if not _reached(held, float(row['own']), qty):
-            row.pop('short', None)
-            if live:
-                del watch[k]   # still there: the bot's own exits close it
-            continue
-        short = row.get('short')
-        if not short or at - short[1] > _ACCOUNT_SHORT_MAX_S:
-            row['short'] = short = [at, at]
-            _kick_again(venue)
-        short[1] = at
-        if at - short[0] < _ACCOUNT_SHORT_MIN_S:
-            if live:
-                hold.add(symbol)
-            continue
-        apply_ledger_writeoff(symbol, 'closed by hand after a close-all that did not close it', venue=venue,
-                              own=row['own'], held=held)
-        del watch[k]
-        if halted:
-            _save_hand_close(watch, changes)
-            note_book_change(venue, symbol, side, qty, 0.0, 'closed_by_hand')
-            watch, changes = _load_hand_close()
-    if json.dumps([watch, changes], sort_keys=True) != before:
-        _save_hand_close(watch, changes)
+    for k, old in watch.items():
+        row = {**old, **({'short': list(old['short'])} if old.get('short') else {})}
+        kept = _settle_hand_row(row, venue, book.get(row.get('symbol')) or {}, actual, parked, parks, halted, now, hold)
+        if not kept or row != old:
+            with _hand_close_edit() as (rows, _):
+                if rows.get(k) != old:
+                    continue   # a close-all wrote it since: its row stands
+                if kept:
+                    rows[k] = row
+                else:
+                    del rows[k]
     return hold
+
+
+def _settle_hand_row(row, venue, b, actual, parked, parks, halted, now, hold):
+    """One row of the watch against this round's read, changed in place. False = done with it."""
+    symbol, side, qty = row.get('symbol'), row.get('side'), float(b.get('qty') or 0)
+    lots = venue_traits.has(venue_of(venue), 'hand_wired')
+    if row.get('venue') != venue:
+        return bool(halted)
+    if not qty or b.get('legacy') or b.get('side') != side:
+        return False
+    if parks is None or symbol in parks or symbol in (parked or {}):
+        return True   # an order of the bot's is not settled: its claim comes first
+    if halted:
+        row.pop('live', None)
+    live = None if halted else row.setdefault('live', now)
+    if live == now and lots:
+        _kick_again(venue)   # its snapshot may be minutes old
+
+    def wait(limit):
+        if live and now - live < limit:
+            hold.add(symbol)
+            if now - live < _HAND_CLOSE_LIVE_S:
+                _kick_again(venue, read=False)   # nothing else runs a round before the 5-minute heartbeat
+
+    held, at = _hand_close_read(venue, symbol, side, actual)
+    if held is not None and live and at < live:
+        held = None   # a snapshot from before the start: the user may have closed since
+    if held is None:
+        if live and row.get('own') is None:
+            return False
+        wait(_ACCOUNT_SHORT_MAX_S if row.get('short') else _HAND_CLOSE_LIVE_S)
+        return True   # past that its orders go on; the watch stands until the account is read
+    if row.get('own') is None:
+        row['own'] = held - qty
+        return not live and row['own'] >= -1e-9
+    own = float(row['own'])
+    if _hand_left(b, own, held, lots) is None:
+        row.pop('short', None)
+        return not live   # started: the bot's own exits close it
+    short = row.get('short')
+    if len(short or ()) != 3 or at - short[1] > (_ACCOUNT_SHORT_MAX_S if live else _HAND_CLOSE_PAUSED_MAX_S):
+        row['short'] = short = [at, at, held]
+        if live:
+            _kick_again(venue)
+    short[1:] = [at, max(short[2], held)]
+    if at - short[0] < (_ACCOUNT_SHORT_MIN_S if live else _HAND_CLOSE_PAUSED_S):
+        wait(_ACCOUNT_SHORT_MAX_S)
+        return True
+    left = _hand_left(b, own, short[2], lots)
+    if left is not None:
+        if halted:
+            note_book_change(venue, symbol, side, qty, left, 'closed_by_hand')   # first: a crash after it is made good next round
+        _take_off_book(symbol, venue, b, left, own=own, held=short[2], halted=bool(halted),
+                       short_first=datetime.utcfromtimestamp(short[0]).isoformat(),
+                       short_last=datetime.utcfromtimestamp(short[1]).isoformat())
+        if not left:
+            return False
+    more = held < short[2]   # the last read shows more gone than the ones before it: that part is read again
+    row.pop('short')
+    if live and more:
+        row['short'] = [at, at, held]
+        _kick_again(venue)
+        wait(_ACCOUNT_SHORT_MAX_S)
+    return bool(halted or more)
+
+
+def _take_off_book(symbol, venue, b, left, **detail):
+    """The user closed the bot's lots by hand: the book goes from row `b` down to `left`, at the same average cost."""
+    reason = 'closed by hand after a close-all that did not close it'
+    if not left:
+        return apply_ledger_writeoff(symbol, reason, venue=venue, **detail)
+    share, sign = left / float(b['qty']), 1.0 if b['side'] == 'long' else -1.0
+    months = {m: sign * left for m in b['months']} if b.get('months') else None   # one at most (_hand_left)
+    _rebase_ledger_symbol(symbol, venue, months, qty=sign * left, cost=sign * float(b['size']) * share)
+    logging.warning(f"[ledger] {symbol}: book {b['qty']:g} → {left:g} ({reason})")
+    guard.audit('ledger_writeoff', symbol=symbol, reason=reason, partial=True, venue=venue, left=left,
+                qty=sign * (float(b['qty']) - left), cost=round(sign * float(b['size']) * (1 - share), 2), **detail)
 
 
 def _tw_parked_roots(venue):
@@ -3032,9 +3112,12 @@ def apply_ledger_writeoff(symbol, reason, venue=_CURRENT, **detail):
     quantity the account no longer holds (the user closed it by hand, a
     liquidation took it). Carrying it would re-send a reduce leg that cannot
     fill every round — and, worse, read as "already long" at the next entry
-    signal, so the strategy would silently sit out. Only ever called when the
-    target for that side is flat: bringing the book to what the bot wanted AND
-    what the account shows is not a trade and needs nobody's decision.
+    signal, so the strategy would silently sit out. Called when the target for
+    that side is flat: bringing the book to what the bot wanted AND what the
+    account shows is not a trade and needs nobody's decision. One caller zeroes
+    it with the signal still on, so the round after buys again:
+    settle_hand_closes, what the user closed by hand after a close-all that
+    failed (Wei 12-23) — hence its reads further apart.
     Call AFTER the closing fill is in orders.jsonl — the zero row's timestamp
     is the cutoff, and a fill logged after it would be counted on top."""
     guard.mark_money_process()  # writes the ledger: Stop in the chat never kills this process (lib/guard)
@@ -3162,16 +3245,17 @@ def book_late_fill(symbol, venue, contract, lots, park_id=None, ordernos=None):
 
 
 @_seed_rmw
-def _rebase_ledger_symbol(symbol, venue, months, qty=None):
+def _rebase_ledger_symbol(symbol, venue, months, qty=None, cost=None):
     """One symbol's book restarts now at `months` ({} = flat) — a lots row,
-    so its cost is its quantity. With `qty` and months=None the lots have no
-    known month (the seed row is then read as a guessed front month)."""
+    so its cost is its quantity (a swap's is given). With `qty` and months=None
+    the lots have no known month (the seed row is then read as a guessed front
+    month)."""
     venue = _book_key(venue)
     guard.mark_money_process()  # writes the ledger: Stop in the chat never kills this process (lib/guard)
     seed = _load_ledger_seed()
     qty = float(sum(months.values())) if qty is None else float(qty)
-    row = {'size': qty, 'qty': qty, 'ts': datetime.utcnow().isoformat(), 'venue': venue,
-           'symbol': symbol}
+    row = {'size': qty if cost is None else float(cost), 'qty': qty,
+           'ts': datetime.utcnow().isoformat(), 'venue': venue, 'symbol': symbol}
     if months is not None:
         row['months'] = dict(months)
     seed['symbols'][_seed_key(symbol, venue)] = row
@@ -6229,9 +6313,9 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                 failed = True
                 break
 
-            if reduce_only and symbol in hand_hold:
-                logging.warning(f"[reconcile] {symbol} close {sub_diff:+g} waits — the user may have closed the bot's "
-                                f"position by hand while paused; the account is being read again")
+            if symbol in hand_hold:   # an add too: it would hide what the user closed from the next read
+                logging.warning(f"[reconcile] {symbol} {'close' if reduce_only else 'entry'} {sub_diff:+g} waits — the user may "
+                                f"have closed the bot's position by hand while paused; the account is being read again")
                 failed = True
                 break
 

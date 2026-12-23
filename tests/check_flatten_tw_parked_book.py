@@ -255,9 +255,9 @@ p.aggregate_portfolio = lambda *a, **k: {"TMF": {"side": "long", "size": float(t
 def fill(symbol, diff, asset_spec=None, reduce_only=False, **kw):
     r = getattr(rec, "_" + vid + "_place_order")(symbol, diff, asset_spec, reduce_only)
     return dict(r, exchange=name) if r else r
-def rounds(n):
+def rounds(n, dt=60):
     for _ in range(n):
-        T[0] += 60; p.time.time = lambda: T[0]
+        T[0] += dt; p.time.time = lambda: T[0]
         getattr(rec, "_" + vid + "_claim_pending")(T[0]); rec._closes_deferred.clear()
         p.reconcile(lambda: {"TMF": {"side": "long", "size": acct()}} if acct() else {}, fill, threshold=1)
 def start():
@@ -429,8 +429,8 @@ for vid in BROKERS:
               "print(json.dumps(out))")
     check(got == [c[-1] for c in cases], f"{vid}:記多少:" + "、".join(c[0] for c in cases), got)
 
-# a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses, once it is all of
-# the bot's, comes off the book (Wei 12-23)
+# a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses comes off the
+# book, up to all of it (Wei 12-23)
 HAND = ("A = importlib.import_module('lib.account_' + vid); at = [None]; A.get_query_started_at = lambda: at[0] or T[0]\n"
         "changes = lambda: [[c['from'], c['to'], c['side'], c['unit'], c['why']] for c in p._load_hand_close()[1]]\n")
 
@@ -467,7 +467,19 @@ for vid in BROKERS:
     _, got = failed(vid, "rounds(1); move(-5); rounds(3); start(); rounds(1); target[0] = 0; rounds(2)\nprint(json.dumps([sent, acct(), low[0]]))")
     check(got == [[5, -5], 5.0, 5.0], f"{vid}:…訊號還在場:啟動後再買,之後出場也不動用戶的", got)
     _, got = failed(vid, "rounds(1); move(-3); rounds(4); a = [held(), changes()]; start(); target[0] = 0; rounds(1)\nprint(json.dumps([a, sent]))")
-    check(got == [[5.0, []], [-5]], f"{vid}:…只少 3 口(不夠 Blave 那筆):不動,啟動後照出場", got)
+    check(got == [[2.0, [[5.0, 2.0, *GONE]]], [-2]], f"{vid}:…自己平掉 3 口:照扣 3 口,啟動後只平剩下的 2 口", got)
+    _, got = failed(vid, "move(-5); start(); target[0] = 8; rounds(1); a = list(sent); rounds(2); target[0] = 0; rounds(2)\nprint(json.dumps([a, sent, acct(), held(), low[0]]))")
+    check(got == [[], [8, -8], 5.0, 0.0, 5.0], f"{vid}:…平掉就馬上按啟動、目標變 8 口:加碼先等,扣完帳才買,出場不動用戶的", got)
+    _, got = failed(vid, "start(); target[0] = 8; rounds(1); print(json.dumps(sent))")
+    check(got == [3], f"{vid}:…用戶沒去平:啟動後第一輪照加碼", got)
+    _, got = failed(vid, "start(); target[0] = 8; at[0] = T[0]; rounds(2); a = list(sent); rounds(1); print(json.dumps([a, sent]))")
+    check(got == [[], [3]], f"{vid}:…啟動後讀不到新的:加碼最多等 2 分鐘", got)
+    _, got = failed(vid, "move(-5); start(); target[0] = 8; at[0] = T[0] + 60; rounds(10); a = list(sent); rounds(8); print(json.dumps([a, sent]))")
+    check(got == [[], [3]], f"{vid}:…讀到一次少了、之後快照不再換新:最多等 15 分鐘", got)
+    _, got = failed(vid, "rounds(1); was = acct; acct = lambda: 0.0; rounds(2, 20); acct = was; rounds(2); a = [held(), changes()]; start(); rounds(2)\nprint(json.dumps([a, sent, acct()]))")
+    check(got == [[5.0, []], [], 10.0], f"{vid}:…停住時連兩次誤回沒有部位(隔 20 秒)又恢復:帳本不動,啟動後不多買", got)
+    _, got = failed(vid, "move(-5); rounds(2, 1200); print(json.dumps([held(), changes()]))")
+    check(got == [0.0, [[5.0, 0.0, *GONE]]], f"{vid}:…停住時快照 20 分鐘才換一次(永豐空手時):一樣扣得到", got)
     _, got = failed(vid, "rounds(4); start(); target[0] = 0; rounds(1)\nprint(json.dumps([sent, held(), p._load_hand_close()]))")
     check(got == [[-5], 0.0, [{}, []]], f"{vid}:…用戶沒去平:啟動後第一輪照平,不等", got)
     _, got = failed(vid, "move(-5); start(); target[0] = 0; at[0] = T[0]; rounds(2); a = [list(sent), held()]; at[0] = None; rounds(2)\nprint(json.dumps([a, sent, held(), acct()]))")
@@ -483,7 +495,9 @@ for vid in BROKERS:
     _, got = failed(vid, "rounds(6); print(json.dumps([held(), acct(), changes(), p._load_hand_close()[0]]))", mode="sent_only")
     check(got == [0.0, 5.0, [], {}], f"{vid}:…那張其實成交、晚回報:認領扣一次就好,不會再扣", got)
 # 群益 reads every month: the user's own of another month is no part of what is beside the bot's (it would read as "all of the bot's gone")
-for hand, end in ((0, [5.0, []]), (-5, [0.0, [[5.0, 0.0, *GONE]]])):
+CONTRACT_MONTH = ("\n\ndef contract_month(c):\n    return {'TM2611': '2027-01', 'TM2612': '2027-02'}.get(c)\n"
+                  "\n\n_every_month = get_positions\n\n\ndef get_positions(env):   # as the real one: no book_months\n    return _every_month(env)\n")
+for hand, end, months in ((0, [5.0, []], {"2027-01": 5.0}), (-5, [0.0, [[5.0, 0.0, *GONE]]], None), (-3, [2.0, [[5.0, 2.0, *GONE]]], {"2027-01": 2.0})):
     ws = world("capital", 5, 7)
     seed = get(ws, "manager/ledger_seed.json")
     for r in seed["symbols"].values():
@@ -492,13 +506,35 @@ for hand, end in ((0, [5.0, []]), (-5, [0.0, [[5.0, 0.0, *GONE]]])):
     put(ws, "manager/ledger_seed.json", seed)
     put(ws, "manager/credentials.ui.json", {"ids": ["capital"]})
     with open(os.path.join(ws, "lib", "account_capital.py"), "a") as f:
-        f.write("\n\ndef contract_month(c):\n    return {'TM2611': '2027-01', 'TM2612': '2027-02'}.get(c)\n"
-                "\n\n_every_month = get_positions\n\n\ndef get_positions(env):   # as the real one: no book_months\n    return _every_month(env)\n")
+        f.write(CONTRACT_MONTH)
     put(ws, "sim/capital.json", {"positions": {"TM2611": {"side": "long", "size": 7}, "TM2612": {"side": "long", "size": 5}}, "mode": "reject"})
     press(ws)
     got = run(ws, "capital", "VID, NAME, SYM, CON = 'capital', 'capital', 'TM2611', 'TM2611'\n" + ROUNDS + HAND +
-              f"b = p.ledger_positions('capital')['TMF']; own = p._load_hand_close()[0]['capital|TMF']['own']\nmove({hand}); rounds(4)\nprint(json.dumps([b.get('months'), own, held(), changes()]))")
-    check(got == [{"2027-01": 5.0}, 2.0, *end], f"群益:用戶另有別的月份 5 口、同月份 2 口,平倉被拒,{'沒去平:帳本不動' if not hand else '自己平掉 5 口:扣'}", got)
+              f"b = p.ledger_positions('capital')['TMF']; own = p._load_hand_close()[0]['capital|TMF']['own']\nmove({hand}); rounds(4)\nprint(json.dumps([b.get('months'), own, held(), changes(), (p.ledger_positions('capital').get('TMF') or {{}}).get('months')]))")
+    check(got == [{"2027-01": 5.0}, 2.0, *end, months], f"群益:用戶另有別的月份 5 口、同月份 2 口,平倉被拒,{'沒去平:帳本不動' if not hand else f'自己平掉 {-hand} 口:照扣,月份不變'}", got)
+# a book whose month is a guess (the reconciler nets every month of it), or in two months
+NET = "def acct():\n    s = json.load(open(simf))['positions']; return float(sum(v['size'] * (1 if v['side'] == 'long' else -1) for v in s.values()))\n"
+for seed_months, account, body, want, who in (
+        (None, (("long", 10), ("short", 5)), "rounds(4); a = [held(), changes()]; start(); rounds(2); print(json.dumps([a, sent, acct()]))", [[5.0, []], [], 5.0],
+         "月份是猜的、用戶別的月份有反向 5 口,沒人動:帳本不動,啟動後不多買"),
+        (None, (("long", 10), ("short", 5)), "rounds(1); move(-3); rounds(3); a = held(); move(-2); rounds(3); print(json.dumps([a, held()]))", [5.0, 0.0],
+         "月份是猜的:只平掉 3 口分不出是哪個月份,不動;5 口都沒了才扣"),
+        ({"2027-01": 3.0, "2027-02": 2.0}, (("long", 5), ("long", 2)), "rounds(1); move(-3); rounds(3); a = held(); move(-2); rounds(3); print(json.dumps([a, held()]))", [5.0, 0.0],
+         "帳本跨兩個月份:只平掉 3 口分不出是哪個月份,不動;5 口都沒了才扣")):
+    ws = world("capital", 5, account[0][1])
+    seed = get(ws, "manager/ledger_seed.json")
+    for r in seed["symbols"].values():
+        r["ts"] = (datetime.utcnow() - timedelta(minutes=1)).isoformat()
+        if seed_months:
+            r["months"] = seed_months
+    put(ws, "manager/ledger_seed.json", seed)
+    put(ws, "manager/credentials.ui.json", {"ids": ["capital"]})
+    with open(os.path.join(ws, "lib", "account_capital.py"), "a") as f:
+        f.write(CONTRACT_MONTH)
+    put(ws, "sim/capital.json", {"positions": {c: {"side": s, "size": n} for c, (s, n) in zip(("TM2611", "TM2612"), account)}, "mode": "reject"})
+    press(ws)
+    got = run(ws, "capital", "VID, NAME, SYM, CON = 'capital', 'capital', 'TM2611', 'TM2611'\n" + ROUNDS + HAND + NET + body)
+    check(got == want, f"群益:平倉被拒,{who}", got)
 _, got = play("capital", HAND + "plan.append((3, False)); target[0] = 0; rounds(6); a = changes(); move(-2); rounds(1)\nprint(json.dumps([a, changes()]))", 10)
 check(got == [[[5.0, 2.0, "long", "lots", "close_seen"]], [[5.0, 0.0, "long", "lots", "close_seen"]]], "停住時照帳戶扣的、之後補成交的:同一列,從 5 口到現在幾口", got)
 
