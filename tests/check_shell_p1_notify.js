@@ -53,7 +53,7 @@ t("通知標題:反覆卡住代入帳戶名,其他照 head", /const title = hang
   t("…接線:標題代入帳戶名、內文走 _acct_n、60 秒節流照帳戶分",
     /const variant = hang \? [^\n]*\n\s*: hangAcct \? \(e\.payload\.cause === "hang" \? "_hang_acct" : "_acct"\) : star \? "_star" : mcr/.test(src)
     && /const hang = !hangAcct && e\.type === "execution_interrupted"/.test(src)
-    && /const throttle = e\.type \+ \(hangAcct \? ":" \+ e\.payload\.account : /.test(src));
+    && /const throttle = e\.type \+ \(hangAcct \|\| [^?]*\? ":" \+ e\.payload\.account : /.test(src));
 }
 { // 門檻:main.js、trade.js、api 三份同一個數字(UNREACHABLE_P1_MIN)
   const num = (s, re) => { const m = re.exec(s); return m ? Number(m[1]) : null; };
@@ -143,6 +143,17 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
     const sf = (o) => st1([{ ts: NOW - 4, symbol: "TMF", exchange: "sinopac", kind: "close_seen_filled", error: "close-all: 那一句", ...o }]).length;
     t("當作成交的平倉:再按全部平倉那列(silent)不叫;結果不明、讀不到下單紀錄帶 silent 照叫(同 api);每一筆都叫,不進 60 秒節流", sf() === 1 && sf({ silent: true }) === 0
       && ["order_unconfirmed", "order_records_unread"].every((kind) => st1([{ ts: NOW - 4, symbol: "TMF", kind, silent: true, error: "x" }]).length === 1) && /if \(e\.type !== "close_seen_filled" && Date\.now\(\) - \(p1LastShown\[throttle\]/.test(src));
+    // 跑真的 p1Sync:60 秒節流照帳戶分,沒帶帳戶的照交易所
+    { const body = src.slice(src.indexOf("function p1Sync()"), src.indexOf("\n/* 重複提醒那三則的字"));
+      const go = (rows) => { const out = [], N = Object.assign(function (x) { out.push(x.body); return { on() {}, show() {} }; }, { isSupported: () => true });
+        const _tradeHost = { status: () => ({ alive: true, report: { halt: { halted: false }, events: [], order_errors: rows } }) }, tmLabels = {}, uiLang = "zh", p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set(), app = {}, BrowserWindow = {}, p1StratLabel = null;
+        const Date = class extends globalThis.Date { static now() { return NOW * 1000; } }, Notification = N, p1Save = () => {}, p1Remind = () => ({ show: [], rem: {} }), p1RemindEvents = p1Remind, remLabelsIn = () => false, remNotify = () => {}, notifWatch = () => {}, showMain = () => {}, tradePaperOnly = () => false, venueName = String, p1HangAcct = () => "";
+        let p1Marks = { id: 0, halt: 0, err: 0, unx: [], rem: {} }, p1Badge = 0;
+        eval(body + "\np1Sync();"); return out.join(); };
+      const W = (kind, exchange, account, error, ago = 4) => ({ ts: NOW - ago, symbol: "*", exchange, kind, symbols: "BTCUSDT", error, ...(account ? { account } : {}) });
+      const K = P1_SAY_KINDS.filter((k) => k !== "close_seen_filled");
+      t("兩個帳戶同一分鐘都讀不到:各叫一則(同一家兩個帳戶、沒帶帳戶的兩家);同一個帳戶 60 秒內還是一則", K.length === 5 && K.every((k) => go([W(k, "okx", "okx", "甲"), W(k, "okx", "okx__a2", "乙")]) === "甲,乙"
+        && go([W(k, "okx", null, "甲"), W(k, "binance", null, "乙")]) === "甲,乙" && go([W(k, "okx", "okx__a2", "甲"), W(k, "okx", "okx__a2", "乙", 3)]) === "甲")); }
     { const S = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
       t("…標題照設計師 §10.2,英文備用同字", S.zh["tm.evHandCloseUnread"] === "部分標的的平倉與停損先不送" && S.en["tm.evHandCloseUnread"] === "Some exits and stops on hold" && src.includes('ev_hand_close_unread: "Some exits and stops on hold"')
         && fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8").includes('ev_hand_close_unread: t("tm.evHandCloseUnread")')); }

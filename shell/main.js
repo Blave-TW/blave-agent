@@ -6319,9 +6319,9 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       // 模擬帳戶的帳本與紀錄那四型也不叫(同 api _PAPER_LEVEL,Wei 12-23):沒有真錢,只留畫面那一列。order_unconfirmed 照叫:
       // 換綁後路由沒清掉的舊機器,真錢的單會標成 paper(稽核 paper-notify-level-a8643439-2026-12-23 P2-1)
       if (e.exchange === "paper" && P1_SAY_KINDS.indexOf(type) >= 0) continue;
-      // silent 只認拒單、當作成交的平倉(同 api)與讀不到手動平倉紀錄:機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
+      // silent 只認拒單與當作成交的平倉(同 api):機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
       // 當作成交的平倉一筆單只叫一次,再按全部平倉那列也帶
-      if ((type === "order_error" || type === "close_seen_filled" || type === "hand_close_unread") && e.silent === true) continue;
+      if ((type === "order_error" || type === "close_seen_filled") && e.silent === true) continue;
       const strategies = Array.isArray(e.strategies) ? e.strategies.filter((x) => typeof x === "string" && x).slice(0, 10) : [];
       // 帶 since 的是機器自己判過「該發」的那列(第 3 次、24 小時提醒):不再套本機冷卻,否則第 3 次會被
       // 舊機器每小時一列時代的 3300 秒吃掉
@@ -6329,6 +6329,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
         payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(type === "order_unconfirmed" && e.close_waits === true ? { close_waits: true } : {}),
           // 帳本與紀錄那四種:內文就是機器寫的那句(設計師定稿,跟畫面同一句),沒有才用標籤
           ...(P1_SAY_KINDS.indexOf(type) >= 0 && typeof e.error === "string" ? { say: e.error.replace(/^close-all:\s*/, "").slice(0, 200) } : {}),
+          ...(P1_SAY_KINDS.indexOf(type) >= 0 ? { account: p1Str(e.account) || p1Str(e.exchange) } : {}),   // 60 秒節流照帳戶分:兩個帳戶同一分鐘都讀不到,各叫一則
           ...(mc || {}), ...(type === "order_error" && p1CloseStar(e) ? { star: true } : {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}) } });
     }
@@ -6479,7 +6480,7 @@ function p1Sync() {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
+    const throttle = e.type + (hangAcct || (P1_SAY_KINDS.indexOf(e.type) >= 0 && e.payload) ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (e.type !== "close_seen_filled" && Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;   // 當作成交的平倉每一筆都要叫(028-money-strings §9.1)
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
