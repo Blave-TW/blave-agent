@@ -1560,7 +1560,7 @@ function mgApply(opener) {
   if (d.eff === null || d.rows.some((r) => (r.spec ? r.lots === null : r.native === null))) return;   // 缺報價時台期列 lots、匯率失效時其他列 native 是 null,不能把「未知」送成 0;防線不只靠按鈕 disabled
   const payload = mpsAmountsPayload(d), names = Object.keys(payload);
   if (!names.length) return;   // 零成員的 payload 是 {} = 清空整個組合,不送
-  const stored = trStored() || {}, before = Object.assign({}, S.edits), beforeCt = Object.assign({}, S.ct.edits), beforeBasis = Object.assign({}, S.ct.basis);
+  const stored = trBase() || {}, before = Object.assign({}, S.edits), beforeCt = Object.assign({}, S.ct.edits), beforeBasis = Object.assign({}, S.ct.basis);
   names.forEach((n) => {
     if (payload[n] !== (stored[n] || 0)) S.edits[n] = payload[n]; else delete S.edits[n];
     if (!trCtStored(n)) return;

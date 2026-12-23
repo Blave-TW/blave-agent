@@ -57,7 +57,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   t("409 TEAM_HOST_ACCESS_LOST 照碼、算沒送出;別的帶碼 409 照碼;MACHINE_NOT_RUNNING 與沒帶碼的照舊", C.interpret({ status: 409, body: { error_code: "TEAM_HOST_ACCESS_LOST" } }).code === "TEAM_HOST_ACCESS_LOST" && C.KIND.TEAM_HOST_ACCESS_LOST === "undelivered"
     && C.interpret({ status: 409, body: { error_code: "EVICT_PENDING" } }).code === "EVICT_PENDING" && C.interpret({ status: 409, body: { error_code: "MACHINE_NOT_RUNNING", machine_state: "starting" } }).machineState === "starting"
     && C.interpret({ status: 409, body: { error_code: "<x>" } }).code === "BAD_RESPONSE"
-    && /if \(e === "TEAM_HOST_ACCESS_LOST"\) return t\(kind === "stop" \? "own\.teamStop" : "team\.accessLost"\);/.test(read(path.join(R, "trade.js"))));
+    && /if \(e === "TEAM_HOST_ACCESS_LOST"\) \{ const own = [^\n]*\n\s*return t\(kind === "stop" \? \(own \? "own\.hostStop" : "own\.teamStop"\) : !own \? "team\.accessLost" : kind === "save" \? "own\.hostSave" : "own\.host"\); \}/.test(read(path.join(R, "trade.js"))));
   // 稽核 P2-3:連接交易所、群益／永豐開通也認團隊拒收(api 409 與機器拒收句),畫面照碼出字
   { const apiLock = { ok: false, error: "DEPLOY_LOCKED", kind: "undelivered", lock: { name: "小明", owner: false, min: 3 } }, mLock = { ok: false, kind: "rejected", error: 'RuntimeError: DEPLOY_LOCKED: "小明" 正在操作，請稍後再試（約 3 分鐘後自動放開）' };
     const c1 = C.interpretConnect(apiLock, {}), c2 = C.interpretConnect(mLock, {}), CC = require(path.join(SHELL, "cloud_capital.js"));

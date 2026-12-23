@@ -122,7 +122,9 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
   for (const seen of [true, false]) { let p = null; p = page({ reply: () => { if (seen) p.host(); return { ok: false, error: "OWNER_CHANGED", kind: "undelivered" }; } }); await p.w.run("trUbClose")(p.S, "binance", [], null, false); await tick(); const now = p.told() || p.head();
     ok("平倉並解除,主行程沒送" + (seen ? "" : "(分不出是哪一種)") + " → 「平倉中」的框收掉、講原本那台可能還在下單", now === (seen ? "own.hostStop" : "own.anyStop") && (!p.box() || p.box().single) && p.S.ub === null, [now, p.box() && p.box().title, p.S.ub]); }
   { const p = page(), E = (e, kind) => p.w.run("trSendError")({ error: e, kind: "undelivered" }, kind, "cloud");
-    ok("只拿得到代號時:暫停與平倉、存金額、其他各一句", J([E("OWNER_CHANGED", "stop"), E("OWNER_CHANGED", "save"), E("OWNER_CHANGED", "connect"), E("TEAM_HOST_ACCESS_LOST", "stop"), E("TEAM_HOST_ACCESS_LOST", "start")]) === J(["own.anyStop", "own.anySave", "own.any", "own.teamStop", "team.accessLost"])); }
+    const own = ["stop", "save", "start"].map((k) => E("TEAM_HOST_ACCESS_LOST", k)); p.host();
+    ok("失去團隊存取:畫面已經是他自己那台 → 講自己那台可能還在下單、去網頁停,不叫他找建立者", J(own) === J(["own.hostStop", "own.hostSave", "own.host"]), own);
+    ok("只拿得到代號時:暫停與平倉、存金額、其他各一句(畫面還是團隊主機)", J([E("OWNER_CHANGED", "stop"), E("OWNER_CHANGED", "save"), E("OWNER_CHANGED", "connect"), E("TEAM_HOST_ACCESS_LOST", "stop"), E("TEAM_HOST_ACCESS_LOST", "start")]) === J(["own.anyStop", "own.anySave", "own.any", "own.teamStop", "team.accessLost"])); }
   // 別的框開著:不蓋掉它,寫在頁首
   { const p = page(); p.w.run("trAskStop")(null); const x = p.box(); p.w.run("confirmBox")({ title: "other", lines: [], onOk() {} }); p.host(); x.onOk(); await tick(); await p.poll();
     ok("講的時候別的框開著 → 不蓋掉,寫在頁首", p.box().title === "other" && p.head() === "own.hostStop" && p.w.sent.length === 0, [p.box().title, p.head()]); }

@@ -33,7 +33,7 @@ function world(o) {
     account: { ok: true, venues: { binance: { ok: true, equity: 10 }, okx__a2: { ok: true, equity: 20 }, okx__a3: { ok: true, equity: 30 } } }, states: { a: {} }, trade_accounts: [acct("binance"), acct("okx__a2", o.a2), acct("okx__a3", o.a3)],
     config: { amounts: { a: 5 }, exchanges: { a: "binance" }, allocations: { a: { binance: 5, okx__a2: 5, okx__a3: 5 } } },
     daemon: { reconcilers: { binance: { wanted: true, running: true }, okx__a2: { wanted: true, running: o.up !== false }, okx__a3: { wanted: true, running: true } }, restart_account: true } }, o.report || {});
-  const st = { alive: true, report, cloud: { kind: "running", ok: true, reported_at: T0 / 1000, server_time: T0 / 1000, fetched_at: T0 } };
+  const st = { alive: true, report, cloud: { kind: "running", ok: true, reported_at: T0 / 1000, server_time: T0 / 1000, fetched_at: T0, last_ok_at: T0 } };
   // hold(cmd):這一趟等測試放行(回條晚到)
   const api = { tradeSend: (cmd, args, ...rest) => { sent.push([cmd, args, ...rest]); return new Promise((res) => { const go = (r) => res(r || { ok: true, result: {} }); if (o.hold && o.hold.includes(cmd)) held.push({ cmd, args, go }); else go(o.reply && o.reply(cmd, args)); }); }, tradeStatus: async () => st };
   const stub = function () {};
@@ -49,7 +49,7 @@ function world(o) {
   const S = run("__S"), tick = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
   const A = (id) => run("trAcctList(trReport(), (v) => v)").find((x) => x.id === id), raw = (id) => report.trade_accounts.find((x) => x.id === id);
   return { run, S, st, report, boxes, sent, held, tick, A, raw, $, ids, El, cmds: () => sent.map((x) => x[0] + (x[1].account ? ":" + x[1].account : x[1].accounts ? ":" + x[1].accounts : "")),
-    adv: (ms) => { now += ms; st.cloud.fetched_at = now; st.cloud.server_time = now / 1000; }, now: () => now, row: (id) => run("trAcctTblRows(trReport())").find((x) => x.id === id),
+    adv: (ms) => { now += ms; st.cloud.fetched_at = st.cloud.last_ok_at = now; st.cloud.server_time = now / 1000; }, now: () => now, row: (id) => run("trAcctTblRows(trReport())").find((x) => x.id === id),
     // 帳戶暫停:真的 trAskStop → 框的主鈕 → trAcctDo → trSend
     pause: (id, flat) => { run("trAskStop")(null, A(id)); const b = boxes[boxes.length - 1]; (flat ? b.alt : b).onOk(); },
     pauseAll: () => { run("trAskStop")(null); boxes[boxes.length - 1].onOk(); },

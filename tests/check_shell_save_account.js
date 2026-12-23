@@ -10,7 +10,7 @@ function page(env, o) {
   o = o || {};
   const cfg = o.single ? { amounts: { btc: 500, tw: 100000 }, exchanges: { btc: "binance", tw: "binance" } }
     : { amounts: { btc: 500, tw: 100000 }, exchanges: { btc: "binance", tw: "binance" }, allocations: { btc: { binance: 500, [A2]: o.a2 == null ? 200 : o.a2, okx__a3: 9 }, tw: { binance: 100000, [A2]: 0, okx__a3: 0 } } };
-  const w = world({ env, po: true, hold: o.hold, report: { can_wait_start: true, config: cfg, states: { btc: { symbol: "BTCUSDT", position: 1 }, tw: { symbol: "ETHUSDT", position: 1 } } } });
+  const w = world({ env, po: true, hold: o.hold, reply: o.reply, report: { can_wait_start: true, config: cfg, states: { btc: { symbol: "BTCUSDT", position: 1 }, tw: { symbol: "ETHUSDT", position: 1 } } } });
   if (o.single) { delete w.report.trade_accounts; delete w.report.venues.okx__a2; delete w.report.venues.okx__a3; }
   const said = []; w.run("(f) => { srSay = f; }")((x) => said.push(x));
   w.run(`__S.view = "po"; __S.poTab = "cfg"; __S.listLoaded = true; __S.poAcct = ${J(o.at === undefined ? A2 : o.at)}; __S.list = ["btc", "tw"].map((n) => ({ name: n, displayName: n, hasBacktest: true, symbol: n === "btc" ? "BTCUSDT" : "ETHUSDT", market: "swap", universe: [] }));
@@ -20,11 +20,11 @@ function page(env, o) {
     confirmBox = (b) => { document.boxOpen = b; delCtx = { box: b, owned: b.owned }; $("del-scrim").hidden = false; $("del-title").textContent = b.title; $("del-ok").disabled = !!b.okDisabled; $("del-ok").textContent = b.ok; const d = $("del-body"); d.textContent = ""; if (b.extra) d.appendChild(b.extra); }`);
   const q0 = w.El.prototype.querySelector; w.El.prototype.querySelector = function (s) { return s === "th:last-child" ? new w.El("th") : q0.call(this, s); };
   w.El.prototype.insertAdjacentElement = function (_at, k) { return this.parent.insertBefore(k, this.nextSibling); };
-  const box = () => w.run("document.boxOpen"), cells = () => w.$("po-cfg").all(), cell = () => cells().find((x) => x.dataset.amt === "btc"), fk = (k) => cells().find((x) => x.dataset.fk === k);
+  const box = () => w.run("document.boxOpen"), cells = () => w.$("po-cfg").all(), cell = (n) => cells().find((x) => x.dataset.amt === (n || "btc")), fk = (k) => cells().find((x) => x.dataset.fk === k);
   const p = { w, said, S: w.S, box, cell, save: () => fk("save"), cells: (k) => fk(k), bar: () => { const b = w.$("po-cfg").querySelector(".pf-savebar"); return b && !b.hidden ? b.textContent : ""; },
     paint: () => w.run("poPaintCfg()"),
     // 打字:游標停在那一格,整張表不重畫(trShould)
-    type: (v) => { const i = cell(); i.tagName = "INPUT"; w.$("po-cfg").contains = (x) => x === i; w.run("(i) => { document.activeElement = i; }")(i); i.blur = () => { w.run("(i) => { document.activeElement = null; }")(); (i.on.blur || []).forEach((f) => f({})); }; i.value = v; i.on.input.forEach((f) => f({})); return i; },
+    type: (v, n) => { const i = cell(n); i.tagName = "INPUT"; w.$("po-cfg").contains = (x) => x === i; w.run("(i) => { document.activeElement = i; }")(i); i.blur = () => { w.run("(i) => { document.activeElement = null; }")(); (i.on.blur || []).forEach((f) => f({})); }; i.value = v; i.on.input.forEach((f) => f({})); return i; },
     leave: () => cell().blur && cell().blur(),
     // 按主鈕:停用就按不到;同真的共用框,先收框再叫 onOk
     press: async () => { const b = box(); if (!b || !b.onOk || w.$("del-ok").disabled) return false; w.run("delClose()"); await b.onOk(); await w.tick(); return true; },
@@ -230,9 +230,42 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     const seen = async (v) => { put(v); await p.poll(); return [p.S.sent && p.S.sent.btc, single ? null : p.w.run("trAllocBusy")(p.S, "binance", p.w.now())]; };
     const a = await seen(single ? 500 : 200), b = await seen(700), c = await seen(720), want = [720, single ? null : A2];
     ok("cloud" + (single ? "(單帳戶)" : "") + ":同一個帳戶連存兩次" + (late ? "(第一次已經等過 30 秒)" : "") + ",回報走到第一次的值還不放,第二次的值到了才放", na === late && p.amounts().length === 2 && J(a) === J(want) && J(b) === J(want) && J(c) === J([null, null]), [na, p.amounts().length, a, b, c]); }
-  { const p = page("cloud", { hold: ["amounts"] }); p.w.st.cloud.epoch = 1; await p.poll(); for (const [i, v] of [700, 720].entries()) { p.type(String(v)); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.press(); await p.w.tick(); p.w.held[i].go(); await p.w.tick(); if (!i) { land(p, 700); await p.poll(); } }
+  { const p = page("cloud", { hold: ["amounts"] }); p.w.st.cloud.epoch = 1; await p.poll(); for (const [i, v] of [700, 720].entries()) { p.type(String(v)); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.press(); await p.w.tick(); p.w.held[i].go(); await p.w.tick(); if (!i) { land(p, 700); p.w.adv(40000); p.w.st.cloud.reported_at = p.w.now() / 1000; await p.poll(); } }
     const prior = p.S.sentBefore.length; land(p, 5); await p.poll(); ok("cloud:…第一次已經落地就不記它;別處改成第三個值 → 馬上放開,不講主機還沒套用", prior === 1 && p.S.sent === null && !p.S.notApplied, [prior, p.S.sent, p.S.notApplied]); }
   { const p = page("local", { single: true, at: null, hold: ["amounts"] }); p.type("700"); p.leave(); p.save().click(); p.press(); await p.w.tick(); const a = p.bar(); p.w.held[0].go(); await p.w.tick();
-    ok("單帳戶照舊:儲存中 → 已儲存,不留在途記號", a === "tr.saving" && p.bar() === "tr.saved" && p.S.allocInflight == null, [a, p.bar(), p.S.allocInflight]); }
+    ok("單帳戶照舊:儲存中 → 已儲存", a === "tr.saving" && p.bar() === "tr.saved", [a, p.bar()]); }
+  // ── 存完、回報還沒跟上時再存:不可以把剛存的寫回去(稽核 host-guard P2-2、P2-3)。之後存的是同一張表的 tw(單帳戶、同一個帳戶)或別的帳戶 ──
+  const K = async (o) => { const p = page(o.env, Object.assign({ hold: ["amounts"], at: o.single ? null : undefined }, o)); let n = 0; p.w.st.cloud.epoch = 1; await p.poll();
+    const blur = () => p.w.run("(i) => { document.activeElement = i; }")(null), rep = async (v) => { if (o.single) p.w.report.config = Object.assign({}, p.w.report.config, { amounts: Object.assign({}, p.w.report.config.amounts, { btc: v }) }); else land(p, v); await p.poll(); };
+    const save = async (v, how, name) => { p.S.save = null; p.S.sig.cfg = null; p.paint(); p.type(String(v), name); p.leave(); blur(); p.save().click(); p.press(); await p.w.tick(); const h = p.w.held[n++]; if (!h) return null; h.go(how); await p.w.tick(); return h.args; };
+    return { p, rep, save, blur, btc: (a) => a && (o.single ? a.amounts.btc : a.allocations.btc[A2]), busy: () => p.w.run("trAllocBusy")(p.S, "binance", p.w.now()) }; };
+  const UNK = { ok: false, error: "UNKNOWN_RESULT", kind: "unknown", requestId: "R" }, NO = { ok: false, error: "RuntimeError: nope", kind: "rejected" };
+  for (const env of ["cloud", "local"]) for (const single of [true, false]) { const T = env + (single ? "(單帳戶)" : "(多帳戶)"), was = single ? 500 : 200;
+    { const k = await K({ env, single }); await k.save(700); const a = await k.save(123, undefined, "tw");
+      ok(T + ":存好 btc 700、回報還是舊的,接著存 tw → btc 帶 700,不寫回舊值", k.btc(a) === 700, a); }
+    { const k = await K({ env, single }); await k.save(7000); await k.save(was); await k.rep(was); const b0 = k.busy(); await k.rep(7000); const b1 = k.busy(), shown = k.p.cell().value, a = await k.save(123, undefined, "tw");
+      ok(T + ":打錯存成 7000、馬上改回原值,之後才來 7000 那份回報 → 表上是改回的值,存 tw 帶的也是它,別的帳戶先擋", k.btc(a) === was && shown.replace(/,/g, "") === String(was) && (single || (b0 === null && b1 === A2)), [b0, b1, shown, a]); }
+    { const k = await K({ env, single }); await k.save(700, UNK); await k.save(720); await k.rep(700); const b = k.busy(), a = await k.save(123, undefined, "tw");
+      ok(T + ":第一筆結果不明、第二筆成功,回報走到第一筆 → 還是當成路上,底稿是第二筆", k.btc(a) === 720 && (single || b === A2), [b, a]); }
+    if (!single) { const k = await K({ env }); await k.save(700); await k.save(720, NO); const b = k.busy(); await k.rep(700); const c = k.busy(); ok(T + ":第一筆成功、第二筆被拒,回報還沒走到第一筆 → 別的帳戶照擋,走到才放", b === A2 && c === null, [b, c]);
+      const q = await K({ env }); await q.save(700, UNK); await q.save(720, NO); const d = q.busy(); await q.rep(700); ok(T + ":第一筆結果不明、第二筆被拒 → 一樣照擋,走到才放", d === A2 && q.busy() === null, [d, q.busy()]); }
+    { const k = await K({ env, single }), p = k.p; await k.save(700); await k.rep(700); p.w.adv(40000); if (env === "cloud") p.w.st.cloud.reported_at = p.w.now() / 1000; else p.w.report.daemon.heartbeat_at = p.w.now() / 1000; await p.poll(); await k.rep(was); p.S.save = null; p.S.sig.cfg = null; p.paint(); const v = p.cell().value, a = await k.save(123, undefined, "tw");
+      ok(T + ":已經落地之後,別處又改回舊值 → 照別處改的,不拿存過的那份蓋掉", v === String(was) && k.btc(a) === was, [v, a]); }
+    { const k = await K({ env, single }), p = k.p; p.type("123", "tw"); await k.rep(300); const stale = p.cell().value; p.cell("tw").blur(); p.save().click(); const b = p.box(); await (p.press(), p.w.tick()); const h = p.w.held[0];
+      ok(T + ":正在打 tw 時別處改了 btc(表沒重畫)→ 按儲存帶的是現在的 btc", stale === String(was) && !!b && !!h && k.btc(h.args) === 300, [stale, !!b, h && h.args]); }
+    { const k = await K({ env, single }), p = k.p; p.type("123", "tw"); p.leave(); p.cell("tw").blur && k.blur(); p.save().click(); await k.rep(300); p.press(); await p.w.tick(); const none = p.w.held.length === 0, again = !!p.box() && p.w.$("del-body").textContent.includes("macct.changedSave"); p.press(); await p.w.tick(); const h = p.w.held[0];
+      ok(T + ":框開著時別處改了 btc → 這一下不送、換成現在的重開並講一句;再按才送,帶現在的 btc", none && again && !!h && k.btc(h.args) === 300, [none, again, h && h.args]); } }
+  // 等新訊號啟動、策略還沒有訊號:先存 0 再存真的金額。回報停在 0 那一份不算別處改的
+  for (const env of ["cloud", "local"]) { let n = 0; const p = page(env, { a2: 0, reply: (cmd) => (cmd === "amounts" && !n++ ? { ok: false, error: "NO_SIGNAL_YET: 「btc」", kind: "rejected" } : { ok: true, result: {} }) });
+    p.w.run("(f) => { setTimeout = f; }")((f, ms) => { if (ms === 2000) { p.w.adv(5000); setImmediate(f); } return 0; }); p.type("700"); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); await p.box().choices.find((x) => x.id === "wait").onOk(); await p.w.tick();
+    const cols = p.amounts().map((x) => x.allocations.btc[A2]), before = p.S.allocInflight && p.S.allocInflight.before.map((x) => x.btc), busy = () => p.w.run("trAllocBusy")(p.S, "binance", p.w.now()); land(p, 0); await p.poll(); const mid = busy(), sent = env === "local" || !!p.S.sent; land(p, 700); await p.poll();
+    ok(env + ":等新訊號、先存 0 再存 700 → 回報停在 0 那份時別的帳戶照擋,到 700 才放", J(cols) === J([700, 0, 700]) && before.includes(0) && mid === A2 && sent && busy() === null, [cols, before, mid, sent, busy()]); }
+  { const p = page("local", { a2: 0 }); p.type("700"); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.w.report.config.allocations.tw[A2] = 9; await p.box().choices.find((x) => x.id === "wait").onOk(); await p.w.tick();
+    ok("「儲存並啟動」框開著時別處改了這個帳戶別支的金額 → 不送,講關掉再試", p.amounts().length === 0 && /macct\.changedBox/.test(p.w.$("del-body").textContent), [p.amounts(), p.w.$("del-body").textContent.slice(-80)]); }
+  // ── 正在存時換帳戶:送的就是這份草稿、沒再改 → 不問(設計 028-identity-guard-strings §4.1)──
+  for (const env of ["cloud", "local"]) for (const how of ["沒再改", "又改過", "結果不明"]) { const p = page(env, { hold: ["amounts"] }); p.type("700"); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.press(); await p.w.tick();
+    if (how === "又改過") p.S.edits.tw = 5; if (how === "結果不明") { p.w.held[0].go(UNK); await p.w.tick(); }
+    const kept = p.w.run("trUnsavedAny()"); p.w.run("trSetScope")("binance"); const asked = !!p.box() && /switchTitle/.test(p.box().title);
+    ok(env + ":正在存時換帳戶," + how + " → " + (how === "沒再改" ? "不問、直接換;關視窗照舊問" : "照舊問"), asked === (how !== "沒再改") && kept === true && (asked || p.S.poAcct === "binance"), [asked, kept, p.S.poAcct]); }
   done = true; console.log(red ? red + " FAIL" : "ALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });
