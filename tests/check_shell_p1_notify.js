@@ -101,7 +101,7 @@ t("真實形狀:解除後同秒再 HALT 靠微秒分得開", p1Sec("2026-09-21T0
 t("時間解析:垃圾不炸、回 NaN", [null, undefined, "", "yesterday", {}, []].every((v) => Number.isNaN(p1Sec(v))));
 { const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   t("畫面交給主行程的字:重開那一型用定稿標題與 P1 內文(不講時間);舊的 downtime_paused 標籤退場",
-    /ev_machine_restart_stopped: t\("tr\.ov\.evRestartStopped"\), ev_machine_restart_stopped_n: t\("tm\.evRestartStoppedNote"\)/.test(tr) && !/ev_downtime_paused/.test(tr + src)); }
+    /ev_machine_restart_stopped: t\("tr\.ov\.evRestartStopped"\), ev_machine_restart_stopped_n: t\("tm\.evRestartStoppedNote"\), ev_machine_restart_stopped_paper_n: t\("tm\.evRestartStoppedNotePaper"\), ev_machine_restart_stopped_hl_n: t\("tm\.evRestartStoppedNoteHl"\)/.test(tr) && !/ev_downtime_paused/.test(tr + src)); }
 t("每個 P1 型別在 tmLabels 都有標題與註解", P1_TYPES.every((ty) => src.includes("ev_" + ty + ":") && src.includes("ev_" + ty + "_n:")));
 // — 下單結果不明(canon notifications §3 order_unconfirmed):order_errors[] 帶 kind 的那列分型,帶策略名與 stuck;沒 kind 的照舊是拒單
 s0 = p1FromState(R({ halted: false }, [{ ts: NOW - 30, symbol: "BTCUSDT", kind: "order_unconfirmed", strategies: ["btc_trend"] },
@@ -290,6 +290,15 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
       Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, () => "", [], (x) => x, "", () => "", {}); return o; };
   const a = shown({ type: "order_error", payload: { symbol: "*", star: true } }), b = shown({ type: "order_error", payload: { symbol: "TMF" } });
   t("系統通知:自己的標題與內文、標題不帶 *;一般拒單照舊", a.title === "CLOSE" && a.body === "close" && b.title === "REJ · TMF" && b.body === "rej");
+  // 重開後停住:接了 Hyperliquid(混了別家、加開的帳戶都算)不講「交易所上的停損單照常有效」;模擬＋加開的 Hyperliquid 也是這句,不是模擬那句
+  { const RD = { credentials: true, pair: true, order: true, account: true }, cutFn = (nm) => { const i = src.indexOf("function " + nm + "("); return src.slice(i, src.indexOf("\n}\n", i) + 2); };
+    const L = { ev_machine_restart_stopped: "T", ev_machine_restart_stopped_n: "all", ev_machine_restart_stopped_paper_n: "paper", ev_machine_restart_stopped_hl_n: "hl" };
+    const F = new Function("TT", "_tradeHost", /^const venueReady = [^\n]*\n/m.exec(src)[0] + cutFn("tradePaperOnly") + "\n" + cutFn("tradeHasHl") + "\nreturn { tradePaperOnly, tradeHasHl };");
+    const body = (venues, ta) => { const f = F(TT, { status: () => ({ report: { venues: Object.fromEntries(venues.map((v) => [v, RD])), trade_accounts: ta } }) }); let o = null;
+      new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "tradeHasHl", "protectVariant", "P1_AMR_REASONS", "hangAcct", "p1CloseAcct", "r", "for (const _ of [0]) {" + n + "}")({ type: "machine_restart_stopped", payload: {} },
+        Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, f.tradePaperOnly, f.tradeHasHl, () => "", [], "", () => "", {}); return o.body; };
+    const H2 = [{ id: "hyperliquid__a2", bound: true }], got = [body(["hyperliquid"]), body(["okx", "hyperliquid"]), body(["okx"], H2), body(["paper"], H2), body(["paper"]), body(["okx"]), body(["okx"], [{ id: "hyperliquid__a2", bound: false }])];
+    t("重開後停住的內文:有 Hyperliquid 用它那句,只有模擬、只有別家照舊 " + JSON.stringify(got), JSON.stringify(got) === JSON.stringify(["hl", "hl", "hl", "hl", "paper", "all", "all"])); }
   t("…畫面交字、英文退路都有", ["ev_order_error_star:", "ev_order_error_star_n:", "ev_order_error_star_acct:"].every((k) => tr.includes(k) && src.includes(k))); }
 // — HALT 已在(用戶按的)時停放單帳戶讀 3 次對不上:HALT 檔的 unexplained 出現新 park_id → 一則 halt,每個 park_id 一次 —
 { const U = (id, ago = 20, extra = {}) => ({ park_id: id, venue: "capital", symbol: "TMF", at: NOW - ago, reason: "群益 TMF 賣 2 口沒回報成交，帳戶讀了 3 次都對不上。", ...extra });

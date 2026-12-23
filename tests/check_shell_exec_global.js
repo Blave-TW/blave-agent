@@ -74,7 +74,7 @@ const ctx = vm.createContext({ LANG: "zh", J, document: { createElement: mk, cre
   trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; }, trVenueLabel: (v) => v });
 const TA = { value: "", focused: 0, sel: null, focus() { this.focused++; }, setSelectionRange(a, b) { this.sel = [a, b]; } };
 Object.assign(ctx, { $: (id) => (id === "ta" ? TA : null), autosize() {}, paneSt: { chat: { off: true } }, paneToggle(n, off) { ctx.paneSt.chat.off = off; } });
-["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trCatchHow", "trSetRow", "trSetTip", "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctList", "trAcctFillNames", "trScopeAcct", "trExecTw", "trExecSection", "trNotOwner", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
+["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trExecAt", "trCatchHow", "trSetRow", "trSetTip", "trMulti", "trAcctVenue", "trAcctSeq", "trAcctNameClean", "trAcctList", "trAcctFillNames", "trScopeAcct", "trExecTw", "trExecSection", "trNotOwner", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
 vm.runInContext((trade.match(/^const TR_ACCT_(?:ID|SCOPED)_RE = .*$/gm) || []).join("\n").replace(/^const /gm, "var "), ctx);
 vm.runInContext(`var SINOPAC_LOCAL_ON = false; var trTipSeq = 0; var TR_TWAP_DEFAULT_MIN = 15; var REP = null; var VID = "binance"; function trReport() { return REP; } function trVenueId() { return VID; }
   var TR = { env: "local", open: true, sig: {}, sending: {}, exec: { edit: null, err: null, raw: null },
@@ -94,6 +94,14 @@ box = paint(rep({ type: "chase" }), "okx");
 ok("③ 限價追價:原理收進「下單方式」的 tooltip,沒有說明行", howTip(box) === "tr.exec.noteChase" && note(box) === undefined);
 box = paint(rep({ type: "custom", module: "my_exec" }), "okx"); sel = find(box, "tr-exec-sel");
 ok("③ custom 是現值:列成第四個選項並選中(只能跟 agent 建,這裡不新增),入口項排最後", sel.children.length === 5 && sel.value === "custom:my_exec" && sel.children[4].value === "custom-ask");
+// Hyperliquid 還不能限價追價,機器改送市價:列名下面一行講清楚、選單指到它;只有它時不掛「掛限價單跟著盤口移動」那個提示
+{ const multi = (eff, l) => Object.assign(rep(eff), { trade_accounts: l.map((id) => ({ id })) }), CH = { type: "chase" }, look = (b) => { const s = find(b, "tr-exec-sel"); return [s && s.value, notes(b), howTip(b), (s && s.attrs["aria-describedby"]) || null]; };
+  const notes = (b) => all(b).filter((n) => n.className === "pfs-msg tr-exec-note").map((n) => n.textContent).join();
+  const got = [paint(rep(CH), "hyperliquid"), paint(multi(CH, ["hyperliquid", "okx__a2"]), "hyperliquid"), paint(multi(CH, ["okx", "hyperliquid__a2"]), "okx"), paint(multi(CH, ["president", "hyperliquid__a2"]), "president"),
+    paint(rep({ type: "twap", duration_min: 30 }), "hyperliquid"), paint(rep({ type: "market" }), "hyperliquid"), paint(rep(CH), "okx")].map(look);
+  ok("③ 限價追價＋Hyperliquid:多一行、選單留著限價追價;混了別家照掛提示;再加台灣期貨兩行都出;TWAP、市價、沒有 Hyperliquid 不出",
+    J(got) === J([["chase", "tr.exec.chaseHl", null, "tr-exec-hl"], ["chase", "tr.exec.chaseHl", "tr.exec.noteChase", "tr-exec-hl"], ["chase", "tr.exec.chaseHl", "tr.exec.noteChase", "tr-exec-hl"], ["chase", "tr.exec.chaseHl,tr.exec.tw", null, "tr-exec-hl"],
+      ["twap", "", "tr.exec.noteTwap", null], ["market", "", null, null], ["chase", "", "tr.exec.noteChase", null]]), got); }
 for (const tw of ["president", "capital"]) {
   box = paint(rep({ type: "twap", duration_min: 30 }), tw);
   ok(`③ ${tw}(帳戶全部是台灣期貨券商):沒得選,寫「市價」、原因在它的 tooltip,不畫選單與時長格、不另寫一行`, !find(box, "tr-exec-sel") && !find(box, "tr-exec-min")
@@ -180,13 +188,14 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
   const zh = S.slice(S.indexOf("\n  zh: {"));
   const en = S.slice(0, S.indexOf("\n  zh: {"));
   const KEYS = ["tr.exec", "tr.exec.market", "tr.exec.twap", "tr.exec.chase", "tr.exec.custom", "tr.exec.customAsk", "tr.exec.customPrefill", "tr.exec.customPrefillCloud", "tr.exec.minLabel", "tr.exec.minUnit", "tr.exec.badMin",
-    "tr.exec.noteTwap", "tr.exec.noteChase", "tr.exec.tw", "tr.exec.unread"];
+    "tr.exec.noteTwap", "tr.exec.noteChase", "tr.exec.chaseHl", "tr.exec.tw", "tr.exec.unread"];
   ok("⑤ tr.exec.* 中英兩份都有,而且來源是 .po(strings.js 是產生的)", KEYS.every((k) => en.indexOf(`"${k}":`) >= 0 && zh.indexOf(`"${k}":`) >= 0)
     && ["en", "zh"].every((l) => { const po = read(path.join(SHELL, "i18n", l + ".po")); return KEYS.every((k) => po.indexOf(`msgid "${k}"\n`) >= 0) && !/onlyWebExec/.test(po); }));
   ok("⑤ tr.exec.tw 不點名券商:中文「台灣期貨一律以市價下單。」、英文一句;twSp 與旗標分支都不在了",
     /"tr\.exec\.tw": "台灣期貨一律以市價下單。"/.test(zh) && /"tr\.exec\.tw": "Taiwan futures orders always go out at market\."/.test(en)
     && !/twSp/.test(S + trade) && ["en", "zh"].every((l) => !/twSp/.test(read(path.join(SHELL, "i18n", l + ".po"))))
     && /if \(tw\.some && !tw\.every\) box\.appendChild\(trEl\("p", "pfs-msg tr-exec-note", t\("tr\.exec\.tw"\)\)\);/.test(trade));
+  ok("⑤ tr.exec.chaseHl 照設計稿逐字", /"tr\.exec\.chaseHl": "Hyperliquid 會改用市價下單。"/.test(zh) && /"tr\.exec\.chaseHl": "Hyperliquid orders go out at market instead\."/.test(en));
   ok("⑤ tr.exec.all 退役:.po、strings.js、trade.js 都沒有", !/tr\.exec\.all\b/.test(S + trade) && ["en", "zh"].every((l) => !/msgid "tr\.exec\.all"/.test(read(path.join(SHELL, "i18n", l + ".po")))));
   ok("⑤ 入口那一句照網頁的字(workspace_pf_exec_custom_ask / _prefill)", /"tr\.exec\.customAsk": "自訂，跟 agent 說"/.test(zh) && /"tr\.exec\.customPrefill": "我想自訂下單方式："/.test(zh)
     && /"tr\.exec\.customAsk": "Custom — tell the agent"/.test(en) && /"tr\.exec\.customPrefill": "I want a custom execution style: "/.test(en));
@@ -202,6 +211,8 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
       ["自訂", how({ type: "custom", module: "my_exec" }), 'tr.opt.catchHow.custom{"module":"my_exec"}'],
       ["綁統一:一律市價", how({ type: "twap", duration_min: 30 }, { vid: "president" }), "tr.opt.catchHow.market"],
       ["綁群益:一律市價(送出中的也不算)", how({ type: "chase" }, { vid: "capital", edit: "twap:5" }), "tr.opt.catchHow.market"],
+      ["Hyperliquid 限價追價:改用市價", how({ type: "chase" }, { vid: "hyperliquid" }), "tr.opt.catchHow.market"],
+      ["Hyperliquid TWAP 照舊", how({ type: "twap", duration_min: 30 }, { vid: "hyperliquid" }), 'tr.opt.catchHow.twap{"min":"30"}'],
       ["送出中的值優先於報告", how({ type: "market" }, { edit: "twap:45" }), 'tr.opt.catchHow.twap{"min":"45"}'],
       ["舊 runtime(沒有 execution_effective)讀 config.execution_default", how(null, { rep: { config: { amounts: {}, execution_default: { type: "chase" } } } }), "tr.opt.catchHow.chase"],
       ["設定讀不到:當市價", how(null, { rep: { config: null } }), "tr.opt.catchHow.market"],
@@ -219,7 +230,7 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
       && !/tr\.opt\.(catchDesc|waitDesc|catchHow\.\w+)Real/.test(S + trade)
       && fill(ST.zh["tr.opt.catchDesc"], { how: fill(ST.zh["tr.opt.catchHow.twap"], { min: 30 }) }).startsWith("現在用 TWAP 30 分鐘分批補到目前訊號")
       // 頁首簡化(Wei 12-15 簡化稽核 #3):機制那句收進〔細節〕,選項底下只講「現在會怎樣」
-      && /const catchDesc = mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole && other \? other : trVenueId\(\)\) \}\);\n\s*if \(canWait\) notes\.details\[notes\.details\.length - 1\]\.items\.unshift\(catchDesc,/.test(trade)); }
+      && /const catchDesc = mix \? [^\n]*\n\s*: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r, whole \? other \|\| wv\[0\] : trVenueId\(\)\) \}\);\n\s*if \(canWait\) notes\.details\[notes\.details\.length - 1\]\.items\.unshift\(catchDesc,/.test(trade)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

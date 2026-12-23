@@ -1900,7 +1900,7 @@ msgid "tr.stopChoiceSelf"
 msgstr "Exits, stops and take-profits keep running. “Pause and Close Positions” closes only auto-trading’s positions; manual ones stay."
 
 msgid "tr.stopChoiceSelfFreeze"
-msgstr "While paused, no orders go out — not even exits, stops or take-profits. Stop orders on the exchange still work."
+msgstr "While paused, no orders go out, not even exits, stops or take-profits."
 
 msgid "tr.stopChoiceSelfFreeze2"
 msgstr "“Pause and Close Positions” closes only auto-trading’s positions; manual ones stay."
@@ -1909,7 +1909,7 @@ msgid "tr.stopChoice"
 msgstr "Exits, stops and take-profits keep running. “Pause and Close Positions” market-closes every position here, including manual ones."
 
 msgid "tr.stopChoiceFreeze"
-msgstr "While paused, no orders go out — not even exits, stops or take-profits. Stop orders on the exchange still work."
+msgstr "While paused, no orders go out, not even exits, stops or take-profits."
 
 msgid "tr.stopChoiceFreeze2"
 msgstr "“Pause and Close Positions” market-closes every position here, including manual ones."
@@ -2016,6 +2016,10 @@ msgstr "After reopening Blave, press Start Trading again."
 
 msgid "tr.means.4"
 msgstr "Stop orders on the exchange are unaffected; consider placing them."
+
+# 啟動框〔細節〕:Hyperliquid 沒有 Blave 掛的停損單
+msgid "tr.means.hlStop"
+msgstr "Blave places no stops on Hyperliquid; a sleeping computer leaves positions unprotected."
 
 msgid "tr.means.twStop"
 msgstr "{venue} has no broker-side stops; a sleeping computer leaves positions unprotected."
@@ -2453,6 +2457,10 @@ msgstr "TWAP splits an order into small slices executed at market over the windo
 
 msgid "tr.exec.noteChase"
 msgstr "Chase limit places a limit order that follows the book, usually filling at a better price than market; if it can't catch up it switches to a market order to guarantee the fill."
+
+# 選了限價追價、範圍裡有 Hyperliquid 時,列名下面那一行
+msgid "tr.exec.chaseHl"
+msgstr "Hyperliquid orders go out at market instead."
 
 msgid "tr.exec.tw"
 msgstr "Taiwan futures orders always go out at market."
@@ -10267,6 +10275,14 @@ msgstr "Paused, stops won't run either · Can’t tell if this is the same accou
 msgid "tr.head.stopTip"
 msgstr "Stop orders on the exchange stay active."
 
+# 暫停時停損單那句:範圍裡只有 Hyperliquid(字同網頁 workspace_pf_no_stop_hl)
+msgid "tr.head.stopTipHl"
+msgstr "Blave places no stop orders on Hyperliquid."
+
+# 同上,還接了別家交易所(字同網頁 workspace_pf_no_stop_hl_mix)
+msgid "tr.head.stopTipHlMix"
+msgstr "Blave places no stop orders on Hyperliquid. Those on other exchanges stay active."
+
 msgid "tr.head.recTip"
 msgstr "Last reconciled {t}"
 
@@ -10775,7 +10791,7 @@ msgid "cx.replacePaperRun"
 msgstr "Connecting stops the paper account and pauses auto-trading."
 
 msgid "cx.hl.note"
-msgstr "You need a wallet extension in a desktop browser, such as MetaMask or Rabby."
+msgstr "You need the MetaMask extension in a desktop browser."
 
 msgid "cx.hl.go"
 msgstr "Connect with Wallet"
@@ -14852,6 +14868,10 @@ msgstr "“Pause and Close Positions” closes every paper position."
 # §6.1 本機 P1 系統通知「重開後停住」,只連模擬帳戶時(不講交易所上的停損單)
 msgid "tm.evRestartStoppedNotePaper"
 msgstr "Nothing is managing your paper positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume."
+
+# 本機 P1 系統通知「重開後停住」,接了 Hyperliquid 時(不講交易所上的停損單)
+msgid "tm.evRestartStoppedNoteHl"
+msgstr "Nothing is managing your positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume."
 
 # §6.2 解除連接時暫停、現在已重新連接(報告裡有連好的交易所):過去式那組。解除暫停的鈕就在頁首,不寫動作
 msgid "tr.haltUnboundBack"
