@@ -4317,6 +4317,11 @@ _ACCOUNT_SAY = {
         'cn': "你自己平掉的记录坏了，账本可能多记，策略出场时可能平到你的部位。先核对部位，对不上就暂停下单，写信到 info@blave.org。",
         'en': "The record of what you closed yourself is broken, so an exit may close your own position. Compare your positions. If "
               "they don't match, pause trading and email info@blave.org."}}
+_PAPER_SAY = {KIND_RECORDS_UNREAD: {   # no exchange or broker to look at
+    'zh': "讀不到下單紀錄，模擬帳戶什麼單都先不送，平倉與停損也不送。沒恢復就寫信到 info@blave.org。",
+    'cn': "读不到下单记录，模拟账户什么单都先不送，平仓与停损也不送。没恢复就写信到 info@blave.org。",
+    'en': "Order records can't be read, so your paper account sends no orders, including exits and stops. If it continues, "
+          "email info@blave.org."}}
 _UNREAD_REPEAT_S = 7200   # as exchange_unreachable (manager/reconciler.UNREACHABLE_REPEAT_S)
 _unread_rounds = {}       # {kind: [rounds in a row it did not read, when that was last said]}
 
@@ -4333,7 +4338,9 @@ def _note_unread(kind, unread, say=True, repeat=False):
         return
     rounds, now = (rounds or 0) + 1, time.time()
     if say and rounds > 1 and (told is None or repeat and now - told >= _UNREAD_REPEAT_S):
-        _record_order_error('*', book_venue(), _ACCOUNT_SAY[kind][_machine_lang()], extra={'kind': kind})
+        venue = book_venue()
+        words = _PAPER_SAY.get(kind) if venue_of(venue or '') == 'paper' else None
+        _record_order_error('*', venue, (words or _ACCOUNT_SAY[kind])[_machine_lang()], extra={'kind': kind})
         told = now
     _unread_rounds[kind] = [rounds, told]
 

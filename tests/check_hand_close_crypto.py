@@ -155,6 +155,10 @@ NONE = "讀不到下單紀錄，什麼單都"
 _, got = failed(READ + SAID + "start(); p.load_json = locked; rounds(1); a = said('order_records_unread'); rounds(1); b = said('order_records_unread'); rounds(3); c = len(said('order_records_unread'))\n"
                 "rounds(1, 7200); d = len(said('order_records_unread')); p.load_json = load; rounds(1); print(json.dumps([a, b, c, d, said('order_records_unread')]))")
 check(got == [[], [["*", NONE, None, None]], 1, 2, [["*", NONE, None, True]] * 2], "…寫一列給用戶看:第二輪才寫,兩小時再說一次,讀得到就收掉", got)
+for venue in ("paper", "paper__a5"):
+    _, got = failed(READ + SAID + f"p.book_venue = lambda: '{venue}'\np._note_unread('order_records_unread', True, repeat=True); p._note_unread('order_records_unread', True, repeat=True)\n"
+                    "print(json.dumps([r['error'] for r in json.load(open('manager/order_errors.json')) if r.get('kind') == 'order_records_unread']))")
+    check(got == ["讀不到下單紀錄，模擬帳戶什麼單都先不送，平倉與停損也不送。沒恢復就寫信到 info@blave.org。"], f"…{venue}:不叫人去交易所或券商", got)
 _, got = failed(READ + SAID + "p.load_json = locked; rounds(4); print(json.dumps(said('order_records_unread')))")
 check(got == [], "…暫停中不寫", got)
 PARKED = "U = p._unconfirmed; load, busy = U.load, [None]\ndef down(*a, **k): raise busy[0]('locked')\nstart(); U.load = down\n"
@@ -247,11 +251,11 @@ for body, user, noted, want, who in (
 ws = make(["binance"], seed={"binance": 5})
 shutil.copy(os.path.join(ROOT, "manager", "reconciler.py"), os.path.join(ws, "manager"))
 out = subprocess.run([sys.executable, "-c", "import json, sys\nsys.path[:0] = ['.', 'manager']\nimport flatten as f, reconciler as rec, lib.portfolio as p\n"
-                      "close = {'x': {'legs': [{'queued_until': 1}]}}\nsay = {k: {l: 'close-all: ' + t for l, t in v.items()} for k, v in f._CLOSE_SAY.items()}\nsay.update(p._ACCOUNT_SAY)\n"
+                      "close = {'x': {'legs': [{'queued_until': 1}]}}\nsay = {k: {l: 'close-all: ' + t for l, t in v.items()} for k, v in f._CLOSE_SAY.items()}\nsay.update(p._ACCOUNT_SAY)\nsay.update({k + ' paper': v for k, v in p._PAPER_SAY.items()})\n"
                       "for v in ('capital', 'president', 'sinopac'):\n    say[v] = {}\n    for lang in ('zh', 'cn', 'en'):\n        p._machine_lang = lambda: lang\n        say[v][lang] = rec._hold_words(v, close)\n"
                       "print(json.dumps(say))"], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
 say = json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode == 0 else {}
-check(len(say) == 9 and all(set(v) == {"zh", "cn", "en"} and len(set(v.values())) == 3 and max(map(len, v.values())) <= 200 for v in say.values()),
+check(len(say) == 10 and all(set(v) == {"zh", "cn", "en"} and len(set(v.values())) == 3 and max(map(len, v.values())) <= 200 for v in say.values()),
       "帳本這幾句三種語言都有、都在 200 字元內", out.stderr[-500:] or {k: {l: len(t) for l, t in v.items()} for k, v in say.items()})
 
 # …not to be told apart, and the signal flips: the new side nets into the missed lots on a one-way account. By the book from

@@ -278,6 +278,9 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   x = st([E({ exchange: "paper", kind: "order_unconfirmed", ts: NOW - 7 }), E({ exchange: "paper", kind: "manual_close_required", reason: "x", ts: NOW - 6 }), E({})]);
   t("模擬帳戶帶 kind 的列照舊各自的型別(order_unconfirmed 照叫;manual_close 認不得退回拒單 → 模擬不叫);真帳戶拒單照叫",
     x.show.map((e) => e.type + "/" + e.payload.symbol).join() === "order_unconfirmed/2330@spot,order_error/2330@spot");
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"], of = (exchange) => st(K.map((kind) => E({ kind, exchange, error: "x" })));
+    const p = of("paper"), real = of("okx");
+    t("模擬帳戶的帳本與紀錄四型都不叫,水位線照推;真帳戶照叫", !p.show.length && p.err === NOW - 5 && real.show.map((e) => e.type).join() === K.join()); }
   t("沒有 exchange 的舊列照叫(分不出模擬或真帳戶)", st([E({ exchange: undefined })]).show.length === 1);
   const k0 = st([E({})]).show[0].cool;
   // 機器端連 3 次才發(lib/portfolio._RejectBackoff):沒到通知點與擠出重寫的列帶 silent,本機不叫、水位線照推;

@@ -6312,8 +6312,11 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
     // manual 停車的第一列不叫:同一刻的 HALT 已經叫了(只有部位表那句用它)
     if (mark.err != null && nowS - ts <= 900 && !(e.kind === "order_unconfirmed" && e.manual === true && e.stuck !== true) && !p1CloseDeferred(e) && !p1Quiet(e)) {
       const mc = p1ManualClose(e), type = mc ? "manual_close_required" : P1_ERR_KINDS.indexOf(e.kind) >= 0 ? e.kind : "order_error";
-      // 模擬帳戶的拒單、休市被拒且這次暫停已撤回(halt_lifted)的列是 P2(api level_for),本機不叫、只進事件列;帶 kind 的那幾型照舊 P1
+      // 模擬帳戶的拒單、休市被拒且這次暫停已撤回(halt_lifted)的列是 P2(api level_for),本機不叫、只進事件列
       if (type === "order_error" && (e.exchange === "paper" || e.halt_lifted === true)) continue;
+      // 模擬帳戶的帳本與紀錄那四型也不叫(同 api _PAPER_LEVEL,Wei 12-23):沒有真錢,只留畫面那一列。order_unconfirmed 照叫:
+      // 換綁後路由沒清掉的舊機器,真錢的單會標成 paper(稽核 paper-notify-level-a8643439-2026-12-23 P2-1)
+      if (e.exchange === "paper" && P1_SAY_KINDS.indexOf(type) >= 0) continue;
       // silent 只認拒單(同 api):機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
       if (type === "order_error" && e.silent === true) continue;
       const strategies = Array.isArray(e.strategies) ? e.strategies.filter((x) => typeof x === "string" && x).slice(0, 10) : [];
