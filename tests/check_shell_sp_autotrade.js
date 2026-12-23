@@ -235,7 +235,7 @@ app.whenReady().then(async () => {
   const type = (v) => run(`const i = $("cf-in"); i.value = ${J(v)}; i.dispatchEvent(new Event("input"))`);
   const sentCmds = () => js(`window.__calls.filter((c) => c[0] === "tradeSend").map((c) => c[1][0])`);
   const reset = () => run(`window.__calls.length = 0; window.__feats.length = 0; window.__spy.length = 0; window.__send = null; trGoClick = window.__realGo;
-    if (!$("del-scrim").hidden) delClose(false); if (!$("cx-scrim").hidden) cxModalClose(false); for (const k of ["local", "cloud"]) { const S = TR_BAGS[k]; S.spCx = null; S.spGo = null; S.spErr = null; S.edits = {}; S.raw = {}; S.bad = {}; S.picked = null; S.ct.edits = {}; S.pending = null; S.save = null; S.saveErr = null; }`);
+    if (!$("del-scrim").hidden) delClose(false); if (!$("cx-scrim").hidden) cxModalClose(false); for (const k of ["local", "cloud"]) { const S = TR_BAGS[k]; S.spCx = null; S.spGo = null; S.spErr = null; S.edits = {}; S.raw = {}; S.bad = {}; S.picked = null; S.ct.edits = {}; S.pending = null; S.save = null; S.saveErr = null; S.allocInflight = null; }`);
   const st = async (name, r, o) => { await reset(); await setRep(r, o); await sel(name); await poll(); return head(); };
   const tx = {}; for (const k of ["sp.btn", "po.add", "po.addGo", "sp.cx", "sp.noAcct", "sp.connecting", "sp.unsaved", "tr.routeSave", "tr.save", "tr.start", "tr.acct.btn", "cap.pending", "cap.continue", "tr.mkt.noAuto", "tr.cf.title", "tr.cf.titleFire", "sp.cf.addFire", "tr.mode.paper", "tr.mode.real", "ho.up.btn", "ho.down.aria"]) tx[k] = await T(k);
 

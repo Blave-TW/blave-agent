@@ -1819,6 +1819,7 @@ UNREACHED = {
     "get_spot_balances": "spot", "get_spot_price": "spot", "place_spot_market_order": "spot",
     "place_spot_limit_order": "spot", "cancel_spot_order": "spot", "get_spot_order": "spot",
     "get_spot_bbo": "spot", "get_spot_fill_fees": "spot", "format_spot_qty": "spot",
+    "find_spot_limit": "spot (optional, hasattr — Gate.io's limit order known only by our text)",
     # manager/close_symbol.py refuses perp False venues before any of these
     "cancel_all_orders": "close_symbol", "cancel_algo_order": "close_symbol",
     "get_open_algo_orders": "close_symbol", "cancel_protective_orders": "close_symbol",
