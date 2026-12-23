@@ -87,7 +87,7 @@ function srnOpen(sc, wrap, x) {
   input.value = orig;
   node.append(input);
   wrap.before(node); node.after(err); wrap.hidden = true;
-  const ed = SRN.edit = { sc, wrap, x, node, input, err, orig, saving: false, failed: null, ring: 0 };
+  const ed = SRN.edit = { sc, wrap, x, node, input, err, orig, saving: false, failed: null, ring: 0, own: sc.env === "cloud" ? trOwnerEp(TR_BAGS.cloud) : undefined };   // own:開始改名時是誰的哪一台雲端主機
   input.addEventListener("input", () => srnCheck(ed));
   input.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;   // 輸入法組字中:Enter 選字、Esc 取消選字
@@ -141,7 +141,7 @@ async function srnSave(ed) {
   ed.saving = true; ed.input.readOnly = true; ed.node.classList.add("is-saving");
   ed.ring = setTimeout(() => { if (ed.saving) { const sp = document.createElement("span"); sp.className = "spin16 srn-ring"; sp.setAttribute("aria-hidden", "true"); ed.node.append(sp); } }, SRN_RING_MS);
   let r = null;
-  try { r = await TR_BAGS[ed.sc.env === "cloud" ? "cloud" : "local"].api.tradeSend("rename_strategy", { name: ed.x.name, display_name: v }); } catch (_) { r = null; }
+  try { r = await TR_BAGS[ed.sc.env === "cloud" ? "cloud" : "local"].api.tradeSend("rename_strategy", { name: ed.x.name, display_name: v }, null, null, undefined, ed.own); } catch (_) { r = null; }
   const a = srnAck(r);
   // 結果不明(已送出、沒等到回覆):可能已經改好了,先重讀一次名字(還在存檔中,轉圈照轉)再照實講
   const landed = a.unknown && await srnLanded(ed.sc, ed.x.name, v);

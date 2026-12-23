@@ -43,7 +43,7 @@ const envCloudKind = (st) => (st && st.kind) || "loading";
 const trRestartUnconfirmed = (r) => { const x = r && r.reconciler && r.reconciler.stopped; return !!(x && x.reason === "machine_restart" && x.gated === false); };   // 同 trade.js(那邊有自己的測試)
 const submitMessage = async (msg, o) => { sent.push([msg, o]); if (startOk) running = true; return startOk; };   // 真的那支一開跑就把 running 設起來
 // 「更新雲端主機」的確認框與下單狀態(0.1.15):確認框記下參數,按不按由測試決定;下單狀態由假雲端那一袋的 exec 給(沒給 = running)
-const boxes = [], confirmBox = (o) => { boxes.push(o); }, featured = [], trackFeature = (n) => { featured.push(n); };
+const boxes = [], trOwned = (o) => o, trOwnerKey = () => null, confirmBox = (o) => { boxes.push(o); }, featured = [], trackFeature = (n) => { featured.push(n); };
 const trExecState = (st) => (st && st.exec) || "running";
 const trVenueIds = () => ["binance"], trVenueLabel = (id) => id, envMoney = () => "real", envMoneyText = (m) => m, trWhereTidy = (x) => x;
 const paneSt = { chat: { off: false } }, paneToggle = () => {};

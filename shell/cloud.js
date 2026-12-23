@@ -153,6 +153,9 @@ const teamName = (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 2
 // 團隊的存檔版本 = 機器設定內容的雜湊(runtime team_host.config_hash,16 位 hex;api 的 deploy_lock.config_version_ok 收 1–64 位)。
 // 不是整數、不能比大小:原樣帶著,存檔時送回去。讀不到 = null(畫面不送存檔,講讀不到並給〔重新載入〕)
 const TEAM_CV_RE = /^[0-9a-f]{1,64}$/;
+/* 畫面上這一份是誰的哪一台:同一次登入 = epoch;操作別人的團隊主機時再加那台的擁有者(加入、離開團隊會換主機,epoch 不變)。
+   送指令時畫面帶著它、主行程拿現在的比(isOwner)。renderer/trade.js trOwnerKey 是同一條算式(tests/check_shell_owner_check.js 比對) */
+const ownerKeyOf = (c) => (c.team_host && c.team_host.role === "member" ? c.epoch + "|u" + (c.team_host.owner_uid || "") : c.epoch);
 function teamHostOf(v) {
   if (!v || typeof v !== "object" || Array.isArray(v) || ["owner", "member"].indexOf(v.role) < 0) return null;
   return { role: v.role, owner_name: teamName(v.owner_name), owner_uid: Number.isInteger(v.owner_uid) && v.owner_uid > 0 ? v.owner_uid : null,
@@ -553,6 +556,8 @@ function createCloudHost(opts) {
     // 版本也要推:看這台電腦時畫面 60 秒才問一次,「關於」那一行要跟上主機回報的版本
     s.config_version, s.latest_config_version, s.config_supports_wf, s.config_supports_exec_test, s.can_exec_test, s.config_supports_bitget, s.config_supports_bitunix, s.config_supports_hyperliquid, s.hyperliquid_open,
     // 側欄偏好改了(在網頁拖過 / 掛了旗標)也要推,不然要等別的欄位變
+    // 換了主機要馬上推:畫面拿它收掉上一台的草稿與確認框
+    s.team_host && s.team_host.role === "member" ? s.team_host.owner_uid || "?" : null,
     JSON.stringify(s.strat_order || null), JSON.stringify(s.strat_flags || null), JSON.stringify(s.strat_groups || null),
     // 信封的 currency 換了(網頁設定改了偏好)要推:優化分頁舊存檔定幣讀它
     s.currency].join("|");
@@ -616,6 +621,11 @@ function createCloudHost(opts) {
     status() { const s = publicSnapshot(), report = s.report || null; delete s.report; const alive = !!snap.alive && fresh();
       return { alive, running: snap.code === "OK" && snap.machine.state === "running", report, lastExit: null, restarts: 0, cloud: { ...s, alive } }; },
     snapshot: publicSnapshot,
+    // 寫入前問:key(畫面那時的 ownerKeyOf)是不是現在這個人、這台主機。鑰匙圈已換人但信封還沒換也算不是(同 sendStratPrefs);讀不到鑰匙圈不算換人
+    isOwner(key) {
+      let c = null; try { c = opts.getCreds(); } catch (_) { /* 讀不到 */ }
+      return key === ownerKeyOf({ epoch, team_host: snap.team_host }) && (owner === null || whoOf(c) === null || owner === whoOf(c));
+    },
     /* 事件清單(點擊驅動:畫面問一次打一次)。跟狀態輪詢是兩個速率桶,所以不共用上面那組 inflight / 退讓。
        手上不留一份:不寫進這個閉包、不進 snapshot()、當然也不落地——直接回給呼叫端(同檔頭第 10 行)。
        **不碰 gen / owner**:動了的話,在途的那一輪狀態輪詢回來會對不上世代、把自己丟掉。
@@ -745,6 +755,6 @@ function createCloudHost(opts) {
   };
 }
 
-module.exports = { TEAM_CV_RE, PREFS_ENDPOINT, createCloudHost, interpret, interpretEvents, interpretStrategy, interpretStrategyLite, interpretOverview, interpretPerformance, interpretFlowWrite, flowBody, LOCAL_PERFORMANCE_ENDPOINT, FLOW_ENDPOINTS, interpretReports, interpretReport, interpretImage,
+module.exports = { TEAM_CV_RE, ownerKeyOf, PREFS_ENDPOINT, createCloudHost, interpret, interpretEvents, interpretStrategy, interpretStrategyLite, interpretOverview, interpretPerformance, interpretFlowWrite, flowBody, LOCAL_PERFORMANCE_ENDPOINT, FLOW_ENDPOINTS, interpretReports, interpretReport, interpretImage,
   interpretVersion, interpretVersionCompare, VERSION_ENDPOINT, interpretChart, CHART_ENDPOINT, logicOf,
   ENDPOINT, EVENTS_ENDPOINT, STRATEGY_ENDPOINT, OVERVIEW_ENDPOINT, PERFORMANCE_ENDPOINT, REPORTS_ENDPOINT, REPORT_ENDPOINT, IMAGE_ENDPOINT, REPORTS_MAX, EVENTS_MAX, EVENTS_MIN_GAP_MS, POLL_FOREGROUND_MS, POLL_BACKGROUND_MS, BACKOFF_MS, MIN_GAP_MS };

@@ -53,7 +53,7 @@ function world(o) {
     // 帳戶暫停:真的 trAskStop → 框的主鈕 → trAcctDo → trSend
     pause: (id, flat) => { run("trAskStop")(null, A(id)); const b = boxes[boxes.length - 1]; (flat ? b.alt : b).onOk(); },
     pauseAll: () => { run("trAskStop")(null); boxes[boxes.length - 1].onOk(); },
-    saveStart: (id, cmd) => { $("del-scrim").hidden = false; return run("trSaveAcctStart")(S, { acct: Object.assign({}, A(id), { save: { a: 9 }, onSaved() {} }), cmd: cmd || "resume", how: "h", redraw: (x) => { S.__redraw = x.err; } }); },
+    saveStart: (id, cmd) => { S.poAcct = id; $("del-scrim").hidden = false; return run("trSaveAcctStart")(S, { acct: Object.assign({}, A(id), { save: { a: 9 }, onSaved() {} }), cmd: cmd || "resume", how: "h", redraw: (x) => { S.__redraw = x.err; } }); },
     start: (id) => run("trSaveStart")(S, { sending: null, cmd: "resume", how: "h", acct: id, redraw: (x) => { S.__redraw = x.err; } }) };
 }
 

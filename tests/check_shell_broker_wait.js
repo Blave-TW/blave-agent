@@ -265,7 +265,7 @@ async function runButton(label, o) {
         UP_CLOUD_BUSY: false, TR_BAGS: { cloud: { st: { alive: true } } }, upDirect: () => true, upCloudTurn: () => null, busyTell: () => log.say.push("busy"), busySlot: () => ({}), upCloudAnchor: () => null,
         upCloudSay: (txt) => { if (txt) log.say.push(txt); }, trackFeature: () => {}, upPaint: () => {}, t: (k) => k,
         upCloudRefresh: () => { log.refresh = (log.refresh || 0) + 1; return new Promise((res, rej) => clock.setTimeout(() => (o.throws ? rej(new Error("paint threw")) : res(!o.fail)), o.ms)); }, upNow: () => ({ cloud: { link: o.latest ? null : { disabled: false, ask: o.ask } } }),
-        upCloudSend: async () => { log.send++; }, confirmBox: () => { log.box++; }, trExecState: () => "running", upRich: () => {}, upCloudWhere: () => "", $: () => null,
+        upCloudSend: async () => { log.send++; }, trOwned: (o) => o, confirmBox: () => { log.box++; }, trExecState: () => "running", upRich: () => {}, upCloudWhere: () => "", $: () => null,
         btnBusy: (b, on) => { log.ring.push([clock.now - T0, on]); if (on) b.cls.add("is-busy"); else b.cls.delete("is-busy"); },
         document: { querySelector: () => (o.gone ? null : btn), createElement: () => ({}) } };
       vm.createContext(ctx);

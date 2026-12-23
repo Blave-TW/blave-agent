@@ -223,7 +223,7 @@ ok("設定 › 帳戶:單帳戶是只有一列的清單、多帳戶畫清單(trS
     && /if \(poA && opt\.auto\) \{ S\.save = null;[^\n]*opt\.onBusy\(\); return; \}/.test(sv)
     && sv.indexOf("if (poA && ctPending)") < sv.indexOf("const before = [trSentBeforeOf(S, poA)]") && sv.indexOf("if (poA && opt.auto)") < sv.indexOf("for (const step of steps)")
     && /const key = poA \? trAllocKey\(poA, sentAl\) : trAmountsKey\(step\.amounts\)/.test(sv) && sv.indexOf("if (poA) sentAl = ") < sv.indexOf("const key = poA ?")
-    && /if \(poA\) res = cloud \? await trSend\(S, "amounts", \{ allocations: sentAl \}\) : await S\.api\.tradeSend\("amounts", \{ allocations: sentAl \}\);\n\s+else res = cloud \? await trSend\(S, "amounts", step\) : await S\.api\.tradeSend\("amounts", step\);/.test(sv)
+    && /if \(poA\) res = cloud \? await trSend\(S, "amounts", \{ allocations: sentAl \}, null, undefined, owner\) : await S\.api\.tradeSend\("amounts", \{ allocations: sentAl \}\);\n\s+else res = cloud \? await trSend\(S, "amounts", step, null, undefined, owner\) : await S\.api\.tradeSend\("amounts", step\);/.test(sv)
     && /if \(poA && res && res\.ok && trAllocMulti\(sentAl\)\) trackEvent\("macct_alloc", \{ env: cloud \? "c" : "l" \}\);/.test(sv)
     && /S\.sent = poA \? trAllocCol\(\{ allocations: sentAl \}, poA, null\) : sending; S\.sentAcct = poA \|\| null;/.test(sv));
   const T = { env: "local", poAcct: "okx__a2", view: "po" }, r = { trade_accounts: [{ id: "binance" }, { id: "okx__a2" }], config: cfg };
@@ -571,7 +571,7 @@ const PURE_DECL = (skip) => "const { " + Object.keys(PURE).filter((n) => skip.in
   ok("#33 account.venues 沒有、trade_accounts[].account 有(舊回報):照它自己那一份", W(l3).trEquity() === 77 && pos(l3) === J({ SOLUSDT: 9 }), [W(l3).trEquity(), pos(l3)]); }
 // ── 程式稽核 r2 N2:trSend 的單飛與 request_id 分帳戶(真的跑 trSend)──
 PENDING.push((async () => {
-  const mkSend = () => new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "trStopMark", cutF(src, "trStopIdSpent") + cutF(src, "trStartSeq") + "\nasync " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey, trStopMark);
+  const mkSend = () => new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "trStopMark", ["trNotOwner", "trOwnerKey", "trOwnerEp", "trSameOwner"].map((n) => cutF(src, n)).join("\n") + cutF(src, "trStopIdSpent") + cutF(src, "trStartSeq") + "\nasync " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey, trStopMark);
   const trSend = mkSend(), sent = []; let release;
   const S = { env: "cloud", sending: {}, reqIds: {}, api: { tradeSend: (cmd, args, rid) => { sent.push([cmd, args, rid]); return sent.length === 1 ? new Promise((r) => { release = r; }) : Promise.resolve({ ok: true }); } } };
   const pA = trSend(S, "halt", { account: "okx__a2", reason: "desktop ui" }), pW = trSend(S, "halt", { reason: "desktop ui" });
@@ -623,7 +623,7 @@ PENDING.push((async () => {
     trVenueLabel: (v) => v, trSendError: () => "GENERIC", trAcctNameClean, trTidyZh: (x) => x, trPadLatin: (x) => x, CX_VENUES: { okx: {} },
     trHaltSnap: () => ({ was: false }), trHaltFreeze: () => false, trIsPaper: () => false, trStartPending: () => false, trackFeature() {}, trCloudBox: (o) => o, trNoAmounts: () => false,
     trStopAfterStartLead: () => null, trRestartUnconfirmed: () => false, trRun: (...a) => { env.ran = a; }, trAcctStateHere, trMulti, trHeldPartial, trHeldPartialText: () => "HELD", askStart: null, trAskStart: (...a) => { env.askStart = a; }, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, trKindOf: (r) => (r && r.kind) || "rejected" };
-  const F = new Function(...Object.keys(env), ["trOver", "trWholeOff", "trStartSeq", "trCloseSaid", "trCloseMissed", "trCloseNot", "trAcctRefuseText", "trAcctSay", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
+  const F = new Function(...Object.keys(env), ["trNotOwner", "trOver", "trWholeOff", "trStartSeq", "trCloseSaid", "trCloseMissed", "trCloseNot", "trAcctRefuseText", "trAcctSay", "trAcctSaySet", "trAcctDo", "trAcctRename", "trAskStop", "trStopAllLines", "trAcctStart", "trSlot", "trSlotSet", "trPendHere"].map((n) => (n === "trAcctDo" ? "async " : "") + cutF(src, n)).join("\n")
     + "; return { trAcctDo, trAcctRename, trAskStop, trAcctStart };")(...Object.values(env));
   const A = { id: "okx__a2", name: "副", venue: "okx" };
   PENDING.push((async () => {
@@ -1000,10 +1000,10 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     S.st = { alive: true, report: rep }; S.api = { tradeSend: async (c, args) => { sent.push([c, J(args)]); return replies.shift() || { ok: true }; }, tradeStatus: async () => { if (o0.lost) throw new Error("no status"); if (o0.closeAt && sent.length >= o0.closeAt) $("del-scrim").hidden = true; else rep.states = { a: {}, b: {} }; return S.st; } };
     const el = () => ({ hidden: false, textContent: "", kids: [], appendChild(k) { this.kids.push(k); }, setAttribute() {}, querySelectorAll: () => [], focus() {} }), $ = (id) => dom[id] || (dom[id] = el());
     let now = 0; const clock = class extends Date { static now() { return now; } }, tick = (fn, ms) => { now += ms; setImmediate(fn); };
-    const env = { TR: S, delCtx: {}, $, Date: clock, setTimeout: tick, trAllocBusy: () => null, trAllocWith, trAllocCol, trAcctList, trAcctIn, trAcctGone, trOwnerEp, trSameOwner, trAcctLegacy, trAcctName: () => "x", trVenueLabel: (v) => v, trAllocKey: () => "k", trSend: async () => ({ ok: true }), trKindOf: () => "refused", trDisplay: (n) => n, t: globalThis.t,
+    const env = { TR: S, delCtx: {}, $, Date: clock, setTimeout: tick, trAllocBusy: () => null, trAllocWith, trAllocCol, trAcctList, trAcctIn, trAcctGone, trOwnerEp, trSameOwner, trPoElsewhere: () => false, trAcctLegacy, trAcctName: () => "x", trVenueLabel: (v) => v, trAllocKey: () => "k", trSend: async () => ({ ok: true }), trKindOf: () => "refused", trDisplay: (n) => n, t: globalThis.t,
       trAcctRefuse: () => null, trAcctRefuseText: () => "", trSendError: (r) => "ERR " + r.error, delOkBusy() {}, trEl: (tag, c, x) => ({ x, setAttribute() {} }), TR_CONFIRM_CLOUD_MS: 180000, TR_WARM_READY_MS: 4000, TR_WARM_RETRY_MS: 20000, TR_WARM_POLL_MS: 2000, srSay() {}, trPaint() {}, poPaintCfg() {}, trPollSoon() {},
       trackFeature: (n) => log.feat.push(n), delClose() { $("del-scrim").hidden = true; }, trSaveStart: async (_S, o) => { log.half = [o.cmd, o.acct, o.half]; }, trAlert() {}, trSetScope() {}, trOpen: async () => {}, trAcctRowOpener: el, trSlotAlert: (_S, id, text, want) => { log.alert = [id, text, want]; } };
-    const f = new Function(...Object.keys(env), ["trSignalNames", "trSignalReady", "trStopSeq"].map((n) => cutF(src, n)).join("\n") + "async " + cutF(src, "trSaveAcctStart") + "; return trSaveAcctStart;")(...Object.values(env));
+    const f = new Function(...Object.keys(env), ["trNotOwner", "trSignalNames", "trSignalReady", "trStopSeq"].map((n) => cutF(src, n)).join("\n") + "async " + cutF(src, "trSaveAcctStart") + "; return trSaveAcctStart;")(...Object.values(env));
     await f(S, { cmd, how: "h", acct: { id: "okx__a2", name: "副", save: { a: 30, b: 7 }, onSaved: () => { log.saved++; } }, redraw: (x) => { log.redraw = x.err; } });
     return { sent, log, S }; };
   const al = (a, b) => ({ a: { binance: 5, okx__a2: a }, b: { okx__a2: b } }), am = (v, w) => ["amounts", J(Object.assign({ allocations: v }, w ? { wait_account: "okx__a2" } : {}))];

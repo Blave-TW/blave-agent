@@ -4793,7 +4793,8 @@ app.whenReady().then(() => {
   // 沒有 update:它開雲端 agent 回合(Wei 09-22),已收掉;更新雲端主機走 workspace_update 直接指令,不開任何回合。
   // 沒有 restart_reconciler:主機重開後對帳器停著的情況,機器端的 resume / resume_wait 自己會把它起來(command_listener._start_after_restart_stop)
   const CLOUD_SHIPPED = ["halt", "close_all", "resume", "resume_wait", "amounts", "execution", "delete_strategy", "credentials_remove", "close_then_unbind", "retest_accounts", "book_account_confirm", "version_restore", "stats_refresh", "manage_optimize", "manage_backtest", "manage_cancel", "rename_strategy", "workspace_update"];
-  handle("cloud-send", async (_e, cmd, args, requestId, configVersion) => {
+  // owner = 畫面(確認框是開框那一刻)那一份是誰的哪一台;對不上、沒帶都不送(cloud.js isOwner)
+  handle("cloud-send", async (_e, cmd, args, requestId, configVersion, owner) => {
     if (typeof cmd !== "string" || cmd === "credentials" || !(require("./daemon").UI_COMMANDS.has(cmd) || CLOUD_ONLY.indexOf(cmd) >= 0) || CLOUD_SHIPPED.indexOf(cmd) < 0) return cloudDenied;
     const rid = typeof requestId === "string" && require("./cloudcmd").REQUEST_ID_RE.test(requestId) ? requestId : null;
     const argsSafe = !args || typeof args !== "object" || Array.isArray(args) ? {} : args;
@@ -4802,7 +4803,8 @@ app.whenReady().then(() => {
     // 團隊主機的存檔版本(spec §6.1 M7):畫面給它看到的那一份回報的 team_config_version,只隨 amounts／execution 帶(形狀驗過之後才加,daemon.argsOk 不認這個鍵)。
     // 參數名是 team_config_version(機器端與 L2 同名):api 的 config_version 是 workspace VERSION,不能混用
     const cv = TEAM_ON && require("./cloudcmd").TEAM_VERSIONED.indexOf(cmd) >= 0 && typeof configVersion === "string" && require("./cloud").TEAM_CV_RE.test(configVersion) ? { team_config_version: configVersion } : {};
-    const r = await cloudCmd().send(cmd, Object.assign({}, argsSafe, cv), null, { requestId: rid, ackWindowMs: require("./daemon").CMD_TIMEOUT_MS[cmd] });
+    const r = await cloudCmd().send(cmd, Object.assign({}, argsSafe, cv), null, { requestId: rid, ackWindowMs: require("./daemon").CMD_TIMEOUT_MS[cmd], guard: () => cloudHost().isOwner(owner) });
+    if (r && r.error === "OWNER_CHANGED") cloudHost().refresh(true).catch(() => {});   // 鑰匙圈換了人、信封還沒換:叫它現在就換掉,畫面接著重讀
     // 團隊主機的拒收(部署鎖、版本、要先更新):認出來的碼另外帶 team,畫面照碼出字(cloudcmd.teamRefusal)
     if (TEAM_ON && r && !r.ok) { const tf = require("./cloudcmd").teamRefusal(r); if (tf) r.team = tf; }
     // 機器收下了:立刻要一份新狀態(refresh 自己有節流)。不等它——回應不該被多一趟網路拖住

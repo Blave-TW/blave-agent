@@ -60,6 +60,8 @@ const KIND = {
   TOKEN_ROTATING: "undelivered",
   // 團隊主機的成員已經不能操作這台(移除、代付關掉、方案結束;api desktop_auth._write_host):不排隊,確定沒送出
   TEAM_HOST_ACCESS_LOST: "undelivered",
+  // 畫面那一份已經不是現在這個人、這台主機(sendOpts.guard):POST 之前就擋,確定沒送出
+  OWNER_CHANGED: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
   VERIFY_LOCKED: "undelivered", KEY_CHANGE_CHECK_UNAVAILABLE: "undelivered",
@@ -172,7 +174,7 @@ function createCloudCmd(opts) {
        args    — 形狀見契約 §2(api 端 `_cloud_command_args` 再驗一次);沒有就給 {}
        secrets — **只有 SECRET_CMDS(credentials、strategy_import 的資料來源金鑰)會被放進 body 的頂層 `secrets`**;別的指令帶了一律丟掉
                  (api 對非 credentials 帶 secrets 是 400,而呼叫端傳錯不該讓金鑰白跑一趟網路)
-       opts    — { requestId, ackWindowMs, keyChangeCode, lang }:requestId 重試時把上一趟回傳的那顆原樣傳回來(冪等);
+       opts    — { requestId, ackWindowMs, keyChangeCode, lang, guard }:guard 在輪到自己、POST 之前才問,回 false 就不送(OWNER_CHANGED);requestId 重試時把上一趟回傳的那顆原樣傳回來(冪等);
                  ackWindowMs 給 ack 晚到的指令(manage_optimize 跑完腳本才 ack),沒給就是 ACK_WINDOW_MS;
                  keyChangeCode / lang 只隨 KEY_GATE_CMDS(credentials、sinopac_pfx;改金鑰驗證碼、驗證信的語言)。帶碼重送要**換一顆** requestId:
                  關卡擋下時 api 沒佔那顆,但碼對了之後才是真正的那一次送出
@@ -197,6 +199,7 @@ function createCloudCmd(opts) {
     // 排在前一個 POST 後面(檔頭)。排隊的時候登出 / 換人了 = 不打上線,確定沒送出
     const turn = chain.then(async () => {
       if (mine !== gen) return { skipped: true };
+      if (sendOpts && sendOpts.guard && !sendOpts.guard()) return { refused: true };
       let res = null;
       try { res = await opts.post(opts.apiBase + ENDPOINT, body); } catch (_) { /* 連不上 */ }
       return { res };
@@ -204,6 +207,7 @@ function createCloudCmd(opts) {
     chain = turn.then(() => {}, () => {});
     const got = await turn;
     if (got.skipped) return dropped(false);
+    if (got.refused) return { ok: false, error: "OWNER_CHANGED", kind: KIND.OWNER_CHANGED, requestId };
     const res = got.res;
     // 先看回應再判要不要丟(interpret 是純函式、不帶機密,重排安全)。排隊那一段的 await 已經由 skipped 處理(那時確定沒上線);
     // 走到這裡的一定是請求已經打上線的——api 已經回了 queued 卻說「沒送到」,用戶會去重按一次全部平倉
