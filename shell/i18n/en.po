@@ -11528,10 +11528,10 @@ msgid "tm.evHandCloseUnread"
 msgstr "Some exits and stops on hold"
 
 msgid "tm.evHandCloseUnreadNote"
-msgstr "Blave can’t tell if you already closed some symbols. If not, check orders in your exchange or broker app, then close there."
+msgstr "Blave can’t tell if you already closed some symbols."
 
 msgid "tm.evHandCloseUnreadNoteDo"
-msgstr "No new entries. If this continues, email info@blave.org."
+msgstr "If not, check orders in your exchange or broker app, then close there. No new entries. If this continues, email info@blave.org."
 
 msgid "tm.evClockHoldNote"
 msgstr "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it."
