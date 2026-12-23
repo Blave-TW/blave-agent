@@ -221,5 +221,9 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
     const body = (env) => { const kids = [], el = (tag, cls, text) => ({ tag, text, kids: [], appendChild(x) { this.kids.push(x); } }); new Function("CXF", "trEl", "t", "box", cut("cxHlChgBody") + "; cxHlChgBody(box);")({ env }, el, t, { appendChild: (x) => kids.push(x) }); return J([kids[0].text, kids[1].tag, kids[1].kids.map((x) => x.text)]); };
     ok("③ …說明分這台電腦與雲端主機,三步編號", body("local") === J(["cx.hl.changeNoteLocal", "ol", ["cx.hl.change1", "cx.hl.change2", "cx.hl.change3"]]) && body("cloud").includes("cx.hl.changeNoteCloud")); }
   { const keys = new Set([...src.matchAll(/"((?:cx|tr)\.hl\.\w+)"/g)].map((x) => x[1])); for (const l of ["zh", "en"]) { const po = read("shell/i18n/" + l + ".po"); ok("② 字串 " + l + " 都有", keys.size >= 36 && [...keys].every((k) => po.includes('msgid "' + k + '"')), [...keys].filter((k) => !po.includes('msgid "' + k + '"'))); } }
+  { // 外連記號(.ic)是 display: block:帶它的鈕沒排成 flex,記號會掉到第二行、超出鈕外。每一顆都要列在那條規則裡,多一顆就紅
+    const css = read("shell/renderer/trade.css"), rule = /^(\.cx-kp \.btn-out.*) \{ display: inline-flex; align-items: center; gap: var\(--space-6\); \}$/m.exec(css), sels = rule ? rule[1].split(", ") : [];
+    const uses = ["trade", "sinopac"].flatMap((f) => read("shell/renderer/" + f + ".js").split("\n")).filter((l) => l.includes('cxIcon("ext")')), sel = (l) => (/\bgo\.append/.test(l) ? "#cx-go:has(> .ic-ext)" : /\bsign\.append/.test(l) ? "#sp-sign" : /b\.id = "(cx|sp)-keypage"/.test(l) ? ".cx-kp .btn-out" : "沒列到:" + l.trim());
+    ok("② 帶外連記號的鈕都排成一列(含〔用錢包連接〕)", uses.length === 4 && uses.every((l) => sels.includes(sel(l))), [sels, uses.map(sel)]); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })();
