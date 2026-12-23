@@ -178,8 +178,8 @@ for venue in BROKERS:
               f"{acct}:送出沒收到回報,記進待認領的檔", (get(ws, "sim.json"), rows, get(ws, "manager/order_errors.json")))
         if venue == "capital":
             r = press(ws, venue, acct, 2)
-            check(get(ws, "sim.json")["sent"] == 1 and r.returncode == 1 and "還在等回報" in str(get(ws, "manager/order_errors.json")),
-                  f"{acct}:再按一次不重送,說在等回報", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
+            check(get(ws, "sim.json")["sent"] == 1 and r.returncode == 1 and "上一筆單的結果還沒確定" in str(get(ws, "manager/order_errors.json")),
+                  f"{acct}:再按一次不重送,說結果還沒確定", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
 
         ws = world(venue, acct, "lost")
         press(ws, venue, acct, 1)

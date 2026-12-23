@@ -928,6 +928,8 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
 # ── the park files' lock ───────────────────────────────────────────────────────
 _park_locks = {}   # {park file: the thread that holds its lock in this process}
 _park_lock_missed = set()   # the park files whose lock a park in progress did not get
+_claims_missed = {}   # {park file: the claims in a row that did not get its lock}
+CLAIMS_MISSED_MAX = 3   # then it is as a file that does not read: its rows hold a close QUEUED_HOLD_S and no longer, and a row says so
 
 
 @contextlib.contextmanager
@@ -948,8 +950,8 @@ def _park_lock(path):
 
 
 def _one_at_a_time(name, claim=False):
-    """A park or a claim of the park file named `name` here, under its lock. Not had: a claim waits for the next round, a park
-    goes the way of a file that does not read (_note_unparked) — the order is out."""
+    """A park or a claim of the park file named `name` here, under its lock. Not had: a claim waits for the next round (CLAIMS_MISSED_MAX
+    of them), a park goes the way of a file that does not read (_note_unparked) — the order is out."""
     def wrap(fn):
         @functools.wraps(fn)
         def run(*a, **k):
@@ -957,11 +959,14 @@ def _one_at_a_time(name, claim=False):
             with contextlib.ExitStack() as held:
                 try:
                     held.enter_context(_park_lock(path))
+                    _claims_missed.pop(path, None)
                 except TimeoutError as e:
                     logging.warning(f"[reconciler] {path}: another process has it ({type(e).__name__}: {e}) — "
                                     f"{'claimed next round' if claim else 'noted beside it'}")
                     if claim:
-                        return None
+                        _claims_missed[path] = _claims_missed.get(path, 0) + 1
+                        if _claims_missed[path] < CLAIMS_MISSED_MAX:
+                            return None
                     _park_lock_missed.add(path)
                     held.callback(_park_lock_missed.discard, path)
                 except OSError as e:   # no lock to be had here (a full disk): as before there was one, never a claim skipped for good
@@ -1128,6 +1133,7 @@ def _capital_claim_pending(started):
         pending = _parked(CAPITAL_PENDING_PATH)
     except PendingUnreadable as e:
         _note_capital_pending_unreadable(None, e)
+        _tell_filled(CAPITAL_PENDING_PATH, venue_traits.CAPITAL)
         return
     _book_filled_records(pending, CAPITAL_PENDING_PATH, venue_traits.CAPITAL,
                          lambda: _save_claimed(pending, venue_traits.CAPITAL, path=CAPITAL_PENDING_PATH, save=_save_capital_pending))
@@ -1442,7 +1448,6 @@ _park_seen = {}
 # {park file: {small file: send}} the sends the park file could not take, as this process wrote them (_note_unparked)
 _unparked = {}
 _unparked_back = set()   # the small files whose send this process has put back into the park file (_parked)
-_PROCESS_AT = time.time()
 _sent_before = {}   # {park file: when the last order there went out, as this process first needed it}: its own sends it knows
 
 
@@ -1499,7 +1504,7 @@ def _parked(path):
     process included: the row names the sends put back into it (`replayed`, saved with them), the small file goes only once the row is
     in a file, and nothing is claimed before it is gone. A close sent before a close-all zeroed the book has nothing left to
     take off. One that cannot be put back → PendingUnreadable: held like all of them, tried again at the next read."""
-    if path in _park_lock_missed:
+    if path in _park_lock_missed or _claims_missed.get(path, 0) >= CLAIMS_MISSED_MAX:
         raise PendingUnreadable(f"{path}: another process is changing it")
     rows = _pending_sent(path)
     try:
@@ -1559,6 +1564,35 @@ def _last_order_at(venue):
     return float(at())
 
 
+def _last_order_before(path, venue):
+    """_last_order_at; not known (its marker does not read either: raises, or answers "just now"), no later than that marker and
+    the park files were last written. Never the moment of asking: each 全部平倉 is a new process, and would wait anew."""
+    import importlib
+    from lib import president_vault
+    asked, at = time.time(), None
+    try:
+        at = _last_order_at(venue)
+        if at < asked:
+            return at
+    except Exception as e:
+        logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
+    vid = venue_of(venue)
+    files, wrote = [path, president_vault.park_side(path)], []
+    for lib in (f'lib.{vid}_vault', f'lib.order_{vid}'):
+        files.append(getattr(importlib.import_module(lib), 'LAST_ORDER_PATH', None))
+    try:
+        files += getattr(president_vault, 'unparked_files', lambda p: [])(path)
+        for f in filter(None, files):
+            try:
+                wrote.append(os.stat(f).st_mtime)
+            except FileNotFoundError:
+                pass
+    except OSError as e:
+        logging.warning(f"[reconciler/{venue}] {path}: nor when it was written ({type(e).__name__}: {e})")
+        return asked
+    return min(asked, max(wrote, default=asked))
+
+
 def _unread_known(path, venue, root, lots):
     """{key: row} of `root` (None: of any) while the park file does not tell of them: what it held when it last read, and the sends
     it could not take. Never read since this process started: what is parked is not known, so the last order sent there before
@@ -1569,13 +1603,9 @@ def _unread_known(path, venue, root, lots):
     except OSError:
         sends, unread = [(n, s) for n, s in (_unparked.get(path) or {}).items()], [path]
     if seen is None or unread:
-        try:
-            if path not in _sent_before:
-                _sent_before[path] = _last_order_at(venue)
-            last = _sent_before[path]
-        except Exception as e:
-            last = _PROCESS_AT
-            logging.warning(f"[reconciler/{venue}] when the last order went out is not known ({type(e).__name__}: {e})")
+        if path not in _sent_before:
+            _sent_before[path] = _last_order_before(path, venue)
+        last = _sent_before[path]
         seen = {**(seen or {}), '?': {'root': root, 'lots': lots, 'legs': [
             {'at': last, 'lots': lots, 'status': 'sent', 'broker_ack': True, 'intent': 'reduce'}]}}
     rows = dict(seen)
@@ -1652,74 +1682,98 @@ def _unread_filled(path, venue, root, lots, nets, rows=None):
     """How many lots of `root` the closes sent and never reported took off the account while the park file does not tell: one
     contract month is short by just what was sent, all of it or its last order alone (_claimed_part), or by more than all of it:
     the user closed there as well. They count as filled from then on (_filled_records) — sent again they would be the user's own.
-    0.0 whenever that is not what the account (`nets`) shows, or it cannot be told. `rows`: the park file does read, and these
-    are its rows: only what was counted before."""
-    known, seen = _unread_known(path, venue, root, lots) if rows is None else rows, _filled_records(path)
-    for key, row in known.items() if nets is not None and rows is None else ():
+    Only the months the bot's book holds are looked at. 0.0 whenever that is not what the account (`nets`) shows, or it cannot be
+    told. `rows`: the park file does read and these are its rows, not claimed yet: compared the same, nothing noted — the claim's."""
+    known, seen, found = _unread_known(path, venue, root, lots) if rows is None else rows, _filled_records(path), {}
+    in_book = _in_book_months(venue, root) if nets is not None else None
+    for key, row in known.items() if nets is not None else ():
         legs, one = row.get('legs') or [], 'net_expected' in row
         exp, park = {key: row['net_expected']} if one else row.get('months_expected'), key if one else f'{venue}:{key}'
-        if key == '?' or exp is None or not legs or row.get('halted') or any(float(l.get('lots') or 0) * lots <= 0 for l in legs) \
+        if key == '?' or row.get('root') != root or exp is None or not legs or row.get('halted') or any(float(l.get('lots') or 0) * lots <= 0 for l in legs) \
                 or _row_booked(park, row) is not False:
             continue
-        moved = {c: d for c in (exp if one else {*exp, *nets}) if abs(d := float(nets.get(c) or 0) - float(exp.get(c) or 0)) > 1e-9}
+        moved = {c: d for c in (exp if one else {*exp, *nets})
+                 if in_book(c) and abs(d := float(nets.get(c) or 0) - float(exp.get(c) or 0)) > 1e-9}
         if len(moved) != 1:
             continue
         (contract, d), sent = next(iter(moved.items())), float(row['lots'])
         n = next((float(n) for n in (sent, legs[-1]['lots']) if abs(d - float(n)) < 1e-9), sent if d * sent > 0 and abs(d) > abs(sent) else 0.0)
+        if rows is not None:
+            found[key] = abs(n)
+            continue
         old = seen.get(key) if set((seen.get(key) or {}).get('ats') or ()) & {l.get('at') for l in legs} else None
         if n and (old is None or abs(n) > abs(old['lots'])):
             seen[key] = {'root': row['root'], 'contract': contract, 'lots': n, 'ats': [l['at'] for l in legs],
                          'park_id': _park_id(park, row), 'told': old['told'] if old else 0.0}
             _save_filled(path)
-    return sum(abs(r['lots']) for r in _filled_of(path, root, lots, known, rows is not None))
+    for r in _filled_of(path, root, lots, known, rows is not None):
+        found[r['key']] = max(found.get(r['key'], 0.0), abs(r['lots']))
+    return sum(found.values())
+
+
+def _in_book_months(venue, root):
+    """Is this contract in a month the bot's book of `root` holds? Always, for a book without months or with a guessed one."""
+    from lib import portfolio
+    book, month = portfolio.ledger_positions(venue).get(root) or {}, portfolio._contract_month_fn(venue)
+    if not book.get('months') or book.get('months_guess') or not month:
+        return lambda c: True
+    return lambda c: month(c) in book['months']
 
 
 def _filled_of(path, root, lots, known, known_all=False):
-    """The records of `root` on the side of `lots` that still stand: not booked, and for the row parked under that key now (`known`;
+    """The records of `root` on the side of `lots` (None, 0: any) that still stand: not booked, and for the row parked under that key now (`known`;
     none there: still one, unless `known_all`)."""
     from lib import portfolio
     out = []
     for key, r in _filled_seen.get(path, {}).items():
         row = known.get(key)
-        if r['root'] == root and r['lots'] * lots > 0 and (not known_all if row is None else set(r['ats']) & {l.get('at') for l in row.get('legs') or []}):
+        if root in (None, r['root']) and (not lots or r['lots'] * lots > 0) and (not known_all if row is None else set(r['ats']) & {l.get('at') for l in row.get('legs') or []}):
             try:
                 if portfolio.late_fill_booked(r['park_id']):
                     continue
             except OSError:
                 pass   # not known: never sent again for that
-            out.append(r)
+            out.append({**r, 'key': key})
     return out
 
 
-def _tell_filled(path, venue, root, lots):
-    """One order_errors row per close counted as filled: released once the claim has booked it (its park id)."""
+def _tell_filled(path, venue, root=None, lots=0):
+    """One order_errors row per close counted as filled: released once the claim has booked it (its park id). Said once the row is
+    written; not written → again at the next look, each round the park file does not read."""
     from lib import portfolio
+    _filled_records(path)   # after a restart too
     for r in _filled_of(path, root, lots, {}):
-        if abs(r['lots']) > r['told']:
-            r['told'] = abs(r['lots'])
+        if abs(r['lots']) > r['told'] and getattr(portfolio, 'tell_close_seen_filled', lambda *a: True)(r['root'], venue, r['park_id']):   # a half-updated lib
+            guard.audit('close_seen_filled', venue=venue, symbol=r['root'], lots=abs(r['lots']), park_id=r['park_id'])
+            _filled_seen[path][r['key']]['told'] = abs(r['lots'])
             _save_filled(path)
-            guard.audit('close_seen_filled', venue=venue, symbol=root, lots=abs(r['lots']), park_id=r['park_id'])
-            getattr(portfolio, 'tell_close_seen_filled', lambda *a: None)(root, venue, r['park_id'])   # a half-updated lib
 
 
-def _filled_told_by_close(path, root, lots):
+def _filled_to_tell(path, root, lots):
     """全部平倉 says it itself: (the park id for its row, was that order said before)."""
-    pid, told = None, True
+    rows = _filled_of(path, root, lots, {})
+    return rows[-1]['park_id'] if rows else None, all(r['told'] >= abs(r['lots']) for r in rows)
+
+
+def _filled_told(path, root, lots):
+    """…and its row is written."""
     for r in _filled_of(path, root, lots, {}):
-        pid, told = r['park_id'], told and r['told'] >= abs(r['lots'])
-        r['told'] = abs(r['lots'])
-    if not told:
-        _save_filled(path)
-    return pid, told
+        _filled_seen[path][r['key']]['told'] = abs(r['lots'])
+    _save_filled(path)
 
 
 def _less_unread_filled(path, venue, root, signed_diff, lots, nets):
     """`lots` of a close about to go, less what an unreported one before it already closed (_unread_filled); 0 = nothing to send.
-    The user is asked to look at that order, once each."""
+    What the account is short of the book is off `lots` already (portfolio.hand_wired_reduce_cap): not taken off twice. The user
+    is asked to look at that order, once each."""
+    from lib import portfolio
     gone = _unread_filled(path, venue, root, signed_diff, nets)
     if not gone:
         return lots
-    left = max(0, int(round(lots - gone)))
+    book, in_book, side = float((portfolio.ledger_positions(venue).get(root) or {}).get('qty') or 0), _in_book_months(venue, root), \
+        -1 if signed_diff > 0 else 1
+    held = sum(float(n) for c, n in (nets or {}).items() if in_book(c) and (venue != venue_traits.PRESIDENT or c[:len(root)] == root)) * side
+    left = max(0, int(round(lots - max(0.0, gone - max(0.0, book - max(0.0, held)))))) if nets is not None else max(0, int(round(lots - gone)))
     logging.warning(f"[reconciler/{venue}] {root}: the account is {gone:g} short by the close sent before — counted as filled, "
                     f"{left} of {lots} sent")
     _tell_filled(path, venue, root, signed_diff)
@@ -2451,6 +2505,7 @@ def _president_claim_pending(started):
         pending = _parked(PENDING_SENT_PATH)
     except PendingUnreadable as e:
         _note_pending_unreadable(None, e)
+        _tell_filled(PENDING_SENT_PATH, venue_traits.PRESIDENT)
         return
     _book_filled_records(pending, PENDING_SENT_PATH, venue_traits.PRESIDENT, lambda: _save_claimed(pending, venue_traits.PRESIDENT))
     if not pending:
@@ -2933,6 +2988,7 @@ def _sinopac_claim_pending(started):
         pending = _parked(SINOPAC_PENDING_PATH)
     except PendingUnreadable as e:
         _note_sinopac_pending_unreadable(None, e)
+        _tell_filled(SINOPAC_PENDING_PATH, venue_traits.SINOPAC)
         return
     _book_filled_records(pending, SINOPAC_PENDING_PATH, venue_traits.SINOPAC,
                          lambda: _save_claimed(pending, venue_traits.SINOPAC, path=SINOPAC_PENDING_PATH, save=_save_sinopac_pending))

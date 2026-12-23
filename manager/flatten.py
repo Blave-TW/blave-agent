@@ -462,26 +462,24 @@ def _unreadable_hold(venue, path, key, side, now):
 
 
 def _unread_gone(vid, key, side):
-    """(the bot's lots a close sent before took off the account with no report, (the park id of that close, said before)): counted
-    as filled, by this run or before it (reconciler._unread_filled) — closing them again takes the user's. (0.0, None) when not known."""
+    """(the bot's lots a close sent before took off the account with no report, for its row: (the park id of that close, said
+    before, what to call once the row is written)): they count as filled (reconciler._unread_filled) — closing them again takes the user's. No row (None) when the park
+    file reads: the claim books them, nothing is wrong. (0.0, None) when not known."""
     venue = venue_of(vid)
     path = {venue_traits.CAPITAL: CAPITAL_PENDING_PATH, _SINOPAC: SINOPAC_PENDING_PATH, venue_traits.PRESIDENT: PRESIDENT_PENDING_PATH}.get(venue)
     if not path:
         return 0.0, None
-    nets, rows = None, None
     try:
         rows = _park_rows(path)
+        if not rows:
+            return 0.0, None
     except (OSError, ValueError):
-        try:
-            nets = _president_base() if venue == venue_traits.PRESIDENT else (_capital_base if venue == venue_traits.CAPITAL else _sinopac_base)(key)
-        except Exception as e:   # what was counted before still holds
-            logging.error(f"[{vid}] {key}: whether the close before filled is not known ({type(e).__name__}: {e})")
-    if rows is not None and not os.path.exists(path + ".filled"):
-        return 0.0, None   # the claim's to settle
-    try:
+        rows = None
+    try:   # None: not read — what was counted before still holds
+        nets = _president_base() if venue == venue_traits.PRESIDENT else (_capital_base if venue == venue_traits.CAPITAL else _sinopac_base)(key)
         rec, sign = _reconciler(), -1.0 if side == "long" else 1.0
         gone = rec._unread_filled(path, venue, key, sign, nets, rows)
-        return gone, rec._filled_told_by_close(path, key, sign) if gone else None
+        return gone, (*rec._filled_to_tell(path, key, sign), lambda: rec._filled_told(path, key, sign)) if gone and rows is None else None
     except Exception as e:
         logging.error(f"[{vid}] {key}: whether the close before filled is not known ({type(e).__name__}: {e})")
         return 0.0, None
@@ -2091,6 +2089,7 @@ def _flatten():
     # per venue (the book is): {vid: keys}
     closed_by, unclosed_by, swept_by = {}, {}, {}
     own_by = {}   # {vid: {key: what the account holds beside the book}}, as read before anything was sent
+    to_claim = set()   # (vid, key) part of whose book an earlier close took off the account: the claim books it
     # bot book keys whose position is still open after this run (skipped or
     # failed) — the end-of-run ledger sweep must not zero them, or 啟動下單
     # re-buys the whole target on top of the position that is still there
@@ -2290,13 +2289,16 @@ def _flatten():
                 if gone:
                     size = min(size, float(book_lots) - gone)
                     logging.warning(f"[{vid}] {key}: the account is {gone:g} short by the close sent before — counted as filled")
-                    unclosed.add(key)   # the claim takes them off the book once the park file reads
                     own_by.get(vid, {}).pop(key, None)
-                    _note(vid, key, "unconfirmed")
-                    import lib.portfolio as _pf
-                    say, extra = _pf.close_seen_filled_row(key, which[0])
-                    _record_order_error(key, vid, "close-all: " + say, extra=extra, repeat=which[1])   # said before: a silent row, for this press's page
-                    errors += 1
+                    to_claim.add((vid, key))   # its book row stays: the claim takes them off it
+                    if which:
+                        unclosed.add(key)
+                        _note(vid, key, "unconfirmed")
+                        import lib.portfolio as _pf
+                        say, extra = _pf.close_seen_filled_row(key, which[0])
+                        if _record_order_error(key, vid, "close-all: " + say, extra=extra, repeat=which[1]):   # said before: a silent row, for this press's page
+                            which[2]()
+                        errors += 1
                     if size <= 0:
                         continue
                 held_back = _held(vid, key)
@@ -2541,7 +2543,7 @@ def _flatten():
                      if not any((v, k) in parked_held for v in (vid, venue_of(vid), None))}
         # a key with one row closed and another left open is still open
         done -= unclosed_by[vid]
-        done -= _close_unclaimed(vid, done)
+        done -= _close_unclaimed(vid, done) | {k for v, k in to_claim if v == vid}
         try:
             if per_venue:
                 zero_ledger_symbols(done, venue=vid)

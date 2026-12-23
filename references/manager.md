@@ -655,10 +655,13 @@ fill could silently go missing from the book now fail loud instead:
   it back too, and one that close-all sent; while one is there the park record counts as unreadable. Close-all goes by
   the same small files and the same 16 minutes (row `manual_close_required`, reason `queued` with `until`; before the
   open `no_record`). Never delete, edit or move one. Before a second close goes, both read the account: one contract
-  month short by what the unreported close asked for, or by more, = it filled, and those lots are not sent again. That is
+  month the book holds short by what the unreported close asked for, or by more, = it filled, and those lots are not sent
+  again; another month is the user's. Close-all compares the same way while the park file reads and the claim has not run
+  (no row, not a failure: the claim books them). Three claims in a row that do not get `<park file>.lock` = a park file that
+  does not read. The time of the last send not to be read either: when the park files and that marker were last written. That is
   kept in `<park file>.filled` (contract, lots, send times), so a restart and close-all go by it whatever the user trades
   there afterwards; once the park file reads, the claim books those lots by it and deletes it. One `close_seen_filled` row
-  per order asks the user to check it and, if it did not fill, to close that many lots; it is released when the lots are booked.
+  per order, noted as said once the row is written, asks the user to check it and, if it did not fill, to close that many lots; it is released when the lots are booked.
   Lots the user closed by hand in that number read the same. `.filled` refused by the disk: this process remembers and
   tries again each round, any other goes by the account alone (short by that much or more). An account that cannot be read, or
   a send with no account read before it, leaves it as before: the close goes. Gaps, all with the user's own lots in the same

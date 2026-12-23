@@ -585,6 +585,22 @@ for vid in BROKERS:
         r = press(ws)
         left = get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"]
         check(left == size, f"{vid}:紀錄讀不到、也沒有小檔,最後一張單在 {ago // 60} 分鐘前:{'先不送' if size == 10 else '照送'}", (left, errs(ws), r.out[-400:]))
+    # that marker does not read either: when it was last written still tells, not the moment of the press — each press would wait anew
+    for ago, size in ((600, 10), (17 * 60, 5)):
+        ws = world(vid, 5, 10)
+        last_sent(ws, vid, 0)
+        for lib in (f"order_{vid}", f"{vid}_vault"):
+            with open(os.path.join(ws, "lib", lib + ".py"), "a") as f:
+                f.write("\nimport time as _t\nLAST_ORDER_PATH = 'sim/marker'\ndef last_order_at(*a):\n    return _t.time()\n")
+        for f in ("sim/marker", path_of(vid)):
+            with open(os.path.join(ws, f), "w") as fh:
+                fh.write("{")
+            os.utime(os.path.join(ws, f), (time.time() - ago,) * 2)
+        press(ws)
+        r, until = press(ws), (errs(ws) or [{}])[-1].get("until", 0)
+        left = get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"]
+        check(left == size and (size == 5 or abs(until - (time.time() - ago + 16 * 60)) < 90),
+              f"{vid}:紀錄與最後送單時間都讀不到、{ago // 60} 分鐘前寫的,按兩次:{'先不送,時間不重算' if size == 10 else '照送'}", (left, until - time.time(), errs(ws), r.out[-400:]))
     # what this run itself sends is no order of before: a second symbol does not wait for the first
     ws, mxf = world(vid, 5, 10), {"capital": "MTX2611"}.get(vid, "MXF")
     last_sent(ws, vid, 17 * 60)
@@ -698,6 +714,58 @@ for vid in BROKERS:
     got = again(ws, "target[0] = 0; rounds(25); print(json.dumps([sent, acct()]))", 3000)
     check(got == [[], 10.0], f"{vid}:…那個檔壞了:照帳戶看,少得比送的多,不再送", got)
 
+# …whatever the user holds there themselves: nothing at all (the usual account), less than the bot, as much. The lots the account is short
+# of the book are taken off once, not by the cap and by this too (audit fix-028-ledger-seed-r2 P1); another month is not the bot's (P2)
+for vid in BROKERS:
+    con, other = BROKERS[vid][0], {"TMFK6": "TMFL6", "TM2611": "TM2612"}[BROKERS[vid][0]]
+    for how, miss in (("只留在小檔", MISS % 3), ("停放後才讀不到", "rounds(1); target[0] = 3; plan.append((0, False)); rounds(1); bad(); ")):
+        for own in (0, 1, 2, 5):
+            soon = "" if vid == "president" and not own else "rounds(3); "   # it does not hold a second close back with none of the user's
+            _, got = play(vid, FILL + BAD + miss + soon + "move(-2); rounds(17); a = len(row()); target[0] = 0; rounds(6); b = [list(sent), acct()]\n"
+                          "good(); rounds(8); print(json.dumps([a, b, sent, acct(), held(), legs(), guard.halted()]))", 5 + own)
+            check(got == [1 if own else 0, [[-2, -3], float(own)], [-2, -3], float(own), 0.0, 0, False],
+                  f"{vid}:先減的 2 口成交沒回報({how})、之後出場,用戶自己有 {own} 口:平剩下的 3 口,用戶的不動,讀得到後帳本 0、不買回", got)
+    _, got = play(vid, FILL + BAD + MISS % 0 + ("" if vid == "president" else "rounds(3); ") + "move(-5); rounds(25); a = [list(sent), acct()]; good(); rounds(8); print(json.dumps([a, sent, acct(), held(), legs(), guard.halted()]))", 5)
+    check(got == [[[-5], 0.0], [-5], 0.0, 0.0, 0, False], f"{vid}:…用戶沒有自己的口數、整張成交沒回報:不再送,讀得到後帳本 0、不反向", got)
+    _, got = play(vid, FILL + BAD + MISS % 0 + "rounds(3); move(-5); rounds(25); print(json.dumps([sent, acct(), row()]))", 7)
+    check(got == [[-5], 2.0, [["TMF", vid, None, True]]], f"{vid}:…用戶只有 2 口、整張成交沒回報:不再送,請他核對一次", got)
+    # said once its row is in the file, not before; not written: at the next look, whatever stopped it
+    _, got = play(vid, FILL + BAD + MISS % 0 + "rounds(3); move(-5); real_ = p.atomic_replace\n"
+                  "def no(a, b):\n    if str(b).endswith('order_errors.json'): raise PermissionError('locked')\n    real_(a, b)\n"
+                  "p.atomic_replace = no; rounds(20); told = lambda: [r['told'] for r in json.load(open(PATH + '.filled')).values()]; a = [row(), told()]\n"
+                  "p.atomic_replace = real_; rounds(1); b = [len(row()), told()]; rounds(5); c = len(row())\n"
+                  "for i in range(8): p._record_order_error('*', vid, 'x%d' % i, extra={'kind': 'x'})\n"
+                  "print(json.dumps([a, b, c, sent, len(row()), len(json.load(open('manager/order_errors.json')))]))", 10)
+    check(got == [[[], [0.0]], [1, [5.0]], 1, [-5], 1, 5], f"{vid}:…那一列寫不進去:不算講過,寫得進去時補講,只有一列;剛寫的不會被別的列擠掉", got)
+    _, got = play(vid, FILL + BAD + MISS % 3 + "rounds(3); move(-2); real_ = p.atomic_replace\n"
+                  "def no(a, b):\n    if str(b).endswith('order_errors.json'): raise PermissionError('locked')\n    real_(a, b)\n"
+                  "p.atomic_replace = no; rounds(20); a = len(row()); target[0] = 5; p.atomic_replace = real_; rec._filled_seen.clear(); rounds(1); print(json.dumps([a, len(row())]))", 10)
+    check(got == [0, 1], f"{vid}:…之後沒有平倉要送、程式也重開過:照樣補講", got)
+    if vid != "president":   # its rows are one month each
+        MONTHS = ("p._contract_month_fn = lambda v: lambda c: {%r: '2026-11', %r: '2026-12'}.get(c)\nb_ = p.ledger_positions\n"
+                  "p.ledger_positions = lambda *a, **k: {r: ({**v, 'months': {'2026-11': v['qty']}, 'months_guess': False} if v.get('qty') else v) for r, v in b_(*a, **k).items()}\n"
+                  "x = [5.0]; rec._capital_nets = rec._sinopac_nets = lambda root=None: {contract: acct(), %r: x[0]}\n") % (con, other, other)
+        _, got = play(vid, MONTHS + FILL + BAD + MISS % 0 + "rounds(3); x[0] = 0.0; rounds(25); print(json.dumps([sent, acct(), row()]))", 5)
+        check(got == [[-5, -5], 0.0, []], f"{vid}:…少的是用戶另一個月份:不是那張成交,等滿照送", got)
+        _, got = play(vid, MONTHS + FILL + BAD + MISS % 0 + "rounds(3); x[0] = 0.0; move(-5); rounds(25); print(json.dumps([sent, acct(), len(row())]))", 10)
+        check(got == [[-5], 5.0, 1], f"{vid}:…那張成交了、用戶同時平掉另一個月份:不再送", got)
+
+# the park file reads, but no reconciler has claimed the close in it: 全部平倉 compares the account itself (same audit, question 5)
+for vid in BROKERS:
+    for goal, own in ((0, 5), (0, 0), (3, 5), (3, 0), (3, 1)):
+        gone = 5 - goal
+        ws, out = play(vid, f"T[0] -= 1500\nrounds(1); target[0] = {goal}; plan.append((0, False)); rounds(1); move(-{gone}); print(json.dumps(sent))", 5 + own)
+        last_sent(ws, vid, 1500)
+        before = len(errs(ws))   # the reconciler's own row of that park
+        r = press(ws)
+        left, rows = get(ws, f"sim/{vid}.json")["positions"].get(BROKERS[vid][1], {}).get("size", 0), errs(ws)[before:]
+        check(out == [-gone] and left == own and not r.returncode and not rows, f"{vid}:停放檔讀得到、還沒認領,先平的 {gone} 口已成交、用戶自己有 {own} 口,按平倉:{'不送' if not goal else '只平剩下的'},不算失敗、不寫列",
+              (out, left, rows, book(ws, vid), r.out[-600:]))
+        got = run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {vid!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS +
+                  "s = json.load(open(simf)); s['positions'].setdefault(SYM, {'side': 'long', 'size': 0}); json.dump(s, open(simf, 'w'))\n"
+                  "target[0] = 0; rounds(4); a = held(); start(); rounds(4); print(json.dumps([a, sent, acct(), held(), (p.ledger_positions(name).get('TMF') or {}).get('side') if held() else None]))")
+        check(got == [0.0, [], float(own), 0.0, None], f"{vid}:…對帳接手、按啟動之後:帳本 0,什麼都不送", got)
+
 # started again while the file does not read: what was sent and not noted is in small files beside it, and goes back once
 for vid in BROKERS:
     def again(ws, body, later=300):
@@ -797,6 +865,18 @@ for vid in BROKERS:
     _, got = play(vid, BAD + "rounds(1); target[0] = 0; plan.append((0, False)); rounds(1)\nlock = p._file_lock\ndef no(path, s):\n    if path.startswith(PATH): raise PermissionError('read-only')\n    return lock(path, s)\n"
                   f"p._file_lock = no; move(-5); getattr(rec, '_' + vid + '_claim_pending')(T[0]); a = [legs(), small()]\n{call.replace('MXF', 'TXF')}\nprint(json.dumps([a, legs(), small()]))", 10)
     check(got == [[0, 0], 1, 0], f"{vid}:鎖檔開不了:照舊認領、照舊停放,不會一直不認領", got)
+    # another process never lets go of it: from the third claim in a row it is a park file that does not read (audit fix-028-ledger-seed-r2, question 3)
+    HELD_BY_OTHER = ("rounds(1); target[0] = 0; plan.append((0, False)); rounds(1); lock = p._file_lock\n"
+                     "def no(path, s):\n    if path.startswith(PATH): raise TimeoutError('held')\n    return lock(path, s)\np._file_lock = no\n"
+                     "hold = lambda: len([r for r in json.load(open('manager/order_errors.json')) if r.get('kind') == 'tw_entry_hold']) if os.path.exists('manager/order_errors.json') else 0\n")
+    _, got = play(vid, FILL + BAD + HELD_BY_OTHER + "rounds(2); a = hold(); rounds(1); b = hold(); rounds(10); c = list(sent); rounds(10); d = [list(sent), hold()]\n"
+                  "p._file_lock = lock; rounds(8); print(json.dumps([a, b, c, d, sent, acct(), held(), legs(), small(), guard.halted()]))", 10)
+    check(got == [0, 1, [-5], [[-5, -5], 1], [-5, -5], 5.0, 0.0, 0, 0, False], f"{vid}:停放檔的鎖一直拿不到、上一筆沒成交:第三輪起寫一列,等滿 16 分鐘再送,放開後帳本 0", got)
+    _, got = play(vid, FILL + BAD + HELD_BY_OTHER + "rounds(2); move(-5); rounds(25); a = [list(sent), acct(), len(row())]\n"
+                  "p._file_lock = lock; rounds(8); print(json.dumps([a, sent, acct(), held(), legs(), guard.halted()]))", 10)
+    check(got == [[[-5], 5.0, 1], [-5], 5.0, 0.0, 0, False], f"{vid}:…上一筆晚點成交了:不再送,放開後帳本 0", got)
+    _, got = play(vid, BAD + HELD_BY_OTHER + "rounds(2); p._file_lock = lock; rounds(1); p._file_lock = no; rounds(2); print(json.dumps([hold(), sent]))", 10)
+    check(got == [0, [-5]], f"{vid}:…中間拿到過一次就重算,不寫列", got)
 
 # a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses comes off the
 # book, up to all of it (Wei 12-23)

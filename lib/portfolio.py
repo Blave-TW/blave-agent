@@ -569,7 +569,7 @@ def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
     tried (measured UX complaint). Best-effort; keeps the newest 5.
     No lock on the file, on purpose: two processes writing in the same instant can lose one row of a notice, never an
     order or the book; a rejection comes back next round, and a machine-wide close writes its missing rows at the end.
-    `extra` adds fields (e.g. kind/symbols for the platform to route on).
+    `extra` adds fields (e.g. kind/symbols for the platform to route on). True once the row is in the file.
     repeat=True (a throttled repeat, _order_error_fresh): the newest row of this
     symbol + exchange + reason gets last_at and count instead of a new row; none (pushed out of
     the 5) → a new row marked `silent`: the platform sends nothing for it. extra['next_retry_at'] (an entry leg's
@@ -615,6 +615,7 @@ def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
         with open(tmp, 'w') as f:
             json.dump(rows, f, indent=2)
         atomic_replace(tmp, path)
+        return True
     except Exception as e:
         logging.warning(f'failed to record order error: {e}')
 
@@ -627,11 +628,13 @@ def _keep_order_error_rows(rows, row=None):
     out a parked, close-all or any other row, nor the other way round. Rejection rows (`leg`, no
     kind — reconcile's send): a silent one goes first, then the oldest, but not a notice row
     (`since`) inside REJECT_NOTIFY_WINDOW_S while another can go — _RejectBackoff caps those at
-    ORDER_ERROR_ROWS per window, so the reporter reads each. Every other row: the oldest goes.
+    ORDER_ERROR_ROWS per window, so the reporter reads each. Every other row: the oldest goes, but a close_seen_filled
+    (said once per order, never again) not inside that window while another can.
     `row`, just written, goes last in its budget."""
     fresh = (datetime.utcnow() - timedelta(seconds=REJECT_NOTIFY_WINDOW_S)).isoformat()
     rej = lambda r: isinstance(r, dict) and r.get('leg') in ('entry', 'reduce') and not r.get('kind')  # noqa: E731
     told = lambda r: r.get('since') is not None and not r.get('silent') and str(r.get('ts') or '') >= fresh  # noqa: E731
+    once = lambda r: isinstance(r, dict) and r.get('kind') == KIND_SEEN_FILLED and not r.get('silent') and str(r.get('ts') or '') >= fresh  # noqa: E731
     for mine in (True, False):
         while True:
             idx = [i for i, r in enumerate(rows) if rej(r) == mine]
@@ -643,7 +646,7 @@ def _keep_order_error_rows(rows, row=None):
                 drop = ([i for i in pool if rows[i].get('silent') is True] or pool
                         or [i for i in idx if rows[i] is row and not told(row)] or others)
             else:
-                drop = others
+                drop = [i for i in others if not once(rows[i])] or others
             del rows[drop[0]]
     return rows
 
@@ -4320,8 +4323,9 @@ def close_seen_filled_row(symbol, park_id):
 
 
 def tell_close_seen_filled(symbol, venue, park_id):
+    """True once its row is written."""
     say, extra = close_seen_filled_row(symbol, park_id)
-    _record_order_error(symbol, venue, say, extra=extra)
+    return _record_order_error(symbol, venue, say, extra=extra)
 
 
 def _tell_book_unclear(symbol, venue):

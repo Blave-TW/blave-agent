@@ -554,6 +554,8 @@ EXEMPT = {
     "_rebase_to_account": "_rebase_ledger_symbol resolves",
     "_hand_close_read": "both callers resolve", "_hand_wired_held": "only from _still_open, which resolves", "_kick_again": "only from settle_hand_closes",
     "_settle_hand_row": "only from settle_hand_closes", "_take_off_book": "only from settle_hand_closes",
+    "name_unparked_rows": "a TW broker's row, by venue_of", "tell_close_seen_filled": "message text",
+    "_tell_left_open": "only from _settle_book_check and _tell_*, with book_venue()",
     "_tw_parked_roots": "only from settle_hand_closes; a park file by venue_of",
     "_restart_book": "its three callers resolve", "_check_order_log": "_bad_line_counts resolves",
     **{n: "only from reconcile with book_venue(), and book_check_for_close, which resolves" for n in (
