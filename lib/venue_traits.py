@@ -339,12 +339,41 @@ def listed_modes(venue):
     return LISTED_MODES[venue] if held or held is None and _key_bound() else ()
 
 
+_HL_KEY_LINE_RE = re.compile(r"^\s*HYPERLIQUID(?:__A[0-9]{1,3})?_(?:API|SECRET)_KEY\s*=", re.I | re.M)
+
+
+def hand_keyed():
+    """.env has Hyperliquid keys and none of them came through the connect flow: no credential-store marker, and the
+    connect record names no key bound here. Written by hand before Hyperliquid was open, they were never read or
+    signed with, and stay so: opening the venue must not pause a machine for them. A key the flow did bind keeps the
+    venue awake whatever .env says now (a main wallet's key pasted over its marker is refused and pauses), and so does
+    a .env or a record that does not read: asleep, close-all would skip its positions without a word. A connect
+    waiting to be approved is not a bound key."""
+    try:
+        with open(os.path.join(_workspace(), ".env"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return False
+    if not _HL_KEY_LINE_RE.search(text) or _BOUND_KEY_RE.search(text):
+        return False
+    try:
+        with open(_connect_record(), encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get("keys") == {}
+
+
 def unverified():
     """Venue ids that declare verified_modes and have none yet: kept off every surface. A
     venue without the cell (every venue that shipped verified, an agent-written lib)
-    is not in it, nor one this machine was let in to (listed_modes)."""
+    is not in it, nor one this machine was let in to (listed_modes). Hyperliquid is in it too where its
+    keys were written by hand (hand_keyed)."""
     return frozenset(v for v, t in TRAITS.items()
-                     if "verified_modes" in t and not verified_modes(v) and not listed_modes(v))
+                     if "verified_modes" in t and not verified_modes(v) and not listed_modes(v)) \
+        | (frozenset(("hyperliquid",)) if hand_keyed() else frozenset())
 
 
 def dormant(workspace):

@@ -543,6 +543,9 @@ def _locked():
     if not acct.VERIFIED_MODES:
         raise HyperliquidOrderError("Hyperliquid is not verified for Blave yet (venue_traits verified_modes empty); "
                                     "nothing signed")
+    if getattr(acct.venue_traits, "hand_keyed", lambda: False)():  # refused without a pause: these keys never traded
+        raise HyperliquidOrderError("the Hyperliquid keys in .env were not made by Blave's connect box; nothing signed. "
+                                    "Connect Hyperliquid there")
 
 
 def _sign(env, action, nonce, expires_after):

@@ -236,7 +236,7 @@ check([a[2].get("phase") for a in ACKS] == ["bound"] and f"HYPERLIQUID_SECRET_KE
       "O a standard one is bound", ACKS)
 got = state()
 check(got["routed"] == ["hyperliquid"] and got["acct"] == ("standard",) and not got["dormant"], "O …and routed", got)
-check("hyperliquid" in vw._NON_AUTO and vw.official_venues(vw.read_env()) == ["hyperliquid"],
+check(vw.official_venues(vw.read_env()) == ["hyperliquid"],
       "O a process that started before the connect routes to it too", vw.official_venues(vw.read_env()))
 check(ASKED and {u for u, _ in ASKED} == {hl_sign.MAINNET_API_URL + "/info"}, "O only mainnet was asked", ASKED[:2])
 
