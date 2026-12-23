@@ -88,7 +88,7 @@ const MENU_CASES = [
 ];
 (async () => {
   for (const [name, o, want] of MENU_CASES) { const got = await menuGo(o); ok("② 選單「報告」:" + name, got === want, got); }
-  ok("② 選單「報告」的 gate 跟 envPaint 同一支 envGated(trade.js),「準備好了」分得出來", /const gk = envGated\(\), ready = gk === "ready", gate = !!gk;/.test(cutFn(trSrc, "envPaint"))
+  ok("② 選單「報告」的 gate 跟 envPaint 同一支 envGated(trade.js),「準備好了」分得出來", /const gate = !!envGated\(\);/.test(cutFn(trSrc, "envPaint"))
     && /if \(kind === "running" && typeof hoPendingId === "function" && hoPendingId\(\)\) return "ready";/.test(cutFn(trSrc, "envGated")) && /return kind !== "running" && kind !== "stopped" \? "gate" : null;/.test(cutFn(trSrc, "envGated")));
   const eg = (cur, kind, pid) => vm.runInNewContext(cutFn(trSrc, "envGated") + "\nenvGated();", { ENV: { cur }, TR_BAGS: { cloud: { st: {} } }, envCloudKind: () => kind, hoPendingId: () => pid });
   const r = [eg("local", "none", null), eg("cloud", "running", "s1"), eg("cloud", "running", null), eg("cloud", "stopped", null), eg("cloud", "none", null), eg("cloud", "loading", "s1")];

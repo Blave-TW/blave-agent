@@ -1036,6 +1036,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("#8 換帳號(epoch 變了):sent / save / saveUnknownAt / reqIds 全清", O.sent === null && O.save === null && O.saveUnknownAt === 0 && J(O.reqIds) === "{}" && J(O.reqFor) === "{}" && O.epoch === 4);
     ok("M2 換帳號:上一個人的過場、在途那一趟、紅字也清(B 的暫停不會併進 A 那一趟)", (() => { const X = Object.assign(ob(9), { pending: { want: "running" }, sending: { halt: 1 }, acctErrs: { okx__a2: { text: "x" } } });
       trCloudOwnerCheck(X); return X.pending === null && J(X.acctErrs) === "{}" && J(X.sending) === "{}" && alertCalls.some((c) => c[0] === "" && c[2] === X); })());
+    { const ov = () => ({ mode: "pnl", days: 7, curve: { curve: [1] }, curveErr: true, perf: {}, perfErr: true, total: 1, gate: "on", flOpen: true, sel: "f1", ui: [1], uiErr: true, geo: {}, at: 9 });
+      const X = Object.assign(ob(9), { ov: ov() }), Y = Object.assign(ob(3), { ov: ov() }), old = X.ov; trCloudOwnerCheck(X); trCloudOwnerCheck(Y);
+      ok("換帳號:總覽的曲線、績效、筆數、事件全清,而且換一份新的物件(在途那一趟認得出過期);選的區間與模式留著;同一個人不動",
+        X.ov !== old && J(X.ov) === J({ mode: "pnl", days: 7, curve: null, curveErr: false, perf: null, perfErr: false, total: null, gate: null, flOpen: false, sel: null, ui: [], uiErr: false, geo: null, at: 0 }) && J(Y.ov) === J(ov()), J(X.ov)); }
     ok("換帳號也清雲端刪除的在途 / 壓抑 / request_id(上一個人的)", CDEL.gone.size === 0 && CDEL.busy.size === 0 && J(CDEL.ids) === "{}");
     O = ob(3, "signedOut"); trCloudOwnerCheck(O);
     ok("#8 登出:一樣全清", O.sent === null && J(O.reqIds) === "{}");
@@ -1522,10 +1526,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trPnlSegments([{ t: 0, v: 5 }]).length === 0 && trPnlSegments([]).length === 0);
     ok("PnL 線段:時間差再大也照連(沒有缺口規則)", trPnlSegments([{ t: 0, v: 1 }, { t: 1e6, v: 2 }]).length === 1);
     const draw = fnS("trDrawCurve");
-    ok("曲線不斷線:畫圖不看缺口、沒有孤立點;圖下不再出「沒開著的時段」那一句(Wei 0.1.8)", !/TR_GAP_S|arc\(/.test(draw) && !/TR_GAP_S|gapNote/.test(src)
+    ok("曲線不斷線:畫圖不看缺口,圓點只有終點是現在或只有一點時才畫(spec empty-no-sentences §1.3);圖下不再出「沒開著的時段」那一句(Wei 0.1.8)", !/TR_GAP_S/.test(draw) && (draw.match(/arc\(/g) || []).length === 1 && /if \(!end\.now && pts\.length > 1\) return;/.test(draw) && !/TR_GAP_S|gapNote/.test(src)
       && /if \(!isPnl\) \{[\s\S]*?trToken\("--color-data-1"\)[\s\S]*?return;\n\s*\}/.test(draw));
-    ok("曲線 canvas 字 12px、讀 --font-mono(canon type.md canvas;字全是數字與時間),先設字級再量字;右軸欄跟著最寬的刻度字走,不是固定 72",
-      /ctx\.font = "12px " \+ trToken\("--font-mono"\);/.test(draw) && (draw.match(/ctx\.font =/g) || []).length === 1
+    ok("曲線 canvas 字 12px、讀 --font-mono(canon type.md canvas),只有右下角「現在」換 --font-sans(漢字不進 mono),先設字級再量字;右軸欄跟著最寬的刻度字走,不是固定 72",
+      /ctx\.font = "12px " \+ trToken\("--font-mono"\);/.test(draw) && (draw.match(/ctx\.font =/g) || []).length === 2 && /if \(live\) ctx\.font = "12px " \+ trToken\("--font-sans"\);/.test(draw)
       && draw.indexOf('ctx.font = "12px') >= 0 && draw.indexOf('ctx.font = "12px') < draw.indexOf("measureText")
       && /const labelW = labels\.reduce\(\(m, s\) => Math\.max\(m, ctx\.measureText\(s\)\.width\), 0\);/.test(draw)
       && /padR = Math\.min\(Math\.max\(72, Math\.ceil\(labelW\) \+ 8\), Math\.floor\(W \* 0\.4\)\)/.test(draw) && /ctx\.fillText\(labels\[i\], W - padR \+ 6, y \+ 4\);/.test(draw));
@@ -1643,7 +1647,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
     const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
     ok("2-4 A′ 不再叫人去事件列找原因(事件列從來不印 halt.reason);改成請 agent 查", ["tr.haltReasonAll", "tr.cloud.haltReasonUnconfirmed"].every((k) => !/事件列/.test(get("zh", k)) && !/Events/.test(get("en", k)) && /agent/.test(get("zh", k)) && /agent/.test(get("en", k))));
-    ok("§3-5 累積損益圖讀屏唸「累積損益曲線」,權益照舊", /t\(isPnl \? "tr\.ov\.curveAriaPnl" : "tr\.ov\.curveAria", \{/.test(src) && /^累積損益曲線/.test(get("zh", "tr.ov.curveAriaPnl")) && /^Cumulative PnL curve/.test(get("en", "tr.ov.curveAriaPnl")));
+    ok("§3-5 累積損益圖讀屏唸「累積損益曲線」,權益照舊", /t\(isPnl \? "tr\.ov\.curveAriaPnl" : line \? "tr\.ov\.curveAria" : /.test(src) && /^累積損益曲線/.test(get("zh", "tr.ov.curveAriaPnl")) && /^Cumulative PnL curve/.test(get("en", "tr.ov.curveAriaPnl")));
     const head = (fnS("trPaintHeadText") + fnS("trPaintHead"));
     ok("§3-8 暫停收斂放開後焦點還回主鈕(停在標題或掉到 body 都不行);只在先前停過焦點時才動", /if \(!flying && TR\.focusParked\) \{ TR\.focusParked = false; const ae = document\.activeElement; if \(!b\.disabled && \(!ae \|\| ae === document\.body \|\| ae === \$\("tr-h"\)\)\) b\.focus\(\); \}/.test(head));
     const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8");
@@ -2182,8 +2186,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     { const all = paint(bag("cloud", { curve: { code: "OK", curve: [], currency: "USDT", baseline_ts: null, today: null, unrealized: null, anomalies: [] } }));
       const one = paint(bag("cloud", { curve: { code: "OK", curve: [{ ts: now - H, equity: 5, basis: "flow0" }], currency: "USDT", baseline_ts: now - H, today: null, unrealized: null, anomalies: [] } }));
       const oneL = paint(bag("local", { curve: { ...LOCAL, curve: [{ ts: now - H, equity: 5, basis: "wallets" }], today: null } }));
-      ok("雲端:讀到了但沒有點 →「還沒有權益快照」(雲端那句,主機自己記);只有一筆 →「紀錄還不夠畫曲線」雲端那句(設計稽核 v030 S6:本機／雲端各一句);當日損益是「—」不是 0", states(all).join() === "tr.ov.emptyCloud" && !canvasOf(all) && dayCell(all).textContent === "—"
-        && states(one).join() === "tr.ov.emptyBaselineCloud" && !canvasOf(one) && states(oneL).join() === "tr.ov.emptyBaseline" && !canvasOf(oneL), J([states(one), states(oneL)])); }
+      ok("舊 api 沒帶 total:沒有點 →「這段期間沒有紀錄。」一句,不整塊藏掉;只有一筆 → 照畫、沒有句子;當日損益是「—」不是 0", states(all).join() === "tr.ov.emptyBaseline" && !canvasOf(all) && dayCell(all).textContent === "—"
+        && states(one).join() === "" && !!canvasOf(one) && states(oneL).join() === "" && !!canvasOf(oneL), J([states(all), states(one), states(oneL)])); }
     { const all = paint(bag("cloud", { curve: { code: "UNREACH", curve: [] }, curveErr: true }));
       ok("雲端:讀不到 →「讀不到」那一句(不是「還沒有紀錄」),當日損益「—」不上色、沒有 0.00", states(all).join() === "tr.ov.curveUnreach" && !canvasOf(all) && dayCell(all).textContent === "—" && dayCell(all).className.includes("na") && !flat(box).some((n) => /0\.00/.test(n.text)));
       const ld = paint(bag("cloud", { curve: null }));
@@ -2197,8 +2201,12 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const more = cls(all, "ov-mi"), msv = (i) => cls(flat(more[i]), "sv")[0], mtip = (i) => cls(flat(more[i]), "tip")[0].textContent;
       ok("ok 格:累積報酬 +12.34% 綠、最大回撤 −6.10% 紅(tooltip 帶 {n} 天);交易次數 1,234 收進「更多指標」第 2 個", stats.length === 6 && sv(0).textContent === "+12.34%" && sv(0).className.includes("pos")
         && sv(1).textContent === "−6.10%" && sv(1).className.includes("neg") && tip(1) === 'tr.ov.perf.ddTipOk|{"n":"12"}' && more.length === 7 && msv(1).textContent === "1,234" && tip(0) === "tr.ov.perf.cumTip");
-      ok("accumulating 格:「資料累積中」(gating,不是壞值);帶 reason 的 tooltip 用 reason 那句、{d} 代入定義句;不帶的用 gating 那句", stats.length === 6
-        && sv(3).textContent === "tr.ov.perf.gating" && sv(3).className.includes("gating") && tip(3) === "tr.ov.perf.reason.flowMerged" && sv(4).textContent === "tr.ov.perf.gating" && tip(4) === "tr.ov.perf.sharpeTipGating");
+      ok("accumulating 格:「—」(缺值 .na);帶 reason 的 tooltip 用 reason 那句、{d} 代入定義句;不帶的用 gating 那句", stats.length === 6
+        && sv(3).textContent === "tr.ov.perf.gating" && sv(3).className === "sv na" && tip(3) === "tr.ov.perf.reason.flowMerged" && sv(4).textContent === "tr.ov.perf.gating" && tip(4) === "tr.ov.perf.sharpeTipGating");
+      { const tcss = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), P3 = JSON.parse(JSON.stringify(PERF)); P3.metrics.cumulative_return = { value: null, status: "accumulating" }; P3.metrics.sortino = { value: null, status: "accumulating" };
+        const a3 = paint(bag("cloud", { curve: CLOUD, perf: P3, gate: "on" })), s3 = flat(cls(flat(cls(a3, "perf-stats")[0]), "stat")[0]);
+        ok("累積報酬累積中:「—」是缺值的樣子,提示講還在累積、帶定義句(不是只剩定義);更多指標的「—」同一個樣子,顏色走 --ink-disabled", cls(s3, "sv")[0].className === "sv na" && cls(s3, "tip")[0].textContent === "tr.ov.perf.accum" && cls(flat(cls(a3, "ov-mi")[2]), "sv")[0].className === "sv na"
+          && [".ov-stats", ".ov-mi"].every((x) => tcss.includes(x + " .sv.na { color: var(--ink-disabled); }")) && !/\.sv\.gating/.test(tcss)); }
       ok("estimate 格(更多指標第 1 個):波動印真數字 45.67%、muted(est);tooltip 講樣本 30 小時", more.length === 7 && msv(0).textContent === "45.67%" && msv(0).className.includes("est") && mtip(0) === 'tr.ov.perf.volTipEstHours|{"n":"30"}');
       // reason 是平台給的字串:原型上的鍵不算、認不得的退回概括那句;estimate 講不出樣本量 → 退回累積中
       const P2 = JSON.parse(JSON.stringify(PERF)); P2.metrics.annual_return.reason = "constructor"; P2.metrics.sharpe.reason = "newcode"; P2.metrics.volatility = { value: 0.1, status: "estimate", reason: "flow_merged" }; P2.metrics.max_drawdown = { value: 0.1, status: "estimate" };
@@ -2228,6 +2236,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const o5 = await load({ tradeEquity: okApi.tradeEquity, tradePerformance: async () => null, tradeEvents: okApi.tradeEvents });
       ok("trLoadCurve:雲端的 tradePerformance 回 null → 讀不到(perf null、perfErr true);這台電腦的幾態另在 check_shell_ov_perf.js", o5.perf === null && o5.perfErr === true);
       const o4 = await (async () => { const b = bag("cloud", {}); b.api = { tradeEquity: async () => { b.ov.days = 7; return CLOUD; }, tradePerformance: okApi.tradePerformance, tradeEvents: okApi.tradeEvents }; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return b.ov; })();
+      const o6 = await (async () => { const b = bag("cloud", {}), fresh = { ...b.ov, curve: null, total: null }; b.api = { ...okApi, tradeEquity: async () => { b.ov = fresh; return { ...CLOUD, total: 1 }; } }; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return b.ov; })();
+      ok("trLoadCurve:等回應的期間換了帳號 → 上一個人的曲線與筆數不寫進新的那一份", o6.curve === null && o6.total === null, J(o6));
       ok("trLoadCurve:等回應的期間切了區間 → 這份不寫進來(curve 仍是 null,由新區間那一趟填)", o4.curve === null && o4.curveErr === false); }
     // 原文:一條畫圖路——總覽三支不看 TR.env(只有資料來源看);曲線一律畫、不再依視角跳過;讀不到那一句與資金異動那一句兩語都在
     ok("總覽的 trPaintOver / trOvStats / trOvCurve 原文裡沒有 TR.env 分支(一條路,TR.env 只決定資料來源)", ["trPaintOver", "trOvStats", "trOvCurve"].every((n) => !/TR\.env\s*[!=]==/.test(cutF(n).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")))
@@ -2236,7 +2246,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
       // spec C-10.1:作廢的七個字串兩語都拿掉(權益畫整段、hover 第三行拿掉);basisNote 留著(那是這台電腦口徑換過,不是資金異動)
       const gone = ["tr.ov.flowNote", "tr.ov.flowTip", "tr.ov.flowWait", "tr.ov.pnlAnom", "tr.ov.vsStart", "tr.ov.vsSeg", "tr.ov.vsBasis"];
-      ok("讀不到那一句講「讀不到」不講「沒有紀錄」;C-10.1 作廢的七個字串兩語都不在、原文也不再引用;basisNote 留著", /讀不到/.test(get("zh", "tr.ov.curveUnreach")) && /不代表沒有紀錄/.test(get("zh", "tr.ov.curveUnreach")) && /Can’t read/.test(get("en", "tr.ov.curveUnreach"))
+      ok("讀不到那一句只講「讀不到」(後半「不代表沒有紀錄」拿掉,spec empty-no-sentences §4 第 8 條);C-10.1 作廢的七個字串兩語都不在、原文也不再引用;basisNote 留著", /讀不到/.test(get("zh", "tr.ov.curveUnreach")) && !/沒有紀錄/.test(get("zh", "tr.ov.curveUnreach")) && /Can’t read/.test(get("en", "tr.ov.curveUnreach"))
         && gone.every((k) => get("zh", k) === null && get("en", k) === null && !src.includes('"' + k + '"')) && !!get("zh", "tr.ov.basisNote")); }
     ok("hover 小卡沒有第三行(相對起點的差額拿掉,C-7.2);多的是回撤那一列與出入金那一列", !/vsSeg|vsBasis|vsStart/.test(cutF("trOvCurve")) && /t\("tr\.ov\.ddRow"/.test(cutF("trOvCurve")) && /trFlHoverLine\(m\.row, multi\)/.test(cutF("trOvCurve")));
     ok("登出:curve 與 curveErr、perf 與 perfErr 一起清", /C\.ov\.curve = null; C\.ov\.ui = \[\]; C\.ov\.uiErr = false; C\.ov\.curveErr = false; C\.ov\.perf = null; C\.ov\.perfErr = false;/.test(src) && /curve: null, curveErr: false, perf: null, perfErr: false,/.test(src));
@@ -2248,7 +2258,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const miss = need.filter((k) => !en.has(k) || !zh.has(k));
       ok("組合績效的 reason 表那幾個 key(map 裡放的、t(\"…\") 掃不到)兩語都在:" + (miss.join() || "無缺"), miss.length === 0);
       // 有沒有這一段看 TR.ov.gate(trLoadCurve 判的那一態);這台電腦與雲端的差只在讀不到那一句、交易次數、「自 MM/DD 起算」(trOvLocal)
-      ok("trOvPerf 原文沒有 TR.env 分支(有沒有這一段看 TR.ov.gate)", !/TR\.env/.test(cutF("trOvPerf")) && /if \(gate !== "on" && gate !== "login" && gate !== "off"\) return frag;/.test(cutF("trOvPerf"))); } }
+      ok("trOvPerf 原文沒有 TR.env 分支(有沒有這一段看 TR.ov.gate)", !/TR\.env/.test(cutF("trOvPerf")) && /if \(TR\.ov\.gate !== "on" \|\| trOvFew\(TR\)\) return frag;/.test(cutF("trOvPerf"))); } }
   /* ── 選擇策略 picker(spec-desktop-strategy-picker,照雲端工作頁 psOpen / psApply;Wei 09-24 採納 §13 三條偏離)──
      純邏輯直接跑;trNames / 表空狀態用 vm 帶假 DOM 跑真的 trAmountTable;接線用原文的字面查。 */
   { const vm = require("vm"), R = path.join(__dirname, "..", "shell", "renderer");
@@ -2384,10 +2394,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const vals = (b) => Object.fromEntries([...b.matchAll(/^\s*("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),?$/gm)].map((m) => [JSON.parse(m[1]), JSON.parse(m[2])]));
       const en = vals(block("en")), zh = vals(block("zh")), keys = ["tr.pick", "tr.pick.title", "tr.pick.hint", "tr.pick.ok", "tr.pick.empty", "tr.pick.gone", "tr.pick.noneChosen"];
       // 0.1.24(設計稽核必改 4,同網頁):兩種模式的標題都是「選擇策略」、提示句拿掉(優化是試算,不會進金額表)
-      ok("i18n:tr.pick.* 兩語都在;標題 = 「選擇策略」(同鈕名);提示句退場;gone 的 en 講 this computer;noneChosen 指向「選擇策略」那顆鈕",
+      ok("i18n:tr.pick.* 兩語都在;標題 = 「選擇策略」(同鈕名);提示句退場;gone 的 en 講 this computer;noneChosen 只講狀態、不點名旁邊那顆鈕(spec empty-no-sentences §4 第 13 條)",
         keys.filter((k) => k !== "tr.pick.hint").every((k) => en[k] && zh[k]) && !zh["tr.pick.hint"] && !en["tr.pick.hint"] && zh["tr.pick.title"] === zh["tr.pick"] && en["tr.pick.title"] === en["tr.pick"]
         && /this computer/.test(en["tr.pick.gone"]) && !/server/.test(en["tr.pick.gone"])
-        && zh["tr.pick.noneChosen"].indexOf("「" + zh["tr.pick"] + "」") >= 0 && en["tr.pick.noneChosen"].indexOf(en["tr.pick"]) >= 0 && zh["tr.pick.ok"] === "確定" && en["tr.pick.ok"] === "Done"); } }
+        && zh["tr.pick.noneChosen"] === "還沒有選策略。" && en["tr.pick.noneChosen"] === "No strategies picked yet." && zh["tr.pick.ok"] === "確定" && en["tr.pick.ok"] === "Done"); } }
   /* ── 0.1.12 市場檢查出貨前整個拿掉:框、金額表、被拒那一句都不看市場;舊開發版機器的報告就算還帶 market_gate 也不理 ── */
   { const vm = require("vm");
     const cutF = (n) => { const i = src.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error("no " + n); };
@@ -2777,7 +2787,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const labels = src.slice(src.indexOf("/* 事件列上的策略名稱"), src.indexOf("\n\n/* ── 開/關視圖")).replace(/^const /gm, "var ");
     vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "\n" + labels + "\n" + src.slice(src.indexOf("const TR_EV_P1 = ["), src.indexOf("function trOvEvents(")).replace(/^const /gm, "var ")
       + src.match(/^let trHistTipEl = [^\n]*/m)[0].replace(/^let /, "var ") + "\n"
-      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFrom"].map(cutF).join("\n"), ctx);
+      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFew", "trOvDays", "trOvFrom"].map(cutF).join("\n"), ctx);
     const now = Math.floor(Date.now() / 1000);
     const CAP = { ts: now - 60, action: "BUY", symbol: "TX2610", exchange: "capital", signed_diff: 2, legs: [{ executed_qty: 2, fill_price: 23000 }] };
     const CAP_SPEC = { ts: now - 50, action: "SELL", symbol: "TMF", exchange: "paper", asset_spec: { type: "futures_contracts", contract_value: 10 }, signed_diff: -3, legs: [] };
@@ -2796,7 +2806,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("下單紀錄:有錢的單 → 表下單位那一行照出", all.some((n) => n.className === "pf-foot unit-note")); }
     ok("下單紀錄:全是口數單 → 表下「金額單位」那一行不出(沒有對象)", !paintHist([CAP, CAP_SPEC]).some((n) => n.className === "pf-foot unit-note"));
     /* ── spec-0.1.19 §1:成交列移出事件、標題列右側「成交 N 筆 · 看交易歷史」、一天一組 .ev-group ── */
-    { const paintEv = (report, days = 7) => { ctx.TR = { st: { report }, list: [], ov: { days, ui: [], uiErr: false } }; ctx.tabbed = null; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)); };
+    { const paintEv = (report, days = 7, o = {}) => { ctx.TR = { st: { report }, list: [], ov: { days, ui: [], uiErr: false, curve: { curve: [] }, ...o } }; ctx.tabbed = null; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)); };
       const err = { ts: now - 30, symbol: "BTCUSDT", error: "boom" };
       const all = paintEv({ orders: [CAP, BTC], order_errors: [err] }), rows = all.filter((n) => n.className === "ev-row").map((r) => r.textContent);
       ok("§1.1 事件不含成交列:買進／賣出不出現在 .ev-row;下單失敗(order_error)照列", !rows.some((x) => /tr\.buy|tr\.sell|TX2610|500TWD/.test(x)) && rows.length === 1 && /tr\.ov\.evErr/.test(rows[0])
@@ -2919,6 +2929,14 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         !!paintEv({ orders: [{ ...CAP, ts: now - 8 * 86400 }] }).some((n) => n.className === "pf-acts ev-fills")
         && !paintEv({ orders: [{ ...CAP, exchange: "paper" }], venues: { president: { credentials: true, pair: true, order: true, account: true } } }).some((n) => n.className === "pf-acts ev-fills")
         && (() => { const e = paintEv({ orders: [] }); return e.some((n) => n.className === "pf-state" && n.textContent === "tr.ov.evEmpty") && !e.some((n) => n.className === "ev-list"); })());
+      { const say = (a) => a.filter((n) => n.className === "pf-state").map((n) => n.textContent).join(), at = (o, r = {}) => paintEv({ orders: [], ...r }, 7, o);
+        ok("紀錄不到兩筆又沒有事件:整塊不出(連標題);有事件、讀不到照出;兩筆以上或舊的來源沒帶 total 時照舊一句", [0, 1].every((total) => at({ total }).length === 1)
+          && at({ total: 1 }, { order_errors: [err] }).some((n) => n.className === "ev-row") && say(at({ total: 0, uiErr: true })) === "tr.ov.evUnreach" && [2, null].every((total) => say(at({ total })) === "tr.ov.evEmpty"), J([0, 1, 2, null].map((total) => say(at({ total })))));
+        { const got = [0, 1].map((total) => at({ total }, { orders: [CAP] })), z = flat(vm.runInContext("trOvEvents(TR.st.report, true)", ctx));
+          ok("紀錄不到兩筆、沒有事件但有成交:只留標題那一行(事件/成交 N 筆 · 看交易歷史),底下沒有句子;缺策略或金額照舊整塊不出",
+            got.every((a) => a[0].kids.length === 1 && a[0].kids[0].className === "pf-sec" && a.some((n) => n.className === "label" && n.textContent === "tr.ov.events") && a.some((n) => n.className === "pf-acts ev-fills") && say(a) === "")
+            && z.length === 1 && say(at({ total: 2 }, { orders: [CAP] })) === "tr.ov.evEmpty" && say(at({ total: 1, uiErr: true }, { orders: [CAP] })) === "tr.ov.evUnreach", J([got.map((a) => a[0].textContent), z.length])); }
+        ok("還不知道有幾筆紀錄:寫載入中,不先寫「沒有事件」再收掉", say(at({ curve: null })) === "tr.loading" && say(at({ curve: null, curveErr: true })) === "tr.ov.evEmpty"); }
       /* d0 釘在台北當天 12:00:這條要 d0-60 與 d0-120 落在同一天、d0-86400-60 落在前一天。用真的現在時刻的話,
          00:00–00:02 之間跑 d0-120 會跨到前一天、多分出一組而假紅;中午離兩邊的午夜都夠遠 */
       { const d0 = Math.floor((Date.now() / 1000 + 8 * 3600) / 86400) * 86400 + 12 * 3600 - 8 * 3600, e2 = [{ ts: d0 - 60, symbol: "A", error: "x" }, { ts: d0 - 120, symbol: "B", error: "y" }, { ts: d0 - 86400 - 60, symbol: "C", error: "z" }];

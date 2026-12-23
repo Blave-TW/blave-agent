@@ -281,7 +281,10 @@ function interpretOverview(res, currency) {
     .map((p) => ({ ts: p.ts, equity: p.equity_usdt, basis: "equity" }));
   const td = o.today && typeof o.today === "object" ? o.today : null;
   const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity } : null;
-  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null } };   // 雲端的未實現先不接:api 這一版回 null,畫面寫「—」
+  // total(起算點之後的總筆數)、now(現在的權益):舊 api 沒有 total 就不帶這一欄,畫面照舊畫;不可以補 0,會讓整塊績效消失
+  const nw = o.now && typeof o.now === "object" && num(o.now.ts) != null && num(o.now.equity_usdt) != null ? { ts: o.now.ts, equity: o.now.equity_usdt, basis: "equity" } : null;
+  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null, now: nw,
+    ...(Number.isInteger(o.total) && o.total >= 0 ? { total: o.total } : {}) } };
 }
 
 /* 組合績效的回應 → { code, perf }(純函式;雲端與「這台電腦」兩側共用這一份白名單)。只有 200 + `performance.metrics` 物件
@@ -435,7 +438,7 @@ function createCloudHost(opts) {
       const d = allowAll && days === "all" ? "all" : Math.max(1, Math.min(Math.floor(Number(days) > 0 ? Number(days) : 30), 90));
       const ccy = typeof currency === "string" && /^[A-Za-z]{2,8}$/.test(currency) ? currency.toUpperCase() : null;
       const more = extra && typeof extra === "object" ? extra : {};
-      const mine = d + "|" + (ccy || "") + "|" + JSON.stringify(more);
+      const mine = epoch + "|" + d + "|" + (ccy || "") + "|" + JSON.stringify(more);   // 換了人就是另一支:不共用上一個人還在途的那一趟
       while (inflight) { if (key === mine) return inflight; await inflight.catch(() => {}); }
       key = mine;
       inflight = (async () => {

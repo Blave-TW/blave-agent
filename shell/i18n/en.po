@@ -735,9 +735,6 @@ msgstr "No backtest data for this strategy."
 msgid "tr.empty"
 msgstr "This strategy has no entries or exits."
 
-msgid "tr.emptyPf"
-msgstr "A portfolio strategy shifts the weights of a basket at each rebalance, so there is no trade-by-trade record. The number of trades is under Backtest."
-
 msgid "tr.chartError"
 msgstr "Couldn't draw the chart. The entries and exits below are still available."
 
@@ -1794,7 +1791,7 @@ msgid "tr.unknown"
 msgstr "Can't read the trading status on this computer"
 
 msgid "tr.unknownBody"
-msgstr "The trading status couldn’t be read this round, so the account and positions can’t be shown for now. It will try again in a few seconds."
+msgstr "Can’t read the trading status right now; this will retry shortly."
 
 msgid "tr.unknownStop"
 msgstr " The order engine may still be running; to stop it, press Pause Trading above."
@@ -2308,7 +2305,7 @@ msgid "tr.amountAria"
 msgstr "Amount ({ccy})"
 
 msgid "tr.noStrategies"
-msgstr "No strategy is ready to trade yet. Ask the agent for one — once it has a backtest you can give it a size."
+msgstr "No strategy is ready to trade yet."
 
 # 配置表上存了必被拒(US_SYMBOL)的美股訊號列:金額格鎖住,沒存過的這一列存檔時不送(trade.js trUsSaveRefused)
 msgid "tr.usLockNew"
@@ -2731,31 +2728,38 @@ msgstr "Cumulative PnL"
 msgid "tr.ov.rangeAll"
 msgstr "All"
 
-msgid "tr.ov.empty"
-msgstr "No account equity records yet. Once an exchange is connected, a reading is taken every hour, on the hour, while the app is open."
-
-# 雲端視角的權益空狀態(trade.js trPaintOver);本機那句要 Blave 開著,雲端是主機自己記
-msgid "tr.ov.emptyCloud"
-msgstr "No account equity records yet. Once an exchange is connected, the server takes a reading every hour, on the hour."
-
-# 只有一筆、畫不出線(trade.js trPaintOver);本機／雲端各一句,後半同 empty／emptyCloud
+# 這個區間一筆都沒有、更早有(trade.js trOvCurve);置中、跟圖同高
 msgid "tr.ov.emptyBaseline"
-msgstr "The curve needs two records. A reading is taken every hour, on the hour, while the app is open."
+msgstr "No records in this range."
 
-msgid "tr.ov.emptyBaselineCloud"
-msgstr "The curve needs two records. The server takes a reading every hour, on the hour."
+# 標題提示:紀錄還不到兩筆時,多久記一次收在這裡(本機要電腦版開著,雲端是主機自己記)
+msgid "tr.ov.recTip"
+msgstr "Recorded every hour, on the hour, while the app is open."
+
+msgid "tr.ov.recTipCloud"
+msgstr "The server takes a reading every hour, on the hour."
+
+# 圖右下角與讀數卡:這一點是現在的權益,不是紀錄
+msgid "tr.ov.now"
+msgstr "Now"
+
+msgid "tr.ov.curveAriaNow"
+msgstr "Equity curve, {a} on {d} to {b} now"
+
+msgid "tr.ov.curveAriaOne"
+msgstr "Equity curve, one record: {a} on {d}"
 
 msgid "tr.ov.basisNote"
 msgstr "Earlier points count only the trading wallet; later ones the whole account. The two parts aren’t joined."
 
 msgid "tr.ov.curveUnreach"
-msgstr "Can’t read the cloud’s equity records right now; this will retry shortly. It does not mean there are none."
+msgstr "Can’t read the cloud’s equity records right now; this will retry shortly."
 
 msgid "tr.ov.perf.label"
 msgstr "Portfolio performance"
 
 msgid "tr.ov.perf.gating"
-msgstr "Accumulating data"
+msgstr "—"
 
 msgid "tr.ov.perf.cum"
 msgstr "Cumulative return"
@@ -2914,11 +2918,8 @@ msgstr "{d} There hasn’t been a drawdown yet, so there’s nothing to divide b
 msgid "tr.ov.perf.login"
 msgstr "Log In to See Performance"
 
-msgid "tr.ov.perf.goSettings"
-msgstr "Open Settings"
-
-msgid "tr.ov.perf.uploadOff"
-msgstr "Upload is off, so this computer’s performance can’t be calculated."
+msgid "tr.ov.perf.uploadOn"
+msgstr "Turn On Upload"
 
 msgid "tr.ov.perfUnreachLocal"
 msgstr "Can’t read portfolio performance right now. This will retry shortly."
@@ -3466,7 +3467,7 @@ msgid "tr.ov.evRecovered"
 msgstr "recovered"
 
 msgid "tr.ov.evUnreach"
-msgstr "Can’t read the cloud’s event log right now; this will retry shortly. It does not mean nothing happened."
+msgstr "Can’t read the cloud’s event log right now; this will retry shortly."
 
 # ── trade:end ──
 
@@ -3716,9 +3717,6 @@ msgstr "Cloud machine stopped."
 
 msgid "wc.goTrade"
 msgstr "Go to Auto Trading"
-
-msgid "side.cloud.emptyReady"
-msgstr "Your machine is up. Strategies you send here will be listed."
 
 msgid "env.empty.starting"
 msgstr "The cloud machine is starting, usually about a minute."
@@ -4984,10 +4982,10 @@ msgid "sg.e.1F388"
 msgstr "Balloon"
 
 msgid "rp.noBt"
-msgstr "This strategy has no backtest results yet, so only the code is shown. To see the numbers, ask the agent on the right to run a backtest."
+msgstr "No backtest yet. Ask the agent to run one."
 
 msgid "rp.noBtB"
-msgstr "Alerts, screeners, grids and similar strategies aren’t backtested, so only the code is shown."
+msgstr "This type isn’t backtested."
 
 msgid "rp.missKey.one"
 msgstr "Missing the {a} key, so the backtest can’t run."
@@ -5575,7 +5573,7 @@ msgid "tr.pick.gone"
 msgstr "no longer on this computer — uncheck to remove"
 
 msgid "tr.pick.noneChosen"
-msgstr "No strategies picked yet. Use Pick Strategies to add the ones you want to trade."
+msgstr "No strategies picked yet."
 
 msgid "rob.metaScan"
 msgstr "scan"
@@ -8305,7 +8303,7 @@ msgid "shl.goneCloud"
 msgstr "The original report was removed by the storage limit; the public version is still live."
 
 msgid "shl.empty"
-msgstr "No public reports right now. To publish one, open a report and choose Share."
+msgstr "No public reports right now."
 
 msgid "shl.loadFail"
 msgstr "Couldn't load your public links. Check your connection and try again."
@@ -9948,7 +9946,7 @@ msgid "mg.shortTip"
 msgstr "{n} days of history ≤ lookback {l} days — cannot backtest"
 
 msgid "mg.single"
-msgstr "Only {n} strategy — nothing to compare against random portfolios; backtest disabled"
+msgstr "Pick at least two strategies to backtest."
 
 msgid "mg.singleTip"
 msgstr "Only 1 strategy — nothing to compare against random portfolios"

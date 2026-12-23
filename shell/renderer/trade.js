@@ -1417,6 +1417,16 @@ function trOvMonFmt(v) {
   const s = a.toFixed(dp) + "%";
   return Number(a.toFixed(dp)) === 0 ? (0).toFixed(2) + "%" : (r > 0 ? "+" : "−") + s;
 }
+/* 總覽「組合績效」那一塊照紀錄筆數怎麼畫(spec empty-no-sentences §1–§2;網頁 ovPlan 同一份,check_web_desktop_parity.js 逐格比)。
+   圖看「這個區間有幾筆」n,控制項看「從頭到現在有幾筆」total:只看區間的話,按 1D 會把區間鈕一起藏掉、切不回去。
+   total null = 還不知道,或舊 api 沒給:當成兩筆以上(整塊藏掉的是老用戶的圖),只有缺策略或金額(z)照區間筆數收。
+   few = 不到兩筆:標題掛提示,區間鈕、模式鈕、登入鈕、六格、月報酬都不出。
+   draw:loading | err | line(兩筆以上)| now(那一筆接到現在)| dot(讀不到現在,只畫那一點)| none(一句「這段期間沒有紀錄」) */
+function trOvPlan(s) {
+  const few = s.total != null && s.total < 2, n = s.n;
+  const hide = few ? !s.err && (s.total === 0 || (s.loaded && (s.z || !n))) : s.total == null && s.z && s.loaded && !s.err && n < 2 && !s.other;
+  return { few, hide, draw: !s.loaded ? "loading" : s.err ? "err" : n >= 2 ? "line" : !n ? "none" : s.now ? "now" : "dot" };
+}
 /* 月報酬表(C-6):列＝年(舊的在上、新的在下)、欄＝1–12 月。kind:val 有數字、gap 期間內沒資料(「—」)、blank 還沒開始或還沒到(留白)。
    dim[m] = 這一欄沒有任何一年有數字(表頭退成停用字)。monthly 空 → null(整塊不出)。now = { y, m } 今天所在的月(UTC 日切) */
 function trOvMonthGrid(monthly, yearly, now) {
@@ -2892,7 +2902,7 @@ function trNewBag(env) {
     sig: {},                       // 各面板上次畫的資料指紋:沒變就不重畫(輸入框的焦點、捲動位置都留著)
     cx: { busy: false, err: null, retest: false }, unbinding: false,
     exec: { edit: null, err: null, raw: null },   // 下單方式:送出、報告還沒對上的那個值 / 一行錯誤 / TWAP 時長格裡看不懂的原字
-    ov: { mode: "equity", days: 30, curve: null, curveErr: false, perf: null, perfErr: false, gate: null, more: false, flOpen: false, sel: null, ui: [], uiErr: false, geo: null, at: 0 },   // curve null = 還沒讀過;curveErr = 這一輪讀不到(不是「沒有紀錄」);perf null = 沒有這一份(這台電腦)或讀不到(看 perfErr)
+    ov: { mode: "equity", days: 30, curve: null, curveErr: false, perf: null, perfErr: false, total: null, gate: null, more: false, flOpen: false, sel: null, ui: [], uiErr: false, geo: null, at: 0 },   // curve null = 還沒讀過;total = 起算點之後的總筆數,切區間、讀不到時留著上一次的,null = 不知道(見 trOvPlan);curveErr = 這一輪讀不到(不是「沒有紀錄」);perf null = 沒有這一份(這台電腦)或讀不到(看 perfErr)
     bad: {},                       // 金額輸入框裡看不懂的字(name → true):有任何一格就不給儲存
     raw: {},                       // 輸入框裡打到一半 / 打錯的原字(name → 字):報告重畫時放回去,不換回上一個看得懂的值(設計稽核 B7)
     alertText: "", alertWant: null, alertSrc: null, lastSaid: null, scroll: {},
@@ -3296,7 +3306,7 @@ async function trPoll() {
         C.listLoaded = trCloudListOk(C.st && C.st.cloud && C.st.cloud.strategies_ok, C.list, ((C.st && C.st.report) || {}).config ? C.st.report.config.amounts : null);
         trCloudOwnerCheck(C);
         trSentCheck(C, now);
-        if (envCloudKind(C.st) === "signedOut") { C.edits = {}; C.picked = null; C.ov.curve = null; C.ov.ui = []; C.ov.uiErr = false; C.ov.curveErr = false; C.ov.perf = null; C.ov.perfErr = false; }   // ui 與 uiErr、curve 與 curveErr 各是一組,一起清
+        if (envCloudKind(C.st) === "signedOut") { C.edits = {}; C.picked = null; C.ov.curve = null; C.ov.ui = []; C.ov.uiErr = false; C.ov.curveErr = false; C.ov.perf = null; C.ov.perfErr = false; C.ov.total = null; }   // ui 與 uiErr、curve 與 curveErr 各是一組,一起清
         if (typeof rpCloudPrune === "function") rpCloudPrune(C.list);   // 看著的那支被雲端刪了 / 換了帳號:報告收掉、回自動下單頁
         if (typeof libCloudChanged === "function") libCloudChanged(C.list);   // 策略庫雲端視角的「已安裝」(renderer/library.js):清單多了那支才算下載完成
         if (typeof rpCloudWatch === "function") rpCloudWatch(C.list);   // 開著那支在平台上換了內容(回合結束後才同步到、或網頁發起的回合):補抓
@@ -3351,6 +3361,8 @@ function trCloudOwnerCheck(C) {
     CDEL.gone.clear(); CDEL.busy.clear(); CDEL.ids = {};   // 上一個人的刪除在途 / 壓抑不是這個人的
     // 落點也是上一個人的:A 落歡迎頁之後換成正在下單的 B,要重判成自動下單頁(稽核 v030 P1-1)
     C.landDone = false; C.landWait = false; }
+  // 總覽的曲線、績效、筆數、事件也是上一個人的。換一份新的物件:在途那一趟回來時認得出自己過期(trLoadCurve)
+  if (C.epoch != null && ep !== C.epoch) C.ov = { ...C.ov, curve: null, curveErr: false, perf: null, perfErr: false, total: null, gate: null, flOpen: false, sel: null, ui: [], uiErr: false, geo: null, at: 0 };
   // S5 收斂:「已存到」→ 報告裡長出交易所就換成分頁(讀屏播一次);「已送出、等回報」→ 帳戶讀取時間比送出新 / 解除的那一家消失
   const r = C.st && C.st.report;
   // 模擬帳戶在送出當下就念過「已連接」了(畫面也已經是骨架):報告追上時不再念第二次
@@ -8628,36 +8640,42 @@ function trUbShow(S, opener) {
 const TR_RANGES = [["1D", 1], ["1W", 7], ["1M", 30], [null, "all"]];   // 「全部」送 "all" = 全歷史(spec overview-perf-and-flows A-3.4)
 const TR_EV_DAYS = 90;   // 事件列固定拿 90 天,跟「全部」拆開(同上)
 // 所選區間的下限(秒);「全部」沒有下限
-function trOvFrom() { return TR.ov.days === "all" ? -Infinity : Date.now() / 1000 - TR.ov.days * 86400; }
+function trOvFrom() { const d = trOvDays(TR); return d === "all" ? -Infinity : Date.now() / 1000 - d * 86400; }
+// 不到兩筆時沒有區間鈕,一律看 1M;他選過的 S.ov.days 留著,滿兩筆就回到那一個
+function trOvFew(S) { return S.ov.total != null && S.ov.total < 2; }
+function trOvDays(S) { return trOvFew(S) ? 30 : S.ov.days; }
 // 「這台電腦」那一邊(本機權益檔＋平台那份績效):只決定讀不到那一句、交易次數那一格、「自 MM/DD 起算」,畫法同一條路
 function trOvLocal() { return TR.env !== "cloud"; }
-async function trLoadCurve() {
-  const S = TR, days = S.ov.days, cloud = S.env === "cloud";
+async function trLoadCurve(again) {
+  const S = TR, ov = S.ov, days = trOvDays(S), picked = ov.days, cloud = S.env === "cloud", stale = () => S.ov !== ov || ov.days !== picked;
   if (cloud) S.ov.gate = "on";
   // 計價幣釘住帳戶回報的那一個(雲端 api 會折成用戶在網頁選的幣;不釘的話曲線跟上面的總權益單位對不起來)
   // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種
-  try { const cv = await S.api.tradeEquity({ days, currency: trWith(S, trUnit) }); if (S.ov.days !== days) return;   // 等的期間切了區間:這份是舊區間的
-    S.ov.curve = cv && cv.code === "OK" ? cv : { curve: [] }; S.ov.curveErr = !cv || cv.code !== "OK"; }
-  catch (_) { if (S.ov.days !== days) return; S.ov.curve = { curve: [] }; S.ov.curveErr = true; }
+  try { const cv = await S.api.tradeEquity({ days, currency: trWith(S, trUnit) }); if (stale()) return;   // 等的期間切了區間或換了帳號:這份是舊的
+    const good = !!cv && cv.code === "OK";
+    S.ov.curve = good ? cv : { curve: [] }; S.ov.curveErr = !good;
+    if (good) S.ov.total = Number.isInteger(cv.total) && cv.total >= 0 ? cv.total : null; }
+  catch (_) { if (stale()) return; S.ov.curve = { curve: [] }; S.ov.curveErr = true; }
+  if (trOvDays(S) !== days && !again) return trLoadCurve(true);   // 筆數跨過兩筆:該看的區間換了,重抓一次
   /* 組合績效:雲端照打。這台電腦先看能不能打(未登入、平台旗標關、上傳關著都不打,spec C-8.1),能打才帶 venue 與本機權益的
      起算點(since = 本機曲線的 baseline_ts,daemon 在裁區間之前算,切區間不變;標記也送同一個值)去問平台那一份 */
   let q = { days, currency: trWith(S, trUnit) };
   if (!cloud) {
     let mv = null; try { mv = await S.api.mobileViewState(); } catch (_) { mv = null; }
-    if (S.ov.days !== days) return;
+    if (stale()) return;
     const venue = trWith(S, trVenueId);
     S.ov.gate = trLocalPerfGate(mv, venue, q.currency);
     q = { ...q, venue, since: trOvSince(S) };
   }
   // perfErr = 這一輪讀不到;gate 不是 on 時這一邊沒有這一份(perf null、perfErr false)
   if (S.ov.gate !== "on") { S.ov.perf = null; S.ov.perfErr = false; }
-  else try { const pf = await S.api.tradePerformance(q); if (S.ov.days !== days) return;
+  else try { const pf = await S.api.tradePerformance(q); if (stale()) return;
     S.ov.perf = pf && pf.code === "OK" ? pf : null; S.ov.perfErr = !pf || pf.code !== "OK"; }
-  catch (_) { if (S.ov.days !== days) return; S.ov.perf = null; S.ov.perfErr = true; }
+  catch (_) { if (stale()) return; S.ov.perf = null; S.ov.perfErr = true; }
   // uiErr = 這一輪讀不到(不是「沒有事件」):畫面要說得出是哪一種
   // 事件一律拿最長那一段:「恢復／啟動」看前一筆暫停,只拿圖表範圍的話同一筆在 1D、1M 會叫不同名字(QA 0159 R4-3);畫面照樣只列範圍內的
-  try { const ev = await S.api.tradeEvents({ days: TR_EV_DAYS }); if (S.ov.days !== days) return; S.ov.ui = ev && Array.isArray(ev.events) ? ev.events : []; S.ov.uiErr = !ev || ev.code !== "OK"; }
-  catch (_) { if (S.ov.days !== days) return; S.ov.ui = []; S.ov.uiErr = true; }
+  try { const ev = await S.api.tradeEvents({ days: TR_EV_DAYS }); if (stale()) return; S.ov.ui = ev && Array.isArray(ev.events) ? ev.events : []; S.ov.uiErr = !ev || ev.code !== "OK"; }
+  catch (_) { if (stale()) return; S.ov.ui = []; S.ov.uiErr = true; }
   S.sig.over = null; if (TR === S && S.open && S.tab === "over") trPaintOver();
 }
 // 這台電腦的起算點(本機權益曲線第一點,秒):績效與手動調整出入金都送它;雲端沒有(主行程不送)
@@ -8671,9 +8689,13 @@ function trCurvePoints() {
   const from = trOvFrom();
   return pts.filter((p) => p.t >= from);
 }
-// 權益空狀態誰在記:本機要 Blave 開著,雲端是主機自己記(兩句不同的事實,不是兩種版面)
-function trOvEmptyKey() { return TR.env === "cloud" ? "tr.ov.emptyCloud" : "tr.ov.empty"; }
-function trOvBaselineKey() { return TR.env === "cloud" ? "tr.ov.emptyBaselineCloud" : "tr.ov.emptyBaseline"; }
+/* 區間剛好一筆、現在讀得到:現在的權益當線的終點({ t, v, b, now: true }),沒有就是 null。只在畫的時候接上,不併進 TR.ov.curve——
+   筆數、起算點、當日損益都不能算到它。口徑(basis)不同不接 */
+function trOvNow(pts) {
+  const nw = TR.ov.curve && TR.ov.curve.now, num = (v) => typeof v === "number" && isFinite(v);
+  if (pts.length !== 1 || !nw || !num(nw.ts) || !num(nw.equity) || (nw.basis || "equity") !== pts[0].b) return null;
+  return { t: Math.max(nw.ts, pts[0].t + 1), v: nw.equity, b: pts[0].b, now: true };
+}
 // 登入、上傳開關換了:不等 60 秒那一輪,下一次重畫就重讀(spec A-9:登入或打開開關後不重開就換態)。hasToken／MV 是 app.js 的
 function trOvAuthSig() {
   const tok = typeof hasToken !== "undefined" && hasToken ? "1" : "0", mv = typeof MV !== "undefined" && MV ? [MV.signedIn, MV.visible, MV.on].map((x) => (x ? "1" : "0")).join("") : "-";
@@ -8690,7 +8712,7 @@ function trPaintOver() {
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
   const one = trMulti(r) && !!trScopeAcct(r);
-  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // 帳戶名:改名後出入金的字要跟著換
+  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -8860,7 +8882,7 @@ function trOvStats() {
 }
 /* 組合績效(照網頁 buildOvPerf;spec overview-perf-and-flows C 部):六格 + 「更多指標」、表面只有指標名 + 數字 + 一行副字,
    定義 / 口徑 / gating 全在 label 的 tooltip。status 由平台判(ok = 顯示數字;estimate = 有數字但樣本不足,印真數字、muted;
-   accumulating = 「資料累積中」),這裡不自算樣本門檻。accumulating 帶 reason 時改口講「為什麼還沒有數字」({d} 代入該指標的定義句);
+   accumulating = 「—」),這裡不自算樣本門檻。accumulating 帶 reason 時改口講「為什麼還沒有數字」({d} 代入該指標的定義句);
    estimate 的 reason 另一張表(同一個碼兩種意思)。reason 是平台給的字串:只認表上有的(hasOwnProperty),不認得就退回概括那句。 */
 const TR_PERF_REASON = { insufficient_samples: "tr.ov.perf.reason.insufficientSamples", flow_merged: "tr.ov.perf.reason.flowMerged", zero_volatility: "tr.ov.perf.reason.zeroVolatility",
   zero_downside: "tr.ov.perf.reason.zeroDownside", zero_drawdown: "tr.ov.perf.reason.zeroDrawdown", insufficient_days: "tr.ov.perf.reason.insufficientDays" };
@@ -8894,7 +8916,7 @@ function trPerfCellsOf(m) {
   const ddSub = (met) => (met.status === "ok" && Math.round(met.value * 10000) > 0 && met.days >= 1 ? t(met.days === 1 ? "tr.ov.perf.ddSinceOne" : "tr.ov.perf.ddSince", { n: String(met.days) }) : null);
   const winSub = (met) => (met.status === "ok" && met.days > 0 ? t("tr.ov.perf.winSub", { w: String(met.wins || 0), n: String(met.days) }) : null);
   const six = [
-    [t("tr.ov.perf.cum"), m.cumulative_return, cum, null, "pctSigned", null, null],
+    [t("tr.ov.perf.cum"), m.cumulative_return, cum, tmpl("tr.ov.perf.accum", "tr.ov.perf.cumTip"), "pctSigned", null, null],
     [t("tr.ov.perf.dd"), m.max_drawdown, (met) => t("tr.ov.perf.ddTipOk", { n: String(typeof met.window_days === "number" ? met.window_days : 0) }), t("tr.ov.perf.ddTipGating"), "drawdown", null, null],
     [t("tr.ov.perf.curDd"), m.current_drawdown, def("tr.ov.perf.curDdTip"), tmpl("tr.ov.perf.accum", "tr.ov.perf.curDdTip"), "drawdown", null, ddSub],
     [t("tr.ov.perf.ann"), m.annual_return, win("tr.ov.perf.annTipOk"), t("tr.ov.perf.annTipGating"), "pctSigned", null, null],
@@ -8928,27 +8950,28 @@ function trPerfCell([name, met0, tipOk, tipGate, kind, tipEst, subOf]) {
       const parts = t(Math.round(met.value) === 1 ? "tr.ov.perf.daysOne" : "tr.ov.perf.days", { n: "\u0001" }).split("\u0001");
       sv.textContent = ""; if (parts[0]) sv.appendChild(trEl("span", "dunit", parts[0])); sv.append(r.text); if (parts[1]) sv.appendChild(trEl("span", "dunit", parts[1]));
     }
-  } else sv = trEl("div", "sv gating", t("tr.ov.perf.gating"));   // gating:小一號 muted「資料累積中」,不是壞值
+  } else sv = trEl("div", "sv na", t("tr.ov.perf.gating"));   // 缺值「—」,為什麼沒有數字在 tooltip
   return { sl, sv, sub: subOf ? subOf(met) : null };
 }
+/* 沒有績效可看時標題旁那一顆,跟標題、區間鈕同一行(trOvCurve 畫;spec empty-no-sentences §2 第 10、11 列),不打端點(C-8.1):
+   未登入 =〔登入看績效〕;上傳關著 =〔開啟上傳看績效〕(開 設定 › 連結,停在那個開關) */
+function trOvPerfGo(gate) {
+  const b = trEl("button", "pf-act ov-hit"); b.type = "button";
+  if (gate === "off") {
+    b.dataset.fk = "ov-upload"; b.textContent = t("tr.ov.perf.uploadOn");
+    b.addEventListener("click", () => { trackFeature("ov_perf_upload"); trOvGoUpload(); }); return b;
+  }
+  b.dataset.fk = "ov-login";
+  // 同設定外面其他「登入 Blave」:等待中被重畫也畫成「取消等待」、按了取消同一次(signInLabel);等待中再按是取消,不記
+  if (typeof signInLabel === "function") signInLabel(b, t("tr.ov.perf.login")); else b.textContent = t("tr.ov.perf.login");
+  b.addEventListener("click", () => { if (typeof planLoginBusy === "undefined" || !planLoginBusy) trackFeature("ov_perf_login"); if (typeof planSignIn === "function") planSignIn(b); });
+  return b;
+}
 function trOvPerf() {
-  const frag = document.createDocumentFragment(), gate = TR.ov.gate, local = trOvLocal();
-  if (gate !== "on" && gate !== "login" && gate !== "off") return frag;   // 平台旗標關著／還沒判出來:整塊不畫(連區標題)
-  const label = trEl("span", "label", t("tr.ov.perf.label"));
-  if (gate === "login") {   // 未登入:區標題旁一顆〔登入看績效〕,不打端點(C-8.1)
-    const acts = trEl("span", "pf-acts"), b = trEl("button", "pf-act ov-hit"); b.type = "button"; b.dataset.fk = "ov-login";
-    // 同設定外面其他「登入 Blave」:等待中被重畫也畫成「取消等待」、按了取消同一次(signInLabel);等待中再按是取消,不記
-    if (typeof signInLabel === "function") signInLabel(b, t("tr.ov.perf.login")); else b.textContent = t("tr.ov.perf.login");
-    b.addEventListener("click", () => { if (typeof planLoginBusy === "undefined" || !planLoginBusy) trackFeature("ov_perf_login"); if (typeof planSignIn === "function") planSignIn(b); });
-    acts.appendChild(b); frag.appendChild(trSec(label, acts)); return frag;
-  }
-  const P = TR.ov.perf;
-  frag.appendChild(trSec(label, P && local ? trOvSinceEl(P) : null));
-  if (gate === "off") {   // 上傳關著:一句 +〔去設定〕(開 設定 › 連結,停在那個開關)
-    const row = trEl("div", "pf-state ov-off"), b = trEl("button", "pf-act ov-hit", t("tr.ov.perf.goSettings")); b.type = "button"; b.dataset.fk = "ov-upload";
-    b.addEventListener("click", () => { trackFeature("ov_perf_upload"); trOvGoUpload(); });
-    row.append(trEl("span", "", t("tr.ov.perf.uploadOff")), b); frag.appendChild(row); return frag;
-  }
+  const frag = document.createDocumentFragment(), local = trOvLocal(), P = TR.ov.perf;
+  // 平台旗標關著／還沒判出來:連標題都沒有;未登入、上傳關著、不到兩筆:標題那一行在 trOvCurve
+  if (TR.ov.gate !== "on" || trOvFew(TR)) return frag;
+  frag.appendChild(trSec(trEl("span", "label", t("tr.ov.perf.label")), P && local ? trOvSinceEl(P) : null));
   if (!P) { frag.appendChild(trEl("div", "pf-state", t(TR.ov.perfErr ? (local ? "tr.ov.perfUnreachLocal" : "tr.ov.perfUnreach") : "tr.loading"))); return frag; }
   const m = P.metrics || {}, cells = trPerfCellsOf(m), grid = trEl("div", "bt-stats ov-stats perf-stats");
   cells.six.forEach((c) => { const x = trPerfCell(c), cell = trEl("div", "stat"); cell.append(x.sl, x.sv, trEl("div", "sub", x.sub || "")); grid.appendChild(cell); });   // 每格都留一行副字的高度,六格才等高
@@ -8988,7 +9011,7 @@ function trOvSinceEl(P) {
   const tip = trEl("span", "tip", t("tr.ov.perf.sinceTip")); tip.setAttribute("role", "tooltip"); tip.id = "tr-tip-" + (++trTipSeq);
   btn.setAttribute("aria-describedby", tip.id); acts.append(btn, tip); return acts;
 }
-// 〔去設定〕:開 設定 › 連結(手機查看那個開關在那一類;spec 寫隱私,開關實際不在那裡),焦點停在開關上
+// 〔開啟上傳看績效〕:開 設定 › 連結(手機查看那個開關在那一類;spec 寫隱私,開關實際不在那裡),焦點停在開關上
 function trOvGoUpload() {
   if (typeof setOpen !== "function") return;
   setOpen().then(() => { if (typeof setCat === "function") setCat("connect"); const sw = $("mv-sw"); if (sw) sw.focus(); });
@@ -9082,10 +9105,16 @@ function trOvStamp(ts, yr) {
   return d.getFullYear() + "/" + trMD(d) + " " + tr2(d.getHours()) + ":" + tr2(d.getMinutes());
 }
 function trOvCurve(z) {
-  const frag = document.createDocumentFragment(), sec = trEl("div", "pf-sec"), perfOn = TR.ov.gate === "on";
-  // 累積損益讀平台那條;這台電腦沒有平台那份(未登入／上傳關著／平台旗標關)時只有權益(spec A-6、C-8.1),模式鈕不出
-  const isPnl = perfOn && TR.ov.mode === "pnl";
-  if (perfOn) {
+  const gate = TR.ov.gate, perfOn = gate === "on", all = trCurvePoints(), few = trOvFew(TR);
+  /* 累積損益讀平台那條;這台電腦沒有平台那份(未登入／上傳關著／平台旗標關)時只有權益(spec A-6、C-8.1),模式鈕不出。
+     不到兩筆一律畫權益,存著的 TR.ov.mode 不動 */
+  const isPnl = perfOn && !few && TR.ov.mode === "pnl", srv = perfOn ? trPnlServerPoints() : null;
+  const pts = isPnl ? (srv ? srv.pts : []) : all, nowPt = isPnl ? null : trOvNow(all);
+  const plan = trOvPlan({ total: TR.ov.total, n: pts.length, now: !!nowPt, loaded: !!TR.ov.curve, err: !!TR.ov.curveErr, z: !!z, other: Math.max(all.length, srv ? srv.pts.length : 0) >= 2 });
+  const frag = document.createDocumentFragment(); if (plan.hide) return frag;
+  const sec = few ? trSec(trTipLabel("label", t("tr.ov.perf.label"), t(trOvLocal() ? "tr.ov.recTip" : "tr.ov.recTipCloud"))) : trEl("div", "pf-sec");
+  if (!few && (gate === "login" || gate === "off")) sec.append(trEl("span", "label", t("tr.ov.perf.label")), trOvPerfGo(gate));
+  if (perfOn && !few) {
     const modes = trEl("span", "ov-modes"); modes.setAttribute("role", "group"); modes.setAttribute("aria-label", t("tr.ov.curve"));
     [["equity", t("tr.ov.modeEquity")], ["pnl", t("tr.ov.modePnl")]].forEach((m) => {
       const b = trEl("button", "rng", m[1]); b.type = "button"; b.setAttribute("aria-pressed", TR.ov.mode === m[0] ? "true" : "false");
@@ -9095,33 +9124,32 @@ function trOvCurve(z) {
     sec.appendChild(modes);
   }
   const acts = trEl("span", "pf-acts ov-ranges"); acts.setAttribute("role", "group"); acts.setAttribute("aria-label", t("tr.ov.range"));
-  TR_RANGES.forEach((x) => {
+  if (!few) TR_RANGES.forEach((x) => {
     const label = x[0] || t("tr.ov.rangeAll");
     const b = trEl("button", "rng", label); b.type = "button"; b.setAttribute("aria-pressed", TR.ov.days === x[1] ? "true" : "false");
     b.addEventListener("click", () => { TR.ov.days = x[1]; TR.ov.at = 0; TR.sig.over = null; trPaintOver(); trRefocus("ov-ranges", label); });
     acts.appendChild(b);
   });
-  sec.appendChild(acts); frag.appendChild(sec);
-  // 還沒讀過(第一次開這一頁)/ 這一輪讀不到:各說各的,都不是「還沒有紀錄」
-  if (!TR.ov.curve) { frag.appendChild(trEl("div", "pf-state", t("tr.loading"))); return frag; }
-  if (TR.ov.curveErr) { frag.appendChild(trEl("div", "pf-state", t("tr.ov.curveUnreach"))); return frag; }
-  const all = trCurvePoints();
+  if (!few) sec.appendChild(acts);
+  frag.appendChild(sec);
+  // 還沒讀過(第一次開這一頁)/ 這一輪讀不到:各說各的,都不是「沒有紀錄」
+  if (plan.draw === "loading") { frag.appendChild(trEl("div", "pf-state", t("tr.loading"))); return frag; }
+  if (plan.draw === "err") { frag.appendChild(trEl("div", "pf-state", t("tr.ov.curveUnreach"))); return frag; }
   // 這台電腦的口徑換過(0.0.4 只記下單錢包,之後記全帳戶):線在那裡斷開、圖下 basisNote。資金異動不再切段(權益畫整段,C-7.1)
   let cut = 0;
   all.forEach((p, i) => { if (i && p.b !== all[i - 1].b) cut = i; });
-  const srv = isPnl ? trPnlServerPoints() : null;
   if (isPnl && !srv) { frag.appendChild(trEl("div", "pf-state", t(TR.ov.perfErr ? (trOvLocal() ? "tr.ov.perfUnreachLocal" : "tr.ov.perfUnreach") : "tr.loading"))); return frag; }   // 平台那條讀不到就說讀不到,不本機推算
-  const pts = isPnl ? srv.pts : all;
-  if (z && pts.length < 2 && all.length < 2 && ((trPnlServerPoints() || {}).pts || []).length < 2) return document.createDocumentFragment();   // 另一個模式畫得出來就照舊(切換鈕要留著)
-  if (pts.length < 2) { frag.appendChild(trEl("div", "pf-state", pts.length ? t(trOvBaselineKey()) : t(trOvEmptyKey()))); return frag; }
-  const series = pts, marks = perfOn ? trOvMarks(series) : [], dd = perfOn && TR.ov.perf ? trOvDdPoints(series) : null, multi = trFlMulti();
+  if (plan.draw === "none") { frag.appendChild(trEl("div", "pf-state ov-none", t("tr.ov.emptyBaseline"))); return frag; }
+  // 記號與回撤圖要兩筆真的紀錄才有;接到現在的那一條、單獨一點都沒有
+  const line = plan.draw === "line", series = nowPt ? pts.concat(nowPt) : pts, marks = perfOn && line ? trOvMarks(series) : [], dd = perfOn && line && TR.ov.perf ? trOvDdPoints(series) : null, multi = trFlMulti();
   const yr = new Date(trMs(series[0].t)).getFullYear() !== new Date(trMs(series[series.length - 1].t)).getFullYear();
   const frame = trEl("div", "ov-frame"), canvas = trEl("canvas", "ov-canvas"), tip = trEl("div", "cv-tip"), mk = trEl("div", "ov-marks");
   const tipD = trEl("span", "d"), tipV = trEl("span", "v"); tip.append(tipD, tipV); tip.hidden = true;
   // 圖本身沒有可讀的數字:起訖值與筆數放進 label
   const first = series[0], last = series[series.length - 1];
   canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", t(isPnl ? "tr.ov.curveAriaPnl" : "tr.ov.curveAria", { a: trWithUnit(trFmt2(first.v, isPnl)), b: trWithUnit(trFmt2(last.v, isPnl)), n: series.length }));
+  canvas.setAttribute("aria-label", t(isPnl ? "tr.ov.curveAriaPnl" : line ? "tr.ov.curveAria" : nowPt ? "tr.ov.curveAriaNow" : "tr.ov.curveAriaOne",
+    { a: trWithUnit(trFmt2(first.v, isPnl)), b: trWithUnit(trFmt2(last.v, isPnl)), n: series.length, d: trOvStamp(first.t, yr) }));
   frame.append(canvas, mk);
   let ddc = null;
   if (dd) {   // 回撤圖:緊貼主圖、同一個外框、同一組時間範圍與左右內距(C-7)
@@ -9169,7 +9197,7 @@ function trOvCurve(z) {
       dctx.strokeStyle = ink; dctx.lineWidth = 1; dctx.beginPath(); dctx.moveTo(Math.round(px) + 0.5, dg.padT); dctx.lineTo(Math.round(px) + 0.5, dg.padT + dg.ih); dctx.stroke();
       dctx.fillStyle = trToken("--color-red"); dctx.beginPath(); dctx.arc(px, dg.yAt(ddv), 3, 0, Math.PI * 2); dctx.fill();
     }
-    tipD.textContent = trOvStamp(p.t, yr); tipV.textContent = trWithUnit(trFmt2(p.v, isPnl));
+    tipD.textContent = p.now ? t("tr.ov.now") : trOvStamp(p.t, yr); tipV.textContent = trWithUnit(trFmt2(p.v, isPnl));
     while (tip.children.length > 2) tip.removeChild(tip.lastChild);
     if (ddv != null) tip.appendChild(trEl("span", "d", t("tr.ov.ddRow", { v: trPerfFmt("drawdown", ddv).text })));
     marks.filter((m) => m.t === p.t).forEach((m) => tip.appendChild(trEl("span", "d", trFlHoverLine(m.row, multi))));
@@ -9228,7 +9256,7 @@ function trCurveRange(vs, isPnl) {
   return [lo, hi];
 }
 /* o = { marks: [{ id, t, w, solid }], sel, noDates, yr }:資金異動記號(垂直 1px --chart-cutoff;虛線 3／3 = 系統猜的、實線 = 你標的;C-7.1、D-6)
-   與記號鈕排列(trOvMarkLayout);有記號時繪圖區上緣讓出鈕列(列數 × 24 + 4,D-3)。有回撤圖時日期寫在回撤圖底下、主圖下緣收到 8(C-7) */
+   與記號鈕排列(trOvMarkLayout);最後一點是現在(p.now)時右下角寫「現在」、終點畫圓點,只有一點時畫那顆圓點、右下角不寫;有記號時繪圖區上緣讓出鈕列(列數 × 24 + 4,D-3)。有回撤圖時日期寫在回撤圖底下、主圖下緣收到 8(C-7) */
 function trDrawCurve(canvas, pts, isPnl, o) {
   o = o || {};
   const W = canvas.clientWidth, H = canvas.clientHeight; if (!W || !H) return;
@@ -9256,7 +9284,9 @@ function trDrawCurve(canvas, pts, isPnl, o) {
   }
   if (!o.noDates) {
     ctx.fillText(trOvStamp(t0, o.yr), padL, H - 6);
-    const endLabel = trOvStamp(t1, o.yr); ctx.fillText(endLabel, W - padR - ctx.measureText(endLabel).width, H - 6);
+    const live = pts[pts.length - 1].now === true, endLabel = live ? t("tr.ov.now") : pts.length > 1 ? trOvStamp(t1, o.yr) : "";
+    if (live) ctx.font = "12px " + trToken("--font-sans");   // 漢字不進 mono
+    if (endLabel) ctx.fillText(endLabel, W - padR - ctx.measureText(endLabel).width, H - 6);
   }
   const cutC = trToken("--chart-cutoff");
   marks.forEach((m) => {
@@ -9265,11 +9295,13 @@ function trDrawCurve(canvas, pts, isPnl, o) {
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, padT + (H - padT - padB)); ctx.stroke(); ctx.restore();
   });
   ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.lineCap = "round";
+  const end = pts[pts.length - 1], dot = (c) => { if (!end.now && pts.length > 1) return; ctx.fillStyle = c; ctx.beginPath(); ctx.arc(xAt(end.t), yAt(end.v), 3, 0, Math.PI * 2); ctx.fill(); };
   // Blave 沒開著的時段直接連起來(Wei 09-22):不斷線、沒有孤立點;圖下也不另外講(Wei 0.1.8:這不用寫)
   if (!isPnl) {
     // 權益:一條線,主資料序列色(同雲端;賺賠訊號歸 PnL 條的數字)
     ctx.strokeStyle = trToken("--color-data-1");
     ctx.beginPath(); pts.forEach((p, i) => (i && p.b === pts[i - 1].b ? ctx.lineTo(xAt(p.t), yAt(p.v)) : ctx.moveTo(xAt(p.t), yAt(p.v)))); ctx.stroke();
+    dot(trToken("--color-data-1"));
     return;
   }
   /* 累積損益:照雲端工作頁 workspace.html drawOvPnl——0 是水位線(虛線、比格線亮一階 --color-greyMedium),
@@ -9282,6 +9314,7 @@ function trDrawCurve(canvas, pts, isPnl, o) {
     ctx.strokeStyle = sg.pos ? G : Rd; ctx.beginPath();
     ctx.moveTo(xAt(sg.t0), sg.v0 === 0 && sg.cut0 ? zy : yAt(sg.v0)); ctx.lineTo(xAt(sg.t1), sg.v1 === 0 && sg.cut1 ? zy : yAt(sg.v1)); ctx.stroke();
   });
+  dot(end.v >= 0 ? G : Rd);
 }
 /* 回撤圖(C-7):外觀 96 = 名稱列 22 + 繪圖區 52 + 日期列 22;時間範圍與左右內距照主圖(g = 主圖的 geo)。Y:0 在上、往下是跌幅,
    格線兩條(0 與範圍內最深處),右側標 0.00% 與 −x.xx%;線 1.5px --color-red,線到 0 之間填紅 12%(＝熱圖第一階,疊在所在面上)。
@@ -9315,7 +9348,7 @@ function trDrawDd(canvas, dd, g, yr) {
    期間內沒資料 = 「—」、四捨五入後是 0 = 0.00% 不上色。一個月都沒有就整塊不出(連區標題)。載入後捲到最右(先露出最近的月份) */
 function trOvMonthly() {
   const frag = document.createDocumentFragment(), P = TR.ov.perf;
-  if (TR.ov.gate !== "on" || !P) return frag;
+  if (TR.ov.gate !== "on" || !P || trOvFew(TR)) return frag;
   const now = new Date(), grid = trOvMonthGrid(P.monthly_returns, P.yearly_returns, { y: now.getUTCFullYear(), m: now.getUTCMonth() + 1 });
   if (!grid) return frag;
   frag.appendChild(trSec(trTipLabel("label", t("tr.ov.mon"), t("tr.ov.monTip"))));
@@ -9359,7 +9392,7 @@ function trOvFlows() {
   const frag = document.createDocumentFragment(), P = TR.ov.perf;
   if (TR.ov.gate !== "on" || !P || !Array.isArray(P.flows)) return frag;   // 讀不到、載入中、舊 api:整塊不出(D-3.1)
   const rows = P.flows.slice().sort((a, b) => b.ts - a.ts || (a.id < b.id ? -1 : 1)), venues = Array.isArray(P.markable_venues) ? P.markable_venues : [];
-  if (!rows.length && !venues.length) return frag;   // 不能標又沒有任何一筆:整塊不出
+  if (!rows.length && (!venues.length || trOvFew(TR))) return frag;   // 沒有任何一筆,又不能標或紀錄還不到兩筆:整塊不出
   const multi = trFlMulti(), box = trEl("div", "ov-fl");
   if (venues.length) {   // 「新增」在 details 前面(DOM 先到它)、排版放右邊;收起時也按得到
     const add = trEl("button", "pf-act ov-fl-add ov-hit", t("tr.fl.add")); add.type = "button"; add.dataset.fk = "fl-add";
@@ -10195,7 +10228,8 @@ function trAcctNameEl(r, id, given) {
 function trOvEvents(r, z) {
   const frag = document.createDocumentFragment(), label = trEl("span", "label", t("tr.ov.events")); label.id = "tr-ev-label";
   const from = trOvFrom() * 1000, rows = [], only = trEvScope(r);
-  frag.appendChild(trSec(label, trOvFills((only && !r.__acct && trAcctLens(r, only)) || r)));
+  const fills = trOvFills((only && !r.__acct && trAcctLens(r, only)) || r);
+  frag.appendChild(trSec(label, fills));
   // 看著一個帳戶:別的帳戶的事件不列(同網頁 ovEventRow);沒帶帳戶的是整台的,照列
   const evOther = (d) => !!only && !!d && typeof d.account === "string" && !!d.account && d.account !== only;
   // data:事件的 payload(團隊主機的操作者欄讀 actor_name);from2:帶 account 的那份(沒有平台事件的下單失敗列用)
@@ -10328,8 +10362,9 @@ function trOvEvents(r, z) {
   /* 讀不到就說讀不到:絕不可以把「這一輪沒讀到」畫成「這段期間沒有事件」(同權益曲線的先例——讀不到就不畫,不斷言)。
      報告裡的那幾種(下單、現在的 HALT、下單失敗)是另一個來源,讀得到就照列,所以這一句是加在清單上面、不取代清單。 */
   if (TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t("tr.ov.evUnreach")));
-  if (!rows.length && z && !TR.ov.uiErr) return document.createDocumentFragment();
-  if (!rows.length) { if (!TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t("tr.ov.evEmpty"))); return frag; }
+  // 不到兩筆紀錄時沒有區間鈕,「這段期間」沒有東西可以指:有成交只留標題那一行,沒有就整塊不出(同網頁 renderOverTab)
+  if (!rows.length && (z || trOvFew(TR)) && !TR.ov.uiErr) return !z && fills ? frag : document.createDocumentFragment();
+  if (!rows.length) { if (!TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t(!TR.ov.curve && !TR.ov.curveErr ? "tr.loading" : "tr.ov.evEmpty"))); return frag; }   // 紀錄有幾筆還沒讀到:先不寫「沒有事件」,免得寫出來又整塊收掉
   rows.sort((a, b) => b.ms - a.ms);
   // 240px 的捲動容器;一天一組 .ev-group,日期標 sticky 只釘在自己那組的範圍內(trade.css)。tabindex 由 trEvListFocus 在畫完後決定
   const list = trEl("div", "ev-list"); list.setAttribute("role", "region"); list.setAttribute("aria-labelledby", "tr-ev-label"); frag.appendChild(list);
@@ -11684,15 +11719,12 @@ function envPaint() {
   /* 雲端通了、但還有一支在等著送上來 → 中欄**不放行**到自動下單頁:留在 #cv-empty,換成「準備好了」卡(規格 §2)。
      用 kind === "running" 判,**不可以**用 hoCloudLive():後者多要求「1 小時內同步過」,
      於是「running 但讀不到」那一態 gate 會是 false、卡不出現、人照樣掉在自動下單頁——正是要修的那一格 */
-  const gk = envGated(), ready = gk === "ready", gate = !!gk;
+  const gate = !!envGated();
   $("side-nav").hidden = gate; $("strat-head").hidden = gate;
-  /* 側欄那一句只留「準備好了」那一態(有策略正等著送上來)。沒有主機 / 啟動中 / 讀不到那幾態不再寫字(Wei 09-23):
-     中欄的 #cv-empty 已經逐態講了同一件事(還沒有雲端主機 / 啟動中約 1 分鐘 / 讀不到狀態),側欄再講一次是重複 */
-  const sg = $("side-gate"); sg.hidden = !ready;
-  if (ready && sg.dataset.i18n !== "side.cloud.emptyReady") { sg.dataset.i18n = "side.cloud.emptyReady"; sg.textContent = t("side.cloud.emptyReady"); }
+  // 雲端還沒放行時側欄不寫字:中欄的 #cv-empty 已經逐態講了同一件事(沒有主機、啟動中、讀不到、準備好了)
   $("strat-list").hidden = cloud; $("strat-list-cloud").hidden = !cloud || gate;
-  // 雲端沒主機(不是「準備好了」那一態):左欄沒東西可列,系統代收成細軌,不動用戶的收合偏好(設計師裁定 0.1.60 #7)
-  if (typeof paneSideForce === "function") paneSideForce(cloud && gate && !ready);
+  // 雲端還沒放行(含「準備好了」):左欄沒東西可列,系統代收成細軌,不動用戶的收合偏好(設計師裁定 0.1.60 #7、empty-no-sentences S3)
+  if (typeof paneSideForce === "function") paneSideForce(cloud && gate);
   // 雲端視角的 placeholder。走 dataset:換語言時 applyStatic 會照 data-i18n-ph 重填
   const inGate = envInputGate();
   const phKey = !cloud ? "ws.placeholder" : !inGate || kind === "loading" ? "chat.ph.cloud" : kind === "unreach" ? "chat.ph.cloudUnreach" : "chat.ph.cloudGate";

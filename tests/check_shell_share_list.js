@@ -74,7 +74,7 @@ if (!process.versions.electron) {
     const STR = (() => { const sb = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", sb); return sb.S; })();
     const E = { "set.cat.shares": ["公開連結", "Public links"], "shl.count": ["{n}／{max}", "{n} / {max}"], "shl.kind.research": ["研究報告", "Research report"], "shl.kind.morning": ["市場報告", "Market report"], "shl.kind.performance": ["績效報告", "Performance report"],
       "shl.src.here": ["這台電腦", "This computer"], "shl.src.desktop": ["電腦版", "Desktop"], "shl.src.cloud": ["雲端", "Cloud"], "shl.gone": ["這台電腦上找不到原檔，公開版本仍有效。", "The original file isn't on this computer; the public version is still live."],
-      "shl.empty": ["目前沒有公開中的報告。要公開，打開一份報告按「分享」。", "No public reports right now. To publish one, open a report and choose Share."], "shl.loadFail": ["讀不到公開連結，請檢查網路後再試。", "Couldn't load your public links. Check your connection and try again."],
+      "shl.empty": ["目前沒有公開中的報告。", "No public reports right now."], "shl.loadFail": ["讀不到公開連結，請檢查網路後再試。", "Couldn't load your public links. Check your connection and try again."],
       "shl.countAria": ["公開中 {n} 份，上限 {max} 份", "{n} of {max} public reports"],
       "shr.limitLive": ["公開中的報告已達 {n} 份上限。先取消幾份，再公開這一份。", "You've reached the limit of {n} public reports. Stop sharing a few, then publish this one."], "shr.limitLiveGo": ["看公開連結", "View public links"],
       "shr.limitDaily": ["今天已經公開 {n} 次，達到每日上限。請明天再試。", "You've published {n} times today, the daily limit. Try again tomorrow."],

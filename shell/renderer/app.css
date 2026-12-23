@@ -932,7 +932,7 @@ body.resizing * { cursor: col-resize !important; }
    ========================================================================= */
 .ws-foot {
   flex: none;
-  margin-top: auto;              /* 自己釘底:雲端沒主機時兩份 .strat-list 都藏起來,沒人撐,設定會浮到 #side-gate 底下 */
+  margin-top: auto;              /* 自己釘底:雲端沒主機時兩份 .strat-list 都藏起來,沒人撐,設定會浮到最上面 */
   padding-top: var(--space-16);  /* 不畫分隔線(Wei):靠間距分開;16 = 清單最後一列到鈕的距離 */
 }
 /* 左下角一列(spec sidebar-conversion-2026-11-10 §4;mockup-final.html)。列高 44,每樣視覺 28;靠左:齒輪、手機、帳號那一格、更新。
@@ -1202,10 +1202,11 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .tab-ph { flex: none; display: flex; width: 16px; height: 16px; color: var(--ink-3); }
 /* 設定 › 連結「允許手機對話」:跟手機查看那組空 32、不畫線;全組沒有分隔線 */
 .ph { margin-top: var(--space-32); }
-.ph:first-child { margin-top: 0; }
+.ph:first-child, #set-connect > .priv-lead + .ph { margin-top: 0; }
+#set-connect > .priv-lead { margin: 0 0 var(--space-16); }   /* 沒登入那一句:兩個開關上面只出一次 */
 .mv .sw-l, .ph .sw-l { position: relative; }
 /* 頁頂那一列往上只剩 .set-content 的 16 內距,泡泡會被捲動框裁掉:改往下長(mv 不出時 ph 就是第一列) */
-#set-connect > :first-child .sw-l > .tip { bottom: auto; top: calc(100% + 6px); }
+#set-connect > :is(:first-child, .priv-lead + *) .sw-l > .tip { bottom: auto; top: calc(100% + 6px); }
 .ph-top:has(.sw:focus-visible:not([data-tip-off])) .tip { display: block; }
 .mv .sw-row:has(.sw:focus-visible:not([data-tip-off])) .tip { display: block; }
 .ph-status, .ph-msg { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.7; color: var(--ink-3); }

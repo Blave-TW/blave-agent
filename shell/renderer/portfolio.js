@@ -1136,7 +1136,7 @@ function mgWarns() {
     no.addEventListener("click", () => { G.shortDismissed = true; mgPaint(); });
     acts.appendChild(no); box.appendChild(acts); frag.appendChild(box);
   }
-  if (mgMembers().length === 1 && !mgBlocked()) { const box = trEl("div", "mg-warn"); box.appendChild(trEl("p", "", t("mg.single", { n: 1 }))); frag.appendChild(box); }
+  if (mgMembers().length === 1 && !mgBlocked()) { const box = trEl("div", "mg-warn"); box.appendChild(trEl("p", "", t("mg.single"))); frag.appendChild(box); }
   return frag;
 }
 function mgOptSig() { return JSON.stringify(mgArgs()); }
@@ -1606,10 +1606,12 @@ function mgBacktestSec() {
   // 每個指標各自的「贏過 X% 隨機」(Wei 10-15),附期間注記的參考值、不是判決;舊 workspace 只有 Sharpe 那一個
   const beats = mgBeatsOf(rb), ov = bt.overlap && typeof bt.overlap === "object" ? bt.overlap : null;
   const win = ov && typeof ov.start === "string" && typeof ov.eval_days === "number" ? (LANG === "zh" ? "" : " ") + t("mg.beatsNote", { s: ov.start, n: ov.eval_days }) : "";
-  if (!beats.ret && !beats.sharpe && !beats.mdd && ov) frag.appendChild(trEl("p", "mg-refnote", t("mg.beatsNone")));
+  const none = !beats.ret && !beats.sharpe && !beats.mdd && !!ov;   // 三個「贏過」都算不出來:原因在總報酬那一格的提示,不另出一段
   const grid = trEl("div", "mg-stats");
   const stat = (label, v, cls, k) => {
-    const c = trEl("div", "mg-stat"); c.append(trEl("div", "sl", label), trEl("div", "sv" + (v === null ? " na" : cls ? " " + cls : ""), v === null ? "—" : v));
+    const c = trEl("div", "mg-stat"), sl = trEl("div", "sl", none && k === "ret" ? "" : label);
+    if (none && k === "ret") sl.appendChild(trTipLabel("", label, t("mg.beatsNone")));
+    c.append(sl, trEl("div", "sv" + (v === null ? " na" : cls ? " " + cls : ""), v === null ? "—" : v));
     if (beats[k]) {
       const b = trEl("div", "mg-stat-beat"), lab = trTipLabel("mg-beats", t("mg.beats", { p: beats[k] }), t({ ret: "mg.beatsTip.ret", sharpe: "mg.beatsTip.sharpe", mdd: "mg.beatsTip.mdd" }[k]) + win);
       lab.firstChild.dataset.fk = "tip:mg-beat-" + k;   // 三格可能同字(都贏過 85%):重畫後焦點要回到同一格

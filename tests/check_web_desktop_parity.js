@@ -1672,16 +1672,26 @@ for (const lang of ["zh", "en"]) {
     "tr.ov.perf.win": "ovPerfWin", "tr.ov.perf.winTip": "ovPerfWinTip", "tr.ov.perf.winSub": "ovPerfWinSub", "tr.ov.perf.more": "ovPerfMore", "tr.ov.perf.sortino": "ovPerfSortino", "tr.ov.perf.sortinoTip": "ovPerfSortinoTip",
     "tr.ov.perf.calmar": "ovPerfCalmar", "tr.ov.perf.calmarTip": "ovPerfCalmarTip", "tr.ov.perf.longest": "ovPerfLongest", "tr.ov.perf.longestTip": "ovPerfLongestTip", "tr.ov.perf.best": "ovPerfBest", "tr.ov.perf.worst": "ovPerfWorst",
     "tr.ov.perf.dayTip": "ovPerfDayTip", "tr.ov.perf.need7": "ovPerfTip7d", "tr.ov.perf.accum": "ovPerfTipWait", "tr.ov.perf.noPnlDay": "ovPerfDayNone",
-    "tr.ov.dd": "ovDdName", "tr.ov.ddRow": "ovDdRow", "tr.ov.ddAria": "ovDdAria", "tr.ov.mon": "ovMonLabel", "tr.ov.monTip": "ovMonTip", "tr.ov.monYear": "ovMonYear", "tr.ov.monAria": "ovMonAria", "tr.ov.monAriaYear": "ovMonAriaYear" };
+    "tr.ov.dd": "ovDdName", "tr.ov.ddRow": "ovDdRow", "tr.ov.ddAria": "ovDdAria", "tr.ov.mon": "ovMonLabel", "tr.ov.monTip": "ovMonTip", "tr.ov.monYear": "ovMonYear", "tr.ov.monAria": "ovMonAria", "tr.ov.monAriaYear": "ovMonAriaYear",
+    "tr.ov.now": "ovNow", "tr.ov.emptyBaseline": "ovEmptyBaseline", "tr.ov.recTipCloud": "ovEmptyGuide" };
+  const MG = { "mg.single": "mgSingle", "mg.beatsNone": "mgBeatsNone" };
   const FL = { "tr.fl.title": "ovFlTitle", "tr.fl.count": "ovFlCount", "tr.fl.countOne": "ovFlCountOne", "tr.fl.net": "ovFlNet", "tr.fl.col.day": "ovFlHDate", "tr.fl.dayTip": "ovFlHDateTip", "tr.fl.col.acct": "ovFlHAcct",
     "tr.fl.col.type": "ovFlHType", "tr.fl.col.amt": "ovFlHAmt", "tr.fl.col.src": "ovFlHSrc", "tr.fl.edit": "ovFlEdit", "tr.fl.editAria": "ovFlEditAria", "tr.fl.dayPick": "ovFlPickAria", "tr.fl.total": "ovFlTotal",
     "tr.fl.add": "ovFlAdd", "tr.fl.addAria": "ovFlAddAria", "tr.fl.notFlowBtn": "ovFlNotBtn", "tr.fl.doneNot": "ovFlDoneNot", "tr.fl.factIn": "ovFlFactIn", "tr.fl.factOut": "ovFlFactOut", "tr.fl.factJump": "ovFlFactMove",
     "tr.fl.pendingNote": "ovFlWhyPending", "tr.fl.changed": "ovFlWhyChanged", "tr.fl.amtTip": "ovFlAmtTip", "tr.fl.dateTip": "ovFlDateTip", "tr.fl.jump": "ovFlFactJump", "tr.fl.hoverJump": "ovFlJump",
     "tr.fl.amtIn": "ovFlAmtIn", "tr.fl.amtOut": "ovFlAmtOut", "tr.fl.pv": "ovFlPv", "tr.fl.doIn": "ovFlDoIn", "tr.fl.doOut": "ovFlDoOut", "tr.fl.doneIn": "ovFlDoneIn", "tr.fl.doneOut": "ovFlDoneOut",
     "tr.fl.undo": "ovFlUndo", "tr.fl.cancel": "ovFlCancel", "tr.fl.close": "ovFlClose", "tr.fl.pending": "ovFlPending", "tr.fl.noEffect": "ovFlVoid", "tr.fl.src.manual": "ovFlManual" };
-  [["組合績效(A 部共用字:workspace_ov_perf_*／_dd_*／_mon_*)", A], ["出入金(其餘字樣)", FL]].forEach(([name, map]) => {
+  [["組合績效(A 部共用字:workspace_ov_perf_*／_dd_*／_mon_*)", A], ["出入金(其餘字樣)", FL], ["組合優化:選兩支以上、沒有隨機對比(spec empty-no-sentences §4)", MG]].forEach(([name, map]) => {
     const bad = Object.entries(map).flatMap(([dk, wk]) => (wI18N[wk] ? same(dk, wI18N[wk]) : ["網頁 I18N 沒有 " + wk]));
-    ok(name + " " + Object.keys(map).length + " 對 zh／en 逐字相同", !bad.length, bad.join(" | ")); }); }
+    ok(name + " " + Object.keys(map).length + " 對 zh／en 逐字相同", !bad.length, bad.join(" | ")); });
+  // 紀錄還不到兩筆時怎麼畫(spec empty-no-sentences §1–§2):trOvPlan ↔ ovPlan 每一種輸入都要同一個結論
+  const plan = (code, name) => { const i = code.indexOf("function " + name + "("); if (i < 0) return null;
+    let d = 0, k = code.indexOf("{", i); do { if (code[k] === "{") d++; else if (code[k] === "}") d--; k++; } while (d); return new Function("return (" + code.slice(i, k) + ")")(); };
+  const dp = plan(desk, "trOvPlan"), wp = plan(web, "ovPlan"), diff = []; let seen = 0;
+  if (dp && wp) for (const total of [null, 0, 1, 2, 9]) for (const n of [0, 1, 2]) for (let b = 0; b < 32; b++) {
+    const q = { total, n, now: !!(b & 1), loaded: !!(b & 2), err: !!(b & 4), z: !!(b & 8), other: !!(b & 16) }; seen++;
+    const x = dp(q), y = wp(q); if (!!x.hide !== !!y.hide || x.few !== y.few || x.draw !== y.draw) diff.push(JSON.stringify([q, x, y])); }
+  ok("組合績效照紀錄筆數怎麼畫:trOvPlan ↔ ovPlan 每一種輸入同一個結論", seen === 480 && !diff.length, dp && wp ? diff.slice(0, 3).join(" | ") : "找不到 " + (dp ? "ovPlan" : "trOvPlan")); }
 
 /* 多帳戶 F 批(spec desktop-multi-account-2026-12-17 §2.1、§9 MACCT_PAIRS):參照面是網頁工作頁。
    函式輸入對照:trMulti ↔ pfMultiRaw、trAcctState ↔ pfAcctState、trAcctWholeLifts ↔ pfAcctWholeLifts,兩邊各餵同一組回報比結果(比照 annualReturn)。

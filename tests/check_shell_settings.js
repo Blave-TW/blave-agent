@@ -811,10 +811,10 @@ ok("隱私:分類排最後、開關是 role=switch + aria-checked、即時生效
     && ![fnSrc("mvBlock"), fnSrc("privPaint"), brFn].some((f) => /"span", "sw-l"|aria-label(?!ledby)/.test(f))
     && /box\.append\(row, sub, clr\);/.test(brFn) && /legal\.append\(pl\); box\.append\(legal\);/.test(fnSrc("privPaint")));
   ok("S2 隱私頁只剩使用資料:privPaint 不再畫手機查看與手機對話、不再叫內建瀏覽器;手機查看、手機對話都由 connectPaint 畫在 #set-connect(手機查看在上);連結那一類只要其中一個旗標開著就出", !/mvBlock|phBlock|brPrivPaint|brSetPaint/.test(fnSrc("privPaint"))
-    && /const mv = mvBlock\(mk\); if \(mv\) box\.append\(mv\);\n  const ph = phBlock\(mk\); if \(ph\) box\.append\(ph\);/.test(fnSrc("connectPaint")) && /b\.hidden = !mvShown\(\) && !phShown\(\);/.test(fnSrc("connectCatSync"))
+    && /const mv = mvBlock\(mk\), ph = phBlock\(mk\);\n[^\n]*box\.append\(connectOutLead\(mk\)\);[^\n]*\n  if \(mv\) box\.append\(mv\);\n  if \(ph\) box\.append\(ph\);/.test(fnSrc("connectPaint")) && /b\.hidden = !mvShown\(\) && !phShown\(\);/.test(fnSrc("connectCatSync"))
     && /await Promise\.all\(\[mvLoad\(\), phStateLoad\(\)\]\); connectCatSync\(\);/.test(src) && /Promise\.all\(\[mvLoad\(\), phLoad\(\)\]\)/.test(fnSrc("setCat")) && !/phLoad|phBlock/.test(fnSrc("setCat").split("\n").filter((l) => /cat === "priv"/.test(l)).join("")) && !/brPrivPaint/.test(src + br + rules)
-    && /const box = \$\("set-connect"\)/.test(fnSrc("connectPaint")) && /const mv = mvBlock\(mk\); if \(mv\) box\.append\(mv\);/.test(fnSrc("connectPaint")) && /connectPaint\(\); const sw = \$\("mv-sw"\)/.test(fnSrc("mvToggle"))
-    && /go\.addEventListener\("click", \(\) => setCat\("plan"\)\)/.test(fnSrc("mvBlock")));
+    && /const box = \$\("set-connect"\)/.test(fnSrc("connectPaint")) && /connectPaint\(\); const sw = \$\("mv-sw"\)/.test(fnSrc("mvToggle"))
+    && /go\.addEventListener\("click", \(\) => setCat\("plan"\)\)/.test(fnSrc("connectOutLead")) && !/leadOut/.test(fnSrc("mvBlock") + fnSrc("phBlock")));
   ok("S2 內建瀏覽器是 Agent 那一頁的最後一組:rulesPaint 在常駐規則之後給一格 .br-set;那一格不畫線、只隔組間距 32", /rulesPaintList\(grp\);\n[^\n]*\n  if \(typeof brSetPaint === "function"\) \{ const br = rsEl\("div", "br-set"\); br\.id = "rules-br"; box\.append\(br\); brSetPaint\(br\); \}/.test(rulesFn)
     && /\.br-set \{ margin-top: var\(--space-32\); \}/.test(fs.readFileSync(path.join(R, "browser.css"), "utf8")) && !/\.br-set[^{]*\{[^}]*border/.test(fs.readFileSync(path.join(R, "browser.css"), "utf8")));
 }

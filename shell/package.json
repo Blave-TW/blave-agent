@@ -2,7 +2,7 @@
   "name": "blave-desktop",
   "version": "0.2.7",
   "private": true,
-  "description": "Blave 電腦版外殼(v1:連結畫面 → 空三欄 → 第一句話)",
+  "description": "Quant Infrastructure for AI Agents",
   "license": "Apache-2.0",
   "main": "main.js",
   "engines": {

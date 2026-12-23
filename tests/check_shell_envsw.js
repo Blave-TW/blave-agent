@@ -560,9 +560,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("開通頁重用已上線的流程:登入 planLogin、重登 planRelogin、啟動 planAsk(花錢的確認框);這裡不直接碰 planStart / startOAuth / confirmBox", /planLogin/.test(ep) && /planRelogin/.test(ep) && /t\("plan\.start"\), planAsk,/.test(ep) && !/planStart|startOAuth|confirmBox\(|planGo/.test(ep + fn("envPlanChanged")));
   ok("價格不寫死:右上只放日期標籤(不擺價格,v3 的價在付款框);拿不到月價啟動鈕 disabled", /const c = envOpenCard\(view, pv, v, planMo\(\), err\)/.test(ep) && /if \(c\.tag\) right\.appendChild/.test(ep) && /main\.disabled = !planPriceOk\(v\);/.test(ep) && !/[0-9]{2,}\s*(TWD|USD)/.test(ep + fn("envOpenCard")));
   ok("查帳號 / 公開價目有間隔(查不到時不空轉)", /Date\.now\(\) - \(ENV\.askedAt \|\| 0\) > 30000/.test(ep));
-  ok("側欄那一格只剩「準備好了」那一態:沒有主機 / 啟動中 / 讀不到都不寫字(Wei 09-23 刪 emptyGate);舊空態兩個 key 照舊不在",
-    /<p class="pf-state side-gate" id="side-gate" hidden><\/p>/.test(html) && /const sg = \$\("side-gate"\); sg\.hidden = !ready;/.test(code)
-    && !/emptyGate/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + code + html)
+  ok("側欄每一態都不寫字,含「準備好了」(Wei 09-23 刪 emptyGate;spec empty-no-sentences §4 第 10 條);舊空態兩個 key 照舊不在",
+    !/side-gate/.test(html + code)
+    && !/emptyGate|emptyReady/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + code + html)
     && !/"env\.empty\.(p1|plan)"/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + code));
 
   // ── 最低版本閘 / 交給主行程的字 ──

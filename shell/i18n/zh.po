@@ -750,9 +750,6 @@ msgstr "這支策略沒有回測資料。"
 msgid "tr.empty"
 msgstr "這支策略沒有進出場紀錄。"
 
-msgid "tr.emptyPf"
-msgstr "組合策略每次再平衡調的是一籃子標的的權重，沒有逐筆進出場紀錄。成交次數在「回測數據」。"
-
 msgid "tr.chartError"
 msgstr "圖表畫不出來，下方的進出場紀錄仍可查看。"
 
@@ -1810,7 +1807,7 @@ msgid "tr.unknown"
 msgstr "讀不到這台電腦的下單狀態"
 
 msgid "tr.unknownBody"
-msgstr "這一輪讀不到下單狀態，所以帳戶與部位暫時顯示不出來，過幾秒會再試。"
+msgstr "讀不到下單狀態，稍後會再試。"
 
 msgid "tr.unknownStop"
 msgstr "下單機可能還在跑。要停的話，按上面的「暫停下單」。"
@@ -2332,7 +2329,7 @@ msgid "tr.amountAria"
 msgstr "金額（{ccy}）"
 
 msgid "tr.noStrategies"
-msgstr "還沒有可以下單的策略。先請 agent 做一支，回測完就能設金額。"
+msgstr "還沒有可以下單的策略。"
 
 # 配置表上存了必被拒(US_SYMBOL)的美股訊號列:金額格鎖住,沒存過的這一列存檔時不送(trade.js trUsSaveRefused)
 msgid "tr.usLockNew"
@@ -2756,31 +2753,38 @@ msgstr "累積損益"
 msgid "tr.ov.rangeAll"
 msgstr "全部"
 
-msgid "tr.ov.empty"
-msgstr "還沒有帳戶淨值紀錄。連上交易所後，每整點記一次，電腦版要開著。"
-
-# 雲端視角的權益空狀態(trade.js trPaintOver);本機那句要 Blave 開著,雲端是主機自己記
-msgid "tr.ov.emptyCloud"
-msgstr "還沒有帳戶淨值紀錄。連上交易所後，主機每整點記一次。"
-
-# 只有一筆、畫不出線(trade.js trPaintOver);本機／雲端各一句,後半同 empty／emptyCloud
+# 這個區間一筆都沒有、更早有(trade.js trOvCurve);置中、跟圖同高
 msgid "tr.ov.emptyBaseline"
-msgstr "紀錄還不夠畫曲線，要兩筆。每整點記一次，電腦版要開著。"
+msgstr "這段期間沒有紀錄。"
 
-msgid "tr.ov.emptyBaselineCloud"
-msgstr "紀錄還不夠畫曲線，要兩筆。主機每整點記一次。"
+# 標題提示:紀錄還不到兩筆時,多久記一次收在這裡(本機要電腦版開著,雲端是主機自己記)
+msgid "tr.ov.recTip"
+msgstr "每整點記一次，電腦版要開著。"
+
+msgid "tr.ov.recTipCloud"
+msgstr "主機每整點記一次。"
+
+# 圖右下角與讀數卡:這一點是現在的權益,不是紀錄
+msgid "tr.ov.now"
+msgstr "現在"
+
+msgid "tr.ov.curveAriaNow"
+msgstr "權益曲線，{d} 的 {a} 到現在的 {b}"
+
+msgid "tr.ov.curveAriaOne"
+msgstr "權益曲線，只有一筆，{d} 是 {a}"
 
 msgid "tr.ov.basisNote"
 msgstr "這之前的點只算下單錢包，之後是全帳戶合計。兩段不相連。"
 
 msgid "tr.ov.curveUnreach"
-msgstr "現在讀不到雲端的權益紀錄，稍後會再試。這不代表沒有紀錄。"
+msgstr "現在讀不到雲端的權益紀錄，稍後會再試。"
 
 msgid "tr.ov.perf.label"
 msgstr "組合績效"
 
 msgid "tr.ov.perf.gating"
-msgstr "資料累積中"
+msgstr "—"
 
 msgid "tr.ov.perf.cum"
 msgstr "累積報酬"
@@ -2939,11 +2943,8 @@ msgstr "{d}還沒有出現回撤，沒有東西可以拿來除。"
 msgid "tr.ov.perf.login"
 msgstr "登入看績效"
 
-msgid "tr.ov.perf.goSettings"
-msgstr "去設定"
-
-msgid "tr.ov.perf.uploadOff"
-msgstr "上傳關著，這台電腦的績效算不出來。"
+msgid "tr.ov.perf.uploadOn"
+msgstr "開啟上傳看績效"
 
 msgid "tr.ov.perfUnreachLocal"
 msgstr "現在讀不到組合績效，稍後會再試。"
@@ -3491,7 +3492,7 @@ msgid "tr.ov.evRecovered"
 msgstr "已恢復"
 
 msgid "tr.ov.evUnreach"
-msgstr "現在讀不到雲端的事件紀錄，稍後會再試。這不代表這段期間沒有發生事情。"
+msgstr "現在讀不到雲端的事件紀錄，稍後會再試。"
 
 # ── trade:end ──
 
@@ -3743,9 +3744,6 @@ msgstr "雲端主機已停機。"
 
 msgid "wc.goTrade"
 msgstr "到自動下單"
-
-msgid "side.cloud.emptyReady"
-msgstr "主機已經開好了。策略送上來之後，會列在這裡。"
 
 msgid "env.empty.starting"
 msgstr "雲端主機啟動中，通常 1 分鐘左右。"
@@ -5012,10 +5010,10 @@ msgid "sg.e.1F388"
 msgstr "氣球"
 
 msgid "rp.noBt"
-msgstr "這一支還沒有回測結果，所以只看得到程式碼。要看數字，可以請右邊的 agent 跑一次回測。"
+msgstr "還沒有回測，可以請 agent 跑一次。"
 
 msgid "rp.noBtB"
-msgstr "警示、選股、網格這類策略不做回測，所以只看得到程式碼。"
+msgstr "這類策略不做回測。"
 
 msgid "rp.missKey.one"
 msgstr "缺 {a} 的金鑰，回測跑不起來。"
@@ -5605,7 +5603,7 @@ msgid "tr.pick.gone"
 msgstr "已不存在，取消勾選可移除"
 
 msgid "tr.pick.noneChosen"
-msgstr "還沒有選策略。按「選擇策略」把要下單的策略加進來。"
+msgstr "還沒有選策略。"
 
 msgid "rob.metaScan"
 msgstr "掃描"
@@ -8338,7 +8336,7 @@ msgid "shl.goneCloud"
 msgstr "原報告已因儲存上限被移除，公開版本仍有效。"
 
 msgid "shl.empty"
-msgstr "目前沒有公開中的報告。要公開，打開一份報告按「分享」。"
+msgstr "目前沒有公開中的報告。"
 
 msgid "shl.loadFail"
 msgstr "讀不到公開連結，請檢查網路後再試。"
@@ -9985,7 +9983,7 @@ msgid "mg.shortTip"
 msgstr "歷史 {n} 天 ≤ 回看 {l} 天，無法回測"
 
 msgid "mg.single"
-msgstr "僅 {n} 檔策略，無法對比隨機組合，回測已停用"
+msgstr "選兩支以上才能回測。"
 
 msgid "mg.singleTip"
 msgstr "僅 1 檔策略，無法對比隨機組合"
