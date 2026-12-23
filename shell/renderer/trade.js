@@ -10129,7 +10129,8 @@ function trAcctNameEl(r, id, given) {
 function trOvEvents(r, z) {
   const frag = document.createDocumentFragment(), label = trEl("span", "label", t("tr.ov.events")); label.id = "tr-ev-label";
   const from = trOvFrom() * 1000, rows = [], only = trEvScope(r);
-  frag.appendChild(trSec(label, trOvFills((only && !r.__acct && trAcctLens(r, only)) || r)));
+  const fills = trOvFills((only && !r.__acct && trAcctLens(r, only)) || r);
+  frag.appendChild(trSec(label, fills));
   // 看著一個帳戶:別的帳戶的事件不列(同網頁 ovEventRow);沒帶帳戶的是整台的,照列
   const evOther = (d) => !!only && !!d && typeof d.account === "string" && !!d.account && d.account !== only;
   // data:事件的 payload(團隊主機的操作者欄讀 actor_name);from2:帶 account 的那份(沒有平台事件的下單失敗列用)
@@ -10257,7 +10258,8 @@ function trOvEvents(r, z) {
   /* 讀不到就說讀不到:絕不可以把「這一輪沒讀到」畫成「這段期間沒有事件」(同權益曲線的先例——讀不到就不畫,不斷言)。
      報告裡的那幾種(下單、現在的 HALT、下單失敗)是另一個來源,讀得到就照列,所以這一句是加在清單上面、不取代清單。 */
   if (TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t("tr.ov.evUnreach")));
-  if (!rows.length && (z || trOvFew(TR)) && !TR.ov.uiErr) return document.createDocumentFragment();   // 不到兩筆紀錄時沒有區間鈕,「這段期間」沒有東西可以指(同網頁 renderOverTab)
+  // 不到兩筆紀錄時沒有區間鈕,「這段期間」沒有東西可以指:有成交只留標題那一行,沒有就整塊不出(同網頁 renderOverTab)
+  if (!rows.length && (z || trOvFew(TR)) && !TR.ov.uiErr) return !z && fills ? frag : document.createDocumentFragment();
   if (!rows.length) { if (!TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t(!TR.ov.curve && !TR.ov.curveErr ? "tr.loading" : "tr.ov.evEmpty"))); return frag; }   // 紀錄有幾筆還沒讀到:先不寫「沒有事件」,免得寫出來又整塊收掉
   rows.sort((a, b) => b.ms - a.ms);
   // 240px 的捲動容器;一天一組 .ev-group,日期標 sticky 只釘在自己那組的範圍內(trade.css)。tabindex 由 trEvListFocus 在畫完後決定

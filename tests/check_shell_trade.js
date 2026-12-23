@@ -2897,6 +2897,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       { const say = (a) => a.filter((n) => n.className === "pf-state").map((n) => n.textContent).join(), at = (o, r = {}) => paintEv({ orders: [], ...r }, 7, o);
         ok("紀錄不到兩筆又沒有事件:整塊不出(連標題);有事件、讀不到照出;兩筆以上或舊的來源沒帶 total 時照舊一句", [0, 1].every((total) => at({ total }).length === 1)
           && at({ total: 1 }, { order_errors: [err] }).some((n) => n.className === "ev-row") && say(at({ total: 0, uiErr: true })) === "tr.ov.evUnreach" && [2, null].every((total) => say(at({ total })) === "tr.ov.evEmpty"), J([0, 1, 2, null].map((total) => say(at({ total })))));
+        { const got = [0, 1].map((total) => at({ total }, { orders: [CAP] })), z = flat(vm.runInContext("trOvEvents(TR.st.report, true)", ctx));
+          ok("紀錄不到兩筆、沒有事件但有成交:只留標題那一行(事件/成交 N 筆 · 看交易歷史),底下沒有句子;缺策略或金額照舊整塊不出",
+            got.every((a) => a[0].kids.length === 1 && a[0].kids[0].className === "pf-sec" && a.some((n) => n.className === "label" && n.textContent === "tr.ov.events") && a.some((n) => n.className === "pf-acts ev-fills") && say(a) === "")
+            && z.length === 1 && say(at({ total: 2 }, { orders: [CAP] })) === "tr.ov.evEmpty" && say(at({ total: 1, uiErr: true }, { orders: [CAP] })) === "tr.ov.evUnreach", J([got.map((a) => a[0].textContent), z.length])); }
         ok("還不知道有幾筆紀錄:寫載入中,不先寫「沒有事件」再收掉", say(at({ curve: null })) === "tr.loading" && say(at({ curve: null, curveErr: true })) === "tr.ov.evEmpty"); }
       /* d0 釘在台北當天 12:00:這條要 d0-60 與 d0-120 落在同一天、d0-86400-60 落在前一天。用真的現在時刻的話,
          00:00–00:02 之間跑 d0-120 會跨到前一天、多分出一組而假紅;中午離兩邊的午夜都夠遠 */
