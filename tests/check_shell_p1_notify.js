@@ -141,8 +141,8 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
     t("hand_close_unread:有標的叫自己的型別、內文照機器那句;名單空的、模擬帳戶不叫", hu("BTCUSDT,TMF").length === 1 && hu("BTCUSDT@spot")[0].type === "hand_close_unread" && hu("BTCUSDT")[0].payload.say === "那一句"
       && P1_TYPES.includes("hand_close_unread") && !P1_EVENT_TYPES.includes("hand_close_unread") && ![hu(undefined), hu(""), hu(" , "), hu("BTCUSDT", "paper")].some((x) => x.length));
     const sf = (o) => st1([{ ts: NOW - 4, symbol: "TMF", exchange: "sinopac", kind: "close_seen_filled", error: "close-all: 那一句", ...o }]).length;
-    t("當作成交的平倉:再按全部平倉那列(silent)不叫;結果不明帶 silent 照叫(同 api);每一筆都叫,不進 60 秒節流", sf() === 1 && sf({ silent: true }) === 0
-      && st1([{ ts: NOW - 4, symbol: "TMF", kind: "order_unconfirmed", silent: true, error: "x" }]).length === 1 && /if \(e\.type !== "close_seen_filled" && Date\.now\(\) - \(p1LastShown\[throttle\]/.test(src));
+    t("當作成交的平倉:再按全部平倉那列(silent)不叫;結果不明、讀不到下單紀錄帶 silent 照叫(同 api);每一筆都叫,不進 60 秒節流", sf() === 1 && sf({ silent: true }) === 0
+      && ["order_unconfirmed", "order_records_unread"].every((kind) => st1([{ ts: NOW - 4, symbol: "TMF", kind, silent: true, error: "x" }]).length === 1) && /if \(e\.type !== "close_seen_filled" && Date\.now\(\) - \(p1LastShown\[throttle\]/.test(src));
     { const S = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
       t("…標題照設計師 §10.2,英文備用同字", S.zh["tm.evHandCloseUnread"] === "部分標的的平倉與停損先不送" && S.en["tm.evHandCloseUnread"] === "Some exits and stops on hold" && src.includes('ev_hand_close_unread: "Some exits and stops on hold"')
         && fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8").includes('ev_hand_close_unread: t("tm.evHandCloseUnread")')); }
