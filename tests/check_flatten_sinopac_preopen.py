@@ -314,7 +314,7 @@ for venue in ("sinopac", "president"):
     r = press(ws, 2)
     check(ok and r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0, f"{venue}:盤中券商馬上回報沒有成交:說沒成交、再按就送", (row, r.returncode, get(ws, "sim.json")))
 
-for code, shut in (("9868", True), ("9902", True), ("9868", False)):   # taken, then refused: nothing is out (audit fix-028-final P3-1)
+for code, shut in (("9876", True), ("9902", True), ("9902", False)):   # taken, then refused: nothing is out (audit fix-028-final P3-1)
     ws = world("president", code, shut)
     press(ws, 1)
     n = sent(ws)
@@ -326,9 +326,11 @@ for code, shut in (("9868", True), ("9902", True), ("9868", False)):   # taken, 
         ok, row = said(ws, "manual_close_required", "ended", "這次沒有再送：統一上一筆平倉沒有成交，部位還在。{at} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT["president"])
         check(ok and sent(ws) == 1, f"president:…{code} 後開盤前再按:說上一筆沒有成交,照舊不送第二張", (sent(ws), row))
 
-ws = world("president", "9861", True)   # 98xx but 9868: what it means is not documented
-press(ws, 1)
-check(*first(ws, "president", True))
+for code in ("9868", "9861", "9999"):   # too few lots held (another close may be out), not documented, unreadable: never "no fill"
+    ws = world("president", code, True)
+    press(ws, 1)
+    ok, msg, row = first(ws, "president", True)
+    check(ok, f"{msg}({code})", row)
 
 ws = world("president", "reduced", True)   # 0001: the broker has not said it is over
 press(ws, 1)

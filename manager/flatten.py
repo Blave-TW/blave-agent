@@ -457,9 +457,9 @@ def _sinopac_close_queued(key, now=None):
 
 
 def _president_over(code):
-    """The 統一 codes that end an order with no fill, as lib/order_president._await reads them: canceled, or refused (a
-    refusal can follow its first 0000). 0001 does not end one; the other 98xx are not documented."""
-    return str(code) in ("0002", "9868", "9876") or str(code).startswith(("99", "ERR"))
+    """The 統一 codes that end an order with no fill and the lots still open: canceled, or refused after its first 0000
+    (codes: lib/order_president). Not 0001 (no end), 9868 (too few lots held: another close may be out), 9999 (unreadable)."""
+    return str(code) in ("0002", "9876") or (str(code).startswith("99") and code != "9999")
 
 
 def _outcome_open(result):
