@@ -549,7 +549,11 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None,
             return False
         raise
     if not placed.get("orderId"):
-        raise BinanceError("N/A", f"order response missing orderId: {placed}", "order")
+        # a 2xx is Binance's success: the order may be in, only its id is missing
+        raise OrderNotConfirmed(
+            f"order {params['newClientOrderId']} accepted without an orderId ({placed}) — it may have "
+            f"filled; check the position, do not resubmit", venue="binance", venue_symbol=symbol,
+            client_order_id=params["newClientOrderId"])
     try:
         return confirm_order(env, symbol, placed["orderId"], timeout=confirm_timeout)
     except OrderNotConfirmed as e:
@@ -1146,9 +1150,12 @@ def place_spot_market_order(env, symbol, side, base_qty=None, quote_qty=None,
     status = o.get("status")
     executed = float(o.get("executedQty") or 0)
     quote = float(o.get("cummulativeQuoteQty") or 0)
-    if status != "FILLED":
-        raise BinanceError("N/A", f"spot order {o.get('orderId')} ended {status} "
-                           f"(executed {executed})", "order")
+    if not o.get("orderId") or status not in TERMINAL_STATUSES:
+        raise OrderNotConfirmed(f"spot order {params['newClientOrderId']} accepted, its end not in the "
+                                f"answer ({o}) — it may have filled; do not resubmit")
+    if status != "FILLED" and executed <= 0:
+        # one that ended part-filled (the book ran out) is a fill of that part
+        raise BinanceError("N/A", f"spot order {o['orderId']} ended {status} with nothing filled", "order")
     fills = o.get("fills") or []
     commission = 0.0
     commission_asset = None

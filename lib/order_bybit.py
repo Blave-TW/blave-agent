@@ -227,9 +227,8 @@ def _request(env, method, path, params=None, body=None, retries=3):
         )
     guard.audit("order_attempt", **fields)
     b = body or {}
-    # linear market orders only: limit and spot POSTs keep the resend-with-orderLinkId transport
-    placing = (path == "/v5/order/create" and b.get("category") == "linear"
-               and b.get("orderType") == "Market")
+    # market orders only: limit POSTs keep the resend-with-orderLinkId transport
+    placing = path == "/v5/order/create" and b.get("orderType") == "Market"
     try:
         data = _send(env, method, path, params, body, retries, no_resend=placing)
     except _SendUnknown as e:
@@ -238,7 +237,7 @@ def _request(env, method, path, params=None, body=None, retries=3):
         # one read-only look by orderLinkId: an order that landed goes on to the confirm poll
         # instead of a park; one not visible yet is parked — never sent again either way
         try:
-            row = _find_order_row(env, "linear", {"orderLinkId": cid}, b.get("symbol")) if cid else None
+            row = _find_order_row(env, b["category"], {"orderLinkId": cid}, b.get("symbol")) if cid else None
         except Exception:
             row = None
         if row and row.get("orderId"):
@@ -246,8 +245,8 @@ def _request(env, method, path, params=None, body=None, retries=3):
             return {"orderId": row["orderId"], "orderLinkId": cid}
         err = OrderNotConfirmed(
             f"bybit order {cid} sent, no answer ({e}) — it may have filled; check the position, "
-            f"do not resubmit", venue="bybit", venue_symbol=b.get("symbol"),
-            client_order_id=cid)
+            f"do not resubmit", venue="bybit" if b["category"] == "linear" else None,
+            venue_symbol=b.get("symbol"), client_order_id=cid)
         err.audited = True
         raise err from e
     except Exception as e:
@@ -272,7 +271,7 @@ def _never_sent(e):
 
 
 def _send(env, method, path, params=None, body=None, retries=3, no_resend=False):
-    """no_resend (linear market order POSTs): once the request may have reached Bybit it is
+    """no_resend (market order POSTs): once the request may have reached Bybit it is
     never sent again — a dropped connection, a read timeout, a body cut mid-transfer, a 5xx,
     a 2xx that is not JSON or a SEND_UNKNOWN_CODES answer raises _SendUnknown. Only a connect
     timeout or a socket that never opened (refused, DNS), 10002 (refused at authentication,
@@ -313,7 +312,7 @@ def _send(env, method, path, params=None, body=None, retries=3, no_resend=False)
             if no_resend and not isinstance(e, requests.exceptions.ConnectTimeout) \
                     and not _never_sent(e):
                 raise _SendUnknown(f"{type(e).__name__}: {str(e)[:120]}") from e
-            # A limit / spot POST whose response died may still have landed.
+            # A limit POST whose response died may still have landed.
             # Bybit's orderLinkId dedup is permanent (110072 even after fill,
             # measured), so a resend carrying the same orderLinkId is answered
             # 110072 and resolved below rather than placed twice.
@@ -1066,6 +1065,9 @@ def place_spot_market_order(env: dict, symbol: str, side: str,
     if client_order_id:
         body["orderLinkId"] = client_order_id
     res = _request(env, "POST", "/v5/order/create", body=body)
+    if not res.get("orderId"):
+        raise OrderNotConfirmed(f"bybit spot order {client_order_id} accepted without an orderId ({res}) — "
+                                f"it may have filled; do not resubmit", client_order_id=client_order_id)
     row = _confirm(env, symbol, res["orderId"], category="spot")
     if str(row.get("orderStatus") or "").lower() in _GONE and \
             float(row.get("cumExecQty") or 0) == 0:

@@ -264,16 +264,19 @@ def _request(method, path, env, params=None, signed=True, retries=3):
         )
 
     guard.audit("order_attempt", **fields)
-    # swap only: spot order POSTs keep the old transport (second batch)
-    placing = (method, path) == ("POST", "/openApi/swap/v2/trade/order")
+    # spot limit POSTs keep the old transport
+    swap = path == "/openApi/swap/v2/trade/order"
+    placing = method == "POST" and (swap or (path == "/openApi/spot/v1/trade/order"
+                                             and (params or {}).get("type") == "MARKET"))
     try:
         data = _send(method, path, env, params, signed, retries, no_resend=placing)
     except _SendUnknown as e:
-        cid = (params or {}).get("clientOrderId")
+        cid = (params or {}).get("clientOrderId" if swap else "newClientOrderId")
         guard.audit("order_unknown", error=str(e), client_order_id=cid, **fields)
         raise OrderNotConfirmed(
             f"order {cid + ' ' if cid else ''}sent, no answer ({e}) — it may have filled; check the "
-            f"position, do not resubmit", venue="bingx", venue_symbol=(params or {}).get("symbol"),
+            f"position, do not resubmit", venue="bingx" if swap else None,
+            venue_symbol=(params or {}).get("symbol"),
             client_order_id=cid) from e
     except Exception as e:
         guard.audit("order_error", error=str(e), **fields)
@@ -284,12 +287,12 @@ def _request(method, path, env, params=None, signed=True, retries=3):
 
 
 def _send(method, path, env, params=None, signed=True, retries=3, no_resend=False):
-    """no_resend (swap order POSTs): once the request may have reached BingX it is never
-    sent again — not to the fallback domain, not on a later attempt. A dropped connection,
-    a read timeout, a body cut mid-transfer, a 5xx, a 2xx that is not JSON or a
-    SEND_UNKNOWN_CODES answer raises _SendUnknown. Only a connect timeout or a socket that
-    never opened (refused, DNS — nothing sent: the fallback domain is tried), 100410 (rate limited) and 100421 (refused at
-    authentication, re-signed) go out again — none of them can have executed."""
+    """no_resend (swap order and spot market order POSTs): once the request may have reached
+    BingX it is never sent again — not to the fallback domain, not on a later attempt. A dropped
+    connection, a read timeout, a body cut mid-transfer, a 5xx, a 2xx that is not JSON or a
+    SEND_UNKNOWN_CODES answer raises _SendUnknown. Only a connect timeout or a socket that never
+    opened (refused, DNS — nothing sent: the fallback domain is tried), 100410 (rate limited) and
+    100421 (refused at authentication, re-signed) go out again — none of them can have executed."""
     api_key = env.get("BINGX_API_KEY")
     secret_key = env.get("BINGX_SECRET_KEY")
     if signed and (not api_key or not secret_key):
@@ -1206,22 +1209,25 @@ def place_spot_market_order(env, symbol, side, base_qty=None, quote_qty=None,
     order = data if isinstance(data, dict) else {}
     order_id = order.get("orderId")
     if not order_id:
-        raise BingXError("N/A", f"spot order response missing orderId: {list(order)}",
-                         "trade/order")
+        raise OrderNotConfirmed(f"spot order {client_order_id} accepted without an orderId ({list(order)}) — "
+                                f"it may have filled; do not resubmit", client_order_id=client_order_id)
     deadline = time.time() + confirm_timeout
-    result = None
+    state = "UNKNOWN"
     while time.time() < deadline:
-        result = get_spot_order(env, sym, order_id)
-        if result["status"] == "FILLED":
-            return result
-        if result["status"] in SPOT_TERMINAL_STATUSES:
-            raise BingXError("N/A", f"spot order {order_id} ended {result['status']}",
-                             "confirm")
+        try:
+            result = get_spot_order(env, sym, order_id)
+        except Exception as e:
+            # the id came from the placement answer: a failed read leaves its fate unknown, not rejected
+            state = f"not queryable ({type(e).__name__}: {str(e)[:80]})"
+        else:
+            state = result["status"]
+            if state in SPOT_TERMINAL_STATUSES:
+                if result["executed_qty"] > 0:
+                    return result
+                raise BingXError("N/A", f"spot order {order_id} ended {state}", "confirm")
         time.sleep(1)
-    raise OrderNotConfirmed(
-        f"spot order {order_id} still {result['status'] if result else 'UNKNOWN'} "
-        f"after {confirm_timeout}s"
-    )
+    raise OrderNotConfirmed(f"spot order {order_id} still {state} after {confirm_timeout}s — it may have "
+                            f"filled; do not resubmit", order_id=str(order_id))
 
 
 # ── spot limit layer (chase-limit executor contract) ─────────────────────────

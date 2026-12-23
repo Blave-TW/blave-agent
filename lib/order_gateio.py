@@ -1107,7 +1107,8 @@ def place_spot_market_order(env, symbol, side, base_qty=None, quote_qty=None,
     placed = _request("POST", "/spot/orders", env, body)
     order_id = placed.get("id")
     if not order_id:
-        raise GateioError("N/A", f"spot order response missing id: {placed}", "orders")
+        raise OrderNotConfirmed(f"spot order {body['text']} accepted without an id ({placed}) — it may "
+                                f"have filled; do not resubmit", client_order_id=body["text"])
     return _confirm(env, symbol, order_id, get_spot_order, timeout=confirm_timeout)
 
 

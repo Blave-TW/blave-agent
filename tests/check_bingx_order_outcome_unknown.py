@@ -16,8 +16,8 @@ moves to the fallback domain, 100421 and 100410 are still resent; a plain reject
 BingXError; a GET keeps its fallback; the poll failures end in OrderNotConfirmed with the order id;
 a socket that never opened
 (refused / DNS) is not an unknown outcome and moves to the fallback domain; limit and SL/TP POSTs
-are not resent (an SL says it may or may not be on the book), spot POSTs still are; the string
-orderID is read when orderId is missing; resolve_unknown_order reads by clientOrderId, falls back to
+are not resent (an SL says it may or may not be on the book), nor is a spot market order (unknown, not
+parkable = HALT); the string orderID is read when orderId is missing; resolve_unknown_order reads by clientOrderId, falls back to
 the fills since the park matched on the id, never books a fill without a price or an order still
 filling, and never releases an order it cannot find;
 venue_wiring.query_parked_order dispatches to it.
@@ -261,15 +261,19 @@ for label, ans in (("dropped connection", requests.exceptions.ConnectionError("R
               and "get_open_orders before re-placing" in str(e),
               f"an SL POST {label}: sent once, ProtectionFailed says it may or may not be on the book")
 
-# spot keeps the old transport (second batch)
+# a spot market order: the same transport, nothing to look it up by (HALT)
 ob.get_spot_rules = lambda env, symbol: {"min_notional": 0.5, "step": "0.0001", "tick": "0.01",
                                          "min_qty": 0.0001, "active": True}
 ob.get_spot_order = lambda env, symbol, order_id: {"status": "FILLED", "executed_qty": 0.0001,
                                                    "avg_price": 67000.0}
 wire([requests.exceptions.ConnectionError("RemoteDisconnected"), ok({"orderId": 55})], [FILLED])
-r = ob.place_spot_market_order(ENV, "BTCUSDT", "buy", quote_qty=10)
-check(r["status"] == "FILLED" and len(CALLS["POST"]) == 2 and len(posts_to(ob.LIVE_FALLBACK)) == 1,
-      "a spot POST dropped connection: still resent to the fallback domain (unchanged)")
+try:
+    r = ob.place_spot_market_order(ENV, "BTCUSDT", "buy", quote_qty=10, client_order_id="s1")
+except ob.OrderNotConfirmed as e:
+    r = e
+check(isinstance(r, ob.OrderNotConfirmed) and not r.parkable() and r.client_order_id == "s1"
+      and len(CALLS["POST"]) == 1 and not posts_to(ob.LIVE_FALLBACK),
+      f"a spot market POST dropped connection: unknown, sent once ({len(CALLS['POST'])} sends, {r!r:.80})")
 
 # the swap client id goes out as clientOrderId (official api-reference / ccxt) everywhere
 wire([ACCEPTED], [FILLED])
