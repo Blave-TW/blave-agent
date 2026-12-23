@@ -147,8 +147,8 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     // 事件那一支有自己的最小間隔(它不共用狀態輪詢那組):每次問之前先把假時鐘推過那個間隔
     const ask = (d) => { tick(EVENTS_MIN_GAP_MS); return h.events(d); };
     const res0 = await h.events(30), out = res0.events;
-    t("事件:POST 到契約的路徑,body 只有兩顆憑證 + days", evCalls.length === 1 && evCalls[0].u === "https://x" + EVENTS_ENDPOINT
-      && JSON.stringify(Object.keys(evCalls[0].b).sort()) === '["app_secret","days","token"]' && evCalls[0].b.days === 30);
+    t("事件:POST 到契約的路徑,body 只有兩顆憑證 + days + close_rows(認得平倉沒做成的新型別)", evCalls.length === 1 && evCalls[0].u === "https://x" + EVENTS_ENDPOINT
+      && JSON.stringify(Object.keys(evCalls[0].b).sort()) === '["app_secret","close_rows","days","token"]' && evCalls[0].b.days === 30 && evCalls[0].b.close_rows === 1);
     // ts 的單位是**秒**(api 的 agent_overview._epoch;畫面 ev.ts * 1000):這裡原樣往上交,不縮放
     t("事件:讀到了就是 OK;壞的列濾掉,欄位整成 { ts, type, data },ts 原樣是秒", res0.code === "OK" && out.length === 3 && out[0].ts === 120 && out[0].type === "desktop_action" && out[0].data.action === "halt" && out[2].type === "resume" && JSON.stringify(out[2].data) === "{}");
     // 「真的沒有事件」是 OK + 空陣列,跟「讀不到」不是同一件事(畫面各講各的話)

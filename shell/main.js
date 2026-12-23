@@ -5435,9 +5435,12 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run.",
   ev_clock_skew_hold: "TAIEX futures entries paused", ev_clock_skew_hold_n: "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it.",
   ev_manual_close_required: "Capital positions still open", ev_manual_close_required_n: "This computer can't sign in to Capital's order API. Close them in Capital's trading software.",
-  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker.",
-  ev_manual_close_required_queued: "Capital positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders in Capital's trading software before closing there.",
-  ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders in Capital's trading software before closing there.",
+  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there.",
+  ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
+  ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders at your broker before closing there.",
+  ev_manual_close_required_no_fill_n: "The position is still open. Press “Pause and Close Positions” again, or close at your broker.",
+  ev_close_unconfirmed: "{broker} close not reported yet", ev_close_unconfirmed_n: "Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
+  ev_close_unconfirmed_soon_n: "Press “Pause and Close Positions” again in a minute, or check your orders at your broker before closing there.",
   ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
@@ -6181,16 +6184,33 @@ const p1CloseDeferred = (e) => e.kind === "market_closed_deferred" || e.kind ===
 /* order_errors 裡不叫 P1 的另一種列:broker_session_closed = 統一回休市、等下一個時段再送(manager/reconciler KIND_BROKER_SHUT,目前 P3)——
    只認統一(同 api agent_overview._error_events),別家帶這個 kind 照舊叫拒單。全部平倉休市平不了是一般拒單列,照叫 */
 const p1Quiet = (e) => e.kind === "broker_session_closed" && e.exchange === "president";
-// 全部平倉刻意沒送單的那列(manager/flatten):同 api agent_overview 的分流,認得的券商＋原因才叫 manual_close_required,
-// 其他照舊當拒單。reason 選標題:identity(或沒帶)身分登不進、snapshot_lag 快照落後、queued 上一筆平倉還在等回報
+/* 台指期三家的平倉沒做成是哪一種:同 renderer trCloseCase、api notify.close_case(三份逐格比:tests/check_shell_p1_notify.js、check_web_desktop_parity.js) */
+const p1TwAt = (v) => typeof v === "number" && v > 0 && v < 4102444800;
+function p1CloseCase(kind, d) {
+  const e = d || {}, tw = e.exchange === "president" || e.exchange === "sinopac", pre = p1TwAt(e.open) && p1TwAt(e.until);
+  if (!tw && e.exchange !== "capital") return null;
+  if (kind === "close_unconfirmed") {
+    if (e.reason === "wait_open" && pre) return e.accepted === true ? "wait_open" : "wait_open_unknown";
+    return e.reason === "no_report" && e.open == null ? (p1TwAt(e.until) ? "no_report" : "no_report_soon") : null;
+  }
+  if (kind !== "manual_close_required") return null;
+  if (e.reason === "no_fill" && tw && e.open == null && e.until == null) return "no_fill";
+  if (!pre) return null;
+  return e.reason === "queued" ? "queued_open" : e.reason === "no_record" ? "no_record" : !tw ? null : e.reason === "ended" ? "ended" : e.reason === "no_fill" ? "no_fill_open" : null;
+}
+const P1_CLOSE_LOUD = ["no_report", "no_report_soon", "no_fill"];   // 盤中部位還開著的才叫;開盤前那幾種是 P2／P3(api _CLOSE_CASE_LEVEL),只進事件列
+// 平倉沒做成的那列(manager/flatten):同 api agent_overview 的分流,認得的券商＋原因才有自己的標題與內文,其他照舊當拒單。
+// reason 選字:identity(或沒帶)身分登不進、snapshot_lag 快照落後、queued 上一筆平倉還在等回報,其餘是 p1CloseCase 的鍵;quiet = 認得、但不叫
 // 整家沒平成的那列(symbol "*"、close-all 開頭、沒有 kind;manager/flatten):不是交易所拒單,通知用自己的標題與內文。同 renderer trCloseRowText
 const P1_CLOSE_STAR_RE = /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/;
 const p1CloseStar = (e) => e.kind == null && e.symbol === "*" && P1_CLOSE_STAR_RE.test(String(e.error || ""));
 function p1ManualClose(e) {
+  const c = e ? p1CloseCase(e.kind, e) : null;
+  if (c) return { reason: c, until: p1TwAt(e.until) ? e.until : null, broker: e.exchange, quiet: P1_CLOSE_LOUD.indexOf(c) < 0 };
   if (!e || e.kind !== "manual_close_required") return null;
   const r = e.reason == null ? "identity" : e.reason;
   if (!((e.exchange === "capital" && ["identity", "snapshot_lag", "queued"].indexOf(r) >= 0) || ((e.exchange === "president" || e.exchange === "sinopac") && r === "snapshot_lag"))) return null;
-  return { reason: r, until: typeof e.until === "number" && isFinite(e.until) && e.until > 0 ? e.until : null };
+  return { reason: r, until: p1TwAt(e.until) ? e.until : null, broker: e.exchange, quiet: false };
 }
 function p1TwClock(sec) { return new Date(sec * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Taipei" }); }
 const P1_EVENT_TYPES = P1_TYPES.filter((ty) => ty !== "halt" && ty !== "order_error" && P1_ERR_KINDS.indexOf(ty) < 0);   // 會出現在 events 裡的七型
@@ -6304,7 +6324,8 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
     if (ts > top) top = ts;
     // manual 停車的第一列不叫:同一刻的 HALT 已經叫了(只有部位表那句用它)
     if (mark.err != null && nowS - ts <= 900 && !(e.kind === "order_unconfirmed" && e.manual === true && e.stuck !== true) && !p1CloseDeferred(e) && !p1Quiet(e)) {
-      const mc = p1ManualClose(e), type = mc ? "manual_close_required" : P1_ERR_KINDS.indexOf(e.kind) >= 0 ? e.kind : "order_error";
+      const mc = p1ManualClose(e), type = mc ? e.kind : P1_ERR_KINDS.indexOf(e.kind) >= 0 ? e.kind : "order_error";
+      if (mc && mc.quiet) continue;
       // 模擬帳戶的拒單、休市被拒且這次暫停已撤回(halt_lifted)的列是 P2(api level_for),本機不叫、只進事件列;帶 kind 的那幾型照舊 P1
       if (type === "order_error" && (e.exchange === "paper" || e.halt_lifted === true)) continue;
       // silent 只認拒單(同 api):機器還沒到通知點(連 3 次才發)或已經發過、被 5 列窗擠出後重寫的列(lib/portfolio._RejectBackoff)
@@ -6463,7 +6484,7 @@ function p1Sync() {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
+    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.payload && e.payload.broker ? ":" + e.payload.broker + ":" + e.payload.reason : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1;一次按平倉好幾家各寫一列,每一家都要叫
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
@@ -6476,7 +6497,7 @@ function p1Sync() {
     // 永豐登入停了:自己那組字;內文照原因(spec sinopac-connect §6.2,不帶券商原文)。讀不到帳戶不走這裡(remNotify)
     const sinopac = !!e.payload && e.payload.venue === "sinopac" && e.type === "venue_login_blocked";
     const capital = e.type === "venue_login_blocked" && !!e.payload && e.payload.venue === "capital";
-    const mcr = e.type === "manual_close_required" && e.payload ? e.payload.reason : null;
+    const mcr = e.payload && e.payload.broker ? e.payload.reason : null;   // 平倉沒做成那幾列(p1ManualClose)才帶 broker
     const clock = e.type === "tw_clock_unchecked" && e.payload ? e.payload.clock : null;   // 只選內文;標題同一個(沒有 ev_tw_clock_unchecked_<clock>)
     const hang = !hangAcct && e.type === "execution_interrupted" && e.payload && e.payload.cause === "hang";
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
@@ -6485,10 +6506,10 @@ function p1Sync() {
     // 多帳戶只剩原本那個帳戶在下單(spec desktop-multi-account §4.3,canon notifications):內文照 reason 選三句之一,認不得的照「可能」那句(unset)
     const amr = e.type === "accounts_runtime_missing" ? (e.payload && P1_AMR_REASONS.indexOf(e.payload.reason) >= 0 ? e.payload.reason : "unset") : null;
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
-      : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : star ? "_star" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
+      : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : star ? "_star" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" || mcr === "no_fill" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
-    const title = hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
+    const title = hangAcct ? head.replace("{name}", () => hangAcct + (uiLang === "zh" && /[\x21-\x7e]$/.test(hangAcct) ? " " : "")) : mcr ? head.replace("{broker}", () => remVenue(e.payload.broker)) : head;   // 英數結尾的名字跟中文之間空一格(同 trade.js trPadLatin)
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
@@ -6496,8 +6517,8 @@ function p1Sync() {
       : e.type === "halt" && e.payload && e.payload.hl && tmLabels["ev_halt_" + e.payload.hl + "_n"] ? tmLabels["ev_halt_" + e.payload.hl + "_n"]
       : capital && e.payload.reason === "LOCKED" && tmLabels.ev_venue_login_blocked_capital_locked_n ? tmLabels.ev_venue_login_blocked_capital_locked_n
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
-      : mcr === "queued" ? (e.payload.until ? String(tmLabels.ev_manual_close_required_queued_n || "").replace("{at}", p1TwClock(e.payload.until))
-        : tmLabels.ev_manual_close_required_queued_soon_n)
+      : mcr === "queued" || mcr === "no_report" || mcr === "no_report_soon" ? String(tmLabels["ev_" + e.type + (mcr === "queued" ? "_queued" : "") + (e.payload.until ? "_n" : "_soon_n")] || "").replace("{at}", () => p1TwClock(e.payload.until))
+      : mcr === "no_fill" ? tmLabels.ev_manual_close_required_no_fill_n
       // 模擬帳戶重開停住:沒有交易所,不講「交易所上的停損單照常有效」(spec retention-p1 §6.1)
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
       : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]

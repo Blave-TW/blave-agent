@@ -5070,7 +5070,7 @@ msgstr "close them in Capital’s trading software"
 # 全部平倉跳過這家是因為還沒讀到夠新的部位(剛送過單;manual_close_required reason snapshot_lag;群益、統一都會發;
 # 字同 api openclaw/notify.py _MANUAL_CLOSE_SNAPSHOT_LAG(券商名同 _VENUE_NAMES 短名),web workspace_ov_ev_manual_close_lag;整句一則,不拆說明,與 api 逐字同);{broker} 照下面對照表
 msgid "tr.ov.evManualCloseLag"
-msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker."
+msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there."
 
 # 整家沒平成(order_errors 的 symbol "*"、close-all 開頭、沒有 kind):前一句標題、後一句說明,部位表底兩句接著放;api notify.py _CLOSE_ALL_FAILED 逐字同。{venue} 走 trVenueFill(漢字名拿掉空格);認不得交易所或模擬用 Any
 msgid "tr.ov.evCloseAllFail"
@@ -5090,6 +5090,33 @@ msgstr "Not closed on {broker}: the last close there is not reported yet. Press 
 
 msgid "tr.ov.evManualCloseQueuedSoon"
 msgstr "Not closed on {broker}: the last close there is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders at your broker before closing there."
+
+msgid "tr.ov.evCloseWaitOpen"
+msgstr "{broker} has the close order, but you won’t know if it filled until the {open} open (Taiwan time). Don’t press again or close the position yourself before {at}."
+
+msgid "tr.ov.evCloseWaitOpenUnknown"
+msgstr "The close order was sent, but you won’t know if {broker} filled it until the {open} open (Taiwan time). Don’t press again or close the position yourself before {at}."
+
+msgid "tr.ov.evCloseWaitOpenAgain"
+msgstr "Not sent again: the last close on {broker} is waiting for the open. If the position is still open after {at} (Taiwan time), press “Pause and Close Positions” again."
+
+msgid "tr.ov.evCloseNoReport"
+msgstr "{broker} hasn’t reported whether the close filled. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there."
+
+msgid "tr.ov.evCloseNoReportSoon"
+msgstr "{broker} hasn’t reported whether the close filled. Press “Pause and Close Positions” again in a minute, or check your orders at your broker before closing there."
+
+msgid "tr.ov.evCloseEndedAgain"
+msgstr "Not sent again: the last close on {broker} didn’t fill, so the position is still open. Press “Pause and Close Positions” again after {at} (Taiwan time)."
+
+msgid "tr.ov.evCloseNoRecord"
+msgstr "Not closed on {broker}: Blave can’t read its record of earlier orders. Press “Pause and Close Positions” again after {at} (Taiwan time), and don’t close the position yourself before then."
+
+msgid "tr.ov.evCloseNoFillOpen"
+msgstr "The close on {broker} didn’t fill, so the position is still open. Press “Pause and Close Positions” again after {at} (Taiwan time)."
+
+msgid "tr.ov.evCloseNoFill"
+msgstr "The close on {broker} didn’t fill, so the position is still open. Press “Pause and Close Positions” again, or close at your broker."
 
 msgid "tr.ov.brokerCapital"
 msgstr "Capital"
@@ -11614,7 +11641,7 @@ msgid "tm.evCloseLag"
 msgstr "Positions not closed"
 
 msgid "tm.evCloseLagNote"
-msgstr "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker."
+msgstr "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there."
 
 # 整家沒平成的系統通知(不是交易所拒單)
 msgid "tm.evCloseAllFail"
@@ -11624,13 +11651,25 @@ msgid "tm.evCloseAllFailNote"
 msgstr "Positions may still be open. Open Blave and press “Pause and Close Positions” again."
 
 msgid "tm.evCloseQueued"
-msgstr "Capital positions not closed"
+msgstr "{broker} positions not closed"
 
 msgid "tm.evCloseQueuedNote"
-msgstr "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders in Capital's trading software before closing there."
+msgstr "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there."
 
 msgid "tm.evCloseQueuedSoonNote"
-msgstr "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders in Capital's trading software before closing there."
+msgstr "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders at your broker before closing there."
+
+msgid "tm.evCloseNoReport"
+msgstr "{broker} close not reported yet"
+
+msgid "tm.evCloseNoReportNote"
+msgstr "Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there."
+
+msgid "tm.evCloseNoReportSoonNote"
+msgstr "Press “Pause and Close Positions” again in a minute, or check your orders at your broker before closing there."
+
+msgid "tm.evCloseNoFillNote"
+msgstr "The position is still open. Press “Pause and Close Positions” again, or close at your broker."
 
 msgid "tr.ov.evUnconfirmedCloseAll"
 msgstr "Not closed with the rest"

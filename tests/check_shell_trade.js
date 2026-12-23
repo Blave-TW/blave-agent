@@ -1387,8 +1387,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /const TR_BROKER_KEY = \{ capital: "tr\.ov\.brokerCapital", president: "tr\.ov\.brokerPresident", sinopac: "tr\.ov\.brokerSinopac", touchance: "tr\.ov\.brokerTouchance" \};/.test(src) 
       && /Object\.prototype\.hasOwnProperty\.call\(TR_BROKER_KEY, d\.exchange\) \? TR_BROKER_KEY\[d\.exchange\] : "tr\.ov\.brokerOther"/.test(src));
     ok("…整句與 api notify.py _MANUAL_CLOSE_SNAPSHOT_LAG 逐字同(去掉 🚨、{broker_zh} → {broker});券商短名同 _VENUE_NAMES",
-      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
-      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or close at your broker." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
+      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
+      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
       && SZ.zh["tr.ov.brokerCapital"] === "群益" && SZ.zh["tr.ov.brokerPresident"] === "統一" && SZ.en["tr.ov.brokerCapital"] === "Capital" && SZ.en["tr.ov.brokerPresident"] === "President" && SZ.zh["tr.ov.brokerOther"] === "這家券商" && SZ.en["tr.ov.brokerOther"] === "your broker"); }
   { // 設計稽核可後修 §3-1:雲端的投資組合策略那句講真話;L3:框開著時變成讀不到設定 → 送出前再擋一次;L2:=absent 講明
     ok("order-copy #12 沒撥過款的投資組合策略:金額表那一列講「要先更新」(雲端 tr.typeCHost、本機 tr.typeC),tr.cloud.typeC 退役", /if \(locked\) first\.appendChild\(trEl\("span", "pf-note", cloud \? t\("tr\.typeCHost"\) : t\("tr\.typeC"\)\)\);/.test(src) && !/tr\.cloud\.typeC/.test(src));
@@ -2826,6 +2826,27 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && ![lag, que, idn].some((x) => /RAW|evErr/.test(x.t)), J([lag, que, idn]));
         const odd = evOf("local", [], MC({ exchange: "president", reason: "identity" }))[0];
         ok("認不得的組合照舊印原文(統一沒有身分問題)", /RAW/.test(odd.t), J(odd));
+        // 開盤前那幾種、沒回報、沒成交(tests/_close_rows.js):一種一整句,顏色照級別;認不得的組合照舊印原文
+        { const SC = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")(), CR = require("./_close_rows.js"), KEY = vm.runInContext("TR_CLOSE_CASE", ctx), BR = { capital: "Capital", president: "President", sinopac: "Sinopac" }, OLD = { queued: "evManualCloseQueued", snapshot_lag: "evManualCloseLag", identity: "evManualClose" };
+          const at = (ex) => ({ broker: "tr.ov.broker" + BR[ex], open: CR.OPEN_HM, at: CR.AT_HM });
+          const bad = CR.ROWS.filter((r) => { const x = evOf("local", [], { ...r.row, ts: now - 20 })[0];
+            if (r.kase) { const v = JSON.parse(x.t.slice(x.t.indexOf("|") + 1, x.t.lastIndexOf("}") + 1)), w = at(r.row.exchange);
+              return !(x.t.startsWith(KEY[r.kase][1] + "|") && x.t.endsWith("} TMF") && v.broker === w.broker && (r.row.open == null || v.open === w.open) && (r.row.until == null || v.at === w.at) && x.cls === ["", "err", "hl", ""][r.level]); }
+            return r.before ? !(x.t.startsWith("tr.ov." + OLD[r.before]) && x.cls === "err") : !(/RAW/.test(x.t) && x.t.startsWith("tr.ov.evErr")); });
+          ok("平倉沒做成每一種 × 每一家的事件列(" + CR.ROWS.length + " 格):自己的整句、券商短名、台灣時間、級別的顏色;認不得的照舊印原文", CR.ROWS.length === 62 && bad.length === 0, J(bad.map((r) => [r.id, evOf("local", [], { ...r.row, ts: now - 20 })[0]])));
+          ok("…九種各有自己的 key,兩語都有字,沒有說明句", new Set(Object.values(KEY).map((x) => x[1])).size === 9 && Object.values(KEY).every((x) => ["zh", "en"].every((l) => SC[l][x[1]])) && CR.ROWS.filter((r) => r.kase).every((r) => vm.runInContext("trEventText", ctx)(r.row.kind, r.row)[1] === null));
+          // 看雲端:平台那一則跟機器那一列是同一件 → 只畫一列,而且是它自己那一句(平台那一則畫不出來就會兩邊都不見)
+          const known = CR.ROWS.filter((r) => r.kase || r.before), pfOf = (row, o) => ({ ts: now - 20, type: row.kind, data: { exchange: row.exchange, symbols: row.symbols, reason: row.reason, open: row.open, until: row.until, accepted: row.accepted, ...o } });
+          const two = known.filter((r) => { const x = evOf("cloud", [pfOf(r.row)], { ...r.row, ts: now - 20 }), y = evOf("local", [], { ...r.row, ts: now - 20 }); return x.length !== 1 || x[0].t !== y[0].t; });
+          ok("看雲端:平台有同一則 → 每一種都只剩一列、字跟機器那一列一樣", two.length === 0, J(two.map((r) => r.id)));
+          const R0 = (n, ex) => ({ ...CR.ROWS.find((r) => r.name === n && r.row.exchange === ex).row, ts: now - 20 }), n2 = (ev, row) => evOf("cloud", [ev], row).length === 2;
+          ok("…原因不同、那一盤不同、型別不同就是另一件;同一盤跨日、平倉沒成交與上一筆沒成交算同一件(同 api 的去重鍵)",
+            n2(pfOf(R0("D1", "capital")), R0("D2", "capital")) && n2(pfOf(R0("B", "sinopac")), R0("F", "sinopac")) && n2(pfOf(R0("C2", "sinopac")), R0("D2", "sinopac"))
+            && n2(pfOf(R0("A", "sinopac"), { open: CR.OPEN - 22500 }), R0("A", "sinopac")) && n2(pfOf(R0("B", "capital"), { open: undefined }), R0("B", "capital"))
+            && !n2({ ...pfOf(R0("A", "sinopac")), ts: now - 86400 }, R0("A", "sinopac")) && n2({ ...pfOf(R0("G2", "sinopac")), ts: now - 86400 }, R0("G2", "sinopac"))
+            && !n2(pfOf(R0("G1", "sinopac")), R0("E", "sinopac")) && n2(pfOf(R0("G2", "sinopac")), R0("E", "sinopac")) && !n2(pfOf(R0("A", "sinopac")), R0("A 沒回覆收到", "sinopac"))
+            && evOf("cloud", [{ ...pfOf(R0("身分", "capital")), type: "order_error" }], R0("身分", "capital")).length === 1);   // 平台的下單失敗不畫、也不能把機器那一列藏掉
+          ok("平台送來認不得的 close_unconfirmed 不畫", vm.runInContext("trEventText", ctx)("close_unconfirmed", { exchange: "sinopac", reason: "new_one", symbols: "TMF" }) === null); }
         const pf = { ts: now - 20, type: "manual_close_required", data: { exchange: "capital", symbols: "TMF,MXF", reason: "snapshot_lag" } };
         ok("看雲端:平台有同一則就不再畫機器那一列;平台沒有(讀不到、別家、別的商品、前一天的)照畫",
           evOf("cloud", [pf], MC()).length === 1 && evOf("cloud", [], MC()).length === 1 && evOf("cloud", [{ ...pf, data: { ...pf.data, symbols: "TXF" } }], MC()).length === 2

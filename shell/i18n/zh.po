@@ -5098,7 +5098,7 @@ msgstr "請在群益下單軟體手動平倉"
 # 全部平倉跳過這家是因為還沒讀到夠新的部位(剛送過單;manual_close_required reason snapshot_lag;群益、統一都會發;
 # 字同 api openclaw/notify.py _MANUAL_CLOSE_SNAPSHOT_LAG(券商名同 _VENUE_NAMES 短名),web workspace_ov_ev_manual_close_lag;整句一則,不拆說明,與 api 逐字同);{broker} 照下面對照表
 msgid "tr.ov.evManualCloseLag"
-msgstr "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
+msgstr "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
 
 # 整家沒平成(order_errors 的 symbol "*"、close-all 開頭、沒有 kind):前一句標題、後一句說明,部位表底兩句接著放;api notify.py _CLOSE_ALL_FAILED 逐字同。{venue} 走 trVenueFill(漢字名拿掉空格);認不得交易所或模擬用 Any
 msgid "tr.ov.evCloseAllFail"
@@ -5118,6 +5118,34 @@ msgstr "沒替{broker}平倉：上一筆平倉還在等回報。{at} 後再按�
 
 msgid "tr.ov.evManualCloseQueuedSoon"
 msgstr "沒替{broker}平倉：上一筆平倉還在等回報。過幾分鐘再按「暫停並關閉部位」，或到券商看過委託再平。"
+
+# 台指期三家的平倉沒做成,一種一句(trCloseCase;spec close-preopen-copy §1):整句同網頁 workspace_ov_ev_close_*;{open} 那一盤開盤、{at} 可以再按的時間,都是台灣時間
+msgid "tr.ov.evCloseWaitOpen"
+msgstr "{broker}已收到平倉單，{open} 開盤後才知道有沒有成交。{at} 前不要再按，也不要自己平倉。"
+
+msgid "tr.ov.evCloseWaitOpenUnknown"
+msgstr "平倉單已送出，{open} 開盤後才知道{broker}有沒有成交。{at} 前不要再按，也不要自己平倉。"
+
+msgid "tr.ov.evCloseWaitOpenAgain"
+msgstr "這次沒有再送：{broker}上一筆平倉還在等開盤。{at} 後部位還在，再按一次「暫停並關閉部位」。"
+
+msgid "tr.ov.evCloseNoReport"
+msgstr "{broker}還沒回報平倉有沒有成交。{at} 後再按「暫停並關閉部位」，或到券商看過委託再平。"
+
+msgid "tr.ov.evCloseNoReportSoon"
+msgstr "{broker}還沒回報平倉有沒有成交。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
+
+msgid "tr.ov.evCloseEndedAgain"
+msgstr "這次沒有再送：{broker}上一筆平倉沒有成交，部位還在。{at} 後再按一次「暫停並關閉部位」。"
+
+msgid "tr.ov.evCloseNoRecord"
+msgstr "沒替{broker}平倉：讀不到先前的下單紀錄。先不要自己平倉，{at} 後再按一次「暫停並關閉部位」。"
+
+msgid "tr.ov.evCloseNoFillOpen"
+msgstr "{broker}這筆平倉沒有成交，部位還在。{at} 後再按一次「暫停並關閉部位」。"
+
+msgid "tr.ov.evCloseNoFill"
+msgstr "{broker}這筆平倉沒有成交，部位還在。再按一次「暫停並關閉部位」，或到券商平倉。"
 
 msgid "tr.ov.brokerCapital"
 msgstr "群益"
@@ -11715,7 +11743,7 @@ msgid "tm.evCloseLag"
 msgstr "部位這次沒平倉"
 
 msgid "tm.evCloseLagNote"
-msgstr "還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
+msgstr "還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
 
 # 整家沒平成的系統通知(不是交易所拒單)
 msgid "tm.evCloseAllFail"
@@ -11725,13 +11753,25 @@ msgid "tm.evCloseAllFailNote"
 msgstr "部位可能還在。打開 Blave，再按一次「暫停並關閉部位」。"
 
 msgid "tm.evCloseQueued"
-msgstr "群益部位這次沒平倉"
+msgstr "{broker}部位這次沒平倉"
 
 msgid "tm.evCloseQueuedNote"
-msgstr "上一筆平倉還在等回報。{at} 後再按「暫停並關閉部位」，或到群益下單軟體看過委託再平。"
+msgstr "上一筆平倉還在等回報。{at} 後再按「暫停並關閉部位」，或到券商看過委託再平。"
 
 msgid "tm.evCloseQueuedSoonNote"
-msgstr "上一筆平倉還在等回報。過幾分鐘再按「暫停並關閉部位」，或到群益下單軟體看過委託再平。"
+msgstr "上一筆平倉還在等回報。過幾分鐘再按「暫停並關閉部位」，或到券商看過委託再平。"
+
+msgid "tm.evCloseNoReport"
+msgstr "{broker}平倉還沒回報"
+
+msgid "tm.evCloseNoReportNote"
+msgstr "{at} 後再按「暫停並關閉部位」，或到券商看過委託再平。"
+
+msgid "tm.evCloseNoReportSoonNote"
+msgstr "一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
+
+msgid "tm.evCloseNoFillNote"
+msgstr "部位還在。再按一次「暫停並關閉部位」，或到券商平倉。"
 
 msgid "tr.ov.evUnconfirmedCloseAll"
 msgstr "沒有一起平倉"

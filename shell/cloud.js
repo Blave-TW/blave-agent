@@ -630,7 +630,7 @@ function createCloudHost(opts) {
       const d = Math.max(1, Math.min(Math.floor(Number(days) > 0 ? Number(days) : 30), 90));
       evInflight = (async () => {
         let res = null;
-        try { res = await opts.post(opts.apiBase + EVENTS_ENDPOINT, { token: tok, app_secret: c.appSecret, days: d }); } catch (_) { /* 連不上 */ }
+        try { res = await opts.post(opts.apiBase + EVENTS_ENDPOINT, { token: tok, app_secret: c.appSecret, days: d, close_rows: 1 }); } catch (_) { /* 連不上 */ }
         let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
         if (whoOf(cur) !== whoOf(c)) return UNREACHABLE();
         return interpretEvents(res);

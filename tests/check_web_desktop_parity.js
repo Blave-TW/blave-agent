@@ -183,7 +183,7 @@ for (const lang of ["zh", "en"]) {
 // 永豐的事件短名與台指期判斷(App 同批):電腦版對照表有 sinopac,網頁兩處券商名與全部平倉延後的台指期判斷也認 sinopac
 ok("永豐:電腦版 TR_BROKER_KEY 與 trCloseDeferred 認 sinopac,網頁 manual_close／tw_feed_fallback 的券商名與 close_all_deferred 也認",
   /const TR_BROKER_KEY = \{[^}]*\bsinopac: "tr\.ov\.brokerSinopac"/.test(desk) && /const fut = [^;]*e\.exchange === "sinopac"/.test(desk)
-  && /data\.exchange === "sinopac" \? I18N\.ovBrokerSinopac/.test(web) && /data\.venue === "sinopac" \? I18N\.ovBrokerSinopac/.test(web)
+  && /\bd\.exchange === "sinopac" \? I18N\.ovBrokerSinopac/.test(web) && /data\.venue === "sinopac" \? I18N\.ovBrokerSinopac/.test(web)
   && /const fut = [^;]*data\.exchange === "sinopac"/.test(web));
 // 永豐登入停了(venue_login_blocked venue=sinopac):網頁照類別接原因句的那幾類 = 電腦版 TR_SP_REASON(UNKNOWN 是兩邊的退路);
 // 停放單 park_id 的 sinopac: 前綴兩邊都拆(不當統一)
@@ -223,6 +223,57 @@ for (const lang of ["zh", "en"]) {
                   ["沒 until", api(fields.soon[lang]), ui(dp["tr.ov.evManualCloseQueuedSoon"]), ui(wp["workspace_ov_ev_manual_close_queued_soon"])]];
     for (const [label, a, d, w] of rows)
       ok(`全部平倉群益上一筆還在等回報 ${lang} ${label}:api(TG／信)、電腦版、網頁三邊逐字一致`, !!a && a === d && a === w, `api「${a}」 電腦版「${d}」 網頁「${w}」`);
+  } }
+// 台指期三家的平倉沒做成(manager/flatten;0.2.8):哪一種、級別、整句、哪兩則算同一件,電腦版畫面、電腦版系統通知、網頁、api 四份同一套。
+// 每一格的列在 tests/_close_rows.js。api 的函式用 ast 從原始碼切出來跑,不 import(那邊要 config 與資料庫);找不到就 fail
+{ const CR = require("./_close_rows.js"), cp = require("child_process"), apiDir = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw");
+  const mainJs = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
+  const cutFn = (src, name) => { const i = src.indexOf("\nfunction " + name + "("); if (i < 0) throw new Error("找不到 " + name); return src.slice(i, src.indexOf("\n}\n", i) + 3); };
+  const cutWeb = (name) => { const i = web.indexOf("        function " + name + "("); if (i < 0) throw new Error("網頁找不到 " + name); return web.slice(i, web.indexOf("\n        }\n", i) + 11); };
+  const twHm = /^function trTwHm\(.*$/m.exec(desk)[0], table = desk.slice(desk.indexOf("const TR_CLOSE_CASE = {"), desk.indexOf("};", desk.indexOf("const TR_CLOSE_CASE = {")) + 2);
+  const D = new Function(table + twHm + cutFn(desk, "trCloseCase") + cutFn(desk, "trManualCloseKnown") + cutFn(desk, "trManualCloseSame")
+    + "const trEvPayload = (ev) => ev.data, trMs = (x) => Date.parse(x + 'Z'); return { trCloseCase, trManualCloseKnown, trManualCloseSame, T: TR_CLOSE_CASE };")();
+  const M = new Function(/^const p1TwAt = .*$/m.exec(mainJs)[0] + cutFn(mainJs, "p1CloseCase") + "return p1CloseCase;")();
+  const W = new Function(["pfCloseDef", "pfTwHm", "pfCloseCase"].map(cutWeb).join("") + "return { pfCloseCase, pfCloseDef };")();
+  const PY = `import ast, json, sys, types
+from datetime import datetime, timedelta, timezone
+P1, P2, P3 = 1, 2, 3
+def cut(name, want, ns):
+    tree = ast.parse(open(sys.argv[1] + "/" + name, encoding="utf-8").read())
+    body = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in want) or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in want)]
+    assert len(body) == len(want), (name, [getattr(n, "name", None) or n.targets[0].id for n in body])
+    exec(compile(ast.Module(body=body, type_ignores=[]), name, "exec"), ns); return ns
+N = cut("notify.py", ["_tw_hm", "close_case", "_CLOSE_CASE_COPY", "_MANUAL_CLOSE_SNAPSHOT_LAG"], dict(datetime=datetime, timedelta=timedelta, timezone=timezone))
+E = cut("agent_events.py", ["close_session", "_CLOSE_CASE_LEVEL"], dict(notify=types.SimpleNamespace(close_case=N["close_case"]), P1=P1, P2=P2, P3=P3))
+O = cut("agent_overview.py", ["_close_known_before"], {})
+rows = json.load(sys.stdin)
+print(json.dumps(dict(cases=[N["close_case"](r["kind"], r) for r in rows], known=[r["kind"] == "manual_close_required" and O["_close_known_before"](r) for r in rows],
+  keys=[[r["kind"], r["exchange"], E["close_session"](r["kind"], r) or [None if r.get("reason") == "identity" else r.get("reason"), "day"]] for r in rows],
+  level=E["_CLOSE_CASE_LEVEL"], copy=N["_CLOSE_CASE_COPY"], lag=N["_MANUAL_CLOSE_SNAPSHOT_LAG"])))`;
+  const run = cp.spawnSync("python3", ["-I", "-c", PY, apiDir], { input: JSON.stringify(CR.ROWS.map((r) => r.row)), encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  let A = null; try { A = JSON.parse(run.stdout); } catch (_) { /* 下面記成紅 */ }
+  ok("平倉沒做成:讀得到 api 的 close_case、級別表與文案(設 BLAVE_API_DIR 指到有這幾種的 api)", !!A, String(run.stderr || run.error || "").trim().split("\n").slice(-1)[0]);
+  if (A) {
+    const bad = CR.ROWS.filter((r, i) => [A.cases[i], D.trCloseCase(r.row.kind, r.row), M(r.row.kind, r.row), W.pfCloseCase(r.row.kind, r.row)].some((x) => x !== r.kase));
+    ok(`平倉沒做成是哪一種:四份逐格同(${CR.ROWS.length} 格)`, bad.length === 0, bad.map((r) => r.id).join(", "));
+    const kb = CR.ROWS.filter((r, i) => D.trManualCloseKnown(r.row) !== (!!A.cases[i] || A.known[i] === true) || (!!r.before) !== (A.known[i] === true && !A.cases[i]));
+    ok("…本來就認得的那幾種也同 api _close_known_before", kb.length === 0, kb.map((r) => r.id).join(", "));
+    const lv = Object.keys(A.copy).filter((c) => { const l = A.level[c] || 1; return !D.T[c] || D.T[c][0] !== l || !W.pfCloseDef(c) || W.pfCloseDef(c)[0] !== l; });
+    ok("…級別三份同(api _CLOSE_CASE_LEVEL,不在表裡的是 P1)", Object.keys(A.copy).length === 9 && Object.keys(D.T).length === 9 && lv.length === 0, lv.join(", "));
+    // 去重:同一刻的兩列,api 的鍵相同 ⇔ 電腦版把它們當同一件
+    const known = CR.ROWS.map((r, i) => ({ r, k: JSON.stringify(A.keys[i]) })).filter((x) => D.trManualCloseKnown(x.r.row)), ts = Date.parse(CR.PRESSED + "Z") / 1000, diff = [];
+    for (const x of known) for (const y of known) if (D.trManualCloseSame({ type: x.r.row.kind, ts, data: x.r.row }, y.r.row) !== (x.k === y.k)) diff.push(x.r.id + " / " + y.r.id);
+    ok(`…哪兩則算同一件:電腦版 trManualCloseSame 同 api 的去重鍵(${known.length} × ${known.length})`, diff.length === 0, diff.slice(0, 6).join("; "));
+    for (const [i, lang] of [[0, "en"], [1, "zh"]]) {
+      const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+      const api = (s) => s.replace(/^\S+ /, "").split("{broker_" + lang + "}").join("{broker}"), first = (s) => String(s).split(lang === "zh" ? "。" : ". ")[0];
+      const wKey = (c) => (new RegExp("\\b" + W.pfCloseDef(c)[1] + ": \\{\\{ _\\('([^']+)'\\)").exec(web) || [])[1];
+      const rows = Object.keys(A.copy).map((c) => ({ c, d: dp[D.T[c][1]], w: wp[wKey(c)], a: api(A.copy[c][i]) }));
+      rows.push({ c: "snapshot_lag", d: dp["tr.ov.evManualCloseLag"], w: wp.workspace_ov_ev_manual_close_lag, a: api(A.lag[i]) });
+      // 開盤前第一次按那兩種:推播比畫面長(離開畫面的人看不到部位表),只比第一句
+      const off = rows.filter((x) => !x.d || x.d !== x.w || (/^wait_open/.test(x.c) ? first(x.d) !== first(x.a) : x.d !== x.a));
+      ok(`平倉沒做成 ${lang}:電腦版、網頁、api 逐字同(${rows.length} 句)`, rows.length === 10 && off.length === 0, off.map((x) => JSON.stringify(x)).join("; "));
+    }
   } }
 // 啟動下單框(mockup 03 A 版,2026-11-04;web 同框同字):標題、選項字、兩句說明、補齊怎麼下的四句、常駐句、兩顆主鈕字、「細節」兩邊逐字同(zh / en)。模擬／真錢同字,兩邊都收成一個 key
 // 電腦版那一行說明(tr.stopLine)與小卡五條是本機環境的話(電腦睡眠就停…),網頁在雲端講的是主機停機,內容依環境、不比
