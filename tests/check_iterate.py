@@ -756,6 +756,7 @@ check(r is True and not (WS / "strategies" / "pin_new").exists()
       and json.loads((WS / "state" / "iterate" / ("e1" * 8 + ".json")).read_text()).get("pinned") == ["pin_new"],
       "pin before the strategy folder exists: kept in the turn ledger, no folder created (6-A's test -e stays honest)", o)
 
+WHOSE = "only what the user typed is theirs"
 # full: finish puts round 0 back (not the best round), says both versions, walk-forward then runs on round 0
 P1 = "pin_full"
 r0, r1, r2, out0 = three_rounds(P1, "e2" * 8)
@@ -795,6 +796,7 @@ P1b = "pin_nochange"
 r0, r1, r2, _ = three_rounds(P1b, "e3" * 8)
 set_best(P1b, r0)
 o = finish_out(P1b)
+check(WHOSE in o, "pinned: finish says a number the agent filled in is not the user's rule", o)
 check(cur_of(P1b) == r0 and "no changed round beat it." in o and pst(P1b)["last"]["best_changed"] is None,
       "pinned, no round beat round 0: the line says so, best_changed is null", o)
 
@@ -1111,6 +1113,7 @@ r0, r1, r2, out0 = three_rounds(S1, "f1" * 8, do_pin=False)
 _, o = pa_backtest(S1, f"# {S1} r3\nMCPT = False\n", period=38)
 check(HINT not in out0 and HINT in o and "parameter scan is next" not in o, "full, no scan: rounds after round 0 carry the reminder", (out0, o))
 o = finish_out(S1)
+check(WHOSE not in o, "finish, not pinned: nothing about whose numbers they are", o)
 check(NONE_RAN in o and pst(S1)["last"]["scanned"] == 0 and "so far: 4 (a p-value is not adjusted for picking among them). Out-of-sample" in o,
       "finish says no scan ran, and that a p-value is not adjusted for the 4 sets tried", o)
 S2 = "scan_first"

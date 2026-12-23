@@ -720,6 +720,9 @@ def finish(name, stop=None, chart=True):
               f"stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}"
               + (" (a p-value is not adjusted for picking among them)" if st["params_evaluated"] > 1 else "")
               + ". Out-of-sample validation may run now, once.")
+    if pinned:
+        print("  In the reply, only what the user typed is theirs. A number you filled in (window lengths, thresholds, "
+              "sizing) is yours: say you picked it, never 「你給的規則」.")
     if op and not _scanned(st, op):
         print("  No parameter scan ran this turn. If the reply mentions it, give the real reason (over ~5 minutes, nothing "
               "tunable, not needed). Never say the tool cannot vary the parameters: references/strategy-code.md › "
