@@ -8,7 +8,7 @@ Hyperliquid order calls; import from here.
 
 LAYERS SHIPPED HERE: the reconciler's four fixed names, get_mark_price, get_position_mode (always one-way),
 resolve_unknown_order (parked orders); the limit layer (place_limit_order / get_bbo / get_order / cancel_order /
-get_open_orders). Not here yet: stop-loss / take-profit (place_protective_orders and the rest wait on T9). The pre-entry
+get_open_orders); 限價追價 is switched off by CHASE_OFF below. Not here yet: stop-loss / take-profit (place_protective_orders and the rest wait on T9). The pre-entry
 price comparison with Binance (spec §4.2) is lib.venue_wiring.instrument_gate's (venue_traits binance_price_band).
 
 Broker attribution: the builder code (spec §6) — {"b": BUILDER_ADDRESS, "f": BUILDER_FEE_TENTHS_BP} on an order
@@ -41,8 +41,8 @@ A LOST ANSWER (spec §5.1): an order action whose reply never came back is judge
 the SAME nonce: accepted → it never landed, resent once (new nonce, new cloid, the account and restart gates
 asked again, never entry_blocked); "duplicate" exactly → looked up by cloid once (found → that order; not found
 → OrderNotConfirmed: parked, never resent); anything else → OrderNotConfirmed. lib/portfolio parks it and the
-reconciler's resolve_unknown_order settles it. Before each order is sent its nonce, expiresAfter, signer and send
-time go into SENT_PATH (per account); a write that fails sends nothing.
+reconciler's resolve_unknown_order settles it. Before each order is sent its nonce, expiresAfter, signer, size and
+send time go into SENT_PATH (per account); a write that fails sends nothing.
 """
 
 import hashlib
@@ -81,6 +81,10 @@ VENUE = "hyperliquid"
 EXPIRES_MS = 60_000
 NOOP_EXPIRES_MS = 20_000
 ANCHOR_TTL_S = 600
+# 限價追價 off, open to everyone or not: a chase on Hyperliquid goes out as a market order and the user is told
+# (lib.execute.dispatch_order). One resting order polled each second spends about 5/3 of the 1200 a minute one IP gets
+# (fake exchange, 20 s with a partial fill). Remove it only once those reads are cut and the chase ran on a real account.
+CHASE_OFF = "limit chase is not open on Hyperliquid yet"
 MARKET_SLIPPAGE = 0.05
 MIN_NOTIONAL = 10.0
 RULES_TTL_S = 3600
@@ -120,11 +124,13 @@ _CID_HEX = re.compile(r"0x[0-9a-f]{32}")
 
 
 class HyperliquidOrderError(Exception):
-    """A refusal or a failure with Hyperliquid's own words. retry True = nothing was sent, try next round."""
+    """A refusal or a failure with Hyperliquid's own words. retry True = nothing was sent, try next round. rate_limited:
+    a lookup before the send was answered 429 (manager/flatten waits and tries again); never set for the send itself —
+    what a 429 there means is not measured (spec §15 P7), it stays an order with no usable answer."""
 
-    def __init__(self, msg, kind=None, retry=False):
+    def __init__(self, msg, kind=None, retry=False, rate_limited=False):
         super().__init__(reject_token.tag(kind, msg) if (kind and reject_token) else msg)
-        self.kind, self.retry = kind, retry
+        self.kind, self.retry, self.rate_limited = kind, retry, rate_limited
 
 
 try:
@@ -183,11 +189,11 @@ def _info(payload):
         return _post("/info", payload)
     except Exception as e:
         raise HyperliquidOrderError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",
-                                    retry=True) from None
+                                    retry=True, rate_limited=getattr(e, "code", None) == 429) from None
 
 
 def _main(env):
-    return acct.get_account_id(env)
+    return acct._address(env)
 
 
 # ── symbols, rules, prices ─────────────────────────────────────────────────────────────────────────────────────
@@ -261,8 +267,8 @@ def format_price(price, szd, up):
 def format_qty(env, symbol, qty, price=None):
     """BASE qty floored to szDecimals, as the order string. MIN-SIZE GATE ONLY. With `price`: below $10 of value
     raises ValueError tagged below_min_size. Without: only a qty that floors to 0 does — the callers' convention
-    (manager/flatten, close_symbol, portfolio._venue_quantize): a whole-position reduce-only close is not held to $10
-    (third-party docs; T7 measures it, spec §5.1 S7)."""
+    (manager/flatten, close_symbol, portfolio._venue_quantize): a close of the whole position is not held to $10, a close
+    of part of it is (measured on testnet 2026-12-23), and only Hyperliquid knows which one an order is."""
     _, _, szd = _asset(symbol)
     q = _floor(qty, szd)
     if q <= 0 or (price and float(q) * float(price) < MIN_NOTIONAL):
@@ -541,6 +547,9 @@ def _locked():
     if not acct.VERIFIED_MODES:
         raise HyperliquidOrderError("Hyperliquid is not verified for Blave yet (venue_traits verified_modes empty); "
                                     "nothing signed")
+    if getattr(acct.venue_traits, "hand_keyed", lambda: False)():  # refused without a pause: these keys never traded
+        raise HyperliquidOrderError("the Hyperliquid keys in .env were not made by Blave's connect box; nothing signed. "
+                                    "Connect Hyperliquid there")
 
 
 def _sign(env, action, nonce, expires_after):
@@ -551,7 +560,8 @@ def _sign(env, action, nonce, expires_after):
         _halt_refused(e, env)
         raise
     except hl_sign.HlSignUnverified as e:  # HlKeyMissing / HlKeyNotHandedOver too: next round, fresh .env
-        raise HyperliquidOrderError(f"Hyperliquid: not signed ({e}); retry next round", retry=True) from None
+        raise HyperliquidOrderError(f"Hyperliquid: not signed ({e}); retry next round", retry=True,
+                                    rate_limited=getattr(e, "rate_limited", False)) from None
 
 
 def _signer(env):
@@ -797,7 +807,7 @@ def _send_order(env, action, cloid, o, signer, replaces=None):
     expires_after = sent_hl + EXPIRES_MS
     body = _post_action(env, action, nonce, expires_after)
     _sent_write(cloid, {"nonce": nonce, "expires_after": expires_after, "asset": o["asset"], "coin": o["coin"],
-                        "signer": signer, "sent_hl": sent_hl})
+                        "signer": signer, "sent_hl": sent_hl, "sz": str(o["sz"])})
     if replaces:
         _sent_drop(replaces)
     try:
@@ -890,27 +900,33 @@ def _order_fees(env, oid, around_ms, attempts=3):
 
 
 def _sized(env, coin, szd, direction, qty, reduce_only):
-    q = _floor(qty, szd)
+    """(size to send, True when it closes the whole position); (None, False) = nothing to send."""
+    q, whole = _floor(qty, szd), False
     if reduce_only:
         held = _held(env, coin)
         leg = held if direction == "long" else -held
         if leg <= 0:
-            return None
-        q = min(q, _floor(leg, szd))
-    return q if q > 0 else None
+            return None, False
+        q, whole = min(q, _floor(leg, szd)), q >= leg
+    return (q, whole) if q > 0 else (None, False)
+
+
+def _close_too_small(e, reduce_only):
+    """A close Hyperliquid refused for being under $10: place_*_order answers False (as lib/order_binance's -4164)."""
+    return reduce_only and e.kind is not None and e.kind == getattr(reject_token, "BELOW_MIN_SIZE", None)
 
 
 def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce_only=False):
     """Confirmed market order (an IOC at the mid ± MARKET_SLIPPAGE). qty is BASE coin; direction is the position's,
-    with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry), or no leg to close →
-    False. Returns {'avg_price','executed_qty','commission','order_id','builder_fee'} as Hyperliquid reports them;
-    an IOC that matched nothing raises."""
+    with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry, or a
+    close of part of the position) or no leg to close → False. Returns {'avg_price','executed_qty','commission',
+    'order_id','builder_fee'} as Hyperliquid reports them; an IOC that matched nothing raises."""
     guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
     acct._require_mode(env)  # first: an unverified account mode signs nothing
     asset, coin, szd = _asset(symbol)
-    q = _sized(env, coin, szd, direction, qty, reduce_only)
+    q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
         return False
     buy = (direction == "long") != bool(reduce_only)
@@ -924,11 +940,18 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     mid_value = float(q) * float(px) / (1 + MARKET_SLIPPAGE if buy else 1 - MARKET_SLIPPAGE)
     if not reduce_only and mid_value < MIN_NOTIONAL:
         return False
+    if reduce_only and not whole and max(mid_value, float(q) * float(px)) < MIN_NOTIONAL:
+        return False  # Hyperliquid refuses it: not signed, not sent
     o = {"asset": asset, "coin": coin, "is_buy": buy, "px": px, "sz": q, "reduce_only": bool(reduce_only),
          "order_type": {"limit": {"tif": "Ioc"}}}
     cid = str(client_order_id) if client_order_id else _new_cid()
     sent_at = hl_now(coin)
-    s, cid = _submit(env, symbol, o, cid, reprice=price)
+    try:
+        s, cid = _submit(env, symbol, o, cid, reprice=price)
+    except HyperliquidOrderError as e:
+        if _close_too_small(e, reduce_only):
+            return False
+        raise
     f = s.get("filled")
     if not f:
         raise HyperliquidOrderError(f"Hyperliquid {symbol} market order {cid} did not fill ({str(s)[:160]})")
@@ -946,18 +969,18 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None):
 def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, reduce_only=False,
                       time_in_force="GTC", post_only=False):
     """Limit order, UNCONFIRMED (it may rest): {'order_id', 'client_order_id', 'status'}. post_only=True → Alo;
-    one that would cross comes back {'status': 'post_only_rejected'}. Below $10 at the limit price (an entry) or
-    no leg to close → False."""
+    one that would cross comes back {'status': 'post_only_rejected'}. Below $10 at the limit price (an entry, or
+    a close of part of the position) or no leg to close → False."""
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
     acct._require_mode(env)
     asset, coin, szd = _asset(symbol)
-    q = _sized(env, coin, szd, direction, qty, reduce_only)
+    q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:
         return False
     buy = (direction == "long") != bool(reduce_only)
     px = format_price(price, szd, up=not buy)  # a passive price never rounds into the book
-    if not reduce_only and float(q) * float(px) < MIN_NOTIONAL:
+    if not whole and float(q) * float(px) < MIN_NOTIONAL:
         return False
     tif = "Alo" if post_only else {"GTC": "Gtc", "IOC": "Ioc", "ALO": "Alo"}.get(str(time_in_force).upper())
     if not tif:
@@ -965,7 +988,12 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
     o = {"asset": asset, "coin": coin, "is_buy": buy, "px": px, "sz": q, "reduce_only": bool(reduce_only),
          "order_type": {"limit": {"tif": tif}}}
     cid = str(client_order_id) if client_order_id else _new_cid()
-    s, cid = _submit(env, symbol, o, cid)
+    try:
+        s, cid = _submit(env, symbol, o, cid)
+    except HyperliquidOrderError as e:
+        if _close_too_small(e, reduce_only):
+            return False
+        raise
     if "post_only_rejected" in s:
         return {"order_id": "", "client_order_id": cid, "status": "post_only_rejected"}
     hit = s.get("resting") or s.get("filled") or {}
@@ -987,8 +1015,9 @@ def _family(raw):
     return None
 
 
-def _order_status(env, symbol, order_id=None, cloid=None):
-    """Normalized order by oid (preferred) or cloid; None for unknownOid. An unknown status string raises."""
+def _order_status(env, symbol, order_id=None, cloid=None, rows_short_ok=False):
+    """Normalized order by oid (preferred) or cloid; None for unknownOid. An unknown status string raises, and so do
+    fill rows that do not add up to what the order says it filled, unless rows_short_ok."""
     ref = int(order_id) if order_id else cloid
     if ref is None:
         raise ValueError("an order lookup needs order_id or client_order_id")
@@ -1006,13 +1035,16 @@ def _order_status(env, symbol, order_id=None, cloid=None):
         raise HyperliquidOrderError(f"Hyperliquid order status {raw!r} is not one this lib knows")
     out_oid = str(o.get("oid") or "")
     fills = None
-    executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left
-    if fam == "canceled" and executed > 0:
-        # the filled part is the order's own number; its fill rows only price it, and must add up to it
+    executed = Decimal(0) if fam == "rejected" else orig - left
+    if fam == "filled" and executed <= 0:
+        raise HyperliquidOrderError(f"Hyperliquid order {out_oid}: filled, but none of it reads as filled — not settled yet")
+    if fam in ("filled", "canceled") and executed > 0:
+        # "filled" is also what an IOC that filled in part ends as, the rest still in sz (testnet). The filled part is
+        # the order's own number; its fill rows only price it, and must add up to it
         start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
         end = int(status_ms) + 60_000 if isinstance(status_ms, int) else None
         fills = _sum_fills([r for r in _fills(env, start, end) if str(r.get("oid")) == out_oid])
-        if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9"):
+        if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9") and not rows_short_ok:
             raise HyperliquidOrderError(f"Hyperliquid order {out_oid}: {raw} with {executed} filled, its fill rows "
                                         f"add up to {fills[0]} — not settled yet")
     out = {"order_id": str(o.get("oid") or ""), "client_order_id": client_id_of(o.get("cloid")), "raw_status": raw,
@@ -1099,6 +1131,23 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
 
 # ── parked orders (spec §5.1 step 3) ───────────────────────────────────────────────────────────────────────────
 
+def _short_fills(env, symbol, order_id, rows, row, now_hl):
+    """(executed_qty, avg_price) of an order its cloid does not find and whose fill `rows` add up to less than was sent;
+    None = ask again next round. It filled in part, or a row is not there yet, and the rows cannot tell which: booked
+    short, the rest is bought again, or sold out of the user's own position. The oid on the rows may still find the
+    order: its own amount, which the rows must add up to, for RELEASE_AFTER_MS past expiry at most (then at the price of
+    those there are). No such order either: parked, with lib/unconfirmed's reminders and the agent's resolve(), for
+    SENT_KEEP_MS at most: rows still missing after two days are not coming, it filled in part."""
+    if not order_id and rows[0].get("oid") is not None:
+        o = _order_status(env, symbol, order_id=rows[0]["oid"],
+                          rows_short_ok=now_hl > int(row["expires_after"]) + RELEASE_AFTER_MS)
+        if o is not None and o["status"] == "open":
+            return None
+        if o is not None and o["executed_qty"] > 0 and o["avg_price"]:
+            return o["executed_qty"], o["avg_price"]
+    return _sum_fills(rows)[:2] if now_hl > int(row["sent_hl"]) + SENT_KEEP_MS else None
+
+
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None, now=None):
     """A parked order's outcome: (executed_qty, avg_price) once known — (0, 0) = it never filled — None while
     unknown. Never raises.
@@ -1108,7 +1157,8 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     a. orderStatus by oid, else cloid: terminal → its fills ("…Rejected" → (0, 0); "…Canceled" its filled part);
        open → None; a status not known → None.
     b. unknownOid → userFillsByTime around the SEND time in SENT_PATH (parked_at only when there is no row) for
-       the cloid / oid; found → those fills.
+       the cloid / oid; found → those fills. Less than the size in SENT_PATH (a row written before it was kept has
+       none: taken as found) → _short_fills: nothing is booked or sent again meanwhile.
     c. the row is there and was signed by the current signer, Hyperliquid time is past expires_after + 10 s, no
        noop answered accepted / used / low yet and none sent in the last 30 s → a noop under the original nonce:
        accepted → (0, 0); used / low → recorded; this round never releases.
@@ -1140,6 +1190,14 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
                     or (order_id and str(r.get("oid")) == str(order_id))]
             qty, px, _, _ = _sum_fills(rows)
             if qty > 0:
+                sent = Decimal(str(row["sz"])) if row and row.get("sz") else None
+                if sent is not None and Decimal(str(qty)) < sent - Decimal("1e-9"):
+                    got = _short_fills(env, symbol, order_id, rows, row,
+                                       now_hl if now_hl is not None else hl_now(coin, refresh=True))
+                    if got is None:
+                        return None
+                    guard.audit("hl_park_short_fills", client_order_id=client_order_id, sent=row["sz"], rows=qty, executed_qty=got[0])
+                    qty, px = got
                 if cloid:
                     _sent_drop(cloid)
                 return qty, px

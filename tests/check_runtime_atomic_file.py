@@ -254,6 +254,42 @@ with A.open_append(lg) as logf:
 with A.open_append(lg) as logf:
     logf.write(b"tail\n")
 check(open(lg, "rb").read().replace(b"\r\n", b"\n") == b"from child\ntail\n", "open_append: a Popen can log into it; appends, never truncates")
+
+# several processes on one log (state/flatten.log on the desktop: the machine's, one account's, one venue's close at once)
+lg = os.path.join(ws, "together.log")
+A.append_line(lg, "before\n")
+LINES = "import sys, time\nfor i in range(20):\n    print(f'{sys.argv[1]}-{i:02d}-end', flush=True); time.sleep(0.02)"
+kids = []
+for w in range(3):
+    with A.open_append(lg) as logf:
+        kids.append(subprocess.Popen([sys.executable, "-c", LINES, f"w{w}"], stdout=logf, stderr=logf))
+A.append_line(lg, "note\n")
+for p in kids:
+    p.wait(60)
+got = sorted(open(lg).read().split())
+want = sorted(["before", "note"] + [f"w{w}-{i:02d}-end" for w in range(3) for i in range(20)])
+check(got == want, f"open_append: three children and a note at once, every line whole ({len(set(got) & set(want))} of {len(want)})")
+if POSIX:   # what is asked of Windows; how Windows keeps it, only the check above on Windows shows
+    import ctypes, types  # noqa: E401
+    asked, real = [], os.open
+
+    def create(path, access, share, sec, how, attrs, template):
+        asked.append((access, share, how))
+        return real(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666) if ok_ else None
+    ctypes.WinDLL = lambda *a, **k: types.SimpleNamespace(CreateFileW=create)
+    ctypes.get_last_error, ctypes.WinError = lambda: 5, lambda n: PermissionError(13, "denied")
+    sys.modules["msvcrt"] = types.SimpleNamespace(open_osfhandle=lambda h, flags: h)
+    os.name = "nt"
+    try:
+        lg = os.path.join(ws, "win.log")
+        for ok_ in (True, False):
+            with A.open_append(lg) as logf:
+                logf.write(b"x\n")
+    finally:
+        os.name = "posix"
+        del ctypes.WinDLL, ctypes.get_last_error, ctypes.WinError, sys.modules["msvcrt"]
+    check(len(asked) == 2 and all(a & 0x4 and not a & 0x2 and s == 0x3 and h == 4 for a, s, h in asked) and open(lg).read() == "x\nx\n",
+          f"open_append on Windows: a handle that may append but not write; refused → opened the old way ({asked})")
 k = os.path.join(ws, "kick")
 A.touch(k)
 os.utime(k, (1, 1))

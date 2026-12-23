@@ -954,7 +954,6 @@ def main():
                 prefix_cids(vw)  # the executors' clientOids come from lib.venue_wiring._cid
                 ex._RESIDUAL_USD = 0.001
                 ex._own_only = vw._own_only = lambda: False
-                vw._NON_AUTO = vw._NON_AUTO - {"bitget"}  # not auto-wired until verified: this run only
                 ex._notify_fn = lambda m: say("T9 notify", m)
                 say("T9 venue", vw.detect_venue(vw.read_env()))
                 usd = minimum("NVDAUSDT") * order.get_mark_price(env, "NVDAUSDT")
