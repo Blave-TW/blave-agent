@@ -2829,6 +2829,7 @@ TICK_SLOT_ENV = "BLAVE_TICK_SLOT"
 _tick_due = {}            # name -> wall time of the earliest cycle it was due in, not yet launched
 _tick_ctx = threading.local()
 LATE_LAUNCH_SECOND = 45   # a <5m tick launched past this in its minute may compute the next bar
+_just_saved = (0, ())      # (minute of the save, Type A/C names it put on the schedule) — _start_just_saved
 EARLY_TIMER_TOLERANCE = 1  # a timer may fire this early (Windows: a few ms) and still be its slot
 
 
@@ -2899,6 +2900,29 @@ def _gated_tick(gate, name, interval_min):
             _queued_logged[name] = launched[0]
             _log(f"scheduler tick {name}: queued {waited:.1f}s for a slot (limit {gate.limit}), "
                  f"launched at :{int(second):02d} (at most one such line an hour per strategy)")
+
+
+def _start_just_saved():
+    """A save at :45 or later: the strategies it put on the schedule are computed now instead of at the
+    next :05. Every other strategy keeps its own launch: the grid does not move, and these run one after
+    another outside the gate (no slot taken, its rotation untouched). Left to the :05 cycle: <5m bars
+    (a tick this late may judge one bar and compute the next), and any save whose next minute can close
+    a bar — every bar of 5m or longer closes on a multiple of 5 minutes, the TW session's too."""
+    global _just_saved
+    (minute, names), _just_saved = _just_saved, (0, ())
+    if (not names or minute != time.time() // SCHEDULER_INTERVAL_SECONDS or (minute + 1) % 5 == 0
+            or not _ac_migration_done or _signals_frozen() or _downtime_pending()):
+        return
+    due = [n for n in sorted(names) if _strategy_interval_minutes(n) % 5 == 0]
+
+    def body():
+        for n in due:
+            if time.time() // SCHEDULER_INTERVAL_SECONDS != minute:
+                return   # the :05 cycle has it
+            _tick_one(n)
+
+    if due:
+        threading.Thread(target=body, daemon=True, name="strategy-tick-just-saved").start()
 
 
 def _start_ticks(minutes):
@@ -4466,10 +4490,15 @@ def _scheduler_loop(restart=False):
                 target, is_full = _next_slot(target, phase)
                 break
             # A 下單設定 save. Late in the minute a 1m tick would judge one bar and fetch the
-            # next, so that save waits for the :phase cycle instead.
+            # next, so that save waits for the :phase cycle instead (_start_just_saved: except
+            # what it put on the schedule).
             if time.time() % SCHEDULER_INTERVAL_SECONDS < LATE_LAUNCH_SECOND:
                 full = True
                 break
+            try:
+                _start_just_saved()
+            except Exception as e:
+                _log(f"just-saved tick failed: {type(e).__name__}: {e}")
 
 
 # ── 定期報告排程(.claude/docs/report-schedules.md §3、§6)────────────────────
@@ -5988,14 +6017,42 @@ def _traded_config(cfg):
     return ui if isinstance(ui, dict) and _mirror_valid(ui) else cfg
 
 
-def _wait_baseline(acct, want, before, joining):
+def _signal_value(st):
+    """What the wait gate compares of a state.json: a portfolio's rebalance time, else the position."""
+    return float(st.get("rebalance_at") or 0) if isinstance(st.get("weights"), dict) else float(st.get("position", 0))
+
+
+def _wait_landed_first(acct, waiting, fresh, made):
+    """A strategy waits from its preview's signal, but the scheduler's own first state.json landed before this
+    save's (_write_first_states never replaces one): it waits from the one that is there. The preview's value
+    would read as a changed signal and buy at once. None there (the write failed) = the preview's stays: the
+    scheduler's first tick on a newer bar IS the new signal it waits for."""
+    late = {}
+    for n in sorted(set(waiting) & set(fresh)):
+        src = os.path.join(WORKSPACE, "strategies", n, "state.json")
+        if src in made:
+            continue
+        try:
+            late[n] = _signal_value(atomic_file.load_json(src))
+            if not math.isfinite(late[n]):
+                raise ValueError("not finite")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            raise RuntimeError(f"SAVE_FAILED: 「{n}」的訊號檔暫時讀不到，這次什麼都沒改——請再存一次") from e
+    if any(waiting[n] != v for n, v in late.items()):
+        _write_wait_gate(acct, late)
+
+
+def _wait_baseline(acct, want, before, joining, fresh=None):
     """{strategy: the value its signal must change from} for what `wait_account` holds back: every cell of
     the account this save raises. An account whose reconciler has not run yet has bought nothing, so there
     every cell with money waits. A cell unchanged or lowered on a running account is left as it is: gated,
     a lowered one would never reduce (its start would be the new amount), and a resent save would hold what
     has entered since. Refused, nothing written: a Type B (it may order by itself, never through the
     gate) and a strategy with no signal to wait from. For a joining strategy that includes a state.json from
-    before it left (_retire_prejoin_signals moves it): its next run would read as a new signal and buy."""
+    before it left (_retire_prejoin_signals moves it): its next run would read as a new signal and buy.
+    `fresh`: the first states this save is about to write (_first_states), as good as a state.json."""
     never_ran = reconciler_presence.last_sign_of_life(os.path.join(WORKSPACE, hang_watch.p("state", acct))) is None
     names = sorted(n for n, v in want.items() if v > 0 and (never_ran or v > before.get(n, 0.0)))
     typeb = [n for n in names if not _strategy_has_interval(n)]
@@ -6006,17 +6063,17 @@ def _wait_baseline(acct, want, before, joining):
     for n in names:
         src = os.path.join(WORKSPACE, "strategies", n, "state.json")
         try:
-            mtime = os.path.getmtime(src)
-            st = atomic_file.load_json(src)
-            value = float(st.get("rebalance_at") or 0) if isinstance(st.get("weights"), dict) \
-                else float(st.get("position", 0))
+            mtime = now if n in (fresh or {}) else os.path.getmtime(src)
+            st = fresh[n] if n in (fresh or {}) else atomic_file.load_json(src)
+            value = _signal_value(st)
         except FileNotFoundError:
             missing.append(n)
             continue
         except (OSError, ValueError, TypeError, AttributeError) as e:
             raise RuntimeError(f"SAVE_FAILED: 「{n}」的訊號檔暫時讀不到，這次什麼都沒改——請再存一次") from e
         # not finite: json would carry it, but the gate compares signs and NaN never keeps one
-        if not math.isfinite(value) or (n in joining and not _prejoin_state_current(n, mtime, now)):
+        if not math.isfinite(value) or (n in joining and n not in (fresh or {})
+                                        and not _prejoin_state_current(n, mtime, now)):
             missing.append(n)
             continue
         gate[n] = value
@@ -6377,11 +6434,13 @@ def _cmd_amounts(args):
             prev_amt = 0.0
         if prev_amt <= 0:
             cfg["asset_specs"][k] = dict(spec)
+    # what 開框先算訊號 left, in place of saving 0 first and waiting for the scheduler's first tick
+    fresh, made = _first_states(clean), {}
     waiting, gate_before = {}, None
     if wait_acct:   # the last refusals: read before anything below moves a state.json
         want = _account_cells({"amounts": clean, "allocations": allocations}, wait_acct)
         had = _account_cells(_traded_config(on_disk), wait_acct)
-        waiting = _wait_baseline(wait_acct, want, had, joining)
+        waiting = _wait_baseline(wait_acct, want, had, joining, fresh)
     if waiting:
         gate_before = _write_wait_gate(wait_acct, waiting)
     try:
@@ -6390,6 +6449,9 @@ def _cmd_amounts(args):
             # adoption round: its strategies were running outside `amounts`, and hiding their
             # targets then left the book empty and bought the held position again (MG-08)
             _retire_prejoin_signals(joining)
+        made = _write_first_states(fresh)   # before the config: the reconciler never sees the amount alone
+        if waiting:
+            _wait_landed_first(wait_acct, waiting, fresh, made)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         cfg["contracts"] = contracts
         _save_amounts_all_or_nothing(
@@ -6397,6 +6459,7 @@ def _cmd_amounts(args):
             lambda: _write_ui_amounts_mirror(clean, cfg["exchanges"], contracts=contracts, strict=True,
                                              allocations=allocations))
     except Exception:
+        _undo_first_states(made)
         if waiting:
             _undo_wait_gate(wait_acct, gate_before, had, want, path)
         raise
@@ -6433,6 +6496,9 @@ def _cmd_amounts(args):
             pass  # no gate = nothing to clean
         except (OSError, ValueError, TypeError) as e:
             _log(f"signal_gate cleanup failed: {type(e).__name__}")
+    global _just_saved
+    _just_saved = (time.time() // SCHEDULER_INTERVAL_SECONDS,
+                   tuple(n for n in joining if n not in fresh and _strategy_has_interval(n)))
     _sync_strategy_crons(set(clean))  # 選到就跑:picked = scheduled,不看金額
     # 勾好=在跑:新選入的立刻背景跑一次,不等下一個 cron 整點——訊號一分鐘
     # 內就新鮮,sidebar 的點跟著亮。detached + DEVNULL:跑多久、成敗都不能
@@ -10996,6 +11062,288 @@ def _cmd_stats_refresh(args):
     return {"started": started, "skipped": skipped}
 
 
+# ── 開框先算訊號 (`signal_preview {names: [...]}`) ─────────────────────────────────────────────
+# The pages send it when a strategy is picked and when the start / save dialog opens: each Type A/C
+# strategy computes its current signal once, as its first live tick would, and stops before the save
+# (lib/runner SIGNAL_PREVIEW_ENV). Nothing is scheduled, state.json is not written and no order can
+# come of it: the result is backtest_state.json (the page's `backtest_previews`) with the state that
+# tick would have saved under "signal". The 下單設定 save (_cmd_amounts → _first_states) makes that
+# the strategy's first state.json when it is still what a tick would compute now. Progress rides the
+# portfolio report as `signal_preview.items` (portfolio_reporter.SIGNAL_PREVIEW, this process's memory).
+SIGNAL_PREVIEW_ENV = "BLAVE_SIGNAL_PREVIEW"          # = lib/runner.SIGNAL_PREVIEW_ENV
+SIGNAL_PREVIEW_MAX_NAMES = 20
+SIGNAL_PREVIEW_TIMEOUT_S = 120    # one strategy: a cold cache, or a minute of a venue's request budget
+SIGNAL_PREVIEW_BATCH_S = 300      # nothing of a batch starts later than this
+SIGNAL_PREVIEW_RETRY_S = 5        # a bar that closed a moment ago: one more look
+SIGNAL_PREVIEW_MAX_AGE_S = 600    # older than this is not a first state: outside data may have moved
+_SIGNAL_SLOTS = _RefreshSlots()
+
+
+def _strategy_inputs(sdir):
+    """[(path under sdir, full path)] of every file there that is not a run's or the runtime's own output."""
+    out = []
+    for root, dirs, files in os.walk(sdir):
+        top = root == sdir
+        if top:
+            dirs[:] = [d for d in dirs if d not in strategy_transfer.OUTPUT_DIRS and not d.startswith((".", "chart."))]
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        out += [(os.path.relpath(os.path.join(root, f), sdir), os.path.join(root, f)) for f in files
+                if f.endswith(".py") or not (strategy_transfer.is_output(f) or top and f.startswith("state.json."))]
+    return sorted(out)
+
+
+def _signal_not_run(name):
+    """Why `name` is never run before the user saves an amount, "" when it may be. lib/guard refuses every lib
+    order in a preview run, but not a request the file builds: strategy.py must be nothing but imports,
+    constants, functions and run(...) (strategy_transfer.preview_refusal), and no .py in its folder may
+    mention sending an order or running a program (ORDERS_RE; a comment counts, and only costs the early
+    signal). Unreadable = not run."""
+    sdir = os.path.join(WORKSPACE, "strategies", name)
+    try:
+        why = strategy_transfer.preview_refusal(atomic_file.read_bytes(os.path.join(sdir, "strategy.py")), (sdir, WORKSPACE))
+        return why or next((f"{f} mentions an order" for f, p in _strategy_inputs(sdir) if f.endswith(".py")
+                            and strategy_transfer.ORDERS_RE.search(atomic_file.read_bytes(p).decode("utf-8", "replace"))), "")
+    except (OSError, RecursionError):   # RecursionError: an expression nested past what the check walks
+        return "unreadable"
+
+
+def _signal_basis(name):
+    """What a run of `name` reads besides the market: every file in its folder that no run writes (params, a
+    CSV), the code in lib/, and the data source its environment and the DATA_* lines of `.env` pick. The rest
+    of `.env` is left out: binding an exchange changes no signal. A strategy that rewrites a file of its own in
+    each run never matches, and the scheduler computes it as before. Compared between the preview run and the
+    save, never shown."""
+    h = hashlib.sha256()
+    env = _strategy_subprocess_env("live")
+    for k in sorted(env):
+        if k.startswith("BLAVE_"):
+            h.update(f"{k}={env[k]}\0".encode())
+    try:
+        for line in atomic_file.read_bytes(os.path.join(WORKSPACE, ".env")).splitlines():
+            line = line.strip().removeprefix(b"export ").lstrip()
+            if line.startswith(save_routing._DATA_CRED_PREFIX.encode()):
+                h.update(line + b"\0")
+    except FileNotFoundError:
+        pass
+    sdir = os.path.join(WORKSPACE, "strategies", name)
+    for f, p in _strategy_inputs(sdir):
+        if f.endswith(".py"):
+            h.update(f.encode() + b"\0" + hashlib.sha256(atomic_file.read_bytes(p)).digest())
+        else:   # may be a large CSV: not read on every save
+            st = os.stat(p)
+            h.update(f"{f}:{st.st_size}:{st.st_mtime_ns}\0".encode())
+    with os.scandir(os.path.join(WORKSPACE, "lib")) as it:
+        for e in sorted((e for e in it if e.name.endswith(".py")), key=lambda e: e.name):
+            st = e.stat()
+            h.update(f"{e.name}:{st.st_size}:{st.st_mtime_ns}\0".encode())
+    return h.hexdigest()[:32]
+
+
+def _signal_file(name):
+    try:
+        doc = atomic_file.load_json(os.path.join(WORKSPACE, "strategies", name, "backtest_state.json"),
+                                    encoding="utf-8")
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) and isinstance(doc.get("signal"), dict) else {}
+
+
+def _signal_state(name, now=None):
+    """The state.json `name`'s first tick would write right now, from its signal_preview, or None:
+    made by this command, with today's code, lib and data source (_signal_basis), at most
+    SIGNAL_PREVIEW_MAX_AGE_S ago, on the newest closed bar (portfolio_reporter._preview_is_latest,
+    which cannot tell for a Taiwan intraday bar: None)."""
+    import portfolio_reporter as pr  # same runtime dir
+    now = time.time() if now is None else now
+    doc = _signal_file(name)
+    sig = doc.get("signal") or {}
+    st, at = sig.get("state"), sig.get("at")
+    try:
+        if not isinstance(st, dict) or not isinstance(at, int) or not 0 <= now - at <= SIGNAL_PREVIEW_MAX_AGE_S \
+                or sig.get("basis") != _signal_basis(name):
+            return None
+        src = atomic_file.read_bytes(os.path.join(WORKSPACE, "strategies", name, "strategy.py"))
+        td = pr._ac_interval(name)
+        if td is None or not pr._same_code(src, doc.get("code_hash")) or not pr._preview_is_latest(
+                int(doc["bar_at"]), pr._price_markets(src), td,
+                pr.datetime.fromtimestamp(now, pr.timezone.utc).replace(tzinfo=None)):
+            return None
+        values = st["weights"].values() if isinstance(st.get("weights"), dict) else [st["position"]]
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values):
+            return None
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return None
+    return st
+
+
+def _first_states(names):
+    """{name: state} the save may write as a first state.json: only for a strategy that has none, and
+    only while the scheduler would compute one (_run_scheduler_cycle's own two holds)."""
+    todo = [n for n in sorted(names) if not os.path.lexists(os.path.join(WORKSPACE, "strategies", n, "state.json"))]
+    if not todo or _signals_frozen() or _downtime_pending():
+        return {}
+    return {n: st for n in todo for st in [_signal_state(n)] if st is not None}
+
+
+def _write_first_states(states):
+    """Create each state.json, never replacing one: a tick may have written it since the check, and a
+    hard link fails on an existing name on every OS we run. Not written = the scheduler's first tick
+    writes it, as before. Returns {path: (inode, mtime_ns)} of what was created (_undo_first_states)."""
+    made = {}
+    for name, st in states.items():
+        path = os.path.join(WORKSPACE, "strategies", name, "state.json")
+        tmp = f"{path}.first"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(st, f, indent=2)
+            os.link(tmp, path)
+            s = os.stat(path)
+            made[path] = (s.st_ino, s.st_mtime_ns)
+            _log(f"first signal of {name} taken from its preview")
+        except OSError as e:
+            _log(f"first signal of {name} left to the scheduler ({type(e).__name__})")
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return made
+
+
+def _undo_first_states(made):
+    """The save failed: the state files it created go, unless something wrote them since."""
+    for path, sig in made.items():
+        try:
+            s = os.stat(path)
+            if (s.st_ino, s.st_mtime_ns) == sig:
+                os.remove(path)
+        except OSError as e:
+            _log(f"first signal not taken back ({type(e).__name__})")
+
+
+def _signal_preview_args(args):
+    if not isinstance(args, dict) or set(args) != {"names"}:
+        raise ValueError("BAD_ARGS: signal_preview takes names")
+    names = args["names"]
+    if not isinstance(names, list) or not 1 <= len(names) <= SIGNAL_PREVIEW_MAX_NAMES:
+        raise ValueError(f"BAD_ARGS: names must list 1–{SIGNAL_PREVIEW_MAX_NAMES} strategies")
+    if any(not isinstance(n, str) or not _STATS_REFRESH_NAME_RE.fullmatch(n) for n in names):
+        raise ValueError("BAD_ARGS: bad strategy name")
+    if len(set(names)) != len(names):
+        raise ValueError("BAD_ARGS: duplicate strategy name")
+    return names
+
+
+def _signal_mark(name, status, err=None, why=None):
+    import portfolio_reporter as pr  # same runtime dir
+    pr.SIGNAL_PREVIEW[name] = {"status": status, "at": int(time.time()),
+                               **({"err": err} if err else {}), **({"why": why} if why else {})}
+
+
+def _run_signal_preview(name):
+    """One compute-only run; RuntimeError "<CODE>: …" unless it left a preview of the live bar."""
+    script = os.path.join("strategies", name, "strategy.py")
+    for last in (False, True):
+        basis, started = _signal_basis(name), int(time.time())
+        why = _signal_not_run(name)   # again: the file may have changed while this one waited its turn
+        if why:
+            raise RuntimeError(f"NO_PREVIEW: {why}")
+        env = _strategy_subprocess_env("live", **{SIGNAL_PREVIEW_ENV: basis, "PYTHONPATH": WORKSPACE})
+        rc, out, err, _s, _peak = _run_measured(name, [_workspace_python(), script], env,
+                                                SIGNAL_PREVIEW_TIMEOUT_S, low=True)
+        if rc is None:
+            raise RuntimeError(f"TIMEOUT: not computed within {SIGNAL_PREVIEW_TIMEOUT_S}s")
+        sig = _signal_file(name).get("signal") or {}
+        if sig.get("basis") == basis and (sig.get("at") or 0) >= started:
+            if _signal_basis(name) == basis:
+                return
+            if last:   # its files changed during the run, or it rewrites them itself: the save would not take it
+                raise RuntimeError("NO_PREVIEW: its files changed during the run")
+            continue
+        last_words = (err.strip() or out.strip())[-4000:]   # the exception's name may be far from the end
+        if rc != 0 and "FeedNotPublished" not in last_words:
+            code = "NO_PREVIEW" if "UsStockNotHere" in last_words else _classify_rerun(last_words)
+            exc = RuntimeError(f"{code}: {_tail(last_words) or f'exited {rc}'}")
+            if "DataAccessError" in last_words:
+                exc.data_why = env.get("BLAVE_DATA_ACCESS_WHY") or "unknown"
+            raise exc
+        if last:
+            raise RuntimeError("BAR_NOT_READY: the newest bar's data is not in yet")
+        time.sleep(SIGNAL_PREVIEW_RETRY_S)
+
+
+def _run_signal_previews(names):
+    def one(name):
+        try:
+            _signal_mark(name, "running")
+            _push(_ON_APPLIED, "signal preview")
+            _run_signal_preview(name)
+            _signal_mark(name, "ok")
+        except Exception as e:
+            code = str(e).split(":", 1)[0]
+            _signal_mark(name, "failed", code if code in _SIGNAL_ERRS else "EXIT", getattr(e, "data_why", None))
+            _log(f"signal preview: {name} not computed: {str(e)[:300]}")
+        finally:
+            _SIGNAL_SLOTS.release_shared(name)
+            _push(_ON_APPLIED, "signal preview")
+
+    end = time.monotonic() + SIGNAL_PREVIEW_BATCH_S
+    for name in names:
+        _SIGNAL_SLOTS.acquire_shared(name, refresh_capacity.estimate_mb(os.path.join(WORKSPACE, "strategies", name)))
+        late = time.monotonic() > end
+        try:
+            if late:
+                raise RuntimeError("the batch ran out of time")
+            threading.Thread(target=one, args=(name,), daemon=True, name=f"signal-preview-{name}").start()
+        except RuntimeError as e:
+            _SIGNAL_SLOTS.release_shared(name)
+            _signal_mark(name, "failed", "BUSY")
+            _push(_ON_APPLIED, "signal preview")
+            _log(f"signal preview: {name} not started: {e}")
+
+
+_SIGNAL_ERRS = ("DATA", "TIMEOUT", "EXIT", "BUSY", "BAR_NOT_READY", "NO_PREVIEW")
+
+
+def _cmd_signal_preview(args):
+    """{"names": [STRATEGY_NAME, …]} → {started, ready, skipped: {name: CODE}}. `started`: queued or
+    already in flight; how it goes is `signal_preview.items` in the portfolio report. `ready`: nothing
+    to compute — a deployed strategy's live signal, or a preview the save would take now. Codes:
+    UPDATE_WORKSPACE (this lib would run it as a real tick), NOT_RUNNABLE (a Type B's run IS trading, and a
+    Type A/C file that does more than compute could too, _signal_not_run),
+    NO_PREVIEW (forex prices: backtest only)."""
+    import portfolio_reporter as pr  # same runtime dir
+    names = _signal_preview_args(args)
+    if not pr.can_preview_signal():
+        return {"started": [], "ready": [], "skipped": {n: "UPDATE_WORKSPACE" for n in names}}
+    deployed = _deployed_names() or set()
+    ac, _b = _split_by_type(set(names))
+    started, ready, skipped, queued = [], [], {}, []
+    for name in names:
+        if name not in ac:
+            skipped[name] = "NOT_RUNNABLE"
+            continue
+        if "forex" in pr._price_markets(atomic_file.read_bytes(os.path.join(WORKSPACE, "strategies", name, "strategy.py"))):
+            skipped[name] = "NO_PREVIEW"
+            continue
+        if (pr.SIGNAL_PREVIEW.get(name) or {}).get("status") in ("queued", "running"):
+            started.append(name)
+        elif name in deployed and os.path.isfile(os.path.join(WORKSPACE, "strategies", name, "state.json")):
+            ready.append(name)
+        elif _signal_not_run(name):
+            skipped[name] = "NOT_RUNNABLE"
+        elif _signal_state(name) is not None:
+            _signal_mark(name, "ok")
+            ready.append(name)
+        else:
+            _signal_mark(name, "queued")
+            started.append(name)
+            queued.append(name)
+    if queued:
+        threading.Thread(target=_run_signal_previews, args=(queued,), daemon=True, name="signal-preview").start()
+    return {"started": started, "ready": ready, "skipped": skipped}
+
+
 def _refresh_live_stats(reason):
     """Refresh every live Type A/C strategy's performance, one at a time, inside
     STATS_REFRESH_BUDGET_S. Same membership as the scheduler (_run_scheduler_cycle: the
@@ -11902,6 +12250,7 @@ HANDLERS = {
     "version_restore": _cmd_version_restore,
     "rename_strategy": _cmd_rename_strategy,
     "stats_refresh": _cmd_stats_refresh,
+    "signal_preview": _cmd_signal_preview,
     "strategy_import": _cmd_strategy_import,
     "strategy_export": lambda args: _cmd_strategy_export(args, None),
     "workspace_update": lambda args: _cmd_workspace_update(args, None),

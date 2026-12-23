@@ -178,6 +178,9 @@ def _read():
 
 
 def _write(rows):
+    from lib import guard
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("a parked order")   # a signal_preview run changes no record of the bot's
     if not rows:
         try:
             read_retry(os.remove, PATH)   # Windows: another process reading it refuses this for a moment

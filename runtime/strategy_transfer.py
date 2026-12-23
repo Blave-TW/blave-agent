@@ -12,6 +12,7 @@ this side checks them again — the trust boundary is the machine.
 
 import ast
 import base64
+import functools
 import hashlib
 import io
 import json
@@ -41,6 +42,12 @@ OUTPUT_FILES = frozenset(("state.json", "stats.json", "backtest_state.json", "st
                           "drift.json", "perf_refresh.json", "auto_bt.json", "source.json", "transfer.json", "transfer.log"))
 OUTPUT_DIRS = frozenset(("chart", "versions", "exports", "__pycache__"))
 
+
+def is_output(entry):
+    """A file name in strategies/<name>/ that a run or the runtime writes, or a dotfile."""
+    return entry in OUTPUT_FILES or entry.startswith(".") or entry.endswith((".png", ".handoff", ".rename", ".tmp"))
+
+
 # references/cloud-handoff.md §5 (handoff_env_merge): the app rewrites this block, so the format is exact
 ENV_BEGIN = "# >>> blave desktop data sources (managed, do not edit) >>>"
 ENV_END = "# <<< blave desktop data sources <<<"
@@ -53,7 +60,15 @@ _DATA_VALUE_RE = re.compile(r"[\x21-\x7e]{1,512}")
 ORDERS_RE = re.compile(
     r"lib\.(order_|execute)|from\s+lib\s+import\s+[^\n]*\b(order_|execute)|(place|create|submit|send|new|cancel|amend)_?order"
     r"|ccxt|shioaji|requests\.(post|put|delete|request)|\.(post|put|delete)\(|method\s*=\s*[\"'](POST|PUT|DELETE)"
-    r"|subprocess|os\.system|importlib|__import__|\b(exec|eval)\(", re.I)
+    r"|subprocess|os\.system|importlib|__import__|\b(exec|eval)\(|sys\.modules|from\s+sys\s+import\s+[^\n]*\bmodules\b", re.I)
+# What a strategy file may import and still be run before any amount is saved (`preview_refusal`): the lib
+# modules a strategy computes with (= lib/venue_wiring._LIB_OK) and packages that place no order. An exchange
+# SDK, an HTTP client or a module of the machine's own is none of these.
+_PREVIEW_LIB = frozenset({"data", "runner", "strategy", "exits", "costs", "param_scan", "validation",
+                          "notify", "walk_forward", "analysis"})
+_PREVIEW_PKGS = frozenset({"__future__", "sys", "pathlib", "math", "statistics", "datetime", "time", "zoneinfo",
+                           "calendar", "json", "re", "typing", "collections", "itertools", "functools",
+                           "dataclasses", "warnings", "numpy", "pandas", "scipy", "sklearn", "statsmodels"})
 _CJK_RE = re.compile("[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 _TYPE_RE = re.compile(r"^#\s*Type:\s*([ABC])\b", re.M | re.ASCII)   # = strategy_reporter._TYPE_RE
 
@@ -257,6 +272,186 @@ def strategy_type(text):
     if m:
         return m.group(1)
     return "A" if re.search(r"^def\s+compute_signals\s*\(", text, re.M) else "B"
+
+
+def _lib_packages(workspace, mod):
+    """The names in lib/<mod>.py that are modules: the packages and lib modules it imports for itself."""
+    path = os.path.join(workspace, "lib", mod + ".py")
+    st = os.stat(path)
+    return _modules_in(path, st.st_mtime_ns, st.st_size)
+
+
+@functools.lru_cache(maxsize=32)   # one command checks many strategies, and lib/data.py is slow to parse
+def _modules_in(path, _mtime_ns, _size):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        todo, out = list(ast.parse(fh.read()).body), set()
+    while todo:
+        n = todo.pop()
+        if isinstance(n, ast.Import):
+            out.update(a.asname or a.name.partition(".")[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module == "lib":
+            out.update(a.asname or a.name for a in n.names)
+        elif not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            todo += [c for c in ast.iter_child_nodes(n) if isinstance(c, (ast.stmt, ast.ExceptHandler))]
+    return frozenset(out)
+
+
+def _past_the_list(tree, bound, workspace):
+    """Which module `tree` takes out of a _PREVIEW_LIB module (a strategy imports a package directly, where
+    _PREVIEW_PKGS judges it), or that it uses a lib module as a plain value; "" = neither. A function or a class
+    passes wherever lib got it from."""
+    cache, bases = {}, set()
+
+    def own(mod, name):
+        if mod not in cache:
+            try:
+                cache[mod] = _lib_packages(workspace, mod)
+            except FileNotFoundError:   # an older workspace: the import fails by itself
+                cache[mod] = set()
+        return name not in cache[mod] and not name.startswith("__")
+
+    def module(n):
+        """The lib module `n` stands for ("" = lib itself), or None."""
+        if isinstance(n, ast.Name):
+            names = bound.get(n.id, ())
+            return next((v[4:] for v in names if v.startswith("lib.") and v[4:] in _PREVIEW_LIB),
+                        "" if n.id == "lib" and any(k.startswith("lib.") for k in bound) else None)
+        if isinstance(n, ast.Attribute) and module(n.value) == "" and n.attr in _PREVIEW_LIB:
+            return n.attr
+        return None
+    nodes = list(ast.walk(tree))
+    for n in nodes:
+        if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("lib."):
+            for a in n.names:
+                if not own(n.module[4:], a.name):
+                    return f"imports {a.name} by way of {n.module}"
+        elif isinstance(n, ast.Attribute):
+            mod = module(n.value)
+            bases.add(id(n.value))
+            if mod and not own(mod, n.attr) or mod == "" and n.attr not in _PREVIEW_LIB:
+                return f"uses {n.attr} by way of lib{'.' if mod else ''}{mod}"
+    if any(module(n) is not None and id(n) not in bases for n in nodes):
+        return "uses a lib module as a value"
+    return ""
+
+
+def preview_refusal(src, folders=()):
+    """Why `src` (a strategy.py, bytes or str) is not run before the user saves an amount; "" = it may be.
+    Its top level may only import (_PREVIEW_LIB, _PREVIEW_PKGS; anywhere in the file), set plain names to
+    values that call nothing, define functions, and end in lib.runner's run(...), under `if __name__ ==
+    "__main__":` or not. Two calls pass in one fixed shape each: the templates' own sys.path line, and a
+    constant made by a _PREVIEW_CALLS builtin from literals and constants set above it the same way. Anything
+    else — a class, a loop, another call — is refused rather than judged: the scheduler computes it later.
+    `folders` = (the strategy's folder, the workspace): where a file could stand in for an imported package,
+    and whose lib/ says which names in a lib module are modules (_past_the_list)."""
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return "unreadable"
+    run_from_lib, roots, bound = False, set(), {}   # bound: {name: {what gives it a value anywhere in the file}}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            bound.setdefault(n.id, set()).add("")
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)):
+            bound.setdefault(n.name, set()).add("def")
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for a in n.names:
+                if a.name == "*":
+                    return "a star import"
+                bound.setdefault(a.asname or a.name, set()).add(
+                    f"{n.module}.{a.name}" if isinstance(n, ast.ImportFrom) else a.name)
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                root, _, rest = a.name.partition(".")
+                if root not in _PREVIEW_PKGS and not (root == "lib" and rest in _PREVIEW_LIB):
+                    return f"imports {a.name}"
+                roots.add(root)
+            if any((a.asname or a.name) == "run" for a in n.names):
+                return "another run"
+        elif isinstance(n, ast.ImportFrom):
+            root, _, rest = (n.module or "").partition(".")
+            if n.level or not (root in _PREVIEW_PKGS or root == "lib" and (
+                    rest in _PREVIEW_LIB if rest else all(a.name in _PREVIEW_LIB for a in n.names))):
+                return f"imports {'.' * n.level}{n.module or ''}"
+            roots.add(root)
+            for a in n.names:
+                if (a.asname or a.name) == "run":
+                    if (n.module, a.name) != ("lib.runner", "run"):
+                        return "another run"
+                    run_from_lib = True
+        elif (getattr(n, "name", None) == "run" and not isinstance(n, ast.alias)) or (isinstance(n, ast.Name) and n.id == "run"
+                                                   and not isinstance(n.ctx, ast.Load)):
+            return "another run"
+    if any(os.path.exists(os.path.join(d, r + ext)) for d in folders for r in roots for ext in ("", ".py")
+           if r != "lib" or d == folders[0]):
+        return "a file named like a package it imports"
+    try:
+        past = _past_the_list(tree, bound, folders[1]) if folders else ""
+    except (SyntaxError, ValueError):
+        past = "lib/ unreadable"
+    if past:
+        return past
+
+    def calls(*nodes):
+        return any(isinstance(c, ast.Call) for v in nodes if v is not None for c in ast.walk(v))
+
+    consts = set()   # names set so far from literals, one another and _PREVIEW_CALLS alone
+
+    def literal(v):
+        if isinstance(v, ast.Constant):
+            return True
+        if isinstance(v, ast.Name):
+            return v.id in consts and bound[v.id] == {""}
+        if isinstance(v, ast.Call):
+            f = ast.unparse(v.func)
+            if f not in _PREVIEW_CALLS or f.partition(".")[0] in bound:
+                return False
+            return all(map(literal, v.args)) and all(k.arg and literal(k.value) for k in v.keywords)
+        return isinstance(v, (ast.List, ast.Tuple, ast.Set, ast.Dict, ast.BinOp, ast.UnaryOp)) and all(
+            literal(c) for c in ast.iter_child_nodes(v)
+            if not isinstance(c, (ast.expr_context, ast.operator, ast.unaryop)))
+
+    def path_line(n):
+        """The templates' `sys.path.insert(0, <the workspace>)`, word for word, three folders above the file."""
+        return (isinstance(n, ast.Expr) and ast.dump(n) == _PATH_LINE
+                and bound.get("sys") == {"sys"} and bound.get("Path") == {"pathlib.Path"}
+                and not {"str", "__file__"} & set(bound) and (not folders or os.path.normpath(
+                    os.path.join(folders[0], "..", "..")) == os.path.normpath(folders[1])))
+
+    body = list(tree.body)
+    last = body[-1] if body else None
+    if isinstance(last, ast.If) and not last.orelse and ast.dump(last.test) == _MAIN_TEST:
+        body[-1:] = last.body
+    end = body.pop() if body else None
+    for n in body:
+        if isinstance(n, (ast.Import, ast.ImportFrom, ast.Pass)) or (
+                isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)) or path_line(n):
+            continue
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            names = [x for t in targets for x in (t.elts if isinstance(t, ast.Tuple) else [t])]
+            if all(isinstance(x, ast.Name) for x in names) and not calls(getattr(n, "annotation", None)) \
+                    and (not calls(n.value) or literal(n.value)):
+                known = {x.id for x in names} if n.value is not None and literal(n.value) else set()
+                consts = (consts - {x.id for x in names}) | known
+                continue
+        elif isinstance(n, ast.FunctionDef) and not n.decorator_list and not calls(n.args, n.returns):
+            continue
+        return f"line {n.lineno} runs at the top level"
+    call = end.value if isinstance(end, ast.Expr) and isinstance(end.value, ast.Call) else None
+    if not run_from_lib or call is None or not (isinstance(call.func, ast.Name) and call.func.id == "run"):
+        return "does not end in run(...)"
+    for a in call.args + [k.value for k in call.keywords]:
+        if calls(a) and not (isinstance(a, ast.Call) and not a.args and not a.keywords
+                             and isinstance(a.func, ast.Name) and a.func.id in ("locals", "globals", "make_sender")):
+            return "run(...) is given another call"
+    return ""
+
+
+_MAIN_TEST = ast.dump(ast.parse("__name__ == '__main__'", mode="eval").body)
+_PATH_LINE = ast.dump(ast.parse("sys.path.insert(0, str(Path(__file__).parent.parent.parent))").body[0])
+_PREVIEW_CALLS = frozenset({"max", "min", "sum", "abs", "round", "len", "int", "float", "range", "list", "tuple",
+                            "set", "frozenset", "dict", "sorted", "dict.fromkeys"})
 
 
 def order_scan(files):
@@ -579,8 +774,7 @@ def collect_export(workspace, name):
                 left.append(entry + "/")
             continue
         if not entry.endswith(".py"):
-            if entry not in OUTPUT_FILES and not entry.endswith((".png", ".handoff", ".rename", ".tmp")) \
-                    and not entry.startswith("."):
+            if not is_output(entry):
                 left.append(entry)
             continue
         if not FILE_RE.fullmatch(entry):

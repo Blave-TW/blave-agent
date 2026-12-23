@@ -41,7 +41,7 @@ LOCK_POLICY = {
     "retest_accounts": "free", "restart_reconciler": "free", "book_account_confirm": "free",
     "capital_probe": "free", "president_probe": "free", "sinopac_probe": "free",
     "report_pause": "free", "report_resume": "free", "report_run_now": "free", "report_delete": "free",
-    "report_edit_pending": "free", "stats_refresh": "free",
+    "report_edit_pending": "free", "stats_refresh": "free", "signal_preview": "free",
     "preferences_set": "free", "reply_lang_set": "free", "tz_set": "free", "telegram_reset": "free",
     "resume": "lock", "resume_wait": "lock", "amounts": "lock", "execution": "lock",
     "credentials": "lock", "credentials_remove": "lock", "account_rename": "lock",

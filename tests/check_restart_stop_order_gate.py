@@ -39,9 +39,9 @@ os.environ["BLAVE_AGENT_HOME"] = os.environ["BLAVECLAW_HOME"] = tempfile.mkdtemp
 fails = 0
 
 
-def check(cond, msg):
+def check(cond, msg, detail=None):
     global fails
-    print(("ok   " if cond else "FAIL ") + msg)
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond or detail is None else f"  {detail}"))
     fails += 0 if cond else 1
 
 
@@ -142,6 +142,9 @@ for v in libs:
                 fn = getattr(_func_of(n), "name", "<module>")
                 if fn not in ("_request",) and (v, fn) not in SEND_OUTSIDE_REQUEST_OK:
                     stray.append(f"non-GET _send in {fn}")
+                if fn != "_request" and not any(_is_guard_call(c, "refuse_in_preview") and c.lineno < n.lineno
+                                                for c in ast.walk(_func_of(n))):
+                    stray.append(f"{fn} sends in a signal_preview run (no guard.refuse_in_preview before it)")
     if v == "hyperliquid":
         # every signed action goes out through _post("/exchange", …): a function that sends one calls _account_gates
         # first, or is _send_order, which only _submit calls, after its gates
@@ -215,6 +218,9 @@ for v in libs:
                 continue
             if m_mod._order_intent(n.args[mi].value, pth, {}) is None and (v, pth) not in UNCLASSIFIED_OK:
                 unclassified.append(f"{n.args[mi].value} {pth}")
+            if (v, pth) in UNCLASSIFIED_OK and not any(_is_guard_call(c, "refuse_in_preview") and c.lineno < n.lineno
+                                                       for c in ast.walk(_func_of(n))):
+                unclassified.append(f"{pth} goes out in a signal_preview run")
         check(not unclassified, f"{v}: every non-GET _request path has an intent {unclassified or ''}")
     # N4: Capital refuses before the SKCOM login, not only inside _send
     if v == "capital":
@@ -410,6 +416,18 @@ for v, (call, reqs) in CASES.items():
               f"{v}: record present → {', '.join(want_refused)} refused before the transport, "
               f"{', '.join(want_passed)} pass")
         record(False)
+        got = []
+        os.environ[guard.SIGNAL_PREVIEW_ENV] = "x"   # cancels and leverage too
+        try:
+            for intent, (meth, path, body) in reqs.items():
+                del sent[:]
+                try:
+                    call(m, meth, path, body)
+                except guard.Halted:
+                    got += [] if sent else [intent]
+        finally:
+            os.environ.pop(guard.SIGNAL_PREVIEW_ENV)
+        check(sorted(got) == sorted(reqs), f"{v}: a signal_preview run sends nothing, whatever the intent", got)
         del sent[:]
         meth, path, body = reqs["reduce"]
         call(m, meth, path, body)
@@ -417,6 +435,118 @@ for v, (call, reqs) in CASES.items():
     finally:
         m._send = real_send
         record(False)
+
+# a signal_preview run at every chokepoint, the ones CASES does not call included: they all start with
+# check_restart_stop (part 1), which refuses first
+os.environ[guard.SIGNAL_PREVIEW_ENV] = "x"
+left = []
+for intent in ("entry", "reduce", "protective", "cancel", "cancel_all", "leverage", "reset", None):
+    try:
+        guard.check_restart_stop(intent, {"symbol": "BTCUSDT"})
+        left.append(intent)
+    except guard.Halted:
+        pass
+gate, bnb = importlib.import_module("lib.order_gateio"), importlib.import_module("lib.order_binance")
+sent = []
+for m, go in ((gate, lambda: gate.set_leverage({}, "BTCUSDT", 3)),
+              (bnb, lambda: bnb.sign_stock_agreement({}, user_consented=True))):
+    real_send, m._send = m._send, lambda *a, **k: sent.append(a) or "SUCCESS"
+    try:
+        go()
+        left.append(m.__name__)
+    except guard.Halted:
+        pass
+    finally:
+        m._send = real_send
+from lib import events, execute, notify  # noqa: E402
+
+real_cfg, real_post, real_append = notify._load_config, notify.requests.post, events._resolve
+notify._load_config = lambda *a, **k: ("token", ["1"])
+notify.requests.post = lambda *a, **k: sent.append(a)
+events._resolve = lambda: lambda *a, **k: sent.append(a)
+os.environ.update(BLAVE_WEB_REPORT_URL="http://127.0.0.1:9", BLAVE_WEB_REPORT_TOKEN="t")
+try:
+    notify.make_sender()("hello")
+    notify.make_sender(photo=True)(__file__)
+    notify.report_photo_web(__file__)
+    events.emit("target_stale", strategy="s")
+    for go in (lambda: execute.dispatch_order("BTCUSDT", 100.0),
+               lambda: execute.run_twap("BTCUSDT", "buy", 1, 1, 1, lambda *a: sent.append(a), "k")):
+        try:
+            go()
+            left.append("execute")
+        except guard.Halted:
+            pass
+finally:
+    notify._load_config, notify.requests.post, events._resolve = real_cfg, real_post, real_append
+    for k in ("BLAVE_WEB_REPORT_URL", "BLAVE_WEB_REPORT_TOKEN", guard.SIGNAL_PREVIEW_ENV):
+        os.environ.pop(k)
+check(not left and not sent, "signal_preview: guard, the two sends beside it, lib/execute, notify and events all send nothing",
+      (left, sent))
+check(not execute.list_inflight() and not os.path.exists(os.path.join("manager", "twap")),
+      "signal_preview: a refused execution leaves no marker and no TWAP log")
+
+# …the paper account's two cancels, which pass no other gate, and every write of the bot's own records and pauses
+from pathlib import Path  # noqa: E402
+
+from lib import order_paper, portfolio, unconfirmed  # noqa: E402
+
+WRITES = {
+    "paper cancel": lambda: order_paper.cancel_order({}, "BTCUSDT", order_id="P1"),
+    "paper spot cancel": lambda: order_paper.cancel_spot_order({}, "BTCUSDT", order_id="P1"),
+    "paper SL/TP cancel": lambda: order_paper.cancel_protective_orders({}, "BTCUSDT"),
+    "zero_ledger_symbols": lambda: portfolio.zero_ledger_symbols(["BTCUSDT"], venue="binance"),
+    "seed_ledger": lambda: portfolio.seed_ledger(lambda: {}, venue="binance"),
+    "reset_venue_book": lambda: portfolio.reset_venue_book("binance", "test"),
+    "orders.jsonl": lambda: portfolio._append_reconciler_log({"symbol": "BTCUSDT"}),
+    "order_errors.json": lambda: portfolio._order_errors_for_update("manager/order_errors.json"),
+    "account short": lambda: portfolio._save_account_short({"a": 1}),
+    "hand closes": lambda: portfolio._save_hand_close({"s": {"symbol": "s"}}, []),
+    "hand closes, last read": lambda: portfolio._note_hand_close_last({"symbols": ["s"], "of": [1], "closed": 1, "since": None}),
+    "book check": lambda: portfolio._save_book_check(None),
+    "bad fill lines": lambda: portfolio._write_bad_lines(["x"]),
+    "signal gate": lambda: portfolio._save_signal_gate({"s": 1}),
+    "gate amounts": lambda: portfolio._write_dict(portfolio._GATE_AMOUNTS_PATH, {"s": 1}),
+    "gate books": lambda: portfolio._wait_write({"s": 1}),
+    "stale share": lambda: portfolio._stale_share_save({"s": 1}),
+    "first signal": lambda: portfolio._first_signal_save({"s": 1}),
+    "reconcile": lambda: portfolio.reconcile(lambda: {}, lambda *a, **k: True),
+    "park": lambda: unconfirmed.release("p1"),
+    "resolve": lambda: unconfirmed.resolve("BTCUSDT", 0, park_id="p1"),
+    "unpark all": lambda: unconfirmed._write({}),
+    "trip_halt": lambda: guard.trip_halt("r", "s"), "clear_halt": lambda: guard.clear_halt("s"),
+    "annotate_halt": lambda: guard.annotate_halt({"park_id": "x"}),
+    "trip_halt_for": lambda: guard.trip_halt_for("s", "r", "s"), "clear_halt_for": lambda: guard.clear_halt_for("s", "s"),
+    "close-all pass": guard.claim_close_all_pass,
+}
+
+
+def kept():   # locks, and the marks of a process that may move money, are not records
+    return {str(f): f.read_bytes() for d in ("manager", "state") for f in Path(d).rglob("*")
+            if f.is_file() and f.suffix != ".lock" and "money_pids" not in f.parts}
+
+
+Path("manager").mkdir(exist_ok=True)
+Path("state").mkdir(exist_ok=True)
+PAUSE, SCOPED, PARKED = Path(guard.HALT_PATH), Path(guard.halt_path_for("s")), Path(unconfirmed.PATH)
+had = {f: f.read_bytes() if f.exists() else None for f in (PAUSE, SCOPED, PARKED)}
+for f in had:
+    f.write_text('{"p1": {"key": "BTCUSDT", "venue": "binance"}}' if f == PARKED else '{"reason": "user", "source": "user"}')
+before, flag, went = kept(), guard._halt_flag, []
+os.environ[guard.SIGNAL_PREVIEW_ENV] = "x"
+for who, go in WRITES.items():
+    try:
+        go()
+        went.append(who)
+    except guard.Halted:
+        pass
+portfolio._record_order_error("BTCUSDT", "binance", "x")   # best-effort: it swallows the refusal
+del os.environ[guard.SIGNAL_PREVIEW_ENV]
+check(not went, "signal_preview: the book, parked orders, waits, pauses and paper cancels all refuse", went)
+check(kept() == before and guard._halt_flag == flag, "signal_preview: …and no record or pause changed",
+      sorted(set(kept()) ^ set(before)))
+for f, raw in had.items():
+    f.write_bytes(raw) if raw is not None else f.unlink()
 
 # Capital: the one Send path
 import lib.order_capital as capital  # noqa: E402

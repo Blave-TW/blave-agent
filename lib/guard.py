@@ -230,6 +230,7 @@ def claim_close_all_pass():
     environment variable or public lib path (the 永豐 worker's request field is
     a file the same user writes: the same argument)."""
     global _close_all_granted, _close_all_pass_ts
+    refuse_in_preview("a close-all pass")
     path = _close_all_pass_path()
     claimed = f"{path}.{os.getpid()}"
     try:
@@ -347,11 +348,34 @@ def _order_label(fields):
             or fields.get('currency_pair') or '?')
 
 
+# = lib/runner.SIGNAL_PREVIEW_ENV: runtime/command_listener.signal_preview sets it on the one child that
+# computes a strategy's signal before the user saved any amount. A strategy file that orders by itself after
+# run() is still running then.
+SIGNAL_PREVIEW_ENV = "BLAVE_SIGNAL_PREVIEW"
+
+
+def previewing():
+    return bool(os.environ.get(SIGNAL_PREVIEW_ENV))
+
+
+def refuse_in_preview(intent, fields=None):
+    """Nothing changes in a signal_preview run, at a venue (entries, closes, SL/TP, cancels, leverage, a paper
+    reset) or on this machine (the book, parked orders, a pause: lib/portfolio, lib/unconfirmed and below).
+    A log line, not an audit row: the order_denied_* rows are read as real refusals."""
+    if not previewing():
+        return
+    what = f"{intent} for {_order_label(fields)}" if fields else intent
+    logging.warning(f"signal preview: {what} refused")
+    raise Halted(f"this run only computes the signal (signal_preview): {what} refused. "
+                 f"It goes through once the strategy runs on its schedule.")
+
+
 def check_restart_stop(intent, fields=None):
     """Every order-lib gate calls this before its own HALT check: raises Halted
     for any order intent while the restart record exists, and — the HALT
     freeze — while state/HALT exists. `fields` = the audit dict."""
     fields = fields or {}
+    refuse_in_preview(intent, fields)
     # every mutating request in an agent turn, cancels / leverage included: a busy answer to a script's first
     # step (cancel the old stop, then place the new one) must leave nothing changed, so "Nothing was sent" holds
     _turn_money_lock(0)   # no waiting here (see TURN_MONEY_LOCK)
@@ -674,6 +698,7 @@ def trip_halt(reason, source, **extra):
     halted even if the file write below fails (full disk); the write failure
     still propagates so callers know the halt did not persist machine-wide."""
     global _halt_flag
+    refuse_in_preview("a pause")
     _halt_flag = True
     path = halt_file()
     extra = {**_still_to_check(path), **extra}
@@ -692,6 +717,7 @@ def annotate_halt(item):
     ts, reason and source untouched: whoever set it (the user's stop) keeps it, and the platform raises a
     halt P1 per new park_id from this list (api agent_overview). One entry per park_id, the newest
     UNEXPLAINED_MAX kept. Never creates a HALT; False when there is none or it cannot be rewritten."""
+    refuse_in_preview("a pause")
     path = halt_on_file()
     try:
         info = load_json(path)
@@ -720,6 +746,7 @@ def clear_halt(source, account=None):
     user's own 啟動下單 (the runtime's resume command) — never by the agent, even when the user asks:
     it walks them to that button instead. The agent's one exception is lib/halt_release.py."""
     global _halt_flag
+    refuse_in_preview("clearing a pause")
     path = account_halt_path(account) if account else HALT_PATH
     # this process's in-memory flag is the pause it trips (halt_file): only clearing that one drops it
     if (account == _process_account()) if account else halt_file() == HALT_PATH:
@@ -782,6 +809,7 @@ def halt_info_for(strategy):
 def trip_halt_for(strategy, reason, source):
     """Set a strategy's OWN halt. Never touches the global HALT, so other
     strategies (and the user's kill switch) are unaffected."""
+    refuse_in_preview("a pause")
     os.makedirs(os.path.dirname(HALT_PATH), exist_ok=True)
     tmp = halt_path_for(strategy) + ".tmp"
     with open(tmp, "w") as f:
@@ -792,6 +820,7 @@ def trip_halt_for(strategy, reason, source):
 
 def clear_halt_for(strategy, source):
     """Remove a strategy's scoped halt. Only on explicit user instruction."""
+    refuse_in_preview("clearing a pause")
     if os.path.exists(halt_path_for(strategy)):
         os.remove(halt_path_for(strategy))
     audit("halt_cleared", source=source, scope=strategy)

@@ -28,6 +28,10 @@
      tick's end (7.4 s, the bench's concurrent wall — worst case): judged == computed for every
      tick and every minute's bar computed. The old loop (wait 60 s after ~1.7 s of work) run
      through the same check does produce misses — so the check can tell them apart.
+  J  a save at :45 or later computes the strategies it put on the schedule at once
+     (_start_just_saved). Every other launch is the same to the second and in the same order, through
+     the real loop, cycle and gate, with and without it; <5m, an odd interval, a minute that ends on a
+     multiple of 5, a held scheduler and a list left from another minute wait for :05.
 
 Needs pandas (lib.data). No subprocess, no network.
 
@@ -115,7 +119,7 @@ class Stop(BaseException):
 
 def drive(rounds, work=lambda r: 0.5, retry_work=lambda r: 0.1, wake_p=0.0, early_ms=0.0, seed=1,
           start=T0 + 17.3, real_cycle=False, join_ticks=False, late_every=0, late_s=0.0, reports=None,
-          late_at=(), back_every=0, back_s=0.0):
+          late_at=(), back_every=0, back_s=0.0, on_wake=None):
     """Run the real _scheduler_loop on a fake clock → [(kind, start, woken)] kind 'full'|'retry'."""
     rng = random.Random(seed)
     clock = [start]
@@ -145,6 +149,8 @@ def drive(rounds, work=lambda r: 0.5, retry_work=lambda r: 0.1, wake_p=0.0, earl
             if rng.random() < wake_p:
                 clock[0] += rng.uniform(0, timeout)
                 woke[0] = True
+                if on_wake:
+                    on_wake(clock[0])
             else:
                 clock[0] += max(0.0, timeout - (rng.uniform(0, early_ms) / 1000 if early_ms else 0))
                 waits[0] += 1
@@ -402,6 +408,80 @@ after = [t for t in ticks if utc(t) > STOP + timedelta(minutes=30)]
 check(want <= set(computed) and stalls, f"feed stops: bars before it computed, stall alerted ({len(stalls)} alert(s))")
 check(all(sec(t) < PHASE + 1 for t in after),
       f"…once alerted, no more retries: {len(after)} ticks in the last minutes, all at :05")
+
+# ── J ──────────────────────────────────────────────────────────────────────────────────────
+J = {"live1m": "1m", "live5m": "5min", "live1h": "1h", "new1m": "1m", "new5m": "5min", "new7m": "7min", "new1d": "1d"}
+for n, iv in J.items():
+    os.makedirs(os.path.join(WS, "strategies", n), exist_ok=True)
+    with open(os.path.join(WS, "strategies", n, "strategy.py"), "w") as f:
+        f.write(f'INTERVAL = "{iv}"\nSYMBOL = "BTCUSDT"\n')
+json.dump({"amounts": {n: 100 for n in J}}, open(os.path.join(WS, "manager", "portfolio_config.json"), "w"))
+NEW = tuple(n for n in J if n.startswith("new"))
+
+
+def saves(enabled, limit):
+    """The same 1500 slots and saves → (loop runs, [(name, time, thread)] launches, times of the saves)."""
+    launches, at = [], []
+    real_tick, real_just = cl._tick_one, cl._start_just_saved
+    cl._tick_one = lambda n: launches.append((n, fake_now(), threading.current_thread().name))
+    if not enabled:
+        cl._start_just_saved = lambda: None   # the loop as it was
+    cl._tick_gate, cl._tick_gate_read = tg.TickGate(limit, wall=fake_now), True
+    cl._just_saved, cl._retry_minutes = (0, ()), {}
+
+    def on_wake(t):
+        at.append(t)
+        cl._just_saved = (t // 60, NEW)
+
+    try:
+        return drive(1500, wake_p=0.3, seed=29, real_cycle=True, join_ticks=True, on_wake=on_wake), launches, at
+    finally:
+        cl._tick_one, cl._start_just_saved = real_tick, real_just
+
+
+for limit in (1, 2):
+    (r0, l0, s0), (r1, l1, s1) = saves(False, limit), saves(True, limit)
+    extra = [x for x in l1 if x[2] == "strategy-tick-just-saved"]
+    rest = [x for x in l1 if x[2] != "strategy-tick-just-saved"]
+    same = (rest == l0) if limit == 1 else (sorted(rest) == sorted(l0))   # two slots: which thread logs first is a race
+    check(r0 == r1 and s0 == s1 and same and any(sec(t) >= 45 for t in s1),
+          f"{limit} slot(s): every scheduled launch at the same time{' and in the same order' if limit == 1 else ''} with and "
+          f"without the late saves ({len(rest)} launches, {len(s1)} saves)")
+    want = [(n, t) for t in s1 if sec(t) >= 45 and (int(t // 60) + 1) % 5 for n in ("new1d", "new5m")]
+    check(want and [(n, t) for n, t, _ in extra] == want,
+          f"…and the only extra ones are the just-saved 5min and 1d, at the save ({len(extra)}); no 1m, no 7min, none "
+          f"in a minute before a multiple of 5, never a live strategy")
+
+saved_time, saved_tick, ran, jclock = cl.time, cl._tick_one, [], [T0 + 50]
+cl.time = types.SimpleNamespace(time=lambda: jclock[0])
+cl._tick_one = lambda n: (ran.append(n), jclock.__setitem__(0, jclock[0] + 12))
+JT = next(T0 + 60 * i for i in range(5) if (int(T0 // 60) + i + 1) % 5)
+
+
+def just(names, minute=None, **patch):
+    ran.clear()
+    jclock[0] = JT + 50
+    old = {k: getattr(cl, k) for k in patch}
+    for k, v in patch.items():
+        setattr(cl, k, v)
+    cl._just_saved = (JT // 60 if minute is None else minute, names)
+    cl._start_just_saved()
+    for th in threading.enumerate():
+        if th.name == "strategy-tick-just-saved":
+            th.join(10)
+    for k, v in old.items():
+        setattr(cl, k, v)
+    return list(ran)
+
+
+real_pending, cl._downtime_pending = cl._downtime_pending, lambda: False
+check(just(("new5m", "new1d")) == ["new1d"], "one at a time; the one still waiting at :00 is left to the :05 cycle")
+check(cl._just_saved == (0, ()), "…and the list is used once")
+check(just(("new1d",), minute=JT // 60 - 1) == [], "a list from an earlier minute is not used")
+for k, v in (("_signals_frozen", lambda: True), ("_downtime_pending", lambda: True), ("_ac_migration_done", False)):
+    check(just(("new1d",), **{k: v}) == [], f"{k}: nothing is started")
+cl.time, cl._tick_one, cl._downtime_pending = saved_time, saved_tick, real_pending
+json.dump({"amounts": {"late1m": 100}}, open(os.path.join(WS, "manager", "portfolio_config.json"), "w"))
 
 # _not_ready_this_minute on its own
 now = T0 + 25

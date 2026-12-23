@@ -106,7 +106,7 @@ ALLOWED = frozenset({
     "delete_strategy", "manage_optimize", "manage_backtest", "manage_cancel",
     "report_pause", "report_resume", "report_run_now", "report_delete",
     "report_edit_pending", "preferences_set", "tz_set", "reply_lang_set",
-    "book_account_confirm", "version_restore", "stats_refresh", "rename_strategy",
+    "book_account_confirm", "version_restore", "stats_refresh", "signal_preview", "rename_strategy",
     # 多帳戶改帳戶名:電腦版一個帳戶一支對帳器(spec desktop-multi-account-2026-12-17 §4.3)
     "account_rename",
     # 拉回:only the app's main process sends it (shell/daemon.js MAIN_ONLY_COMMANDS), with the files

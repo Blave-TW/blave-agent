@@ -202,6 +202,8 @@ def run_twap(
     then compare slippage_bps across runs with different duration_min / n_slices.
     """
     from lib import guard
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("TWAP", {"symbol": symbol})   # its slices may not go through lib/order_*
     guard.hold_turn_money()   # an agent turn's TWAP: wait for another turn's orders before the first slice (no-op elsewhere)
     log_path = os.path.join(_TWAP_DIR, f"{twap_key}.jsonl")
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -922,8 +924,11 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     real failure. Async executions report their own fills to Telegram,
     manager/twap/*.jsonl and manager/orders.jsonl on completion.
     """
+    from lib import guard
     from lib.venue_wiring import auto_place_order, instrument_gate, route_gate
 
+    if hasattr(guard, "refuse_in_preview"):   # an older guard kept by an update has none
+        guard.refuse_in_preview("order", {"symbol": symbol})   # before a thread, a marker or a park is made for it
     key = str(symbol)
     new_sign = 1 if signed_diff > 0 else -1
     abandoned = False
@@ -994,7 +999,6 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                                 contributors=contributors)
     # a close under HALT holds a thread-local close pass (lib/guard.halt_close_pass):
     # an executor thread would not carry it and would stop at its first slice
-    from lib import guard
     if reduce_only and guard.halted() and guard.halt_closes_allowed():
         return auto_place_order(symbol, signed_diff, asset_spec, reduce_only, exchange,
                                 contributors=contributors)

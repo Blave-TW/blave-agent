@@ -761,7 +761,7 @@ n, mode = sys.argv[1], sys.argv[2]
 folder = "strategies/" + n
 ORDERS = re.compile(r"lib\.(order_|execute)|from\s+lib\s+import\s+[^\n]*\b(order_|execute)|(place|create|submit|send|new|cancel|amend)_?order"
                     r"|ccxt|shioaji|requests\.(post|put|delete|request)|\.(post|put|delete)\(|method\s*=\s*[\"'](POST|PUT|DELETE)"
-                    r"|subprocess|os\.system|importlib|__import__|\b(exec|eval)\(", re.I)
+                    r"|subprocess|os\.system|importlib|__import__|\b(exec|eval)\(|sys\.modules|from\s+sys\s+import\s+[^\n]*\bmodules\b", re.I)
 if mode not in ("check", "trial"):
     sys.exit("mode must be check or trial")
 files = sorted(f for f in os.listdir(folder) if f.endswith(".py"))
