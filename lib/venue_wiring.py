@@ -755,9 +755,10 @@ def route_gate(symbol, exchange, reduce_only=False, contributors=None, venue=Non
                         f"official venue — closing on {vid}")
         return
     old = "模擬帳戶" if label == "paper" else _label(label)
-    wrong = "交易所設定壞了" if labels[label] else f"下單設定還指到 {old}"
+    wrong, fix = (("交易所設定壞了", "請 agent 處理。") if labels[label] else   # a save is refused (BAD_ROUTE) until it is gone
+                  (f"下單設定還指到 {old}", "到策略組合確認金額，存一次就恢復。"))
     raise RuntimeError(f"{split_key(symbol)[0]} 的{wrong}，現在連接的是 {_label(vid)}。"
-                       f"先不進新倉，出場照常。到策略組合確認金額，存一次就恢復。")
+                       f"先不進新倉，出場照常。{fix}")
 
 
 def instrument_gate(symbol, reduce_only=False, contributors=None):

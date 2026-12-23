@@ -88,9 +88,11 @@ def rows(w):
 
 
 def says(w, wrong, sym=B, now="OKX"):
-    """The refusal's sentence: the old exchange by name, or, for a route that is no text, that the setting is broken."""
+    """The refusal's sentence: the old exchange by name, or, for a route that is no text, that the setting is broken and
+    is the agent's to fix (a save is refused: broken_route_ways_out)."""
     old = f"下單設定還指到 {'模擬帳戶' if wrong == 'paper' else wrong}" if isinstance(wrong, str) else "交易所設定壞了"
-    want = f"{sym} 的{old}，現在連接的是 {now}。先不進新倉，出場照常。到策略組合確認金額，存一次就恢復。"
+    fix = "到策略組合確認金額，存一次就恢復。" if isinstance(wrong, str) else "請 agent 處理。"
+    want = f"{sym} 的{old}，現在連接的是 {now}。先不進新倉，出場照常。{fix}"
     got = [r["error"] for r in rows(w)][-1:]
     w.eq(got, [want], f"{wrong!r}: the sentence")
 
