@@ -678,10 +678,10 @@ def _wire(o, cloid):
          "order_type": o["order_type"], "cloid": hl_sign.Cloid.from_str(cloid)}, o["asset"])
 
 
-def _submit(env, symbol, o, cid, reprice=None):
+def _submit(env, symbol, o, cid, reprice=None, restore=False):
     """Send ONE order through the gates and the transport. o = {asset, coin, is_buy, px, sz, reduce_only,
     order_type}. Returns (status dict, cid actually sent): {"filled": {...}} or {"resting": {...}}. Raises
-    HyperliquidOrderError on a refusal, OrderNotConfirmed when the outcome is not known."""
+    HyperliquidOrderError on a refusal, OrderNotConfirmed when the outcome is not known. restore: a netted restore."""
     _locked()
     probe = {"type": "order", "orders": [_wire(o, cloid_of(cid))]}
     intent = _intent(probe)
@@ -712,6 +712,13 @@ def _submit(env, symbol, o, cid, reprice=None):
             guard.audit("hl_resend_halted", reason=why, client_order_id=cid, **fields)
             _sent_drop(cloid_of(cid))  # proven not to land: nothing left to settle
             raise
+        if intent == "entry" and not restore:
+            try:
+                check_entry(env)   # the mode can have changed since the first send
+            except Exception as e:
+                guard.audit("order_error", error=str(e)[:200], reason=why, client_order_id=cid, **fields)
+                _sent_drop(cloid_of(cid))
+                raise
 
     def resend(why):
         nonlocal cid, stale
@@ -976,7 +983,7 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     cid = str(client_order_id) if client_order_id else _new_cid()
     sent_at = hl_now(coin)
     try:
-        s, cid = _submit(env, symbol, o, cid, reprice=price)
+        s, cid = _submit(env, symbol, o, cid, reprice=price, restore=restore is True)
     except HyperliquidOrderError as e:
         if _close_too_small(e, reduce_only):
             return False

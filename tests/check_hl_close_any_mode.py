@@ -15,6 +15,7 @@ In Unified, Portfolio Margin and dexAbstraction:
       is told once. Then Manual: opened at the next heartbeat. The same under 分批下單 / 限價追價: no execution started, no notice of its own per round
 And:
   L1  the refusal's words: three languages × what the mode is, whole within the 200 characters kept, never the raw value
+  R1  the one automatic resend asks the mode again for an entry, not for a close or a netted restore
   S1  disabled / default: entries, closes and the reversal as before; an entry asks the mode, a close does not
   S2  the mode cannot be read: no entry, the close goes out
   S3  locked here (verified_modes empty): no read, no close, nothing signed
@@ -347,11 +348,33 @@ r = hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", v.had["ETH"], 2400, re
 check(r and r["order_id"] and wires(v) == [("ETH", False, True)] and held(v) == 0, "a limit close in Unified: sent, reduce-only", (r, wires(v)))
 check(hl.close_position_partial(dict(hf.ENV), "ETHUSDT", "long", 0.01) is False and len(v.sent()) == 1, "nothing held → False, nothing sent")
 check(refused(lambda: hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", 0.05, 2400)) is not None and len(v.sent()) == 1, "a limit entry in Unified: refused")
+
+# R1 the first send got no answer and is proven not to have landed; the mode changed in between
+for label, send, goes in (("an entry", lambda: hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.05), False),
+                          ("a limit entry", lambda: hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", 0.05, 2400), False),
+                          ("a close", lambda: hl.close_position_partial(dict(hf.ENV), "ETHUSDT", "long", 0.04), True),
+                          ("a netted restore", None, True)):
+    v = desk(ETH=100)
+    v.script = ["drop"]
+    real = hl._noop_verdict
+    hl._noop_verdict = lambda *a: (real(*a), setattr(v, "mode", "unifiedAccount"))[0]
+    try:
+        if send:
+            got = refused(send)
+        else:
+            with guard.netted_restore("ETHUSDT", "short", 0.02, "test"):
+                got = refused(lambda: hl.place_market_order(dict(hf.ENV), "ETHUSDT", "short", 0.02))
+    finally:
+        hl._noop_verdict = real
+    check(v.mode == "unifiedAccount" and len(v.sent()) == (1 if goes else 0) and (got is None if goes else WORDS in str(got)) and not hl._sent_load(),
+          f"R1 the resend of {label} after the mode changed: {'sent' if goes else 'refused, nothing left behind'}", (got, wires(v), hl._sent_load()))
+
+v = desk("unifiedAccount", ETH=0)
 with guard.netted_restore("ETHUSDT", "long", 0.02, "test"):
     got = [refused(lambda: hl.place_market_order(dict(hf.ENV), *a)) for a in (("ETHUSDT", "long", 0.05), ("ETHUSDT", "short", 0.02), ("BTCUSDT", "long", 0.02))]
     first = hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.02)
     got += [refused(lambda: hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.05)), refused(lambda: hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", 0.02, 2400))]
-check(all(got) and first and len(v.sent()) == 2, "an open netted restore lets no other size, side, coin or limit order through, before it or after", (got, first))
+check(all(got) and first and len(v.sent()) == 1, "an open netted restore lets no other size, side, coin or limit order through, before it or after", (got, first))
 
 print("FAILED" if fails else "all ok")
 sys.exit(1 if fails else 0)
