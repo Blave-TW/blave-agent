@@ -2719,7 +2719,7 @@ msgid "tr.ov.unreal"
 msgstr "Unrealized (futures)"
 
 msgid "tr.ov.unrealTip"
-msgstr "PnL on spot holdings is reflected in Today's PnL"
+msgstr "Futures positions only. Spot PnL is in Today's PnL."
 
 msgid "tr.ov.day"
 msgstr "Today's PnL"

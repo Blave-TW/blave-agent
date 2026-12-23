@@ -2164,7 +2164,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const CLOUD = { code: "OK", curve: [{ ts: now - 5 * H, equity: 1000, basis: "equity" }, { ts: now - 4 * H, equity: 1010, basis: "equity" }, { ts: now - 3 * H, equity: 2010, basis: "equity" }, { ts: now - 2 * H, equity: 2030, basis: "equity" }, { ts: now - H, equity: 2020, basis: "equity" }],
       currency: "USDT", baseline_ts: now - 5 * H, today: { pnl: 12.5, start_equity: 1000 }, unrealized: null, anomalies: [{ ts: now - 3 * H, note: "flow_detected" }] };
     const LOCAL = { code: "OK", curve: [{ ts: now - 5 * H, equity: 1000, basis: "equity" }, { ts: now - 4 * H, equity: 1010, basis: "equity" }, { ts: now - 3 * H, equity: 2010, basis: "wallets" }, { ts: now - 2 * H, equity: 2030, basis: "wallets" }, { ts: now - H, equity: 2020, basis: "wallets" }],
-      currency: "USDT", baseline_ts: now - 5 * H, today: { pnl: 12.5, start_equity: 1000 }, unrealized: null };
+      currency: "USDT", baseline_ts: now - 5 * H, today: { pnl: 12.5, start_equity: 1000 } };
     // 主行程 cloud.js 對好形狀的組合績效:三格 ok、波動 estimate(有數字)、年化 accumulating 帶 reason、Sharpe accumulating 不帶
     const PERF = { code: "OK", metrics: { cumulative_return: { value: 0.1234, status: "ok" }, max_drawdown: { value: 0.061, status: "ok", window_days: 12 }, annual_return: { value: null, status: "accumulating", reason: "flow_merged" },
       volatility: { value: 0.4567, status: "estimate", reason: "insufficient_time", sample_hours: 30 }, sharpe: { value: null, status: "accumulating" }, trade_count: { value: 1234, status: "ok" } },
@@ -2175,10 +2175,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const foots = (all) => cls(all, "pf-foot").map((n) => n.textContent), states = (all) => cls(all, "pf-state").map((n) => n.textContent);
     const dayCell = (all) => { const c = cls(all, "stat"); return c.length === 2 || c.length === 3 ? cls(flat(c[1]), "sv")[0] : null; };
     { const un = (env, unrealized, o) => { const all = paint(Object.assign(bag(env, { curve: { ...CLOUD, unrealized } }), o)), c = cls(all, "stat"); return { n: c.length, half: c.filter((x) => /\bhalf\b/.test(x.className)).length, sv: c[2] && cls(flat(c[2]), "sv")[0], tip: !!c[2] && cls(flat(c[2]), "sl-tip").length }; };
-      const a = un("cloud", -3.5), z = un("cloud", 0), none = [un("cloud", null), un("cloud", undefined), un("cloud", NaN), un("cloud", "3"), un("local", null)];
-      ok("第三格「未實現（合約持倉）」給數字才有:負數紅、0 不帶號、名稱掛說明", a.n === 3 && a.half === 2 && a.sv.textContent === "-3.50USDT" && a.sv.className.includes("neg") && a.tip === 1 && z.n === 3 && z.sv.textContent === "0.00USDT", J([a, z]));
-      ok("沒給數字:不畫這一格,維持兩格各半,不擺「—」", none.every((x) => x.n === 2 && x.half === 0), J(none));
-      ok("看著一個帳戶:數字是整台的,不畫", vm.runInContext("(() => { const T = TR; TR = { ov: { curve: { unrealized: 5 } } }; const r = [trOvUnreal(true), trOvUnreal(false)]; TR = T; return r.join(); })()", ctx) === ",5"); }
+      const a = un("cloud", -3.5), z = un("cloud", 0), b = un("cloud", null), none = [un("cloud", undefined), un("cloud", NaN), un("cloud", "3"), un("local", undefined)];
+      ok("第三格「未實現（合約持倉）」有數字:負數紅、0 不帶號、名稱掛說明", a.n === 3 && a.half === 2 && a.sv.textContent === "-3.50USDT" && a.sv.className.includes("neg") && a.tip === 1 && z.n === 3 && z.sv.textContent === "0.00USDT" && z.tip === 1, J([a, z]));
+      ok("null(有帳戶讀不到):那格照畫、寫「—」、說明照掛", b.n === 3 && b.half === 2 && b.sv.textContent === "—" && b.sv.className.includes("na") && b.tip === 1, J(b));
+      ok("沒有這一欄或不是數字:不畫這一格,維持兩格各半", none.every((x) => x.n === 2 && x.half === 0), J(none));
+      ok("看著一個帳戶:數字是整台的,不畫", vm.runInContext("(() => { const T = TR; TR = { ov: { curve: { unrealized: 5 } } }; const r = [trOvUnreal(true), trOvUnreal(false)]; TR = T; return r[0] === undefined && r[1] === 5; })()", ctx) === true); }
     { const all = paint(bag("cloud", { curve: CLOUD }));
       const cv = canvasOf(all), day = dayCell(all);
       // spec overview-perf-and-flows C-7.1(Wei 裁):權益畫整段,資金異動不再只畫最後一段、圖下不再有那一句(記號代替)

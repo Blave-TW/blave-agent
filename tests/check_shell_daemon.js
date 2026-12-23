@@ -184,7 +184,7 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
     .map((r) => (typeof r === "string" ? r : JSON.stringify(r))).join("\n") + "\n");
   const eq = host.equity({ days: 1 });
   t("equity():reset 前的點與壞行不進曲線", eq.curve.length === 2 && eq.curve[0].equity === 10000 && eq.baseline_ts === now - 7200);
-  t("equity():沒有讀得到的帳戶 → today 是 null、unrealized 是 null", eq.today === null && eq.unrealized === null);
+  t("equity():沒有讀得到的帳戶 → today 是 null;不帶 unrealized(帶 null 畫面會多一格「—」)", eq.today === null && !("unrealized" in eq));
   const pid = st.report.daemon.pid;
   await host.stop();
   let gone = false; try { process.kill(pid, 0); } catch (_) { gone = true; }

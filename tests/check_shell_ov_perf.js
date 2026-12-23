@@ -90,7 +90,7 @@ const ctx = vm.createContext({ document: { createElement: node, createDocumentFr
 vm.runInContext(pureSec.replace(/^(const|let) /gm, "var ") + "\n" + envb.replace(/^(const|let) /gm, "var ") + "\n" + consts + "\n" + ovRegion + "\n" + fns + "\nvar trTipSeq = 0;\ntrAcctTblRows = () => []; trAcctTbl = () => trEl('div', '');\ntrDrawCurve = () => {}; trExpiredSig = () => []; trCvEscWire = () => {};", ctx);
 const H = 3600, now = Math.floor(Date.now() / 1000);
 const REPORT = { venues: { president: { credentials: true, pair: true, order: true, account: true } }, account: { venues: { president: { ok: true, equity: 12000000, currency: "TWD" } } }, config: { amounts: { s1: 1 } } };
-const LOCAL = { code: "OK", curve: [0, 1, 2, 3, 4].map((i) => ({ ts: now - (5 - i) * 86400, equity: 12000000 + i * 1000, basis: "wallets" })), currency: "TWD", baseline_ts: now - 5 * 86400, today: null, unrealized: null };
+const LOCAL = { code: "OK", curve: [0, 1, 2, 3, 4].map((i) => ({ ts: now - (5 - i) * 86400, equity: 12000000 + i * 1000, basis: "wallets" })), currency: "TWD", baseline_ts: now - 5 * 86400, today: null };
 const met = (o) => ({ value: null, status: "accumulating", ...o });
 const PERF = { code: "OK", currency: "TWD", baseline_ts: now - 2 * 86400, metrics: {
     cumulative_return: met({ value: 0.05, status: "ok", excluded_anomalies: 2 }), max_drawdown: met({ value: 0.08, status: "ok", window_days: 140 }), current_drawdown: met({ value: 0.03, status: "ok", days: 4 }),
