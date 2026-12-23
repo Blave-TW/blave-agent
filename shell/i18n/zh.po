@@ -15916,10 +15916,10 @@ msgid "own.hostSave"
 msgstr "雲端主機換過了，改動沒有儲存。"
 
 msgid "own.selfPaused"
-msgstr "已暫停你自己的雲端主機。團隊主機沒有停，要停就請建立者處理。"
+msgstr "已暫停你自己的雲端主機。這次沒有動到團隊主機，要停就請建立者處理。"
 
 msgid "own.selfPausedAcct"
-msgstr "已暫停你自己雲端主機上的「{name}」。團隊主機沒有停，要停就請建立者處理。"
+msgstr "已暫停你自己雲端主機上的「{name}」。這次沒有動到團隊主機，要停就請建立者處理。"
 
 msgid "own.self"
 msgstr "現在是你自己的雲端主機，這裡只能暫停，這次沒有送出。到網頁工作頁操作。"

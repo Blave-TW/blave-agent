@@ -3359,6 +3359,8 @@ function delOkBusy(on) {
   btnBusy($("del-ok"), on);
   if (on) $("del-modal").setAttribute("aria-busy", "true"); else $("del-modal").removeAttribute("aria-busy");
 }
+// armMs 那段時間主鈕先畫成停用,點了沒反應才看得懂;不動 disabled(那是「能不能送」,開框的人自己在改)
+function delOkArm(on) { const b = $("del-ok"); b.classList.toggle("is-lock", on); if (on) b.setAttribute("aria-disabled", "true"); else if (!b.classList.contains("is-busy")) b.removeAttribute("aria-disabled"); }
 // 任一顆文字鈕的等待中(btn-fill／btn-quiet／btn-out 的 .is-busy 長相在 trade.css):環在字前、字不換、aria-disabled
 function btnBusy(b, on) {
   const label = b.textContent.trim();
@@ -3444,6 +3446,7 @@ function confirmBox({ title, lines, ok, onOk, opener, alt, mark, markKind, extra
   $("del-modal").classList.toggle("has-choices", !!choices);
   // armMs:開框(重畫)後這麼久內主鈕的點擊不算;dblGuard:雙擊的第二下(e.detail > 1)一律不算——啟動下單框「單變了」重畫用(稽核 0158 M1,同網頁 armAt)
   delCtx = { custom: true, armAt: armMs ? Date.now() + armMs : 0, dblGuard: !!dblGuard, stay, onOk: choices ? (pre ? pre.onOk : null) : onOk, onAlt: alt && alt.onOk, altStay: !!(alt && alt.stay), onLink: link && link.onClick, linkStay: !!(link && link.stay), opener, onCancel, owned };   // owned:這個框是誰的哪一台雲端主機(trade.js trOwned)
+  delOkArm(!!armMs); if (armMs) { const c = delCtx; setTimeout(() => { if (delCtx === c) delOkArm(false); }, armMs); }
   $("view-ws").inert = true; $("set-scrim").inert = true; $("lai-scrim").inert = true;   // 疊在「用你自己的 AI」上面時(回合中按〔使用〕):底下那層也鎖
   // single:只有一顆鈕(「知道了」那種:沒有要取消的事)。焦點給它;Esc / 框外 / ✕ 照舊關
   $("del-cancel").hidden = !!single;
@@ -3462,7 +3465,7 @@ function cfPopEsc() {
 function delClose(deleted) {
   const sc = $("del-scrim"); if (sc.hidden || sc.dataset.lock) return;   // lock:策略庫購買扣款在路上(library.js libPurchase),Esc / ✕ / 框外都不關
   sc.classList.remove("open"); sc.hidden = true;
-  delOkBusy(false);
+  delOkBusy(false); delOkArm(false);
   $("set-scrim").inert = false; $("lai-scrim").inert = false;
   $("view-ws").inert = laiOn();   // 確認框疊在「用你自己的 AI」上面:關掉確認框,工作頁仍歸那個框鎖著
   const c = delCtx; delCtx = null;

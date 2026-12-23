@@ -15779,10 +15779,10 @@ msgid "own.hostSave"
 msgstr "The cloud machine changed, so nothing was saved."
 
 msgid "own.selfPaused"
-msgstr "Your own cloud machine is paused. The team machine isn’t. To pause it, ask the team creator."
+msgstr "Your own cloud machine is paused. The team machine wasn’t changed. To pause it, ask the team creator."
 
 msgid "own.selfPausedAcct"
-msgstr "“{name}” on your own cloud machine is paused. The team machine isn’t. To pause it, ask the team creator."
+msgstr "“{name}” on your own cloud machine is paused. The team machine wasn’t changed. To pause it, ask the team creator."
 
 msgid "own.self"
 msgstr "This is your own cloud machine now, and you can only pause it here. Nothing was sent. Use the web workspace."

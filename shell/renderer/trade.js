@@ -5024,7 +5024,7 @@ function trStartReadRefresh() {
     return [null];
   }, () => [null]);
   if (!next) return;
-  TR.startUnread = null; trAskStart(w.opener, true, false, w.pre, true, next[0], null, ac);
+  TR.startUnread = null; trAskStart(w.opener, true, false, w.pre, true, next[0], w.err, ac);
 }
 /* 啟動框「補齊部位」等訊號那一格:組合裡有金額的策略,最近一次執行是失敗(spec retention-p1-2026-12-04 §1)。
    失敗 = 最新那筆 strategy_failed 晚於 report.states[名].updated_at(live tick 成功才寫,事件列判已恢復同一欄);讀不到 updated_at 就只算開框之後的。
@@ -5095,7 +5095,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     });
   }
   // 第一次用真錢啟動統一策略(這台電腦):先多一道口數＋權益數的確認(renderer/president.js presFirstGate)
-  if (!presOk && typeof presFirstGate === "function") return presFirstGate(() => trAskStart(opener, true, false, null, false, null, null, acct), opener);
+  if (!presOk && typeof presFirstGate === "function") return presFirstGate(() => trAskStart(opener, true, false, null, false, null, err, acct), opener);
   const r = trReport() || {}, canWait = r.can_wait_start === true, cloud = TR.env === "cloud";
   const title0 = acct ? t("macct.startTitle", { name: acct.name }) : t("tr.start");
   if (!changed && !refresh) TR.startOpenAt = Date.now();   // 讀不到 updated_at 時,只算這之後的 strategy_failed(trStartFail)
@@ -5106,7 +5106,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     // 帳戶範圍:列上的〔啟動下單〕沒有頁首那層停用,第一次開框也要講原因(不無聲)
     if (changed || acct) { const why = t(zv0.reason || "tr.startOffNoAmt");
       if (delCtx && delCtx.startBox) delCtx.acted = true;
-      confirmBox(trCloudBox({ title: title0, lines: [why], ok: t("tr.start"), okDisabled: true, okWhy: why, opener, stay: true, tail: changed ? t("tr.opt.catchChanged") : null, dblGuard: true, onOk: () => {},
+      confirmBox(trCloudBox({ title: title0, lines: (err ? [err] : []).concat(why), ok: t("tr.start"), okDisabled: true, okWhy: why, opener, stay: true, tail: changed ? t("tr.opt.catchChanged") : null, dblGuard: true, onOk: () => {},
         onCancel: () => { if (typeof spStartClosed === "function") spStartClosed(); } }));
       delCtx.startBox = true; }
     return;
@@ -5218,7 +5218,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   // 每支策略都空手、沒有要補的單也照出兩個選項,補齊那項寫「現在沒有要補的單」(Wei 12-16 裁示,頁首 spec 第 14 條)
   confirmBox(trCloudBox(Object.assign({
     title: title0, ownSay: acct && acct.save ? "po" : null, mark: paper ? t("tr.mode.paper") : real ? t("tr.mode.real") : null, markKind: real ? "real" : "paper", opener, onCancel, extra: also, ven: whole ? trWholeVenueText(r, false, null, true) : null,
-    lead: trBothReal(), stay: true, tail: changed ? t("tr.opt.catchChanged") : null, armMs: changed || refresh ? TR_CHANGED_ARM_MS : 0, dblGuard: true,
+    lead: trBothReal(), stay: true, tail: changed ? t("tr.opt.catchChanged") : null, armMs: changed || refresh || err ? TR_CHANGED_ARM_MS : 0, dblGuard: true,
     keep: notes.keep, details: notes.details, note: notes.note,   // 本機:一行＋點開的小卡;雲端:細節一律收合(展開時整框在 1366 寬就出捲軸,設計稽核 desktop-10-08 #3)
   }, canWait ? {
     // 重開過(主機 / Blave):到現在都沒有下單,部位可能跟訊號對不上——最上面的狀態句,在選「補齊 / 等新訊號」之前講
@@ -5247,7 +5247,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
   })));
   delCtx.startBox = true;
   if (err) { const p = trEl("p", "cf-block cf-err", err); p.setAttribute("role", "alert"); $("del-body").appendChild(p); }   // 框裡送出的指令失敗:寫在框底,框留著
-  TR.startUnread = !plan0 ? { ctx: delCtx, opener, pre, kind, until: wt ? wt.until : 0, late: !!(wt && wt.late), fail: trStartFailKey(sigFail), acct: acct || null } : null;
+  TR.startUnread = !plan0 ? { ctx: delCtx, opener, pre, kind, until: wt ? wt.until : 0, late: !!(wt && wt.late), fail: trStartFailKey(sigFail), acct: acct || null, err: err || null } : null;
   // 等訊號:這一輪起 2 秒讀一次;雲端另開爆發窗,主行程才會真的去重抓(它自己有 5 秒地板)
   if (wt && !wt.late) { if (cloud) ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_START_WAIT_MS, TR_START_WAIT_MS); trPollSoon(TR_START_POLL_MS); }
 }
@@ -5384,7 +5384,7 @@ async function trSaveAcctStart(S, o) {
     if (!out.ok && gated && /\bNO_SIGNAL_YET\b/.test(String((out.res && out.res.error) || "")) && open()) {
       const names = trSignalNames(out.res.error), until = Date.now() + TR_CONFIRM_CLOUD_MS;
       const p = trEl("p", "cf-block", t("macct.warm")); p.setAttribute("role", "status"); $("del-body").appendChild(p); $("del-cancel").textContent = t("del.cancel");
-      const had = trAllocCol(rep().config || {}, acct.id, trAcctLegacy(rep())), zero = {};
+      const had = acct.stored, zero = {};   // 別支照開框那一份:回報可能還停在上一筆之前,照它送會把剛存的金額寫回舊值
       Object.keys(acct.save).forEach((n) => { zero[n] = had[n] > 0 ? had[n] : 0; });
       let tried = Date.now();
       const z = await send(zero, false);
@@ -7216,7 +7216,7 @@ function trCfOpen(o) {
   /* 多帳戶、這個帳戶還沒有能下的金額:存下去就會開始下單 → 換成「啟動「名稱」」框,選補齊或等新訊號(spec multi-account-manage §4.2) */
   const stA = S.view === "po" && !inp && !opt.auto && !blocked && !ctPending ? trWith(S, () => { const r = trReport(), id = trMulti(r) ? trPoAcct(r) : null; return id ? trSaveStarts(id, sending) : null; }) : null;
   if (stA) {
-    trAskStart(opener, false, false, null, false, null, null, { id: stA.id, name: stA.name, owner, stored, save: sending, onCancel: cancel, onSaved: (al) => {
+    trAskStart(opener, false, false, null, false, null, opt.err || null, { id: stA.id, name: stA.name, owner, stored, save: sending, onCancel: cancel, onSaved: (al) => {
       marked(); if (trAllocMulti(al)) trackEvent("macct_alloc", { env: cloud ? "c" : "l" });
       const away = trPoElsewhere(S, stA.id);
       if (S.a1 && !away) { if (joined.some((n) => S.a1.has(n))) trackFeature("po_add_saved"); joined.forEach((n) => S.a1.delete(n)); }
