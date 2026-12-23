@@ -672,6 +672,8 @@ EXEMPT = [
      'code', 'strategy source read as code, not a state file'),
     ('lib/security_check.py', 'check', 'Path(filepath).read_text',
      'code', 'strategy source read as code, not a state file'),
+    ('lib/security_check.py', 'platform_security', 'path.read_text',
+     'failclosed', 'written once next to a download; unreadable → the user is asked before the install'),
     ('lib/strategy.py', 'restore', 'path.read_bytes',
      'code', 'strategy source read as code, not a state file'),
     ('lib/strategy.py', 'restore', 'path.read_bytes',

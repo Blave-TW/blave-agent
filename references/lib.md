@@ -545,7 +545,7 @@ The second line, `NEXT: …`, is what to do now in that context — follow it.
 Never decide on the exit code (0 / 1 / 2 below): on Windows a command wrapped in PowerShell comes back as exit 1 for both 1 and 2. Static scan for a broken `compute_signals()` contract (CRITICAL, exit 2), an unfilled template (WARNING, exit 1 — refused as `do-not-run` under `--context install|fork`), a TAIFEX futures strategy missing `txf_settlement_mask` (CRITICAL, exit 2 — also enforced at backtest time by `run()`), `FEE=0` / non-constant `FEE` (WARNING, exit 1), an indicator-driven Type A strategy (`_add_indicators`, `rolling`/`ewm`, or a non-price `fetch_*` feed) with no `PLOT_SERIES` declaration (WARNING, exit 1 — `run()` also prints the same hint after a backtest, without blocking; pure price rules are not flagged), and random numbers in the strategy (`np.random`, `default_rng`, `random`, `scipy.stats … .rvs`, seeded or not: WARNING, exit 1 — refused as `do-not-run` under `--context edit`, run as is under `install` / `fork`; `references/strategy-code.md` › *Data a strategy may use*).
 Known blind spot: the TAIFEX check triggers on any `fetch_twfutures_ohlcv(_batch)` call, so a strategy that uses the TXF continuous series purely as an exogenous indicator while trading another instrument is also blocked — either add the mask anyway (harmless, it only zeroes signals) or switch to a non-triggering helper endpoint such as `fetch_twfutures_pcr`.
 Run with `--context edit` on any Type A/C strategy you wrote or changed, before its first backtest and before marketplace submission (download flows: `references/marketplace.md`).
-Companion to `lib/security_check.py` (malicious-code scan for downloaded strategies, `--context install|fork` — same first-line and `NEXT:` convention: `RESULT: clean` / `RESULT: ask-user` / `RESULT: do-not-run`).
+Companion to `lib/security_check.py` (malicious-code scan for downloaded strategies, `--context install|fork` — same first-line and `NEXT:` convention: `RESULT: clean` / `RESULT: ask-user` / `RESULT: do-not-run`; it reads `<file>.security.json` next to the download and never answers `clean` for a strategy someone shared).
 
 `lib/notify.py`:
 
@@ -972,7 +972,7 @@ Skill examples show data-fetch patterns only — integrate them into TEMPLATE_A.
 **Marketplace lib rule** — strategies shared via marketplace must follow this boundary strictly:
 - `compute_signal`, indicator calculation, and all logic that affects trade decisions MUST stay in the strategy file — never in a custom lib
 - Custom `lib/` files must only contain IO utilities (exchange order helpers, data fetchers) — logic that can be fully described by interface + behavior, not by implementation detail
-- This allows recipients to reconstruct missing custom lib from the description without risking strategy inconsistency
+- This allows a buyer to reconstruct a missing custom lib from the description without risking strategy inconsistency. A strategy you share does not get that: the recipient's agent never writes the missing file, so put the code into the strategy file before sharing
 
 ## Common Pitfalls
 
