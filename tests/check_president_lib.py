@@ -565,6 +565,10 @@ import io, contextlib  # noqa: E402,E401
 real_login, real_probe_path = president_worker._login, president_worker.PROBE_PATH
 president_worker.PROBE_PATH = os.path.join(TMP, "state", "president_probe_nodata.json")
 president_worker._login = lambda explicit=False: (types.SimpleNamespace(daccount=NoDataDaccount(ZERO_M, NOPOS), test_mode=False, logout=lambda: None), "7000001")
+# run_once refuses in the broker's maintenance: the real tables at a pinned time, not the hour the suite runs
+_real_maint, _real_login_maint = president_worker.maintenance, president_vault.in_login_maintenance
+MAINT_AT = [FIXED_NOW]
+president_worker.maintenance = lambda now=None: _real_maint(now or MAINT_AT[0])
 with contextlib.redirect_stdout(io.StringIO()):
     rc_nd = president_worker.run_once()
 president_worker._login = real_login
@@ -1116,6 +1120,22 @@ os.remove(STOP)
 president_vault.in_login_maintenance = lambda now=None: True
 got = raises(president_vault.LoginError, lambda: president_vault.login(creds2, president_worker.SDK_LOG_DIR, explicit=True))
 check(got.kind == "MAINTENANCE" and not os.path.exists(STOP), "no login is attempted in 05:30–05:50, and that is no stop")
+# 「確認登入」 at pinned times, both tables real: inside a window the broker is never contacted, at its end it is
+_stub_maint = president_worker.maintenance
+president_worker.maintenance = lambda now=None: _real_maint(now or MAINT_AT[0])
+president_vault.in_login_maintenance = lambda now=None: _real_login_maint(now or MAINT_AT[0])
+for hm, reaches in (((5, 29), True), ((5, 30), False), ((5, 49), False), ((5, 50), True),
+                    ((5, 59), True), ((6, 0), False), ((7, 29), False), ((7, 30), True)):
+    MAINT_AT[0], n = T(2026, 10, 20, *hm), FakeUnitrade.logins
+    LOGIN_SCRIPT[:] = [Resp(ok=False, error="密碼錯誤,請重新輸入!")]
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = president_worker.run_once()
+    probe = open(president_worker.PROBE_PATH, encoding="utf-8").read()
+    check(rc == 2 and FakeUnitrade.logins == n + reaches and ("PASSWORD" if reaches else "MAINTENANCE") in probe
+          and os.path.exists(STOP) == reaches,
+          f"確認登入 at {hm[0]:02}:{hm[1]:02} → " + ("reaches the broker" if reaches else "no login, no stop"), probe)
+    os.path.exists(STOP) and os.remove(STOP)
+president_worker.maintenance = _stub_maint
 president_vault.in_login_maintenance = lambda now=None: False
 check(president_vault.sanitize("x A123456789 TWA1234567891 {'a': 1} y") == "x <id> <id> {…} y",
       "sanitize strips ids and blobs")
