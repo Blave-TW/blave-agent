@@ -1418,7 +1418,7 @@ function trOvMonFmt(v) {
    draw:loading | err | line(兩筆以上)| now(那一筆接到現在)| dot(讀不到現在,只畫那一點)| none(一句「這段期間沒有紀錄」) */
 function trOvPlan(s) {
   const few = s.total != null && s.total < 2, n = s.n;
-  const hide = few ? s.total === 0 || (s.loaded && !s.err && (s.z || !n)) : s.total == null && s.z && s.loaded && !s.err && n < 2 && !s.other;
+  const hide = few ? !s.err && (s.total === 0 || (s.loaded && (s.z || !n))) : s.total == null && s.z && s.loaded && !s.err && n < 2 && !s.other;
   return { few, hide, draw: !s.loaded ? "loading" : s.err ? "err" : n >= 2 ? "line" : !n ? "none" : s.now ? "now" : "dot" };
 }
 /* 月報酬表(C-6):列＝年(舊的在上、新的在下)、欄＝1–12 月。kind:val 有數字、gap 期間內沒資料(「—」)、blank 還沒開始或還沒到(留白)。
@@ -3351,6 +3351,8 @@ function trCloudOwnerCheck(C) {
     CDEL.gone.clear(); CDEL.busy.clear(); CDEL.ids = {};   // 上一個人的刪除在途 / 壓抑不是這個人的
     // 落點也是上一個人的:A 落歡迎頁之後換成正在下單的 B,要重判成自動下單頁(稽核 v030 P1-1)
     C.landDone = false; C.landWait = false; }
+  // 總覽的曲線、績效、筆數、事件也是上一個人的。換一份新的物件:在途那一趟回來時認得出自己過期(trLoadCurve)
+  if (C.epoch != null && ep !== C.epoch) C.ov = { ...C.ov, curve: null, curveErr: false, perf: null, perfErr: false, total: null, gate: null, flOpen: false, sel: null, ui: [], uiErr: false, geo: null, at: 0 };
   // S5 收斂:「已存到」→ 報告裡長出交易所就換成分頁(讀屏播一次);「已送出、等回報」→ 帳戶讀取時間比送出新 / 解除的那一家消失
   const r = C.st && C.st.report;
   // 模擬帳戶在送出當下就念過「已連接」了(畫面也已經是骨架):報告追上時不再念第二次
@@ -8634,11 +8636,11 @@ function trOvDays(S) { return trOvFew(S) ? 30 : S.ov.days; }
 // 「這台電腦」那一邊(本機權益檔＋平台那份績效):只決定讀不到那一句、交易次數那一格、「自 MM/DD 起算」,畫法同一條路
 function trOvLocal() { return TR.env !== "cloud"; }
 async function trLoadCurve(again) {
-  const S = TR, days = trOvDays(S), picked = S.ov.days, cloud = S.env === "cloud", stale = () => S.ov.days !== picked;
+  const S = TR, ov = S.ov, days = trOvDays(S), picked = ov.days, cloud = S.env === "cloud", stale = () => S.ov !== ov || ov.days !== picked;
   if (cloud) S.ov.gate = "on";
   // 計價幣釘住帳戶回報的那一個(雲端 api 會折成用戶在網頁選的幣;不釘的話曲線跟上面的總權益單位對不起來)
   // curveErr = 這一輪讀不到(不是「還沒有紀錄」):畫面要說得出是哪一種
-  try { const cv = await S.api.tradeEquity({ days, currency: trWith(S, trUnit) }); if (stale()) return;   // 等的期間切了區間:這份是舊區間的
+  try { const cv = await S.api.tradeEquity({ days, currency: trWith(S, trUnit) }); if (stale()) return;   // 等的期間切了區間或換了帳號:這份是舊的
     const good = !!cv && cv.code === "OK";
     S.ov.curve = good ? cv : { curve: [] }; S.ov.curveErr = !good;
     if (good) S.ov.total = Number.isInteger(cv.total) && cv.total >= 0 ? cv.total : null; }

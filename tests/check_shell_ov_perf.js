@@ -193,7 +193,9 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const dot = last(() => few("local", { curve: [P0], now: null, total: 1 })), other = last(() => few("local", { curve: [P0], now: { ...NOW, basis: "equity" }, total: 1 }));
   ok("只有一筆、讀不到現在(或口徑不同):只畫那一點,不補一點、不拉平;不出句子", [dot, other].every((x) => x.d && x.d.pts.length === 1 && x.d.pts[0].v === 1000) && flatCv(dot.g)[0].attrs["aria-label"].startsWith("tr.ov.curveAriaOne") && !cls(dot.g, "pf-state").some((n) => /tr\.ov\.(empty|curve)/.test(n.textContent)), J([dot.d, other.d]));
   ok("一個數字都沒有、或唯一那一筆早於 1M:連標題都沒有(未登入、上傳關著、雲端都一樣)", ["login", "off", "on", "hidden"].every((gate) => gone(few("local", { curve: [], now: NOW, total: 0 }, { gate }))) && gone(few("cloud", { curve: [], now: null, total: 0 }, { perf: { ...PERF, flows: [] } }))
-    && gone(few("local", { curve: [{ ...P0, ts: now - 40 * 86400 }], now: NOW, total: 1 })) && gone(few("local", { curve: [], now: null, total: 0 }, { curveErr: true })));
+    && gone(few("local", { curve: [{ ...P0, ts: now - 40 * 86400 }], now: NOW, total: 1 })));
+  { const e0 = few("local", { curve: [], now: null, total: 0 }, { curveErr: true });
+    ok("已知 0 筆、讀不到:標題與讀不到那一句照出(同網頁),沒有控制項", !gone(e0) && cls(e0, "pf-state").some((n) => /curveUnreach/.test(n.textContent)) && cls(e0, "ov-ranges").length === 0); }
   const d1 = last(() => few("local", { curve: [], now: NOW, total: 5 }, { days: 1 }));
   ok("總共五筆、選的區間沒有:「這段期間沒有紀錄。」一句,區間鈕留著(切得回去)、不拿現在畫一點", texts(d1.g, "ov-none").join() === "tr.ov.emptyBaseline" && cls(d1.g, "ov-ranges").length === 1 && !flatCv(d1.g).length && !d1.d);
   const r1 = last(() => few("local", { curve: [P0], now: NOW, total: 5 }, { days: 1 })), two = last(() => few("local", { curve: [{ ...P0, ts: now - 7200 }, P0], now: NOW, total: 2 }));

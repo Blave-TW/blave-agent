@@ -1036,6 +1036,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("#8 換帳號(epoch 變了):sent / save / saveUnknownAt / reqIds 全清", O.sent === null && O.save === null && O.saveUnknownAt === 0 && J(O.reqIds) === "{}" && J(O.reqFor) === "{}" && O.epoch === 4);
     ok("M2 換帳號:上一個人的過場、在途那一趟、紅字也清(B 的暫停不會併進 A 那一趟)", (() => { const X = Object.assign(ob(9), { pending: { want: "running" }, sending: { halt: 1 }, acctErrs: { okx__a2: { text: "x" } } });
       trCloudOwnerCheck(X); return X.pending === null && J(X.acctErrs) === "{}" && J(X.sending) === "{}" && alertCalls.some((c) => c[0] === "" && c[2] === X); })());
+    { const ov = () => ({ mode: "pnl", days: 7, curve: { curve: [1] }, curveErr: true, perf: {}, perfErr: true, total: 1, gate: "on", flOpen: true, sel: "f1", ui: [1], uiErr: true, geo: {}, at: 9 });
+      const X = Object.assign(ob(9), { ov: ov() }), Y = Object.assign(ob(3), { ov: ov() }), old = X.ov; trCloudOwnerCheck(X); trCloudOwnerCheck(Y);
+      ok("換帳號:總覽的曲線、績效、筆數、事件全清,而且換一份新的物件(在途那一趟認得出過期);選的區間與模式留著;同一個人不動",
+        X.ov !== old && J(X.ov) === J({ mode: "pnl", days: 7, curve: null, curveErr: false, perf: null, perfErr: false, total: null, gate: null, flOpen: false, sel: null, ui: [], uiErr: false, geo: null, at: 0 }) && J(Y.ov) === J(ov()), J(X.ov)); }
     ok("換帳號也清雲端刪除的在途 / 壓抑 / request_id(上一個人的)", CDEL.gone.size === 0 && CDEL.busy.size === 0 && J(CDEL.ids) === "{}");
     O = ob(3, "signedOut"); trCloudOwnerCheck(O);
     ok("#8 登出:一樣全清", O.sent === null && J(O.reqIds) === "{}");
@@ -2224,6 +2228,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const o5 = await load({ tradeEquity: okApi.tradeEquity, tradePerformance: async () => null, tradeEvents: okApi.tradeEvents });
       ok("trLoadCurve:雲端的 tradePerformance 回 null → 讀不到(perf null、perfErr true);這台電腦的幾態另在 check_shell_ov_perf.js", o5.perf === null && o5.perfErr === true);
       const o4 = await (async () => { const b = bag("cloud", {}); b.api = { tradeEquity: async () => { b.ov.days = 7; return CLOUD; }, tradePerformance: okApi.tradePerformance, tradeEvents: okApi.tradeEvents }; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return b.ov; })();
+      const o6 = await (async () => { const b = bag("cloud", {}), fresh = { ...b.ov, curve: null, total: null }; b.api = { ...okApi, tradeEquity: async () => { b.ov = fresh; return { ...CLOUD, total: 1 }; } }; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); return b.ov; })();
+      ok("trLoadCurve:等回應的期間換了帳號 → 上一個人的曲線與筆數不寫進新的那一份", o6.curve === null && o6.total === null, J(o6));
       ok("trLoadCurve:等回應的期間切了區間 → 這份不寫進來(curve 仍是 null,由新區間那一趟填)", o4.curve === null && o4.curveErr === false); }
     // 原文:一條畫圖路——總覽三支不看 TR.env(只有資料來源看);曲線一律畫、不再依視角跳過;讀不到那一句與資金異動那一句兩語都在
     ok("總覽的 trPaintOver / trOvStats / trOvCurve 原文裡沒有 TR.env 分支(一條路,TR.env 只決定資料來源)", ["trPaintOver", "trOvStats", "trOvCurve"].every((n) => !/TR\.env\s*[!=]==/.test(cutF(n).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")))
