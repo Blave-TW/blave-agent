@@ -23,7 +23,9 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
   const tables = (testnet) => new Function("window", "t", table.replace(/^const /gm, "var ") + "\n" + cut("trEnvNames") + cut("trVenueLabel") + "return { local: cxVenuesFor('local'), cloud: cxVenuesFor('cloud'), names: trEnvNames('hyperliquid'), label: trVenueLabel('hyperliquid'), ccy: trVenueCcy('hyperliquid') };")(testnet === null ? undefined : { blave: { hlTestnet: testnet } }, t);
   const open = CC.HYPERLIQUID_VERIFIED_MODES.length > 0, off = tables(false), on = tables(true);
   ok("① 還沒開:兩個視角都不列;解除綁定的名字拿得到", off.local.includes("hyperliquid") === open && off.cloud.includes("hyperliquid") === open && J(off.names) === J(["hyperliquid_api_key", "hyperliquid_secret_key"]) && off.label === "Hyperliquid");
-  ok("① 開發版接測試網:兩個視角都列在最後、USDC", on.local[on.local.length - 1] === "hyperliquid" && on.cloud[on.cloud.length - 1] === "hyperliquid" && on.ccy === "USDC");
+  const order = JSON.parse(/^const CX_TILE_ORDER = (\[[^\]]*\]);/m.exec(src)[1]), noHl = order.filter((v) => v !== "hyperliquid");
+  ok("① 開發版接測試網:兩個視角都列、排第三、USDC", J(on.local) === J(order) && J(on.cloud) === J(order) && order[2] === "hyperliquid" && on.ccy === "USDC");
+  ok("① 沒開時後面的往前補,不留空位", J(off.local) === J(open ? order : noHl) && J(off.cloud) === J(off.local));
   ok("① 測試網只有開發版、只看啟動的環境;常駐程式與對話回合帶同一份", /const HL_TESTNET = !app\.isPackaged && process\.env\.BLAVE_HL_TESTNET === "1";/.test(main) && /^if \(HL_TESTNET\) PY_ENV\.BLAVE_HL_TESTNET = "1";$/m.test(main));
   { const i = main.indexOf('handle("hl-connect"'), b = main.slice(i, main.indexOf("}, hlDenied);", i));
     ok("① 主行程自己也看閘門(畫面叫不動沒開放的)", i > 0 && /^\s*if \(!hlOpen\(\)\) return/m.test(b) && b.indexOf("hlOpen") < b.indexOf("hyperliquid()"));

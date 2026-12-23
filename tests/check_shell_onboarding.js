@@ -165,19 +165,20 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   }).catch((e) => ok("② poPick／psOpen 跑得起來", false, e && e.stack)).then(rest);
 }
 function rest() {
+let signupLate = null;
 // ── ② 連接框(0.1.52 案一,spec connect-account-plan1)──
 { const open = (venue, bound) => {
     const log = [], el = () => ({ hidden: true, classList: { add() {}, remove() {}, toggle() {} }, focus() { log.push("focus"); }, querySelector: () => null });
     const els = { "cx-scrim": el(), "view-ws": el(), "cx-body": el(), "cx-close": el(), "cx-cancel": el() };
     const C = { ENV: { cur: "local" }, TR: { env: "local" }, TR_BAGS: { local: { sig: {} }, cloud: {} }, PAPER: "paper", CAPITAL: "capital", CX_VENUES: { binance: {}, okx: {} },
       CXF: { env: "local", venue: null, ip: "1.2.3.4" }, cxForget() {}, cxBag: () => C.TR_BAGS.local, trVenueIds: () => (Array.isArray(bound) ? bound : bound ? [bound] : []), trSetupOnly: () => false, envCloudKind: () => "running",
-      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trPresLoginHeld: () => false, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id, HYPERLIQUID: "hyperliquid" };
+      trackFeature: (n) => log.push(n), $: (id) => els[id] || null, requestAnimationFrame: (f) => f(), cxModalPaint() {}, capResume() {}, cxIpLookup() {}, cxFocusStart: () => log.push("focusStart"), cxOpener: null, CXW: { cb: null }, trPresLoginHeld: () => false, cxAcctMode: (a) => a || null, trAcctVenue: (id) => id, HYPERLIQUID: "hyperliquid", cxSignupLoad: () => log.push("signup") };
     C.t = (k) => k;
     vm.createContext(C); vm.runInContext(cutFn(trade, "cxModalOpen").replace("function cxModalOpen", "var cxModalOpen = function"), C);
     C.cxModalOpen(null, venue); return { venue: C.CXF.venue, bound: C.CXF.bound, paperBound: C.CXF.paperBound, log: log.join() }; };
   const a = open(), d = open("president"), e = open(null, "okx"), f = open(null, "paper");
-  ok("③ 連接框不預選:沒帶參數 → venue = null(交易所磚),焦點交給 cxFocusStart;每次打開記一次 cx_open",
-    a.venue === null && a.bound === false && a.paperBound === false && a.log.split(",").filter((x) => x === "cx_open").length === 1 && /focusStart$/.test(a.log), JSON.stringify(a));
+  ok("③ 連接框不預選:沒帶參數 → venue = null(交易所磚),焦點交給 cxFocusStart;每次打開記一次 cx_open、開戶連結問一次",
+    a.venue === null && a.bound === false && a.paperBound === false && a.log.split(",").filter((x) => x === "cx_open").length === 1 && /focusStart,signup$/.test(a.log), JSON.stringify(a));
   ok("③ 帶統一照舊開在統一那條", d.venue === "president", JSON.stringify(d));
   ok("③ 綁著真實帳戶:停在那一家、bound 為真;綁著模擬:不鎖、回磚(paperBound),連上真實帳戶直接取代",
     e.venue === "okx" && e.bound === true && e.paperBound === false && f.venue === null && f.bound === false && f.paperBound === true, JSON.stringify([e, f]));
@@ -200,7 +201,9 @@ function rest() {
     ok("③ 台灣期貨磚:Mac(不是 win32)不出磚(null → 原位講 cx.macTw);Windows 列群益、統一;雲端只列群益",
       C.cxTwTiles("local", "darwin") === null && C.cxTwTiles("local", "linux") === null && J(C.cxTwTiles("local", "win32")) === J([["capital", "cap.venue"], ["president", "pres.venue"]])
       && J(C.cxTwTiles("cloud", "darwin")) === J([["capital", "cap.venue"]]), J([C.cxTwTiles("local", "win32"), C.cxTwTiles("cloud", "darwin")]));
-    ok("③ 磚的順序 = Binance、BingX、OKX、Gate.io、Bybit、Bitget、StockCoin、Bitunix(同網頁 CX_VENUES、landing)", J(Object.keys(C.CX_VENUES)) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix"]));
+    const order = JSON.parse(/^const CX_TILE_ORDER = (\[[^\]]*\]);/m.exec(trade)[1]);
+    ok("③ 磚的順序 = OKX、Binance、Hyperliquid、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix(同網頁);表上每一家都排到、沒有多的",
+      J(order) === J(["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix"]) && J([...order].sort()) === J(Object.keys(C.CX_VENUES).concat("hyperliquid").sort()));
     ok("③ 建金鑰網址:Binance、BingX、OKX、Gate.io、Bybit、Bitunix 有不帶語系段的 https keyUrl;Bitget(待 Wei 定)、StockCoin 沒有(不出鈕)",
       J(Object.keys(C.CX_VENUES).filter((id) => C.cxKeyUrl(id))) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitunix"])
       && Object.keys(C.CX_VENUES).every((id) => !C.cxKeyUrl(id) || (/^https:\/\//.test(C.cxKeyUrl(id)) && !/\/(zh|en)[-_/]/i.test(C.cxKeyUrl(id)))) && C.cxKeyUrl("nope") === null);
@@ -220,10 +223,11 @@ function rest() {
       const log = [], C = { document: { createElement: mk }, CAPITAL: "capital", PAPER: "paper", BINANCE: "binance", PRES_LOCAL_ON: true, CAPL_LOCAL_ON: true, SINOPAC_LOCAL_ON: false,
         HL_ON: !!o.hl, cxHlOther: () => null, cxHlReplaces: () => !!o.replaces, CXF: { env: o.env || "local", venue: null, paperBound: !!o.paperBound, bound: false }, window: { blave: { platform: o.platform || "win32" } },
         t: (k) => k, trackFeature: (n) => log.push(n), cxForget() {}, cxModalPaint: () => log.push("paint"), cxIpLookup: () => log.push("ip"), cxFocusStart: () => log.push("focus"),
-        cxVenuesFor: () => ["binance", "bingx", "okx"], trVenueLabel: (id) => id.toUpperCase(), $: () => null };
+        cxVenuesFor: () => ["binance", "bingx", "okx"], trVenueLabel: (id) => id.toUpperCase(), $: () => null, CX_SU: { links: o.links || [] } };
+      C.window.blave.openExternal = (u) => log.push("open:" + u);
       vm.createContext(C);
       vm.runInContext([cutFn(trade, "trEl"), /const cxPresListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const cxCaplListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
-        "var CX_VENUES = { binance: {}, bingx: {}, okx: {} };", ...["cxTwTiles", "cxPick", "cxTiles", "cxVenueField"].map((n) => cutFn(trade, n))].join("\n"), C);
+        "var CX_VENUES = { binance: {}, bingx: {}, okx: {} };", ...["cxTwTiles", "cxPick", "cxSignupRow", "cxTiles", "cxVenueField"].map((n) => cutFn(trade, n))].join("\n"), C);
       const L = { cx: { busy: !!o.busy }, sig: {} }, w = C.cxVenueField(L);
       return { C, L, log, w, flat: (function walk(n, out) { out.push(n); (n.children || []).forEach((c) => walk(c, out)); return out; })(w, []) };
     };
@@ -239,6 +243,21 @@ function rest() {
       b.w.children[0].className === "cx-replace" && b.w.children[0].textContent === "cx.replacePaper" && b.flat.some((n) => n.className === "cx-macnote" && n.textContent === "cx.macTw")
       && !b.flat.some((n) => /cx-tile-(capital|president)/.test(n.id)));
     ok("③ 已綁模擬:Hyperliquid 不會取代時那一句講 Hyperliquid 除外;會取代就是一般那句", run({ paperBound: true, hl: true }).w.children[0].textContent === "cx.replacePaperHl" && run({ paperBound: true, hl: true, replaces: true }).w.children[0].textContent === "cx.replacePaper");
+    { // 開戶連結(spec exchange-signup-links §3 A2):加密貨幣那組的標籤與那一行包一層;沒有名單時 DOM 跟以前一樣
+      const s = run({ links: [{ venue: "okx", url: "https://okx.com/join/T" }, { venue: "bingx", url: "https://bingx.com/invite/T/" }] }), h = s.flat.filter((n) => n.className === "cx-grph"), row = s.flat.find((n) => n.className === "cx-signup"), bs = row ? row.children[1].children : [];
+      ok("③ 開戶連結:只在加密貨幣那組、標籤照舊有 id、後面接那一組磚;每家一顆鈕,讀得到完整名字與提示",
+        h.length === 1 && h[0].children[0].id === "cx-grp-crypto" && s.w.children[s.w.children.indexOf(h[0]) + 1].className === "cx-tiles" && bs.map((b) => [b.id, b.type, b.textContent, b.attrs["aria-label"], b.attrs["aria-describedby"]].join()).join("|") === "cx-su-okx,button,OKX,cx.signup.open,cx-su-tip|cx-su-bingx,button,BINGX,cx.signup.open,cx-su-tip"
+        && row.children[2].id === "cx-su-tip" && row.children[2].attrs.role === "tooltip" && row.children[2].textContent === "cx.signup.tip", bs.map((b) => b.id));
+      if (bs[1]) bs[1].on.click();
+      ok("③ 點開戶連結:記一次 cx_signup(不帶哪一家)、開那個網址,不選交易所、不重畫", s.log.join() === "cx_signup,open:https://bingx.com/invite/T/" && s.C.CXF.venue === null, s.log.join());
+      ok("③ 沒有名單:沒有那一行,也不多包一層", !a.flat.some((n) => /cx-grph|cx-signup/.test(n.className))); }
+    { // 名單晚到:只在框開著、還沒選交易所時補畫;形狀不對、問不到 = 沒有
+      const load = async (reply, o = {}) => { let n = 0; const C = { CX_VENUES: { okx: {} }, CX_SU: { links: ["舊"] }, CXF: { venue: o.venue || null }, $: () => ({ hidden: !!o.closed }), cxModalPaint: () => n++, window: { blave: { signupLinks: reply } } };
+        vm.createContext(C); vm.runInContext(cutFn(trade, "cxSignupLoad").replace(/^(async )?function/, "async function"), C); await C.cxSignupLoad(); return [C.CX_SU.links.length, n].join(); };
+      const good = async () => [{ venue: "okx", url: "u" }, { venue: "constructor", url: "u" }, null];
+      signupLate = Promise.all([load(good), load(good, { venue: "okx" }), load(good, { closed: true }), load(async () => ({ length: 1 })), load(async () => { throw new Error("x"); })])
+        .then((r) => ok("③ 名單晚到:還在磚那一步才補畫;選了交易所、框關了不畫;不認得的名字、不是陣列、丟錯都當沒有", r.join("|") === "1,1|1,0|1,0|0,1|0,1", r.join("|"))); }
+    ok("③ 重畫的判斷含名單,填金鑰時不含(正在打的字不會被蓋掉)", /picked \? 0 : CX_SU\.links\]\);/.test(cutFn(trade, "cxModalPaint")));
     const c = run({ busy: true });
     ok("③ 模擬送出中:磚停用", c.flat.filter((n) => n.className === "cx-tile").every((n) => n.disabled));
     // replace-paper A 案:綁著模擬、自動下單正在跑、選了一家 → 主鈕正上方 cx.replacePaperRun;沒在跑(暫停、停了、不知道)、還在磚、驗證碼那一步、沒綁模擬都不出
@@ -287,6 +306,5 @@ function rest() {
     JSON.stringify([g0, g1, s1, s2, s3, raw]));
   fs.rmSync(dir, { recursive: true, force: true }); }
 
-console.log(red ? red + " FAILED" : "all passed");
-process.exit(red ? 1 : 0);
+signupLate.then(() => { console.log(red ? red + " FAILED" : "all passed"); process.exit(red ? 1 : 0); });
 }

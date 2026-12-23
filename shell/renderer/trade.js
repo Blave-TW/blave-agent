@@ -2941,7 +2941,7 @@ const PAPER = "paper", BINANCE = "binance", CAPITAL = "capital";   // 群益:雲
 const BITGET_VERIFIED_MODES = ["classic", "uta"];
 /* Bitunix 閘門 = cloudcmd.BITUNIX_VERIFIED_MODES = lib/venue_traits.py bitunix 列(tests/check_bitunix_surfaces.py 釘住同值)。空 = 兩個視角都不列 */
 const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
-/* 鍵的順序 = 連接框交易所磚的順序(= 網頁 CX_VENUES、landing 支援列)。keyUrl = 「到 X 建金鑰」開的 API 管理頁,沒有就不出那顆鈕;
+/* 磚的順序看下面的 CX_TILE_ORDER,不看這裡的鍵。keyUrl = 「到 X 建金鑰」開的 API 管理頁,沒有就不出那顆鈕;
    不帶語系段(各家自己轉到用戶語系,網頁實測後選的),兩邊同值(tests/check_web_desktop_parity.js)。Bitget 不出這顆鈕(Wei 定案),所以沒有 keyUrl */
 const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", keyUrl: "https://www.binance.com/my/settings/api-management" },
   bingx: { label: "BingX", env: "BINGX", ccy: "USDT", keyUrl: "https://bingx.com/accounts/api" },
@@ -2963,7 +2963,9 @@ const CX_CLOUD_CFG_GATED = ["bitget", "bitunix", "hyperliquid"];
 // Hyperliquid 那一欄 api 另外看人:還沒對這個人開放(hyperliquid_open false)也是 false,那時更新沒有用,不算太舊(按了由 api 回還沒開放;同網頁 hlShown)
 const cxCloudBehind = (id) => { const c = (TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) || {}; return CX_CLOUD_CFG_GATED.indexOf(id) >= 0 && c["config_supports_" + id] !== true && !(id === "hyperliquid" && c.hyperliquid_open === false); };
 const cxVenueOpen = (id) => !Array.isArray(CX_VENUES[id].modes) || CX_VENUES[id].modes.length > 0;
-const cxVenuesFor = (env) => Object.keys(CX_VENUES).filter((id) => cxVenueOpen(id) && (env === "cloud" || CX_LOCAL_REAL.indexOf(id) >= 0));
+// 磚的順序(網頁同一份,tests/check_web_desktop_parity.js);沒開的那家不在 CX_VENUES 裡,後面的往前補
+const CX_TILE_ORDER = ["okx", "binance", "hyperliquid", "bybit", "bingx", "gateio", "bitget", "stockcoin", "bitunix"];
+const cxVenuesFor = (env) => CX_TILE_ORDER.filter((id) => CX_VENUES[id] && cxVenueOpen(id) && (env === "cloud" || CX_LOCAL_REAL.indexOf(id) >= 0));
 /* 統一期貨入口:0.1.18 藏、統一行情(lib/president_quote 實盤 tick)驗過後開。關著時只藏連接框的下拉那一項,其餘(帳戶列、
    部位頁、狀態句、開通中／開通過的「繼續」鈕)對已綁定的機器照舊。tests/check_shell_connect_venues 讀這個值決定期望清單 */
 const PRES_LOCAL_ON = true;
@@ -10319,6 +10321,7 @@ function cxModalOpen(opener, venue, onConnected, acct) {
   requestAnimationFrame(() => sc.classList.add("open"));
   L.sig.cxm = null; cxModalPaint();
   cxFocusStart();
+  cxSignupLoad();
 }
 // 焦點:還沒選 → 第一塊磚;選了一家 → 〔到 X 建金鑰〕(StockCoin 沒有那顆 → 第一個欄位);群益／統一 → 那條的第一步
 function cxFocusStart() {
@@ -10549,11 +10552,35 @@ function cxUnpick(L) {
   CXF.venue = null; cxForget(); L.cx.err = null; L.sig.cxm = null; cxModalPaint();
   const f = $("cx-tile-" + was) || $("cx-body").querySelector(".cx-tile"); if (f) f.focus();
 }
+/* 「沒有帳戶？」開戶連結(spec exchange-signup-links §3 A2;名單 api 給、主行程 signuplinks.js 驗過)。每次開框問一次(主行程有快取),
+   晚到時只在還沒選交易所才補畫:填金鑰那一步重畫會蓋掉正在打的字 */
+const CX_SU = { links: [] };
+async function cxSignupLoad() {
+  let l = null;
+  try { l = await window.blave.signupLinks(); } catch (_) {}
+  CX_SU.links = (Array.isArray(l) ? l : []).filter((x) => x && Object.prototype.hasOwnProperty.call(CX_VENUES, x.venue));
+  if (!$("cx-scrim").hidden && !CXF.venue) cxModalPaint();
+}
+function cxSignupRow() {
+  const p = trEl("p", "cx-signup"), ln = trEl("span", "ln"), tip = trEl("span", "tip", t("cx.signup.tip"));
+  tip.id = "cx-su-tip"; tip.setAttribute("role", "tooltip");
+  CX_SU.links.forEach(({ venue, url }) => {
+    const name = trVenueLabel(venue), b = trEl("button", "btn-quiet", name);
+    b.type = "button"; b.id = "cx-su-" + venue;
+    b.setAttribute("aria-label", t("cx.signup.open", { venue: name })); b.setAttribute("aria-describedby", tip.id);
+    b.addEventListener("click", () => { trackFeature("cx_signup"); window.blave.openExternal(url); });
+    ln.appendChild(b);
+  });
+  p.append(trEl("span", "", t("cx.signup.lead")), ln, tip);
+  return p;
+}
 function cxTiles(L) {
   const w = trEl("div", "cx-pick"), off = !!L.cx.busy;
   if (CXF.paperBound) w.appendChild(trEl("p", "cx-replace", t(HL_ON && !cxHlReplaces() ? "cx.replacePaperHl" : "cx.replacePaper")));
   const group = (gid, labelKey, items, note) => {
-    const lab = trEl("p", "cx-grp", t(labelKey)); lab.id = "cx-grp-" + gid; w.appendChild(lab);
+    const lab = trEl("p", "cx-grp", t(labelKey)); lab.id = "cx-grp-" + gid;
+    if (gid === "crypto" && CX_SU.links.length) { const h = trEl("div", "cx-grph"); h.append(lab, cxSignupRow()); w.appendChild(h); }
+    else w.appendChild(lab);
     if (note) { w.appendChild(note); return; }
     const g = trEl("div", "cx-tiles"); g.setAttribute("role", "group"); g.setAttribute("aria-labelledby", lab.id);
     items.forEach(([id, name]) => {
@@ -10670,7 +10697,7 @@ function cxModalPaint() {
   const paperHl = hl && CXF.paperBound && !CXF.bound && !other ? (cxHlBeside() ? "stays" : cxHlReplaces() ? "replaced" : null) : null;
   const stops = cxStopsRun(CXF.paperBound && (!hl || paperHl === "replaced"), picked, !!kc, envHeadState(L.st, Date.now()));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind, other, paperHl, stops, HL_ON && CXF.paperBound && cxHlReplaces()]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind, other, paperHl, stops, HL_ON && CXF.paperBound && cxHlReplaces(), picked ? 0 : CX_SU.links]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
