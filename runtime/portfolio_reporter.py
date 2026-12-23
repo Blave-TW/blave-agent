@@ -1802,6 +1802,7 @@ def halt_state(hb=None, last=None):
         **({"already_halted": info["already_halted"]} if isinstance(info.get("already_halted"), bool) else {}),
         **({"mismatch": mismatch} if mismatch else {}),
         **({"unexplained": unexplained} if unexplained else {}),
+        **_halt_park_mismatch(info),
         **_halt_read_kind(info.get("reason")),
         "blocked": _halt_denials(info.get("ts")),
         # true = no Blave order of any kind, closes and exits included: every
@@ -1847,6 +1848,18 @@ def _halt_unexplained(rows):
                     "symbol": r.get("symbol")[:40] if isinstance(r.get("symbol"), str) else None,
                     "at": at, "reason": r.get("reason")[:200] if isinstance(r.get("reason"), str) else None})
     return out[-5:]
+
+
+def _halt_park_mismatch(info):
+    """{"park_mismatch": {park_id, venue, symbol, account?}}: the parked order the account did not explain, on the
+    pause the reconciler tripped for it (manager/reconciler._park_unexplained); its words are the pause's `reason`.
+    `account` = the id, on a machine with several. One found while already paused is in `unexplained` instead."""
+    m = info.get("park_mismatch") if isinstance(info, dict) else None
+    if not isinstance(m, dict) or not isinstance(m.get("venue"), str) or not m["venue"]:
+        return {}
+    cut = lambda k, n: m[k][:n] if isinstance(m.get(k), str) and m[k] else None
+    return {"park_mismatch": {"park_id": cut("park_id", 80), "venue": cut("venue", 32), "symbol": cut("symbol", 40),
+                              **({"account": cut("account", 32)} if cut("account", 32) else {})}}
 
 
 def _halt_mismatch(m):
@@ -2073,7 +2086,7 @@ def _account_halt(account_id, freeze):
             "reason": str(info["reason"])[:300] if isinstance(info.get("reason"), str) else None,
             "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None,
             # the machine's pause it takes over had its notice (command_listener._pause_dead_wallets): no second one
-            **({"told": True} if info.get("told") is True else {})}
+            **({"told": True} if info.get("told") is True else {}), **_halt_park_mismatch(info)}
 
 
 def _account_read(account_id, acct_json):

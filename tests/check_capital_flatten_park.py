@@ -186,6 +186,9 @@ for i in range(rec.PENDING_SENT_MAX_READS):
 info = guard.halt_info() or {}
 check(info.get("source") == "reconciler" and "對不上" in info.get("reason", ""),
       f"no HALT on: three unexplained reads trip the reconciler's HALT ({info})")
+check(info.get("park_mismatch") == {"park_id": rec._park_id("capital:TMF", pending()["TMF"]), "venue": "capital", "symbol": "TMF"}
+      and "unexplained" not in info,
+      f"…and it says which account and symbol, not in `unexplained` (the platform would raise a second P1) ({info})")
 
 guard.clear_halt("test")
 
@@ -213,6 +216,36 @@ guard.clear_halt("test")
 halted_row, info = pres_rounds()
 check(halted_row is True and info.get("source") == "reconciler" and "對不上" in info.get("reason", ""),
       f"統一 with no HALT on: the reconciler trips its own ({info})")
+check(info.get("park_mismatch") == {"park_id": "TMFK6@1.0", "venue": "president", "symbol": "TMFK6"} and "unexplained" not in info,
+      f"統一: which account and symbol, on the HALT itself ({info})")
+
+# 9. the pause's own fields: a second order found under it, an account process, an account trip that rewrites its reason, an older guard
+rec._park_unexplained("second", "TXF", "capital", "capital:TXF@2")
+info = guard.halt_info() or {}
+check((info.get("park_mismatch") or {}).get("symbol") == "TMFK6" and [u["park_id"] for u in info.get("unexplained") or []] == ["capital:TXF@2"],
+      f"a second one under that pause goes to `unexplained` (its own P1); the first stays ({info})")
+rec._halt("account changed", "", retrip=True, notify=False)
+info = guard.halt_info() or {}
+check(info.get("reason") == "account changed" and (info.get("park_mismatch") or {}).get("symbol") == "TMFK6",
+      f"the reconciler rewrites the reason of its own pause: the mismatch stays ({info})")
+guard.clear_halt("test")
+os.environ["BLAVE_ACCOUNT"] = "capital__a3"
+try:
+    rec._park_unexplained("m", "TMF", "capital", "capital:TMF@3")
+finally:
+    del os.environ["BLAVE_ACCOUNT"]
+info = guard.halt_info() or {}
+check(info.get("park_mismatch") == {"park_id": "capital:TMF@3", "venue": "capital", "symbol": "TMF", "account": "capital__a3"},
+      f"a process of one account names it ({info})")
+guard.clear_halt("test")
+_trip = guard.trip_halt
+guard.trip_halt = lambda reason, source: _trip(reason, source)
+try:
+    rec._park_unexplained("m", "TMF", "capital", "capital:TMF@4")
+finally:
+    guard.trip_halt = _trip
+check((guard.halt_info() or {}).get("reason") == "m", "a guard from before trip_halt took fields: paused all the same")
+guard.clear_halt("test")
 guard.clear_halt("test")
 
 # 9. lib/guard.annotate_halt: never creates a HALT, one entry per park id, newest five

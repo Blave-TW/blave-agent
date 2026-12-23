@@ -180,6 +180,8 @@ HELD = (    # (label, source, reason, extra fields, the refusal's words)
      "outcome is unknown"),
     ("Z17 the user's pause with an unexplained park noted on it", "web", "user request", {"unexplained": [{"park_id": "p1"}]},
      "outcome is unknown"),
+    ("Z17b the reconciler's own pause, the order named on it", "reconciler", ZH_UNEXPLAINED,
+     {"park_mismatch": {"park_id": "p1", "venue": "capital", "symbol": "TXF"}}, "outcome is unknown"),
     ("Z18 positions differ after a Bitget account switch", "reconciler", "[bitget-mode] positions differ", {"mismatch": {"kind": "x"}},
      "account needs checking"),
     ("Z19 the same, from a guard without extra fields (words only)", "reconciler",
@@ -674,6 +676,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
      "check the position, tell the agent what filled\"[:200]", ("unconfirmed",)): (TEXT, ["x"]),
     ("manager/flatten.py", "'flatten'", "'close all positions'", ()): (LIFT, ["close all positions"]),
     ("manager/reconciler.py", "'reconciler'", "msg", ()): (TEXT, [ZH_UNEXPLAINED, ZH_OVERFILL, EN_OVERFILL, ZH_LATE, EN_LATE]),
+    ("manager/reconciler.py", "'reconciler'", "msg", ("park_mismatch",)): (TEXT, [ZH_UNEXPLAINED]),
     ("manager/reconciler.py", "'reconciler'", "reason", ("**keep",)): (LIFT, [   # _halt: key rejected, read errors —
         "the exchange rejected the API key (binance -2015)",                   # its account trips leave
         "5 consecutive position-read errors the bot could not read"]),         # venue_account.json pending / book_hold

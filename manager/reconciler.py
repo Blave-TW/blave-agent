@@ -1701,7 +1701,13 @@ def _park_unexplained(msg, symbol, venue, park_id):
         logging.error(f"[reconciler/{venue}] {symbol}: {msg} — HALT already on, kept as it is"
                       f"{'' if noted else ' (not noted on it: no P1 from the platform)'}")
         return
-    guard.trip_halt(msg, 'reconciler')
+    # which account and symbol, for the pages: not in `unexplained`, from which the platform would raise a second P1
+    account = os.environ.get('BLAVE_ACCOUNT')
+    where = {'park_id': park_id, 'venue': venue, 'symbol': symbol, **({'account': account} if account else {})}
+    try:
+        guard.trip_halt(msg, 'reconciler', park_mismatch=where)
+    except TypeError:  # a guard from before trip_halt took extra fields
+        guard.trip_halt(msg, 'reconciler')
 
 
 def _unverified_words(venue, pid):
@@ -2798,8 +2804,8 @@ def _halt(reason, message, retrip=False, notify=True):
         if not retrip or info.get('source') != 'reconciler':
             return False
         # a close-all pressed on this pause (runtime command_listener._close_all) keeps its press id:
-        # the page pairs it with last_flatten.close_id
-        keep = {k: info[k] for k in ('close_id', 'already_halted') if k in info}
+        # the page pairs it with last_flatten.close_id; the order its account did not explain is still to be checked
+        keep = {k: info[k] for k in ('close_id', 'already_halted', 'park_mismatch') if k in info}
     global _recovered_pending
     _recovered_pending = None  # this HALT is the notice: no 'trading resumed' for the outage before it
     guard.trip_halt(reason, 'reconciler', **keep)  # raises if the file did not land

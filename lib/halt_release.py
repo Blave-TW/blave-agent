@@ -47,6 +47,7 @@ _HALT_KEYS = frozenset(("ts", "reason", "source", "close_id", "already_halted", 
 #   states are read from their own files below too; these are the words the pause itself carries.
 _HELD_FIELDS = {   # a field on the HALT (or named in its halt_tripped line)
     "unexplained": "an order's outcome is unknown (a parked order the account did not explain)",
+    "park_mismatch": "an order's outcome is unknown (a parked order the account did not explain)",
     "unconfirmed": "an order's outcome is unknown",
     "mismatch": "positions differ after an exchange account switch — the account needs checking",
 }
