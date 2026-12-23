@@ -7698,7 +7698,7 @@ function poSigTable(r, stored, states, mode, seen) {
     // 不可信輸入(機器回報的原文):截長、走文字節點
     line.append(plain || (loud ? t("po.orderFailedRow", { err: trOrderErrRaw(err) }) : t("po.orderFailedLast", { err: trOrderErrRaw(err) })));
     // 「請 agent 查原因」:只把一句話填進本機聊天框、不送出(聊天框那一句離開了這一列,照舊帶標的);平倉失敗的答案就是那行字,不問
-    if (!closeAll && !bsc) { const b = trEl("button", "btn-quiet tr-err-ask", t("tr.err.ask")); b.type = "button"; b.dataset.fk = "errask:" + key; b.addEventListener("click", () => trErrAsk(sym, err)); line.append(" ", b); }
+    if (!closeAll && !bsc && !TR_OWN_WORDS.includes(le.kind)) { const b = trEl("button", "btn-quiet tr-err-ask", t("tr.err.ask")); b.type = "button"; b.dataset.fk = "errask:" + key; b.addEventListener("click", () => trErrAsk(sym, err)); line.append(" ", b); }
     const host = rowOf[key];
     if (host) {
       const er = document.createElement("tr"), td = trEl("td", "note po-err"); td.colSpan = cols; td.appendChild(line); er.appendChild(td);
@@ -10290,11 +10290,12 @@ const trHlUsdc = (v) => (typeof v === "number" && isFinite(v) && v >= 0.01 ? v.t
 /* 雲端主機離線超過 15 分鐘,那段時間按的指令沒有執行(command_expired;designer 028-money-strings §1)。只有平台發。
    回 { close: 過期的平倉指令, what: 其他操作的鈕名 };指令名同 api notify._COMMAND_EXPIRED_WHAT,不在表裡的(P3)不點名。同網頁 ovExpired */
 const TR_EXP_CMD = { resume: "tr.start", resume_wait: "tr.start", restart_reconciler: "tr.start", amounts: "tr.cf.title", execution: "tr.ov.evExpExec",
-  credentials: "tr.ov.evExpConnect", sinopac_pfx: "tr.ov.evExpConnect", credentials_remove: "tr.unbind", book_account_confirm: "tr.acct.btn" };
+  credentials: "tr.ov.evExpConnect", sinopac_pfx: "tr.ov.evExpConnect", credentials_remove: "tr.unbind", book_account_confirm: "tr.acct.btn",
+  close_all: "tr.stopFlat", close_then_unbind: "tr.ub.closeGo" };
 function trExpired(d) {
   const cmds = Array.isArray(d && d.commands) ? d.commands : [];
-  return { close: cmds.find((c) => c === "close_all" || c === "close_then_unbind") || null,
-    what: cmds.map((c) => (typeof c === "string" && Object.prototype.hasOwnProperty.call(TR_EXP_CMD, c) ? t(TR_EXP_CMD[c]) : null)).filter((x, i, a) => x && a.indexOf(x) === i) };
+  const close = cmds.find((c) => c === "close_all" || c === "close_then_unbind") || null;
+  return { close, what: cmds.filter((c) => c !== close).map((c) => (typeof c === "string" && Object.prototype.hasOwnProperty.call(TR_EXP_CMD, c) ? t(TR_EXP_CMD[c]) : null)).filter((x, i, a) => x && a.indexOf(x) === i) };
 }
 // 平倉過期那列的說明:暫停中按不到〔暫停並關閉部位〕,改請用戶到交易所或券商平
 function trExpiredNote(d, x, r, what) {
