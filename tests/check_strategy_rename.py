@@ -10,7 +10,9 @@ Drives the real lib/runner.run() on synthetic prices (MCPT off, no network) in a
     hashes) — rename re-spells them
   - renamed in chat (the line edited by hand) over a pre-rule version: the live tick still raises
     no drift flag (rekey_current); a real edit still does
-  - restore(n) keeps the file's current name, stays in place, no drift on the next tick
+  - restore(n): the user's name stays, except over a version backtested after the rename under another
+    name; never renamed → every version shows its own (spec agent-iterate-honesty-2026-12-23 §3); in place,
+    no drift on the next tick, no new version
   - rename() itself: only the string changes (comment, BOM, CRLF kept), the line is added under
     STRATEGY_NAME when missing, BAD_NAME / DUPLICATE / NOT_FOUND / NOT_LITERAL, an unchanged
     name writes nothing
@@ -202,7 +204,128 @@ run(NAME, "live")
 check(drifted(NAME), "positive control: a real code edit still raises the drift flag")
 fund(NAME, 0)
 
-# ── restore keeps the current name ────────────────────────────────────────────
+# ── restore: whose name (spec agent-iterate-honesty-2026-12-23 §3) ──────────
+def shown(name):
+    return strategy.literal_name(path_of(name).read_text(encoding="utf-8"))
+
+
+def goes(name, n, want, msg, counter=2):
+    """restore(n), then its re-run: the name is right before the re-run starts, nothing is minted."""
+    res = strategy.restore(name, n)
+    before = shown(name)
+    run(name, "backtest")
+    idx = index(name)
+    check(res["inplace"] is True and before == want == shown(name) and idx["current"] == n
+          and idx["counter"] == counter == len(idx["items"]),
+          f"{msg} (v{n}: {before!r}, want {want!r}; current {idx['current']}, versions {len(idx['items'])})")
+
+
+def aged(name, seconds):
+    """Everything about `name` happened `seconds` ago: `at` is whole seconds and the tests run in one."""
+    idx = index(name)
+    for i in idx["items"]:
+        i["at"] -= seconds
+    (vdir(name) / "index.json").write_text(json.dumps(idx))
+    p = vdir(name) / "user_name.json"
+    if p.is_file():
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        p.write_text(json.dumps({**doc, "at": doc["at"] - seconds}), encoding="utf-8")
+    t = path_of(name).stat().st_mtime - seconds
+    os.utime(path_of(name), (t, t))
+
+
+NAME = "own"
+run(NAME, "backtest", src("多空", "v1"))
+run(NAME, "backtest", src("只做多", "v2"))
+goes(NAME, 1, "多空", "never renamed: v1 shows its own name")
+goes(NAME, 2, "只做多", "…and v2 its own again")
+
+NAME = "users"
+run(NAME, "backtest", src("多空", "v1"))
+run(NAME, "backtest", src("只做多", "v2"))
+strategy.rename(NAME, "我的策略")
+goes(NAME, 1, "我的策略", "renamed by the user: v1 keeps the user's name")
+goes(NAME, 2, "我的策略", "…and so does v2")
+run(NAME, "backtest")
+goes(NAME, 1, "我的策略", "same code backtested again after the rename: still the user's name")
+
+NAME = "later"
+run(NAME, "backtest", src("多空", "v1"))
+strategy.rename(NAME, "我的多空")
+aged(NAME, 100)
+run(NAME, "backtest", src("只做多", "v2"))
+goes(NAME, 1, "我的多空", "agent renamed and backtested after the user's rename: v1 shows the user's name")
+goes(NAME, 2, "只做多", "…v2 the later one")
+
+NAME = "between"
+run(NAME, "backtest", src("多空", "v1"))
+aged(NAME, 100)
+strategy.rename(NAME, "我的甲")
+run(NAME, "backtest", src("我的甲", "v2"))
+goes(NAME, 1, "我的甲", "renamed between two backtests: v1 keeps the user's name")
+
+NAME = "early"
+p = path_of(NAME)
+p.parent.mkdir(parents=True)
+p.write_text(src("原名", "v1"), encoding="utf-8")
+strategy.rename(NAME, "先取的名")
+run(NAME, "backtest")
+aged(NAME, 100)
+run(NAME, "backtest", src("先取的名", "v2"))
+goes(NAME, 1, "先取的名", "renamed before the first backtest: the name stays")
+
+NAME = "edited"
+run(NAME, "backtest", src("多空", "v1"))
+run(NAME, "backtest", src("只做多", "v2"))
+strategy.rename(NAME, "我的乙")
+path_of(NAME).write_text(src("改到一半", "v3 never run"), encoding="utf-8")
+goes(NAME, 1, "我的乙", "an edit nobody backtested after the user's rename: the user's name stays")
+
+NAME = "unnamed"
+run(NAME, "backtest", 'STRATEGY_NAME = "unnamed"\nSYMBOL = "BTCUSDT"\n# v1\n')
+run(NAME, "backtest", src("只做多", "v2"))
+goes(NAME, 1, "只做多", "a version without a DISPLAY_NAME line: the shown name stays")
+
+# renamed in the sidebar before USER_NAME existed: no record, the old mtime put back (rename does), ctime later
+NAME = "before"
+run(NAME, "backtest", src("多空", "v1"))
+run(NAME, "backtest", src("只做多", "v2"))
+aged(NAME, 100)
+strategy.rename(NAME, "上線前取的")
+(vdir(NAME) / "user_name.json").unlink()
+goes(NAME, 1, "上線前取的", "renamed before this rule shipped: recognised, v1 keeps the user's name")
+goes(NAME, 2, "上線前取的", "…recorded, so the next restore keeps it too")
+
+NAME = "midrun"
+run(NAME, "backtest", src("多空", "v1"))
+aged(NAME, 100)
+run(NAME, "backtest", src("多空 二", "v2"))
+path_of(NAME).write_text(src("只做多", "v2"), encoding="utf-8")   # the agent fixing the name while v2's run goes on: mtime < at
+at = index(NAME)["items"][-1]["at"]
+idx = index(NAME)
+idx["items"][-1]["at"] = at + 30
+(vdir(NAME) / "index.json").write_text(json.dumps(idx))
+goes(NAME, 1, "多空", "a name the agent fixed while the backtest ran is not the user's")
+
+NAME = "badrec"
+run(NAME, "backtest", src("多空", "v1"))
+run(NAME, "backtest", src("只做多", "v2"))
+rec = vdir(NAME) / "user_name.json"
+for bad in (b"", b"[]", b"null", b"{", b"\xff", b'{"name": 3, "at": 1}', b'{"name": "", "at": 1}', b'{"name": "a;b", "at": 1}',
+            b'{"name": "x"}', b'{"name": "x", "at": "z"}', b'{"name": "x", "at": true}'):
+    rec.write_bytes(bad)
+    strategy.restore(NAME, 1)
+    one = shown(NAME)
+    strategy.restore(NAME, 2)
+    check((one, shown(NAME)) == ("多空", "只做多"), f"a user_name.json that does not read as one = never renamed: {bad!r}")
+rec.unlink()
+rec.mkdir()   # cannot be written
+with contextlib.redirect_stderr(io.StringIO()):
+    res = strategy.rename(NAME, "寫不進記錄")
+check(res["changed"] is True and shown(NAME) == "寫不進記錄", "the record cannot be written: the rename still lands")
+check(_try(lambda: strategy.restore(NAME, 1)["inplace"]) is True and index(NAME)["current"] == 1, "…and so does a restore")
+
+# ── restore keeps the user's name ────────────────────────────────────────────
 for era in ("new", "legacy"):
     NAME = f"rst_{era}"
     run(NAME, "backtest", src(f"舊名 {era}", "v1"))
@@ -214,7 +337,7 @@ for era in ("new", "legacy"):
     text = path_of(NAME).read_text(encoding="utf-8")
     check(res["inplace"] is True and index(NAME)["current"] == 1 and "# v1" in text,
           f"[{era}] restore(1): v1's code back in place, current 1 (got {res})")
-    check(strategy.literal_name(text) == f"新名 {era}", f"[{era}] …and the name stays the current one, not v1's")
+    check(strategy.literal_name(text) == f"新名 {era}", f"[{era}] …and the name stays the user's, not v1's")
     fund(NAME, 100)
     run(NAME, "live")
     check(not drifted(NAME), f"[{era}] …the next live tick raises no drift flag")

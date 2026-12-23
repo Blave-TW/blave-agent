@@ -3,6 +3,7 @@ import contextlib
 import difflib
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -337,7 +338,7 @@ def versions_dir(name):
 
 
 # Capability flag, read as TEXT like RESTORE_IN_PLACE (strategy_reporter.lib_renames, shell
-# main.js): code_hash ignores the DISPLAY_NAME line, restore() keeps the current name and
+# main.js): code_hash ignores the DISPLAY_NAME line, restore() keeps a name the user gave and
 # rename() exists. The runtime refuses rename_strategy without it — an older runner would flag
 # a renamed live strategy as edited and mint a copy of it on the next backtest.
 STRATEGY_RENAME = 1
@@ -997,6 +998,8 @@ def rename(name, display_name):
     string changes: the folder, STRATEGY_NAME and every version stay as they are, and the code
     hash ignores the line (canon strategy-versions §2), so a live strategy is not flagged as
     edited and the next backtest mints nothing. Returns {"path", "display_name", "changed"}.
+    The name is recorded as the user's (USER_NAME) and stays on when a version is restored, so the
+    agent calls this only for a name the user asked for.
 
     Raises with a code (same attribute as restore()): BAD_NAME (name_problem), DUPLICATE
     (another strategy on this machine already shows that name), NOT_FOUND, JOB_RUNNING (a
@@ -1025,6 +1028,7 @@ def rename(name, display_name):
         try:
             text = before[len(bom):].decode('utf-8')
             if literal_name(text) == value:
+                _note_user_name(name, value)
                 return {'path': str(path), 'display_name': value, 'changed': False}
             after = bom + set_display_name(text, value).encode('utf-8')
         except (UnicodeDecodeError, SyntaxError, ValueError) as e:
@@ -1041,6 +1045,7 @@ def rename(name, display_name):
                 idx['items'] = items
                 _write_index(vdir, idx)
         _replace_bytes(path, after)
+        _note_user_name(name, value)
         # Wei: a renamed strategy keeps its place. The desktop sorts by "touched last" from this
         # file's mtime; a rename is not touching the code, so the old mtime goes back on
         try:
@@ -1050,17 +1055,71 @@ def rename(name, display_name):
     return {'path': str(path), 'display_name': value, 'changed': True}
 
 
-def _keep_name(code, current):
-    """v's code with the strategy file's current DISPLAY_NAME put back (Wei: a restore keeps the
-    name). Unchanged when either side has no rewritable line."""
-    cur_text = current[len(_BOM):] if current.startswith(_BOM) else current
+# versions/user_name.json {"name", "at"}: the name the user gave, and when. Not in index.json: the
+# runner writes that file whole on every mint and would drop it. Not uploaded, not copied to a cloud machine.
+USER_NAME = 'user_name.json'
+
+
+def _note_user_name(name, value):
+    """Never raises: the rename or restore around it has to land without this record too."""
     try:
-        name = literal_name(cur_text.decode('utf-8'))
+        os.makedirs(versions_dir(name), exist_ok=True)
+        _replace_bytes(versions_dir(name) / USER_NAME,
+                       json.dumps({'name': value, 'at': int(time.time())}, ensure_ascii=False).encode('utf-8'))
+    except OSError as e:
+        logging.warning("user name of %s not recorded: %s", name, e)
+
+
+def _user_name(name):
+    """(name, at) the user gave, or None: never renamed, or a record that does not read as one."""
+    try:
+        doc = load_json(versions_dir(name) / USER_NAME, encoding='utf-8')
+        value, at = doc.get('name'), doc.get('at')
+    except (OSError, ValueError, AttributeError):
+        return None
+    ok = not name_problem(value) and isinstance(at, (int, float)) and not isinstance(at, bool)
+    return (value, at) if ok else None
+
+
+def _restore_name(name, items, current, before, st, code, entry):
+    """The name to put over the one in the version's own code, or None to leave that one.
+    The user's name wins, except over a version backtested after the rename under another name:
+    that name came later. Never renamed → the version's own, so a long-only name does not stay
+    on code that also shorts."""
+    own = literal_name(code.lstrip('\ufeff'))
+    user = _user_name(name)
+    if user:
+        return None if own is not None and (entry.get('at') or 0) > user[1] else user[0]
+    try:
+        shown = literal_name(before.decode('utf-8-sig'))
     except UnicodeDecodeError:
-        return code
+        return None
+    if shown is None or own is None:
+        return shown
+    # Renamed in the sidebar before USER_NAME existed. rename() puts the old mtime back (an agent's
+    # write does not), so the file is older than its version's backtest (`at` is whole seconds), its
+    # ctime is later, and it shows another name than that version. ctime: a name the agent fixed
+    # while the backtest ran also predates `at`, with mtime = ctime.
+    cur = next((i for i in items if i.get('n') == current), None)
+    if (cur is None or not hash_matches(before, cur.get('code_hash'))
+            or st.st_mtime >= (cur.get('at') or 0) + 1 or st.st_ctime < st.st_mtime + 1):
+        return None
+    try:
+        stored = load_json(versions_dir(name) / f"v{cur['n']}.json", encoding='utf-8').get('code')
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(stored, str) or literal_name(stored.lstrip('\ufeff')) == shown:
+        return None
+    if not name_problem(shown):
+        _note_user_name(name, shown)   # the restore gives the file a new mtime: not recognisable again
+    return shown
+
+
+def _with_name(code, name):
+    """v's code showing `name`; unchanged when its DISPLAY_NAME is not a line rename can rewrite."""
     bom = '\ufeff' if code.startswith('\ufeff') else ''
     body = code[len(bom):]
-    if name is None or literal_name(body) == name:
+    if literal_name(body) == name:
         return code
     try:
         return bom + set_display_name(body, name)
@@ -1168,8 +1227,8 @@ def restore(name, v):
       - the file's current code matches no stored version (an edit nobody backtested, a hand
         edit) → saved to versions/pre-restore.py first (older saves shift to .1 / .2),
         backed_up=True. No version holds that code, so overwriting it would lose it for good.
-      - v's code is written back byte for byte except its DISPLAY_NAME, which keeps the file's
-        current one (Wei: a restore keeps the name; the hash ignores that line) — tmp +
+      - v's code is written back byte for byte, its DISPLAY_NAME included, unless the user
+        renamed the strategy (_restore_name; the hash ignores that line) — tmp +
         os.replace, an amount-0 strategy still in the order settings imports this file on its
         next bar.
       - the written bytes hash to v's code_hash → current = v, last_note = v's VERSION_NOTE,
@@ -1248,7 +1307,8 @@ def restore(name, v):
         if backed_up:
             _save_unversioned(vdir, before)
         stored_code = code.encode('utf-8')
-        want = _keep_name(code, before).encode('utf-8')
+        shown = _restore_name(name, items, idx.get('current'), before, path.stat(), code, entry)
+        want = (_with_name(code, shown) if shown else code).encode('utf-8')
         try:
             if before != want:
                 _replace_bytes(path, want)

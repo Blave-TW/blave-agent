@@ -696,7 +696,7 @@ def lib_restore_in_place():
 
 
 # The machine's lib renames (lib/strategy.py STRATEGY_RENAME): its code_hash ignores the
-# DISPLAY_NAME line, restore() keeps the current name, rename() exists. Without it a rename
+# DISPLAY_NAME line, restore() keeps a name the user gave, rename() exists. Without it a rename
 # would read as an edit (drift flag on a live strategy, a new version on the next backtest), so
 # rename_strategy refuses and the report leaves `renamable` out — the page hides 〔改名〕.
 _STRATEGY_RENAME_RE = re.compile(rb"^STRATEGY_RENAME\s*=\s*1\b", re.M)
