@@ -8,6 +8,7 @@ processes on a real lock file, no network.
   - waiting holds nothing: another process gets the lock meanwhile. A holder that was killed blocks nobody; one that
     hangs, a file that does not read, a folder that cannot be written → the bars still come, on this process's own count
     (the same 310 / 600), and the hung lock is not waited for again at every request
+  - no room for ten minutes: a backtest raises with the reason, a live tick does not
   - a clock set back does not keep weight on the record for longer than a minute
   - an order, a close and an account read never look at the budget: they go out with it used up and its lock held
   - every other fetcher behind _retry_get: the same requests, waits and error as before, no budget file
@@ -161,7 +162,40 @@ D._HL_LIMITER.acquire(300)
 NOW[0] -= 86400
 D._HL_LIMITER.acquire(100)
 check(sum(naps) < 66, "a clock set back a day: a minute at most, not a day", sum(naps))
-D.time.time, D.time.sleep = real_time, real_sleep
+real_mono, D.time.monotonic = D.time.monotonic, lambda: NOW[0]
+
+
+def full_for_good(live):
+    """Seconds waited and what came of it, while live ticks keep the budget full."""
+    path = new_budget()
+    path.parent.mkdir(exist_ok=True)
+    del naps[:]
+    asked = [0]
+
+    def keep_full(s):
+        path.write_text(json.dumps([[NOW[0], 600]]))
+        nap(s)
+        if sum(naps) > 1500:
+            raise KeyboardInterrupt("waits without end")
+    path.write_text(json.dumps([[NOW[0], 600]]))
+    D.time.sleep = keep_full
+    D.requests.post = lambda *a, **k: asked.append(1)
+    if live:
+        os.environ["BLAVE_MODE"] = "live"
+    try:
+        D._fetch_hyperliquid_kline_raw("BTC", "1h", "2026-12-01", "2026-12-02")
+    except (RuntimeError, KeyboardInterrupt) as e:
+        return sum(naps), str(e), len(asked) - 1
+    finally:
+        os.environ.pop("BLAVE_MODE", None)
+        D.time.sleep = nap
+
+
+s, said, n = full_for_good(False)
+check(600 <= s < 610 and said.startswith("Hyperliquid 查詢上限用滿，過幾分鐘再試") and n == 0, "no room for ten minutes: a backtest stops and says why, nothing asked", (s, said, n))
+s, said, n = full_for_good(True)
+check(said == "waits without end", "…a live tick goes on waiting (its own run has a time limit)", (s, said))
+D.time.time, D.time.sleep, D.time.monotonic = real_time, real_sleep, real_mono
 
 # ── the lock ─────────────────────────────────────────────────────────────────────────────────────────────────────
 HOLD = f'''

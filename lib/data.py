@@ -61,11 +61,14 @@ class _MachineBudget:
     to `background_cap`, so a tick never waits for a backtest. The file's OS lock (lib/guard._try_lock: flock / msvcrt)
     is held to read and write the sum, never while waiting, and the OS drops it when its holder dies. Lock not to be had
     in LOCK_WAIT_S, file not writable, older lib/guard → this process counts for itself, to the same two limits; the
-    next LOCK_AGAIN_S it only looks whether the lock is free, without waiting for it."""
+    next LOCK_AGAIN_S it only looks whether the lock is free, without waiting for it. Anything but a live tick raises
+    `full` after GIVE_UP_S without room for one request: strategies that trade every minute can leave none for good."""
     LOCK_WAIT_S = 5
     LOCK_AGAIN_S = 60
+    GIVE_UP_S = 600
 
-    def __init__(self, path, cap, background_cap, period):
+    def __init__(self, path, cap, background_cap, period, full):
+        self._full = full
         self._path, self._cap, self._background_cap, self._period = path, cap, background_cap, period
         self._own, self._own_lock, self._busy_until = [], threading.Lock(), 0
 
@@ -105,7 +108,8 @@ class _MachineBudget:
         return wait
 
     def acquire(self, weight):
-        cap, told, warned = self._cap if _us_live_tick() else self._background_cap, False, False
+        live, since, told, warned = _us_live_tick(), time.monotonic(), False, False
+        cap = self._cap if live else self._background_cap
         while True:
             try:
                 wait = self._take(weight, cap)
@@ -117,8 +121,10 @@ class _MachineBudget:
                     self._own, wait = self._room(self._own, weight, cap)
             if not wait:
                 return
+            if not live and time.monotonic() - since >= self.GIVE_UP_S:
+                raise RuntimeError(self._full)
             if wait >= 5 and not told:
-                print(f'  {self._path.stem}: this machine used its request budget — waiting {wait:.0f}s')
+                print(f'  {self._path.stem}: this machine used its request budget — waiting {wait:.0f}s', flush=True)
                 told = True
             time.sleep(min(wait + 0.05, 5))   # 5: a clock set meanwhile is noticed
 
@@ -1850,7 +1856,9 @@ _HL_INTERVALS = {
 # All at the same minute without waiting: seven 1h strategies while backtests use their 310, fifteen without them
 # (1min: four and nine). A retried request (429) is counted again.
 _HL_KEEP = 5000
-_HL_LIMITER = _MachineBudget(Path(__file__).parent.parent / 'state' / 'hyperliquid_kline_weight.json', 600, 310, 60)
+_HL_LIMITER = _MachineBudget(Path(__file__).parent.parent / 'state' / 'hyperliquid_kline_weight.json', 600, 310, 60, (
+    "Hyperliquid 查詢上限用滿，過幾分鐘再試 (Hyperliquid's request limit per minute: the live strategies on this machine "
+    "and other backtests used it for 10 minutes. This fetch stopped; try again in a few minutes.)"))
 _hl_universe = {}
 _hl_noted = set()
 
