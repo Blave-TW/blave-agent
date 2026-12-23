@@ -15,7 +15,7 @@ Dùng Claude Code, Codex hoặc AI có sẵn, tài khoản paper trading và đ�
 
 </div>
 
-> Bản dịch từ README tiếng Anh tại commit [`b9d0878`](https://github.com/Blave-TW/blave-agent/blob/b9d0878/README.md). Nếu có chỗ khác nhau, bản gốc tiếng Anh là chuẩn.
+> Bản dịch từ README tiếng Anh tại commit [`b9d0878`](https://github.com/Blave-TW/blave-agent/blob/694e1df6/README.md). Nếu có chỗ khác nhau, bản gốc tiếng Anh là chuẩn.
 
 https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 
