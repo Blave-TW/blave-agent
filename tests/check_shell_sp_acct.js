@@ -29,6 +29,8 @@ function page(o) {
 }
 const HALT = { halt: { halted: true, source: "user_macct_a", at: T0 / 1000 - 60 } };
 
+const UHALT = { halt: Object.assign({ user: true }, HALT.halt) };   // 用戶自己按停的:整台啟動帶不起來
+
 (async () => {
   for (const env of ["local", "cloud"]) {
     const tag = env === "cloud" ? "雲端" : "電腦";
@@ -56,6 +58,12 @@ const HALT = { halt: { halted: true, source: "user_macct_a", at: T0 / 1000 - 60 
     { const w = page({ env, report: { halt: { halted: true, source: "user_web", at: T0 / 1000 - 60 } } });
       ok(`${tag}:整台暫停 → 〔啟動下單〕走整台那顆`, w.head() === "start:tr.start" && w.v().acctAct === null, w.v());
       w.go(); ok(`${tag}:整台暫停按下去叫 trGoClick`, w.whole.length === 1 && w.boxes.length === 0, { whole: w.whole, n: w.boxes.length }); }
+    { const w = page({ env, a2: UHALT, report: { halt: { halted: true, source: "user_web", at: T0 / 1000 - 60 } } });
+      ok(`${tag}:整台暫停、選到的帳戶是用戶自己按停的(整台啟動帶不起來)→ 不給〔啟動下單〕,給到自動下單頁的出口`, w.head() === "toAuto:wc.goTrade" && w.v().btn.act === "tr", w.v());
+      w.run("(id) => { __S.poAcct = id; }")("binance");
+      ok(`${tag}:…換選帶得起來的帳戶 → 照舊〔啟動下單〕走整台`, w.head() === "start:tr.start", w.head()); }
+    for (const [why, report] of [["指令通道掛了", { command_listener: { alive: false } }], ["重開後還沒確認停住", { reconciler: { alive: true, heartbeat_at: T0 / 1000, stopped: { reason: "machine_restart", gated: false } } }]]) {
+      const w = page({ env, a2: UHALT, report }); ok(`${tag}:選到的帳戶自己暫停、${why} → 不出整台的〔暫停下單〕`, !/tr\.stop/.test(w.head()) && ["toAuto", "unread"].includes(w.v().st), [w.head(), w.run("trWith")(w.S, () => w.run("trGoView(envHeadState(__S.st, Date.now()), trReport(), null, Date.now()).key"))]); }
     { const w = page({ env, a2: { bound: false, account: { ok: false } } });
       ok(`${tag}:選到的帳戶金鑰解除 → 停用加一句,出口在設定`, w.head() === "fail:sp.btn:off" && w.v().note.go === "set", w.v()); }
     { const w = page({ env, a2: { account: { ok: false } }, report: { account: { ok: true, venues: { binance: { ok: true, equity: 10 }, [A2]: { ok: false, error: "x" }, okx__a3: { ok: true, equity: 30 } } } } });

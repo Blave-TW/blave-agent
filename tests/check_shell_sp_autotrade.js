@@ -62,6 +62,7 @@ if (!process.versions.electron) {
   row("已連接・尚未啟動:〔啟動下單〕(走 trGoClick)", {}, "start", { key: "tr.start", kind: "fill", act: "go" }, { note: null });
   row("換金鑰後(book_hold):鈕字「確認帳戶」(acct 態,同 web)", { goKey: "tr.acct.btn" }, "acct", { key: "tr.acct.btn", kind: "fill", act: "go" });
   row("帳本上還有部位(tr.startOnBook):原因句照畫、鈕照可按", { goNote: { key: "tr.startOnBook", vars: { n: "3 口" } } }, "start", { key: "tr.start", kind: "fill", act: "go" }, { note: { key: "tr.startOnBook", vars: { n: "3 口" } } });
+  row("整台啟動帶不起選到的帳戶:描邊〔到自動下單〕,不給〔啟動下單〕;指令通道不通也按得到", { toAuto: true, goOff: true }, "toAuto", { key: "wc.goTrade", kind: "out", act: "tr" }, { note: null });
   row("指令通道不通:〔啟動下單〕停用", { goOff: true }, "start", { key: "tr.start", kind: "fill", act: "go", off: true });
   ok("① SP_HEAD 每一態都有測試列(新增一態沒有測試就紅)", !!ctx.SP_HEAD && Object.keys(ctx.SP_HEAD).every((k) => seen.has(k)), J([...Object.keys(ctx.SP_HEAD || {})].filter((k) => !seen.has(k))));
 

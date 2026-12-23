@@ -225,11 +225,11 @@ function spView(cloud) {
     const a = trAcctList(r0).find((x) => x.id === id && !x.derived) || null;
     const act0 = a && trScopeLayer(r0) ? trAcctActNow(a, true) : null, act = act0 === "start" && trUbGateAcct(a) ? "none" : act0;   // 正在平倉後解除的帳戶不給啟動(同帳戶表那顆); 進視圖之前算:視圖裡 trScopeLayer 一律 false
     const whole = act ? null : trGoView(envHeadState(S.st, Date.now()), r0, S.pending, Date.now());   // 走整台時,鈕字與鎖照整台那顆(trGoClick 看的是整機回報)
-    return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
+    return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole, back: !!a && trWholeGo(r0)(a) }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
   });
 }
 const SP_ACCT_FAIL = ["retest", "rekey", "relogin"];   // 帳戶那一列要用戶到設定處理的(trAcctExit)
-// ax = null(單帳戶)或 { id, a 帳戶那一列(null = 讀不到), act 那一列頁首的鈕(null = 走整台), whole 走整台時那顆的 trGoView }
+// ax = null(單帳戶)或 { id, a 帳戶那一列(null = 讀不到), act 那一列頁首的鈕(null = 走整台), whole 走整台時那顆的 trGoView, back 整台啟動時這個帳戶會不會跟著起來(同整台啟動框的篩法) }
 function spViewAt(S, B, cloud, ax) {
   const name = B.name, d = B.data, r = trReport(), now = Date.now(), state = envHeadState(S.st, now), pend = trPendHere(r), act = ax && ax.act;
   const market = spMarket(r, name, d), base = trBase(), configured = !!base && Number(base[name]) > 0;
@@ -237,7 +237,7 @@ function spViewAt(S, B, cloud, ax) {
   const fires = trCfFiring(S.st, pend) && hasAcct;   // 同策略組合頁那個「自動下單中」的判準(trPoFires)
   // 讀不到:不知道現況、設定讀不到、存檔在途、雲端存完等回報、雲端停機、啟動／暫停在途與過場鎖、綁兩家(UI 綁不到,runtime 存了路由也是空的)
   const unread = state === "loading" || state === "unknown" || (cloud && !(S.st && S.st.alive)) || trCfgUnread(r) || trStored() === null
-    || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a) || (configured && !fires && (act === "none" || act === "pause"));   // 後面那條:那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回)
+    || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a) || (configured && !fires && (act === "none" || act === "pause" || (ax && ax.back && ax.whole && ax.whole.key === "tr.stop")));   // 後面那條:那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回;整台那顆是〔暫停下單〕時也不拿來用)
   const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
   const setup = state === "setup" || act === "cont", routeDirty = !ax && hasAcct && !setup && ids.length === 1 && trRouteDirty(r);   // 多帳戶的路由由機器從分欄推,沒有要用戶存的
   /* 串接失敗、下單程式沒在跑(trFailStopped:讀帳失敗或金鑰被拒,同自動下單頁那一句的判準):fail 態,主鈕停用、說明行講自動下單頁那句,
@@ -251,7 +251,7 @@ function spViewAt(S, B, cloud, ax) {
   const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, locked: !!(row && row.locked), configured,
     setup, presContinue: act === "cont" || setup && S.env === "local" && (ids[0] === "president" || CAPL_LOCAL_ON), connecting: spCxOn(S, now), hasAcct, routeDirty,
     failKey: failStop && keyBad, failRead: failStop, failNote: failStop ? { key: prog ? "cx.failShort" : "cx.failStopped", go: "set" } : null,
-    unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: fires, goKey: act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable,
+    unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: fires, toAuto: !!ax && !act && !ax.back, goKey: act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable,
     offNote: gv.zv.off ? spOffNote(S, name, r || {}) : null, goNote: !gv.zv.off && gv.zv.reason ? { key: gv.zv.reason, vars: gv.zv.book ? { n: trBookQty(gv.zv.book) } : null } : null };
   const v = spHead(x);
   /* 金額框主鈕寫不寫「加入並啟動下單」(spec add-then-start-0160 A-1):假設這支已經配了,頁頭會落在可按的〔啟動下單〕、而且不是暫停中。
@@ -323,6 +323,7 @@ async function spGo(b) {
   if (act === "go") { if (spStart(v, b) === "start") trackFeature("sp_start_opened"); return; }
   if (act === "route") return spRoute(S, b);
   if (act === "po") return poOpen("cfg", true);
+  if (act === "tr") return trOpen();
   if (act === "pres") return cxModalOpen(b, v.acct ? trAcctVenue(v.acct) : trVenueIds(trReport())[0]);   // 同 #tr-pres-continue
 }
 /* 〔自動下單〕／〔加到策略組合〕:開有輸入格的金額框(trCfOpen o.input)。清單先重讀(剛裝好的那支才找得到;鎖不鎖、標的與幣別都看它),
