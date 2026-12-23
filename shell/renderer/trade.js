@@ -9076,15 +9076,17 @@ function trAcctTbl(rows) {
   const box = trEl("div", "at"), tbl = box.appendChild(trEl("div", "at-t")), head = tbl.appendChild(trEl("div", "at-h")), ul = tbl.appendChild(trEl("ul", "at-l"));
   box.id = "macct-tbl"; head.setAttribute("aria-hidden", "true"); ul.setAttribute("aria-label", t("macct.listLabel"));
   [["h-nm", "macct.scopeLabel"], ["h-st", "macct.col.state"], ["h-amt r", "macct.col.amt"], ["h-eq r", "macct.col.eq"]].forEach(([c, k]) => head.appendChild(trEl("span", c, t(k))));
+  const was = TR.rowSaid || {}, said = TR.rowSaid = {}, fresh = [];
   rows.forEach((d) => {
+    if (d.err) { said[d.id] = d.err; if (was[d.id] !== d.err && !fresh.includes(d.err)) fresh.push(d.err); }
     const li = ul.appendChild(trEl("li", "ar")), name = li.appendChild(trEl("div", "c-name"));
     name.appendChild(trAcctLogo(d.venue));
     const nmw = name.appendChild(trEl("span", "nmw")), nm = nmw.appendChild(trEl("button", "nm")); nm.type = "button"; nm.dataset.fk = "macct-nm:" + d.id; nm.title = d.name;
     nm.appendChild(trEl("span", "tx", d.name)); nm.addEventListener("click", () => { trSetScope(d.id); const tg = $("tr-acct-trig"); if (tg && $("del-scrim").hidden) tg.focus(); });
     if (d.ven) nmw.appendChild(trEl("span", "sub", d.ven));
     const st = li.appendChild(trEl("div", "c-st is-" + d.dot)); st.appendChild(trEl("span", "dot")).setAttribute("aria-hidden", "true");
-    const tx = st.appendChild(trEl("div", "tx", !d.err && d.why ? d.w + " · " + d.why : d.w));
-    if (d.err) tx.appendChild(trEl("span", "err", d.err)).setAttribute("role", "alert");
+    st.appendChild(trEl("div", "tx", !d.err && d.why ? d.w + " · " + d.why : d.w));
+    if (d.err) li.appendChild(trEl("div", "err", d.err));
     const mny = li.appendChild(trEl("div", "money")), cell = (cls, k, text, segs) => { const c = mny.appendChild(trEl("div", cls)); c.append(trEl("span", "k", t(k) + " "), trAcctMoneyNode(text, segs)); };   // 欄名(.k)看得見的只有表頭沒寫到的那種排法,其餘留給讀屏
     cell("c-eq", "macct.col.eq", d.m.eq, null); if (!d.m.none) cell("c-amt", "macct.amtShort", d.m.amt, d.m.segs);
     const act = li.appendChild(trEl("div", "c-act"));
@@ -9097,6 +9099,7 @@ function trAcctTbl(rows) {
       b.addEventListener("click", () => { if (b.getAttribute("aria-disabled") !== "true") trAcctAct(d.id, d.act, null); });
     }
   });
+  if (fresh.length) srSay(fresh.join(LANG === "zh" ? "" : " "));   // 表會重畫:掛 role=alert 每次都再唸,所以只唸這次新出現的句子
   return box;
 }
 // 列尾開的框沒有固定的觸發控件(表會重畫):關框時找同一列的鈕,換字、不見了就回這一列的名字
