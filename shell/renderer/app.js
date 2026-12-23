@@ -6450,8 +6450,8 @@ const paneSt = { side: { w: PANES.side.def, want: PANES.side.def, off: false }, 
 function paneWant(key) { const p = PANES[key], v = paneSt[key].want; return v != null ? v : p.auto ? p.auto(window.innerWidth) : p.def; }
 /* 兩欄夾寬跑兩輪:第一輪算側欄時用的是聊天欄舊的寬,視窗一次縮很多(離開全螢幕)時側欄會被多夾;第二輪照兩邊的新寬重夾,側欄拿回原寬 */
 function panesFit(skip) { for (let i = 0; i < 2; i++) Object.keys(PANES).forEach((k) => { if (!skip(k)) paneSt[k].w = paneClamp(k, paneWant(k)); }); }
-/* 系統代收側欄(設計師裁定 0.1.60 #7):雲端視角沒有主機時左欄沒有東西可列,收成細軌(齒輪、帳號留著)。
-   不寫進用戶的收合偏好(paneSt.side.off 不動、不存);切回本機或主機開好就回到他原本的樣子 */
+/* 系統代收側欄(設計師裁定 0.1.60 #7):雲端視角還沒放行(沒主機、或有一支等著送上來)時左欄沒有東西可列,收成細軌(齒輪、帳號留著)。
+   不寫進用戶的收合偏好(paneSt.side.off 不動、不存);切回本機或放行之後就回到他原本的樣子 */
 let paneSideAuto = false;
 function paneOff(key) { return paneSt[key].off || (key === "side" && paneSideAuto); }
 /* 狀態一換就照新的側欄寬把兩欄各夾一次:代收時視窗縮過,結束時側欄回原寬,中欄不能被擠到 480 以下(複稽 c) */

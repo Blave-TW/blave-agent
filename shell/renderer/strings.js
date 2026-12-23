@@ -944,7 +944,7 @@ const STRINGS = {
     "tr.ov.perf.reason.zeroDownside": "{d} Nothing has gone down in this period, so there’s no downside volatility to divide by yet.",
     "tr.ov.perf.reason.zeroDrawdown": "{d} There hasn’t been a drawdown yet, so there’s nothing to divide by.",
     "tr.ov.perf.login": "Log In to See Performance",
-    "tr.ov.perf.uploadOn": "Turn On Upload to See Performance",
+    "tr.ov.perf.uploadOn": "Turn On Upload",
     "tr.ov.perfUnreachLocal": "Can’t read portfolio performance right now. This will retry shortly.",
     "tr.ov.perf.since": "Since {d}",
     "tr.ov.perf.sinceTip": "Performance counts from the day this computer started uploading.",

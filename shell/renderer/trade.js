@@ -8899,7 +8899,7 @@ function trPerfCellsOf(m) {
   const ddSub = (met) => (met.status === "ok" && Math.round(met.value * 10000) > 0 && met.days >= 1 ? t(met.days === 1 ? "tr.ov.perf.ddSinceOne" : "tr.ov.perf.ddSince", { n: String(met.days) }) : null);
   const winSub = (met) => (met.status === "ok" && met.days > 0 ? t("tr.ov.perf.winSub", { w: String(met.wins || 0), n: String(met.days) }) : null);
   const six = [
-    [t("tr.ov.perf.cum"), m.cumulative_return, cum, null, "pctSigned", null, null],
+    [t("tr.ov.perf.cum"), m.cumulative_return, cum, tmpl("tr.ov.perf.accum", "tr.ov.perf.cumTip"), "pctSigned", null, null],
     [t("tr.ov.perf.dd"), m.max_drawdown, (met) => t("tr.ov.perf.ddTipOk", { n: String(typeof met.window_days === "number" ? met.window_days : 0) }), t("tr.ov.perf.ddTipGating"), "drawdown", null, null],
     [t("tr.ov.perf.curDd"), m.current_drawdown, def("tr.ov.perf.curDdTip"), tmpl("tr.ov.perf.accum", "tr.ov.perf.curDdTip"), "drawdown", null, ddSub],
     [t("tr.ov.perf.ann"), m.annual_return, win("tr.ov.perf.annTipOk"), t("tr.ov.perf.annTipGating"), "pctSigned", null, null],
@@ -8933,7 +8933,7 @@ function trPerfCell([name, met0, tipOk, tipGate, kind, tipEst, subOf]) {
       const parts = t(Math.round(met.value) === 1 ? "tr.ov.perf.daysOne" : "tr.ov.perf.days", { n: "\u0001" }).split("\u0001");
       sv.textContent = ""; if (parts[0]) sv.appendChild(trEl("span", "dunit", parts[0])); sv.append(r.text); if (parts[1]) sv.appendChild(trEl("span", "dunit", parts[1]));
     }
-  } else sv = trEl("div", "sv gating", t("tr.ov.perf.gating"));   // gating:小一號 muted「—」,為什麼沒有數字在 tooltip
+  } else sv = trEl("div", "sv na", t("tr.ov.perf.gating"));   // 缺值「—」,為什麼沒有數字在 tooltip
   return { sl, sv, sub: subOf ? subOf(met) : null };
 }
 /* 沒有績效可看時標題旁那一顆,跟標題、區間鈕同一行(trOvCurve 畫;spec empty-no-sentences §2 第 10、11 列),不打端點(C-8.1):
@@ -10257,8 +10257,8 @@ function trOvEvents(r, z) {
   /* 讀不到就說讀不到:絕不可以把「這一輪沒讀到」畫成「這段期間沒有事件」(同權益曲線的先例——讀不到就不畫,不斷言)。
      報告裡的那幾種(下單、現在的 HALT、下單失敗)是另一個來源,讀得到就照列,所以這一句是加在清單上面、不取代清單。 */
   if (TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t("tr.ov.evUnreach")));
-  if (!rows.length && z && !TR.ov.uiErr) return document.createDocumentFragment();
-  if (!rows.length) { if (!TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t("tr.ov.evEmpty"))); return frag; }
+  if (!rows.length && (z || trOvFew(TR)) && !TR.ov.uiErr) return document.createDocumentFragment();   // 不到兩筆紀錄時沒有區間鈕,「這段期間」沒有東西可以指(同網頁 renderOverTab)
+  if (!rows.length) { if (!TR.ov.uiErr) frag.appendChild(trEl("div", "pf-state", t(!TR.ov.curve && !TR.ov.curveErr ? "tr.loading" : "tr.ov.evEmpty"))); return frag; }   // 紀錄有幾筆還沒讀到:先不寫「沒有事件」,免得寫出來又整塊收掉
   rows.sort((a, b) => b.ms - a.ms);
   // 240px 的捲動容器;一天一組 .ev-group,日期標 sticky 只釘在自己那組的範圍內(trade.css)。tabindex 由 trEvListFocus 在畫完後決定
   const list = trEl("div", "ev-list"); list.setAttribute("role", "region"); list.setAttribute("aria-labelledby", "tr-ev-label"); frag.appendChild(list);
@@ -11613,12 +11613,12 @@ function envPaint() {
   /* 雲端通了、但還有一支在等著送上來 → 中欄**不放行**到自動下單頁:留在 #cv-empty,換成「準備好了」卡(規格 §2)。
      用 kind === "running" 判,**不可以**用 hoCloudLive():後者多要求「1 小時內同步過」,
      於是「running 但讀不到」那一態 gate 會是 false、卡不出現、人照樣掉在自動下單頁——正是要修的那一格 */
-  const gk = envGated(), ready = gk === "ready", gate = !!gk;
+  const gate = !!envGated();
   $("side-nav").hidden = gate; $("strat-head").hidden = gate;
   // 雲端還沒放行時側欄不寫字:中欄的 #cv-empty 已經逐態講了同一件事(沒有主機、啟動中、讀不到、準備好了)
   $("strat-list").hidden = cloud; $("strat-list-cloud").hidden = !cloud || gate;
-  // 雲端沒主機(不是「準備好了」那一態):左欄沒東西可列,系統代收成細軌,不動用戶的收合偏好(設計師裁定 0.1.60 #7)
-  if (typeof paneSideForce === "function") paneSideForce(cloud && gate && !ready);
+  // 雲端還沒放行(含「準備好了」):左欄沒東西可列,系統代收成細軌,不動用戶的收合偏好(設計師裁定 0.1.60 #7、empty-no-sentences S3)
+  if (typeof paneSideForce === "function") paneSideForce(cloud && gate);
   // 雲端視角的 placeholder。走 dataset:換語言時 applyStatic 會照 data-i18n-ph 重填
   const inGate = envInputGate();
   const phKey = !cloud ? "ws.placeholder" : !inGate || kind === "loading" ? "chat.ph.cloud" : kind === "unreach" ? "chat.ph.cloudUnreach" : "chat.ph.cloudGate";

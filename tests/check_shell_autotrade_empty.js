@@ -255,7 +255,7 @@ ok("總覽:Z 時權益曲線、事件沒有資料整區不畫(連標題);讀不�
   && /z: !!z, other: Math\.max\(all\.length, srv \? srv\.pts\.length : 0\) >= 2 \}\);\n  const frag = document\.createDocumentFragment\(\); if \(plan\.hide\) return frag;/.test(cutF(src, "trOvCurve"))
   && (() => { const c = {}; require("vm").runInNewContext(cutF(src, "trOvPlan") + "\nthis.p = trOvPlan;", c); const h = (o) => c.p({ total: null, n: 0, now: false, loaded: true, err: false, z: true, other: false, ...o }).hide;
     return h({}) && h({ n: 1 }) && h({ total: 1, n: 1, now: true }) && !h({ err: true }) && !h({ loaded: false }) && !h({ other: true }) && !h({ total: 5 }) && !h({ z: false }); })()
-  && /if \(!rows\.length && z && !TR\.ov\.uiErr\) return document\.createDocumentFragment\(\);/.test(cutF(src, "trOvEvents")));
+  && /if \(!rows\.length && \(z \|\| trOvFew\(TR\)\) && !TR\.ov\.uiErr\) return document\.createDocumentFragment\(\);/.test(cutF(src, "trOvEvents")));
 ok("部位霧鋪滿整欄(同策略組合頁的霧):寬螢幕 A 版起中欄沒有頁面上限,trade.css 不再對 #tr／#po 的 .pf 子元素設 max-width,霧自然整欄寬", (() => { const css = fs.readFileSync(path.join(R, "trade.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   return !/#(tr|po) > \.pf[^{]*\{[^}]*max-width/.test(css) && !/#(tr|po) > \.main-head \{[^}]*max-width/.test(css); })());
 

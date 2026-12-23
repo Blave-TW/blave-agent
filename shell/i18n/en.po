@@ -2913,7 +2913,7 @@ msgid "tr.ov.perf.login"
 msgstr "Log In to See Performance"
 
 msgid "tr.ov.perf.uploadOn"
-msgstr "Turn On Upload to See Performance"
+msgstr "Turn On Upload"
 
 msgid "tr.ov.perfUnreachLocal"
 msgstr "Can’t read portfolio performance right now. This will retry shortly."

@@ -263,7 +263,7 @@ ok("trEvApiLevel:P1/P2/P3 → 1/2/3;缺、小寫、P4、數字、非物件 → n
   ok("讀不到:catch 也記成 uiErr(不是靜靜給一個空清單),不往上拋", /catch \(_\) \{ if \(stale\(\)\) return; S\.ov\.ui = \[\]; S\.ov\.uiErr = true; \}/.test(load) && /S\.ov\.uiErr = !ev \|\| ev\.code !== "OK";/.test(load));
   const ev = cut("  if (TR.ov.uiErr) frag.appendChild", "  rows.sort(");
   ok("讀不到:畫既有語氣的那一句(pf-state,沒有新元件 / 新 token),而且**不**畫「這段期間沒有事件」",
-    /frag\.appendChild\(trEl\("div", "pf-state", t\("tr\.ov\.evUnreach"\)\)\);/.test(ev) && /if \(!rows\.length\) \{ if \(!TR\.ov\.uiErr\) frag\.appendChild\(trEl\("div", "pf-state", t\("tr\.ov\.evEmpty"\)\)\); return frag; \}/.test(ev));
+    /frag\.appendChild\(trEl\("div", "pf-state", t\("tr\.ov\.evUnreach"\)\)\);/.test(ev) && /if \(!rows\.length\) \{ if \(!TR\.ov\.uiErr\) frag\.appendChild\(trEl\("div", "pf-state", t\(!TR\.ov\.curve && !TR\.ov\.curveErr \? "tr\.loading" : "tr\.ov\.evEmpty"\)\)\); return frag; \}/.test(ev));
   ok("讀不到:報告來源(下單 / HALT / 下單失敗)仍照列——那一句加在清單上面,不取代清單", ev.indexOf("evUnreach") < ev.indexOf("rows.length"));
   ok("重畫判準吃得到 uiErr(讀不到 → 讀到了要重畫)", /TR\.ov\.ui, TR\.ov\.uiErr,/.test(src) && /ui: \[\], uiErr: false,/.test(src));
   // ui 與 uiErr 是一組:登出 / 換帳號清掉上一個人的清單時,那個「讀不到」也要一起清(不然新帳號第一幀掛著上一個人的錯)

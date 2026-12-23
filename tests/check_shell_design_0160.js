@@ -157,6 +157,6 @@ class N {
     vm.runInNewContext(cutFn(app, "upPillClick") + "\n" + cutFn(app, "upPillBusy") + "\nupPillClick(btn);", Object.assign(c2, { btn }));
     ok("⑥ 代收時細軌更新圓鈕被鎖:title 與 aria-describedby 都指到 busy.update、念一次、記 lock;不展開側欄、不寫藏著的列", btn.title === "busy.update" && btn.attrs["aria-describedby"] === "up-rail-why"
       && btn.next && btn.next.textContent === "busy.update" && btn.next.className === "sr-only" && said.join() === "busy.update" && hit.join() === "update" && toggled.length === 0, { t: btn.title, toggled }); }
-  ok("⑥ envPaint 在雲端沒主機(不含「準備好了」)時叫 paneSideForce", /paneSideForce\(cloud && gate && !ready\)/.test(trade)); }
+  ok("⑥ envPaint 在雲端還沒放行時叫 paneSideForce,含「準備好了」那一態(側欄沒有字、沒有清單)", /const gate = !!envGated\(\);/.test(trade) && /paneSideForce\(cloud && gate\);/.test(trade)); }
 
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

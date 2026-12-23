@@ -2189,8 +2189,12 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const more = cls(all, "ov-mi"), msv = (i) => cls(flat(more[i]), "sv")[0], mtip = (i) => cls(flat(more[i]), "tip")[0].textContent;
       ok("ok 格:累積報酬 +12.34% 綠、最大回撤 −6.10% 紅(tooltip 帶 {n} 天);交易次數 1,234 收進「更多指標」第 2 個", stats.length === 6 && sv(0).textContent === "+12.34%" && sv(0).className.includes("pos")
         && sv(1).textContent === "−6.10%" && sv(1).className.includes("neg") && tip(1) === 'tr.ov.perf.ddTipOk|{"n":"12"}' && more.length === 7 && msv(1).textContent === "1,234" && tip(0) === "tr.ov.perf.cumTip");
-      ok("accumulating 格:「資料累積中」(gating,不是壞值);帶 reason 的 tooltip 用 reason 那句、{d} 代入定義句;不帶的用 gating 那句", stats.length === 6
-        && sv(3).textContent === "tr.ov.perf.gating" && sv(3).className.includes("gating") && tip(3) === "tr.ov.perf.reason.flowMerged" && sv(4).textContent === "tr.ov.perf.gating" && tip(4) === "tr.ov.perf.sharpeTipGating");
+      ok("accumulating 格:「—」(缺值 .na);帶 reason 的 tooltip 用 reason 那句、{d} 代入定義句;不帶的用 gating 那句", stats.length === 6
+        && sv(3).textContent === "tr.ov.perf.gating" && sv(3).className === "sv na" && tip(3) === "tr.ov.perf.reason.flowMerged" && sv(4).textContent === "tr.ov.perf.gating" && tip(4) === "tr.ov.perf.sharpeTipGating");
+      { const tcss = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"), P3 = JSON.parse(JSON.stringify(PERF)); P3.metrics.cumulative_return = { value: null, status: "accumulating" }; P3.metrics.sortino = { value: null, status: "accumulating" };
+        const a3 = paint(bag("cloud", { curve: CLOUD, perf: P3, gate: "on" })), s3 = flat(cls(flat(cls(a3, "perf-stats")[0]), "stat")[0]);
+        ok("累積報酬累積中:「—」是缺值的樣子,提示講還在累積、帶定義句(不是只剩定義);更多指標的「—」同一個樣子,顏色走 --ink-disabled", cls(s3, "sv")[0].className === "sv na" && cls(s3, "tip")[0].textContent === "tr.ov.perf.accum" && cls(flat(cls(a3, "ov-mi")[2]), "sv")[0].className === "sv na"
+          && [".ov-stats", ".ov-mi"].every((x) => tcss.includes(x + " .sv.na { color: var(--ink-disabled); }")) && !/\.sv\.gating/.test(tcss)); }
       ok("estimate 格(更多指標第 1 個):波動印真數字 45.67%、muted(est);tooltip 講樣本 30 小時", more.length === 7 && msv(0).textContent === "45.67%" && msv(0).className.includes("est") && mtip(0) === 'tr.ov.perf.volTipEstHours|{"n":"30"}');
       // reason 是平台給的字串:原型上的鍵不算、認不得的退回概括那句;estimate 講不出樣本量 → 退回累積中
       const P2 = JSON.parse(JSON.stringify(PERF)); P2.metrics.annual_return.reason = "constructor"; P2.metrics.sharpe.reason = "newcode"; P2.metrics.volatility = { value: 0.1, status: "estimate", reason: "flow_merged" }; P2.metrics.max_drawdown = { value: 0.1, status: "estimate" };
@@ -2788,7 +2792,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("下單紀錄:有錢的單 → 表下單位那一行照出", all.some((n) => n.className === "pf-foot unit-note")); }
     ok("下單紀錄:全是口數單 → 表下「金額單位」那一行不出(沒有對象)", !paintHist([CAP, CAP_SPEC]).some((n) => n.className === "pf-foot unit-note"));
     /* ── spec-0.1.19 §1:成交列移出事件、標題列右側「成交 N 筆 · 看交易歷史」、一天一組 .ev-group ── */
-    { const paintEv = (report, days = 7) => { ctx.TR = { st: { report }, list: [], ov: { days, ui: [], uiErr: false } }; ctx.tabbed = null; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)); };
+    { const paintEv = (report, days = 7, o = {}) => { ctx.TR = { st: { report }, list: [], ov: { days, ui: [], uiErr: false, curve: { curve: [] }, ...o } }; ctx.tabbed = null; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)); };
       const err = { ts: now - 30, symbol: "BTCUSDT", error: "boom" };
       const all = paintEv({ orders: [CAP, BTC], order_errors: [err] }), rows = all.filter((n) => n.className === "ev-row").map((r) => r.textContent);
       ok("§1.1 事件不含成交列:買進／賣出不出現在 .ev-row;下單失敗(order_error)照列", !rows.some((x) => /tr\.buy|tr\.sell|TX2610|500TWD/.test(x)) && rows.length === 1 && /tr\.ov\.evErr/.test(rows[0])
@@ -2890,6 +2894,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         !!paintEv({ orders: [{ ...CAP, ts: now - 8 * 86400 }] }).some((n) => n.className === "pf-acts ev-fills")
         && !paintEv({ orders: [{ ...CAP, exchange: "paper" }], venues: { president: { credentials: true, pair: true, order: true, account: true } } }).some((n) => n.className === "pf-acts ev-fills")
         && (() => { const e = paintEv({ orders: [] }); return e.some((n) => n.className === "pf-state" && n.textContent === "tr.ov.evEmpty") && !e.some((n) => n.className === "ev-list"); })());
+      { const say = (a) => a.filter((n) => n.className === "pf-state").map((n) => n.textContent).join(), at = (o, r = {}) => paintEv({ orders: [], ...r }, 7, o);
+        ok("紀錄不到兩筆又沒有事件:整塊不出(連標題);有事件、讀不到照出;兩筆以上或舊的來源沒帶 total 時照舊一句", [0, 1].every((total) => at({ total }).length === 1)
+          && at({ total: 1 }, { order_errors: [err] }).some((n) => n.className === "ev-row") && say(at({ total: 0, uiErr: true })) === "tr.ov.evUnreach" && [2, null].every((total) => say(at({ total })) === "tr.ov.evEmpty"), J([0, 1, 2, null].map((total) => say(at({ total })))));
+        ok("還不知道有幾筆紀錄:寫載入中,不先寫「沒有事件」再收掉", say(at({ curve: null })) === "tr.loading" && say(at({ curve: null, curveErr: true })) === "tr.ov.evEmpty"); }
       /* d0 釘在台北當天 12:00:這條要 d0-60 與 d0-120 落在同一天、d0-86400-60 落在前一天。用真的現在時刻的話,
          00:00–00:02 之間跑 d0-120 會跨到前一天、多分出一組而假紅;中午離兩邊的午夜都夠遠 */
       { const d0 = Math.floor((Date.now() / 1000 + 8 * 3600) / 86400) * 86400 + 12 * 3600 - 8 * 3600, e2 = [{ ts: d0 - 60, symbol: "A", error: "x" }, { ts: d0 - 120, symbol: "B", error: "y" }, { ts: d0 - 86400 - 60, symbol: "C", error: "z" }];
