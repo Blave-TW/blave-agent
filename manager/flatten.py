@@ -461,6 +461,26 @@ def _unreadable_hold(venue, path, key, side, now):
     return (True, until, why if at else "out") if until > now else (False, None, None)
 
 
+def _unread_gone(vid, key, side):
+    """The bot's lots a close sent before took off the account with no report, while the park file does not tell
+    (reconciler._unread_filled): they are closed, and closing them again takes the user's. 0.0 when not known."""
+    venue = venue_of(vid)
+    path = {venue_traits.CAPITAL: CAPITAL_PENDING_PATH, _SINOPAC: SINOPAC_PENDING_PATH, venue_traits.PRESIDENT: PRESIDENT_PENDING_PATH}.get(venue)
+    if not path:
+        return 0.0
+    try:
+        _park_rows(path)
+        return 0.0   # the claim's to settle
+    except (OSError, ValueError):
+        pass
+    try:
+        nets = _president_base() if venue == venue_traits.PRESIDENT else (_capital_base if venue == venue_traits.CAPITAL else _sinopac_base)(key)
+        return _reconciler()._unread_filled(path, venue, key, -1.0 if side == "long" else 1.0, nets)
+    except Exception as e:
+        logging.error(f"[{vid}] {key}: whether the close before filled is not known ({type(e).__name__}: {e})")
+        return 0.0
+
+
 def _sinopac_close_queued(key, side, now=None):
     """(held, until, why, as _close_held): a 永豐 close of `key` that did not fill. Sent before the open it may
     sit queued: whether 永豐 refuses a second one beside it is not known, so held to that open plus settle, as the
@@ -2260,6 +2280,17 @@ def _flatten():
                     _record_order_error(key, vid, *_held_row(vid, key, until, hold_why))
                     errors += 1
                     continue
+                gone = _unread_gone(vid, key, side) if book_lots else 0.0
+                if gone:
+                    size = min(size, float(book_lots) - gone)
+                    logging.warning(f"[{vid}] {key}: the account is {gone:g} short by the close sent before — counted as filled")
+                    unclosed.add(key)   # the claim takes them off the book once the park file reads
+                    own_by.get(vid, {}).pop(key, None)
+                    _note(vid, key, "unconfirmed")
+                    _say_unclear(key, vid, "more" if size > 0 else "none")
+                    errors += 1
+                    if size <= 0:
+                        continue
                 held_back = _held(vid, key)
                 beside = own_by.get(vid, {}).get(key)
                 if not held_back and book_lots and beside is not None:

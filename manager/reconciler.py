@@ -831,6 +831,10 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     except Exception as e:  # a close still goes; a 'sent' below then parks with no baseline
         logging.warning(f"[reconciler/capital] {root}: account read for the park baseline failed ({e})")
         base = None
+    if reduce_only and unread:
+        lots = _less_unread_filled(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, signed_diff, lots, base)
+        if not lots:
+            return False
     env = _dotenv_env()
     # the Read-Your-Writes mark is written by the order lib, around the send
     try:
@@ -1531,8 +1535,14 @@ def _unread_known(path, venue, root, lots):
         legs = [{'at': s['at'], 'lots': left, 'queued_until': s['queued_until'], 'intent': s['intent'], 'status': res.get('status'),
                  'statuscode': res.get('statuscode'),
                  'broker_ack': res.get('status') == 'sent' if s['venue'] == venue_traits.CAPITAL else bool(res.get('broker_ack'))}] if left else []
-        rows[s['key']] = {'root': s['root'], **({} if isinstance(s['base'], dict) or s['base'] is None else {'net_expected': float(s['base']) + filled}),
-                          **old, 'lots': float(old.get('lots') or 0) + left, 'legs': (old.get('legs') or []) + legs}
+        what, base = 'months_expected' if s['base'] is None or isinstance(s['base'], dict) else 'net_expected', old
+        if what not in old:
+            base = {what: s['base']}
+        exp = base[what]   # what the account should show with no fill but the reported ones, as the parks keep it
+        if filled and exp is not None:
+            code = str(res.get('symbol') or '').strip().upper()
+            exp = {**exp, code: float(exp.get(code) or 0) + filled} if isinstance(exp, dict) else float(exp) + filled
+        rows[s['key']] = {'root': s['root'], **old, what: exp, 'lots': float(old.get('lots') or 0) + left, 'legs': (old.get('legs') or []) + legs}
     return {k: r for k, r in rows.items() if root is None or r.get('root') == root}
 
 
@@ -1541,6 +1551,48 @@ def _unread_rows(path, venue, root, lots):
     no longer: nothing claims a row here."""
     now = time.time()
     return {k: r for k, r in _unread_known(path, venue, root, lots).items() if _row_queued(r, now)}
+
+
+def _unread_filled(path, venue, root, lots, nets):
+    """How many lots of `root` the closes sent and never reported took off the account while the park file does not tell: one
+    contract month is short by just what was sent, all of it or its last order alone (_claimed_part). They count as filled —
+    sent again they would be the user's own. 0.0 whenever that is not what the account (`nets`) shows, or it cannot be told."""
+    got = 0.0
+    for key, row in _unread_known(path, venue, root, lots).items() if nets is not None else ():
+        legs, one = row.get('legs') or [], 'net_expected' in row
+        exp = {key: row['net_expected']} if one else row.get('months_expected')
+        if key == '?' or exp is None or not legs or row.get('halted') or any(float(l.get('lots') or 0) * lots <= 0 for l in legs) \
+                or _row_booked(key if one else f'{venue}:{key}', row) is not False:
+            continue
+        moved = [d for c in (exp if one else {*exp, *nets}) if abs(d := float(nets.get(c) or 0) - float(exp.get(c) or 0)) > 1e-9]
+        if len(moved) == 1 and any(abs(moved[0] - float(n)) < 1e-9 for n in (row['lots'], legs[-1]['lots'])):
+            got += abs(moved[0])
+    return got
+
+
+_filled_told = set()   # (broker, root) said since this process started
+
+
+def _less_unread_filled(path, venue, root, signed_diff, lots, nets):
+    """`lots` of a close about to go, less what an unreported one before it already closed (_unread_filled); 0 = nothing to send.
+    With the signal out and lots still there the user is asked to look at them, once."""
+    from lib import portfolio
+    gone = _unread_filled(path, venue, root, signed_diff, nets)
+    if not gone:
+        return lots
+    left = max(0, int(round(lots - gone)))
+    logging.warning(f"[reconciler/{venue}] {root}: the account is {gone:g} short by the close sent before — counted as filled, "
+                    f"{left} of {lots} sent")
+    if left:
+        return left
+    _closes_deferred.add(root)
+    book = float((portfolio.ledger_positions(venue).get(root) or {}).get('qty') or 0)
+    if (venue, root) not in _filled_told:
+        _filled_told.add((venue, root))
+        guard.audit('close_seen_filled', venue=venue, symbol=root, lots=gone, book=book)
+        if lots >= book - 1e-9:
+            getattr(portfolio, '_tell_left_open', lambda *a: None)(root, venue)   # a half-updated lib
+    return 0
 
 
 def _close_may_be_out(rows):
@@ -2475,6 +2527,10 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
         _note_president_wait(sym, signed_diff, rows)
         _closes_deferred.add(sym)
         return False
+    if reduce_only and unread:
+        lots = _less_unread_filled(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym, signed_diff, lots, net_before)
+        if not lots:
+            return False
     session_closed = getattr(order_president, 'SessionClosed', ())
     if reduce_only:
         try:
@@ -2893,6 +2949,10 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     except Exception as e:  # a close still goes; a park then has no baseline (as 群益's)
         logging.warning(f"[reconciler/sinopac] {sym}: account read for the park baseline failed ({e})")
         base = None
+    if reduce_only and unread:
+        lots = _less_unread_filled(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, sym, signed_diff, lots, base)
+        if not lots:
+            return False
     requested = lots if action == 'buy' else -lots
     try:
         result = order_sinopac.place_futures_market_order({}, sym, action, lots, intent,

@@ -654,9 +654,13 @@ fill could silently go missing from the book now fail loud instead:
   order's number, send time, lots, contract, broker status and the lots the account held before it), so a restart puts
   it back too, and one that close-all sent; while one is there the park record counts as unreadable. Close-all goes by
   the same small files and the same 16 minutes (row `manual_close_required`, reason `queued` with `until`; before the
-  open `no_record`). Never delete, edit or move one. Two gaps: a file that never reads again (a close that filled late and the user's own lots in the same
-  month: the close sent after the wait takes the user's), and a small file that could not be written either (a full
-  disk) with a restart before the park file reads (an entry that filled is bought again). The row in
+  open `no_record`). Never delete, edit or move one. Before a second close goes, both read the account: one contract
+  month short by just what the unreported close asked for = it filled, and those lots are not sent again (audit
+  `close_seen_filled`; rows `position_left_open` / `close_book_unclear` ask the user to look; the book follows once the
+  file reads). Lots the user closed by hand in just that number read the same. An account that cannot be read, or a
+  send with no account read before it, leaves it as before: the close goes. Two gaps: that one, with the user's own lots
+  in the same month, and a small file that could not be written either (a full disk) with a restart before the park
+  file reads (an entry that filled is bought again). The row in
   `manager/order_errors.json` asks the user to check the order at the broker;
 - a 統一 / 群益 / 永豐 send whose park record (`state/*_pending_sent.json`) cannot be saved: the row
   goes to the park file's side file (`<park file>.unsaved`) and HALT is tripped; a restart reads it
