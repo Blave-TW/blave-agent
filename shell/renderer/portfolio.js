@@ -1487,7 +1487,7 @@ function mgApplyWhy(d, quoteMissing, changed, reread) {
     return unk.length ? trUnknownWhyKey(unk, (trReport() || {}).states) : "mg.applyWhyQuote";
   }
   if (d.eff === null) return !d.gap || d.gap === "mg.needSize" ? "mg.needFund" : d.gap;   // 照頁面上那三格的順序講缺哪一格:投入資金 → 口徑 → 目標值
-  if (TR.save && TR.save !== "failed") return "tr.saving";
+  if (TR.save && TR.save !== "failed") return trSaveHere(TR) ? "tr.saving" : "mg.applyWhyWait";
   if (!TR.listLoaded || (TR.env === "cloud" && !(TR.st && TR.st.alive))) return "mg.applyWhyWait";
   if (!changed) return "mg.applyWhySame";
   if (reread) return "mg.unitReread";

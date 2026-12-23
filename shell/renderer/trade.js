@@ -2618,18 +2618,30 @@ function trWholeGo(r) { return (a) => trWholeStartIn(a) && !trHlDead(r, a); }
 function trWholeStay(r) { return trMulti(r) && !r.__acct ? trAcctList(r, (v) => trVenueLabel(v, true)).filter((a) => trWholeStartIn(a) && trHlDead(r, a)) : []; }
 function trWholeNone(r) { return trWholeStay(r).length > 0 && !trAcctList(r).some(trWholeGo(r)); }   // 啟動後一個帳戶都不會下單
 // 存完有沒有兩個以上的帳戶分到金額(macct_alloc 的送出條件,同網頁 workspace_alloc_saved)
-/* 雲端:上一筆存的帳戶那一欄還沒落地(等回報中;或「主機還沒套用」6 分鐘內)時,不准存另一個帳戶——底稿是回報,別的帳戶那幾欄取自回報,
+/* 上一筆存的帳戶那一欄還沒落地(等回報中;或「主機還沒套用」6 分鐘內)時,不准存另一個帳戶——底稿是回報,別的帳戶那幾欄取自回報,
    這時存 B 會把 A 寫回舊值(= 網頁 pfAllocLanded／workspace_acct_alloc_pending,6 分鐘同 PF 那條)。回卡住的帳戶 id 或 null */
 const TR_ALLOC_PIN_MS = 6 * 60 * 1000;
 function trAllocBusy(S, acct, now) {
   // 送出到 ack 之間、或結果不明(主機可能已經寫了)那一筆也算,6 分鐘內(程式稽核 r2 N3;= 網頁送出前就記的 pfAllocInflight)
   // 那個帳戶已經解除就不擋:底稿沒有它那一欄,晚到的那一筆機器也不收(NO_ACCOUNT)。還在途的照擋——這時存會併進那一趟(trSend 單飛)而沒送出
   const over = (id) => !(S.sending && S.sending.amounts) && trAcctGone(S.st && S.st.report, id);
-  if (S.allocInflight && S.allocInflight.acct !== acct && now - (S.allocInflight.at || 0) < TR_ALLOC_PIN_MS && !over(S.allocInflight.acct)) return S.allocInflight.acct;
+  if (S.allocInflight && S.allocInflight.acct !== acct && now - (S.allocInflight.at || 0) < TR_ALLOC_PIN_MS && !over(S.allocInflight.acct) && !trAllocLanded(S, S.allocInflight)) return S.allocInflight.acct;
   if (S.sent && S.sentAcct && S.sentAcct !== acct) return S.sentAcct;
   if (S.notApplied && S.notAppliedAcct && S.notAppliedAcct !== acct && !over(S.notAppliedAcct) && now - (S.sentAt || 0) < TR_ALLOC_PIN_MS) return S.notAppliedAcct;
   return null;
 }
+/* 在途那一筆(兩邊都記)。這台電腦的回條比回報先到(daemon 先寫回條才重建狀態檔),回條一到就放會拿舊回報當底、把剛存的那個帳戶寫回去:
+   成功之後改記送出的那一欄(col),等回報對上、或已經被別處改成第三個值(trAllocLanded)才放。was = 同一個帳戶上一筆還沒落地的:這一筆被拒要還回去 */
+function trAllocLanded(S, f) { return !!f.col && ["same", "changed"].indexOf(trSentSettled(f.col, trSentRepOf((S.st || {}).report, f.acct), 0, f.before)) >= 0; }
+function trAllocSend(S, acct) { const p = S.allocInflight; S.allocInflight = { acct, at: Date.now(), was: p && p.acct === acct && p.col && !trAllocLanded(S, p) ? p : null, before: [trSentBeforeOf(S, acct)] }; }
+function trAllocAck(S, acct, res, al) {
+  const f = S.allocInflight, ok = !!(res && res.ok), unknown = !ok && trKindOf(res) === "unknown";
+  if (!f || f.acct !== acct || (S.env === "cloud" && unknown)) return;   // 雲端結果不明:記號留著,擋存別的帳戶
+  if (S.env === "cloud") { S.allocInflight = null; return; }   // 成功的交給 S.sent(等回報)
+  S.allocInflight = ok || unknown ? { acct, at: Date.now(), col: trAllocCol({ allocations: al }, acct, null), before: f.before.concat(f.was ? f.was.before.concat([f.was.col]) : []) } : f.was;
+}
+// 儲存中／已儲存／等回報的那一筆是不是策略組合現在看的這個帳戶(單帳戶一定是)
+function trSaveHere(S) { const a = S.save === "sent" ? S.sentAcct : S.saveAcct; return !a || !trPoElsewhere(S, a); }
 function trAllocMulti(al) { const ids = {}; Object.keys(al || {}).forEach((n) => Object.keys(al[n] || {}).forEach((id) => { if (Number(al[n][id]) > 0) ids[id] = 1; })); return Object.keys(ids).length >= 2; }
 /* 帳戶類拒收(機器的 ValueError 原句,= 網頁 PF_ACCT_REFUSE_RE;另收本機金鑰閘的 INCOMPLETE_PAIR、LIB_BROKEN、REJECTED)→ { code, other }。認不得回 null */
 const TR_ACCT_REFUSE_RE = /\b(SAME_ACCOUNT|ACCOUNT_ID_UNREADABLE|SINGLE_ONLY|ACCOUNT_LIMIT|MULTI_ACCOUNT_UNAVAILABLE|NO_ACCOUNT|NOT_MULTI_ACCOUNT|MACHINE_HALTED|RESTART_STOPPED|ONE_PER_MACHINE|OS_UNSUPPORTED|UNBIND_BUSY|ACCOUNT_MISMATCH|UPDATE_APP|UPDATE_WORKSPACE|BAD_NAME|INCOMPLETE_PAIR|LIB_BROKEN|REJECTED)\b(?:[:\s]+([a-z0-9_]+))?/;
@@ -3463,7 +3475,7 @@ function trCloudOwnerCheck(C) {
   const ep = trOwnerEp(C), moved = C.epoch != null && ep !== C.epoch;
   if (envCloudKind(C.st) === "signedOut" || moved) {
     trDraftLeave(C); C.edits = {}; C.raw = {}; C.bad = {}; C.a1 = null; C.poSeen = null;
-    C.sent = null; C.sentAcct = null; C.allocInflight = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.notAppliedAcct = null; C.save = null; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
+    C.sent = null; C.sentAcct = null; C.allocInflight = null; C.sentRep = null; C.sentBefore = null; C.notApplied = null; C.notAppliedAcct = null; C.save = null; C.saveAcct = null; C.saveStray = false; C.saveErr = null; C.saveUnknownAt = 0; C.reqIds = {}; C.reqFor = {}; C.sig.cfg = null; C.picked = null; C.ct = { edits: {}, basis: {}, sent: null }; C.mg = null;
     // 上一個人的過場與在途那一趟也不是這個人的:不清的話,B 按的暫停會併進 A 那一趟(trSend 單飛)而根本沒送出(稽核 M2)
     C.pending = null; C.pendBy = {}; C.acctErrs = {}; C.sending = {}; C.ub = null; C.exec = { edit: null, err: null, raw: null }; C.cxSaved = null; C.cxPend = null; C.spCx = null; C.spGo = null; C.spErr = null; C.spAdded = null; trAlert("", null, C);
     C.poGone = null; C.ubKeep = null;
@@ -3577,6 +3589,7 @@ function trPoGone() {
   const was = S.poSeen, ep = trOwnerEp(S);   // ep:雲端換了帳號,上一個人的帳戶不算
   const see = () => { const id = trPoAcct(r); return id ? { id, name: trAcctName(r, id, (v) => trVenueLabel(v, true)), ep, col: trAllocCol(r.config || {}, id, trAcctLegacy(r)) } : null; };
   if (trAcctList(r).some((a) => a.derived)) { if (!was) S.poSeen = see(); return false; }
+  if (S.saveStray) { S.saveStray = false; S.saveErr = null; S.sig.cfg = null; if (S.save === "failed") S.save = S.sent && S.env === "cloud" ? "sent" : null; }   // 清單回來了:「帳戶狀態剛變了」那一句收掉,草稿留著
   if (S.poNew && trAcctIn(r, S.poNew)) S.poNew = null;   // 回報帶到了:之後不見就是真的不見
   if (was && was.ep === ep && trMulti(r) && trAcctIn(r, was.id) && trPoAcct(r) !== S.poAcct) S.poAcct = was.id;
   S.poSeen = see();
@@ -5274,13 +5287,14 @@ async function trSaveAcctStart(S, o) {
   const send = async (col, waitAcct) => {
     if (!trSameOwner(S, owner)) return { ok: false, signin: true };
     if (!trAcctIn(rep(), id)) return { ok: false, text: t(trAcctGone(rep(), id) ? "macct.goneUnsaved" : "macct.changed", { name: acct.name }) };
-    const busy = cloud ? trAllocBusy(S, acct.id, Date.now()) : null;
+    const busy = trAllocBusy(S, acct.id, Date.now());
     if (busy) return { ok: false, text: t("macct.allocPending", { name: trAcctName(rep(), busy, (v) => trVenueLabel(v, true)) }) };
     const al = trAllocWith(rep().config || {}, acct.id, trAcctLegacy(rep()), col), args = waitAcct ? { allocations: al, wait_account: acct.id } : { allocations: al };
-    if (cloud) { const key = trAllocKey(acct.id, al) + (waitAcct ? "|wait" : ""); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; S.allocInflight = { acct: acct.id, at: Date.now() }; }
+    if (cloud) { const key = trAllocKey(acct.id, al) + (waitAcct ? "|wait" : ""); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
+    trAllocSend(S, acct.id);
     const res = cloud ? await trSend(S, "amounts", args, null, undefined, owner) : await S.api.tradeSend("amounts", args);
     if (trNotOwner(res)) return { ok: false, signin: true };
-    if (cloud && S.allocInflight && S.allocInflight.acct === acct.id && trKindOf(res) !== "unknown") S.allocInflight = null;
+    trAllocAck(S, acct.id, res, al);
     return { ok: !!(res && res.ok), res, al };
   };
   const why = (x) => { if (x.text) return x.text; const e = String((x.res && x.res.error) || ""), b = /\bWAIT_TYPE_B: 「([^」]+)」/.exec(e);
@@ -6198,7 +6212,7 @@ function trAmountTable(names, stored, states) {
   const frag = document.createDocumentFragment();
   frag.appendChild(poCfgSec());
   const total = trEl("div", "pf-total"), levCfg = trEl("div", "pf-foot lev"), bar = trEl("div", "pf-savebar"), cloud = TR.env === "cloud";
-  const acct = trPoAcctHere(), owner = trOwnerEp(TR), ubOn = () => !!acct && trPoUnbinding(acct), stray = () => trPoUnread(TR, trReport());   // 這張表畫的是誰的哪個帳戶:跟 names、stored 一起固定,存檔時比對(trCfOpen)
+  const acct = trPoAcctHere(), owner = trOwnerEp(TR), ubOn = () => !!acct && trPoUnbinding(acct);   // 這張表畫的是誰的哪個帳戶:跟 names、stored 一起固定,存檔時比對(trCfOpen)
   /* 雲端(spec-desktop-cloud-s4):跟本機同一張表、同一套驗證,只差三件——讀不到新狀態不給存(amounts 是整份覆蓋,
      拿舊報告當底會蓋掉別處剛改的)、存完要等主機回報才對得上(.pend 記號)、送出走 trSend(單飛 + request_id 沿用)。 */
   // 讀不到金額設定:兩個視角都擋(本機的回報也是 build_report(),amounts 一樣是整份覆蓋)
@@ -6236,17 +6250,17 @@ function trAmountTable(names, stored, states) {
   // 表上會變的只有空的新列:存了等於沒存,不給按(已存列的改動、移出、換合約、路由都算有東西可存)
   const onlyBlank = () => { const left = names.filter((n) => !trBlankNew(n, stored, TR.edits, TR.raw));
     return left.length < names.length && !trRouteDirty(trReport()) && !trCtDirty(left) && !trDirty(left, stored, TR.edits) && !left.some((n) => !(n in stored)) && !trRemoved(stored, trSendAmounts(TR.env, left, stored, TR.edits, trListNames())).length; };
-  const saveOff = () => anyBad() || stale || cfgBad || onlyBlank() || ubOn() || stray();
+  const saveOff = () => anyBad() || stale || cfgBad || onlyBlank() || ubOn();   // 清單讀不到(trPoUnread)不停用:多半一下就過,按了才由 trCfOpen 擋下、講一句
   const settles = TR.cfgSettles = [];   // 每一格的離開欄位驗證:按「儲存」時全部重跑一次,不靠 blur 有沒有先發生(稽核 audit-0.1.13-web S1);自動儲存也跑這一份
   let svBtn = null;   // 儲存鈕:blur 時只更新它的 disabled,不重建整列——打完直接點「儲存」時,mousedown 要落在還活著的那顆鈕上(稽核 R3)
   const paintBar = () => {
     bar.textContent = ""; bar.hidden = false;
-    if (TR.save === "saving") { bar.appendChild(trEl("span", "txt", t("tr.saving"))); return; }
-    if (TR.save === "saved") { const ok = trEl("span", "txt ok", t("tr.saved")); ok.setAttribute("role", "status"); bar.appendChild(ok); return; }
+    if (TR.save === "saving" && trSaveHere(TR)) { bar.appendChild(trEl("span", "txt", t("tr.saving"))); return; }
+    if (TR.save === "saved" && trSaveHere(TR)) { const ok = trEl("span", "txt ok", t("tr.saved")); ok.setAttribute("role", "status"); bar.appendChild(ok); return; }
     // dirty 含 picker 的草稿(0.1.26:新勾的、被取消勾選的,金額 0 也算):被取消勾選的那列已經從表上消失,儲存列是它唯一的出口;換了合約也算
     const dirty = trDirty(names, stored, TR.edits) || anyBad() || trPickDirty(TR.picked, stored, hidden) || trCtDirty(names);
     const routeDirty = !dirty && !sentOn && trRouteDirty(trReport());   // 路由跟現在綁的那家不同:沒改金額也要能存一次
-    if (!(ubOn() || stray())) TR.saveWhy = null;
+    if (!ubOn()) TR.saveWhy = null;
     // 剛才那個帳戶解除了、改的金額沒存(trPoGone):講到用戶改了這個帳戶為止
     if (dirty) TR.poGone = null;
     if (TR.poGone && !TR.poGoneSaid && $("del-scrim").hidden) { TR.poGoneSaid = true; srSay(TR.poGone); }
@@ -6271,10 +6285,10 @@ function trAmountTable(names, stored, states) {
     }
     // 沒連帳戶、有草稿:〔還原〕〔連接帳戶〕,不留〔儲存〕(spec connect-autosave §2-1);停用條件同〔儲存〕。收下金鑰後由 cfgAutoCheck 自動存一次
     const cxDraft = dirty && TR.save !== "failed" && trCfgCxDraft();
-    // 這個帳戶正在解除、或它的狀態讀不到:〔儲存〕停用的原因,出現時念一次,停用的鈕指到這一句
-    const offWhy = ubOn() ? t("macct.unbindNoSave", { name: trAcctName(trReport(), acct, (v) => trVenueLabel(v, true)) }) : stray() && TR.save !== "failed" ? t("macct.unreadSave", { name: TR.poSeen.name }) : null;
+    // 這個帳戶正在解除:〔儲存〕停用的原因,出現時念一次,停用的鈕指到這一句
+    const offWhy = ubOn() ? t("macct.unbindNoSave", { name: trAcctName(trReport(), acct, (v) => trVenueLabel(v, true)) }) : null;
     if (offWhy && dirty && !cfgBad && !stale) { const w = trEl("span", "txt", offWhy); w.id = "po-save-why"; bar.appendChild(w); if (TR.saveWhy !== offWhy) { TR.saveWhy = offWhy; srSay(offWhy); } }
-    else if (TR.save === "failed") { const tx = bar.appendChild(trEl("span", "txt err", TR.saveErr || t("tr.cmdFailed")));
+    else if (TR.save === "failed" || (TR.save === "saving" && TR.saveErr && TR.saveErrAcct === acct)) { const tx = bar.appendChild(trEl("span", "txt err", TR.saveErr || t("tr.cmdFailed")));
       if (TR.saveStale && !trAutoFor(TR, Date.now())) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false));   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動;機器會自己重跑時句尾不接鈕(〔請 agent 修正〕在框裡那一列)
       // 團隊主機的拒收(renderer/team.js teamErrBtn):建立者〔強制放開〕——放開之後錯誤句收掉、焦點回〔儲存〕,金額由建立者自己按、自己確認
       // (不替他按;設計 SPEC §十);版本衝突、讀不到版本是〔重新載入〕
@@ -6284,7 +6298,8 @@ function trAmountTable(names, stored, states) {
     else { bar.hidden = !dirty && !routeDirty; bar.appendChild(trEl("span", "txt", cfgBad ? (cloud ? t("tr.cloud.cfgUnread") : t("tr.cfgUnreadLocal")) : stale ? t("tr.cloud.saveStale") : routeDirty ? t("tr.routeSave") : "")); }   // 有改動時只放兩顆鈕(同網頁):「尚未儲存」那句退場
     const rv = trEl("button", "pf-cancel", t("tr.revert")); rv.type = "button"; rv.dataset.fk = "revert";
     // 還原 = 回到底稿(雲端存完還沒對上時是送出的那一份);picker 的草稿一起放掉(新勾的列消失、被取消勾選的列帶原金額回來);內容變了,request_id 也跟著換(S4 §4)
-    rv.addEventListener("click", () => { TR.edits = {}; TR.bad = {}; TR.raw = {}; TR.picked = null; TR.a1 = null; TR.ct.edits = {}; TR.ct.basis = {}; delete TR.reqIds.amounts; TR.saveUnknownAt = 0; TR.save = TR.sent && cloud ? "sent" : null; TR.saveErr = null; TR.sig.cfg = null; poPaintCfg(); $("po-h").focus(); });
+    rv.addEventListener("click", () => { TR.edits = {}; TR.bad = {}; TR.raw = {}; TR.picked = null; TR.a1 = null; TR.ct.edits = {}; TR.ct.basis = {}; if (TR.save !== "saving") { delete TR.reqIds.amounts; TR.saveUnknownAt = 0; TR.save = TR.sent && cloud ? "sent" : null; }   // 還在送的是別的帳戶那一筆:它的記號不動
+      TR.saveErr = null; TR.sig.cfg = null; poPaintCfg(); $("po-h").focus(); });
     if (cxDraft) {
       const cb = trEl("button", "btn-fill", t("cx.connect")); cb.type = "button"; cb.dataset.fk = "cx-draft";
       cb.disabled = saveOff(); svBtn = cb;
@@ -6294,7 +6309,7 @@ function trAmountTable(names, stored, states) {
     const sv = trEl("button", "btn-fill", t("tr.save")); sv.type = "button"; sv.dataset.fk = "save";
     if (offWhy) sv.setAttribute("aria-describedby", "po-save-why");
     sv.disabled = saveOff(); svBtn = sv;   // 有一格看不懂就不給存:確認框列的必須是用戶打的那個數
-    sv.addEventListener("click", () => { settles.forEach((f) => f()); if (ubOn() || stray()) { paintBar(); return; } if (!anyBad()) trCfOpen({ names, stored, acct, owner, opener: sv }); });
+    sv.addEventListener("click", () => { settles.forEach((f) => f()); if (ubOn()) { paintBar(); return; } if (!anyBad()) trCfOpen({ names, stored, acct, owner, opener: sv }); });
     bar.append(rv, sv);
   };
   if (!names.length) {
@@ -6397,7 +6412,8 @@ function trAmountTable(names, stored, states) {
       const c = trEl("td", "n"), wrap = trEl("span", "amt-inw"), inp = trEl("input", "amt-in");
       inp.type = "text"; inp.inputMode = txf ? "numeric" : "decimal"; inp.dataset.amt = n;   // 選擇策略確定後的焦點靠它找到新列(psApply)
       // 送出中:本機照舊 disabled;雲端用唯讀(ack 最長約 20 秒,disabled 會把焦點丟到 BODY)
-      if (cloud) { inp.disabled = locked; inp.readOnly = TR.save === "saving"; } else inp.disabled = locked || TR.save === "saving";
+      const saving = TR.save === "saving" && trSaveHere(TR);
+      if (cloud) { inp.disabled = locked; inp.readOnly = saving; } else inp.disabled = locked || saving;
       inp.setAttribute("aria-label", trDisplay(n) + " — " + (txf ? t("tr.lotsAria") : zoneOf[n] !== TR_ZONE_UNKNOWN ? t("tr.amountAria", { ccy: zoneOf[n] }) : t("tr.col.amount")));
       // 沒有金額的列留空,不預填 0(同網頁):預填的 0 留在格子裡,滑鼠點中間再打 1000 會變 10,000
       inp.value = usLock ? "" : TR.raw && TR.raw[n] != null ? TR.raw[n] : TR.edits[n] != null ? trFmt(TR.edits[n]) : stored[n] ? trFmt(stored[n]) : "";   // 鎖住的美股列不送,不顯示之前打的字
@@ -6882,7 +6898,7 @@ function trCfOpen(o) {
   const refuseAcct = () => {
     const say = goneText("macct.changedSave");
     if (!sameOwner()) trSigninGone(S, owner);
-    else { onS(trPoGone); if (gone()) trPoSay(S, say); else { S.save = "failed"; S.saveErr = say; srSay(say); } }
+    else { onS(trPoGone); if (gone()) trPoSay(S, say); else { if (S.save !== "saving") S.save = "failed"; S.saveErr = say; S.saveErrAcct = acct; S.saveStray = onS(() => trPoUnread(TR, trReport())); srSay(say); } }
     S.sig.cfg = null; if (TR === S && S.open && S.view === "po") poPaintCfg();
     if (opt.auto) { if (typeof opt.onSkip === "function") opt.onSkip(); } else if (typeof opt.onFail === "function") opt.onFail(say);
   };
@@ -7153,11 +7169,15 @@ function trCfOpen(o) {
         if (inp) { if (TR === S && $("del-scrim").hidden && $("cx-scrim").hidden) trCfOpen(Object.assign({}, opt, { owner, input: Object.assign({}, inp, { initial: iv.raw, ct: iv.ct }), err: S.saveErr })); }
         else if (typeof opt.onFail === "function") opt.onFail(S.saveErr);
       };
+      /* 別的帳戶那一筆還沒落地:不送,講是哪一個(底稿是回報,這時存會把它寫回舊值)。那一筆還在送(「儲存中」)時不蓋掉它的記號,
+         不然切回去看到的是這一句、還按得到儲存;句子只畫在這個帳戶(paintBar 的 failed) */
+      const allocBusy = acct && !opt.auto ? trAllocBusy(S, acct, Date.now()) : null;
+      if (allocBusy) { if (S.save !== "saving") S.save = "failed"; S.saveErrAcct = acct; S.saveErr = t("macct.allocPending", { name: trWith(S, () => trAcctName(trReport(), allocBusy, (v) => trVenueLabel(v, true))) }); srSay(S.saveErr); repaint(); failOut(); return; }
       S.saveStale = null;   // 存檔被 STALE_BACKTEST 擋下的那一支(儲存列那句後面接〔請 agent 重跑〕);每次按儲存重來
       if (ctPending && !ctAll) { S.save = "failed"; S.saveErr = t(trCtErrKey("CONTRACT_SWITCH_UNSUPPORTED", trExecState(S.st) === "running")); repaint(); failOut(); return; }
       // 雲端存完、報告還沒對上:換合約的存檔一律擋(底稿那一份還沒被主機確認,換算基準不可信;稽核 P0-1)
       if (ctAll && trWith(S, trCtPend)) { S.save = "failed"; S.saveErr = t("ct.waitReport"); repaint(); failOut(); return; }
-      S.save = "saving"; S.saveErr = null; repaint();
+      S.save = "saving"; S.saveErr = null; S.saveAcct = acct || null; repaint();
       // 只送 amounts(+ 換了合約時的 contracts);下單方式是設定分頁的另一個指令(trExecSend)。
       // 雲端走 trSend:單飛 + request_id 沿用(沒送到 / 結果不明之後同一份內容重按 = 同一顆);本機照舊直送
       const steps = trCtSteps(sending, stored, ctAll, (n) => trWith(S, () => trCtStored(n)));
@@ -7172,8 +7192,6 @@ function trCfOpen(o) {
       if (!poA && trWith(S, () => trMulti(trReport()))) { S.save = opt.auto ? null : "failed"; S.saveErr = opt.auto ? null : t("macct.spMulti"); repaint(); if (opt.auto) { if (typeof opt.onSkip === "function") opt.onSkip(); } else failOut(); return; }
       if (poA && ctPending) { S.save = "failed"; S.saveErr = t("macct.ctNo"); repaint(); failOut(); return; }
       if (poA && opt.auto) { S.save = null; S.saveErr = null; repaint(); if (typeof opt.onBusy === "function") opt.onBusy(); return; }
-      const allocBusy = poA && cloud ? trAllocBusy(S, poA, Date.now()) : null;
-      if (allocBusy) { S.save = "failed"; S.saveErr = t("macct.allocPending", { name: trWith(S, () => trAcctName(trReport(), allocBusy, (v) => trVenueLabel(v, true))) }); repaint(); failOut(); return; }
       const before = [trSentBeforeOf(S, poA)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
       let res = null, done = 0;
       let sentAl = null;
@@ -7182,11 +7200,10 @@ function trCfOpen(o) {
         if (poA) sentAl = trWith(S, () => { const rr = trReport(); return trAllocWith((rr || {}).config || {}, poA, trAcctLegacy(rr), step.amounts); });
         // 雲端 request_id 沿用鍵:多帳戶是帳戶＋整份 allocations,單帳戶是金額＋合約
         if (cloud) { const key = poA ? trAllocKey(poA, sentAl) : trAmountsKey(step.amounts) + JSON.stringify(step.contracts || null); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
-        if (poA && cloud) S.allocInflight = { acct: poA, at: Date.now() };
+        if (poA) trAllocSend(S, poA);
         if (poA) res = cloud ? await trSend(S, "amounts", { allocations: sentAl }, null, undefined, owner) : await S.api.tradeSend("amounts", { allocations: sentAl });
         else res = cloud ? await trSend(S, "amounts", step, null, undefined, owner) : await S.api.tradeSend("amounts", step);
-        // 在途記號:成功交給 S.sent(等回報)、確定沒寫(被拒／沒送到)就放;結果不明留著,擋存別的帳戶
-        if (poA && cloud && S.allocInflight && S.allocInflight.acct === poA && trKindOf(res) !== "unknown") S.allocInflight = null;
+        if (poA) trAllocAck(S, poA, res, sentAl);
         if (poA && res && res.ok && trAllocMulti(sentAl)) trackEvent("macct_alloc", { env: cloud ? "c" : "l" });
         if (!(res && res.ok)) break;
         done++;
