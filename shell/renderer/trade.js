@@ -8812,7 +8812,7 @@ function trAcctAct(id, act, head) {
   else trAcctKeyOpen(op, a);
 }
 function trStatCell(label, value, cls, sub, tip, ccy) {
-  const c = trEl("div", "stat" + (cls.hero ? " hero" : " wide"));
+  const c = trEl("div", "stat" + (cls.hero ? " hero" : cls.half ? " half" : " wide"));
   const sl = trEl("div", "sl" + (tip ? " sl-tip" : ""));
   if (tip) sl.appendChild(trTipLabel("", label, tip)); else sl.textContent = label;
   c.appendChild(sl);
@@ -8838,6 +8838,8 @@ function trEquitySegs(sv, segs) {
     sv.appendChild(sg);
   });
 }
+// 這個資料來源有沒有「未實現」:只有平台算得出來,這台電腦的帳戶讀取器沒有這一欄,不擺一格永遠的「—」
+function trOvHasUnreal() { return TR.env === "cloud"; }
 function trOvStats() {
   const grid = trEl("div", "bt-stats ov-stats"), cv = TR.ov.curve || {};
   const e = trOvEquity(), one = trMulti(trReport()) && !!trScopeAcct(trReport());
@@ -8849,7 +8851,9 @@ function trOvStats() {
   const today = !one && cv.today && typeof cv.today === "object" ? cv.today : {};   // 當日損益是整台的:看著一個帳戶時不拿來講
   const dp = typeof today.pnl === "number" && isFinite(today.pnl) ? today.pnl : null;
   const pct = dp != null && typeof today.start_equity === "number" && today.start_equity > 0 ? (dp / today.start_equity) * 100 : null;
-  grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true }, pct == null ? null : trPct(pct)));
+  const unreal = trOvHasUnreal();
+  grid.appendChild(trStatCell(t("tr.ov.day"), dp, { signed: true, half: unreal }, pct == null ? null : trPct(pct)));
+  if (unreal) { const u = !one && typeof cv.unrealized === "number" ? cv.unrealized : null; grid.appendChild(trStatCell(t("tr.ov.unreal"), u, { signed: true, half: true }, null, u == null && !one ? t("tr.ov.unrealTip") : null)); }
   return grid;
 }
 /* 組合績效(照網頁 buildOvPerf;spec overview-perf-and-flows C 部):六格 + 「更多指標」、表面只有指標名 + 數字 + 一行副字,

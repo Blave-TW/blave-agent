@@ -2738,6 +2738,12 @@ msgstr "總權益"
 msgid "tr.ov.equityTip"
 msgstr "全帳戶合計，含未實現損益。"
 
+msgid "tr.ov.unreal"
+msgstr "未實現（合約持倉）"
+
+msgid "tr.ov.unrealTip"
+msgstr "現貨持幣的損益反映在當日損益"
+
 msgid "tr.ov.day"
 msgstr "當日損益"
 

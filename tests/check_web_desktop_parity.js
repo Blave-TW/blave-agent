@@ -225,6 +225,9 @@ for (const lang of ["zh", "en"]) {
     for (const [label, a, d, w] of rows)
       ok(`全部平倉群益上一筆還在等回報 ${lang} ${label}:api(TG／信)、電腦版、網頁三邊逐字一致`, !!a && a === d && a === w, `api「${a}」 電腦版「${d}」 網頁「${w}」`);
   } }
+// 總覽的未實現那一格(雲端):名稱與說明兩邊同一句
+for (const lang of ["zh", "en"]) { const d = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), w = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  ok("總覽未實現 " + lang + ":名稱與說明逐字同", !!d["tr.ov.unreal"] && d["tr.ov.unreal"] === w.workspace_ov_unreal && d["tr.ov.unrealTip"] === w.workspace_ov_unreal_spot_note, d["tr.ov.unreal"] + " / " + w.workspace_ov_unreal); }
 // 台指期三家的平倉沒做成(manager/flatten;0.2.8):哪一種、級別、整句、哪兩則算同一件,電腦版畫面、電腦版系統通知、網頁、api 四份同一套。
 // 每一格的列在 tests/_close_rows.js。api 的函式用 ast 從原始碼切出來跑,不 import(那邊要 config 與資料庫);找不到就 fail
 { const CR = require("./_close_rows.js"), cp = require("child_process"), apiDir = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw");

@@ -2143,7 +2143,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const cls = (all, c) => all.filter((n) => (" " + n.className + " ").includes(" " + c + " "));
     const canvasOf = (all) => all.find((n) => n.tag === "canvas");
     const foots = (all) => cls(all, "pf-foot").map((n) => n.textContent), states = (all) => cls(all, "pf-state").map((n) => n.textContent);
-    const dayCell = (all) => { const c = cls(all, "stat"); return c.length === 2 ? cls(flat(c[1]), "sv")[0] : null; };
+    const dayCell = (all) => { const c = cls(all, "stat"); return c.length === 2 || c.length === 3 ? cls(flat(c[1]), "sv")[0] : null; };
+    { const un = (env, unrealized, o) => { const all = paint(Object.assign(bag(env, { curve: { ...CLOUD, unrealized } }), o)), c = cls(all, "stat"); return { n: c.length, half: c.filter((x) => /\bhalf\b/.test(x.className)).length, sv: c[2] && cls(flat(c[2]), "sv")[0], tip: !!c[2] && cls(flat(c[2]), "sl-tip").length }; };
+      const a = un("cloud", -3.5), b = un("cloud", null), z = un("cloud", 0), l = un("local", null);
+      ok("雲端第三格「未實現（合約持倉）」:負數紅、0 不帶號;平台沒給(null)畫「—」、名稱掛說明;這台電腦沒有這一格(平台才算得出來)", a.n === 3 && a.half === 2 && a.sv.textContent === "-3.50USDT" && a.sv.className.includes("neg") && !a.tip
+        && b.n === 3 && b.sv.textContent === "—" && b.sv.className.includes("na") && b.tip === 1 && z.sv.textContent === "0.00USDT" && l.n === 2 && l.half === 0, J([a, b, z, l])); }
     { const all = paint(bag("cloud", { curve: CLOUD }));
       const cv = canvasOf(all), day = dayCell(all);
       // spec overview-perf-and-flows C-7.1(Wei 裁):權益畫整段,資金異動不再只畫最後一段、圖下不再有那一句(記號代替)

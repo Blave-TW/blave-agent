@@ -2713,6 +2713,12 @@ msgstr "Total equity"
 msgid "tr.ov.equityTip"
 msgstr "All accounts combined, incl. unrealized PnL."
 
+msgid "tr.ov.unreal"
+msgstr "Unrealized (futures)"
+
+msgid "tr.ov.unrealTip"
+msgstr "PnL on spot holdings is reflected in Today's PnL"
+
 msgid "tr.ov.day"
 msgstr "Today's PnL"
 
