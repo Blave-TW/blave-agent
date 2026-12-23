@@ -501,6 +501,53 @@ def _norm_positions(raw):
     return out
 
 
+_PNL_CCY = {"USD", "USDT", "USDC", "FDUSD", "TUSD", "TWD"}   # what the platform folds (api openclaw/agent_overview)
+
+
+def _unrealized_total(vid, raw, currency):
+    """{currency: sum} of the futures rows' unrealized PnL, {} = flat. From the rows the venue gave: `positions` keeps
+    one row a symbol, and a two-way account has a long and a short on it. None = a row without the number (every TW
+    broker row) or in a currency the platform does not fold: never the sum of the others. Not counted: spot (never a
+    row here) and paper stocks, TW and US.
+    Only the contracts this machine reads: what an account lib does not ask for is neither here nor a None — Bybit
+    settled in anything but USDT, Binance coin-margined, OKX dated futures and options, Bitget and Gate.io beyond
+    their USDT futures, Hyperliquid beyond its main dex, and at the three TW brokers any future or option their lib does
+    not read."""
+    paper, total = venue_traits.venue_of(vid) == "paper", {}
+    for sym, p in raw.items() if isinstance(raw, dict) else ((None, r) for r in raw or []):
+        if not isinstance(p, dict):
+            return None
+        if _finite(p.get("size")) == 0:
+            continue
+        sym, ccy = str(sym or p.get("symbol") or "").upper(), str(currency or "").upper()
+        if paper:   # its rows can be in several currencies, and its lib says which; an older one does not: None
+            from lib.paper_data import _us_owned, is_tw_stock
+            if is_tw_stock(sym) or p.get("quote_ccy") == "USD" and not sym.endswith(("USDT", "USDC")) and _us_owned(sym):
+                continue
+            ccy = ccy if p.get("quote_ccy") == "USD" else p.get("quote_ccy")
+        elif ccy in ("USD", "USDT"):
+            # what the contract settles in, by its name (ETHBTC: BTC, BTCUSD1: USD1 — neither is told: None). Not
+            # Hyperliquid: BTCUSDT is our name there, the money is USDC
+            settles = re.search(r"(USDT|USDC)$|(USDT)_\d{6}$", sym)
+            ccy = settles and (settles[1] or settles[2])
+        v = None if isinstance(p.get("unrealized_pnl"), bool) else _finite(p.get("unrealized_pnl"))
+        if v is None or ccy not in _PNL_CCY:
+            return None
+        total[ccy] = total.get(ccy, 0.0) + v
+    return {c: round(v, 8) for c, v in total.items()}
+
+
+def _rows_left_out(mod):
+    """True when a TW broker's account holds futures although its get_positions gave none: the user's own months
+    (永豐, 統一), equal lots both ways (群益). By the worker's snapshot, nothing asked of the broker; a settled month's
+    residue is no position."""
+    rows = [r for r in mod._read_snapshot().get("positions") or [] if r.get("net") or r.get("lots")]
+    if rows and hasattr(mod, "split_position_rows"):
+        settled = {r.get("productid") for r in mod.split_position_rows()[1]}
+        rows = [r for r in rows if r.get("productid") not in settled]
+    return bool(rows)
+
+
 def _norm_holdings(raw):
     """[{'asset','amount','usdt_value','wallet'}, ...] — display-only coin
     holdings. Scrub non-finite numbers, drop rowless dicts, cap at 50 rows
@@ -537,13 +584,14 @@ def _waiting(mod, entry):
 
 
 def read_venue(vid, env, flow_state=None, key=None):
-    """One venue → {ok, equity, currency, accounts, positions, holdings,
-    flows, error}. Never raises. `flows` absent when the lib has no get_flows
+    """One venue → {ok, equity, currency, accounts, positions, unrealized_total,
+    holdings, flows, error}. Never raises. `unrealized_total` (_unrealized_total) is on
+    every entry, None = not readable: the platform knows an older machine by its absence. `flows` absent when the lib has no get_flows
     (older lib) — the platform reads that as "no flows shipped" and falls back.
     `key` = the account id its flow cursor is kept under (default: the venue's)."""
     entry = {
         "ok": False, "equity": None, "currency": None,
-        "accounts": None, "positions": None, "holdings": None, "error": None,
+        "accounts": None, "positions": None, "unrealized_total": None, "holdings": None, "error": None,
     }
     try:
         mod = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}")
@@ -588,10 +636,18 @@ def _read_with(mod, vid, env, entry, flow_state, key):
         except Exception:
             pass
     try:
-        entry["positions"] = _norm_positions(mod.get_positions(env))
+        raw = mod.get_positions(env)
+        entry["positions"] = _norm_positions(raw)
     except Exception as e:
         entry["error"] = _err("get_positions", e)
         return entry
+    try:
+        total = _unrealized_total(vid, raw, entry["currency"])
+        if total == {} and venue_traits.has(venue_traits.venue_of(vid), "hand_wired") and _rows_left_out(mod):
+            total = None
+        entry["unrealized_total"] = total
+    except Exception:   # a figure for the page: it never fails the read
+        pass
     if not entry["positions"] and _from_no_data(mod):
         # 統一 answered 查無資料 (the worker takes it as flat only with no margin in use)
         entry["positions_no_data"] = True
@@ -599,6 +655,7 @@ def _read_with(mod, vid, env, entry, flow_state, key):
             # the bot's book holds rows there: not a flat to trust (the book half of
             # manager/reconciler._president_no_data_held). The desktop reads it as unknown
             entry["positions_untrusted"] = True
+            entry["unrealized_total"] = None
     # Display-only coin holdings (spot/funding wallets) — optional in the
     # module contract and best-effort here: a holdings hiccup must not take
     # equity/positions down with it. None = not supported or failed this tick.
@@ -654,7 +711,7 @@ def _run_budget():
 
 def _timeout_entry(e):
     return {"ok": False, "equity": None, "currency": None, "accounts": None,
-            "positions": None, "holdings": None, "error": _err("timeout", e)}
+            "positions": None, "unrealized_total": None, "holdings": None, "error": _err("timeout", e)}
 
 
 def _read_budgeted(vid, env, deadline, flow_state, key=None):
@@ -771,7 +828,7 @@ def main():
             prev = {}
         for acct in sorted(a for a in prev if isinstance(a, str) and "__a" in a):
             out["venues"][acct] = {"ok": False, "equity": None, "currency": None, "accounts": None,
-                                   "positions": None, "holdings": None, "ever_ok": ever_ok.get(acct, False),
+                                   "positions": None, "unrealized_total": None, "holdings": None, "ever_ok": ever_ok.get(acct, False),
                                    "error": {"stage": "accounts_lib", "type": "AccountsLibError",
                                              "msg": "the workspace lib could not list this machine's accounts"}}
             scoped.append((acct, None))
