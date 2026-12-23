@@ -121,7 +121,8 @@ class HlKeyRefused(HlSignError):
 
 
 class HlSignUnverified(HlSignError):
-    """userRole could not be read: not signed this time, try again next round."""
+    """userRole could not be read: not signed this time, try again next round. rate_limited: Hyperliquid answered 429."""
+    rate_limited = False
 
 
 class HlKeyMissing(HlSignUnverified):
@@ -1050,7 +1051,9 @@ def _role(address, is_mainnet):
     try:
         reply = _post_info(url, {"type": "userRole", "user": address}, INFO_TIMEOUT_S)
     except Exception as e:
-        raise HlSignUnverified(f"Hyperliquid userRole lookup failed ({type(e).__name__}); not signed, will retry") from None
+        err = HlSignUnverified(f"Hyperliquid userRole lookup failed ({type(e).__name__}); not signed, will retry")
+        err.rate_limited = getattr(e, "code", None) == 429
+        raise err from None
     if not isinstance(reply, dict):
         raise HlSignUnverified("Hyperliquid userRole reply not understood; not signed, will retry")
     return reply.get("role"), reply.get("data")

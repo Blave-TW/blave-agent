@@ -40,7 +40,7 @@ CLASSES = [
     # state/local_reconcilers/<id>.lock|pid: the desktop daemon's per-account lock and pid file, named by account id
     (KEYED, r"manager/ledger_seed\.json|state/ledger_seed\.lock|manager/account\.json|manager/flow_state\.json"
             r"|state/local_reconcilers"
-            r"|manager/venue_ever_ok\.json|manager/hl_wallet_check\.json"),
+            r"|manager/venue_ever_ok\.json|manager/hl_wallet_check\.json|manager/hl_vault_watch\.json"),
     (ACCOUNT, r"manager/last_reconcile\.json|state/venue_account\.json|state/account_id_read\.json"
               r"|state/reconciler_outage\.json|state/signal_gate(_amounts|_books)?\.json|state/signal_wait_hold\.json"
               r"|state/first_signal_wait\.json|state/stale_share\.json|state/protect_legs\.json"

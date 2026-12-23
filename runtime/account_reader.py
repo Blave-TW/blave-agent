@@ -28,6 +28,7 @@ import sys
 import time
 
 import atomic_file
+import events
 import secret_imports
 import venue_traits  # same runtime dir
 
@@ -310,6 +311,73 @@ def _hl_wallet(acct, env, state, now):
             return rec   # not kept: the next run asks again and trips the pause then
     state[acct] = {**rec, "agent": agent} if agent else rec
     return rec
+
+
+# Money put in a vault from this Hyperliquid account (P1, spec hyperliquid-trading v13 §9, Wei 12-21): an API wallet
+# cannot withdraw, but its key can sign that, and a vault of the thief's own is as good as a withdrawal. Asked every
+# 5 minutes from the moment the reader first sees the account. It only tells: a pause would stop Blave, not whoever
+# holds the key, and the user may have made the deposit.
+HL_VAULT_CHECK_S = 300
+HL_VAULT_PATH = os.path.join(WORKSPACE, "manager", "hl_vault_watch.json")
+
+
+def _read_hl_vault_state():
+    """{account: {id, cursor, checked_at}}; None = the file is there and cannot be opened now: nothing is asked this run,
+    so the cursor it holds is not replaced by a later one."""
+    try:
+        doc = atomic_file.load_json(HL_VAULT_PATH)
+        return doc if isinstance(doc, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+    except OSError:
+        return None
+
+
+def _write_hl_vault_state(state):
+    try:
+        with atomic_file.replacing(HL_VAULT_PATH) as f:
+            json.dump(state, f)
+    except OSError as e:
+        _log(f"Hyperliquid vault watch state not written ({type(e).__name__})")
+
+
+def _hl_vault_watch(acct, env, state, now, several=False):
+    """One hl_vault_deposit event for the deposits since the last look at this account; `several` = the machine has
+    added accounts, so the event names this one. A look that fails, or an event that cannot be written, leaves the
+    cursor where it was. Never raises."""
+    if state is None:
+        return
+    try:
+        mod = importlib.import_module("lib.account_hyperliquid")
+        if not hasattr(mod, "vault_deposits"):   # an older lib
+            return
+        own = mod.get_account_id(env)
+        rec = state.get(acct) if isinstance(state.get(acct), dict) else {}
+        cursor = rec.get("cursor") if rec.get("id") == own and type(rec.get("cursor")) is int else None
+        at = rec.get("checked_at")
+        if cursor is not None and isinstance(at, (int, float)) and 0 <= now - at < HL_VAULT_CHECK_S:
+            return
+        try:
+            rows, seen = mod.vault_deposits(env, cursor)
+        except Exception as e:
+            _log(f"{acct}: Hyperliquid vault deposits not read ({type(e).__name__})")
+            if cursor is not None:
+                state[acct] = {"id": own, "cursor": cursor, "checked_at": now}
+            return
+        if rows:
+            top = max(rows, key=lambda r: r["usdc"] or 0)
+            payload = {"venue": "hyperliquid", "count": len(rows), "vault": top["vault"], "tx": top["tx"],
+                       "usdc": None if any(r["usdc"] is None for r in rows) else round(sum(r["usdc"] for r in rows), 2)}
+            if several:
+                payload["account"] = acct
+            if events.append("hl_vault_deposit", payload, ts=max(r["ts"] for r in rows) / 1000) is None:
+                return
+            _log(f"{acct}: {len(rows)} Hyperliquid vault deposit(s) — event written")
+        state[acct] = {"id": own, "cursor": seen, "checked_at": now}
+        if rows:
+            _write_hl_vault_state(state)   # now, not at the end of the run: a run cut short does not tell it twice
+    except Exception as e:
+        _log(f"{acct}: Hyperliquid vault watch failed ({type(e).__name__})")
 
 
 def _err(stage, e):
@@ -633,13 +701,14 @@ def main():
     venues = _owned_elsewhere(_venues(env), scoped)
     flow_state = _read_flow_state()  # _pull_flows mutates in place (cursor + window)
     ever_ok = _read_ever_ok()
-    hl_state = _read_hl_wallet_state()
+    hl_state, hl_vaults = _read_hl_wallet_state(), _read_hl_vault_state()
     out = {"read_at": int(time.time()), "venues": {}}
     deadline = time.monotonic() + RUN_BUDGET_S if _run_budget() else None
     for vid in venues:
         entry = _read_budgeted(vid, env, deadline, flow_state)
         if vid == "hyperliquid":
             entry["api_wallet"] = _hl_wallet(vid, env, hl_state, int(time.time()))
+            _hl_vault_watch(vid, env, hl_vaults, int(time.time()), several=bool(scoped))
         if entry["ok"]:
             ever_ok[vid] = True  # one-way ratchet — never reset back to False
         entry["ever_ok"] = ever_ok.get(vid, False)
@@ -667,6 +736,7 @@ def main():
         entry = _read_budgeted(vid, view, deadline, flow_state, key=acct)
         if vid == "hyperliquid":
             entry["api_wallet"] = _hl_wallet(acct, view, hl_state, int(time.time()))
+            _hl_vault_watch(acct, view, hl_vaults, int(time.time()), several=True)
         if entry["ok"]:
             ever_ok[acct] = True
         entry["ever_ok"] = ever_ok.get(acct, False)
@@ -688,6 +758,8 @@ def main():
                 json.dump({a: hl_state[a] for a in keep if a in hl_state}, f)
     except OSError as e:
         _log(f"Hyperliquid wallet check state not written ({type(e).__name__})")
+    if hl_vaults is not None and (hl_vaults or os.path.exists(HL_VAULT_PATH)):
+        _write_hl_vault_state({a: hl_vaults[a] for a in keep if a in hl_vaults})
     _log(f"wrote {len(venues)} venue(s)" + (f", {len(scoped)} added account(s)" if scoped else ""))
     # Kick only after all durable writes (account.json, flow_state, ever_ok) have landed —
     # this blocking best-effort push must never risk a systemd SIGTERM eating a cursor/ratchet.

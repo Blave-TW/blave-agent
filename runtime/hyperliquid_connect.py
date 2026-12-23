@@ -1381,6 +1381,13 @@ def _local_stored(agent):
         raise ValueError("NOT_READY: this API wallet is not confirmed yet (status first)")
     if _now() - (meta.get("created_at") or 0) > LAST_LOOK_S:   # N5: past 35 minutes nothing is committed
         return _local_finish(agent, meta, "expired")
+    vault = _read_vault()
+    entry = vault["pending"].get(agent)
+    if isinstance(entry, dict):   # a write that keeps failing: the app sends stored every 10 s, each try weighs 200
+        if _now() - entry.get("stored_at", 0) < STATUS_EVERY_S:
+            raise ValueError("UNKNOWN: tried less than 30 seconds ago — send stored again")
+        entry["stored_at"] = _now()
+        _save_vault(vault)
     try:
         role, user = _user_role(agent)
         if role != "agent" or user != meta["user"]:

@@ -120,11 +120,13 @@ _CID_HEX = re.compile(r"0x[0-9a-f]{32}")
 
 
 class HyperliquidOrderError(Exception):
-    """A refusal or a failure with Hyperliquid's own words. retry True = nothing was sent, try next round."""
+    """A refusal or a failure with Hyperliquid's own words. retry True = nothing was sent, try next round. rate_limited:
+    a lookup before the send was answered 429 (manager/flatten waits and tries again); never set for the send itself —
+    what a 429 there means is not measured (spec §15 P7), it stays an order with no usable answer."""
 
-    def __init__(self, msg, kind=None, retry=False):
+    def __init__(self, msg, kind=None, retry=False, rate_limited=False):
         super().__init__(reject_token.tag(kind, msg) if (kind and reject_token) else msg)
-        self.kind, self.retry = kind, retry
+        self.kind, self.retry, self.rate_limited = kind, retry, rate_limited
 
 
 try:
@@ -183,7 +185,7 @@ def _info(payload):
         return _post("/info", payload)
     except Exception as e:
         raise HyperliquidOrderError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",
-                                    retry=True) from None
+                                    retry=True, rate_limited=getattr(e, "code", None) == 429) from None
 
 
 def _main(env):
@@ -551,7 +553,8 @@ def _sign(env, action, nonce, expires_after):
         _halt_refused(e, env)
         raise
     except hl_sign.HlSignUnverified as e:  # HlKeyMissing / HlKeyNotHandedOver too: next round, fresh .env
-        raise HyperliquidOrderError(f"Hyperliquid: not signed ({e}); retry next round", retry=True) from None
+        raise HyperliquidOrderError(f"Hyperliquid: not signed ({e}); retry next round", retry=True,
+                                    rate_limited=getattr(e, "rate_limited", False)) from None
 
 
 def _signer(env):
