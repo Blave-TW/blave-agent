@@ -321,7 +321,7 @@ import lib.portfolio as _pf  # noqa: E402
 _real_lang = _pf._machine_lang
 for lang in ("zh", "en"):
     _pf._machine_lang = lambda _l=lang: _l
-    texts = {"words": reconciler._halt_words("群益", "群益下單軟體", "TXF", 2, 3, "0 口", "2 口"),
+    texts = {"words": reconciler._halt_words("群益", "群益 app ", "TXF", 2, 3, "0 口", "2 口"),
              # the longest there is: 統一, a full contract, three digits
              "words_president": reconciler._halt_words("統一", "統一 app ", "TXFA7", -100, 3, "100 口", "50 口"),
              "words_sinopac": reconciler._halt_words("永豐", "永豐 app ", "TXF", -10, 3, "10 口", "5 口")}
@@ -386,6 +386,12 @@ for lang in ("zh", "en"):
               and all((("Blave 的紀錄改成" in t, "沒算進這筆" in t) if lang == "zh" else ("Blave now counts" in t, "not in Blave's records" in t)) == (bool(i % 3), not i % 3)
                       for i, t in enumerate(said)),
               f"{lang}, {'the whole machine' if whole else 'one account'} paused: the reasons name which one, the book after a booked close, and fit the 200 ({[len(t) for t in said + tripped]})", said + tripped)
+        whole_words = {("zh", True): "統一 TXFA7 賣 5 口沒回報成交，帳戶讀了 3 次都對不上（送單前 10 口、現在 5 口）。自動下單已全部暫停，平倉與停損也不會送。Blave 的紀錄改成 0 口，帳戶裡其餘的算你自己的，Blave 不會動。到統一 app 核對後，再按「啟動下單」。",
+                       ("zh", False): "統一 TXFA7 賣 5 口沒回報成交，帳戶讀了 3 次都對不上（送單前 10 口、現在 5 口）。這個帳戶已暫停下單，平倉與停損也不會送。Blave 的紀錄改成 0 口，帳戶裡其餘的算你自己的，Blave 不會動。到統一 app 核對後，再按「啟動下單」。",
+                       ("en", True): "President TXFA7: 5-lot sell, fill unknown. All trading paused, closes and stops too. Blave now counts 0; the rest is yours and Blave won't touch it. Check President, then press Start Trading.",
+                       ("en", False): "President TXFA7: 5-lot sell, fill unknown. Account paused, closes and stops too. Blave now counts 0; the rest is yours and Blave won't touch it. Check President, then press Start Trading."}
+        got = reconciler._halt_words("統一", "統一 app ", "TXFA7", -5, 3, "10 口", "5 口", 0)
+        check(got == whole_words[lang, whole], f"{lang}, {'the whole machine' if whole else 'one account'}: a booked close, the approved sentence word for word (close-rows-review §1)", got)
 reconciler.guard.halt_file = _file
 _pf._machine_lang = _real_lang
 

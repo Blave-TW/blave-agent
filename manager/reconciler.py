@@ -852,7 +852,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         if not parked:
             # nothing will claim this send: "booked by itself, no hand re-entry" would not hold
             msg = (f"群益收了 {symbol} {lots - got:g} 口（序號 {result.get('seq_no') or '?'}），還沒回報成交，"
-                   f"{CAPITAL_UNPARKED_WORDS}。{symbol} 新倉先停，平倉照常。到群益下單軟體核對這筆。")
+                   f"{CAPITAL_UNPARKED_WORDS}。{symbol} 新倉先停，平倉照常。到群益 app 核對這筆。")
         elif result.get('status') == 'sent' and reduce_only:
             # the close gate above holds the next close on this row until the claim settles it
             msg = (f"群益收了 {symbol} {lots} 口平倉（序號 {result.get('seq_no') or '?'}），還沒回報成交。"
@@ -896,7 +896,7 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
                f"difference. Then press Start Trading.")
     else:
         msg = (f"群益回報 {symbol} 成交 {got:g} 口，比送出的 {lots} 口多（序號 {seq}）。Blave 沒有記這筆。"
-               f"{_paused_words(True)[0]}，平倉與停損也不會送。到群益下單軟體核對 {symbol} 部位，"
+               f"{_paused_words(True)[0]}，平倉與停損也不會送。到群益 app 核對 {symbol} 部位，"
                f"差額 Blave 不會處理。之後再按「啟動下單」。")
     guard.audit('order_overfill_refused', venue=venue_traits.CAPITAL, symbol=root, lots=lots, fill_qty=got,
                 seq_no=result.get('seq_no'))
@@ -1652,7 +1652,7 @@ KIND_NO_REPORT = 'order_unconfirmed'    # 群益 took it and has not reported th
 KIND_TW_HOLD = 'tw_entry_hold'          # the parked-send record unreadable or unsaved: entries held, closes go
 KIND_CLOCK_UNCHECKED = 'tw_clock_unchecked'  # clock not measured (or past SKEW_MAX_S): closes on this machine's clock
 # (the HALTs below write no row: HALT is a full freeze and the platform's halt P1 carries its reason)
-_VENUE_WORDS = {venue_traits.PRESIDENT: ('統一', '統一 app '), venue_traits.CAPITAL: ('群益', '群益下單軟體'),
+_VENUE_WORDS = {venue_traits.PRESIDENT: ('統一', '統一 app '), venue_traits.CAPITAL: ('群益', '群益 app '),
                 getattr(venue_traits, 'SINOPAC', None): ('永豐', '永豐 app ')}
 
 
@@ -1683,24 +1683,23 @@ def _halt_words(name, app, what, lots, reads, before, now, left=None):
     difference (designer halt-unexplained-copy-review §一).
     `left`: the lots the book holds now that the account's move is booked as this close (_seen_close); None: the
     book still counts what it did before the send, and a close pressed before the check can take the user's own.
-    Sentences: designer close-rows-review §1; the `left` one waits for the designer."""
+    Sentences: designer close-rows-review §1."""
     zh_paused, en_paused = _paused_words()
     if _en():
         en = _VENUE_EN[name][0]
         # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): 統一, a full contract and three digits is exactly 200.
         # past that, the product alone (TXFA7 → TXF; the pause's `symbol` field keeps the month): fits up to five digits
-        book, first = ((", not in Blave's records", "closing or pressing") if left is None
-                       else (f". Blave now counts {left:g}", "pressing"))
-        text = lambda w: (
-            f"{en} {w}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown{book}. {en_paused}, "
-            f"closes and stops too. Check {en} before {first} Start Trading. Any difference is yours to fix.")
+        book, end = ((", not in Blave's records", f"Check {en} before closing or pressing Start Trading. Any difference is yours to fix.")
+                     if left is None else
+                     ("", f"Blave now counts {left:g}; the rest is yours and Blave won't touch it. Check {en}, then press Start Trading."))
+        text = lambda w: (f"{en} {w}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown{book}. {en_paused}, "
+                          f"closes and stops too. {end}")
         return text(what) if len(text(what)) <= 200 else text(what[:3])
     return (f"{name} {what} {'買' if lots > 0 else '賣'} {abs(lots):g} 口沒回報成交，帳戶讀了 {reads} 次都對不上"
             f"（送單前 {before}、現在 {now}）。{zh_paused}，平倉與停損也不會送。"
-            + ("Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" if left is None
-               else f"Blave 的紀錄改成 {left:g} 口，帳戶裡其餘的口數當成你自己的。") +
-            f"到{app}核對 {what} 部位，"
-            f"差額 Blave 不會處理。之後再按「啟動下單」。")
+            + (f"Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。到{app}核對 {what} 部位，差額 Blave 不會處理。之後再按「啟動下單」。"
+               if left is None else
+               f"Blave 的紀錄改成 {left:g} 口，帳戶裡其餘的算你自己的，Blave 不會動。到{app}核對後，再按「啟動下單」。"))
 
 
 def _park_unexplained(msg, symbol, venue, park_id):

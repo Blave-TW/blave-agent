@@ -34,6 +34,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **整台平倉輪到時間的帳戶:送完手上那筆才停,連同它的子行程一起停(workspace `manager/flatten.py`、`lib/guard.py`)**:Windows 的 venv `python.exe` 是啟動器,`kill()` 只停到它,真正平倉的子行程會繼續送單、握著鎖,下一家就平不到。現在時間一到那個帳戶不再送新單,已送出的最多等 60 秒把結果記好帳,再用 `lib/collect._kill_tree` 停整棵。測試同檔 ⑬(啟動器用 sh 與假 taskkill 模擬,Windows 上沒跑過)。
 - **電腦版兩個以上 Hyperliquid 帳戶,整台平倉每個都平(同稽核 P1-1)**:金鑰那一行由整台那支先讀完,再從 stdin 給每個帳戶的子程序,Hyperliquid 只給那個帳戶自己的;不進參數、環境變數、檔案與 log。原本共用一條 stdin,只有一個拿得到。測試同檔 ⑩。
 - **整台平倉的小修(同稽核 P3-1、P3-2、P3-3、P3-5)**:沒用掉的一次性通行結束時刪掉;過了總時限不再起下一家;下一家正要起來時按〔啟動下單〕就不平、不再暫停它;`agent_turn.parallel_rule` 多帳戶平倉的時間給 660000 ms。測試同檔 ⑪。
+- **平倉沒做成的那幾列不再叫人再按平倉,改請用戶到券商 app 平掉(Wei 12-23 裁;設計 close-rows-review-2026-12-23 §7.5、§1;`manager/flatten.py`、`manager/reconciler.py` `_halt_words`)**:`kind`、`reason`、`open`、`until` 照舊。停住時帳本照帳戶扣過的那句換成定案句(中英文、只停一個帳戶);群益一律寫「群益 app」,舊的身分登不進那兩句除外(api、網頁照字比對)。
 
 ## 1.1.204 — 2026-12-23
 

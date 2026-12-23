@@ -722,7 +722,7 @@ real = []
 for lang in ("zh", "en"):
     rec._en = (lambda lang=lang: lang == "en")
     real += [rec._unverified_words(venue_traits.SINOPAC, "TXF"),
-             rec._halt_words("群益", "群益下單軟體", "TXF", 1, 3, "0 口", "1 口")]
+             rec._halt_words("群益", "群益 app ", "TXF", 1, 3, "0 口", "1 口")]
 for text in real:
     check(halt_release._pause_refusal({"ts": "t", "source": "reconciler", "reason": text}) is not None,
           f"S3 the reconciler's own outcome-unknown words are refused ({text[:50]!r})")

@@ -176,7 +176,7 @@ CAPITAL_SETTLE_S = 20   # = lib/capital_vault.ORDER_SETTLE_S
 SINOPAC_PENDING_PATH = "state/sinopac_pending_sent.json"   # = manager/reconciler.SINOPAC_PENDING_PATH
 SINOPAC_SETTLE_S = 20   # = lib/sinopac_vault.ORDER_SETTLE_S
 # the reconciler is kicked when a flatten ends and reads the account ORDER_SETTLE_S after the send: this ends the wait without
-# one, and is what the row's 「一分鐘後再按」 rests on
+# one
 SINOPAC_READ_WAIT_S = 60
 PRESIDENT_PENDING_PATH = "state/president_pending_sent.json"   # = manager/reconciler.PENDING_SENT_PATH
 PRESIDENT_SETTLE_S = 20   # = lib/president_vault.ORDER_SETTLE_S
@@ -538,7 +538,7 @@ def _broker(vid):
 
 
 # The rows of a TW close that is out or held back, for the pages and the platform to word by (kind, reason): the sentences are
-# the designer's (close-preopen-copy-2026-12-23 §1), the level of each is decided there, never here.
+# the designer's (close-rows-review-2026-12-23 §7.5), the level of each is decided there, never here.
 #   close_unconfirmed / wait_open       sent before the open: open, until, accepted (False: the broker never answered)
 #   close_unconfirmed / no_report       sent in session: until when it is known
 #   manual_close_required / queued      not sent, one is out: until; with `open` it is waiting for that open
@@ -555,25 +555,24 @@ def _held_row(vid, key, until, why=None):
     at = _shown(until, now, up=True) if until else None
     opening = _waits_open(until, now)
     if opening and why == "unreadable":
-        return (f"close-all: 沒替{broker}平倉：讀不到先前的下單紀錄。先不要自己平倉，{_hm(at)} 後再按一次「暫停並關閉部位」。",
+        return (f"close-all: 沒替{broker}平倉：讀不到先前的下單紀錄。{_hm(at)} 前不要自己平倉，之後部位還在，再到{broker} app 平掉。",
                 {**extra, "reason": "no_record", "open": _shown(opening, now), "until": at})
     if opening and why == "ended":
-        return (f"close-all: 這次沒有再送：{broker}上一筆平倉沒有成交，部位還在。{_hm(at)} 後再按一次「暫停並關閉部位」。",
+        return (f"close-all: 這次沒有再送：{broker}上一筆平倉沒有成交，部位還在。{_hm(_shown(opening, now))} 開盤後到{broker} app 平掉。",
                 {**extra, "reason": "ended", "open": _shown(opening, now), "until": at})
     if opening:
-        return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 後部位還在，再按一次「暫停並關閉部位」。",
+        return (f"close-all: 這次沒有再送：{broker}上一筆平倉還在等開盤。{_hm(at)} 前不要自己平倉，之後部位還在，再到{broker} app 平掉。",
                 {**extra, "open": _shown(opening, now), "until": at})
     if venue_of(vid) == _SINOPAC:
-        return (f"close-all: 沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。",
+        return (f"close-all: 沒替{broker}平倉：還沒讀到最新的部位。到{broker} app 看過委託再平。",
                 {**extra, "reason": "snapshot_lag"})
-    label = venue_traits.get(venue_of(vid), "label") or vid
-    return (f"close-all: {label}上一筆平倉還在等回報，{f'{_hm(at)} 後再按' if at else '過幾分鐘再按'}，或到{label}下單軟體看過委託再平。",
+    return (f"close-all: 沒替{broker}平倉：上一筆平倉還在等回報。到{broker} app 看過委託再平。",
             {**extra, **({"until": at} if at else {})})
 
 
 def _no_report_row(vid, key, side, result, book=None):
-    """The row of a close the broker has not reported, asked after it was parked: what it says about pressing
-    again is what _close_held will do. None: before the open with nothing holding a second one back."""
+    """The row of a close the broker has not reported, asked after it was parked: its times
+    are the ones _close_held holds a second close by. None: before the open with nothing holding a second one back."""
     now, broker = time.time(), _broker(vid)
     held, until, _why = _close_held(vid, key, side, book)
     at = _shown(until, now, up=True) if held and until else None
@@ -588,7 +587,7 @@ def _no_report_row(vid, key, side, result, book=None):
     if _next_open(now):
         return None
     timed = at if venue_of(vid) in (venue_traits.CAPITAL, venue_traits.PRESIDENT) else None
-    return (f"close-all: {broker}還沒回報平倉有沒有成交。{f'{_hm(timed)} 後' if timed else '一分鐘後'}再按「暫停並關閉部位」，或到券商看過委託再平。",
+    return (f"close-all: {broker}還沒回報平倉有沒有成交。到{broker} app 看過委託再平。",
             {**extra, "reason": "no_report", **({"until": timed} if timed else {})})
 
 
@@ -600,9 +599,9 @@ def _no_fill_row(vid, key, side):
     extra = {"kind": "manual_close_required", "symbols": key, "reason": "no_fill"}
     head = f"close-all: {broker}這筆平倉沒有成交，部位還在。"
     if not opening:
-        return f"{head}再按一次「暫停並關閉部位」，或到券商平倉。", extra
-    at = _shown(until, now, up=True)
-    return f"{head}{_hm(at)} 後再按一次「暫停並關閉部位」。", {**extra, "open": _shown(opening, now), "until": at}
+        return f"{head}到{broker} app 平掉。", extra
+    at, open_at = _shown(until, now, up=True), _shown(opening, now)
+    return f"{head}{_hm(open_at)} 開盤後到{broker} app 平掉。", {**extra, "open": open_at, "until": at}
 
 
 _RECONCILER = None
@@ -1699,7 +1698,7 @@ def _flatten():
         # which closes may already be out is unknown: none is sent (reconcile skips its round)
         logging.error(f"close-all: parked orders unreadable ({e}) — nothing closed")
         _record_order_error("*", "*", "close-all: 結果不明的單的紀錄讀不到，這次沒有平倉。"
-                                      "請稍後再按一次，或到交易所核對部位。")
+                                      "到交易所或券商 app 看過委託再平。")
         return False
     for e in rows:
         if isinstance(e, dict) and e.get("key") and e.get("reduce_only"):
@@ -1831,9 +1830,9 @@ def _flatten():
                 for k in ledger:
                     _note(vid, k, "snapshot_lag")
             _record_order_error(keys or "*", vid,
-                                "close-all: 還沒讀到最新的部位，這次沒有平倉。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。 / "
-                                "not closed: the latest positions have not been read yet. Press Pause and Close Positions "
-                                "again in a minute, or check orders at the broker.",
+                                "close-all: 還沒讀到最新的部位，這次沒有平倉。到券商 app 看過委託再平。 / "
+                                "not closed: the latest positions have not been read yet. Check orders in the broker app "
+                                "before closing there.",
                                 {"kind": "manual_close_required", "symbols": keys, "reason": "snapshot_lag"})
             errors += 1
             sweep_ok = False

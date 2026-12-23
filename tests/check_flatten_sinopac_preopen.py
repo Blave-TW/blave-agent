@@ -213,7 +213,7 @@ for venue in BROKERS:
     r = press(ws, 2)
     n = sent(ws)
     check(*[(ok, f"{venue}:第二次說沒有再送、在等開盤、幾點後再按", row) for ok, row in [said(
-        ws, "manual_close_required", "queued", f"這次沒有再送：{NAME[venue]}上一筆平倉還在等開盤。{{at}} 後部位還在，再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])]][0])
+        ws, "manual_close_required", "queued", f"這次沒有再送：{NAME[venue]}上一筆平倉還在等開盤。{{at}} 前不要自己平倉，之後部位還在，再到{NAME[venue]} app 平掉。", **OPEN, until=AT[venue])]][0])
     opened(ws, venue)
     got = claim(ws, venue)
     check(n == 1 and r.returncode == 1 and got == [0.0, 1, {}, []], f"{venue}:開盤前按兩次,只送一張;開盤後部位 0、帳本 0", (n, r.returncode, got))
@@ -234,7 +234,7 @@ for venue in BROKERS:
 
 ws = world("president", "nosend", False)
 press(ws, 1)
-ok, row = said(ws, "close_unconfirmed", "no_report", "統一還沒回報平倉有沒有成交。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。")
+ok, row = said(ws, "close_unconfirmed", "no_report", "統一還沒回報平倉有沒有成交。到統一 app 看過委託再平。")
 check(ok, "president:盤中沒回報:一分鐘後再按", row)
 put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
 r = press(ws, 2)
@@ -244,11 +244,11 @@ check(r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0, 
 for read in (True, False):
     ws = world("sinopac", "nosend", False)
     press(ws, 1)
-    ok, row = said(ws, "close_unconfirmed", "no_report", "永豐還沒回報平倉有沒有成交。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。")
+    ok, row = said(ws, "close_unconfirmed", "no_report", "永豐還沒回報平倉有沒有成交。到永豐 app 看過委託再平。")
     check(ok, "sinopac:盤中沒回報:一分鐘後再按", row)
     put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
     r = press(ws, 2)
-    ok, row = said(ws, "manual_close_required", "snapshot_lag", "沒替永豐平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。")
+    ok, row = said(ws, "manual_close_required", "snapshot_lag", "沒替永豐平倉：還沒讀到最新的部位。到永豐 app 看過委託再平。")
     check(ok and r.returncode == 1 and sent(ws) == 1, "sinopac:盤中沒回報,馬上再按先不送", (r.returncode, get(ws, "sim.json"), row))
     if read:
         got = claim(ws, "sinopac")
@@ -271,10 +271,10 @@ check(sent(ws) == 2, "sinopac:第二張也沒回報,要等它之後的那次讀�
 
 ws = world("capital", "nosend", False)
 press(ws, 1)
-ok, row = said(ws, "close_unconfirmed", "no_report", "群益還沒回報平倉有沒有成交。{at} 後再按「暫停並關閉部位」，或到券商看過委託再平。", until=soon(950, 1025))
+ok, row = said(ws, "close_unconfirmed", "no_report", "群益還沒回報平倉有沒有成交。到群益 app 看過委託再平。", until=soon(950, 1025))
 check(ok, "capital:盤中沒回報:幾點後再按", row)
 press(ws, 2)
-ok, row = said(ws, "manual_close_required", "queued", "群益上一筆平倉還在等回報，{at} 後再按，或到群益下單軟體看過委託再平。", until=soon(950, 1025))
+ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆平倉還在等回報。到群益 app 看過委託再平。", until=soon(950, 1025))
 check(ok and sent(ws) == 1, "capital:盤中再按,照舊那句", (get(ws, "sim.json"), row))
 
 for venue in ("sinopac", "president"):   # the broker never answered: the same wait, the sentence does not say it has the order
@@ -294,12 +294,12 @@ check(soon(290, 370)(row.get("open")) and soon(370, 445)(row.get("until")), "sin
 for venue in ("sinopac", "president"):
     ws = world(venue, "cancelled", True)
     press(ws, 1)
-    plain, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。{{at}} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])
+    plain, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。{{open}} 開盤後到{NAME[venue]} app 平掉。", **OPEN, until=AT[venue])
     check(plain, f"{venue}:開盤前第一次按、券商馬上回報沒有成交:說沒成交、幾點後再按", row)
     put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
     press(ws, 2)
     n = sent(ws)
-    ok, row = said(ws, "manual_close_required", "ended", f"這次沒有再送：{NAME[venue]}上一筆平倉沒有成交，部位還在。{{at}} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT[venue])
+    ok, row = said(ws, "manual_close_required", "ended", f"這次沒有再送：{NAME[venue]}上一筆平倉沒有成交，部位還在。{{open}} 開盤後到{NAME[venue]} app 平掉。", **OPEN, until=AT[venue])
     check(ok, f"{venue}:…再按時說上一筆沒有成交、幾點後再按", row)
     opened(ws, venue)
     press(ws, 3)
@@ -309,7 +309,7 @@ for venue in ("sinopac", "president"):
 for venue in ("sinopac", "president"):
     ws = world(venue, "cancelled", False)
     press(ws, 1)
-    ok, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。再按一次「暫停並關閉部位」，或到券商平倉。")
+    ok, row = said(ws, "manual_close_required", "no_fill", f"{NAME[venue]}這筆平倉沒有成交，部位還在。到{NAME[venue]} app 平掉。")
     put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
     r = press(ws, 2)
     check(ok and r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0, f"{venue}:盤中券商馬上回報沒有成交:說沒成交、再按就送", (row, r.returncode, get(ws, "sim.json")))
@@ -318,12 +318,12 @@ for code, shut in (("9876", True), ("9902", True), ("9902", False)):   # taken, 
     ws = world("president", code, shut)
     press(ws, 1)
     n = sent(ws)
-    plain, row = said(ws, "manual_close_required", "no_fill", "統一這筆平倉沒有成交，部位還在。" + ("{at} 後再按一次「暫停並關閉部位」。" if shut else "再按一次「暫停並關閉部位」，或到券商平倉。"),
+    plain, row = said(ws, "manual_close_required", "no_fill", "統一這筆平倉沒有成交，部位還在。" + ("{open} 開盤後到統一 app 平掉。" if shut else "到統一 app 平掉。"),
                       **({**OPEN, "until": AT["president"]} if shut else {}))
     check(plain and n == 1, f"president:先收單、後來回 {code}({'開盤前' if shut else '盤中'}):說沒成交,不說已收到平倉單", (n, row))
     if shut:
         press(ws, 2)
-        ok, row = said(ws, "manual_close_required", "ended", "這次沒有再送：統一上一筆平倉沒有成交，部位還在。{at} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT["president"])
+        ok, row = said(ws, "manual_close_required", "ended", "這次沒有再送：統一上一筆平倉沒有成交，部位還在。{open} 開盤後到統一 app 平掉。", **OPEN, until=AT["president"])
         check(ok and sent(ws) == 1, f"president:…{code} 後開盤前再按:說上一筆沒有成交,照舊不送第二張", (sent(ws), row))
 
 for code in ("9868", "9861", "9999"):   # too few lots held (another close may be out), not documented, unreadable: never "no fill"
@@ -343,11 +343,11 @@ for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("preside
     press(ws, 1)
     check(sent(ws) == want, f"{venue}:停放檔讀不到,{'開盤前先不送' if shut else '盤中照送' if want else '盤中照舊不送'}", (get(ws, "sim.json"), get(ws, "manager/order_errors.json")))
     if shut:
-        ok, row = said(ws, "manual_close_required", "no_record", f"沒替{NAME[venue]}平倉：讀不到先前的下單紀錄。先不要自己平倉，{{at}} 後再按一次「暫停並關閉部位」。",
+        ok, row = said(ws, "manual_close_required", "no_record", f"沒替{NAME[venue]}平倉：讀不到先前的下單紀錄。{{at}} 前不要自己平倉，之後部位還在，再到{NAME[venue]} app 平掉。",
                        **OPEN, until=soon(610, 685))
         check(ok, f"{venue}:…說紀錄讀不到、幾點後再按,不說上一筆在等", row)
     elif venue == "capital":
-        ok, row = said(ws, "manual_close_required", "queued", "群益上一筆平倉還在等回報，過幾分鐘再按，或到群益下單軟體看過委託再平。")
+        ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆平倉還在等回報。到群益 app 看過委託再平。")
         check(ok, "capital:…盤中讀不到,照舊那句", row)
 
 ws = world("capital", None, True)   # the file cannot be read, and an earlier flatten's own hold ends later than the open's
@@ -355,7 +355,7 @@ with open(os.path.join(ws, "state/capital_pending_sent.json"), "w") as f:
     f.write("{")
 put(ws, "state/last_flatten.json", {"capital_hold_until": {"TMF": time.time() + 1500}})
 press(ws, 1)
-ok, row = said(ws, "manual_close_required", "no_record", "沒替群益平倉：讀不到先前的下單紀錄。先不要自己平倉，{at} 後再按一次「暫停並關閉部位」。", **OPEN, until=soon(1480, 1565))
+ok, row = said(ws, "manual_close_required", "no_record", "沒替群益平倉：讀不到先前的下單紀錄。{at} 前不要自己平倉，之後部位還在，再到群益 app 平掉。", **OPEN, until=soon(1480, 1565))
 check(ok and sent(ws) == 0, "capital:…上一次平倉自己記的時間更晚:寫晚的那個(稽核 fix-028-final P3-2)", (sent(ws), row))
 
 shutil.rmtree(base, True)

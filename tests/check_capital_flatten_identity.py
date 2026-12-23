@@ -201,7 +201,7 @@ def told(until, hold):
 run_flatten(True)
 q = queued_rows()
 check(("capital", "TM2610") not in closes and ("binance", "BTCUSDT") in closes and q
-      and told(q[0][3].get("until"), _t0.time() - 120 + HOLD) and "後再按" in q[0][2] and "看過委託再平" in q[0][2],
+      and told(q[0][3].get("until"), _t0.time() - 120 + HOLD) and "看過委託再平" in q[0][2],
       f"the reconciler's unreported close 2 min ago: not sent again, one 'queued' row with when to press again ({errors})")
 last = json.load(open(flatten.LAST_PATH))
 check("TMF" not in last.get("unconfirmed", []) and any(u.get("key") == "TMF" and u.get("why") == "queued"
