@@ -95,14 +95,14 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     console, JSON, Object, Promise, Date,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     $: (id) => (id === "sf-why" ? ctx.why : id === "up-pill-why" ? ctx.upWhy : {}), t: (k) => k, sfPopClose: () => {},
-    why: { textContent: "", hover: false, matches: (q) => q === ":hover" && ctx.why.hover }, upWhy: { hidden: false }, busyQuiet: (p) => { p.hidden = true; }, ENV: { sig: { side: "x" } }, polls: 0, trPollSoon: () => { ctx.polls++; },
+    why: { textContent: "", hover: false, matches: (q) => q === ":hover" && ctx.why.hover }, upWhy: null, ENV: { sig: { side: "x" } }, polls: 0, trPollSoon: () => { ctx.polls++; },
     window: { blave: { cloudStratPrefsSet: (p) => { const c = JSON.parse(J(p)); epochs.push(c.epoch); delete c.epoch; sent.push(c); return typeof answer === "function" ? answer() : Promise.resolve(answer); } } },
   };
   vm.runInNewContext([
     "const SF = { dragActive: false, waiters: [], popStore: null };",
     /^const SF_SAVE_MS = .*$/m.exec(sfSrc)[0], /^const SF_RETRY_MS = .*$/m.exec(sfSrc)[0], /^const SF_ROWS_MAX = .*$/m.exec(sfSrc)[0],
     /^const SFC = .*$/m.exec(sfSrc)[0], /^const SFC_KEYS = .*$/m.exec(sfSrc)[0], /^const sgEditing = .*$/m.exec(sfSrc)[0],
-    cut(sfSrc, "function sfApplyOrder("), cut(sfSrc, "function sfCloudPrefs("), cut(sfSrc, "function sfCloudSave("), cut(sfSrc, "function sfCloudArm("), cut(sfSrc, "function sfCloudTrim("), cut(sfSrc, "function sfCloudFlush("), /^const SF_WHY_MS = .*$/m.exec(sfSrc)[0], cut(sfSrc, "function sfWhy("), cut(sfSrc, "function sfCloudRefused("), cut(sfSrc, "function sfCloudForget("),
+    cut(sfSrc, "function sfApplyOrder("), cut(sfSrc, "function sfCloudPrefs("), cut(sfSrc, "function sfCloudSave("), cut(sfSrc, "function sfCloudArm("), cut(sfSrc, "function sfCloudTrim("), cut(sfSrc, "function sfCloudFlush("), /^const SF_WHY_MS = .*$/m.exec(sfSrc)[0], cut(fs.readFileSync(path.join(R, "busy.js"), "utf8"), "function busyQuiet("), cut(sfSrc, "function sfWhy("), cut(sfSrc, "function sfCloudRefused("), cut(sfSrc, "function sfCloudForget("),
     cut(sfSrc, "const SF_CLOUD = {"), cut(sfSrc, "function sfCloudHold("),
     "this.SF = SF; this.SFC = SFC; this.SF_CLOUD = SF_CLOUD; this.prefs = sfCloudPrefs; this.apply = sfApplyOrder; this.forget = sfCloudForget; this.hold = sfCloudHold;",
   ].join("\n"), ctx);
@@ -245,9 +245,9 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     // 太多、沒存:退回存著的、講一聲;同一包的別欄照放手;送出後又改過的不退
     const kept = { ...full, strat_groups: { v: 1, folders: G1.folders, map: { b: "fok0001" } } };
     for (const [ep, label, res] of [[20, "200 帶 rejected", { ok: true, code: "OK", rejected: ["strat_groups"] }], [21, "只送這一欄的 400", { ok: false, code: "REJECTED", rejected: ["strat_groups"] }]]) {
-      answer = res; sent.length = 0; ctx.why.textContent = ""; ctx.why.hover = false; ctx.upWhy.hidden = false; ctx.ENV.sig.side = "x"; ctx.polls = 0; timers.length = 0;
+      answer = res; sent.length = 0; ctx.why.textContent = ""; ctx.why.hover = false; ctx.upWhy = res.ok ? { hidden: false, dataset: {} } : null;   /* 沒按過更新時那個節點不存在 */ ctx.ENV.sig.side = "x"; ctx.polls = 0; timers.length = 0;
       ctx.prefs({ ...kept, epoch: ep }); ctx.SF_CLOUD.setGroups(G1); if (res.ok) ctx.SF_CLOUD.moved(["b", "a"]); await flush();
-      ok("⑤ 太多(" + label + "):退回存著的資料夾、講太多、收掉同一個位置的更新那句、側欄重畫、不補送", J(ctx.prefs({ ...kept, epoch: ep }).groups) === J(kept.strat_groups) && ctx.upWhy.hidden === true
+      ok("⑤ 太多(" + label + "):退回存著的資料夾、講太多、收掉同一個位置的更新那句、側欄重畫、不補送", J(ctx.prefs({ ...kept, epoch: ep }).groups) === J(kept.strat_groups) && (!res.ok || ctx.upWhy.hidden === true)
         && ctx.why.textContent === "side.prefsFull" && ctx.ENV.sig.side === null && ctx.polls === 1 && sent.length === 1 && timers.filter((x) => x.fn).map((x) => x.ms).join() === "6000", J({ w: ctx.why.textContent, o: ctx.SFC.over, t: timers.map((x) => x.ms) }));
       if (res.ok) ok("⑤ …同一包的順序照常", "order" in ctx.SFC.syncedAt && J(ctx.SFC.cur.order) === '["b","a"]', J(ctx.SFC.syncedAt));
       ctx.why.hover = !res.ok; await flush();

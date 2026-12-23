@@ -4707,7 +4707,7 @@ msgstr "冰青"
 msgid "side.flagC3"
 msgstr "紫"
 
-# 雲端側欄:api 說旗標或資料夾太多、沒存(rejected);網頁工作頁同一句
+# 雲端側欄:api 說旗標或資料夾太多、沒存(rejected)
 msgid "side.prefsFull"
 msgstr "旗標或資料夾裡的策略太多，這次沒有存。先拿掉一些再試。"
 
