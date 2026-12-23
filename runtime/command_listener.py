@@ -11014,8 +11014,7 @@ def _signal_basis(name):
             h.update(f"{k}={env[k]}\0".encode())
     sdir = os.path.join(WORKSPACE, "strategies", name)
     for f in sorted(x for x in os.listdir(sdir) if x.endswith(".py")):
-        with open(os.path.join(sdir, f), "rb") as fh:
-            h.update(f.encode() + b"\0" + hashlib.sha256(fh.read()).digest())
+        h.update(f.encode() + b"\0" + hashlib.sha256(atomic_file.read_bytes(os.path.join(sdir, f))).digest())
     with os.scandir(os.path.join(WORKSPACE, "lib")) as it:
         for e in sorted((e for e in it if e.name.endswith(".py")), key=lambda e: e.name):
             st = e.stat()
@@ -11046,8 +11045,7 @@ def _signal_state(name, now=None):
         if not isinstance(st, dict) or not isinstance(at, int) or not 0 <= now - at <= SIGNAL_PREVIEW_MAX_AGE_S \
                 or sig.get("basis") != _signal_basis(name):
             return None
-        with open(os.path.join(WORKSPACE, "strategies", name, "strategy.py"), "rb") as f:
-            src = f.read()
+        src = atomic_file.read_bytes(os.path.join(WORKSPACE, "strategies", name, "strategy.py"))
         td = pr._ac_interval(name)
         if td is None or not pr._same_code(src, doc.get("code_hash")) or not pr._preview_is_latest(
                 int(doc["bar_at"]), pr._price_markets(src), td,
@@ -11200,10 +11198,9 @@ def _cmd_signal_preview(args):
         if name not in ac:
             skipped[name] = "NOT_RUNNABLE"
             continue
-        with open(os.path.join(WORKSPACE, "strategies", name, "strategy.py"), "rb") as f:
-            if "forex" in pr._price_markets(f.read()):
-                skipped[name] = "NO_PREVIEW"
-                continue
+        if "forex" in pr._price_markets(atomic_file.read_bytes(os.path.join(WORKSPACE, "strategies", name, "strategy.py"))):
+            skipped[name] = "NO_PREVIEW"
+            continue
         if (pr.SIGNAL_PREVIEW.get(name) or {}).get("status") in ("queued", "running"):
             started.append(name)
         elif name in deployed and os.path.isfile(os.path.join(WORKSPACE, "strategies", name, "state.json")):

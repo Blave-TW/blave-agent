@@ -1683,8 +1683,7 @@ def can_preview_signal():
     """The workspace lib stops a signal_preview run before the save (lib/runner.SIGNAL_PREVIEW_ENV):
     an older one ignores the variable, runs an ordinary live tick and writes state.json."""
     try:
-        with open(os.path.join(WORKSPACE, "lib", "runner.py"), "rb") as f:
-            return b"def _write_signal_preview(" in f.read()
+        return b"def _write_signal_preview(" in atomic_file.read_bytes(os.path.join(WORKSPACE, "lib", "runner.py"))
     except OSError:
         return False
 
