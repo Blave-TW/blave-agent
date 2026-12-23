@@ -938,8 +938,8 @@ def check_entry(env):
 
 def _mode_gate(env, reduce_only):
     """First of all, before anything is signed: an entry only in a mode Blave trades. A close goes out in any mode: no
-    order carries one. A netted restore (lib/guard) is a close too, the one that cannot be reduce-only."""
-    if reduce_only or getattr(guard, "restore_armed", lambda: False)():
+    order carries one."""
+    if reduce_only:
         _locked()
     else:
         check_entry(env)
@@ -950,10 +950,10 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry, or a
     close of part of the position) or no leg to close → False. Returns {'avg_price','executed_qty','commission',
     'order_id','builder_fee'} as Hyperliquid reports them; an IOC that matched nothing raises."""
-    guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
+    restore = guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
-    _mode_gate(env, reduce_only)
+    _mode_gate(env, reduce_only or restore is True)   # a netted restore is a close, the one that cannot be reduce-only
     asset, coin, szd = _asset(symbol)
     q, whole = _sized(env, coin, szd, direction, qty, reduce_only)
     if q is None:

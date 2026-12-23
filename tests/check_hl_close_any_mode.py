@@ -345,7 +345,9 @@ check(hl.close_position_partial(dict(hf.ENV), "ETHUSDT", "long", 0.01) is False 
 check(refused(lambda: hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", 0.05, 2400)) is not None and len(v.sent()) == 1, "a limit entry in Unified: refused")
 with guard.netted_restore("ETHUSDT", "long", 0.02, "test"):
     got = [refused(lambda: hl.place_market_order(dict(hf.ENV), *a)) for a in (("ETHUSDT", "long", 0.05), ("ETHUSDT", "short", 0.02), ("BTCUSDT", "long", 0.02))]
-check(all(got) and len(v.sent()) == 1, "an open netted restore lets no other size, side or coin through", got)
+    first = hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.02)
+    got += [refused(lambda: hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.05)), refused(lambda: hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", 0.02, 2400))]
+check(all(got) and first and len(v.sent()) == 2, "an open netted restore lets no other size, side, coin or limit order through, before it or after", (got, first))
 
 print("FAILED" if fails else "all ok")
 sys.exit(1 if fails else 0)
