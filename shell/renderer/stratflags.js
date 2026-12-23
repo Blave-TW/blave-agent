@@ -138,20 +138,20 @@ function sfCloudSave(key) {
 }
 function sfCloudArm(ms, retry) { clearTimeout(SFC.timer); SFC.timer = setTimeout(() => sfCloudFlush(retry), ms); }
 const SF_ROWS_MAX = 1000;   // = cloud.js PREF_ROWS_MAX
-/* 送出的是修剪過的副本(api 與主行程都只收 ≤SF_ROWS_MAX;網頁或 agent 刪掉的策略留下的舊旗標名會把它撐爆、之後永遠 BAD);覆蓋本身不動,比對用原物件。
-   旗標與資料夾歸屬只在清單完整時濾掉不存在的名字(主機停機、清單讀不全時濾會吃掉真的歸屬);順序來自畫面上的列,只截長度 */
+/* 旗標與資料夾歸屬沒超過 SF_ROWS_MAX 就原樣送(= 網頁 trimMap):agent 剛放進資料夾的新策略要等下一輪回報才進名單,照名單濾會把它踢出去。
+   超過才丟掉不在名單上的(名單讀不全時不丟),不截斷:還是太多由 sfCloudFlush 退回、講一聲。順序來自畫面上的列,只截長度(api 也是)。覆蓋本身不動,比對用原物件 */
 function sfCloudTrim(k, v) {
   if (k === "order") return v.slice(0, SF_ROWS_MAX);
-  const names = SFC.names, keep = (o) => Object.fromEntries(Object.entries(o).filter(([n]) => !names || names.has(n)).slice(0, SF_ROWS_MAX));
+  const names = SFC.names, keep = (o) => (!names || Object.keys(o).length <= SF_ROWS_MAX ? o : Object.fromEntries(Object.entries(o).filter(([n]) => names.has(n))));
   return k === "groups" ? { v: 1, folders: v.folders, map: keep(v.map) } : keep(v);
 }
 // 回 promise:resolve 成主行程的回覆(沒送或換了人 = null),agent 寫入前的 begin 要等它
 function sfCloudFlush(retry) {
-  const p = { epoch: SFC.epoch }, sent = {}, ep = SFC.epoch;
-  // 清單讀不全、歸屬超過 SF_ROWS_MAX 筆:截斷會吃掉真的歸屬,這包不送資料夾,留著等下一次寫入(那時清單齊了才修剪)
-  const held = !SFC.names && SFC.dirty.has("groups") && Object.keys(SFC.over.groups.map || {}).length > SF_ROWS_MAX;
-  SFC.dirty.forEach((k) => { if (held && k === "groups") return; sent[k] = SFC.over[k]; p[SFC_KEYS[k]] = sfCloudTrim(k, SFC.over[k]); });
-  SFC.dirty.clear(); if (held) SFC.dirty.add("groups");
+  const p = { epoch: SFC.epoch }, sent = {}, ep = SFC.epoch, full = [];
+  SFC.dirty.forEach((k) => { const v = sfCloudTrim(k, SFC.over[k]);
+    if (k !== "order" && Object.keys(k === "groups" ? v.map : v).length > SF_ROWS_MAX) { full.push(k); return; }   // 主行程與 api 都不收:跟 api 說太多同一個下場
+    sent[k] = SFC.over[k]; p[SFC_KEYS[k]] = v; });
+  SFC.dirty.clear(); if (full.length) sfCloudRefused(full);
   if (!Object.keys(sent).length) return Promise.resolve(null);
   return Promise.resolve(window.blave.cloudStratPrefsSet(p)).then((r) => {
     if (!r || ep !== SFC.epoch) return null;
@@ -218,7 +218,7 @@ const SG_AGENT = { local: null, cloud: null, scroll: { local: false, cloud: fals
 async function sgAgentBegin(env) {
   if (sgEditing()) return { ok: false };   // 資料夾名稱框(新增／改名)或策略改名列開著:用戶正在打字,這次 busy、agent 稍後重送(0.1.69 實測 shots 03)
   if (env === "cloud") {
-    // 資料夾有還沒送出的(含清單讀不全被 held 住的):用戶那包先走,這次回 busy、agent 重送
+    // 資料夾有還沒送出的:用戶那包先走,這次回 busy、agent 重送
     if (SFC.dirty.has("groups")) return { ok: false };
     clearTimeout(SFC.timer); SFC.timer = null;   // 429／連不上之後排著的補送:等 agent 寫完才送會把它蓋掉
     if (SFC.dirty.size) { const r = await sfCloudFlush(false); if (!r || r.ok !== true) return { ok: false }; }

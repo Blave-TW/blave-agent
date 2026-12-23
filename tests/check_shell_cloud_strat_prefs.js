@@ -6,7 +6,7 @@
 //      寫回成功時作廢在途的狀態請求(舊信封晚到不蓋回去);一次只送一包(前一包落地才送下一包);
 //      epoch 對不上 / 鑰匙圈換人但信封還沒換 → NO_LOGIN 不送
 //   ③ sfCloudHold:拖拉中擋重建、只排一次補畫;拖完 waiters 跑完
-//   ④ 送出前修剪(清單完整時丟掉不存在的旗標名、≤1000)、429 / 失敗補送一次、送出中又改過的鍵不放手;preload 只轉四個鍵
+//   ④ 送出前修剪(沒超過 1000 原樣送;超過才丟掉不在清單的名字,還是太多就退回、講一聲)、429 / 失敗補送一次、送出中又改過的鍵不放手;preload 只轉四個鍵
 //   ⑤ 資料夾 strat_groups(spec strategy-sidebar-folders §3 舊 api):只帶 groups 回 BAD_CURRENCY → 只關資料夾寫回;帶了順序 → 200 但回應沒 strat_groups
 //      → groupsOff、不標已同步(覆蓋留著,下一輪輪詢不把資料夾洗掉);關掉後順序與旗標照寫;換帳號重試;修剪只在清單完整時;刪策略清 map
 // 跑法:node tests/check_shell_cloud_strat_prefs.js
@@ -111,12 +111,12 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   let snap = { epoch: 1, fetched_at: 100, strat_order: ["b", "a"], strat_flags: { a: 1 } };
   let p = ctx.prefs(snap);
   const OF = (x) => J({ order: x.order, flags: x.flags });
-  // 清單讀不全、歸屬超過 1000 筆:不截斷、不送資料夾,其他鍵照送;清單齊了才修剪送出
+  // 清單讀不全、歸屬超過 1000 筆:不截斷、不送資料夾,退回存著的、講太多;其他鍵照送
   { const big = {}; for (let i = 0; i < 1005; i++) big["s" + i] = "f1"; ctx.prefs({ epoch: 1, fetched_at: 90, strat_groups: { v: 1, folders: [{ id: "f1", name: "A", emoji: null }], map: {} } });
     ctx.SFC.names = null; ctx.SF_CLOUD.setGroups({ v: 1, folders: [{ id: "f1", name: "A", emoji: null }], map: big }); ctx.SF_CLOUD.moved(["s1"]); await flush();
     ok("② 清單讀不全＋map 超過 1000:這包沒有 strat_groups,順序照送", sent.length === 1 && !("strat_groups" in sent[0]) && "strat_order" in sent[0], J(sent.map((x) => Object.keys(x))));
-    ok("② …資料夾留著等下一次", ctx.SFC.dirty.has("groups"));
-    sent.length = 0; epochs.length = 0; ctx.SFC.dirty.clear(); ctx.forget(); }
+    ok("② …資料夾退回存著的、講太多", !ctx.SFC.dirty.has("groups") && !("groups" in ctx.SFC.over) && ctx.why.textContent === "side.prefsFull", ctx.why.textContent);
+    ctx.why.textContent = ""; ctx.polls = 0; timers.length = 0; sent.length = 0; epochs.length = 0; ctx.SFC.dirty.clear(); ctx.forget(); }
   // 超過 200 支:讀進來一筆不少(少了會把它沒看到的當成刪掉),改一筆整包送得出去
   { const n = Array.from({ length: 300 }, (_, i) => "s" + i), all = (v) => Object.fromEntries(n.map((k) => [k, v]));
     const s = require("../shell/cloud.js").interpret(env({ strat_order: n, strat_flags: all(1), strat_groups: { v: 1, folders: [{ id: "fok0001", name: "A", emoji: null }], map: all("fok0001") } }));
@@ -154,10 +154,18 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   answer = { ok: true, code: "OK" }; sent.length = 0; timers.length = 0;
   snap = { epoch: 2, fetched_at: 300, strat_order: [], strat_flags: { a: 1, gone: 2 }, strategies_ok: true, strategies_partial: false, strategies: [{ name: "a" }, { name: "b" }] };
   ctx.prefs(snap); ctx.SF_CLOUD.setFlag("b", 3); await flush();
-  ok("④ 清單完整:送出前丟掉已不存在的策略的旗標(覆蓋本身不動)", J(sent[0]) === J({ strat_flags: { a: 1, b: 3 } }) && "gone" in ctx.SFC.over.flags, J(sent[0]));
+  ok("④ 清單完整、沒超過 1000:不在清單的旗標也原樣送(可能是還沒進名單的新策略)", J(sent[0]) === J({ strat_flags: { a: 1, gone: 2, b: 3 } }), J(sent[0]));
   const many = {}; for (let i = 0; i < 1250; i++) many["s" + i] = 1;
   ctx.prefs({ ...snap, epoch: 22, fetched_at: 400, strat_flags: many, strategies_partial: true }); ctx.SF_CLOUD.setFlag("a", 2); await flush();
-  ok("④ 清單讀不全:不濾名字(不吃真的旗標),但截到 1000(不然主行程永遠 BAD)", Object.keys(sent[1].strat_flags).length === 1000 && sent[1].strat_flags.s0 === 1, Object.keys(sent[1].strat_flags).length);
+  ok("④ 清單讀不全、旗標超過 1000:不截斷也不送,退回存著的、講太多", sent.length === 1 && !("flags" in ctx.SFC.over) && ctx.why.textContent === "side.prefsFull", J([sent.length, ctx.why.textContent]));
+  ctx.why.textContent = ""; ctx.prefs({ ...snap, epoch: 23, strat_flags: many }); ctx.SF_CLOUD.setFlag("b", 3); await flush();
+  ok("④ 清單完整、旗標超過 1000:只丟不在清單的,送得出去、不講(覆蓋本身不動)", sent.length === 2 && J(sent[1]) === J({ strat_flags: { b: 3 } }) && "s0" in ctx.SFC.over.flags && ctx.why.textContent === "", J(sent[1]));
+  { const n = Array.from({ length: 1001 }, (_, i) => "s" + i), at = (k) => Object.fromEntries(n.slice(0, k).map((x) => [x, 1])), all = { ...snap, strategies: n.map((name) => ({ name })) };
+    ctx.prefs({ ...all, epoch: 24, strat_flags: at(999) }); ctx.SF_CLOUD.setFlag("s999", 1); await flush();
+    ok("④ 剛好 1000 支都在清單:整包送", sent.length === 3 && Object.keys(sent[2].strat_flags).length === 1000 && ctx.why.textContent === "");
+    ctx.prefs({ ...all, epoch: 25, strat_flags: at(1000) }); ctx.SF_CLOUD.setFlag("s1000", 1); ctx.SF_CLOUD.moved(n); await flush();
+    ok("④ 第 1001 支:旗標不送、退回、講太多(不默默少一支);同一包的順序照送前 1000", sent.length === 4 && J(Object.keys(sent[3])) === '["strat_order"]' && sent[3].strat_order.length === 1000 && !("flags" in ctx.SFC.over) && ctx.why.textContent === "side.prefsFull", J([sent.length, ctx.why.textContent]));
+    ctx.why.textContent = ""; }
   ctx.prefs({ ...snap, epoch: 3, fetched_at: 500, strat_flags: {} }); sent.length = 0; timers.length = 0;
   answer = { ok: false, code: "RATE_LIMITED" };
   ctx.SF_CLOUD.setFlag("a", 1); await flush();
@@ -231,7 +239,9 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     ctx.prefs(full);
     const G1 = { v: 1, folders: [{ id: "fok0001", name: "主力", emoji: "⭐" }], map: { a: "fok0001", gone: "fok0001" } };
     ctx.SF_CLOUD.setGroups(G1); await flush();
-    ok("⑤ setGroups → 300ms 後一包 strat_groups;清單完整時 map 丟掉不存在的策略(覆蓋本身不動)", sent.length === 1 && J(sent[0]) === J({ strat_groups: { v: 1, folders: G1.folders, map: { a: "fok0001" } } }) && "gone" in ctx.SFC.over.groups.map, J(sent));
+    ok("⑤ setGroups → 300ms 後一包 strat_groups;清單說完整、但 agent 剛放進資料夾的那支還沒進名單 → 照送,不踢出資料夾", sent.length === 1 && J(sent[0]) === J({ strat_groups: G1 }), J(sent));
+    { const big = { a: "fok0001" }; for (let i = 0; i < 1000; i++) big["old" + i] = "fok0001"; sent.length = 0; ctx.SF_CLOUD.setGroups({ ...G1, map: big }); await flush();
+      ok("⑤ 歸屬超過 1000、清單完整:丟掉不在清單的再送", sent.length === 1 && J(sent[0].strat_groups.map) === J({ a: "fok0001" }), J(sent.length)); }
     ctx.prefs({ ...full, epoch: 8, strategies_partial: true }); sent.length = 0;
     ctx.SF_CLOUD.setGroups(G1); await flush();
     ok("⑤ 清單讀不全(strategies_partial):不修剪 map(不吃真的歸屬)", J(sent[0].strat_groups.map) === J({ a: "fok0001", gone: "fok0001" }), J(sent[0]));
