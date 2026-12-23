@@ -1312,10 +1312,22 @@ check("sinopac" in cl.venue_traits.dormant(WS) and set(a for a, r_ in cl._accoun
 r = run("amounts", {"allocations": {"s1": {"binance": 10}}})
 check(isinstance(r, str) and (read("manager", "portfolio_config.json") or {}).get("amounts") == {"s1": 10.0},
       "M2 …so a save beside them goes (no BAD_ROUTE)", r)
+with open(P(".env"), "a") as f:
+    f.write("OKX__A2_API_KEY=o\nOKX__A2_SECRET_KEY=o\nOKX__A2_PASSPHRASE=o\n")
+write("manager/accounts.json", {"accounts": {"binance": {}, "okx__a2": {"name": "B"}}})
 write("manager/portfolio_config.json", {"amounts": {"s1": 10}, "exchanges": {"s1": ["binance"]}})
-r = run("amounts", {"allocations": {"s1": {"binance": 10}}})
-check((read("manager", "portfolio_config.json") or {}).get("exchanges") == {"s1": "binance"},
-      "M2 a broken route: a save per account writes it again (references/manager.md › BAD_ROUTE)", r)
+os.remove(P("manager", "amounts.ui.json"))
+r = run("amounts", {"allocations": {"s1": {"binance": 10, "okx__a2": 5}}})
+check((read("manager", "portfolio_config.json") or {}).get("exchanges") == {"s1": "binance"}
+      and (read("manager", "amounts.ui.json") or {}).get("exchanges") == {"s1": "binance"},
+      "M2 a broken route beside an added account: one save writes it again (references/manager.md › BAD_ROUTE)", r)
+with open(P(".env")) as f:
+    env_text = f.read().split("OKX__A2_", 1)[0]
+with open(P(".env"), "w") as f:
+    f.write(env_text)
+os.remove(P("manager", "accounts.json"))
+write("manager/portfolio_config.json", {"amounts": {"s1": 10}, "exchanges": {"s1": "binance"}})
+write("manager/amounts.ui.json", {"amounts": {"s1": 10}, "exchanges": {"s1": "binance"}})
 os.chmod(P(".env"), 0)
 r1 = run("halt", {"account": "binance"})
 had = os.path.exists(P("state", "HALT"))

@@ -108,15 +108,17 @@ def start_until_on(w):
     return w.check(isinstance(r, str) and r.startswith("resumed"), f"started ({r})")
 
 
-def on_okx(w, position=1):
-    """OKX bound over paper the normal way, saved and started; a1 holds `position` × 0.02 BTC."""
-    w.fresh(signals={"a1": 0}, start=False)
+def on_okx(w, position=1, strategies=(("a1", B),)):
+    """OKX bound over paper the normal way, saved and started; each strategy holds `position` × 0.02."""
+    names = [s[0] for s in strategies]
+    w.fresh(strategies, signals=dict.fromkeys(names, 0), start=False)
     x = Okx(w)
     w.check(isinstance(w.cmd("credentials", env=sandbox.OKX_KEYS), dict), "okx bound over paper")
-    r = w.amounts(a1=1000)
+    r = w.amounts(**dict.fromkeys(names, 1000))
     w.check(not isinstance(r, Exception), f"amounts saved ({r})")
     start_until_on(w)
-    w.sig("a1", position)
+    for n in names:
+        w.sig(n, position)
     rounds(w)
     return x
 
@@ -357,19 +359,46 @@ def entry_refused_close_sent(w):
 
 def _broken_route_still_exits(w, broken):
     """A route hand-edited into a list, dict or number on a machine without amounts.ui.json (the mirror would hand the
-    reconciler strings): the rounds still run, so a shrink and an exit go out; an entry waits for the save."""
-    x = on_okx(w)
+    reconciler strings): the rounds still run, so a shrink and an exit go out, and so does the other strategy's; an
+    entry waits for the save."""
+    x = on_okx(w, strategies=(("a1", B), ("b1", "ETHUSDT")))
+    n = len(x.orders)
     os.remove("manager/amounts.ui.json")
     doc = json.load(open("manager/portfolio_config.json"))
     doc["exchanges"]["a1"] = broken
     json.dump(doc, open("manager/portfolio_config.json", "w"))
     w.sig("a1", 2)
     rounds(w)
-    w.eq(x.orders[1:], [], "an add is not sent")
+    w.eq(x.orders[n:], [], "an add is not sent")
     for position in (0.5, 0):
         w.sig("a1", position)
         rounds(w)
-    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.01, True)] * 2, 0.0), "the shrink and the exit go out")
+    w.eq((x.orders[n:], x.pos[B]), ([("long", 0.01, True)] * 2, 0.0), "the shrink and the exit go out")
+    w.sig("b1", 0)
+    rounds(w)
+    w.eq((x.orders[n + 2:], x.pos["ETHUSDT"]), ([("long", 0.02, True)], 0.0), "the strategy beside it exits too")
+
+
+@case
+def reconnect_writes_the_list(w):
+    """references/manager.md › BAD_ROUTE, nothing listed or no readable list: the same account connected again writes it
+    and trading goes on; keys of another exchange are removed, and that pauses."""
+    x = on_okx(w)
+    listed = "manager/credentials.ui.json"
+    for how in ("gone", "broken", "empty"):
+        os.remove(listed)
+        if how != "gone":
+            open(listed, "w").write("{" if how == "broken" else '{"ids": []}')
+        w.check(isinstance(w.cmd("credentials", env=sandbox.OKX_KEYS), dict), f"{how}: connected again")
+        w.eq((json.load(open(listed))["ids"], w.halted()), (["okx"], False), f"{how}: listed again, not paused")
+    w.sig("a1", 0)
+    rounds(w)
+    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.02, True)], 0.0), "its position is still ours to exit")
+    open(".env", "a").write("BYBIT_API_KEY=x\nBYBIT_SECRET_KEY=x\n")
+    os.remove(listed)
+    w.check(isinstance(w.cmd("credentials", env=sandbox.OKX_KEYS), dict), "connected again beside another exchange's keys")
+    w.eq((json.load(open(listed))["ids"], "BYBIT_API_KEY" in w.vw.read_env(), w.halted()), (["okx"], False, True),
+         "…those are removed and trading pauses")
 
 
 for _name, _broken in (("list", ["okx"]), ("dict", {"id": "okx"}), ("number", 7), ("bool", True)):
