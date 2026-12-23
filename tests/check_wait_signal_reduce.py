@@ -1052,9 +1052,36 @@ for self_ledger in (True, False):
         v.held[B] = 1500.0
         if v.book is not None:
             v.book[B] = 1500.0
+        # held 1500 against a target of 1000 is no order while it waits: once sold it is not bought back. At most
+        # _GATE_UNREAD_MAX_S, for a stop may be among what is held; the entries until it reads
+        ahead, clock = [0], time.time
+        portfolio.time.time = lambda: clock() + ahead[0]
         calls = v.round()
-        portfolio.load_json = LOAD
-        check(calls == [(B, -500.0, True)], f"{tag} …{how}: a close goes out ({calls})")
+        ahead[0] = portfolio._GATE_UNREAD_MAX_S - 10
+        calls += v.round()
+        check(calls == [], f"{tag} …{how}: no close either, up to {portfolio._GATE_UNREAD_MAX_S} s ({calls})")
+        ahead[0] = portfolio._GATE_UNREAD_MAX_S + 10
+        calls = v.round()
+        check(calls == [(B, -500.0, True)], f"{tag} …{how}: past it a close goes out ({calls})")
+        v.held[B] = 500.0
+        if v.book is not None:
+            v.book[B] = 500.0
+        calls = v.round()
+        portfolio.time.time, portfolio.load_json = clock, LOAD
+        check(calls == [], f"{tag} …{how}: …an entry does not ({calls})")
+    # one round: the waiting strategy's reduce never goes, another strategy's exit goes with the next round
+    v = run({"s": (1.0, {}), "n": (0, {"symbol": "ETHUSDT"})}, {"s": 1.0}, {B: 1500.0, "ETHUSDT": 700.0}, self_ledger)
+    portfolio.load_json = locked
+    seen = [v.round()]
+    portfolio.load_json = LOAD
+    seen += [v.round(), v.round()]
+    check(seen == [[], [("ETHUSDT", -700.0, True)], []], f"{tag} signal_gate.json locked for one round: nothing in it, then the exit of the one that does not wait ({seen})")
+    portfolio.load_json = locked
+    v.round()
+    first = portfolio._signal_gate_unread
+    portfolio.load_json = LOAD
+    v.round()
+    check(first and portfolio._signal_gate_unread is None, f"{tag} …the wait is counted from each time it stops reading")
     v = run(one("s", 1.0), {"s": 1.0}, {}, self_ledger)
     open("state/signal_gate.json", "w").write('{"s": "x", "gone": "y"}')
     calls = v.round()

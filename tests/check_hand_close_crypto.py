@@ -252,6 +252,14 @@ for user, out, end in ((5.003, [3.0], 8.003), (0, [], 0.0)):
     check(got == [[[3.0], 8 + user], [[3.0, -5.0, -3.0], user, 3.0], [3.0, -5.0, -3.0, *out], end, 0.0],
           f"加碼 3 沒記到又分不出來、用戶自己有 {user},訊號反手:平帳本的 5、開反向 3 各一次,出場不多平", got)
 
+# who waits for a new signal is the reconciler's: the user's own 全部平倉 goes out whatever state/signal_gate.json is
+ws = make(["binance"], seed={"binance": 5})
+put(ws, "sim/binance.json", {"positions": {"BTCUSDT": {"side": "long", "size": 10.003}}})
+with open(os.path.join(ws, "state/signal_gate.json"), "w") as f:
+    f.write("{")
+press(ws)
+check(abs(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"] - 5.003) < 1e-9, "等新訊號的紀錄壞掉:用戶按的全部平倉照送", get(ws, "sim/binance.json"))
+
 # what the pages get
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime"))
 import portfolio_reporter as pr  # noqa: E402

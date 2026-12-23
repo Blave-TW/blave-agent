@@ -4297,12 +4297,18 @@ class SignalGateUnread(Exception):
     """signal_gate.json is there and cannot be read: who waits is not known."""
 
 
-_signal_gate_unread = False   # said once, until it reads again
+_signal_gate_unread = None   # since when it has not been readable (said once), None = it reads
+_GATE_UNREAD_MAX_S = 120     # and how long the closes of a round wait for it then: a stop may be among them
+
+
+def _gate_closes_wait():
+    return _signal_gate_unread is not None and 0 <= time.time() - _signal_gate_unread < _GATE_UNREAD_MAX_S
 
 
 def _load_signal_gate():
     """{strategy: the value it waits to leave; None = its value is not a number, it waits all the same}. No file = nobody
-    waits. Raises SignalGateUnread; either 啟動下單 writes the file again."""
+    waits. Raises SignalGateUnread: anyone may be waiting, so reconcile sends nothing, and past _GATE_UNREAD_MAX_S closes
+    only, until it reads (either 啟動下單 writes the file again)."""
     global _signal_gate_unread
     try:
         raw = load_json(_SIGNAL_GATE_PATH)
@@ -4311,11 +4317,11 @@ def _load_signal_gate():
     except FileNotFoundError:
         raw = {}
     except (OSError, ValueError) as e:
-        if not _signal_gate_unread:
-            _signal_gate_unread = True
+        if _signal_gate_unread is None:
+            _signal_gate_unread = time.time()
             guard.audit('signal_gate_unreadable', error=type(e).__name__)
         raise SignalGateUnread(f'{_SIGNAL_GATE_PATH} unreadable ({type(e).__name__}: {e})') from e
-    _signal_gate_unread = False
+    _signal_gate_unread = None
     return {str(k): _num(v) for k, v in raw.items()}
 
 
@@ -6043,8 +6049,8 @@ def aggregate_portfolio():
     totals        = {}
     try:
         gate, no_entry = _load_signal_gate(), False
-    except SignalGateUnread as e:   # any of them may be waiting: reconcile opens nothing, closes go out
-        logging.error(f"[portfolio] {e} — entries held")
+    except SignalGateUnread as e:   # any of them may be waiting: reconcile holds their orders
+        logging.error(f"[portfolio] {e} — orders held")
         gate, no_entry = {}, True
     gate_amounts  = _load_gate_amounts()
     lifted, reset = set(), {}   # reset: a value that was not a number starts at the signal of now
@@ -7493,8 +7499,11 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                                 f"have closed the bot's position by hand while paused; the account is being read again")
                 failed = True
                 break
-            if no_entry and not reduce_only:
-                logging.warning(f"[reconcile] {symbol} entry {sub_diff:+g} held — {_SIGNAL_GATE_PATH} cannot be read")
+            if no_entry and (not reduce_only or _gate_closes_wait()):
+                logging.warning(f"[reconcile] {symbol} {'close' if reduce_only else 'entry'} {sub_diff:+g} held — "
+                                f"{_SIGNAL_GATE_PATH} cannot be read")
+                if reduce_only:
+                    _kick_again(ledger_venue, read=False)   # a round soon, not at the next heartbeat
                 failed = True
                 break
             if symbol in unclear and not reduce_only:

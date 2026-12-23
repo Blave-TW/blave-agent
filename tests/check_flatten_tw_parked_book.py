@@ -429,6 +429,38 @@ for vid in BROKERS:
               "print(json.dumps(out))")
     check(got == [c[-1] for c in cases], f"{vid}:記多少:" + "、".join(c[0] for c in cases), got)
 
+# the park file does not read: a close sent without a report holds the next one as a parked one does, 16 minutes at most, and
+# what goes then never opens the other side
+BAD = '''
+PATH = p._PENDING_SENT_PATHS[vid]
+def bad(): open(PATH, "w").write("{")
+def said(): return [e["error"] for e in json.load(open("manager/order_errors.json"))] if os.path.exists("manager/order_errors.json") else []
+import os
+p.aggregate_portfolio = lambda *a, **k: {"TMF": {"side": "long" if target[0] > 0 else "short", "size": float(abs(target[0])), "asset_spec": {"type": "futures_contracts"}, "exchange": name, "contributors": []}} if target[0] else {}
+'''
+for vid in BROKERS:
+    lots = 10 if vid == "president" else 5   # 統一 holds the next close only with the user's own lots there: its broker refuses the rest
+    left = float(lots - 5)
+    for when, how in (("bad(); target[0] = 0; plan.append((0, False)); rounds(1)", "送的那一刻就讀不到"),
+                      ("target[0] = 0; plan.append((0, False)); rounds(1); bad()", "停放後才讀不到")):
+        _, got = play(vid, BAD + "rounds(1); " + when + "; rounds(15); a = list(sent); rounds(2)\nprint(json.dumps([a, sent, acct(), held()]))", lots)
+        check(got == [[-5], [-5, -5], left, 0.0], f"{vid}:平倉沒回報、待確認紀錄{how},其實沒成交:下一筆平倉等滿 16 分鐘才送,只送一次", got)
+        _, got = play(vid, BAD + "rounds(1); " + when + "; target[0] = -3; rounds(15)\nprint(json.dumps(sent))", lots)
+        check(got == [-5], f"{vid}:…訊號同時反手:平倉在等,反向的新倉也不送", got)
+    _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(1); os.remove(PATH); rounds(14); a = list(sent); rounds(3)\nprint(json.dumps([a, sent, acct()]))", lots)
+    check(got == [[-5], [-5, -5], left], f"{vid}:…紀錄中途又讀得到,裡面沒有那張單:照樣等滿", got)
+    # started again: what was parked is not known, the last order sent there is
+    for ago, wait in ((0, True), (17 * 60, False)):
+        _, got = play(vid, BAD + f"bad(); rec._last_order_at = lambda v, at=T[0] - {ago}: at; target[0] = 0; rounds(14); a = list(sent); rounds(4)\nprint(json.dumps([a, sent, acct(), held()]))", lots)
+        check(got == [[] if wait else [-5], [-5], left, 0.0], f"{vid}:重開後紀錄讀不到,最後一張單在 {ago // 60} 分鐘前:平倉{'等滿 16 分鐘再送' if wait else '馬上送'}", got)
+for vid in ("capital", "sinopac"):
+    _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(4); move(-5); rounds(20)\nprint(json.dumps([sent, acct(), held(), low[0]]))", 5)
+    check(got == [[-5], 0.0, 0.0, 0.0], f"{vid}:…晚幾分鐘才成交:不再送,不會變成反向", got)
+    _, got = play(vid, BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(2)\nprint(json.dumps(said()))", 5)
+    check(sum("記不進待確認紀錄。TMF 新倉和下一筆平倉先停。" in e for e in got) == 1, f"{vid}:…那一列照實說下一筆平倉也先停", got)
+_, got = play("president", BAD + "rounds(1); bad(); target[0] = 0; plan.append((0, False)); rounds(2)\nprint(json.dumps([sent, acct()]))", 5)
+check(got == [[-5, -5], 0.0], "president:…用戶沒有自己的口數時照舊下一輪就送(多平的統一會拒絕)", got)
+
 # a close-all that closed nothing, nothing parked, the user told to close it in the app: what the account loses comes off the
 # book, up to all of it (Wei 12-23)
 HAND = ("A = importlib.import_module('lib.account_' + vid); at = [None]; A.get_query_started_at = lambda: at[0] or T[0]\n"
