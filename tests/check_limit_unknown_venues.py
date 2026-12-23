@@ -1,13 +1,14 @@
 """A limit order a venue took without telling its id, or whose answer was lost, is an unknown outcome — never a
-rejection the next round posts over. OKX, Gate.io, Binance (perp and spot), Bitunix and StockCoin (perp); the real
-chase, wiring, park and order libs, only each lib's _send faked. No network, no keys; every number is made up.
+rejection the next round posts over. OKX, Gate.io, Binance (perp and spot), Bitunix, StockCoin and Bitget (perp,
+both account types); the real chase, wiring, park and order libs, only each lib's _send faked. No network, no keys; every number is made up.
 
   V1  taken, listed a moment later, nothing filled → one post, cancelled, released, nothing booked
   V2  part of it filled before the cancel → that part booked: account = book
   V3  found nowhere → stays parked through every round for days: not released, not sent again, no HALT
       (Binance perp releases it past its grace, canon notifications.md §3 — V4 pins what that needs)
   V4  an order that still rests is never released: by Binance while the open orders list it or cannot be read, by
-      either on the fills of a half-filled one, nor by Gate.io on an answer other than ORDER_NOT_FOUND
+      either on the fills of a half-filled one, by Gate.io on an answer other than ORDER_NOT_FOUND, nor by Bitget on
+      "no such order" before a cancelled one can have aged out or while the open orders list it or cannot be read
   V5  a spot MARKET order whose answer was lost: OKX and Binance read it by our id → parked, booked at what it filled,
       or parked for good when found nowhere; Gate.io cannot find an ended one by our id → HALT, as before
 
@@ -48,7 +49,7 @@ import requests  # noqa: E402
 import lib.events as events  # noqa: E402
 from lib import execute, guard, portfolio, stock_perps, unconfirmed, venue_wiring  # noqa: E402
 
-LIB = {v: importlib.import_module(f"lib.order_{v}") for v in ("okx", "gateio", "binance", "bitunix", "stockcoin")}
+LIB = {v: importlib.import_module(f"lib.order_{v}") for v in ("okx", "gateio", "binance", "bitunix", "stockcoin", "bitget")}
 stock_perps.binance_class = lambda sym: "COIN"
 guard.check_account = lambda *a, **k: None
 events.emit = lambda ev, **kw: True
@@ -76,7 +77,7 @@ venue_wiring.instrument_gate = lambda *a, **k: None
 venue_wiring._netted_room = lambda *a, **k: 0.0
 venue_wiring._entry_qty = lambda order, env, sym, qty: qty
 AUTO = venue_wiring.auto_place_order
-MULT = {"okx": 1.0, "gateio": 0.01, "binance": 1.0, "bitunix": 1.0, "stockcoin": 0.001}   # base per venue unit
+MULT = {"okx": 1.0, "gateio": 0.01, "binance": 1.0, "bitunix": 1.0, "stockcoin": 0.001, "bitget": 1.0}   # base per venue unit
 FEE = 0.001
 for name, lib in LIB.items():
     lib.get_position_mode = lambda env: "oneway"
@@ -84,7 +85,7 @@ for name, lib in LIB.items():
     lib.get_spot_balances = lambda env: {"ETH": 50.0}
     lib.get_spot_price = lambda env, s: 100.0
     lib.format_qty = lambda env, s, q, price=None, m=MULT[name]: f"{round(float(q) / m, 6):g}"
-    lib.format_price = lambda env, s, p, side=None: f"{float(p):.1f}"
+    lib.format_price = lambda env, s, p, side=None, buy=None: f"{float(p):.1f}"
     lib.format_spot_qty = lambda env, s, q: f"{float(q):.3f}"
     lib.format_spot_price = lambda env, s, p: f"{float(p):.1f}"
     lib.get_spot_rules = lib._spot_rules = lambda env, s: {"step": "0.001", "tick": "0.1", "min_qty": 0.001,
@@ -102,6 +103,14 @@ st.get_contract_rules = lambda env, s: {"contract_value": "0.001"}
 st._available = lambda env, v, d: 10 ** 9
 st.venue_symbol = st.canonical_symbol = bu.venue_symbol = lambda s: s
 st._stops_after_close = lambda *a, **k: None
+bg, BG_API = LIB["bitget"], ["uta"]   # the account type
+bg.acct.account_mode = lambda env: BG_API[0]
+bg.acct.VERIFIED_MODES = ("classic", "uta")
+bg.acct.switch_hold_left = lambda: 0
+bg._modes = lambda env, v: (BG_API[0], "oneway", "crossed")
+bg.get_contract_rules = lambda env, s: {"step": "0.001", "tick": "0.1", "min_qty": "0.001", "min_notional": 1.0}
+bg._leg_available = lambda env, v, d: 10 ** 9
+bg.venue_symbol = bg.canonical_symbol = lambda s: s
 
 
 def check(ok, name):
@@ -272,6 +281,36 @@ class Venue:
                 "side": "BUY_OPEN" if o["buy"] else "SELL_CLOSE",
                 "status": {"open": "PARTIALLY_FILLED" if o["got"] else "NEW"}.get(o["status"], o["status"].upper())}
 
+    def bitget(self, method, path, env, params=None, retries=3):
+        E, uta = self.lib.BitgetError, path.startswith("/api/v3/")
+        assert uta == (BG_API[0] == "uta"), path
+
+        def row(i, o):
+            state = {"open": "partially_filled" if o["got"] else "live"}.get(o["status"], o["status"])
+            return {"orderId": i, "clientOid": o["cid"], "symbol": "ETHUSDT", "avgPrice": "100", "priceAvg": "100",
+                    "qty": str(o["qty"]), "size": str(o["qty"]), "cumExecQty": str(o["got"]), "baseVolume": str(o["got"]),
+                    **({"orderStatus": state} if uta else {"state": state})}
+        if path.endswith("place-order"):
+            return self.post(params["clientOid"], params["side"] == "buy", params["qty" if uta else "size"],
+                             {"clientOid": params["clientOid"]}, False)
+        if path.endswith(("unfilled-orders", "orders-pending")):
+            if self.no_list:
+                raise E("busy", code="40010")
+            return {"list" if uta else "entrustedList": [row(i, o) for i, o in self.orders.items()
+                                                         if o["status"] == "open"]}
+        if path.endswith("fills"):
+            return {"list" if uta else "fillList": [
+                {"symbol": "ETHUSDT", "orderId": i, "execId": i, "tradeId": i, **({"clientOid": o["cid"]} if uta else {}),
+                 "execQty": str(o["got"]), "execPrice": "100", "baseVolume": str(o["got"]), "price": "100"}
+                for i, o in self.orders.items() if o["got"]]}
+        i, o = self.see(params.get("orderId"), params.get("clientOid"))
+        if o is None:
+            raise E("no such order", code="25204" if uta else "40768" if method == "POST" else "40109")
+        if method == "POST":
+            self.end(o)
+            return {"orderId": i, "clientOid": ""}
+        return row(i, o)
+
     def moved(self):
         """What reached the account: a spot buy comes net of its fee."""
         return round(sum(o["got"] * (1 - FEE if o["spot"] else 1) if o["buy"] else -o["got"]
@@ -359,12 +398,14 @@ def holds(v, key, held):
             and not market and booked() == 0 and not rejections())
 
 
-# a perp limit whose answer was lost has no venue on OKX and Gate.io: HALT, not what this file is about
-LANES = [(n, False, h) for n in LIB for h in ("no id", "lost") if (n, h) not in (("okx", "lost"), ("gateio", "lost"))]
-LANES += [(n, True, h) for n in ("okx", "gateio", "binance") for h in ("no id", "lost")]
-for name, spot, how in LANES:
+# a perp limit whose answer was lost has no venue on OKX, Gate.io and Bitget: HALT, not what this file is about
+LANES = [(n, False, h, "uta") for n in LIB for h in ("no id", "lost")
+         if h == "no id" or n not in ("okx", "gateio", "bitget")]
+LANES += [("bitget", False, "no id", "classic")]
+LANES += [(n, True, h, "uta") for n in ("okx", "gateio", "binance") for h in ("no id", "lost")]
+for name, spot, how, BG_API[0] in LANES:
     for buy in (True, False):
-        lane = f"{name}{' spot' if spot else ''}, {how}, {'buy' if buy else 'sell'}"
+        lane = f"{name}{' ' + BG_API[0] if name == 'bitget' else ''}{' spot' if spot else ''}, {how}, {'buy' if buy else 'sell'}"
         for tag, filled in (("V1", 0.0), ("V2", 1.0)):
             v = Venue(name, how, filled=filled)
             chase(v, spot, buy)
@@ -427,6 +468,37 @@ LIB["gateio"]._send = lambda m, p, e, **k: seen.append(k.get("query", "")) or re
 ask({}, "ETHUSDT", client_order_id=cid, parked_at=at, now=at + 7200, limit=True)
 end = max(int(q.split("&to=")[1].split("&")[0]) for q in seen if "&to=" in q)
 check(end >= int(at + 7200) - 1, "V4 Gate.io: a limit's fills are searched up to now, not to 10 minutes after the park")
+
+for BG_API[0] in ("uta", "classic"):
+    v = Venue("bitget", "no id", filled=1.0, hidden=True)
+    chase(v, False)
+    lane, cid = f"V4 Bitget {BG_API[0]}", parked()[0]["client_order_id"]
+    ids = {"client_order_id": cid} if BG_API[0] == "uta" else {"order_id": "71"}   # classic fills know the venue's id only
+    ask = LIB["bitget"].resolve_unknown_order
+    at = time.time()
+    check(ask({}, "ETHUSDT", **ids, parked_at=at, now=at + 60, limit=True) is None
+          and ask({}, "ETHUSDT", **ids, parked_at=at, now=at + 60) == (1.0, 100.0),
+          f"{lane}: half-filled, not shown yet → still unknown (a market order: its fills)")
+    check(ask({}, "ETHUSDT", **ids, parked_at=at, now=at + 7300, limit=True) is None,
+          f"{lane}: 2 hours on and the open orders list it → still unknown")
+    v.orders["71"]["status"] = "canceled"
+    check(ask({}, "ETHUSDT", **ids, parked_at=at, now=at + 7300, limit=True) == (1.0, 100.0),
+          f"{lane}: 2 hours on and not in the open orders → its fills")
+    v.no_list = True
+    check(ask({}, "ETHUSDT", **ids, parked_at=at, now=at + 7300, limit=True) is None,
+          f"{lane}: the open orders cannot be read → still unknown")
+
+# post_only off, and an order found without an id of its own: the same error, never an ordinary one
+v = Venue("bitget", "no id", lag=9)
+for shown in (False, True):
+    if shown:
+        LIB["bitget"].get_order = lambda *a, **k: {"order_id": "", "status": "open"}
+    for post_only in (True, False):
+        try:
+            got = LIB["bitget"].place_limit_order({}, "ETHUSDT", "long", 1, 100, client_order_id="rcX", post_only=post_only)
+        except unconfirmed.OrderOutcomeUnknown as e:
+            got = (e.parkable(), e.venue, e.venue_symbol, e.order_id, e.client_order_id)
+        check(got == (True, "bitget", "ETHUSDT", None, "rcX"), f"Bitget, post_only {post_only}, shown {shown}: {got}")
 
 # V5: spot market orders, sent the way the reconciler sends them
 for name in ("okx", "binance", "gateio"):
