@@ -35,6 +35,7 @@ os.environ.pop("BLAVE_AGENT_LOCAL", None)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "manager"))
 import flatten  # noqa: E402  (chdir's to ROOT — everything that writes is patched below)
+flatten.venue_traits.hand_keyed = lambda: False   # its own test is check_hl_hand_keyed.py; here it would open the repo's .env
 import lib.portfolio as lp  # noqa: E402
 
 fails = 0

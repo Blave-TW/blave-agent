@@ -86,6 +86,7 @@ _sj.__version__ = "1.7.11"
 sys.modules["shioaji"] = _sj
 
 from lib import venue_traits  # noqa: E402
+venue_traits.hand_keyed = lambda: False   # its own test is check_hl_hand_keyed.py; here it would open the repo's .env
 
 # ── 0. the shipped row; then the gate off in this process ───────────────────
 SJ = venue_traits.SINOPAC

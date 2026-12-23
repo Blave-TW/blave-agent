@@ -59,6 +59,7 @@ sys.path.insert(0, os.path.join(ROOT, "manager"))
 import command_listener as cl  # noqa: E402
 import portfolio_reporter as pr  # noqa: E402
 import flatten  # noqa: E402  (chdir's to ROOT — everything that writes is patched below)
+flatten.venue_traits.hand_keyed = lambda: False   # its own test is check_hl_hand_keyed.py; here it would open the repo's .env
 # the park of an unconfirmed 群益 close (reconciler._capital_park, its own test:
 # check_capital_flatten_park.py) is recorded here, not written: this file tests the press-again hold
 PARKS = []

@@ -55,6 +55,7 @@ sys.path.insert(0, os.path.join(ROOT, "runtime"))
 sys.path.insert(0, os.path.join(ROOT, "manager"))
 import command_listener as cl  # noqa: E402
 import flatten  # noqa: E402  (chdir's the process to ROOT — every path below is absolute)
+flatten.venue_traits.hand_keyed = lambda: False   # its own test is check_hl_hand_keyed.py; here it would open the repo's .env
 
 # flatten()'s own relative writes (the reconciler kick) must land in the test
 # workspace, never in the repo's state/
