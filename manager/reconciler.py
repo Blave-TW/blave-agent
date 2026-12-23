@@ -891,12 +891,12 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
     seq = result.get('seq_no') or '?'
     if _en():
         # the api keeps 200 characters of a halt reason (_halt_words): the seq stays in audit and log
-        msg = (f"Capital reported {got:g} lots filled on {symbol}, {lots} sent. Not booked. All trading "
-               f"paused, closes and stops too. Check {symbol} in the Capital app. Blave won't handle any "
+        msg = (f"Capital reported {got:g} lots filled on {symbol}, {lots} sent. Not booked. {_paused_words(True)[1]}, "
+               f"closes and stops too. Check {symbol} in the Capital app. Blave won't handle any "
                f"difference. Then press Start Trading.")
     else:
         msg = (f"群益回報 {symbol} 成交 {got:g} 口，比送出的 {lots} 口多（序號 {seq}）。Blave 沒有記這筆。"
-               f"自動下單已全部暫停，平倉與停損也不會送。到群益下單軟體核對 {symbol} 部位，"
+               f"{_paused_words(True)[0]}，平倉與停損也不會送。到群益下單軟體核對 {symbol} 部位，"
                f"差額 Blave 不會處理。之後再按「啟動下單」。")
     guard.audit('order_overfill_refused', venue=venue_traits.CAPITAL, symbol=root, lots=lots, fill_qty=got,
                 seq_no=result.get('seq_no'))
@@ -923,7 +923,8 @@ def _capital_overfill(symbol, root, result, lots, requested, base, intent):
 # root (a 'sent' only names the alias, not the month) with every month's account net the
 # book now expects; each round's read claims it: exactly one month moved by the parked lots →
 # booked in that month; nothing moved → not taken, dropped (held past the open when sent
-# outside the session); anything else → PENDING_SENT_MAX_READS reads, then P1 + HALT.
+# outside the session); anything else → PENDING_SENT_MAX_READS reads, then P1 + HALT, and a
+# close is booked by what the account did move (_unexplained_park).
 # A later fill on the root while a row is parked moves the row's expectation with it.
 CAPITAL_PENDING_PATH = 'state/capital_pending_sent.json'
 _capital_sent_at = {}  # root → when this process last sent on it
@@ -1142,10 +1143,8 @@ def _capital_claim_pending(started):
                 logging.warning(f"[reconciler/capital] {root}: account {net:+g} does not explain the "
                                 f"{lots:+g} parked lots ({len(reads)}/{PENDING_SENT_MAX_READS} reads)")
                 continue
-            before = f"{expected:g} 口" if expected is not None else "不明"
-            msg = _halt_words('群益', '群益下單軟體', root, lots, len(reads), before, f"{net:g} 口")
-            _park_unexplained(msg, root, venue_traits.CAPITAL, park_id)
-            row['halted'] = True
+            _unexplained_park(pending, root, root, venue_traits.CAPITAL, next(iter(moved)) if one is not None else None,
+                              one, lots, expected, net, park_id, seqs)
             save()
     _save_claimed(pending, venue_traits.CAPITAL, end_of_round=True, path=CAPITAL_PENDING_PATH,
                   save=_save_capital_pending)
@@ -1243,11 +1242,12 @@ class PresidentCacheLagError(CapitalCacheLagError):
 # book_late_fill, one orders.jsonl line); net = expected → the IOC was not
 # taken, dropped; anything else → the account changed in a way the order does
 # not explain. Entries for that root wait while lots are parked (closes still
-# go — snapshot-checked in the lib). After PENDING_SENT_MAX_READS distinct
-# snapshots without a claim the user is told (order_errors row = P1 下單失敗 on
-# the platform) and HALT is tripped; the row stays, marked `halted`, until the
-# user clears HALT — by then the lots are theirs (the message says to flatten
-# them in the app first), like any lots the book does not hold.
+# go — snapshot-checked in the lib — unless the user holds lots of that contract
+# too: _president_close_waits). After PENDING_SENT_MAX_READS distinct
+# snapshots without a claim HALT is tripped (its reason is the user's P1). A close:
+# what the account did move by is booked, down to a flat book, and the row is gone
+# (_unexplained_park). Anything else: the row stays, marked `halted`, until the
+# user clears HALT — by then the lots are theirs, like any lots the book does not hold.
 # The match is against the raw account net of that one contract, so the
 # self_ledger known gap (references/president-broker.md) has a new face here: a
 # manual order in the SAME contract while lots are parked is read as the bot's
@@ -1665,25 +1665,41 @@ def _en():
     return _machine_lang() == 'en'
 
 
-def _halt_words(name, app, what, lots, reads, before, now):
+def _paused_words(trip=False):
+    """(zh, en) of what stopped, by the file the pause is on (`trip`: is about to be written to): one account's own,
+    or the whole machine's (designer close-rows-review §1)."""
+    try:
+        path = guard.halt_on_file() if guard.halted() and not trip else guard.halt_file()
+    except AttributeError:   # a half-updated workspace's guard: state/HALT is all it has
+        path = guard.HALT_PATH
+    return ("自動下單已全部暫停", "All trading paused") if path == guard.HALT_PATH else ("這個帳戶已暫停下單", "Account paused")
+
+
+def _halt_words(name, app, what, lots, reads, before, now, left=None):
     """The HALT a parked send ends in (both venues). HALT is a full freeze (lib/guard): no entry,
     no close, no stop goes out until 〔啟動下單〕 (or 〔解除暫停〕, the Z-state button). The reason is the platform's halt P1, so it says so.
-    After it the lots are the user's (dropped from the park, the book unchanged), so it never says
-    "close it if filled": the send is most often a close, and a filled close leaves nothing to close —
-    the user checks the position and owns the difference (designer halt-unexplained-copy-review §一).
-    The book still counts the lots from before the send: a close pressed before that check can take the user's own.
-    Sentences: designer close-rows-review §1."""
+    After it the lots are the user's (dropped from the park), so it never says "close it if filled": the send is
+    most often a close, and a filled close leaves nothing to close — the user checks the position and owns the
+    difference (designer halt-unexplained-copy-review §一).
+    `left`: the lots the book holds now that the account's move is booked as this close (_seen_close); None: the
+    book still counts what it did before the send, and a close pressed before the check can take the user's own.
+    Sentences: designer close-rows-review §1; the `left` one waits for the designer."""
+    zh_paused, en_paused = _paused_words()
     if _en():
         en = _VENUE_EN[name][0]
         # the api keeps 200 characters of a halt reason (agent_events halt.fields.reason): 統一, a full contract and three digits is exactly 200.
         # past that, the product alone (TXFA7 → TXF; the pause's `symbol` field keeps the month): fits up to five digits
+        book, first = ((", not in Blave's records", "closing or pressing") if left is None
+                       else (f". Blave now counts {left:g}", "pressing"))
         text = lambda w: (
-            f"{en} {w}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown, not in Blave's records. All trading "
-            f"paused, closes and stops too. Check {en} before closing or pressing Start Trading. Any difference is yours to fix.")
+            f"{en} {w}: {abs(lots):g}-lot {'buy' if lots > 0 else 'sell'}, fill unknown{book}. {en_paused}, "
+            f"closes and stops too. Check {en} before {first} Start Trading. Any difference is yours to fix.")
         return text(what) if len(text(what)) <= 200 else text(what[:3])
     return (f"{name} {what} {'買' if lots > 0 else '賣'} {abs(lots):g} 口沒回報成交，帳戶讀了 {reads} 次都對不上"
-            f"（送單前 {before}、現在 {now}）。自動下單已全部暫停，平倉與停損也不會送。"
-            f"Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。到{app}核對 {what} 部位，"
+            f"（送單前 {before}、現在 {now}）。{zh_paused}，平倉與停損也不會送。"
+            + ("Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" if left is None
+               else f"Blave 的紀錄改成 {left:g} 口，帳戶裡其餘的口數當成你自己的。") +
+            f"到{app}核對 {what} 部位，"
             f"差額 Blave 不會處理。之後再按「啟動下單」。")
 
 
@@ -1713,13 +1729,61 @@ def _park_unexplained(msg, symbol, venue, park_id):
         guard.trip_halt(msg, 'reconciler')
 
 
+def _seen_close(root, venue, contract, moved, row, park_id):
+    """(signed lots, lots the book holds after them) the account moved by, as the parked close: at most what was sent
+    and what the book holds. None: not a close, no one contract moved that way, a month the bot does not hold (the
+    user's), or sent before the book was reset. An unreadable book raises."""
+    from lib import portfolio
+    book = portfolio.ledger_positions(venue).get(root) or {}
+    held = float(book.get('qty') or 0) * (-1 if book.get('side') == 'short' else 1)
+    if not moved or held * moved >= 0 or portfolio._sent_before_reset(venue, park_id.rsplit('@', 1)[-1]):
+        return None
+    month = portfolio._contract_month_fn(venue)
+    if book.get('months') and not book.get('months_guess') and month and month(contract) not in book['months']:
+        return None
+    legs = [float(l.get('lots') or 0) for l in row.get('legs') or []]
+    if abs(sum(legs) - float(row['lots'])) > 1e-9:   # 統一 keeps the legs of an older, already dropped row
+        legs = [float(row['lots'])]
+    got = min(abs(moved), abs(held), sum(abs(l) for l in legs if l * held < 0))
+    return (got if moved > 0 else -got, abs(held) - got) if got > 1e-9 else None
+
+
+def _unexplained_park(pending, key, root, venue, contract, moved, lots, expected, net, park_id, ordernos):
+    """The last read of a parked row the account does not explain (`moved` = how one `contract` moved, None: not one):
+    HALT, and what the account moved by is booked as the parked close, the row gone — the book kept at its old
+    lots would close the user's own of that month once trading starts (Wei 12-23: the account decides; the user's
+    own close cannot be told from ours, so the bot's lots may be what is left to them). HALT first: killed in
+    between, the row is still there and this runs again; a booked one is never seen here (its park id). Anything
+    not booked keeps its row, halted until the user starts trading."""
+    row, (name, app) = pending[key], _VENUE_WORDS[venue]
+    try:
+        seen, readable = _seen_close(root, venue, contract, moved, row, park_id), True
+    except Exception as e:
+        logging.error(f"[reconciler/{venue}] {key}: the book is unreadable ({type(e).__name__}: {e}) — read again next round")
+        seen, readable = None, False
+    before = f"{expected:g} 口" if expected is not None else "不明"
+    _park_unexplained(_halt_words(name, app, key, lots, len(row['reads']), before, f"{net:g} 口", seen and seen[1]),
+                      key, venue, park_id)
+    if seen:
+        _book_late_fill_or_halt(name, root, venue, contract, seen[0], park_id, ordernos)
+        del pending[key]
+        from lib import portfolio
+        portfolio.mark_park_released(park_id, True)
+        guard.audit('mismatch_booked', venue=venue, symbol=root, contract=contract, lots=seen[0], left=seen[1],
+                    parked=lots, legs=row['legs'], park_id=park_id)
+        logging.warning(f"[reconciler/{venue}] {key}: the account moved {moved:+g} against {lots:+g} parked — "
+                        f"{seen[0]:+g} booked, the book holds {seen[1]:g}")
+    elif readable:
+        row['halted'] = True
+
+
 def _unverified_words(venue, pid):
     name, app = _VENUE_WORDS[venue]
     if _en():
         en, en_app = _VENUE_EN[name]
-        return (f"{en} {pid}: an order with no fill report may not be booked. All trading paused, closes and "
+        return (f"{en} {pid}: an order with no fill report may not be booked. {_paused_words(True)[1]}, closes and "
                 f"stops too. Check the {pid} position in {en_app}, then press Start Trading.")
-    return (f"{name} {pid} 有一筆沒回報成交，Blave 確認不了它記帳了沒。自動下單已全部暫停，平倉與停損也不會送。"
+    return (f"{name} {pid} 有一筆沒回報成交，Blave 確認不了它記帳了沒。{_paused_words(True)[0]}，平倉與停損也不會送。"
             f"到{app}核對 {pid} 部位，再按「啟動下單」。")
 
 
@@ -1797,10 +1861,10 @@ def _book_late_fill_or_halt(name, root, venue, contract, lots, park_id, ordernos
     except Exception as e:
         # HALT is a full freeze; the row stays, so the round after 解除暫停 books it (once, by its park id)
         if _en():
-            msg = (f"{_VENUE_EN.get(name, (name,))[0]} {contract}: a late {abs(lots):g}-lot fill wasn't recorded. All "
-                   f"trading paused, closes and stops too. Check {root}, then press Start Trading; Blave records it next round.")
+            msg = (f"{_VENUE_EN.get(name, (name,))[0]} {contract}: a late {abs(lots):g}-lot fill wasn't recorded. "
+                   f"{_paused_words(True)[1]}, closes and stops too. Check {root}, then press Start Trading; Blave records it next round.")
         else:
-            msg = (f"{name} {contract} 有 {abs(lots):g} 口晚到的成交記不進帳本。自動下單已全部暫停，平倉與停損也不會送。"
+            msg = (f"{name} {contract} 有 {abs(lots):g} 口晚到的成交記不進帳本。{_paused_words(True)[0]}，平倉與停損也不會送。"
                    f"核對 {root} 部位後按「啟動下單」，Blave 下一輪會再記一次。")
         logging.error(f"[reconciler/{venue}] {contract}: late fill of {lots:+g} lots not booked "
                       f"({type(e).__name__}: {e}) — HALT, the park row is kept")
@@ -1903,9 +1967,8 @@ def _president_claim_pending(started):
                                 f"{expected:+g} nor {expected + lots:+g} ({len(reads)}/"
                                 f"{PENDING_SENT_MAX_READS} reads) — {root} entries still wait")
                 continue
-            msg = _halt_words('統一', '統一 app ', pid, lots, len(reads), f"{expected:g} 口", f"{net:g} 口")
-            _park_unexplained(msg, pid, venue_traits.PRESIDENT, park_id)
-            row['halted'] = True
+            _unexplained_park(pending, pid, root, venue_traits.PRESIDENT, pid, net - expected, lots, expected, net,
+                              park_id, _row_ordernos(row))
             _save_claimed(pending, venue_traits.PRESIDENT)
     _save_claimed(pending, venue_traits.PRESIDENT, end_of_round=True)
 
@@ -1937,6 +2000,16 @@ def _president_get_positions(claim=False):
                   'months': {account_president.contract_month(p['productid']):
                              p['size'] if p['side'] == 'long' else -p['size']}}
             for sym, p in raw.items()}
+
+
+def _president_close_waits(sym, signed_diff, rows, nets):
+    """A close of the same side is parked (`rows`) and that contract holds lots beside the bot's: before that send
+    (net_expected) or now."""
+    from lib import portfolio
+    book = float((portfolio.ledger_positions(venue_traits.PRESIDENT).get(sym) or {}).get('qty') or 0)
+    return bool(book) and any(
+        any(float(l.get('lots') or 0) * signed_diff > 0 for l in r.get('legs') or [])
+        and max(abs(float(r['net_expected'])), abs(float(nets.get(pid) or 0))) > book + 1e-9 for pid, r in rows)
 
 
 def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False):
@@ -2022,6 +2095,12 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
                          f"caught up with the last order")
         return False
     net_before = _president_nets()
+    if reduce_only and _president_close_waits(sym, signed_diff, rows, net_before):
+        # 統一 refuses a close beyond the lots held, but not one that takes the user's own of the month: with some
+        # there, the close sent before is claimed first. With none, a second one goes at once, as ever
+        logging.info(f"[reconciler/president] {sym}: close of {lots} waits — the one sent before is not claimed "
+                     f"yet and the account holds more than the book")
+        return False
     session_closed = getattr(order_president, 'SessionClosed', ())
     if reduce_only:
         try:
@@ -2323,10 +2402,8 @@ def _sinopac_claim_pending(started):
                 logging.warning(f"[reconciler/sinopac] {root}: account {net:+g} does not explain the "
                                 f"{lots:+g} parked lots ({len(reads)}/{PENDING_SENT_MAX_READS} reads)")
                 continue
-            before = f"{expected:g} 口" if expected is not None else "不明"
-            msg = _halt_words('永豐', '永豐 app ', root, lots, len(reads), before, f"{net:g} 口")
-            _park_unexplained(msg, root, venue_traits.SINOPAC, park_id)
-            row['halted'] = True
+            _unexplained_park(pending, root, root, venue_traits.SINOPAC, next(iter(moved)) if one is not None else None,
+                              one, lots, expected, net, park_id, ordernos)
             save()
     _save_claimed(pending, venue_traits.SINOPAC, end_of_round=True, path=SINOPAC_PENDING_PATH,
                   save=_save_sinopac_pending)
@@ -2451,11 +2528,11 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     got = float(result.get('fill_qty') or 0)
     if got > lots + 1e-9:
         if _en():
-            msg = (f"SinoPac reported {got:g} lots filled on {sym}, {lots} sent. Not booked. All trading "
-                   f"paused, closes and stops too. Check {sym} in the SinoPac app. Blave won't handle any "
+            msg = (f"SinoPac reported {got:g} lots filled on {sym}, {lots} sent. Not booked. {_paused_words(True)[1]}, "
+                   f"closes and stops too. Check {sym} in the SinoPac app. Blave won't handle any "
                    f"difference. Then press Start Trading.")
         else:
-            msg = (f"永豐回報 {sym} 成交 {got:g} 口，比送出的 {lots} 口多。Blave 沒有記這筆。自動下單已全部暫停，"
+            msg = (f"永豐回報 {sym} 成交 {got:g} 口，比送出的 {lots} 口多。Blave 沒有記這筆。{_paused_words(True)[0]}，"
                    f"平倉與停損也不會送。到永豐 app 核對 {sym} 部位，差額 Blave 不會處理。之後再按「啟動下單」。")
         guard.audit('order_overfill_refused', venue=venue_traits.SINOPAC, symbol=sym, lots=lots, fill_qty=got)
         try:

@@ -295,7 +295,8 @@ workspace whose `lib/venue_traits.py` lacks `"futures"` for SinoPac refuses with
 - Outcomes: `'filled'` (book `fill_qty`, never a later position read), `'sent'` (no fill seen in
   time — never resend), `OrderNotConfirmed` (may have filled — never resend; from
   `close_position_partial` it comes back as status `'unknown'`). The reconciler parks `'sent'` and
-  unknown sends and settles them from a later position read; you never do this by hand. While a
+  unknown sends and settles them from a later position read; you never do this by hand. A close three reads
+  do not explain trips HALT, and the lots its month did move by are booked as that close (never past flat). While a
   close is parked, flatten sends no second one: sent before the open, until that open plus 20 s (an
   `order_errors` row, reason `queued`, with `open` and `until`; reason `ended` when the parked one
   is over with no fill, `no_record` when the park record is unreadable); in session, until the reconciler has

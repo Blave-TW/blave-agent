@@ -365,6 +365,28 @@ check(all(len(t) <= 200 and t.endswith("Any difference is yours to fix.") for t 
       and _long["統一", "TXFA7", 999].startswith("President TXFA7: 999-lot sell, ")
       and all(_long["統一", "TXFA7", k] == _long["統一", "TXFA7", 999].replace("TXFA7: 999", f"TXF: {k}") for k in (1000, 99999)),
       f"en: four and five digits fit the 200 too, nothing cut off ({ {k: len(t) for k, t in _long.items()} })")
+# a close booked by what the account moved (left = the book after it), one account's own pause: the same limit
+_file = reconciler.guard.halt_file
+for lang in ("zh", "en"):
+    _pf._machine_lang = lambda _l=lang: _l
+    for path, whole in ((reconciler.guard.HALT_PATH, True), ("state/accounts/president__a3/HALT", False)):
+        reconciler.guard.halt_file = lambda _p=path: _p
+        said = [reconciler._halt_words("統一", "統一 app ", "TXFA7", -k, 3, "100 口", "50 口", left) for k in (100, 99999) for left in (None, 0, k)]
+        tripped = []
+        real_trip, reconciler.guard.trip_halt = reconciler.guard.trip_halt, lambda reason, source, **k: tripped.append(reason)
+        real_book, _pf.book_late_fill = _pf.book_late_fill, lambda *a, **k: (_ for _ in ()).throw(PermissionError("locked"))
+        reconciler._halt_unknown_booked("TXF", "TXFL6", {"legs": [{"at": 1}]}, "president")
+        try:
+            reconciler._book_late_fill_or_halt("統一", "TXF", "president", "TXFL6", 1, "TXFL6@1")
+        except PermissionError:
+            pass
+        reconciler.guard.trip_halt, _pf.book_late_fill = real_trip, real_book
+        zh, en = ("自動下單已全部暫停，平倉與停損也不會送。", "All trading paused, closes and stops too.") if whole else ("這個帳戶已暫停下單，平倉與停損也不會送。", "Account paused, closes and stops too.")
+        check(len(tripped) == 2 and all((zh if lang == "zh" else en) in t and len(t) <= 200 for t in said + tripped)
+              and all((("Blave 的紀錄改成" in t, "沒算進這筆" in t) if lang == "zh" else ("Blave now counts" in t, "not in Blave's records" in t)) == (bool(i % 3), not i % 3)
+                      for i, t in enumerate(said)),
+              f"{lang}, {'the whole machine' if whole else 'one account'} paused: the reasons name which one, the book after a booked close, and fit the 200 ({[len(t) for t in said + tripped]})", said + tripped)
+reconciler.guard.halt_file = _file
 _pf._machine_lang = _real_lang
 
 # ── 7. under HALT nothing goes out: the two non-HALT tw_entry_hold sources write no row then ──────

@@ -471,24 +471,31 @@ def _outcome_open(result):
         and not _president_over(result.get("statuscode")))
 
 
-def _president_close_queued(key, side, now=None):
+def _president_close_queued(key, side, now=None, book=None):
     """(held, until, why, as _close_held): a 統一 order that closes `key`'s `side`, sent before the open and not
     filled: held to that open plus settle, a canceled one too (_sinopac_close_queued). 統一 refuses a close beyond the lots held
-    (9868) but not one that takes the user's own lots of the month. In session nothing is held."""
+    (9868) but not one that takes the user's own lots of the month. In session only that is held back: the account
+    held more than the bot's `book` lots before a close whose outcome is not known, until the claim settles it,
+    CAPITAL_QUEUED_HOLD_S at most (the claim's own bound; no reconciler running)."""
     now = time.time() if now is None else now
     until, out = 0.0, False
     try:
         for row in _park_rows(PRESIDENT_PENDING_PATH).values():
             for l in (row.get("legs") or []) if row.get("root") == key else []:
-                if l.get("queued_until") and (float(l["lots"]) < 0) == (side == "long"):
+                if (float(l["lots"]) < 0) != (side == "long"):
+                    continue
+                if l.get("queued_until"):
                     until, out = max(until, float(l["queued_until"]) + PRESIDENT_SETTLE_S), out or _outcome_open(l)
+                elif book and _outcome_open(l) and abs(float(row["net_expected"])) > float(book) + 1e-9:
+                    until, out = max(until, float(l["at"]) + CAPITAL_QUEUED_HOLD_S), True
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return _unreadable_hold(now)
     return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
-def _close_held(vid, key, side):
-    """(held, until, why): is an earlier close of `key` still out, so that a second one must not go beside it. why, for a
+def _close_held(vid, key, side, book=None):
+    """(held, until, why): is an earlier close of `key` still out, so that a second one must not go beside it (`book`: the
+    lots the bot's book holds of it, None = no book). why, for a
     hold with none out: "ended" (the broker said the parked one is over, its row stays till the open) or "unreadable"."""
     venue = venue_of(vid)
     if venue == venue_traits.CAPITAL:
@@ -500,7 +507,7 @@ def _close_held(vid, key, side):
     if venue == _SINOPAC:
         return _sinopac_close_queued(key)
     if venue == venue_traits.PRESIDENT:
-        return _president_close_queued(key, side)
+        return _president_close_queued(key, side, book=book)
     return False, None, None
 
 
@@ -564,11 +571,11 @@ def _held_row(vid, key, until, why=None):
             {**extra, **({"until": at} if at else {})})
 
 
-def _no_report_row(vid, key, side, result):
+def _no_report_row(vid, key, side, result, book=None):
     """The row of a close the broker has not reported, asked after it was parked: what it says about pressing
     again is what _close_held will do. None: before the open with nothing holding a second one back."""
     now, broker = time.time(), _broker(vid)
-    held, until, _why = _close_held(vid, key, side)
+    held, until, _why = _close_held(vid, key, side, book)
     at = _shown(until, now, up=True) if held and until else None
     opening = _waits_open(until, now) if held else None
     extra = {"kind": KIND_UNCONFIRMED, "symbols": key}
@@ -580,7 +587,7 @@ def _no_report_row(vid, key, side, result):
                 {**extra, "reason": "wait_open", "open": open_at, "until": at, "accepted": accepted})
     if _next_open(now):
         return None
-    timed = at if venue_of(vid) == venue_traits.CAPITAL else None
+    timed = at if venue_of(vid) in (venue_traits.CAPITAL, venue_traits.PRESIDENT) else None
     return (f"close-all: {broker}還沒回報平倉有沒有成交。{f'{_hm(timed)} 後' if timed else '一分鐘後'}再按「暫停並關閉部位」，或到券商看過委託再平。",
             {**extra, "reason": "no_report", **({"until": timed} if timed else {})})
 
@@ -1947,7 +1954,8 @@ def _flatten():
                         continue
                     else:
                         size = min(size, float(led["size"]) / price)
-                held, until, hold_why = _close_held(vid, key, side)
+                book_lots = (ledger.get(key) or {}).get("qty") if ledger is not None else None
+                held, until, hold_why = _close_held(vid, key, side, book_lots)
                 if held:
                     # not 'unconfirmed': nothing was sent this run, and the hold must not restart here
                     unclosed.add(key)
@@ -2117,7 +2125,7 @@ def _flatten():
                 label = venue_traits.get(venue_of(vid), "label") or vid
                 said = None
                 if tw_lots and _outcome_open(result):
-                    said = _no_report_row(vid, key, side, result)
+                    said = _no_report_row(vid, key, side, result, book_lots)
                 elif tw_lots and status == "sent" and not float(got or 0):
                     said = _no_fill_row(vid, key, side)
                 _record_order_error(key, vid, *(said or (

@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _flatten_world import ACCOUNT, ENV, ORDER, ROOT, errs, get, make, press, put  # noqa: E402
@@ -202,8 +203,9 @@ for vid in BROKERS:   # two closes with no report, and the account moved by one 
     ws = twice()
     account(ws, vid, 2)
     after = claim(ws, vid, rounds=3)
-    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and os.path.exists(os.path.join(ws, "state/HALT")),
-          f"{vid}:…帳戶動的口數兩種都對不上:照舊停住,帳本不動", after)
+    why = (get(ws, "state/HALT") or {}).get("reason", "")
+    check(after == [[], {"TMF": 2.0}] and "Blave 的紀錄改成 2 口" in why,
+          f"{vid}:…帳戶動的口數兩種都對不上:停住,帳本照帳戶動的 3 口扣(Wei 12-23)", (after, why))
 
     ws = world(vid, 5, 10)   # the user holds 5 of the month too, and closes 5 by hand; neither of ours filled
     park(ws, vid, -5, 10)
@@ -211,8 +213,122 @@ for vid in BROKERS:   # two closes with no report, and the account moved by one 
     account(ws, vid, 5)
     after = claim(ws, vid, rounds=3)
     why = (get(ws, "state/HALT") or {}).get("reason", "")
-    check(len(after[0]) == 1 and after[1] == {"TMF": 5.0} and "Blave 的紀錄沒算進這筆，核對前別再平倉，可能平錯口數。" in why,
-          f"{vid}:…用戶同月份也有 5 口、自己平掉 5 口:分不出是誰的,照舊停住,帳本不動,說核對前先別再按平倉", (after, why))
+    check(after == [[], {}] and "Blave 的紀錄改成 0 口" in why and "沒算進這筆" not in why,
+          f"{vid}:…用戶同月份也有 5 口、自己平掉 5 口:分不出是誰的,停住,帳本照扣到 0(Wei 12-23),說紀錄改成幾口", (after, why))
+
+# ── the bot 5 + the user 5 in the same month, a close whose fill was not reported: whatever comes next, the user's 5 stay (audit
+#    int-028 question 3, Wei 12-23). The real claim, _<broker>_place_order, park and portfolio.reconcile, round after round;
+#    only the broker's send, its snapshot, the session gates and the clock are fake.
+ROUNDS = '''
+import importlib
+from lib import guard
+vid, name, sym, contract, T = VID, NAME, SYM, CON, [time.time()]
+simf = "sim/%s.json" % name
+sent, low = [], [99.0]
+def acct(): return float(json.load(open(simf))["positions"][sym]["size"])
+def move(d):
+    s = json.load(open(simf)); s["positions"][sym]["size"] += d; json.dump(s, open(simf, "w")); low[0] = min(low[0], acct())
+rec._president_nets = rec._capital_nets = rec._sinopac_nets = lambda root=None: {contract: acct()}
+rec._tw_close_held = rec._tw_halt_close_held = rec._tw_entry_held = lambda *a, **k: False
+rec._capital_read_after_send = lambda root: True
+rec._sinopac_acct = lambda: type("A", (), {"snapshot_caught_up": staticmethod(lambda: (True, T[0], 0))})
+O = importlib.import_module("lib.order_" + vid)
+O.ROOTS = O.FUT_ROOTS = ("TXF", "MXF", "TMF"); O.snapshot_caught_up = lambda: (True, T[0], 0)
+for n in ("SessionClosed", "EntryDeferred", "SnapshotNotSettled", "OrderNotConfirmed"): setattr(O, n, type(n, (Exception,), {}))
+plan = []   # what the next sends do: (lots really filled, reported?)
+def send(env, s, action, lots, intent, book_months=None):
+    sign = 1 if action == "buy" else -1
+    got, told = plan.pop(0) if plan else (lots, True)
+    move(sign * got); sent.append(sign * lots)
+    n = "%d" % len(sent)
+    return {"fill_qty": float(got) if told else 0.0, "avg_fill_price": 100.0, "status": "filled" if told else "sent", "broker_status": "Filled" if told else "Submitted",
+            "broker_ack": not told, "statuscode": "0000", "ack": "0000", "symbol": contract, "seq_no": n, "orderno": n, "ordno": n}
+O.place_futures_market_order = send
+target = [5]
+p.aggregate_portfolio = lambda *a, **k: {"TMF": {"side": "long", "size": float(target[0]), "asset_spec": {"type": "futures_contracts"}, "exchange": name, "contributors": []}} if target[0] else {}
+def fill(symbol, diff, asset_spec=None, reduce_only=False, **kw):
+    r = getattr(rec, "_" + vid + "_place_order")(symbol, diff, asset_spec, reduce_only)
+    return dict(r, exchange=name) if r else r
+def rounds(n):
+    for _ in range(n):
+        T[0] += 60; p.time.time = lambda: T[0]
+        getattr(rec, "_" + vid + "_claim_pending")(T[0]); rec._closes_deferred.clear()
+        p.reconcile(lambda: {"TMF": {"side": "long", "size": acct()}} if acct() else {}, fill, threshold=1)
+def start():
+    guard.clear_halt("web")
+    if name != vid: guard.clear_halt("web", account=name)
+def held(): return (p.ledger_positions(name).get("TMF") or {}).get("qty") or 0.0
+def two_closes():   # 全部平倉 pressed twice, neither reported, one of them filled
+    guard.trip_halt("user request", "web")
+    for i in ("1", "2"):
+        leg = {"fill_qty": 0.0, "status": "sent", "statuscode": "0000", "broker_status": "Submitted", "broker_ack": True, "seq_no": i, "orderno": i, "symbol": contract}
+        if vid == "president": rec._president_park_unfilled("TMF", leg, -5.0, 10.0)
+        else: getattr(rec, "_" + vid + "_park")("TMF", leg, -5.0, {contract: 10.0}, "reduce")
+    move(-5)
+'''
+
+
+def play(vid, body, lots, added=False, again=False):
+    """`body` in a world of the bot's 5 and `lots` on the account; again = 全部平倉 pressed after it."""
+    ws = world(vid, 5, lots)
+    env = beside_binance(ws, vid) if added else {}
+    seed = get(ws, "manager/ledger_seed.json")
+    for r in seed["symbols"].values():   # a book with no months is in the front month of its ts: an old one is settled
+        r["ts"] = (datetime.utcnow() - timedelta(minutes=1)).isoformat()
+    put(ws, "manager/ledger_seed.json", seed)
+    put(ws, "manager/credentials.ui.json", {"ids": [vid] + (["binance"] if added else [])})
+    name = vid + ("__a3" if added else "")
+    out = run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {name!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS + body, env)
+    if not again:
+        return ws, out
+    press(ws, *(("--account", name, "--close-id", "c9") if added else ()))
+    return ws, [out, get(ws, f"sim/{name}.json")["positions"][BROKERS[vid][1]]["size"], book(ws, vid, env)]
+
+
+for vid in BROKERS:
+    for added in (False, True):
+        who = f"{vid}{'(加開的帳戶)' if added else ''}"
+        for goal, end in ((0, [5.0, 0.0, []]), (5, [10.0, 5.0, [5]])):   # the signal still in: bought again (the price of this rule)
+            _, got = play(vid, f"two_closes(); target[0] = {goal}\nrounds(3); stopped = [guard.halted(), held()]\nstart(); rounds(3)\n"
+                          "a = [acct(), held(), sent]\ntarget[0] = 0; rounds(2)\nprint(json.dumps([stopped, a, acct(), held(), low[0]]))", 10, added)
+            check(got == [[True, 0.0], end if not goal else [*end[:2], [5, -5]], 5.0, 0.0, 5.0],
+                  f"{who}:按平倉兩次只成交一張,停住時帳本 0;策略{'還在場' if goal else '已空手'},啟動、出場都沒動到用戶的 5 口", got)
+        ws, got = play(vid, "two_closes(); rounds(3); print(json.dumps(low[0]))", 10, added, again=True)
+        check(got == [5.0, 5, {}], f"{who}:…停住後改成再按平倉:用戶的 5 口還在", got)
+        why = (get(ws, f"state/accounts/{vid}__a3/HALT" if added else "state/HALT") or {}).get("unexplained", [{}])[0].get("reason", "")
+        check(("這個帳戶已暫停下單，平倉與停損也不會送。" if added else "自動下單已全部暫停，平倉與停損也不會送。") in why and "Blave 的紀錄改成 0 口" in why,
+              f"{who}:…原因句說停的是哪一層、紀錄改成幾口", why)
+
+        _, got = play(vid, "plan.append((3, False)); target[0] = 0\nrounds(6); a = [guard.halted(), held(), len(sent)]\nstart(); rounds(3)\n"
+                      "print(json.dumps([a, acct(), held(), sent, low[0]]))", 10, added)
+        check(got == [[True, 2.0, 1], 5.0, 0.0, [-5, -2], 5.0],
+              f"{who}:策略平 5 口只成交 3 口沒回報:等認領,停住時帳本 2,啟動後只送 2,用戶的 5 口還在", got)
+        _, got = play(vid, "plan.append((3, False)); target[0] = 0; rounds(1); guard.trip_halt('user request', 'web')\nprint(json.dumps([sent, low[0]]))", 10, added, again=True)
+        check(got == [[[-5], 7.0], 7, {"TMF": 5.0}], f"{who}:…還沒認領就按平倉:先不送,用戶的 5 口還在", got)
+
+    _, got = play(vid, "plan.append((3, False)); target[0] = 0; rounds(2)\nprint(json.dumps([sent, acct()]))", 5)
+    check(got == ([[-5, -2], 0.0] if vid == "president" else [[-5], 2.0]),
+          f"{vid}:用戶沒有自己的口數時{'照舊下一輪馬上送剩下的' if vid == 'president' else '照舊等認領'}", got)
+
+    # the booking is refused once: HALT stands, the row stays, the next round books it, once
+    _, got = play(vid, "real, bad = p.book_late_fill, []\ndef refuse(*a, **k):\n    bad.append(1)\n    raise PermissionError('locked')\n"
+                  "p.book_late_fill = refuse; two_closes(); rounds(2)\ntry:\n    rounds(1); raised = False\nexcept PermissionError:\n    raised = True\n"
+                  "a = [raised, len(bad), guard.halted(), held(), len(rec._pending_sent(p._PENDING_SENT_PATHS[vid]))]\n"
+                  "p.book_late_fill = real; rounds(3)\nprint(json.dumps([a, held(), len(rec._pending_sent(p._PENDING_SENT_PATHS[vid])), guard.halted(), sent]))", 10)
+    check(got == [[True, 1, True, 5.0, 1], 0.0, 0, True, []], f"{vid}:帳本那一次寫不進去:停住、停放列留著,下一輪補記一次", got)
+
+    # what is booked as the parked close, and what is not
+    con, other = BROKERS[vid][0], {"TMFK6": "TMFL6", "TM2611": "TM2612"}[BROKERS[vid][0]]
+    cases = [("平倉 5、帳戶少 7:最多記送出的 5", 9, "long", -7, [-5], con, [-5.0, 4.0]), ("帳本只剩 2:最多扣到 0", 2, "long", -5, [-5], con, [-2.0, 0.0]),
+             ("空單的平倉", 5, "short", 3, [5], con, [3.0, 2.0]), ("開倉單", 5, "long", 3, [5], con, None), ("帳戶往反方向動", 5, "long", 2, [-5], con, None),
+             ("動的是用戶的另一個月份", 5, "long", -5, [-3], other, None), ("沒有單一個月份在動", 5, "long", None, [-5], None, None), ("帳本是空的", 0, "long", -5, [-5], con, None),
+             ("同時停著一張開倉 3 口:只算平倉那 5 口", 9, "long", -7, [3, -5], con, [-5.0, 4.0])]
+    got = run(world(vid, 5, 5), vid, f"p._contract_month_fn = lambda v: lambda code: code[-2:]\nmonth, out = {con[-2:]!r}, []\n"
+              f"for _n, held, side, moved, legs, contract, _w in json.loads({json.dumps(cases)!r}):\n"
+              "    p.ledger_positions = lambda v: {'TMF': {'side': side, 'qty': float(held), 'months': {month: held}}} if held else {}\n"
+              f"    out.append(rec._seen_close('TMF', {vid!r}, contract, moved, {{'lots': sum(legs), 'legs': [{{'lots': l}} for l in legs]}}, 'x@%s' % time.time()))\n"
+              "print(json.dumps(out))")
+    check(got == [c[-1] for c in cases], f"{vid}:記多少:" + "、".join(c[0] for c in cases), got)
 
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)
