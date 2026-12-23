@@ -1,0 +1,166 @@
+"""Every Bybit position is read, or the read fails: /v5/position/list answers 20 rows a page unless
+asked (limit 1-200, nextPageCursor). A row left out read as flat — a close-all skipped it, reported
+success and zeroed its book. No network, no keys: a fake Bybit that pages as documented and really
+moves positions; the real account_bybit, order_bybit, venue_wiring, portfolio and manager/flatten.
+
+Run: cd blave-agent && .venv/bin/python tests/check_bybit_position_paging.py
+"""
+import importlib.util
+import json
+import logging
+import os
+import sys
+import tempfile
+from urllib.parse import parse_qs, urlparse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WS = tempfile.mkdtemp(prefix="bybit-paging-")
+for k in ("BLAVE_AGENT_HOME", "BLAVECLAW_HOME", "BLAVE_AGENT_BASE", "BLAVE_AGENT_WORKSPACE"):
+    os.environ[k] = WS
+os.environ.pop("BLAVE_AGENT_LOCAL", None)
+for d in ("manager", "state"):
+    os.makedirs(os.path.join(WS, d))
+os.symlink(os.path.join(ROOT, "lib"), os.path.join(WS, "lib"))
+sys.path.insert(0, ROOT)
+
+
+def _guard(event, args):
+    if event == "open" and os.path.abspath(str(args[0])) == os.path.join(ROOT, ".env"):
+        raise PermissionError("the repo .env must never be read by a test")
+    if event == "socket.connect":
+        raise PermissionError("no network in this test")
+
+
+sys.addaudithook(_guard)
+os.chdir(WS)
+
+import requests  # noqa: E402
+from lib import guard, portfolio, stock_perps, venue_errors, venue_wiring  # noqa: E402
+import lib.account_bybit as ab  # noqa: E402
+import lib.order_bybit as bb  # noqa: E402
+
+logging.disable(logging.CRITICAL)
+fails = 0
+
+
+def check(cond, msg):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg)
+    fails += 0 if cond else 1
+
+
+ENV = {"BYBIT_API_KEY": "k", "BYBIT_SECRET_KEY": "s"}
+POS, ORDERS, PAGES = {}, {}, []
+PAGE2 = [None]      # what the second page answers instead, when set
+
+
+class Resp:
+    def __init__(self, result=None, code=0, status=200):
+        self.status_code, self._body = status, {"retCode": code, "retMsg": "x", "result": result or {}}
+        self.text = str(self._body)
+
+    def json(self):
+        return self._body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(f"HTTP {self.status_code}", response=self)
+
+
+def bybit(method, url, headers=None, data=None, timeout=None):
+    assert (headers or {}).get("referer") == "Ue001036", "broker attribution missing"
+    u = urlparse(url)
+    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    if u.path == "/v5/position/list":
+        rows = [(q["symbol"], POS.get(q["symbol"], 0))] if "symbol" in q else [x for x in POS.items() if x[1]]
+        size, at = int(q.get("limit", 20)), int(q.get("cursor", 0))
+        assert 1 <= size <= 200, "limit outside Bybit's 1-200"
+        if "symbol" not in q:
+            PAGES.append(at)
+            if at and PAGE2[0] is not None:
+                if isinstance(PAGE2[0], Exception):
+                    raise PAGE2[0]
+                return PAGE2[0]
+        return Resp({"list": [{"symbol": s, "size": str(n), "side": "Buy" if n else "", "markPrice": "100",
+                               "positionIdx": 0} for s, n in rows[at:at + size]],
+                     "nextPageCursor": str(at + size) if at + size < len(rows) else ""})
+    if u.path == "/v5/order/create":
+        b = json.loads(data)
+        POS[b["symbol"]] = POS.get(b["symbol"], 0) + float(b["qty"]) * (1 if b["side"] == "Buy" else -1)
+        ORDERS[str(len(ORDERS) + 1)] = {"orderId": str(len(ORDERS) + 1), "orderStatus": "Filled",
+                                        "cumExecQty": b["qty"], "avgPrice": "100", "cumExecFee": "0"}
+        return Resp({"orderId": str(len(ORDERS))})
+    if u.path == "/v5/order/realtime":
+        return Resp({"list": [ORDERS[q["orderId"]]] if q.get("orderId") in ORDERS else []})
+    return Resp({"list": []})
+
+
+requests.request = bybit
+stock_perps.binance_class = lambda sym: "COIN"
+venue_wiring.read_env = lambda path=".env": dict(ENV)
+venue_wiring.detect_venue = lambda env: "bybit"
+portfolio.book_account_check = lambda *a, **k: ("ok", None)
+
+
+def hold(n):
+    """The account long 5 of n symbols, all of it in the bot's book."""
+    POS.clear()
+    PAGES.clear()
+    POS.update({f"C{i:03d}USDT": 5.0 for i in range(1, n + 1)})
+    for s in POS:
+        bb._RULES_CACHE[("linear", s)] = {"step": "0.1", "min_qty": 0.1, "min_notional": 0, "contract_value": 1.0,
+                                          "tick": "0.1", "equity": False}
+    json.dump({"seeded_at": "2026-11-01T00:00:00", "own_only_basis": 1, "symbols": {
+        f"bybit|{s}": {"size": 500.0, "qty": 5.0, "venue": "bybit", "symbol": s, "ts": "2026-11-01T00:00:00"}
+        for s in POS}}, open("manager/ledger_seed.json", "w"))
+    if os.path.exists("manager/orders.jsonl"):
+        os.remove("manager/orders.jsonl")
+
+
+def read():
+    try:
+        return ab.get_positions(ENV)
+    except Exception as e:
+        return e
+
+
+# ── every row ────────────────────────────────────────────────────────────────
+for n, pages in ((0, 1), (20, 1), (21, 1), (200, 1), (201, 2), (405, 3)):
+    hold(n)
+    got = read()
+    check(isinstance(got, list) and {p["symbol"] for p in got} == set(POS) and len(got) == n and len(PAGES) == pages,
+          f"{n} positions: all read in {pages} page(s) ({got if isinstance(got, Exception) else len(got)}, {PAGES})")
+
+# ── a later page that fails: the read fails, never a part of it ──────────────
+hold(201)
+for name, answer in (("rate limited (10006)", Resp(code=10006)), ("HTTP 502", Resp(status=502)),
+                     ("read timeout", requests.exceptions.ReadTimeout("slow")), ("no list in it", Resp({})),
+                     ("the same cursor again", Resp({"list": [], "nextPageCursor": "200"}))):
+    PAGE2[0] = answer
+    PAGES.clear()
+    got = read()
+    check(isinstance(got, Exception) and not isinstance(got, AssertionError) and len(PAGES) < 5
+          and ab.classify(got) == venue_errors.TRANSIENT,
+          f"page 2 {name}: raises, a transient read failure ({type(got).__name__}, {len(PAGES)} pages)")
+
+# ── the close-all ────────────────────────────────────────────────────────────
+json.dump({"amounts": {}, "exchanges": {}}, open("manager/portfolio_config.json", "w"))
+spec = importlib.util.spec_from_file_location("flatten", os.path.join(ROOT, "manager", "flatten.py"))
+flatten = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(flatten)
+os.chdir(WS)
+flatten._venues = lambda env: ["bybit"]
+flatten._kick_reconciler = lambda: None
+
+ok = flatten._flatten()
+check(ok is False and all(n == 5 for n in POS.values()) and len(portfolio.ledger_positions("bybit")) == 201,
+      f"close-all, page 2 failing: nothing closed, not reported flat, the book kept ({ok})")
+PAGE2[0] = None
+hold(21)
+ok = flatten._flatten()
+check(ok is True and not any(POS.values()) and not portfolio.ledger_positions("bybit"),
+      f"close-all, 21 positions: all closed ({ok}, left {[s for s, n in POS.items() if n]})")
+check(guard.halted(), "…and trading is stopped")
+
+print("all checks passed" if not fails else f"FAILED: {fails}")
+sys.exit(1 if fails else 0)

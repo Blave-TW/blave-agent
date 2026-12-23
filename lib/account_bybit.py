@@ -271,14 +271,33 @@ def linear_rows(env):
     return rows
 
 
+def _position_pages(env):
+    """Every USDT-perp row of the account, the user's own included. Bybit answers 20 a page
+    unless asked (limit 1–200). All pages or an exception, never a part: a row left out reads
+    as flat — a close-all skips it and zeroes its book, an entry buys it twice."""
+    rows, cursor, seen = [], "", set()
+    while True:
+        res = _request(env, "GET", "/v5/position/list",
+                       {"category": "linear", "settleCoin": "USDT", "limit": 200,
+                        **({"cursor": cursor} if cursor else {})})
+        if not isinstance(res.get("list"), list):
+            raise requests.exceptions.ConnectionError("bybit position/list: a page without a list")
+        rows += res["list"]
+        cursor = res.get("nextPageCursor") or ""
+        if not cursor:
+            return rows
+        if cursor in seen:
+            raise requests.exceptions.ConnectionError("bybit position/list: the same page cursor twice")
+        seen.add(cursor)
+
+
 def get_positions(env: dict) -> list:
     """Open USDT-perp positions. Symbols are already canonical on Bybit
     ('BTCUSDT'), so no mapping is needed. Rows carry entry_price /
     unrealized_pnl / margin (positionIM, initial margin; "" on a portfolio-
     margin account → None) / leverage, each float or None
     (account_TEMPLATE.get_positions)."""
-    rows = _request(env, "GET", "/v5/position/list",
-                    {"category": "linear", "settleCoin": "USDT"}).get("list") or []
+    rows = _position_pages(env)
     positions = []
     linear = None
     for p in rows:
