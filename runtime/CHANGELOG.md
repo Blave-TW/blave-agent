@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **全部平倉等 Hyperliquid 限流時被關掉,那個標的之後照樣平得掉;歸零後才停放的平倉單不再扣第二次(稽核 int-028-rc-hl-k-merge-2026-12-24 P2-1、P2-3,真錢;workspace `manager/flatten.py` `_past_rate_limit`、`lib/portfolio.py` `park_or_halt`)**:等之前先拿掉「正在送」那一筆,再試時重記;停放重試帶原本的時間,帳本留在 0、不會變反向。測試 `tests/check_flatten_rate_limit.py`、`tests/check_flatten_killed_mid_order.py` ⑨。
 - **綁兩家、沒新增帳戶的機器,整台平倉台灣券商排最後(workspace `manager/flatten.py` `_venues`)**:同一個行程照順序平,原本照字母,群益會排在 Hyperliquid、OKX 前面,登入或等回報慢就拖住後面。測試 `tests/check_flatten_killed_mid_order.py` ⑭。
 - **平倉送出後、記帳前被停掉的單,下一次先查清楚再動(稽核 ma-ui-026-2026-12-22 十六 P2-1,真錢;workspace `manager/flatten.py`、`lib/`)**:整台平倉停掉超時那家時單可能剛成交,帳本還寫著有,再按一次會賣到用戶自己的部位。現在每張平倉單送出前一刻(`guard.audit("order_attempt")`)先寫進 `state/order_unconfirmed.json`(`sending: true`),記完帳才拿掉(Hyperliquid 自動重送時跟著換成新單號);留下來的,下一次平倉與對帳都先拿單號去問交易所。現貨、群益、統一、永豐查不到單號,那個標的留著等用戶看過部位。沒有編號的帳戶不再查、不再扣住別家的那筆(`portfolio._settle_parked`);新增的帳戶結果不明的平倉單也會扣住(原本交易所名對不上帳戶 id,再按會重送)。`portfolio_reporter._order_unconfirmed` 60 秒內的 `sending` 不報。測試 `tests/check_flatten_killed_mid_order.py`。
 - **平倉單還沒有結果的標的,帳本不歸零(稽核 fix-028-close-followups-2026-12-23 P1-1,真錢;workspace `manager/flatten.py`、`lib/portfolio.py`)**:整台平倉那條已在 1.1.204;這裡補上別的地方(沖銷、`close_symbol`)把帳本歸零之後才查到更早送的平倉單,也不再扣(`portfolio._zeroed_since`)。測試 `tests/check_flatten_killed_mid_order.py` ①⑨。

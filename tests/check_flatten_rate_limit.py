@@ -220,9 +220,13 @@ check(ok and SENT.count("order") == 1 and HELD[0] == 0 and not errors, "…stopp
 run("hyperliquid", request_id="r1")
 before, plain = SENT[:SENT.index("order")].count("clearinghouseState"), SENT.count("clearinghouseState")
 check(plain > before, "an unbind reads the position again after the order", SENT)
+during.append(lambda: on_file.append((marks(), flatten._MARK)))
+on_file.clear()
 ok = run("hyperliquid", request_id="r1", clearinghouseState=[None] * before + limited(1))   # the first read after it
+during.clear()
 check(SENT.count("order") == 1 and SENT.count("clearinghouseState") == plain + 1 and naps[:1] == [10], "429 on the re-read an unbind waits for: read again",
       (SENT, naps, errors))
+check(on_file[:1] == [({}, None)], "…the order was answered and its mark gone before that wait began", on_file)
 
 for kind in ("clearinghouseState", "l2Book"):
     ok = run("hyperliquid", forever=True, **{kind: limited()})
@@ -236,7 +240,7 @@ check(left_open(ok) and other["calls"] == ["read", "close"] and ("okx", "BTCUSDT
 
 # ── the send itself: never flatten's to repeat ──
 ok = run("hyperliquid", order=limited(), noop=limited())
-check(SENT.count("order") == 1 and SENT.count("noop") == 1 and [p[:2] for p in parked] == [("BTCUSDT", "hyperliquid")] and not naps,
+check(marks() == {} and flatten._MARK is None and SENT.count("order") == 1 and SENT.count("noop") == 1 and [p[:2] for p in parked] == [("BTCUSDT", "hyperliquid")] and not naps,
       "429 on the send and on the noop: outcome unknown → parked, not sent again, no wait", (SENT, parked, naps))
 ok = run("hyperliquid", order=limited(2))
 check(SENT.count("order") == 2 and SENT.count("noop") == 2 and left_open(ok) and not parked and not naps,
@@ -280,9 +284,15 @@ def real_run(*venues, look=None, **kw):
     set_back[0] = 0
     during[:] = [look] if look else []
     try:
+        during.append(lambda: on_file.append(marks()))
+        on_file.clear()
         return run(*venues, **kw)
     finally:
         during.clear()
+
+
+def clean():   # nothing said to be going out during a wait, or left behind
+    return not any(on_file) and marks() == {} and flatten._MARK is None and real_guard._on_order_attempt is None
 
 
 def resumed_row(e):
@@ -297,14 +307,14 @@ def resume():   # what 啟動下單 does, from another process
 
 for kind, what in (("l2Book", "the price"), ("userRole", "the key check, asked while signing")):
     ok = real_run("hyperliquid", **{kind: limited(2)})
-    check(ok and SENT.count("order") == 1 and naps == [10, 10] and not errors and os.path.exists(HALT),
+    check(ok and SENT.count("order") == 1 and naps == [10, 10] and not errors and os.path.exists(HALT) and clean(),
           f"real guard, 429 on {what}: waited out, closed once", (ok, SENT, naps, errors))
 again = {"order": limited(1), "l2Book": [None] + limited(1)}
 ok = real_run("hyperliquid", **again)
-check(ok and HELD[0] == 0 and SENT.count("order") == 2 and not errors,
-      "real guard, the send proven not taken, 429 on the new price: closed once", (ok, HELD, SENT, errors))
+check(ok and HELD[0] == 0 and SENT.count("order") == 2 and not errors and clean(),
+      "real guard, the send proven not taken, 429 on the new price: closed once, no mark during the wait or after", (ok, HELD, SENT, errors, on_file))
 ok = real_run("hyperliquid", look=resume, **{"order": limited(1), "l2Book": [None] + limited(1)})
-check(left_open(ok) and SENT.count("order") == 1 and HELD[0] == 0.05 and naps == [10] and resumed_row(errors[0]),
+check(left_open(ok) and SENT.count("order") == 1 and HELD[0] == 0.05 and naps == [10] and resumed_row(errors[0]) and clean(),
       "…啟動下單 during that wait: not sent again, reported", (ok, SENT, naps, errors))
 
 for kind in ("clearinghouseState", "l2Book"):
