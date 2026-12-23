@@ -218,6 +218,9 @@ const J = JSON.stringify;
        
         for (const k of Object.keys(want)) { const g = await go(k); if (/^回覆.*晚/.test(k) ? (k !== "回覆晚到" || env === "local" ? !g[0] : g[0]) || g[1] !== U : k === "又按了啟動" ? g[1] || g[2] === U : J(g) !== J(want[k])) off.push([env, id, k, g]); } }
       ok("R7.17 主機回了、沒有起平倉:等滿時間寫「平倉沒有完成」;晚到、有證據、又按啟動、沒有新回報;畫面沒寫之前讀屏也不唸", !off.length, off); }
+    { const w = world({ env: "cloud", a2: H }), said = w.run("__said = [], srSay = (x) => __said.push(x), __said"), base = w.run("trAcctTblRows(trReport())"), draw = (errs) => w.run("trAcctTbl")(base.map((d, i) => ({ ...d, name: "N" + i, err: errs[i] || null })));
+      const both = w.run("LANG") === "zh" ? ["N0、N1：X", "N0：Y"] : ["N0, N1: X", "N0: Y"]; draw(["X", "X"]); draw(["X", "X"]); draw(["Y", "X"]);
+      ok("帳戶表的失敗句:讀屏先唸是哪個帳戶,同一句的幾個帳戶合著唸,重畫不重唸", J(said) === J(both), said); }
     // R7.17 第 7 條只改那一種:其他的雲端照舊等 240 秒(按了啟動之後才到的回覆也是)
     { const off = []; for (const id of [null, "okx__a2"]) for (const [cmd, rep] of [["close_all", { ok: true, result: "close_all=started" }], ["close_all", { ok: true, result: "close_all=restart_stopped:started" }], ["close_all", { ok: true, result: "halted" }], ["close_all", { ok: true, result: {} }], ["close_all", { ok: false, error: "UNKNOWN_RESULT", kind: "unknown" }], ["halt", { ok: true, result: "halted" }], ["resume", { ok: true, result: {} }], ["close_all", { ok: true, result: "close_all=halted_only" }]]) {
         const w = world({ env: "cloud", reply: () => rep, report: cmd === "resume" ? { halt: H(-60000) } : {} }), p = () => (id ? w.run("trSlot")(w.S, id) : w.S.pending); if (cmd === "resume") w.start(id); else press(w, id, cmd); await w.tick(); const left = p() && p().until - p().at; w.adv(61000); chk(w); const at61 = !!p(); w.adv(180000); chk(w);

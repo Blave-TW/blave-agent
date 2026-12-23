@@ -81,7 +81,7 @@ const EV_PAIRS = {
   // Hyperliquid API 錢包到期、存進金庫、平倉途中按了啟動下單(designer close-rows-review-2026-12-23 §9)
   evCertSoon: "cert_soon", evCertSoonNote: "cert_soon_note", evCertExpired: "cert_expired", evCertExpiredNote: "cert_expired_note",
   // 主機離線超過 15 分鐘,指令沒有執行(designer 028-money-strings-2026-12-23 §1)
-  evExpClose: "exp_close", evExpCloseNote: "exp_close_note", evExpUnbindNote: "exp_unbind_note", evExpUnbindPausedNote: "exp_unbind_paused_note", evExpPausedNote: "exp_paused_note", evExpAlso: "exp_also", evExpWhy: "exp_why",
+  evExpClose: "exp_close", evExpUnbindNote: "exp_unbind_note", evExpUnbindPausedNote: "exp_unbind_paused_note", evExpPausedNote: "exp_paused_note", evExpAlso: "exp_also", evExpWhy: "exp_why",
   evExpOp: "exp_op", evExpOpNote: "exp_op_note", evExpOpNoteBare: "exp_op_note_bare", evExpExec: "exp_exec",
   evHlVault: "hl_vault", evHlVaultNote: "hl_vault_note", evHlVaultNoteNoAmt: "hl_vault_note_no_amt", evHlVaultTip: "hl_vault_tip", evResumedMidwayNote: "resumed_midway_note",
   evReportRejected: "report_rejected",
@@ -226,6 +226,14 @@ for (const lang of ["zh", "en"]) {
   const names = (src, re, end) => { const i = src.search(re); return (src.slice(i, src.indexOf(end, i)).match(/\b[a-z_]+(?=: (?:"tr|I18N))/g) || []).sort().join(); };
   const dn = names(desk, /const TR_EXP_CMD = \{/, "};"), wn = names(web, /const CMD = \{ resume:/, "};"), wz = poMap(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), we = poMap(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po"));
   ok("指令過期:兩邊點名同一組指令,鈕名同字", dn.split(",").length === 11 && dn === wn && [[dz, wz], [de, we]].every(([d, w]) => [["tr.start", "workspace_pf_start"], ["tr.cf.title", "workspace_cf_title"], ["tr.unbind", "workspace_pf_unbind"], ["tr.acct.btn", "workspace_pf_book_confirm"], ["tr.stopFlat", "workspace_pf_stop_flat"], ["tr.ub.closeGo", "workspace_pf_ub_close_go"], ["tr.ov.evExpConnect", "symp_connect"]].every(([a, b]) => d[a] && d[a] === w[b])), dn + " / " + wn);
+  // 兩種平倉一起過期:哪一種先按都用同一句,而且跟 api 同一個(_expired_close 照 _COMMAND_EXPIRED_CLOSE 的先後挑)
+  { const fn = (s, head, end) => { const i = s.indexOf(head); return i < 0 ? "" : s.slice(i, s.indexOf(end, i) + end.length); }, dict = nfy.slice(nfy.indexOf("_COMMAND_EXPIRED_CLOSE = {"), nfy.indexOf("\n}\n", nfy.indexOf("_COMMAND_EXPIRED_CLOSE = {")));
+    const want = (dict.match(/^    "([a-z_]+)": \(/gm) || []).map((x) => x.match(/"(.+)"/)[1]), any = "new Proxy({}, { get: () => 'x' })";
+    const dx = new Function("t", "LANG", "trAcctNameClean", fn(desk, "const TR_EXP_CMD = {", "};") + "\n" + fn(desk, "const trExpiredAccts", "\n") + fn(desk, "function trExpired(", "\n}\n") + "return trExpired;")(() => "x", "zh", (x) => x);
+    const wx = new Function("I18N", fn(web, "function ovExpired(", "\n        }\n") + "return ovExpired;")(new Function("return " + any)()), both = [want, want.slice().reverse()];
+    ok("兩種平倉一起過期,兩種順序:電腦版、網頁都跟 api 用同一個", want.length === 2 && /next\(\(c for c in _COMMAND_EXPIRED_CLOSE if c in/.test(nfy) && both.every((c) => dx({ commands: c }).close === want[0] && wx({ commands: c }).close === want[0]), JSON.stringify([want, both.map((c) => [dx({ commands: c }).close, wx({ commands: c }).close])]));
+    const flat = dict.replace(/"\n\s*"/g, "");
+    ok("暫停並關閉部位過期:出口那半句電腦版同 api", [dz, de].every((d) => flat.includes(d["tr.ov.evExpPausedNote"].split(d === dz ? "Blave 不會平。" : "won’t close them. ")[1])), dz["tr.ov.evExpPausedNote"]); }
   const lvOf = (ty) => (new RegExp('"' + ty + '": \\{"level": (P\\d)').exec(evs) || [])[1], inList = (s, name, ty) => s.slice(s.indexOf("const " + name + " = ["), s.indexOf("];", s.indexOf("const " + name + " = ["))).includes('"' + ty + '"');
   ok("級別同 api:金庫、有配錢的到期 P1,其他到期 P2,中途按了啟動下單 P3", lvOf("hl_vault_deposit") === "P1" && lvOf("broker_cert_expiring_live") === "P1" && lvOf("broker_cert_expiring") === "P2"
     && inList(desk, "TR_EV_P1", "hl_vault_deposit") && inList(desk, "TR_EV_P1", "broker_cert_expiring_live") && inList(desk, "TR_EV_P2", "broker_cert_expiring") && /if event_type == "order_error" and \(data or \{\}\)\.get\("reason"\) == "resumed":\n\s*return P3/.test(evs)

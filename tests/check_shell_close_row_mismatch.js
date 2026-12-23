@@ -101,34 +101,43 @@ function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + 
   t("右欄:沒帶帳戶的寫原本那個帳戶;同一家有兩個帳戶時,不帶帳戶的那幾型說不準、不寫;整台的(*、沒有交易所)不寫",
     L(["sinopac", "capital"], { exchange: "capital" }, "tw_entry_hold") === "capital" && L(two, { exchange: "sinopac" }, "close_unconfirmed") === "sinopac" && L(two, { exchange: "sinopac" }, "tw_entry_hold") === ""
     && L(two, { exchange: "*" }, "order_error") === "" && L(two, {}, "halt") === "" && L(["sinopac__a2"], { exchange: "sinopac" }, "order_error") === "", ""); }
-// ③ 叫人按「暫停並關閉部位」的條件(停住時沒有那顆鈕;等開盤那則推播說的是不要再按):
-//   沒停的那則可以叫他按,但同一則一定要有「或到交易所或券商平」;停著的那則一個字都不提那顆鈕,直接請他去平。
-//   列上的「這些也沒有執行:…」只列名字、不加引號,不算叫人按
-{ const OUT = { zh: "，或到交易所或券商 app 平掉", en: ", or use your exchange or broker app" }, APP = { zh: "到交易所或券商 app 平掉", en: "in your exchange or broker app" };
-  const expRow = (D, lang, rep, d) => new Function("DICT", "LANG", "TR", "d", "const t = (k, v) => { let s = DICT[LANG][k]; if (s === undefined) throw new Error('沒有這個字串 ' + k); for (const [a, b] of Object.entries(v || {})) s = s.split('{' + a + '}').join(String(b)); return s; };\n"
-    + "const type = 'command_expired', out = (h, n) => h + ' — ' + n, trReport = () => TR.st.report, trAcctList = (r) => r.trade_accounts || [];\n"
-    + cutC("const TR_EXP_CMD", "function trExpired(") + cutF("trExpired") + cutF("trExpiredNote") + cutC('  if (type === "command_expired") {\n', "  // 有錢從 Hyperliquid"))(D, lang, { st: { report: rep } }, d);
+// ③ 叫人按「暫停並關閉部位」的事件字串,同一則一定要叫他先看委託(停住時沒有那顆鈕);過期的那幾列見 ⑤
+{ const LOOK = { zh: "看過委託", en: "Check your orders in your exchange or broker app" };
+  const bad = (D) => ["zh", "en"].flatMap((lang) => { const q = lang === "zh" ? "「" + D.zh["tr.stopFlat"] + "」" : "“" + D.en["tr.stopFlat"] + "”";
+    return Object.keys(D[lang]).filter((k) => /^(tr\.ov\.ev|tm\.)/.test(k) && D[lang][k].includes(q) && !D[lang][k].includes(LOOK[lang])).map((k) => lang + " " + k); });
+  t("事件字串叫人按「暫停並關閉部位」時,同一則一定叫他先看委託", !bad(DICT).length, bad(DICT).join(" | "));
+  for (const [lang, tell] of [["zh", "還要平倉，就再按一次「暫停並關閉部位」。"], ["en", "Press “Pause and Close Positions” again."]])
+    t("反例 " + lang + ":沒叫他看委託就叫人按 → 紅", bad({ ...DICT, [lang]: { ...DICT[lang], "tr.ov.evAnyOther": tell } }).length === 1, "");
+}
+// ⑤ 主機離線、過期沒做的平倉(designer 028-identity-guard-strings §10):一律先看委託;之後處理過就只留標題
+{ const PAUSED = { zh: "下單已暫停，Blave 不會平。到交易所或券商 app 看過委託再平。", en: "Check your orders in your exchange or broker app before closing there." }, MS = 1793926800000, CA = "close_all", CU = "close_then_unbind";
+  const row = (D, lang, rep, d, ui) => new Function("DICT", "LANG", "TR", "d", "ms", "const t = (k, v) => { let s = DICT[LANG][k]; if (s === undefined) throw new Error('沒有這個字串 ' + k); for (const [a, b] of Object.entries(v || {})) s = s.split('{' + a + '}').join(String(b)); return s; };\n"
+    + "const type = 'command_expired', out = (h, n, tip) => ({ head: h, note: n || '', tip }), trReport = () => TR.st.report, trWholeReport = trReport, trAcctList = (r) => r.trade_accounts || [], trMs = (x) => (x ? Date.parse(x) : null);\n"
+    + cutC("const TR_EXP_CMD", "function trExpired(") + cutF("trExpired") + cutC("const trExpiredAccts", "\n") + "\n" + cutF("trExpiredAcct") + cutF("trExpiredDone") + cutF("trExpiredNote") + cutF("trAcctNameClean")
+    + cutC("const TR_CLOSE_ALL_REASON", "\n") + "\n" + cutF("trHaltCloses") + cutF("trHaltNow") + cutF("trHaltIsNow") + cutC('  if (type === "command_expired") {\n', "  // 有錢從 Hyperliquid"))(D, lang, { st: { report: rep }, ov: { ui: ui || [] } }, d, MS);
   const RUN = { halt: { halted: false }, trade_accounts: [{ id: "okx" }, { id: "okx__a2", halt: { halted: true } }] }, ALL = { ...RUN, halt: { halted: true } };
-  // 回違反的那幾則:ask = 叫人按卻沒有出口;paused = 停著的那則提到那顆鈕、或沒請他去平
-  const broken = (D) => { const ask = [], paused = [];
-    for (const lang of ["zh", "en"]) { const btn = D[lang]["tr.stopFlat"], q = lang === "zh" ? "「" + btn + "」" : "“" + btn + "”", noOut = (s) => s.includes(q) && !s.includes(OUT[lang]);
-      Object.keys(D[lang]).filter((k) => /^(tr\.ov\.ev|tm\.)/.test(k) && noOut(D[lang][k])).forEach((k) => ask.push(lang + " " + k));
-      for (const commands of [["close_all"], ["close_all", "amounts"], ["close_all", "close_then_unbind"]]) {
-        for (const d of [{ commands }, { commands, account: "okx" }]) { const s = expRow(D, lang, RUN, d); if (!s.includes(q) || noOut(s)) ask.push(s); }
-        for (const [rep, d] of [[ALL, { commands }], [ALL, { commands, account: "okx" }], [RUN, { commands, account: "okx__a2" }]]) { const s = expRow(D, lang, rep, d); if (s.toLowerCase().includes(btn.toLowerCase()) || !s.includes(APP[lang])) paused.push(s); }
-      } }
-    return { ask, paused }; };
-  const now = broken(DICT);
-  t("事件字串叫人按「暫停並關閉部位」時,同一則一定有到交易所或券商平的出口", !now.ask.length, now.ask.join(" | "));
-  t("停著的那則一個字都不提那顆鈕,請他去交易所或券商平", !now.paused.length, now.paused.join(" | "));
-  // 反例:改壞字串、走同一條路,對應的那一半要抓得到
-  const swap = (lang, k, f) => broken({ ...DICT, [lang]: { ...DICT[lang], [k]: f(DICT[lang][k] || "") } });
-  for (const [lang, cut, tell] of [["zh", OUT.zh, "還要平倉，就再按一次「暫停並關閉部位」。"], ["en", OUT.en, "Press “Pause and Close Positions” again."]]) {
-    const a = swap(lang, "tr.ov.evExpCloseNote", (s) => s.replace(cut, "")), b = swap(lang, "tr.ov.evExpPausedNote", (s) => s + DICT[lang]["tr.ov.evExpCloseNote"]), c = swap(lang, "tr.ov.evExpPausedNote", (s) => s + DICT[lang]["tr.stopFlat"]), d = swap(lang, "tr.ov.evAnyOther", () => tell);
-    t("反例 " + lang + ":拿掉出口 → 第一半紅", a.ask.length > 0 && !a.paused.length, JSON.stringify(a));
-    t("反例 " + lang + ":停著的那則叫他再按,就算帶出口 → 第二半紅", b.paused.length > 0 && !b.ask.length, JSON.stringify(b));
-    t("反例 " + lang + ":停著的那則只提到鈕名 → 第二半紅", c.paused.length > 0, JSON.stringify(c));
-    t("反例 " + lang + ":別的事件字串叫人按、沒有出口 → 第一半紅", d.ask.length === 1, JSON.stringify(d));
-  } }
+  const cases = (D) => { const bad = [];
+    for (const lang of ["zh", "en"]) for (const rep of [RUN, ALL]) for (const account of [undefined, "okx", "okx__a2"]) {
+      for (const commands of [[CA], [CA, "amounts"], [CA, CU], [CU, CA]]) { const r = row(D, lang, rep, { commands, account }); if (!r.note.includes(PAUSED[lang]) || r.note.includes(D[lang]["tr.stopFlat"]) || U.bareClose(r.note)) bad.push(r.note); }
+      const r = row(D, lang, rep, { commands: [CU], account }), idle = rep === RUN && account !== "okx__a2", said = /沒有暫停下單|isn’t paused/.test(r.note);
+      if (U.bareClose(r.note) || !/看過委託|Check your orders/.test(r.note) || said !== idle) bad.push(r.note); }
+    return bad; };
+  t("暫停並關閉部位過期:不看現在有沒有暫停,都說已暫停、看過委託再平,兩種平倉一起過期(兩種順序)也是;平倉並解除先看委託,只有現在沒停才說沒有暫停", !cases(DICT).length, cases(DICT).join(" | "));
+  for (const [k, from, to] of [["evExpPausedNote", "看過委託再平", "平掉"], ["evExpUnbindNote", "先到交易所或券商 app 看過委託，再", ""], ["evExpUnbindPausedNote", "部位可能還在", "部位可能還在，也沒有暫停下單"]])
+    t("反例 " + k + " → 紅", DICT.zh["tr.ov." + k].includes(from) && cases({ ...DICT, zh: { ...DICT.zh, ["tr.ov." + k]: DICT.zh["tr.ov." + k].replace(from, to) } }).length > 0, "");
+  const at = (type, data, sec) => ({ type, ts: MS / 1000 + (sec == null ? 60 : sec), data: data || {} }), note = (d, ui, rep) => row(DICT, "zh", rep || RUN, d, ui).note, one = { commands: [CA], account: "okx" }, all = { commands: [CA] };
+  const DONE = [["啟動", "resume"], ["等新訊號啟動", "resume_wait"], ["又平過一次", "halt", { closing: true }], ["又過期一次", "command_expired", { commands: [CA] }], ["解除連接", "venue_disconnected", { venue: "okx" }]];
+  for (const [n, type, data] of DONE) { const mk = (account) => [at(type, { ...data, ...(account ? { account } : {}) })];
+    t("之後" + n + ":同一個帳戶、其中一邊是整台 → 只留標題,原因提示照留", !note(one, mk("okx")) && !note(one, mk()) && !note(all, mk()) && !note(all, mk("okx__a2")) && row(DICT, "zh", RUN, one, mk()).tip === DICT.zh["tr.ov.evExpWhy"], "");
+    t("之後" + n + ",是別的帳戶,或在這列之前 → 照寫", !!note(one, mk("okx__a2")) && !!note(one, [at(type, data, -60)]) && !!note(one, [at(type, data, 0)]), ""); }
+  t("只有交易所、沒有帳戶的解除連接(單帳戶主機):別家的不算", !!note(one, [at("venue_disconnected", { venue: "bybit" })]) && !note(all, [at("venue_disconnected", { venue: "bybit" })]), "");
+  t("之後單純暫停、改金額過期:不算處理過", !!note(one, [at("halt", { closing: false }), at("halt", { reason: "user" }), at("command_expired", { commands: ["amounts"] }), at("venue_connected", { venue: "okx" })]), "");
+  t("平倉那次的 closing 後來才補在回報上(整台、單一帳戶)也認得", [[undefined, { ...RUN, halt: { halted: true, closing: true, reason: "x", at: new Date(MS + 60000).toISOString() } }], ["okx", { ...RUN, trade_accounts: [{ id: "okx", halt: { halted: true, closing: true, reason: "x", at: new Date(MS + 60000).toISOString() } }] }]]
+    .every(([account, rep]) => !note(one, [at("halt", { reason: "x", closing: false, account })], rep)), "");
+  t("平倉並解除過期、之後解除了 → 只留標題;同時過期的其他操作照列", !note({ commands: [CU], account: "okx" }, [at("venue_disconnected", { venue: "okx", account: "okx" })]) && note({ commands: [CA, "amounts"] }, [at("resume")]) === "這些也沒有執行：" + DICT.zh["tr.cf.title"] + "。", "");
+  const two = { commands: [CU, CA], account: "okx", command_accounts: [{ cmd: CU, account: "okx__a2", name: "短線" }, { cmd: CA, account: "okx", name: "OKX" }] };
+  t("一起過期的另一個帳戶寫得出來;舊事件沒有這一欄就不寫", note(two).endsWith("這些也沒有執行：" + DICT.zh["tr.ub.closeGo"] + "（短線）。") && row(DICT, "en", RUN, two).note.endsWith("Also not carried out: " + DICT.en["tr.ub.closeGo"] + " (短線).") && note({ ...two, command_accounts: undefined }).endsWith("：" + DICT.zh["tr.ub.closeGo"] + "。"), note(two));
+  t("事件沒帶帳戶、過期的平倉只有一個帳戶:照那個帳戶看", !!note({ commands: [CU, "amounts"], command_accounts: [two.command_accounts[0]] }, [at("resume", { account: "okx" })]) && note({ commands: [CU, "amounts"], command_accounts: [two.command_accounts[0]] }, [at("resume", { account: "okx__a2" })]).startsWith("這些也沒有執行"), "");
+}
 t("真的有撞到的格子(" + hit + ")", hit === 52, String(hit));
 console.log(red ? red + " 紅 / " + n : "ALL PASS " + n); process.exit(red ? 1 : 0);

@@ -3324,21 +3324,18 @@ msgstr "API 錢包已到期"
 msgid "tr.ov.evCertExpiredNote"
 msgstr "新單與平倉都送不出去，到設定按「續期」"
 
-# 雲端主機離線超過 15 分鐘,指令沒有執行(command_expired;= 網頁 workspace_ov_ev_exp_*;字:designer 028-money-strings §1)
+# 雲端主機離線超過 15 分鐘,指令沒有執行(command_expired;= 網頁 workspace_ov_ev_exp_*;字:designer 028-identity-guard-strings §10)
 msgid "tr.ov.evExpClose"
 msgstr "平倉沒有執行"
 
-msgid "tr.ov.evExpCloseNote"
-msgstr "部位可能還在，也沒有暫停下單。再按一次「暫停並關閉部位」，或到交易所或券商 app 平掉。"
-
 msgid "tr.ov.evExpUnbindNote"
-msgstr "部位可能還在，也沒有暫停下單。到「設定」再按「解除連接」，選「平倉並解除」。"
+msgstr "部位可能還在，也沒有暫停下單。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。"
 
 msgid "tr.ov.evExpUnbindPausedNote"
-msgstr "部位可能還在。到「設定」再按「解除連接」，選「平倉並解除」。"
+msgstr "部位可能還在。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。"
 
 msgid "tr.ov.evExpPausedNote"
-msgstr "部位可能還在，但自動下單已暫停，Blave 不會平。到交易所或券商 app 平掉。"
+msgstr "部位可能還在，但下單已暫停，Blave 不會平。到交易所或券商 app 看過委託再平。"
 
 msgid "tr.ov.evExpWhy"
 msgstr "主機超過 15 分鐘沒有回應，之後也不會補做。"

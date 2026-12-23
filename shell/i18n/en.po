@@ -3302,17 +3302,14 @@ msgstr "new orders and closes can’t go out, press Renew in Settings"
 msgid "tr.ov.evExpClose"
 msgstr "Close not carried out"
 
-msgid "tr.ov.evExpCloseNote"
-msgstr "Positions may still be open, and trading isn't paused. Press “Pause and Close Positions” again, or use your exchange or broker app."
-
 msgid "tr.ov.evExpUnbindNote"
-msgstr "Positions may still be open, and trading isn't paused. In Settings, press Disconnect again and choose “Close and disconnect”."
+msgstr "Positions may still be open, and trading isn’t paused. Check your orders in your exchange or broker app, then press Disconnect in Settings and choose “Close and disconnect”."
 
 msgid "tr.ov.evExpUnbindPausedNote"
-msgstr "Positions may still be open. In Settings, press Disconnect again and choose “Close and disconnect”."
+msgstr "Positions may still be open. Check your orders in your exchange or broker app, then press Disconnect in Settings and choose “Close and disconnect”."
 
 msgid "tr.ov.evExpPausedNote"
-msgstr "Positions may still be open, but trading is paused, so Blave won’t close them. Close them in your exchange or broker app."
+msgstr "Positions may still be open, but trading is paused, so Blave won’t close them. Check your orders in your exchange or broker app before closing there."
 
 msgid "tr.ov.evExpWhy"
 msgstr "The machine didn’t respond for over 15 minutes, and it won’t be done later."
