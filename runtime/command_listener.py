@@ -1004,7 +1004,10 @@ def _cmd_account_rename(args):
 
 def _cmd_halt(args):
     """args.account: that account's pause only (multi-account machine). On a machine with one account
-    its pause is the machine's: state/HALT, as without it."""
+    its pause is the machine's: state/HALT, as without it. An automatic pause already on stays as written — its
+    reason, ts and what the user has to check (`mismatch`, park_mismatch, unexplained; as _close_all) — with this
+    press added; one the user's own press wrote is replaced: a close-and-unbind lifts the HALT it wrote itself,
+    and this pause must outlive that (_lift_own_halt)."""
     from lib.guard import trip_halt
 
     if "account" in args:
@@ -1014,9 +1017,10 @@ def _cmd_halt(args):
             return _cmd_account_halt(acct, args.get("reason") or "user request")
         if multi is None:   # cannot tell whose it is: a stop never fails — the whole machine stops
             _log(f"halt {acct}: .env unreadable — the whole machine is paused instead")
-            if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
-                _mark_halt_press(already_halted=True)   # paused already: kept as written (as _close_all)
-                return "halted"
+    if _machine_halt().get("source") not in (None, "web") and _mark_halt_press(already_halted=True):
+        _guard_audit("pause_pressed", source="web", reason=args.get("reason") or "user request")
+        return "halted"
+    # not paused, unreadable, or started again in between: the stop still lands
     trip_halt(args.get("reason") or "user request", "web")
     return "halted"
 
@@ -7860,19 +7864,23 @@ def _close_all(label, argv=(), out=None):
 
 
 def _mark_halt_press(**fields):
-    """Add this close_all press's fields (close_id / already_halted) to the HALT on, nothing else
-    rewritten. Never creates a HALT; best effort, as _mark_halt_closing."""
+    """Add this press's fields (close_id / already_halted) to the HALT on, nothing else
+    rewritten. Never creates a HALT; best effort, as _mark_halt_closing. True when a HALT carries them."""
     path = os.path.join(WORKSPACE_STATE, "HALT")
     try:
         info = atomic_file.load_json(path)
-        if not isinstance(info, dict) or all(info.get(k) == v for k, v in fields.items()):
-            return
+        if not isinstance(info, dict):
+            return False
+        if all(info.get(k) == v for k, v in fields.items()):
+            return True
         info.update(fields)
         if os.path.exists(path):  # a resume in between removed it: never re-create the HALT
             with atomic_file.replacing(path) as f:
                 json.dump(info, f)
+            return True
     except (OSError, ValueError) as e:
-        _log(f"close_all: HALT press mark failed: {type(e).__name__}: {e}")
+        _log(f"HALT press mark failed: {type(e).__name__}: {e}")
+    return False
 
 
 # close_all acks that mean a flatten is working (the shell's daemon.closeAllStarted reads the same)

@@ -1331,6 +1331,40 @@ check(r1 == "halted" and r2 == "close_all=halted_only" and h.get("reason") == "k
       and h.get("already_halted") is True,
       "M3 …a machine pause already on is kept as written, only the press recorded (as _close_all)", h)
 os.remove(P("state", "HALT"))
+# audit book-kinds P2-1: 暫停 on an automatic pause keeps what it says — the user has yet to check those legs, and
+# 啟動下單 counts as having checked them (lib/account_bitget._check_hold)
+auto = {"ts": "t0", "reason": "[bitget_mode_mismatch] x", "source": "reconciler", "unexplained": [{"park_id": "p1"}],
+        "park_mismatch": {"park_id": "p2"}, "mismatch": {"kind": "bitget_mode_mismatch", "legs": [{"symbol": "BTCUSDT"}]}}
+for a in ({}, {"account": "binance"}):
+    write("state/HALT", auto)
+    was = len((raw("state", "audit.jsonl") or b"").splitlines())
+    r = run("halt", a)
+    lines = [json.loads(x) for x in (raw("state", "audit.jsonl") or b"").splitlines()[was:]]
+    h = read("state", "HALT")
+    check(r == "halted" and h == {**auto, "already_halted": True}
+          and [(x["event"], x.get("source")) for x in lines] == [("pause_pressed", "web")],
+          f"M4 halt {a} on an automatic pause: every field and its ts stay, the press is added and audited", (h, lines))
+for on, what in (({"ts": "t0", "reason": "close all positions", "source": "web", "close_id": "ca1", "already_halted": False},
+                  "the user's own close"), ("{torn", "a pause that does not read"), (None, "none")):
+    os.remove(P("state", "HALT")) if on is None else write("state/HALT", on)
+    r = run("halt", {})
+    h = read("state", "HALT") or {}
+    check(r == "halted" and h.get("source") == "web" and h.get("reason") == "user request" and h.get("ts") != "t0" and "close_id" not in h,
+          f"M4 …{what}: written anew (a close-and-unbind lifts only the HALT it wrote)", h)
+write("state/HALT", auto)
+real, cl._mark_halt_press = cl._mark_halt_press, lambda **k: os.remove(P("state", "HALT")) or False
+run("halt", {})
+cl._mark_halt_press = real
+check((read("state", "HALT") or {}).get("source") == "web", "M4 …the pause lifted in between: the stop still lands", read("state", "HALT"))
+os.remove(P("state", "HALT"))
+write("state/accounts/binance/HALT", auto)
+real, cl._known_account = cl._known_account, lambda *a, **k: None
+run_ = cl._cmd_account_halt("binance", "user request")
+cl._known_account = real
+check(read("state", "accounts", "binance", "HALT") == auto and (read("state", "accounts", "binance", "USER_PAUSE") or {}).get("source") == "web",
+      "M4 one account's pause: kept as written, the user's press in USER_PAUSE", (run_, read("state", "accounts", "binance", "HALT")))
+os.remove(P("state", "accounts", "binance", "HALT"))
+os.remove(P("state", "accounts", "binance", "USER_PAUSE"))
 
 # ── N the TXF-family switch on several accounts (tw-coexist audit M1): every account's process marks its own
 #    done file (state/accounts/<id>/, the legacy one's too); the runtime reads those, never the root one ─────────
