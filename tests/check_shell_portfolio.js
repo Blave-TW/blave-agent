@@ -752,9 +752,17 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       J(rebound.un) === J(["btc", "tw"]) && rebound.z === false && rebound.rr === true && rebound.zero === false && rebound.rd === true && rebound.f === 0 && saved.rr === false && unbound.rr === false
       && bar.some((n) => n.dataset && n.dataset.fk === "save") && bar.some((n) => n.text === "tr.routeSave")
       && saved.z === false && saved.un.length === 0 && saved.rd === false && saved.f === 1 && unbound.un.length === 0, J({ unbound, rebound, saved }));
-    ok("舊 runtime(config 沒有 exchanges)不判;NEEDS_ROUTING 翻成句子;原因行的 Z 句在路由空的時候講「先到策略組合存一次下單設定，策略才會下到目前連接的帳戶。」(0.1.56 綁定改連接)——第一次連接被拒時也會出,不寫「重新綁定」",
+    // 真錢(spec stale-route-guard §3):換帳戶時路由沒清掉,還指到沒有成對金鑰的那一家 → 也算缺路由,而且不自動沿用替那一家設的金額
+    const okx = (ex, v) => run(rep({ okx: Object.assign({}, V, v) }, ex)), st = okx({ btc: "paper", tw: "okx" });
+    ok("路由還指到沒連著的那一家 → 缺路由、落 Z,不是 trReroute(模擬的金額不會自動存給真的帳戶);存一次就解開",
+      J(st.un) === J(["btc"]) && st.z === true && st.rr === false && st.rd === true && okx({ btc: "okx", tw: "okx" }).un.length === 0, J(st));
+    ok("…大寫、前後空白的標籤照樣對得上;帳戶代號(okx__a2)不拆,算缺;不是字串的壞路由不算(存也會被拒)",
+      okx({ btc: "OKX", tw: " okx " }).un.length === 0 && J(okx({ btc: "okx__a2", tw: "okx" }).un) === J(["btc"]) && okx({ btc: ["okx"], tw: "okx" }).un.length === 0);
+    const two = run(rep({ okx: V, bybit: { credentials: true, pair: true, order: false, account: false } }, { btc: "okx", tw: "bybit" })), half = run(rep({ okx: V, bybit: { credentials: true, pair: false, order: true, account: true } }, { btc: "okx", tw: "bybit" }));
+    ok("…有沒有連著只看金鑰成對(跟 runtime、網頁同一個判法):下單程式不齊的不算缺,金鑰只有一半的算缺", two.un.length === 0 && J(half.un) === J(["tw"]), J([two.un, half.un]));
+    ok("舊 runtime(config 沒有 exchanges)不判;NEEDS_ROUTING 翻成句子;原因行的 Z 句在路由空的時候講「有策略還沒對應到現在的交易所。…」,跟啟動被拒不點名那句同字——第一次連接被拒時也會出,不寫「重新綁定」",
       run({ venues: P, config: { amounts: { btc: 500 } }, states: {} }).z === false && /if \(rc\.code === "NEEDS_ROUTING"\) return t\("tr\.needsRouting\.rejected", \{ name, more \}\);/.test(src)
-      && fs.readFileSync(path.join(R, "strings.js"), "utf8").includes('"tr.startOffNoRoute": "先到策略組合存一次下單設定，策略才會下到目前連接的帳戶。"')); }
+      && fs.readFileSync(path.join(R, "strings.js"), "utf8").split('": "有策略還沒對應到現在的交易所。到策略組合確認金額，存一次再啟動下單。"').length === 3); }
   // 必改 2:綁了但第一次讀帳還沒回來(沒有對帳快照、帳戶也沒讀到)→ 實際與差額寫「—」,不畫 0、差額不上色
   ctx.TR = bag({ binance: V }); ctx.TR.st.report.account = { venues: {} }; ctx.TR.st.report.last_reconcile = null;
   const fr = flat(vm.runInContext("TR = this.TR; poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx));

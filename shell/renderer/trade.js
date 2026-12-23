@@ -627,7 +627,9 @@ function trReroute(r) {
   const live = !!(r && r.reconciler && r.reconciler.alive);
   // 沿用金額只在解除連接後又連回來(Wei 12-14 裁示 5、7):換交易所、模擬被擠掉、其他缺路由一律到策略組合重新設定
   const unbound = /^exchange unbound/.test(String((r && r.halt && r.halt.reason) || ""));
-  return !!r && unbound && !live && r.can_wait_start === true && !trMulti(r) && trUnrouted(r).length > 0 && trTradableFunded(r, true) > 0;
+  // 有一支還指到別家:金額是替那一家設的,不自動沿用到現在這家(沒清乾淨的模擬金額會變成真單)
+  const un = trUnrouted(r);
+  return !!r && unbound && !live && r.can_wait_start === true && !trMulti(r) && un.length > 0 && !un.some((n) => r.config.exchanges[n]) && trTradableFunded(r, true) > 0;
 }
 /* 解除連接時清過帳本、還沒重新啟動(HALT 還是解除連接那一筆):runtime 那本帳已經空了,對帳快照的 ledger 還是解除前那份(credentials_remove 不動
    last_reconcile.json),拿它算的補齊會少列。這段期間補齊停用、講存好金額後再列(§3.1、§9)。舊 lib(沒有 reset_venue_book)不清帳本,不算 */
@@ -643,7 +645,9 @@ function trSetupZ(r) {
 }
 /* 解除綁定後重新綁定(runtime 10-14 起解綁保留成員與金額、只清路由):有交易所綁著、金額 > 0 的成員路由是空的 → 還沒有對應的交易所,
    要先到策略組合存一次下單設定(runtime 存的時候繼承唯一綁著的那家)。舊 runtime 沒有 config.exchanges = 不判。回那幾支的名字。
-   金額 0 的成員也算(runtime 的 NEEDS_ROUTING 閘門任何沒路由的成員都擋) */
+   金額 0 的成員也算(runtime 的 NEEDS_ROUTING 閘門任何沒路由的成員都擋)。
+   路由還指到沒有成對金鑰的那一家(換帳戶時路由沒清掉)也算:只看金鑰成對、整串比,跟 runtime _routing_block、網頁 pfBoundVenues 同一個判法;
+   不用 trVenueIds(那支還要求下單程式齊全)。不是字串的壞路由不算:存也會被拒,由 runtime 的 BAD_ROUTE 講 */
 /* 多帳戶的整機層(程式稽核 r2 N6):「綁哪家」不能只看原本那個帳戶(加開帳戶 order:false 進不了 trVenueIds,原本帳戶是永豐、
    金額只在 binance__a3 時整機被判成沒金額、〔啟動下單〕停用)。整機啟動會起來的帳戶(trWholeStartIn)各自在帳戶視圖上算再合併,
    同 trWholeAmounts／網頁 pfWholeStartAccts。不是多帳戶、已經是帳戶視圖 → null(照單帳戶算) */
@@ -667,7 +671,8 @@ function trUnrouted(r) {
   const ls = trWholeLenses(r); if (ls) return [].concat(...ls.map(trUnrouted));
   const c = r && r.config, a = c && c.amounts, ex = c && c.exchanges;
   if (!a || typeof a !== "object" || !ex || typeof ex !== "object" || !trVenueIds(r).length) return [];
-  return Object.keys(a).filter((n) => !ex[n]);
+  const v = r.venues, bound = Object.keys(v).filter((id) => v[id] && v[id].credentials && v[id].pair).map((id) => id.toLowerCase());
+  return Object.keys(a).filter((n) => !ex[n] || (typeof ex[n] === "string" && bound.indexOf(ex[n].trim().toLowerCase()) < 0));
 }
 // 配置的路由跟現在綁的那家不同(含空的):存檔鈕要能按,存一次讓 runtime 改走現在這家(它存的時候自己繼承,不必另帶)
 function trRouteDirty(r) {
@@ -2142,8 +2147,8 @@ function trErrStamp(ts, nowMs) {
 /* 機器拒絕的格式 `CODE: 「資料夾名」中文句`(runtime command_listener 的 TYPE_B;同綁定錯誤的代碼慣例)→ { code, name }。
    \u300c / \u300d = 「 」。認不得回 null */
 const TR_REJECT_CODE_RE = /^(?:[A-Za-z]*Error:\s*)?([A-Z][A-Z0-9_]+): \u300c([A-Za-z0-9_-]{1,64})\u300d/;
-// 不點名策略的拒絕:雲端主機正在更新(runtime ws_update.ERR_UPDATE_RUNNING;啟動下單／重啟對帳器都會收到)、整台啟動時錢包壞掉的帳戶暫停寫不進去(runtime _pause_dead_wallets)
-const TR_UPDATE_RUNNING_RE = /^(?:[A-Za-z]*Error:\s*)?(UPDATE_RUNNING|PAUSE_NOT_WRITTEN):/;
+// 不點名策略的拒絕:雲端主機正在更新(runtime ws_update.ERR_UPDATE_RUNNING;啟動下單／重啟對帳器都會收到)、整台啟動時錢包壞掉的帳戶暫停寫不進去(runtime _pause_dead_wallets)、讀不到 .env(runtime _routing_block)
+const TR_UPDATE_RUNNING_RE = /^(?:[A-Za-z]*Error:\s*)?(UPDATE_RUNNING|PAUSE_NOT_WRITTEN|ENV_UNREADABLE):/;
 function trRejectCode(err) {
   const s = String(err == null ? "" : err);
   const un = TR_UPDATE_RUNNING_RE.exec(s); if (un) return { code: un[1], name: null, names: [], market: null, crypto: false, venueSymbol: null };
@@ -4047,15 +4052,15 @@ function trDescSegs(vis, alc, stale) {
 /* runtime 存金額時點名拒絕的那支(「CODE: 「名」…」)→ 句子(同網頁 pfRejectText df9f96df)。NOT_TXF = 統一只下台指期(碼是統一的);
    MARKET_VENUE = 策略的市場跟交易所不符(群益只下台指期、台指期／台股策略綁到加密交易所) */
 function trTwVenueName(id) { return id === "capital" ? t("cap.venue") : id === "sinopac" ? t("sp.venue") : t("pres.venue"); }   // 永豐要寫永豐,不要落到統一
-function trRejectSentence(rc) {
+function trRejectSentence(rc, kind) {
   if (rc.code === "UPDATE_RUNNING") return t("tr.cloud.updRunning");
-  if (rc.code === "PAUSE_NOT_WRITTEN") return t("tr.startRefused");
+  if (rc.code === "PAUSE_NOT_WRITTEN" || rc.code === "ENV_UNREADABLE") return t("tr.startRefused");
   // 點名好幾支時最多列三支,其餘「等 N 支」(句子裡的名字寫顯示名;引號在字串裡,多的那段接在引號外)
   const ns = (rc.names && rc.names.length ? rc.names : [rc.name]).map(trDisplay), name = ns.slice(0, 3).join(t("tr.rejNameSep")), more = ns.length > 3 ? t("tr.rejMore", { n: ns.length - 3 }) : "";
   if (rc.code === "TYPE_B") return t("tr.typeB.rejected", { name, more });
   if (rc.code === "NOT_TXF") return t("tr.notTxf.rejected", { name, more, venue: trTwVenueName(rc.sinopac ? "sinopac" : "president") });
   if (rc.code === "NEEDS_ROUTING") return t("tr.needsRouting.rejected", { name, more });
-  if (rc.code === "BAD_ROUTE") return t("tr.badRoute.rejected", { name, more });   // runtime 原句帶檔案路徑、只有中文:留給 agent 與 log
+  if (rc.code === "BAD_ROUTE") return t(kind === "start" ? "tr.badRoute.startRejected" : "tr.badRoute.rejected", { name, more });   // runtime 原句帶檔案路徑、只有中文:留給 agent 與 log
   if (rc.code === "SAVE_FAILED") return t("tr.saveFailed.rejected");   // runtime:存設定時檔案被占用,這次什麼都沒改   // runtime 拒絕啟動:解綁後重新綁定、還沒存過下單設定
   // 台指期／個股期貨／台股策略綁到加密交易所:講到它是哪個市場(稽核 r4 P2:原句只講台指期)
   if (rc.code === "MARKET_VENUE" && rc.crypto && rc.market) return t("tr.marketVenue.crypto", { name, more, market: t({ "\u53f0\u6307\u671f": "tr.mktName.txf", "\u500b\u80a1\u671f\u8ca8": "tr.mktName.stockFut", "\u53f0\u80a1": "tr.mktName.twStock" }[rc.market]) });
@@ -4080,8 +4085,9 @@ function trSendError(res, kind, env, acct) {
   const rc = k === "rejected" ? trRejectCode(e) : null;
   // BAD_ROUTE 的前提就是 exchanges 被手改過,key 可能不是合格的策略名、解析不出名字:照樣在地化,只是不點名(不落 runtime 的中文原句)
   // 任何一個名字不合格、清單解析不乾淨(空名字、名字裡有 」、裸的 BAD_ROUTE)都用這句;同網頁 workspace_pf_rej_bad_route_any 的判法
-  const badRoute = k === "rejected" && /^(?:\w+Error: )?BAD_ROUTE\b/.test(e.trim()), routeNamed = /^(?:\w+Error: )?BAD_ROUTE: (?:、?「[A-Za-z0-9_-]{1,64}」)+(?: |$)/.test(e.trim());
-  const known = badRoute && !routeNamed ? t("tr.badRoute.rejectedAny") : rc ? trRejectSentence(rc) : null;
+  // NEEDS_ROUTING 同一個判法;啟動被拒跟存檔被拒各一句(設計 hl-followup-strings §6)
+  const routeCode = k === "rejected" ? (/^(?:\w+Error: )?(BAD_ROUTE|NEEDS_ROUTING)\b/.exec(e.trim()) || [])[1] : null, routeNamed = /^(?:\w+Error: )?(?:BAD_ROUTE|NEEDS_ROUTING): (?:、?「[A-Za-z0-9_-]{1,64}」)+(?: |$)/.test(e.trim());
+  const known = routeCode && !routeNamed ? t(routeCode === "NEEDS_ROUTING" ? "tr.needsRouting.rejectedAny" : kind === "start" ? "tr.badRoute.startRejectedAny" : "tr.badRoute.rejectedAny") : rc ? trRejectSentence(rc, kind) : null;
   if (k === "superseded") return t("tr.startPaused");
   if (e === "UPDATE_REQUIRED") return t("minv.trade");   // 最低版本閘:只擋啟動,暫停不受影響;叫人重按沒有用,要講去哪裡更新
   if ((env || TR.env) === "cloud") {
@@ -5516,7 +5522,7 @@ async function trSaveStart(S, o) {
   else {
     drop();
     // 只成功一半:機器明確拒絕就講它的原因;沒送到就講啟動那步沒送到(不接「什麼都沒有改變」——金額已經存了)
-    if (!fail) fail = !half ? trErrText(S, acct, res, "start") : paused ? t("tr.reroute.halfPaused") : (trRejectCode(res && res.error) || {}).code === "PAUSE_NOT_WRITTEN" ? t("tr.reroute.halfRefused") : trKindOf(res) === "rejected" ? t("tr.reroute.half", { why: trErrText(S, acct, res, "start") }) : t("tr.reroute.halfNotSent");
+    if (!fail) fail = !half ? trErrText(S, acct, res, "start") : paused ? t("tr.reroute.halfPaused") : ["PAUSE_NOT_WRITTEN", "ENV_UNREADABLE"].indexOf((trRejectCode(res && res.error) || {}).code) >= 0 ? t("tr.reroute.halfRefused") : trKindOf(res) === "rejected" ? t("tr.reroute.half", { why: trErrText(S, acct, res, "start") }) : t("tr.reroute.halfNotSent");
   }
   if (fail && open()) o.redraw({ err: fail, paused });
   else if (fail && !paused) { trSlotAlert(S, acct, fail, "running"); if (!acct) trAlertCode(S, res); }

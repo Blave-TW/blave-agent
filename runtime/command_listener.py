@@ -1101,10 +1101,22 @@ def _ack_bind_reset():
 def _routing_block():
     """Why 啟動下單 must wait, or None: a venue is bound and a member (any amount, 0 too)
     has no exchange routed — the state an unbind leaves (Wei 10-14: the portfolio is kept,
-    only the routing goes) until the next 下單設定 save routes it. Starting then would trade
-    nothing for those members (lib/portfolio holds their keys as they are); the user must
-    save first. The UI mirror's routing is what the reconciler uses when it exists."""
-    if not _bound_venue():
+    only the routing goes) until the next 下單設定 save routes it — or is still routed to a venue
+    with no key pair here: a rebind whose route clearing failed. Starting then would trade
+    nothing for those members, or the previous account's (paper) amounts on this one; the user
+    must save first. The UI mirror's routing is what the reconciler uses when it exists.
+    "Bound" is the .env pair alone, compared whole: save_routing.bound_ids also asks the bind
+    manifest, which a Hyperliquid connect writes last. An unreadable .env refuses: not a reason
+    to save again. BAD_ROUTE only where that save would be refused too (_cmd_amounts: a route in
+    portfolio_config.json that is no string): the agent takes the entry out, then the user saves."""
+    try:
+        text = atomic_file.read_bytes(os.path.join(WORKSPACE, ".env")).decode("utf-8", "replace")
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return f"ENV_UNREADABLE: could not read .env ({type(e).__name__}) — trading not started; try again"
+    bound = {i.lower() for i in _venue_cred_ids(text.splitlines())}
+    if not bound:
         return None
     try:
         cfg = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
@@ -1124,10 +1136,17 @@ def _routing_block():
     # every unrouted member, amount 0 included: lib/portfolio holds an unrouted member's key
     # whole, so a 0-amount one sharing a key with a routed one would freeze that one's exit too
     # — and one 下單設定 save routes them all
-    missing = [name for name in sorted(amounts) if not exchanges.get(name)
-               and not any(_SCOPED_ARG_RE.fullmatch(str(a)) for a in (alloc.get(name) or {}))]
+    own = [name for name in sorted(amounts)
+           if not any(_SCOPED_ARG_RE.fullmatch(str(a)) for a in (alloc.get(name) or {}))]
+    missing = [name for name in own if not isinstance(exchanges.get(name), str)
+               or exchanges[name].strip().lower() not in bound]
     if not missing:
         return None
+    routes = cfg.get("exchanges") if isinstance(cfg.get("exchanges"), dict) and not alloc else {}
+    bad = sorted(str(n) for n, v in routes.items() if v is not None and not isinstance(v, str))
+    if bad:
+        return ("BAD_ROUTE: " + "、".join(f"「{n}」" for n in bad)
+                + " 的交易所設定壞了(不是交易所代號),沒有啟動;請 agent 照 references/manager.md 的 BAD_ROUTE 處理")
     # the NOT_TXF shape (`CODE: 「name」…`, every name listed) — the pages match the first
     return ("NEEDS_ROUTING: " + "、".join(f"「{n}」" for n in missing)
             + " 還沒有對應的交易所——請先到策略組合存一次下單設定,再啟動下單")
@@ -1729,6 +1748,13 @@ def _ui_manifest_ids():
     return save_routing.manifest_ids(WORKSPACE)
 
 
+def _without_routes_to(venue_ids, exchanges):
+    """`exchanges` with every route to `venue_ids` emptied. A hand-edited value that is not a venue id
+    (list / dict) routes nowhere: kept as it is, not blanked — the save and the start name it (BAD_ROUTE),
+    a blank one would inherit the new account's venue."""
+    return {k: ("" if isinstance(v, str) and v in venue_ids else v) for k, v in exchanges.items()}
+
+
 def _clear_evicted_in_ui_mirror(evicted_ids):
     """Evict-side mirror update (audit P1-3): NEVER sources amounts from
     portfolio_config — that is exactly the file an agent may have tampered
@@ -1747,8 +1773,7 @@ def _clear_evicted_in_ui_mirror(evicted_ids):
         return
     if not isinstance(mirror, dict) or not isinstance(mirror.get("exchanges"), dict):
         return
-    cleared = {k: ("" if v in evicted_ids else v)
-               for k, v in mirror["exchanges"].items()}
+    cleared = _without_routes_to(evicted_ids, mirror["exchanges"])
     if cleared != mirror["exchanges"]:
         _write_ui_amounts_mirror(mirror.get("amounts"), cleared,
                                  contracts=mirror.get("contracts"))
@@ -1939,9 +1964,10 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
                 kept = [l for l in kept if not _stale_cred(l)]
                 evicted_ids = {i.lower() for i in evict}
                 # eviction == unbind for the old venue: HALT before the new keys land. The
-                # reconciler re-reads .env every round and sends an unbound routing label to the
-                # detected venue, so a round between write and HALT trades the whole target on the
-                # new account. No HALT on disk = no bind; a failed write below keeps the HALT.
+                # reconciler re-reads .env every round, so a round between write and HALT would act on
+                # the new account with the old one's routes (entries refused, closes still sent:
+                # lib/venue_wiring.route_gate; an older lib trades the whole target). No HALT on disk
+                # = no bind; a failed write below keeps the HALT.
                 try:
                     from lib.guard import trip_halt
                     trip_halt(f"venue rebind ({'/'.join(sorted(evicted_ids))} evicted)", "web")
@@ -1999,8 +2025,7 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
         try:
             cfg = atomic_file.load_json(cpath)
             if isinstance(cfg, dict) and isinstance(cfg.get("exchanges"), dict):
-                cleared = {k: ("" if v in evicted_ids else v)
-                           for k, v in cfg["exchanges"].items()}
+                cleared = _without_routes_to(evicted_ids, cfg["exchanges"])
                 if cleared != cfg["exchanges"]:
                     cfg["exchanges"] = cleared
                     with atomic_file.replacing(cpath) as f:  # atomic, reconciler-watched
@@ -6237,7 +6262,7 @@ def _cmd_amounts(args):
         if isinstance(cfg.get("exchanges"), dict) and alloc_routes is None else []
     if bad:
         raise ValueError("BAD_ROUTE: " + "、".join(f"「{k}」" for k in sorted(map(str, bad)))
-                         + " 的交易所設定壞了(不是交易所代號),沒有儲存;請 agent 修好 manager/portfolio_config.json 的 exchanges")
+                         + " 的交易所設定壞了(不是交易所代號),沒有儲存;請 agent 照 references/manager.md 的 BAD_ROUTE 處理")
     if alloc_routes is not None:
         cfg["exchanges"] = alloc_routes
         if allocations is not None:
@@ -7325,7 +7350,7 @@ def _restart_reconciler(args):
     if platform.system() == "Windows":
         try:
             cfg = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
-            routed = set((cfg.get("exchanges") or {}).values())
+            routed = {v for v in (cfg.get("exchanges") or {}).values() if isinstance(v, str)}
         except (OSError, ValueError):
             routed = set()
         # Resolved once, up front, so the Administrator-identity fix applies

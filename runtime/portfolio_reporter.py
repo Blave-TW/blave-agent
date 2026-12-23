@@ -3144,6 +3144,10 @@ def build_report(reporter=None):
         # start mode the machine would silently ignore (an old workspace
         # ignoring the gate degrades resume_wait to a full catch-up resume).
         "can_wait_start": _workspace_has_signal_gate(),
+        # start_checks_route: 啟動下單 is refused while a member is routed to a venue with no key
+        # pair here (command_listener._routing_block), and the workspace's order path refuses an
+        # entry on such a label (lib/venue_wiring.route_gate). Absent / false = one half is older
+        "start_checks_route": _workspace_has_route_gate(),
         # can_wait_reduce: the workspace's gate releases a reduce while waiting (lib/portfolio
         # WAIT_REDUCE_MIN_SHRINK, the same lib that writes wait_reduce / wait_position / wait_amount
         # into the snapshot): the start dialog's 等新訊號 line says 「只減不加」 only then
@@ -3417,6 +3421,15 @@ def _workspace_has_signal_gate():
     try:
         with open(os.path.join(WORKSPACE, "lib", "portfolio.py"), "rb") as f:
             return b"signal_gate" in f.read()
+    except OSError:
+        return False
+
+
+def _workspace_has_route_gate():
+    # bytes, for the reason given in _workspace_has_signal_gate
+    try:
+        with open(os.path.join(WORKSPACE, "lib", "venue_wiring.py"), "rb") as f:
+            return b"def route_gate(" in f.read()
     except OSError:
         return False
 

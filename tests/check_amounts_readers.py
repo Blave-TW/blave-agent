@@ -50,6 +50,9 @@ ALLOWED = {
     ("lib/venue_wiring.py", "detect_venue"): "picks among bound venues; B batch returns venue_of(BLAVE_ACCOUNT) (§5.2)",
     ("lib/venue_wiring.py", "hand_wired_venue"): "a process for no account only (an account's process returns its "
                                                   "own venue); TW brokers one per machine (coexist spec §2.1)",
+    ("lib/venue_wiring.py", "unknown_routes"): "names the routes that are no exchange id; a process for no account only",
+    ("lib/venue_wiring.py", "venue_guessed"): "the same, behind unknown_routes",
+    ("lib/venue_wiring.py", "route_gate"): "an entry's own strategies: `exchanges` is the process's account view (account_config)",
     ("lib/portfolio.py", "account_config"): "the per-account view itself: the legacy account's drops members "
                                             "routed to another venue (coexist spec §2.2 (3))",
     ("manager/reconciler.py", "_funded"): _RECONCILER,
@@ -59,9 +62,10 @@ ALLOWED = {
     ("runtime/agent_turn.py", "_trading_amounts"): "adds every account's allocations (the runtime cannot import lib)",
     ("runtime/command_listener.py", "_cmd_amounts"): "the writer (§3.5)",
     ("runtime/command_listener.py", "_mirror_members"): "the writer's mirror",
-    ("runtime/command_listener.py", "_clear_evicted_in_ui_mirror"): "a writer (§3.5 S8)",
+    ("runtime/command_listener.py", "_without_routes_to"): "empties the routes to an evicted venue in a copy, for the two writers "
+                                                           "that call it (_clear_evicted_in_ui_mirror, _cmd_credentials): the "
+                                                           "legacy route only, as they did (§3.6)",
     ("runtime/command_listener.py", "_cmd_delete_strategy"): "a writer (§3.5 S8)",
-    ("runtime/command_listener.py", "_cmd_credentials"): "a writer: the bind's re-routing (§3.6)",
     ("runtime/command_listener.py", "_route_first_bind"): "a writer: the first bind's routing",
     ("runtime/command_listener.py", "_routing_block"): "a member with an added account's cell is routed there; "
                                                        "`exchanges` is the original account's route (§3.5)",

@@ -922,7 +922,7 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     real failure. Async executions report their own fills to Telegram,
     manager/twap/*.jsonl and manager/orders.jsonl on completion.
     """
-    from lib.venue_wiring import auto_place_order, instrument_gate
+    from lib.venue_wiring import auto_place_order, instrument_gate, route_gate
 
     key = str(symbol)
     new_sign = 1 if signed_diff > 0 else -1
@@ -1001,6 +1001,7 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
 
     # before any style launches a thread: refused here, the failure reaches reconcile's
     # order-error notice (one per cooldown), not a per-round executor crash
+    route_gate(symbol, exchange, reduce_only, contributors)   # here too: a chase never reaches auto_place_order
     instrument_gate(symbol, reduce_only, contributors)
     spec = resolve_execution(contributors)
     if spec is None:  # config mid-write — skip, the next round re-reads

@@ -7,8 +7,9 @@ the desktop app's own pages when you run there: adding strategies and amounts on
 perform them — not even when directly asked, and not by editing
 `manager/portfolio_config.json` or `.env` (machine-side guards ignore hand edits;
 the only sanctioned agent-side writer is `lib.venue.bind` for a real-venue key the
-user pasted in chat — AGENTS.md › Exchange API Keys). Emergency HALT is the other
-exception: you may always trip it.
+user pasted in chat — AGENTS.md › Exchange API Keys; the only sanctioned hand edit of that
+file's `"exchanges"` is the `BAD_ROUTE` repair, exactly as `references/manager.md` › Exchange
+Routing says). Emergency HALT is the other exception: you may always trip it.
 
 Resuming has one narrow exception (Wei 2026-12-15): the user explicitly asks to let their OWN
 order program trade again (their script ordering through `lib/order_*`, not a Blave strategy).
