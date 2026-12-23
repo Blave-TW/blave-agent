@@ -3729,14 +3729,6 @@ def _bad_line_counts(line, next_ts, seed, venue):
     return False
 
 
-def _known_bad_lines():
-    try:
-        known = load_json(_BAD_LINES_PATH)
-    except (OSError, ValueError):
-        return []
-    return known if isinstance(known, list) else []
-
-
 def _counted_lines(venue, seed):
     """{sha1: line} of the lines that may hold a fill of `venue`'s book."""
     return {hashlib.sha1(line.encode('utf-8', 'replace')).hexdigest(): line
@@ -3755,7 +3747,11 @@ def _check_order_log(venue, target):
     _note_missing_fill(lines, venue, target)   # under a HALT too: the next snapshot no longer tells
     bad = set(lines) - _bad_lines_seen
     if bad:
-        _bad_lines_seen.update(_known_bad_lines())
+        try:
+            known = load_json(_BAD_LINES_PATH)
+        except (OSError, ValueError):
+            known = []
+        _bad_lines_seen.update(known if isinstance(known, list) else [])
         bad -= _bad_lines_seen
     if not bad or guard.halted():
         return
@@ -3822,10 +3818,8 @@ def _load_book_check():
 def _read_book_check():
     try:
         raw = load_json(_BOOK_CHECK_PATH)
-    except OSError:   # nothing noted: entries wait where the account does not add up, exits go
+    except (OSError, ValueError):   # nothing noted: entries wait where the account does not add up, exits go
         raw = {}
-    except ValueError:   # broken: the lines the user was already asked about are not asked again
-        raw = {'lines': _known_bad_lines()}
     raw = raw if isinstance(raw, dict) else {}
     beside, rows, lines = raw.get('beside'), raw.get('rows'), raw.get('lines')
     return {'beside': ({k: v for k, v in beside.items() if isinstance(v, dict) and {'own', 'diff', 'at'} <= set(v)}

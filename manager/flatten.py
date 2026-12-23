@@ -519,7 +519,7 @@ def _by_the_account(pf, vid, env, parked, ledger, spot_book, unclosed):
     for k in sorted(none | more):
         logging.error(f"[{vid}] {k}: the book may miss a fill and the account does not tell which part is the bot's — "
                       + ("not closed" if k in none else "the bot may hold more than is closed"))
-        _record_order_error(k, vid, "close-all: 成交紀錄有一行讀不懂，這個標的可能還有 Blave 的部位沒平。到交易所或券商核對。")
+        _record_order_error(k, vid, "close-all: 帳本可能少記一筆，這個標的可能還有 Blave 的部位沒平。到交易所或券商核對部位。")
     return len(none | more)
 
 

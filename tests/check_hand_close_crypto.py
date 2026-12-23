@@ -210,7 +210,7 @@ def missed(body, user=5.003, noted=True):
         os.remove(os.path.join(ws, "state/book_check.json"))
     press(ws)
     b = subprocess.run([sys.executable, "-c", HEAD + "print(json.dumps(held()))"], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
-    said = [e["symbol"] for e in errs(ws) if "讀不懂" in e["error"]]
+    said = [e["symbol"] for e in errs(ws) if "帳本可能少記一筆" in e["error"]]
     return [round(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"], 9), json.loads(b.stdout), said]
 
 
