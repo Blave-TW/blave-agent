@@ -823,6 +823,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
   { const s0 = src.indexOf("async function trSend("), s1 = src.indexOf("async function trRun(");
     if (s0 < 0 || s1 < 0 || s0 > s1) throw new Error("找不到 trSend");
     eval(src.slice(s0, s1).replace("async function trSend", "trSend = async function"));
+    eval(src.slice(src.indexOf("function trEvOld("), src.indexOf("\n", src.indexOf("function trEvOld("))).replace("function trEvOld", "trEvOld = function"));
     let calls = 0; const rel = [], rids = [];
     const bag = { reqIds: {}, sending: {}, api: { tradeSend: (cmd, args, rid) => { calls++; rids.push(rid); return new Promise((r) => rel.push(r)); } } };
     const a = trSend(bag, "close_all", {}), b = trSend(bag, "close_all", {});
@@ -1062,10 +1063,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("#8 換帳號(epoch 變了):sent / save / saveUnknownAt / reqIds 全清", O.sent === null && O.save === null && O.saveUnknownAt === 0 && J(O.reqIds) === "{}" && J(O.reqFor) === "{}" && O.epoch === 4);
     ok("M2 換帳號:上一個人的過場、在途那一趟、紅字也清(B 的暫停不會併進 A 那一趟)", (() => { const X = Object.assign(ob(9), { pending: { want: "running" }, sending: { halt: 1 }, acctErrs: { okx__a2: { text: "x" } } });
       trCloudOwnerCheck(X); return X.pending === null && J(X.acctErrs) === "{}" && J(X.sending) === "{}" && alertCalls.some((c) => c[0] === "" && c[2] === X); })());
-    { const ov = () => ({ mode: "pnl", days: 7, curve: { curve: [1] }, curveErr: true, perf: {}, perfErr: true, total: 1, gate: "on", flOpen: true, sel: "f1", ui: [1], uiErr: true, uiAt: 5, uiReq: 1, geo: {}, at: 9 });
+    { const ov = () => ({ mode: "pnl", days: 7, curve: { curve: [1] }, curveErr: true, perf: {}, perfErr: true, total: 1, gate: "on", flOpen: true, sel: "f1", ui: [1], uiErr: true, uiAt: 5, uiTry: 5, uiSeq: 1, uiReq: 1, geo: {}, at: 9 });
       const X = Object.assign(ob(9), { ov: ov() }), Y = Object.assign(ob(3), { ov: ov() }), old = X.ov; trCloudOwnerCheck(X); trCloudOwnerCheck(Y);
       ok("換帳號:總覽的曲線、績效、筆數、事件全清,而且換一份新的物件(在途那一趟認得出過期);選的區間與模式留著;同一個人不動",
-        X.ov !== old && J(X.ov) === J({ mode: "pnl", days: 7, curve: null, curveErr: false, perf: null, perfErr: false, total: null, gate: null, flOpen: false, sel: null, ui: [], uiErr: false, uiAt: 0, uiReq: null, geo: null, at: 0 }) && J(Y.ov) === J(ov()), J(X.ov)); }
+        X.ov !== old && J(X.ov) === J({ mode: "pnl", days: 7, curve: null, curveErr: false, perf: null, perfErr: false, total: null, gate: null, flOpen: false, sel: null, ui: [], uiErr: false, uiAt: 0, uiTry: 0, uiSeq: 0, uiReq: null, geo: null, at: 0 }) && J(Y.ov) === J(ov()), J(X.ov)); }
     ok("換帳號也清雲端刪除的在途 / 壓抑 / request_id(上一個人的)", CDEL.gone.size === 0 && CDEL.busy.size === 0 && J(CDEL.ids) === "{}");
     O = ob(3, "signedOut"); trCloudOwnerCheck(O);
     ok("#8 登出:一樣全清", O.sent === null && J(O.reqIds) === "{}");
@@ -2275,7 +2276,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("讀不到那一句只講「讀不到」(後半「不代表沒有紀錄」拿掉,spec empty-no-sentences §4 第 8 條);C-10.1 作廢的七個字串兩語都不在、原文也不再引用;basisNote 留著", /讀不到/.test(get("zh", "tr.ov.curveUnreach")) && !/沒有紀錄/.test(get("zh", "tr.ov.curveUnreach")) && /Can’t read/.test(get("en", "tr.ov.curveUnreach"))
         && gone.every((k) => get("zh", k) === null && get("en", k) === null && !src.includes('"' + k + '"')) && !!get("zh", "tr.ov.basisNote")); }
     ok("hover 小卡沒有第三行(相對起點的差額拿掉,C-7.2);多的是回撤那一列與出入金那一列", !/vsSeg|vsBasis|vsStart/.test(cutF("trOvCurve")) && /t\("tr\.ov\.ddRow"/.test(cutF("trOvCurve")) && /trFlHoverLine\(m\.row, multi\)/.test(cutF("trOvCurve")));
-    ok("登出:curve 與 curveErr、perf 與 perfErr 一起清", /C\.ov\.curve = null; C\.ov\.ui = \[\]; C\.ov\.uiErr = false; C\.ov\.uiAt = 0; C\.ov\.curveErr = false; C\.ov\.perf = null; C\.ov\.perfErr = false;/.test(src) && /curve: null, curveErr: false, perf: null, perfErr: false,/.test(src));
+    ok("登出:curve 與 curveErr、perf 與 perfErr 一起清", /C\.ov\.curve = null; C\.ov\.ui = \[\]; C\.ov\.uiErr = false; C\.ov\.uiAt = 0; C\.ov\.uiTry = 0; C\.ov\.curveErr = false; C\.ov\.perf = null; C\.ov\.perfErr = false;/.test(src) && /curve: null, curveErr: false, perf: null, perfErr: false,/.test(src));
     { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
       const block = (n) => S.split(`  ${n}: {`)[1].split("\n  },")[0], keysOf = (b) => new Set([...b.matchAll(/^\s*"([^"]+)":/gm)].map((m) => m[1]));
       const en = keysOf(block("en")), zh = keysOf(block("zh"));

@@ -165,9 +165,9 @@ const LATE = [];
 // ⑥ 查到結果的平倉單:「到 app 平掉」什麼時候收掉(canon notifications.md「停車解除」;designer close-rows-review §9.4;網頁同一組在 check_ov_event_manual_close.js)。比 ⑤ 嚴
 { const T = 1793926800, MS = T * 1000, S = { env: "cloud", open: true, tab: "pos", st: {}, ov: {}, sig: {} }, paints = [];
   const F = new Function("TR", "trPaintTab", "const trWholeReport = () => TR.st.report, trMulti = (r) => !!r.trade_accounts, trAcctList = (r) => r.trade_accounts || [], TR_EV_DAYS = 90;\n" + cutF("trMs")
-    + cutC("const TR_EXP_CMD", "function trExpired(") + "const t = (k) => k, trAcctNameClean = (x) => x, LANG = 'zh';\n" + cutF("trExpired") + cutC("const trExpiredAccts", "\n") + "\n" + cutF("trRestartStopped") + cutF("trExpiredScope") + cutF("trExpiredPaused") + cutF("trCloseAgain") + cutF("trCloseActGone")
-    + cutC("const TR_CLOSE_ALL_REASON", "\n") + "\n" + cutF("trHaltCloses") + cutF("trHaltNow") + cutF("trHaltIsNow") + cutC("const trEvPayload", "\n") + "\n" + cutF("trCloseSeenMs") + "const trCloseCase = () => 'x';\n" + cutF("trCloseNotFilled") + cutF("trCloseRowGone") + cutF("trLoadEvents") + cutF("trCloseEvLoad")
-    + "return { trCloseRowGone, trCloseEvLoad, trLoadEvents };")(S, () => paints.push(1));
+    + cutC("const TR_EXP_CMD", "function trExpired(") + "const t = (k) => k, trAcctNameClean = (x) => x, LANG = 'zh';\n" + cutF("trExpired") + cutC("const trExpiredAccts", "\n") + "\n" + cutF("trRestartStopped") + cutF("trExpiredScope") + cutF("trExpiredPaused") + cutF("trCloseAgain") + cutF("trStoppedSince") + cutF("trCloseActGone")
+    + cutC("const TR_CLOSE_ALL_REASON", "\n") + "\n" + cutF("trHaltCloses") + cutF("trHaltNow") + cutF("trHaltIsNow") + cutC("const trEvPayload", "\n") + "\n" + cutF("trCloseSeenMs") + "const trCloseCase = () => 'x';\n" + cutF("trCloseNotFilled") + cutF("trCloseRowGone") + cutF("trLoadEvents") + cutF("trEvOld") + cutF("trCloseEvLoad")
+    + "return { trCloseRowGone, trCloseActGone, trCloseEvLoad, trLoadEvents, trEvOld };")(S, () => paints.push(1));
   const REP = (whole, ...off) => ({ halt: { halted: whole }, trade_accounts: ["okx", "okx__a2"].map((id) => ({ id, halt: { halted: off.includes(id) } })) }), GO = REP(false), OFF = REP(true);
   const TW = { kind: "close_unconfirmed", still_open: true, still_open_at: MS, exchange: "okx", symbol: "X", ts: T - 600 }, RL = { kind: "order_unconfirmed", released: true, close_all: true, released_at: new Date(MS).toISOString().replace("Z", ""), exchange: "okx", symbol: "X", ts: T - 600 };
   const gone = (ui, rep, o, ov) => { S.st = { report: rep || OFF }; S.ov = { ui, uiErr: false, uiAt: 1, ...ov }; const two = [TW, RL].map((e) => F.trCloseRowGone({ ...e, ...o })); if (two[0] !== two[1]) throw new Error("兩種列答案不同"); return two[0]; };
@@ -184,13 +184,57 @@ const LATE = [];
   const PF = (o, sec) => at("order_unconfirmed_released", null, sec == null ? 0 : sec, { still_open: true, exchange: "okx", symbol: "X", ...o }), old = (ui) => { S.st = { report: OFF }; S.ov = { ui, uiAt: 1 }; return F.trCloseRowGone({ ...TW, still_open_at: undefined }); };
   t("舊機器的列沒帶時間:用平台那則事件的,要同一家、同標的、同帳戶、在送單之後", !old([PF()]) && old([PF(), at("resume")]) && all([PF({ symbol: "Y" }), PF({ exchange: "bybit" }), PF({ account: "okx__a2" }), PF({}, -900)].map((x) => old([x])), true));
   t("不是全部平倉的、還沒查到的:不判", [{ ...RL, close_all: undefined }, { ...TW, still_open: 1 }, { ...RL, released: undefined }].every((e) => F.trCloseRowGone(e) === false));
-  // 部位表有這種列才載事件:同時只載一次,載到後重畫;載失敗不重試;60 秒內不重載
+  // 之後啟動過沒有:先看暫停的時間,證明不了才看事件。兩邊同一組(網頁 check_ov_event_manual_close.js、電腦版 check_shell_close_row_mismatch.js),改一邊要一起改
+  // [收掉?, 暫停在查到結果之後幾秒(h 整台、a 這個帳戶、b 別的帳戶;"" = 停著、讀不到時間;沒列 = 沒停), 事件 [型別, 帳戶, 秒, 欄位](null = 沒載到), 有成交, close_id 的秒]
+  const CLS = { closing: true }, STOP = [
+    ["held:整台啟動沒解掉暫停", false, { h: -60 }, [["resume", null, 60]]],
+    ["整台啟動了,它自己的暫停還留著", false, { a: -60 }, [["resume", null, 60]]],
+    ["同上,有成交", false, { a: -60 }, [["resume", null, 60], ["resume_wait", null, 90]], true],
+    ["啟動後又停", true, { a: 90 }, [["resume", null, 60]]],
+    ["啟動後馬上又停,平台的啟動事件記得比暫停晚", true, { a: 70 }, [["resume", null, 90]]],
+    ["啟動過,暫停時間讀不到", true, { a: "" }, [["resume", null, 60]]],
+    ["啟動過,暫停時間剛好等於查到的時間", true, { a: 0 }, [["resume", null, 60]]],
+    ["啟動過,停得早的是別的帳戶", true, { a: 90, b: -60 }, [["resume", null, 60]]],
+    ["一直停著,但又平過", true, { h: -60 }, [["halt", null, 90, CLS]]],
+    ["一直停著,但又平過(只看得到 close_id)", true, { h: -60 }, null, false, 60],
+    ["一直停著,close_id 是查到之前那次", false, { h: -60 }, null, false, -60],
+    ["事件沒載到,整台一直停著", false, { h: -60 }, null],
+    ["事件沒載到,這個帳戶一直停著", false, { a: -60 }, null, true],
+    ["事件沒載到,暫停比較晚", true, { h: 60 }, null],
+    ["事件沒載到,暫停時間讀不到", true, { h: "" }, null],
+    ["事件沒載到,停得早的是別的帳戶", true, { a: 60, b: -60 }, null],
+    ["載到了,暫停比較晚、沒有新的事件", false, { h: 90 }, [], true],
+    ["有成交,之後整台又暫停", true, { h: 90 }, [["halt", null, 90]], true],
+    ["有成交,之後這個帳戶又暫停", true, { a: 90 }, [["halt", "okx", 90]], true],
+    ["沒成交,之後又暫停", false, { h: 90 }, [["halt", null, 90]]],
+    ["有成交,又暫停的是別的帳戶", false, { a: "" }, [["halt", "okx__a2", 90]], true],
+    ["有成交,暫停在查到之前", false, { h: "" }, [["halt", null, -30]], true],
+    ["有成交,停著時才對不上帳", false, { h: "" }, [["halt", null, 90, { unexplained: true }]], true],
+    ["有成交、一直停著,別的層又暫停", false, { h: -60 }, [["halt", "okx", 90]], true],
+  ];
+  { const rep = (p, press) => { const h = (k) => !(k in p) ? { halted: false } : { halted: true, at: p[k] === "" ? null : new Date((T + p[k]) * 1000).toISOString().replace("Z", "000+00:00") };
+      return { halt: { ...h("h"), ...(press == null ? {} : { close_id: id(press) }) }, trade_accounts: [{ id: "okx", halt: h("a") }, { id: "okx__a2", halt: h("b") }] }; };
+    const was = (x, ov) => { S.st = { report: rep(x[2], x[5]) }; S.ov = ov; return F.trCloseActGone({ ...RL, filled: !!x[4] }, MS); }, evs = (x, local) => (x[3] || []).map((e) => { const y = at(e[0], e[1], e[2], e[3]); return local ? { ts: y.ts, type: y.type, ...y.data } : y; });
+    for (const x of STOP) { const want = x[1], tag = "停多久:" + x[0] + " → " + (want ? "收掉" : "留著");
+      if (x[3]) t(tag + "(平台、這台電腦兩種格式)", was(x, { ui: evs(x), uiAt: 1 }) === want && was(x, { ui: evs(x, true), uiAt: 1 }) === want);
+      else t(tag + "(還沒載、載失敗、送出啟動後手上那份作廢)", [{ ui: [], uiAt: 0 }, { ui: [], uiAt: 0, uiErr: true }, { ui: [at("resume_x")], uiAt: 0 }, undefined].every((ov) => was(x, ov) === want)); }
+    t("這台電腦記的平倉(halt_close)沒平成:有成交那句也算新的暫停", was(["", 0, { h: 90 }, 0, true], { ui: [at("halt_close", null, 90, { closing: false })], uiAt: 1 }) && !was(["", 0, { h: 90 }, 0, false], { ui: [at("halt_close", null, 90, { closing: false })], uiAt: 1 }));
+    t("主機重開的停住不拿它的時間來證明(那是最後一次心跳)", gone([at("resume")], { ...GO, reconciler: { stopped: { reason: "machine_restart", at: T - 60 } } }));
+    t("交易所 *:只有整台的暫停能證明", !gone([at("resume")], rep({ h: -60 }), { exchange: "*" }) && gone([at("resume")], rep({ a: -60 }), { exchange: "*" })); }
+  // 部位表有這種列才載事件:同時只載一次,載到後重畫;載失敗隔 60 秒再試;60 秒內不重載
   LATE.push((async () => { let calls = 0, reply = () => ({ code: "OK", events: [] }); S.api = { tradeEvents: async () => { calls++; return reply(); } };
-    const fresh = (o) => { S.ov = { ui: [], uiErr: false, uiAt: 0, uiReq: null, ...o }; calls = 0; paints.length = 0; }, rest = () => new Promise((r) => setTimeout(r, 5)), go = async () => { F.trCloseEvLoad(); F.trCloseEvLoad(); await rest(); F.trCloseEvLoad(); await rest(); return [calls, paints.length].join(); };
+    const fresh = (o) => { S.ov = { ui: [], uiErr: false, uiAt: 0, uiTry: 0, uiSeq: 0, uiReq: null, ...o }; calls = 0; paints.length = 0; }, rest = () => new Promise((r) => setTimeout(r, 5)), go = async () => { F.trCloseEvLoad(); F.trCloseEvLoad(); await rest(); F.trCloseEvLoad(); await rest(); return [calls, paints.length].join(); };
     fresh(); const a = await go(); fresh(); reply = () => { throw new Error("x"); }; const b = await go(), bad = [S.ov.uiErr, S.ov.uiAt].join(); fresh(); reply = () => ({ code: "UNREACH" }); const c = await go(); reply = () => ({ code: "OK", events: [] });
     fresh({ uiAt: Date.now() - 61000 }); const d = await go(); fresh(); await Promise.all([F.trLoadEvents(S), F.trLoadEvents(S)]); const e = calls; fresh(); S.tab = "over"; const f = await go(); S.tab = "pos";
     fresh(); F.trCloseEvLoad(); const was = S.ov; S.ov = { ui: ["新的人"], uiAt: 0 }; await rest(); const g = S.ov.ui[0] === "新的人" && !S.ov.uiAt && !was.uiAt && !paints.length;
-    t("載事件:只打一次、載到後重畫一次;失敗只打一次;超過 60 秒才再打;總覽也在載就等同一份;換了人不寫進新的那份", a === "1,1" && b === "1,1" && bad === "true,0" && c === "1,1" && d === "1,1" && e === 1 && f === "1,0" && g, [a, b, bad, c, d, e, f, g].join(" | ")); })());
+    // 60 秒:失敗過的看上次試的時間。載到過的留著上一份;送出啟動後手上那份作廢、在途那一趟不算
+    reply = () => ({ code: "UNREACH" }); fresh({ uiErr: true, uiTry: Date.now() - 59000 }); const h1 = await go(); fresh({ uiErr: true, uiTry: Date.now() - 61000 }); const h2 = await go();
+    fresh({ ui: ["上一份"], uiAt: 5 }); const h3 = await go(), kept = [S.ov.ui[0], S.ov.uiAt, S.ov.uiErr].join(); reply = () => ({ code: "OK", events: ["新"] }); S.ov.uiTry -= 61000; const h4 = await go(), back = [S.ov.ui[0], S.ov.uiAt > 5, S.ov.uiErr].join();
+    t("載失敗:滿 60 秒才再打一次,不會更密;載到過的留著上一份,再載到就換", h1 === "0,0" && h2 === "1,1" && h3 === "1,1" && kept === "上一份,5,true" && h4 === "2,2" && back === "新,true,false", [h1, h2, h3, kept, h4, back].join(" | "));
+    fresh({ ui: ["啟動前"], uiAt: Date.now() }); F.trEvOld(S); const o1 = S.ov.uiAt, o2 = await go(); fresh(); F.trLoadEvents(S); F.trEvOld(S); await rest(); const o3 = S.ov.uiAt, o4 = await go();
+    reply = () => ({ code: "UNREACH" }); F.trEvOld(S); await go(); const o5 = [S.ov.ui[0], S.ov.uiAt].join();
+    t("送出啟動:手上那份作廢、馬上重載;在途那一趟載到的不算;重載失敗也還是作廢", o1 === 0 && o2 === "1,1" && o3 === 0 && o4 === "2,1" && o5 === "新,0", [o1, o2, o3, o4, o5].join(" | ")); reply = () => ({ code: "OK", events: [] });
+    t("載事件:只打一次、載到後重畫一次;剛失敗不再打;超過 60 秒才再打;總覽也在載就等同一份;換了人不寫進新的那份", a === "1,1" && b === "1,1" && bad === "true,0" && c === "1,1" && d === "1,1" && e === 1 && f === "1,0" && g, [a, b, bad, c, d, e, f, g].join(" | ")); })());
   // 部位表那一行:每一種「還沒回報」的列 × 每一家,盤前那幾種過了時間也一樣:查到了就不看時間
   for (const lang of ["zh", "en"]) { const G = build(lang), OPEN = DICT[lang]["tr.ov.evUnconfirmedReleasedCloseAllOpen"], NONE = DICT[lang]["tr.ov.evUnconfirmedReleasedCloseAllNone"];
     for (const c of CR.ROWS.filter((x) => x.level !== null && x.row.kind === "close_unconfirmed")) for (const [when, ms] of [["還沒到", (CR.AT - 60) * 1000], ["過了", (CR.AT + 60) * 1000]]) {

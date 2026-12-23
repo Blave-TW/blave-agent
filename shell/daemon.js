@@ -377,10 +377,10 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
       const a = readAck(id);
       if (a && a.ok && cmd === "credentials_remove") { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
       // 平倉後解除:機器平完才自己刪金鑰——曲線的 reset 與時間軸的「解除」等回報裡那一家真的不見了才記(status())
-      if (a && a.ok && cmd === "close_then_unbind") unbindVenues(args.env).forEach((id) => ubWaiting.add(id));
+      if (a && a.ok && cmd === "close_then_unbind") (args.account ? [args.account] : unbindVenues(args.env)).forEach((id) => ubWaiting.set(id, args.account));
       if (a && closes) closeAcked(id, a);
       if (a && a.ok && (cmd === "credentials" || cmd === "retest_accounts")) setTimeout(eqTick, 12000);   // 連上後第一筆:等帳戶讀取器讀完
-      if (a && a.ok) uiEvent(cmd, cmd === "close_all" ? { closing: closeAllStarted(a.result) } : cmd === "halt" && by === "phone" ? { by } : undefined);
+      if (a && a.ok) uiAccounts(cmd, args, a.result).forEach((id) => uiEvent(cmd, cmd === "close_all" ? { closing: closeAllStarted(a.result) } : cmd === "halt" && by === "phone" ? { by } : undefined, id));
       if (a) return a.ok ? { ok: true, result: a.result } : { ok: false, error: String(a.error || "FAILED") };
       if (!child) { const w = withdraw(id); if (closes) closeAcked(id, w ? { ok: false } : null); return { ok: false, error: w ? "DAEMON_DOWN" : "UNKNOWN_RESULT" }; }
       await new Promise((r) => setTimeout(r, 150));
@@ -395,15 +395,15 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
 
   /* 狀態檔原樣交出去,外加宿主這一側知道的事。檔案是 daemon 原子寫的,讀到一半的情形不存在;
      讀不到 / 壞掉 → report:null,畫面照「還沒有狀態」處理,不猜。 */
-  const ubWaiting = new Set();
+  const ubWaiting = new Map();   // venues 的鍵 → 解除的帳戶(多帳戶);單帳戶的是 undefined
   function ubSettle(report) {
     const v = report && report.venues;
     if (!ubWaiting.size || !v || typeof v !== "object") return;
-    for (const id of [...ubWaiting]) {
+    for (const [id, account] of [...ubWaiting]) {
       if (v[id] && v[id].credentials) continue;
       ubWaiting.delete(id);
-      eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null;
-      uiEvent("credentials_remove");
+      if (!account) { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
+      uiEvent("credentials_remove", null, account);
     }
   }
   /* 平倉指令:送出(或 ack 說在平)後 CLOSE_SENT_MS 內,狀態檔可能還沒有 flattening。一道一筆:後一道被拒不能清掉前一道。
@@ -512,14 +512,23 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   }
 
   /* 用戶在畫面上做的事(暫停 / 恢復 / 連接 / 解除)。雲端這些來自平台的事件流;電腦版沒有那一層,
-     由宿主在指令 ack 成功時自己記一筆,總覽的時間軸才畫得出「已暫停 → 已恢復」。只記型別與時間,不記參數。
+     由宿主在指令 ack 成功時自己記一筆,總覽的時間軸才畫得出「已暫停 → 已恢復」。只記型別、時間、哪個帳戶(多帳戶主機),不記其他參數。
      手機送來的暫停多記 by: "phone"(主行程 send 的選項,不從參數讀:畫面送的 reason 是任意字),那一列寫「從手機暫停」 */
   const uiFile = path.join(stateDir, "ui_events.jsonl");
   const UI_EVENT = { halt: "halt", close_all: "halt_close", resume: "resume", resume_wait: "resume_wait", credentials: "venue_connected", credentials_remove: "venue_disconnected" };
-  function uiEvent(cmd, extra) {
+  // 一筆指令要記哪幾個帳戶([undefined] = 整台)。範圍照參數,不照結果:整台啟動的結果也帶 accounts=(順便解掉的那幾個)。
+  // 啟動只記真的啟動到的:held(先問帳本)不記;點名帳戶的照結果的 accounts=,略過的不在裡面。看不懂的結果照記:少一筆啟動,「到 app 平掉」會多留著
+  function uiAccounts(cmd, args, result) {
+    const a = args || {}, start = cmd === "resume" || cmd === "resume_wait", out = String(result || "");
+    if (start && out.startsWith("held:")) return [];
+    if (start && Array.isArray(a.accounts)) { const m = / accounts=(\S*)/.exec(out), done = m && m[1].split(","); return a.accounts.filter((id) => !done || done.includes(id)); }
+    return [cmd === "credentials" ? undefined : a.account];   // 綁定的 account 可以是 "new",還不是 id
+  }
+  // 帶帳戶的那筆,交易所照帳戶 id
+  function uiEvent(cmd, extra, account) {
     const type = UI_EVENT[cmd]; if (!type) return;
     const acc = liveAccount(status().report);
-    try { fs.mkdirSync(stateDir, { recursive: true }); wsfile.append(uiFile, JSON.stringify({ ts: Math.floor(Date.now() / 1000), type, venue: (acc && acc.venue) || null, ...extra }) + "\n"); } catch (_) { /* 少一筆事件 */ }
+    try { fs.mkdirSync(stateDir, { recursive: true }); wsfile.append(uiFile, JSON.stringify({ ts: Math.floor(Date.now() / 1000), type, venue: account ? acctVenue(account) : (acc && acc.venue) || null, ...(account ? { account } : {}), ...extra }) + "\n"); } catch (_) { /* 少一筆事件 */ }
   }
   /* 自動下單執行中結束 app(主行程的結束確認框按了「結束 Blave」):這台電腦從這一刻起什麼單都不下、也不平倉,
      再開時是「已暫停」。不記的話時間軸上看不出下單是什麼時候停的(e2e 0.1.8 #76)。沿用 halt 那一列,
@@ -530,7 +539,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
        往上拋——畫面才會說「讀不到」,而不是替資料斷言「這段期間沒有發生事情」。 */
     let txt = ""; try { txt = fs.readFileSync(uiFile, "utf8"); } catch (e) { if (e && e.code === "ENOENT") return []; throw e; }
     const from = Date.now() / 1000 - (Number(days) > 0 ? Math.min(Number(days), 3660) : 30) * 86400, out = [];
-    for (const line of txt.split("\n")) { if (!line) continue; try { const r = JSON.parse(line); if (r && typeof r.ts === "number" && r.ts >= from && typeof r.type === "string") out.push({ ts: r.ts, type: r.type, venue: typeof r.venue === "string" ? r.venue : null, ...(typeof r.holds_all === "boolean" ? { holds_all: r.holds_all } : {}), ...(typeof r.closing === "boolean" ? { closing: r.closing } : {}), ...(r.by === "phone" ? { by: "phone" } : {}) }); } catch (_) { /* 壞行跳過 */ } }
+    for (const line of txt.split("\n")) { if (!line) continue; try { const r = JSON.parse(line); if (r && typeof r.ts === "number" && r.ts >= from && typeof r.type === "string") out.push({ ts: r.ts, type: r.type, venue: typeof r.venue === "string" ? r.venue : null, ...(typeof r.holds_all === "boolean" ? { holds_all: r.holds_all } : {}), ...(typeof r.closing === "boolean" ? { closing: r.closing } : {}), ...(r.by === "phone" ? { by: "phone" } : {}), ...(typeof r.account === "string" && ACCT_ID_RE.test(r.account) ? { account: r.account } : {}) }); } catch (_) { /* 壞行跳過 */ } }
     return out.slice(-500);
   }
 
