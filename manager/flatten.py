@@ -502,7 +502,7 @@ RATE_LIMIT_MAX_S = 60.0
 RATE_LIMIT_GAP_S = 10.0
 # _flatten sets it per run. end (time.monotonic): an agent turn's settle_end
 _RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False}
-RESUMED = "平倉中途已重新啟動下單,這裡沒有平"
+RESUMED = "平倉中途已重新啟動下單，這裡沒有平"
 
 
 def _resumed():

@@ -8,7 +8,7 @@ urllib, a clock that only moves when something sleeps. No network, nothing signe
   - 429 on the send itself is an order with no answer, as before: noop first, parked when that says nothing — never sent
     again by flatten
   - 啟動下單 pressed during a wait: nothing more is sent, at that venue or the next, and each is reported as not closed;
-    a machine-restart stop (no HALT) still counts as paused
+    a machine-restart stop (no HALT) still counts as paused, and so does the pause of this one account
   - a clock set back does not make it wait longer
   - any other failure of a lookup, and every other venue's 429 whatever it looks like: one try, no wait, the same row
 
@@ -304,6 +304,22 @@ flatten._restore_netted("okx", SENDS, dict(ENV), [{"symbol": "BTCUSDT", "side": 
                         {"BTCUSDT": {"side": "long", "qty": 0.05, "size": 3000.0, "netted": 0.05}}, set(), set())
 vw._net_position_mode = one_way
 check(not other["calls"] and flatten.RESUMED in errors[-1][2], "…nor a netted restore", (other["calls"], errors))
+
+resume()
+one = real_guard.account_halt_path("hyperliquid__a2")
+os.makedirs(os.path.dirname(one), exist_ok=True)
+os.environ["BLAVE_ACCOUNT"] = "hyperliquid__a2"
+got = []
+for files in ((one,), (HALT,), ()):
+    for f in files:
+        open(f, "w").close()
+    flatten._RATE_LIMIT.update(waited=True, resumed=False)
+    got.append(flatten._resumed())
+    for f in files:
+        os.remove(f)
+os.environ.pop("BLAVE_ACCOUNT")
+flatten._RATE_LIMIT.update(waited=False, resumed=False)
+check(got == [False, False, True], "one account of several: its own pause or the machine's keeps it going, neither stops it", got)
 
 
 def restarted():
