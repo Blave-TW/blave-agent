@@ -175,6 +175,7 @@ async function poOpen(tab, focus) {
   S.sig = {};
   envShowMain();
   trackFeature("portfolio_open");
+  if (S.poTab === "cfg") trSigAsk(S, trNames());
   trPaint();
   if (focus) $("po-h").focus();
   trPollSoon(0);
@@ -548,6 +549,7 @@ async function poAdd(S, name, inPo) {
     if (S.flash) S.flash[name] = Date.now();
     const pv = trPvOf(r, name);
     if (trPvHost(r) && !(pv && pv.latest)) trPvRequest(S, name);
+    trSigAsk(S, [name]);
   });
   await poOpen("cfg");
   if (TR !== S || S.view !== "po") return;
@@ -569,6 +571,7 @@ async function poPick(amt) {
 function poSetTab(tab, focus) {
   if (PO_TABS.indexOf(tab) < 0) return;
   TR.poTab = tab; TR.sig.cfg = null; TR.sig.opt = null;
+  if (tab === "cfg") trSigAsk(TR, trNames());
   if (typeof ctMenuClose === "function") ctMenuClose(false);
   poPaint();
   if (focus) $("po-tab-" + tab).focus();

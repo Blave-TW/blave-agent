@@ -13383,6 +13383,9 @@ msgstr "Computing signals…"
 msgid "tr.opt.catchAfter"
 msgstr "Calculated after you start"
 
+msgid "tr.start.heldWait"
+msgstr "Amounts saved. This account waits for a new signal for now. {why}"
+
 msgid "tr.start.bookChange"
 msgstr "{sym}: your account holds less, so Blave’s record changed from {from} to {to}."
 

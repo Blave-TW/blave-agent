@@ -13,7 +13,7 @@ const wsfile = require("./wsfile");
 // renderer 可以要求送的指令。比 daemon 的 ALLOWED 窄:畫面上沒有的功能不開(報告排程、偏好、刪策略…
 // 在電腦版走別條路或還沒做);多開一個就是多一個 renderer 被攻破時能碰到的面。
 const UI_COMMANDS = new Set(["halt", "resume", "resume_wait", "amounts", "execution", "credentials", "credentials_remove", "close_then_unbind",
-  "restart_reconciler", "retest_accounts", "close_all", "book_account_confirm", "version_restore", "stats_refresh",
+  "restart_reconciler", "retest_accounts", "close_all", "book_account_confirm", "version_restore", "stats_refresh", "signal_preview",
   "manage_optimize", "manage_backtest", "manage_cancel", "rename_strategy", "account_rename"]);
 // manage_optimize 是 Deferred(腳本最長 120 秒才 ack),等 ack 的時間另給;雲端那條(main.js cloud-send)也用這一份
 // rename_strategy:runtime 給改名子行程 60 秒(_RENAME_TIMEOUT_S;剛開 app 冷啟動 import numpy/pandas 可能好幾秒),再加排隊,等 90 秒
@@ -205,6 +205,9 @@ function argsOk(cmd, a, trusted) {
     && a.names.every((n) => typeof n === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(n)) && new Set(a.names).size === a.names.length
     && (a.exec_test === undefined || (a.exec_test === true && a.names.length === 1))
     && (a.retry === undefined || (a.retry === true && a.names.length === 1 && a.exec_test === undefined)) && keys.indexOf("names") >= 0;
+  // 開框先算訊號(renderer/trade.js trSigAsk):剛好 names,1–20 支、不重複(= runtime _signal_preview_args、api _signal_preview_args_error)
+  if (cmd === "signal_preview") return keys.length === 1 && Array.isArray(a.names) && a.names.length >= 1 && a.names.length <= 20
+    && a.names.every((n) => typeof n === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(n)) && new Set(a.names).size === a.names.length;
   // 拉回:= runtime strategy_transfer.import_args 的暫存形狀;檔的內容由 daemon 讀暫存時再驗一次
   if (cmd === "strategy_import") {
     const T = require("./transfer");
