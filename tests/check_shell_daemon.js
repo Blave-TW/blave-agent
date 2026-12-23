@@ -177,6 +177,30 @@ const host = createDaemonHost({ python: PY, script: path.join(ROOT, "runtime", "
     t("reply_lang_set 經 daemon → 自訂語言落檔;兩個都空 = 刪檔(自動)", r1.ok === true && r1.result && r1.result.custom === "Deutsch" && r2.ok === true && !fs.existsSync(rl)); }
   const big = await host.send("amounts", { amounts: Object.fromEntries(Array.from({ length: 200 }, (_, i) => ["s".repeat(120) + i, 1])) });
   t("超過 16KB 的指令在這一側就擋下", big.error === "TOO_LARGE");
+  { /* 這台電腦的事件記哪個帳戶(「到 app 平掉」照帳戶收):替身程式照抄 runtime 的回答(command_listener._cmd_resume、_resume_accounts、_held_for_book、_lift_pauses) */
+    const B2 = fs.mkdtempSync(path.join(os.tmpdir(), "blave-dh2-")), W2 = path.join(B2, "workspace"), S2 = path.join(W2, "state"), says = path.join(B2, "says.txt"), fake = path.join(B2, "fake.js");
+    fs.mkdirSync(S2, { recursive: true });
+    fs.writeFileSync(fake, `const fs = require("fs"), d = ${JSON.stringify(path.join(S2, "local_cmd"))}; setInterval(() => { for (const f of fs.readdirSync(d + "/in").filter((x) => x.endsWith(".json"))) {
+      fs.unlinkSync(d + "/in/" + f); fs.writeFileSync(d + "/ack/" + f + ".t", JSON.stringify({ ok: true, result: fs.readFileSync(${JSON.stringify(says)}, "utf8") })); fs.renameSync(d + "/ack/" + f + ".t", d + "/ack/" + f); } }, 20); setTimeout(() => process.exit(), 60000);`);
+    const h2 = createDaemonHost({ python: process.execPath, script: fake, base: B2, workspace: W2, env: { PATH: process.env.PATH } }), uf = path.join(S2, "ui_events.jsonl"), rep = path.join(S2, "local_status.json");
+    const report = (ids) => fs.writeFileSync(rep, JSON.stringify({ venues: Object.fromEntries(ids.map((v) => [v, { credentials: true }])) }));
+    const did = async (cmd, args, says_, opt) => { try { fs.unlinkSync(uf); } catch (_) {} fs.writeFileSync(says, says_); await h2.send(cmd, args, opt); return JSON.stringify(h2.events({ days: 1 }).map((e) => [e.type, e.account || "", ...(e.account ? [e.venue] : [])])); };
+    report(["okx", "okx__a2"]); h2.start(); const A2 = ["okx__a2", "okx"];
+    t("事件帶帳戶:暫停、平倉照 args.account;整台的不帶", await did("halt", { account: "okx__a2" }, "halted account=okx__a2") === JSON.stringify([["halt", ...A2]]) && await did("close_all", { account: "okx__a2" }, "close_all=started") === JSON.stringify([["halt_close", ...A2]])
+      && await did("halt", {}, "halted", { by: "phone" }) === '[["halt",""]]' && h2.events({ days: 1 })[0].by === "phone");
+    t("解除連接照 args.account;單帳戶的不帶", await did("credentials_remove", { account: "okx__a2" }, "removed") === JSON.stringify([["venue_disconnected", ...A2]]) && await did("credentials_remove", { env: ["OKX_API_KEY"] }, "removed") === '[["venue_disconnected",""]]');
+    const cu = await did("close_then_unbind", { account: "okx__a2" }, "x"); h2.status(); const mid = h2.events({ days: 1 }).length; report(["okx"]); h2.status(); const end = h2.events({ days: 1 });
+    t("平倉並解除一個帳戶:回報裡那個帳戶不見了才記,帶帳戶", cu === "[]" && mid === 0 && end.length === 1 && end[0].type === "venue_disconnected" && end[0].account === "okx__a2");
+    for (const [c, w] of [["resume", "resumed"], ["resume_wait", "resumed_wait"]]) {
+      const two = { accounts: ["okx", "okx__a2"] };
+      t(c + " 點名帳戶:每個啟動到的各一筆,略過的不記;沒有一個啟動、held(先問帳本)不記", await did(c, two, w + " accounts=okx,okx__a2") === JSON.stringify([[c, "okx", "okx"], [c, ...A2]]) && await did(c, two, w + " accounts=okx__a2 (none paused)") === JSON.stringify([[c, ...A2]])
+        && await did(c, two, "resumed accounts= (skipped okx,okx__a2: no reconciler)") === "[]" && await did(c, two, "held: okx await book_account_confirm") === "[]" && await did(c, {}, "held: okx awaits book_account_confirm") === "[]");
+      t(c + " 整台:一筆、不帶帳戶(結果的 accounts= 只是順便解掉的那幾個)", await did(c, {}, w + " accounts=okx__a2 kept=okx; reconciler already running") === JSON.stringify([[c, ""]]) && await did(c, two, "看不懂") === JSON.stringify([[c, "okx", "okx"], [c, ...A2]]));
+    }
+    t("綁定的 account 可以是 new:不當帳戶記", await did("credentials", { env: { OKX_API_KEY: "k-123456", OKX_SECRET_KEY: "s-123456", OKX_PASSPHRASE: "p-123456" }, venue: "okx", account: "new" }, "ok", { trusted: true }) === '[["venue_connected",""]]' && !/new/.test(fs.readFileSync(uf, "utf8")));
+    fs.writeFileSync(uf, ["OKX", "okx__a2222", "../x", 3, null, { a: 1 }, "okx__a2"].map((account) => JSON.stringify({ ts: Math.floor(Date.now() / 1000), type: "resume", venue: "okx", account })).join("\n") + "\n");
+    t("讀事件:帳戶形狀不對的拿掉那一欄,事件照列(當整台的)", JSON.stringify(h2.events({ days: 1 }).map((e) => ("account" in e ? e.account : "-"))) === '["-","-","-","-","-","-","okx__a2"]');
+    await h2.stop(); fs.rmSync(B2, { recursive: true, force: true }); }
   // 權益歷史:reset 之前的點不進曲線;今天的損益以今天第一個點為基準;沒有帳戶時 today 是 null(不編數字)
   const now = Math.floor(Date.now() / 1000), eqf = path.join(WS, "state", "equity_history.jsonl");
   fs.writeFileSync(eqf, [{ ts: now - 9000, venue: "paper", equity: 5 }, { ts: now - 8000, reset: true }, "garbage",

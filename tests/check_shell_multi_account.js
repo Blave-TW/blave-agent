@@ -585,6 +585,11 @@ PENDING.push((async () => {
   await trSend(S2, "halt", { account: "okx__a2", reason: "x" }); await trSend(S2, "halt", { account: "binance", reason: "x" }); await trSend(S2, "halt", { account: "okx__a2", reason: "x" });
   ok("帳戶 A 的暫停在途時按整機暫停:整機那筆真的送出(不拿 A 的結果);A 結果不明後暫停 B 用新的 request_id,再暫停 A 才沿用 A 那顆",
     a === J([{ account: "okx__a2", reason: "desktop ui" }, { reason: "desktop ui" }]) && sent2[1][2] === null && sent2[2][2] === "RID_A_0000000000000", [a, sent2]);
+  // 送出啟動:部位表手上的事件先作廢;這台電腦的啟動等 ack 才記,成功後再作廢一次(送出到 ack 之間重載到的沒有它)
+  { const go = new Function("ENV", "trBurstBump", "TR_BURST_MS", "TR_BURST_MAX_MS", "trKindOf", "trSendKey", "trStopMark", ["trNotOwner", "trOwnerKey", "trOwnerEp", "trSameOwner", "trStopIdSpent", "trStartSeq", "trEvOld"].map((n) => cutF(src, n)).join("\n") + /^const TR_RUN_CMDS = .*;$/m.exec(src)[0] + "\nasync " + cutF(src, "trSend") + "; return trSend;")({ burst: null }, () => null, 1, 1, (r) => r && r.kind, trSendKey, trStopMark);
+    const one = async (cmd, env) => { let at = null; const S = { env, sending: {}, reqIds: {}, ov: { uiAt: 9, uiSeq: 0, at: 9 } }; S.api = { tradeSend: async () => { at = S.ov.uiAt; S.ov.uiAt = 7; return { ok: true }; } }; await go(S, cmd, {}); return [at, S.ov.uiAt].join(); };
+    const got = []; for (const c of ["resume", "resume_wait", "halt", "close_all", "amounts"]) got.push(await one(c, "local"), await one(c, "cloud"));
+    ok("送出啟動、暫停、平倉:手上的事件馬上作廢;這台電腦成功後再一次;別的指令不動", got.join(" ") === "0,0 0,7 0,0 0,7 0,0 0,7 0,0 0,7 9,7 9,7", got.join(" ")); }
   ok("trSendKey:帶帳戶的指令分帳戶(halt／close_all／resume {accounts}…),不帶帳戶與存金額照舊只用指令名;收斂時帳戶那幾顆也清(trClearRunIds)",
     trSendKey("halt", { account: "a" }) === "halt|a" && trSendKey("resume", { accounts: ["b", "a"] }) === "resume|a,b" && trSendKey("halt", { reason: "x" }) === "halt" && trSendKey("amounts", { allocations: {} }) === "amounts"
     && (() => { const ids = { halt: 1, "halt|a": 2, "halt|b": 4, amounts: 3 }; trClearRunIds(ids, "a"); const x = J(ids); trClearRunIds(ids); return x === J({ halt: 1, "halt|b": 4, amounts: 3 }) && J(ids) === J({ "halt|b": 4, amounts: 3 }); })());

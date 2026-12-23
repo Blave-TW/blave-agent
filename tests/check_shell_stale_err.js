@@ -201,7 +201,7 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   const badG = known.filter((r) => [0, 3].some((tg) => [before, after].some((n) => { const p = GONE(r, tg, n); return p.past !== null || p.red !== null; })));
   t("⑨ 帳上已經沒有部位 → 每一種 × 每一家(" + known.length + " 格)都不掛", known.length > 0 && badG.length === 0);
   if (badG.length) console.log(badG.map((r) => r.id + ": " + JSON.stringify(GONE(r, 3, before))).join("\n"));
-  t("⑨ …那一刻到了要重畫:兩張部位表的指紋都帶 trCloseLapsed", (src.match(/\[trErrStamp\(e\.last_at \|\| e\.ts, now\), trCloseLapsed\(e, now\)(?:, trUnxMode\(r, e\))?\]/g) || []).length === 2);
+  t("⑨ …那一刻到了要重畫:兩張部位表的指紋都帶 trCloseLapsed", (src.match(/\[trErrStamp\(e\.last_at \|\| e\.ts, now\), trCloseLapsed\(e, now\)(?:, trUnxMode\(r, e\), trCloseRowGone\(e\))?\]/g) || []).length === 2);
   t("⑨ 一般拒單照舊", LAST(paint(crypto(30000, 20000, { halt: HALT })))); }
 
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

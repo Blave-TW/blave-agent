@@ -607,6 +607,7 @@ const UNCONFIRMED_PAIRS = {
   "tr.ov.evUnconfirmedCloseAll": "workspace_ov_ev_unconfirmed_close_all",
   "tr.ov.evUnconfirmedCloseAllNote": "workspace_ov_ev_unconfirmed_close_all_note",
   "tr.ov.evUnconfirmedReleasedCloseAllFilled": "workspace_ov_ev_unconfirmed_released_close_all_filled",
+  "tr.ov.evUnconfirmedReleasedCloseAllFilledOnly": "workspace_ov_ev_unconfirmed_released_close_all_filled_only",
   "tr.ov.evUnconfirmedReleasedCloseAllNone": "workspace_ov_ev_unconfirmed_released_close_all_none",
   "tr.ov.evUnconfirmedReleasedCloseAllOpen": "workspace_ov_ev_unconfirmed_released_close_all_none_open",
   // 啟動框先算訊號、改用帳戶內的帳那句、團隊主機只有擁有者能操作(0.2.8)

@@ -11893,6 +11893,9 @@ msgstr "An order here has an unknown outcome and was left out of this close. Don
 msgid "tr.ov.evUnconfirmedReleasedCloseAllFilled"
 msgstr "It filled and is in the book. To close it, use your exchange or broker app."
 
+msgid "tr.ov.evUnconfirmedReleasedCloseAllFilledOnly"
+msgstr "It filled and is in the book."
+
 msgid "tr.ov.evUnconfirmedReleasedCloseAllNone"
 msgstr "It did not fill."
 
