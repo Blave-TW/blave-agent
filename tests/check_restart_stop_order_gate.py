@@ -508,6 +508,7 @@ WRITES = {
     "first signal": lambda: portfolio._first_signal_save({"s": 1}),
     "reconcile": lambda: portfolio.reconcile(lambda: {}, lambda *a, **k: True),
     "park": lambda: unconfirmed.release("p1"),
+    "resolve": lambda: unconfirmed.resolve("BTCUSDT", 0, park_id="p1"),
     "unpark all": lambda: unconfirmed._write({}),
     "trip_halt": lambda: guard.trip_halt("r", "s"), "clear_halt": lambda: guard.clear_halt("s"),
     "annotate_halt": lambda: guard.annotate_halt({"park_id": "x"}),
@@ -526,7 +527,7 @@ Path("state").mkdir(exist_ok=True)
 PAUSE, SCOPED, PARKED = Path(guard.HALT_PATH), Path(guard.halt_path_for("s")), Path(unconfirmed.PATH)
 had = {f: f.read_bytes() if f.exists() else None for f in (PAUSE, SCOPED, PARKED)}
 for f in had:
-    f.write_text('{"p1": {"key": "BTCUSDT"}, "reason": "user", "source": "user"}')
+    f.write_text('{"p1": {"key": "BTCUSDT", "venue": "binance"}}' if f == PARKED else '{"reason": "user", "source": "user"}')
 before, flag, went = kept(), guard._halt_flag, []
 os.environ[guard.SIGNAL_PREVIEW_ENV] = "x"
 for who, go in WRITES.items():
