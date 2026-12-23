@@ -4070,8 +4070,10 @@ function trAcctPendCheck(id) {
 // 指令的失敗句:整台寫頁首,帳戶寫它自己那一列(看著它時頁首也畫,trHeadAlert)
 function trSlotAlert(S, acct, text, want, press) {
   if (!acct) { trAlert(text, want || null, S); return; }
+  const was = (trAcctSay(S, acct) || {}).text;
   trAcctSaySet(S, acct, text, want, press);
   if (S.sig) S.sig.set = null;
+  if (text && text !== was && S === TR) srSay(text);
 }
 // 帳戶的失敗句每個帳戶一份(= 網頁 pfFailBy),操作一個不洗掉別的;不屬於哪一列的(新增、帳戶不在了)放 "",下一次操作任一列就收
 function trAcctSay(S, id) { return (S.acctErrs || {})[id || ""] || null; }
@@ -8508,7 +8510,7 @@ function trUnbind(opener, acctId, refused) {
 /* 解除的結果寫在哪(稽核 ma-ui-026 八-2):多帳戶只動那個帳戶自己的句子,別的帳戶的「暫停沒送到」留著;單帳戶照舊寫頁首 */
 function trUbTell(S, multi, id, text) {
   if (!multi) { trAlert(text, text ? "noaccount" : null, S); return; }
-  trAcctSaySet(S, id, text, null); if (!text) trWholeOff(S, id);
+  trAcctSaySet(S, id, text, null); if (!text) trWholeOff(S, id); else if (S === TR) srSay(text);
   if (!S.alertPress) trAlert("", null, S);
 }
 async function trUbKeep(S, id) {
@@ -8805,8 +8807,8 @@ function trAcctTbl(rows) {
     nm.appendChild(trEl("span", "tx", d.name)); nm.addEventListener("click", () => { trSetScope(d.id); const tg = $("tr-acct-trig"); if (tg && $("del-scrim").hidden) tg.focus(); });
     if (d.ven) nmw.appendChild(trEl("span", "sub", d.ven));
     const st = li.appendChild(trEl("div", "c-st is-" + d.dot)); st.appendChild(trEl("span", "dot")).setAttribute("aria-hidden", "true");
-    const tx = st.appendChild(trEl("div", "tx", !d.err && d.why ? d.w + " · " + d.why : d.w));
-    if (d.err) tx.appendChild(trEl("span", "err", d.err)).setAttribute("role", "alert");
+    st.appendChild(trEl("div", "tx", !d.err && d.why ? d.w + " · " + d.why : d.w));
+    if (d.err) li.appendChild(trEl("div", "err", d.err));   // 唸由 trSlotAlert 唸一次:表會重畫,掛 role=alert 每次都再唸
     const mny = li.appendChild(trEl("div", "money")), cell = (cls, k, text, segs) => { const c = mny.appendChild(trEl("div", cls)); c.append(trEl("span", "k", t(k) + " "), trAcctMoneyNode(text, segs)); };   // 欄名(.k)看得見的只有表頭沒寫到的那種排法,其餘留給讀屏
     cell("c-eq", "macct.col.eq", d.m.eq, null); if (!d.m.none) cell("c-amt", "macct.amtShort", d.m.amt, d.m.segs);
     const act = li.appendChild(trEl("div", "c-act"));
