@@ -8,6 +8,10 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **電腦版等用戶簽名時,每 30 秒才問一次 Hyperliquid(原本 10 秒)**:`hyperliquid_connect.STATUS_EVERY_S`。等待中每分鐘權重 360 → 120(官方每個 IP 每分鐘 1,200),簽完最多多等 20 秒。外殼照舊每 10 秒問 daemon,舊版外殼一樣生效。測試 `tests/check_hl_query_weight.py` D、`tests/check_hl_local.py` S。
+- **雲端主機連接 Hyperliquid 時少查兩次 `userRole`(權重 320 → 200)**:剛產生的錢包不立刻去查(還不可能有人簽過);確認過之後 `commit` 不再自己重問一次,主地址用 `settle` 剛問到的。存檔前 `confirm_check` 重問的那三題(錢包、主地址、帳戶模式)照舊,對不上就不寫。測試 `tests/check_hl_query_weight.py` H。
+- **Hyperliquid 讀帳,同一輪只問一次帳戶模式(每帳戶每分鐘權重 68 → 28)**:`account_reader.read_venue` 在 workspace lib 有 `one_read` 時包一層,權益、部位、現貨共用剛問到、已驗證的那個模式,出了這一輪就忘掉;問不到或沒開放的模式照舊報錯,不留。下單前的模式檢查(`_require_mode`)每次都重問。lib 還沒更新的機器照舊問三次。測試 `tests/check_hl_query_weight.py` R。
+
 ## 1.1.204 — 2026-12-23
 
 - **Type A 對單純持有改比 Sharpe(Wei 12-23)**:跟基準比的那句不算在「挑 3–4 個數字」內;首開那輪的提示寫明單一標的看 Sharpe。句型與「輸」的定義在 workspace `references/lib.md`,聊天圖標題在 `lib/runner.py`,跟同一版 workspace 一起出。

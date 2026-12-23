@@ -420,9 +420,10 @@ check([(a[3]["phase"], a[3].get("code")) for a in ACKS if a[0] == "cmd13"] == [(
 check((load(PUBLIC).get("revocable") or {}).get("hyperliquid", {}).get("name") == r["agent_name"], "C …the approved one is what a revoke is for",
       (load(PUBLIC).get("revocable"), r))
 
-# a commit straight from a script is the same gate: not pending → refused; the flag never takes a caller's main
+# a commit straight from a script is the same gate: not pending → refused (a main address that is not the approver's:
+# tests/check_hl_query_weight.py H, with the real confirmation)
 try:
-    hc.commit("0x" + "9" * 40)
+    hc.commit("0x" + "9" * 40, MAIN)
     r = None
 except ValueError as e:
     r = e
