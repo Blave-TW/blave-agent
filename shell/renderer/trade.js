@@ -4077,7 +4077,7 @@ function trSendError(res, kind, env) {
     if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");
     /* 失去團隊主機的存取(api 不排隊)。畫面已經退回他自己那台時,這裡只能暫停(api 放行的只有 halt),其他去網頁;不叫他去找建立者。讀不到是誰的主機 = 分不出是哪一種 */
     if (e === "TEAM_HOST_ACCESS_LOST") { const c = ((TR_BAGS.cloud || {}).st || {}).cloud, ep = trOwnerEp(TR_BAGS.cloud), own = String(ep).split("|").length < 2;
-      if (ep == null || (c && c.team_host_unread)) return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");
+      if (ep == null || (c && (c.code !== "OK" || c.team_host_unread))) return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");
       return t(kind === "stop" ? (own ? "own.selfStop" : "own.teamStop") : !own ? "team.accessLost" : kind === "save" ? "own.selfSave" : "own.self"); }
     if (e === "OWNER_CHANGED") return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");   // 換了人或換了主機:主行程沒送;只有代號,分不出是哪一種
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
