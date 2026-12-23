@@ -2873,7 +2873,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
             if (r.kase) { const v = JSON.parse(x.t.slice(x.t.indexOf("|") + 1, x.t.lastIndexOf("}") + 1)), w = at(r.row.exchange);
               return !(x.t.startsWith(KEY[r.kase][1] + "|") && x.t.endsWith("} TMF") && v.broker === w.broker && (r.row.open == null || v.open === w.open) && (r.row.until == null || v.at === w.at) && x.cls === ["", "err", "hl", ""][r.level]); }
             return r.before ? !(x.t.startsWith("tr.ov." + OLD[r.before]) && x.cls === "err") : !(/RAW/.test(x.t) && x.t.startsWith("tr.ov.evErr")); });
-          ok("平倉沒做成每一種 × 每一家的事件列(" + CR.ROWS.length + " 格):自己的整句、券商短名、台灣時間、級別的顏色;認不得的照舊印原文", CR.ROWS.length === 62 && bad.length === 0, J(bad.map((r) => [r.id, evOf("local", [], { ...r.row, ts: now - 20 })[0]])));
+          ok("平倉沒做成每一種 × 每一家的事件列(" + CR.ROWS.length + " 格):自己的整句、券商短名、台灣時間、級別的顏色;認不得的照舊印原文", CR.ROWS.length === 66 && bad.length === 0, J(bad.map((r) => [r.id, evOf("local", [], { ...r.row, ts: now - 20 })[0]])));
           ok("…八種各有自己的 key,兩語都有字,沒有說明句", new Set(Object.values(KEY).map((x) => x[1])).size === 8 && Object.values(KEY).every((x) => ["zh", "en"].every((l) => SC[l][x[1]])) && CR.ROWS.filter((r) => r.kase).every((r) => vm.runInContext("trEventText", ctx)(r.row.kind, r.row)[1] === null));
           // 看雲端:平台那一則跟機器那一列是同一件 → 只畫一列,而且是它自己那一句(平台那一則畫不出來就會兩邊都不見)
           const known = CR.ROWS.filter((r) => r.kase || r.before), pfOf = (row, o) => ({ ts: now - 20, type: row.kind, data: { exchange: row.exchange, symbols: row.symbols, reason: row.reason, open: row.open, until: row.until, accepted: row.accepted, ...o } });

@@ -6228,7 +6228,7 @@ function p1ManualClose(e) {
   if (c) return { reason: c, until: p1TwAt(e.until) ? e.until : null, broker: e.exchange, quiet: P1_CLOSE_LOUD.indexOf(c) < 0 };
   if (!e || e.kind !== "manual_close_required") return null;
   const r = e.reason == null ? "identity" : e.reason;
-  if (!((e.exchange === "capital" && ["identity", "snapshot_lag", "queued"].indexOf(r) >= 0) || ((e.exchange === "president" || e.exchange === "sinopac") && r === "snapshot_lag"))) return null;
+  if (!((e.exchange === "capital" && ["identity", "snapshot_lag", "queued"].indexOf(r) >= 0) || ((e.exchange === "president" || e.exchange === "sinopac") && (r === "snapshot_lag" || (r === "queued" && e.open == null))))) return null;   // 盤中的 queued 沒帶 open(同 api _close_queued_tw)
   return { reason: r, until: p1TwAt(e.until) ? e.until : null, broker: e.exchange, quiet: false };
 }
 const P1_EVENT_TYPES = P1_TYPES.filter((ty) => ty !== "halt" && ty !== "order_error" && P1_ERR_KINDS.indexOf(ty) < 0);   // 會出現在 events 裡的那幾型

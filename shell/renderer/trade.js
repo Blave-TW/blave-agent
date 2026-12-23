@@ -10158,7 +10158,7 @@ function trManualCloseKnown(e) {
   if (e && trCloseCase(e.kind, e)) return true;
   if (!e || e.kind !== "manual_close_required") return false;
   const r = e.reason == null ? "identity" : e.reason;
-  return (e.exchange === "capital" && ["identity", "snapshot_lag", "queued"].indexOf(r) >= 0) || ((e.exchange === "president" || e.exchange === "sinopac") && r === "snapshot_lag");
+  return (e.exchange === "capital" && ["identity", "snapshot_lag", "queued"].indexOf(r) >= 0) || ((e.exchange === "president" || e.exchange === "sinopac") && (r === "snapshot_lag" || (r === "queued" && e.open == null)));   // 盤中的 queued 沒帶 open(同 api _close_queued_tw)
 }
 // 平台那一則講的是不是這一列,照 api 的去重鍵(agent_overview._error_events):同型別、同一家、同一組商品、同一件事——
 // 開盤前那幾種看原因與那一盤的開盤時刻(ended 與 no_fill 要做的事一樣,算同一種),盤中真的送出去的(沒回報、沒成交)每按一次一則、看那一列的時間,其他看原因與台北日
@@ -10481,7 +10481,7 @@ function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒
       const broker = t(Object.prototype.hasOwnProperty.call(TR_BROKER_KEY, d.exchange) ? TR_BROKER_KEY[d.exchange] : "tr.ov.brokerOther");
       return out(t("tr.ov.evManualCloseLag", { broker }), null, null, syms);   // 整句同 api(TG／信件同一句),不拆說明
     }
-    // reason queued(群益):上一筆平倉還沒回報、可能排在開盤,這次沒再送
+    // reason queued(三家):上一筆平倉還沒回報、可能排在開盤,這次沒再送
     if (d.reason === "queued") {
       const broker = t(Object.prototype.hasOwnProperty.call(TR_BROKER_KEY, d.exchange) ? TR_BROKER_KEY[d.exchange] : "tr.ov.brokerOther");
       return out(t("tr.ov.evManualCloseQueued", { broker }), null, null, syms);

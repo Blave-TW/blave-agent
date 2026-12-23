@@ -191,7 +191,7 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   const badB = rows.filter((r) => { const s = SAY(r, before), k = r.kase ? KEY[r.kase][1] : r.before ? "tr.ov." + OLD[r.before] : null, got = (/tr\.ov\.ev\w+/.exec(s) || [])[0];
     if (!k) return !/po\.orderFailedLast/.test(s);
     return got !== k || /RAW|orderFailed/.test(s) || (r.before !== "identity" && !s.includes(`"broker":"tr.ov.broker${BR[r.row.exchange]}"`)) || (!!r.row.until && r.before !== "queued" && r.kase !== "no_report" && !s.includes(`"at":"${CR.AT_HM}"`)) || (!!r.row.open && !s.includes(`"open":"${CR.OPEN_HM}"`)); });
-  t("⑨ 部位表每一種 × 每一家(" + rows.length + " 格):自己那一句、券商短名與台灣時間;認不得的照舊「上次下單失敗」", rows.length === 60 && badB.length === 0);
+  t("⑨ 部位表每一種 × 每一家(" + rows.length + " 格):自己那一句、券商短名與台灣時間;認不得的照舊「上次下單失敗」", rows.length === 64 && badB.length === 0);
   if (badB.length) console.log(badB.map((r) => r.id + ": " + SAY(r, before)).join("\n"));
   const badA = rows.filter((r) => { const s = SAY(r, after), sw = (r.kase || r.before) && r.row.until && r.before !== "queued" && r.kase !== "no_report"; return sw ? !FAIL.test(s) || /RAW/.test(s) : s.replace(/^[\d/: ]+/, "") !== SAY(r, before).replace(/^[\d/: ]+/, ""); });
   t("⑨ 過了可以再按的時間、部位還在:換成「平倉沒有完成」那兩句;沒回報、群益還在等回報(句子裡沒有時間)、快照落後、沒成交(盤中)、認不得的不換", badA.length === 0);

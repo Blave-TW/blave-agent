@@ -278,9 +278,9 @@ def cut(name, want, ns):
     exec(compile(ast.Module(body=body, type_ignores=[]), name, "exec"), ns); return ns
 N = cut("notify.py", ["_tw_hm", "close_case", "_join", "_WAIT_OPEN", "_CLOSE_CASE_COPY", "_MANUAL_CLOSE_SNAPSHOT_LAG"], dict(datetime=datetime, timedelta=timedelta, timezone=timezone))
 E = cut("agent_events.py", ["close_session", "_CLOSE_CASE_LEVEL"], dict(notify=types.SimpleNamespace(close_case=N["close_case"]), P1=P1, P2=P2, P3=P3))
-O = cut("agent_overview.py", ["_close_known_before"], {})
+O = cut("agent_overview.py", ["_close_known_before", "_close_queued_tw"], {})
 rows = json.load(sys.stdin)
-print(json.dumps(dict(cases=[N["close_case"](r["kind"], r) for r in rows], known=[r["kind"] == "manual_close_required" and O["_close_known_before"](r) for r in rows],
+print(json.dumps(dict(cases=[N["close_case"](r["kind"], r) for r in rows], known=[r["kind"] == "manual_close_required" and (O["_close_known_before"](r) or O["_close_queued_tw"](r)) for r in rows],
   keys=[[r["kind"], r["exchange"], E["close_session"](r["kind"], r) or [None if r.get("reason") == "identity" else r.get("reason"), "day"]] for r in rows],
   level=E["_CLOSE_CASE_LEVEL"], copy=N["_CLOSE_CASE_COPY"], lag=N["_MANUAL_CLOSE_SNAPSHOT_LAG"])))`;
   const run = cp.spawnSync("python3", ["-I", "-c", PY, apiDir], { input: JSON.stringify(CR.ROWS.map((r) => r.row)), encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
@@ -292,7 +292,7 @@ print(json.dumps(dict(cases=[N["close_case"](r["kind"], r) for r in rows], known
     const bad = CR.ROWS.filter((r, i) => [A.cases[i], D.trCloseCase(r.row.kind, r.row), M(r.row.kind, r.row), W.pfCloseCase(r.row.kind, r.row)].some((x) => x !== r.kase));
     ok(`平倉沒做成是哪一種:四份逐格同(${CR.ROWS.length} 格)`, bad.length === 0, bad.map((r) => r.id).join(", "));
     const kb = CR.ROWS.filter((r, i) => D.trManualCloseKnown(r.row) !== (!!A.cases[i] || A.known[i] === true) || (!!r.before) !== (A.known[i] === true && !A.cases[i]));
-    ok("…本來就認得的那幾種也同 api _close_known_before", kb.length === 0, kb.map((r) => r.id).join(", "));
+    ok("…本來就認得的那幾種也同 api _close_known_before、_close_queued_tw", kb.length === 0, kb.map((r) => r.id).join(", "));
     const lv = Object.keys(A.copy).filter((c) => { const l = A.level[c] || 1; return !D.T[c] || D.T[c][0] !== l || !W.pfCloseDef(c) || W.pfCloseDef(c)[0] !== l; });
     ok("…級別三份同(api _CLOSE_CASE_LEVEL,不在表裡的是 P1)", Object.keys(A.copy).length === 8 && Object.keys(D.T).length === 8 && lv.length === 0, lv.join(", "));
     // 去重:同一刻的兩列,api 的鍵相同 ⇔ 電腦版把它們當同一件

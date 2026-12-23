@@ -178,6 +178,9 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
     && id.type === "manual_close_required" && id.payload.reason === "identity" && lag.payload.reason === "snapshot_lag");
   t("manual_close_required:永豐 snapshot_lag 也叫自己的型別(同 api agent_overview);永豐沒有身分問題那種",
     pick(MC({ exchange: "sinopac", reason: "snapshot_lag" })).type === "manual_close_required" && pick(MC({ exchange: "sinopac", reason: "identity" })).type === "order_error");
+  t("manual_close_required:統一、永豐盤中的 queued(沒帶 open)同群益,不叫交易所拒單;只帶 open 的認不得",
+    ["president", "sinopac"].every((exchange) => { const x = pick(MC({ exchange, reason: "queued", until: 1793899200 }));
+      return x.type === "manual_close_required" && x.payload.reason === "queued" && x.payload.broker === exchange && pick(MC({ exchange, reason: "queued", open: 1793899200 })).type === "order_error"; }));
   t("manual_close_required:認不得的組合照舊當拒單(統一沒有身分問題、新 reason)",
     pick(MC({ exchange: "president", reason: "identity" })).type === "order_error" && pick(MC({ reason: "new_one" })).type === "order_error");
   t("本機通知的標題與內文按 reason 換",
