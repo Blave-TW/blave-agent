@@ -76,6 +76,9 @@ class Runaway(BaseException):
     """A mutant looping on the venue: escapes the lib's own except Exception."""
 
 
+REFUSED = {"too_small": "Order must have minimum value of $10. asset=0", "would_increase": "Reduce only order would increase position. asset=0"}
+
+
 class Fake:
     def __init__(self):
         self.seen = set()          # (signer, nonce) the API server has received
@@ -132,6 +135,8 @@ class Fake:
                 else:
                     out.append({"error": "Order was never placed, already canceled, or filled. asset=0"})
             return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": out}}}
+        if how in REFUSED:
+            return {"status": "ok", "response": {"type": "order", "data": {"statuses": [{"error": REFUSED[how]}]}}}
         if how == "builder_err" or (a.get("builder") and self.max_builder_fee < a["builder"]["f"]):
             reply = {"status": "ok", "response": {"type": "order", "data": {"statuses": [
                 {"error": "Builder fee has not been approved."}]}}}
@@ -520,6 +525,21 @@ def s_restart_stop(m):
         check(m._noop(ENV, 1, "BTC") in ("accepted", "used"), "restart record: a noop (intent cancel) still goes out")
     finally:
         os.remove(guard.RESTART_STOP_PATH)
+
+
+def s_close_too_small(m):
+    """Hyperliquid refuses part of a position under $10: a close answers False, an entry raises; another refusal raises."""
+    for name, place in (("market", lambda ro: m.place_market_order(ENV, "BTCUSDT", "long", 0.001, reduce_only=ro)),
+                        ("limit", lambda ro: m.place_limit_order(ENV, "BTCUSDT", "long", 0.001, 50000, reduce_only=ro))):
+        for how, ro, want in (("too_small", True, False), ("too_small", False, "raised"), ("would_increase", True, "raised")):
+            reset(m)
+            FAKE.positions = [{"position": {"coin": "BTC", "szi": "0.01"}}]
+            FAKE.script = [how]
+            try:
+                got = place(ro)
+            except m.HyperliquidOrderError:
+                got = "raised"
+            check(got is want if want is False else got == want, f"{name} {'close' if ro else 'entry'}, {how}: {want}", got)
 
 
 def s_reduce_only(m):
@@ -1035,7 +1055,7 @@ def s_nonce_paths(m):
 SCENARIOS = [s_market_fill, s_thousand_coin, s_sent_before_post, s_lost_noop_accepted, s_lost_landed_found, s_lost_duplicate_not_found,
              s_duplicate_other_nonce, s_expired, s_builder, s_halt_restore, s_restart_stop, s_unverified, s_resolve_a_b,
              s_resolve_c_d, s_resolve_noop_never_answers, s_resolve_never, s_cloid, s_open_orders_by_oid, s_nonce_paths,
-             s_reduce_only, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
+             s_reduce_only, s_close_too_small, s_noop_low_and_exhausted, s_unreadable_ok, s_resend_row_order, s_gates_on_noop_and_cancel,
              s_halt_owner_and_shape, s_locked_first, s_price_gate, s_network_switch, s_ledger_and_symbols,
              s_fills_paging, s_network_record, s_long_refusal_keeps_tag, s_resolve_locked, s_instrument_gate]
 
@@ -1131,6 +1151,8 @@ MUTANTS = [
     ("key-shape pause untagged", 'tag = getattr(e, "tag", None) or hl_sign.KEY_PLAIN_TAG', 'tag = getattr(e, "tag", None) or ""'),
     ("old row dropped before the resend's", 'stale = cloid_of(cid)  # its row', '_sent_drop(cloid_of(cid)); stale = None  # its row'),
     ("lock read after the signer", '    _locked()\n    fields = {"symbol": symbol, "order_id"', '    fields = {"symbol": symbol, "order_id"'),
+    ("any refused close is False", 'return reduce_only and e.kind is not None and e.kind == getattr(reject_token, "BELOW_MIN_SIZE", None)', 'return reduce_only'),
+    ("a small entry is False too", 'return reduce_only and e.kind is not None', 'return e.kind is not None'),
     ("nonce lock per account", 'return NONCE_LOCK.format(signer)', 'return p(NONCE_LOCK.format(signer))'),
     ("cancel by cloid with an oid", 'if order_id:\n        action = hl_sign.cancel_action', 'if False:\n        action = hl_sign.cancel_action'),
     ("cloid without zero padding", 'return "rc%018d" % n', 'return "rc%d" % n'),

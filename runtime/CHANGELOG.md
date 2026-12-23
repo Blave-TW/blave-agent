@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **金額太小、交易所不收的平倉,不再當成平掉;Hyperliquid 的策略出場也不再一直重送(真錢;workspace `manager/flatten.py`、`lib/order_hyperliquid.py`)**:用戶自己也持有同一個幣時,Blave 那份只是整個部位的一部分,Hyperliquid 不收 10 美元以下的部分平倉、Bybit 不收 5 美元以下的。① 整台平倉遇到 lib 回 `False`(沒送或沒收),原本記一筆沒發生的成交、帳本歸零、說已平;現在重讀一次部位:還在就留著帳本、算沒平完、寫一列「這筆平倉沒有成交，部位還在。」,已經不在才算平掉。每一家的合約都是這條。② Hyperliquid 的市價與限價平倉因此被拒時回 `False`(原本丟錯),策略出場照其他家:沖掉帳本那一小份、不再送、不通知;減倉(還沒要出場)部位留著、每輪安靜再試一次。整個部位都平的不受影響。測試 `tests/check_min_notional_close.py`(新)。
 - **Windows 電腦版幾支平倉同時寫 `state/flatten.log`,不再互相蓋掉幾行(win-test-7 實測;`atomic_file.open_append`)**:Windows 的附加寫入是「先移到檔尾再寫」,交給子行程的那份連移都不移。改用只能附加、不能覆寫的檔案代號,每次寫入由系統放在檔尾;開不成就照舊,不會擋住平倉。對帳器、券商登入那幾份 log 走同一個函式,一起修好。只影響記錄。測試 `tests/check_runtime_atomic_file.py`。
 - **電腦版等 Hyperliquid 簽名、重試存檔的 30 秒間隔,電腦時間往回調也不會卡住(同稽核 P3-2;`hyperliquid_connect._local_status`、`_local_stored`)**:算出來是負的就當已經過了,馬上再試。測試 `tests/check_hl_query_weight.py` D。
 - **平倉等 Hyperliquid 額度時按了啟動下單,就不再平(稽核 fix-028-hl-rate-shared-2026-12-23 P2-2,真錢;workspace `manager/flatten.py` `_resumed`)**:等過 429 之後,每次重試與每張單送出前都重看暫停檔(整台、這個帳戶、重開停止);不在了,這次平倉的其他部位與別家也不再送,各寫一列「平倉中途已重新啟動下單」,帳本照留。等待的時間改用不受調時鐘影響的計時。測試 `tests/check_flatten_rate_limit.py`。

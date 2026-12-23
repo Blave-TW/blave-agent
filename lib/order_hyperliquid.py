@@ -263,8 +263,8 @@ def format_price(price, szd, up):
 def format_qty(env, symbol, qty, price=None):
     """BASE qty floored to szDecimals, as the order string. MIN-SIZE GATE ONLY. With `price`: below $10 of value
     raises ValueError tagged below_min_size. Without: only a qty that floors to 0 does — the callers' convention
-    (manager/flatten, close_symbol, portfolio._venue_quantize): a whole-position reduce-only close is not held to $10
-    (third-party docs; T7 measures it, spec §5.1 S7)."""
+    (manager/flatten, close_symbol, portfolio._venue_quantize): a close of the whole position is not held to $10, a close
+    of part of it is (measured on testnet 2026-12-23), and only Hyperliquid knows which one an order is."""
     _, _, szd = _asset(symbol)
     q = _floor(qty, szd)
     if q <= 0 or (price and float(q) * float(price) < MIN_NOTIONAL):
@@ -903,11 +903,16 @@ def _sized(env, coin, szd, direction, qty, reduce_only):
     return q if q > 0 else None
 
 
+def _close_too_small(e, reduce_only):
+    """A close Hyperliquid refused for being under $10: place_*_order answers False (as lib/order_binance's -4164)."""
+    return reduce_only and e.kind is not None and e.kind == getattr(reject_token, "BELOW_MIN_SIZE", None)
+
+
 def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce_only=False):
     """Confirmed market order (an IOC at the mid ± MARKET_SLIPPAGE). qty is BASE coin; direction is the position's,
-    with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry), or no leg to close →
-    False. Returns {'avg_price','executed_qty','commission','order_id','builder_fee'} as Hyperliquid reports them;
-    an IOC that matched nothing raises."""
+    with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry), a close
+    Hyperliquid refuses as under $10, or no leg to close → False. Returns {'avg_price','executed_qty','commission',
+    'order_id','builder_fee'} as Hyperliquid reports them; an IOC that matched nothing raises."""
     guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
@@ -931,7 +936,12 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
          "order_type": {"limit": {"tif": "Ioc"}}}
     cid = str(client_order_id) if client_order_id else _new_cid()
     sent_at = hl_now(coin)
-    s, cid = _submit(env, symbol, o, cid, reprice=price)
+    try:
+        s, cid = _submit(env, symbol, o, cid, reprice=price)
+    except HyperliquidOrderError as e:
+        if _close_too_small(e, reduce_only):
+            return False
+        raise
     f = s.get("filled")
     if not f:
         raise HyperliquidOrderError(f"Hyperliquid {symbol} market order {cid} did not fill ({str(s)[:160]})")
@@ -949,8 +959,8 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None):
 def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, reduce_only=False,
                       time_in_force="GTC", post_only=False):
     """Limit order, UNCONFIRMED (it may rest): {'order_id', 'client_order_id', 'status'}. post_only=True → Alo;
-    one that would cross comes back {'status': 'post_only_rejected'}. Below $10 at the limit price (an entry) or
-    no leg to close → False."""
+    one that would cross comes back {'status': 'post_only_rejected'}. Below $10 at the limit price (an entry), a
+    close Hyperliquid refuses as under $10, or no leg to close → False."""
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
     acct._require_mode(env)
@@ -968,7 +978,12 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
     o = {"asset": asset, "coin": coin, "is_buy": buy, "px": px, "sz": q, "reduce_only": bool(reduce_only),
          "order_type": {"limit": {"tif": tif}}}
     cid = str(client_order_id) if client_order_id else _new_cid()
-    s, cid = _submit(env, symbol, o, cid)
+    try:
+        s, cid = _submit(env, symbol, o, cid)
+    except HyperliquidOrderError as e:
+        if _close_too_small(e, reduce_only):
+            return False
+        raise
     if "post_only_rejected" in s:
         return {"order_id": "", "client_order_id": cid, "status": "post_only_rejected"}
     hit = s.get("resting") or s.get("filled") or {}

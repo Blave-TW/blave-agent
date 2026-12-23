@@ -539,6 +539,16 @@ def _past_rate_limit(vid, call):
         _RATE_LIMIT["waited"] = True
 
 
+def _still_held(acct, env, vid, key, side):
+    """Does the account still hold `key` on `side`? A read that fails says yes: never told closed on a guess."""
+    try:
+        return any(_book_key(vid, p.get("symbol")) == key and p.get("side") == side and float(p.get("size") or 0) > 0
+                   for p in acct.get_positions(env))
+    except Exception as e:
+        logging.warning(f"[{vid}] {key}: positions not re-read after a close that was not taken: {e}")
+        return True
+
+
 def _user_close(fn):
     """{"user_close": True} for an order call that names it (lib/order_paper: a TW stock closes now
     at the last price, session or not — Wei 11-15), else {}. Named only: a **kwargs lib could
@@ -1754,6 +1764,22 @@ def _flatten():
                 errors += 1
                 if sym:
                     unclosed.add(_book_key(vid, sym))
+                continue
+            if result is False:
+                # nothing filled: a close this small is not taken (Bybit under $5, Hyperliquid a part under $10), or the
+                # leg went between the read and the send. A size under the venue's step never gets here (format_qty above)
+                if not _still_held(acct, env, vid, key, side):
+                    logging.info(f"[{vid}] {sym} {side}: gone before the close — nothing sent")
+                    closed_symbols.add(key)
+                    continue
+                label = venue_traits.get(venue_of(vid), "label") or vid
+                logging.error(f"[{vid}] {sym}: close of {size} not taken — still open")
+                _record_order_error(key, vid, "close-all: " + (
+                    "這筆平倉沒有成交，部位還在。跟 agent 說要平倉。" if venue_of(vid) == "paper"
+                    else f"{label} 這筆平倉沒有成交，部位還在。到 {label} app 平掉。"))
+                errors += 1
+                unclosed.add(key)
+                _note(vid, key, "no_fill")
                 continue
             # what the venue actually filled: a canceled-with-fill close (OKX
             # _confirm returns those) is a partial close, and its remainder is
