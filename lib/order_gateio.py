@@ -956,6 +956,7 @@ def set_leverage(env, symbol, leverage):
     query param) is NOT wired here — unverified against a live account; add the
     param and verify before using. Never silently inherit: query first, set
     only on user instruction (references/manager.md confirmation rules)."""
+    guard.refuse_in_preview("leverage", {"symbol": symbol})
     return _send("POST", f"/futures/usdt/positions/{_contract(symbol)}/leverage",
                  env, query=f"leverage={int(leverage)}")
 

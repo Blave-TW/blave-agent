@@ -345,11 +345,33 @@ def _order_label(fields):
             or fields.get('currency_pair') or '?')
 
 
+# = lib/runner.SIGNAL_PREVIEW_ENV: runtime/command_listener.signal_preview sets it on the one child that
+# computes a strategy's signal before the user saved any amount. A strategy file that orders by itself after
+# run() is still running then.
+SIGNAL_PREVIEW_ENV = "BLAVE_SIGNAL_PREVIEW"
+
+
+def previewing():
+    return bool(os.environ.get(SIGNAL_PREVIEW_ENV))
+
+
+def refuse_in_preview(intent, fields=None):
+    """Nothing changes at a venue in a signal_preview run: entries, closes, SL/TP, cancels, leverage, a paper
+    reset. A log line, not an audit row: the order_denied_* rows are read as real refusals."""
+    if not previewing():
+        return
+    fields = fields or {}
+    logging.warning(f"signal preview: {intent} for {_order_label(fields)} not sent")
+    raise Halted(f"this run only computes the signal (signal_preview): {intent} for {_order_label(fields)} "
+                 f"was not sent. It is sent once the strategy runs on its schedule.")
+
+
 def check_restart_stop(intent, fields=None):
     """Every order-lib gate calls this before its own HALT check: raises Halted
     for any order intent while the restart record exists, and — the HALT
     freeze — while state/HALT exists. `fields` = the audit dict."""
     fields = fields or {}
+    refuse_in_preview(intent, fields)
     # every mutating request in an agent turn, cancels / leverage included: a busy answer to a script's first
     # step (cancel the old stop, then place the new one) must leave nothing changed, so "Nothing was sent" holds
     _turn_money_lock(0)   # no waiting here (see TURN_MONEY_LOCK)

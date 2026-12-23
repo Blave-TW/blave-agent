@@ -86,6 +86,8 @@ def emit(ev_type, **payload):
 
     payload 只送有值的欄位;平台端一律過白名單、截長度,多送的會被丟掉。"""
     global _unavailable_logged
+    if os.environ.get("BLAVE_SIGNAL_PREVIEW"):   # 開框先算訊號(lib/guard.previewing):什麼都還沒發生,不通知
+        return None
     try:
         append = _resolve()
         if append is None:

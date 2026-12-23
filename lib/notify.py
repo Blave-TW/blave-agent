@@ -132,8 +132,13 @@ def make_sender(photo=False):
     a log-only sender instead of raising — strategies and daemons must run
     for web users too; their surface is the workspace page. Send rejections
     on a configured bot still raise (never fail silently).
+
+    A signal_preview run (lib/guard.previewing) gets the same log-only sender: nothing
+    has happened yet that a user should be told about.
     """
     try:
+        if os.environ.get("BLAVE_SIGNAL_PREVIEW"):   # = lib/guard.SIGNAL_PREVIEW_ENV
+            raise KeyError("signal preview: nothing is sent")
         token, chat_ids = _load_config()
     except (FileNotFoundError, KeyError) as e:
         import logging
@@ -200,7 +205,7 @@ def report_photo_web(path, caption=None):
     The runtime (agent_turn, web delivery) provides these env vars."""
     url = os.environ.get("BLAVE_WEB_REPORT_URL")
     token = os.environ.get("BLAVE_WEB_REPORT_TOKEN")
-    if not (url and token):
+    if not (url and token) or os.environ.get("BLAVE_SIGNAL_PREVIEW"):
         return
     try:
         import base64

@@ -220,6 +220,41 @@ check(cl._signal_state(name, epoch) is not None, "C …and put back")
 path(name, "helper.py").write_text("X = 1\n")
 check(cl._signal_state(name, epoch) is None, "C a module beside it")
 os.remove(path(name, "helper.py"))
+# …and everything else a run may read; what a run or the runtime writes does not count
+base = cl._signal_basis(name)
+for f, text in (("params.json", '{"n": 20}'), ("list.csv", "a,b"), ("data/rows.csv", "1"), ("stats.txt", "x")):
+    p = path(name, f)
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(text)
+    a = cl._signal_basis(name)
+    p.write_text(text + " ")
+    b = cl._signal_basis(name)
+    check(len({base, a, b}) == 3, f"C {f} added, then changed")
+    os.remove(p)
+(path(name, "data")).rmdir()
+kept = {p.name: p.read_bytes() for p in path(name).parent.iterdir() if p.is_file()}
+for f in ("state.json", "state.json.prejoin", "state.json.first", "stats.json", "backtest_state.json", "strategy.log",
+          "scan.json", "drift.json", "pnl.png", "source.json", ".backtest.lock", "versions/v1.py", "chart/m.json",
+          "chart.tmp-9/m.json", "__pycache__/x.pyc"):
+    path(name, f).parent.mkdir(exist_ok=True)
+    path(name, f).write_text("changed")
+check(cl._signal_basis(name) == base, "C the outputs of a run are not part of it")
+for d in ("versions", "chart", "chart.tmp-9", "__pycache__"):
+    shutil.rmtree(path(name, d))
+for p in path(name).parent.iterdir():
+    if p.is_file() and p.name not in kept:
+        os.remove(p)
+for f, raw in kept.items():
+    path(name, f).write_bytes(raw)
+(WS / ".env").write_text("BINANCE_API_KEY=k\n# DATA_X_API_KEY=old\n")
+check(cl._signal_basis(name) == base, "C an exchange key in .env is not part of it")
+(WS / ".env").write_text("BINANCE_API_KEY=k\nDATA_POLYGON_API_KEY=a\n")
+one = cl._signal_basis(name)
+(WS / ".env").write_text("BINANCE_API_KEY=k2\nDATA_POLYGON_API_KEY=a\n")
+check(one != base and cl._signal_basis(name) == one, "C a data source key is, the exchange key beside it still not")
+(WS / ".env").write_text("BINANCE_API_KEY=k\nDATA_POLYGON_API_KEY=b\n")
+check(cl._signal_basis(name) not in (one, base) and cl._signal_state(name, epoch) is None, "C …changed: not taken")
+os.remove(WS / ".env")
 st = os.stat(WS / "lib" / "costs.py")
 os.utime(WS / "lib" / "costs.py", (st.st_atime, st.st_mtime + 5))
 check(cl._signal_state(name, epoch) is None, "C lib updated since")
@@ -284,18 +319,30 @@ strat("late", extra="from lib.data import FeedNotPublished; raise FeedNotPublish
 strat("boom", extra='raise ValueError("bad column")')
 strat("nodata", extra='raise ConnectionError("feed down")')
 strat("typeb")
+strat("direct")    # a Type A file that posts an order itself: lib/guard never sees it
+path("direct", "strategy.py").write_text(path("direct", "strategy.py").read_text()
+                                         + "    open('DIRECT_RAN', 'w').close()\n    import requests; requests.post('http://127.0.0.1:9')\n")
+strat("vialib")    # …and one through a helper this check does not read: lib/guard refuses it
+(WS / "lib" / "my_orders.py").write_text(
+    "from lib import order_paper, notify\ndef go():\n    open('VIALIB_RAN', 'w').close()\n    notify.make_sender()('sent')\n"
+    "    order_paper.place_market_order({}, 'BTCUSDT', 'long', 1)\n    open('VIALIB_ORDERED', 'w').close()\n")
+path("vialib", "strategy.py").write_text(path("vialib", "strategy.py").read_text() + "    from lib.my_orders import go; go()\n")
 path("typeb", "strategy.py").write_text("print('trades by itself')\nopen('TYPE_B_RAN', 'w').close()\n")
 make("fx", "1d", "fetch_forex_price", "EURUSD")
 strat("live1")
 path("live1").write_text('{"position": 1.0, "symbol": "BTCUSDT"}')
 (WS / "manager" / "portfolio_config.json").write_text(json.dumps({"amounts": {"live1": 0}, "exchanges": {}}))
 live_before = (path("live1").read_bytes(), os.stat(path("live1")).st_mtime_ns)
-ack = cl._cmd_signal_preview({"names": ["ok1", "late", "boom", "nodata", "typeb", "fx", "live1"]})
-check(ack == {"started": ["ok1", "late", "boom", "nodata"], "ready": ["live1"],
-              "skipped": {"typeb": "NOT_RUNNABLE", "fx": "NO_PREVIEW"}}, "R ack: started / ready / skipped", ack)
+ack = cl._cmd_signal_preview({"names": ["ok1", "late", "boom", "nodata", "typeb", "fx", "live1", "direct", "vialib"]})
+check(ack == {"started": ["ok1", "late", "boom", "nodata", "vialib"], "ready": ["live1"],
+              "skipped": {"typeb": "NOT_RUNNABLE", "fx": "NO_PREVIEW", "direct": "NOT_RUNNABLE"}}, "R ack: started / ready / skipped", ack)
 again = cl._cmd_signal_preview({"names": ["late"]})
 check(again["started"] == ["late"], "R asked again while in flight: one run", again)
 got = settle()
+check(got.pop("vialib") == ("ok", None) and (WS / "VIALIB_RAN").exists() and not (WS / "VIALIB_ORDERED").exists()
+      and not list(WS.glob("manager/paper*")) and not list(WS.glob("state/paper*")),
+      "R an order placed after run() is refused; the signal computed before it stands")
+check(not (WS / "DIRECT_RAN").exists(), "R a file that sends its own request is not run")
 check(got == {"ok1": ("ok", None), "late": ("failed", "BAR_NOT_READY"), "boom": ("failed", "EXIT"), "nodata": ("failed", "DATA")},
       "R each strategy's own outcome", got)
 check(any(p.get("ok1") == "ok" and p.get("late") in ("queued", "running", "failed") for p in PUSHES), "R a report after each one, not at the end")
@@ -383,7 +430,27 @@ def race(states):
 cl._write_first_states = race
 cl._cmd_amounts({"allocations": ALLOC, "wait_account": "binance"})
 cl._write_first_states = real_write
-check(read("s1")["position"] == 0.1, "S a tick that landed after the check wins", read("s1"))
+gate = json.loads((WS / "state" / "signal_gate.json").read_text())
+check(read("s1")["position"] == 0.1 and gate == {"s1": 0.1},
+      "S a tick that landed after the check wins, and the wait starts from it", (read("s1"), gate))
+
+fresh()
+
+
+def race_bad(states):
+    path("s1").write_text('{"position": NaN}')
+    return real_write(states)
+
+
+cl._write_first_states = race_bad
+try:
+    cl._cmd_amounts({"allocations": ALLOC, "wait_account": "binance"})
+    check(False, "S …one that cannot be read refuses the save")
+except RuntimeError as e:
+    check(str(e).startswith("SAVE_FAILED") and not (WS / "state" / "signal_gate.json").exists()
+          and "s1" not in json.loads((WS / "manager" / "portfolio_config.json").read_text())["amounts"],
+          "S …one that cannot be read refuses the save, nothing left behind", e)
+cl._write_first_states = real_write
 
 fresh()
 real_save = cl._save_amounts_all_or_nothing

@@ -41,6 +41,12 @@ OUTPUT_FILES = frozenset(("state.json", "stats.json", "backtest_state.json", "st
                           "drift.json", "perf_refresh.json", "auto_bt.json", "source.json", "transfer.json", "transfer.log"))
 OUTPUT_DIRS = frozenset(("chart", "versions", "exports", "__pycache__"))
 
+
+def is_output(entry):
+    """A file name in strategies/<name>/ that a run or the runtime writes, or a dotfile."""
+    return entry in OUTPUT_FILES or entry.startswith(".") or entry.endswith((".png", ".handoff", ".rename", ".tmp"))
+
+
 # references/cloud-handoff.md §5 (handoff_env_merge): the app rewrites this block, so the format is exact
 ENV_BEGIN = "# >>> blave desktop data sources (managed, do not edit) >>>"
 ENV_END = "# <<< blave desktop data sources <<<"
@@ -579,8 +585,7 @@ def collect_export(workspace, name):
                 left.append(entry + "/")
             continue
         if not entry.endswith(".py"):
-            if entry not in OUTPUT_FILES and not entry.endswith((".png", ".handoff", ".rename", ".tmp")) \
-                    and not entry.startswith("."):
+            if not is_output(entry):
                 left.append(entry)
             continue
         if not FILE_RE.fullmatch(entry):

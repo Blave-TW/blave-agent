@@ -39,9 +39,9 @@ os.environ["BLAVE_AGENT_HOME"] = os.environ["BLAVECLAW_HOME"] = tempfile.mkdtemp
 fails = 0
 
 
-def check(cond, msg):
+def check(cond, msg, detail=None):
     global fails
-    print(("ok   " if cond else "FAIL ") + msg)
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond or detail is None else f"  {detail}"))
     fails += 0 if cond else 1
 
 
@@ -142,6 +142,9 @@ for v in libs:
                 fn = getattr(_func_of(n), "name", "<module>")
                 if fn not in ("_request",) and (v, fn) not in SEND_OUTSIDE_REQUEST_OK:
                     stray.append(f"non-GET _send in {fn}")
+                if fn != "_request" and not any(_is_guard_call(c, "refuse_in_preview") and c.lineno < n.lineno
+                                                for c in ast.walk(_func_of(n))):
+                    stray.append(f"{fn} sends in a signal_preview run (no guard.refuse_in_preview before it)")
     if v == "hyperliquid":
         # every signed action goes out through _post("/exchange", …): a function that sends one calls _account_gates
         # first, or is _send_order, which only _submit calls, after its gates
@@ -410,6 +413,18 @@ for v, (call, reqs) in CASES.items():
               f"{v}: record present → {', '.join(want_refused)} refused before the transport, "
               f"{', '.join(want_passed)} pass")
         record(False)
+        got = []
+        os.environ[guard.SIGNAL_PREVIEW_ENV] = "x"   # cancels and leverage too
+        try:
+            for intent, (meth, path, body) in reqs.items():
+                del sent[:]
+                try:
+                    call(m, meth, path, body)
+                except guard.Halted:
+                    got += [] if sent else [intent]
+        finally:
+            os.environ.pop(guard.SIGNAL_PREVIEW_ENV)
+        check(sorted(got) == sorted(reqs), f"{v}: a signal_preview run sends nothing, whatever the intent", got)
         del sent[:]
         meth, path, body = reqs["reduce"]
         call(m, meth, path, body)
@@ -417,6 +432,56 @@ for v, (call, reqs) in CASES.items():
     finally:
         m._send = real_send
         record(False)
+
+# a signal_preview run at every chokepoint, the ones CASES does not call included: they all start with
+# check_restart_stop (part 1), which refuses first
+os.environ[guard.SIGNAL_PREVIEW_ENV] = "x"
+left = []
+for intent in ("entry", "reduce", "protective", "cancel", "cancel_all", "leverage", "reset", None):
+    try:
+        guard.check_restart_stop(intent, {"symbol": "BTCUSDT"})
+        left.append(intent)
+    except guard.Halted:
+        pass
+gate, bnb = importlib.import_module("lib.order_gateio"), importlib.import_module("lib.order_binance")
+sent = []
+for m, go in ((gate, lambda: gate.set_leverage({}, "BTCUSDT", 3)),
+              (bnb, lambda: bnb.sign_stock_agreement({}, user_consented=True))):
+    real_send, m._send = m._send, lambda *a, **k: sent.append(a) or "SUCCESS"
+    try:
+        go()
+        left.append(m.__name__)
+    except guard.Halted:
+        pass
+    finally:
+        m._send = real_send
+from lib import events, execute, notify  # noqa: E402
+
+real_cfg, real_post, real_append = notify._load_config, notify.requests.post, events._resolve
+notify._load_config = lambda *a, **k: ("token", ["1"])
+notify.requests.post = lambda *a, **k: sent.append(a)
+events._resolve = lambda: lambda *a, **k: sent.append(a)
+os.environ.update(BLAVE_WEB_REPORT_URL="http://127.0.0.1:9", BLAVE_WEB_REPORT_TOKEN="t")
+try:
+    notify.make_sender()("hello")
+    notify.make_sender(photo=True)(__file__)
+    notify.report_photo_web(__file__)
+    events.emit("target_stale", strategy="s")
+    for go in (lambda: execute.dispatch_order("BTCUSDT", 100.0),
+               lambda: execute.run_twap("BTCUSDT", "buy", 1, 1, 1, lambda *a: sent.append(a), "k")):
+        try:
+            go()
+            left.append("execute")
+        except guard.Halted:
+            pass
+finally:
+    notify._load_config, notify.requests.post, events._resolve = real_cfg, real_post, real_append
+    for k in ("BLAVE_WEB_REPORT_URL", "BLAVE_WEB_REPORT_TOKEN", guard.SIGNAL_PREVIEW_ENV):
+        os.environ.pop(k)
+check(not left and not sent, "signal_preview: guard, the two sends beside it, lib/execute, notify and events all send nothing",
+      (left, sent))
+check(not execute.list_inflight() and not os.path.exists(os.path.join("manager", "twap")),
+      "signal_preview: a refused execution leaves no marker and no TWAP log")
 
 # Capital: the one Send path
 import lib.order_capital as capital  # noqa: E402

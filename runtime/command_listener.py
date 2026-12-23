@@ -5974,6 +5974,33 @@ def _traded_config(cfg):
     return ui if isinstance(ui, dict) and _mirror_valid(ui) else cfg
 
 
+def _signal_value(st):
+    """What the wait gate compares of a state.json: a portfolio's rebalance time, else the position."""
+    return float(st.get("rebalance_at") or 0) if isinstance(st.get("weights"), dict) else float(st.get("position", 0))
+
+
+def _wait_landed_first(acct, waiting, fresh, made):
+    """A strategy waits from its preview's signal, but the scheduler's own first state.json landed before this
+    save's (_write_first_states never replaces one): it waits from the one that is there. The preview's value
+    would read as a changed signal and buy at once. None there (the write failed) = the preview's stays: the
+    scheduler's first tick on a newer bar IS the new signal it waits for."""
+    late = {}
+    for n in sorted(set(waiting) & set(fresh)):
+        src = os.path.join(WORKSPACE, "strategies", n, "state.json")
+        if src in made:
+            continue
+        try:
+            late[n] = _signal_value(atomic_file.load_json(src))
+            if not math.isfinite(late[n]):
+                raise ValueError("not finite")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            raise RuntimeError(f"SAVE_FAILED: 「{n}」的訊號檔暫時讀不到，這次什麼都沒改——請再存一次") from e
+    if any(waiting[n] != v for n, v in late.items()):
+        _write_wait_gate(acct, late)
+
+
 def _wait_baseline(acct, want, before, joining, fresh=None):
     """{strategy: the value its signal must change from} for what `wait_account` holds back: every cell of
     the account this save raises. An account whose reconciler has not run yet has bought nothing, so there
@@ -5995,8 +6022,7 @@ def _wait_baseline(acct, want, before, joining, fresh=None):
         try:
             mtime = now if n in (fresh or {}) else os.path.getmtime(src)
             st = fresh[n] if n in (fresh or {}) else atomic_file.load_json(src)
-            value = float(st.get("rebalance_at") or 0) if isinstance(st.get("weights"), dict) \
-                else float(st.get("position", 0))
+            value = _signal_value(st)
         except FileNotFoundError:
             missing.append(n)
             continue
@@ -6381,6 +6407,8 @@ def _cmd_amounts(args):
             # targets then left the book empty and bought the held position again (MG-08)
             _retire_prejoin_signals(joining)
         made = _write_first_states(fresh)   # before the config: the reconciler never sees the amount alone
+        if waiting:
+            _wait_landed_first(wait_acct, waiting, fresh, made)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         cfg["contracts"] = contracts
         _save_amounts_all_or_nothing(
@@ -11004,17 +11032,55 @@ SIGNAL_PREVIEW_MAX_AGE_S = 600    # older than this is not a first state: outsid
 _SIGNAL_SLOTS = _RefreshSlots()
 
 
+def _strategy_inputs(sdir):
+    """[(path under sdir, full path)] of every file there that is not a run's or the runtime's own output."""
+    out = []
+    for root, dirs, files in os.walk(sdir):
+        top = root == sdir
+        if top:
+            dirs[:] = [d for d in dirs if d not in strategy_transfer.OUTPUT_DIRS and not d.startswith((".", "chart."))]
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        out += [(os.path.relpath(os.path.join(root, f), sdir), os.path.join(root, f)) for f in files
+                if f.endswith(".py") or not (strategy_transfer.is_output(f) or top and f.startswith("state.json."))]
+    return sorted(out)
+
+
+def _signal_orders_itself(name):
+    """A strategy file that sends orders or runs programs by itself (strategy_transfer.ORDERS_RE). lib/guard
+    refuses every lib order in a preview run, but not a request the file builds: never run before the user
+    saves an amount. A mention in a comment counts too, and only costs the early signal. Unreadable = True."""
+    try:
+        return any(strategy_transfer.ORDERS_RE.search(atomic_file.read_bytes(p).decode("utf-8", "replace"))
+                   for f, p in _strategy_inputs(os.path.join(WORKSPACE, "strategies", name)) if f.endswith(".py"))
+    except OSError:
+        return True
+
+
 def _signal_basis(name):
-    """What a run of `name` reads besides the market: the code beside it and in lib/, and the data
-    source its environment picks. Compared between the preview run and the save, never shown."""
+    """What a run of `name` reads besides the market: every file in its folder that no run writes (params, a
+    CSV), the code in lib/, and the data source its environment and the DATA_* lines of `.env` pick. The rest
+    of `.env` is left out: binding an exchange changes no signal. A strategy that rewrites a file of its own in
+    each run never matches, and the scheduler computes it as before. Compared between the preview run and the
+    save, never shown."""
     h = hashlib.sha256()
     env = _strategy_subprocess_env("live")
     for k in sorted(env):
         if k.startswith("BLAVE_"):
             h.update(f"{k}={env[k]}\0".encode())
+    try:
+        for line in atomic_file.read_bytes(os.path.join(WORKSPACE, ".env")).splitlines():
+            line = line.strip().removeprefix(b"export ").lstrip()
+            if line.startswith(save_routing._DATA_CRED_PREFIX.encode()):
+                h.update(line + b"\0")
+    except FileNotFoundError:
+        pass
     sdir = os.path.join(WORKSPACE, "strategies", name)
-    for f in sorted(x for x in os.listdir(sdir) if x.endswith(".py")):
-        h.update(f.encode() + b"\0" + hashlib.sha256(atomic_file.read_bytes(os.path.join(sdir, f))).digest())
+    for f, p in _strategy_inputs(sdir):
+        if f.endswith(".py"):
+            h.update(f.encode() + b"\0" + hashlib.sha256(atomic_file.read_bytes(p)).digest())
+        else:   # may be a large CSV: not read on every save
+            st = os.stat(p)
+            h.update(f"{f}:{st.st_size}:{st.st_mtime_ns}\0".encode())
     with os.scandir(os.path.join(WORKSPACE, "lib")) as it:
         for e in sorted((e for e in it if e.name.endswith(".py")), key=lambda e: e.name):
             st = e.stat()
@@ -11133,6 +11199,9 @@ def _run_signal_preview(name):
                                                 SIGNAL_PREVIEW_TIMEOUT_S, low=True)
         if rc is None:
             raise RuntimeError(f"TIMEOUT: not computed within {SIGNAL_PREVIEW_TIMEOUT_S}s")
+        sig = _signal_file(name).get("signal") or {}
+        if sig.get("basis") == basis and (sig.get("at") or 0) >= started:
+            return   # what the file does after run() (an order lib/guard refused) does not undo its signal
         last_words = (err.strip() or out.strip())[-4000:]   # the exception's name may be far from the end
         if rc != 0 and "FeedNotPublished" not in last_words:
             code = "NO_PREVIEW" if "UsStockNotHere" in last_words else _classify_rerun(last_words)
@@ -11140,9 +11209,6 @@ def _run_signal_preview(name):
             if "DataAccessError" in last_words:
                 exc.data_why = env.get("BLAVE_DATA_ACCESS_WHY") or "unknown"
             raise exc
-        sig = _signal_file(name).get("signal") or {}
-        if rc == 0 and sig.get("basis") == basis and (sig.get("at") or 0) >= started:
-            return
         if last:
             raise RuntimeError("BAR_NOT_READY: the newest bar's data is not in yet")
         time.sleep(SIGNAL_PREVIEW_RETRY_S)
@@ -11185,7 +11251,8 @@ def _cmd_signal_preview(args):
     """{"names": [STRATEGY_NAME, …]} → {started, ready, skipped: {name: CODE}}. `started`: queued or
     already in flight; how it goes is `signal_preview.items` in the portfolio report. `ready`: nothing
     to compute — a deployed strategy's live signal, or a preview the save would take now. Codes:
-    UPDATE_WORKSPACE (this lib would run it as a real tick), NOT_RUNNABLE (a Type B's run IS trading),
+    UPDATE_WORKSPACE (this lib would run it as a real tick), NOT_RUNNABLE (a Type B's run IS trading, and a
+    Type A/C file that sends orders itself would too, _signal_orders_itself),
     NO_PREVIEW (forex prices: backtest only)."""
     import portfolio_reporter as pr  # same runtime dir
     names = _signal_preview_args(args)
@@ -11205,6 +11272,8 @@ def _cmd_signal_preview(args):
             started.append(name)
         elif name in deployed and os.path.isfile(os.path.join(WORKSPACE, "strategies", name, "state.json")):
             ready.append(name)
+        elif _signal_orders_itself(name):
+            skipped[name] = "NOT_RUNNABLE"
         elif _signal_state(name) is not None:
             _signal_mark(name, "ok")
             ready.append(name)
