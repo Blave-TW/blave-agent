@@ -89,15 +89,30 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
   }
   { const p = page("cloud"); p.type("700"); p.leave(); p.w.st.cloud.epoch = 1; await p.poll(); p.w.st.cloud.epoch = 2; p.drop(A2); await p.poll();
     ok("雲端換了帳號 → 不拿上一個人的帳戶名講話", !p.S.poGone, p.S.poGone); }
-  // ── 回報沒帶帳戶清單(P2-1):草稿是 okx__a2 的,表退回第一個帳戶 ──
+  // ── 回報沒帶帳戶清單(P2-1),從已存的金額也推不出正在看的 okx__a2 ──
   const derive = (p) => { const r = p.w.report, ta = r.trade_accounts, al = JSON.parse(J(r.config.allocations)); p.back = () => { r.trade_accounts = ta; r.config.allocations = al; }; delete r.trade_accounts; Object.values(r.config.allocations).forEach((c) => { delete c[A2]; }); };
   for (const env of ["cloud", "local"]) {
     { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); const off = p.save().disabled, txt = p.bar(), kept = p.S.edits.btc; p.save().click(); const box = !!p.box(); if (box) await p.press();
-      ok(env + ":清單讀不到、表退回別的帳戶 → 儲存鈕停用、講原因,不送,草稿留著", off && !box && p.amounts().length === 0 && kept === 700 && txt.includes('macct.unreadSave{"name":"okx__a2"}'), [off, box, p.amounts(), kept, txt]);
+      ok(env + ":清單讀不到 → 儲存鈕停用、講原因,不送,草稿留著", off && !box && p.amounts().length === 0 && kept === 700 && txt.includes('macct.unreadSave{"name":"okx__a2"}'), [off, box, p.amounts(), kept, txt]);
       p.back(); await p.poll(); p.save().click(); await p.press(); const al = p.amounts()[0];
       ok(env + ":…清單讀回來 → 草稿還在原本那個帳戶,照常存到它", !!al && al.allocations.btc[A2] === 700 && al.allocations.btc.binance === 500, p.amounts()); }
-    { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); p.cells("revert").click(); p.type("800"); p.leave(); p.back(); await p.poll(); p.save().click(); await p.press(); const al = p.amounts()[0];
-      ok(env + ":…按還原之後改的是現在這個帳戶:清單讀回來也不會跑回原本那個", !!al && al.allocations.btc.binance === 800 && al.allocations.btc[A2] !== 800, p.amounts()); }
+    // 畫面留在原本那個帳戶:帳戶名、金額、接著打的字都是它的(以前退到清單第一個:掛著別的帳戶的名字打字,存進這一個)
+    const trig = (p) => { p.w.run("trPaintAcctTrig()"); return p.w.$("tr-acct-trig").textContent; };
+    { const p = page(env); await p.poll(); derive(p); await p.poll(); const seen = [trig(p), p.cell().value, p.bar()], pos = p.w.$("po-cfg").all().filter((x) => x.cls.has("pos")).map((x) => x.textContent); p.type("800"); p.leave(); const off = p.save().disabled; p.back(); await p.poll(); const back = [trig(p), p.cell().value]; p.save().click(); const title = p.w.$("del-title").textContent; await p.press(); const al = p.amounts()[0];
+      ok(env + ":清單讀不到、沒有草稿 → 不跳帳戶,金額照上一次的、部位寫「—」、不多講;接著打的存到同一個帳戶", J(seen) === J([A2, "200", ""]) && pos.length > 0 && pos.every((x) => x === "—") && off && J(back) === J([A2, "800"]) && /okx__a2/.test(title) && !!al && al.allocations.btc[A2] === 800 && al.allocations.btc.binance === 500, [seen, pos, off, back, title, al]); }
+    { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); p.cells("revert").click(); const v = p.cell().value; p.type("800"); p.leave(); const at = trig(p); p.back(); await p.poll(); p.save().click(); await p.press(); const al = p.amounts()[0];
+      ok(env + ":…按還原 → 回到上一次的金額、還是同一個帳戶;之後改的存到畫面上那個", v === "200" && at === A2 && !!al && al.allocations.btc[A2] === 800 && al.allocations.btc.binance === 500, [v, at, p.amounts()]); }
+    for (const to of ["binance", "okx__a3"]) { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); p.w.run("trSetScope")(to); const q = p.box() && p.box().title, kept = p.S.edits.btc; await p.press(); const cleared = J(p.S.edits); p.back(); await p.poll();
+      ok(env + ":清單讀不到、有草稿時換到 " + to + " → 先問、名字是原本那個;答應才丟,清單回來也留在換過去的", q === 'macct.switchTitle{"name":"okx__a2"}' && kept === 700 && cleared === "{}" && p.w.run("trPoAcctHere()") === to, [q, kept, cleared, p.w.run("trPoAcctHere()")]); }
+    { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); p.back(); p.drop(A2); await p.poll();
+      ok(env + ":清單讀回來、帳戶真的不在了 → 照舊丟草稿、講一句", clean(p.S) && p.bar() === GONE && p.w.run("trPoAcctHere()") === "binance", [p.S.edits, p.bar()]); }
+    { const p = page(env, { a2: 0 }); p.type("700"); p.leave(); p.save().click(); derive(p); await p.box().choices.find((x) => x.id === "wait").onOk(); await p.w.tick();
+      ok(env + ":「儲存並啟動」框開著時清單讀不到 → 不送,不說帳戶不在了,草稿留著", p.w.sent.length === 0 && !p.box() && p.S.edits.btc === 700 && p.bar().startsWith("macct.changedSave") && !/rej\.gone/.test(J([p.S.acctErrs, p.S.alertText])), [p.w.sent, p.S.edits, p.bar(), p.S.acctErrs]); }
+    // 框被擋下:「下一輪…有單就送」跟「沒有儲存」相反,收掉;改了什麼留著;清單回來再放出來
+    { const p = page(env); p.w.report.states = {}; p.type("700"); p.leave(); p.save().click(); const note = () => p.w.$("del-body").all().filter((x) => x.cls.has("cf-note")).map((x) => [x.textContent, x.hidden]), n0 = note(); derive(p); await p.poll(); const n1 = note(), said = p.w.$("del-body").textContent.includes("macct.changedBox"), rows = p.w.$("del-body").all().some((x) => x.cls.has("cf-row") && !x.hidden); p.back(); await p.poll(); const n2 = note();
+      ok(env + ":框被擋下 → 「下一輪…有單就送」那類說明收掉、改了什麼留著;清單回來放回去", n0.some((x) => x[0] === "tr.cf.nextRound" && !x[1]) && n1.length === n0.length && n1.every((x) => x[1]) && said && rows && n2.every((x) => !x[1]) && !p.w.$("del-ok").disabled, [n0, n1, said, rows, n2]);
+      p.drop(A2); await p.poll(); const n3 = note();
+      ok(env + ":…帳戶解除了也收掉", n3.length > 0 && n3.every((x) => x[1]) && p.w.$("del-body").textContent.includes(GONE), n3); }
     { const p = page(env); derive(p); await p.poll(); p.S.edits = { btc: 700 }; p.w.run("trCfOpen({ names: trNames(), stored: trBase(), acct: trPoAcctHere(), opener: null, onCancel: () => { __S.edits = {}; } })");
       ok(env + ":…套用金額那條也不開框、不送,寫進去的草稿放回去", !p.box() && p.amounts().length === 0 && J(p.S.edits) === "{}", [!!p.box(), p.S.edits]); }
     { const p = page(env, { at: null }); p.drop("binance"); await p.poll(); p.type("700"); p.leave(); p.w.report.trade_accounts.unshift(Object.assign({}, p.w.raw(A2), { id: "binance", name: "binance" })); await p.poll(); p.save().click(); await p.press(); const al = p.amounts()[0];

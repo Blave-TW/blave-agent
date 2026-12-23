@@ -227,7 +227,7 @@ ok("設定 › 帳戶:單帳戶是只有一列的清單、多帳戶畫清單(trS
     && /if \(poA && res && res\.ok && trAllocMulti\(sentAl\)\) trackEvent\("macct_alloc", \{ env: cloud \? "c" : "l" \}\);/.test(sv)
     && /S\.sent = poA \? trAllocCol\(\{ allocations: sentAl \}, poA, null\) : sending; S\.sentAcct = poA \|\| null;/.test(sv));
   const T = { env: "local", poAcct: "okx__a2", view: "po" }, r = { trade_accounts: [{ id: "binance" }, { id: "okx__a2" }], config: cfg };
-  const f = new Function("TR", "trReport", "trMulti", "trAcctList", "trAllocCol", "trAcctLegacy", cutF(src, "trStored") + cutF(src, "trPoAcct") + "; return { trStored, trPoAcct };")(T, () => r, trMulti, trAcctList, trAllocCol, trAcctLegacy);
+  const f = new Function("TR", "trReport", "trMulti", "trAcctList", "trAllocCol", "trAcctLegacy", cutF(src, "trPoUnread") + cutF(src, "trStored") + cutF(src, "trPoAcct") + "; return { trStored, trPoAcct };")(T, () => r, trMulti, trAcctList, trAllocCol, trAcctLegacy);
   const one = f.trStored(); T.view = "tr"; const whole = f.trStored(); T.view = "po"; T.poAcct = "gone"; const back = f.trPoAcct(r); T.poAcct = T.poNew = "okx__a9"; const fresh = f.trPoAcct(r), freshCol = f.trStored();
   T.poAcct = "okx__a2"; T.env = "cloud"; const cl = f.trStored(), clA = f.trPoAcct(r), clOne = f.trPoAcct({ venues: { binance: {} }, config: { amounts: { a: 1 } } });
   ok("trStored／trPoAcct:只有策略組合頁看選的那個帳戶的那一欄,別頁照舊整機(程式稽核 P2-1);選的不在清單退回原本那個帳戶,剛新增、回報還沒帶到的那個照舊選著、那一欄全 0(P2-2);雲端視角同一套(F 第八刀:雲端存 allocations 接好),單帳戶 null",
@@ -333,7 +333,7 @@ ok("§0 H3 頁首字:trStateParts 在帳戶視圖看 __starting,starting → cap
   /if \(state === "running" && r\.__acct && r\.__starting\) \{ const w = t\(r\.__starting === "nobeat" \? "tr\.s\.notTrading" : "cap\.pending"\); p = P\(w, w\); \}/.test(cutF(src, "trStateParts"))
   && trAcctLens({ trade_accounts: [{ id: "binance", bound: true, halt: {} }, { id: "okx__a2", bound: true, halt: {}, alive: false, heartbeat_at: null, starting: false }], reconciler: { alive: true } }, "okx__a2").__starting === "nobeat");
 { const tr = [], boxes = [], T = { env: "local", scope: null, poAcct: "binance", edits: { x: 1 }, raw: {}, picked: null, ct: { edits: {} }, sig: {} }, dirty = { v: false };
-  const F = new Function("TR", "trackEvent", "trPaint", "trPoAcct", "trReport", "trUnsaved", "confirmBox", "t", "trAcctName", "trVenueLabel", "$", cutF(src, "trSetScope") + "; return trSetScope;")(
+  const F = new Function("TR", "trackEvent", "trPaint", "trPoAcct", "trReport", "trUnsaved", "confirmBox", "t", "trAcctName", "trVenueLabel", "$", cutF(src, "trPoName") + cutF(src, "trSetScope") + "; return trSetScope;")(
     T, (e, p) => tr.push([e, p]), () => {}, () => T.poAcct, () => ({}), () => dirty.v, (o) => boxes.push(o), globalThis.t, () => "主", (v) => v, () => null);
   F("okx__a2"); const one = [T.scope, T.poAcct, J(T.edits)]; F(null); const all = [T.scope, T.poAcct];
   dirty.v = true; F("bybit__a3"); const asked = [boxes.length, T.scope]; boxes[0].onOk();

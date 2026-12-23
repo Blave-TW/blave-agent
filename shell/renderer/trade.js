@@ -2525,8 +2525,13 @@ function trPoSameAcct(r, was, now) {
    S.st 換了、trCloudOwnerCheck 還沒跑的那一小段也不算同一個人(草稿還是上一個人的) */
 function trOwnerEp(S) { return S.env === "cloud" && S.st ? trOwnerKey(S.st.cloud) : null; }
 function trSameOwner(S, was) { const ep = trOwnerEp(S); return ep === was && (S.env !== "cloud" || S.epoch == null || S.epoch === ep); }
-// 表要畫的帳戶不是草稿的那個(只有回報沒帶帳戶清單時會這樣,見 trPoGone):不給存
-function trPoStray(acct) { return !!acct && !!TR.poSeen && TR.poSeen.id !== acct; }
+/* 回報沒帶帳戶清單、從已存的金額也推不出正在看的那個帳戶(poSeen):不知道它還在不在。畫面留在它(trPoAcct),金額照上一次看到的(poSeen.col),
+   不給存。退到清單第一個的話,接著打的金額會記在這個帳戶名下(= 網頁 pfPoAcctId 回 null 那一態) */
+function trPoUnread(r) {
+  const w = TR.poSeen; if (!w || w.id === TR.poNew || w.ep !== trOwnerEp(TR) || !trMulti(r)) return false;
+  const list = trAcctList(r); return list.some((a) => a.derived) && !list.some((a) => a.id === w.id);
+}
+function trPoName(r, id) { const w = TR.poSeen; return w && w.id === id && !trAcctIn(r, id) ? w.name : trAcctName(r, id, (v) => trVenueLabel(v, true)); }
 function trAllocNames(cfg) {
   const a = cfg && cfg.amounts && typeof cfg.amounts === "object" ? cfg.amounts : {}, al = cfg && cfg.allocations && typeof cfg.allocations === "object" ? cfg.allocations : {};
   return Object.keys(a).concat(Object.keys(al).filter((n) => !(n in a)));
@@ -3544,23 +3549,24 @@ function trStored() {
   // 多帳戶:只有策略組合頁看那一個帳戶的那一欄;整機的呼叫點(啟動框計畫句、補齊單、部位分頁…)照舊整機(程式稽核 P2-1)
   // 帳戶視圖(trAcctLens)的 amounts 已經是那個帳戶那一欄:不再套一次(會把非原本帳戶算成全 0)
   const c = (r || {}).config || {}, acct = TR.view === "po" && !(r && r.__acct) && typeof trPoAcct === "function" ? trPoAcct(r) : null;
-  if (acct) return trAllocCol(c, acct, trAcctLegacy(r));
+  if (acct) return trPoUnread(r) ? TR.poSeen.col : trAllocCol(c, acct, trAcctLegacy(r));
   return c.amounts && typeof c.amounts === "object" ? c.amounts : {};
 }
 /* 策略組合看的帳戶(多帳戶時一次一個;這台電腦與雲端視角同一套,雲端存 allocations 走 trSend):沒選、或選的不在清單 → 原本那個帳戶(清單第一個) */
 function trPoAcct(r) {
   if (!trMulti(r)) return null;
   const list = trAcctList(r); if (!list.length) return null;
+  if (trPoUnread(r)) return TR.poSeen.id;
   // 剛新增、回報還沒帶到的那個帳戶照舊選著(不退回原本那個帳戶,程式稽核 P2-2):那一欄全 0,存檔送進新帳戶的 id
   return list.some((a) => a.id === TR.poAcct) || (TR.poAcct && TR.poAcct === TR.poNew) ? TR.poAcct : list[0].id;
 }
 /* 策略組合的草稿是哪個帳戶的(S.poSeen,上一次看到的那個):那個帳戶被解除後 trPoAcct 會退回第一個帳戶,草稿整組丟掉、講一句(S.poGone,儲存列),
    不然會套到遞補的帳戶上。帳戶還在、用戶沒換,第一個帳戶卻換人了(別處新增了原本那個)→ 留在正在看的這個。回 true = 剛丟掉。
-   回報沒帶帳戶清單(derived)時不知道帳戶在不在:草稿留著,表畫的不是 poSeen 那個就不給存(trPoStray)。用戶自己換帳戶的地方要把 poSeen 清成 null */
+   回報沒帶帳戶清單(derived)時不知道帳戶在不在:留在 poSeen 那個、不給存(trPoUnread)。用戶自己換帳戶的地方要把 poSeen 清成 null */
 function trPoGone() {
   const S = TR, r = trReport(); if (!r || r.__acct || trCfgUnread(r)) return false;
   const was = S.poSeen, ep = trOwnerEp(S);   // ep:雲端換了帳號,上一個人的帳戶不算
-  const see = () => { const id = trPoAcct(r); return id ? { id, name: trAcctName(r, id, (v) => trVenueLabel(v, true)), ep } : null; };
+  const see = () => { const id = trPoAcct(r); return id ? { id, name: trAcctName(r, id, (v) => trVenueLabel(v, true)), ep, col: trAllocCol(r.config || {}, id, trAcctLegacy(r)) } : null; };
   if (trAcctList(r).some((a) => a.derived)) { if (!was) S.poSeen = see(); return false; }
   if (S.poNew && trAcctIn(r, S.poNew)) S.poNew = null;   // 回報帶到了:之後不見就是真的不見
   if (was && was.ep === ep && trMulti(r) && trAcctIn(r, was.id) && trPoAcct(r) !== S.poAcct) S.poAcct = was.id;
@@ -4988,7 +4994,10 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     return trLensRun(acct, () => trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct), () => {
       // 帳戶已經不在這台電腦上:框收掉,清單那一列講(不退成整機框)
       if (typeof delCtx !== "undefined" && delCtx && delCtx.startBox) { delCtx.acted = true; delClose(false); }
-      TR.startUnread = null; trAcctSaySet(TR, null, t(TR.env === "cloud" ? "macct.rej.goneC" : "macct.rej.gone")); if (TR.sig) TR.sig.set = null; trPaint();   // 雲端視角不講這台電腦(程式稽核 r2 N5)
+      TR.startUnread = null;
+      // 只是回報沒帶清單:不說它不在了,草稿還在,講在儲存列
+      if (acct.save && !trAcctGone(trReport(), acct.id)) { TR.save = "failed"; TR.saveErr = t("macct.changedSave"); TR.sig.cfg = null; srSay(TR.saveErr); trPaint(); return; }
+      trAcctSaySet(TR, null, t(TR.env === "cloud" ? "macct.rej.goneC" : "macct.rej.gone")); if (TR.sig) TR.sig.set = null; trPaint();   // 雲端視角不講這台電腦(程式稽核 r2 N5)
     });
   }
   // 第一次用真錢啟動統一策略(這台電腦):先多一道口數＋權益數的確認(renderer/president.js presFirstGate)
@@ -5781,7 +5790,7 @@ function poPaintCfg() {
   const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trPoEquity(), trPoUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), trSentHere(), trNotAppliedHere(), !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
-    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trPoVenue(), r.config, trCfgCxDraft(), trPoAcct(r), TR.poGone ? [TR.poGone, $("del-scrim").hidden] : null, trOwnerEp(TR), trPoAcct(r) ? [trPoUnbinding(trPoAcct(r)), trPoStray(trPoAcct(r))] : null, TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
+    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trPoVenue(), r.config, trCfgCxDraft(), trPoAcct(r), TR.poGone ? [TR.poGone, $("del-scrim").hidden] : null, trOwnerEp(TR), trPoAcct(r) ? [trPoUnbinding(trPoAcct(r)), trPoUnread(r)] : null, TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
   if (!trShould("cfg", box, data)) return;
   const refocus = trPosFocusOf(box);
   box.textContent = "";
@@ -6145,6 +6154,7 @@ async function trStratOpen(n, el) {
 function trPaintPosCell(td, a, pos, tc, f) {
   const pc = f.sentOn ? " pend-col" : "";
   td.textContent = ""; td.title = ""; td.className = "n pos" + pc;
+  if (f.unread) { td.className = "n pos na" + pc; td.textContent = "—"; return; }
   if (f.noSig) { td.className = "n pos na pending" + pc; td.textContent = t("po.hostOld"); return; }
   if (f.notYet) { td.className = "n pos na" + pc; td.textContent = "—"; td.title = t("tr.sigNotYet"); return; }
   const raw = a * pos, lots = f.txf ? trRoundLots(raw) : null;
@@ -6178,7 +6188,7 @@ function trAmountTable(names, stored, states) {
   const frag = document.createDocumentFragment();
   frag.appendChild(poCfgSec());
   const total = trEl("div", "pf-total"), levCfg = trEl("div", "pf-foot lev"), bar = trEl("div", "pf-savebar"), cloud = TR.env === "cloud";
-  const acct = trPoAcctHere(), owner = trOwnerEp(TR), ubOn = () => !!acct && trPoUnbinding(acct), stray = () => trPoStray(acct);   // 這張表畫的是誰的哪個帳戶:跟 names、stored 一起固定,存檔時比對(trCfOpen)
+  const acct = trPoAcctHere(), owner = trOwnerEp(TR), ubOn = () => !!acct && trPoUnbinding(acct), stray = () => trPoUnread(trReport());   // 這張表畫的是誰的哪個帳戶:跟 names、stored 一起固定,存檔時比對(trCfOpen)
   /* 雲端(spec-desktop-cloud-s4):跟本機同一張表、同一套驗證,只差三件——讀不到新狀態不給存(amounts 是整份覆蓋,
      拿舊報告當底會蓋掉別處剛改的)、存完要等主機回報才對得上(.pend 記號)、送出走 trSend(單飛 + request_id 沿用)。 */
   // 讀不到金額設定:兩個視角都擋(本機的回報也是 build_report(),amounts 一樣是整份覆蓋)
@@ -6264,7 +6274,7 @@ function trAmountTable(names, stored, states) {
     else { bar.hidden = !dirty && !routeDirty; bar.appendChild(trEl("span", "txt", cfgBad ? (cloud ? t("tr.cloud.cfgUnread") : t("tr.cfgUnreadLocal")) : stale ? t("tr.cloud.saveStale") : routeDirty ? t("tr.routeSave") : "")); }   // 有改動時只放兩顆鈕(同網頁):「尚未儲存」那句退場
     const rv = trEl("button", "pf-cancel", t("tr.revert")); rv.type = "button"; rv.dataset.fk = "revert";
     // 還原 = 回到底稿(雲端存完還沒對上時是送出的那一份);picker 的草稿一起放掉(新勾的列消失、被取消勾選的列帶原金額回來);內容變了,request_id 也跟著換(S4 §4)
-    rv.addEventListener("click", () => { if (stray()) { TR.poAcct = acct; TR.poSeen = null; } TR.edits = {}; TR.bad = {}; TR.raw = {}; TR.picked = null; TR.a1 = null; TR.ct.edits = {}; TR.ct.basis = {}; delete TR.reqIds.amounts; TR.saveUnknownAt = 0; TR.save = TR.sent && cloud ? "sent" : null; TR.saveErr = null; TR.sig.cfg = null; poPaintCfg(); $("po-h").focus(); });
+    rv.addEventListener("click", () => { TR.edits = {}; TR.bad = {}; TR.raw = {}; TR.picked = null; TR.a1 = null; TR.ct.edits = {}; TR.ct.basis = {}; delete TR.reqIds.amounts; TR.saveUnknownAt = 0; TR.save = TR.sent && cloud ? "sent" : null; TR.saveErr = null; TR.sig.cfg = null; poPaintCfg(); $("po-h").focus(); });
     if (cxDraft) {
       const cb = trEl("button", "btn-fill", t("cx.connect")); cb.type = "button"; cb.dataset.fk = "cx-draft";
       cb.disabled = saveOff(); svBtn = cb;
@@ -6407,7 +6417,7 @@ function trAmountTable(names, stored, states) {
       }
       const repaint = () => {
         const a = TR.edits[n] != null ? TR.edits[n] : stored[n] || 0;
-        trPaintPosCell(tgt, a, pos, tc, { noSig, notYet: notYet || cNotYet, txf, sentOn, clamped: paperShort ? "paper" : (tc && tc.clamped) || null });
+        trPaintPosCell(tgt, a, pos, tc, { noSig, notYet: notYet || cNotYet, txf, sentOn, clamped: paperShort ? "paper" : (tc && tc.clamped) || null, unread: stray() });
         if (gateRow) {
           const show = a > 0 && a < gate;
           if (show && !gateRow.parentNode) row.insertAdjacentElement("afterend", gateRow);
@@ -6853,8 +6863,8 @@ function trCfOpen(o) {
   if (!stored || trStored() === null || trCfgUnread(trReport())) return;   // 讀不到金額設定:兩邊都不給存
   if (cloud && (!(S.st && S.st.alive) || trCfgUnread(trReport()))) return;   // 讀不到新狀態 / 設定不給存(儲存鈕已經 disabled;這裡是第二道)
   const acct = opt.acct === undefined ? trPoAcctHere() : opt.acct, onS = (f) => (TR === S ? f() : trWith(S, f)), owner = opt.owner === undefined ? trOwnerEp(S) : opt.owner, sameOwner = () => trSameOwner(S, owner);
-  const sameAcct = () => sameOwner() && onS(() => trPoSameAcct(trReport(), acct, trPoAcctHere()));
-  const acctName = !acct ? null : S.poSeen && S.poSeen.id === acct && !trAcctIn(trReport(), acct) ? S.poSeen.name : trAcctName(trReport(), acct, (v) => trVenueLabel(v, true));
+  const sameAcct = () => sameOwner() && onS(() => trPoSameAcct(trReport(), acct, trPoAcctHere()) && !(S.view === "po" && trPoUnread(trReport())));
+  const acctName = !acct ? null : onS(() => trPoName(trReport(), acct));
   const gone = () => !!acct && onS(() => trAcctGone(trReport(), acct)), goneText = (other) => (!sameOwner() ? trGoneSaveText(S, owner, other) : gone() ? t("macct.goneUnsaved", { name: acctName }) : t(other));
   // 取消時把草稿放回去(優化的套用金額):帳戶已經不是那個就不放
   const cancel = () => { if (opt.onCancel && sameAcct()) opt.onCancel(); };
@@ -6867,7 +6877,7 @@ function trCfOpen(o) {
     if (opt.auto) { if (typeof opt.onSkip === "function") opt.onSkip(); } else if (typeof opt.onFail === "function") opt.onFail(say);
   };
   const poMulti = S.view === "po" && trMulti(trReport());
-  if (!sameAcct() || (poMulti && !opt.auto && (opt.acct === undefined || trPoStray(acct)))) { if (opt.onCancel) opt.onCancel(); refuseAcct(); return; }
+  if (!sameAcct() || (poMulti && !opt.auto && opt.acct === undefined)) { if (opt.onCancel) opt.onCancel(); refuseAcct(); return; }
   // 輸入格:raw = 用戶打的字;ct = 框裡下拉選的合約(null = 存著的那個)
   const iv = inp ? { raw: inp.initial == null ? "" : String(inp.initial), ct: inp.ct || null } : null;
   const ivVal = () => (inp.kind === "lots" ? trParseLots(iv.raw) : trParseAmount(iv.raw));
@@ -7086,6 +7096,7 @@ function trCfOpen(o) {
     // 打字／換合約:整段重算(送出的這一份、表下、標的表),主鈕的停用跟著換
     derive(); cf.sending = sending; cf.blocked = blocked; cf.sig = null; paintBody();
     if (cf.ctx && delCtx === cf.ctx) $("del-ok").disabled = blocked || inOff();
+    if (cf.gone) hold();
   }, () => !cf.firing && !$("del-ok").disabled));
   // 這支目前版的樣本外驗證沒過:輸入格下講事實,不寫建議、不上紅(canon confirm-modal;spec p3-0160 §4b)
   if (inp && opt.oosFail) frag.appendChild(trEl("p", "cf-in-ref cf-oos", t("sp.oosFail")));
@@ -7235,18 +7246,21 @@ function trCfOpen(o) {
   if (!anyChange && !blocked) { box.onOk(); return; }
   confirmBox(box);
   cf.ctx = delCtx; TR_CF.cur = cf;
+  // 擋下時框裡只留改了什麼和原因:「下一輪…有單就送」這類說明(.cf-note)跟「沒有儲存」相反,收掉
+  const notes = (off) => [body, extra].forEach((x) => x.querySelectorAll(".cf-note").forEach((p) => { p.hidden = off; }));
+  function hold() { extra.appendChild(cf.gone); notes(true); $("del-ok").disabled = true; }
   cf.paint = () => {
     const okb = $("del-ok");
     if (cf.gone && cf.goneFor) return;   // 解除了、換了人:回不來
-    if (sameAcct()) { if (cf.gone) { cf.gone.remove(); cf.gone = null; okb.disabled = cf.blocked || inOff(); } paintBody(true); return; }
+    if (sameAcct()) { if (cf.gone) { cf.gone.remove(); cf.gone = null; notes(false); okb.disabled = cf.blocked || inOff(); } paintBody(true); return; }
     // 框開著時這個帳戶不見了:留著框講原因、主鈕停用(不自己收框)。框裡講過,儲存列就不再講一次;只是回報沒帶清單的,清單回來就放開
     const say = goneText("macct.changedBox"); cf.goneFor = !sameOwner() || gone();
     if (cf.goneFor && S.poGone) { S.poGone = null; S.sig.cfg = null; if (TR === S && S.open && S.view === "po") poPaintCfg(); }
     if (cf.gone && cf.gone.textContent === say) return;
     if (cf.gone) cf.gone.remove();
-    cf.gone = trEl("p", "cf-block cf-err", say); cf.gone.setAttribute("role", "alert"); extra.appendChild(cf.gone);
+    cf.gone = trEl("p", "cf-block cf-err", say); cf.gone.setAttribute("role", "alert");
     if (document.activeElement === okb) $("del-cancel").focus();
-    okb.disabled = true;
+    hold();
   };
 }
 /* 開著的存金額框:新報告到了(trPoll)只看會不會送單翻面了沒(翻面才重畫,見 trCfOpen 的 paintBody)。框收掉就停 */
@@ -8054,10 +8068,10 @@ function trPaintAcctTrig() {
   if (!on) { if (b) { if (document.activeElement === b) $("tr-h").focus(); b.remove(); } if (trAcctMenuOn) trAcctMenuClose(false); return; }
   if (!b) { b = trEl("button", "acct-trig"); b.type = "button"; b.id = "tr-acct-trig"; b.setAttribute("aria-haspopup", "menu"); b.addEventListener("click", () => (trAcctMenuOn ? trAcctMenuClose(true) : trAcctMenuShow(b))); tb.insertBefore(b, $("tr-tb-mode")); }
   // 策略組合頁:觸發器就是那一頁的帳戶選單(設計稽核 r2 N4,= 網頁 pfAcctTrigger(false)):寫看著的那個帳戶,選單不列「全部帳戶」
-  const po = TR.view === "po", list = trAcctList(r, (v) => trVenueLabel(v, true)), a = po ? list.find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), label = a ? a.name : t("macct.all");
+  const po = TR.view === "po", list = trAcctList(r, (v) => trVenueLabel(v, true)), lost = po && trPoUnread(r), a = lost ? { id: TR.poSeen.id, name: TR.poSeen.name, venue: trAcctVenue(TR.poSeen.id) } : po ? list.find((x) => x.id === trPoAcct(r)) || null : trScopeAcct(r), label = a ? a.name : t("macct.all");
   // n = 沒在下單的帳戶(= 網頁):開通中、起不來的照理會下單,不算
   // 看著哪個範圍,紅點只講那個範圍(設計稽核 §3.6);選單裡別的帳戶照亮
-  const alerts = (a ? [a] : list).filter((x) => trAcctRowView(TR.st, x).dot === "red").length, n = a ? 0 : list.filter((x) => { const s = trAcctStateHere(r, x); return !trAcctRuns(s) && s !== "unknown" && !trAcctNoRow(TR.st); }).length;
+  const alerts = (lost ? [] : a ? [a] : list).filter((x) => trAcctRowView(TR.st, x).dot === "red").length, n = a ? 0 : list.filter((x) => { const s = trAcctStateHere(r, x); return !trAcctRuns(s) && s !== "unknown" && !trAcctNoRow(TR.st); }).length;
   const sig = JSON.stringify([LANG, label, alerts, n, trAcctMenuOn, po, a && a.venue]);
   if (b.dataset.sig === sig) return;
   b.dataset.sig = sig; b.textContent = "";
@@ -8111,7 +8125,7 @@ function trAcctMenuClose(refocus) {
 // 換範圍:選了帳戶時策略組合也帶到這個帳戶(有草稿先問,同網頁 pfPoSwitch);全部只換頁首。策略組合頁的觸發器也走這裡
 function trSetScope(id, then) {
   const S = TR, go = () => { S.scope = id; S.sig.pos = S.sig.assets = S.sig.hist = null; if (id && id !== trPoAcct(trReport())) { S.poAcct = id; S.poSeen = null; S.edits = {}; S.raw = {}; S.picked = null; S.ct.edits = {}; S.sig.cfg = null; S.poGone = null; } trackEvent("macct_scope", { to: S.env === "cloud" ? (id ? "c_one" : "c_all") : (id ? "l_one" : "l_all") }); trPaint(); if (then) then(); };
-  if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trAcctName(trReport(), trPoAcct(trReport()), (v) => trVenueLabel(v, true)) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
+  if (id && id !== trPoAcct(trReport()) && trUnsaved()) { confirmBox({ title: t("macct.switchTitle", { name: trPoName(trReport(), trPoAcct(trReport())) }), lines: [], ok: t("macct.switchOk"), opener: $("tr-acct-trig"), onOk: go }); return; }
   go();
 }
 /* api 的電腦版名單(account_status.can_add_local,B0):一分鐘問一次;問不到、沒欄位都當不能新增 */
