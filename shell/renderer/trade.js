@@ -2658,11 +2658,12 @@ function trAllocLanded(S, f) { return !!f.col && ["same", "changed"].indexOf(trS
    draft = 送的就是手上這份草稿(trDraftSig):換帳戶時不算沒存 */
 function trAllocSend(S, acct, draft) {
   const a = acct || null, p = trAllocRec(S), was = p && p.acct === a && p.col ? p : null;
-  S.allocInflight = { acct: a, at: Date.now(), was, draft: draft || null, before: [trSentBeforeOf(S, a)].concat(was ? [was.col].concat(was.before) : trSentPrior(S, a)) };
+  return (S.allocInflight = { acct: a, at: Date.now(), was, draft: draft || null, before: [trSentBeforeOf(S, a)].concat(was ? [was.col].concat(was.before) : trSentPrior(S, a)) });
 }
-function trAllocAck(S, acct, res, col) {
-  const f = S.allocInflight, ok = !!(res && res.ok);
-  if (!f || f.col || f.acct !== (acct || null)) return;
+// f = 送出時 trAllocSend 回的那一筆。回條晚到、手上已經是別筆(換過主機、又存了一次)就不寫:寫了會拿上一台的金額當底稿
+function trAllocAck(S, f, res, col) {
+  const ok = !!(res && res.ok);
+  if (!f || S.allocInflight !== f) return;
   S.allocInflight = ok || trKindOf(res) === "unknown" ? { acct: f.acct, at: Date.now(), ok, col, before: f.before } : f.was;
 }
 function trDraftSig(S) { return JSON.stringify([S.edits, S.raw || null, S.picked ? [...S.picked].sort() : null, S.ct.edits]); }
@@ -5330,17 +5331,18 @@ async function trSaveAcctStart(S, o) {
   const { acct } = o, ctx = delCtx, open = () => !!ctx && delCtx === ctx && !$("del-scrim").hidden, cloud = S.env === "cloud", gated = o.cmd === "resume_wait";
   const owner = acct.owner === undefined ? trOwnerEp(S) : acct.owner;   // 開框那一刻是誰(trCfOpen):每一次送之前比
   const wait = (ms) => new Promise((x) => setTimeout(x, ms)), rep = () => (S.st && S.st.report) || {};
+  let base = acct.stored;   // 每一次送之前比的底稿:開框那一份;暖機存過 0 之後是存進去的那一份
   const send = async (col, waitAcct) => {
     if (!trSameOwner(S, owner)) return { ok: false, signin: true };
-    if (!out && !trPoElsewhere(S, id) && trWith(S, () => trBaseMoved(acct.stored, true))) return { ok: false, text: t("macct.changedBox") };   // 開框之後別支在別處改了:照開框那份送會寫回去
+    if (!trPoElsewhere(S, id) && trWith(S, () => trBaseMoved(base, true))) return { ok: false, text: t("macct.changedBox") };   // 開框之後別支在別處改了:照開框那份送會寫回去
     if (!trAcctIn(rep(), id)) return { ok: false, text: t(trAcctGone(rep(), id) ? "macct.goneUnsaved" : "macct.changed", { name: acct.name }) };
     const busy = trAllocBusy(S, acct.id, Date.now());
     if (busy) return { ok: false, text: t("macct.allocPending", { name: trAcctName(rep(), busy, (v) => trVenueLabel(v, true)) }) };
     const al = trAllocWith(rep().config || {}, acct.id, trAcctLegacy(rep()), col), args = waitAcct ? { allocations: al, wait_account: acct.id } : { allocations: al };
     if (cloud) { const key = trAllocKey(acct.id, al) + (waitAcct ? "|wait" : ""); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
-    trAllocSend(S, acct.id, col === acct.save ? trDraftSig(S) : null);
+    const rec = trAllocSend(S, acct.id, col === acct.save ? trDraftSig(S) : null);
     const res = cloud ? await trSend(S, "amounts", args, null, undefined, owner) : await S.api.tradeSend("amounts", args);
-    trAllocAck(S, acct.id, res, trAllocCol({ allocations: al }, acct.id, null));
+    trAllocAck(S, rec, res, trAllocCol({ allocations: al }, acct.id, null));
     if (trNotOwner(res)) return { ok: false, signin: true };
     return { ok: !!(res && res.ok), res, al };
   };
@@ -5363,7 +5365,13 @@ async function trSaveAcctStart(S, o) {
       let tried = Date.now();
       const z = await send(zero, false);
       if (!z.ok) out = z;
-      else for (;;) {
+      else {
+        base = trAllocCol({ allocations: z.al }, acct.id, null);
+        // 這個帳戶更早存的那一筆(等回報中、或已經講「主機還沒套用」)不再算數:留著的話底稿是那一筆,上面那一比就失效
+        if (cloud && S.sent && S.sentAcct === acct.id) Object.assign(S, { sent: null, sentAcct: null, sentBefore: null, save: null });
+        if (cloud && S.notApplied && S.notAppliedAcct === acct.id) Object.assign(S, { notApplied: null, notAppliedCt: null, notAppliedAcct: null });
+      }
+      if (z.ok) for (;;) {
         await wait(TR_WARM_POLL_MS);
         if (!open()) { left = true; break; }
         if (Date.now() > until) break;   // out 還是 NO_SIGNAL_YET 那一次:框底講訊號還沒算出來
@@ -7250,10 +7258,10 @@ function trCfOpen(o) {
         if (poA) sentAl = trWith(S, () => { const rr = trReport(); return trAllocWith((rr || {}).config || {}, poA, trAcctLegacy(rr), step.amounts); });
         // 雲端 request_id 沿用鍵:多帳戶是帳戶＋整份 allocations,單帳戶是金額＋合約
         if (cloud) { const key = poA ? trAllocKey(poA, sentAl) : trAmountsKey(step.amounts) + JSON.stringify(step.contracts || null); if (S.reqFor.amounts !== key) delete S.reqIds.amounts; S.reqFor.amounts = key; }
-        trAllocSend(S, poA, sp ? null : sentDraft);   // 策略頁那條只送一支,策略組合頁的草稿沒送
+        const rec = trAllocSend(S, poA, sp ? null : sentDraft);   // 策略頁那條只送一支,策略組合頁的草稿沒送
         if (poA) res = cloud ? await trSend(S, "amounts", { allocations: sentAl }, null, undefined, owner) : await S.api.tradeSend("amounts", { allocations: sentAl });
         else res = cloud ? await trSend(S, "amounts", step, null, undefined, owner) : await S.api.tradeSend("amounts", step);
-        trAllocAck(S, poA, res, poA ? trAllocCol({ allocations: sentAl }, poA, null) : Object.assign({}, step.amounts));
+        trAllocAck(S, rec, res, poA ? trAllocCol({ allocations: sentAl }, poA, null) : Object.assign({}, step.amounts));
         if (poA && res && res.ok && trAllocMulti(sentAl)) trackEvent("macct_alloc", { env: cloud ? "c" : "l" });
         if (!(res && res.ok)) break;
         done++;
