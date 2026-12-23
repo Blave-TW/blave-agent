@@ -1579,8 +1579,8 @@ def _last_order_before(path, venue):
     vid = venue_of(venue)
     files, wrote = [path, president_vault.park_side(path)], []
     try:
-        for lib in (f'lib.{vid}_vault', f'lib.order_{vid}'):
-            files.append(getattr(importlib.import_module(lib), 'LAST_ORDER_PATH', None))
+        for lib in (importlib.import_module(f'lib.{vid}_vault'), importlib.import_module(f'lib.order_{vid}')):
+            files.append(getattr(lib, 'LAST_ORDER_PATH', None))
         files += getattr(president_vault, 'unparked_files', lambda p: [])(path)
         for f in filter(None, files):
             try:
