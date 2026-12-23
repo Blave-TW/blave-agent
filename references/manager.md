@@ -342,8 +342,10 @@ starts at `seeded_at`. A machine with one account has `seeded_at` only. If the f
 not parse, the first account to run sets it aside as `ledger_seed.json.corrupt`, writes its own
 baseline and lists the other accounts that ever filled in `awaiting_baseline`: each takes its own (it
 adopts what it holds, never buys it again) and leaves the list; until then its book is not read at
-all and close-all says so. An account that never filled has nothing of the bot's: it starts at zero. A file that is only locked is never replaced: the
-round sends nothing and reads it again.
+all and close-all says so. A venue bound beside that no reconciler runs for stays on it until
+`manager/seed_ledger.py --account <id>`. An account that never filled has nothing of the bot's: it starts at zero. A file that is only locked is never replaced: the
+round sends nothing and reads it again; after 10 minutes one order error says so (check the file's
+owner and permissions — never delete the file).
 
 **A member without its first signal.** A funded, routed strategy in `amounts` with no
 `state.json` yet (it just joined — the runtime moved its old one to `state.json.prejoin` — or

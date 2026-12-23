@@ -12,6 +12,7 @@ move the machine's one `seeded_at`: the other account's book read empty and it b
   ⑧ manager/seed_ledger.py: --account
 Run: .venv/bin/python tests/check_ledger_seed_accounts.py
 """
+import json
 import os
 import shutil
 import subprocess
@@ -206,6 +207,66 @@ for account in (None, A):
         os.remove(os.path.join(ws, w.SEED)) if body is None else w.put(ws, w.SEED, body)
         r = w.rounds(ws, account, 3)
         check(quiet(r, 100.0) and "account_seeded_at" not in w.seed(ws), f"⑤ lost ({body!r}): rebuilt, nothing bought", r)
+
+# …that traded on another exchange before (its fills are in the log, its key is gone, or still bound beside)
+OKX = ('{"ts": "2026-12-05T00:00:00", "symbol": "BTCUSDT", "signed_diff": 40.0, "exchange": "okx", '
+       '"legs": [{"signed_diff": 40.0, "signed_qty": 0.0004, "executed_qty": 0.0004}]}\n')
+for account in (None, A):
+    for how in ("reseed", "broken", "gone"):
+        ws = w.make(accounts=(A,), seed=w.OLD)
+        w.put(ws, w.LOG, OKX)
+        w.rounds(ws, account, 1)
+        if how == "reseed":
+            w.run(ws, account, "pf.seed_ledger(positions, absorb=True, "
+                               "get_qty_fn=lambda: {'BTCUSDT': acct() / PX})")
+        else:
+            w.put(ws, w.SEED, "{") if how == "broken" else os.remove(os.path.join(ws, w.SEED))
+        r = w.rounds(ws, account, 3)
+        s = w.seed(ws)
+        check(quiet(r, 100.0) and "awaiting_baseline" not in s and s["seeded_at"], f"⑤ okx before, now one account, {how} "
+              f"(BLAVE_ACCOUNT={account}): nothing bought, nobody left waiting", (r, s))
+        r = w.run(ws, account, "result = pf.ledger_positions('okx')")
+        check(r["result"] == ({"BTCUSDT": {"side": "long", "size": 40.0, "qty": 0.0004, "netted": 0.0}} if how == "reseed" else {}),
+              f"⑤ its old book there reads: kept beside a reseed, empty after a lost file ({how})", r)
+ws = w.make(accounts=(A, "okx"), seed=None)
+w.put(ws, w.LOG, OKX)
+w.run(ws, None, "pf.seed_ledger(None)")
+check(w.seed(ws).get("awaiting_baseline") == ["okx"], "⑤ still bound beside: it waits for its own", w.seed(ws))
+w.run(ws, "okx", "pf.seed_ledger(None)")
+check("awaiting_baseline" not in w.seed(ws), "⑤ and seed_ledger --account is the way out", w.seed(ws))
+
+# the seed locked while a filled close writes off its rest: the fill is logged, nothing is sent twice
+ws = w.make(accounts=(A,))
+w.rounds(ws, None, 1)
+w.put(ws, "strategies/good/state.json", {"symbol": "BTCUSDT", "position": 0})
+r = w.run(ws, None, '''
+real, on = pf.load_json, []
+def locked(path, *a, **k):
+    if path == pf._LEDGER_SEED_PATH and on and pf._seed_held['depth']: raise PermissionError(13, 'locked')
+    return real(path, *a, **k)
+pf.load_json = locked
+def place(symbol, signed_diff, asset_spec, reduce_only=False, exchange=None, contributors=None):
+    fill = min(abs(signed_diff), max(acct() - 4, 0))      # 4 USD is below what the venue sells
+    on.append(1)
+    if fill:
+        sent.append(-round(fill, 2)); json.dump(acct() - fill, open(F, "w"))
+    return {"avg_price": PX, "executed_qty": fill / PX, "exchange": exchange, "writeoff": "below the minimum"}
+rounds.__globals__['place'] = place
+first = rounds(1)
+lines = open(pf._ORDERS_LOG_PATH).read().count('"SELL"')
+del on[:]
+pf.load_json = real
+
+result = [first, lines, rounds(2)]
+''')
+check(r["result"][1] == 1 and r["sent"] == [-96.0] and not any(r["result"][2]) and r["book"] == {"BTCUSDT": r["acct"]},
+      "③ locked in the middle of a round, at a write-off: the fill is in the log, one order, the book is what is held", r)
+
+# locked for good: said once
+ws = opened()
+r = w.run(ws, A, LOCK + "pf._BASELINE_FALLBACK_S = 0\nresult = rounds(9)\npf.load_json = real")
+rows = [x for x in json.loads(w.raw(ws, "manager/order_errors.json") or b"[]") if "ledger" in x["error"]]
+check(len(rows) == 1 and "exits included" in rows[0]["error"] and r["sent"] == [], "③ locked for good: one order error says so", rows)
 
 # ── ⑥ _zeroed_since ──
 ws = opened()

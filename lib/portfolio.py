@@ -1333,6 +1333,16 @@ def _covered(seed, venue):
     return _book_key(venue) not in seed['awaiting_baseline']
 
 
+def _bound_beside(venue):
+    """The accounts bound here, `venue` among them; None when .env does not say so (unreadable)."""
+    try:
+        from lib import accounts
+        bound = {a for a, r in accounts.accounts().items() if r['bound']}
+    except Exception:
+        return None
+    return bound if _book_key(venue) in bound else None
+
+
 def _with_baseline(seed, venue, rows, pending, now):
     """`seed` with `venue`'s part replaced by a baseline taken now; every other account's rows, cutoff and
     waiting symbols stay. A machine with one account keeps the one `seeded_at`. Raises when the order log cannot be
@@ -1349,10 +1359,10 @@ def _with_baseline(seed, venue, rows, pending, now):
         doc['account_seeded_at'] = {**seed['account_seeded_at'], venue: now}
         doc['awaiting_baseline'] = [a for a in seed['awaiting_baseline'] if a != venue]
         if not seed['seeded_at']:
-            # no baseline here (a lost file): an account that filled may hold what this one cannot tell. One that
-            # never did has nothing of the bot's: it starts here, what is on it is the user's
-            doc.update(seeded_at=now, own_only_basis=1,
-                       awaiting_baseline=sorted(filled - set(doc['account_seeded_at'])))
+            # no baseline here (a lost file): an account bound beside that filled may hold what this one cannot
+            # tell. One that never did has nothing of the bot's: it starts here, what is on it is the user's
+            awaiting = (filled - set(doc['account_seeded_at'])) & (_bound_beside(venue) or filled)
+            doc.update(seeded_at=now, own_only_basis=1, awaiting_baseline=sorted(awaiting))
     else:
         doc.update(seeded_at=now, own_only_basis=1, account_seeded_at={}, awaiting_baseline=[])
     doc['symbols'].update(rows)
@@ -2322,6 +2332,7 @@ _STUCK_REASONS = ('state_unreadable', 'error', 'qty_mismatch', 'no_venue')
 _BASELINE_FALLBACK_ROUNDS = 3
 _BASELINE_FALLBACK_S = 600
 _baseline_wait = None  # {'reason', 'since', 'rounds'} of the current stuck wait
+_baseline_error_told = False
 
 
 def _baseline_stuck(waiting):
@@ -6393,7 +6404,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # an order the venue took without a known outcome holds its symbol's entries, never the round
     parked = _settle_parked()
 
-    global _wait_state_loaded
+    global _wait_state_loaded, _baseline_error_told
     wait_fresh = halted_at_start or not _wait_state_loaded
     _wait_state_loaded = True
     try:
@@ -6445,6 +6456,14 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
             # no exit either. Adopt what is certain; what could not be read is
             # left to the user, and said so (never guessed as the bot's).
             needs_baseline = _auto_baseline(target, actual, config, fallback=True)
+            if (needs_baseline or {}).get('reason') == 'error':
+                # not to be decided without the file (the seed or the order log cannot be read): said, one row
+                _record_order_error('*', book_venue(), f"ledger: {needs_baseline.get('error')} — Blave can't tell its "
+                                    "positions from yours and sends nothing, exits included, until it reads again",
+                                    repeat=_baseline_error_told)
+                _baseline_error_told = True
+        if needs_baseline is None:
+            _baseline_error_told = False
         if needs_baseline is None:
             # the coins this baseline just left waiting stay out of THIS round too —
             # another, readable strategy on the same coin must not trade it now

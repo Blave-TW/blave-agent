@@ -665,6 +665,15 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("lib/execute.py", "'execute'", "f'TWAP crashed mid-run for {symbol} — its fills may be missing from the ledger; "
      "verify positions before resuming'", ()): (TEXT, ["TWAP crashed"]),
     ("lib/portfolio.py", "'reconciler'", "reason[:200]", ("unconfirmed",)): (TEXT, ["binance timeout"]),
+    # a line of orders.jsonl that cannot be read; a strategy whose state cannot be read and is held nowhere; a fill
+    # whose quantity is not a number, in a half-updated workspace
+    ("lib/portfolio.py", "'reconciler'", "_BAD_LINE_REASON[_machine_lang()]", ()):
+        (TEXT, ["成交紀錄有一行讀不懂", "One line of the fill log can't be read"]),
+    ("lib/portfolio.py", "'reconciler'", "_unplaced_reason(unplaced)", ()): (TEXT, ["策略 x 的 state.json 讀不懂", "Strategy x: its"]),
+    ("lib/portfolio.py", "'reconciler'", "f'{msg} — check the position, tell the agent what filled'[:200]", ()):
+        (TEXT, ["the fill's executed_qty is not a number"]),
+    ("lib/execute.py", "'execute'", "f'{symbol}: {msg} — check the position, tell the agent what filled'[:200]", ()):
+        (TEXT, ["BTCUSDT: twap: the fill's vwap is not a number"]),
     ("lib/portfolio.py", "'portfolio'", "f'orders.jsonl write failed ({e}) — the ledger just missed a real fill; verify "
      "positions before resuming'", ()): (TEXT, ["orders.jsonl write failed"]),
     # Hyperliquid API wallet gone / a main key / a foreign agent (spec hyperliquid v10 §3.5): source portfolio is held,
