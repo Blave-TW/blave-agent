@@ -1049,6 +1049,7 @@ def claim_demo_funds(env, amount=100000):
     10,000,000 lifetime cap."""
     if _bases(env) != [DEMO_URL]:
         raise ValueError("claim_demo_funds only works with BINGX_DEMO=true")
+    guard.refuse_in_preview("demo top-up")   # no intent: _request would pass it without a gate
     return _request("POST", "/openApi/swap/v2/trade/getVst", env, {
         "adjustType": "0", "amount": str(int(amount)),
     })

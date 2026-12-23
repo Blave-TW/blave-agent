@@ -218,6 +218,9 @@ for v in libs:
                 continue
             if m_mod._order_intent(n.args[mi].value, pth, {}) is None and (v, pth) not in UNCLASSIFIED_OK:
                 unclassified.append(f"{n.args[mi].value} {pth}")
+            if (v, pth) in UNCLASSIFIED_OK and not any(_is_guard_call(c, "refuse_in_preview") and c.lineno < n.lineno
+                                                       for c in ast.walk(_func_of(n))):
+                unclassified.append(f"{pth} goes out in a signal_preview run")
         check(not unclassified, f"{v}: every non-GET _request path has an intent {unclassified or ''}")
     # N4: Capital refuses before the SKCOM login, not only inside _send
     if v == "capital":
