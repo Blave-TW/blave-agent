@@ -5157,7 +5157,7 @@ msgid "tr.ov.evCloseAllFailDoPaper"
 msgstr "Ask your agent to close them."
 
 msgid "tr.ov.evManualCloseQueued"
-msgstr "Not closed on {broker}: the last close there is not reported yet. Check your orders in {broker}’s app before closing there."
+msgstr "Not closed on {broker}: the last order’s result isn’t confirmed yet. Check your orders in {broker}’s app before closing there."
 
 msgid "tr.ov.evCloseWaitOpen"
 msgstr "{broker} has the close order, but you won’t know if it filled until the {open} open (Taiwan time). Don’t press again or close the position yourself before {at}."
@@ -5194,7 +5194,7 @@ msgid "tr.ov.evUnxNoReport"
 msgstr "{broker} hasn’t reported whether the close filled."
 
 msgid "tr.ov.evUnxQueued"
-msgstr "Not closed on {broker}: the last close there is not reported yet."
+msgstr "Not closed on {broker}: the last order’s result isn’t confirmed yet."
 
 msgid "tr.ov.evUnxLag"
 msgstr "Not closed on {broker}: Blave hasn’t read the latest positions yet."
@@ -11775,7 +11775,7 @@ msgid "tm.evCloseQueued"
 msgstr "{broker} positions not closed"
 
 msgid "tm.evCloseQueuedNote"
-msgstr "The last close is not reported yet. Check your orders in your broker app before closing there."
+msgstr "The last order’s result isn’t confirmed yet. Check your orders in your broker app before closing there."
 
 msgid "tm.evCloseNoReport"
 msgstr "{broker} close not reported yet"

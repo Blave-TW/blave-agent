@@ -145,19 +145,26 @@ function trPresLoginStopped(r, id) { return trPresStopped(r, id) && String(r.pre
 function trPresLoginHeld(r, id) { const c = id === "president" && r && r.president_connect; return !!c && typeof c === "object" && !trPresWip(r, id) && (trPresLoginStopped(r, id) || (!!c.login_stop && typeof c.login_stop === "object")); }
 // 對帳程式還活著、看起來在跑,其實統一的單全被擋:這一態不准寫「執行中」(標題下那一行、頂列、切換器同一個判準)
 /* 台指期那幾種不是交易所拒單的 P1(manager/reconciler KIND_*):照 kind 換標題,不掛「下單失敗」;原文是 Blave 自己寫的句子,照原句(同 api agent_overview) */
-/* 帳本那五種(lib/portfolio._ACCOUNT_SAY、_tell_left_open,manager/flatten._say_unclear):機器自己寫整句,不是下單失敗。前三種 symbol 是 "*"(整個帳戶)。
-   值 = [真錢, 模擬] 的級別,同 api agent_events.SPECS、_PAPER_LEVEL、網頁 pfBookKind */
-const TR_BOOK_KIND = { order_records_unread: [1, 2], signal_gate_unread: [2, 2], hand_close_broken: [1, 3], close_book_unclear: [1, 3], position_left_open: [1, 3] };
-function trBookLevel(kind, exchange) { return typeof kind === "string" && Object.prototype.hasOwnProperty.call(TR_BOOK_KIND, kind) ? TR_BOOK_KIND[kind][trAcctVenue(String(exchange || "")) === "paper" ? 1 : 0] : null; }
+/* 帳本那七種(lib/portfolio._ACCOUNT_SAY、_tell_left_open、tell_close_seen_filled,manager/flatten._say_unclear):機器自己寫整句,不是下單失敗。
+   前三種與最後一種 symbol 是 "*"(整個帳戶)。值 = [真錢, 模擬] 的級別,同 api agent_events.SPECS、_PAPER_LEVEL、網頁 pfBookKind。
+   hand_close_unread 看 symbols 有沒有標的分兩級(同 api hand_unread_names):有 = 那幾個連平倉與停損都不送;沒有 = 只停新倉,同 signal_gate_unread */
+const TR_BOOK_KIND = { order_records_unread: [1, 2], signal_gate_unread: [2, 2], hand_close_broken: [1, 3], close_book_unclear: [1, 3], position_left_open: [1, 3], close_seen_filled: [1, 3], hand_close_unread: [1, 2] };
+// 那一句自己帶標的的兩種:後面不再接代號;看帳戶上還有沒有部位,不看差額
+const TR_BOOK_SELF = ["position_left_open", "close_seen_filled"];
+function trBookKind(kind, d) {
+  if (typeof kind !== "string" || !Object.prototype.hasOwnProperty.call(TR_BOOK_KIND, kind)) return null;
+  return TR_BOOK_KIND[kind === "hand_close_unread" && !/[^\s,]/.test(String((d && d.symbols) || "")) ? "signal_gate_unread" : kind];
+}
+function trBookLevel(kind, d) { const k = trBookKind(kind, d); return k ? k[trAcctVenue(String((d && d.exchange) || "")) === "paper" ? 1 : 0] : null; }
 // book_unclear = 帳本分不清楚、先不開新倉(lib/portfolio,只在部位表與事件列)。這幾種都照原句印、前面不加字(同網頁 pfOrderErrLine)
 const TR_OWN_WORDS = ["book_unclear", ...Object.keys(TR_BOOK_KIND)];
-/* 部位表用 line／red,事件列用 head／note／code(第一句當標題、其餘當說明,同網頁 pfBookSplit;句點寫成 \u 跳脫,renderer 不放中文字面);別的列、沒帶原句回 null。
-   前面的「close-all: 」是給畫面認平倉用的,不印。code = 標的:整個帳戶的("*")沒有,「可能有部位沒平到」那句自己帶。
-   red = 真錢 P1:要用戶自己去看、去平的那兩種停著也紅,其他兩種只在下單中才會出事(同網頁 pfOrderErrLine) */
+/* 部位表用 line／red,事件列用 head／note／code(標題切在第一個句號或冒號、其餘當說明,同網頁 pfBookSplit;標點寫成 \u 跳脫,renderer 不放中文字面);別的列、沒帶原句回 null。
+   前面的「close-all: 」是給畫面認平倉用的,不印。code = 標的:整個帳戶的("*")沒有,TR_BOOK_SELF 那兩種的句子自己帶。
+   red = 真錢 P1:要用戶自己去看、去平的那三種停著也紅,其他的只在下單中才會出事(同網頁 pfOrderErrLine) */
 function trBookRow(e, live) {
-  const lv = e && typeof e === "object" ? trBookLevel(e.kind, e.exchange) : null, line = lv === null ? "" : String(e.error || "").replace(/^close-all:\s*/, "").trim().slice(0, 300);
+  const lv = e && typeof e === "object" ? trBookLevel(e.kind, e) : null, line = lv === null ? "" : String(e.error || "").replace(/^close-all:\s*/, "").trim().slice(0, 300);
   if (!line) return null;
-  const m = /^(.+?)(?:\u3002|\.(?=\s))\s*(.+)$/.exec(line), self = e.kind === "position_left_open";
+  const m = /^(.+?)(?:[\u3002\uff1a]|[.:](?=\s))\s*(.+)$/.exec(line), self = TR_BOOK_SELF.includes(e.kind);
   return { head: m ? m[1] : line, note: m ? m[2] : null, code: self || !e.symbol || e.symbol === "*" ? null : String(e.symbol).replace(/@spot$/, ""), tip: null, line, red: lv === 1 && (!!live || self || e.kind === "close_book_unclear") };
 }
 const TR_TW_NOTICE = { clock_skew_hold: "tr.ov.evClockHold", tw_entry_hold: "tr.ov.evTwHold", tw_clock_unchecked: "tr.ov.evClockUnchecked" };
@@ -2071,15 +2078,17 @@ function trLiveOrderErrs(errs, pending, ctx) {
   errs.forEach((e) => {
     if (!e || typeof e !== "object" || e.released === true || trCloseResumed(e)) return;   // 已解除的停車單(lib/portfolio.mark_park_released)不是現況
     const put = (key) => { const prev = out.get(key); if (!prev || last(e) >= last(prev)) out.set(key, e); };
-    /* 整個帳戶的那三種:每一種各一行、畫在表底,不佔 "*"(整家沒平成)那一格。讀回來機器會標 released;
+    /* 整個帳戶的那幾種:每一種各一行、畫在表底,不佔 "*"(整家沒平成)那一格。讀回來機器會標 released;
        自己平掉的紀錄壞了沒有解除這回事:帳本裡還有部位才算數(出場才可能平錯) */
-    if (e.symbol === "*" && trBookLevel(e.kind, e.exchange) !== null) { if (e.kind !== "hand_close_broken" || (ctx && ctx.open.size)) put("*" + e.kind + "|" + (e.account || e.exchange || "")); return; }
-    // 帳本那兩種看帳戶上還有沒有部位:帳本已經是 0,要用戶自己去平的是帳戶裡那一份
+    if (e.symbol === "*" && trBookLevel(e.kind, e) !== null) { if (e.kind !== "hand_close_broken" || (ctx && ctx.open.size)) put("*" + e.kind + "|" + (e.account || e.exchange || "")); return; }
+    // 帳本那三種看帳戶上還有沒有部位:帳本已經是 0,要用戶自己去平的是帳戶裡那一份
     const held = (key) => !!(ctx && ctx.held && ctx.held.has(key));
     const closeAll = trIsCloseAll(e.error), tw = trTwFutVenue(e.exchange);
     let k = tw && (closeAll || e.exchange !== "capital") ? trTwFutCanon(e.symbol) : trCanonKey(e.symbol);
     // 一列講好幾個商品(「MXF,TMF」):掛在第一個還開著的那一列
     if (closeAll && ctx && String(e.symbol).indexOf(",") > 0) { const ks = String(e.symbol).split(",").map(tw ? trTwFutCanon : trCanonKey); k = ks.find((x) => ctx.open.has(x)) || ks[0]; }
+    // 全部平倉寫的那列前面也有 close-all:,一樣看帳戶。之後的成交不收:剩下幾口平掉不等於那一筆成交了,等機器標 released
+    if (e.kind === "close_seen_filled") { if (held(k)) put(k); return; }
     if (closeAll) {
       if (!ctx || ctx.running) return;
       if (k === "*" ? !(tw && ctx.twOpen) : !ctx.open.has(k) && !(e.kind === "close_book_unclear" && held(k))) return;
@@ -2129,7 +2138,7 @@ function trOrderErrRaw(err) { return String(err == null ? "" : err).replace(/^(?
    ③ 不是在這個視角這次按「啟動下單」之前發生的(按下到第一輪對帳之間,上一段的失敗還是「最近一輪」那筆)。
    時間讀不出來(舊檔 / 壞欄位)就不降:失敗不能被講小 */
 function trErrLoud(e, headState, startAt, lastRec) {
-  if (headState !== "running" && headState !== "unconfirmed" || trBookRow(e)) return false;   // 帳本那五種顏色看 trBookRow 的 red
+  if (headState !== "running" && headState !== "unconfirmed" || trBookRow(e)) return false;   // 帳本那幾種顏色看 trBookRow 的 red
   const em = trMs(e && e.ts), lm = trMs(lastRec && lastRec.ts);
   if (em == null) return true;
   if (lm != null && em < lm) return false;
@@ -10079,7 +10088,7 @@ function trEvLevel(type, d) {
   if (trExUnreachP1(type, d)) return 1;
   const cc = trCloseCase(type, d);
   if (cc) return TR_CLOSE_CASE[cc][0];
-  const bookLv = trBookLevel(type, d.exchange);
+  const bookLv = trBookLevel(type, d);
   if (bookLv !== null) return bookLv;
   if (type === "order_error" && trCloseResumed(d)) return 3;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
@@ -10736,7 +10745,7 @@ function trOvEvents(r, z) {
         return;
       }
       const book = trBookRow(e);
-      if (book) { trEvBody(body, book.head, book.note, trBookLevel(e.kind, e.exchange), null, e.count, book.code); return; }
+      if (book) { trEvBody(body, book.head, book.note, trBookLevel(e.kind, e), null, e.count, book.code); return; }
       if (TR_OWN_WORDS.includes(e.kind) && raw) { body.append(trEl("span", "", raw.slice(0, 300)), " ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); return; }
       if (TR_TW_NOTICE[e.kind]) { body.appendChild(trEl("span", "err", t(TR_TW_NOTICE[e.kind]))); tail(raw.slice(0, 300)); return; }
       // 統一回覆休市、下個時段再送(kind broker_session_closed;api P3):一般字、照 kind 組句(不印機器原句,design review M8),不掛「下單失敗」

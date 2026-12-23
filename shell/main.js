@@ -5441,7 +5441,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_clock_skew_hold: "TAIEX futures entries paused", ev_clock_skew_hold_n: "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it.",
   ev_manual_close_required: "Capital positions still open", ev_manual_close_required_n: "This computer can't sign in to Capital's order API. Close them in Capital's trading software.",
   ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. Check your orders in your broker app before closing there.",
-  ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Check your orders in your broker app before closing there.",
+  ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last order’s result isn’t confirmed yet. Check your orders in your broker app before closing there.",
   ev_manual_close_required_no_fill_n: "The position is still open. Close it in your broker app.",
   ev_close_unconfirmed: "{broker} close not reported yet", ev_close_unconfirmed_n: "Check your orders in your broker app before closing there.",
   ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",

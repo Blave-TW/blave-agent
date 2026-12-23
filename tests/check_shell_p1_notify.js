@@ -181,7 +181,7 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("manual_close_required:認不得的組合照舊當拒單(統一沒有身分問題、新 reason)",
     pick(MC({ exchange: "president", reason: "identity" })).type === "order_error" && pick(MC({ reason: "new_one" })).type === "order_error");
   t("本機通知的標題與內文按 reason 換",
-    /ev_manual_close_required_queued_n: "The last close is not reported yet\./.test(src)
+    /ev_manual_close_required_queued_n: "The last order’s result isn’t confirmed yet\./.test(src)
     && !/Order failed|rejected/.test((src.match(/ev_manual_close_required[^\n]*/g) || []).join(" "))); }
 { const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   t("畫面交給主行程的字:manual_close_required 三種標題與內文都有",
@@ -203,7 +203,7 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
       { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n, p) => (p && "usdc" in p ? p1Fill(n, p) : n), p1WithStrat: (_s, n) => n, P1_AMR_REASONS, TT, DAEMON: require("../shell/daemon.js") }, accts, rep);
     return out; };
   const BR = { zh: { capital: "群益", president: "統一", sinopac: "永豐" }, en: { capital: "Capital", president: "President", sinopac: "SinoPac" } };   // 內文逐字照 designer close-rows-review §7.3
-  const Q = { zh: ["{b}部位這次沒平倉", "上一筆平倉還在等回報。"], en: ["{b} positions not closed", "The last close is not reported yet. "] }, CK = { zh: "到券商 app 看過委託再平。", en: "Check your orders in your broker app before closing there." };
+  const Q = { zh: ["{b}部位這次沒平倉", "上一筆單的結果還沒確定。"], en: ["{b} positions not closed", "The last order’s result isn’t confirmed yet. "] }, CK = { zh: "到券商 app 看過委託再平。", en: "Check your orders in your broker app before closing there." };
   const WANT = { zh: { C1: ["{b}平倉還沒回報", CK.zh], C2: ["{b}平倉還沒回報", CK.zh], G2: [Q.zh[0], "部位還在。到券商 app 平掉。"],
       D1: [Q.zh[0], Q.zh[1] + CK.zh], "D1 沒有時間": [Q.zh[0], Q.zh[1] + CK.zh], D2: ["部位這次沒平倉", "還沒讀到最新的部位。" + CK.zh] },
     en: { C1: ["{b} close not reported yet", CK.en], C2: ["{b} close not reported yet", CK.en], G2: [Q.en[0], "The position is still open. Close it in your broker app."],

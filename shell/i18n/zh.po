@@ -5186,7 +5186,7 @@ msgid "tr.ov.evCloseAllFailDoPaper"
 msgstr "跟 agent 說要平倉。"
 
 msgid "tr.ov.evManualCloseQueued"
-msgstr "沒替{broker}平倉：上一筆平倉還在等回報。到{broker} app 看過委託再平。"
+msgstr "沒替{broker}平倉：上一筆單的結果還沒確定。到{broker} app 看過委託再平。"
 
 # 台指期三家的平倉沒做成,一種一句(trCloseCase;spec close-preopen-copy §1):整句同網頁 workspace_ov_ev_close_*;{open} 那一盤開盤、{at} 可以再按的時間,都是台灣時間
 msgid "tr.ov.evCloseWaitOpen"
@@ -5224,7 +5224,7 @@ msgid "tr.ov.evUnxNoReport"
 msgstr "{broker}還沒回報平倉有沒有成交。"
 
 msgid "tr.ov.evUnxQueued"
-msgstr "沒替{broker}平倉：上一筆平倉還在等回報。"
+msgstr "沒替{broker}平倉：上一筆單的結果還沒確定。"
 
 msgid "tr.ov.evUnxLag"
 msgstr "沒替{broker}平倉：還沒讀到最新的部位。"
@@ -11878,7 +11878,7 @@ msgid "tm.evCloseQueued"
 msgstr "{broker}部位這次沒平倉"
 
 msgid "tm.evCloseQueuedNote"
-msgstr "上一筆平倉還在等回報。到券商 app 看過委託再平。"
+msgstr "上一筆單的結果還沒確定。到券商 app 看過委託再平。"
 
 msgid "tm.evCloseNoReport"
 msgstr "{broker}平倉還沒回報"

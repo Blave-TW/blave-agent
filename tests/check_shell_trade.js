@@ -492,7 +492,7 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     ok("台灣期貨整家沒平成(\"*\")也照最後一次失敗比", L([{ ts: "2026-12-22T10:20:00", last_at: "2026-12-22T11:20:00", symbol: "*", exchange: "capital", error: "close-all: flatten failed" }], P(), { open: new Set(["TMF"]), twOpen: true, running: false, orders: [{ ts: "2026-12-22T10:30:00", symbol: "TMF", exchange: "capital", legs: [{ executed_qty: 1 }] }] }).size === 1); }
   ok("壞輸入不拋:不是陣列 / 列裡不是物件 / 沒有 symbol", L(null, P("BTCUSDT")).size === 0 && L(undefined, P("BTCUSDT")).size === 0 && L([null, 5, "x"], P("BTCUSDT")).size === 0
     && L([E(undefined, "b")], P("BTCUSDT")).size === 0 && L([E("BTCUSDT", "b")], null).size === 0);
-  { // 帳本那五種(lib/portfolio、manager/flatten):整個帳戶的各佔一行放表底;另外兩種看帳戶上還有沒有部位,不看差額(同網頁 check_pf_order_err.js)
+  { // 帳本那幾種(lib/portfolio、manager/flatten):整個帳戶的各佔一行放表底;另外兩種看帳戶上還有沒有部位,不看差額(同網頁 check_pf_order_err.js)
     const say = "讀不到下單紀錄，什麼單都先不送。要平倉，到交易所或券商 app 看過委託再平。", K = ["order_records_unread", "signal_gate_unread", "hand_close_broken", "close_book_unclear", "position_left_open"];
     const R = (kind, o) => ({ ts: "2026-12-23T01:00:00", symbol: /unclear|left/.test(kind) ? "BTCUSDT" : "*", exchange: "binance", kind, error: (kind === "close_book_unclear" ? "close-all: " : "") + say, ...o });
     const keys = (rows, o = {}, ...p) => [...L(rows, P(...p), { open: new Set(o.open || []), held: new Set(o.held || []), running: !!o.running, orders: [] }).keys()].sort().join();
@@ -502,6 +502,15 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     ok("…自己平掉的紀錄壞了:帳本還有部位才掛;可能有部位沒平到:帳戶還有才掛,跟差額無關", keys([R(K[2])]) === "" && keys([R(K[2])], { open: ["ETHUSDT"] }) === "*hand_close_broken|binance" && keys([R(K[4])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[4])], {}, "BTCUSDT") === "");
     ok("…平倉後帳本不確定:帳本是 0、帳戶還有就掛;下單中不掛;一般平倉失敗照舊只看帳本", keys([R(K[3])], { held: ["BTCUSDT"] }) === "BTCUSDT" && keys([R(K[3])], { held: ["BTCUSDT"], running: true }) === "" && keys([R(K[3])]) === "" && keys([E("BTCUSDT", "close-all: x")], { held: ["BTCUSDT"] }) === "");
     ok("…印機器原句(close-all: 拿掉);停著時只有要用戶自己去平的兩種紅,模擬都不紅", K.every((k) => trBookRow(R(k)).line === say) && reds(false) === "00011" && reds(true) === "10111" && reds(true, { exchange: "paper" }) === "00000" && reds(true, { exchange: "paper__a2" }) === "00000", [reds(false), reds(true)]);
+    /* 當作成交(close_seen_filled):帳戶上還有這個標的就留著,下單中、之後又有成交都一樣,等機器標 released;全部平倉寫的那列前面多一段 close-all: */
+    { const S = (o) => ({ ts: "2026-12-24T01:00:00", symbol: "TMF", exchange: "sinopac", kind: "close_seen_filled", error: "TMF 上一筆平倉當作成交，不會再送。到券商 app 看那筆委託。", ...o }), CA = { error: "close-all: TMF 上一筆平倉當作成交，不會再送。" };
+      const k = (o, c) => [...L([S(o)], P(), { open: new Set(), held: new Set(["TMF"]), running: false, orders: [], ...c }).keys()].join(), fill = { orders: [{ ts: "2026-12-24T02:00:00", symbol: "TMF", exchange: "sinopac", legs: [{ executed_qty: 1 }] }] };
+      ok("當作成交:帳戶上還有就留著(停著、下單中、之後有成交、全部平倉寫的都一樣);帳戶沒有了、released 就收掉", k() === "TMF" && k(CA, { running: true }) === "TMF" && k({}, fill) === "TMF" && k(CA, fill) === "TMF" && k({}, { held: new Set() }) === "" && k({ released: true }) === "");
+      ok("…停著也紅、句子自己帶標的,後面不再接代號", trBookRow(S(), false).red === true && trBookRow(S()).code === null && trBookRow(S()).head === "TMF 上一筆平倉當作成交，不會再送"); }
+    /* 讀不到手動平倉紀錄滿 2 分鐘(hand_close_unread):點名了標的是 P1,名單空的只停新倉、P2;機器的列是陣列,api 的事件是逗號字串 */
+    { const H = (symbols, exchange = "binance") => ({ kind: "hand_close_unread", symbol: "*", exchange, symbols, error: "部分標的的平倉與停損先不送：讀不到先前的平倉紀錄。新倉也全部先停。" }), lv = (s, x) => trBookLevel("hand_close_unread", H(s, x));
+      ok("手動平倉紀錄讀不到:有標的 P1、空的 P2、模擬都是 P2", J([lv(["TMF"]), lv("TMF,BTCUSDT@spot"), lv([]), lv(""), lv(undefined), lv(","), lv([null]), lv(["TMF"], "paper"), lv([], "paper__a2")]) === "[1,1,2,2,2,2,2,2,2]", [lv(["TMF"]), lv([null])]);
+      ok("…標題切在冒號,其餘當說明;下單中有標的才紅,停著不紅", J([trBookRow(H(["TMF"]), true), trBookRow(H(["TMF"]), false), trBookRow(H([]), true)].map((x) => [x.head, x.note.slice(0, 11), x.code, x.red])) === J([["部分標的的平倉與停損先不送", "讀不到先前的平倉紀錄。", null, true], ["部分標的的平倉與停損先不送", "讀不到先前的平倉紀錄。", null, false], ["部分標的的平倉與停損先不送", "讀不到先前的平倉紀錄。", null, false]])); }
     ok("…不降成「上次下單失敗」、不問 agent;別的列、沒帶原句不歸它", K.every((k) => !trErrLoud(R(k), "running", 0, null) && TR_OWN_WORDS.includes(k)) && trBookRow(E("BTCUSDT", "x")) === null && trBookRow(R(K[0], { error: "" })) === null && trBookRow(null) === null); }
   { const CA = (sym, ex) => ({ ts: "2026-09-21T14:26:00", symbol: sym, exchange: ex, error: "close-all: flatten failed" });
     const ctx = (open, running) => ({ open: new Set(open), twOpen: open.some((k) => /^(TXF|MXF|TMF)$/.test(k)), running });
