@@ -711,6 +711,7 @@ UNPARKED_TAG = '[order_unconfirmed_unparked]'
 _park_retry = []
 PARK_BUSY_ERROR_S = 600
 _park_busy = {"since": None, "told": False}   # this process: since when the park lock has been another's
+PARKS_SPOT = True  # an error marked `spot` is looked up on the spot side (venue_wiring._spot_unknown)
 
 
 def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=None,
@@ -731,7 +732,7 @@ def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=N
     kw = {'netted_room': getattr(error, 'netted_room', 0.0),
           'netted_exit': getattr(error, 'netted_exit', False), 'manual': manual,
           'venue': exchange, 'sign': sign}
-    if limit:
+    if limit or getattr(error, 'spot', False):  # spot: looked up where it was sent (venue_wiring._spot_unknown)
         kw['limit'] = True
     if book_cap is not None:
         kw['book_cap'] = book_cap

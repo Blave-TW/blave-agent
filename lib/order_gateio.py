@@ -143,8 +143,8 @@ class OrderNotConfirmed(_OutcomeUnknown):
     timeout. It may have filled — query it, never resubmit (text ids do NOT
     dedup here). A futures market order carries venue / venue_symbol (canonical)
     / order_id or client_order_id (the full `t-` text) so lib/portfolio can park
-    it; spot and limit orders carry no venue (not parkable: a spot market order
-    HALTs in lib/portfolio)."""
+    it; spot and limit orders carry no venue (lib/venue_wiring._spot_unknown adds it to a
+    spot market order that has its order_id; the rest HALT)."""
 
 
 class _SendUnknown(Exception):

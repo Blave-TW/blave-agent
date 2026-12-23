@@ -204,7 +204,8 @@ def park(key, err, signed_diff, reduce_only, asset_spec=None, contributors=None,
     """Raises OSError when the file cannot be written — the caller HALTs then. manual=True: an
     order Blave cannot look up (no ids, or a venue / order type without a lookup): parked all the
     same so its symbol stays held after 啟動下單 and resolve() can book it, but never queried.
-    limit=True: a limit order that may still rest — cancelled each round it reads unfinished.
+    limit=True: an order that may still rest — cancelled each round it reads unfinished — or any order
+    sent on the spot side (its key is @spot: queried and cancelled there).
     book_cap: the most of its fill the book may take (a close of a whole account position);
     book_cap_cost the same in book cost, for a book row with no quantity (converted at the fill)."""
     pid = (f"manual:{key}:{int((time.time() if now is None else now) * 1000)}" if manual

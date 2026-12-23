@@ -127,8 +127,8 @@ class OrderNotConfirmed(_OutcomeUnknown):
     to the POST, or no terminal state read before the confirm timeout. It may
     have filled — query it, never resubmit. A swap market order carries venue /
     venue_symbol (canonical) / order_id or client_order_id so lib/portfolio can
-    park it; spot, limit and algo orders carry no venue (not parkable: a spot
-    market order HALTs in lib/portfolio)."""
+    park it; spot, limit and algo orders carry no venue (lib/venue_wiring._spot_unknown
+    adds it to a spot market order that has its order_id; the rest HALT)."""
 
 
 class _SendUnknown(Exception):

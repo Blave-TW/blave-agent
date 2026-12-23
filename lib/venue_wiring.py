@@ -284,10 +284,13 @@ def _takes_kw(fn, name):
 
 def _spot_unknown(e, vid, sym, order):
     """Let a spot order's lib/unconfirmed.OrderOutcomeUnknown be parked when its order can be read again on
-    the spot side (_parked_spot_row): by the venue's id, or by ours where get_spot_order takes it. Else it
-    keeps no venue: it HALTs."""
+    the spot side (`spot`: _parked_spot_row): by the venue's id, or by ours where get_spot_order takes it.
+    Else it keeps no venue: it HALTs — beside a lib/portfolio without PARKS_SPOT too, whose park would be
+    looked up on the perp side."""
+    from lib import portfolio
     known = e.order_id or e.client_order_id and _takes_kw(order.get_spot_order, "client_order_id")
-    e.venue, e.venue_symbol = (vid, sym) if known else (None, None)
+    e.spot = bool(known) and getattr(portfolio, "PARKS_SPOT", False)
+    e.venue, e.venue_symbol = (vid, sym) if e.spot else (None, None)
 
 
 def _placing(vid, sym, cid, fn, *args, **kw):
@@ -305,6 +308,16 @@ def _placing(vid, sym, cid, fn, *args, **kw):
         if wrapped is None:
             raise
         raise wrapped from e
+
+
+def _placing_spot(vid, sym, cid, order, env, side, **kw):
+    """_placing of a spot market order; one of unknown outcome leaves marked for the spot side."""
+    try:
+        return _placing(vid, sym, cid, order.place_spot_market_order, env, sym, side, client_order_id=cid, **kw)
+    except Exception as e:
+        if hasattr(e, "parkable"):  # lib/unconfirmed.OrderOutcomeUnknown
+            _spot_unknown(e, vid, sym, order)
+        raise
 
 
 # fetch_kline's candles are Binance USDⓈ-M (lib/data.py _BINANCE_KLINES), so for a strategy on
@@ -1880,7 +1893,7 @@ def _parked_spot_row(order, env, sym, entry):
 
 
 def _spot_parked_outcome(order, venue, sym, entry):
-    """query_parked_order for an order a spot chase parked (limit; a hand-written place_order may
+    """query_parked_order for an order sent on the spot side (limit; a hand-written place_order may
     trade perps under a spot key, and parks without it): the venue lib's resolve_unknown_order asks
     its perp side, so the spot order row is read (_parked_spot_row; none = unknown). A buy's quantity
     is net of its fee, as every spot fill is booked (spot_book_qty)."""
@@ -2007,8 +2020,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                                f"spot strategy cannot trade on it")
         base = _spot_base(sym)  # unknown quote raises — never trade blind (H1)
         if signed_diff > 0:
-            result = _placing(vid, sym, cid, order.place_spot_market_order,
-                              env, sym, "buy", quote_qty=abs(signed_diff), client_order_id=cid)
+            result = _placing_spot(vid, sym, cid, order, env, "buy", quote_qty=abs(signed_diff))
             if result is not False:
                 placed = _book_spot_fill(vid, symbol, sym, "buy", result)
                 placed["exchange"] = vid
@@ -2031,9 +2043,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 # (_account_short). Spot has no reduce-only order to let the
                 # venue decide, so the first read sells what is there and waits.
                 confirmed = owned > 0 and _account_short(symbol, held < owned * (1 - 1e-9))
-                result = (_placing(vid, sym, cid, order.place_spot_market_order,
-                                   env, sym, "sell", base_qty=qty, client_order_id=cid)
-                          if qty > 0 else False)
+                result = _placing_spot(vid, sym, cid, order, env, "sell", base_qty=qty) if qty > 0 else False
                 if result is False:
                     if not (row["full"] and owned > 0) or (held <= 0 and not confirmed):
                         return False
@@ -2048,8 +2058,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 if why:
                     placed["writeoff"] = why
                 return placed
-            result = _placing(vid, sym, cid, order.place_spot_market_order,
-                              env, sym, "sell", base_qty=qty, client_order_id=cid)
+            result = _placing_spot(vid, sym, cid, order, env, "sell", base_qty=qty)
     else:
         row = _book_row(symbol, signed_diff) if reduce_only else None
         # a close sized from the book needs no price (it sells the book's own

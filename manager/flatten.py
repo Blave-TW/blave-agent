@@ -761,6 +761,11 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             if u is not None:
                 # the sale may have filled: parked, its key keeps its book until it is known
                 import lib.portfolio as _pf
+                from lib import venue_wiring
+                if hasattr(venue_wiring, "_spot_unknown"):
+                    venue_wiring._spot_unknown(u, vid, sym, order)
+                else:
+                    u.venue = None  # half-updated workspace: HALT, never looked up on the perp side
                 cost = _book_cost(book.get(sym) if book is not None else None, amt, usd)
                 _pf.park_or_halt(f"{sym}@spot", vid, u, -cost, True, sign=-1)
                 unclosed.add(f"{sym}@spot")
