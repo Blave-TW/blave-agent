@@ -510,14 +510,14 @@ html[data-env="cloud"] .cs-tabs .tab:not([aria-selected="true"]):has(+ .tab:not(
 .rng { display: inline-flex; align-items: center; height: 28px; padding: 0 var(--space-8); font: 12px var(--font-mono); }   /* 格 28 + 軌 4 = 32,同桌面鈕 */
 .ov-modes .rng { font-family: inherit; }
 .ov-frame { position: relative; }
-.ov-canvas, .trv .ov-none { display: block; width: 100%; height: clamp(240px, 22cqi, 400px); }   /* 欄寬吃滿後圖跟著長高,2560 不會壓成一條線(寬螢幕 A 版 mockup);cqi 量的是 .trv */
+.ov-canvas { display: block; width: 100%; height: clamp(240px, 22cqi, 400px); }   /* 欄寬吃滿後圖跟著長高,2560 不會壓成一條線(寬螢幕 A 版 mockup);cqi 量的是 .trv */
 /* ---- 總覽改版(spec overview-perf-and-flows-2026-12-16 C、D 部):六格副字、更多指標、回撤圖、記號鈕、月報酬、出入金表、小框 ---- */
 .perf-stats .sub { min-height: 1lh; }   /* 每格都留一行副字的高度(沒有副字的格留空),六格才等高 */
 .ov-stats .sv .dunit, .ov-mi .sv .dunit { font-family: var(--font-sans); font-weight: 400; }   /* 「18 天」:數字 mono、「天」sans */
 /* 〔登入看績效〕〔開啟上傳看績效〕〔新增〕:外觀照 .pf-act 現值(約 26 高、有邊框),熱區補到 44(::before 上下各溢出 10,有邊框多 1) */
 .pf-act.ov-hit { position: relative; }
 .pf-act.ov-hit::before { content: ""; position: absolute; inset: -11px -8px; }   /* 有邊框:上下各多溢出 1 才到 44(設計稽核 D1) */
-.trv .ov-none { display: grid; place-items: center; padding: 0; }   /* 這段期間沒有紀錄:置中、跟圖同高,切區間時底下不跳 */
+.trv .ov-none { display: grid; place-items: center; height: clamp(240px, 22cqi, 400px); padding: 0; }   /* 這段期間沒有紀錄:高度同 .ov-canvas(兩邊一起改),切區間時底下不跳 */
 .ov-since { font-size: 12px; color: var(--ink-3); position: relative; }
 .ov-since::before { content: ""; position: absolute; inset: -19px -4px -7px; }   /* 熱區 44:往上長(往下會被六格 .stat 蓋住,設計複驗量到 40) */
 .ov-since + .tip { left: auto; right: 0; width: max-content; max-width: 260px; }

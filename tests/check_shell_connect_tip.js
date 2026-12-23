@@ -22,7 +22,7 @@ if (!process.versions.electron) {
     ok(`① ${fn}:開關名稱仍由 aria-labelledby 指到 ${id}-l、說明指到 ${id}-tip`, fnSrc(fn).includes(`sw.setAttribute("aria-labelledby", "${id}-l"); sw.setAttribute("aria-describedby", "${id}-tip");`));
   }
   ok("① CSS:手機查看的 label 是泡泡的定位基準(.mv .sw-l relative)", /(^|\n)[^{\n]*\.mv \.sw-l[^{\n]*\{ position: relative; \}/.test(css));
-  ok("① CSS:連結頁第一列的泡泡往下長", css.includes("#set-connect > :first-child .sw-l > .tip { bottom: auto; top: calc(100% + 6px); }"));
+  ok("① CSS:連結頁第一列(上面有沒登入那一句時也算)的泡泡往下長", css.includes("#set-connect > :is(:first-child, .priv-lead + *) .sw-l > .tip { bottom: auto; top: calc(100% + 6px); }"));
   const bin = GATE.bin(SHELL, "②");
   if (!bin) { console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0); }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blave-conntip-"));
