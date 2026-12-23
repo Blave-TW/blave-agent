@@ -969,7 +969,7 @@ Skill examples show data-fetch patterns only — integrate them into TEMPLATE_A.
 **Marketplace lib rule** — strategies shared via marketplace must follow this boundary strictly:
 - `compute_signal`, indicator calculation, and all logic that affects trade decisions MUST stay in the strategy file — never in a custom lib
 - Custom `lib/` files must only contain IO utilities (exchange order helpers, data fetchers) — logic that can be fully described by interface + behavior, not by implementation detail
-- This allows recipients to reconstruct missing custom lib from the description without risking strategy inconsistency
+- This allows a buyer to reconstruct a missing custom lib from the description without risking strategy inconsistency. A strategy you share does not get that: the recipient's agent never writes the missing file, so put the code into the strategy file before sharing
 
 ## Common Pitfalls
 

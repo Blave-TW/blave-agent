@@ -61,7 +61,22 @@ for ctx, no in (("install", "do not run it"), ("fork", "create no fork")):
               f"{ctx}: {label} → asks in neutral words ({out[:2]})")
 rc, out = scan(CLEAN, sec(source="shared", findings=[{"level": "WARNING", "line": 3, "msg": "platform says so"}]))
 check("platform says so" in "\n".join(out), "the platform's own findings are printed with the question")
-check(scan(CLEAN, sec(source="shared"), None) == scan(CLEAN, None, None), "without --context the output is the old one")
+for label, kw, words in (("shared", {"security": sec(source="shared")}, SHARED), ("unknown source", {"security": sec(source="gift")}, NEUTRAL),
+                         ("unreadable", {"raw": b"{"}, NEUTRAL)):
+    rc, out = scan(CLEAN, ctx=None, **kw)
+    check(rc == 1 and out[0] == "RESULT: ask-user" and out[1].startswith("NEXT:") and words in out[1] and KEYS in out[1],
+          f"no --context, {label}: asked about all the same ({out[:2]})")
+    check(scan(WARN, ctx=None, **kw)[1][0] == "RESULT: ask-user" and scan(BAD, ctx=None, **kw)[1][0] == "RESULT: do-not-run",
+          f"no --context, {label}: warnings and a stop keep their verdict")
+check(scan(CLEAN, None, None) == (0, ["RESULT: clean", "✅ No issues found."]) == scan(CLEAN, sec(source="purchased"), None),
+      "no --context, official / own / bought code: the old output")
+FOUND = [{"level": "WARNING", "line": 3, "msg": "platform says so"}]
+for ctx in ("install", "fork", None):
+    rc, out = scan(CLEAN, sec(source="purchased", findings=FOUND), ctx)
+    check(rc == 1 and out[0] == "RESULT: ask-user" and "Show these findings to the user and wait" in out[1] and "platform says so" in out[2]
+          and SHARED not in out[1] and NEUTRAL not in out[1], f"{ctx}: bought, the platform's scan found something → shown and asked ({out})")
+    rc, out = scan(BAD, sec(source="purchased", findings=FOUND), ctx)
+    check(rc == 2 and out[0] == "RESULT: do-not-run", f"{ctx}: bought + a stop here → still stopped")
 
 # ── the flows ──
 mk = open(os.path.join(ROOT, "references", "marketplace.md"), encoding="utf-8").read()
@@ -90,6 +105,9 @@ for m in re.finditer(r"^.*(?:save (?:code )?to `|Save code to `|save to `|Save e
     check(".security.json" in m.group(0), f"saving a download also saves what came with it: {m.group(0)[:70]!r}")
 check("save to `.py` and run with `python3`" not in mk and "save to `strategies/<name>/strategy.py` and run" not in mk,
       "no /code paragraph tells the agent to save and run directly")
+missing = mk[mk.index("If execution fails with `ImportError`"):].split("\n\n")[0]
+check('`"shared"`, missing or unknown → never write that file' in missing and "which module is missing" in missing and "Do not re-run" in missing,
+      "a shared strategy with a module missing: named to the user, never written")
 check("tmp/<filename>.security.json" in mk[mk.index("9. **Leave nothing of the download"):].split("\n")[0], "cleanup covers the saved file")
 
 print("all ok" if not fails else "FAILED")
