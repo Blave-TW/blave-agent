@@ -4056,7 +4056,7 @@ function trRejectSentence(rc) {
   if (rc.code === "MARKET_VENUE") return t("tr.marketVenue.rejected", { name, more, president: trTwVenueName("president"), capital: trTwVenueName("capital") });
   return null;
 }
-function trSendError(res, kind, env) {
+function trSendError(res, kind, env, acct) {
   // 團隊主機的拒收(部署鎖、版本對不上、要先更新;renderer/team.js):照碼出字,句尾的鈕由各畫面的錯誤行接(teamErrBtn)
   const teamTx = typeof teamRefusalText === "function" ? teamRefusalText(res) : null; if (teamTx) return teamTx;
   const e = res && res.error ? String(res.error) : "", k = trKindOf(res);
@@ -4078,7 +4078,7 @@ function trSendError(res, kind, env) {
     /* 失去團隊主機的存取(api 不排隊)。畫面已經退回他自己那台時,這裡只能暫停(api 放行的只有 halt),其他去網頁;不叫他去找建立者。讀不到是誰的主機 = 分不出是哪一種 */
     if (e === "TEAM_HOST_ACCESS_LOST") { const c = ((TR_BAGS.cloud || {}).st || {}).cloud, ep = trOwnerEp(TR_BAGS.cloud), own = String(ep).split("|").length < 2;
       if (ep == null || (c && (c.code !== "OK" || c.team_host_unread))) return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");
-      return t(kind === "stop" ? (own ? "own.selfStop" : "own.teamStop") : !own ? "team.accessLost" : kind === "save" ? "own.selfSave" : "own.self"); }
+      return t(kind === "stop" && !(own && trOwnHalted(acct)) ? (own ? "own.selfStop" : "own.teamStop") : !own ? "team.accessLost" : kind === "save" ? "own.selfSave" : "own.self"); }
     if (e === "OWNER_CHANGED") return t(kind === "save" ? "own.anySave" : kind === "stop" ? "own.anyStop" : "own.any");   // 換了人或換了主機:主行程沒送;只有代號,分不出是哪一種
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
     if (e === "AUDIT_UNAVAILABLE") return t("tr.cloud.notSent");
@@ -4100,6 +4100,13 @@ function trTeamReload() {
   if (typeof window.blave.cloudRefresh === "function") window.blave.cloudRefresh().catch(() => {});
   trPollSoon(0);
   if (TR === S) trPaint();
+}
+/* 他自己那台(acct = 那個帳戶)是不是已經暫停:是的話,被擋下的平倉不講「可能還在下單」(頁首正寫著已暫停)。這一輪讀不到、回報是舊的 = 不知道 → false */
+function trOwnHalted(acct) {
+  const st = (TR_BAGS.cloud || {}).st; if (!st || st.alive !== true) return false;
+  if (trExecState(st) === "halted") return true;
+  const a = acct ? trAcctList(st.report).find((x) => x.id === acct) : null;
+  return !!(a && a.halt && a.halt.halted === true);
 }
 /* 失去團隊主機存取的人停了他自己那台(trSend 的回應帶 ownHost):看到機器真的停了,頁首才接一句講停的是哪一台。
    S.ownPaused = { p 按下那一則, ep 是誰, on };不再停著、換了人或主機就收 */
@@ -8325,9 +8332,9 @@ function trAcctRows(r) {
 }
 /* 拒收原句 → 句子(帳戶類的碼照 TR_ACCT_REFUSE_KEY;其他照一般失敗句)。other = 拒收點名的另一個帳戶,有名字就帶。
    kind "add" = 新增帳戶:主機沒有新的帳戶回報時任何帳戶指令都會收到 MULTI_ACCOUNT_UNAVAILABLE,不是新增就不講「不能新增帳戶」(= 網頁 pfAcctRefuse) */
-function trAcctRefuseText(res, kind) {
+function trAcctRefuseText(res, kind, acct) {
   const err = String((res && (res.refused || (res.detail && res.detail.refused) || res.error || (res.detail && (res.detail.error || res.detail.reason)))) || ""), rf = trAcctRefuse(err), r = trReport();
-  if (!rf) return res && res.code === "INCOMPLETE_PAIR" ? t("macct.rej.pair") : res && res.code === "BAD_KEY_FORMAT" ? t("macct.rej.keyFormat") : trSendError(res, kind || "save", TR.env);
+  if (!rf) return res && res.code === "INCOMPLETE_PAIR" ? t("macct.rej.pair") : res && res.code === "BAD_KEY_FORMAT" ? t("macct.rej.keyFormat") : trSendError(res, kind || "save", TR.env, acct);
   // 點名的帳戶只認清單裡真的有的 id(原句的 other 可能是普通英文字:SAME_ACCOUNT: this…,程式稽核 P3)
   const known = !!rf.other && trAcctList(r).some((a) => a.id === rf.other), name = known ? trAcctName(r, rf.other, (v) => trVenueLabel(v, true)) : null;
   if (rf.other && !known && ["capital", "president", "sinopac", "paper"].concat(Object.keys(CX_VENUES)).indexOf(trAcctVenue(rf.other)) < 0) rf.other = null;
@@ -8344,7 +8351,7 @@ const TR_ACCT_REFUSE_KEY_C = { SINGLE_ONLY: "macct.rej.unavailableC", MULTI_ACCO
   NO_ACCOUNT: "macct.rej.goneC", NOT_MULTI_ACCOUNT: "macct.rej.notMultiC", MACHINE_HALTED: "macct.rej.haltedC", RESTART_STOPPED: "macct.rej.restartC",
   ONE_PER_MACHINE: "macct.rej.oneC", OS_UNSUPPORTED: "macct.rej.osC", UPDATE_WORKSPACE: "macct.rej.updateCloud" };
 // 指令失敗的句子:帶帳戶的先認帳戶那組拒收碼,整台照一般那組。S 是送出的那一袋(跨 await 之後 TR 可能換邊)
-function trErrText(S, acct, res, kind) { return acct ? trWith(S, () => trAcctRefuseText(res, kind)) : trSendError(res, kind, S.env); }
+function trErrText(S, acct, res, kind) { return acct ? trWith(S, () => trAcctRefuseText(res, kind, acct)) : trSendError(res, kind, S.env); }
 // 新增被拒一律送 macct_refused(程式稽核 P2-3):帳戶類的碼照原句;主行程連接檢查的碼(金鑰被拒、讀不到淨值、權限)照碼歸類
 const TR_ACCT_KEY_CODE = { REJECTED: "REJECTED", TRADING_DISABLED: "REJECTED", IP_OR_KEY: "REJECTED", BAD_SECRET: "REJECTED", MODE_UNVERIFIED: "REJECTED",
   INCOMPLETE_PAIR: "INCOMPLETE_PAIR", BAD_KEY_FORMAT: "INCOMPLETE_PAIR", LIB_BROKEN: "LIB_BROKEN", NO_CHECK: "UPDATE_APP" };
@@ -8371,7 +8378,7 @@ async function trAcctDo(a, cmd, args, after) {
   if (!stop) S.acctBusy = null;
   if (trNotOwner(res)) { if (stop && trSlot(S, a.id) === mine) trSlotSet(S, a.id, null); S.sig.set = null; if (TR === S) trPaint(); return res; }   // 沒送出,trSend 講過了
   if (stop && [mine, null].indexOf(trSlot(S, a.id) || null) >= 0 && trStartSeq(S, a.id) === starts) trOwnPausedMark(S, mine, ep, res, a.name);
-  const err = (want) => trAcctSaySet(S, a ? a.id : null, trAcctRefuseText(res, stop ? "stop" : "save"), want, want && mine);
+  const err = (want) => trAcctSaySet(S, a ? a.id : null, trAcctRefuseText(res, stop ? "stop" : "save", a && a.id), want, want && mine);
   if (res && res.ok) {
     // 常駐程式沒在跑時的暫停只排進佇列(只信本機):沒有東西在交易,不必等
     if (stop) { mine.acked = true; mine.ackedAt = Date.now(); mine.result = res.result; const not = trCloseNot(mine) && trStartSeq(S, a.id) === starts; if (not) trCloseNotWait(mine); if (trCloseMissed(cmd, res) || not) trAcctSaySet(S, a.id, t("tr.ov.evCloseAllFailAny"), "halted", mine); if (S.env === "local" && res.result && res.result.queued && trSlot(S, a.id) === mine) trSlotSet(S, a.id, null); }
