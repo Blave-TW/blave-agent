@@ -2807,8 +2807,8 @@ def _halt(reason, message, retrip=False, notify=True):
         if not retrip or info.get('source') != 'reconciler':
             return False
         # a close-all pressed on this pause (runtime command_listener._close_all) keeps its press id:
-        # the page pairs it with last_flatten.close_id; the order its account did not explain is still to be checked
-        keep = {k: info[k] for k in ('close_id', 'already_halted', 'park_mismatch') if k in info}
+        # the page pairs it with last_flatten.close_id; the orders its account did not explain are still to be checked
+        keep = {k: info[k] for k in ('close_id', 'already_halted', 'park_mismatch', 'unexplained') if k in info}
     global _recovered_pending
     _recovered_pending = None  # this HALT is the notice: no 'trading resumed' for the outage before it
     guard.trip_halt(reason, 'reconciler', **keep)  # raises if the file did not land

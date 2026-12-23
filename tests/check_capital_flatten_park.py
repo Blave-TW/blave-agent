@@ -228,6 +228,8 @@ rec._halt("account changed", "", retrip=True, notify=False)
 info = guard.halt_info() or {}
 check(info.get("reason") == "account changed" and (info.get("park_mismatch") or {}).get("symbol") == "TMFK6",
       f"the reconciler rewrites the reason of its own pause: the mismatch stays ({info})")
+check([u["park_id"] for u in info.get("unexplained") or []] == ["capital:TXF@2"],
+      f"... and so does the order found under it ({info.get('unexplained')})")
 guard.clear_halt("test")
 os.environ["BLAVE_ACCOUNT"] = "capital__a3"
 try:
@@ -277,6 +279,23 @@ _u = _after.pop("unexplained", None)
 check(_whole_off and "unexplained" not in _before and _after == _before and _u == _whole.get("unexplained")
       and [(u["park_id"], u["venue"], u["symbol"], len(u["reason"])) for u in _u or []] == [("capital:TMF@5", "capital", "TMF", 200)],
       f"an account paused by the user, then an order its account does not explain: the report says so on that account, the rest unchanged ({_u})")
+
+# the same rewrite on one account's own pause (its HALT, not state/HALT)
+from lib import accounts  # noqa: E402
+_multi, accounts.multi_account = accounts.multi_account, lambda: True
+os.environ["BLAVE_ACCOUNT"] = "capital__a3"
+try:
+    rec._park_unexplained("first", "TMF", "capital", "capital:TMF@6")
+    rec._park_unexplained("second", "TXF", "capital", "capital:TXF@7")
+    rec._halt("account changed", "", retrip=True, notify=False)
+    _acct, _whole_off = pr._account_halt("capital__a3", True), not os.path.exists(guard.HALT_PATH)
+    guard.clear_halt("test", account="capital__a3")
+finally:
+    del os.environ["BLAVE_ACCOUNT"]
+    accounts.multi_account = _multi
+check(_whole_off and _acct.get("reason") == "account changed" and (_acct.get("park_mismatch") or {}).get("park_id") == "capital:TMF@6"
+      and [u["park_id"] for u in _acct.get("unexplained") or []] == ["capital:TXF@7"],
+      f"one account's pause rewritten by its reconciler keeps both orders, in the report too ({_acct})")
 
 # 11. lib/guard.annotate_halt: never creates a HALT, one entry per park id, newest five
 check(guard.annotate_halt({"park_id": "x"}) is False and not os.path.exists(guard.HALT_PATH),
