@@ -11416,6 +11416,9 @@ msgstr "策略出場可能平到你的部位"
 msgid "tm.evCloseMayRemain"
 msgstr "可能還有部位"
 
+msgid "tm.evCloseSeenFilled"
+msgstr "上一筆平倉當作成交"
+
 msgid "tm.evClockHoldNote"
 msgstr "這台電腦的時鐘不準，台指期新倉先暫停，平倉照常。打開 Blave 看怎麼恢復。"
 

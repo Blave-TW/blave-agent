@@ -1129,6 +1129,8 @@ def _capital_claim_pending(started):
     except PendingUnreadable as e:
         _note_capital_pending_unreadable(None, e)
         return
+    _book_filled_records(pending, CAPITAL_PENDING_PATH, venue_traits.CAPITAL,
+                         lambda: _save_claimed(pending, venue_traits.CAPITAL, path=CAPITAL_PENDING_PATH, save=_save_capital_pending))
     if not pending:
         _flush_settled(pending, CAPITAL_PENDING_PATH, _save_capital_pending)
         _capital_release_orphan_rows(set())
@@ -1602,49 +1604,165 @@ def _unread_rows(path, venue, root, lots):
     return {k: r for k, r in _unread_known(path, venue, root, lots).items() if _row_queued(r, now)}
 
 
-def _unread_filled(path, venue, root, lots, nets):
+FILLED = '.filled'
+_filled_seen = {}   # {park file: its _filled_records as this process last read or changed them}
+
+
+def _filled_records(path):
+    """{key: {root, contract, lots (signed), ats, park_id, told}}: the closes counted as filled without a report (_unread_filled),
+    kept in one file beside the park file: a restart and 全部平倉 (another process) go by them too, whatever the user has traded
+    there since. Gone once the claim has booked them (_book_filled_records). A record that does not read: as this process knows it."""
+    from lib import president_vault
+    mine = _filled_seen.setdefault(path, {})
+    try:
+        disk = president_vault.park_layer(path + FILLED) or {}
+        for key, r in disk.items():
+            r = {'root': str(r['root']), 'contract': str(r['contract']), 'lots': float(r['lots']), 'ats': [float(a) for a in r['ats']],
+                 'park_id': str(r['park_id']), 'told': float(r.get('told') or 0)}
+            old = mine.get(key)
+            if old is None or abs(r['lots']) > abs(old['lots']) or (r['lots'] == old['lots'] and r['told'] > old['told']):
+                mine[key] = r
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logging.error(f"[reconciler] {path + FILLED} does not read ({type(e).__name__}: {e})")
+        return mine
+    if mine != disk:
+        _save_filled(path)
+    return mine
+
+
+def _save_filled(path):
+    """False: refused — kept in this process, tried again at every look; until then another process has only the account to go
+    by (_unread_filled)."""
+    from lib import president_vault
+    try:
+        with _park_lock(path):
+            if _filled_seen.get(path):
+                president_vault.replace_json(path + FILLED, _filled_seen[path])
+            else:
+                read_retry(os.remove, path + FILLED)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        logging.error(f"[reconciler] {path + FILLED} not saved ({type(e).__name__}: {e}) — kept in this process only")
+        return False
+    return True
+
+
+def _unread_filled(path, venue, root, lots, nets, rows=None):
     """How many lots of `root` the closes sent and never reported took off the account while the park file does not tell: one
-    contract month is short by just what was sent, all of it or its last order alone (_claimed_part). They count as filled —
-    sent again they would be the user's own. 0.0 whenever that is not what the account (`nets`) shows, or it cannot be told."""
-    got = 0.0
-    for key, row in _unread_known(path, venue, root, lots).items() if nets is not None else ():
+    contract month is short by just what was sent, all of it or its last order alone (_claimed_part), or by more than all of it:
+    the user closed there as well. They count as filled from then on (_filled_records) — sent again they would be the user's own.
+    0.0 whenever that is not what the account (`nets`) shows, or it cannot be told. `rows`: the park file does read, and these
+    are its rows: only what was counted before."""
+    known, seen = _unread_known(path, venue, root, lots) if rows is None else rows, _filled_records(path)
+    for key, row in known.items() if nets is not None and rows is None else ():
         legs, one = row.get('legs') or [], 'net_expected' in row
-        exp = {key: row['net_expected']} if one else row.get('months_expected')
+        exp, park = {key: row['net_expected']} if one else row.get('months_expected'), key if one else f'{venue}:{key}'
         if key == '?' or exp is None or not legs or row.get('halted') or any(float(l.get('lots') or 0) * lots <= 0 for l in legs) \
-                or _row_booked(key if one else f'{venue}:{key}', row) is not False:
+                or _row_booked(park, row) is not False:
             continue
-        moved = [d for c in (exp if one else {*exp, *nets}) if abs(d := float(nets.get(c) or 0) - float(exp.get(c) or 0)) > 1e-9]
-        sent = (path, key, legs[0].get('at'))
-        if len(moved) == 1 and any(abs(moved[0] - float(n)) < 1e-9 for n in (row['lots'], legs[-1]['lots'])):
-            _filled_seen[sent] = max(abs(moved[0]), _filled_seen.get(sent, 0.0))
-        got += _filled_seen.get(sent, 0.0)
-    return got
+        moved = {c: d for c in (exp if one else {*exp, *nets}) if abs(d := float(nets.get(c) or 0) - float(exp.get(c) or 0)) > 1e-9}
+        if len(moved) != 1:
+            continue
+        (contract, d), sent = next(iter(moved.items())), float(row['lots'])
+        n = next((float(n) for n in (sent, legs[-1]['lots']) if abs(d - float(n)) < 1e-9), sent if d * sent > 0 and abs(d) > abs(sent) else 0.0)
+        old = seen.get(key) if set((seen.get(key) or {}).get('ats') or ()) & {l.get('at') for l in legs} else None
+        if n and (old is None or abs(n) > abs(old['lots'])):
+            seen[key] = {'root': row['root'], 'contract': contract, 'lots': n, 'ats': [l['at'] for l in legs],
+                         'park_id': _park_id(park, row), 'told': old['told'] if old else 0.0}
+            _save_filled(path)
+    return sum(abs(r['lots']) for r in _filled_of(path, root, lots, known, rows is not None))
 
 
-_filled_seen = {}   # {(park file, key, first send): lots}: once seen it stays filled, whatever the user trades there after
-_filled_told = set()   # (broker, root) said since this process started
+def _filled_of(path, root, lots, known, known_all=False):
+    """The records of `root` on the side of `lots` that still stand: not booked, and for the row parked under that key now (`known`;
+    none there: still one, unless `known_all`)."""
+    from lib import portfolio
+    out = []
+    for key, r in _filled_seen.get(path, {}).items():
+        row = known.get(key)
+        if r['root'] == root and r['lots'] * lots > 0 and (not known_all if row is None else set(r['ats']) & {l.get('at') for l in row.get('legs') or []}):
+            try:
+                if portfolio.late_fill_booked(r['park_id']):
+                    continue
+            except OSError:
+                pass   # not known: never sent again for that
+            out.append(r)
+    return out
+
+
+def _tell_filled(path, venue, root, lots):
+    """One order_errors row per close counted as filled: released once the claim has booked it (its park id)."""
+    from lib import portfolio
+    for r in _filled_of(path, root, lots, {}):
+        if abs(r['lots']) > r['told']:
+            r['told'] = abs(r['lots'])
+            _save_filled(path)
+            guard.audit('close_seen_filled', venue=venue, symbol=root, lots=abs(r['lots']), park_id=r['park_id'])
+            getattr(portfolio, 'tell_close_seen_filled', lambda *a: None)(root, venue, r['park_id'])   # a half-updated lib
+
+
+def _filled_told_by_close(path, root, lots):
+    """全部平倉 says it itself: (the park id for its row, was that order said before)."""
+    pid, told = None, True
+    for r in _filled_of(path, root, lots, {}):
+        pid, told = r['park_id'], told and r['told'] >= abs(r['lots'])
+        r['told'] = abs(r['lots'])
+    if not told:
+        _save_filled(path)
+    return pid, told
 
 
 def _less_unread_filled(path, venue, root, signed_diff, lots, nets):
     """`lots` of a close about to go, less what an unreported one before it already closed (_unread_filled); 0 = nothing to send.
-    With the signal out and lots still there the user is asked to look at them, once."""
-    from lib import portfolio
+    The user is asked to look at that order, once each."""
     gone = _unread_filled(path, venue, root, signed_diff, nets)
     if not gone:
         return lots
     left = max(0, int(round(lots - gone)))
     logging.warning(f"[reconciler/{venue}] {root}: the account is {gone:g} short by the close sent before — counted as filled, "
                     f"{left} of {lots} sent")
-    if left:
-        return left
-    _closes_deferred.add(root)
-    book = float((portfolio.ledger_positions(venue).get(root) or {}).get('qty') or 0)
-    if (venue, root) not in _filled_told:
-        _filled_told.add((venue, root))
-        guard.audit('close_seen_filled', venue=venue, symbol=root, lots=gone, book=book)
-        if lots >= book - 1e-9:
-            getattr(portfolio, '_tell_left_open', lambda *a: None)(root, venue)   # a half-updated lib
-    return 0
+    _tell_filled(path, venue, root, signed_diff)
+    if not left:
+        _closes_deferred.add(root)
+    return left
+
+
+def _book_filled_records(pending, path, venue, save):
+    """The park file reads again: a parked close counted as filled (_filled_records) is booked as that, by what was seen then. The
+    user was told so and may have closed those lots since, or bought there: the account of now does not tell. Its orders leave
+    the row, one sent since stays parked. A record without a row (settled, dropped with a zeroed book) goes."""
+    from lib import portfolio
+    seen = _filled_records(path)
+    for key, r in list(seen.items()):
+        row = pending.get(key)
+        ats = {l.get('at') for l in (row or {}).get('legs') or []}
+        if not ats & set(r['ats']):
+            portfolio.mark_park_released(r['park_id'], False)
+        else:
+            legs = [l for l in row['legs'] if l.get('at') in r['ats']]
+            nos = [str(l.get('orderno') or l.get('seq_no')) for l in legs if l.get('orderno') or l.get('seq_no')]
+            _book_late_fill_or_halt(_VENUE_WORDS[venue][0], row['root'], venue, r['contract'], r['lots'], r['park_id'], nos)
+            rest = [l for l in row['legs'] if l.get('at') not in r['ats']]
+            if rest:
+                row.update(legs=rest, lots=sum(float(l['lots']) for l in rest), reads=[])
+                if 'net_expected' in row:
+                    row['net_expected'] = float(row['net_expected']) + r['lots']
+                elif isinstance(row.get('months_expected'), dict):
+                    row['months_expected'] = {**row['months_expected'], r['contract']:
+                                              float(row['months_expected'].get(r['contract']) or 0) + r['lots']}
+            else:
+                del pending[key]
+            if not save():
+                return   # the record stays with the row: the next round comes here again, and books by its id once
+            guard.audit('late_fill_adopted', venue=venue, symbol=row['root'], contract=r['contract'], lots=r['lots'], legs=legs,
+                        park_id=r['park_id'], seen=True)
+            if rest:
+                portfolio.mark_park_released(r['park_id'], True)
+            else:
+                _release_park(row, r['park_id'], True)
+        del seen[key]
+        _save_filled(path)
 
 
 def _close_may_be_out(rows):
@@ -2334,6 +2452,7 @@ def _president_claim_pending(started):
     except PendingUnreadable as e:
         _note_pending_unreadable(None, e)
         return
+    _book_filled_records(pending, PENDING_SENT_PATH, venue_traits.PRESIDENT, lambda: _save_claimed(pending, venue_traits.PRESIDENT))
     if not pending:
         _flush_settled(pending, PENDING_SENT_PATH, _save_pending_sent)
         return
@@ -2815,6 +2934,8 @@ def _sinopac_claim_pending(started):
     except PendingUnreadable as e:
         _note_sinopac_pending_unreadable(None, e)
         return
+    _book_filled_records(pending, SINOPAC_PENDING_PATH, venue_traits.SINOPAC,
+                         lambda: _save_claimed(pending, venue_traits.SINOPAC, path=SINOPAC_PENDING_PATH, save=_save_sinopac_pending))
     if not pending:
         _flush_settled(pending, SINOPAC_PENDING_PATH, _save_sinopac_pending)
         return

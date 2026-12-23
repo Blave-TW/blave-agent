@@ -11316,6 +11316,9 @@ msgstr "Exits may close your own position"
 msgid "tm.evCloseMayRemain"
 msgstr "May still be open"
 
+msgid "tm.evCloseSeenFilled"
+msgstr "Last close counted as filled"
+
 msgid "tm.evClockHoldNote"
 msgstr "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it."
 

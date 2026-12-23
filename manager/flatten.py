@@ -462,23 +462,29 @@ def _unreadable_hold(venue, path, key, side, now):
 
 
 def _unread_gone(vid, key, side):
-    """The bot's lots a close sent before took off the account with no report, while the park file does not tell
-    (reconciler._unread_filled): they are closed, and closing them again takes the user's. 0.0 when not known."""
+    """(the bot's lots a close sent before took off the account with no report, (the park id of that close, said before)): counted
+    as filled, by this run or before it (reconciler._unread_filled) — closing them again takes the user's. (0.0, None) when not known."""
     venue = venue_of(vid)
     path = {venue_traits.CAPITAL: CAPITAL_PENDING_PATH, _SINOPAC: SINOPAC_PENDING_PATH, venue_traits.PRESIDENT: PRESIDENT_PENDING_PATH}.get(venue)
     if not path:
-        return 0.0
+        return 0.0, None
+    nets, rows = None, None
     try:
-        _park_rows(path)
-        return 0.0   # the claim's to settle
+        rows = _park_rows(path)
     except (OSError, ValueError):
-        pass
+        try:
+            nets = _president_base() if venue == venue_traits.PRESIDENT else (_capital_base if venue == venue_traits.CAPITAL else _sinopac_base)(key)
+        except Exception as e:   # what was counted before still holds
+            logging.error(f"[{vid}] {key}: whether the close before filled is not known ({type(e).__name__}: {e})")
+    if rows is not None and not os.path.exists(path + ".filled"):
+        return 0.0, None   # the claim's to settle
     try:
-        nets = _president_base() if venue == venue_traits.PRESIDENT else (_capital_base if venue == venue_traits.CAPITAL else _sinopac_base)(key)
-        return _reconciler()._unread_filled(path, venue, key, -1.0 if side == "long" else 1.0, nets)
+        rec, sign = _reconciler(), -1.0 if side == "long" else 1.0
+        gone = rec._unread_filled(path, venue, key, sign, nets, rows)
+        return gone, rec._filled_told_by_close(path, key, sign) if gone else None
     except Exception as e:
         logging.error(f"[{vid}] {key}: whether the close before filled is not known ({type(e).__name__}: {e})")
-        return 0.0
+        return 0.0, None
 
 
 def _sinopac_close_queued(key, side, now=None):
@@ -732,7 +738,7 @@ def _held_row(vid, key, until, why=None):
     if venue_of(vid) == _SINOPAC and why not in ("rest", "out"):
         return (f"close-all: 沒替{broker}平倉：還沒讀到最新的部位。到{broker} app 看過委託再平。",
                 {**extra, "reason": "snapshot_lag"})
-    return (f"close-all: 沒替{broker}平倉：上一筆平倉還在等回報。到{broker} app 看過委託再平。",
+    return (f"close-all: 沒替{broker}平倉：上一筆單的結果還沒確定。到{broker} app 看過委託再平。",
             {**extra, **({"until": at} if at else {})})
 
 
@@ -2280,14 +2286,16 @@ def _flatten():
                     _record_order_error(key, vid, *_held_row(vid, key, until, hold_why))
                     errors += 1
                     continue
-                gone = _unread_gone(vid, key, side) if book_lots else 0.0
+                gone, which = _unread_gone(vid, key, side) if book_lots else (0.0, None)
                 if gone:
                     size = min(size, float(book_lots) - gone)
                     logging.warning(f"[{vid}] {key}: the account is {gone:g} short by the close sent before — counted as filled")
                     unclosed.add(key)   # the claim takes them off the book once the park file reads
                     own_by.get(vid, {}).pop(key, None)
                     _note(vid, key, "unconfirmed")
-                    _say_unclear(key, vid, "more" if size > 0 else "none")
+                    import lib.portfolio as _pf
+                    say, extra = _pf.close_seen_filled_row(key, which[0])
+                    _record_order_error(key, vid, "close-all: " + say, extra=extra, repeat=which[1])   # said before: a silent row, for this press's page
                     errors += 1
                     if size <= 0:
                         continue

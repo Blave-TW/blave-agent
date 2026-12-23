@@ -205,7 +205,7 @@ start, on every credentials change, and in close-all before it sells anything:
   flag (an older page) the book is kept. Binding another venue over it never
   empties it, flag or not: seed `venue_reset`, its
   `venue_account` and migration `pending` dropped, its parked unconfirmed
-  orders released, 統一/群益/永豐 `*_pending_sent.json` with its `.unsaved` and `.unparked` files deleted, and the last
+  orders released, 統一/群益/永豐 `*_pending_sent.json` with its `.unsaved`, `.filled` and `.unparked` files deleted, and the last
   snapshot (`manager/last_reconcile.json`) removed. Whatever stays on the
   account is the user's — bound back, even to the same account, those
   positions are manual and a strategy may open its own on top. Other venues'
@@ -655,12 +655,16 @@ fill could silently go missing from the book now fail loud instead:
   it back too, and one that close-all sent; while one is there the park record counts as unreadable. Close-all goes by
   the same small files and the same 16 minutes (row `manual_close_required`, reason `queued` with `until`; before the
   open `no_record`). Never delete, edit or move one. Before a second close goes, both read the account: one contract
-  month short by just what the unreported close asked for = it filled, and those lots are not sent again (audit
-  `close_seen_filled`; rows `position_left_open` / `close_book_unclear` ask the user to look; the book follows once the
-  file reads). Lots the user closed by hand in just that number read the same. An account that cannot be read, or a
-  send with no account read before it, leaves it as before: the close goes. Two gaps: that one, with the user's own lots
-  in the same month, and a small file that could not be written either (a full disk) with a restart before the park
-  file reads (an entry that filled is bought again). The row in
+  month short by what the unreported close asked for, or by more, = it filled, and those lots are not sent again. That is
+  kept in `<park file>.filled` (contract, lots, send times), so a restart and close-all go by it whatever the user trades
+  there afterwards; once the park file reads, the claim books those lots by it and deletes it. One `close_seen_filled` row
+  per order asks the user to check it and, if it did not fill, to close that many lots; it is released when the lots are booked.
+  Lots the user closed by hand in that number read the same. `.filled` refused by the disk: this process remembers and
+  tries again each round, any other goes by the account alone (short by that much or more). An account that cannot be read, or
+  a send with no account read before it, leaves it as before: the close goes. Gaps, all with the user's own lots in the same
+  month: that one; `.filled` refused, then a restart after the user bought there or traded a second month; and a small file
+  that could not be written either (a full disk) with a restart before the park file reads (an entry that filled is bought
+  again). The row in
   `manager/order_errors.json` asks the user to check the order at the broker;
 - a 統一 / 群益 / 永豐 send whose park record (`state/*_pending_sent.json`) cannot be saved: the row
   goes to the park file's side file (`<park file>.unsaved`) and HALT is tripped; a restart reads it

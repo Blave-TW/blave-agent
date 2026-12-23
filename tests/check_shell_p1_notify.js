@@ -131,11 +131,11 @@ t("系統通知:market_hold 這種只帶單一 strategy 的也帶策略,名稱�
     a.length === 1 && a[0].type === "tw_clock_unchecked" && a[0].payload.clock === "unmeasured" && b[0].payload.clock === "far"
     && c[0].payload.clock === "far_halt" && !("clock" in d[0].payload) && !("error" in a[0].payload)
     && P1_TYPES.includes("tw_clock_unchecked") && !P1_EVENT_TYPES.includes("tw_clock_unchecked"));
-  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"];
-    const shown = K.map((kind) => st1([{ ts: NOW - 4, symbol: kind === "position_left_open" ? "BTCUSDT" : kind === "close_book_unclear" ? "TMF" : "*", exchange: "okx", kind, error: "close-all: 那一句" }])[0] || { payload: {} });
-    t("帳本與紀錄那四種:自成型別、不叫下單失敗;symbol 是 * 的標題不帶標的;內文照機器那句、不帶 close-all",
-      shown.map((e) => e.type).join() === K.join() && shown.map((e) => e.payload.symbol).join() === "BTCUSDT,*,*,TMF" && /e\.payload\.symbol !== "\*" \?/.test(src)
-      && shown.map((e) => e.payload.say).join() === "那一句,那一句,那一句,那一句" && K.every((k) => P1_TYPES.includes(k) && !P1_EVENT_TYPES.includes(k)));
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled"];
+    const shown = K.map((kind) => st1([{ ts: NOW - 4, symbol: kind === "position_left_open" ? "BTCUSDT" : kind.startsWith("close_") ? "TMF" : "*", exchange: "okx", kind, error: "close-all: 那一句" }])[0] || { payload: {} });
+    t("帳本與紀錄那五種:自成型別、不叫下單失敗;symbol 是 * 的標題不帶標的;內文照機器那句、不帶 close-all",
+      shown.map((e) => e.type).join() === K.join() && shown.map((e) => e.payload.symbol).join() === "BTCUSDT,*,*,TMF,TMF" && /e\.payload\.symbol !== "\*" \?/.test(src)
+      && shown.map((e) => e.payload.say).join() === "那一句,那一句,那一句,那一句,那一句" && K.every((k) => P1_TYPES.includes(k) && !P1_EVENT_TYPES.includes(k)));
     t("讀不到誰在等新訊號(P2)、帳本分不清楚(silent)不叫", !st1([{ ts: NOW - 4, symbol: "*", kind: "signal_gate_unread", error: "x" }, { ts: NOW - 3, symbol: "TMF", kind: "book_unclear", silent: true, error: "x" }]).length);
     const cw = st1([{ ts: NOW - 4, symbol: "TMF", kind: "order_unconfirmed", close_waits: true, error: "x" }, { ts: NOW - 3, symbol: "TMF", kind: "order_unconfirmed", error: "x" }]);
     t("平倉還沒回報(close_waits):內文換另一句,沒帶的照舊", cw.length === 2 && cw[0].payload.close_waits === true && !("close_waits" in cw[1].payload)
@@ -278,9 +278,9 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   x = st([E({ exchange: "paper", kind: "order_unconfirmed", ts: NOW - 7 }), E({ exchange: "paper", kind: "manual_close_required", reason: "x", ts: NOW - 6 }), E({})]);
   t("模擬帳戶帶 kind 的列照舊各自的型別(order_unconfirmed 照叫;manual_close 認不得退回拒單 → 模擬不叫);真帳戶拒單照叫",
     x.show.map((e) => e.type + "/" + e.payload.symbol).join() === "order_unconfirmed/2330@spot,order_error/2330@spot");
-  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"], of = (exchange) => st(K.map((kind) => E({ kind, exchange, error: "x" })));
+  { const K = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled"], of = (exchange) => st(K.map((kind) => E({ kind, exchange, error: "x" })));
     const p = of("paper"), real = of("okx");
-    t("模擬帳戶的帳本與紀錄四型都不叫,水位線照推;真帳戶照叫", !p.show.length && p.err === NOW - 5 && real.show.map((e) => e.type).join() === K.join()); }
+    t("模擬帳戶的帳本與紀錄那幾型都不叫,水位線照推;真帳戶照叫", !p.show.length && p.err === NOW - 5 && real.show.map((e) => e.type).join() === K.join()); }
   t("沒有 exchange 的舊列照叫(分不出模擬或真帳戶)", st([E({ exchange: undefined })]).show.length === 1);
   const k0 = st([E({})]).show[0].cool;
   // 機器端連 3 次才發(lib/portfolio._RejectBackoff):沒到通知點與擠出重寫的列帶 silent,本機不叫、水位線照推;

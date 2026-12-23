@@ -274,7 +274,7 @@ press(ws, 1)
 ok, row = said(ws, "close_unconfirmed", "no_report", "群益還沒回報平倉有沒有成交。到群益 app 看過委託再平。", until=soon(950, 1025))
 check(ok, "capital:盤中沒回報:幾點後再按", row)
 press(ws, 2)
-ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆平倉還在等回報。到群益 app 看過委託再平。", until=soon(950, 1025))
+ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆單的結果還沒確定。到群益 app 看過委託再平。", until=soon(950, 1025))
 check(ok and sent(ws) == 1, "capital:盤中再按,照舊那句", (get(ws, "sim.json"), row))
 
 for venue in ("sinopac", "president"):   # the broker never answered: the same wait, the sentence does not say it has the order
@@ -349,7 +349,7 @@ for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("preside
                        **OPEN, until=soon(610, 685))
         check(ok, f"{venue}:…說紀錄讀不到、幾點後再按,不說上一筆在等", row)
     elif not want:
-        ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆平倉還在等回報。到群益 app 看過委託再平。", until=soon(720, 845))
+        ok, row = said(ws, "manual_close_required", "queued", "沒替群益平倉：上一筆單的結果還沒確定。到群益 app 看過委託再平。", until=soon(720, 845))
         check(ok, "capital:…盤中讀不到,照舊那句,帶幾點後再按", row)
 
 ws = world("capital", None, True)   # the file cannot be read, and an earlier flatten's own hold ends later than the open's

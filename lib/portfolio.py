@@ -1906,7 +1906,7 @@ def _finish_venue_reset(venue):
     except OSError as e:
         small = []
         left.append(f"{sent}: sends beside it not listed ({type(e).__name__})")
-    for path in (sent, sent + '.unsaved', *small) if sent else ():
+    for path in (sent, sent + '.unsaved', sent + '.filled', *small) if sent else ():
         try:
             _read_retry(os.remove, path)
         except FileNotFoundError:
@@ -4303,6 +4303,25 @@ def _tell_left_open(symbol, venue):
     guard.audit('position_left_open', symbol=symbol, venue=venue)
     _record_order_error(symbol, venue, _LEFT_OPEN[_machine_lang()].replace('{symbol}', symbol.replace('@spot', '')[:20]),
                         extra={'kind': KIND_LEFT_OPEN})
+
+
+KIND_SEEN_FILLED = 'close_seen_filled'   # manager/reconciler._tell_filled, manager/flatten (028-money-strings §9.1)
+_SEEN_FILLED = {
+    'zh': "{symbol} 上一筆平倉當作成交，不會再送。帳戶剛好少了同樣口數，但沒收到回報。到券商 app 看那筆委託有沒有成交，沒成交就自己平掉那幾口。",
+    'cn': "{symbol} 上一笔平仓当作成交，不会再送。账户刚好少了同样口数，但没收到回报。到券商 app 看那笔委托有没有成交，没成交就自己平掉那几口。",
+    'en': "Last {symbol} close counted as filled, not resent. The account fell by that size with no report. In your broker app, "
+          "check if that order filled. If unfilled, close that size there."}
+
+
+def close_seen_filled_row(symbol, park_id):
+    """(sentence, extra) of the row for a close counted as filled without a report; mark_park_released finds it by `park_id`."""
+    return (_SEEN_FILLED[_machine_lang()].replace('{symbol}', symbol[:20]),
+            {'kind': KIND_SEEN_FILLED, **({'park_id': park_id} if park_id else {})})
+
+
+def tell_close_seen_filled(symbol, venue, park_id):
+    say, extra = close_seen_filled_row(symbol, park_id)
+    _record_order_error(symbol, venue, say, extra=extra)
 
 
 def _tell_book_unclear(symbol, venue):

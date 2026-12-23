@@ -5443,6 +5443,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_order_records_unread: "Order records unreadable, no orders sent", ev_order_records_unread_n: "Order records can’t be read, so nothing is sent, including exits and stops. To close, check orders in your exchange or broker app first. If this continues, email info@blave.org.",
   ev_hand_close_broken: "Exits may close your own position", ev_hand_close_broken_n: "The record of what you closed yourself is broken, so an exit may close your own position. Compare your positions. If they don’t match, pause trading and email info@blave.org.",
   ev_close_book_unclear: "May still be open", ev_close_book_unclear_n: "The book may be missing a fill, so this symbol may not be fully closed. Check your exchange or broker app and close anything left that you didn’t open.",
+  ev_close_seen_filled: "Last close counted as filled", ev_close_seen_filled_n: "The account fell by that size with no report, so it won’t be sent again. In your broker app, check if that order filled. If unfilled, close that size there.",
   ev_order_unconfirmed_close_waits_n: "This close may have filled. Check open orders before closing yourself. The next close may wait up to 16 minutes, or until the open.",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
@@ -6171,9 +6172,9 @@ function cloudConnectArgs(a) {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "accounts_runtime_missing", "position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"];   // 全部十九型(標籤用)
-// order_unconfirmed、台指期那三種、帳本與紀錄那四種(manager/reconciler、lib/portfolio、manager/flatten 的 KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
-const P1_SAY_KINDS = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear"];
+  "accounts_runtime_missing", "position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled"];   // 全部二十型(標籤用)
+// order_unconfirmed、台指期那三種、帳本與紀錄那五種(manager/reconciler、lib/portfolio、manager/flatten 的 KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
+const P1_SAY_KINDS = ["position_left_open", "order_records_unread", "hand_close_broken", "close_book_unclear", "close_seen_filled"];
 const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"].concat(P1_SAY_KINDS);
 // accounts_runtime_missing 的 reason(runtime/portfolio_reporter):runtime = lib 不夠新或握手不成立、unset = 對帳器沒帶帳戶退 78、venue = 這台跑不了那家
 const P1_AMR_REASONS = ["runtime", "unset", "venue"];
