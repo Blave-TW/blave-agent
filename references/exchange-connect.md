@@ -288,7 +288,8 @@ do not assume casing or invent names.
   private key).
 - **The mode can change after the connect.** Hyperliquid's own website can move an account that never
   chose a mode to Unified Account when the user opens it to trade. Tell them to choose Manual there first. In any mode but
-  Manual, Blave opens nothing new; closes, 「暫停並關閉部位」 and the position list keep working. An order error saying so
+  Manual, Blave opens nothing new; closes and 「暫停並關閉部位」 keep working. The account page still shows equity and
+  positions in Unified Account; in any other mode (Portfolio Margin) it shows neither, and that never means flat. An order error saying so
   = the user sets Account Type to Manual; entries then resume by themselves within about 5
   minutes. Whether Hyperliquid allows the switch while a position is open has not been measured: do not promise it. The API wallet cannot
   be renewed in another mode either; once it expires, closes cannot be signed.

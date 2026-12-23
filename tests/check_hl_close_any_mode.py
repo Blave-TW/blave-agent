@@ -14,6 +14,7 @@ In Unified, Portfolio Margin and dexAbstraction:
   C6  a refused entry is tried again at every heartbeat, however long it lasts, and not in the rounds between; the user
       is told once. Then Manual: opened at the next heartbeat. The same under 分批下單 / 限價追價: no execution started, no notice of its own per round
 And:
+  T1  the mode changes in the middle of a TWAP: it stops at once, with one reason
   L1  the refusal's words: three languages × what the mode is, whole within the 200 characters kept, never the raw value
   R1  the one automatic resend asks the mode again for an entry, not for a close or a netted restore
   S1  disabled / default: entries, closes and the reversal as before; an entry asks the mode, a close does not
@@ -297,6 +298,20 @@ for mode in OTHERS:
     else:
         check(page["equity"] is None and page["error"]["stage"] == "get_equity" and len(acct.get_positions(dict(hf.ENV))) == 1,
               f"S4 {mode}: no equity rather than a wrong one; the positions read", page)
+
+# T1
+v = desk(ETH=0)
+target("twap", ETH=100)
+place = v.place
+v.place = lambda w: (place(w), len(v.sent()) == 2 and setattr(v, "mode", "unifiedAccount"))[0]
+rounds()
+was = held(v), len(v.sent()), asked(v, "userAbstraction")
+check(was[:2] == (book(), 2) and was[0] > 0 and was[2] == 4 and [n.split(" ")[0] for n in notes] == ["TWAP"] * 3 and WORDS in notes[1]
+      and "stopped" in notes[2], "T1 the mode changes after two of five slices: the third is refused and the rest not tried; the reason once, then the summary",
+      (was, book(), notes))
+target("twap", ETH=0)
+rounds(3)
+check(held(v) == 0 == book(), "T1 …what was bought is closed", (held(v), book(), notes))
 
 # L1
 for lang, name, other in (("zh", "現在是 {} 模式", "不是 Manual 模式"), ("cn", "现在是 {} 模式", "不是 Manual 模式"), ("en", "is in {} mode", "isn't in Manual mode")):
