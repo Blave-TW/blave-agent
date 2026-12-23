@@ -500,25 +500,43 @@ def _takes(fn, name):
 # that ran into the limit included; the venues and accounts after it wait that much longer (FLATTEN_ALL_MAX_S is 540).
 RATE_LIMIT_MAX_S = 60.0
 RATE_LIMIT_GAP_S = 10.0
-_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None}   # _flatten sets it per run; end = an agent turn's settle_end
+# _flatten sets it per run. end (time.monotonic): an agent turn's settle_end
+_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False}
+RESUMED = "平倉中途已重新啟動下單,這裡沒有平"
+
+
+def _resumed():
+    """After a wait: has the user pressed 啟動下單 meanwhile? From then on this run sends nothing more, at any venue. The
+    files, not guard.halted(): a pause this process put on itself stays on in its own memory."""
+    if _RATE_LIMIT["waited"] and not (os.path.exists(guard.halt_on_file()) or guard.restart_stopped()):
+        _RATE_LIMIT["resumed"] = True
+    return _RATE_LIMIT["resumed"]
+
+
+def _still_paused():
+    """Right before the sends _past_rate_limit does not wrap: lots, spot, a netted restore."""
+    if _resumed():
+        raise RuntimeError(RESUMED)
 
 
 def _past_rate_limit(vid, call):
     """call(); again after a wait while it raises an error with rate_limited True, which only the Hyperliquid libs set,
     for lookups before a send. Every other error, and every other venue's 429, goes straight through."""
     while True:
-        at = time.time()
+        _still_paused()
+        at = time.monotonic()
         try:
             return call()
         except Exception as e:
             if getattr(e, "rate_limited", False) is not True:
                 raise
-            _RATE_LIMIT["left"] -= time.time() - at + RATE_LIMIT_GAP_S
+            _RATE_LIMIT["left"] -= time.monotonic() - at + RATE_LIMIT_GAP_S
             if _RATE_LIMIT["left"] < 0 or (_RATE_LIMIT["end"] is not None
-                                           and time.time() + RATE_LIMIT_GAP_S > _RATE_LIMIT["end"]):
+                                           and time.monotonic() + RATE_LIMIT_GAP_S > _RATE_LIMIT["end"]):
                 raise
             logging.warning(f"[{vid}] over the request limit ({e}) — trying again in {RATE_LIMIT_GAP_S:.0f}s")
         time.sleep(RATE_LIMIT_GAP_S)
+        _RATE_LIMIT["waited"] = True
 
 
 def _user_close(fn):
@@ -780,6 +798,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             continue
         try:
             cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
+            _still_paused()
             result = order.place_spot_market_order(env, sym, "sell", base_qty=amt,
                                                    client_order_id=cid, **_user_close(order.place_spot_market_order))
         except Exception as e:
@@ -950,6 +969,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             continue
         cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
         try:
+            _still_paused()
             with guard.netted_restore(sym, other, qty, "flatten"):
                 result = order.place_market_order(env, sym, other, qty, client_order_id=cid,
                                                   reduce_only=False)
@@ -1452,7 +1472,8 @@ def _flatten():
     sweep_ok = True
     # one settle-wait budget for the whole run when this is an agent turn (TURN_SETTLE_BUDGET_S); None = per venue
     settle_end = time.time() + TURN_SETTLE_BUDGET_S if os.environ.get("BLAVE_TURN_INTERRUPT_FILE") else None
-    _RATE_LIMIT.update(left=RATE_LIMIT_MAX_S, end=settle_end)
+    _RATE_LIMIT.update(left=RATE_LIMIT_MAX_S, end=time.monotonic() + settle_end - time.time() if settle_end else None,
+                       waited=False, resumed=False)
     for vid in _venues(env):
         if SCOPE is not None and vid not in SCOPE and venue_of(vid) not in SCOPE:
             continue
@@ -1681,6 +1702,7 @@ def _flatten():
                         logging.info(f"[{vid}] {sym} {side}: under one lot — nothing to close")
                         closed_symbols.add(key)
                         continue
+                    _still_paused()
                     result = order.place_contract_market_order(
                         env, sym, side, int(size), p.get("contract_value") or 1.0,
                         client_order_id=cid, reduce_only=True, **_user_close(order.place_contract_market_order))

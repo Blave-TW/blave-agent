@@ -7,6 +7,9 @@ urllib, a clock that only moves when something sleeps. No network, nothing signe
   - another venue in the same run still closes, and waits no longer than that
   - 429 on the send itself is an order with no answer, as before: noop first, parked when that says nothing — never sent
     again by flatten
+  - 啟動下單 pressed during a wait: nothing more is sent, at that venue or the next, and each is reported as not closed;
+    a machine-restart stop (no HALT) still counts as paused
+  - a clock set back does not make it wait longer
   - any other failure of a lookup, and every other venue's 429 whatever it looks like: one try, no wait, the same row
 
 Run: cd blave-agent && .venv/bin/python tests/check_flatten_rate_limit.py
@@ -45,8 +48,8 @@ def check(cond, msg, detail=None):
 
 
 # ── the clock ──
-naps, real_time, real_mono = [], time.time, time.monotonic
-time.time = lambda: real_time() + sum(naps)
+naps, real_time, real_mono, during, set_back = [], time.time, time.monotonic, [], [0]
+time.time = lambda: real_time() + sum(naps) - set_back[0]
 time.monotonic = lambda: real_mono() + sum(naps)
 
 
@@ -54,6 +57,8 @@ def nap(s):
     naps.append(s)
     if sum(naps) > 600:
         raise KeyboardInterrupt("waits without end")
+    for look in list(during):
+        look()
 
 
 time.sleep = nap
@@ -124,8 +129,9 @@ lp.book_ready = lambda config=None: True
 lp.claim_unvenued_rows = lambda: None
 lp.book_account_check = lambda env, vid: ("ok", "")
 lp.park_or_halt = lambda key, vid, u, *a, **k: parked.append((key, vid, u.client_order_id))
+real_guard = flatten.guard
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False,
-                                      grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
+                                      grant_halt_closes=lambda *a: None, halt_on_file=lambda: BASE, hold_turn_money=lambda: None,
                                       TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": dict(ENV)
 other = {"calls": [], "read": None, "close": None}
@@ -231,5 +237,102 @@ for label, e in (("words", RuntimeError("HTTP 429 Too Many Requests")), ("a code
         check(left_open(ok, "okx") and not naps and other["calls"] == ["read", "close"][:1 + (where == "close")]
               and [x[2] for x in errors] == [says], f"another venue's 429 ({label}) on its {where}: one try, no wait, the same row",
               (other["calls"], naps, errors))
+
+# ── the real guard: HALT is a file ──
+other["read"] = other["close"] = None
+flatten.guard, HALT = real_guard, real_guard.HALT_PATH
+
+
+def real_run(*venues, look=None, **kw):
+    for f in (HALT, real_guard.RESTART_STOP_PATH) if not kw.pop("restarted", False) else ():
+        if os.path.exists(f):
+            os.remove(f)
+    real_guard.release_memory_halt()
+    set_back[0] = 0
+    during[:] = [look] if look else []
+    try:
+        return run(*venues, **kw)
+    finally:
+        during.clear()
+
+
+def resume():   # what 啟動下單 does, from another process
+    for f in (HALT, real_guard.RESTART_STOP_PATH):
+        if os.path.exists(f):
+            os.remove(f)
+
+
+for kind, what in (("l2Book", "the price"), ("userRole", "the key check, asked while signing")):
+    ok = real_run("hyperliquid", **{kind: limited(2)})
+    check(ok and SENT.count("order") == 1 and naps == [10, 10] and not errors and os.path.exists(HALT),
+          f"real guard, 429 on {what}: waited out, closed once", (ok, SENT, naps, errors))
+again = {"order": limited(1), "l2Book": [None] + limited(1)}
+ok = real_run("hyperliquid", **again)
+check(ok and HELD[0] == 0 and SENT.count("order") == 2 and not errors,
+      "real guard, the send proven not taken, 429 on the new price: closed once", (ok, HELD, SENT, errors))
+ok = real_run("hyperliquid", look=resume, **{"order": limited(1), "l2Book": [None] + limited(1)})
+check(left_open(ok) and SENT.count("order") == 1 and HELD[0] == 0.05 and naps == [10] and flatten.RESUMED in errors[0][2],
+      "…啟動下單 during that wait: not sent again, reported", (ok, SENT, naps, errors))
+
+for kind in ("clearinghouseState", "l2Book"):
+    ok = real_run("hyperliquid", "okx", look=resume, **{kind: limited(1)})
+    check(left_open(ok) and left_open(ok, "okx") and "order" not in SENT and not {"close"} & set(other["calls"]) and naps == [10]
+          and not zeroed and all(flatten.RESUMED in e[2] for e in errors),
+          f"啟動下單 while the wait is on ({kind}): nothing is sent here or at the next venue, both reported, both books stay",
+          (ok, SENT, other["calls"], naps, zeroed, errors))
+
+
+def paused_again(vid=None):   # after Hyperliquid was given up, before okx is looked at
+    if vid == "okx":
+        open(HALT, "w").close()
+    return book(vid)
+
+
+book, flatten.ledger_positions = flatten.ledger_positions, paused_again
+ok = real_run("hyperliquid", "okx", look=resume, l2Book=limited(1))
+flatten.ledger_positions = book
+check(left_open(ok, "okx") and os.path.exists(HALT) and not other["calls"], "…and pausing again later does not take it up again", (ok, naps, errors))
+SENDS = types.SimpleNamespace(
+    place_spot_market_order=lambda *a, **k: other["calls"].append("spot"),
+    get_spot_balances=lambda env: {"BTC": 0.05}, get_spot_price=lambda env, sym: 60000.0)
+flatten._flatten_spot("okx", SENDS, dict(ENV), {"BTCUSDT": {"side": "long", "qty": 0.05, "size": 3000.0}})
+check(not other["calls"] and flatten.RESUMED in errors[-1][2], "…nor any spot sale of this run", (other["calls"], errors))
+SENDS = types.SimpleNamespace(place_market_order=lambda *a, **k: other["calls"].append("restore"), format_qty=lambda *a: "1")
+import lib.venue_wiring as vw  # noqa: E402
+one_way, vw._net_position_mode = vw._net_position_mode, lambda *a: True
+flatten._restore_netted("okx", SENDS, dict(ENV), [{"symbol": "BTCUSDT", "side": "short", "size": 0.05}],
+                        {"BTCUSDT": {"side": "long", "qty": 0.05, "size": 3000.0, "netted": 0.05}}, set(), set())
+vw._net_position_mode = one_way
+check(not other["calls"] and flatten.RESUMED in errors[-1][2], "…nor a netted restore", (other["calls"], errors))
+
+
+def restarted():
+    resume()
+    real_guard.release_memory_halt()
+    json.dump({"reason": "machine_restart"}, open(real_guard.RESTART_STOP_PATH, "w"))
+    json.dump({"ts": real_time()}, open(real_guard._close_all_pass_path(), "w"))
+
+
+restarted()
+ok = real_run("hyperliquid", restarted=True, l2Book=limited(2))
+check(ok and SENT.count("order") == 1 and naps == [10, 10] and not os.path.exists(HALT), "a machine-restart stop is a pause too: waited out, closed", (ok, naps, errors))
+restarted()
+ok = real_run("hyperliquid", restarted=True, look=resume, l2Book=limited(2))
+check(left_open(ok) and "order" not in SENT and naps == [10], "…until 啟動下單", (ok, naps, errors))
+
+
+
+def turned_back(req, timeout=None):
+    set_back[0] += 60
+    return transport(req, timeout)
+
+
+urllib.request.urlopen = turned_back
+try:
+    ok = real_run("hyperliquid", forever=True, l2Book=limited())
+except KeyboardInterrupt:
+    ok = True
+urllib.request.urlopen, set_back[0] = transport, 0
+check(left_open(ok) and sum(naps) <= 60, "the clock set back during a request: 60 s of waiting all the same", naps)
 print("FAILED" if fails else "all ok")
 sys.exit(1 if fails else 0)
