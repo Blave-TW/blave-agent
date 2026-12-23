@@ -2461,7 +2461,7 @@ _ITER_PIN_RE = re.compile(rb"^def pin\(", re.M)
 # 判準 = AGENTS.md › Iteration Brakes 的 pin 那條(括號裡逐條對應;tests/check_iterate_runtime.py 拿兩邊比)。
 # 表單答案:ma、ch 算指標,other(「其他」)不算;Wei 裁 W-1:同時要調就不 pin
 _ITER_PIN_RULE = ("用戶給了規則、指標或資料序列(單純價格或 K 線不算;表單的策略類型答「其他」以外的都算;"
-                  "他同時要你調,「幫我優化」「調好一點」,就不 pin;從你列的點子裡挑一個也不 pin,除非他自己加條件)→ 第一次回測前先 `python3 -m lib.iterate pin <name>`,"
+                  "他同時要你調,「幫我優化」「調好一點」,就不 pin;從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin)→ 第一次回測前先 `python3 -m lib.iterate pin <name>`,"
                   "那一版不論怎麼收場都留作目前版本。")
 
 

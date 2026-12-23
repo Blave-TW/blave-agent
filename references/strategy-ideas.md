@@ -105,9 +105,10 @@ I'd test 1 first: its rules are the most complete and need no extra parameters. 
 
 ## After the user picks one
 
-The user takes an idea you listed in this conversation: an answer button, its number, its name, 「下一個」 / "the next one". Build and backtest it; the automatic iteration runs as usual.
+The user takes a new strategy you found and listed in this conversation: an answer button, its number, its name, 「下一個」 / "the next one". Build and backtest it; the automatic iteration runs as usual.
 
 - **No `lib.iterate pin`:** the rules are the source's, not the user's, so a better round may become current. Pin only when the user adds a condition of their own to the pick (another interval or symbol, long only, a number), links a page, pastes code, or states rules, an indicator or a data series. With 「幫我優化」 never.
+- **An improvement you suggested for a strategy the user already has is not this case**, picked the same way (「第 2 個」): it is their strategy → `lib.iterate pin` as before, and none of the rules below apply.
 - **The reply follows the version number `finish` prints.** Never call it the best version. First sentence: that version against its benchmark. Next sentence: which version holds the source's original rules, its Sharpe, and what was changed since. The version kept is the source's own → leave that second sentence out.
 - **Call them the source's rules**, never "your rules" / 「你給的規則」. A number you added, or one from the user's preference file (e.g. a 30% volatility target) → say who set it.
 

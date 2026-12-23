@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **從 agent 列的點子挑一個,不再 pin(spec agent-iterate-honesty-2026-12-23 §2;workspace `AGENTS.md`、`references/strategy-ideas.md`)**:`_ITER_PIN_RULE` 補例外「從你列的點子裡挑一個也不 pin,除非他自己加條件」。以前這種場會 pin,收場留第 1 版;按停止也會放回第 1 版,現在停在最後一輪。runtime 與 workspace 只到一邊時兩句話不一致,可能照舊 pin,不會壞。
+- **從 agent 列的新策略點子挑一個,不再 pin(spec agent-iterate-honesty-2026-12-23 §2;workspace `AGENTS.md`、`references/strategy-ideas.md`)**:`_ITER_PIN_RULE` 補例外「從你列的新策略點子裡挑一個也不 pin,除非他自己加條件」;挑的是用戶自己策略的改良建議,照舊 pin。以前這種場會 pin,收場留第 1 版;按停止也會放回第 1 版,現在停在當時的檔案:改到一半的碼,背景會自動回測,成功就變成目前版本(第 1 版還在版本清單)。runtime 與 workspace 只到一邊時兩句話不一致,可能照舊 pin,不會壞。
 - **建議規則講明:自動迭代流程裡的參數掃描照跑(同 spec §4-4)**:`_SUGGEST_RULE` 那條只管 agent 主動提的建議。
 - **`auto_iter` chunk 多選填 `scanned`、`pinned`(0／1;同 spec §5)**:來自 lib close-turn 的 JSON,舊 lib 沒有 `scanned` 就不帶。舊 api 忽略多的欄位;api 先上才記得到。電腦版外殼不讀這兩欄。
 

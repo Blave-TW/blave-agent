@@ -27,6 +27,8 @@ import io
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -359,6 +361,19 @@ check(not strategy.is_version("rst_new", 1), "is_version: an edit after the rest
 e = _try(lambda: strategy.code_hash("A = 1\n"))
 check(isinstance(e, TypeError) and "read_bytes()" in str(e) and "is_version" in str(e),
       f"code_hash(str) → TypeError pointing at read_bytes() / is_version (got {e!r})")
+
+# ── the command strategy-code.md gives the agent: the shell passes the name through as typed ──
+with open(os.path.join(ROOT, "references", "strategy-code.md"), encoding="utf-8") as f:
+    command = re.search(r"`(python3 -c '[^`]*rename[^`]*' '<name>' '<new name>')`", f.read()).group(1)
+for typed in ("BTC $100 突破", "BTC `echo x` $(echo y) ${HOME}", "It's $1"):
+    check(strategy.name_problem(typed) is None, f"a name the user may type: {typed}")
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(os.path.join(d, "lib"))
+        Path(d, "lib", "strategy.py").write_text("def rename(*a):\n    return ascii(a)\n", encoding="utf-8")
+        line = (command.replace("python3", shlex.quote(sys.executable), 1).replace("<name>", "btc_x")
+                .replace("<new name>", typed.replace("'", "'\\''")))
+        got = subprocess.run(["sh", "-c", line], cwd=d, capture_output=True, text=True)
+    check(got.stdout.strip() == ascii(("btc_x", typed)), f"…reaches rename() unchanged: {got.stdout.strip()} {got.stderr[-200:]}")
 
 # ── rename() itself ───────────────────────────────────────────────────────────
 NAME = "edit"

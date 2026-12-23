@@ -162,8 +162,8 @@ def _close():
 
 ok("turn end: lib closes the turn's sessions; one auto_iter chunk each (bucketed, unknown values dropped)", _close)
 ok("pin rule: an idea picked from the agent's own list is not pinned unless the user adds a condition (AGENTS.md says the same)",
-   lambda: ("從你列的點子裡挑一個也不 pin,除非他自己加條件" in at._ITER_PIN_RULE
-            and "nor an idea you listed, unless they add a condition" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+   lambda: ("從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin" in at._ITER_PIN_RULE
+            and "nor a new strategy you listed, unless they add a condition" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
 ok("suggestion rule: the flow's own parameter scan is not a suggestion", lambda: ("自動迭代流程裡的參數掃描照跑" in at._SUGGEST_RULE, ""))
 ok("no ledger → no close, nothing sent", lambda: (at.iterate_turn_end(local, "99" * 8, "done", {}) == [], ""))
 
