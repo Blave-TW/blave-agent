@@ -13491,7 +13491,7 @@ msgstr "正在算訊號…"
 msgid "tr.opt.catchAfter"
 msgstr "按下啟動後才算"
 
-# 選補齊、金額先存好(帶著等新訊號的閘),等真的訊號出來再核對一次:單變了、等了 1 分鐘還沒出來。{why} = tr.opt.catchChanged／tr.opt.catchLate,框關掉時是空的
+# 選補齊、金額先存好(帶著等新訊號的閘),等真的訊號出來再核對一次:單變了、等了 1 分鐘還沒出來。{why} = tr.opt.catchChanged／tr.opt.catchLate
 msgid "tr.start.heldWait"
 msgstr "金額已存，這個帳戶先等新訊號才下單。{why}"
 

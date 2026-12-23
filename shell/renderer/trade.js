@@ -4947,7 +4947,6 @@ function trSigMix(r, stored, liveOnly) {
     if (k === "live") return;
     if (k === "ok" && !liveOnly) { states[n] = trPvOf(r, n); used.push(n); return; }
     if (k === null && !liveOnly) return;
-    if (k !== null && !trSigSaved(r, n)) delete states[n];
     if (k !== null) hold = true;
   });
   return { states, used, hold };
@@ -5136,7 +5135,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err, acct) {
     if (moved) { trackFeature("start_catch_chg"); trAskStart(opener, true, true, pre, undefined, undefined, undefined, acct); return; }
     const how = "start:" + mode + ":" + (mode === "single" ? "catch" : pre), used = p2.used || [];   // 舊機只有一顆鈕:它的預設就是補齊
     if (!used.length) { go("resume", how); return; }
-    // 單裡有先算的訊號:等真的訊號出來、單沒變才送。存金額那個框由 trSaveAcctStart 存完再等
+    // 單裡有先算的訊號:等真的訊號出來、單沒變才送(存金額那個框關掉也照走完,同它存檔途中)。存金額那個框由 trSaveAcctStart 存完再等
     const bare = acct ? { id: acct.id, name: acct.name } : null;
     const live = () => trLensRun(bare, () => (bare ? trCatchPlan(trReport() || {}, true) : trCatchWhole(trReport() || {}, true)), () => null);
     const o = { acct: bare, used, had: trSigHad(trReport() || {}, used), plan: p2, live, seq: trStopSeq(TR, bare ? bare.id : null), owner: acct && acct.owner !== undefined ? acct.owner : trOwnerEp(TR) };
@@ -5351,10 +5350,9 @@ async function trSaveAcctStart(S, o) {
   acct.onSaved(out.al); trackFeature("amt_start");
   if (st) {
     on[id] = true; if (open()) lock();
-    let end; try { end = await trSigSettle(S, Object.assign({}, st, { open, owner, seq })); } finally { delete on[id]; }
-    if (end === "changed" || end === "late" || end === "closed") {   // 金額存了、補齊沒送:帶閘存的現在是等新訊號,沒帶閘的照原本那句
-      const w = end === "closed" ? "" : t(end === "changed" ? "tr.opt.catchChanged" : "tr.opt.catchLate");
-      const e = gate ? t("tr.start.heldWait", { why: w }).trim() : w ? t("tr.reroute.half", { why: w }) : t("tr.reroute.halfNotSent");
+    let end; try { end = await trSigSettle(S, Object.assign({}, st, { open: () => true, owner, seq })); } finally { delete on[id]; }
+    if (end === "changed" || end === "late") {   // 金額存了、補齊沒送:帶閘存的現在是等新訊號,沒帶閘的照原本那句
+      const e = t(gate ? "tr.start.heldWait" : "tr.reroute.half", { why: t(end === "changed" ? "tr.opt.catchChanged" : "tr.opt.catchLate") });
       if (end === "changed") trackFeature("start_catch_chg");
       if (open()) st.redraw(e); else { trSlotAlert(S, id, e, "running"); trPaint(); }
       trPollSoon(800); return;
