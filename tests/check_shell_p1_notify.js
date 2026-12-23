@@ -180,13 +180,13 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
     pick(MC({ exchange: "sinopac", reason: "snapshot_lag" })).type === "manual_close_required" && pick(MC({ exchange: "sinopac", reason: "identity" })).type === "order_error");
   t("manual_close_required:認不得的組合照舊當拒單(統一沒有身分問題、新 reason)",
     pick(MC({ exchange: "president", reason: "identity" })).type === "order_error" && pick(MC({ reason: "new_one" })).type === "order_error");
-  t("本機通知的標題與內文按 reason 換,queued 講幾點後再按(台灣時間)",
-    p1TwClock(1793899200) === "01:20" && /ev_manual_close_required_queued_n: "[^"]*\{at\}/.test(src)
+  t("本機通知的標題與內文按 reason 換",
+    /ev_manual_close_required_queued_n: "The last close is not reported yet\./.test(src)
     && !/Order failed|rejected/.test((src.match(/ev_manual_close_required[^\n]*/g) || []).join(" "))); }
 { const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   t("畫面交給主行程的字:manual_close_required 三種標題與內文都有",
     ["ev_manual_close_required:", "ev_manual_close_required_n:", "ev_manual_close_required_lag:", "ev_manual_close_required_lag_n:",
-     "ev_manual_close_required_queued:", "ev_manual_close_required_queued_n:", "ev_manual_close_required_queued_soon_n:"].every((k) => tr.includes(k) && src.includes(k))); }
+     "ev_manual_close_required_queued:", "ev_manual_close_required_queued_n:"].every((k) => tr.includes(k) && src.includes(k))); }
 // 平倉沒做成每一種 × 每一家(tests/_close_rows.js):跑真的 p1Sync,字取 strings.js(畫面交給主行程的那一份)。只有盤中部位還開著的才叫
 { const CR = require("./_close_rows.js"), RD = path.join(__dirname, "..", "shell", "renderer"), tr = fs.readFileSync(path.join(RD, "trade.js"), "utf8");
   const STR = new Function(fs.readFileSync(path.join(RD, "strings.js"), "utf8") + "; return STRINGS;")();
@@ -199,15 +199,15 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
       const _tradeHost = { status: () => ({ alive: true, report: { venues: {}, events: [], trade_accounts: accts, order_errors: rows, halt: { halted: false }, ...rep } }) }, app = {}, BrowserWindow = {};
       let p1Marks = { id: 0, halt: 0, err: 0, unx: [], rem: {} }, p1Badge = 0; const p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set();
       const p1Save = () => {}, p1Remind = () => ({ show: [], rem: {} }), p1RemindEvents = () => ({ show: [], rem: {} }), remLabelsIn = () => true, remNotify = () => {}, notifWatch = () => {}, showMain = () => {}, tradePaperOnly = () => false, p1StratLabel = null, venueName = (x) => ({ capital: "群益期貨", sinopac: "永豐期貨" }[x] || x);
-      ${rem}\n${body}\np1Sync();`.replace(/^/, "const { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct, protectVariant, p1Fill, p1WithStrat, p1TwClock, P1_AMR_REASONS, TT } = D0;"))(N, L, lang, rows, D,
-      { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n) => n, p1WithStrat: (_s, n) => n, p1TwClock, P1_AMR_REASONS, TT, DAEMON: require("../shell/daemon.js") }, accts, rep);
+      ${rem}\n${body}\np1Sync();`.replace(/^/, "const { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct, protectVariant, p1Fill, p1WithStrat, P1_AMR_REASONS, TT } = D0;"))(N, L, lang, rows, D,
+      { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n) => n, p1WithStrat: (_s, n) => n, P1_AMR_REASONS, TT, DAEMON: require("../shell/daemon.js") }, accts, rep);
     return out; };
-  const BR = { zh: { capital: "群益", president: "統一", sinopac: "永豐" }, en: { capital: "Capital", president: "President", sinopac: "SinoPac" } }, P = { zh: `「${"暫停並關閉部位"}」`, en: `“${"Pause and Close Positions"}”` };
-  const Q = { zh: ["{b}部位這次沒平倉", "上一筆平倉還在等回報。"], en: ["{b} positions not closed", "The last close is not reported yet. "] }, CK = { zh: "，或到券商看過委託再平。", en: ", or check your orders at your broker before closing there." };
-  const WANT = { zh: { C1: ["{b}平倉還沒回報", `15:11 後再按${P.zh}${CK.zh}`], C2: ["{b}平倉還沒回報", `一分鐘後再按${P.zh}${CK.zh}`], G2: [Q.zh[0], `部位還在。再按一次${P.zh}，或到券商平倉。`],
-      D1: [Q.zh[0], `${Q.zh[1]}15:11 後再按${P.zh}${CK.zh}`], "D1 沒有時間": [Q.zh[0], `${Q.zh[1]}過幾分鐘再按${P.zh}${CK.zh}`], D2: ["部位這次沒平倉", `還沒讀到最新的部位。一分鐘後再按${P.zh}${CK.zh}`] },
-    en: { C1: ["{b} close not reported yet", `Press ${P.en} again after 15:11 (Taiwan time)${CK.en}`], C2: ["{b} close not reported yet", `Press ${P.en} again in a minute${CK.en}`], G2: [Q.en[0], `The position is still open. Press ${P.en} again, or close at your broker.`],
-      D1: [Q.en[0], `${Q.en[1]}Press ${P.en} again after 15:11 (Taiwan time)${CK.en}`], "D1 沒有時間": [Q.en[0], `${Q.en[1]}Press ${P.en} again in a few minutes${CK.en}`], D2: ["Positions not closed", `Blave hasn’t read the latest positions yet. In a minute, press ${P.en} again${CK.en}`] } };
+  const BR = { zh: { capital: "群益", president: "統一", sinopac: "永豐" }, en: { capital: "Capital", president: "President", sinopac: "SinoPac" } };   // 內文逐字照 designer close-rows-review §7.3
+  const Q = { zh: ["{b}部位這次沒平倉", "上一筆平倉還在等回報。"], en: ["{b} positions not closed", "The last close is not reported yet. "] }, CK = { zh: "到券商 app 看過委託再平。", en: "Check your orders in your broker app before closing there." };
+  const WANT = { zh: { C1: ["{b}平倉還沒回報", CK.zh], C2: ["{b}平倉還沒回報", CK.zh], G2: [Q.zh[0], "部位還在。到券商 app 平掉。"],
+      D1: [Q.zh[0], Q.zh[1] + CK.zh], "D1 沒有時間": [Q.zh[0], Q.zh[1] + CK.zh], D2: ["部位這次沒平倉", "還沒讀到最新的部位。" + CK.zh] },
+    en: { C1: ["{b} close not reported yet", CK.en], C2: ["{b} close not reported yet", CK.en], G2: [Q.en[0], "The position is still open. Close it in your broker app."],
+      D1: [Q.en[0], Q.en[1] + CK.en], "D1 沒有時間": [Q.en[0], Q.en[1] + CK.en], D2: ["Positions not closed", "Blave hasn’t read the latest positions yet. " + CK.en] } };
   const bad = [];
   for (const lang of ["zh", "en"]) for (const r of CR.ROWS) { const got = say(lang, [r.row]), w = WANT[lang][r.name];
     const okRow = r.level === 2 || r.level === 3 ? got.length === 0 : r.before === "identity" ? got.length === 1 && got[0].title === STR[lang]["tm.evCloseIdentity"] + " · TMF"
@@ -248,25 +248,25 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
     const shown = say("zh", null, two.trade_accounts, two);
     t("…標題:帳戶名,沒取名寫券商;內文是機器那句", JSON.stringify(shown) === JSON.stringify([{ title: "主力部位對不上 · TMF", body: "機器那句" }, { title: "永豐部位對不上 · TMF", body: "機器那句" }]), JSON.stringify(shown));
     t("…英文", say("en", null, two.trade_accounts, two).map((n) => n.title).join() === "主力 position mismatch · TMF,SinoPac position mismatch · TMF"); }
-  // 帳戶對不上時內文不叫人再按(同畫面、同 api):對不上那家先核對、別家去券商平;只停一個帳戶就只換它的;判法跟畫面逐列相同
+  // 帳戶對不上時的內文(同畫面、同 api):對不上那家先核對,同一個暫停裡的別家照一般句;只停一個帳戶就只換它的;判法跟畫面逐列相同
   { const M = (...v) => ({ halted: true, at: new Date((NOW - 30) * 1000).toISOString(), source: "web", unexplained: v.map((x, i) => ({ park_id: "p" + i, venue: x, symbol: "TMF", at: 1, reason: "x" })) });
     const row = (id) => CR.ROWS.find((r) => r.id === id).row, star = (x) => ({ ts: C2[0].ts, symbol: "*", exchange: x, error: "close-all: x" }), left = { ts: C2[0].ts, symbol: "TMF", exchange: "sinopac", kind: "order_unconfirmed", close_all: true, stuck: true };
     const rows = [row("C2 sinopac"), row("G2 sinopac"), row("D2 sinopac"), star("sinopac"), star("*"), left], body = (l, h, a) => rows.map((e) => say(l, [e], a || null, { halt: h }).slice(-1)[0].body);
-    const eq = (m, got, want) => t(m, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)), Z = STR.zh["tr.ov.evUnxUnconfirmed"], again = (x) => x.filter((b) => b.includes("暫停並關閉部位")).length;
+    const eq = (m, got, want) => t(m, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)), Z = STR.zh["tr.ov.evUnxUnconfirmed"], CKZ = "到券商 app 看過委託再平。", CALM = [CKZ, "部位還在。到券商 app 平掉。", "還沒讀到最新的部位。" + CKZ, "部位可能還在。到交易所或券商 app 平掉。", "部位可能還在。到交易所或券商 app 平掉。", STR.zh["tr.ov.evUnconfirmedCloseAllNote"]];
     eq("帳戶對不上:對不上那家的通知內文", body("zh", M("sinopac")), ["先到永豐核對。", "先到永豐核對。", "先到永豐核對。", "先到永豐核對。", "先核對帳戶。", Z]);
-    eq("…同一個暫停裡的別家", body("zh", M("capital")), ["要平就到券商看過委託再平。", "要平就到券商平倉。", "要平就到券商看過委託再平。", "到永豐看過再平。", "先核對帳戶。", Z]);
-    eq("…英文", body("en", M("sinopac"))[0] + body("en", M("capital"))[3], "Check at SinoPac first.Check at SinoPac before closing there.");
+    eq("…同一個暫停裡的別家照一般句;認不出是哪家的(*)當對不上的那一家", body("zh", M("capital")), CALM.map((x, i) => (i === 4 ? "先核對帳戶。" : x)));
+    eq("…英文", body("en", M("sinopac"))[0] + body("en", M("capital"))[3], "Check at SinoPac first.Positions may still be open. Close them in your exchange or broker app.");
     eq("…機器自己停住(park_mismatch)也算", body("zh", { ...M(), source: "reconciler", park_mismatch: { park_id: null, venue: "sinopac", symbol: "TMF" } })[0], "先到永豐核對。");
-    eq("…沒有對不上照舊叫人再按", again(body("zh", M())), 6);
+    eq("…沒有對不上:請他到 app 平,不叫人按「暫停並關閉部位」(停住時沒有那顆鈕)", body("zh", M()), CALM);
     const ac = [{ id: "sinopac", name: "主力", halt: { halted: false } }, { id: "sinopac__a2", name: "二", halt: M("sinopac") }], C = (a) => say("zh", [{ ...C2[0], exchange: "sinopac", account: a }], ac)[0].body;
-    t("…只停一個帳戶:只換它的", C("sinopac__a2") === "先到永豐核對。" && C("sinopac").includes("暫停並關閉部位"), C("sinopac__a2") + C("sinopac"));
-    const cut = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a))), scr = new Function(cut(tr, "function trHaltUnexplained(", "// 群益的 park_id") + cut(tr, "function trUnxRows(", "// 列型 → [") + "return trUnxMode;")(), mine = new Function(cut(src, "function p1UnxMode(", "function p1FromState(") + "return p1UnxMode;")();
+    t("…只停一個帳戶:只換它的", C("sinopac__a2") === "先到永豐核對。" && C("sinopac") === CKZ, C("sinopac__a2") + C("sinopac"));
+    const cut = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a))), scr = new Function(cut(tr, "function trHaltUnexplained(", "// 群益的 park_id") + cut(tr, "function trUnxRows(", "// 列型 → [") + "return trUnxMode;")(), mine = new Function(cut(src, "function p1Unx(", "function p1FromState(") + "return p1Unx;")();
     const FIX = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "close_rows_mismatch.json"), "utf8")).rows; let n = 0, off = 0;
-    for (const f of FIX) for (const h of [f.report.halt, M("capital"), M("weird"), { halted: false }]) for (const e of f.report.order_errors || []) for (const a of ["", "sinopac", "sinopac__a2"]) { const r = { ...f.report, halt: h, trade_accounts: ac }, x = a ? { ...e, account: a } : e; n++; if (scr(r, x) !== mine(r, x)) off++; }
+    for (const f of FIX) for (const h of [f.report.halt, M("capital"), M("weird"), { halted: false }]) for (const e of f.report.order_errors || []) for (const a of ["", "sinopac", "sinopac__a2"]) { const r = { ...f.report, halt: h, trade_accounts: ac }, x = a ? { ...e, account: a } : e; n++; if ((scr(r, x) === "here") !== mine(r, x)) off++; }
     t("…判法跟畫面逐列相同(" + n + " 格)", n > 200 && off === 0, off); }
   const def = src.slice(src.indexOf("let tmLabels = {"), src.indexOf("\n};", src.indexOf("let tmLabels = {")));   // 英文退路跟 en 那一份逐字同
   const lab = [...tr.matchAll(/\b(ev_(?:manual_close_required_(?:lag|queued|no_fill)|close_unconfirmed|unx)\w*): t\("([^"]+)"\)/g)];
-  t("…英文退路跟字串表逐字同(" + lab.length + " 句)", lab.length === 15 && lab.every((m) => def.includes(`${m[1]}: ${JSON.stringify(STR.en[m[2]])}`))); }
+  t("…英文退路跟字串表逐字同(" + lab.length + " 句)", lab.length === 10 && lab.every((m) => def.includes(`${m[1]}: ${JSON.stringify(STR.en[m[2]])}`))); }
 // 整家沒平成那列(symbol *、close-all、沒有 kind):不說「交易所拒絕了這筆單」
 { const S = (o) => (p1FromState(R({ halted: false }, [{ ts: NOW - 5, symbol: "*", exchange: "capital", error: "close-all: get_positions failed: x", ...o }]), { halt: 0, err: 0 }, NOW).show[0] || { payload: {} }).payload.star === true;
   t("整家沒平成 → payload.star(近似的現貨那句、token 在前也認);有標的、帶 kind、不是 close-all 的不算",
@@ -275,8 +275,8 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   t("…模擬帳戶照舊不叫", p1FromState(R({ halted: false }, [{ ts: NOW - 5, symbol: "*", exchange: "paper", error: "close-all: x" }]), { halt: 0, err: 0 }, NOW).show.length === 0);
   const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8"), n = src.slice(src.indexOf("    const star = "), src.indexOf("    p1Alive.add(n); const drop"));
   const shown = (e) => { let o = null; const L = { ev_order_error: "REJ", ev_order_error_n: "rej", ev_order_error_star: "CLOSE", ev_order_error_star_n: "close" };
-    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "p1TwClock", "protectVariant", "P1_AMR_REASONS", "venueName", "hangAcct", "p1CloseAcct", "r", "for (const _ of [0]) {" + n + "}")(e,
-      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, null, () => "", [], (x) => x, "", () => "", {}); return o; };
+    new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "protectVariant", "P1_AMR_REASONS", "venueName", "hangAcct", "p1CloseAcct", "r", "for (const _ of [0]) {" + n + "}")(e,
+      Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, () => false, () => "", [], (x) => x, "", () => "", {}); return o; };
   const a = shown({ type: "order_error", payload: { symbol: "*", star: true } }), b = shown({ type: "order_error", payload: { symbol: "TMF" } });
   t("系統通知:自己的標題與內文、標題不帶 *;一般拒單照舊", a.title === "CLOSE" && a.body === "close" && b.title === "REJ · TMF" && b.body === "rej");
   t("…畫面交字、英文退路都有", ["ev_order_error_star:", "ev_order_error_star_n:", "ev_order_error_star_acct:"].every((k) => tr.includes(k) && src.includes(k))); }

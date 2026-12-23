@@ -12,7 +12,7 @@ if (/\bdocument\b|\$\(|window\./.test(block.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm
 eval(block.replace(/^const /gm, "var "));
 // 狀態句拆段(spec-paused 0.1.61):production 只有 trStateParts / trHeadParts;測試用整句與頂列短詞這兩個視角驗
 const STATE_FNS = ["trPendHere", "trStateParts", "trLeadCut", "trStateJoin", "trStateShort"];
-const STATE_SHIM = "\nfunction trScopeAcct() { return null; }   // 頂列選帳戶(多帳戶)不在這支的範圍:check_shell_multi_account.js 驗\nfunction trStateText(s) { return trStateJoin(trStateParts(s)); }\nfunction trShortState(s) { return trStateShort(trStateParts(s)); }\n";
+const STATE_SHIM = "\nfunction trScopeAcct() { return null; }   // 頂列選帳戶(多帳戶)不在這支的範圍:check_shell_multi_account.js 驗\nfunction trHeadLeft(x) { return x; }   // 「還有部位沒平掉」:check_shell_left_open.js 驗\nfunction trStateText(s) { return trStateJoin(trStateParts(s)); }\nfunction trShortState(s) { return trStateShort(trStateParts(s)); }\n";
 // trEquityMult 認台灣期貨券商走 trTwBroker(純邏輯區外、看 SINOPAC_LOCAL_ON):照原文取來,永豐旗標當開著測
 eval(/\nfunction trTwBroker\(id\) \{[^\n]*\}/.exec(src)[0].replace(/SINOPAC_LOCAL_ON/g, "true"));
 // 行情句的永豐登入停止判斷(trSpLoginHeld)讀純邏輯區外的同一個旗標:當開著測
@@ -1080,7 +1080,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trExecState({ alive: true, report: { venues: V2, halt: {}, reconciler: { alive: false, stopped: null } } }) === "dead");
     // 定稿(eval-downtime-behavior-unified):已暫停一律帶原因行;重開那條優先、墨色;HALT 那條次要灰;常駐不截斷
     const stx = src.slice(src.indexOf("function trStateParts("), src.indexOf("\nfunction ", src.indexOf("function trStateParts(") + 1));
-    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone, r\.__acct \? null : trScopeAcct\(r\)\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, t\(oldUp \? "tr\.halted" : "tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : trRestartFlat\(r\) \? "tr\.cloud\.restartStoppedFlat" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : trRestartFlat\(r\) \? "tr\.restartStoppedLocalFlat" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \|\| trAcctStopsAll\(r\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : r && r\.__acct \? "macct\.haltReasonAll" : "tr\.haltReasonAll"\)\)\n[^\n]*\n[^\n]*\n\s*: r && r\.reconciler && \(!trRecAlive\(r\) \|\| trWholeUnread\(r\)\) \? t\(trHaltByUser\(r\.halt\) \? "tr\.haltReasonFreeze" : "tr\.haltReasonAllZ"\) : t\("tr\.haltReason"\);/.test(src)
+    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, t\(oldUp \? "tr\.halted" : "tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : trRestartFlat\(r\) \? "tr\.cloud\.restartStoppedFlat" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : trRestartFlat\(r\) \? "tr\.restartStoppedLocalFlat" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \|\| trAcctStopsAll\(r\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : r && r\.__acct \? "macct\.haltReasonAll" : "tr\.haltReasonAll"\)\)\n[^\n]*\n[^\n]*\n\s*: r && r\.reconciler && \(!trRecAlive\(r\) \|\| trWholeUnread\(r\)\) \? t\(trHaltByUser\(r\.halt\) \? "tr\.haltReasonFreeze" : "tr\.haltReasonAllZ"\) : t\("tr\.haltReason"\);/.test(src)
       && /\|\| died \|\| failStop \|\| state === "halted" \|\| state === "unconfirmed" \|\| trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\n    \|\| trReadFailRun\(state, trReport\(\)\)\);/.test(src) && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
     const Vp = { paper: { credentials: true, pair: true, order: true, account: true } };
     const reopened = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
@@ -1394,9 +1394,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && idC[0] === "tr.ov.evManualClose" && idC[1] === "tr.ov.evManualCloseNote"
       && /const TR_BROKER_KEY = \{ capital: "tr\.ov\.brokerCapital", president: "tr\.ov\.brokerPresident", sinopac: "tr\.ov\.brokerSinopac", touchance: "tr\.ov\.brokerTouchance" \};/.test(src) 
       && /Object\.prototype\.hasOwnProperty\.call\(TR_BROKER_KEY, d\.exchange\) \? TR_BROKER_KEY\[d\.exchange\] : "tr\.ov\.brokerOther"/.test(src));
-    ok("…整句與 api notify.py _MANUAL_CLOSE_SNAPSHOT_LAG 逐字同(去掉 🚨、{broker_zh} → {broker});券商短名同 _VENUE_NAMES",
-      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
-      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
+    ok("…整句與 api notify.py _MANUAL_CLOSE_SNAPSHOT_LAG 逐字同(去掉 🚨,{broker_zh}、{app_zh} → {broker}、{broker} app);券商短名同 _VENUE_NAMES",
+      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：還沒讀到最新的部位。到{broker} app 看過委託再平。"
+      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: Blave hasn’t read the latest positions yet. Check your orders in {broker}’s app before closing there." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
       && SZ.zh["tr.ov.brokerCapital"] === "群益" && SZ.zh["tr.ov.brokerPresident"] === "統一" && SZ.en["tr.ov.brokerCapital"] === "Capital" && SZ.en["tr.ov.brokerPresident"] === "President" && SZ.zh["tr.ov.brokerOther"] === "這家券商" && SZ.en["tr.ov.brokerOther"] === "your broker"); }
   { // 設計稽核可後修 §3-1:雲端的投資組合策略那句講真話;L3:框開著時變成讀不到設定 → 送出前再擋一次;L2:=absent 講明
     ok("order-copy #12 沒撥過款的投資組合策略:金額表那一列講「要先更新」(雲端 tr.typeCHost、本機 tr.typeC),tr.cloud.typeC 退役", /if \(locked\) first\.appendChild\(trEl\("span", "pf-note", cloud \? t\("tr\.typeCHost"\) : t\("tr\.typeC"\)\)\);/.test(src) && !/tr\.cloud\.typeC/.test(src));
@@ -2852,7 +2852,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
               return !(x.t.startsWith(KEY[r.kase][1] + "|") && x.t.endsWith("} TMF") && v.broker === w.broker && (r.row.open == null || v.open === w.open) && (r.row.until == null || v.at === w.at) && x.cls === ["", "err", "hl", ""][r.level]); }
             return r.before ? !(x.t.startsWith("tr.ov." + OLD[r.before]) && x.cls === "err") : !(/RAW/.test(x.t) && x.t.startsWith("tr.ov.evErr")); });
           ok("平倉沒做成每一種 × 每一家的事件列(" + CR.ROWS.length + " 格):自己的整句、券商短名、台灣時間、級別的顏色;認不得的照舊印原文", CR.ROWS.length === 62 && bad.length === 0, J(bad.map((r) => [r.id, evOf("local", [], { ...r.row, ts: now - 20 })[0]])));
-          ok("…九種各有自己的 key,兩語都有字,沒有說明句", new Set(Object.values(KEY).map((x) => x[1])).size === 9 && Object.values(KEY).every((x) => ["zh", "en"].every((l) => SC[l][x[1]])) && CR.ROWS.filter((r) => r.kase).every((r) => vm.runInContext("trEventText", ctx)(r.row.kind, r.row)[1] === null));
+          ok("…八種各有自己的 key,兩語都有字,沒有說明句", new Set(Object.values(KEY).map((x) => x[1])).size === 8 && Object.values(KEY).every((x) => ["zh", "en"].every((l) => SC[l][x[1]])) && CR.ROWS.filter((r) => r.kase).every((r) => vm.runInContext("trEventText", ctx)(r.row.kind, r.row)[1] === null));
           // 看雲端:平台那一則跟機器那一列是同一件 → 只畫一列,而且是它自己那一句(平台那一則畫不出來就會兩邊都不見)
           const known = CR.ROWS.filter((r) => r.kase || r.before), pfOf = (row, o) => ({ ts: now - 20, type: row.kind, data: { exchange: row.exchange, symbols: row.symbols, reason: row.reason, open: row.open, until: row.until, accepted: row.accepted, ...o } });
           const two = known.filter((r) => { const x = evOf("cloud", [pfOf(r.row)], { ...r.row, ts: now - 20 }), y = evOf("local", [], { ...r.row, ts: now - 20 }); return x.length !== 1 || x[0].t !== y[0].t; });
@@ -2871,8 +2871,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && evOf("cloud", [pf], MC({ exchange: "president" })).length === 2 && evOf("cloud", [{ ...pf, ts: pf.ts - 86400 }], MC()).length === 2 && evOf("cloud", [pf], ST("binance")).length === 2);
         const s1 = evOf("local", [], ST("capital"))[0], s2 = evOf("local", [], ST("binance"))[0], s3 = evOf("local", [], ST("*"))[0], s4 = evOf("local", [], ST("paper"))[0], s5 = evOf("cloud", [], ST("binance__a2", { error: "close-all spot: scope read failed: RAW" }))[0];
         const say = (x) => x.t.replace(/ — /, "|").split("|");
-        ok("整家沒平成(*):認得的交易所用有名字的那組、* 與模擬用 Any;標題+說明、不印 *,原文留在滑鼠提示",
-          J(say(s1)) === J(["tr.ov.evCloseAllFail", "tr.ov.evCloseAllFailDo"]) && J(say(s2)) === J(say(s1)) && J(say(s5)) === J(say(s1)) && J(say(s3)) === J(["tr.ov.evCloseAllFailAny", "tr.ov.evCloseAllFailDoAny"]) && J(say(s4)) === J(say(s3))
+        ok("整家沒平成(*):認得的交易所用有名字的那組、* 用 Any、模擬帳戶的說明是另一句;標題+說明、不印 *,原文留在滑鼠提示",
+          J(say(s1)) === J(["tr.ov.evCloseAllFail", "tr.ov.evCloseAllFailDo"]) && J(say(s2)) === J(say(s1)) && J(say(s5)) === J(say(s1)) && J(say(s3)) === J(["tr.ov.evCloseAllFailAny", "tr.ov.evCloseAllFailDoAny"]) && J(say(s4)) === J(["tr.ov.evCloseAllFailAny", "tr.ov.evCloseAllFailDoPaper"])
           && s1.tip === "get_positions failed: RAW" && s1.cls === "err" && s4.cls === "hl", J([s1, s2, s3, s4, s5]));
         ok("…帶 kind、有標的、或取消延後的列不算整家沒平成", !/evCloseAllFail/.test([evOf("local", [], ST("capital", { kind: "x" })), evOf("local", [], ST("capital", { symbol: "TMF" })),
           evOf("local", [], ST("capital", { error: "close-all: 開盤前已按啟動下單,延後的台指期平倉取消" })), evOf("local", [], ST("capital", { error: "boom" }))].map((x) => x[0].t).join("\n")));
@@ -3438,11 +3438,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && /ev_venue_login_blocked_capital: "Capital login stopped"/.test(mainSrc2)); }
       { const q = trEventText("manual_close_required", { exchange: "capital", symbols: "TMF", reason: "queued", until: 1793899200 }),
           qs = trEventText("manual_close_required", { exchange: "capital", symbols: "TMF", reason: "queued" });
-        ok("manual_close_required queued(群益上一筆平倉沒回報):講幾點後再按(台灣時間)、或到券商看過委託再平;沒有時間講過幾分鐘;不叫人不要自己下單",
-          q && q[2] === 1 && /^tr\.ov\.evManualCloseQueued\{/.test(q[0]) && /"at":"01:20"/.test(q[0]) && q[4] === "TMF"
-          && qs && /^tr\.ov\.evManualCloseQueuedSoon\{/.test(qs[0])
-          && /{at} 後再按/.test(STR.zh["tr.ov.evManualCloseQueued"]) && /或到券商看過委託再平/.test(STR.zh["tr.ov.evManualCloseQueued"]) && /check your orders at your broker before closing/.test(STR.en["tr.ov.evManualCloseQueued"])
-          && /過幾分鐘再按/.test(STR.zh["tr.ov.evManualCloseQueuedSoon"]) && /after {at} \(Taiwan time\)/.test(STR.en["tr.ov.evManualCloseQueued"])
+        ok("manual_close_required queued(群益上一筆平倉沒回報):到券商 app 看過委託再平,有沒有時間同一句;不叫人不要自己下單",
+          q && q[2] === 1 && q[0] === 'tr.ov.evManualCloseQueued{"broker":"tr.ov.brokerCapital"}' && q[4] === "TMF" && qs && qs[0] === q[0]
+          && /到\{broker\} app 看過委託再平/.test(STR.zh["tr.ov.evManualCloseQueued"]) && /Check your orders in \{broker\}’s app before closing/.test(STR.en["tr.ov.evManualCloseQueued"])
           && !/不要自己|Don't/.test(STR.zh["tr.ov.evManualCloseQueued"] + STR.en["tr.ov.evManualCloseQueued"])); } }
     // 0.1.70 達錢(spec touchance-live-tail §7.5):lib/data 回報 tc: true 時的三種句子與原因對照;沒有 tc 照舊、只多認 label_mismatch
     { const tq = (s, reason, extra) => ({ twfutures_live_source: { source: s, reason, tc: true, ...(extra || {}) } });

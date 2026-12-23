@@ -145,7 +145,7 @@ ok("〔到策略組合設定〕:trRefillGo 成立時頁首鈕換 tr.goCfgSet(實
   && !/trAskSaveStart\(from/.test(src) && !/tr\.setup\.ok|amt_inline_setup/.test(src.replace(/\/\/[^\n]*/g, "")) && !/"tr\.setup\.ok"/.test(S));
 ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列執行中掛上次對帳",
   /if \(hp\.tip && !pendH && !quiet\) \{ const hw = t\("tr\.halted"\), f0 = tx\.firstChild;\n\s*if \(f0 && f0\.nodeType === 3 && f0\.nodeValue\.indexOf\(hw\) === 0\) \{ const s0 = trEl\("span", "has-tip", hw\); s0\.title = hp\.tip; s0\.tabIndex = 0;/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
-  && /const hs = trHeadSimple\(r, TR\.acctDone, r\.__acct \? null : trScopeAcct\(r\)\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
+  && /const sc = r\.__acct \? null : trScopeAcct\(r\), hs = trHeadSimple\(r, TR\.acctDone, sc\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, trHeadLeft\(hs\.text, sc \? trAcctLens\(r, sc\.id\) : r\)\) : rd \? P\(w, null, [^\n]*\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
 ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,或清過帳本還沒重新啟動(trBookReset)→ 開先存再啟動的框;一般的框也在框裡等 ack(trSaveStart)",
   /if \(!acct && \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\)\) \{ trAskSaveStart\(opener\); return; \}/.test(cutF("trAskStart"))
   && /return trSaveStart\(TR, \{ sending: null, cmd, how,/.test(cutF("trAskStart")) && !/trRun\(/.test(cutF("trAskStart")));

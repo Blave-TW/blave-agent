@@ -183,18 +183,18 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   t("⑨ 部位表:快照落後、身分走事件列同一句", /tr\.ov\.evManualCloseLag\{"broker":"tr\.ov\.brokerCapital"\}$/.test(lag.red || "") && /tr\.ov\.evManualClose — tr\.ov\.evManualCloseNote$/.test(idn.red || ""));
   t("⑨ 部位表底:整家沒平成兩句接著放、原文留在滑鼠提示", /tr\.ov\.evCloseAllFailtr\.ov\.evCloseAllFailDo$/.test(star.red || "") && star.tip === "RAW");
   t("⑨ 都沒有「上次下單失敗：」與原文", [lag, idn, star].every((p) => p.red && !p.past && !/orderFailed|RAW/.test(p.red)));
-  // 每一種 × 每一家(tests/_close_rows.js):句子裡的時間到之前是自己那一句,過了、部位還開著換成「平倉沒有完成」;沒講時間的不換
+  // 每一種 × 每一家(tests/_close_rows.js):句子裡的時間到之前是自己那一句,過了、部位還開著換成「平倉沒有完成」;句子沒講時間的不換
   const CR = require("./_close_rows.js"), SAY = (r, now) => { const p = paint({ ...lots(3, 3, "cap"), halt: HALT, order_errors: [{ ...r.row, symbol: "TXF", symbols: "TXF" }] }, { now }); return p.past || p.red || ""; };
   const tx = src.slice(src.indexOf("const TR_CLOSE_CASE = {")), KEY = new Function(tx.slice(0, tx.indexOf("};") + 2) + "\nreturn TR_CLOSE_CASE;")(), OLD = { queued: "evManualCloseQueued", snapshot_lag: "evManualCloseLag", identity: "evManualClose" };
   const BR = { capital: "Capital", president: "President", sinopac: "Sinopac" }, FAIL = /tr\.ov\.evCloseAllFailtr\.ov\.evCloseAllFailDo$/;
   const rows = CR.ROWS.filter((r) => Object.keys(BR).includes(r.row.exchange)), before = CR.AT * 1000 - 1, after = CR.AT * 1000;
-  const badB = rows.filter((r) => { const s = SAY(r, before), k = r.kase ? KEY[r.kase][1] : r.before ? "tr.ov." + OLD[r.before] + (r.before === "queued" && !r.row.until ? "Soon" : "") : null, got = (/tr\.ov\.ev\w+/.exec(s) || [])[0];
+  const badB = rows.filter((r) => { const s = SAY(r, before), k = r.kase ? KEY[r.kase][1] : r.before ? "tr.ov." + OLD[r.before] : null, got = (/tr\.ov\.ev\w+/.exec(s) || [])[0];
     if (!k) return !/po\.orderFailedLast/.test(s);
-    return got !== k || /RAW|orderFailed/.test(s) || (r.before !== "identity" && !s.includes(`"broker":"tr.ov.broker${BR[r.row.exchange]}"`)) || (!!r.row.until && !s.includes(`"at":"${CR.AT_HM}"`)) || (!!r.row.open && !s.includes(`"open":"${CR.OPEN_HM}"`)); });
+    return got !== k || /RAW|orderFailed/.test(s) || (r.before !== "identity" && !s.includes(`"broker":"tr.ov.broker${BR[r.row.exchange]}"`)) || (!!r.row.until && r.before !== "queued" && r.kase !== "no_report" && !s.includes(`"at":"${CR.AT_HM}"`)) || (!!r.row.open && !s.includes(`"open":"${CR.OPEN_HM}"`)); });
   t("⑨ 部位表每一種 × 每一家(" + rows.length + " 格):自己那一句、券商短名與台灣時間;認不得的照舊「上次下單失敗」", rows.length === 60 && badB.length === 0);
   if (badB.length) console.log(badB.map((r) => r.id + ": " + SAY(r, before)).join("\n"));
-  const badA = rows.filter((r) => { const s = SAY(r, after), sw = (r.kase || r.before) && r.row.until; return sw ? !FAIL.test(s) || /RAW/.test(s) : s.replace(/^[\d/: ]+/, "") !== SAY(r, before).replace(/^[\d/: ]+/, ""); });
-  t("⑨ 過了可以再按的時間、部位還在:換成「平倉沒有完成」那兩句;沒回報(一分鐘)、快照落後、沒成交(盤中)、認不得的不換", badA.length === 0);
+  const badA = rows.filter((r) => { const s = SAY(r, after), sw = (r.kase || r.before) && r.row.until && r.before !== "queued" && r.kase !== "no_report"; return sw ? !FAIL.test(s) || /RAW/.test(s) : s.replace(/^[\d/: ]+/, "") !== SAY(r, before).replace(/^[\d/: ]+/, ""); });
+  t("⑨ 過了可以再按的時間、部位還在:換成「平倉沒有完成」那兩句;沒回報、群益還在等回報(句子裡沒有時間)、快照落後、沒成交(盤中)、認不得的不換", badA.length === 0);
   if (badA.length) console.log(badA.map((r) => r.id + ": " + SAY(r, after)).join("\n"));
   // 帳上已經沒有部位:「部位還在」「不要再按」都不成立,整列不掛(目標還留著 3 口也一樣,暫停時目標不歸零)
   const GONE = (r, target, now) => paint({ ...lots(target, 0, "cap"), halt: HALT, order_errors: [{ ...r.row, symbol: "TXF", symbols: "TXF" }] }, { now }), known = rows.filter((r) => r.kase);

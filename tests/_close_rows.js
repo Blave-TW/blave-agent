@@ -11,7 +11,7 @@ const DEF = [
   ["A 沒帶 accepted", CU, { reason: "wait_open", ...pre }, ALL, "wait_open_unknown", 2],
   ["B", MC, { reason: "queued", ...pre }, ALL, "queued_open", 3],
   ["C1", CU, { reason: "no_report", until: AT }, ALL, "no_report", 1],
-  ["C2", CU, { reason: "no_report" }, ALL, "no_report_soon", 1],
+  ["C2", CU, { reason: "no_report" }, ALL, "no_report", 1],
   ["E", MC, { reason: "ended", ...pre }, TWO, "ended", 2],
   ["F", MC, { reason: "no_record", ...pre }, ALL, "no_record", 2],
   ["G1", MC, { reason: "no_fill", ...pre }, TWO, "no_fill_open", 2],

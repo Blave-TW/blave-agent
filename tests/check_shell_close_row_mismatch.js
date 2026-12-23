@@ -30,20 +30,22 @@ const halt = (...v) => ({ halt: { halted: true, unexplained: v.map((x, i) => ({ 
 for (const lang of ["zh", "en"]) {
   const F = build(lang), at = "15:11", before = (CR.AT - 60) * 1000, after = (CR.AT + 60) * 1000;
   for (const c of CR.ROWS.filter((x) => x.level !== null)) {
-    const e = c.row, v = e.exchange, k = c.kase || c.before, other = v === "capital" ? "president" : "capital", w = (m) => U.want(lang, k, m, v, at);
-    const plain = F.trCloseRowText(e, before).line, evPlain = F.trCloseRowText(e).head, lapses = typeof e.until === "number" && k !== "identity";
+    const e = c.row, v = e.exchange, k = c.kase || c.before, other = v === "capital" ? "president" : "capital", w = (m) => U.want(lang, k, m, v, at, "15:00");
+    const plain = F.trCloseRowText(e, before).line, evPlain = F.trCloseRowText(e).head, lapses = U.lapses(k, e);
+    t(lang + " " + c.id + " 沒有對不上:設計師的一般句", plain === (w("other") || plain) && (k === "identity") === (w("other") === null), plain);
     for (const [mode, rep] of [["here", halt(v)], ["other", halt(other)]]) {
       t(lang + " " + c.id + " 判成 " + mode, F.trUnxMode(rep, e) === mode, F.trUnxMode(rep, e));
-      t(lang + " " + c.id + " " + mode + " 部位表", F.trCloseRowText(e, before, mode).line === (k === "no_report" && e.until == null ? w(mode) : w(mode) || plain), F.trCloseRowText(e, before, mode).line);
+      t(lang + " " + c.id + " " + mode + " 部位表", F.trCloseRowText(e, before, mode).line === (w(mode) || plain), F.trCloseRowText(e, before, mode).line);
       t(lang + " " + c.id + " " + mode + " 事件列", F.trCloseRowText(e, null, mode).head === (w(mode + "-ev") || evPlain) && (w(mode + "-ev") ? !F.trCloseRowText(e, null, mode).note : true), F.trCloseRowText(e, null, mode).head);
-      if (lapses) t(lang + " " + c.id + " " + mode + " 過了時間", F.trCloseRowText(e, after, mode).line === U.want(lang, "fail", mode, v, at), F.trCloseRowText(e, after, mode).line);
+      t(lang + " " + c.id + " " + mode + " 過了時間", F.trCloseRowText(e, after, mode).line === (lapses ? U.want(lang, "fail", mode, v, at) : F.trCloseRowText(e, before, mode).line), F.trCloseRowText(e, after, mode).line);
     }
-    if (lapses) t(lang + " " + c.id + " 過了時間、沒有對不上:照舊叫人再按", /再按一次|again/.test(F.trCloseRowText(e, after).line), F.trCloseRowText(e, after).line);
+    t(lang + " " + c.id + " 過了時間、沒有對不上:請他到 app 平;還沒回報的不換", F.trCloseRowText(e, after).line === (lapses ? U.want(lang, "fail", "other", v) : plain), F.trCloseRowText(e, after).line);
     t(c.id + " 顏色", F.trCloseRed(e, before) === (U.RED.indexOf(k) >= 0) && (!lapses || F.trCloseRed(e, after)), k);
   }
   const star = (exchange) => ({ ts: CR.PRESSED, symbol: "*", exchange, error: "close-all: raw" }), L = (x, m) => F.trCloseRowText(star(x), 1, m).line;
   t(lang + " 整家沒平成", L("capital", "here") === U.want(lang, "fail", "here", "capital") && L("capital", "other") === U.want(lang, "fail", "other", "capital") && L("*", "here") === U.T[lang].failAny && L("", "here") === U.T[lang].failAny, [L("capital", "here"), L("capital", "other"), L("*", "here")].join(" | "));
-  t(lang + " 加密交易所在同一個暫停裡", L("binance", "other") === (lang === "zh" ? "Binance 的平倉沒有完成，部位可能還在。到 Binance 看過再平。" : "The close on Binance didn’t finish. Positions may still be open. Check at Binance before closing there."), L("binance", "other"));
+  t(lang + " 整家沒平成、沒有對不上:認得的寫名字、認不得的寫交易所或券商、模擬帳戶沒有 app 可去", L("binance", "other") === U.N[lang].failBinance && L("binance") === U.N[lang].failBinance && L("*") === U.N[lang].failAny && L("paper") === U.N[lang].failPaper && L("paper__a2") === U.N[lang].failPaper,
+    [L("binance", "other"), L("*"), L("paper"), L("paper__a2")].join(" | "));
   t(lang + " 整家沒平成的事件列只留前半句", F.trCloseRowText(star("capital"), null, "here").note === null && F.trCloseRowText(star("capital"), null, "here").head === U.want(lang, "fail", "here-ev", "capital"), "");
   t(lang + " 結果不明與已成交那兩句", DICT[lang]["tr.ov.evUnxUnconfirmed"] === U.T[lang].unconfirmed && DICT[lang]["tr.ov.evUnxFilled"] === U.T[lang].filled, "");
 }
@@ -62,21 +64,21 @@ t("對不上晚到也要重畫:部位表的指紋帶 trUnxMode、總覽的指紋
 
 // ③ 真的報告畫整張部位表:字、顏色、時間
 const show = (r, now, h) => H.paint({ ...r.report, halt: h || r.report.halt }, { now });
-const text = (r, p) => said(p.past || p.red).replace(HM, "").replace(/ ?\{venue\} ?/g, U.B.zh[r.venue]);   // paint 的 t() 不填值;真的填法在 ① 比過
+const text = (r, p) => said(p.past || p.red).replace(HM, "").replace(/ ?\{venue\}(?: (?!app))?/g, U.B.zh[r.venue]);   // paint 的 t() 不填值;真的填法在 ① 比過
 let hit = 0;
 for (const r of FIX) {
   const e = r.report.order_errors[r.report.order_errors.length - 1], made = Date.parse(e.ts + "Z"), pm = r.report.halt.park_mismatch, rows = r.report.halt.unexplained || (pm ? [pm] : []), calm = { ...r.report.halt }; delete calm.unexplained; delete calm.park_mismatch;
   for (const [when, now] of [["還沒到", made + 30000], ["過了", ((e.until || made / 1000 + 600) + 60) * 1000]]) {
-    const past = when === "過了" && !!e.until, p0 = show(r, now, calm), p = show(r, now), s = text(r, p);
+    const k = F_case(e), past = when === "過了" && U.lapses(k, e), p0 = show(r, now, calm), p = show(r, now), s = text(r, p);
     if (!rows.length) { t(r.id + " " + when + ":沒有對不上 → 照舊", s === text(r, p0), s); continue; }
     hit++;
-    const k = F_case(e), w = past ? U.want("zh", "fail", "here", r.venue) : U.want("zh", k, "here", r.venue, twHm(e.until)) || text(r, p0);
+    const w = past ? U.want("zh", "fail", "here", r.venue) : U.want("zh", k, "here", r.venue, twHm(e.until), twHm(e.open)) || text(r, p0);
     t(r.id + " " + when + ":整句", s === w, s + "\n      要 " + w);
     t(r.id + " " + when + ":不叫人再按", !/再按[^。]*「暫停並關閉部位」/.test(s), s);
     const wantRed = past || U.RED.indexOf(k) >= 0;
     t(r.id + " " + when + ":顏色 " + (wantRed ? "紅" : "灰") + "、時間都留著", (wantRed ? !!p.red && !p.past : !!p.past && !p.red) && HM.test(p.red || p.past), JSON.stringify([p.red, p.past]).slice(0, 160));
     const vo = r.venue === "capital" ? "sinopac" : "capital", q = show(r, now, pm ? { ...r.report.halt, park_mismatch: { ...pm, venue: vo } } : { ...r.report.halt, unexplained: rows.map((u) => ({ ...u, venue: vo })) }), so = text(r, q);
-    t(r.id + " " + when + ":對不上的是別家", so === (past ? U.want("zh", "fail", "other", r.venue) : U.want("zh", k, "other", r.venue, twHm(e.until)) || w), so);
+    t(r.id + " " + when + ":對不上的是別家", so === text(r, p0) && so === (past ? U.want("zh", "fail", "other", r.venue) : U.want("zh", k, "other", r.venue, twHm(e.until), twHm(e.open)) || so), so);
   }
 }
 function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + "return trCloseCase;")()(e.kind, e) || e.reason; }
@@ -91,5 +93,6 @@ function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + 
   t("右欄:沒帶帳戶的寫原本那個帳戶;同一家有兩個帳戶時,不帶帳戶的那幾型說不準、不寫;整台的(*、沒有交易所)不寫",
     L(["sinopac", "capital"], { exchange: "capital" }, "tw_entry_hold") === "capital" && L(two, { exchange: "sinopac" }, "close_unconfirmed") === "sinopac" && L(two, { exchange: "sinopac" }, "tw_entry_hold") === ""
     && L(two, { exchange: "*" }, "order_error") === "" && L(two, {}, "halt") === "" && L(["sinopac__a2"], { exchange: "sinopac" }, "order_error") === "", ""); }
+t("整份字串表沒有一句再叫人按「暫停並關閉部位」(停住時沒有那顆鈕;等開盤那則推播說的是不要再按)", !KEYS.some((k) => /^(tr\.ov\.ev|tm\.)/.test(k) && /再按[^。]*「暫停並關閉部位」/.test(DICT.zh[k])), KEYS.filter((k) => /^(tr\.ov\.ev|tm\.)/.test(k) && /再按[^。]*「暫停並關閉部位」/.test(DICT.zh[k])).join());
 t("真的有撞到的格子(" + hit + ")", hit === 52, String(hit));
 console.log(red ? red + " 紅 / " + n : "ALL PASS " + n); process.exit(red ? 1 : 0);
