@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.207 — 2026-12-24
+
 - **存檔時先寫好的第一份 `state.json` 改走 `atomic_file`(`command_listener._write_first_states`)**:暫存檔用隨機名字,寫好才接上;已經有 `state.json` 就不寫,排程剛好同時寫時留排程的,存檔失敗要收回時也不會收掉排程那份。中途被關掉留下的暫存檔,下次啟動時清(`atomic_file.sweep_runtime_temps` 多掃每支策略的資料夾)。測試 `tests/check_signal_preview.py` F。
 - **`account.json` 每個帳戶多一欄 `unrealized_total`:合約未實現損益的合計,照幣別分(`{"USDT": 10.0, "TWD": 6400.0}`)(Wei 12-24;`account_reader._unrealized_total`)**:在 `positions` 收成一個標的一列之前加總,同一標的同時有多單和空單時兩邊都算。`{}`＝沒有合約部位;任一部位沒有這個數字(台灣三家目前都沒有)、幣別平台折不出來或代號看不出用什麼結算(ETHBTC)、讀不到、部位不可信都是 `null`;台灣三家的 lib 沒給部位、worker 快照裡卻有(用戶自己開的月份、鎖倉)也是 `null`;每個帳戶都帶這個 key,api 靠它不在認舊機器。現貨、模擬台股與模擬美股不算;機器本來就不讀的合約(例如 Bybit 非 USDT 結算、Binance 幣本位)也不在裡面。`positions` 照舊。模擬帳戶的幣別由 workspace `lib/account_paper.py` 的部位列帶出來(`quote_ccy`),舊的 lib 有部位時是 `null`。測試 `tests/check_position_detail.py`。
 - **全部平倉等 Hyperliquid 限流時被關掉,那個標的之後照樣平得掉;歸零後才停放的平倉單不再扣第二次(稽核 int-028-rc-hl-k-merge-2026-12-24 P2-1、P2-3,真錢;workspace `manager/flatten.py` `_past_rate_limit`、`lib/portfolio.py` `park_or_halt`)**:等之前先拿掉「正在送」那一筆,再試時重記;停放重試帶原本的時間,帳本留在 0、不會變反向。測試 `tests/check_flatten_rate_limit.py`、`tests/check_flatten_killed_mid_order.py` ⑨。
