@@ -10922,6 +10922,9 @@ msgstr "續期"
 msgid "cx.hl.login"
 msgstr "先登入 Blave，才能連接 Hyperliquid。"
 
+msgid "cx.hl.noEmail"
+msgstr "這個帳號沒有信箱，不能連接 Hyperliquid。請寫信到 info@blave.org。"
+
 # 以下幾句跟簽章頁同一句(web hlc_err_modes_closed、hlc_expired、hlc_refused_*),改字兩邊一起改
 msgid "cx.hl.closed"
 msgstr "Hyperliquid 還沒開放連接。"

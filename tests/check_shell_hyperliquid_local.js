@@ -118,6 +118,7 @@ const rigs = [];
     const r2 = await R.connect({ code: "123456" });
     ok("3 帶碼重送:同一把、剩下的時間扣掉", r2.code === "OK" && R.n === 1 && R.posts[1][1].key_change_code === "123456" && R.posts[1][1].agent_address === addr("a") && R.posts[1][1].expires_in === 1740, R.posts[1]); }
   { const R = rig(); R.api = () => ({ status: 403, body: { error_code: "UNAVAILABLE" } }); ok("3 還沒開放", (await R.connect()).code === "UNAVAILABLE" && !R.opened.length);
+  { const R = rig(); R.api = () => ({ status: 409, body: { error_code: "EMAIL_REQUIRED" } }); ok("3 帳號沒有信箱:兩條路都把代碼帶給畫面,不開頁面", (await R.connect()).code === "EMAIL_REQUIRED" && (await R.connect({ env: "cloud" })).code === "EMAIL_REQUIRED" && !R.opened.length); }
     R.api = () => ({ status: 409, body: { error_code: "NETWORK_MISMATCH" } }); ok("3 網路對不上照碼往上", (await R.connect()).code === "NETWORK_MISMATCH" && !R.opened.length);
     R.api = () => ({ status: 200, body: { pending_id: "../x?y", network: "testnet" } }); ok("3 看不懂的 pending_id 不開頁", (await R.connect()).code !== "OK" && !R.opened.length);
     R.api = () => ({ status: 200, body: { pending_id: "p".repeat(32), network: "mainnet" } }); ok("3 api 說的網路跟錢包的不同:不開頁", (await R.connect()).code === "NETWORK_MISMATCH" && !R.opened.length);
