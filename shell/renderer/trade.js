@@ -147,6 +147,7 @@ function trPresLoginStopped(r, id) { return trPresStopped(r, id) && String(r.pre
 function trPresLoginHeld(r, id) { const c = id === "president" && r && r.president_connect; return !!c && typeof c === "object" && !trPresWip(r, id) && (trPresLoginStopped(r, id) || (!!c.login_stop && typeof c.login_stop === "object")); }
 // 對帳程式還活著、看起來在跑,其實統一的單全被擋:這一態不准寫「執行中」(標題下那一行、頂列、切換器同一個判準)
 /* 台指期那幾種不是交易所拒單的 P1(manager/reconciler KIND_*):照 kind 換標題,不掛「下單失敗」;原文是 Blave 自己寫的句子,照原句(同 api agent_overview) */
+const TR_OWN_WORDS = ["book_unclear"];   // 帳本分不清楚、先不開新倉(lib/portfolio):機器自己寫的整句,不是下單失敗,前面不加字(同網頁 pfOrderErrLine)
 const TR_TW_NOTICE = { clock_skew_hold: "tr.ov.evClockHold", tw_entry_hold: "tr.ov.evTwHold", tw_clock_unchecked: "tr.ov.evClockUnchecked" };
 /* 收盤後按的全部平倉延到開盤(kind market_closed_deferred)、開盤前按啟動下單取消延後(沒帶 kind,認整句開頭):用戶自己按的,
    不是下單失敗(P3,同 api agent_overview._close_deferred、main.js p1CloseDeferred;regex 寫成 \u 跳脫,renderer 不放中文字面)。回 null = 別的列;fut = 台指期(券商或代號) */
@@ -7737,11 +7738,11 @@ function poSigTable(r, stored, states, mode, seen) {
     const bsc = le.kind === "broker_session_closed";
     const loud = !closeAll && !bsc && trErrLoud(le, hs, TR.startAt, r.last_reconcile);
     // 保證金進場列(SPEC §3.2;lib 2026-11-20-d 起帶 leg):短附註,修法在合計列底下講一次(trLevFoot)。減碼、平倉腿與沒有 leg 的舊列照全文
-    const lev = !cd && !bsc && !closeAll && le.kind !== "order_unconfirmed" && !TR_TW_NOTICE[le.kind] && le.leg === "entry" && trLevMarginRow(trOrderErrParse(err, le), le);
+    const lev = !cd && !bsc && !closeAll && le.kind !== "order_unconfirmed" && !TR_TW_NOTICE[le.kind] && !TR_OWN_WORDS.includes(le.kind) && le.leg === "entry" && trLevMarginRow(trOrderErrParse(err, le), le);
     errLines.push({ lev, loud });
     const unx = cd || bsc ? null : trUnxMode(r, le), say = cd || bsc ? null : trCloseRowText(le, Date.now(), unx);
     const plain = say ? say.line : lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? (unx === "here" ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")   // close_all 優先(同網頁)
-      : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
+      : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] || TR_OWN_WORDS.includes(le.kind) ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     // 平倉沒做成、現在就要處理的也是紅字,時間照留;不併進 loud(那是「這張單會再送」,還會帶到合計列底下那段的顏色)
     const line = trEl("span", loud ? "pf-note err" : say && say.red ? "pf-note err past" : "pf-note past");
     if (say && say.tip) line.title = say.tip;
@@ -7750,7 +7751,7 @@ function poSigTable(r, stored, states, mode, seen) {
     // 不可信輸入(機器回報的原文):截長、走文字節點
     line.append(plain || (loud ? t("po.orderFailedRow", { err: trOrderErrRaw(err) }) : t("po.orderFailedLast", { err: trOrderErrRaw(err) })));
     // 「請 agent 查原因」:只把一句話填進本機聊天框、不送出(聊天框那一句離開了這一列,照舊帶標的);平倉失敗的答案就是那行字,不問
-    if (!closeAll && !bsc) { const b = trEl("button", "btn-quiet tr-err-ask", t("tr.err.ask")); b.type = "button"; b.dataset.fk = "errask:" + key; b.addEventListener("click", () => trErrAsk(sym, err)); line.append(" ", b); }
+    if (!closeAll && !bsc && !TR_OWN_WORDS.includes(le.kind)) { const b = trEl("button", "btn-quiet tr-err-ask", t("tr.err.ask")); b.type = "button"; b.dataset.fk = "errask:" + key; b.addEventListener("click", () => trErrAsk(sym, err)); line.append(" ", b); }
     const host = rowOf[key];
     if (host) {
       const er = document.createElement("tr"), td = trEl("td", "note po-err"); td.colSpan = cols; td.appendChild(line); er.appendChild(td);
@@ -9068,7 +9069,7 @@ function trPaintOver() {
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
   const one = trMulti(r) && !!trScopeAcct(r);
-  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
+  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), trExpiredSig(), r.events, r.order_errors, z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -9102,13 +9103,14 @@ function trAcctTblRows(r) {
       m: trAcctRowMoney(r, a), busy: (!!p && !trStartPending(p)) || TR.acctBusy === a.id, ub: act === "start" && trUbGateAcct(a), rt: act === "retest" && !!TR.cx.retest };
   });
 }
-/* 會下單的金額合計與支數、權益:都在這個帳戶的視圖上算,不換算幣別(口數寫「N 口」,幣別混用並列);沒有能下的金額、讀不到寫「—」 */
+/* 會下單的金額合計、權益:都在這個帳戶的視圖上算,不換算幣別(口數寫「N 口」,幣別混用並列);讀不到寫「—」。
+   none = 讀得到、確定沒設金額:狀態已經寫「未設金額」,金額那格留白 */
 function trAcctRowMoney(r, a) {
   return trLensRun({ id: a.id }, () => {
-    const v = trReport() || {}, tot = trNoAmounts(v) ? null : trReuseTotals(trStored() || {}), n = tot ? tot.rows.length : 0;
+    const v = trReport() || {}, no = trNoAmounts(v), tot = no ? null : trReuseTotals(trStored() || {}), n = tot ? tot.rows.length : 0;
     const e = trLiveEntry(v, trVenueId()), eq = trEqOk(e) ? trWithUnit(trUnit() === TR_TXF_CCY ? trTwd(trLiveTotal(e)) : trFmt2(trLiveTotal(e))) : null;
-    return { amt: n && tot.ok ? tot.text : "—", segs: n && tot.ok ? tot.segs : null, n: n && tot.ok ? t(n === 1 ? "macct.nStrat1" : "macct.nStrat", { n }) : null, eq: eq || "—" };
-  }, () => ({ amt: "—", n: null, eq: "—" }));
+    return { amt: n && tot.ok ? tot.text : "—", segs: n && tot.ok ? tot.segs : null, none: no && !trCfgUnread(v), eq: eq || "—" };
+  }, () => ({ amt: "—", eq: "—" }));
 }
 /* Hyperliquid 帳戶的原因短句(帳戶表第二行、整台啟動框;= 網頁 pfHlWhy):哪一種照 trHlKind。word = 那一列的狀態詞 */
 function trHlWhy(r, a, word) {
@@ -9132,7 +9134,7 @@ function trHaltWhyShort(h) {
 // 下單金額那一格:數字與幣別代碼等寬,「口」用一般字;一種單位一段,放不下整段換行(= 網頁 pfAcctMoneyNode)
 function trAcctMoneyNode(text, segs) {
   const box = trEl("span", "mny");
-  if (!segs) { box.appendChild(trEl("span", "mono", text)); return box; }
+  if (!segs) { box.appendChild(trEl("span", text === "—" ? "mono na" : "mono", text)); return box; }
   segs.forEach((x, i) => {
     if (i) box.append(LANG === "zh" ? "、" : ", ");
     const g = box.appendChild(trEl("span", "sg")); g.appendChild(trEl("span", "mono", x.lots ? x.n : x.n + " " + x.u));
@@ -9141,22 +9143,22 @@ function trAcctMoneyNode(text, segs) {
   return box;
 }
 function trAcctTbl(rows) {
-  const box = trEl("div", "at"), head = box.appendChild(trEl("div", "at-h")), ul = trEl("ul", "at-l");
+  const box = trEl("div", "at"), tbl = box.appendChild(trEl("div", "at-t")), head = tbl.appendChild(trEl("div", "at-h")), ul = tbl.appendChild(trEl("ul", "at-l"));
   box.id = "macct-tbl"; head.setAttribute("aria-hidden", "true"); ul.setAttribute("aria-label", t("macct.listLabel"));
-  [t("macct.scopeLabel"), t("macct.col.state"), t("macct.col.amt"), t("macct.col.eq")].forEach((x, i) => head.appendChild(trEl("span", i === 3 ? "r" : "", x)));
+  [["h-nm", "macct.scopeLabel"], ["h-st", "macct.col.state"], ["h-amt r", "macct.col.amt"], ["h-eq r", "macct.col.eq"]].forEach(([c, k]) => head.appendChild(trEl("span", c, t(k))));
+  const was = TR.rowSaid || {}, said = TR.rowSaid = {}, fresh = new Map();   // 句子 → 哪幾個帳戶
   rows.forEach((d) => {
+    if (d.err) { said[d.id] = d.err; if (was[d.id] !== d.err) fresh.set(d.err, (fresh.get(d.err) || []).concat(d.name)); }
     const li = ul.appendChild(trEl("li", "ar")), name = li.appendChild(trEl("div", "c-name"));
     name.appendChild(trAcctLogo(d.venue));
     const nmw = name.appendChild(trEl("span", "nmw")), nm = nmw.appendChild(trEl("button", "nm")); nm.type = "button"; nm.dataset.fk = "macct-nm:" + d.id; nm.title = d.name;
     nm.appendChild(trEl("span", "tx", d.name)); nm.addEventListener("click", () => { trSetScope(d.id); const tg = $("tr-acct-trig"); if (tg && $("del-scrim").hidden) tg.focus(); });
     if (d.ven) nmw.appendChild(trEl("span", "sub", d.ven));
     const st = li.appendChild(trEl("div", "c-st is-" + d.dot)); st.appendChild(trEl("span", "dot")).setAttribute("aria-hidden", "true");
-    st.appendChild(trEl("span", "w", d.w));
-    if (d.why) { const w = st.appendChild(trEl("span", "why" + (d.err ? " err" : ""), d.why)); if (d.err) w.setAttribute("role", "alert"); }
-    const cell = (cls, label, text, n, segs) => { const c = li.appendChild(trEl("div", cls)); c.append(trEl("span", "sr-only", label + " "), trAcctMoneyNode(text, segs)); if (n) c.append(" ", trEl("span", "n", "· " + n)); };
-    cell("c-amt", t("macct.col.amt"), d.m.amt, d.m.n, d.m.segs); cell("c-eq", t("macct.col.eq"), d.m.eq, null);
-    const meta = li.appendChild(trEl("div", "meta"));   // 窄欄把金額與權益併成一行
-    [[t("macct.col.amt"), d.m.amt, d.m.n, d.m.segs], [t("macct.col.eq"), d.m.eq, null]].forEach((x) => { const g = meta.appendChild(trEl("span", "")); g.append(trEl("span", "k", x[0] + " "), trAcctMoneyNode(x[1], x[3])); if (x[2]) g.append(" ", trEl("span", "k n", "· " + x[2])); });
+    st.appendChild(trEl("div", "tx", !d.err && d.why ? d.w + " · " + d.why : d.w));
+    if (d.err) li.appendChild(trEl("div", "err", d.err));
+    const mny = li.appendChild(trEl("div", "money")), cell = (cls, k, text, segs) => { const c = mny.appendChild(trEl("div", cls)); c.append(trEl("span", "k", t(k) + " "), trAcctMoneyNode(text, segs)); };   // 欄名(.k)看得見的只有表頭沒寫到的那種排法,其餘留給讀屏
+    cell("c-eq", "macct.col.eq", d.m.eq, null); if (!d.m.none) cell("c-amt", "macct.amtShort", d.m.amt, d.m.segs);
     const act = li.appendChild(trEl("div", "c-act"));
     if (d.act !== "none") {
       const text = d.txt, b = act.appendChild(trEl("button", "at-go", text)); b.type = "button"; b.dataset.fk = "macct-act:" + d.id;
@@ -9167,7 +9169,8 @@ function trAcctTbl(rows) {
       b.addEventListener("click", () => { if (b.getAttribute("aria-disabled") !== "true") trAcctAct(d.id, d.act, null); });
     }
   });
-  box.appendChild(ul); return box;
+  if (fresh.size) srSay([...fresh].map(([say, who]) => who.join(LANG === "zh" ? "、" : ", ") + (LANG === "zh" ? "：" : ": ") + say).join(LANG === "zh" ? "" : " "));   // 表會重畫:掛 role=alert 每次都再唸,所以只唸這次新出現的句子
+  return box;
 }
 // 列尾開的框沒有固定的觸發控件(表會重畫):關框時找同一列的鈕,換字、不見了就回這一列的名字
 function trAcctRowOpener(id) {
@@ -10103,6 +10106,7 @@ function trEvLevel(type, d) {
   if (type === "order_error" && trCloseResumed(d)) return 3;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
   if (type === "protect_not_resized" && ["rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
+  if (type === "command_expired") { const x = trExpired(d); return x.close ? 1 : x.what.length ? 2 : 3; }
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
 }
 const trEvClass = (lv) => (lv === 1 ? "err" : lv === 2 ? "hl" : "");
@@ -10352,7 +10356,63 @@ function trSleepText(minutes) {
 }
 // 存進金庫的合計,讀不出金額回 null(同 main.js p1Usdc)
 const trHlUsdc = (v) => (typeof v === "number" && isFinite(v) && v >= 0.01 ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, "") : null);
-function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒做成那幾列用
+/* 雲端主機離線超過 15 分鐘,那段時間按的指令沒有執行(command_expired;designer 028-identity-guard-strings §10)。只有平台發。
+   回 { close: 過期的平倉指令,〔暫停並關閉部位〕優先(同 api _expired_close,事件上的 account 也是它的), what: 其他操作的鈕名,知道是哪個帳戶的接帳戶名(command_accounts) };指令名同 api notify._COMMAND_EXPIRED_WHAT,不在表裡的(P3)不點名。同網頁 ovExpired */
+const TR_EXP_CMD = { resume: "tr.start", resume_wait: "tr.start", restart_reconciler: "tr.start", amounts: "tr.cf.title", execution: "tr.ov.evExpExec",
+  credentials: "tr.ov.evExpConnect", sinopac_pfx: "tr.ov.evExpConnect", credentials_remove: "tr.unbind", book_account_confirm: "tr.acct.btn",
+  close_all: "tr.stopFlat", close_then_unbind: "tr.ub.closeGo" };
+function trExpired(d) {
+  const cmds = Array.isArray(d && d.commands) ? d.commands : [], close = ["close_all", "close_then_unbind"].find((c) => cmds.includes(c)) || null, what = [];
+  cmds.forEach((c) => {
+    if (c === close || typeof c !== "string" || !Object.prototype.hasOwnProperty.call(TR_EXP_CMD, c)) return;
+    const w = t(TR_EXP_CMD[c]), at = trExpiredAccts(d, c).map((x) => trAcctNameClean(x.name)).filter(Boolean);
+    (at.length ? at.map((n) => w + (LANG === "zh" ? "（" + n + "）" : " (" + n + ")")) : [w]).forEach((s) => { if (!what.includes(s)) what.push(s); });
+  });
+  return { close, what };
+}
+const trExpiredAccts = (d, cmd) => (Array.isArray(d.command_accounts) ? d.command_accounts : []).filter((x) => x && x.cmd === cmd);
+// 過期的平倉是哪幾個帳戶的;null = 整台
+function trExpiredScope(d) {
+  const ids = trExpiredAccts(d, trExpired(d).close).map((x) => x.account).filter(Boolean);
+  return typeof d.account === "string" && d.account ? [d.account] : ids.length ? ids : null;
+}
+// 這個範圍現在停著嗎:整台停著、主機重開後停住、或那個帳戶自己停著都算;讀不到 = null
+function trExpiredPaused(ids) {
+  const r = trWholeReport(), of = (h) => (h && typeof h.halted === "boolean" ? h.halted : null), list = ids && trMulti(r) ? trAcctList(r) : null;
+  const all = [of(r.halt)].concat(list ? ids.map((id) => of((list.find((a) => a.id === id) || {}).halt)) : []);
+  return all.includes(true) || trRestartStopped(r) ? true : all.includes(null) ? null : false;
+}
+/* 平倉過期那列要不要只留標題(designer 028-identity-guard-strings §10.1;同網頁 ovExpiredDone)。ms = 這列的時間。
+   ① 之後同一個範圍又平過一次、又過期一次、或解除連接 → 是。那次動作要蓋得住這列:整台那列要整台的才算;單帳戶主機的解除連接不帶帳戶,算整台。看全部事件,不看篩過帳戶的那份
+   ② 〔暫停並關閉部位〕過期時平台補做暫停:現在沒停 = 之後啟動過,部位可能是新開的 → 是。停著或讀不到就照講,之後又暫停時那句會回來(刻意的:那時確實停著,句子也是先看委託)。
+     回報比這列晚不到 2 分鐘時,補做的暫停可能還沒報上來,先照講。〔平倉並解除〕沒有連帶暫停,只看 ① */
+const TR_EXP_SETTLE_MS = 2 * 60 * 1000;
+function trExpiredDone(d, ms) {
+  const mine = trExpiredScope(d), covers = (ids) => !ids || (!!mine && mine.every((id) => ids.includes(id)));
+  const again = (Array.isArray(TR.ov && TR.ov.ui) ? TR.ov.ui : []).some((ev) => {
+    if (!ev || !(ev.ts * 1000 > ms)) return false;
+    const e = ev.data && typeof ev.data === "object" ? ev.data : ev, own = e.account ? [e.account] : null, r = trWholeReport();
+    if (ev.type === "command_expired") return !!trExpired(e).close && covers(trExpiredScope(e));
+    if (ev.type === "venue_disconnected") return covers(own || (mine ? [e.venue] : null));
+    return (ev.type === "halt" || ev.type === "halt_close") && covers(own) && trHaltCloses(ev.type, trHaltNow(ev, e, own ? trAcctList(r).find((a) => a.id === e.account) : r));
+  });
+  if (again || trExpired(d).close !== "close_all") return again;
+  const rep = TR.env === "cloud" ? ((TR.st && TR.st.cloud) || {}).reported_at : trWholeReport().reported_at;
+  return rep * 1000 >= ms + TR_EXP_SETTLE_MS && trExpiredPaused(mine) === false;
+}
+// 平倉過期那列的說明;原因在標題的提示。〔暫停並關閉部位〕過期時平台把暫停照送,一律講已暫停;〔平倉並解除〕沒有連帶暫停,看現在有沒有停
+function trExpiredNote(d, x, what, ms) {
+  if (!x.close) return what ? t("tr.ov.evExpOpNote", { what }) : t("tr.ov.evExpOpNoteBare");
+  const also = what ? [t("tr.ov.evExpAlso", { what })] : [];
+  if (trExpiredDone(d, ms)) return also[0] || null;
+  const note = t(x.close === "close_all" ? "tr.ov.evExpPausedNote" : trExpiredPaused(trExpiredScope(d)) ? "tr.ov.evExpUnbindPausedNote" : "tr.ov.evExpUnbindNote");
+  return [note].concat(also).join(LANG === "zh" ? "" : " ");
+}
+// 進總覽的重畫指紋:停了沒有、回報跨過 2 分鐘,都會換掉那列的字
+function trExpiredSig() {
+  return (Array.isArray(TR.ov.ui) ? TR.ov.ui : []).filter((ev) => ev && ev.type === "command_expired" && ev.data && trExpired(ev.data).close).map((ev) => trExpiredNote(ev.data, trExpired(ev.data), "", ev.ts * 1000));
+}
+function trEventText(type, d, strat, unx, ms) {   // unx = trUnxMode,只有平倉沒做成那幾列用;ms = 事件時間,只有指令過期那列用
   const v = { venue: trVenueLabel(String(d.venue || ""), true), minutes: d.minutes };
   const lv = trEvLevel(type, d), str = (x) => (typeof x === "string" ? x : "");
   const out = (head, note, tip, code, tail) => [head, note == null ? null : note, lv, tip || null, code || null, tail || null, null];
@@ -10506,6 +10566,10 @@ function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒
   // Hyperliquid API 錢包快到期(剩 31 天、7 天)、已到期(designer close-rows-review §9.1);_live = 那個帳戶有策略配了錢。只有平台發,這台電腦的帳戶沒有
   if (type === "broker_cert_expiring" || type === "broker_cert_expiring_live")
     return d.stage === "expired" ? out(t("tr.ov.evCertExpired"), t("tr.ov.evCertExpiredNote")) : out(t("tr.ov.evCertSoon"), trEvNote("tr.ov.evCertSoonNote", { date: trTwDay(d.not_after) }));
+  if (type === "command_expired") {
+    const x = trExpired(d), what = x.what.join(LANG === "zh" ? "、" : ", ");
+    return out(t(x.close ? "tr.ov.evExpClose" : "tr.ov.evExpOp"), trExpiredNote(d, x, what, ms), x.close ? t("tr.ov.evExpWhy") : null);
+  }
   // 有錢從 Hyperliquid 帳戶存進金庫(§9.2):讀不到金額(機器帶 null)只留後句;金庫地址放提示,用戶靠它認是不是自己存的
   if (type === "hl_vault_deposit") {
     const usdc = trHlUsdc(d.usdc);
@@ -10573,7 +10637,7 @@ function trStratSpan(st) {
 }
 // 一列事件的內容:標題(級別色)→ ×N → 策略(名稱一般字、代號 .mono)→ 代號(.mono)→ 代號後的補充 → 「— 說明」(說明的 tooltip 掛 title)
 function trEvBody(body, head, note, lv, tip, count, code, tail, strat, pre) {
-  body.appendChild(trEvHead(head, trEvClass(lv)));
+  const h = body.appendChild(trEvHead(head, trEvClass(lv))); if (tip && !note) h.title = tip;
   trEvCount(body, count);
   if (strat) body.append(" ", trStratSpan(strat));
   if (pre) body.append(" ", trEl("span", "", pre));   // 代號前的一般字(交易所名)
@@ -10674,7 +10738,7 @@ function trOvEvents(r, z) {
     else if (ev.type === "machine_restart_stopped") { const txt = trEventText(ev.type, d); if (txt) [head, note, lv, tip, code, tail] = txt; lastRun = "halt"; }
     // 雲端格式(欄位在 data)才是平台記的「被解除」(P2);這台電腦記的那筆是用戶自己按的,一般字
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
-    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label), trUnxMode(r, d)), r, failLatest); if (txt) { [head, note, lv, tip, code, tail, strat, pre] = txt; fx = txt; } }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
+    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label), trUnxMode(r, d), ev.ts * 1000), r, failLatest); if (txt) { [head, note, lv, tip, code, tail, strat, pre] = txt; fx = txt; } }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
     push(ev.ts * 1000, (body) => { trEvBody(body, head, note, fx && fx.recovered ? lv : trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre); if (fx && fx.ask) trEvFailAskBtn(body, ev, d, strat); }, d, null, ev.type);
   });
@@ -10718,6 +10782,7 @@ function trOvEvents(r, z) {
         tail(t(e.stuck === true ? "tr.ov.evUnconfirmedStuckNote" : "tr.ov.evUnconfirmedNote"));
         return;
       }
+      if (TR_OWN_WORDS.includes(e.kind) && raw) { body.append(trEl("span", "", raw.slice(0, 300)), " ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); return; }
       if (TR_TW_NOTICE[e.kind]) { body.appendChild(trEl("span", "err", t(TR_TW_NOTICE[e.kind]))); tail(raw.slice(0, 300)); return; }
       // 統一回覆休市、下個時段再送(kind broker_session_closed;api P3):一般字、照 kind 組句(不印機器原句,design review M8),不掛「下單失敗」
       if (e.kind === "broker_session_closed") { body.appendChild(trEl("span", "", t("tr.ov.evBrokerShut"))); trEvCount(body, e.count); body.append(" ", trEl("span", "mono", sym)); return; }

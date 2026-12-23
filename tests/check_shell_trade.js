@@ -1278,7 +1278,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // design review M8:照 kind 組句(tr.ov.evBrokerShut),不印機器原句(en 介面會整句中文)
     ok("broker_session_closed:部位表不紅、不放「請 agent 查原因」;事件列一般字;兩處都照 kind 組句、不印原句",
       /const bsc = le\.kind === "broker_session_closed";/.test(src) && /bsc \? t\("tr\.ov\.evBrokerShut"\)/.test(src)
-      && /if \(!closeAll && !bsc\) \{ const b = trEl\("button", "btn-quiet tr-err-ask"/.test(src)
+      && /if \(!closeAll && !bsc && !TR_OWN_WORDS\.includes\(le\.kind\)\) \{ const b = trEl\("button", "btn-quiet tr-err-ask"/.test(src)
       && /if \(e\.kind === "broker_session_closed"\) \{ body\.appendChild\(trEl\("span", "", t\("tr\.ov\.evBrokerShut"\)\)\);/.test(src));
     ok("B2 總訊號部位表的下單失敗:unconfirmed 也是紅字的現在式(不降成灰的「上次」);字照網頁「下單失敗:{err}」,不再重寫標的", /const loud = !closeAll && !bsc && trErrLoud\(le, hs, TR\.startAt, r\.last_reconcile\);/.test(src) && /const line = trEl\("span", loud \? "pf-note err" : say && say\.red \? "pf-note err past" : "pf-note past"\);/.test(src)
       && /line\.append\(plain \|\| \(loud \? t\("po\.orderFailedRow", \{ err: trOrderErrRaw\(err\) \}\) : t\("po\.orderFailedLast", \{ err: trOrderErrRaw\(err\) \}\)\)\);/.test(src)
@@ -2133,7 +2133,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const box = node("div");
     const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set,
       $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "en", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trackFeature: () => {} });
-    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trCvEscWire = () => {};", ctx);
+    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trExpiredSig = () => []; trCvEscWire = () => {};", ctx);
     // 有一支策略設了金額:這一段測的是一般總覽;還沒選策略／金額全 0 的總覽另在 check_shell_autotrade_empty.js
     const REPORT = { venues: { binance: { credentials: true, pair: true, order: true, account: true } }, account: { venues: { binance: { ok: true, equity: 1234.5, currency: "USDT" } } }, config: { amounts: { s1: 100 } } };
     // at = 現在:畫的時候不再去讀(讀是另外測);還沒讀過那一態給一個永遠不回的 api
@@ -2793,7 +2793,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const labels = src.slice(src.indexOf("/* 事件列上的策略名稱"), src.indexOf("\n\n/* ── 開/關視圖")).replace(/^const /gm, "var ");
     vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "\n" + labels + "\n" + src.slice(src.indexOf("const TR_EV_P1 = ["), src.indexOf("function trOvEvents(")).replace(/^const /gm, "var ")
       + src.match(/^let trHistTipEl = [^\n]*/m)[0].replace(/^let /, "var ") + "\n"
-      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trTwDay", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFew", "trOvDays", "trOvFrom"].map(cutF).join("\n"), ctx);
+      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trTwDay", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFew", "trOvDays", "trOvFrom", "trWholeSt", "trWholeReport"].map(cutF).join("\n"), ctx);
     const now = Math.floor(Date.now() / 1000);
     const CAP = { ts: now - 60, action: "BUY", symbol: "TX2610", exchange: "capital", signed_diff: 2, legs: [{ executed_qty: 2, fill_price: 23000 }] };
     const CAP_SPEC = { ts: now - 50, action: "SELL", symbol: "TMF", exchange: "paper", asset_spec: { type: "futures_contracts", contract_value: 10 }, signed_diff: -3, legs: [] };
@@ -2850,6 +2850,27 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           days = ["zh", "en"].map((l) => { ctx.t = (k, v) => Object.entries(v || {}).reduce((s, [n, x]) => s.split("{" + n + "}").join(x), STR[l][k]); return vm.runInContext("[trTwDay(" + JAN20 + "), trTwDay(null), trTwDay(1e20), trTwDay('x')].join('|')", ctx); }); ctx.t = T0;
         ok("到期日照台灣那一天(中英文各自的寫法);讀不出來整句不出", J(days) === J(["1 月 20 日|||", "Jan 20|||"]), J(days));
         ok("金庫金額:整數不帶小數、有小數兩位、不到一分與不是數字當讀不到", vm.runInContext("[500, 1234.5, 0.004, 0, null, '5', NaN].map((x) => String(trHlUsdc(x))).join()", ctx) === "500,1,234.50,null,null,null,null,null"); }
+      { // 帳本分不清楚、先不開新倉(kind book_unclear):機器自己的整句,不是下單失敗
+        const said = "暫時不開新倉，到這個訊號出場為止。成交紀錄有一行讀不懂，可能漏記一筆。";
+        const rows = paintEv({ order_errors: [{ ts: now - 5, symbol: "BTCUSDT", exchange: "binance", kind: "book_unclear", silent: true, error: said }] }).filter((n) => n.className === "ev-row").map((r) => r.kids.find((k) => k.className === "body"));
+        ok("book_unclear 事件列只印機器原句加標的,沒有「下單失敗」、不是紅字", rows.length === 1 && rows[0].textContent === said + " BTCUSDT" && !flat(rows[0]).some((n) => n.className === "err"), J(rows.map((b) => b.textContent)));
+        ok("book_unclear 部位表印原句,不套「下單失敗：」", /TR_TW_NOTICE\[le\.kind\] \|\| TR_OWN_WORDS\.includes\(le\.kind\) \? err\.slice\(0, 300\)/.test(src)); }
+      { // 雲端主機離線超過 15 分鐘,指令沒有執行(designer 028-money-strings §1);句子跟網頁逐字比在 check_web_desktop_parity.js
+        const CE = (commands, o) => ({ type: "command_expired", data: { commands, pressed_at: now - 1000, ...o } });
+        const show = (evs, rep = {}) => paintEv({ ...rep, events: evs.map((e, i) => ({ id: i + 1, ts: now - 1 - i, ...e })) }).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids.find((k) => k.className === "body"); return [b.kids[0].className, b.textContent, (flat(b).find((n) => n.className === "dim") || {}).title || ""]; });
+        const WHY = "tr.ov.evExpWhy", OP = "tr.ov.evExpOp — tr.ov.evExpOpNote", also = (w) => 'tr.ov.evExpAlso|{"what":"' + w + '"}';
+        ok("指令過期:平倉 P1 紅、原因只在提示、別的操作 P2、不在表裡的一般字不點名;平倉和別的一起過期補一句,同名只列一次",
+          J(show([CE(["close_all"]), CE(["close_then_unbind"], { account: "okx" }), CE(["amounts"]), CE(["dca_stop", "toString", null]), CE("close_all"), CE(["close_all", "resume", "resume_wait", "amounts"])])) === J([
+            ["err", "tr.ov.evExpClose — tr.ov.evExpPausedNote", WHY], ["err", "tr.ov.evExpClose — tr.ov.evExpUnbindNote", WHY], ["hl", OP + '|{"what":"tr.cf.title"}', ""],
+            ["", OP + "Bare", ""], ["", OP + "Bare", ""], ["err", "tr.ov.evExpClose — tr.ov.evExpPausedNote" + also("tr.start、tr.cf.title"), WHY]]),
+          J(show([CE(["amounts"]), CE(["x"]), CE(["close_all", "resume", "amounts"])])));
+        ok("指令過期:暫停中沒有那顆鈕,改請用戶到交易所平;平倉並解除照叫他按,不說沒有暫停", J(show([CE(["close_all"]), CE(["close_then_unbind"])], { halt: { halted: true } }).map((x) => x[1])) === J(["tr.ov.evExpClose — tr.ov.evExpPausedNote", "tr.ov.evExpClose — tr.ov.evExpUnbindPausedNote"])); }
+      { // 已經沒停(之後啟動過)就只留標題,原因提示掛在標題上;停著就照講。看著一個帳戶時別的事件不畫,判斷照樣看整台的回報與全部事件
+        const at = (s, type, data) => ({ id: s, ts: now - s, type, data: data || {} }), EXP = at(600, "command_expired", { commands: ["close_all"], account: "okx" });
+        const row = (ui, rep) => paintEv({ reported_at: now, ...rep }, 7, { ui }).filter((n) => n.className === "ev-row").map((x) => x.kids.find((k) => k.className === "body")).find((b) => /evExpClose/.test(b.textContent));
+        const off = { halt: { halted: true } }, go = { halt: { halted: false } }, unbound = at(30, "venue_disconnected", { venue: "okx" });
+        const done = [row([EXP], go), row([EXP], { ...go, __acct: "okx" }), row([EXP, unbound], off)], still = [row([EXP], off), row([EXP], {}), row([EXP], { ...go, reported_at: now - 590 })];
+        ok("平倉過期、已經沒停或解除了:只留標題,提示在標題上;還停著、讀不到、回報還太早照講", done.every((b) => b.textContent === "tr.ov.evExpClose" && b.kids[0].title === "tr.ov.evExpWhy") && still.every((b) => b.textContent === "tr.ov.evExpClose — tr.ov.evExpPausedNote" && !b.kids[0].title), J(done.concat(still).map((b) => b && b.textContent))); }
       { // Y3:模擬拒單是 P2(api level_for),事件列標題強調色、不是紅;真帳戶照舊紅
         const pe = paintEv({ order_errors: [{ ts: now - 20, symbol: "2330@spot", exchange: "paper", error: "boom" }, { ts: now - 19, symbol: "BTCUSDT", exchange: "binance", error: "boom" }] });
         const heads = pe.filter((n) => n.textContent === "tr.ov.evErr" && n.tag === "span").map((n) => n.className);

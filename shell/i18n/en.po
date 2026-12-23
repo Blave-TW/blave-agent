@@ -3310,6 +3310,39 @@ msgstr "API wallet expired"
 msgid "tr.ov.evCertExpiredNote"
 msgstr "new orders and closes can’t go out, press Renew in Settings"
 
+msgid "tr.ov.evExpClose"
+msgstr "Close not carried out"
+
+msgid "tr.ov.evExpUnbindNote"
+msgstr "Positions may still be open, and trading isn’t paused. Check your orders in your exchange or broker app, then press Disconnect in Settings and choose “Close and disconnect”."
+
+msgid "tr.ov.evExpUnbindPausedNote"
+msgstr "Positions may still be open. Check your orders in your exchange or broker app, then press Disconnect in Settings and choose “Close and disconnect”."
+
+msgid "tr.ov.evExpPausedNote"
+msgstr "Positions may still be open, but trading is paused, so Blave won’t close them. Check your orders in your exchange or broker app before closing there."
+
+msgid "tr.ov.evExpWhy"
+msgstr "The machine didn’t respond for over 15 minutes, and it won’t be done later."
+
+msgid "tr.ov.evExpAlso"
+msgstr "Also not carried out: {what}."
+
+msgid "tr.ov.evExpOp"
+msgstr "Action not carried out"
+
+msgid "tr.ov.evExpOpNote"
+msgstr "{what}. The machine didn’t respond for over 15 minutes, and it won’t be done later. If you still need it, do it again."
+
+msgid "tr.ov.evExpOpNoteBare"
+msgstr "The machine didn’t respond for over 15 minutes, and it won’t be done later. If you still need it, do it again."
+
+msgid "tr.ov.evExpExec"
+msgstr "Change Execution"
+
+msgid "tr.ov.evExpConnect"
+msgstr "Connect Exchange"
+
 msgid "tr.ov.evHlVault"
 msgstr "Hyperliquid vault deposit"
 
@@ -15769,11 +15802,8 @@ msgstr "excl. “{name}”"
 msgid "macct.eqExclN"
 msgstr "excl. {n} accounts"
 
-msgid "macct.nStrat"
-msgstr "{n} strategies"
-
-msgid "macct.nStrat1"
-msgstr "1 strategy"
+msgid "macct.amtShort"
+msgstr "Amount"
 
 msgid "macct.rowAria"
 msgstr "{btn} “{name}”"

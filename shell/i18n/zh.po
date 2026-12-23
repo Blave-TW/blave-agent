@@ -3335,6 +3335,40 @@ msgstr "API 錢包已到期"
 msgid "tr.ov.evCertExpiredNote"
 msgstr "新單與平倉都送不出去，到設定按「續期」"
 
+# 雲端主機離線超過 15 分鐘,指令沒有執行(command_expired;= 網頁 workspace_ov_ev_exp_*;字:designer 028-identity-guard-strings §10)
+msgid "tr.ov.evExpClose"
+msgstr "平倉沒有執行"
+
+msgid "tr.ov.evExpUnbindNote"
+msgstr "部位可能還在，也沒暫停下單。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。"
+
+msgid "tr.ov.evExpUnbindPausedNote"
+msgstr "部位可能還在。先到交易所或券商 app 看過委託，再到「設定」按「解除連接」，選「平倉並解除」。"
+
+msgid "tr.ov.evExpPausedNote"
+msgstr "部位可能還在，但下單已暫停，Blave 不會平。到交易所或券商 app 看過委託再平。"
+
+msgid "tr.ov.evExpWhy"
+msgstr "主機超過 15 分鐘沒有回應，之後也不會補做。"
+
+msgid "tr.ov.evExpAlso"
+msgstr "這些也沒有執行：{what}。"
+
+msgid "tr.ov.evExpOp"
+msgstr "操作沒有執行"
+
+msgid "tr.ov.evExpOpNote"
+msgstr "{what}。主機超過 15 分鐘沒有回應，之後也不會補做。還需要就再操作一次。"
+
+msgid "tr.ov.evExpOpNoteBare"
+msgstr "主機超過 15 分鐘沒有回應，之後也不會補做。還需要就再操作一次。"
+
+msgid "tr.ov.evExpExec"
+msgstr "更改下單方式"
+
+msgid "tr.ov.evExpConnect"
+msgstr "連接交易所"
+
 msgid "tr.ov.evHlVault"
 msgstr "有錢存進 Hyperliquid 金庫"
 
@@ -15906,11 +15940,8 @@ msgstr "不含「{name}」"
 msgid "macct.eqExclN"
 msgstr "不含 {n} 個帳戶"
 
-msgid "macct.nStrat"
-msgstr "{n} 支"
-
-msgid "macct.nStrat1"
-msgstr "1 支"
+msgid "macct.amtShort"
+msgstr "下單"
 
 msgid "macct.rowAria"
 msgstr "{btn}「{name}」"

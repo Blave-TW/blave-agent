@@ -147,7 +147,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
 // ui 那一段(會碰 DOM,只驗寫法)
 { const loop = cut("const ui = (Array.isArray(TR.ov.ui)", "// 目前的 HALT");
   ok("ui:平台格式的欄位包在 data 裡,這台電腦那一份在最外層——兩邊同一支迴圈", /const d = ev\.data && typeof ev\.data === "object" \? ev\.data : ev;/.test(loop) && /String\(d\.venue \|\| ""\)/.test(loop));
-  ok("ui:認不得的型別交給 trEventText(雲端才有的 desktop_action / 交易所連不上…),還是認不得就不畫", /else \{ const txt = trEvFailRow\(ev, d, trEventText\(ev\.type, d, trEvStrat\(d\.strategy, ev\.strategy_label\), trUnxMode\(r, d\)\), r, failLatest\); if \(txt\) \{ \[head, note, lv, tip, code, tail, strat, pre\] = txt; fx = txt; \} \}/.test(loop) && /if \(!head\) return;/.test(loop));
+  ok("ui:認不得的型別交給 trEventText(雲端才有的 desktop_action / 交易所連不上…),還是認不得就不畫", /else \{ const txt = trEvFailRow\(ev, d, trEventText\(ev\.type, d, trEvStrat\(d\.strategy, ev\.strategy_label\), trUnxMode\(r, d\), ev\.ts \* 1000\), r, failLatest\); if \(txt\) \{ \[head, note, lv, tip, code, tail, strat, pre\] = txt; fx = txt; \} \}/.test(loop) && /if \(!head\) return;/.test(loop));
   ok("ui:halt 誰按的看 source(鏡射平台的 _HALT_AUTO_SOURCES);沒有 source = 人按的", /lv = trEvLevel\(ev\.type, d\); const closes = lv !== 1 && trHaltCloses\(ev\.type, trHaltNow\(ev, d, r\)\); head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto" : closes \? "tr\.ov\.evHaltClose" : d\.by === "phone" \? "tr\.ov\.evHaltPhone" : "tr\.ov\.evHalt"\)/.test(loop));
   // 0.1.28 Wei 實測:按「暫停並關閉部位」事件只寫「已暫停下單」。這台電腦的 halt_close 看 daemon 記的 closing;
   // 雲端 halt 與現在的 HALT 看 runtime 判完才寫的 closing(稽核 B-3),沒有這欄(舊 runtime)才退回寫死的 reason
