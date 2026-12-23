@@ -494,7 +494,9 @@ def _close_held(vid, key, side):
     if venue == venue_traits.CAPITAL:
         held, until = _capital_close_queued(key)
         unread = _unreadable_hold(time.time()) if held and until is None else (False,)
-        return unread if unread[0] else (held, until, None)
+        if unread[0]:   # this run's own hold (_CAP_QUEUED) can end after the open's: the later one is told
+            return True, max(unread[1], _CAP_QUEUED.get(key, 0)), unread[2]
+        return held, until, None
     if venue == _SINOPAC:
         return _sinopac_close_queued(key)
     if venue == venue_traits.PRESIDENT:

@@ -348,6 +348,14 @@ for venue, shut, want in (("sinopac", True, 0), ("sinopac", False, 1), ("preside
         ok, row = said(ws, "manual_close_required", "queued", "群益上一筆平倉還在等回報，過幾分鐘再按，或到群益下單軟體看過委託再平。")
         check(ok, "capital:…盤中讀不到,照舊那句", row)
 
+ws = world("capital", None, True)   # the file cannot be read, and an earlier flatten's own hold ends later than the open's
+with open(os.path.join(ws, "state/capital_pending_sent.json"), "w") as f:
+    f.write("{")
+put(ws, "state/last_flatten.json", {"capital_hold_until": {"TMF": time.time() + 1500}})
+press(ws, 1)
+ok, row = said(ws, "manual_close_required", "no_record", "沒替群益平倉：讀不到先前的下單紀錄。先不要自己平倉，{at} 後再按一次「暫停並關閉部位」。", **OPEN, until=soon(1480, 1565))
+check(ok and sent(ws) == 0, "capital:…上一次平倉自己記的時間更晚:寫晚的那個(稽核 fix-028-final P3-2)", (sent(ws), row))
+
 shutil.rmtree(base, True)
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)
