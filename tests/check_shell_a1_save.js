@@ -74,7 +74,7 @@ function bag(o) {
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 // 開框;回 { title, ok, mark, okDisabled, rows: [文字…], notes: [{cls,text}], direct }
 function open(S) {
-  vm.runInContext("trCfOpen(Object.assign({ names: trNames(), stored: trBase(), opener: null }, this.CFX || {}))", ctx);
+  vm.runInContext("trCfOpen(Object.assign({ names: trNames(), stored: trBase(), acct: trPoAcctHere(), opener: null }, this.CFX || {}))", ctx);
   const b = ctx.BOX; if (!b) return { direct: true };
   const all = flat(b.extra), rows = all.filter((n) => /^cf-row( |$)/.test(n.className)).map((n) => n.textContent);
   const f = { title: b.title, ok: b.ok, mark: b.mark, okDisabled: !!b.okDisabled, rows, cap: (all.find((n) => n.className === "cf-sub") || {}).textContent || "", wait: all.some((n) => n.className === "cf-wait"),
