@@ -418,5 +418,5 @@ GET /openclaw/marketplace/strategies/{id}/code
 Response: `{"code": "...", "security"?: {...}}` — go on with the install flow in [My accessible strategies](#my-accessible-strategies) from step 4 (scan, ask when it is someone else's — *Before installing someone else's strategy* — then move and run). An id or a link the user pasted takes the same way.
 
 If execution fails with `ImportError` on a custom lib module:
-- `security.source` is `"shared"`, missing or unknown → never write that file, not even from the strategy's description: it was not in the download, so nothing has checked it and the user's yes did not cover it. Tell the user which module is missing, that the strategy cannot run without it, and that the person who shared it has to put that code into the strategy file itself. Do not re-run.
-- the user's own or a bought strategy → read its description's custom lib note and create the missing file in `lib/` before re-running.
+- it came with `security` and its `source` is `"shared"`, absent or any other value but `"purchased"` → never write that file, not even from the strategy's description: it was not in the download, so nothing has checked it and the user's yes did not cover it. Tell the user which module is missing, that the strategy cannot run without it, and that the person who shared it has to put that code into the strategy file itself. Do not re-run.
+- official, the user's own or bought (no `security` at all, or `source` is `"purchased"`) → read its description's custom lib note and create the missing file in `lib/` before re-running.
