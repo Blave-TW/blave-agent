@@ -147,13 +147,16 @@ def official_venues(env):
     if allowed is not None and account:
         # an account's process: its own id must be listed — the legacy account's entry does not bind it
         allowed = {venue_of(account)} if account in allowed else set()
+    # asked every time: a Hyperliquid machine on the mainnet list opens while a reconciler is already running
+    listed = getattr(venue_traits, "listed_modes", lambda v: ())
+    closed = {v for v in _NON_AUTO if not listed(v)}
     out = []
     for k in env:
         m = _ENV_KEY_RE.match(k + "=")
         if not m:
             continue
         vid = m.group(1).lower()
-        if m.group(1).upper() in _RESERVED_PREFIXES or vid in _NON_AUTO:
+        if m.group(1).upper() in _RESERVED_PREFIXES or vid in closed:
             continue
         # DATA_<SOURCE>_* = data-source keys, never a venue
         # (command_listener._DATA_CRED_PREFIX) — even with matching libs on disk

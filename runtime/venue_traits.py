@@ -73,6 +73,7 @@ Protective orders, read by lib.venue_wiring.resize_protection:
                      close / auto_size, Full) leave it out
 """
 
+import json
 import os
 import re
 
@@ -270,11 +271,79 @@ def verified_modes(venue):
     return tuple(row.get("verified_modes") or ())
 
 
+# Mainnet for the people on the api's list alone, while the row above stays empty for everyone (Wei 2026-12-23). The
+# list is api code (openclaw/hyperliquid_connect.HL_MAINNET_UIDS); nothing here names a person or reads a switch. What
+# opens a machine is its own connect record: runtime/hyperliquid_connect.keygen makes a mainnet key only when the api's
+# command says so, and the record holding one (bound or waiting to be approved) is what every process asks. Unbound =
+# closed again. Never on a testnet process or the desktop. The people are added and removed in
+# the api; closing one machine is unbinding its account.
+LISTED_MODES = {"hyperliquid": ("standard",)}
+_BOUND_KEY_RE = re.compile(r"^\s*HYPERLIQUID(?:__A[0-9]{1,3})?_SECRET_KEY\s*=\s*[\"']?vault:0x[0-9a-f]{40}\b", re.I | re.M)
+
+
+def _workspace():
+    """This workspace, asked from its own lib/ or from the runtime's copy."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return (os.path.dirname(here) if os.path.basename(here) == "lib"
+            else os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace"))
+
+
+def _connect_record():
+    """hyperliquid_public.json: = lib/hl_sign.PUBLIC from the workspace's copy, = runtime/hyperliquid_connect._paths()
+    from the runtime's."""
+    return os.path.join(os.path.dirname(_workspace()), "credentials", "hyperliquid_public.json")
+
+
+def _key_bound():
+    """.env holds a Hyperliquid key of the connect flow (its credential-store marker), any account's. A .env that is
+    there but does not read counts as holding one, as the record does."""
+    try:
+        with open(os.path.join(_workspace(), ".env"), encoding="utf-8", errors="replace") as f:
+            return bool(_BOUND_KEY_RE.search(f.read()))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _mainnet_held():
+    """Does the connect record say this machine holds a mainnet key: True / False; None = it does not read, or does
+    not say (no network, cells of the wrong shape); it is always written whole."""
+    try:
+        with open(_connect_record(), encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("network") == "testnet":
+        return False
+    cells = doc.get("keys"), doc.get("pending", {})
+    if doc.get("network") != "mainnet" or not all(isinstance(c, dict) for c in cells):
+        return None
+    return any(cells)
+
+
+def listed_modes(venue):
+    """LISTED_MODES when this machine holds a mainnet key the api's list let it make, else (). A record that cannot
+    tell leaves a machine with a Hyperliquid key bound open: closed, close-all would skip its positions without a word.
+    That lets nobody trade: lib/hl_sign refuses a record that does not parse, and with one that parses but does not say,
+    an order still needs the key in the credential store and that key's approval on mainnet."""
+    if not (isinstance(venue, str) and venue in LISTED_MODES) or _TESTNET \
+            or os.environ.get("BLAVE_AGENT_LOCAL") == "1" or os.environ.get("BLAVE_HL_STDIN") == "1":
+        return ()
+    held = _mainnet_held()
+    return LISTED_MODES[venue] if held or held is None and _key_bound() else ()
+
+
 def unverified():
     """Venue ids that declare verified_modes and have none yet: kept off every surface. A
     venue without the cell (every venue that shipped verified, an agent-written lib)
-    is not in it."""
-    return frozenset(v for v, t in TRAITS.items() if "verified_modes" in t and not verified_modes(v))
+    is not in it, nor one this machine was let in to (listed_modes)."""
+    return frozenset(v for v, t in TRAITS.items()
+                     if "verified_modes" in t and not verified_modes(v) and not listed_modes(v))
 
 
 def dormant(workspace):

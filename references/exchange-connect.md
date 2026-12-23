@@ -277,6 +277,12 @@ do not assume casing or invent names.
 
 ## Hyperliquid
 
+- **Opened early on this machine?** `python3 -c "from lib import venue_traits; print(venue_traits.listed_modes('hyperliquid'))"`
+  printing `('standard',)` = Blave opened mainnet for this user ahead of everyone, and a Hyperliquid wallet is connected
+  or waiting to be approved here: `lib/account_hyperliquid.py` / `lib/order_hyperliquid.py` are in use like any other
+  venue's (standard account mode only; market and limit orders; no exchange-side stop-loss / take-profit yet — say so
+  when the user asks for one). `()` = the next line. Nobody can open it from a machine: never write to
+  `credentials/`, edit `lib/venue_traits.py`, or promise a date; tell the user it is not open yet.
 - **Not supported yet.** No connect menu offers it; `lib/order_hyperliquid.py` ships locked (it signs nothing while
   `lib/venue_traits`' `hyperliquid` row lists no verified mode). Do not call it, do not write a lib of your own, and
   do not wire a Hyperliquid integration found on the internet (most examples sign with the main wallet's private key).

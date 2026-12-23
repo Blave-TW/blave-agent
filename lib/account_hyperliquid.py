@@ -13,8 +13,8 @@ to derive the API wallet's address from its key and to ask userRole about it.
   【待 T3】): a read in unified mode raises, loudly, instead of guessing.
 - No get_flows: which ledger delta types are external deposits / withdrawals is T12's (spec §4.4); the account
   reader treats a lib without get_flows as "no flows sent".
-- get_account_id is the main address in lower case (spec §3.2 S3): the multi-account SAME_ACCOUNT comparison and the
-  account guard read it.
+- get_account_id is the main address in lower case, "mainnet:" before it on mainnet (spec §3.2 S3): the multi-account
+  SAME_ACCOUNT comparison and the account guard read it. It is compared, never shown or asked about: that is _address.
 
 bind_check(env) is what runtime/command_listener._hyperliquid_bind_check runs in a child process (the workspace
 interpreter: the listener's own venv has no lib on its path). It returns None (bind) or "<CODE>: <text>" (refuse);
@@ -39,10 +39,12 @@ VENUE = "hyperliquid"
 IS_MAINNET = hl_sign.IS_MAINNET   # spec v13 §26.2 a: one switch; a testnet account must never read mainnet
 INFO_URL = (hl_sign.MAINNET_API_URL if IS_MAINNET else hl_sign.TESTNET_API_URL) + "/info"
 CURRENCY = "USDC"
-# testnet modes only for a process whose own switch says testnet (audit hl-v-vk V2-1): on mainnet the row's cell alone
+# testnet modes only for a process whose own switch says testnet (audit hl-v-vk V2-1): on mainnet the row's cell, or
+# what a machine on the api's mainnet list holds (venue_traits.listed_modes)
 VERIFIED_MODES = (frozenset() if venue_traits is None
                   else frozenset(venue_traits.verified_modes(VENUE)) if not IS_MAINNET
-                  else frozenset(venue_traits.TRAITS.get(VENUE, {}).get("verified_modes") or ()))
+                  else frozenset(venue_traits.TRAITS.get(VENUE, {}).get("verified_modes")
+                                 or getattr(venue_traits, "listed_modes", lambda v: ())(VENUE)))
 MODE_WORDS = {"disabled": "standard", "unifiedAccount": "unified"}
 _ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 _KEY_NAMES = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")
@@ -92,8 +94,11 @@ def _opt(v):
 
 
 def get_account_id(env: dict) -> str:
-    """The main account address, lower case (spec §3.2 S3)."""
-    return _address(env)
+    """The main account address, lower case (spec §3.2 S3), marked on mainnet: the same wallet is another account
+    there, so a machine that changes network starts its book over (lib/portfolio.book_account_check) instead of taking
+    testnet positions for real ones. Testnet's stays the bare address, as workspaces up to 2026-12-23-b recorded it. Never
+    change the mark once a mainnet account is bound: another id empties its book."""
+    return "mainnet:" + _address(env) if IS_MAINNET else _address(env)
 
 
 def account_mode(env):
