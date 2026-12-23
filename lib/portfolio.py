@@ -258,8 +258,9 @@ def _order_error_fresh(symbol, error, leg='entry', now=None):
 # - an entry leg is not sent again before 5 min, 15 min, 1 h, then every 6 h; a reduce / close
 #   leg is sent every round (an exit that cannot get out is worse than the noise);
 # - a reason without an [order_reject:<kind>] token gets 3 sends a round apart before that;
-# - an exception with a true `no_backoff` (something the user puts right at the venue) is sent every
-#   round too, and told as below;
+# - an exception with a true `no_backoff` (something the user puts right at the venue) waits
+#   REJECT_STEADY_WAIT_S from its first time on and never longer: under the 5-min heartbeat, so the
+#   leg goes out within a heartbeat of the user's change, and rounds in between ask the venue nothing;
 # - the user is told once a key has failed 3 times in a row (not the first time: a one-off refusal
 #   is noise), once more 24 h after that (how long, how many times), then not until the reason
 #   changes or the leg goes through; a key quiet for 24 h is forgotten and counts from zero again.
@@ -274,6 +275,7 @@ def _order_error_fresh(symbol, error, leg='entry', now=None):
 # holds nothing back — and nothing here may stop the round.
 REJECT_BACKOFF_PATH = p('state/execution/reject_backoff.json')
 REJECT_BACKOFF_STEPS_S = (300, 900, 3600, 21600)
+REJECT_STEADY_WAIT_S = 240
 REJECT_UNTAGGED_FREE = 3
 REJECT_REMIND_AFTER_S = 86400
 REJECT_NOTIFY_AFTER = 3
@@ -468,8 +470,9 @@ class _RejectBackoff:
             e['reminded'] = True
             notice = 'reminder'
         token = re.match(r'\[order_reject:([a-z_]+)\]', _reject_front(error))
-        if (backoff and not (token and token.group(1) in _REJECT_NO_BACKOFF)
-                and getattr(error, 'no_backoff', None) is not True):
+        if backoff and getattr(error, 'no_backoff', None) is True:
+            e['sign'], e['next_retry_at'] = sign, int(self.now + REJECT_STEADY_WAIT_S)
+        elif backoff and not (token and token.group(1) in _REJECT_NO_BACKOFF):
             e['streak'] = int(e.get('streak') or 0) + 1
             e['sign'] = sign
             step = e['streak'] - (0 if token else REJECT_UNTAGGED_FREE - 1)

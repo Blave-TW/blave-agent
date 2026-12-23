@@ -11,8 +11,8 @@ In Unified, Portfolio Margin and dexAbstraction:
   C5  暫停並關閉部位: every Blave position closed, the book at zero, the user's own part left
       The user holds the other side of a coin (the account nets): Blave's exit there is a plain order, and goes out too,
       in a round and in 暫停並關閉部位
-  C6  eight rounds of a refused entry, then Manual: opened the very next round, the clock not moved; the user told once.
-      The same under 分批下單 / 限價追價: no execution started, no notice of its own per round
+  C6  a refused entry is tried again at every heartbeat, however long it lasts, and not in the rounds between; the user
+      is told once. Then Manual: opened at the next heartbeat. The same under 分批下單 / 限價追價: no execution started, no notice of its own per round
 And:
   L1  the refusal's words: three languages × what the mode is, whole within the 200 characters kept, never the raw value
   S1  disabled / default: entries, closes and the reversal as before; an entry asks the mode, a close does not
@@ -230,17 +230,21 @@ for mode in OTHERS:
         for n in range(8):
             LATER[0] = n * 300   # the reconciler's heartbeat
             rounds()
+            LATER[0] += 200      # a strategy's signal file woke it in between
+            rounds()
             quiet.append(len(notes))
         rows = errors()
         check(not v.sent() and not guard.halted() and quiet == [0, 0, 1, 1, 1, 1, 1, 1] and NAMES[mode] in notes[0] and not launched
               and len(rows) == 2 and [bool(e.get("silent")) for e in rows] == [True, False] and rows[1]["count"] == 8
-              and not any("next_retry_at" in e for e in rows) and asked(v, "userAbstraction") == 8,
-              f"C6 {mode}, {style}: eight refused rounds, one notice at the third, no wait, the mode asked once a round",
+              and 0 < rows[1]["next_retry_at"] - time.time() - 7 * 300 <= 240 and asked(v, "userAbstraction") == 8,
+              f"C6 {mode}, {style}: eight heartbeats, eight tries, one notice at the third, no try in between",
               (quiet, notes, rows, launched, asked(v, "userAbstraction")))
         v.mode = "disabled"
         rounds()
-        check(held(v) == book() > 0 and not any(w[2] for w in wires(v)) and launched == ([style] if style == "twap" else []),
-              f"C6 {mode} → Manual, {style}: opened the very next round", (held(v), book(), wires(v), launched, errors()))
+        waiting, LATER[0] = held(v), 8 * 300
+        rounds()
+        check(waiting == 0 and held(v) == book() > 0 and not any(w[2] for w in wires(v)) and launched == ([style] if style == "twap" else []),
+              f"C6 {mode} → Manual, {style}: opened at the next heartbeat", (held(v), book(), wires(v), launched, errors()))
         launched.clear()
 
     # C4

@@ -149,7 +149,7 @@ def _entry_refused(mode):
         words = _ENTRY_REFUSED["zh"]
     named, other, rest = words
     e = HyperliquidError((named.format(mode=_MODE_NAMES[mode]) if mode in _MODE_NAMES else other) + rest, UNVERIFIED)
-    e.no_backoff = True   # lib/portfolio._RejectBackoff: tried again every round, so it goes out once the mode is back
+    e.no_backoff = True   # lib/portfolio._RejectBackoff: tried again every few minutes, never less often
     return e
 
 
