@@ -942,7 +942,7 @@ for (const lang of ["zh", "en"]) {
 {
   const apiDir = process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), apiPy = path.join(apiDir, "openclaw", "agent_strategies.py");
   const R = path.join(__dirname, "..", "shell", "renderer"), rd = (f) => fs.readFileSync(f, "utf8");
-  const sgMain = rd(path.join(__dirname, "..", "shell", "main.js")), sgR = rd(path.join(R, "stratgroups.js")), sfR = rd(path.join(R, "stratflags.js")), cloudJs = rd(path.join(__dirname, "..", "shell", "cloud.js"));
+  const sgMain = rd(path.join(__dirname, "..", "shell", "main.js")), sgR = rd(path.join(R, "stratgroups.js")), sfR = rd(path.join(R, "stratflags.js")), saJs = rd(path.join(__dirname, "..", "shell", "stratagent.js")), cloudJs = rd(path.join(__dirname, "..", "shell", "cloud.js"));
   // 括號裡的字串常值接起來(Python 的隱式串接、JS 的 + 串接都吃)
   const strBlock = (src, head) => { const i = src.indexOf(head); if (i < 0) return null; const j = src.indexOf(")", i + head.length); return [...src.slice(i + head.length, j).matchAll(/"([^"]*)"/g)].map((m) => m[1]).join(""); };
   const EMO_SPEC = "⭐🔥💡🎯🧪🚀💎🏆📌🔖📦🧩📈📉📊💹💰💵💴💶💷🏦🌐🌏⏰⏳🔁🔄🔀🔍🧭🔭🌊🎲🧠🔬🐂🐻🐳🦈🦅🦊🦉🐢🐇🐝🐙🦄🌱🌲🌵🍀🌸🌙⛅🌈🌋🌞☔🍁⚓🔑🔧🔨🧰🧲📚📝📎🎁🎨🎈";
@@ -956,8 +956,8 @@ for (const lang of ["zh", "en"]) {
     const num = (src, re) => { const m = re.exec(src); return m ? Number(m[1]) : null; };
     const aLim = [num(api, /^_STRAT_GROUP_FOLDERS_MAX = (\d+)/m), num(api, /^_STRAT_GROUP_NAME_MAX_LEN = (\d+)/m), num(api, /^_STRAT_ORDER_MAX = (\d+)/m)];
     const dLim = [num(sgMain, /SG_FOLDERS_MAX = (\d+)/), num(sgMain, /SG_NAME_MAX = (\d+)/), num(sgMain, /^const STRAT_PREFS_MAX = (\d+)/m)];
-    const rLim = [num(sgR, /SG_MAX = (\d+)/), num(sgR, /SG_NAME_MAX = (\d+)/), 200];
-    ok("資料夾上限:資料夾 20、名稱 20 個碼點、map 200 三份同值(api / main.js / renderer)", JSON.stringify(aLim) === "[20,20,200]" && JSON.stringify(dLim) === JSON.stringify(aLim) && JSON.stringify(rLim) === JSON.stringify(aLim), JSON.stringify([aLim, dLim, rLim]));
+    const rLim = [num(sgR, /SG_MAX = (\d+)/), num(sgR, /SG_NAME_MAX = (\d+)/), num(sfR, /^const SF_ROWS_MAX = (\d+)/m)], rows = [num(cloudJs, /^const PREF_ROWS_MAX = (\d+)/m), num(saJs, /MAP_MAX = (\d+)/)];
+    ok("資料夾上限:資料夾 20、名稱 20 個碼點、歸屬 1000 筆各份同值(api / main.js / renderer / cloud.js / stratagent.js)", JSON.stringify(aLim) === "[20,20,1000]" && rows.every((n) => n === aLim[2]) && JSON.stringify(dLim) === JSON.stringify(aLim) && JSON.stringify(rLim) === JSON.stringify(aLim), JSON.stringify([aLim, dLim, rLim, rows]));
     const aId = (/^_STRAT_GROUP_ID_RE = re\.compile\(r"([^"]+)"\)/m.exec(api) || [])[1], dId = (/SG_ID_RE = \/\^([^$]+)\$\//.exec(sgMain) || [])[1], cId = (/PREF_GROUP_ID_RE = \/\^([^$]+)\$\//.exec(cloudJs) || [])[1];
     ok("資料夾 id 形狀:api / main.js / cloud.js 同一條(f + 6–12 個 [0-9a-z])", aId === "f[0-9a-z]{6,12}" && dId === aId && cId === aId, JSON.stringify([aId, dId, cId]));
   }
@@ -970,7 +970,7 @@ for (const lang of ["zh", "en"]) {
   if (W) {
     ok("資料夾 emoji:網頁 strat_folders.js SG_EMOJI 與 api / 電腦版逐字同一份", W.SG_EMOJI === EMO_SPEC, W.SG_EMOJI);
     ok("資料夾:網頁也沒有建市場資料夾(等 web 同批拿掉)", !W.MARKETS && !W.marketPlan, Object.keys(W.MARKETS || {}).join());
-    ok("資料夾上限:網頁資料夾 20、名稱 20、map 200、id 形狀同電腦版", W.FOLDERS_MAX === 20 && W.NAME_MAX === 20 && W.MAP_MAX === 200 && String(W.ID_RE) === "/^f[0-9a-z]{6,12}$/", JSON.stringify([W.FOLDERS_MAX, W.NAME_MAX, W.MAP_MAX, String(W.ID_RE)]));
+    ok("資料夾上限:網頁資料夾 20、名稱 20、id 形狀同電腦版;map 網頁還是 200(放寬另一批)", W.FOLDERS_MAX === 20 && W.NAME_MAX === 20 && W.MAP_MAX === 200 && String(W.ID_RE) === "/^f[0-9a-z]{6,12}$/", JSON.stringify([W.FOLDERS_MAX, W.NAME_MAX, W.MAP_MAX, String(W.ID_RE)]));
   }
   // 同一份測資跑兩邊的 sgBuild(want = 每組 [資料夾 id 或 null(未分類), 名字…])
   if (fs.existsSync(wVec)) {

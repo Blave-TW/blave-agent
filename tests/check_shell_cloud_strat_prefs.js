@@ -6,7 +6,7 @@
 //      寫回成功時作廢在途的狀態請求(舊信封晚到不蓋回去);一次只送一包(前一包落地才送下一包);
 //      epoch 對不上 / 鑰匙圈換人但信封還沒換 → NO_LOGIN 不送
 //   ③ sfCloudHold:拖拉中擋重建、只排一次補畫;拖完 waiters 跑完
-//   ④ 送出前修剪(清單完整時丟掉不存在的旗標名、≤200)、429 / 失敗補送一次、送出中又改過的鍵不放手;preload 只轉四個鍵
+//   ④ 送出前修剪(清單完整時丟掉不存在的旗標名、≤1000)、429 / 失敗補送一次、送出中又改過的鍵不放手;preload 只轉四個鍵
 //   ⑤ 資料夾 strat_groups(spec strategy-sidebar-folders §3 舊 api):只帶 groups 回 BAD_CURRENCY → 只關資料夾寫回;帶了順序 → 200 但回應沒 strat_groups
 //      → groupsOff、不標已同步(覆蓋留著,下一輪輪詢不把資料夾洗掉);關掉後順序與旗標照寫;換帳號重試;修剪只在清單完整時;刪策略清 map
 // 跑法:node tests/check_shell_cloud_strat_prefs.js
@@ -31,10 +31,10 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   const sp = (q) => h.setStratPrefs(q && typeof q === "object" && !Array.isArray(q) ? { ...q, epoch: h.snapshot().epoch } : q);
   reply = (b) => ({ status: 200, body: { status: "ok", ...(b.strat_flags ? { strat_flags: b.strat_flags } : {}), ...(b.strat_order ? { strat_order: b.strat_order } : {}) } });
   let r = await sp({ strat_flags: { b: 3 } });
-  ok("① 只送 strat_flags 一鍵 + token / app_secret(沒有 base_currency、沒有 strat_order)", r.ok === true && posts.length === 1 && J(Object.keys(posts[0]).sort()) === J(["app_secret", "strat_flags", "token"]) && J(posts[0].strat_flags) === J({ b: 3 }), J({ r, posts }));
+  ok("① 只送 strat_flags 一鍵 + token / app_secret + 讀得到幾筆(沒有 base_currency、沒有 strat_order)", r.ok === true && posts.length === 1 && J(Object.keys(posts[0]).sort()) === J(["app_secret", "strat_flags", "strat_prefs_max", "token"]) && posts[0].strat_prefs_max === 1000 && J(posts[0].strat_flags) === J({ b: 3 }), J({ r, posts }));
   ok("① 成功:snapshot 的 strat_flags 換上、strat_order 不動", J(h.snapshot().strat_flags) === J({ b: 3 }) && J(h.snapshot().strat_order) === J(["a", "b"]), J(h.snapshot()));
   r = await sp({ strat_order: ["b", "a"] });
-  ok("① 只送 strat_order 一鍵", r.ok && J(Object.keys(posts[1]).sort()) === J(["app_secret", "strat_order", "token"]) && J(h.snapshot().strat_order) === J(["b", "a"]), J(posts[1]));
+  ok("① 只送 strat_order 一鍵", r.ok && J(Object.keys(posts[1]).sort()) === J(["app_secret", "strat_order", "strat_prefs_max", "token"]) && J(h.snapshot().strat_order) === J(["b", "a"]), J(posts[1]));
   const n0 = posts.length;
   const bad = [await sp({ strat_flags: { a: 9 } }), await sp({ strat_order: ["a", 3] }), await sp({ strat_flags: [1] }), await sp(null), await sp({ base_currency: "TWD" })];
   ok("① 壞形狀(旗標 9、名字非字串、flags 是陣列、null、只帶幣別)→ BAD,不打 api", bad.every((x) => x.ok === false && x.code === "BAD") && posts.length === n0, J(bad));
@@ -99,7 +99,7 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   };
   vm.runInNewContext([
     "const SF = { dragActive: false, waiters: [], popStore: null };",
-    /^const SF_SAVE_MS = .*$/m.exec(sfSrc)[0], /^const SF_RETRY_MS = .*$/m.exec(sfSrc)[0],
+    /^const SF_SAVE_MS = .*$/m.exec(sfSrc)[0], /^const SF_RETRY_MS = .*$/m.exec(sfSrc)[0], /^const SF_ROWS_MAX = .*$/m.exec(sfSrc)[0],
     /^const SFC = .*$/m.exec(sfSrc)[0], /^const SFC_KEYS = .*$/m.exec(sfSrc)[0], /^const sgEditing = .*$/m.exec(sfSrc)[0],
     cut(sfSrc, "function sfApplyOrder("), cut(sfSrc, "function sfCloudPrefs("), cut(sfSrc, "function sfCloudSave("), cut(sfSrc, "function sfCloudArm("), cut(sfSrc, "function sfCloudTrim("), cut(sfSrc, "function sfCloudFlush("), cut(sfSrc, "function sfCloudForget("),
     cut(sfSrc, "const SF_CLOUD = {"), cut(sfSrc, "function sfCloudHold("),
@@ -110,12 +110,19 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   let snap = { epoch: 1, fetched_at: 100, strat_order: ["b", "a"], strat_flags: { a: 1 } };
   let p = ctx.prefs(snap);
   const OF = (x) => J({ order: x.order, flags: x.flags });
-  // 清單讀不全、歸屬超過 200 筆:不截斷、不送資料夾,其他鍵照送;清單齊了才修剪送出
-  { const big = {}; for (let i = 0; i < 205; i++) big["s" + i] = "f1"; ctx.prefs({ epoch: 1, fetched_at: 90, strat_groups: { v: 1, folders: [{ id: "f1", name: "A", emoji: null }], map: {} } });
+  // 清單讀不全、歸屬超過 1000 筆:不截斷、不送資料夾,其他鍵照送;清單齊了才修剪送出
+  { const big = {}; for (let i = 0; i < 1005; i++) big["s" + i] = "f1"; ctx.prefs({ epoch: 1, fetched_at: 90, strat_groups: { v: 1, folders: [{ id: "f1", name: "A", emoji: null }], map: {} } });
     ctx.SFC.names = null; ctx.SF_CLOUD.setGroups({ v: 1, folders: [{ id: "f1", name: "A", emoji: null }], map: big }); ctx.SF_CLOUD.moved(["s1"]); await flush();
-    ok("② 清單讀不全＋map 超過 200:這包沒有 strat_groups,順序照送", sent.length === 1 && !("strat_groups" in sent[0]) && "strat_order" in sent[0], J(sent.map((x) => Object.keys(x))));
+    ok("② 清單讀不全＋map 超過 1000:這包沒有 strat_groups,順序照送", sent.length === 1 && !("strat_groups" in sent[0]) && "strat_order" in sent[0], J(sent.map((x) => Object.keys(x))));
     ok("② …資料夾留著等下一次", ctx.SFC.dirty.has("groups"));
     sent.length = 0; epochs.length = 0; ctx.SFC.dirty.clear(); ctx.forget(); }
+  // 超過 200 支:讀進來一筆不少(少了會把它沒看到的當成刪掉),改一筆整包送得出去
+  { const n = Array.from({ length: 300 }, (_, i) => "s" + i), all = (v) => Object.fromEntries(n.map((k) => [k, v]));
+    const s = require("../shell/cloud.js").interpret(env({ strat_order: n, strat_flags: all(1), strat_groups: { v: 1, folders: [{ id: "fok0001", name: "A", emoji: null }], map: all("fok0001") } }));
+    ok("② 300 支:順序、旗標、歸屬都讀滿", s.strat_order.length === 300 && Object.keys(s.strat_flags).length === 300 && Object.keys(s.strat_groups.map).length === 300);
+    ctx.prefs({ ...s, epoch: 77, fetched_at: 95 }); ctx.SF_CLOUD.setFlag("s299", 2); await flush();
+    ok("② 300 支:改一支,整包 300 筆送出", sent.length === 1 && Object.keys(sent[0].strat_flags).length === 300 && sent[0].strat_flags.s299 === 2, J(sent.map((x) => Object.keys(x))));
+    sent.length = 0; epochs.length = 0; ctx.SFC.dirty.clear(); ctx.forget(); ctx.prefs(snap); }
   ok("② 沒改過 = api 那一份;套序 order 內的先、新策略 append", OF(p) === J({ order: ["b", "a"], flags: { a: 1 } }) && J(p.groups) === '{"v":1,"folders":[],"map":{}}' && names(ctx.apply(L("a", "b", "c"), p.order)) === "b,a,c", J(p));
   ctx.SF_CLOUD.moved(["c", "a", "b"]); ctx.SF_CLOUD.setFlag("b", 3); ctx.SF_CLOUD.setFlag("a", null);
   p = ctx.prefs(snap);
@@ -147,9 +154,9 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
   snap = { epoch: 2, fetched_at: 300, strat_order: [], strat_flags: { a: 1, gone: 2 }, strategies_ok: true, strategies_partial: false, strategies: [{ name: "a" }, { name: "b" }] };
   ctx.prefs(snap); ctx.SF_CLOUD.setFlag("b", 3); await flush();
   ok("④ 清單完整:送出前丟掉已不存在的策略的旗標(覆蓋本身不動)", J(sent[0]) === J({ strat_flags: { a: 1, b: 3 } }) && "gone" in ctx.SFC.over.flags, J(sent[0]));
-  const many = {}; for (let i = 0; i < 250; i++) many["s" + i] = 1;
+  const many = {}; for (let i = 0; i < 1250; i++) many["s" + i] = 1;
   ctx.prefs({ ...snap, epoch: 22, fetched_at: 400, strat_flags: many, strategies_partial: true }); ctx.SF_CLOUD.setFlag("a", 2); await flush();
-  ok("④ 清單讀不全:不濾名字(不吃真的旗標),但截到 200(不然主行程永遠 BAD)", Object.keys(sent[1].strat_flags).length === 200 && sent[1].strat_flags.s0 === 1, Object.keys(sent[1].strat_flags).length);
+  ok("④ 清單讀不全:不濾名字(不吃真的旗標),但截到 1000(不然主行程永遠 BAD)", Object.keys(sent[1].strat_flags).length === 1000 && sent[1].strat_flags.s0 === 1, Object.keys(sent[1].strat_flags).length);
   ctx.prefs({ ...snap, epoch: 3, fetched_at: 500, strat_flags: {} }); sent.length = 0; timers.length = 0;
   answer = { ok: false, code: "RATE_LIMITED" };
   ctx.SF_CLOUD.setFlag("a", 1); await flush();
@@ -183,7 +190,7 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     const sg = (q) => k.setStratPrefs({ ...q, epoch: k.snapshot().epoch });
     rep = (b) => ({ status: 200, body: { status: "ok", ...(b.strat_groups ? { strat_groups: { ...b.strat_groups, map: {} } } : {}) } });
     let r = await sg({ strat_groups: GR() });
-    ok("⑤ 新 api:只送 strat_groups 一鍵(不認得的 emoji 原樣送,權威在 api);snapshot 換成 api 回的清過值", r.ok === true && !r.groupsOff && J(Object.keys(pp[0]).sort()) === J(["app_secret", "strat_groups", "token"])
+    ok("⑤ 新 api:只送 strat_groups 一鍵(不認得的 emoji 原樣送,權威在 api);snapshot 換成 api 回的清過值", r.ok === true && !r.groupsOff && J(Object.keys(pp[0]).sort()) === J(["app_secret", "strat_groups", "strat_prefs_max", "token"])
       && pp[0].strat_groups.folders[0].emoji === "🪙" && J(k.snapshot().strat_groups.map) === "{}", J({ r, s: k.snapshot().strat_groups }));
     const n0 = pp.length;
     const bad = [await sg({ strat_groups: { v: 1, folders: [{ id: "fok0001", name: "x", emoji: "123456789" }], map: {} } }), await sg({ strat_groups: { v: 2, folders: [], map: {} } }), await sg({ strat_groups: { folders: "x", map: {} } })];

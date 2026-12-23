@@ -58,7 +58,7 @@ SAY = {
                          "or sort them in the sidebar.",
     "FOLDERS_FULL": "Folders are capped at 20 and you have {n}, so nothing was changed. I can use your existing "
                     "folders, or you can delete some in the sidebar.",
-    "MAP_FULL": "Up to 200 strategies can be in folders, so nothing was changed. Move some back to Uncategorized first.",
+    "MAP_FULL": "Too many strategies are in folders, so nothing was changed. Move some back to Uncategorized first.",
     "AMBIGUOUS_FOLDER": "You have two folders named “{name}”, so nothing was changed. Rename one in the sidebar, "
                         "then ask me again.",
     "BAD_NAME": "Folder names must be 1 to 20 characters, so nothing was changed. What name should I use?",

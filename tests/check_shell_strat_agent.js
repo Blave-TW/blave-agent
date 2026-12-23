@@ -90,9 +90,9 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     const { agent, st } = rig({ file: twenty });
     const r = await agent.handle(apply([{ op: "create", name: "多一個" }]));
     ok("② 資料夾滿了 → 400 FOLDERS_FULL、不寫;埋點 folders_full", r.status === 400 && r.body.code === "FOLDERS_FULL" && st.writes === 0 && J(st.tracked) === J(["folders_full"]), J({ r, t: st.tracked }));
-    const keys = Array.from({ length: 201 }, (_, i) => "s" + i), m = {}; keys.slice(0, 200).forEach((k) => { m[k] = "fa0000001"; });
+    const keys = Array.from({ length: 1001 }, (_, i) => "s" + i), m = {}; keys.slice(0, 1000).forEach((k) => { m[k] = "fa0000001"; });
     const b = rig({ file: { v: 1, folders: G0().folders, map: m }, keys });
-    const r2 = await b.agent.handle(apply([{ op: "assign", folder: "加密幣", strategies: ["s200"] }]));
+    const r2 = await b.agent.handle(apply([{ op: "assign", folder: "加密幣", strategies: ["s1000"] }]));
     ok("② 歸類滿了(known = 這台電腦的策略,全在)→ 400 MAP_FULL;埋點 map_full", r2.status === 400 && r2.body.code === "MAP_FULL" && b.st.writes === 0 && J(b.st.tracked) === J(["map_full"]), J(r2)); }
   { const { agent, st } = rig({ readThrow: true });
     const r = await agent.handle(apply([{ op: "create", name: "台股" }]));
@@ -120,7 +120,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     ok("③ 雲端分頁不送電腦版埋點(api 那筆 via=desktop 已涵蓋)、不寫本機檔", c.st.tracked.length === 0 && c.st.writes === 0); }
   { const c = cloudRig(SNAP({ strategies_partial: true }), { ok: true, strat_groups: { v: 1, folders: [], map: {} } });
     await c.agent.handle(apply([{ op: "unassign", strategies: ["c1"] }]));
-    ok("③ 清單讀不全(strategies_partial)→ 不帶 known(超過 200 由 api 回 MAP_FULL,不刪只缺摘要的歸屬)", c.calls.length === 1 && c.calls[0].known === null, J(c.calls)); }
+    ok("③ 清單讀不全(strategies_partial)→ 不帶 known(超過 1000 由 api 回 MAP_FULL,不刪只缺摘要的歸屬)", c.calls.length === 1 && c.calls[0].known === null, J(c.calls)); }
   { const map = [[{ ok: false, code: "API_TOO_OLD" }, "API_TOO_OLD"], [{ ok: false, code: "NO_LOGIN" }, "CLOUD_UNAVAILABLE"], [{ ok: false, status: 400, error_code: "FOLDERS_FULL" }, "FOLDERS_FULL"],
       [{ ok: false, status: 400, error_code: "AMBIGUOUS_FOLDER" }, "AMBIGUOUS_FOLDER"], [{ ok: false, status: 409, error_code: "BUSY" }, "WRITE_FAILED:busy"], [{ ok: false, code: "TIMEOUT" }, "WRITE_FAILED:busy"],
       [{ ok: false, status: 503, error_code: "READ_FAILED" }, "WRITE_FAILED:read_failed"], [{ ok: false, status: 429, error_code: null }, "WRITE_FAILED:http 429"], [{ ok: false, code: "FAIL" }, "WRITE_FAILED:fail"],
@@ -283,7 +283,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     const { agent } = rig({ turns: { [S1]: { phase: "running", view: "cloud" } }, cloud: { refresh: () => h.refresh(true), applyGroupOps: (o, k, d) => h.applyGroupOps(o, k, d) },
       renderer: (m) => (m.kind === "begin" ? h.setStratPrefs({ strat_order: ["c1"], epoch: h.snapshot().epoch }).then((r) => ({ ok: r.ok === true })) : { applied: true }) });
     const t0 = Date.now(), r = await agent.handle(apply([{ op: "unassign", strategies: ["c1"] }]));
-    ok("⑥ 畫面 begin 時 flush 經同一條鏈也回得來(不卡到逾時):先送畫面那包、再送動作", r.status === 200 && J(posts) === J(["strat_order", "strat_groups_ops,strat_groups_known"]) && Date.now() - t0 < 1400, J({ r, posts })); }
+    ok("⑥ 畫面 begin 時 flush 經同一條鏈也回得來(不卡到逾時):先送畫面那包、再送動作", r.status === 200 && J(posts) === J(["strat_order,strat_prefs_max", "strat_groups_ops,strat_groups_known"]) && Date.now() - t0 < 1400, J({ r, posts })); }
 
   // ── ⑦ renderer ──
   { const sfSrc = read(path.join(R, "stratflags.js"));
@@ -294,7 +294,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
       setTimeout: (fn, ms) => { const x = { fn, ms }; timers.push(x); return x; }, clearTimeout: (x) => { const i = timers.indexOf(x); if (i >= 0) timers.splice(i, 1); },
       window: { blave: { stratPrefsSet: (w) => { prefsSet.push(w); return Promise.resolve({}); }, cloudStratPrefsSet: (p) => { cloudSet.push(p); return Promise.resolve(cloudReply); } } },
       $: () => ({ querySelector: () => ({}) }), stratRefresh: (x) => { refreshed.push(x); return Promise.resolve(); }, sgEditing: () => false, ENV: { sig: { side: "x" }, cloudDirty: false }, trPollSoon: (ms) => { polls.push(ms); }, RP: { list: [] }, t: (k) => k };
-    vm.runInNewContext([/^const SF = \{[\s\S]*?\};.*$/m.exec(sfSrc)[0], /^const SF_SAVE_MS = .*$/m.exec(sfSrc)[0], /^const SF_RETRY_MS = .*$/m.exec(sfSrc)[0],
+    vm.runInNewContext([/^const SF = \{[\s\S]*?\};.*$/m.exec(sfSrc)[0], /^const SF_SAVE_MS = .*$/m.exec(sfSrc)[0], /^const SF_RETRY_MS = .*$/m.exec(sfSrc)[0], /^const SF_ROWS_MAX = .*$/m.exec(sfSrc)[0],
       /^const SFC = .*$/m.exec(sfSrc)[0], /^const SFC_KEYS = .*$/m.exec(sfSrc)[0], /^const SG_AGENT = .*$/m.exec(sfSrc)[0],
       cut(sfSrc, "function sfSave("), cut(sfSrc, "function sfFlush("), cut(sfSrc, "function sfForget("), cut(sfSrc, "const SF_LOCAL = {"),
       cut(sfSrc, "function sfCloudPrefs("), cut(sfSrc, "function sfCloudSave("), cut(sfSrc, "function sfCloudArm("), cut(sfSrc, "function sfCloudTrim("), cut(sfSrc, "function sfCloudFlush("), cut(sfSrc, "function sfCloudForget("), cut(sfSrc, "const SF_CLOUD = {"),

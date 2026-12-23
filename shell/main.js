@@ -3370,7 +3370,7 @@ function libraryOwnedOpened(id) {
 /* 側欄偏好(spec desktop-strat-flags §4):這台電腦的策略順序與旗標,跟 PDF 資料夾同一個 ui-prefs.json(活過清快取、不進 workspace)。
    讀取清洗同 libInstalledClean 的精神:形狀不對當沒設、絕不 throw;stratOrder 去重保序、旗標值收 1–6(api 同一條寬容規則,畫面只畫 1–3)。
    listStrategies 不排、不帶偏好——套用在 renderer(同 web「api 不排序」的分工) */
-const STRAT_PREFS_MAX = 200;
+const STRAT_PREFS_MAX = 1000;
 /* 側欄策略資料夾(spec strategy-sidebar-folders §3、§10)。72 個 emoji 與上限以 api openclaw/agent_strategies.py 為準,
    renderer/stratgroups.js 與 api 各一份副本,tests/check_web_desktop_parity.js 逐字比對 */
 const SG_EMOJI = (
@@ -3384,7 +3384,7 @@ const SG_EMOJI = (
 const SG_EMOJI_SET = new Set([...SG_EMOJI]);
 const SG_FOLDERS_MAX = 20, SG_NAME_MAX = 20, SG_ID_RE = /^f[0-9a-z]{6,12}$/, SG_COLL_RE = /^(f[0-9a-z]{6,12}|_u)$/;
 /* 讀取端只驗形狀:emoji 不比對清單(新版加的值舊版原樣保留),寫入端 stratPrefsSet 才比。
-   超限不整包失效:folders 截 20;map 超過 200 先丟不在 stratNames() 的鍵——讀不到目錄(回 [])時跳過這步直接截,否則清光歸屬 */
+   超限不整包失效:folders 截 20;map 超過 STRAT_PREFS_MAX 先丟不在 stratNames() 的鍵——讀不到目錄(回 [])時跳過這步直接截,否則清光歸屬 */
 function stratGroupsClean(g) {
   const out = { v: 1, folders: [], map: {} };
   if (!g || typeof g !== "object" || Array.isArray(g) || (g.v !== undefined && g.v !== 1)) return out;

@@ -137,18 +137,19 @@ function sfCloudSave(key) {
   sfCloudArm(SF_SAVE_MS, false);
 }
 function sfCloudArm(ms, retry) { clearTimeout(SFC.timer); SFC.timer = setTimeout(() => sfCloudFlush(retry), ms); }
-/* 送出的是修剪過的副本(api 與主行程都只收 ≤200;網頁或 agent 刪掉的策略留下的舊旗標名會把它撐爆、之後永遠 BAD);覆蓋本身不動,比對用原物件。
+const SF_ROWS_MAX = 1000;   // = cloud.js PREF_ROWS_MAX
+/* 送出的是修剪過的副本(api 與主行程都只收 ≤SF_ROWS_MAX;網頁或 agent 刪掉的策略留下的舊旗標名會把它撐爆、之後永遠 BAD);覆蓋本身不動,比對用原物件。
    旗標與資料夾歸屬只在清單完整時濾掉不存在的名字(主機停機、清單讀不全時濾會吃掉真的歸屬);順序來自畫面上的列,只截長度 */
 function sfCloudTrim(k, v) {
-  if (k === "order") return v.slice(0, 200);
-  const names = SFC.names, keep = (o) => Object.fromEntries(Object.entries(o).filter(([n]) => !names || names.has(n)).slice(0, 200));
+  if (k === "order") return v.slice(0, SF_ROWS_MAX);
+  const names = SFC.names, keep = (o) => Object.fromEntries(Object.entries(o).filter(([n]) => !names || names.has(n)).slice(0, SF_ROWS_MAX));
   return k === "groups" ? { v: 1, folders: v.folders, map: keep(v.map) } : keep(v);
 }
 // 回 promise:resolve 成主行程的回覆(沒送或換了人 = null),agent 寫入前的 begin 要等它
 function sfCloudFlush(retry) {
   const p = { epoch: SFC.epoch }, sent = {}, ep = SFC.epoch;
-  // 清單讀不全、歸屬超過 200 筆:截斷會吃掉真的歸屬,這包不送資料夾,留著等下一次寫入(那時清單齊了才修剪)
-  const held = !SFC.names && SFC.dirty.has("groups") && Object.keys(SFC.over.groups.map || {}).length > 200;
+  // 清單讀不全、歸屬超過 SF_ROWS_MAX 筆:截斷會吃掉真的歸屬,這包不送資料夾,留著等下一次寫入(那時清單齊了才修剪)
+  const held = !SFC.names && SFC.dirty.has("groups") && Object.keys(SFC.over.groups.map || {}).length > SF_ROWS_MAX;
   SFC.dirty.forEach((k) => { if (held && k === "groups") return; sent[k] = SFC.over[k]; p[SFC_KEYS[k]] = sfCloudTrim(k, SFC.over[k]); });
   SFC.dirty.clear(); if (held) SFC.dirty.add("groups");
   if (!Object.keys(sent).length) return Promise.resolve(null);
