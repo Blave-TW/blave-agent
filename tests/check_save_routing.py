@@ -130,6 +130,12 @@ try:
     rule = open(os.path.join(ROOT, "references", "manager.md"), encoding="utf-8").read()
     check("only when `manager/credentials.ui.json` › `ids` lists exactly one exchange" in rule,
           "5 …and the rule says exactly one exchange")
+    cases = {l.split(":**")[0].strip(" -*"): l for l in rule.split("- `BAD_ROUTE` (", 1)[1].split("\n- ", 1)[0].split("\n")[1:]}
+    asks = [k for k, l in cases.items() if "must first disconnect" in l]
+    check(len(cases) == 4 and asks == ["Two or more ids without `__a<N>`"], f"5 …only with two exchanges connected is the user asked to disconnect one ({asks})")
+    unread = cases.get("No id, no such file, or it cannot be read", "")
+    check("change nothing" in unread and "never ask them to disconnect" in unread and "connect the exchange they trade on once more" in unread,
+          "5 …nothing listed, or no readable list: connect again, never disconnect")
 
     # ── 6. Windows restart ──
     cfg6 = json.load(open(CONFIG))

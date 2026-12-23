@@ -1312,6 +1312,10 @@ check("sinopac" in cl.venue_traits.dormant(WS) and set(a for a, r_ in cl._accoun
 r = run("amounts", {"allocations": {"s1": {"binance": 10}}})
 check(isinstance(r, str) and (read("manager", "portfolio_config.json") or {}).get("amounts") == {"s1": 10.0},
       "M2 …so a save beside them goes (no BAD_ROUTE)", r)
+write("manager/portfolio_config.json", {"amounts": {"s1": 10}, "exchanges": {"s1": ["binance"]}})
+r = run("amounts", {"allocations": {"s1": {"binance": 10}}})
+check((read("manager", "portfolio_config.json") or {}).get("exchanges") == {"s1": "binance"},
+      "M2 a broken route: a save per account writes it again (references/manager.md › BAD_ROUTE)", r)
 os.chmod(P(".env"), 0)
 r1 = run("halt", {"account": "binance"})
 had = os.path.exists(P("state", "HALT"))
