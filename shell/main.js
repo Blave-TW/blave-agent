@@ -5385,7 +5385,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_halt: "Trading was paused automatically", ev_halt_n: "No orders at all — exits and stops won’t run. Open Blave to check.",
   ev_order_error: "Order failed", ev_order_error_n: "The exchange rejected an order. Open Blave to check.",
   ev_order_error_star_acct: "The close on {broker} didn’t finish",
-  ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Open Blave and press “{again}” again.",
+  ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Open Blave and press “Pause and Close Positions” again.",
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
   ev_execution_interrupted_acct: "{name} auto-paused", ev_execution_interrupted_acct_n: "Order interrupted; fills on {keys} may be missing, so check the exchange first. This account stopped trading; the others keep going.",
@@ -5434,16 +5434,16 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_unx_check: "Check at {venue} first.", ev_unx_check_any: "Check your account first.", ev_unx_orders: "To close it, check your orders at your broker first.", ev_unx_broker: "To close it, use your broker.",
   ev_unx_fail: "Check at {venue} before closing there.", ev_unx_unconfirmed: "An order here has an unknown outcome and was left out of this close. Don’t trade it yourself: tell your agent how much filled.",
   ev_halt_unexplained: "Position mismatch", ev_halt_unexplained_acct: "{broker} position mismatch",
-  ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press {again} again.",
+  ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press Pause and Close Positions again.",
   ev_order_unconfirmed: "Order outcome unknown", ev_order_unconfirmed_n: "This order may have filled — don't place it again yourself. New entries on this symbol are paused; closes still run.",
   ev_clock_skew_hold: "TAIEX futures entries paused", ev_clock_skew_hold_n: "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it.",
   ev_manual_close_required: "Capital positions still open", ev_manual_close_required_n: "This computer can't sign in to Capital's order API. Close them in Capital's trading software.",
-  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “{again}” again, or check your orders at your broker before closing there.",
-  ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “{again}” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
-  ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “{again}” again in a few minutes, or check your orders at your broker before closing there.",
-  ev_manual_close_required_no_fill_n: "The position is still open. Press “{again}” again, or close at your broker.",
-  ev_close_unconfirmed: "{broker} close not reported yet", ev_close_unconfirmed_n: "Press “{again}” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
-  ev_close_unconfirmed_soon_n: "Press “{again}” again in a minute, or check your orders at your broker before closing there.",
+  ev_manual_close_required_lag: "Positions not closed", ev_manual_close_required_lag_n: "Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there.",
+  ev_manual_close_required_queued: "{broker} positions not closed", ev_manual_close_required_queued_n: "The last close is not reported yet. Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
+  ev_manual_close_required_queued_soon_n: "The last close is not reported yet. Press “Pause and Close Positions” again in a few minutes, or check your orders at your broker before closing there.",
+  ev_manual_close_required_no_fill_n: "The position is still open. Press “Pause and Close Positions” again, or close at your broker.",
+  ev_close_unconfirmed: "{broker} close not reported yet", ev_close_unconfirmed_n: "Press “Pause and Close Positions” again after {at} (Taiwan time), or check your orders at your broker before closing there.",
+  ev_close_unconfirmed_soon_n: "Press “Pause and Close Positions” again in a minute, or check your orders at your broker before closing there.",
   ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
@@ -5467,7 +5467,6 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   movePauseFirst: "", movePauseFirstBody: "", moveClosingBody: "", moveClosingUnsureBody: "", moveJobBody: "", moveWaitEngine: "", moveTurn: "", moveFail: "",   // 同一種提示框:在下單、全部平倉中、長工作在跑(幾個 Body 是 detail)、引擎還在裝、按了「移」之後回合開始、搬移失敗;空的 = 不跳,只留 log
   pauseLocal: "", quitCloudNote: "", notifPrefixLocal: "", notifPrefixCloud: "",
   rc_await: "", rc_fail: "", rc_doneEmpty: "", rc_awaitEmpty: "", rc_failEmpty: "", ...Object.fromEntries(Object.keys(MENU_EN).map((k) => [k, ""])) };
-for (const k in tmLabels) tmLabels[k] = tmLabels[k].split("{again}").join("Pause and Close Positions");   // 同 tr.closeAgainBtn(shell/i18n/en.po)
 const TT = require("./traytext");
 const { planRestart, movePlan, moveNeedsAuth, moveAuthReason, appLocation } = require("./updater");
 let uiLang = null, appMenuKey = "";   // renderer 交過來之前用系統語系猜(app.getLocale() 要等 ready 之後才有值,所以用的時候才算)
@@ -6312,7 +6311,11 @@ const p1Str = (v) => (v == null ? "" : String(v));
 const p1ErrCoolKey = (e) => [p1Str(e.exchange), p1Str(e.symbol), p1Str(e.error).replace(/\d[\d.,]*/g, "#")].join("\u0000");
 // 拒單以外有平台冷卻的型別(同 api agent_events.SPECS 的 p1_cooldown_s,鍵是交易所＋標的＋原因去數字,不含帳戶):key 前綴型別
 const P1_COOL_S = { tw_clock_unchecked: 3600 };
-const p1CoolKey = (type, e) => (type === "order_error" ? p1ErrCoolKey(e) + (e.account ? "\u0000" + p1Str(e.account) : "") : P1_COOL_S[type] ? type + "\u0001" + p1ErrCoolKey(e) : null);
+// 盤中平倉單真的送出去、沒回報或沒成交(同 api agent_events.close_sent):每按一次一列,同交易所＋標的＋原因＋帳戶 55 分鐘只叫一次。
+// 原本那個帳戶當沒帶(加第二個帳戶之後機器才寫它);標的排序去重(機器寫的順序不固定)
+const p1CloseSent = (type, e) => ["no_report", "no_report_soon", "no_fill"].indexOf(p1CloseCase(type, e)) >= 0;
+const p1CloseCoolKey = (type, e) => [type, p1Str(e.exchange), [...new Set(p1Str(e.symbols || e.symbol).split(",").map((s) => s.trim()).filter(Boolean))].sort().join(), p1Str(e.reason), e.account && e.account !== e.exchange ? p1Str(e.account) : ""].join("\u0000");
+const p1CoolKey = (type, e) => (p1CloseSent(type, e) ? p1CloseCoolKey(type, e) : type === "order_error" ? p1ErrCoolKey(e) + (e.account ? "\u0000" + p1Str(e.account) : "") : P1_COOL_S[type] ? type + "\u0001" + p1ErrCoolKey(e) : null);
 const p1CoolS = (key) => { const i = key.indexOf("\u0001"); return (i > 0 && P1_COOL_S[key.slice(0, i)]) || P1_ERR_COOL_S; };
 const p1Cooling = (seen, key, nowMs) => !!key && nowMs - (seen[key] || 0) < p1CoolS(key) * 1000;
 function p1CoolStamp(seen, key, nowMs) {

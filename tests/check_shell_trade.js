@@ -1391,8 +1391,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /const TR_BROKER_KEY = \{ capital: "tr\.ov\.brokerCapital", president: "tr\.ov\.brokerPresident", sinopac: "tr\.ov\.brokerSinopac", touchance: "tr\.ov\.brokerTouchance" \};/.test(src) 
       && /Object\.prototype\.hasOwnProperty\.call\(TR_BROKER_KEY, d\.exchange\) \? TR_BROKER_KEY\[d\.exchange\] : "tr\.ov\.brokerOther"/.test(src));
     ok("…整句與 api notify.py _MANUAL_CLOSE_SNAPSHOT_LAG 逐字同(去掉 🚨、{broker_zh} → {broker});券商短名同 _VENUE_NAMES",
-      SZ.zh["tr.ov.evManualCloseLag"].replace("{again}", SZ.zh["tr.closeAgainBtn"]) === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
-      && SZ.en["tr.ov.evManualCloseLag"].replace("{again}", SZ.en["tr.closeAgainBtn"]) === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
+      SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：還沒讀到最新的部位。一分鐘後再按「暫停並關閉部位」，或到券商看過委託再平。"
+      && SZ.en["tr.ov.evManualCloseLag"] === "Not closed on {broker}: Blave hasn’t read the latest positions yet. In a minute, press “Pause and Close Positions” again, or check your orders at your broker before closing there." && !("tr.ov.evManualCloseLagNote" in SZ.zh)
       && SZ.zh["tr.ov.brokerCapital"] === "群益" && SZ.zh["tr.ov.brokerPresident"] === "統一" && SZ.en["tr.ov.brokerCapital"] === "Capital" && SZ.en["tr.ov.brokerPresident"] === "President" && SZ.zh["tr.ov.brokerOther"] === "這家券商" && SZ.en["tr.ov.brokerOther"] === "your broker"); }
   { // 設計稽核可後修 §3-1:雲端的投資組合策略那句講真話;L3:框開著時變成讀不到設定 → 送出前再擋一次;L2:=absent 講明
     ok("order-copy #12 沒撥過款的投資組合策略:金額表那一列講「要先更新」(雲端 tr.typeCHost、本機 tr.typeC),tr.cloud.typeC 退役", /if \(locked\) first\.appendChild\(trEl\("span", "pf-note", cloud \? t\("tr\.typeCHost"\) : t\("tr\.typeC"\)\)\);/.test(src) && !/tr\.cloud\.typeC/.test(src));

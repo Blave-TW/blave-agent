@@ -21,7 +21,7 @@ const a = trade.indexOf("function trUnxRows("), b = trade.indexOf("/* 「沒有 
 const cutF = (name) => { const i = trade.indexOf("function " + name + "("); if (i < 0) throw new Error(name + " 不見了"); let j = trade.indexOf("\n", i); if (trade.slice(i, j).endsWith("}") || /\}\s*(\/\/.*)?$/.test(trade.slice(i, j))) return trade.slice(i, j) + "\n"; j = trade.indexOf("\n}", i); return trade.slice(i, j + 2) + "\n"; };
 const cutC = (from, to) => { const i = trade.indexOf(from), j = trade.indexOf(to, i); if (i < 0 || j < 0) throw new Error(from + " 不見了"); return trade.slice(i, j); };
 const build = (lang) => new Function("DICT", "LANG", "TR_CLOSE_STAR_RE", "CX_VENUES", "trOrderErrRaw", "trCloseDeferred", "trVenueLabel", "trEvLevel",
-  "const t = (k, v) => { let s = DICT[LANG][k]; if (s === undefined) throw new Error('沒有這個字串 ' + k); s = s.split('{again}').join(DICT[LANG]['tr.closeAgainBtn']); for (const [a, b] of Object.entries(v || {})) s = s.split('{' + a + '}').join(b == null ? '' : String(b)); return s; };\n"
+  "const t = (k, v) => { let s = DICT[LANG][k]; if (s === undefined) throw new Error('沒有這個字串 ' + k); for (const [a, b] of Object.entries(v || {})) s = s.split('{' + a + '}').join(b == null ? '' : String(b)); return s; };\n"
   + cutC("const TR_BROKER_KEY", "\n") + "\n" + cutC("const TR_CLOSE_CASE", "// epoch 秒") + cutF("trTwHm") + cutF("trCloseCase") + cutF("trCloseLapsed") + cutF("trManualCloseKnown") + cutF("trHaltUnexplained") + cutF("trHaltPark")
   + cutC("const TR_ACCT_SCOPED_RE", "\n") + "\n" + cutF("trAcctVenue") + cutF("trReadVenue") + cutF("trVenueTpl") + cutF("trVenueFill") + trade.slice(a, b)
   + "const trEventText = (type, d, s, unx) => { const out = (h, n, tip, code) => [h, n, 1, tip, code]; const trEvPayloadOnly = 0;" + cutC('  if (type === "manual_close_required" || type === "close_unconfirmed") {', '  if (type === "downtime_paused")') + "return null; };\n"
@@ -84,6 +84,8 @@ function F_case(e) { return new Function(cutF("trTwHm") + cutF("trCloseCase") + 
 { const S = new Function(cutC("const TR_CLOSE_CASE", "// epoch 秒") + cutF("trTwHm") + cutF("trCloseCase") + cutF("trManualCloseSame") + cutC("const TR_ACCT_SCOPED_RE", "\n") + "\n" + cutF("trAcctVenue") + cutC("const TR_EV_ACCT_TYPES", "\n") + "\n" + cutF("trEvLegacyAcct")
     + "const trEvPayload = (ev) => ev.data, trMs = (x) => Date.parse(x + 'Z'), trAcctList = (r) => r.list; return { trManualCloseSame, trEvLegacyAcct };")();
   const row = CR.ROWS.find((r) => r.id === "C2 sinopac").row, ev = (o) => ({ type: row.kind, ts: Date.parse(CR.PRESSED + "Z") / 1000, data: { ...row, ...o } }), same = (x, y) => S.trManualCloseSame(ev(x), { ...row, ...y });
+  { const at = (sec, r) => ({ type: r.kind, ts: Date.parse(CR.PRESSED + "Z") / 1000 + sec, data: r }), lag = CR.ROWS.find((x) => x.id === "D2 capital").row;
+    t("盤中送出去的每按一次一則:一分鐘前那則不算同一件,那一列照留;沒送單的照舊看台北日", S.trManualCloseSame(at(0, row), row) && !S.trManualCloseSame(at(-60, row), row) && S.trManualCloseSame(at(-60, lag), lag)); }
   t("trManualCloseSame 比帳戶;沒帶的就是原本那個", same({}, {}) && same({}, { account: "sinopac" }) && same({ account: "sinopac" }, {}) && same({ account: "sinopac__a2" }, { account: "sinopac__a2" }) && !same({ account: "sinopac__a2" }, {}) && !same({}, { account: "sinopac__a2" }), "");
   const L = (ids, d, type) => S.trEvLegacyAcct({ list: ids.map((id) => ({ id })) }, d, type), two = ["sinopac", "sinopac__a2", "capital"];
   t("右欄:沒帶帳戶的寫原本那個帳戶;同一家有兩個帳戶時,不帶帳戶的那幾型說不準、不寫;整台的(*、沒有交易所)不寫",

@@ -13,8 +13,6 @@ function setLang(code) {
  * 查不到的 key 直接回 key 本身:漏翻的字會在畫面上長得很醒目,而不是變成空白。 */
 function t(key, vars) {
   let s = (STRINGS[LANG] && STRINGS[LANG][key]) || STRINGS.en[key] || key;
-  // 「再按一次「…」」那些句子的鈕名只有一處(tr.closeAgainBtn),改名換那一個字串
-  if (s.includes("{again}")) s = s.split("{again}").join(t("tr.closeAgainBtn"));
   if (vars) for (const k in vars) s = s.split("{" + k + "}").join(vars[k]);
   return s;
 }

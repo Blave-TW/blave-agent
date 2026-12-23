@@ -45,8 +45,7 @@ const dpo = phaseOf(appSrc), wpo = phaseOf(web), dpn = phaseNone(appSrc), wpn = 
 ok("階段表 PHASE_OF 兩邊同一份", Object.keys(dpo).length > 10 && sorted(dpo) === sorted(wpo), sorted(dpo) + " vs " + sorted(wpo));
 ok("PHASE_NONE 兩邊同一份", !!dpn && !!wpn && JSON.stringify(dpn) === JSON.stringify(wpn), JSON.stringify(dpn) + " vs " + JSON.stringify(wpn));
 // 事件列文案:電腦版 trEventText 與網頁 ovEventRow 講同一件事,zh / en 逐字一致(designer events-list-audit-2026-10-20 起全部事件)
-const poMap = (file) => { const o = {}; if (fs.existsSync(file)) for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "([^"]+)"\nmsgstr ("(?:[^"\\]|\\.)*")$/gm)) o[m[1]] = JSON.parse(m[2]);
-  const again = o["tr.closeAgainBtn"] || o.workspace_pf_close_again_btn; if (again) for (const k in o) o[k] = o[k].split("{again}").join(again); return o; };   // 「再按一次「…」」的鈕名,兩邊執行時都從一處填
+const poMap = (file) => { const o = {}; if (fs.existsSync(file)) for (const m of fs.readFileSync(file, "utf8").matchAll(/^msgid "([^"]+)"\nmsgstr ("(?:[^"\\]|\\.)*")$/gm)) o[m[1]] = JSON.parse(m[2]); return o; };
 // evRestartStopFailedNote 不比:句子裡引的是各表面自己的更新鈕(電腦版「更新雲端主機」、網頁「立即更新到最新版本」)
 const EV_PAIRS = {
   evExUnreachNote: "exchange_unreachable_note",
@@ -279,9 +278,9 @@ print(json.dumps(dict(cases=[N["close_case"](r["kind"], r) for r in rows], known
       // 開盤前第一次按那兩種:推播比畫面長(離開畫面的人看不到部位表),只比第一句
       const off = rows.filter((x) => !x.d || x.d !== x.w || (/^wait_open/.test(x.c) ? first(x.d) !== first(x.a) : x.d !== x.a));
       ok(`平倉沒做成 ${lang}:電腦版、網頁、api 逐字同(${rows.length} 句)`, rows.length === 10 && off.length === 0, off.map((x) => JSON.stringify(x)).join("; "));
-      // 帳戶對不上時換的那 16 句與鈕名。整句逐格比設計師的表在 check_shell_close_row_mismatch.js、網頁 check_pf_close_row_mismatch.js,兩支用的表要是同一份
+      // 帳戶對不上時換的那 16 句。整句逐格比設計師的表在 check_shell_close_row_mismatch.js、網頁 check_pf_close_row_mismatch.js,兩支用的表要是同一份
       const uk = Object.keys(dp).filter((k) => /^tr\.ov\.evUnx/.test(k)), ub = uk.filter((k) => dp[k] !== wp["workspace_ov_ev_unx" + k.slice(11).replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())]);
-      ok(`帳戶對不上時的平倉列 ${lang}:電腦版、網頁逐字同(${uk.length} 句),鈕名同`, uk.length === 16 && ub.length === 0 && dp["tr.closeAgainBtn"] === wp.workspace_pf_close_again_btn, ub.join(", "));
+      ok(`帳戶對不上時的平倉列 ${lang}:電腦版、網頁逐字同(${uk.length} 句)`, uk.length === 16 && ub.length === 0, ub.join(", "));
     }
   } }
 // 啟動下單框(mockup 03 A 版,2026-11-04;web 同框同字):標題、選項字、兩句說明、補齊怎麼下的四句、常駐句、兩顆主鈕字、「細節」兩邊逐字同(zh / en)。模擬／真錢同字,兩邊都收成一個 key
