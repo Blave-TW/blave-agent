@@ -60,7 +60,7 @@ const KIND = {
   TOKEN_ROTATING: "undelivered",
   // 團隊主機的成員已經不能操作這台(移除、代付關掉、方案結束;api desktop_auth._write_host):不排隊,確定沒送出
   TEAM_HOST_ACCESS_LOST: "undelivered",
-  // 畫面那一份已經不是現在這個人、這台主機(sendOpts.guard):POST 之前就擋,確定沒送出
+  // 畫面那一份已經不是現在這個人、這台主機(sendOpts.guard 在 POST 之前擋,或 api 回 HOST_CHANGED):確定沒送出
   OWNER_CHANGED: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
@@ -89,6 +89,8 @@ function interpret(res) {
   if (s === 409 && b.error_code === "DEPLOY_LOCKED") return { code: "DEPLOY_LOCKED", lock: lockOf(b) };
   if (s === 409 && b.error_code === "TOKEN_ROTATING") return { code: "TOKEN_ROTATING" };   // 不是主機沒在跑:舊憑證還有效,換完前不收金鑰
   if (s === 409 && b.error_code === "TEAM_HOST_ACCESS_LOST") return { code: "TEAM_HOST_ACCESS_LOST" };
+  // 畫面以為的那台已經不是現在這台(body 的 host_owner;api desktop_auth._host_moved):api 沒排,跟主行程自己擋下的同一個代號。moved = 手上的信封是舊的
+  if (s === 409 && b.error_code === "HOST_CHANGED") return { code: "OWNER_CHANGED", moved: true };
   // 別的 409 碼照碼往上交(沒送出),不吞成主機沒在跑;只有 MACHINE_NOT_RUNNING 或沒帶碼的才是下面那條
   if (s === 409 && b.error_code && b.error_code !== "MACHINE_NOT_RUNNING") return { code: /^[A-Z][A-Z0-9_]{1,48}$/.test(b.error_code) ? b.error_code : "BAD_RESPONSE" };
   // 409 = 主機沒在跑(`update` 已收掉;更新送的是 workspace_update,api 那兩個 update 專用的 409 碰不到)
@@ -174,7 +176,8 @@ function createCloudCmd(opts) {
        args    — 形狀見契約 §2(api 端 `_cloud_command_args` 再驗一次);沒有就給 {}
        secrets — **只有 SECRET_CMDS(credentials、strategy_import 的資料來源金鑰)會被放進 body 的頂層 `secrets`**;別的指令帶了一律丟掉
                  (api 對非 credentials 帶 secrets 是 400,而呼叫端傳錯不該讓金鑰白跑一趟網路)
-       opts    — { requestId, ackWindowMs, keyChangeCode, lang, guard }:guard 在輪到自己、POST 之前才問,回 false 就不送(OWNER_CHANGED);requestId 重試時把上一趟回傳的那顆原樣傳回來(冪等);
+       opts    — { requestId, ackWindowMs, keyChangeCode, lang, guard, host }:guard 在輪到自己、POST 之前才問,回 false 就不送(OWNER_CHANGED);
+                 host 緊接著問(cloud.js hostClaim),回 null 就不帶 host_owner;requestId 重試時把上一趟回傳的那顆原樣傳回來(冪等);
                  ackWindowMs 給 ack 晚到的指令(manage_optimize 跑完腳本才 ack),沒給就是 ACK_WINDOW_MS;
                  keyChangeCode / lang 只隨 KEY_GATE_CMDS(credentials、sinopac_pfx;改金鑰驗證碼、驗證信的語言)。帶碼重送要**換一顆** requestId:
                  關卡擋下時 api 沒佔那顆,但碼對了之後才是真正的那一次送出
@@ -200,6 +203,7 @@ function createCloudCmd(opts) {
     const turn = chain.then(async () => {
       if (mine !== gen) return { skipped: true };
       if (sendOpts && sendOpts.guard && !sendOpts.guard()) return { refused: true };
+      const seen = sendOpts && sendOpts.host ? sendOpts.host() : null; if (seen != null) body.host_owner = seen;
       let res = null;
       try { res = await opts.post(opts.apiBase + ENDPOINT, body); } catch (_) { /* 連不上 */ }
       return { res };
@@ -216,6 +220,7 @@ function createCloudCmd(opts) {
     if (r.code !== "QUEUED") {
       const out = { ok: false, error: r.code, kind: KIND[r.code] || "undelivered", requestId, machineState: r.machineState || null };
       if (r.gate) out.gate = r.gate;
+      if (r.moved) out.moved = true;
       if (r.lock) out.lock = r.lock;
       if (r.refused) out.refused = r.refused;
       return out;

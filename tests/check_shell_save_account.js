@@ -223,6 +223,15 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     const busy = () => p.w.run("trAllocBusy")(p.S, "binance", p.w.now()), old = busy(); land(p, 710); const mid = busy(); land(p, 720); const now = busy();
     ok("local:被拒的不擋別的帳戶;同一個帳戶連存兩次,回報走到第一次的值還不算落地,第二次的值到了才放", no === null && old === A2 && mid === A2 && now === null, [no, old, mid, now]);
     land(p, 5); ok("local:…別處改成第三個值 → 放開;一直沒動靜,6 分鐘後放開", busy() === null && (land(p, 200), busy() === A2) && (p.w.adv(6 * 60000 + 1), busy() === null)); }
+  // ── 雲端同一個帳戶(同一張單帳戶表)連存兩次:回報走到第一次的值是在路上,不是別處改的;到第二次的值才放 ──
+  for (const single of [false, true]) for (const late of [false, true]) { const p = page("cloud", { single, hold: ["amounts"], at: single ? null : undefined }), put = (v) => { if (single) p.w.report.config.amounts.btc = v; else land(p, v); };
+    const save = async (v, i) => { p.type(String(v)); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.press(); await p.w.tick(); p.w.held[i].go(); await p.w.tick(); };
+    p.w.st.cloud.epoch = 1; await p.poll(); await save(700, 0); if (late) { p.w.adv(31000); await p.poll(); } const na = !!p.S.notApplied; await save(720, 1);
+    const seen = async (v) => { put(v); await p.poll(); return [p.S.sent && p.S.sent.btc, single ? null : p.w.run("trAllocBusy")(p.S, "binance", p.w.now())]; };
+    const a = await seen(single ? 500 : 200), b = await seen(700), c = await seen(720), want = [720, single ? null : A2];
+    ok("cloud" + (single ? "(單帳戶)" : "") + ":同一個帳戶連存兩次" + (late ? "(第一次已經等過 30 秒)" : "") + ",回報走到第一次的值還不放,第二次的值到了才放", na === late && p.amounts().length === 2 && J(a) === J(want) && J(b) === J(want) && J(c) === J([null, null]), [na, p.amounts().length, a, b, c]); }
+  { const p = page("cloud", { hold: ["amounts"] }); p.w.st.cloud.epoch = 1; await p.poll(); for (const [i, v] of [700, 720].entries()) { p.type(String(v)); p.leave(); p.w.run("(i) => { document.activeElement = i; }")(null); p.save().click(); p.press(); await p.w.tick(); p.w.held[i].go(); await p.w.tick(); if (!i) { land(p, 700); await p.poll(); } }
+    const prior = p.S.sentBefore.length; land(p, 5); await p.poll(); ok("cloud:…第一次已經落地就不記它;別處改成第三個值 → 馬上放開,不講主機還沒套用", prior === 1 && p.S.sent === null && !p.S.notApplied, [prior, p.S.sent, p.S.notApplied]); }
   { const p = page("local", { single: true, at: null, hold: ["amounts"] }); p.type("700"); p.leave(); p.save().click(); p.press(); await p.w.tick(); const a = p.bar(); p.w.held[0].go(); await p.w.tick();
     ok("單帳戶照舊:儲存中 → 已儲存,不留在途記號", a === "tr.saving" && p.bar() === "tr.saved" && p.S.allocInflight == null, [a, p.bar(), p.S.allocInflight]); }
   done = true; console.log(red ? red + " FAIL" : "ALL PASS"); process.exit(red ? 1 : 0);

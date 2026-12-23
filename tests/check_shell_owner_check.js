@@ -1,6 +1,7 @@
 // 送到雲端主機的指令都帶「開框那一刻是誰的哪一台」,對不上就不送、收框、看得到一句(安全稽核 r14 P1-1 複核;真錢)。
 //   ① cloud.js:換人、換主機都認得出來;畫面 trade.js 是同一條算式  ② cloudcmd.js:輪到自己、POST 之前才比  ③ main.js cloud-send 接起來跑
 //   ④ 畫面:暫停、全部平倉、啟動、解除、刪策略的框  ⑤ 主行程先看到換了  ⑥ 等回條時換了
+//   ②b 主行程帶著「以為是哪一台」送,api 說換了(HOST_CHANGED)→ 沒送出,等新的信封才交給畫面
 //   ⑦ 連交易所(一般、Hyperliquid、群益、永豐)、送上雲端／拉回、出入金:主行程每一條都比  ⑧ 連接框、送上雲端的框、出入金小框:換了就收
 //   存金額那幾個框與「存 A 的回覆晚到,不動 B」在 check_shell_save_account.js
 // 跑法:node tests/check_shell_owner_check.js
@@ -11,10 +12,10 @@ const TEAM = (uid) => ({ role: "member", owner_uid: uid, owner_name: "X", team_c
 const tick = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 
 function mainWorld() {
-  const m = { who: "a", team: null, posts: [], urls: [], pushes: 0, gate: null };
+  const m = { who: "a", team: null, real: undefined, hosts: [], posts: [], urls: [], pushes: 0, gate: null };
   const creds = () => (m.who ? { token: "t" + m.who, appSecret: "s", who: m.who } : null);
-  m.host = CL.createCloudHost({ apiBase: "", getCreds: creds, setTimer: () => 0, clearTimer() {}, onChange: () => { m.pushes++; }, post: async (u) => { m.urls.push(u); if (m.stateGate) await m.stateGate; return { status: 200, body: { machine: { state: "running" }, portfolio: { config: {} }, portfolio_stale: false, strategies_summary: [], team_host: m.team } }; } });
-  m.cmd = CC.createCloudCmd({ apiBase: "", getCreds: creds, setTimer: (f) => { f(); return 0; }, post: async (u, b) => { if (u.endsWith("/ack")) return { status: 200, body: { status: "done", ok: true, result: {} } }; m.posts.push([b.token, b.cmd]); if (m.gate) await m.gate; return { status: 200, body: { status: "queued", id: "q".repeat(32) } }; } });
+  m.host = CL.createCloudHost({ apiBase: "", getCreds: creds, setTimer: () => 0, clearTimer() {}, onChange: () => { m.pushes++; }, post: async (u, b) => { m.urls.push(u); if (/flow/.test(u)) { m.hosts.push(b.host_owner); if (m.real !== undefined && b.host_owner !== m.real) { m.team = m.next; return { status: 409, body: { error_code: "HOST_CHANGED" } }; } } if (m.stateGate) await m.stateGate; return { status: 200, body: { machine: { state: "running" }, portfolio: { config: {} }, portfolio_stale: false, strategies_summary: [], team_host: m.team } }; } });
+  m.cmd = CC.createCloudCmd({ apiBase: "", getCreds: creds, setTimer: (f) => { f(); return 0; }, post: async (u, b) => { if (u.endsWith("/ack")) return { status: 200, body: { status: "done", ok: true, result: {} } }; m.hosts.push(b.host_owner); if (m.real !== undefined && b.host_owner !== undefined && b.host_owner !== m.real) { m.team = m.next; return { status: 409, body: { error_code: "HOST_CHANGED" } }; } m.posts.push([b.token, b.cmd]); if (m.gate) await m.gate; return { status: 200, body: { status: "queued", id: "q".repeat(32) } }; } });
   // main.js 的原文:比對那一個送出口 + 每一條會送到雲端主機的 handle。檔案、對話框、策略檔、Hyperliquid 的網路那一段用假的
   const src = fs.readFileSync(path.join(SH, "main.js"), "utf8"), cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error("main.js 找不到 " + a); return src.slice(i, j + b.length); };
   const body = [cut("function cloudConnectArgs(", "\n}\n"), cut("  const lostOwner = ", "\n  };\n"), cut('  handle("flow-write"', "\n"), cut("  const cloudDenied = {", "  }, cloudDenied);\n"), cut('  handle("transfer-up", ', "}, xfDenied);\n"), cut('  handle("transfer-down"', "}, xfDenied);\n"),
@@ -64,6 +65,15 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
     ok("cloud-send:主機換了、或沒帶是誰的 → 不送", c.error === "OWNER_CHANGED" && d.error === "OWNER_CHANGED" && m.posts.length === 1, [c, d, m.posts]); }
   { const m = mainWorld(); let go; await m.host.refresh(true); const own = m.key(); m.gate = new Promise((r) => { go = r; }); const a = m.send("amounts", { amounts: { a: 1 } }, own); await tick(); const b = m.send("resume", {}, own); await tick(); m.team = TEAM(5); await m.host.refresh(true); m.gate = null; go(); const r = [await a, await b];
     ok("排在前一則後面時主機換了 → 輪到它才比,不送", r[0].ok && r[1].error === "OWNER_CHANGED" && m.posts.length === 1, [r, m.posts]); }
+  // ── ②b:信封還沒換、伺服器上已經換了。m.real = api 現在解析出來的那台,m.next = 下一份信封的 team_host ──
+  { const m = mainWorld(); await m.send("halt", {}, m.key()); await m.host.refresh(true); await m.send("halt", {}, m.key()); m.team = OWNER; await m.host.refresh(true); await m.send("halt", {}, m.key()); m.team = TEAM(5); await m.host.refresh(true); await m.send("halt", {}, m.key()); m.team = TEAM(null); await m.host.refresh(true); const r = await m.send("halt", {}, m.key());
+    ok("帶的是畫面以為的那台:還沒有信封不帶;自己的、自己開的團隊 = self;團隊主機 = 擁有者 uid;擁有者讀不到不帶、暫停照送", J(m.hosts) === J([undefined, "self", "self", 5, undefined]) && r.ok, m.hosts); }
+  for (const cmd of ["halt", "close_all", "amounts", "resume"]) for (const [name, from, real, next, key] of [["自己 → 團隊主機", null, 5, TEAM(5), "1|u5"], ["團隊主機 → 自己", TEAM(5), "self", null, 1]]) { const m = mainWorld(); m.team = from; await m.host.refresh(true); m.real = real; m.next = next; const r = await m.send(cmd, cmd === "amounts" ? { amounts: { a: 1 } } : {}, m.key()), after = String(m.key()).split("|")[1];
+    ok(cmd + "," + name + ":沒送到現在那台,回 OWNER_CHANGED;交回畫面時信封已經是新的", r.error === "OWNER_CHANGED" && r.kind === "undelivered" && m.posts.length === 0 && after === String(key).split("|")[1], [r, m.posts, after]); }
+  { const m = mainWorld(); await m.host.refresh(true); m.real = 5; m.next = TEAM(5); const r = await m.call("flow-write", "cloud", "unmark", { venue: "president", day: "2026-12-10" }, m.key());
+    ok("出入金同一套", r.ok === false && r.code === "OWNER_CHANGED" && J(m.hosts) === J(["self"]) && /\|u5$/.test(m.key()), [r, m.hosts, m.key()]); }
+  { const m = mainWorld(); await m.host.refresh(true); m.real = 5; m.next = TEAM(5); m.stateGate = new Promise(() => {}); const t0 = Date.now(), r = await m.send("halt", {}, m.key()), ms = Date.now() - t0;
+    ok("新的信封一直不來 → 最多等 3 秒就講,不讓沒送出的暫停卡著", r.error === "OWNER_CHANGED" && ms >= 2900 && ms < 6000, [r, ms]); }
   { const pre = fs.readFileSync(path.join(SH, "preload.js"), "utf8"), app = fs.readFileSync(path.join(SH, "renderer", "app.js"), "utf8"), ver = fs.readFileSync(path.join(SH, "renderer", "versions.js"), "utf8");
     ok("preload 帶過去;直接叫 cloudSend 的更新雲端主機也帶;還原版本的框記得是誰的", /cloudSend: \(cmd, args, requestId, configVersion, owner\) => ipcRenderer\.invoke\("cloud-send", cmd, args, requestId, configVersion, owner\)/.test(pre) && (app.match(/cloudSend\(/g) || []).length === 1 && /cloudSend\("workspace_update", \{\}, null, null, trOwnerKey\(c\)\)/.test(app) && /opener, onCancel, owned \};/.test(app) && /side === "cloud" \? trOwned\(box\) : box/.test(ver));
     const p = page(), got = [], api = p.w.run("envApi")("cloud", { cloudStatus: async () => p.w.st, cloudSend: async (...a) => { got.push(a); return { ok: true }; } }); await api.tradeStatus(); await api.tradeSend("retest_accounts", {}); await api.tradeSend("halt", {}, null, null, undefined, "1|u9");

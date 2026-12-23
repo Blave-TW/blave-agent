@@ -433,11 +433,12 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     reply = { status: 200, body: { ok: true } };
     const w2 = await h.flowWrite("cloud", "unmark", { venue: "president", day: "2026-12-10" });
     t("寫入:cloud 撤銷打 /cloud/flow_unmark,不帶 device", calls[1].u === "https://x" + FLOW_ENDPOINTS.cloud.unmark && !("device" in calls[1].b) && w2.ok === true);
+    t("寫入:cloud 帶畫面以為的那台(host_owner),這台電腦那一側不帶", calls[1].b.host_owner === "self" && !("host_owner" in calls[0].b));
     const w3 = await h.flowWrite("cloud", "mark", { venue: "president", day: "bad" }); creds = null; const w4 = await h.flowWrite("cloud", "unmark", { venue: "president", day: "2026-12-10" });
     t("寫入:body 不合 → BAD_REQUEST、沒登入 → NO_LOGIN,都不打", w3.code === "BAD_REQUEST" && w4.code === "NO_LOGIN" && calls.length === 2); }
   t("main.js:local-performance／flow-write 走 handle();cloud host 的 device 用 mobileview 的裝置代號;preload 暴露兩支",
     /\n  handle\("local-performance", \(_e, q\) => cloudHost\(\)\.localPerformance\(q && typeof q === "object" \? q : \{\}\), \{ code: "UNREACH", perf: null \}\);/.test(mainSrc)
-    && /\n  handle\("flow-write", \(_e, side, op, q, owner\) => \(side === "cloud" && !cloudHost\(\)\.isOwner\(owner\) \? lostOwner\(\{ ok: false, code: "OWNER_CHANGED" \}\) : cloudHost\(\)\.flowWrite\(side, op, q\)\), \{ ok: false, code: "FAIL" \}\);/.test(mainSrc)
+    && /\n  handle\("flow-write", \(_e, side, op, q, owner\) => \(side === "cloud" && !cloudHost\(\)\.isOwner\(owner\) \? lostOwner\(\{ ok: false, code: "OWNER_CHANGED" \}\) : cloudHost\(\)\.flowWrite\(side, op, q\)\.then\(\(r\) => \(r\.code === "OWNER_CHANGED" \? lostOwner\(r\) : r\)\)\), \{ ok: false, code: "FAIL" \}\);/.test(mainSrc)
     && /device: \(\) => require\("\.\/mobileview"\)\.deviceOf\(tm\(\)\.installId\(\)\),/.test(mainSrc)
     && /localPerformance: \(q\) => ipcRenderer\.invoke\("local-performance", q\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
     && /flowWrite: \(side, op, q, owner\) => ipcRenderer\.invoke\("flow-write", side, op, q, owner\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")));

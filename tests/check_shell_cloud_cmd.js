@@ -432,6 +432,14 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
         && ev.length === 0 && JSON.stringify(up) === JSON.stringify([null, "666666"]));
       q2.length = 0; } }
 
+  // ── host_owner:畫面以為在操作哪一台(輪到自己、guard 過了才問)──
+  { const w = world({ ackRes: () => ackDone() }), log = []; const o = (v, g) => ({ guard: () => { log.push("guard"); return g !== false; }, host: () => { log.push("host"); return v; } });
+    await w.cmd.send("halt", {}, null, o("self")); await w.cmd.send("halt", {}, null, o(5)); await w.cmd.send("halt", {}, null, o(null)); await w.cmd.send("halt", {}); await w.cmd.send("halt", {}, null, o(5, false));
+    const b = w.posts.filter((x) => x.u.indexOf("/ack") < 0).map((x) => ("host_owner" in x.b ? x.b.host_owner : "none"));
+    t("host_owner:自己的 self、團隊主機帶擁有者 uid、說不準不帶、沒給就不帶;guard 沒過不問", JSON.stringify(b) === '["self",5,"none","none"]' && log.join() === "guard,host,guard,host,guard,host,guard"); }
+  { const w = world({ cmdRes: { status: 409, body: { error_code: "HOST_CHANGED" } } }), r = await w.cmd.send("halt", {}, null, { guard: () => true, host: () => "self" });
+    t("api 說主機換了 → OWNER_CHANGED、確定沒送出、不去問 ack,moved 讓主行程先換信封", r.ok === false && r.error === "OWNER_CHANGED" && r.kind === "undelivered" && r.moved === true && w.posts.length === 1); }
+
   // ── 原文:不 require electron、不 log、不落地 ──
   const src = fs.readFileSync(path.join(__dirname, "..", "shell", "cloudcmd.js"), "utf8");
   const code = src.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");

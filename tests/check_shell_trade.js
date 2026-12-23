@@ -875,7 +875,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       trSentSettled({ a: 1500 }, { a: 1500.004 }, 1000, BF) === "same" && trSentSettled({ a: 1500 }, { a: 900.001 }, 1000, BF) === "wait" && trSentSettled({ a: 1500 }, { a: 900 }, 30000, BF) === "timeout"
       && trSentSettled({ a: 1500 }, { a: 1200 }, 1000, BF) === "changed" && trSentSettled({ a: 1500 }, { a: 900, b: 0 }, 1000, BF) === "changed" && trSentSettled({ a: 1500 }, { a: 1200 }, 1000, null) === "wait");
     ok("changed 不記 notApplied(只有 timeout 才講主機還沒套用);存檔時記下存之前的值(0.1.26 起只剩儲存一條存檔路徑,送出前記)",
-      /if \(v === "timeout"\) \{ C\.notApplied = pinned; C\.notAppliedCt = pinnedCt; C\.notAppliedAcct = pinnedAcct; \}/.test(src) && (src.match(/S\.sentBefore = before;/g) || []).length === 1 && /trSentSettled\(C\.sent, amts, now - \(C\.sentAt \|\| now\), C\.sentBefore, ctOk\)/.test(src));
+      /if \(v === "timeout"\) \{ C\.notApplied = pinned; C\.notAppliedCt = pinnedCt; C\.notAppliedAcct = pinnedAcct; \}/.test(src) && (src.match(/S\.sentBefore = before;/g) || []).length === 2 && /trSentSettled\(C\.sent, amts, now - \(C\.sentAt \|\| now\), C\.sentBefore, ctOk\)/.test(src));
     // 稽核 P1(同網頁 987321f9):只換合約、口數不變時,金額第一份就相同——回報的合約還是舊的就繼續等,不算套用
     ok("只換合約、口數不變:金額對上但回報合約還是舊的(ctOk false)→ wait,30 秒到了 timeout;合約也對上 → same",
       trSentSettled({ a: 1 }, { a: 1 }, 1000, { a: 1 }, false) === "wait" && trSentSettled({ a: 1 }, { a: 1 }, 30000, { a: 1 }, false) === "timeout" && trSentSettled({ a: 1 }, { a: 1 }, 1000, { a: 1 }, true) === "same"
@@ -884,8 +884,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       trSentSettled({ a: 1500 }, { a: 1500, b: 0 }, 1000) === "wait" && trSentSettled({ a: 1500, b: 0 }, { a: 1500 }, 1000) === "wait");
     ok("trSentCheck:timeout 時記 notApplied、儲存列講 tr.cloud.notApplied;之後報告對上剛存的那份就收掉;新的一次儲存清掉",
       /if \(v === "timeout"\) \{ C\.notApplied = pinned; C\.notAppliedCt = pinnedCt; C\.notAppliedAcct = pinnedAcct; \}/.test(src) && /if \(cloud && trNotAppliedHere\(\) && !dirty && TR\.save !== "failed"\) \{ bar\.appendChild\(trEl\("span", "txt", t\("tr\.cloud\.notApplied"\)\)\); return; \}/.test(src)
-      && /if \(trSentSettled\(C\.notApplied, trSentRepOf\(rep0, C\.notAppliedAcct\), 0, null, ctOk0\) === "same"\)/.test(src) && (src.match(/S\.notApplied = null; S\.notAppliedAcct = null; S\.sentBefore = before; S\.save = "sent";/g) || []).length === 1
-      && /const before = \[trSentBeforeOf\(S, poA\)\]\.concat\(steps\.slice\(0, -1\)\.map\(\(x\) => Object\.assign\(\{\}, x\.amounts\)\)\);/.test(src));
+      && /if \(trSentSettled\(C\.notApplied, trSentRepOf\(rep0, C\.notAppliedAcct\), 0, null, ctOk0\) === "same"\)/.test(src) && (src.match(/S\.notApplied = null; S\.notAppliedAcct = null; S\.sentBefore = before; S\.save = "sent";/g) || []).length === 2
+      && /const before = \[trSentBeforeOf\(S, poA\)\]\.concat\(steps\.slice\(0, -1\)\.map\(\(x\) => Object\.assign\(\{\}, x\.amounts\)\), trSentPrior\(S, poA\)\);/.test(src));
     // 網頁稽核 r5 P1-A:換合約又改口數分兩步送(第一步 a: 4 換算口數＋新合約,第二步 a: 6),回報等於第一步的中間值 → 還在等,不是「別處改過」
     ok("分兩步存:回報 = 第一步的中間值 → wait(不誤判成別處改過);= 存之前的值 → wait;= 最終值 → same;都不是 → changed",
       trSentSettled({ a: 6 }, { a: 4 }, 1000, [{ a: 1 }, { a: 4 }]) === "wait" && trSentSettled({ a: 6 }, { a: 1 }, 1000, [{ a: 1 }, { a: 4 }]) === "wait"

@@ -3512,6 +3512,12 @@ function trSentBeforeOf(S, acct) {
   if (acct && c && typeof c === "object") return trAllocCol(c, acct, trAcctLegacy(r));
   const a = c && c.amounts; return a && typeof a === "object" ? Object.assign({}, a) : null;
 }
+/* 同一個帳戶上一筆存的還沒落地(等回報中,或已經講過「主機還沒套用」):它送出的值與它存之前的值。
+   接著再存一次時一起當「存之前的值」——回報先走到上一筆,是主機照順序套用到一半,不是別處改的 */
+function trSentPrior(S, acct) {
+  const mine = (id) => (id || null) === (acct || null), col = S.sent ? (mine(S.sentAcct) ? S.sent : null) : S.notApplied && mine(S.notAppliedAcct) ? S.notApplied : null;
+  return col ? [col].concat(S.sentBefore || []) : [];
+}
 // 報告裡跟送出那份同一個口徑的金額:整機 amounts;多帳戶存的那個帳戶那一欄
 function trSentRepOf(rep, acct) { const c = (rep || {}).config; return acct && c && typeof c === "object" ? trAllocCol(c, acct, trAcctLegacy(rep)) : (c || {}).amounts; }
 function trSentCheck(C, now) {
@@ -7134,7 +7140,7 @@ function trCfOpen(o) {
   /* 多帳戶、這個帳戶還沒有能下的金額:存下去就會開始下單 → 換成「啟動「名稱」」框,選補齊或等新訊號(spec multi-account-manage §4.2) */
   const stA = S.view === "po" && !inp && !opt.auto && !blocked && !ctPending ? trWith(S, () => { const r = trReport(), id = trMulti(r) ? trPoAcct(r) : null; return id ? trSaveStarts(id, sending) : null; }) : null;
   if (stA) {
-    const before = trSentBeforeOf(S, stA.id);
+    const before = [trSentBeforeOf(S, stA.id)].concat(trSentPrior(S, stA.id));
     trAskStart(opener, false, false, null, false, null, null, { id: stA.id, name: stA.name, owner, save: sending, onCancel: cancel, onSaved: (al) => {
       marked(); if (trAllocMulti(al)) trackEvent("macct_alloc", { env: cloud ? "c" : "l" });
       const away = trPoElsewhere(S, stA.id);
@@ -7142,7 +7148,7 @@ function trCfOpen(o) {
       if (S.picked && !away) blankNew.forEach((n) => S.picked.delete(n));
       if (!away) { S.edits = {}; S.raw = {}; S.ct.edits = {}; }
       S.saveErr = null; S.saveUnknownAt = 0; S.sig.cfg = null;
-      if (cloud) { const rc = S.st && S.st.cloud; S.notApplied = null; S.notAppliedAcct = null; S.sentBefore = [before]; S.save = "sent"; S.sent = trAllocCol({ allocations: al }, stA.id, null); S.sentAcct = stA.id; S.sentAt = Date.now(); S.sentRep = rc && typeof rc.reported_at === "number" ? rc.reported_at : null; S.ct.sent = null; }
+      if (cloud) { const rc = S.st && S.st.cloud; S.notApplied = null; S.notAppliedAcct = null; S.sentBefore = before; S.save = "sent"; S.sent = trAllocCol({ allocations: al }, stA.id, null); S.sentAcct = stA.id; S.sentAt = Date.now(); S.sentRep = rc && typeof rc.reported_at === "number" ? rc.reported_at : null; S.ct.sent = null; }
       else { S.save = null; if (!away) S.picked = null; }
       srSay(t(cloud ? "tr.cloud.pendAmounts" : "tr.saved"));
     } });
@@ -7192,7 +7198,7 @@ function trCfOpen(o) {
       if (!poA && trWith(S, () => trMulti(trReport()))) { S.save = opt.auto ? null : "failed"; S.saveErr = opt.auto ? null : t("macct.spMulti"); repaint(); if (opt.auto) { if (typeof opt.onSkip === "function") opt.onSkip(); } else failOut(); return; }
       if (poA && ctPending) { S.save = "failed"; S.saveErr = t("macct.ctNo"); repaint(); failOut(); return; }
       if (poA && opt.auto) { S.save = null; S.saveErr = null; repaint(); if (typeof opt.onBusy === "function") opt.onBusy(); return; }
-      const before = [trSentBeforeOf(S, poA)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
+      const before = [trSentBeforeOf(S, poA)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)), trSentPrior(S, poA));
       let res = null, done = 0;
       let sentAl = null;
       for (const step of steps) {

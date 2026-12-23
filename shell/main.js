@@ -4748,10 +4748,10 @@ app.whenReady().then(() => {
   ipcMain.handle("cloud-status", (e) => { if (!fromOurPage(e)) return null; cloudHost().start(); return cloudHost().status(); });
   ipcMain.handle("cloud-refresh", (e) => { if (!fromOurPage(e)) return null; cloudHost().start(); return cloudHost().refresh().then(() => cloudHost().status()); });
   /* 送到雲端主機的每一條都比「畫面(框是開的那一刻)那一份是誰的哪一台」,在輪到它、POST 之前才比;對不上、沒帶都不送(cloud.js isOwner)。
-     鑰匙圈換了人、信封還沒換時叫輪詢現在就換掉,畫面接著重讀 */
-  const lostOwner = (r) => { cloudHost().refresh(true).catch(() => {}); return r; };
+     鑰匙圈換了人、信封還沒換時叫輪詢現在就換掉,畫面接著重讀。api 說換了(moved)= 手上的信封一定是舊的:等新的回來(最多 3 秒)才交給畫面,它才講得出是哪一種 */
+  const lostOwner = async (r) => { const got = cloudHost().refresh(true).catch(() => {}); if (r.moved || (r.detail && r.detail.moved)) await Promise.race([got, new Promise((ok) => { setTimeout(ok, 3000); })]); return r; };
   const ownedSend = (owner) => async (cmd, args, secrets, o) => {
-    const r = await cloudCmd().send(cmd, args, secrets, Object.assign({}, o, { guard: () => cloudHost().isOwner(owner) }));
+    const r = await cloudCmd().send(cmd, args, secrets, Object.assign({}, o, { guard: () => cloudHost().isOwner(owner), host: () => cloudHost().hostClaim() }));
     return r && r.error === "OWNER_CHANGED" ? lostOwner(r) : r;
   };
   // 雲端的事件清單:點擊驅動的另一支(另一個速率桶),不啟動輪詢、不留在主行程、不落地。
@@ -4762,7 +4762,7 @@ app.whenReady().then(() => {
   handle("cloud-overview", (_e, q) => cloudHost().overview(q && q.days, q && q.currency), { code: "UNREACH", curve: null });
   handle("cloud-performance", (_e, q) => cloudHost().performance(q && q.days, q && q.currency), { code: "UNREACH", perf: null });
   handle("local-performance", (_e, q) => cloudHost().localPerformance(q && typeof q === "object" ? q : {}), { code: "UNREACH", perf: null });
-  handle("flow-write", (_e, side, op, q, owner) => (side === "cloud" && !cloudHost().isOwner(owner) ? lostOwner({ ok: false, code: "OWNER_CHANGED" }) : cloudHost().flowWrite(side, op, q)), { ok: false, code: "FAIL" });
+  handle("flow-write", (_e, side, op, q, owner) => (side === "cloud" && !cloudHost().isOwner(owner) ? lostOwner({ ok: false, code: "OWNER_CHANGED" }) : cloudHost().flowWrite(side, op, q).then((r) => (r.code === "OWNER_CHANGED" ? lostOwner(r) : r))), { ok: false, code: "FAIL" });
   // 雲端單支策略的報告(側欄點一支打一次;同事件清單:不留在主行程、不落地)。回 { code: "OK" | "UNREACH", strategy }——OK + null = 雲端現在沒有這一份
   handle("cloud-strategy", (_e, q) => cloudHost().strategy(q && q.name), { code: "UNREACH", strategy: null });
   // 同一支的輕量版:只回 { name, perf }(portfolio.js 等更新績效的輪詢用)
@@ -4936,7 +4936,7 @@ app.whenReady().then(() => {
     if (!hlOpen()) return { code: "MODE_UNSUPPORTED", detail: {} };
     const o = a && typeof a === "object" ? a : {}, cloud = o.env === "cloud";
     if (cloud && !cloudHandoffOn()) return hlDenied;
-    const r = await hyperliquid().connect({ env: cloud ? "cloud" : "local", account: o.account, lang: siteLang(), guard: () => cloudHost().isOwner(o.owner),
+    const r = await hyperliquid().connect({ env: cloud ? "cloud" : "local", account: o.account, lang: siteLang(), guard: () => cloudHost().isOwner(o.owner), host: () => cloudHost().hostClaim(),
       code: typeof o.keyChangeCode === "string" && require("./cloudcmd").KEY_CHANGE_CODE_RE.test(o.keyChangeCode) ? o.keyChangeCode : null });
     if (cloud && r.code === "OK") { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); }
     return r.code === "OWNER_CHANGED" ? lostOwner(r) : r;
