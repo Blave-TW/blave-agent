@@ -2843,6 +2843,12 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && /^tr\.ov\.evCertSoon/.test(got[3][1]) && got[6][0] === "err", J(got));
         ok("到期日照台灣那一天;讀不出來整句不出", vm.runInContext("[trTwDay(" + JAN20 + "), trTwDay(null), trTwDay(1e20), trTwDay('x')].join('|')", ctx) === "1 月 20 日|||");
         ok("金庫金額:整數不帶小數、有小數兩位、不到一分與不是數字當讀不到", vm.runInContext("[500, 1234.5, 0.004, 0, null, '5', NaN].map((x) => String(trHlUsdc(x))).join()", ctx) === "500,1,234.50,null,null,null,null,null"); }
+      { // 台灣券商的平倉單查到沒成交、部位還在(close_unconfirmed 補 still_open,沒有 released)
+        const CU = { ts: now - 50, symbol: "TMF", symbols: "TMF", exchange: "president", kind: "close_unconfirmed", reason: "no_report", error: "x" };
+        const show = (o) => paintEv({ order_errors: [{ ...CU, ...o }] }).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids.find((k) => k.className === "body"); return [b.kids[0].className, b.textContent]; })[0];
+        const got = show({ still_open: true }), old = show({}), odd = show({ still_open: 1 });
+        ok("close_unconfirmed 帶 still_open:事件列講查到沒成交、部位還在(紅字);沒帶或不是 true 照舊", got[0] === "err" && /^tr\.ov\.evUnconfirmedReleased TMF.*— tr\.ov\.evUnconfirmedReleasedCloseAllOpen$/.test(got[1]) && !/evUnconfirmedReleased/.test(old[1]) && J(odd) === J(old), J([got, old]));
+        ok("…部位表那一行同一句、紅字;帳戶對不上照舊先核對", vm.runInContext("(() => { const e = " + J({ ...CU, still_open: true }) + ", a = trCloseRowText(e, Date.now(), null), b = trCloseRowText(e, Date.now(), 'here'); return a.red === true && a.line === 'tr.ov.evUnconfirmedReleasedCloseAllOpen' && b.line !== a.line; })()", ctx)); }
       { // 帳本分不清楚、先不開新倉(kind book_unclear):機器自己的整句,不是下單失敗
         const said = "暫時不開新倉，到這個訊號出場為止。成交紀錄有一行讀不懂，可能漏記一筆。";
         const rows = paintEv({ order_errors: [{ ts: now - 5, symbol: "BTCUSDT", exchange: "binance", kind: "book_unclear", silent: true, error: said }] }).filter((n) => n.className === "ev-row").map((r) => r.kids.find((k) => k.className === "body"));
