@@ -4,6 +4,10 @@ sends; the confirmation the listener runs in a child is run here on the same tra
 
   D the desktop waiting for a signature: userRole at most every 30 s whatever the app's own ticks are, bound within
     30 s of the approval, and what the busiest minute of a connect weighs
+  H the cloud host's connect: nothing asked about a key made just now; one look and the bind check's own three
+    questions bind it (200). The bind check still asks userRole(agent) again right before the write: gone or not
+    answering by then → not written, tried again; another main address's → refused, also from a script's commit
+
 Run: cd blave-agent && .venv/bin/python tests/check_hl_query_weight.py
 """
 import io
@@ -57,7 +61,7 @@ WEIGHT = {"userRole": 60, "clearinghouseState": 2, "spotClearinghouseState": 2, 
 MAIN, MAIN2 = "0x" + "ab" * 20, "0x" + "cd" * 20
 CLOCK = [time.time()]
 hc._now = lambda: CLOCK[0]
-SENT, ROLES, MODES = [], {}, {}   # SENT: (clock, request type, address, weight)
+SENT, ROLES, MODES = [], {}, {}   # SENT: (clock, request type, address, weight); ROLES: a list = one answer per question
 
 
 def transport(req, timeout=None):
@@ -66,8 +70,11 @@ def transport(req, timeout=None):
     kind, who = q["type"], q.get("user")
     SENT.append((CLOCK[0], kind, who, WEIGHT.get(kind, 20)))
     if kind == "userRole":
-        role, user = ROLES.get(who, ("missing", None))
-        out = {"role": role, **({"data": {"user": user}} if user else {})}
+        out = ROLES.get(who, ("missing", None))
+        if isinstance(out, list):
+            out = out.pop(0) if len(out) > 1 else out[0]
+        if isinstance(out, tuple):
+            out = {"role": out[0], **({"data": {"user": out[1]}} if out[1] else {})}
     elif kind == "userAbstraction":
         out = MODES.get(who, "disabled")
     elif kind == "clearinghouseState":
@@ -162,6 +169,62 @@ check(None not in waits and max(waits) <= 3 * APP_TICK_S, "D bound within three 
 check(env_line("HYPERLIQUID_SECRET_KEY") and env_line("HYPERLIQUID_API_KEY") == MAIN, "D …with the main address Hyperliquid named")
 check(max(peaks) == 460, "D the busiest minute of a desktop connect: 60 waiting + 400 confirming and binding", max(peaks))
 print(f"     measured: waiting {waiting} a minute; busiest minute of a connect {max(peaks)}; approval → bound at most {max(waits):.0f} s")
+
+# ── H the cloud host ─────────────────────────────────────────────────────────────────────────────────────────────
+def host_keygen(n):
+    out = cl.dispatch({"id": f"cmd{n}", "cmd": "hyperliquid_keygen", "args": {
+        "account": "new", "pending_id": "%032x" % n, "purpose": "bind", "issued_at": int(CLOCK[0] * 1000)}})
+    return out["agent_address"]
+
+
+def confirm_thread():
+    """What the confirm thread does when it is woken (hyperliquid_connect._loop); nothing when it is not."""
+    if hc._wake.is_set():
+        hc._wake.clear()
+        hc.confirm_tick()
+
+
+def signed(n):
+    cl.dispatch({"id": f"now{n}", "cmd": "hyperliquid_confirm_now", "args": {"pending_id": "%032x" % n, "wallet": MAIN}})
+    confirm_thread()
+
+
+fresh(local=False)
+agent = host_keygen(1)
+confirm_thread()
+check(not SENT, "H a key made just now: Hyperliquid is not asked about it", SENT)
+CLOCK[0] += 40
+ROLES[agent] = ("agent", MAIN)
+signed(1)
+check([r["phase"] for r in ACKS] == ["bound"] and env_line("HYPERLIQUID_SECRET_KEY") == "vault:" + agent
+      and env_line("HYPERLIQUID_API_KEY") == MAIN, "H signed: the page's notice alone gets it bound", ACKS)
+connect = total()
+check([r[1:3] for r in SENT] == [("userRole", agent), ("userRole", agent), ("userRole", MAIN), ("userAbstraction", MAIN)]
+      and connect == 200, "H one look, then the bind check's own: agent again, main address, its mode = 200", SENT)
+print(f"     measured: a host connect, key made to bound {connect}")
+
+for label, second, phases in (("no longer approved", ("missing", None), []), ("Hyperliquid not answering", TimeoutError("t"), []),
+                              ("approved by another main address", ("agent", MAIN2), ["refused"])):
+    fresh(local=False)
+    agent = host_keygen(2)
+    ROLES[agent] = [("agent", MAIN), second, ("agent", MAIN)]
+    signed(2)
+    check(env_line("HYPERLIQUID_API_KEY") is None and [r["phase"] for r in ACKS] == phases,
+          f"H {label} by the time the bind check asks → .env not written, {phases or 'still pending'}", (ACKS, env_line("HYPERLIQUID_API_KEY")))
+    if not phases:
+        hc.confirm_tick()
+        check([r["phase"] for r in ACKS] == ["bound"], "H …the next look binds it", ACKS)
+
+fresh(local=False)
+agent = host_keygen(3)
+ROLES[agent] = ("agent", MAIN)
+try:
+    hc.commit(agent, MAIN2)
+    got = None
+except Exception as e:
+    got = str(e)
+check(str(got).startswith("AGENT_FOREIGN") and env_line("HYPERLIQUID_API_KEY") is None and not hc._read_vault()["keys"],
+      "H a commit with a main address that did not approve this key → refused by the bind check, nothing written", got)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("FAILED" if fails else "all ok")

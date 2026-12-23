@@ -19,9 +19,11 @@ pending key: userRole(agent) is an agent → commit; still missing → wait unti
 is committed even if approved. A key is dropped only after one last look (settle). The final result goes back as a
 second ack on the keygen's own command id: {"phase": "bound" | "refused" | "expired", "pending_id", "account",
 "agent_address", "code"?}.
-commit(agent) never takes a main address from its caller: data.user of userRole(agent) is the main address, the env is
-built here, and command_listener._cmd_credentials(…, _hl_commit=agent) runs every gate a bind runs; the move from
-pending to keys (promote) is its last step before .env is written, under the same lock.
+commit(agent, user): `user` is data.user of the look settle just took, never a page's or a command's word, and the bind
+check asks Hyperliquid again right before the write (lib/account_hyperliquid.confirm_check: agent is an API wallet of
+user), so a wrong one binds nothing. The env is built here, and command_listener._cmd_credentials(…, _hl_commit=agent)
+runs every gate a bind runs; the move from pending to keys (promote) is its last step before .env is written, under the
+same lock.
 
 Files (both in <base>/credentials, every write under <workspace>/.env.lock, replaced whole):
   hyperliquid_vault.json (lib/hl_sign.VAULT, 0600 / SYSTEM + Administrators): {"v": 1, "keys": {agent: {"secret",
@@ -682,7 +684,8 @@ def keygen(args, cmd_id):
         raise ValueError(f"UNKNOWN: the API wallet could not be made ({type(e).__name__}) — nothing was stored") from None
     if not (isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):
         raise ValueError("UNKNOWN: the API wallet could not be made — nothing was stored")
-    _wake.set()
+    # the confirm thread is not woken: nobody can have approved an address made just now (a look is 60 of the 1,200
+    # weight a minute an IP gets); the page's confirm_now wakes it
     return {"phase": "pending", "pending_id": pid, "account": account, "agent_address": agent, "agent_name": name,
             "valid_until": valid_until, "expires_in": PENDING_TTL_S if purpose == "bind" else 0,
             "network": network(), "short": short}
@@ -778,7 +781,7 @@ def settle(agent, meta, replaced=False):
             code = "MAIN_CHANGED"
         else:
             try:
-                out = commit(agent)
+                out = commit(agent, user)
             except Exception as e:
                 first = str(e).split(":", 1)[0].strip() if isinstance(e, ValueError) else None
                 still = agent in read_public()["pending"]
@@ -870,17 +873,15 @@ def start():
     threading.Thread(target=_loop, daemon=True, name="hl-connect").start()
 
 
-def commit(agent):
-    """Bind a pending key (§3.9 B). The main address is data.user of userRole(agent), never a caller's; the env is
-    built here; command_listener runs every gate a bind runs, then promote() right before .env is written."""
+def commit(agent, user):
+    """Bind a pending key (§3.9 B). `user` = the main address Hyperliquid named in settle's look at this agent; the env
+    is built here; command_listener runs every gate a bind runs — the bind check asks userRole(agent) again and refuses
+    another main address's — then promote() right before .env is written."""
     cl = _cl()
     agent = agent.lower() if isinstance(agent, str) else agent
     meta = read_public()["pending"].get(agent)
     if not isinstance(meta, dict):
         raise ValueError(USE_CONNECT_FLOW)
-    role, user = _user_role(agent)
-    if role != "agent" or not user:
-        raise ValueError("UNKNOWN: this API wallet is not approved on Hyperliquid — not saved")
     env = {"HYPERLIQUID_API_KEY": user, "HYPERLIQUID_SECRET_KEY": "vault:" + agent}
     return cl._in_workspace(cl._cmd_credentials, {"env": env, "venue": HL, "account": meta.get("account")},
                             _channel=True, _hl_commit=agent)

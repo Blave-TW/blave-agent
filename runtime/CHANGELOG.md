@@ -9,6 +9,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 ## Unreleased
 
 - **電腦版等用戶簽名時,每 30 秒才問一次 Hyperliquid(原本 10 秒)**:`hyperliquid_connect.STATUS_EVERY_S`。等待中每分鐘權重 360 → 120(官方每個 IP 每分鐘 1,200),簽完最多多等 20 秒。外殼照舊每 10 秒問 daemon,舊版外殼一樣生效。測試 `tests/check_hl_query_weight.py` D、`tests/check_hl_local.py` S。
+- **雲端主機連接 Hyperliquid 時少查兩次 `userRole`(權重 320 → 200)**:剛產生的錢包不立刻去查(還不可能有人簽過);確認過之後 `commit` 不再自己重問一次,主地址用 `settle` 剛問到的。存檔前 `confirm_check` 重問的那三題(錢包、主地址、帳戶模式)照舊,對不上就不寫。測試 `tests/check_hl_query_weight.py` H。
 
 ## 1.1.204 — 2026-12-23
 
