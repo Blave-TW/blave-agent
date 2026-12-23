@@ -543,6 +543,25 @@ def _reject_plain(error):
     return reject_token.plain(error)
 
 
+def order_venue(exchange, error=None):
+    """The venue an order really went to, for what is written about it: `exchange` is the strategy's route, and one a
+    rebind left behind is sent to the venue bound now (lib/venue_wiring.auto_place_order). A real order's row must not
+    say `paper`: the platform and the pages tell those with less urgency. None = `paper`, and it cannot be told."""
+    seen = getattr(error, 'venue', None)
+    if isinstance(seen, str) and seen:
+        return seen
+    if not isinstance(exchange, str) or not exchange or venue_of(exchange) != exchange \
+            or venue_traits.has(exchange, 'hand_wired'):
+        return exchange
+    try:
+        from lib.venue_wiring import detect_venue, hand_wired_venue, official_venues, read_env
+        env = read_env()
+        return exchange if exchange in official_venues(env) else detect_venue(env) or hand_wired_venue() or exchange
+    except Exception as e:
+        logging.warning(f"[reconcile] the venue bound here cannot be told ({type(e).__name__}): route {exchange}")
+        return None if exchange == 'paper' else exchange
+
+
 def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
     """Last few order failures, for the workspace page — a reconciler that
     fails silently in a tmux log is indistinguishable from one that never
@@ -559,6 +578,8 @@ def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
         rows = _order_errors_for_update(path)
         if rows is None:
             return
+        if exchange == 'paper' and not _tw_stock(split_key(symbol)[0]):   # every writer's row (lib/execute's too)
+            exchange = order_venue(exchange, error)
         extra = dict(extra or {})
         own = extra.pop('_reject_leg', None)   # 'entry' / 'reduce': reconcile's rejection row, stored as `leg`
         # an exchange account's process (BLAVE_ACCOUNT) stamps its id, as orders.jsonl does: the file is
@@ -722,6 +743,7 @@ def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=N
     - The park file cannot be written (a full disk): HALT; kept in memory and re-parked as
       soon as the file can be written.
     Returns 'parked' or 'halted'."""
+    exchange = order_venue(exchange, error)
     names = _strategy_names(contributors)
     manual = not error.parkable()
     pid = None
@@ -7716,17 +7738,17 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                 if unknown:
                     raise unknown
             except Exception as e:
-                names = _strategy_names(order.get('contributors'))
+                names, went = _strategy_names(order.get('contributors')), order_venue(order.get('exchange'), e)
                 if _outcome_unknown(e):
                     # not throttled: every parked order is a different order
-                    got = park_or_halt(symbol, order.get('exchange'), e, sub_diff, reduce_only,
+                    got = park_or_halt(symbol, went, e, sub_diff, reduce_only,
                                        asset_spec, order.get('contributors'))
                     logging.error(f"order outcome unknown {symbol}: {e} — {got}")
                     if got == 'parked':
                         notices.append(('order_unconfirmed', _UNCONFIRMED_TG[_machine_lang()],
                                         {'symbol': symbol, 'strategy': _strategy_phrase(names),
                                          'strategy_en': _strategy_phrase_en(names),
-                                         'exchange': order.get('exchange') or ''}))
+                                         'exchange': went or ''}))
                     else:
                         keep_marker = True
                     failed = True
@@ -7743,7 +7765,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                 if not reduce_only:
                     extra['next_retry_at'] = seen.get('next_retry_at')
                 extra['_reject_leg'] = 'reduce' if reduce_only else 'entry'
-                _record_order_error(symbol, order.get('exchange'), e, extra=extra,
+                _record_order_error(symbol, went, e, extra=extra,
                                     repeat=notice is None)
                 if notice == 'first':
                     logging.error(f"order error {symbol}: {e}")
