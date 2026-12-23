@@ -295,6 +295,10 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     t("曲線:形狀對成這台電腦那一份(equity_usdt → equity、壞點濾掉、today 只留 pnl / start_equity、unrealized null、baseline_ts)",
       r.code === "OK" && r.curve.curve.length === 4 && r.curve.curve[0].equity === 1000 && r.curve.curve[0].ts === 100 && r.curve.currency === "USDT" && r.curve.baseline_ts === 100
       && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && !("anomalies" in r.curve));
+    // spec empty-no-sentences §3:now／total 照收;舊 api 沒帶、或形狀不對就不帶 total(不可以變成 0,整塊績效會消失)
+    { const ov = (o) => interpretOverview({ status: 200, body: ovBody(o) }, "USDT").curve, n = ov({ total: 1, now: { ts: 11000, equity_usdt: 2040 } });
+      t("曲線:now／total 照收(equity_usdt → equity);舊 api 或形狀不對 → 沒有 total 這一欄、now null", n.total === 1 && JSON.stringify(n.now) === '{"ts":11000,"equity":2040,"basis":"equity"}' && ov({ total: 0, now: null }).total === 0
+        && [{}, { total: null }, { total: "2" }, { total: -1 }, { total: 1.5 }].every((o) => !("total" in ov(o))) && [{}, { now: null }, { now: { ts: 11000, equity_usdt: null } }, { now: { ts: "x", equity_usdt: 1 } }, { now: 5 }].every((o) => ov(o).now === null), JSON.stringify(n)); }
     // spec overview-perf-and-flows C-7.1(Wei 裁權益畫整段):資金異動不再換 basis 切段,記號改由組合績效那一份標
     t("曲線:權益畫整段,資金異動不換 basis(一律 equity;api 的異動清單不轉,記號讀組合績效那一份)", r.curve.curve.map((p) => p.basis).join() === "equity,equity,equity,equity");
     t("曲線:今天的損益跨過資金異動時 api 回 null → today null(畫「—」,不是 0)", interpretOverview({ status: 200, body: ovBody({ today: { start_ts: 100, start_equity: 1000, net_flows: 0, pnl: null } }) }, "USDT").curve.today === null

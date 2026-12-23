@@ -478,11 +478,14 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     return out;
   }
   /* 給畫面的形狀(renderer/trade.js 的 trLoadCurve):curve 只含最後一次 reset 之後、現在這個帳戶的點。
-     today = 今天(本地時間)第一個可用基準到現在的損益;unrealized 本機帳戶讀取器沒有這一欄 → null,畫面顯示「—」。 */
+     today = 今天(本地時間)第一個可用基準到現在的損益;unrealized 本機帳戶讀取器沒有這一欄 → null,畫面顯示「—」。
+     total = 起算點之後的總筆數(裁區間之前);now = 現在的權益,畫面在區間只有一筆時拿來當線的終點,不寫進紀錄檔。
+     now 要跟紀錄同一種算法,對不上或讀不到就是 null:硬接會畫出假的漲跌(spec empty-no-sentences §3) */
+  const EQ_NOW_MAX_S = 360;   // 帳戶每分鐘讀一次(runtime local_daemon.ACCOUNT_EVERY_S);超過就是連幾輪都沒讀到,不能叫「現在」
   function equity({ days } = {}) {
     const rows = eqRead(); let from = 0;
     rows.forEach((r, i) => { if (r.reset) from = i + 1; });
-    const acc = liveAccount(status().report);
+    const st = status(), acc = liveAccount(st.report);
     let pts = rows.slice(from).filter((r) => !r.reset && typeof r.equity === "number" && isFinite(r.equity) && (!acc || r.venue === acc.venue));
     let fresh = true;   // 有這次綁定的點;沒有時曲線照舊畫沒帶 bound 的舊點,但起算點給 null(畫面送「現在」,不拿換綁前的歷史算績效)
     if (acc && acc.bound) { const i = pts.findIndex((r) => r.bound === acc.bound); fresh = i >= 0; pts = i >= 0 ? pts.slice(i).filter((r) => r.bound === acc.bound) : pts.filter((r) => !r.bound); }
@@ -497,9 +500,12 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     // 「昨天最後一點」太舊(app 好幾天沒開)就不是今天的基準:退到今天第一點;兩個都沒有 → 不報當日損益
     const start = (before && midS - before.ts <= 12 * 3600 ? before : null) || first || null;
     const today = acc && !acc.partial && start ? { pnl: acc.equity - start.equity, start_equity: start.equity } : null;
+    const total = pts.length, nowS = Math.floor(Date.now() / 1000), readAt = st.report && st.report.account && st.report.account.read_at;
+    const live = st.alive && acc && !acc.partial && typeof readAt === "number" && nowS - readAt <= EQ_NOW_MAX_S && (!total || (fresh && eqBasis(pts[total - 1]) === acc.basis));
     const d = days === "all" ? 3660 : Number(days) > 0 ? Math.min(Number(days), 3660) : 90;   // "all" = 總覽「全部」(全歷史)
     pts = pts.filter((r) => r.ts >= Date.now() / 1000 - d * 86400);
-    return { curve: pts.map((r) => ({ ts: r.ts, equity: r.equity, basis: eqBasis(r) })), currency: (acc && acc.currency) || "USDT", baseline_ts: baseline, today, unrealized: null };
+    return { curve: pts.map((r) => ({ ts: r.ts, equity: r.equity, basis: eqBasis(r) })), currency: (acc && acc.currency) || "USDT", baseline_ts: baseline, today, unrealized: null,
+      total, now: live ? { ts: nowS, equity: acc.equity, basis: acc.basis } : null };
   }
 
   /* 用戶在畫面上做的事(暫停 / 恢復 / 連接 / 解除)。雲端這些來自平台的事件流;電腦版沒有那一層,

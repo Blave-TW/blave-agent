@@ -158,13 +158,29 @@ const nb = { n: eq.curve.length, b: eq.baseline_ts };
 setup(BN, [{ ts: now - 7200, venue: "binance", equity: 50, basis: "wallets", currency: "USDT", bound: 1700000500 }, { ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT", bound: 1700000500 }]);
 eq = host2.equity({ days: 1 });
 ok("換綁後還沒有這次綁定的點:曲線照畫沒帶 bound 的舊點、baseline_ts 給 null;有了之後 = 這次綁定的第一點", nb.n === 1 && nb.b === null && eq.baseline_ts === now - 7200, J([nb, eq.baseline_ts]));
+// 曲線的 now／total(spec empty-no-sentences §3):now 要跟紀錄同一種算法,對不上就是 null——硬接會畫出假的漲跌
+{ const P1 = [{ ts: now - 40 * 86400, venue: "binance", equity: 50, basis: "wallets", currency: "USDT", bound: 1700000500 }, { ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT", bound: 1700000500 }];
+  const at = (o) => { const r = JSON.parse(fs.readFileSync(STATUS, "utf8")); fs.writeFileSync(STATUS, J({ ...r, ...o(r) })); return host2.equity({ days: 1 }); };
+  setup(BN, P1); const size0 = fs.statSync(HIST).size;
+  const a = host2.equity({ days: 1 }), b = host2.equity({ days: "all" });
+  ok("total = 起算點之後的總筆數,不受區間影響(1D 只剩 1 筆、total 仍是 2);now = 現在的整個帳戶、同口徑,而且不寫進紀錄檔", a.curve.length === 1 && a.total === 2 && b.curve.length === 2 && b.total === 2
+    && a.now && Math.abs(a.now.equity - TOTAL) < 1e-9 && a.now.basis === "wallets" && Math.abs(a.now.ts - Date.now() / 1000) < 5 && fs.statSync(HIST).size === size0, J([a, b]));
+  setup(BN, []); const z0 = host2.equity({ days: 1 });
+  ok("一筆都沒有:total 是 0(不是缺),now 照給", z0.total === 0 && z0.curve.length === 0 && !!z0.now, J(z0));
+  setup(BN, P1);
+  const stale = at((r) => ({ account: { ...r.account, read_at: now - 600 } })), noAt = at((r) => ({ account: { ...r.account, read_at: undefined } })), dead = at((r) => ({ account: { ...r.account, read_at: now }, daemon: { heartbeat_at: now - 600 } }));
+  setup(PART, P1); const part = host2.equity({ days: 1 }); setup({ ok: false }, P1); const bad = host2.equity({ days: 1 });
+  setup({ ok: true, equity: 71, currency: "USDT" }, P1); const basis = host2.equity({ days: 1 });
+  setup(BN, [{ ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT" }]); const rebound = host2.equity({ days: 1 });
+  ok("now 是 null:帳戶超過 6 分鐘沒讀到、沒有讀取時間、下單機沒在跑、錢包分佈沒讀全、帳戶讀不到、口徑跟最後一筆不同、還沒有這次綁定的點;total 照給",
+    [stale, noAt, dead, part, bad, basis, rebound].every((x) => x.now === null) && [stale, noAt, dead, part, bad, basis].every((x) => x.total === 2) && rebound.total === 1, J([stale.now, noAt.now, dead.now, part.now, bad.now, basis.now, rebound.now])); }
 host2.stop();
 fs.rmSync(BASE, { recursive: true, force: true });
 
 // 畫面:口徑換過的地方斷線;累積損益只從最後一段起算
 ok("曲線:口徑不同的相鄰兩點不連線(moveTo)", /i && p\.b === pts\[i - 1\]\.b \? ctx\.lineTo/.test(src));
 // spec overview-perf-and-flows A-6:累積損益只讀平台那條(這台電腦也有了),讀不到就說讀不到,不再本機推算
-ok("累積損益:只讀平台算好的那條;權益整段畫(口徑換過照舊斷線)", /const pts = isPnl \? srv\.pts : all;/.test(src) && /if \(isPnl && !srv\) \{/.test(src)
+ok("累積損益:只讀平台算好的那條;權益整段畫(口徑換過照舊斷線)", /const pts = isPnl \? \(srv \? srv\.pts : \[\]\) : all/.test(src) && /if \(isPnl && !srv\) \{/.test(src)
   && /\.map\(\(p\) => \(\{ t: p\.ts, v: p\.equity, b: p\.basis \|\| "equity" \}\)\)/.test(src));
 
 // 啟動確認框:機器端證明只碰帳本裡的部位(回報 self_ledger === true)才講「你自己開的倉不會動」;舊 lib 不講(它會平)

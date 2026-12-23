@@ -223,10 +223,7 @@ t("gate 多守一格:雲端 running 而且還有一支在等 → 中欄留在 #c
     && /if \(ENV\.cur !== "cloud"\) return null;/.test(eg) && /if \(kind === "running" && typeof hoPendingId === "function" && hoPendingId\(\)\) return "ready";/.test(eg)
     && /return kind !== "running" && kind !== "stopped" \? "gate" : null;/.test(eg)
     && /const pid = typeof hoPendingId === "function" \? hoPendingId\(\) : null;/.test(body) && !/hoCloudLive/.test(body + eg); })());
-t("那一態側欄出 side.cloud.emptyReady,其餘狀態整句不出(emptyGate 已刪);走 dataset.i18n,換語言時才不會被 applyI18n 還原",
-  /const sg = \$\("side-gate"\); sg\.hidden = !ready;/.test(trSrc)
-  && /if \(ready && sg\.dataset\.i18n !== "side\.cloud\.emptyReady"\) \{ sg\.dataset\.i18n = "side\.cloud\.emptyReady"; sg\.textContent = t\("side\.cloud\.emptyReady"\); \}/.test(trSrc)
-  && /"side\.cloud\.emptyReady":/.test(strings) && !/emptyGate/.test(trSrc + strings));
+t("側欄每一態都不寫字(中欄已經講了;spec empty-no-sentences §4 第 10 條)", !/side-gate|emptyReady|emptyGate/.test(trSrc + strings));
 t("那張卡:不畫賣點與價格、主鈕 data-k=\"main\"(登入回來焦點正好在它身上)、次鈕是［留在雲端］", (() => {
   const i = trSrc.indexOf("function envPaintEmpty("), ep = trSrc.slice(i, trSrc.indexOf("\n}\n", i));
   return /const ready = kind === "running" && !!pid;/.test(ep) && /view = ready \? "ready" : envOpenView\(/.test(ep)

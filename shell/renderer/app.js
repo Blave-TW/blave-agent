@@ -908,11 +908,9 @@ function mvBlock(mk) {
   sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", on ? "true" : "false"); sw.setAttribute("aria-labelledby", "mv-l"); sw.setAttribute("aria-describedby", "mv-tip");
   sw.disabled = out; sw.addEventListener("click", mvToggle);
   row.append(sw); wrap.append(row);
+  if (out) return wrap;   // 沒登入那一句在兩個開關上面,只出一次(connectPaint)
   const lead = mk("p", "priv-lead");
-  if (out) {
-    lead.append(t("mv.leadOut"));
-    const go = mk("button", "btn-quiet", t("mv.goLogin")); go.type = "button"; go.addEventListener("click", () => setCat("plan")); lead.append(go);
-  } else if (!on) {
+  if (!on) {
     if (!MV.pending) return wrap;   // 關著沒有說明;只有伺服器上的資料還沒刪成時要講
     lead.textContent = t("mv.leadPending");
   } else { wrap.append(mvQr(mk)); return wrap; }
@@ -1141,10 +1139,7 @@ function phBlock(mk) {
   sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", on ? "true" : "false"); sw.setAttribute("aria-labelledby", "ph-l"); sw.setAttribute("aria-describedby", "ph-tip");
   sw.disabled = out || (planless && !on); sw.addEventListener("click", phToggle);
   row.append(sw); wrap.append(row);
-  if (out) {
-    const lead = mk("p", "priv-lead", t("mv.leadOut")), go = mk("button", "btn-quiet", t("mv.goLogin")); go.type = "button"; go.addEventListener("click", () => setCat("plan")); lead.append(go);
-    wrap.append(lead); return wrap;
-  }
+  if (out) return wrap;   // 同 mvBlock:沒登入那一句在 connectPaint
   wrap.append(planless ? phPlanLead(mk) : phStatus(mk));
   // 主開關關著時整組不出。沒方案時有手機(或清單讀不到、要給重試)才出:配對不了,不叫人去配對
   if (on && (!planless || (PH_PHONES && (!PH_PHONES.ok || PH_PHONES.phones.length)))) wrap.append(phGroup(mk));
@@ -1226,13 +1221,19 @@ function connectCatSync() {
   b.hidden = !mvShown() && !phShown();   // 手機查看與手機對話各有自己的旗標,有一個開就要這一類
   if (b.hidden && b.getAttribute("aria-current") === "true") setCat("display");
 }
+function connectOutLead(mk) {
+  const lead = mk("p", "priv-lead", t("mv.leadOut")), go = mk("button", "btn-quiet", t("mv.goLogin")); go.type = "button";
+  go.addEventListener("click", () => setCat("plan")); lead.append(go); return lead;
+}
 function connectPaint() {
   const box = $("set-connect"); if (!box) return;
   const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const had = box.contains(document.activeElement), fid = had && document.activeElement.id;   // 整塊重畫:焦點照 id 還回去(開關、配對、各列的鈕都有 id)
   box.textContent = "";
-  const mv = mvBlock(mk); if (mv) box.append(mv);
-  const ph = phBlock(mk); if (ph) box.append(ph);   // 手機查看在上、手機對話在下;組間 32 不畫線
+  const mv = mvBlock(mk), ph = phBlock(mk);
+  if ((mv && !MV.signedIn) || (ph && !PH.signedIn)) box.append(connectOutLead(mk));   // 沒登入:兩個開關都停用,原因在上面講一次
+  if (mv) box.append(mv);
+  if (ph) box.append(ph);   // 手機查看在上、手機對話在下;組間 32 不畫線
   if (had) { const f = [fid && $(fid), $("ph-sw"), $("ph-plan-go"), $("mv-sw")].find((x) => x && !x.disabled); if (f) f.focus(); }
   phPlanTrack();
   setFocusGuard();

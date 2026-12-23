@@ -172,10 +172,10 @@ function box(extra) {
     ok("② Type B 搬上雲端:卡寫「雲端 新策略」與「沒有回測」", nb.length === 1 && nb[0].facts.no_bt === true && line(nb[0]) === "雲端新策略" + S.t("res.sep") + " | " + S.t("res.noBt"), JSON.stringify(nb) + line(nb[0] || {}));
     ok("② 沒帶 noBt(Type A/C 的搬運、一般回合)或清單說有回測 → 不寫「沒有回測」", [S.resCloudItems(new Map(), L(false), Date.now() - 1000, new Set(), new Set()), S.resCloudItems(new Map(), L(true), Date.now() - 1000, new Set(), new Set(), true)]
       .every((x) => x.length === 1 && x[0].facts.no_bt === undefined && line(x[0]) === "雲端新策略")); }
-  // J:組合策略(Type C)的回測沒有逐筆紀錄(只有成交次數):「進出場紀錄」分頁講這件事,不講成「沒有進出場」
+  // J:組合策略(Type C)的回測沒有逐筆紀錄(只有成交次數):整個「進出場紀錄」分頁不出(app.js rpShowTab),分頁裡只剩一句
   { const trJs = read("report-trades.js");
-    ok("J 進出場紀錄分頁:Type C(stats 有 benchmark_n 或 benchmark_bh 鍵)用自己的那一句,其餘照舊", /const isPf = !!stats && \(typeof stats\.benchmark_n === "number" \|\| "benchmark_bh" in stats\);/.test(trJs) && /t\(isPf \? "tr\.emptyPf" : "tr\.empty"\)/.test(trJs)
-      && /沒有逐筆進出場紀錄/.test(S.t("tr.emptyPf")) && /回測數據/.test(S.t("tr.emptyPf")) && S.t("tr.empty") === "這支策略沒有進出場紀錄。");
+    ok("J 沒有逐筆紀錄:分頁藏起來、停在它身上的退回回測數據;組合策略自己的那一句已退場", /if \(noTr && tab === "tr"\) B\.tab = tab = "bt";/.test(read("app.js")) && /if \(b\.dataset\.tab === "tr"\) b\.hidden = noTr;/.test(read("app.js"))
+      && !/emptyPf/.test(trJs + read("strings.js")) && S.t("tr.empty") === "這支策略沒有進出場紀錄。");
     // 0.1.12 實測 04a:SPY 日線的進出場紀錄全是「08:00」——日期當 UTC 午夜寫進來、照台北時間印。日線以上只印日期,而且用 UTC 取(UTC 以西也不退一天)
     const sb = { window: {} }; vm.createContext(sb); vm.runInContext(trJs, sb); const TP = sb.window.BlaveReport._tradesPure;
     ok("J 日線以上判準(stats.interval):1d / 1D / 24h / 3d / 7d / 1w / 1W / 1M → 只印日期;23h 以下、分線、缺 / 認不得 → 照舊印到分鐘",

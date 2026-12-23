@@ -281,7 +281,10 @@ function interpretOverview(res, currency) {
     .map((p) => ({ ts: p.ts, equity: p.equity_usdt, basis: "equity" }));
   const td = o.today && typeof o.today === "object" ? o.today : null;
   const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity } : null;
-  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null } };
+  // total(起算點之後的總筆數)、now(現在的權益):舊 api 沒有 total 就不帶這一欄,畫面照舊畫;不可以補 0,會讓整塊績效消失
+  const nw = o.now && typeof o.now === "object" && num(o.now.ts) != null && num(o.now.equity_usdt) != null ? { ts: o.now.ts, equity: o.now.equity_usdt, basis: "equity" } : null;
+  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null, now: nw,
+    ...(Number.isInteger(o.total) && o.total >= 0 ? { total: o.total } : {}) } };
 }
 
 /* 組合績效的回應 → { code, perf }(純函式;雲端與「這台電腦」兩側共用這一份白名單)。只有 200 + `performance.metrics` 物件

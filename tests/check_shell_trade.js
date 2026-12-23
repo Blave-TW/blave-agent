@@ -1518,10 +1518,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trPnlSegments([{ t: 0, v: 5 }]).length === 0 && trPnlSegments([]).length === 0);
     ok("PnL 線段:時間差再大也照連(沒有缺口規則)", trPnlSegments([{ t: 0, v: 1 }, { t: 1e6, v: 2 }]).length === 1);
     const draw = fnS("trDrawCurve");
-    ok("曲線不斷線:畫圖不看缺口、沒有孤立點;圖下不再出「沒開著的時段」那一句(Wei 0.1.8)", !/TR_GAP_S|arc\(/.test(draw) && !/TR_GAP_S|gapNote/.test(src)
+    ok("曲線不斷線:畫圖不看缺口,圓點只有終點是現在或只有一點時才畫(spec empty-no-sentences §1.3);圖下不再出「沒開著的時段」那一句(Wei 0.1.8)", !/TR_GAP_S/.test(draw) && (draw.match(/arc\(/g) || []).length === 1 && /if \(!end\.now && pts\.length > 1\) return;/.test(draw) && !/TR_GAP_S|gapNote/.test(src)
       && /if \(!isPnl\) \{[\s\S]*?trToken\("--color-data-1"\)[\s\S]*?return;\n\s*\}/.test(draw));
-    ok("曲線 canvas 字 12px、讀 --font-mono(canon type.md canvas;字全是數字與時間),先設字級再量字;右軸欄跟著最寬的刻度字走,不是固定 72",
-      /ctx\.font = "12px " \+ trToken\("--font-mono"\);/.test(draw) && (draw.match(/ctx\.font =/g) || []).length === 1
+    ok("曲線 canvas 字 12px、讀 --font-mono(canon type.md canvas),只有右下角「現在」換 --font-sans(漢字不進 mono),先設字級再量字;右軸欄跟著最寬的刻度字走,不是固定 72",
+      /ctx\.font = "12px " \+ trToken\("--font-mono"\);/.test(draw) && (draw.match(/ctx\.font =/g) || []).length === 2 && /if \(live\) ctx\.font = "12px " \+ trToken\("--font-sans"\);/.test(draw)
       && draw.indexOf('ctx.font = "12px') >= 0 && draw.indexOf('ctx.font = "12px') < draw.indexOf("measureText")
       && /const labelW = labels\.reduce\(\(m, s\) => Math\.max\(m, ctx\.measureText\(s\)\.width\), 0\);/.test(draw)
       && /padR = Math\.min\(Math\.max\(72, Math\.ceil\(labelW\) \+ 8\), Math\.floor\(W \* 0\.4\)\)/.test(draw) && /ctx\.fillText\(labels\[i\], W - padR \+ 6, y \+ 4\);/.test(draw));
@@ -1639,7 +1639,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
     const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
     ok("2-4 A′ 不再叫人去事件列找原因(事件列從來不印 halt.reason);改成請 agent 查", ["tr.haltReasonAll", "tr.cloud.haltReasonUnconfirmed"].every((k) => !/事件列/.test(get("zh", k)) && !/Events/.test(get("en", k)) && /agent/.test(get("zh", k)) && /agent/.test(get("en", k))));
-    ok("§3-5 累積損益圖讀屏唸「累積損益曲線」,權益照舊", /t\(isPnl \? "tr\.ov\.curveAriaPnl" : "tr\.ov\.curveAria", \{/.test(src) && /^累積損益曲線/.test(get("zh", "tr.ov.curveAriaPnl")) && /^Cumulative PnL curve/.test(get("en", "tr.ov.curveAriaPnl")));
+    ok("§3-5 累積損益圖讀屏唸「累積損益曲線」,權益照舊", /t\(isPnl \? "tr\.ov\.curveAriaPnl" : line \? "tr\.ov\.curveAria" : /.test(src) && /^累積損益曲線/.test(get("zh", "tr.ov.curveAriaPnl")) && /^Cumulative PnL curve/.test(get("en", "tr.ov.curveAriaPnl")));
     const head = (fnS("trPaintHeadText") + fnS("trPaintHead"));
     ok("§3-8 暫停收斂放開後焦點還回主鈕(停在標題或掉到 body 都不行);只在先前停過焦點時才動", /if \(!flying && TR\.focusParked\) \{ TR\.focusParked = false; const ae = document\.activeElement; if \(!b\.disabled && \(!ae \|\| ae === document\.body \|\| ae === \$\("tr-h"\)\)\) b\.focus\(\); \}/.test(head));
     const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8");
@@ -2174,8 +2174,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     { const all = paint(bag("cloud", { curve: { code: "OK", curve: [], currency: "USDT", baseline_ts: null, today: null, unrealized: null, anomalies: [] } }));
       const one = paint(bag("cloud", { curve: { code: "OK", curve: [{ ts: now - H, equity: 5, basis: "flow0" }], currency: "USDT", baseline_ts: now - H, today: null, unrealized: null, anomalies: [] } }));
       const oneL = paint(bag("local", { curve: { ...LOCAL, curve: [{ ts: now - H, equity: 5, basis: "wallets" }], today: null } }));
-      ok("雲端:讀到了但沒有點 →「還沒有權益快照」(雲端那句,主機自己記);只有一筆 →「紀錄還不夠畫曲線」雲端那句(設計稽核 v030 S6:本機／雲端各一句);當日損益是「—」不是 0", states(all).join() === "tr.ov.emptyCloud" && !canvasOf(all) && dayCell(all).textContent === "—"
-        && states(one).join() === "tr.ov.emptyBaselineCloud" && !canvasOf(one) && states(oneL).join() === "tr.ov.emptyBaseline" && !canvasOf(oneL), J([states(one), states(oneL)])); }
+      ok("舊 api 沒帶 total:沒有點 →「這段期間沒有紀錄。」一句,不整塊藏掉;只有一筆 → 照畫、沒有句子;當日損益是「—」不是 0", states(all).join() === "tr.ov.emptyBaseline" && !canvasOf(all) && dayCell(all).textContent === "—"
+        && states(one).join() === "" && !!canvasOf(one) && states(oneL).join() === "" && !!canvasOf(oneL), J([states(all), states(one), states(oneL)])); }
     { const all = paint(bag("cloud", { curve: { code: "UNREACH", curve: [] }, curveErr: true }));
       ok("雲端:讀不到 →「讀不到」那一句(不是「還沒有紀錄」),當日損益「—」不上色、沒有 0.00", states(all).join() === "tr.ov.curveUnreach" && !canvasOf(all) && dayCell(all).textContent === "—" && dayCell(all).className.includes("na") && !flat(box).some((n) => /0\.00/.test(n.text)));
       const ld = paint(bag("cloud", { curve: null }));
@@ -2228,7 +2228,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
       // spec C-10.1:作廢的七個字串兩語都拿掉(權益畫整段、hover 第三行拿掉);basisNote 留著(那是這台電腦口徑換過,不是資金異動)
       const gone = ["tr.ov.flowNote", "tr.ov.flowTip", "tr.ov.flowWait", "tr.ov.pnlAnom", "tr.ov.vsStart", "tr.ov.vsSeg", "tr.ov.vsBasis"];
-      ok("讀不到那一句講「讀不到」不講「沒有紀錄」;C-10.1 作廢的七個字串兩語都不在、原文也不再引用;basisNote 留著", /讀不到/.test(get("zh", "tr.ov.curveUnreach")) && /不代表沒有紀錄/.test(get("zh", "tr.ov.curveUnreach")) && /Can’t read/.test(get("en", "tr.ov.curveUnreach"))
+      ok("讀不到那一句只講「讀不到」(後半「不代表沒有紀錄」拿掉,spec empty-no-sentences §4 第 8 條);C-10.1 作廢的七個字串兩語都不在、原文也不再引用;basisNote 留著", /讀不到/.test(get("zh", "tr.ov.curveUnreach")) && !/沒有紀錄/.test(get("zh", "tr.ov.curveUnreach")) && /Can’t read/.test(get("en", "tr.ov.curveUnreach"))
         && gone.every((k) => get("zh", k) === null && get("en", k) === null && !src.includes('"' + k + '"')) && !!get("zh", "tr.ov.basisNote")); }
     ok("hover 小卡沒有第三行(相對起點的差額拿掉,C-7.2);多的是回撤那一列與出入金那一列", !/vsSeg|vsBasis|vsStart/.test(cutF("trOvCurve")) && /t\("tr\.ov\.ddRow"/.test(cutF("trOvCurve")) && /trFlHoverLine\(m\.row, multi\)/.test(cutF("trOvCurve")));
     ok("登出:curve 與 curveErr、perf 與 perfErr 一起清", /C\.ov\.curve = null; C\.ov\.ui = \[\]; C\.ov\.uiErr = false; C\.ov\.curveErr = false; C\.ov\.perf = null; C\.ov\.perfErr = false;/.test(src) && /curve: null, curveErr: false, perf: null, perfErr: false,/.test(src));
@@ -2240,7 +2240,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const miss = need.filter((k) => !en.has(k) || !zh.has(k));
       ok("組合績效的 reason 表那幾個 key(map 裡放的、t(\"…\") 掃不到)兩語都在:" + (miss.join() || "無缺"), miss.length === 0);
       // 有沒有這一段看 TR.ov.gate(trLoadCurve 判的那一態);這台電腦與雲端的差只在讀不到那一句、交易次數、「自 MM/DD 起算」(trOvLocal)
-      ok("trOvPerf 原文沒有 TR.env 分支(有沒有這一段看 TR.ov.gate)", !/TR\.env/.test(cutF("trOvPerf")) && /if \(gate !== "on" && gate !== "login" && gate !== "off"\) return frag;/.test(cutF("trOvPerf"))); } }
+      ok("trOvPerf 原文沒有 TR.env 分支(有沒有這一段看 TR.ov.gate)", !/TR\.env/.test(cutF("trOvPerf")) && /if \(TR\.ov\.gate !== "on" \|\| trOvFew\(TR\)\) return frag;/.test(cutF("trOvPerf"))); } }
   /* ── 選擇策略 picker(spec-desktop-strategy-picker,照雲端工作頁 psOpen / psApply;Wei 09-24 採納 §13 三條偏離)──
      純邏輯直接跑;trNames / 表空狀態用 vm 帶假 DOM 跑真的 trAmountTable;接線用原文的字面查。 */
   { const vm = require("vm"), R = path.join(__dirname, "..", "shell", "renderer");
@@ -2376,10 +2376,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const vals = (b) => Object.fromEntries([...b.matchAll(/^\s*("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),?$/gm)].map((m) => [JSON.parse(m[1]), JSON.parse(m[2])]));
       const en = vals(block("en")), zh = vals(block("zh")), keys = ["tr.pick", "tr.pick.title", "tr.pick.hint", "tr.pick.ok", "tr.pick.empty", "tr.pick.gone", "tr.pick.noneChosen"];
       // 0.1.24(設計稽核必改 4,同網頁):兩種模式的標題都是「選擇策略」、提示句拿掉(優化是試算,不會進金額表)
-      ok("i18n:tr.pick.* 兩語都在;標題 = 「選擇策略」(同鈕名);提示句退場;gone 的 en 講 this computer;noneChosen 指向「選擇策略」那顆鈕",
+      ok("i18n:tr.pick.* 兩語都在;標題 = 「選擇策略」(同鈕名);提示句退場;gone 的 en 講 this computer;noneChosen 只講狀態、不點名旁邊那顆鈕(spec empty-no-sentences §4 第 13 條)",
         keys.filter((k) => k !== "tr.pick.hint").every((k) => en[k] && zh[k]) && !zh["tr.pick.hint"] && !en["tr.pick.hint"] && zh["tr.pick.title"] === zh["tr.pick"] && en["tr.pick.title"] === en["tr.pick"]
         && /this computer/.test(en["tr.pick.gone"]) && !/server/.test(en["tr.pick.gone"])
-        && zh["tr.pick.noneChosen"].indexOf("「" + zh["tr.pick"] + "」") >= 0 && en["tr.pick.noneChosen"].indexOf(en["tr.pick"]) >= 0 && zh["tr.pick.ok"] === "確定" && en["tr.pick.ok"] === "Done"); } }
+        && zh["tr.pick.noneChosen"] === "還沒有選策略。" && en["tr.pick.noneChosen"] === "No strategies picked yet." && zh["tr.pick.ok"] === "確定" && en["tr.pick.ok"] === "Done"); } }
   /* ── 0.1.12 市場檢查出貨前整個拿掉:框、金額表、被拒那一句都不看市場;舊開發版機器的報告就算還帶 market_gate 也不理 ── */
   { const vm = require("vm");
     const cutF = (n) => { const i = src.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error("no " + n); };
@@ -2769,7 +2769,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const labels = src.slice(src.indexOf("/* 事件列上的策略名稱"), src.indexOf("\n\n/* ── 開/關視圖")).replace(/^const /gm, "var ");
     vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "\n" + labels + "\n" + src.slice(src.indexOf("const TR_EV_P1 = ["), src.indexOf("function trOvEvents(")).replace(/^const /gm, "var ")
       + src.match(/^let trHistTipEl = [^\n]*/m)[0].replace(/^let /, "var ") + "\n"
-      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFrom"].map(cutF).join("\n"), ctx);
+      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFew", "trOvDays", "trOvFrom"].map(cutF).join("\n"), ctx);
     const now = Math.floor(Date.now() / 1000);
     const CAP = { ts: now - 60, action: "BUY", symbol: "TX2610", exchange: "capital", signed_diff: 2, legs: [{ executed_qty: 2, fill_price: 23000 }] };
     const CAP_SPEC = { ts: now - 50, action: "SELL", symbol: "TMF", exchange: "paper", asset_spec: { type: "futures_contracts", contract_value: 10 }, signed_diff: -3, legs: [] };

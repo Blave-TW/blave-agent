@@ -113,12 +113,14 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     && !cls(lg, "ov-dd").length && !cls(lg, "ov-mon").length && !cls(lg, "ov-fl").length && !cls(lg, "ov-modes").length && lg.some((n) => n.tag === "canvas"));
   const b = btns.find((x) => x.textContent === "tr.ov.perf.login"); tracked.length = 0; ctx.planSignIn = () => tracked.push("signin"); b.on.click();
   ok("〔登入看績效〕:記 ov_perf_login、走 planSignIn(不先開設定)", J(tracked) === J(["ov_perf_login", "signin"]));
-  const off = paint(bag("local", { gate: "off" })), ob = off.find((n) => n.tag === "button" && n.textContent === "tr.ov.perf.goSettings");
-  ok("這台電腦上傳關著:區標題下一句 +〔去設定〕;其餘同未登入", !!ob && texts(off, "ov-off").join().startsWith("tr.ov.perf.uploadOff") && !cls(off, "perf-stats").length && !cls(off, "ov-modes").length);
+  const off = paint(bag("local", { gate: "off" })), ob = off.find((n) => n.tag === "button" && n.textContent === "tr.ov.perf.uploadOn");
+  const row = (a, k) => cls(a, "pf-sec").find((s) => flat(s).some((n) => n.textContent === k)), oneRow = (a, k) => !!row(a, k) && texts(flat(row(a, k)), "label").join() === "tr.ov.perf.label" && cls(flat(row(a, k)), "ov-ranges").length === 1;
+  ok("這台電腦未登入／上傳關著(≥ 2 筆):標題、那一顆鈕、區間鈕同一行,底下是曲線,沒有說明句", oneRow(lg, "tr.ov.perf.login") && oneRow(off, "tr.ov.perf.uploadOn") && [lg, off].every((a) => !cls(a, "pf-state").some((n) => /perf/.test(n.textContent)) && texts(a, "label").filter((x) => x === "tr.ov.perf.label").length === 1));
+  ok("這台電腦上傳關著:〔開啟上傳看績效〕;其餘同未登入", !!ob && !cls(off, "perf-stats").length && !cls(off, "ov-modes").length);
   tracked.length = 0; let opened = null; ctx.setOpen = () => ({ then: (f) => { opened = "open"; f(); } }); ctx.setCat = (c) => { opened += ":" + c; }; ob.on.click();
-  ok("〔去設定〕:記 ov_perf_upload、開設定 › 連結(手機查看那個開關在那一類)", J(tracked) === J(["ov_perf_upload"]) && opened === "open:connect");
+  ok("〔開啟上傳看績效〕:記 ov_perf_upload、開設定 › 連結(手機查看那個開關在那一類)", J(tracked) === J(["ov_perf_upload"]) && opened === "open:connect");
   const hid = paint(bag("local", { gate: "hidden" })), none = paint(bag("local", { gate: null }));
-  ok("平台旗標關／還沒判出來:整塊不畫、連區標題都不出;不出〔去設定〕", [hid, none].every((a) => !texts(a, "label").includes("tr.ov.perf.label") && !a.some((n) => n.textContent === "tr.ov.perf.goSettings")));
+  ok("平台旗標關／還沒判出來:整塊不畫、連區標題都不出;不出〔開啟上傳看績效〕", [hid, none].every((a) => !texts(a, "label").includes("tr.ov.perf.label") && !a.some((n) => n.textContent === "tr.ov.perf.uploadOn")));
   const un = paint(bag("local", { gate: "on", perfErr: true })), uc = paint(bag("cloud", { gate: "on", perfErr: true }));
   ok("讀不到:這台電腦那一句拿掉「雲端的」(perfUnreachLocal),雲端照舊 perfUnreach", texts(un, "pf-state").includes("tr.ov.perfUnreachLocal") && texts(uc, "pf-state").includes("tr.ov.perfUnreach") && !texts(uc, "pf-state").includes("tr.ov.perfUnreachLocal")); }
 { const all = paint(bag("local", { gate: "on", perf: PERF })), grid = cls(all, "perf-stats")[0], stats = cls(flat(grid), "stat"), more = cls(all, "ov-mi");
@@ -173,6 +175,53 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const m2 = marks({ ...PERF, markable_venues: ["president", "capital"], flows: [ROW({ ts: now - 86400 })] }, series);
   ok("記號:帳號不只一所時前面加所名", /^\S+ tr\.fl\.type\.out$/.test(m2[0].label), m2[0] && m2[0].label); }
 
+// ── ② 之二:紀錄還不到兩筆(spec empty-no-sentences-2026-12-23 §1–§2)。空的位置不放說明句:有數字就先畫,沒有就整塊不出 ──
+{ const P0 = { ts: now - 3600, equity: 1000, basis: "wallets" }, NOW = { ts: now, equity: 990, basis: "wallets" };
+  const LC = (o) => ({ ...LOCAL, currency: "TWD", ...o }), few = (env, curve, o = {}) => paint(bag(env, { gate: env === "cloud" ? "on" : "login", curve: LC(curve), total: curve.total, ...o }));
+  const drawn = []; ctx.trDrawCurve = (c, pts, pnl, o) => drawn.push({ pts, pnl, marks: o.marks.length });
+  const place = ctx.trOvPlaceMarks; ctx.trOvPlaceMarks = () => {};
+  // 圖在下一格才畫(requestAnimationFrame):有 canvas 時替它叫那一下(TR.ov.remark)
+  const last = (a) => { drawn.length = 0; const g = a(), c = g.filter((n) => n.tag === "canvas"); if (c.length) { c.forEach((x) => { x.isConnected = true; }); ctx.TR.ov.remark(); } return { g, d: drawn[0] || null }; };
+  const flatCv = (a) => a.filter((n) => n.tag === "canvas"), ctl = (a) => [cls(a, "rng").length, cls(a, "perf-stats").length, cls(a, "ov-more").length, cls(a, "ov-mon").length, cls(a, "ov-dd").length, cls(a, "ov-fl").length, a.filter((n) => n.tag === "button" && /perf\.(login|uploadOn)$/.test(n.textContent)).length].join();
+  const gone = (a) => !texts(a, "label").includes("tr.ov.perf.label") && !flatCv(a).length && ctl(a) === "0,0,0,0,0,0,0" && !cls(a, "pf-state").some((n) => /tr\.ov\.(empty|curve|perf)/.test(n.textContent));
+  const titleTip = (a) => { const i = a.findIndex((n) => n.tag === "button" && n.textContent === "tr.ov.perf.label"); return i < 0 ? null : a[i + 1].textContent; };
+  const one = last(() => few("local", { curve: [P0], now: NOW, total: 1 })), oneC = last(() => few("cloud", { curve: [{ ...P0, basis: "equity" }], now: { ...NOW, basis: "equity" }, total: 1 }, { perf: { ...PERF, flows: [] } }));
+  ok("只有一筆、讀得到現在:從第一筆畫到現在,兩端都是真的數字(1000 → 990,不拉平);標題帶提示;沒有區間鈕、模式鈕、六格、登入鈕、月報酬、出入金,也沒有任何一句話",
+    one.d && J(one.d.pts.map((p) => [p.t, p.v, !!p.now])) === J([[P0.ts, 1000, false], [now, 990, true]]) && flatCv(one.g).length === 1 && titleTip(one.g) === "tr.ov.recTip" && ctl(one.g) === "0,0,0,0,0,0,0" && !cls(one.g, "pf-state").some((n) => /tr\.ov\.(empty|perf|curve)/.test(n.textContent))
+    && flatCv(one.g)[0].attrs["aria-label"].startsWith("tr.ov.curveAriaNow") && titleTip(oneC.g) === "tr.ov.recTipCloud" && oneC.d && oneC.d.pts.length === 2 && ctl(oneC.g) === "0,0,0,0,0,0,0", J([one.d, titleTip(one.g), ctl(one.g), ctl(oneC.g)]));
+  ok("一筆、出入金有列:照畫(沒有列時才整塊不出)", cls(few("cloud", { curve: [{ ...P0, basis: "equity" }], now: null, total: 1 }, { perf: PERF }), "ov-fl").length === 1);
+  const dot = last(() => few("local", { curve: [P0], now: null, total: 1 })), other = last(() => few("local", { curve: [P0], now: { ...NOW, basis: "equity" }, total: 1 }));
+  ok("只有一筆、讀不到現在(或口徑不同):只畫那一點,不補一點、不拉平;不出句子", [dot, other].every((x) => x.d && x.d.pts.length === 1 && x.d.pts[0].v === 1000) && flatCv(dot.g)[0].attrs["aria-label"].startsWith("tr.ov.curveAriaOne") && !cls(dot.g, "pf-state").some((n) => /tr\.ov\.(empty|curve)/.test(n.textContent)), J([dot.d, other.d]));
+  ok("一個數字都沒有、或唯一那一筆早於 1M:連標題都沒有(未登入、上傳關著、雲端都一樣)", ["login", "off", "on", "hidden"].every((gate) => gone(few("local", { curve: [], now: NOW, total: 0 }, { gate }))) && gone(few("cloud", { curve: [], now: null, total: 0 }, { perf: { ...PERF, flows: [] } }))
+    && gone(few("local", { curve: [{ ...P0, ts: now - 40 * 86400 }], now: NOW, total: 1 })) && gone(few("local", { curve: [], now: null, total: 0 }, { curveErr: true })));
+  const d1 = last(() => few("local", { curve: [], now: NOW, total: 5 }, { days: 1 }));
+  ok("總共五筆、選的區間沒有:「這段期間沒有紀錄。」一句,區間鈕留著(切得回去)、不拿現在畫一點", texts(d1.g, "ov-none").join() === "tr.ov.emptyBaseline" && cls(d1.g, "ov-ranges").length === 1 && !flatCv(d1.g).length && !d1.d);
+  const r1 = last(() => few("local", { curve: [P0], now: NOW, total: 5 }, { days: 1 })), two = last(() => few("local", { curve: [{ ...P0, ts: now - 7200 }, P0], now: NOW, total: 2 }));
+  ok("總共五筆、選的區間一筆:接到現在、區間鈕留著;兩筆以上不接現在", r1.d && r1.d.pts.length === 2 && r1.d.pts[1].now === true && cls(r1.g, "ov-ranges").length === 1 && two.d && two.d.pts.length === 2 && !two.d.pts.some((p) => p.now), J([r1.d, two.d]));
+  const pm = bag("cloud", { gate: "on", mode: "pnl", perf: PERF, curve: LC({ curve: [{ ...P0, basis: "equity" }], now: { ...NOW, basis: "equity" }, total: 1 }), total: 1 }), pn = last(() => paint(pm));
+  ok("存著累積損益、只有一筆:照畫權益,存著的模式不改掉(滿兩筆回到原本那個)", pn.d && pn.d.pnl === false && pn.d.pts[0].v === 1000 && pm.ov.mode === "pnl");
+  const p1 = last(() => paint(bag("cloud", { gate: "on", mode: "pnl", perf: { ...PERF, pnl_curve: [{ ts: now - 3600, pnl: -5 }] }, curve: LC({ curve: [P0], now: NOW, total: 9 }), total: 9 })));
+  ok("累積損益:只畫平台那條,區間內一點就畫一點,不接現在", p1.d && p1.d.pnl === true && p1.d.pts.length === 1 && p1.d.pts[0].v === -5, J(p1.d));
+  const er = few("cloud", { curve: [], total: 1 }, { curveErr: true });
+  ok("讀不到、已知只有一筆:標題帶提示 + 讀不到那一句,沒有控制項;讀不到、不知道幾筆:照舊(控制項留著)", titleTip(er) === "tr.ov.recTipCloud" && cls(er, "pf-state").some((n) => n.textContent === "tr.ov.curveUnreach") && ctl(er) === "0,0,0,0,0,0,0"
+    && cls(few("cloud", { curve: [] }, { curveErr: true }), "ov-ranges").length === 1);
+  const old = last(() => few("local", { curve: [P0], total: undefined }));
+  ok("舊 api 沒帶 total:當兩筆以上,標題、區間鈕照舊,不整塊消失", cls(old.g, "ov-ranges").length === 1 && texts(old.g, "label").includes("tr.ov.perf.label"));
+  { const sigs = [], keep = ctx.trShould; ctx.trShould = (k, x, d) => { sigs.push(J(d)); return true; };
+    const twice = (curve, total) => { const at = Date.now(); sigs.length = 0; for (const k of [0, 60]) paint(bag("local", { gate: "login", at, curve: LC({ ...curve, now: { ...NOW, ts: NOW.ts + k } }), total })); return sigs[0] === sigs[1]; };
+    ok("重畫判準:畫得到現在時,現在變了就重畫;沒畫到時不因為現在換了時間就整片重建", twice({ curve: [P0] }, 1) === false && twice({}, 5) === true); ctx.trShould = keep; }
+  ctx.trDrawCurve = () => {}; ctx.trOvPlaceMarks = place; }
+// ── ② 之三:真的 trDrawCurve(記下每一筆下筆):終點是現在 → 右下角「現在」用 sans、一顆實心圓點;只有一點 → 圓點在最左、右下角不寫、不連線;兩筆紀錄 → 沒有圓點 ──
+{ const draw = (pts, pnl) => { const log = [], st = {}; const g = new Proxy(st, { get: (o, k) => (k === "measureText" ? (x) => ({ width: String(x).length * 7 }) : k in o ? o[k] : (...a) => log.push([k, ...a, st.font, st.fillStyle])), set: (o, k, v) => { o[k] = v; return true; } });
+    const c = { window: { devicePixelRatio: 1 }, TR: { ov: {} }, trToken: (n) => n, trFmt2: (v) => v.toFixed(2), t: (k) => k, trOvStamp: (x) => "S" + x, trOvMarkLayout: () => [], trPnlSegments: P.trPnlSegments };
+    vm.createContext(c); vm.runInContext(src.match(/^const TR_CURVE_MIN_FRAC = [^\n]*/m)[0].replace(/^const/, "var") + "\n" + cutF("trCurveRange") + "\n" + cutF("trDrawCurve") + "\nthis.f = trDrawCurve;", c);
+    c.f({ clientWidth: 400, clientHeight: 240, getContext: () => g }, pts, pnl, {}); return { log, n: (k) => log.filter((x) => x[0] === k), low: log.filter((x) => x[0] === "fillText" && x[3] === 234) }; };
+  const A = { t: 100, v: 1000, b: "w" }, a = draw([A, { t: 3700, v: 990, b: "w", now: true }]), b = draw([A]), c = draw([A, { t: 3700, v: 990, b: "w" }]), d = draw([{ t: 100, v: -5 }], true);
+  ok("畫圖:接到現在的那條,右下角寫「現在」(--font-sans)、左下角寫那一筆的時間(--font-mono)、終點一顆半徑 3 的實心圓點(--color-data-1)",
+    J(a.low.map((x) => [x[1], x[4]])) === J([["S100", "12px --font-mono"], ["tr.ov.now", "12px --font-sans"]]) && a.n("arc").length === 1 && a.n("arc")[0][3] === 3 && a.n("fill")[0][2] === "--color-data-1" && a.n("arc")[0][1] > 300, J([a.low, a.n("arc")]));
+  ok("畫圖:只有一點,圓點在最左邊、不連線、右下角不寫;兩筆真的紀錄沒有圓點、右下角寫時間;累積損益一點照正負色",
+    b.n("arc").length === 1 && b.n("arc")[0][1] === 8 && J(b.low.map((x) => x[1])) === '["S100"]' && c.n("arc").length === 0 && J(c.low.map((x) => x[1])) === '["S100","S3700"]' && d.n("fill")[0][2] === "--color-redText", J([b.log.length, b.n("arc"), c.low, d.n("fill")])); }
+
 // ── ③ trLoadCurve 這台電腦那一邊 ──
 (async () => {
   const load = async (mv, perfReply) => { const seen = []; const b = bag("local", { curve: null, gate: null });
@@ -187,6 +236,11 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   { const b = bag("cloud", { curve: null }); const seenE = []; b.api = { tradeEquity: async () => LOCAL, tradePerformance: async () => PERF, tradeEvents: async (q) => { seenE.push(q); return { code: "OK", events: [] }; } };
     b.ov.days = "all"; ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx);
     ok("「全部」:曲線與績效送 all、事件列固定 90 天;雲端 gate 恆 on", J(seenE) === '[{"days":90}]' && b.ov.gate === "on" && b.ov.perf === PERF); }
+  { const asked = [], b = bag("cloud", { curve: null, days: 1, total: 1 }); let total = 1; const P1 = { ts: now - 3600, equity: 1000, basis: "equity" };
+    b.api = { tradeEquity: async (q) => { asked.push(q.days); return { ...LOCAL, curve: [P1], total }; }, tradePerformance: async () => PERF, tradeEvents: async () => ({ code: "OK", events: [] }) };
+    ctx.TR = b; await vm.runInContext("TR = this.TR; trLoadCurve()", ctx); const few1 = J(asked); total = 2; asked.length = 0; await vm.runInContext("trLoadCurve()", ctx); const more = J(asked);
+    b.api.tradeEquity = async () => { throw new Error("x"); }; await vm.runInContext("trLoadCurve()", ctx);
+    ok("不到兩筆照 1M 抓,他選過的區間(1D)不改掉,滿兩筆就回到 1D 重抓;讀不到時記得上一次有幾筆", few1 === "[30]" && more === "[30,1]" && b.ov.days === 1 && b.ov.total === 2 && b.ov.curveErr === true, J([few1, more, b.ov.total])); }
   // 原文:重畫判準、登入／開關換了就重讀、小框開著不重畫、寫入走 flowSend 帶 since
   const po = cutF("trPaintOver");
   ok("trPaintOver:登入／上傳開關換了就把 at 歸零(不等 60 秒);小框開著不重畫;重畫判準吃 gate／更多指標／出入金表展開／選中",
@@ -206,8 +260,8 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
   const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), block = (n) => S.split(`  ${n}: {`)[1].split("\n  },")[0];
   const vals = (b) => Object.fromEntries([...b.matchAll(/^\s*("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),?$/gm)].map((m) => [JSON.parse(m[1]), JSON.parse(m[2])]));
   const zh = vals(block("zh")), en = vals(block("en"));
-  const SPEC = { "tr.ov.perf.cum": "累積報酬", "tr.ov.perf.curDd": "目前回撤", "tr.ov.perf.win": "獲利日比例", "tr.ov.perf.more": "更多指標", "tr.ov.perf.login": "登入看績效", "tr.ov.perf.goSettings": "去設定",
-    "tr.ov.perf.uploadOff": "上傳關著，這台電腦的績效算不出來。", "tr.ov.perfUnreachLocal": "現在讀不到組合績效，稍後會再試。", "tr.ov.perf.sinceTip": "績效從這台電腦開始上傳那天算起。",
+  const SPEC = { "tr.ov.perf.cum": "累積報酬", "tr.ov.perf.curDd": "目前回撤", "tr.ov.perf.win": "獲利日比例", "tr.ov.perf.more": "更多指標", "tr.ov.perf.login": "登入看績效", "tr.ov.perf.uploadOn": "開啟上傳看績效", "tr.ov.perf.gating": "—",
+    "tr.ov.recTip": "每整點記一次，電腦版要開著。", "tr.ov.recTipCloud": "主機每整點記一次。", "tr.ov.now": "現在", "tr.ov.emptyBaseline": "這段期間沒有紀錄。", "tr.ov.perfUnreachLocal": "現在讀不到組合績效，稍後會再試。", "tr.ov.perf.sinceTip": "績效從這台電腦開始上傳那天算起。",
     "tr.ov.mon": "月報酬", "tr.ov.monTip": "每個月的報酬，已扣掉出入金。當月算到今天。", "tr.fl.notFlowBtn": "不是出入金，算進損益", "tr.fl.pendingNote": "同一時間還有一筆沒標，標完才生效。",
     "tr.fl.changed": "這天後來又有異動，再確認一次。", "tr.fl.dayTip": "台北時間早上 8 點換日。", "tr.fl.dateTip": "早上 8 點前的出入金算前一天（台北時間）。", "tr.fl.amtTip": "同一天有入也有出，填相減後的淨額。",
     "tr.fl.why.auto": "交易所的出入金紀錄，不能改。", "tr.fl.why.venueChange": "連接或解除連接交易所造成的，不算損益。", "tr.fl.why.paper": "模擬帳戶不能標出入金。", "tr.fl.why.range": "超過 97 天，改不了。",

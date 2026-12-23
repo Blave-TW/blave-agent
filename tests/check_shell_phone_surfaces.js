@@ -136,7 +136,7 @@ const t = (k, v) => (v ? k + JSON.stringify(v) : TPL[k] || k);
     ok("槽的順序:沒方案排在開啟失敗、待刪、同步失敗、同步中前面", lead(gate({}, { PH_ERR: "ph.err" })).textContent === SAY && lead(gate({ pending: true })).textContent === SAY
       && lead(gate({ on: true, sync: { error: true, done: 1, total: 2 } })).textContent === SAY && lead(gate({ on: true, sync: { running: true, done: 1, total: 2 } })).textContent === SAY);
     const out = gate({ signedIn: false });
-    ok("槽的順序:沒登入排在沒方案前面", walk(out).some((x) => x.textContent === "mv.leadOut mv.goLogin" || (x.children[0] || {}).text === "mv.leadOut") && !byId(out, "ph-plan-go") && byId(out, "ph-sw").disabled === true);
+    ok("槽的順序:沒登入排在沒方案前面;那一句由 connectPaint 在兩個開關上面出一次,這一塊自己不再寫", !JSON.stringify(walk(out).map((x) => [x.textContent, x.text])).includes("mv.leadOut") && !byId(out, "ph-plan-go") && byId(out, "ph-sw").disabled === true);
     for (const [nm, p] of [["true", { plan: true }], ["沒帶(舊主行程)", { plan: undefined }]]) { const g = gate(Object.assign({}, p)); ok("plan " + nm + ":跟以前一樣(開關按得動、那一句不出)", byId(g, "ph-sw").disabled === false && lead(g).hidden === true && !byId(g, "ph-plan-go")); }
     S.set({ PH: { visible: true, signedIn: true, on: true, pending: false, sync }, PH_ERR: "", PH_PHONES: { ok: true, phones: [] } }); }
   S.set({ PH_PHONES: { ok: false } });
