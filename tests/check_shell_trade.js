@@ -2848,10 +2848,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const OP = "tr.ov.evExpOp — tr.ov.evExpOpNote", also = (w) => 'tr.ov.evExpAlso|{"what":"' + w + '"}';
         ok("指令過期:平倉 P1 紅、別的操作 P2、不在表裡的一般字不點名;平倉和別的一起過期補一句,同名只列一次",
           J(show([CE(["close_all"]), CE(["close_then_unbind"], { account: "okx" }), CE(["amounts"]), CE(["dca_stop", "toString", null]), CE("close_all"), CE(["close_all", "resume", "resume_wait", "amounts"])])) === J([
-            ["err", "tr.ov.evExpClose — tr.ov.evExpCloseNote"], ["err", "tr.ov.evExpClose — tr.ov.evExpUnbindNote"], ["hl", OP + '|{"what":"tr.cf.title"}'],
-            ["", OP + "Bare"], ["", OP + "Bare"], ["err", "tr.ov.evExpClose — tr.ov.evExpCloseNote" + also("tr.start、tr.cf.title")]]),
+            ["err", "tr.ov.evExpClose — tr.ov.evExpWhytr.ov.evExpCloseNotetr.ov.evExpCloseDo"], ["err", "tr.ov.evExpClose — tr.ov.evExpWhytr.ov.evExpUnbindNotetr.ov.evExpUnbindDo"], ["hl", OP + '|{"what":"tr.cf.title"}'],
+            ["", OP + "Bare"], ["", OP + "Bare"], ["err", "tr.ov.evExpClose — tr.ov.evExpWhytr.ov.evExpCloseNotetr.ov.evExpCloseDo" + also("tr.start、tr.cf.title")]]),
           J(show([CE(["amounts"]), CE(["x"]), CE(["close_all", "resume", "amounts"])])));
-        ok("指令過期:暫停中沒有那顆鈕,改請用戶到交易所平;平倉並解除照舊", J(show([CE(["close_all"]), CE(["close_then_unbind"])], { halt: { halted: true } }).map((x) => x[1])) === J(["tr.ov.evExpClose — tr.ov.evExpPausedNote", "tr.ov.evExpClose — tr.ov.evExpUnbindNote"])); }
+        ok("指令過期:暫停中沒有那顆鈕,改請用戶到交易所平;平倉並解除照舊", J(show([CE(["close_all"]), CE(["close_then_unbind"])], { halt: { halted: true } }).map((x) => x[1])) === J(["tr.ov.evExpClose — tr.ov.evExpWhytr.ov.evExpPausedNote", "tr.ov.evExpClose — tr.ov.evExpWhytr.ov.evExpUnbindNotetr.ov.evExpUnbindDo"])); }
       { // Y3:模擬拒單是 P2(api level_for),事件列標題強調色、不是紅;真帳戶照舊紅
         const pe = paintEv({ order_errors: [{ ts: now - 20, symbol: "2330@spot", exchange: "paper", error: "boom" }, { ts: now - 19, symbol: "BTCUSDT", exchange: "binance", error: "boom" }] });
         const heads = pe.filter((n) => n.textContent === "tr.ov.evErr" && n.tag === "span").map((n) => n.className);

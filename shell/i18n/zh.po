@@ -3329,13 +3329,19 @@ msgid "tr.ov.evExpClose"
 msgstr "平倉沒有執行"
 
 msgid "tr.ov.evExpCloseNote"
-msgstr "部位可能還在，下單也沒有因此暫停。還要平倉，就再按一次「暫停並關閉部位」。"
+msgstr "部位可能還在，下單也沒有因此暫停。"
+
+msgid "tr.ov.evExpCloseDo"
+msgstr "還要平倉，就到「自動下單」再按一次「暫停並關閉部位」，沒有這顆鈕就到交易所或券商 app 平掉。"
 
 msgid "tr.ov.evExpUnbindNote"
-msgstr "部位可能還在，帳戶也還連著。還要平倉，就到「設定」按「解除連接」。"
+msgstr "部位可能還在，帳戶還連著，下單也沒有因此暫停。"
+
+msgid "tr.ov.evExpUnbindDo"
+msgstr "還要平倉，就到「自動下單」的「設定」按「解除連接」，再選「平倉並解除」。"
 
 msgid "tr.ov.evExpPausedNote"
-msgstr "部位可能還在，但下單已暫停，Blave 不會平。到交易所或券商 app 平掉。"
+msgstr "部位可能還在，但自動下單已暫停，Blave 不會平。到交易所或券商 app 平掉。"
 
 msgid "tr.ov.evExpWhy"
 msgstr "主機超過 15 分鐘沒有回應，之後也不會補做。"
