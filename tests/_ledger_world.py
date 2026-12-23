@@ -49,6 +49,14 @@ def book():
         return {k: round(v["size"] if v["side"] == "long" else -v["size"], 2) for k, v in pf.ledger_positions().items()}
     except Exception as e:
         return f"{type(e).__name__}: {e}"
+def torn(cut):
+    """From here on a fill reaches the log as its first `cut` characters: the write was cut (power cut, killed process)."""
+    def half(order, strict=False):
+        with open("manager/orders.jsonl", "a") as f:
+            f.write(json.dumps({"ts": pf.datetime.utcnow().isoformat(), **order})[:cut])
+    pf._append_reconciler_log = half
+def move(usd):   # the user's own trade
+    json.dump(acct() + usd, open(F, "w"))
 def resume():
     guard.clear_halt("user", A if os.path.exists(guard.account_halt_path(A)) else None); guard.release_memory_halt()
 ns = dict(globals()); ns["result"] = None

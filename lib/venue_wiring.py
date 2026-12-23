@@ -778,6 +778,11 @@ def paused_symbols(keys):
     return out
 
 
+# {key: (the size auto_get_positions answered, signed quantity)} of the last read: the quantity behind a value, without
+# another call (lib.portfolio._account_qty; it takes a row only when the value is still the round's)
+READ_QTY = {}
+
+
 def auto_get_positions():
     """Reconciler get_positions: swap positions (plain keys, USD value) +
     spot inventory for spot-scoped symbols ("SYMBOL@spot" keys) when the
@@ -795,7 +800,8 @@ def auto_get_positions():
     # AND a short row for one symbol — clobbering keeps only the last and the
     # reconciler then trades against a wrong actual. The reconciler's own
     # orders never create dual-side positions, but user-opened ones exist.
-    net, contracts = {}, set()
+    net, contracts, base = {}, set(), {}
+    READ_QTY.clear()
     positions = acct.get_positions(env)
     if hasattr(order, "sweep_orphan_stops"):
         # a venue that keeps a leg's stops after the position is gone (StockCoin):
@@ -818,12 +824,16 @@ def auto_get_positions():
                 else p["size"] * p["mark_price"]
         signed = usd if p.get("side") == "long" else -usd if p.get("side") == "short" else 0
         net[str(sym)] = net.get(str(sym), 0) + signed
+        if isinstance(positions, list):
+            base[str(sym)] = base.get(str(sym), 0.0) + (float(p.get("size") or 0) * _sign_of(p.get("side")))
     out = {}
     for sym, v in net.items():
         out[sym] = {"side": "long" if v > 0 else ("short" if v < 0 else None),
                     "size": abs(v)}
         if sym in contracts:
             out[sym]["unit"] = "contracts"
+        if sym in base:
+            READ_QTY[sym] = (out[sym]["size"], base[sym])
 
     if hasattr(order, "get_spot_balances"):
         balances = None
@@ -838,7 +848,12 @@ def auto_get_positions():
 
         for sym, size in spot_scope(_inv_value).items():
             out[market_key(sym, "spot")] = {"side": "long" if size else None, "size": size}
+            READ_QTY[market_key(sym, "spot")] = (size, float(balances.get(_spot_base(sym), 0.0)) if balances is not None else 0.0)
     return out
+
+
+def _sign_of(side):
+    return 1 if side == "long" else -1 if side == "short" else 0
 
 
 def _lot_base(order, env, sym, rules=None):

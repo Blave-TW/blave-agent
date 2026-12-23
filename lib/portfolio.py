@@ -3694,18 +3694,19 @@ def _bad_line_counts(line, next_ts, seed, venue):
     return False
 
 
-def _check_order_log(venue):
+def _check_order_log(venue, target):
     """Each round, before the book is read: an orders.jsonl line that is not a row is a fill nobody can tell the size
     of, so nothing is guessed — HALT, as for a fill whose quantity is unknown (_fill_qty_unknown) or that could not be
-    written (_append_reconciler_log). Once per line and account: 啟動下單 after the user compared the positions is the
-    answer, kept over a restart. Never over a HALT already on (it is asked after that one). Raises when the log or the
-    seed cannot be read: the round sends nothing."""
+    written (_append_reconciler_log). Once per line and account: 啟動下單 after the user compared the positions, kept
+    over a restart; what the account says is then put in the book first (_settle_book_check). Never over a HALT already
+    on (it is asked after that one). Raises when the log or the seed cannot be read: the round sends nothing."""
     if not venue:
         return
     seed = _load_ledger_seed()
-    bad = {hashlib.sha1(line.encode('utf-8', 'replace')).hexdigest()
-           for line, next_ts in _bad_order_lines() if _bad_line_counts(line, next_ts, seed, venue)}
-    bad -= _bad_lines_seen
+    lines = {hashlib.sha1(line.encode('utf-8', 'replace')).hexdigest(): line
+             for line, next_ts in _bad_order_lines() if _bad_line_counts(line, next_ts, seed, venue)}
+    _note_missing_fill(lines, venue, target)   # under a HALT too: the next snapshot no longer tells
+    bad = set(lines) - _bad_lines_seen
     if bad:
         try:
             known = load_json(_BAD_LINES_PATH)
@@ -3726,10 +3727,274 @@ def _check_order_log(venue):
 
 
 _BAD_LINE_REASON = {
-    'zh': "成交紀錄有一行讀不懂，帳本可能漏了一筆成交，自動下單已暫停。"
-          "請先核對交易所的實際部位，再按「啟動下單」。",
+    'zh': "成交紀錄有一行讀不懂，帳本可能少記一筆，自動下單已暫停。"
+          "到交易所或券商核對部位，再按「啟動下單」。",
+    'cn': "成交记录有一行读不懂，账本可能少记一笔，自动下单已暂停。"
+          "到交易所或券商核对仓位，再按「启动下单」。",
     'en': "One line of the fill log can't be read, so the book may be missing a fill and trading is paused. "
-          "Check your actual positions at the exchange, then press Start Trading."}
+          "Check your positions at the exchange or broker, then press Start Trading."}
+
+
+# A fill missing from the book, after 啟動下單: an entry would be bought a second time, an exit sold a second time — out
+# of the user's own when they hold the same symbol. The account tells what was missed when what it held beside the book
+# before that order is known, so every round notes it.
+# {"beside": {symbol: {own, diff}} | None, "lines": [sha1], "rows": {symbol: {own, left, px, at, found, diff?, live?, read?, told?}}}
+# `beside`: what the account held beside the book as the last round began, and the order that round sent (none kept while
+# one is out: a parked or running order leaves the row before it). None = never noted (an update).
+# `rows`: a symbol the unread line may be of. `diff` is there until a read begun after the line was found has said what the
+# bot has (`left`; _look_for_fill). None = the account's own change does not fit that order, or `own` is not known.
+_BOOK_CHECK_PATH = p('state/book_check.json')
+_book_check = None
+
+
+def _load_book_check():
+    global _book_check
+    if _book_check is None:
+        try:
+            raw = load_json(_BOOK_CHECK_PATH)
+        except (FileNotFoundError, ValueError):
+            raw = {}
+        raw = raw if isinstance(raw, dict) else {}
+        beside, rows, lines = raw.get('beside'), raw.get('rows'), raw.get('lines')
+        _book_check = {
+            'beside': ({k: v for k, v in beside.items() if isinstance(v, dict) and {'own', 'diff'} <= set(v)}
+                       if isinstance(beside, dict) else None),
+            'rows': ({k: v for k, v in rows.items() if isinstance(v, dict) and {'own', 'left', 'px', 'at', 'found'} <= set(v)}
+                     if isinstance(rows, dict) else {}),
+            'lines': [x for x in lines if isinstance(x, str)] if isinstance(lines, list) else []}
+    return _book_check
+
+
+def _save_book_check(before):
+    """Best-effort: this process goes by what it holds (_book_check); a restart by the file."""
+    doc = json.dumps(_book_check, sort_keys=True)
+    if doc == before:
+        return
+    try:
+        os.makedirs(os.path.dirname(_BOOK_CHECK_PATH), exist_ok=True)
+        with open(_BOOK_CHECK_PATH + '.tmp', 'w') as f:
+            f.write(doc)
+        atomic_replace(_BOOK_CHECK_PATH + '.tmp', _BOOK_CHECK_PATH)
+    except OSError as e:
+        logging.warning(f'book_check persist failed: {e}')
+
+
+def _account_qty(symbol, actual, venue):
+    """Signed quantity of `symbol` on the account by this round's read — lots at a TW broker, every month of the root (a
+    month the book does not hold is left out of `actual`, note_manual_read: with an empty book, all of them). None = not known."""
+    row = (actual or {}).get(symbol) or {}
+    if venue_traits.has(venue_of(venue), 'hand_wired'):
+        return _row_signed(row) + sum((_MANUAL_READ.get(venue, {}).get(symbol) or {}).values())
+    if not _row_signed(row):
+        return 0.0
+    if row.get('qty') is not None:
+        return _sign(_row_signed(row)) * abs(float(row['qty']))
+    if row.get('unit') == 'contracts':
+        return _row_signed(row)
+    from lib import venue_wiring
+    size, qty = getattr(venue_wiring, 'READ_QTY', {}).get(symbol) or (None, None)
+    return qty if size == row.get('size') and qty * _row_signed(row) > 0 else None
+
+
+def _same_qty(x, y, lots):
+    return abs(x - y) <= max(1e-9, (1e-6 if lots else _HAND_CLOSE_PART_MIN) * max(abs(x), abs(y)))
+
+
+def _note_beside(actual, ledger, orders, busy, venue):
+    """As the round's orders are about to go out: what the account holds beside the book, for _note_missing_fill."""
+    doc = _load_book_check()
+    before, last = json.dumps(doc, sort_keys=True), doc['beside'] or {}
+    diffs, out = {o['symbol']: float(o['signed_diff']) for o in orders}, {}
+    try:   # a broker's snapshot from before the last fill was booked shows it as the user's: the row before it stands
+        stale = _read_started_at(venue) < os.path.getmtime(_ORDERS_LOG_PATH)
+    except OSError:
+        stale = False
+    for k in set(actual) | set(ledger) | set(diffs) | set(_MANUAL_READ.get(venue, {})) | set(busy):
+        if k in busy:
+            out[k] = last.get(k) or {'own': None, 'diff': diffs.get(k, 0.0)}
+            continue
+        if stale:
+            was = {'own': None} if doc['beside'] is None else last.get(k) or {'own': 0.0}
+            out[k] = {'own': was['own'], 'diff': diffs.get(k, 0.0)}
+            continue
+        held, b = _account_qty(k, actual, venue), ledger.get(k) or {}
+        own = None if held is None or b.get('legacy') else held - _sign(_row_signed(b)) * float(b.get('qty') or 0)
+        if own is None or abs(own) > 1e-9 or diffs.get(k):
+            out[k] = {'own': own, 'diff': diffs.get(k, 0.0)}
+    doc['beside'] = out
+    _save_book_check(before)
+
+
+def _note_missing_fill(lines, venue, target):
+    """The symbols a line just found may be a fill of (_BOOK_CHECK_PATH)."""
+    doc = _load_book_check()
+    new = [line for h, line in lines.items() if h not in doc['lines']]
+    if not new:
+        return
+    before, last = json.dumps(doc, sort_keys=True), doc['beside']
+    named, every = {}, False
+    for line in new:
+        for part in re.split(r'(?=\{"ts": ")', line):
+            m, act = re.search(r'"symbol": "([^"]+)"', part), re.search(r'"action": "(BUY|SELL)"', part)
+            if m:   # another process's close (close_symbol): only which way it went is known
+                named[m.group(1)] = {'BUY': 1e-9, 'SELL': -1e-9}.get(act and act.group(1), 0.0)
+            every = every or bool(part.strip() and not m)
+    keys = set(named) | {k for k, v in (last or {}).items() if v['diff']}
+    if last is None and every:
+        keys |= set(target or {}) | set(ledger_book(venue))
+    for k in keys - set(doc['rows']):
+        seen = {'own': None, 'diff': 0.0} if last is None else last.get(k) or {'own': 0.0, 'diff': 0.0}
+        doc['rows'][k] = {'own': seen['own'], 'diff': seen['diff'] or named.get(k, 0.0), 'left': None, 'px': None,
+                          'at': datetime.utcnow().isoformat(), 'found': time.time()}
+    doc['lines'] += [h for h in lines if h not in doc['lines']]
+    _save_book_check(before)
+
+
+def _look_for_fill(row, b, target_row, held_row, held, at, venue, lots):
+    """What the bot has of a symbol by the account, once, from a read begun after the line was found. True = the book has
+    all of it: said only by a read _ACCOUNT_SHORT_MIN_S later, an account can answer a moment behind its fill."""
+    if held is None or at < row['found']:
+        return False
+    qty, cost = float(b.get('qty') or 0), float(b.get('cost') or 0)
+    if row['own'] is not None and not b.get('legacy'):
+        left = held - float(row['own'])
+        if _same_qty(left, qty, lots):
+            return at - row['found'] >= _ACCOUNT_SHORT_MIN_S
+        left = 0.0 if _same_qty(left, 0.0, lots) else float(f'{left:.12g}')
+        size = float((held_row or {}).get('size') or 0)
+        px = 1.0 if native_units((target_row or {}).get('asset_spec'), venue, actual=held_row) else \
+            size / abs(held) if held and size else abs(cost / qty) if qty else None
+        if _fits_order(left, qty, cost, px, float(row['diff'])):
+            row.update(left=left, px=px)
+    del row['diff']
+    return False
+
+
+def _fits_order(left, qty, cost, px, diff):
+    """Can one order of `diff` (what the round sent, in the book's cost) have taken the bot from `qty` to `left`? Half
+    over is allowed for: an entry is rounded to the venue's step, and the price moved."""
+    if not diff or (left - qty) * diff <= 0:
+        return False
+    if qty * diff < 0:   # a reduce ends at flat; past it only as a flip
+        return left * qty >= 0 or (px is not None and abs(left) * px <= 1.5 * max(0.0, abs(diff) - abs(cost)))
+    return px is not None and abs(left - qty) * px <= 1.5 * abs(diff)
+
+
+def _settle_book_check(target, actual, parked, halted, venue):
+    """Started after an unread line: before anything is sent, the book takes what the account says was missed. Returns
+    (symbols that send nothing this round, symbols whose entries are held). The bot's part is the smaller of what the
+    account showed when the line was found and what it shows now: what the user bought meanwhile is theirs, what they closed
+    is the bot's (Wei 12-23). Not told apart: no entry while the account holds more than the book on the target's side —
+    until that is gone, the strategy is out, or the book of that symbol restarts. Closes go out as the book has them."""
+    doc = _load_book_check()
+    hold, entries, now = set(), set(), time.time()
+    if not doc['rows'] or parked is None:
+        return hold, entries
+    before, rows, lots = json.dumps(doc, sort_keys=True), doc['rows'], venue_traits.has(venue_of(venue), 'hand_wired')
+    seed, book, at = _load_ledger_seed(), ledger_book(venue), _read_started_at(venue)
+    for k, row in list(rows.items()):
+        b, want = book.get(k) or {}, _row_signed((target or {}).get(k))
+        qty = float(b.get('qty') or 0)
+        restarted = max((seed['symbols'].get(_seed_key(k, venue)) or {}).get('ts') or '', _seed_cutoff(seed, venue) or '',
+                        seed['venue_reset'].get(venue) or '')
+        if restarted > row['at']:
+            del rows[k]
+            continue
+        if k in parked:
+            continue   # its entries are held already; its fill is still to be booked
+        held = _account_qty(k, actual, venue)
+        if 'diff' in row and _look_for_fill(row, b, (target or {}).get(k), (actual or {}).get(k), held, at, venue, lots):
+            del rows[k]
+            continue
+        if not b and not want and row['left'] is None and 'diff' not in row:
+            del rows[k]   # nothing of the bot's to close, nothing to buy
+            continue
+        if halted:
+            row.pop('live', None)
+            continue
+        live = row.setdefault('live', now)
+        if live == now and lots:
+            _kick_again(venue)   # its snapshot may be minutes old
+        if at < live or 'diff' in row:
+            held = None
+        if held is not None and row['left'] is not None:
+            has, left, first = held - float(row['own']), float(row['left']), row.get('read')
+            agree = _same_qty(has, left, lots)
+            if not agree and not (first and _same_qty(first[1], has, lots)):
+                first = row['read'] = [at, has]   # the user traded while paused: read twice
+            if not agree and at - first[0] < _ACCOUNT_SHORT_MIN_S:
+                held = None
+            elif has * left < 0:
+                row['left'] = None
+            else:
+                bot = left if abs(left) <= abs(has) else 0.0 if _same_qty(has, 0.0, lots) else float(f'{has:.12g}')
+                if not _same_qty(bot, qty, lots):
+                    _restore_fill(k, venue, b, bot, row, (actual or {}).get(k) or {})
+                del rows[k]
+                continue
+        if held is None:
+            if now - live < _HAND_CLOSE_LIVE_S:
+                hold.add(k)
+                _kick_again(venue, read=False)
+            else:
+                entries.add(k)
+            continue
+        more = held - float(row['own'] or 0.0) - qty
+        if _same_qty(more + qty, qty, lots) or more * want <= 0:
+            del rows[k]   # nothing on the account an entry could have been, or the strategy is out
+        else:
+            entries.add(k)
+    _save_book_check(before)
+    return hold, entries
+
+
+def _read_started_at(venue):
+    """When the read behind this round's `actual` began: a TW broker's snapshot says; an exchange's is of this round."""
+    if not venue_traits.has(venue_of(venue), 'hand_wired'):
+        return time.time()
+    import importlib
+    try:
+        return float(importlib.import_module(f'lib.account_{venue_of(venue)}').get_query_started_at())
+    except Exception as e:
+        logging.warning(f'[ledger] when the {venue} snapshot was read is not known ({type(e).__name__}: {e})')
+        return 0.0
+
+
+def _restore_fill(symbol, venue, b, bot, row, held_row):
+    """The book of `symbol` becomes `bot` (signed): what is kept stays at its cost, what is added is at the price the
+    account valued it at when the line was found."""
+    qty, cost = float(b.get('qty') or 0), float(b.get('cost') or 0)
+    if not bot:
+        zero_ledger_symbols({symbol}, venue)
+    else:
+        new = (bot * row['px'] if qty * bot <= 0 else cost * bot / qty if abs(bot) <= abs(qty)
+               else cost + (bot - qty) * row['px'])
+        months = set(b.get('months') or {}) or set(held_row.get('months') or {}) | set(_MANUAL_READ.get(venue, {}).get(symbol) or {})
+        _rebase_ledger_symbol(symbol, venue, {months.pop(): bot} if len(months) == 1 and not b.get('guess') else None,
+                              qty=bot, cost=new)
+    logging.warning(f"[ledger] {symbol}: book {qty:g} → {bot:g}, by what the account holds beside the user's own "
+                    f"{float(row['own']):g} — the fill of the line that could not be read")
+    guard.audit('ledger_fill_restored', symbol=symbol, venue=venue, before=qty, after=bot, own=row['own'], seen=row['left'])
+
+
+_BOOK_UNCLEAR = {
+    'zh': "暫時不開新倉：成交紀錄有一行讀不懂，分不出帳戶裡哪些部位是 Blave 的。平倉照送。這個訊號出場後自動恢復。",
+    'cn': "暂时不开新仓：成交记录有一行读不懂，分不出账户里哪些仓位是 Blave 的。平仓照送。这个信号出场后自动恢复。",
+    'en': "No new entries for now: one line of the fill log can't be read, and which of the account's positions are Blave's "
+          "can't be told. Closes still go out. It resumes once this signal exits."}
+
+
+def _tell_book_unclear(symbol, venue):
+    """One order_errors row per symbol and line: its entry is held."""
+    doc = _load_book_check()
+    row = doc['rows'].get(symbol)
+    if not row or row.get('told'):
+        return
+    before = json.dumps(doc, sort_keys=True)
+    row['told'] = True
+    _save_book_check(before)
+    guard.audit('entry_held_book_unclear', symbol=symbol, venue=venue)
+    _record_order_error(symbol, venue, _BOOK_UNCLEAR[_machine_lang()])
 
 
 def _write_bad_lines(known):
@@ -6445,7 +6710,8 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     ledger = None
     needs_baseline = None
     pending_keys = set()
-    hand_hold = set()   # settle_hand_closes
+    hand_hold = set()   # settle_hand_closes, _settle_book_check
+    unclear = set()     # _settle_book_check
     if own_only and not book_ready(config):
         # Never replay an unseeded book (audit P1-6: the ENTIRE orders.jsonl
         # history is a plausible-looking but wrong book). Write the baseline
@@ -6477,13 +6743,21 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
             logging.warning(f"[ledger] pending baseline read failed ({e})")
             pending_keys = _pending_symbols(None)
     if own_only and needs_baseline is None:
-        _check_order_log(book_venue())
+        _check_order_log(book_venue(), target)
         _report_ledger_adoption()
         settle_expired_months(actual)
         try:
             hand_hold = settle_hand_closes(actual, parked, halted_at_start)
         except Exception as e:   # the book stays as it is
             logging.error(f"[reconcile] hand closes not settled ({type(e).__name__}: {e})")
+        if book_venue():
+            try:
+                missed, unclear = _settle_book_check(target, actual, parked, halted_at_start or guard.halted(), book_venue())
+                hand_hold = hand_hold | missed
+            except Exception as e:   # closes go out as the book has them; what may be missing from it is not bought
+                unclear = set(_load_book_check()['rows'])
+                logging.error(f"[reconcile] {sorted(unclear)}: the fill an unread line may be was not looked for "
+                              f"({type(e).__name__}: {e}) — entries held")
         ledger = {_canon_key(k): v for k, v in (ledger_positions() or {}).items()}
         # A spot row without a quantity can never be sold (the wallet is one pool
         # of the bot's and the user's coins) and would read as "already bought"
@@ -6725,6 +6999,12 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         row['state'] = ('halted' if halted_now and row.get('to') else
                         'waiting_gate' if any(k in gated_symbols for k in olds) else
                         'waiting_pending' if any(k in pending_keys for k in olds) else 'closing')
+    if ledger is not None and book_venue():
+        try:
+            from lib.execute import list_inflight
+            _note_beside(actual, ledger, orders, set(parked) | {str(m.get('key')).split('#')[0] for m in list_inflight()}, book_venue())
+        except Exception as e:   # not noted: an unread line then holds that symbol's entries
+            logging.warning(f"[ledger] what is beside the book was not noted ({type(e).__name__}: {e})")
     _write_reconcile_snapshot(full_target, actual, orders, ledger=ledger,
                               gates=entry_gates, read_only=read_only,
                               own_only=own_only, needs_baseline=needs_baseline,
@@ -6924,6 +7204,12 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
             if symbol in hand_hold:   # an add too: it would hide what the user closed from the next read
                 logging.warning(f"[reconcile] {symbol} {'close' if reduce_only else 'entry'} {sub_diff:+g} waits — the user may "
                                 f"have closed the bot's position by hand while paused; the account is being read again")
+                failed = True
+                break
+            if symbol in unclear and not reduce_only:
+                logging.warning(f"[reconcile] {symbol} entry {sub_diff:+g} held — a line of the fill log cannot be read and "
+                                f"the account holds more than the book: which of it is the bot's is not known")
+                _tell_book_unclear(symbol, order.get('exchange') or ledger_venue)
                 failed = True
                 break
 

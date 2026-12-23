@@ -6,6 +6,8 @@ glued to it, read as neither, and the reconciler bought it again (100 → 200) w
   ② a line that cannot be read, since this account's baseline: HALT once, said why; 啟動下單 is the answer, kept over a restart
   ③ not this book's, or from before its baseline: nothing
   ④ never over a HALT already on; a line still being written by another process is not a bad one
+  ⑤ the fill it was is taken from the account after 啟動下單: an entry is not bought twice, an exit not sold twice
+  ⑥ not told apart from the user's own: that symbol's entries wait, said once
 Run: .venv/bin/python tests/check_order_log_torn.py
 """
 import json
@@ -142,6 +144,100 @@ WRITER = ("import threading, time\nline = '{\"ts\": \"2026-12-23T00:00:00\", \"s
           "result = [result, pf._bad_order_lines()]")
 r = w.run(ws, None, WRITER)
 check(r["result"] == [[], []], "④ a line another process is still writing is waited for", r)
+
+# ── ⑤ the line was a fill of the bot's: after 啟動下單 the book takes it from the account, nothing is sent twice ──
+def missed(steps, own=0, two=False, pause="", start="rounds(2)", keep=True, cut=45, restart=True):
+    """`steps` = the positions (or [good, two]) the rounds before saw; the last one's fill is cut. Then the stop, `pause`,
+    啟動下單, `start`. Returns what was sent after the cut, the account, the book, the stop's reason, the workspace."""
+    ws = w.make(accounts=ONE)
+    if two:
+        w.put(ws, "manager/portfolio_config.json", {"amounts": {"good": 100, "two": 60}, "exchanges": {"good": "binance", "two": "binance"}, "asset_specs": {}})
+    w.put(ws, "acct_binance.json", own)
+    code = "def pos(v):\n    for n, x in zip(('good', 'two'), v if isinstance(v, list) else [v]):\n        os.makedirs(f'strategies/{n}', exist_ok=True); json.dump({'symbol': 'BTCUSDT', 'position': x}, open(f'strategies/{n}/state.json', 'w'))\n"
+    code += "".join(f"pos({s!r}); rounds(2)\n" for s in steps[:-1]) + f"pos({steps[-1]!r}); real = pf._append_reconciler_log; torn({cut}); rounds(1); pf._append_reconciler_log = real\n"
+    after = f"rounds(1)\nreason = (guard.halt_info() or {{}}).get('reason')\n{pause}\n"
+    go = f"resume()\n{start}\n"
+    if not restart:
+        r = w.run(ws, None, code + "sent.clear()\n" + after + go + "result = reason")
+        return r["sent"], r["acct"], r["book"], r["result"], ws
+    w.run(ws, None, code)
+    if not keep:   # an update: this version has not noted a round yet
+        try:
+            os.remove(os.path.join(ws, "state/book_check.json"))
+        except FileNotFoundError:
+            pass
+    a = w.run(ws, None, after + "result = reason")
+    r = w.run(ws, None, go)
+    return a["sent"] + r["sent"], r["acct"], r["book"], a["result"], ws
+
+
+FLAT = "rounds(2); json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w')); rounds(2)"
+BACK = FLAT + "; json.dump({'symbol': 'BTCUSDT', 'position': 1}, open('strategies/good/state.json', 'w')); rounds(2)"
+for restart in (True, False):
+    for own in (0, 300):
+        who = f"{'restarted' if restart else 'same process'}, the user's own {own}"
+        got = missed([1], own, restart=restart)
+        check(got[:3] == ([], own + 100, {"BTCUSDT": 100.0}) and "讀不懂" in str(got[3]), f"⑤ entry not in the log ({who}): not bought again, in the book", got)
+        got = missed([1], own, restart=restart, start=FLAT)
+        check(got[:3] == ([-100.0], own, {}), f"⑤ … its exit sells the bot's part only ({who})", got)
+        got = missed([1, 0], own, restart=restart)
+        check(got[:3] == ([], own, {}) and "讀不懂" in str(got[3]), f"⑤ exit not in the log ({who}): not sold again, off the book", got)
+        got = missed([1, 0], own, restart=restart, start=BACK)
+        check(got[:3] == ([100.0], own + 100, {"BTCUSDT": 100.0}), f"⑤ … the next signal is bought in full ({who})", got)
+got = missed([1], 300, cut=110)
+check(got[:3] == ([], 400, {"BTCUSDT": 100.0}), "⑤ the line still names its symbol: the same", got)
+# two strategies on one symbol
+for steps, book, name in (([[1, 1]], 160.0, "both enter"), ([[1, 0], [1, 1]], 160.0, "the second enters"), ([[1, 1], [1, 0]], 100.0, "one exits, the other stays"),
+                          ([[1, 1], [0, 0]], None, "both exit"), ([[1, 0], [-1, 0]], -100.0, "a flip")):
+    got = missed(steps, 300, two=True)
+    check(got[:3] == ([], 300 + (book or 0), {"BTCUSDT": book} if book else {}), f"⑤ two strategies, {name}: nothing sent, the book follows the account", got)
+# the user traded while it was stopped
+QUICK = "pf._ACCOUNT_SHORT_MIN_S = 0; rounds(2)"
+got = missed([1], 300, pause="move(-100)", start="rounds(1)")
+check(got[:3] == ([], 300, {}), "⑤ the user closed those lots meanwhile: the first round after the start only reads", got)
+got = missed([1], 300, pause="move(-100)", start=QUICK)
+check(got[:3] == ([100.0], 400, {"BTCUSDT": 100.0}), "⑤ … read twice: they are gone, the signal is bought once", got)
+got = missed([1], 300, pause="move(50)", start=QUICK)
+check(got[:3] == ([], 450, {"BTCUSDT": 100.0}), "⑤ the user bought 50 more meanwhile: theirs, the bot has 100", got)
+got = missed([1], 300, pause="json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w')); rounds(2)")
+check(got[:3] == ([-100.0], 300, {}), "⑤ entry missed, the signal went out while stopped: the bot's 100 are sold after the start, not left behind", got)
+got = missed([1, 0], 300, pause="move(100)", start=QUICK)
+check(got[:3] == ([], 400, {}), "⑤ exit missed, the user bought as much back: the book looks right and is not — still off it", got)
+
+# ── ⑥ whose it is cannot be told: no entry, said once, closes as before ──
+
+
+def said(ws):
+    rows_ = json.loads(w.raw(ws, "manager/order_errors.json") or b"[]")
+    return [r["symbol"] for r in rows_ if "暫時不開新倉" in r["error"]]
+
+
+got = missed([1], 300, keep=False, start="rounds(4)")
+check(got[:3] == ([], 400, {}) and said(got[4]) == ["BTCUSDT"], "⑥ nothing noted before the line (an update), the account holds more than the book: no entry, one row", (got, said(got[4])))
+got = missed([1], 300, keep=False, start=BACK)
+check(got[:3] == ([100.0], 500, {"BTCUSDT": 100.0}), "⑥ … the signal went out and came back: trades again", got)
+got = missed([1], 300, keep=False, start="rounds(2); move(-400); rounds(2)")
+check(got[:3] == ([100.0], 100, {"BTCUSDT": 100.0}), "⑥ … or the user closed it all: bought", got)
+ws = w.make(accounts=ONE)
+w.put(ws, "acct_binance.json", 300)
+w.run(ws, None, "rounds(2)")
+os.remove(os.path.join(ws, "state/book_check.json"))
+log(ws, HALF)
+w.rounds(ws, None, 1)
+r = w.run(ws, None, "resume()\nrounds(2)\n" + BACK.split("; ", 1)[1])
+check(r["sent"] == [-100.0, 100.0] and r["acct"] == 400 and said(ws) == [], "⑥ a book that is right: its exit and the next entry go out, nothing said", (r, said(ws)))
+ws = w.make(accounts=ONE)
+w.put(ws, "acct_binance.json", 300)
+w.run(ws, None, "rounds(2)")
+log(ws, '{"ts": "2026-12-23T00:00:00", "action": "BUY", "symbol": "ETHUSDT", "signed')
+w.run(ws, None, "rounds(1); move(70)")
+r = w.run(ws, None, "resume()\nrounds(2)")
+check(r["sent"] == [] and r["book"] == {"BTCUSDT": 100.0}, "⑥ the line names another symbol: this one's book is left as it is", r)
+for lang, word in (("cn", "读不懂"), ("en", "can't be read")):
+    ws = w.make(accounts=ONE)
+    w.put(ws, "state/reply_lang", lang)
+    log(ws, HALF)
+    check(word in str(w.rounds(ws, None, 1)["halt"]), f"② {lang}: it stops there too", lang)
 
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

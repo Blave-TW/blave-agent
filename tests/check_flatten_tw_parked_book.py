@@ -570,5 +570,26 @@ check(got == [1, [False, 1], [-5, -5], 0.0, 5.0], "president:…一直沒成交:
 _, got = play("president", NOTES + "rounds(3)\nprint(json.dumps([notes(), sent]))", 5)
 check(got == [[False, 0], [-5, -5]], "president:…用戶沒有自己的口數:不等", got)
 
+# a fill whose line in orders.jsonl was cut (tests/check_order_log_torn.py ⑤): the broker's snapshot can be older than that fill
+CUT = """
+def cut(want):   # the round that sends it, its line cut; then a round that finds the line, on a snapshot from before the fill
+    global acct
+    real, line, old = p._append_reconciler_log, acct, acct()
+    def half(order, strict=False):
+        with open("manager/orders.jsonl", "a") as f: f.write('{"ts": "2027')
+    target[0] = want; p._append_reconciler_log = half; rounds(1); p._append_reconciler_log = real
+    at[0], acct = T[0], lambda: old
+    rounds(2); reason = (guard.halt_info() or {}).get("reason"); go(); rounds(1); acct = line
+    return ["讀不懂" in str(reason), len(sent)]
+def go(): start(); guard.release_memory_halt()
+"""
+for vid in BROKERS:
+    _, got = play(vid, HAND + CUT + "rounds(1); a = cut(8); rounds(1); b = len(sent); at[0] = None; rounds(2); c = [list(sent), held()]; target[0] = 0; rounds(2)\nprint(json.dumps([a, b, c, sent, acct()]))", 10)
+    check(got == [[True, 1], 1, [[3], 8.0], [3, -8], 5.0], f"{vid}:買進 3 口沒記到,快照還是舊的:先等,讀到新的補進帳本,不重買,出場不動用戶的 5 口", got)
+    _, got = play(vid, HAND + CUT + "rounds(1); a = cut(0); at[0] = None; rounds(2); b = [list(sent), held()]; target[0] = 5; rounds(2)\nprint(json.dumps([a, b, sent, acct()]))", 10)
+    check(got == [[True, 1], [[-5], 0.0], [-5, 5], 10.0], f"{vid}:平倉 5 口沒記到:不賣用戶的 5 口,下一個訊號照買", got)
+    _, got = play(vid, HAND + CUT + "rounds(1); a = cut(8); at[0] = T[0]; rounds(4); b = len(sent); at[0] = None; rounds(2)\nprint(json.dumps([a, b, sent, held()]))", 10)
+    check(got == [[True, 1], 1, [3], 8.0], f"{vid}:…快照 4 分鐘沒換新:加碼一直不送,換新後才補", got)
+
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)

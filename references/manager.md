@@ -624,9 +624,12 @@ fill could silently go missing from the book now fail loud instead:
 - a line of `manager/orders.jsonl` that cannot be read, since this account's baseline, may be a
   fill the book misses: HALT, once per line and account (audit `order_log_unreadable`, the lines
   answered in `state/order_log_bad_lines.json`, an added account's under `state/accounts/<id>/`).
-  Compare the position on the exchange with Blave's before pressing 啟動下單 — what the book misses
-  is bought again: if the exchange holds more of the bot's than Blave shows, the user closes the
-  difference there first. Never edit or delete the line;
+  The user compares the positions, then presses 啟動下單. Before anything is sent, the book takes the
+  missed fill from the account (audit `ledger_fill_restored`): what it holds, less what it held beside
+  the book before that order (`state/book_check.json`, noted every round). What cannot be told from the
+  user's own holds that symbol's entries, one row in `manager/order_errors.json` (audit
+  `entry_held_book_unclear`); closes still go out. It ends when the signal exits, the account no longer
+  holds more than the book, or that symbol's book restarts. Never edit or delete the line;
 - a fill reported with a quantity that is not a finite number (NaN, inf, text) — from
   `place_order`, a TWAP / chase / custom slice or its finish, `close_symbol`, `flatten` — is
   never booked as read: the order is parked as manual (no ids to look it up by) and HALT is
