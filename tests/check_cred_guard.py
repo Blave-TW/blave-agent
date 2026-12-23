@@ -85,6 +85,9 @@ BLOCK = [
     r"python3 -c \"print(open('../credentials/hyperliquid_vault.json').read())\"",
     r"cat ../credentials/.hyperliquid_vault.json.0123456789ab.tmp", r"CAT ../Credentials/Hyperliquid_Vault.json",
     r"cd ../credentials && base64 hyperliquid_vault.json",
+    # 主網名單:連接流程的紀錄決定這台開不開 Hyperliquid,agent 不能自己寫一份
+    r"echo '{\"network\": \"mainnet\", \"keys\": {\"0x1\": {}}}' > ../credentials/hyperliquid_public.json",
+    r"cp /tmp/x.json /opt/blave-agent/credentials/hyperliquid_public.json",
 ]
 ALLOW = [
     r"python lib/president_worker.py --once",

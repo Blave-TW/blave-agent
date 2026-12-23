@@ -8,6 +8,7 @@ registered here, or a lib that changes its currency, turns this red.
 Run: cd blave-agent && python3 tests/check_venue_ccy.py
 """
 import ast
+import os
 import re
 import sys
 from pathlib import Path
@@ -67,6 +68,7 @@ check(bool(cx) and bool(other), "trade.js has CX_VENUES and TR_VENUE_CCY_OTHER")
 # labels: it gets its entry in the same change that lists it (web and desktop CX_VENUES), and an
 # entry before that is a surface ahead of the gate
 sys.path.insert(0, str(ROOT))
+os.environ["BLAVE_AGENT_LOCAL"] = "1"  # the desktop's own answer: Hyperliquid opens there later than on cloud machines
 from lib import venue_traits  # noqa: E402
 
 locked = set(venue_traits.unverified()) & set(libs)

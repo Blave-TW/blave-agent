@@ -14,7 +14,7 @@ const SEALED_MAX = 8, SEALED_MAX_CHARS = 4096;                    // = 同檔同
 const LOCAL_ENDPOINT = "/oauth/desktop/hyperliquid/pending", CLOUD_ENDPOINT = "/oauth/desktop/hyperliquid/connect";
 const ADDR_RE = /^0x[0-9a-f]{40}$/, SECRET_RE = /^0x[0-9a-f]{64}$/, PID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const ACCOUNT_RE = /^hyperliquid(?:__a[0-9]{1,3})?$/, B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-const POLL_MS = 10000;                 // = daemon 的 STATUS_EVERY_S:問得更密它也不會多查
+const POLL_MS = 10000;                 // 只問本機 daemon;它自己每 STATUS_EVERY_S(30 秒)才問一次 Hyperliquid,中間直接回 pending
 const GIVE_UP_MS = 37 * 60 * 1000;     // daemon 35 分鐘(LAST_LOOK_S)後一定回 expired;多兩分鐘等它
 const RESEND_EVERY_MS = 30000;
 const BROKEN_AFTER_MS = 30000, BROKEN_TRIES = 3;       // 解不開要連續這麼久、這麼多次才當成檔案真的壞掉

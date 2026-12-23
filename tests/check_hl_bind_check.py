@@ -65,7 +65,8 @@ class Info:
 
     def __init__(self, **by_type):
         self.by_type = {"agent_role": {"role": "agent", "data": {"user": MAIN}}, "main_role": {"role": "user"},
-                        "userAbstraction": "disabled", **by_type}
+                        "userAbstraction": "disabled",
+                        "spotClearinghouseState": {"balances": []}, **by_type}
         self.calls = []
 
     def __call__(self, url, payload, timeout):
@@ -107,9 +108,9 @@ with open(hl_sign.PUBLIC, "w", encoding="utf-8") as fh:
 A.VERIFIED_MODES = frozenset({"standard"})
 f = fake()
 check(A.bind_check(pair()) is None, "A a main account's own API wallet, standard mode verified → bind")
-check([p["type"] for _, p in f.calls] == ["userRole", "userRole", "userAbstraction"]
+check([p["type"] for _, p in f.calls] == ["userRole", "userRole", "userAbstraction", "spotClearinghouseState"]
       and all(u == "https://api.hyperliquid.xyz/info" for u, _ in f.calls),
-      "A …asks userRole of the key's address, userRole and userAbstraction of the main address, mainnet", f.calls)
+      "A …asks userRole of the key's address, userRole, userAbstraction and the spot state of the main address, mainnet", f.calls)
 check(A.bind_check(pair(main=MAIN.upper().replace("0X", "0x"), upper=False)) is None,
       "A …key names and the address in any case")
 
@@ -163,7 +164,8 @@ for label, reply in (("timeout", TimeoutError("timed out")), ("unreadable", "use
     check(code(out) == "UNKNOWN", f"A the main address's userRole {label} → UNKNOWN", out)
 
 for raw, verified, want in (("unifiedAccount", {"standard"}, "MODE_UNSUPPORTED"), ("unifiedAccount", {"standard", "unified"}, None),
-                            ("default", {"standard", "unified"}, "MODE_UNSUPPORTED"),
+                            ("default", {"standard"}, None), ("default", {"unified"}, "MODE_UNSUPPORTED"),
+                            ("dexAbstraction", {"standard", "unified"}, "MODE_UNSUPPORTED"),
                             ("portfolioMargin", {"standard", "unified"}, "MODE_UNSUPPORTED"),
                             ("disabled", set(), "MODE_UNSUPPORTED"), ({"x": 1}, {"standard"}, "UNKNOWN"),
                             (TimeoutError("t"), {"standard"}, "UNKNOWN")):
@@ -172,6 +174,11 @@ for raw, verified, want in (("unifiedAccount", {"standard"}, "MODE_UNSUPPORTED")
     out = A.bind_check(pair())
     check(code(out) == want, f"A mode {str(raw)[:20]} with verified {sorted(verified)} → {want}", out)
 A.VERIFIED_MODES = frozenset({"standard"})
+for raw in ("default", "disabled"):
+    for spot, want in (({"balances": [], A.UNIFIED_KEY: []}, "MODE_UNSUPPORTED"), ({"x": 1}, "UNKNOWN"), (TimeoutError("t"), "UNKNOWN")):
+        fake(userAbstraction=raw, spotClearinghouseState=spot)
+        out = A.bind_check(pair())
+        check(code(out) == want, f"A {raw}, the spot state {'as a unified account answers' if want != 'UNKNOWN' else str(spot)[:20]} → {want}", out)
 
 f = fake()
 hl_sign._verify(MAIN, bytes.fromhex(KEY[2:]), True, True)   # a pass cached by an earlier signature
@@ -182,9 +189,9 @@ check(code(A.bind_check(pair())) == "AGENT_MISSING", "A a pass hl_sign cached ea
 f = fake()
 check(A.confirm_check(marked()) is None, "A2 confirm_check: the marker's address is this main's API wallet, standard → pass")
 check([p for _, p in f.calls] == [{"type": "userRole", "user": AGENT}, {"type": "userRole", "user": MAIN},
-                                  {"type": "userAbstraction", "user": MAIN}],
+                                  {"type": "userAbstraction", "user": MAIN}, {"type": "spotClearinghouseState", "user": MAIN}],
       "A2 …asks userRole of the marker's address, then the main address — no key anywhere", f.calls)
-check(A.confirm_check(marked()) is None and len(f.calls) == 6, "A2 …asks afresh every time (nothing cached)", len(f.calls))
+check(A.confirm_check(marked()) is None and len(f.calls) == 8, "A2 …asks afresh every time (nothing cached)", len(f.calls))
 for label, env in (("a plain key (the flag never takes one)", pair()), ("a marker without an address", pair(key="vault:")),
                    ("a short main address", marked(main="0x12"))):
     f = fake()
@@ -213,8 +220,8 @@ check(code(A.confirm_check(marked())) == "MODE_UNSUPPORTED", "A2 locked (verifie
 A.VERIFIED_MODES = frozenset({"standard"})
 
 # ── B reads ─────────────────────────────────────────────────────────────────────────────────────────────────────
-check(A.get_account_id(pair(main="0xAbCd" + "0" * 36)) == "0xabcd" + "0" * 36,
-      "B get_account_id is the main address in lower case (spec §3.2 S3)")
+check(A.get_account_id(pair(main="0xAbCd" + "0" * 36)) == "mainnet:0xabcd" + "0" * 36,
+      "B get_account_id is the main address in lower case (spec §3.2 S3), marked mainnet")
 STATE = {"marginSummary": {"accountValue": "1234.5"}, "assetPositions": [
     {"type": "oneWay", "position": {"coin": "BTC", "szi": "-0.01", "entryPx": "60000", "positionValue": "610",
                                     "unrealizedPnl": "-10", "marginUsed": "30.5", "leverage": {"type": "cross", "value": 20}}},
@@ -236,7 +243,17 @@ check(pos[0]["symbol"] == "BTCUSDT" and pos[0]["side"] == "short" and pos[0]["si
 hold = A.get_holdings(pair())
 check([h["asset"] for h in hold] == ["USDC", "PURR"] and hold[1]["usdt_value"] is None,
       "B holdings: spot coins with a balance, USDC at face value, others unpriced (never hidden)", hold)
-for raw in ("unifiedAccount", "default"):
+UNI = {"balances": SPOT["balances"], "tokenToAvailableAfterMaintenance": [[0, "14.0"]]}
+f = fake(userAbstraction="default", clearinghouseState=STATE, spotClearinghouseState=SPOT)
+check(A.get_equity(pair()) == eq, 'B "default" (no mode ever chosen) reads as standard')
+for raw in ("disabled", "default"):
+    f = fake(userAbstraction=raw, clearinghouseState={**STATE, "marginSummary": {"accountValue": "0.0"}}, spotClearinghouseState=UNI)
+    try:
+        got = A.get_equity(pair())
+    except A.HyperliquidError as e:
+        got = e.code
+    check(got == "unreadable", f"B {raw} but the spot reply is a unified account's → an error, never the perp side's 0", got)
+for raw in ("unifiedAccount", "portfolioMargin"):
     f = fake(userAbstraction=raw, clearinghouseState=STATE, spotClearinghouseState=SPOT)
     try:
         A.get_equity(pair())
@@ -245,13 +262,43 @@ for raw in ("unifiedAccount", "default"):
         got = e.code
     check(got == A.UNVERIFIED, f"B a read in an unverified mode ({raw}) refuses", got)
 A.VERIFIED_MODES = frozenset({"standard", "unified"})
-f = fake(userAbstraction="unifiedAccount", clearinghouseState=STATE, spotClearinghouseState=SPOT)
+# shapes read off public unified accounts (mainnet, 2026-12-23); the perp side's accountValue is not the equity there
+UNI_USDC = {"coin": "USDC", "token": 0, "hold": "43837.217297", "total": "106787.474965", "entryNtl": "0.0"}
+UNI_STATE = {"marginSummary": {"accountValue": "43811.228564"}, "assetPositions": STATE["assetPositions"]}
+
+
+def unified(**spot):
+    fake(userAbstraction="unifiedAccount", clearinghouseState=UNI_STATE,
+         spotClearinghouseState={"balances": [UNI_USDC, SPOT["balances"][1]], A.UNIFIED_KEY: [[0, "98020.031506"]], **spot})
+    try:
+        return A.get_equity(pair())
+    except A.HyperliquidError as e:
+        return e.code
+
+
+got = unified()
+check(got == {"equity": 106787.474965, "currency": "USDC", "accounts": {"unified": 106787.474965}},
+      "B unified equity = the USDC total: no unrealized PnL added, not the perp side's accountValue", got)
+check([(h["asset"], h["wallet"]) for h in A.get_holdings(pair())] == [("USDC", "unified"), ("PURR", "unified")]
+      and [p["symbol"] for p in A.get_positions(pair())] == ["BTCUSDT", "1000PEPEUSDT"],
+      "B unified: positions as in standard, the coins under the one wallet")
+got = unified(balances=[], **{A.UNIFIED_KEY: []})
+check(isinstance(got, dict) and got["equity"] == 0.0, "B an emptied unified account (no rows, an empty list beside them) is 0", got)
+for label, spot in (("no USDC row while the list names USDC", {"balances": [SPOT["balances"][1]]}),
+                    ("no USDC row and no list", {"balances": [], A.UNIFIED_KEY: None}),
+                    ("a list that does not read", {"balances": [], A.UNIFIED_KEY: ["0"]}),
+                    ("a USDC row and no list", {A.UNIFIED_KEY: None}), ("two USDC rows", {"balances": [UNI_USDC, UNI_USDC]}),
+                    ("a total missing", {"balances": [{**UNI_USDC, "total": None}]}),
+                    ("a total that is no number", {"balances": [{**UNI_USDC, "total": "NaN"}]}),
+                    ("no balances", {"balances": None})):
+    got = unified(**spot)
+    check(got == "unreadable", f"B unified, {label} → an error, never 0", got)
+f = fake(userAbstraction="unifiedAccount", clearinghouseState=UNI_STATE, spotClearinghouseState=TimeoutError("t"))
 try:
-    A.get_equity(pair())
-    got = None
+    got = A.get_equity(pair())
 except A.HyperliquidError as e:
-    got = e.code
-check(got == "not_implemented", "B unified equity is not guessed: it raises until T3 measures it", got)
+    got = A.classify(e)
+check(got == "transient", "B unified, Hyperliquid not reached → TRANSIENT, never 0", got)
 A.VERIFIED_MODES = frozenset({"standard"})
 f = fake(clearinghouseState=TimeoutError("t"))
 try:

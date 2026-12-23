@@ -5,7 +5,7 @@ temporary workspace; the keygen child is real, Hyperliquid is a fake, the confir
   L keygen: refused before any key exists — NOT_LOCAL off the desktop, BAD_ARGS, MODE_UNSUPPORTED (locked),
     SEAL_UNAVAILABLE (no daemon secret), SINGLE_ONLY (beside another account without can_add true); a bind keeps the key in memory only (no vault file anywhere), the public file
     gets the pending row, short and network; the ack has no key
-  S status: missing → pending, asked at most every 10 s; approved + confirmed → store with the key sealed (opens with
+  S status: missing → pending, asked at most every 30 s; approved + confirmed → store with the key sealed (opens with
     this module's own info string only; another venue's seal does not open it) and .env still untouched; a renewal
     by another main address → MAIN_CHANGED; past the TTL → expired
   T stored: before store → NOT_READY; after it → .env holds the marker, the key is the bound one in memory, the
@@ -177,12 +177,15 @@ check(not os.path.exists(VAULT) and not files_with(secret1) and secret1[2:] not 
 del ASKED[:]
 r1, r2 = run({"op": "status", "agent_address": A1}), run({"op": "status", "agent_address": A1})
 check(r1 == {"phase": "pending"} and r2 == {"phase": "pending"} and ASKED == [A1],
-      "S still missing → pending; asked once within 10 s", (r1, r2, ASKED))
+      "S still missing → pending; asked once", (r1, r2, ASKED))
 r = run({"op": "stored", "agent_address": A1})
 check(isinstance(r, ValueError) and str(r).startswith("NOT_READY"), "T stored before store → NOT_READY", r)
 ROLES[A1] = ("agent", MAIN)
 real_now = hc._now
-hc._now = lambda: real_now() + 11
+hc._now = lambda: real_now() + 28
+r = run({"op": "status", "agent_address": A1})
+check(r == {"phase": "pending"} and ASKED == [A1], "S …not asked again within 30 s, whatever the app's own ticks", (r, ASKED))
+hc._now = lambda: real_now() + 31
 r = run({"op": "status", "agent_address": A1})
 hc._now = real_now
 check(isinstance(r, dict) and r.get("phase") == "store" and "HYPERLIQUID_SECRET_KEY" not in env_lines(),
@@ -260,7 +263,7 @@ hc._now = real_now
 r = run({"op": "keygen", "account": "hyperliquid", "purpose": "bind"})
 A5 = r["agent_address"]
 ROLES[A5] = ("agent", MAIN)
-hc._now = lambda: real_now() + 11
+hc._now = lambda: real_now() + 31
 run({"op": "status", "agent_address": A5})
 hc._now = lambda: real_now() + hc.LAST_LOOK_S + 1
 r = run({"op": "stored", "agent_address": A5})

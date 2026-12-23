@@ -1,7 +1,7 @@
 // Hyperliquid 在電腦版的入口(spec hyperliquid-trading §3.8、§12):閘門同值、關著時每一層看不到、開發版測試網開得起來、連接框那條流程。
 // 不起 Electron:連接框的函式從 trade.js 原文切出來跑,DOM 是假的。主行程那一側在 check_shell_hyperliquid_local.js。
 // 跑法:node tests/check_hyperliquid_surfaces.js
-const fs = require("fs"), path = require("path");
+const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
 const ROOT = path.join(__dirname, ".."), read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 const CC = require("../shell/cloudcmd");
 let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) { red++; if (got !== undefined) console.log("      got: " + JSON.stringify(got)); } };
@@ -13,10 +13,11 @@ const table = src.slice(src.indexOf("const PAPER = "), src.indexOf("\nfunction t
   // ── ① 閘門 ──
   const m = /const HYPERLIQUID = "hyperliquid", HYPERLIQUID_VERIFIED_MODES = (\[[^\]\n]*\]);/.exec(src);
   ok("① trade.js 與 cloudcmd.js 同值", !!m && J(JSON.parse(m[1])) === J(CC.HYPERLIQUID_VERIFIED_MODES));
-  for (const f of ["lib/venue_traits.py", "runtime/venue_traits.py"]) {
-    const row = /\n    "hyperliquid": \{([\s\S]*?)\n    \},/.exec(read(f)), v = row && /"verified_modes": \(([^)]*)\)/.exec(row[1]);
-    if (!row) { console.log("SKIP  ① " + f + " 還沒有 hyperliquid 列(int/026-hl 還沒合):沒有跟機器端比對"); continue; }
-    ok("① 跟 " + f + " 同值", !!v && J([...v[1].matchAll(/"(\w+)"/g)].map((x) => x[1])) === J(CC.HYPERLIQUID_VERIFIED_MODES), v && v[1]);
+  // 比的是電腦版程序讀到的值(BLAVE_AGENT_LOCAL=1):雲端主機先開,電腦版跟這兩份清單同一次開
+  for (const f of ["lib", "runtime"]) {
+    const env = { ...process.env, BLAVE_AGENT_LOCAL: "1", PYTHONDONTWRITEBYTECODE: "1" }; delete env.BLAVE_HL_TESTNET;
+    const got = JSON.parse(execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sys,json;sys.path.insert(0,sys.argv[1]);import venue_traits as v;print(json.dumps(list(v.verified_modes('hyperliquid'))))", path.join(ROOT, f)], { env, encoding: "utf8" }));
+    ok("① 跟電腦版上的 " + f + "/venue_traits.py 同值", J(got) === J(CC.HYPERLIQUID_VERIFIED_MODES), got);
   }
   const t = (k, v) => k + (v ? J(v) : "");
   const tables = (testnet) => new Function("window", "t", table.replace(/^const /gm, "var ") + "\n" + cut("trEnvNames") + cut("trVenueLabel") + "return { local: cxVenuesFor('local'), cloud: cxVenuesFor('cloud'), names: trEnvNames('hyperliquid'), label: trVenueLabel('hyperliquid'), ccy: trVenueCcy('hyperliquid') };")(testnet === null ? undefined : { blave: { hlTestnet: testnet } }, t);
