@@ -54,6 +54,67 @@ class _RateLimiter:
                     self._calls = [t for t in self._calls if now - t < self._period]
             self._calls.append(time.time())
 
+
+class _MachineBudget:
+    """Request weight one venue got from every process on this machine in the last `period` s, in one small file: an IP
+    limit counts them together. A live tick may bring the total to `cap`, everything else (backtest, scan, report) only
+    to `background_cap`, so a tick never waits for a backtest. The file's OS lock (lib/guard._try_lock: flock / msvcrt)
+    is held to read and write the sum, never while waiting, and the OS drops it when its holder dies. Lock not to be had
+    in LOCK_WAIT_S, file not writable, older lib/guard → this process counts for itself, as every other limiter here."""
+    LOCK_WAIT_S = 5
+
+    def __init__(self, path, cap, background_cap, period):
+        self._path, self._cap, self._background_cap, self._period = path, cap, background_cap, period
+        self._alone = _RateLimiter(cap, period)
+
+    def _take(self, weight, cap):
+        """0 = there was room and `weight` is on the record; else the seconds until there may be."""
+        from lib import guard
+        os.makedirs(self._path.parent, exist_ok=True)
+        with open(f'{self._path}.lock', 'a+') as fh:
+            deadline = time.monotonic() + self.LOCK_WAIT_S
+            while not guard._try_lock(fh.fileno()):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f'{self._path.name} lock busy')
+                time.sleep(0.02)
+            now = time.time()
+            try:
+                # min: a clock set back must not leave weight on the record for longer than a period
+                spent = [[min(float(t), now), float(w)] for t, w in json.loads(self._path.read_text())]
+            except (FileNotFoundError, ValueError, TypeError):
+                spent = []
+            spent = sorted(r for r in spent if now - r[0] < self._period)
+            over = sum(w for _, w in spent) + weight - cap
+            wait = 0
+            if spent and over > 0:
+                for t, w in spent:
+                    over, wait = over - w, t + self._period - now
+                    if over <= 0:
+                        break
+            else:
+                spent.append([now, weight])
+            tmp = self._path.with_name(self._path.name + '.tmp')
+            tmp.write_text(json.dumps(spent))
+            _winreplace.atomic_replace(tmp, self._path)
+        return wait
+
+    def acquire(self, weight):
+        cap, told = self._cap if _us_live_tick() else self._background_cap, False
+        try:
+            while True:
+                wait = self._take(weight, cap)
+                if not wait:
+                    return
+                if wait >= 5 and not told:
+                    print(f'  {self._path.stem}: this machine used its request budget — waiting {wait:.0f}s')
+                    told = True
+                time.sleep(min(wait + 0.05, 5))   # 5: a clock set meanwhile is noticed
+        except (OSError, ImportError, AttributeError) as e:
+            logging.warning(f'{self._path.name} not usable ({type(e).__name__}): counting for this process only')
+        for _ in range(weight):
+            self._alone.acquire()
+
+
 # Overridable so the desktop build (free software, user's own machine) can point
 # the whole lib somewhere else. Unset on every fleet machine → unchanged.
 BASE      = os.environ.get('BLAVE_API_BASE', 'https://api.blave.org')
@@ -149,7 +210,7 @@ def _note_clock(r, t0, t1):
     tw_clock.note_reply(r, t0, t1)
 
 
-def _retry_get(url, max_retries=6, _method='get', _body_on_5xx=False, **kwargs):
+def _retry_get(url, max_retries=6, _method='get', _body_on_5xx=False, _before_try=None, **kwargs):
     """GET with exponential backoff on transient failures: 2, 4, 8, 16, 32 s between the
     six tries (~1 min of waiting); after the last try it raises at once.
 
@@ -167,11 +228,14 @@ def _retry_get(url, max_retries=6, _method='get', _body_on_5xx=False, **kwargs):
     _method='post' is for read-only Blave endpoints (the screener), where a retried body is harmless.
     _body_on_5xx: the last 429/5xx also carries the body (the screener and sector endpoints put
     the reason there, e.g. themes_unavailable).
+    _before_try: called before every request, the retried ones too (Hyperliquid's machine-wide budget).
     """
     blave = url.startswith(BASE)   # BingX / OKX klines share this helper and stay public
     if blave:
         _check_data_access(kwargs.get('headers') or {})
     for attempt in range(max_retries):
+        if _before_try:
+            _before_try()
         try:
             t0 = time.time()
             r = getattr(requests, _method)(url, **kwargs)
@@ -1770,9 +1834,12 @@ _HL_INTERVALS = {
 # Docs: only the most recent 5000 candles of an interval exist; a time-range reply holds at most
 # 500 elements (one reply held all 5000, measured 2026-12-12), paged on from the last timestamp.
 # Weight per IP is 1200 / minute, shared with every order the machine sends; candleSnapshot is
-# 20 plus more per 60 candles returned, budgeted here as 1 per 60 — and only half the minute.
+# 20 plus more per 60 candles returned, budgeted here as 1 per 60 — and only half the minute, for
+# every process on the machine together: orders and closes never look at this budget, the other half
+# is theirs. Backtests stop at 310 (three pages of 5,000 bars, 103 each); a live tick (new bars of one
+# symbol: about 21, `meta` 20) has the rest to itself. A retried request (429) is counted again.
 _HL_KEEP = 5000
-_HL_LIMITER = _RateLimiter(600, 60)
+_HL_LIMITER = _MachineBudget(Path(__file__).parent.parent / 'state' / 'hyperliquid_kline_weight.json', 600, 310, 60)
 _hl_universe = {}
 _hl_noted = set()
 
@@ -1786,7 +1853,8 @@ def _hl_coin(symbol):
         raise ValueError(f"fetch_hyperliquid_kline: pass the strategy's dashless SYMBOL ('BTCUSDT', "
                          f"'1000PEPEUSDT'), not {symbol!r}")
     if not _hl_universe:
-        body = _retry_get(_HL_INFO, _method='post', json={'type': 'meta'}, timeout=30).json()
+        body = _retry_get(_HL_INFO, _method='post', json={'type': 'meta'}, timeout=30,
+                          _before_try=lambda: _HL_LIMITER.acquire(20)).json()
         _hl_universe.update({u['name']: bool(u.get('isDelisted')) for u in body['universe']})
     base = sym[:-4]
     coin = 'k' + base[4:] if base.startswith('1000') else base
@@ -1812,11 +1880,10 @@ def _fetch_hyperliquid_kline_raw(coin, interval, start, end):
 
     bars, cursor_ms = {}, start_ms
     while cursor_ms < end_ms:
-        for _ in range(20 + min(_HL_KEEP, (end_ms - cursor_ms) // step_ms + 1) // 60):
-            _HL_LIMITER.acquire()
+        weight = 20 + min(_HL_KEEP, (end_ms - cursor_ms) // step_ms + 1) // 60
         page = _retry_get(_HL_INFO, _method='post', json={'type': 'candleSnapshot', 'req': {
             'coin': coin, 'interval': hl_interval, 'startTime': cursor_ms, 'endTime': end_ms - 1,
-        }}, timeout=30).json()
+        }}, timeout=30, _before_try=lambda: _HL_LIMITER.acquire(weight)).json()
         if not isinstance(page, list):
             raise RuntimeError(f"Hyperliquid kline {coin} {hl_interval}: unexpected reply {str(page)[:200]}")
         if not page:

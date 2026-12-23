@@ -9,7 +9,8 @@ reply's shape (measured 2026-12-12), no network.
     on from the newest bar, rows outside [start, end) are cut, no duplicate
   - only the latest 5,000 bars exist: an older start is a shorter series, logged once; a window
     wholly before them is an empty frame, logged too
-  - every page waits on the limiter for its weight (20 + 1 per 60 bars)
+  - every page waits on the limiter for its weight (20 + 1 per 60 bars); the limiter itself, shared by
+    every process on the machine: tests/check_hl_rate_shared.py
   - fetch_hyperliquid_kline goes through the monthly cache under the dashless SYMBOL
 
 Run: cd blave-agent && .venv/bin/python tests/check_hyperliquid_kline.py
@@ -94,8 +95,8 @@ D._CACHE_DIR = Path(tempfile.mkdtemp())
 class Count:
     n = 0
 
-    def acquire(self):
-        Count.n += 1
+    def acquire(self, weight):
+        Count.n += weight
 
 
 D._HL_LIMITER = Count()
@@ -117,6 +118,7 @@ check(D._hl_coin("BTCUSDT") == "BTC" and D._hl_coin("btc-usdt") == "BTC", "BTCUS
 check(D._hl_coin("1000PEPEUSDT") == "kPEPE", "1000PEPEUSDT → kPEPE (k = 1000 units)")
 check(D._hl_coin("1000NEIROUSDT") == "kNEIRO", "1000NEIROUSDT → kNEIRO")
 check([c["type"] for c in calls] == ["meta"], "meta read once per process")
+check(Count.n == 20, f"…and it waited for its weight too ({Count.n})")
 for bad, word in (("NEIROUSDT", "kNEIRO"), ("PEPEUSDT", "kPEPE"), ("NOPEUSDT", "not listed"),
                   ("MATICUSDT", "delisted"), ("BTC", "dashless"), ("kPEPE", "dashless")):
     calls.clear()
