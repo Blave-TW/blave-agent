@@ -1897,6 +1897,9 @@ msgstr "{sym} 沒有下單：交易所拒絕只減倉單，部位或掛單跟 Bl
 msgid "tr.err.marketClosed"
 msgstr "{sym} 沒有平倉：休市中。部位還在、沒有停損，開盤後要自己平。"
 
+msgid "tr.err.marketClosedThen"
+msgstr "{sym} 沒有平倉：當時休市。"
+
 msgid "tr.err.marketClosedRun"
 msgstr "{sym} 沒有平倉：休市中。部位還在、沒有解除連接，開盤後要再平一次。"
 

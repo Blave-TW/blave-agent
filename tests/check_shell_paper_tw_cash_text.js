@@ -59,7 +59,7 @@ ok("對照:沒帶列的舊呼叫(兩個參數)行為不變", ctx.trOrderErrText(
 
 // 接線:畫面上兩條路(部位列底下、總覽事件列)都把整列交給判斷;本機通知換專屬內文
 ok("接線:部位列與事件列都把那一列傳進 trOrderErrParse／trOrderErrText",
-  /trOrderErrParse\(err, le\) \? trOrderErrText\("", err, le\)/.test(src) && /if \(trOrderErrParse\(raw, e\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ trOrderErrText\([^)]*, raw, e\)\)\);/.test(src));
+  /trOrderErrParse\(err, le\) \? trOrderErrText\("", err, le, /.test(src) && /if \(trOrderErrParse\(raw, e\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ trOrderErrText\([^)]*, raw, e, shut\)\)\);/.test(src));
 // 本機 P1:模擬拒單在 p1FromState 就略過(P2),通知那一段不會拿到 paper 的列——專屬內文的變體不留
 ok("接線:本機 P1 略過模擬拒單(exchange=paper 的 order_error),且不留 paper 專屬通知變體",
   /if \(type === "order_error" && \(e\.exchange === "paper" \|\| e\.halt_lifted === true\)\) continue;/.test(mainSrc)

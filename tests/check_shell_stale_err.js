@@ -45,6 +45,7 @@ function paint(report, st = {}) {
   ctx.trVenueIds = (r) => Object.keys((r && r.venues) || {}); ctx.trLiveEntry = (r, id) => ((r && r.account && r.account.venues) || {})[id] || null;
   ctx.trOrderErrText = (sym, err) => "ERR:" + sym + ":" + err;
   ctx.trIsPaper = () => true; ctx.trDisplay = (n) => n;
+  if (st.ov) ctx.TR.ov = st.ov;   // 載到的事件
   if (st.startAt) ctx.TR.startAt = st.startAt;   // 這個視角這次按下啟動的時間(trAskStart 記的)
   if (st.realErrText) delete ctx.trOrderErrText;  // 要看真的在地化那一句:用 trade.js 自己的 trOrderErrText
   vm.createContext(ctx);

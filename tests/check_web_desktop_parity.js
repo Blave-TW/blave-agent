@@ -410,7 +410,7 @@ for (const lang of ["zh", "en"]) {
 // 拒單 token market_closed 的白話句(網頁不帶標的:去掉開頭 {sym} 、首字大寫後比),兩邊同批上線,任一邊沒有也算紅。
 // 停止框／啟動框的台指期句兩邊都拿掉了(字串刪了才拿掉配對)
 const TXF_FAIL_PAIRS = { "tr.ov.evBrokerShut": "workspace_ov_ev_broker_session_closed", "tr.err.marketClosed": "workspace_pf_err_market_closed",
-  "tr.err.marketClosedRun": "workspace_pf_err_market_closed_run" };
+  "tr.err.marketClosedRun": "workspace_pf_err_market_closed_run", "tr.err.marketClosedThen": "workspace_pf_err_market_closed_then" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const norm = (v) => typeof v === "string" ? v.trim().replace(/%\((\w+)\)s/g, "{$1}").replace(/^\{sym\} /, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : v;
