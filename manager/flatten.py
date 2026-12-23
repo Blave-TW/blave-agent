@@ -509,7 +509,7 @@ def _marker_closes(key, signed_diff, books, own):
 def _by_the_account(pf, vid, env, parked, ledger, spot_book, unclosed):
     """A fill the book may miss (lib.portfolio.book_check_for_close): `ledger` and `spot_book` take what the account says
     the bot has; a symbol that cannot be told from the user's own is left out of them and stays open. Returns the errors said."""
-    rows, none, more = pf.book_check_for_close(vid, env, set(parked or ()))
+    rows, none, more = _past_rate_limit(vid, lambda: pf.book_check_for_close(vid, env, set(parked or ())))
     for k in set(rows) | none:
         book, sym = (spot_book, k[:-5]) if k.endswith("@spot") else (ledger, k)
         book.pop(sym, None)

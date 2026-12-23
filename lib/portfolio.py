@@ -3811,8 +3811,10 @@ def _load_book_check():
     if _book_check is None:
         _book_check, _book_check_stat = _read_book_check(), stat
     elif stat != _book_check_stat:
-        for k, row in _read_book_check()['rows'].items():
+        other = _read_book_check()
+        for k, row in other['rows'].items():
             _book_check['rows'].setdefault(k, row)
+        _book_check['lines'] += [h for h in other['lines'] if h not in _book_check['lines']]
         _book_check_stat = stat
     return _book_check
 
