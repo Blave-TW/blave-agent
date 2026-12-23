@@ -4967,7 +4967,7 @@ async function trSigSettle(S, o) {
     if (!trSameOwner(S, o.owner) || trStopSeq(S, id) !== o.seq) return "gone";
     if (!o.open()) return "closed";
     const r = (S.st && S.st.report) || {}, col = id ? trAllocCol(r.config || {}, id, trAcctLegacy(r)) : null;
-    if (o.used.every((n) => { const s = trSigLive(r, n); return s && (o.had[n] === undefined || s.updated_at !== o.had[n]) && (!col || col[n] > 0); })) {
+    if (o.used.every((n) => { const s = trSigLive(r, n); return s && (!(n in o.had) || s.updated_at !== o.had[n]) && (!col || col[n] > 0); })) {
       const p = trWith(S, o.live);
       if (p) return trCatchSame(p, o.plan) ? "same" : "changed";
     }
@@ -4976,8 +4976,8 @@ async function trSigSettle(S, o) {
     try { S.st = await S.api.tradeStatus(); } catch (_) { }
   }
 }
-// 按下前各支的 updated_at(沒有狀態檔 = undefined)
-function trSigHad(r, used) { const had = {}; used.forEach((n) => { const s = trSigLive(r, n); if (s) had[n] = s.updated_at === undefined ? null : s.updated_at; }); return had; }
+// 按下前各支的 updated_at(沒有狀態檔的不放)
+function trSigHad(r, used) { const had = {}; used.forEach((n) => { const s = trSigLive(r, n); if (s) had[n] = s.updated_at; }); return had; }
 // 重畫要不要換(trStartReadRefresh 比這個):哪一種、點名哪支、另外幾支
 const trStartFailKey = (f) => (f ? f.kind + ":" + f.name + ":" + f.n : "");
 /* 報錯那一態的原因行:灰記號＋一句＋一顆鈕,不轉圈、不等 1 分鐘。鈕先收框(算取消,onCancel 照常)再做事:

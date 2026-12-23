@@ -56,7 +56,7 @@ const item = (status, more) => ({ items: { a: Object.assign({ status, at: T - 30
     ok("單不一樣 → changed(不送補齊)", (await run({}, land, () => ({ k: "-BTC" })))[0] === "changed");
     const late = await run({}, null); ok("一分鐘還沒出來 → late", late[0] === "late" && late[1] >= 60000, late);
     ok("留著的舊檔(updated_at 沒變)不算出來了", (await run({ st: { had: { a: 5 } } }, land))[0] === "late");
-    ok("舊檔沒有 updated_at、也沒變 → 不算;換了就算", J([(await run({ st: { had: { a: null } } }, (r) => { r.states.a = { symbol: "B" }; }))[0], (await run({ st: { had: { a: null } } }, land))[0]]) === J(["late", "same"]));
+    ok("舊檔沒有 updated_at、也沒變 → 不算;換了就算", J([(await run({ st: { had: { a: undefined } } }, (r) => { r.states.a = { symbol: "B" }; }))[0], (await run({ st: { had: { a: undefined } } }, land))[0]]) === J(["late", "same"]));
     ok("帳戶範圍:金額還沒落地就再等", J([(await run({ st: { acct: { id: "okx__a2" } } }, land))[0], (await run({ st: { acct: { id: "okx__a2" } } }, (r) => { land(r); r.config = { allocations: { okx__a2: { a: 100 } } }; }))[0]]) === J(["late", "same"]));
     ok("關框 → closed;換人、又按了暫停 → gone", J([(await run({ shut: true }, land))[0], (await run({ moved: true }, land))[0], (await run({ stopped: true }, land))[0]]) === J(["closed", "gone", "gone"])); }
   { const A = (a) => D.argsOk("signal_preview", a);
