@@ -970,7 +970,10 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
         raise
     oid = (placed or {}).get("orderId")
     if not oid:
-        raise BitunixError(f"bitunix {vsym}: limit order reply has no orderId ({str(placed)[:160]})")
+        raise OrderNotConfirmed(
+            f"bitunix {vsym}: limit order {body['clientId']} accepted without an orderId ({str(placed)[:160]}) "
+            f"— it may rest or have filled; do not resubmit", venue="bitunix", venue_symbol=vsym,
+            client_order_id=body["clientId"])
     out = {"order_id": str(oid), "client_order_id": body["clientId"], "status": "open"}
     if post_only:
         try:

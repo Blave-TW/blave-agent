@@ -613,7 +613,10 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
             return {"status": "post_only_rejected"}
         raise
     if not placed.get("orderId"):
-        raise BinanceError("N/A", f"order response missing orderId: {placed}", "order")
+        raise OrderNotConfirmed(
+            f"limit order {params['newClientOrderId']} accepted without an orderId ({placed}) — it may rest "
+            f"or have filled; do not resubmit", venue="binance", venue_symbol=symbol,
+            client_order_id=params["newClientOrderId"])
     placed["order_id"] = placed["orderId"]
     return placed
 
@@ -700,7 +703,7 @@ PARK_TRADE_LOOKBACK_S = 300
 
 
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None,
-                          now=None):
+                          now=None, limit=False):
     """A parked order's outcome (lib/unconfirmed): (executed_qty, avg_price) once known —
     qty 0 = it ended, or never reached Binance, without a fill — None while unknown.
     Read-only: Query Order (by orderId, or origClientOrderId when only ours is known),
@@ -711,7 +714,9 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     - only a client id, -2013 past PARK_NOT_SENT_GRACE_S and no trade on the symbol since
       PARK_TRADE_LOOKBACK_S before the send (server time) → never reached the matching engine (Query Order finds every
       order younger than 3 days, filled or not — USD-M "Query Order" notes).
-    Anything else (a key that cannot see the order, the venue down) stays unknown."""
+    Anything else (a key that cannot see the order, the venue down) stays unknown.
+    limit: the order may still rest, so its fills alone never end it, and one only its client id
+    knows is never read as not reached while the open orders list it or cannot be read."""
     symbol = _canonical(symbol)
     now = time.time() if now is None else now
     order = None
@@ -729,6 +734,8 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
         return (qty, price) if qty <= 0 or price > 0 else None
     try:
         if order_id:
+            if limit:
+                return None
             fills = _request("GET", "/fapi/v1/userTrades", env,
                              {"symbol": symbol, "orderId": str(order_id)}) or []
             qty = sum(float(f.get("qty") or 0) for f in fills)
@@ -739,7 +746,10 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
             start = int((float(parked_at) - PARK_TRADE_LOOKBACK_S) * 1000) + int(_time_offset["ms"])
             fills = _request("GET", "/fapi/v1/userTrades", env,
                              {"symbol": symbol, "startTime": start}) or []
-            return (0.0, 0.0) if not fills else None
+            if fills or limit and any(o["client_order_id"] == client_order_id
+                                      for o in get_open_orders(env, symbol)):
+                return None
+            return 0.0, 0.0
     except Exception:
         return None
     return None
@@ -1247,7 +1257,9 @@ def place_spot_limit_order(env, symbol, side, base_qty, price,
             return {"status": "post_only_rejected"}
         raise
     if not o.get("orderId"):
-        raise BinanceError("N/A", f"spot order response missing orderId: {o}", "order")
+        raise OrderNotConfirmed(f"spot limit order {params['newClientOrderId']} accepted without an orderId "
+                                f"({o}) — it may rest or have filled; do not resubmit",
+                                client_order_id=params["newClientOrderId"])
     executed = float(o.get("executedQty") or 0)
     quote = float(o.get("cummulativeQuoteQty") or 0)
     return {
@@ -1261,13 +1273,15 @@ def place_spot_limit_order(env, symbol, side, base_qty, price,
     }
 
 
-def get_spot_order(env, symbol, order_id):
-    """Spot order details by orderId. Normalized: status, avg_price,
+def get_spot_order(env, symbol, order_id=None, client_order_id=None):
+    """Spot order details by orderId, or by the FULL newClientOrderId. Normalized: status, avg_price,
     executed_qty, orig_qty, client_order_id, plus the raw dict under 'raw'.
     avg_price is derived from cummulativeQuoteQty/executedQty — the spot
     order query has no avgPrice field."""
     o = _norm_ids(_request("GET", "/api/v3/order", env,
-                           {"symbol": _canonical(symbol), "orderId": str(order_id)},
+                           {"symbol": _canonical(symbol),
+                            **({"orderId": str(order_id)} if order_id
+                               else {"origClientOrderId": str(client_order_id)})},
                            spot=True))
     if "status" not in o:
         raise BinanceError("N/A", f"spot order query missing status: {o}", "order")

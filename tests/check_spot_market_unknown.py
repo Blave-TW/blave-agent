@@ -8,8 +8,8 @@ Gate.io; each lib's own request function is faked. No network, no keys; every nu
   M2  sell: the same, nothing more sold while it is parked
   M3  it ended with nothing filled → released, nothing booked, the next round sends it again
   M4  a TWAP slice and a close-all sale: parked the same way
-  M5  the answer itself lost: Bybit reads it by our id; found nowhere → stays parked, never sent again.
-      The other three have no read by our id → HALT
+  M5  the answer itself lost: Bybit and OKX read it by our id; found nowhere → stays parked, never sent again.
+      BingX and Gate.io have no such read of an ended order → HALT
   M6  beside a lib/portfolio that cannot route it (half-updated workspace): HALT
   M7  none of the parks above ever reached a perp lookup or a perp cancel
 
@@ -158,10 +158,13 @@ class Venue:
         if path == "/api/v5/trade/order" and method == "POST":
             return [{"ordId": self.take(body["side"] == "buy", body["sz"], body.get("clOrdId"))}]
         if path.endswith("cancel-order"):
-            return [{"ordId": body["ordId"]}]
-        i, o = self.read(params["ordId"])
+            i, o = self.read(body.get("ordId"), body.get("clOrdId"))
+            return [{"ordId": i}] if o else {"status": "already_gone"}
+        i, o = self.read(params.get("ordId"), params.get("clOrdId"))
+        if o is None:
+            raise self.lib.OKXError("51603", "Order does not exist", path)
         got = o["qty"] if o["end"] == "filled" else 0
-        return [{"ordId": i, "state": {"live": "live", "filled": "filled", "dead": "canceled"}[o["end"]],
+        return [{"ordId": i, "clOrdId": o["cid"], "state": {"live": "live", "filled": "filled", "dead": "canceled"}[o["end"]],
                  "sz": str(o["qty"]), "accFillSz": str(got), "avgPx": str(PX) if got else "",
                  "fee": str(-got * (0.002 if o["buy"] else 0.2)), "feeCcy": "ETH" if o["buy"] else "USDT"}]
 
@@ -306,7 +309,7 @@ for name in NAMES:
         v.lost, v.taken = True, taken
         target(v, 400)
         round_(v)
-        if name != "bybit":
+        if name not in ("bybit", "okx"):
             check(v.posts == 1 and guard.halted() and parked()[0]["manual"] and book() == 0,
                   f"M5 {name}, answer lost, taken {taken}: {say(v)}")
             continue

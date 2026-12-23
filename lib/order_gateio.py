@@ -143,8 +143,8 @@ class OrderNotConfirmed(_OutcomeUnknown):
     timeout. It may have filled — query it, never resubmit (text ids do NOT
     dedup here). A futures market order carries venue / venue_symbol (canonical)
     / order_id or client_order_id (the full `t-` text) so lib/portfolio can park
-    it; spot and limit orders carry no venue (lib/venue_wiring._spot_unknown adds it to a
-    spot market order that has its order_id; the rest HALT)."""
+    it, and so does a futures limit order taken without an id; one whose answer was lost
+    carries no venue (HALT). Spot: lib/venue_wiring._spot_unknown adds it."""
 
 
 class _SendUnknown(Exception):
@@ -635,6 +635,15 @@ def _id_by_text(env, symbol, text):
         return None
 
 
+def _by_text(getter, env, symbol, text):
+    """Gate.io's own row of an order known only by our text, None when not found / any error."""
+    try:
+        o = getter(env, symbol, text)
+        return o["raw"] if o["order_id"] and o["client_order_id"] == text else None
+    except Exception:
+        return None
+
+
 def _filled_ct(o):
     return abs(abs(float(o.get("size", 0) or 0)) - abs(float(o.get("left", 0) or 0)))
 
@@ -649,7 +658,7 @@ _TRADES_MAX_PAGES = 20
 
 
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None,
-                          now=None):
+                          now=None, limit=False):
     """A parked futures market order's outcome (lib/unconfirmed): (executed_qty, avg_price) in
     BASE units once it is terminal — qty 0 = it ended without a fill — None while unknown.
     Read-only. Query single order by id, or by our `t-` text when only that is known (Gate.io
@@ -659,7 +668,9 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     matched stays unknown however long ago it was parked: a zero-fill order is not retrievable
     10 minutes after it is cancelled (official API docs), so "not found, no fills" cannot tell
     "never arrived" from "aged out", and releasing an order that did fill sends it again (the
-    way out is unconfirmed.resolve)."""
+    way out is unconfirmed.resolve).
+    limit: the order may still rest and fill later. Only ORDER_NOT_FOUND says it ended (an order in the
+    book is always found), and its fills are searched up to now."""
     ident = order_id or client_order_id
     if not ident:
         return None
@@ -667,10 +678,11 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
         order = get_order(env, symbol, ident)
     except GateioError as e:
         # a text past its lookup window may answer another 4xx label than ORDER_NOT_FOUND
-        by_text_4xx = not order_id and 400 <= (getattr(e, "status", None) or 0) < 500
+        by_text_4xx = not order_id and not limit and 400 <= (getattr(e, "status", None) or 0) < 500
         if e.code != "ORDER_NOT_FOUND" and not by_text_4xx:
             return None
-        return _fills_of(env, symbol, order_id, client_order_id, parked_at)
+        return _fills_of(env, symbol, order_id, client_order_id, parked_at,
+                         until=(time.time() if now is None else now) if limit else None)
     except Exception:
         return None
     if order["status"] not in TERMINAL_STATUSES:
@@ -679,13 +691,13 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     return (qty, price) if qty <= 0 or price > 0 else None
 
 
-def _fills_of(env, symbol, order_id, client_order_id, parked_at):
+def _fills_of(env, symbol, order_id, client_order_id, parked_at, until=None):
     if not parked_at:
         return None
     try:
         mult = Decimal(_futures_rules(env, symbol)["multiplier"])
         start = int(float(parked_at) - PARK_TRADE_LOOKBACK_S + _time_offset["s"])
-        end = int(float(parked_at) + PARK_TRADE_LOOKAHEAD_S + _time_offset["s"])
+        end = int(max(float(parked_at) + PARK_TRADE_LOOKAHEAD_S, until or 0) + _time_offset["s"])
         rows = {}   # by trade id: a fill landing between pages shifts the offsets
         for page in range(_TRADES_MAX_PAGES):
             got = _send("GET", "/futures/usdt/my_trades_timerange", env,
@@ -756,9 +768,14 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
             # 2026-08); POC_FILL_IMMEDIATELY is the ccxt/docs spelling — keep both
             return {"status": "post_only_rejected"}
         raise
+    if not placed.get("id"):
+        placed = _by_text(get_order, env, symbol, body["text"]) or placed
     order_id = placed.get("id")
     if not order_id:
-        raise GateioError("N/A", f"limit order response missing id: {placed}", "orders")
+        raise OrderNotConfirmed(
+            f"limit order {body['text']} accepted without an id ({str(placed)[:120]}) — it may rest or have "
+            f"filled; do not resubmit", venue="gateio", venue_symbol=c.replace("_", ""),
+            client_order_id=body["text"])
     if placed.get("status") == "finished":  # crossed and filled on arrival
         filled_ct = abs(float(placed.get("size", 0) or 0)) - abs(float(placed.get("left", 0) or 0))
         status = "filled" if (placed.get("finish_as") == "filled" or filled_ct > 0) else "canceled"
@@ -825,11 +842,19 @@ def get_open_orders(env, symbol=None):
     return rows
 
 
-def cancel_order(env, symbol, order_id):
-    """Cancel a futures order by exchange id. Idempotent-safe (chase
+def cancel_order(env, symbol, order_id=None, client_order_id=None):
+    """Cancel a futures order by exchange id. By our text: found first and cancelled by its id, which comes
+    back as found_order_id — a text finds an ended order for 60 s only (get_order), the id longer; not
+    found raises, since it may not be listed yet. Idempotent-safe (chase
     contract): already-finished / unknown ids — labels ORDER_NOT_FOUND /
     ORDER_FINISHED (CCXT-verified) — return {'status': <label>} instead of
     raising; the caller re-reads fills afterwards."""
+    if not order_id:
+        found = _by_text(get_order, env, symbol, client_order_id)
+        if not found:
+            raise GateioError("N/A", f"order {client_order_id} not found by its text", "orders")
+        res = cancel_order(env, symbol, found["id"])
+        return {**(res if isinstance(res, dict) else {}), "found_order_id": str(found["id"])}
     try:
         return _request("DELETE", f"/futures/usdt/orders/{order_id}", env)
     except GateioError as e:
@@ -1151,10 +1176,12 @@ def place_spot_limit_order(env, symbol, side, base_qty, price, client_order_id=N
             # 2026-08); POC_FILL_IMMEDIATELY is the ccxt/docs spelling — keep both
             return {"status": "post_only_rejected"}
         raise
+    if not placed.get("id"):
+        placed = _by_text(get_spot_order, env, symbol, body["text"]) or placed
     order_id = placed.get("id")
     if not order_id:
-        raise GateioError("N/A", f"spot limit order response missing id: {placed}",
-                          "orders")
+        raise OrderNotConfirmed(f"spot limit order {body['text']} accepted without an id ({str(placed)[:120]}) "
+                                f"— it may rest or have filled; do not resubmit", client_order_id=body["text"])
     return {
         "order_id": str(order_id),
         "status": {"closed": "filled", "cancelled": "canceled"}.get(
@@ -1162,6 +1189,18 @@ def place_spot_limit_order(env, symbol, side, base_qty, price, client_order_id=N
         "client_order_id": placed.get("text") or "",
         "raw": placed,
     }
+
+
+def find_spot_limit(env, symbol, client_order_id):
+    """get_spot_order's row for a limit order known only by our text, None when Gate.io does not know it
+    (documented for a spot order: while it rests; once ended, by its id only). Other errors raise."""
+    try:
+        row = get_spot_order(env, symbol, client_order_id)
+    except GateioError as e:
+        if e.code == "ORDER_NOT_FOUND":
+            return None
+        raise
+    return row if row["order_id"] and row["client_order_id"] == client_order_id else None
 
 
 def cancel_spot_order(env, symbol, order_id):

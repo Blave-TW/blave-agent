@@ -1000,6 +1000,7 @@ def _settle_parked(query=None, now=None, cancel=None):
         key = entry.get('key') if isinstance(entry, dict) else None
         counted = False
         try:
+            had_id = entry.get('order_id')
             res = None if entry.get('manual') else query(entry)
             if res is None and entry.get('limit') and not entry.get('manual') and cancel(entry):
                 # a limit that may still rest (chase post): pulled, then read to its end
@@ -1021,6 +1022,8 @@ def _settle_parked(query=None, now=None, cancel=None):
             counted = True
             remind = _unconfirmed.remind_due(entry, now)
             fields = {'reads': int(entry.get('reads') or 0) + 1}
+            if entry.get('order_id') and not had_id:   # the cancel found it by our id; the park keeps its own id
+                fields['order_id'] = entry['order_id']
             if remind:
                 fields['reminded_at'] = now
             if _unconfirmed.update(pid, **fields) and remind:

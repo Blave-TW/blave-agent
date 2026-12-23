@@ -280,13 +280,15 @@ def _takes_kw(fn, name):
         return False
 
 
-def _spot_unknown(e, vid, sym, order):
+def _spot_unknown(e, vid, sym, order, limit=False):
     """Let a spot order's lib/unconfirmed.OrderOutcomeUnknown be parked when its order can be read again on
-    the spot side (`spot`: _parked_spot_row): by the venue's id, or by ours where get_spot_order takes it.
-    Else it keeps no venue: it HALTs — beside a lib/portfolio without PARKS_SPOT too, whose park would be
-    looked up on the perp side."""
+    the spot side (`spot`: _parked_spot_row): by the venue's id, or by ours where get_spot_order takes it
+    or, a limit order, where the lib finds one (find_spot_limit: Gate.io — a market order, ended
+    at once, may never be found that way). Else it keeps no venue: it HALTs — beside a lib/portfolio
+    without PARKS_SPOT too, whose park would be looked up on the perp side."""
     from lib import portfolio
-    known = e.order_id or e.client_order_id and _takes_kw(order.get_spot_order, "client_order_id")
+    known = e.order_id or e.client_order_id and (
+        _takes_kw(order.get_spot_order, "client_order_id") or limit and hasattr(order, "find_spot_limit"))
     e.spot = bool(known) and getattr(portfolio, "PARKS_SPOT", False)
     e.venue, e.venue_symbol = (vid, sym) if e.spot else (None, None)
 
@@ -306,6 +308,18 @@ def _placing(vid, sym, cid, fn, *args, **kw):
         if wrapped is None:
             raise
         raise wrapped from e
+
+
+def _cancel_spot_cid(order, env, sym, cid):
+    """Cancel a spot limit order by our id, or where the venue lib only finds one by it, by the id it is
+    found under — returned as found_order_id, which reads the order once it has ended too."""
+    if _takes_kw(order.cancel_spot_order, "client_order_id"):
+        return order.cancel_spot_order(env, sym, client_order_id=cid)
+    row = order.find_spot_limit(env, sym, cid)
+    if not row:
+        raise RuntimeError(f"{sym}: no spot order listed under {cid} yet")
+    res = order.cancel_spot_order(env, sym, row["order_id"])
+    return {**(res if isinstance(res, dict) else {}), "found_order_id": row["order_id"]}
 
 
 def _placing_spot(vid, sym, cid, order, env, side, **kw):
@@ -1292,7 +1306,7 @@ def auto_limit_toolkit(symbol, reduce_only=False):
                     client_order_id=cid or _cid(), post_only=True)
             except Exception as e:
                 if hasattr(e, "parkable"):  # lib/unconfirmed.OrderOutcomeUnknown
-                    _spot_unknown(e, vid, sym, order)
+                    _spot_unknown(e, vid, sym, order, limit=True)
                 raise
             if isinstance(res, dict) and res.get("order_id") is not None:
                 sides[str(res["order_id"])] = "buy" if _buy else "sell"
@@ -1341,8 +1355,8 @@ def auto_limit_toolkit(symbol, reduce_only=False):
             "place": _place,
             "status": _spot_status,
             "cancel": lambda oid: order.cancel_spot_order(env, sym, oid),
-            **({"cancel_cid": lambda c: order.cancel_spot_order(env, sym, client_order_id=c)}
-               if _takes_kw(order.cancel_spot_order, "client_order_id") else {}),
+            **({"cancel_cid": lambda c: _cancel_spot_cid(order, env, sym, c)}
+               if _takes_kw(order.cancel_spot_order, "client_order_id") or hasattr(order, "find_spot_limit") else {}),
         }
 
     need = ("place_limit_order", "cancel_order", "get_order", "get_bbo")
@@ -1865,9 +1879,10 @@ def query_parked_order(entry):
         if entry.get("limit") and str(entry.get("key") or "").endswith("@spot"):
             return _spot_parked_outcome(order, venue, sym, entry)
         if hasattr(order, "resolve_unknown_order"):
+            kw = {"limit": True} if entry.get("limit") and _takes_kw(order.resolve_unknown_order, "limit") else {}
             return order.resolve_unknown_order(read_env(), sym, order_id=oid,
                                                client_order_id=entry.get("client_order_id"),
-                                               parked_at=entry.get("parked_at"))
+                                               parked_at=entry.get("parked_at"), **kw)
         terminal = getattr(order, "TERMINAL_STATUSES", None)
         if not terminal or not hasattr(order, "get_order") or not oid:
             return None
@@ -1884,9 +1899,12 @@ def _parked_spot_row(order, env, sym, entry):
     oid, cid = entry.get("order_id"), entry.get("client_order_id")
     if oid:
         return order.get_spot_order(env, sym, oid)
-    if not cid or not _takes_kw(order.get_spot_order, "client_order_id"):
+    if cid and _takes_kw(order.get_spot_order, "client_order_id"):
+        row = order.get_spot_order(env, sym, client_order_id=cid)
+    elif cid and hasattr(order, "find_spot_limit"):
+        row = order.find_spot_limit(env, sym, cid) or {}
+    else:
         return None
-    row = order.get_spot_order(env, sym, client_order_id=cid)
     return row if row.get("order_id") and row.get("client_order_id") == cid else None
 
 
@@ -1919,24 +1937,29 @@ def _spot_parked_outcome(order, venue, sym, entry):
 def cancel_parked_order(entry):
     """Cancel a parked limit order that may still rest (lib/unconfirmed limit=True), by its
     order id or our client id. True = the venue took the cancel (or said it is gone): its end
-    is then read by query_parked_order. False on any failure — retried next round."""
+    is then read by query_parked_order — by the venue's id when the cancel found it (put on `entry`).
+    False on any failure — retried next round."""
     venue, sym = entry.get("venue"), entry.get("venue_symbol")
     oid, cid = entry.get("order_id"), entry.get("client_order_id")
     spot = str(entry.get("key") or "").endswith("@spot")
+    res = None
     try:
         order = importlib.import_module(f"lib.order_{venue_of(venue)}")
         if spot and oid:
             order.cancel_spot_order(read_env(), sym, oid)
-        elif spot and cid and _takes_kw(order.cancel_spot_order, "client_order_id"):
-            order.cancel_spot_order(read_env(), sym, client_order_id=cid)
+        elif spot and cid and (_takes_kw(order.cancel_spot_order, "client_order_id")
+                               or hasattr(order, "find_spot_limit")):
+            res = _cancel_spot_cid(order, read_env(), sym, cid)
         elif spot:
             return False
         elif oid:
             order.cancel_order(read_env(), sym, order_id=oid)
         elif cid and _takes_kw(order.cancel_order, "client_order_id"):
-            order.cancel_order(read_env(), sym, client_order_id=cid)
+            res = order.cancel_order(read_env(), sym, client_order_id=cid)
         else:
             return False
+        if isinstance(res, dict) and res.get("found_order_id"):
+            entry["order_id"] = str(res["found_order_id"])
         return True
     except Exception as e:
         logging.info(f"[venue_wiring] parked {venue} limit {oid or cid} not cancelled yet "
