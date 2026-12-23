@@ -4980,7 +4980,6 @@ function trSigMix(r, stored, liveOnly) {
     const k = trSigKind(r, n);
     if (k === "live") return;
     if (k === "ok" && !liveOnly) { states[n] = trPvOf(r, n); used.push(n); return; }
-    if (k === null && !liveOnly) return;
     if (k !== null) hold = true;
   });
   return { states, used, hold };
