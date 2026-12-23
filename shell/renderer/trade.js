@@ -3049,7 +3049,8 @@ function trVenueLabel(id, short) {
 function trIsPaper() { return envMoney(TR.st) === "paper"; }   // 多帳戶整機層每個帳戶都是模擬才算(分類表 C);單帳戶、帳戶視圖 = 那一家是模擬
 /* 存金額框的〔模擬〕／〔實盤〕(同網頁 pfIsPaper):只綁模擬交易才寫模擬;綁了任何一家真的交易所就是實盤——
    只看排第一的那家(trIsPaper)時,統一＋模擬同綁會把送到統一的真錢單標成模擬(設計稽核 r2 M2) */
-function trCfPaperOnly() { const ids = trVenueIds(trReport() || {}); return ids.length > 0 && ids.every((id) => id === PAPER); }
+// 多帳戶照選到的那個帳戶(trPoSt):加開的帳戶進不了整機的 trVenueIds,看整機會把真錢帳戶寫成模擬
+function trCfPaperOnly() { const st = trPoSt(TR), ids = trVenueIds((st && st.report) || {}); return ids.length > 0 && ids.every((id) => id === PAPER); }
 // 部位表判斷交不交易用(trTradesSym):台灣期貨券商 "tw"、連接框那五家與模擬交易 "crypto"、其他(自訂交易所、沒綁)null
 function trVenueKind(id) { return !id ? null : trTwBroker(id) ? "tw" : id === PAPER ? "paper" : Object.prototype.hasOwnProperty.call(CX_VENUES, id) ? "crypto" : null; }
 function trCcy() { const id = trVenueId(), e = trLiveEntry(trReport(), id); return (e && e.currency) || trVenueCcy(id); }

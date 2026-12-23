@@ -101,6 +101,10 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
       ok(env + ":選到的帳戶剛按啟動(指令在途)→ 算會送單", J(see(env, { at: A2 }, (p) => { halt(A2)(p); p.S.pendBy = { [A2]: { want: "running", until: T0 + 60000 } }; }).slice(0, 3)) === "[true,true,true]");
       ok(env + ":整台暫停 → 哪個帳戶都不算", J(see(env, { at: A2 }, (p) => { p.w.report.halt = PAUSED; }).slice(0, 3)) === "[false,false,false]");
       ok(env + ":單帳戶照舊:在跑 → 照寫;暫停 → 不寫", J(see(env, { single: true, at: null })) === "[true,true,true,false]" && J(see(env, { single: true, at: null }, (p) => { p.w.report.halt = PAUSED; }).slice(0, 3)) === "[false,false,false]", [see(env, { single: true, at: null })]);
+      { // 原本那個帳戶是模擬、加開的是真錢(加開帳戶的 order 是 false,進不了 trVenueIds):記號照選到的那個帳戶寫
+        const mode = (at) => { const p = page(env, { at }), r = p.w.report; r.venues.paper = r.venues.binance; delete r.venues.binance; r.trade_accounts[0].id = "paper"; Object.values(r.config.allocations).forEach((c) => { c.paper = c.binance; delete c.binance; }); r.account.venues.paper = r.account.venues.binance;
+          r.venues[A2] = { credentials: true, pair: true, order: false, account: false }; r.config.exchanges = { btc: "paper", tw: "paper" }; live(p); p.S.sig.cfg = null; p.paint(); p.type("700"); p.leave(); p.save().click(); return [p.w.$("po-live").className, p.box().markKind]; };
+        const got = [mode(A2), mode("paper")]; ok(env + ":模擬帳戶和加開的真錢帳戶並存 → 選真錢寫真錢、選模擬時標題旁寫模擬(雲端的框照 trCloudBox 的整台記號,有真錢就寫真錢)", J(got) === J([["mode real", "real"], ["mode paper", env === "cloud" ? "real" : "paper"]]), got); }
       { const p = page(env), had = () => p.S.sig.cfg, a = had(); p.w.raw(A2).halt = PAUSED; p.paint(); ok(env + ":帳戶暫停後金額表會重畫(草稿列那一句跟著換)", had() !== a); }
     } }
   // ── 回報沒帶帳戶清單(P2-1):草稿是 okx__a2 的,表退回第一個帳戶 ──
