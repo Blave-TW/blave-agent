@@ -373,8 +373,9 @@ v = desk("unifiedAccount", ETH=0)
 with guard.netted_restore("ETHUSDT", "long", 0.02, "test"):
     got = [refused(lambda: hl.place_market_order(dict(hf.ENV), *a)) for a in (("ETHUSDT", "long", 0.05), ("ETHUSDT", "short", 0.02), ("BTCUSDT", "long", 0.02))]
     first = hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.02)
-    got += [refused(lambda: hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.05)), refused(lambda: hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", 0.02, 2400))]
-check(all(got) and first and len(v.sent()) == 1, "an open netted restore lets no other size, side, coin or limit order through, before it or after", (got, first))
+    got += [refused(lambda: hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", q)) for q in (0.02, 0.01, 0.05)]
+    got += [refused(lambda: hl.place_limit_order(dict(hf.ENV), "ETHUSDT", "long", 0.02, 2400))]
+check(all(got) and first and len(v.sent()) == 1, "an open netted restore lets one order through: no other size, side, coin or limit order, and not the same one twice", (got, first))
 
 print("FAILED" if fails else "all ok")
 sys.exit(1 if fails else 0)
