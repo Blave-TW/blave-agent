@@ -496,7 +496,7 @@ for lang in ('zh', 'cn', 'en'):
         for local in ('1', ''):
             os.environ['BLAVE_AGENT_LOCAL'] = local
             out += [[lang, local, rec._hold_words(venue, rows, saved)] for rows in ({}, waits) for saved in (True, False)]
-    out += [[lang, 'left', p._LEFT_OPEN[lang].replace('{symbol}', 'M' * 14)], [lang, 'unclear', p._BOOK_UNCLEAR[lang]]]
+    out += [[lang, 'left', p._LEFT_OPEN[lang].replace('{symbol}', 'M' * 20)], [lang, 'unclear', p._BOOK_UNCLEAR[lang]]]
 print(json.dumps(out))""")
 AGAIN = {"zh": "重新開啟", "cn": "重新打开", "en": "Restart Blave"}
 check(isinstance(got, list) and len(got) == 90 and all(len(t) <= 200 for _, _, t in got), "待確認紀錄的每一句都在 200 字內", [t for _, _, t in got if len(t) > 200] if isinstance(got, list) else got)
@@ -518,6 +518,11 @@ for vid in BROKERS:
     check(got == [[-2], 3.0, 3.0], f"{vid}:…只平一部分、帳戶已經少了:讀不到時不先改帳本,讀得到後扣一次", got)
     _, got = play(vid, "T[0] -= 3600\n" + BAD + MISS % 0 + "move(-5); p.zero_ledger_symbols({'TMF'}, venue=vid); good(); rounds(4)\nprint(json.dumps([sent, acct(), held()]))", 10)
     check(got == [[-5], 5.0, 0.0], f"{vid}:…全部平倉先把帳本歸零了:不再扣,帳本不變反向", got)
+
+    _, got = play(vid, "T[0] -= 3600\n" + BAD + MISS % 0 + "p.zero_ledger_symbols({'TMF'}, venue=vid); good(); rounds(1); a = [legs(), small()]; move(-5); rounds(4)\nprint(json.dumps([a, sent, acct(), held()]))", 10)
+    check(got == [[0, 0], [-5], 5.0, 0.0], f"{vid}:…歸零之後那張不補回去,小檔清掉,晚點成交帳本也不變反向", got)
+    _, got = play(vid, BAD + MISS % 3 + "rounds(17); a = list(sent); good(); rounds(6)\nprint(json.dumps([a, sent, acct(), held(), legs()]))", 10)
+    check(got == [[-2, -2], [-2, -2], 8.0, 3.0, 0], f"{vid}:…等滿再送的那張成交了:不當成第一張也成交,帳本只扣一次、不再買回", got)
 
     # it cannot be put back: nothing goes that would go beside it
     for goal, one, end in ((8, [3], [13.0, 8.0]), (0, [-5], [5.0, 0.0])):
@@ -567,7 +572,7 @@ for vid in BROKERS:
     # …and the send that was killed had filled beside a parked one: it has no leg of its own to be known by
     ws, one = play(vid, BAD + MISS % 0 + "rounds(17); print(json.dumps([sent, small()]))", 10)
     two = again(ws, "os.remove(PATH); target[0] = 0\nreal = rec._put_back\ndef second(path, send, row):\n    real(path, send, row)\n    if row: killed_putting_back()\n"
-                "rec._put_back = second; rounds(1)", 1200)
+                "rec._put_back = second; rounds(1); print(json.dumps([sent, legs(), small()]))", 1200)
     got = again(ws, "target[0] = 0; rounds(6)\nprint(json.dumps([sent, acct(), held(), legs(), small(), guard.halted()]))", 1300)
     check(one == [[-5, -5], 2] and two == [[], 1, 1] and got == [[], 5.0, 0.0, 0, 0, False], f"{vid}:…補的那張是已成交的:帳戶該有的口數只動一次", (one, two, got))
 

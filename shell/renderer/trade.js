@@ -3200,7 +3200,7 @@ function trPushLabels() {
     ev_order_unconfirmed: t("tr.ov.evUnconfirmed"), ev_order_unconfirmed_n: t("tm.evUnconfirmedNote"),
     ev_clock_skew_hold: t("tr.ov.evClockHold"), ev_clock_skew_hold_n: t("tm.evClockHoldNote"),
     ev_tw_entry_hold: t("tr.ov.evTwHold"), ev_tw_entry_hold_n: t("tm.evTwHoldNote"),
-    ev_position_left_open: t("tm.evLeftOpen"), ev_order_records_unread: t("tm.evRecordsUnread"), ev_hand_close_broken: t("tm.evHandCloseBroken"), ev_close_book_unclear: t("tm.evCloseAllFail"),   // 內文是列上機器寫的那句(p1FromState say)
+    ev_position_left_open: t("tm.evLeftOpen"), ev_order_records_unread: t("tm.evRecordsUnread"), ev_hand_close_broken: t("tm.evHandCloseBroken"), ev_close_book_unclear: t("tm.evCloseMayRemain"),   // 內文是列上機器寫的那句(p1FromState say)
     ev_order_unconfirmed_close_waits_n: t("tr.err.unconfirmedCloseWaits"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),

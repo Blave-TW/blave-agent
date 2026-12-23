@@ -11408,10 +11408,13 @@ msgid "tm.evLeftOpen"
 msgstr "可能有部位沒平到"
 
 msgid "tm.evRecordsUnread"
-msgstr "讀不到下單紀錄"
+msgstr "讀不到下單紀錄，什麼單都先不送"
 
 msgid "tm.evHandCloseBroken"
-msgstr "你自己平掉的紀錄壞了"
+msgstr "策略出場可能平到你的部位"
+
+msgid "tm.evCloseMayRemain"
+msgstr "可能還有部位"
 
 msgid "tm.evClockHoldNote"
 msgstr "這台電腦的時鐘不準，台指期新倉先暫停，平倉照常。打開 Blave 看怎麼恢復。"

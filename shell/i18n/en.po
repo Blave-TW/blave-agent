@@ -11308,10 +11308,13 @@ msgid "tm.evLeftOpen"
 msgstr "A position may be left open"
 
 msgid "tm.evRecordsUnread"
-msgstr "Order records can’t be read"
+msgstr "Order records unreadable, no orders sent"
 
 msgid "tm.evHandCloseBroken"
-msgstr "The record of what you closed yourself is broken"
+msgstr "Exits may close your own position"
+
+msgid "tm.evCloseMayRemain"
+msgstr "May still be open"
 
 msgid "tm.evClockHoldNote"
 msgstr "This computer’s clock is off, so TAIEX futures entries are paused; closes still run. Open Blave to see how to fix it."
