@@ -1763,15 +1763,18 @@ def _seen_close(root, venue, contract, moved, row, park_id):
 def _moved_in_book(root, venue, row, moved):
     """`moved` of a parked close without the months the bot's book does not hold: the user traded those at the same
     time (audit fix-028-book-on-mismatch P2-3). As it is when only one month moved, for a parked entry, on a guessed
-    or unreadable book, and when none of the book's months moved."""
+    or unreadable book, and when none of the book's months moved. A kept rest (_unexplained_park) stands as long as
+    trading is paused: for it one month alone is checked too, and none of the book's means it did not move."""
     from lib import portfolio
     try:
         book = portfolio.ledger_positions(venue).get(root) or {}
         month, side = portfolio._contract_month_fn(venue), -1 if book.get('side') == 'short' else 1
-        if len(moved) < 2 or not book.get('months') or book.get('months_guess') or not month \
+        rest = bool(row.get('rest'))
+        if not moved or (len(moved) < 2 and not rest) or not book.get('months') or book.get('months_guess') or not month \
                 or any(float(l['lots']) * side > 0 for l in row['legs']):
             return moved
-        return {c: d for c, d in moved.items() if month(c) in book['months']} or moved
+        own = {c: d for c, d in moved.items() if month(c) in book['months']}
+        return own if own or rest else moved
     except Exception as e:
         logging.error(f"[reconciler/{venue}] {root}: the book's months are unreadable ({type(e).__name__}: {e})")
         return moved

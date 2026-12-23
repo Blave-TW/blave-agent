@@ -38,6 +38,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **台灣券商平倉停住時只看到部分成交,停住中券商才補上的也記得到(稽核 fix-028-book-on-mismatch-2026-12-23 P2-1,真錢;workspace `manager/reconciler.py` `_unexplained_park`、`_drop_rest`,`manager/flatten.py` `_rest_hold`)**:原本記完看到的口數就刪掉停放列,後來補的那幾口沒人認,啟動後平到用戶的。現在剩下的(最多到帳本剩的口數)留成一列 `rest`,停住中帳戶剛好再動那個數就補記,啟動後沒動就拿掉、當輪照送;停住中再按平倉,送出後 16 分鐘內不送第二張,寫 `reason: queued`。行為改變:停住後停放檔不再一定是空的。
 - **統一的平倉在等前一張認領時,寫一列告訴用戶(同稽核 P2-2;`manager/reconciler.py` `_note_president_wait`)**:跟永豐同一句、同一個 `kind: order_unconfirmed` 帶 `park_id`,真的在等才寫、一張只寫一次;統一認領時補上解除。
 - **群益、永豐:平倉沒回報時用戶同時動了別的月份,帳本照扣(同稽核 P2-3,真錢;`manager/reconciler.py` `_moved_in_book`)**:先只看帳本持有的月份。月份是猜的、開倉單照舊。測試都在 `tests/check_flatten_tw_parked_book.py`。
+- **群益、永豐:停住中等補成交時,用戶平掉自己另一個月份,不再當成補成交(稽核 fix-028-manual-close-book P2-1,真錢;`manager/reconciler.py` `_moved_in_book`)**:剩下的那列(`rest`)會留到啟動,期間只有一個月份在動也要是帳本持有的月份才算。原本口數剛好一樣就記帳,Blave 那幾口啟動後沒人平。統一照合約記,不受影響。測試 `tests/check_flatten_tw_parked_book.py`。
 
 ## 1.1.204 — 2026-12-23
 

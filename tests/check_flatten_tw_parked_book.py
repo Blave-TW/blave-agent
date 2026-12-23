@@ -365,6 +365,18 @@ for vid in BROKERS:
                   f"print(json.dumps([f([-5], {{{con!r}: -5, {other!r}: 1}}), f([3], {{{con!r}: 3, {other!r}: 1}}), f([-5], {{{other!r}: -5}}), f([-5], {{{other!r}: 1, 'TMZ1': 1}})]))")
         check(got == [[con], [con, other], [other], ["TMZ1", other] if "TMZ1" < other else [other, "TMZ1"]], f"{vid}:…開倉單、只有別的月份在動:照舊", got)
 
+    # while the rest of a close waits, the user closes as many lots of a month the bot does not hold (audit fix-028-manual-close-book P2-1);
+    # on the book as reconcile writes it: the bot's 5 are bought here
+    ws = world(vid, 0, 5)
+    put(ws, "manager/ledger_seed.json", {**get(ws, "manager/ledger_seed.json"), "symbols": {}})
+    put(ws, "manager/credentials.ui.json", {"ids": [vid]})
+    got = run(ws, vid, f"VID, NAME, SYM, CON = {vid!r}, {vid!r}, {BROKERS[vid][1]!r}, {BROKERS[vid][0]!r}\n" + ROUNDS +
+              f"importlib.import_module('lib.account_' + vid).contract_month = lambda c: {{{con!r}: '2027-01', {other!r}: '2027-02'}}.get(c)\n"
+              f"x = [2.0]; rec._president_nets = rec._capital_nets = rec._sinopac_nets = lambda root=None: {{contract: acct(), {other!r}: x[0]}}\n"
+              "rounds(1); months = p.ledger_positions(vid)['TMF'].get('months')\n" + PART +
+              "x[0] = 0.0; rounds(2); a = [held(), parked()]; start(); rounds(4); print(json.dumps([months, a, held(), acct(), sent]))")
+    check(got == [{"2027-01": 5.0}, [2.0, [-2.0]], 0.0, 5.0, [5, -5, -2]], f"{vid}:…停住中用戶平掉自己另一個月份的 2 口:不當成補成交,啟動後平掉 Blave 剩的 2 口", got)
+
     _, got = play(vid, "plan.append((3, False)); target[0] = 0; rounds(2)\nprint(json.dumps([sent, acct()]))", 5)
     check(got == ([[-5, -2], 0.0] if vid == "president" else [[-5], 2.0]),
           f"{vid}:用戶沒有自己的口數時{'照舊下一輪馬上送剩下的' if vid == 'president' else '照舊等認領'}", got)
