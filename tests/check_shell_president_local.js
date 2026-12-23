@@ -136,13 +136,16 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
       if (ps.mode === "throw") throw new Error("EPERM");
       c.pid = 8; c.stdout = new EventEmitter();
       const exit = () => { holding = null; c.emit("exit", 1); c.emit("close", 1); };
-      c.kill = () => { kills++; setImmediate(exit); };
+      c.kill = (sig) => { if (sig === 0) return holding !== null; kills++; setImmediate(exit); return true; };
       setImmediate(() => {
         if (ps.mode === "error") { c.emit("error", new Error("ENOENT")); return; }
         if (ps.mode === "exit") { exit(); return; }
+        if (ps.mode === "silent") return;
         holding = H(fs.readFileSync(o.env.BLAVE_TCEM));
-        c.stdout.emit("data", Buffer.from("H|" + holding.slice(0, 20)));   // 輸出會被切在一半
-        c.stdout.emit("data", Buffer.from(holding.slice(20) + "\r\n"));
+        const h = ps.hash ? ps.hash.toUpperCase() : holding;
+        if (ps.mode === "dead") holding = null;   // 印完就死、Node 還沒收到 exit
+        c.stdout.emit("data", Buffer.from("H|" + h.slice(0, 20)));   // 輸出會被切在一半
+        c.stdout.emit("data", Buffer.from(h.slice(20) + "\r\n"));
         if (ps.mode === "hang") return;
         if (ps.mode === "halfway") { exit(); return; }
         c.stdout.emit("data", Buffer.from("S|" + ps.status + "|" + Buffer.from(ps.subject || "").toString("base64") + "\r\n"));
@@ -195,6 +198,20 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
     await bad("PowerShell 起不來(error 事件)", { mode: "error" });
     await bad("驗證程式自己結束、沒有結果", { mode: "exit" });
     await bad("算完雜湊、簽章還沒驗就結束", { mode: "halfway" });
+    await bad("一個字都沒印、逾時", { mode: "silent" });
+    await bad("簽章驗過、但啟動前 PowerShell 已經死了(沒人握著檔)", { mode: "dead", status: "Valid", subject: REAL });
+    ok("6 驗不了的那份也不留在磁碟上(下次才會重抓)", !fs.existsSync(exe));
+    // 已下載的那份打不開(防毒鎖住、權限壞掉):刪掉重抓一次
+    { fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, "MZ-locked"); fs.chmodSync(exe, 0);
+      let n = 0; const flip = (f, a, o) => { ps = /powershell/i.test(f) && n++ === 0 ? { mode: "exit" } : { status: "Valid", subject: REAL }; return spawnFn(f, a, o); };
+      ok("6 已下載的那份打不開 → 刪掉重抓、驗過才開", (await go({}, good, { spawnFn: flip })) === "OK" && asked.length === 2 && fs.readFileSync(exe).equals(body) && ran[0].held);
+      wipe(); fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, "MZ-locked");
+      ok("6 重抓只抓一次:還是驗不了 → HASH", (await go({ mode: "exit" })) === "HASH" && asked.length === 2 && !ran.length); }
+    // 統一換掉的舊版:簽章有效也不開,重新下載
+    { const old = "8257065bb11b409c11427298f7980059027becb44cabc3860eb0fcbafdfbbd5b"; fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, "MZ-old");
+      let n = 0; const flip = (f, a, o) => { if (/powershell/i.test(f)) ps = n++ === 0 ? { hash: old, status: "Valid", subject: REAL } : { status: "Valid", subject: REAL }; return spawnFn(f, a, o); };
+      ok("6 本機是換掉的舊版(簽章有效)→ 重新下載、開新的", (await go({}, good, { spawnFn: flip })) === "OK" && asked.length === 2 && ran.length === 1 && fs.readFileSync(exe).equals(body));
+      await bad("下載到的就是換掉的舊版", { hash: old, status: "Valid", subject: REAL }); }
 
     ok("6 主體逐欄全等:原文過;引號裡的逗號不切", P.tcemSignerOk(REAL) && P.parseDn(REAL).find((x) => x[0] === "STREET")[1] === "10 F., No. 85, Yanping S. Rd., Zhongzheng Dist.");
     for (const [name, dn] of [
@@ -215,10 +232,14 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
     await dl("超過 32 MB", { [U1]: { status: 200, body: Buffer.alloc(32 * 1024 * 1024 + 1, "MZ") } });
     ok("6 下一版大過 8 MB 也下載得到", (await go({ status: "Valid", subject: REAL }, { [U1]: { status: 200, body: Buffer.alloc(9 * 1024 * 1024, "MZ") } })) === "OK");
 
-    ok("6 認得的指紋:舊的跟 12-11 那版都在", JSON.stringify(P.TCEM_HASHES) === JSON.stringify(["8257065bb11b409c11427298f7980059027becb44cabc3860eb0fcbafdfbbd5b", "d14f0870b2d47c4a709f2e7c907e41579bcf57d96dec4a2441de745a2f6cf347"]));
+    ok("6 認得的指紋:只有 12-11 那版;換掉的舊版列在 TCEM_OLD", JSON.stringify(P.TCEM_HASHES) === JSON.stringify(["d14f0870b2d47c4a709f2e7c907e41579bcf57d96dec4a2441de745a2f6cf347"])
+      && JSON.stringify(P.TCEM_OLD) === JSON.stringify(["8257065bb11b409c11427298f7980059027becb44cabc3860eb0fcbafdfbbd5b"]));
     wipe(); P.TCEM_HASHES.push(H(body).toLowerCase());
     ok("6 指紋認得 → 不等簽章就開,一樣握著檔啟動", (await go({ mode: "hang" })) === "OK" && ran[0].held === true);
-    wipe(); ok("6 指紋認得、但 PowerShell 起不來(握不住檔)→ 不開", (await go({ mode: "throw" })) === "HASH" && !ran.length);
+    for (const [name, mode] of [["PowerShell 起不來(同步丟例外)", "throw"], ["PowerShell 起不來(error 事件)", "error"], ["PowerShell 自己結束", "exit"], ["一個字都沒印、逾時", "silent"], ["印完就死", "dead"]])
+      { wipe(); ok("6 指紋認得、" + name + " → 主行程自己算雜湊,照開", (await go({ mode })) === "OK" && ran.length === 1 && !opened.length && asked.length === 2); await settle(); }
+    ok("6 指紋認得、驗不了:已下載的那份照開,不重抓", (await go({ mode: "throw" })) === "OK" && asked.length === 0);
+    wipe(); ok("6 驗完了說不是:指紋在清單裡也不看(只有驗不了才自己算)", (await go({ hash: "ab".repeat(32), status: "NotSigned" })) === "HASH" && !ran.length);
     P.TCEM_HASHES.pop(); wipe();
     exeMode = "blocked"; ok("6 防毒或 AppLocker 擋下啟動(沒有 pid)→ START、不開憑證中心", (await go({ status: "Valid", subject: REAL })) === "START" && !opened.length); exeMode = "ok";
     { const p = mk(); ps = { status: "Valid", subject: REAL }; const two = await Promise.all([p.openTcem(), p.openTcem()]); ok("6 連按兩下只開一個", two.map((x) => x.code).join() === "OK,BUSY"); }

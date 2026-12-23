@@ -14,8 +14,9 @@ const SEAL_INFO = "president-local-seal-v1", SEAL_AAD = "president-local-v1";   
 // research/president-mac-cert-experiment-2026-10-02.md §1:官方下載免登入、單一執行檔、asInvoker;檔名不能含 setup / install(會被要求提權)
 const TCEM_URL = "https://download.pscnet.com.tw/download/ap/em/index.php";
 const TCEM_HOST = "pscnet.com.tw";   // download. 會 301 到 www.
-const TCEM_HASHES = ["8257065bb11b409c11427298f7980059027becb44cabc3860eb0fcbafdfbbd5b",
-  "d14f0870b2d47c4a709f2e7c907e41579bcf57d96dec4a2441de745a2f6cf347"];   // 2026-12-11 換的
+const TCEM_HASHES = ["d14f0870b2d47c4a709f2e7c907e41579bcf57d96dec4a2441de745a2f6cf347"];   // 2026-12-11 換的
+// 統一換掉的舊版:本機還留著就重新下載。要明寫,只從上面拿掉的話它會從簽章那條路放行
+const TCEM_OLD = ["8257065bb11b409c11427298f7980059027becb44cabc3860eb0fcbafdfbbd5b"];
 const TCEM_MAX_BYTES = 32 * 1024 * 1024;
 // 簽章憑證每年換、發證 CA 也可能換:只認公司身分(SERIALNUMBER = 統編),不釘憑證指紋與發證者
 const TCEM_SIGNER = { CN: "TAIWAN-CA INC.", O: "TAIWAN-CA INC.", C: "TW", SERIALNUMBER: "70759028" };
@@ -173,8 +174,9 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
     picked = p; return { code: "OK" };
   }
 
-  /* 握住 TCEM.exe 並驗它 → { v, release }。v:ok = 指紋認得或簽章對;bad = 驗完了、不是;fail = 驗不了(PowerShell 起不來、逾時、讀不到檔)。
-     ok 時檔案還握著,呼叫端啟動完要 release();release 等到行程真的結束,檔案才寫得動 */
+  /* 握住 TCEM.exe 並驗它 → { v, alive, release }。v:ok = 指紋認得或簽章對;bad = 驗完了、不是(含換掉的舊版);
+     fail = 驗不了(PowerShell 起不來、逾時、讀不到檔)。alive = 那個行程這一刻還在(還握著檔);
+     呼叫端啟動完要 release(),它等到行程真的結束,檔案才寫得動 */
   function holdTcem() {
     return new Promise((resolve) => {
       let c = null, out = "", done = false, gone = Promise.resolve();
@@ -183,7 +185,9 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
         try { c.kill(); } catch (_) {}
         let tm; return Promise.race([gone, new Promise((r) => { tm = setTimeout(r, 3000); })]).then(() => clearTimeout(tm));
       };
-      const fin = (v) => { if (done) return; done = true; clearTimeout(tm); resolve({ v, release }); };
+      // kill(0) 問的是系統,不是 Node 收到 exit 事件了沒
+      const alive = () => { try { return !!c && c.kill(0) === true; } catch (_) { return false; } };
+      const fin = (v) => { if (done) return; done = true; clearTimeout(tm); resolve({ v, alive, release }); };
       const tm = setTimeout(() => fin("fail"), verifyMs);
       try {
         c = spawnFn(sys32(systemRoot, "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", PS_HOLD],
@@ -195,11 +199,17 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
       c.stdout.on("data", (d) => {
         if (out.length < 65536) out += d.toString("latin1");
         const h = /^H\|([0-9A-F]{64})\r?\n/.exec(out), s = /^S\|(\w*)\|([A-Za-z0-9+/=]*)\r?\n/m.exec(out);
-        if (h && TCEM_HASHES.indexOf(h[1].toLowerCase()) >= 0) fin("ok");
+        const sha = h ? h[1].toLowerCase() : "";
+        if (h && TCEM_HASHES.indexOf(sha) >= 0) fin("ok");
+        else if (h && TCEM_OLD.indexOf(sha) >= 0) fin("bad");
         else if (h && s) fin(s[1] === "Valid" && tcemSignerOk(Buffer.from(s[2], "base64").toString("utf8")) ? "ok" : "bad");
       });
     });
   }
+  const tcemKnown = () => { try { return TCEM_HASHES.indexOf(crypto.createHash("sha256").update(fs.readFileSync(tcemPath)).digest("hex")) >= 0; } catch (_) { return false; } };
+  // 驗過而且還握著 → 開。驗不了、或握檔的行程已經不在 → 自己算,指紋認得才開(公司政策擋 PowerShell 的電腦也要開得了)。驗完了不是 → 不開
+  const tcemOk = (h) => (h.v === "ok" && h.alive()) || (h.v !== "bad" && tcemKnown());
+  async function dropTcem(h) { await h.release(); try { fs.unlinkSync(tcemPath); } catch (_) {} }
   async function openTcem() {
     if (platform !== "win32") return { code: "NOT_WINDOWS" };
     if (tcemBusy) return { code: "BUSY" };
@@ -207,8 +217,8 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
     let held = null;
     try {
       if (fs.existsSync(tcemPath)) held = await holdTcem();
-      if (!held || held.v === "bad") {
-        if (held) await held.release();
+      if (!held || !tcemOk(held)) {
+        if (held) await dropTcem(held);
         let buf = null;
         try { buf = await fetchBuffer(TCEM_URL, TCEM_MAX_BYTES, { host: TCEM_HOST }); } catch (_) { /* 下面一起講 */ }
         // 不是執行檔 = 拿到錯誤頁(統一對某些 User-Agent 回錯誤頁),算下載不到
@@ -216,12 +226,8 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
         fs.mkdirSync(tcemDir, { recursive: true });
         fs.writeFileSync(tcemPath, buf);
         held = await holdTcem();
-      }
-      // 不是官方的、或驗不了:不執行,改帶用戶去憑證中心自己下載
-      if (held.v !== "ok") {
-        await held.release();
-        if (held.v === "bad") { try { fs.unlinkSync(tcemPath); } catch (_) {} }
-        openExternal(CERT_CENTER_URL); return { code: "HASH" };
+        // 不是官方的、或驗不了:不執行,改帶用戶去憑證中心自己下載
+        if (!tcemOk(held)) { await dropTcem(held); openExternal(CERT_CENTER_URL); return { code: "HASH" }; }
       }
       const c = spawnFn(tcemPath, [], { cwd: tcemDir, detached: true, stdio: "ignore", windowsHide: false });
       c.on("error", () => {});
@@ -300,4 +306,4 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
   }
   return { info, saveCreds, forget, scan, pickOther, openTcem, certUse, step, resync, heldLots, _load: load };
 }
-module.exports = { createPresident, sealFor, expiryFromName, heldLots, twHeld, TW_READ_STALE_S, parseDn, tcemSignerOk, PS_HOLD, TCEM_HASHES, TCEM_VERIFY_MS, CERT_CENTER_URL };
+module.exports = { createPresident, sealFor, expiryFromName, heldLots, twHeld, TW_READ_STALE_S, parseDn, tcemSignerOk, PS_HOLD, TCEM_HASHES, TCEM_OLD, TCEM_VERIFY_MS, CERT_CENTER_URL };
