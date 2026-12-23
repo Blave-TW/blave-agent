@@ -2800,6 +2800,7 @@ TICK_SLOT_ENV = "BLAVE_TICK_SLOT"
 _tick_due = {}            # name -> wall time of the earliest cycle it was due in, not yet launched
 _tick_ctx = threading.local()
 LATE_LAUNCH_SECOND = 45   # a <5m tick launched past this in its minute may compute the next bar
+_just_saved = (0, ())      # (minute of the save, Type A/C names it put on the schedule) — _start_just_saved
 EARLY_TIMER_TOLERANCE = 1  # a timer may fire this early (Windows: a few ms) and still be its slot
 
 
@@ -2870,6 +2871,29 @@ def _gated_tick(gate, name, interval_min):
             _queued_logged[name] = launched[0]
             _log(f"scheduler tick {name}: queued {waited:.1f}s for a slot (limit {gate.limit}), "
                  f"launched at :{int(second):02d} (at most one such line an hour per strategy)")
+
+
+def _start_just_saved():
+    """A save at :45 or later: the strategies it put on the schedule are computed now instead of at the
+    next :05. Every other strategy keeps its own launch: the grid does not move, and these run one after
+    another outside the gate (no slot taken, its rotation untouched). Left to the :05 cycle: <5m bars
+    (a tick this late may judge one bar and compute the next), and any save whose next minute can close
+    a bar — every bar of 5m or longer closes on a multiple of 5 minutes, the TW session's too."""
+    global _just_saved
+    (minute, names), _just_saved = _just_saved, (0, ())
+    if (not names or minute != time.time() // SCHEDULER_INTERVAL_SECONDS or (minute + 1) % 5 == 0
+            or not _ac_migration_done or _signals_frozen() or _downtime_pending()):
+        return
+    due = [n for n in sorted(names) if _strategy_interval_minutes(n) % 5 == 0]
+
+    def body():
+        for n in due:
+            if time.time() // SCHEDULER_INTERVAL_SECONDS != minute:
+                return   # the :05 cycle has it
+            _tick_one(n)
+
+    if due:
+        threading.Thread(target=body, daemon=True, name="strategy-tick-just-saved").start()
 
 
 def _start_ticks(minutes):
@@ -4437,10 +4461,15 @@ def _scheduler_loop(restart=False):
                 target, is_full = _next_slot(target, phase)
                 break
             # A 下單設定 save. Late in the minute a 1m tick would judge one bar and fetch the
-            # next, so that save waits for the :phase cycle instead.
+            # next, so that save waits for the :phase cycle instead (_start_just_saved: except
+            # what it put on the schedule).
             if time.time() % SCHEDULER_INTERVAL_SECONDS < LATE_LAUNCH_SECOND:
                 full = True
                 break
+            try:
+                _start_just_saved()
+            except Exception as e:
+                _log(f"just-saved tick failed: {type(e).__name__}: {e}")
 
 
 # ── 定期報告排程(.claude/docs/report-schedules.md §3、§6)────────────────────
@@ -6396,6 +6425,9 @@ def _cmd_amounts(args):
             pass  # no gate = nothing to clean
         except (OSError, ValueError, TypeError) as e:
             _log(f"signal_gate cleanup failed: {type(e).__name__}")
+    global _just_saved
+    _just_saved = (time.time() // SCHEDULER_INTERVAL_SECONDS,
+                   tuple(n for n in joining if n not in fresh and _strategy_has_interval(n)))
     _sync_strategy_crons(set(clean))  # 選到就跑:picked = scheduled,不看金額
     # 勾好=在跑:新選入的立刻背景跑一次,不等下一個 cron 整點——訊號一分鐘
     # 內就新鮮,sidebar 的點跟著亮。detached + DEVNULL:跑多久、成敗都不能

@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **:45 以後存檔,這次新加進來的策略馬上算,不等下一個 :05(`command_listener._start_just_saved`)**:只算這次存檔才排進去、INTERVAL 是 5 分鐘倍數的;下一分鐘剛好是 5 的倍數(K 棒可能收在那)、1 分 K、停住或停機待決定時照舊等。一支接一支、不佔 `tick_gate` 的位子,已在排程上的策略觸發時間與順序不變。測試 `tests/check_scheduler_alignment.py` J。
 - **開框先算訊號 `signal_preview {names}`(1–20 支;workspace `lib/runner.py` 要有 `_write_signal_preview`)**:用排程同一段 live 運算算目前訊號,不寫 state.json、不排程、不下單、不發通知;進度在回報 `signal_preview.items`,結果在 `backtest_previews`,旗標 `can_preview_signal`。存金額時,還沒有 state.json 的策略拿剛算好的當第一次訊號:程式碼與 lib、資料來源、最新那根、10 分鐘內,少一項就照舊等排程器;已有的 state.json 絕不覆蓋。台股盤中 K 分不出是不是最新,照舊等。測試 `tests/check_signal_preview.py`。
 - **綁兩家、沒新增帳戶的機器,整台平倉台灣券商排最後(workspace `manager/flatten.py` `_venues`)**:同一個行程照順序平,原本照字母,群益會排在 Hyperliquid、OKX 前面,登入或等回報慢就拖住後面。測試 `tests/check_flatten_killed_mid_order.py` ⑭。
 - **平倉送出後、記帳前被停掉的單,下一次先查清楚再動(稽核 ma-ui-026-2026-12-22 十六 P2-1,真錢;workspace `manager/flatten.py`、`lib/`)**:整台平倉停掉超時那家時單可能剛成交,帳本還寫著有,再按一次會賣到用戶自己的部位。現在每張平倉單送出前一刻(`guard.audit("order_attempt")`)先寫進 `state/order_unconfirmed.json`(`sending: true`),記完帳才拿掉(Hyperliquid 自動重送時跟著換成新單號);留下來的,下一次平倉與對帳都先拿單號去問交易所。現貨、群益、統一、永豐查不到單號,那個標的留著等用戶看過部位。沒有編號的帳戶不再查、不再扣住別家的那筆(`portfolio._settle_parked`);新增的帳戶結果不明的平倉單也會扣住(原本交易所名對不上帳戶 id,再按會重送)。`portfolio_reporter._order_unconfirmed` 60 秒內的 `sending` 不報。測試 `tests/check_flatten_killed_mid_order.py`。
