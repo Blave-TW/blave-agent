@@ -1002,9 +1002,9 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     let now = 0; const clock = class extends Date { static now() { return now; } }, tick = (fn, ms) => { now += ms; setImmediate(fn); };
     const env = { TR: S, delCtx: {}, $, Date: clock, setTimeout: tick, trAllocBusy: () => null, trAllocWith, trAllocCol, trAcctList, trAcctIn, trAcctGone, trOwnerEp, trSameOwner, trAcctLegacy, trAcctName: () => "x", trVenueLabel: (v) => v, trAllocKey: () => "k", trSend: async () => ({ ok: true }), trKindOf: () => "refused", trDisplay: (n) => n, t: globalThis.t,
       trAcctRefuse: () => null, trAcctRefuseText: () => "", trSendError: (r) => "ERR " + r.error, delOkBusy() {}, trEl: (tag, c, x) => ({ x, setAttribute() {} }), TR_CONFIRM_CLOUD_MS: 180000, TR_WARM_READY_MS: 4000, TR_WARM_RETRY_MS: 20000, TR_WARM_POLL_MS: 2000, srSay() {}, trPaint() {}, poPaintCfg() {}, trPollSoon() {},
-      trackFeature: (n) => log.feat.push(n), delClose() { $("del-scrim").hidden = true; }, trSaveStart: async (_S, o) => { log.half = [o.cmd, o.acct, o.half]; }, trAlert() {}, trSetScope() {}, trOpen: async () => {}, trAcctRowOpener: el, trSlotAlert: (_S, id, text, want) => { log.alert = [id, text, want]; } };
+      trackFeature: (n) => log.feat.push(n), delClose() { $("del-scrim").hidden = true; }, trSaveStart: async (_S, o) => { log.half = [o.cmd, o.acct, o.half]; }, trAlert() {}, trSetScope() {}, trOpen: async () => {}, trAcctRowOpener: el, trSlotAlert: (_S, id, text, want) => { log.alert = [id, text, want]; }, trSigSettle: async () => o0.settle.end };
     const f = new Function(...Object.keys(env), ["trSignalNames", "trSignalReady", "trStopSeq"].map((n) => cutF(src, n)).join("\n") + "async " + cutF(src, "trSaveAcctStart") + "; return trSaveAcctStart;")(...Object.values(env));
-    await f(S, { cmd, how: "h", acct: { id: "okx__a2", name: "副", save: { a: 30, b: 7 }, onSaved: () => { log.saved++; } }, redraw: (x) => { log.redraw = x.err; } });
+    await f(S, { cmd, how: "h", acct: { id: "okx__a2", name: "副", save: { a: 30, b: 7 }, onSaved: () => { log.saved++; } }, settle: o0.settle ? { used: o0.settle.used, redraw: (e) => { log.settle = e; } } : null, redraw: (x) => { log.redraw = x.err; } });
     return { sent, log, S }; };
   const al = (a, b) => ({ a: { binance: 5, okx__a2: a }, b: { okx__a2: b } }), am = (v, w) => ["amounts", J(Object.assign({ allocations: v }, w ? { wait_account: "okx__a2" } : {}))];
   const NOSIG = () => ({ ok: false, error: "NO_SIGNAL_YET: 「b」" });
@@ -1016,6 +1016,13 @@ ok("accounts_runtime_missing 是本機 P1 型別;三種 reason 各一句(main.js
     ok("…等的時候關框:不再送,金額沒設上;儲存列講明(macct.warmLeft)、不算存好", J(q.sent) === J([am(al(30, 7), true), am(al(3, 0))]) && q.log.saved === 0 && q.S.save === "failed" && /^macct\.warmLeft/.test(q.S.saveErr) && q.log.half === null, [q.sent, q.S.saveErr]);
     ok("…存好後重讀狀態失敗:不送啟動(別處可能剛按了暫停),收框、那一列講啟動沒送", J(l.sent) === J([am(al(30, 7))]) && l.log.half === null && l.log.saved === 1 && J(l.log.alert) === J(["okx__a2", "tr.reroute.halfNotSent", "running"]), l);
     ok("…主機不支援、被拒:框留著講原因,不啟動", u.log.redraw === "macct.changed" && u.sent.length === 1 && u.log.half === null && u.log.saved === 0, u.log);
+    // 補齊單裡有先算的訊號(trSigSettle 的四種結果;真的等那一段在 check_shell_start_sig.js)
+    const st = (end, used, replies) => run(replies || [], "resume", { settle: { end, used: used || ["a"] } }), gone = J(["okx__a2", 'tr.start.heldWait{"why":"tr.opt.catchLate"}', "running"]);
+    const s1 = await st("same"), s2 = await st("changed"), s3 = await st("late", ["b"]), s4 = await st("changed", null, [{ ok: false, error: "WAIT_TYPE_B: 「a」" }, { ok: true }]);
+    ok("先算的訊號:帶著等新訊號的閘存,核對一樣才送啟動", J(s1.sent) === J([am(al(30, 7), true)]) && J(s1.log.half) === J(["resume", "okx__a2", true]), s1);
+    ok("…單變了:不送啟動,框重畫、講金額存了先等新訊號", s2.log.half === null && s2.log.settle === 'tr.start.heldWait{"why":"tr.opt.catchChanged"}' && !s2.log.alert, s2.log);
+    ok("…等不到、剛存的金額還沒回報到:不重畫(會寫成沒有要補的單),收框、那一列講", s3.log.half === null && s3.log.settle === undefined && J(s3.log.alert) === gone, s3.log);
+    ok("…這份組合不能等新訊號:改成不帶閘存,句子不說在等新訊號", J(s4.sent) === J([am(al(30, 7), true), am(al(30, 7))]) && /^tr\.reroute\.half\{/.test(s4.log.settle), [s4.sent, s4.log]);
   })()); }
 
 // ── 機器說平不了(close_then_unbind=…):解除框換成不能平倉那一態,還是原本那個帳戶(稽核 hl-api-shell-026-b2 P2-2)──

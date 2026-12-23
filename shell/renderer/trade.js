@@ -5354,7 +5354,9 @@ async function trSaveAcctStart(S, o) {
     if (end === "changed" || end === "late") {   // 金額存了、補齊沒送:帶閘存的現在是等新訊號,沒帶閘的照原本那句
       const e = t(gate ? "tr.start.heldWait" : "tr.reroute.half", { why: t(end === "changed" ? "tr.opt.catchChanged" : "tr.opt.catchLate") });
       if (end === "changed") trackFeature("start_catch_chg");
-      if (open()) st.redraw(e); else { trSlotAlert(S, id, e, "running"); trPaint(); }
+      // 重畫的框照回報上的金額列單:剛存的還沒回報到就不重畫(會寫成沒有要補的單),收框、那一列講
+      const col = trAllocCol(rep().config || {}, id, trAcctLegacy(rep()));
+      if (open() && st.used.every((n) => col[n] > 0)) st.redraw(e); else { if (open()) delClose(false); trSlotAlert(S, id, e, "running"); trPaint(); }
       trPollSoon(800); return;
     }
   }
