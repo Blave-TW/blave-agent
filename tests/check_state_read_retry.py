@@ -82,6 +82,8 @@ EXEMPT_CATEGORIES = {
 }
 # (file, function, the open's path argument, category, why) — one row per read point
 EXEMPT = [
+    ('manager/flatten.py', '_started_since', 'guard.AUDIT_PATH', 'append',
+     'state/audit.jsonl, append-only; a failed read leaves the pause file as the answer'),
     ('lib/halt_release.py', '_audit_lines', 'guard.AUDIT_PATH', 'append',
      "state/audit.jsonl, append-only; read back from the end once per agent call, and a failed read refuses the release"),
     ('lib/collect.py', '_read_env', 'U.ROOT / ".env"', 'helper', "the open read_retry wraps (_env_text: the .env command_listener replaces)"),
@@ -134,6 +136,32 @@ EXEMPT = [
     ('lib/hl_sign.py', 'check_network', 'PUBLIC',
      'failclosed', "credentials/hyperliquid_public.json's network: a failed read is HlSignUnverified (nothing asked or "
      "signed this round, retried next)"),
+    ('lib/venue_traits.py', 'hand_keyed', 'os.path.join(_workspace(), ".env")',
+     'failclosed', ".env, were its Hyperliquid keys written by hand: unread counts as no, so the venue stays awake for the "
+     "round — its positions are read and closed, never skipped without a word"),
+    ('lib/venue_traits.py', 'hand_keyed', '_connect_record()',
+     'failclosed', "credentials/hyperliquid_public.json, same question: there but unread counts as bound by the connect "
+     "flow, the venue stays awake for the round"),
+    ('lib/venue_traits.py', '_mainnet_held', '_connect_record()',
+     'failclosed', "credentials/hyperliquid_public.json, whether this machine holds a mainnet key: there but unread "
+     "keeps a bound account this machine's for the round, and hl_sign.check_network asks and signs nothing meanwhile"),
+    ('lib/venue_traits.py', '_key_bound', 'os.path.join(_workspace(), ".env")',
+     'failclosed', ".env, asked only when that record cannot tell: there but unread counts as a bound key, the account "
+     "stays this machine's for the round"),
+    ('runtime/venue_traits.py', 'hand_keyed', 'os.path.join(_workspace(), ".env")',
+     'failclosed', ".env, were its Hyperliquid keys written by hand: unread counts as no, so the venue stays awake for the "
+     "round — its positions are read and closed, never skipped without a word"),
+    ('runtime/venue_traits.py', 'hand_keyed', '_connect_record()',
+     'failclosed', "credentials/hyperliquid_public.json, same question: there but unread counts as bound by the connect "
+     "flow, the venue stays awake for the round"),
+    ('runtime/venue_traits.py', '_mainnet_held', '_connect_record()',
+     'failclosed', "credentials/hyperliquid_public.json, whether this machine holds a mainnet key: there but unread "
+     "keeps a bound account this machine's for the round, and hl_sign.check_network asks and signs nothing meanwhile"),
+    ('runtime/venue_traits.py', '_key_bound', 'os.path.join(_workspace(), ".env")',
+     'failclosed', ".env, asked only when that record cannot tell: there but unread counts as a bound key, the account "
+     "stays this machine's for the round"),
+    ('runtime/hyperliquid_connect.py', '_refuse_locked', 'os.path.join(cl.WORKSPACE, "lib", "venue_traits.py")',
+     'failclosed', "the workspace lib's source, asked whether it knows the gate: unread → UPDATE_WORKSPACE, no key made"),
     ('lib/hl_sign.py', '_missing_doc', 'MISSING_PATH',
      'cache', "state/hl_key_missing.json, the first-miss stamps: a failed read stamps again from now — gone comes "
      "later, never earlier"),

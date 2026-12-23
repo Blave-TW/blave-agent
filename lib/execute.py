@@ -1022,6 +1022,11 @@ def dispatch_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         if tools is None:
             return _fallback_market(symbol, "venue has no limit layer yet",
                                     signed_diff, asset_spec, reduce_only, exchange, contributors)
+        off = getattr(importlib.import_module(f"lib.order_{venue_of(tools['venue'])}"),
+                      "CHASE_OFF", None)
+        if off:
+            return _fallback_market(symbol, off, signed_diff, asset_spec, reduce_only, exchange,
+                                    contributors)
         return _launch(key, "chase", _chase_thread,
                        (symbol, signed_diff, asset_spec, reduce_only, exchange,
                         contributors, tools),
@@ -1451,6 +1456,10 @@ _CHASE_POLL_S = 1.0        # status/BBO re-check cadence while a limit rests
 _HALT_POLL_S = 0.05
 _CHASE_TIMEOUT_S = 45.0    # total chase window; the remainder then goes market
 _CHASE_MAX_REPLACES = 20   # cancel-replace budget (thin books re-quote fast)
+# an ended order whose fill does not read yet: read again after each gap, within MAX_S, then
+# parked. Short on purpose: 全部平倉 waits 30 s for a running chase (manager/flatten)
+_FILL_READ_GAPS_S = (0.5, 1.0, 2.0, 4.0)
+_FILL_READ_MAX_S = 10.0
 
 
 def _rest_wait(stop, seconds):
@@ -1505,22 +1514,65 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
     active_oid = None       # resting order, if the thread dies mid-flight
     cancel_uncertain = False
 
-    def _account(oid):
-        """Post-cancel/fill accounting for one resting order. Best-effort: an
-        unreadable status must not skip registry cleanup — it costs one order's
-        fill in the log, and the reconcile re-diff trues the position up."""
-        try:
-            st = tools["status"](oid)
-        except Exception as e:
-            logging.warning(f"[execute] {key} chase status read failed ({e}) — "
-                            f"order {oid} unaccounted")
-            return 0.0
-        filled_usd = st["executed_qty"] * (rate or st["avg_price"] or 0)
-        if filled_usd > 0:
-            fills.append({"fill_price": st["avg_price"], "fill_qty": filled_usd,
+    def _known(st):
+        """Both the order's end and its fill are certain. A fill with no price is not (nothing
+        can be booked from it), nor is "filled" with no quantity."""
+        if st["status"] not in ("filled", "canceled"):
+            return False
+        if st["executed_qty"] > 0:
+            return st["avg_price"] > 0
+        return st["status"] == "canceled"
+
+    def _count(st):
+        if st["executed_qty"] > 0:
+            fills.append({"fill_price": st["avg_price"],
+                          "fill_qty": st["executed_qty"] * (rate or st["avg_price"]),
                           "base": st["executed_qty"],
                           "book": st.get("book_qty", st["executed_qty"])})
-        return filled_usd
+
+    def _account(oid):
+        """Count what an ended order filled. False = still not known after _FILL_READ_*: never
+        read as nothing filled — under self_ledger no later round corrects the book, so the
+        same amount would be bought again."""
+        give_up = time.monotonic() + _FILL_READ_MAX_S
+        for gap in (0.0, *_FILL_READ_GAPS_S):
+            if time.monotonic() + gap > give_up:
+                break
+            time.sleep(gap)
+            try:
+                st = tools["status"](oid)
+                if _known(st):
+                    _count(st)
+                    return True
+                got = f"{st['status']}, {st['executed_qty']:g} at {st['avg_price']:g}"
+            except Exception as e:
+                got = e
+            logging.warning(f"[execute] {key} chase: order {oid} fill not known yet ({got})")
+        return False
+
+    def _park_order(oid, why):
+        """An order of ours whose end or fill is not known: parked under its order id (the
+        record its fill is booked from), and the chase ends — no re-post, no market remainder,
+        no kick."""
+        nonlocal reason, aborted, cancel_uncertain
+        reason, aborted, cancel_uncertain = _UNKNOWN_STOP, True, True
+        stop.set()
+        venue = tools.get("venue") or exchange
+        try:
+            from lib.portfolio import park_or_halt, split_key
+            from lib.unconfirmed import OrderOutcomeUnknown
+            sym = split_key(symbol)[0]
+            e = OrderOutcomeUnknown(
+                f"{venue} {sym} order {oid}: {why} — it may have filled; check the position, "
+                f"do not resubmit", venue=venue, venue_symbol=sym, order_id=str(oid) if oid else None)
+            if is_entry:
+                e.netted_room = max(0.0, room - sum(f["base"] for f in fills))
+            got = park_or_halt(symbol, venue, e, remaining if buy else -remaining, reduce_only,
+                               asset_spec, contributors, limit=True)
+            logging.warning(f"[execute] {key} chase: order {oid} {why} — {got}")
+        except Exception as pe:
+            logging.error(f"[execute] {key} chase: order {oid} {why}, not parked ({pe})")
+            guard.trip_halt(f"{symbol}: chase order {oid} outcome unknown and not parked", "execute")
 
     _CANCEL_GONE = ("already_gone", "gone", "canceled", "cancelled",
                     "order_not_found", "order_finished", "order_closed",
@@ -1572,6 +1624,21 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             except Exception as e:
                 logging.warning(f"[execute] {key} chase status read failed ({e})")
             time.sleep(1.0)
+        return False
+
+    def _settle(oid):
+        """End one resting order: cancelled, confirmed, its fill counted → True; else parked."""
+        nonlocal active_oid
+        if not _retire(oid):
+            _park_order(oid, "its cancel is not confirmed")
+            notify(f"⚠️ {symbol}: chase could not confirm its resting order was cancelled — "
+                   f"not re-posting until its outcome is known")
+        elif not _account(oid):
+            _park_order(oid, "ended, but what it filled could not be read")
+        else:
+            active_oid = None
+            return True
+        active_oid = None
         return False
 
     try:
@@ -1638,34 +1705,26 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     stop.set()  # cancelled right below; a cancel is not an order
                     reason = "exchange account unconfirmed"
                     break
-                st = tools["status"](oid)
-                if st["status"] in ("filled", "canceled"):
-                    # canceled = venue-side (expiry/ADL) — account either way,
-                    # from the row we already hold (a re-read that fails would
-                    # silently drop a KNOWN fill)
-                    filled_usd = st["executed_qty"] * (rate or st["avg_price"] or 0)
-                    if filled_usd > 0:
-                        fills.append({"fill_price": st["avg_price"],
-                                      "fill_qty": filled_usd,
-                                      "base": st["executed_qty"],
-                                      "book": st.get("book_qty", st["executed_qty"])})
-                    active_oid = oid = None
+                try:
+                    st = tools["status"](oid)
+                    nbid, nask = tools["bbo"]()
+                except Exception as e:
+                    # one failed read ends nothing: asked again next poll, settled at the deadline
+                    logging.warning(f"[execute] {key} chase: poll of order {oid} failed ({e})")
+                    continue
+                if _known(st):
+                    # canceled = venue-side (expiry/ADL) — counted either way, from
+                    # the row we already hold
+                    _count(st)
+                    active_oid = None
                     break
-                nbid, nask = tools["bbo"]()
+                if st["status"] in ("filled", "canceled"):
+                    break  # ended, its fill not known yet — _settle reads it again
                 if (nbid if buy else nask) != px:
                     break  # price moved — cancel and re-post at the new top
-            if oid is not None:
-                if not _retire(oid):
-                    cancel_uncertain = True
-                    aborted = True
-                    reason = "cancel unconfirmed — a resting order may remain"
-                    stop.set()
-                    notify(f"⚠️ {symbol}: chase could not confirm its resting order "
-                           f"was cancelled — not re-posting; restart the reconciler "
-                           f"to sweep it if it lingers")
+            if active_oid is not None:
+                if not _settle(oid):
                     break
-                _account(oid)
-                active_oid = None
                 replaces += 1
             remaining = max(0.0, total - sum(f["fill_qty"] for f in fills))
 
@@ -1694,7 +1753,9 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     seen["writeoff"] = placed["writeoff"]
                 price = float(placed.get("avg_price") or 0)
                 qty = float(placed.get("executed_qty") or 0)
-                if price and qty:
+                if qty and not price:
+                    _park_order(placed.get("order_id"), "filled, but its price could not be read")
+                elif qty:
                     fills.append({"fill_price": price, "base": qty,
                                   "book": float(placed.get("book_qty", qty)),
                                   "fill_qty": qty * float(placed.get("unit_cost") or price)})
@@ -1725,12 +1786,7 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             reason = "state/HALT set"
         logging.info(f"[execute] {key} chase stopped: {reason} ({e})")
         if active_oid is not None:
-            if _retire(active_oid):
-                _account(active_oid)
-            else:
-                cancel_uncertain = True
-                notify(f"⚠️ {symbol}: chase could not confirm its resting order "
-                       f"was cancelled — restart the reconciler to sweep it if it lingers")
+            _settle(active_oid)
         filled = sum(f["fill_qty"] for f in fills)
         if filled > 0:
             vwap = round(sum(f["fill_price"] * f["fill_qty"] for f in fills) / filled, 8)
@@ -1740,23 +1796,9 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
         crashed = True
         logging.error(f"[execute] {key} chase crashed: {e}")
         if active_oid is not None:
-            # dying with a resting order: one best-effort retire now beats
-            # waiting for the next reconciler restart's sweep. An UNCONFIRMED
-            # retire must set cancel_uncertain — otherwise the finally kick
-            # re-dispatches a new chase beside an order of unknown fate (the
-            # exact double-fill the main-loop guard exists to prevent).
-            try:
-                if not _retire(active_oid):
-                    cancel_uncertain = True
-                    notify(f"⚠️ {symbol}: chase crashed and could not confirm its "
-                           f"resting order was cancelled — restart the reconciler "
-                           f"to sweep it if it lingers")
-            except Exception as retire_err:
-                logging.warning(f"[execute] {key} crash-path retire raised: {retire_err}")
-                cancel_uncertain = True
-                notify(f"⚠️ {symbol}: chase crashed and could not confirm its "
-                       f"resting order was cancelled — restart the reconciler "
-                       f"to sweep it if it lingers")
+            # dying with a resting order: ended and counted like any other, or parked —
+            # its fill must reach the book before the next round re-dispatches
+            _settle(active_oid)
         from lib.portfolio import _record_order_error
         _record_order_error(symbol, tools.get("venue"), e)
         notify(f"⚠️ Chase execution error {symbol}: {e}")

@@ -234,7 +234,7 @@ def _chase_status(oid):
     chase["status"] += 1
     if chase["status"] == 1:
         guard.trip_halt("user request", "web")  # lands while the limit rests
-    return {"status": "new", "executed_qty": 0.0, "avg_price": 0.0}
+    return {"status": "canceled" if chase["cancel"] else "new", "executed_qty": 0.0, "avg_price": 0.0}
 
 
 _vw.auto_place_order = lambda *a, **k: chase.__setitem__("market", chase["market"] + 1)
@@ -282,7 +282,7 @@ def _halt_chase(place, market, timeout, filled_qty=0.0):
         return market()
 
     t = {"bbo": bbo, "venue": "binance", "place": _place,
-         "status": lambda oid: {"status": "new", "executed_qty": filled_qty, "avg_price": 100.0},
+         "status": lambda oid: {"status": "canceled" if c["cancel"] else "new", "executed_qty": filled_qty, "avg_price": 100.0},
          "cancel": lambda oid: c.__setitem__("cancel", c["cancel"] + 1) or {"status": "canceled"}}
     execute._CHASE_TIMEOUT_S = timeout
     _vw.auto_place_order = _market

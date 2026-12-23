@@ -42,7 +42,7 @@ _ELSEWHERE = {
        venue_traits.venues("auto_wire", False) | venue_traits.unverified()},
     "paper": "the web 自動下單 page (paper has no keys)",
     # spec hyperliquid §3.6: never from chat, verified or not — a key refused here is already in the transcript
-    "hyperliquid": "the 連接交易所 box on the web or the desktop app (never from chat; a main wallet key pasted "
+    "hyperliquid": "the 連接交易所 box on the web (cloud machines only for now; never from chat; a main wallet key pasted "
                    "anywhere is to be treated as leaked)",
 }
 _WS_MARK_RE = re.compile(r"\s")

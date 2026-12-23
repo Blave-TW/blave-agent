@@ -205,7 +205,7 @@ check(st["executed_qty"] == 0.05 and st["book_qty"] == 0.04995,
       f"chase status: executed_qty stays the fill, book_qty is net of the ETH fee ({st})")
 with open(os.path.join(ROOT, "lib", "execute.py"), encoding="utf-8") as f:
     ex = f.read()
-check(ex.count('float(placed.get("book_qty", base))') == 2 and ex.count('st.get("book_qty", st["executed_qty"])') == 2
+check(ex.count('float(placed.get("book_qty", base))') == 2 and ex.count('st.get("book_qty", st["executed_qty"])') == 1
       and 'float(placed.get("book_qty", qty))' in ex and 'filled_base=sum(f.get("book", f["base"]) for f in fills)' in ex,
       "lib/execute books book_qty at every slice / chase / fallback site")
 
@@ -254,7 +254,7 @@ flatten._read_env = lambda path=".env": {"BINANCE_API_KEY": "k", "BINANCE_SECRET
 flatten._wait_for_inflight = lambda *a, **k: []
 flatten._record_order_error = lambda *a, **k: None
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None,
-                                      restart_stopped=lambda: False,
+                                      restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl",
                                       grant_halt_closes=lambda *a: None,
                                       hold_turn_money=lambda: None, TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 import lib.account_binance as _ab  # noqa: E402

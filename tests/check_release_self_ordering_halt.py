@@ -664,6 +664,8 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
      "verify positions before resuming'", ()): (TEXT, ["an order died"]),
     ("lib/execute.py", "'execute'", "f'TWAP crashed mid-run for {symbol} — its fills may be missing from the ledger; "
      "verify positions before resuming'", ()): (TEXT, ["TWAP crashed"]),
+    ("lib/execute.py", "'execute'", "f'{symbol}: chase order {oid} outcome unknown and not parked'", ()):
+        (TEXT, ["BTCUSDT: chase order 1 outcome unknown and not parked"]),
     ("lib/portfolio.py", "'reconciler'", "reason[:200]", ("unconfirmed",)): (TEXT, ["binance timeout"]),
     # a line of orders.jsonl that cannot be read; a strategy whose state cannot be read and is held nowhere; a fill
     # whose quantity is not a number, in a half-updated workspace

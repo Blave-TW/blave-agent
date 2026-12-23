@@ -55,6 +55,7 @@ sys.path.insert(0, os.path.join(ROOT, "runtime"))
 sys.path.insert(0, os.path.join(ROOT, "manager"))
 import command_listener as cl  # noqa: E402
 import flatten  # noqa: E402  (chdir's the process to ROOT — every path below is absolute)
+flatten.venue_traits.hand_keyed = lambda: False   # its own test is check_hl_hand_keyed.py; here it would open the repo's .env
 
 # flatten()'s own relative writes (the reconciler kick) must land in the test
 # workspace, never in the repo's state/
@@ -120,7 +121,7 @@ flatten._read_env = lambda *a, **k: touched.append("env") or {}
 flatten.guard = types.SimpleNamespace(
     halted=lambda: touched.append("halted") or True,
     trip_halt=lambda *a, **k: touched.append("trip_halt"),
-    restart_stopped=lambda: False, grant_halt_closes=lambda *a: None,
+    restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl", grant_halt_closes=lambda *a: None,
     hold_turn_money=lambda: None, TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._wait_for_inflight = lambda *a, **k: touched.append("inflight") or []
 flatten.load_portfolio_config = lambda: touched.append("cfg") or {}

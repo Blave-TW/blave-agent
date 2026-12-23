@@ -195,7 +195,7 @@ for label, record_at_start in (("outer", True), ("inner", False)):
         calls["status"] += 1
         if calls["status"] == 1 and not record_at_start:
             json.dump({"reason": "machine_restart"}, open(RECORD, "w"))  # lands while resting
-        return {"status": "new", "executed_qty": 0.0, "avg_price": 0.0}
+        return {"status": "canceled" if calls["cancel"] else "new", "executed_qty": 0.0, "avg_price": 0.0}
 
     def _cancel(oid):
         calls["cancel"] += 1
