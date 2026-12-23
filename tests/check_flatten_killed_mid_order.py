@@ -324,6 +324,17 @@ for key, reduce_only, want in (("SOLUSDT", True, {}), ("ADAUSDT", False, {"ADAUS
     pf._settle_parked(query=lambda e: (5.0, 100.0) if e["key"] == key else None)
     got = {k: (v.get("side"), v.get("qty")) for k, v in pf.ledger_positions("binance").items() if k == key and v.get("qty")}
     check(got == want and pid not in u.load(), f"⑨ 帳本歸零之後才查到更早送的單:{'平倉單不再扣一次' if reduce_only else '開倉單照記'}", got)
+# a close that could not be parked at once (close-all held the file) and is parked after close-all zeroed the book
+u, real_park = pf._unconfirmed, pf._unconfirmed.park
+u.park = lambda *a, **k: (_ for _ in ()).throw(TimeoutError("held"))
+pf.park_or_halt("DOTUSDT", "binance", u.OrderOutcomeUnknown("x", venue="binance", venue_symbol="DOTUSDT", client_order_id="c-DOT"), -200.0, True, sign=-1)
+u.park = real_park
+pf.zero_ledger_symbols({"DOTUSDT"}, venue="binance")
+waiting = pf._retry_parks()
+parked = [e["key"] for e in u.load().values() if e["key"] == "DOTUSDT"]
+pf._settle_parked(query=lambda e: (2.0, 100.0) if e["key"] == "DOTUSDT" else None)
+got = {k: v.get("qty") for k, v in pf.ledger_positions("binance").items() if k == "DOTUSDT" and v.get("qty")}
+check(waiting == set() and parked == ["DOTUSDT"] and got == {}, "⑨ 平倉單歸零之後才停放得進去:時間照當時送的,不再扣,帳本留在 0", (waiting, parked, got))
 # …but a row re-based to what is left (one contract month settled) still holds what the close sold
 u = pf._unconfirmed
 pid = u.park("TMF", u.OrderOutcomeUnknown("x", venue="president", venue_symbol="TMF"), -2.0, True, sign=-1, manual=True)
@@ -374,8 +385,8 @@ os.chdir(ROOT)
 ADDR = {"hyperliquid": "0x" + "a1" * 20, "hyperliquid__a2": "0x" + "b2" * 20, "hyperliquid__a3": "0x" + "c3" * 20}
 KEY = {a: "0x" + str(i + 1) * 64 for i, a in enumerate(ADDR)}   # made up here; no real key
 bad = []
-for n in (2, 3):
-    for _ in range(4):
+for n, net in ((2, "1"), (3, "1"), (2, None), (3, None)):   # None = mainnet, open on the desktop from 0.2.8
+    for _ in range(4 if net else 1):
         accts = list(ADDR)[:n]
         ws = make(accts)
         for kind in ("account", "order"):
@@ -389,7 +400,7 @@ for n in (2, 3):
         with open(os.path.join(ws, ".env"), "w") as f:
             f.write("blave_api_key=x\n" + "".join(f"{a.upper()}_API_KEY=0x{'d4' * 20}\n{a.upper()}_SECRET_KEY=vault:{ADDR[a]}\n" for a in accts))
         line = json.dumps({"hyperliquid": {ADDR[a]: KEY[a] for a in accts}, "president_password": "p-made-up"})
-        env = {**ENV, "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_AGENT_LOCAL": "1", "BLAVE_HL_TESTNET": "1", "BLAVE_HL_STDIN": "1", "BLAVE_PRESIDENT_STDIN": "1"}
+        env = {**ENV, "BLAVE_AGENT_WORKSPACE": ws, "BLAVE_AGENT_LOCAL": "1", **({"BLAVE_HL_TESTNET": net} if net else {}), "BLAVE_HL_STDIN": "1", "BLAVE_PRESIDENT_STDIN": "1"}
         r = subprocess.run([sys.executable, "manager/flatten.py", "--close-id", "ca1"], cwd=ws, env=env, input=(line + "\n") * 2, capture_output=True, text=True, timeout=120)
         out = r.stdout + r.stderr
         for d, _s, fs in os.walk(ws):
@@ -399,8 +410,8 @@ for n in (2, 3):
                         out += f.read()
         own = all(get(ws, f"sim/{a}.json").get("held") == [ADDR[a]] for a in accts)
         if r.returncode or any(left(ws, a) for a in accts) or not own or any(k in out for k in [*KEY.values(), "p-made-up"]):
-            bad.append((n, r.returncode, {a: left(ws, a) for a in accts}, own, errs(ws), r.stderr[-600:]))
-check(not bad, "⑩ 電腦版 2、3 個 Hyperliquid 帳戶各 4 次:全部平掉、各拿自己的金鑰,金鑰不在任何檔或輸出裡", bad[:1])
+            bad.append((n, net, r.returncode, {a: left(ws, a) for a in accts}, own, errs(ws), r.stderr[-600:]))
+check(not bad, "⑩ 電腦版 2、3 個 Hyperliquid 帳戶(測試網各 4 次、主網各 1 次):全部平掉、各拿自己的金鑰,金鑰不在任何檔或輸出裡", bad[:1])
 
 # ── ⑪ passes, the time limit, a start in the last second ──
 ws = make(ALL, max_s=6)

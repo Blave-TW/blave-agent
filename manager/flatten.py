@@ -837,6 +837,7 @@ def _past_rate_limit(vid, call):
                                            and time.monotonic() + RATE_LIMIT_GAP_S > _RATE_LIMIT["end"]):
                 raise
             logging.warning(f"[{vid}] over the request limit ({e}) — trying again in {RATE_LIMIT_GAP_S:.0f}s")
+        _release_mark()   # rate_limited = nothing of it is out: a stop during the wait must not leave the symbol held
         time.sleep(RATE_LIMIT_GAP_S)
         _RATE_LIMIT["waited"] = True
 
@@ -1032,9 +1033,14 @@ def _arm_mark(vid, order, key, sym, sign, cost, spot=False, netted_exit=False):
 
 def _drop_mark():
     """The order's answer is booked, or it was refused, or parked as an unknown outcome of its own."""
-    global _MARK
     if hasattr(guard, "on_order_attempt"):
         guard.on_order_attempt(None)
+    _release_mark()
+
+
+def _release_mark():
+    """The mark alone: the next send of the same close writes one again."""
+    global _MARK
     pid, _MARK = _MARK, None
     if pid is None:
         return

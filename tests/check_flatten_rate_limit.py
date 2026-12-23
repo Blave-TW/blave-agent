@@ -5,6 +5,7 @@ urllib, a clock that only moves when something sleeps. No network, nothing signe
   - 429 on any lookup before the send (positions, mode, book, key check) → tried again every 10 s, one order goes out
   - 429 to the end → 60 s of waiting for the whole run, 25 in an agent turn; then the error row, the book kept
   - another venue in the same run still closes, and waits no longer than that
+  - the mark written before a send is off the file during a wait: stopped there, the next press closes it
   - 429 on the send itself is an order with no answer, as before: noop first, parked when that says nothing — never sent
     again by flatten
   - 啟動下單 pressed during a wait: nothing more is sent, at that venue or the next, and each is reported as not closed;
@@ -133,6 +134,7 @@ real_guard = flatten.guard
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False,
                                       grant_halt_closes=lambda *a: None, halt_on_file=lambda: BASE, HALT_PATH=BASE,
                                       AUDIT_PATH=os.path.join(BASE, "none.jsonl"), hold_turn_money=lambda: None,
+                                      on_order_attempt=real_guard.on_order_attempt,
                                       TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": dict(ENV)
 other = {"calls": [], "read": None, "close": None}
@@ -196,6 +198,25 @@ for kind, what in (("clearinghouseState", "positions read"), ("meta", "contract 
 ok = run("hyperliquid", forever=True, userAbstraction=limited())
 check(ok and SENT.count("order") == 1 and not naps and not errors and "userAbstraction" not in SENT,
       "429 to the end on the account mode: a close never asks it, closed with no wait", (ok, SENT, naps, errors))
+# the key check comes after the mark ("this order is going out") is written: what a stop during its wait leaves behind
+PARK, on_file = os.path.join(BASE, "state", "order_unconfirmed.json"), []
+
+
+def marks():
+    return json.load(open(PARK)) if os.path.exists(PARK) else {}
+
+
+wrote, unconfirmed_park = [], lp._unconfirmed.park
+lp._unconfirmed.park = lambda *a, **k: wrote.append(k.get("sending")) or unconfirmed_park(*a, **k)
+during.append(lambda: on_file.append(marks()))
+ok = run("hyperliquid", userRole=limited(2))
+during.clear()
+lp._unconfirmed.park = unconfirmed_park
+check(ok and SENT.count("order") == 1 and wrote == [True] * 3 and on_file == [{}, {}] and marks() == {},
+      "429 on the key check: marked again at each try, no mark on file during either wait or after", (ok, wrote, on_file, marks()))
+json.dump(on_file[0], open(PARK, "w"))   # stopped during the first wait, pressed again
+ok = run("hyperliquid")
+check(ok and SENT.count("order") == 1 and HELD[0] == 0 and not errors, "…stopped during the wait, the next press closes it", (ok, SENT, errors))
 run("hyperliquid", request_id="r1")
 before, plain = SENT[:SENT.index("order")].count("clearinghouseState"), SENT.count("clearinghouseState")
 check(plain > before, "an unbind reads the position again after the order", SENT)

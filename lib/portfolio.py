@@ -740,7 +740,8 @@ def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=N
     args = (symbol, error, signed_diff, reduce_only, asset_spec, contributors)
     kw = {'netted_room': getattr(error, 'netted_room', 0.0),
           'netted_exit': getattr(error, 'netted_exit', False), 'manual': manual,
-          'venue': exchange, 'sign': sign}
+          'venue': exchange, 'sign': sign,
+          'now': time.time()}   # _retry_parks keeps it: parked after a close-all zeroed the book, it is not booked again
     if limit or getattr(error, 'spot', False):  # spot: looked up where it was sent (venue_wiring._spot_unknown)
         kw['limit'] = True
     if book_cap is not None:
