@@ -3128,6 +3128,7 @@ _BOOK_CHANGES_MAX = 20
 def _load_hand_close():
     """(watch, changes); no file = nothing noted. There and not to be read: raises OSError, so nothing is sent by it and
     nothing written over it. Broken: set aside as .corrupt-<time>, then as if nothing was noted."""
+    global _hand_close_broke
     try:
         raw = load_json(_HAND_CLOSE_PATH)
     except FileNotFoundError:
@@ -3140,6 +3141,7 @@ def _load_hand_close():
         atomic_replace(_HAND_CLOSE_PATH, kept)
         logging.error(f'[ledger] {_HAND_CLOSE_PATH} broken — set aside as {kept}: what the user closed by hand is not known')
         guard.audit('hand_close_corrupt', kept=kept)
+        _hand_close_broke = True
         return {}, []
     return {k: v for k, v in watch.items() if isinstance(v, dict)}, [c for c in changes if isinstance(c, dict)]
 
@@ -4265,6 +4267,68 @@ def _tell_book_unclear(symbol, venue):
     guard.audit('entry_held_book_unclear', symbol=symbol, venue=venue)
     # silent: the page shows it; the platform has no words for it and would send it as an order the exchange refused
     _record_order_error(symbol, venue, _BOOK_UNCLEAR[_machine_lang()], extra={'kind': KIND_BOOK_UNCLEAR, 'silent': True})
+
+
+# What the account's rounds cannot go by, one order_errors row each (symbol '*'); the sentences are the designer's
+# (028-money-strings-2026-12-23 §5), 200 characters at most. Not an order the exchange refused: the pages print them as they are
+KIND_RECORDS_UNREAD = 'order_records_unread'
+KIND_GATE_UNREAD = 'signal_gate_unread'
+KIND_HAND_CLOSE_BROKEN = 'hand_close_broken'
+_ACCOUNT_SAY = {
+    KIND_RECORDS_UNREAD: {
+        'zh': "讀不到下單紀錄，什麼單都先不送，平倉與停損也不會送。要平倉，到交易所或券商 app 看過委託再平。一直這樣就寫信到 info@blave.org。",
+        'cn': "读不到下单记录，什么单都先不送，平仓与停损也不会送。要平仓，到交易所或券商 app 看过委托再平。一直这样就写信到 info@blave.org。",
+        'en': "Order records can't be read, so nothing is sent, including exits and stops. To close, check orders in your exchange or "
+              "broker app first. If this continues, email info@blave.org."},
+    KIND_GATE_UNREAD: {
+        'zh': "新倉先停，平倉照送：讀不到哪些策略在等新訊號。先暫停下單，再啟動並選「等新訊號」。選「補齊部位」會馬上照訊號下單。",
+        'cn': "新仓先停，平仓照送：读不到哪些策略在等新信号。先暂停下单，再启动并选“等新信号”。选“补齐部位”会马上照信号下单。",
+        'en': "New entries are on hold, exits still run: can't read which strategies wait for a new signal. Pause, then start with "
+              "“Wait for new signals”. “Catch up positions” sends orders right away."},
+    KIND_HAND_CLOSE_BROKEN: {
+        'zh': "你自己平掉的紀錄壞了，帳本可能多記，策略出場時可能平到你的部位。先核對部位，對不上就暫停下單，寫信到 info@blave.org。",
+        'cn': "你自己平掉的记录坏了，账本可能多记，策略出场时可能平到你的部位。先核对部位，对不上就暂停下单，写信到 info@blave.org。",
+        'en': "The record of what you closed yourself is broken, so an exit may close your own position. Compare your positions. If "
+              "they don't match, pause trading and email info@blave.org."}}
+_UNREAD_REPEAT_S = 7200   # as exchange_unreachable (manager/reconciler.UNREACHABLE_REPEAT_S)
+_unread_rounds = {}       # {kind: [rounds in a row it did not read, when that was last said]}
+
+
+def _note_unread(kind, unread, say=True, repeat=False):
+    """The account's row for a file its rounds go by: from the second round in a row it does not read (a file being replaced
+    is not said), once, or with `repeat` every _UNREAD_REPEAT_S; released once it reads. `say` False: counted, not said."""
+    rounds, told = _unread_rounds.get(kind) or [None, None]
+    if not unread:
+        if rounds != 0:   # also a row the process before this one left
+            account = os.environ.get('BLAVE_ACCOUNT') or None
+            mark_rows_released(lambda r: False if r.get('kind') == kind and r.get('account') == account else None)
+        _unread_rounds[kind] = [0, None]
+        return
+    rounds, now = (rounds or 0) + 1, time.time()
+    if say and rounds > 1 and (told is None or repeat and now - told >= _UNREAD_REPEAT_S):
+        _record_order_error('*', book_venue(), _ACCOUNT_SAY[kind][_machine_lang()], extra={'kind': kind})
+        told = now
+    _unread_rounds[kind] = [rounds, told]
+
+
+_hand_close_broke = False
+
+
+def tell_hand_close_broken(venue=_CURRENT, last=True):
+    """The row for a hand_close.json set aside as broken (_load_hand_close), once per file and only with something in the
+    book. `last` False: another venue of the file is asked next. Never raises."""
+    global _hand_close_broke
+    if not _hand_close_broke:
+        return
+    try:
+        venue = _resolve_venue(venue)
+        held = any(r.get('qty') for r in ledger_positions(venue).values())
+        if held:
+            _record_order_error('*', venue, _ACCOUNT_SAY[KIND_HAND_CLOSE_BROKEN][_machine_lang()], extra={'kind': KIND_HAND_CLOSE_BROKEN})
+        if held or last:
+            _hand_close_broke = False
+    except Exception as e:   # said at the next round
+        logging.warning(f'[ledger] the broken {_HAND_CLOSE_PATH} was not said ({type(e).__name__}: {e})')
 
 
 def _write_bad_lines(known):
@@ -7066,6 +7130,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
             logging.error(f"[reconcile] {_HAND_CLOSE_PATH} unreadable ({type(e).__name__}: {e}) — no orders this round")
         except Exception as e:   # the book stays as it is
             logging.error(f"[reconcile] hand closes not settled ({type(e).__name__}: {e})")
+        tell_hand_close_broken()
         if book_venue():
             try:
                 _settle_book_check(target, actual, parked, halted_at_start or guard.halted(), book_venue(), hand_hold, unclear)
@@ -7286,6 +7351,11 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         orders = []
     if parked is None or hand_unread:
         orders = []
+    say = not (read_only or halted_at_start or guard.halted())   # the pause says it all
+    if hand_unread or parked is not None or _park_busy['since'] is None:   # busy: a close-all holds the file
+        _note_unread(KIND_RECORDS_UNREAD, parked is None or hand_unread, say, repeat=True)
+    # "exits still run" is true once they do (_GATE_UNREAD_MAX_S)
+    _note_unread(KIND_GATE_UNREAD, _signal_gate_unread is not None, say and not _gate_closes_wait())
     parked = parked or {}
 
     # Reduces before entries (stable: set order means nothing): a contract

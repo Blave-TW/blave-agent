@@ -859,7 +859,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
             # nothing will claim this send: "booked by itself, no hand re-entry" would not hold
             msg = (f"群益收了 {symbol} {lots - got:g} 口（序號 {result.get('seq_no') or '?'}），還沒回報成交，"
                    f"{CAPITAL_UNPARKED_WORDS}。{symbol} {'新倉和下一筆平倉先停' if reduce_only else '新倉先停，平倉照常'}。"
-                   f"到群益 app 核對這筆。")
+                   f"到群益 app 核對這筆{'，要平倉先看委託' if reduce_only else ''}。")
         elif result.get('status') == 'sent' and reduce_only:
             # the close gate above holds the next close on this row until the claim settles it
             msg = (f"群益收了 {symbol} {lots} 口平倉（序號 {result.get('seq_no') or '?'}），還沒回報成交。"
@@ -996,7 +996,7 @@ def _note_capital_pending_unreadable(root, err):
     _capital_pending_unreadable_noted = True
     from lib.portfolio import _record_order_error
     _record_order_error(root or 'TXF/MXF/TMF', venue_traits.CAPITAL,
-                        f"群益待確認的單讀不到紀錄。{_unread_words(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root)}。重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+                        _hold_words(venue_traits.CAPITAL, _unread_rows(CAPITAL_PENDING_PATH, venue_traits.CAPITAL, root, 0.0)),
                         extra={'kind': KIND_TW_HOLD})
 
 
@@ -1480,11 +1480,20 @@ def _unread_close_held(path, venue, root, lots):
     return True
 
 
-def _unread_words(path, venue, root):
-    """What the unreadable-file row says of the orders held."""
-    if _close_may_be_out(_unread_rows(path, venue, root, 0.0)):
-        return f"{root or 'TXF/MXF/TMF'} 新倉和下一筆平倉先停"
-    return "新倉先暫停，平倉照常"
+def _hold_words(venue, rows, saved=True):
+    """The tw_entry_hold row of a park file that does not read, or refuses its saves (`saved` False): the next close waits with the
+    entries when one sent before may be among `rows` (designer 028-money-strings-2026-12-23 §5.7)."""
+    from lib.portfolio import _machine_lang
+    zh = _VENUE_WORDS.get(venue, ('', ''))[0]
+    head = f"{zh}待確認的單{'讀不到紀錄' if saved else '存不進紀錄'}。"
+    if not _close_may_be_out(rows):
+        return f"{head}新倉先暫停，平倉照常。重新開啟 Blave；還是這樣，寫信到 info@blave.org。"
+    cn, en = _VENUE_CN.get(zh, zh), _VENUE_EN.get(zh, (zh, ''))[0]
+    return {'cn': f"{cn}待确认的单读不到记录。新仓和下一笔平仓先停，要平仓就到{cn} app 看过委托再平。重新打开 Blave；还是这样，写信到 info@blave.org。",
+            'en': f"Unconfirmed {en} orders can't be read. New entries and the next close are on hold. To close, check orders in the {en} "
+                  f"app first. Restart Blave. If it continues, email info@blave.org.",
+            }.get(_machine_lang() if saved else 'zh',
+                  f"{head}新倉和下一筆平倉先停，要平倉就到{zh} app 看過委託再平。重新開啟 Blave；還是這樣，寫信到 info@blave.org。")
 
 
 # {path: {key: row | settled mark}} what neither the park file nor its side file took (full disk): only
@@ -1630,7 +1639,7 @@ def _note_pending_unreadable(sym, err):
     from lib.portfolio import _record_order_error
     # never "remove the file": it holds sends that may have filled — removed, they go out again
     _record_order_error(sym or 'TXF/MXF/TMF', venue_traits.PRESIDENT,
-                        f"統一待確認的單讀不到紀錄。{_unread_words(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym)}。重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+                        _hold_words(venue_traits.PRESIDENT, _unread_rows(PENDING_SENT_PATH, venue_traits.PRESIDENT, sym, 0.0)),
                         extra={'kind': KIND_TW_HOLD})
 
 
@@ -1788,6 +1797,7 @@ _VENUE_WORDS = {venue_traits.PRESIDENT: ('統一', '統一 app '), venue_traits.
                 getattr(venue_traits, 'SINOPAC', None): ('永豐', '永豐 app ')}
 
 
+_VENUE_CN = {'統一': '统一', '群益': '群益', '永豐': '永丰'}
 _VENUE_EN = {'統一': ('President', 'the President app'), '群益': ('Capital', 'the Capital app'),
              '永豐': ('SinoPac', 'the SinoPac app')}
 
@@ -2062,9 +2072,8 @@ def _save_claimed(pending, venue, end_of_round=False, path=PENDING_SENT_PATH, sa
             from lib import portfolio
             logging.error(f"[reconciler/{venue}] {path} refused {n} rounds in a row — another program "
                           f"(an antivirus scan) may hold it")
-            portfolio._record_order_error('TXF/MXF/TMF', venue,
-                                          f"{_VENUE_WORDS.get(venue, ('', ''))[0]}待確認的單存不進紀錄。新倉先暫停，平倉照常。"
-                                          f"重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+            # the rows the file still holds are what the next close is judged by
+            portfolio._record_order_error('TXF/MXF/TMF', venue, _hold_words(venue, getattr(pending, 'main', {}), saved=False),
                                           extra={'kind': KIND_TW_HOLD})
         return False
 
@@ -2508,7 +2517,7 @@ def _note_sinopac_pending_unreadable(root, err):
     _sinopac_pending_unreadable_noted = True
     from lib.portfolio import _record_order_error
     _record_order_error(root or 'TXF/MXF/TMF', venue_traits.SINOPAC,
-                        f"永豐待確認的單讀不到紀錄。{_unread_words(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, root)}。重新開啟 Blave；還是這樣，寫信到 info@blave.org。",
+                        _hold_words(venue_traits.SINOPAC, _unread_rows(SINOPAC_PENDING_PATH, venue_traits.SINOPAC, root, 0.0)),
                         extra={'kind': KIND_TW_HOLD})
 
 
@@ -2833,7 +2842,8 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
         from lib.portfolio import _record_order_error
         if park_id is False:
             msg = (f"永豐收了 {sym} {lots - got:g} 口，還沒回報成交，Blave 記不進待確認紀錄。"
-                   f"{sym} {'新倉和下一筆平倉先停' if reduce_only else '新倉先停，平倉照常'}。到永豐 app 核對這筆。")
+                   f"{sym} {'新倉和下一筆平倉先停' if reduce_only else '新倉先停，平倉照常'}。"
+                   f"到永豐 app 核對這筆{'，要平倉先看委託' if reduce_only else ''}。")
         elif got:
             msg = (f"永豐只回報成交 {got:g}／{lots} 口。另外 {lots - got:g} 口有成交會自動記帳，"
                    f"沒成交會照訊號再送，不用自己補單。")

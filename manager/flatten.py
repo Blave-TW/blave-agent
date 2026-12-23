@@ -506,6 +506,29 @@ def _marker_closes(key, signed_diff, books, own):
     return {"reduce_only": (float(signed_diff) < 0) == ("long" in sides)} if len(sides) == 1 else {} if sides else {"reduce_only": False}
 
 
+# what a close-all left open for a record of Blave's own, not for the exchange: the pages print the sentence as it is (designer,
+# 028-money-strings-2026-12-23 §5.2, §5.3; the file keeps 200 characters, the prefix among them)
+KIND_CLOSE_UNCLEAR = "close_book_unclear"
+_CLOSE_SAY = {
+    "none": {"zh": "這個標的沒有平倉：帳本可能少記一筆，分不出哪些是 Blave 開的。到交易所或券商 app，平掉不是你開的部位。",
+             "cn": "这个标的没有平仓：账本可能少记一笔，分不出哪些是 Blave 开的。到交易所或券商 app，平掉不是你开的部位。",
+             "en": "This symbol wasn't closed: the book may be missing a fill, so Blave can't tell which part is its own. "
+                   "In your exchange or broker app, close anything you didn't open."},
+    "more": {"zh": "帳本可能少記一筆，這個標的可能沒平完。到交易所或券商 app 核對，剩下不是你開的就平掉。",
+             "cn": "账本可能少记一笔，这个标的可能没平完。到交易所或券商 app 核对，剩下不是你开的就平掉。",
+             "en": "The book may be missing a fill, so this symbol may not be fully closed. "
+                   "Check your exchange or broker app and close anything left that you didn't open."},
+    "unread": {"zh": "這個標的沒有平倉：讀不到先前的平倉紀錄。到交易所或券商 app，平掉不是你開的部位。",
+               "cn": "这个标的没有平仓：读不到先前的平仓记录。到交易所或券商 app，平掉不是你开的部位。",
+               "en": "This symbol wasn't closed: Blave can't read the record of earlier closes. "
+                     "In your exchange or broker app, close anything you didn't open."}}
+
+
+def _say_unclear(key, vid, what):
+    import lib.portfolio as _pf
+    _record_order_error(key, vid, "close-all: " + _CLOSE_SAY[what][_pf._machine_lang()], extra={"kind": KIND_CLOSE_UNCLEAR})
+
+
 def _by_the_account(pf, vid, env, parked, ledger, spot_book, unclosed):
     """A fill the book may miss (lib.portfolio.book_check_for_close): `ledger` and `spot_book` take what the account says
     the bot has; a symbol that cannot be told from the user's own is left out of them and stays open. Returns the errors said."""
@@ -519,7 +542,7 @@ def _by_the_account(pf, vid, env, parked, ledger, spot_book, unclosed):
     for k in sorted(none | more):
         logging.error(f"[{vid}] {k}: the book may miss a fill and the account does not tell which part is the bot's — "
                       + ("not closed" if k in none else "the bot may hold more than is closed"))
-        _record_order_error(k, vid, "close-all: 帳本可能少記一筆，這個標的可能還有 Blave 的部位沒平。到交易所或券商核對部位。")
+        _say_unclear(k, vid, "none" if k in none else "more")
     return len(none | more)
 
 
@@ -2202,7 +2225,7 @@ def _flatten():
                         left = _left_by_hand(vid, key, ledger[key], beside + float(book_lots))
                     except OSError as e:   # what the user closed since the last one is not known: not sent
                         logging.error(f"[{vid}] {key}: what was closed by hand cannot be read ({type(e).__name__}: {e}) — not closed")
-                        _record_order_error(key, vid, f"close-all: hand_close.json unreadable: {type(e).__name__}")
+                        _say_unclear(key, vid, "unread")
                         unclosed.add(key)
                         errors += 1
                         continue
@@ -2445,6 +2468,8 @@ def _flatten():
             errors += 1
             logging.error(f"close-all: {vid} book of {sorted(done)} not zeroed ({type(e).__name__}: {e})")
             _record_order_error("*", vid, f"close-all: the book was not zeroed: {e}")
+        if hasattr(_pf, "tell_hand_close_broken"):   # not in an older lib; once the closed ones are off the book
+            _pf.tell_hand_close_broken(vid, last=False)
     # no settle here: flatten() holds the park lock (see there), so what was parked after the
     # opening settle is still parked now — its fill, if any, is booked only after this run.
     # One row per order left out (designer v034 UX P1-2): close_all marks the 「沒有一起平倉」

@@ -1067,8 +1067,10 @@ for self_ledger in (True, False):
         if v.book is not None:
             v.book[B] = 500.0
         calls = v.round()
+        said = [(r["symbol"], r["error"][:4], r.get("released")) for r in json.load(open("manager/order_errors.json")) if r.get("kind") == "signal_gate_unread"]
         portfolio.time.time, portfolio.load_json = clock, LOAD
         check(calls == [], f"{tag} …{how}: …an entry does not ({calls})")
+        check(said == [("*", "新倉先停", None)], f"{tag} …{how}: one row for the account once closes go ({said})")
     # one round: the waiting strategy's reduce never goes, another strategy's exit goes with the next round
     v = run({"s": (1.0, {}), "n": (0, {"symbol": "ETHUSDT"})}, {"s": 1.0}, {B: 1500.0, "ETHUSDT": 700.0}, self_ledger)
     portfolio.load_json = locked

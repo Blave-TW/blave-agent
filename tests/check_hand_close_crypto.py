@@ -149,13 +149,29 @@ READ = ("import os\nload, f = p.load_json, p._HAND_CLOSE_PATH\ndef locked(path, 
 _, got = failed(READ + "move(-5); a = text(); start(); target[0] = 0; p.load_json = locked; rounds(3); b = [list(sent), text() == a]; p.load_json = load; rounds(3)\n"
                 "print(json.dumps([b, sent, held(), acct()]))")
 check(got == [[[], True], [], 0.0, 5.003], "紀錄讀不到:整輪不送、檔案不動,讀得到了就扣掉", got)
+SAID = "said = lambda kind: [[r['symbol'], r['error'][:12], r.get('silent'), r.get('released')] for r in json.load(open('manager/order_errors.json')) if r.get('kind') == kind] if os.path.exists('manager/order_errors.json') else []\n"
+NONE = "讀不到下單紀錄，什麼單"
+_, got = failed(READ + SAID + "start(); p.load_json = locked; rounds(1); a = said('order_records_unread'); rounds(1); b = said('order_records_unread'); rounds(3); c = len(said('order_records_unread'))\n"
+                "rounds(1, 7200); d = len(said('order_records_unread')); p.load_json = load; rounds(1); print(json.dumps([a, b, c, d, said('order_records_unread')]))")
+check(got == [[], [["*", NONE, None, None]], 1, 2, [["*", NONE, None, True]] * 2], "…寫一列給用戶看:第二輪才寫,兩小時再說一次,讀得到就收掉", got)
+_, got = failed(READ + SAID + "p.load_json = locked; rounds(4); print(json.dumps(said('order_records_unread')))")
+check(got == [], "…暫停中不寫", got)
+PARKED = "U = p._unconfirmed; load, busy = U.load, [None]\ndef down(*a, **k): raise busy[0]('locked')\nstart(); U.load = down\n"
+_, got = failed("import os\n" + SAID + PARKED + "busy[0] = U.ParkBusy; rounds(4); a = said('order_records_unread'); busy[0] = U.ParkUnreadable; rounds(2); b = len(said('order_records_unread'))\n"
+                "U.load = load; rounds(1); print(json.dumps([a, b, [r[3] for r in said('order_records_unread')]]))")
+check(got == [[], 1, [True]], "結果不明的單讀不到:同一列;只是被全部平倉鎖住時不寫", got)
 _, got = failed(READ + "start(); target[0] = 0; open(f, 'w').write('{'); rounds(1)\n"
                 "print(json.dumps([sent, [open('state/' + n).read() for n in os.listdir('state') if n.startswith('hand_close.json.corrupt')]]))")
 check(got == [[-5.0], ["{"]], "紀錄壞掉:壞檔留底,當成沒記過,平倉照送", got)
+_, got = failed(READ + SAID + "start(); open(f, 'w').write('{'); rounds(3); a = said('hand_close_broken'); open(f, 'w').write('{'); rounds(1)\nprint(json.dumps([a, len(said('hand_close_broken'))]))")
+check(got == [[["*", "你自己平掉的紀錄壞了，帳", None, None]], 2], "…帳本裡有部位:寫一列,每個壞檔一次", got)
+_, got = failed(READ + SAID + "start(); target[0] = 0; rounds(1); open(f, 'w').write('{'); rounds(1); target[0] = 5; rounds(3); print(json.dumps([held(), said('hand_close_broken')]))")
+check(got == [5.0, []], "…帳本是空的:不寫,之後買進了也不補寫", got)
 ws, got = failed("import os\nmove(-5); a = open(p._HAND_CLOSE_PATH).read(); os.chmod(p._HAND_CLOSE_PATH, 0); print(json.dumps(a))", again=True)
 os.chmod(os.path.join(ws, "state/hand_close.json"), 0o600)
 check(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"] == 5.003 and get(ws, "state/hand_close.json") == json.loads(got)
-      and "hand_close.json unreadable" in errs(ws)[-1]["error"], "…讀不到時再按全部平倉:那個標的不送,寫一列,檔案不動", errs(ws))
+      and errs(ws)[-1]["error"].startswith("close-all: 這個標的沒有平倉：讀不到先前的平倉紀錄。") and errs(ws)[-1].get("kind") == "close_book_unclear",
+      "…讀不到時再按全部平倉:那個標的不送,寫一列,檔案不動", errs(ws))
 
 # a full disk: what is known in memory still holds the symbol (audit fix-028-hand-close-ledger-seed A1)
 NOSAVE = "def full(*a, **k): raise OSError(28, 'full')\nreal, seed = p._save_hand_close, p._save_ledger_seed\n"
@@ -210,7 +226,7 @@ def missed(body, user=5.003, noted=True):
         os.remove(os.path.join(ws, "state/book_check.json"))
     press(ws)
     b = subprocess.run([sys.executable, "-c", HEAD + "print(json.dumps(held()))"], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
-    said = [e["symbol"] for e in errs(ws) if "帳本可能少記一筆" in e["error"]]
+    said = [e["symbol"] for e in errs(ws) if "帳本可能少記一筆" in e["error"] and e.get("kind") == "close_book_unclear" and e["error"].startswith("close-all: 這個標的沒有平倉：")]
     return [round(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"], 9), json.loads(b.stdout), said]
 
 
@@ -225,6 +241,16 @@ for body, user, noted, want, who in (
         ("rounds(1); open('manager/orders.jsonl', 'a').write('{')", 0, False, [0.0, 0.0, []], "…帳戶剛好等於帳本:照平")):
     got = missed(body, user, noted)
     check(got == want, f"成交少記一筆時按全部平倉,{who}", got)
+
+# every sentence whole in the three languages: the file cuts at 200 characters, the close-all prefix among them
+ws = make(["binance"], seed={"binance": 5})
+out = subprocess.run([sys.executable, "-c", "import json, sys\nsys.path[:0] = ['.', 'manager']\nimport flatten as f, reconciler as rec, lib.portfolio as p\n"
+                      "close = {'x': {'legs': [{'queued_until': 1}]}}\nsay = {k: {l: 'close-all: ' + t for l, t in v.items()} for k, v in f._CLOSE_SAY.items()}\nsay.update(p._ACCOUNT_SAY)\n"
+                      "for v in ('capital', 'president', 'sinopac'):\n    say[v] = {}\n    for lang in ('zh', 'cn', 'en'):\n        p._machine_lang = lambda: lang\n        say[v][lang] = rec._hold_words(v, close)\n"
+                      "print(json.dumps(say))"], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
+say = json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode == 0 else {}
+check(len(say) == 9 and all(set(v) == {"zh", "cn", "en"} and len(set(v.values())) == 3 and max(map(len, v.values())) <= 200 for v in say.values()),
+      "帳本這幾句三種語言都有、都在 200 字元內", out.stderr[-500:] or {k: {l: len(t) for l, t in v.items()} for k, v in say.items()})
 
 # …not to be told apart, and the signal flips: the new side nets into the missed lots on a one-way account. By the book from
 # there: one close, one entry, and an exit that never closes more than there is
