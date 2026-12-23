@@ -70,8 +70,9 @@ print(json.dumps({"hl": hl_sign.IS_MAINNET, "acct": A.IS_MAINNET, "info": A.INFO
 """
 
 
-def probe(value):
-    env = {k: v for k, v in os.environ.items() if k != "BLAVE_HL_TESTNET"}
+def probe(value, **desktop):
+    env = {k: v for k, v in os.environ.items() if k not in ("BLAVE_HL_TESTNET", "BLAVE_AGENT_LOCAL", "BLAVE_HL_STDIN")}
+    env.update(desktop)
     if value is not None:
         env["BLAVE_HL_TESTNET"] = value
     # the probe's lookups are faked; its HTTPS still goes to a closed port, so nothing here reaches Hyperliquid
@@ -101,6 +102,12 @@ for value in (None, "0", "true", ""):
     check(m.get("lib") == m.get("runtime") == m.get("acct") == m.get("row") == ["standard"]
           and m.get("unverified") is False,
           f"④ mainnet (BLAVE_HL_TESTNET={value!r}): Hyperliquid's verified modes are the row's own, standard only", m)
+for flag in ("BLAVE_AGENT_LOCAL", "BLAVE_HL_STDIN"):
+    m = probe(None, **{flag: "1"}).get("modes") or {}
+    check(m.get("lib") == m.get("runtime") == m.get("acct") == m.get("row") == [] and m.get("unverified") is True
+          and m.get("other"), f"④ the desktop ({flag}=1): Hyperliquid stays locked on mainnet, nothing else does", m)
+m = probe("1", BLAVE_AGENT_LOCAL="1").get("modes") or {}
+check(m.get("lib") == m.get("runtime") == m.get("acct") == ["standard", "unified"], "④ …a testnet desktop still trades", m)
 check(all((probe(v).get("modes") or {}).get("other") == (probe(None).get("modes") or {}).get("other") for v in ("1",)),
       "④ the testnet switch touches Hyperliquid only (another venue's modes unchanged)")
 
