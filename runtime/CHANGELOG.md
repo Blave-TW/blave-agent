@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Windows 電腦版幾支平倉同時寫 `state/flatten.log`,不再互相蓋掉幾行(win-test-7 實測;`atomic_file.open_append`)**:Windows 的附加寫入是「先移到檔尾再寫」,交給子行程的那份連移都不移。改用只能附加、不能覆寫的檔案代號,每次寫入由系統放在檔尾;開不成就照舊,不會擋住平倉。對帳器、券商登入那幾份 log 走同一個函式,一起修好。只影響記錄。測試 `tests/check_runtime_atomic_file.py`。
 - **電腦版等 Hyperliquid 簽名、重試存檔的 30 秒間隔,電腦時間往回調也不會卡住(同稽核 P3-2;`hyperliquid_connect._local_status`、`_local_stored`)**:算出來是負的就當已經過了,馬上再試。測試 `tests/check_hl_query_weight.py` D。
 - **平倉等 Hyperliquid 額度時按了啟動下單,就不再平(稽核 fix-028-hl-rate-shared-2026-12-23 P2-2,真錢;workspace `manager/flatten.py` `_resumed`)**:等過 429 之後,每次重試與每張單送出前都重看暫停檔(整台、這個帳戶、重開停止);不在了,這次平倉的其他部位與別家也不再送,各寫一列「平倉中途已重新啟動下單」,帳本照留。等待的時間改用不受調時鐘影響的計時。測試 `tests/check_flatten_rate_limit.py`。
 - **有人用 Hyperliquid 帳戶存進金庫就發 P1(spec hyperliquid-trading v13 §9;Wei 12-21 裁第一版要有)**:API 錢包不能提領,但私鑰外洩後可以簽存進金庫,效果接近提領。`account_reader` 每 5 分鐘讀一次帳本(`userNonFundingLedgerUpdates`),只認 `vaultDeposit`,第一次看到這個帳戶之後的才算;有就寫一則機器事件 `hl_vault_deposit`(`venue`、`usdc` 合計、`count`、`vault`、`tx`,這台有加開帳戶時帶 `account`)。只通知,不暫停。讀不到就下次從同一點接著讀,不漏。進度存在 `manager/hl_vault_watch.json`。**api 要先認得 `hl_vault_deposit` 才能發這版**:api 不認得的機器事件收下後直接丟掉。要 workspace lib 有 `account_hyperliquid.vault_deposits`,舊 lib 不讀。測試 `tests/check_hl_vault_watch.py`。
