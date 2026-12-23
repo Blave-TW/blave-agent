@@ -278,6 +278,43 @@ except Exception as e:
 check(str(got).startswith("AGENT_FOREIGN") and env_line("HYPERLIQUID_API_KEY") is None and not hc._read_vault()["keys"],
       "H a commit with a main address that did not approve this key → refused by the bind check, nothing written", got)
 
+# the same on a machine that already trades another account: the new one would be hyperliquid__a2
+fresh(local=False)
+with open(os.path.join(WS, ".env"), "a") as fh:
+    fh.write("OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n")
+
+
+def on_disk():
+    out = {}
+    for d in (WS, CRED):
+        for base, dirs, names in os.walk(d):
+            dirs[:] = [x for x in dirs if x != "lib"]
+            for n in names:
+                if not n.endswith(".lock"):
+                    with open(os.path.join(base, n), "rb") as fh:
+                        out[os.path.relpath(os.path.join(base, n), BASE)] = fh.read()
+    return out
+
+
+out = cl.dispatch({"id": "cmd4", "cmd": "hyperliquid_keygen", "args": {
+    "account": "new", "can_add": True, "pending_id": "%032x" % 4, "purpose": "bind", "issued_at": int(CLOCK[0] * 1000)}})
+agent = out["agent_address"]
+ROLES[agent] = ("agent", MAIN)
+before = on_disk()
+try:
+    hc.commit(agent, MAIN2)
+    got = None
+except Exception as e:
+    got = str(e)
+after = on_disk()
+check(str(got).startswith("AGENT_FOREIGN") and after == before and not hc._read_vault()["keys"],
+      "H …the same for an account added beside another exchange: refused, .env, the accounts list and the key file byte "
+      "for byte as they were, no pause", (got, sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))))
+hc.confirm_tick()
+check([(r["phase"], r.get("account")) for r in ACKS] == [("bound", "hyperliquid__a2")]
+      and env_line("HYPERLIQUID__A2_API_KEY") == MAIN and env_line("HYPERLIQUID_API_KEY") is None,
+      "H …and the right one goes in as hyperliquid__a2 (it was the added-account path that refused)", ACKS)
+
 # ── R account reads ──────────────────────────────────────────────────────────────────────────────────────────────
 from lib import order_hyperliquid as O  # noqa: E402
 
