@@ -225,11 +225,16 @@ function spView(cloud) {
     const a = trAcctList(r0).find((x) => x.id === id && !x.derived) || null;
     const act0 = a && trScopeLayer(r0) ? trAcctActNow(a, true) : null, act = act0 === "start" && trUbGateAcct(a) ? "none" : act0;   // 正在平倉後解除的帳戶不給啟動(同帳戶表那顆); 進視圖之前算:視圖裡 trScopeLayer 一律 false
     const whole = act ? null : trGoView(envHeadState(S.st, Date.now()), r0, S.pending, Date.now());   // 走整台時,鈕字與鎖照整台那顆(trGoClick 看的是整機回報)
-    return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole, back: !!a && trWholeGo(r0)(a) }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
+    return trLensRun({ id }, () => spViewAt(S, B, cloud, { id, a, act, whole, back: !!a && trWholeGo(r0)(a), dead: trAcctIdle(S.st, a) }), () => spViewAt(S, B, cloud, { id, a: null, act: null }));
   });
 }
+// 帳戶表那一列寫「沒有在下單」(讀持倉滿 30 分讀不到、心跳停了)
+function trAcctIdle(st, a) {
+  return !!a && trAcctRowView(st, a).word === "unreach";
+}
 const SP_ACCT_FAIL = ["retest", "rekey", "relogin"];   // 帳戶那一列要用戶到設定處理的(trAcctExit)
-// ax = null(單帳戶)或 { id, a 帳戶那一列(null = 讀不到), act 那一列頁首的鈕(null = 走整台), whole 走整台時那顆的 trGoView, back 整台啟動時這個帳戶會不會跟著起來(同整台啟動框的篩法) }
+/* ax = null(單帳戶)或 { id, a 帳戶那一列(null = 讀不到), act 那一列頁首的鈕(null = 走整台), whole 走整台時那顆的 trGoView, back 整台啟動時這個帳戶會不會跟著起來(同整台啟動框的篩法),
+   dead 帳戶表那一列寫「沒有在下單」:頁頭照寫,不寫「自動下單中」,原因與處理在自動下單頁 } */
 function spViewAt(S, B, cloud, ax) {
   const name = B.name, d = B.data, r = trReport(), now = Date.now(), state = envHeadState(S.st, now), pend = trPendHere(r), act = ax && ax.act;
   const market = spMarket(r, name, d), base = trBase(), configured = !!base && Number(base[name]) > 0;
@@ -237,7 +242,8 @@ function spViewAt(S, B, cloud, ax) {
   const fires = trCfFiring(S.st, pend) && hasAcct;   // 同策略組合頁那個「自動下單中」的判準(trPoFires)
   // 讀不到:不知道現況、設定讀不到、存檔在途、雲端存完等回報、雲端停機、啟動／暫停在途與過場鎖、綁兩家(UI 綁不到,runtime 存了路由也是空的)
   const unread = state === "loading" || state === "unknown" || (cloud && !(S.st && S.st.alive)) || trCfgUnread(r) || trStored() === null
-    || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a) || (configured && !fires && (act === "none" || act === "pause" || (ax && ax.back && ax.whole && ax.whole.key === "tr.stop")));   // 後面那條:那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回;整台那顆是〔暫停下單〕時也不拿來用)
+    || S.save === "saving" || (cloud && S.save === "sent") || (cloud && envCloudKind(S.st) === "stopped") || gv.locked || !!(ax && ax.whole && ax.whole.locked) || ids.length > 1 || (!!ax && !ax.a);
+  const idle = configured && !fires && (act === "none" || act === "pause" || (ax && ax.back && ax.whole && ax.whole.key === "tr.stop"));   // 那個帳戶沒在下單、也沒有〔啟動下單〕可按(等它自己接回;整台那顆是〔暫停下單〕時也不拿來用)
   const row = configured ? null : trPickRows(Array.isArray(S.list) ? S.list : [], trNames(), !!r && r.can_trade_portfolio === true, trPoVenue() === PAPER && !trPaperTwOk(), trTwBroker(trPoVenue()), {}, trTwdVenueLock(trPoVenue())).find((y) => y.name === name);
   const setup = state === "setup" || act === "cont", routeDirty = !ax && hasAcct && !setup && ids.length === 1 && trRouteDirty(r);   // 多帳戶的路由由機器從分欄推,沒有要用戶存的
   /* 串接失敗、下單程式沒在跑(trFailStopped:讀帳失敗或金鑰被拒,同自動下單頁那一句的判準):fail 態,主鈕停用、說明行講自動下單頁那句,
@@ -248,7 +254,7 @@ function spViewAt(S, B, cloud, ax) {
   const failStop = hasAcct && (!ax ? trFailStopped(state, r) : !!ax.a && ax.a.bound === false ? true : act ? SP_ACCT_FAIL.includes(act) && !fires
     : !!ax.a && (keyBad || trFailedIds(r).length > 0) && (state === "dead" || (state === "halted" && !trRecRunning(TR.st))));
   const usable = state === "unknown" ? !!(S.st && S.st.alive) : cloud ? envCloudKind(S.st) === "running" : trChannelUp(S.st);
-  const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, locked: !!(row && row.locked), configured,
+  const x = { noBt: !d.stats, typeB: typeof xpIsTypeB === "function" && xpIsTypeB(d), market, unread, idle, dead: !!ax && ax.dead, locked: !!(row && row.locked), configured,
     setup, presContinue: act === "cont" || setup && S.env === "local" && (ids[0] === "president" || CAPL_LOCAL_ON), connecting: spCxOn(S, now), hasAcct, routeDirty,
     failKey: failStop && keyBad, failRead: failStop, failNote: failStop ? { key: prog ? "cx.failShort" : "cx.failStopped", go: "set" } : null,
     unsaved: routeDirty && trUnsaved(), zvOff: !!gv.zv.off, firing: fires, toAuto: !!ax && !act && !ax.back, goKey: act ? (act === "confirm" ? "tr.acct.btn" : "tr.start") : ax && ax.whole ? ax.whole.key : gv.key, goOff: !usable,
@@ -302,7 +308,7 @@ function spPaintAct(act, v, keep) {
   if (!v.btn) return;
   const b = keep || trEl("button", "");
   if (!keep) { b.type = "button"; b.id = "rp-go"; b.addEventListener("click", () => spGo(b)); }
-  b.className = v.btn.kind === "out" ? "btn-out" : "btn-fill"; b.textContent = t(v.btn.key); b.disabled = !!v.btn.off;
+  b.className = v.btn.kind === "link" ? "btn-quiet hit44sq sp-idle" : v.btn.kind === "out" ? "btn-out" : "btn-fill"; b.textContent = t(v.btn.key); b.disabled = !!v.btn.off;
   b.dataset.act = v.btn.act || ""; b.dataset.name = v.name;
   act.appendChild(b);
 }
@@ -609,6 +615,7 @@ function poSetTab(tab, focus) {
   if (focus) $("po-tab-" + tab).focus();
 }
 function poWire() {
+  $("po-idle").addEventListener("click", () => trOpen());
   $("po-tabs").addEventListener("click", (e) => { const b = e.target.closest(".main-tab"); if (b) poSetTab(b.dataset.tab); });
   $("po-tabs").addEventListener("keydown", (e) => {
     const i = PO_TABS.indexOf(TR.poTab), j = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? PO_TABS.length - 1 : -1;
@@ -624,7 +631,9 @@ function poWire() {
 function poPaint() {
   if (!PO.wired) { PO.wired = true; poWire(); }
   // 頁首常駐「自動下單中・模擬／真錢」:看的那個帳戶存金額會送單的時候(trPoFires,同存金額框的判準;spec F4)。只綁模擬才寫模擬(trCfPaperOnly,同策略頁頭的記號)
-  const lv = $("po-live"), fire = trPoFires();
+  // 帳戶表寫「沒有在下單」的帳戶照寫,不出記號,按了到自動下單頁。存金額框照舊看 trPoFires(存了照樣可能送單)
+  const lv = $("po-live"), pid = trPoAcctHere(), dead = !!pid && trAcctIdle(TR.st, trAcctList(trReport()).find((x) => x.id === pid)), fire = trPoFires() && !dead;
+  $("po-idle").hidden = !dead;
   lv.hidden = !fire;
   if (fire) { const paper = trCfPaperOnly(); lv.className = "mode " + (paper ? "paper" : "real"); lv.textContent = t("po.live", { mode: t(paper ? "tr.mode.paper" : "tr.mode.real") }); }
   if (!TR.poTab) TR.poTab = "cfg";

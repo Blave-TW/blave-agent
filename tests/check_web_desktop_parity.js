@@ -1213,6 +1213,7 @@ for (const lang of ["zh", "en"]) {
       const cells = {
         btn: !!db === !!w.btn && (!db || btnText(db, w.btn)),
         out: !db || (db.kind === "out") === !!w.out,
+        link: !db || (db.kind === "link") === !!w.link,
         off: !db || !!db.off === !!w.off,
         act: !db || (!!db.act) === (!!w.act),
         mark: !!d.mark === !!w.mark,

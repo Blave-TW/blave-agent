@@ -97,6 +97,8 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
       const halt = (id, h) => (p) => { p.w.raw(id).halt = h || PAUSED; };
       ok(env + ":選到的帳戶已暫停、別的帳戶在跑 → 不寫自動下單中,框是儲存金額、講減碼平倉照走", J(see(env, { at: A2 }, halt(A2))) === "[false,false,false,true]", see(env, { at: A2 }, halt(A2)));
       ok(env + ":…那個暫停連平倉都停 → 不講減碼平倉照走", J(see(env, { at: A2 }, halt(A2, Object.assign({ freeze: true }, PAUSED)))) === "[false,false,false,false]", see(env, { at: A2 }, halt(A2, Object.assign({ freeze: true }, PAUSED))));
+      { const p = page(env, { at: A2 }); p.w.run("(on) => { trAcctIdle = () => on; }")(true); const l = live(p), idle = !p.w.$("po-idle").hidden, will = p.w.run('trCfWillOrder("btc", null, {})'); p.w.run("(on) => { trAcctIdle = () => on; }")(false);
+        ok(env + ":選到的帳戶在帳戶表寫「沒有在下單」→ 標題旁照寫、不出「自動下單中」;存金額框照舊當會送單", J([l, idle, will, live(p), !p.w.$("po-idle").hidden]) === "[false,true,true,true,false]", [l, idle, will]); }
       ok(env + ":選到的帳戶在跑、別的帳戶暫停 → 照寫、儲存並下單", J(see(env, { at: "binance" }, halt(A2))) === "[true,true,true,false]" && J(see(env, { at: A2 }, halt("binance"))) === "[true,true,true,false]", see(env, { at: A2 }, halt("binance")));
       ok(env + ":選到的帳戶剛按啟動(指令在途)→ 算會送單", J(see(env, { at: A2 }, (p) => { halt(A2)(p); p.S.pendBy = { [A2]: { want: "running", until: T0 + 60000 } }; }).slice(0, 3)) === "[true,true,true]");
       ok(env + ":整台暫停 → 哪個帳戶都不算", J(see(env, { at: A2 }, (p) => { p.w.report.halt = PAUSED; }).slice(0, 3)) === "[false,false,false]");

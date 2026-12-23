@@ -5,6 +5,8 @@ const fs = require("fs"), path = require("path"), { world, T0 } = require("./_ma
 let red = 0; const ok = (n, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || info === undefined ? "" : "\n      " + JSON.stringify(info))); if (!c) red++; };
 const J = JSON.stringify, R = path.join(__dirname, "..", "shell", "renderer"), A2 = "okx__a2";
 const po = fs.readFileSync(path.join(R, "portfolio.js"), "utf8"), ho = fs.readFileSync(path.join(R, "handoff.js"), "utf8");
+/* 下面都是抽函式來跑:檔案裡任何一處語法壞掉,整頁就不會動,這裡先整份解析一次 */
+for (const f of fs.readdirSync(R).filter((x) => x.endsWith(".js"))) { let bad = ""; try { new (require("vm").Script)(fs.readFileSync(path.join(R, f), "utf8")); } catch (e) { bad = String(e); } if (bad) ok(f + " 整份解析得過", false, bad); }
 const grab = (src, re) => { const m = re.exec(src); if (!m) throw new Error("找不到 " + re); return m[0]; };
 const fn = (src, n) => grab(src, new RegExp("^(?:async )?function " + n + "\\([\\s\\S]*?\\n\\}", "m"));
 
@@ -14,7 +16,7 @@ function page(o) {
     config: { amounts: { btc: 500 }, exchanges: { btc: "binance" }, allocations: { btc: Object.assign({ binance: 500, [A2]: 200, okx__a3: 9 }, o.alloc) } } }, o.report) });
   if (o.single) { delete w.report.trade_accounts; delete w.report.venues[A2]; delete w.report.venues.okx__a3; delete w.report.config.allocations; }
   const put = (n, src) => w.run(`${n} = ${src}`);
-  ["spView", "spViewAt", "spStart", "spGoCheck", "spStartClosed"].forEach((n) => put(n, fn(po, n)));
+  ["spView", "spViewAt", "trAcctIdle", "spStart", "spGoCheck", "spStartClosed"].forEach((n) => put(n, fn(po, n)));
   put("spHead", fn(ho, "spHead")); put("SP_HEAD", grab(ho, /^const SP_HEAD = \{[\s\S]*?\n\};/m).replace(/^const SP_HEAD = |;$/g, "")); put("SP_ACCT_FAIL", grab(po, /^const SP_ACCT_FAIL = (\[.*?\]);/m).replace(/^const SP_ACCT_FAIL = |;$/g, ""));
   w.whole = []; w.feats = [];
   w.run("(o) => { trGoClick = o.go; trackFeature = o.feat; }")({ go: () => { w.whole.push("trGoClick"); return "start"; }, feat: (n) => w.feats.push(n) });
@@ -102,7 +104,7 @@ const UHALT = { halt: Object.assign({ user: true }, HALT.halt) };   // 用戶自
       const v = w.v(), fires = w.run("trWith")(w.S, () => w.run("trPoFires()")), layer = w.run("trWith")(w.S, () => w.run("trScopeLayer(trReport())")), now = w.run("trWith")(w.S, () => w.run(`trAcctActNow(trAcctList(trReport()).find((a) => a.id === ${J(row.account_id)}), true)`));
       const why = [];
       if (process.env.SHOW) console.log([row.name, "act=" + now, "fires=" + fires, "layer=" + layer, "sp=" + v.st, "d=" + (v.btn && !v.btn.off ? v.btn.act : "-")].join(" | "));
-      if (v.st === "running" ? !fires : fires && !["add", "setup", "unread"].includes(v.st)) why.push("記號 " + v.st + " fires=" + fires);
+      if (v.st === "running" ? !fires : fires && !["add", "setup", "unread", "noTrade"].includes(v.st)) why.push("記號 " + v.st + " fires=" + fires);
       if (v.btn && !v.btn.off && v.btn.act === "go" && layer && v.acctAct !== now) why.push("按了沒反應 " + v.acctAct + " " + now);
       if (v.st !== row.sp) why.push("sp " + v.st + " want " + row.sp);
       if (why.length) bad.push(row.name + ":" + why.join(","));

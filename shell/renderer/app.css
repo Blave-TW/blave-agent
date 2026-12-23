@@ -693,6 +693,9 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
 .rp-status { flex: none; font-size: 12px; line-height: 1.5; color: var(--ink-2); white-space: nowrap; }
 .rp-status.has-tip { cursor: help; text-decoration: underline dotted var(--color-greyLightMedium); text-underline-offset: 3px; }
 [data-theme="dark"] .rp-status.has-tip { text-decoration-color: var(--ink-3); }
+/* 多帳戶:選到的帳戶「沒有在下單」(策略頁動作槽、策略組合標題旁同一顆),按了到自動下單頁。要被讀到的那一階 */
+.btn-quiet.sp-idle { color: var(--ink-2); white-space: nowrap; }
+.btn-quiet.sp-idle:hover { color: var(--ink); }
 /* 頁首送上雲端／拉回這台電腦的 icon 鈕:視覺 32、icon 20、熱區 44(透明 ::before);無底無框,hover／focus 才有底。跟同列 32 高的主鈕同高,不照頂列的 28 */
 .rp-icw { position: relative; flex: none; display: inline-flex; }
 .rp-ic { position: relative; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--radius-sm);
