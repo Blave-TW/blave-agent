@@ -3287,6 +3287,33 @@ msgstr "Report “{title}” failed to upload"
 msgid "tr.ov.evMemLowNote"
 msgstr "{mem_avail} free of {mem_total}; the OS may kill processes"
 
+msgid "tr.ov.evCertSoon"
+msgstr "API wallet expires soon"
+
+msgid "tr.ov.evCertSoonNote"
+msgstr "expires {date}, press Renew in Settings"
+
+msgid "tr.ov.evCertExpired"
+msgstr "API wallet expired"
+
+msgid "tr.ov.evCertExpiredNote"
+msgstr "new orders and closes can’t go out, press Renew in Settings"
+
+msgid "tr.ov.evHlVault"
+msgstr "Hyperliquid vault deposit"
+
+msgid "tr.ov.evHlVaultNote"
+msgstr "{usdc} USDC. If this wasn’t you, revoke the API wallet on Hyperliquid now"
+
+msgid "tr.ov.evHlVaultNoteNoAmt"
+msgstr "if this wasn’t you, revoke the API wallet on Hyperliquid now"
+
+msgid "tr.ov.evHlVaultTip"
+msgstr "Vault {vault}"
+
+msgid "tr.ov.evResumedMidwayNote"
+msgstr "trading was started midway"
+
 msgid "tr.ov.evMemLow"
 msgstr "Server nearly out of memory"
 
@@ -11701,6 +11728,12 @@ msgstr "The close on {broker} didn’t finish"
 
 msgid "tm.evCloseAllFailNote"
 msgstr "Positions may still be open. Check your orders in your exchange or broker app before closing there."
+
+msgid "tm.evHlVaultNote"
+msgstr "{usdc} USDC. If this wasn’t you, revoke the API wallet on Hyperliquid now."
+
+msgid "tm.evHlVaultNoteNoAmt"
+msgstr "If this wasn’t you, revoke the API wallet on Hyperliquid now."
 
 msgid "tm.evCloseQueued"
 msgstr "{broker} positions not closed"

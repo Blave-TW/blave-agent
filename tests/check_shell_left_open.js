@@ -10,7 +10,7 @@ const fn = (name) => { const m = new RegExp("^(?:async )?function " + name + "\\
   return (/\}\s*(?:\/\/.*)?$/.test(line) ? line : src.slice(m.index, src.indexOf("\n}\n", m.index) + 2)) + "\n"; };
 const cst = (name) => { const m = new RegExp("^(?:const|let) " + name + " = [\\s\\S]*?;[ \\t]*(?://.*)?\\n", "m").exec(src); if (!m) throw new Error(name + " 不見了"); return m[0]; };
 const FNS = ["trCloseLeft", "trHeadLeft", "trAcctLens", "trMulti", "trUnxRows", "trHaltUnexplained", "trHaltPark", "trVenueIds", "trLiveEntry", "trMs", "trIsCloseAll", "trCloseDeferred", "trBook", "trLivePositions", "trTwBroker", "trTwFutCanon", "trCanonSym", "trSigned", "trOwnBook", "trCanonKey", "trLiveOrderErrs", "trTxfSpec", "trTwFutVenue", "trRowAcct", "trAcctVenue", "trAllocCol", "trAcctLegacy", "trAcctList", "trAcctNameClean", "trAcctFillNames", "trAcctSeq", "trAllocNames", "trAcctStartKind"];
-const CST = ["TR_CLOSE_ALL_RE", "TR_STALE_MS", "TR_TXF_SPECS", "SINOPAC_LOCAL_ON", "TR_DEFER_CANCEL_RE", "TR_ACCT_SCOPED_RE", "TR_ACCT_ID_RE"];
+const CST = ["TR_CLOSE_ALL_RE", "trCloseResumed", "TR_STALE_MS", "TR_TXF_SPECS", "SINOPAC_LOCAL_ON", "TR_DEFER_CANCEL_RE", "TR_ACCT_SCOPED_RE", "TR_ACCT_ID_RE"];
 const PAUSED = DICT.zh["tr.head.pausedAll"], OLD = DICT.zh["tr.head.pausedKeep"];
 let alert = "";
 const F = new Function("t", "TR", "trHeadAlert", CST.map(cst).join("") + FNS.map(fn).join("") + "return { trCloseLeft, trHeadLeft, trAcctLens };")((k) => DICT.zh[k], {}, () => alert);
@@ -37,6 +37,9 @@ alert = DICT.zh["tr.ov.evCloseAllFailAny"]; t("剛按完的紅字已經講平倉
     return { venue: ex, report: { venues: { [ex]: { credentials: true, pair: true, order: true, account: true } }, halt: { halted: true, at, freeze: true, holds_all: true }, self_ledger: true, orders: [],
       order_errors: [{ ts: "2026-12-23T04:43:36.1", symbol: "*", exchange: ex, error: "close-all: x" }], last_reconcile: { ts: at, actual: pos, target: {}, ledger: { [sym]: { side: "long", size: 5 } } } } }; };
   t("整家沒平成:加密、模擬、台指期都接;平掉就消失", ["binance", "paper"].every((x) => left(star(x, "BTCUSDT")) && !left(star(x, "BTCUSDT"), { pos: {} })) && left(star("capital", "TMF")) && !left(star("capital", "TMF"), { pos: {} }), ""); }
+// 平倉途中按了啟動下單、剩下沒平的(reason resumed)不是平倉失敗;同一份裡還有別的沒平成才接
+{ const mark = (rs) => ({ more: { order_errors: rs.flatMap((x) => one.report.order_errors.map((e) => { const y = Object.assign({}, e, { symbol: "*", error: "close-all: x" }, x ? { reason: x } : {}); delete y.kind; if (!x) delete y.reason; return y; })) } });
+  t("沒平掉的只剩中途按了啟動下單的 → 不接;還有別的原因 → 接", !left(one, mark(["resumed"])) && left(one, mark(["resumed", null])), ""); }
 // 多帳戶:帳戶表那一列只看自己的;全部帳戶的頁首 = 有一個成立
 { const S = one.report, id = (x, o) => Object.assign({ id: x, name: x, bound: true, halt: { halted: false }, last_reconcile: Object.assign({}, S.last_reconcile, { ts: later(S.halt.at, 30) }) }, o);
   const multi = (halt, errAcct, b) => Object.assign({}, rep(one), { caps: ["multi_account"], halt, trade_accounts: [id("sinopac", {}), id("sinopac__a2", b)], venues: { sinopac: one.report.venues.sinopac, sinopac__a2: one.report.venues.sinopac },

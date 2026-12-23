@@ -192,7 +192,7 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   const STR = new Function(fs.readFileSync(path.join(RD, "strings.js"), "utf8") + "; return STRINGS;")();
   const body = src.slice(src.indexOf("function p1Sync()"), src.indexOf("\n/* 重複提醒那三則的字")), rem = /const remVenue = [\s\S]*?;\n/.exec(src)[0] + src.slice(src.indexOf("function p1CloseAcct("), src.indexOf("// protect_not_resized 的 PROTECT_P1 reason")).replace(/require\("\.\/daemon"\)/g, "D0.DAEMON");
   const say = (lang, rows, accts, rep) => { const out = [], L = { notifPrefixLocal: "", remHaltTitle: "" };
-    for (const m of tr.matchAll(/\b((?:ev_(?:manual_close_required|close_unconfirmed|order_error|order_unconfirmed_close_all|halt_unexplained|unx)\w*)|broker(?:Capital|President|Sinopac)): t\("([^"]+)"\)/g)) L[m[1]] = STR[lang][m[2]];
+    for (const m of tr.matchAll(/\b((?:ev_(?:manual_close_required|close_unconfirmed|order_error|order_unconfirmed_close_all|halt_unexplained|unx|hl_vault_deposit)\w*)|broker(?:Capital|President|Sinopac)): t\("([^"]+)"\)/g)) L[m[1]] = STR[lang][m[2]];
     const T0 = CR.OPEN * 1000 - 299000; class D extends Date { static now() { return T0; } }
     const N = Object.assign(function (x) { out.push(x); return { on() {}, show() {} }; }, { isSupported: () => true });
     new Function("Notification", "tmLabels", "uiLang", "rows", "Date", "D0", "accts", "rep", `
@@ -200,7 +200,7 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
       let p1Marks = { id: 0, halt: 0, err: 0, unx: [], rem: {} }, p1Badge = 0; const p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set();
       const p1Save = () => {}, p1Remind = () => ({ show: [], rem: {} }), p1RemindEvents = () => ({ show: [], rem: {} }), remLabelsIn = () => true, remNotify = () => {}, notifWatch = () => {}, showMain = () => {}, tradePaperOnly = () => false, p1StratLabel = null, venueName = (x) => ({ capital: "群益期貨", sinopac: "永豐期貨" }[x] || x);
       ${rem}\n${body}\np1Sync();`.replace(/^/, "const { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct, protectVariant, p1Fill, p1WithStrat, P1_AMR_REASONS, TT } = D0;"))(N, L, lang, rows, D,
-      { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n) => n, p1WithStrat: (_s, n) => n, P1_AMR_REASONS, TT, DAEMON: require("../shell/daemon.js") }, accts, rep);
+      { p1Pick, p1FromState, p1Cooling, p1CoolStamp, p2Notify, p1HangAcct: () => "", protectVariant, p1Fill: (n, p) => (p && "usdc" in p ? p1Fill(n, p) : n), p1WithStrat: (_s, n) => n, P1_AMR_REASONS, TT, DAEMON: require("../shell/daemon.js") }, accts, rep);
     return out; };
   const BR = { zh: { capital: "群益", president: "統一", sinopac: "永豐" }, en: { capital: "Capital", president: "President", sinopac: "SinoPac" } };   // 內文逐字照 designer close-rows-review §7.3
   const Q = { zh: ["{b}部位這次沒平倉", "上一筆平倉還在等回報。"], en: ["{b} positions not closed", "The last close is not reported yet. "] }, CK = { zh: "到券商 app 看過委託再平。", en: "Check your orders in your broker app before closing there." };
@@ -230,6 +230,17 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
     eq("…快照落後、整家沒平成也寫是哪個帳戶", T("zh", [{ ...D2, account: "sinopac" }, star("sinopac"), star("sinopac__a2")]), ["主力部位這次沒平倉 · TMF", "主力的平倉沒有完成", "Main 2 的平倉沒有完成"]);
     eq("…登不進群益", T("zh", [{ ...ID, account: "capital" }], [{ id: "capital", name: "長線" }]), ["長線部位未平倉 · TMF"]);
     eq("…內文不變", say("zh", [C("sinopac")], AC)[0].body, say("zh", [C("sinopac")])[0].body); }
+  // 有錢存進 Hyperliquid 金庫(designer close-rows-review §9.2):這台電腦的帳戶不經平台,只有這裡會叫;平倉途中按了啟動下單的列(§9.3)、API 錢包到期(§9.1)不叫
+  { const at = Math.floor((CR.OPEN * 1000 - 299000) / 1000) - 5, E = (id, type, payload) => ({ id, ts: at, type, payload }), D = (id, o) => E(id, "hl_vault_deposit", { venue: "hyperliquid", usdc: 500, count: 1, vault: "0x1", tx: "0x" + id, ...o });
+    const go = (lang, events, rows, ac) => say(lang, rows || [], ac || null, { events }).map((n) => n.title + "|" + n.body), eq = (m, got, want) => t(m + " " + (JSON.stringify(got) === JSON.stringify(want) ? "" : JSON.stringify(got)), JSON.stringify(got) === JSON.stringify(want));
+    eq("金庫存入 zh:標題、金額(整數不帶小數、有小數兩位)、怎麼做;兩筆同一分鐘各叫一則", go("zh", [D(1), D(2, { usdc: 1234.5 })]), ["有錢存進 Hyperliquid 金庫|500 USDC。不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包。", "有錢存進 Hyperliquid 金庫|1,234.50 USDC。不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包。"]);
+    eq("…en", go("en", [D(1)]), ["Hyperliquid vault deposit|500 USDC. If this wasn’t you, revoke the API wallet on Hyperliquid now."]);
+    eq("…讀不到金額:拿掉金額,不留空格也不留 {usdc}", [...go("zh", [D(1, { usdc: null })]), ...go("en", [D(1, { usdc: undefined })])], ["有錢存進 Hyperliquid 金庫|不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包。", "Hyperliquid vault deposit|If this wasn’t you, revoke the API wallet on Hyperliquid now."]);
+    eq("…多帳戶:標題接帳戶名,同一分鐘兩個帳戶各一則;沒取名的不接", go("zh", [D(1, { account: "hyperliquid" }), D(1, { account: "hyperliquid__a2" }), D(3, { account: "hyperliquid__a3" })].map((e, i) => ({ ...e, id: i + 1 })), [], [{ id: "hyperliquid", name: "主力" }, { id: "hyperliquid__a2", name: "波段" }, { id: "hyperliquid__a3", name: "" }]).map((x) => x.split("|")[0]),
+      ["有錢存進 Hyperliquid 金庫 · 主力", "有錢存進 Hyperliquid 金庫 · 波段", "有錢存進 Hyperliquid 金庫"]);
+    const RS = { ts: C2[0].ts, symbol: "*", exchange: "hyperliquid", reason: "resumed", error: "close-all: 沒有平倉：中途按了「啟動下單」。 / Not closed: trading was started midway." };
+    eq("平倉途中按了啟動下單:整家的、單一標的都不叫;同一列沒帶原因照舊叫平倉沒有完成", [go("zh", [], [RS, { ...RS, symbol: "BTCUSDT" }]).length, go("zh", [], [{ ...RS, reason: undefined }]).map((x) => x.split("|")[0])], [0, ["平倉沒有完成"]]);
+    eq("API 錢包到期不發本機通知", go("zh", [E(1, "broker_cert_expiring", { stage: "7d" }), E(2, "broker_cert_expiring_live", { stage: "expired" })]), []); }
   // 盤中平倉送出去了、沒回報或沒成交:每按一次一列,同交易所＋標的＋原因＋帳戶 55 分鐘最多一則(Wei 12-23;同 api agent_events.close_sent、_p1_cooling)
   { const key = (r, o) => p1CoolKey(r.kind, { ...r, ...o }), seen = {}, at = 1e12, L = (r) => p1CloseSent(r.kind, r);
     t("盤中送出去的才進 55 分鐘那一窗:沒回報、沒成交;還在等、快照落後、開盤前那幾種不進", CR.ROWS.filter((r) => L(r.row)).map((r) => r.name).filter((x, i, a) => a.indexOf(x) === i).sort().join() === "C1,C2,G2" && CR.ROWS.filter((r) => !L(r.row) && r.kind !== "order_error").every((r) => p1CoolKey(r.row.kind, r.row) === null), CR.ROWS.filter((r) => L(r.row)).map((r) => r.id).join());

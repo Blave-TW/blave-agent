@@ -34,7 +34,7 @@ const ROW_LIB = ["lib.bb.planToday"];                                           
 const B = ["p3.a.okBindPay", "p3.a.okPay", "p3.s.tot", "p3.h.okPay", "p3.h.okDiff", "p3.h.okBind", "p3.w.reopenOk", "team.j.pay"];
 const P = ["pv.d.noTrial.m", "pv.d.plan.m", "p3.a.unit", "p3.a.unitNoNum", "p3.a.unitY"];
 const M = ["tr.cfPaperCashOver", "tr.cfPaperCashLeft", "tr.lotsNotionalTip", "tr.txfConfirmRef", "tr.amountAria", "tr.cf.capChanges", "tr.cf.capChangesOne",
-  "mg.fxCached", "tr.fxOld", "tr.pick.twdVenue", "lib.currency"];
+  "mg.fxCached", "tr.fxOld", "tr.pick.twdVenue", "lib.currency", "tr.ov.evHlVaultNote", "tm.evHlVaultNote"];   // 後兩句:Hyperliquid 金庫存入,交易所帳上的 USDC
 const L = {
   // 時價:方案制(2026-10-12 起)下 api 的 plan.hourly、stop_below 是 null,trade.js 要 v.h && v.m 才出
   "tr.cloud.stoppedBody": "hourly", "tr.cloud.stoppedBody2": "hourly", "tr.cloud.means.3": "hourly",

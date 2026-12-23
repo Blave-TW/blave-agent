@@ -3312,6 +3312,33 @@ msgstr "報告「{title}」上傳失敗"
 msgid "tr.ov.evMemLowNote"
 msgstr "{mem_total} 只剩 {mem_avail}，程序可能被系統砍掉"
 
+msgid "tr.ov.evCertSoon"
+msgstr "API 錢包快到期"
+
+msgid "tr.ov.evCertSoonNote"
+msgstr "{date}到期，到設定按「續期」"
+
+msgid "tr.ov.evCertExpired"
+msgstr "API 錢包已到期"
+
+msgid "tr.ov.evCertExpiredNote"
+msgstr "新單與平倉都送不出去，到設定按「續期」"
+
+msgid "tr.ov.evHlVault"
+msgstr "有錢存進 Hyperliquid 金庫"
+
+msgid "tr.ov.evHlVaultNote"
+msgstr "{usdc} USDC。不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包"
+
+msgid "tr.ov.evHlVaultNoteNoAmt"
+msgstr "不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包"
+
+msgid "tr.ov.evHlVaultTip"
+msgstr "金庫 {vault}"
+
+msgid "tr.ov.evResumedMidwayNote"
+msgstr "中途按了「啟動下單」"
+
 msgid "tr.ov.evMemLow"
 msgstr "主機記憶體快用完"
 
@@ -11803,6 +11830,12 @@ msgstr "{broker}的平倉沒有完成"
 
 msgid "tm.evCloseAllFailNote"
 msgstr "部位可能還在。到交易所或券商 app 看過委託再平。"
+
+msgid "tm.evHlVaultNote"
+msgstr "{usdc} USDC。不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包。"
+
+msgid "tm.evHlVaultNoteNoAmt"
+msgstr "不是你存的，就立刻到 Hyperliquid 撤銷 API 錢包。"
 
 msgid "tm.evCloseQueued"
 msgstr "{broker}部位這次沒平倉"

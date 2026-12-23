@@ -78,6 +78,9 @@ const EV_PAIRS = {
   evDiskFullNote: "disk_full_note",
   evMemLow: "mem_low",
   evMemLowNote: "mem_low_note",
+  // Hyperliquid API 錢包到期、存進金庫、平倉途中按了啟動下單(designer close-rows-review-2026-12-23 §9)
+  evCertSoon: "cert_soon", evCertSoonNote: "cert_soon_note", evCertExpired: "cert_expired", evCertExpiredNote: "cert_expired_note",
+  evHlVault: "hl_vault", evHlVaultNote: "hl_vault_note", evHlVaultNoteNoAmt: "hl_vault_note_no_amt", evHlVaultTip: "hl_vault_tip", evResumedMidwayNote: "resumed_midway_note",
   evReportRejected: "report_rejected",
   evReportRejectedNote: "report_rejected_note",
   evReportDegraded: "report_degraded",
@@ -203,6 +206,23 @@ for (const lang of ["zh", "en"]) {
   const bad = Object.entries(QUEUED_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || typeof wp[w] !== "string" || dp[d] !== wp[w]);
   ok(`全部平倉群益上一筆還在等回報、整家沒平成 ${lang}:兩邊逐字一致(${Object.keys(QUEUED_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
+// Hyperliquid 三型的值:到期日(台灣那天)兩邊算出同一個字;金額的門檻與寫法網頁、電腦版(事件列、系統通知)、api 四處同一套;標題同 api;到期的級別、原因 resumed 的級別同 api
+{ const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), apiF = (f) => fs.readFileSync(path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", f), "utf8");
+  const wDay = (lang) => new Function("document", web.slice(web.indexOf("        function ovTwDay("), web.indexOf("\n        }\n", web.indexOf("        function ovTwDay(")) + 11) + "return ovTwDay;")({ documentElement: { lang } });
+  const dDay = (lang) => new Function("LANG", desk.slice(desk.indexOf("function trTwDay("), desk.indexOf("\n}\n", desk.indexOf("function trTwDay(")) + 2) + "return trTwDay;")(lang);
+  const at = [Date.UTC(2027, 0, 19, 15, 59), Date.UTC(2027, 0, 19, 16, 0), Date.UTC(2026, 11, 31, 16, 0), null, "x", 0, 1e20], show = (f) => JSON.stringify(at.map((x) => f(x)));
+  ok("到期日兩邊同字(台灣午夜前後、跨年、讀不出來)", ["zh", "en"].every((l) => show(wDay(l)) === show(dDay(l))) && show(dDay("zh")) === JSON.stringify(["1 月 19 日", "1 月 20 日", "1 月 1 日", null, null, null, null]) && show(dDay("en")) === JSON.stringify(["Jan 19", "Jan 20", "Jan 1", null, null, null, null]), show(wDay("en")) + show(dDay("en")));
+  const fmt = 'toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\\.00$/, "")', nfy = apiF("notify.py"), evs = apiF("agent_events.py");
+  ok("金庫金額:四處同一個門檻(0.01)與寫法", web.includes("usdc >= 0.01") && web.includes("usdc." + fmt) && [mainSrc, desk].every((s) => s.includes("v >= 0.01 ? v." + fmt)) && nfy.includes('f"{usdc:,.2f}".removesuffix(".00")') && nfy.includes("usdc >= 0.01"));
+  const dz = poMap(path.join(__dirname, "..", "shell", "i18n", "zh.po")), de = poMap(path.join(__dirname, "..", "shell", "i18n", "en.po"));
+  ok("標題、通知內文同 api", nfy.includes('"hl_vault_deposit": ("' + dz["tr.ov.evHlVault"] + '", "') && nfy.includes('"' + de["tr.ov.evHlVault"] + '")') && nfy.includes(dz["tm.evHlVaultNoteNoAmt"]) && nfy.replace(/"\n\s*"/g, "").includes(de["tm.evHlVaultNoteNoAmt"])
+    && ["evCertSoon", "evCertExpired"].every((k) => nfy.includes('"' + dz["tr.ov." + k] + '"') && nfy.includes('"' + de["tr.ov." + k] + '"'))
+    && [dz, de].every((d) => d["tm.evHlVaultNote"].endsWith(d["tm.evHlVaultNoteNoAmt"]) && d["tm.evHlVaultNote"].slice(0, -1) === d["tr.ov.evHlVaultNote"]));
+  ok("主行程的英文退路同 en.po", mainSrc.includes('ev_hl_vault_deposit: "' + de["tr.ov.evHlVault"] + '", ev_hl_vault_deposit_n: "' + de["tm.evHlVaultNote"] + '"') && mainSrc.includes('ev_hl_vault_deposit_no_amt_n: "' + de["tm.evHlVaultNoteNoAmt"] + '"'));
+  const lvOf = (ty) => (new RegExp('"' + ty + '": \\{"level": (P\\d)').exec(evs) || [])[1], inList = (s, name, ty) => s.slice(s.indexOf("const " + name + " = ["), s.indexOf("];", s.indexOf("const " + name + " = ["))).includes('"' + ty + '"');
+  ok("級別同 api:金庫、有配錢的到期 P1,其他到期 P2,中途按了啟動下單 P3", lvOf("hl_vault_deposit") === "P1" && lvOf("broker_cert_expiring_live") === "P1" && lvOf("broker_cert_expiring") === "P2"
+    && inList(desk, "TR_EV_P1", "hl_vault_deposit") && inList(desk, "TR_EV_P1", "broker_cert_expiring_live") && inList(desk, "TR_EV_P2", "broker_cert_expiring") && /if event_type == "order_error" and \(data or \{\}\)\.get\("reason"\) == "resumed":\n\s*return P3/.test(evs)
+    && desk.includes('if (type === "order_error" && trCloseResumed(d)) return 3;') && web.includes('if (type === "order_error" && pfCloseResumed(d)) return 3;')); }
 // …而且 api 的 TG／信件那句(openclaw/notify.py _MANUAL_CLOSE_QUEUED,有沒有 until 同一句)代入同一組值,
 // 跟電腦版／網頁逐字同。從原始碼取 tuple 與欄位值,不 import api(那邊要 config 與資料庫)
 { const apiNotify = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "notify.py");

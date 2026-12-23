@@ -2787,7 +2787,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const labels = src.slice(src.indexOf("/* 事件列上的策略名稱"), src.indexOf("\n\n/* ── 開/關視圖")).replace(/^const /gm, "var ");
     vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "\n" + labels + "\n" + src.slice(src.indexOf("const TR_EV_P1 = ["), src.indexOf("function trOvEvents(")).replace(/^const /gm, "var ")
       + src.match(/^let trHistTipEl = [^\n]*/m)[0].replace(/^let /, "var ") + "\n"
-      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFew", "trOvDays", "trOvFrom"].map(cutF).join("\n"), ctx);
+      + ["trEl", "trSec", "trFmt", "trFmtPrice", "trStamp", "trHM", "trTwDay", "trReport", "trDisplay", "trStratName", "trVenueLabel", "trTxfSymInto", "trOrderContract", "trOrderLotsQty", "trWithUnit", "trPosKey", "trPosFocusOf", "trHistTipBox", "trHistTipShow", "trHistTipHide", "trHistTipBtn", "trPaintHist", "trTwNamesWant", "trTwName", "trTwNameEl", "trOvFills", "trOvEvents", "trOvFew", "trOvDays", "trOvFrom"].map(cutF).join("\n"), ctx);
     const now = Math.floor(Date.now() / 1000);
     const CAP = { ts: now - 60, action: "BUY", symbol: "TX2610", exchange: "capital", signed_diff: 2, legs: [{ executed_qty: 2, fill_price: 23000 }] };
     const CAP_SPEC = { ts: now - 50, action: "SELL", symbol: "TMF", exchange: "paper", asset_spec: { type: "futures_contracts", contract_value: 10 }, signed_diff: -3, legs: [] };
@@ -2828,6 +2828,20 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         // 設計稽核 0153 #2:延後那列的附註重述標題(copy #8),事件列不帶;取消那列講原因,照帶
         ok("延後那兩列事件列不帶附註(標題已講等開盤);取消那兩列照帶", evRows.slice(3).every((r) => !/tr\.ov\.evDeferNote|—/.test(r))
           && evRows.slice(1, 3).every((r) => r.includes("— tr.ov.evDeferCancelNote")), J(evRows)); }
+      { // Hyperliquid 三型(designer close-rows-review-2026-12-23 §9.1–§9.3);句子跟網頁逐字比在 check_web_desktop_parity.js
+        const V = "0x" + "ab".repeat(20), H = { venue: "hyperliquid" }, JAN20 = Date.UTC(2027, 0, 19, 16, 30);   // 台灣 1 月 20 日 00:30
+        const RS = { exchange: "hyperliquid", reason: "resumed", error: "close-all: 沒有平倉：中途按了「啟動下單」。 / Not closed: trading was started midway." };
+        const all = paintEv({ events: [{ id: 1, ts: now - 1, type: "hl_vault_deposit", payload: { ...H, usdc: 1234.5, vault: V } }, { id: 2, ts: now - 2, type: "hl_vault_deposit", payload: { ...H, usdc: null, vault: "<b>" } },
+          { id: 3, ts: now - 3, type: "broker_cert_expiring_live", payload: { ...H, stage: "expired", not_after: JAN20 } }, { id: 4, ts: now - 4, type: "broker_cert_expiring", payload: { ...H, stage: "31d", not_after: JAN20 } }],
+          order_errors: [{ ...RS, ts: now - 5, symbol: "*" }, { ...RS, ts: now - 6, symbol: "BTCUSDT" }, { ...RS, ts: now - 7, symbol: "ETHUSDT", reason: undefined }] });
+        const got = all.filter((n) => n.className === "ev-row").map((r) => { const b = r.kids.find((k) => k.className === "body"); return [b.kids[0].className, b.textContent, (flat(b).find((n) => n.className === "dim") || {}).title || ""]; });
+        ok("金庫存入 P1(讀不到金額只留後句、地址放提示)、錢包到期照帳戶有沒有配錢 P1／P2、中途按了啟動下單一般字且不印 *;沒帶原因的平倉列照舊紅", J(got.slice(0, 6)) === J([
+          ["err", 'tr.ov.evHlVault — tr.ov.evHlVaultNote|{"usdc":"1,234.50"}', 'tr.ov.evHlVaultTip|{"vault":"' + V + '"}'], ["err", "tr.ov.evHlVault — tr.ov.evHlVaultNoteNoAmt", ""],
+          ["err", "tr.ov.evCertExpired — tr.ov.evCertExpiredNote", ""], ["hl", got[3] && got[3][1], ""],
+          ["", "tr.ov.evUnconfirmedCloseAll — tr.ov.evResumedMidwayNote", ""], ["", "tr.ov.evUnconfirmedCloseAll BTCUSDT — tr.ov.evResumedMidwayNote", ""]])
+          && /^tr\.ov\.evCertSoon/.test(got[3][1]) && got[6][0] === "err", J(got));
+        ok("到期日照台灣那一天;讀不出來整句不出", vm.runInContext("[trTwDay(" + JAN20 + "), trTwDay(null), trTwDay(1e20), trTwDay('x')].join('|')", ctx) === "1 月 20 日|||");
+        ok("金庫金額:整數不帶小數、有小數兩位、不到一分與不是數字當讀不到", vm.runInContext("[500, 1234.5, 0.004, 0, null, '5', NaN].map((x) => String(trHlUsdc(x))).join()", ctx) === "500,1,234.50,null,null,null,null,null"); }
       { // Y3:模擬拒單是 P2(api level_for),事件列標題強調色、不是紅;真帳戶照舊紅
         const pe = paintEv({ order_errors: [{ ts: now - 20, symbol: "2330@spot", exchange: "paper", error: "boom" }, { ts: now - 19, symbol: "BTCUSDT", exchange: "binance", error: "boom" }] });
         const heads = pe.filter((n) => n.textContent === "tr.ov.evErr" && n.tag === "span").map((n) => n.className);

@@ -1815,6 +1815,9 @@ function trWhereTidy(s) { return String(s || "").split("·").map((x) => x.trim()
    存進 order_errors.json 的是「[order_reject:market_closed] close-all: …」;token 在後(工作區沒有 lib/reject_token)也認 */
 const TR_CLOSE_ALL_RE = /^(?:\[order_reject:[a-z_]+\]\s*)?close-all:/;
 const TR_CLOSE_STAR_RE = /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/;   // 整家沒平成("*")那列,現貨那半也算(= main.js P1_CLOSE_STAR_RE)
+/* 平倉途中用戶按了「啟動下單」,剩下的沒平(manager/flatten reason resumed;designer close-rows-review §9.3):已經在下單了,不是平倉失敗——
+   只進事件列(P3),部位表、頁首「還有部位沒平掉」、本機通知都不算它。同網頁 pfCloseResumed、main.js p1CloseResumed */
+const trCloseResumed = (e) => !!e && e.kind == null && e.reason === "resumed";
 function trIsCloseAll(err) { return TR_CLOSE_ALL_RE.test(String(err == null ? "" : err)); }
 /* lib 的錯誤訊息帶的 token(lib/account_okx、order_okx 的 [okx_account_mode];order_gateio 的 [gateio_price_deviated])→ 那一種。
    訊息開頭本來就是給人看的中文,token 才是畫面認的東西:en 介面也要有一句,中文介面不出後面那串交易所原文。認不得回 null */
@@ -2051,7 +2054,7 @@ function trLiveOrderErrs(errs, pending, ctx) {
   const twDone = (id, ts) => { const left = [...ctx.open].map(trTwFutCanon).filter((k) => /^(?:TXF|MXF|TMF)$/.test(k)), m = okTw[id] || {}; return left.length > 0 && left.every((k) => (m[k] || 0) > ts); };
   const filled = (e, k) => { const a = who(e); return a ? okAt[a + "|" + k] || 0 : 0; };
   errs.forEach((e) => {
-    if (!e || typeof e !== "object" || e.released === true) return;   // 已解除的停車單(lib/portfolio.mark_park_released)不是現況
+    if (!e || typeof e !== "object" || e.released === true || trCloseResumed(e)) return;   // 已解除的停車單(lib/portfolio.mark_park_released)不是現況
     const closeAll = trIsCloseAll(e.error), tw = trTwFutVenue(e.exchange);
     let k = tw && (closeAll || e.exchange !== "capital") ? trTwFutCanon(e.symbol) : trCanonKey(e.symbol);
     // 一列講好幾個商品(「MXF,TMF」):掛在第一個還開著的那一列
@@ -3060,6 +3063,12 @@ function trFmtPrice(v) {
 }
 const tr2 = (n) => String(n).padStart(2, "0");
 const trMD = (d) => tr2(d.getMonth() + 1) + "/" + tr2(d.getDate());
+// 到期日:台灣那一天(同 api notify date_zh、網頁 ovTwDay);收 epoch 毫秒,讀不出來回 null
+function trTwDay(ms) {
+  if (typeof ms !== "number" || !isFinite(ms) || ms <= 0 || isNaN(new Date(ms).getTime())) return null;
+  const d = new Date(ms + 8 * 3600000);
+  return LANG === "zh" ? d.getUTCMonth() + 1 + " 月 " + d.getUTCDate() + " 日" : new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(d);
+}
 function trStamp(ts) { const ms = trMs(ts); if (ms == null) return "—"; const d = new Date(ms); return trMD(d) + " " + tr2(d.getHours()) + ":" + tr2(d.getMinutes()); }
 function trHM(ms) { const d = new Date(ms); return tr2(d.getHours()) + ":" + tr2(d.getMinutes()); }
 function trMoneyInto(node, v, signed, ccy) {
@@ -3177,6 +3186,7 @@ function trPushLabels() {
     // 本機 P1 通知的字:跟總覽時間軸同一組(trEventText),只有拒單的註解是通知專用
     ev_halt: t("tr.ov.evHaltAuto"), ev_halt_n: t("tr.ov.evRestartStoppedNote"),   // 本機的 lib 隨 app 出貨:0.1.27 起 HALT 是完全凍結
     ev_order_error: t("tr.ov.evErr"), ev_order_error_n: t("tm.evOrderErrNote"),
+    ev_hl_vault_deposit: t("tr.ov.evHlVault"), ev_hl_vault_deposit_n: t("tm.evHlVaultNote"), ev_hl_vault_deposit_no_amt_n: t("tm.evHlVaultNoteNoAmt"),
     ev_order_error_star: t("tm.evCloseAllFail"), ev_order_error_star_acct: t("tm.evCloseAllFailAcct"), ev_order_error_star_n: t("tm.evCloseAllFailNote"),
     ev_execution_interrupted: t("tr.ov.evExecInterrupted"), ev_execution_interrupted_n: t("tr.ov.evExecInterruptedNote"),
     ev_execution_interrupted_hang: t("tr.ov.evHaltAuto"), ev_execution_interrupted_hang_n: t("tm.evExecHangNote", { keys: "{keys}" }),
@@ -9696,14 +9706,14 @@ function trOrderErrText(sym, err, row) {
 /* 事件級別:先讀 api 帶的 level(trEvApiLevel),缺欄位才用這張表——鏡射 api agent_events.SPECS + level_for
    (halt 看 source、主機重開看 trigger),同網頁 ovEvLevel;不在表裡的當 P3。標題顏色只看它:1 紅、2 強調、3 一般字 */
 const TR_EV_P1 = ["order_error", "order_unconfirmed", "manual_close_required", "close_unconfirmed", "execution_interrupted", "execution_fallback_market", "execution_stuck",
-  "market_hold", "settings_unsafe", "machine_restart_stop_failed", "downtime_paused", "venue_stops_missing", "venue_login_blocked", "data_gap_exposed", "reconciler_hang_halted", "accounts_runtime_missing"];
+  "market_hold", "settings_unsafe", "machine_restart_stop_failed", "downtime_paused", "venue_stops_missing", "venue_login_blocked", "data_gap_exposed", "broker_cert_expiring_live", "hl_vault_deposit", "reconciler_hang_halted", "accounts_runtime_missing"];
 const TR_AMR_NOTE = { runtime: "macct.amr.runtime", unset: "macct.amr.unset", venue: "macct.amr.venue" };   // accounts_runtime_missing 的說明照 reason
 // 雲端視角那一組(程式稽核 r3 P3;出口:runtime 聯絡我們、unset 更新雲端主機、venue 到設定解除連接;設計稽核 r4)
 const TR_AMR_NOTE_C = { runtime: "macct.amr.runtimeC", unset: "macct.amr.unsetC", venue: "macct.amr.venueC" };
 const TR_EV_P2 = ["reconciler_dead", "reconciler_hang_restarted", "machine_woke", "venue_disconnected", "strategy_failed", "bar_stale", "target_stale", "dead_members", "scheduler_error",
   "venue_unbound", "market_check_off", "ui_override", "settings_rollback_failed", "report_degraded", "exchange_unreachable",
   "machine_silent", "disk_full", "memory_low", "report_rejected", "tw_feed_fallback",
-  "venue_login_recovered", "protect_not_resized"];   // canon notifications.md:封鎖那則是 P1,恢復升 P2
+  "venue_login_recovered", "protect_not_resized", "broker_cert_expiring"];   // canon notifications.md:封鎖那則是 P1,恢復升 P2
 // 下單那一腿背後的策略:一支、兩支照列,三支以上「A 等 N 支策略」;沒有回 null。三個 key 同網頁
 // workspace_ov_ev_strat_one/two/many。名稱一般字、代號包 .mono、其餘字灰(designer v034 UX P3),一律走 textContent
 function trStratEl(names) {
@@ -9737,6 +9747,7 @@ function trEvLevel(type, d) {
   if (trExUnreachP1(type, d)) return 1;
   const cc = trCloseCase(type, d);
   if (cc) return TR_CLOSE_CASE[cc][0];
+  if (type === "order_error" && trCloseResumed(d)) return 3;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
   if (type === "protect_not_resized" && ["rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
@@ -9861,7 +9872,7 @@ function trCloseLeft(r) {
   const own = r.__acct ? ((r.trade_accounts || []).find((a) => a && a.id === r.__acct) || {}).halt : null, halts = [r.halt, own].filter((h) => h && h.halted);
   if (!halts.length || trUnxRows(r, r.__acct).length || !trVenueIds(r).length || !trVenueIds(r).every((id) => { const e = trLiveEntry(r, id); return !!e && e.ok === true && !!e.positions; })) return false;
   const since = Math.min(...halts.map((h) => Math.floor((trMs(h.at) || 0) / 1000) * 1000));
-  const errs = (Array.isArray(r.order_errors) ? r.order_errors : []).filter((e) => e && typeof e === "object" && trIsCloseAll(e.error) && !trCloseDeferred(e, false) && e.kind !== "broker_session_closed" && (trMs(e.last_at || e.ts) || 0) >= since);
+  const errs = (Array.isArray(r.order_errors) ? r.order_errors : []).filter((e) => e && typeof e === "object" && trIsCloseAll(e.error) && !trCloseDeferred(e, false) && !trCloseResumed(e) && e.kind !== "broker_session_closed" && (trMs(e.last_at || e.ts) || 0) >= since);
   if (!errs.length) return false;
   const bk = trBook(r, {}), open = new Set(Object.keys(bk.mine).filter((k) => bk.mine[k] && bk.actual[k]));
   if (!open.size) return false;
@@ -9986,6 +9997,8 @@ function trSleepText(minutes) {
   const m = typeof minutes === "number" && isFinite(minutes) && minutes >= 0 ? Math.floor(minutes) : 0, h = Math.floor(m / 60);
   return h ? (m % 60 ? t("tr.ov.durHourMin", { h, m: m % 60 }) : t("tr.ov.durHour", { h })) : t("tr.ov.durMin", { m });
 }
+// 存進金庫的合計,讀不出金額回 null(同 main.js p1Usdc)
+const trHlUsdc = (v) => (typeof v === "number" && isFinite(v) && v >= 0.01 ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, "") : null);
 function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒做成那幾列用
   const v = { venue: trVenueLabel(String(d.venue || ""), true), minutes: d.minutes };
   const lv = trEvLevel(type, d), str = (x) => (typeof x === "string" ? x : "");
@@ -10136,6 +10149,14 @@ function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒
   if (type === "memory_low") {
     const a = trEvNum(d.mem_avail_mb), tot = trEvNum(d.mem_total_mb);
     return out(t("tr.ov.evMemLow"), trEvNote("tr.ov.evMemLowNote", { mem_avail: a && a + "MB", mem_total: tot && tot + "MB" }));
+  }
+  // Hyperliquid API 錢包快到期(剩 31 天、7 天)、已到期(designer close-rows-review §9.1);_live = 那個帳戶有策略配了錢。只有平台發,這台電腦的帳戶沒有
+  if (type === "broker_cert_expiring" || type === "broker_cert_expiring_live")
+    return d.stage === "expired" ? out(t("tr.ov.evCertExpired"), t("tr.ov.evCertExpiredNote")) : out(t("tr.ov.evCertSoon"), trEvNote("tr.ov.evCertSoonNote", { date: trTwDay(d.not_after) }));
+  // 有錢從 Hyperliquid 帳戶存進金庫(§9.2):讀不到金額(機器帶 null)只留後句;金庫地址放提示,用戶靠它認是不是自己存的
+  if (type === "hl_vault_deposit") {
+    const usdc = trHlUsdc(d.usdc);
+    return out(t("tr.ov.evHlVault"), usdc ? t("tr.ov.evHlVaultNote", { usdc }) : t("tr.ov.evHlVaultNoteNoAmt"), /^0x[0-9a-f]{40}$/i.test(str(d.vault)) ? t("tr.ov.evHlVaultTip", { vault: d.vault }) : null);
   }
   if (type === "report_rejected" || type === "report_degraded") {
     const rej = type === "report_rejected", full = str(d.title) || (rej ? str(d.report_id) : ""), chars = Array.from(full);
@@ -10354,6 +10375,11 @@ function trOvEvents(r, z) {
         // 時鐘量不到／差超過一小時那列(clock unmeasured／far)附註講的是標題沒講的事(不是休市),照帶
         if (cd.note && (cd.cancel || e.clock === "unmeasured" || e.clock === "far")) body.append(" ", trEl("span", "dim", "— " + t(cd.note)));
         return;
+      }
+      if (trCloseResumed(e)) {   // 整家的("*")不印代號
+        body.appendChild(trEl("span", "", t("tr.ov.evUnconfirmedCloseAll"))); trEvCount(body, e.count);
+        if (sym && sym !== "*") { body.append(" ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); }
+        body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evResumedMidwayNote"))); return;
       }
       const say = trCloseRowText(e, null, unx);
       if (say) { trEvBody(body, say.head, say.note, trEvLevel(e.kind || "order_error", e), say.tip, e.count, say.code); return; }

@@ -5385,6 +5385,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_halt: "Trading was paused automatically", ev_halt_n: "No orders at all — exits and stops won’t run. Open Blave to check.",
   ev_order_error: "Order failed", ev_order_error_n: "The exchange rejected an order. Open Blave to check.",
   ev_order_error_star_acct: "The close on {broker} didn’t finish",
+  ev_hl_vault_deposit: "Hyperliquid vault deposit", ev_hl_vault_deposit_n: "{usdc} USDC. If this wasn’t you, revoke the API wallet on Hyperliquid now.",
+  ev_hl_vault_deposit_no_amt_n: "If this wasn’t you, revoke the API wallet on Hyperliquid now.",
   ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Check your orders in your exchange or broker app before closing there.",
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
@@ -6170,7 +6172,7 @@ function cloudConnectArgs(a) {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "accounts_runtime_missing"];   // 全部十五型(標籤用)
+  "accounts_runtime_missing", "hl_vault_deposit"];   // 全部十六型(標籤用)
 // order_unconfirmed、台指期那三種(manager/reconciler KIND_*)跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
 const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked"];
 // accounts_runtime_missing 的 reason(runtime/portfolio_reporter):runtime = lib 不夠新或握手不成立、unset = 對帳器沒帶帳戶退 78、venue = 這台跑不了那家
@@ -6202,6 +6204,8 @@ function p1CloseCase(kind, d) {
 const P1_CLOSE_LOUD = ["no_report", "no_fill"];   // 盤中部位還開著的才叫;開盤前那幾種是 P2／P3(api _CLOSE_CASE_LEVEL),只進事件列
 // 平倉沒做成的那列(manager/flatten):同 api agent_overview 的分流,認得的券商＋原因才有自己的標題與內文,其他照舊當拒單。
 // reason 選字:identity(或沒帶)身分登不進、snapshot_lag 快照落後、queued 上一筆平倉還在等回報,其餘是 p1CloseCase 的鍵;quiet = 認得、但不叫
+// 平倉途中用戶按了啟動下單、剩下沒平的(manager/flatten;api level_for 降 P3):已經在下單,不叫
+const p1CloseResumed = (e) => e.kind == null && e.reason === "resumed";
 // 整家沒平成的那列(symbol "*"、close-all 開頭、沒有 kind;manager/flatten):不是交易所拒單,通知用自己的標題與內文。同 renderer trCloseRowText
 const P1_CLOSE_STAR_RE = /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/;
 const p1CloseStar = (e) => e.kind == null && e.symbol === "*" && P1_CLOSE_STAR_RE.test(String(e.error || ""));
@@ -6213,7 +6217,7 @@ function p1ManualClose(e) {
   if (!((e.exchange === "capital" && ["identity", "snapshot_lag", "queued"].indexOf(r) >= 0) || ((e.exchange === "president" || e.exchange === "sinopac") && r === "snapshot_lag"))) return null;
   return { reason: r, until: p1TwAt(e.until) ? e.until : null, broker: e.exchange, quiet: false };
 }
-const P1_EVENT_TYPES = P1_TYPES.filter((ty) => ty !== "halt" && ty !== "order_error" && P1_ERR_KINDS.indexOf(ty) < 0);   // 會出現在 events 裡的七型
+const P1_EVENT_TYPES = P1_TYPES.filter((ty) => ty !== "halt" && ty !== "order_error" && P1_ERR_KINDS.indexOf(ty) < 0);   // 會出現在 events 裡的那幾型
 // 讀不到帳戶滿 30 分鐘的 exchange_unreachable 是 P1,每一家都一樣;模擬帳戶照 api 維持 P2、不發(Wei 12-15 裁示 1)。
 // 同 api agent_events.UNREACHABLE_P1_MIN、renderer trExUnreachP1。這種事件不走一般通知,交給重複提醒(p1RemindEvents)
 const P1_UNREACH_MIN = 30;
@@ -6248,6 +6252,8 @@ function p1CloseAcct(p, r) {
   const v = D.acctVenue(a.id), low = a.name.toLowerCase();
   return [remVenue(v), TT.venueLabel(v), venueName(v)].some((n) => typeof n === "string" && n.toLowerCase() === low) ? "" : a.name;
 }
+// 存進金庫的合計(USDC),讀不出金額(機器帶 null)回 null;同 api notify、renderer trHlUsdc
+const p1Usdc = (v) => (typeof v === "number" && isFinite(v) && v >= 0.01 ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, "") : null);
 // 帶帳戶名的標題:mcr = p1ManualClose 的 reason,null = 整家沒平成;unexplained = 只停了那個帳戶、又對不上。沒寫券商的那句(快照落後)借同一個意思、有寫的那句
 function p1CloseHead(mcr, who, unexplained) {
   const h = unexplained ? tmLabels.ev_halt_unexplained_acct : mcr === null ? tmLabels.ev_order_error_star_acct : mcr === "no_report" ? tmLabels.ev_close_unconfirmed
@@ -6268,7 +6274,7 @@ function p1Fill(note, p, venue) {
   const d = String((h ? (m % 60 ? tmLabels.dur_hour_min : tmLabels.dur_hour) : tmLabels.dur_min) || "").replace("{h}", String(h)).replace("{m}", String(h ? m % 60 : m));
   const sym = String(p.symbol || "").replace(/@spot$/, "").slice(0, 40), side = (p.side === "long" ? tmLabels.side_long : p.side === "short" ? tmLabels.side_short : uiLang === "zh" ? "" : tmLabels.side_none) || "";
   return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
-    .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "");
+    .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "").replace("{usdc}", () => p1Usdc(p.usdc) || "");
 }
 // 當下那一則(N1)發給哪些自動暫停:同 api openclaw/agent_events._HALT_AUTO_SOURCES,再加 close_symbol——平倉結果不明又追蹤不了時
 // 它自己掛的暫停沒有別的 P1(spec halt-silent B4)。hang_watch、execute 各有自己那則(reconciler_hang_halted、execution_interrupted),不重發
@@ -6354,7 +6360,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
     if (!(ts > (mark.err == null ? -1 : mark.err))) continue;
     if (ts > top) top = ts;
     // manual 停車的第一列不叫:同一刻的 HALT 已經叫了(只有部位表那句用它)
-    if (mark.err != null && nowS - ts <= 900 && !(e.kind === "order_unconfirmed" && e.manual === true && e.stuck !== true) && !p1CloseDeferred(e) && !p1Quiet(e)) {
+    if (mark.err != null && nowS - ts <= 900 && !(e.kind === "order_unconfirmed" && e.manual === true && e.stuck !== true) && !p1CloseDeferred(e) && !p1CloseResumed(e) && !p1Quiet(e)) {
       const mc = p1ManualClose(e), type = mc ? e.kind : P1_ERR_KINDS.indexOf(e.kind) >= 0 ? e.kind : "order_error";
       if (mc && mc.quiet) continue;
       // 模擬帳戶的拒單、休市被拒且這次暫停已撤回(halt_lifted)的列是 P2(api level_for),本機不叫、只進事件列;帶 kind 的那幾型照舊 P1
@@ -6518,7 +6524,7 @@ function p1Sync() {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star:" + (e.payload.account || "") : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" + (e.payload.account ? ":" + e.payload.account : "") : e.payload && e.payload.broker ? ":" + (e.payload.account || e.payload.broker) + ":" + e.payload.reason : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1;一次按平倉好幾家各寫一列,每一家都要叫
+    const throttle = e.type + (hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star:" + (e.payload.account || "") : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" + (e.payload.account ? ":" + e.payload.account : "") : e.payload && e.payload.broker ? ":" + (e.payload.account || e.payload.broker) + ":" + e.payload.reason : e.type === "hl_vault_deposit" && e.payload ? ":" + (e.payload.account || "") + ":" + (e.payload.tx || "") : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1;一次按平倉好幾家各寫一列,每一家都要叫;金庫每一筆都要叫
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
@@ -6541,6 +6547,7 @@ function p1Sync() {
     const amr = e.type === "accounts_runtime_missing" ? (e.payload && P1_AMR_REASONS.indexOf(e.payload.reason) >= 0 ? e.payload.reason : "unset") : null;
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : hangAcct ? (e.payload.cause === "hang" ? "_hang_acct" : "_acct") : star ? "_star" : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" || mcr === "no_fill" ? "_queued" : clock ? "_" + clock : "";
+    const vault = e.type === "hl_vault_deposit", vaultAcct = vault ? p1CloseAcct(e.payload, r) : "";   // 有錢存進 Hyperliquid 金庫:多帳戶標題後面接帳戶名,讀不到金額換沒有金額的那句
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const who = mcr || star ? p1CloseAcct(e.payload, r) : unexplained && e.payload.account ? p1CloseAcct(e.payload, r) || remVenue(e.payload.venue) : "";
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
@@ -6557,8 +6564,9 @@ function p1Sync() {
       // 模擬帳戶重開停住:沒有交易所,不講「交易所上的停損單照常有效」(spec retention-p1 §6.1)
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
       : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]
+      : vault && p1Usdc((e.payload || {}).usdc) === null ? tmLabels.ev_hl_vault_deposit_no_amt_n
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
-    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
+    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym || vaultAcct ? " · " + (sym || vaultAcct) : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type);
     if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);
