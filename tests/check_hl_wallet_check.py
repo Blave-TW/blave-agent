@@ -190,6 +190,7 @@ check(os.environ.get("BLAVE_ACCOUNT") is None, "② this process is left with no
 
 # ── ③ main() ────────────────────────────────────────────────────────────────────────────────────────────────────
 ar._kick_portfolio_reporter = lambda: None
+A.vault_deposits = lambda env, since_ms=None: ([], 1)   # its own test: check_hl_vault_watch
 ar._read_budgeted = lambda vid, env, deadline, flow_state, key=None: {
     "ok": True, "equity": 1.0, "currency": "USDC", "accounts": None, "positions": [], "holdings": None, "error": None}
 real_dormant = ar.venue_traits.dormant

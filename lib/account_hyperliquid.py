@@ -275,6 +275,36 @@ def api_wallet_status(env: dict) -> dict:
     return out
 
 
+def vault_deposits(env: dict, since_ms=None):
+    """(rows, cursor): the main account's vault deposits recorded after since_ms, [{'ts': ms, 'vault', 'usdc', 'tx'}],
+    and the time to pass next. since_ms None = start now, by Hyperliquid's own clock: ([], its time). An API wallet can
+    sign one (spec hyperliquid-trading v13 §9: whoever holds its key moves money out that way) and Blave never does.
+    Ledger type 'vaultDeposit' alone: a vault's equity moves with its profit. The cursor goes no further than the last row
+    returned, so a reply cut short at the venue's row limit loses nothing. A row that does not read is skipped, a
+    deposit's amount that does not read is None: neither may hide the deposit. Raises when Hyperliquid cannot be asked."""
+    main = _address(env)
+    if since_ms is None:
+        st = _info({"type": "exchangeStatus"})
+        now = st.get("time") if isinstance(st, dict) else None
+        if type(now) is not int:
+            raise HyperliquidError("Hyperliquid's exchangeStatus reply could not be read", "unreadable")
+        return [], now
+    rows = _info({"type": "userNonFundingLedgerUpdates", "user": main, "startTime": since_ms + 1})
+    if not isinstance(rows, list):
+        raise HyperliquidError("Hyperliquid's ledger reply could not be read", "unreadable")
+    out, cursor = [], since_ms
+    for r in rows:
+        if not isinstance(r, dict) or type(r.get("time")) is not int or not isinstance(r.get("delta"), dict):
+            continue
+        cursor = max(cursor, r["time"])
+        d = r["delta"]
+        if d.get("type") == "vaultDeposit" and r["time"] > since_ms:
+            usdc = _opt(d.get("usdc"))
+            out.append({"ts": r["time"], "vault": str(d.get("vault") or "")[:42], "tx": str(r.get("hash") or "")[:66],
+                        "usdc": usdc if usdc is not None and math.isfinite(usdc) else None})
+    return out, cursor
+
+
 def classify(exc) -> str:
     """lib.venue_errors TRANSIENT / CREDENTIAL / UNKNOWN for a failed read."""
     if venue_errors is None:
