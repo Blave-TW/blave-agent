@@ -9286,7 +9286,7 @@ async function trLoadCurve(again) {
 function trLoadEvents(S) {
   const ov = S.ov, seq = ov.uiSeq;
   const run = async () => {
-    let ev = null; try { ev = await S.api.tradeEvents({ days: TR_EV_DAYS }); } catch (_) { /* 讀不到 */ }
+    let ev = null; try { ev = await S.api.tradeEvents({ days: TR_EV_DAYS }); } catch (_) { ev = null; }
     if (S.ov !== ov) return;
     ov.uiTry = Date.now(); ov.uiErr = !ev || ev.code !== "OK";
     if (ov.uiErr) return;
