@@ -7687,7 +7687,7 @@ function poSigTable(r, stored, states, mode, seen) {
     // 保證金進場列(SPEC §3.2;lib 2026-11-20-d 起帶 leg):短附註,修法在合計列底下講一次(trLevFoot)。減碼、平倉腿與沒有 leg 的舊列照全文
     const lev = !cd && !bsc && !closeAll && le.kind !== "order_unconfirmed" && !TR_TW_NOTICE[le.kind] && !TR_OWN_WORDS.includes(le.kind) && le.leg === "entry" && trLevMarginRow(trOrderErrParse(err, le), le);
     errLines.push({ lev, loud });
-    const unx = cd || bsc ? null : trUnxMode(r, le), say = cd || bsc ? null : trCloseRowText(le, Date.now(), unx);
+    const unx = cd || bsc ? null : trUnxMode(r, le), say = cd || bsc ? null : trCloseRowText(le, Date.now(), unx, r);
     const plain = say ? say.line : lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? (unx === "here" ? "tr.ov.evUnxUnconfirmed" : "tr.ov.evUnconfirmedCloseAllNote")   // close_all 優先(同網頁)
       : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] || TR_OWN_WORDS.includes(le.kind) ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     // 平倉沒做成、現在就要處理的也是紅字,時間照留;不併進 loud(那是「這張單會再送」,還會帶到合計列底下那段的顏色)
@@ -10131,6 +10131,13 @@ function trUnxSay(kind, d, mode) {
 }
 // 台灣券商的平倉單查到沒成交、部位還在:機器只在原列補 still_open,不標 released(lib/portfolio.mark_park_released)。同網頁 pfCloseRow
 function trCloseNotFilled(e) { return !!e && e.kind === "close_unconfirmed" && e.still_open === true && trCloseCase(e.kind, e) !== null; }
+// 現在有沒有停著:整台,或這一列那個帳戶。又在下單時不叫用戶自己平,會兩邊一起動(同 api agent_overview._still_open、網頁 pfHaltedNow)
+function trHaltedNow(r, e) {
+  if (!r) return false;
+  if (r.__acct ? r.__mhalt === true : !!(r.halt && r.halt.halted)) return true;
+  const id = e.account || r.__acct || e.exchange;
+  return (Array.isArray(r.trade_accounts) ? r.trade_accounts : []).some((a) => !!a && a.id === id && !!(a.halt && a.halt.halted));
+}
 // 部位表那一行的顏色:現在就要人處理的紅字(過了可以再按的時間也算),還在等時間的、模擬帳戶的灰字(designer close-rows-review §2)
 function trCloseRed(e, nowMs) {
   if (trManualCloseKnown(e)) { const c = trCloseCase(e.kind, e); return trCloseLapsed(e, nowMs) || !c || TR_CLOSE_CASE[c][0] === 1; }
@@ -10139,9 +10146,9 @@ function trCloseRed(e, nowMs) {
 /* 平倉沒做成、有自己句子的列 → { head, note, code, tip, line }(事件列用 head／note／code,部位表用 line);其他 null。
    兩種:認得原因的(trEventText 那一句)、整家沒平成("*",十幾種原因用戶能做的都一樣,原文留在 tip)。nowMs 只有部位表傳(trCloseLapsed)。
    unx = trUnxMode:帳戶對不上時換句,事件列只留事實,部位表只換對不上的那一家;red 只給部位表 */
-function trCloseRowText(e, nowMs, unx) {
+function trCloseRowText(e, nowMs, unx, r) {
   if (!e || typeof e !== "object") return null;
-  if (nowMs != null && unx !== "here" && trCloseNotFilled(e)) { const s = t("tr.ov.evUnconfirmedReleasedCloseAllOpen"); return { head: s, note: null, code: null, tip: null, red: true, line: s }; }
+  if (nowMs != null && unx !== "here" && trCloseNotFilled(e) && trHaltedNow(r, e)) { const s = t("tr.ov.evUnconfirmedReleasedCloseAllOpen"); return { head: s, note: null, code: null, tip: null, red: true, line: s }; }
   const mode = nowMs == null || unx === "here" ? unx : null;
   const raw = String(e.error || e.message || ""), lapsed = nowMs != null && trCloseLapsed(e, nowMs);
   if (!lapsed && trManualCloseKnown(e)) { const [head, note, , , code] = trEventText(e.kind, e, null, mode), more = nowMs != null && trUnxSay(e.kind, e, mode); return { head, note, code, tip: null, red: nowMs != null && trCloseRed(e, nowMs), line: head + (note ? " — " + note : "") + (more && more[1] ? (LANG === "zh" ? "" : " ") + more[1] : "") }; }
@@ -10656,7 +10663,7 @@ function trOvEvents(r, z) {
     t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(u) }), 1, typeof u.reason === "string" && u.reason ? u.reason : null, null, trUnxSym(u) || null, null, null), id ? { account: id } : null); });
   unxRows(halt); if (!r.__acct) (r.trade_accounts || []).forEach((a) => a && unxRows(a.halt, a.id));
   trUnconfirmedRows(r.order_errors).forEach(({ e, ms }) => {
-    const unx = trUnxMode(r, e), notFilled = !unx && trCloseNotFilled(e);
+    const unx = trUnxMode(r, e), halted = trHaltedNow(r, e), notFilled = !unx && halted && trCloseNotFilled(e);
     if (!notFilled && TR.env === "cloud" && trManualCloseKnown(e) && ui.some((ev) => trManualCloseSame(ev, e))) return;   // 平台事件流已經有同一句
     // 查到沒成交的時間機器不寫在列上:雲端用平台那則的,沒有就用送單的
     const found = notFilled && TR.env === "cloud" ? ui.find((ev) => { const d = ev && ev.type === "order_unconfirmed_released" ? trEvPayload(ev) : null; return !!d && d.still_open === true && d.exchange === e.exchange && d.symbol === e.symbol && ev.ts * 1000 >= ms; }) : null;
@@ -10667,8 +10674,8 @@ function trOvEvents(r, z) {
       if (notFilled) { body.appendChild(trEl("span", "err", t("tr.ov.evUnconfirmedReleased"))); tail(t("tr.ov.evUnconfirmedReleasedCloseAllOpen")); return; }
       if (e.kind === "order_unconfirmed" && e.released === true) {   // 查到結果、解除了:P3 列(標題一般字、說明灰),講結果
         if (e.interrupted === true) { body.appendChild(trEl("span", "", t("tr.ov.evUnconfirmedCloseAll"))); tail(t("tr.ov.evUnconfirmedInterruptedNote")); return; }
-        body.appendChild(trEl("span", e.close_all === true && e.filled !== true && e.still_open === true ? "err" : "", t("tr.ov.evUnconfirmedReleased")));   // 部位還在是 P1(同 api level_for)
-        tail(t(e.close_all === true ? (e.filled === true ? (unx ? "tr.ov.evUnxFilled" : "tr.ov.evUnconfirmedReleasedCloseAllFilled") : e.still_open === true ? "tr.ov.evUnconfirmedReleasedCloseAllOpen" : "tr.ov.evUnconfirmedReleasedCloseAllNone")
+        body.appendChild(trEl("span", e.close_all === true && e.filled !== true && e.still_open === true && halted ? "err" : "", t("tr.ov.evUnconfirmedReleased")));   // 部位還在是 P1(同 api level_for)
+        tail(t(e.close_all === true ? (e.filled === true ? (unx ? "tr.ov.evUnxFilled" : "tr.ov.evUnconfirmedReleasedCloseAllFilled") : e.still_open === true && halted ? "tr.ov.evUnconfirmedReleasedCloseAllOpen" : "tr.ov.evUnconfirmedReleasedCloseAllNone")
           : e.filled === true ? "tr.ov.evUnconfirmedReleasedFilled" : "tr.ov.evUnconfirmedReleasedNone"));
         return;
       }
