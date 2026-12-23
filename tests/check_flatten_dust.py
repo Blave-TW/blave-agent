@@ -66,7 +66,7 @@ lp.book_ready = lambda config=None: True
 lp.claim_unvenued_rows = lambda: None
 lp.book_account_check = lambda env, vid: ("ok", "")
 flatten.guard = types.SimpleNamespace(
-    halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False, HALT_PATH="state/HALT", RESTART_STOP_PATH="state/reconciler_stopped.json", halt_on_file=lambda: "state/HALT",
+    halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl",
     grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
     TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 ENV = {}

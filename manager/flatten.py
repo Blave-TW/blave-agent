@@ -501,7 +501,7 @@ def _takes(fn, name):
 RATE_LIMIT_MAX_S = 60.0
 RATE_LIMIT_GAP_S = 10.0
 # _flatten sets it per run. end (time.monotonic): an agent turn's settle_end
-_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False, "pauses": {}}
+_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None, "waited": False, "resumed": False, "pauses": (set(), 0)}
 # the row says it in its field too, {"reason": "resumed"}: the user's own doing, not a close that failed
 RESUMED = "沒有平倉：中途按了「啟動下單」。 / Not closed: trading was started midway."
 
@@ -511,26 +511,41 @@ class _Resumed(RuntimeError):
 
 
 def _pauses():
-    """{file: when it was put on} of the pauses this process is under. The files, not guard.halted(): a pause this process
-    put on itself stays on in its own memory."""
-    from lib.winreplace import load_json
-    out = {}
-    for path in (guard.HALT_PATH, guard.RESTART_STOP_PATH, guard.halt_on_file()):
-        if os.path.exists(path):
-            try:
-                rec = load_json(path)
-                out[path] = rec.get("ts") or rec.get("at")
-            except (OSError, ValueError, AttributeError):
-                out[path] = None
-    return out
+    """(whose pauses this process is under: None = the machine's, else its account; the size of the audit log now)."""
+    acct = os.environ.get("BLAVE_ACCOUNT") or None
+    held = ({None} if os.path.exists(guard.HALT_PATH) else set()) | ({acct} if acct and guard.account_halted(acct) else set())
+    try:
+        return held, os.path.getsize(guard.AUDIT_PATH)
+    except OSError:
+        return held, 0
+
+
+def _started_since(held, size):
+    """Did 啟動下單 lift every pause in `held` after the audit log was `size` long? By its halt_cleared lines, not by the
+    pause file: an automatic pause, or a second press of the close, writes a pause that stayed on all along anew."""
+    mine, gone = {None, os.environ.get("BLAVE_ACCOUNT") or None}, set()
+    try:
+        with open(guard.AUDIT_PATH, "rb") as f:
+            f.seek(size)
+            for line in f:
+                try:
+                    e = json.loads(line) if b"halt_cleared" in line else {}
+                except ValueError:
+                    continue
+                # account_promoted: an account's pause carried over to the machine's, nothing started
+                if e.get("event") == "halt_cleared" and not e.get("scope") and e.get("source") != "account_promoted":
+                    gone.add(e.get("account"))
+    except OSError:
+        return False
+    return bool(gone & mine) and held <= gone
 
 
 def _resumed():
     """After a wait: has the user pressed 啟動下單 meanwhile? From then on this run sends nothing more, at any venue. Paused
-    again since counts too: the strategies ran in between, so what this run read before the wait may be gone."""
-    if _RATE_LIMIT["waited"] and not _RATE_LIMIT["resumed"]:
-        now = _pauses()
-        _RATE_LIMIT["resumed"] = not any(p in now and now[p] == at for p, at in _RATE_LIMIT["pauses"].items())
+    again since counts too: the strategies ran in between, so what this run read before the wait may be gone. The files,
+    not guard.halted(): a pause this process put on itself stays on in its own memory."""
+    if _RATE_LIMIT["waited"] and not _RATE_LIMIT["resumed"] and not guard.restart_stopped():
+        _RATE_LIMIT["resumed"] = not os.path.exists(guard.halt_on_file()) or _started_since(*_RATE_LIMIT["pauses"])
     return _RATE_LIMIT["resumed"]
 
 

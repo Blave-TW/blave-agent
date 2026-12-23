@@ -254,7 +254,7 @@ flatten._read_env = lambda path=".env": {"BINANCE_API_KEY": "k", "BINANCE_SECRET
 flatten._wait_for_inflight = lambda *a, **k: []
 flatten._record_order_error = lambda *a, **k: None
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None,
-                                      restart_stopped=lambda: False, HALT_PATH="state/HALT", RESTART_STOP_PATH="state/reconciler_stopped.json", halt_on_file=lambda: "state/HALT",
+                                      restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl",
                                       grant_halt_closes=lambda *a: None,
                                       hold_turn_money=lambda: None, TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 import lib.account_binance as _ab  # noqa: E402

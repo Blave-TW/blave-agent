@@ -81,7 +81,7 @@ def fake_info(url, payload, timeout):
             return {"role": "user"}
         role, user = ROLES.get(payload["user"], ("missing", None))
         return {"role": role, "data": {"user": user}} if user else {"role": role}
-    return MODE[0] if payload["type"] == "userAbstraction" else {}
+    return {"userAbstraction": MODE[0], "spotClearinghouseState": {"balances": []}}.get(payload["type"], {})
 
 
 hl_sign._post_info = fake_info

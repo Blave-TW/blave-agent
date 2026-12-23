@@ -132,7 +132,7 @@ lp.park_or_halt = lambda key, vid, u, *a, **k: parked.append((key, vid, u.client
 real_guard = flatten.guard
 flatten.guard = types.SimpleNamespace(halted=lambda: True, trip_halt=lambda *a: None, restart_stopped=lambda: False,
                                       grant_halt_closes=lambda *a: None, halt_on_file=lambda: BASE, HALT_PATH=BASE,
-                                      RESTART_STOP_PATH="state/reconciler_stopped.json", hold_turn_money=lambda: None,
+                                      AUDIT_PATH=os.path.join(BASE, "none.jsonl"), hold_turn_money=lambda: None,
                                       TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": dict(ENV)
 other = {"calls": [], "read": None, "close": None}
@@ -318,7 +318,7 @@ got = []
 for files in ((one,), (HALT,), ()):
     for f in files:
         open(f, "w").close()
-    flatten._RATE_LIMIT.update(waited=True, resumed=False, pauses={one: None, HALT: None})
+    flatten._RATE_LIMIT.update(waited=True, resumed=False, pauses=({None}, 0))
     got.append(flatten._resumed())
     for f in files:
         os.remove(f)
@@ -328,23 +328,40 @@ check(got == [False, False, True], "one account of several: its own pause or the
 
 
 def pause_again():   # 啟動下單, then 暫停 once more, both inside one wait
-    resume()
-    json.dump({"ts": "later", "source": "user"}, open(HALT, "w"))
+    real_guard.clear_halt("web")
+    real_guard.trip_halt("user request", "web")
 
 
 ok = real_run("hyperliquid", look=pause_again, l2Book=limited(1))
 check(left_open(ok) and not SENT.count("order") and resumed_row(errors[0]),
       "started and paused again during the wait: the sizes read before it are not sent", (ok, SENT, errors))
-resume()
-same = {"ts": "t0", "source": "user"}
-json.dump(same, open(HALT, "w"))
-flatten._RATE_LIMIT.update(waited=True, resumed=False, pauses=flatten._pauses())
-json.dump({**same, "unexplained": [{"park_id": "x"}]}, open(HALT, "w"))   # lib/guard.annotate_halt: the same pause
-got = [flatten._resumed()]
-json.dump({**same, "ts": "t1"}, open(HALT, "w"))
-got.append(flatten._resumed())
-flatten._RATE_LIMIT.update(waited=False, resumed=False, pauses={})
-check(got == [False, True], "a note added to the pause is still that pause; a later one is not", got)
+ok = real_run("hyperliquid", look=lambda: real_guard.trip_halt("a breaker, or the close pressed twice", "reconciler"), l2Book=limited(1))
+check(ok and SENT.count("order") == 1 and not errors, "…a pause that stayed on and is written anew: closed all the same", (ok, SENT, errors))
+
+OWN = "hyperliquid__a2"
+CASES = (("the machine's start, this account's own pause stays", (None, OWN), lambda: real_guard.clear_halt("web"), False),
+         ("this account's start", (OWN,), lambda: real_guard.clear_halt("web", OWN), True),
+         ("another account's start", (OWN,), lambda: real_guard.clear_halt("web", "okx__a3"), False),
+         ("a strategy's own halt lifted", (None,), lambda: real_guard.clear_halt_for("s1", "web"), False),
+         ("the account's pause carried over to the machine's", (OWN,),
+          lambda: real_guard.audit("halt_cleared", source="account_promoted", account=OWN), False))
+for name, paused, then, want in CASES:
+    os.environ["BLAVE_ACCOUNT"] = OWN
+    for a in (None, OWN):
+        path = real_guard.account_halt_path(a) if a else HALT
+        if a in paused:
+            json.dump({"ts": "t"}, open(path, "w"))
+        elif os.path.exists(path):
+            os.remove(path)
+    flatten._RATE_LIMIT.update(waited=True, resumed=False, pauses=flatten._pauses())
+    then()
+    for a in paused:   # paused again (or never off) by the time the wait is over
+        json.dump({"ts": "t2"}, open(real_guard.account_halt_path(a) if a else HALT, "w"))
+    check(flatten._resumed() is want, f"{name}: {'started' if want else 'still paused'}")
+    os.environ.pop("BLAVE_ACCOUNT")
+    for a in paused:
+        os.remove(real_guard.account_halt_path(a) if a else HALT)
+flatten._RATE_LIMIT.update(waited=False, resumed=False, pauses=(set(), 0))
 
 
 def restarted():

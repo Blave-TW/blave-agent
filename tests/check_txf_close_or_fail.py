@@ -80,7 +80,7 @@ lp.book_account_check = lambda env, vid: ("ok", "")
 HALTED = [False]
 flatten.guard = types.SimpleNamespace(
     halted=lambda: HALTED[0], trip_halt=lambda *a: halts.append(a) or HALTED.__setitem__(0, True),
-    restart_stopped=lambda: False, HALT_PATH="state/HALT", RESTART_STOP_PATH="state/reconciler_stopped.json", halt_on_file=lambda: "state/HALT", grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
+    restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl", grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
     TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 ENV = {}
 flatten._read_env = lambda path=".env": dict(ENV)
