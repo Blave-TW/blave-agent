@@ -954,7 +954,8 @@ def get_open_orders(env: dict, symbol: str = None) -> list:
     swapping the category and calling it done.
 
     Every page or an exception (Bybit answers 20 rows unless asked, at most 50, the TP/SL
-    rows dropped below included). The sweep only logs a failed read and trading goes on."""
+    rows dropped below included). The sweep only logs a failed read and trading goes on;
+    manager/close_symbol.py reads it too, and refuses the close when it fails beforehand."""
     from lib import account_bybit
     params = {"category": "linear"}
     if symbol:

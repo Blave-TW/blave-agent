@@ -191,14 +191,24 @@ for name, result, flat in (("[]", {"list": []}, True), ("null", {"list": None}, 
 requests.request = real
 
 
-def raw(sym, size):
-    return {"symbol": sym, "size": str(size), "side": "Buy", "markPrice": "100", "positionIdx": 0}
+def raw(sym, size, side="Buy", idx=0):
+    return {"symbol": sym, "size": str(size), "side": side, "markPrice": "100", "positionIdx": idx}
 
 
 hold(201)
 PAGE2[0] = Resp({"list": [raw("C200USDT", 6), raw("C201USDT", 5)], "nextPageCursor": ""})
 got = {p["symbol"]: p["size"] for p in read()}
 check(len(got) == 201 and got["C200USDT"] == 6, f"a row on two pages: once, the later page's ({len(got)}, {got['C200USDT']})")
+
+# ── hedge mode: one symbol, a long (positionIdx 1) and a short (2), both kept ──
+long, short = raw("BTCUSDT", 3, "Buy", 1), raw("BTCUSDT", 2, "Sell", 2)
+for name, pages in (("on one page", [[long, short], []]), ("on two pages", [[long], [short]])):
+    requests.request = lambda method, url, **k: Resp(
+        {"list": pages[1], "nextPageCursor": ""} if "cursor=" in url else {"list": pages[0], "nextPageCursor": cursor_of(1)})
+    got = read()
+    check(isinstance(got, list) and sorted((p["symbol"], p["side"], p["size"]) for p in got)
+          == [("BTCUSDT", "long", 3.0), ("BTCUSDT", "short", 2.0)], f"hedge mode, long 3 and short 2 {name}: both read ({got})")
+requests.request = real
 
 # ── a later page that fails: the read fails, never a part of it ──────────────
 for n in (1, 201):
