@@ -552,7 +552,7 @@ EXEMPT = {
     "note_manual_read": "TW brokers only (one account per machine, §1)",
     "_months_mismatch": "TW brokers only", "_note_months_mismatch": "TW brokers only",
     "_rebase_to_account": "_rebase_ledger_symbol resolves",
-    "_hand_close_read": "only from settle_hand_closes, which resolves", "_kick_again": "only from settle_hand_closes",
+    "_hand_close_read": "both callers resolve", "_hand_wired_held": "only from _still_open, which resolves", "_kick_again": "only from settle_hand_closes",
     "_settle_hand_row": "only from settle_hand_closes", "_take_off_book": "only from settle_hand_closes",
     "_tw_parked_roots": "only from settle_hand_closes; a park file by venue_of",
 }

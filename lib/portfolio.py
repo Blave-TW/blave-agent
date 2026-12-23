@@ -807,19 +807,23 @@ def _close_inflight_rows():
 def _still_open(field, ids):
     """Symbols of the 全部平倉 rows of `ids` (r[field]) whose close did not fill while trading is still paused and the
     account shows the bot's position open: the release says so (`still_open`), and the user may close it by hand then. Not
-    known = left out. Read before the file is taken for writing: it asks the exchange."""
+    known = left out. Read before the file is taken for writing: it asks the exchange (a TW broker's: its worker's snapshot)."""
     out = set()
     try:
         from lib import venue_wiring
         if not guard.halted():
             return out
-        for r in load_json('manager/order_errors.json'):
-            if not (isinstance(r, dict) and r.get(field) in ids and r.get('close_all') is True
-                    and r.get('reduce_only') is True and not r.get('released')) or str(r['symbol']).endswith('@spot'):
+        rows = [r for r in load_json('manager/order_errors.json') if isinstance(r, dict)]
+        for r in rows:
+            if r.get(field) not in ids or r.get('released') or str(r['symbol']).endswith('@spot') or not (
+                    r.get('kind') == 'close_unconfirmed' or r.get('close_all') is True and r.get('reduce_only') is True):
                 continue
             venue, symbol = _resolve_venue(r['exchange'] if r.get('exchange') not in (None, '*') else _CURRENT), r['symbol']
             b = ledger_positions(venue).get(symbol) or {}
-            held = b.get('qty') and venue_wiring._held_base(venue_wiring.read_env(), venue, split_key(symbol)[0], b['side'])
+            if b.get('qty') and venue_traits.has(venue_of(venue), 'hand_wired'):
+                held = _hand_wired_held(venue, symbol, b, max(str(x.get('ts') or '') for x in rows if x.get('symbol') == symbol))
+            else:
+                held = b.get('qty') and venue_wiring._held_base(venue_wiring.read_env(), venue, split_key(symbol)[0], b['side'])
             if held and left_by_hand(venue, symbol, b, held) != 0:
                 out.add(symbol)
     except Exception as e:
@@ -827,9 +831,34 @@ def _still_open(field, ids):
     return out
 
 
+def _hand_wired_held(venue, symbol, b, told_at):
+    """Lots of the book's month a TW broker's account holds on the bot's side, by its worker's snapshot. None = not known:
+    the book's month is a guess, or the read began before the close told at `told_at` (UTC, order_errors) had settled."""
+    import importlib
+    v, months = venue_of(venue), set(b.get('months') or {})
+    if not months or b.get('months_guess'):
+        return None
+    acct = importlib.import_module(f'lib.account_{v}')
+    if venue_traits.has(v, 'resolved_contracts'):   # 群益: a row per contract
+        code, net = importlib.import_module(f'lib.order_{v}').CAPITAL_FUT_RE, 0.0
+        for c, row in acct.get_positions({}).items():
+            m = code.match(c)
+            if m and {'TX': 'TXF', 'MTX': 'MXF', 'TM': 'TMF'}[m.group(1)] == symbol and acct.contract_month(c) in months:
+                net += _row_signed(row)
+        now = {symbol: {'side': 'long' if net > 0 else 'short', 'size': abs(net)}}
+    else:
+        now = acct.get_positions({}, book_months={symbol: months})
+    held, at = _hand_close_read(venue, symbol, b['side'], now)
+    settled = datetime.fromisoformat(told_at).replace(tzinfo=timezone.utc).timestamp() \
+        + importlib.import_module(f'lib.{v}_vault').ORDER_SETTLE_S
+    return held if at >= settled else None
+
+
 def mark_park_released(pid, filled):
     """The order_errors rows of a park that was settled get released / filled, so the pages
-    stop painting 暫停開倉 for it and the platform logs the release (P3). Best-effort."""
+    stop painting 暫停開倉 for it and the platform logs the release (P3). A TW broker's close_unconfirmed
+    row only gets still_open: released, the pages would drop the line that sends the user to the broker.
+    Best-effort."""
     still = set() if filled else _still_open('park_id', {pid})
     try:
         path = 'manager/order_errors.json'
@@ -839,8 +868,10 @@ def mark_park_released(pid, filled):
             return
         now = datetime.utcnow().isoformat()
         for r in hit:
-            r.update(released=True, released_at=now, filled=bool(filled))
-            if r.get('close_all') is True and r.get('symbol') in still:
+            tw_close = r.get('kind') == 'close_unconfirmed'
+            if not tw_close:
+                r.update(released=True, released_at=now, filled=bool(filled))
+            if (tw_close or r.get('close_all') is True) and r.get('symbol') in still:
                 r['still_open'] = True
         tmp = f'{path}.{os.getpid()}.tmp'
         with open(tmp, 'w') as f:

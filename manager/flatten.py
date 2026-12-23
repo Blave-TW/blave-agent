@@ -804,7 +804,7 @@ def _president_park_close(key, side, lots, result, base):
     """What this close did goes into 統一's park file (reconciler._president_park_unfilled), as the
     reconciler's own sends do: lots with no fill reported wait there for the claim, and a fill
     beside a parked order moves what the account should show — else the claim reads this fill as
-    the parked order's and takes its lots off the book a second time. Never raises."""
+    the parked order's and takes its lots off the book a second time. Returns the row's park id. Never raises."""
     got = float(result.get("executed_qty") or 0)
     pid = str(result.get("resolved_symbol") or "").strip().upper()
     if got and isinstance(_PRES_BASE, dict):
@@ -822,6 +822,8 @@ def _president_park_close(key, side, lots, result, base):
         rec._president_park_unfilled(
             key, {"symbol": pid, "fill_qty": got, **{k: result.get(k) for k in ("status", "ack", "statuscode", "seq", "orderno")}},
             -lots if side == "long" else lots, (base or {}).get(pid, 0.0))
+        row = rec._pending_sent(rec.PENDING_SENT_PATH).get(pid)
+        return row and rec._park_id(pid, row)
     except Exception as e:
         logging.error(f"[president] {key}: the close was not parked ({type(e).__name__}: {e})")
 
@@ -2191,12 +2193,13 @@ def _flatten():
                 "legs": [leg],
                 **_marked(leg),
             })
+            park = None
             if venue_of(vid) == venue_traits.CAPITAL and isinstance(result, dict) and not lots_row:
-                _capital_park_close(key, side, int(round(float(size))), result, cap_base)
+                park = _capital_park_close(key, side, int(round(float(size))), result, cap_base)
             if venue_of(vid) == _SINOPAC and isinstance(result, dict) and not lots_row:
-                _sinopac_park_close(key, side, int(round(float(size))), result, sj_base)
+                park = _sinopac_park_close(key, side, int(round(float(size))), result, sj_base)
             if venue_of(vid) == venue_traits.PRESIDENT and isinstance(result, dict) and not lots_row:
-                _president_park_close(key, side, int(round(float(size))), result, pres_base)
+                park = _president_park_close(key, side, int(round(float(size))), result, pres_base)
             _drop_mark()
             if venue_traits.has(venue_of(vid), "close_needs_fill") and (
                     not isinstance(result, dict) or result.get("status") != "filled"
@@ -2216,6 +2219,8 @@ def _flatten():
                 said = None
                 if tw_lots and _outcome_open(result):
                     said = _no_report_row(vid, key, side, result, book_lots)
+                    if said and isinstance(park, str):
+                        said[1]["park_id"] = park   # its claim writes still_open (lib.portfolio.mark_park_released)
                 elif tw_lots and status == "sent" and not float(got or 0):
                     said = _no_fill_row(vid, key, side)
                 _record_order_error(key, vid, *(said or (

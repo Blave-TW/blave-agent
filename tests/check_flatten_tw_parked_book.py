@@ -456,6 +456,26 @@ def failed(vid, body, user=5, mode="reject", added=False, after=()):
     return ws, out[0] if not after else out
 
 
+# …no report came, and the claim finds it did not fill: the row of that close says the lots are still there
+SNAP = ("""A.contract_month = lambda c: {CON: '2027-01', 'TM2612': '2027-02'}.get(c)
+def snap(env, book_months=None):   # as the real account libs answer: a dict, no price
+    if vid == "capital": return {CON: {"side": "long", "size": acct()}, "TM2612": {"side": "long", "size": 3.0}}
+    return {"TMF": {"side": "long", "size": acct()}} if book_months == {"TMF": {"2027-01"}} else {}
+A.get_positions = snap
+""")
+MONTH = "p._rebase_ledger_symbol('TMF', name, {'2027-01': 5.0})\n"
+ROWS = "\nprint(json.dumps([[r.get('still_open'), r.get('released')] for r in json.load(open('manager/order_errors.json')) if r.get('kind') == 'close_unconfirmed']))"
+for vid in BROKERS:
+    for body, want, who in ((MONTH + "move(5); rounds(20)", True, "沒成交、還停著、部位還在:still_open"),
+                            (MONTH + "rounds(20)", None, "成交了只是沒回報:不帶"),
+                            (MONTH + "move(5); start(); rounds(20)", None, "已啟動:不帶"),
+                            ("move(5); rounds(20)", None, "帳本月份是猜的:不帶"),
+                            (MONTH + "move(5); A.get_positions = lambda env, **k: 1 / 0; rounds(20)", None, "快照讀不到:不帶"),
+                            (MONTH + "move(5); at[0] = T[0]; rounds(20)", None, "快照是平倉那時候的:不帶")):
+        _, got = failed(vid, SNAP + body + ROWS, mode="sent_only")
+        check(got == [[want, None]], f"{vid}:平倉沒回報,{who}", got)
+    _, got = failed(vid, SNAP + MONTH + "move(5); rounds(20)" + ROWS, mode="sent_only", added=True)
+    check(got == [[True, None]], f"{vid}:…加開的帳戶一樣", got)
 GONE = ["long", "lots", "closed_by_hand"]
 for vid in BROKERS:
     for added in (False, True):
