@@ -1,0 +1,9 @@
+<svg width="180" height="180" viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg">
+  <defs><clipPath id="r"><rect width="180" height="180" rx="40" ry="40"/></clipPath></defs>
+  <g clip-path="url(#r)">
+    <rect width="180" height="180" fill="#1a222c"/>
+    <g transform="translate(34.2 20.25) scale(0.62)">
+      <path d="M0 108.973 A90 90 0 0 1 76.668 108.182 A20 20 0 0 0 105 90 A45 45 0 0 1 180 56.459 L180 180 L0 180 Z" fill="#eef1f4"/>
+    </g>
+  </g>
+</svg>
