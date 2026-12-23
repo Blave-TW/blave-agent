@@ -22,7 +22,7 @@ read schedule, with Shioaji faked; nothing logs in.
 
 Run: cd blave-agent && .venv/bin/python tests/check_sinopac_query_budget.py
 """
-import json, os, sys, tempfile, threading, time, types
+import itertools, json, os, sys, tempfile, threading, time, types
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -164,11 +164,22 @@ def reset_day():
     w._BOOK.update(mtime=None, days={})
 
 
+_mtimes = itertools.count(10 ** 18, 10 ** 9)
+
+
+def write_count_file(text):
+    """The count file replaced behind the worker's back, with an mtime no other write has: on Windows this write and
+    the worker's own last one can share a clock tick (about 16 ms), and the worker re-reads only when it moves."""
+    with open(w.COUNT_PATH, "w") as f:
+        f.write(text)
+    ns = next(_mtimes)
+    os.utime(w.COUNT_PATH, ns=(ns, ns))
+
+
 def set_count(total, day=None):
     day = day or w._taipei_day(time.time())
     w._COUNT.clear()
-    with open(w.COUNT_PATH, "w") as f:
-        json.dump({"days": {day: {"margin": 0, "positions": total}}}, f)
+    write_count_file(json.dumps({"days": {day: {"margin": 0, "positions": total}}}))
 
 
 def req(intent="entry", action="buy", months=None, ttl=30, **kw):
@@ -187,7 +198,7 @@ check(q["margin"] == 1 and q["positions"] == 1 and q["total"] == 2 and json.load
       "a full read counts margin 1 + positions 1 in the day's file", q)
 w.read_positions(api, acct)
 check(w.queries_today()["positions"] == 2 and w.queries_today()["margin"] == 1, "a positions read counts one")
-open(w.COUNT_PATH, "w").write("{broken")
+write_count_file("{broken")
 check(w.queries_today()["total"] >= w.QUERY_HARD,
       "the file there but unreadable: today counts as QUERY_HARD at least, never as 0", w.queries_today())
 w._COUNT.clear()  # a restart: nothing in this process's memory either
