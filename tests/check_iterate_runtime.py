@@ -165,8 +165,8 @@ ok("pin rule: an idea picked from the agent's own list is not pinned unless the 
    lambda: ("從你列的新策略點子裡挑一個也不 pin,除非他自己加條件;挑的是他自己策略的改良建議,照樣 pin" in at._ITER_PIN_RULE
             and "nor a new strategy you listed, unless they add a condition" in open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
 ok("pin rule: a number the agent filled in is never called the user's rule (lib.md says the same)",
-   lambda: ("你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的" in at._ITER_PIN_RULE
-            and "Only what the user typed is theirs" in open(os.path.join(ROOT, "references", "lib.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
+   lambda: ("只有用戶自己給的(打的、貼的、連結、附檔、表單選的、他原有策略或偏好檔裡的)才叫「你給的」" in at._ITER_PIN_RULE and "你補的數字(他只說均線交叉、20/50 是你選的)要說是你選的" in at._ITER_PIN_RULE
+            and "Only what the user gave is theirs: typed, pasted, linked, attached, picked in a form, or already in their strategy or preferences." in open(os.path.join(ROOT, "references", "lib.md"), encoding="utf-8").read(), at._ITER_PIN_RULE))
 ok("suggestion rule: the flow's own parameter scan is not a suggestion", lambda: ("自動迭代流程裡的參數掃描照跑" in at._SUGGEST_RULE, ""))
 ok("no ledger → no close, nothing sent", lambda: (at.iterate_turn_end(local, "99" * 8, "done", {}) == [], ""))
 

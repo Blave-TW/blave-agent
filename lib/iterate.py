@@ -565,7 +565,7 @@ def _quiet_rerun(name, chart=False):
 def revert_to(name, n, chart=True):
     """Audit S4: version n's code back into strategy.py (lib.strategy.restore: refuses a funded strategy,
     v<n>'s own name unless the user renamed it, current → n) and a quiet rerun so stats.json, the chart and the exec test are
-    v<n>'s. Not a round, mints nothing. scan.json is kept: it was scanned on this session's code.
+    v<n>'s. Not a round, mints nothing. scan.json: _restore_keep_scan.
     `chart`: the rerun pushes v<n>'s chart into the chat — the chat's last chart is the round put aside,
     the reply reports v<n>. close_turn passes False: by then the reply is already written."""
     out = _restore_keep_scan(name, n)
@@ -574,13 +574,17 @@ def revert_to(name, n, chart=True):
 
 
 def _restore_keep_scan(name, n):
-    """restore() that leaves this session's scan.json on the page. Its code_hash still says which code it ran on, so the
-    desktop marks it out of date when that is not the code put back."""
+    """restore() that leaves scan.json on the page when it was scanned this turn (the reply points at it) or on the very
+    code put back; an older scan of other code goes to pre-restore/ with the rest. code_hash is left as scanned, so the
+    desktop marks this turn's scan out of date when it ran on other code; the web and cloud views cannot tell."""
     target = _root() / "strategies" / str(name) / "scan.json"
     had = target.is_file()   # none before the restore: a scan.json in pre-restore/ is an older restore's
     out = S.restore(name, n)
     stashed = S.versions_dir(name) / "pre-restore" / "scan.json"
-    if had and stashed.is_file() and not target.exists():
+    st = _load(name)
+    mine = bool(st.get("scan_turn")) and st["scan_turn"] in ((st["open"] or {}).get("turn"), (turn() or {}).get("turn"))
+    if had and stashed.is_file() and not target.exists() and (
+            mine or S.hash_matches(_source(name), (_read(stashed) or {}).get("code_hash"))):
         try:
             os.replace(stashed, target)
         except OSError as e:   # the restore itself landed; scan.json stays in pre-restore/
@@ -702,15 +706,17 @@ def finish(name, stop=None, chart=True):
     if op and missed:
         _record_pin_missed(name, op)
     if pinned and missed:
-        print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s); the user's rules v{r0} could not be put "
-              f"back as current (current v{_current_version(name)[0]}) — tell the user the current version is not their rules.")
+        print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s); v{r0} (the version written from the "
+              f"user's request) could not be put back as current (current v{_current_version(name)[0]}) — tell the user the "
+              "current version is not that one.")
         print(f"  stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}. "
               "Out-of-sample validation may run now, once.")
     elif pinned:
         changed = last.get("best_changed")
         note = next((i.get("note") for i in (S.load_index(name) or {}).get("items") or []
                      if isinstance(i, dict) and i.get("n") == changed), None) if changed is not None else None
-        print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s), kept the user's rules v{r0} as current; "
+        print(f"  Iteration finished for {name}: {last.get('rounds', 0)} round(s), kept v{r0} (the version written from the user's "
+              "request) as current; "
               + (f"best changed round v{changed} ({note or 'no note'}) saved as a version." if changed is not None
                  else "no changed round beat it."))
         print(f"  stop={stop}; parameter sets evaluated on this strategy so far: {st['params_evaluated']}. "
@@ -721,8 +727,9 @@ def finish(name, stop=None, chart=True):
               + (" (a p-value is not adjusted for picking among them)" if st["params_evaluated"] > 1 else "")
               + ". Out-of-sample validation may run now, once.")
     if pinned:
-        print("  In the reply, only what the user typed is theirs. A number you filled in (window lengths, thresholds, "
-              "sizing) is yours: say you picked it, never 「你給的規則」.")
+        print("  In the reply, only what the user gave is theirs: typed, pasted, linked, attached, picked in a form, or already "
+              "in their strategy or preferences. A number you filled in (window lengths, thresholds, sizing) is yours: say "
+              "you picked it, never 「你給的規則」.")
     if op and not _scanned(st, op):
         print("  No parameter scan ran this turn. If the reply mentions it, give the real reason (over ~5 minutes, nothing "
               "tunable, not needed). Never say the tool cannot vary the parameters: references/strategy-code.md › "
@@ -760,7 +767,7 @@ def pin(name):
         if led is not None and name not in (led.get("pinned") or []):
             led["pinned"] = (led.get("pinned") if isinstance(led.get("pinned"), list) else []) + [name]
             _write(path, led)
-    print(f"  Pinned {name}: round 0 (this turn's first changed-code backtest, the user's rules) stays current "
+    print(f"  Pinned {name}: round 0 (this turn's first changed-code backtest, written from the user's request) stays current "
           "however the session ends; changed rounds are saved as versions.")
     return True
 

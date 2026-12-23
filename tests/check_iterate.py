@@ -272,6 +272,7 @@ backtest("# scan base\nFAST = 20\nMCPT = False\n", period=42)
 curs, live_scan = strategy.load_index(NAME)["current"], SRC.parent / "scan.json"
 SRC.write_text("# scan edit\nFAST = 20\nMCPT = False\n", encoding="utf-8")
 live_scan.write_text(json.dumps({"code_hash": strategy.code_hash(SRC.read_bytes()), "generated_at": 1}), encoding="utf-8")
+it.note_params(NAME, 4)   # what write_scan does
 with contextlib.redirect_stdout(io.StringIO()):
     it.finish(NAME)
 kept_scan = json.loads(live_scan.read_text()) if live_scan.is_file() else None
@@ -280,6 +281,17 @@ check(SRC.read_text().startswith("# scan base") and strategy.load_index(NAME)["c
       "finish: the edit is put back, the scan it was made for stays in strategies/<name>/ (the reply points at the 參數掃描 tab)", kept_scan)
 check(kept_scan is not None and not strategy.hash_matches(SRC.read_bytes(), kept_scan["code_hash"]),
       "…its code_hash is left as scanned, so the desktop still says it ran on other code (the same as after revert_to)")
+# a scan of another turn: kept only when it ran on the code put back
+for ran_on, stays in (("# another logic\n", False), ("# scan base\nFAST = 20\nMCPT = False\n", True)):
+    ledger("3b" * 7 + ("0a" if stays else "0b"), "full", 10, deadline=time.time() + 600)
+    SRC.write_text("# scan edit 1\nFAST = 20\nMCPT = False\n", encoding="utf-8")
+    live_scan.write_text(json.dumps({"code_hash": strategy.code_hash(ran_on.encode()), "generated_at": 1}), encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):
+        it.finish(NAME)
+    put_aside = (strategy.versions_dir(NAME) / "pre-restore" / "scan.json").is_file()
+    check(SRC.read_text().startswith("# scan base") and (live_scan.is_file(), put_aside) == (stays, not stays),
+          f"…last turn's scan, {'on the code put back: stays' if stays else 'on other code: goes to pre-restore/, not shown as this version'}",
+          (live_scan.is_file(), put_aside))
 live_scan.unlink()
 slot = strategy.versions_dir(NAME) / "pre-restore"
 for f in strategy.RESTORE_STASHED:
@@ -756,7 +768,7 @@ check(r is True and not (WS / "strategies" / "pin_new").exists()
       and json.loads((WS / "state" / "iterate" / ("e1" * 8 + ".json")).read_text()).get("pinned") == ["pin_new"],
       "pin before the strategy folder exists: kept in the turn ledger, no folder created (6-A's test -e stays honest)", o)
 
-WHOSE = "only what the user typed is theirs"
+WHOSE = "only what the user gave is theirs: typed, pasted, linked, attached, picked in a form, or already in their strategy or preferences."
 # full: finish puts round 0 back (not the best round), says both versions, walk-forward then runs on round 0
 P1 = "pin_full"
 r0, r1, r2, out0 = three_rounds(P1, "e2" * 8)
@@ -773,7 +785,7 @@ last = pst(P1)["last"]
 check(cur_of(P1) == r0 and code_of(P1).startswith(f"# {P1} r0") and reruns == [P1],
       "pinned + full: finish puts round 0 back (current = round 0, its code in the file), one quiet rerun",
       (cur_of(P1), r0, r2, reruns))
-check(f"kept the user's rules v{r0} as current; best changed round v{r2} (faster) saved as a version." in o
+check("the user's rules" not in o and f"kept v{r0} (the version written from the user's request) as current; best changed round v{r2} (faster) saved as a version." in o
       and "stop=" in o and "Out-of-sample validation may run now" in o and "final version" not in o,
       "pinned finish prints the user's version and the best changed one with its note", o)
 check(last["pinned"] is True and last["best_changed"] == r2 and last["pin_missed"] is False and last["best"] == r2,
@@ -817,7 +829,7 @@ P3n = "nopin_full"
 r0n, r1n, r2n, _ = three_rounds(P3n, "e6" * 8, do_pin=False)
 set_best(P3n, r1n)
 o = finish_out(P3n)
-check(cur_of(P3n) == r1n and f"final version v{r1n}" in o and "user's rules" not in o,
+check(cur_of(P3n) == r1n and f"final version v{r1n}" in o and "user's request" not in o,
       "not pinned, full: finish keeps the best round as before", o)
 
 # Stop: round 0 back without a rerun, an iterate_pin_restore event, `restored` in the close-turn line
@@ -1031,7 +1043,7 @@ for i, per in enumerate((30, 32, 34)):
 r0, r1, r2, _ = three_rounds(P7, "ee" * 8)
 set_best(P7, r2)
 o = finish_out(P7)
-check(r0 == 4 and cur_of(P7) == 4 and "kept the user's rules v4 as current" in o,
+check(r0 == 4 and cur_of(P7) == 4 and "kept v4 (the version written from the user's request) as current" in o,
       "existing strategy: round 0 is v4 and the line says v4", (r0, o))
 
 # pin on an open session: fine while round 0 is current, refused once a round moved current
@@ -1091,7 +1103,7 @@ try:
 finally:
     it.revert_to = _real_revert
 last = pst(P12)["last"]
-check(last["pin_missed"] is True and "could not be put back" in o and "kept the user's rules" not in o
+check(last["pin_missed"] is True and "could not be put back" in o and "kept v" not in o
       and events()[-1].get("kind") == "iterate_pin_missed" and events()[-1]["name"] == P12,
       "pinned finish, revert not in place: no 'kept' claim, pin_missed and its event", (last, o))
 
