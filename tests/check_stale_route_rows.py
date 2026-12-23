@@ -72,6 +72,10 @@ got = run("p._record_order_error('2330@spot', 'paper', 'x'); p._record_order_err
 check(got == [["paper", None], ["*", None], ["okx__a2", None]], "台股現貨(只有模擬)、整台、加開帳戶的列不動", got)
 got = run("def locked(*a, **k): raise PermissionError(13, 'locked')\nw.read_env = locked\n" + SAY + "print(json.dumps(rows()))")
 check(got == [[None, None]], ".env 讀不到、分不出綁哪家:不寫 paper", got)
+got = run("p.venue_of = None\np.park_or_halt('BTCUSDT', 'paper', unknown(None), 500, False); print(json.dumps(len(unconfirmed.load())))")
+check(got == 1, "交易所問不出來也照樣停放,不丟例外", got)
+got = run("print(json.dumps([p.order_venue(x) for x in ('mybroker', 'okx', 'capital', 'okx__a2', None)]))")
+check(got == ["mybroker", "binance", "capital", "okx__a2", None], "自建交易所、台灣券商、加開帳戶照原本的寫;舊的官方交易所寫現在綁的", got)
 got = run("import os; os.remove('.env'); open('.env', 'w').close(); " + SAY + "print(json.dumps(rows()))")
 check(got == [["paper", None]], "什麼都沒綁(沒有真錢):照寫 paper", got)
 

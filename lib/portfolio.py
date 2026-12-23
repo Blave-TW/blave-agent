@@ -547,17 +547,18 @@ def order_venue(exchange, error=None):
     """The venue an order really went to, for what is written about it: `exchange` is the strategy's route, and one a
     rebind left behind is sent to the venue bound now (lib/venue_wiring.auto_place_order). A real order's row must not
     say `paper`: the platform and the pages tell those with less urgency. None = `paper`, and it cannot be told."""
-    seen = getattr(error, 'venue', None)
-    if isinstance(seen, str) and seen:
-        return seen
-    if not isinstance(exchange, str) or not exchange or venue_of(exchange) != exchange \
-            or venue_traits.has(exchange, 'hand_wired'):
-        return exchange
     try:
+        seen = getattr(error, 'venue', None)
+        if isinstance(seen, str) and seen:
+            return seen
+        # as routed: none, an added account's id, a TW broker, a venue the user wired (no official lib)
+        if not isinstance(exchange, str) or not exchange or venue_of(exchange) != exchange \
+                or venue_traits.has(exchange, 'hand_wired') or not os.path.isfile(f'lib/order_{exchange}.py'):
+            return exchange
         from lib.venue_wiring import detect_venue, hand_wired_venue, official_venues, read_env
         env = read_env()
         return exchange if exchange in official_venues(env) else detect_venue(env) or hand_wired_venue() or exchange
-    except Exception as e:
+    except Exception as e:   # never in the way of the park
         logging.warning(f"[reconcile] the venue bound here cannot be told ({type(e).__name__}): route {exchange}")
         return None if exchange == 'paper' else exchange
 
@@ -4300,7 +4301,7 @@ _LEFT_OPEN = {
 
 def _tell_left_open(symbol, venue):
     guard.audit('position_left_open', symbol=symbol, venue=venue)
-    _record_order_error(symbol, venue, _LEFT_OPEN[_machine_lang()].replace('{symbol}', symbol.replace('@spot', '')[:16]),
+    _record_order_error(symbol, venue, _LEFT_OPEN[_machine_lang()].replace('{symbol}', symbol.replace('@spot', '')[:19]),
                         extra={'kind': KIND_LEFT_OPEN})
 
 

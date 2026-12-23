@@ -496,7 +496,7 @@ for lang in ('zh', 'cn', 'en'):
         for local in ('1', ''):
             os.environ['BLAVE_AGENT_LOCAL'] = local
             out += [[lang, local, rec._hold_words(venue, rows, saved)] for rows in ({}, waits) for saved in (True, False)]
-    out += [[lang, 'left', p._LEFT_OPEN[lang].replace('{symbol}', 'M' * 16)], [lang, 'unclear', p._BOOK_UNCLEAR[lang]]]
+    out += [[lang, 'left', p._LEFT_OPEN[lang].replace('{symbol}', 'M' * 14)], [lang, 'unclear', p._BOOK_UNCLEAR[lang]]]
 print(json.dumps(out))""")
 AGAIN = {"zh": "重新開啟", "cn": "重新打开", "en": "Restart Blave"}
 check(isinstance(got, list) and len(got) == 90 and all(len(t) <= 200 for _, _, t in got), "待確認紀錄的每一句都在 200 字內", [t for _, _, t in got if len(t) > 200] if isinstance(got, list) else got)
@@ -543,9 +543,9 @@ for vid in BROKERS:
     BUY = BAD + MISS % 8 + "print(json.dumps([sent, small()]))"
     SOLD = BAD + MISS % 0 + "print(json.dumps([sent, small()]))"
     ws, got = play(vid, BUY, 10)
-    keep = get(ws, "state/" + next(n for n in os.listdir(os.path.join(ws, "state")) if n.endswith(".unparked")))
-    check(got == [[3], 1] and set(keep) == {"venue", "key", "root", "at", "queued_until", "requested", "result", "base", "intent", "halted"}
-          and not set(keep["result"]) - {"symbol", "fill_qty", "status", "statuscode", "ack", "broker_ack", "seq", "seq_no", "ordno", "orderno", "intent"},
+    keep = [get(ws, "state/" + n) for n in os.listdir(os.path.join(ws, "state")) if n.endswith(".unparked")]
+    check(got == [[3], 1] and set(keep[0]) == {"venue", "key", "root", "at", "queued_until", "requested", "result", "base", "intent", "halted"}
+          and not set(keep[0]["result"]) - {"symbol", "fill_qty", "status", "statuscode", "ack", "broker_ack", "seq", "seq_no", "ordno", "orderno", "intent"},
           f"{vid}:記不進去的那張另存一個小檔,只有那張單的事", (got, keep))
     got = again(ws, "target[0] = 8; rounds(2); a = [list(sent), held(), small()]; move(3); os.remove(PATH); rounds(4)\nprint(json.dumps([a, sent, acct(), held(), legs(), small()]))")
     check(got == [[[], 5.0, 1], [], 13.0, 8.0, 0, 0], f"{vid}:…讀到之前就重開,晚點成交了:讀得到後記進帳本,不再買,小檔清掉", got)
