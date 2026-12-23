@@ -579,10 +579,9 @@ def _post_action(env, action, nonce, expires_after):
     return {"action": action, "nonce": nonce, "signature": sig, "expiresAfter": expires_after}
 
 
-def _exchange(env, body):
-    """POST a signed action. A wallet that went after this process verified it (a pass lasts the process) shows only
-    here: asked again, and the account paused when it is confirmed gone. The reply goes back as it came."""
-    reply = _post("/exchange", body)
+def _wallet_check(env, reply):
+    """/exchange's reply, as it came. A wallet that went after this process verified it (a pass lasts the process) shows
+    only here: asked again, and the account paused when it is confirmed gone."""
     err = reply.get("response") if isinstance(reply, dict) and reply.get("status") == "err" else None
     if isinstance(err, str) and WALLET_NOT_EXIST.search(err):
         try:
@@ -616,7 +615,7 @@ def _noop(env, nonce, coin):
     try:
         _account_gates(env, "cancel", {"intent": "cancel", "action": "noop", "nonce": nonce})
         body = _post_action(env, hl_sign.noop_action(), nonce, hl_now(coin) + NOOP_EXPIRES_MS)
-        reply = _exchange(env, body)
+        reply = _wallet_check(env, _post("/exchange", body))
         err = _outer_err(reply)
     except hl_sign.HlKeyRefused:
         raise
@@ -827,7 +826,7 @@ def _send_order(env, action, cloid, o, signer, replaces=None):
     if replaces:
         _sent_drop(replaces)
     try:
-        reply = _exchange(env, body)
+        reply = _wallet_check(env, _post("/exchange", body))
         _outer_err(reply)
     except Exception as e:
         raise _Lost(nonce, expires_after, e) from None
@@ -1127,7 +1126,7 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
     _account_gates(env, "cancel", fields)
     signer = _signer(env)
     body = _post_action(env, action, _next_nonce(signer, coin), hl_now(coin) + EXPIRES_MS)
-    reply = _exchange(env, body)
+    reply = _wallet_check(env, _post("/exchange", body))
     err = _outer_err(reply)
     if err is not None:
         raise HyperliquidOrderError(f"Hyperliquid refused the cancel of {order_id or client_order_id}: {err}")
