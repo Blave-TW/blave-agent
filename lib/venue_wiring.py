@@ -193,6 +193,35 @@ def detect_venue(env):
 _hand_wired_multi_warned = set()
 
 
+def unknown_routes(exchanges):
+    """The strategies in `exchanges` whose route is no exchange id (a hand-edited list, object or number) on a machine
+    where it could mean more than one: the bind manifest's exchanges, or without a readable one those with keys in
+    .env. Each counts as not routed. With one exchange there is nothing to guess: [], an exit still goes out on it."""
+    broken = [str(n) for n, v in (exchanges or {}).items() if v and not isinstance(v, str)]
+    if not broken or os.environ.get("BLAVE_ACCOUNT"):   # an account's process trades that account
+        return []
+    from lib import accounts
+    ids = _ui_bound_ids()
+    here = {venue_of(i) for i in (accounts.env_accounts(read_env()) if ids is None else ids) if not accounts.asleep(i)}
+    return sorted(broken) if len(here) > 1 else []
+
+
+def venue_guessed(config):
+    """The unknown_routes that leave the exchange this machine trades on a guess, else []. A strategy whose route names
+    it settles it, except where the whole account is traded (`"self_ledger": false`): the wrong pick there closes
+    positions Blave never opened."""
+    exchanges = config.get("exchanges") or {}
+    unknown = unknown_routes(exchanges)
+    if not unknown:
+        return []
+    from lib.portfolio import own_positions_only
+    if not own_positions_only(config):
+        return unknown
+    pick = hand_wired_venue() or detect_venue(read_env())
+    named = {str(exchanges.get(n)).strip().lower() for n in config.get("amounts") or {}}
+    return [] if pick in named else unknown
+
+
 def hand_wired_venue():
     """The hand-wired (TW broker) venue this machine reads and trades on, or
     None: the one the bind manifest lists, else the one a strategy routes to.
@@ -691,20 +720,30 @@ def _price_gate(env, vid, sym, band):
                                f"超過 {band:.0%}，可能不是同一個幣或單位不同（例如 1000 倍），已擋下進場"))
 
 
-def route_gate(symbol, exchange, reduce_only=False):
+def route_gate(symbol, exchange, reduce_only=False, contributors=None):
     """Refuse an ENTRY whose routing label names a venue that is not bound here. The label goes
     stale when a rebind could not clear the routes (a full disk, a locked file, a crash between
     the keys and the config): the amounts were set for the previous account — often paper — and
     must not open on the one bound now. A close always passes, on the bound venue: a machine
     already running with a stale label must still get out of what it holds. No label = follows
     the bound venue; a label that is bound too is auto_place_order's two-venue refusal. The
-    label is compared whole, never split at `__aN`: a save does not write an account id there."""
-    label = str(exchange or "").strip().lower()
-    if not label:
+    label is compared whole, never split at `__aN`: a save does not write an account id there.
+    Strategies on one symbol go out as one order under the first one's label, so an entry is
+    judged on the route of every one of `contributors` too."""
+    routes = [exchange]
+    if contributors and not reduce_only:
+        saved = load_portfolio_config().get("exchanges") or {}
+        routes += [saved.get(c.get("strategy")) for c in contributors if isinstance(c, dict)]
+    labels = [x for x in dict.fromkeys(str(r or "").strip().lower() for r in routes) if x]
+    if not labels:
         return
     env = read_env()
     vid = detect_venue(env)
-    if vid is None or label == vid or label in official_venues(env):
+    if vid is None:
+        return
+    bound = {vid, *official_venues(env)}
+    label = next((x for x in labels if x not in bound), None)
+    if label is None:
         return
     if reduce_only:
         logging.warning(f"[venue_wiring] {symbol}: routing label {label!r} is not a bound "
@@ -1657,6 +1696,8 @@ def resize_protection(on_each=None):
     vid = detect_venue(env)
     if vid is None or not venue_traits.has(venue_of(vid), "fixed_qty_stops"):
         return []
+    if venue_guessed(load_portfolio_config()):   # the round before it sent nothing either
+        return []
     order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     resize = getattr(order, "resize_protective_orders", None)
     if resize is None:
@@ -1951,13 +1992,14 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     be sold, 'writeoff': reason — with 'executed_qty': 0.0 and no order sent
     when there was nothing to send at all. Off, nothing here changes.
 
-    contributors: the target row's strategies, read only by instrument_gate (whose bars)."""
+    contributors: the target row's strategies, for route_gate (their routes) and
+    instrument_gate (whose bars)."""
     env = read_env()
     vid = detect_venue(env)
     if vid is None:
         _no_venue()
     exchange = str(exchange or "").strip().lower()
-    route_gate(symbol, exchange, reduce_only)
+    route_gate(symbol, exchange, reduce_only, contributors)
     # Native-unit rows (lib.portfolio.NATIVE_UNIT_TYPES — spelled out here so
     # this file still imports beside an older lib/portfolio.py) carry lots or
     # shares in signed_diff; everything below sizes account currency at the

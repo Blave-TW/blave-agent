@@ -405,6 +405,169 @@ for _name, _broken in (("list", ["okx"]), ("dict", {"id": "okx"}), ("number", 7)
     CASES[f"broken_route_still_exits_{_name}"] = lambda w, b=_broken: _broken_route_still_exits(w, b)
 
 
+def _config(w, **routes):
+    """Routes edited by hand on a machine without amounts.ui.json (the mirror would hand the reconciler strings)."""
+    if os.path.exists("manager/amounts.ui.json"):
+        os.remove("manager/amounts.ui.json")
+    path = "manager/portfolio_config.json"
+    doc = json.load(open(path))
+    doc["exchanges"].update(routes)
+    json.dump(doc, open(path, "w"))
+
+
+def _shared_symbol(w, first, later):
+    """Two strategies on one symbol are one order under the route of the one read first: the other's wrong route still
+    refuses the entry. `first` / `later` = their folders' order, a1's route the wrong one in every pass."""
+    x = on_okx(w, strategies=(("a1", B), ("b1", B)))
+    w.eq(x.pos[B], 0.04, "both hold on okx")
+    real = w.pf.load_all_states
+
+    def ordered():
+        got = real()
+        return {n: got[n] for n in sorted(got, key=(first, later).index)}
+    w.pf.load_all_states = ordered
+    for wrong in ("paper", ["okx"], {"id": "okx"}, 7):
+        n = len(x.orders)
+        _config(w, a1=wrong, b1="okx")
+        w.eq(w.pf.aggregate_portfolio()[B]["exchange"], wrong if first == "a1" else "okx", "whose route the order carries")
+        for mover in ("a1", "b1"):
+            w.sig(mover, 2)
+            rounds(w)
+            w.eq(x.orders[n:], [], f"{wrong!r}: {mover} adds — not sent")
+            w.sig(mover, 1)
+            rounds(w)
+        w.sig("a1", 0.5)
+        rounds(w)
+        w.eq((x.orders[n:], x.pos[B]), ([("long", 0.01, True)], 0.03), f"{wrong!r}: a shrink is sent")
+        w.sig("a1", 0)
+        w.sig("b1", 0)
+        rounds(w)
+        w.eq((x.orders[n + 1:], x.pos[B]), ([("long", 0.03, True)], 0.0), f"{wrong!r}: the exit is sent")
+        w.sig("b1", 1)
+        rounds(w)
+        w.eq(x.orders[n + 2:], [], f"{wrong!r}: from flat, no new position")
+        w.check(bool(rows(w)), f"{wrong!r}: …and the reason is in order_errors")
+        _config(w, a1="okx")
+        w.sig("a1", 1)
+        rounds(w)
+        w.eq(x.pos[B], 0.04, f"{wrong!r}: repaired, entries are back")
+    _config(w, a1=["okx"])
+    n = len(x.orders)
+    w.sig("a1", -1)
+    w.sig("b1", -1)
+    rounds(w, 5)
+    w.eq((x.orders[n:], x.pos[B]), ([("long", 0.04, True)], 0.0), "a flip closes and stays flat")
+
+
+for _first, _later in (("a1", "b1"), ("b1", "a1")):
+    CASES[f"shared_symbol_{_first}_first"] = lambda w, f=_first, l=_later: _shared_symbol(w, f, l)
+
+
+def _held_rows(w):
+    return [r for r in w.order_errors() if "交易所設定壞了" in str(r.get("error"))]
+
+
+def _two_exchanges(w, other, listed, own_only, broken):
+    """The only strategy's route cannot be read and it could mean either exchange: nothing is sent on either one, the
+    user is told once, trading is not paused, and the save that repairs the route goes on where it was."""
+    x = on_okx(w)
+    t = clock(w)
+    sent, books = [], {"binance": {B: 0.5, "ETHUSDT": 1.0}}
+    if other == "binance":
+        import lib.account_binance as acct
+        import lib.order_binance as order
+        acct.get_positions = lambda env: [{"symbol": s, "side": "long", "size": q, "mark_price": PX}
+                                          for s, q in books["binance"].items()]
+        order.get_mark_price = lambda env, sym: PX
+        for name in ("place_market_order", "close_position"):
+            setattr(order, name, lambda *a, _n=name, **kw: sent.append((_n, a[1:])) or {"status": "filled"})
+        keys = "BINANCE_API_KEY=x\nBINANCE_SECRET_KEY=y\n"
+        routed = "okx"
+    else:   # 群益: the strategy is routed there, okx is the one the program must not turn to
+        keys = "capital_api_key=\ncapital_password=x\n"
+        routed = "capital"
+        x.pos["ETHUSDT"] = 1.0
+    env = open(".env").read()
+    open(".env", "w").write(keys + env)   # met before okx
+    if listed:
+        json.dump({"ids": [other, "okx"]}, open("manager/credentials.ui.json", "w"))
+    else:
+        os.remove("manager/credentials.ui.json")
+    _config(w, a1=broken)
+    if not own_only:
+        doc = json.load(open("manager/portfolio_config.json"))
+        doc["self_ledger"] = False
+        json.dump(doc, open("manager/portfolio_config.json", "w"))
+    n, before = len(x.orders), dict(x.pos)
+    for i in (1, 2, 3):   # a row at once, the notice at the third round in a row, as any refused order
+        w.round()
+        t[0] += 300
+        w.eq([bool(r.get("silent")) for r in _held_rows(w)], [True] if i < 3 else [True, False], f"round {i}: its rows")
+    for position in (2, 0.5, 0, 1):
+        w.sig("a1", position)
+        for _ in range(3):
+            w.round()
+            t[0] += 300
+    w.eq((x.orders[n:], x.pos, sent), ([], before, []), f"{routed}'s route is {broken!r}: 0 orders on okx, 0 on {other}")
+    loud = [r for r in _held_rows(w) if not r.get("silent")]
+    w.eq(len(loud), 1, f"one row for the user ({_held_rows(w)})")
+    w.check(bool(loud) and "a1" in loud[0]["error"], "…it names the strategy")
+    w.eq(len([m for m in w.tg if "交易所設定壞了" in str(m)]), 1, f"…and one message ({w.tg[-3:]})")
+    w.check(not w.halted(), "not paused")
+    w.eq([e for e in w.tg if "這一輪沒跑完" in str(e)], [], "no failed round")
+    if other == "binance" and own_only:
+        _config(w, a1="okx")
+        w.sig("a1", 0)
+        rounds(w)
+        w.eq((x.orders[n:], sent), ([("long", 0.02, True)], []), "the route repaired: the exit goes out on okx only")
+
+
+for _other in ("binance", "capital"):
+    for _listed in (False, True):
+        for _own in (False, True):
+            for _name, _broken in (("list", ["okx"]), ("dict", {"id": "okx"})):
+                CASES[f"two_exchanges_{_other}_{'listed' if _listed else 'no_list'}_{'own' if _own else 'account'}_{_name}"] = (
+                    lambda w, o=_other, l=_listed, m=_own, b=_broken: _two_exchanges(w, o, l, m, b))
+
+
+@case
+def two_exchanges_neighbour_goes_on(w):
+    """Own positions only (the default): a strategy beside the broken one, whose route names the exchange, trades on."""
+    x = on_okx(w, strategies=(("a1", B), ("b1", "ETHUSDT")))
+    open(".env", "a").write("BINANCE_API_KEY=x\nBINANCE_SECRET_KEY=y\n")
+    os.remove("manager/credentials.ui.json")
+    _config(w, a1=["okx"])
+    n = len(x.orders)
+    w.sig("a1", 0)
+    w.sig("b1", 0)
+    rounds(w)
+    w.eq((x.orders[n:], x.pos), ([("long", 0.02, True)], {B: 0.02, "ETHUSDT": 0.0}), "b1 exits, a1's symbol is held")
+    w.eq(len([r for r in _held_rows(w) if not r.get("silent")]), 1, "…and the user is told")
+
+
+@case
+def older_wiring_still_exits(w):
+    """A half-updated workspace, lib/venue_wiring.py without the route checks here: the rounds go on, exits too."""
+    x = on_okx(w)
+    _config(w, a1=["okx"])
+    del w.vw.unknown_routes, w.vw.venue_guessed
+    w.sig("a1", 0)
+    rounds(w)
+    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.02, True)], 0.0), "the exit goes out")
+
+
+@case
+def one_exchange_no_list_still_exits(w):
+    """No list, one exchange with keys (永豐's keys from before its bind do not count): nothing to guess, exits go out."""
+    x = on_okx(w)
+    open(".env", "a").write("sinopac_api_key=x\nsinopac_secret_key=y\n")
+    os.remove("manager/credentials.ui.json")
+    _config(w, a1=["okx"])
+    w.sig("a1", 0)
+    rounds(w)
+    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.02, True)], 0.0), "the exit goes out")
+
+
 @case
 def flip_closes_and_stays_flat(w):
     x = on_okx(w)

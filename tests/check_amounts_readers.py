@@ -50,6 +50,9 @@ ALLOWED = {
     ("lib/venue_wiring.py", "detect_venue"): "picks among bound venues; B batch returns venue_of(BLAVE_ACCOUNT) (§5.2)",
     ("lib/venue_wiring.py", "hand_wired_venue"): "a process for no account only (an account's process returns its "
                                                   "own venue); TW brokers one per machine (coexist spec §2.1)",
+    ("lib/venue_wiring.py", "unknown_routes"): "names the routes that are no exchange id; a process for no account only",
+    ("lib/venue_wiring.py", "venue_guessed"): "the same, behind unknown_routes",
+    ("lib/venue_wiring.py", "route_gate"): "an entry's own strategies: `exchanges` is the process's account view (account_config)",
     ("lib/portfolio.py", "account_config"): "the per-account view itself: the legacy account's drops members "
                                             "routed to another venue (coexist spec §2.2 (3))",
     ("manager/reconciler.py", "_funded"): _RECONCILER,

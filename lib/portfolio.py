@@ -4553,6 +4553,15 @@ def _first_signal_targets(target, trusted, funded, skip=(), book=None, account=F
     return target
 
 
+def _route_doubts(config):
+    """lib.venue_wiring's (unknown_routes, venue_guessed); ([], []) beside an older one: exits go on as before."""
+    try:
+        from lib.venue_wiring import unknown_routes, venue_guessed
+    except ImportError:
+        return [], []
+    return unknown_routes(config.get('exchanges')), venue_guessed(config)
+
+
 def aggregate_portfolio():
     """
     Aggregate all strategy states into net target positions using portfolio config.
@@ -4577,6 +4586,9 @@ def aggregate_portfolio():
     config        = load_portfolio_config()
     amounts       = strategy_amounts(config)
     exchanges     = config.get('exchanges', {})
+    unknown = _route_doubts(config)[0]
+    if unknown:   # as with no route at all: held as they are, below
+        exchanges = {**exchanges, **dict.fromkeys(unknown, '')}
     asset_specs   = config.get('asset_specs', {})
     states        = load_all_states()
     totals        = {}
@@ -5465,6 +5477,25 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     except Exception as e:  # without a record every amount reads as the start: nothing more is released
         logging.error(f"[reconcile] wait records not refreshed ({type(e).__name__}: {e})")
     target = aggregate_portfolio()
+    if not halted_at_start:
+        unknown, guessed = _route_doubts(config)
+        unknown = guessed or [n for n in unknown if n in (config.get('amounts') or {})]
+        if unknown:
+            keys = sorted(k for k, v in target.items() if set(v.get('unrouted') or ()) & set(unknown))
+            symbol = ','.join(keys) or '*'
+            why = (f"{'、'.join(f'「{n}」' for n in unknown[:2])}{f' 等 {len(unknown)} 支' if len(unknown) > 2 else ''} 的交易所設定壞了，分不出是哪一家，進場和出場都先不送。"
+                   "部位請到交易所看，再請 Blave AI 照 references/manager.md 的 BAD_ROUTE 處理。")
+            notice, seen = backoff.fail('*', symbol, 'entry', why, 1, backoff=False)
+            _record_order_error(symbol, '*', why, repeat=notice is None,
+                                extra={'strategies': unknown[:10], '_reject_leg': 'entry',
+                                       **({'count': seen['count'],
+                                           'since': datetime.utcfromtimestamp(seen['first_at']).isoformat()} if notice else {}),
+                                       **({'reminder': True} if notice == 'reminder' else {})})
+            if notice:
+                _notify('order_error', '⚠️ Order failed {symbol}: {error}', symbol=symbol, error=why)
+        if guessed:
+            logging.error(f"[reconcile] routes of {unknown} unreadable, more than one exchange here — nothing read or sent")
+            return []
     actual = get_positions_fn()
     # Defense in depth: target keys are canonical (dashless uppercase) since
     # aggregate; an account lib / hand-written get_positions returning venue
