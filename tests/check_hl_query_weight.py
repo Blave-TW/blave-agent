@@ -3,7 +3,8 @@ shared by every account, read and order there). A fake transport under urllib co
 sends; the confirmation the listener runs in a child is run here on the same transport. No network, nothing signed.
 
   D the desktop waiting for a signature: userRole at most every 30 s whatever the app's own ticks are, bound within
-    30 s of the approval, and what the busiest minute of a connect weighs
+    30 s of the approval, and what the busiest minute of a connect weighs; a save that keeps failing is tried every
+    30 s, not at each of the app's ticks, and goes through on the first try after it works again
   H the cloud host's connect: nothing asked about a key made just now; one look and the bind check's own three
     questions bind it (200). The bind check still asks userRole(agent) again right before the write: gone or not
     answering by then → not written, tried again; another main address's → refused, also from a script's commit
@@ -179,6 +180,47 @@ check(None not in waits and max(waits) <= 3 * APP_TICK_S, "D bound within three 
 check(env_line("HYPERLIQUID_SECRET_KEY") and env_line("HYPERLIQUID_API_KEY") == MAIN, "D …with the main address Hyperliquid named")
 check(max(peaks) == 460, "D the busiest minute of a desktop connect: 60 waiting + 400 confirming and binding", max(peaks))
 print(f"     measured: waiting {waiting} a minute; busiest minute of a connect {max(peaks)}; approval → bound at most {max(waits):.0f} s")
+
+
+
+def save_fails_until(fixed_after):
+    """Approved and confirmed, but .env cannot be written until `fixed_after` seconds in: (the tries Hyperliquid was
+    asked about, seconds from the fix to bound or None)."""
+    fresh(local=True)
+    t0 = CLOCK[0]
+    agent = hc.local_dispatch({"op": "keygen", "account": "new", "purpose": "bind"})["agent_address"]
+    ROLES[agent] = ("agent", MAIN)
+    real, tries = cl._cmd_credentials, []
+
+    def full_disk(args, *a, **k):
+        cl._hyperliquid_bind_check(args["env"])   # every check passes, then the write does not
+        tries.append(CLOCK[0])
+        raise OSError("No space left on device")
+    try:
+        while CLOCK[0] - t0 < 300:
+            CLOCK[0] += APP_TICK_S
+            cl._cmd_credentials = real if CLOCK[0] - t0 >= fixed_after else full_disk
+            r = hc.local_dispatch({"op": "status", "agent_address": agent})
+            if r["phase"] == "store":
+                try:
+                    r = hc.local_dispatch({"op": "stored", "agent_address": agent})
+                except ValueError as e:
+                    assert str(e).startswith("UNKNOWN") and str(e).endswith("send stored again"), e
+            if r["phase"] == "bound":
+                return tries, CLOCK[0] - t0 - fixed_after
+        return tries, None
+    finally:
+        cl._cmd_credentials = real
+
+
+tries, _ = save_fails_until(10_000)
+steady = busiest([r for r in SENT if r[0] >= tries[0] + 60])
+check(steady == 400 and min(b - a for a, b in zip(tries, tries[1:])) >= 30,
+      "D a save that keeps failing: tried every 30 s, 400 a minute", (steady, tries[:5]))
+check(env_line("HYPERLIQUID_SECRET_KEY") is None and len(hc._read_vault()["pending"]) == 1, "D …nothing written, the key still waits")
+late = [save_fails_until(60 + n)[1] for n in range(0, 31, 3)]
+check(None not in late and max(late) <= 3 * APP_TICK_S, "D …writable again: bound by the next try", late)
+print(f"     measured: a save that keeps failing {steady} a minute; writable again → bound at most {max(late):.0f} s")
 
 # ── H the cloud host ─────────────────────────────────────────────────────────────────────────────────────────────
 def host_keygen(n):
