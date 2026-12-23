@@ -336,6 +336,15 @@ for vid in BROKERS:
     after = [claim(ws, vid), get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"]]
     check(got == [7.0, 5, {}] and after == [[[], {}], 5], f"{vid}:…過了等待時間再按:平掉剩下的 2 口,那列拿掉,不會再扣一次", (got, after))
 
+    _, got = play(vid, PART + "real, refuse = rec._save_park_file, [True]\n"
+                  "def save(*a, **k):\n    if refuse[0]: raise PermissionError('locked')\n    return real(*a, **k)\nrec._save_park_file = save\n"
+                  "leg = {'symbol': contract, 'fill_qty': 2.0, 'status': 'filled'}\n"
+                  "if vid == 'president': rec._president_park_unfilled('TMF', leg, -2.0, acct())\n"
+                  "else: getattr(rec, '_' + vid + '_park')('TMF', leg, -2.0, {contract: acct()}, 'reduce')\n"
+                  "move(-2); p.zero_ledger_symbols({'TMF'}, venue=vid); rounds(2); refuse[0] = False; rounds(1); a = held()\nstart(); rounds(2)\n"
+                  "print(json.dumps([a, held(), parked(), sent, acct()]))", 10)
+    check(got == [0.0, 0.0, [], [-5], 5.0], f"{vid}:…那次平掉後停放檔寫不進去:不會再扣一次,帳本不變反向", got)
+
     # the user trades another month of the product in the same minutes (P2-3)
     con, other = BROKERS[vid][0], {"TMFK6": "TMFL6", "TM2611": "TM2612"}[BROKERS[vid][0]]
     TWO = (f"x = [2.0]; rec._president_nets = rec._capital_nets = rec._sinopac_nets = lambda root=None: {{contract: acct(), {other!r}: x[0]}}\n"

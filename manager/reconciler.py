@@ -1023,7 +1023,7 @@ def _capital_park(root, result, requested, base, intent=None, halted=False):
         _halt_unknown_booked(root, root, row, venue_traits.CAPITAL, key)
     if not unfilled and (row is None or row.get('halted')):
         # a halted row keeps its lots and baseline (as 統一's): the user is sorting it out
-        return _drop_rest(pending, root, _save_capital_pending) if (row or {}).get('rest') else row and _park_id(key, row)
+        return _drop_rest(pending, root, _save_capital_pending, CAPITAL_PENDING_PATH, venue_traits.CAPITAL, code, filled) if (row or {}).get('rest') else row and _park_id(key, row)
     if row is None or row.pop('halted', None):
         row = {'root': root, 'lots': 0.0, 'legs': (row or {}).get('legs', []), 'reads': [],
                'months_expected': None if base is None else dict(base)}
@@ -1555,7 +1555,7 @@ def _president_park_unfilled(sym, leg, requested, net_before):
         _halt_unknown_booked(sym, pid, row)
     if not unfilled and (row is None or row.get('halted')):
         if (row or {}).get('rest'):
-            _drop_rest(pending, pid, _save_pending_sent)
+            _drop_rest(pending, pid, _save_pending_sent, PENDING_SENT_PATH, venue_traits.PRESIDENT, pid, filled)
         return
     row = row or {'root': sym, 'productid': pid, 'lots': 0.0,
                   'net_expected': float(net_before), 'legs': [], 'reads': []}
@@ -1777,13 +1777,19 @@ def _moved_in_book(root, venue, row, moved):
         return moved
 
 
-def _drop_rest(pending, key, save):
-    """A close sent since filled in full: it closed the lots the kept rest (_unexplained_park) stood for."""
-    del pending[key]
+def _drop_rest(pending, key, save, path, venue, contract, filled):
+    """A close sent since filled in full: it closed the lots the kept rest (_unexplained_park) stood for. Refused by the
+    park file, the row stays but expects that fill: else the claim reads it as the rest's and books it again."""
+    row = pending.pop(key)
     try:
         save(pending)
-    except OSError as e:
-        logging.error(f"[reconciler] {key}: park file not saved ({e}) — what is left of the booked close stays parked")
+    except OSError:
+        if 'net_expected' in row:
+            row['net_expected'] += filled
+        else:
+            row['months_expected'][contract] = row['months_expected'].get(contract, 0.0) + filled
+        pending[key] = row
+        _park_saved(save, path, pending, key, venue, key)
 
 
 def _unexplained_park(pending, key, root, venue, contract, moved, lots, expected, net, park_id, ordernos, base):
@@ -2352,7 +2358,7 @@ def _sinopac_park(root, result, requested, base, intent=None, halted=False):
     elif booked is None:
         _halt_unknown_booked(root, root, row, venue_traits.SINOPAC, key)
     if not unfilled and (row is None or row.get('halted')):
-        return _drop_rest(pending, root, _save_sinopac_pending) if (row or {}).get('rest') else row and _park_id(key, row)
+        return _drop_rest(pending, root, _save_sinopac_pending, SINOPAC_PENDING_PATH, venue_traits.SINOPAC, code, filled) if (row or {}).get('rest') else row and _park_id(key, row)
     if row is None or row.pop('halted', None):
         row = {'root': root, 'lots': 0.0, 'legs': (row or {}).get('legs', []), 'reads': [],
                'months_expected': None if base is None else dict(base)}
