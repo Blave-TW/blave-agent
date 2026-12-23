@@ -464,7 +464,7 @@ def snap(env, book_months=None):   # as the real account libs answer: a dict, no
 A.get_positions = snap
 """)
 MONTH = "p._rebase_ledger_symbol('TMF', name, {'2027-01': 5.0})\n"
-ROWS = "\nprint(json.dumps([[r.get('still_open'), r.get('released')] for r in json.load(open('manager/order_errors.json')) if r.get('kind') == 'close_unconfirmed']))"
+ROWS = "\nprint(json.dumps([[r.get('still_open'), r.get('released'), 'still_open_at' in r and abs(r['still_open_at'] - T[0] * 1000) < 30 * 60000] for r in json.load(open('manager/order_errors.json')) if r.get('kind') == 'close_unconfirmed']))"
 for vid in BROKERS:
     for body, want, who in ((MONTH + "move(5); rounds(20)", True, "沒成交、還停著、部位還在:still_open"),
                             (MONTH + "rounds(20)", None, "成交了只是沒回報:不帶"),
@@ -473,9 +473,9 @@ for vid in BROKERS:
                             (MONTH + "move(5); A.get_positions = lambda env, **k: 1 / 0; rounds(20)", None, "快照讀不到:不帶"),
                             (MONTH + "move(5); at[0] = T[0]; rounds(20)", None, "快照是平倉那時候的:不帶")):
         _, got = failed(vid, SNAP + body + ROWS, mode="sent_only")
-        check(got == [[want, None]], f"{vid}:平倉沒回報,{who}", got)
+        check(got == [[want, None, want is True]], f"{vid}:平倉沒回報,{who}(帶 still_open_at 毫秒,別的都不帶)", got)
     _, got = failed(vid, SNAP + MONTH + "move(5); rounds(20)" + ROWS, mode="sent_only", added=True)
-    check(got == [[True, None]], f"{vid}:…加開的帳戶一樣", got)
+    check(got == [[True, None, True]], f"{vid}:…加開的帳戶一樣", got)
 GONE = ["long", "lots", "closed_by_hand"]
 for vid in BROKERS:
     for added in (False, True):
@@ -599,6 +599,13 @@ for vid in BROKERS:
     _, got = play(vid, HAND + CUT + "rounds(1); a = cut(8); at[0] = None; p._tw_parked_roots = lambda v: {'TMF'}; rounds(3); b = [list(sent), held()]\n"
                   "p._tw_parked_roots = lambda v: set(); rounds(2)\nprint(json.dumps([a, b, sent, held()]))", 10)
     check(got == [[True, 1], [[3], 5.0], [3], 8.0], f"{vid}:同標的還有沒回報的單:先不補帳,認領完才補", got)
+    # not to be told apart (nothing noted before that order), and the signal flips: the book's 5 closed, the new 3 opened, once
+    # each; the missed 3 and the new 3 cancel out on the account, and the exit sells or buys nothing of the user's 5
+    _, got = play(vid, HAND + CUT + "p.aggregate_portfolio = lambda *a, **k: {'TMF': {'side': 'long' if target[0] > 0 else 'short', 'size': float(abs(target[0])), 'asset_spec': {'type': 'futures_contracts'}, 'exchange': name, 'contributors': []}} if target[0] else {}\n"
+                  "p._beside_of = lambda symbol, diff=0.0: {'own': None, 'diff': diff}\n"
+                  "rounds(1); a = cut(8); at[0] = None; rounds(4); b = list(sent); target[0] = -3; rounds(4); c = [list(sent), held(), acct()]; target[0] = 0; rounds(4)\n"
+                  "print(json.dumps([a, b, c, sent, held(), acct()]))", 10)
+    check(got == [[True, 1], [3], [[3, -5, -3], 3.0, 5.0], [3, -5, -3], 0.0, 5.0], f"{vid}:買進 3 口沒記到又分不出來,訊號反手:平 5、開反向 3 各一次,出場不動用戶的 5 口", got)
 # 統一 answers 查無資料 twice by mistake after the start: not "no lots" (audit B5)
 _, got = play("president", HAND + CUT + "rounds(1); a = cut(8); at[0] = None; A.positions_from_no_data = lambda: not acct(); rounds(1); n = acct(); move(-n); rounds(3, 10); move(n); rounds(3)\n"
               "print(json.dumps([a, sent, held()]))", 10)
@@ -610,6 +617,9 @@ for vid in BROKERS:
         with open(os.path.join(ws, "lib", f"account_{vid}.py"), "a") as f:
             f.write("def get_query_started_at():\n    import time\n    return time.time() + 3600   # past the world's clock\n" + (
                 "" if vid == "capital" else "def position_rows():\n    return [{'root': 'TMF', 'productid': 'TMFK6', 'net': int(_st()['positions']['TMF']['size'])}]\n"))
+        if vid == "president":   # its last-order marker is in the order lib, which this world fakes
+            with open(os.path.join(ws, "lib", "order_president.py"), "a") as f:
+                f.write("def last_order_at(productid=None):\n    return 0\n")
         put(ws, "state/HALT", {"reason": "x"})
         press(ws)
         got = [get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"], book(ws, vid)]

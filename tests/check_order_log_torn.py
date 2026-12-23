@@ -255,14 +255,22 @@ check(got[:3] == ([], 400, {}), "⑤ exit missed, the user bought as much back: 
 
 
 def said(ws):
+    """Its rows: of their own kind (the pages print them as they are, not as an order that failed), nothing sent for them,
+    and no word that says everything of the bot's is closed."""
     rows_ = json.loads(w.raw(ws, "manager/order_errors.json") or b"[]")
-    return [r["symbol"] for r in rows_ if "暫時不開新倉" in r["error"]]
+    return [r["symbol"] for r in rows_ if "暫時不開新倉" in r["error"] and r.get("kind") == "entry_held_book_unclear"
+            and r.get("silent") is True and "平倉照送" not in r["error"] and r["error"].endswith("就自己平掉。")]
 
 
 got = missed([1], 300, keep=False, start="rounds(4)")
 check(got[:3] == ([], 400, {}) and said(got[4]) == ["BTCUSDT"], "⑥ nothing noted before the line (an update), the account holds more than the book: no entry, one row", (got, said(got[4])))
 got = missed([1], 300, keep=False, start=BACK)
 check(got[:3] == ([100.0], 500, {"BTCUSDT": 100.0}), "⑥ … the signal went out and came back: trades again", got)
+FLIP = "rounds(4); json.dump({'symbol': 'BTCUSDT', 'position': -1}, open('strategies/good/state.json', 'w')); rounds(4)"
+got = missed([1], 300, keep=False, start=FLIP)
+check(got[:3] == ([-100.0], 300, {"BTCUSDT": -100.0}), "⑥ … the signal flips: the new side goes out once at its own size, the missed lots are no part of it", got)
+got = missed([1], 300, keep=False, start=FLIP + "; json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w')); rounds(4)")
+check(got[:3] == ([-100.0, 100.0], 400, {}), "⑥ … and its exit: as much as it opened, what was missed is still there", got)
 got = missed([1], 300, keep=False, start="rounds(2); move(-400); rounds(2)")
 check(got[:3] == ([100.0], 100, {"BTCUSDT": 100.0}), "⑥ … or the user closed it all: bought", got)
 ws = w.make(accounts=ONE)
@@ -314,11 +322,15 @@ ws = w.make(accounts=ONE)
 r = w.run(ws, None, "rounds(2); f = 'state/book_check.json'; d = json.load(open(f)); d['rows']['ETHUSDT'] = pf._new_check_row('ETHUSDT', -5.0)\n"
           "json.dump(d, open(f + '.x', 'w')); os.replace(f + '.x', f); result = sorted(pf._load_book_check()['rows'])")
 check(r["result"] == ["ETHUSDT"], "⑤b a row 全部平倉 or close_symbol added while the reconciler runs: taken in", r)
-for lang, word in (("cn", "读不懂"), ("en", "can't be read")):
+for lang, word, held in (("cn", "读不懂", "就自己平掉。"), ("en", "can't be read", "that you didn't open.")):
     ws = w.make(accounts=ONE)
     w.put(ws, "state/reply_lang", lang)
+    w.put(ws, "acct_binance.json", 300)
     log(ws, HALF)
     check(word in str(w.rounds(ws, None, 1)["halt"]), f"② {lang}: it stops there too", lang)
+    w.run(ws, None, "resume(); rounds(4)")
+    errors = [r["error"] for r in json.loads(w.raw(ws, "manager/order_errors.json") or b"[]") if r.get("kind") == "entry_held_book_unclear"]
+    check(len(errors) == 1 and errors[0].endswith(held), f"⑥ {lang}: the held entry's row is whole (the file keeps 200 characters)", errors)
 
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

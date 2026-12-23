@@ -226,6 +226,32 @@ for body, user, noted, want, who in (
     got = missed(body, user, noted)
     check(got == want, f"成交少記一筆時按全部平倉,{who}", got)
 
+# …not to be told apart, and the signal flips: the new side nets into the missed lots on a one-way account. By the book from
+# there: one close, one entry, and an exit that never closes more than there is
+FLIP = """
+def signed(env, s, direction, qty, client_order_id=None, reduce_only=False):
+    if reduce_only and direction == "short" and acct() >= 0: raise RuntimeError("reduce-only refused: no short")
+    d = qty * (1 if direction == "long" else -1) * (-1 if reduce_only else 1)
+    move(d); sent.append(round(d, 9)); return {"executed_qty": qty, "avg_price": 100.0, "status": "filled"}
+O.place_market_order = signed
+p.aggregate_portfolio = lambda *a, **k: {"BTCUSDT": {"side": "long" if target[0] > 0 else "short", "size": abs(target[0]) * 100.0, "exchange": "binance", "contributors": []}} if target[0] else {}
+p._beside_of = lambda symbol, diff=0.0: {"own": None, "diff": diff}
+cut(8); rounds(3); start(); guard.release_memory_halt(); rounds(4); a = [list(sent), acct()]
+target[0] = -3; rounds(3); b = [list(sent), acct(), held()]
+target[0] = 0; rounds(4); print(json.dumps([a, b, sent, acct(), held()]))
+"""
+for user, out, end in ((5.003, [3.0], 8.003), (0, [], 0.0)):
+    ws = make(["binance"], seed={"binance": 5})
+    seed = get(ws, "manager/ledger_seed.json")
+    for r in seed["symbols"].values():
+        r["ts"] = (datetime.utcnow() - timedelta(minutes=1)).isoformat()
+    put(ws, "manager/ledger_seed.json", seed)
+    put(ws, "sim/binance.json", {"positions": {"BTCUSDT": {"side": "long", "size": 5 + user}}})
+    r = subprocess.run([sys.executable, "-c", HEAD.replace('"size": acct() * 100.0}', '"size": acct() * 100.0, "qty": acct()}') + CUTS + FLIP], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
+    got = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-900:]
+    check(got == [[[3.0], 8 + user], [[3.0, -5.0, -3.0], user, 3.0], [3.0, -5.0, -3.0, *out], end, 0.0],
+          f"加碼 3 沒記到又分不出來、用戶自己有 {user},訊號反手:平帳本的 5、開反向 3 各一次,出場不多平", got)
+
 # what the pages get
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime"))
 import portfolio_reporter as pr  # noqa: E402

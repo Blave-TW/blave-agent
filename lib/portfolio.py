@@ -919,8 +919,8 @@ def _hand_wired_held(venue, symbol, b, told_at):
 def mark_park_released(pid, filled):
     """The order_errors rows of a park that was settled get released / filled, so the pages
     stop painting 暫停開倉 for it and the platform logs the release (P3). A TW broker's close_unconfirmed
-    row only gets still_open: released, the pages would drop the line that sends the user to the broker.
-    Best-effort."""
+    row only gets still_open, and still_open_at = when that was found (UTC, epoch ms: the platform tells a late report by
+    it): released, the pages would drop the line that sends the user to the broker. Best-effort."""
     still = set() if filled else _still_open('park_id', {pid})
     try:
         path = 'manager/order_errors.json'
@@ -935,6 +935,8 @@ def mark_park_released(pid, filled):
                 r.update(released=True, released_at=now, filled=bool(filled))
             if (tw_close or r.get('close_all') is True) and r.get('symbol') in still:
                 r['still_open'] = True
+                if tw_close:
+                    r.setdefault('still_open_at', int(time.time() * 1000))
         tmp = f'{path}.{os.getpid()}.tmp'
         with open(tmp, 'w') as f:
             json.dump(_keep_order_error_rows(rows), f, indent=2)
@@ -3769,7 +3771,7 @@ _BAD_LINE_REASON = {
     'zh': "成交紀錄有一行讀不懂，帳本可能少記一筆，自動下單已暫停。"
           "到交易所或券商核對部位，再按「啟動下單」。",
     'cn': "成交记录有一行读不懂，账本可能少记一笔，自动下单已暂停。"
-          "到交易所或券商核对仓位，再按「启动下单」。",
+          "到交易所或券商核对部位，再按“启动下单”。",
     'en': "One line of the fill log can't be read, so the book may be missing a fill and trading is paused. "
           "Check your positions at the exchange or broker, then press Start Trading."}
 
@@ -4219,11 +4221,14 @@ def _restore_fill(symbol, venue, b, bot, row, held_row):
     guard.audit('ledger_fill_restored', symbol=symbol, venue=venue, before=qty, after=bot, own=row['own'], seen=row['left'])
 
 
-_BOOK_UNCLEAR = {
-    'zh': "暫時不開新倉：成交紀錄有一行讀不懂，分不出帳戶裡哪些部位是 Blave 的。平倉照送。這個訊號出場後自動恢復。",
-    'cn': "暂时不开新仓：成交记录有一行读不懂，分不出账户里哪些仓位是 Blave 的。平仓照送。这个信号出场后自动恢复。",
-    'en': "No new entries for now: one line of the fill log can't be read, and which of the account's positions are Blave's "
-          "can't be told. Closes still go out. It resumes once this signal exits."}
+KIND_BOOK_UNCLEAR = 'entry_held_book_unclear'   # not an order the exchange refused: the pages print the sentence as it is
+_BOOK_UNCLEAR = {   # the file keeps 200 characters
+    'zh': "暫時不開新倉，到這個訊號出場為止。成交紀錄有一行讀不懂，可能漏記一筆。"
+          "出場後，漏記的那筆會留在帳戶裡，Blave 不會平。這個標的剩下不是你開的，就自己平掉。",
+    'cn': "暂时不开新仓，到这个信号出场为止。成交记录有一行读不懂，可能漏记一笔。"
+          "出场后，漏记的那笔会留在账户里，Blave 不会平。这个标的剩下不是你开的，就自己平掉。",
+    'en': "No new entries until this signal exits: a fill log line can't be read. After the exit, Blave won't close a fill it "
+          "missed. Close anything left of this symbol that you didn't open."}
 
 
 def _tell_book_unclear(symbol, venue):
@@ -4237,7 +4242,7 @@ def _tell_book_unclear(symbol, venue):
     _save_book_check(before)
     guard.audit('entry_held_book_unclear', symbol=symbol, venue=venue)
     # silent: the page shows it; the platform has no words for it and would send it as an order the exchange refused
-    _record_order_error(symbol, venue, _BOOK_UNCLEAR[_machine_lang()], extra={'silent': True})
+    _record_order_error(symbol, venue, _BOOK_UNCLEAR[_machine_lang()], extra={'kind': KIND_BOOK_UNCLEAR, 'silent': True})
 
 
 def _write_bad_lines(known):
