@@ -1770,6 +1770,7 @@ function upPillBusy(btn) {
   }
   const opened = btn.id === "up-rail" && typeof paneSt !== "undefined" && paneSt.side.off;
   if (opened) paneToggle("side", false);
+  if (typeof sfWhy === "function") sfWhy("");   // 同一個位置只留新的一句(stratflags.js)
   busyTell(busySlot("up-pill-why", anchor), "update");
   if (opened) $("up-pill").focus();   // 圓鈕跟著細軌藏起來了:焦點接到列裡那顆,不掉到 BODY
 }

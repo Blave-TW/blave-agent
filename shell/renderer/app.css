@@ -986,6 +986,7 @@ body.resizing * { cursor: col-resize !important; }
 .foot-row .up-pill:not(.is-icon)::before { inset: -9px -1px; }
 /* 回合中按更新的原因句:出在列的上方(插在 #foot-why 後面),左緣對齊齒輪圖示 */
 .ws-foot .busy-why { margin: 0 0 var(--space-4); padding-left: var(--space-6); text-align: left; white-space: normal; }
+.ws-foot #sf-why:empty { margin: 0; }   /* 旗標或資料夾太多沒存成那句(stratflags.js):容器一直在、讀屏才念得到第一次,空的不佔高 */
 /* 細軌底部:更新圓鈕、它下面齒輪,間距 16;沒有更新時齒輪自己釘底 */
 .rail-bot { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: var(--space-16); }
 .rail-bot .rail-btn .ic { stroke-width: 1.75; }   /* 細軌的齒輪跟列裡那顆同一個圖示 */

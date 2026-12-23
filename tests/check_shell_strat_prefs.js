@@ -42,9 +42,9 @@ try {
   r = ctx.set({ stratOrder: [] });
   ok("① 空陣列合法 = 清掉自訂順序", r.stratOrder.length === 0 && JSON.stringify(r.stratFlags) === '{"a":1}');
   const before = read(path.join(TMP, "ui-prefs.json"));
-  for (const bad of [null, "x", [], { stratOrder: "a,b", stratFlags: [1] }, { stratOrder: Array.from({ length: 201 }, (_, i) => "s" + i) }]) ctx.set(bad);
-  ok("① 壞 patch(null / 字串 / 陣列 / 形狀錯 / 超過 200 筆)一律不寫", read(path.join(TMP, "ui-prefs.json")) === before);
-  ok("① 讀取清洗:>200 筆 → [];flags 非物件 → {}", ctx.clean({ stratOrder: Array.from({ length: 201 }, (_, i) => "s" + i), stratFlags: [1] }).stratOrder.length === 0
+  for (const bad of [null, "x", [], { stratOrder: "a,b", stratFlags: [1] }, { stratOrder: Array.from({ length: 1001 }, (_, i) => "s" + i) }]) ctx.set(bad);
+  ok("① 壞 patch(null / 字串 / 陣列 / 形狀錯 / 超過 1000 筆)一律不寫", read(path.join(TMP, "ui-prefs.json")) === before);
+  ok("① 讀取清洗:>1000 筆 → [];flags 非物件 → {}", ctx.clean({ stratOrder: Array.from({ length: 1001 }, (_, i) => "s" + i), stratFlags: [1] }).stratOrder.length === 0
     && two(ctx.clean({ stratOrder: ["a"], stratFlags: "x" })) === '{"stratOrder":["a"],"stratFlags":{}}' && JSON.stringify(ctx.clean(42)) === EMPTY);
   // ── ① 資料夾 ──
   const G = (folders, map, v) => ({ ...(v === undefined ? {} : { v }), folders, map });
@@ -58,15 +58,15 @@ try {
     && cg(G([{ id: "fok0001", name: "a", emoji: null }], {})).folders.length === 1);
   const many = Array.from({ length: 25 }, (_, i) => ({ id: "fid" + String(i).padStart(4, "0"), name: "n" + i, emoji: null }));
   ok("① folders 超過 20:截到 20,不整包失效", cg(G(many, {})).folders.length === 20 && cg(G(many, {})).folders[19].id === "fid0019");
-  const bigMap = {}; for (let i = 0; i < 250; i++) bigMap["s" + i] = "fid0000";
-  ctx.NAMES = Array.from({ length: 150 }, (_, i) => "s" + (i * 2));   // 偶數那 125 支在 0..249 裡
+  const bigMap = {}; for (let i = 0; i < 1250; i++) bigMap["s" + i] = "fid0000";
+  ctx.NAMES = Array.from({ length: 650 }, (_, i) => "s" + (i * 2));   // 偶數那 625 支在 0..1249 裡
   let mp = cg(G(many.slice(0, 1), bigMap)).map;
-  ok("① map 超過 200:先丟不在 stratNames() 的鍵(其餘全留)", Object.keys(mp).length === 125 && Object.keys(mp).every((k) => Number(k.slice(1)) % 2 === 0), Object.keys(mp).length);
+  ok("① map 超過 1000:先丟不在 stratNames() 的鍵(其餘全留)", Object.keys(mp).length === 625 && Object.keys(mp).every((k) => Number(k.slice(1)) % 2 === 0), Object.keys(mp).length);
   ctx.NAMES = [];
   mp = cg(G(many.slice(0, 1), bigMap)).map;
-  ok("① map 超過 200、stratNames() 讀不到目錄(回 []):跳過名單過濾、直接截到 200(不清光歸屬)", Object.keys(mp).length === 200 && mp.s0 === "fid0000");
-  ctx.NAMES = Array.from({ length: 220 }, (_, i) => "s" + i);
-  ok("① map 超過 200、名單內也超過:截到 200", Object.keys(cg(G(many.slice(0, 1), bigMap)).map).length === 200);
+  ok("① map 超過 1000、stratNames() 讀不到目錄(回 []):跳過名單過濾、直接截到 1000(不清光歸屬)", Object.keys(mp).length === 1000 && mp.s0 === "fid0000");
+  ctx.NAMES = Array.from({ length: 1220 }, (_, i) => "s" + i);
+  ok("① map 超過 1000、名單內也超過:截到 1000", Object.keys(cg(G(many.slice(0, 1), bigMap)).map).length === 1000);
   ok("① 收合狀態:兩個視角各一份,只收資料夾 id 與 _u、去重", JSON.stringify(ctx.clean({ stratGroupsCollapsed: { local: ["fok0001", "_u", "fok0001", "x", 3], cloud: "no", other: ["fok0001"] } }).stratGroupsCollapsed) === '{"local":["fok0001","_u"],"cloud":[]}');
   // 寫入端的 emoji 驗證:檔內那份是舊版看不懂的值(🪙 不在清單)
   fs.writeFileSync(path.join(TMP, "ui-prefs.json"), JSON.stringify({ pdfDir: "/x/y", stratOrder: ["b"], stratGroups: G([{ id: "fkeep01", name: "留著", emoji: "🪙" }, { id: "fchg001", name: "改了", emoji: "⭐" }], { b: "fkeep01" }, 1) }));
@@ -112,10 +112,10 @@ try {
   ok("④ 雲端 tab 重建後焦點接回同名那一列的同一顆鈕(名字鈕或旗標鈕;逐列比名字,不拼 selector)",
     /const ae = document\.activeElement, aw = ae && box\.contains\(ae\) \? ae\.closest\("\.strat-wrap"\) : null, ah = /.test(paint) && paint.indexOf("const keep =") < paint.indexOf('box.textContent = ""')
     && /if \(keep\) \{ const w = \[\.\.\.box\.querySelectorAll\(":scope > \.strat-wrap"\)\]\.find\(\(r\) => r\.dataset\.name === keep\.name\), b = w && w\.querySelector\(keep\.cls\); if \(b\) b\.focus\(\); \}/.test(paint));
-  ok("④ cloud.js:snapshot 帶 strat_order / strat_flags(fail-soft、1–6、≤200),進 summaryKey(偏好改了也推)",
+  ok("④ cloud.js:snapshot 帶 strat_order / strat_flags(fail-soft、1–6、≤1000),進 summaryKey(偏好改了也推)",
     /strat_order: prefOrder\(b\.strat_order\),\n\s*strat_flags: prefFlags\(b\.strat_flags\),/.test(read(path.join(SHELL, "cloud.js")))
-    && /const prefOrder = \(v\) => \(Array\.isArray\(v\) \? v\.filter\(\(n\) => typeof n === "string" && n\)\.slice\(0, 200\) : \[\]\);/.test(read(path.join(SHELL, "cloud.js")))
-    && /Number\.isInteger\(x\) && x >= 1 && x <= 6\)\.slice\(0, 200\)\) : \{\}\);/.test(read(path.join(SHELL, "cloud.js"))) && /JSON\.stringify\(s\.strat_order \|\| null\), JSON\.stringify\(s\.strat_flags \|\| null\),/.test(read(path.join(SHELL, "cloud.js"))));
+    && /const prefOrder = \(v\) => \(Array\.isArray\(v\) \? v\.filter\(\(n\) => typeof n === "string" && n\)\.slice\(0, PREF_ROWS_MAX\) : \[\]\);/.test(read(path.join(SHELL, "cloud.js")))
+    && /Number\.isInteger\(x\) && x >= 1 && x <= 6\)\.slice\(0, PREF_ROWS_MAX\)\) : \{\}\);/.test(read(path.join(SHELL, "cloud.js"))) && /JSON\.stringify\(s\.strat_order \|\| null\), JSON\.stringify\(s\.strat_flags \|\| null\),/.test(read(path.join(SHELL, "cloud.js"))));
   { const { interpret } = require(path.join(SHELL, "cloud.js"));
     const body = (o) => ({ machine: { state: "running" }, portfolio: {}, portfolio_stale: false, strategies_summary: [], ...o });
     const a = interpret({ status: 200, body: body({ strat_order: ["a", 3, "", "b"], strat_flags: { a: 2, b: 9, c: "1" },

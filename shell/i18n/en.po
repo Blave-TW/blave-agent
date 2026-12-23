@@ -4713,6 +4713,10 @@ msgstr "Ice cyan"
 msgid "side.flagC3"
 msgstr "Purple"
 
+# 雲端側欄:api 說旗標或資料夾太多、沒存(rejected)
+msgid "side.prefsFull"
+msgstr "Too many strategies have flags or folders, so this wasn’t saved. Remove some and try again."
+
 msgid "side.moved"
 msgstr "Moved to position {n}"
 

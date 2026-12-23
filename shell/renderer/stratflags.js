@@ -112,7 +112,7 @@ const SF_LOCAL = {
 /* ── 雲端 tab:api 狀態信封的 strat_order / strat_flags 上面疊一層記憶體覆蓋(SFC.over)。
    本機剛改的值在寫回成功、而且主行程那份信封已經換上(值相同,或之後又抓過一次)之前都以覆蓋為準——
    否則下一次重畫會讀到舊信封、旗標跳回去。寫失敗 / 舊 api 不收:覆蓋留到換帳號為止(fail-soft)。 */
-const SFC = { epoch: undefined, owner: null, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, held: false, groupsRev: 0 };
+const SFC = { epoch: undefined, owner: null, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, whyTimer: null, held: false, groupsRev: 0 };
 const SFC_KEYS = { order: "strat_order", flags: "strat_flags", groups: "strat_groups" };
 function sfCloudPrefs(snap) {
   const ep = snap ? snap.epoch : undefined;
@@ -140,32 +140,52 @@ function sfCloudSave(key) {
   sfCloudArm(SF_SAVE_MS, false);
 }
 function sfCloudArm(ms, retry) { clearTimeout(SFC.timer); SFC.timer = setTimeout(() => sfCloudFlush(retry), ms); }
-/* 送出的是修剪過的副本(api 與主行程都只收 ≤200;網頁或 agent 刪掉的策略留下的舊旗標名會把它撐爆、之後永遠 BAD);覆蓋本身不動,比對用原物件。
-   旗標與資料夾歸屬只在清單完整時濾掉不存在的名字(主機停機、清單讀不全時濾會吃掉真的歸屬);順序來自畫面上的列,只截長度 */
+const SF_ROWS_MAX = 1000;   // = cloud.js PREF_ROWS_MAX
+/* 旗標與資料夾歸屬沒超過 SF_ROWS_MAX 就原樣送(= 網頁 trimMap):agent 剛放進資料夾的新策略要等下一輪回報才進名單,照名單濾會把它踢出去。
+   超過才丟掉不在名單上的(名單讀不全時不丟),不截斷:還是太多由 sfCloudFlush 退回、講一聲。順序來自畫面上的列,只截長度(api 也是)。覆蓋本身不動,比對用原物件 */
 function sfCloudTrim(k, v) {
-  if (k === "order") return v.slice(0, 200);
-  const names = SFC.names, keep = (o) => Object.fromEntries(Object.entries(o).filter(([n]) => !names || names.has(n)).slice(0, 200));
+  if (k === "order") return v.slice(0, SF_ROWS_MAX);
+  const names = SFC.names, keep = (o) => (!names || Object.keys(o).length <= SF_ROWS_MAX ? o : Object.fromEntries(Object.entries(o).filter(([n]) => names.has(n))));
   return k === "groups" ? { v: 1, folders: v.folders, map: keep(v.map) } : keep(v);
 }
 // 回 promise:resolve 成主行程的回覆(沒送或換了人 = null),agent 寫入前的 begin 要等它
 function sfCloudFlush(retry) {
-  const p = { epoch: SFC.epoch, owner: SFC.owner }, sent = {}, ep = SFC.epoch;
-  // 清單讀不全、歸屬超過 200 筆:截斷會吃掉真的歸屬,這包不送資料夾,留著等下一次寫入(那時清單齊了才修剪)
-  const held = !SFC.names && SFC.dirty.has("groups") && Object.keys(SFC.over.groups.map || {}).length > 200;
-  SFC.dirty.forEach((k) => { if (held && k === "groups") return; sent[k] = SFC.over[k]; p[SFC_KEYS[k]] = sfCloudTrim(k, SFC.over[k]); });
-  SFC.dirty.clear(); if (held) SFC.dirty.add("groups");
+  const p = { epoch: SFC.epoch, owner: SFC.owner }, sent = {}, ep = SFC.epoch, full = [];
+  SFC.dirty.forEach((k) => { const v = sfCloudTrim(k, SFC.over[k]);
+    if (k !== "order" && Object.keys(k === "groups" ? v.map : v).length > SF_ROWS_MAX) { full.push(k); return; }   // 主行程與 api 都不收:跟 api 說太多同一個下場
+    sent[k] = SFC.over[k]; p[SFC_KEYS[k]] = v; });
+  SFC.dirty.clear(); if (full.length) sfCloudRefused(full);
   if (!Object.keys(sent).length) return Promise.resolve(null);
   return Promise.resolve(window.blave.cloudStratPrefsSet(p)).then((r) => {
     if (!r || ep !== SFC.epoch) return null;
     const live = Object.keys(sent).filter((k) => SFC.over[k] === sent[k]);   // 送出之後又改過的鍵換了新物件、下一包已排好:不放手、不補送
+    const no = live.filter((k) => Array.isArray(r.rejected) && r.rejected.indexOf(SFC_KEYS[k]) >= 0);
+    if (no.length) sfCloudRefused(no);
     // groupsOff = 舊 api 收了順序／旗標、丟掉資料夾:資料夾不標已同步,否則下一輪輪詢會把覆蓋清掉、資料夾消失
-    if (r.ok === true) { live.forEach((k) => { if (!(k === "groups" && r.groupsOff)) SFC.syncedAt[k] = Date.now(); }); return r; }
+    if (r.ok === true) { live.forEach((k) => { if (no.indexOf(k) < 0 && !(k === "groups" && r.groupsOff)) SFC.syncedAt[k] = Date.now(); }); return r; }
     if (retry || (r.code !== "RATE_LIMITED" && r.code !== "FAIL") || !live.length) return r;
     const pending = SFC.dirty.size > 0;   // 已有一包排著:併進去,不把它延後
     live.forEach((k) => SFC.dirty.add(k));
     if (!pending) sfCloudArm(SF_RETRY_MS, true);
     return r;
   }, () => null);
+}
+const SF_WHY_MS = 6000;
+// 側欄底部那一句(index.html #sf-why,跟「回合中按更新」同一個位置):空字串 = 收掉。滑鼠停在上面先不收
+function sfWhy(text) {
+  const p = $("sf-why");
+  clearTimeout(SFC.whyTimer); p.onmouseleave = null;
+  p.textContent = text;
+  if (!text) return;
+  busyQuiet($("up-pill-why"));   // 同一個位置只留新的一句(反過來在 app.js upPillBusy)
+  SFC.whyTimer = setTimeout(() => { if (p.matches(":hover")) p.onmouseleave = () => sfWhy(""); else sfWhy(""); }, SF_WHY_MS);
+}
+/* api 說太多、沒存的那幾欄(只有旗標與資料夾會;送出之後沒再改過的才到這裡):覆蓋拿掉、畫面退回存著的,講一聲(網頁工作頁是 toast,同一句) */
+function sfCloudRefused(keys) {
+  keys.forEach((k) => { delete SFC.over[k]; delete SFC.syncedAt[k]; if (k === "groups") SFC.groupsRev++; });
+  sfWhy(t("side.prefsFull"));
+  if (typeof ENV !== "undefined") { if (ENV.sig) ENV.sig.side = null; ENV.cloudDirty = true; }
+  if (typeof trPollSoon === "function") trPollSoon(0);
 }
 function sfCloudForget(name) {
   const c = SFC.cur;
@@ -201,7 +221,7 @@ const SG_AGENT = { local: null, cloud: null, scroll: { local: false, cloud: fals
 async function sgAgentBegin(env) {
   if (sgEditing()) return { ok: false };   // 資料夾名稱框(新增／改名)或策略改名列開著:用戶正在打字,這次 busy、agent 稍後重送(0.1.69 實測 shots 03)
   if (env === "cloud") {
-    // 資料夾有還沒送出的(含清單讀不全被 held 住的):用戶那包先走,這次回 busy、agent 重送
+    // 資料夾有還沒送出的:用戶那包先走,這次回 busy、agent 重送
     if (SFC.dirty.has("groups")) return { ok: false };
     clearTimeout(SFC.timer); SFC.timer = null;   // 429／連不上之後排著的補送:等 agent 寫完才送會把它蓋掉
     if (SFC.dirty.size) { const r = await sfCloudFlush(false); if (!r || r.ok !== true) return { ok: false }; }

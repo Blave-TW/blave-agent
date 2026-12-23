@@ -4,7 +4,7 @@
 // 套用動作的規則跟 api openclaw/agent_strategies.py `_apply_strat_group_ops` 同一套,tests/check_shell_strat_agent.js 拿同一組測資比兩邊。
 const crypto = require("crypto");
 
-const OPS_MAX = 50, STRATS_PER_OP_MAX = 500, FOLDERS_MAX = 20, NAME_MAX = 20, MAP_MAX = 200, KEY_MAX = 200, KNOWN_MAX = 500;
+const OPS_MAX = 50, STRATS_PER_OP_MAX = 500, FOLDERS_MAX = 20, NAME_MAX = 20, MAP_MAX = 1000, KEY_MAX = 200, KNOWN_MAX = 500;
 const ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz";
 const BODY_MAX = 64 * 1024;
 const TOTAL_MS = 20000;   // 含排隊、refresh、begin、flush、POST;lib 那邊等 30 秒,不會在 lib 講沒寫成之後才寫進去
@@ -162,7 +162,7 @@ function createStratAgent(o) {
     const names = list.map((s) => s.name);
     const { ops, unknown } = resolveOps(j.ops, new Set(names));
     if (!ops.length) return { status: 200, body: { ok: true, view: "cloud", strat_groups: snap.strat_groups, unknown } };
-    // 清單讀不全時不帶 known:api 拿它修剪 map,只缺摘要的策略的歸屬會被刪掉(稽核 N1);超過 200 由 api 回 MAP_FULL
+    // 清單讀不全時不帶 known:api 拿它修剪 map,只缺摘要的策略的歸屬會被刪掉(稽核 N1);超過 MAP_MAX 由 api 回 MAP_FULL
     const known = !snap.strategies_partial && names.length <= KNOWN_MAX && names.every((n) => n && n.length <= KEY_MAX) ? names : null;
     const win = o.win();
     // 等畫面回 begin 時不佔 cloud.js 的 prefsChain:畫面送出排著的修改要經它

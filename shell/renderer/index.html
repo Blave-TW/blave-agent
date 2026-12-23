@@ -124,6 +124,7 @@
       <!-- 左下角一列(spec sidebar-conversion-2026-11-10 §2):靠左依序 齒輪、手機、帳號那一格、更新;缺的往左補,右邊留白。
            #foot-why 是更新回合中原因句的錨點:句子插在它後面、列的上方,列本身不動(§6.4)。手機與帳號那一格由 promptslot.js／app.js sidePaint 畫 -->
       <div class="ws-foot">
+        <p class="busy-why" id="sf-why" role="status" aria-live="polite"></p>
         <div id="foot-why" hidden></div>
         <div class="foot-row" id="foot-row">
           <button class="ic-btn" id="ws-conn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="side-menu"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>

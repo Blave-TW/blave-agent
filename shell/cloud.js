@@ -62,10 +62,12 @@ const MACHINE_STATES = ["none", "starting", "running", "stopped"];
 
 /* 回應 → 畫面用的狀態(純函式)。code:
      OK | NO_LOGIN(沒登入 Blave)| NO_APP_SECRET(舊登入,要重新登入)| REVOKED(憑證被撤銷)| RATE_LIMITED | OFFLINE | BAD_RESPONSE */
-// 側欄偏好的清法(狀態信封讀進來、寫回後補進 snapshot 共用):名字非空字串、旗標 1–6 的整數、各 ≤200
-const prefOrder = (v) => (Array.isArray(v) ? v.filter((n) => typeof n === "string" && n).slice(0, 200) : []);
+// 側欄順序、旗標、資料夾歸屬各收幾筆:= api openclaw/agent_strategies.py `_STRAT_ORDER_MAX`(tests/check_web_desktop_parity.js 釘著)
+const PREF_ROWS_MAX = 1000;
+// 側欄偏好的清法(狀態信封讀進來、寫回後補進 snapshot 共用):名字非空字串、旗標 1–6 的整數、各 ≤PREF_ROWS_MAX
+const prefOrder = (v) => (Array.isArray(v) ? v.filter((n) => typeof n === "string" && n).slice(0, PREF_ROWS_MAX) : []);
 const prefFlags = (v) => (v && typeof v === "object" && !Array.isArray(v)
-  ? Object.fromEntries(Object.entries(v).filter(([, x]) => Number.isInteger(x) && x >= 1 && x <= 6).slice(0, 200)) : {});
+  ? Object.fromEntries(Object.entries(v).filter(([, x]) => Number.isInteger(x) && x >= 1 && x <= 6).slice(0, PREF_ROWS_MAX)) : {});
 /* 側欄策略資料夾 strat_groups(spec strategy-sidebar-folders §3、§10):權威是 api,這裡只驗形狀——emoji 是 null 或 ≤8 個 UTF-16 單位,
    不比對 72 個的清單(api 放寬清單時舊版照收、原樣送回,不改壞別人的資料)。api 還沒回這個 key = 空結構 */
 const PREF_GROUP_ID_RE = /^f[0-9a-z]{6,12}$/;
@@ -81,7 +83,7 @@ function prefGroups(v) {
     ids.add(f.id); out.folders.push({ id: f.id, name: f.name, emoji: prefEmoji(f.emoji) });
   }
   const m = v.map && typeof v.map === "object" && !Array.isArray(v.map) ? v.map : {};
-  for (const [k, id] of Object.entries(m).filter(([k, id]) => k && k.length <= 200 && typeof id === "string" && ids.has(id)).slice(0, 200)) out.map[k] = id;
+  for (const [k, id] of Object.entries(m).filter(([k, id]) => k && k.length <= 200 && typeof id === "string" && ids.has(id)).slice(0, PREF_ROWS_MAX)) out.map[k] = id;
   return out;
 }
 // 寫回前的形狀檢查(sendStratPrefs):不清洗、只判送不送——送出的值必須跟 renderer 手上那份一模一樣
@@ -90,7 +92,7 @@ function groupsShapeOk(g) {
   if (!Array.isArray(g.folders) || g.folders.length > 20) return false;
   if (!g.folders.every((f) => f && typeof f === "object" && typeof f.id === "string" && typeof f.name === "string" && (f.emoji === null || prefEmoji(f.emoji) === f.emoji))) return false;
   const m = g.map;
-  return !!m && typeof m === "object" && !Array.isArray(m) && Object.keys(m).length <= 200 && Object.entries(m).every(([k, id]) => k && k.length <= 200 && typeof id === "string");
+  return !!m && typeof m === "object" && !Array.isArray(m) && Object.keys(m).length <= PREF_ROWS_MAX && Object.entries(m).every(([k, id]) => k && k.length <= 200 && typeof id === "string");
 }
 
 function interpret(res) {
@@ -494,9 +496,9 @@ function createCloudHost(opts) {
   const hostMoved = (res) => !!res && res.status === 409 && !!res.body && res.body.error_code === "HOST_CHANGED";
   async function sendStratPrefs(p) {
     const body = {};
-    if (p && Array.isArray(p.strat_order) && p.strat_order.length <= 200 && p.strat_order.every((n) => typeof n === "string" && n && n.length <= 200)) body.strat_order = p.strat_order;
+    if (p && Array.isArray(p.strat_order) && p.strat_order.length <= PREF_ROWS_MAX && p.strat_order.every((n) => typeof n === "string" && n && n.length <= 200)) body.strat_order = p.strat_order;
     const f = p && p.strat_flags;
-    if (f && typeof f === "object" && !Array.isArray(f) && Object.keys(f).length <= 200
+    if (f && typeof f === "object" && !Array.isArray(f) && Object.keys(f).length <= PREF_ROWS_MAX
       && Object.entries(f).every(([k, v]) => k && k.length <= 200 && Number.isInteger(v) && v >= 1 && v <= 6)) body.strat_flags = f;
     if (p && groupsShapeOk(p.strat_groups)) body.strat_groups = p.strat_groups;
     if (!Object.keys(body).length) return { ok: false, code: "BAD" };
@@ -508,10 +510,13 @@ function createCloudHost(opts) {
     // 這個帳號的 api 還不收資料夾:只拿掉 groups,順序與旗標照寫;資料夾留在畫面的記憶體到換帳號
     if (groupsPrefsOff === whoOf(c)) { delete body.strat_groups; if (!Object.keys(body).length) return { ok: false, code: "UNSUPPORTED" }; }
     let res = null;
-    try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, ...body, ...claim() }); } catch (_) { /* 連不上 */ }
+    // strat_prefs_max:跟 api 說這一版讀得到這麼多筆。沒帶的(舊版只讀 200 筆),api 會把它沒看到的補回去,刪掉的也會跑回來
+    try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, ...body, strat_prefs_max: PREF_ROWS_MAX, ...claim() }); } catch (_) { /* 連不上 */ }
     let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
     if (whoOf(cur) !== whoOf(c)) return { ok: false, code: "NO_LOGIN" };
     if (hostMoved(res)) refresh(true).catch(() => {});   // 不是這台了、沒寫:現在就換信封,畫面丟掉上一台的覆蓋
+    // 太多、api 沒存的欄:別欄照存時 200 帶 rejected 與那一欄現在存著的值;只送這一欄時 400 帶 rejected。畫面照它退回、講一聲
+    const no = res && res.body && Array.isArray(res.body.rejected) ? res.body.rejected.filter((k) => k in body) : [], rejected = no.length ? { rejected: no } : {};
     /* 舊 api 兩種反應(spec §3 舊 api):只帶 groups → 400 BAD_CURRENCY(它看不到任何認得的欄);帶了順序或旗標 → 200、靜默丟掉 groups、回應沒有 strat_groups。
        兩種都只關資料夾寫回、不必重送。順序或旗標也被 BAD_CURRENCY 擋 = 更舊、連那兩欄都不收的 api,照舊整個關掉 */
     if (res && res.status === 400 && res.body && res.body.error_code === "BAD_CURRENCY") {
@@ -520,7 +525,7 @@ function createCloudHost(opts) {
       return { ok: false, code: "UNSUPPORTED" };
     }
     // 其餘 4xx(壞結構 BAD_STRAT_GROUPS 之類)是內容被拒,補送同一包也一樣:REJECTED 不補;429 與 5xx / 連不上才補(同網頁寫回)
-    if (!res || res.status !== 200) return { ok: false, code: res && res.status === 429 ? "RATE_LIMITED" : res && res.status >= 400 && res.status < 500 ? "REJECTED" : "FAIL" };
+    if (!res || res.status !== 200) return { ok: false, code: res && res.status === 429 ? "RATE_LIMITED" : res && res.status >= 400 && res.status < 500 ? "REJECTED" : "FAIL", ...rejected };
     const got = res.body && typeof res.body === "object" ? res.body : {};
     const groupsOff = "strat_groups" in body && !("strat_groups" in got);
     if (groupsOff) groupsPrefsOff = whoOf(c);
@@ -532,7 +537,7 @@ function createCloudHost(opts) {
       if (body.strat_groups && !groupsOff) snap.strat_groups = prefGroups(got.strat_groups);
       emit();
     }
-    return groupsOff ? { ok: true, code: "OK", groupsOff: true } : { ok: true, code: "OK" };
+    return { ok: true, code: "OK", ...(groupsOff ? { groupsOff: true } : {}), ...rejected };
   }
 
   /* agent 分資料夾(spec agent-strat-folders §4.3 雲端視角):動作交給 api 套用(_apply_strat_group_ops,跟機器端點同一把鎖)。
