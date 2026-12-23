@@ -10496,7 +10496,8 @@ function trCloseRed(e, nowMs) {
    unx = trUnxMode:帳戶對不上時換句,事件列只留事實,部位表只換對不上的那一家;red 只給部位表 */
 function trCloseRowText(e, nowMs, unx) {
   if (!e || typeof e !== "object") return null;
-  if (nowMs != null && unx !== "here" && trCloseNotFilled(e) && !trCloseRowGone(e)) { const s = t("tr.ov.evUnconfirmedReleasedCloseAllOpen"); return { head: s, note: null, code: null, tip: null, red: true, line: s }; }
+  // 該收掉的只講沒有成交,不退回「還沒回報」那句:已經查到了
+  if (nowMs != null && unx !== "here" && trCloseNotFilled(e)) { const gone = trCloseRowGone(e), s = t(gone ? "tr.ov.evUnconfirmedReleasedCloseAllNone" : "tr.ov.evUnconfirmedReleasedCloseAllOpen"); return { head: s, note: null, code: null, tip: null, red: !gone, line: s }; }
   const mode = nowMs == null || unx === "here" ? unx : null;
   const raw = String(e.error || e.message || ""), lapsed = nowMs != null && trCloseLapsed(e, nowMs);
   if (!lapsed && trManualCloseKnown(e)) { const [head, note, , , code] = trEventText(e.kind, e, null, mode), more = nowMs != null && trUnxSay(e.kind, e, mode); return { head, note, code, tip: null, red: nowMs != null && trCloseRed(e, nowMs), line: head + (note ? " — " + note : "") + (more && more[1] ? (LANG === "zh" ? "" : " ") + more[1] : "") }; }

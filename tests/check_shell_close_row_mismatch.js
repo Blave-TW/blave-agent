@@ -25,7 +25,7 @@ const build = (lang) => new Function("DICT", "LANG", "TR_CLOSE_STAR_RE", "CX_VEN
   + cutC("const TR_BROKER_KEY", "\n") + "\n" + cutC("const TR_CLOSE_CASE", "// epoch 秒") + cutF("trTwHm") + cutF("trCloseCase") + cutF("trCloseLapsed") + cutF("trManualCloseKnown") + cutF("trHaltUnexplained") + cutF("trHaltPark")
   + cutC("const TR_ACCT_SCOPED_RE", "\n") + "\n" + cutF("trAcctVenue") + cutF("trReadVenue") + cutF("trVenueTpl") + cutF("trVenueFill") + trade.slice(a, b)
   + "const trEventText = (type, d, s, unx) => { const out = (h, n, tip, code) => [h, n, 1, tip, code]; const trEvPayloadOnly = 0;" + cutC('  if (type === "manual_close_required" || type === "close_unconfirmed") {', '  if (type === "downtime_paused")') + "return null; };\n"
-  + "return { trUnxRows, trUnxMode, trUnxSay, trCloseRowText, trCloseRed, trEventText };")(DICT, lang, /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/, { binance: 1 }, (x) => x, () => null, (v) => ({ binance: "Binance" }[v] || v), () => 1);
+  + "let GONE = false; trCloseRowGone = () => GONE; return { trUnxRows, trUnxMode, trUnxSay, trCloseRowText, trCloseRed, trEventText, gone: (x) => { GONE = x; } };")(DICT, lang, /^(?:\[order_reject:[a-z_]+\]\s*)?close-all(?: spot)?:/, { binance: 1 }, (x) => x, () => null, (v) => ({ binance: "Binance" }[v] || v), () => 1);
 const halt = (...v) => ({ halt: { halted: true, unexplained: v.map((x, i) => ({ park_id: "p" + i, venue: x, symbol: "TMF" })) } });
 for (const lang of ["zh", "en"]) {
   const F = build(lang), at = "15:11", before = (CR.AT - 60) * 1000, after = (CR.AT + 60) * 1000;
@@ -191,6 +191,12 @@ const LATE = [];
     fresh({ uiAt: Date.now() - 61000 }); const d = await go(); fresh(); await Promise.all([F.trLoadEvents(S), F.trLoadEvents(S)]); const e = calls; fresh(); S.tab = "over"; const f = await go(); S.tab = "pos";
     fresh(); F.trCloseEvLoad(); const was = S.ov; S.ov = { ui: ["新的人"], uiAt: 0 }; await rest(); const g = S.ov.ui[0] === "新的人" && !S.ov.uiAt && !was.uiAt && !paints.length;
     t("載事件:只打一次、載到後重畫一次;失敗只打一次;超過 60 秒才再打;總覽也在載就等同一份;換了人不寫進新的那份", a === "1,1" && b === "1,1" && bad === "true,0" && c === "1,1" && d === "1,1" && e === 1 && f === "1,0" && g, [a, b, bad, c, d, e, f, g].join(" | ")); })());
+  // 部位表那一行:每一種「還沒回報」的列 × 每一家,盤前那幾種過了時間也一樣:查到了就不看時間
+  for (const lang of ["zh", "en"]) { const G = build(lang), OPEN = DICT[lang]["tr.ov.evUnconfirmedReleasedCloseAllOpen"], NONE = DICT[lang]["tr.ov.evUnconfirmedReleasedCloseAllNone"];
+    for (const c of CR.ROWS.filter((x) => x.level !== null && x.row.kind === "close_unconfirmed")) for (const [when, ms] of [["還沒到", (CR.AT - 60) * 1000], ["過了", (CR.AT + 60) * 1000]]) {
+      const x = (gone, o, unx) => { G.gone(gone); const y = G.trCloseRowText({ ...c.row, ...o }, ms, unx); return [y.line, y.red].join("|"); }, S = { still_open: true };
+      t(lang + " " + c.id + " " + when + ":收掉 → 只講沒有成交、一般字;還停著 → 到 app 平;對不上、不是 true → 不變", x(true, S) === NONE + "|false" && x(false, S) === OPEN + "|true" && x(true, S, "other") === NONE + "|false"
+        && [true, false].every((g) => x(g, S, "here") === x(g, {}, "here") && [1, false].every((v) => x(g, { still_open: v }) === x(g, {}))) && ![NONE, OPEN].includes(x(true, {}).split("|")[0]), x(true, S) + " / " + x(false, S)); } }
   t("畫部位表時有這種列才載", /if \(errs\.some\(trCloseNotFilled\)\) trCloseEvLoad\(\);/.test(cutF("trPaintPos")) && /map\(trCloseRowGone\)/.test(cutF("trPaintOver")));
 }
 Promise.all(LATE).then(() => {
