@@ -656,6 +656,19 @@ def typec_previews(cfg, states, now=None):
 # save dialog needs a draft's preview, a draft is what was just backtested, and the report is
 # size-capped by the api (PORTFOLIO_WEIGHTS_MAX)
 PREVIEW_EXTRA_MAX = 5
+# `signal_preview` runs of this process (command_listener._signal_mark): {name: {status: queued /
+# running / ok / failed, at, err?, why?}}. A computed one keeps its backtest_previews row for
+# SIGNAL_PREVIEW_KEEP_S, whatever the drafts' cap.
+SIGNAL_PREVIEW = {}
+SIGNAL_PREVIEW_KEEP_S = 900
+
+
+def signal_preview_items(now=None):
+    now = time.time() if now is None else now
+    return {n: dict(v) for n, v in list(SIGNAL_PREVIEW.items())
+            if v["status"] in ("queued", "running") or now - v["at"] <= SIGNAL_PREVIEW_KEEP_S}
+
+
 _PREVIEW_SYM_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 
 
@@ -705,8 +718,10 @@ def backtest_previews(cfg, states, now=None):
         mt = _mtime(os.path.join(root, name, "backtest_state.json"))
         if mt is not None:
             extra.append((mt, name))
+    asked = [n for n, v in signal_preview_items().items() if v["status"] == "ok" and n not in names and n not in amounts]
+    names += asked
     picked = len(names)
-    names += [n for _mt, n in sorted(extra, reverse=True)]
+    names += [n for _mt, n in sorted(extra, reverse=True) if n not in asked]
     out, drafts = {}, 0
     for i, name in enumerate(names):
         if i >= picked and drafts >= PREVIEW_EXTRA_MAX:
@@ -1662,6 +1677,16 @@ def contract_override_broken(hb=None, last=None):
     # stopped, or running with no snapshot (an unbind clears it; a new process has not
     # written one yet): what runs next is the lib on disk
     return not _ws_lib_contract_override()
+
+
+def can_preview_signal():
+    """The workspace lib stops a signal_preview run before the save (lib/runner.SIGNAL_PREVIEW_ENV):
+    an older one ignores the variable, runs an ordinary live tick and writes state.json."""
+    try:
+        with open(os.path.join(WORKSPACE, "lib", "runner.py"), "rb") as f:
+            return b"def _write_signal_preview(" in f.read()
+    except OSError:
+        return False
 
 
 def can_trade_portfolio():
@@ -3083,6 +3108,10 @@ def build_report(reporter=None):
         "self_ledger": own_positions_only(cfg, hb, last),
         # can_trade_portfolio: a Type C strategy may be funded (the pages unlock it)
         "can_trade_portfolio": can_trade_portfolio(),
+        # can_preview_signal: `signal_preview {names}` computes a signal without saving, scheduling
+        # or trading anything; signal_preview.items = how each run stands. Absent = older runtime
+        "can_preview_signal": can_preview_signal(),
+        "signal_preview": {"items": signal_preview_items()},
         # can_paper_twstock: a TW stock strategy may be funded on paper (the
         # pages lift their TWD lock). Absent = old runtime: keep the lock.
         "can_paper_twstock": can_paper_twstock(),

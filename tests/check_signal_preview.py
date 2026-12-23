@@ -1,0 +1,405 @@
+"""`signal_preview` (開框先算訊號): a compute-only run, and the save that takes it as a first signal.
+
+  P  parity — the state a preview keeps = the state.json the real scheduled tick
+     (manager/wait_for_bar._tick → lib.runner.run live) writes at the same clock on the same data:
+     Type A crypto 5min / 1d, Type C crypto 1h / 1d, Taiwan daily Type A / Type C. The preview run
+     itself writes no state.json, no stats.json, no drift.json, and sends nothing.
+  C  every condition of _signal_state on its own: other code, a file beside it, lib, data source, a
+     newer bar closed, too old, not made by this command, a Taiwan intraday bar → None.
+  S  the save: writes state.json only for a strategy that has none, never over one (also one landing
+     between the check and the write), not while the scheduler is held; a refused save leaves nothing;
+     wait_account takes it as the baseline in place of NO_SIGNAL_YET.
+  R  the command for real (a subprocess): ack, dedupe, skips, error codes, the report rows, live state
+     and scheduler files untouched; an older lib is never run.
+
+No network, no order. Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_signal_preview.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import types
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="signal-preview-")
+WS = Path(BASE) / "workspace"
+for d in ("manager", "state", "strategies"):
+    (WS / d).mkdir(parents=True)
+shutil.copytree(os.path.join(ROOT, "lib"), WS / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+shutil.copy(os.path.join(ROOT, "manager", "wait_for_bar.py"), WS / "manager")
+os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": str(WS), "BLAVE_AGENT_HOME": BASE,
+                   "BLAVECLAW_HOME": BASE, "MPLBACKEND": "Agg"})
+for k in ("BLAVE_AGENT_LOCAL", "BLAVE_ACCOUNT", "BLAVE_MODE", "BLAVE_KLINE_SOURCE", "BLAVE_TURN_PID"):
+    os.environ.pop(k, None)
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+sys.path.insert(0, ROOT)
+os.chdir(WS)
+
+import dotenv  # noqa: E402
+dotenv.dotenv_values = lambda *a, **k: {}
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+import command_listener as cl  # noqa: E402
+import lib.runner as runner  # noqa: E402
+import portfolio_reporter as pr  # noqa: E402
+
+runner._REPO_ROOT = WS
+cl._workspace_python = lambda: sys.executable
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += not cond
+
+
+spec = importlib.util.spec_from_file_location("wfb", os.path.join(ROOT, "manager", "wait_for_bar.py"))
+wfb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wfb)
+wfb._alert_failure = lambda: types.SimpleNamespace(alert=lambda *a, **k: print("ALERT", a))
+wfb._alert_stale = lambda *a, **k: None
+wfb._tw_holiday = lambda *a, **k: False
+wfb._tw_skip_holidays = lambda expected, state: expected
+CLOCK = {"now": None}
+
+
+class FakeDT(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return CLOCK["now"].replace(tzinfo=timezone.utc) if tz else CLOCK["now"]
+
+
+wfb.datetime = FakeDT
+runner._utcnow = lambda: CLOCK["now"]
+SENT = []
+
+
+def path(name, f="state.json"):
+    return WS / "strategies" / name / f
+
+
+def read(name, f="state.json"):
+    p = path(name, f)
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+# ── P ──────────────────────────────────────────────────────────────────────────────────────
+def frame(end, step, n, cols, seed):
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range(end=end, periods=n, freq=step)
+    return pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 0.01, (n, len(cols))), axis=0)), index=idx, columns=cols)
+
+
+def type_a(end, step, seed):
+    c = frame(end, step, 200, ["Close"], seed)
+    df = pd.DataFrame({"Open": c["Close"].shift(1).fillna(100.0), "High": c["Close"] * 1.01,
+                       "Low": c["Close"] * 0.99, "Close": c["Close"], "Volume": 1.0})
+    return df, lambda d: pd.Series(np.where(d["Close"] > d["Close"].rolling(20).mean(), 0.5,
+                                            np.where(d["Close"] < d["Close"].rolling(50).mean(), -1.0, np.nan)), index=d.index)
+
+
+def type_c(end, step, seed, syms):
+    c = frame(end, step, 200, syms, seed)
+    px = pd.concat({"close": c, "open": c.shift(1).fillna(100.0)}, axis=1)
+
+    def compute(d):
+        r = d["close"].pct_change(10).rank(axis=1, ascending=False)
+        w = np.where(r <= 2, 0.5, 0.0)
+        w[np.arange(len(w)) % 5 != 0] = np.nan
+        return pd.DataFrame(w).ffill().fillna(0).values, d
+    return px, compute
+
+
+# (name, kind, INTERVAL, fetcher named in the file, symbols, clock, the newest closed bar's label)
+CASES = [
+    ("a_5m", "A", "5min", "fetch_kline", "BTCUSDT", datetime(2026, 12, 23, 7, 12), datetime(2026, 12, 23, 7, 5), "5min"),
+    ("a_1d", "A", "1d", "fetch_kline", "BTCUSDT", datetime(2026, 12, 23, 7, 12), datetime(2026, 12, 22), "1D"),
+    ("c_1h", "C", "1h", "fetch_kline_batch", ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"], datetime(2026, 12, 23, 7, 12), datetime(2026, 12, 23, 6), "1h"),
+    ("c_1d", "C", "1d", "fetch_kline_batch", ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"], datetime(2026, 12, 23, 7, 12), datetime(2026, 12, 22), "1D"),
+    # Taiwan daily, 19:12 Taipei on Wednesday 12-23: today's bar is in
+    ("tw_a", "A", "1d", "fetch_twstock_price_batch", "2330", datetime(2026, 12, 23, 11, 12), datetime(2026, 12, 23), "B"),
+    ("tw_c", "C", "1d", "fetch_twstock_price_batch", ["2330", "2317", "2454", "2303"], datetime(2026, 12, 23, 11, 12), datetime(2026, 12, 23), "B"),
+]
+RUNS = {}
+
+
+def make(name, interval, fetcher, sym):
+    d = WS / "strategies" / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "strategy.py").write_text(
+        f'from lib.data import {fetcher}  # noqa\nSTRATEGY_NAME = "{name}"\nINTERVAL = "{interval}"\n'
+        + (f'SYMBOL = "{sym}"\n' if isinstance(sym, str) else f"UNIVERSE = {sym!r}\n")
+        + f"def fetch_data(h):\n    return {fetcher}(SYMBOL if 'SYMBOL' in globals() else UNIVERSE)\n")
+    return {"STRATEGY_NAME": name, "INTERVAL": interval, "FEE": 0.001, "WARMUP": 20, "START": "2026-01-01",
+            "__file__": str(d / "strategy.py"), **({"SYMBOL": sym} if isinstance(sym, str) else {})}
+
+
+def run(cfg, data, compute, preview=None):
+    os.environ["BLAVE_MODE"] = "live"
+    if preview:
+        os.environ[cl.SIGNAL_PREVIEW_ENV] = preview
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            runner.run(dict(cfg), lambda h: data.copy(), compute, lambda m: SENT.append(m))
+    finally:
+        os.environ.pop("BLAVE_MODE")
+        os.environ.pop(cl.SIGNAL_PREVIEW_ENV, None)
+
+
+def comparable(st):   # updated_at = the wall clock; raw_close*: display only, priced after the tick's save
+    return {k: v for k, v in (st or {}).items() if k != "updated_at" and k not in runner.TW_CLOSE_FIELDS}
+
+
+runner._tw_fetch_child = lambda *a, **k: {}     # the unadjusted close is a request
+runner.tw_fetch_closes = lambda *a, **k: None
+for i, (name, kind, interval, fetcher, sym, now, bar, step) in enumerate(CASES):
+    CLOCK["now"] = now
+    cfg = make(name, interval, fetcher, sym)
+    data, compute = type_a(bar, step, i) if kind == "A" else type_c(bar, step, i, sym)
+    basis = cl._signal_basis(name)
+    before = {p.name for p in path(name).parent.iterdir()}
+    run(cfg, data, compute, basis)
+    added = {p.name for p in path(name).parent.iterdir()} - before
+    doc = read(name, "backtest_state.json")
+    check(added <= {"backtest_state.json", "strategy.log"} and doc and not SENT,
+          f"P {name}: the preview run writes its preview and nothing else, sends nothing", (added, SENT))
+    epoch = int(now.replace(tzinfo=timezone.utc).timestamp())
+    doc["signal"]["at"] = epoch - 30
+    path(name, "backtest_state.json").write_text(json.dumps(doc))
+    got = cl._signal_state(name, epoch)
+    wfb._load_strategy_module = lambda n, c=cfg, dd=data: types.SimpleNamespace(
+        INTERVAL=c["INTERVAL"], STRATEGY_NAME=n, fetch_data=lambda h: dd.copy() if "SYMBOL" in c else (dd["close"], dd["open"]))
+    wfb._run_strategy_protected = lambda n: run(cfg, data, compute) or True
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        wfb._tick(name)
+    tick = read(name)
+    check(tick is not None and got is not None and comparable(got) == comparable(tick),
+          f"P {name}: the kept state is the scheduled tick's ({comparable(tick)})", (got, tick, out.getvalue()[-300:]))
+    if kind == "A":
+        # one bar later the signal the tick writes is the next bar's: the test can tell bars apart
+        check(comparable(got).get("position") in (0.5, -1.0), f"P {name}: a real position, not a default", got)
+    RUNS[name] = (cfg, data, compute, epoch)
+
+# ── C ──────────────────────────────────────────────────────────────────────────────────────
+name = "a_5m"
+cfg, data, compute, epoch = RUNS[name]
+good = read(name, "backtest_state.json")
+
+
+def state_with(mut=None, now=epoch):
+    doc = json.loads(json.dumps(good))
+    if mut:
+        mut(doc)
+    path(name, "backtest_state.json").write_text(json.dumps(doc))
+    return cl._signal_state(name, now)
+
+
+check(state_with() is not None, "C the untouched preview is taken")
+check(state_with(lambda d: d.pop("signal")) is None, "C a backtest's preview (not this command's) is not")
+check(state_with(lambda d: d["signal"].update(basis="x")) is None, "C another basis")
+check(state_with(now=epoch - 30 + cl.SIGNAL_PREVIEW_MAX_AGE_S + 1) is None, "C too old")
+check(state_with(now=epoch - 60) is None, "C from the future (a clock set back)")
+check(state_with(lambda d: d["signal"].update(at=epoch + 170), now=epoch + 180) is None, "C a newer bar has closed (07:15)")
+for bad in (float("nan"), None, "1", True):
+    check(state_with(lambda d: d["signal"]["state"].update(position=bad)) is None, f"C position {bad!r}")
+state_with()
+src = path(name, "strategy.py").read_text()
+path(name, "strategy.py").write_text(src + "# edited\n")
+check(cl._signal_state(name, epoch) is None, "C strategy.py edited since")
+path(name, "strategy.py").write_text(src)
+check(cl._signal_state(name, epoch) is not None, "C …and put back")
+path(name, "helper.py").write_text("X = 1\n")
+check(cl._signal_state(name, epoch) is None, "C a module beside it")
+os.remove(path(name, "helper.py"))
+st = os.stat(WS / "lib" / "costs.py")
+os.utime(WS / "lib" / "costs.py", (st.st_atime, st.st_mtime + 5))
+check(cl._signal_state(name, epoch) is None, "C lib updated since")
+os.utime(WS / "lib" / "costs.py", ns=(st.st_atime_ns, st.st_mtime_ns))
+real_env = cl._strategy_subprocess_env
+cl._strategy_subprocess_env = lambda mode="live", **x: real_env(mode, **{"BLAVE_KLINE_SOURCE": "binance", **x})
+check(cl._signal_state(name, epoch) is None, "C another data source")
+cl._strategy_subprocess_env = real_env
+check(cl._signal_state(name, epoch) is not None, "C …everything back: taken again")
+make("tw_60m", "60min", "fetch_twfutures_ohlcv", "TXF")
+path("tw_60m", "backtest_state.json").write_text(json.dumps(
+    dict(good, bar_at=epoch - 3600 - epoch % 3600, code_hash=runner.__dict__.get("code_hash") or __import__("lib.strategy", fromlist=["x"]).code_hash(
+        path("tw_60m", "strategy.py").read_bytes()), signal=dict(good["signal"], basis=cl._signal_basis("tw_60m")))))
+check(cl._signal_state("tw_60m", epoch) is None, "C a Taiwan intraday bar: cannot be told newest, the scheduler computes it")
+
+# ── S / R: real clock, real subprocess, daily bars ──────────────────────────────────────────
+for sub in ("strategies", "state"):
+    shutil.rmtree(WS / sub)
+    (WS / sub).mkdir()
+for fn in ("_venue_symbol_refusal", "_stale_backtest_refusal", "_fx_refusal"):
+    setattr(cl, fn, lambda *a: None)
+cl._sync_strategy_crons = lambda names: None
+cl._portfolio_trading_supported = lambda: True
+cl._us_signal_refusal = lambda *a: None
+pr.runtime_caps = lambda: {"accounts": 1}
+cl.SIGNAL_PREVIEW_RETRY_S = 0.05
+PUSHES = []
+cl._ON_APPLIED = lambda: PUSHES.append({n: v["status"] for n, v in pr.signal_preview_items().items()})
+BODY = '''
+def fetch_data(h):
+    import numpy as np, pandas as pd
+    if False: fetch_kline(SYMBOL)
+    end = pd.Timestamp.now("UTC").tz_localize(None).floor("1D") - pd.Timedelta(days={lag})
+    idx = pd.date_range(end=end, periods=120, freq="1D")
+    c = pd.Series(np.linspace(100, 200, 120), index=idx)
+    {extra}
+    return pd.DataFrame({{"Open": c, "High": c, "Low": c, "Close": c, "Volume": 1.0}})
+def compute_signals(d):
+    import pandas as pd
+    return pd.Series(0.75, index=d.index)
+if __name__ == "__main__":
+    from lib.runner import run
+    run(locals(), fetch_data, compute_signals, None)
+'''
+
+
+def strat(name, lag=1, extra="pass", interval="1d"):
+    make(name, interval, "fetch_kline", "BTCUSDT")
+    s = path(name, "strategy.py")
+    s.write_text(s.read_text().split("def fetch_data")[0] + BODY.format(lag=lag, extra=extra))
+
+
+def settle(timeout=60):
+    end = time.time() + timeout
+    while time.time() < end and any(v["status"] in ("queued", "running") for v in pr.SIGNAL_PREVIEW.values()):
+        time.sleep(0.05)
+    return {n: (v["status"], v.get("err")) for n, v in pr.SIGNAL_PREVIEW.items()}
+
+
+strat("ok1")
+strat("late", extra="from lib.data import FeedNotPublished; raise FeedNotPublished('taker', idx[-1], end, end)")
+strat("boom", extra='raise ValueError("bad column")')
+strat("nodata", extra='raise ConnectionError("feed down")')
+strat("typeb")
+path("typeb", "strategy.py").write_text("print('trades by itself')\nopen('TYPE_B_RAN', 'w').close()\n")
+make("fx", "1d", "fetch_forex_price", "EURUSD")
+strat("live1")
+path("live1").write_text('{"position": 1.0, "symbol": "BTCUSDT"}')
+(WS / "manager" / "portfolio_config.json").write_text(json.dumps({"amounts": {"live1": 0}, "exchanges": {}}))
+live_before = (path("live1").read_bytes(), os.stat(path("live1")).st_mtime_ns)
+ack = cl._cmd_signal_preview({"names": ["ok1", "late", "boom", "nodata", "typeb", "fx", "live1"]})
+check(ack == {"started": ["ok1", "late", "boom", "nodata"], "ready": ["live1"],
+              "skipped": {"typeb": "NOT_RUNNABLE", "fx": "NO_PREVIEW"}}, "R ack: started / ready / skipped", ack)
+again = cl._cmd_signal_preview({"names": ["late"]})
+check(again["started"] == ["late"], "R asked again while in flight: one run", again)
+got = settle()
+check(got == {"ok1": ("ok", None), "late": ("failed", "BAR_NOT_READY"), "boom": ("failed", "EXIT"), "nodata": ("failed", "DATA")},
+      "R each strategy's own outcome", got)
+check(any(p.get("ok1") == "ok" and p.get("late") in ("queued", "running", "failed") for p in PUSHES), "R a report after each one, not at the end")
+row = pr.backtest_previews({"amounts": {}}, {}).get("ok1")
+check(row and row["position"] == 0.75 and row["latest"] is True and "signal" not in row, "R its row is in backtest_previews", row)
+check(not any(path(n).exists() for n in ("ok1", "late", "boom", "nodata")) and not (WS / "TYPE_B_RAN").exists()
+      and not (WS / "state" / "bar_wait").exists() and not (WS / "state" / "heartbeat").exists(),
+      "R no state.json, nothing scheduled, the Type B never ran")
+check((path("live1").read_bytes(), os.stat(path("live1")).st_mtime_ns) == live_before, "R the live strategy's state untouched")
+check(cl._cmd_signal_preview({"names": ["ok1"]}) == {"started": [], "ready": ["ok1"], "skipped": {}}, "R a current one is ready at once")
+for i in range(pr.PREVIEW_EXTRA_MAX + 2):   # newer drafts must not push the asked one out
+    make(f"d{i}", "1d", "fetch_kline", "BTCUSDT")
+    from lib.strategy import code_hash
+    path(f"d{i}", "backtest_state.json").write_text(json.dumps(
+        {"type": "signal", "symbol": "BTCUSDT", "position": 1, "close": 1, "bar_at": 1, "code_hash": code_hash(path(f"d{i}", "strategy.py").read_bytes())}))
+rows = pr.backtest_previews({"amounts": {}}, {})
+check("ok1" in rows and len(rows) == pr.PREVIEW_EXTRA_MAX + 1, "R the drafts' cap does not drop it", sorted(rows))
+for bad in ({}, {"names": []}, {"names": ["a"] * 2}, {"names": ["../x"]}, {"names": [f"s{i}" for i in range(21)]}, {"names": ["a"], "x": 1}, {"names": "a"}):
+    try:
+        cl._cmd_signal_preview(bad)
+        check(False, f"R refused: {str(bad)[:40]}")
+    except ValueError as e:
+        check(str(e).startswith("BAD_ARGS"), f"R refused: {str(bad)[:40]}")
+lib_runner = (WS / "lib" / "runner.py").read_bytes()
+(WS / "lib" / "runner.py").write_bytes(lib_runner.replace(b"def _write_signal_preview(", b"def _x("))
+pr.SIGNAL_PREVIEW.clear()
+old = cl._cmd_signal_preview({"names": ["ok1"]})
+check(old["skipped"] == {"ok1": "UPDATE_WORKSPACE"} and not pr.SIGNAL_PREVIEW, "R an older lib is never run (it would write state.json)", old)
+(WS / "lib" / "runner.py").write_bytes(lib_runner)
+
+
+def fresh(name="s1"):
+    shutil.rmtree(path(name).parent, ignore_errors=True)
+    strat(name)
+    pr.SIGNAL_PREVIEW.clear()
+    cl._cmd_signal_preview({"names": [name]})
+    assert settle() == {name: ("ok", None)}, pr.SIGNAL_PREVIEW
+    (WS / ".env").write_text("BINANCE_API_KEY=k\nBINANCE_SECRET_KEY=s\nBINANCE__A2_API_KEY=k2\nBINANCE__A2_SECRET_KEY=s2\n")
+    doc = {"amounts": {"live1": 0}, "exchanges": {"live1": "binance"}, "allocations": {"live1": {"binance": 0}}}
+    for f in ("portfolio_config.json", "amounts.ui.json"):
+        (WS / "manager" / f).write_text(json.dumps(doc))
+    shutil.rmtree(WS / "state", ignore_errors=True)
+    (WS / "state").mkdir()
+
+
+ALLOC = {"live1": {"binance": 0}, "s1": {"binance": 300}}
+fresh()
+out = cl._cmd_amounts({"allocations": ALLOC, "wait_account": "binance"})
+gate = json.loads((WS / "state" / "signal_gate.json").read_text())
+check(out.get("waiting") == ["s1"] and gate == {"s1": 0.75} and read("s1") == {"position": 0.75, "symbol": "BTCUSDT"},
+      "S one save: amount, first state and the gate from it — no 0 first", (out, gate, read("s1")))
+check(not path("s1", "state.json.first").exists(), "S no temporary file left")
+
+fresh()
+path("s1", "backtest_state.json").unlink()
+try:
+    cl._cmd_amounts({"allocations": ALLOC, "wait_account": "binance"})
+    check(False, "S without a preview: NO_SIGNAL_YET, as before")
+except ValueError as e:
+    check(str(e).startswith("NO_SIGNAL_YET") and read("s1") is None, "S without a preview: NO_SIGNAL_YET, as before", e)
+
+fresh()
+path("s1").write_text('{"position": -1.0, "symbol": "BTCUSDT"}')
+old_t = time.time() - 9 * 86400
+os.utime(path("s1"), (old_t, old_t))
+check(cl._first_states(["s1"]) == {}, "S a state.json is there, however old: not touched")
+
+fresh()
+real_write = cl._write_first_states
+
+
+def race(states):
+    path("s1").write_text('{"position": 0.1, "symbol": "BTCUSDT"}')   # the scheduler's tick lands first
+    return real_write(states)
+
+
+cl._write_first_states = race
+cl._cmd_amounts({"allocations": ALLOC, "wait_account": "binance"})
+cl._write_first_states = real_write
+check(read("s1")["position"] == 0.1, "S a tick that landed after the check wins", read("s1"))
+
+fresh()
+real_save = cl._save_amounts_all_or_nothing
+
+
+def broken(*a, **k):
+    raise RuntimeError("SAVE_FAILED: test")
+
+
+cl._save_amounts_all_or_nothing = broken
+try:
+    cl._cmd_amounts({"allocations": ALLOC, "wait_account": "binance"})
+except RuntimeError:
+    pass
+cl._save_amounts_all_or_nothing = real_save
+check(read("s1") is None and not (WS / "state" / "signal_gate.json").exists(), "S a failed save leaves no state.json and no gate")
+
+for hold in ("_signals_frozen", "_downtime_pending"):
+    fresh()
+    real = getattr(cl, hold)
+    setattr(cl, hold, lambda: True)
+    check(cl._first_states(["s1"]) == {}, f"S {hold}: left to the scheduler")
+    setattr(cl, hold, real)
+
+print(f"\n{'FAILED: ' + str(fails) if fails else 'all passed'}")
+shutil.rmtree(BASE, ignore_errors=True)
+sys.exit(1 if fails else 0)

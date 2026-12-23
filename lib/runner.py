@@ -252,7 +252,7 @@ def _write_atomic(path, write):
 # refresh's last row (Type C: typec_live_state; Type A: the last signal) plus the code_hash it was
 # computed with and that row's close(s). The page shows it while a strategy has no live state.json
 # yet, and the save dialog turns it into shares (runtime/portfolio_reporter.backtest_previews);
-# nothing trades on it.
+# nothing trades on it, except what a signal_preview run left under SIGNAL_KEY (below).
 BACKTEST_STATE_FILE = 'backtest_state.json'
 
 
@@ -319,6 +319,27 @@ def _typea_preview(signals, df, config, src0, fetch_trims, data):
     except Exception as e:
         logging.warning("backtest preview skipped: %s", e)
         return None
+
+
+# `signal_preview` (runtime command_listener): the live tick up to its save. What it would have
+# saved as state.json goes under SIGNAL_KEY of the preview file instead, with this variable's
+# value, the runtime's fingerprint of the code / data source it started the run with. A later
+# backtest rewrites the file without the key.
+SIGNAL_PREVIEW_ENV = 'BLAVE_SIGNAL_PREVIEW'
+SIGNAL_KEY = 'signal'
+
+
+def _signal_run(mode, refresh):
+    return bool(mode == 'live' and not refresh and os.environ.get(SIGNAL_PREVIEW_ENV))
+
+
+def _write_signal_preview(out_dir, preview, state, src0):
+    """The end of a signal_preview run. No preview (the scheduler would not compute on this data
+    yet, _preview_row_is_live) = nothing marked; the runtime reads that as BAR_NOT_READY."""
+    if preview is not None:
+        preview = {**preview, SIGNAL_KEY: {'basis': os.environ.get(SIGNAL_PREVIEW_ENV),
+                                           'at': int(time.time()), 'state': state}}
+    _write_preview(out_dir, preview, src0)
 
 
 def _write_preview(out_dir, preview, src0):
@@ -3113,8 +3134,10 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
               f"(BLAVE_MODE=backtest).")
         return
 
+    signal_run = _signal_run(mode, refresh)
     try:  # visibility only — never blocks the tick (see _drift_flag)
-        _drift_flag(config, mode)
+        if not signal_run:
+            _drift_flag(config, mode)
     except Exception as e:
         logging.warning("version drift check skipped: %s", e)
 
@@ -3221,7 +3244,8 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             # close only: update_state reads nothing else, and the backtest needs no High/Low either
             candle = {'time': int(t.timestamp()), 'close': float(r['Close'])}
 
-            state  = load_state(strategy_name) or {
+            # signal_preview: what a FIRST tick would save, whatever state.json holds
+            state  = (None if signal_run else load_state(strategy_name)) or {
                 'position': float(signals.ffill().fillna(0).iloc[-1]),
             }
             # Same ffill as the backtest's pos: a tick that skipped bars (slow tick, fetch backoff)
@@ -3233,7 +3257,11 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             update_state(candle, signal, state, mode,
                          symbol=config.get('SYMBOL', ''),
                          send_telegram_fn=(lambda m: _send_best_effort(send_telegram_fn, m))
-                         if send_telegram_fn else None)
+                         if send_telegram_fn and not signal_run else None)
+            if signal_run:
+                _write_signal_preview(out_dir, _preview_raw_closes(
+                    _typea_preview(signals_live, df, config, src0, fetch_trims, data), hdrs), state, src0)
+                return
             _tw_closes_after_save(
                 strategy_name, state, prev,
                 {str(state['symbol']).replace('-', '').upper(): state.get('position', 0)}
@@ -3549,6 +3577,10 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             # the live target (lib.portfolio.aggregate_portfolio): per-asset
             # weights of the last computed row, and the rebalance bar they began on
             live = typec_live_state(weights_orig, price_df, market=config.get('MARKET', 'swap'))
+            if signal_run:
+                _write_signal_preview(out_dir, _preview_raw_closes(
+                    _typec_preview(weights_orig, price_df, config, src0, fetch_trims, data), hdrs), live, src0)
+                return
             prev = load_state(strategy_name) or {}
             if prev.get('rebalance_at') != live['rebalance_at']:
                 logging.info(f"Type C rebalance at {live['rebalance_at']}: {live['weights']}")
