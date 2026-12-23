@@ -456,7 +456,10 @@ def _sinopac_close_queued(key, now=None):
     return (True, until, None if out else "ended") if until > now else (False, None, None)
 
 
-_PRESIDENT_CANCELED = "0002"   # lib/order_president._CANCELED: the one code that ends an order with no fill; 0001 does not
+def _president_over(code):
+    """The 統一 codes that end an order with no fill, as lib/order_president._await reads them: canceled, or refused (a
+    refusal can follow its first 0000). 0001 does not end one; the other 98xx are not documented."""
+    return str(code) in ("0002", "9868", "9876") or str(code).startswith(("99", "ERR"))
 
 
 def _outcome_open(result):
@@ -465,7 +468,7 @@ def _outcome_open(result):
         return False
     return result.get("status") == "unknown" or (
         result.get("status") == "sent" and result.get("broker_status") not in _SJ_FINAL
-        and result.get("statuscode") != _PRESIDENT_CANCELED)
+        and not _president_over(result.get("statuscode")))
 
 
 def _president_close_queued(key, side, now=None):

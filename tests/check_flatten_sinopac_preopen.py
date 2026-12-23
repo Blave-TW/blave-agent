@@ -46,7 +46,8 @@ def format_qty(env, symbol, qty, price=None):
     return str(qty)
 def _close(qty):
     """mode: None = filled and reported (before the open: taken, no report, queued); nosend = no report, never got there;
-    cancelled = no fill, and the broker said so; reduced = 統一 0001, not an end; unknown = it never answered."""
+    cancelled = no fill, and the broker said so; reduced = 統一 0001, not an end; unknown = it never answered;
+    a code = 統一 took it (0000) and refused it later with that code."""
     st = json.load(open("sim.json"))
     st["sent"] += 1
     if st["mode"] is None and st["shut"]:
@@ -63,10 +64,10 @@ def _close(qty):
         return float(qty), "filled", "Filled"
     if st["mode"] == "unknown":
         return 0.0, "unknown", None
-    return 0.0, "sent", {{"cancelled": "Cancelled", "reduced": "Reduced"}}.get(st["mode"], "Submitted")
+    return 0.0, "sent", {{"cancelled": "Cancelled", "reduced": "Reduced"}}.get(st["mode"], st["mode"] if str(st["mode"]).isdigit() else "Submitted")
 def close_position_partial(env, symbol, direction, qty, client_order_id=None, book_months=None):
     got, status, broker = _close(qty)
-    return {{"executed_qty": got, "avg_price": 100.0, "status": status, "broker_status": broker, "statuscode": {{"Submitted": "0000", "Cancelled": "0002", "Reduced": "0001"}}.get(broker), "resolved_symbol": "{contract}"}}
+    return {{"executed_qty": got, "avg_price": 100.0, "status": status, "broker_status": broker, "statuscode": {{"Submitted": "0000", "Cancelled": "0002", "Reduced": "0001"}}.get(broker, broker), "resolved_symbol": "{contract}"}}
 '''
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE")}
 base = tempfile.mkdtemp(prefix="flat-sj-preopen-", dir=os.environ.get("SCRATCHPAD") or None)
@@ -312,6 +313,22 @@ for venue in ("sinopac", "president"):
     put(ws, "sim.json", {**get(ws, "sim.json"), "mode": None})
     r = press(ws, 2)
     check(ok and r.returncode == 0 and sent(ws) == 2 and get(ws, "sim.json")["size"] == 0, f"{venue}:盤中券商馬上回報沒有成交:說沒成交、再按就送", (row, r.returncode, get(ws, "sim.json")))
+
+for code, shut in (("9868", True), ("9902", True), ("9868", False)):   # taken, then refused: nothing is out (audit fix-028-final P3-1)
+    ws = world("president", code, shut)
+    press(ws, 1)
+    n = sent(ws)
+    plain, row = said(ws, "manual_close_required", "no_fill", "統一這筆平倉沒有成交，部位還在。" + ("{at} 後再按一次「暫停並關閉部位」。" if shut else "再按一次「暫停並關閉部位」，或到券商平倉。"),
+                      **({**OPEN, "until": AT["president"]} if shut else {}))
+    check(plain and n == 1, f"president:先收單、後來回 {code}({'開盤前' if shut else '盤中'}):說沒成交,不說已收到平倉單", (n, row))
+    if shut:
+        press(ws, 2)
+        ok, row = said(ws, "manual_close_required", "ended", "這次沒有再送：統一上一筆平倉沒有成交，部位還在。{at} 後再按一次「暫停並關閉部位」。", **OPEN, until=AT["president"])
+        check(ok and sent(ws) == 1, f"president:…{code} 後開盤前再按:說上一筆沒有成交,照舊不送第二張", (sent(ws), row))
+
+ws = world("president", "9861", True)   # 98xx but 9868: what it means is not documented
+press(ws, 1)
+check(*first(ws, "president", True))
 
 ws = world("president", "reduced", True)   # 0001: the broker has not said it is over
 press(ws, 1)
