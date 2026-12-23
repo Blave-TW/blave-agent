@@ -21,6 +21,7 @@ interpreter: the listener's own venv has no lib on its path). It returns None (b
 no key value is ever in the text.
 """
 
+import contextlib
 import re
 
 from lib import hl_sign
@@ -110,6 +111,33 @@ def _require_mode(env):
     return mode
 
 
+_round = None   # {main address: its verified mode} inside one_read(); None outside
+
+
+@contextlib.contextmanager
+def one_read():
+    """One pass of the account reader (runtime/account_reader.read_venue): equity, positions and holdings ask the
+    account mode once between them (20 of the 1,200 weight a minute an IP gets). Only a verified answer is kept, and
+    only until the block ends; _require_mode itself, which every order runs, always asks."""
+    global _round
+    _round = {}
+    try:
+        yield
+    finally:
+        _round = None
+
+
+def _read_mode(env):
+    """_require_mode for the reads below."""
+    main = _address(env)
+    if _round is not None and main in _round:
+        return _round[main]
+    mode = _require_mode(env)
+    if _round is not None:
+        _round[main] = mode
+    return mode
+
+
 def _state(env):
     st = _info({"type": "clearinghouseState", "user": _address(env)})
     if not isinstance(st, dict) or not isinstance(st.get("marginSummary"), dict) \
@@ -129,7 +157,7 @@ def _spot_balances(env):
 def get_equity(env: dict) -> dict:
     """{'equity': the main perp dex's accountValue, 'currency': 'USDC', 'accounts': {'perp', 'spot'}} (standard mode).
     accounts.spot is the spot wallet's USDC only; other spot coins are in get_holdings."""
-    if _require_mode(env) != "standard":
+    if _read_mode(env) != "standard":
         raise HyperliquidError("Hyperliquid unified-account equity is not implemented yet (spec §4.3, T3)",
                                "not_implemented")
     equity = _num(_state(env)["marginSummary"].get("accountValue"))
@@ -147,7 +175,7 @@ def canonical_symbol(coin):
 
 
 def get_positions(env: dict) -> list:
-    _require_mode(env)
+    _read_mode(env)
     out = []
     for row in _state(env)["assetPositions"]:
         p = row.get("position") if isinstance(row, dict) else None
@@ -170,7 +198,7 @@ def get_positions(env: dict) -> list:
 
 def get_holdings(env: dict) -> list:
     """Spot wallet coins, display only. USDC at face value; other coins carry usdt_value None (no price read here)."""
-    _require_mode(env)
+    _read_mode(env)
     out = []
     for r in _spot_balances(env):
         amount = _opt(r.get("total"))

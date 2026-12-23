@@ -7,6 +7,9 @@ sends; the confirmation the listener runs in a child is run here on the same tra
   H the cloud host's connect: nothing asked about a key made just now; one look and the bind check's own three
     questions bind it (200). The bind check still asks userRole(agent) again right before the write: gone or not
     answering by then → not written, tried again; another main address's → refused, also from a script's commit
+  R an account read asks the account mode once for equity, positions and holdings (28; two accounts 56), each account's
+    own and again next read; a mode not verified or not answered is an error, never a 0; an order still asks before it
+    signs, whatever a read just heard
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_query_weight.py
 """
@@ -14,6 +17,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -34,6 +38,12 @@ sys.path.insert(0, os.path.join(ROOT, "runtime"))
 sys.path.insert(0, ROOT)
 os.chdir(WS)
 
+
+def _no_network(*a, **k):
+    raise OSError("no network in this test")
+
+
+socket.socket.connect = _no_network
 import account_reader as ar  # noqa: E402
 import command_listener as cl  # noqa: E402
 import hyperliquid_connect as hc  # noqa: E402
@@ -225,6 +235,72 @@ except Exception as e:
     got = str(e)
 check(str(got).startswith("AGENT_FOREIGN") and env_line("HYPERLIQUID_API_KEY") is None and not hc._read_vault()["keys"],
       "H a commit with a main address that did not approve this key → refused by the bind check, nothing written", got)
+
+# ── R account reads ──────────────────────────────────────────────────────────────────────────────────────────────
+from lib import order_hyperliquid as O  # noqa: E402
+
+AGENT = "0x" + "77" * 20
+ENV1 = {"HYPERLIQUID_API_KEY": MAIN, "HYPERLIQUID_SECRET_KEY": "vault:" + AGENT}
+ENV2 = {**ENV1, "HYPERLIQUID_API_KEY": MAIN2}
+
+
+def modes_asked(who=None):
+    return len([r for r in SENT if r[1] == "userAbstraction" and who in (None, r[2])])
+
+
+fresh(local=False)
+one = ar.read_venue("hyperliquid", ENV1)
+per_read = total()
+check(one["ok"] and one["equity"] == 1000 and one["positions"] == {} and one["holdings"][0]["asset"] == "USDC",
+      "R a read: equity, positions, holdings", one)
+check(per_read == 28 and modes_asked() == 1, "R …asks the account mode once = 28", SENT)
+ar.read_venue("hyperliquid", ENV1)
+check(modes_asked() == 2, "R the next read asks it again", SENT)
+for _ in range(2):   # the reconciler's and flatten's path: no reader pass around it
+    A.get_positions(ENV1)
+check(modes_asked() == 4, "R get_positions on its own asks every time, also right after a read", SENT)
+real_one = getattr(A, "one_read", None)
+for label, stub in (("a lib without it", None), ("one that raises", lambda: 1 / 0), ("one that is something else", lambda: 7)):
+    if stub is None:
+        vars(A).pop("one_read", None)
+    else:
+        A.one_read = stub
+    check(ar.read_venue("hyperliquid", ENV1)["ok"], f"R one_read, {label} → the read works all the same")
+A.one_read = real_one
+
+fresh(local=False)
+MODES[MAIN2] = "unifiedAccount"
+one, two = ar.read_venue("hyperliquid", ENV1), ar.read_venue("hyperliquid", ENV2, key="hyperliquid__a2")
+check(one["ok"] and not two["ok"] and two["equity"] is None and two["positions"] is None
+      and (modes_asked(MAIN), modes_asked(MAIN2)) == (1, 1),
+      "R two accounts, the second in a mode not verified: its own answer, an error and no figures", (one, two))
+MODES.clear()
+del SENT[:]
+ar.read_venue("hyperliquid", ENV1), ar.read_venue("hyperliquid", ENV2, key="hyperliquid__a2")
+two_accounts = total()
+check(two_accounts == 56, "R two accounts = 56", two_accounts)
+print(f"     measured: one account read {per_read}, two accounts {two_accounts}")
+
+fresh(local=False)
+MODES[MAIN] = TimeoutError("t")
+r = ar.read_venue("hyperliquid", ENV1)
+check(not r["ok"] and r["equity"] is None and r["positions"] is None and r["error"]["stage"] == "get_equity",
+      "R the mode does not answer → an error, not 0", r)
+MODES.clear()
+check(ar.read_venue("hyperliquid", ENV1)["ok"], "R …and the next read asks afresh")
+
+# the account changes mode right after a read, in the same process: neither order goes out
+MODES[MAIN] = "unifiedAccount"
+for label, send in (("market", lambda: O.place_market_order(ENV1, "BTCUSDT", "long", 0.01)),
+                    ("limit", lambda: O.place_limit_order(ENV1, "BTCUSDT", "long", 0.01, 50000))):
+    del SENT[:]
+    try:
+        send()
+        got = None
+    except Exception as e:
+        got = getattr(e, "code", type(e).__name__)
+    check(got == A.UNVERIFIED and modes_asked() == 1 and len(SENT) == 1,
+          f"R a {label} order asks the mode itself and refuses, whatever the last read heard", (got, SENT))
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("FAILED" if fails else "all ok")
