@@ -15961,9 +15961,6 @@ msgstr "The sign-in or cloud machine changed, so nothing was sent. The previous 
 msgid "own.anySave"
 msgstr "The sign-in or cloud machine changed, so nothing was saved."
 
-msgid "macct.unreadSave"
-msgstr "“{name}” couldn’t be read. You can save once this page updates."
-
 msgid "macct.goneUnsaved"
 msgstr "“{name}” was disconnected. Changes weren’t saved."
 

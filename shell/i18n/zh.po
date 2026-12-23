@@ -16106,9 +16106,6 @@ msgstr "登入或雲端主機換過了，這次沒有送出。原本那台可能
 msgid "own.anySave"
 msgstr "登入或雲端主機換過了，改動沒有儲存。"
 
-msgid "macct.unreadSave"
-msgstr "讀不到「{name}」的狀態，這一頁更新後就能存。"
-
 msgid "macct.goneUnsaved"
 msgstr "「{name}」已解除連接，改動沒有儲存。"
 
