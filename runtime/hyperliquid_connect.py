@@ -1343,7 +1343,7 @@ def _local_status(agent):
         return _local_finish(agent, meta, "expired")
     if meta.get("user"):   # confirmed: the app has the key sealed and still has to say it stored it
         return {"phase": "store", "sealed": _seal({"agent": agent, "secret": entry["secret"]})}
-    if _now() - entry.get("checked_at", 0) < STATUS_EVERY_S:
+    if 0 <= _now() - entry.get("checked_at", 0) < STATUS_EVERY_S:   # below 0: the clock was set back
         return {"phase": "pending"}
     vault = _read_vault()
     vault["pending"][agent]["checked_at"] = _now()
@@ -1384,7 +1384,7 @@ def _local_stored(agent):
     vault = _read_vault()
     entry = vault["pending"].get(agent)
     if isinstance(entry, dict):   # a write that keeps failing: the app sends stored every 10 s, each try weighs 200
-        if _now() - entry.get("stored_at", 0) < STATUS_EVERY_S:
+        if 0 <= _now() - entry.get("stored_at", 0) < STATUS_EVERY_S:
             raise ValueError("UNKNOWN: tried less than 30 seconds ago — send stored again")
         entry["stored_at"] = _now()
         _save_vault(vault)

@@ -220,6 +220,26 @@ check(steady == 400 and min(b - a for a, b in zip(tries, tries[1:])) >= 30,
 check(env_line("HYPERLIQUID_SECRET_KEY") is None and len(hc._read_vault()["pending"]) == 1, "D …nothing written, the key still waits")
 late = [save_fails_until(60 + n)[1] for n in range(0, 31, 3)]
 check(None not in late and max(late) <= 3 * APP_TICK_S, "D …writable again: bound by the next try", late)
+fresh(local=True)
+agent = hc.local_dispatch({"op": "keygen", "account": "new", "purpose": "bind"})["agent_address"]
+CLOCK[0] += 31
+hc.local_dispatch({"op": "status", "agent_address": agent})
+ROLES[agent] = ("agent", MAIN)
+CLOCK[0] -= 25   # the clock set back between the looks, then between the tries to save
+r = hc.local_dispatch({"op": "status", "agent_address": agent})
+check(r["phase"] == "store", "D the clock set back after a look: Hyperliquid is asked again at once", r)
+real, cl._cmd_credentials = cl._cmd_credentials, lambda *a, **k: (_ for _ in ()).throw(OSError("No space left on device"))
+try:
+    hc.local_dispatch({"op": "stored", "agent_address": agent})
+except ValueError:
+    pass
+cl._cmd_credentials = real
+CLOCK[0] -= 3
+try:
+    r = hc.local_dispatch({"op": "stored", "agent_address": agent})
+except ValueError as e:
+    r = {"phase": str(e)}
+check(r["phase"] == "bound", "D …and after a failed save: saved at the next try", r)
 print(f"     measured: a save that keeps failing {steady} a minute; writable again → bound at most {max(late):.0f} s")
 
 # ── H the cloud host ─────────────────────────────────────────────────────────────────────────────────────────────
