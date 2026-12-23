@@ -556,8 +556,9 @@ EXEMPT = {
     "_settle_hand_row": "only from settle_hand_closes", "_take_off_book": "only from settle_hand_closes",
     "_tw_parked_roots": "only from settle_hand_closes; a park file by venue_of",
     "_restart_book": "its three callers resolve", "_check_order_log": "_bad_line_counts resolves",
-    **{n: "only from reconcile, with book_venue()" for n in (
-        "_account_qty", "_note_beside", "_note_missing_fill", "_look_for_fill", "_settle_book_check", "_read_started_at", "_restore_fill",
+    **{n: "only from reconcile with book_venue(), and book_check_for_close, which resolves" for n in (
+        "_account_qty", "_note_beside", "_note_missing_fill", "_look_for_fill", "_which_fill", "_settle_book_check",
+        "_book_restarted", "_counted_lines", "_read_no_data", "_held_now", "_read_started_at", "_restore_fill",
         "_tell_book_unclear")},
 }
 psrc = open(os.path.join(ROOT, "lib", "portfolio.py"), encoding="utf-8").read()

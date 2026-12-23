@@ -1030,6 +1030,38 @@ for self_ledger in (True, False):
     calls = v.round()
     check(halted == [] and calls == [], f"{tag} amount lowered under HALT: not chased after it clears ({halted}, {calls})")
 
+    # who waits cannot be read (audit fix-028-hand-close-ledger-seed C1): nothing is opened, closes go out
+    LOAD = portfolio.load_json
+
+    def locked(path, **kw):
+        if path == portfolio._SIGNAL_GATE_PATH:
+            raise PermissionError(13, "locked")
+        return LOAD(path, **kw)
+
+    for how in ("locked", "broken", "a list"):
+        v = run(one("s", 1.0), {"s": 1.0}, {}, self_ledger)
+        v.round()
+        if how == "locked":
+            portfolio.load_json = locked
+        else:
+            open("state/signal_gate.json", "w").write("{" if how == "broken" else "[]")
+        before = [open(f"state/{n}").read() for n in ("signal_gate.json", "signal_gate_books.json", "signal_gate_amounts.json") if os.path.exists(f"state/{n}")]
+        calls = v.round() + v.round()
+        after = [open(f"state/{n}").read() for n in ("signal_gate.json", "signal_gate_books.json", "signal_gate_amounts.json") if os.path.exists(f"state/{n}")]
+        check(calls == [] and before == after, f"{tag} signal_gate.json {how}: the waiting strategy is not bought, the wait's files stay as they are ({calls}, {before == after})")
+        v.held[B] = 1500.0
+        if v.book is not None:
+            v.book[B] = 1500.0
+        calls = v.round()
+        portfolio.load_json = LOAD
+        check(calls == [(B, -500.0, True)], f"{tag} …{how}: a close goes out ({calls})")
+    v = run(one("s", 1.0), {"s": 1.0}, {}, self_ledger)
+    open("state/signal_gate.json", "w").write('{"s": "x", "gone": "y"}')
+    calls = v.round()
+    check(calls == [] and gate_file() == {"s": 1.0, "gone": None}, f"{tag} one value is not a number: that strategy still waits, from the signal of now ({calls}, {gate_file()})")
+    sig("s", -1.0)
+    check(v.round() == [(B, -1000.0, False)] and "s" not in gate_file(), f"{tag} …and trades at its next new signal")
+
 # old snapshots' readers only know `gated`: a held row stays gated, a reducing row does not
 row = {"side": "short", "size": 500.0}
 check(portfolio._wait_reduces(row, {"side": "short", "size": 600.0}) is True, "short 500 vs 600: reduces")

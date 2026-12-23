@@ -36,9 +36,16 @@ def positions():
     v = acct()
     return {"BTCUSDT": {"side": "long" if v > 0 else "short", "size": abs(v), "qty": abs(v) / PX}} if v else {}
 pf._qty_reader = lambda: (lambda k: acct() / PX)
-def rounds(n):
+import time
+CLOCK, _now = "clock.json", time.time   # seconds ahead of the machine, kept over a restart
+ahead = [json.load(open(CLOCK)) if os.path.exists(CLOCK) else 0]
+time.time = lambda: _now() + ahead[0]
+def later(dt):
+    ahead[0] += dt; json.dump(ahead[0], open(CLOCK, "w"))
+def rounds(n, dt=0):
     out = []
     for _ in range(n):
+        if dt: later(dt)
         try:
             pf.reconcile(positions, place); out.append(None)
         except Exception as e:
@@ -55,6 +62,18 @@ def torn(cut):
         with open("manager/orders.jsonl", "a") as f:
             f.write(json.dumps({"ts": pf.datetime.utcnow().isoformat(), **order})[:cut])
     pf._append_reconciler_log = half
+def refuse(cut):
+    """From here on the disk takes `cut` characters of a fill's line, then none (full); the rest of the disk works."""
+    class Full:
+        def __init__(self, f): self.f, self.room = f, cut
+        def __enter__(self): return self
+        def __exit__(self, *a): self.f.close()
+        def __getattr__(self, name): return getattr(self.f, name)
+        def write(self, data):
+            if not self.room: raise OSError(28, "No space left on device")
+            n = self.f.write(data[:self.room]); self.room -= n
+            return n
+    pf.open = lambda path, *a, **k: Full(open(path, *a, **k)) if path == pf._ORDERS_LOG_PATH and a[:1] == ("a+b",) else open(path, *a, **k)
 def move(usd):   # the user's own trade
     json.dump(acct() + usd, open(F, "w"))
 def resume():

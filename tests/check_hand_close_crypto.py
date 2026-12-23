@@ -143,6 +143,20 @@ for body, want, who in (("{'ETHUSDT': ('long', 1.0)}", ["binance|BTCUSDT", "bina
 _, got = failed("p._HAND_CLOSE_LOCK_WAIT_S = 0.1\nwith p._hand_close_edit():\n    p.note_book_change('binance', 'BTCUSDT', 'long', 5.0, 0.0, 'closed_by_hand')\nprint(json.dumps(changes()))")
 check(got == [], "檔案被另一支鎖住:等不到就不寫,不丟例外", got)
 
+# state/hand_close.json there and not to be read, or broken (audit C2)
+READ = ("import os\nload, f = p.load_json, p._HAND_CLOSE_PATH\ndef locked(path, **k):\n    if path == f: raise PermissionError(13, 'locked')\n    return load(path, **k)\n"
+        "text = lambda: open(f).read()\n")
+_, got = failed(READ + "move(-5); a = text(); start(); target[0] = 0; p.load_json = locked; rounds(3); b = [list(sent), text() == a]; p.load_json = load; rounds(3)\n"
+                "print(json.dumps([b, sent, held(), acct()]))")
+check(got == [[[], True], [], 0.0, 5.003], "紀錄讀不到:整輪不送、檔案不動,讀得到了就扣掉", got)
+_, got = failed(READ + "start(); target[0] = 0; open(f, 'w').write('{'); rounds(1)\n"
+                "print(json.dumps([sent, [open('state/' + n).read() for n in os.listdir('state') if n.startswith('hand_close.json.corrupt')]]))")
+check(got == [[-5.0], ["{"]], "紀錄壞掉:壞檔留底,當成沒記過,平倉照送", got)
+ws, got = failed("import os\nmove(-5); a = open(p._HAND_CLOSE_PATH).read(); os.chmod(p._HAND_CLOSE_PATH, 0); print(json.dumps(a))", again=True)
+os.chmod(os.path.join(ws, "state/hand_close.json"), 0o600)
+check(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"] == 5.003 and get(ws, "state/hand_close.json") == json.loads(got)
+      and "hand_close.json unreadable" in errs(ws)[-1]["error"], "…讀不到時再按全部平倉:那個標的不送,寫一列,檔案不動", errs(ws))
+
 # the row of an order left out of a close-all says whether it was a close
 ws, _ = failed("print(1)", mode="unknown")
 rows = [r.get("reduce_only") for r in errs(ws) if r.get("close_all")]
@@ -157,6 +171,48 @@ ws = make(["binance"], seed={"binance": 5})
 put(ws, "state/order_unconfirmed.json", {"e1": {"key": "BTCUSDT", "venue": "binance", "reduce_only": False, "signed_diff": 100.0, "client_order_id": "x-e1", "venue_symbol": "BTCUSDT", "at": 1}})
 press(ws)
 check([r.get("reduce_only") for r in errs(ws) if r.get("close_all")] == [False], "結果不明的開倉單:false", errs(ws))
+
+# 全部平倉 while a fill is missing from the book (tests/check_order_log_torn.py ⑤; audit A2): by what the account says, before
+# any 啟動下單 put it right
+CUTS = """
+def cut(want):
+    real = p._append_reconciler_log
+    def half(order, strict=False):
+        with open("manager/orders.jsonl", "a") as f: f.write('{"ts": "2027')
+    target[0] = want; p._append_reconciler_log = half; rounds(1); p._append_reconciler_log = real
+rounds(1)
+"""
+
+
+def missed(body, user=5.003, noted=True):
+    ws = make(["binance"], seed={"binance": 5})
+    seed = get(ws, "manager/ledger_seed.json")
+    for r in seed["symbols"].values():
+        r["ts"] = (datetime.utcnow() - timedelta(minutes=1)).isoformat()
+    put(ws, "manager/ledger_seed.json", seed)
+    put(ws, "sim/binance.json", {"positions": {"BTCUSDT": {"side": "long", "size": 5 + user}}})
+    r = subprocess.run([sys.executable, "-c", HEAD.replace('"size": acct() * 100.0}', '"size": acct() * 100.0, "qty": acct()}') + CUTS + body], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
+    if r.returncode:
+        return r.stderr[-900:]
+    if not noted and os.path.exists(os.path.join(ws, "state/book_check.json")):
+        os.remove(os.path.join(ws, "state/book_check.json"))
+    press(ws)
+    b = subprocess.run([sys.executable, "-c", HEAD + "print(json.dumps(held()))"], cwd=ws, env={**ENV, "BLAVE_AGENT_WORKSPACE": ws}, capture_output=True, text=True)
+    said = [e["symbol"] for e in errs(ws) if "讀不懂" in e["error"]]
+    return [round(get(ws, "sim/binance.json")["positions"]["BTCUSDT"]["size"], 9), json.loads(b.stdout), said]
+
+
+for body, user, noted, want, who in (
+        ("cut(0); rounds(3)", 5.003, True, [5.003, 0.0, []], "出場 5 沒記到:不再送,用戶的還在"),
+        ("cut(0)", 5.003, True, [5.003, 0.0, []], "…還沒有任何一輪找到那行就按:一樣"),
+        ("cut(8); rounds(3)", 5.003, True, [5.003, 0.0, []], "加碼 3 沒記到:平 8,不留 3"),
+        ("cut(8); rounds(3); move(-2)", 5.003, True, [5.003, 0.0, []], "…用戶停住中平掉 2:平剩的 6"),
+        ("cut(8); rounds(3); move(4)", 5.003, True, [9.003, 0.0, []], "…用戶停住中自己買 4:只平 8"),
+        ("cut(0)", 7.003, False, [7.003, 5.0, ["BTCUSDT"]], "不知道用戶有多少、帳戶比帳本多:不送,寫一列"),
+        ("cut(8)", 0, False, [8.0, 5.0, ["BTCUSDT"]], "…加碼沒記到也一樣"),
+        ("rounds(1); open('manager/orders.jsonl', 'a').write('{')", 0, False, [0.0, 0.0, []], "…帳戶剛好等於帳本:照平")):
+    got = missed(body, user, noted)
+    check(got == want, f"成交少記一筆時按全部平倉,{who}", got)
 
 # what the pages get
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime"))

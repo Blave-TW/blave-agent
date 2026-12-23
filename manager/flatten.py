@@ -506,6 +506,23 @@ def _marker_closes(key, signed_diff, books, own):
     return {"reduce_only": (float(signed_diff) < 0) == ("long" in sides)} if len(sides) == 1 else {} if sides else {"reduce_only": False}
 
 
+def _by_the_account(pf, vid, env, parked, ledger, spot_book, unclosed):
+    """A fill the book may miss (lib.portfolio.book_check_for_close): `ledger` and `spot_book` take what the account says
+    the bot has; a symbol that cannot be told from the user's own is left out of them and stays open. Returns the errors said."""
+    rows, none, more = pf.book_check_for_close(vid, env, set(parked or ()))
+    for k in set(rows) | none:
+        book, sym = (spot_book, k[:-5]) if k.endswith("@spot") else (ledger, k)
+        book.pop(sym, None)
+        if rows.get(k):
+            book[sym] = rows[k]
+    unclosed |= none
+    for k in sorted(none | more):
+        logging.error(f"[{vid}] {k}: the book may miss a fill and the account does not tell which part is the bot's — "
+                      + ("not closed" if k in none else "the bot may hold more than is closed"))
+        _record_order_error(k, vid, "close-all: 成交紀錄有一行讀不懂，這個標的可能還有 Blave 的部位沒平。到交易所或券商核對。")
+    return len(none | more)
+
+
 def _own_beside(vid, ledger, positions, out, months=None, month_of=None):
     """{key: lots the account holds beside the bot's on that side} into `out`, for the rows the book has a quantity of.
     `months` ({key: the book's contract months}, 群益: its read brings every month): another month is no part of it, as
@@ -1834,7 +1851,7 @@ def _flatten():
             _pf.claim_unvenued_rows()
         except Exception as e:
             logging.error(f"close-all: could not claim rows without a venue ({e})")
-    book_failed = []
+    book_failed, unread_book = [], set()
 
     def _venue_book(vid):
         """(swap book, spot book) of this venue — the bot's share ON THIS VENUE
@@ -1854,6 +1871,7 @@ def _flatten():
             if verdict in ("unreadable", "transient"):
                 logging.error(f"close-all: {detail} — {vid} closes skipped")
                 _record_order_error("*", vid, f"close-all: {detail}")
+                unread_book.add(vid)
                 return {}, {}
             if verdict == "reset":
                 logging.warning(f"close-all: {detail} — nothing of the bot's to close on {vid}")
@@ -1868,6 +1886,7 @@ def _flatten():
                 logging.error(f"close-all: ledger unreadable ({e}) — swap and spot closes skipped")
                 _record_order_error("*", "*", f"close-all: ledger unreadable: {e}")
             book_failed.append(vid)
+            unread_book.add(vid)
             return {}, {}
         return ({s: r for s, r in book.items() if not s.endswith("@spot")},
                 {s[:-5]: r for s, r in book.items() if s.endswith("@spot")})
@@ -1913,6 +1932,9 @@ def _flatten():
         try:
             acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
             _wait_snapshot_settled(vid, acct, wait_s=None if settle_end is None else max(0.0, settle_end - time.time()))
+            if ledger is not None and ready and vid not in unread_book and hasattr(_pf, "book_check_for_close"):
+                errors += _by_the_account(_pf, vid, env, parked_before, ledger, spot_book, unclosed)
+                swept_by[vid] = set(ledger)
             months_by_key = _book_months(vid, ledger)
             if months_by_key is not None and _takes(acct.get_positions, "book_months"):
                 # TW futures: only the contract months the book holds are the bot's
@@ -2074,7 +2096,14 @@ def _flatten():
                 held_back = _held(vid, key)
                 beside = own_by.get(vid, {}).get(key)
                 if not held_back and book_lots and beside is not None:
-                    left = _left_by_hand(vid, key, ledger[key], beside + float(book_lots))
+                    try:
+                        left = _left_by_hand(vid, key, ledger[key], beside + float(book_lots))
+                    except OSError as e:   # what the user closed since the last one is not known: not sent
+                        logging.error(f"[{vid}] {key}: what was closed by hand cannot be read ({type(e).__name__}: {e}) — not closed")
+                        _record_order_error(key, vid, f"close-all: hand_close.json unreadable: {type(e).__name__}")
+                        unclosed.add(key)
+                        errors += 1
+                        continue
                     if not left:
                         logging.warning(f"[{vid}] {key}: closed by hand since the last close-all — nothing of the bot's left to close")
                         closed_symbols.add(key)

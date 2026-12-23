@@ -591,5 +591,29 @@ for vid in BROKERS:
     _, got = play(vid, HAND + CUT + "rounds(1); a = cut(8); at[0] = T[0]; rounds(4); b = len(sent); at[0] = None; rounds(2)\nprint(json.dumps([a, b, sent, held()]))", 10)
     check(got == [[True, 1], 1, [3], 8.0], f"{vid}:…快照 4 分鐘沒換新:加碼一直不送,換新後才補", got)
 
+# …Wei's lots: an order of 2 and the user's own 1 in the same minutes are not one fill of 3 (audit B1: lots have no price to move)
+for vid in BROKERS:
+    _, got = play(vid, HAND + CUT + "rounds(1); a = cut(7); move(1); at[0] = None; rounds(4); b = [list(sent), held()]; target[0] = 0; rounds(2)\nprint(json.dumps([a, b, sent, acct()]))", 10)
+    check(got == [[True, 1], [[2], 5.0], [2, -5], 8.0], f"{vid}:買進 2 口沒記到、用戶同時買 1 口:3 口不全算 Blave 的,出場不賣用戶的", got)
+    # an order still without a report: nothing is put right before its claim, or its fill would be booked twice (audit B4)
+    _, got = play(vid, HAND + CUT + "rounds(1); a = cut(8); at[0] = None; p._tw_parked_roots = lambda v: {'TMF'}; rounds(3); b = [list(sent), held()]\n"
+                  "p._tw_parked_roots = lambda v: set(); rounds(2)\nprint(json.dumps([a, b, sent, held()]))", 10)
+    check(got == [[True, 1], [[3], 5.0], [3], 8.0], f"{vid}:同標的還有沒回報的單:先不補帳,認領完才補", got)
+# 統一 answers 查無資料 twice by mistake after the start: not "no lots" (audit B5)
+_, got = play("president", HAND + CUT + "rounds(1); a = cut(8); at[0] = None; A.positions_from_no_data = lambda: not acct(); rounds(1); n = acct(); move(-n); rounds(3, 10); move(n); rounds(3)\n"
+              "print(json.dumps([a, sent, held()]))", 10)
+check(got == [[True, 1], [3], 8.0], "president:啟動後連兩次誤回查無資料:不當成部位沒了,不重買", got)
+# 全部平倉 while a fill is missing (audit A2)
+for vid in BROKERS:
+    for want, who in ((0, "平倉 5 口沒記到"), (8, "買進 3 口沒記到")):
+        ws, got = play(vid, HAND + CUT + f"rounds(1); a = cut({want}); print(json.dumps(acct()))", 10)
+        with open(os.path.join(ws, "lib", f"account_{vid}.py"), "a") as f:
+            f.write("def get_query_started_at():\n    import time\n    return time.time() + 3600   # past the world's clock\n" + (
+                "" if vid == "capital" else "def position_rows():\n    return [{'root': 'TMF', 'productid': 'TMFK6', 'net': int(_st()['positions']['TMF']['size'])}]\n"))
+        put(ws, "state/HALT", {"reason": "x"})
+        press(ws)
+        got = [get(ws, f"sim/{vid}.json")["positions"][BROKERS[vid][1]]["size"], book(ws, vid)]
+        check(got == [5, {}], f"{vid}:{who}、停住中按全部平倉:剩用戶的 5 口,帳本 0", (got, errs(ws)))
+
 print("\n" + (f"{fails} FAIL" if fails else "ALL PASS"))
 sys.exit(1 if fails else 0)

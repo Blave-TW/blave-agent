@@ -148,14 +148,15 @@ check(r["result"] == [[], []], "④ a line another process is still writing is w
 # ── ⑤ the line was a fill of the bot's: after 啟動下單 the book takes it from the account, nothing is sent twice ──
 WIRED = """import lib.venue_wiring as vw, lib.account_binance as ab
 ab.get_positions = lambda env, **k: [{"symbol": "BTC-USDT", "side": "long" if acct() > 0 else "short", "size": abs(acct()) / PX, "mark_price": PX}] if acct() else []
-def rounds(n):
-    for _ in range(n): pf.reconcile(vw.auto_get_positions, place)
+def rounds(n, dt=0):
+    for _ in range(n): later(dt); pf.reconcile(vw.auto_get_positions, place)
 """
 
 
-def missed(steps, own=0, two=False, pause="", start="rounds(2)", keep=True, cut=45, restart=True, wired=False, find="rounds(1)"):
+def missed(steps, own=0, two=False, pause="", start="rounds(3, 10)", keep=True, cut=45, restart=True, wired=False, find="rounds(2, 60)", refused=None):
     """`steps` = the positions (or [good, two]) the rounds before saw; the last one's fill is cut. Then the stop, `pause`,
     啟動下單, `start`. `wired`: the position read of a real exchange (lib/venue_wiring).
+    `refused`: the disk takes that many characters and no more.
     Returns what was sent after the cut, the account, the book, the stop's reason, the workspace."""
     ws = w.make(accounts=ONE)
     if two:
@@ -165,6 +166,8 @@ def missed(steps, own=0, two=False, pause="", start="rounds(2)", keep=True, cut=
     head = WIRED if wired else ""
     code = head + code
     code += "".join(f"pos({s!r}); rounds(2)\n" for s in steps[:-1]) + f"pos({steps[-1]!r}); real = pf._append_reconciler_log; torn({cut}); rounds(1); pf._append_reconciler_log = real\n"
+    if refused:
+        code = code.replace(f"torn({cut})", f"refuse({refused})").replace("pf._append_reconciler_log = real", "pf.open = open")
     after = f"{find}\nreason = (guard.halt_info() or {{}}).get('reason')\n{pause}\n"
     go = f"resume()\n{start}\n"
     if not restart:
@@ -181,7 +184,7 @@ def missed(steps, own=0, two=False, pause="", start="rounds(2)", keep=True, cut=
     return a["sent"] + r["sent"], r["acct"], r["book"], a["result"], ws
 
 
-FLAT = "rounds(2); json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w')); rounds(2)"
+FLAT = "rounds(3, 10); json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w')); rounds(2)"
 BACK = FLAT + "; json.dump({'symbol': 'BTCUSDT', 'position': 1}, open('strategies/good/state.json', 'w')); rounds(2)"
 for restart in (True, False):
     for own in (0, 300):
@@ -200,16 +203,44 @@ for steps, own, book in (([1], 300, 100.0), ([1, 0], 300, None)):
     got = missed(steps, own, wired=True)
     check(got[:3] == ([], own + (book or 0), {"BTCUSDT": book} if book else {}), f"⑤ {steps} through the real exchange read (value × mark, a dashed symbol): the same", got)
 # the account answers "no position" by mistake while it is stopped
-got = missed([1], 0, find="pf._ACCOUNT_SHORT_MIN_S = 0; v = acct(); move(-v); rounds(2); move(v); rounds(1)")
+got = missed([1], 0, find="v = acct(); move(-v); rounds(2, 20); move(v); rounds(2, 60)")
 check(got[:3] == ([], 100, {"BTCUSDT": 100.0}), "⑤ two empty reads by mistake as the line is found: the entry is not taken for never filled", got)
+# …with the user's own 300, and the exit missed: the empty read fits nothing, and is no answer either (audit B2)
+got = missed([1, 0], 300, find="v = acct(); move(-v); rounds(1, 60); move(v); rounds(2, 60)")
+check(got[:3] == ([], 300, {}), "⑤ one empty read by mistake as the line is found: the exit is still found, the user's lots stay", got)
+# pressed at once: nothing is said before two reads
+got = missed([1, 0], 300, find="rounds(1, 60)", start="rounds(1, 1)")
+check(got[:3] == ([], 300, {"BTCUSDT": 100.0}), "⑤ 啟動下單 at once after the stop: the first round only reads", got)
+# a full disk while the book is put right (audit A1)
+FULL = "seed = pf._save_ledger_seed\ndef full(*a, **k): raise OSError(28, 'full')\npf._save_ledger_seed = full; rounds(20, 60)"
+got = missed([1, 0], 300, start=FULL)
+check(got[:3] == ([], 300, {"BTCUSDT": 100.0}), "⑤ the book refuses the write: its exit is not sent a second time", got)
+got = missed([1, 0], 300, start=FULL + "; pf._save_ledger_seed = seed; rounds(2, 60)")
+check(got[:3] == ([], 300, {}), "⑤ … and is put right once it can be written", got)
+# the machine was off for a night: what the account held before is no longer known (audit: a time on it)
+got = missed([1], 300, find="later(8 * 3600); rounds(2, 60)")
+check(got[:3] == ([], 400, {}), "⑤ noted 8 hours ago: not used, no entry", got)
+got = missed([1], 300, find="later(3600); rounds(2, 60)")
+check(got[:3] == ([], 400, {"BTCUSDT": 100.0}), "⑤ … an hour ago: used", got)
+# the user's own known, the line's order not what moved the account: lots gone are the bot's (Wei 12-23; audit B3)
+got = missed([1], 300, pause="move(-160)", start="rounds(4, 10)", find="move(-160); rounds(3, 60); move(160)")
+check(got[:3] in (([100.0], 340, {"BTCUSDT": 100.0}),), "⑤ the user closed 160 while it was stopped, the bot's 100 among them: bought once", got)
+
+# ── ⑤b a fill the disk refused leaves no line (audit A3): the same ──
+for steps, own, book in (([1], 300, 100.0), ([1, 0], 300, None), ([1], 0, 100.0)):
+    for where in ("0", "60"):
+        got = missed(steps, own, refused=where)
+        check(got[:3] == ([], own + (book or 0), {"BTCUSDT": book} if book else {}) and "write failed" in str(got[3]),
+              f"⑤b {steps}, {where} characters written and taken back, the user's own {own}: nothing sent, the book follows the account", got)
+
 # two strategies on one symbol
 for steps, book, name in (([[1, 1]], 160.0, "both enter"), ([[1, 0], [1, 1]], 160.0, "the second enters"), ([[1, 1], [1, 0]], 100.0, "one exits, the other stays"),
                           ([[1, 1], [0, 0]], None, "both exit"), ([[1, 0], [-1, 0]], -100.0, "a flip")):
     got = missed(steps, 300, two=True)
     check(got[:3] == ([], 300 + (book or 0), {"BTCUSDT": book} if book else {}), f"⑤ two strategies, {name}: nothing sent, the book follows the account", got)
 # the user traded while it was stopped
-QUICK = "pf._ACCOUNT_SHORT_MIN_S = 0; rounds(2)"
-got = missed([1], 300, pause="move(-100)", start="rounds(1)")
+QUICK = "rounds(3, 10)"
+got = missed([1], 300, pause="move(-100)", start="rounds(1, 10)")
 check(got[:3] == ([], 300, {}), "⑤ the user closed those lots meanwhile: the first round after the start only reads", got)
 got = missed([1], 300, pause="move(-100)", start=QUICK)
 check(got[:3] == ([100.0], 400, {"BTCUSDT": 100.0}), "⑤ … read twice: they are gone, the signal is bought once", got)
@@ -255,8 +286,37 @@ w.put(ws, "acct_binance.json", 300)
 w.run(ws, None, "rounds(3)")
 w.put(ws, "manager/portfolio_config.json", {"amounts": {"good": 200}, "exchanges": {"good": "binance"}, "asset_specs": {}})
 w.run(ws, None, "move(80)\nopen('manager/orders.jsonl', 'ab').write(b'\\0' * 40)\nrounds(1)")
-r = w.run(ws, None, "resume()\nrounds(2)")
+r = w.run(ws, None, "resume()\nrounds(3, 10)")
 check(r["sent"] == [] and said(ws) == ["BTCUSDT"], "⑥ a line of zeros, 80 more on the account than before: no entry, one row", (r, said(ws)))
+# …the user's own is known and the account now holds less than theirs and the book: what is gone is the bot's (audit B3)
+ZEROS = "open('manager/orders.jsonl', 'ab').write(b'\\0' * 40)\nmove(-160)\nrounds(3, 60)"
+OUT = "json.dump({'symbol': 'BTCUSDT', 'position': 0}, open('strategies/good/state.json', 'w'))"
+ws = w.make(accounts=ONE)
+w.put(ws, "acct_binance.json", 300)
+w.run(ws, None, "rounds(3)\n" + ZEROS)
+r = w.run(ws, None, f"resume()\n{OUT}; rounds(4, 10)")
+check(r["sent"] == [] and r["acct"] == 240 and r["book"] == {}, "⑥ the user closed 160 while it was stopped, then the exit: the user's 240 stay", r)
+# the price moved 10% before the start: the whole order is in the book at what it cost, no order for the difference (audit B8)
+UP = "real = positions\npositions = rounds.__globals__['positions'] = lambda: {k: dict(v, size=v['size'] * 1.1) for k, v in real().items()}\n"
+got = missed([1], 0, find=UP + "rounds(3, 60)", restart=False)
+check(got[:3] == ([], 100, {"BTCUSDT": 100.0}), "⑤ the price 10% up by then: the book has what the order cost", got)
+# state/book_check.json broken: a line already answered is not asked again (audit B6)
+got = missed([1], 300)
+w.put(got[4], "state/book_check.json", "{")
+w.put(got[4], "manager/portfolio_config.json", {"amounts": {"good": 200}, "exchanges": {"good": "binance"}, "asset_specs": {}})
+r = w.run(got[4], None, "rounds(3, 10)")
+check(r["sent"] == [100.0] and said(got[4]) == [], "⑤ book_check.json broken after it was put right: the next entry goes out", (r, said(got[4])))
+# …there and not to be read: no reason to stop closes (audit B7)
+ws = w.make(accounts=ONE)
+w.run(ws, None, "rounds(2)")
+os.chmod(os.path.join(ws, "state/book_check.json"), 0)
+r = w.run(ws, None, f"{OUT}; result = rounds(2)")
+check(r["sent"] == [-100.0] and r["result"] == [None, None], "⑤ book_check.json cannot be read: the exit goes out", r)
+# a fill another process of the account could not write is picked up from the file
+ws = w.make(accounts=ONE)
+r = w.run(ws, None, "rounds(2); f = 'state/book_check.json'; d = json.load(open(f)); d['rows']['ETHUSDT'] = pf._new_check_row('ETHUSDT', -5.0)\n"
+          "json.dump(d, open(f + '.x', 'w')); os.replace(f + '.x', f); result = sorted(pf._load_book_check()['rows'])")
+check(r["result"] == ["ETHUSDT"], "⑤b a row 全部平倉 or close_symbol added while the reconciler runs: taken in", r)
 for lang, word in (("cn", "读不懂"), ("en", "can't be read")):
     ws = w.make(accounts=ONE)
     w.put(ws, "state/reply_lang", lang)
