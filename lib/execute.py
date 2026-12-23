@@ -1516,8 +1516,10 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
 
     def _known(st):
         """Both the order's end and its fill are certain. A fill with no price is not (nothing
-        can be booked from it), nor is "filled" with no quantity."""
+        can be booked from it), nor is "filled" with no quantity, nor a number that is not one."""
         if st["status"] not in ("filled", "canceled"):
+            return False
+        if not all(math.isfinite(float(st[k] or 0)) for k in ("executed_qty", "avg_price", "book_qty") if k in st):
             return False
         if st["executed_qty"] > 0:
             return st["avg_price"] > 0
