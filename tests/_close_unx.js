@@ -13,10 +13,10 @@ const N = {
     ended: "這次沒有再送：{b}上一筆平倉沒有成交，部位還在。{open} 開盤後到{b} app 平掉。",
     no_fill_open: "{b}這筆平倉沒有成交，部位還在。{open} 開盤後到{b} app 平掉。",
     no_fill: "{b}這筆平倉沒有成交，部位還在。到{b} app 平掉。",
-    fail: "{b}的平倉沒有完成，部位可能還在。到{b} app 平掉。",
-    failAny: "平倉沒有完成，部位可能還在。到交易所或券商 app 平掉。",
+    fail: "{b}的平倉沒有完成，部位可能還在。到{b} app 看過委託再平。",
+    failAny: "平倉沒有完成，部位可能還在。到交易所或券商 app 看過委託再平。",
     failPaper: "平倉沒有完成，部位可能還在。跟 agent 說要平倉。",
-    failBinance: "Binance 的平倉沒有完成，部位可能還在。到 Binance app 平掉。",
+    failBinance: "Binance 的平倉沒有完成，部位可能還在。到 Binance app 看過委託再平。",
   },
   en: {
     wait_open: "{b} has the close order, but you won’t know if it filled until the {open} open (Taiwan time). Don’t press again or close the position yourself before {at}.",
@@ -29,10 +29,10 @@ const N = {
     ended: "Not sent again: the last close on {b} didn’t fill, so the position is still open. After the {open} open (Taiwan time), close it in {b}’s app.",
     no_fill_open: "The close on {b} didn’t fill, so the position is still open. After the {open} open (Taiwan time), close it in {b}’s app.",
     no_fill: "The close on {b} didn’t fill, so the position is still open. Close it in {b}’s app.",
-    fail: "The close on {b} didn’t finish. Positions may still be open. Close them in {b}’s app.",
-    failAny: "The close didn’t finish. Positions may still be open. Close them in your exchange or broker app.",
+    fail: "The close on {b} didn’t finish. Positions may still be open. Check your orders in {b}’s app before closing there.",
+    failAny: "The close didn’t finish. Positions may still be open. Check your orders in your exchange or broker app before closing there.",
     failPaper: "The close didn’t finish. Positions may still be open. Ask your agent to close them.",
-    failBinance: "The close on Binance didn’t finish. Positions may still be open. Close them in Binance’s app.",
+    failBinance: "The close on Binance didn’t finish. Positions may still be open. Check your orders in Binance’s app before closing there.",
   },
 };
 const T = {
@@ -75,4 +75,6 @@ function want(lang, kase, at, broker, hm, open) {
 const lapses = (kase, row) => !!row.until && ["no_report", "queued", "identity"].indexOf(kase) < 0;
 // 部位表的顏色(§2):紅 = 現在就要處理;其餘灰,過了可以再按的時間一律紅
 const RED = ["no_report", "queued", "snapshot_lag", "no_fill", "identity"];
-module.exports = { want, lapses, N, T, B, RED };
+// 叫用戶去平、卻沒叫他先看委託的句子。同一家還有單在排(等開盤)時不可以出現:照做會平兩次,開盤那張再成交就變反向部位
+const bareClose = (text) => /平掉|再平|close (?:it|them) in|before closing/i.test(text) && !/看過委託|Check your orders/.test(text);
+module.exports = { want, lapses, bareClose, N, T, B, RED };

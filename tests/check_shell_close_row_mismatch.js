@@ -65,6 +65,14 @@ t("對不上晚到也要重畫:部位表的指紋帶 trUnxMode、總覽的指紋
 // ③ 真的報告畫整張部位表:字、顏色、時間
 const show = (r, now, h) => H.paint({ ...r.report, halt: h || r.report.halt }, { now });
 const text = (r, p) => said(p.past || p.red).replace(HM, "").replace(/ ?\{venue\}(?: (?!app))?/g, U.B.zh[r.venue]);   // paint 的 t() 不填值;真的填法在 ① 比過
+// 同一家同時有「等開盤」列與整家沒平成的 * 列(manager/flatten:舊的 * 列還掛著,或送出後那個帳戶逾時):單還在排,不可以有一句直接叫他去平
+{ const base = FIX.find((r) => !r.report.halt.park_mismatch).report, calm = { halted: true }, zh = build("zh"), ms = (s) => new Date(s * 1000).toISOString().replace("Z", "000");
+  for (const c of CR.ROWS.filter((x) => /^A( |$)/.test(x.id))) { const v = c.row.exchange, star = { symbol: "*", exchange: v, error: "close-all: raw" };
+    for (const [when, now] of [["還沒到", CR.AT - 60], ["過了", CR.AT + 60]]) for (const [m, h] of [["", calm], ["對不上 ", halt(v).halt], ["別家對不上 ", halt(v === "capital" ? "president" : "capital").halt]]) {
+      const rows = [{ ...star, ts: ms(CR.OPEN - 900) }, c.row], notes = show({ report: { ...base, order_errors: rows } }, now * 1000, h).notes.map(said).filter((x) => /平倉單|平倉沒有完成/.test(x));
+      const lines = rows.map((e) => zh.trCloseRowText(e, now * 1000, zh.trUnxMode({ halt: h }, e)).line);
+      t(c.id + " 與 * 列並存 " + m + when + ":部位表兩句都在、沒有一句沒帶「看過委託」就叫人平", notes.length === 2 && !notes.concat(lines).some(U.bareClose), notes.concat(lines).join("\n      ")); } }
+  t("抓得到沒帶「看過委託」的句子", U.bareClose("到統一 app 平掉。") && U.bareClose("Close them in President’s app.") && !U.bareClose(U.N.zh.wait_open) && !U.bareClose(U.N.en.wait_open), ""); }
 let hit = 0;
 for (const r of FIX) {
   const e = r.report.order_errors[r.report.order_errors.length - 1], made = Date.parse(e.ts + "Z"), pm = r.report.halt.park_mismatch, rows = r.report.halt.unexplained || (pm ? [pm] : []), calm = { ...r.report.halt }; delete calm.unexplained; delete calm.park_mismatch;

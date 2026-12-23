@@ -57,7 +57,7 @@ function paint(report, st = {}) {
   const all = flat(frag), errRow = all.find((n) => n.cls === "pf-note err" || n.cls === "pf-note err past"), pastRow = all.find((n) => n.cls === "pf-note past"), gateRow = all.find((n) => /(^| )hold( |$)/.test(n.cls));   // 0.1.24 A 案:門檻說明是灰色差額格的 tooltip
   const holds = all.filter((n) => /(^| )hold( |$)/.test(n.cls)).length;
   const stamp = pastRow ? (pastRow.kids.find((k) => k.tag === "span" && k.cls === "ts mono") || {}).text || null : null;
-  return { tip: (pastRow || errRow || {}).title || null, red: errRow ? errRow.textContent : null, past: pastRow ? pastRow.textContent : null, stamp, holds, foot: gateRow ? gateRow.title || null : null };
+  return { tip: (pastRow || errRow || {}).title || null, red: errRow ? errRow.textContent : null, past: pastRow ? pastRow.textContent : null, stamp, holds, foot: gateRow ? gateRow.title || null : null, notes: all.filter((n) => /^pf-note( |$)/.test(n.cls)).map((n) => n.textContent) };
 }
 
 const ERR = { ts: "2026-09-21T14:26:00", symbol: "BTCUSDT", exchange: "binance", error: "order rejected: gross notional 110000 exceeds 10x paper equity 9945" };

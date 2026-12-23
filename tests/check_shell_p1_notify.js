@@ -252,10 +252,10 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   { const M = (...v) => ({ halted: true, at: new Date((NOW - 30) * 1000).toISOString(), source: "web", unexplained: v.map((x, i) => ({ park_id: "p" + i, venue: x, symbol: "TMF", at: 1, reason: "x" })) });
     const row = (id) => CR.ROWS.find((r) => r.id === id).row, star = (x) => ({ ts: C2[0].ts, symbol: "*", exchange: x, error: "close-all: x" }), left = { ts: C2[0].ts, symbol: "TMF", exchange: "sinopac", kind: "order_unconfirmed", close_all: true, stuck: true };
     const rows = [row("C2 sinopac"), row("G2 sinopac"), row("D2 sinopac"), star("sinopac"), star("*"), left], body = (l, h, a) => rows.map((e) => say(l, [e], a || null, { halt: h }).slice(-1)[0].body);
-    const eq = (m, got, want) => t(m, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)), Z = STR.zh["tr.ov.evUnxUnconfirmed"], CKZ = "到券商 app 看過委託再平。", CALM = [CKZ, "部位還在。到券商 app 平掉。", "還沒讀到最新的部位。" + CKZ, "部位可能還在。到交易所或券商 app 平掉。", "部位可能還在。到交易所或券商 app 平掉。", STR.zh["tr.ov.evUnconfirmedCloseAllNote"]];
+    const eq = (m, got, want) => t(m, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)), Z = STR.zh["tr.ov.evUnxUnconfirmed"], CKZ = "到券商 app 看過委託再平。", CALM = [CKZ, "部位還在。到券商 app 平掉。", "還沒讀到最新的部位。" + CKZ, "部位可能還在。到交易所或券商 app 看過委託再平。", "部位可能還在。到交易所或券商 app 看過委託再平。", STR.zh["tr.ov.evUnconfirmedCloseAllNote"]];
     eq("帳戶對不上:對不上那家的通知內文", body("zh", M("sinopac")), ["先到永豐核對。", "先到永豐核對。", "先到永豐核對。", "先到永豐核對。", "先核對帳戶。", Z]);
     eq("…同一個暫停裡的別家照一般句;認不出是哪家的(*)當對不上的那一家", body("zh", M("capital")), CALM.map((x, i) => (i === 4 ? "先核對帳戶。" : x)));
-    eq("…英文", body("en", M("sinopac"))[0] + body("en", M("capital"))[3], "Check at SinoPac first.Positions may still be open. Close them in your exchange or broker app.");
+    eq("…英文", body("en", M("sinopac"))[0] + body("en", M("capital"))[3], "Check at SinoPac first.Positions may still be open. Check your orders in your exchange or broker app before closing there.");
     eq("…機器自己停住(park_mismatch)也算", body("zh", { ...M(), source: "reconciler", park_mismatch: { park_id: null, venue: "sinopac", symbol: "TMF" } })[0], "先到永豐核對。");
     eq("…沒有對不上:請他到 app 平,不叫人按「暫停並關閉部位」(停住時沒有那顆鈕)", body("zh", M()), CALM);
     const ac = [{ id: "sinopac", name: "主力", halt: { halted: false } }, { id: "sinopac__a2", name: "二", halt: M("sinopac") }], C = (a) => say("zh", [{ ...C2[0], exchange: "sinopac", account: a }], ac)[0].body;

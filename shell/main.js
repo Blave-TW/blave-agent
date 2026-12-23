@@ -5385,7 +5385,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_halt: "Trading was paused automatically", ev_halt_n: "No orders at all — exits and stops won’t run. Open Blave to check.",
   ev_order_error: "Order failed", ev_order_error_n: "The exchange rejected an order. Open Blave to check.",
   ev_order_error_star_acct: "The close on {broker} didn’t finish",
-  ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Close them in your exchange or broker app.",
+  ev_order_error_star: "The close didn’t finish", ev_order_error_star_n: "Positions may still be open. Check your orders in your exchange or broker app before closing there.",
   ev_execution_interrupted: "Last execution was interrupted", ev_execution_interrupted_n: "A fill may be missing from the ledger. Check positions before restarting.",
   ev_execution_interrupted_hang: "Trading auto-paused", ev_execution_interrupted_hang_n: "Hung while sending; {keys} may have filled.",
   ev_execution_interrupted_acct: "{name} auto-paused", ev_execution_interrupted_acct_n: "Order interrupted; fills on {keys} may be missing, so check the exchange first. This account stopped trading; the others keep going.",

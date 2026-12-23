@@ -5109,13 +5109,13 @@ msgid "tr.ov.evCloseAllFail"
 msgstr "{venue} 的平倉沒有完成，部位可能還在。"
 
 msgid "tr.ov.evCloseAllFailDo"
-msgstr "到 {venue} app 平掉。"
+msgstr "到 {venue} app 看過委託再平。"
 
 msgid "tr.ov.evCloseAllFailAny"
 msgstr "平倉沒有完成，部位可能還在。"
 
 msgid "tr.ov.evCloseAllFailDoAny"
-msgstr "到交易所或券商 app 平掉。"
+msgstr "到交易所或券商 app 看過委託再平。"
 
 # 模擬帳戶的整家沒平成:沒有 app 可以去平
 msgid "tr.ov.evCloseAllFailDoPaper"
@@ -11802,7 +11802,7 @@ msgid "tm.evCloseAllFailAcct"
 msgstr "{broker}的平倉沒有完成"
 
 msgid "tm.evCloseAllFailNote"
-msgstr "部位可能還在。到交易所或券商 app 平掉。"
+msgstr "部位可能還在。到交易所或券商 app 看過委託再平。"
 
 msgid "tm.evCloseQueued"
 msgstr "{broker}部位這次沒平倉"

@@ -5081,13 +5081,13 @@ msgid "tr.ov.evCloseAllFail"
 msgstr "The close on {venue} didn’t finish. Positions may still be open."
 
 msgid "tr.ov.evCloseAllFailDo"
-msgstr "Close them in {venue}’s app."
+msgstr "Check your orders in {venue}’s app before closing there."
 
 msgid "tr.ov.evCloseAllFailAny"
 msgstr "The close didn’t finish. Positions may still be open."
 
 msgid "tr.ov.evCloseAllFailDoAny"
-msgstr "Close them in your exchange or broker app."
+msgstr "Check your orders in your exchange or broker app before closing there."
 
 # 模擬帳戶的整家沒平成:沒有 app 可以去平
 msgid "tr.ov.evCloseAllFailDoPaper"
@@ -11700,7 +11700,7 @@ msgid "tm.evCloseAllFailAcct"
 msgstr "The close on {broker} didn’t finish"
 
 msgid "tm.evCloseAllFailNote"
-msgstr "Positions may still be open. Close them in your exchange or broker app."
+msgstr "Positions may still be open. Check your orders in your exchange or broker app before closing there."
 
 msgid "tm.evCloseQueued"
 msgstr "{broker} positions not closed"

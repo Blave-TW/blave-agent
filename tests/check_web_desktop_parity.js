@@ -220,6 +220,20 @@ for (const lang of ["zh", "en"]) {
     const ui = (tpl) => typeof tpl === "string" ? tpl.split("{broker}").join(BROKER[lang]) : null, d = ui(dp["tr.ov.evManualCloseQueued"]), w = ui(wp["workspace_ov_ev_manual_close_queued"]);
     ok(`全部平倉群益上一筆還在等回報 ${lang}:api(TG／信)、電腦版、網頁三邊逐字一致`, !!a && !/[{}]/.test(a) && a === d && a === w, `api「${a}」 電腦版「${d}」 網頁「${w}」`);
   } }
+// …整家沒平成(symbol "*")那三句也比 api(_CLOSE_ALL_FAILED、_ANY、_PAPER);模擬那句 api 多講是模擬帳戶,只比後半
+{ const apiNotify = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "notify.py");
+  const src = fs.existsSync(apiNotify) ? fs.readFileSync(apiNotify, "utf8") : "";
+  const tuple = (name) => { const body = (new RegExp("^" + name + " = \\(([\\s\\S]*?)\\n\\)", "m").exec(src) || [])[1] || "", out = [], lit = /"((?:[^"\\]|\\.)*)"[ \t]*(,?)/g; let cur = "", m;
+    while ((m = lit.exec(body))) { cur += m[1]; if (m[2]) { out.push(cur); cur = ""; } } if (cur) out.push(cur); return out; };
+  const V = { firm_en: "Binance", close_en: "Binance", head_zh: "Binance ", app_zh: " Binance app " };
+  for (const [i, lang] of [[0, "en"], [1, "zh"]]) { const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), J = lang === "en" ? " " : "";
+    const api = (name) => (tuple(name)[i] || "").replace(/^\{mark\} /, "").replace(/\{(\w+)\}/g, (x, k) => (k in V ? V[k] : x)), ui = (a, b) => (dp[a] + J + dp[b]).split("{venue}").join("Binance");
+    const one = api("_CLOSE_ALL_FAILED"), any = api("_CLOSE_ALL_FAILED_ANY"), paper = api("_CLOSE_ALL_FAILED_PAPER");
+    ok("整家沒平成 " + lang + ":api(TG／信)跟電腦版逐字一致(網頁在上面比過)", one === ui("tr.ov.evCloseAllFail", "tr.ov.evCloseAllFailDo") && any === ui("tr.ov.evCloseAllFailAny", "tr.ov.evCloseAllFailDoAny") && !!paper && paper.endsWith(dp["tr.ov.evCloseAllFailDoPaper"]), [one, any, paper].join(" | "));
+    ok("整家沒平成 " + lang + ":電腦版系統通知的內文是同一句", any === dp["tr.ov.evCloseAllFailAny"] + J + dp["tr.ov.evCloseAllFailDoAny"] && any.endsWith(dp["tm.evCloseAllFailNote"]), dp["tm.evCloseAllFailNote"]);
+  }
+  const en = poMap(path.join(__dirname, "..", "shell", "i18n", "en.po")), mainJs = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
+  ok("整家沒平成:main.js 的英文備援同字串表", mainJs.includes('ev_order_error_star_n: ' + JSON.stringify(en["tm.evCloseAllFailNote"])), en["tm.evCloseAllFailNote"]); }
 // 總覽的未實現那一格(雲端):名稱與說明兩邊同一句
 for (const lang of ["zh", "en"]) { const d = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), w = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   ok("總覽未實現 " + lang + ":名稱與說明逐字同", !!d["tr.ov.unreal"] && d["tr.ov.unreal"] === w.workspace_ov_unreal && d["tr.ov.unrealTip"] === w.workspace_ov_unreal_spot_note, d["tr.ov.unreal"] + " / " + w.workspace_ov_unreal); }
