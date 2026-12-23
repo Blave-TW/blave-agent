@@ -6229,6 +6229,14 @@ function p1HangAcct(e, r) {
   const a = (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).find((x) => x && x.id === id);
   return a && D.acctNameOk(a.name) ? a.name : remVenue(D.acctVenue(id));
 }
+/* 平倉沒做成那幾列(p1ManualClose、整家沒平成)的帳戶名:多帳戶時標題的券商名換成它(designer close-rows-review §3);
+   單帳戶、沒有名字、名字就是券商名 → "",照舊寫券商名 */
+function p1CloseAcct(p, r) {
+  const D = require("./daemon"), a = p && p.account ? (r && Array.isArray(r.trade_accounts) ? r.trade_accounts : []).find((x) => x && x.id === p.account) : null;
+  if (!a || !D.acctNameOk(a.name)) return "";
+  const v = D.acctVenue(a.id), low = a.name.toLowerCase();
+  return [remVenue(v), TT.venueLabel(v), venueName(v)].some((n) => typeof n === "string" && n.toLowerCase() === low) ? "" : a.name;
+}
 // protect_not_resized 的 PROTECT_P1 reason 照 P1 亮紅點(同 api level_for);其他 reason 照 P2
 const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && PROTECT_P1.indexOf(e.payload.reason) >= 0);
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
@@ -6480,7 +6488,9 @@ function p1Sync() {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
     const hangAcct = p1HangAcct(e, r);   // 兩個帳戶同一分鐘各自停住,兩則都要叫
-    const throttle = e.type + (hangAcct || (P1_SAY_KINDS.indexOf(e.type) >= 0 && e.payload) ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
+    // 帳本與紀錄那六型照帳戶與標的分,不然第二個沒平掉的標的不叫;一輪最多 5 則(order_errors 拒單以外只留 5 列,lib/portfolio.ORDER_ERROR_ROWS)
+    const said = P1_SAY_KINDS.indexOf(e.type) >= 0 && !!e.payload;
+    const throttle = e.type + (said ? ":" + e.payload.account + ":" + e.payload.symbol : hangAcct ? ":" + e.payload.account : e.type === "order_error" && e.payload && e.payload.star ? ":star" : e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (e.type !== "close_seen_filled" && Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;   // 當作成交的平倉每一筆都要叫(028-money-strings §9.1)
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
@@ -6521,7 +6531,8 @@ function p1Sync() {
       : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
       : amr && tmLabels["ev_accounts_runtime_missing_" + amr + "_n"] ? tmLabels["ev_accounts_runtime_missing_" + amr + "_n"]
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
-    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
+    const sayAcct = P1_SAY_KINDS.indexOf(e.type) >= 0 && e.payload && Array.isArray(r.trade_accounts) && r.trade_accounts.length > 1 ? p1CloseAcct(e.payload, r) : "";   // 多帳戶才接帳戶名,同金庫存入那則
+    const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sayAcct ? " · " + sayAcct : "") + (sym ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type);
     if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);
