@@ -36,7 +36,7 @@ const fn = main.slice(fnStart, main.indexOf("\n}\n", fnStart));
 t("accountStatus 帶上 statusHeaders(開關來源是 telemetry 的 isEnabled、engine 來自連結紀錄的 kind、回測看 strategies)",
   /const conn = loadConnection\(\), on = tm\(\)\.isEnabled\(\)/.test(fn) && /T\.statusHeaders\(on, conn && conn\.kind, btSeen\)/.test(fn)
   && /if \(on && !btSeen\) btSeen = T\.anyBacktest\(STRAT_DIR\(\)\)/.test(fn)
-  && /getJSON\([^)]*account_status`, \{ "x-api-key": `proxy-\$\{acct\}`, \.\.\.state \}\)/.test(fn));
+  && /getJSON\([^)]*account_status`, \{ "x-api-key": `proxy-\$\{acct\}`, \.\.\.state, \.\.\.\(v \? \{ "X-Blave-App-Version": v \} : \{\}\) \}\)/.test(fn));
 t("…沒登入(沒 token)就不打(只把「沒資料」寫給常駐程式那份)", fn.indexOf("if (!acct) { syncDataAccess(false, false); return null; }") >= 0 && fn.indexOf("if (!acct) {") < fn.indexOf("getJSON("));
 t("…取值包在 try 裡(讀連結紀錄出錯不會讓帳號狀態整支炸掉)", fn.indexOf("try {") >= 0 && fn.indexOf("try {") < fn.indexOf("loadConnection()"));
 const setH = main.slice(main.indexOf('ipcMain.handle("telemetry-set"'), main.indexOf('ipcMain.handle("telemetry-set"') + 400);
@@ -49,7 +49,7 @@ t("換 AI 成功後打一次(存成功才打,存失敗的那條 return false 在
 t("清掉 AI 連結後也打一次", /const clearConnection = \(\) => \{ const r = connStore\(\)\.clear\(\); accountStatus\(\); return r; \};/.test(main));
 t("開 app 時補報一次(已登入才會真的打:accountStatus 自己看 token)", /startStep\("app state", \(\) => \{ accountStatus\(\); \}\);/.test(main));
 t("只有主行程送:renderer 與 preload 不碰這幾個 header", ["renderer/app.js", "preload.js"].every((f) =>
-  !/X-Blave-(Telemetry|Engine|Progress)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", f), "utf8"))));
+  !/X-Blave-(Telemetry|Engine|Progress|App-Version)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", f), "utf8"))));
 
 console.log(red ? `\n${red} 紅` : "\n全綠");
 process.exit(red ? 1 : 0);

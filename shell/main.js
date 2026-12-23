@@ -576,13 +576,16 @@ function quitTelemetry() {
 // 用帳號 token + app_secret 讀用戶雲端主機的狀態。兩顆憑證只在這個行程裡:不進 renderer、不進 agent 的環境、不寫檔。
 // 回應也不落地——agent 讀得到 workspace,落地就等於把部位與權益交給它。renderer 拿到的是畫面用的狀態(沒有憑證)。
 let _cloud = null;
+/* 帶給 api 的電腦版版號(連接 Hyperliquid、雲端狀態與指令、帳號狀態):只有版號,不帶別的裝置資訊。
+   開發版讀 shell/package.json——app.getVersion() 沒讀到 package.json 時回的是 Electron 自己的版號 */
+const apiVersion = () => require("./minversion").sendVersion(() => (app.isPackaged ? app.getVersion() : require("./package.json").version));
 function isOurPageUrl(u) {
   try { const x = new URL(u || ""); return x.protocol === "file:" && require("url").fileURLToPath(x.href.split(/[?#]/)[0]) === path.join(__dirname, "renderer", "index.html"); } catch (_) { return false; }
 }
 function cloudHost() {
   if (!_cloud) _cloud = require("./cloud").createCloudHost({
     apiBase: API_BASE, post: (u, b, x) => postJSON(u, b, x || (u.endsWith(require("./cloud").CHART_ENDPOINT) ? { timeout: 60000 } : undefined)),   // x:agent 分資料夾那支帶剩下的總時限
-    getCreds: blaveCreds,
+    getCreds: blaveCreds, appVersion: apiVersion(),
     // 「這台電腦」側的績效與手動調整出入金認的那一台:同 mobileview.js 上傳用的裝置代號(安裝 id 的衍生值)
     device: () => require("./mobileview").deviceOf(tm().installId()),
     // 送的是部位與權益:只送給載入自家 index.html 的視窗(今天全 app 只有一個視窗;哪天多了第二個,也不會漏過去)
@@ -600,7 +603,7 @@ let _capital = null;   // 雲端群益開通(cloud_capital.js):選好的 pfx 只
 function cloudCmd() {
   if (!_cloudCmd) _cloudCmd = require("./cloudcmd").createCloudCmd({
     apiBase: API_BASE, post: (u, b) => postJSON(u, b),
-    getCreds: blaveCreds,
+    getCreds: blaveCreds, appVersion: apiVersion(),
   });
   return _cloudCmd;
 }
@@ -2813,7 +2816,8 @@ async function accountStatus(retried) {
     const conn = loadConnection(), on = tm().isEnabled(), T = require("./telemetry");
     if (on && !btSeen) btSeen = T.anyBacktest(STRAT_DIR());   // 回測過就不會變回沒有:找到一次之後不再掃
     const state = T.statusHeaders(on, conn && conn.kind, btSeen);
-    const r = await getJSON(`${API_BASE}/openclaw/proxy/v1/account_status`, { "x-api-key": `proxy-${acct}`, ...state });
+    const v = apiVersion();   // 使用事件關著也帶:api 靠它決定能不能新增帳戶(can_add_local),不進使用事件
+    const r = await getJSON(`${API_BASE}/openclaw/proxy/v1/account_status`, { "x-api-key": `proxy-${acct}`, ...state, ...(v ? { "X-Blave-App-Version": v } : {}) });
     // 這顆被拒(過期,或輪替的回應沒收到):拿寬限內的舊值或它自己換一次,換到就再問一次。撤銷的換不動,照舊回 null
     if (!retried && r.status === 403 && r.body && r.body.error_code === "ACCOUNT_TOKEN_INVALID" && await rotator().recover(acct)) return accountStatus(true);
     if (r.status === 401 || (r.status === 403 && r.body && r.body.error_code === "ACCOUNT_TOKEN_INVALID")) { if (currentWho() === who) authRevoked = true; return null; }
@@ -3720,7 +3724,7 @@ function hyperliquid() {
     userData: app.getPath("userData"),
     seal: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (v) => safeStorage.encryptString(v), decrypt: (b) => safeStorage.decryptString(b) },
     host: () => _tradeHost, apiBase: API_BASE, post: (u, b) => postJSON(u, b), creds: blaveCreds,
-    open: (u) => { openExternalSafe(u); },
+    appVersion: apiVersion(), open: (u) => { openExternalSafe(u); },
     canAdd: async () => { const b = await accountStatus(); return b ? b.can_add_local === true : null; },
     log: (m) => console.error("[trade]", m),
   });

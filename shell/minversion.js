@@ -26,6 +26,11 @@ function parse(v, strict) {
   if (!MIN_RE.test(core)) return null;
   return core.split(".").map(Number);
 }
+/* 帶給 api 的版號(各支的門檻看它):read() 丟例外、不是字串、不像版號 → null,呼叫端就不帶那一欄。會進 header,所以整串都驗 */
+const SEND_RE = /^\d{1,4}(\.\d{1,4}){2}(-[0-9A-Za-z.-]{1,32})?$/;
+function sendVersion(read) {
+  try { const v = read(); return typeof v === "string" && SEND_RE.test(v) ? v : null; } catch (_) { return null; }
+}
 /* app 版號 < min → true。任何一邊解析不出來 → false(不擋)。逐段數值比較,不是字串比較(1.10.0 > 1.9.0)。 */
 function isBlocked(appVersion, minVersion) {
   const a = parse(appVersion, false), m = parse(minVersion, true);
@@ -81,4 +86,4 @@ function createGate(opts) {
   };
 }
 
-module.exports = { createGate, isBlocked, parse, minFromBody, START_CMDS, CHECK_EVERY_MS, FRESH_MS };
+module.exports = { createGate, isBlocked, parse, sendVersion, minFromBody, START_CMDS, CHECK_EVERY_MS, FRESH_MS };

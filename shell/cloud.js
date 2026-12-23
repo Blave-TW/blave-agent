@@ -595,7 +595,7 @@ function createCloudHost(opts) {
       if (!creds.appSecret) { gen++; owner = me; snap = { code: "NO_APP_SECRET" }; fetchedAt = now(); emit(); return snap; }
       const mine = ++gen; owner = me; lastTryAt = now();
       let res = null;
-      try { res = await opts.post(opts.apiBase + ENDPOINT, { token: tok, app_secret: creds.appSecret }); } catch (_) { /* 連不上 */ }
+      try { res = await opts.post(opts.apiBase + ENDPOINT, { token: tok, app_secret: creds.appSecret, ...(opts.appVersion ? { app_version: opts.appVersion } : {}) }); } catch (_) { /* 連不上 */ }
       if (mine !== gen) return snap;                           // 這段期間登出 / 換人了:這份回應不是現在這個人的,整包丟
       // 沒有人叫 reset() 也一樣(稽核 N1):回應回來時再看一次現在是誰——請求在路上的時候換了帳號,這份就是上一個人的
       let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }

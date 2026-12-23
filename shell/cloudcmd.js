@@ -197,7 +197,7 @@ function createCloudCmd(opts) {
     const dropped = (queued) => ({ ok: false, error: "ACCOUNT_CHANGED", kind: queued ? "unknown" : "undelivered", requestId });
 
     const body = { token, app_secret: c.appSecret, request_id: requestId, cmd,
-      args: args && typeof args === "object" ? args : {} };
+      args: args && typeof args === "object" ? args : {}, ...(opts.appVersion ? { app_version: opts.appVersion } : {}) };
     if (SECRET_CMDS.indexOf(cmd) >= 0 && secrets && typeof secrets === "object") body.secrets = secrets;
     const gated = KEY_GATE_CMDS.indexOf(cmd) >= 0 && !!sendOpts;
     if (gated && KEY_CHANGE_CODE_RE.test(String(sendOpts.keyChangeCode || ""))) body.key_change_code = sendOpts.keyChangeCode;

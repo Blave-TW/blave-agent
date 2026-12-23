@@ -60,7 +60,7 @@ function codeOf(r) {
   return m ? m[1] : "UNKNOWN";
 }
 
-function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, canAdd = async () => false, now = Date.now, pollMs = POLL_MS, log = () => {} }) {
+function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVersion = null, open, canAdd = async () => false, now = Date.now, pollMs = POLL_MS, log = () => {} }) {
   const file = path.join(userData, "hyperliquid.bin");
   let flow = null, cloud = null, seq = 0, cloudSeq = 0;
   let hand = { started: null, took: new Set(), tries: new Map(), at: -Infinity }, handing = false;   // 這次啟動的 daemon 收下了哪幾把
@@ -151,7 +151,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, open, c
   }
   async function api(endpoint, body) {
     const c = creds(); if (!c) return { status: 0, code: "NO_LOGIN", body: {} };
-    let res = null; try { res = await post(apiBase + endpoint, { ...body, token: c.token, app_secret: c.appSecret }); } catch (_) { /* 連不上 */ }
+    let res = null; try { res = await post(apiBase + endpoint, { ...body, token: c.token, app_secret: c.appSecret, ...(appVersion ? { app_version: appVersion } : {}) }); } catch (_) { /* 連不上 */ }
     const b = res && res.body && typeof res.body === "object" ? res.body : {};
     return { status: (res && res.status) || 0, body: b, res, code: null };
   }
