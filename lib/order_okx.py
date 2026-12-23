@@ -127,8 +127,9 @@ class OrderNotConfirmed(_OutcomeUnknown):
     to the POST, or no terminal state read before the confirm timeout. It may
     have filled — query it, never resubmit. A swap market order carries venue /
     venue_symbol (canonical) / order_id or client_order_id so lib/portfolio can
-    park it; spot, limit and algo orders carry no venue (not parkable: a spot
-    market order HALTs in lib/portfolio)."""
+    park it, and so does a swap limit order taken without an ordId; a swap limit whose
+    answer was lost and an algo order carry no venue (HALT). Spot:
+    lib/venue_wiring._spot_unknown adds it."""
 
 
 class _SendUnknown(Exception):
@@ -700,8 +701,9 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
     rows = _request("POST", "/api/v5/trade/order", env, body)
     ord_id = (rows[0] if rows else {}).get("ordId")
     if not ord_id:
-        raise OKXError("N/A", f"limit order response missing ordId: {rows}",
-                       "trade/order")
+        raise OrderNotConfirmed(
+            f"limit order {client_order_id} accepted without an ordId ({rows}) — it may rest or have "
+            f"filled; do not resubmit", venue="okx", venue_symbol=symbol, client_order_id=client_order_id)
     if post_only:
         rejected = _post_only_probe(env, symbol, ord_id, get_order)
         if rejected is not None:
@@ -968,13 +970,14 @@ def format_spot_qty(env, symbol, qty):
     return format(q, "f")
 
 
-def get_spot_order(env, symbol, ord_id):
-    """Spot order by id — accFillSz is BASE units on spot (no ctVal).
+def get_spot_order(env, symbol, ord_id=None, client_order_id=None):
+    """Spot order by ordId, or by our clOrdId — accFillSz is BASE units on spot (no ctVal).
     orig_qty is the order's sz: BASE units for limit orders and market sells
     (the chase consumers); for a market BUY sized in quote (tgtCcy=quote_ccy)
     sz — and therefore orig_qty — is QUOTE units."""
     rows = _send("GET", "/api/v5/trade/order", env,
-                 params={"instId": _spot_inst(symbol), "ordId": str(ord_id)})
+                 params={"instId": _spot_inst(symbol),
+                         **({"ordId": str(ord_id)} if ord_id else {"clOrdId": str(client_order_id)})})
     o = rows[0] if rows else {}
     if "state" not in o:
         raise OKXError("N/A", f"spot order query missing state: {list(o)}", "trade/order")
@@ -1077,8 +1080,8 @@ def place_spot_limit_order(env, symbol, side, base_qty, price, client_order_id=N
         raise
     ord_id = (rows[0] if rows else {}).get("ordId")
     if not ord_id:
-        raise OKXError("N/A", f"spot limit order response missing ordId: {rows}",
-                       "trade/order")
+        raise OrderNotConfirmed(f"spot limit order {client_order_id} accepted without an ordId ({rows}) — it "
+                                f"may rest or have filled; do not resubmit", client_order_id=client_order_id)
     if post_only:
         rejected = _post_only_probe(env, symbol, ord_id, get_spot_order)
         if rejected is not None:

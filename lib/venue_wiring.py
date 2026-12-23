@@ -280,6 +280,19 @@ def _takes_kw(fn, name):
         return False
 
 
+def _spot_unknown(e, vid, sym, order, limit=False):
+    """Let a spot order's lib/unconfirmed.OrderOutcomeUnknown be parked when its order can be read again on
+    the spot side (`spot`: _parked_spot_row): by the venue's id, or by ours where get_spot_order takes it
+    or, a limit order, where the lib finds one (find_spot_limit: Gate.io — a market order, ended
+    at once, may never be found that way). Else it keeps no venue: it HALTs — beside a lib/portfolio
+    without PARKS_SPOT too, whose park would be looked up on the perp side."""
+    from lib import portfolio
+    known = e.order_id or e.client_order_id and (
+        _takes_kw(getattr(order, "get_spot_order", None), "client_order_id") or limit and hasattr(order, "find_spot_limit"))
+    e.spot = bool(known) and getattr(portfolio, "PARKS_SPOT", False)
+    e.venue, e.venue_symbol = (vid, sym) if e.spot else (None, None)
+
+
 def _placing(vid, sym, cid, fn, *args, **kw):
     """fn(*args, **kw), an order call. A lib whose OrderNotConfirmed does not derive from
     lib/unconfirmed.OrderOutcomeUnknown yet would read as a rejection and be sent again
@@ -295,6 +308,28 @@ def _placing(vid, sym, cid, fn, *args, **kw):
         if wrapped is None:
             raise
         raise wrapped from e
+
+
+def _cancel_spot_cid(order, env, sym, cid):
+    """Cancel a spot limit order by our id, or where the venue lib only finds one by it, by the id it is
+    found under — returned as found_order_id, which reads the order once it has ended too."""
+    if _takes_kw(order.cancel_spot_order, "client_order_id"):
+        return order.cancel_spot_order(env, sym, client_order_id=cid)
+    row = order.find_spot_limit(env, sym, cid)
+    if not row:
+        raise RuntimeError(f"{sym}: no spot order listed under {cid} yet")
+    res = order.cancel_spot_order(env, sym, row["order_id"])
+    return {**(res if isinstance(res, dict) else {}), "found_order_id": row["order_id"]}
+
+
+def _placing_spot(vid, sym, cid, order, env, side, **kw):
+    """_placing of a spot market order; one of unknown outcome leaves marked for the spot side."""
+    try:
+        return _placing(vid, sym, cid, order.place_spot_market_order, env, sym, side, client_order_id=cid, **kw)
+    except Exception as e:
+        if hasattr(e, "parkable"):  # lib/unconfirmed.OrderOutcomeUnknown
+            _spot_unknown(e, vid, sym, order)
+        raise
 
 
 # fetch_kline's candles are Binance USDⓈ-M (lib/data.py _BINANCE_KLINES), so for a strategy on
@@ -1265,9 +1300,14 @@ def auto_limit_toolkit(symbol, reduce_only=False):
                                    owned, held)
                     if base_qty <= 0:
                         return False
-            res = order.place_spot_limit_order(
-                env, sym, "buy" if _buy else "sell", base_qty, price,
-                client_order_id=cid or _cid(), post_only=True)
+            try:
+                res = order.place_spot_limit_order(
+                    env, sym, "buy" if _buy else "sell", base_qty, price,
+                    client_order_id=cid or _cid(), post_only=True)
+            except Exception as e:
+                if hasattr(e, "parkable"):  # lib/unconfirmed.OrderOutcomeUnknown
+                    _spot_unknown(e, vid, sym, order, limit=True)
+                raise
             if isinstance(res, dict) and res.get("order_id") is not None:
                 sides[str(res["order_id"])] = "buy" if _buy else "sell"
             return res
@@ -1315,8 +1355,8 @@ def auto_limit_toolkit(symbol, reduce_only=False):
             "place": _place,
             "status": _spot_status,
             "cancel": lambda oid: order.cancel_spot_order(env, sym, oid),
-            **({"cancel_cid": lambda c: order.cancel_spot_order(env, sym, client_order_id=c)}
-               if _takes_kw(order.cancel_spot_order, "client_order_id") else {}),
+            **({"cancel_cid": lambda c: _cancel_spot_cid(order, env, sym, c)}
+               if _takes_kw(order.cancel_spot_order, "client_order_id") or hasattr(order, "find_spot_limit") else {}),
         }
 
     need = ("place_limit_order", "cancel_order", "get_order", "get_bbo")
@@ -1839,9 +1879,10 @@ def query_parked_order(entry):
         if entry.get("limit") and str(entry.get("key") or "").endswith("@spot"):
             return _spot_parked_outcome(order, venue, sym, entry)
         if hasattr(order, "resolve_unknown_order"):
+            kw = {"limit": True} if entry.get("limit") and _takes_kw(order.resolve_unknown_order, "limit") else {}
             return order.resolve_unknown_order(read_env(), sym, order_id=oid,
                                                client_order_id=entry.get("client_order_id"),
-                                               parked_at=entry.get("parked_at"))
+                                               parked_at=entry.get("parked_at"), **kw)
         terminal = getattr(order, "TERMINAL_STATUSES", None)
         if not terminal or not hasattr(order, "get_order") or not oid:
             return None
@@ -1852,16 +1893,31 @@ def query_parked_order(entry):
         return None
 
 
-def _spot_parked_outcome(order, venue, sym, entry):
-    """query_parked_order for an order a spot chase parked (limit; a hand-written place_order may
-    trade perps under a spot key, and parks without it): the venue lib's resolve_unknown_order asks
-    its perp side, so the spot order row is read by its id (none = unknown). A buy's quantity is net
-    of its fee, as every spot fill is booked (spot_book_qty)."""
-    oid = entry.get("order_id")
-    if not oid:
+def _parked_spot_row(order, env, sym, entry):
+    """The spot order row of a parked order, by the venue's id, else by ours (it must be the row's
+    own). None = not known; a venue that does not list it raises."""
+    oid, cid = entry.get("order_id"), entry.get("client_order_id")
+    if oid:
+        return order.get_spot_order(env, sym, oid)
+    if cid and _takes_kw(order.get_spot_order, "client_order_id"):
+        row = order.get_spot_order(env, sym, client_order_id=cid)
+    elif cid and hasattr(order, "find_spot_limit"):
+        row = order.find_spot_limit(env, sym, cid) or {}
+    else:
         return None
+    return row if row.get("order_id") and row.get("client_order_id") == cid else None
+
+
+def _spot_parked_outcome(order, venue, sym, entry):
+    """query_parked_order for an order sent on the spot side (limit; a hand-written place_order may
+    trade perps under a spot key, and parks without it): the venue lib's resolve_unknown_order asks
+    its perp side, so the spot order row is read (_parked_spot_row; none = unknown). A buy's quantity
+    is net of its fee, as every spot fill is booked (spot_book_qty)."""
     env = read_env()
-    row = order.get_spot_order(env, sym, oid)
+    row = _parked_spot_row(order, env, sym, entry)
+    if row is None:
+        return None
+    oid = entry.get("order_id") or row["order_id"]
     st = _norm_order(row)
     qty, price = st["executed_qty"], st["avg_price"]
     if qty <= 0:
@@ -1881,22 +1937,29 @@ def _spot_parked_outcome(order, venue, sym, entry):
 def cancel_parked_order(entry):
     """Cancel a parked limit order that may still rest (lib/unconfirmed limit=True), by its
     order id or our client id. True = the venue took the cancel (or said it is gone): its end
-    is then read by query_parked_order. False on any failure — retried next round."""
+    is then read by query_parked_order — by the venue's id when the cancel found it (put on `entry`).
+    False on any failure — retried next round."""
     venue, sym = entry.get("venue"), entry.get("venue_symbol")
     oid, cid = entry.get("order_id"), entry.get("client_order_id")
     spot = str(entry.get("key") or "").endswith("@spot")
+    res = None
     try:
         order = importlib.import_module(f"lib.order_{venue_of(venue)}")
         if spot and oid:
             order.cancel_spot_order(read_env(), sym, oid)
+        elif spot and cid and (_takes_kw(order.cancel_spot_order, "client_order_id")
+                               or hasattr(order, "find_spot_limit")):
+            res = _cancel_spot_cid(order, read_env(), sym, cid)
         elif spot:
             return False
         elif oid:
             order.cancel_order(read_env(), sym, order_id=oid)
         elif cid and _takes_kw(order.cancel_order, "client_order_id"):
-            order.cancel_order(read_env(), sym, client_order_id=cid)
+            res = order.cancel_order(read_env(), sym, client_order_id=cid)
         else:
             return False
+        if isinstance(res, dict) and res.get("found_order_id"):
+            entry["order_id"] = str(res["found_order_id"])
         return True
     except Exception as e:
         logging.info(f"[venue_wiring] parked {venue} limit {oid or cid} not cancelled yet "
@@ -1978,8 +2041,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                                f"spot strategy cannot trade on it")
         base = _spot_base(sym)  # unknown quote raises — never trade blind (H1)
         if signed_diff > 0:
-            result = _placing(vid, sym, cid, order.place_spot_market_order,
-                              env, sym, "buy", quote_qty=abs(signed_diff), client_order_id=cid)
+            result = _placing_spot(vid, sym, cid, order, env, "buy", quote_qty=abs(signed_diff))
             if result is not False:
                 placed = _book_spot_fill(vid, symbol, sym, "buy", result)
                 placed["exchange"] = vid
@@ -2002,9 +2064,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 # (_account_short). Spot has no reduce-only order to let the
                 # venue decide, so the first read sells what is there and waits.
                 confirmed = owned > 0 and _account_short(symbol, held < owned * (1 - 1e-9))
-                result = (_placing(vid, sym, cid, order.place_spot_market_order,
-                                   env, sym, "sell", base_qty=qty, client_order_id=cid)
-                          if qty > 0 else False)
+                result = _placing_spot(vid, sym, cid, order, env, "sell", base_qty=qty) if qty > 0 else False
                 if result is False:
                     if not (row["full"] and owned > 0) or (held <= 0 and not confirmed):
                         return False
@@ -2019,8 +2079,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
                 if why:
                     placed["writeoff"] = why
                 return placed
-            result = _placing(vid, sym, cid, order.place_spot_market_order,
-                              env, sym, "sell", base_qty=qty, client_order_id=cid)
+            result = _placing_spot(vid, sym, cid, order, env, "sell", base_qty=qty)
     else:
         row = _book_row(symbol, signed_diff) if reduce_only else None
         # a close sized from the book needs no price (it sells the book's own

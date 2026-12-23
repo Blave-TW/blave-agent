@@ -678,14 +678,15 @@ def _machine_lang():
     return 'cn' if code == 'cn' else 'en' if code in ('en', 'es', 'pt', 'vi', 'ja') else 'zh'
 
 
+# the platform's words (api notify order_unconfirmed); never that closes still run: the parked order may be a close
 _UNCONFIRMED_TG = {
     'zh': ('🚨 下單結果不明：{strategy}{symbol}（{exchange}）。這筆單可能已經成交。'
-           '這個標的暫停開倉，平倉照常，查到結果自動接續。請先到交易所核對部位，不要手動補單。'),
+           '查到結果前，這個標的暫停開倉，這筆也不重送。請先到交易所核對部位，不要手動補單。'),
     'cn': ('🚨 下单结果不明：{strategy}{symbol}（{exchange}）。这笔单可能已经成交。'
-           '这个标的暂停开仓，平仓照常，查到结果自动接续。请先到交易所核对部位，不要手动补单。'),
+           '查到结果前，这个标的暂停开仓，这笔也不重送。请先到交易所核对部位，不要手动补单。'),
     'en': ("🚨 Order outcome unknown — {symbol} on {exchange}{strategy_en}. This order may have filled. "
-            "New entries on this symbol are paused (closes still run) and resume once the result is "
-            "found. Check your position on the exchange and don't place it again yourself."),
+            "Until the result is found, new entries on this symbol are paused and this order won't be "
+            "resent. Check your position on the exchange and don't place it again yourself."),
 }
 
 
@@ -719,6 +720,7 @@ UNPARKED_TAG = '[order_unconfirmed_unparked]'
 _park_retry = []
 PARK_BUSY_ERROR_S = 600
 _park_busy = {"since": None, "told": False}   # this process: since when the park lock has been another's
+PARKS_SPOT = True  # an error marked `spot` is looked up on the spot side (venue_wiring._spot_unknown)
 
 
 def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=None,
@@ -739,7 +741,7 @@ def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=N
     kw = {'netted_room': getattr(error, 'netted_room', 0.0),
           'netted_exit': getattr(error, 'netted_exit', False), 'manual': manual,
           'venue': exchange, 'sign': sign}
-    if limit:
+    if limit or getattr(error, 'spot', False):  # spot: looked up where it was sent (venue_wiring._spot_unknown)
         kw['limit'] = True
     if book_cap is not None:
         kw['book_cap'] = book_cap
@@ -1047,6 +1049,7 @@ def _settle_parked(query=None, now=None, cancel=None):
                 # manager/flatten booked it and could not take its mark off
                 _unconfirmed.release(pid)
                 continue
+            had_id = entry.get('order_id')
             res = None if entry.get('manual') else query(entry)
             if res is None and entry.get('limit') and not entry.get('manual') and cancel(entry):
                 # a limit that may still rest (chase post): pulled, then read to its end
@@ -1068,6 +1071,8 @@ def _settle_parked(query=None, now=None, cancel=None):
             counted = True
             remind = _unconfirmed.remind_due(entry, now)
             fields = {'reads': int(entry.get('reads') or 0) + 1}
+            if entry.get('order_id') and not had_id:   # the cancel found it by our id; the park keeps its own id
+                fields['order_id'] = entry['order_id']
             if remind:
                 fields['reminded_at'] = now
             if _unconfirmed.update(pid, **fields) and remind:

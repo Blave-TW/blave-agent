@@ -149,8 +149,9 @@ class OrderNotConfirmed(_OutcomeUnknown):
     """An order Bitget took, or may have taken, whose outcome is not known: no usable answer
     to the POST and no clientOid match, or no terminal state read before the confirm timeout.
     It MAY HAVE FILLED — query it, never resubmit. A market order carries venue /
-    venue_symbol (canonical) / order_id or client_order_id so lib/portfolio can park it; a
-    limit order carries no venue (not parkable)."""
+    venue_symbol (canonical) / order_id or client_order_id so lib/portfolio can park it, and
+    so does a limit order taken without an orderId; one whose answer was lost carries no venue
+    (HALT)."""
 
 
 class _SendUnknown(Exception):
@@ -787,13 +788,14 @@ def close_position_partial(env, symbol, direction, qty, client_order_id=None):
 # the park); the window does not grow with the park's age, so later fills cannot crowd it out
 PARK_TRADE_LOOKBACK_S = 300
 PARK_TRADE_LOOKAHEAD_S = 600
+CANCELLED_KEPT_S = 7200  # a UTA keeps a cancelled API order on order-info this long (Get Order Details doc)
 FILL_PAGE = 100   # both fill endpoints' maximum page
 FILL_PAGES = 10
 
 
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None,
-                          now=None):
-    """A parked market order's outcome (lib/unconfirmed): (executed_qty, avg_price) in BASE units
+                          now=None, limit=False):
+    """A parked order's outcome (lib/unconfirmed): (executed_qty, avg_price) in BASE units
     once it is terminal — qty 0 = it ended without a fill — None while unknown. Read-only, either
     account type (get_order follows account_mode): the order detail by orderId, or by clientOid
     when only ours is known. When the detail says there is no such order (25204 / 40109 /
@@ -802,13 +804,18 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     Details doc), and a partly filled market order ends cancelled — its fills stay 90 days. An
     order neither finds stays unknown however long ago it was parked: "no such order" cannot
     tell "never arrived" from "aged out", and releasing an order that did fill is the duplicate
-    this exists to prevent (the way out is unconfirmed.resolve)."""
+    this exists to prevent (the way out is unconfirmed.resolve).
+    limit: the order may rest half-filled while the detail does not show it yet, so "no such
+    order" is read as ended only past CANCELLED_KEPT_S since the park and with the open orders
+    not listing it (unreadable = unknown); its fills are then searched up to now."""
     try:
         o = get_order(env, symbol, order_id=order_id, client_order_id=client_order_id)
     except BitgetError as e:
         if e.code not in _V3_ORDER_GONE:
             return None
-        return _fills_of(env, symbol, order_id, client_order_id, parked_at, now)
+        if limit and not _limit_ended(env, symbol, order_id, client_order_id, parked_at, now):
+            return None
+        return _fills_of(env, symbol, order_id, client_order_id, parked_at, now, limit)
     except Exception:
         return None
     if o["status"] == "open":
@@ -817,7 +824,17 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     return (qty, price) if qty <= 0 or price > 0 else None
 
 
-def _fills_of(env, symbol, order_id, client_order_id, parked_at, now):
+def _limit_ended(env, symbol, order_id, client_order_id, parked_at, now):
+    if not parked_at or (time.time() if now is None else now) - float(parked_at) < CANCELLED_KEPT_S:
+        return False
+    try:
+        return not any(o["order_id"] == str(order_id) if order_id else o["client_order_id"] == client_order_id
+                       for o in get_open_orders(env, symbol))
+    except Exception:
+        return False
+
+
+def _fills_of(env, symbol, order_id, client_order_id, parked_at, now, limit=False):
     """UTA fill rows carry orderId and clientOid (GET /api/v3/trade/fills); classic rows carry
     orderId only (GET /api/v2/mix/order/fills), so a classic park known by clientOid alone is
     not matched here and stays unknown."""
@@ -830,8 +847,10 @@ def _fills_of(env, symbol, order_id, client_order_id, parked_at, now):
         vsym = venue_symbol(symbol)
         off = int(acct._time_offset["ms"])
         start = int((float(parked_at) - PARK_TRADE_LOOKBACK_S) * 1000) + off
-        end = min(int((float(parked_at) + PARK_TRADE_LOOKAHEAD_S) * 1000),
-                  int(float(time.time() if now is None else now) * 1000)) + off
+        end = int(float(time.time() if now is None else now) * 1000)
+        if not limit:
+            end = min(end, int((float(parked_at) + PARK_TRADE_LOOKAHEAD_S) * 1000))
+        end += off
         if end <= start:
             return None
         rows = _fill_rows(env, api, vsym, order_id, start, end)
@@ -886,7 +905,8 @@ def _fill_rows(env, api, vsym, order_id, start, end):
 
 def cancel_order(env, symbol, order_id=None, client_order_id=None):
     """Cancel one regular order. Bitget's cancel is acknowledged, not final, so an
-    accepted cancel is 'cancel_accepted' (the caller confirms with get_order);
+    accepted cancel is 'cancel_accepted' (the caller confirms with get_order) — by our id, Bitget's
+    comes back as found_order_id (a classic account's fills carry that one only);
     an order that is gone or never existed is 'order_not_found', never an exception."""
     if not order_id and not client_order_id:
         raise ValueError("cancel_order needs order_id or client_order_id")
@@ -903,7 +923,13 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
         if e.code in _CANCEL_GONE:
             return {"status": "order_not_found", "order_id": order_id}
         raise
-    return {"status": "cancel_accepted", "order_id": str((res or {}).get("orderId") or order_id)}
+    return _cancel_taken(res, order_id)
+
+
+def _cancel_taken(res, order_id):
+    found = (res or {}).get("orderId")
+    return {"status": "cancel_accepted", "order_id": str(found or order_id),
+            **({"found_order_id": str(found)} if found and not order_id else {})}
 
 
 def _cancel_v3(env, symbol, order_id, client_order_id):
@@ -930,7 +956,7 @@ def _cancel_v3(env, symbol, order_id, client_order_id):
         if o["status"] != "open":
             return {"status": "order_not_found", "order_id": o["order_id"] or order_id}
         raise e
-    return {"status": "cancel_accepted", "order_id": str((res or {}).get("orderId") or order_id)}
+    return _cancel_taken(res, order_id)
 
 
 def cancel_all_orders(env, symbol):
@@ -982,18 +1008,20 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
             return False
         raise
     oid = (placed or {}).get("orderId")
-    if post_only:
+    if post_only or not oid:
+        why = "its order has no id"
         try:
             o = get_order(env, symbol, order_id=oid, client_order_id=None if oid else cid)
-        except Exception:
-            if not oid:
-                raise
-            o = {"order_id": oid, "status": "open"}  # accepted: its caller tracks it by this id
+        except Exception as e:
+            o = {"order_id": "", "status": "open"}  # accepted: tracked by its id, else parked below
+            why = f"{type(e).__name__}: {str(e)[:120]}"
         oid = o["order_id"] or oid
-        if o["status"] == "canceled":
+        if post_only and o["status"] == "canceled":
             return {"status": "post_only_rejected", "order_id": oid}
-    if not oid:
-        oid = get_order(env, symbol, client_order_id=cid)["order_id"]
+        if not oid:
+            raise OrderNotConfirmed(
+                f"bitget limit order {cid} accepted without an id and not found by ours ({why}) — it may rest "
+                f"or have filled; do not resubmit", venue="bitget", venue_symbol=symbol, client_order_id=cid)
     return {"order_id": str(oid), "client_order_id": cid, "status": "open"}
 
 

@@ -452,6 +452,13 @@ check(any(x.startswith("🚨 下单结果不明：策略 tw_c 的 2330@spot") an
 os.remove("state/reply_lang")
 unconfirmed.resolve("2330", 0)
 
+# the parked order may itself be a close: no language says closes still run (canon notifications.md §3)
+texts = portfolio._UNCONFIRMED_TG
+check(set(texts) == {"zh", "cn", "en"} and "查到結果前，這個標的暫停開倉，這筆也不重送" in texts["zh"]
+      and "查到结果前，这个标的暂停开仓，这笔也不重送" in texts["cn"] and "this order won't be resent" in texts["en"]
+      and not any(w in t for t in texts.values() for w in ("平倉照常", "平仓照常", "closes still run")),
+      "the notice says the symbol's entries are paused and this order is not resent, never that closes still run")
+
 # a booked line cut by a full disk does not block releasing parks forever
 with open("manager/orders.jsonl", "a") as f:
     f.write('{"ts": "x", "unconfirmed_park_id": "CUT\n')

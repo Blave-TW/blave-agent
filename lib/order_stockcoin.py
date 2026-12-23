@@ -273,11 +273,10 @@ _AUDIT_KEYS = ("symbol", "side", "orderType", "priceType", "quantity", "price",
                "triggerPrice", "timeInForce", "clientOrderId")
 
 
-def _market_order(method, path, params):
-    p = params or {}
+def _parks(method, path, params):
+    """A market or limit order POST (both orderType LIMIT): one whose answer is lost is parked. Not STOP."""
     return (method.upper() == "POST" and path == ORDER_PATH
-            and str(p.get("orderType") or "").upper() == "LIMIT"
-            and str(p.get("priceType") or "").upper() == "MARKET")
+            and str((params or {}).get("orderType") or "").upper() == "LIMIT")
 
 
 def _request(method, path, env, params=None, retries=3):
@@ -299,15 +298,15 @@ def _request(method, path, env, params=None, retries=3):
             f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch)."
         )
     guard.audit("order_attempt", **fields)
-    market = _market_order(method, path, params)
+    parks = _parks(method, path, params)
     try:
-        data = _send(method, path, env, params, retries, no_resend=market)
+        data = _send(method, path, env, params, retries, no_resend=parks)
     except _SendUnknown as e:
         cid = (params or {}).get("clientOrderId")
         guard.audit("order_unknown", error=str(e), client_order_id=cid, **fields)
         raise OrderNotConfirmed(
             f"stockcoin order {cid} sent, no answer ({e}) and not found by its clientOrderId yet — "
-            f"it may have filled; check the position, do not resubmit", venue="stockcoin",
+            f"it may have filled or be resting; check the position, do not resubmit", venue="stockcoin",
             venue_symbol=canonical_symbol((params or {}).get("symbol")), client_order_id=cid) from e
     except Exception as e:
         guard.audit("order_error", error=str(e), **fields)
@@ -347,13 +346,13 @@ def _never_sent(e):
 
 
 def _send(method, path, env, params=None, retries=3, no_resend=False):
-    """no_resend (market order POSTs): once the request may have reached StockCoin it is
+    """no_resend (market and limit order POSTs): once the request may have reached StockCoin it is
     never sent again. A dropped connection, a read timeout, a body cut mid-transfer, a 5xx,
     a 408, a 2xx that is not JSON, -1141 or a SEND_UNKNOWN_CODES answer is looked up once by its
     clientOrderId; found → that order, else _SendUnknown (the query side may lag the
     engine — lib/unconfirmed keeps looking). Only a request that never left (_never_sent),
     -1021 (refused at authentication, re-signed) and -1003 / 429 (rate limited) go out again.
-    Other order POSTs (limit, STOP) are looked up the same way and raise their own error."""
+    A STOP POST is looked up the same way and raises its own error."""
     api_key, secret = _creds(env)
     method = method.upper()
     params = dict(params or {})
@@ -1261,7 +1260,10 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None,
             _price_decimals[vsym] = (time.time(), d)
             params["price"] = format_price(env, symbol, price, side)
     if not (placed or {}).get("orderId"):
-        raise StockcoinError(f"stockcoin {vsym}: limit order reply has no orderId ({str(placed)[:160]})")
+        raise OrderNotConfirmed(
+            f"stockcoin {vsym}: limit order {params['clientOrderId']} accepted without an orderId "
+            f"({str(placed)[:160]}) — it may rest or have filled; do not resubmit", venue="stockcoin",
+            venue_symbol=canonical_symbol(vsym), client_order_id=params["clientOrderId"])
     return {**placed, "order_id": str(placed["orderId"])}
 
 

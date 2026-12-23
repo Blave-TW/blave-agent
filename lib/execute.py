@@ -1608,7 +1608,11 @@ def _chase_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
             return
         for _ in range(2):
             try:
-                tools["cancel_cid"](cid)
+                res = tools["cancel_cid"](cid)
+                if got == "parked" and isinstance(res, dict) and res.get("found_order_id"):
+                    # from here on it is read by the venue's id: ours may not find an ended order
+                    from lib import unconfirmed
+                    unconfirmed.update(unconfirmed.park_id(e), order_id=str(res["found_order_id"]))
                 return
             except Exception as ce:
                 logging.warning(f"[execute] {key} chase: cancel by client id {cid} failed ({ce})")

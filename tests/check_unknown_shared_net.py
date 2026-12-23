@@ -3,7 +3,8 @@
 
   W1  the wiring: an older lib's OrderNotConfirmed (a plain Exception) out of place_market_order
       is raised as a parkable OrderOutcomeUnknown with the wiring's rc… id and the canonical symbol
-  W2  …the same out of place_spot_market_order
+  W2  …the same out of place_spot_market_order, parkable only where the lib can read a spot order
+      by our id; else not parkable (HALT), never an ordinary error
   W3  a requests.ReadTimeout before the send (get_mark_price) and out of place_market_order
       itself is NOT wrapped — the wiring cannot tell before the POST from after
   C1  chase: the limit post's answer is lost → parked (order_unconfirmed row), cancelled by its
@@ -132,6 +133,11 @@ check(isinstance(e, unconfirmed.OrderOutcomeUnknown) and e.parkable() and e.venu
       f"W1 swap: a plain OrderNotConfirmed is raised parkable with the wiring's id ({e!r}, "
       f"{getattr(e, 'venue_symbol', None)}, {getattr(e, 'client_order_id', None)})")
 e = wiring("BTCUSDT@spot", 100.0)
+check(isinstance(e, unconfirmed.OrderOutcomeUnknown) and not e.parkable(),
+      f"W2 spot buy, no way to read a spot order: still an unknown outcome, not parkable ({e!r})")
+fake.get_spot_order = lambda env, sym, order_id=None, client_order_id=None: {}
+e = wiring("BTCUSDT@spot", 100.0)
+del fake.get_spot_order
 check(isinstance(e, unconfirmed.OrderOutcomeUnknown) and e.parkable()
       and e.venue_symbol == "BTCUSDT" and str(e.client_order_id).startswith("rc"),
       f"W2 spot buy: wrapped the same ({e!r})")
