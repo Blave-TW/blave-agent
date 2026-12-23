@@ -10,6 +10,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## 1.1.206 — 2026-12-23
 
+- **Hyperliquid 查不到的單、成交紀錄又不齊,不再先記少的(真錢;workspace `lib/order_hyperliquid.py` `_short_fills`;稽核 rel-hl-cloud P2)**:送出紀錄多記一欄原量 `sz`。用單號查不到、成交紀錄加起來小於原量時先不記帳、也不重送:改用成交紀錄上的 `oid` 再查一次,查得到就照那張單自己的量(紀錄補不齊最多等到過期後 5 分鐘);還是查不到就停放,照舊 1 小時後提醒、由 agent 帶用戶核對後 `resolve()`,滿兩天才照成交紀錄記。舊的送出紀錄沒有這欄,照原本的做法。測試 `tests/check_order_hyperliquid.py`、`tests/check_chase_unknown_fill.py` R5。
 - **連接 Hyperliquid 時多查一次現貨帳(權重 200 → 202,電腦版存檔一直失敗時每分鐘 404;workspace `lib/account_hyperliquid.py`;稽核 B-5)**:帳戶模式寫 standard、回覆卻是 unified 的樣子,就拒絕連接(`MODE_UNSUPPORTED`),不會連好之後才讀不到權益。測試 `tests/check_hl_bind_check.py`。
 - **開放前自己手寫 `HYPERLIQUID_*` 的機器,開放後照舊略過、不暫停(同一版 workspace lib)**:`venue_traits.hand_keyed`:`.env` 有 Hyperliquid 的鑰匙、沒有一把是連接流程寫的標記、連接紀錄也沒有綁好的鑰匙,就照沒開放處理:不讀帳、不選它下單、不平倉、不簽,也不因明文鑰匙拉 HALT。從連接框連好就醒過來,不用重開。連接過的帳戶不適用:標記被改成明文鑰匙照舊拒簽並暫停;`.env` 或紀錄檔讀不到也當成連接過。限制:多帳戶的人另外加一個 Hyperliquid、原本手寫的那組還留著時,手寫那組會醒來並暫停(只停那個帳戶)。**一定要跟填 `verified_modes` 那筆同一版出**。測試 `tests/check_hl_hand_keyed.py`、`tests/check_hl_connect.py` H。
 - **Hyperliquid 回測超過最近 5,000 根時先問(Wei 12-23;workspace `references/lib.md`、`AGENTS.md`)**:agent 先說這家只有多長,問要不要改用幣安同一個幣的 K 線,同意才換、整個資料夾一起換,結果與報告寫用了哪一家;不自動換。

@@ -41,8 +41,8 @@ A LOST ANSWER (spec §5.1): an order action whose reply never came back is judge
 the SAME nonce: accepted → it never landed, resent once (new nonce, new cloid, the account and restart gates
 asked again, never entry_blocked); "duplicate" exactly → looked up by cloid once (found → that order; not found
 → OrderNotConfirmed: parked, never resent); anything else → OrderNotConfirmed. lib/portfolio parks it and the
-reconciler's resolve_unknown_order settles it. Before each order is sent its nonce, expiresAfter, signer and send
-time go into SENT_PATH (per account); a write that fails sends nothing.
+reconciler's resolve_unknown_order settles it. Before each order is sent its nonce, expiresAfter, signer, size and
+send time go into SENT_PATH (per account); a write that fails sends nothing.
 """
 
 import hashlib
@@ -807,7 +807,7 @@ def _send_order(env, action, cloid, o, signer, replaces=None):
     expires_after = sent_hl + EXPIRES_MS
     body = _post_action(env, action, nonce, expires_after)
     _sent_write(cloid, {"nonce": nonce, "expires_after": expires_after, "asset": o["asset"], "coin": o["coin"],
-                        "signer": signer, "sent_hl": sent_hl})
+                        "signer": signer, "sent_hl": sent_hl, "sz": str(o["sz"])})
     if replaces:
         _sent_drop(replaces)
     try:
@@ -1015,8 +1015,9 @@ def _family(raw):
     return None
 
 
-def _order_status(env, symbol, order_id=None, cloid=None):
-    """Normalized order by oid (preferred) or cloid; None for unknownOid. An unknown status string raises."""
+def _order_status(env, symbol, order_id=None, cloid=None, rows_short_ok=False):
+    """Normalized order by oid (preferred) or cloid; None for unknownOid. An unknown status string raises, and so do
+    fill rows that do not add up to what the order says it filled, unless rows_short_ok."""
     ref = int(order_id) if order_id else cloid
     if ref is None:
         raise ValueError("an order lookup needs order_id or client_order_id")
@@ -1043,7 +1044,7 @@ def _order_status(env, symbol, order_id=None, cloid=None):
         start = int(o.get("timestamp") or 0) - PARK_LOOKBACK_MS
         end = int(status_ms) + 60_000 if isinstance(status_ms, int) else None
         fills = _sum_fills([r for r in _fills(env, start, end) if str(r.get("oid")) == out_oid])
-        if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9"):
+        if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9") and not rows_short_ok:
             raise HyperliquidOrderError(f"Hyperliquid order {out_oid}: {raw} with {executed} filled, its fill rows "
                                         f"add up to {fills[0]} — not settled yet")
     out = {"order_id": str(o.get("oid") or ""), "client_order_id": client_id_of(o.get("cloid")), "raw_status": raw,
@@ -1130,6 +1131,23 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
 
 # ── parked orders (spec §5.1 step 3) ───────────────────────────────────────────────────────────────────────────
 
+def _short_fills(env, symbol, order_id, rows, row, now_hl):
+    """(executed_qty, avg_price) of an order its cloid does not find and whose fill `rows` add up to less than was sent;
+    None = ask again next round. It filled in part, or a row is not there yet, and the rows cannot tell which: booked
+    short, the rest is bought again, or sold out of the user's own position. The oid on the rows may still find the
+    order: its own amount, which the rows must add up to, for RELEASE_AFTER_MS past expiry at most (then at the price of
+    those there are). No such order either: parked, with lib/unconfirmed's reminders and the agent's resolve(), for
+    SENT_KEEP_MS at most: rows still missing after two days are not coming, it filled in part."""
+    if not order_id and rows[0].get("oid") is not None:
+        o = _order_status(env, symbol, order_id=rows[0]["oid"],
+                          rows_short_ok=now_hl > int(row["expires_after"]) + RELEASE_AFTER_MS)
+        if o is not None and o["status"] == "open":
+            return None
+        if o is not None and o["executed_qty"] > 0 and o["avg_price"]:
+            return o["executed_qty"], o["avg_price"]
+    return _sum_fills(rows)[:2] if now_hl > int(row["sent_hl"]) + SENT_KEEP_MS else None
+
+
 def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, parked_at=None, now=None):
     """A parked order's outcome: (executed_qty, avg_price) once known — (0, 0) = it never filled — None while
     unknown. Never raises.
@@ -1139,7 +1157,8 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
     a. orderStatus by oid, else cloid: terminal → its fills ("…Rejected" → (0, 0); "…Canceled" its filled part);
        open → None; a status not known → None.
     b. unknownOid → userFillsByTime around the SEND time in SENT_PATH (parked_at only when there is no row) for
-       the cloid / oid; found → those fills.
+       the cloid / oid; found → those fills. Less than the size in SENT_PATH (a row written before it was kept has
+       none: taken as found) → _short_fills: nothing is booked or sent again meanwhile.
     c. the row is there and was signed by the current signer, Hyperliquid time is past expires_after + 10 s, no
        noop answered accepted / used / low yet and none sent in the last 30 s → a noop under the original nonce:
        accepted → (0, 0); used / low → recorded; this round never releases.
@@ -1171,6 +1190,14 @@ def resolve_unknown_order(env, symbol, order_id=None, client_order_id=None, park
                     or (order_id and str(r.get("oid")) == str(order_id))]
             qty, px, _, _ = _sum_fills(rows)
             if qty > 0:
+                sent = Decimal(str(row["sz"])) if row and row.get("sz") else None
+                if sent is not None and Decimal(str(qty)) < sent - Decimal("1e-9"):
+                    got = _short_fills(env, symbol, order_id, rows, row,
+                                       now_hl if now_hl is not None else hl_now(coin, refresh=True))
+                    if got is None:
+                        return None
+                    guard.audit("hl_park_short_fills", client_order_id=client_order_id, sent=row["sz"], rows=qty, executed_qty=got[0])
+                    qty, px = got
                 if cloid:
                     _sent_drop(cloid)
                 return qty, px
