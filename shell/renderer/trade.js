@@ -10033,6 +10033,7 @@ function trEvLevel(type, d) {
   if (type === "order_error" && trCloseResumed(d)) return 3;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
   if (type === "protect_not_resized" && ["rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
+  if (type === "command_expired") { const x = trExpired(d); return x.close ? 1 : x.what.length ? 2 : 3; }
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
 }
 const trEvClass = (lv) => (lv === 1 ? "err" : lv === 2 ? "hl" : "");
@@ -10282,6 +10283,23 @@ function trSleepText(minutes) {
 }
 // 存進金庫的合計,讀不出金額回 null(同 main.js p1Usdc)
 const trHlUsdc = (v) => (typeof v === "number" && isFinite(v) && v >= 0.01 ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, "") : null);
+/* 雲端主機離線超過 15 分鐘,那段時間按的指令沒有執行(command_expired;designer 028-money-strings §1)。只有平台發。
+   回 { close: 過期的平倉指令, what: 其他操作的鈕名 };指令名同 api notify._COMMAND_EXPIRED_WHAT,不在表裡的(P3)不點名。同網頁 ovExpired */
+const TR_EXP_CMD = { resume: "tr.start", resume_wait: "tr.start", restart_reconciler: "tr.start", amounts: "tr.cf.title", execution: "tr.ov.evExpExec",
+  credentials: "tr.ov.evExpConnect", sinopac_pfx: "tr.ov.evExpConnect", credentials_remove: "tr.unbind", book_account_confirm: "tr.acct.btn" };
+function trExpired(d) {
+  const cmds = Array.isArray(d && d.commands) ? d.commands : [];
+  return { close: cmds.find((c) => c === "close_all" || c === "close_then_unbind") || null,
+    what: cmds.map((c) => (typeof c === "string" && Object.prototype.hasOwnProperty.call(TR_EXP_CMD, c) ? t(TR_EXP_CMD[c]) : null)).filter((x, i, a) => x && a.indexOf(x) === i) };
+}
+// 平倉過期那列的說明:暫停中按不到〔暫停並關閉部位〕,改請用戶到交易所或券商平
+function trExpiredNote(d, x, r, what) {
+  if (!x.close) return what ? t("tr.ov.evExpOpNote", { what }) : t("tr.ov.evExpOpNoteBare");
+  const raw = (TR.st && TR.st.whole && TR.st.whole.report) || r || {}, a = typeof d.account === "string" && d.account ? trAcctList(raw).find((y) => y.id === d.account) : null;
+  const paused = !!(raw.halt && raw.halt.halted) || !!(a && a.halt && a.halt.halted);
+  const note = t(x.close === "close_then_unbind" ? "tr.ov.evExpUnbindNote" : paused ? "tr.ov.evExpPausedNote" : "tr.ov.evExpCloseNote");
+  return what ? note + (LANG === "zh" ? "" : " ") + t("tr.ov.evExpAlso", { what }) : note;
+}
 function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒做成那幾列用
   const v = { venue: trVenueLabel(String(d.venue || ""), true), minutes: d.minutes };
   const lv = trEvLevel(type, d), str = (x) => (typeof x === "string" ? x : "");
@@ -10436,6 +10454,10 @@ function trEventText(type, d, strat, unx) {   // unx = trUnxMode,只有平倉沒
   // Hyperliquid API 錢包快到期(剩 31 天、7 天)、已到期(designer close-rows-review §9.1);_live = 那個帳戶有策略配了錢。只有平台發,這台電腦的帳戶沒有
   if (type === "broker_cert_expiring" || type === "broker_cert_expiring_live")
     return d.stage === "expired" ? out(t("tr.ov.evCertExpired"), t("tr.ov.evCertExpiredNote")) : out(t("tr.ov.evCertSoon"), trEvNote("tr.ov.evCertSoonNote", { date: trTwDay(d.not_after) }));
+  if (type === "command_expired") {
+    const x = trExpired(d), what = x.what.join(LANG === "zh" ? "、" : ", ");
+    return out(t(x.close ? "tr.ov.evExpClose" : "tr.ov.evExpOp"), trExpiredNote(d, x, trReport(), what), x.close ? t("tr.ov.evExpWhy") : null);   // 平倉那列只講部位與下一步,為什麼沒做放提示
+  }
   // 有錢從 Hyperliquid 帳戶存進金庫(§9.2):讀不到金額(機器帶 null)只留後句;金庫地址放提示,用戶靠它認是不是自己存的
   if (type === "hl_vault_deposit") {
     const usdc = trHlUsdc(d.usdc);

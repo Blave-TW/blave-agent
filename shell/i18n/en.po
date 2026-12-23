@@ -3299,6 +3299,39 @@ msgstr "API wallet expired"
 msgid "tr.ov.evCertExpiredNote"
 msgstr "new orders and closes can’t go out, press Renew in Settings"
 
+msgid "tr.ov.evExpClose"
+msgstr "Close not carried out"
+
+msgid "tr.ov.evExpCloseNote"
+msgstr "Positions may still be open, and this did not pause trading. If you still want to close them, press “Pause and Close Positions” again."
+
+msgid "tr.ov.evExpUnbindNote"
+msgstr "Positions may still be open, and the account is still connected. If you still want to close them, press Disconnect in Settings."
+
+msgid "tr.ov.evExpPausedNote"
+msgstr "Positions may still be open, but trading is paused, so Blave won’t close them. Close them in your exchange or broker app."
+
+msgid "tr.ov.evExpWhy"
+msgstr "The machine didn’t respond for over 15 minutes, and it won’t be done later."
+
+msgid "tr.ov.evExpAlso"
+msgstr "Also not carried out: {what}."
+
+msgid "tr.ov.evExpOp"
+msgstr "Action not carried out"
+
+msgid "tr.ov.evExpOpNote"
+msgstr "{what}. The machine didn’t respond for over 15 minutes, and it won’t be done later. If you still need it, do it again."
+
+msgid "tr.ov.evExpOpNoteBare"
+msgstr "The machine didn’t respond for over 15 minutes, and it won’t be done later. If you still need it, do it again."
+
+msgid "tr.ov.evExpExec"
+msgstr "Change Execution"
+
+msgid "tr.ov.evExpConnect"
+msgstr "Connect Exchange"
+
 msgid "tr.ov.evHlVault"
 msgstr "Hyperliquid vault deposit"
 
