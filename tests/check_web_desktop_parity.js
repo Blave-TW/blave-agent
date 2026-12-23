@@ -80,6 +80,9 @@ const EV_PAIRS = {
   evMemLowNote: "mem_low_note",
   // Hyperliquid API 錢包到期、存進金庫、平倉途中按了啟動下單(designer close-rows-review-2026-12-23 §9)
   evCertSoon: "cert_soon", evCertSoonNote: "cert_soon_note", evCertExpired: "cert_expired", evCertExpiredNote: "cert_expired_note",
+  // 主機離線超過 15 分鐘,指令沒有執行(designer 028-money-strings-2026-12-23 §1)
+  evExpClose: "exp_close", evExpCloseNote: "exp_close_note", evExpUnbindNote: "exp_unbind_note", evExpPausedNote: "exp_paused_note", evExpAlso: "exp_also", evExpWhy: "exp_why",
+  evExpOp: "exp_op", evExpOpNote: "exp_op_note", evExpOpNoteBare: "exp_op_note_bare", evExpExec: "exp_exec",
   evHlVault: "hl_vault", evHlVaultNote: "hl_vault_note", evHlVaultNoteNoAmt: "hl_vault_note_no_amt", evHlVaultTip: "hl_vault_tip", evResumedMidwayNote: "resumed_midway_note",
   evReportRejected: "report_rejected",
   evReportRejectedNote: "report_rejected_note",
@@ -219,6 +222,10 @@ for (const lang of ["zh", "en"]) {
     && ["evCertSoon", "evCertExpired"].every((k) => nfy.includes('"' + dz["tr.ov." + k] + '"') && nfy.includes('"' + de["tr.ov." + k] + '"'))
     && [dz, de].every((d) => d["tm.evHlVaultNote"].endsWith(d["tm.evHlVaultNoteNoAmt"]) && d["tm.evHlVaultNote"].slice(0, -1) === d["tr.ov.evHlVaultNote"]));
   ok("主行程的英文退路同 en.po", mainSrc.includes('ev_hl_vault_deposit: "' + de["tr.ov.evHlVault"] + '", ev_hl_vault_deposit_n: "' + de["tm.evHlVaultNote"] + '"') && mainSrc.includes('ev_hl_vault_deposit_no_amt_n: "' + de["tm.evHlVaultNoteNoAmt"] + '"'));
+  // 指令過期:兩邊點名同一組指令,鈕名同字(網頁用自己的 key)
+  const names = (src, re, end) => { const i = src.search(re); return (src.slice(i, src.indexOf(end, i)).match(/\b[a-z_]+(?=: (?:"tr|I18N))/g) || []).sort().join(); };
+  const dn = names(desk, /const TR_EXP_CMD = \{/, "};"), wn = names(web, /const CMD = \{ resume:/, "};"), wz = poMap(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), we = poMap(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po"));
+  ok("指令過期:兩邊點名同一組指令,鈕名同字", dn.split(",").length === 9 && dn === wn && [[dz, wz], [de, we]].every(([d, w]) => [["tr.start", "workspace_pf_start"], ["tr.cf.title", "workspace_cf_title"], ["tr.unbind", "workspace_pf_unbind"], ["tr.acct.btn", "workspace_pf_book_confirm"], ["tr.ov.evExpConnect", "symp_connect"]].every(([a, b]) => d[a] && d[a] === w[b])), dn + " / " + wn);
   const lvOf = (ty) => (new RegExp('"' + ty + '": \\{"level": (P\\d)').exec(evs) || [])[1], inList = (s, name, ty) => s.slice(s.indexOf("const " + name + " = ["), s.indexOf("];", s.indexOf("const " + name + " = ["))).includes('"' + ty + '"');
   ok("級別同 api:金庫、有配錢的到期 P1,其他到期 P2,中途按了啟動下單 P3", lvOf("hl_vault_deposit") === "P1" && lvOf("broker_cert_expiring_live") === "P1" && lvOf("broker_cert_expiring") === "P2"
     && inList(desk, "TR_EV_P1", "hl_vault_deposit") && inList(desk, "TR_EV_P1", "broker_cert_expiring_live") && inList(desk, "TR_EV_P2", "broker_cert_expiring") && /if event_type == "order_error" and \(data or \{\}\)\.get\("reason"\) == "resumed":\n\s*return P3/.test(evs)

@@ -2842,6 +2842,16 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && /^tr\.ov\.evCertSoon/.test(got[3][1]) && got[6][0] === "err", J(got));
         ok("到期日照台灣那一天;讀不出來整句不出", vm.runInContext("[trTwDay(" + JAN20 + "), trTwDay(null), trTwDay(1e20), trTwDay('x')].join('|')", ctx) === "1 月 20 日|||");
         ok("金庫金額:整數不帶小數、有小數兩位、不到一分與不是數字當讀不到", vm.runInContext("[500, 1234.5, 0.004, 0, null, '5', NaN].map((x) => String(trHlUsdc(x))).join()", ctx) === "500,1,234.50,null,null,null,null,null"); }
+      { // 雲端主機離線超過 15 分鐘,指令沒有執行(designer 028-money-strings §1);句子跟網頁逐字比在 check_web_desktop_parity.js
+        const CE = (commands, o) => ({ type: "command_expired", data: { commands, pressed_at: now - 1000, ...o } });
+        const show = (evs, rep = {}) => paintEv({ ...rep, events: evs.map((e, i) => ({ id: i + 1, ts: now - 1 - i, ...e })) }).filter((n) => n.className === "ev-row").map((r) => { const b = r.kids.find((k) => k.className === "body"); return [b.kids[0].className, b.textContent]; });
+        const OP = "tr.ov.evExpOp — tr.ov.evExpOpNote", also = (w) => 'tr.ov.evExpAlso|{"what":"' + w + '"}';
+        ok("指令過期:平倉 P1 紅、別的操作 P2、不在表裡的一般字不點名;平倉和別的一起過期補一句,同名只列一次",
+          J(show([CE(["close_all"]), CE(["close_then_unbind"], { account: "okx" }), CE(["amounts"]), CE(["dca_stop", "toString", null]), CE("close_all"), CE(["close_all", "resume", "resume_wait", "amounts"])])) === J([
+            ["err", "tr.ov.evExpClose — tr.ov.evExpCloseNote"], ["err", "tr.ov.evExpClose — tr.ov.evExpUnbindNote"], ["hl", OP + '|{"what":"tr.cf.title"}'],
+            ["", OP + "Bare"], ["", OP + "Bare"], ["err", "tr.ov.evExpClose — tr.ov.evExpCloseNote" + also("tr.start、tr.cf.title")]]),
+          J(show([CE(["amounts"]), CE(["x"]), CE(["close_all", "resume", "amounts"])])));
+        ok("指令過期:暫停中沒有那顆鈕,改請用戶到交易所平;平倉並解除照舊", J(show([CE(["close_all"]), CE(["close_then_unbind"])], { halt: { halted: true } }).map((x) => x[1])) === J(["tr.ov.evExpClose — tr.ov.evExpPausedNote", "tr.ov.evExpClose — tr.ov.evExpUnbindNote"])); }
       { // Y3:模擬拒單是 P2(api level_for),事件列標題強調色、不是紅;真帳戶照舊紅
         const pe = paintEv({ order_errors: [{ ts: now - 20, symbol: "2330@spot", exchange: "paper", error: "boom" }, { ts: now - 19, symbol: "BTCUSDT", exchange: "binance", error: "boom" }] });
         const heads = pe.filter((n) => n.textContent === "tr.ov.evErr" && n.tag === "span").map((n) => n.className);
