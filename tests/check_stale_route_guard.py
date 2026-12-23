@@ -1,0 +1,432 @@
+"""A rebind whose route clearing failed must not trade the previous account's amounts (spec
+.claude/output/specs/stale-route-guard-2026-12-23.md, monorepo root).
+
+`_cmd_credentials` writes the new keys first and clears the old venue's routes last, best-effort. With the
+clearing lost (full disk, locked file, the process dying in between) the paper amounts used to open on the real
+account at the next 啟動下單. Two layers, each tested without the other:
+  1. runtime/command_listener._routing_block refuses the start (NEEDS_ROUTING) while a member's route has no
+     key pair in .env;
+  2. lib/venue_wiring.route_gate refuses an ENTRY on such a route and lets a close through (market, TWAP, chase).
+
+Same sandbox as tests/check_paper_scenarios.py (its World, its canned OKX answers, network blocked); OKX's
+order and position calls are a fake account in memory. Every case runs in its own process and workspace.
+
+Run: cd blave-agent && .venv/bin/python tests/check_stale_route_guard.py [--only NAME]
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import check_paper_scenarios as sandbox  # noqa: E402
+
+ROOT = sandbox.ROOT
+B, PX = "BTCUSDT", 50000.0
+CASES = {}
+
+
+def case(fn):
+    CASES[fn.__name__] = fn
+    return fn
+
+
+# ── the fake OKX account ─────────────────────────────────────────────────────
+
+class Okx:
+    """One net position per symbol; every market order fills at the mark."""
+
+    def __init__(self, w):
+        import lib.account_okx as acct
+        import lib.order_okx as order
+        self.pos, self.orders = {}, []
+        w.okx_answers()
+        acct.get_positions = lambda env: [
+            {"symbol": s, "side": "long" if q > 0 else "short", "size": abs(q), "mark_price": PX}
+            for s, q in self.pos.items() if abs(q) > 1e-12]
+        order.get_mark_price = lambda env, sym: PX
+        order.get_position_mode = lambda env: "net_mode"
+        order.get_spot_balances = lambda env: {}
+        order.get_contract_rules = lambda env, sym: {
+            "step": "0.01", "min_qty": 0.0001, "min_notional": 0.0, "contract_value": 0.01,
+            "price_tick": "0.1", "active": True, "equity": False, "category": "COIN"}
+        order.place_market_order = self.market
+        w.vw._binance_class = lambda sym: "COIN"
+
+    def market(self, env, sym, direction, qty, client_order_id=None, reduce_only=False, **kw):
+        sign = (1 if direction == "long" else -1) * (-1 if reduce_only else 1)
+        self.pos[sym] = round(self.pos.get(sym, 0.0) + sign * qty, 8)
+        self.orders.append((direction, round(qty, 8), bool(reduce_only)))
+        return {"order_id": str(len(self.orders)), "status": "filled", "avg_price": PX,
+                "executed_qty": qty, "commission": 0.0, "commission_asset": "USDT",
+                "client_order_id": client_order_id or ""}
+
+
+def clock(w):
+    """The rejection backoff's clock, moved by hand."""
+    t = [time.time()]
+    w.pf._backoff_clock = lambda: t[0]
+    return t
+
+
+def rounds(w, n=3):
+    outs = [w.round() for _ in range(n)]
+    w.eq([o for o in outs if o != "ok"], [], "every round ran")
+
+
+def told(w):
+    return [m for m in w.tg if "先不進新倉" in str(m)]
+
+
+def rows(w):
+    return [r for r in w.order_errors() if "先不進新倉" in str(r.get("error"))]
+
+
+def route(name, label, **more):
+    """The route on disk, both files, as a clearing that failed leaves it."""
+    for path in ("manager/portfolio_config.json", "manager/amounts.ui.json"):
+        doc = json.load(open(path))
+        doc["exchanges"][name] = label
+        doc.update(more)
+        json.dump(doc, open(path, "w"))
+
+
+def start_until_on(w):
+    """啟動下單; the first press after a rebind may only record the new account."""
+    r = None
+    for _ in range(3):
+        r = w.start()
+        if isinstance(r, str) and r.startswith("resumed"):
+            break
+    return w.check(isinstance(r, str) and r.startswith("resumed"), f"started ({r})")
+
+
+def on_okx(w, position=1):
+    """OKX bound over paper the normal way, saved and started; a1 holds `position` × 0.02 BTC."""
+    w.fresh(signals={"a1": 0}, start=False)
+    x = Okx(w)
+    w.check(isinstance(w.cmd("credentials", env=sandbox.OKX_KEYS), dict), "okx bound over paper")
+    r = w.amounts(a1=1000)
+    w.check(not isinstance(r, Exception), f"amounts saved ({r})")
+    start_until_on(w)
+    w.sig("a1", position)
+    rounds(w)
+    return x
+
+
+# ── layer 1: the start ───────────────────────────────────────────────────────
+
+def _break(w, how):
+    """What goes wrong between the new keys and the cleared routes; returns the undo."""
+    cl = w.cl
+    real = cl.atomic_file.replacing, cl._clear_evicted_in_ui_mirror, cl._sweep_env_temps
+    bad = {"both": ("portfolio_config.json", "amounts.ui.json"), "mirror": ("amounts.ui.json",)}.get(how, ())
+
+    def replacing(path, *a, **kw):
+        if os.path.basename(str(path)) in bad:
+            raise OSError(28, "No space left on device")
+        return real[0](path, *a, **kw)
+
+    def die(*a, **kw):
+        raise SystemExit("killed")
+    cl.atomic_file.replacing = replacing
+    if how == "died":
+        cl._clear_evicted_in_ui_mirror = die
+    if how == "died_first":
+        cl._sweep_env_temps = die
+
+    def undo():
+        cl.atomic_file.replacing, cl._clear_evicted_in_ui_mirror, cl._sweep_env_temps = real
+    return undo
+
+
+def _start_refused(w, how, local):
+    sandbox._paper_long_on(w, local)
+    n_paper = len(w.paper_fills())
+    x = Okx(w)
+    undo = _break(w, how)
+    try:
+        w.cmd("credentials", env=sandbox.OKX_KEYS)
+        died = False
+    except SystemExit:
+        died = True
+    undo()
+    w.eq(died, how.startswith("died"), "the rebind ended the way this case says")
+    env = w.vw.read_env()
+    w.check("OKX_API_KEY" in env and "PAPER_API_KEY" not in env, "okx is bound, paper is gone")
+    mirror = json.load(open("manager/amounts.ui.json"))
+    w.eq(mirror["exchanges"], {"a1": "paper"}, "…and the route the reconciler reads still says paper")
+    w.check(w.halted(), "the rebind's pause is on")
+    if how != "died_first":   # there the manifest is old too, and no venue is read as bound
+        w.eq(w.vw.detect_venue(env), "okx", "the reconciler would trade on okx")
+    for i in (1, 2):
+        r = w.start()
+        w.check(isinstance(r, RuntimeError) and str(r).startswith("NEEDS_ROUTING") and "「a1」" in str(r),
+                f"start {i} without saving: refused ({r})")
+        w.check(w.halted(), f"start {i}: still paused")
+        w.sup["running"] = True   # a reconciler that runs anyway
+        rounds(w, 2)
+        w.sup["running"] = False
+    r = w.start(wait=True)
+    w.check(isinstance(r, RuntimeError) and str(r).startswith("NEEDS_ROUTING"), f"start and wait: refused too ({r})")
+    w.eq((x.orders, len(w.paper_fills())), ([], n_paper), "0 orders on okx, none on paper")
+    if how == "died_first":
+        return   # half a bind: the keys are saved again first
+    w.check(not isinstance(w.amounts(a1=1000), Exception), "the user saves the same amount")
+    start_until_on(w)
+    rounds(w)
+    w.eq(x.orders, [("long", 0.02, False)], "…and it trades")
+    w.sig("a1", 0)
+    rounds(w)
+    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.02, True)], 0.0), "…and exits")
+
+
+for _how in ("both", "mirror", "died", "died_first"):
+    for _local in (False, True):
+        CASES[f"start_{_how}_{'desktop' if _local else 'cloud'}"] = (
+            lambda w, h=_how, d=_local: _start_refused(w, h, d))
+
+
+@case
+def start_not_blocked(w):
+    """Who must still start: layer 1 reads the .env pairs and the routes, nothing else."""
+    cl = w.cl
+    os.makedirs("manager", exist_ok=True)
+
+    def asked(env, exchanges, **more):
+        open(".env", "w").write("".join(f"{k}=x\n" for k in env))
+        for path in ("manager/portfolio_config.json", "manager/amounts.ui.json"):
+            json.dump({"amounts": {n: 1000 for n in exchanges}, "exchanges": exchanges, **more}, open(path, "w"))
+        return cl._routing_block()
+
+    def pair(vid, secret="SECRET_KEY"):
+        return [f"{vid.upper()}_API_KEY", f"{vid.upper()}_{secret}"]
+    paper = pair("paper")
+    w.eq(asked(paper, {"a1": "paper"}), None, "paper only")
+    w.eq(asked(paper + pair("okx"), {"a1": "paper", "a2": "okx"}), None, "paper and a real venue")
+    crypto = sorted(f[6:-3] for f in os.listdir("lib") if f.startswith("order_") and f != "order_TEMPLATE.py"
+                    and f[6:-3] not in ("paper", "capital", "president", "sinopac"))
+    w.check(len(crypto) >= 9, f"the crypto venues: {crypto}")
+    for vid in crypto + ["mexc"]:
+        w.eq((asked(pair(vid), {"a1": vid}), asked(pair(vid), {"a1": f" {vid.upper()} "})), (None, None),
+             f"{vid}: its own label, also upper case and padded")
+    for vid, secret in (("capital", "PASSWORD"), ("president", "PASSWORD"), ("sinopac", "SECRET_KEY")):
+        w.eq(asked(pair(vid, secret), {"a1": vid}), None, vid)
+    cell = {"allocations": {"a1": {"okx__a2": 500}}}
+    w.eq(asked(pair("okx"), {"a1": "paper"}, **cell), None, "a member with a cell on an added account is routed there")
+    w.eq(asked([], {"a1": "paper"}), None, "nothing bound: the start's own no-venue path")
+    os.remove(".env")
+    w.eq(cl._routing_block(), None, "no .env at all: the same")
+
+    # and who must not
+    r = asked(pair("okx"), {"a1": "okx", "a2": "paper", "a3": ""})
+    w.check(str(r).startswith("NEEDS_ROUTING") and "「a2」" in r and "「a3」" in r and "「a1」" not in r, f"names: {r}")
+    w.check(str(asked(pair("okx"), {"a1": "okx__a2"})).startswith("NEEDS_ROUTING"),
+            "an account id is no route: never cut down to okx")
+    w.check(str(asked(["OKX_API_KEY", *pair("bybit")], {"a1": "okx"})).startswith("NEEDS_ROUTING"),
+            "half a key pair is not bound")
+    for broken in (["okx"], {"id": "okx"}, 7, True):
+        w.check(str(asked(pair("okx"), {"a1": broken})).startswith("BAD_ROUTE"), f"a route that is {broken!r}: BAD_ROUTE")
+
+
+@case
+def env_unreadable(w):
+    """.env that cannot be read says nothing about the routes: no start, and no 'save again'."""
+    sandbox._long(w)
+    w.cmd("halt", reason="user")
+    cl, real = w.cl, w.cl.atomic_file.read_bytes
+
+    def locked(path, *a, **kw):
+        if os.path.basename(str(path)) == ".env":
+            raise PermissionError(13, "in use")
+        return real(path, *a, **kw)
+    cl.atomic_file.read_bytes = locked
+    r = w.start()
+    cl.atomic_file.read_bytes = real
+    w.check(isinstance(r, RuntimeError) and "could not read .env" in str(r) and "NEEDS_ROUTING" not in str(r), f"{r}")
+    w.check(w.halted(), "still paused")
+    start_until_on(w)
+
+
+# ── layer 2: a reconciler already running on a stale route ───────────────────
+
+@case
+def entry_refused_close_sent(w):
+    x = on_okx(w)
+    w.eq(x.orders, [("long", 0.02, False)], "0.02 held on okx")
+    route("a1", "paper")
+    t = clock(w)
+    w.sig("a1", 2)
+    n = len(w.tg)
+    for _ in range(30):   # 5 hours of rounds
+        rounds(w, 1)
+        t[0] += 600
+    w.eq(x.orders[1:], [], "an add on a stale route: nothing sent")
+    w.eq(len(told(w)), 1, "…the user is told once")
+    w.check(len([r for r in rows(w) if not r.get("silent")]) == 1 and len(rows(w)) <= 2,
+            f"…one notice row in order_errors ({rows(w)})")
+    w.check(len(w.tg) > n and "模擬" in told(w)[0] and "OKX" in told(w)[0], f"it names both venues ({told(w)})")
+    w.sig("a1", 0.5)
+    rounds(w)
+    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.01, True)], 0.01), "a shrink goes out")
+    w.sig("a1", 0)
+    rounds(w)
+    w.eq((x.orders[2:], x.pos[B]), ([("long", 0.01, True)], 0.0), "so does the exit")
+    w.sig("a1", 1)
+    rounds(w)
+    w.eq(x.orders[3:], [], "from flat: no new position")
+    w.check(not isinstance(w.amounts(a1=1000), Exception), "the user saves the amounts")
+    rounds(w)
+    w.eq(x.orders[3:], [("long", 0.02, False)], "entries are back at the next round, no backoff left over")
+
+
+@case
+def flip_closes_and_stays_flat(w):
+    x = on_okx(w)
+    route("a1", "paper")
+    w.sig("a1", -1)
+    rounds(w, 5)
+    w.eq((x.orders[1:], x.pos[B]), ([("long", 0.02, True)], 0.0), "long → short: closed, the short never opened")
+    w.check(bool(rows(w)), "…and the reason is in order_errors")
+
+
+@case
+def paper_amounts_never_open(w):
+    """The incident itself with layer 1 gone: the pause lifted some other way."""
+    sandbox._long(w)
+    x = Okx(w)
+    undo = _break(w, "both")
+    w.cmd("credentials", env=sandbox.OKX_KEYS)
+    undo()
+    w.cl._ack_bind_reset()
+    w.guard.clear_halt("test")
+    w.boot()
+    rounds(w, 5)
+    w.eq(x.orders, [], "0 orders on okx")
+
+
+@case
+def every_style(w):
+    """TWAP and chase are refused before a thread starts; a close still gets one."""
+    on_okx(w)
+    launched = []
+    w.ex._launch = lambda key, style, target, args, diff, reduce_only, deadline_s: launched.append((style, reduce_only)) or False
+    w.vw.auto_limit_toolkit = lambda sym, reduce_only=False: {"venue": "okx"}
+    for spec in ({"type": "twap", "duration_min": 5}, {"type": "chase"}):
+        w.ex.resolve_execution = lambda c, s=spec: s
+        launched.clear()
+        try:
+            w.ex.dispatch_order(B, 1000.0, exchange="paper")
+            err = None
+        except RuntimeError as e:
+            err = str(e)
+        w.check(err is not None and "先不進新倉" in err and not launched, f"{spec['type']} entry refused ({err})")
+        w.ex.dispatch_order(B, -1000.0, reduce_only=True, exchange="paper")
+        w.eq([r for _, r in launched], [True], f"{spec['type']} close launched")
+        launched.clear()
+        w.ex.dispatch_order(B, 1000.0, exchange="OKX")
+        w.eq([r for _, r in launched], [False], f"{spec['type']} entry on the bound venue launched")
+
+
+@case
+def labels(w):
+    """route_gate on its own: which labels pass an entry."""
+    def entry(env, label, **kw):
+        open(".env", "w").write("".join(f"{k}=x\n" for k in env))
+        try:
+            w.vw.route_gate(B, label, **kw)
+            return "sent"
+        except RuntimeError:
+            return "refused"
+    okx, bybit = ["OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE"], ["BYBIT_API_KEY", "BYBIT_SECRET_KEY"]
+    for label in (None, "", "okx", "OKX", " okx "):
+        w.eq(entry(okx, label), "sent", f"okx bound, label {label!r}")
+    for label in ("paper", "bybit", "okx__a2", "mexc"):
+        w.eq((entry(okx, label), entry(okx, label, reduce_only=True)), ("refused", "sent"),
+             f"okx bound, label {label!r}: entry refused, close sent")
+    w.eq(entry(okx + bybit, "bybit"), "sent", "two bound: left to auto_place_order's own refusal")
+
+
+@case
+def halt_release_no_way_round(w):
+    """lib/halt_release keeps refusing while Blave has an amount or a position (it never reads the routes)."""
+    from lib import halt_release
+    x = on_okx(w)
+    route("a1", "paper")
+    w.cmd("halt", reason="user")
+
+    def refused():
+        try:
+            halt_release.release_self_ordering_halt()
+        except halt_release.HaltReleaseRefused as e:
+            return str(e)
+        return None
+    w.check(bool(refused()) and w.halted(), "an amount and a position: refused, still paused")
+    for path in ("manager/portfolio_config.json", "manager/amounts.ui.json"):
+        doc = json.load(open(path))
+        doc["amounts"]["a1"] = 0
+        json.dump(doc, open(path, "w"))
+    w.check(x.pos[B] == 0.02 and bool(refused()) and w.halted(), "amount 0, the position still in the book: refused")
+
+
+@case
+def report_flag(w):
+    w.eq(w.pr._workspace_has_route_gate(), True, "both halves here")
+    src = open("lib/venue_wiring.py", encoding="utf-8").read()
+    open("lib/venue_wiring.py", "w", encoding="utf-8").write(src.replace("def route_gate(", "def _old("))
+    w.eq(w.pr._workspace_has_route_gate(), False, "an older workspace lib: false")
+    os.remove("lib/venue_wiring.py")
+    w.eq(w.pr._workspace_has_route_gate(), False, "no lib: false")
+
+
+# ── runner ───────────────────────────────────────────────────────────────────
+
+def child(name, ws):
+    import traceback
+    w = sandbox.World(ws, ROOT)
+    try:
+        CASES[name](w)
+    except Exception:
+        traceback.print_exc()
+        print(f"FAIL {name} raised")
+        return 1
+    return 1 if w.fails else 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--child")
+    ap.add_argument("--ws")
+    ap.add_argument("--only")
+    a = ap.parse_args()
+    if a.child:
+        return child(a.child, a.ws)
+    names = [a.only] if a.only else list(CASES)
+    base, red = tempfile.mkdtemp(prefix="stale-route-"), []
+    with open(os.path.join(base, "sitecustomize.py"), "w") as f:
+        f.write(sandbox.SITECUSTOMIZE)
+    try:
+        for name in names:
+            ws = sandbox.make_ws(ROOT, base)
+            env = sandbox._child_env(base, ROOT)
+            for k in ("BLAVE_AGENT_WORKSPACE", "BLAVE_AGENT_HOME", "BLAVECLAW_HOME", "BLAVE_AGENT_BASE"):
+                env[k] = ws
+            print(f"== {name}", flush=True)
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "--child", name, "--ws", ws],
+                               cwd=ws, env=env, capture_output=True, text=True, timeout=sandbox.CHILD_TIMEOUT_S)
+            print(r.stdout + (r.stderr if r.returncode else ""), flush=True)
+            if r.returncode or "ok   " not in r.stdout:
+                red.append(name)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    print(f"{len(red)} FAILED: {red}" if red else "ALL OK")
+    return 1 if red else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -691,6 +691,30 @@ def _price_gate(env, vid, sym, band):
                                f"超過 {band:.0%}，可能不是同一個幣或單位不同（例如 1000 倍），已擋下進場"))
 
 
+def route_gate(symbol, exchange, reduce_only=False):
+    """Refuse an ENTRY whose routing label names a venue that is not bound here. The label goes
+    stale when a rebind could not clear the routes (a full disk, a locked file, a crash between
+    the keys and the config): the amounts were set for the previous account — often paper — and
+    must not open on the one bound now. A close always passes, on the bound venue: a machine
+    already running with a stale label must still get out of what it holds. No label = follows
+    the bound venue; a label that is bound too is auto_place_order's two-venue refusal. The
+    label is compared whole, never split at `__aN`: a save does not write an account id there."""
+    label = str(exchange or "").strip().lower()
+    if not label:
+        return
+    env = read_env()
+    vid = detect_venue(env)
+    if vid is None or label == vid or label in official_venues(env):
+        return
+    if reduce_only:
+        logging.warning(f"[venue_wiring] {symbol}: routing label {label!r} is not a bound "
+                        f"official venue — closing on {vid}")
+        return
+    old = "模擬帳戶" if label == "paper" else _label(label)
+    raise RuntimeError(f"{split_key(symbol)[0]} 的下單設定還指到 {old}，現在連接的是 {_label(vid)}，"
+                       f"先不進新倉，出場照常。到策略組合存一次下單設定就會恢復")
+
+
 def instrument_gate(symbol, reduce_only=False, contributors=None):
     """Refuse an ENTRY when the venue's contract is not the kind of instrument the strategy's
     Binance bars were. The venue's venue_traits row decides: instrument_class names the
@@ -1916,8 +1940,8 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     DIFFERENT venue that is itself bound+official, this machine has two live
     venues and silently trading on the detected one is real money on the
     wrong exchange — loud-skip instead. A stale label (previous venue, keys
-    gone — the normal state right after a rebind, fixed by the next amounts
-    save) only warns and routes to the detected venue.
+    gone) refuses an entry and lets a close through on the detected venue
+    (route_gate), until the next amounts save re-routes it.
 
     self_ledger: a swap REDUCE leg is sized from the bot's own book, not the
     mark (_book_row / _book_reduce_qty); `sold` is the base an async execution
@@ -1932,6 +1956,8 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     vid = detect_venue(env)
     if vid is None:
         _no_venue()
+    exchange = str(exchange or "").strip().lower()
+    route_gate(symbol, exchange, reduce_only)
     # Native-unit rows (lib.portfolio.NATIVE_UNIT_TYPES — spelled out here so
     # this file still imports beside an older lib/portfolio.py) carry lots or
     # shares in signed_diff; everything below sizes account currency at the
@@ -1965,9 +1991,6 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
             except Exception:
                 pass
             return False
-        logging.warning(f"[venue_wiring] {symbol}: routing label {exchange!r} is "
-                        f"not a bound official venue — using {vid} (label goes "
-                        f"stale after a rebind; the next amounts save fixes it)")
     order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     sym, market = split_key(symbol)
     cid = _cid()

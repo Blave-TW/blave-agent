@@ -530,6 +530,8 @@ EXEMPT = [
      'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/portfolio_reporter.py', '_workspace_has_signal_gate', 'os.path.join(WORKSPACE, "lib", "portfolio.py")',
      'code', 'code / doc / VERSION text, not a state file'),
+    ('runtime/portfolio_reporter.py', '_workspace_has_route_gate', 'os.path.join(WORKSPACE, "lib", "venue_wiring.py")',
+     'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/portfolio_reporter.py', '_workspace_manages', 'os.path.join(WORKSPACE, "manager", script)',
      'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/portfolio_reporter.py', '_ws_lib_contract_override', 'os.path.join(WORKSPACE, "lib", "paper_data.py")',

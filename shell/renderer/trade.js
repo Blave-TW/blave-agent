@@ -606,7 +606,9 @@ function trReroute(r) {
   const live = !!(r && r.reconciler && r.reconciler.alive);
   // 沿用金額只在解除連接後又連回來(Wei 12-14 裁示 5、7):換交易所、模擬被擠掉、其他缺路由一律到策略組合重新設定
   const unbound = /^exchange unbound/.test(String((r && r.halt && r.halt.reason) || ""));
-  return !!r && unbound && !live && r.can_wait_start === true && !trMulti(r) && trUnrouted(r).length > 0 && trTradableFunded(r, true) > 0;
+  // 有一支還指到別家:金額是替那一家設的,不自動沿用到現在這家(沒清乾淨的模擬金額會變成真單)
+  const un = trUnrouted(r);
+  return !!r && unbound && !live && r.can_wait_start === true && !trMulti(r) && un.length > 0 && !un.some((n) => r.config.exchanges[n]) && trTradableFunded(r, true) > 0;
 }
 /* 解除連接時清過帳本、還沒重新啟動(HALT 還是解除連接那一筆):runtime 那本帳已經空了,對帳快照的 ledger 還是解除前那份(credentials_remove 不動
    last_reconcile.json),拿它算的補齊會少列。這段期間補齊停用、講存好金額後再列(§3.1、§9)。舊 lib(沒有 reset_venue_book)不清帳本,不算 */
@@ -622,7 +624,9 @@ function trSetupZ(r) {
 }
 /* 解除綁定後重新綁定(runtime 10-14 起解綁保留成員與金額、只清路由):有交易所綁著、金額 > 0 的成員路由是空的 → 還沒有對應的交易所,
    要先到策略組合存一次下單設定(runtime 存的時候繼承唯一綁著的那家)。舊 runtime 沒有 config.exchanges = 不判。回那幾支的名字。
-   金額 0 的成員也算(runtime 的 NEEDS_ROUTING 閘門任何沒路由的成員都擋) */
+   金額 0 的成員也算(runtime 的 NEEDS_ROUTING 閘門任何沒路由的成員都擋)。
+   路由還指到沒有成對金鑰的那一家(換帳戶時路由沒清掉)也算:只看金鑰成對、整串比,跟 runtime _routing_block、網頁 pfBoundVenues 同一個判法;
+   不用 trVenueIds(那支還要求下單程式齊全)。不是字串的壞路由不算:存也會被拒,由 runtime 的 BAD_ROUTE 講 */
 /* 多帳戶的整機層(程式稽核 r2 N6):「綁哪家」不能只看原本那個帳戶(加開帳戶 order:false 進不了 trVenueIds,原本帳戶是永豐、
    金額只在 binance__a3 時整機被判成沒金額、〔啟動下單〕停用)。整機啟動會起來的帳戶(trWholeStartIn)各自在帳戶視圖上算再合併,
    同 trWholeAmounts／網頁 pfWholeStartAccts。不是多帳戶、已經是帳戶視圖 → null(照單帳戶算) */
@@ -646,7 +650,8 @@ function trUnrouted(r) {
   const ls = trWholeLenses(r); if (ls) return [].concat(...ls.map(trUnrouted));
   const c = r && r.config, a = c && c.amounts, ex = c && c.exchanges;
   if (!a || typeof a !== "object" || !ex || typeof ex !== "object" || !trVenueIds(r).length) return [];
-  return Object.keys(a).filter((n) => !ex[n]);
+  const v = r.venues, bound = Object.keys(v).filter((id) => v[id] && v[id].credentials && v[id].pair).map((id) => id.toLowerCase());
+  return Object.keys(a).filter((n) => !ex[n] || (typeof ex[n] === "string" && bound.indexOf(ex[n].trim().toLowerCase()) < 0));
 }
 // 配置的路由跟現在綁的那家不同(含空的):存檔鈕要能按,存一次讓 runtime 改走現在這家(它存的時候自己繼承,不必另帶)
 function trRouteDirty(r) {

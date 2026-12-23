@@ -100,6 +100,8 @@ try:
     os.makedirs("strategies/btc_1h", exist_ok=True)
     json.dump({"amounts": {"btc_1h": 1000}, "exchanges": {"btc_1h": "binance"}},
               open("manager/portfolio_config.json", "w"))
+    # the pair behind that route: a start refuses a member routed to a venue with no keys here
+    open(".env", "w").write("BINANCE_API_KEY=x\nBINANCE_SECRET_KEY=y\n")
     json.dump({"position": 1, "symbol": "BTCUSDT"}, open("strategies/btc_1h/state.json", "w"))
     halt = os.path.join("state", "HALT")
     for cmd, args in (("resume", {"strategies": ["btc_1h"]}), ("resume_wait", {"strategies": ["btc_1h"]}),

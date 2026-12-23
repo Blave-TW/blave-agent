@@ -27,6 +27,9 @@ ok("金額全是 0 → 不是 reroute、照舊 Z(停用);路由好了 → 不是
   trReroute(rep({ config: { amounts: { trend: 0 }, exchanges: { trend: "" } } })) === false && trNoAmounts(rep({ config: { amounts: { trend: 0 }, exchanges: { trend: "" } } })) === true
   && trReroute(rep({ config: { amounts: { trend: 500 }, exchanges: { trend: "binance" } } })) === false
   && trReroute(rep({ trade_accounts: [{ id: "binance", venue: "binance" }] })) === false && trReroute(rep({ trade_accounts: [], config: { amounts: { trend: 500, grid: 0 }, exchanges: { trend: "", grid: "" }, allocations: { trend: { binance: 500 } } } })) === false && trReroute(rep({ venues: {} })) === false);
+ok("有一支還指到別家(換帳戶時路由沒清掉) → 不是 reroute,落 Z:啟動下單不會把替那一家設的金額存給現在這家",
+  ["paper", "okx"].every((v) => { const r = rep({ config: { amounts: { trend: 500, grid: 0 }, exchanges: { trend: v, grid: "" } } }); return trReroute(r) === false && trNoAmounts(r) === true; })
+  && trReroute(rep({ config: { amounts: { trend: 500, grid: 0 }, exchanges: { trend: "", grid: "paper" } } })) === false);
 ok("這家下不了的金額不算能沿用(統一綁加密策略):不是 reroute",
   trReroute(rep({ venues: { president: V.binance }, config: { amounts: { c: 500 }, exchanges: { c: "" } }, states: { c: { symbol: "BTCUSDT" } } })) === false);
 ok("trSetupZ:選了策略、金額全是 0(含路由空著的)→ true;有金額、一支都沒選、設定讀不到 → false",

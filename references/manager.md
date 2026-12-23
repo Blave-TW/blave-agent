@@ -104,6 +104,7 @@ When the user asks about leverage or target volatility:
 
 - Exchange routing is **not** in the strategy file — strategy files have no `EXCHANGE` field.
 - Strategies missing from `"exchanges"` are silently skipped by the reconciler.
+- A label naming an exchange with no key pair in `.env` is stale (a rebind that could not clear it). 啟動下單 is refused `NEEDS_ROUTING`, and `lib/venue_wiring.route_gate` refuses every new entry on it — in `order_errors`, told to the user like any refused order — while closes still go out on the bound exchange; a flip therefore closes and stays flat. The user saves 下單設定 once and both lift. Do not edit the label.
 - The same strategy is pointed at a different exchange by the user rebinding it on the page — never by editing this file.
 - Valid values: any string the `place_order()` implementation in `reconciler.py` recognises (e.g. `"okx"`, `"taifex"`).
 

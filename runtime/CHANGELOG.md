@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **換帳戶後舊路由沒清掉,不能啟動,也不進新倉(真錢;spec stale-route-guard)**:模擬換成真實帳戶時,金鑰先寫、舊路由最後才清;清失敗(磁碟滿、檔案被占用、程式中途死掉)又沒重存金額就啟動,會用模擬的金額下真單。① `_routing_block`:成員的路由指到 `.env` 沒有成對金鑰的那一家也算缺路由,回 `NEEDS_ROUTING`,存一次下單設定就解開;路由不是字串回 `BAD_ROUTE`;`.env` 讀不到就不啟動,請用戶再試一次。② workspace `lib/venue_wiring.route_gate`(市價、TWAP、追價都經過):加倉拒絕並記成下單錯誤,減倉照送現在綁的那一家;反手先平、不開反向。原本只警告、照送。③ 電腦版 `trUnrouted` 同一個判法,而且不自動沿用替別家設的金額。④ 回報加 `start_checks_route`(runtime 與 workspace 兩半都到位才是 true)。測試 `tests/check_stale_route_guard.py`、`tests/check_shell_portfolio.js`。
+
 ## 1.1.206 — 2026-12-23
 
 - **Hyperliquid 查不到的單、成交紀錄又不齊,不再先記少的(真錢;workspace `lib/order_hyperliquid.py` `_short_fills`;稽核 rel-hl-cloud P2)**:送出紀錄多記一欄原量 `sz`。用單號查不到、成交紀錄加起來小於原量時先不記帳、也不重送:改用成交紀錄上的 `oid` 再查一次,查得到就照那張單自己的量(紀錄補不齊最多等到過期後 5 分鐘);還是查不到就停放,照舊 1 小時後提醒、由 agent 帶用戶核對後 `resolve()`,滿兩天才照成交紀錄記。舊的送出紀錄沒有這欄,照原本的做法。測試 `tests/check_order_hyperliquid.py`、`tests/check_chase_unknown_fill.py` R5。
