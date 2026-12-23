@@ -15,7 +15,7 @@ Use o Claude Code, o Codex ou a IA integrada, com paper trading e ordens reais p
 
 </div>
 
-> Traduzido do README em inglês no commit [`20fa7f3`](https://github.com/Blave-TW/blave-agent/blob/20fa7f3/README.md). Se algo divergir, vale o original em inglês.
+> Traduzido do README em inglês no commit [`b9d0878`](https://github.com/Blave-TW/blave-agent/blob/694e1df6/README.md). Se algo divergir, vale o original em inglês.
 
 https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 
@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 - **Todas as suas estratégias em um só app.** Backtest, operações, varredura de parâmetros e versões de cada uma.
 - **Cada estratégia nova, conferida do mesmo jeito.** Checagem de look-ahead, p-valor MCPT (ativo único), platô de parâmetros e walk-forward.
 - **Taxas reais por padrão.** Uma taxa de 0 gera um aviso.
-- **Trading automático já conectado.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix e futuros de índice de Taiwan: SinoPac Futures no Mac e no Windows; Capital Futures e President Futures no Windows.
+- **Trading automático já conectado.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, Hyperliquid (por enquanto só em máquinas na nuvem) e futuros de índice de Taiwan: SinoPac Futures no Mac e no Windows; Capital Futures e President Futures no Windows.
 - **Paper trading.** Sem chaves.
 - **Ideias da web.** O agente lê alguns sites e traz três que você pode testar.
 - **Escolha sua IA.** Claude Code, Codex, uma chave DeepSeek ou Blave AI.

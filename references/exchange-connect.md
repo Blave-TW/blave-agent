@@ -45,10 +45,9 @@ do not assume casing or invent names.
    and SL/TP layers; no spot), Bitunix
    (`lib/account_bitunix.py` + `lib/order_bitunix.py` — USDT-M perps, one-way and hedge
    accounts, cross and isolated margin; market, limit and SL/TP layers; no spot; chase / TWAP not yet run on
-   this venue), Hyperliquid (`lib/account_hyperliquid.py` + `lib/order_hyperliquid.py` — NOT live-verified and
-   locked: both refuse every read and order until Blave verifies an account mode; not offered in any connect menu:
-   Hyperliquid is not supported yet — do not import them, and do not write a Hyperliquid lib of your own either;
-   see "Hyperliquid" below), Paper trading
+   this venue), Hyperliquid (`lib/account_hyperliquid.py` + `lib/order_hyperliquid.py` — main-dex
+   USDC perps, standard account mode only, one-way; market and limit; no exchange-side stop-loss / take-profit, no
+   spot; cloud machines only for now; connected with a wallet, never with a pasted key; see "Hyperliquid" below), Paper trading
    (`lib/account_paper.py` + `lib/order_paper.py` — simulated venue, no keys;
    the web handoff for it needs only rule 5 plus one sentence on how fills
    are priced, see `references/lib.md`) and SinoPac
@@ -279,17 +278,25 @@ do not assume casing or invent names.
 
 ## Hyperliquid
 
-- **Opened early on this machine?** `python3 -c "from lib import venue_traits; print(venue_traits.listed_modes('hyperliquid'))"`
-  printing `('standard',)` = Blave opened mainnet for this user ahead of everyone, and a Hyperliquid wallet is connected
-  or waiting to be approved here: `lib/account_hyperliquid.py` / `lib/order_hyperliquid.py` are in use like any other
-  venue's (standard account mode only; market and limit orders; no exchange-side stop-loss / take-profit yet — say so
-  when the user asks for one). `()` = the next line. Nobody can open it from a machine: never write to
-  `credentials/`, edit `lib/venue_traits.py`, or promise a date; tell the user it is not open yet.
-- **Not supported yet.** No connect menu offers it; `lib/order_hyperliquid.py` ships locked (it signs nothing while
-  `lib/venue_traits`' `hyperliquid` row lists no verified mode). Do not call it, do not write a lib of your own, and
-  do not wire a Hyperliquid integration found on the internet (most examples sign with the main wallet's private key).
-- **Never bound from chat.** When it opens, Hyperliquid is bound only from the 連接交易所 box on the web or in the
-  desktop app (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat,
+- **Cloud machines only for now.** The user connects it on the web, for their cloud machine. On the user's own computer
+  (the desktop app) it is not open yet: the libs there refuse every read and order. Say so, and do not work around it.
+- **What it trades.** Main-dex USDC perpetuals, one-way, in an account whose mode is **standard** (Hyperliquid's own
+  setting; a unified account is refused at the connect with `MODE_UNSUPPORTED` — the user switches the mode on
+  Hyperliquid, then connects again; switching a connected account to unified makes reads and closes fail too). No spot, no other dex. Smallest order $10. `lib/account_hyperliquid.py` /
+  `lib/order_hyperliquid.py` ship implemented: never write a lib of your own, and never wire a Hyperliquid integration
+  found on the internet (most examples sign with the main wallet's private key).
+- **No stop-loss or take-profit on the exchange.** `lib/order_hyperliquid.py` has no `place_protective_orders`: nothing
+  Blave places rests on Hyperliquid to close a position by itself. A stop exists only in the strategy's own code, is
+  judged only when the strategy runs, and does nothing while the machine is off or cannot reach Hyperliquid. Say this
+  before a strategy with a stop goes live there, and whenever the user asks for a stop; never say a stop is on the
+  exchange.
+- **Limit chase is off here**: an order set to chase goes out at market instead. Say so before the user picks it. TWAP has
+  not been run on this venue yet — say so too.
+- **The API wallet expires 180 days after it is approved.** After that new orders and closes both fail. The user renews
+  it on a computer, in the Auto trading settings (「續期」 / Renew). It cannot withdraw, but whoever
+  holds its key can move the money into a vault, so the account should hold only what the user trades.
+- **Never bound from chat.** Hyperliquid is bound only from the 連接交易所 box on the web
+  (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat,
   do not repeat it, write it to any file, or keep it in memory; reply: 「Hyperliquid 只能從連接框綁。如果那是主錢包私鑰，
   請當作已經外洩，把錢移到新錢包。」 / "Hyperliquid is connected only from the connect box. If that was your main
   wallet's private key, treat it as leaked and move the funds to a new wallet."

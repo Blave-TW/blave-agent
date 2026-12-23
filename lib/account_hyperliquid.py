@@ -6,11 +6,17 @@ it must be the MAIN address (an API wallet's address reads as empty). Nothing he
 to derive the API wallet's address from its key and to ask userRole about it.
 
 - Main-database USDC perps only (dex ""). HIP-3 dexes, vaults, staking, HyperEVM are not read.
-- Account modes (userAbstraction): "disabled" is standard, "unifiedAccount" is unified. "default",
-  "portfolioMargin", "dexAbstraction" are not mapped (spec §4.3, T3 decides "default"). VERIFIED_MODES (lib/venue_traits'
+- Account modes (userAbstraction): "disabled" and "default" (no mode ever chosen) are standard, "unifiedAccount" is
+  unified. "portfolioMargin", "dexAbstraction" are not mapped (spec §4.3). VERIFIED_MODES (lib/venue_traits'
   hyperliquid row) is THE gate: a mode not in it refuses the bind and every read. Empty = nothing is read.
-- Equity: standard = the main dex's marginSummary.accountValue. Unified equity is not implemented (spec §4.3
-  【待 T3】): a read in unified mode raises, loudly, instead of guessing.
+- "default" is not documented; measured 2026-12-23 on public accounts (11 mainnet, 16 testnet): margin on the perp side,
+  spot apart, as "disabled". If that ever changes, get_equity raises instead of reading a unified account as a standard
+  one: only a unified account's spot reply carries UNIFIED_KEY.
+- Equity: standard = the main dex's marginSummary.accountValue. Unified = the spot reply's USDC `total` and nothing
+  added to it: it already holds the positions' unrealized PnL (measured 2026-12-23 on main-dex positions: total moves one
+  for one with it) and the part on hold; a unified account's accountValue is not its equity. Neither counts other coins,
+  vault deposits or staking. No available balance: nothing asks for one, and which of Hyperliquid's figures it is has
+  not been measured.
 - No get_flows: which ledger delta types are external deposits / withdrawals is T12's (spec §4.4); the account
   reader treats a lib without get_flows as "no flows sent".
 - get_account_id is the main address in lower case, "mainnet:" before it on mainnet (spec §3.2 S3): the multi-account
@@ -22,6 +28,7 @@ no key value is ever in the text.
 """
 
 import contextlib
+import math
 import re
 
 from lib import hl_sign
@@ -45,22 +52,23 @@ VERIFIED_MODES = (frozenset() if venue_traits is None
                   else frozenset(venue_traits.verified_modes(VENUE)) if not IS_MAINNET
                   else frozenset(venue_traits.TRAITS.get(VENUE, {}).get("verified_modes")
                                  or getattr(venue_traits, "listed_modes", lambda v: ())(VENUE)))
-MODE_WORDS = {"disabled": "standard", "unifiedAccount": "unified"}
+MODE_WORDS = {"disabled": "standard", "default": "standard", "unifiedAccount": "unified"}
+UNIFIED_KEY = "tokenToAvailableAfterMaintenance"   # in every unified spot reply (also an empty account's), in no standard one
 _ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 _KEY_NAMES = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")
 
 UNVERIFIED = "unverified"
 _TRANSIENT = {"info_failed"}
-_UNKNOWN = {UNVERIFIED, "unreadable", "not_implemented"}
+_UNKNOWN = {UNVERIFIED, "unreadable"}
 
 
 class HyperliquidError(Exception):
     """code: info_failed (network / HTTP), unreadable (a reply we cannot read), unverified (the account mode is not
-    in VERIFIED_MODES), not_implemented (unified equity) — classify() reads it."""
+    in VERIFIED_MODES) — classify() reads it. rate_limited: Hyperliquid answered 429."""
 
-    def __init__(self, msg, code):
+    def __init__(self, msg, code, rate_limited=False):
         super().__init__(msg)
-        self.code = code
+        self.code, self.rate_limited = code, rate_limited
 
 
 def _info(payload):
@@ -69,7 +77,7 @@ def _info(payload):
         return hl_sign._post_info(INFO_URL, payload, hl_sign.INFO_TIMEOUT_S)
     except Exception as e:
         raise HyperliquidError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",
-                               "info_failed") from None
+                               "info_failed", rate_limited=getattr(e, "code", None) == 429) from None
 
 
 def _address(env):
@@ -81,7 +89,10 @@ def _address(env):
 
 def _num(v):
     try:
-        return float(v)
+        n = float(v)
+        if not math.isfinite(n):
+            raise ValueError
+        return n
     except (TypeError, ValueError):
         raise HyperliquidError(f"Hyperliquid returned a number we cannot read ({str(v)[:20]!r})", "unreadable") from None
 
@@ -151,22 +162,38 @@ def _state(env):
     return st
 
 
-def _spot_balances(env):
+def _spot_state(env):
+    """(the balance rows, the whole reply)."""
     st = _info({"type": "spotClearinghouseState", "user": _address(env)})
     rows = st.get("balances") if isinstance(st, dict) else None
     if not isinstance(rows, list):
         raise HyperliquidError("Hyperliquid's spotClearinghouseState reply could not be read", "unreadable")
-    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("coin"), str)]
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("coin"), str)], st
+
+
+def _unified_usdc(rows, st):
+    """A unified account's USDC. No USDC row is 0 only when UNIFIED_KEY, the reply's own list of the coins it holds,
+    is there and does not name USDC (token 0): an emptied account. Anything else raises."""
+    own = [r for r in rows if r["coin"] == CURRENCY]
+    held = st.get(UNIFIED_KEY)
+    if not isinstance(held, list) or len(own) > 1 \
+            or not own and any(not isinstance(h, list) or not h or h[0] == 0 for h in held):
+        raise HyperliquidError("Hyperliquid's unified-account balance could not be read", "unreadable")
+    return _num(own[0].get("total")) if own else 0.0
 
 
 def get_equity(env: dict) -> dict:
-    """{'equity': the main perp dex's accountValue, 'currency': 'USDC', 'accounts': {'perp', 'spot'}} (standard mode).
-    accounts.spot is the spot wallet's USDC only; other spot coins are in get_holdings."""
-    if _read_mode(env) != "standard":
-        raise HyperliquidError("Hyperliquid unified-account equity is not implemented yet (spec §4.3, T3)",
-                               "not_implemented")
+    """{'equity', 'currency': 'USDC', 'accounts'}. standard: the main perp dex's accountValue, accounts {'perp', 'spot'}
+    (spot = the spot wallet's USDC only; other spot coins are in get_holdings). unified: the one USDC balance, accounts
+    {'unified'}."""
+    if _read_mode(env) == "unified":
+        equity = _unified_usdc(*_spot_state(env))
+        return {"equity": equity, "currency": "USDC", "accounts": {"unified": equity}}
     equity = _num(_state(env)["marginSummary"].get("accountValue"))
-    spot = sum(_num(r.get("total")) for r in _spot_balances(env) if r["coin"] == CURRENCY)
+    rows, st = _spot_state(env)
+    if UNIFIED_KEY in st:   # the money is on the spot side: accountValue is not this account's equity
+        raise HyperliquidError("Hyperliquid calls this account standard but answers as for a unified one", "unreadable")
+    spot = sum(_num(r.get("total")) for r in rows if r["coin"] == CURRENCY)
     return {"equity": equity, "currency": "USDC", "accounts": {"perp": equity, "spot": spot}}
 
 
@@ -203,13 +230,13 @@ def get_positions(env: dict) -> list:
 
 def get_holdings(env: dict) -> list:
     """Spot wallet coins, display only. USDC at face value; other coins carry usdt_value None (no price read here)."""
-    _read_mode(env)
+    wallet = "unified" if _read_mode(env) == "unified" else "spot"
     out = []
-    for r in _spot_balances(env):
+    for r in _spot_state(env)[0]:
         amount = _opt(r.get("total"))
         if not amount:
             continue
-        out.append({"asset": r["coin"], "amount": amount, "wallet": "spot",
+        out.append({"asset": r["coin"], "amount": amount, "wallet": wallet,
                     "usdt_value": amount if r["coin"] == CURRENCY else None})
     return sorted(out, key=lambda h: -(h["usdt_value"] or 0))
 
@@ -246,6 +273,36 @@ def api_wallet_status(env: dict) -> dict:
     except Exception:
         pass
     return out
+
+
+def vault_deposits(env: dict, since_ms=None):
+    """(rows, cursor): the main account's vault deposits recorded after since_ms, [{'ts': ms, 'vault', 'usdc', 'tx'}],
+    and the time to pass next. since_ms None = start now, by Hyperliquid's own clock: ([], its time). An API wallet can
+    sign one (spec hyperliquid-trading v13 §9: whoever holds its key moves money out that way) and Blave never does.
+    Ledger type 'vaultDeposit' alone: a vault's equity moves with its profit. The cursor goes no further than the last row
+    returned, so a reply cut short at the venue's row limit loses nothing. A row that does not read is skipped, a
+    deposit's amount that does not read is None: neither may hide the deposit. Raises when Hyperliquid cannot be asked."""
+    main = _address(env)
+    if since_ms is None:
+        st = _info({"type": "exchangeStatus"})
+        now = st.get("time") if isinstance(st, dict) else None
+        if type(now) is not int:
+            raise HyperliquidError("Hyperliquid's exchangeStatus reply could not be read", "unreadable")
+        return [], now
+    rows = _info({"type": "userNonFundingLedgerUpdates", "user": main, "startTime": since_ms + 1})
+    if not isinstance(rows, list):
+        raise HyperliquidError("Hyperliquid's ledger reply could not be read", "unreadable")
+    out, cursor = [], since_ms
+    for r in rows:
+        if not isinstance(r, dict) or type(r.get("time")) is not int or not isinstance(r.get("delta"), dict):
+            continue
+        cursor = max(cursor, r["time"])
+        d = r["delta"]
+        if d.get("type") == "vaultDeposit" and r["time"] > since_ms:
+            usdc = _opt(d.get("usdc"))
+            out.append({"ts": r["time"], "vault": str(d.get("vault") or "")[:42], "tx": str(r.get("hash") or "")[:66],
+                        "usdc": usdc if usdc is not None and math.isfinite(usdc) else None})
+    return out, cursor
 
 
 def classify(exc) -> str:
@@ -329,6 +386,13 @@ def _main_refusal(main):
         return _refuse("UNKNOWN")
     if MODE_WORDS.get(raw) not in VERIFIED_MODES:
         return _refuse("MODE_UNSUPPORTED")
+    if MODE_WORDS[raw] == "standard":   # called standard, answering as a unified one: get_equity could not read it
+        try:
+            _, st = _spot_state({"HYPERLIQUID_API_KEY": main})
+        except HyperliquidError:
+            return _refuse("UNKNOWN")
+        if UNIFIED_KEY in st:
+            return _refuse("MODE_UNSUPPORTED")
     return None
 
 

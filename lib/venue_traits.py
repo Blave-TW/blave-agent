@@ -29,6 +29,8 @@ account currency). Trait meanings:
                      this machine: flatten reads it only once a read started
                      lib.<venue>_vault.ORDER_SETTLE_S after the last send
                      (last_order_at on the vault, else on lib.order_<venue>)
+  part_close_min     a close of part of a position worth less than this (account currency)
+                     is refused, in the venue's own app too: flatten's row says so
   bound_marker       a workspace-relative file only this venue's own bind leaves, never
                      removed: without it the venue's keys are left over from before
                      (dormant()) — never read by runtime/account_reader, never flattened
@@ -163,19 +165,21 @@ TRAITS = {
         "native_kline": "fetch_bitunix_kline",
     },
     # Hyperliquid (spec hyperliquid-trading v9 §4.2, §4.3, §5.2): main-dex USDC perps, one-way only. verified_modes
-    # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), filled only when the
-    # real-account runs (§15) pass; empty = locked: no surface, every bind refused (a valid pair gets
-    # MODE_UNSUPPORTED from lib/account_hyperliquid.bind_check after its /info questions), no read, nothing signed. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
+    # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), one only once its
+    # real-account runs (§15) passed; an account in another mode is refused at the connect (MODE_UNSUPPORTED). Empty =
+    # locked: no surface, every bind refused, no read, nothing signed (still so on the desktop, below). Same day as the
+    # api's HL_CONNECT_OPEN. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
     # (kPEPE = 1000PEPEUSDT; kNEIRO has no Binance match): the Binance name gate stays on, and an entry whose mark is
     # more than binance_price_band from Binance's is refused (spec §4.2: a same-name other coin, a 1000× unit).
     "hyperliquid": {
-        "verified_modes": (),
+        "verified_modes": ("standard",),
         "reference": "references/exchange-connect.md",
         "label": "Hyperliquid",
         "instrument_class": None,
         "binance_price_band": 0.05,
         # lib/portfolio copies these fill fields into the orders.jsonl leg (builder fee, spec §5.1 M8)
         "leg_fields": ("builder_fee",),
+        "part_close_min": 10,
         "binance_name_gate": True,
         "native_kline": "fetch_hyperliquid_kline",
     },
@@ -254,12 +258,16 @@ def venues(trait, value=True):
 
 
 # A Hyperliquid testnet machine (BLAVE_HL_TESTNET=1 in the process environment = lib/hl_sign.IS_MAINNET False; set
-# only in Wei's test machines' service settings) trades these account modes; mainnet keeps the row's own cell, empty
-# until the real-account runs pass (Wei 2026-12-21). tests/check_hl_contract.py pins mainnet to the row.
+# only in Wei's test machines' service settings) trades these account modes; mainnet keeps the row's own cell
+# (Wei 2026-12-21). tests/check_hl_contract.py pins mainnet to the row.
 TESTNET_MODES = {"hyperliquid": ("standard", "unified")}
 # read once, at import — the same moment lib/hl_sign reads IS_MAINNET: a switch set later in the process opens nothing
 # (audit hl-v-vk V2-1)
 _TESTNET = os.environ.get("BLAVE_HL_TESTNET") == "1"
+# The desktop opens with its own release, together with the shell's two lists (Wei 2026-12-23: cloud first). Until then
+# the row is empty in every process there; delete these lines in that release.
+if os.environ.get("BLAVE_AGENT_LOCAL") == "1" or os.environ.get("BLAVE_HL_STDIN") == "1":
+    TRAITS["hyperliquid"]["verified_modes"] = ()
 
 
 def verified_modes(venue):
@@ -271,7 +279,7 @@ def verified_modes(venue):
     return tuple(row.get("verified_modes") or ())
 
 
-# Mainnet for the people on the api's list alone, while the row above stays empty for everyone (Wei 2026-12-23). The
+# Used only while the row above is empty (it is not now): mainnet for the people on the api's list alone (Wei 2026-12-23). The
 # list is api code (openclaw/hyperliquid_connect.HL_MAINNET_UIDS); nothing here names a person or reads a switch. What
 # opens a machine is its own connect record: runtime/hyperliquid_connect.keygen makes a mainnet key only when the api's
 # command says so, and the record holding one (bound or waiting to be approved) is what every process asks. Unbound =
@@ -338,12 +346,41 @@ def listed_modes(venue):
     return LISTED_MODES[venue] if held or held is None and _key_bound() else ()
 
 
+_HL_KEY_LINE_RE = re.compile(r"^\s*HYPERLIQUID(?:__A[0-9]{1,3})?_(?:API|SECRET)_KEY\s*=", re.I | re.M)
+
+
+def hand_keyed():
+    """.env has Hyperliquid keys and none of them came through the connect flow: no credential-store marker, and the
+    connect record names no key bound here. Written by hand before Hyperliquid was open, they were never read or
+    signed with, and stay so: opening the venue must not pause a machine for them. A key the flow did bind keeps the
+    venue awake whatever .env says now (a main wallet's key pasted over its marker is refused and pauses), and so does
+    a .env or a record that does not read: asleep, close-all would skip its positions without a word. A connect
+    waiting to be approved is not a bound key."""
+    try:
+        with open(os.path.join(_workspace(), ".env"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return False
+    if not _HL_KEY_LINE_RE.search(text) or _BOUND_KEY_RE.search(text):
+        return False
+    try:
+        with open(_connect_record(), encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get("keys") == {}
+
+
 def unverified():
     """Venue ids that declare verified_modes and have none yet: kept off every surface. A
     venue without the cell (every venue that shipped verified, an agent-written lib)
-    is not in it, nor one this machine was let in to (listed_modes)."""
+    is not in it, nor one this machine was let in to (listed_modes). Hyperliquid is in it too where its
+    keys were written by hand (hand_keyed)."""
     return frozenset(v for v, t in TRAITS.items()
-                     if "verified_modes" in t and not verified_modes(v) and not listed_modes(v))
+                     if "verified_modes" in t and not verified_modes(v) and not listed_modes(v)) \
+        | (frozenset(("hyperliquid",)) if hand_keyed() else frozenset())
 
 
 def dormant(workspace):

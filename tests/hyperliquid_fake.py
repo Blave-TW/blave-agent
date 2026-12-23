@@ -35,6 +35,8 @@ class Venue:
         self.limited = None        # callable(action) → True: refused by the address limit
         self.http = {}             # "exchange" / an info type → [exceptions, one per call, None = normal]
         self.fill_lag = 0          # userFillsByTime reads that still miss the newest fills
+        self.split = 1             # fill rows one trade is written as
+        self.lost = set()          # what orderStatus answers unknownOid to: "cloid", "oid"
         self.on_order = None       # called with (oid, coin) after an order rests
 
     # time
@@ -117,8 +119,7 @@ class Venue:
         if take:
             self.fill(oid, take, self.ask[coin] if buy else self.bid[coin])
         if o["status"] == "filled" or (take and tif == "Ioc"):
-            if o["status"] == "open":
-                o["status"] = "canceled"
+            o["status"] = "filled"   # a part fill too, the rest left in sz (testnet)
             got = [f for f in self.fill_rows if f["oid"] == oid]
             return {"filled": {"totalSz": f"{sum(float(f['sz']) for f in got):.10g}", "avgPx": got[0]["px"], "oid": oid, "cloid": w.get("c")}}
         if tif == "Ioc":
@@ -136,9 +137,11 @@ class Venue:
         r["sz"] = f"{left - sz:.10g}"
         if left - sz <= 1e-12:
             o["status"] = "filled"
-        self.tid += 1
-        self.fill_rows.append({"coin": r["coin"], "px": str(px or r["limitPx"]), "sz": f"{sz:.10g}", "oid": oid, "cloid": r["cloid"],
-                               "tid": self.tid, "time": self.now(), "fee": f"{sz * float(px or r['limitPx']) * 0.00045:.8f}", "side": r["side"]})
+        for _ in range(self.split):
+            self.tid += 1
+            part = sz / self.split
+            self.fill_rows.append({"coin": r["coin"], "px": str(px or r["limitPx"]), "sz": f"{part:.10g}", "oid": oid, "cloid": r["cloid"],
+                                   "tid": self.tid, "time": self.now(), "fee": f"{part * float(px or r['limitPx']) * 0.00045:.8f}", "side": r["side"]})
         self.pos[r["coin"]] = float(f"{self.pos.get(r['coin'], 0.0) + sz * (1 if r['side'] == 'B' else -1):.10g}")
 
     # ── /info
@@ -161,7 +164,8 @@ class Venue:
                 {"position": {"coin": c, "szi": f"{s:.10g}", "entryPx": str(mid[c]), "positionValue": str(abs(s) * mid[c]),
                               "leverage": {"value": 5}}} for c, s in self.pos.items() if s] if q["user"] == self.main else []}
         if t == "orderStatus":
-            o = self.orders.get(self.by_cloid.get(q["oid"]) if isinstance(q["oid"], str) else q["oid"])
+            by = "cloid" if isinstance(q["oid"], str) else "oid"
+            o = None if by in self.lost else self.orders.get(self.by_cloid.get(q["oid"]) if by == "cloid" else q["oid"])
             return {"status": "order", "order": {"order": dict(o["order"]), "status": o["status"], "statusTimestamp": self.now()}} if o \
                 else {"status": "unknownOid"}
         if t == "userFillsByTime":

@@ -3,9 +3,10 @@ shared by every account, read and order there). A fake transport under urllib co
 sends; the confirmation the listener runs in a child is run here on the same transport. No network, nothing signed.
 
   D the desktop waiting for a signature: userRole at most every 30 s whatever the app's own ticks are, bound within
-    30 s of the approval, and what the busiest minute of a connect weighs
-  H the cloud host's connect: nothing asked about a key made just now; one look and the bind check's own three
-    questions bind it (200). The bind check still asks userRole(agent) again right before the write: gone or not
+    30 s of the approval, and what the busiest minute of a connect weighs; a save that keeps failing is tried every
+    30 s, not at each of the app's ticks, and goes through on the first try after it works again
+  H the cloud host's connect: nothing asked about a key made just now; one look and the bind check's own four
+    questions bind it (202). The bind check still asks userRole(agent) again right before the write: gone or not
     answering by then → not written, tried again; another main address's → refused, also from a script's commit
   R an account read asks the account mode once for equity, positions and holdings (28; two accounts 56), each account's
     own and again next read; a mode not verified or not answered is an error, never a 0; an order still asks before it
@@ -177,8 +178,69 @@ for half in range(120, 182):   # every place an approval can fall between two lo
 check(None not in waits and max(waits) <= 3 * APP_TICK_S, "D bound within three of the app's ticks (30 s) of the approval, wherever it falls",
       waits)
 check(env_line("HYPERLIQUID_SECRET_KEY") and env_line("HYPERLIQUID_API_KEY") == MAIN, "D …with the main address Hyperliquid named")
-check(max(peaks) == 460, "D the busiest minute of a desktop connect: 60 waiting + 400 confirming and binding", max(peaks))
+check(max(peaks) == 464, "D the busiest minute of a desktop connect: 60 waiting + 404 confirming and binding", max(peaks))
 print(f"     measured: waiting {waiting} a minute; busiest minute of a connect {max(peaks)}; approval → bound at most {max(waits):.0f} s")
+
+
+
+def save_fails_until(fixed_after):
+    """Approved and confirmed, but .env cannot be written until `fixed_after` seconds in: (the tries Hyperliquid was
+    asked about, seconds from the fix to bound or None)."""
+    fresh(local=True)
+    t0 = CLOCK[0]
+    agent = hc.local_dispatch({"op": "keygen", "account": "new", "purpose": "bind"})["agent_address"]
+    ROLES[agent] = ("agent", MAIN)
+    real, tries = cl._cmd_credentials, []
+
+    def full_disk(args, *a, **k):
+        cl._hyperliquid_bind_check(args["env"])   # every check passes, then the write does not
+        tries.append(CLOCK[0])
+        raise OSError("No space left on device")
+    try:
+        while CLOCK[0] - t0 < 300:
+            CLOCK[0] += APP_TICK_S
+            cl._cmd_credentials = real if CLOCK[0] - t0 >= fixed_after else full_disk
+            r = hc.local_dispatch({"op": "status", "agent_address": agent})
+            if r["phase"] == "store":
+                try:
+                    r = hc.local_dispatch({"op": "stored", "agent_address": agent})
+                except ValueError as e:
+                    assert str(e).startswith("UNKNOWN") and str(e).endswith("send stored again"), e
+            if r["phase"] == "bound":
+                return tries, CLOCK[0] - t0 - fixed_after
+        return tries, None
+    finally:
+        cl._cmd_credentials = real
+
+
+tries, _ = save_fails_until(10_000)
+steady = busiest([r for r in SENT if r[0] >= tries[0] + 60])
+check(steady == 404 and min(b - a for a, b in zip(tries, tries[1:])) >= 30,
+      "D a save that keeps failing: tried every 30 s, 404 a minute", (steady, tries[:5]))
+check(env_line("HYPERLIQUID_SECRET_KEY") is None and len(hc._read_vault()["pending"]) == 1, "D …nothing written, the key still waits")
+late = [save_fails_until(60 + n)[1] for n in range(0, 31, 3)]
+check(None not in late and max(late) <= 3 * APP_TICK_S, "D …writable again: bound by the next try", late)
+fresh(local=True)
+agent = hc.local_dispatch({"op": "keygen", "account": "new", "purpose": "bind"})["agent_address"]
+CLOCK[0] += 31
+hc.local_dispatch({"op": "status", "agent_address": agent})
+ROLES[agent] = ("agent", MAIN)
+CLOCK[0] -= 25   # the clock set back between the looks, then between the tries to save
+r = hc.local_dispatch({"op": "status", "agent_address": agent})
+check(r["phase"] == "store", "D the clock set back after a look: Hyperliquid is asked again at once", r)
+real, cl._cmd_credentials = cl._cmd_credentials, lambda *a, **k: (_ for _ in ()).throw(OSError("No space left on device"))
+try:
+    hc.local_dispatch({"op": "stored", "agent_address": agent})
+except ValueError:
+    pass
+cl._cmd_credentials = real
+CLOCK[0] -= 3
+try:
+    r = hc.local_dispatch({"op": "stored", "agent_address": agent})
+except ValueError as e:
+    r = {"phase": str(e)}
+check(r["phase"] == "bound", "D …and after a failed save: saved at the next try", r)
+print(f"     measured: a save that keeps failing {steady} a minute; writable again → bound at most {max(late):.0f} s")
 
 # ── H the cloud host ─────────────────────────────────────────────────────────────────────────────────────────────
 def host_keygen(n):
@@ -209,8 +271,9 @@ signed(1)
 check([r["phase"] for r in ACKS] == ["bound"] and env_line("HYPERLIQUID_SECRET_KEY") == "vault:" + agent
       and env_line("HYPERLIQUID_API_KEY") == MAIN, "H signed: the page's notice alone gets it bound", ACKS)
 connect = total()
-check([r[1:3] for r in SENT] == [("userRole", agent), ("userRole", agent), ("userRole", MAIN), ("userAbstraction", MAIN)]
-      and connect == 200, "H one look, then the bind check's own: agent again, main address, its mode = 200", SENT)
+check([r[1:3] for r in SENT] == [("userRole", agent), ("userRole", agent), ("userRole", MAIN), ("userAbstraction", MAIN),
+                                      ("spotClearinghouseState", MAIN)]
+      and connect == 202, "H one look, then the bind check's own: agent again, main address, its mode and spot state = 202", SENT)
 print(f"     measured: a host connect, key made to bound {connect}")
 
 for label, second, phases in (("no longer approved", ("missing", None), []), ("Hyperliquid not answering", TimeoutError("t"), []),
@@ -235,6 +298,43 @@ except Exception as e:
     got = str(e)
 check(str(got).startswith("AGENT_FOREIGN") and env_line("HYPERLIQUID_API_KEY") is None and not hc._read_vault()["keys"],
       "H a commit with a main address that did not approve this key → refused by the bind check, nothing written", got)
+
+# the same on a machine that already trades another account: the new one would be hyperliquid__a2
+fresh(local=False)
+with open(os.path.join(WS, ".env"), "a") as fh:
+    fh.write("OKX_API_KEY=o\nOKX_SECRET_KEY=s\nOKX_PASSPHRASE=p\n")
+
+
+def on_disk():
+    out = {}
+    for d in (WS, CRED):
+        for base, dirs, names in os.walk(d):
+            dirs[:] = [x for x in dirs if x != "lib"]
+            for n in names:
+                if not n.endswith(".lock"):
+                    with open(os.path.join(base, n), "rb") as fh:
+                        out[os.path.relpath(os.path.join(base, n), BASE)] = fh.read()
+    return out
+
+
+out = cl.dispatch({"id": "cmd4", "cmd": "hyperliquid_keygen", "args": {
+    "account": "new", "can_add": True, "pending_id": "%032x" % 4, "purpose": "bind", "issued_at": int(CLOCK[0] * 1000)}})
+agent = out["agent_address"]
+ROLES[agent] = ("agent", MAIN)
+before = on_disk()
+try:
+    hc.commit(agent, MAIN2)
+    got = None
+except Exception as e:
+    got = str(e)
+after = on_disk()
+check(str(got).startswith("AGENT_FOREIGN") and after == before and not hc._read_vault()["keys"],
+      "H …the same for an account added beside another exchange: refused, .env, the accounts list and the key file byte "
+      "for byte as they were, no pause", (got, sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))))
+hc.confirm_tick()
+check([(r["phase"], r.get("account")) for r in ACKS] == [("bound", "hyperliquid__a2")]
+      and env_line("HYPERLIQUID__A2_API_KEY") == MAIN and env_line("HYPERLIQUID_API_KEY") is None,
+      "H …and the right one goes in as hyperliquid__a2 (it was the added-account path that refused)", ACKS)
 
 # ── R account reads ──────────────────────────────────────────────────────────────────────────────────────────────
 from lib import order_hyperliquid as O  # noqa: E402

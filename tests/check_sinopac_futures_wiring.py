@@ -86,6 +86,7 @@ _sj.__version__ = "1.7.11"
 sys.modules["shioaji"] = _sj
 
 from lib import venue_traits  # noqa: E402
+venue_traits.hand_keyed = lambda: False   # its own test is check_hl_hand_keyed.py; here it would open the repo's .env
 
 # ── 0. the shipped row; then the gate off in this process ───────────────────
 SJ = venue_traits.SINOPAC
@@ -492,7 +493,7 @@ lp.claim_unvenued_rows = lambda: None
 HALTED = [False]
 flatten.guard = types.SimpleNamespace(
     halted=lambda: HALTED[0], trip_halt=lambda *a: HALTED.__setitem__(0, True),
-    restart_stopped=lambda: False, grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
+    restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl", grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
     TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 flatten._read_env = lambda path=".env": {"sinopac_api_key": "k", "sinopac_secret_key": "s"}
 tw_clock.skew = tw_clock.gross_skew = lambda now=None: 0.0   # measured: _tw_clock_probe asks nothing

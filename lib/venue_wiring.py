@@ -63,8 +63,7 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
 
 _ENV_KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)_API_KEY\s*=", re.IGNORECASE)
 _RESERVED_PREFIXES = {"BLAVE"}
-# TW brokers (signed-diff contract) and venues whose libs ship unverified
-_NON_AUTO = venue_traits.venues("auto_wire", False) | venue_traits.unverified()
+_NON_AUTO = venue_traits.venues("auto_wire", False)  # TW brokers (signed-diff contract)
 
 
 def read_env(path=".env"):
@@ -147,9 +146,8 @@ def official_venues(env):
     if allowed is not None and account:
         # an account's process: its own id must be listed — the legacy account's entry does not bind it
         allowed = {venue_of(account)} if account in allowed else set()
-    # asked every time: a Hyperliquid machine on the mainnet list opens while a reconciler is already running
-    listed = getattr(venue_traits, "listed_modes", lambda v: ())
-    closed = {v for v in _NON_AUTO if not listed(v)}
+    # asked every time: Hyperliquid opens (its connect) and closes while a reconciler is already running
+    closed = _NON_AUTO | venue_traits.unverified()
     out = []
     for k in env:
         m = _ENV_KEY_RE.match(k + "=")

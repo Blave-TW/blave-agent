@@ -484,13 +484,15 @@ def _keygen_args(args):
 def _refuse_locked(net):
     """`net` = the network the api says this person is on (None: it does not say). Mainnet with the row empty opens on
     the api's word alone, every time a key is made: a machine already holding one renews only while its owner is on the
-    list. The workspace lib must know the gate too, or a wallet approved now could never bind."""
+    list. The workspace lib must know the gate too, or a wallet approved now could never bind: this runtime reaches a
+    machine before the lib that opens mainnet does."""
     cl = _cl()
     if net is not None and net != network():
         raise ValueError(f"NETWORK_MISMATCH: this machine is on Hyperliquid's {network()} — nothing was made")
-    if cl.venue_traits.verified_modes(HL):
+    opened = cl.venue_traits.verified_modes(HL)
+    if opened and network() == "testnet":
         return
-    if net != "mainnet":
+    if not opened and net != "mainnet":
         # locked (mainnet before H): a key approved now could never bind — none is made (Wei 2026-12-21)
         raise ValueError("MODE_UNSUPPORTED: Hyperliquid is not open on this machine yet — nothing was made")
     try:
@@ -1343,7 +1345,7 @@ def _local_status(agent):
         return _local_finish(agent, meta, "expired")
     if meta.get("user"):   # confirmed: the app has the key sealed and still has to say it stored it
         return {"phase": "store", "sealed": _seal({"agent": agent, "secret": entry["secret"]})}
-    if _now() - entry.get("checked_at", 0) < STATUS_EVERY_S:
+    if 0 <= _now() - entry.get("checked_at", 0) < STATUS_EVERY_S:   # below 0: the clock was set back
         return {"phase": "pending"}
     vault = _read_vault()
     vault["pending"][agent]["checked_at"] = _now()
@@ -1381,6 +1383,13 @@ def _local_stored(agent):
         raise ValueError("NOT_READY: this API wallet is not confirmed yet (status first)")
     if _now() - (meta.get("created_at") or 0) > LAST_LOOK_S:   # N5: past 35 minutes nothing is committed
         return _local_finish(agent, meta, "expired")
+    vault = _read_vault()
+    entry = vault["pending"].get(agent)
+    if isinstance(entry, dict):   # a write that keeps failing: the app sends stored every 10 s, each try weighs 200
+        if 0 <= _now() - entry.get("stored_at", 0) < STATUS_EVERY_S:
+            raise ValueError("UNKNOWN: tried less than 30 seconds ago — send stored again")
+        entry["stored_at"] = _now()
+        _save_vault(vault)
     try:
         role, user = _user_role(agent)
         if role != "agent" or user != meta["user"]:

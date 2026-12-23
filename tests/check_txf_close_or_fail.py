@@ -41,6 +41,7 @@ os.environ.pop("BLAVE_AGENT_LOCAL", None)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "manager"))
 import flatten  # noqa: E402  (chdir's to ROOT — everything that writes is patched below)
+flatten.venue_traits.hand_keyed = lambda: False   # its own test is check_hl_hand_keyed.py; here it would open the repo's .env
 import lib.portfolio as lp  # noqa: E402
 from lib import tw_clock  # noqa: E402
 
@@ -79,7 +80,7 @@ lp.book_account_check = lambda env, vid: ("ok", "")
 HALTED = [False]
 flatten.guard = types.SimpleNamespace(
     halted=lambda: HALTED[0], trip_halt=lambda *a: halts.append(a) or HALTED.__setitem__(0, True),
-    restart_stopped=lambda: False, grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
+    restart_stopped=lambda: False, HALT_PATH="state/HALT", AUDIT_PATH="state/audit.jsonl", grant_halt_closes=lambda *a: None, hold_turn_money=lambda: None,
     TurnMoneyBusy=type("TurnMoneyBusy", (RuntimeError,), {}))
 ENV = {}
 flatten._read_env = lambda path=".env": dict(ENV)
