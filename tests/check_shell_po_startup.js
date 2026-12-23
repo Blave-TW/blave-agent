@@ -31,7 +31,7 @@ async function boot() {
     "var libEnv = () => 'local', libBag = (e) => LIB.bags[(e || libEnv())], rptBag = (e) => RPT.bags[(e || libEnv())];",
     "function libIdeaPaint() {} function libChartDrop() {} function libPaint() {} function rptPaint() {} function trackFeature() {} function trPollSoon() {} function trPaint() {}",
     "function envCanSwitch() { return true; } var BR = { exp: null, bw: null };",
-    cutFn(trSrc, "envShowMain"), cutFn(trSrc, "envNavMark"), cutFn(trSrc, "trLeave"), cutFn(trSrc, "sideReclick"), "function trPaintHead() {}",
+    cutFn(trSrc, "envShowMain"), cutFn(trSrc, "envNavMark"), cutFn(trSrc, "trLeave"), cutFn(trSrc, "trPoLeft"), cutFn(trSrc, "sideReclick"), "function trPaintHead() {}",
     cutFn(libSrc, "libShowMain"), cutFn(libSrc, "libLeave"), cutFn(rptSrc, "rptShowMain"), cutFn(rptSrc, "rptLeave"),
     cutFn(appSrc, "stratSelect"), cutFn(poSrc, "poOpen"), cutFn(trSrc, "trOpen"),
     "var poNavClick = " + cutHandler(trSrc, '$("po-nav")') + ";",

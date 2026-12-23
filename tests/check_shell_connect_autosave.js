@@ -105,7 +105,7 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
     && /function trCfgCxDraft\(\) \{\n  const r = trReport\(\);\n  return TR\.env === "local" && !!r && r\.amounts_if_idle === true && !trMulti\(r\) && envHeadState\(TR\.st, Date\.now\(\)\) === "noaccount" && trNoVenueYet\(r\);/.test(tr));
   ok("③ 〔連接帳戶〕停用條件同〔儲存〕(saveOff:壞格、讀不到、只有留空新列),按下先跑驗證、還是不行就不開框",
     /cb\.disabled = saveOff\(\); svBtn = cb;/.test(bar) && /cb\.addEventListener\("click", \(\) => \{ settles\.forEach\(\(f\) => f\(\)\); if \(anyBad\(\) \|\| saveOff\(\)\) return; trackFeature\("cfg_cx_draft"\); cxModalOpen\(cb, undefined, \(\) => cfgAutoArm\(TR_BAGS\.local, CXF\.venue\)\); \}\);/.test(bar)
-    && /const saveOff = \(\) => anyBad\(\) \|\| stale \|\| cfgBad \|\| onlyBlank\(\) \|\| ubOn\(\);/.test(tr));
+    && /const saveOff = \(\) => anyBad\(\) \|\| stale \|\| cfgBad \|\| onlyBlank\(\) \|\| ubOn\(\) \|\| stray\(\);/.test(tr));
   ok("③ 沒有草稿的〔連接帳戶〕(tr.noAccount 那一格)不帶 onConnected:連完不自動存(裁示 4)", /if \(goKey === "tr\.noAccount"\) \{[\s\S]*?cb\.addEventListener\("click", \(\) => cxModalOpen\(cb\)\);/.test(bar));
   ok("③ 記號只在收下金鑰時排:cxModalClose 只有 connected === true 才叫 onConnected(逾時、取消、handoff 都不叫)",
     /if \(connected === true && cb\) cb\(\);/.test(cutF(tr, "cxModalClose")) && (po.match(/cfgAutoArm\(/g) || []).length === 1 && (tr.match(/cfgAutoArm\(/g) || []).length === 1);

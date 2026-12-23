@@ -165,7 +165,7 @@ function mgJobKey(j) { return j ? JSON.stringify([j.started_at === undefined ? n
 /* ── 頁面殼:開／關、分頁、霧 ───────────────────────────────── */
 const PO_TABS = ["cfg", "opt"];
 async function poOpen(tab, focus) {
-  const S = TR;
+  const S = TR; if (!(S.open && S.view === "po")) trPoLeft(S);   // 從別頁回來:念過的那一句收掉
   if (S.env === "local") await stratSelect(null); else if (typeof rpCloudSelect === "function") await rpCloudSelect(null);
   if (typeof libLeave === "function") libLeave(S.env);
   if (typeof rptLeave === "function") rptLeave(S.env);
@@ -1568,7 +1568,7 @@ function mgApply(opener) {
     delete S.ct.basis[n];
   });
   trackFeature("mg_apply");
-  trCfOpen({ names: trNames(), stored: trBase(), opener, source: "optimize", fxConv: mpsConvAny(d),
+  trCfOpen({ names: trNames(), stored: trBase(), opener, source: "optimize", fxConv: mpsConvAny(d), acct: trPoAcctHere(),
     onCancel: () => { S.edits = before; S.ct.edits = beforeCt; S.ct.basis = beforeBasis; S.sig.cfg = null; },
     // 存成功就回配置分頁,剛改的金額格閃一下;優化自己換的合約交回配置(存著的就是它了)
     onSaved: (sending, was) => { Object.keys(sending).forEach((n) => { if (sending[n] !== (was[n] || 0)) S.flash[n] = Date.now(); }); G.ctEdits = {}; if (TR === S && S.view === "po") poSetTab("cfg"); } });

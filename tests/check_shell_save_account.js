@@ -12,21 +12,23 @@ function page(env, o) {
     : { amounts: { btc: 500, tw: 100000 }, exchanges: { btc: "binance", tw: "binance" }, allocations: { btc: { binance: 500, [A2]: o.a2 == null ? 200 : o.a2, okx__a3: 9 }, tw: { binance: 100000, [A2]: 0, okx__a3: 0 } } };
   const w = world({ env, po: true, hold: o.hold, report: { can_wait_start: true, config: cfg, states: { btc: { symbol: "BTCUSDT", position: 1 }, tw: { symbol: "ETHUSDT", position: 1 } } } });
   if (o.single) { delete w.report.trade_accounts; delete w.report.venues.okx__a2; delete w.report.venues.okx__a3; }
+  const said = []; w.run("(f) => { srSay = f; }")((x) => said.push(x));
   w.run(`__S.view = "po"; __S.poTab = "cfg"; __S.listLoaded = true; __S.poAcct = ${J(o.at === undefined ? A2 : o.at)}; __S.list = ["btc", "tw"].map((n) => ({ name: n, displayName: n, hasBacktest: true, symbol: n === "btc" ? "BTCUSDT" : "ETHUSDT", market: "swap", universe: [] }));
     poSigTable = () => document.createElement("div"); poHelpGroup = () => document.createElement("span"); ctTrigger = poSigTable; trPaint = () => { if (TR.view === "po") poPaintCfg(); }; ENV.cloudDirty = true;
     trPresWip = trCapWip = trSpWip = () => null; trFxView = () => ({ cached: null }); trCloudListOk = () => true; presFirstGate = undefined; $("cx-scrim").hidden = $("ps-scrim").hidden = true;
     delClose = () => { document.boxOpen = null; $("del-scrim").hidden = true; delCtx = null; };
     confirmBox = (b) => { document.boxOpen = b; delCtx = { box: b }; $("del-scrim").hidden = false; $("del-title").textContent = b.title; $("del-ok").disabled = !!b.okDisabled; $("del-ok").textContent = b.ok; const d = $("del-body"); d.textContent = ""; if (b.extra) d.appendChild(b.extra); }`);
   const q0 = w.El.prototype.querySelector; w.El.prototype.querySelector = function (s) { return s === "th:last-child" ? new w.El("th") : q0.call(this, s); };
+  w.El.prototype.insertAdjacentElement = function (_at, k) { return this.parent.insertBefore(k, this.nextSibling); };
   const box = () => w.run("document.boxOpen"), cells = () => w.$("po-cfg").all(), cell = () => cells().find((x) => x.dataset.amt === "btc"), fk = (k) => cells().find((x) => x.dataset.fk === k);
-  const p = { w, S: w.S, box, cell, save: () => fk("save"), bar: () => { const b = w.$("po-cfg").querySelector(".pf-savebar"); return b && !b.hidden ? b.textContent : ""; },
+  const p = { w, said, S: w.S, box, cell, save: () => fk("save"), cells: (k) => fk(k), bar: () => { const b = w.$("po-cfg").querySelector(".pf-savebar"); return b && !b.hidden ? b.textContent : ""; },
     paint: () => w.run("poPaintCfg()"),
     // 打字:游標停在那一格,整張表不重畫(trShould)
     type: (v) => { const i = cell(); i.tagName = "INPUT"; w.$("po-cfg").contains = (x) => x === i; w.run("(i) => { document.activeElement = i; }")(i); i.blur = () => { w.run("(i) => { document.activeElement = null; }")(); (i.on.blur || []).forEach((f) => f({})); }; i.value = v; i.on.input.forEach((f) => f({})); return i; },
     leave: () => cell().blur && cell().blur(),
     // 按主鈕:停用就按不到;同真的共用框,先收框再叫 onOk
-    press: async () => { const b = box(); if (!b || w.$("del-ok").disabled) return false; w.run("delClose()"); await b.onOk(); await w.tick(); return true; },
-    poll: async () => { w.run("trPoll()"); await w.tick(); },
+    press: async () => { const b = box(); if (!b || !b.onOk || w.$("del-ok").disabled) return false; w.run("delClose()"); await b.onOk(); await w.tick(); return true; },
+    poll: async () => { w.run("ENV.cloudDirty = true; trPoll()"); await w.tick(); },
     drop: (id, last) => { const r = w.report; r.trade_accounts = r.trade_accounts.filter((a) => a.id !== id && (!last || a.id === last)); Object.keys(r.venues).forEach((v) => { if (v === id || (last && v !== last)) delete r.venues[v]; });
       Object.values(r.config.allocations).forEach((c) => { delete c[id]; }); if (last) { delete r.trade_accounts; delete r.config.allocations; } },
     amounts: () => w.sent.filter((x) => x[0] === "amounts").map((x) => x[1]) };
@@ -36,6 +38,7 @@ function page(env, o) {
 const GONE = 'macct.goneUnsaved{"name":"okx__a2"}';
 const clean = (S) => J([S.edits, S.raw, S.picked, S.ct.edits]) === J([{}, {}, null, {}]);
 
+let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FAIL  沒跑完(在等一個不會回來的指令)"); process.exitCode = 1; } });
 (async () => {
   for (const env of ["cloud", "local"]) {
     { const p = page(env); p.type("700"); p.leave(); p.save().click(); const title = p.w.$("del-title").textContent; await p.press();
@@ -45,7 +48,7 @@ const clean = (S) => J([S.edits, S.raw, S.picked, S.ct.edits]) === J([{}, {}, nu
       { const p = page(env); p.type("700"); p.leave(); p.save().click(); p.drop(A2, last); await p.press();
         ok(env + " 路 1" + tail + ":框開著時帳戶不見,輪詢還沒到就按確定 → 不送、講一句、草稿丟掉", p.amounts().length === 0 && p.bar() === GONE && clean(p.S) && p.S.save == null, [p.amounts(), p.bar(), p.S.edits, p.S.save]); }
       { const p = page(env); p.type("700"); p.leave(); p.save().click(); p.drop(A2, last); await p.poll(); const said = p.w.$("del-body").textContent.includes(GONE), off = p.w.$("del-ok").disabled; await p.press(); const b = p.box(); if (b) { p.w.run("delClose()"); b.onOk && await b.onOk(); await p.w.tick(); }
-        ok(env + " 路 1、2" + tail + ":框開著時輪詢到了 → 框裡講一句、主鈕停用;就算主鈕還是被按到也不送", said && off && p.amounts().length === 0 && p.bar() === GONE && clean(p.S), [said, off, p.amounts(), p.bar(), p.S.edits]); }
+        ok(env + " 路 1、2" + tail + ":框開著時輪詢到了 → 框裡講一句、主鈕停用;就算主鈕還是被按到也不送;框裡講過,關框後儲存列不再講", said && off && p.amounts().length === 0 && p.bar() === "" && clean(p.S), [said, off, p.amounts(), p.bar(), p.S.edits]); }
       { const p = page(env); p.type("700"); p.drop(A2, last); await p.poll(); const v = p.cell().value;
         ok(env + " 路 3" + tail + ":還在打字時帳戶不見 → 那一格放掉,表換成現在這個帳戶已存的金額,講一句", v === "500" && p.bar() === GONE && clean(p.S), [v, p.bar(), p.S.edits, p.S.raw]); }
       { const p = page(env); const i = p.type("700"), sv = p.save(); p.drop(A2, last); i.blur(); sv.click(); await p.w.tick();
@@ -65,18 +68,18 @@ const clean = (S) => J([S.edits, S.raw, S.picked, S.ct.edits]) === J([{}, {}, nu
       ok(env + ":沒選過帳戶(看的是第一個)、被解除的就是它 → 一樣不送到遞補的那個", p.amounts().length === 0 && p.S.poGone === 'macct.goneUnsaved{"name":"binance"}', [p.amounts(), p.S.poGone]); }
     { const p = page(env); p.type("700"); p.leave(); p.save().click(); delete p.w.report.trade_accounts; delete p.w.report.config.allocations.btc[A2]; delete p.w.report.config.allocations.tw[A2]; await p.poll(); await p.press(); const off = p.w.$("del-ok").disabled; p.w.run("delClose()"); const kept = p.S.edits.btc;
       const q = page(env); q.type("700"); q.leave(); q.save().click(); delete q.w.report.trade_accounts; delete q.w.report.config.allocations.btc[A2]; delete q.w.report.config.allocations.tw[A2]; await q.press();
-      ok(env + ":回報這一份沒帶帳戶清單 → 不送、講再按一次,但不當成解除、草稿不丟", off && p.amounts().length === 0 && kept === 700 && q.amounts().length === 0 && q.S.edits.btc === 700 && q.bar().startsWith("macct.changed"), [off, p.amounts(), kept, q.amounts(), q.S.edits, q.bar()]); }
+      ok(env + ":回報這一份沒帶帳戶清單 → 不送、講再試一次,但不當成解除、草稿不丟", off && p.amounts().length === 0 && kept === 700 && q.amounts().length === 0 && q.S.edits.btc === 700 && q.bar().startsWith("macct.changedSave"), [off, p.amounts(), kept, q.amounts(), q.S.edits, q.bar()]); }
     { const p = page(env); p.S.poAcct = p.S.poNew = "okx__a9"; p.paint(); await p.poll(); p.type("50"); p.leave(); await p.poll(); const e = p.S.edits.btc; p.save().click(); await p.press(); const al = p.amounts()[0];
       ok(env + ":剛新增、回報還沒帶到的帳戶 → 草稿不丟,照送到新帳戶", e === 50 && !!al && al.allocations.btc.okx__a9 === 50 && al.allocations.btc.okx__a2 === 200, [e, al]);
       p.w.report.trade_accounts.push(Object.assign({}, p.w.raw(A2), { id: "okx__a9", name: "okx__a9" })); await p.poll(); p.type("60"); p.leave(); p.w.report.trade_accounts.pop(); await p.poll();
       ok(env + ":新帳戶回報過之後又被解除 → 一樣當成不見", p.S.edits.btc === undefined && /okx__a9/.test(p.S.poGone || ""), [p.S.edits, p.S.poGone]); }
     { const p = page(env); p.type("700"); p.leave(); p.w.raw(A2).unbind_after_close = { request_id: "r", venues: [A2] }; await p.poll(); const off = p.save().disabled, txt = p.bar(); p.save().click(); const none = !p.box();
       p.w.raw(A2).unbind_after_close = { request_id: "r", venues: [A2], held: true }; await p.poll();
-      ok(env + ":這個帳戶正在解除 → 儲存鈕停用、講原因;停住(沒解成)就放開", off && none && txt.includes('macct.rej.unbindBusy{"name":"okx__a2"}') && !p.save().disabled, [off, none, txt, p.save().disabled]); }
+      ok(env + ":這個帳戶正在解除 → 儲存鈕停用、講原因;停住(沒解成)就放開", off && none && txt.includes('macct.unbindNoSave{"name":"okx__a2"}') && !p.save().disabled, [off, none, txt, p.save().disabled]); }
     for (const mine of [true, false]) { const p = page(env, { at: mine ? A2 : "binance" }); p.type("700"); p.leave(); p.S.ub = { id: A2, rid: "r", rows: [], state: "run", sentAt: T0, ackAt: T0, box: false, multi: true }; p.drop(A2); await p.poll(); p.w.run("trUbTick()");
       ok(env + ":這邊按的平倉並解除做完了 → " + (mine ? "那個帳戶的草稿丟掉、講一句" : "正在改的別的帳戶,草稿留著"), p.S.ub === null && (mine ? clean(p.S) && p.bar() === GONE : p.S.edits.btc === 700), [p.S.ub, p.S.edits, p.bar()]); }
     { const p = page(env); p.type("700"); p.leave(); p.w.raw("okx__a3").unbind_after_close = { request_id: "r", venues: ["okx__a3"] }; await p.poll();
-      ok(env + ":解除的是別的帳戶 → 儲存鈕照常", !p.save().disabled && p.bar().indexOf("unbindBusy") < 0, p.bar()); }
+      ok(env + ":解除的是別的帳戶 → 儲存鈕照常", !p.save().disabled && p.bar().indexOf("unbindNoSave") < 0, p.bar()); }
     { const p = page(env, { hold: ["credentials_remove"] }); p.type("700"); p.leave(); p.w.run("trUbKeep")(p.S, A2); p.S.sig.cfg = null; p.paint(); const off = p.save().disabled; p.w.held[0].go({ ok: false, error: "x" }); await p.w.tick(); p.S.sig.cfg = null; p.paint();
       ok(env + ":直接解除(不平倉)在途 → 儲存鈕停用;沒成功就放開", off && !p.save().disabled, [off, p.save().disabled]); }
     { const p = page(env, { single: true, at: null }); p.type("700"); p.leave(); p.save().click(); const title = p.w.$("del-title").textContent; await p.press();
@@ -86,5 +89,82 @@ const clean = (S) => J([S.edits, S.raw, S.picked, S.ct.edits]) === J([{}, {}, nu
   }
   { const p = page("cloud"); p.type("700"); p.leave(); p.w.st.cloud.epoch = 1; await p.poll(); p.w.st.cloud.epoch = 2; p.drop(A2); await p.poll();
     ok("雲端換了帳號 → 不拿上一個人的帳戶名講話", !p.S.poGone, p.S.poGone); }
-  console.log(red ? red + " FAIL" : "ALL PASS"); process.exit(red ? 1 : 0);
+  // ── 回報沒帶帳戶清單(P2-1):草稿是 okx__a2 的,表退回第一個帳戶 ──
+  const derive = (p) => { const r = p.w.report, ta = r.trade_accounts, al = JSON.parse(J(r.config.allocations)); p.back = () => { r.trade_accounts = ta; r.config.allocations = al; }; delete r.trade_accounts; Object.values(r.config.allocations).forEach((c) => { delete c[A2]; }); };
+  for (const env of ["cloud", "local"]) {
+    { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); const off = p.save().disabled, txt = p.bar(), kept = p.S.edits.btc; p.save().click(); const box = !!p.box(); if (box) await p.press();
+      ok(env + ":清單讀不到、表退回別的帳戶 → 儲存鈕停用、講原因,不送,草稿留著", off && !box && p.amounts().length === 0 && kept === 700 && txt.includes('macct.unreadSave{"name":"okx__a2"}'), [off, box, p.amounts(), kept, txt]);
+      p.back(); await p.poll(); p.save().click(); await p.press(); const al = p.amounts()[0];
+      ok(env + ":…清單讀回來 → 草稿還在原本那個帳戶,照常存到它", !!al && al.allocations.btc[A2] === 700 && al.allocations.btc.binance === 500, p.amounts()); }
+    { const p = page(env); p.type("700"); p.leave(); derive(p); await p.poll(); p.cells("revert").click(); p.type("800"); p.leave(); p.back(); await p.poll(); p.save().click(); await p.press(); const al = p.amounts()[0];
+      ok(env + ":…按還原之後改的是現在這個帳戶:清單讀回來也不會跑回原本那個", !!al && al.allocations.btc.binance === 800 && al.allocations.btc[A2] !== 800, p.amounts()); }
+    { const p = page(env); derive(p); await p.poll(); p.S.edits = { btc: 700 }; p.w.run("trCfOpen({ names: trNames(), stored: trBase(), acct: trPoAcctHere(), opener: null, onCancel: () => { __S.edits = {}; } })");
+      ok(env + ":…套用金額那條也不開框、不送,寫進去的草稿放回去", !p.box() && p.amounts().length === 0 && J(p.S.edits) === "{}", [!!p.box(), p.S.edits]); }
+    { const p = page(env, { at: null }); p.drop("binance"); await p.poll(); p.type("700"); p.leave(); p.w.report.trade_accounts.unshift(Object.assign({}, p.w.raw(A2), { id: "binance", name: "binance" })); await p.poll(); p.save().click(); await p.press(); const al = p.amounts()[0];
+      ok(env + ":沒選過帳戶、別處新增了排在前面的帳戶 → 表留在正在看的那個,存到它", !!al && al.allocations.btc[A2] === 700 && al.allocations.btc.binance !== 700, p.amounts()); }
+    { const p = page(env); p.type("700"); p.leave(); p.w.run("trCfOpen({ names: trNames(), stored: trBase(), opener: null })"); const box = !!p.box(); if (box) await p.press();
+      const s = page(env, { single: true, at: null }); s.type("700"); s.leave(); s.w.run("trCfOpen({ names: trNames(), stored: trBase(), opener: null })");
+      ok(env + ":策略組合頁、多帳戶,沒說是哪個帳戶 → 不開框、不送;單帳戶照開", !box && p.amounts().length === 0 && !!s.box(), [box, p.amounts(), !!s.box()]); }
+  }
+  // ── 那一句講幾次、什麼時候收掉(設計師定稿)──
+  const count = (p, x) => p.said.filter((y) => y === x).length, lost = async (env) => { const p = page(env); p.type("700"); p.leave(); p.drop(A2); return p; };
+  for (const env of ["cloud", "local"]) {
+    { const p = await lost(env); await p.poll(); await p.poll(); p.S.sig.cfg = null; p.paint();
+      ok(env + ":帳戶不見的那一句畫出來時念一次,重畫不再念", p.bar() === GONE && count(p, GONE) === 1, [p.bar(), p.said]); }
+    { const p = page(env); p.type("700"); p.leave(); p.save().click(); p.drop(A2); await p.poll(); const al = p.w.$("del-body").all().filter((x) => x.attrs.role === "alert" && x.textContent === GONE).length; await p.poll(); p.w.run("delClose()"); await p.poll();
+      ok(env + ":框開著時不見 → 只有框內那條 alert 講一次:讀屏不另外念,關框後儲存列沒有", al === 1 && count(p, GONE) === 0 && p.bar() === "" && p.S.poGone === null, [al, p.said, p.bar()]); }
+    { const p = page(env); p.type("700"); p.leave(); p.save().click(); p.drop(A2); await p.press(); await p.poll();
+      ok(env + ":框內沒講過(輪詢還沒到就按)→ 儲存列留著那一句,念一次", p.bar() === GONE && count(p, GONE) === 1, [p.bar(), p.said]); }
+    { const p = page(env); p.type("700"); p.leave(); p.S.view = "tr"; p.drop(A2); await p.poll(); const quiet = count(p, GONE); p.w.run("trPoLeft")(p.S); p.S.view = "po"; p.S.sig.cfg = null; p.paint();
+      ok(env + ":人在別頁時不念、也不會先被清掉;進來畫出來才念", quiet === 0 && p.bar() === GONE && count(p, GONE) === 1, [quiet, p.bar(), p.said]); }
+    { const p = await lost(env); p.w.report.config.exchanges = { btc: "", tw: "" }; await p.poll(); const before = p.bar(); p.w.run("trPoLeft")(p.S); p.paint();
+      ok(env + ":念過之後離開策略組合頁再回來 → 那一句收掉,不再擋住儲存列其他鈕", before === GONE && p.S.poGone === null && p.bar() !== GONE, [before, p.bar()]); }
+    { const p = page(env); p.type("700"); p.leave(); p.w.raw(A2).unbind_after_close = { request_id: "r", venues: [A2] }; await p.poll(); p.S.sig.cfg = null; p.paint(); const W = 'macct.unbindNoSave{"name":"okx__a2"}', id = p.save().attrs["aria-describedby"], el = p.w.$("po-cfg").all().find((x) => x.id === id);
+      p.S.save = "failed"; p.S.saveErr = "ERR"; p.S.sig.cfg = null; p.paint(); const first = p.bar(); p.w.raw(A2).unbind_after_close.held = true; await p.poll();
+      ok(env + ":正在解除的那一句:念一次、停用的〔儲存〕指到它、排在上一次的失敗之前;沒解成就還原", count(p, W) === 1 && !!el && el.textContent === W && first.startsWith(W) && !p.save().attrs["aria-describedby"] && p.bar().startsWith("ERR"), [p.said, id, first, p.bar()]); }
+    { const p = page(env); p.type("700"); p.leave(); p.save().click(); derive(p); await p.poll(); const off = p.w.$("del-ok").disabled, txt = p.w.$("del-body").textContent; p.back(); await p.poll(); const on = !p.w.$("del-ok").disabled, gone = !p.w.$("del-body").textContent.includes("changedBox"); await p.press(); const al = p.amounts()[0];
+      ok(env + ":框開著時清單讀不到 → 框內講關掉再試、主鈕停用;清單回來就收掉、放開,照常存到它", off && txt.includes("macct.changedBox") && on && gone && !!al && al.allocations.btc[A2] === 700, [off, txt, on, gone, p.amounts()]); }
+    { const p = page(env); p.type("700"); p.leave(); p.save().click(); derive(p); await p.poll(); p.back(); p.drop(A2); await p.poll(); const n = p.w.$("del-body").all().filter((x) => x.attrs.role === "alert").map((x) => x.textContent); p.w.run("delClose()"); await p.poll();
+      ok(env + ":…清單回來發現真的解除了 → 框內換成解除那一句,主鈕照樣停用,儲存列不再講", J(n) === J([GONE]) && p.w.$("del-ok").disabled && p.bar() === "" && clean(p.S), [n, p.bar(), p.S.edits]); }
+  }
+  { const po = require("fs").readFileSync(require("path").join(__dirname, "../shell/renderer/portfolio.js"), "utf8"), tr = require("./_macct_world.js").src;
+    ok("離開策略組合頁的兩條路(從別頁回來、切換視角)都接 trPoLeft", /if \(!\(S\.open && S\.view === "po"\)\) trPoLeft\(S\);[^\n]*\n\s*if \(S\.env === "local"\) await stratSelect/.test(po) && /trPoLeft\(TR\); ENV\.cur = env;/.test(tr));
+    ok("優化〔套用金額〕帶著是哪個帳戶", /source: "optimize", fxConv: mpsConvAny\(d\), acct: trPoAcctHere\(\),/.test(po)); }
+  // ── 雲端沒經過登出就換成另一個人(P2-2):帳戶編號一樣也不送 ──
+  const SIGNIN = "macct.signinChanged";
+  const swap = (p) => { p.w.st.cloud.epoch = 2; };
+  for (const single of [true, false]) {
+    const tag = single ? "(單帳戶)" : "(多帳戶)", open = async (o) => { const p = page("cloud", Object.assign({ single, at: single ? null : A2 }, o)); p.w.st.cloud.epoch = 1; await p.poll(); return p; };
+    { const p = await open(); p.type("700"); p.leave(); swap(p); await p.poll(); const v = p.cell().value, dirty = !!p.save() && p.bar() !== "";
+      ok("雲端換人" + tag + ":只有草稿 → 清掉,表照新的這個人畫", clean(p.S) && J(p.S.bad) === "{}" && v === (single ? "500" : "200") && !dirty, [p.S.edits, p.S.raw, v, p.bar()]); }
+    { const p = await open(); p.type("700"); swap(p); await p.poll(); const v = p.cell().value; p.leave();
+      ok("雲端換人" + tag + ":游標還在格子裡 → 也清掉,離開那一格不會寫回來", clean(p.S) && v === (single ? "500" : "200"), [p.S.edits, p.S.raw, v]); }
+    { const p = await open(); p.type("7x"); p.leave(); const bad = J(p.S.bad); swap(p); await p.poll();
+      ok("雲端換人" + tag + ":上一個人打壞的那一格不留", bad !== "{}" && J(p.S.bad) === "{}" && clean(p.S), [bad, p.S.bad, p.S.raw]); }
+    for (const polled of [false, true]) { const p = await open(); p.type("700"); p.leave(); p.save().click(); const had = !!p.box(); swap(p); if (polled) await p.poll(); const off = p.w.$("del-ok").disabled, said = p.w.$("del-body").textContent.includes(SIGNIN); const b = p.box(); p.w.run("delClose()"); await b.onOk(); await p.w.tick(); const bar = p.bar(); await p.poll();
+      ok("雲端換人" + tag + ":框開著" + (polled ? ",輪詢到了 → 框裡講一句、主鈕停用;硬按也不送" : ",輪詢還沒到就按確定 → 不送、講一句、下一輪還在"), had && (!polled || (off && said)) && p.amounts().length === 0 && clean(p.S) && bar === (polled ? "" : SIGNIN) && p.bar() === bar, [had, off, said, p.amounts(), p.S.edits, bar, p.bar()]); }
+    { const p = await open(); p.type("700"); p.leave(); const sv = p.save(); swap(p); sv.click(); await p.w.tick();
+      ok("雲端換人" + tag + ":舊表還沒重畫就按儲存 → 不開框、不送", !p.box() && p.amounts().length === 0 && clean(p.S), [!!p.box(), p.amounts(), p.S.edits]); }
+    { const p = await open(); p.type("700"); p.leave(); const sv = p.save(); swap(p); await p.poll(); sv.click(); await p.w.tick(); if (p.box()) await p.press();
+      ok("雲端換人" + tag + ":輪詢過了才按到舊表的儲存(草稿已清、看起來沒改動)→ 不會不開框就把上一個人的整欄存過去", p.amounts().length === 0, p.amounts()); }
+    { const p = await open(); p.type("700"); p.leave(); await p.poll(); p.save().click(); await p.press();
+      ok("雲端沒換人" + tag + " → 照常送", p.amounts().length === 1, p.amounts()); }
+  }
+  // 「儲存並啟動」(trSaveAcctStart):每一次送之前都比,存完也不啟動別人的主機
+  { const go = async (hold) => { const p = page("cloud", { a2: 0, hold }); p.w.st.cloud.epoch = 1; await p.poll(); p.type("700"); p.leave(); p.save().click(); return p; }, pick = (p, id) => p.box().choices.find((x) => x.id === id);
+    for (const polled of [false, true]) { const p = await go(); swap(p); const c = pick(p, "wait"); if (polled) await p.poll(); await c.onOk(); await p.w.tick();
+      ok("雲端換人:「儲存並啟動」框開著" + (polled ? "、輪詢到了" : "") + " → 按下不存、不啟動,收框講一句", p.w.sent.length === 0 && !p.box() && clean(p.S) && p.bar() === SIGNIN, [p.w.sent, !!p.box(), p.S.edits, p.bar()]); }
+    { const p = await go(["amounts"]); p.box().choices.find((x) => x.id !== "wait").onOk(); await p.w.tick(); const n = p.amounts().length; swap(p); p.w.held[0].go(); await p.w.tick();
+      ok("雲端換人:存金額在途時換的 → 存完不送啟動", n === 1 && p.w.sent.every((x) => x[0] === "amounts"), p.w.sent.map((x) => x[0])); }
+    { const p = await go(["amounts"]); p.box().choices.find((x) => x.id !== "wait").onOk(); await p.w.tick(); p.w.held[0].go(); await p.w.tick();
+      ok("…沒換人 → 存完照常送啟動", p.w.sent.some((x) => x[0] === "resume"), p.w.sent.map((x) => x[0])); } }
+  // ── 結果不明的那一筆,帳戶解除後不擋別的帳戶(P3-2),也不重送 ──
+  for (const seen of ["okx__a2", "binance"]) { const p = page("cloud", { hold: ["amounts"] }); p.type("700"); p.leave(); p.save().click(); p.press(); await p.w.tick(); const mid = p.w.run("trAllocBusy")(p.S, "binance", T0);
+    p.w.run("(id) => { TR.poAcct = id; TR.poSeen = null; }")(seen); p.drop(A2); await p.poll(); const flying = p.w.run("trAllocBusy")(p.S, "binance", T0);
+    p.w.held[0].go({ ok: false, error: "UNKNOWN_RESULT", kind: "unknown", requestId: "RID-A" }); await p.w.tick(); await p.poll(); const n = p.w.sent.length;
+    p.w.run("(id) => { TR.poAcct = id; TR.poSeen = null; TR.edits = {}; TR.save = null; TR.sig.cfg = null; }")("binance"); p.paint(); p.type("800"); p.leave(); p.save().click(); p.press(); await p.w.tick(); const s = p.w.sent.slice(n);
+    ok("存給 A 結果不明、A 解除(當時看的是 " + seen + ")→ 在途時照擋;有結果後存 B 不擋,只送 B 那一份、不沿用 A 的編號", mid === A2 && flying === A2 && n === 1 && s.length === 1 && s[0][1].allocations.btc.binance === 800 && !J(s[0][1]).includes(A2) && s[0][2] !== "RID-A", [mid, flying, n, s, p.bar()]); }
+  { const p = page("cloud", { hold: ["amounts"] }); p.type("700"); p.leave(); p.save().click(); p.press(); await p.w.tick(); p.w.held[0].go({ ok: false, error: "UNKNOWN_RESULT", kind: "unknown", requestId: "RID-A" }); await p.w.tick();
+    ok("…A 還在 → 照舊擋存別的帳戶", p.w.run("trAllocBusy")(p.S, "binance", T0) === A2); }
+  done = true; console.log(red ? red + " FAIL" : "ALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });

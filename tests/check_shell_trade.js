@@ -1027,6 +1027,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("S4 §4 ack 逾時之後、收斂窗口內:同一份內容重按沿用同一顆", C.reqIds.amounts === "R");
     trSentCheck(C, 1e12 + 241000);
     const alertCalls = []; var trAlert = (...a) => alertCalls.push(a); var CDEL = { gone: new Map([["x", 1]]), busy: new Map([["y", {}]]), ids: { y: "R" } };
+    var trDraftLeave = () => false;   // 離開正在打字的格子、收選擇策略框:check_shell_save_account.js 真的跑
     eval(fnOf("trCloudOwnerCheck"));
     const ob = (ep, kind) => ({ epoch: 3, sent: { a: 1 }, sentRep: 5, save: "sent", saveErr: null, saveUnknownAt: 7, reqIds: { amounts: "R", halt: "H" }, reqFor: { amounts: "k" }, sig: {},
       st: { kind: kind || "running", cloud: { epoch: ep } } });
