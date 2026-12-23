@@ -112,7 +112,7 @@ const SF_LOCAL = {
 /* ── 雲端 tab:api 狀態信封的 strat_order / strat_flags 上面疊一層記憶體覆蓋(SFC.over)。
    本機剛改的值在寫回成功、而且主行程那份信封已經換上(值相同,或之後又抓過一次)之前都以覆蓋為準——
    否則下一次重畫會讀到舊信封、旗標跳回去。寫失敗 / 舊 api 不收:覆蓋留到換帳號為止(fail-soft)。 */
-const SFC = { epoch: undefined, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, held: false, groupsRev: 0 };
+const SFC = { epoch: undefined, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, whyTimer: null, held: false, groupsRev: 0 };
 const SFC_KEYS = { order: "strat_order", flags: "strat_flags", groups: "strat_groups" };
 function sfCloudPrefs(snap) {
   const ep = snap ? snap.epoch : undefined;
@@ -156,14 +156,26 @@ function sfCloudFlush(retry) {
   return Promise.resolve(window.blave.cloudStratPrefsSet(p)).then((r) => {
     if (!r || ep !== SFC.epoch) return null;
     const live = Object.keys(sent).filter((k) => SFC.over[k] === sent[k]);   // 送出之後又改過的鍵換了新物件、下一包已排好:不放手、不補送
+    const no = live.filter((k) => Array.isArray(r.rejected) && r.rejected.indexOf(SFC_KEYS[k]) >= 0);
+    if (no.length) sfCloudRefused(no);
     // groupsOff = 舊 api 收了順序／旗標、丟掉資料夾:資料夾不標已同步,否則下一輪輪詢會把覆蓋清掉、資料夾消失
-    if (r.ok === true) { live.forEach((k) => { if (!(k === "groups" && r.groupsOff)) SFC.syncedAt[k] = Date.now(); }); return r; }
+    if (r.ok === true) { live.forEach((k) => { if (no.indexOf(k) < 0 && !(k === "groups" && r.groupsOff)) SFC.syncedAt[k] = Date.now(); }); return r; }
     if (retry || (r.code !== "RATE_LIMITED" && r.code !== "FAIL") || !live.length) return r;
     const pending = SFC.dirty.size > 0;   // 已有一包排著:併進去,不把它延後
     live.forEach((k) => SFC.dirty.add(k));
     if (!pending) sfCloudArm(SF_RETRY_MS, true);
     return r;
   }, () => null);
+}
+const SF_WHY_MS = 8000;
+/* api 說太多、沒存的那幾欄(只有送出之後沒再改過的才到這裡):覆蓋拿掉、畫面退回存著的,在「策略」標題下講一聲(同網頁工作頁的 toast,同一句) */
+function sfCloudRefused(keys) {
+  keys.forEach((k) => { delete SFC.over[k]; delete SFC.syncedAt[k]; if (k === "groups") SFC.groupsRev++; });
+  const p = busySlot("sf-why", $("strat-head"));
+  p.textContent = t("tr.fl.err.fail"); p.hidden = false;
+  clearTimeout(SFC.whyTimer); SFC.whyTimer = setTimeout(() => busyQuiet(p), SF_WHY_MS);
+  if (typeof ENV !== "undefined") { if (ENV.sig) ENV.sig.side = null; ENV.cloudDirty = true; }
+  if (typeof trPollSoon === "function") trPollSoon(0);
 }
 function sfCloudForget(name) {
   const c = SFC.cur;

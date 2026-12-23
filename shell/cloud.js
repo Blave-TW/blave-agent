@@ -500,6 +500,8 @@ function createCloudHost(opts) {
     try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, ...body, strat_prefs_max: PREF_ROWS_MAX }); } catch (_) { /* 連不上 */ }
     let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
     if (whoOf(cur) !== whoOf(c)) return { ok: false, code: "NO_LOGIN" };
+    // 太多、api 沒存的欄:別欄照存時 200 帶 rejected 與那一欄現在存著的值;只送這一欄時 400 帶 rejected。畫面照它退回、講一聲
+    const no = res && res.body && Array.isArray(res.body.rejected) ? res.body.rejected.filter((k) => k in body) : [], rejected = no.length ? { rejected: no } : {};
     /* 舊 api 兩種反應(spec §3 舊 api):只帶 groups → 400 BAD_CURRENCY(它看不到任何認得的欄);帶了順序或旗標 → 200、靜默丟掉 groups、回應沒有 strat_groups。
        兩種都只關資料夾寫回、不必重送。順序或旗標也被 BAD_CURRENCY 擋 = 更舊、連那兩欄都不收的 api,照舊整個關掉 */
     if (res && res.status === 400 && res.body && res.body.error_code === "BAD_CURRENCY") {
@@ -508,7 +510,7 @@ function createCloudHost(opts) {
       return { ok: false, code: "UNSUPPORTED" };
     }
     // 其餘 4xx(壞結構 BAD_STRAT_GROUPS 之類)是內容被拒,補送同一包也一樣:REJECTED 不補;429 與 5xx / 連不上才補(同網頁寫回)
-    if (!res || res.status !== 200) return { ok: false, code: res && res.status === 429 ? "RATE_LIMITED" : res && res.status >= 400 && res.status < 500 ? "REJECTED" : "FAIL" };
+    if (!res || res.status !== 200) return { ok: false, code: res && res.status === 429 ? "RATE_LIMITED" : res && res.status >= 400 && res.status < 500 ? "REJECTED" : "FAIL", ...rejected };
     const got = res.body && typeof res.body === "object" ? res.body : {};
     const groupsOff = "strat_groups" in body && !("strat_groups" in got);
     if (groupsOff) groupsPrefsOff = whoOf(c);
@@ -520,7 +522,7 @@ function createCloudHost(opts) {
       if (body.strat_groups && !groupsOff) snap.strat_groups = prefGroups(got.strat_groups);
       emit();
     }
-    return groupsOff ? { ok: true, code: "OK", groupsOff: true } : { ok: true, code: "OK" };
+    return { ok: true, code: "OK", ...(groupsOff ? { groupsOff: true } : {}), ...rejected };
   }
 
   /* agent 分資料夾(spec agent-strat-folders §4.3 雲端視角):動作交給 api 套用(_apply_strat_group_ops,跟機器端點同一把鎖)。

@@ -95,13 +95,14 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     console, JSON, Object, Promise, Date,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     $: () => ({}), t: (k) => k, sfPopClose: () => {},
+    why: { hidden: true }, busySlot: (id) => Object.assign(ctx.why, { id }), busyQuiet: (p) => { p.hidden = true; }, ENV: { sig: { side: "x" } }, polls: 0, trPollSoon: () => { ctx.polls++; },
     window: { blave: { cloudStratPrefsSet: (p) => { const c = JSON.parse(J(p)); epochs.push(c.epoch); delete c.epoch; sent.push(c); return typeof answer === "function" ? answer() : Promise.resolve(answer); } } },
   };
   vm.runInNewContext([
     "const SF = { dragActive: false, waiters: [], popStore: null };",
     /^const SF_SAVE_MS = .*$/m.exec(sfSrc)[0], /^const SF_RETRY_MS = .*$/m.exec(sfSrc)[0], /^const SF_ROWS_MAX = .*$/m.exec(sfSrc)[0],
     /^const SFC = .*$/m.exec(sfSrc)[0], /^const SFC_KEYS = .*$/m.exec(sfSrc)[0], /^const sgEditing = .*$/m.exec(sfSrc)[0],
-    cut(sfSrc, "function sfApplyOrder("), cut(sfSrc, "function sfCloudPrefs("), cut(sfSrc, "function sfCloudSave("), cut(sfSrc, "function sfCloudArm("), cut(sfSrc, "function sfCloudTrim("), cut(sfSrc, "function sfCloudFlush("), cut(sfSrc, "function sfCloudForget("),
+    cut(sfSrc, "function sfApplyOrder("), cut(sfSrc, "function sfCloudPrefs("), cut(sfSrc, "function sfCloudSave("), cut(sfSrc, "function sfCloudArm("), cut(sfSrc, "function sfCloudTrim("), cut(sfSrc, "function sfCloudFlush("), /^const SF_WHY_MS = .*$/m.exec(sfSrc)[0], cut(sfSrc, "function sfCloudRefused("), cut(sfSrc, "function sfCloudForget("),
     cut(sfSrc, "const SF_CLOUD = {"), cut(sfSrc, "function sfCloudHold("),
     "this.SF = SF; this.SFC = SFC; this.SF_CLOUD = SF_CLOUD; this.prefs = sfCloudPrefs; this.apply = sfApplyOrder; this.forget = sfCloudForget; this.hold = sfCloudHold;",
   ].join("\n"), ctx);
@@ -209,6 +210,13 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     ok("⑤ 換帳號後重試;舊 api 第二種(帶順序 → 200 沒回 strat_groups):ok + groupsOff、snapshot 的資料夾不動", r.ok === true && r.groupsOff === true && "strat_groups" in pp[pp.length - 1] && J(k.snapshot().strat_groups) === before, J({ r, s: k.snapshot().strat_groups }));
     const n1 = pp.length, r3 = await sg({ strat_groups: GR() }), r4 = await sg({ strat_flags: { a: 1 }, strat_groups: GR() });
     ok("⑤ groupsOff 之後:只帶 groups → UNSUPPORTED 不送;帶旗標照送、不帶 groups", r3.code === "UNSUPPORTED" && r4.ok === true && pp.length === n1 + 1 && !("strat_groups" in pp[n1]), J({ r3, r4 }));
+    // 太多、沒存:兩種回應都把 rejected 交給畫面,snapshot 是存著的那份
+    k.reset(); cr = { token: "t4", appSecret: "s4", who: "u4" }; await k.refresh(true);
+    rep = (b) => (b.strat_order ? { status: 200, body: { status: "ok", strat_order: b.strat_order, rejected: ["strat_groups", "x"], strat_groups: GR({ kept: "fok0001" }) } }
+      : { status: 400, body: { error_code: "BAD_STRAT_GROUPS", rejected: ["strat_groups"] } });
+    const r6 = await sg({ strat_order: ["a"], strat_groups: GR() }), r7 = await sg({ strat_groups: GR() });
+    ok("⑤ 太多:跟順序一起 → ok 帶 rejected(只留送過的欄)、不當舊 api;只送資料夾 → REJECTED 帶 rejected;資料夾是存著的那份", r6.ok === true && J(r6.rejected) === '["strat_groups"]' && !r6.groupsOff
+      && r7.code === "REJECTED" && J(r7.rejected) === '["strat_groups"]' && J(k.snapshot().strat_groups.map) === J({ kept: "fok0001" }) && J(k.snapshot().strat_order) === '["a"]', J({ r6, r7, s: k.snapshot().strat_groups }));
     // 更舊的 api:連順序都不收(BAD_CURRENCY)→ 整個關(既有行為)
     k.reset(); cr = { token: "t3", appSecret: "s3", who: "u3" }; await k.refresh(true);
     rep = () => ({ status: 400, body: { error_code: "BAD_CURRENCY" } });
@@ -234,7 +242,22 @@ const env = (o) => ({ status: 200, body: Object.assign({ machine: { state: "runn
     ctx.prefs({ ...full, epoch: 10 }); ctx.SF_CLOUD.setGroups(G1); ctx.SF_CLOUD.moved(["b", "a"]); await flush();
     const later = ctx.prefs({ ...full, epoch: 10, fetched_at: 999999, strat_order: ["b", "a"] });
     ok("⑤ 回 groupsOff:順序照常放手、資料夾不標已同步——之後更新的信封(沒有資料夾)也照畫本機的資料夾", !ctx.SFC.syncedAt.groups && "groups" in ctx.SFC.over && !("order" in ctx.SFC.over) && J(later.groups.folders) === J(G1.folders), J({ s: ctx.SFC.syncedAt, g: later.groups }));
-    answer = { ok: true, code: "OK" }; sent.length = 0;
+    // 太多、沒存:退回存著的、講一聲;同一包的別欄照放手;送出後又改過的不退
+    const kept = { ...full, strat_groups: { v: 1, folders: G1.folders, map: { b: "fok0001" } } };
+    for (const [ep, label, res] of [[20, "200 帶 rejected", { ok: true, code: "OK", rejected: ["strat_groups"] }], [21, "只送這一欄的 400", { ok: false, code: "REJECTED", rejected: ["strat_groups"] }]]) {
+      answer = res; sent.length = 0; ctx.why.hidden = true; ctx.why.textContent = ""; ctx.ENV.sig.side = "x"; ctx.polls = 0; timers.length = 0;
+      ctx.prefs({ ...kept, epoch: ep }); ctx.SF_CLOUD.setGroups(G1); if (res.ok) ctx.SF_CLOUD.moved(["b", "a"]); await flush();
+      ok("⑤ 太多(" + label + "):退回存著的資料夾、講「現在存不了」、側欄重畫、不補送", J(ctx.prefs({ ...kept, epoch: ep }).groups) === J(kept.strat_groups) && ctx.why.id === "sf-why" && ctx.why.hidden === false
+        && ctx.why.textContent === "tr.fl.err.fail" && ctx.ENV.sig.side === null && ctx.polls === 1 && sent.length === 1 && timers.filter((x) => x.fn).map((x) => x.ms).join() === "8000", J({ w: ctx.why, o: ctx.SFC.over, t: timers.map((x) => x.ms) }));
+      if (res.ok) ok("⑤ …同一包的順序照常", "order" in ctx.SFC.syncedAt && J(ctx.SFC.cur.order) === '["b","a"]', J(ctx.SFC.syncedAt));
+      await flush(); ok("⑤ …8 秒後收掉", ctx.why.hidden === true);
+    }
+    ctx.why.hidden = true; let late; answer = () => new Promise((res) => { late = res; });
+    ctx.prefs({ ...kept, epoch: 23 }); ctx.SF_CLOUD.setGroups(G1); await flush();
+    const G2 = { v: 1, folders: G1.folders, map: { b: "fok0001", a: "fok0001" } }; ctx.SF_CLOUD.setGroups(G2);
+    late({ ok: false, code: "REJECTED", rejected: ["strat_groups"] }); await new Promise((res) => setTimeout(res, 0));
+    ok("⑤ 太多、但送出後又改過:不退、不講,由下一包決定", ctx.SFC.over.groups === G2 && ctx.why.hidden === true && timers.some((x) => x.fn), J(ctx.SFC.over));
+    answer = { ok: true, code: "OK" }; sent.length = 0; timers.length = 0;
     ctx.prefs({ ...full, epoch: 11, strat_groups: { v: 1, folders: G1.folders, map: { a: "fok0001", b: "fok0001" } } });
     ctx.forget("a"); await flush();
     ok("⑤ 刪策略成功:map 拿掉那個名字", J(sent[0].strat_groups.map) === J({ b: "fok0001" }) && !("a" in ctx.SFC.cur.groups.map), J(sent));

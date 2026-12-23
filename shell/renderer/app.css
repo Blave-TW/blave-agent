@@ -893,7 +893,7 @@ body.resizing .pane-strategies, body.resizing .pane-chat, .ws-snap .pane-strateg
 /* 側欄收合 = 44px 細軌,只留「展開」 */
 .side-rail { display: none; }
 html.ws-sc .pane-strategies { width: 44px; padding: 52px var(--space-8) var(--space-16); }   /* 寬度那個 44 是細軌的寬,跟頂列無關 */
-html.ws-sc .strat-head, html.ws-sc .strat-list, html.ws-sc .ws-foot { display: none; }
+html.ws-sc .strat-head, html.ws-sc #sf-why, html.ws-sc .strat-list, html.ws-sc .ws-foot { display: none; }
 /* padding-top 2:按鈕中心對到字標原本的中心(y=54),收合/展開時左上角不跳 */
 html.ws-sc-auto #rail-open { display: none; }
 .pane-div[aria-disabled="true"] { cursor: default; }   /* 系統代收側欄時分隔線不可操作 */
@@ -1698,6 +1698,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 :is(.busy-why, .xp-note, .rp-ho-note, #lib-cta-note, #ver-banner-err, #ver-rerun-busy):has(> .busy-fix) { padding-top: 13px; padding-bottom: 13px; }
 #cs-why { padding: 0 var(--space-12) var(--space-8); }
 #busy-cut-why { padding: 0 var(--space-16) var(--space-8); }
+#sf-why { padding: 0 var(--space-4) var(--space-8); }   /* 側欄「策略」標題下:排序、旗標、資料夾沒存成 */
 #ws-up-why { text-align: right; margin-bottom: var(--space-6); }
 @media (prefers-reduced-motion: reduce) {
   .cs-btn, .cs-newrow, .cs-item, .cs-del { transition: none; }
