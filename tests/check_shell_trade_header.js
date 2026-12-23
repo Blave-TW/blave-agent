@@ -90,7 +90,7 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
     ["帳戶視圖(還沒讀到帳也認得交易所)", multi(["okx", "hyperliquid__a2"], { __acct: "hyperliquid__a2" }), null, HL], ["帳戶視圖是永豐", multi(["sinopac", "hyperliquid__a2"], { __acct: "sinopac" }), null, null]];
   const bad = cases.filter(([, r, sc, want]) => trExStopSay(r, sc) !== want).map(([n, r, sc, want]) => [n, trExStopSay(r, sc), want]);
   ok("停損單那句:只有 Hyperliquid／混了別家／只有別家;台灣期貨與模擬不出;看著一個帳戶只算那一個", !bad.length, bad);
-  ok("頁首的提示就是這一句", hs(ven("hyperliquid")).tip === HL && hs(ven("okx", "hyperliquid")).tip === MIX && hs(ven("president")).tip === null && hs({ venues: {} }).tip === EX); }
+  ok("頁首的提示就是這一句", [["hyperliquid"], ["okx", "hyperliquid"], ["okx"], ["president"]].every((l, i) => { const h = hs(Object.assign({ halt: { halted: true, source: "desktop", holds_all: true }, config: { amounts: { a: 0 }, exchanges: { a: l[0] } } }, ven(...l))); return !!h && h.tip === [HL, MIX, EX, null][i]; })); }
 
 // ── trZView:頁首不再出〔解除暫停〕(Wei 12-15 裁示 8)──
 { const zr = { venues: V, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, states: {}, halt: { halted: true, source: "desktop" } };

@@ -203,7 +203,7 @@ t("stuck 那則有自己的標題與內文", src.includes("ev_order_unconfirmed_
   // 重開後停住:接了 Hyperliquid(混了別家、加開的帳戶都算)不講「交易所上的停損單照常有效」;模擬＋加開的 Hyperliquid 也是這句,不是模擬那句
   { const RD = { credentials: true, pair: true, order: true, account: true }, cutFn = (nm) => { const i = src.indexOf("function " + nm + "("); return src.slice(i, src.indexOf("\n}\n", i) + 2); };
     const L = { ev_machine_restart_stopped: "T", ev_machine_restart_stopped_n: "all", ev_machine_restart_stopped_paper_n: "paper", ev_machine_restart_stopped_hl_n: "hl" };
-    const F = new Function("TT", "_tradeHost", /^const venueReady = [^\n]*$/m.exec(src)[0] + cutFn("tradePaperOnly") + "\n" + cutFn("tradeHasHl") + "\nreturn { tradePaperOnly, tradeHasHl };");
+    const F = new Function("TT", "_tradeHost", /^const venueReady = [^\n]*\n/m.exec(src)[0] + cutFn("tradePaperOnly") + "\n" + cutFn("tradeHasHl") + "\nreturn { tradePaperOnly, tradeHasHl };");
     const body = (venues, ta) => { const f = F(TT, { status: () => ({ report: { venues: Object.fromEntries(venues.map((v) => [v, RD])), trade_accounts: ta } }) }); let o = null;
       new Function("e", "Notification", "tmLabels", "TT", "p1Fill", "p1WithStrat", "p1StratLabel", "tradePaperOnly", "tradeHasHl", "protectVariant", "P1_AMR_REASONS", "hangAcct", "for (const _ of [0]) {" + n + "}")({ type: "machine_restart_stopped", payload: {} },
         Object.assign(function (x) { o = x; }, { isSupported: () => true }), L, { notifTitle: (_p, x) => x }, (x) => x, (_s, x) => x, null, f.tradePaperOnly, f.tradeHasHl, () => "", [], ""); return o.body; };
