@@ -32,7 +32,8 @@ Before anything is signed (verify_agent):
      is a credential error: the caller halts, and it drops any earlier pass cached for that key.
   3. the lookup itself fails (network, HTTP error, a reply we cannot read) → HlSignUnverified: not signed, retry
      next round, no halt.
-  Only a pass is cached, per (sha256 of the key, main address, network), for the life of the process.
+  Only a pass is cached, per (sha256 of the key, main address, network), for the life of the process; wallet_gone
+  asks again when Hyperliquid refuses a signed action because the wallet does not exist.
 Every path ends in _l1_signature, which repeats the checks that need no network (only the six action types, never
 the main wallet's own key), so importing it directly gets around neither.
 Every signature is checked on the way out (r ≠ 0, low s, and recovering it gives the verified agent address);
@@ -1112,6 +1113,20 @@ def wallet_check(env, is_mainnet):
     if agent == main:
         raise HlKeyRefused(MAIN_KEY_MSG, MAIN_KEY_TAG)
     _check_role(main, agent, is_mainnet, (agent, main, is_mainnet))
+    return None
+
+
+def wallet_gone(env, is_mainnet):
+    """Hyperliquid refused a signed action because the API wallet "does not exist": asked once more (userRole). The
+    HlKeyRefused to pause on, or None — it is still this account's wallet (one mistaken answer), it could not be asked
+    (the next refusal asks again), or .env no longer names it (renewed since `env` was read)."""
+    try:
+        wallet_check(env, is_mainnet)
+    except HlKeyRefused as e:
+        _verified.clear()  # passes from before it went: the next sign asks again
+        return e if _marker_in_env(signer_address(env)) else None
+    except HlSignUnverified:
+        pass
     return None
 
 

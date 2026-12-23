@@ -1,6 +1,6 @@
 """A Hyperliquid that keeps a book, positions, orders and fills, for tests that drive the whole order path
 (lib.portfolio.reconcile → lib.execute → lib.venue_wiring → lib.order_hyperliquid). No network, no key: install() replaces
-the lib's POST, the info POST and the signature. Reply shapes are testnet's (T-pre 2026-12-19; tests/live_hyperliquid_testnet.py
+the lib's POST, the info POST, the userRole POST and the signature. Reply shapes are testnet's (T-pre 2026-12-19; tests/live_hyperliquid_testnet.py
 2026-12-23)."""
 import json
 import time
@@ -197,3 +197,5 @@ def install(venue, order, acct, hl_sign):
         venue.signed.append(json.loads(json.dumps(action)))
         return {"r": "0x1", "s": "0x2", "v": 27}
     hl_sign.sign_action = sign
+    # the wallet asked about again (hl_sign.wallet_gone): still this account's; never the network
+    hl_sign._post_info = lambda url, payload, timeout: {"role": "agent", "data": {"user": venue.main}}

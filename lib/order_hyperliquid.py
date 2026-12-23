@@ -110,6 +110,7 @@ NONCE_TOO_LOW = "Invalid nonce: nonce too low"
 NONCE_TOO_HIGH = "Invalid nonce: nonce too high"
 EXPIRED = "Action already expired"
 BUILDER_REFUSED = "Builder fee"  # "Builder fee has not been approved." (T-pre ⑤); "not enough" unmeasured
+WALLET_NOT_EXIST = re.compile(r"User or API Wallet \S+ does not exist")
 ORDER_GONE = "Order was never placed, already canceled, or filled."
 MIN_VALUE = "Order must have minimum value of $10."
 POST_ONLY_CROSS = "Post only order would have immediately matched"  # ", bbo was <bid>@<ask>. asset=<n>" (testnet 12-21)
@@ -578,6 +579,21 @@ def _post_action(env, action, nonce, expires_after):
     return {"action": action, "nonce": nonce, "signature": sig, "expiresAfter": expires_after}
 
 
+def _exchange(env, body):
+    """POST a signed action. A wallet that went after this process verified it (a pass lasts the process) shows only
+    here: asked again, and the account paused when it is confirmed gone. The reply goes back as it came."""
+    reply = _post("/exchange", body)
+    err = reply.get("response") if isinstance(reply, dict) and reply.get("status") == "err" else None
+    if isinstance(err, str) and WALLET_NOT_EXIST.search(err):
+        try:
+            gone = hl_sign.wallet_gone(env, is_mainnet())
+            if gone:
+                _halt_refused(gone, env)
+        except Exception as e:  # the order's own refusal must still reach the caller
+            logging.error(f"hyperliquid: API wallet not re-checked ({type(e).__name__})")
+    return reply
+
+
 def _outer_err(reply):
     """The outer refusal string, or None when the action was taken."""
     if not isinstance(reply, dict) or reply.get("status") not in ("ok", "err"):
@@ -600,7 +616,7 @@ def _noop(env, nonce, coin):
     try:
         _account_gates(env, "cancel", {"intent": "cancel", "action": "noop", "nonce": nonce})
         body = _post_action(env, hl_sign.noop_action(), nonce, hl_now(coin) + NOOP_EXPIRES_MS)
-        reply = _post("/exchange", body)
+        reply = _exchange(env, body)
         err = _outer_err(reply)
     except hl_sign.HlKeyRefused:
         raise
@@ -811,7 +827,7 @@ def _send_order(env, action, cloid, o, signer, replaces=None):
     if replaces:
         _sent_drop(replaces)
     try:
-        reply = _post("/exchange", body)
+        reply = _exchange(env, body)
         _outer_err(reply)
     except Exception as e:
         raise _Lost(nonce, expires_after, e) from None
@@ -1111,7 +1127,7 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
     _account_gates(env, "cancel", fields)
     signer = _signer(env)
     body = _post_action(env, action, _next_nonce(signer, coin), hl_now(coin) + EXPIRES_MS)
-    reply = _post("/exchange", body)
+    reply = _exchange(env, body)
     err = _outer_err(reply)
     if err is not None:
         raise HyperliquidOrderError(f"Hyperliquid refused the cancel of {order_id or client_order_id}: {err}")
