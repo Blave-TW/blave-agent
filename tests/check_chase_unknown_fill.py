@@ -27,6 +27,7 @@ Hyperliquid through real reconcile rounds (tests/hyperliquid_fake.py), its switc
   R1  the fill rows answer 429: account = book = target, one order
   R2  a partly filled order, the price moves, the rows lag: the same
   R3  a close beside the user's own position of the same coin: the user's stays whole
+  R4  a market order that fills in part and whose answer is lost: booked at what filled, the exit leaves the user's
 Hyperliquid's switch:
   S1  限價追價 selected → a market order and the notice, no resting order
 
@@ -577,6 +578,20 @@ v.on_order = half_then_move(v, 6)
 rounds(4)
 check(bot > 0 and account(v) == 0.5 and book() == 0 and not parked(),
       f"R3 the bot's {bot} is closed, the user's 0.5 stays ({account(v)}, book {book()})")
+
+for lost in ([], ["never"]):
+    v = desk()
+    v.pos["ETH"] = 0.5   # the user's own
+    reset(usd=50, style="market")
+    v.depth["ETH"], v.script, v.noops = 0.008, ["lose"], ["drop"] if lost else []
+    rounds()
+    v.depth.clear()
+    rounds(3)
+    got = account(v), book()
+    target(0, "market")
+    rounds(3)
+    check(abs(got[0] - 0.5 - got[1]) < 1e-9 and got[1] > 0.008 and account(v) == 0.5 and book() == 0 and not parked(),
+          f"R4 a part fill, the answer{' and the noop' if lost else ''} lost: account {got[0]}, book {got[1]}; out again {account(v)}")
 
 # ── the switch ────────────────────────────────────────────────────────────────
 hl.CHASE_OFF = shipped_switch

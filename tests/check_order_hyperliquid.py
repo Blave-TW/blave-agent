@@ -915,7 +915,8 @@ def s_resolve_a_b(m):
     for raw, executed, want in (("iocCancelRejected", "0", (0, 0)), ("minTradeNtlRejected", "0", (0, 0)),
                                 ("marginCanceled", "0.0004", (0.0004, 50000.0)), ("canceled", "0", (0, 0)),
                                 ("weirdNewStatus", "0", None), ("open", "0", None),
-                                ("scheduledCancel", "0", (0, 0)), ("filled", "nofills", None)):
+                                ("scheduledCancel", "0", (0, 0)), ("filled", "nofills", None),
+                                ("filled", "0.0004", (0.0004, 50000.0)), ("filled", "0", None)):
         reset(m)
         FAKE.orders[oid] = {"order": {"coin": "BTC", "oid": oid, "cloid": None, "origSz": "0.001",
                                       "sz": "0" if executed == "nofills" else str(round(0.001 - float(executed), 8)),
@@ -1126,8 +1127,10 @@ MUTANTS = [
      "return _anchor[0] + int((time.time() - _anchor[1]) * 1000)"),
     ("noop2 before +10 s", 'now_hl >= exp + NOOP2_AFTER_MS', 'now_hl >= exp'),
     ("noop2 every call", 'and (not tried or now_hl - int(row["noop2_at"]) >= NOOP2_GAP_MS)', ''),
-    ("Canceled read as no fill", 'executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left',
-     'executed = orig if fam in ("filled", "open") else Decimal(0)'),
+    ("Canceled read as no fill", 'executed = Decimal(0) if fam == "rejected" else orig - left',
+     'executed = orig - left if fam in ("filled", "open") else Decimal(0)'),
+    ("a part fill read as whole", 'executed = Decimal(0) if fam == "rejected" else orig - left',
+     'executed = orig if fam == "filled" else Decimal(0) if fam == "rejected" else orig - left'),
     ("Canceled fills not cross-checked", 'if abs(Decimal(str(fills[0])) - executed) > Decimal("1e-9"):', 'if False:'),
     ("unverified still signs a noop", 'if not acct.VERIFIED_MODES:', 'if False:'),
     ("c starves d", 'and not (tried and now_hl > exp + RELEASE_AFTER_MS)', ''),
