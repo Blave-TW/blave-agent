@@ -1744,6 +1744,13 @@ def _ui_manifest_ids():
     return save_routing.manifest_ids(WORKSPACE)
 
 
+def _without_routes_to(venue_ids, exchanges):
+    """`exchanges` with every route to `venue_ids` emptied. A hand-edited value that is not a venue id
+    (list / dict) routes nowhere: kept as it is, not blanked — the save and the start name it (BAD_ROUTE),
+    a blank one would inherit the new account's venue."""
+    return {k: ("" if isinstance(v, str) and v in venue_ids else v) for k, v in exchanges.items()}
+
+
 def _clear_evicted_in_ui_mirror(evicted_ids):
     """Evict-side mirror update (audit P1-3): NEVER sources amounts from
     portfolio_config — that is exactly the file an agent may have tampered
@@ -1762,8 +1769,7 @@ def _clear_evicted_in_ui_mirror(evicted_ids):
         return
     if not isinstance(mirror, dict) or not isinstance(mirror.get("exchanges"), dict):
         return
-    cleared = {k: ("" if v in evicted_ids else v)
-               for k, v in mirror["exchanges"].items()}
+    cleared = _without_routes_to(evicted_ids, mirror["exchanges"])
     if cleared != mirror["exchanges"]:
         _write_ui_amounts_mirror(mirror.get("amounts"), cleared,
                                  contracts=mirror.get("contracts"))
@@ -2015,8 +2021,7 @@ def _cmd_credentials(args, _channel=False, *, _hl_commit=None):
         try:
             cfg = atomic_file.load_json(cpath)
             if isinstance(cfg, dict) and isinstance(cfg.get("exchanges"), dict):
-                cleared = {k: ("" if v in evicted_ids else v)
-                           for k, v in cfg["exchanges"].items()}
+                cleared = _without_routes_to(evicted_ids, cfg["exchanges"])
                 if cleared != cfg["exchanges"]:
                     cfg["exchanges"] = cleared
                     with atomic_file.replacing(cpath) as f:  # atomic, reconciler-watched

@@ -283,6 +283,28 @@ def broken_route_ways_out(w):
 
 
 @case
+def rebind_past_a_broken_route(w):
+    """A route that is a list or an object does not stop a rebind halfway: the command answers, the other
+    strategies' old routes are cleared in both files, and the broken one is left for BAD_ROUTE to name."""
+    files = ("manager/portfolio_config.json", "manager/amounts.ui.json")
+    for broken in (["paper"], {"id": "paper"}, 7, None):
+        sandbox._paper_long_on(w, False)
+        Okx(w)
+        for path in files:
+            doc = json.load(open(path))
+            doc["exchanges"] = {"a0": broken, "a1": doc["exchanges"]["a1"]}   # met before the good one
+            doc["amounts"]["a0"] = 100
+            json.dump(doc, open(path, "w"))
+        r = w.cmd("credentials", env=sandbox.OKX_KEYS)
+        w.check(isinstance(r, dict), f"{broken!r}: the rebind answers ({r})")
+        w.eq([json.load(open(p))["exchanges"] for p in files], [{"a0": broken, "a1": ""}] * 2,
+             f"{broken!r}: a1's old route is cleared in both files, the broken one is not touched")
+        r = w.start()
+        code = "NEEDS_ROUTING" if broken is None else "BAD_ROUTE"
+        w.check(str(r).startswith(code) and "「a0」" in str(r) and w.halted(), f"{broken!r}: still not started ({r})")
+
+
+@case
 def env_unreadable(w):
     """.env that cannot be read says nothing about the routes: no start, and no 'save again'."""
     sandbox._long(w)
