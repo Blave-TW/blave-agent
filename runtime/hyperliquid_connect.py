@@ -1110,7 +1110,7 @@ def hl_addresses():
 # restart the app hands its stored keys back. Nothing here ever writes a key to a file.
 LOCAL_OPS = {"keygen": {"op", "account", "purpose", "can_add"}, "status": {"op", "agent_address"},
              "stored": {"op", "agent_address"}, "secrets": {"op", "sealed"}}
-STATUS_EVERY_S = 10
+STATUS_EVERY_S = 30   # one userRole is 60 of the 1,200 weight a minute an IP gets, shared with the reads and orders here
 SEALED_MAX = 8
 _SEAL_INFO = b"blave-hl-seal-v1"
 _SEAL_AAD = b"blave-hl-v1"

@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **電腦版等用戶簽名時,每 30 秒才問一次 Hyperliquid(原本 10 秒)**:`hyperliquid_connect.STATUS_EVERY_S`。等待中每分鐘權重 360 → 120(官方每個 IP 每分鐘 1,200),簽完最多多等 20 秒。外殼照舊每 10 秒問 daemon,舊版外殼一樣生效。測試 `tests/check_hl_query_weight.py` D、`tests/check_hl_local.py` S。
+
 ## 1.1.204 — 2026-12-23
 
 - **Type A 對單純持有改比 Sharpe(Wei 12-23)**:跟基準比的那句不算在「挑 3–4 個數字」內;首開那輪的提示寫明單一標的看 Sharpe。句型與「輸」的定義在 workspace `references/lib.md`,聊天圖標題在 `lib/runner.py`,跟同一版 workspace 一起出。
