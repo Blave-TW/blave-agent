@@ -278,35 +278,64 @@ def verified_modes(venue):
 # closed again. Never on a testnet process or the desktop. The people are added and removed in
 # the api; closing one machine is unbinding its account.
 LISTED_MODES = {"hyperliquid": ("standard",)}
+_BOUND_KEY_RE = re.compile(r"^\s*HYPERLIQUID(?:__A[0-9]{1,3})?_SECRET_KEY\s*=\s*[\"']?vault:0x[0-9a-f]{40}\b", re.I | re.M)
+
+
+def _workspace():
+    """This workspace, asked from its own lib/ or from the runtime's copy."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return (os.path.dirname(here) if os.path.basename(here) == "lib"
+            else os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace"))
 
 
 def _connect_record():
     """hyperliquid_public.json: = lib/hl_sign.PUBLIC from the workspace's copy, = runtime/hyperliquid_connect._paths()
     from the runtime's."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    ws = (os.path.dirname(here) if os.path.basename(here) == "lib"
-          else os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace"))
-    return os.path.join(os.path.dirname(ws), "credentials", "hyperliquid_public.json")
+    return os.path.join(os.path.dirname(_workspace()), "credentials", "hyperliquid_public.json")
 
 
-def listed_modes(venue):
-    """LISTED_MODES when this machine holds a mainnet key the api's list let it make, else (). A record that is there
-    but does not read counts as holding one: closing would make a bound account look unbound for a round, and nothing is
-    asked or signed meanwhile (lib/hl_sign.check_network refuses the same record)."""
-    if not (isinstance(venue, str) and venue in LISTED_MODES) or _TESTNET \
-            or os.environ.get("BLAVE_AGENT_LOCAL") == "1" or os.environ.get("BLAVE_HL_STDIN") == "1":
-        return ()
+def _key_bound():
+    """.env holds a Hyperliquid key of the connect flow (its credential-store marker), any account's. A .env that is
+    there but does not read counts as holding one, as the record does."""
+    try:
+        with open(os.path.join(_workspace(), ".env"), encoding="utf-8", errors="replace") as f:
+            return bool(_BOUND_KEY_RE.search(f.read()))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _mainnet_held():
+    """Does the connect record say this machine holds a mainnet key: True / False; None = it does not read, or does
+    not say (no network, cells of the wrong shape); it is always written whole."""
     try:
         with open(_connect_record(), encoding="utf-8") as f:
             doc = json.load(f)
     except FileNotFoundError:
-        return ()
+        return False
     except (OSError, ValueError):
-        return LISTED_MODES[venue]
+        return None
     if not isinstance(doc, dict):
-        return LISTED_MODES[venue]
-    held = any(isinstance(doc.get(k), dict) and doc[k] for k in ("keys", "pending"))
-    return LISTED_MODES[venue] if held and doc.get("network") == "mainnet" else ()
+        return None
+    if doc.get("network") == "testnet":
+        return False
+    cells = doc.get("keys"), doc.get("pending", {})
+    if doc.get("network") != "mainnet" or not all(isinstance(c, dict) for c in cells):
+        return None
+    return any(cells)
+
+
+def listed_modes(venue):
+    """LISTED_MODES when this machine holds a mainnet key the api's list let it make, else (). A record that cannot
+    tell leaves a machine with a Hyperliquid key bound open: closed, close-all would skip its positions without a word.
+    That lets nobody trade: lib/hl_sign refuses a record that does not parse, and with one that parses but does not say,
+    an order still needs the key in the credential store and that key's approval on mainnet."""
+    if not (isinstance(venue, str) and venue in LISTED_MODES) or _TESTNET \
+            or os.environ.get("BLAVE_AGENT_LOCAL") == "1" or os.environ.get("BLAVE_HL_STDIN") == "1":
+        return ()
+    held = _mainnet_held()
+    return LISTED_MODES[venue] if held or held is None and _key_bound() else ()
 
 
 def unverified():

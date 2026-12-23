@@ -10,7 +10,8 @@ keygen child is real; Hyperliquid is a fake; no network.
   R a renewal needs the word again; unbinding closes the machine
   N the two networks: the word for the other one, or the other one's keys still here → refused, nothing made; none left →
     the record starts over; one wallet is another account on testnet, so the book does not carry over
-  X a record that does not read: still this machine's account, and nothing asked or signed
+  X a record that does not read or does not say (no network, cells of the wrong shape): still this machine's account
+    while .env holds its key, closed without one
   D the desktop stays closed, whatever the record says: listed_modes, LOCAL_OPEN_VENUES, its keygen, the shell's lists
 
 Run: cd blave-agent && .venv/bin/python tests/check_hl_mainnet_list.py
@@ -172,12 +173,22 @@ for label, rec in (("no record", None), ("an empty record", {"network": "mainnet
                    ("only retired and revocable left", {"network": "mainnet", "keys": {}, "pending": {}, "retired": [MAIN],
                                                         "revocable": {"hyperliquid": {"name": "x", "main": MAIN}}}),
                    ("testnet keys, a mainnet process", {"network": "testnet", "keys": KEY}),
-                   ("keys with no network named", {"keys": KEY}), ("keys not an object", {"network": "mainnet", "keys": ["0x1"]})):
+                   ("testnet, keys not an object", {"network": "testnet", "keys": ["0x1"]})):
     put(PUBLIC, rec)
     got = state()
     check(got == CLOSED, f"U {label}: closed, .env keys not routed", got)
     before = snap()
     check(refused(keygen(1), "MODE_UNSUPPORTED", before), f"U {label}: no key made without the api's word")
+UNJUDGED = (("no network named", {"keys": KEY}), ("a network nobody writes", {"network": "main", "keys": KEY}),
+            ("keys not an object", {"network": "mainnet", "keys": ["0x1"]}), ("no keys cell", {"network": "mainnet"}),
+            ("pending not an object", {"network": "mainnet", "keys": {}, "pending": "x"}), ("not an object", "[]"), ("half a file", '{"network": "ma'))
+for held, text in (("no Hyperliquid key", "blave_api_key=data\n"), ("another exchange's keys", "BINANCE_API_KEY=a\nBINANCE_SECRET_KEY=b\n"),
+                   ("an address without its key", f"HYPERLIQUID_API_KEY={MAIN}\n"), ("no .env", None)):
+    put(ENV, text)
+    for label, rec in UNJUDGED:
+        put(PUBLIC, rec)
+        got = LT.listed_modes("hyperliquid"), RT.listed_modes("hyperliquid")
+        check(got == ((), ()), f"U {held}, {label}: closed", got)
 put(PUBLIC, None)
 for bad in ("Mainnet", 1, True, "", ["mainnet"]):
     before = snap()
@@ -228,15 +239,26 @@ check(isinstance(r, dict) and r["agent_name"].endswith("-b"), "R with the word: 
 
 # ── X the record does not read ───────────────────────────────────────────────────────────────────────────────
 good = raw(PUBLIC).decode()
-for label, text in (("half a file", good[:20]), ("not an object", "[]")):
-    put(PUBLIC, text)
+OPEN = state()
+bound = raw(ENV).decode()
+for env_label, text in (("", bound), (" (an added account's key)", bound.replace("HYPERLIQUID_", "HYPERLIQUID__A2_"))):
+    put(ENV, text)
+    for label, rec in UNJUDGED:
+        put(PUBLIC, rec)
+        got = LT.listed_modes("hyperliquid"), RT.listed_modes("hyperliquid"), "hyperliquid" in LT.dormant(WS)
+        check(got == (("standard",), ("standard",), False), f"X {label}{env_label}: still this machine's account, close-all does not skip it", got)
+        before = snap()
+        check(isinstance(keygen(9), Exception) and snap() == before, f"X {label}{env_label}: opens no new key without the api's word")
+put(ENV, bound)
+put(PUBLIC, UNJUDGED[0][1])
+check(state() == OPEN, "X …every reader agrees: routed, readable", (state(), OPEN))
+put(PUBLIC, UNJUDGED[-1][1])
+try:
+    hl_sign.check_network(True)
     e = None
-    try:
-        hl_sign.check_network(True)
-    except hl_sign.HlSignUnverified as x:
-        e = x
-    check(LT.listed_modes("hyperliquid") == RT.listed_modes("hyperliquid") == ("standard",) and (e or label == "not an object"),
-          f"X {label}: the account is still this machine's" + (", nothing asked or signed" if e else ""), e)
+except hl_sign.HlSignUnverified as x:
+    e = x
+check(e is not None, "X a file that does not parse: nothing asked or signed meanwhile")
 put(PUBLIC, good)
 
 # ── D the desktop ────────────────────────────────────────────────────────────────────────────────────────────
@@ -298,13 +320,17 @@ real, ids = acct.IS_MAINNET, []
 for acct.IS_MAINNET in (True, False):
     ids.append(acct.get_account_id(env))
 acct.IS_MAINNET = real
-check(ids == [MAIN, "testnet:" + MAIN], "N one wallet, two accounts: mainnet's id is the address, testnet's is marked", ids)
+check(ids == ["mainnet:" + MAIN, MAIN], "N one wallet, two accounts: mainnet's id is marked, testnet's is the address "
+      "alone, as 0.2.7 recorded it", ids)
 from lib import order_hyperliquid, portfolio  # noqa: E402
 
-check(order_hyperliquid._main(env) == MAIN, "N …and orders still ask about the address itself")
-portfolio.book_account_check(env, "hyperliquid", (ids[1], None, False))
-got = [portfolio.book_account_check(env, "hyperliquid", (ids[0], None, False))[0] for _ in range(2)]
-check(got == ["reset", "ok"], "N the same wallet moved from testnet to mainnet: its book starts over, once", got)
+check(order_hyperliquid._main(env) == MAIN and acct._address(env) == MAIN, "N …and Hyperliquid is still asked about the address itself")
+SEED = os.path.join(WS, "manager", "ledger_seed.json")
+OLD = {"seeded_at": "2026-12-22T00:00:00", "venue_account": {"hyperliquid": {"id": MAIN, "fp": "0", "at": "2026-12-22T00:00:00"}}}
+for label, uid, want in (("stays on testnet", ids[1], ["ok", "ok"]), ("goes to mainnet", ids[0], ["reset", "ok"])):
+    put(SEED, OLD)
+    got = [portfolio.book_account_check(env, "hyperliquid", (uid, None, False))[0] for _ in range(2)]
+    check(got == want, f"N a 0.2.7 testnet book, the machine {label}: {want[0]}", got)
 
 print("\nALL PASS" if not fails else f"\n{fails} FAILED")
 sys.exit(1 if fails else 0)

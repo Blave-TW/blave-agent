@@ -213,8 +213,8 @@ check(code(A.confirm_check(marked())) == "MODE_UNSUPPORTED", "A2 locked (verifie
 A.VERIFIED_MODES = frozenset({"standard"})
 
 # ── B reads ─────────────────────────────────────────────────────────────────────────────────────────────────────
-check(A.get_account_id(pair(main="0xAbCd" + "0" * 36)) == "0xabcd" + "0" * 36,
-      "B get_account_id is the main address in lower case (spec §3.2 S3)")
+check(A.get_account_id(pair(main="0xAbCd" + "0" * 36)) == "mainnet:0xabcd" + "0" * 36,
+      "B get_account_id is the main address in lower case (spec §3.2 S3), marked mainnet")
 STATE = {"marginSummary": {"accountValue": "1234.5"}, "assetPositions": [
     {"type": "oneWay", "position": {"coin": "BTC", "szi": "-0.01", "entryPx": "60000", "positionValue": "610",
                                     "unrealizedPnl": "-10", "marginUsed": "30.5", "leverage": {"type": "cross", "value": 20}}},
