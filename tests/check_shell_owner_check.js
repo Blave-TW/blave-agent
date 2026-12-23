@@ -129,8 +129,8 @@ let done = false; process.on("exit", (c) => { if (!done && !c) { console.log("FA
       const acct = (id) => (q) => { q.w.report.trade_accounts.find((a) => a.id === id).halt = { halted: true, source: "web" }; }, old = (q) => { q.w.st.alive = false; };
       const got = [await ub({}, "binance"), await ub({ halted: true }, "binance"), await ub({ halted: true }, "binance", old), await ub({ multi: true }, "okx__a2"), await ub({ multi: true }, "okx__a2", acct("okx__a2")), await ub({ multi: true }, "okx__a2", acct("okx__a3")), await ub({ multi: true, halted: true }, "okx__a2"), await ub({ halted: true, team: TEAM(5) }, "binance")];
       ok("平倉並解除被擋:自己那台、或只解除的那個帳戶已暫停 → 不講可能還在下單;沒暫停、暫停的是別的帳戶、回報是舊的 → 照講;還是團隊主機照舊", J(got) === J(["own.selfStop", "own.self", "own.selfStop", "own.selfStop", "own.self", "own.selfStop", "own.self", "own.teamStop"]), got);
-      const c = page({ reply: LOST, halted: true }); c.w.run("trAskStop")(null); if (c.box() && c.box().alt) await c.press(c.box().alt);
-      ok("…「暫停並關閉部位」同一個判法", !c.cmds().length || c.head() === "own.self", [c.cmds(), c.head()]); }
+      const cl = []; for (const halted of [false, true]) { const c = page({ reply: LOST, halted }); c.w.run("trAskStop")(null); await c.press(c.box().alt); cl.push([c.cmds().join(), c.head()]); }
+      ok("…「暫停並關閉部位」同一個判法", J(cl) === J([["close_all", "own.selfStop"], ["close_all", "own.self"]]), cl); }
     ok("只拿得到代號時:暫停與平倉、存金額、其他各一句(畫面還是團隊主機)", J([E("OWNER_CHANGED", "stop"), E("OWNER_CHANGED", "save"), E("OWNER_CHANGED", "connect"), E("TEAM_HOST_ACCESS_LOST", "stop"), E("TEAM_HOST_ACCESS_LOST", "start")]) === J(["own.anyStop", "own.anySave", "own.any", "own.teamStop", "team.accessLost"])); }
   // 失去團隊存取的人停自己那台(api own_host):機器確認停了,頁首才講停的是哪一台
   { const OWN = { ok: true, result: {}, ownHost: true }, head = (p) => { p.w.run("trPaintHeadText()"); return p.w.$("tr-desc").textContent; }, stopped = (p) => { p.w.report.halt = { halted: true, source: "web", at: new Date(p.w.now() + 1000).toISOString() }; };

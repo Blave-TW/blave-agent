@@ -403,6 +403,7 @@ async function snapRun() {
       ok("M1 雙擊的第二下落在重畫後的框:什麼都沒送(補齊與等新訊號都沒送)", w.sent.length === 0 && w.open(), w.sent);
       await w.press(1);
       ok("M1 重畫後 600ms 內的單擊也不算(armAt),主鈕畫成停用", w.sent.length === 0 && w.open() && w.okb.cls.has("is-lock") && w.okb.attrs["aria-disabled"] === "true" && w.okb.disabled === false);
+      await new Promise((r) => setTimeout(r, 700)); ok("…時間到,主鈕的停用樣子自己收掉", !w.okb.cls.has("is-lock") && !("aria-disabled" in w.okb.attrs), w.okb.attrs);
       await pickNow(w, "catch");
       ok("M1 重新選補齊:主鈕字回「啟動並補齊部位」", w.okb.disabled === false && w.okb.textContent === "tr.startCatchUp");
       await w.press(1);
