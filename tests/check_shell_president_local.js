@@ -4,7 +4,8 @@
 //   3. 找憑證:只看 PSCCA 那一層的 .pfx(子資料夾、連結、別的副檔名不算),回給畫面的只有張數 / 到期日 / 時間,沒有檔名
 //   4. 選好憑證:送 president_local cert,封包裡是存著的帳密 + 這次的憑證密碼 + 那張的路徑、live=true;成功才存憑證密碼
 //   5. daemon 剛起來(secrets=false)才補交,30 秒內不重送;.env 沒綁統一不送
-//   6. 憑證e總管:雜湊對不上 / 下載不到 → 不執行、改開憑證中心;對上才以一般權限打開(detached);不是 Windows 不做
+//   6. 憑證e總管:指紋認得、或簽章 Valid 且主體四欄全等才開,啟動時檔案還被驗證行程握著;別家、沒簽、逾時、驗不了 → HASH;
+//      錯誤頁、跳出統一網域、太大 → DOWNLOAD;不是 Windows 不做
 //   7. daemon.js:president_local 只有主行程(trusted)送得出,形狀不對擋;renderer 解得了統一的五行
 //   8. 部位口數;測試段 host(信上網址 / 切正式)與存下的環境、test_order
 // 跑法:node tests/check_shell_president_local.js
@@ -35,10 +36,10 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   const sent = [];
   let reply = { ok: true, result: { cert: { not_after: "2027-09-30T00:00:00Z" } } };
   const host = { send: async (cmd, args, o) => { sent.push({ cmd, args, o }); return reply; }, sealPresident: (obj) => P.sealFor(SECRET, obj) };
-  const spawned = [], opened = [];
-  let fetched = null, pickRet = null;
+  const opened = [];
+  let pickRet = null;
   const pres = P.createPresident({ userData: ud, home, platform: "win32", seal: fakeSeal, host: () => host, pickFile: async () => pickRet,
-    fetchBuffer: async () => fetched, spawnFn: (exe, argv, o) => { spawned.push({ exe, o }); return { on() {}, unref() {} }; }, openExternal: (u) => opened.push(u) });
+    openExternal: (u) => opened.push(u) });
   ok("2 壞帳號不存", pres.saveCreds({ account: "1234", password: "x" }).code === "BAD_ACCOUNT" && !fs.existsSync(path.join(ud, "president.bin")));
   ok("2 有換行的密碼不存", pres.saveCreds({ account: "70000011234", password: "a\nb" }).code === "BAD_PW");
   ok("2 存:只經 safeStorage", pres.saveCreds({ account: "70000011234", password: "trade-pw-123" }).code === "OK"
@@ -118,23 +119,131 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
   ok("5 30 秒內不重送", sent.length === n0 + 1);
 
   // 6. 憑證e總管
-  fetched = Buffer.from("not the official exe");
-  const r6 = await pres.openTcem();
-  ok("6 雜湊對不上 → HASH,不執行,改開憑證中心", r6.code === "HASH" && spawned.length === 0 && opened[opened.length - 1] === P.CERT_CENTER_URL
-    && !fs.existsSync(path.join(ud, "president", "TCEM.exe")));
-  fetched = null;
-  const pres2 = P.createPresident({ userData: ud, home, platform: "win32", seal: fakeSeal, host: () => host, pickFile: async () => null,
-    fetchBuffer: async () => { throw new Error("offline"); }, spawnFn: (exe, argv, o) => { spawned.push({ exe, o }); return { on() {}, unref() {} }; }, openExternal: (u) => opened.push(u) });
-  ok("6 下載不到 → DOWNLOAD,不執行", (await pres2.openTcem()).code === "DOWNLOAD" && spawned.length === 0);
-  // 對得上的那份:改常數不改程式(雜湊是官方那一版的,這裡用一份假檔驗流程)
-  const fake = Buffer.from("official-ish"), mod = require("module");
-  const src = fs.readFileSync(path.join(__dirname, "..", "shell", "president_local.js"), "utf8").replace(P.TCEM_SHA256, crypto.createHash("sha256").update(fake).digest("hex"));
-  const m = new mod(path.join(__dirname, "..", "shell", "president_local.js")); m.paths = mod._nodeModulePaths(path.join(__dirname, "..", "shell")); m._compile(src, m.id);
-  const pres3 = m.exports.createPresident({ userData: ud, home, platform: "win32", seal: fakeSeal, host: () => host, pickFile: async () => null,
-    fetchBuffer: async () => fake, spawnFn: (exe, argv, o) => { spawned.push({ exe, argv, o }); return { on() {}, unref() {} }; }, openExternal: (u) => opened.push(u) });
-  const r6c = await pres3.openTcem();
-  ok("6 對上 → 存成 TCEM.exe(檔名不含 setup / install)並以一般權限打開、不等它", r6c.code === "OK" && spawned.length === 1 && spawned[0].exe === path.join(ud, "president", "TCEM.exe")
-    && spawned[0].o.detached === true && spawned[0].argv.length === 0 && !/setup|install/i.test(path.basename(spawned[0].exe)), r6c);
+  { const https = require("https"), { EventEmitter } = require("events"), realGet = https.get;
+    const H = (x) => crypto.createHash("sha256").update(x).digest("hex").toUpperCase(), exe = path.join(ud, "president", "TCEM.exe");
+    // 12-23 在 win-test-7 讀到的主體原文
+    const REAL = "CN=TAIWAN-CA INC., O=TAIWAN-CA INC., STREET=\"10 F., No. 85, Yanping S. Rd., Zhongzheng Dist.\", L=Taipei, S=Taipei, C=TW, OID.1.3.6.1.4.1.311.60.2.1.3=TW, SERIALNUMBER=70759028, OID.2.5.4.15=Private Organization";
+    // ps = 假的 PowerShell 這一次怎麼回;holding = 它還握著檔;ran = 執行了哪個檔、那時是不是還握著、內容是不是驗的那份
+    let ps, holding = null, ran = [], psEnv = null, exeMode = "ok", kills = 0;
+    const spawnFn = (file, argv, o) => {
+      const c = new EventEmitter(); c.unref = () => {};
+      if (!/powershell\.exe$/i.test(file)) {
+        ran.push({ file, argv, o, held: holding !== null && holding === H(fs.readFileSync(file)) });
+        if (exeMode === "ok") c.pid = 7; else setImmediate(() => c.emit("error", new Error("EACCES")));
+        return c;
+      }
+      psEnv = { file, argv, o };
+      if (ps.mode === "throw") throw new Error("EPERM");
+      c.pid = 8; c.stdout = new EventEmitter();
+      const exit = () => { holding = null; c.emit("exit", 1); c.emit("close", 1); };
+      c.kill = (sig) => { if (sig === 0) return holding !== null; kills++; setImmediate(exit); return true; };
+      setImmediate(() => {
+        if (ps.mode === "error") { c.emit("error", new Error("ENOENT")); return; }
+        if (ps.mode === "exit") { exit(); return; }
+        if (ps.mode === "silent") return;
+        holding = H(fs.readFileSync(o.env.BLAVE_TCEM));
+        const h = ps.hash ? ps.hash.toUpperCase() : holding;
+        if (ps.mode === "dead") holding = null;   // 印完就死、Node 還沒收到 exit
+        c.stdout.emit("data", Buffer.from("H|" + h.slice(0, 20)));   // 輸出會被切在一半
+        c.stdout.emit("data", Buffer.from(h.slice(20) + "\r\n"));
+        if (ps.mode === "hang") return;
+        if (ps.mode === "halfway") { exit(); return; }
+        c.stdout.emit("data", Buffer.from("S|" + ps.status + "|" + Buffer.from(ps.subject || "").toString("base64") + "\r\n"));
+      });
+      return c;
+    };
+    const U1 = "https://download.pscnet.com.tw/download/ap/em/index.php", U2 = "https://www.pscnet.com.tw/upload/pscnet/file/x.exe";
+    let routes = {}; const body = Buffer.from("MZ-new-official"), asked = [];
+    https.get = (url, o, cb) => {
+      asked.push(String(url));
+      const req = new EventEmitter(); req.destroy = (e) => { if (e) setImmediate(() => req.emit("error", e)); };
+      const r = routes[String(url)] || { status: 404 };
+      setImmediate(() => { const res = new EventEmitter(); res.statusCode = r.status; res.headers = r.location ? { location: r.location } : {}; res.resume = () => {}; cb(res);
+        if (r.status === 200) { res.emit("data", r.body); res.emit("end"); } });
+      return req;
+    };
+    const good = { [U1]: { status: 301, location: U2 }, [U2]: { status: 200, body } };
+    // fetchBuffer 不注入:走真的 fetchbuf(網域限制、錯誤頁、上限都在那一層)
+    const mk = (over) => P.createPresident(Object.assign({ userData: ud, home, platform: "win32", seal: fakeSeal, host: () => host, pickFile: async () => null, spawnFn,
+      openExternal: (u) => opened.push(u), systemRoot: "C:\\Windows", verifyMs: 60 }, over || {}));
+    const go = async (p, rt, over) => { ps = p; routes = rt || good; ran = []; psEnv = null; kills = 0; asked.length = 0; opened.length = 0; return (await mk(over).openTcem()).code; };
+    const wipe = () => fs.rmSync(path.join(ud, "president"), { recursive: true, force: true });
+    const settle = () => new Promise((r) => setTimeout(r, 10));
+
+    ok("6 新檔不在指紋清單、簽章 Valid 而且是 TWCA → 開", (await go({ status: "Valid", subject: REAL })) === "OK" && ran.length === 1 && ran[0].file === exe && !opened.length, ran);
+    ok("6 啟動那一刻還握著檔,握的就是要執行的那份;啟動完才放", ran[0].held === true && (await settle(), holding === null) && kills > 0);
+    ok("6 一般權限、不等它、檔名不含 setup / install", ran[0].argv.length === 0 && ran[0].o.detached === true && !/setup|install/i.test(path.basename(exe)));
+    ok("6 PowerShell 走 System32 絕對路徑;路徑只走環境變數,不拼進腳本", psEnv.file === "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+      && psEnv.o.env.BLAVE_TCEM === exe && psEnv.argv[psEnv.argv.length - 1] === P.PS_HOLD && !psEnv.argv.join(" ").includes(ud));
+    ok("6 腳本:開檔不分享寫入與刪除、先握檔才驗、握的時間比驗證上限長", P.PS_HOLD.indexOf("[IO.File]::Open($env:BLAVE_TCEM, 'Open', 'Read', 'Read')") > 0
+      && P.PS_HOLD.indexOf("[IO.File]::Open(") < P.PS_HOLD.indexOf("Get-AuthenticodeSignature -LiteralPath $env:BLAVE_TCEM")
+      && P.PS_HOLD.indexOf("Get-AuthenticodeSignature") < P.PS_HOLD.indexOf("::Sleep(") && P.PS_HOLD.indexOf("::Sleep(") < P.PS_HOLD.indexOf("$f.Close()")
+      && Number(/::Sleep\((\d+)\)/.exec(P.PS_HOLD)[1]) > P.TCEM_VERIFY_MS && !P.PS_HOLD.includes('"'));
+    ok("6 已下載的那份再驗一次才開,不重新下載", (await go({ status: "Valid", subject: REAL })) === "OK" && asked.length === 0 && psEnv !== null && ran[0].held);
+    fs.writeFileSync(exe, "MZ-swapped");
+    { let n = 0; const flip = (f, a, o) => { ps = /powershell/i.test(f) && n++ === 0 ? { status: "HashMismatch", subject: REAL } : { status: "Valid", subject: REAL }; return spawnFn(f, a, o); };
+      ok("6 已下載的那份驗不過 → 重新下載、再驗、才開", (await go({}, good, { spawnFn: flip })) === "OK" && asked.length === 2 && fs.readFileSync(exe).equals(body) && ran[0].held); }
+
+    const bad = async (name, p) => { wipe(); const r = await go(p);
+      ok("6 " + name + " → 不執行、HASH、開憑證中心", r === "HASH" && ran.length === 0 && opened.length === 1 && opened[0] === P.CERT_CENTER_URL, { r, ran }); await settle(); };
+    for (const st of ["NotSigned", "HashMismatch", "NotTrusted", "UnknownError", ""]) await bad("主體對但 Status = " + (st || "空的"), { status: st, subject: REAL });
+    await bad("Valid 但別家公司", { status: "Valid", subject: "CN=Evil Corp, O=Evil Corp, C=TW, SERIALNUMBER=12345678" });
+    await bad("Valid 但沒有主體", { status: "Valid", subject: "" });
+    for (const [k, from, to] of [["CN", "CN=TAIWAN-CA INC.", "CN=TAIWAN-CA INC. Ltd"], ["O", "O=TAIWAN-CA INC.", "O=Evil Corp"], ["C", ", C=TW", ", C=US"], ["統編", "=70759028", "=707590281"]])
+      await bad("Valid、CN 或 O 含 TAIWAN-CA INC. 但" + k + "不同", { status: "Valid", subject: REAL.replace(from, to) });
+    ok("6 驗過、不是官方的那份不留在磁碟上", !fs.existsSync(exe));
+    await bad("驗證逾時", { mode: "hang" });
+    ok("6 驗證逾時:PowerShell 停掉了", kills > 0 && holding === null);
+    await bad("PowerShell 起不來(同步丟例外)", { mode: "throw" });
+    await bad("PowerShell 起不來(error 事件)", { mode: "error" });
+    await bad("驗證程式自己結束、沒有結果", { mode: "exit" });
+    await bad("算完雜湊、簽章還沒驗就結束", { mode: "halfway" });
+    await bad("一個字都沒印、逾時", { mode: "silent" });
+    await bad("簽章驗過、但啟動前 PowerShell 已經死了(沒人握著檔)", { mode: "dead", status: "Valid", subject: REAL });
+    ok("6 驗不了的那份也不留在磁碟上(下次才會重抓)", !fs.existsSync(exe));
+    // 已下載的那份打不開(防毒鎖住、權限壞掉):刪掉重抓一次
+    { fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, "MZ-locked"); fs.chmodSync(exe, 0);
+      let n = 0; const flip = (f, a, o) => { ps = /powershell/i.test(f) && n++ === 0 ? { mode: "exit" } : { status: "Valid", subject: REAL }; return spawnFn(f, a, o); };
+      ok("6 已下載的那份打不開 → 刪掉重抓、驗過才開", (await go({}, good, { spawnFn: flip })) === "OK" && asked.length === 2 && fs.readFileSync(exe).equals(body) && ran[0].held);
+      wipe(); fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, "MZ-locked");
+      ok("6 重抓只抓一次:還是驗不了 → HASH", (await go({ mode: "exit" })) === "HASH" && asked.length === 2 && !ran.length); }
+    // 統一換掉的舊版:簽章有效也不開,重新下載
+    { const old = "8257065bb11b409c11427298f7980059027becb44cabc3860eb0fcbafdfbbd5b"; fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, "MZ-old");
+      let n = 0; const flip = (f, a, o) => { if (/powershell/i.test(f)) ps = n++ === 0 ? { hash: old, status: "Valid", subject: REAL } : { status: "Valid", subject: REAL }; return spawnFn(f, a, o); };
+      ok("6 本機是換掉的舊版(簽章有效)→ 重新下載、開新的", (await go({}, good, { spawnFn: flip })) === "OK" && asked.length === 2 && ran.length === 1 && fs.readFileSync(exe).equals(body));
+      await bad("下載到的就是換掉的舊版", { hash: old, status: "Valid", subject: REAL }); }
+
+    ok("6 主體逐欄全等:原文過;引號裡的逗號不切", P.tcemSignerOk(REAL) && P.parseDn(REAL).find((x) => x[0] === "STREET")[1] === "10 F., No. 85, Yanping S. Rd., Zhongzheng Dist.");
+    for (const [name, dn] of [
+      ["正確的值藏在別欄的引號裡", 'CN=Evil Corp, STREET="x, CN=TAIWAN-CA INC., O=TAIWAN-CA INC., C=TW, SERIALNUMBER=70759028, y", O=Evil Corp, C=TW'],
+      ["引號裡還有兩個引號", 'CN="a"", CN=TAIWAN-CA INC., O=TAIWAN-CA INC., C=TW, SERIALNUMBER=70759028"'],
+      ["同一欄出現兩次", REAL + ", O=Evil Corp"], ["少了 C(OID 那欄的 TW 不算)", REAL.replace(", C=TW", "")], ["少了統編", REAL.replace(", SERIALNUMBER=70759028", "")],
+      ["多值欄位", REAL.replace("CN=TAIWAN-CA INC., O=", "CN=TAIWAN-CA INC. + O=")], ["引號沒收尾", REAL + ', X="abc'], ["尾巴多一段", REAL + ", "], ["大小寫不同", REAL.replace("O=TAIWAN-CA INC.", "O=Taiwan-CA Inc.")], ["空的", ""], ["null", null]])
+      ok("6 主體:" + name + " → 不認", P.tcemSignerOk(dn) === false);
+
+    const dl = async (name, rt) => { wipe(); const r = await go({ status: "Valid", subject: REAL }, rt);
+      ok("6 " + name + " → DOWNLOAD、開憑證中心、不落地不執行", r === "DOWNLOAD" && !ran.length && psEnv === null && opened[0] === P.CERT_CENTER_URL && !fs.existsSync(exe), { r }); };
+    await dl("500 錯誤頁", { [U1]: { status: 500 } });
+    await dl("回 200 的錯誤頁(不是執行檔)", { [U1]: { status: 200, body: Buffer.from("<html>Internal error</html>") } });
+    await dl("空的回應", { [U1]: { status: 200, body: Buffer.alloc(0) } });
+    await dl("跳出統一的網域", { [U1]: { status: 301, location: "https://evil.example/x.exe" }, "https://evil.example/x.exe": { status: 200, body } });
+    await dl("長得像的網域", { [U1]: { status: 301, location: "https://pscnet.com.tw.evil.io/x.exe" }, "https://pscnet.com.tw.evil.io/x.exe": { status: 200, body } });
+    await dl("跳到 http", { [U1]: { status: 301, location: "http://www.pscnet.com.tw/x.exe" }, "http://www.pscnet.com.tw/x.exe": { status: 200, body } });
+    await dl("超過 32 MB", { [U1]: { status: 200, body: Buffer.alloc(32 * 1024 * 1024 + 1, "MZ") } });
+    ok("6 下一版大過 8 MB 也下載得到", (await go({ status: "Valid", subject: REAL }, { [U1]: { status: 200, body: Buffer.alloc(9 * 1024 * 1024, "MZ") } })) === "OK");
+
+    ok("6 認得的指紋:只有 12-11 那版;換掉的舊版列在 TCEM_OLD", JSON.stringify(P.TCEM_HASHES) === JSON.stringify(["d14f0870b2d47c4a709f2e7c907e41579bcf57d96dec4a2441de745a2f6cf347"])
+      && JSON.stringify(P.TCEM_OLD) === JSON.stringify(["8257065bb11b409c11427298f7980059027becb44cabc3860eb0fcbafdfbbd5b"]));
+    wipe(); P.TCEM_HASHES.push(H(body).toLowerCase());
+    ok("6 指紋認得 → 不等簽章就開,一樣握著檔啟動", (await go({ mode: "hang" })) === "OK" && ran[0].held === true);
+    for (const [name, mode] of [["PowerShell 起不來(同步丟例外)", "throw"], ["PowerShell 起不來(error 事件)", "error"], ["PowerShell 自己結束", "exit"], ["一個字都沒印、逾時", "silent"], ["印完就死", "dead"]])
+      { wipe(); ok("6 指紋認得、" + name + " → 主行程自己算雜湊,照開", (await go({ mode })) === "OK" && ran.length === 1 && !opened.length && asked.length === 2); await settle(); }
+    ok("6 指紋認得、驗不了:已下載的那份照開,不重抓", (await go({ mode: "throw" })) === "OK" && asked.length === 0);
+    wipe(); ok("6 驗完了說不是:指紋在清單裡也不看(只有驗不了才自己算)", (await go({ hash: "ab".repeat(32), status: "NotSigned" })) === "HASH" && !ran.length);
+    P.TCEM_HASHES.pop(); wipe();
+    exeMode = "blocked"; ok("6 防毒或 AppLocker 擋下啟動(沒有 pid)→ START、不開憑證中心", (await go({ status: "Valid", subject: REAL })) === "START" && !opened.length); exeMode = "ok";
+    { const p = mk(); ps = { status: "Valid", subject: REAL }; const two = await Promise.all([p.openTcem(), p.openTcem()]); ok("6 連按兩下只開一個", two.map((x) => x.code).join() === "OK,BUSY"); }
+    https.get = realGet; }
   ok("6 不是 Windows 不做", (await mac.openTcem()).code === "NOT_WINDOWS");
 
   // 7. daemon.js
