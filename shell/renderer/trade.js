@@ -6449,7 +6449,7 @@ function trAmountTable(names, stored, states) {
       }
       const repaint = () => {
         const a = TR.edits[n] != null ? TR.edits[n] : stored[n] || 0;
-        trPaintPosCell(tgt, a, pos, tc, { noSig, notYet: notYet || cNotYet, txf, sentOn, clamped: paperShort ? "paper" : (tc && tc.clamped) || null, unread: stray() });
+        trPaintPosCell(tgt, a, pos, tc, { noSig, notYet: notYet || cNotYet, txf, sentOn, clamped: paperShort ? "paper" : (tc && tc.clamped) || null, unread: trPoUnread(TR, trReport()) });
         if (gateRow) {
           const show = a > 0 && a < gate;
           if (show && !gateRow.parentNode) row.insertAdjacentElement("afterend", gateRow);

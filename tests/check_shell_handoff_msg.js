@@ -180,7 +180,7 @@ t("意圖只在記憶體:不寫 localStorage / sessionStorage(重開 app 一律�
 t("切完才記下要送哪一支(envSwitch 會清 pending,先記會被洗掉);記的是 hoPaint 給的那一支(B.name);切不成就不記", /if \(envSwitchGuarded\("cloud"\)\) HO\.pending = \{ id \};/.test(src)
   && /b\.dataset\.id = B\.name;/.test(src) && /hoAsk\(b\.dataset\.dir, b\.dataset\.id, b\); \}\);/.test(src));
 t("框真的開得起來就清掉(按確認送出也走這條);handoff.js 裡清的地方只有 hoAsk 與 hoStay", /if \(dir === "up"\) \{ HO\.pending = null; hoNote\(null\); \}/.test(src)
-  && (src.match(/HO\.pending = (null|\{)/g) || []).length === 3 && src.indexOf('if (dir === "up") { HO.pending = null;') < src.indexOf("confirmBox({"));
+  && (src.match(/HO\.pending = (null|\{)/g) || []).length === 3 && src.indexOf('if (dir === "up") { HO.pending = null;') < src.indexOf("confirmBox(trOwned({"));
 // 承重牆①(設計 eval:四條清除條件都要):人自己切視角(切換器 / ⌘1⌘2 / 選單)也要清——沒有 TTL,少了這條殘留無上限。
 // 收斂點是 envSwitch:三個入口都經過它,而且要排在「本來就在這一邊」那個早退之後(原地不動不算放棄意圖)
 t("人自己切視角就清掉:收斂在 envSwitch 一處,排在「本來就在這一邊」的早退之後", (() => {
@@ -278,7 +278,7 @@ t("確認框那句依方向拆:up 講「在雲端重跑一次回測」、down �
   const run = (dir, cloudCfg, localCfg, cloudList = [], localList = [], code = null) => {
     const boxes = [], runs = [];
     const c = { HO: { on: true, pending: null, jobs: new Map() }, HO_ID_RE: /^[A-Za-z0-9_-]{1,64}$/, running: false, ENV: { cur: dir === "up" ? "local" : "cloud" },
-      envCanSwitch: () => true, hoCloudLive: () => true, envCloudKind: () => "running", hoNote: () => {}, envSwitchGuarded: () => true,
+      envCanSwitch: () => true, hoCloudLive: () => true, envCloudKind: () => "running", hoNote: () => {}, envSwitchGuarded: () => true, trOwnerEp: () => "1|u5", trOwned: (o) => o,
       TR_BAGS: { cloud: { st: { report: { config: cloudCfg } } }, local: { st: { report: { config: localCfg } } } },
       t: (k, v) => k + (v ? JSON.stringify(v) : ""), confirmBox: (o) => boxes.push(o), $: () => ({}), document: { createElement: el, createDocumentFragment: el },
       envCloudList: () => cloudList, RP: { name: "btc_rsi", list: localList, data: dir === "up" && code ? { code } : null }, RPC: { name: "btc_rsi", data: dir === "down" && code ? { code } : null }, LANG: "zh",

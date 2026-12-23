@@ -426,6 +426,7 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     t("這台電腦的績效:缺計價幣(api 會 400)、venue 不合、沒有裝置代號 → 不打、算讀不到", bad.concat([noDev]).every((x) => x.code === "UNREACH") && calls.length === n);
     tick(EVENTS_MIN_GAP_MS); await h.performance("all", "USDT"); await h.overview("all", "USDT");
     t("「全部」:績效端點送字串 all;曲線端點不認 all,照舊夾(壞值 → 30)", calls[n].b.days === "all" && calls[n + 1].b.days === 30);
+    reply = { status: 200, body: { machine: { state: "running" }, portfolio: { config: {} }, portfolio_stale: false, strategies_summary: [] } }; tick(MIN_GAP_MS); await h.refresh(true);   // 畫面手上有一份:自己的主機
     calls.length = 0; reply = { status: 422, body: { error_code: "OTHER_VENUE_LOCKED", blocked_by: "paper" } };
     const w1 = await h.flowWrite("local", "mark", { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 5, since: 1700000000, device: "evil" });
     t("寫入:local 打 /local/flow_mark、帶主行程的 device 與 since;錯誤碼回給畫面", calls.length === 1 && calls[0].u === "https://x" + FLOW_ENDPOINTS.local.mark && calls[0].b.device === dev && calls[0].b.since === 1700000000

@@ -202,7 +202,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
         !!re && ("../../etc/x" + "-2026-09-22T01:02:03.000Z").replace(re, "_").indexOf("/") < 0 && "1.1.80-2026".replace(re, "_") === "1.1.80-2026"); }
     // 契約 ①:cloudcmd.js 不是 secrets 的信任邊界,閘門在這裡——第三個參數永遠是 null,renderer 塞不進金鑰
     ok("main.js:cloud-send 拒收 secrets(送進 cloudcmd 的第三個參數寫死 null)",
-      /cloudCmd\(\)\.send\(cmd, (?:args[^,]*|Object\.assign\(\{\}, argsSafe, cv\)), null, \{ requestId: rid, ackWindowMs: require\("\.\/daemon"\)\.CMD_TIMEOUT_MS\[cmd\], guard: \(\) => cloudHost\(\)\.isOwner\(owner\) \}\)/.test(h) && !/secret/i.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
+      /await ownedSend\(owner\)\(cmd, Object\.assign\(\{\}, argsSafe, cv\), null, \{ requestId: rid, ackWindowMs: require\("\.\/daemon"\)\.CMD_TIMEOUT_MS\[cmd\] \}\);/.test(h)
+      && /cloudCmd\(\)\.send\(cmd, args, secrets, Object\.assign\(\{\}, o, \{ guard: \(\) => cloudHost\(\)\.isOwner\(owner\), host: \(\) => cloudHost\(\)\.hostClaim\(\) \}\)\)/.test(mainSrc) && !/secret/i.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
     ok("main.js:機器收下了才叫一次 refresh(true);preload 只多暴露 cloudSend 一支(第四個參數 configVersion 只是一個數字,主行程只在 amounts／execution 收;第五個是誰的哪一台)",
       /if \(r && r\.ok\) \{ cloudHost\(\)\.start\(\); cloudHost\(\)\.refresh\(true\)\.catch\(\(\) => \{\}\); \}/.test(h)
       && /cloudSend: \(cmd, args, requestId, configVersion, owner\) => ipcRenderer\.invoke\("cloud-send", cmd, args, requestId, configVersion, owner\)/.test(pre)); }

@@ -128,7 +128,7 @@ function gate(st) {
       ok("B19 總開關關著:送上雲端的掃描回「沒有命中」(同現況)", off.reg["transfer-up-check"].fn({}, "boom").ok === true && (await off.reg["transfer-up"].fn({}, "boom", null)).ok === true); }
     ok("畫面:畫〔送上雲端〕鈕時先問;用到就不開確認框、講那一句(不帶〔切到雲端〕);主行程擋下時錯誤句同一句", /if \(dir === "up"\) hoUdAsk\(B\.name\);/.test(ho)
       && /if \(dir === "up" && typeof HO_UD !== "undefined" && HO_UD\.get\(id\) === true\) \{ hoNoteOnly\("ho\.err\.userdata"\); trackEvent\("ud_xfer_blocked", \{\}\); return; \}/.test(ho)
-      && ho.indexOf('hoNoteOnly("ho.err.userdata")') < ho.indexOf("confirmBox({", ho.indexOf("function hoAsk(")) && /USES_USERDATA: "ho\.err\.userdata"/.test(ho));
+      && ho.indexOf('hoNoteOnly("ho.err.userdata")') < ho.indexOf("confirmBox(trOwned({", ho.indexOf("function hoAsk(")) && /USES_USERDATA: "ho\.err\.userdata"/.test(ho));
     { const hoErr = new Function(ho.match(/^const HO_REFUSE = [\s\S]*?\};/m)[0] + "\n" + cut(ho, "hoNameWhy") + "\n" + cut(ho, "hoErr") + "; return hoErr;")();
       ok("主行程擋下(local USES_USERDATA)→ 搬家那一行講同一句", hoErr({ ok: false, error: "USES_USERDATA", kind: "local" }).key === "ho.err.userdata"); }
     { const set = new Map(); const ask = new Function("window", "HO_UD", cut(ho, "hoUdAsk") + "; return hoUdAsk;")({ blave: { transferUpCheck: async (n) => (n === "boom" ? { ok: false, error: "USES_USERDATA" } : { ok: true }) } }, set);
