@@ -574,10 +574,13 @@ def revert_to(name, n, chart=True):
 
 
 def _restore_keep_scan(name, n):
+    """restore() that leaves this session's scan.json on the page. Its code_hash still says which code it ran on, so the
+    desktop marks it out of date when that is not the code put back."""
+    target = _root() / "strategies" / str(name) / "scan.json"
+    had = target.is_file()   # none before the restore: a scan.json in pre-restore/ is an older restore's
     out = S.restore(name, n)
     stashed = S.versions_dir(name) / "pre-restore" / "scan.json"
-    target = _root() / "strategies" / str(name) / "scan.json"
-    if stashed.is_file() and not target.exists():
+    if had and stashed.is_file() and not target.exists():
         try:
             os.replace(stashed, target)
         except OSError as e:   # the restore itself landed; scan.json stays in pre-restore/
@@ -686,7 +689,7 @@ def finish(name, stop=None, chart=True):
         missed = missed or (pinned and out.get("inplace") is not True)   # not in place: the rerun minted another version
     else:
         if cur is not None and not S.hash_matches(_source(name), cur_hash):
-            S.restore(name, cur)   # an edit nobody backtested is not the final version (audit 0.1.59 B-3); restore keeps a copy
+            _restore_keep_scan(name, cur)   # an edit nobody backtested is not the final version (audit 0.1.59 B-3); restore keeps a copy
         if not _exec_test_done(name):
             _quiet_rerun(name, chart=chart)   # the closing chart, 「留下第 n 版」; skipped with the rerun
     if op:

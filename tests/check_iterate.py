@@ -25,6 +25,7 @@ Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_iterate.py
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -263,6 +264,33 @@ check(SRC.read_text().startswith("# edit 0") and strategy.load_index(NAME)["curr
       and pre.is_file() and pre.read_text().startswith("# edit 1") and f"final version v{cur9}" in buf.getvalue(),
       "finish: strategy.py edited after the last backtest → the current version's code back (the edit kept in pre-restore.py), then the rerun (audit 0.1.59 B-3)",
       (SRC.read_text()[:20], cur9, reruns, buf.getvalue()))
+
+# ── a scan on that edit (compute_signals given defaults only to be scannable) stays on the page ──
+TS = "3a" * 8
+ledger(TS, "full", 10, deadline=time.time() + 600)
+backtest("# scan base\nFAST = 20\nMCPT = False\n", period=42)
+curs, live_scan = strategy.load_index(NAME)["current"], SRC.parent / "scan.json"
+SRC.write_text("# scan edit\nFAST = 20\nMCPT = False\n", encoding="utf-8")
+live_scan.write_text(json.dumps({"code_hash": strategy.code_hash(SRC.read_bytes()), "generated_at": 1}), encoding="utf-8")
+with contextlib.redirect_stdout(io.StringIO()):
+    it.finish(NAME)
+kept_scan = json.loads(live_scan.read_text()) if live_scan.is_file() else None
+check(SRC.read_text().startswith("# scan base") and strategy.load_index(NAME)["current"] == curs and kept_scan is not None
+      and not (strategy.versions_dir(NAME) / "pre-restore" / "scan.json").exists(),
+      "finish: the edit is put back, the scan it was made for stays in strategies/<name>/ (the reply points at the 參數掃描 tab)", kept_scan)
+check(kept_scan is not None and not strategy.hash_matches(SRC.read_bytes(), kept_scan["code_hash"]),
+      "…its code_hash is left as scanned, so the desktop still says it ran on other code (the same as after revert_to)")
+live_scan.unlink()
+slot = strategy.versions_dir(NAME) / "pre-restore"
+for f in strategy.RESTORE_STASHED:
+    (SRC.parent / f).unlink(missing_ok=True)
+slot.mkdir(parents=True, exist_ok=True)
+(slot / "scan.json").write_text("{}", encoding="utf-8")
+SRC.write_text("# scan edit 2\nFAST = 20\nMCPT = False\n", encoding="utf-8")
+with contextlib.redirect_stdout(io.StringIO()):
+    it.finish(NAME)
+check(SRC.read_text().startswith("# scan base") and not live_scan.exists(), "…an older restore's scan.json is not brought back when there was none")
+shutil.rmtree(slot, ignore_errors=True)
 
 # ── B-7: exposure measured inside iterate, never NaN ──
 check(it._exposure(np.array([0.5, -1.0, np.nan])) == 1.0 and it._exposure(np.array([[0.5, -0.5], [1.0, np.nan]])) == 1.0
