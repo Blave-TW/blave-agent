@@ -46,6 +46,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 - **`order_errors` 裡 `close_all` 那列多 `reduce_only` 與 `still_open`(`manager/flatten.py`、`lib/portfolio.py` `_still_open`)**:`reduce_only` true 是平倉單、false 是開倉單,分不出來就不帶。`still_open: true` 在解除那一刻寫:平倉單查到沒成交、下單還停著、部位讀回來還在;其他情況不帶。測試 `tests/check_hand_close_crypto.py`、`tests/check_flatten_tw_parked_book.py`。
 - **停住中等補成交,帳戶動的口數對不上也照帳戶扣(稽核 fix-028-manual-close-book P2-3,真錢;`manager/reconciler.py` `_rest_moved`、`_book_seen`,三家)**:補成交碰上用戶自己平同月份,原本啟動後會賣到用戶的。現在同方向就扣,最多扣到剩的口數;動得比剩的少,讀滿三次才扣。
 - **同一份稽核的 P3(`manager/reconciler.py`、`runtime/command_listener.py`)**:停住那一刻停放檔寫不進去,剩的那列改存旁檔,不再不見;只成交一部分的單,補完或啟動後才標已成交;永豐查不到結果的單停住後也等 16 分鐘才讓平倉再送;停住中換合約只被這種列擋住時回 `CONTRACT_HALTED`(頁面寫「啟動下單後才能換合約」)。測試 `tests/check_flatten_tw_parked_book.py`、`tests/check_contract_switch_runtime.py`。
+- **對帳器遇到壞檔不猜(spec reconciler-bad-files-2026-12-09 第一批,真錢;workspace `lib/portfolio.py`、`lib/execute.py`、`lib/unconfirmed.py`、`manager/flatten.py`、`manager/close_symbol.py`)**:有金額的策略 `state.json` 或金額讀不懂,當成過期的目標,份額只減不增,別支照常;連三輪而且超過一分鐘才發 `target_stale`;看不出它在哪些標的時停住。券商回的成交量不是數字,整筆停放並停住;均價不是數字,照送出的金額記。測試 `tests/check_reconcile_bad_files.py`、`tests/check_flatten_bad_fill.py`。
 
 ## 1.1.204 — 2026-12-23
 

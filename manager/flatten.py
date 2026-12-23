@@ -105,6 +105,7 @@ import importlib
 import inspect
 import json
 import logging
+import math
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -1054,6 +1055,29 @@ def _marked(leg):
     return {"unconfirmed_park_id": _MARK} if _MARK and leg.get("signed_qty", leg.get("signed_diff")) else {}
 
 
+def _number(v):
+    """float(v) when it is a finite number, else None."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _raise_if_fill_unknown(result):
+    """A close whose filled quantity is not a number is an order outcome unknown with no ids:
+    raised for the caller's unknown-outcome branch, which parks it as manual + HALT and leaves the
+    key unclosed (spec reconciler-bad-files §2.2). Without lib/unconfirmed, nothing raised."""
+    bad = [f for f in ("executed_qty", "book_qty", "netted_qty")
+           if isinstance(result, dict) and result.get(f) is not None and _number(result[f]) is None]
+    if not bad:
+        return
+    import lib.portfolio as _pf
+    u = getattr(_pf, "_unconfirmed", None)
+    if u is not None:
+        raise u.OrderOutcomeUnknown(f"the close's {', '.join(bad)} is not a number")
+
+
 def _book_cost(row, qty, fallback):
     """The book's cost of `qty` base of a ledger row — what a parked close takes off the book
     (lib/portfolio._settle_parked holds it back from the next reduce). Not the mark notional:
@@ -1177,6 +1201,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
                       _book_cost(book.get(sym) if book is not None else None, amt, usd), spot=True)
             result = order.place_spot_market_order(env, sym, "sell", base_qty=amt,
                                                    client_order_id=cid, **_user_close(order.place_spot_market_order))
+            _raise_if_fill_unknown(result)
         except Exception as e:
             u = _unknown_outcome(e, vid, sym, cid)
             if u is not None:
@@ -1205,10 +1230,10 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             closed_symbols.add(f"{sym}@spot")  # dust is still "as flat as it gets"
             continue
         if usd is None:
-            usd = amt * (result.get("avg_price") or 0)
-        leg = {"signed_diff": -round(result.get("quote_qty") or usd, 2),
+            usd = amt * (_number(result.get("avg_price")) or 0)
+        leg = {"signed_diff": -round(_number(result.get("quote_qty")) or usd, 2),
                "reduce_only": True, "exchange": venue_of(vid)}
-        if result.get("avg_price") is not None:
+        if _number(result.get("avg_price")) is not None:
             leg["fill_price"] = result["avg_price"]
         if result.get("executed_qty") is not None:
             leg["executed_qty"] = result["executed_qty"]
@@ -1354,6 +1379,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             with guard.netted_restore(sym, other, qty, "flatten"):
                 result = order.place_market_order(env, sym, other, qty, client_order_id=cid,
                                                   reduce_only=False)
+            _raise_if_fill_unknown(result)
         except Exception as e:
             u = _unknown_outcome(e, vid, sym, cid)
             if u is not None:
@@ -1374,7 +1400,7 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             errors += 1
             continue
         got = float((result or {}).get("executed_qty") or 0) if isinstance(result, dict) else 0.0
-        price = float((result or {}).get("avg_price") or 0) if isinstance(result, dict) else 0.0
+        price = (_number(result.get("avg_price")) or 0.0) if isinstance(result, dict) else 0.0
         sign = -1.0 if side == "long" else 1.0
         _append_reconciler_log({
             "action": "SELL" if side == "long" else "BUY", "symbol": key,
@@ -2130,6 +2156,7 @@ def _flatten():
                     pres_base = _president_base() if venue_of(vid) == venue_traits.PRESIDENT else None
                     _arm_mark(vid, order, key, sym, -1 if side == "long" else 1, cost)
                     result = order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw)
+                _raise_if_fill_unknown(result)
             except Exception as e:
                 u = _unknown_outcome(e, vid, sym, cid) if sym else None
                 if u is not None:
@@ -2163,7 +2190,8 @@ def _flatten():
             got = (float(result["executed_qty"]) if isinstance(result, dict)
                    and result.get("executed_qty") is not None else None)
             done_qty = size if got is None else got
-            fill_px = float(result.get("avg_price") or 0) if isinstance(result, dict) else 0.0
+            # a price that is not a number is no price: the mark stands in
+            fill_px = (_number(result.get("avg_price")) or 0.0) if isinstance(result, dict) else 0.0
             # a lots book counts lots (qty == cost); 群益／統一 close through close_position_partial
             # (not lots_row) but their book is lots too — a notional here read as 41,906 口 in 交易歷史
             tw_lots = venue_traits.has(venue_of(vid), "native_units")
@@ -2174,7 +2202,7 @@ def _flatten():
             if tw_lots:
                 leg["sent_qty"] = int(round(size))  # whole lots sent, as the reconciler's TW legs: 交易歷史 counts lots from it
             if isinstance(result, dict):
-                if result.get("avg_price") is not None:
+                if _number(result.get("avg_price")) is not None:
                     leg["fill_price"] = result["avg_price"]
                 if result.get("executed_qty") is not None:
                     leg["executed_qty"] = result["executed_qty"]

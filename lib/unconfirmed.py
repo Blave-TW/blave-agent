@@ -17,6 +17,7 @@ Stdlib only, no lib/portfolio import at module level (portfolio imports this).
 """
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -306,6 +307,8 @@ def outcome(order, terminal):
         return None
     qty = float(order.get("executed_qty") or 0)
     price = float(order.get("avg_price") or 0)
+    if not (math.isfinite(qty) and math.isfinite(price)):
+        return None  # a number that is not one says nothing about what filled
     if qty > 0 and price <= 0:
         return None  # a fill without its price cannot be booked
     return qty, price
@@ -319,6 +322,8 @@ def resolve(symbol, filled_qty, avg_price=None, park_id=None):
     call: park_id when given (a symbol can have two — an entry and a close), else the
     oldest on that symbol; the returned entry says which one it was."""
     filled_qty = abs(float(filled_qty))
+    if not math.isfinite(filled_qty) or (avg_price is not None and not math.isfinite(float(avg_price))):
+        raise ValueError("filled_qty and avg_price must be numbers — read them off the venue again")
     if filled_qty > 0 and not (avg_price and float(avg_price) > 0):
         raise ValueError("avg_price is required when anything filled — the book needs the cost")
     from lib.portfolio import book_unconfirmed, market_key, split_key

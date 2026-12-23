@@ -34,6 +34,7 @@ import argparse
 import importlib
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -605,6 +606,25 @@ def _book_share(ctx, sym, side, size):
     return cost * min(1.0, float(size) / qty), {"book_cap": qty}
 
 
+def _number(v):
+    """float(v) when it is a finite number, else None."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _unknown_no_ids(msg):
+    """An order outcome unknown with no ids (parked as manual: never queried, HALT); None on a
+    workspace without lib/unconfirmed (_park_close then HALTs)."""
+    try:
+        from lib.unconfirmed import OrderOutcomeUnknown
+    except ImportError:
+        return None
+    return OrderOutcomeUnknown(msg)
+
+
 def _park_close(ctx, sym, side, size, u):
     """Park a close of unknown outcome on the generic key (lib/portfolio.park_or_halt). The book
     unreadable, or a lib/portfolio that cannot cap the booking: HALT instead — a park without
@@ -612,6 +632,8 @@ def _park_close(ctx, sym, side, size, u):
     import inspect
     import lib.portfolio as pf
     try:
+        if u is None:
+            raise RuntimeError("lib/unconfirmed missing")
         cost, cap = _book_share(ctx, sym, side, size)
         params = inspect.signature(pf.park_or_halt).parameters
         if not all(k in params for k in cap):
@@ -682,7 +704,7 @@ def run_close(ctx, dry_run=False):
     if not target:
         print(f"{side} {sym} is already gone after the cancel (a trigger fired?) — no close sent")
     else:
-        price = float(target[0].get("mark_price") or 0)
+        price = _number(target[0].get("mark_price")) or 0.0
         try:
             # no price arg: with it format_qty also enforces min notional, which
             # reduce-only closes are exempt from on some venues (flatten audit S2)
@@ -740,13 +762,29 @@ def run_close(ctx, dry_run=False):
                 r = result if isinstance(result, dict) else {}
                 print(f"closed {side} {sym} {size}: avg_price={r.get('avg_price')} "
                       f"executed_qty={r.get('executed_qty')}")
+            if closed and r.get("executed_qty") is not None and _number(r["executed_qty"]) is None:
+                # how much closed is not a number: an outcome unknown with nothing to look it up by —
+                # parked as manual + HALT, never booked as read (spec reconciler-bad-files §2.2)
+                msg = f"the close's executed_qty {r['executed_qty']!r} is not a number"
+                logging.warning(f"close_symbol {sym}: {msg}")
+                if ctx.generic:
+                    got = _park_close(ctx, sym, side, size, _unknown_no_ids(msg))
+                    print(f"close outcome unknown ({msg}); {got}. Check the {side} {sym} position on the "
+                          f"exchange; do not close it again by hand")
+                else:
+                    print(f"close outcome unknown ({msg}). Check the {side} {sym} position on the "
+                          f"exchange; do not close it again by hand")
+                    _record_order_error(sym, ctx.venue, "平倉結果不明，可能已成交。"
+                                                        "先到交易所核對部位，不要再平。")
+                closed, unknown, ok = False, True, False
             if closed and ctx.generic:
                 # only the generic key's account is what 交易歷史 and the self-ledger
                 # track; a named sub-account key must not zero the main account's row
                 notional = round(size * price, 2) if price else None
                 leg = {"signed_diff": (-notional if side == "long" else notional) if notional else None,
                        "reduce_only": True, "exchange": ctx.venue}
-                if r.get("avg_price") is not None:
+                fill_px = _number(r.get("avg_price"))   # a price that is not a number is no price
+                if fill_px is not None:
                     leg["fill_price"] = r["avg_price"]
                 if r.get("executed_qty") is not None:
                     leg["executed_qty"] = r["executed_qty"]
@@ -759,7 +797,7 @@ def run_close(ctx, dry_run=False):
                     cut = min(float(got), _own_qty(ctx, sym))
                     leg["signed_qty"] = -cut if side == "long" else cut
                     if price:
-                        leg["signed_diff"] = round(leg["signed_qty"] * float(r.get("avg_price") or price), 2)
+                        leg["signed_diff"] = round(leg["signed_qty"] * float(fill_px or price), 2)
                 _append_reconciler_log({"action": "SELL" if side == "long" else "BUY",
                                         "symbol": sym, "signed_diff": leg["signed_diff"],
                                         "exchange": ctx.venue, "asset_spec": None,

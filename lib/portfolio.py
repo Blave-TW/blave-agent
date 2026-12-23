@@ -75,6 +75,10 @@ def _append_reconciler_log(order, strict=False):
     # gap (nothing is sent while halted; only the user resumes) — same fail-loud posture
     # as every other ledger-integrity failure.
     try:
+        bad = _non_finite_leg_fields(order)
+        if bad:
+            # the last guard: each writer parks a fill whose numbers are not numbers before here
+            raise _NonFiniteLeg(f"a leg's {', '.join(bad)} is not a number")
         os.makedirs('manager', exist_ok=True)
         entry = {'ts': datetime.utcnow().isoformat(), **order}
         account = os.environ.get('BLAVE_ACCOUNT')
@@ -82,7 +86,7 @@ def _append_reconciler_log(order, strict=False):
             entry['account'] = account  # one book per exchange account (_ledger_walk); none = the legacy one
         with _orders_log_lock(), open(_ORDERS_LOG_PATH, 'a') as f:
             f.write(json.dumps(entry) + '\n')
-    except (OSError, TimeoutError) as e:
+    except (OSError, TimeoutError, _NonFiniteLeg) as e:
         logging.error(f"orders.jsonl append failed: {e}")
         try:
             if own_positions_only(load_portfolio_config()) and not guard.halted():
@@ -103,6 +107,20 @@ def _append_reconciler_log(order, strict=False):
             # a parked order's fill (book_unconfirmed): the park row is its only other record —
             # the caller keeps it parked instead of releasing it into a book that never got it
             raise
+
+
+class _NonFiniteLeg(ValueError):
+    pass
+
+
+_LEG_NUMBERS = ('signed_diff', 'signed_qty', 'fill_price', 'executed_qty', 'netted_qty')
+
+
+def _non_finite_leg_fields(order):
+    """The leg fields of `order` that are there and not a finite number: replayed, a NaN reads the
+    whole symbol as flat (spec reconciler-bad-files §2.2)."""
+    return sorted({f for leg in (order or {}).get('legs') or [] if isinstance(leg, dict)
+                   for f in _LEG_NUMBERS if leg.get(f) is not None and _num(leg[f]) is None})
 
 
 _ORDERS_LOG_LOCK_PATH = 'state/orders_log.lock'
@@ -154,7 +172,7 @@ RECONCILE_CAPS = ('contract_override', 'rollover_halt_freeze', 'halt_freeze', 'f
 
 def _write_reconcile_snapshot(target, actual, orders, ledger=None, gates=None, read_only=False,
                               own_only=False, needs_baseline=None, baseline_pending=None,
-                              rollovers=None, market_closed=None):
+                              rollovers=None, market_closed=None, unreadable_unplaced=None):
     """Record what this reconcile actually saw, for anything that needs to show
     live positions without querying the exchange itself.
 
@@ -213,6 +231,10 @@ def _write_reconcile_snapshot(target, actual, orders, ledger=None, gates=None, r
             doc['rollovers'] = rollovers
         if market_closed:
             doc['market_closed'] = market_closed
+        if unreadable_unplaced:
+            # members whose keys could not be told (no snapshot to tell them): this snapshot is no
+            # source for them either (_unreadable_members)
+            doc['unreadable_unplaced'] = unreadable_unplaced
         with open(_LAST_RECONCILE_PATH, 'w') as f:
             json.dump(doc, f, indent=2)
     except Exception as e:
@@ -713,6 +735,23 @@ def park_or_halt(symbol, exchange, error, signed_diff, reduce_only, asset_spec=N
     return 'halted'
 
 
+def _fill_qty_unknown(placed):
+    """An order reply that says how much filled with something that is not a number: an
+    OrderOutcomeUnknown with no ids to look it up by (park_or_halt parks it as manual + HALT), else
+    None. Without lib/unconfirmed (half-updated workspace): HALT here, and a plain error."""
+    if not isinstance(placed, dict):
+        return None
+    bad = [f for f in ('executed_qty', 'book_qty', 'netted_qty')
+           if placed.get(f) is not None and _num(placed[f]) is None]
+    if not bad:
+        return None
+    msg = f"the fill's {', '.join(bad)} is not a number ({', '.join(repr(placed[f]) for f in bad)})"
+    if _unconfirmed is None:
+        guard.trip_halt(f"{msg} — check the position, tell the agent what filled"[:200], 'reconciler')
+        return RuntimeError(msg)
+    return _unconfirmed.OrderOutcomeUnknown(msg)
+
+
 def _retry_parks():
     """Re-park what a full disk refused; the keys still waiting are held like parked ones."""
     left = []
@@ -929,7 +968,10 @@ def book_unconfirmed(key, entry, qty, price, source, pid=None):
     """Book a parked order's fill (lib/unconfirmed) the way a confirmed leg is
     booked: notional signed_diff for the cost, signed_qty for the quantity, and the
     netted part (lib/venue_wiring._netted_room / _netted_exit). A park id the book
-    already has is not booked twice (a crash between booking and the release)."""
+    already has is not booked twice (a crash between booking and the release). Raises ValueError
+    for a qty or price that is not a number: the order stays parked."""
+    if _num(qty) is None or _num(price) is None:
+        raise ValueError(f"parked {key}: qty {qty!r} / price {price!r} is not a number — not booked")
     pid = pid or _unconfirmed.park_id(entry)
     if _sent_before_reset(entry.get('venue'), entry.get('parked_at')):
         logging.warning(f"[reconcile] parked {key} {pid} predates {entry.get('venue')}'s book reset — "
@@ -1056,6 +1098,10 @@ def _settle_parked(query=None, now=None, cancel=None):
             if res is None and entry.get('limit') and not entry.get('manual') and cancel(entry):
                 # a limit that may still rest (chase post): pulled, then read to its end
                 res = query(entry)
+            if res is not None and (_num(res[0]) is None or _num(res[1]) is None):
+                logging.error(f"[reconcile] parked {key} {pid}: the venue's answer {res} is not a number "
+                              f"— kept parked")
+                res = None
             if res is not None:
                 qty, price = res
 
@@ -2071,22 +2117,66 @@ def _funded_states_unreadable(config):
     one by design every round (a Type C portfolio strategy writes no
     single-symbol state; lib/runner's Type C live branch only writes stats), so
     it is never a position of a single symbol here and waiting on it would
-    never end."""
+    never end. Unreadable = _read_state's rule (a field of the wrong type too); an amount that
+    is not a number ≥ 0 counts as well (its share is held like an unreadable state's)."""
     exchanges = (config or {}).get('exchanges') or {}
     bad = []
     for name, amt in strategy_amounts(config).items():
         if not amt or not exchanges.get(name):
             continue
-        path = f'strategies/{name}/state.json'
-        if not os.path.exists(path):
+        if not _amount_ok(amt):
+            bad.append(name)
             continue
         try:
-            st = load_json(path)
-            if not isinstance(st, dict):
+            if _read_state(name)[1]:
                 bad.append(name)
-        except (OSError, ValueError):
-            bad.append(name)
+        except FileNotFoundError:
+            continue
     return sorted(bad)
+
+
+def _state_unreadable(state):
+    """Why a parsed state.json cannot be traded from, or None (spec reconciler-bad-files §1.1): not
+    an object, or a field of the wrong type — Type C (`weights` present) a weight that is no number,
+    else a `symbol` that is not text or a `position` that is no number. A NaN `position` is a NaN
+    signal (aggregate_portfolio holds it), and a missing `symbol` a state aggregation skips: neither
+    is this."""
+    if not isinstance(state, dict):
+        return 'not an object'
+    weights = state.get('weights')
+    if weights is not None:
+        if not isinstance(weights, dict):
+            return 'weights is not an object'
+        for w in weights.values():
+            try:
+                float(w)
+            except (TypeError, ValueError):
+                return 'a weight is not a number'
+        return None
+    if state.get('symbol') is not None and not isinstance(state['symbol'], str):
+        return 'symbol is not text'
+    if 'position' in state:
+        try:
+            float(state['position'])
+        except (TypeError, ValueError):
+            return 'position is not a number'
+    return None
+
+
+def _read_state(name):
+    """(state, why) for strategies/<name>/state.json: why is None for a state that can be traded
+    from, else why not (it cannot be read after load_json's retry, cannot be parsed, is empty, or
+    _state_unreadable). Raises FileNotFoundError when there is none."""
+    path = f'strategies/{name}/state.json'
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+    try:
+        state = load_json(path)
+    except FileNotFoundError:
+        raise
+    except Exception as e:
+        return None, f'{type(e).__name__}: {str(e)[:80]}'
+    return state, _state_unreadable(state)
 
 
 def _venue_quantize(venue, key, qty, lots):
@@ -3253,6 +3343,9 @@ def book_late_fill(symbol, venue, contract, lots, park_id=None, ordernos=None):
     (runtime/portfolio_reporter.pair_unconfirmed_orders still pairs by nearest send)."""
     venue = _resolve_venue(venue)
     lots = float(lots)
+    if not math.isfinite(lots):
+        # raised like a refused append: the caller HALTs and keeps the park row
+        raise ValueError(f"late fill {symbol} {park_id}: {lots} lots is not a number — not booked")
     sent = str(park_id).rsplit('@', 1)[-1] if park_id is not None else None
     if _sent_before_reset(venue, sent):
         # None, not False: the caller records it as dropped, not as adopted (reconciler)
@@ -4027,6 +4120,21 @@ def load_portfolio_config():
     return config
 
 
+def _amount_value(v):
+    """A saved amount as a float; one that is not a number reads NaN (held as unreadable by
+    aggregate_portfolio, spec reconciler-bad-files §2.3), never 0 (closed) and never an error that
+    stops the round. Numbers, NaN, inf and negatives come through as they are."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return float('nan')
+
+
+def _amount_ok(v):
+    """A usable amount: a finite number, 0 or more (runtime _cmd_amounts saves nothing else)."""
+    return _finite(v) and v >= 0
+
+
 def account_config(config, account):
     """The config as one exchange account's process trades it (spec multi-account-per-host v3 §5.2):
     `amounts` = that account's dollars, `exchanges` = its venue, `allocations` spent. The legacy
@@ -4034,7 +4142,8 @@ def account_config(config, account):
     converge to flat) — less a member whose `exchanges` names another venue (coexist spec §2.2 (3):
     the TW broker or paper account beside it trades that one; an empty or missing route stays, it
     follows the bound venue). Another account's members are those with a cell for it (0 included); a
-    strategy funded only elsewhere is no member here, so neither traded nor frozen as unrouted."""
+    strategy funded only elsewhere is no member here, so neither traded nor frozen as unrouted. A cell
+    that is not a number reads NaN (_amount_value): held as unreadable, never 0."""
     from lib import accounts
     config = dict(config)
     allocations = config.pop('allocations', None)
@@ -4051,7 +4160,7 @@ def account_config(config, account):
     rows = allocations if isinstance(allocations, dict) else {}
     mine = {n: r[account] for n, r in rows.items()
             if isinstance(r, dict) and account in r and (not isinstance(amounts, dict) or n in amounts)}
-    config['amounts'] = {n: accounts._float(v) for n, v in mine.items()}
+    config['amounts'] = {n: _amount_value(v) for n, v in mine.items()}
     config['exchanges'] = {n: accounts.venue_of(account) for n in mine}
     config['weights'] = {}  # the pre-`amounts` sizing never reaches an added account
     return config
@@ -4085,15 +4194,27 @@ def portfolio_members():
 
 
 def load_all_states():
-    """Load all strategy state files. Returns {strategy_name: state_dict}."""
-    states = {}
+    """Load all strategy state files. Returns {strategy_name: state_dict} — only states that can be
+    traded from (load_states)."""
+    return load_states()[0]
+
+
+def load_states():
+    """({strategy: state}, {strategy: why unreadable}) for every strategies/*/state.json: one that
+    cannot be traded from (_read_state) is in the second only, so no caller raises on its content."""
+    states, unreadable = {}, {}
     for path in glob.glob('strategies/*/state.json'):
         name = os.path.basename(os.path.dirname(path))
         try:
-            states[name] = load_json(path)
-        except Exception as e:
-            logging.warning(f"Failed to load state {path}: {e}")
-    return states
+            state, why = _read_state(name)
+        except FileNotFoundError:
+            continue
+        if why:
+            logging.debug(f"state {path} unreadable: {why}")
+            unreadable[name] = why
+        else:
+            states[name] = state
+    return states, unreadable
 
 
 def removed_asset_specs(config, target):
@@ -4153,7 +4274,7 @@ def strategy_amounts(config=None):
     config = config if config is not None else load_portfolio_config()
     amounts = config.get('amounts')
     if isinstance(amounts, dict):
-        out = {k: float(v) for k, v in amounts.items()}
+        out = {k: _amount_value(v) for k, v in amounts.items()}
         allocations = config.get('allocations')
         if not allocations:
             return out
@@ -4174,7 +4295,7 @@ def funded_names(config=None):
     amounts = config.get('amounts')
     if isinstance(amounts, dict):
         from lib import accounts
-        return accounts.funded({k: float(v) for k, v in amounts.items()}, config.get('allocations'))
+        return accounts.funded({k: _amount_value(v) for k, v in amounts.items()}, config.get('allocations'))
     return {k for k, v in strategy_amounts(config).items() if v > 0}
 
 
@@ -4796,6 +4917,191 @@ def _contribs(row):
     return out
 
 
+# A funded, routed member whose state.json or amount cannot be read (spec reconciler-bad-files §1.2,
+# Wei 12-09: as a stale target) keeps the share it had: on each key it is on it contributes what the
+# previous snapshot says it did, flagged stale (_stale_share_targets: it only shrinks), and the others
+# on the key trade. The keys: those it contributed to in the previous snapshot, those its first signal
+# would trade (_first_signal_keys) and its open contract rollover's two contracts. A key the snapshot
+# does not give it a share on holds what the book has there beyond the others (_fill_unreadable_shares).
+# None found: with a snapshot it had no share anywhere (logged, left out); without one (a new install,
+# an unreadable snapshot) where it holds cannot be told, and reconcile HALTs this account — the
+# snapshot then names it (unreadable_unplaced), so the rounds after are no source for it either.
+STATE_UNREADABLE_NOTIFY_ROUNDS = 3   # target_stale after this many rounds in a row
+STATE_UNREADABLE_NOTIFY_S = 60       # and this long since it first read unreadable: a lock blip says nothing
+_unreadable_round = {}               # the last aggregate_portfolio's: {'keys', 'why', 'unplaced'}
+_unreadable_streak = {}              # name -> {'since', 'rounds', 'told'}
+_unreadable_logged = {}              # name -> the line last logged for it
+
+
+def _last_snapshot_doc():
+    try:
+        doc = load_json(_LAST_RECONCILE_PATH)
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _unreadable_log(name, line):
+    if _unreadable_logged.get(name) != line:
+        _unreadable_logged[name] = line
+        logging.warning(f"[portfolio] {name}: {line}")
+
+
+def _unreadable_members(unreadable):
+    """{name: {key: contributor}} for the members that hold a share — see the comment above.
+    `unreadable` = {name: (why — 'amount' or why its state cannot be read, its amount, a member of
+    `amounts`, routed, its readable state's signal is flat)}, read by aggregate_portfolio. Records the round in _unreadable_round."""
+    global _unreadable_round
+    for name in [n for n in _unreadable_logged if n not in unreadable]:
+        del _unreadable_logged[name]
+    doc = _last_snapshot_doc()
+    prev = doc.get('target') if doc is not None and isinstance(doc.get('target'), dict) else None
+    blind = doc.get('unreadable_unplaced') if doc is not None else None
+    blind = set(blind) if isinstance(blind, list) and all(isinstance(n, str) for n in blind) else set()
+    rolls = None
+    out, why_of, unplaced = {}, {}, []
+    for name in sorted(unreadable):
+        reason, amt, member, routed, flat = unreadable[name]
+        why = 'amount' if reason == 'amount' else 'state'
+        what = 'its amount is not a number ≥ 0' if why == 'amount' else f'state.json cannot be read ({reason})'
+        if not member or (why == 'state' and not amt):
+            _unreadable_log(name, f"{what} — not funded here, skipped")
+            continue
+        if why == 'amount' and flat:
+            # its signal is flat: the target is 0 whatever the amount — it closes (Wei 12-09)
+            _unreadable_log(name, f"{what}, its signal is flat — nothing held, its position closes")
+            continue
+        if not routed:
+            continue  # no exchange routed: the unrouted hold holds its keys
+        keys = {}
+        for k, row in (prev or {}).items():
+            cs = row.get('contributors') if isinstance(row, dict) else None
+            c = next((c for c in cs if isinstance(c, dict) and c.get('strategy') == name),
+                     None) if isinstance(cs, list) else None
+            if c is not None:
+                keys[k] = c
+        try:
+            more = set(_first_signal_keys(name))
+        except Exception as e:
+            logging.warning(f"[portfolio] {name}: its keys from SYMBOL / UNIVERSE not read ({e})")
+            more = set()
+        if rolls is None:
+            rolls = _load_rollovers() or {}
+        rec = rolls.get(name) if isinstance(rolls.get(name), dict) else {}
+        more |= {r for r in (rec.get('from'), rec.get('to')) if r}
+        for k in sorted(more - set(keys)):
+            keys[k] = None
+        if not keys:
+            if prev is None or name in blind:
+                unplaced.append(name)
+                _unreadable_log(name, f"{what}, and where it holds cannot be told (no previous snapshot)")
+            else:
+                _unreadable_log(name, f"{what}; it had no share in the previous snapshot — nothing held")
+            continue
+        out[name] = {k: _unreadable_contributor(name, why, c, amt) for k, c in keys.items()}
+        why_of[name] = why
+        _unreadable_log(name, f"{what} — its share of {sorted(keys)} is held and only shrinks; the others trade")
+    _unreadable_round = {'keys': {n: sorted(v) for n, v in out.items()}, 'why': why_of, 'unplaced': unplaced}
+    return out
+
+
+def _flat_signal(state):
+    """A readable state whose signal is flat: position 0, or every Type C weight 0."""
+    if not isinstance(state, dict):
+        return False
+    try:
+        if isinstance(state.get('weights'), dict):
+            return all(float(w) == 0 for w in state['weights'].values())
+        return float(state.get('position', 0)) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _unreadable_contributor(name, why, prev, amount):
+    """The contributor row an unreadable member keeps on a key: the previous snapshot's numbers
+    (`prev`), or 0 marked `from_book` for reconcile to fill (_fill_unreadable_shares)."""
+    prev = prev or {}
+    row = {'strategy': name,
+           'position': float(prev['position']) if _finite(prev.get('position')) else 0.0,
+           'amount': (float(prev['amount']) if _finite(prev.get('amount'))
+                      else float(amount) if _amount_ok(amount) else 0.0),
+           'contribution': round(float(prev['contribution']), 4) if _finite(prev.get('contribution')) else 0.0,
+           'unreadable': why}
+    if not prev:
+        row['from_book'] = True
+    return row
+
+
+def _fill_unreadable_shares(target, book):
+    """An unreadable member's share on a key the previous snapshot gives it none on: what `book` (the
+    book this round diffs against) holds there beyond the other members' targets this round, same
+    side, at most the book — 0 when it holds nothing more. Rows changed in place."""
+    for key, row in target.items():
+        todo = [c for c in row.get('contributors') or [] if c.get('from_book')]
+        if not todo:
+            continue
+        held = _book_signed(book.get(key))
+        others = sum(float(c.get('contribution') or 0) for c in row['contributors'] if not c.get('from_book'))
+        room = _within(held - others, held)
+        for c in todo:
+            c['contribution'] = round(room, 4)
+            room = 0.0
+            del c['from_book']
+        signed = _settled(row, sum(float(c.get('contribution') or 0) for c in row['contributors']))
+        row.update(side='long' if signed > 0 else ('short' if signed < 0 else None), size=abs(signed))
+
+
+def _unreadable_follow_up(halt_unplaced=True):
+    """reconcile, after aggregate_portfolio: the target_stale event once a member stays unreadable
+    STATE_UNREADABLE_NOTIFY_ROUNDS rounds in a row and STATE_UNREADABLE_NOTIFY_S, and the HALT for one held nowhere — never over a
+    HALT already on (its source, reason and mtime are the user's or another check's), and not while
+    the book has no baseline (halt_unplaced False). Returns the names it HALTed for."""
+    info, now = _unreadable_round or {}, time.time()
+    keys_of = info.get('keys') or {}
+    for name in [n for n in _unreadable_streak if n not in keys_of]:
+        if _unreadable_streak.pop(name)['told']:
+            logging.info(f"[portfolio] {name}: readable again — its share is no longer held")
+            guard.audit('target_fresh', strategy=name, why='readable')
+    for name, keys in keys_of.items():
+        rec = _unreadable_streak.setdefault(name, {'since': now, 'rounds': 0, 'told': False})
+        rec['rounds'] += 1
+        if (rec['told'] or rec['rounds'] < STATE_UNREADABLE_NOTIFY_ROUNDS
+                or now - rec['since'] < STATE_UNREADABLE_NOTIFY_S):
+            continue
+        rec['told'] = True
+        cause = f"{info['why'][name]}_unreadable"
+        logging.warning(f"[portfolio] {name}: {'amount' if cause == 'amount_unreadable' else 'state.json'} "
+                        f"unreadable for {rec['rounds']} rounds — its share of {keys} can only shrink")
+        guard.audit('target_stale', strategy=name, keys=keys, age_s=round(now - rec['since']), cause=cause)
+        try:
+            from lib.events import emit_target_stale
+            emit_target_stale(name, keys, now - rec['since'])
+        except Exception as e:  # a half-updated workspace's lib/events has no helper yet
+            logging.warning(f"[portfolio] target_stale event not written ({e})")
+    unplaced = (info.get('unplaced') or []) if halt_unplaced else []
+    if unplaced and not guard.halted():
+        try:
+            guard.trip_halt(_unplaced_reason(unplaced), 'reconciler')
+        except Exception as e:  # the in-memory flag is set first (lib/guard)
+            logging.error(f"[portfolio] HALT for {unplaced} did not persist: {e}")
+    return unplaced
+
+
+def _unplaced_reason(names):
+    """The HALT reason (the platform's halt P1 shows it as is): a sentence the user can act on."""
+    more = '…' if len(names) > 3 else ''
+    if _machine_lang() == 'en':
+        names, text = ', '.join(names[:3]) + more, (
+            "Strategy {}: its state.json can't be read and Blave can't tell which symbols it holds, "
+            "so trading is paused. Ask the agent to fix or delete that file, then press Start Trading.")
+    else:
+        names, text = '、'.join(names[:3]) + more, (
+            "策略 {} 的 state.json 讀不懂，也看不出它在哪些標的上有部位，自動下單已暫停。"
+            "請 agent 修好或刪掉那個檔，再按「啟動下單」。")
+    room = 200 - len(text) + 2  # long names are cut, never the instruction
+    return text.format(names if len(names) <= room else names[:room - 1] + '…')
+
+
 def _book_signed(row):
     try:
         v = _signed_row(row if isinstance(row, dict) else None)
@@ -4967,7 +5273,9 @@ def aggregate_portfolio():
     amounts       = strategy_amounts(config)
     exchanges     = config.get('exchanges', {})
     asset_specs   = config.get('asset_specs', {})
-    states        = load_all_states()
+    states, unreadable = load_states()
+    # an amount that is not a number ≥ 0 is not 0: held like an unreadable state (spec §2.3)
+    unreadable.update({n: 'amount' for n, a in amounts.items() if not _amount_ok(a)})
     totals        = {}
     gate          = _load_signal_gate()
     gate_amounts  = _load_gate_amounts()
@@ -4983,6 +5291,8 @@ def aggregate_portfolio():
         totals[key]['contributors'].append(contributor)
 
     for name, state in states.items():
+        if name in unreadable:
+            continue  # its amount is not a number: held above, or not traded
         if isinstance(state.get('weights'), dict):
             # Type C (lib/runner.typec_live_state): {SYMBOL: weight} held from the
             # rebalance bar `rebalance_at` on. Each asset nets with every other
@@ -5122,6 +5432,15 @@ def aggregate_portfolio():
                if gated and not hold else {}),
         })
 
+    # a funded, routed member whose state or amount cannot be read keeps its previous share
+    held_unreadable = _unreadable_members({n: (why, amounts.get(n), n in amounts, bool((exchanges or {}).get(n)),
+                                               _flat_signal(states.get(n)))
+                                           for n, why in unreadable.items()})
+    for name, keys in held_unreadable.items():
+        for key, c in keys.items():
+            _add(key, split_key(key)[1], exchanges.get(name), asset_specs.get(name),
+                 c['contribution'], c, False)
+
     result = {}
     for key, data in totals.items():
         s = data['signed']
@@ -5160,7 +5479,8 @@ def aggregate_portfolio():
             if data.get('resized') == {-1}:
                 result[key]['wait_shrunk'] = True
     stale = {}
-    for name in {c['strategy'] for row in result.values() for c in row['contributors']}:
+    # an unreadable member is held by its own rule below, not judged by its file's age
+    for name in {c['strategy'] for row in result.values() for c in row['contributors']} - set(held_unreadable):
         try:
             age = _stale_target_age(name)
         except Exception as e:  # never a reason to skip this round's exits
@@ -5169,17 +5489,22 @@ def aggregate_portfolio():
         if age is not None:
             stale[name] = age
     try:
-        woke = _wake_held({c['strategy'] for row in result.values() for c in row['contributors']}, stale)
+        woke = _wake_held({c['strategy'] for row in result.values() for c in row['contributors']}
+                          - set(held_unreadable), stale)
     except Exception as e:  # never a reason to skip this round's exits
         logging.error(f"[portfolio] wake hold failed ({type(e).__name__}: {e}) — not held")
         woke = set()
     for key, row in result.items():
         names = sorted(c['strategy'] for c in row['contributors'] if c['strategy'] in stale)
         held = sorted(c['strategy'] for c in row['contributors'] if c['strategy'] in woke)
-        if names or held:
-            row['stale_target'] = sorted(set(names) | set(held))
+        bad = {c['strategy']: c['unreadable'] for c in row['contributors'] if c.get('unreadable')}
+        if names or held or bad:
+            row['stale_target'] = sorted(set(names) | set(held) | set(bad))
         if held:
             row['wake_hold'] = held
+        for why, field in (('state', 'state_unreadable'), ('amount', 'amount_unreadable')):
+            if why in bad.values():
+                row[field] = sorted(n for n, w in bad.items() if w == why)
     for name in woke - _wake_hold_logged:
         _wake_hold_logged.add(name)
         keys = sorted(k for k, row in result.items() if name in row.get('wake_hold', ()))
@@ -5676,13 +6001,15 @@ def _rollover_strategy_moved(name, rec, config):
     return txf_root(execution_symbol(name, str(sym or '').upper(), config)) == rec['to']
 
 
-def _rollovers_this_round(target, book, trusted, config, waiting_keys=()):
+def _rollovers_this_round(target, book, trusted, config, waiting_keys=(), unreadable=()):
     """(snapshot rows, {new root: [old roots]}) for rollovers still open. Done =
     this round's config already moved the strategy (_rollover_strategy_moved),
     and the old contract has nothing left to close (_rollover_reduces: book
     above target or on the other side of it) and is not waiting on a baseline
     decision (`waiting_keys`: the seed's pending symbols — their lots are not in
-    the book yet). `trusted` = the book is a real read (no baseline wait)."""
+    the book yet). `trusted` = the book is a real read (no baseline wait). A strategy in
+    `unreadable` (its state or amount cannot be read: its share stays on the old contract as it
+    was, so the old contract reads as closed) never finishes its record."""
     recs = _load_rollovers()
     open_roots = {txf_root(split_key(k)[0]) for k in _rollover_reduces(target, book)}
     open_roots |= {txf_root(split_key(k)[0]) for k in waiting_keys} - {None}
@@ -5692,7 +6019,7 @@ def _rollovers_this_round(target, book, trusted, config, waiting_keys=()):
         return [], {r: sorted(open_roots - {r}) for r in TXF_FAMILY if open_roots - {r}}
     rows, hold, finished = [], {}, {}
     for name, r in sorted(recs.items()):
-        if (trusted and r['from'] not in open_roots
+        if (trusted and r['from'] not in open_roots and name not in unreadable
                 and _rollover_strategy_moved(name, r, config)):
             finished[name] = _rollover_token(r)
             continue
@@ -5854,6 +6181,14 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     except Exception as e:  # without a record every amount reads as the start: nothing more is released
         logging.error(f"[reconcile] wait records not refreshed ({type(e).__name__}: {e})")
     target = aggregate_portfolio()
+    own_only = own_positions_only(config)
+    try:
+        # no book yet: the baseline decides an unreadable strategy's coins itself (pending, or left to
+        # the user after its fallback) and the round sends nothing — no HALT for one held nowhere
+        unplaced = _unreadable_follow_up(halt_unplaced=not own_only or book_ready(config))
+    except Exception as e:  # its notice and HALT are best-effort; the held shares are already in target
+        logging.error(f"[reconcile] unreadable-member follow-up failed ({type(e).__name__}: {e})")
+        unplaced = []
     actual = get_positions_fn()
     # Defense in depth: target keys are canonical (dashless uppercase) since
     # aggregate; an account lib / hand-written get_positions returning venue
@@ -5878,7 +6213,6 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     needs_baseline = None
     pending_keys = set()
     hand_hold = set()   # settle_hand_closes
-    own_only = own_positions_only(config)
     if own_only and not book_ready(config):
         # Never replay an unseeded book (audit P1-6: the ENTIRE orders.jsonl
         # history is a plausible-looking but wrong book). Write the baseline
@@ -5936,6 +6270,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # no baseline = no book to diff against; the round is read-only anyway,
     # and the account read must not stand in for the book
     diff_actual = ledger if ledger is not None else ({} if own_only else actual)
+    _fill_unreadable_shares(target, diff_actual)
     # A close-on-removal row (held, no target) carries the spec its entry was
     # sized with — the strategy's, still in the config — so the order log and
     # the app read the leg in lots, not as money.
@@ -5953,7 +6288,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     diff_actual_full = diff_actual
     rolls, hold_roots = _rollovers_this_round(
         target, diff_actual, trusted=needs_baseline is None and portfolio_configured(),
-        config=config, waiting_keys=pending_keys)
+        config=config, waiting_keys=pending_keys, unreadable=set(_unreadable_round.get('keys') or ()))
     halt_targets = _halt_rollover_targets(rolls, target, diff_actual)
     try:
         target = _first_signal_targets(target, trusted=needs_baseline is None,
@@ -6152,7 +6487,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                               gates=entry_gates, read_only=read_only,
                               own_only=own_only, needs_baseline=needs_baseline,
                               baseline_pending=sorted(pending_keys), rollovers=rolls,
-                              market_closed=sorted(closed_keys))
+                              market_closed=sorted(closed_keys), unreadable_unplaced=unplaced)
 
     # Checked once via signature inspection (not a runtime try/except TypeError) so a
     # TypeError raised *after* place_order_fn already submitted the order — e.g. while
@@ -6390,6 +6725,16 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                 failed = True
                 break
 
+            if not math.isfinite(sub_diff):
+                # a size that is not a number is never sent (an inf diff off a broken book went out as
+                # a -inf order, reduce_only False — spec reconciler-bad-files §2.1). Log and audit only:
+                # an order_errors row without a kind would read as a venue rejection (下單失敗).
+                logging.error(f"[reconcile] {symbol} {sub_diff} not sent — the order size is not a number")
+                guard.audit('order_size_not_finite', symbol=symbol, signed_diff=str(sub_diff),
+                            exchange=order.get('exchange'))
+                failed = True
+                break
+
             # A market fill is only in the book once its orders.jsonl line is: a
             # process killed in between would leave the fill out and buy it again
             # after the restart. The marker (the one TWAP / chase write) outlives
@@ -6411,6 +6756,11 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                 placed = _call_place(symbol, sub_diff, asset_spec, reduce_only,
                                      exchange=order.get('exchange'),
                                      contributors=order.get('contributors'))
+                # how much filled is not a number: an order of unknown outcome with nothing to look it
+                # up by — parked as manual + HALT below, the one way that holds past 啟動下單
+                unknown = _fill_qty_unknown(placed)
+                if unknown:
+                    raise unknown
             except Exception as e:
                 names = _strategy_names(order.get('contributors'))
                 if _outcome_unknown(e):
@@ -6514,6 +6864,10 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                     if placed.get(src) is not None:
                         leg[dst] = placed[src]
                 leg.update(_venue_leg_fields(placed))
+                if 'fill_price' in leg and _num(leg['fill_price']) is None:
+                    # a price that is not a number is no price: the cost stays the amount asked
+                    logging.warning(f"[reconcile] {symbol}: fill price {leg.pop('fill_price')!r} is not a "
+                                    f"number — booked at the amount sent")
                 if not float(placed.get('executed_qty') or 0):
                     # nothing filled: 群益 hands back the alias it sent (TM0000), not a month contract
                     leg.pop('resolved_symbol', None)
