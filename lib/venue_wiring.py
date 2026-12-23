@@ -288,7 +288,7 @@ def _spot_unknown(e, vid, sym, order, limit=False):
     without PARKS_SPOT too, whose park would be looked up on the perp side."""
     from lib import portfolio
     known = e.order_id or e.client_order_id and (
-        _takes_kw(order.get_spot_order, "client_order_id") or limit and hasattr(order, "find_spot_limit"))
+        _takes_kw(getattr(order, "get_spot_order", None), "client_order_id") or limit and hasattr(order, "find_spot_limit"))
     e.spot = bool(known) and getattr(portfolio, "PARKS_SPOT", False)
     e.venue, e.venue_symbol = (vid, sym) if e.spot else (None, None)
 
