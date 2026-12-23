@@ -1817,12 +1817,12 @@ def _flatten():
                     closed_symbols.add(key)
                     continue
                 label = venue_traits.get(venue_of(vid), "label") or vid
+                part_min = venue_traits.get(venue_of(vid), "part_close_min")
                 logging.error(f"[{vid}] {sym}: close of {size} not taken — still open")
                 _record_order_error(key, vid, "close-all: " + (
                     "這筆平倉沒有成交，部位還在。跟 agent 說要平倉。" if venue_of(vid) == "paper"
-                    # the same part is refused in their app too: only a close of $10 or more goes through
-                    else "部位還在，Hyperliquid 不收低於 10 美元的部分平倉。到官網至少平 10 美元，會動到你自己的部位。"
-                    if venue_of(vid) == "hyperliquid"
+                    else f"部位還在，{label} 不收低於 {part_min} 美元的部分平倉。到官網至少平 {part_min} 美元，會動到你自己的部位。"
+                    if part_min
                     else f"{label} 這筆平倉沒有成交，部位還在。到 {label} app 平掉。"))
                 errors += 1
                 unclosed.add(key)

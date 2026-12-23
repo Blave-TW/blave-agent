@@ -29,6 +29,8 @@ account currency). Trait meanings:
                      this machine: flatten reads it only once a read started
                      lib.<venue>_vault.ORDER_SETTLE_S after the last send
                      (last_order_at on the vault, else on lib.order_<venue>)
+  part_close_min     a close of part of a position worth less than this (account currency)
+                     is refused, in the venue's own app too: flatten's row says so
   bound_marker       a workspace-relative file only this venue's own bind leaves, never
                      removed: without it the venue's keys are left over from before
                      (dormant()) — never read by runtime/account_reader, never flattened
@@ -177,6 +179,7 @@ TRAITS = {
         "binance_price_band": 0.05,
         # lib/portfolio copies these fill fields into the orders.jsonl leg (builder fee, spec §5.1 M8)
         "leg_fields": ("builder_fee",),
+        "part_close_min": 10,
         "binance_name_gate": True,
         "native_kline": "fetch_hyperliquid_kline",
     },
