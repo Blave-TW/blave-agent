@@ -8,6 +8,8 @@ First output line (the verdict to act on): RESULT: clean | ask-user | do-not-run
 With --context, the second line is `NEXT: <what to do now>` for a library / shared
 download installed as is (install) or a fork's download (fork).
 --context goes before the file: an older checker then reads it as the path and says do-not-run.
+With --context, `<file>.security.json` next to the file (the platform's `security` reply for this
+download) is read too: a strategy someone shared is never `clean`, the user is asked first.
 Exit codes (fallback only — PowerShell on Windows folds 1 and 2 into 1):
     0 — clean
     1 — warnings only (review before running)
@@ -15,6 +17,7 @@ Exit codes (fallback only — PowerShell on Windows folds 1 and 2 into 1):
 """
 
 import ast
+import json
 import re
 import sys
 from pathlib import Path
@@ -224,9 +227,39 @@ def _w(line: int, msg: str) -> dict:
 CONTEXTS = ("install", "fork")   # only downloads are scanned (references/marketplace.md)
 
 
-def next_line(context: str, verdict: str) -> str:
+# Sources of someone else's code that need no extra question: bought listings are reviewed before they go on
+# sale. Every other source is asked about, an unknown one in neutral words.
+NOT_ASKED = ("purchased",)
+_WHO = {"shared": "another user shared this strategy and Blave has not reviewed it",
+        "unknown": "this is not an official Blave strategy"}
+
+
+def platform_security(filepath: str) -> tuple:
+    """(what to ask about: None | "shared" | "unknown", the platform's own findings) from
+    `<file>.security.json`. No such file = official or the user's own code; one that can't be read = unknown."""
+    path = Path(filepath).with_suffix(".security.json")
+    if not path.exists():
+        return None, []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    data = data if isinstance(data, dict) else {}
+    source, findings = data.get("source"), data.get("findings")
+    findings = findings if isinstance(findings, list) else []
+    if source in NOT_ASKED:
+        return None, findings
+    return ("shared" if source == "shared" else "unknown"), findings
+
+
+def next_line(context: str, verdict: str, ask: Optional[str] = None) -> str:
     stop = ("delete this file and create no fork" if context == "fork"
             else "delete this file (in a bundle, only this file) and do not run it")
+    if ask and verdict == "ask-user":
+        return (f"NEXT: Ask before going on (references/marketplace.md › Before installing someone else's strategy). "
+                f"Tell the user {_WHO[ask]}, and that once it runs it can read their exchange API keys; put any "
+                f"findings below in the same question. Wait — go on only after a yes to it in this conversation; "
+                f"a no ends it: {stop}.")
     return {"clean": "NEXT: Go on with the next step of the flow.",
             "ask-user": ("NEXT: Show these findings to the user and wait — go on only after a yes; "
                          f"a no ends it: {stop}."),
@@ -266,14 +299,15 @@ if __name__ == "__main__":
     # must never surface as a bare exit 1 (read as "ask-user"): any unexpected error is do-not-run.
     _verdict_out = False
     _context = None
+    _ask = None
 
     def _verdict(v):
         global _verdict_out
-        print("RESULT: " + v + ("\n" + next_line(_context, v) if _context else ""), flush=True)
+        print("RESULT: " + v + ("\n" + next_line(_context, v, _ask) if _context else ""), flush=True)
         _verdict_out = True
 
     def _main() -> int:
-        global _context
+        global _context, _ask
         try:
             sys.stdout.reconfigure(errors="replace")
         except Exception as e:
@@ -291,9 +325,18 @@ if __name__ == "__main__":
         _context = ctx
 
         results = check(path)
+        if ctx:
+            _ask, platform = platform_security(path)
+        else:
+            platform = []
         criticals = [r for r in results if r["level"] == "CRITICAL"]
-        _verdict("do-not-run" if criticals else "ask-user" if results else "clean")
+        _verdict("do-not-run" if criticals else "ask-user" if results or _ask else "clean")
+        if _ask and platform and not criticals:
+            print("Findings of the platform's scan: " + json.dumps(platform, ensure_ascii=False))
 
+        if not results and _ask:
+            print("The scan found nothing. That does not make the code safe — do not say it is.")
+            return 1
         if not results:
             print("✅ No issues found.")
             return 0
