@@ -12,8 +12,11 @@ to derive the API wallet's address from its key and to ask userRole about it.
 - "default" is not documented; measured 2026-12-23 on public accounts (11 mainnet, 16 testnet): margin on the perp side,
   spot apart, as "disabled". If that ever changes, get_equity raises instead of reading a unified account as a standard
   one: only a unified account's spot reply carries UNIFIED_KEY.
-- Equity: standard = the main dex's marginSummary.accountValue. Unified equity is not implemented (spec §4.3
-  【待 T3】): a read in unified mode raises, loudly, instead of guessing.
+- Equity: standard = the main dex's marginSummary.accountValue. Unified = the spot reply's USDC `total` and nothing
+  added to it: it already holds the positions' unrealized PnL (measured 2026-12-23 on main-dex positions: total moves one
+  for one with it) and the part on hold; a unified account's accountValue is not its equity. Neither counts other coins,
+  vault deposits or staking. No available balance: nothing asks for one, and which of Hyperliquid's figures it is has
+  not been measured.
 - No get_flows: which ledger delta types are external deposits / withdrawals is T12's (spec §4.4); the account
   reader treats a lib without get_flows as "no flows sent".
 - get_account_id is the main address in lower case, "mainnet:" before it on mainnet (spec §3.2 S3): the multi-account
@@ -25,6 +28,7 @@ no key value is ever in the text.
 """
 
 import contextlib
+import math
 import re
 
 from lib import hl_sign
@@ -55,12 +59,12 @@ _KEY_NAMES = ("HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY")
 
 UNVERIFIED = "unverified"
 _TRANSIENT = {"info_failed"}
-_UNKNOWN = {UNVERIFIED, "unreadable", "not_implemented"}
+_UNKNOWN = {UNVERIFIED, "unreadable"}
 
 
 class HyperliquidError(Exception):
     """code: info_failed (network / HTTP), unreadable (a reply we cannot read), unverified (the account mode is not
-    in VERIFIED_MODES), not_implemented (unified equity) — classify() reads it. rate_limited: Hyperliquid answered 429."""
+    in VERIFIED_MODES) — classify() reads it. rate_limited: Hyperliquid answered 429."""
 
     def __init__(self, msg, code, rate_limited=False):
         super().__init__(msg)
@@ -85,7 +89,10 @@ def _address(env):
 
 def _num(v):
     try:
-        return float(v)
+        n = float(v)
+        if not math.isfinite(n):
+            raise ValueError
+        return n
     except (TypeError, ValueError):
         raise HyperliquidError(f"Hyperliquid returned a number we cannot read ({str(v)[:20]!r})", "unreadable") from None
 
@@ -164,12 +171,24 @@ def _spot_state(env):
     return [r for r in rows if isinstance(r, dict) and isinstance(r.get("coin"), str)], st
 
 
+def _unified_usdc(rows, st):
+    """A unified account's USDC. No USDC row is 0 only when UNIFIED_KEY, the reply's own list of the coins it holds,
+    is there and does not name USDC (token 0): an emptied account. Anything else raises."""
+    own = [r for r in rows if r["coin"] == CURRENCY]
+    held = st.get(UNIFIED_KEY)
+    if not isinstance(held, list) or len(own) > 1 \
+            or not own and any(not isinstance(h, list) or not h or h[0] == 0 for h in held):
+        raise HyperliquidError("Hyperliquid's unified-account balance could not be read", "unreadable")
+    return _num(own[0].get("total")) if own else 0.0
+
+
 def get_equity(env: dict) -> dict:
-    """{'equity': the main perp dex's accountValue, 'currency': 'USDC', 'accounts': {'perp', 'spot'}} (standard mode).
-    accounts.spot is the spot wallet's USDC only; other spot coins are in get_holdings."""
-    if _read_mode(env) != "standard":
-        raise HyperliquidError("Hyperliquid unified-account equity is not implemented yet (spec §4.3, T3)",
-                               "not_implemented")
+    """{'equity', 'currency': 'USDC', 'accounts'}. standard: the main perp dex's accountValue, accounts {'perp', 'spot'}
+    (spot = the spot wallet's USDC only; other spot coins are in get_holdings). unified: the one USDC balance, accounts
+    {'unified'}."""
+    if _read_mode(env) == "unified":
+        equity = _unified_usdc(*_spot_state(env))
+        return {"equity": equity, "currency": "USDC", "accounts": {"unified": equity}}
     equity = _num(_state(env)["marginSummary"].get("accountValue"))
     rows, st = _spot_state(env)
     if UNIFIED_KEY in st:   # the money is on the spot side: accountValue is not this account's equity
@@ -211,13 +230,13 @@ def get_positions(env: dict) -> list:
 
 def get_holdings(env: dict) -> list:
     """Spot wallet coins, display only. USDC at face value; other coins carry usdt_value None (no price read here)."""
-    _read_mode(env)
+    wallet = "unified" if _read_mode(env) == "unified" else "spot"
     out = []
     for r in _spot_state(env)[0]:
         amount = _opt(r.get("total"))
         if not amount:
             continue
-        out.append({"asset": r["coin"], "amount": amount, "wallet": "spot",
+        out.append({"asset": r["coin"], "amount": amount, "wallet": wallet,
                     "usdt_value": amount if r["coin"] == CURRENCY else None})
     return sorted(out, key=lambda h: -(h["usdt_value"] or 0))
 

@@ -256,13 +256,43 @@ for raw in ("unifiedAccount", "portfolioMargin"):
         got = e.code
     check(got == A.UNVERIFIED, f"B a read in an unverified mode ({raw}) refuses", got)
 A.VERIFIED_MODES = frozenset({"standard", "unified"})
-f = fake(userAbstraction="unifiedAccount", clearinghouseState=STATE, spotClearinghouseState=SPOT)
+# shapes read off public unified accounts (mainnet, 2026-12-23); the perp side's accountValue is not the equity there
+UNI_USDC = {"coin": "USDC", "token": 0, "hold": "43837.217297", "total": "106787.474965", "entryNtl": "0.0"}
+UNI_STATE = {"marginSummary": {"accountValue": "43811.228564"}, "assetPositions": STATE["assetPositions"]}
+
+
+def unified(**spot):
+    fake(userAbstraction="unifiedAccount", clearinghouseState=UNI_STATE,
+         spotClearinghouseState={"balances": [UNI_USDC, SPOT["balances"][1]], A.UNIFIED_KEY: [[0, "98020.031506"]], **spot})
+    try:
+        return A.get_equity(pair())
+    except A.HyperliquidError as e:
+        return e.code
+
+
+got = unified()
+check(got == {"equity": 106787.474965, "currency": "USDC", "accounts": {"unified": 106787.474965}},
+      "B unified equity = the USDC total: no unrealized PnL added, not the perp side's accountValue", got)
+check([(h["asset"], h["wallet"]) for h in A.get_holdings(pair())] == [("USDC", "unified"), ("PURR", "unified")]
+      and [p["symbol"] for p in A.get_positions(pair())] == ["BTCUSDT", "1000PEPEUSDT"],
+      "B unified: positions as in standard, the coins under the one wallet")
+got = unified(balances=[], **{A.UNIFIED_KEY: []})
+check(isinstance(got, dict) and got["equity"] == 0.0, "B an emptied unified account (no rows, an empty list beside them) is 0", got)
+for label, spot in (("no USDC row while the list names USDC", {"balances": [SPOT["balances"][1]]}),
+                    ("no USDC row and no list", {"balances": [], A.UNIFIED_KEY: None}),
+                    ("a list that does not read", {"balances": [], A.UNIFIED_KEY: ["0"]}),
+                    ("a USDC row and no list", {A.UNIFIED_KEY: None}), ("two USDC rows", {"balances": [UNI_USDC, UNI_USDC]}),
+                    ("a total missing", {"balances": [{**UNI_USDC, "total": None}]}),
+                    ("a total that is no number", {"balances": [{**UNI_USDC, "total": "NaN"}]}),
+                    ("no balances", {"balances": None})):
+    got = unified(**spot)
+    check(got == "unreadable", f"B unified, {label} → an error, never 0", got)
+f = fake(userAbstraction="unifiedAccount", clearinghouseState=UNI_STATE, spotClearinghouseState=TimeoutError("t"))
 try:
-    A.get_equity(pair())
-    got = None
+    got = A.get_equity(pair())
 except A.HyperliquidError as e:
-    got = e.code
-check(got == "not_implemented", "B unified equity is not guessed: it raises until T3 measures it", got)
+    got = A.classify(e)
+check(got == "transient", "B unified, Hyperliquid not reached → TRANSIENT, never 0", got)
 A.VERIFIED_MODES = frozenset({"standard"})
 f = fake(clearinghouseState=TimeoutError("t"))
 try:
