@@ -1711,19 +1711,18 @@ def _park_unexplained(msg, symbol, venue, park_id):
     HALT's `unexplained` list instead (lib/guard.annotate_halt), from which the platform raises the same
     halt P1 once per park id. No order_errors row: its order_unconfirmed copy says closes go on and the
     result follows by itself, both untrue under HALT (canon notifications.md)."""
+    # which account and symbol, for the pages
+    account = os.environ.get('BLAVE_ACCOUNT')
+    where = {'park_id': park_id, 'venue': venue, 'symbol': symbol, **({'account': account} if account else {})}
     if guard.halted():
         annotate = getattr(guard, 'annotate_halt', None)  # a half-updated workspace's guard lacks it
-        noted = bool(annotate and annotate({'park_id': park_id, 'venue': venue, 'symbol': symbol,
-                                            'at': time.time(), 'reason': msg}))
+        noted = bool(annotate and annotate({**where, 'at': time.time(), 'reason': msg}))
         guard.audit('park_unexplained_under_halt', venue=venue, symbol=symbol, park_id=park_id,
                     halt_source=(guard.halt_info() or {}).get('source'), reason=msg, noted=noted)
         logging.error(f"[reconciler/{venue}] {symbol}: {msg} — HALT already on, kept as it is"
                       f"{'' if noted else ' (not noted on it: no P1 from the platform)'}")
         return
-    # which account and symbol, for the pages: not in `unexplained`, from which the platform would raise a second P1
-    account = os.environ.get('BLAVE_ACCOUNT')
-    where = {'park_id': park_id, 'venue': venue, 'symbol': symbol, **({'account': account} if account else {})}
-    try:
+    try:   # not in `unexplained`: the platform would raise a second P1 from it
         guard.trip_halt(msg, 'reconciler', park_mismatch=where)
     except TypeError:  # a guard from before trip_halt took extra fields
         guard.trip_halt(msg, 'reconciler')
@@ -2884,8 +2883,8 @@ def _halt(reason, message, retrip=False, notify=True):
         if not retrip or info.get('source') != 'reconciler':
             return False
         # a close-all pressed on this pause (runtime command_listener._close_all) keeps its press id:
-        # the page pairs it with last_flatten.close_id; the orders its account did not explain are still to be checked
-        keep = {k: info[k] for k in ('close_id', 'already_halted', 'park_mismatch', 'unexplained') if k in info}
+        # the page pairs it with last_flatten.close_id (the orders still to be checked: guard.trip_halt keeps them)
+        keep = {k: info[k] for k in ('close_id', 'already_halted') if k in info}
     global _recovered_pending
     _recovered_pending = None  # this HALT is the notice: no 'trading resumed' for the outage before it
     guard.trip_halt(reason, 'reconciler', **keep)  # raises if the file did not land

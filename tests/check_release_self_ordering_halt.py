@@ -393,8 +393,10 @@ check(any(e.get("fields") == ["unconfirmed"] for e in events() if e["event"] == 
       "B15b guard.trip_halt's audit line names the fields the HALT carried")
 case(halt=None)
 guard.trip_halt("user request", "web", unexplained=[{"park_id": "p1"}])   # a park noted on the user's pause
-guard.trip_halt("user request", "web")                                    # rewritten by a second press: gone
-refused_cleanly("B15e the note is gone from the HALT, its trip line still names the field", "earlier one")
+guard.trip_halt("user request", "web")                                    # rewritten by a second press: kept (lib/guard)
+refused_cleanly("B15e a second press keeps the note on the HALT", "a parked order the account did not explain")
+write("state/HALT", USER_HALT)                                            # by a guard from before that: gone
+refused_cleanly("B15f the note is gone from the HALT, its trip line still names the field", "earlier one")
 case(halt=None)
 guard.trip_halt("failed orders x5", "agent")
 guard.trip_halt("user request", "web")

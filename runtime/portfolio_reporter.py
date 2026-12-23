@@ -1837,7 +1837,7 @@ def _halt_num(x):
 
 def _halt_unexplained(rows):
     """Parked orders the account did not explain while a HALT was already on (lib/guard.annotate_halt):
-    [{park_id, venue, symbol, at, reason}], at most 5. The api raises a halt P1 per new park_id."""
+    [{park_id, venue, symbol, at, reason, account?}], at most 5 (account: on a machine with several). The api raises a halt P1 per new park_id."""
     out = []
     for r in rows if isinstance(rows, list) else []:
         if not isinstance(r, dict) or not isinstance(r.get("park_id"), str) or not r["park_id"]:
@@ -1846,7 +1846,8 @@ def _halt_unexplained(rows):
         out.append({"park_id": r["park_id"][:80],
                     "venue": r.get("venue")[:32] if isinstance(r.get("venue"), str) else None,
                     "symbol": r.get("symbol")[:40] if isinstance(r.get("symbol"), str) else None,
-                    "at": at, "reason": r.get("reason")[:200] if isinstance(r.get("reason"), str) else None})
+                    "at": at, "reason": r.get("reason")[:200] if isinstance(r.get("reason"), str) else None,
+                    **({"account": r["account"][:32]} if isinstance(r.get("account"), str) and r["account"] else {})})
     return out[-5:]
 
 
