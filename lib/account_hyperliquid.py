@@ -54,11 +54,11 @@ _UNKNOWN = {UNVERIFIED, "unreadable", "not_implemented"}
 
 class HyperliquidError(Exception):
     """code: info_failed (network / HTTP), unreadable (a reply we cannot read), unverified (the account mode is not
-    in VERIFIED_MODES), not_implemented (unified equity) — classify() reads it."""
+    in VERIFIED_MODES), not_implemented (unified equity) — classify() reads it. rate_limited: Hyperliquid answered 429."""
 
-    def __init__(self, msg, code):
+    def __init__(self, msg, code, rate_limited=False):
         super().__init__(msg)
-        self.code = code
+        self.code, self.rate_limited = code, rate_limited
 
 
 def _info(payload):
@@ -67,7 +67,7 @@ def _info(payload):
         return hl_sign._post_info(INFO_URL, payload, hl_sign.INFO_TIMEOUT_S)
     except Exception as e:
         raise HyperliquidError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",
-                               "info_failed") from None
+                               "info_failed", rate_limited=getattr(e, "code", None) == 429) from None
 
 
 def _address(env):

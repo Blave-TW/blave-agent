@@ -495,6 +495,32 @@ def _takes(fn, name):
     return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
+# Hyperliquid's request limit is per minute and per IP, everything on the machine together: a close that met it (HTTP 429
+# before anything was sent) goes out once the minute has moved on. The waits of one run add up to this at most, the tries
+# that ran into the limit included; the venues and accounts after it wait that much longer (FLATTEN_ALL_MAX_S is 540).
+RATE_LIMIT_MAX_S = 60.0
+RATE_LIMIT_GAP_S = 10.0
+_RATE_LIMIT = {"left": RATE_LIMIT_MAX_S, "end": None}   # _flatten sets it per run; end = an agent turn's settle_end
+
+
+def _past_rate_limit(vid, call):
+    """call(); again after a wait while it raises an error with rate_limited True, which only the Hyperliquid libs set,
+    for lookups before a send. Every other error, and every other venue's 429, goes straight through."""
+    while True:
+        at = time.time()
+        try:
+            return call()
+        except Exception as e:
+            if getattr(e, "rate_limited", False) is not True:
+                raise
+            _RATE_LIMIT["left"] -= time.time() - at + RATE_LIMIT_GAP_S
+            if _RATE_LIMIT["left"] < 0 or (_RATE_LIMIT["end"] is not None
+                                           and time.time() + RATE_LIMIT_GAP_S > _RATE_LIMIT["end"]):
+                raise
+            logging.warning(f"[{vid}] over the request limit ({e}) — trying again in {RATE_LIMIT_GAP_S:.0f}s")
+        time.sleep(RATE_LIMIT_GAP_S)
+
+
 def _user_close(fn):
     """{"user_close": True} for an order call that names it (lib/order_paper: a TW stock closes now
     at the last price, session or not — Wei 11-15), else {}. Named only: a **kwargs lib could
@@ -1267,7 +1293,7 @@ def _verify_flat(env, settle_end):
                 _wait_snapshot_settled(vid, acct, wait_s=None if settle_end is None
                                        else max(0.0, settle_end - time.time()))
                 rows = (acct.get_positions(env, book_months=months) if months is not None
-                        else acct.get_positions(env))
+                        else _past_rate_limit(vid, lambda: acct.get_positions(env)))
                 if own:
                     book = ledger_positions(vid) if per_venue else ledger_positions()
                     left = {k for k, r in book.items()
@@ -1426,6 +1452,7 @@ def _flatten():
     sweep_ok = True
     # one settle-wait budget for the whole run when this is an agent turn (TURN_SETTLE_BUDGET_S); None = per venue
     settle_end = time.time() + TURN_SETTLE_BUDGET_S if os.environ.get("BLAVE_TURN_INTERRUPT_FILE") else None
+    _RATE_LIMIT.update(left=RATE_LIMIT_MAX_S, end=settle_end)
     for vid in _venues(env):
         if SCOPE is not None and vid not in SCOPE and venue_of(vid) not in SCOPE:
             continue
@@ -1456,7 +1483,7 @@ def _flatten():
                 positions = acct.get_positions(env, book_months=months_by_key)
             else:
                 months_by_key = None
-                positions = acct.get_positions(env)
+                positions = _past_rate_limit(vid, lambda: acct.get_positions(env))
             if _empty_read_untrusted(acct, positions, ledger):
                 raise RuntimeError("the broker answered 查無資料 for positions while the bot's book holds "
                                    f"{','.join(sorted(ledger))} — not treated as closed")
@@ -1665,7 +1692,7 @@ def _flatten():
                         # position would be left behind as "dust" (audit S2). A
                         # venue that does reject the close reports it as a visible
                         # error below, not a silent leave.
-                        order.format_qty(env, sym, size)
+                        _past_rate_limit(vid, lambda: order.format_qty(env, sym, size))
                     except ValueError as e:
                         # only a confirmed below-minimum is dust: a suspended / delisting contract raises
                         # ValueError too, and booking it flat would let close_then_unbind drop its keys
@@ -1679,7 +1706,8 @@ def _flatten():
                         kw["book_months"] = months_by_key.get(key, set())
                     cap_base = _capital_base(key) if vid == venue_traits.CAPITAL else None
                     sj_base = _sinopac_base(key) if vid == _SINOPAC else None
-                    result = order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw)
+                    result = _past_rate_limit(
+                        vid, lambda: order.close_position_partial(env, sym, side, size, client_order_id=cid, **kw))
             except Exception as e:
                 u = _unknown_outcome(e, vid, sym, cid) if sym else None
                 if u is not None:
