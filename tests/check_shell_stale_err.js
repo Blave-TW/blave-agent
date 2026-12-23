@@ -196,6 +196,11 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   const badA = rows.filter((r) => { const s = SAY(r, after), sw = (r.kase || r.before) && r.row.until; return sw ? !FAIL.test(s) || /RAW/.test(s) : s.replace(/^[\d/: ]+/, "") !== SAY(r, before).replace(/^[\d/: ]+/, ""); });
   t("⑨ 過了可以再按的時間、部位還在:換成「平倉沒有完成」那兩句;沒回報(一分鐘)、快照落後、沒成交(盤中)、認不得的不換", badA.length === 0);
   if (badA.length) console.log(badA.map((r) => r.id + ": " + SAY(r, after)).join("\n"));
+  // 帳上已經沒有部位:「部位還在」「不要再按」都不成立,整列不掛(目標還留著 3 口也一樣,暫停時目標不歸零)
+  const GONE = (r, target, now) => paint({ ...lots(target, 0, "cap"), halt: HALT, order_errors: [{ ...r.row, symbol: "TXF", symbols: "TXF" }] }, { now }), known = rows.filter((r) => r.kase);
+  const badG = known.filter((r) => [0, 3].some((tg) => [before, after].some((n) => { const p = GONE(r, tg, n); return p.past !== null || p.red !== null; })));
+  t("⑨ 帳上已經沒有部位 → 每一種 × 每一家(" + known.length + " 格)都不掛", known.length > 0 && badG.length === 0);
+  if (badG.length) console.log(badG.map((r) => r.id + ": " + JSON.stringify(GONE(r, 3, before))).join("\n"));
   t("⑨ …那一刻到了要重畫:兩張部位表的指紋都帶 trCloseLapsed", (src.match(/\[trErrStamp\(e\.last_at \|\| e\.ts, now\), trCloseLapsed\(e, now\)\]/g) || []).length === 2);
   t("⑨ 一般拒單照舊", LAST(paint(crypto(30000, 20000, { halt: HALT })))); }
 
