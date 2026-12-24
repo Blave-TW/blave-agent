@@ -152,15 +152,16 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
   t("拿不到鎖 → BUSY,不硬寫", b.ok === false && b.error === "BUSY" && rd() === before);
   t("pyLock:沒有 python(還沒有 venv)= 沒有人搶,直接過", typeof (await D.pyLock({ python: path.join(WS, "nope"), lockFile: path.join(WS, ".env.lock") })()) === "function");
   { // 真的 flock:第一個拿著的時候第二個要等;放了才拿得到(用系統 python3;沒有就 SKIP)
+    // 只有第二個要驗 BUSY(600 ms);另外兩個要驗的是拿得到,時間放寬到慢機器起得了 python(拿到就往下走,不會真的等滿)
     const py = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"].find((p) => fs.existsSync(p));
     if (!py) console.log("SKIP  真的 flock(找不到 python3)");
     else {
       const lf = path.join(WS, ".env.lock"), mk = (ms) => D.pyLock({ python: py, lockFile: lf, timeoutMs: ms });
-      const rel1 = await mk(5000)();
+      const rel1 = await mk(30000)();
       let second = null; try { await mk(600)(); second = "got"; } catch (e) { second = e.message; }
       t("pyLock:別人拿著 .env.lock 的時候等不到 → BUSY", second === "BUSY");
       rel1(); await new Promise((r) => setTimeout(r, 300));
-      let third = null; try { const rel3 = await mk(3000)(); third = "got"; rel3(); } catch (e) { third = e.message; }
+      let third = null; try { const rel3 = await mk(30000)(); third = "got"; rel3(); } catch (e) { third = e.message; }
       t("pyLock:放了之後拿得到", third === "got");
       t("pyLock:鎖檔 0600", (fs.statSync(lf).mode & 0o777) === 0o600);
       // Windows 那條(假造:fcntl 裝成不存在、msvcrt 換成假模組):走 msvcrt.locking 的迴圈,第一次 OSError 要重試、拿到才印 L
@@ -169,7 +170,7 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
       const shim = "import sys,types\nsys.modules['fcntl']=None\nm=types.ModuleType('msvcrt');m.LK_LOCK=0;m.n=0\n"
         + "def lk(fd,mode,n):\n m.n+=1\n if m.n==1: raise OSError('busy')\n open(sys.argv[2],'w').write(str(m.n))\nm.locking=lk;sys.modules['msvcrt']=m\n";
       const marks = path.join(WS, "msvcrt.calls");
-      const r = require("child_process").spawnSync(py, ["-c", shim + lockSrc, lf, marks], { input: "", encoding: "utf8", timeout: 10000 });
+      const r = require("child_process").spawnSync(py, ["-c", shim + lockSrc, lf, marks], { input: "", encoding: "utf8", timeout: 30000 });
       t("LOCK_PY(win32 模擬):fcntl 不在就走 msvcrt.locking,OSError 重試、第二次拿到、印 L", !!lockSrc && r.status === 0 && r.stdout === "L\n" && fs.readFileSync(marks, "utf8") === "2");
     }
   }
