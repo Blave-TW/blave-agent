@@ -4955,6 +4955,11 @@ app.whenReady().then(() => {
     return r.code === "OWNER_CHANGED" ? lostOwner(r) : r;
   }, hlDenied);
   handle("hl-state", () => hyperliquid().state(), { phase: "idle", code: null, account: null });
+  // Blave 費(spec §6.3b):畫面只拿帳戶 id 與問不問,沒有地址
+  const hlFeeEnv = (v) => (hlOpen() && (v === "local" || (v === "cloud" && cloudHandoffOn())) ? v : null);
+  handle("hl-fee", (_e, a) => { const env = hlFeeEnv(a && a.env); return env ? hyperliquid().fee({ env, fresh: a.fresh === true }) : null; }, null);
+  handle("hl-fee-open", (_e, a) => { const env = hlFeeEnv(a && a.env); return env ? hyperliquid().feePage({ env, account: a.account, ask: a.ask === true, lang: siteLang() }) : false; }, false);
+  handle("hl-fee-dismiss", (_e, a) => { const env = hlFeeEnv(a && a.env); return env ? hyperliquid().feeDismiss({ env, account: a.account }) : false; }, false);
   handle("hl-reopen", (_e, env) => hyperliquid().reopen(env === "cloud" ? "cloud" : "local"), false);
   /* OKX / BingX / Gate.io / Bybit 綁在這台電腦:金鑰只在這裡經過一次(形狀與 env 名同雲端那條:cloudcmd.connectSecrets),
      不回傳、不 log。寫入前 runtime(_local_real_key_gate)用那一家的 lib/account_* 讀一次帳戶,讀不到就不寫;

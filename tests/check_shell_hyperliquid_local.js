@@ -6,6 +6,7 @@
 //   4. 拒收、過期、daemon 在 stored 之後重啟、連按兩次
 //   5. 補交:一次啟動交一次;記錄收斂;丟掉的條件;私鑰不見要看得出來
 //   6. 替雲端:同一顆 request_id 重問、碼照抄
+//   8. Blave 費:讀、開授權頁、按 ✕
 //   7. 任何回給畫面的、寫 log 的、送 api 的都沒有私鑰
 // 跑法:node tests/check_shell_hyperliquid_local.js
 const fs = require("fs"), os = require("os"), path = require("path");
@@ -285,6 +286,28 @@ const rigs = [];
     R.api = () => ({ status: 409, body: { error_code: "MACHINE_NOT_RUNNING", machine_state: "starting" } }); const x = await R.connect({ env: "cloud" }); ok("6 主機沒在跑:代號與狀態", x.code === "MACHINE_NOT_RUNNING" && x.detail.machineState === "starting" && R.hl.reopen("cloud") === false, x);
     R.api = () => ({ status: 400, body: { error_code: "BAD_COMMAND", error: "ACCOUNT_LIMIT" } }); ok("6 帳戶滿了:帶 refused", (await R.connect({ env: "cloud" })).detail.refused === "ACCOUNT_LIMIT"); }
   { const R = rig(); await R.connect(); await R.connect({ env: "cloud" }); R.status = () => R.store(); ok("6 中途改連雲端:這台電腦那條照樣接完", await R.phase("bound")); }
+
+  // ── Blave 費(spec §6.3b):地址只送 api、只留在主行程;讀不到不當成沒同意 ──
+  { const BF = { address: addr("d"), max_fee_rate: "0.02%" }, M1 = addr("e"), M2 = addr("f"), row = (account, main, ask, o) => ({ account, main, network: "mainnet", place: "local", approved: !ask, ask, ...o });
+    const hl = { network: "mainnet", accounts: { hyperliquid: { agent: addr("a"), main: M1 } } }, F = (body, status) => { const R = rig(); R.report = { hl_addresses: hl }; R.api = () => ({ status: status || 200, body }); return R; };
+    { const R = F({ accounts: [row("hyperliquid", M1, true), row("hyperliquid__a2", M2, false), row("hyperliquid__a3", M1, true)], builder_fee: BF }), r = await R.hl.fee({ env: "local" }); R.outs.push(r);
+      ok("8 這台電腦:body 只有契約那幾欄,地址照回報原樣", R.posts[0][0] === "/oauth/desktop/hyperliquid/fee" && J(Object.keys(R.posts[0][1]).sort()) === J(["app_secret", "hl_addresses", "token"]) && J(R.posts[0][1].hl_addresses) === J(hl), R.posts);
+      ok("8 回畫面:帳戶 id、問不問、哪幾個是同一個主錢包;沒有地址", J(r) === J({ on: true, accounts: [{ account: "hyperliquid", ask: true, g: 0 }, { account: "hyperliquid__a2", ask: false, g: 1 }, { account: "hyperliquid__a3", ask: true, g: 0 }] }) && !/0x/.test(J(r)), r);
+      await R.hl.fee({ env: "local", fresh: true }); await R.hl.fee({ env: "local", fresh: "x" }); ok("8 fresh 只送布林 true", R.posts[1][1].fresh === true && !("fresh" in R.posts[2][1]));
+      R.api = () => ({ status: 200, body: { ok: true } }); const d = await R.hl.feeDismiss({ env: "local", account: "hyperliquid__a2" }); ok("8 ✕:送那個帳戶的主地址,只有契約那幾欄", d === true && J(Object.keys(R.posts[3][1]).sort()) === J(["app_secret", "dismiss", "token"]) && R.posts[3][1].dismiss === M2, R.posts[3]);
+      R.api = () => ({ status: 503, body: { error_code: "NOT_SAVED" } }); ok("8 ✕ 沒存成、不認得的帳戶、別的視角 → false,後兩種不送", (await R.hl.feeDismiss({ env: "local", account: "hyperliquid" })) === false && (await R.hl.feeDismiss({ env: "local", account: "hyperliquid__a9" })) === false && (await R.hl.feeDismiss({ env: "cloud", account: "hyperliquid" })) === false && R.posts.length === 5);
+      await R.hl.feePage({ env: "local", account: "hyperliquid", ask: true, lang: "zh" }); await R.hl.feePage({ env: "local", account: "hyperliquid", lang: "en" });
+      ok("8 開授權頁:網址不帶地址與帳戶;剛交過地址就不再交", J(R.opened) === J(["https://blave.org/agent/zh/hyperliquid/connect?fee=1&net=mainnet&local=1&from=ask", "https://blave.org/agent/en/hyperliquid/connect?fee=1&net=mainnet&local=1"]) && R.posts.length === 5, R.opened);
+      R.clock += 2 * 3600e3; R.api = () => null; await R.hl.feePage({ env: "local", account: "hyperliquid", lang: "zh" }); ok("8 交過太久:開頁前再交一次;交不出去也照開", R.posts.length === 6 && !!R.posts[5][1].hl_addresses && R.opened.length === 3);
+      ok("8 帳戶 id 不合規、沒登入 → 不開", (await R.hl.feePage({ env: "local", account: "x&p=1", lang: "zh" })) === false && ((R.login = false), await R.hl.feePage({ env: "local", account: "hyperliquid", lang: "zh" })) === false && R.opened.length === 3); }
+    const nul = async (b, s) => (await F(b, s).hl.fee({ env: "local" })) === null, off = async (b) => J(await F(b).hl.fee({ env: "local" })) === J({ on: false, accounts: [] });
+    ok("8 舊 api 404、限速、503、形狀不對、沒登入 → null", await nul({}, 404) && await nul({ accounts: [] }, 429) && await nul({ accounts: [] }, 503) && await nul({}) && await nul({ accounts: "x" }) && await (async () => { const R = F({ accounts: [], builder_fee: BF }); R.login = false; return (await R.hl.fee({ env: "local" })) === null && !R.posts.length; })() && await (async () => { const R = F(); R.api = () => null; return (await R.hl.fee({ env: "local" })) === null; })());
+    ok("8 開關關著、費率跟畫面的字不同、地址不像地址 → 當收費沒開,帶了帳戶也不列", await off({ accounts: [] }) && await off({ accounts: [row("hyperliquid", M1, true)], builder_fee: { ...BF, max_fee_rate: "0.05%" } }) && await off({ accounts: [row("hyperliquid", M1, true)], builder_fee: { ...BF, address: "x" } }) && await off({ accounts: [row("hyperliquid", M1, true)] }));
+    ok("8 收費開了、一個帳戶都還沒連:on 照給(連接框要先講)", J(await F({ accounts: [], builder_fee: BF }).hl.fee({ env: "local" })) === J({ on: true, accounts: [] }));
+    ok("8 只收這個視角的;ask 不是 true 就不問", J((await F({ accounts: [row("hyperliquid", M1, true, { place: "cloud" }), row("hyperliquid__a2", M2, "yes")], builder_fee: BF }).hl.fee({ env: "local" })).accounts) === J([{ account: "hyperliquid__a2", ask: false, g: 0 }]));
+    { const R = F({ accounts: [row("hyperliquid", M1, true, { place: "cloud", network: "testnet" })], builder_fee: BF }); const r = await R.hl.fee({ env: "cloud" }); await R.hl.feePage({ env: "cloud", account: "hyperliquid", lang: "zh" });
+      ok("8 雲端:不帶這台電腦的地址;網址沒有 local、網路照 api", r.accounts.length === 1 && !("hl_addresses" in R.posts[0][1]) && R.opened[0] === "https://blave.org/agent/zh/hyperliquid/connect?fee=1&net=testnet", R.opened); }
+  }
 
   // ── 7 ──
   { const all = J(rigs.map((R) => [R.posts, R.opened, R.logs, R.outs]));

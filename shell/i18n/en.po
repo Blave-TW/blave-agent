@@ -10848,6 +10848,9 @@ msgstr "Connecting stops the paper account and pauses auto-trading."
 msgid "cx.hl.note"
 msgstr "You need the MetaMask extension in a desktop browser."
 
+msgid "cx.hl.fee"
+msgstr "Blave charges 0.02% per fill. You’ll agree to it in your wallet."
+
 msgid "cx.hl.go"
 msgstr "Connect with Wallet"
 
@@ -10961,6 +10964,15 @@ msgstr "A real account replaces the paper account, except Hyperliquid."
 
 msgid "tr.hl.wallet"
 msgstr "API Wallet"
+
+msgid "tr.hl.feeLink"
+msgstr "Blave Fee Approval"
+
+msgid "tr.hl.feeAsk"
+msgstr "Blave charges 0.02% per fill once you agree, which you must do before renewing."
+
+msgid "tr.hl.feeAskX"
+msgstr "Close and don’t show again"
 
 msgid "tr.hl.until"
 msgstr "Expires {date}"

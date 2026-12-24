@@ -10916,6 +10916,9 @@ msgstr "連上後模擬帳戶停止，自動下單先暫停。"
 msgid "cx.hl.note"
 msgstr "要用電腦瀏覽器的 MetaMask 擴充。"
 
+msgid "cx.hl.fee"
+msgstr "Blave 每筆成交另收 0.02%，要在錢包簽名同意。"
+
 # 主鈕,後面接外開圖示
 msgid "cx.hl.go"
 msgstr "用錢包連接"
@@ -11050,6 +11053,15 @@ msgstr "連上真實帳戶會取代模擬帳戶，Hyperliquid 除外。"
 # 設定 › 帳戶那一行(web workspace_hl_*)
 msgid "tr.hl.wallet"
 msgstr "API 錢包"
+
+msgid "tr.hl.feeLink"
+msgstr "Blave 費授權"
+
+msgid "tr.hl.feeAsk"
+msgstr "Blave 每筆成交另收 0.02%，同意後才收，續期前要先同意。"
+
+msgid "tr.hl.feeAskX"
+msgstr "關掉，不再出現"
 
 msgid "tr.hl.until"
 msgstr "{date} 到期"
