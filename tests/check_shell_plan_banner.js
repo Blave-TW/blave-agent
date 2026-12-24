@@ -150,34 +150,34 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
   const N = (x) => J(x).replace(/ /g, " ");   // 金額與幣別之間是不斷行空格:比字時當一般空格,另有一條專門釘它
   const Z = (a, now) => zh.text(V(zh, a, now)), E = (a, now) => en.text(V(en, a, now));
   const same = (name, got, want) => ok(name, N(got) === N(want), got);
-  same("扣款失敗、到期後被方案停機(有卡):標題掛「主機已停機」、多寫部位、付清就復機", Z(S.failStopped), { title: "扣款失敗，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付清 1,440 TWD 就復機，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
-  same("…en 同網頁那一句(machine／terminated;刷卡那一筆寫 TWD,接手訂價的換算括號)", E(S.failStopped), { title: "Payment Failed, Machine Stopped", body: "Positions on the exchange stay open. Pay 1,440 TWD (about 48 USD) by 12/08 09:00 to restart the machine, or it's terminated, erasing strategies and data.", btn: "Update Payment Method" });
+  same("扣款失敗、到期後被方案停機(有卡):標題掛「主機已停機」、多寫部位、付清就復機", Z(S.failStopped), { title: "扣款失敗，主機已停機", body: "部位不會自動平倉。12/08 09:00 前付清 1,440 TWD 就復機，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
+  same("…en 同網頁那一句(machine／terminated;刷卡那一筆寫 TWD,接手訂價的換算括號)", E(S.failStopped), { title: "Payment Failed, Machine Stopped", body: "Positions stay open. Pay 1,440 TWD (about 48 USD) by 12/08 09:00 to restart the machine, or it's terminated, erasing strategies and data.", btn: "Update Payment Method" });
   for (const r of [false, undefined, "true"]) same("付清不會自動開機、舊 api 沒有這一欄(restarts_on_payment " + r + "):期限與金額照講,不說復機",
-    [Z(base({ restarts_on_payment: r })), E(base({ restarts_on_payment: r })).body], [{ title: "扣款失敗，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" },
-      "Positions on the exchange stay open. Pay 1,440 TWD (about 48 USD) by 12/08 09:00, or the machine is terminated, erasing strategies and data."]);
+    [Z(base({ restarts_on_payment: r })), E(base({ restarts_on_payment: r })).body], [{ title: "扣款失敗，主機已停機", body: "部位不會自動平倉。12/08 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" },
+      "Positions stay open. Pay 1,440 TWD (about 48 USD) by 12/08 09:00, or the machine is terminated, erasing strategies and data."]);
   ok("主行程只認布林 true", ["true", 1, null].every((v) => interpret({ status: 200, body: { active: base({ restarts_on_payment: v }) } }).active.restarts_on_payment === false) && interpret({ status: 200, body: { active: base({}) } }).active.restarts_on_payment === true);
-  same("沒卡、已到期:標題換「到期未付」、鈕「用 USDT 付清」", Z(S.failNoCard), { title: "方案到期未付，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付清 1,440 TWD 就復機，逾期終止主機、清除策略與資料。", btn: "用 USDT 付清" });
+  same("沒卡、已到期:標題換「到期未付」、鈕「用 USDT 付清」", Z(S.failNoCard), { title: "方案到期未付，主機已停機", body: "部位不會自動平倉。12/08 09:00 前付清 1,440 TWD 就復機，逾期終止主機、清除策略與資料。", btn: "用 USDT 付清" });
   same("沒卡、還沒到期:鈕是「用 USDT 儲值」(網站方案卡這時沒有付清那顆)", [Z(S.failNoCardEarly).btn, E(S.failNoCardEarly).btn, Z(S.failNoCardEarly).title], ["用 USDT 儲值", "Top Up with USDT", "扣款失敗"]);
   same("還沒到期就失敗、主機在跑:到期前付清主機照跑,再講逾期停機與終止時刻", Z(S.failRunning), { title: "扣款失敗", body: "12/03 09:00 前付清 1,440 TWD，主機照跑。逾期停機，12/10 09:00 終止主機。", btn: "更新付款方式" });
-  same("還沒到期就失敗、主機是用戶自己停的:標題不掛「主機已停機」、不說復機,部位句照 server 出", Z(S.failEarlyStopped), { title: "扣款失敗", body: "主機停機中，交易所上的部位不會自動平倉。12/10 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
-  same("…試用寬限還沒過 server_runs_until、主機自己停著:同一句「主機停機中」", [Z(S.firstGraceUserStopped).body, E(S.firstGraceUserStopped).body], ["主機停機中，交易所上的部位不會自動平倉。12/15 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", "The machine is stopped, and positions on the exchange stay open. Pay 1,440 TWD (about 48 USD) by 12/15 09:00, or the machine is terminated, erasing strategies and data."]);
+  same("還沒到期就失敗、主機是用戶自己停的:標題不掛「主機已停機」、不說復機,部位句照 server 出", Z(S.failEarlyStopped), { title: "扣款失敗", body: "主機停機中，部位不會自動平倉。12/10 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
+  same("…試用寬限還沒過 server_runs_until、主機自己停著:同一句「主機停機中」", [Z(S.firstGraceUserStopped).body, E(S.firstGraceUserStopped).body], ["主機停機中，部位不會自動平倉。12/15 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", "The machine is stopped, and positions stay open. Pay 1,440 TWD (about 48 USD) by 12/15 09:00, or the machine is terminated, erasing strategies and data."]);
   same("到期後主機還在跑:不說復機、沒有部位句", Z(S.failDueRunning), { title: "扣款失敗", body: "12/08 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
   same("沒主機、已到期(只用電腦版):Blave 資料已暫停;沒有部位句", Z(S.failNoSrv), { title: "扣款失敗，Blave 資料已暫停", body: "12/08 09:00 前沒付清 888 TWD，方案就結束。", btn: "更新付款方式" });
   same("…en", E(S.failNoSrv), { title: "Payment Failed, Blave Data Paused", body: "Pay 888 TWD (about 30 USD) by 12/08 09:00, or the plan ends.", btn: "Update Payment Method" });
   same("沒主機、還沒到期:標題只寫扣款失敗", Z(S.failNoSrvEarly).title, "扣款失敗");
   same("試用第一期寬限(主機照跑)", Z(S.firstGrace), { title: "第一期扣款失敗", body: "12/08 09:00 前付清 1,440 TWD，主機照跑。逾期停機，12/15 09:00 終止主機。", btn: "更新付款方式" });
   same("…待開通那一種:鈕〔開通方案〕", Z(S.firstGraceAct), { title: "方案待開通", body: "12/08 09:00 前付第一期 1,440 TWD，主機照跑。逾期停機，12/15 09:00 終止主機。", btn: "開通方案" });
-  same("…server_runs_until 已過、被方案停機:標題掛上「主機已停機」", Z(S.firstGraceLate), { title: "第一期扣款失敗，主機已停機", body: "交易所上的部位不會自動平倉。12/07 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
+  same("…server_runs_until 已過、被方案停機:標題掛上「主機已停機」", Z(S.firstGraceLate), { title: "第一期扣款失敗，主機已停機", body: "部位不會自動平倉。12/07 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
   same("…還在 server_runs_until 之前、主機是用戶自己停的:標題不掛", Z(S.firstGraceUserStopped).title, "第一期扣款失敗");
   ok("…名下沒主機的試用寬限不畫(後端到不了)", ["none", "terminated"].every((sv) => V(zh, Object.assign({}, S.firstGrace, { server: sv })) === null));
-  same("取消後到期停機", Z(S.stoppedCancel), { title: "方案已到期，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付 1,440 TWD 恢復方案，逾期終止主機、清除策略與資料。", btn: "恢復方案" });
+  same("取消後到期停機", Z(S.stoppedCancel), { title: "方案已到期，主機已停機", body: "部位不會自動平倉。12/08 09:00 前付 1,440 TWD 恢復方案，逾期終止主機、清除策略與資料。", btn: "恢復方案" });
   same("…主機還在跑:標題只寫已到期", Z(S.cancelRunning).title, "方案已到期");
-  same("待開通停機:鈕〔開通並開機〕", Z(S.awaitAct), { title: "方案待開通，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付第一期 1,440 TWD 開通，逾期終止主機、清除策略與資料。", btn: "開通並開機" });
+  same("待開通停機:鈕〔開通並開機〕", Z(S.awaitAct), { title: "方案待開通，主機已停機", body: "部位不會自動平倉。12/08 09:00 前付第一期 1,440 TWD 開通，逾期終止主機、清除策略與資料。", btn: "開通並開機" });
   same("…en 的鈕寫 Machine", E(S.awaitAct).btn, "Start Plan and Machine");
   same("終止前 24 小時", Z(S.deleteSoon), { title: "24 小時內終止主機", body: "策略與資料 12/02 09:00 永久清除。付 1,440 TWD 恢復方案就能保留。", btn: "恢復方案" });
   same("沒綁卡到期前 7 天", Z(S.renew7), { title: "方案 12/08 09:00 到期，錢包還差 588 TWD", body: "沒付下一期 1,440 TWD 就停機，策略停止。", btn: "用 USDT 付下一期" });
   same("…en:錢包差額寫 USD(÷ 顯示匯率、進位到 0.1)", E(S.renew7), { title: "Plan Due 12/08 09:00, Balance Short by 19.6 USD", body: "Without the next 1,440 TWD (about 48 USD), the machine stops and strategies halt.", btn: "Pay Next Period in USDT" });
-  same("到期前 1 天:多寫部位", Z(S.renew1).body, "沒付下一期 1,440 TWD 就停機，策略停止。交易所上的部位不會自動平倉。");
+  same("到期前 1 天:多寫部位", Z(S.renew1).body, "沒付下一期 1,440 TWD 就停機，策略停止。部位不會自動平倉。");
   same("到期前、主機停著:不說「就停機」,講逾期終止", [Z(S.renewStopped).body, E(S.renewStopped).body], ["沒付下一期 1,440 TWD，逾期會終止主機、清除策略與資料。", "Unless the next 1,440 TWD (about 48 USD) is paid, the machine is terminated, erasing strategies and data."]);
   { const noHand = screen({ lang: "en", pv: { agent: { monthly_twd: 999 }, addons: [], fx: { USD: { agent: { monthly: 30 }, addons: {} } } } }), none = screen({ lang: "en", pv: null });
     const body = (sc) => sc.text(sc.M.pbnView(S.failNoSrv, NOW, true)).body;

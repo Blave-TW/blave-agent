@@ -13875,11 +13875,11 @@ msgstr "方案已於 {d} 結束"
 
 # web pbn_b_pos
 msgid "pbn.b.pos"
-msgstr "交易所上的部位不會自動平倉。"
+msgstr "部位不會自動平倉。"
 
 # web pbn_b_pos_idle
 msgid "pbn.b.posIdle"
-msgstr "主機停機中，交易所上的部位不會自動平倉。"
+msgstr "主機停機中，部位不會自動平倉。"
 
 # web pbn_b_pay_restart
 msgid "pbn.b.payRestart"

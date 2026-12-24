@@ -13736,11 +13736,11 @@ msgstr "Plan Ended {d}"
 
 # web pbn_b_pos
 msgid "pbn.b.pos"
-msgstr "Positions on the exchange stay open."
+msgstr "Positions stay open."
 
 # web pbn_b_pos_idle
 msgid "pbn.b.posIdle"
-msgstr "The machine is stopped, and positions on the exchange stay open."
+msgstr "The machine is stopped, and positions stay open."
 
 # web pbn_b_pay_restart
 msgid "pbn.b.payRestart"
