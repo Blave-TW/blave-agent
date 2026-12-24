@@ -49,6 +49,7 @@ const shown = async (o) => { const w = mk(o); await w.over(); return names(w); }
   }
 
   // ── 2 請一次 ──
+  const STOP = (gated) => ({ alive: false, heartbeat_at: NOW - 900, stopped: { reason: "machine_restart", at: NOW - 600, gated } });
   const MINE1 = { halt: { halted: true, source: "web", at: NOW - 60 } };
   for (const env of ["local", "cloud"]) {
     ok(`2 ${env} 單帳戶、運作中:出一條`, J(await shown({ env })) === J(["Hyperliquid"]), await shown({ env }));
@@ -61,7 +62,9 @@ const shown = async (o) => { const w = mk(o); await w.over(); return names(w); }
       ["31 天內到期", { w1: { valid_until: T0 + 20 * DAY } }], ["已失效", { w1: { valid_until: T0 - DAY } }], ["要重新連接", { w1: { agent_check: "foreign" } }], ["到期日讀不到", { w1: { agent_check: "unknown", valid_until: null } }],
       ["自動暫停", { rep: { halt: { halted: true, source: "reconciler", at: NOW - 60 } } }], ["agent 按的暫停", { rep: { halt: { halted: true, source: "agent", at: NOW - 60 } } }],
       ["讀不到帳", { rep: { account: { read_at: NOW, venues: { [HL]: Object.assign(WAL(), { ok: false, error: "x" }) } } } }], ["正在啟停", { pending: { want: "halted", sentAt: T0, at: T0, p: {} } }],
-      ["回報停了", { st: { alive: false } }], ["要先確認帳戶", { rep: { halt: { halted: true, source: "web", at: NOW - 60 }, account_guard: { book_hold: { venue: HL, at: NOW - 60 } } } }],
+      ["回報停了", { st: { alive: false } }], ["主機重開後停著", { rep: { reconciler: STOP(true) } }], ["主機重開、沒能確認停住(要更新)", { rep: { reconciler: STOP(false) } }], ["自己按了暫停、之後主機又重開", { rep: { ...MINE1, reconciler: STOP(true) } }],
+      ["Blave 重開過", { rep: { daemon: { reconciler: { wanted: false, running: false } }, reconciler: { alive: false, heartbeat_at: NOW - 900 } } }], ["異常停止", { rep: { daemon: { reconciler: { wanted: true, running: false } }, reconciler: { alive: false, heartbeat_at: NOW - 900 } } }],
+      ["要先確認帳戶", { rep: { halt: { halted: true, source: "web", at: NOW - 60 }, account_guard: { book_hold: { venue: HL, at: NOW - 60 } } } }],
       ["自己按了暫停、但頁首有原因句", { rep: { halt: { halted: true, source: "web", at: NOW - 60, unexplained: [{ park_id: "p1", sym: "BTC", kind: "x" }] } } }],
       ["自己按了暫停、停單原因是錢包的事", { w1: { agent_check: "unknown", valid_until: T0 + 90 * DAY }, rep: { halt: { halted: true, source: "web", at: NOW - 60, reason: "[hl_main_key] hyperliquid" } } }]];
     for (const [n, x] of HIDE) ok(`2 ${env} ${n}:先不出`, (await shown({ env, ...x })).length === 0, await shown({ env, ...x }));

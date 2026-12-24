@@ -28,8 +28,8 @@ const REPORT_TRIES = 6;
 
 // 簽章頁(web):網址只帶 pending_id 與網路;地址由 api 照登入的人給,頁面要登入同一個 Blave 帳號
 const signUrl = (f) => "https://blave.org/agent/" + (f.lang === "zh" ? "zh" : "en") + "/hyperliquid/connect?p=" + encodeURIComponent(f.pid) + "&net=" + f.net;
-// 同一頁的另一個入口:沒有待簽列,只管 Blave 費的同意與撤銷。網址一樣不帶地址;from=ask = 從總覽那條邀請來的
-const feeUrl = (f) => "https://blave.org/agent/" + (f.lang === "zh" ? "zh" : "en") + "/hyperliquid/connect?fee=1&net=" + f.net + (f.local ? "&local=1" : "") + (f.ask ? "&from=ask" : "");
+// 同一頁的另一個入口:沒有待簽列,只管 Blave 費的同意與撤銷。網址一樣不帶地址;acct = 帳戶 id,頁面先畫那一個;from=ask = 從總覽那條邀請來的
+const feeUrl = (f) => "https://blave.org/agent/" + (f.lang === "zh" ? "zh" : "en") + "/hyperliquid/connect?fee=1&net=" + f.net + (f.local ? "&local=1" : "") + "&acct=" + f.account + (f.ask ? "&from=ask" : "");
 const deriveKey = (secret) => crypto.createHmac("sha256", secret).update(SEAL_INFO).digest();
 function sealFor(secret, obj) {
   const nonce = crypto.randomBytes(12), c = crypto.createCipheriv("aes-256-gcm", deriveKey(secret), nonce);
@@ -328,7 +328,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVers
     const local = env === "local", sent = feeOf("local");
     if (local && !(sent && sent.sentAt && now() - sent.sentAt < FEE_SENT_MS)) await fee({ env });
     const row = (feeOf(env) || { rows: {} }).rows[account], net = row ? row.net : local && ((report() || {}).hl_addresses || {}).network === "testnet" ? "testnet" : "mainnet";
-    open(feeUrl({ lang, net, local, ask: ask === true })); return true;
+    open(feeUrl({ lang, net, local, account, ask: ask === true })); return true;
   }
   // 邀請上的 ✕:照主錢包記,網頁也不再出。false = 沒存到,下次開 app 再出
   async function feeDismiss({ env, account }) {
