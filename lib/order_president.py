@@ -671,15 +671,16 @@ def _check_halt(fields):
 
 def _send(api, obj, reports, fields):
     """The one path an order leaves this machine through."""
-    guard.check_restart_stop(fields["intent"], fields)
-    guard.check_hand_wired_account("president", fields["intent"], fields)
-    guard.audit("order_attempt", **fields)   # before the marker is renewed below: a stop raised here does not move it
     api.dtrade.on_reply = reports.on_reply
     api.dtrade.on_match = reports.on_match
     # again, right before the send: the marker taken before the login holds the
     # place against a concurrent close, but a slow login (up to LOGIN_TIMEOUT_S)
     # would eat the settle margin if the guard counted from it
     with _send_lock():
+        # inside the lock: the wait for it is time in which the user can stop trading
+        guard.check_restart_stop(fields["intent"], fields)
+        guard.check_hand_wired_account("president", fields["intent"], fields)
+        guard.audit("order_attempt", **fields)   # before the marker is renewed below: a stop raised here does not move it
         _mark_order_sent(obj.productid)
     resp = api.dtrade.order(obj)
     if not resp.issend:

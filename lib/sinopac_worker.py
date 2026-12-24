@@ -1085,6 +1085,22 @@ def _check_request(fields):
         raise ValueError(f"qty {qty!r} is not a whole number of lots >= 1 — not sent")
 
 
+def _check_gates(req, fields):
+    """HALT, the restart stop, the 永豐 account's own hold and an entry's session, as they stand now."""
+    # the requester (flatten / close_symbol) holds the user's pass in its own process; the
+    # request carries it for this one reduce, and only around the gate check
+    with contextlib.ExitStack() as passes:
+        if fields["intent"] == "reduce" and req.get("halt_close_pass") is True:
+            passes.enter_context(guard.halt_close_pass(fields["symbol"], "sinopac_worker"))
+        if fields["intent"] == "reduce" and req.get("close_all_pass") is True:
+            passes.enter_context(guard.close_all_relay(fields["symbol"], "sinopac_worker"))
+        guard.check_restart_stop(fields["intent"], fields)
+        # this worker runs for no account: the 永豐 account's own HALT and hold (⑱), inside the user's passes
+        guard.check_hand_wired_account(venue_traits.SINOPAC, fields["intent"], fields)
+    if fields["intent"] == "entry":
+        _check_entry_hold(fields)
+
+
 def execute(api, acct, req, simulation, timeout=None):
     """One request → response dict. A refusal is 'rejected'; a request that came inside the
     settle window of the previous send is 'deferred' (nothing sent either way)."""
@@ -1096,18 +1112,7 @@ def execute(api, acct, req, simulation, timeout=None):
         if time.time() > float(req.get("expires_at") or 0):
             raise ValueError("request expired before the worker took it")
         _wait_settled(req)
-        # the requester (flatten / close_symbol) holds the user's pass in its own process; the
-        # request carries it for this one reduce, and only around the gate check
-        with contextlib.ExitStack() as passes:
-            if fields["intent"] == "reduce" and req.get("halt_close_pass") is True:
-                passes.enter_context(guard.halt_close_pass(fields["symbol"], "sinopac_worker"))
-            if fields["intent"] == "reduce" and req.get("close_all_pass") is True:
-                passes.enter_context(guard.close_all_relay(fields["symbol"], "sinopac_worker"))
-            guard.check_restart_stop(fields["intent"], fields)
-            # this worker runs for no account: the 永豐 account's own HALT and hold (⑱), inside the user's passes
-            guard.check_hand_wired_account(venue_traits.SINOPAC, fields["intent"], fields)
-        if fields["intent"] == "entry":
-            _check_entry_hold(fields)
+        _check_gates(req, fields)
         tag = req.get("client_tag")
         today, tags = _tags_today()
         if tag and tag in tags:
@@ -1154,6 +1159,14 @@ def execute(api, acct, req, simulation, timeout=None):
     # sent once more as MKP (range market) + IOC (that path is unmeasured). Never after Cancelled
     # (an IOC the market did not take) or an unknown outcome — either may already be a position.
     for price_type in ("MKT", "MKP"):
+        # again, before each send: the user may have stopped trading during the position read or the MKT's confirm.
+        # Before the marker, so an order not sent holds nothing
+        try:
+            _check_gates(req, fields)
+        except Exception as e:
+            err = _sanitize(e)
+            guard.audit("order_error", error=err, contract=code, price_type=price_type, **fields)
+            return {"status": "rejected", "error": err, "symbol": code, "price_type": price_type}
         try:
             sinopac_vault.mark_order_sent()
         except OSError as e:

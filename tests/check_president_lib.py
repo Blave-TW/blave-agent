@@ -439,6 +439,45 @@ with guard.halt_close_pass("TMF", "test"):
     r = op.place_futures_market_order({}, "TMF", "sell", 1, "reduce", confirm_timeout=0.4)
 check(len(api.sent) == 1, "HALT: the user's close (inside the close pass) is sent")
 os.remove("state/HALT")
+
+# 停止 pressed after the first gates passed: during the login, and while another process holds the send lock right
+# before the send. Nothing goes out without the user's pass, and the marker is not renewed for an order not sent
+_real_lock = op._send_lock
+for _stop in ("state/HALT", guard.RESTART_STOP_PATH):
+    for where in ("login", "send lock"):
+        for intent, by_user in (("entry", False), ("reduce", False), ("reduce", True)):
+            snapshot([] if intent == "entry" else [{"root": "TMF", "productid": "TMFJ6", "net": 1, "net_current": 1}])
+            api = use([ACK])
+            _entries = []
+            if where == "login":
+                api.get_accounts = lambda: open(_stop, "w").close() or ["0001234567"]
+            else:
+                def _lock():
+                    _entries.append(1)
+                    if len(_entries) == 2:   # _claim's is the first
+                        open(_stop, "w").close()
+                    return _real_lock()
+                op._send_lock = _lock
+            passes = [guard.halt_close_pass("TMF", "test"), guard.close_all_relay("TMF", "test")] if by_user else []
+            for p in passes:
+                p.__enter__()
+            err = None
+            try:
+                if intent == "entry":
+                    op.place_futures_market_order({}, "TMF", "buy", 1, "entry", confirm_timeout=0.3)
+                else:
+                    op.close_position_partial({}, "TMF", "long", 1)
+            except guard.Halted as e_:
+                err = e_
+            for p in reversed(passes):
+                p.__exit__(None, None, None)
+            op._send_lock = _real_lock
+            check(os.path.exists(_stop), f"{where}: the stop landed (setup)")
+            os.remove(_stop)
+            check((err is None and len(api.sent) == 1) if by_user else (err is not None and not api.sent),
+                  f"{os.path.basename(_stop)} set during the {where}: {intent} "
+                  f"{'with the user pass goes' if by_user else 'not sent'}", (err, len(api.sent)))
+snapshot([{"root": "TMF", "productid": "TMFJ6", "net": 1, "net_current": 1}])
 check(all(a.logged_out for a in apis), "every session logged out")
 audits = [json.loads(line)["event"] for line in open("state/audit.jsonl")]
 check({"order_sent", "order_error", "order_filled", "order_denied_halt", "order_allowed_halt_close"} <= set(audits), "audit trail", set(audits))

@@ -267,16 +267,35 @@ for v in libs:
     check(public and not unreached, f"{v}: every public place_/open_/close_ function reaches "
                                     f"{choke.name}() {unreached or ''}")
 
-# the sinopac worker is where futures orders reach the broker: same rule as the lib
+# the sinopac worker is where futures orders reach the broker: same rule as the lib. A real order's SDK call sits in
+# execute()'s MKT / MKP loop: the gates run before the position read, and again inside the loop, before each send
 _wt = _tree(os.path.join(ROOT, "lib", "sinopac_worker.py"))
-_wstray = []
-for n in ast.walk(_wt):
-    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "place_order":
-        fn = _func_of(n)
-        gates = [c for c in ast.walk(fn) if _is_guard_call(c, "check_restart_stop")]
-        if not gates or min(c.lineno for c in gates) > n.lineno:
-            _wstray.append(f"place_order in {fn.name} without a prior check")
-check(not _wstray, f"sinopac_worker: api.place_order only after guard.check_restart_stop {_wstray or ''}")
+_wsend = {_func_of(n).name: n for n in ast.walk(_wt)
+          if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "place_order"}
+_wgates = {_func_of(c).name: c for c in ast.walk(_wt) if _is_guard_call(c, "check_restart_stop")}
+_wok = set(_wsend) == {"execute", "run_sim_test"} and set(_wgates) == {"_check_gates", "run_sim_test"}
+if _wok:
+    _wloop = _wsend["execute"]
+    while not isinstance(_wloop, ast.For):
+        _wloop = _wloop._parent
+    _wcalls = {n: [c.lineno for c in ast.walk(_func_of(_wsend["execute"])) if isinstance(c, ast.Call) and _call_name(c) == n]
+               for n in ("_check_gates", "read_positions")}
+    _wok = (_wgates["run_sim_test"].lineno < _wsend["run_sim_test"].lineno
+            and any(isinstance(w, ast.With) and any(isinstance(b, ast.Expr) and b.value is _wgates["_check_gates"]
+                                                    for b in w.body) for w in _func_of(_wgates["_check_gates"]).body)
+            and any(n < _wcalls["read_positions"][0] for n in _wcalls["_check_gates"])
+            and any(isinstance(t, ast.Try) and t.lineno < _wsend["execute"].lineno
+                    and any(isinstance(b, ast.Expr) and isinstance(b.value, ast.Call) and _call_name(b.value) == "_check_gates"
+                            for b in t.body) for t in _wloop.body))
+check(_wok, "sinopac_worker: api.place_order only after the gates, before the position read and again before each send",
+      (sorted(_wsend), sorted(_wgates)))
+
+# 統一's last wait before a send is the machine-wide send lock: its gates run inside it
+_pt = _tree(os.path.join(ROOT, "lib", "order_president.py"))
+_psend = next(f for f in _pt.body if isinstance(f, ast.FunctionDef) and f.name == "_send")
+check(any(isinstance(w, ast.With) and ast.unparse(w.items[0].context_expr) == "_send_lock()"
+          and any(isinstance(b, ast.Expr) and _is_guard_call(b.value, "check_restart_stop") for b in w.body)
+          for w in _psend.body), "president: _send runs guard.check_restart_stop inside the send lock")
 
 for path in sorted(glob.glob(os.path.join(ROOT, "lib", "account_*.py"))):
     name = os.path.basename(path)[:-3]

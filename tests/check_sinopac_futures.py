@@ -669,6 +669,56 @@ check(res["status"] == "filled" and not guard.halt_closes_allowed(),
 os.remove("state/HALT")
 os.remove(guard.RESTART_STOP_PATH)
 
+# 停止 pressed after the gates passed: while the positions are read, and between a refused MKT and its MKP. The entry
+# does not go out, and neither does a close without the user's pass; their own close does
+class StopDuring(FakeApi):
+    """`do` runs once inside the pre-send position read (at="read") or the MKT's place_order (at="MKT")."""
+
+    def __init__(self, at, do, **kw):
+        super().__init__(positions=[("TXFK6", 1)], **kw)
+        self._at, self._do = at, do
+
+    def _once(self, at):
+        if at == self._at:
+            self._at = None
+            self._do()
+
+    def list_positions(self, *a, **kw):
+        self._once("read")
+        return super().list_positions(*a, **kw)
+
+    def place_order(self, contract, order):
+        t = super().place_order(contract, order)
+        self._once(order.price_type.value)
+        return t
+
+
+for _stop in ("state/HALT", guard.RESTART_STOP_PATH):
+    for ask, passes, goes in ((("entry", "buy"), {}, False), (("reduce", "sell"), {}, False),
+                              (("reduce", "sell"), dict(halt_close_pass=True, close_all_pass=True), True)):
+        for at, before in (("read", 0), ("MKT", 1)):
+            fills = [("Filled", [(1, 23000.0)])] if at == "read" else [("Failed", []), ("Filled", [(1, 23000.0)])]
+            api = StopDuring(at, lambda: open(_stop, "w").close(), fill=fills)
+            res = w.execute(api, acct, dict(req(*ask), **passes), simulation=True)
+            os.remove(_stop)
+            sent = len([c for c in api.calls if isinstance(c, tuple)])
+            marked = w.sinopac_vault.last_order_at() > 0
+            check((res["status"] == "filled" and sent == before + 1) if goes else
+                  (res["status"] == "rejected" and "from_broker" not in res and sent == before and marked == bool(before)),
+                  f"{os.path.basename(_stop)} set {'during the position read' if at == 'read' else 'after a Failed MKT'}: "
+                  f"{ask[0]}{' with the user pass goes' if goes else ' not sent'}", (res, sent, marked))
+check(not guard.halt_closes_allowed(), "…and no pass outlives its request")
+for at, before in (("read", 0), ("MKT", 1)):   # the session ends there: an entry would queue to the next open
+    fills = [("Filled", [(1, 23000.0)])] if at == "read" else [("Failed", []), ("Filled", [(1, 23000.0)])]
+    for ask, goes in ((("entry", "buy"), False), (("reduce", "sell"), True)):
+        api = StopDuring(at, lambda: setattr(tw_clock, "entry_hold", lambda now=None: {"why": "session"}), fill=list(fills))
+        res = w.execute(api, acct, req(*ask), simulation=True)
+        tw_clock.entry_hold = lambda now=None: None
+        sent = len([c for c in api.calls if isinstance(c, tuple)])
+        check(sent == before + goes and res["status"] == ("filled" if goes else "rejected"),
+              f"the session ends {'during the position read' if at == 'read' else 'after a Failed MKT'}: {ask[0]} "
+              f"{'still goes' if goes else 'not sent'}", (res, sent))
+
 # audit M5: guard.check_restart_stop lets a cancel through and the HALT freeze a missing intent; the
 # worker takes only the exact values lib/order_sinopac writes, before any gate reads them
 _bad = {"cancel": dict(req(), intent="cancel"), "no intent": {k: v for k, v in req().items() if k != "intent"},

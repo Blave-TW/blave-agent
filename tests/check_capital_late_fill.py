@@ -116,6 +116,29 @@ audit = open("state/audit.jsonl").read() if os.path.exists("state/audit.jsonl") 
 check('"late": true' in audit, "a late fill is audited as order_filled (late)")
 
 
+# 停止 pressed during the SKCOM login, after the first gates passed: nothing goes out without the user's pass
+from lib import guard as _guard  # noqa: E402
+for stop in (_guard.HALT_PATH, _guard.RESTART_STOP_PATH):
+    for intent, by_user in (("entry", False), ("reduce", False), ("reduce", True)):
+        oc._get_session = lambda env: open(stop, "w").close() or Sess
+        deliveries.clear(); Fills.fills.clear(); clk.t = 0.0
+        plan.update(rows=[(0.5, 1)], raise_after=None)
+        n, refused = len(orders_sent), False
+        passes = [_guard.halt_close_pass("TM0000", "test"), _guard.close_all_relay("TM0000", "test")] if by_user else []
+        for p in passes:
+            p.__enter__()
+        try:
+            oc.place_futures_market_order({}, "TM0000", "buy", 1, intent=intent)
+        except _guard.Halted:
+            refused = True
+        for p in reversed(passes):
+            p.__exit__(None, None, None)
+        os.remove(stop)
+        check((not refused and len(orders_sent) == n + 1) if by_user else (refused and len(orders_sent) == n),
+              f"{os.path.basename(stop)} set during the login: {intent} {'with the user pass goes' if by_user else 'not sent'}")
+oc._get_session = lambda env: Sess
+
+
 # flatten's close (audit 11-06 P2-1): more lots reported than sent never reaches the book — a
 # 1-lot close booked as 2 leaves a reverse lot in the book the account never held
 def close(lots, rows):
