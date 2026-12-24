@@ -417,6 +417,7 @@ def _bind(b, push=None, account=None):
     stored; no login here. A refusal leaves whatever was bound before untouched. `account`: "new" from
     〔新增帳戶〕 (永豐 added beside the accounts here, nothing evicted), or 永豐's own id; None = the bind as before."""
     import sinopac_connect
+    _cl().broker_store_args(sinopac_service.VENUE, {}, account)   # its refusals, before the worker is stopped
     path = b.get("src") or sinopac_service.paths(WORKSPACE)["pfx"]
     try:
         with open(path, "rb") as f:

@@ -3735,6 +3735,14 @@ function hlUnbound(cmd, args, result) {
   const D = require("./daemon"), id = typeof args.account === "string" ? args.account : (Array.isArray(args.env) ? args.env : []).some((n) => /^hyperliquid_/i.test(n)) ? "hyperliquid" : null;
   if (id && D.acctVenue(id) === "hyperliquid" && cmd === "credentials_remove" && /^credentials_remove(?:=[1-9]| account=)/.test(String(result || ""))) hyperliquid().forget(id);
 }
+/* 多帳戶照帳戶解除台灣券商(單帳戶走 *-unbind 那三支):機器拿掉了就丟掉這裡存的那組;平倉後解除的,等回報裡那一家不見了才丟 */
+function brokerUnbound(cmd, args) {
+  const id = typeof args.account === "string" ? require("./daemon").acctVenue(args.account) : null;
+  const forget = id === "sinopac" ? () => sinopac().forget() : id === "president" ? () => president().forget() : id === "capital" ? () => capitalLocal().unbound() : null;
+  if (!forget) return;
+  if (cmd === "close_then_unbind") { _forgetWhenGone[id] = forget; return; }
+  forget(); delete _forgetWhenGone[id];
+}
 function spSync() {
   if (!_tradeHost) return;
   const r = _tradeHost.status().report; if (!r) return;
@@ -4730,7 +4738,7 @@ app.whenReady().then(() => {
       Promise.resolve(out).then((r) => { if ((!r || !r.ok) && awakeStartAt === at) { awakeStartAt = 0; startStep("awake", awakeSync); } }).catch(() => {});   // 沒送成:不是「剛按啟動」
     }
     else if (cmd === "halt") { awakeStartAt = 0; Promise.resolve(out).finally(() => startStep("awake", awakeSync)); }
-    if ((cmd === "credentials_remove" || cmd === "close_then_unbind") && args && typeof args === "object") Promise.resolve(out).then((r) => { if (r && r.ok) hlUnbound(cmd, args, r.result); }).catch(() => {});
+    if ((cmd === "credentials_remove" || cmd === "close_then_unbind") && args && typeof args === "object") Promise.resolve(out).then((r) => { if (r && r.ok) { hlUnbound(cmd, args, r.result); brokerUnbound(cmd, args); } }).catch(() => {});
     if (cmd === "credentials_remove" || cmd === "credentials") Promise.resolve(out).then((r) => { if (r && r.ok) binanceLink().recheck(); }).catch(() => {});   // 解除綁定、或改綁模擬交易把 Binance 擠掉:.env 沒有金鑰了 → 重查那一輪會把比對基準清掉
     if (cmd === "resume" || cmd === "resume_wait") Promise.resolve(out).then((r) => {
       if (!r || !r.ok) return;

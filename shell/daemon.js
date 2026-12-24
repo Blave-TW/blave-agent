@@ -86,6 +86,17 @@ const REMOVABLE = new Set([...HYPERLIQUID_ENV, ...Object.keys(CRED_KEYS), ...Obj
 // 帳戶 id、名稱、種類(= api accounts.valid_id／clean_name／KINDS;spec desktop-multi-account §4.3)
 const ACCT_ID_RE = /^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$/, ACCT_KINDS = ["normal", "lead"], ACCT_MAX_PER = 32;   // = api TRADE_ACCOUNTS_MAX
 const acctVenue = (id) => String(id).replace(/__a[0-9]{1,3}$/, "");
+// 台灣券商換金鑰那一步:多帳戶時多一個 account(它自己的帳戶 id);其餘形狀照舊兩個鍵
+const ownAcctOk = (a, keys, bind, venue) => keys.length === 2 || (bind && keys.length === 3 && ACCT_ID_RE.test(String(a.account)) && acctVenue(a.account) === venue);
+/* 這台有好幾個交易所帳戶時,這家台灣券商自己的帳戶 id(runtime 沒帶就回 UPDATE_APP);一個帳戶 = null,照原本的形狀送。
+   判準 = trade.js trMulti。只存過逐帳戶金額、沒有帳戶清單的機器:那家就是原本那個帳戶,id 是券商名 */
+function brokerAccount(r, venue) {
+  const list = r && Array.isArray(r.trade_accounts) ? r.trade_accounts : [], al = r && r.config && r.config.allocations;
+  const own = list.find((x) => x && x.bound !== false && ACCT_ID_RE.test(String(x.id)) && acctVenue(x.id) === venue);
+  if (own) return own.id;
+  const v = r && r.venues && r.venues[venue];
+  return !list.length && al && typeof al === "object" && Object.keys(al).length && v && v.credentials ? venue : null;
+}
 // 名稱要已經是清過的樣子(= api clean_name(name) === name):1–20 個字、沒有控制／格式／代理／私用／分隔字元、沒有連續空白、頭尾不空白
 const acctNameOk = (n) => typeof n === "string" && n.length > 0 && Array.from(n).length <= 20 && n === n.trim() && !/\s{2}|[^\S ]/.test(n)
   && !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u.test(n);
@@ -220,7 +231,7 @@ function argsOk(cmd, a, trusted) {
   if (cmd === "president_local") {
     if (PRESIDENT_OPS.indexOf(a.op) < 0) return false;
     const sealedOk = (v) => typeof v === "string" && v.length > 0 && v.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(v);
-    if (a.op === "cert" || a.op === "secrets") return keys.length === 2 && sealedOk(a.sealed);
+    if (a.op === "cert" || a.op === "secrets") return ownAcctOk(a, keys, a.op === "cert", "president") && sealedOk(a.sealed);
     // 會登入的四步(president_local.js LOGIN_OPS = runtime _LOGIN_OPS)必帶 expect:封好的存檔帳密,daemon 比對手上那組
     if (["probe", "test_order", "start", "host"].indexOf(a.op) >= 0 && !sealedOk(a.expect)) return false;
     // 主機只收兩種形狀;網址是不是統一那兩台由 runtime normalize_host 決定
@@ -230,14 +241,14 @@ function argsOk(cmd, a, trusted) {
   }
   if (cmd === "capital_local") {
     if (CAPITAL_OPS.indexOf(a.op) < 0) return false;
-    if (a.op === "bind" || a.op === "secrets") return keys.length === 2 && typeof a.sealed === "string" && a.sealed.length > 0 && a.sealed.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a.sealed);
+    if (a.op === "bind" || a.op === "secrets") return ownAcctOk(a, keys, a.op === "bind", "capital") && typeof a.sealed === "string" && a.sealed.length > 0 && a.sealed.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a.sealed);
     if (a.op === "probe") return keys.every((k) => k === "op" || k === "after_unlock") && (a.after_unlock === undefined || a.after_unlock === true);
     return keys.length === 1;
   }
   if (cmd === "touchance_local") return keys.length === 1 && TOUCHANCE_OPS.indexOf(a.op) >= 0;
   if (cmd === "sinopac_local") {
     if (SINOPAC_OPS.indexOf(a.op) < 0) return false;
-    if (a.op === "bind" || a.op === "secrets") return keys.length === 2 && typeof a.sealed === "string" && a.sealed.length > 0 && a.sealed.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a.sealed);
+    if (a.op === "bind" || a.op === "secrets") return ownAcctOk(a, keys, a.op === "bind", "sinopac") && typeof a.sealed === "string" && a.sealed.length > 0 && a.sealed.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a.sealed);
     // 會登入的三步必帶 expect(存著的那組封好),daemon 比對手上那組(sinopac_local.js LOGIN_OPS)
     if (SINOPAC_LOGIN_OPS.indexOf(a.op) >= 0) return keys.length === 2 && typeof a.expect === "string" && a.expect.length > 0 && a.expect.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(a.expect);
     return keys.length === 1;
@@ -560,7 +571,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     return { president: P.twHeld(r, "president", twMemo.president), capital: P.twHeld(r, "capital", twMemo.capital) };
   }
 
-  return { start, stop, send, stopSeq, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
+  return { start, stop, send, stopSeq, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, brokerAccount: (v) => brokerAccount(status().report, v), openHyperliquid, sealHyperliquid, _eqTick: eqTick, isRunning: () => !!child };
 }
 /* close_all 的 ack(runtime command_listener._cmd_close_all):只有 started / already_running 真的有平倉程式在跑;
    halted_only、halted_capital_manual、nothing_closed、capital_manual 只掛了暫停(或什麼都沒送),事件列不能寫成在平倉 */
@@ -579,4 +590,4 @@ function unbindVenues(names) {
 /* 結果是「平倉已經開始(或本來就在跑)」;held、market_closed 那些也是 ok,但機器什麼都不會刪 */
 const CLOSING_RE = /^close_(?:all|then_unbind)=(?:restart_stopped:)?(?:started|already_running)$/, CLOSE_SENT_MS = 30000;
 function closeAllStarted(result) { return /^close_all=/.test(String(result || "")) && CLOSING_RE.test(String(result)); }
-module.exports = { CLOSING_RE, createDaemonHost, UI_COMMANDS, CMD_TIMEOUT_MS, MAIN_ONLY_COMMANDS, PRESIDENT_ENV, CAPITAL_ENV, SINOPAC_ENV, argsOk, closeAllStarted, ACCT_ID_RE, acctNameOk, acctVenue };
+module.exports = { CLOSING_RE, createDaemonHost, UI_COMMANDS, CMD_TIMEOUT_MS, MAIN_ONLY_COMMANDS, PRESIDENT_ENV, CAPITAL_ENV, SINOPAC_ENV, argsOk, closeAllStarted, ACCT_ID_RE, acctNameOk, acctVenue, brokerAccount };

@@ -265,7 +265,8 @@ function createPresident({ userData, home, platform = process.platform, seal, ho
     const sealed = h.sealPresident(bundle(d, { ca_password: caPw, src }));
     if (!sealed) return { code: "DAEMON_DOWN" };
     // 新帳號 daemon 一律從測試主機開始(回條的 env 為準)
-    const r = await send("cert", { sealed }, 30000);
+    const own = typeof h.brokerAccount === "function" ? h.brokerAccount("president") : null;   // 多帳戶才有:它自己的帳戶 id
+    const r = await send("cert", own ? { sealed, account: own } : { sealed }, 30000);
     if (r.code === "OK") write(Object.assign({}, d, { ca_password: caPw, sealed_acct: d.account }, r.result && r.result.env ? { live: r.result.env === "live" } : {}));
     else if (r.code === "SENT") write(Object.assign({}, d, { sealed_acct: d.account }));
     return r;

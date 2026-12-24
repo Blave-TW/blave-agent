@@ -8,6 +8,11 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.208 — 2026-12-24
+
+- **有好幾個交易所帳戶的電腦版,永豐、群益、統一換得了金鑰、密碼與憑證(真錢;`runtime/sinopac_local._bind`、`sinopac_service.store`、`president_connect._account_step_check`、`command_listener.broker_account_check`)**:原本電腦版沒說是哪個帳戶,機器會拒絕,而且永豐的下單程式、憑證與統一的憑證檔在拒絕之前就先動了。現在先確認帳戶才動,拒絕就什麼都不變;電腦版在多帳戶時帶上那家自己的帳戶 id(`shell/daemon.js` `brokerAccount`)。之前沒換成、憑證不見的,更新後再換一次就會接回來。只有一個帳戶的機器照舊。測試 `tests/check_tw_rekey_multi.py`、`tests/check_shell_tw_accounts.js`。
+- **多帳戶解除連接這三家之後,電腦版一併丟掉自己存的帳密(`shell/main.js` `brokerUnbound`)**:只有一個帳戶時本來就會。選「平倉後解除」的,等真的解除了才丟。測試 `tests/check_shell_tw_accounts.js`。
+
 ## 1.1.207 — 2026-12-24
 
 - **存檔時先寫好的第一份 `state.json` 改走 `atomic_file`(`command_listener._write_first_states`)**:暫存檔用隨機名字,寫好才接上;已經有 `state.json` 就不寫,排程剛好同時寫時留排程的,存檔失敗要收回時也不會收掉排程那份。中途被關掉留下的暫存檔,下次啟動時清(`atomic_file.sweep_runtime_temps` 多掃每支策略的資料夾)。測試 `tests/check_signal_preview.py` F。

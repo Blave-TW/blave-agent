@@ -2168,6 +2168,11 @@ def broker_account_check(venue, account, bound=None):
     if bound != [account]:
         raise ValueError(f"ACCOUNT_MISMATCH: {account} is not this machine's {venue} account"
                          f" ({bound[0] if bound else 'none bound'})")
+    if _multi_account():   # = _cmd_account_credentials' own refusals, which come after the certificate is replaced
+        if _accounts_lib() is None:
+            raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no exchange accounts — update blave agent first")
+        if not _accounts_platform_open():
+            raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
 
 
 def broker_account_ok(value):

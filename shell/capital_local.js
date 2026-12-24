@@ -344,7 +344,8 @@ function createCapitalLocal({ userData, platform = process.platform, pickFile, f
     if (!seal || !seal.available()) return { code: "NO_SEAL" };
     const blob = sealed({ id, pw });
     if (!blob) return { code: "DAEMON_DOWN" };
-    const r = await send("bind", { sealed: blob }, 20000);
+    const h = host(), own = h && typeof h.brokerAccount === "function" ? h.brokerAccount("capital") : null;   // 多帳戶才有:它自己的帳戶 id
+    const r = await send("bind", own ? { sealed: blob, account: own } : { sealed: blob }, 20000);
     if (r.code === "OK" || r.code === "SENT") { write({ id, pw }); lastResend = now(); }
     return { code: r.code };
   }

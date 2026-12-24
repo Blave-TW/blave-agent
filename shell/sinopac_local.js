@@ -97,7 +97,8 @@ function createSinopac({ userData, seal, host, pickFile, now = () => Date.now() 
     const d = { api_key: apiKey, secret_key: secretKey, person_id: personId, ca_password: caPw };
     const sealed = h.sealSinopac(Object.assign(bundleOf(d), picked ? { src: picked } : {}));
     if (!sealed) return { code: "DAEMON_DOWN" };
-    const r = await send("bind", { sealed }, 30000);
+    const own = typeof h.brokerAccount === "function" ? h.brokerAccount("sinopac") : null;   // 多帳戶才有:它自己的帳戶 id
+    const r = await send("bind", own ? { sealed, account: own } : { sealed }, 30000);
     if (r.code !== "OK") return r;
     if (!write(d)) return { code: "NO_SEAL" };
     const na = r.result && r.result.cert && typeof r.result.cert.not_after === "string" ? r.result.cert.not_after : null;

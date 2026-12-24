@@ -1360,19 +1360,19 @@ def local_shutdown():
 
 
 def _account_step_check(account):
-    """A cert step naming an account: the add's refusals ("new") or ACCOUNT_MISMATCH (an id), before 統一's
-    certificate file is replaced — its pfx is written before the bind decides (audit desktop-ma-r2 P2-2, P3-2)."""
+    """The bind's refusals — the add's ("new"), ACCOUNT_MISMATCH (an id), UPDATE_APP (none on several accounts) —
+    before 統一's certificate file is replaced: its pfx is written before the bind decides (audit desktop-ma-r2 P2-2,
+    P3-2)."""
     if account == "new":
         _cl().broker_add_precheck(_cl().venue_traits.PRESIDENT)
     else:
-        _cl().broker_account_check(_cl().venue_traits.PRESIDENT, account)
+        _cl().broker_store_args(_cl().venue_traits.PRESIDENT, {}, account)
 
 
 def _local_cert(b, push, account=None):
     """`account`: "new" from 〔新增帳戶〕 (統一 added beside the accounts here: nothing evicted, no machine HALT),
     or 統一's own id; None = the bind as before (spec desktop-multi-account §4.3)."""
-    if account is not None:
-        _account_step_check(account)   # again in the job: the machine may have changed since the dispatch
+    _account_step_check(account)   # again in the job: the machine may have changed since the dispatch
     p = _paths()
     # the file is checked before the section is touched: a wrong file / password while a
     # certificate is in use must not wipe its status and expiry (the worker keeps logging in
@@ -1612,8 +1612,8 @@ def local_dispatch(args, deferred_cls, push=None):
         _refuse("BAD_ARGS", "unknown president_local shape")
     if "account" in args and not _cl().broker_account_ok(args["account"]):
         _refuse("BAD_ARGS", "account is \"new\" or 統一's account id")
-    if "account" in args and op == "cert" and IS_WINDOWS:
-        _account_step_check(args["account"])   # before the certificate is replaced
+    if op == "cert" and IS_WINDOWS:
+        _account_step_check(args.get("account"))   # before the certificate is replaced
     if op == "host" and not (("env" in args) != ("url" in args) and (args.get("env") in ("test", "live")
                                                                      or isinstance(args.get("url"), str))):
         _refuse("BAD_ARGS", "host takes {env: test|live} or {url}")

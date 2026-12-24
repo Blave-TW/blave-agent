@@ -131,6 +131,11 @@ def store(bundle, pfx, local=False, workspace=None, account=None):
     files again, leaving the machine unbound. The credentials ack's result (its `account`: the id
     an added 永豐 got)."""
     p = paths(workspace)
+    env = bound_env(bundle["api_key"], bundle["secret_key"], workspace)
+    import command_listener
+    # several accounts: added as an account of its own (or its own one rekeyed), never evicting. Asked before
+    # anything goes: a refusal (UPDATE_APP, ACCOUNT_MISMATCH) leaves the certificate and the worker's files here
+    args = command_listener.broker_store_args("sinopac", env, account)
     # a rebind starts the connect flow over: no worker until its login passed again, and the old
     # account's snapshot (= lib/sinopac_worker.OUT_PATH) is not read as the new key's (audit M1)
     for path in (os.path.join(os.path.dirname(p["state"]), WANTED), os.path.join(p["state"], SNAPSHOT)):
@@ -145,12 +150,8 @@ def store(bundle, pfx, local=False, workspace=None, account=None):
                    "sinopac_ca_passwd": bundle["ca_password"] or bundle["person_id"],
                    "sinopac_person_id": bundle["person_id"], "live": bundle["live"] is True}
             _write_private(p["vault"], json.dumps(doc).encode("utf-8"))
-        env = bound_env(bundle["api_key"], bundle["secret_key"], workspace)
-        import command_listener
         _PENDING["env"] = env
         try:
-            # several accounts: added as an account of its own (or its own one rekeyed), never evicting
-            args = command_listener.broker_store_args("sinopac", env, account)
             if "account" in args:
                 out = command_listener._in_workspace(command_listener._cmd_credentials, args, _channel=True)
             else:
