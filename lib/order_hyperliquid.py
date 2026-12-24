@@ -97,8 +97,9 @@ NOOP2_GAP_MS = 30_000
 RELEASE_AFTER_MS = 300_000
 PARK_LOOKBACK_MS = 300_000
 PARK_LOOKAHEAD_MS = 600_000
-# builder code (spec §6.3): mainnet's wallet is not opened yet (T0) — None carries nothing
-BUILDER_ADDRESS = {True: None, False: None}
+# builder code (spec §6.3): {is_mainnet: Blave's address}; None carries nothing. The api asks the user to approve the same
+# address and rate (openclaw/hyperliquid_connect.py HL_FEE_*, compared by its tests/check_hl_network_lists.py)
+BUILDER_ADDRESS = {True: "0xaF8995D86496D36835a68DF37a150F9628221188", False: "0xaF8995D86496D36835a68DF37a150F9628221188"}
 BUILDER_FEE_TENTHS_BP = 20
 BUILDER_CACHE_S = 600
 BUILDER_PAUSE_AFTER = 3
@@ -109,7 +110,9 @@ DUPLICATE_NONCE = "Invalid nonce: duplicate nonce "
 NONCE_TOO_LOW = "Invalid nonce: nonce too low"
 NONCE_TOO_HIGH = "Invalid nonce: nonce too high"
 EXPIRED = "Action already expired"
-BUILDER_REFUSED = "Builder fee"  # "Builder fee has not been approved." (T-pre ⑤); "not enough" unmeasured
+# in lower case. "Builder fee has not been approved." (T-pre ⑤) is the one measured; whatever else is refused over the
+# builder must not hold an order back either, so any refusal naming it counts
+BUILDER_REFUSED = "builder"
 WALLET_NOT_EXIST = re.compile(r"User or API Wallet \S+ does not exist")
 ORDER_GONE = "Order was never placed, already canceled, or filled."
 MIN_VALUE = "Order must have minimum value of $10."
@@ -657,6 +660,12 @@ def _builder_for(env, action_has_trigger, fresh):
     return {"b": addr.lower(), "f": BUILDER_FEE_TENTHS_BP} if hit[1] >= BUILDER_FEE_TENTHS_BP else None
 
 
+def _over_builder(err, builder, dropped):
+    """`err` is Hyperliquid's own refusal of this order (the outer "err", or the one status it got): it did not trade, so
+    the resend without the builder is safe. An answer that is lost or unreadable never gets here."""
+    return bool(builder) and not dropped and isinstance(err, str) and BUILDER_REFUSED in err.lower()
+
+
 def _builder_refused(env):
     main = _main(env)
     _builder_cache.pop((main, is_mainnet()), None)
@@ -768,7 +777,7 @@ def _submit(env, symbol, o, cid, reprice=None, restore=False):
                 venue=VENUE, venue_symbol=symbol, client_order_id=cid) from None
         err = _outer_err(reply)
         if err is not None:
-            if err.startswith(BUILDER_REFUSED) and builder and not builder_dropped:
+            if _over_builder(err, builder, builder_dropped):
                 _builder_refused(env)
                 builder, builder_dropped = None, True
                 guard.audit("hl_builder_dropped", client_order_id=cid, **fields)
@@ -806,7 +815,7 @@ def _submit(env, symbol, o, cid, reprice=None, restore=False):
             guard.audit("order_ok", client_order_id=cid,
                         order_id=str((s.get("filled") or s.get("resting") or {}).get("oid") or ""), **fields)
             return s, cid
-        if msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:
+        if _over_builder(msg, builder, builder_dropped):
             _builder_refused(env)
             builder, builder_dropped = None, True
             guard.audit("hl_builder_dropped", client_order_id=cid, **fields)
@@ -906,8 +915,9 @@ def _sum_fills(rows):
     return float(qty), float(px), float(fee), float(bfee)
 
 
-def _order_fees(env, oid, around_ms, attempts=3):
-    """(commission, builder_fee) of an order's fills; (None, 0.0) when its fill rows cannot be read yet."""
+def _order_fees(env, oid, around_ms, qty, attempts=3):
+    """(commission, builder_fee) of an order that filled `qty`; commission holds the builder fee already (Hyperliquid's
+    `fee`). (None, None) = not known: its fill rows cannot be read, or do not add up to `qty` yet."""
     for i in range(attempts):
         if i:
             time.sleep(0.5 * i)
@@ -916,9 +926,10 @@ def _order_fees(env, oid, around_ms, attempts=3):
         except Exception:
             continue
         if rows:
-            _, _, fee, bfee = _sum_fills(rows)
-            return abs(fee), abs(bfee)
-    return None, 0.0
+            got, _, fee, bfee = _sum_fills(rows)
+            if got >= qty - 1e-9:
+                return abs(fee), abs(bfee)
+    return None, None
 
 
 def _sized(env, coin, szd, direction, qty, reduce_only):
@@ -956,7 +967,8 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     """Confirmed market order (an IOC at the mid ± MARKET_SLIPPAGE). qty is BASE coin; direction is the position's,
     with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry, or a
     close of part of the position) or no leg to close → False. Returns {'avg_price','executed_qty','commission',
-    'order_id','builder_fee'} as Hyperliquid reports them; an IOC that matched nothing raises."""
+    'order_id','builder_fee'} as Hyperliquid reports them (commission holds the builder_fee already; both None = not
+    known yet); an IOC that matched nothing raises."""
     restore = guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
@@ -992,7 +1004,7 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     if not f:
         raise HyperliquidOrderError(f"Hyperliquid {symbol} market order {cid} did not fill ({str(s)[:160]})")
     oid = str(f.get("oid") or "")
-    fee, bfee = _order_fees(env, oid, sent_at)
+    fee, bfee = _order_fees(env, oid, sent_at, float(f["totalSz"]))
     return {"avg_price": float(f["avgPx"]), "executed_qty": float(f["totalSz"]), "commission": fee,
             "order_id": oid, "builder_fee": bfee}
 

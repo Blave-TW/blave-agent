@@ -29,7 +29,7 @@ class Venue:
         self.orders, self.by_cloid, self.fill_rows, self.seen = {}, {}, [], set()
         self.oid, self.tid, self.skew_ms = 100, 1, 0
         self.exchange, self.info_calls, self.signed = [], [], []
-        self.signer, self.main = AGENT, MAIN
+        self.signer, self.main, self.builder = AGENT, MAIN, None
         self.mode = "disabled"     # userAbstraction: the account's mode, "unifiedAccount" after the user changes it
         self.script = []           # per order action: None | "drop" (never arrived) | "lose" (landed, no answer) | "expire_lost"
         self.noops = []            # per noop: None | "drop"
@@ -39,6 +39,8 @@ class Venue:
         self.split = 1             # fill rows one trade is written as
         self.lost = set()          # what orderStatus answers unknownOid to: "cloid", "oid"
         self.on_order = None       # called with (oid, coin) after an order rests
+        self.approved = 0          # maxBuilderFee: what the main wallet approved for Blave, in tenths of a bp
+        self.builder_says = None   # a refusal of every order that carries a builder: (outer, text)
 
     # time
     def now(self):
@@ -86,6 +88,15 @@ class Venue:
                 else:
                     out.append({"error": "Order was never placed, already canceled, or filled. asset=1"})
             return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": out}}}
+        b = a.get("builder")
+        if b and (self.builder_says or b["f"] > self.approved):
+            outer, text = self.builder_says or (False, "Builder fee has not been approved.")
+            reply = {"status": "err", "response": text} if outer else \
+                {"status": "ok", "response": {"type": "order", "data": {"statuses": [{"error": text} for _ in a["orders"]]}}}
+            if how == "lose":
+                raise TimeoutError("read timed out")
+            return reply
+        self.builder = b
         st = [self.place(w) for w in a["orders"]]
         if how == "lose":
             raise TimeoutError("read timed out")
@@ -141,8 +152,11 @@ class Venue:
         for _ in range(self.split):
             self.tid += 1
             part = sz / self.split
+            usd = part * float(px or r["limitPx"])
+            bfee = usd * self.builder["f"] / 100_000 if self.builder else 0.0
             self.fill_rows.append({"coin": r["coin"], "px": str(px or r["limitPx"]), "sz": f"{part:.10g}", "oid": oid, "cloid": r["cloid"],
-                                   "tid": self.tid, "time": self.now(), "fee": f"{part * float(px or r['limitPx']) * 0.00045:.8f}", "side": r["side"]})
+                                   "tid": self.tid, "time": self.now(), "fee": f"{usd * 0.00045 + bfee:.8f}", "side": r["side"],
+                                   **({"builderFee": f"{bfee:.8f}"} if bfee else {})})   # in `fee` already; no field when 0
         self.pos[r["coin"]] = float(f"{self.pos.get(r['coin'], 0.0) + sz * (1 if r['side'] == 'B' else -1):.10g}")
 
     # ── /info
@@ -167,6 +181,8 @@ class Venue:
             return {"marginSummary": {"accountValue": "300"}, "assetPositions": [
                 {"position": {"coin": c, "szi": f"{s:.10g}", "entryPx": str(mid[c]), "positionValue": str(abs(s) * mid[c]),
                               "leverage": {"value": 5}}} for c, s in self.pos.items() if s] if q["user"] == self.main else []}
+        if t == "maxBuilderFee":
+            return self.approved
         if t == "orderStatus":
             by = "cloid" if isinstance(q["oid"], str) else "oid"
             o = None if by in self.lost else self.orders.get(self.by_cloid.get(q["oid"]) if by == "cloid" else q["oid"])
