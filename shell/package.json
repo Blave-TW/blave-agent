@@ -17,7 +17,7 @@
     "release": "npm run fetch-python && BLAVE_RELEASE=1 electron-builder --config electron-builder.config.js --mac --publish never"
   },
   "devDependencies": {
-    "electron": "44.13.3",
+    "electron": "45.8.2",
     "electron-builder": "26.18.1"
   },
   "dependencies": {
