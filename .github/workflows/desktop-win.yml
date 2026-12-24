@@ -42,10 +42,16 @@ defaults:
 
 jobs:
   # 閘門測試跟 release.js 的「閘門測試」一模一樣(全部 check_shell_*.js + check_version_matrix_shell.js + check_tests_window_guard.js,除了 check_shell_paths.js;Electron 段落照跑),
-  # 加上兩支 Windows 語意的 Python 測試。放 mac runner 不放 Windows:這些測試在 POSIX 上假造 win32(check_local_daemon_windows.py
+  # 加上四支 Windows 語意的 Python 測試。放 mac runner 不放 Windows:這些測試在 POSIX 上假造 win32(check_local_daemon_windows.py
   # 還會 import 真的 fcntl 來比 POSIX 分支;check_shell_daemon.js 靠 symlink + chmod 000;Electron 測試經 node_modules/.bin/electron
   # 這個 sh shim 起 Electron),搬到 Windows 上跑等於半套 SKIP,不是更嚴。
+  # 分 4 份、各用一台 runner(一台跑完全部要 21 分鐘);開 Electron 的測試在同一台上仍是一支接一支。build 的 needs: test 等四份全過。
+  # 四份加起來 = 原本那一份、不漏不重複,由 tests/check_tests_window_guard.js 驗。改份數:shard 清單與 SHARDS 一起改
   test:
+    strategy:
+      fail-fast: false  # 一份紅了其他份照跑完,一次看到全部紅的
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: macos-15-intel  # arm64 runner 容量不足、12-15 連三次派不到機器;Intel 也跑得了這些 POSIX 測試
     timeout-minutes: 30
     steps:
@@ -93,23 +99,35 @@ jobs:
           BLAVE_TEST_PYTHON: ${{ steps.py.outputs.python-path }}
           BLAVE_TEST_WINDOW: "1"
           ELECTRON_ENABLE_STACK_DUMPING: "1"
+          SHARD: ${{ matrix.shard }}
+          SHARDS: "4"
         run: |
-          red=0
-          for t in tests/check_shell_*.js tests/check_version_matrix_shell.js tests/check_tests_window_guard.js; do
+          case "$SHARD/$SHARDS" in [1-9]/[1-9]) ;; *) echo "::error::SHARD=$SHARD SHARDS=$SHARDS 不對"; exit 1 ;; esac
+          [ "$SHARD" -le "$SHARDS" ] || { echo "::error::SHARD=$SHARD 超過 SHARDS=$SHARDS"; exit 1; }
+          files=$(printf '%s\n' tests/check_shell_*.js tests/check_version_matrix_shell.js tests/check_tests_window_guard.js \
+            tests/check_local_daemon_windows.py tests/check_local_env_windows.py tests/check_parent_watch_peek.py tests/check_runtime_atomic_file.py | LC_ALL=C sort)
+          # 最慢的幾支排最前面、輪流分,四份才差不多長(run 50975942997 量的)。只影響順序:跑哪些只看 files,這裡多寫少寫都不會漏
+          slow="search_verify_wait relay browser_e2e perf_no_jump sp_autotrade esc wf browser_verify browser_verify_outcome layout a1_save
+            local_ai_card browser_early_ready browser_auto_handback share_list codex_login"
+          order=$({ for s in $slow; do grep -xF "tests/check_shell_$s.js" <<<"$files" || true; done; printf '%s\n' "$files"; } | awk '!seen[$0]++')
+          red=0; i=0; ran=0
+          for t in $order; do
+            i=$((i + 1))
+            [ $(((i - 1) % SHARDS + 1)) -eq "$SHARD" ] || continue
             [ "$t" = tests/check_shell_paths.js ] && continue
             # 要讀 web repo 的 suggest_vectors.json(私有 repo,CI 拿不到);純 JS、跟平台無關,mac 的 release.js 有 web 樹會跑
             [ "$t" = tests/check_shell_suggest.js ] && { echo "::notice::$t 跳過:CI 沒有 web 樹"; continue; }
+            case "$t" in *.py) cmd=$BLAVE_TEST_PYTHON ;; *) cmd=node ;; esac
+            ran=$((ran + 1))
             echo "::group::$t"
-            if out=$(node "$t" 2>&1); then rc=0; else rc=$?; fi
+            if out=$("$cmd" "$t" 2>&1); then rc=0; else rc=$?; fi
             printf '%s\n' "$out"
             echo "::endgroup::"
             if [ "$rc" -ne 0 ]; then echo "::error::$t 沒過"; red=1
             elif grep -qF "SKIP (set BLAVE_TEST_WINDOW=1" <<<"$out"; then echo "::error::$t 的 Electron 那段沒跑到"; red=1; fi
           done
-          for t in tests/check_local_daemon_windows.py tests/check_local_env_windows.py tests/check_parent_watch_peek.py tests/check_runtime_atomic_file.py; do
-            echo "::group::$t"
-            if "$BLAVE_TEST_PYTHON" "$t"; then echo "::endgroup::"; else echo "::endgroup::"; echo "::error::$t 沒過"; red=1; fi
-          done
+          echo "第 $SHARD/$SHARDS 份跑了 $ran 支"
+          [ "$ran" -gt 0 ] || { echo "::error::這一份一支都沒跑"; red=1; }
           exit $red
 
   # 這個 job 沒有任何金鑰(npm ci 的相依在這裡跑,postinstall 寫 $GITHUB_ENV 也偷不到東西),產物只交給 artifact
