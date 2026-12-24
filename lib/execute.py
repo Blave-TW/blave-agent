@@ -1228,6 +1228,15 @@ def _not_numbers(reply, fields):
     return out
 
 
+def _add_leg_fields(venue_seen, placed):
+    """Sum the venue's own leg fields (venue_traits leg_fields, as lib.portfolio._venue_leg_fields) over an execution's
+    orders into venue_seen['leg_fields']; one order that does not say = the total is not known (None)."""
+    got = venue_seen.setdefault("leg_fields", {})
+    for k in venue_traits.get(venue_of(placed.get("exchange") or venue_seen["id"]), "leg_fields") or ():
+        v, so_far = placed.get(k), got.get(k, 0.0)
+        got[k] = None if v is None or so_far is None else round(so_far + float(v), 10)
+
+
 def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_seen,
                    why=None, contributors=None):
     """USD-denominated market slice via the venue wiring. fill_qty is returned
@@ -1286,6 +1295,7 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
         # the book gets the coins that moved (a spot buy's fee comes out of the coin)
         venue_seen["base"] = venue_seen.get("base", 0.0) + float(placed.get("book_qty", base))
         venue_seen["netted"] = venue_seen.get("netted", 0.0) + float(placed.get("netted_qty") or 0)
+        _add_leg_fields(venue_seen, placed)
         if placed.get("unit_cost"):
             venue_seen["book"] = True
         return {"fill_price": price,
@@ -1297,7 +1307,7 @@ def _make_slice_fn(symbol, asset_spec, reduce_only, exchange, side, stop, venue_
 def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors,
             style, filled_usd, vwap, aborted, below_min=False,
             already_reported=False, filled_base=None, writeoff=None, netted_qty=0.0,
-            halted=False):
+            halted=False, leg_fields=None):
     """Async completion: one orders.jsonl entry (the web 交易歷史 source of
     truth) mirroring the synchronous reconcile entry shape.
 
@@ -1375,6 +1385,7 @@ def _finish(symbol, signed_diff, asset_spec, reduce_only, exchange, contributors
             leg["netted_qty"] = min(float(netted_qty), float(filled_base))
         if vwap and reduce_only:
             leg["signed_diff"] = round((1 if signed_diff > 0 else -1) * filled_base * vwap, 2)
+    leg.update({k: v for k, v in (leg_fields or {}).items() if v is not None})
     entry = {
         "action": "BUY" if signed_diff > 0 else "SELL",
         "symbol": symbol,
@@ -1477,6 +1488,7 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                 base = float(placed.get("executed_qty") or 0)
                 venue_seen["base"] = venue_seen.get("base", 0.0) + float(placed.get("book_qty", base))
                 venue_seen["netted"] = venue_seen.get("netted", 0.0) + float(placed.get("netted_qty") or 0)
+                _add_leg_fields(venue_seen, placed)
                 usd = base * float(placed.get("unit_cost") or price)
                 if usd > 0:
                     vwap = (round(((vwap or 0) * filled + price * usd) / (filled + usd), 8)
@@ -1495,6 +1507,7 @@ def _twap_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                 already_reported=why.get("stop") == "error",
                 filled_base=venue_seen.get("base"), writeoff=venue_seen.get("writeoff"),
                 netted_qty=venue_seen.get("netted", 0.0),
+                leg_fields=venue_seen.get("leg_fields"),
                 halted=_TWAP_STOPS.get(why.get("stop"), False))
     except Exception as e:
         logging.error(f"[execute] {key} {style} crashed: {e}")
@@ -2012,6 +2025,7 @@ def _custom_thread(symbol, signed_diff, asset_spec, reduce_only, exchange,
                     contributors, style, filled, vwap, aborted or stop.is_set(),
                     filled_base=venue_seen.get("base"),
                     netted_qty=venue_seen.get("netted", 0.0),
+                    leg_fields=venue_seen.get("leg_fields"),
                     writeoff=venue_seen.get("writeoff"),
                     halted="order outcome unknown" if why.get("stop") == "unknown" else False)
             notify(f"Executor {module} done: {side.upper()} "

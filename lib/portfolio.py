@@ -33,7 +33,7 @@ venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
 
 def _venue_leg_fields(placed):
     """Fill fields a venue's orders.jsonl leg carries beyond the common ones: its venue_traits leg_fields
-    (Hyperliquid: builder_fee, USDC, spec hyperliquid §5.1 M8; a row without it reads as 0). None elsewhere."""
+    (Hyperliquid: builder_fee, USDC, spec hyperliquid §5.1 M8; a leg without it: not known). None elsewhere."""
     names = venue_traits.get(venue_of(placed.get('exchange')), "leg_fields") or ()
     return {k: placed[k] for k in names if placed.get(k) is not None}
 try:
