@@ -1,5 +1,5 @@
 """A close-all an exchange refused, the user told to close it there: what the account loses comes off the bot's book, up to
-all of it (lib/portfolio.settle_hand_closes; Wei 12-23). The TW brokers are in check_flatten_tw_parked_book.
+all of it (lib/portfolio.settle_hand_closes; Wei 12-23). The TW brokers are in _flatten_tw_parked_book.
 
 The real manager/flatten.py, portfolio.reconcile and venue_wiring on a fake Binance (tests/_flatten_world.py), no network."""
 import json

@@ -31,6 +31,8 @@ TAIL = 25
 
 # 先開跑最長的,長尾才不會全擠在最後。數字來自 2026-11-01 序列實測;順序舊了只是慢一點,不影響結果
 LONGEST = """
+check_flatten_tw_parked_book_capital.py check_flatten_tw_parked_book_president.py
+check_flatten_tw_parked_book_sinopac.py
 check_first_signal_fuzz.py check_president_lib.py check_self_ledger_qty.py
 check_version_matrix.py check_shell_relay.js check_shell_browser_verify_outcome.js
 check_paper_scenarios.py check_demo_routing.py check_twstock_bulk_fetch.py
