@@ -1,5 +1,5 @@
 // Hyperliquid 的 Blave 費,畫面這一側(renderer/trade.js):連接框的一句、設定 › 帳戶的〔Blave 費授權〕、總覽總權益卡正下方請一次。
-//   1. api 沒給、讀不到、舊 api、開關關著:三處都跟沒有這件事一樣
+//   1. api 沒給收費地址與費率、讀不到、舊 api:三處都跟沒有這件事一樣
 //   2. 請一次:什麼時候出、什麼時候先收起來;別家帳戶壞著不影響;同一個主錢包一條
 //   3. ✕:收得掉(進重畫的指紋)、記在 api、焦點
 //   4. 開過授權頁回來會重讀;換人清掉
@@ -40,7 +40,7 @@ const shown = async (o) => { const w = mk(o); await w.over(); return names(w); }
 
 (async () => {
   // ── 1 沒有這件事 ──
-  const NONE = [["preload 沒有這支", "none"], ["讀不到", null], ["IPC 丟錯", "throw"], ["開關關著", { on: false, accounts: [] }], ["形狀不對", { on: true }]];
+  const NONE = [["preload 沒有這支", "none"], ["讀不到", null], ["IPC 丟錯", "throw"], ["沒給收費地址與費率", { on: false, accounts: [] }], ["形狀不對", { on: true }]];
   for (const env of ["local", "cloud"]) for (const multi of [false, true]) {
     const base = mk({ env, multi, fee: "none" }), b0 = J(dump(await base.over()));
     ok(`1 ${env} ${multi ? "多帳戶" : "單帳戶"} 對照:總覽真的有畫東西`, b0.length > 500 && !b0.includes("hl-fee"));
@@ -157,6 +157,11 @@ const shown = async (o) => { const w = mk(o); await w.over(); return names(w); }
       ok(`5 ${env} 收費開了:一顆連結,不寫狀態;按了開同一頁、不算從邀請來`, p.kids.length === 1 && p.textContent === "tr.hl.feeLink" && J(w.calls.pop()) === J(["open", env, HL, false]) && J(w.feats) === J(["hl_fee_set"]), [w.calls, w.feats]);
       for (const [n, fee] of NONE.slice(0, 4)) { const [q, g] = at(fee, { env }); g(q.report, HL); await q.tick(); ok(`5 ${env} ${n}:沒有這一行`, g(q.report, HL) === null); } }
     const [w, f] = at(ON(row(HL, true)), { env: "cloud", member: true }); f(w.report, HL); await w.tick(); ok("5 團隊主機的成員:沒有這一行", f(w.report, HL) === null); }
+
+  // ── api 開關關著:清單照給、ask 全是 false ──
+  for (const env of ["local", "cloud"]) { const w = mk({ env, multi: true, fee: ON(row(HL, false, 0), row(A2, false, 1)) }); await w.over();
+    const at = w.run("(id) => trHlFeeRow(id)"); at(HL); await w.tick();
+    ok(`5 ${env} api 開關關著:兩個帳戶的設定都有連結(撤得了),總覽一個都不請、不記曝光`, [HL, A2].every((id) => { const p = at(id); return !!p && p.textContent === "tr.hl.feeLink"; }) && !w.asks().length && !w.feats.length, [names(w), w.feats]); }
 
   // ── 連接框 ──
   { const W = async (fee, cxf) => { const w = mk({ fee }), draw = () => { const b = new w.El("div"); w.run("(b, x) => { Object.assign(CXF, { env: 'local', venue: HYPERLIQUID, hl: false, acct: null, bound: false }, x); cxHlBody(b, {}, null); }")(b, cxf || {}); return b.kids.map((k) => k.textContent); }; draw(); await w.tick(); return draw(); };

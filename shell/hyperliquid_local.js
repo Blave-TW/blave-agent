@@ -304,8 +304,8 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVers
   // 上一次讀到的,照視角各一份:{ who, rows: { 帳戶 id: { main, net } } }。地址只留在這裡
   const feeSeen = { local: null, cloud: null };
   const feeOf = (env) => { const c = creds(), s = feeSeen[env]; return c && s && s.who === c.who ? s : null; };
-  /* 問 api 收費開了沒、哪些帳戶還沒同意。回 { on, accounts: [{ account, ask, g }] }(g 相同 = 同一個主錢包);
-     沒登入、連不上、舊 api、開關關著以外的任何怪形狀 = null,畫面當沒有這件事,不當成沒同意 */
+  /* 問 api 收費地址與費率、哪些帳戶要請他同意。回 { on, accounts: [{ account, ask, g }] }(g 相同 = 同一個主錢包);on 不等於
+     api 的開關開著:開關只決定要不要先同意、要不要請,關著時清單照給、ask 全是 false。沒登入、連不上、舊 api、怪形狀 = null,畫面當沒有這件事,不當成沒同意 */
   async function fee({ env, fresh }) {
     const c = creds(), hl = env === "local" ? (report() || {}).hl_addresses : null;
     if (!c || (env !== "local" && env !== "cloud")) return null;
