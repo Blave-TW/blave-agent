@@ -12,6 +12,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 - **有好幾個交易所帳戶的電腦版,永豐、群益、統一換得了金鑰、密碼與憑證(真錢;`runtime/sinopac_local._bind`、`sinopac_service.store`、`president_connect._account_step_check`、`command_listener.broker_account_check`)**:原本電腦版沒說是哪個帳戶,機器會拒絕,而且永豐的下單程式、憑證與統一的憑證檔在拒絕之前就先動了。現在先確認帳戶才動,拒絕就什麼都不變;電腦版在多帳戶時帶上那家自己的帳戶 id(`shell/daemon.js` `brokerAccount`)。之前沒換成、憑證不見的,更新後再換一次就會接回來。只有一個帳戶的機器照舊。測試 `tests/check_tw_rekey_multi.py`、`tests/check_shell_tw_accounts.js`。
 - **多帳戶解除連接這三家之後,電腦版一併丟掉自己存的帳密(`shell/main.js` `brokerUnbound`)**:只有一個帳戶時本來就會。選「平倉後解除」的,等真的解除了才丟。測試 `tests/check_shell_tw_accounts.js`。
+- **永豐、統一送單前的那幾秒按暫停,還沒送出的新倉與策略自己的平倉不再送出(真錢;workspace `lib/sinopac_worker.py` `_check_gates`、`lib/order_president.py`)**:原本只在開始處理那張單時看一次有沒有暫停。現在永豐讀完部位、送出前再看一次,市價單沒回覆要改用另一種價格重送前也看;統一等前一張單送完之後才看。用戶自己按的平倉照送。測試 `tests/check_sinopac_futures.py`、`tests/check_president_lib.py`、`tests/check_restart_stop_order_gate.py`。
 
 ## 1.1.207 — 2026-12-24
 
