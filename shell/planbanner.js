@@ -19,7 +19,7 @@ function item(a) {
   return { kind, level, stage, action, server: word(a.server), has_card: a.has_card === true,
     amount_twd: Number.isInteger(a.amount_twd) && a.amount_twd > 0 ? a.amount_twd : null, short_twd: pos(a.short_twd),
     paid_until: iso(a.paid_until), server_runs_until: iso(a.server_runs_until), grace_until: iso(a.grace_until), ended_at: iso(a.ended_at),
-    next_charge_source: word(a.next_charge_source), no_auto_payment: a.no_auto_payment === true };
+    next_charge_source: word(a.next_charge_source), no_auto_payment: a.no_auto_payment === true, restarts_on_payment: a.restarts_on_payment === true };
 }
 function interpret(r) {
   const b = r && r.status === 200 && r.body && typeof r.body === "object" && !Array.isArray(r.body) ? r.body : null;

@@ -5663,7 +5663,7 @@ function planPaint() {
                 acts: [view === "starting" && !slow ? btn("btn-fill", t("plan.starting"), null, true) : btn("btn-out", t("plan.recheck"), () => { planSince = Date.now(); acctCheck(); planPaint(); })] },   // 字跟著主機真的在啟動中(狀態列那格搬到 planStateOf)
     running:  { h: "pv.h.running", lead: "", rule: mo ? planRunRule(v) : t("pv.f.running", v),
                 acts: [mo ? (tOn && trialBtn()) || btn("btn-quiet", t("plan.manageStopped"), ext(planPayUrl())) : btn("btn-quiet", t("plan.manage"), ext(planWebUrl())), btn("btn-out", t("plan.switchCloud"), planToCloud)] },
-    stopped:  planStopKind() === "fail" ? { h: "pv.h.stopped.m", lead: v.gu ? t("pv.d.stopped.m", v) : t("pv.d.stopped.mNoNum"),
+    stopped:  planStopKind() === "fail" ? { h: typeof pbnRestarts === "function" && pbnRestarts() ? "pv.h.stopped.m" : "pbn.t.failStopped", lead: v.gu ? t("pv.d.stopped.m", v) : t("pv.d.stopped.mNoNum"),
                      acts: [btn("btn-quiet", t("plan.manageStopped"), ext(planPayUrl())), btn("btn-fill", t("plan.repay"), planRepay)] }
                  // 取消後到期被停:不會續約,寬限期滿刪機——講結束與刪機日,出口是網站恢復(api resume 會當場付一期)
                  : planStopKind() === "ended" ? { h: "pv.h.ended", lead: v.gu ? t("pv.d.ended", v) : t("pv.d.endedNoNum"),

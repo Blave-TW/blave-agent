@@ -65,8 +65,8 @@ function pbnCopy(a, now) {
   // 主機在跑、還在「付了就不受影響」的窗內:試用寬限看 server_runs_until,還沒到期的扣款失敗看 paid_until
   const until = stopped ? null : fpg ? runs : failed && !due ? paid : null;
   if (until != null && until > now) return { title: [title, {}], body: [[owes ? "b.payKeep" : "b.activateKeep", { d: until, p }], ["b.thenDelete", { x: grace }]] };
-  // 「就復機」只有一種情況是真的:扣款失敗、到期後被我們停機,付清會自動復機
-  const pay = !owes ? (a.action === "activate" ? "b.activateRestart" : "b.resumeRestart") : failed && stopped && due ? "b.payRestart" : "b.payOrTerm";
+  // 「就復機」只有一種情況是真的:扣款失敗、到期後被我們停機,付清會自動復機(api restarts_on_payment)。用戶自己停的、比方案高階的不會;舊 api 沒有這一欄,一樣不說
+  const pay = !owes ? (a.action === "activate" ? "b.activateRestart" : "b.resumeRestart") : failed && stopped && due && a.restarts_on_payment === true ? "b.payRestart" : "b.payOrTerm";
   return { title: [title, {}], body: (stopped ? [[byPlan ? "b.pos" : "b.posIdle", {}]] : []).concat([[pay, { d: grace, p }]]) };
 }
 /* 鈕字與去處只看後端回的 action;同一個 action 落在哪裡看 server。go:
@@ -127,6 +127,8 @@ function pbnParts(pair, now) {
     return { text: k[1] === "d" || k[1] === "x" ? pbnWhen(v[k[1]], now) : k[1] === "s" ? fxWallet(v.s, true) : Number(v.p).toLocaleString("en-US"), mono: true };
   }).filter((x) => x.text);
 }
+// 方案頁停機那格的標題也用:付清會不會把主機開回來,只有這一份知道;讀不到當不會
+function pbnRestarts() { return !!PBN.active && PBN.active.restarts_on_payment === true; }
 function pbnDismissedMap(now) {
   let m = {};
   try { m = JSON.parse(lsGet(PBN_LS_KEY)) || {}; } catch (_) { m = {}; }

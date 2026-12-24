@@ -22,7 +22,7 @@ const NOW = Date.UTC(2026, 11, 1, 2, 0);   // 台北 12/01 10:00
 const at = (mo, d, h, mi) => new Date(Date.UTC(2026, mo - 1, d, h - 8, mi || 0)).toISOString().replace(/\.\d{3}Z$/, "Z");
 const base = (x) => Object.assign({ kind: "charge_failed", level: "P1", stage: "d1", action: "update_card", server: "stopped", has_card: true, amount_twd: 1440, next_tier: "linux_starter",
   next_cycle: "monthly", short_twd: null, reason_code: "DECLINED", fail_action: "replace_card", paid_until: at(12, 1, 9), server_runs_until: null, grace_until: at(12, 8, 9), ended_at: null,
-  next_charge_source: null, no_auto_payment: null }, x);
+  next_charge_source: null, no_auto_payment: null, restarts_on_payment: true }, x);
 const S = {
   failStopped: base({}),
   failNoCard: base({ has_card: false, action: "pay_due_usdt", short_twd: 1440 }),
@@ -116,7 +116,7 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
     ok("打 /oauth/desktop/plan/banner,body 只有 token 與 app_secret", m.sent.length === 1 && m.sent[0][0] === "https://api.test/oauth/desktop/plan/banner" && ENDPOINT === "/oauth/desktop/plan/banner"
       && J(m.sent[0][1]) === '{"token":"acct-A","app_secret":"appsec-A"}', m.sent);
     ok("200:ok 真、active 只留畫面要的欄位(reason_code、fail_action、next_tier 不過 IPC)", r.ok === true && r.active.kind === "charge_failed" && r.active.amount_twd === 1440 && r.active.grace_until === S.failStopped.grace_until
-      && J(Object.keys(r.active).sort()) === J(["action", "amount_twd", "ended_at", "grace_until", "has_card", "kind", "level", "next_charge_source", "no_auto_payment", "paid_until", "server", "server_runs_until", "short_twd", "stage"]), r);
+      && J(Object.keys(r.active).sort()) === J(["action", "amount_twd", "ended_at", "grace_until", "has_card", "kind", "level", "next_charge_source", "no_auto_payment", "paid_until", "restarts_on_payment", "server", "server_runs_until", "short_twd", "stage"]), r);
     await m.h.read(false); m.tick(HOLD_MS - 1); await m.h.read(false);
     ok("15 秒內重複讀用上一次的答案(回前景連續觸發不重打)", m.sent.length === 1 && HOLD_MS === 15000);
     await m.h.read(true);
@@ -152,6 +152,10 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
   const same = (name, got, want) => ok(name, N(got) === N(want), got);
   same("扣款失敗、到期後被方案停機(有卡):標題掛「主機已停機」、多寫部位、付清就復機", Z(S.failStopped), { title: "扣款失敗，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付清 1,440 TWD 就復機，逾期終止主機、清除策略與資料。", btn: "更新付款方式" });
   same("…en 同網頁那一句(machine／terminated;刷卡那一筆寫 TWD,接手訂價的換算括號)", E(S.failStopped), { title: "Payment Failed, Machine Stopped", body: "Positions on the exchange stay open. Pay 1,440 TWD (about 48 USD) by 12/08 09:00 to restart the machine, or it's terminated, erasing strategies and data.", btn: "Update Payment Method" });
+  for (const r of [false, undefined, "true"]) same("付清不會自動開機、舊 api 沒有這一欄(restarts_on_payment " + r + "):期限與金額照講,不說復機",
+    [Z(base({ restarts_on_payment: r })), E(base({ restarts_on_payment: r })).body], [{ title: "扣款失敗，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付清 1,440 TWD，逾期終止主機、清除策略與資料。", btn: "更新付款方式" },
+      "Positions on the exchange stay open. Pay 1,440 TWD (about 48 USD) by 12/08 09:00, or the machine is terminated, erasing strategies and data."]);
+  ok("主行程只認布林 true", ["true", 1, null].every((v) => interpret({ status: 200, body: { active: base({ restarts_on_payment: v }) } }).active.restarts_on_payment === false) && interpret({ status: 200, body: { active: base({}) } }).active.restarts_on_payment === true);
   same("沒卡、已到期:標題換「到期未付」、鈕「用 USDT 付清」", Z(S.failNoCard), { title: "方案到期未付，主機已停機", body: "交易所上的部位不會自動平倉。12/08 09:00 前付清 1,440 TWD 就復機，逾期終止主機、清除策略與資料。", btn: "用 USDT 付清" });
   same("沒卡、還沒到期:鈕是「用 USDT 儲值」(網站方案卡這時沒有付清那顆)", [Z(S.failNoCardEarly).btn, E(S.failNoCardEarly).btn, Z(S.failNoCardEarly).title], ["用 USDT 儲值", "Top Up with USDT", "扣款失敗"]);
   same("還沒到期就失敗、主機在跑:到期前付清主機照跑,再講逾期停機與終止時刻", Z(S.failRunning), { title: "扣款失敗", body: "12/03 09:00 前付清 1,440 TWD，主機照跑。逾期停機，12/10 09:00 終止主機。", btn: "更新付款方式" });
@@ -235,11 +239,11 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
       let n = 0; const bad = [];
       for (const kind of zh.M.PBN_KINDS.concat(["nope"])) for (const server of ["running", "starting", "stopped", "terminated", "none", "odd"]) for (const action of zh.M.PBN_ACTIONS) for (const level of ["P1", "P2"])
         for (const [paid, grace, runs] of [[at(12, 3, 9), at(12, 10, 9), null], [at(11, 30, 9), at(12, 7, 9), null], [at(11, 20, 9), at(11, 30, 9), null], [at(11, 30, 9), at(12, 14, 9), at(12, 7, 9)], [at(11, 20, 9), at(12, 7, 9), at(11, 30, 9)]])
-          for (const has_card of [true, false]) for (const stage of ["1d", "d4"]) for (const src of ["card", "none"]) {
-            const a = base({ kind, server, action, level, stage, has_card, paid_until: paid, grace_until: grace, server_runs_until: runs, ended_at: at(11, 28, 9), short_twd: 588, next_charge_source: src, no_auto_payment: false });
+          for (const has_card of [true, false]) for (const stage of ["1d", "d4"]) for (const src of ["card", "none"]) for (const restarts of [true, false]) {
+            const a = base({ restarts_on_payment: restarts, kind, server, action, level, stage, has_card, paid_until: paid, grace_until: grace, server_runs_until: runs, ended_at: at(11, 28, 9), short_twd: 588, next_charge_source: src, no_auto_payment: false });
             const wv = wsb.window.PlanBanner.view(a, NOW), mine = zh.M.pbnView(a, NOW, true);
             const want = wv ? J([[key(wv.title[0]), wv.title[1]], wv.body.map((b) => [key(b[0]), b[1]]), btn(wv.label), goOf(wv, a), wv.dismissible, wv.crit, wv.fp]) : "null";
-            n++; if (shape(mine) !== want && bad.length < 5) bad.push([kind, server, action, paid, grace, runs, want, shape(mine)]); }
+            n++; if (shape(mine) !== want && bad.length < 5) bad.push([kind, server, action, restarts, paid, grace, runs, want, shape(mine)]); }
       ok("與網頁 plan_banner.js 的 view() 逐格相同(" + n + " 組輸入:kind × server × action × 級別 × 時刻 × 有沒有卡)", n > 20000 && bad.length === 0, bad); } }
 
   /* ── 4. 畫面 ── */

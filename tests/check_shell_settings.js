@@ -1182,6 +1182,8 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     const so = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", failing: true, paid_until: PAST } });
     ok("方案制扣款失敗停機:「已停機 · 方案未付款」、講刪機日期;鈕 = 前往網頁管理(方案頁)+〔重新付款〕,不出「前往儲值」",
       /plan\.st\.stoppedPlan/.test(so.st) && /^pv\.d\.stopped\.m\{/.test(so.lead) && JSON.stringify(so.acts.map((x) => x[1])) === JSON.stringify(["plan.manageStopped", "plan.repay"]) && !/plan\.addCredit/.test(so.texts));
+    ok("…「主機就開回來」只在橫幅那份資料說付清會開機時講(pbnRestarts);讀不到或不會,標題只講扣款失敗、主機已停機", /pbn\.t\.failStopped/.test(so.texts) && !/pv\.h\.stopped\.m/.test(so.texts)
+      && /h: typeof pbnRestarts === "function" && pbnRestarts\(\) \? "pv\.h\.stopped\.m" : "pbn\.t\.failStopped", lead:/.test(src));
     const en = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", failing: false, cancel_at_period_end: true, paid_until: PAST } });
     ok("已取消、到期停機:「方案已結束」、講哪天刪機;鈕〔到網站恢復方案〕;不講照常續約", /plan\.st\.ended/.test(en.st) && /^pv\.d\.ended\{/.test(en.lead)
       && JSON.stringify(en.acts.map((x) => x[1])) === JSON.stringify(["plan.resumeWeb"]) && !/stopped\.mOk|續約/.test(en.texts));
