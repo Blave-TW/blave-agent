@@ -88,6 +88,7 @@ function teamReset() {
   TEAM.gen++; TEAM.eligible = null; TEAM.data = null; TEAM.usage = null; TEAM.readErr = null; TEAM.refused = null; TEAM.msg = null; TEAM.copied = false;
   TEAM.inflight = false; TEAM.failAt = 0; TEAM.askN = 0; TEAM.audit = { open: false, data: null, err: false, busy: false };
   TEAM_BAL.state = null; TEAM_ERR.text = null; TEAM_ERR.refusal = null;
+  if (typeof trHlFeeReset === "function") trHlFeeReset();
   teamCatPaint();
   teamPaint();
 }

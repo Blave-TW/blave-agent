@@ -12,6 +12,8 @@ const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const SEAL_INFO = "blave-hl-seal-v1", SEAL_AAD = "blave-hl-v1";   // = runtime/hyperliquid_connect._SEAL_INFO / _SEAL_AAD
 const SEALED_MAX = 8, SEALED_MAX_CHARS = 4096;                    // = 同檔同名
 const LOCAL_ENDPOINT = "/oauth/desktop/hyperliquid/pending", CLOUD_ENDPOINT = "/oauth/desktop/hyperliquid/connect";
+const FEE_ENDPOINT = "/oauth/desktop/hyperliquid/fee", FEE_RATE = "0.02%";   // Blave 費(spec §6.3b);畫面的字寫死 0.02%,api 給別的費率就當沒有
+const FEE_WAIT_MS = 3000, FEE_AGAIN_MS = 1000;   // 開授權頁前等 api 收下地址最多這麼久;開了一頁之後這麼久內不再開第二頁
 const ADDR_RE = /^0x[0-9a-f]{40}$/, SECRET_RE = /^0x[0-9a-f]{64}$/, PID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const ACCOUNT_RE = /^hyperliquid(?:__a[0-9]{1,3})?$/, B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const POLL_MS = 10000;                 // 只問本機 daemon;它自己每 STATUS_EVERY_S(30 秒)才問一次 Hyperliquid,中間直接回 pending
@@ -26,6 +28,8 @@ const REPORT_TRIES = 6;
 
 // 簽章頁(web):網址只帶 pending_id 與網路;地址由 api 照登入的人給,頁面要登入同一個 Blave 帳號
 const signUrl = (f) => "https://blave.org/agent/" + (f.lang === "zh" ? "zh" : "en") + "/hyperliquid/connect?p=" + encodeURIComponent(f.pid) + "&net=" + f.net;
+// 同一頁的另一個入口:沒有待簽列,只管 Blave 費的同意與撤銷。網址一樣不帶地址;acct = 帳戶 id,頁面先畫那一個;from=ask = 從總覽那條邀請來的
+const feeUrl = (f) => "https://blave.org/agent/" + (f.lang === "zh" ? "zh" : "en") + "/hyperliquid/connect?fee=1&net=" + f.net + (f.local ? "&local=1" : "") + "&acct=" + f.account + (f.ask ? "&from=ask" : "");
 const deriveKey = (secret) => crypto.createHmac("sha256", secret).update(SEAL_INFO).digest();
 function sealFor(secret, obj) {
   const nonce = crypto.randomBytes(12), c = crypto.createCipheriv("aes-256-gcm", deriveKey(secret), nonce);
@@ -60,7 +64,7 @@ function codeOf(r) {
   return m ? m[1] : "UNKNOWN";
 }
 
-function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVersion = null, open, canAdd = async () => false, now = Date.now, pollMs = POLL_MS, log = () => {} }) {
+function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVersion = null, open, canAdd = async () => false, now = Date.now, pollMs = POLL_MS, feeWaitMs = FEE_WAIT_MS, log = () => {} }) {
   const file = path.join(userData, "hyperliquid.bin");
   let flow = null, cloud = null, seq = 0, cloudSeq = 0;
   let hand = { started: null, took: new Set(), tries: new Map(), at: -Infinity }, handing = false;   // 這次啟動的 daemon 收下了哪幾把
@@ -296,6 +300,54 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVers
   // 這台電腦那一條走到哪(雲端的結果在簽章頁與主機回報)。畫面拿得到的只有這幾個(name = API 錢包的名字,被拒時講要撤哪一把):沒有地址、pending_id
   const state = () => (flow ? { phase: flow.phase === "gate" ? "idle" : flow.phase, code: flow.code, account: flow.bound, name: flow.name } : { phase: "idle", code: null, account: null });
 
+  // ── Blave 費(spec §6.3b)──
+  // 上一次讀到的,照視角各一份:{ who, rows: { 帳戶 id: { main, net } } }。地址只留在這裡
+  const feeSeen = { local: null, cloud: null };
+  const feeOf = (env) => { const c = creds(), s = feeSeen[env]; return c && s && s.who === c.who ? s : null; };
+  /* 問 api 收費開了沒、哪些帳戶還沒同意。回 { on, accounts: [{ account, ask, g }] }(g 相同 = 同一個主錢包);
+     沒登入、連不上、舊 api、開關關著以外的任何怪形狀 = null,畫面當沒有這件事,不當成沒同意 */
+  async function fee({ env, fresh }) {
+    const c = creds(), hl = env === "local" ? (report() || {}).hl_addresses : null;
+    if (!c || (env !== "local" && env !== "cloud")) return null;
+    const mine = !!hl && typeof hl === "object";
+    const r = await api(FEE_ENDPOINT, Object.assign({}, mine ? { hl_addresses: hl } : {}, fresh === true ? { fresh: true } : {})), now2 = creds();
+    if (r.status !== 200 || !Array.isArray(r.body.accounts) || !now2 || now2.who !== c.who) return null;
+    const b = r.body.builder_fee, on = !!b && typeof b === "object" && ADDR_RE.test(String(b.address)) && b.max_fee_rate === FEE_RATE, rows = {}, mains = [], accounts = [];
+    if (on) r.body.accounts.forEach((a) => {
+      if (!a || a.place !== env || !ACCOUNT_RE.test(String(a.account)) || !ADDR_RE.test(String(a.main)) || rows[a.account]) return;
+      rows[a.account] = { main: a.main, net: a.network === "testnet" ? "testnet" : "mainnet" };
+      if (mains.indexOf(a.main) < 0) mains.push(a.main);
+      accounts.push({ account: a.account, ask: a.ask === true, g: mains.indexOf(a.main) });
+    });
+    feeSeen[env] = { who: c.who, rows };
+    return { on, accounts };
+  }
+  /* 〔Blave 費授權〕:開簽章頁。簽章頁靠 api 記著的地址認這台電腦的錢包,所以每次開頁前都交一次(別台電腦可能交過別的)。
+     最多等 feeWaitMs;交不出去、等不到也照開,頁面自己會講。等的時候與剛開完那一下再按不算,回 false */
+  let paging = false, pagedAt = -Infinity;
+  async function feePage({ env, account, ask, lang }) {
+    if ((env !== "local" && env !== "cloud") || !ACCOUNT_RE.test(String(account)) || !creds()) return false;
+    if (paging || Math.abs(now() - pagedAt) < FEE_AGAIN_MS) return false;
+    const local = env === "local";
+    if (local) {
+      let tm = null; paging = true;
+      try { await Promise.race([fee({ env }).catch(() => null), new Promise((ok) => { tm = setTimeout(ok, feeWaitMs); })]); } finally { clearTimeout(tm); paging = false; }
+    }
+    const row = (feeOf(env) || { rows: {} }).rows[account], net = row ? row.net : local && ((report() || {}).hl_addresses || {}).network === "testnet" ? "testnet" : "mainnet";
+    pagedAt = now(); open(feeUrl({ lang, net, local, account, ask: ask === true })); return true;
+  }
+  // 邀請上的 ✕:照主錢包記,網頁也不再出。false = 沒存到,下次開 app 再出。api 是讀出來、加一筆、寫回去,所以連著關兩條時一個回來才送下一個
+  let feeQueue = Promise.resolve();
+  async function feeDismiss({ env, account }) {
+    const seen = feeOf(env), row = seen && seen.rows[account]; if (!row) return false;
+    const mine = feeQueue.then(async () => {
+      const c = creds(); if (!c || c.who !== seen.who) return false;   // 排隊時換了人:不記到別人名下
+      const r = await api(FEE_ENDPOINT, { dismiss: row.main });
+      return r.status === 200 && r.body.ok === true;
+    });
+    feeQueue = mine.catch(() => {}); return mine;
+  }
+
   // ── daemon 重起後補交 ──
   // 回報的 hl_addresses.accounts → { agent: 帳戶 id }
   function listed(r) {
@@ -370,7 +422,7 @@ function createHyperliquid({ userData, seal, host, post, apiBase, creds, appVers
     return { code };
   }
 
-  return { connect, reopen, state, resync, forget, keyLost: () => [...new Set(lost.values())].sort(), _load: load, _save: save, _flow: () => flow };
+  return { connect, reopen, state, fee, feePage, feeDismiss, resync, forget, keyLost: () => [...new Set(lost.values())].sort(), _load: load, _save: save, _flow: () => flow };
 }
 
-module.exports = { createHyperliquid, argsOk, sealFor, openFor, codeOf, signUrl, ACCOUNT_RE, SEALED_MAX, SEAL_INFO, SEAL_AAD, LOCAL_ENDPOINT, CLOUD_ENDPOINT };
+module.exports = { createHyperliquid, argsOk, sealFor, openFor, codeOf, signUrl, feeUrl, ACCOUNT_RE, SEALED_MAX, SEAL_INFO, SEAL_AAD, LOCAL_ENDPOINT, CLOUD_ENDPOINT, FEE_ENDPOINT };

@@ -8582,7 +8582,7 @@ function trAcctRows(r) {
       btn("tr.unbind", "macct-ub-", (b) => trAcctUnbind(b, a));
       li.appendChild(acts);
     }
-    const hw = trHlRow(r, a.id); if (hw) { const w = trEl("div", "macct-sub"); w.appendChild(hw); li.appendChild(w); }
+    const hw = trHlRow(r, a.id); if (hw) { const w = trEl("div", "macct-sub"), fr = trHlFeeRow(a.id); w.appendChild(hw); if (fr) w.appendChild(fr); li.appendChild(w); }
     const said = trAcctSay(TR, a.id), errTx = said ? trStopText(said, said.text, a) : "";
     if (errTx) { const er = trEl("p", "pf-note err macct-err", errTx); er.setAttribute("role", "alert"); li.appendChild(er); }
     ul.appendChild(li);
@@ -8698,7 +8698,119 @@ function trHlRow(r, id) {
   p.append(trEl("span", "", t("tr.hl.wallet")), v);
   return p;
 }
-const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlBtnKey(r, id, Date.now())]);
+const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlBtnKey(r, id, Date.now()), trHlFeeOn()]);
+/* ── Hyperliquid 的 Blave 費(設計 hl-fee-consent §3、§3.1;spec §6.3b)──
+   on = 收費開了;rows = 剛讀到的帳戶(ask = 還沒同意、沒關掉過;g 相同 = 同一個主錢包)。讀不到、舊 api、開關關著:rows 空的,什麼都不出。
+   shut = 這次開 app 按過 ✕ 的帳戶。沒綁 Hyperliquid、連接框也沒選它的人不會打這支 */
+const TR_HL_FEE = {}, TR_HL_FEE_EVERY = 600000, TR_HL_FEE_SOON = 60000, TR_HL_FEE_BACK = 15000, TR_HL_FEE_X = 300;
+let trHlFeeGen = 0, trHlFeeHooked = false;
+function trHlFeeReset() { trHlFeeGen++; Object.keys(TR_HL_FEE).forEach((k) => delete TR_HL_FEE[k]); }   // 換人、登出(team.js teamReset)
+function trHlFeeOf(env) {
+  const own = trOwnerEp(TR_BAGS[env]); let e = TR_HL_FEE[env];
+  if (!e || e.own !== own) e = TR_HL_FEE[env] = { own, at: 0, ok: false, on: false, rows: [], busy: false, again: false, page: 0, shut: {}, shutAt: 0, shown: false };
+  return e;
+}
+// 開過授權頁的十分鐘內:回到這裡就重讀(fresh = 請 api 重問 Hyperliquid,不用它記著的答案)
+const trHlFeeWaits = (e) => e.page > 0 && Date.now() - e.page < TR_HL_FEE_EVERY;
+function trHlFeeLoad(env, e) {
+  if (e.busy || !HL_ON || typeof window.blave.hlFee !== "function") return;
+  const gen = trHlFeeGen; e.busy = true;
+  Promise.resolve().then(() => window.blave.hlFee(env, trHlFeeWaits(e))).catch(() => null).then((b) => {
+    e.busy = false; e.at = e.again ? 0 : Date.now(); e.again = false; if (gen !== trHlFeeGen || TR_HL_FEE[env] !== e) return;
+    e.ok = !!b && typeof b === "object" && Array.isArray(b.accounts);
+    if (e.ok) e.on = b.on === true;   // 這次沒讀到:連結照上一次的,邀請收起來
+    e.rows = e.ok && e.on ? b.accounts : [];
+    if (!e.rows.some((x) => x.ask)) e.page = 0;
+    if (TR.open && TR.view === "tr") trPaint();
+    if (!$("cx-scrim").hidden) cxModalPaint();
+  });
+}
+function trHlFee(env) {
+  const e = trHlFeeOf(env);
+  if (!trHlFeeHooked) { trHlFeeHooked = true; window.addEventListener("focus", () => { const x = TR_HL_FEE[ENV.cur]; if (x && trHlFeeWaits(x) && Date.now() - x.at > TR_HL_FEE_BACK) trHlFeeLoad(ENV.cur, x); }); }
+  if (Date.now() - e.at > (e.ok && !trHlFeeWaits(e) ? TR_HL_FEE_EVERY : TR_HL_FEE_SOON)) trHlFeeLoad(env, e);
+  return e;
+}
+const trHlFeeMember = () => TR.env === "cloud" && typeof teamCloudMember === "function" && teamCloudMember(TR.st);   // 團隊主機:只有建立者看得到
+function trHlFeeOn() { return !trHlFeeMember() && trHlFee(TR.env).on; }
+// 有兩個以上的 Hyperliquid 帳戶:讀屏要分得出是哪一個,鈕名後面接帳戶名;只有一個就照鈕名
+function trHlFeeAria(btn, id) {
+  const hl = trAcctList(trReport() || {}, (v) => trVenueLabel(v, true)).filter((a) => a.venue === HYPERLIQUID), a = hl.length > 1 ? hl.find((x) => x.id === id) : null;
+  return a ? t("macct.rowAria", { btn, name: a.name }) : btn;
+}
+function trHlFeeLink(id, ask) {
+  const tx = t("tr.hl.feeLink"), b = trEl("button", "btn-quiet ph-web hl-fee-ln", tx), say = trHlFeeAria(tx, id); b.type = "button"; b.append(libExtIcon());
+  if (say !== tx) b.setAttribute("aria-label", say);
+  if (ask) b.dataset.fk = "hlfee-go:" + id;   // 總覽重畫後找回同一顆
+  b.addEventListener("click", () => {
+    const env = TR.env; trHlFeeOf(env).page = Date.now();
+    // false = 連按的那一下,沒有多開一頁
+    Promise.resolve(window.blave.hlFeeOpen(env, id, ask)).then((ok) => { if (ok) trackFeature(ask ? "hl_fee_open" : "hl_fee_set"); }).catch(() => {});
+  });
+  return b;
+}
+/* 關掉一條之後,另一個視角記著的答案也舊了(同一個主錢包兩邊都會有):邀請先收起來,api 記好後下一次畫到就重讀 */
+function trHlFeeOther(env, done) {
+  const o = TR_HL_FEE[env === "cloud" ? "local" : "cloud"]; if (!o) return;
+  o.rows = []; if (done) { o.at = 0; o.again = o.busy; }
+}
+// 設定 › 帳戶「API 錢包 … 到期」底下那一行;收費沒開就沒有
+function trHlFeeRow(id) { if (!trHlFeeOn()) return null; const p = trEl("p", "pf-note hl-fee-row"); p.appendChild(trHlFeeLink(id, false)); return p; }
+/* 頁首有沒有事(紅字、原因句、要更新、整台讀不到、回報停了、正在啟停)。多帳戶看著全部時頁首只寫整台的;
+   切換器旁那顆紅點不能看:任何一個帳戶壞了都會亮 */
+function trHlFeeHeadOk(r) {
+  const st = TR.st || {}, now = Date.now(), h = r.halt || {}, cloud = TR.env === "cloud", c = (cloud && st.cloud) || {};
+  if (!st.alive || trHostDown(st, now) || (cloud && (envCloudKind(st) !== "running" || c.transient || c.stale || trOwnPausedText(TR)))) return false;
+  if ((TR.alertText && TR.alertSrc !== "cmd") || trHeadAlert(TR) || trSlot(TR, null)) return false;
+  if (h.halted && !trHaltByUser(h)) return false;
+  if (trMulti(r)) return true;   // 帳戶自己的在 trHlFeeAcctOk
+  const state = envHeadState(st, now), p = trHeadParts(state, trZNow(state));
+  if (p.fail || p.bad || p.read) return false;
+  if (p.top === t("tr.s.on") || p.top === t("tr.s.off")) return true;
+  return state === "halted" && p.top === t("tr.halted") && !!trHeadSimple(r, TR.acctDone, null) && !trAcctAsk(r) && !trCloseLeft(r);
+}
+// 這個 Hyperliquid 帳戶自己有沒有事。row = 帳戶表那一列(單帳戶沒有)
+function trHlFeeAcctOk(r, id, row) {
+  const w = trHlRowState(r, id);
+  if (!w || w.kind !== "ok" || (TR.ub && (!trMulti(r) || TR.ub.id === id))) return false;
+  if (!trMulti(r)) return true;
+  const a = (r.trade_accounts || []).find((x) => x && x.id === id), lens = trAcctLens(r, id);
+  return !!row && !!a && !!lens && ["run", "hollow", "grey"].indexOf(row.dot) >= 0 && !row.err && !row.why && row.act !== "confirm" && !trHaltUnexplained(a.halt).length && !trCloseLeft(lens);
+}
+// 要出哪幾條:[{ id, name }]。一個主錢包一條;它底下任何一個帳戶有事就收;看著一個帳戶時只出那個帳戶的
+function trHlFeeAsks(r) {
+  const multi = trMulti(r), list = multi ? trAcctList(r, (v) => trVenueLabel(v, true)) : trVenueIds(r).map((id) => ({ id, venue: id, name: trVenueLabel(id, true) }));
+  const hl = list.filter((a) => a.venue === HYPERLIQUID); if (!hl.length || trHlFeeMember()) return [];
+  const e = trHlFee(TR.env), sc = multi ? trScopeAcct(r) : null; if (!e.rows.some((x) => x.ask) || !trHlFeeHeadOk(r)) return [];
+  const rows = multi ? trAcctTblRows(r) : [], g = (id) => (e.rows.find((x) => x.account === id) || {}).g, done = {}, out = [];
+  hl.forEach((a) => {
+    const k = g(a.id); if (k === undefined || done[k] || (sc && sc.id !== a.id)) return;
+    done[k] = true;
+    const same = hl.filter((x) => g(x.id) === k), ids = same.map((x) => x.id);
+    if (!e.rows.some((x) => x.g === k && x.ask) || e.rows.some((x) => x.g === k && e.shut[x.account]) || !ids.every((id) => trHlFeeAcctOk(r, id, rows.find((x) => x.id === id)))) return;
+    out.push({ id: a.id, name: a.name });
+  });
+  return out;
+}
+function trHlFeeBox(asks) {
+  const box = trEl("div", "hl-fee-asks"), env = TR.env, e = trHlFeeOf(env);
+  asks.forEach((a) => {
+    const row = trEl("div", "hl-fee-ask"), nm = trEl("span", "nm", a.name), x = trEl("button", "ph-notice-x"), NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+    nm.title = a.name; svg.setAttribute("class", "ic"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); p.setAttribute("d", "M18 6 6 18M6 6l12 12"); svg.appendChild(p);
+    x.type = "button"; x.title = t("tr.hl.feeAskX"); x.setAttribute("aria-label", trHlFeeAria(t("tr.hl.feeAskX"), a.id)); x.dataset.fk = "hlfee-x:" + a.id; x.appendChild(svg);
+    x.addEventListener("click", () => {
+      if (Math.abs(Date.now() - e.shutAt) < TR_HL_FEE_X) return;   // 剛關掉一條,下一條補到同一個位置:連點的第二下不算
+      const at = [...$("tr-over").querySelectorAll(".hl-fee-ask")].indexOf(row);
+      trackFeature("hl_fee_close"); e.shut[a.id] = true; e.shutAt = Date.now(); trHlFeeOther(env, false);   // 沒存到也先收:下次開 app 再出,不跳錯誤
+      Promise.resolve(window.blave.hlFeeDismiss(env, a.id)).catch(() => {}).then(() => trHlFeeOther(env, true));
+      trPaint();
+      const next = [...$("tr-over").querySelectorAll(".hl-fee-ask")][at]; (next ? next.querySelector(".ph-notice-x") : $("tr-h")).focus();
+    });
+    row.append(nm, trEl("span", "tx", t("tr.hl.feeAsk")), trHlFeeLink(a.id, true), x); box.appendChild(row);
+  });
+  if (!e.shown) { e.shown = true; trackFeature("hl_fee_shown"); }
+  return box;
+}
 /* 自動暫停講了 API 錢包的原因,或這台電腦找不到私鑰(那時不會暫停,狀態句另講):頁首主鈕左邊接同一顆〔續期〕／〔重新連接〕／〔換錢包〕(位置同〔重新登入〕;換好錢包、還沒按〔啟動下單〕就不出)。選了帳戶看那個帳戶的暫停,沒選看整機的 */
 function trPaintHlBtn(state) {
   const r = trReport() || {}, sc = trScopeHeadAcct(), id = sc ? sc.id : trHlHaltId(r.halt && r.halt.reason) || trHlLostHere(r), bad = trHlLost().indexOf(id) >= 0, a = trAcctList(r, (v) => trVenueLabel(v, true)).find((x) => x.id === id) || null;
@@ -8837,7 +8949,7 @@ function trPaintSet() {
     else sub.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
   }
   if (TR.cx.err) sub.appendChild(errLine(TR.cx.err));
-  if (!listed) { const hw = trHlRow(r, id); if (hw) sub.appendChild(hw); }   // 多帳戶在 trAcctRows 掛
+  if (!listed) { const hw = trHlRow(r, id); if (hw) { sub.appendChild(hw); const fr = trHlFeeRow(id); if (fr) sub.appendChild(fr); } }   // 多帳戶在 trAcctRows 掛
   if (pend) (listed ? g1 : sub).appendChild(trEl("p", listed ? "pfs-note" : "pf-note", t("tr.cloud.pendRow")));   // 送出的不一定是原本那個帳戶:多帳戶掛卡片下
   // 關掉框之後才停住:頁面要講,不然鈕從「平倉中…」變回〔解除綁定〕像什麼都沒發生(設計稽核 S3;web 同一句、同一個位置)
   if (!TR.unbinding && TR.ub && TR.ub.state === "fail") {
@@ -9337,7 +9449,8 @@ function trPaintOver() {
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
   const tbl = trMulti(r) && !trScopeAcct(r) ? trAcctTblRows(r) : null;
   const one = trMulti(r) && !!trScopeAcct(r);
-  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), trExpiredSig(), trCloseFactSig(), r.events, r.order_errors, (Array.isArray(r.order_errors) ? r.order_errors : []).map(trCloseRowGone), z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name])];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
+  const fee = trHlFeeAsks(r);
+  const data = [TR.env, trOvEquity(), one && TR.scope, trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve && { ...TR.ov.curve, now: trOvNow(trCurvePoints()) }, TR.ov.curveErr, TR.ov.total, TR.ov.perf, TR.ov.perfErr, TR.ov.gate, TR.ov.more, TR.ov.flOpen, TR.ov.sel, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, (r.trade_accounts || []).map((a) => trHaltUnexplained(a && a.halt)), trExpiredSig(), trCloseFactSig(), r.events, r.order_errors, (Array.isArray(r.order_errors) ? r.order_errors : []).map(trCloseRowGone), z, r.states, tbl, trAcctList(r).map((a) => [a.id, a.name]), fee];   // now 每分鐘換時間:沒畫到就不進指紋,免得整片白白重建;帳戶名:改名後出入金的字要跟著換
   if (!trShould("over", box, data)) return;
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
@@ -9345,6 +9458,7 @@ function trPaintOver() {
   box.textContent = "";
   if (tbl) box.appendChild(trAcctTbl(tbl));   // 多帳戶、全部帳戶:最上面一張帳戶表
   box.appendChild(trOvStats());
+  if (fee.length) box.appendChild(trHlFeeBox(fee));   // 還沒同意 Blave 費:請一次(設計 hl-fee-consent §3.1)
   if (!one) box.appendChild(trOvPerf());   // 績效區:PnL 條與曲線之間(同網頁 mockup 序);這一邊沒有這一份就是空的
   if (!one) box.appendChild(trOvCurve(z));   // 看著一個帳戶:績效、曲線、月報酬、出入金都是整台的,不畫(同網頁 acctOnly)
   if (!one) box.appendChild(trOvMonthly());   // 月報酬、出入金表:曲線之下、事件之上(spec C-3、D-3.2)
@@ -11673,7 +11787,7 @@ function cxModalPaint() {
   const paperHl = hl && CXF.paperBound && !CXF.bound && !other ? (cxHlBeside() ? "stays" : cxHlReplaces() ? "replaced" : null) : null;
   const stops = cxStopsRun(CXF.paperBound && (!hl || paperHl === "replaced"), picked, !!kc, envHeadState(L.st, Date.now()));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind, other, paperHl, stops, HL_ON && CXF.paperBound && cxHlReplaces(), picked ? 0 : CX_SU.links]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, CXF.acct, venue, CXF.hl, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind, other, paperHl, stops, HL_ON && CXF.paperBound && cxHlReplaces(), cxHlFeeSays(), picked ? 0 : CX_SU.links]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
@@ -11806,7 +11920,8 @@ function cxHlUnbind() {
 function cxHlBody(box, L, paper) {   // paper = 「策略會留在模擬帳戶」「會取代模擬帳戶」那一句的 key;在跑時換成主鈕上方那句(cx-stops)
   if (!CXF.hl) {
     if (paper) box.appendChild(trEl("p", "cx-hint is-ink2", t(paper)));
-    box.appendChild(trEl("p", "cx-hint is-ink2", t("cx.hl.note"))); return;
+    box.appendChild(trEl("p", "cx-hint is-ink2", t("cx.hl.note")));
+    if (cxHlFeeSays()) box.appendChild(trEl("p", "cx-hint is-ink2", t("cx.hl.fee"))); return;
   }
   const w = trEl("p", "cx-manual-note"), sp = trEl("span", "spin16"), b = trEl("button", "btn-quiet", t("cx.hl.reopen"));
   sp.setAttribute("aria-hidden", "true"); b.type = "button"; b.id = "cx-hl-reopen";
@@ -11860,6 +11975,7 @@ function cxHlText(r) {
   return trSendError({ error: c, kind: c === "UNKNOWN_RESULT" ? "unknown" : "undelivered", machineState: d.machineState, team: d.team }, "connect", CXF.env) || t("side.stopped");
 }
 // 送哪個帳戶:〔新增帳戶〕與第一次綁都是 "new"(Wei 12-22),續期是那個帳戶自己的 id
+const cxHlFeeSays = () => HL_ON && CXF.venue === HYPERLIQUID && !CXF.hl && cxHlAccount() === "new" && trHlFee(CXF.env).on;   // 連之前先講 Blave 費:只有新連接(續期、換錢包那幾個框不出)
 const cxHlAccount = () => (CXF.acct ? (CXF.acct.kind === "rekey" ? CXF.acct.a.id : "new") : CXF.bound ? HYPERLIQUID : "new");
 const cxHlHave = (st) => JSON.stringify([trVenueIds(st && st.report).filter((v) => trAcctVenue(v) === HYPERLIQUID), trAcctList(st && st.report).map((a) => a.id).filter((v) => trAcctVenue(v) === HYPERLIQUID)]);
 const CXHL = { timer: null, had: "" };

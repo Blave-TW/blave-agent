@@ -537,7 +537,9 @@ const EVENTS = {
     // 按那一句後面的〔看方案〕。只帶名字
     "phone_plan_shown", "phone_plan_go",
     // 連接框「沒有帳戶？」點了哪一家都是這一個(spec exchange-signup-links §3 A4;renderer/trade.js,api 白名單先上)。只帶名字
-    "cx_signup"] },
+    "cx_signup",
+    // Hyperliquid 的 Blave 費(0.2.9;api 白名單要先上,接在 cx_signup 後):總覽那條邀請出現、按連結、按 ✕;設定 › 帳戶的連結。同意那一步在簽章頁
+    "hl_fee_shown", "hl_fee_open", "hl_fee_close", "hl_fee_set"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

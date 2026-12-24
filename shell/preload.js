@@ -248,6 +248,9 @@ contextBridge.exposeInMainWorld("blave", {
   hlConnect: (a) => ipcRenderer.invoke("hl-connect", { env: a && a.env, account: a && a.account, keyChangeCode: a && a.keyChangeCode, owner: a && a.owner }),
   hlState: () => ipcRenderer.invoke("hl-state"),
   hlReopen: (env) => ipcRenderer.invoke("hl-reopen", env),
+  hlFee: (env, fresh) => ipcRenderer.invoke("hl-fee", { env, fresh: fresh === true }),
+  hlFeeOpen: (env, account, ask) => ipcRenderer.invoke("hl-fee-open", { env, account, ask: ask === true }),
+  hlFeeDismiss: (env, account) => ipcRenderer.invoke("hl-fee-dismiss", { env, account }),
   onBinanceState: (fn) => ipcRenderer.on("binance-state", (_e, st) => fn(st)),
   onOpenSession: (fn) => ipcRenderer.on("open-session", (_e, id) => fn(typeof id === "string" ? id : "")),   // 點了回合結束的系統通知
   onReplySound: (fn) => ipcRenderer.on("reply-sound", () => fn()),   // 回合結束、視窗不在前面、提示音開著:主行程叫畫面響那一聲

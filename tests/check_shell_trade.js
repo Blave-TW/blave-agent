@@ -2154,7 +2154,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const box = node("div");
     const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set,
       $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "en", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trackFeature: () => {} });
-    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrDrawCurve = () => {}; trExpiredSig = () => []; trCloseFactSig = () => []; trCloseRowGone = () => false; trCvEscWire = () => {};", ctx);
+    vm.runInContext((pure + envb).replace(/^const /gm, "var ") + "\n" + consts + "\n" + fns + "\nvar trTipSeq = 0;\ntrHlFeeAsks = () => []; trDrawCurve = () => {}; trExpiredSig = () => []; trCloseFactSig = () => []; trCloseRowGone = () => false; trCvEscWire = () => {};", ctx);
     // 有一支策略設了金額:這一段測的是一般總覽;還沒選策略／金額全 0 的總覽另在 check_shell_autotrade_empty.js
     const REPORT = { venues: { binance: { credentials: true, pair: true, order: true, account: true } }, account: { venues: { binance: { ok: true, equity: 1234.5, currency: "USDT" } } }, config: { amounts: { s1: 100 } } };
     // at = 現在:畫的時候不再去讀(讀是另外測);還沒讀過那一態給一個永遠不回的 api
@@ -2273,7 +2273,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("trLoadCurve:等回應的期間切了區間 → 這份不寫進來(curve 仍是 null,由新區間那一趟填)", o4.curve === null && o4.curveErr === false); }
     // 原文:一條畫圖路——總覽三支不看 TR.env(只有資料來源看);曲線一律畫、不再依視角跳過;讀不到那一句與資金異動那一句兩語都在
     ok("總覽的 trPaintOver / trOvStats / trOvCurve 原文裡沒有 TR.env 分支(一條路,TR.env 只決定資料來源)", ["trPaintOver", "trOvStats", "trOvCurve"].every((n) => !/TR\.env\s*[!=]==/.test(cutF(n).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")))
-      && /box\.appendChild\(trOvStats\(\)\);\n\s*if \(!one\) box\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvCurve\(z\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvFlows\(\)\);\n\s*box\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
+      && /box\.appendChild\(trOvStats\(\)\);\n\s*if \(fee\.length\) box\.appendChild\(trHlFeeBox\(fee\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvPerf\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvCurve\(z\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvMonthly\(\)\);[^\n]*\n\s*if \(!one\) box\.appendChild\(trOvFlows\(\)\);\n\s*box\.appendChild\(trOvEvents\(r, z\)\);/.test(cutF("trPaintOver")) && /TR\.ov\.curveErr,/.test(cutF("trPaintOver")));
     { const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
       const get = (l, k) => { const m = po(l).match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m ? m[1] : null; };
       // spec C-10.1:作廢的七個字串兩語都拿掉(權益畫整段、hover 第三行拿掉);basisNote 留著(那是這台電腦口徑換過,不是資金異動)

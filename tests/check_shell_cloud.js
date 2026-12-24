@@ -119,11 +119,11 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
   //   shareClient(tests/check_shell_report_share.js)/ mcpCode(tests/check_shell_mcp_code.js)/ mobileView(tests/check_shell_mobileview.js)/ relay(手機對話,tests/check_shell_relay.js)/
   //   mainMkt(主要市場寫帳號,tests/check_shell_main_market.js)/ planV3(0.1.57 改價 v3 付款框,只打 /oauth/desktop/plan/*,tests/check_shell_plan_v3.js)/
   //   planBannerHost(方案狀態橫幅,只打 /oauth/desktop/plan/banner,tests/check_shell_plan_banner.js)/ teamHost(0.2.0 團隊頁,只打 /oauth/desktop/team*,tests/check_shell_team.js);
-  //   另外兩處:currentWho(只回 who,不帶憑證)、hyperliquid_local(creds;只打 /oauth/desktop/hyperliquid/connect 與 /pending)
-  t("main.js:app_secret 的去向沒有變多(loadAppSecret 七處、交給輪替一處、blaveCreds 只進十一個 getCreds 與 currentWho(+planBannerHost 方案狀態橫幅,只打 /oauth/desktop/plan/banner,tests/check_shell_plan_banner.js;+teamHost 團隊頁,只打 /oauth/desktop/team*)、hyperliquid_local 一處(只打它那兩支);舊 planStart 已刪)",
+  //   另外兩處:currentWho(只回 who,不帶憑證)、hyperliquid_local(creds;只打 /oauth/desktop/hyperliquid/connect、/pending 與 /fee)
+  t("main.js:app_secret 的去向沒有變多(loadAppSecret 七處、交給輪替一處、blaveCreds 只進十一個 getCreds 與 currentWho(+planBannerHost 方案狀態橫幅,只打 /oauth/desktop/plan/banner,tests/check_shell_plan_banner.js;+teamHost 團隊頁,只打 /oauth/desktop/team*)、hyperliquid_local 一處(只打它那三支);舊 planStart 已刪)",
     (mainSrc.match(/loadAppSecret\(/g) || []).length === 7 && (mainSrc.match(/\bloadAppSecret\b/g) || []).length === 8 && (mainSrc.match(/loadSecret: loadAppSecret,/g) || []).length === 1
     && (mainSrc.match(/\bblaveCreds\b/g) || []).length === 14 && (mainSrc.match(/creds: blaveCreds\b/g) || []).length === 1
-    && (() => { const hl = fs.readFileSync(path.join(__dirname, "..", "shell", "hyperliquid_local.js"), "utf8"); return (hl.match(/\bpost\(/g) || []).length === 1 && (hl.match(/(?<!function )\bapi\((?!LOCAL_ENDPOINT|CLOUD_ENDPOINT)/g) || []).length === 0; })() && (mainSrc.match(/getCreds: blaveCreds\b/g) || []).length === 11
+    && (() => { const hl = fs.readFileSync(path.join(__dirname, "..", "shell", "hyperliquid_local.js"), "utf8"); return (hl.match(/\bpost\(/g) || []).length === 1 && (hl.match(/(?<!function )\bapi\((?!LOCAL_ENDPOINT|CLOUD_ENDPOINT|FEE_ENDPOINT)/g) || []).length === 0; })() && (mainSrc.match(/getCreds: blaveCreds\b/g) || []).length === 11
     && /createHyperliquid\(\{[\s\S]{0,400}?\n    host: \(\) => _tradeHost, apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), creds: blaveCreds,\n/.test(mainSrc)
     && /createTeam\(\{ apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), getCreds: blaveCreds, appVersion: app\.getVersion\(\) \}\)/.test(mainSrc)
     && /createMobileView\(\{\n    dir: app\.getPath\("userData"\), apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), get: \(u\) => getJSON\(u\),\n    getCreds: blaveCreds,/.test(mainSrc)

@@ -147,7 +147,7 @@ ok("清單版型:原本那一列的原因句(Binance 重查紅／灰句、IP 晶
   && /if \(!listed\) return own; const li = acct \? \[\.\.\.box\.querySelectorAll\("\.macct-row"\)\]\.find\(\(x\) => x\.dataset\.acct === acct\) : null; if \(!li\) return g1;/.test(set));
 ok("設定 › 帳戶:單帳戶是只有一列的清單、多帳戶畫清單(trSetList,兩個視角);重畫條件含清單",
   /else \{ const accts = trAcctRows\(r\); if \(accts\) g1\.appendChild\(accts\); \}/.test(set) && /!!TR\.sending\.execution, trAcctRowsSig\(r\), !ro && id === "president" && /.test(set)
-  && /if \(!listed\) \{ const ul = trEl\("ul", "pfs-card macct-list"\);[^\n]*row\.appendChild\(own\); ul\.appendChild\(row\); g1\.appendChild\(ul\); \}/.test(set) && /if \(!listed\) \{ const hw = trHlRow\(r, id\); if \(hw\) sub\.appendChild\(hw\); \}/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /if \(s === "fail"\) \{/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
+  && /if \(!listed\) \{ const ul = trEl\("ul", "pfs-card macct-list"\);[^\n]*row\.appendChild\(own\); ul\.appendChild\(row\); g1\.appendChild\(ul\); \}/.test(set) && /if \(!listed\) \{ const hw = trHlRow\(r, id\); if \(hw\) \{ sub\.appendChild\(hw\); const fr = trHlFeeRow\(id\); if \(fr\) sub\.appendChild\(fr\); \} \}/.test(set) && /function trSetList\(r\) \{ return MACCT_SET_LAYOUT === "list" && trMulti\(r\); \}/.test(src) && /s = trAcctStateHere\(r, a\)/.test(rows) && /if \(s === "fail"\) \{/.test(rows) && /nm\.title = a\.name/.test(rows) && !/innerHTML/.test(rows));
 
 // 真的跑一次 trAcctRows(假 DOM):名字只進 textContent、塞 <script> 與 30 個 W 都照字畫(截 20)、狀態點對
 { const node = (tag) => ({ tag, className: "", kids: [], text: "", title: "", id: "", dataset: {}, attrs: {}, disabled: false, value: "",
