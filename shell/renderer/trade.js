@@ -8702,12 +8702,12 @@ const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filt
 /* ── Hyperliquid 的 Blave 費(設計 hl-fee-consent §3、§3.1;spec §6.3b)──
    on = 收費開了;rows = 剛讀到的帳戶(ask = 還沒同意、沒關掉過;g 相同 = 同一個主錢包)。讀不到、舊 api、開關關著:rows 空的,什麼都不出。
    shut = 這次開 app 按過 ✕ 的帳戶。沒綁 Hyperliquid、連接框也沒選它的人不會打這支 */
-const TR_HL_FEE = {}, TR_HL_FEE_EVERY = 600000, TR_HL_FEE_SOON = 60000, TR_HL_FEE_BACK = 15000;
+const TR_HL_FEE = {}, TR_HL_FEE_EVERY = 600000, TR_HL_FEE_SOON = 60000, TR_HL_FEE_BACK = 15000, TR_HL_FEE_X = 300;
 let trHlFeeGen = 0, trHlFeeHooked = false;
 function trHlFeeReset() { trHlFeeGen++; Object.keys(TR_HL_FEE).forEach((k) => delete TR_HL_FEE[k]); }   // 換人、登出(team.js teamReset)
 function trHlFeeOf(env) {
   const own = trOwnerEp(TR_BAGS[env]); let e = TR_HL_FEE[env];
-  if (!e || e.own !== own) e = TR_HL_FEE[env] = { own, at: 0, ok: false, on: false, rows: [], busy: false, page: 0, shut: {}, shown: false };
+  if (!e || e.own !== own) e = TR_HL_FEE[env] = { own, at: 0, ok: false, on: false, rows: [], busy: false, again: false, page: 0, shut: {}, shutAt: 0, shown: false };
   return e;
 }
 // 開過授權頁的十分鐘內:回到這裡就重讀(fresh = 請 api 重問 Hyperliquid,不用它記著的答案)
@@ -8716,7 +8716,7 @@ function trHlFeeLoad(env, e) {
   if (e.busy || !HL_ON || typeof window.blave.hlFee !== "function") return;
   const gen = trHlFeeGen; e.busy = true;
   Promise.resolve().then(() => window.blave.hlFee(env, trHlFeeWaits(e))).catch(() => null).then((b) => {
-    e.busy = false; e.at = Date.now(); if (gen !== trHlFeeGen || TR_HL_FEE[env] !== e) return;
+    e.busy = false; e.at = e.again ? 0 : Date.now(); e.again = false; if (gen !== trHlFeeGen || TR_HL_FEE[env] !== e) return;
     e.ok = !!b && typeof b === "object" && Array.isArray(b.accounts);
     if (e.ok) e.on = b.on === true;   // 這次沒讀到:連結照上一次的,邀請收起來
     e.rows = e.ok && e.on ? b.accounts : [];
@@ -8733,13 +8733,26 @@ function trHlFee(env) {
 }
 const trHlFeeMember = () => TR.env === "cloud" && typeof teamCloudMember === "function" && teamCloudMember(TR.st);   // 團隊主機:只有建立者看得到
 function trHlFeeOn() { return !trHlFeeMember() && trHlFee(TR.env).on; }
+// 有兩個以上的 Hyperliquid 帳戶:讀屏要分得出是哪一個,鈕名後面接帳戶名;只有一個就照鈕名
+function trHlFeeAria(btn, id) {
+  const hl = trAcctList(trReport() || {}, (v) => trVenueLabel(v, true)).filter((a) => a.venue === HYPERLIQUID), a = hl.length > 1 ? hl.find((x) => x.id === id) : null;
+  return a ? t("macct.rowAria", { btn, name: a.name }) : btn;
+}
 function trHlFeeLink(id, ask) {
-  const b = trEl("button", "btn-quiet ph-web hl-fee-ln", t("tr.hl.feeLink")); b.type = "button"; b.append(libExtIcon());
+  const tx = t("tr.hl.feeLink"), b = trEl("button", "btn-quiet ph-web hl-fee-ln", tx), say = trHlFeeAria(tx, id); b.type = "button"; b.append(libExtIcon());
+  if (say !== tx) b.setAttribute("aria-label", say);
+  if (ask) b.dataset.fk = "hlfee-go:" + id;   // 總覽重畫後找回同一顆
   b.addEventListener("click", () => {
-    const env = TR.env; trackFeature(ask ? "hl_fee_open" : "hl_fee_set"); trHlFeeOf(env).page = Date.now();
-    Promise.resolve(window.blave.hlFeeOpen(env, id, ask)).catch(() => {});
+    const env = TR.env; trHlFeeOf(env).page = Date.now();
+    // false = 連按的那一下,沒有多開一頁
+    Promise.resolve(window.blave.hlFeeOpen(env, id, ask)).then((ok) => { if (ok) trackFeature(ask ? "hl_fee_open" : "hl_fee_set"); }).catch(() => {});
   });
   return b;
+}
+/* 關掉一條之後,另一個視角記著的答案也舊了(同一個主錢包兩邊都會有):邀請先收起來,api 記好後下一次畫到就重讀 */
+function trHlFeeOther(env, done) {
+  const o = TR_HL_FEE[env === "cloud" ? "local" : "cloud"]; if (!o) return;
+  o.rows = []; if (done) { o.at = 0; o.again = o.busy; }
 }
 // 設定 › 帳戶「API 錢包 … 到期」底下那一行;收費沒開就沒有
 function trHlFeeRow(id) { if (!trHlFeeOn()) return null; const p = trEl("p", "pf-note hl-fee-row"); p.appendChild(trHlFeeLink(id, false)); return p; }
@@ -8784,11 +8797,12 @@ function trHlFeeBox(asks) {
   asks.forEach((a) => {
     const row = trEl("div", "hl-fee-ask"), nm = trEl("span", "nm", a.name), x = trEl("button", "ph-notice-x"), NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
     nm.title = a.name; svg.setAttribute("class", "ic"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); p.setAttribute("d", "M18 6 6 18M6 6l12 12"); svg.appendChild(p);
-    x.type = "button"; x.title = t("tr.hl.feeAskX"); x.setAttribute("aria-label", t("tr.hl.feeAskX")); x.appendChild(svg);
+    x.type = "button"; x.title = t("tr.hl.feeAskX"); x.setAttribute("aria-label", trHlFeeAria(t("tr.hl.feeAskX"), a.id)); x.dataset.fk = "hlfee-x:" + a.id; x.appendChild(svg);
     x.addEventListener("click", () => {
+      if (Math.abs(Date.now() - e.shutAt) < TR_HL_FEE_X) return;   // 剛關掉一條,下一條補到同一個位置:連點的第二下不算
       const at = [...$("tr-over").querySelectorAll(".hl-fee-ask")].indexOf(row);
-      trackFeature("hl_fee_close"); e.shut[a.id] = true;   // 沒存到也先收:下次開 app 再出,不跳錯誤
-      Promise.resolve(window.blave.hlFeeDismiss(env, a.id)).catch(() => {});
+      trackFeature("hl_fee_close"); e.shut[a.id] = true; e.shutAt = Date.now(); trHlFeeOther(env, false);   // 沒存到也先收:下次開 app 再出,不跳錯誤
+      Promise.resolve(window.blave.hlFeeDismiss(env, a.id)).catch(() => {}).then(() => trHlFeeOther(env, true));
       trPaint();
       const next = [...$("tr-over").querySelectorAll(".hl-fee-ask")][at]; (next ? next.querySelector(".ph-notice-x") : $("tr-h")).focus();
     });

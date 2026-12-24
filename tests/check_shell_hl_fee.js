@@ -6,6 +6,7 @@
 // 整支 trade.js 真的跑、讀畫出來的節點。主行程那一側在 check_shell_hyperliquid_local.js。跑法:node tests/check_shell_hl_fee.js
 const fs = require("fs"), path = require("path");
 const { world, T0 } = require("./_macct_world.js");
+process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到結尾"); process.exit(1); });
 let red = 0; const ok = (n, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || info === undefined ? "" : "\n      " + JSON.stringify(info))); if (!c) red++; };
 const J = JSON.stringify, NOW = T0 / 1000, DAY = 86400000, HL = "hyperliquid", A2 = HL + "__a2", A3 = HL + "__a3";
 const OWN = { credentials: true, pair: true, order: true, account: true }, RAW = { credentials: true, pair: true, order: false, account: false };
@@ -57,6 +58,8 @@ const shown = async (o) => { const w = mk(o); await w.over(); return names(w); }
       ok(`2 ${env} 在總權益卡正下方;由左到右是名稱、句子、連結、✕`, i >= 0 && b.kids[i + 1].cls.has("hl-fee-asks") && a.kids[1].textContent === "tr.hl.feeAsk" && a.kids[2].textContent === "tr.hl.feeLink" && a.kids[3].getAttribute("aria-label") === "tr.hl.feeAskX" && a.kids[3].title === "tr.hl.feeAskX");
       ok(`2 ${env} 沒有 role=status;曝光只記一次`, !/role/.test(J(dump(b.kids[i + 1]))) && J(w.feats) === J(["hl_fee_shown"]), w.feats); }
     ok(`2 ${env} 沒設金額照常出`, (await shown({ env, rep: { config: { amounts: { a: 0 }, exchanges: { a: HL } } } })).length === 1);
+    { const NEVER = { daemon: { reconciler: { wanted: false, running: false } }, reconciler: { alive: false, heartbeat_at: null } }, w = mk({ env, rep: NEVER }), tx = (await w.over(), w.run("() => trHeadParts(envHeadState(TR.st, Date.now()), null).top")());
+      ok(`2 ${env} 從沒啟動過下單(頁首「尚未啟動」):照出`, w.asks().length === 1 && tx === "tr.s.off", [names(w), tx]); }
     ok(`2 ${env} 自己按的已暫停照常出`, (await shown({ env, rep: { halt: { halted: true, source: "web", at: NOW - 60 } } })).length === 1);
     const HIDE = [
       ["31 天內到期", { w1: { valid_until: T0 + 20 * DAY } }], ["已失效", { w1: { valid_until: T0 - DAY } }], ["要重新連接", { w1: { agent_check: "foreign" } }], ["到期日讀不到", { w1: { agent_check: "unknown", valid_until: null } }],
@@ -105,13 +108,38 @@ const shown = async (o) => { const w = mk(o); await w.over(); return names(w); }
   // ── 3 ✕ 與連結 ──
   for (const noSave of [false, true]) {
     const w = mk({ multi: true, fee: ON(row(HL, true, 0), row(A3, true, 1)), noSave }), foc = []; await w.over(); w.El.prototype.focus = function () { foc.push(this.id || this.className); };
-    const x = w.asks()[0].kids[3]; x.click(); const left = names(w), f1 = foc.slice(); await w.tick(); w.asks()[0].kids[3].click(); await w.tick();
-    ok(`3 按 ✕ 當下就收、記在 api${noSave ? ";沒存成也收、不跳錯誤" : ""}`, J(left) === J([A3]) && !w.asks().length && J(w.calls.filter((c) => c[0] === "dismiss")) === J([["dismiss", "local", HL], ["dismiss", "local", A3]]) && w.S.alertText !== "x" && !w.S.alertText, [left, w.calls]);
+    const x = w.asks()[0].kids[3]; x.click(); const left = names(w), f1 = foc.slice(); w.adv(299); w.asks()[0].kids[3].click(); await w.tick(); const left2 = w.asks().length; w.adv(1); w.asks()[0].kids[3].click(); await w.tick();
+    ok(`3 按 ✕ 當下就收、記在 api;0.3 秒內連點的第二下不會關掉補上來的那條${noSave ? ";沒存成也收、不跳錯誤" : ""}`, J(left) === J([A3]) && left2 === 1 && !w.asks().length && J(w.calls.filter((c) => c[0] === "dismiss")) === J([["dismiss", "local", HL], ["dismiss", "local", A3]]) && w.S.alertText !== "x" && !w.S.alertText, [left, w.calls]);
     ok("3 焦點:有下一條移到它的 ✕,沒有就到頁面標題", f1.join() === "ph-notice-x" && foc.slice(1).join() === "tr-h", foc);
     ok("3 埋點:出現一次、每按一次 ✕ 一次", J(w.feats) === J(["hl_fee_shown", "hl_fee_close", "hl_fee_close"]), w.feats);
   }
   { const w = mk({ multi: true, fee: ON(row(HL, true, 0), row(A3, true, 0)) }); await w.over(); w.asks()[0].kids[3].click(); ok("3 同一個主錢包:關一次兩個帳戶都不再出", !w.asks().length); w.S.scope = A3; await w.over(); ok("3 切到另一個帳戶也不出", !w.asks().length); }
   { const w = mk(); await w.over(); w.asks()[0].kids[2].click(); await w.tick(); ok("3 邀請的連結:開授權頁、帶得出是從邀請來的", J(w.calls.pop()) === J(["open", "local", HL, true]) && w.feats.pop() === "hl_fee_open"); }
+
+  { const w = mk(); await w.over(); w.run("(f) => { window.blave.hlFeeOpen = f; }")(async () => false); w.asks()[0].kids[2].click(); await w.tick(); ok("3 連按的那一下沒有多開一頁:不記一次", J(w.feats) === J(["hl_fee_shown"]), w.feats); }
+  for (const env of ["local", "cloud"]) {
+    const say = (w) => w.asks().map((x) => [x.kids[2].getAttribute("aria-label"), x.kids[3].getAttribute("aria-label")]), nm = (k, n) => "macct.rowAria" + J({ btn: k, name: n });
+    const w = mk({ env, multi: true, fee: ON(row(HL, true, 0), row(A3, true, 1)) }); await w.over();
+    ok(`3 ${env} 兩個 Hyperliquid 帳戶:連結與 ✕ 的讀屏名帶帳戶名,看得到的字不變`, J(say(w)) === J([HL, A3].map((n) => [nm("tr.hl.feeLink", n), nm("tr.hl.feeAskX", n)])) && w.asks()[0].kids[2].textContent === "tr.hl.feeLink" && w.asks()[0].kids[3].title === "tr.hl.feeAskX", say(w));
+    const p = [HL, A3].map((id) => w.run("(id) => trHlFeeRow(id)")(id).kids[0].getAttribute("aria-label")); ok(`3 ${env} 設定頁那兩顆連結也帶`, J(p) === J([HL, A3].map((n) => nm("tr.hl.feeLink", n))), p);
+    const q = mk({ env }); await q.over(); ok(`3 ${env} 只有一個:照原本的字`, J(say(q)) === J([[null, "tr.hl.feeAskX"]]) && q.run("(id) => trHlFeeRow(id)")(HL).kids[0].getAttribute("aria-label") === null, say(q));
+    // 重畫(內容有變)之後焦點回到同一條的同一顆
+    for (const i of [2, 3]) { const f = mk({ env, multi: true, fee: ON(row(HL, true, 0), row(A3, true, 1)) }), foc = []; await f.over(); const old = f.asks()[1].kids[i]; f.run("(n) => { document.activeElement = n; }")(old);
+      const qs = f.El.prototype.querySelector; f.El.prototype.contains = function (n) { return this.all().includes(n); }; f.El.prototype.querySelector = function (q) { const m = /^\[data-fk="(.*)"\]$/.exec(q); return m ? this.all().find((x) => x.dataset && x.dataset.fk === m[1]) || null : qs.call(this, q); };
+      f.El.prototype.focus = function () { foc.push(this); }; f.report.states = { a: { x: 1 } }; f.run("trPaintOver")(); const now2 = f.asks()[1].kids[i];
+      ok(`3 ${env} 重畫不掉焦點(${i === 2 ? "連結" : "✕"})`, now2 !== old && foc.length === 1 && foc[0] === now2, foc.length); }
+  }
+  // 同一個主錢包在這台電腦和雲端都有:關掉一邊,另一邊切過去就不出,api 記好後重讀(不等 10 分鐘)
+  for (const env of ["local", "cloud"]) for (const slow of [false, true]) {
+    const o = env === "cloud" ? "local" : "cloud", w = mk({ env }), got = [], flip = (e) => w.run("(e) => { TR = TR_BAGS[e]; ENV.cur = e; TR.sig = {}; }")(e); let go = null, late = null;
+    w.run("(o, s, a) => { TR_BAGS[o].st = Object.assign({}, s, { cloud: Object.assign({}, TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) }); TR_BAGS[o].api = a; TR_BAGS[o].open = true; TR_BAGS[o].view = 'tr'; TR_BAGS[o].tab = 'over'; }")(o, w.st, {});
+    w.run("(f, g) => { window.blave.hlFee = f; window.blave.hlFeeDismiss = g; }")((e) => { got.push(e); return e === o && slow && got.filter((x) => x === o).length === 2 ? new Promise((r) => { late = r; }) : Promise.resolve(w.fee); }, () => new Promise((r) => { go = r; }));
+    const see = async () => { w.run("trPaintOver")(); await w.tick(); w.run("trPaintOver")(); return w.asks().length; };
+    flip(o); const a = await see(); if (slow) { w.run("(e) => { TR_HL_FEE[e].at = 0; }")(o); await see(); }   // slow:另一邊正好有一趟還沒回來
+    flip(env); const b = await see(); w.asks()[0].kids[3].click(); flip(o); w.run("trPaintOver")(); const c = w.asks().length;
+    w.fee = ON(row(HL, false)); go(true); await w.tick(); if (late) { late(ON(row(HL, true))); await w.tick(); } const n = got.filter((x) => x === o).length, d = await see();
+    ok(`3 在 ${env} 按 ✕:${o} 那邊馬上收、記好後重讀一次${slow ? "(當時正好有一趟沒回來,那趟的舊答案不算數)" : ""}`, a === 1 && b === 1 && c === 0 && d === 0 && got.filter((x) => x === o).length === (slow ? 3 : 2), [a, b, c, d, n, got]);
+  }
 
   // ── 4 重讀 ──
   { const w = mk(); await w.over(); w.adv(30000); await w.over(); const n = () => w.calls.filter((c) => c[0] === "fee"); const a = n().length;
