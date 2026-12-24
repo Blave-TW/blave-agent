@@ -7,9 +7,14 @@ No network, no key.
   C1  approved: entry, less, reversal, flat, TWAP, 暫停並關閉部位 (paused), the user's netted position given back, close_symbol —
       every order carries it once, and orders.jsonl has the fee of what filled, once
   C2  fill rows that stay incomplete, or that cannot be read: the fill is booked, its fee is left out, not written as 0
-  R1  Hyperliquid refuses over the builder (either layer, any wording): the same order goes out once more without it and
-      trades once. An entry, a close, a TWAP close, 暫停並關閉部位, a netted give-back. Three in a row: not carried for an hour
-  R2  not known whether it traded — the answer lost, or not one status for one order: parked, never sent again
+  R1  Hyperliquid refuses over the builder (either layer): the same order goes out once more without it and trades once.
+      An entry when the words name the builder; every way of closing whatever the words are, a reason of its own excepted.
+      Three in a row that were taken without it: not carried for an hour
+  R2  not known whether it traded — the answer lost, or not one status for one order: parked, never sent again.
+      Proven not taken: a close is sent again without it
+  W1  the fee holds no close up: the approval has 3 s and one try a minute, the fill rows of a paused close one read
+  F1  an order that traded is never an error, whatever its fill rows look like
+  M1  the same on mainnet's setting (nothing is signed or sent)
   N1  not approved, less than 0.02%, revoked, approval not readable: carried by no order, every order goes out
   N2  a lib from before the fee, the user has approved: orders as ever, no fee, nothing asked
 
@@ -84,6 +89,8 @@ REFUSALS = (("the measured words", (False, "Builder fee has not been approved.")
             ("the outer layer", (True, "Builder fee has not been approved.")),
             ("other words", (False, "Builder has insufficient balance to be approved.")),
             ("other words, the outer layer", (True, "Must approve builder first.")))
+WORDLESS = (("a fee over what was approved", (False, "Fee rate exceeds the approved maximum.")),
+            ("a balance", (True, "Insufficient perps balance.")))
 fails = 0
 
 
@@ -242,7 +249,7 @@ for name, start, act, n, end in (
           f"C1 {name}: every order carries it once, the history has the fee charged, once",
           (got, held(v), book(), charged(v), [(x.get("execution"), x["legs"]) for x in history()[v.lines:]], parked()))
     if name.startswith("暫停"):
-        check(asked(v) == len(got), f"C1 {name}: paused, the approval is read again before each order", (asked(v), len(got)))
+        check(asked(v) == 0, f"C1 {name}: read less than a minute ago, not asked again for each position", (asked(v), len(got)))
 least, execute._venue_min_slice_usd = execute._venue_min_slice_usd, lambda *a, **k: 1.0
 v = desk(ETH=0)
 target("twap", ETH=40)
@@ -267,10 +274,11 @@ for name, broken in (("a row short", lambda v: setattr(v, "fill_lag", 99)), ("no
           f"C2 fill rows {name}: booked, the fee left out", (held(v), book(), legs(v)))
 
 # R1
-for how, says in REFUSALS:
-    for name, start, act, end in (("an entry", dict(ETH=0), lambda: (target(ETH=100), rounds()), None),
+for how, says in REFUSALS + WORDLESS:
+    for name, start, act, end in (*(() if (how, says) in WORDLESS else (("an entry", dict(ETH=0), lambda: (target(ETH=100), rounds()), None),)),
                                   ("a close", dict(ETH=100), to_flat, 0), ("a TWAP close", dict(ETH=100), to_flat_twap, 0),
                                   ("暫停並關閉部位", dict(ETH=100), close_all, 0), ("close_symbol", dict(ETH=100), shut, 0),
+                                  ("a netted give-back, a round", dict(own=-0.5, ETH=100), lambda: (target(ETH=0), netted_rounds()), -0.5),
                                   ("a netted give-back, 暫停並關閉部位", dict(own=-0.5, ETH=100), close_all, -0.5)):
         v = desk(**start)
         v.builder_says = says
@@ -282,6 +290,27 @@ for how, says in REFUSALS:
         check(got[:2] == [CARRIED, None] and orders == got.count(None) and traded == want > 0 and (end is None and held(v) == book() or held(v) == end)
               and charged(v) == 0 == recorded(v) and not parked(),
               f"R1 {name}, {how}: once more without it, traded once", (got, held(v), v.had, traded, legs(v), parked(), notes))
+v = desk(ETH=0)
+v.builder_says = WORDLESS[0][1]
+target(ETH=100)
+rounds()
+check(carried(v) == [CARRIED] and held(v) == 0, "R1 an entry refused in words that name no builder: a refusal like any other", (carried(v), held(v)))
+for text in ("Order must have minimum value of $10. asset=1", "Order could not immediately match against any resting orders. asset=1",
+             "Reduce only order would increase position. asset=1"):
+    v = desk(ETH=100)
+    v.builder_says = (False, text)
+    to_flat()
+    check(carried(v) == [CARRIED], f"R1 a close refused for a reason of its own ({text[:28]}…): not sent again without it", carried(v))
+v = desk(ETH=100)
+for i in range(4):
+    v.refuses = WORDLESS[i % 2][1]
+    with contextlib.suppress(hl.HyperliquidOrderError):
+        hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.04, reduce_only=True)
+check(carried(v) == [CARRIED, None] * 4 and not hl._builder_refusals, "R1 refused with it and without it: not counted against the fee", carried(v))
+v = desk(ETH=100)
+v.builder_says, v.http["l2Book"] = WORDLESS[0][1], [None, TimeoutError("t")]
+close_all()
+check(carried(v) == [CARRIED, None] and held(v) == 0 == book(), "R1 the price cannot be read again: a close goes out at the one it had", (carried(v), held(v), notes))
 v = desk(ETH=0)
 v.builder_says = REFUSALS[2][1]
 for i in range(4):
@@ -313,6 +342,57 @@ for name, act, cost in (("a close", to_flat, None), ("暫停並關閉部位", cl
     act()
     check(len(v.sent()) == 1 and len(parked()) == 1, f"R2 {name}, two statuses for one order: parked, not sent again", (carried(v), parked(), notes))
 
+for name, act, again in (("a close", to_flat, None), ("暫停並關閉部位", close_all, None), ("an entry", lambda: (target(ETH=200), rounds()), CARRIED)):
+    v = desk(ETH=100)
+    v.script = ["drop"]
+    act()
+    check([b["action"].get("builder") for k, b in v.exchange if k.startswith("order")] == [CARRIED, again] and held(v) == book() and not parked(),
+          f"R2 {name}, no answer and proven not taken: sent again {'without' if again is None else 'with'} it", (v.exchange, held(v), book(), parked()))
+
+# W1
+v = desk(ETH=100, BTC=-300, SOL=100)
+hl._builder_cache.clear()
+v.http["maxBuilderFee"] = [TimeoutError("t")] * 9
+v.waits.clear()
+close_all()
+slow = [t for k, t in v.waits if k in ("maxBuilderFee", "userFillsByTime")]
+check(asked(v) == 1 and carried(v) == [None] * 3 and not any(v.pos.values()) and slow and max(t or 99 for t in slow) <= 3,
+      "W1 暫停並關閉部位 of three, the approval does not answer: asked once, 3 s, all closed without the fee", (asked(v), carried(v), v.pos, v.waits))
+AHEAD[0] = 61
+guard.clear_halt("test")
+target(ETH=100)
+rounds()
+check(asked(v) == 2, "W1 …asked again a minute later", asked(v))
+v = desk(ETH=100, BTC=-300)
+v.fill_lag = 99
+close_all()
+check(asked(v, "userFillsByTime") == 2 == len(carried(v)) and held(v) == 0 == book() and "builder_fee" not in legs(v)[0],
+      "W1 …and the fill rows of each are read once, complete or not", (asked(v, "userFillsByTime"), legs(v)))
+
+# F1
+for name, bad in (("a fee that is no number", {"fee": "x"}), ("a size that is no number", {"sz": "?"}), ("a fee that is no value", {"builderFee": {"a": 1}})):
+    v = desk(ETH=100)
+    real = v.info
+    v.info = lambda q: [{**r, **bad} for r in real(q)] if q["type"] == "userFillsByTime" else real(q)
+    to_flat()
+    check(len(v.sent()) == 1 and held(v) == 0 == book() and not parked() and not v.pos.get("ETH"), f"F1 {name}: closed once, booked", (carried(v), held(v), book(), notes))
+    r = hl.place_market_order(dict(hf.ENV), "ETHUSDT", "long", 0.04)
+    check(r["executed_qty"] == 0.04 and r["commission"] is None is r["builder_fee"], f"F1 {name}: the order's own answer stands, the fee not known", r)
+
+# M1
+hl_sign.IS_MAINNET = True
+try:
+    v = desk(ETH=0)
+    v.mainnet = True
+    target(ETH=100)
+    rounds()
+    opened = held(v)
+    to_flat()
+    check(opened > 0 == held(v) == book() and carried(v) == [CARRIED] * 2 and recorded(v) == charged(v) > 0, "M1 mainnet: in and out, the same address and rate",
+          (opened, held(v), carried(v), charged(v), recorded(v)))
+finally:
+    hl_sign.IS_MAINNET = False
+
 # N1
 for name, how in (("not approved", 0), ("0.01%", 10), ("0.019%", 19), ("not readable", "http"), ("null", None), ("revoked after being read", "late")):
     for what, act in (("a round", to_flat), ("暫停並關閉部位", close_all), ("close_symbol", shut)):
@@ -321,14 +401,19 @@ for name, how in (("not approved", 0), ("0.01%", 10), ("0.019%", 19), ("not read
             v.http["maxBuilderFee"] = [TimeoutError("t")] * 9
             hl._builder_cache.clear()
         elif how == "late":
-            v.approved = 0       # a round still holds what it read before; paused, it is read again
+            v.approved = 0       # an order still goes by what was read before
         else:
             v.approved = how
             hl._builder_cache.clear()
         act()
-        stale = how == "late" and not guard.halted()
+        stale = how == "late"
         check(carried(v) == ([CARRIED, None] if stale else [None]) and held(v) == 0 == book() and charged(v) == 0 == recorded(v) and not parked(),
               f"N1 {name}, {what}: closed, without it", (carried(v), held(v), book(), legs(v), notes))
+
+v = desk(ETH=100)
+v.approved, AHEAD[0] = 0, 61
+close_all()
+check(carried(v) == [None] and held(v) == 0, "N1 revoked, 暫停並關閉部位 a minute after it was read: read again", carried(v))
 
 # N2
 hl.BUILDER_ADDRESS = {True: None, False: None}

@@ -41,6 +41,9 @@ class Venue:
         self.on_order = None       # called with (oid, coin) after an order rests
         self.approved = 0          # maxBuilderFee: what the main wallet approved for Blave, in tenths of a bp
         self.builder_says = None   # a refusal of every order that carries a builder: (outer, text)
+        self.refuses = None        # the same of every order
+        self.waits = []            # (info type, the timeout it was asked with)
+        self.mainnet = False
 
     # time
     def now(self):
@@ -56,6 +59,7 @@ class Venue:
     # ── /exchange
     def post(self, path, body, timeout=None):
         if path == "/info":
+            self.waits.append((body["type"], timeout))
             return self.info(body)
         a = body["action"]
         self._raise("exchange")
@@ -89,8 +93,8 @@ class Venue:
                     out.append({"error": "Order was never placed, already canceled, or filled. asset=1"})
             return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": out}}}
         b = a.get("builder")
-        if b and (self.builder_says or b["f"] > self.approved):
-            outer, text = self.builder_says or (False, "Builder fee has not been approved.")
+        if self.refuses or b and (self.builder_says or b["f"] > self.approved):
+            outer, text = self.refuses or self.builder_says or (False, "Builder fee has not been approved.")
             reply = {"status": "err", "response": text} if outer else \
                 {"status": "ok", "response": {"type": "order", "data": {"statuses": [{"error": text} for _ in a["orders"]]}}}
             if how == "lose":
@@ -213,7 +217,7 @@ def install(venue, order, acct, hl_sign):
     acct.VERIFIED_MODES = frozenset({"standard"})
 
     def sign(env, action, nonce, expires_after, is_mainnet):
-        assert is_mainnet is False, "a test never signs for mainnet"
+        assert is_mainnet is venue.mainnet, "signed for the other network"
         venue.signed.append(json.loads(json.dumps(action)))
         return {"r": "0x1", "s": "0x2", "v": 27}
     hl_sign.sign_action = sign

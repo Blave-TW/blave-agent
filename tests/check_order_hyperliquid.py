@@ -477,6 +477,7 @@ def s_builder(m):
     m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
     check("builder" not in orders_sent()[0][1]["action"], "approval below f → no builder")
     FAKE.max_builder_fee = 20
+    m._builder_cache.clear()
     check(m._builder_for(ENV, False, True) is not None and m._builder_for(ENV, True, True) is None,
           "approval ≥ f: a plain action carries the builder, one with a trigger order never does")
     trig = {"type": "order", "orders": [{"a": 0, "b": False, "p": "1", "s": "1", "r": True,
@@ -1260,8 +1261,7 @@ MUTANTS = [
     ("other network asked", 'hl_sign.check_network(is_mainnet())  # keys', 'pass  # keys'),
     ("resolve not locked first", '    try:\n        _locked()\n        coin = venue_symbol(symbol)', '    try:\n        coin = venue_symbol(symbol)'),
     ("no regate before a resend", '        regate(why)\n', '\n'),
-    ("builder kept on resend", '_over_builder(msg, builder, builder_dropped):\n            _builder_refused(env)\n            builder, builder_dropped = None, True',
-     '_over_builder(msg, builder, builder_dropped):\n            _builder_refused(env)\n            builder_dropped = True'),
+    ("not resent without the builder", 'if _over_builder(msg, builder, closing):', 'if False:'),
     ("reduce cap removed", 'q, whole = min(q, _floor(leg, szd)), q >= leg', 'whole = q >= leg'),
     ("a small part is signed", 'if reduce_only and not whole and max(', 'if False and max('),
     ("the whole of a small position refused", 'if reduce_only and not whole and max(', 'if reduce_only and max('),
