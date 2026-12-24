@@ -55,6 +55,7 @@ const J = JSON.stringify, T = { trusted: true };
     const a = rig(); a.brokerUnbound("credentials_remove", { account: v }); const b = rig(); b.brokerUnbound("credentials_remove", { account: v + "__a3" });
     ok(`2 ${v}:照帳戶解除成功 → 丟掉存的那組,只丟它自己的`, J(a.got) === J([v]) && J(b.got) === J([v]) && !a.waiting().length, [a.got, b.got]);
     const c = rig(); c.brokerUnbound("close_then_unbind", { account: v, request_id: "r" }); const first = c.got.length; c.forgetWhenGone({ venues: { [v]: cred } }); const held = c.got.length;
+    c.forgetWhenGone({ venues: {}, venues_unread: true }); ok(`2 ${v}:這一輪讀不到 .env(venues 是空的)→ 不當成解除,留著`, !c.got.length && c.waiting().length === 1, c.got);
     c.forgetWhenGone({ venues: { okx: cred } });
     ok(`2 ${v}:平倉後解除 → 回報裡還有它就留著,不見了才丟`, first === 0 && held === 0 && J(c.got) === J([v]) && !c.waiting().length, c.got);
     const d = rig(); d.brokerUnbound("close_then_unbind", { account: v }); d.brokerUnbound("credentials_remove", { account: v }); ok(`2 ${v}:停住之後改直接解除 → 丟一次、不再等`, J(d.got) === J([v]) && !d.waiting().length);

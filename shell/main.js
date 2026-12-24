@@ -3617,6 +3617,7 @@ let _tradeHost = null;
    停住(held)的那一家留著,用戶選「自己處理並解除」時走原本那條、當場丟。app 關著時不會丟,下次開 app 看到不見了才丟 */
 const _forgetWhenGone = {};
 function forgetWhenGone(report) {
+  if (report && report.venues_unread === true) return;   // 這一輪讀不到 .env:venues 是空的,不代表解除了
   const v = report && report.venues;
   if (!v || typeof v !== "object") return;
   for (const id of Object.keys(_forgetWhenGone)) {
