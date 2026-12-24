@@ -8700,7 +8700,7 @@ function trHlRow(r, id) {
 }
 const trHlSig = (r) => trVenueIds(r).concat(trAcctList(r).map((a) => a.id)).filter((id) => trAcctVenue(id) === "hyperliquid").map((id) => [trHlRowState(r, id), trHlBtnKey(r, id, Date.now()), trHlFeeOn()]);
 /* ── Hyperliquid 的 Blave 費(設計 hl-fee-consent §3、§3.1;spec §6.3b)──
-   on = 收費開了;rows = 剛讀到的帳戶(ask = 還沒同意、沒關掉過;g 相同 = 同一個主錢包)。讀不到、舊 api、開關關著:rows 空的,什麼都不出。
+   on = api 給了收費地址與費率;rows = 剛讀到的帳戶(ask = 要請他同意;g 相同 = 同一個主錢包)。讀不到、舊 api:rows 空的,什麼都不出。
    shut = 這次開 app 按過 ✕ 的帳戶。沒綁 Hyperliquid、連接框也沒選它的人不會打這支 */
 const TR_HL_FEE = {}, TR_HL_FEE_EVERY = 600000, TR_HL_FEE_SOON = 60000, TR_HL_FEE_BACK = 15000, TR_HL_FEE_X = 300;
 let trHlFeeGen = 0, trHlFeeHooked = false;
@@ -8754,7 +8754,7 @@ function trHlFeeOther(env, done) {
   const o = TR_HL_FEE[env === "cloud" ? "local" : "cloud"]; if (!o) return;
   o.rows = []; if (done) { o.at = 0; o.again = o.busy; }
 }
-// 設定 › 帳戶「API 錢包 … 到期」底下那一行;收費沒開就沒有
+// 設定 › 帳戶「API 錢包 … 到期」底下那一行;api 沒給收費地址與費率就沒有
 function trHlFeeRow(id) { if (!trHlFeeOn()) return null; const p = trEl("p", "pf-note hl-fee-row"); p.appendChild(trHlFeeLink(id, false)); return p; }
 /* 頁首有沒有事(紅字、原因句、要更新、整台讀不到、回報停了、正在啟停)。多帳戶看著全部時頁首只寫整台的;
    切換器旁那顆紅點不能看:任何一個帳戶壞了都會亮 */
