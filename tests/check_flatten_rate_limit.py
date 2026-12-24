@@ -81,6 +81,7 @@ def sign(env, action, nonce, expires_after, is_mainnet):
 
 
 hl_sign.sign_action = sign
+FILLED = ["0.05"]   # the last order's size: its fill row says the same
 SENT, HELD, FAIL = [], [0.05], {}   # FAIL: request kind → failures still to give (exceptions), the last one for good
 
 
@@ -97,11 +98,12 @@ def answer(kind, body):
     if kind == "order":
         w = body["action"]["orders"][0]
         HELD[0] -= float(w["s"])
+        FILLED[0] = w["s"]
         return {"status": "ok", "response": {"type": "order", "data": {"statuses": [{"filled": {"totalSz": w["s"], "avgPx": "60000", "oid": 7}}]}}}
     return {"noop": {"status": "ok", "response": {"type": "default"}}, "userRole": ROLE, "userAbstraction": "disabled",
             "meta": {"universe": [{"name": "BTC", "szDecimals": 5}]},
             "l2Book": {"time": int(time.time() * 1000), "levels": [[{"px": "59990"}], [{"px": "60010"}]]},
-            "userFillsByTime": [{"oid": 7, "sz": "0.05", "px": "60000", "fee": "0.1", "time": int(time.time() * 1000)}],
+            "userFillsByTime": [{"oid": 7, "sz": FILLED[0], "px": "60000", "fee": "0.1", "time": int(time.time() * 1000)}],
             "clearinghouseState": {"marginSummary": {"accountValue": "100"}, "assetPositions": [
                 {"position": {"coin": "BTC", "szi": str(HELD[0]), "entryPx": "60000", "positionValue": str(HELD[0] * 60000)}}]}}[kind]
 
@@ -432,6 +434,7 @@ def netted_run(look=None, order=(), user=None, own=-0.05, **fail):
         if e is not None:
             raise e
         at["szi"][coin] += float(w["s"]) * (1 if w["b"] else -1)
+        FILLED[0] = w["s"]
         return {"status": "ok", "response": {"type": "order", "data": {"statuses": [{"filled": {"totalSz": w["s"], "avgPx": "60000", "oid": 7}}]}}}
 
     answers.update(order=place,

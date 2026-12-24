@@ -788,6 +788,9 @@ def run_close(ctx, dry_run=False):
                     leg["fill_price"] = r["avg_price"]
                 if r.get("executed_qty") is not None:
                     leg["executed_qty"] = r["executed_qty"]
+                import lib.portfolio as pf
+                if hasattr(pf, "_venue_leg_fields"):
+                    leg.update(pf._venue_leg_fields({**r, "exchange": ctx.venue}))
                 got = r.get("executed_qty")
                 partial = got is not None and float(got) + max(1e-12, size * 1e-9) < size
                 if partial:

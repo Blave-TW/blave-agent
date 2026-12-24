@@ -20,6 +20,7 @@ orders under one cloid are two rows); nonce lock per signer, machine-wide, the s
 
 Run: cd blave-agent && .venv/bin/python tests/check_order_hyperliquid.py
 """
+import contextlib
 import importlib
 import json
 import os
@@ -460,10 +461,23 @@ def s_builder(m):
     check(any(e.get("event") == "hl_builder_dropped" for e in audit_events()), "audit hl_builder_dropped")
     reset(m)
     m.BUILDER_ADDRESS = {True: "0x" + "B" * 40, False: "0x" + "B" * 40}
+    FAKE.max_builder_fee = 20
+    r = m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
+    stop = {"asset": 0, "coin": "BTC", "is_buy": False, "px": 90000, "sz": 0.001, "reduce_only": True,
+            "order_type": {"trigger": {"isMarket": True, "triggerPx": 90000.0, "tpsl": "sl"}}}
+    with contextlib.suppress(m.HyperliquidOrderError):
+        m._submit(ENV, "BTCUSDT", stop, "stop1")
+    acts = [b["action"] for _, b in orders_sent()]
+    check(r and len(acts) == 2 and all(len(a["orders"]) == 1 for a in acts) and "builder" in acts[0] and "trigger" not in acts[0]["orders"][0]["t"]
+          and "builder" not in acts[1] and "trigger" in acts[1]["orders"][0]["t"],
+          "one order per action: the entry carries the builder, a stop sent after it does not", acts)
+    reset(m)
+    m.BUILDER_ADDRESS = {True: "0x" + "B" * 40, False: "0x" + "B" * 40}
     FAKE.max_builder_fee = 10
     m.place_market_order(ENV, "BTCUSDT", "long", 0.001)
     check("builder" not in orders_sent()[0][1]["action"], "approval below f → no builder")
     FAKE.max_builder_fee = 20
+    m._builder_cache.clear()
     check(m._builder_for(ENV, False, True) is not None and m._builder_for(ENV, True, True) is None,
           "approval ≥ f: a plain action carries the builder, one with a trigger order never does")
     trig = {"type": "order", "orders": [{"a": 0, "b": False, "p": "1", "s": "1", "r": True,
@@ -1247,8 +1261,7 @@ MUTANTS = [
     ("other network asked", 'hl_sign.check_network(is_mainnet())  # keys', 'pass  # keys'),
     ("resolve not locked first", '    try:\n        _locked()\n        coin = venue_symbol(symbol)', '    try:\n        coin = venue_symbol(symbol)'),
     ("no regate before a resend", '        regate(why)\n', '\n'),
-    ("builder kept on resend", 'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder, builder_dropped = None, True',
-     'msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:\n            _builder_refused(env)\n            builder_dropped = True'),
+    ("not resent without the builder", 'if _over_builder(msg, builder, closing):', 'if False:'),
     ("reduce cap removed", 'q, whole = min(q, _floor(leg, szd)), q >= leg', 'whole = q >= leg'),
     ("a small part is signed", 'if reduce_only and not whole and max(', 'if False and max('),
     ("the whole of a small position refused", 'if reduce_only and not whole and max(', 'if reduce_only and max('),

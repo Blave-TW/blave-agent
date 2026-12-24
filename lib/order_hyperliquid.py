@@ -48,6 +48,7 @@ send time go into SENT_PATH (per account); a write that fails sends nothing.
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -97,10 +98,14 @@ NOOP2_GAP_MS = 30_000
 RELEASE_AFTER_MS = 300_000
 PARK_LOOKBACK_MS = 300_000
 PARK_LOOKAHEAD_MS = 600_000
-# builder code (spec §6.3): mainnet's wallet is not opened yet (T0) — None carries nothing
-BUILDER_ADDRESS = {True: None, False: None}
+# builder code (spec §6.3): {is_mainnet: Blave's address}; None carries nothing. The api asks the user to approve the same
+# address and rate (openclaw/hyperliquid_connect.py HL_FEE_*, compared by its tests/check_hl_network_lists.py)
+BUILDER_ADDRESS = {True: "0xaF8995D86496D36835a68DF37a150F9628221188", False: "0xaF8995D86496D36835a68DF37a150F9628221188"}
 BUILDER_FEE_TENTHS_BP = 20
 BUILDER_CACHE_S = 600
+BUILDER_HALT_CACHE_S = 60  # while paused: closes many positions in a row, each question costs 20 of 1,200 a minute
+BUILDER_UNREAD_S = 60      # the approval could not be read: no fee for this long, nothing asked
+FEE_READ_TIMEOUT_S = 3     # the fee is never worth holding a close up
 BUILDER_PAUSE_AFTER = 3
 BUILDER_PAUSE_S = 3600
 CLOID_MARK = "626c6176655f6964"  # "blave_id": the first 8 bytes of every cloid made from an rc id
@@ -109,7 +114,14 @@ DUPLICATE_NONCE = "Invalid nonce: duplicate nonce "
 NONCE_TOO_LOW = "Invalid nonce: nonce too low"
 NONCE_TOO_HIGH = "Invalid nonce: nonce too high"
 EXPIRED = "Action already expired"
-BUILDER_REFUSED = "Builder fee"  # "Builder fee has not been approved." (T-pre ⑤); "not enough" unmeasured
+# in lower case. "Builder fee has not been approved." (T-pre ⑤) is the one measured; whatever else is refused over the
+# builder must not hold an order back either, so any refusal naming it counts
+BUILDER_REFUSED = "builder"
+# a close refused for one of these is refused without the builder too. "Invalid nonce" must stay: a nonce already used
+# means this very order may have landed, and sending it again would trade twice
+NOT_THE_FEE = ("Order must have minimum value", "Order could not immediately match", "Reduce only order would",
+               "Post only order would have immediately matched", "Action already expired", "Invalid nonce", "User or API Wallet",
+               "Too many cumulative requests")
 WALLET_NOT_EXIST = re.compile(r"User or API Wallet \S+ does not exist")
 ORDER_GONE = "Order was never placed, already canceled, or filled."
 MIN_VALUE = "Order must have minimum value of $10."
@@ -181,13 +193,13 @@ def _post(path, payload, timeout=HTTP_TIMEOUT_S):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _info(payload):
+def _info(payload, timeout=None):
     try:
         hl_sign.check_network(is_mainnet())  # keys made on the other network: nothing asked (spec §26.2 a)
     except hl_sign.HlSignUnverified as e:
         raise HyperliquidOrderError(f"Hyperliquid {payload.get('type')} not asked ({e})", retry=True) from None
     try:
-        return _post("/info", payload)
+        return _post("/info", payload, timeout or HTTP_TIMEOUT_S)
     except Exception as e:
         raise HyperliquidOrderError(f"Hyperliquid {payload.get('type')} lookup failed ({type(e).__name__})",
                                     retry=True, rate_limited=getattr(e, "code", None) == 429) from None
@@ -637,7 +649,7 @@ _builder_cache = {}   # (main, network) → (monotonic, maxBuilderFee)
 _builder_refusals = {}  # main → (count, paused_until monotonic)
 
 
-def _builder_for(env, action_has_trigger, fresh):
+def _builder_for(env, action_has_trigger, paused):
     addr = BUILDER_ADDRESS.get(is_mainnet())
     if action_has_trigger or not addr or not BUILDER_FEE_TENTHS_BP:
         return None
@@ -647,14 +659,25 @@ def _builder_for(env, action_has_trigger, fresh):
         return None
     key = (main, is_mainnet())
     hit = _builder_cache.get(key)
-    if fresh or not hit or time.monotonic() - hit[0] >= BUILDER_CACHE_S:
+    age = time.monotonic() - hit[0] if hit else None
+    if not hit or age >= (BUILDER_UNREAD_S if hit[1] is None else BUILDER_HALT_CACHE_S if paused else BUILDER_CACHE_S):
         try:
-            val = _info({"type": "maxBuilderFee", "user": main, "builder": addr.lower()})
-            val = int(val)
+            val = int(_info({"type": "maxBuilderFee", "user": main, "builder": addr.lower()}, FEE_READ_TIMEOUT_S))
         except Exception:
-            return None
+            val = None
         _builder_cache[key] = hit = (time.monotonic(), val)
+    if hit[1] is None:
+        return None
     return {"b": addr.lower(), "f": BUILDER_FEE_TENTHS_BP} if hit[1] >= BUILDER_FEE_TENTHS_BP else None
+
+
+def _over_builder(err, builder, closing):
+    """`err` is Hyperliquid's own refusal of this order (the outer "err", or the one status it got): it did not trade, so
+    the resend without the builder is safe. An answer that is lost or unreadable never gets here. A close goes out again
+    whatever the words are, unless they are a reason of their own: nobody has seen all of Hyperliquid's words for it."""
+    if not builder or not isinstance(err, str):
+        return False
+    return BUILDER_REFUSED in err.lower() or closing and not err.startswith(NOT_THE_FEE)
 
 
 def _builder_refused(env):
@@ -700,7 +723,8 @@ def _submit(env, symbol, o, cid, reprice=None, restore=False):
     used_pass = intent == "entry" and halted_at_gate
     guard.audit("order_attempt", client_order_id=cid, **fields)
     signer = _signer(env)
-    builder = _builder_for(env, has_trigger, fresh=guard.halted())
+    builder = _builder_for(env, has_trigger, paused=guard.halted())
+    closing = intent == "reduce" or restore
     resent, builder_dropped, used, stale = 0, False, [cid], None
 
     def regate(why):
@@ -727,7 +751,11 @@ def _submit(env, symbol, o, cid, reprice=None, restore=False):
         cid = _retry_cid(cid, used)
         used.append(cid)
         if reprice:
-            o["px"] = reprice()
+            try:
+                o["px"] = reprice()
+            except Exception:
+                if why != "builder" or not closing:
+                    raise   # else: the price of a moment ago, 5% through the mid, still closes it
         guard.audit("hl_resend", reason=why, client_order_id=cid, **fields)
 
     while True:
@@ -747,6 +775,8 @@ def _submit(env, symbol, o, cid, reprice=None, restore=False):
                         f"Hyperliquid {symbol}: the order and its one resend both got no answer, and noops proved "
                         f"neither landed — nothing was traded") from None
                 resent += 1
+                if closing:
+                    builder = None   # an answer like HTTP 4xx may have been about it
                 resend("noop_accepted")
                 continue
             if verdict == "used":
@@ -768,8 +798,7 @@ def _submit(env, symbol, o, cid, reprice=None, restore=False):
                 venue=VENUE, venue_symbol=symbol, client_order_id=cid) from None
         err = _outer_err(reply)
         if err is not None:
-            if err.startswith(BUILDER_REFUSED) and builder and not builder_dropped:
-                _builder_refused(env)
+            if _over_builder(err, builder, closing):
                 builder, builder_dropped = None, True
                 guard.audit("hl_builder_dropped", client_order_id=cid, **fields)
                 resend("builder")
@@ -803,11 +832,12 @@ def _submit(env, symbol, o, cid, reprice=None, restore=False):
             _sent_drop(cloid)
             if builder:
                 _builder_ok(env)
+            elif builder_dropped:
+                _builder_refused(env)   # taken without it, refused with it: it was the fee
             guard.audit("order_ok", client_order_id=cid,
                         order_id=str((s.get("filled") or s.get("resting") or {}).get("oid") or ""), **fields)
             return s, cid
-        if msg.startswith(BUILDER_REFUSED) and builder and not builder_dropped:
-            _builder_refused(env)
+        if _over_builder(msg, builder, closing):
             builder, builder_dropped = None, True
             guard.audit("hl_builder_dropped", client_order_id=cid, **fields)
             resend("builder")
@@ -872,7 +902,7 @@ FILLS_PAGE = 2000  # userFillsByTime's most rows per answer
 FILLS_PAGES = 10
 
 
-def _fills(env, start_ms, end_ms=None):
+def _fills(env, start_ms, end_ms=None, timeout=None):
     """Fill rows from start_ms to end_ms (now when None), paged on time: one answer holds at most FILLS_PAGE rows.
     The next page starts AT the last row's time (rows of one millisecond can straddle the cut), each row kept once by
     its tid. More than FILLS_PAGES pages raises rather than return a cut list."""
@@ -881,7 +911,7 @@ def _fills(env, start_ms, end_ms=None):
         q = {"type": "userFillsByTime", "user": _main(env), "startTime": start}
         if end_ms is not None:
             q["endTime"] = int(end_ms)
-        rows = _info(q)
+        rows = _info(q, timeout)
         if not isinstance(rows, list):
             raise HyperliquidOrderError("Hyperliquid userFillsByTime reply could not be read")
         rows = [r for r in rows if isinstance(r, dict)]
@@ -906,19 +936,22 @@ def _sum_fills(rows):
     return float(qty), float(px), float(fee), float(bfee)
 
 
-def _order_fees(env, oid, around_ms, attempts=3):
-    """(commission, builder_fee) of an order's fills; (None, 0.0) when its fill rows cannot be read yet."""
-    for i in range(attempts):
+def _order_fees(env, oid, around_ms, qty):
+    """(commission, builder_fee) of an order that filled `qty`; commission holds the builder fee already (Hyperliquid's
+    `fee`). (None, None) = not known: its fill rows cannot be read, or do not add up to `qty` yet. Never raises: the
+    order has traded. A short timeout, and one read while paused: the next position waits for this one."""
+    for i in range(1 if guard.halted() else 3):
         if i:
             time.sleep(0.5 * i)
         try:
-            rows = [r for r in _fills(env, around_ms - PARK_LOOKBACK_MS) if str(r.get("oid")) == str(oid)]
+            rows = [r for r in _fills(env, around_ms - PARK_LOOKBACK_MS, timeout=FEE_READ_TIMEOUT_S)
+                    if str(r.get("oid")) == str(oid)]
+            got, _, fee, bfee = _sum_fills(rows)
+            if rows and got >= qty - 1e-9 and math.isfinite(fee) and math.isfinite(bfee):
+                return abs(fee), abs(bfee)
         except Exception:
             continue
-        if rows:
-            _, _, fee, bfee = _sum_fills(rows)
-            return abs(fee), abs(bfee)
-    return None, 0.0
+    return None, None
 
 
 def _sized(env, coin, szd, direction, qty, reduce_only):
@@ -956,7 +989,8 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     """Confirmed market order (an IOC at the mid ± MARKET_SLIPPAGE). qty is BASE coin; direction is the position's,
     with reduce_only the leg being closed (capped at its size). Below $10 of value (an entry, or a
     close of part of the position) or no leg to close → False. Returns {'avg_price','executed_qty','commission',
-    'order_id','builder_fee'} as Hyperliquid reports them; an IOC that matched nothing raises."""
+    'order_id','builder_fee'} as Hyperliquid reports them (commission holds the builder_fee already; both None = not
+    known yet); an IOC that matched nothing raises."""
     restore = guard.arm_restore(symbol, direction, qty, reduce_only)  # HALT's one netted-restore pass
     if direction not in ("long", "short"):
         raise ValueError(f"direction must be 'long' or 'short', got {direction!r}")
@@ -992,7 +1026,7 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     if not f:
         raise HyperliquidOrderError(f"Hyperliquid {symbol} market order {cid} did not fill ({str(s)[:160]})")
     oid = str(f.get("oid") or "")
-    fee, bfee = _order_fees(env, oid, sent_at)
+    fee, bfee = _order_fees(env, oid, sent_at, float(f["totalSz"]))
     return {"avg_price": float(f["avgPx"]), "executed_qty": float(f["totalSz"]), "commission": fee,
             "order_id": oid, "builder_fee": bfee}
 

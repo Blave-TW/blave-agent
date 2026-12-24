@@ -302,6 +302,10 @@ do not assume casing or invent names.
   exchange.
 - **Limit chase is off here**: an order set to chase goes out at market instead. Say so before the user picks it. TWAP
   has run on Hyperliquid's testnet only, not with real money yet — say so too.
+- **What it costs.** Hyperliquid's own fee, and on top of it the Blave fee: 0.02% of each fill, entries and closes
+  alike (a stop the strategy judges is such a close), taken by Hyperliquid when the order fills. It is taken only while an approval the user
+  signed with their main wallet stands; they can withdraw it the same way at any time, and orders keep going out without it. Say so when a user asks
+  what trading here costs, and count both in a backtest meant for Hyperliquid.
 - **The API wallet expires 180 days after it is approved.** After that new orders and closes both fail. The user renews
   it on a computer, in the Auto trading settings (「續期」 / Renew). It cannot withdraw, but whoever
   holds its key can move the money into a vault, so the account should hold only what the user trades.

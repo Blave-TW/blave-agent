@@ -1669,7 +1669,8 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             "contributors": [],
             "legs": [{"signed_diff": round(sign * got * price, 2), "reduce_only": False,
                       "exchange": venue_of(vid), "fill_price": price, "executed_qty": got,
-                      "signed_qty": sign * got, "netted_exit": True}], **_marked({"signed_qty": got})})
+                      "signed_qty": sign * got, "netted_exit": True, **_leg_fields(vid, result)}],
+            **_marked({"signed_qty": got})})
         _drop_mark()
         # the rest of the book row (not netted) is closed by the normal pass; only a
         # row that was wholly netted is done here
@@ -1684,6 +1685,13 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
             closed += 1
         logging.info(f"[{vid}] restored the user's {other} {sym}: sent {other} {got}")
     return closed, errors
+
+
+def _leg_fields(vid, result):
+    """The venue's own leg fields of a fill (lib.portfolio._venue_leg_fields); {} beside a lib.portfolio without them."""
+    import lib.portfolio as _pf
+    fields = getattr(_pf, "_venue_leg_fields", None)
+    return fields({**result, "exchange": vid}) if fields and isinstance(result, dict) else {}
 
 
 def _inflight_wait_s():
@@ -2526,6 +2534,7 @@ def _flatten():
                     leg["signed_qty"] = -got if side == "long" else got
                 if result.get("resolved_symbol") and result.get("executed_qty"):
                     leg["resolved_symbol"] = result["resolved_symbol"]  # the month that closed
+                leg.update(_leg_fields(vid, result))
             _append_reconciler_log({
                 "action": "SELL" if side == "long" else "BUY",
                 "symbol": key,
