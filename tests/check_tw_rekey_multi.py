@@ -213,6 +213,16 @@ for name, b in BROKERS.items():
     check(refused(r, "SINGLE_ONLY") and state(b) == before and not STOPS,
           f"{name}: the daemon keeps one reconciler for now: SINGLE_ONLY, nothing touched", (r, STOPS))
     Host.takes = True
+    real_lib, cl._accounts_lib = cl._accounts_lib, lambda: None
+    r = connect(b, "new", account=own)
+    cl._accounts_lib = real_lib
+    check(refused(r, "UPDATE_WORKSPACE") and state(b) == before and not STOPS,
+          f"{name}: a workspace lib from before accounts: UPDATE_WORKSPACE, nothing touched", (r, STOPS))
+    if name == "永豐":   # the store itself (the cloud's step comes here with no _bind in front)
+        for wrong in (None, "sinopac__a9"):
+            r = call(lambda a, _: svc.store(dict(SP["new"]), b"PFX-new", local=True, workspace=WS, account=a), wrong)
+            check(refused(r, "ACCOUNT_MISMATCH" if wrong else "UPDATE_APP") and state(b) == before,
+                  f"{name}: the store refuses account={wrong} before it removes or writes a file", (r, state(b)))
 
     r = connect(b, "new", account=own)
     after = state(b)
