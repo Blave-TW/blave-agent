@@ -369,8 +369,15 @@ close_all()
 check(asked(v, "userFillsByTime") == 2 == len(carried(v)) and held(v) == 0 == book() and "builder_fee" not in legs(v)[0],
       "W1 …and the fill rows of each are read once, complete or not", (asked(v, "userFillsByTime"), legs(v)))
 
+v = desk(ETH=100)
+v.waits.clear()
+to_flat()
+slow = [t for k, t in v.waits if k == "userFillsByTime"]
+check(slow and max(t or 99 for t in slow) <= 3, "W1 not paused: the fill rows have 3 s too", v.waits)
+
 # F1
-for name, bad in (("a fee that is no number", {"fee": "x"}), ("a size that is no number", {"sz": "?"}), ("a fee that is no value", {"builderFee": {"a": 1}})):
+for name, bad in (("a fee that is no number", {"fee": "x"}), ("a size that is no number", {"sz": "?"}), ("a fee that is no value", {"builderFee": {"a": 1}}),
+                  ("a fee of NaN", {"fee": "NaN"}), ("a Blave fee of NaN", {"builderFee": "nan"}), ("a fee without end", {"fee": "Infinity"})):
     v = desk(ETH=100)
     real = v.info
     v.info = lambda q: [{**r, **bad} for r in real(q)] if q["type"] == "userFillsByTime" else real(q)

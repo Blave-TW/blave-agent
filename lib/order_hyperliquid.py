@@ -48,6 +48,7 @@ send time go into SENT_PATH (per account); a write that fails sends nothing.
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -116,7 +117,8 @@ EXPIRED = "Action already expired"
 # in lower case. "Builder fee has not been approved." (T-pre ⑤) is the one measured; whatever else is refused over the
 # builder must not hold an order back either, so any refusal naming it counts
 BUILDER_REFUSED = "builder"
-# a close refused for one of these is refused without the builder too
+# a close refused for one of these is refused without the builder too. "Invalid nonce" must stay: a nonce already used
+# means this very order may have landed, and sending it again would trade twice
 NOT_THE_FEE = ("Order must have minimum value", "Order could not immediately match", "Reduce only order would",
                "Post only order would have immediately matched", "Action already expired", "Invalid nonce", "User or API Wallet",
                "Too many cumulative requests")
@@ -937,16 +939,15 @@ def _sum_fills(rows):
 def _order_fees(env, oid, around_ms, qty):
     """(commission, builder_fee) of an order that filled `qty`; commission holds the builder fee already (Hyperliquid's
     `fee`). (None, None) = not known: its fill rows cannot be read, or do not add up to `qty` yet. Never raises: the
-    order has traded. While paused read once, with a short timeout: the next position waits for this one."""
-    paused = guard.halted()
-    for i in range(1 if paused else 3):
+    order has traded. A short timeout, and one read while paused: the next position waits for this one."""
+    for i in range(1 if guard.halted() else 3):
         if i:
             time.sleep(0.5 * i)
         try:
-            rows = [r for r in _fills(env, around_ms - PARK_LOOKBACK_MS, timeout=FEE_READ_TIMEOUT_S if paused else None)
+            rows = [r for r in _fills(env, around_ms - PARK_LOOKBACK_MS, timeout=FEE_READ_TIMEOUT_S)
                     if str(r.get("oid")) == str(oid)]
             got, _, fee, bfee = _sum_fills(rows)
-            if rows and got >= qty - 1e-9:
+            if rows and got >= qty - 1e-9 and math.isfinite(fee) and math.isfinite(bfee):
                 return abs(fee), abs(bfee)
         except Exception:
             continue
