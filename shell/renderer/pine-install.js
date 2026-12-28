@@ -1,7 +1,7 @@
 /* 送進 TradingView(設計:blave-canon output/designer/spec-desktop-pine-install-0.1.8.md)。
    Pine 轉出卡與程式碼分頁的動作槽(export.js 的 XP_ACTIONS)裡那顆鈕,加上中欄瀏覽器層的狀態句與訊息槽。
    貼上是主行程自己做的(shell/browser/pine.js):不開 agent 回合、不花額度;會花額度的只有字面寫「請 agent」的那一顆。
-   **流程停在交接**(Wei 2026-09-28):貼完之後外殼不再讀那一頁、不追蹤結果——「檢查結果」「回傳回測結果」「請 agent 修」三個入口都拿掉了。
+   **流程停在交接**(2026-09-28 定):貼完之後這條流程不再讀那一頁、不追蹤結果(他開著那一頁問 agent,agent 看得到:browser/index.js openPage)——「檢查結果」「回傳回測結果」「請 agent 修」三個入口都拿掉了。
    編譯沒過、想把 TradingView 的數字帶回對話:用戶在聊天裡講(貼好之後那一句說明有指路)。
    狀態只在記憶體:重開 app、換對話之後畫回來的卡一律回到 idle(TradingView 分頁不一定還在,記了會騙人)。
    送給 agent 的字只有「請 agent 貼」那一句:資料夾名過白名單才放。
@@ -9,6 +9,7 @@
    xpMk / xpFill / xpLocal、browser.js 的 BR / brEl / brIcon / brExpand / brPaintOverlay、trade.js 的 trStamp——都在呼叫時才取。 */
 const TV = {
   on: null,            // 設定裡內建瀏覽器開著沒有(null = 還沒問到)
+  draw: false,         // 〔TradingView〕畫線入口開著沒有(tv-draw.js;main.js tvDrawOn)
   by: new Map(),       // 卡的 key(轉出卡的 id;程式碼分頁是 "code:<策略>")→ 狀態
   last: new Map(),     // 策略 → 最近送出的那個 key(程式碼分頁跟著它畫)
   tab: new Map(),      // 瀏覽器分頁 id → key
@@ -223,7 +224,7 @@ function tvSlot(x) {
 function tvReset() { TV.by.clear(); TV.last.clear(); TV.tab.clear(); TV.slots = []; TV.cur = null; TV.armed = false; }
 async function tvPrefs() {
   let p = null; try { p = await window.blave.browserPrefs(); } catch (_) { p = null; }
-  TV.on = !!(p && p.enabled); tvRepaintAll();
+  TV.on = !!(p && p.enabled); TV.draw = !!(p && p.draw === true); tvRepaintAll();
   if (typeof xpCodePaint === "function" && typeof RP !== "undefined" && RP.data) xpCodePaint();
 }
 

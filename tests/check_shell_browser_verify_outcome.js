@@ -15,7 +15,7 @@ let serp = async () => ({ captcha: true, items: [] });
   const IP = require(path.join(B, "inpage"));
   const cdpFile = require.resolve(path.join(B, "cdp"));
   require.cache[cdpFile] = { id: cdpFile, filename: cdpFile, loaded: true, exports: { createPage: (wc) => ({
-    attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, disarm: async () => {}, quiet: async () => {},
+    attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, guardFor: () => {}, disarm: async () => {}, quiet: async () => {},
     run: async (fn) => (fn === IP.dirtyFields ? { n: 0, edited: false } : fn === IP.readable ? 0 : null),
     focused: async () => null, serp: async () => serp(wc.getURL()),   // 預設每一張搜尋結果頁都是驗證頁(第 4 段換掉)
   }) } };

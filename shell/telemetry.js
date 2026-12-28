@@ -94,7 +94,7 @@ const EVENTS = {
   plan_box_res: { step: ["trial_page", "pay_page", "paid_card", "paid_wallet", "repriced", "src_changed", "charge_fail", "busy", "net", "rate", "active"], cycle: ["monthly", "annual"] },
   plan_bind_res: { step: ["trial_ok", "plan_ok", "failed", "wallet", "trial_wallet", "refund", "unsettled", "dropped", "expired"], cycle: ["monthly", "annual"] },
   plan_cycle_toggle: { cycle: ["monthly", "annual"], box: ["agent", "addon"] },
-  addon_res: { step: ["ok_full", "ok_prorated", "ok_free", "ok_convert", "bind_page", "repriced", "src_changed", "capped", "cap_down", "paid_no_srv", "charge_fail", "wallet_short", "net"], cycle: ["monthly", "annual"] },
+  addon_res: { step: ["ok_full", "ok_prorated", "ok_free", "ok_convert", "bind_page", "repriced", "src_changed", "capped", "cap_down", "paid_no_srv", "charge_fail", "wallet_short", "net", "order_pending"], cycle: ["monthly", "annual"] },
   addon_pick: { tier: ["linux_starter", "linux_premium", "linux_max", "windows_starter", "windows_premium", "windows_max"] },
   auto_resume: { r: ["sent", "skip_new", "skip_state"] },
   // 0.1.59 海外(spec overseas-english-content §4;api desktop_telemetry 同一份、要先上):lib_mkt = 策略庫切到哪個市場分頁、lib_use_mkt = 從策略庫
@@ -166,7 +166,7 @@ const EVENTS = {
   // 第一個回覆、做出策略照舊看 first_reply_done／strat_created,用 install_id 接這一列分組
   ab_first_reply: { g: ["a", "b"] },
   // 用了哪個功能:名字是白名單(每個名字的說明在 api/openclaw/desktop_telemetry_registry.json;api 端 desktop_telemetry.EVENTS 同一份),
-  // api 每安裝每 name 每 UTC 日去重(chat_sent 另分 src,見 FEATURE_EXTRA)——回答「誰、哪天、用過哪些功能」,不做逐點擊計數。library_* 的送出點在 renderer/library.js(libTrack),
+  // api 每安裝每 name 每 UTC 日去重(chat_sent、tv_draw_sent 另分 src,見 FEATURE_EXTRA)——回答「誰、哪天、用過哪些功能」,不做逐點擊計數。library_* 的送出點在 renderer/library.js(libTrack),
   // reports_* 在 renderer/reports.js、strategy_new 在 renderer/newstrategy.js(都經 libTrack)。
   // library_comm:0.1.6 起沒有送出點(社群段平鋪了),但 0.1.5 舊外殼還在送、api 端要繼續收,兩端順序又要一致——等 0.1.5 退場再拿掉
   // settings_datasrc:0.1.71 起停送(設定 › 資料來源那一類拿掉,金鑰搬進資料頁);0.1.70 以前的外殼還在送,同 library_comm 留著
@@ -539,7 +539,17 @@ const EVENTS = {
     // 連接框「沒有帳戶？」點了哪一家都是這一個(spec exchange-signup-links §3 A4;renderer/trade.js,api 白名單先上)。只帶名字
     "cx_signup",
     // Hyperliquid 的 Blave 費(0.2.9;api 白名單要先上,接在 cx_signup 後):總覽那條邀請出現、按連結、按 ✕;設定 › 帳戶的連結。同意那一步在簽章頁
-    "hl_fee_shown", "hl_fee_open", "hl_fee_close", "hl_fee_set"] },
+    "hl_fee_shown", "hl_fee_open", "hl_fee_close", "hl_fee_set",
+    // 用戶自己畫的線(spec tv-embedded-drawing-2026-12-24 §9-4;renderer/tv-draw.js、app.js,api 白名單先上):〔TradingView〕開了圖表、
+    // 送出時帶著貼進來的線(src=paste)。不帶標的、週期、座標
+    "tv_open", "tv_draw_sent"] },
+  // 用戶要的標的或週期 Blave 沒有資料(同一份 spec §6.2;lib/drawings.py 寫檔、datagaps.js 讀、主行程送,api 先上):只有分類,不帶標的代號。
+  // market 要在第一格:api 的表只有一欄,其餘三格進去重鍵
+  data_gap: { market: ["crypto", "us_stock", "tw_stock", "tw_futures", "hk_stock", "cn_stock", "jp_stock", "futures", "forex", "index", "other"],
+    interval: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "other"], why: ["no_market", "no_interval", "no_symbol"], src: ["drawing"] },
+  // agent 對用戶開著的那一頁做了什麼(同一份 spec §9-4;browser/index.js outcome,主行程送,api 先上):看了、動了、用戶一碰就停手、那一下留給用戶、整頁不看。
+  // site = 圖表網站或其他。不帶網址、標題、按鈕名稱
+  user_tab: { act: ["read", "act", "stopped", "refused", "hidden"], site: ["tv", "other"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },
@@ -572,7 +582,7 @@ const EVENTS = {
   pick_auto_retry: { code: ["data_stop", "exit", "timeout", "mint_failed", "no_record"] },
   // 0.2.3 真錢下單接哪一家(spec desktop-live-venue-telemetry-2026-12-15;主行程在〔啟動下單〕送出成功時送,清單由 liveVenues 判;api 白名單同一份)。被帳戶確認擋下(held)不送
   // 不帶帳戶、金額、策略
-  live_venue: { v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "hyperliquid", "capital", "president", "sinopac", "other"] },
+  live_venue: { v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "coinw", "hyperliquid", "capital", "president", "sinopac", "fubon", "other"] },
   // 0.2.3 本機自動下單為什麼停(spec strategy-stop-reason-telemetry-2026-12-16;主行程判,見 createTradeStop)。why 值與順序同 api EVENTS,
   // kind／dur 在 api 是 EXTRA_PROPS(只進去重鍵)。不帶策略、交易所、金額、HALT 原文、送過的指令
   trade_stopped: { why: ["update", "quit", "user_unbind", "user_close", "user_pause", "halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close", "halt_agent", "halt_other", "proc_died", "os_end", "killed", "other"],
@@ -609,7 +619,7 @@ const ONCE = ["app_first_open", "first_backtest_done", "first_reply_done", "ab_f
 const DAILY = ["feature_used", "acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed",
   "plan_start_res", "update_failed", "lib_blocked", "heartbeat", "engine_setup", "engine_opt_fail", "lib_pick", "idea_sent", "detect_fail",
   "device_type", "reply_notif", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go",
-  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row", "sfolder_agent"];
+  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "pick_auto_block", "pick_auto_retry", "live_venue", "fr_click", "fr_resume", "macct_scope", "macct_added", "macct_refused", "macct_removed", "macct_pause", "macct_alloc", "macct_row", "sfolder_agent", "data_gap", "user_tab"];
 // 每日一則、不分屬性值:心跳一天只要一列(live 記當天第一次送出那一刻的),下單中途開關不多送
 const DAILY_ONE = ["heartbeat"];
 // live_venue 要送的值(spec desktop-live-venue-telemetry §2)。report = 狀態檔的 report,ready = main.js 的 venueReady(原本那個帳戶四格都在才算)。
@@ -780,7 +790,7 @@ const EXTRA = { update_failed: { loc: ["apps", "volume", "translocated", "other_
 /* feature_used 單一 name 的第二格。api 收在 EXTRA_PROPS["feature_used:<name>"],值同一份(tests 比對)。選填:不對就不帶、事件照送。
    跟 EXTRA 不同,這格進每日去重鍵:chat_sent 每個 src 每天各送一則,不然當天先代送了,之後自己打字就量不到。
    src 的值由 renderer 各送出點給(submitMessage opts.src),意思見 api 登記 JSON 的 chat_sent */
-const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", "auto", "other"] } };
+const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", "auto", "other"] }, tv_draw_sent: { src: ["paste"] } };
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;
 // 畫面(track-event)只准送這幾個;里程碑(app_first_open、login_done…)與主行程自己判的(plan_start_res、update_failed)不收

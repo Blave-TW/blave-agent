@@ -34,7 +34,7 @@ function createTabs(opts) {
   const queue = [];                // 排隊中的 tab id(FIFO)
   // 分頁 id 帶這次啟動的隨機前綴:聊天裡重建的舊回合列拿著上一次啟動的 id,不能撞到這次的分頁
   const run = require("crypto").randomBytes(3).toString("hex");
-  let seq = 0, turn = 0, aliasSeq = 0, scope = null;   // scope:這一輪是哪一個對話的(newTurn 帶進來)
+  let seq = 0, turn = 0, aliasSeq = 0, scope = null, shared = null;   // scope:這一輪是哪一個對話的(newTurn 帶進來);shared:用戶送出那一刻開在中欄的那一頁(他自己的分頁,agent 這一輪也指得到)
   const aliases = new Map();       // alias → id(這次啟動裡開過的 agent 分頁;不清、不重用)
   let counters = null;
   const hostCounters = new Map();
@@ -56,8 +56,9 @@ function createTabs(opts) {
     return free.filter((t) => t.read).sort((a, b) => a.readAt - b.readAt)[0]
       || free.filter((t) => t.turn < turn && t.usedTurn !== turn).sort((a, b) => a.startedAt - b.startedAt)[0] || null;
   }
-  // agent 只指得到這個對話自己開的分頁:別的對話留下來的分頁不列、代號也查不到
-  const aliased = () => [...aliases.values()].map((id) => tabs.get(id)).filter((t) => t && t.scope === scope);
+  // agent 只指得到這個對話自己開的分頁,加上用戶現在開著的那一頁(shared):別的對話留下來的、用戶其他的分頁不列、代號也查不到
+  const mine = (t) => (t.by === "user" ? t.id === shared : t.scope === scope);
+  const aliased = () => [...aliases.values()].map((id) => tabs.get(id)).filter((t) => t && mine(t));
   function start(t) { t.status = "loading"; t.startedAt = now(); opts.create(t); }
   function pump() {
     while (queue.length) {
@@ -76,7 +77,9 @@ function createTabs(opts) {
   return {
     LIMITS, max,
     /** 新的一回合:每回合上限歸零。alias 不動——同一個對話(key)裡還活著的 agent 分頁下一輪照樣指得到(reachable)。 */
-    newTurn(key) { turn++; scope = key === undefined ? null : key; newCounters(); return turn; },
+    newTurn(key, userTab) { turn++; scope = key === undefined ? null : key; shared = userTab || null; newCounters(); return turn; },
+    /** 用戶自己的分頁要給 agent 指:給它一個代號(同一頁一直是同一個)。指不指得到看 newTurn 的 userTab */
+    nameUser(id) { const t = tabs.get(id); if (!t || t.by !== "user") return null; if (!t.alias) { t.alias = "t" + (++aliasSeq); aliases.set(t.alias, t.id); } return t.alias; },
     turn: () => turn,
     /** 開一頁(url 已過政策)。回 { tab } 或 { error: "rate_limited", retry_in_s }。 */
     /** agent 開一頁(新分頁或在既有分頁導覽)都扣同一組開頁速率:每回合 40、每分鐘 20、同網域每分鐘 6。回 null 或錯誤。 */
@@ -106,7 +109,7 @@ function createTabs(opts) {
       return t;
     },
     /** alias → tab(關掉的回 null)。前面回合的分頁也查得到;能不能用由呼叫端照當下的狀態判(index.js tabFor)。 */
-    byAlias(alias) { const id = aliases.get(String(alias || "")); const t = id ? tabs.get(id) : null; return t && t.status !== "closed" && t.scope === scope ? t : null; },
+    byAlias(alias) { const id = aliases.get(String(alias || "")); const t = id ? tabs.get(id) : null; return t && t.status !== "closed" && mine(t) ? t : null; },
     get: (id) => tabs.get(id) || null,
     all: () => [...tabs.values()].filter((t) => t.status !== "closed"),
     thisTurn: () => aliased().filter((t) => t.turn === turn && t.status !== "closed"),

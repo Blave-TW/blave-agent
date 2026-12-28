@@ -8,6 +8,13 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.209 — 2026-12-28
+
+- **電腦版:用 Blave 的 AI、Claude Code 或自帶金鑰的回合,不再在用戶電腦上留 Claude Code 的對話紀錄(連 agent 看過的截圖)**:對話照舊存在 Blave 自己這邊,續聊與開舊對話不變;用戶自己開的 Claude Code、雲端與排程不變。以前留下的不動;工具取得的長篇文字 Claude Code 仍會另存。測試 `tests/check_sched_bash_guard.py`。
+- **照用戶畫的線做的策略可以先看訊號,`lib/drawings.py` 同時鎖住(`strategy_transfer._PREVIEW_LIB`、`agent_turn.PROTECTED_EDIT_RULES`;workspace `lib/venue_wiring._LIB_OK` 同一份清單)**:存金額之前先跑一次看目前方向,原本遇到 `lib.drawings` 就不跑;agent 不能改這支檔。用 OKX K 線的畫線策略也認得是 OKX 的。測試 `tests/check_signal_preview.py`。
+- **電腦版:用戶開著 TradingView 講進場想法、或說「這樣」「我畫的」,先看圖再做(`agent_turn._PAGE_CHART`)**:有畫就先講看到什麼,話和圖合成一條規則;`references/drawn-lines.md` 或 `tell` 要問的先問、那一輪不回測,其他只測一次;沒畫、講別的標的或現有策略照平常做。畫線那段拆成一條規則一行。測試 `tests/check_local_mcp_config.py`。
+- **電腦版:告訴 agent 用戶開著哪一頁,多認 `BLAVE_USER_PAGE`(`agent_turn.user_page_note`、`turn_note_rule`)**:只有分頁代號、網域、是不是圖表頁;標題與網址不進系統說明,代號與網域只收固定字集。跟 `BLAVE_TURN_NOTE` 分開,兩個可以同時在。跟那一頁有關才去看、無關不讀;沒講對象的「換成 X」「切 X」「關掉 X」就是講那一頁,直接做、不問是哪支策略,用戶只是回答上一題時接著做他原本要的那件事;圖表頁另外指到 `references/drawn-lines.md`,他畫的測一次就是答案;看不到的頁(交易所後台、銀行、付款、驗證)只給一句定稿。沒開、形狀不對、雲端都是空字串。`browser_rule` 的內建瀏覽器段多一種要先讀 `references/browser.md` 的情況。測試 `tests/check_local_mcp_config.py`。
+
 ## 1.1.208 — 2026-12-24
 
 - **有好幾個交易所帳戶的電腦版,永豐、群益、統一換得了金鑰、密碼與憑證(真錢;`runtime/sinopac_local._bind`、`sinopac_service.store`、`president_connect._account_step_check`、`command_listener.broker_account_check`)**:原本電腦版沒說是哪個帳戶,機器會拒絕,而且永豐的下單程式、憑證與統一的憑證檔在拒絕之前就先動了。現在先確認帳戶才動,拒絕就什麼都不變;電腦版在多帳戶時帶上那家自己的帳戶 id(`shell/daemon.js` `brokerAccount`)。之前沒換成、憑證不見的,更新後再換一次就會接回來。只有一個帳戶的機器照舊。測試 `tests/check_tw_rekey_multi.py`、`tests/check_shell_tw_accounts.js`。

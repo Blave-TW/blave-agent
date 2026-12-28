@@ -2,7 +2,7 @@
 // .claude/output/specs/desktop-browser-mcp-interface-2026-09-26.md——改這裡先改那份、先通知。說明是給 agent 讀的,一律英文。
 "use strict";
 
-const tab = { type: "string", description: "Tab id, e.g. \"t2\". Ids stay the same across turns; browser_tabs lists the ones you can use." };
+const tab = { type: "string", description: "Tab id, e.g. \"t2\". Ids stay the same across turns; browser_tabs lists the ones you can use (user_page: true = the page the user has open)." };
 const ref = { type: "string", description: "Element ref from the latest browser_snapshot, e.g. \"@e12\"." };
 const obj = (props, req) => ({ type: "object", properties: props, required: req || [], additionalProperties: false });
 
@@ -33,7 +33,7 @@ const TOOLS = [
     inputSchema: obj({ tab, key: { type: "string", enum: ["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"] } }, ["tab", "key"]) },
   { name: "browser_scroll", description: "Scroll the page up or down.",
     inputSchema: obj({ tab, direction: { type: "string", enum: ["up", "down"] }, amount: { type: "string", enum: ["page", "half"] } }, ["tab", "direction"]) },
-  { name: "browser_screenshot", description: "Screenshot of the visible part of the tab (long side <= 1280 px). annotate=true labels elements with their refs.",
+  { name: "browser_screenshot", description: "Screenshot of the visible part of the tab (long side <= 1280 px; the page the user has open and TradingView charts <= 1568 px). annotate=true labels elements with their refs.",
     inputSchema: obj({ tab, annotate: { type: "boolean" } }, ["tab"]) },
   { name: "browser_capture", description: "Capture ONE chart or figure element (ref from browser_snapshot) as a picture for a report: it is cropped to that element, saved for the report you name in `report` (when that id already has a report, the picture waits for the new one you are about to write — an existing report's pictures are never touched), and returned as {file, source}. Put both into an image block unchanged — {\"type\":\"image\",\"file\":<file>,\"source\":<source>,\"alt\":\"…\"} — rules in references/reports.md › Citing an image from the web (at most 2 per report). Refused (capture_refused): elements near the size of the whole view or larger, tiny or hidden elements, a page that is still moving or a chart that came out blank or cut off because it had not finished loading (wait, then capture again), and pages whose address is not https; an element under a banner or popup is refused as obscured (close it first). Token-like parameters are removed from the returned source URL.",
     inputSchema: obj({ tab, ref, report: { type: "string", description: "Id of the report the picture is for ([A-Za-z0-9_-]{1,64}), the same id you pass to write_report." } }, ["tab", "ref", "report"]) },

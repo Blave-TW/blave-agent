@@ -360,7 +360,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     ok("⑧ 打包清單有 stratagent.js", /"stratagent\.js"/.test(read(path.join(SHELL, "electron-builder.config.js"))));
     const tmMod = require(path.join(SHELL, "telemetry.js"));
     ok("⑧ 埋點白名單:sfolder_agent 的 r 四個值、主行程送(不在 FROM_RENDERER)、每日去重", J(tmMod.EVENTS.sfolder_agent) === J({ r: ["ok", "folders_full", "map_full", "conflict"] })
-      && /"sfolder_agent"\];\n\/\/ 每日一則/.test(read(path.join(SHELL, "telemetry.js"))) && !/const FROM_RENDERER = \[[^\]]*"sfolder_agent"/.test(read(path.join(SHELL, "telemetry.js")))); }
+      && /\nconst DAILY = \[[^\]]*"sfolder_agent"[^\]]*\];/.test(read(path.join(SHELL, "telemetry.js"))) && !/const FROM_RENDERER = \[[^\]]*"sfolder_agent"/.test(read(path.join(SHELL, "telemetry.js")))); }
 
   finished = true;
   console.log(red ? "\n" + red + " FAILED" : "\nALL PASS");

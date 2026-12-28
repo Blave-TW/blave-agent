@@ -569,9 +569,10 @@ def v1_08(w):
     # the old lib has no such broker file
     secret = {f"Edit(/{f})" for f in getattr(at, "FROZEN_CODE", ())}
     # lib/iterate.py (0.1.58 auto-iterate): inert on an old workspace too — the runtime only sets a tier, writes the ledger
-    # and runs the close when the workspace has lib/iterate.py (agent_turn.iterate_tier / _iterate_on)
-    w.eq([r for r in missing if r not in secret], ["Edit(/lib/exits.py)", "Edit(/lib/iterate.py)"],
-         "the only rules naming a file the old lib lacks are the exits.py and iterate.py edit denies (inert), besides broker-code denies")
+    # and runs the close when the workspace has lib/iterate.py (agent_turn.iterate_tier / _iterate_on).
+    # lib/drawings.py: only a strategy that imports it runs it, and that one does not run without the file
+    w.eq([r for r in missing if r not in secret], ["Edit(/lib/exits.py)", "Edit(/lib/drawings.py)", "Edit(/lib/iterate.py)"],
+         "the only rules naming a file the old lib lacks are the exits.py, drawings.py and iterate.py edit denies (inert), besides broker-code denies")
     texts = []
     for fn, args in ((getattr(at, "_viewing_env_segment", None), (True,)),
                      (getattr(at, "_viewing_env_segment", None), (False,)),

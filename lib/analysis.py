@@ -558,12 +558,13 @@ def plot_pnl_portfolio(pf_ret, close_df, title='Portfolio PnL', output_path=os.p
 
 
 def plot_candlestick(df, title='走勢圖', output_path=os.path.join(tempfile.gettempdir(), 'candlestick.png'),
-                     n_xticks=10, extra_lines=None):
+                     n_xticks=10, extra_lines=None, dates=False):
     """
     Candlestick + volume chart using integer index so all bar widths are in the same unit.
 
     df must have columns: Open, High, Low, Close, Volume (case-sensitive).
-    extra_lines: list of dicts [{'data': array, 'label': str, 'color': str}] — overlaid on price panel.
+    extra_lines: list of dicts [{'data': array, 'label': str, 'color': str, 'lw': width}] — overlaid on price panel.
+    dates: intraday ticks carry the date too (bars over many days).
     """
     plt = _plt()
     xs      = np.arange(len(df))
@@ -620,8 +621,8 @@ def plot_candlestick(df, title='走勢圖', output_path=os.path.join(tempfile.ge
     # optional overlay lines (e.g. MA)
     for line in (extra_lines or []):
         ax_price.plot(xs, line['data'], color=line.get('color', '#FF9800'),
-                      lw=1, label=line.get('label', ''), alpha=0.85)
-    if extra_lines:
+                      lw=line.get('lw', 1), label=line.get('label', ''), alpha=0.85)
+    if any(line.get('label') for line in extra_lines or []):
         ax_price.legend(fontsize=9, loc='upper left')
 
     ax_price.set_title(title, fontsize=12)
@@ -647,7 +648,7 @@ def plot_candlestick(df, title='走勢圖', output_path=os.path.join(tempfile.ge
     if all_midnight:
         tick_labels = [t.strftime('%m/%d') for t in timestamps]
     else:
-        tick_labels = [t.strftime('%H:%M') for t in timestamps]
+        tick_labels = [t.strftime('%m/%d %H:%M' if dates else '%H:%M') for t in timestamps]
     axes[-1].set_xticks(tick_pos)
     axes[-1].set_xticklabels(tick_labels, fontsize=8, rotation=30, ha='right')
 

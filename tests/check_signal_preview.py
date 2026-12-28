@@ -382,11 +382,16 @@ for why, line, use in (
 check(all(ORDERS_RE.search(t) for t in ("sys.modules", "from sys import modules")) and not ORDERS_RE.search("sys.path  # modules"), "W the loaded modules are in the word scan")
 doc = re.search(r"^ORDERS = (re\.compile\(.*?re\.I\))$", Path(ROOT, "references", "cloud-handoff.md").read_text(encoding="utf-8"), re.M | re.S)
 check(doc and eval(doc.group(1), {"re": re}).pattern == ORDERS_RE.pattern, "W the word scan is the one references/cloud-handoff.md gives")
+from strategy_transfer import _PREVIEW_LIB  # noqa: E402
+wired = re.search(r"^_LIB_OK = frozenset\((\{.*?\})\)", Path(ROOT, "lib", "venue_wiring.py").read_text(encoding="utf-8"), re.M | re.S)
+check(wired and set(eval(wired.group(1))) == _PREVIEW_LIB, "W the lib modules a strategy computes with: the same list in lib/venue_wiring._LIB_OK")
+turn = Path(ROOT, "runtime", "agent_turn.py").read_text(encoding="utf-8").partition("PROTECTED_EDIT_RULES = [")[2].partition("\n]")[0]
+check('\n    "Edit(/lib/drawings.py)"' in turn, "W …lib/drawings.py is one of them and the agent cannot edit it")
 # Pinned so that whoever changes the rule or the templates sees what the pages do for a new strategy.
 shipped = sorted(Path(ROOT).glob("strategies/TEMPLATE_*.py")) + sorted(Path(ROOT).glob("examples/*/strategy.py"))
 held = {f.parent.name: preview_refusal(f.read_text(encoding="utf-8"), (str(at), str(WS))) for f in shipped}
 held = {k: v for k, v in held.items() if v}
-check(len(shipped) == 10 and list(held) == ["twstock_momentum"], "W shipped files: all run but one, which wraps make_sender() in a try", held)
+check(len(shipped) == 11 and list(held) == ["twstock_momentum"], "W shipped files: all run but one, which wraps make_sender() in a try", held)
 check(not any(ORDERS_RE.search(f.read_text(encoding="utf-8")) for f in shipped), "W …none is caught by the order scan")
 
 # ── S / R: real clock, real subprocess, daily bars ──────────────────────────────────────────

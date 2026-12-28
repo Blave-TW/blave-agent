@@ -995,7 +995,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         plan_box_res: { step: ["trial_page", "pay_page", "paid_card", "paid_wallet", "repriced", "src_changed", "charge_fail", "busy", "net", "rate", "active"], cycle: ["monthly", "annual"] },
         plan_bind_res: { step: ["trial_ok", "plan_ok", "failed", "wallet", "trial_wallet", "refund", "unsettled", "dropped", "expired"], cycle: ["monthly", "annual"] },
         plan_cycle_toggle: { cycle: ["monthly", "annual"], box: ["agent", "addon"] },
-        addon_res: { step: ["ok_full", "ok_prorated", "ok_free", "ok_convert", "bind_page", "repriced", "src_changed", "capped", "cap_down", "paid_no_srv", "charge_fail", "wallet_short", "net"], cycle: ["monthly", "annual"] },
+        addon_res: { step: ["ok_full", "ok_prorated", "ok_free", "ok_convert", "bind_page", "repriced", "src_changed", "capped", "cap_down", "paid_no_srv", "charge_fail", "wallet_short", "net", "order_pending"], cycle: ["monthly", "annual"] },
         addon_pick: { tier: ["linux_starter", "linux_premium", "linux_max", "windows_starter", "windows_premium", "windows_max"] }, auto_resume: { r: ["sent", "skip_new", "skip_state"] } };
       const evBlock = TS.slice(TS.indexOf("const EVENTS = {"), TS.indexOf("\n};", TS.indexOf("const EVENTS = {")));
       const fr = TS.slice(TS.indexOf("const FROM_RENDERER = ["), TS.indexOf("];", TS.indexOf("const FROM_RENDERER = [")));
@@ -1035,7 +1035,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       ok("⑤ 結果對到值:p3BoxStep／p3AddonStep 每條路", C.p3BoxStep({ status: 200, body: {} }, true, "card") === "paid_wallet" && C.p3BoxStep({ status: 409, body: { error_code: "PLAN_ALREADY_ACTIVE" } }) === "active"
         && C.p3BoxStep({ status: 429, body: {} }) === "rate" && C.p3BoxStep({ status: 0, body: null }) === "net" && C.p3BoxStep({ status: 402, body: { error_code: "PLAN_CHARGE_FAILED" } }) === "charge_fail"
         && C.p3AddonStep({ status: 200, body: { kind: "prorated" } }, "prorated") === "ok_prorated" && C.p3AddonStep({ status: 200, body: { kind: "full" } }, "trial_convert") === "ok_convert"
-        && C.p3AddonStep({ status: 502, body: { charged_twd: 1440 } }) === "paid_no_srv" && C.p3AddonStep({ status: 503, body: { error_code: "LAUNCH_LIMIT_UNAVAILABLE" } }) === "cap_down" && C.p3AddonStep({ status: 200, opened: true }) === "bind_page");
+        && C.p3AddonStep({ status: 502, body: { charged_twd: 1440 } }) === "paid_no_srv" && C.p3AddonStep({ status: 503, body: { error_code: "LAUNCH_LIMIT_UNAVAILABLE" } }) === "cap_down" && C.p3AddonStep({ status: 200, opened: true }) === "bind_page"
+        && C.p3AddonStep({ status: 409, body: { error_code: "ORDER_PENDING" } }) === "order_pending" && C.p3BoxStep({ status: 409, body: { error_code: "ORDER_PENDING" } }) === "busy");
       // 2. billing.md 的 Agent 方案新價已公告進 main(72b8441b／c183d869):外殼照 api 的 v3_active 切,文件也只能從切換時間起講新價——
       //    888 不准出現在切換時間那一句之前、台北與 UTC 兩個寫法要是同一刻、看不到帳號時切換前預設舊價;切換時間 = api V3_FROM(找得到 api 才比)
       const bill = read(path.join(__dirname, "..", "references", "billing.md"));

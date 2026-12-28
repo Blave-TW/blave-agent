@@ -84,7 +84,7 @@ async function main() {
     o = Object.assign({ visible: true, hoverOnly: false, newScript: true, paste: "ok", enabled: true, editorOpen: false, names: {}, selfOpen: 0, edLate: 0, dirty: false, menuOpen: false, onChart: false }, o || {});
     // split:"overlay" = 編輯器以覆蓋層開(頁面 1280 寬以上才有「移到分割視圖」那顆,真站實測);"split" = 已經並排
     const st = { split: o.split || null, editor: o.editorOpen, menu: o.menuOpen, sub: false, ed: 79, title: o.title || "Old strategy", doc: "// old script\nplot(close)\n", cursor: "end", dialog: false, looks: 0, url: o.url || "https://www.tradingview.com/chart/w1EWngqG/?symbol=BINANCE%3ABTCUSDT.P&interval=60" };
-    const log = { clicks: [], marks: [], emits: [], arms: 0, disarms: 0, fills: 0, keys: [], lines: [], layout: [], direct: [] };
+    const log = { clicks: [], marks: [], emits: [], arms: 0, disarms: 0, fills: 0, keys: [], lines: [], layout: [], direct: [], checks: [] };
     st.layout = o.visible ? o.width || 1280 : 1280;   // 頁面排版的寬度:600 以下 TradingView 不畫 Pine 那顆鈕(真站實測);停在視窗外的分頁固定 1280
     const t = { id: "p1", status: "loading", visible: o.visible, userControl: false };
     const nodeOf = (ref) => Number(String(ref).slice(2));
@@ -99,8 +99,8 @@ async function main() {
       node: (ref) => nodeOf(ref),
       center: async (b, on) => { log.direct.push(!on); return { x: 10, y: 10, direct: !on, box: { x: 1, y: 1, w: 20, h: 10 } }; },
       describe: async () => ({ tag: "textarea" }),
-      click: async (b) => {
-        const ref = "@e" + b; log.clicks.push(ref);
+      click: async (b, pos) => {
+        const ref = "@e" + b; log.clicks.push(ref); log.checks.push(!!pos.check);
         if (ref === REF.pine) { if (!o.pineDead) st.editor = !st.editor; }
         else if (ref === REF.title) st.menu = !st.menu;
         else if (ref === REF.split) st.split = st.split === "split" ? "overlay" : "split";
@@ -124,7 +124,7 @@ async function main() {
       open: (url) => { log.url = url; if (o.open === "blocked") return { tab: t, blocked: { reason: "x" } }; if (o.open === "error") return { error: "rate_limited" }; return { tab: t }; },
       tab: (id) => (id === t.id ? t : null), view: (id) => (id === t.id ? v : null),
       waitLoaded: async () => { t.status = o.load === "fail" ? "failed" : "ready"; },
-      visible: async () => o.visible, input: (_v, fn) => fn(),
+      visible: async () => o.visible && !o.noFrame, input: (_v, fn) => fn(),
       arm: async () => { log.arms++; return true; }, disarm: async () => { log.disarms++; },
       emit: (type, p) => log.emits.push([type, p]), sensitive: () => false, enabled: () => o.enabled, lang: () => "zh", reduced: () => false, sleep: async () => {},
       log: (e) => log.lines.push(e),
@@ -157,6 +157,10 @@ async function main() {
     ok("中途停下來(未存變更 → 交給用戶)也還原成真實寬度", rd.state === "needs_user" && d2.log.layout[0] === "wide 1280" && /^narrow@/.test(d2.log.layout[d2.log.layout.length - 1]) && d2.st.layout === 512, [rd, d2.log.layout]);
     const pd = rig({ pineDead: true, width: 1000 }), rp = await pd.pine.install(JOB);
     ok("夠寬卻找不到:原因照舊(不是 narrow)", rp.state === "nf" && rp.why !== "narrow", rp);
+  }
+  {
+    const n = rig({ noFrame: true }); await n.pine.install(JOB); const w = rig({ width: 700 }); await w.pine.install(JOB);
+    ok("看得到但不出畫面:每一下按之前都先查有沒有被蓋住;寬版面排版中不查(座標是縮小的)", n.log.checks.length > 0 && n.log.checks.every(Boolean) && w.log.checks.length > 0 && !w.log.checks.some(Boolean), [n.log.checks, w.log.checks]);
   }
   {
     const r = rig(), res = await r.pine.install(JOB);
@@ -241,8 +245,10 @@ async function main() {
     // 列舉:主行程對分頁下的每一個「讀」——CDP 截圖、capturePage、頁面內執行(page.run / callOn)、無障礙快照——所在的函式都在名單上
     // 拍頁面的地方:縮圖(2 處,過 shootable)、agent 讀頁時的快照(captureSnapshotImage 本體 3 處＋定義與 2 個呼叫點:讀頁那條只到得了 agent 的分頁、
     // 回合結束那條過 shootable)、agent 的截圖工具(1 處,同樣只到得了 agent 的分頁)
+    // 用戶自己的 TradingView 圖表(2 處,都在 tvPicture:只拍那一格,只有他按送出時 tvShot 叫得到,見 check_shell_browser_tv.js)
+    const cutTv = idx0.slice(idx0.indexOf("async function tvPicture("), idx0.indexOf("\n  }\n", idx0.indexOf("async function tvPicture(")));
     const readers = [...idx0.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(captureScreenshot|capturePage\(|captureSnapshotImage\(v)/g)].length;
-    ok("列舉:index.js 裡會拍頁面的呼叫點數目沒有變多(多一個就要有人看過它拍不拍得到用戶的頁)", readers === 9, readers);
+    ok("列舉:index.js 裡會拍頁面的呼叫點數目沒有變多(多一個就要有人看過它拍不拍得到用戶的頁)", readers === 11 && (cutTv.match(/captureScreenshot|capturePage\(/g) || []).length === 2 && (idx0.match(/tvPicture\(/g) || []).length === 2, readers);
   }
   Date.now = realNow;
 
@@ -259,7 +265,7 @@ async function main() {
     const good = await pg.press(process.platform === "darwin" ? "ArrowUp" : "Home", true, process.platform === "darwin" ? 4 : 2);
     ok("press:白名單外的組合、不在畫面上 → invalid_args,一個按鍵事件都不送", bad.error === "invalid_args" && off.error === "invalid_args" && n0 === 0 && !good.error && sent.length === 2, [bad, off, sent]);
   }
-  ok("agent 工具那條路不帶修飾鍵", (idxSrc.match(/page\.press\(/g) || []).length === 1 && /v\.page\.press\(key, onScreenK\)\)/.test(idxSrc) && /!modsOk\(key, mods, process\.platform\)/.test(cdpSrc));
+  ok("agent 工具那條路不帶修飾鍵", (idxSrc.match(/page\.press\(/g) || []).length === 1 && /v\.page\.press\(key, onScreenK, 0, ready\)/.test(idxSrc) && /!modsOk\(key, mods, process\.platform\)/.test(cdpSrc));
   ok("pine.js 沒有任何一處去點「存檔」、碰「登入」「警報」:定位表只有那九個名字(存檔只當位置的錨)", Object.keys(P.NAMES).join() === "pine,add,update,save,createNew,strategy,untitled,editor,split" && !/alert|webhook|publish/i.test(pineSrc.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
   ok("「加到圖表」/「Update on chart」/「存檔」只拿來定位與掛「由你按」:click() 的呼叫點沒有 add、save(五處:Pine、名稱鈕、建立新的、策略、移到分割視圖)", (pineSrc.match(/await click\(t, v, [^)]*\)/g) || []).every((c) => !/\.(add|save|update)\b/.test(c)) && (pineSrc.match(/await click\(/g) || []).length === 5);
 
@@ -356,9 +362,9 @@ async function main() {
   ok("IPC:renderer 只給 ref——不給內容、不給路徑、不給網址", /pineInstall: \(ref\) => ipcRenderer\.invoke\("pine-install", ref \? \{ session: ref\.session, id: ref\.id, strategy: ref\.strategy \} : null\)/.test(pre)
     && /handle\("pine-install", \(_e, ref\) => \{ const job = pineJob\(/.test(mainSrc) && !/pineInstall\([^)]*(content|url|path)/.test(src));
   ok("主行程自己取檔:卡 → exportById 的快照、程式碼分頁 → workspace 那一份(檔名取 exportRef);只收 pine", /const r = exportById\(ref\.session, ref\.id\); if \(!r \|\| r\.target !== "pine"\) return null;/.test(mainSrc) && /const rec = exportRef\(name, "pine"\);/.test(mainSrc) && /if \(!stratNames\(\)\.includes\(name\)\) return null;/.test(mainSrc));
-  ok("分頁是 user 分頁、沿用同一個隔離 session 與守門", /open: \(url\) => openUrl\(url, "user"\)/.test(idx) && /arm: markAgent/.test(idx) && /agentUntil\.delete\(v\.wc\.id\); backstop\.delete\(v\.wc\.id\); return v\.page\.disarm\(\);/.test(idx));
+  ok("分頁是 user 分頁、沿用同一個隔離 session 與守門", /open: \(url\) => openUrl\(url, "user"\)/.test(idx) && /arm: markAgent/.test(idx) && /disarm: \(t\) => \{ const v = views\.get\(t\.id\); return v \? standDown\(v\) : null; \}/.test(idx) && /agentUntil\.delete\(v\.wc\.id\); backstop\.delete\(v\.wc\.id\); return v\.page\.disarm\(\)/.test(idx));
   ok("診斷 log:~/Blave/state/pine-install.log,一行一筆、0600、超過 256KB 換檔;pine.js 自己不寫檔", /pineLog: path\.join\(BASE, "state", "pine-install\.log"\)/.test(mainSrc) && /log: pineLog,/.test(idx)
-    && /if \(fs\.statSync\(o\.pineLog\)\.size > 256 \* 1024\) fs\.renameSync\(o\.pineLog, o\.pineLog \+ "\.1"\);/.test(idx) && /fs\.appendFileSync\(o\.pineLog, JSON\.stringify\(entry\) \+ "\\n", \{ mode: 0o600 \}\);/.test(idx));
+    && /const pineLog = \(entry\) => jsonLog\(o\.pineLog, entry\);/.test(idx) && /if \(fs\.statSync\(file\)\.size > 256 \* 1024\) fs\.renameSync\(file, file \+ "\.1"\);/.test(idx) && /fs\.appendFileSync\(file, JSON\.stringify\(entry\) \+ "\\n", \{ mode: 0o600 \}\);/.test(idx));
   ok("browser.js:狀態句、訊息槽、簽章、事件、換對話都接到 pine-install.js", /tvStat\(host, x\)\) return;/.test(br) && /const tvn = typeof tvSlot === "function" \? tvSlot\(x\) : null;/.test(br) && /tvSig\(exp\.id\)/.test(br)
     && /case "pine_open": BR\.pineNext = true; return;/.test(br) && /case "pine_step": case "pine_result": if \(typeof tvOnEvent === "function"\) tvOnEvent\(ev\); return;/.test(br) && /function brReset\(\) \{ if \(typeof tvReset === "function"\) tvReset\(\);/.test(br));
   ok("槽認「那一列還在不在」:程式碼分頁重畫後舊的那顆不會再被塞回去", /TV\.slots = TV\.slots\.filter\(\(e\) => e\.ctx\.row\.isConnected\);/.test(src) && /const tvSlotEl = \(c\) => \(c\.where === "code" \? c\.row : c\.wrap\)\.querySelector\("\.xp-ext"\);/.test(src));
@@ -373,7 +379,8 @@ async function main() {
     ok("字串(設計師定稿):太窄的兩句兩語都在,都講「拉寬再試一次」;zh 講「按鈕」不講「入口」(en 是 button,用戶找的是一顆鈕)", /Pine 編輯器的按鈕/.test(STR.zh["tv.err.narrow"]) && /Pine 編輯器的按鈕/.test(STR.zh["tv.nf.narrow.p"]) && !/入口/.test(STR.zh["tv.err.narrow"] + STR.zh["tv.nf.narrow.p"])
       && /Pine Editor button/.test(STR.en["tv.err.narrow"]) && /Pine Editor button/.test(STR.en["tv.nf.narrow.p"]) && /拉寬/.test(STR.zh["tv.err.narrow"]) && /再試一次/.test(STR.zh["tv.nf.narrow.p"]) && /Widen it/.test(STR.en["tv.err.narrow"]) && /try again/.test(STR.en["tv.nf.narrow.p"]) && !/改了版面/.test(STR.zh["tv.err.narrow"] + STR.zh["tv.nf.narrow.p"]));
     ok("字串:退役的 23 個 key 兩語都拿掉,程式也不再引用", GONE.length === 23 && GONE.every((k) => !(k in STR.zh) && !(k in STR.en) && src.indexOf('"' + k + '"') < 0), GONE.filter((k) => k in STR.zh || k in STR.en || src.indexOf('"' + k + '"') >= 0));
-    ok("字串:交接卡講「貼完之後這一頁不會再被讀取」;方案限制搬進交接卡;貼好之後那一句指路到聊天;回合進行中那一句不再講回傳", /貼完之後這一頁不會再被讀取/.test(STR.zh["tv.ho.p"]) && /isn’t read again/.test(STR.en["tv.ho.p"])
+    ok("字串:交接卡不再說「貼完之後這一頁不會再被讀取」(那一頁用戶開著時 agent 看得到);方案限制搬進交接卡;貼好之後那一句指路到聊天;回合進行中那一句不再講回傳", STR.zh["tv.ho.p"] === "貼在一支新的腳本裡，沒動到你原本的。登入、取名存檔都由你操作。" && STR.en["tv.ho.p"] === "It’s in a new script; your existing scripts are untouched. Signing in and naming the script are yours to do."
+      && !Object.keys(STR.zh).some((k) => /不會再被讀取/.test(STR.zh[k])) && !Object.keys(STR.en).some((k) => /isn[’']t read again/.test(STR.en[k]))
       && /t\("tv\.planHint"\)/.test(src.slice(src.indexOf("function tvSlot("))) && /把錯誤訊息貼到聊天/.test(STR.zh["tv.sentHint"]) && !/回傳/.test(STR.zh["tv.sentHint"] + STR.zh["tv.err.busy"]) && !/Send (the )?[Rr]esults/.test(STR.en["tv.sentHint"] + STR.en["tv.err.busy"])); }
   const tvCopy = Object.keys(STR.zh).filter((k) => /^tv\./.test(k)).map((k) => STR.zh[k] + " " + STR.en[k]).join(" ");
   ok("文案:不把 TradingView 跟自動交易放在一起,不出現警報 / webhook,不講「一鍵」", !/自動交易|自動下單|下單|auto[- ]?trad|place orders|警報|alert|webhook|一鍵|one[- ]click/i.test(tvCopy));

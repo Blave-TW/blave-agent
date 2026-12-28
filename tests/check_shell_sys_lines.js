@@ -66,7 +66,8 @@ app.whenReady().then(async () => {
     "app.js: addMsg(\"sys\", fn()": "sysLine", "app.js: addMsg(\"sys\", t(say)": "attach", "app.js: addMsg(\"sys\", t(\"ws.attachReadFail\")": "attachRead", "app.js: addMsg(\"sys\", t(\"turn.busy\")": "busy",
     "app.js: faultCard().set": "engineFailed／minv", "engine.js: c = faultCard()": "engWarn", "app.js: dataCard = faultCard()": "dataCard", "app.js: c = faultCard()": "plan.done", "app.js: acctCard = faultCard()": "acctCard", "app.js: card = faultCard()": "addFault", "errreport.js: card = faultCard()": "errReport",
     // 0.1.57 改價 v3:planv3.js 的每一行(付款回程、額度提示、付了主機還沒開機…)都經 p3Card 這一處開卡
-    "planv3.js: c = faultCard()": "p3Card" };
+    "planv3.js: c = faultCard()": "p3Card",
+    "tv-draw.js: addMsg(\"sys\", t(\"tv.sending\")": "tvBusy" };
   const unknown = [...new Set(sites)].filter((x) => !EMIT[x]), gone = Object.keys(EMIT).filter((x) => !sites.includes(x));
   ok("③ 每一處畫聊天系統行／卡的原始碼都在 EMIT 表、都有情境(" + new Set(sites).size + " 處)", !unknown.length && !gone.length, JSON.stringify({ unknown, gone }));
   const bareSet = [];
@@ -88,6 +89,7 @@ app.whenReady().then(async () => {
     for (const k of ["up", "ns", "part", "max", "net"]) { turnRec = { ...recNew(), mine: true, text: "原句", viewing: { env: "local" } }; turnEnv = "local"; kfShow({ card: k, src: "chunk" }, turnRec, ""); mark("kfCard." + k, lastOf()); }
     { turnRec = { ...recNew(), mine: true, text: "原句", viewing: { env: "cloud" } }; turnEnv = "cloud"; kfShow({ card: "up", src: "chunk" }, turnRec, ""); mark("kfCard.cloud", lastOf()); turnEnv = "local"; tabKf = null; }
     addMsg("sys", t("turn.busy")).dataset.i18n = "turn.busy"; mark("busy", lastOf());
+    addMsg("sys", t("tv.sending")).dataset.i18n = "tv.sending"; mark("tvBusy", lastOf());
     addMsg("sys", t("ws.attachReadFail")).dataset.i18n = "ws.attachReadFail"; mark("attachRead", lastOf());
     addMsg("sys", t("ws.attachTooMany")).dataset.i18n = "ws.attachTooMany"; mark("attach", lastOf());
     faultCard().set(sysLz(() => ({ text: t("turn.engineFailed", { msg: "x" }) }))); mark("engineFailed", lastOf());

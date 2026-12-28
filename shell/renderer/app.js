@@ -871,7 +871,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 23], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 23], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1)).concat(g === "feat" ? ["priv.c.feat.27", "priv.c.feat.28", "priv.c.feat.29"] : [])]);   // 24–26 在別條分支:併齊後 feat 直接寫 29、拿掉 concat
 /* 功能被使用(每個名字的語意在 api/openclaw/desktop_telemetry_registry.json):交白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    props 只有 chat_sent 帶 { src }(這句從哪送出,shell/telemetry.js FEATURE_EXTRA 驗;每個 src 各一列),其他名字不帶。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
@@ -1203,7 +1203,7 @@ function privPaint() {
   { const col = mk("div"); col.append(mk("h6", "", off ? t("priv.collect.hOff") : t("priv.collect.h")));
     PRIV_COLLECT.forEach(([gh, keys]) => {
       const g = mk("div", "priv-g"), ul = mk("ul"); g.append(mk("p", "priv-gh", t(gh)));
-      keys.filter((k) => (k !== "priv.c.feat.16" || (typeof udOn === "function" && udOn())) && (k !== "priv.c.feat.19" || (typeof teamOn === "function" && teamOn()))).forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);   // 第 16 條是資料頁、第 19 條是團隊:各自的總開關關著不列
+      keys.filter((k) => (k !== "priv.c.feat.16" || (typeof udOn === "function" && udOn())) && (k !== "priv.c.feat.19" || (typeof teamOn === "function" && teamOn())) && (!["priv.c.feat.27", "priv.c.feat.28", "priv.c.feat.29"].includes(k) || (typeof TV !== "undefined" && TV.draw === true))).forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);   // 第 16 條是資料頁、第 19 條是團隊、第 27、28、29 條是 TradingView 圖表與開著的網頁:各自的總開關關著不列
     });
     two.append(col); }
   box.append(two, mk("p", "priv-fine", off ? t("priv.kept") : t("priv.fine")));
@@ -1791,7 +1791,7 @@ function chatTyping() {
    電腦版的框是 .scrim[role="dialog"](不用 <dialog>);模型選單 #mp-panel 有 role="dialog" 但沒有 aria-modal,另判 */
 function upIdleUi() {
   const ta = $("ta"); if (ta && ta.value.trim()) return false;
-  const ch = $("attach-chips"); if (ch && !ch.hidden && ch.children.length) return false;
+  const ch = $("attach-chips"); if (ch && !ch.hidden && Array.prototype.some.call(ch.children, (c) => c.id !== "attach-hint")) return false;
   if (document.querySelector('[aria-modal="true"]:not([hidden])')) return false;
   const mp = $("mp-panel"); if (mp && !mp.hidden) return false;
   return true;
@@ -2020,11 +2020,13 @@ function setAttachments(list) {
   box.hidden = !attachedFiles.length;
   if (typeof sugPaint === "function") sugPaint();   // 有附件時建議灰字先藏,清空後才畫
   attachHintPaint();
+  if (typeof tdHintPaint === "function") tdHintPaint();
 }
 /* 一顆 chip:檔名(截尾時全名在 title)+ ✕(讀屏名稱帶檔名)。建 element,檔名走文字節點 */
 function attachChip(a) {
   const c = document.createElement("span"); c.className = "attach-chip";
   const n = document.createElement("span"); n.className = "attach-name"; n.textContent = a.name; n.title = a.name;
+  if (a.file.drawing) n.textContent = n.title = tdText(a.file.drawing);   // 畫線:寫標的與線的種類,不寫檔名
   const x = document.createElement("button"); x.type = "button"; x.className = "attach-clear"; x.textContent = "\u2715";
   x.setAttribute("aria-label", t("ws.attachRemoveName", { name: a.name }));
   x.addEventListener("click", () => attachRemove(a));
@@ -2140,7 +2142,36 @@ function pasteFiles(cd) {
   const names = files.map((x) => x.name);
   return text.split(/[\r\n]+/).every((line) => names.indexOf(line.trim().split(/[\\/]/).pop()) >= 0) ? files : null;
 }
+/* 從 TradingView 複製的畫線(純文字只有 "Drawings",座標在 text/html 的 data-tradingview-clip)→ 當一個 .json 附件;不是就回 null。
+   DOMParser 出來的文件不跑 script、不載資源。只留工具名、座標、標的、週期:圖上的註記可能是別人寫的字,不落地、不給 agent 讀。
+   座標的檢查在 lib/drawings.py;guide = agent 照哪份文件做(AGENTS.md 不提這件事:雲端沒有這個入口)。純函式,tests/check_shell_attach.js 從原文切出來跑 */
+function pasteDrawing(cd) {
+  const h = String((cd && cd.getData && cd.getData("text/html")) || "");
+  if (h.indexOf("data-tradingview-clip") < 0) return null;
+  const el = new DOMParser().parseFromString(h, "text/html").querySelector("[data-tradingview-clip]");
+  const clip = el && el.getAttribute("data-tradingview-clip");
+  let sources;
+  try { sources = JSON.parse(clip).sources; } catch (e) { return null; }
+  if (!Array.isArray(sources)) return null;
+  const word = (v) => (typeof v === "string" && /^\w{1,40}$/.test(v) ? v : null);
+  const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);   // 壞值留 null,由 lib/drawings.py 整條丟掉,不變成 0
+  const sym = (v) => {   // 圖上有自訂設定時是 ={"symbol":"NASDAQ:AAPL",…}:只取代號
+    if (typeof v !== "string") return null;
+    if (v[0] === "=") { try { v = JSON.parse(v.slice(1)).symbol; } catch (e) { return null; } }
+    return typeof v === "string" && /^[A-Za-z0-9_.!:\-\/]{1,40}$/.test(v) ? v : null;
+  };
+  const kept = sources.slice(0, 200).map((s) => {
+    const d = (s && (s.source || s)) || {}, st = d.state || {};
+    const points = (Array.isArray(d.points) ? d.points : []).map((p) => ({ time_t: num(p && p.time_t), offset: num(p && p.offset) || 0, price: num(p && p.price) }));
+    return { source: { type: word(d.type), state: { symbol: sym(st.symbol), interval: word(st.interval) }, points } };
+  });
+  const f = new File([JSON.stringify({ guide: "references/drawn-lines.md", sources: kept })], "tradingview-drawing.json", { type: "application/json" });
+  f.drawing = kept;   // 附件列上的字與「換掉前一份」用(renderer/tv-draw.js)
+  return [f];
+}
 $("ta").addEventListener("paste", (e) => {
+  const lines = TV.draw === true ? pasteDrawing(e.clipboardData) : null;
+  if (lines) { e.preventDefault(); tdTake(lines); return; }
   const files = pasteFiles(e.clipboardData);
   if (!files) return;
   e.preventDefault();
@@ -2439,6 +2470,7 @@ const rpBag = () => (typeof ENV !== "undefined" && ENV.cur === "cloud" ? RPC : R
    `env` 永遠帶(A′:操作對象隨視角走——雲端視角送出的那一句要做在雲端主機上);雲端視角指的策略是雲端那一份(RPC)。 */
 function chatViewing() {
   const cloud = typeof ENV !== "undefined" && ENV.cur === "cloud", env = cloud ? "cloud" : "local", B = cloud ? RPC : RP;
+  if (typeof BR !== "undefined" && BR.exp) return { env };   // 瀏覽器蓋在上面:底下那一頁沒有 hidden,但用戶看不到它。正在看的是哪一頁由主行程帶(browser/index.js openPage)
   if (typeof TR_BAGS !== "undefined" && TR_BAGS[env].open && !$("tr").hidden) return { env, view: "portfolio" };
   if (!$("rp").hidden && B.name && B.data) return { env, strategy: B.name, tab: B.tab === "bt" ? "data" : B.tab === "code" ? "code" : null };
   return { env };
@@ -4583,7 +4615,7 @@ async function submitMessage(msg, opts) {
       if ((r.started || r.queued) && typeof sugSettle === "function") sugSettle(msg);   // 用了建議 / 沒用建議,回合真的送出去才算(renderer/suggest.js)
       // 送出去了才清 chip(還掛著同一個檔才清:送出途中換掛的不動)。放在這裡不放 sendDraft:安裝失敗後按「重試」送出的那句不經 sendDraft,chip 留著的話下一句會再帶一次同一個檔
       if ((r.started || r.queued) && attachments.length) { if (T === CS.cur && attachedFiles === attachments) setAttachments([]); else if (T.composer.files === attachments) T.composer.files = []; }
-      if (r.started || r.queued) { trackFeature("chat_sent", { src: opts && typeof opts.src === "string" ? opts.src : "other" }); for (const k of attachKinds(attachments)) trackFeature(ATTACH_FEATURE[k]); if (attachments.length > 1) trackFeature("attach_multi"); }
+      if (r.started || r.queued) { trackFeature("chat_sent", { src: opts && typeof opts.src === "string" ? opts.src : "other" }); for (const k of attachKinds(attachments)) trackFeature(ATTACH_FEATURE[k]); if (attachments.length > 1) trackFeature("attach_multi"); if (attachments.some((a) => a.file.drawing)) trackFeature("tv_draw_sent", { src: "paste" }); }
       if (r.started) { busyStart(); return true; }
       if (r.queued) { tabsQueued(T, true); return true; }   // 排隊行＋〔取消排隊〕;輪到時主行程送 started 才亮指示器
       turnSeen = false;   // 這一句沒開跑(busy = 主行程說這條還有一輪在跑):那一輪這個畫面沒有從頭看到
@@ -5936,7 +5968,13 @@ function amPaint() {
     if (u.aria) udRow.setAttribute("aria-label", u.aria);
     if (u.current) udRow.setAttribute("aria-current", "page");
   }
-  kids.push(rpt, ...(udRow ? [udRow] : []), gap(), set);
+  // 用戶自己的 TradingView 圖表(renderer/tv-draw.js):入口沒開、內建瀏覽器關著、雲端視角都不出這一列
+  let tvRow = null;
+  if (typeof tdCan === "function" && tdCan()) {
+    tvRow = item("tv.d.open", () => tdOpen());
+    if (tdShown()) tvRow.setAttribute("aria-current", "page");
+  }
+  kids.push(rpt, ...(udRow ? [udRow] : []), ...(tvRow ? [tvRow] : []), gap(), set);
   if (inn) {
     const st = planStateShort(), full = planStateText(); let v = null;
     if (st) { v = mk("span", "v", st); if (full && full !== st) v.title = full; }
@@ -5944,7 +5982,7 @@ function amPaint() {
       item("pv.usage", () => { trackFeature("side_menu_usage"); window.blave.openExternal(usageUrl()); }, libExtIcon()));
   }
   kids.push(item("am.docs", () => { trackFeature("side_menu_docs"); window.blave.openExternal(docsHomeUrl()); }, libExtIcon()));
-  // 登入在等(oauthPending／planLoginBusy)時 acctOutAsk 會直接 return:那時不出「登出」與它上面的空白
+  // 登入在等(oauthPending／planLoginBusy)時 acctOutAsk 會直接 return:那時不出「登出」與它上面的線
   if (inn && !oauthPending && !planLoginBusy) kids.push(gap(), item("acct.out", () => { trackFeature("side_menu_out"); acctOutAsk(amAnchor()); }));
   m.replaceChildren(...kids);
 }

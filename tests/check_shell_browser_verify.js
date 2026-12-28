@@ -131,10 +131,10 @@ async function pure() {
   const callSrc = cut(idx, "async function call(");
   const withTab = TOOLS.filter((x) => x.inputSchema.properties.tab).map((x) => x.name);
   const gated = callSrc.slice(callSrc.indexOf("const x = tabFor(args.tab); if (x.e) return x.e;\n    const { t, v } = x;"));
-  const own = { browser_open: /if \(args\.tab\) \{\s*const x = tabFor\(args\.tab\); if \(x\.e\) return x\.e;/, browser_close: /if \(name === "browser_close"\) \{[^\n]*if \(verifying\(t\)\) return ERR\("needs_user_verification"/, browser_wait: /if \(!v \|\| policy\.agent\(v\.wc\.getURL\(\)\) \|\| verifying\(t\)\) return true;/ };
+  const own = { browser_open: /if \(args\.tab\) \{\s*const x = tabFor\(args\.tab\); if \(x\.e\) return x\.e;/, browser_close: /if \(name === "browser_close"\) \{[^\n]*if \(verifying\(t\)\) return ERR\("needs_user_verification"/, browser_wait: /if \(!v \|\| !inView\(t\) \|\| policy\.agent\(v\.wc\.getURL\(\)\) \|\| verifying\(t\) \|\| \(await pageNo\(t, v\)\)\) return true;/ };
   const miss = withTab.filter((n) => (own[n] ? !own[n].test(n === "browser_wait" ? idx : callSrc) : !gated.includes('"' + n + '"')));
   t("列舉:帶 tab 的 " + withTab.length + " 支工具每一支都有擋(tabFor 在驗證頁回 needs_user_verification)", withTab.length >= 14 && miss.length === 0 && /if \(verifying\(t\)\) return \{ e: ERR\("needs_user_verification"/.test(cut(idx, "function tabFor(")), miss);
-  t("browser_tabs 對驗證頁只回主機名、不回標題", /const hide = t\.userControl \|\| !!policy\.agent\(url\) \|\| verifying\(t\);/.test(idx));
+  t("browser_tabs 對驗證頁只回主機名、不回標題", /const hide = held\(t\) \|\| !!policy\.agent\(url\) \|\| verifying\(t\);/.test(idx) && /const held = \(t\) => !!t\.userControl && !own\(t\);/.test(idx));
   // 畫面
   const br = fs.readFileSync(path.join(SHELL, "renderer", "browser.js"), "utf8"), css = fs.readFileSync(path.join(SHELL, "renderer", "browser.css"), "utf8");
   const F = (name) => new Function("BR", "brTab", "brBlockNew", "brAppend", "brObserve", "brAddRow", "scrollChat", "brPaintHead", cut(br, "function " + name + "(") + "; return " + name + ";");
@@ -159,7 +159,7 @@ async function pure() {
     && zh["br.ask.noSearch"] === "這次不搜尋" && en["br.ask.noSearch"] === "Skip this search" && !!zh["br.notif.captcha"] && !!en["br.notif.captcha"], [zh["br.need.captcha"], zh["br.ask.captcha.p"]]);
   const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
   t("系統通知:只在 app 不在前景時發、字還沒交過來不發、點了把視窗叫到前面;雲端視角送出的回合不問", /if \(kind !== "captcha" \|\| BrowserWindow\.getFocusedWindow\(\) \|\| !tmLabels\.br_captcha \|\| !Notification\.isSupported\(\)\) return false;/.test(main)
-    && /notify: browserNotify,/.test(main) && /beginTurn\(win, sessionId, \{ userSent: rec\.origin === "desktop", noUser: !!viewing && viewing\.env === "cloud", noVerify: note === "report_once" \|\| note === "report_recur" \}\)/.test(main) && /br_captcha: t\("br\.notif\.captcha"\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8")));
+    && /notify: browserNotify,/.test(main) && /beginTurn\(win, sessionId, \{ userSent: rec\.origin === "desktop", noUser: !!viewing && viewing\.env === "cloud", noVerify: note === "report_once" \|\| note === "report_recur", noImage: \/\^deepseek\(\\\/\|-\)\/\.test\([^\n]*?\) \}\)/.test(main) && /br_captcha: t\("br\.notif\.captcha"\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8")));
   { const idx = fs.readFileSync(path.join(SHELL, "browser", "index.js"), "utf8");
     // QA 0.1.59 R3-14:新增報告框送出的回合撞到驗證頁,等人等了 3.5 分鐘、報告頁卡在「agent 寫作中」。這種回合不交給人等:同人不在,當場退路
     t("新增報告框的回合(只認 report_once／report_recur 兩個代號)遇到驗證頁不問:beginTurn 帶 noVerify、這一輪記下、present() 回 false(同雲端視角),不發 need_user／通知",

@@ -186,6 +186,13 @@ os.makedirs(vd, exist_ok=True)
                                                  "items": [{"n": 1, "code_hash": strategy.code_hash(code)}]}))
 check(_chs(LIB, LSRC.parent, code, 1, 0) == "plain", "untouched library install (source.json, all versions this code): no check status")
 check(_chs(LIB, LSRC.parent, b"# edited\n", 2, 1) == "new", "library install edited: the new version says 還沒檢查完")
+_drawn = lambda note: b"from lib.drawings import swing_lines\n" + f"VERSION_NOTE = {note}\n".encode()
+check([_chs("drawn", LSRC.parent.parent / "drawn", _drawn(n), 4, 3) for n in ('"照你畫的方式"', '"As drawn"  # x', "'照你畫的方式'", '"類似的畫法"', '"Similar to what you drew"', '"最接近的畫法"', '"The closest rule to what you drew"',
+      '"照你畫的形狀，跌幅取一半"', '"照你畫的形狀，漲幅取一半"', '"The shape you drew, half the drop"', '"The shape you drew, half the rise"')] == ["plain"] * 11
+      and _chs("drawn", LSRC.parent.parent / "drawn", 'import pandas as pd\nVERSION_NOTE = "照你畫的方式"\n'.encode(), 4, 3) == "plain",
+      "a user's drawing tested as drawn, an arrow or a freehand stroke without lib.drawings too: one backtest and done, the heading does not say more checks are coming")
+check([_chs("drawn", LSRC.parent.parent / "drawn", c, 4, 3) for c in (_drawn('"照你畫的方式，加 200 根均線"'), _drawn('"照你畫的形狀，跌幅取一半，加 200 根均線"'), _drawn('""'), '# VERSION_NOTE = "照你畫的方式"\n'.encode())] == ["new"] * 4,
+      "…a version with anything added, no note, or only a comment: still 還沒檢查完")
 os.environ["BLAVE_PUSH_CHART"] = "1"
 check(_chs(LIB, LSRC.parent, code, 1, 0) == "kept", "the closing rerun wins over the library rule")
 os.environ.pop("BLAVE_PUSH_CHART")

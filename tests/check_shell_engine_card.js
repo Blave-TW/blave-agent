@@ -222,6 +222,8 @@ ok("③ 顏色只用 token(不寫死 hex、不寫死毫秒)", !/#[0-9a-fA-F]{3,8
 (async () => { const vars = /^let turnStopping = [^\n]*\n(?:\/\/[^\n]*\n)?let engineAbort = [^\n]*$/m.exec(appSrc);
   const SUB = cut(appSrc, "async function submitMessage("), STOP = cut(appSrc, "async function stopTurn("), RETRY = cut(src, "function engRetry(");
   const tick = () => new Promise((r) => setTimeout(r, 0));
+  // 替身沒給的名字:畫面腳本真的有宣告的才給萬用替身,沒宣告的照瀏覽器一樣丟 ReferenceError(漏刪的變數在這裡就要紅)
+  const declared = new Set(fs.readdirSync(R).filter((f) => f.endsWith(".js")).flatMap((f) => [...read(path.join(R, f)).matchAll(/^(?:async )?(?:function\*?|class) ([\w$]+)|^(?:let|const|var) (.+)$/gm)].flatMap((m) => (m[1] ? [m[1]] : m[2].match(/[\w$]+(?=\s*(?:=(?!=)|,|;|$|\}))/g) || []))));
   const mkRig = () => {
     const log = [], held = [];
     let resolveEngine = null, rejectEngine = null;
@@ -230,7 +232,7 @@ ok("③ 顏色只用 token(不寫死 hex、不寫死毫秒)", !/#[0-9a-fA-F]{3,8
       window: { blave: {
         ensureEngine: () => { log.push("ensureEngine"); return new Promise((ok, no) => { resolveEngine = ok; rejectEngine = no; }); },
         engineState: async () => ({ phase: "fail", show: true }),
-        sendMessage: async (p) => { log.push("send:" + p.message + (p.attachments ? "+" + p.attachments.map((a) => a.name).join("+") : "")); return { started: true }; },
+        sendMessage: async (p) => { known.payload = p; log.push("send:" + p.message + (p.attachments ? "+" + p.attachments.map((a) => a.name).join("+") : "")); return { started: true }; },
         stopTurn: async () => { log.push("stopTurn-ipc"); return true; } } },
       addMsg: (cls, text) => { const b = { cls, text, isConnected: true, remove() { this.isConnected = false; log.push("bubble-removed"); } }; log.push("bubble:" + text); return b; },
       stopRestore: (t) => log.push("restore:" + t), trackFeature: (n) => log.push("track:" + n),
@@ -240,7 +242,7 @@ ok("③ 顏色只用 token(不寫死 hex、不寫死毫秒)", !/#[0-9a-fA-F]{3,8
       console, Promise, Object, JSON, setTimeout,
       CS: (() => { const L = { composer: { files: [] } }; return { loaded: L, cur: L }; })(), withTab: (T, fn) => fn(), tabBg: () => false, turnUiSync: () => {}, tabsQueued: () => {}, tabsTrackParallel: () => {},   // 對話分頁:單分頁
     };
-    const ctx = new Proxy(known, { has: () => true, get: (o, k) => (k === Symbol.unscopables ? undefined : k in o ? o[k] : k in globalThis ? globalThis[k] : any), set: (o, k, v) => { o[k] = v; return true; } });
+    const ctx = new Proxy(known, { has: () => true, get: (o, k) => (k === Symbol.unscopables ? undefined : k in o ? o[k] : k in globalThis ? globalThis[k] : declared.has(k) ? any : (() => { throw new ReferenceError(String(k) + " is not defined"); })()), set: (o, k, v) => { o[k] = v; return true; } });
     const api = new Function("ctx", "with (ctx) { let running = false;\n" + vars[0] + "\n" + SUB + "\n" + STOP + "\n return { submitMessage, stopTurn, get running() { return running; }, get engineWait() { return engineWait; } }; }")(ctx);
     return { api, log, held, known, resolve: () => resolveEngine(), reject: (e) => rejectEngine(e) };
   };
@@ -252,6 +254,8 @@ ok("③ 顏色只用 token(不寫死 hex、不寫死毫秒)", !/#[0-9a-fA-F]{3,8
     ok("④ 沒按停止:裝好就送出那句", r.log.includes("send:hi") && r.log.includes("busyStart"), r.log); }
   { const r = mkRig(); const p = r.api.submitMessage("hi", { typed: true }); await tick(); r.reject(new Error("pip")); const res = await p;
     ok("④ 安裝失敗:泡泡留著(engHold)、不放回輸入框、輸入框解鎖", res === false && r.held.length === 1 && r.held[0].msg === "hi" && !r.log.includes("bubble-removed") && !r.log.some((x) => /^restore:/.test(x)) && !r.api.running, r.log); }
+  { const r = mkRig(), p = r.api.submitMessage("hi", { typed: true }); await tick(); r.resolve(); await p; await tick();
+    ok("④ 送出的那一包沒有圖表這一格:agent 要看用戶開著的那一頁時自己去看", !("chart" in r.known.payload), r.known.payload); }
   // 帶附件的那句安裝失敗 → chip 留著(檔還沒送);按重試送出去之後 chip 要清,不然下一句會再帶一次同一個檔(稽核 0.1.17)
   { const r = mkRig(), list = [{ file: { name: "a.csv", type: "text/csv" }, name: "a.csv", from: "file" }, { file: { name: "b.png", type: "image/png" }, name: "b.png", from: "paste" }];
     r.known.attachedFiles = list; r.known.setAttachments = (l) => { r.known.attachedFiles = l; r.log.push("chip:" + (l.length ? l.map((a) => a.name).join("+") : "cleared")); }; r.known.readAttachment = async () => "eA==";

@@ -15,10 +15,10 @@ const cdpFile = require.resolve(path.join(B, "cdp"));
 require.cache[cdpFile] = { id: cdpFile, filename: cdpFile, loaded: true, exports: { createPage: (wc) => {
   const p = {
     entered: [],
-    attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, disarm: async () => {}, quiet: async () => {},
+    attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, guardFor: () => {}, disarm: async () => {}, quiet: async () => {},
     run: async (fn) => (fn === IP.fieldCandidates ? [] : fn === IP.maskFields ? 0 : fn === IP.readable ? 0 : null),
     extract: async () => { p.entered.push(wc.getURL()); return { markdown: (SECRET + " " + wc._body + " ").repeat(10), meta: { title: "page" }, headings: [], links: [], blocks: [], view: null }; },
-    snapshot: async () => { p.entered.push(wc.getURL()); return { text: "- button " + SECRET, refs: 1, truncated: false }; },
+    snapshot: async () => { p.entered.push(wc.getURL()); return { text: "- button " + SECRET, refs: 1, truncated: false }; }, tell: () => {},
   };
   wc._page = p; return p;
 } } };
@@ -211,7 +211,7 @@ const J = (r) => (last = JSON.parse(r.content[0].text));
   const idx = fs.readFileSync(path.join(B, "index.js"), "utf8"), tools = require(path.join(B, "tools"));
   t("用戶在這份文件打字 → userTyped;換文件(did-navigate)清掉", /v\.userKeyNav = v\.navs; t\.userTyped = true; \}/.test(idx) && /wc\.on\("did-navigate", \(_e, url, code\) => \{ if \(priming\(url\)\) return; t\.url = url; v\.http = code \|\| 0; v\.navs\+\+; t\.userTyped = false;/.test(idx));
   t("tabFor:每一關都過了才記「這一輪接上」(在網址政策那一關之後、交出分頁之前)", /if \(a\) return \{ e: ERR\("blocked_policy"[^\n]*\n\s*tabs\.use\(t\.id\);[^\n]*\n\s*return \{ t, v \};/.test(idx));
-  t("browser_tabs 列的是 reachable(這一輪開的+前面回合還活著的)", /name === "browser_tabs"\) \{ const list = tabs\.reachable\(\)\.map\(tabInfo\)/.test(idx));
+  t("browser_tabs 列的是 reachable(這一輪開的+前面回合還活著的;用戶自己的只有正開著的那一頁)", /name === "browser_tabs"\) \{ const list = tabs\.reachable\(\)\.filter\(inView\)\.map\(tabInfo\)/.test(idx));
   const desc = tools.TOOLS.find((x) => x.name === "browser_tabs").description;
   t("工具說明:browser_tabs 講了前面回合的分頁還在、照同一個代號用", /earlier turns that are still open/.test(desc) && /same id/.test(desc) && /until they hand it back \(Hand back button on that page in the chat, or by replying in chat\)\./.test(desc) && !/Hand back to agent/.test(desc), desc);
 

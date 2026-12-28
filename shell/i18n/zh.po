@@ -807,6 +807,70 @@ msgstr "此段接續紀錄起點前已持有的部位，進場成本不在紀錄
 msgid "tr.tip.openNoPx"
 msgstr "此段倉位在回測結束時仍持有。"
 
+# 進出場圖上的字(有圖形的策略)
+msgid "tr.mark.entry"
+msgstr "進場"
+
+msgid "tr.mark.exit"
+msgstr "出場"
+
+msgid "tr.mark.stop"
+msgstr "停損"
+
+msgid "tr.mark.target"
+msgstr "停利"
+
+msgid "tr.mark.exitLine"
+msgstr "出場線"
+
+msgid "tr.mark.open"
+msgstr "持有中"
+
+msgid "tr.fig.none"
+msgstr "進場線"
+
+msgid "tr.fig.resistance"
+msgstr "壓力線"
+
+msgid "tr.fig.support"
+msgstr "支撐線"
+
+msgid "tr.fig.trend"
+msgstr "趨勢線"
+
+msgid "tr.fig.channel"
+msgstr "通道"
+
+msgid "tr.fig.triangle"
+msgstr "三角形"
+
+msgid "tr.fig.flag"
+msgstr "旗形"
+
+msgid "tr.fig.doubleBottom"
+msgstr "雙底"
+
+msgid "tr.fig.doubleTop"
+msgstr "雙頂"
+
+msgid "tr.fig.hsBottom"
+msgstr "頭肩底"
+
+msgid "tr.fig.hsTop"
+msgstr "頭肩頂"
+
+msgid "tr.fig.fib"
+msgstr "斐波那契"
+
+msgid "tr.fig.priorHigh"
+msgstr "前高"
+
+msgid "tr.fig.priorLow"
+msgstr "前低"
+
+msgid "tr.fig.own"
+msgstr "你畫的{name}"
+
 msgid "tr.mapAria"
 msgstr "圖的範圍（整段回測）"
 
@@ -3910,6 +3974,10 @@ msgstr "這個指令沒有送出（Blave 這邊暫時記不下這筆操作紀錄
 
 msgid "chat.tgt.cloud"
 msgstr "雲端主機"
+
+# 中欄開著 TradingView 圖表時的輸入框提示(renderer/tv-draw.js tdPhSync)
+msgid "chat.ph.draw"
+msgstr "畫條線，叫我測…"
 
 msgid "chat.ph.cloud"
 msgstr "說一個交易想法…"
@@ -8481,7 +8549,7 @@ msgid "tv.ho.h"
 msgstr "程式碼貼好了，「加到圖表」由你按"
 
 msgid "tv.ho.p"
-msgstr "貼在一支新的腳本裡，沒動到你原本的。貼完之後這一頁不會再被讀取。登入、取名存檔都由你操作。"
+msgstr "貼在一支新的腳本裡，沒動到你原本的。登入、取名存檔都由你操作。"
 
 msgid "tv.ho.switch"
 msgstr "圖表的商品或週期沒有自動帶到。按「加到圖表」之前，先自己切成這支策略用的。"
@@ -8518,6 +8586,34 @@ msgstr "這是 {date} 轉出的版本。策略之後如果改過，這份程式�
 
 msgid "tv.cf.stale.ok"
 msgstr "送進去"
+
+# 〔TradingView〕:送出時附的圖表、貼進來的畫線(renderer/tv-draw.js;spec tv-embedded-drawing-2026-12-24)
+msgid "tv.d.open"
+msgstr "TradingView"
+
+msgid "tv.d.together"
+msgstr "要一起測的線請一起選"
+
+msgid "tv.d.plain"
+msgstr "TradingView 畫線"
+
+msgid "tv.d.many"
+msgstr "{what} 等 {n} 條"
+
+msgid "tv.d.falling"
+msgstr "下降趨勢線"
+
+msgid "tv.d.rising"
+msgstr "上升趨勢線"
+
+msgid "tv.d.trend"
+msgstr "趨勢線"
+
+msgid "tv.d.level"
+msgstr "水平線"
+
+msgid "tv.d.zone"
+msgstr "矩形"
 
 # 設定 › Agent 規則(0.1.9;spec-desktop-agent-rules-0.1.9 §11,只做本機)
 
@@ -14824,6 +14920,16 @@ msgstr "選擇策略：自動更新回測被擋的原因類別、按了再跑一
 
 msgid "priv.c.feat.22"
 msgstr "自動下單總覽：展開更多指標、登入與去設定、調整出入金的動作類別，不含金額與日期"
+
+# 用戶自己的 TradingView 圖表(renderer/tv-draw.js);字照設計稿 privacy-lines-and-bad-key-copy-2026-12-24 §4.2。24–26 是別條分支的
+msgid "priv.c.feat.27"
+msgstr "TradingView：記打開圖表與貼上畫線送出，不含內容與標的"
+
+msgid "priv.c.feat.28"
+msgstr "Blave 缺畫線要的資料時，記市場、週期與缺哪種，不含標的"
+
+msgid "priv.c.feat.29"
+msgstr "你開著的網頁：記 AI 做了哪類動作、是不是 TradingView，不含網址與內容"
 
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"

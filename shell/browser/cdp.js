@@ -62,6 +62,7 @@ function createPage(wc) {
   // 節點被移除 → describe 失敗 → stale_ref;主 frame 導覽 → 全部作廢、從 @e1 重來。
   let refs = new Map();           // "@eN" → backendDOMNodeId
   let idOf = new Map();           // backendDOMNodeId → "@eN"
+  let told = new Map();           // backendDOMNodeId → 交給 agent 的那份快照上,它叫什麼
   // 每個 CDP 指令都有逾時:頁面卡住(無限迴圈、導覽停在半路)時,工具要回錯誤,不能讓 agent 的呼叫永遠掛著
   const send = (m, p, ms) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("cdp timeout: " + m)), ms || 10000);
@@ -74,11 +75,11 @@ function createPage(wc) {
     await send("DOM.enable"); await send("Page.enable"); await send("Runtime.enable"); await send("Accessibility.enable");
     // 用戶改過欄位的紀錄(inpage.watchEdits)要從文件一開始就聽:裝在同名的 isolated world(worldName 同 world() 的,
     // 同一個 frame 同名就是同一個 world),之後 run() / describe 讀得到它留的記號
-    try { await send("Page.addScriptToEvaluateOnNewDocument", { source: "(" + IP.watchEdits.toString() + ")()", worldName: WORLD }); } catch (_) { /* 舊版沒有:退回只認鍵盤 */ }
+    try { await send("Page.addScriptToEvaluateOnNewDocument", { source: "(" + IP.watchEdits.toString() + ")();(" + IP.input.toString() + ")()", worldName: WORLD }); } catch (_) { /* 舊版沒有:退回只認鍵盤 */ }
     try { mainFrameId = (await send("Page.getFrameTree")).frameTree.frame.id; } catch (_) { /* 等 frameNavigated */ }
   }
   function detach() { if (guardTimer) clearTimeout(guardTimer); guardTimer = null; decide = null; guardOn = false; try { if (dbg.isAttached()) dbg.detach(); } catch (_) { /* 已經分離 */ } }
-  function invalidate() { refs = new Map(); idOf = new Map(); }
+  function invalidate() { refs = new Map(); idOf = new Map(); told = new Map(); }
 
   // isolated world 的 context 快取到主 frame 導覽為止(每次都 createIsolatedWorld 會一直長新的 world)
   let ctxCache = null;
@@ -87,6 +88,7 @@ function createPage(wc) {
   // Aborted 的導覽不提交任何東西,頁面原封不動。
   let guardOn = false, guardTimer = null, decide = null, mainFrameId = null;
   async function disarm() {
+    if (guardTimer) clearTimeout(guardTimer);
     guardTimer = null; decide = null;
     if (guardOn) { guardOn = false; try { await send("Fetch.disable"); } catch (_) { /* 已分離 */ } }
   }
@@ -96,6 +98,8 @@ function createPage(wc) {
     guardTimer = setTimeout(() => { disarm(); }, ms);
     if (!guardOn) { guardOn = true; await send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }); }
   }
+  /** 守門還開著就把窗口從現在重算(動作本身可能就花掉好幾秒:游標滑過去、逐字打);已經收掉的不重開 */
+  function guardFor(ms) { if (!decide || !guardTimer) return; clearTimeout(guardTimer); guardTimer = setTimeout(() => { disarm(); }, ms); }
   async function onPaused(p) {
     let ok = true;
     try {
@@ -132,6 +136,29 @@ function createPage(wc) {
     if (r.exceptionDetails) throw new Error("page script failed");
     return r.result.value;
   }
+  /** 在頁面自己的世界跑一段(只有 tvgate.js BROKER 用:它問的狀態只在那一邊有)。拿回來的只當狀態字用 */
+  async function runMain(expression) {
+    const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, timeout: 3000 }, 4000);
+    if (r.exceptionDetails) throw new Error("page script failed");
+    return r.result.value;
+  }
+  /** 讀樹讀不到名字的元件補上代號:items = 在 isolated world 跑、回元素陣列的運算式;label(this) 回那一行的字;seen = 同一份快照的名字清單,接在後面 */
+  async function named(items, label, seen) {
+    const r = await send("Runtime.evaluate", { expression: items, contextId: await world() });
+    if (!r.result || !r.result.objectId) return [];
+    const out = [];
+    try {
+      const { result } = await send("Runtime.getProperties", { objectId: r.result.objectId, ownProperties: true });
+      for (const p of result) {
+        if (!/^\d+$/.test(p.name) || !p.value || !p.value.objectId || out.length >= 80) continue;
+        const b = (await send("DOM.describeNode", { objectId: p.value.objectId })).node.backendNodeId;
+        const name = await callOn(b, label);
+        out.push("- " + name + " [" + refOf(b) + "]"); if (seen) seen.push({ b, name, label, end: 0 });
+      }
+    } finally { send("Runtime.releaseObject", { objectId: r.result.objectId }).catch(() => {}); }
+    return out;
+  }
+  const refOf = (b) => { let r = idOf.get(b); if (!r) { r = "@e" + (refs.size + 1); refs.set(r, b); idOf.set(b, r); } return r; };
   async function objectFor(backendNodeId) {
     const ctx = await world();
     const r = await send("DOM.resolveNode", { backendNodeId, executionContextId: ctx });
@@ -147,8 +174,24 @@ function createPage(wc) {
   }
   const node = (ref) => { const b = refs.get(String(ref || "")); return b === undefined ? null : b; };
   const describe = (b) => callOn(b, IP.describe);
+  /** 這份快照(前 max 個字)交給 agent 了:記下每個編號當時的名字。樹裡沒名字的,留著 named 給過的那一個 */
+  const tell = (seen, max) => { for (const e of seen || []) if ((max === undefined || e.end <= max) && (e.name || !(told.get(e.b) || {}).label)) told.set(e.b, e); };
+  /** 勾著、按著的狀態(都沒有 = "") */
+  const onOf = (n) => (n.properties || []).filter((p) => /^(checked|pressed)$/.test(p.name)).map((p) => [p.name, String(p.value && p.value.value)]).filter((x) => x[1] !== "false").join();
+  /** agent 自己按過那顆眼睛:照它看到的反過來記(動作後的回答裡沒有這一列,不記的話下一次會擋到它自己) */
+  const turned = (b) => { const w = told.get(b); if (w && w.label) told.set(b, Object.assign({}, w, { name: String(w.name).replace(/ (hidden|shown)$/, (x) => (x === " shown" ? " hidden" : " shown")) })); };
+  /** agent 看到的名字與開關狀態跟現在一不一樣(d = 剛讀的 describe)。"same" | "changed" | "hidden" 現在念不出來 | null 沒給它看過。去處沒變的連結不比字 */
+  async function since(b, d) {
+    const w = told.get(b); if (!w) return null;
+    if (w.label) { const nm = (s) => { const m = /^(.*?)( hidden| shown)?$/s.exec(String(s)); return IP.bare(m[1]) + (m[2] || ""); }; return nm(await callOn(b, w.label)) === nm(w.name) ? "same" : "changed"; }
+    if (w.url && IP.realLink(d) && d.href === w.url) return "same";
+    const n = ((await send("Accessibility.getPartialAXTree", { backendNodeId: b, fetchRelatives: false })).nodes || []).find((x) => x.backendDOMNodeId === b);
+    if (!n) return null;
+    if (n.ignored) return "hidden";
+    return IP.bare(n.name && n.name.value) === IP.bare(w.name) && onOf(n) === w.on ? "same" : "changed";
+  }
 
-  /** 無障礙樹 → 縮排文字 + ref。sensitive(d) 判定為敏感的欄位,value 顯示為空。 */
+  /** 無障礙樹 → 縮排文字 + ref。seen = 每個編號的名字與它在 text 裡寫到第幾個字(交給 agent 之後由 tell 記下)。sensitive(d) 判定為敏感的欄位,value 顯示為空。 */
   async function snapshot(opts, sensitive) {
     const { nodes } = await send("Accessibility.getFullAXTree");
     const byId = new Map(nodes.map((n) => [n.nodeId, n]));
@@ -159,7 +202,7 @@ function createPage(wc) {
       rootId = n.nodeId;
     }
     let shown = 0;
-    const lines = []; let chars = 0, count = 0, truncated = false, valueChecks = 0;
+    const lines = [], seen = []; let chars = 0, count = 0, truncated = false, valueChecks = 0;
     async function walk(id, depth) {
       if (truncated) return;
       const n = byId.get(id); if (!n) return;
@@ -168,13 +211,13 @@ function createPage(wc) {
       const keep = !n.ignored && KEEP_ROLES.has(role) && (!opts.interactive_only || INTERACTIVE.has(role)) && (role !== "listitem" || name) && (role !== "img" && role !== "image" || name);
       if (keep && n.backendDOMNodeId !== undefined) {
         if (count >= MAX_NODES || chars >= MAX_CHARS) { truncated = true; return; }
-        let r = idOf.get(n.backendDOMNodeId);
-        if (!r) { r = "@e" + (refs.size + 1); refs.set(r, n.backendDOMNodeId); idOf.set(n.backendDOMNodeId, r); }
+        const r = refOf(n.backendDOMNodeId);
         shown++;
         let line = "  ".repeat(depth) + "- " + role + (name ? " " + q(name) : "") + " [" + r + "]";
         const props = {}; for (const p of n.properties || []) props[p.name] = p.value && p.value.value;
         if (role === "heading" && props.level) line += " level=" + props.level;
         if (props.checked !== undefined && props.checked !== "false" && props.checked !== false) line += " checked";
+        if (props.pressed !== undefined && props.pressed !== "false" && props.pressed !== false) line += " pressed";
         if (props.expanded !== undefined) line += props.expanded ? " expanded" : " collapsed";
         if (props.disabled) line += " disabled";
         if (VALUE_ROLES.has(role)) {
@@ -184,12 +227,13 @@ function createPage(wc) {
           line += " value=" + q(v);
         }
         if (role === "link" && props.url) line += " url=" + q(String(props.url).slice(0, 200));
+        seen.push({ b: n.backendDOMNodeId, name, on: onOf(n), url: role === "link" && props.url ? String(props.url).slice(0, 2000) : "", end: chars + line.length });
         lines.push(line); chars += line.length + 1; count++; d = depth + 1;
       }
       for (const c of n.childIds || []) await walk(c, d);
     }
     if (rootId !== null) await walk(rootId, 0);
-    return { text: lines.join("\n"), refs: shown, truncated };
+    return { text: lines.join("\n"), refs: shown, truncated, seen };
   }
 
   /** 元素中心點 + 命中檢查(落點必須是目標或其子孫——擋透明覆蓋層把點擊導到別的鈕)。
@@ -204,7 +248,11 @@ function createPage(wc) {
     try {
       hitObj = await objectFor(hit.backendNodeId); tgtObj = await objectFor(b);
       const r = await send("Runtime.callFunctionOn", { functionDeclaration: "function(h){return this===h||this.contains(h)||this.control===h||h.control===this||(!!h.closest&&h.closest('label')!==null&&h.closest('label').control===this)}", objectId: tgtObj, arguments: [{ objectId: hitObj }], returnByValue: true });
-      return !!r.result.value;
+      if (r.result.value) return true;
+      // 命中的是 ::before 這類偽元素時,contains 比不出來:換頁面自己的命中測試(它回的是偽元素所屬的那個元素)
+      const nd = await send("DOM.describeNode", { objectId: hitObj });
+      if (!nd.node.pseudoType) return false;
+      return !!(await callOn(b, function (x, y) { const h = document.elementFromPoint(x, y); return !!h && (this === h || this.contains(h)); }, [x, y]));
     } catch (_) { return false; } finally {
       if (hitObj) send("Runtime.releaseObject", { objectId: hitObj }).catch(() => {}); if (tgtObj) send("Runtime.releaseObject", { objectId: tgtObj }).catch(() => {});
     }
@@ -223,13 +271,79 @@ function createPage(wc) {
     const xs = [qd[0], qd[2], qd[4], qd[6]], ys = [qd[1], qd[3], qd[5], qd[7]];
     return { x, y, direct: !onScreen, box: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } };
   }
+  /** 滑鼠移到那一列才出現的鈕(物件樹、圖例的眼睛):先把滑鼠移到它所在、看得到的那一層,再量一次 */
+  async function reveal(b) {
+    await callOn(b, function () { const p = this.parentElement; if (p && p.scrollIntoView) p.scrollIntoView({ block: "nearest" }); return true; }).catch(() => {});
+    const at = await callOn(b, function () { for (let n = this.parentElement, i = 0; n && i < 6; n = n.parentElement, i++) { const r = n.getBoundingClientRect(); if (r.width > 0 && r.height > 0) return r.height <= 80 ? [r.x + r.width / 2, r.y + r.height / 2] : null; } return null; }).catch(() => null);
+    if (!at) return { error: "not_visible" };
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(at[0]), y: Math.round(at[1]) }); lastPos = { x: Math.round(at[0]), y: Math.round(at[1]) };
+    let last = { error: "not_visible" };
+    for (let i = 0; i < 8; i++) { await sleep(120); const c = await center(b, true).catch(() => ({ error: "not_visible" })); if (!c.error) return c; last = c; }
+    return last;
+  }
+  /** 那個元素現在在哪(不捲動頁面)。{ box } | "gone" = 已經從頁面拿掉 | null = 還在、但現在沒有位置(收起來、滑過才出現) */
+  async function whereIs(b) {
+    const q = await send("DOM.getContentQuads", { backendNodeId: b }).then((r) => r.quads && r.quads[0], () => null);
+    if (q) { const xs = [q[0], q[2], q[4], q[6]], ys = [q[1], q[3], q[5], q[7]]; return { box: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } }; }
+    return (await callOn(b, function () { return this.isConnected; }).catch(() => false)) ? null : "gone";
+  }
   let lastPos = null;   // 上一次滑鼠停在哪(可視區座標):下一次點擊從這裡滑過去
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  /** 可見分頁:真的送一串 mouseMoved 沿路徑滑到目標(glideMs 內),到點停 40ms 再按下放開。glideMs = 0 就直接到。 */
-  async function click(b, pos, glideMs) {
+  /* 真輸入送出去不等於頁面收到(機器忙時會無聲掉),頁面收到的也不一定是 agent 送的(用戶同時在點),到的時候上面也可能已經換了東西。
+     送之前把「按哪一個、判過的樣子、什麼時候過期」放進頁面(inpage.js input),到的時候由它在頁面之前比:不符或過期就不給頁面。
+     等滿 LAND_MS 沒到、或問不出來 = 沒按到,附 miss 給呼叫端之後再查。不自己補按——晚到的那一下加上補的那一下會變成按兩次。
+     TTL_MS 之後才到的一律不給頁面:要比 index.js 留守門的時間(LAND_MS + AGENT_WINDOW_MS)短 */
+  const LAND_MS = 2000, TTL_MS = 4500;
+  const quick = (p, ms) => { let tm; return Promise.race([p, new Promise((_r, no) => { tm = setTimeout(() => no(new Error("slow")), ms); })]).finally(() => clearTimeout(tm)); };
+  const seat = (op) => quick(run(IP.input, [op]), LAND_MS).catch(() => null);
+  /* 在判過的那個元素上跑(b = null:沒有焦點元素) */
+  const onto = (b, fn, args) => quick(b === null ? run(fn, args) : callOn(b, fn, args), LAND_MS);
+  const newId = () => Math.random().toString(36).slice(2);
+  /* 送一下真輸入。go = 送出前判過的 { b, face, fire };what = { at } | { key }。回 { hit, other } | { error, other?, miss? } */
+  async function put(go, doc, what, deliver) {
+    const id = newId(), a = await onto(go.b, IP.input, ["arm", Object.assign({ id, same: go.face, body: go.b === null, ttl: TTL_MS }, what)]).catch(() => null);
+    if (!a || a.no) { seat("off"); return a ? { error: a.no } : { error: "not_landed" }; }
+    let no = "held"; try { no = go.fire(); } finally { if (no) seat("off"); } if (no) return { error: no };
+    await deliver();
+    for (const end = Date.now() + LAND_MS; ;) {
+      const s = await seat("state");
+      if (s && s.doc !== doc) return { hit: true, other: false };
+      if (s && a.frame) { seat("off"); return { hit: true, other: s.other }; }
+      const st = s && s.id === id ? s.st : null, other = !!(s && s.other);
+      if (st === "done") return { hit: true, other };
+      if (st === "cut") return { error: "cut", other };
+      if (st === "eaten") return { error: s.why === "covered" ? "obscured" : "changed", other };
+      if (other) seat("void");   // 用戶動手了:還在路上的那一下作廢
+      if (other || Date.now() >= end) return { error: "not_landed", other, into: !!(s && s.id === id && s.into), miss: { doc, id } };
+      await sleep(80);
+    }
+  }
+  /* 不送真輸入,在頁內按(頁面不在畫面上)。比對與按是同一次呼叫 */
+  async function direct(go, fn, a) {
+    const no = go.fire(); if (no) return { error: no };
+    const id = newId(), r = await onto(go.b, fn, [Object.assign({ id, same: go.face, body: go.b === null, until: Date.now() + TTL_MS }, a)]).catch(() => null);
+    return r === true ? { hit: true } : typeof r === "string" ? { error: r } : r === false ? { error: "not_landed" } : { error: "not_landed", miss: { id } };
+  }
+  /** 沒按到的那一下後來怎麼了。{ hit, other } 到了 | { gone } 換了文件,或到了但沒給頁面 | { other } 還沒到 | null 問不出來 */
+  async function arrived(m) {
+    const s = await seat("state"); if (!s) return null;
+    if ((m.doc && s.doc !== m.doc) || (s.id === m.id && /^(eaten|changed)$/.test(s.st))) return { gone: true, other: s.doc === m.doc && s.other };
+    return { hit: s.id === m.id && /^(done|cut)$/.test(s.st), other: s.other };
+  }
+  const plain = (b) => ({ b, face: null, fire: () => null });
+  /** 可見分頁:真的送一串 mouseMoved 沿路徑滑到目標(glideMs 內),到點停 40ms 再按下放開。glideMs = 0 就直接到。
+      ready(hit, kind):所有等待都做完、真的要送出之前問的最後一次(hit = 現在這個位置還是不是目標);回 { b, face, fire } 才送——b、face = 剛判過的是哪一個、什麼樣子(按下去那一刻頁內照它再比),
+      fire() = 送出前一刻再問一次(同步);回字串就不送、當 error 回去。
+      回 { …, other } = 按到了(other:同時有別人的輸入)| { error, miss? }:changed、obscured = 沒給頁面;cut = 按下之後變了,後半沒給;miss 有值 = 送出去了但沒等到,可能晚到(into:那個位置後來是內嵌框架,可能按進去了) */
+  async function click(b, pos, glideMs, ready) {
     const p = pos || await center(b, false);
     if (p.error) return p;
-    if (p.direct) { await callOn(b, function () { this.click(); return true; }); return p; }
+    const ask = ready || (async (hit) => ((await hit()) ? plain(b) : "obscured"));
+    if (p.direct) {
+      // check = 用戶看得到的那一頁(只是現在不出畫面):被蓋住的一樣不按
+      const go = await ask(async () => !p.check || hitOk(b, p.x, p.y)); if (typeof go === "string") return { error: go, pressed: false };
+      const r = await direct(Object.assign({}, go, { b }), IP.pressDirect); if (r.hit) turned(b); return r.hit ? p : r;
+    }
     if (glideMs > 0) {
       const from = lastPos || { x: p.x - 120, y: p.y - 80 }, steps = Math.max(4, Math.round(glideMs / 30));
       for (let i = 1; i <= steps; i++) {
@@ -241,12 +355,19 @@ function createPage(wc) {
     }
     lastPos = { x: p.x, y: p.y };
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
+    const s = await seat("watch"); if (!s) return { error: "not_landed" };   // 頁面連問都不回:不按
     // 稽核 R2:滑行途中 hover 選單展開、版面位移都可能蓋住目標——按下前在同一個座標重做命中檢查,不符就不按
-    if (!(await hitOk(b, p.x, p.y))) return { error: "obscured", pressed: false };
-    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", clickCount: 1 });
-    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", clickCount: 1 });
-    return p;
+    const go = await ask(() => hitOk(b, p.x, p.y), "down"); if (typeof go === "string") { seat("off"); return { error: go, pressed: false }; }
+    // 頁面收到的座標跟送出去的可能差一個縮放(用戶放大了頁面)
+    let f = 1; try { f = (wc.getZoomFactor && wc.getZoomFactor()) || 1; } catch (_) { /* 用 1 */ }
+    const r = await put(Object.assign({}, go, { b }), s.doc, { at: [{ x: p.x, y: p.y }, { x: p.x / f, y: p.y / f }] }, () => deliver("Input.dispatchMouseEvent", ["mousePressed", "mouseReleased"], { x: p.x, y: p.y, button: "left", clickCount: 1 }));
+    if (r.hit) turned(b);
+    return r.hit ? Object.assign({}, p, { other: r.other }) : r;
   }
+  /* 按下、放開連著送,中間不等回應(等的時候頁面會變),再一起等。頁面太忙沒回應也不丟例外:有沒有到由 put 問頁面 */
+  const deliver = (method, types, a, text) => Promise.all(types.map((type) => send(method, Object.assign({ type }, a, type === "keyDown" ? { text } : null), 4000).catch(() => {})));
+  /** agent 的滑鼠移出頁面:不然停在最後按的那顆上,提示泡泡與 hover 框一直蓋著。只有移動,不按(用戶自己移過滑鼠的由 index.js 擋) */
+  async function away() { if (!lastPos) return; lastPos = null; await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: -1, y: -1 }); }
   /** opt: { clear(fill 先清空;type 接在後面), perChar(逐字送), delay(每字毫秒) } */
   async function fill(b, text, d, opt) {
     // 填完記在元素上(isolated world 的 expando):agent 自己填的值不算「用戶改過」(inpage.describe dirty),
@@ -307,7 +428,7 @@ function createPage(wc) {
   /** onScreen = false:視窗外的 view 收不到 CDP 的鍵盤事件(同滑鼠,實測),改在頁內做同一件事——
       Enter 在 form 裡 = requestSubmit()(會跑 submit 事件與表單驗證,跟按 Enter 一樣;送出分級在呼叫端已判過),
       翻頁鍵 = 捲動,其餘送一個 KeyboardEvent 給有焦點的元素。 */
-  async function press(key, onScreen, mods) {
+  async function press(key, onScreen, mods, ready) {
     const k = KEYS[key]; if (!k) return { error: "invalid_args" };
     // mods(CDP modifiers:Ctrl=2 / Meta=4):只有外殼自己的流程會帶(pine.js 把游標移到文件開頭),不經 agent 工具。
     // 寫死只收「到文件開頭」那一組——帶修飾鍵的真鍵盤能觸發頁面與瀏覽器的快捷鍵,不開放任意組合
@@ -317,28 +438,11 @@ function createPage(wc) {
       await send("Input.dispatchKeyEvent", { type: "keyUp", key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: mods });
       return {};
     }
-    if (!onScreen) {
-      await run(function (key) {
-        const el = document.activeElement || document.body;
-        if (key === "Enter" && el) {
-          // Enter 在按鈕 / 連結上 = 點它(跟畫面上按 Enter 一樣);只有文字欄位才是送出表單(稽核 R4)
-          const tag = (el.tagName || "").toLowerCase(), type = String(el.type || "").toLowerCase(), role = el.getAttribute && el.getAttribute("role");
-          if (tag === "button" || tag === "a" || tag === "summary" || role === "button" || role === "link" || (tag === "input" && ["submit", "button", "image", "reset"].includes(type))) { el.click(); return true; }
-          if (el.form) { el.form.requestSubmit(); return true; }
-        }
-        const h = window.innerHeight * 0.9;
-        if (key === "PageDown") { window.scrollBy(0, h); return true; }
-        if (key === "PageUp") { window.scrollBy(0, -h); return true; }
-        if (key === "Home") { window.scrollTo(0, 0); return true; }
-        if (key === "End") { window.scrollTo(0, document.documentElement.scrollHeight); return true; }
-        for (const type of ["keydown", "keyup"]) el.dispatchEvent(new KeyboardEvent(type, { key, code: key, bubbles: true, cancelable: true }));
-        return true;
-      }, [key]);
-      return {};
-    }
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, text: k.text });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: k.key, code: k.code, windowsVirtualKeyCode: k.vk });
-    return {};
+    const ask = async (kind) => (ready ? ready(async () => true, kind) : plain(await focused().then((f) => (f && f.desc.tag !== "body" ? f.backendNodeId : null))));   // 同 click 的 ready;b = null:沒有焦點元素
+    if (!onScreen) { const go = await ask(); return typeof go === "string" ? { error: go } : direct(go, IP.pressKeyDirect, { key, vk: k.vk }); }
+    const s = await seat("watch"); if (!s) return { error: "not_landed" };
+    const go = await ask("key"); if (typeof go === "string") { seat("off"); return { error: go }; }
+    return put(go, s.doc, { key: k.key }, () => deliver("Input.dispatchKeyEvent", ["keyDown", "keyUp"], { key: k.key, code: k.code, windowsVirtualKeyCode: k.vk }, k.text));
   }
   async function screenshot(annotate) {
     let cleanup = null;
@@ -396,7 +500,7 @@ function createPage(wc) {
     } catch (_) { return null; }
   }
   return {
-    attach, detach, invalidate, guard, guarded: () => guardOn, disarm, run, callOn, describe, snapshot, center, click, fill, focused, press, screenshot, node, clipOf, captureClip, covered,
+    attach, detach, invalidate, guard, guardFor, guarded: () => guardOn, disarm, run, runMain, named, callOn, describe, snapshot, tell, since, center, reveal, whereIs, click, away, arrived, fill, focused, press, screenshot, node, clipOf, captureClip, covered,
     refCount: () => refs.size,
     extract: () => run(IP.extract), serp: (engine, vf) => run(IP.serp, [engine, vf]), hasText: (s) => run(IP.hasText, [s]),
     scroll: (dir, amount, smoothMs) => run(IP.scrollPage, [dir, amount, smoothMs || 0]), lastPos: () => lastPos, progress: () => run(IP.progress), quiet: () => run(IP.quiet),

@@ -297,6 +297,31 @@ run_turn_src = src[src.index("async def run_turn("):src.index("def main():")]
 t("⑥ the desktop branch isolates through _isolate_settings, no second copy of the four settings",
   run_turn_src.count("_isolate_settings(options, turn_env)") == 1 and "setting_sources = []" not in run_turn_src
   and src.count("options.setting_sources = []") == 1)
+
+
+def _turn(sink, scheduled):
+    """run_turn → (options of the turn, the process environment before == after)."""
+    seen.clear()
+    was, at.SCHEDULED_TURN = at.SCHEDULED_TURN, scheduled
+    before = dict(os.environ)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            asyncio.run(at.run_turn("persist", "你好", "deepseek/deepseek-v4-pro", sink))
+    finally:
+        at.SCHEDULED_TURN = was
+    return (seen.get("calls") or [None])[0], dict(os.environ) == before
+
+
+_flag = "no-session-persistence"
+_desk, _same = _turn(at.LocalSink("persist"), False)
+t("⑥ desktop turn: no Claude Code transcript, next to the isolation and the system prompt", _desk is not None
+  and {_flag, "disable-slash-commands", "append-system-prompt-file"} <= set(_desk.extra_args), _desk and _desk.extra_args)
+t("⑥ …by a flag of that one process: nothing about it in the turn's environment or this process's", _same and _desk is not None
+  and not [k for k in {**os.environ, **(_desk.env or {})} if "PROMPT_HISTORY" in k or "PERSIST" in k])
+_sched, _ = main_turn("deepseek/deepseek-v4-pro")
+_cloud, _ = _turn(at.WebSink("http://127.0.0.1:9/x", "tok", "persist"), False)
+t("⑥ scheduled and cloud chat turns: unchanged", _sched is not None and _cloud is not None
+  and all(_flag not in (o_.extra_args or {}) for o_ in (_sched, _cloud)), (_sched and _sched.extra_args, _cloud and _cloud.extra_args))
 t("⑥ the dead Bash-regex guard is gone", not any(n in src for n in (
     "sched_bash_denied", "_sched_bash_guard_hooks", "SCHED_BASH_DENY_RE", "_SCHED_FROZEN")))
 

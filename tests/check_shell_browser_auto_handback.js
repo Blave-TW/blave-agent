@@ -20,13 +20,13 @@ if (!process.versions.electron) (async () => {
   require.cache[cdpFile] = { id: cdpFile, filename: cdpFile, loaded: true, exports: { createPage: (wc) => {
     const p = {
       entered: [], clicks: 0, fills: 0, disarmed: 0, focusAsked: 0,
-      attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, disarm: async () => { p.disarmed++; }, quiet: async () => {},
+      attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, guardFor: () => {}, disarm: async () => { p.disarmed++; }, quiet: async () => {},
       run: async (fn, args) => { if (fn === IP.dirtyFields) { if (wc._dirty === "throw") throw new Error("x"); return { n: wc._dirty, edited: !!wc._edited }; } if (fn === IP.agentInput) { p.agentFlag.push(args[0]); return true; } return fn === IP.fieldCandidates ? [] : fn === IP.maskFields ? 0 : fn === IP.readable ? 0 : null; },
       agentFlag: [],
       focused: async () => { p.focusAsked++; if (wc._focus === "throw") throw new Error("no page"); return typeof wc._focus === "function" ? wc._focus() : wc._focus; },
       extract: async () => { p.entered.push(wc.getURL()); if (wc._during) wc._during(); return { markdown: (SECRET + " " + wc._body + " ").repeat(10), meta: { title: "page" }, headings: [], links: [], blocks: [], view: null }; },
       snapshot: async () => { p.entered.push(wc.getURL()); return { text: "- button " + SECRET, refs: 1, truncated: false }; },
-      node: () => 1, describe: async () => wc._desc, center: async () => { if (wc._onCenter) wc._onCenter(); return { x: 5, y: 5, box: { x: 0, y: 0, w: 10, h: 10 } }; },
+      node: () => 1, tell: () => {}, since: async () => "same", describe: async () => wc._desc, center: async () => { if (wc._onCenter) wc._onCenter(); return { x: 5, y: 5, box: { x: 0, y: 0, w: 10, h: 10 } }; },
       click: async () => { p.clicks++; return {}; }, fill: async () => { p.fills++; return {}; }, press: async () => { p.presses = (p.presses || 0) + 1; return {}; },
     };
     wc._page = p; return p;
@@ -337,11 +337,11 @@ if (!process.versions.electron) (async () => {
 
   // ---- 原文鎖
   const idx = fs.readFileSync(path.join(B, "index.js"), "utf8"), main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
-  t("掛點:拿到瀏覽器租約那一刻(activate)、tabs.newTurn 之後;要 userSent 而且不是 noUser;beginTurn 只記下 userSent", /tabs\.newTurn\(p\.sessionId\);[\s\S]{0,400}curReady = \(p\.userSent && !c\.noUser \? autoHandback\(c, p\.inputs\) : Promise\.resolve\(\)\)/.test(idx) && /userSent: !!\(opts && opts\.userSent === true\)/.test(idx));
+  t("掛點:拿到瀏覽器租約那一刻(activate)、tabs.newTurn 之後;要 userSent 而且不是 noUser;beginTurn 只記下 userSent", /tabs\.newTurn\(p\.sessionId, p\.share\);[\s\S]{0,400}curReady = \(p\.userSent && !c\.noUser \? autoHandback\(c, p\.inputs\) : Promise\.resolve\(\)\)/.test(idx) && /userSent: !!\(opts && opts\.userSent === true\)/.test(idx));
   t("只看這個對話 agent 指得到的分頁(tabs.reachable),而且只認 by === \"agent\";問焦點前後比一次用戶輸入的時間戳", /for \(const t of tabs\.reachable\(\)\) \{\n\s*if \(t\.by !== "agent" \|\| !t\.userControl\) continue;\n[^\n]*\n\s*const touched = v\.userInputs \|\| 0;\n\s*if \(since && since\.has\(t\.id\) && since\.get\(t\.id\) !== touched\) continue;\n\s*if \(!\(await handable\(t\)\)\) continue;\n[^\n]*\n\s*if \(cur === c && t\.userControl && \(v\.userInputs \|\| 0\) === touched\) handback\(t\.id, true\);/.test(idx));
   t("handable 是 fail-closed:問不到、null、看不進去(iframe / opaque)、敏感欄位都回 false", (() => { const h = idx.slice(idx.indexOf("async function handable("), idx.indexOf("async function autoHandback(")); return /catch \(_\) \{ return false; \}/.test(h) && /if \(!f \|\| !f\.desc \|\| !f\.desc\.tag\) return false;/.test(h) && /f\.desc\.tag === "iframe" \|\| f\.desc\.opaque \|\| gate\.sensitiveField\(f\.desc\)\) return false;/.test(h); })());
   t("main.js:回合只從 startTurn → turnLaunch 起;只有這台電腦送出的(origin desktop)標 userSent,手機來的不標", (main.match(/\brunTurn\(/g) || []).length === 2 && /function turnLaunch\(rec, payload\) \{[\s\S]{0,600}runTurn\(rec, payload\)/.test(main)
-    && /return startTurn\(payload, "desktop"\);/.test(main) && /beginTurn\(win, sessionId, \{ userSent: rec\.origin === "desktop", noUser: !!viewing && viewing\.env === "cloud", noVerify: note === "report_once" \|\| note === "report_recur" \}\)/.test(main));
+    && /return startTurn\(payload, "desktop"\);/.test(main) && /beginTurn\(win, sessionId, \{ userSent: rec\.origin === "desktop", noUser: !!viewing && viewing\.env === "cloud", noVerify: note === "report_once" \|\| note === "report_recur", noImage: \/\^deepseek\(\\\/\|-\)\/\.test\([^\n]*?\) \}\)/.test(main));
   // 稽核 P2-13:userSent 現在對每一個回合都是 true(打字的、畫面代組的固定句都是這台電腦的人按的)。它分辨的是「有沒有人在這台電腦按送出」,
   // 不是「打字 vs 固定句」;帶 false 的呼叫端(排程 / 雲端發起 / 自動回合)還不存在——這一條釘住:呼叫端只有一個,而且旁邊寫明了誰該帶 false
   t("main.js:beginTurn 只有一個呼叫端,旁邊寫明 userSent 代表什麼、哪種回合要帶 false", (main.match(/browser\(\)\.beginTurn\(/g) || []).length === 1

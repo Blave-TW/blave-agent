@@ -1024,7 +1024,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .am-i .ic { flex: none; margin-left: auto; width: 12px; height: 12px; stroke-width: 2; color: var(--ink-3); }
 .am-i .nav-new { margin-left: auto; }
 .am-i .v .nav-new { margin: 0 var(--space-6) 0 0; vertical-align: middle; }   /* 「設定」列:點在值的前面、同一行(雲端主機有新版) */
-.am-gap { height: var(--space-8); }
+.am-gap { height: 1px; margin: var(--space-6) 0; background: var(--border-hairline); }
 @media (prefers-reduced-motion: reduce) { .am-i, .am-i .v { transition: none; } }
 .ph-pop {
   position: fixed; z-index: var(--z-dropdown); width: 240px; padding: var(--space-16);

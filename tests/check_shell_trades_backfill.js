@@ -45,6 +45,60 @@ function fnSrc(src, name) {
   ok("① 合併指標線:依名字對齊、只取那條線首點之前的;對不上的線略過", mo.paneOlder.map((p) => p.map((x) => x.time).join("|")).join(",") === "50|99,97", J(mo.paneOlder));
   ok("① 合併成交:已知的 ts 不收,同一批同一個 ts 的兩筆都留,壞的丟", mo.trades.map((x) => x.ts + x.direction).join() === "52buy,52sell", J(mo.trades));
 
+  /* 一段一段的線(lib/runner 的 breaks) */
+  const P = (...a) => a.map(([time, value]) => ({ time, value }));
+  const raw = (o) => TP.sanitizePanes([Object.assign({ name: "線", overlay: true, points: [[1, 5], [2, 5], [3, 9], [4, 9]] }, o)])[0];
+  ok("② 沒帶 breaks 的線一個欄位都不多;壞的值丟掉", !("breaks" in raw({})) && [...raw({ breaks: [3, "x", null, NaN] }).breaks].join() === "3" && !("breaks" in raw({ breaks: "x" })));
+  const pc = (pts, br) => TP.linePieces(P(...pts), br && new Set(br)).map((q) => q.map((x) => x.time + ":" + x.value).join(" ")).join(" | ");
+  ok("② 分段:在 breaks 斷開,前後兩條沒有空隙也斷;段內走直線的點只留兩端", pc([[1, 5], [2, 5], [3, 5], [4, 9], [5, 9]], [4]) === "1:5 3:5 | 4:9 5:9", pc([[1, 5], [2, 5], [3, 5], [4, 9], [5, 9]], [4]));
+  ok("② 分段:斜線一樣只留兩端,轉折要留;只活一根的線留一個點;沒有 breaks = 一段", pc([[1, 1], [2, 2], [3, 3], [4, 3], [5, 3]], []) === "1:1 3:3 5:3" && pc([[1, 5], [2, 9]], [1, 2]) === "1:5 | 2:9" && pc([[1, 1], [2, 5], [3, 2]]) === "1:1 2:5 3:2");
+  { const m2 = TP.mergeOlder(100, [{ name: "MA", pane: "", points: P([100, 1]), breaks: new Set([100]) }], new Set(), [{ candles: [row(50)], trades: [], panes: [{ name: "MA", points: [[50, 2], [60, 2], [70, 3], [100, 1]], breaks: [50, 70, 100, 130] }] }]);
+    ok("② 往左補:更早的分段點跟著補進來", J(m2.paneBreaks) === "[[50,70]]", J(m2.paneBreaks)); }
+  { const one = (points, breaks) => TP.mergeOlder(100, [{ name: "MA", pane: "", points: P([100, 1], [101, 1]) }], new Set(), [{ candles: [row(50)], trades: [], panes: [{ name: "MA", points, breaks }] }]);
+    ok("② 往左補:那一塊裡只有一個點的線也要補進來,連同它的分段點;沒有點的那塊不補", J(one([[60, 2]], [60]).paneOlder) === J([P([60, 2])]) && J(one([[60, 2]], [60]).paneBreaks) === "[[60]]" && J(one([], []).paneOlder) === "[[]]", J(one([[60, 2]], [60])));
+    ok("② 第一次載入不變:不到兩點的線不畫", TP.sanitizePanes([{ name: "MA", points: [[60, 2]] }]).length === 0 && TP.sanitizePanes([{ name: "MA", points: [[60, 2], [61, 2]] }]).length === 1); }
+  { const trJs = fs.readFileSync(path.join(R, "report-trades.js"), "utf8");
+    ok("② 圖上:只有帶 breaks 的線改由 PiecesPrimitive 畫,其他的線照原本那條 LineSeries", /if \(p\.breaks\) \{\n\s*line\.applyOptions\(\{ lineVisible: false, crosshairMarkerVisible: false \}\);/.test(trJs) && (trJs.match(/lineVisible: false/g) || []).length === 1); }
+
+  // 畫線策略:每次進場的整個圖形(lib/runner 的 shapes)
+  { const G = (at, from) => ({ at, lines: [[[from, 5], [at, 6]], [[from + 1, 2], [at, 3]]] });
+    const one = (o) => TP.sanitizePanes([Object.assign({ name: "線", overlay: true, points: [[1, 5], [2, 5], [3, 9]], breaks: [1] }, o)])[0];
+    const got = one({ shapes: [G(40, 20), G(10, 4), { at: "x", lines: [] }, { at: 50, lines: [[[9, 1]], [[9, 1], [3, 1]], [[9, null], [10, 1]]] }] });
+    ok("③ shapes:壞的丟掉、依進場時間排;沒有 shapes 的照舊", J(got.shapes.map((g) => g.at)) === "[10,40]" && got.shapes.every((g) => g.lines.length === 2) && J(got.shapes[0].lines[0]) === J([{ time: 4, value: 5 }, { time: 10, value: 6 }])
+      && !("shapes" in one({})));
+    ok("③ 從沒進場:有這一欄但是空的 → 還是有圖形的策略,一個圖形都沒有", J(one({ shapes: [] }).shapes) === "[]");
+    const cs = Array.from({ length: 1000 }, (_, k) => ({ time: 1000 + k })), at = (ts, kind) => ({ ts, price: 1, delta: 1, posAfter: kind === "close" ? 0 : 1, kind });
+    const tr = (a, b) => ({ points: b ? [at(1000 + a, "open"), at(1000 + b, "close")] : [at(1000 + a, "open")], closed: !!b, partial: false });
+    const ps = [one({ shapes: [G(1199, 1100), G(1599, 1500)] }), one({})], tracks = [tr(200, 210), tr(600, 620), tr(700, 710)];
+    const vr = (t, panes) => TP.viewRange(TP.tradeView(t, panes, cs), 672), view = (list, panes) => { const t = TP.openingTrack(list, panes, cs); return t && vr(t, panes); }, near = view(tracks, ps), first = vr(tracks[0], ps);
+    const room = (r, b) => Math.abs(((r.to - b) * 672) / (r.to - r.from) - 72) < 1e-6;   // 出場那根右邊留 72px 給結果
+    ok("③ 一打開:最近一次有圖形的進場,第一個碰點到出場,右邊留給結果;那次沒有圖形的往前找", near.from < 500 && near.from > 480 && room(near, 620), J(near));
+    ok("③ 點某一筆:框的是那一次的圖形,不是別次的;沒有圖形的那筆照進場前後框", first.from < 100 && first.from > 80 && room(first, 210) && TP.tradeView(tracks[2], ps, cs).shape === null && vr(tracks[2], ps).from > 620, J(first));
+    const long = vr(tr(600, 990), ps), open = vr(tr(600), ps), tiny = vr(tr(600, 603), [one({ shapes: [G(1599, 1590)] })]);
+    ok("③ 抱再久也整筆都看得到;還抱著的看到最後一根;圖形很短:至少 60 根,補在左邊", long.from < 500 && room(long, 990) && open.from < 500 && room(open, 999) && 603 - tiny.from === 60 && room(tiny, 603), J([long, open, tiny]));
+    ok("③ 價格軸:裝得下整個圖形,兩條邊都算;那次沒有圖形就沒有", J(TP.viewPrices(TP.tradeView(tracks[1], ps, cs))) === J({ minValue: 2, maxValue: 6 }) && TP.shapeOf(tracks[2], ps, cs) === null);
+    const mine = [one({ shapes: [Object.assign(G(1199, 1100), { own: true }), G(1599, 1500)] })];
+    ok("③ 一打開先停在用戶自己畫的那一段(own),不是最近一次;那次還沒載到就退回最近一次", TP.openingTrack(tracks, mine, cs) === tracks[0] && TP.openingTrack(tracks, ps, cs) === tracks[1]
+      && TP.openingTrack(tracks, mine, cs.slice(300)) === tracks[1] && one({ shapes: [Object.assign(G(9, 1), { own: "x" })] }).shapes[0].own === undefined);
+    const now = one({ shapes: [G(1199, 1100), Object.assign(G(1599, 1500), { own: true }), Object.assign(G(1999, 1900), { live: "break" })] }), none = one({ shapes: [G(1199, 1100), G(1599, 1500)] });
+    const lv = TP.liveShape(tracks, [now], cs), lr = lv && TP.viewRange(TP.liveView(lv, [now], cs), 672);
+    ok("③ 用戶那一段還沒突破:一打開是規則現在的圖形,看到最後一根;它不算任何一筆的,點別筆照常切過去;K 線沒載到就沒有", lv && lv.at === 1999 && room(lr, 999) && lr.from < 900 && lr.to - lr.from >= 60
+      && tracks.every((tr) => (TP.shapeOf(tr, [now], cs) || {}).at !== 1999) && vr(tracks[0], [now]).to < 300 && TP.liveShape(tracks, [none], cs) === null && TP.liveShape(tracks, [now], []) === null);
+    ok("③ 最後一根才出訊號、還沒成交:也停在那個圖形", TP.liveShape(tracks, [one({ shapes: [Object.assign(G(1999, 1900), { own: true })] })], cs).at === 1999 && TP.liveShape(tracks, [one({ shapes: [Object.assign(G(1599, 1500), { own: true })] })], cs) === null);
+    const many = (n, o) => one({ shapes: Array.from({ length: n }, (_, k) => Object.assign(G(1000 + k, 900 + k), o)) }), longLine = { lines: [Array.from({ length: 65 }, (_, k) => [k, 1])] };
+    ok("③ 圖形多得離譜(筆數、線數、點數):不畫圖形、照原本的線畫,不報錯;剛好在上限的照畫", many(20000).shapes.length === 20000 && [many(20001), many(2, longLine), many(2, { lines: Array(9).fill([[1, 1], [2, 1]]) })].every((p) => !("shapes" in p))
+      && many(2, { lines: Array(8).fill(longLine.lines[0].slice(1)) }).shapes.length === 2);
+    const seen = [], ctx = { save() {}, restore() {}, beginPath() { this.n = []; }, moveTo(x) { this.n.push(x); }, lineTo() {}, stroke() { seen.push([this.strokeStyle, this.lineWidth, this.n.slice()]); } };
+    const target = { useBitmapCoordinateSpace: (f) => f({ context: ctx, horizontalPixelRatio: 1, verticalPixelRatio: 1, bitmapSize: { width: 9999 } }) };
+    const draw = (line) => { const prim = new TP.PiecesPrimitive(line, "own"); seen.length = 0;
+      prim.attached({ chart: { timeScale: () => ({ timeToCoordinate: (x) => x, options: () => ({ barSpacing: 1 }) }) }, series: { priceToCoordinate: (v) => v }, requestUpdate() {} });
+      prim.paneViews().forEach((v) => { const at = seen.length; v.renderer().draw(target); seen.slice(at).forEach((x) => x.unshift(v.zOrder())); });
+      return J(seen); };
+    const stops = one({ points: [[1200, 1], [1205, 1], [1600, 2], [1605, 2], [1610, 3], [1612, 3], [1700, 4], [1702, 4]], breaks: [1200, 1600, 1610, 1700] });
+    ok("③ 沒有圖形的策略的分段線照舊:2px、線自己的顏色、在 K 棒那一層", draw(stops) === J([["normal", "own", 2, [1200, 1600, 1610, 1700]]]), J(seen));
+    const mm = TP.mergeOlder(1000, [Object.assign(one({ shapes: [G(1500, 1400)] }), { points: P([1000, 1], [1001, 1]) })], new Set(), [{ candles: [row(50)], trades: [], panes: [{ name: "線", points: [[50, 2], [60, 2]], breaks: [50], shapes: [G(60, 50), G(1500, 1400)] }] }]);
+    ok("③ 往左補:更早的圖形接上來,已經有的不重複", J(mm.paneShapes[0].map((g) => g.at)) === "[60]", J(mm.paneShapes)); }
+
   const tail = [{ ts: 200 }], st0 = { value: 3, known: true };
   ok("① 起點部位:沒補到更早成交 → 照 stats 的 trades_start_position", TP.mergedTrades(tail, st0, [], true).start === st0);
   ok("① 起點部位:補到且載到最早一塊 → 從 0 起算;還沒到頭 → 未知;成交依時間排", J(TP.mergedTrades(tail, st0, [{ ts: 5 }], true)) === J({ trades: [{ ts: 5 }, { ts: 200 }], start: { value: 0, known: true } })

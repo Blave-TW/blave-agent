@@ -51,6 +51,7 @@ EXPECTED = frozenset({
     "ForexUnavailable", "ForexNotHere", "ForexNotFound",
     "DataAccessError", "FeedNotPublished", "Halted", "PaperMarketClosed", "EntryDeferred", "SessionClosed",
     "RateLimited", "QueryInProgress", "TurnMoneyBusy",
+    "ReadAgain",   # lib/drawings.py: a label read off the user's chart does not fit; the agent reads it again in the turn
     "ReportRefused",   # lib/report.py: publish()'s "fix every one, then re-send" — the agent recovers in the turn
 })
 # Network blips (requests / urllib3 connection and timeout classes, and the builtins they wrap).

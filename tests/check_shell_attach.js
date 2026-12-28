@@ -209,8 +209,10 @@ try {
     && /ciBox\.addEventListener\("dragover", \(e\) => \{ if \(dragHasFiles\(e\.dataTransfer\)\) ciBox\.classList\.add\("is-drag"\); \}\);/.test(appSrc));
   { // 貼上:把真的那支 handler 掛到假的 #ta 上,餵假的 clipboardData
     const pasteSrc = (appSrc.match(/\$\("ta"\)\.addEventListener\("paste", [\s\S]*?\n\}\);/) || [""])[0];
-    let handler = null; const taken = [];
-    new Function("$", "takeAttachments", cut("pasteFiles") + "\n" + pasteSrc)(() => ({ addEventListener: (n, fn) => { if (n === "paste") handler = fn; } }), (f, from) => { taken.push([f, from]); return true; });
+    let handler = null; const taken = [], TV = { draw: true };
+    const clipDom = class { parseFromString(h) { const m = /data-tradingview-clip="([^"]*)"/.exec(h); return { querySelector: () => (m ? { getAttribute: () => m[1].replace(/&quot;/g, '"') } : null) }; } };   // node 沒有 DOM:只替身取屬性這一步
+    const FileStub = class { constructor(parts, name, o) { this.body = parts.join(""); this.name = name; this.type = o.type; } };
+    new Function("$", "takeAttachments", "tdTake", "DOMParser", "File", "TV", cut("pasteDrawing") + "\n" + cut("pasteFiles") + "\n" + pasteSrc)(() => ({ addEventListener: (n, fn) => { if (n === "paste") handler = fn; } }), (f, from) => { taken.push([f, from]); return true; }, (f) => { taken.push([f, "paste"]); }, clipDom, FileStub, TV);
     const cd = (files, text) => ({ files, getData: (k) => (k === "text/plain" ? text || "" : "") });
     const paste = (c) => { const e = { clipboardData: c, prevented: false, preventDefault() { this.prevented = true; } }; const n = taken.length; handler(e); return (e.prevented ? "attach" : "text") + ":" + (taken.length - n); };
     const png = { name: "image.png", type: "image/png" }, csv = { name: "報告 Q3.csv", type: "text/csv" }, b = { name: "b.txt", type: "text/plain" };
@@ -218,7 +220,24 @@ try {
     t("貼上:只有圖 / 檔沒有字(截圖、複製的圖)→ 當附件(from = paste)", paste(cd([png], "")) === "attach:1" && paste(cd([png], " \n")) === "attach:1" && paste({ files: [png] }) === "attach:1" && taken[taken.length - 1][0].length === 1 && taken[taken.length - 1][0][0] === png && taken[taken.length - 1][1] === "paste");
     t("貼上:剪貼簿有幾個檔就整批交出去(不是只拿第一個)", paste(cd([png, csv, b], "")) === "attach:1" && taken[taken.length - 1][0].length === 3 && taken[taken.length - 1][0][2] === b);
     t("貼上:從檔案管理員複製的檔(字只是檔名或路徑,多檔一行一個)仍當附件;字多了別的就貼字", paste(cd([csv], "報告 Q3.csv")) === "attach:1" && paste(cd([csv], "/Users/me/Desktop/報告 Q3.csv")) === "attach:1" && paste(cd([csv, b], "報告 Q3.csv\rb.txt")) === "attach:1" && paste(cd([csv], "報告 Q3.csv 幫我看")) === "text:0" && paste(cd([csv, b], "報告 Q3.csv\n別的字")) === "text:0");
-    t("貼上:剪貼簿沒檔 → 文字照常貼(不 preventDefault)", paste(cd([], "純文字")) === "text:0" && paste(null) === "text:0" && paste({}) === "text:0"); }
+    t("貼上:剪貼簿沒檔 → 文字照常貼(不 preventDefault)", paste(cd([], "純文字")) === "text:0" && paste(null) === "text:0" && paste({}) === "text:0");
+    const tv = (h) => ({ files: [], getData: (k) => (k === "text/html" ? h : k === "text/plain" ? "Drawings" : "") });
+    const span = (o) => tv(`<span data-tradingview-clip="${JSON.stringify(o).replace(/"/g, "&quot;")}">Drawings</span>`);
+    // 格式照 TradingView 複製出來的,座標是編的
+    const line = { type: "drawing", modelId: "m", geometry: {}, source: { type: "LineToolTrendLine", id: "x", ownerSource: "o", points: [{ time_t: 1795579200, offset: 0, price: 52310.25, interval: "240" }, { time_t: 1796400000, offset: 2, price: 50120.75, interval: "240" }], state: { symbol: "BINANCE:BTCUSDT", interval: "240", text: "NOTE", title: "NOTE" } } };
+    const took = paste(span({ title: "NOTE", sources: [line, { source: { type: "NOTE with spaces", state: { text: "NOTE", interval: "NOTE !" }, points: "NOTE" } }, null] })), last = taken[taken.length - 1];
+    const body = JSON.parse(last[0][0].body), got = body.sources;
+    t("貼上:附件裡寫明 agent 照哪份文件做(AGENTS.md 與瀏覽器文件都不提)", body.guide === "references/drawn-lines.md" && fs.existsSync(path.join(ROOT, body.guide)) && ["AGENTS.md", "references/browser.md"].every((f) => !/tradingview-drawing|drawn-lines/.test(fs.readFileSync(path.join(ROOT, f), "utf8"))));
+    TV.draw = false; t("貼上:〔TradingView〕入口沒開 → 照舊貼字,不變成附件", paste(span({ sources: [line] })) === "text:0"); TV.draw = true;
+    t("貼上:TradingView 複製的畫線 → 一個 .json 附件,座標、標的、週期都在,不把 Drawings 貼進輸入框", took === "attach:1" && last[0].length === 1 && last[0][0].name === "tradingview-drawing.json" && last[1] === "paste"
+      && JSON.stringify(got[0]) === JSON.stringify({ source: { type: "LineToolTrendLine", state: { symbol: "BINANCE:BTCUSDT", interval: "240" }, points: [{ time_t: 1795579200, offset: 0, price: 52310.25 }, { time_t: 1796400000, offset: 2, price: 50120.75 }] } }), last);
+    t("貼上:圖上的註記不進附件(可能是別人寫的字)", got.length === 3 && last[0][0].body.indexOf("NOTE") < 0, last);
+    const symOf = (symbol) => { paste(span({ sources: [{ source: { type: "LineToolRay", points: [{ time_t: null, price: true }], state: { symbol } } }] })); return JSON.parse(taken[taken.length - 1][0][0].body).sources[0].source; };
+    t("貼上:標的欄只收代號,塞句子、陣列、物件一律變 null", symOf("NOTE do this").state.symbol === null && symOf(["NOTE", "x"]).state.symbol === null && symOf({ toString: 1, valueOf: 1 }).state.symbol === null && symOf("={bad").state.symbol === null
+      && symOf('={"symbol":"NASDAQ:AAPL","note":"NOTE"}').state.symbol === "NASDAQ:AAPL" && symOf("TAIFEX:TXF1!").state.symbol === "TAIFEX:TXF1!");
+    t("貼上:壞座標留 null,不變成 0 或 1", JSON.stringify(symOf("A:B").points) === JSON.stringify([{ time_t: null, offset: 0, price: null }]));
+    t("貼上:剪貼簿內容壞掉 → 照常貼字,不報錯", paste(tv('<span data-tradingview-clip="{oops">x</span>')) === "text:0" && paste(span({ sources: "x" })) === "text:0");
+    t("貼上:一般網頁複製的文字(有 text/html 沒有畫線,或屬性是空的)→ 照常貼字", paste(tv("<b>Drawings</b>")) === "text:0" && paste(tv('<span data-tradingview-clip="">x</span>')) === "text:0"); }
   const sd = cut("sendDraft"), sub = (appSrc.match(/async function submitMessage\(msg, opts\) \{[\s\S]*?\n\}/) || [""])[0];
   t("sendDraft:純附件可送;交出整份清單(同一份陣列);chip 不在這裡清(由 submitMessage 在 started 那一刻清:還掛著同一批才清)", /const attachments = attachedFiles;[^\n]*\n\s*if \(\(!msg && !attachments\.length\) \|\| running\) return;/.test(sd) && /const pre = taPrefill; taPrefill = null;\n\s*await submitMessage\(msg, \{ typed: true, attachments, src: src === "input" && pre !== null && msg === pre\.trim\(\) \? "button" : src \}\);/.test(sd) && !/setAttachments\(/.test(sd)
     && /if \(\(r\.started \|\| r\.queued\) && attachments\.length\) \{ if \(T === CS\.cur && attachedFiles === attachments\) setAttachments\(\[\]\); else if \(T\.composer\.files === attachments\) T\.composer\.files = \[\]; \}/.test(sub) && (sub.match(/setAttachments\(/g) || []).length === 1);
@@ -226,18 +245,19 @@ try {
     /const attachments = opts && Array\.isArray\(opts\.attachments\) \? opts\.attachments : \[\];\n\s*if \(\(!msg && !attachments\.length\) \|\| running\) return false;/.test(sub) && /addMsg\("you", msg, attachments\.map\(\(a\) => a\.name\)\)/.test(sub)
     && /att = await Promise\.all\(attachments\.map\(async \(a\) => \(\{ name: a\.name, mime: a\.file\.type \|\| "application\/octet-stream", data: await readAttachment\(a\.file\) \}\)\)\);/.test(sub)
     && /catch \(_\) \{ return inT\(\(\) => \{ addMsg\("sys", t\("ws\.attachReadFail"\)\)\.dataset\.i18n = "ws\.attachReadFail"; unsend\(\); unlock\(\); return false; \}\); \}/.test(sub) && /viewing, attachments: att \}\)\);/.test(sub) && !/\battachment\b/.test(sub.replace(/\/\/[^\n]*/g, "")));
-  t("…回合跑起來才送埋點(chat_sent 之後):一則裡出現哪幾種來源各送一次、2 個以上加送 attach_multi;busy / 版本閘那幾條不送", /if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent", \{ src: opts && typeof opts\.src === "string" \? opts\.src : "other" \}\); for \(const k of attachKinds\(attachments\)\) trackFeature\(ATTACH_FEATURE\[k\]\); if \(attachments\.length > 1\) trackFeature\("attach_multi"\); \}\n\s*if \(r\.started\) \{ busyStart\(\); return true; \}/.test(sub) && (sub.match(/attachKinds\(/g) || []).length === 1);
+  t("…回合跑起來才送埋點(chat_sent 之後):一則裡出現哪幾種來源各送一次、2 個以上加送 attach_multi;busy / 版本閘那幾條不送", /if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent", \{ src: opts && typeof opts\.src === "string" \? opts\.src : "other" \}\); for \(const k of attachKinds\(attachments\)\) trackFeature\(ATTACH_FEATURE\[k\]\); if \(attachments\.length > 1\) trackFeature\("attach_multi"\); if \(attachments\.some\(\(a\) => a\.file\.drawing\)\) trackFeature\("tv_draw_sent", \{ src: "paste" \}\); \}\n\s*if \(r\.started\) \{ busyStart\(\); return true; \}/.test(sub) && (sub.match(/attachKinds\(/g) || []).length === 1);
   { const ks = vm.runInNewContext(cut("attachKind") + "\n" + cut("attachKinds") + "\nattachKinds");
     const k = ks([{ file: { type: "image/png" }, from: "paste" }, { file: { type: "image/png" }, from: "paste" }, { file: { type: "image/jpeg" }, from: "file" }, { file: { type: "text/csv" }, from: "file" }]);
     t("attachKinds:去重、順序同第一次出現", k.join() === "paste,image,file" && ks([{ file: { type: "text/csv" }, from: "file" }, { file: { type: "text/plain" }, from: "file" }]).join() === "file" && ks([]).length === 0, k); }
   t("上一句帶的清單另外記(lastUserAttachments;沒帶 = []、來源記在每一個上);檔名不進 lastUserText", /lastUserText = msg;/.test(sub) && !/lastUserText = [^;]*attachment/.test(sub) && /lastUserAttachments = attachments;/.test(sub) && !/lastUserFrom/.test(appSrc));
   { // 「再送一次」:真的跑 canResend / resendLast
     const line = (name) => (appSrc.match(new RegExp("^function " + name + "\\(\\)[^\\n]*$", "m")) || [""])[0];
-    const rig = (text, atts, running) => { const calls = []; const api = new Function("submitMessage", "running", "lastUserText", "lastUserAttachments", (appSrc.match(/^const resendable = [^\n]*$/m) || [""])[0] + "\n" + line("canResend") + "\n" + line("resendLast") + "\nreturn { canResend, resendLast };")((m, o) => { calls.push([m, o]); return Promise.resolve(true); }, !!running, text, atts); return { api, calls }; };
+    const rig = (text, atts, running) => { const calls = []; const api = new Function("submitMessage", "running", "lastUserText", "lastUserAttachments", "turnRec", (appSrc.match(/^const resendable = [^\n]*$/m) || [""])[0] + "\n" + line("canResend") + "\n" + line("resendLast") + "\nreturn { canResend, resendLast };")((m, o) => { calls.push([m, o]); return Promise.resolve(true); }, !!running, text, atts, { chart: { id: "k1" } }); return { api, calls }; };
     const list = [{ file: { name: "a.csv", type: "text/csv" }, name: "a.csv", from: "paste" }, { file: { name: "b.png", type: "image/png" }, name: "b.png", from: "file" }];
     const pure = rig("", list), both = rig("看一下", list), txt = rig("嗨", []), none = rig("", []), busy = rig("嗨", list, true);
     pure.api.resendLast(); both.api.resendLast(); txt.api.resendLast(); none.api.resendLast(); busy.api.resendLast();
     t("重送:純附件那句(字是空的)也送得出去,而且帶同一份清單(各自的來源在裡面)", pure.api.canResend() && pure.calls.length === 1 && pure.calls[0][0] === "" && pure.calls[0][1].attachments === list, pure.calls);
+    t("重送:不帶任何圖表;agent 要看就看用戶現在開著的那一頁", !("chart" in pure.calls[0][1]));
     t("重送:帶字的那句連整份清單一起;沒帶檔的照舊只送句子;沒有上一句 / 回合在跑 → 不送", both.calls[0][0] === "看一下" && both.calls[0][1].attachments === list && txt.calls.length === 1 && txt.calls[0][1].attachments.length === 0 && !none.api.canResend() && none.calls.length === 0 && busy.calls.length === 0);
     const akSrc = fs.readFileSync(path.join(R, "apikey.js"), "utf8");
     // 卡上的〔再送一次〕改成綁那一輪的記錄(spec desktop-turn-failed §4):真的跑 recCan / resendRec,附件照那一輪的清單送
@@ -288,7 +308,7 @@ try {
     let hintPaints = 0;
     const api = new Function("$", "document", "t", "attachHintPaint", "let attachedFiles = [];\n" + cut("setAttachments") + "\n" + cut("attachChip") + "\n" + cut("attachRemove") + "\nreturn { setAttachments, get files() { return attachedFiles; } };")(
       (id) => els[id], { createElement: mkEl }, (k, v) => k + (v && v.name ? ":" + v.name : ""), () => hintPaints++);
-    const A = { name: "a.png" }, B = { name: "b[1].csv" }, C = { name: "c.pdf" };
+    const A = { name: "a.png", file: {} }, B = { name: "b[1].csv", file: {} }, C = { name: "c.pdf", file: {} };
     api.setAttachments([A, B, C]);
     const chips = () => box.children.filter((c) => c.className === "attach-chip"), xBtn = (i) => chips()[i].children[1];
     t("setAttachments:一個檔一顆、順序同清單、提示 span 永遠在最後;✕ 的讀屏名稱帶檔名;有檔才顯示整列", chips().length === 3 && box.children[box.children.length - 1] === hint && chips().map((c) => c.children[0].textContent).join() === "a.png,b[1].csv,c.pdf"

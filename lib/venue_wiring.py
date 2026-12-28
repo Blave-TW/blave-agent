@@ -376,7 +376,7 @@ _DYNAMIC = frozenset({"__import__", "import_module", "exec", "eval"})
 # lib modules a strategy imports that hand it no prices of their own; lib.data's are read by
 # fetcher name. Any other lib module (paper_data's prices, report_bricks) proves nothing.
 _LIB_OK = frozenset({"data", "runner", "strategy", "exits", "costs", "param_scan", "validation",
-                     "notify", "walk_forward", "analysis"})
+                     "notify", "walk_forward", "analysis", "drawings"})
 # lib modules that also read files or place orders: only these names of theirs
 _LIB_SOME = {"guard": frozenset({"halted", "halted_for", "halt_info", "halt_info_for", "halt_path_for",
                                  "Halted"}),

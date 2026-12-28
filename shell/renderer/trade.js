@@ -6485,7 +6485,7 @@ function trPosFocusOf(box) {
 function trPosFocusBack(box, key, fallback) {
   if (key == null) return;
   const b = [...box.querySelectorAll(".pf-strat, [data-fk]")].find((x) => trPosKey(x) === key && !x.disabled && !x.closest("[hidden]")) || fallback || $("po-h");
-  if (b) b.focus();
+  if (b) b.focus({ preventScroll: true });   // 自動重畫不是用戶按的:只還焦點,不把畫面捲過去(下面幾處同)
 }
 /* 同結果卡那條「從別處打開策略某個分頁」(results.js resOpenStrat),但分頁要在 select **之前**定:
    stratSelect 自己畫 rpTab(RP),雲端則是資料到了才畫,畫完再補切會閃一下、雲端那條也切不到 */
@@ -8348,7 +8348,7 @@ function trPaintHist() {
   else if (ccys.length === 1) box.appendChild(trEl("div", "pf-foot unit-note", t("tr.unitNote", { c: ccys[0] })));
   // 重畫後焦點回到同一顆「未確認成交」;那一列不在了就不搶焦點(不走 trPosFocusBack 的 #po-h 兜底:那在別的分頁)
   // 焦點還回去會再觸發 focus:重畫前氣泡是收著的(例如剛按 Esc)就別讓它自己打開
-  if (refocus) { const b = [...box.querySelectorAll("[data-fk]")].find((x) => trPosKey(x) === refocus); if (b) { trHistTipQuiet = !tipWasOn; b.focus(); trHistTipQuiet = false; } }
+  if (refocus) { const b = [...box.querySelectorAll("[data-fk]")].find((x) => trPosKey(x) === refocus); if (b) { trHistTipQuiet = !tipWasOn; b.focus({ preventScroll: true }); trHistTipQuiet = false; } }
 }
 /* 設定 › 帳戶的帳戶清單(多帳戶;spec desktop-multi-account §3「設定 › 帳戶：清單」、參照面網頁 pfAcctListSection):每個帳戶一列,
    名稱｜交易所(名稱就是交易所名時不重複寫)｜狀態詞。狀態詞與紅點照 trAcctState(= 網頁 pfAcctState)。
@@ -8958,7 +8958,7 @@ function trPaintSet() {
     a.addEventListener("click", () => trUnbind(a, ubAcct || undefined)); p.appendChild(a); rowSub(ubAcct).appendChild(p);
   }
   trExecSection(card, r, id);
-  const back = hadFocus && $(hadFocus); if (back && !back.disabled) back.focus(); else if (hadFocus) $("tr-tab-set").focus();
+  const back = hadFocus && $(hadFocus); if (back && !back.disabled) back.focus({ preventScroll: true }); else if (hadFocus) $("tr-tab-set").focus({ preventScroll: true });
 }
 /* ── 設定 › 下單方式:整個組合一種(0.1.26;機器端 runtime/exec_style.py)───────────────
    對帳器把每個標的各策略的部位加總後只下一筆,所以下單方式是組合層級的一個設定,不分策略。
@@ -9455,6 +9455,7 @@ function trPaintOver() {
   // 整塊重建:鍵盤停在有 data-fk 的鈕(記號、日期、編輯、新增、tooltip)上時,重建後放回同一顆;記號鈕下一格才放,交給 trOvPlaceMarks
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset && ae.dataset.fk ? ae.dataset.fk : null;
   if (keep && !TR.ov.focusFk) TR.ov.focusFk = { fk: keep, final: false, keep: true };
+  const evOld = box.querySelector(".ev-list"), evTop = evOld ? evOld.scrollTop : 0, evOf = [TR.env, TR.scope, TR.ov.days].join("|"), evSame = box.dataset.ev === evOf;
   box.textContent = "";
   if (tbl) box.appendChild(trAcctTbl(tbl));   // 多帳戶、全部帳戶:最上面一張帳戶表
   box.appendChild(trOvStats());
@@ -9465,6 +9466,8 @@ function trPaintOver() {
   if (!one) box.appendChild(trOvFlows());
   box.appendChild(trOvEvents(r, z));
   trEvListFocus(box);
+  // 事件清單自己會捲:重畫後回到原處;換了視角、帳戶或期間就是另一份清單,從頭看
+  const evNew = box.querySelector(".ev-list"); box.dataset.ev = evOf; if (evNew && evSame && evTop) evNew.scrollTop = evTop;
   trFlFocusBack(box);
   if (TR.ov.focusFk && TR.ov.focusFk.keep && !TR.ov.focusFk.fk.startsWith("mk:")) TR.ov.focusFk = null;   // 那一顆不在了:不留著等,免得之後搶焦點
 }
@@ -10234,11 +10237,12 @@ function trFlMarkClick(id, btn) {
   if (!TR.ov.flOpen) { TR.ov.flOpen = true; const det = $("tr-over").querySelector(".ov-fl-det"); if (det) det.open = true; }
   trFlPop(row, btn);
 }
-// 存完或關框後把焦點放回開框的那個控件(重畫後找 data-fk;那一筆不見了就回「新增」)。markers 是 rAF 才放,放好時會再叫一次
+// 存完或關框後把焦點放回開框的那個控件(重畫後找 data-fk;那一筆不見了就回「新增」)。markers 是 rAF 才放,放好時會再叫一次。
+// final = 用戶自己存完或關框:捲過去,看得到焦點停在哪;自動重畫只還焦點、不捲
 function trFlFocusBack(box) {
   const f = TR.ov.focusFk; if (!f || !box) return;
   const el = box.querySelector('[data-fk="' + f.fk + '"]') || (f.final ? box.querySelector('[data-fk="fl-add"]') || box.querySelector(".ov-fl-det summary") : null);
-  if (el) { el.focus(); TR.ov.focusFk = null; }
+  if (el) { el.focus({ preventScroll: !f.final }); TR.ov.focusFk = null; }
 }
 
 /* 小框(D-4、D-5):一次只開一個;position: fixed,開在觸發控件下方 10、左緣對齊,右邊放不下往左收到內容欄右緣 12,下方放不下翻上方。
@@ -12717,7 +12721,7 @@ function envPaint() {
   // 雲端視角的 placeholder。走 dataset:換語言時 applyStatic 會照 data-i18n-ph 重填
   const inGate = envInputGate();
   const phKey = !cloud ? "ws.placeholder" : !inGate || kind === "loading" ? "chat.ph.cloud" : kind === "unreach" ? "chat.ph.cloudUnreach" : "chat.ph.cloudGate";
-  if (ENV.sig.ph !== phKey) { ENV.sig.ph = phKey; $("ta").dataset.i18nPh = phKey; $("ta").placeholder = t(phKey); }
+  if (ENV.sig.ph !== phKey) { ENV.sig.ph = phKey; $("ta").dataset.i18nPh = phKey; $("ta").placeholder = t(phKey); if (!cloud && typeof tdPhSync === "function") tdPhSync(); }   // 切回這台電腦:圖表可能還開著(tv-draw.js)
   if ($("ta").disabled !== inGate) {   // 打到一半的字留著,切回這台電腦就能送;原因只在開通卡講一次
     $("ta").disabled = inGate;
     if (inGate) $("ta").setAttribute("aria-describedby", "cv-h"); else $("ta").removeAttribute("aria-describedby");

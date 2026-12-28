@@ -1,13 +1,13 @@
 // 「送進 TradingView」(spec .claude/output/designer/spec-desktop-pine-install-0.1.8.md):外殼自己在內建瀏覽器
 // 開圖表 → 開 Pine 編輯器 → 開新腳本 → 貼上 → 讀回比對,停在「加到圖表」由用戶按。不經 agent、不花額度。
-// 這裡永遠不按「加到圖表」、不按存檔、不碰登入。流程停在交接:貼完之後這裡沒有任何函式會再讀那一頁
+// 這裡永遠不按「加到圖表」、不按存檔、不碰登入。流程停在交接:貼完之後這裡沒有任何函式會再讀那一頁;他開著那一頁問 agent 時,agent 照用戶分頁的規矩看(index.js openPage)
 // (「檢查結果」「回傳回測結果」兩個入口與它們讀頁面的程式都拿掉了,Wei 2026-09-28)。
 // 元素定位走無障礙樹的 role + name(真站 2026-09-28 匿名實測:www / tw / cn 三種語言的名字;
 // 「Update on chart」匿名看不到,英文名來自登入態實測的診斷 log,繁簡中文名取自 TradingView 自己的翻譯檔)。
 // 2026-10-20 TradingView 把「Pine」改名「Pine Editor」(繁中 Pine編輯器、簡中 Pine编辑器),並多了「把覆蓋層移到分割視圖」:同法匿名實測三種語言。
 // 每次結果(成功或失敗)由 index.js 寫一行到本機 log(d.log):卡在哪一步、當時看到的候選元素 role / name——不含頁面內容、編輯器文字與網址路徑。
 "use strict";
-const IP = require("./inpage");
+const IP = require("./inpage"), gate = require("./gate");
 
 /* ── 純邏輯(tests/check_shell_pine_install.js)── */
 const TV_CHART = "https://www.tradingview.com/chart/";
@@ -137,14 +137,22 @@ function createPine(d) {
   async function click(t, v, node, hover) {
     guardSite(t, v);
     const b = v.page.node(node.ref); if (b === null) return false;
+    const was = await v.page.describe(b).catch(() => null);
     // 寬版面排版中(頁面是縮小顯示的):不送真滑鼠,走跟「頁面不在畫面上」同一條(直接對目標 click + 補 hover)
     const on = !x.wide && await d.visible(t, v);
     let pos; try { pos = await v.page.center(b, on); } catch (_) { return false; }
     if (!pos || pos.error) return false;
+    if (!on && !x.wide && t.visible) pos.check = true;
     // 動手的是外殼不是 agent:只畫目標外框與點擊環,不畫 agent 游標(spec §3)
     if (on) await mark(v, ["ref", { box: pos.box, label: "", tag: false }, d.reduced()]);
     if (!(await d.arm(t))) return false;
-    const c = await d.input(v, () => v.page.click(b, pos, 0));
+    // 送出前最後再看一次:用戶沒動手、還在這個站、位置上還是同一顆
+    const look = async (hit) => {
+      if (!(await hit())) return "obscured";
+      const now = await v.page.describe(b).catch(() => null); guardSite(t, v);
+      return now && gate.sameFace(now, was) ? { go: true, b, face: IP.face(now, true), last: () => { guardSite(t, v); return null; } } : "obscured";
+    };
+    const c = await d.input(v, (ready) => v.page.click(b, pos, 0, ready), t, look);
     if (c && c.error) { await d.disarm(t); await mark(v, ["clear"]); return false; }
     if (on) await mark(v, ["click", { x: pos.x, y: pos.y, instant: false }, d.reduced()]);
     if (hover && !on) await v.page.callOn(b, hoverEl).catch(() => {});
@@ -286,4 +294,4 @@ function createPine(d) {
   return { install, busy: () => busy };
 }
 
-module.exports = { createPine, chartUrl, tvSymbol, tvInterval, parseSnap, locate, candidates, pasteOk, clean, onTv, dialogUp, NAMES, TV_MIN_W, TV_LAYOUT_W };
+module.exports = { createPine, TV_CHART, chartUrl, tvSymbol, tvInterval, parseSnap, locate, candidates, pasteOk, clean, onTv, dialogUp, NAMES, TV_MIN_W, TV_LAYOUT_W };

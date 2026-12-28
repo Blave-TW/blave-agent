@@ -328,7 +328,8 @@ function brPaintSum(b) {
   s.append(favs, txt, chev);
 }
 /* 區塊看得到才拍縮圖(主行程每 2 秒一輪):看不到的格子不花 CPU */
-function brObserve() {
+function brObserve() {   // 中欄換成什麼都會走到這裡
+  if (typeof tdPhSync === "function") tdPhSync();
   if (!("IntersectionObserver" in window)) return;
   if (BR.io) BR.io.disconnect();
   const live = BR.cur && BR.cur.el;
@@ -375,12 +376,25 @@ function brOverlay() {
     if (!BR.exp || !BR.shown) return;
     if (ms.some((m) => m.target !== bw && m.target.parentNode === bw.parentNode && !m.target.hidden && !BR.shown.has(m.target))) brCollapse(false);
   }).observe(bw.parentNode, { attributes: true, attributeFilter: ["hidden"], subtree: true });
-  // 任何 modal(設定、確認框、燈箱)開著時原生 view 先停到視窗外:它是原生層,會蓋在 modal 上面
-  new MutationObserver(brSyncSoon).observe(document.body, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+  // 原生 view 永遠疊在網頁上面,z-index 蓋不過它:modal 開著、或有浮層壓到頁面框時先移到視窗外(brSync)。
+  // 選單與面板看 DOM 變動;tooltip 是純 CSS 的 :hover／:focus-visible,看指標、焦點與進場動畫
+  const soon = () => { if (BR.exp) brSyncSoon(); };
+  new MutationObserver(soon).observe(document.body, { attributes: true, attributeFilter: ["hidden", "class", "style", "data-tip-off"], childList: true, subtree: true });
+  ["pointerover", "pointerout", "focusin", "focusout", "animationstart", "animationend", "transitionstart", "transitionend"].forEach((ev) => document.addEventListener(ev, soon, true));
   window.addEventListener("resize", brSyncSoon);
   return bw;
 }
 function brModalOpen() { return !!document.querySelector(".scrim:not([hidden])") || $("view-ws").hidden; }
+// 樣式裡用 --z-* 或 position: fixed 的浮層;新增的沒列進來 tests/check_shell_browser_float.js 會紅
+const BR_FLOATS = ".tip, .mp-panel, .side-menu, .ph-pop, .scrim, .flag-pop, .xp-menu, .rob-tip, .wf-tip, .ov-pop, .ct-menu, .vmenu";
+/* 有沒有看得到的浮層壓到 r(頁面框)。只碰到邊不算 */
+function brCovered(r) {
+  return Array.prototype.some.call(document.querySelectorAll(BR_FLOATS), (el) => {
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const f = el.getBoundingClientRect();
+    return f.left < r.right && f.right > r.left && f.top < r.bottom && f.bottom > r.top;
+  });
+}
 function brPageEl() { return BR.bw && !BR.bw.hidden ? BR.bw.querySelector(".bv-page[data-live='1']") : null; }
 let brSyncQueued = false, brLastBounds = "";
 /* 所有送 bounds 的地方都經過這裡,去重的快取才會跟實際狀態一致(稽核 B1:直接送 null 沒更新快取,之後同一個位置就不再送,view 停在視窗外) */
@@ -389,7 +403,7 @@ function brSyncSoon() { if (brSyncQueued) return; brSyncQueued = true; requestAn
 function brSync() {
   const p = brPageEl();
   let b = null;
-  if (p && !brModalOpen()) { const r = p.getBoundingClientRect(); b = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; }
+  if (p && !brModalOpen()) { const r = p.getBoundingClientRect(); b = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; if (brCovered(r)) b.away = true; }   // away = 大小不變、只移到視窗外:頁面不重排,浮層收掉就回到原樣
   brSendBounds(b);   // 沒變不送:主行程 setBounds 會打斷觸控板捲動
 }
 function brStatLine(host) {
@@ -429,6 +443,7 @@ async function brExpand(id, reopened) {
   BR.exp = { mode: "one", id, live: !!(res && res.live), res };
   if (res && res.user) brTab(id).user = true;
   if (res && (res.by === "user" || res.by === "agent")) brTab(id).by = res.by;
+  if (res) { brTab(id).tvd = res.tv === true; }
   bw.hidden = false;
   brPaintOverlay();
   BR.blocks.forEach(brPaintHead);
@@ -753,7 +768,7 @@ function brOnEvent(ev) {
     case "page_closed": return;
     case "need_user": x.need = { kind: String(ev.kind || "action"), summary: String(ev.summary || ""), url: typeof ev.url === "string" ? ev.url : "" }; if (x.need.kind === "captcha") brVerifyRow(id, true); srSay(t("br.waiting")); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
     case "need_clear": x.need = null; brVerifyRow(id, false); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
-    case "user_takeover": x.user = true; if (!x.tracked) { x.tracked = true; trackFeature("browser_takeover"); } if (typeof tvOnEvent === "function") tvOnEvent(ev); break;
+    case "user_takeover": x.user = true; if (!x.tracked && !x.tvd) { x.tracked = true; trackFeature("browser_takeover"); } if (typeof tvOnEvent === "function") tvOnEvent(ev); break;
     case "handback": x.user = false; x.need = null; brVerifyRow(id, false); if (typeof actApply === "function") setTimeout(() => actApply(true), 0); break;
     case "thumb": if (typeof ev.dataURI === "string" && /^[A-Za-z0-9+/=]+$/.test(ev.dataURI)) x.thumb = "data:image/jpeg;base64," + ev.dataURI; break;
     case "search": if (x) {   // 搜尋結果頁不進清單、不算頁數、不進圖示疊(狀態列已經說了「正在搜尋:…」)
@@ -770,6 +785,7 @@ function brOnEvent(ev) {
     default: return;
   }
   if (id) brPaint(id);
+  if (id && BR.exp && BR.exp.id === id && typeof tdPhSync === "function") tdPhSync();
 }
 window.blave.onBrowserEvent((ev) => { const T = ev && ev.session_id && typeof CS !== "undefined" ? CS.tabs.get(ev.session_id) : null; if (T) withTab(T, () => brOnEvent(ev)); else brOnEvent(ev); });
 

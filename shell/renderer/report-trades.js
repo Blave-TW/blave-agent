@@ -63,7 +63,8 @@
   // 點數上限不照抄 20,000——那是雲端內嵌視窗的大小;這裡 candles 整包都在,
   // 指標線砍到 20,000 點會比 K 線短一截
   const MAX_PANES = 4;
-  function sanitizePanes(raw) {
+  // least:一條線至少要幾點。單獨畫要兩點;往左補的一塊是接到既有的線上,一點也要
+  function sanitizePanes(raw, least) {
     if (!Array.isArray(raw)) return [];
     const out = [];
     raw.forEach(function (p) {
@@ -84,7 +85,7 @@
       const dedup = pts.filter(function (c, i) {
         return i === 0 || c.time !== pts[i - 1].time;
       });
-      if (dedup.length < 2) return; // 不到兩點畫不成線
+      if (dedup.length < (least || 2)) return;
       const levels = [];
       if (Array.isArray(p.levels)) {
         p.levels.forEach(function (lv) {
@@ -93,13 +94,62 @@
           levels.push(lv.value);
         });
       }
-      out.push({
+      const line = {
         name: p.name.trim().slice(0, 64),
         overlay: p.overlay === true,
         pane: typeof p.pane === "string" ? p.pane.trim().slice(0, 32) : "",
         points: dedup,
         levels: levels,
-      });
+      };
+      // 一段一段的線(lib/runner PLOT_SERIES 的 piece):每一段第一個點的時間。沒帶就是照舊的一條連續線
+      if (Array.isArray(p.breaks)) line.breaks = new Set(p.breaks.filter(function (x) { return typeof x === "number" && isFinite(x); }));
+      const shapes = sanitizeShapes(p.shapes);
+      if (shapes) { line.shapes = shapes; line.breaks = line.breaks || new Set(); }
+      if (shapes && FIGURES.indexOf(p.figure) >= 0) line.figure = p.figure;
+      out.push(line);
+    });
+    return out;
+  }
+
+  // 畫線策略(lib/runner 的 shapes):每次進場時規則畫出來的整個圖形,[{ at: 進場訊號那根, lines: [[{time, value}, …], …] }],依時間排。
+  // 有這一欄的線只畫這些(沒進場的那幾段不上圖);壞的一筆丟掉;空的也算有(還沒進場過,什麼都不畫)
+  // 圖形叫什麼(那條線的 figure 欄):只認這幾個,字在 tr.fig.*;沒帶(舊回測)或認不得 → 「進場線」
+  const FIG_KEY = "tr.fig.", MARK_KEY = "tr.mark.";   // 每一個都有字由 tests/check_shell_trades_look.js 管
+  const FIGURES = ["resistance", "support", "trend", "channel", "triangle", "flag", "doubleBottom", "doubleTop", "hsBottom", "hsTop", "fib", "priorHigh", "priorLow"];
+  // 上限遠高於 lib/drawings 會產的(最多 3 條線、一條 7 個點;stats.json 留 2000 筆,往左補的每塊也有自己的):超過就當沒有圖形、照原本的線畫
+  const SHAPE_MAX = { shapes: 20000, lines: 8, points: 64 };
+  function sanitizeShapes(raw) {
+    if (!Array.isArray(raw) || raw.length > SHAPE_MAX.shapes) return null;
+    if (raw.some(function (g) { return g && Array.isArray(g.lines) && (g.lines.length > SHAPE_MAX.lines || g.lines.some(function (l) { return Array.isArray(l) && l.length > SHAPE_MAX.points; })); })) return null;
+    const num = function (x) { return typeof x === "number" && isFinite(x); };
+    const out = [];
+    raw.forEach(function (g) {
+      if (!g || !num(g.at) || !Array.isArray(g.lines)) return;
+      const lines = g.lines.filter(function (l) {
+        return Array.isArray(l) && l.length > 1 && l.every(function (q, i) { return Array.isArray(q) && num(q[0]) && num(q[1]) && (!i || q[0] >= l[i - 1][0]); });
+      }).map(function (l) { return l.map(function (q) { return { time: q[0], value: q[1] }; }); });
+      if (!lines.length) return;
+      const shape = { at: g.at, lines: lines };
+      if (g.own === true) shape.own = true;
+      if (typeof g.live === "string") { shape.live = true; if (/ down$/.test(g.live)) shape.down = true; }
+      out.push(shape);
+    });
+    out.sort(function (a, b) { return a.at - b.at; });
+    return out;
+  }
+
+  // 一條線 → 幾段 [{time, value}, …],段與段之間不連。段內走直線的點只留兩端:一段畫一筆,不是一根 K 棒一筆
+  function linePieces(points, breaks) {
+    const out = [];
+    let cur = null, from = 0;   // from:目前這條直線從 cur 的第幾個原始點起算
+    points.forEach(function (p, i) {
+      if (!cur || (breaks && breaks.has(p.time))) { cur = [p]; out.push(cur); from = i; return; }
+      if (cur.length > 1) {
+        const a = points[from], step = (points[i - 1].value - a.value) / (i - 1 - from);
+        if (Math.abs(a.value + step * (i - from) - p.value) <= 2e-6 + 1e-7 * Math.abs(p.value)) { cur[cur.length - 1] = p; return; }
+        from = i - 1;
+      }
+      cur.push(p);
     });
     return out;
   }
@@ -344,6 +394,178 @@
     return { range: clampRange(i - MIN_BARS / 2, MIN_BARS, candles.length - 1), band: { from: i, to: i }, whole: false };
   }
 
+  // 這段部位進場時畫的圖形;沒有(或比載進來的 K 線還早)→ null。訊號那根的下一根才成交,收盤成交的是同一根
+  function shapeOf(track, panes, candles) {
+    const ts = track.points[0].ts;
+    if (!candles.length || track.partial || ts < candles[0].time) return null;
+    const entry = snapIndex(ts, candles);
+    let found = null;
+    panes.forEach(function (p) {
+      (p.shapes || []).forEach(function (g) {
+        if (!g.live && g.at <= ts && g.at >= candles[0].time && entry - snapIndex(g.at, candles) <= 1) found = g;
+      });
+    });
+    return found;
+  }
+  function shapeStart(g, candles) {
+    return g.lines.reduce(function (a, l) { return Math.min(a, l[0].time < candles[0].time ? 0 : snapIndex(l[0].time, candles)); }, Infinity);
+  }
+  /* 每一筆的進場圖形,依時間排:[{ idx, at, from, shape, lines }](idx = tracks 的第幾筆,from = 最早的線頭)。
+     同 shapeOf 的對法,只是先把圖形照「第幾根」編好:一萬筆不能逐筆掃全部圖形 */
+  function pastShapes(tracks, panes, candles) {
+    const at = new Map(), out = [];
+    if (!candles.length) return out;
+    panes.forEach(function (p) {
+      (p.shapes || []).forEach(function (g) { if (!g.live && g.at >= candles[0].time) at.set(snapIndex(g.at, candles), g); });
+    });
+    tracks.forEach(function (track, idx) {
+      const ts = track.points[0].ts;
+      if (track.partial || ts < candles[0].time) return;
+      const i = snapIndex(ts, candles), near = [at.get(i), at.get(i - 1)].find(function (g) { return g && g.at <= ts; });
+      if (near) out.push({ idx: idx, at: ts, from: near.lines.reduce(function (m, l) { return Math.min(m, l[0].time); }, Infinity), shape: near, lines: near.lines });
+    });
+    return out;
+  }
+  // past 裡跟 [from, to] 這段時間有交集的那幾筆;span = 最長的一筆(線頭到進場),靠它不用從頭找
+  function pastIn(past, span, from, to) {
+    let lo = 0, hi = past.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (past[mid].at < from) lo = mid + 1;
+      else hi = mid;
+    }
+    const out = [];
+    for (let i = lo; i < past.length && past[i].at - span <= to; i++) if (past[i].from <= to) out.push(past[i]);
+    return out;
+  }
+  // ── 有圖形的策略:一次講一筆,別筆只留淡的進場圖形與箭頭。橘線 = 為什麼進場,藍灰線 = 為什麼出場,結果寫在出場箭頭旁
+  // 出場那幾條認名字(examples/drawn_line 的 PLOT_SERIES);別的線不歸這裡管
+  const LEVELS = { "Exit line": "exitLine", Target: "target", Stop: "stop" };
+  const isLevel = function (p) { return p.overlay && Object.prototype.hasOwnProperty.call(LEVELS, p.name); };
+
+  // 這筆持倉期間的那條線 → 折線的點:換價位的那根接一段垂直線,最後一個價位延到出場那根。停損停利只有平的,任何變動都是換價位;出場線可以是斜的,只在換線那根接
+  function levelPath(pane, t0, t1) {
+    const pts = pane.points.filter(function (p) { return p.time >= t0 && p.time <= t1; });
+    if (!pts.length) return null;
+    const cuts = new Set(pane.breaks);
+    if (LEVELS[pane.name] !== "exitLine") pts.forEach(function (p, i) { if (i && p.value !== pts[i - 1].value) cuts.add(p.time); });
+    const out = [];
+    linePieces(pts, cuts).forEach(function (piece) {
+      if (out.length) out.push({ time: piece[0].time, value: out[out.length - 1].value });
+      out.push.apply(out, piece);
+    });
+    if (out[out.length - 1].time < t1) out.push({ time: t1, value: out[out.length - 1].value });
+    return out;
+  }
+
+  // 一筆進出場要畫的全部。a、b = 進場、出場那根(還沒出場 = 最後一根)的索引
+  function tradeView(track, panes, candles) {
+    const first = track.points[0], end = track.points[track.points.length - 1];
+    const a = snapIndex(first.ts, candles), b = track.closed ? snapIndex(end.ts, candles) : candles.length - 1;
+    const shape = shapeOf(track, panes, candles);
+    const side = (track.partial ? first.posAfter - first.delta : first.posAfter) < 0 ? -1 : 1;
+    const v = { track: track, a: a, b: b, closed: track.closed, entered: !track.partial && first.ts >= candles[0].time, side: side, shape: shape, figure: figureOf(panes), own: !!shape && !!shape.own,
+      exited: track.closed && end.ts >= candles[0].time, start: shape ? shapeStart(shape, candles) : a, levels: [], word: track.closed ? "exit" : "open", pct: null };
+    if (track.closed && !v.exited) return Object.assign(v, { word: null });   // 整筆都比載進來的 K 線早
+    const px = track.closed ? end.price : candles[b].close;
+    // 剛好一進一出(還沒出場 = 只有一筆進場)才講賺賠與停損停利:加碼、減碼、翻倉的頭尾兩個價格比不出這一筆賺還是賠
+    const simple = !track.partial && track.points.length === (track.closed ? 2 : 1);
+    if (simple) v.pct = (px / first.price - 1) * side * 100;
+    const by = {};
+    panes.forEach(function (p) {
+      const path = isLevel(p) ? levelPath(p, candles[a].time, candles[b].time) : null;
+      if (path) by[LEVELS[p.name]] = { kind: LEVELS[p.name], path: path };
+    });
+    let hit = null;
+    if (track.closed) {
+      // 看出場訊號那根碰到什麼:訊號的下一根才成交;收盤成交的(圖形的 at 就是進場那根)是同一根
+      const bar = candles[Math.max(a, b - (shape && snapIndex(shape.at, candles) === a ? 0 : 1))];
+      const at = function (kind) { return by[kind] ? valueAt(by[kind].path, bar.time) : null; };
+      const stop = at("stop"), goal = at("target"), line = at("exitLine");
+      if (stop !== null && (side > 0 ? bar.low <= stop : bar.high >= stop)) hit = "stop";
+      else if (goal !== null && (side > 0 ? bar.high >= goal : bar.low <= goal)) hit = "target";
+      else if (line !== null && (side > 0 ? bar.close < line : bar.close > line)) hit = "exitLine";
+      if (simple && hit === "target" && v.pct >= 0) v.word = "target";   // 碰到停利、下一根成交時已經跑掉而賠的,不叫停利
+      else if (simple && hit === "stop" && v.pct < 0) v.word = "stop";   // 停損已經墊高、賺著出場的不叫停損
+    }
+    if (by.stop && by.exitLine) {   // 兩條都畫會分岔:留讓它出場的那條;還沒出場留離現價近的
+      const off = function (l) { return Math.abs(l.path[l.path.length - 1].value - px); };
+      delete by[(track.closed ? hit === "stop" : off(by.stop) <= off(by.exitLine)) ? "exitLine" : "stop"];
+    }
+    v.levels = ["target", "stop", "exitLine"].filter(function (k) { return by[k]; }).map(function (k) { return by[k]; });
+    return v;
+  }
+  function valueAt(path, time) {
+    let k = 0;
+    while (k < path.length - 1 && path[k + 1].time <= time) k++;
+    const p = path[k], q = path[k + 1];
+    return p.time > time ? null : q && q.time > p.time ? p.value + ((q.value - p.value) * (time - p.time)) / (q.time - p.time) : p.value;
+  }
+  // 還沒突破的圖形(live):只有圖形與它的名字;那就是用戶畫的那一段
+  function liveView(g, panes, candles) {
+    const last = candles.length - 1;
+    return { live: true, track: null, a: last, b: last, closed: false, entered: false, exited: false, side: g.down ? -1 : 1, shape: g, figure: figureOf(panes), own: true, start: shapeStart(g, candles), levels: [], word: null, pct: null };
+  }
+  function figureOf(panes) {
+    const p = panes.find(function (x) { return x.shapes; });
+    return (p && p.figure) || "none";
+  }
+  // 這筆畫出來的每一條線的最低與最高價:價格軸要裝得下
+  function viewPrices(v) {
+    let lo = Infinity, hi = -Infinity;
+    (v.shape ? v.shape.lines : []).concat(v.levels.map(function (l) { return l.path; })).forEach(function (l) {
+      l.forEach(function (p) { lo = Math.min(lo, p.value); hi = Math.max(hi, p.value); });
+    });
+    return hi >= lo ? { minValue: lo, maxValue: hi } : null;
+  }
+  // 看這一筆的範圍:圖形起點往左留一點、至少 VIEW_BARS 根,出場那根右邊留 VIEW_ROOM px 給結果那幾個字;整筆都看得到。離第一根太近就補在右邊
+  const VIEW_BARS = 60;
+  const VIEW_ROOM = 72;
+  function viewRange(v, plotWidth) {
+    const w = plotWidth > VIEW_ROOM * 2 ? plotWidth : 600, start = v.shape ? v.start : v.a - 30;
+    const from = Math.max(LEFT_PAD, Math.min(start - Math.max(5, Math.round((v.b - start) * 0.05)), v.b - VIEW_BARS));
+    const n = Math.max(v.b - from, VIEW_BARS);
+    return { from: from, to: from + n + (VIEW_ROOM * n) / (w - VIEW_ROOM) };
+  }
+  // 兩個範圍在畫面上是不是同一個(左右都差不到 2px):點亮著的列時用來認圖有沒有被拖走或縮放
+  function sameRange(r, home, plotWidth) {
+    const near = (2 * (home.to - home.from)) / plotWidth;
+    return !!r && Math.abs(r.from - home.from) <= near && Math.abs(r.to - home.to) <= near;
+  }
+  // 圖上的箭頭:這筆的進場與出場,加上別筆的(淡、小)。別筆落在這筆的圖形起點到出場之間的不畫,要看就點清單;
+  // 停在還沒突破的圖形時沒有「這筆」,那一段裡的別筆照畫
+  // 太密才收,看畫面裡平均每一個佔多寬:先收線、再收箭頭。[不到這麼寬就收, 回到這麼寬才再出現(卡在邊界上縮放不會閃)]
+  const PAST_ROOM = [20, 24];   // 每一筆的圖形
+  const REST_ROOM = [8, 10];   // 每一個箭頭
+  function roomShown(wasOn, width, count, room) { return width / Math.max(1, count) >= room[wasOn ? 0 : 1]; }
+  function inOwnSpan(v, candles, time) { return !v.live && time >= candles[v.start].time && (!v.closed || time <= candles[v.b].time); }
+  function tradeMarkers(markers, tracks, v, candles, rest, colors) {
+    const me = tracks.indexOf(v.track), mine = {};
+    if (v.entered) mine[pointId(me, 0)] = 1;
+    if (v.exited) mine[pointId(me, v.track.points.length - 1)] = 1;
+    return markers.filter(function (m) { return mine[m.id] || (rest && !inOwnSpan(v, candles, m.time)); })
+      .map(function (m) { return Object.assign({}, m, mine[m.id] ? { color: colors.ink, size: 1 } : { color: colors.rest, size: 0.6 }); });
+  }
+  // 用戶畫的那一段還沒進場、規則現在認得的圖形(live,最多一個):一打開先看它,沒有進出場箭頭,也不屬於哪一筆。
+  // 最後一根才出訊號、還沒成交的那次(own)也一樣
+  function liveShape(tracks, panes, candles) {
+    if (!candles.length) return null;
+    const last = candles[candles.length - 1].time;
+    let found = null;
+    panes.forEach(function (p) {
+      (p.shapes || []).forEach(function (g) {
+        const waiting = g.own && g.at === last && !pastShapes(tracks, panes, candles).some(function (q) { return q.shape === g; });
+        if ((g.live && g.at >= candles[0].time) || waiting) found = g;
+      });
+    });
+    return found;
+  }
+  // 沒有 live 的時候一打開停在哪次進場:用戶自己畫的那一段(own);規則在那裡沒進場、或還沒載到 → 最近一次有圖形的。沒有圖形的策略回 null,照 initialRange
+  function openingTrack(tracks, panes, candles) {
+    const all = pastShapes(tracks, panes, candles), own = all.filter(function (q) { return q.shape.own; }), q = own.length ? own[own.length - 1] : all[all.length - 1];
+    return q ? tracks[q.idx] : null;
+  }
+
   // 這段部位的損益 = Σ賣出金額 − Σ買進金額(同雲端 buildPositionTracks / finalizeOpenTrack):
   // 未平倉的用最後一根收盤價算浮動;partial 的進場成本不在紀錄裡,不給數字
   function trackPnl(track, lastClose) {
@@ -562,6 +784,12 @@
     const paneOlder = panes.map(function () {
       return [];
     });
+    const paneBreaks = panes.map(function () {
+      return [];
+    });
+    const paneShapes = panes.map(function () {
+      return [];
+    });
     const fresh = [];
     datas.forEach(function (data) {
       older = older.concat(
@@ -569,7 +797,7 @@
           return c.time < firstTime;
         })
       );
-      sanitizePanes(data && data.panes).forEach(function (p) {
+      sanitizePanes(data && data.panes, 1).forEach(function (p) {
         panes.forEach(function (mine, i) {
           if (mine.name !== p.name || mine.pane !== p.pane) return;
           const cut = mine.points[0].time;
@@ -578,6 +806,8 @@
               return pt.time < cut;
             })
           );
+          if (p.breaks) p.breaks.forEach(function (x) { if (x < cut) paneBreaks[i].push(x); });
+          if (p.shapes && mine.shapes) p.shapes.forEach(function (g) { if (!mine.shapes.length || g.at < mine.shapes[0].at) paneShapes[i].push(g); });
         });
       });
       sanitizeTrades(data && data.trades).forEach(function (tr) {
@@ -588,6 +818,10 @@
       older: sortUniqByTime(older),
       paneOlder: paneOlder.map(function (pts) {
         return pts.length ? sortUniqByTime(pts) : pts;
+      }),
+      paneBreaks: paneBreaks,
+      paneShapes: paneShapes.map(function (list) {
+        return list.sort(function (a, b) { return a.at - b.at; });
       }),
       trades: fresh,
     };
@@ -925,6 +1159,255 @@
     });
   };
 
+  // 一段一段的線:一個 canvas pass 畫完全部的段(每段一條 LineSeries 上千段就卡;逐點換透明色在縮到最小、LWC 合併資料時會又連起來)。
+  function PiecesPrimitive(line, color) {
+    const self = this;
+    this._color = color;
+    const renderer = { draw: function (target) { self._stroke(target, self._pieces, self._color, 2); } };
+    this._views = [{ zOrder: function () { return "normal"; }, renderer: function () { return renderer; } }];
+    this.setLine(line);
+  }
+  PiecesPrimitive.prototype.attached = function (p) { this._chart = p.chart; this._series = p.series; this._requestUpdate = p.requestUpdate; };
+  PiecesPrimitive.prototype.detached = function () { this._chart = this._series = this._requestUpdate = null; };
+  PiecesPrimitive.prototype.paneViews = function () { return this._views; };
+  PiecesPrimitive.prototype.setLine = function (line) {
+    this._pieces = linePieces(line.points, line.breaks);
+    if (this._requestUpdate) this._requestUpdate();
+  };
+  PiecesPrimitive.prototype._stroke = function (target, pieces, color, w) {
+    const series = this._series;
+    if (!this._chart || !series || !pieces.length) return;
+    const ts = this._chart.timeScale();
+    target.useBitmapCoordinateSpace(function (scope) {
+      const ctx = scope.context, hr = scope.horizontalPixelRatio, vr = scope.verticalPixelRatio, width = scope.bitmapSize.width;
+      ctx.save();
+      ctx.beginPath();
+      pieces.forEach(function (pts) {
+        const x0 = ts.timeToCoordinate(pts[0].time), x1 = ts.timeToCoordinate(pts[pts.length - 1].time);
+        if (x0 === null || x1 === null || x1 * hr < 0 || x0 * hr > width) return;
+        const half = pts.length < 2 ? ts.options().barSpacing / 2 : 0; // 只活一根 K 棒的線:畫那一根寬
+        pts.forEach(function (p, i) {
+          const x = i ? ts.timeToCoordinate(p.time) : x0 - half, y = series.priceToCoordinate(p.value);
+          if (x === null || y === null) return;
+          if (i) ctx.lineTo(x * hr, y * vr); else ctx.moveTo(x * hr, y * vr);
+          if (half) ctx.lineTo((x0 + half) * hr, y * vr);
+        });
+      });
+      ctx.lineWidth = w * vr;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = color;
+      ctx.stroke();
+      ctx.restore();
+    });
+  };
+
+  // 拉遠才收線與線名(下面兩個寬度):本來就短的那筆,照它自己的範圍看時不算拉遠
+  // 有圖形的策略那一筆的線與字。線在 K 棒上面、箭頭在線上面、字在最上面:線(under)與字(over)是兩個 primitive,箭頭夾在中間掛
+  const LINES_MIN = 40;    // 這筆(圖形起點到出場)在圖上不到這麼寬:線與「進場」收掉,只留兩個箭頭與結果
+  const NAMES_MIN = 160;   // 不到這麼寬:線名收掉
+  const ARROW_W = 12;      // 箭頭約這麼寬:抱沒幾根的那條線短到被進出場兩個箭頭蓋住,就不寫名字
+  const PAST_W = 1;        // 別筆的圖形:細、不描邊、不寫字
+  const PAST_HIT = 6;      // 點得到淡線的距離
+  const LABEL_STEP = 14;   // 兩個字左右重疊時上下至少隔這麼遠
+  function TradeArt(chart, series, candles, colors) {
+    const self = this;
+    this._chart = chart;
+    this._series = series;
+    this._candles = candles;
+    this.colors = colors;
+    this.view = null;
+    this._updates = [];
+    const layer = function (draw, first) {
+      const renderer = { draw: function (target) { target.useMediaCoordinateSpace(function (scope) { if (first) first.call(self, scope.context); const p = self._place(); if (p) draw.call(self, scope.context, scope.mediaSize, p); }); } };
+      const views = [{ zOrder: function () { return "top"; }, renderer: function () { return renderer; } }];
+      return { attached: function (a) { self._updates.push(a.requestUpdate); }, detached: function () { self._updates = []; }, paneViews: function () { return views; } };
+    };
+    this.past = [];        // 每一筆的進場圖形(pastShapes);畫面裡、不是現在看的那筆的,畫淡線
+    this.pastSpan = 0;
+    this.pastOn = false;
+    this.under = layer(this._lines, this._past);
+    this.over = layer(this._labels);
+  }
+  TradeArt.prototype.show = function (view) { this.view = view; this.redraw(); };
+  TradeArt.prototype.redraw = function () { this._updates.forEach(function (f) { f(); }); };
+  // 圖形的起點可能比載進來的第一根早:照 K 棒間隔往左推,線才不會整條不見
+  TradeArt.prototype._x = function (time) {
+    const ts = this._chart.timeScale(), c = this._candles, x = ts.timeToCoordinate(time);
+    if (x !== null || c.length < 2 || time >= c[0].time) return x;
+    const x0 = ts.timeToCoordinate(c[0].time);
+    return x0 === null ? null : x0 - ((c[0].time - time) / (c[1].time - c[0].time)) * ts.options().barSpacing;
+  };
+  TradeArt.prototype.setPast = function (past) {
+    this.past = past;
+    this.pastSpan = past.reduce(function (m, g) { return Math.max(m, g.at - g.from); }, 0);
+    this.redraw();
+  };
+  // 畫面裡別筆的圖形;進場落在這筆的圖形起點到出場之間的不畫(同別筆的箭頭)。只算畫面裡的,一萬筆也只掃看得到的那幾筆
+  TradeArt.prototype._pastNow = function () {
+    const r = this.pastOn && this.view ? this._chart.timeScale().getVisibleRange() : null;
+    if (!r) return [];
+    const v = this.view, c = this._candles;
+    return pastIn(this.past, this.pastSpan, r.from, r.to).filter(function (g) { return !inOwnSpan(v, c, g.at); });
+  };
+  TradeArt.prototype._xy = function (line) {
+    const self = this, xy = line.map(function (q) { return [self._x(q.time), self._series.priceToCoordinate(q.value)]; });
+    return xy.some(function (q) { return q[0] === null || q[1] === null; }) ? null : xy;
+  };
+  TradeArt.prototype._past = function (ctx) {
+    const self = this, list = this._pastNow();
+    if (!list.length) return;
+    ctx.save();
+    ctx.strokeStyle = this.colors.why;
+    ctx.lineWidth = PAST_W;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    list.forEach(function (g) {
+      g.lines.forEach(function (l) { (self._xy(l) || []).forEach(function (q, i) { if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); });
+    });
+    ctx.stroke();
+    ctx.restore();
+  };
+  // 點到這幾條線的距離(px)
+  TradeArt.prototype._dist = function (lines, x, y) {
+    const self = this;
+    return lines.reduce(function (m, l) {
+      (self._xy(l) || []).forEach(function (b, i, xy) {
+        if (!i) return;
+        const a = xy[i - 1], dx = b[0] - a[0], dy = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+        m = Math.min(m, Math.hypot(a[0] + k * dx - x, a[1] + k * dy - y));
+      });
+      return m;
+    }, Infinity);
+  };
+  // 游標底下是哪一筆的圖形(tracks 的第幾筆);都不夠近、或點到的是還沒突破的那個 = -1。一樣近(共用同一條線):現在看的這筆 → 較早的那筆
+  TradeArt.prototype.pastAt = function (x, y) {
+    const self = this, p = this._place(), v = this.view, own = p && p.lines && v.shape ? this._dist(v.shape.lines, x, y) : Infinity;
+    let best = -1, near = PAST_HIT;
+    if (own < near) {
+      near = own;
+      best = v.track ? this.past.reduce(function (m, g) { return g.at === v.track.points[0].ts ? g.idx : m; }, -1) : -1;
+    }
+    this._pastNow().forEach(function (g) {
+      const d = self._dist(g.lines, x, y);
+      if (d < near) { near = d; best = g.idx; }
+    });
+    return best;
+  };
+  // 這筆在圖上的左右兩端;整筆在畫面外就什麼都不畫
+  TradeArt.prototype._place = function () {
+    const v = this.view, self = this;
+    if (!v) return null;
+    const right = this._x(this._candles[v.b].time);
+    const left = v.shape ? v.shape.lines.reduce(function (m, l) { const x = self._x(l[0].time); return x === null ? m : Math.min(m, x); }, Infinity) : this._x(this._candles[v.a].time);
+    if (right === null || left === null || !isFinite(left) || right < 0 || left > this._chart.timeScale().width()) return null;
+    const w = this._chart.timeScale().width(), home = viewRange(v, w), full = (0.95 * w * (v.b - v.start)) / (home.to - home.from);
+    return { v: v, left: left, right: right, lines: this.pastOn || right - left >= Math.min(LINES_MIN, full), entry: right - left >= Math.min(LINES_MIN, full), names: right - left >= Math.min(NAMES_MIN, full) };
+  };
+  TradeArt.prototype._lines = function (ctx, size, p) {
+    if (!p.lines) return;
+    const self = this, c = this.colors;
+    const draw = function (points, color) {
+      const xy = self._xy(points);
+      if (!xy) return;
+      ctx.beginPath();
+      xy.forEach(function (q, i) { if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
+      [[c.card, 4], [color, 2]].forEach(function (w) { ctx.strokeStyle = w[0]; ctx.lineWidth = w[1]; ctx.stroke(); });
+    };
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "butt";
+    p.v.levels.forEach(function (l) { draw(l.path, c.out); });
+    if (p.v.shape) p.v.shape.lines.forEach(function (l) { draw(l, c.why); });
+    ctx.restore();
+  };
+  // 放字的順序 = 誰先佔位:進場 → 出場 → 圖形名 → 停利、停損、出場線。後放的撞到先放的就往外側推
+  TradeArt.prototype._labels = function (ctx, size, p) {
+    const self = this, v = p.v, c = this.colors, candles = this._candles, up = v.side > 0, taken = [];
+    const bold = "600 12px " + c.font, plain = "12px " + c.font;
+    const y = function (price) { return self._series.priceToCoordinate(price); };
+    const widthOf = function (str, font) { ctx.font = font; return ctx.measureText(str).width; };
+    const wide = function (parts) { return parts.reduce(function (sum, q) { return sum + widthOf(q[0], q[2]); }, 0); };
+    const inside = function (at) { return Math.min(Math.max(at, 10), size.height - 10); };
+    const over = function (b, x, w, at) { return x < b.x + b.w + 4 && x + w + 4 > b.x && Math.abs(at - b.y) < b.gap; };
+    const put = function (parts, x, at, dir) {   // parts = [[字, 顏色, 字體], …] 接著寫
+      const w = wide(parts);
+      let to = at;
+      for (let k = 0; k < 6; k++) {
+        const hit = taken.find(function (b) { return over(b, x, w, to); });
+        if (!hit) break;
+        to = hit.y + dir * hit.gap;
+      }
+      to = inside(to);
+      taken.push({ x: x, y: to, w: w, gap: LABEL_STEP });
+      parts.forEach(function (q) {
+        ctx.font = q[2];
+        ctx.strokeStyle = c.card;
+        ctx.lineWidth = 4;
+        ctx.strokeText(q[0], x, to);
+        ctx.fillStyle = q[1];
+        ctx.fillText(q[0], x, to);
+        x += ctx.measureText(q[0]).width;
+      });
+    };
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    const off = Math.min(Math.max(this._chart.timeScale().options().barSpacing, 12), 30) + 12;   // 箭頭的高(LWC 跟著 K 棒寬變)再加一點空
+    const xe = this._x(candles[v.a].time), xx = p.right, on = function (x) { return x !== null && x >= 0 && x <= size.width; };
+    const arrow = function (x, bar, above) { return { x: x - ARROW_W / 2, y: above ? y(bar.high) - off / 2 : y(bar.low) + off / 2, w: ARROW_W, gap: off / 2 + LABEL_STEP / 2 }; };
+    const out = v.exited && on(xx) ? arrow(xx, candles[v.b], up) : null;
+    let end = null;   // 結果:出場(或現在)旁邊那幾個字
+    if (v.word && on(xx)) {
+      const bar = candles[v.b], gap = v.exited ? off : LABEL_STEP, parts = [[t(MARK_KEY + v.word), c.ink, bold]];
+      if (v.pct !== null) parts.push([" " + fmtPct(v.pct), v.pct >= 0 ? c.win : c.loss, bold]);
+      const w = wide(parts);
+      end = { parts: parts, x: Math.max(4, Math.min(xx - 8, size.width - w - 4)), y: inside(up ? y(bar.high) - gap : y(bar.low) + gap), w: w, gap: LABEL_STEP };
+    }
+    if (v.entered && p.entry && on(xe)) {
+      const parts = [[t("tr.mark.entry"), c.ink, bold]], x = xe - 6, at = inside(up ? y(candles[v.a].low) + off : y(candles[v.a].high) - off);
+      // 會碰到出場箭頭或結果:不寫「進場」,箭頭還在;結果先
+      if (![out, end].some(function (b) { return b && over(b, x, wide(parts), at); })) put(parts, x, at, up ? 1 : -1);
+    }
+    // 箭頭也佔位,後放的字不蓋上去(進場、出場兩個字各自貼著自己的箭頭放,所以在自己的字之後才佔)
+    if (v.entered && on(xe)) taken.push(arrow(xe, candles[v.a], !up));
+    if (end) put(end.parts, end.x, end.y, up ? -1 : 1);
+    if (out) taken.push(out);
+    if (p.names) {
+      if (v.shape) {
+        const l = namedLine(v);
+        const xy = l.map(function (q) { return [self._x(q.time), y(q.value)]; });
+        let k = 0;
+        while (k < xy.length - 1 && xy[k + 1][0] < 4) k++;   // 線頭捲出左邊:名字跟著線還看得到的那一頭;整條都捲出去就沒有名字
+        const cut = xy[k][0] < 4, h = xy[k], q = xy[k + 1];
+        const head = !cut ? h : q ? [4, h[1] + ((q[1] - h[1]) * (4 - h[0])) / (q[0] - h[0])] : null;
+        const bar = candles[snapIndex(l[0].time, candles)], above = l[0].value >= (bar.high + bar.low) / 2;
+        if (head && head[0] <= size.width) put([[figureName(v), c.name, plain]], head[0], (cut ? head[1] : above ? Math.min(head[1], y(bar.high)) : Math.max(head[1], y(bar.low))) + (above ? -11 : 11), above ? -1 : 1);
+      }
+      v.levels.forEach(function (l) {
+        // 出場線可能一開始就在價格的另一側(通道的對邊、已經被站上的線):照它在哪一側放,字才貼著線
+        const x = self._x(l.path[0].time), bar = candles[v.a], above = l.kind === "exitLine" ? l.path[0].value >= (bar.high + bar.low) / 2 : (l.kind === "target") === up;
+        if (on(x) && xx - x >= ARROW_W * 2) put([[t(MARK_KEY + l.kind), c.name, plain]], x, y(l.path[0].value) + (above ? -11 : 11), above ? -1 : 1);
+      });
+    }
+    ctx.restore();
+  };
+  // 圖形名寫在哪條線的線頭:做多取起點最高的、做空最低的,線才不會往字上走。
+  // 斐波那契取整段那條(線頭在漲跌的起點,外側是空的);通道往上斜取下緣、往下斜取上緣
+  function namedLine(v) {
+    const lines = v.shape.lines, first = lines[0], slope = first[first.length - 1].value - first[0].value;
+    if (v.figure === "fib") return first;
+    const dir = v.figure === "channel" ? -slope : v.side;
+    return lines.reduce(function (best, q) { return (q[0].value - best[0].value) * dir > 0 ? q : best; });
+  }
+  function fmtPct(v) { return (v < 0 ? "\u2212" : "+") + Math.abs(v).toFixed(2) + "%"; }
+  // 用戶自己畫的那一筆(還沒突破的也是)前面加「你畫的」;前高、前低是規則找的,不是他畫的
+  function figureName(v) {
+    const name = t(FIG_KEY + v.figure);
+    if (!v.own || v.figure === "priorHigh" || v.figure === "priorLow") return name;
+    return t("tr.fig.own", { name: v.figure === "fib" ? name : name.charAt(0).toLowerCase() + name.slice(1) });
+  }
+
   /* 十字線讀數(QA 0159 R4-1;spec p3-0160 §8):每個 pane 左上一行,主圖寫日期與 O／H／L／C,副圖寫該根的指標值(名稱在上一行的浮水印)。
      放在 pane 裡、不另出浮動框;游標離開圖就收。都是 textContent */
   function buildReadouts(host, chart, series, panes, paneLines, assign, members, dateOnly) {
@@ -1017,6 +1500,8 @@
       const members = new Map(); // 子面板 index → [{name, color}],畫面板標籤用
       const paneLines = [];
       const levelLabels = [];
+      const pieceLines = []; // 與 panes 同序;一條連續線的是 null
+      const shaped = panes.some(function (p) { return p.shapes; });
       panes.forEach(function (p, i) {
         const paneIndex = assign.index[i];
         const color = lineColor(i);
@@ -1027,6 +1512,17 @@
         );
         line.setData(p.points);
         paneLines.push(line);
+        let pieces = null;
+        if (p.breaks) {
+          line.applyOptions({ lineVisible: false, crosshairMarkerVisible: false });
+          if (!(shaped && (p.shapes || isLevel(p)))) {   // 有圖形的策略:圖形與出場那幾條由 TradeArt 只畫一筆
+            pieces = new PiecesPrimitive(p, color);
+            line.attachPrimitive(pieces);
+          }
+        }
+        pieceLines.push(pieces);
+        // 有圖形的策略:價格軸照 K 棒與現在看的那一筆(掛在 K 線上),各次進場的線不撐開它
+        if (shaped && p.overlay) line.applyOptions({ autoscaleInfoProvider: function () { return null; } });
         // 門檻水平線(如 RSI 30/70):中性虛線+右軸數值,不做進/出語意配色。軸標交給 LevelLabels(會互相讓開)
         p.levels.forEach(function (value) {
           priceLines.push(line.createPriceLine({
@@ -1068,9 +1564,16 @@
       }
 
       const markers = buildMarkers(tracks, candles, token("--ink"));
-      const markersApi = LWC.createSeriesMarkers(series, markers);
+      const artColors = function () {
+        return { ink: token("--ink"), name: token("--ink-2"), rest: token("--ink-3"), card: token("--surface-card"), why: token("--color-data-1"), out: token("--color-data-2"),
+          win: token("--color-greenBlack"), loss: token("--color-redBlack"), font: getComputedStyle(host).fontFamily };
+      };
+      const art = shaped ? new TradeArt(chart, series, candles, artColors()) : null;
+      if (art) series.attachPrimitive(art.under);
+      const markersApi = art ? LWC.createSeriesMarkers(series, [], { zOrder: "top" }) : LWC.createSeriesMarkers(series, markers);
+      if (art) series.attachPrimitive(art.over);
       // 賺綠賠紅(箭頭刻意不上紅綠,賺賠由這條線承擔)
-      const segments = new SegmentsPrimitive(buildSegments(tracks, candles), {
+      const segments = new SegmentsPrimitive(art ? [] : buildSegments(tracks, candles), {
         halo: token("--surface-card"),
         win: up,
         loss: down,
@@ -1096,15 +1599,34 @@
       };
       // 初始視野見 initialRange。第一次呼叫時圖多半還沒量到寬度(→ 退回最近 130 根),
       // whenSized 會在量到之後再套一次
+      if (art) {
+        chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.12, bottom: 0.1 } });
+        series.applyOptions({
+          priceLineVisible: false,   // 橫過整張圖的現價線看起來像用戶畫的一條水平線
+          lastValueVisible: false,
+          // 價格軸裝得下這筆畫出來的每一條線;這筆不在畫面裡、或 K 棒擠成一片時只照 K 棒,不然會被壓成一條
+          autoscaleInfoProvider: function (original) {
+            const base = original(), v = art.view, add = v && viewPrices(v);
+            if (!base || !base.priceRange || !add || chart.timeScale().options().barSpacing < 1 || !art._place()) return base;
+            return Object.assign({}, base, { priceRange: { minValue: Math.min(base.priceRange.minValue, add.minValue), maxValue: Math.max(base.priceRange.maxValue, add.maxValue) } });
+          },
+        });
+      }
       const applyInitialView = function () {
         let w = chart.timeScale().width();
         if (!(w > 0)) w = host.clientWidth - chart.priceScale("right").width();
-        setRange(initialRange(tracks, candles, w));
+        // 最後一筆早在載進來的 K 線之前(那筆整筆不在圖上):看最近那一段
+        const v = art && art.view, off = v && v.closed && !v.exited;
+        setRange(v && !off ? viewRange(v, w) : initialRange(tracks, candles, w));
       };
       // 縮放下限放寬到整段歷史裝得進一屏(預設 0.5px/根,幾千根就卡住;要在套初始範圍之前,
       // 不然「整段」會被夾回預設下限);enableConflation:縮到每根不到 1px 時自動合併著畫
       // fixLeftEdge:不讓圖拖出第一根左邊的空白(還有更早的分塊時,拉到這裡就是往左補的時機)
       chart.timeScale().applyOptions({ minBarSpacing: 0.002, enableConflation: true, fixLeftEdge: true });
+      if (art) {   // 一打開看哪一筆:還沒突破的圖形 → 用戶自己畫的那筆 → 最近有圖形的 → 最近一筆
+        const g = liveShape(tracks, panes, candles), track = g ? null : openingTrack(tracks, panes, candles) || tracks[tracks.length - 1];
+        art.view = g ? liveView(g, panes, candles) : tradeView(track, panes, candles);
+      }
       applyInitialView();
       // 換主題:只改色、不重建(視野、選取、地圖位置都留著)。紅綠與類別色亮暗同值,不用動
       const retheme = function () {
@@ -1130,6 +1652,10 @@
         segments._colors.halo = card;
         segments._colors.band = token("--surface-muted");
         if (segments._requestUpdate) segments._requestUpdate();
+        if (art) {
+          art.colors = artColors();
+          art.redraw();
+        }
       };
       const readouts = buildReadouts(host, chart, series, panes, paneLines, assign, members, dateOnly);
       return {
@@ -1142,6 +1668,8 @@
         markersApi: markersApi,
         panes: panes,
         paneLines: paneLines,
+        pieceLines: pieceLines,
+        art: art,
         base: base,
         setRange: setRange,
         getRange: getRange,
@@ -1420,14 +1948,17 @@
         if (row) row.classList.add("is-hot");
       },
       // 點箭頭:長到那一列為止,只在它不在視野裡時才捲
-      reveal: function (id) {
+      // 捲到看得見;給了 mate(同一筆的另一頭)就兩列一起露出來,清單太矮放不下兩列時只顧 id
+      reveal: function (id, mate) {
         const i = indexOf.get(id);
         if (i === undefined) return;
-        while (next <= i) renderChunk();
-        const row = els.get(id);
+        const j = mate !== undefined && indexOf.has(mate) ? indexOf.get(mate) : i;
+        while (next <= Math.max(i, j)) renderChunk();
         const L = listEl.getBoundingClientRect();
-        const r = row.getBoundingClientRect();
-        if (r.top < L.top || r.bottom > L.bottom) listEl.scrollTop += r.top - L.top - (L.height - r.height) / 2;
+        const a = els.get(id).getBoundingClientRect(), b = els.get(j === i ? id : mate).getBoundingClientRect();
+        const both = Math.max(a.bottom, b.bottom) - Math.min(a.top, b.top) <= L.height;
+        const top = both ? Math.min(a.top, b.top) : a.top, bottom = both ? Math.max(a.bottom, b.bottom) : a.bottom;
+        if (top < L.top || bottom > L.bottom) listEl.scrollTop += top - L.top - (L.height - (bottom - top)) / 2;
       },
     };
   }
@@ -1461,6 +1992,7 @@
       byId: new Map(),
       bars: [],
       marksOn: true,
+      shown: null, // 有圖形的策略:圖上現在真的有的箭頭(這筆的兩個+別筆的)
       list: null,
     };
     function retrack() {
@@ -1493,11 +2025,24 @@
     function retheme() {
       if (!built) return;
       built.retheme();
+      if (built.art) {
+        showMarks();
+        return;
+      }
       const ink = token("--ink");
       S.markers.forEach(function (m) {
         m.color = ink;
       });
       built.markersApi.setMarkers(S.marksOn ? S.markers : []);
+    }
+    // 有圖形的策略的箭頭:跟著現在看的那一筆與 K 棒寬度換
+    let restOn = false;
+    function indexPast() {
+      built.art.setPast(pastShapes(S.tracks, built.panes, candles));
+    }
+    function showMarks() {
+      S.shown = tradeMarkers(S.markers, S.tracks, built.art.view, candles, restOn, built.art.colors);
+      built.markersApi.setMarkers(S.shown);
     }
     if (candles.length) {
       // 圖與交易地圖同一張卡;LWC 的 autoSize 量的是 host,地圖不能塞進 host 裡
@@ -1543,10 +2088,51 @@
     let listEl = el("div", "tr-list");
     root.appendChild(listEl);
     let selected = null;
+    // 有圖形的策略:永遠有一筆在看(或還沒突破的圖形),點別筆就換過去
+    function plotWidth() {
+      const w = built.chart.timeScale().width();
+      return w > 0 ? w : host.clientWidth;
+    }
+    function lightRows() {   // 清單亮現在看的那筆
+      const v = built.art.view, i = v.track ? S.tracks.indexOf(v.track) : -1;
+      S.list.select(i, i < 0 ? null : pointId(i, 0));
+      if (i >= 0) S.list.reveal(pointId(i, 0));
+    }
+    function showHome() {   // 現在看的那筆(或圖形)的範圍;價格軸被手動拉過也放回自動
+      built.chart.priceScale("right").applyOptions({ autoScale: true });
+      built.setRange(viewRange(built.art.view, plotWidth()));
+    }
+    function atHome() {
+      return built.chart.priceScale("right").options().autoScale !== false && sameRange(built.getRange(), viewRange(built.art.view, plotWidth()), plotWidth());
+    }
+    function pickTrade(trackIdx, id, fromChart) {
+      const track = S.tracks[trackIdx], last = track.points.length - 1;
+      if (built.art.view.track === track) {   // 再點亮著的那一筆:拖走了就帶回來;就在這裡、又有還沒突破的圖形 → 回到那個圖形
+        const live = liveShape(S.tracks, built.panes, candles);
+        if (!atHome()) showHome();
+        else if (live) {
+          built.art.show(liveView(live, built.panes, candles));
+          S.list.select(-1);
+          showMarks();
+          showHome();
+        }
+        return;
+      }
+      trackFeature(fromChart ? "trades_mark_pick" : "trades_row_pick");
+      built.art.show(tradeView(track, built.panes, candles));
+      S.list.select(trackIdx, id);
+      if (fromChart) S.list.reveal(id, pointId(trackIdx, id === pointId(trackIdx, 0) ? last : 0));
+      showMarks();
+      showHome();
+    }
     // 點列與點箭頭同一件事:圖框住那段部位(太長就只看這一筆附近,pickView)、墊灰帶、亮列;再點同一段(長段是同一筆)就取消(範圍不動)
     function pick(trackIdx, id, fromChart) {
       const track = S.tracks[trackIdx];
       if (!track) return;
+      if (built && built.art) {
+        pickTrade(trackIdx, id, fromChart);
+        return;
+      }
       const pi = Number(/_(\d+)$/.exec(id)[1]);
       const cur = built ? built.getRange() : null;
       const v = candles.length ? pickView(track, candles, track.points[pi].ts, cur ? cur.to - cur.from : 0) : { whole: true };
@@ -1576,6 +2162,11 @@
     }
     mountList();
     if (!built) return;
+    if (built.art) {
+      indexPast();
+      showMarks();
+      lightRows();
+    }
     wireChartToList(built, host, S);
 
     const ts = built.chart.timeScale();
@@ -1590,6 +2181,18 @@
     function applyMarks() {
       const w = ts.width();
       if (!(w > 0)) return; // 還沒量到寬度:不判,等第一次真的有範圍
+      if (built.art) {
+        const past = built.art.past, r = ts.getVisibleRange(), n = r ? pastIn(past, 0, r.from, r.to).length : 0, lines = roomShown(built.art.pastOn, w, n, PAST_ROOM);
+        if (lines !== built.art.pastOn) {
+          built.art.pastOn = lines;
+          built.art.redraw();
+        }
+        const rest = roomShown(restOn, w, visibleMarkers(), REST_ROOM);
+        if (rest === restOn && S.shown) return;
+        restOn = rest;
+        showMarks();
+        return;
+      }
       const on = marksShown(S.marksOn, w, visibleMarkers());
       if (on === S.marksOn) return;
       S.marksOn = on;
@@ -1657,7 +2260,7 @@
     }
     // LWC 沒有 prepend:setData 整串,再用 timeToIndex 量出原第一根的位移,把原本看著的範圍移回去(畫面不跳)。
     // enableConflation 開著時對既有 series 再 setData 會丟 "Value is null"(LWC 5.2.1,網頁 execReplaceData 的實測):換資料前先關
-    function prepend(older, paneOlder) {
+    function prepend(older, paneOlder, paneBreaks, paneShapes) {
       const firstTime = candles[0].time;
       const range = ts.getVisibleLogicalRange();
       const before = ts.timeToIndex(firstTime, true);
@@ -1672,6 +2275,10 @@
           if (!pts.length) return;
           built.panes[i].points = pts.concat(built.panes[i].points);
           built.paneLines[i].setData(built.panes[i].points);
+          if (!built.panes[i].breaks) return;
+          paneBreaks[i].forEach(function (x) { built.panes[i].breaks.add(x); });
+          if (built.panes[i].shapes) built.panes[i].shapes = paneShapes[i].concat(built.panes[i].shapes);
+          if (built.pieceLines[i]) built.pieceLines[i].setLine(built.panes[i]);
         });
       } finally {
         ts.applyOptions({ enableConflation: true });
@@ -1691,7 +2298,7 @@
       });
       const m = mergeOlder(candles[0].time, built.panes, known, datas);
       if (mine.cancelSized) mine.cancelSized(); // 晚到的初始視野不能蓋掉剛移回去的範圍
-      prepend(m.older, m.paneOlder);
+      prepend(m.older, m.paneOlder, m.paneBreaks, m.paneShapes);
       if (m.trades.length) {
         S.extraTrades = S.extraTrades.concat(m.trades).sort(function (a, b) {
           return a.ts - b.ts;
@@ -1703,11 +2310,20 @@
       retrack();
       S.markers = buildMarkers(S.tracks, candles, token("--ink"));
       indexMarkers();
-      built.markersApi.setMarkers(S.marksOn ? S.markers : []);
-      built.segments.setSegs(buildSegments(S.tracks, candles));
-      built.segments.setBand(null);
+      if (built.art) {   // 索引都位移了:還是原本那一筆(照最後一筆成交認),範圍不動
+        const old = built.art.view, end = old.live ? null : old.track.points[old.track.points.length - 1].ts;
+        const same = S.tracks.find(function (tr) { return tr.points.some(function (q) { return q.ts === end; }); }) || S.tracks[S.tracks.length - 1];
+        built.art.show(old.live ? liveView(old.shape, built.panes, candles) : tradeView(same, built.panes, candles));
+        indexPast();
+        showMarks();
+      } else {
+        built.markersApi.setMarkers(S.marksOn ? S.markers : []);
+        built.segments.setSegs(buildSegments(S.tracks, candles));
+        built.segments.setBand(null);
+      }
       selected = null;
       mountList();
+      if (built.art) lightRows();
       countEl.textContent = t("tr.count", { n: S.trades.length });
       if (map) map.redraw();
     }
@@ -1808,6 +2424,7 @@
   // 圖 → 表:hover 箭頭亮對應的列,點箭頭等於點那一列。先認 LWC 的 hoveredObjectId(箭頭本體);
   // 沒中再找游標水平 6px 內、垂直落在箭頭那一側的最近一個。箭頭收起來(marksShown)時兩件事都不做——畫面上沒有可指的東西
   const HIT_PX = 6;
+  const HIT_PX_TRADE = 12;   // 有圖形的策略:淡箭頭是換筆的入口,熱區 24px 寬
   const HIT_Y = 30;
   function wireChartToList(built, host, S) {
     const ts = built.chart.timeScale();
@@ -1819,8 +2436,8 @@
       const idx = Math.max(0, Math.min(candles.length - 1, Math.round(param.logical - built.base())));
       const px = param.point.x;
       const py = param.point.y;
-      return nearestMarker(
-        S.markers,
+      const hit = nearestMarker(
+        built.art ? S.shown : S.markers,
         candles[idx].time,
         function (m) {
           const x = ts.timeToCoordinate(m.time);
@@ -1832,8 +2449,11 @@
           if (y === null) return false;
           return m.position === "aboveBar" ? py <= y + 2 && py >= y - HIT_Y : py >= y - 2 && py <= y + HIT_Y;
         },
-        HIT_PX
+        built.art ? HIT_PX_TRADE : HIT_PX
       );
+      if (hit || !built.art) return hit;
+      const past = built.art.pastAt(px, py);   // 沒點到箭頭:圖形的線也算,別筆的淡線是換筆的入口
+      return past < 0 ? null : S.byId.get(pointId(past, 0)) || null;
     }
     built.chart.subscribeCrosshairMove(function (param) {
       const m = markerAt(param);
@@ -1855,6 +2475,23 @@
     sanitizeCandles: sanitizeCandles,
     sanitizeTrades: sanitizeTrades,
     sanitizePanes: sanitizePanes,
+    linePieces: linePieces,
+    shapeOf: shapeOf,
+    levelPath: levelPath,
+    tradeView: tradeView,
+    liveView: liveView,
+    viewPrices: viewPrices,
+    viewRange: viewRange,
+    sameRange: sameRange,
+    roomShown: roomShown,
+    pastShapes: pastShapes,
+    pastIn: pastIn,
+    tradeMarkers: tradeMarkers,
+    TradeArt: TradeArt,
+    figureName: figureName,
+    openingTrack: openingTrack,
+    liveShape: liveShape,
+    PiecesPrimitive: PiecesPrimitive,
     assignPanes: assignPanes,
     startPosition: startPosition,
     buildTracks: buildTracks,

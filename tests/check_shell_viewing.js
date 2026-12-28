@@ -52,5 +52,10 @@ t("renderer:雲端視角帶 env=cloud,而且指的是雲端那一份(RPC),不是
 t("renderer:雲端視角的自動下單頁 → portfolio + env=cloud;雲端沒有主機可看(#tr 與 #rp 都藏著)→ 只有 env", JSON.stringify(chatViewing(base({ ENV: { cur: "cloud" }, $: hid(["rp"]) }))) === '{"env":"cloud","view":"portfolio"}'
   && JSON.stringify(chatViewing(base({ ENV: { cur: "cloud" }, $: hid(["rp", "tr"]) }))) === '{"env":"cloud"}');
 t("renderer:報告沒畫出來(hidden / 還沒載到)→ 只有 env", JSON.stringify(chatViewing(base({ $: hid(["rp"]) }))) === '{"env":"local"}' && JSON.stringify(chatViewing(base({ RP: { name: "s1", data: null, tab: "code" } }))) === '{"env":"local"}');
+const web = { BR: { exp: { mode: "one", id: "p1" } } }, onlyEnv = (o, env) => JSON.stringify(chatViewing(base({ ...web, ...o }))) === '{"env":"' + env + '"}';
+t("renderer:瀏覽器蓋住策略頁(#rp 沒有 hidden)→ 只有 env", onlyEnv({}, "local"));
+t("renderer:瀏覽器蓋住自動下單頁 → 只有 env", onlyEnv({ TR_BAGS: { local: { open: true }, cloud: { open: true } } }, "local"));
+t("renderer:瀏覽器收起來,下一句就是底下那支策略", JSON.stringify(chatViewing(base({ BR: { exp: null } }))) === '{"env":"local","strategy":"s1","tab":"code"}');
+t("renderer:雲端視角開著瀏覽器 → 只有 env=cloud,不帶雲端那支策略、也不帶自動下單頁", onlyEnv({ ENV: { cur: "cloud" }, $: hid(["tr"]) }, "cloud") && onlyEnv({ ENV: { cur: "cloud" }, $: hid(["rp"]) }, "cloud"));
 t("renderer:送出時真的帶上,而且 viewing 在畫「你的那則」之前取一次(送出當下定案);你的那則下面不再掛 .wtag", /const viewing = opts && opts\.viewing && typeof opts\.viewing === "object" \? opts\.viewing : chatViewing\(\);[\s\S]{0,900}const bubble = opts && opts\.bubble && opts\.bubble\.isConnected \? opts\.bubble : addMsg\("you", msg, attachments\.map\(\(a\) => a\.name\)\);/.test(appSrc) && /effort: mpEffort\(\), viewing, attachments: att \}\)/.test(appSrc) && !/whereTag\(viewing/.test(appSrc));
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

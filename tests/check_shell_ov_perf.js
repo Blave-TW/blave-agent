@@ -83,7 +83,7 @@ const fns = ["trEl", "trSec", "trReport", "trVenueId", "trVenueLabel", "trCcy", 
 const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", dataset: {}, attrs: {}, style: {}, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); },
   setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(ev, fn) { (this.on = this.on || {})[ev] = fn; }, get textContent() { return this.text + this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { this.text = v; this.kids = []; } });
 const flat = (n, out = []) => { if (n && n.tag) { out.push(n); n.kids.forEach((k) => flat(k, out)); } return out; };
-const box = node("div"), tracked = [];
+const box = node("div"), tracked = []; box.querySelector = () => null;
 const ctx = vm.createContext({ document: { createElement: node, createDocumentFragment: () => node("#frag"), createTextNode: (s) => s }, requestAnimationFrame: () => 0, Date, Math, JSON, Array, Object, Number, String, isFinite, console, Map, Set, Promise,
   $: (id) => (id === "tr-over" ? box : null), t: (k, v) => (v ? k + "|" + JSON.stringify(v) : k), LANG: "zh", trLensRun: (a, fn) => fn(), trVenueCcy: () => "USDT", CX_VENUES: {}, PAPER: "paper", BINANCE: "binance", trShould: () => true, trOvEvents: () => node("div"), trEvListFocus: () => {}, trZDraft: () => false, trScopeAcct: () => null,
   trackFeature: (n) => tracked.push(n), trZCase: () => null });

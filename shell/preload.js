@@ -344,5 +344,7 @@ contextBridge.exposeInMainWorld("blave", {
   browserPrefs: () => ipcRenderer.invoke("browser-prefs"),
   browserPrefsSet: (p) => ipcRenderer.invoke("browser-prefs-set", p),
   browserClear: () => ipcRenderer.invoke("browser-clear"),
+  tvOpen: () => ipcRenderer.invoke("tv-open"),
+  browserChartOpen: (sessionId) => ipcRenderer.invoke("browser-chart-open", sessionId),
   pineInstall: (ref) => ipcRenderer.invoke("pine-install", ref ? { session: ref.session, id: ref.id, strategy: ref.strategy } : null),
 });

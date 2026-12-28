@@ -1,4 +1,4 @@
-import contextlib, hashlib, io, json, logging, math, os, re, shutil, sys, tempfile, time
+import ast, bisect, contextlib, hashlib, io, json, logging, math, os, re, shutil, sys, tempfile, time
 from pathlib import Path
 try:
     import fcntl
@@ -54,6 +54,7 @@ PANES_NAME_MAX   = 64
 PANES_PANE_MAX   = 32  # pane group id length cap
 PANES_MAX_LEVELS = 4   # horizontal threshold lines per series
 PANES_LEVEL_LABEL_MAX = 16
+PANES_MAX_SHAPES = 2000  # entries whose drawn figure is kept in stats.json, the newest; chart/ has them all
 
 # Cap for the stats.json `candles` output (Type A backtest OHLCV) — mirrored server-side
 # in api/openclaw/agent_strategies.py. Same per-series budget as PANES_MAX_POINTS: daily
@@ -605,7 +606,104 @@ def _build_levels(raw):
     return levels
 
 
-def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS):
+def _build_breaks(piece, series, df):
+    """Timestamps of the points of `series` that begin a line of their own: `piece` changed since the bar before, or that
+    bar had no value. None without a usable `piece`."""
+    if isinstance(piece, str):
+        piece = df[piece] if piece in df.columns else None
+    if not isinstance(piece, pd.Series):
+        return None
+    has = np.isfinite(pd.to_numeric(series, errors='coerce').to_numpy(float))
+    ids = piece.reindex(df.index).to_numpy()
+    new = np.append(True, (ids[1:] != ids[:-1]) | ~has[:-1])
+    return _index_ts(df.index[np.flatnonzero(has & new)])
+
+
+def _figure_name(config):
+    """The key of what the entry line of a strategy built from a drawing is (`lib.drawings.figure_name`), None when there is none."""
+    if not config.get('DRAWING'):
+        return None
+    try:
+        from lib.drawings import figure_name
+        return figure_name(config)
+    except Exception as e:      # a name less on the chart
+        logging.warning("the figure has no name: %s", e)
+        return None
+
+
+def _entry_shapes(config, data, signals):
+    """What a strategy built from a drawing had drawn at each entry → [{'at': ts of the entry signal's bar, 'lines': [[[ts, price], ...], ...]}],
+    'own': True on the one at the stretch the user drew; no entry there but the rule has that figure on the last bar, still unbroken → it comes last,
+    with 'live': what it waits for ('break' | 'break down' | 'bounce'), 'others': True when it got in on other lines meanwhile, 'crossed': True when price closed past the user's line. For the pane of its LINE column. Worked out after the signals, on bars they are done with: the figure is drawn back to its first turn,
+    where nobody knew it yet, so it is never a column of the df. None for every other strategy. `data` is what fetch_data gave, before WARMUP is cut."""
+    if not config.get('DRAWING') or not isinstance(data, pd.DataFrame) or 'LINE' not in data.columns or not isinstance(signals, pd.Series):
+        return None
+    try:
+        from lib.drawings import entry_shapes, live_shape, noted, own_shape
+        got, ts = entry_shapes(data, signals, config), _index_ts(data.index)
+        name = config['DRAWING']
+        own = live = None
+        try:
+            rec = noted(name[0] if isinstance(name, (list, tuple)) else name)
+            own = own_shape(data, got, config, rec) if got else None
+            live = live_shape(data, signals, config, rec) if got is not None and own is None else None
+        except Exception as e:      # which one is theirs is not known: the entries still have their figures
+            logging.warning("the user's own stretch not looked for: %s", e)
+        marks = [{'own': True} if n == own else {} for n in range(len(got or []))]
+        if live:
+            got, marks = got + [live], marks + [{'live': live['waits'] + (' down' if live['down'] else ''), **{k: True for k in ('others', 'crossed') if live[k]}}]
+        return got and [{'at': ts[q['at']], 'lines': [[[ts[max(0, i)], round(float(v), 6)] for i, v in line] for line in q['lines']], **mark}
+                        for q, mark in zip(got, marks)]
+    except Exception as e:      # the picture is an extra; the lines of the column are still there
+        logging.warning("entry shapes skipped: %s", e)
+        return None
+
+
+def _chart_opens_on(shapes, trades, candles, interval):
+    """What the trade chart shows first, for the agent that writes the reply; None = there is no chart. shapes: the ones of `_entry_shapes`;
+    trades, candles: as stats.json has them, the newest only. report-trades.js opens by the same rule (openingTrack, liveShape)."""
+    own, live = (next((q for q in shapes if q.get(k)), None) for k in ('own', 'live'))
+
+    def waiting():
+        if live.get('others') or live.get('crossed'):
+            return (('Price closed past their line in between; the rule has had no entry on this line yet' if live.get('crossed') else 'Their line is not broken yet') +
+                    ('; an entry on the chart over that stretch, or a position held now, is on other lines of the rule' if live.get('others') else '') +
+                    '. Say none of this on your own, nor that there is no entry, nor that theirs has not broken out; they ask → answer with these facts.')
+        if live['live'].startswith('bounce'):
+            return 'It waits for price to come back to the line: say there is no entry there yet, never that it has not broken out.'
+        zh, en = ('跌破', 'broken down') if live['live'] == 'break down' else ('突破', 'broken out')
+        return f"The reply says, word for word:\n  你畫的這一段還沒{zh}，所以還沒有進場。\n  The pattern you drew hasn't {en} yet, so there's no entry there."
+
+    if not trades:
+        return '  0 trades: the report has no trade chart, do not mention one.' + (' The rule has the figure the user drew now, with no entry in it. ' + waiting() if live else '') if shapes else None
+    if not candles:
+        return None
+    bars, last = [q[0] for q in candles], candles[-1][0]
+    kept = [q for q in shapes if q['at'] >= bars[0]][-PANES_MAX_SHAPES:]
+
+    def filled(q):
+        """The bar its trade was filled on, that of the signal or the next one, as the list under the chart has it; None = not filled."""
+        till = bars[min(bisect.bisect_right(bars, q['at']), len(bars) - 1)]
+        return next((x['ts'] for x in trades if q['at'] <= x['ts'] <= till), None)
+
+    def when(ts):
+        if str(interval)[-1:] in 'dDwWM':
+            return f"{pd.Timestamp(ts, unit='s') + pd.Timedelta(hours=8):%Y-%m-%d}"      # report-trades.js › DAY_TZ_SHIFT
+        return time.strftime('%Y-%m-%d %H:%M (UTC%z)', time.localtime(ts))
+
+    if own in kept and filled(own):
+        return f'  The trade chart opens on the entry at the stretch the user drew, filled {when(filled(own))}.'
+    if own in kept and own['at'] == last:
+        return '  The trade chart opens on the stretch the user drew: its entry signal came on the last bar and is not filled yet.'
+    if live in kept:
+        return "  The trade chart opens on the stretch the user drew: the rule has that figure there now, with no entry on it yet. The lines are the rule's, not the user's own. " + waiting()
+    at = next((filled(q) for q in reversed(kept) if filled(q)), None)
+    why = ('the rule did get in at the stretch the user drew, but earlier than what the chart holds when it opens' if own else
+           'the rule did not get in on the figure the user drew, and does not have it unbroken now')
+    return f"  The trade chart opens on the latest {'entry, filled ' + when(at) if at else 'trades'} ({why}: never say this one is theirs, nor that theirs has not broken out yet)."
+
+
+def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS, shapes=None, figure=None):
     """PLOT_SERIES declaration → stats.json `panes` (workspace indicator overlay).
 
     plot_series is a dict of display name → spec, where spec is one of:
@@ -616,6 +714,12 @@ def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS):
                                           one sub-pane (e.g. MACD + its signal line)
       ("col" | pd.Series, {"levels": {...} | [...]}) — horizontal threshold lines
                                           in that series' pane (see _build_levels)
+      ("col" | pd.Series, {"piece": "col" | pd.Series}) — not one curve but separate lines: a new
+                                          one starts where `piece` changes and after a gap. Written as
+                                          `breaks`: the timestamps of the points that start one
+
+    shapes: `_entry_shapes`'s, put on the pane of the LINE column: a chart that knows them draws these in place of its points.
+    figure: `_figure_name`'s, beside them.
 
     Timestamps use the same basis as trades[].ts (df.index[t].timestamp()) so the
     frontend aligns both against one axis. Non-finite points are skipped rather
@@ -627,14 +731,14 @@ def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS):
     for name, spec in plot_series.items():
         if len(panes) >= PANES_MAX_SERIES:
             break
-        opts = {}
+        opts, drawn = {}, None
         if isinstance(spec, tuple) and spec:
             opts = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
             spec = spec[0]
         if isinstance(spec, str):
             if spec not in df.columns:
                 continue
-            series = df[spec]
+            series, drawn = df[spec], shapes if spec == 'LINE' else None
         elif isinstance(spec, pd.Series):
             series = spec.reindex(df.index)
         else:
@@ -682,6 +786,14 @@ def _build_panes(plot_series, df, max_points=PANES_MAX_POINTS):
         pane = opts.get('pane')
         if isinstance(pane, str) and pane.strip() and len(pane) <= PANES_PANE_MAX:
             entry['pane'] = pane
+        breaks = _build_breaks(opts.get('piece'), series, df)
+        if breaks:
+            entry['breaks'] = [t for t in breaks if t >= points[0][0]]
+        if drawn is not None:       # [] = it never got in: nothing to draw
+            first = int(df.index[0].timestamp())
+            entry['shapes'] = [q for q in drawn if q['at'] >= first][-PANES_MAX_SHAPES if max_points else 0:]
+            if figure:
+                entry['figure'] = figure
         levels = _build_levels(opts.get('levels'))
         if levels:  # optional field — absent (not empty) when nothing is declared/valid
             entry['levels'] = levels
@@ -807,7 +919,9 @@ def _write_chart_dir(out_dir, df, candles, panes, trades, symbol, interval):
         c_rows = _slice_ts(candles, t0, t1, lambda r: r[0])
         body = {
             'candles': c_rows,
-            'panes':   [{**p, 'points': _slice_ts(pts, t0, t1, lambda r: r[0])}
+            'panes':   [{**p, 'points': _slice_ts(pts, t0, t1, lambda r: r[0]),
+                         **({'breaks': [t for t in p['breaks'] if t0 <= t <= t1]} if 'breaks' in p else {}),
+                         **({'shapes': [q for q in p['shapes'] if t0 <= q['at'] <= t1]} if 'shapes' in p else {})}
                         for p, pts in zip(panes, pane_pts)],
             'trades':  _slice_ts(trades, t0, t1, lambda r: r['ts']),
         }
@@ -1145,6 +1259,14 @@ LIBRARY_PICKS = _REPO_ROOT / 'state' / 'library_picks.json'   # = shell/main.js 
 LIBRARY_PICK_TTL_S = 24 * 3600
 
 
+def _library_picked(src):
+    """Is this, byte for byte, a 策略庫 pick the desktop app downloaded? The record is left as it is."""
+    try:
+        return bool(src) and hashlib.sha256(src).hexdigest() in load_json(LIBRARY_PICKS, encoding='utf-8')
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def _claim_library_pick(strategy_name, out_dir, src):
     """A desktop 策略庫 pick (shell/main.js libraryDownload records sha256(code) → listing id) gets
     its source.json on its first backtest, so it counts as a library install whatever the agent
@@ -1332,10 +1454,14 @@ def _version_counter(name):
         return None
 
 
+DRAWN_NOTE_RE = '(?m)^VERSION_NOTE\\s*=\\s*["\'](照你畫的方式|照你畫的形狀，(?:跌|漲)幅取一半|類似的畫法|最接近的畫法|As drawn|The shape you drew, half the (?:drop|rise)|Similar to what you drew|The closest rule to what you drew)["\']\\s*(#.*)?$'.encode()
+
+
 def _chart_version_state(name, out_dir, src, ver, counter0):
     """What the heading's first line says (A3), checked in order: 'kept' (lib.iterate's closing rerun,
     PUSH_CHART_ENV), 'plain' (a library install nobody edited: source.json and every version this
-    code), 'new' (this run minted it — _mint_version returns the old number for unchanged code, so the
+    code), 'plain' (what a user drew, exactly as drawn and noted so, lib.drawings used or not (an arrow, a
+    freehand stroke): references/drawn-lines.md tests it once and stops, no further check is coming), 'new' (this run minted it — _mint_version returns the old number for unchanged code, so the
     counter is compared), 'plain' (a re-run of a version that may well have been checked).
     None: no version number → no first line."""
     if ver is None:
@@ -1350,18 +1476,110 @@ def _chart_version_state(name, out_dir, src, ver, counter0):
                 return 'plain'
     except Exception as e:
         logging.warning("library check for the chart heading skipped: %s", e)
+    if re.search(DRAWN_NOTE_RE, src or b''):
+        return 'plain'
     return 'new' if counter0 is not None and ver > counter0 else 'plain'
 
 
-def _chart_headline(stats, ver, state, title, zh=None):
+def _drawing_before(name):
+    """The DRAWING ids of the version this code comes after, read from its source; None = no version, or none that can be read."""
+    try:
+        from lib.strategy import load_index, versions_dir
+        code = load_json(versions_dir(name) / f"v{int(load_index(name)['current'])}.json", encoding='utf-8')['code']
+        got = [n.value for n in ast.parse(code).body if isinstance(n, ast.Assign) and any(getattr(t, 'id', None) == 'DRAWING' for t in n.targets)]
+        got = ast.literal_eval(got[-1]) if got else None
+        return [got] if isinstance(got, str) else list(got or [])
+    except Exception:
+        return None
+
+
+def _against_drawing(config, src, out_dir, data, result):
+    """A strategy built from what the user drew is held against that drawing (lib.drawings.compare) before any
+    result is written: one that differs more than it has to, or was never compared, gives none (SystemExit).
+    What is still off, or could not be compared, prints the sentence the reply opens with → {'say': (zh, en), 'head':
+    (zh, en) for the chart's heading}, else None. Refuses the first version for a drawing only: a later one may be the
+    user's own change; a question about the drawing nobody has answered refuses that one too. A library install is its author's drawing, a quiet re-run (a restore) refuses nothing."""
+    try:
+        from lib.drawings import compare, noted, noted_lately
+    except ImportError:  # half-updated workspace
+        return None
+    signals = result[0] if isinstance(result, tuple) else result
+    if not isinstance(signals, pd.Series) or not isinstance(data, pd.DataFrame) or (Path(out_dir) / 'source.json').exists():
+        return None
+    quiet = os.environ.get('BLAVE_QUIET') == '1'
+    name, ids = config['STRATEGY_NAME'], config.get('DRAWING')
+    first = not quiet and _version_counter(name) == 0
+    if first and _library_picked(src):      # source.json comes after its first backtest (_claim_library_pick)
+        return None
+    ids    = [ids] if isinstance(ids, str) else list(ids or [])
+    fresh  = set(ids) if first else set()      # drawings no version has been held against yet
+    if not quiet and not first and 'DRAWING' in config:
+        before = _drawing_before(name)
+        fresh  = set(ids) - set(before) if before is not None else set()
+        first  = bool(fresh) or bool(before and not ids)
+    lately = None if quiet else noted_lately(config.get('SYMBOL'))      # on a shared machine it may be somebody else's: never a reason to refuse
+    noted_so = re.search(DRAWN_NOTE_RE, src or b'')
+    uses_lib = re.search(rb'(?m)^\s*(from\s+lib\.drawings|import\s+lib\.drawings|from\s+lib\s+import\b.*\bdrawings)\b', src or b'')
+    unsaid = ('It is for that drawing → put it in, run again. If not, the reply says, word for word:\n'
+              '  今天讀過一條這個標的的線，這一版沒有跟它比對。\n  A line on this symbol was read today; this version was not compared with it.')
+    if not ids:
+        # no such constant at all: written before there was one, and moved or copied here
+        if first and 'DRAWING' in config and (noted_so or uses_lib):
+            raise SystemExit("❌ Backtest refused: built from a drawing, never compared with it. Run lib.drawings.tell on the drawing and put the "
+                             "DRAWING it prints into the strategy" + (f' (the last one read: "{lately}")' if lately else '')
+                             + '. Not from a drawing → DRAWING = "none", and no VERSION_NOTE that says so.')
+        if lately and (noted_so or uses_lib):
+            print(f'  NOT COMPARED: a drawing on this symbol was read today ("{lately}") and the strategy has no DRAWING. {unsaid}')
+        elif lately:
+            print(f'  A drawing on this symbol was read today, this strategy was not compared with it. It is for that drawing → DRAWING = "{lately}", run again.')
+        elif first and (noted_so or uses_lib):
+            print('  This strategy has no DRAWING: not compared with one. For a line the user drew just now → lib.drawings.tell, put the DRAWING it prints into the strategy, run again.')
+        return None
+    if ids == ['none']:
+        if first and noted_so:
+            raise SystemExit('❌ Backtest refused: VERSION_NOTE says it is what the user drew, DRAWING says there is no drawing.')
+        if lately and uses_lib:
+            print(f'  NOT COMPARED: a drawing on this symbol was read today ("{lately}") and DRAWING is "none". {unsaid}')
+        return None
+    out = None
+    for i, one in enumerate(ids):
+        rec = noted(one)
+        if rec is None:      # a strategy moved here from another machine: its drawing stayed there
+            if one in fresh and not re.fullmatch('[0-9a-f]{10}', str(one)):
+                raise SystemExit(f'❌ Backtest refused: "{one}" is no DRAWING that `tell` prints' + (f'. The last one: "{lately}".' if lately else '.'))
+            print(f'  DRAWING "{one}" was not read on this machine: not compared. Read here just now → it is misspelt, put it right and run again.')
+            continue
+        try:      # of several lines the first is the one entered on; the others are compared, not held to the constants
+            got = compare(data, signals, config, rec, first=one in fresh, entry=i == 0, quiet=quiet)
+        except Exception as e:      # never compared → not done; a later version still runs, and says so
+            if one in fresh:
+                raise SystemExit(f'❌ Backtest refused: it could not be compared with the drawing ({type(e).__name__}: {e}). Build it from the example with the constants `tell` printed, or `tell` the drawing again.')
+            logging.warning("comparison with the drawing failed: %s", e)
+            got = {'refuse': [], 'say': ("這一版沒有跟你畫的線比對。", "This version was not compared with your drawing."),
+                   'head': ("沒跟你畫的線比對", "not compared with your drawing"), 'compared': False}
+        if got['refuse']:
+            raise SystemExit('❌ Backtest refused, this is not what the user drew:\n'
+                             + '\n'.join(f"   - {w}" for w in got['refuse']) + '\n   Put it right and run again; nothing goes to the user before that.')
+        if got['say'] and out is None:
+            out = got
+    if out and not quiet:
+        print(f"  {'NOT LIKE' if out['compared'] else 'NOT COMPARED WITH'} THE DRAWING. The FIRST sentence of the reply, word for word, the result after it:")
+        print('\n'.join('  ' + s for s in out['say']))
+    return out
+
+
+def _chart_headline(stats, ver, state, title, zh=None, drawn=None):
     """(line 1 or None, line 2 or None, line 3) for lib.analysis plot_pnl(headline=…). stats is this
-    run's stats.json dict: the [%] keys are percents on both types (Type C's total_ret is a fraction)."""
+    run's stats.json dict: the [%] keys are percents on both types (Type C's total_ret is a fraction).
+    drawn: `_against_drawing`'s, for a strategy that is still far from what the user drew."""
     zh = _chart_zh() if zh is None else zh
     first = None
     if ver is not None and state:
         first = {'kept':  (f"留下第 {ver} 版", f"Kept v{ver}"),
                  'new':   (f"第 {ver} 版，還沒檢查完", f"v{ver}, checks not finished"),
                  'plain': (f"第 {ver} 版", f"v{ver}")}[state][0 if zh else 1]
+        if drawn:
+            first += f"，{drawn['head'][0]}" if zh else f", {drawn['head'][1]}"
     second = None
     ret = stats.get('Total Return [%]')
     if _finite(ret):
@@ -3224,8 +3442,10 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             print(f"  {NOMATCH_LINE}")
             logging.warning("trading prices not in the lib data this run fetched")
             _flag_backtest('nomatch')
+    drawn = None
     if mode == 'backtest':
         _enforce_lookahead(config, fetch_data_fn, compute_fn, hdrs, data, result, recorder, compute_s)
+        drawn = _against_drawing(config, src0, out_dir, data, result)
 
     # Unpack optional exec_at_close for Type A: (signals, exec_at_close) → signals
     exec_at_close_orig = None
@@ -3479,12 +3699,15 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                  }
         if exec_test:  # optional field — absent when it could not be computed
             stats[EXEC_TEST_KEY] = exec_test
-        panes = _build_panes(config.get('PLOT_SERIES'), df)
+        shapes = _entry_shapes(config, data, signals)
+        panes = _build_panes(config.get('PLOT_SERIES'), df, shapes=shapes, figure=_figure_name(config))
         if panes:  # optional field — absent (not empty) when nothing is declared/valid
             stats['panes'] = panes
         candles = _build_candles(df)
         if candles:  # optional field — same absent-not-empty convention as panes
             stats['candles'] = candles
+        if mode == 'backtest' and any('shapes' in p for p in panes):
+            print(_chart_opens_on(shapes, trades, candles, config.get('INTERVAL')) or '', end='\n' if shapes else '')
         if mode == 'backtest' and os.environ.get(SKIP_MCPT_ENV) == '1':
             logging.info("MCPT skipped: %s=1", SKIP_MCPT_ENV)
         elif mode == 'backtest':  # automatic MCPT — backtest only; a live tick carries it over below
@@ -3551,7 +3774,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                 out_dir, candles[0][0], int(df.index[-1].timestamp()))):
             try:
                 _write_chart_dir(out_dir, df, _build_candles(df, max_count=None),
-                                 _build_panes(config.get('PLOT_SERIES'), df, max_points=None),
+                                 _build_panes(config.get('PLOT_SERIES'), df, max_points=None, shapes=shapes, figure=_figure_name(config)),
                                  trades_full, config.get('SYMBOL'), interval)
             except Exception as e:  # the chart is an extra; stats/pnl/notify still ship
                 logging.warning("chart export failed: %s", e)
@@ -3566,7 +3789,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                         push_png,
                         lambda p, h: plot_pnl(df, result_d, title=strategy_name, output_path=p, headline=h),
                         lambda: _chart_headline(stats, ver, _chart_version_state(
-                            strategy_name, out_dir, src0, ver, counter0), strategy_name))
+                            strategy_name, out_dir, src0, ver, counter0), strategy_name, drawn=drawn))
                     # Mirror the chart into the web workspace chat (no-op off web); separate
                     # from the Telegram gate below so it shows regardless of send_telegram_fn.
                     from lib.notify import report_photo_web

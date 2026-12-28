@@ -387,6 +387,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     env.modalOpen = true; const modal = R.upIdleUi(); env.modalOpen = false;
     env.$("mp-panel").hidden = false; const mp = R.upIdleUi(); env.$("mp-panel").hidden = true;
     env.$("attach-chips").hidden = false; env.$("attach-chips").children = [mk()]; const chips = R.upIdleUi();
+    { const h = mk(); h.id = "attach-hint"; env.$("attach-chips").children = [h]; t("條件 6 upIdleUi:只剩「模型不讀圖」那行提示 → 照樣算閒著", R.upIdleUi() === true); env.$("attach-chips").children = [mk(), h]; t("…掛著附件 → 不算", R.upIdleUi() === false); }
     t("條件 6 upIdleUi:空輸入框、沒框 → true;有字／有附件／[aria-modal=true]:not([hidden])／#mp-panel 開著 → false", idle0 === true && typed === false && modal === false && mp === false && chips === false
       && /document\.querySelector\('\[aria-modal="true"\]:not\(\[hidden\]\)'\)/.test(cut(app, "function upIdleUi("))); }
 

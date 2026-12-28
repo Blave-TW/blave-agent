@@ -65,7 +65,7 @@ ORDERS_RE = re.compile(
 # modules a strategy computes with (= lib/venue_wiring._LIB_OK) and packages that place no order. An exchange
 # SDK, an HTTP client or a module of the machine's own is none of these.
 _PREVIEW_LIB = frozenset({"data", "runner", "strategy", "exits", "costs", "param_scan", "validation",
-                          "notify", "walk_forward", "analysis"})
+                          "notify", "walk_forward", "analysis", "drawings"})
 _PREVIEW_PKGS = frozenset({"__future__", "sys", "pathlib", "math", "statistics", "datetime", "time", "zoneinfo",
                            "calendar", "json", "re", "typing", "collections", "itertools", "functools",
                            "dataclasses", "warnings", "numpy", "pandas", "scipy", "sklearn", "statsmodels"})

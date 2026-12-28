@@ -4070,6 +4070,12 @@ function teamHost() {
 }
 function teamTmName(ev) { return typeof ev === "string" && ev.indexOf("team_") === 0; }
 function cloudHandoffOn() { return CLOUD_HANDOFF || (!(app.isPackaged && require("./package.json").blaveRelease) && process.env.BLAVE_CLOUD_HANDOFF === "1"); }
+// 〔TradingView〕畫線入口(browser/tv.js、renderer/tv-draw.js)。**要關就改這個常數**:選單沒有這一列、貼上照舊貼字、agent 看不到用戶開著的頁、
+// data_gap 與 user_tab 不送。發佈版一律是這個常數;關著時開發版仍可用 BLAVE_TV_DRAWING=1 打開
+const TV_DRAWING = true;
+const tvDrawOn = () => TV_DRAWING || (!(app.isPackaged && require("./package.json").blaveRelease) && process.env.BLAVE_TV_DRAWING === "1");
+// data_gap 真的會送出去才是 true:lib/drawings.py 靠 BLAVE_USAGE_STATS 決定 agent 能不能說「已經記下來」。開發版不送,所以也不說
+const gapsSent = () => tvDrawOn() && telemetryLive() && tm().isEnabled();
 /* 接入碼(mcpcode.js):只在主行程的記憶體裡。用帳號 token + app_secret 去換——那兩顆都不進 agent;換出來的碼只經由單次設定檔交給 CLI。 */
 let _mcp = null;
 const mcpDir = () => path.join(app.getPath("userData"), "mcp");   // workspace 以外:agent 的工作目錄裡看不到它
@@ -4087,10 +4093,11 @@ const fakeVerify = app.isPackaged ? null : require("./browser/devverify").create
 const BROWSER_PREFS = () => path.join(app.getPath("userData"), "browser.json");
 function browser() {
   if (!_browser) _browser = require("./browser").createBrowser({
-    electron: require("electron"), stateDir: path.join(BASE, "state", "browser-snapshots"), pineLog: path.join(BASE, "state", "pine-install.log"), reportsDir: RPT_DIR(), version: app.getVersion(),
+    electron: require("electron"), stateDir: path.join(BASE, "state", "browser-snapshots"), pineLog: path.join(BASE, "state", "pine-install.log"), tvLog: app.isPackaged ? null : path.join(BASE, "state", "tv-drawing-dev.log"), tvDraw: tvDrawOn(), reportsDir: RPT_DIR(), version: app.getVersion(),
     getWin: () => imgWin || BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && isOurPageUrl(w.webContents.getURL())) || null,
     uiLang: () => (/^zh/i.test(app.getLocale()) ? "zh" : "en"),
     track: (name) => tm().track("feature_used", { name }),
+    trackUserTab: (act, site) => tm().track("user_tab", { act, site }),
     reducedMotion: () => { try { return !!require("electron").systemPreferences.getAnimationSettings().prefersReducedMotion; } catch (_) { return false; } },
     loadPrefs: () => { try { return JSON.parse(fs.readFileSync(BROWSER_PREFS(), "utf8")); } catch (_) { return null; } },
     savePrefs: (p) => { try { fs.writeFileSync(BROWSER_PREFS(), JSON.stringify({ enabled: !!p.enabled }), { mode: 0o600 }); } catch (_) { /* 存不了就只在這次生效 */ } },
@@ -4306,7 +4313,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
   // 由 rec.origin 決定:只有 desktop 帶 true。雲端視角(viewing.env === "cloud")另外用 noUser 標:人在,但畫面上不是這台電腦的對話
   // noVerify:報告框兩個代號的回合遇搜尋驗證不等人(QA R3-14;TURN_NOTES 新代號不自動繼承)
   if (fakeVerify) fakeVerify.arm();   // 這一輪的第一次搜尋先去假頁
-  try { brMount = await browser().beginTurn(win, sessionId, { userSent: rec.origin === "desktop", noUser: !!viewing && viewing.env === "cloud", noVerify: note === "report_once" || note === "report_recur" }); } catch (_) { brMount = null; }
+  try { brMount = await browser().beginTurn(win, sessionId, { userSent: rec.origin === "desktop", noUser: !!viewing && viewing.env === "cloud", noVerify: note === "report_once" || note === "report_recur", noImage: /^deepseek(\/|-)/.test(model || (useBlave ? BLAVE_DEFAULT : "")) }); } catch (_) { brMount = null; }
   if (brMount) { require("./mcpcode").removeConfig(mcpFile); mcpFile = require("./mcpcode").writeConfig(mcpDir(), mcpMount, brMount); }
   const mcpServers = mcpFile ? [...(mcpMount ? ["blave"] : []), ...(brMount ? ["blave_browser"] : [])] : [];
   // 上網只有內建瀏覽器一條路(e2e 0.1.8 #125):runtime 看到這個變數就把引擎自己的 WebSearch / WebFetch 關掉,
@@ -4349,6 +4356,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
     BLAVE_TURN_INTERRUPT_FILE: rec.stopFile,
     // 錯誤回報:lib/error_report.py 記下是哪條對話,卡只出在那條(shell/errreport.js pending 的 scope);只在本機,不送
     BLAVE_CHAT_SID: sessionId,
+    ...(gapsSent() ? { BLAVE_USAGE_STATS: "1" } : {}),
     // 回合來源(spec §2.8):外殼內部叫 mobile,對 runtime 與 api 一律 app;runtime 只寫進回合 log
     ...(rec.origin === "mobile" ? { BLAVE_TURN_ORIGIN: "app" } : {}),
     // K 線走 Binance 公開 API(桌面版沒有 Blave 資料訂閱)。獨立、明確 opt-in 的
@@ -4363,6 +4371,10 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
                     BLAVE_WEB_REPORT_TOKEN: imgToken, BLAVE_WEB_SESSION: sessionId } : {}),
     BLAVE_BROWSER: brState,
     ...(TURN_NOTES.indexOf(note) >= 0 ? { BLAVE_TURN_NOTE: note } : {}),
+    // 送出那一刻中欄開著哪一頁(browser/index.js openPage):代號、網域、是不是圖表頁。標題是網頁寫的,不放進來
+    ...(brState === "on" && brMount.page ? { BLAVE_USER_PAGE: JSON.stringify(brMount.page) } : {}),
+    // 開發版:agent 從圖上讀出的線記一份在本機(lib/drawings.py),好跟實際畫的對
+    ...(tvDrawOn() && !app.isPackaged ? { BLAVE_TV_READ_LOG: path.join(BASE, "state", "tv-drawing-read.log") } : {}),
     ...USER_DATA_ENV,
     LANG: process.env.LANG || "zh_TW.UTF-8",
     ...PY_ENV,
@@ -5085,6 +5097,9 @@ app.whenReady().then(() => {
   handle("browser-clear", () => (anyTurn() ? false : browser().clearData()), false);
   // 送進 TradingView(browser/pine.js):外殼自己貼,不開 agent 回合。renderer 只給 ref。流程停在交接:貼完之後沒有任何一支 IPC 會再讀那一頁
   handle("pine-install", (_e, ref) => { const job = pineJob(ref && typeof ref === "object" ? ref : null); return job ? browser().pineInstall(job) : { state: "fail", why: "no_file" }; }, { state: "fail" });
+  // 〔TradingView〕(browser/tv.js):開用戶自己的那一格圖表,只回代號與網址;agent 要看時自己用截圖工具
+  handle("tv-open", () => browser().tvOpen(), null);
+  handle("browser-chart-open", (_e, sid) => browser().chartOpen(String(sid || "")), false);
   /* 自帶資料來源(datasrc.js;在資料頁金鑰區與加金鑰框,總開關關著時退回 設定 › 資料來源)。金鑰的值只從 renderer 的框經過 datasrc-save／datasrc-save-many 一次,寫進 workspace 的 .env(拿 .env.lock);
      之後任何一支都不把值交回去——list 只有名稱與欄位名。五支都走 handle()(只收自家頁面,拒絕時回各自的形狀);參數在 datasrc.js 裡驗(名稱白名單、值不含換行與引號)。
      不 log、不進 argv / 環境、不寫 userData。這些名字都在 DATA_ 命名空間,機器端不把它們當交易所:永遠不會拿去下單。 */
@@ -5173,6 +5188,12 @@ app.whenReady().then(() => {
   setInterval(() => {
     if (!USER_DATA_ON || !fs.existsSync(WS)) return;
     try { for (const ev of collect.runEvents(path.join(app.getPath("userData"), "state", "ud_sc_cursor.json"))) tmSafe(() => tm().track("ud_sc_run", ev)); }
+    catch (_) { /* 下一分鐘再掃 */ }
+  }, 60 * 1000).unref();
+  // data_gap:lib/drawings.py 寫在 workspace 的那個檔(datagaps.js);游標在外殼自己的 state。跟資料頁的總開關無關
+  setInterval(() => {
+    if (!tvDrawOn()) return;
+    try { for (const ev of require("./datagaps").read(path.join(WS, "state", "data_gaps.jsonl"), path.join(app.getPath("userData"), "state", "data_gaps_cursor.json"))) tmSafe(() => tm().track("data_gap", ev)); }
     catch (_) { /* 下一分鐘再掃 */ }
   }, 60 * 1000).unref();
   // 設定 › Agent 規則(agentrules.js):畫面只拿內容、送編輯;讀寫這台電腦的兩個檔都在主行程,形狀由 daemon.argsOk 驗

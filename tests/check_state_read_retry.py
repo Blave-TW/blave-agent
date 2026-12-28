@@ -82,6 +82,9 @@ EXEMPT_CATEGORIES = {
 }
 # (file, function, the open's path argument, category, why) — one row per read point
 EXEMPT = [
+    ('lib/drawings.py', '_main', 'args[0]', 'agent', 'path from argv, agent-time tool'),
+    ('lib/drawings.py', 'noted', 'os.path.join(DRAWN_DIR, os.path.basename(str(name)) + ".json")', 'agent',
+     'written by the `tell` before the backtest that reads it; a failed read is said in the output and compared again on the next run'),
     ('manager/flatten.py', '_started_since', 'guard.AUDIT_PATH', 'append',
      'state/audit.jsonl, append-only; a failed read leaves the pause file as the answer'),
     ('lib/halt_release.py', '_audit_lines', 'guard.AUDIT_PATH', 'append',

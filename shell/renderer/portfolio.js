@@ -1311,8 +1311,8 @@ function mgFocusKeep(box) {
 /* 單位下拉不寫回重畫前的值:重畫後表上的幣可能變了,寫回舊值會讓畫面單位≠算金額的幣(網頁稽核 12-12 必改 1),設成 mgSzFundCcy() */
 function mgFocusBack(k) {
   const b = k ? $(k.id) : null; if (!b || !b.getClientRects().length) return;
-  if (b.tagName === "SELECT") { b.value = mgSzFundCcy(); b.focus(); return; }
-  b.value = k.value; b.focus(); try { b.setSelectionRange(k.start, k.end); } catch (_) { }
+  if (b.tagName === "SELECT") { b.value = mgSzFundCcy(); b.focus({ preventScroll: true }); return; }
+  b.value = k.value; b.focus({ preventScroll: true }); try { b.setSelectionRange(k.start, k.end); } catch (_) { }
 }
 /* 部位大小攤在頁面上(spec portfolio-optimize-lite §3,同網頁 mgBuildPage):投入資金、口徑三選一、目標值、〔套用金額〕一列,預覽與原因句一列,
    下面是策略／權重／金額表與移動窗格回測。改投入資金、口徑、目標只走 mgSzRecalc,不整區重建 */

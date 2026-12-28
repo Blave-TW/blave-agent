@@ -20,7 +20,16 @@ const { app, BrowserWindow, session } = electron;
 // 只在這支測試裡關掉遮擋判定;產品不帶這兩個開關
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows"); app.commandLine.appendSwitch("disable-renderer-backgrounding");
 const wcOf = (frag) => require("electron").webContents.getAllWebContents().find((w) => w.getURL().includes(frag));
-async function visibleSoon(frag) { for (let i = 0; i < 30; i++) { const w = wcOf(frag); if (w && (await w.executeJavaScript("document.visibilityState")) === "visible") return true; await new Promise((r) => setTimeout(r, 100)); } return false; }
+// 視窗剛顯示時第一格畫面可能要一秒多才出來;產品只等一秒,沒等到就不走真滑鼠。這裡驗的是真滑鼠那條,先等到真的出了一格再開始(等不到也照驗,會紅)
+const FRAME = "new Promise((r) => { requestAnimationFrame(() => r(true)); setTimeout(() => r(false), 1000); })";
+async function visibleSoon(frag) {
+  for (let i = 0; i < 30; i++) {
+    const w = wcOf(frag);
+    if (w && (await w.executeJavaScript("document.visibilityState")) === "visible") { for (let n = 0; n < 10 && !(await w.executeJavaScript(FRAME)); n++); return true; }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blave-browser-e2e-"));
 app.setPath("userData", tmp);
 let red = 0, last = null; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n); if (!ok) { red++; console.log("      got: " + JSON.stringify(last).slice(0, 500)); } };
@@ -236,7 +245,7 @@ app.whenReady().then(async () => {
   const mp = await B._maskProbe(cc);
   t("S2 截圖前:有值的卡號與 OTP 欄被蓋(email 不算、空的 CVV 不算),拍的期間遮罩在、拍完拿掉", mp && mp.masked === 2 && mp.candidates === 3 && mp.ran && mp.maskedDuring === true && mp.gone);
   const idxSrc = fs.readFileSync(path.join(SHELL, "browser", "index.js"), "utf8");
-  t("S2 工具截圖與來源快照都經過 withMask;遮不到就不拍", /const got = await withMask\(v, async \(\) => \{\s*let d = await v\.page\.screenshot/.test(idxSrc) && /const image = await withMask\(v, \(\) => captureSnapshotImage\(v\)\);/.test(idxSrc) && /if \(n !== idx\.length\) return null;/.test(idxSrc));
+  t("S2 工具截圖與來源快照都經過 withMask;遮不到就不拍", /const got = await withMask\(v, async \(\) => \{\s*let d = fine && !args\.annotate \? await tvPicture\(v\)\.catch\(\(\) => null\) : await v\.page\.screenshot/.test(idxSrc) && /const image = await withMask\(v, \(\) => captureSnapshotImage\(v\)\);/.test(idxSrc) && /if \(n !== idx\.length\) return null;/.test(idxSrc));
   r = J(await call("browser_open", { url: "http://www.binance.com/en/markets/spa" })); const spa = r.tab; await call("browser_wait", { tab: spa });
   r = J(await call("browser_snapshot", { tab: spa }));
   const goRef = (r.untrusted_content.split("\n").find((l) => /Wallet overview/.test(l)) || "").match(/\[(@e\d+)\]/);

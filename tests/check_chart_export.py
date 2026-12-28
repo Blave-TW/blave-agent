@@ -47,6 +47,15 @@ check([len(p["points"]) for p in full_p] == [n - 22, n - 2] and "NaN" not in jso
 mixed = pd.Series(([None, "x", "1.5", np.nan, 3] * n)[:n], index=df.index, dtype=object)
 check(R._build_panes({"m": mixed}, df, max_points=None) == R._build_panes({"m": mixed}, df, max_points=n + 1),
       "panes: a series with a stray string still goes per element")
+# separate lines: where each one starts; a series without the option is written as it always was
+two = pd.DataFrame({"L": [np.nan, 5, 5, 9, 9, np.nan, 9, 9], "ID": [0, 1, 1, 2, 2, 2, 2, 2]}, index=df.index[:8])
+ts = [int(q.timestamp()) for q in two.index]
+line = lambda **o: R._build_panes({"線": ("L", {"overlay": True, **o})}, two)[0]
+check(line(piece="ID") == {**line(), "breaks": [ts[1], ts[3], ts[6]]} and set(line()) == {"name", "overlay", "points"},
+      "panes: breaks = the first point of each line, by its number and after a gap; no option, no new field")
+check(line(piece="nope") == line(), "panes: an unknown piece column changes nothing")
+tail_ = R._build_panes({"線": ("L", {"overlay": True, "piece": "ID"})}, two, max_points=3)[0]
+check([q[0] for q in tail_["points"]] == [ts[4], ts[6], ts[7]] and tail_["breaks"] == [ts[6]], "panes: a tail that starts inside a line does not call its first point a new one")
 for unit in ("s", "ms", "us", "ns"):
     idx = pd.DatetimeIndex(df.index.astype(f"datetime64[{unit}]"))
     check(R._index_ts(idx) == [int(t.timestamp()) for t in idx], f"_index_ts unit {unit}")
@@ -76,6 +85,13 @@ try:
         check(len(m["chunks"]) == got == want and m["truncated"] == (want < 30)
               and m["chunks"][-1]["t1"] == int(df.index[-1].timestamp()),
               f"{interval}: {got} chunks kept (want {want}), newest last, truncated={m['truncated']}")
+    out = tmp / "pieces"
+    out.mkdir()
+    step = pd.Series(np.arange(n) // 37, index=df.index)
+    steps = R._build_panes({"線": (step, {"overlay": True, "piece": step})}, df, max_points=None)
+    R._write_chart_dir(out, df, full_c, steps, [], "TXF", "5min")
+    got = [json.loads(f.read_text())["panes"][0] for f in sorted((out / "chart").glob("chunk-*.json"), key=lambda f: int(f.stem[6:]))]
+    check([q for g in got for q in g["breaks"]] == steps[0]["breaks"] and len(steps[0]["breaks"]) == -(-n // 37), "chunks: each carries its own breaks")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

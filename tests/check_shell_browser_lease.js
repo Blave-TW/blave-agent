@@ -12,7 +12,7 @@ let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const cdpFile = require.resolve(path.join(B, "cdp"));
-require.cache[cdpFile] = { id: cdpFile, filename: cdpFile, loaded: true, exports: { createPage: () => ({ attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, disarm: async () => {}, quiet: async () => {}, run: async () => null }) } };
+require.cache[cdpFile] = { id: cdpFile, filename: cdpFile, loaded: true, exports: { createPage: () => ({ attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, guardFor: () => {}, disarm: async () => {}, quiet: async () => {}, run: async () => null }) } };
 class FakeView { constructor() { const wc = new EventEmitter(); Object.assign(wc, { id: 1, setAudioMuted() {}, setWindowOpenHandler() {}, getURL: () => "", getTitle: () => "", isDestroyed: () => false, isLoading: () => false, loadURL: async () => {}, close() {}, stop() {}, navigationHistory: { canGoBack: () => false } }); this.webContents = wc; } getBounds() { return { x: 0, y: 0, width: 1, height: 1 }; } setBounds() {} }
 const ses = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, on() {}, webRequest: { onBeforeRequest() {}, onResponseStarted() {} } };
 const fakeE = { WebContentsView: FakeView, session: { fromPartition: () => ses }, nativeImage: { createFromBuffer: () => ({ getSize: () => ({ width: 1, height: 1 }) }) }, net: {} };

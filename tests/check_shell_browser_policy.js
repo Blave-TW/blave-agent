@@ -1,6 +1,7 @@
 // 內建瀏覽器的網址政策(shell/browser/policy.js):**列舉**每一條黑名單、每一種 scheme、每一種私有位址寫法,另列必過網址。
 // 跑法:node tests/check_shell_browser_policy.js
 const P = require("../shell/browser/policy");
+const fs = require("fs"), path = require("path");
 let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n); if (!ok) red++; };
 const reason = (fn, u, k) => { const r = fn(u, k); return r ? r.reason : null; };
 
@@ -44,6 +45,13 @@ const MUST_EX = ["binance.com", "bingx.com", "okx.com", "gate.io", "gate.com", "
 const MUST_SENS = ["capital.com.tw", "capitalfutures.com.tw", "pscnet.com.tw", "pfcf.com.tw", "pfctrade.com", "sinotrade.com.tw", "sinopac.com", "ctbcbank.com", "esunbank.com", "cathaybk.com.tw", "paypal.com", "ecpay.com.tw", "newebpay.com", "checkout.stripe.com"];
 const missEx = MUST_EX.filter((d) => !P.EXCHANGES.includes(d)), missSens = MUST_SENS.filter((d) => !sens.includes(d));
 t("必備清單都在(交易所 " + MUST_EX.length + "、券商銀行金流 " + MUST_SENS.length + ")" + (missEx.concat(missSens).length ? " 缺:" + missEx.concat(missSens).join(" ") : ""), !missEx.length && !missSens.length);
+// 每一家支援的交易所與券商(lib/order_*.py 有幾支就有幾家)都要對得到網域;多一支而這張表沒有,就紅
+{ const SITES = { binance: ["binance.com"], bingx: ["bingx.com"], bitget: ["bitget.com"], bitunix: ["bitunix.com"], bybit: ["bybit.com"], gateio: ["gate.io", "gate.com"], hyperliquid: ["hyperliquid.xyz"], okx: ["okx.com"], stockcoin: ["stockcoin.ai"],
+    capital: ["capital.com.tw", "capitalfutures.com.tw"], president: ["pscnet.com.tw", "pfcf.com.tw"], sinopac: ["sinotrade.com.tw", "sinopac.com"] };
+  const lib = fs.readdirSync(path.join(__dirname, "..", "lib")).map((f) => (/^order_([a-z0-9]+)\.py$/.exec(f) || [])[1]).filter((v) => v && v !== "paper");
+  const none = lib.filter((v) => !SITES[v]), open = lib.flatMap((v) => (SITES[v] || []).flatMap((d) => ["/trade/BTCUSDT", "/login", "/account/assets", "/en-us/futures/BTCUSDT", "/contract-trade/BTCUSDT"].map((p) => "https://www." + d + p).concat("https://app." + d + "/"))).filter((u) => P.agent(u) === null);
+  t("每一家支援的交易所與券商都對得到網域(" + lib.length + " 家)" + (none.length ? " 沒有網域:" + none.join(" ") : "") + (open.length ? " 沒擋:" + open.slice(0, 6).join(" ") : ""), lib.length >= 12 && !none.length && !open.length); }
+t("一般網站的名字剛好像交易所品牌,不當仿冒", ["https://support.coinwarz.com/x", "https://www.coinworld.com/", "https://bitcoinwallet.com/help"].every((u) => P.agent(u) === null));
 const sensMiss = sens.filter((d) => reason(P.agent, "https://" + d + "/") !== "sensitive_domain" || reason(P.agent, "https://www." + d + "/login") !== "sensitive_domain");
 t("券商 / 銀行 / 金流整個網域擋(" + sens.length + " 條)" + (sensMiss.length ? " 漏:" + sensMiss.join(" ") : ""), sensMiss.length === 0);
 const backends = ["/en/my/dashboard", "/my", "/en/login", "/login", "/en/trade/BTC_USDT", "/futures/BTCUSDT", "/en/usercenter/api-management", "/account/api", "/assets/deposit", "/en/fiat/withdraw", "/en/register", "/zh-TW/my/wallet"];

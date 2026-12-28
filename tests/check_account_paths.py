@@ -56,6 +56,7 @@ CLASSES = [
     (PASS, r"state/close_all_pass\.json"),
     # state/hl_key_missing.json: lib/hl_sign's first-miss stamps, keyed by API wallet address (one per machine, any account)
     # state/hyperliquid_nonce.<signer>.lock: lib/order_hyperliquid's nonce lock, keyed by signer (one per machine, spec §4.5)
+    # state/drawings, state/data_gaps.jsonl: what the user drew on a chart, and the data a line needed that Blave has not (lib/drawings)
     (MACHINE, r"state/hl_key_missing\.json|state/hl_vault_watch\.lock|state/hyperliquid_nonce\.|state/HALT|state/flatten_all\.lock|state/reconciler_stopped\.json|state/reconciler_stop_mark|manager/portfolio_config\.json|manager/amounts\.ui\.json"
               r"|manager/credentials\.ui\.json|manager/accounts\.json(\.lock)?|state/deployments\.json"
               r"|state/workspace_update(\.json|\.lock|_job\.json)|state/logs/workspace_update\.log"
@@ -65,7 +66,8 @@ CLASSES = [
               r"|state/bar_wait/?|state/iterate|state/preferences\.md|state/reply_lang|state/timezone"
               r"|state/transfer_in|state/version_events\.jsonl|state/watcher_heartbeat|state/data_access\.json"
               r"|state/clock_skew\.json|state/error_reports\.jsonl|manager/proposal\.json|manager/mgmt_progress\.json"
-              r"|manager/ledger_migration\.json|state/contract_rollover\.json|state/unbind_after_close\.json"),
+              r"|manager/ledger_migration\.json|state/contract_rollover\.json|state/unbind_after_close\.json"
+              r"|state/drawings|state/data_gaps\.jsonl"),
     (ONE_VENUE, r"state/(capital|president|sinopac|touchance)_[A-Za-z0-9_.]+|state/heartbeat/sinopac_worker"
                 r"|state/sinopac_orders|state/president_logs"
                 r"|state/paper_[a-z_]+\.(json|lock)|state/local_(daemon|reconciler)\.(lock|pid)|state/reconciler\.log"),

@@ -16,6 +16,156 @@ function watchEdits() {
   return true;
 }
 function agentInput(on) { window.__blaveAgentInput = !!on; return true; }
+/* 真的導到別頁的連結:http(s)、去掉 fragment 後跟目前網址不同、而且沒有 role=button。href="#" 的假連結不算。(d = describe 的結果;主行程與頁內共用) */
+function realLink(d) {
+  if (d.tag !== "a" || String(d.role || "").toLowerCase() === "button") return false;
+  let h; try { h = new URL(String(d.href || "")); } catch (_) { return false; }
+  if (h.protocol !== "http:" && h.protocol !== "https:") return false;
+  h.hash = "";
+  let cur = null; try { cur = new URL(String(d.pageUrl || "")); cur.hash = ""; } catch (_) { /* 不知道目前網址:當成不同 */ }
+  return !cur || cur.href !== h.href;
+}
+/* 比名字用:一直在跳的數字不算變。拿掉數字之後不到三個字(字母或中日韓字)的,數字就是它的名字,連數字與正負號一起比 */
+function bare(s) {
+  const raw = String(s || "").replace(/\s+/g, " ").trim(), t = raw.replace(/[+\-−]?\p{N}[\p{N}.,:]*/gu, "").replace(/\s+/g, " ").trim();
+  return (t.match(/\p{L}/gu) || []).length < 3 ? raw : t;
+}
+/* 認「是不是同一個東西」的字串。連結看去處;其餘看種類、上面的字(bare)、是不是送出。title 平常不比(滑鼠移上去時很多站會把它拿掉)。
+   exact = 分級會看的全部:判過之後到真的按下去之間用;沒有別的名字的連 title 一起比 */
+function face(d, exact) {
+  if (!d) return "";
+  const names = [d.ariaLabel, d.text, d.value, d.label, d.alt].map(bare), path = d.path || [];
+  const f = realLink(d) ? ["link", d.href] : [d.tag, d.role, d.type, names, d.href, !!d.isSubmit, path[0]];
+  if (exact && !names.some(Boolean)) f.push(bare(d.title));
+  if (exact) f.push(path, String(d.pageUrl || "").replace(/[?#].*$/, ""), d.role, d.formMethod, [d.inForm, d.isSubmit, d.hasOnclick, d.editable, d.formIsSearch, d.withinSearchLandmark, d.formHasPassword, d.formHasFile, d.isFileInput, d.labelForFile].map(Boolean));
+  return JSON.stringify(f);
+}
+/* 頁面不在畫面上時對目標元素按一下(this = 目標)。順序照真的一次點擊:有些鈕認的是 pointerdown／mousedown,只有 click 它不理。
+   a: { id, same(剛判過的 face), until(epoch ms) }。按之前在這裡再比一次,按到一半變了就停。
+   回 true | false 停用的 | "changed" 沒按 | "cut" 按到一半停了 */
+function pressDirect(a) {
+  const say = (exact) => face(describe.call(this), exact), mine = (st) => { input("direct", { id: a.id, st }); return st === "done" ? true : st; };
+  if (Date.now() > a.until || !this.isConnected || (a.same && say(true) !== a.same)) return mine("changed");
+  if (this.matches && this.matches(":disabled")) return false;
+  window.__blaveHit = this;
+  const b = this.getBoundingClientRect(), o = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2 };
+  const p = Object.assign({ pointerId: 1, pointerType: "mouse", isPrimary: true }, o), down = { buttons: 1, detail: 1 }, up = { detail: 1 }, was = say();
+  this.dispatchEvent(new PointerEvent("pointerdown", Object.assign({}, p, down))); this.dispatchEvent(new MouseEvent("mousedown", Object.assign({}, o, down)));
+  if (!this.isConnected || say() !== was) return mine("cut");
+  this.dispatchEvent(new PointerEvent("pointerup", Object.assign({}, p, up))); this.dispatchEvent(new MouseEvent("mouseup", Object.assign({}, o, up)));
+  if (this.isConnected) { if (say() !== was) return mine("cut"); this.click(); }
+  return mine("done");
+}
+/* 頁面不在畫面上時按一個鍵(this = 判過的那個有焦點的元素;a.body = 沒有焦點)。a: { id, key, vk, same, until }。
+   Enter 在按鈕 / 連結上 = 點它(跟畫面上按 Enter 一樣);只有文字欄位才是送出表單 */
+function pressKeyDirect(a) {
+  const at = input("focus"), el = a.body ? document.body : this, mine = (st) => { input("direct", { id: a.id, st }); return st === "done" ? true : st; };
+  if (Date.now() > a.until || at !== (a.body ? null : el) || (a.same && face(describe.call(el), true) !== a.same)) return mine("changed");
+  mine("done");
+  if (a.key === "Enter" && !a.body) {
+    const tag = (el.tagName || "").toLowerCase(), type = String(el.type || "").toLowerCase(), role = el.getAttribute && el.getAttribute("role");
+    if (tag === "button" || tag === "a" || tag === "summary" || role === "button" || role === "link" || (tag === "input" && ["submit", "button", "image", "reset"].includes(type))) { el.click(); return true; }
+    if (el.form) { el.form.requestSubmit(); return true; }
+  }
+  const h = window.innerHeight * 0.9;
+  if (a.key === "PageDown") window.scrollBy(0, h);
+  else if (a.key === "PageUp") window.scrollBy(0, -h);
+  else if (a.key === "Home") window.scrollTo(0, 0);
+  else if (a.key === "End") window.scrollTo(0, document.documentElement.scrollHeight);
+  else for (const type of ["keydown", "keyup"]) el.dispatchEvent(new KeyboardEvent(type, { key: a.key, code: a.key, keyCode: a.vk, which: a.vk, bubbles: true, cancelable: true }));
+  return true;
+}
+/* agent 送出的那一下真輸入,在頁面這一側認。文件一開始就裝(跟 watchEdits 一起登記),排在頁面自己的監聽前面;只裝在最上層,內嵌框架不裝。
+   到的時候按之前判過的那個東西再比一次:不符、過期 → 整組(按下、放開、click)都不給頁面。一次只放一下:外殼問到結果之前,同一鍵或同一位置的第二下不給頁面。
+   留的只有 agent 自己那一下的狀態,與「等它的期間有沒有別人的輸入」這一個是非;別人按了什麼、點在哪、幾次都不留。
+   op:watch 開始等(判之前)| arm 要送了(this = 目標)| state | off 不送了 | void 送了但作廢 | direct 直接按的結果 | focus 有焦點的元素
+   st:out 還沒到、down 按下到了、done 整下到了、cut 按下之後變了、eaten 整下沒給頁面 */
+function input(op, a) {
+  if (window.top !== window) return null;
+  const now = () => performance.now(), frame = (e) => !!e && /^i?frame$/i.test(e.tagName || "");
+  const focus = () => { let e = document.activeElement; for (let i = 0; i < 20 && e && e.shadowRoot && e.shadowRoot.activeElement; i++) e = e.shadowRoot.activeElement; return !e || e === document.body || e === document.documentElement ? null : e; };
+  if (op === "focus") return focus();
+  let s = window.__blaveSeen;
+  if (!s) {
+    s = window.__blaveSeen = { doc: String(Math.random()).slice(2), want: null, old: [], till: 0, other: false, run: null };
+    const say = (e, exact) => { try { return face(describe.call(e), exact); } catch (_) { return null; } };   // 讀不出來 = 不是同一個
+    // 這個事件是不是落在目標上:目標、它的子孫、對應的 label;目標在封閉的 shadow root 裡時認它的宿主
+    const on = (e, ev) => {
+      let n = e; for (let r; (r = n.getRootNode && n.getRootNode()) && r.mode === "closed" && r.host;) n = r.host;
+      const path = ev.composedPath(), h = path[0], l = h && h.closest && h.closest("label");
+      return path.includes(n) || (!!h && (h.control === e || (!!e.control && e.control === h) || (!!l && l.control === e)));
+    };
+    s.hear = (ev) => {
+      if (!ev.isTrusted) return;
+      const key = /^key/.test(ev.type), stop = () => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+      if (ev.type === "pointerdown" || ev.type === "keydown") {
+        const r0 = s.run && s.run.key === key ? s.run : null; s.run = null;
+        const like = (w) => (key ? w.key === ev.key : !!w.at && w.at.some((p) => Math.abs(ev.clientX - p.x) <= 2 && Math.abs(ev.clientY - p.y) <= 2)), sent = (w) => ev.timeStamp >= w.from - 5 && ev.timeStamp <= w.until;
+        const late = s.old.find((w) => like(w) && sent(w));
+        if (late) { s.old = s.old.filter((w) => w !== late); s.run = { key, no: true }; stop(); return; }
+        const w = s.want;
+        // 已經有一下算進去了:第二下不給頁面。前一下還沒放開的,讓它照原本的走完,多出來的那一組放開另外擋
+        if (w && w.st !== "out" && like(w) && sent(w) && ev.timeStamp <= (w.got || w.until)) {
+          s.other = true; s.run = r0 && !key ? r0 : { key, no: true }; if (r0) s.run.more = true;
+          if (s.run === r0 && !r0.no) ev.stopImmediatePropagation(); else stop();   // 前一下還按著:只攔這個事件;取消預設的話瀏覽器連前一下的 mouseup 都不送
+          return;
+        }
+        if (!w || w.st !== "out" || !like(w) || !(now() <= w.until || sent(w))) { if (now() <= s.till) s.other = true; return; }
+        const el = w.el, bad = now() > w.until ? "late" : key ? (focus() !== el ? "changed" : null) : !el.isConnected ? "changed" : !on(el, ev) ? "covered" : null;
+        const why = bad || (el && w.same && say(el, true) !== w.same ? "changed" : null);
+        if (why) { w.st = "eaten"; w.why = why; s.till = 0; s.run = { key, no: true }; stop(); return; }
+        w.st = key ? "done" : "down"; if (key) s.till = 0; s.run = { key, w, was: el ? say(el) : "" }; return;
+      }
+      const r = s.run; if (!r || r.key !== key) return;
+      const over = () => { if (s.run === r) s.run = r.more ? { key, no: true } : null; };
+      if (ev.type === "mousedown") { if (r.md) { r.more = true; stop(); return; } r.md = true; }
+      if (ev.type === "mouseup") setTimeout(over, 0);   // click 緊接在 mouseup 之後同一個工作裡;沒有 click 就到這裡為止
+      if (ev.type === "keyup" || ev.type === "click") over();
+      if (r.no) { stop(); return; }
+      if (ev.type === "keyup") return;
+      const w = r.w, e = w.el;
+      if (ev.type === "pointerup" && e.isConnected) r.cap = ev.composedPath().find((n) => n.hasPointerCapture && n.hasPointerCapture(ev.pointerId) && n.contains(e) && e.contains(document.elementFromPoint(ev.clientX, ev.clientY)));
+      const same = now() <= w.until && (key ? focus() === e : e.isConnected && (on(e, ev) || (!!r.cap && ev.composedPath().includes(r.cap)))) && (!e || (r.was !== null && say(e) === r.was));
+      if (same) { if (ev.type === "mouseup") { w.st = "done"; s.till = 0; } return; }
+      r.no = true; stop(); s.till = 0;
+      if (!key && !(ev.type === "click" && !e.isConnected)) w.st = "cut";   // 按鍵、或放開時頁面自己把那顆收掉:前半已經有結果,只是後半不給焦點換到的別的東西
+    };
+  }
+  // 每次都登記:同一個函式重複登記不會變兩份,頁面整份重寫過(document.open)也補得回來
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "keydown", "keypress", "keyup"]) window.addEventListener(type, s.hear, true);
+  // 換下一件事之前,送過的那一下記著:還沒到的,之後才到照樣不給頁面;到了的,外殼問到結果之前送出的第二下也是
+  if (/^(watch|direct)$/.test(op) && s.want && s.want.from !== undefined) { const w = s.want; s.old = s.old.concat({ at: w.at, key: w.key, from: w.from, until: /^(out|down)$/.test(w.st) ? w.until : Math.min(w.until, w.got || now()) }).slice(-20); }
+  if (op === "watch") {
+    s.want = null; s.other = false; s.till = now() + 15000;
+  } else if (op === "void") { if (s.want) s.want.until = Math.min(s.want.until || 0, now()); s.till = 0; } else if (op === "off") { s.want = null; s.other = false; s.till = 0; } else if (op === "direct") { s.want = { id: a.id, st: a.st }; s.till = 0; } else if (op === "arm") {
+    if (s.other) return { no: "moved" };
+    const el = a.body ? null : this;
+    if (a.key ? focus() !== el : !el.isConnected) return { no: "changed" };
+    if (el && a.same && face(describe.call(el), true) !== a.same) return { no: "changed" };
+    if (!a.key) window.__blaveHit = el;
+    if (a.key ? frame(el) : frame(el) || frame(document.elementFromPoint(a.at[0].x, a.at[0].y))) return { frame: true };   // 事件進了內嵌框架,這裡聽不到
+    const z = window.visualViewport, at = a.at && z && z.scale !== 1 ? a.at.concat({ x: a.at[0].x / z.scale + z.offsetLeft, y: a.at[0].y / z.scale + z.offsetTop }) : a.at;
+    s.want = { id: a.id, st: "out", el, same: a.same, at, key: a.key, from: now(), until: now() + a.ttl }; s.till = s.want.until;
+    return { ok: true };
+  }
+  const w = s.want;
+  if (op === "state" && w && w.from !== undefined && !w.got && !/^(out|down)$/.test(w.st)) w.got = now();
+  // 一直沒到、那個位置(或焦點)後來變成內嵌框架:可能進了框架,這裡聽不到
+  const into = !!w && w.st === "out" && (w.at ? w.at.some((p) => frame(document.elementFromPoint(p.x, p.y))) : frame(focus()));
+  return { doc: s.doc, id: w ? w.id : null, st: w ? w.st : null, why: (w && w.why) || null, other: s.other, into };
+}
+/* 用到上面幾個的,一起送進頁面 */
+const whole = (fn) => ({ toString: () => "function(){" + [realLink, bare, face, describe, input].map(String).join("\n") + "\nreturn (" + fn.toString() + ").apply(this,arguments)}" });
+/* agent 按完、選單或搜尋框關掉之後,焦點會回到它剛按的那顆鈕上,留一圈鍵盤焦點框。放掉它:只有 blur,不送任何鍵。
+   只放 agent 自己按過的那一顆;打字的欄位、選單、對話框裡的不動(放掉會把它們關掉) */
+function dropFocus() {
+  let e = document.activeElement; const hit = window.__blaveHit;
+  for (let i = 0; i < 20 && e && e.shadowRoot && e.shadowRoot.activeElement; i++) e = e.shadowRoot.activeElement;
+  if (!e || !hit || e === document.body || e === document.documentElement || /^(iframe|frame|input|textarea|select)$/i.test(e.tagName) || e.isContentEditable) return false;
+  if (!(e === hit || hit.contains(e) || (e.contains(hit) && e.matches('button,a,[role="button"]')))) return false;
+  if (e.getAttribute("aria-expanded") === "true" || e.closest('[role="menu"],[role="listbox"],[role="dialog"],[role="tree"],[role="grid"],[role="textbox"],[role="searchbox"],[role="combobox"],dialog')) return false;
+  e.blur(); return true;
+}
 /* 節點描述(給 gate.js 分級)。this = 目標元素。
    dirty:欄位留著跟載入時不一樣的內容或被用戶改過——input / textarea 比 defaultValue、select 比 defaultSelected、
    contenteditable 只認 watchEdits 的紀錄(沒有載入時的基準可比);agent 自己填的(cdp.fill 記 __blaveAgentFilled、用戶沒再動過)與空欄位不算。dirtyFields 用同一條規則(兩份都要自給自足) */
@@ -32,7 +182,21 @@ function describe() {
   const role = (el.getAttribute && el.getAttribute("role")) || "";
   const isSubmit = (tag === "button" && (!inputType || inputType === "submit") && !!form) || (tag === "input" && (inputType === "submit" || inputType === "image"));
   const formMethod = form ? String(form.getAttribute("method") || "get").toLowerCase() : null;
+  // 欄位長什麼樣(gate.js sensitiveField 用;describe 與 fieldCandidates 各放一份,兩份要一樣)。codeBoxes = 一格一碼:旁邊至少四格都只收一個字
+  const hint = (e) => {
+    const A = (x, k) => String((x.getAttribute && x.getAttribute(k)) || ""), one = (x) => A(x, "maxlength") === "1";
+    let codeBoxes = false;
+    if ((e.tagName || "").toLowerCase() === "input") for (let p = e.parentNode, i = 0; p && p.querySelectorAll && i < 6; p = p.parentNode, i++) {
+      const all = Array.from(p.querySelectorAll("input")).filter((x) => !/^(hidden|checkbox|radio|button|submit|image|reset|file|range|color)$/i.test(A(x, "type"))), n = all.filter(one).length;
+      if (n < 4) continue;
+      codeBoxes = one(e) || (n >= all.length - 1 && (Number(A(e, "maxlength")) > 0 || /^numeric$/i.test(A(e, "inputmode"))));   // 第一格常放寬,讓人整組貼上
+      break;
+    }
+    const by = A(e, "aria-labelledby").split(/\s+/).filter(Boolean).slice(0, 4).map((x) => { const n = document.getElementById(x); return n ? String(n.textContent || "").slice(0, 200) : ""; }).join(" ");
+    return { inputMode: A(e, "inputmode").slice(0, 20), maxLength: Number(A(e, "maxlength")) || 0, codeBoxes, labelledBy: by.replace(/\s+/g, " ").trim().slice(0, 120) };
+  };
   return {
+    ...hint(el),
     tag, role, type: tag === "input" ? (inputType || "text") : inputType,
     // 名稱絕不拿 value:欄位的 value 是用戶打的字(密碼欄預填的值就曾經從這裡漏出來);按鈕型 input 的字另放 value
     name: T(el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title")) || el.innerText, 120),
@@ -53,6 +217,8 @@ function describe() {
     isSelect: tag === "select", editable: !!el.isContentEditable,
     options: tag === "select" ? Array.from(el.options).slice(0, 100).map((o) => T(o.text, 80)) : [],
     dirty: fieldDirty(el), pageEdited: !!window.__blaveEdited,
+    // 自己與外面每一層的代號(tvgate.js 認元件用)
+    path: (() => { const out = []; for (let n = el, i = 0; n && n.getAttribute && i < 60; n = n.parentElement, i++) { const ids = []; for (const [k, a] of [["n:", "data-name"], ["q:", "data-qa-id"], ["i:", "id"], ["r:", "role"]]) { const x = n.getAttribute(a); if (x) for (const w of (a === "data-qa-id" ? String(x).split(/\s+/).filter(Boolean).slice(0, 8) : [String(x)])) ids.push(k + w.slice(0, 80)); } if (ids.length || !i) out.push(ids); } return out; })(),
   };
 }
 
@@ -354,7 +520,7 @@ function quiet() { for (const m of document.querySelectorAll("video,audio")) { t
    座標一律文件座標(可視區座標 + 捲動量),跟著頁面捲。只畫真的發生的事:沒點就不畫點擊環。
    kind:
      "ref"  { box, label }            目標框 + ref 小標
-     "need" { box, label }            「由你按」框
+     "need" { box, label }            「由你按」框;小標靠左對齊那個元素,不超出畫面
      "move" { x, y, ms }              agent 游標從上次位置滑到 (x,y)(可視區座標),ms = 滑行時間;閒置 1.2 秒淡出
      "click"{ x, y }                  到點的點擊環(reduced 時不畫)
      "read" { rects, per, follow }    讀取帶依文件順序掃過這次讀進來的區塊(每塊 per ms),讀完留已讀線與捲軸軌標記;follow = 跟著捲
@@ -369,6 +535,7 @@ function mark(kind, data, reduced) {
   let host = document.getElementById(ID), root = host && host.__r;
   if (host && !root) { host.remove(); host = null; }   // 別的 world 建的(拿不到它的 shadow root):重建
   if (kind === "clear") { if (host) host.remove(); return true; }
+  if (kind === "unframe" && !host) return true;
   if (!host) {
     host = document.createElement("div"); host.id = ID;
     host.style.cssText = "position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;z-index:2147483647!important;pointer-events:none!important;";
@@ -417,6 +584,7 @@ function mark(kind, data, reduced) {
       const above = b.y >= 18;
       // 翻到下方時貼元素左下(游標的「agent」小標在元素中心偏右下,不疊在一起)
       const tag = el("t", "left:" + (above ? b.x + b.w + sx - 2 : b.x + sx) + "px;top:" + (above ? b.y + sy - 2 : b.y + b.h + sy + 2) + "px", String(data.label || "").slice(0, 40));
+      if (kind === "need") tag.style.left = Math.max(2, Math.min(b.x, window.innerWidth - tag.offsetWidth - 2)) + sx + "px";
       if (!above) tag.style.transform = "none";
     }
     return true;
@@ -488,6 +656,19 @@ function mark(kind, data, reduced) {
    欄位描述只含判斷要的那幾項,不含值本身。 */
 function fieldCandidates() {
   const T = (x, n) => String(x == null ? "" : x).replace(/\s+/g, " ").trim().slice(0, n || 120);
+  // 欄位長什麼樣(gate.js sensitiveField 用;describe 與 fieldCandidates 各放一份,兩份要一樣)。codeBoxes = 一格一碼:旁邊至少四格都只收一個字
+  const hint = (e) => {
+    const A = (x, k) => String((x.getAttribute && x.getAttribute(k)) || ""), one = (x) => A(x, "maxlength") === "1";
+    let codeBoxes = false;
+    if ((e.tagName || "").toLowerCase() === "input") for (let p = e.parentNode, i = 0; p && p.querySelectorAll && i < 6; p = p.parentNode, i++) {
+      const all = Array.from(p.querySelectorAll("input")).filter((x) => !/^(hidden|checkbox|radio|button|submit|image|reset|file|range|color)$/i.test(A(x, "type"))), n = all.filter(one).length;
+      if (n < 4) continue;
+      codeBoxes = one(e) || (n >= all.length - 1 && (Number(A(e, "maxlength")) > 0 || /^numeric$/i.test(A(e, "inputmode"))));   // 第一格常放寬,讓人整組貼上
+      break;
+    }
+    const by = A(e, "aria-labelledby").split(/\s+/).filter(Boolean).slice(0, 4).map((x) => { const n = document.getElementById(x); return n ? String(n.textContent || "").slice(0, 200) : ""; }).join(" ");
+    return { inputMode: A(e, "inputmode").slice(0, 20), maxLength: Number(A(e, "maxlength")) || 0, codeBoxes, labelledBy: by.replace(/\s+/g, " ").trim().slice(0, 120) };
+  };
   const out = [];
   const els = Array.from(document.querySelectorAll("input, textarea, [contenteditable=''], [contenteditable=true]"));
   for (let i = 0; i < els.length && out.length < 400; i++) {
@@ -495,7 +676,7 @@ function fieldCandidates() {
     const val = el.isContentEditable ? el.textContent : el.value;
     if (!val) continue;
     let label = ""; try { if (el.labels && el.labels.length) label = el.labels[0].innerText; } catch (_) { /* 不是可標籤元素 */ }
-    out.push({ i, tag: el.tagName.toLowerCase(), type: T(el.getAttribute("type"), 40).toLowerCase(), autocomplete: T(el.getAttribute("autocomplete"), 80),
+    out.push({ ...hint(el), i, editable: !!el.isContentEditable, title: T(el.getAttribute("title")), tag: el.tagName.toLowerCase(), type: T(el.getAttribute("type"), 40).toLowerCase(), autocomplete: T(el.getAttribute("autocomplete"), 80),
       fieldName: T(el.getAttribute("name"), 80), id: T(el.id, 80), label: T(label), placeholder: T(el.getAttribute("placeholder")), ariaLabel: T(el.getAttribute("aria-label")) });
   }
   return out;
@@ -556,6 +737,13 @@ function pendingPictures() {
   }
   return n;
 }
+/* 圖表物件樹裡每一列的眼睛(那顆鈕沒有念得出來的名字):元素與那一列的字、現在看得到還是收著 */
+function treeEyes() { return Array.from(document.querySelectorAll('[data-name="tree"] [data-name="hide"]')).slice(0, 80); }
+function treeEye() {
+  let row = this; for (let i = 0; i < 6 && row && !row.querySelector('[data-type="data-source"]'); i++) row = row.parentElement;
+  const n = row && row.querySelector('[data-type="data-source"]'), name = String(n ? n.textContent : "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return JSON.stringify(name) + (this.getAttribute("data-active") === "true" ? " hidden" : " shown");
+}
 function marksVisible(on) { const h = document.getElementById("__blave_agent_marks"); if (h) h.style.setProperty("visibility", on ? "visible" : "hidden", "important"); return true; }
 
-module.exports = { mark, marksVisible, pendingPictures, describe, fieldCandidates, dirtyFields, watchEdits, agentInput, maskFields, unmaskFields, clearField, focusTarget, selectOption, extract, serp, hasText, readable, scrollPage, progress, quiet };
+module.exports = { mark, marksVisible, treeEyes, treeEye, pendingPictures, describe, fieldCandidates, dirtyFields, watchEdits, agentInput, realLink, bare, face, input: whole(input), pressDirect: whole(pressDirect), pressKeyDirect: whole(pressKeyDirect), dropFocus, maskFields, unmaskFields, clearField, focusTarget, selectOption, extract, serp, hasText, readable, scrollPage, progress, quiet };

@@ -792,6 +792,70 @@ msgstr "This segment continues a position held before the recorded trades begin;
 msgid "tr.tip.openNoPx"
 msgstr "Still open at the end of the backtest window."
 
+# 進出場圖上的字(有圖形的策略)
+msgid "tr.mark.entry"
+msgstr "Entry"
+
+msgid "tr.mark.exit"
+msgstr "Exit"
+
+msgid "tr.mark.stop"
+msgstr "Stop loss"
+
+msgid "tr.mark.target"
+msgstr "Take profit"
+
+msgid "tr.mark.exitLine"
+msgstr "Exit line"
+
+msgid "tr.mark.open"
+msgstr "Open"
+
+msgid "tr.fig.none"
+msgstr "Entry line"
+
+msgid "tr.fig.resistance"
+msgstr "Resistance"
+
+msgid "tr.fig.support"
+msgstr "Support"
+
+msgid "tr.fig.trend"
+msgstr "Trendline"
+
+msgid "tr.fig.channel"
+msgstr "Channel"
+
+msgid "tr.fig.triangle"
+msgstr "Triangle"
+
+msgid "tr.fig.flag"
+msgstr "Flag"
+
+msgid "tr.fig.doubleBottom"
+msgstr "Double bottom"
+
+msgid "tr.fig.doubleTop"
+msgstr "Double top"
+
+msgid "tr.fig.hsBottom"
+msgstr "Inverse head and shoulders"
+
+msgid "tr.fig.hsTop"
+msgstr "Head and shoulders"
+
+msgid "tr.fig.fib"
+msgstr "Fibonacci"
+
+msgid "tr.fig.priorHigh"
+msgstr "Prior high"
+
+msgid "tr.fig.priorLow"
+msgstr "Prior low"
+
+msgid "tr.fig.own"
+msgstr "Your {name}"
+
 msgid "tr.mapAria"
 msgstr "Chart range (whole backtest)"
 
@@ -3882,6 +3946,10 @@ msgstr "The command was not sent (Blave couldn’t record this action right now)
 
 msgid "chat.tgt.cloud"
 msgstr "Cloud machine"
+
+# 中欄開著 TradingView 圖表時的輸入框提示(renderer/tv-draw.js tdPhSync)
+msgid "chat.ph.draw"
+msgstr "Draw a line, ask me to test it…"
 
 msgid "chat.ph.cloud"
 msgstr "Describe a trading idea…"
@@ -8447,7 +8515,7 @@ msgid "tv.ho.h"
 msgstr "The code is in — you press “Add to chart”"
 
 msgid "tv.ho.p"
-msgstr "It’s in a new script; your existing scripts are untouched. Once pasted, this page isn’t read again. Signing in and naming the script are yours to do."
+msgstr "It’s in a new script; your existing scripts are untouched. Signing in and naming the script are yours to do."
 
 msgid "tv.ho.switch"
 msgstr "The chart's symbol or interval wasn't set automatically. Switch to the ones this strategy uses before you press “Add to chart”."
@@ -8484,6 +8552,34 @@ msgstr "This is the version exported on {date}. If the strategy changed after th
 
 msgid "tv.cf.stale.ok"
 msgstr "Send It"
+
+# 〔TradingView〕:送出時附的圖表、貼進來的畫線(renderer/tv-draw.js;spec tv-embedded-drawing-2026-12-24)
+msgid "tv.d.open"
+msgstr "TradingView"
+
+msgid "tv.d.together"
+msgstr "Select lines together to test them together"
+
+msgid "tv.d.plain"
+msgstr "TradingView drawing"
+
+msgid "tv.d.many"
+msgstr "{what} and {more} more"
+
+msgid "tv.d.falling"
+msgstr "Falling trend line"
+
+msgid "tv.d.rising"
+msgstr "Rising trend line"
+
+msgid "tv.d.trend"
+msgstr "Trend line"
+
+msgid "tv.d.level"
+msgstr "Horizontal line"
+
+msgid "tv.d.zone"
+msgstr "Rectangle"
 
 # Settings › Agent rules (0.1.9; spec-desktop-agent-rules-0.1.9 §11, this computer only)
 
@@ -14684,6 +14780,16 @@ msgstr "Pick Strategies: why an automatic backtest update was blocked and Run Ag
 
 msgid "priv.c.feat.22"
 msgstr "Auto-trading overview: expanding more metrics, signing in or opening settings, and transfer adjustment actions, never amounts or dates"
+
+# 用戶自己的 TradingView 圖表(renderer/tv-draw.js);字照設計稿 privacy-lines-and-bad-key-copy-2026-12-24 §4.2。24–26 是別條分支的
+msgid "priv.c.feat.27"
+msgstr "TradingView: opening the chart and sending a pasted drawing, never the content or symbol"
+
+msgid "priv.c.feat.28"
+msgstr "Data Blave lacks for a drawing: market, interval and what’s missing, never the symbol"
+
+msgid "priv.c.feat.29"
+msgstr "Web pages you have open: the type of action the AI took and whether it’s TradingView, never the address or content"
 
 msgid "tc.name"
 msgstr "TOUCHANCE"

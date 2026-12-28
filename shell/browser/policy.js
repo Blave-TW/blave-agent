@@ -28,6 +28,7 @@ const EXCHANGES = [
   "kucoin.com", "coinbase.com", "kraken.com", "bitget.com", "mexc.com", "htx.com", "huobi.com", "crypto.com", "upbit.com",
   "bithumb.com", "bitstamp.net", "gemini.com", "deribit.com", "hyperliquid.xyz", "bitopro.com", "maicoin.com", "phemex.com",
   "bitflyer.com", "coinone.co.kr", "lbank.com", "whitebit.com", "poloniex.com", "bitvavo.com", "gateio.ws", "hyperliquid-testnet.xyz",
+  "bitunix.com", "stockcoin.ai", "coinw.com",
 ];
 const EXCHANGE_PUBLIC_SUBDOMAINS = new Set(["academy", "research", "blog", "support", "help", "announcement", "announcements", "docs", "developers", "status", "learn", "news", "square"]);
 const EXCHANGE_PUBLIC_SEGMENTS = new Set([
@@ -204,7 +205,7 @@ const SAME_BRAND_EXEMPT = new Set(["robinhood"]);
 const SHARED_HOSTING = new Set(["github.io", "gitbook.io", "gitlab.io", "medium.com", "notion.site", "vercel.app", "netlify.app", "pages.dev", "readthedocs.io", "substack.com", "blogspot.com", "wordpress.com", "herokuapp.com", "web.app", "firebaseapp.com"]);
 // 編輯距離只比辨識度高、夠長(≥7 字)的交易所品牌;銀行 / 券商的名字常跟一般公司撞(sinopac / sinopec)
 // 通用字:當 token 完全相等才算(不做子字串、不做距離)
-const GENERIC_BRANDS = new Set(["gate", "capital", "wise", "chase", "crypto", "gemini", "citi", "kraken", "fidelity", "president", "entrust", "concords", "hsbc", "dbs", "bot", "chb", "pay", "linepay", "richart", "fubon"]);
+const GENERIC_BRANDS = new Set(["gate", "capital", "wise", "chase", "crypto", "gemini", "citi", "kraken", "fidelity", "president", "entrust", "concords", "hsbc", "dbs", "bot", "chb", "pay", "linepay", "richart", "fubon", "coinw"]);
 // 詐騙網域常用字(Wei 09-26 拍板;改這一處就好)。「app」只算整段剛好是 app(binanceapp、binance-app),不算 happy、apple 裡的 app
 const SCAM_WORDS = ["login", "signin", "sign-in", "support", "help", "service", "airdrop", "claim", "reward", "rewards", "bonus", "giveaway", "verify", "verification", "kyc",
   "wallet", "secure", "security", "account", "auth", "unlock", "recover", "recovery", "refund", "bank", "pay", "payment", "update", "official", "app",

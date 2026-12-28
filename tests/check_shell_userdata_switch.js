@@ -87,11 +87,13 @@ const mkUi = (on) => {
     ok("開:策略頁照舊去讀這支用到的資料、選單照舊數過期", u.calls.includes("stale") && u.calls.includes("list")); }
   ok("關:自動下單頁那一句同一道擋", /async function udPaintTrade\(force\) \{\n  const n = \$\("tr-ud"\); if \(!n\) return;\n  if \(!udOn\(\) \|\| /.test(src));
   ok("選單「資料」列只在開著時出", /if \(typeof udMenuRow === "function" && udOn\(\)\) \{/.test(app));
-  { const keys = ["priv.c.feat.15", "priv.c.feat.16", "priv.c.feat.17"];
+  { const keys = ["priv.c.feat.15", "priv.c.feat.16", "priv.c.feat.17"], tvKeys = ["priv.c.feat.26", "priv.c.feat.27", "priv.c.feat.28", "priv.c.feat.29"];
     // 0.2.0 同一個 filter 多一道團隊開關(第 19 條;tests/check_shell_team.js、check_shell_settings.js 驗),這裡只看資料頁那一道
-    const line = app.match(/keys\.filter\((\(k\) => \(k !== "priv\.c\.feat\.16" \|\| \(typeof udOn === "function" && udOn\(\)\)\) && \(k !== "priv\.c\.feat\.19" \|\| \(typeof teamOn === "function" && teamOn\(\)\)\))\)\.forEach/);
+    const line = app.match(/keys\.filter\((\(k\) => \(k !== "priv\.c\.feat\.16" \|\| \(typeof udOn === "function" && udOn\(\)\)\) && \(k !== "priv\.c\.feat\.19" \|\| \(typeof teamOn === "function" && teamOn\(\)\)\) && \(!\["priv\.c\.feat\.27", "priv\.c\.feat\.28", "priv\.c\.feat\.29"\]\.includes\(k\) \|\| \(typeof TV !== "undefined" && TV\.draw === true\)\))\)\.forEach/);
     const f = (on) => keys.filter(new Function("udOn", "teamOn", "return " + line[1] + ";")(() => on, () => false));
-    ok("隱私清單:關著不列第 16 條(資料頁),開著照列", line && f(false).join() === "priv.c.feat.15,priv.c.feat.17" && f(true).length === 3); }
+    ok("隱私清單:關著不列第 16 條(資料頁),開著照列", line && f(false).join() === "priv.c.feat.15,priv.c.feat.17" && f(true).length === 3);
+    const g = (TV) => tvKeys.filter(new Function("udOn", "teamOn", "TV", "return " + line[1] + ";")(() => true, () => true, TV));
+    ok("隱私清單:TradingView 入口沒開就不列第 27、28、29 條,開著照列", line && g({ draw: false }).join() === "priv.c.feat.26" && g({ draw: true }).length === 4); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

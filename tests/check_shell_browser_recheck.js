@@ -19,11 +19,11 @@ require.cache[cdpFile] = { id: cdpFile, filename: cdpFile, loaded: true, exports
   const into = (what) => { p.entered.push({ what, url: wc.getURL() }); };
   const p = {
     entered: [], slow: 0, during: null,
-    attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, disarm: async () => {}, quiet: async () => {},
+    attach: async () => {}, detach: () => {}, guarded: () => false, guard: async () => {}, guardFor: () => {}, disarm: async () => {}, quiet: async () => {},
     run: async (fn) => (fn === IP.fieldCandidates ? [] : fn === IP.maskFields ? 0 : fn === IP.readable ? 0 : typeof fn === "function" && /innerText/.test(String(fn)) ? (into("get"), await p.lag(), SECRET) : null),
     lag: async () => { if (p.during) { const f = p.during; p.during = null; await sleep(p.slow || 50); f(); } },
     extract: async () => { into("extract"); await p.lag(); return { markdown: (SECRET + " paragraph of the page. ").repeat(20), meta: { title: "page" }, headings: [], links: [], blocks: [], view: null }; },
-    snapshot: async () => { into("snapshot"); await p.lag(); return { text: "- button " + SECRET, refs: 1, truncated: false }; },
+    snapshot: async () => { into("snapshot"); await p.lag(); return { text: "- button " + SECRET, refs: 1, truncated: false }; }, tell: () => {},
     screenshot: async () => { into("screenshot"); await p.lag(); return Buffer.from("png").toString("base64"); },
     scroll: async () => { await p.lag(); return { y: 0, max: 0 }; }, node: () => null,
     focused: async () => ({ backendNodeId: undefined, desc: { tag: "body", inForm: false } }), press: async () => { await p.lag(); return {}; },
@@ -115,7 +115,7 @@ const J = (r) => (last = JSON.parse(r.content[0].text));
   const idx = fs.readFileSync(path.join(B, "index.js"), "utf8");
   t("recheck 重跑的是 tabFor 整組判斷,而且認同一個分頁、同一個 view", /function recheck\(t, v\) \{\s*const x = tabFor\(t\.alias\);\s*return x\.e \|\| \(x\.t === t && x\.v === v \? null : ERR\("not_found", MSG\.not_found\)\);\s*\}/.test(idx));
   t("browser_read:等完先判才進頁面,讀完再判才交出去(在扣讀取預算、記讀過的字、存快照之前)",
-    /await waitLoaded\(t, READ_WAIT_MS\);\s*(\/\/[^\n]*\n\s*)?const gone = recheck\(t, v\); if \(gone\) return gone;\s*let ex; try \{ ex = await v\.page\.extract\(\); \}[^\n]*\n\s*const late = recheck\(t, v\); if \(late\) return late;\s*const r = C\.readPart\(/.test(idx));
+    /await waitLoaded\(t, READ_WAIT_MS\);\s*(\/\/[^\n]*\n\s*)?const gone = recheck\(t, v\) \|\| \(await pageNo\(t, v\)\); if \(gone\) return gone;\s*let ex; try \{ ex = await v\.page\.extract\(\); \}[^\n]*\n\s*const late = \(await pageNo\(t, v\)\) \|\| recheck\(t, v\); if \(late\) return late;\s*const r = C\.readPart\(/.test(idx));
   t("browser_capture 拿到同一支 recheck", /createCapture\(\{[^}]*\brecheck\b/.test(idx));
 
   BT.end(Br);

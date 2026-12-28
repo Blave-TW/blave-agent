@@ -39,6 +39,7 @@ Spec forms:
 | `"col"` | column of the backtest df, sub-pane |
 | `pd.Series` | any series (reindexed to the df), sub-pane |
 | `("col"` or `pd.Series, {"overlay": True})` | drawn over the price chart |
+| `("col"` or `pd.Series, {"piece": "id_col"})` | separate lines, not one curve: a new one starts where `id_col` changes and after bars without a value. For levels and trend lines that are redrawn; a moving average does not need it |
 | `("col"` or `pd.Series, {"pane": "<group>"})` | sub-pane shared with all series of the same group id |
 | `("col"` or `pd.Series, {"levels": {...}` or `[...]})` | fixed horizontal threshold lines in that series' pane |
 

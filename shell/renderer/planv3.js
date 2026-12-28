@@ -207,7 +207,7 @@ function p3BoxStep(r, wallet, src) {
   if (c === "PLAN_CONFIRM_REQUIRED") return "repriced";
   if (c === "SOURCE_CHANGED") return "src_changed";
   if (c === "PLAN_ALREADY_ACTIVE") return "active";
-  if (c === "PLAN_BUSY" || c === "PLAN_CHARGE_UNCONFIRMED" || c === "BIND_PLAN_IN_PROGRESS") return "busy";
+  if (c === "PLAN_BUSY" || c === "PLAN_CHARGE_UNCONFIRMED" || c === "BIND_PLAN_IN_PROGRESS" || c === "ORDER_PENDING") return "busy";
   if (st === 429) return "rate";
   if (st === 0) return "net";
   return "charge_fail";
@@ -222,6 +222,7 @@ function p3AddonStep(r, kind) {
   if (c === "LAUNCH_LIMIT_UNAVAILABLE") return "cap_down";
   if (b.charged_twd > 0) return "paid_no_srv";
   if (c === "WALLET_SHORT") return "wallet_short";
+  if (c === "ORDER_PENDING") return "order_pending";
   if (st === 0) return "net";
   return "charge_fail";
 }

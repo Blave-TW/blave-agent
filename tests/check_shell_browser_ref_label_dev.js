@@ -43,6 +43,9 @@ app.whenReady().then(async () => {
   await q(`__mark("need", { box: { x: 30, y: 40, w: 100, h: 20 }, label: "由你按" }, false)`);
   const st = await state();
   ok("need(由你按)照舊有小標", st.o === 1 && st.t[0] === "由你按", st);
+  const at = (x, w) => q(`(() => { __mark("need", { box: { x: ${x}, y: 300, w: ${w}, h: 40 }, label: "由你按" }, false); const r = document.getElementById("__blave_agent_marks").__r.querySelector(".t").getBoundingClientRect(); return [r.left, r.right, innerWidth]; })()`);
+  const L = await at(0, 50), M = await at(300, 40), R = await at(780, 20);
+  ok("由你按的小標靠左對齊那顆,不偏到旁邊;貼著右邊界時往左收、不超出畫面", L[0] <= 3 && Math.abs(M[0] - 300) < 1 && R[1] <= R[2], [L, M, R]);
   await q(`__mark("ref", { box: { x: 30, y: 40, w: 100, h: 20 }, label: "Enter", tag: true }, false)`);
   const st2 = await state();
   ok("按鍵小標(tag:true,預設就畫):旗標關著「Enter」也在", st2.o === 1 && st2.t[0] === "Enter", st2);
