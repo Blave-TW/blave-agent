@@ -211,7 +211,9 @@ app.whenReady().then(async () => {
     const g = await X(`(async () => { ${HIT} paneSt.side.off = false; paneSt.side.w = paneSt.side.want = ${sw}; panesRender(false); await new Promise((r) => setTimeout(r, 450));
       const ids = ["ws-conn", "ph-pill", "side-cv", "up-pill"], first = $("ws-conn"), was = ids.map((id) => $(id).hidden), cls = first.className, kv = $("side-cv").textContent;
       first.classList.toggle("av", ${av}); $("ph-pill").hidden = ${!ph}; $("up-pill").hidden = ${!up}; $("side-cv").hidden = ${!(ph || up)}; if (!$("side-cv").textContent) $("side-cv").textContent = "Upgrade";
-      await new Promise((r) => setTimeout(r, 60));
+      // 等這一列排定再量(手機那顆讓不讓位是下一格畫面才決定,慢的機器 60 毫秒不夠):每樣的位置連續四次不變,最多等 3 秒;判的條件不變
+      for (let key = "", same = 0, i = 0; i < 60 && same < 4; i++) { await new Promise((r) => setTimeout(r, 50));
+        const k = ids.map((id) => { const b = $(id).getBoundingClientRect(); return [$(id).hidden, b.x, b.width].join(); }).join("|"); same = k === key ? same + 1 : 0; key = k; }
       const on = ids.filter((id) => !$(id).hidden), row = $("foot-row").getBoundingClientRect(), y = row.y + row.height / 2, span = {}; let order = [], back = false;
       for (let x = Math.floor(row.left) - 24; x < Math.ceil(row.right); x++) { const e = document.elementFromPoint(x + 0.5, y), id = e && on.find((k) => $(k) === e || $(k).contains(e)); if (!id) continue;
         if (!span[id]) { span[id] = [x, x]; order.push(id); } else { if (span[id][1] !== x - 1) back = true; span[id][1] = x; } }
